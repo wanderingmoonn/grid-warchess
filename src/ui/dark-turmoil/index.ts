@@ -31,6 +31,9 @@ import { paintDescendant, paintKindred, paintOffspring } from './kindred.ts';
 import { paintBlackCocoon, paintBlackLocust, paintUnnamable } from './unnamable.ts';
 import { paintBronzeGuard, paintHornGuard, paintPuppetWreck, paintShadowGuard } from './guards.ts';
 import { paintBloodMedic, paintPuppetMaster, paintSoulHooker } from './servants.ts';
+import {
+  paintCorpseEmperor, paintFuneraryUrn, paintImperialStele, paintMortalImmortal, paintSlumberSite,
+} from './imperial.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
@@ -118,11 +121,23 @@ const THRALL_SPECS: Record<string, Spec> = {
  * 但光只能铺地面、不许盖住邻格单位（计划文档 0.1 节）。
  */
 const IMPERIAL_SPECS: Record<string, Spec> = {
-  'corpse-emperor': { paint: null, ringRx: 11.0, ringRy: 4.8, hitTop: 30 },
-  'mortal-immortal': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28 },
-  'slumber-site': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 18 },
-  'imperial-stele': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 26 },
-  'funerary-urn': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 18 },
+  /*
+   * `hitTop` 的用途（斜视时 `fitToCell` 是 `undefined`，只有俯视才按它等比缩放）：
+   *
+   *   `y += (hitTop - hitBottom) * scale / 2`
+   *
+   * 所以它 = **模型顶部到脚底的屏幕高度**。画笔的冠顶在 `-21.2`，
+   * 给 26 是"多留 5 给冠和浮空"。
+   *
+   * ⚠️ 我一度以为它是"超出格子"的原因，改成 26 之后发现**画面没变**——
+   * 因为 `solo` 场景会自动放大取景，**solo 图不能用来判断尺寸**。
+   * 要判断尺寸必须看 `rollcall` 全景。
+   */
+  'corpse-emperor': { paint: paintCorpseEmperor, ringRx: 11.0, ringRy: 4.8, hitTop: 26, animated: true },
+  'mortal-immortal': { paint: paintMortalImmortal, ringRx: 10.6, ringRy: 4.6, hitTop: 26, animated: true },
+  'slumber-site': { paint: paintSlumberSite, ringRx: 10.6, ringRy: 4.6, hitTop: 18, animated: true },
+  'imperial-stele': { paint: paintImperialStele, ringRx: 10.2, ringRy: 4.4, hitTop: 22, animated: true },
+  'funerary-urn': { paint: paintFuneraryUrn, ringRx: 10.2, ringRy: 4.4, hitTop: 18 },
 };
 
 /** 27 个 id 的总表。**加新东西时只往这七张分表里加。** */

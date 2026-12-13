@@ -43,6 +43,7 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { EDGE } from './palette.ts';
 import { paintVoidCloud } from './cloud.ts';
 import { paintShadowStrand } from './shadow-strand.ts';
+import { HEIR_RUNE_SEEDS, paintRunes } from './runes.ts';
 
 /* ───────────────────────────── 工具 ───────────────────────────── */
 
@@ -709,66 +710,13 @@ function paintHeir(
   }
 
   /*
-   * ═══ ⑤ **黑色符文**（只有子嗣）══════════════════════════════════
+   * ═══ ⑤ **黑色符文**（只有子嗣）═══
    *
-   * 作者：「子嗣周围的暗影条减少到和后裔一样，然后增加一些黑色符文飘在附近。」
-   *
-   * **必须画在最后**（2026-12-13 撞过）：放在暗影之前的版本里，
-   * 符文被后画的暗影整条盖住了，一个都看不见。
-   *
-   * 画法要点：
-   *   · 形状要"像字"：几笔折线，**不能是方框/圆圈**（那是几何，不是字）
-   *   · 大小不一、朝向不同（转着飘才像"活的经文"）
-   *   · **黑色会被暗影吞掉** → 先描一圈紫色外发光，把字从暗影里"抠"出来
-   *   · 离开身体，散布在周围一圈，缓慢浮动（周期互质）
+   * 已抽到 `runes.ts` 的 `paintRunes`（帝系的金色符文也用它）。
+   * **必须画在最后**——放在暗影之前会被后画的暗影整条盖住。
    */
   if (config.runes) {
-    const runeSeeds: ReadonlyArray<readonly [number, number, number, number, number]> = [
-      [-6.8, -16.0, 1.05, 0.3, 5.7],
-      [6.6, -13.2, 0.9, -0.5, 7.3],
-      [-5.4, -6.2, 0.85, 1.1, 6.1],
-      [7.8, -4.4, 0.8, 0.8, 8.9],
-      [-2.4, -20.0, 0.75, -0.9, 6.7],
-      [3.8, -18.6, 0.95, 1.6, 9.7],
-    ];
-    for (const [bx, by, sz, rot0, period] of runeSeeds) {
-      const float = Math.sin((t / period) * Math.PI * 2) * 1.2;
-      const spin = rot0 + Math.sin((t / (period * 1.31)) * Math.PI * 2) * 0.24;
-      const alpha = 0.62 + Math.sin((t / (period * 0.83)) * Math.PI * 2) * 0.24;
-      ctx.save();
-      ctx.translate(bx, by + float);
-      ctx.rotate(spin);
-      ctx.scale(sz, sz);
-      const runePath = (): void => {
-        ctx.moveTo(0, -1.7);          /* 竖笔 */
-        ctx.lineTo(0, 1.6);
-        ctx.moveTo(-0.75, -0.85);     /* 横笔一 */
-        ctx.lineTo(0.65, -1.02);
-        ctx.moveTo(-0.55, 0.28);      /* 横笔二 */
-        ctx.lineTo(0.8, 0.14);
-        ctx.moveTo(0.55, 0.9);        /* 一撇 */
-        ctx.lineTo(-0.5, 1.55);
-      };
-      /* ① 外发光：粗一圈的紫光（把黑字从暗影里抠出来） */
-      ctx.save();
-      ctx.shadowColor = `rgba(178,132,232,${(alpha * 0.95).toFixed(3)})`;
-      ctx.shadowBlur = 4.0;
-      ctx.beginPath();
-      runePath();
-      ctx.strokeStyle = `rgba(126,86,180,${(alpha * 0.45).toFixed(3)})`;
-      ctx.lineWidth = 0.7;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.restore();
-      /* ② 符文本体：黑色 */
-      ctx.beginPath();
-      runePath();
-      ctx.strokeStyle = `rgba(8,3,18,${Math.min(1, alpha + 0.2).toFixed(3)})`;
-      ctx.lineWidth = 0.44;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.restore();
-    }
+    paintRunes(ctx, HEIR_RUNE_SEEDS, t, 'black');
   }
 
   ctx.restore();
