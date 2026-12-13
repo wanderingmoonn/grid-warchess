@@ -516,18 +516,51 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
      * 改成**几段弧**（`arc` 只画一部分），相位错开、长度不等：
      * 看起来是"光从背后某几处往外透"，而不是"整个人在发光"。
      */
-    const arc = (
-      blur: number, color: string,
+    /*
+     * ⚠️ **不能用 `stroke` 画光**（2026-12-13 用户：「边缘太硬了，不像光效」）。
+     *
+     * 上一版是 `ctx.stroke()` + `lineWidth 1.6`：描边天生是**硬边**，
+     * `shadowBlur` 只会在它外面再加一层晕，那条弧线本身仍然是一根实心硬线。
+     * 读起来是"红色的弧"（图形），不是"光"。
+     *
+     * 真正像光的做法只有一条路：**没有边**。
+     * 所以改成——
+     *
+     *   ① **填充**一段很宽的环带（lineWidth 大 = 带宽），
+     *   ② 用**径向渐变**做画笔（`createRadialGradient` 的色标是 0→1 的 alpha），
+     *      这样环带**内侧和外侧都渐隐**，不存在任何一条硬边；
+     *   ③ 再叠 **2~3 层不同 blur**，让外圈有一层很淡的扩散。
+     *
+     * 关键在 ②：`strokeStyle` 可以接受渐变，改用渐变之后，
+     * 同一次描边里颜色就自己从中间往两边化开了。
+     */
+    const glowArc = (
+      bandWidth: number, blur: number, rgb: [number, number, number], alpha: number,
       from: number, to: number, rx: number, ry: number,
     ): void => {
+      /* 渐变的坐标用"环带中心线"的半径：0 = 中心线，向两侧衰减 */
+      const mid = (rx + ry) / 2;
+      const g = ctx.createRadialGradient(0, -10.0, mid - bandWidth, 0, -10.0, mid + bandWidth);
+      const [r, gg, b] = rgb;
+      /*
+       * 色标排布：外面淡 → 中心最亮 → 里面淡。
+       * **两端都是 alpha 0**，这是"没有硬边"的全部秘密。
+       */
+      g.addColorStop(0, `rgba(${r},${gg},${b},0)`);
+      g.addColorStop(0.34, `rgba(${r},${gg},${b},${(alpha * 0.42).toFixed(3)})`);
+      g.addColorStop(0.5, `rgba(${r},${gg},${b},${alpha.toFixed(3)})`);
+      g.addColorStop(0.66, `rgba(${r},${gg},${b},${(alpha * 0.42).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+
       ctx.save();
-      ctx.shadowColor = color;
+      /* 外圈扩散：这一层只有 blur，没有实心边（画在渐隐的环带外面） */
+      ctx.shadowColor = `rgba(${r},${gg},${b},${(alpha * 0.7).toFixed(3)})`;
       ctx.shadowBlur = blur * k;
+      /* 用渐变当描边色：带宽 = bandWidth*2，边缘两端都是 0，所以没有边 */
       ctx.beginPath();
       ctx.ellipse(0, -10.0, rx, ry, 0, from, to);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = 'round';
+      ctx.strokeStyle = g;
+      ctx.lineWidth = bandWidth * 2;
       ctx.stroke();
       ctx.restore();
     };
@@ -539,11 +572,16 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     const a1 = -2.5 + p1 * 1.4;      // 左上
     const a2 = 0.7 + p2 * 1.2;       // 右上
     const a3 = 2.05 + p3 * 0.6;      // 左下（只到 2.9 左右，不绕到正下方）
-    arc(46 * p1 + 18, `rgba(122,20,24,${(0.22 + p1 * 0.32).toFixed(3)})`, a1, a1 + 1.15, 6.2, 7.8);
-    arc(30 * p2 + 10, `rgba(172,34,28,${(0.26 + p2 * 0.40).toFixed(3)})`, a2, a2 + 0.95, 5.6, 7.2);
-    arc(22 * p3 + 8, `rgba(226,66,44,${(0.22 + p3 * 0.42).toFixed(3)})`, a3, a3 + 0.62, 5.2, 6.4);
+    /*
+     * 参数：带宽、外扩散、颜色、亮度、起止角、rx、ry。
+     * **带宽都比上一版的 lineWidth 大很多**（3.2~4.6 而不是 1.6）——
+     * 光是有"厚度"的一团，不是一根线。
+     */
+    glowArc(5.8, 46, [128, 22, 26], 0.52 + p1 * 0.30, a1, a1 + 1.2, 6.3, 7.9);
+    glowArc(4.6, 34, [178, 36, 30], 0.56 + p2 * 0.32, a2, a2 + 1.0, 5.7, 7.3);
+    glowArc(4.0, 26, [232, 72, 48], 0.46 + p3 * 0.34, a3, a3 + 0.66, 5.3, 6.5);
     /* 正后方最长的一道：这是"背后的光"最明确的表达 */
-    arc(52 * p2 + 20, `rgba(150,26,26,${(0.20 + p2 * 0.34).toFixed(3)})`, 3.75 + p3 * 0.35, 5.15 + p3 * 0.35, 6.4, 7.9);
+    glowArc(5.4, 50, [156, 28, 28], 0.46 + p2 * 0.28, 3.75 + p3 * 0.35, 5.15 + p3 * 0.35, 6.5, 8.0);
   }
 
   ctx.translate(0, -LIFT);
