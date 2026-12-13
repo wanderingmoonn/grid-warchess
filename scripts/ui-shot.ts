@@ -1053,7 +1053,20 @@ if (ARGS.includes('angled')) {
         delete tile.bridge;
       }
     }
-    if (ARGS.includes('masters')) {
+    if (ARGS.includes('summons')) {
+      /*
+       * `summons`：**四件法术召唤物并排**。
+       * 前两件是人形（要靠"空壳 vs 完整"区分），后两件是器物。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('s1', 'cultivation-ling-shen', 3, 3, 0),
+        add('s2', 'cultivation-clone', 5, 3, 0),
+        add('s3', 'cultivation-miao-men', 7, 3, 0),
+        add('s4', 'cultivation-hun-deng', 9, 3, 0),
+      ] as never;
+      console.log('[summons] 摆了四件召唤物');
+    } else if (ARGS.includes('masters')) {
       /*
        * `masters`：**阵师三档并排**，看"由浅到深"的档次有没有读出来。
        */
@@ -1439,6 +1452,17 @@ if (ARGS.includes('angled')) {
                    height: Math.abs(b.clientY - a.clientY) + pad * 2 + 150 };
         })()`);
         if (fb3) await shot('30-forge-closeup', { ...(fb3 as { x: number; y: number; width: number; height: number }), scale: 7 });
+      }
+      if (ARGS.includes('summons')) {
+        const fbS = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(10, 4);
+          if (!a || !b) return null;
+          var pad = 40;
+          return { x: a.clientX - pad, y: a.clientY - pad - 60,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 80 };
+        })()`);
+        if (fbS) await shot('30-summons-closeup', { ...(fbS as { x: number; y: number; width: number; height: number }), scale: 9 });
       }
       if (ARGS.includes('masters')) {
         const fbM = await evaluate(`(() => {

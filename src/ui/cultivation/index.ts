@@ -40,6 +40,7 @@ import {
 import {
   paintFormationMaster1, paintFormationMaster2, paintFormationMaster3,
 } from './formation-masters.ts';
+import { paintLingShen, paintClone, paintMiaoMen, paintHunDeng } from './summons.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -139,6 +140,15 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-formation-master': { paint: paintFormationMaster1 as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
   'cultivation-formation-master-2': { paint: paintFormationMaster2 as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
   'cultivation-formation-master-3': { paint: paintFormationMaster3 as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
+
+  /*
+   * 法术召唤物四件。前两件是人形（`hitTop` 按人给），
+   * 后两件是器物——门楣高、灯柱细，`hitTop` 按各自最高点给。
+   */
+  'cultivation-ling-shen': { paint: paintLingShen as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 24, barY: -3.2 },
+  'cultivation-clone': { paint: paintClone as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 24, barY: -3.2 },
+  'cultivation-miao-men': { paint: paintMiaoMen as unknown as AngledUnitPainter, ringRx: 10.5, ringRy: 4.4, hitTop: 28, barY: -3.2 },
+  'cultivation-hun-deng': { paint: paintHunDeng as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
 };
 
 let registered = false;
