@@ -28,6 +28,7 @@ import type { AngledUnitHitQuad, AngledUnitPaintOpts } from '../angled-units.ts'
 import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.ts';
 import { paintBoneSkeleton } from './bones.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
+import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
 /**
  * 一件东西的美术规格。
@@ -68,9 +69,9 @@ const SHADOW_SPECS: Record<string, Spec> = {
 
 /** 血系三兵：淤血（贴地）→ 血肉（站）→ 血核（站）。 */
 const BLOOD_SPECS: Record<string, Spec> = {
-  'blood-pool': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 10 },
-  'flesh': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
-  'blood-core': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 22 },
+  'blood-pool': { paint: paintBloodPool, ringRx: 10.6, ringRy: 4.5, hitTop: 8 },
+  'flesh': { paint: paintFlesh, ringRx: 11.0, ringRy: 4.8, hitTop: 20 },
+  'blood-core': { paint: paintBloodCore, ringRx: 11.2, ringRy: 4.9, hitTop: 22, animated: true },
 };
 
 /** 骨系三兵：骸骨 → 尸骸 → 不详（**平时站地上**，不是空中单位）。 */
