@@ -770,7 +770,7 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    *   正值取立方 → 尖峰（快速到顶）
    *   负值只留 1/3 → 回缩平缓
    */
-  const theta = (t / 2.6) * TAU;
+  const theta = (t / 2.3) * TAU;
   const raw = Math.sin(theta);
   const beat = raw > 0 ? Math.pow(raw, 3) : raw * 0.34;
 
@@ -823,14 +823,10 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    *
    *   这比"分成上下两层分别画"简单得多，也不会在接缝处露馅。
    *
-   * 周期 **11.9 秒**：
-   *   · 和搏动 2.6 的比 = 4.58，和晃动 7.3 的比 = 1.63，**都不成整数**
-   *   · 三个周期两两互质，三者同相要约 **1400 秒**（23 分钟）
-   *
    * 幅度：±0.055 的错切系数 = 顶部约偏 0.055 × 16 ≈ 0.9 个单位。
    * 比 `sway` 的 ±0.55 大一点，因为它只在顶部，视觉上更"软"。
    */
-  const bendPhase = Math.sin((t / 11.9) * TAU + 4.1);
+  const bendPhase = Math.sin((t / 5.2) * TAU + 4.1);
   /* 错切系数：负数 → 顶部（y 为负）往 +x 偏 */
   const bendK = -bendPhase * 0.055;
 
@@ -875,22 +871,51 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
     blob(ctx, cx, cy, rx, ry, 'rgba(66,16,28,0.9)', a, 0.55);
   }
 
-  /* ═══ ③ 穹顶（宽 22.8，压住格子两侧） ═══ */
-  {
-    ctx.beginPath();
-    ctx.moveTo(-11.6, 0.6);
-    /* 左侧：陡起（峰在左后） */
-    ctx.bezierCurveTo(-12.4, -6.2, -9.6, -13.0, -4.2, -14.8);
-    /* 峰区：偏左 */
-    ctx.bezierCurveTo(-0.6, -16.2, 3.2, -14.8, 5.4, -12.0);
-    /* 右侧：矮下去（剥落的地方） */
-    ctx.bezierCurveTo(7.8, -9.0, 10.4, -4.6, 11.2, -0.4);
-    /* 底：着地的肚子 */
-    ctx.quadraticCurveTo(0.2, 3.8, -11.6, 0.6);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(88,26,38,0.98)';
-    ctx.fill();
-  }
+  /*
+   * ═══ ③ 穹顶（宽 22.8，压住格子两侧） ═══
+   *
+   * ⚠️ **轮廓不能是平滑的曲线**（2026-12-13 用户：「轮廓还是有些光滑」）。
+   *
+   * 上一版是 4 段大贝塞尔 + 1 段二次曲线——**整条边一笔画完，
+   * 数学上光滑，读起来就是个"软壳/果冻"**。
+   *
+   * 真实的肉轮廓是**被一个个肉块顶出来的**：一鼓、一凹、再鼓……
+   * 所以改成**十几段小贝塞尔首尾相接**，每段都往外顶一下或往里收一下。
+   *
+   * 幅度不用大（±0.8 左右就够），关键是**每一段的方向都在变**——
+   * 这条边没有"光滑的连续曲率"了。
+   */
+  ctx.beginPath();
+  ctx.moveTo(-11.6, 0.6);
+  /* 左侧：三个鼓 + 两个凹（往上走） */
+  ctx.bezierCurveTo(-12.6, -2.4, -12.8, -4.6, -12.0, -6.2);   // 下段鼓
+  ctx.bezierCurveTo(-11.6, -7.2, -11.9, -8.0, -11.2, -8.8);   // 凹进去
+  ctx.bezierCurveTo(-10.4, -9.8, -10.8, -10.9, -9.4, -11.6);  // 中段鼓
+  ctx.bezierCurveTo(-8.4, -12.2, -8.2, -13.2, -6.8, -13.8);   // 小凹
+  ctx.bezierCurveTo(-5.4, -14.6, -4.6, -14.2, -3.2, -14.9);   // 上段鼓
+  /* 峰区 */
+  ctx.bezierCurveTo(-1.8, -15.6, -0.6, -16.4, 0.8, -16.0);
+  ctx.bezierCurveTo(2.0, -15.6, 2.6, -14.6, 3.8, -14.4);      // 一处凹
+  ctx.bezierCurveTo(4.8, -14.2, 5.0, -13.4, 5.8, -12.6);
+  /* 右侧：矮下去（剥落的地方），同样带鼓凹 */
+  ctx.bezierCurveTo(6.8, -11.6, 7.4, -10.6, 8.0, -9.4);
+  ctx.bezierCurveTo(8.4, -8.6, 9.2, -8.4, 9.6, -7.2);         // 鼓
+  ctx.bezierCurveTo(10.0, -6.0, 10.8, -5.8, 11.0, -4.6);
+  ctx.bezierCurveTo(11.4, -3.2, 11.6, -1.8, 11.2, -0.4);
+  /* 底：着地的肚子（也带两处小起伏） */
+  ctx.quadraticCurveTo(6.0, 2.2, 2.0, 2.8);
+  ctx.quadraticCurveTo(-3.0, 3.6, -7.0, 2.6);
+  ctx.quadraticCurveTo(-9.8, 1.8, -11.6, 0.6);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(88,26,38,0.98)';
+  ctx.fill();
+  /*
+   * **轮廓的光**：沿这条边有一圈很淡的受光（左上是亮的、右下是暗的）。
+   * 这一笔让"凹凸"在远处也读得出来——没有它，轮廓的起伏会被底色吃掉。
+   */
+  ctx.strokeStyle = 'rgba(196,104,110,0.30)';
+  ctx.lineWidth = 0.55;
+  ctx.stroke();
 
   /*
    * ═══ ④ 肉壳的质感：肉瘤 + 褶皱 + 碎光 + 毛孔 ═══
@@ -1081,7 +1106,92 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
     ctx.stroke();
   }
 
-  /* ═══ ⑧ 正在剥落的肉芽（机制证据：它会生出血肉） ═══ */
+  /*
+   * ═══ ⑧ **肢体：体现"增生"**（2026-12-13 用户：
+   *      「没有体现'增生'，把血肉的那些肢体也画过来」）════════════
+   *
+   * ── 血核的肢体和血肉的肢体**不一样** ────────────────────────────
+   *
+   * | | 血肉 | 血核 |
+   * |---|---|---|
+   * | 来源 | 一具尸体**长过头** | 从核心**剥落/新生**出来的 |
+   * | 形态 | 大小不一、有肘弯、有手掌 | **短、钝、圆头**，像幼体 |
+   * | 朝向 | 杂乱（增生不管对称） | 从壳往外**伸向地面**（在往下掉） |
+   *
+   * 所以血核的肢体**不画手掌和手指**——那太"成熟"了。
+   * 它长出来的是**短钝的肉柱**，末端圆鼓鼓的，像还没分化完的肢芽。
+   *
+   * ⚠️ 但**不能太细长**（那是触须，血肉那一轮踩过）。
+   * 宽度 2.2~3.0、长度 3~5，长宽比约 1.7:1。
+   *
+   * 位置：从壳的**外侧**长出去，四条（不对称分布），
+   * 其中两条**朝下垂**（正在剥落的状态，和「血肉从它身上剥了下来」对应）。
+   */
+  ctx.save();
+  {
+    /** 一条肢芽：从 (x0,y0) 长到 (x1,y1)，根部宽 wr、末端宽 wt */
+    const bud = (
+      x0: number, y0: number, x1: number, y1: number,
+      wr: number, wt: number, lit: number,
+    ): void => {
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      const baseCol = lit > 0.5 ? BLOOD.light : BLOOD.body;
+      /* 主体：**上粗下细但不收成尖**（末端保持 0.8 倍宽 → 圆钝） */
+      ctx.beginPath();
+      ctx.moveTo(x0 + nx * wr * 0.5, y0 + ny * wr * 0.5);
+      ctx.quadraticCurveTo(
+        x0 + dx * 0.55 + nx * wr * 0.46,
+        y0 + dy * 0.55 + ny * wr * 0.46,
+        x1 + nx * wt * 0.5, y1 + ny * wt * 0.5,
+      );
+      ctx.lineTo(x1 - nx * wt * 0.5, y1 - ny * wt * 0.5);
+      ctx.quadraticCurveTo(
+        x0 + dx * 0.55 - nx * wr * 0.46,
+        y0 + dy * 0.55 - ny * wr * 0.46,
+        x0 - nx * wr * 0.5, y0 - ny * wr * 0.5,
+      );
+      ctx.closePath();
+      ctx.fillStyle = baseCol;
+      ctx.fill();
+      /* 暗面（圆柱） */
+      ctx.beginPath();
+      ctx.moveTo(x0 + nx * wr * 0.1, y0 + ny * wr * 0.1);
+      ctx.lineTo(x1 + nx * wt * 0.16, y1 + ny * wt * 0.16);
+      ctx.lineTo(x1 + nx * wt * 0.5, y1 + ny * wt * 0.5);
+      ctx.lineTo(x0 + nx * wr * 0.5, y0 + ny * wr * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(72,18,30,0.55)';
+      ctx.fill();
+      /*
+       * **末端圆头**：这是"肢芽"和"触须"的分水岭（幼体是圆钝的）。
+       * ⚠️ 半径要**大于**末端半宽（wt*0.75 > wt*0.5），否则加了个头还是尖的
+       * ——第一版给了 0.62，画出来像"角"。
+       */
+      blob(ctx, x1, y1, wt * 0.82, wt * 0.78, baseCol, 0.98, 0.45);
+      if (lit > 0.5) {
+        ctx.beginPath();
+        ctx.ellipse(x1 - wt * 0.12, y1 - wt * 0.16, wt * 0.24, wt * 0.17, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(222,158,158,0.5)';
+        ctx.fill();
+      }
+    };
+
+    /* 右前：往下垂（正在剥落）——最亮，最近 */
+    bud(9.4, -6.0, 12.4, 1.6, 2.9, 2.6, 0.82);
+    /* 右下：一小截，刚冒出来 */
+    bud(8.0, -2.4, 10.2, 2.4, 2.3, 2.0, 0.6);
+    /* 左前：往下垂（另一条） */
+    bud(-10.6, -5.4, -13.4, 1.2, 2.7, 2.4, 0.52);
+    /* 左后：往外伸，不往下（还没开始掉） */
+    bud(-11.0, -9.2, -14.2, -11.4, 2.4, 2.1, 0.34);
+    /* 顶上：一小截朝右上（最不明显的一处） */
+    bud(4.2, -13.4, 6.6, -16.0, 2.0, 1.8, 0.28);
+  }
+  ctx.restore();
+
+  /* ═══ ⑨ 正在剥落的肉芽（机制证据：它会生出血肉） ═══ */
   blob(ctx, 8.2, -1.8, 3.0, 2.1, BLOOD.light, 0.62, 0.5);
   blob(ctx, 8.8, -0.6, 1.9, 1.2, BLOOD.body, 0.72, 0.55);
 
