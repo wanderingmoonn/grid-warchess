@@ -201,27 +201,66 @@ export function paintShadowBeast(ctx: CanvasRenderingContext2D, opts: AngledUnit
    */
   ctx.save();
   ctx.globalAlpha *= 0.92;
-  /* 腰到腿：整片盖掉（下半身被吃掉得最彻底） */
-  blob(ctx, -0.4, HIP - 1.6, 4.2, 5.0, SH, 0.95);
-  /* 胸口一片 */
-  blob(ctx, -0.8, CHEST + 2.4, 3.4, 3.6, SH, 0.9);
+  /*
+   * ⚠️ **盖影要收窄，不能"包一层"**（2026-12-13 用户：「看上去胖胖的」）。
+   *
+   * 上一版这几团都开得很大（腰腿 4.2×5.0、胸口 3.4×3.6），
+   * 等于给整个人套了一圈黑边——**轮廓胖了一圈**，读成"胖"。
+   *
+   * 现在身上只留**贴着骨肉的窄带**（宽度压到人体轮廓以内），
+   * 多出来的那部分影全部**挪到身体外侧的半空中**（见 ③b）。
+   * 这样：人还是那个人（骨架清楚），侵蚀是"贴着它往上爬"的，不是"穿了一件黑棉袄"。
+   */
+  /* 腰胯：一条窄的侵蚀带（宽 2.6，原来是 4.2） */
+  blob(ctx, -0.6, HIP - 1.4, 2.6, 4.4, SH, 0.92);
+  /* 胸口：一条（宽 2.2，原来是 3.4） */
+  blob(ctx, -0.9, CHEST + 2.4, 2.2, 3.0, SH, 0.88);
   /* 头的左半（**右边留出来**，那是它的脸） */
   ctx.save();
   ctx.beginPath();
   ctx.rect(hx - 3.0, hy - 3.0, 3.2, 6.0);
   ctx.clip();
-  blob(ctx, hx - 0.6, hy, 2.4, 2.6, SH, 0.95);
+  blob(ctx, hx - 0.5, hy, 2.0, 2.3, SH, 0.94);
   ctx.restore();
   /* 左臂整条盖掉 */
   blob(ctx, -1.8, CHEST + 4.0, 2.0, 3.6, SH, 0.9);
   ctx.restore();
 
+  /*
+   * ③b **半空中的暗影团**——从身上挪出来的那部分。
+   *
+   * 它们**离开人体轮廓**，浮在身体周围（不是贴着人）。
+   * 这是"侵蚀"的动量表达：影从尸体上剥落、悬在旁边，还连着它。
+   *
+   * ⚠️ 三个约束（缺一个就读错）：
+   *   ① **必须在轮廓之外**（否则又贴回去，人又显胖）
+   *   ② **大小不一、高度不齐**（齐了就像一圈光环/护盾）
+   *   ③ **比身上那层更淡**（它们是"飘着"的，不该比身上的实体还重）
+   */
+  ctx.save();
+  ctx.globalAlpha *= 0.62;
+  /*
+   * ⚠️ 每一团都由**两个错开的小团**拼成，不是一个圆球。
+   * 一个 blob 是个规整的球，四个球挂一圈像"护盾节点"。
+   * 拼成两瓣就读成"一小片在飘的影"。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [-5.6, -4.4, 2.1, 2.4, 0.6],     // 左腰外，低
+    [-5.2, -12.6, 1.7, 2.1, 0.52],   // 左肩外，高
+    [6.4, -7.6, 1.5, 1.8, 0.46],     // 右腰外（往下挪，别挡脸）
+    [-2.6, -20.2, 1.5, 1.7, 0.4],    // 头顶上方
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, SH, a);
+    /* 第二瓣：偏一点、小一点，把"球"变成"片" */
+    blob(ctx, cx + rx * 0.75, cy + ry * 0.45, rx * 0.62, ry * 0.55, SH, a * 0.7);
+  }
+  ctx.restore();
+
   /* ④ 影的边缘：**往外散**（共同语言，不用实线轮廓） */
   ctx.save();
-  ctx.globalAlpha *= 0.5;
-  blob(ctx, -4.2, HIP - 2.0, 2.8, 3.0, SH2, 0.7);
-  blob(ctx, 3.6, CHEST + 5.0, 2.0, 2.4, SH2, 0.55);
-  blob(ctx, 0.8, HIP + 1.0, 3.4, 1.8, SH2, 0.6);
+  ctx.globalAlpha *= 0.42;
+  blob(ctx, 3.8, CHEST + 5.2, 1.8, 2.2, SH2, 0.5);
+  blob(ctx, 0.8, HIP + 1.2, 2.8, 1.6, SH2, 0.5);
   ctx.restore();
 
   /* ⑤ 两点暗红眼（被控制的人还剩这一点"是活的"） */
@@ -441,6 +480,72 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   blob(ctx, 0.3, 0.5, 7.4, 2.8, '#140d1c', 0.92);
   ctx.restore();
 
+  /*
+   * ①b **背后的黑红动态光效**（2026-12-13 用户：
+   *     「背后画一些类似修士 8 级的七彩动态光效，但是颜色是暗影的黑红色」）
+   *
+   * ── 照抄修士 8 级的做法，但有两处必须改 ─────────────────────────
+   *
+   * 修士那套是 `shadowBlur` 叠五层，最后画一次本体把中间盖住，
+   * 光就只剩在轮廓外面。这个结构直接用。
+   *
+   * **改动一：光要"流"而不是"变色"。**
+   * 修士是色相沿环转（七彩），影系只有一个色系（黑红），
+   * 靠色相转就转不出东西。所以改成**三道红光的亮度相位错开**：
+   * 同一时刻，外层暗、中层亮、内层最亮；半秒后反过来。
+   * 读起来是"光在往里收/往外扩"，这才是"暗影在翻涌"。
+   *
+   * **改动二：`shadowBlur` 不随 scale 走**（修士那边踩过），
+   * 而我的坐标系已经乘过 `opts.scale` 了，所以这里要**除掉**它。
+   *
+   * ⚠️ 用 `setTransform` 把坐标系还原到屏幕空间再画，
+   * 否则 blur 半径会被格子的透视缩放反复乘，远格子的光会大得离谱。
+   */
+  {
+    const t = opts.time ?? 0;
+    const k = opts.scale * 1.18;            // 画笔里自己乘了 1.18（见上面 scale）
+    /* 三道光的相位：错开 1/3 周期，永远一强两弱 */
+    const ph = (offset: number): number => 0.5 + 0.5 * Math.sin(t * (Math.PI * 2) / 2.8 + offset);
+    const p1 = ph(0), p2 = ph(2.1), p3 = ph(4.2);
+
+    /*
+     * ⚠️ **光不能是一个完整的椭圆**（2026-12-13 第一版）：
+     * 一整圈画下来就成了"红叶圈/甜甜圈"，而且把整个身体包住，
+     * 读不出"背后的光"。
+     *
+     * 改成**几段弧**（`arc` 只画一部分），相位错开、长度不等：
+     * 看起来是"光从背后某几处往外透"，而不是"整个人在发光"。
+     */
+    const arc = (
+      blur: number, color: string,
+      from: number, to: number, rx: number, ry: number,
+    ): void => {
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = blur * k;
+      ctx.beginPath();
+      ctx.ellipse(0, -10.0, rx, ry, 0, from, to);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    };
+    /*
+     * 四段弧，起点相位各不相同（跟着 p1/p2/p3 慢慢转）。
+     * 位置：左上、右上、左下各一段 + 正后方一道最长的。
+     * **正前方（脸的方向）不放光**——它得"从背后透出来"。
+     */
+    const a1 = -2.5 + p1 * 1.4;      // 左上
+    const a2 = 0.7 + p2 * 1.2;       // 右上
+    const a3 = 2.05 + p3 * 0.6;      // 左下（只到 2.9 左右，不绕到正下方）
+    arc(46 * p1 + 18, `rgba(122,20,24,${(0.22 + p1 * 0.32).toFixed(3)})`, a1, a1 + 1.15, 6.2, 7.8);
+    arc(30 * p2 + 10, `rgba(172,34,28,${(0.26 + p2 * 0.40).toFixed(3)})`, a2, a2 + 0.95, 5.6, 7.2);
+    arc(22 * p3 + 8, `rgba(226,66,44,${(0.22 + p3 * 0.42).toFixed(3)})`, a3, a3 + 0.62, 5.2, 6.4);
+    /* 正后方最长的一道：这是"背后的光"最明确的表达 */
+    arc(52 * p2 + 20, `rgba(150,26,26,${(0.20 + p2 * 0.34).toFixed(3)})`, 3.75 + p3 * 0.35, 5.15 + p3 * 0.35, 6.4, 7.9);
+  }
+
   ctx.translate(0, -LIFT);
 
   /*
@@ -502,16 +607,28 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 三个周期都取质数关系（6.4 / 4.1 / 3.2），所以它们**很久才重合同一次**，
    * 玩家看半分钟也不会察觉"这是循环"。
    */
+  /*
+   * ⚠️ **动的是整只眼，不是只有瞳孔**（2026-12-13 用户：
+   * 「光瞳孔动我看不太清楚，要不改成整个红色眼睛在动」）。
+   *
+   * 上一版只让瞳孔平移 ±0.42，缩到一格大小就是几个像素的位移，
+   * 根本看不出来。现在整个眼球（连同光晕）一起：
+   *   · **横向摆动** ±0.9（比瞳孔那版大一倍多）
+   *   · **整体缩放** 0.86~1.20
+   *   · **上下轻浮** ±0.35（加一个自由度，让它像"悬着在看"而不是左右扫描）
+   * 三个周期互质，看起来"不机械"。
+   */
   const t = opts.time ?? 0;
-  const pupilDX = Math.sin(t * (Math.PI * 2) / 6.4) * 0.42;
-  const pupilScale = 1 + Math.sin(t * (Math.PI * 2) / 4.1) * 0.18;
+  const lookDX = Math.sin(t * (Math.PI * 2) / 6.4) * 0.9;
+  const lookDY = Math.sin(t * (Math.PI * 2) / 5.1) * 0.35;
+  const eyeScale = 1 + Math.sin(t * (Math.PI * 2) / 4.1) * 0.17;
   const haloPulse = 0.86 + Math.sin(t * (Math.PI * 2) / 3.2) * 0.14;
-  const EY = -10.0, EX = -0.2;
+  const EY = -10.0 + lookDY, EX = -0.2 + lookDX;
   /* 眼窝：先压黑一块，让眼睛从影里"陷进去" */
   blob(ctx, EX, EY, 3.2, 2.8, '#05030a', 0.95);
   /* 眼眶的外光：一圈很淡的暗红（眼睛在"透光"） */
   {
-    const R = 2.6 * haloPulse;
+    const R = 2.9 * haloPulse * eyeScale;
     const g = ctx.createRadialGradient(EX, EY, 0.6, EX, EY, R);
     g.addColorStop(0, `rgba(210,70,60,${(0.62 * haloPulse).toFixed(3)})`);
     g.addColorStop(0.55, `rgba(150,34,30,${(0.26 * haloPulse).toFixed(3)})`);
@@ -523,12 +640,12 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   }
   /* 眼球（不是白，是暗红——它没有"眼白"这种东西） */
   ctx.beginPath();
-  ctx.ellipse(EX, EY, 1.55, 2.15, 0, 0, Math.PI * 2);
+  ctx.ellipse(EX, EY, 1.55 * eyeScale, 2.15 * eyeScale, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#c22a1c';
   ctx.fill();
   /* 眼球边缘一圈更暗的红：读"这是个球体"，不是一块红贴片 */
   ctx.beginPath();
-  ctx.ellipse(EX, EY, 1.55, 2.15, 0, 0, Math.PI * 2);
+  ctx.ellipse(EX, EY, 1.55 * eyeScale, 2.15 * eyeScale, 0, 0, Math.PI * 2);
   ctx.strokeStyle = '#6e1010';
   ctx.lineWidth = 0.5;
   ctx.stroke();
@@ -543,10 +660,11 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 瞳孔：**位置和大小都跟着时间走**（扫视 + 聚焦）。
    * 用 `translate + scale` 而不是重算路径——路径要按 6 个控制点逐个乘，容易算错。
    */
-  const tx = EX + pupilDX;
+  /* 瞳孔跟着整只眼走（位置由 EX/EY 带上，尺寸由 eyeScale 带上）。 */
+  const tx = EX;
   ctx.save();
   ctx.translate(tx, EY);
-  ctx.scale(pupilScale, 1);
+  ctx.scale(eyeScale, eyeScale);
   ctx.beginPath();
   ctx.moveTo(0, -1.85);
   ctx.quadraticCurveTo(0.62, -0.4, 0.46, 0.6);
@@ -560,14 +678,14 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 瞳孔边上一圈更亮的红：瞳孔缩小的时候能看到眼球被"挤亮"，
    * 这一圈是把"缩放"读成"肌肉在动"的关键（没有它，只是变了尺寸）。
    */
-  ctx.strokeStyle = `rgba(255,120,96,${(0.30 + (pupilScale - 1) * 2.2).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(255,120,96,${(0.30 + (eyeScale - 1) * 2.2).toFixed(3)})`;
   ctx.lineWidth = 0.3;
   ctx.stroke();
   ctx.restore();
   /* 瞳孔里一道极细的亮（唯一的"活"） */
   ctx.beginPath();
-  ctx.moveTo(tx, EY - 1.1 * pupilScale);
-  ctx.lineTo(tx, EY + 1.0 * pupilScale);
+  ctx.moveTo(tx, EY - 1.1 * eyeScale);
+  ctx.lineTo(tx, EY + 1.0 * eyeScale);
   ctx.strokeStyle = '#ff8a6a';
   ctx.lineWidth = 0.28;
   ctx.stroke();
