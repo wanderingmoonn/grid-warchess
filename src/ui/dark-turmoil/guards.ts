@@ -444,10 +444,26 @@ export function paintBronzeGuard(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ctx.arc(0.45, BODY.headY + 0.2, 1.55, 0, Math.PI * 2);
   ctx.fillStyle = '#b8c89c';          /* 亮铜底（比 BRONZE.light 再亮一档，为了对比） */
   ctx.fill();
-  /* 瞳：一个暗的实心圆，偏右（面朝方向） */
+  /*
+   * 瞳：一个**暗红**的实心圆，偏右（面朝方向）。
+   *
+   * ⚠️ 用暗红而不是纯黑（2026-12-14 作者：改成暗红色更能抓注意力）。
+   *
+   * 纯黑在一个深绿的头上一对比度不够——**黑和深绿都是"暗"，读不出来**。
+   * 暗红既保住了"暗"（它是个深色的瞳），又和绿**是不同色相**，
+   * 所以在一格大小下能"跳"出来。
+   *
+   * > 让一个点被看见，不一定要让它更亮——
+   * > **换一个色相**比提亮更有效，因为提亮会破坏"暗瞳"的读法。
+   */
   ctx.beginPath();
   ctx.arc(1.0, BODY.headY + 0.25, 0.82, 0, Math.PI * 2);
-  ctx.fillStyle = '#141a10';
+  ctx.fillStyle = '#7a1c18';
+  ctx.fill();
+  /* 瞳边上一点更亮的红（让它有"眼神"，不是一块死色） */
+  ctx.beginPath();
+  ctx.arc(1.28, BODY.headY + 0.05, 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(196,52,40,0.85)';
   ctx.fill();
 
   ctx.restore();
