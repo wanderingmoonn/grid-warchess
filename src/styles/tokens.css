@@ -1,4 +1,9 @@
 :root {
+  --rar-1: #5a554c; --rar-1-bg: #f1eee7; --rar-1-bd: #c6bfb1;
+  --rar-2: #1f6b43; --rar-2-bg: #e6f4ec; --rar-2-bd: #79b894;
+  --rar-3: #1d5696; --rar-3-bg: #e5effa; --rar-3-bd: #77a6dc;
+  --rar-4: #6a339c; --rar-4-bg: #f2eafb; --rar-4-bd: #ae86d6;
+  --rar-5: #8a5108; --rar-5-bg: #fcf2df; --rar-5-bd: #d79a39;
   --counter-face: #f8f2e4;
   --counter-edge: #b5a78d;
   --brand-ink: #805b36;
@@ -155,6 +160,11 @@
  * 换主题时仍然可读。逐个 token 化是下一阶段的事，别在这一步混进来。
  * ══════════════════════════════════════════════════════════════════════ */
 [data-ui='modern'] {
+  --rar-1: #b8bfcc; --rar-1-bg: #252b36; --rar-1-bd: #4c5566;
+  --rar-2: #6cd69a; --rar-2-bg: #182e23; --rar-2-bd: #397a57;
+  --rar-3: #78b7ff; --rar-3-bg: #18283c; --rar-3-bd: #3b6ea6;
+  --rar-4: #c69cff; --rar-4-bg: #291e3b; --rar-4-bd: #6e4ba3;
+  --rar-5: #f3c461; --rar-5-bg: #352815; --rar-5-bd: #a67827;
   --brand-ink: #d5b78a;
   --bg: #11151b;
   --panel: #191f28;

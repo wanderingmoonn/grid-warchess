@@ -170,6 +170,13 @@ export function hasAngledUnitArt(typeId: string): boolean {
   return SUPPORTED_UNIT_ART.has(typeId) || Object.hasOwn(BUILTIN_UNIT_SPECS, typeId) || customPainters.has(typeId);
 }
 
+// 旧档可能没有 artId，也可能继承了中间等级 id。优先保留专属画师。
+export function resolveAngledUnitArt(type: string, artId?: string): string {
+  const id = artId ?? type;
+  if (hasAngledUnitArt(id)) return id;
+  return id.split('#g:', 1)[0]!.replace(/(?:~[LR]\d+)+$/, '');
+}
+
 function poly(
   ctx: CanvasRenderingContext2D,
   pts: ReadonlyArray<readonly [number, number]>,

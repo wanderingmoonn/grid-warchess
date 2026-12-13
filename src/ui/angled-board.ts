@@ -10,7 +10,7 @@ import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { hasAngledUnitArt, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
+import { resolveAngledUnitArt, hasAngledUnitArt, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
@@ -4023,7 +4023,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    const artId = def.artId ?? unit.type;
+    const artId = resolveAngledUnitArt(unit.type, def.artId);
     if (hasAngledUnitArt(artId)) {
       const opts: AngledUnitPaintOpts = {
         typeId: artId,

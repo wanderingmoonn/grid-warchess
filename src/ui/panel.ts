@@ -1,6 +1,5 @@
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
-import { itemById, padGear, parseGearType } from '../core/roguelike/items.ts';
-import { ESCORT_SEAL } from '../core/roguelike/contracts.ts';
+import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear, parseGearType } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
@@ -1465,19 +1464,25 @@ function raidSlots(s: GameState, u: Unit, roster?: RosterUnit): string {
   const parsed = parseGearType(u.type);
   if (!u.rosterUid && !parsed) return '';
   const rank = roster?.rank ?? Number(/~R(\d+)/.exec(u.type)?.[1] ?? 0);
-  const slots = padGear(roster?.gear ?? parsed?.gear).map(id =>
-    id === ESCORT_SEAL ? '押运封条' : itemById(id)?.name ?? null);
+  const gear = padGear(roster?.gear ?? parsed?.gear);
+  const bonus = gearBonusText(gearBonus(gear));
+  const slots = gear.map(id => id && itemWithEffect(id) || null);
   for (const pick of s.picked ?? []) {
     if (pick.unitId !== u.id) continue;
     const slot = slots.indexOf(null);
     if (slot < 0) break;
-    slots[slot] = itemById(pick.fromType)?.name ?? ({
+    gear[slot] = pick.fromType;
+    slots[slot] = itemWithEffect(pick.fromType) || ({
       'chest:1': '散落箱', 'chest:2': '上锁箱', 'chest:3': '守卫箱',
-    } as Record<string, string>)[pick.fromType] ?? '战利品';
+    } as Record<string, string>)[pick.fromType] || '战利品';
   }
   const serial = roster?.serial ?? u.rosterUid?.replace(/^u_/, 'R-') ?? '临时兵';
   return `<div class="rb-pack">${escapeHtml(String(serial))} · Lv.${rank} · 携带 ${slots.filter(Boolean).length}/3
-    <div class="rb-slots">${slots.map(t => `<span>${escapeHtml(t ?? '空')}</span>`).join('')}</div></div>`;
+    <div class="rb-slots">${slots.map((t, i) => {
+      const r = itemRarity(gear[i]);
+      return `<span data-rarity="${r}">${t ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(t)}` : '空'}</span>`;
+    }).join('')}</div>
+    ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}</div>`;
 }
 
 function renderDetail(input: PanelInput, myTurn: boolean): string {

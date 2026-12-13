@@ -12,8 +12,8 @@ import { cityTiles } from '../rules.ts';
 import type { RosterUnit, RunState } from './run-state.ts';
 import { registerRankGearVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
-import { zoneById } from './zones.ts';
-import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, lootFrom, padGear, parseGearType } from './items.ts';
+import { zoneById, zoneScenario } from './zones.ts';
+import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, lootForEra, lootFrom, padGear, parseGearType } from './items.ts';
 import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -223,6 +223,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     picks.set(p.unitId, list);
   }
   let dropped = 0;
+  const scenarioBonus = zone ? zoneScenario(zone, ctx.run.seed).mutator.lootTierBonus : 0;
   const details = new Map<RosterUnit, { entries: RaidLootEntry[]; tiers: number[]; value: number; seal: boolean }>();
   const toRoster = (u: typeof mine[number]): RosterUnit => {
     const original = u.rosterUid ? originals.get(u.rosterUid) : undefined;
@@ -242,8 +243,10 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
       const slot = gear.indexOf(null);
       if (slot < 0) { dropped++; continue; }
       if (tier) tiers.push(tier);
-      const roll = (hash32(u.id + '#' + source + '#' + slot) % 1000) / 1000;
-      let item = isPermitItem(source) || itemById(source) ? source : lootFrom(source, state.unitTypes[source], roll);
+      const roll = (hash32([ctx.run.seed, u.id, source, slot, entries.length].join('#')) % 1000) / 1000;
+      let item = zone && tier
+        ? lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + scenarioBonus), roll)
+        : isPermitItem(source) || itemById(source) ? source : lootFrom(source, state.unitTypes[source], roll);
       if (zone?.permitPool.length && tier && (tier === 3 || deep)) {
         const draw = hash32([ctx.run.seed, u.id, entries.length, source].join(':'));
         if (draw % 100 < (tier === 3 ? 40 : 15)) {

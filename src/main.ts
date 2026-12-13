@@ -37,7 +37,6 @@ import { allLevels, applyLevelToConfig, levelById, validateLevel } from './core/
 import { loadUserLevels } from './core/userLevels.ts';
 import {
   canRestart, parseRun,
-  newRun,
   restartRun,
   type RunState,
 } from './core/roguelike/run-state.ts';
@@ -47,22 +46,21 @@ import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
 import { actLabel, isBossStage } from './core/roguelike/stages.ts';
-import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
+import { hardResetButton, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
 import {
-  depositRun, emptyProfile, type RogueProfile,
-  withdrawProfile,
+  depositRun, type RogueProfile,
   type RunEnding,
 } from './core/roguelike/profile.ts';
-import { bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests } from './core/roguelike/zones.ts';
+import { bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
 import { acceptContract, abandonContract, claimContract, evaluateContracts } from './core/roguelike/contracts.ts';
 import {
   buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
   healUnitInBarracks, sellStashItem, settleRaidToProfile, unequipToStash, unlockUnitWithPermit,
 } from './core/roguelike/stash.ts';
-import { exportRogueCode, restoreRogueBackup, loadRogueProgress, storeRogueProgress, type RogueProgress } from './storage/rogue.ts';
+import { clearRogueProgress, exportRogueCode, restoreRogueBackup, loadRogueProgress, storeRogueProgress, type RogueProgress } from './storage/rogue.ts';
 import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
 import { itemById, maxHpWithGear, starterKit } from './core/roguelike/items.ts';
@@ -6563,7 +6561,7 @@ function readRogueProgress(): RogueProgress | null {
   try {
     return loadRogueProgress(localStorage);
   } catch {
-    toast('无法读取肉鸽存档');
+    toast('无法读取远征搜掠存档');
     return null;
   }
 }
@@ -6573,7 +6571,7 @@ function writeRogueProgress(progress: RogueProgress): boolean {
     storeRogueProgress(localStorage, progress);
     return true;
   } catch {
-    toast('无法保存肉鸽进度，请检查浏览器存储空间后重试');
+    toast('无法保存远征搜掠进度，请检查浏览器存储空间后重试');
     return false;
   }
 }
@@ -6583,7 +6581,7 @@ function rogueSave(): boolean {
   const saved = readRogueProgress();
   if (!saved) return false;
   if (saved.run?.seed !== rogue.run.seed || saved.run.node > rogue.run.node) {
-    toast('肉鸽进度已在另一个页面更新，请重新打开');
+    toast('远征搜掠进度已在另一个页面更新，请重新打开');
     return false;
   }
   return writeRogueProgress({ ...saved, run: rogue.run });
@@ -6602,24 +6600,40 @@ function rogueCtx() {
   };
 }
 
-function startFreshRun(allowRestart: boolean): void {
+function hardResetRogue(): boolean {
   const saved = readRogueProgress();
-  if (!saved || saved.run) {
-    if (saved?.run) openRoguelike();
-    else showRunPanel();
-    return;
+  if (!saved) return false;
+  if (saved.run && saved.run.seed !== rogue?.run.seed) {
+    toast('另一页已开启新战局，请重新打开远征营地');
+    return false;
   }
-  const taken = withdrawProfile(saved.profile);
-  const run = newRun(randomSeed(), { allowRestart });
-  run.gold = taken.gold;
-  run.keys = taken.keys;
-  if (writeRogueProgress({ profile: taken.profile, run })) {
-    rogue = { run, snap: initRunner(), settled: false };
-    if (taken.gold > 0 || taken.keys > 0) {
-      toast(`从仓库带出 ${taken.gold} 金${taken.keys > 0 ? `、${taken.keys} 把钥匙` : ''}`);
+  try {
+    clearRogueProgress(localStorage);
+  } catch {
+    toast('无法清空远征搜掠进度，请检查浏览器存储权限');
+    return false;
+  }
+  rogue = null;
+  syncRogueHud();
+  // 同一存档槽也可能是普通对局，只有搜打撤棋盘需要退出。
+  if (!room && !replay && isSaveScope(null)) {
+    const match = loadMatch();
+    if (match?.lootOwner === 'A') {
+      clearMatch();
+      hasRealSave = false;
+    }
+    if (state.lootOwner === 'A') {
+      suspendSaves(true);
+      replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
+      undoStack = [];
+      undoLogMarks = [];
+      clearSelection();
+      resetRecorder();
+      render();
     }
   }
-  showRunPanel();
+  openRoguelike();
+  return true;
 }
 
 function openRoguelike(): void {
@@ -6647,47 +6661,37 @@ function showRunPanel(): void {
       const saved = readRogueProgress();
       return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
     };
-    openRunPanel({
-      base: {
-        profile,
-        change(action) {
-          const saved = current();
-          if (!saved) return null;
-          const next = changeBase(saved.profile, action);
-          if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
-          const fresh = readRogueProgress();
-          if (!fresh) return null;
-          expected = JSON.stringify(fresh.profile);
-          return fresh.profile;
-        },
-        start: (id, squad) => !!current() && startZoneRaid(id, squad),
-        exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
-        replace(target) {
-          if (!current()) return false;
-          try {
-            if (target === 'backup') {
-              if (!restoreRogueBackup(localStorage)) return false;
-            } else {
-              const next = target === 'reset' ? { profile: emptyProfile(), run: null } : target;
-              if (next.run?.activeRaid) {
-                const board = importMatch(next.run.activeRaid.matchSnapshot ?? '');
-                if (!board || !matchesRaid(board, next.run)) return false;
-              }
-              if (!writeRogueProgress(next)) return false;
-            }
-            openRoguelike();
-            return true;
-          } catch { return false; }
-        },
-      },
-      run: newRun(randomSeed(), { allowRestart: true }),
-      fresh: true,
-      stageNo: 1,
-      total: SLICE_STAGES.length,
-      stageTitle: '还没开始：选一档新开一局',
-      onStart: () => {},
+    openBase({
+      onHardReset: () => !!current() && hardResetRogue(),
       profile,
-      onNewRun: startFreshRun,
+      change(action) {
+        const saved = current();
+        if (!saved) return null;
+        const next = changeBase(saved.profile, action);
+        if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+        const fresh = readRogueProgress();
+        if (!fresh) return null;
+        expected = JSON.stringify(fresh.profile);
+        return fresh.profile;
+      },
+      start: (id, squad) => !!current() && startZoneRaid(id, squad),
+      exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
+      replace(target) {
+        if (!current()) return false;
+        try {
+          if (target === 'backup') {
+            if (!restoreRogueBackup(localStorage)) return false;
+          } else {
+            if (target.run?.activeRaid) {
+              const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
+              if (!board || !matchesRaid(board, target.run)) return false;
+            }
+            if (!writeRogueProgress(target)) return false;
+          }
+          openRoguelike();
+          return true;
+        } catch { return false; }
+      },
       onClose: () => showTitle(),
     });
     return;
@@ -6703,7 +6707,7 @@ function showRunPanel(): void {
     stageTitle: `${actLabel(rogue.run.node)} · ${st.level.name}${isBossStage(rogue.run.node) ? ' · BOSS' : ''}`,
     onStart: playing ? () => {} : startRogueStage,
     profile,
-    onNewRun: startFreshRun,
+    onHardReset: hardResetRogue,
     onAbandon: rogue.run.zoneId ? undefined : () => {
       if (archiveRun('abandon')) {
         rogue = null;
@@ -6805,7 +6809,8 @@ function startRogueStage(): void {
   // 只有玩家能开箱/捡东西：敌人路过不开箱（2026-11-29）
   state.lootOwner = 'A';
   // 钥匙跨关保留（2026-11-29）：上锁箱要 1 把，一档箱有三成半概率爆
-  state.lootKeys = rogue.run.keys ?? 0;
+  const scenario = zone && zoneScenario(zone, rogue.run.seed);
+  state.lootKeys = (rogue.run.keys ?? 0) + (scenario?.mutator.bonusKeys ?? 0);
   /*
    * 箱子（2026-11-29）：越往后的关卡越多。
    * 第 0 关 3 个，之后每关 +1，封顶 6——再多的话"要不要去搜"就变成"全搜一遍"。
@@ -6967,7 +6972,7 @@ function startRogueStage(): void {
   hasRealSave = true;
   render();
   focusOpeningCamera();
-  toast(zone ? `出勤 · ${zone.name}` : `肉鸽 第 ${rogue.run.node + 1}/${SLICE_STAGES.length} 关：${st.level.name}`);
+  toast(zone && scenario ? `出勤 · ${zone.name}（${scenario.biome.name} · ${scenario.mutator.name}）` : `远征搜掠 第 ${rogue.run.node + 1}/${SLICE_STAGES.length} 关：${st.level.name}`);
   syncRogueHud();
   kickAiIfNeeded();
 }
@@ -7343,15 +7348,24 @@ function syncRogueHud(): void {
     evac.className = 'btn btn-sm rogue-evac';
     evac.setAttribute('data-rogue-evac', '');
     strip.appendChild(evac);
+    strip.appendChild(hardResetButton(hardResetRogue));
   }
   const ready = evacReadiness(state, rogueCtx().playerSeat);
   // 按钮上直接写"带得走几个"，比事后结算才知道强
   const zone = zoneById(rogue.run.zoneId);
-  const name = zone?.name ?? `肉鸽 ${Math.min(rogue.run.node + 1, total)}/${total}`;
+  const name = zone?.name ?? `远征搜掠 ${Math.min(rogue.run.node + 1, total)}/${total}`;
   const accepted = zone ? rogue.contracts?.filter(c => c.accepted) ?? [] : [];
   const pending = accepted.length ? evaluateContracts(accepted, settleStage(state, rogue.snap, rogueCtx()).summary) : [];
   const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
   el.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
+  if (zone) {
+    const { biome, mutator } = zoneScenario(zone, rogue.run.seed);
+    const chip = document.createElement('span');
+    chip.className = 'rogue-chip';
+    chip.textContent = `${biome.name} · ${mutator.name}`;
+    chip.title = mutator.description;
+    el.prepend(chip, ' ');
+  }
   el.title = '委托按当前回城人员预估，撤离时结算。点击查看出勤与存档。';
   evac.textContent = `撤离（带走 ${ready.carried} / 丢下 ${ready.lost}）${ready.ok ? '' : ' · ' + ready.reason}`;
   evac.title = ready.ok ? '把城里的兵带回，立刻结算这一关' : ready.reason;
@@ -7378,7 +7392,7 @@ function archiveRun(ending: RunEnding): boolean {
   if (!saved) return false;
   if (!saved.run) return true;
   if (saved.run.seed !== rogue.run.seed || saved.run.node > rogue.run.node) {
-    toast('肉鸽进度已在另一个页面更新，请重新打开');
+    toast('远征搜掠进度已在另一个页面更新，请重新打开');
     return false;
   }
   const before = saved.profile;

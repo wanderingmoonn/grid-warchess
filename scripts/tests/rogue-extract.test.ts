@@ -5,13 +5,13 @@ import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { expForRank } from '../../src/core/cultivation/progression.ts';
 import { expProgress, raidExp, rankFromExp, registerRankGearVariant } from '../../src/core/roguelike/exp.ts';
 import {
-  gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
+  ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, registerGearVariant, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
 } from '../../src/core/roguelike/items.ts';
 import { aiNextAction } from '../../src/core/ai.ts';
 import { claimedOf } from '../../src/core/unit-ai-turn.ts';
 import { applyAction } from '../../src/core/rules.ts';
 import { earthTiles } from '../../src/core/query.ts';
-import { bindZoneAiAnchors, EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests } from '../../src/core/roguelike/zones.ts';
+import { bindZoneAiAnchors, EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests, zoneScenario } from '../../src/core/roguelike/zones.ts';
 import {
   abandonContract, acceptContract, claimContract, ESCORT_SEAL, evaluateContracts, generateInitialContracts,
 } from '../../src/core/roguelike/contracts.ts';
@@ -26,6 +26,9 @@ import {
   exportRogueCode, importRogueCode, loadRogueProgress, restoreRogueBackup, ROGUE_BACKUP_KEY,
   ROGUE_PROGRESS_KEY, storeRogueProgress,
 } from '../../src/storage/rogue.ts';
+
+import { compileUnits } from '../../src/core/roguelike/compile.ts';
+import { hasAngledUnitArt, resolveAngledUnitArt } from '../../src/ui/angled-units.ts';
 
 const permit = makePermitId('knight');
 function base(count = 2) {
@@ -42,6 +45,39 @@ function memory() {
     setItem: (key: string, value: string) => { data.set(key, value); },
   };
 }
+
+test('等级、装备与旧档派生兵种沿用基础微缩模型', () => {
+  const base = { ...UNIT_TYPES, ...compileUnits({ militia: 6 }) };
+  const geared = registerGearVariant(base, 'militia', ['mail']);
+  const { types, id } = registerRankGearVariant(base, 'militia', 2, ['sword', 'leather']);
+  for (const type of [geared, 'militia~L1', 'militia~R2', id]) {
+    assert.equal(types[type].artId, 'militia');
+    assert.ok(hasAngledUnitArt(types[type].artId!));
+    assert.equal(resolveAngledUnitArt(type), 'militia');
+    assert.ok(hasAngledUnitArt(resolveAngledUnitArt(type)));
+  }
+  assert.equal(resolveAngledUnitArt(id, 'militia~R2'), 'militia');
+  assert.equal(resolveAngledUnitArt('militia~L2#g:spear'), 'militia');
+  const alias = registerRankGearVariant({ alias: { ...UNIT_TYPES.militia, id: 'alias', artId: 'militia' } }, 'alias', 1, ['mail']);
+  assert.equal(alias.types[alias.id].artId, 'militia');
+});
+
+test('物品说明覆盖全部装备、许可、押运封条，汇总只算同类最优', () => {
+  assert.equal(Object.keys(ITEMS).length, 36);
+  for (const [id, def] of Object.entries(ITEMS)) {
+    assert.ok(itemEffectText(id).length > 0, `装备 ${id} 必须有属性说明`);
+    assert.ok(itemPrice(id) > 0, `装备 ${id} 必须有售价`);
+    assert.equal(itemEffectText(id), gearBonusText(def));
+  }
+  assert.equal(itemEffectText('sword'), '攻+3');
+  assert.equal(itemEffectText('musket'), '攻+9 · 射+1');
+  assert.equal(itemEffectText('sovereign_blade'), '攻+20 · 甲+3 · 血+10');
+  assert.equal(itemEffectText('titan_bulwark'), '甲+15 · 血+34');
+  assert.equal(itemEffectText('command_seal'), '攻+10 · 甲+5 · 血+18 · 射+1 · 视+2');
+  assert.equal(itemEffectText(permit), '占1格 · 回基地解锁兵种');
+  assert.equal(itemEffectText(ESCORT_SEAL), '押运物资 · 占1格，带回完成押运委托');
+  assert.equal(gearBonusText(gearBonus(['sword', 'spear', 'mail'])), '攻+5 · 甲+4 · 血+8');
+});
 
 test('经验按兵按档计数，深区与撤离只在最后取整', () => {
   const a = { tier: 1 as const, deep: false };
@@ -77,6 +113,71 @@ test('许可不叠加属性、不自动出售、支持重复带回', () => {
   assert.deepEqual(result.keep, ['sword', null, null]);
 });
 
+test('五档装备、许可、时代池与宝箱池', () => {
+  assert.deepEqual(['ration', 'spear', 'compass', 'carbine', 'war_banner'].map(id => rarityLabel(id)),
+    ['普通', '精良', '稀有', '史诗', '传说']);
+  assert.deepEqual([null, undefined, 'unknown', 'binocular', ESCORT_SEAL].map(itemRarity), [1, 1, 1, 1, 4]);
+  assert.deepEqual(['militia', 'knight', 'mortar', 'mg', 'tank'].map(id => itemRarity(makePermitId(id))), [2, 3, 4, 5, 5]);
+  assert.deepEqual(['carbine', 'rail_barrel', 'composite', 'aegis_plate', 'compass', 'field_radio', 'war_banner'].map(itemPrice),
+    [340, 540, 480, 720, 220, 380, 640]);
+  for (let era = 1; era <= 6; era++) {
+    const pool = new Set(Object.keys(ITEMS).filter(id => itemRarity(id) <= era && (era < 4 || itemRarity(id) >= 2)));
+    assert.deepEqual(new Set(Array.from({ length: 40 }, (_, i) => lootForEra(era, i / 40))), pool);
+    for (const def of Object.values(UNIT_TYPES).filter(u => u.era === era)) {
+      for (let i = 0; i < 10; i++) assert.ok(pool.has(lootForType(def, i / 10)));
+    }
+  }
+  const tiers = new Set(Array.from({ length: 30 }, (_, i) => itemRarity(lootFrom('chest:3', undefined, i / 30))));
+  assert.deepEqual(tiers, new Set([2, 3, 4, 5]));
+});
+
+test('同一兵同一格的战区结算随种子变化，同种子重放一致', () => {
+  const z = EXTRACT_ZONES[4];
+  const s = createMatch({ ...DEFAULT_CONFIG, level: buildZoneLevel(z, 1), extractZoneId: z.id }, 1);
+  const { x, y } = s.cities[0];
+  s.units = [{ ...s.units[0], owner: 'A', id: 'fixed', x, y }];
+  s.picked = [{ unitId: 'fixed', fromType: 'chest:1' }];
+  const draw = (seed: number) => {
+    const run = newRun(seed, { allowRestart: false, totalStages: 1 });
+    run.zoneId = z.id;
+    const r = settleStage(s, initRunner(), { run, stageIndex: 0, expectedTurns: 12, evacTurns: 2, playerSeat: 'A' });
+    return r.taken[0].gear!.find(Boolean);
+  };
+  assert.equal(draw(1), draw(1));
+  const results = new Set(Array.from({ length: 60 }, (_, i) => itemRarity(draw(i + 1))));
+  assert.deepEqual(results, new Set([2, 3, 4, 5]));
+});
+
+test('六种地貌、五种局势、四面出生，所有陆地、箱子、守军连通', () => {
+  for (const z of EXTRACT_ZONES) {
+    const scenarios = Array.from({ length: 64 }, (_, i) => zoneScenario(z, i));
+    assert.equal(new Set(scenarios.map(s => s.biome.id)).size, 6);
+    assert.equal(new Set(scenarios.map(s => s.mutator.id)).size, 5);
+    assert.equal(new Set(scenarios.map(s => s.spawnEdge)).size, 4);
+    scenarios.forEach(({ cityPos, mutator }, seed) => {
+      const level = buildZoneLevel(z, seed);
+      const n = z.size;
+      const rows = level.map.rows;
+      const key = (p: { x: number; y: number }) => p.y * n + p.x;
+      const seen = new Set([key(cityPos)]);
+      for (const i of seen) {
+        const x = i % n, y = Math.floor(i / n);
+        for (const [a, b] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+          if ('.fh='.includes(rows[b]?.[a] ?? '?')) seen.add(b * n + a);
+        }
+      }
+      assert.equal(seen.size, rows.join('').replace(/[~^]/g, '').length);
+      const s = createMatch({ ...DEFAULT_CONFIG, level, citySize: seed % 2 ? 2 : 3 }, seed);
+      const boxes = zoneChests(s, z, seed);
+      assert.equal(boxes.length, z.chestCount + mutator.chestDelta);
+      assert.deepEqual(boxes, zoneChests(s, z, seed));
+      const all = [...boxes, ...s.units].map(key);
+      assert.equal(new Set(all).size, all.length);
+      assert.ok(all.every(i => seen.has(i) && rows[Math.floor(i / n)][i % n] === '.'));
+    });
+  }
+});
+
 test('五个战区通过关卡校验，实建对局只有对应时代的守军', () => {
   assert.deepEqual(EXTRACT_ZONES.map(z => z.size), [16, 18, 20, 24, 32]);
   for (const z of EXTRACT_ZONES) {
@@ -90,7 +191,7 @@ test('五个战区通过关卡校验，实建对局只有对应时代的守军',
     assert.ok(s.cities.some(c => c.owner === 'A'));
     assert.ok(s.units.length && s.units.every(u => u.owner === 'B' && s.unitTypes[u.type].era === z.era));
     const chests = zoneChests(s, z, 37);
-    assert.equal(chests.length, z.era + 3);
+    assert.equal(chests.length, z.chestCount + zoneScenario(z, 37).mutator.chestDelta);
     assert.equal(new Set(chests.map(c => [c.x, c.y].join())).size, chests.length);
     assert.ok(z.permitPool.every(type => UNIT_TYPES[type].era === z.era));
   }
@@ -219,11 +320,13 @@ test('战场绑定同型老兵、深区开箱、满格、阵亡、抚恤与新�
   ];
   const ctx = { run, stageIndex: 0, expectedTurns: 12, evacTurns: 2, playerSeat: 'A' as const };
   const prev = structuredClone(s);
-  s.units[0].x = 15;
+  s.units[0].x = city.x < 8 ? 15 : 0;
+  s.units[0].y = city.y < 8 ? 15 : 0;
   s.picked = [{ unitId: 'old', fromType: 'chest:3' }, { unitId: 'old', fromType: permit },
     { unitId: 'lost', fromType: 'chest:2' }, { unitId: 'new', fromType: 'sword' }, { unitId: 'new', fromType: 'spear' }];
   run.activeRaid = updateActiveRaid(prev, s, initRunner(), ctx);
   s.units[0].x = city.x;
+  s.units[0].y = city.y;
   const r = settleStage(s, initRunner(), ctx);
   assert.equal(r.expGainByUid[ids[1]], 23);
   assert.equal(r.expGainByUid[ids[0]], 0);
@@ -306,13 +409,14 @@ test('备份保留上次有效档，主档损坏可恢复，写入失败不动�
 
 function watch(profile: string, foeX?: number, turn = 2, x = 7) {
   const level = buildZoneLevel(EXTRACT_ZONES[0], 37);
+  level.map.citiesA = [{ x: 2, y: 7 }];
   level.map.rows = Array(16).fill('.'.repeat(16));
   const s = createMatch({ ...DEFAULT_CONFIG, level }, 37);
   // AI 始终按视野裁剪，扩大测试兵视野，区分“出圈”和“消失”。
   s.unitTypes = { ...s.unitTypes, militia: { ...s.unitTypes.militia, vision: 10 } };
   s.current = 'B';
   s.turn = turn;
-  const guard = { ...s.units[0], x, y: 8, moved: false, acted: false, custom: {
+  const guard = { ...s.units[0], type: 'militia', x, y: 8, moved: false, acted: false, custom: {
     unitAiProfile: profile, unitAiAutonomy: 1, aiHome: { x: 7, y: 8 }, aiLeash: 2, aiPatrolTo: { x: 11, y: 8 },
   } };
   s.units = [guard];
@@ -360,14 +464,24 @@ test('巡逻：同局面可复现，按交棒次数折返，近敌拦截、远�
   assert.deepEqual(aiNextAction(watch('core:patrol', 1)), outward);
 });
 
-test('五区实建：两种接管、合法锚点及双走廊', () => {
+test('湿地狭岸的巡逻兵均有可达终点', () => {
+  const z = EXTRACT_ZONES[2];
+  const s = createMatch({ ...DEFAULT_CONFIG, level: buildZoneLevel(z, 165), citySize: 3 }, 165);
+  s.chests = zoneChests(s, z, 165);
+  bindZoneAiAnchors(s, z);
+  for (const u of s.units.filter(u => u.custom?.unitAiProfile === 'core:patrol')) {
+    assert.notDeepEqual(u.custom!.aiHome, u.custom!.aiPatrolTo);
+  }
+});
+
+test('五区实建：两种接管、合法锚点及巡逻距离', () => {
   for (const zone of EXTRACT_ZONES) {
     const checked = validateLevel(buildZoneLevel(zone, 41));
     if (!checked.ok) throw Error(checked.errors.join());
     const s = createMatch({ ...DEFAULT_CONFIG, level: checked.level }, 41);
     s.chests = zoneChests(s, zone, 41);
     bindZoneAiAnchors(s, zone);
-    const lanes = new Set<number>();
+    const lanes = new Set<string>();
     let guards = 0;
     for (const u of s.units) {
       const { unitAiProfile, unitAiAutonomy, aiHome, aiPatrolTo, aiLeash } = u.custom!;
@@ -376,7 +490,9 @@ test('五区实建：两种接管、合法锚点及双走廊', () => {
       const end = aiPatrolTo as typeof home;
       assert.ok(Math.abs(home.x - u.x) + Math.abs(home.y - u.y) <= Number(aiLeash));
       if (unitAiProfile === 'core:patrol') {
-        lanes.add(home.x);
+        lanes.add([home.x, home.y].join());
+        const length = Math.abs(end.x - home.x) + Math.abs(end.y - home.y);
+        assert.ok(length >= 4 && length <= 8);
         assert.notDeepEqual(home, end);
       } else {
         assert.equal(unitAiProfile, 'core:sentry');
@@ -388,7 +504,7 @@ test('五区实建：两种接管、合法锚点及双走廊', () => {
       }
     }
     assert.ok(guards > 0);
-    assert.equal(lanes.size, zone.era >= 3 ? 2 : 1);
+    assert.equal(lanes.size, (zone.era >= 3 ? 2 : 1) + zoneScenario(zone, 41).mutator.patrolDelta);
   }
 });
 

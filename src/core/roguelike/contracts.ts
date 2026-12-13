@@ -3,7 +3,7 @@ import { rankFromExp } from './exp.ts';
 import { makePermitId } from './items.ts';
 
 export const MAX_CONTRACTS = 3;
-export const ESCORT_SEAL = 'cargo:seal';
+export { ESCORT_SEAL } from './items.ts';
 
 export interface ContractDef {
   kind: 'procure' | 'recon' | 'eliminate' | 'escort';

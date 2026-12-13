@@ -10,7 +10,7 @@ import { placeGuards } from '../src/core/roguelike/loot-spots.ts';
 import { emptyProfile } from '../src/core/roguelike/profile.ts';
 import { bindRosterUnit, evacReadiness, initRunner, settleStage, updateActiveRaid } from '../src/core/roguelike/runner.ts';
 import { createBarracksUnit, deploySquadForRaid } from '../src/core/roguelike/stash.ts';
-import { bindZoneAiAnchors, buildZoneLevel, EXTRACT_ZONES, zoneChests, type ExtractZone } from '../src/core/roguelike/zones.ts';
+import { bindZoneAiAnchors, buildZoneLevel, EXTRACT_ZONES, zoneChests, zoneScenario, zoneDistances, zonePassable, type ExtractZone } from '../src/core/roguelike/zones.ts';
 
 type Point = { x: number; y: number };
 const dist = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -20,9 +20,12 @@ function lootAction(s: GameState): Action | null {
   const targets = (s.chests ?? []).filter(c => c.tier === 1 || s.lootKeys);
   const retreat = (s.picked?.length ?? 0) >= 2 || u.hp <= s.unitTypes[u.type].maxHp / 2 || !targets.length;
   const goals = retreat ? cityTiles(s.cities[0]) : targets;
-  const score = (p: Point) => Math.min(...goals.map(g => dist(p, g)));
+  const w = earthW(s);
+  const pass = zonePassable(s);
+  const blocked = new Set(s.units.filter(v => v.owner === 'B').map(v => v.y * w + v.x));
+  const steps = zoneDistances(w, goals.filter(g => !blocked.has(g.y * w + g.x)), i => pass(i) && !blocked.has(i));
+  const score = (p: Point) => steps[p.y * w + p.x];
   if (!u.moved) {
-    const w = earthW(s);
     const best = [...reachableTiles(s, u)].map(([k, cost]) => ({ x: k % w, y: Math.floor(k / w), cost }))
       .sort((a, b) => score(a) - score(b) || a.cost - b.cost || a.y - b.y || a.x - b.x)[0];
     if (best && score(best) < score(u)) return { type: 'MOVE', unitId: u.id, x: best.x, y: best.y };
@@ -44,7 +47,7 @@ function raid(zone: ExtractZone, seed: number) {
     extractZoneId: zone.id, noIncome: true, citySize: 2 }, seed);
   s.drops = [];
   s.lootOwner = 'A';
-  s.lootKeys = run.keys;
+  s.lootKeys = (run.keys ?? 0) + zoneScenario(zone, seed).mutator.bonusKeys;
   s.chests = zoneChests(s, zone, seed);
   for (const g of placeGuards(s, s.chests, zone.era)) {
     s.units.push({ ...g, id: 'u' + s.nextUnitSeq++, owner: 'B', hp: s.unitTypes[g.type].maxHp,
@@ -104,11 +107,19 @@ function raid(zone: ExtractZone, seed: number) {
 
 const rows = EXTRACT_ZONES.map(zone => {
   const games = Array.from({ length: 24 }, (_, i) => raid(zone, 101 + i));
+  const scenarios = games.map((_, i) => zoneScenario(zone, 101 + i));
   const mean = (get: (g: typeof games[number]) => number) => games.reduce((n, g) => n + get(g), 0) / games.length;
   const percent = (n: number) => (100 * n).toFixed(1) + '%';
   const timeouts = games.filter(g => g.timeout).length;
-  if (timeouts || games.some(g => !g.safe || !g.patrolMoves)) process.exitCode = 1;
+  games.forEach((g, i) => {
+    if (g.timeout || !g.safe || !g.patrolMoves) {
+      console.error(zone.id, 101 + i, g);
+      process.exitCode = 1;
+    }
+  });
   return { 战区: 'E' + zone.era, 尺寸: zone.size + '×' + zone.size, 局数: games.length,
+    地貌数: new Set(scenarios.map(s => s.biome.id)).size, 局势数: new Set(scenarios.map(s => s.mutator.id)).size,
+    最少巡逻移动: Math.min(...games.map(g => g.patrolMoves)),
     平均回合: mean(g => g.turns).toFixed(2), 撤离率: percent(mean(g => g.success)),
     平均带出: mean(g => g.loot).toFixed(2), 平均个体经验: mean(g => g.exp).toFixed(2),
     守点未越绳: percent(mean(g => Number(g.safe))), 场均巡逻移动: mean(g => g.patrolMoves).toFixed(2), 超时: timeouts };

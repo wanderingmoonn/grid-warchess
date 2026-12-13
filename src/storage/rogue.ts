@@ -18,6 +18,11 @@ function decode(profileRaw: string | null, runRaw: string | null): RogueProgress
   return { profile, run };
 }
 
+// 不经普通写档的备份步骤，存储已满时也能清档。最后移除主档，避免回落到旧键。
+export function clearRogueProgress(storage: Pick<Storage, 'removeItem'>): void {
+  for (const key of [ROGUE_BACKUP_KEY, PROFILE_KEY, RUN_KEY, ROGUE_PROGRESS_KEY]) storage.removeItem(key);
+}
+
 export function loadRogueProgress(storage: StorageAccess): RogueProgress {
   const raw = storage.getItem(ROGUE_PROGRESS_KEY);
   if (raw === null) return decode(storage.getItem(PROFILE_KEY), storage.getItem(RUN_KEY));

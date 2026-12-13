@@ -48,7 +48,7 @@ export function registerRankGearVariant(
   if (ranked !== type) {
     const bonus = rankStatBonus(level);
     types[ranked] = {
-      ...def, id: ranked, name: def.name + ' Lv.' + level,
+      ...def, id: ranked, artId: def.artId ?? def.id, name: def.name + ' Lv.' + level,
       atk: def.atk + bonus.atk, maxHp: Math.round(def.maxHp * (1 + bonus.maxHpPct)),
     };
   }

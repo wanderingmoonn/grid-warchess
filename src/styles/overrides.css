@@ -3454,6 +3454,41 @@ button.chapter-node.is-done.active {
   background: var(--panel);
   font-size: var(--fs-sm);
 }
+.rb-effect {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.rb-card > strong.rb-effect {
+  align-self: flex-start;
+  padding: 3px 8px;
+  background: var(--a-soft);
+  border-radius: 6px;
+}
+.rb-slots .btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  height: auto;
+  gap: 2px;
+}
+.rb-slots > *, .rb-card .btn, .rogue-bill, #rogue-strip .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  height: auto;
+}
+.rb-pack .rb-slots { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
+.rogue-panel .modal-foot, .rogue-unit, .rogue-slots { flex-wrap: wrap; }
+.rogue-panel .rb-reset, #rogue-strip .rb-reset { border-color: var(--danger-ring); }
+.rogue-panel .rb-reset.is-armed, #rogue-strip .rb-reset.is-armed {
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--danger-strong);
+  font-weight: 700;
+}
 .rb-pack { margin-block: 8px; }
 .rb-pack .rb-slots { margin-top: 4px; }
 .rb-feedback:not(:empty) { padding: 8px 16px; background: var(--a-soft); }
@@ -3519,4 +3554,34 @@ button.chapter-node.is-done.active {
   }
   .rogue-base .rogue-chip { padding: 3px 7px; font-size: var(--fs-sm); }
   .rogue-base .rb-slots .btn { padding-inline: 3px; }
+}
+
+[data-rarity="1"] { --rar: var(--rar-1); --rar-bg: var(--rar-1-bg); --rar-bd: var(--rar-1-bd); }
+[data-rarity="2"] { --rar: var(--rar-2); --rar-bg: var(--rar-2-bg); --rar-bd: var(--rar-2-bd); }
+[data-rarity="3"] { --rar: var(--rar-3); --rar-bg: var(--rar-3-bg); --rar-bd: var(--rar-3-bd); }
+[data-rarity="4"] { --rar: var(--rar-4); --rar-bg: var(--rar-4-bg); --rar-bd: var(--rar-4-bd); }
+[data-rarity="5"] { --rar: var(--rar-5); --rar-bg: var(--rar-5-bg); --rar-bd: var(--rar-5-bd); }
+.rb-rarity, .rb-loot-tag[data-rarity] {
+  display: inline-block;
+  background: var(--rar-bg);
+  color: var(--rar);
+  border: 1px solid var(--rar-bd);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.rb-rarity { font-size: var(--fs-xs); font-weight: 700; }
+.rb-loot-tag .rb-rarity { border: 0; padding: 0; }
+.rb-slots > [data-rarity] {
+  border-color: var(--rar-bd);
+  border-left: 3px solid var(--rar);
+  background: var(--rar-bg);
+  color: var(--rar);
+}
+.rb-card[data-rarity] {
+  border-color: var(--rar-bd);
+  border-left: 4px solid var(--rar);
+}
+.rb-card[data-rarity] strong.rb-effect {
+  background: var(--rar-bg);
+  color: var(--rar);
 }
