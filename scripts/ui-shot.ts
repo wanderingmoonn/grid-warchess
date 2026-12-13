@@ -309,8 +309,8 @@ async function evaluate(expression: string) {
  * 坐标口径见调用处的说明：`of()` 给的是格心，角点要从 `x - 0.5` 起算。
  * 用普通字符串而不是模板字符串——里面 [] 和 ${} 太多，之前拼错过一次。
  */
-const FIT_DRAW = `(() => {
-  var cells = [[2,8],[4,8],[6,8],[8,8]];
+const FIT_DRAW = (cells = '[[2,8],[4,8],[6,8],[8,8]]') => `(() => {
+  var cells = ${cells};
   var cv = document.querySelector('.angled-board');
   var pt = window.__boardPoint;
   if (!cv || !pt) return 'no canvas/point';
@@ -1399,6 +1399,142 @@ if (ARGS.includes('angled')) {
       console.log('[cultivation] 摆了', ids.length * 2, '个修士 @', baseX, baseY, '/', baseX, baseY + 1);
     }
   }
+  /*
+   * `darkturmoil` 这一档（2026-12-13）：黑暗动乱扩展包的美术视图。
+   *
+   * 为什么和 `cultivation` 分成两个分支、而不是在那边加一个后缀：
+   * 两边的 `add()` 差得太多——修士要 `custom.rank`（境界），怪不要；
+   * 怪要 `owner: 'B'`（它们是敌人那一侧），修士是 `'A'`。
+   * 混在一个分支里，`add` 会长出七八个可选参数，谁都不敢动。
+   *
+   * ⚠️ 两个包**必须同时开**：主线关卡就是
+   * `require: ['cultivation', 'dark-turmoil']`，同场作战。
+   * 截图里没有修士，就检查不了"敌我分不分得开"——那是这个包的第一判据。
+   *
+   * 摆在 B 方（敌方），修士摆在 A 方（玩家），一眼看阵营。
+   */
+  if (ARGS.includes('darkturmoil')) {
+    const { createMatch: makeDT } = await import('../src/core/setup.ts');
+    const dt = makeDT(
+      { ...DEFAULT_CONFIG, expansionIds: ['cultivation', 'dark-turmoil'] },
+      20261213,
+    );
+    dt.fog = false;
+    dt.current = 'A';
+    scene.units = dt.units;
+    scene.cities = dt.cities;
+    scene.tiles = dt.tiles;
+    scene.w = dt.w;
+    scene.h = dt.h;
+    scene.unitTypes = dt.unitTypes;
+    /* 怪摆 B 方：它们是敌人。修士对照摆 A 方。 */
+    const add = (id: string, type: string, x: number, y: number, owner = 'B'): unknown => ({
+      id, type, owner, x, y,
+      hp: scene.unitTypes[type]?.maxHp ?? 20,
+      moved: false, acted: false, kills: 0,
+    });
+    /*
+     * `empty`：抹平地形。**必须写在所有档位之前**——修真那档就是因为塞在
+     * 某个分支里，别的档全没清（2026-12-12 踩过）。这里照抄它的位置。
+     */
+    /*
+     * `rollcall` 也要清场：点名图上有树、有城、有河，"影卫"会被树挡住一半，
+     * 那就没法数了。`empty` 或者 `rollcall` 都清（2026-12-13 撞上）。
+     */
+    if (ARGS.includes('empty') || ARGS.includes('rollcall')) {
+      scene.units = [];
+      scene.cities = [];
+      for (const tile of scene.tiles) {
+        tile.terrain = 'plain';
+        tile.cityId = null;
+        delete tile.bridge;
+      }
+    }
+    /*
+     * ⚠️ 坐标别放最下两行（斜俯视会把视野边缘裁掉，修真那档白查过三轮）。
+     * 12×12 图，用 2~9 行。列距 2 格：怪比人宽，贴着摆会互相盖住轮廓。
+     */
+    const placed: unknown[] = [];
+    const add2 = (id: string, type: string, x: number, y: number, owner = 'B'): void => {
+      placed.push(add(id, type, x, y, owner));
+    };
+    /*
+     * ⚠️ **列距至少 3 格**。白卡片（没有美术时的兜底）本身约 1.5 格宽，
+     * 列距 2 格时"影卫"和"号卫"会叠在一起看不出谁是谁（2026-12-13 撞上）。
+     * 有美术之后卡片换成真实模型，间距可以再收——但现在收不得。
+     */
+    const COL_GAP = 3;
+    const ROW_GAP = 2;
+    const drop = (list: ReadonlyArray<string>, baseX: number, baseY: number, cols: number): void => {
+      for (let i = 0; i < list.length; i += 1) {
+        add2(`dt-${list[i]}`, list[i]!, baseX + (i % cols) * COL_GAP, baseY + Math.floor(i / cols) * ROW_GAP);
+      }
+    };
+    const SHADOWS = ['shadow-beast', 'shade', 'shadow-lord'];
+    const BLOOD = ['blood-pool', 'flesh', 'blood-core'];
+    const BONES = ['bone-skeleton', 'bone-corpse', 'bone-unnamed'];
+    const WEIRD = ['black-locust', 'black-cocoon', 'unnamable'];
+    const THRALLS = ['bronze-guard', 'puppet-wreck', 'shadow-guard', 'horn-guard', 'puppet-master', 'soul-hooker', 'blood-medic'];
+    const EMPEROR = ['corpse-emperor', 'mortal-immortal', 'slumber-site', 'imperial-stele', 'funerary-urn'];
+
+    if (ARGS.includes('shadows')) {
+      drop(SHADOWS, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 影系三件');
+    } else if (ARGS.includes('blood')) {
+      drop(BLOOD, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 血系三件');
+    } else if (ARGS.includes('bones')) {
+      drop(BONES, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 骨系三件');
+    } else if (ARGS.includes('weird')) {
+      drop(WEIRD, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 诡异系三件');
+    } else if (ARGS.includes('thralls')) {
+      drop(THRALLS, 2, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 卫系七件');
+    } else if (ARGS.includes('emperor')) {
+      drop(EMPEROR, 2, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 帝系五件');
+    } else if (ARGS.includes('rollcall')) {
+      /*
+       * 全兵种点名：27 个各摆一个，排成网格。
+       * **没画的是白底汉字牌**——这是清点的唯一可信办法
+       * （别信脚本里的 `have` 集合，修真包被它骗过好几版）。
+       *
+       * 下面再摆一排修士做对照：那是"敌我分不分得开"的检查。
+       */
+      const { DARK_TURMOIL_UNIT_IDS } = await import('../src/ui/dark-turmoil/index.ts');
+      /*
+       * 点名用 **3 列**：27 个 / 3 = 9 行，正好把 12×12 的图竖向铺满；
+       * 4 列时第 4 列的卡片会压到第 3 列（白卡片约 1.5 格宽，2026-12-13 撞上）。
+       */
+      const cols = 3;
+      for (let i = 0; i < DARK_TURMOIL_UNIT_IDS.length; i += 1) {
+        add2(`rc-${DARK_TURMOIL_UNIT_IDS[i]}`, DARK_TURMOIL_UNIT_IDS[i]!,
+          2 + (i % cols) * COL_GAP, 1 + Math.floor(i / cols));
+      }
+      /* 对照：五个修士，A 方，竖着摆最右一列（横向摆不下 5 个） */
+      ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator']
+        .forEach((t, i) => add2(`cmp-${t}`, t, 10, 1 + i * 2, 'A'));
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[rollcall] 摆了', DARK_TURMOIL_UNIT_IDS.length, '个黑暗动乱单位 + 5 个修士对照');
+      const missing = DARK_TURMOIL_UNIT_IDS.filter((t) => !scene.unitTypes[t]);
+      if (missing.length) console.log('  ⚠️ 兵种表里没有:', missing.join(', '));
+    } else {
+      /* 默认：三套血肉各一排。 */
+      drop(SHADOWS, 3, 2, 3);
+      drop(BLOOD, 3, 6, 3);
+      drop(BONES, 3, 9, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 默认：影 / 血 / 骨 各一排');
+    }
+  }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
   await goto(BASE + '?loadSave=1&view=angled&debug=point&artdebug=1' + theme);
@@ -1601,7 +1737,14 @@ if (ARGS.includes('angled')) {
         await sleep(320);
       }
       if (rot) console.log('[fitcheck] 已左转', rot, '次');
-      const res = await evaluate(FIT_DRAW);
+      /*
+       * 红框划哪几格：默认是 buildings 档那一排（y=8）。
+       * 黑暗动乱摆在 y=3，传它自己那一排，否则红框圈的是空草地（2026-12-13 撞上）。
+       */
+      const fitCells = ARGS.includes('darkturmoil') && ARGS.includes('empty')
+        ? '[[2,2],[4,2],[6,2],[8,2],[2,3],[4,3],[6,3]]'
+        : '[[2,8],[4,8],[6,8],[8,8]]';
+      const res = await evaluate(FIT_DRAW(fitCells));
       console.log('[fitcheck] 格子真实边界:', res);
       const fb = await evaluate(FIT_BOX);
       if (fb) await shot(`30-fitcheck${rot ? '-rot' + rot : ''}`, { ...(fb as { x: number; y: number; width: number; height: number }), scale: 6 });
@@ -1698,6 +1841,39 @@ if (ARGS.includes('angled')) {
       console.log('[workers] 特写框:', JSON.stringify(box));
       if (box) await shot('30-workers-closeup', { ...box, scale: 10 });
       else console.log('[workers] 拿不到坐标，特写跳过');
+    }
+    /*
+     * 黑暗动乱的近景：框住"这一档实际摆的那一排"。
+     *
+     * ⚠️ 不能靠 `FIT_DRAW` 的红框——它写死了四格 [[2,8],[4,8],[6,8],[8,8]]，
+     * 是给 buildings 档用的。黑暗动乱摆在 y=3 附近，红框根本圈不到
+     * （2026-12-13 第一次跑就撞上了，红框里只有草地）。
+     * 所以这里按**档位名**算各自的格子范围。
+     */
+    if (ARGS.includes('darkturmoil') && (ARGS.includes('shadows') || ARGS.includes('blood')
+      || ARGS.includes('bones') || ARGS.includes('weird'))) {
+      const scale = ARGS.includes('empty') ? 9 : 6;
+      const box = await evaluate(`(() => {
+        var a = window.__boardPoint.of(2, 2), b = window.__boardPoint.of(8, 4);
+        if (!a || !b) return null;
+        var pad = 40;
+        return { x: a.clientX - pad, y: a.clientY - pad - 40,
+                 width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                 height: Math.abs(b.clientY - a.clientY) + pad * 2 + 60 };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      if (box) await shot('30-darkturmoil-closeup', { ...box, scale });
+      else console.log('[darkturmoil] 拿不到坐标，特写跳过');
+    }
+    if (ARGS.includes('darkturmoil') && (ARGS.includes('thralls') || ARGS.includes('emperor'))) {
+      const box = await evaluate(`(() => {
+        var a = window.__boardPoint.of(1, 1), b = window.__boardPoint.of(9, 7);
+        if (!a || !b) return null;
+        var pad = 40;
+        return { x: a.clientX - pad, y: a.clientY - pad - 40,
+                 width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                 height: Math.abs(b.clientY - a.clientY) + pad * 2 + 60 };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      if (box) await shot('30-darkturmoil-closeup', { ...box, scale: 5 });
     }
   }
   const layers = () => evaluate(`(() => {

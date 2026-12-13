@@ -53,7 +53,7 @@
 
 | 步骤 | 要做什么 | 怎么算完 | 状态 |
 |---|---|---|---|
-| **0. 地基** | ①`scripts/ui-shot.ts` 加 `darkturmoil` 档位（6 个分组 + rollcall）②新建 `src/ui/dark-turmoil/` 目录 ③空白登记表 `index.ts`（27 个 id 全列上、画法填空）④色板文件 `palette.ts` | `npx tsx scripts/ui-shot.ts angled darkturmoil rollcall root=dist` 跑得出图，27 个位置都是白卡片、位置全对、没有漏到默认分支；`npm run test:ui` 绿 | **未完成** |
+| **0. 地基** | ①`scripts/ui-shot.ts` 加 `darkturmoil` 档位（6 个分组 + rollcall）②新建 `src/ui/dark-turmoil/` 目录 ③空白登记表 `index.ts`（27 个 id 全列上、画法填空）④色板文件 `palette.ts` | `npx tsx scripts/ui-shot.ts angled darkturmoil rollcall root=dist` 跑得出图，27 个位置都是白卡片、位置全对、没有漏到默认分支；`npm run test:ui` 绿 | **完成 2026-12-13** |
 | **1. 定调子** | 色板 + 笔法成型：描边更黑更硬、边缘"散"、线条"歪"。先拿骨系最低档 `骸骨` 当试笔件 | 截一张"修真修士 + 骸骨 + 蚀影"同框图，**一眼分得出敌我**；色板定稿写进本文档第六节 | **未完成** |
 | **2. 影系 3 件** | 蚀影（地）/ 暗影（空）/ 影主（空） | 半透明、边是散的；两个空中的环投下方且虚线、血条跟着主体；缩到 15 像素能分出三件 | **未完成** |
 | **3. 血系 3 件** | 淤血（滩）/ 血肉（块）/ 血核（核） | 三件**形态完全不同**（滩/块/核），不能都是"红色的东西"；淤血贴地不盖阵营环 | **未完成** |
@@ -243,3 +243,46 @@ npx tsx scripts/ui-shot.ts angled darkturmoil emperor  empty fitcheck root=dist
 | `src/ui/dark-turmoil/imperial.ts` | 帝系五件（**新建**） | 第 8 步 |
 | `src/ui/cultivation/parts.ts` | 人体零件 | 只 import，不改 |
 | `scripts/ui-shot.ts` | 截图 | 第 0 步加档位 |
+
+---
+
+## 八、完成记录（倒序）
+
+### 第 0 步 · 地基（2026-12-13）
+
+**做了什么**
+
+| 文件 | 内容 |
+|---|---|
+| `src/ui/dark-turmoil/palette.ts` | **新建**。六套色系（影/血/骨/诡异/眷属/青铜）+ 帝系黑金 + `EDGE` 描边 + `shade()` / `tone()` 两个调光函数 |
+| `src/ui/dark-turmoil/index.ts` | **新建**。27 个 id 全部登记，`paint` 全是 `null`（= 还没画），`registerDarkTurmoilArt()` 现在什么也不注册 |
+| `src/ui/board.ts` | 在修真那行的后面加了两行，**显式调用** `registerDarkTurmoilArt()` |
+| `scripts/ui-shot.ts` | 加 `darkturmoil` 档位：`rollcall` / `shadows` / `blood` / `bones` / `weird` / `thralls` / `emperor`，默认档摆影/血/骨三排 |
+
+**验收数字**
+
+* `npx tsc --noEmit` 干净。
+* `npm run test:ui` **442 通过 / 0 失败**（基线 391，之前已涨到 442）。
+* `npm run test:rules` **1307 通过 / 0 失败**。
+* `rollcall` 截图：**27 个白卡片全部在位**，字母对得上（蚀影主 / 淤肉核 / 骸尸忌 / 蝗茧诡 /
+  眷裔嗣 / 青残卫号傀勾医 / 帝仙沉碑罐），兵种表里一个不缺。
+* 六个分组档位各跑一遍，全部出图。
+
+**这一步顺带修掉的三个坑（以前就有的）**
+
+1. `FIT_DRAW` 的红框**写死了** `[[2,8],[4,8],[6,8],[8,8]]` —— 那是 buildings 档的格子。
+   现在改成 `FIT_DRAW(cells)` 可以传坐标，darkturmoil 档传自己那一排。
+   （第一次跑的时候红框圈的是空草地，还以为摆放错了。）
+2. **白卡片比格子宽**（约 1.5 格），列距 2 格时"影卫"会压住"号卫"。
+   列距改成 3 格（`COL_GAP`），并写明理由。
+3. **`rollcall` 不清场**：有树/有城/有河时单位被挡住，没法数。
+   现在 `rollcall` 和 `empty` 一样会清单位、城、地形。
+
+**踩到的（2026-12-13 第一次跑 rollcall）**
+
+* `drop()` 只 `add` 不写回 `scene.units`，第一版截图是空的。
+  改成统一收集到 `placed[]`，分支末尾一次并进去。
+* 特写框（`30-darkturmoil-closeup.png`）的宽高参数对不上时会被拉成窄长条。
+  它只是辅助图，主判据始终是 `rollcall` 全景。
+
+**下一步**：第 1 步「定调子」——拿骨系最低档 `骸骨` 当试笔件，定下描边和"散边/歪线"的笔法。

@@ -277,6 +277,13 @@ export function renderActiveBoard(
          */
         const { registerCultivationArt } = await import('./cultivation/index.ts');
         registerCultivationArt();
+        /*
+         * 黑暗动乱（2026-12-13）：同样的规矩——**必须显式调用**。
+         * 它现在一个画笔都没有（27 个 id 全登记成"未画"），
+         * 调用它是为了让调用点先立住，以后每画一件只改 `dark-turmoil/index.ts`。
+         */
+        const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
+        registerDarkTurmoilArt();
         angledFactory = mod.createAngledBoard;
       }).catch((error) => {
         canvasUnavailable = true;
