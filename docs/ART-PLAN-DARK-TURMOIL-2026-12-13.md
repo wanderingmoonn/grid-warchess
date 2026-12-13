@@ -347,3 +347,101 @@ npx tsx scripts/ui-shot.ts angled darkturmoil bones empty fitcheck root=dist
 2. 画笔签名要**返回命中框**（`registerAngledUnitArt` 的参数类型是
    `AngledUnitPainter`，返回值是四边形）。修真包用 `registerAnimatedUnitArt` 包一层，
    我们直接在自己那个薄包装里返回。
+
+---
+
+## 十、修了核心的一个真 bug：自定义画笔吞掉环/血条/角标（2026-12-13）
+
+### 用户原话
+
+> 「如果 `paintAngledUnit` 碰到自定义画笔直接 return 的话，这是一个 bug，需要修复。」
+
+对。这不是"扩展各有各的画法"，是**核心漏了**。
+
+### 原来什么样
+
+```ts
+const custom = customPainters.get(opts.typeId);
+if (custom) return custom(ctx, opts);   // ← 后面全都不执行
+```
+
+后面是：阵营环 → 主体 → 受击角标 → 血条 → 己方行动点。
+一句话返回，**四样战术标识全没了**。
+
+后果不是"少点什么"，而是每个扩展都得把这四样重画一遍，而且各画各的：
+
+* 修真包补了环，**血条一直用地面高度 4.4**（它没空中单位，看不出来）；
+* 黑暗动乱有 **9 个空中单位**，血条压在地面位置会横穿身体，
+  所以我在画笔里又画了一条 —— 结果修好核心以后**出现两条血条**。
+
+这就是项目一直说的"同一个规则在 N 个地方各写一遍，改一处漏 N-1 处"。
+
+### 现在什么样
+
+拆成三段，**只有中段（主体）允许换成自定义画笔**：
+
+| 段 | 谁画 |
+|---|---|
+| 阵营环 | 核心 |
+| **主体** | **内置 spec 或自定义画笔** |
+| 受击角标 + 血条 + 己方行动点 | 核心（抽成 `finishMarks`） |
+
+另外补了两个接口，让扩展能把自己的尺寸交代给核心：
+
+```ts
+registerAngledUnitArt(typeId, painter, { ringRx, ringRy, hitTop, barY })
+```
+
+以前扩展只能登记画笔，尺寸进不了 `BUILTIN_UNIT_SPECS`，于是
+**血条高度、命中框上沿、角标位置全都取默认值**——这也是修真包血条一直
+贴地的原因。现在扩展随画笔一起把自己那几行尺寸交代清楚。
+
+### ⚠️ 坐标系约定（修这个 bug 时踩了两轮）
+
+**自定义画笔自己负责 `translate(opts.x, opts.y)` + `scale(opts.scale)`**
+（修真包 `cultivators.ts:123` 就是这么写的）。
+所以核心给自定义画笔之前**必须把自己的 translate 撤掉**，否则位置算两遍，
+兵会画到棋盘外面去。
+
+第一版我写成"先 restore 再交给画笔"，但 restore 撤掉了外层的 translate 之后
+**没有配对回来**，导致后面所有单位都错位、洋红调试块画在画布右下角，
+查了很久才定位。现在的顺序是：
+
+```
+ctx.save(); translate(x,y); scale(k);      // 外层
+  [环]
+  if (custom) {
+    ctx.restore();      // 撤掉外层变换
+    ctx.save();         // 和上一句配对，保持平衡
+    paint(...);         // 画笔自己 translate
+    ctx.restore();
+    finishMarks(...);   // 自己 save + translate
+    return;
+  }
+  ...
+```
+
+### 顺带发现：依赖链会把模块复制成两份
+
+`dark-turmoil/bones.ts` 一开始 `import { poly } from '../cultivation/parts.ts'`，
+结果 `cultivation/*` 整条链（含 `angled-units.ts`）被拉进了一个独立 chunk，
+`dist/assets/` 里出现两个带 `bone-skeleton` 的块。
+如果它俩各自 init 一份 `customPainters`，注册和绘制就查的是两张表。
+
+**现在的处理**：
+* `bones.ts` 自己写了一个十行的 `poly`，不 import 修真的零件层；
+* `customPainters` 挂在 `globalThis` 上（`__warchessCustomPainters`），
+  万一将来又被复制，登记表也只有一张。
+
+### 验收
+
+* `npm run test:ui` 442 / 0（没变）
+* 内置兵种实机截图正常（`angled` 档）
+* 骸骨：环 + 骨架 + 头顶血条，三层都在
+
+### 这一节要带走的四句
+
+1. **自定义画笔只该替代主体**，战术标识是核心的事。
+2. **画笔自己管坐标系**，核心撤掉 transform 再交给它，且必须配对 restore。
+3. **尺寸要能从扩展传进来**（`barY` / `hitTop`），否则空中单位的血条贴地。
+4. **扩展模块不要 import 修真包的零件层**，会把核心拖成两份。

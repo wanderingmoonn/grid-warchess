@@ -67,7 +67,7 @@ const BLOOD_SPECS: Record<string, Spec> = {
 
 /** 骨系三兵：骸骨 → 尸骸 → 不详（**平时站地上**，不是空中单位）。 */
 const BONE_SPECS: Record<string, Spec> = {
-  'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.2, ringRy: 4.4, hitTop: 23 },
+  'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.6, ringRy: 4.6, hitTop: 23, barY: -22 },
   'bone-corpse': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 23 },
   'bone-unnamed': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
 };
@@ -141,11 +141,14 @@ export function registerDarkTurmoilArt(): void {
   for (const [id, spec] of Object.entries(DARK_TURMOIL_SPECS)) {
     const paint = spec.paint;
     if (!paint) continue;
+    /*
+     * 第三个参数把尺寸交给核心：**环、血条、命中框都用它**。
+     * 不传的话血条永远落在地面位置（4.4），空中单位的血条会横穿身体。
+     */
     registerAngledUnitArt(id, (ctx, opts) => {
       paint(ctx, opts);
-      /* 命中框：盖住身体的一个四边形（宽 = 环半径的 55%，高 = hitTop）。 */
       const w = spec.ringRx * 0.55;
       return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
-    });
+    }, spec);
   }
 }

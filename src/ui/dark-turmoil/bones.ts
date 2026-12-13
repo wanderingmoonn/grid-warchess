@@ -35,55 +35,42 @@
  *   · **不要放大**。那个骷髅兵本来就是标准尺寸，放大就比修士高一头。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { getAngledUnitTeamPalette } from '../angled-units.ts';
-import { poly } from '../cultivation/parts.ts';
 import { BONE, EDGE, EDGE_SOFT } from './palette.ts';
 
-/* ───────────────────────── 公共：脚下的环和血条 ───────────────────────── */
-
 /**
- * 阵营环 + 血条。
+ * 画一个多边形。
  *
- * ⚠️ **自定义画笔必须自己画**：`paintAngledUnit` 碰到自定义画笔会
- * `return custom(ctx, opts)` 直接返回，内置那套环、血条、选中角标全都不画
- * （见 `angled-units.ts:553`）。修真包只补了环，血条一直用默认高度——
- * 这个包有 9 个空中单位，血条压在地面位置会横穿身体，所以血条也自己画。
+ * ⚠️ **不要 import `cultivation/parts.ts` 的 `poly`**（2026-12-13 踩）。
  *
- * @param barY 血条中心高度（负数 = 往上）。标准人体头顶约 -18.5，给 -22 左右。
+ * 那个文件会把 `cultivation/*` 整条依赖链（含 `angled-units.ts`）一起拉进来，
+ * 打包器因此把 `angled-units.ts` **复制成独立 chunk**——
+ * 于是 `registerAngledUnitArt` 注册进 A 副本、`paintAngledUnit` 查 B 副本，
+ * 扩展兵种全部退化成白卡片，**一行报错都没有**。
+ * （实测：`dist/assets/` 里因此出现 21 个带 `bone-skeleton` 的重复块。）
+ *
+ * 十行的东西，抄一份比踩一次坑便宜。
  */
-function drawRingAndBar(
+function poly(
   ctx: CanvasRenderingContext2D,
-  opts: AngledUnitPaintOpts,
-  rx: number, ry: number, barY: number,
+  pts: ReadonlyArray<readonly [number, number]>,
+  fill?: string,
+  stroke?: string,
+  lw = 0.5,
 ): void {
-  const selected = opts.selected, target = opts.target;
-  const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
-  ctx.save();
-  /* 空中：环投在下方地面，而且未选中时是虚线（和核心同一条口径）。 */
-  if (opts.airborne && !selected && !target) ctx.setLineDash([3.2, 2.2]);
   ctx.beginPath();
-  ctx.ellipse(0, opts.airborne ? 10.2 : 0.6,
-    selected || target ? rx + 1.6 : rx, selected || target ? ry + 0.8 : ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = selected ? 'rgba(210,236,248,0.58)'
-    : target ? 'rgba(248,224,214,0.58)' : pal.ringFill;
-  ctx.fill();
-  ctx.strokeStyle = selected ? '#1f6c96' : target ? '#c4322b' : pal.ring;
-  ctx.lineWidth = selected || target ? 1.85 : opts.airborne ? 1.0 : 1.05;
-  ctx.stroke();
-  ctx.restore();
-
-  /* 血条（始终正立，不跟身体一起歪）。 */
-  const barW = 19, barH = 2.6, barX = -barW / 2;
-  ctx.fillStyle = 'rgba(28,25,20,0.88)';
-  ctx.beginPath();
-  ctx.roundRect(barX - 0.8, barY - 0.8, barW + 1.6, barH + 1.6, 1.2);
-  ctx.fill();
-  const ratio = Math.max(0, Math.min(1, opts.maxHp > 0 ? opts.hp / opts.maxHp : 1));
-  ctx.fillStyle = '#524b42';
-  ctx.fillRect(barX, barY, barW, barH);
-  /* 这个包的血条是**暗蚀红**，不是游戏的绿色——骨头不流绿色的血。 */
-  ctx.fillStyle = ratio > 0.25 ? '#7d2a34' : '#c9424c';
-  ctx.fillRect(barX, barY, barW * ratio, barH);
+  ctx.moveTo(pts[0]![0], pts[0]![1]);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
+  ctx.closePath();
+  /* `'none'` 必须显式判掉：canvas 不接受它，赋值会被静默忽略，沿用上一次的颜色。 */
+  if (fill !== undefined && fill !== 'none') {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke !== undefined && stroke !== 'none') {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
 }
 
 /* ───────────────────────────── 标准人体 ───────────────────────────── */
@@ -137,10 +124,16 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
   ctx.scale(opts.scale, opts.scale);
   if (opts.dim) ctx.globalAlpha = 0.72;
 
-  /* 标准人体头顶约 -18.5（头中心 -17.4 + 颅高一半），血条给 -22。 */
-  drawRingAndBar(ctx, opts, 10.2, 4.4, -21);
-
   ctx.scale(opts.facing, 1);
+
+  /*
+   * 整体放大 1.12 倍（用户 2026-12-13：「骨架可以稍微大一些」）。
+   *
+   * 为什么需要：骨架没有袍子撑宽度，只有关节坐标，站在同一格里
+   * 比带袍子的修士小一圈。这是**唯一**允许的缩放——比例仍是照抄的，
+   * 只是把整体尺寸抬到和修士同量级。再多就"比修士高一头"了。
+   */
+  ctx.scale(1.12, 1.12);
 
   /* 整体微倾 4°。**只倾斜，不缩放**——比例照抄标准人体。 */
   ctx.rotate(-0.07);
