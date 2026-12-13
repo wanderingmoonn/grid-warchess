@@ -259,7 +259,18 @@ export function isUnitAnimating(typeId: string, unit: unknown): boolean {
  * 但一个都画不出来——分辨不出是"没注册"还是"注册了但渲染跳过"。
  * 这个钩子把那种情况一眼分开。
  */
-if (typeof window !== 'undefined' && new URLSearchParams(location.search).has('artdebug')) {
+/*
+ * ⚠️ 用 `window.location` 而不是裸 `location`。
+ *
+ * 裸 `location` 依赖 globalThis 上有一份——浏览器里有，但 **jsdom 里没有**
+ * （`typeof window !== 'undefined'` 为 true，`location` 却是 undefined）。
+ * 于是 `test:rogue` 一加载这个模块就抛 `ReferenceError: location is not defined`。
+ *
+ * 这个 bug 藏了很久：CI 的链条是 `&&`，`test:ui` 一直红着，
+ * `test:rogue` 排在它后面**从来没跑到过**——直到 2026-12-13 把 test:ui 修绿。
+ * 教训：**链条前面有一项红，后面的检查等于没做。**
+ */
+if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('artdebug')) {
   (window as unknown as { __artProbe: () => unknown }).__artProbe = () => ({
     builtin: Object.keys(BUILTIN_UNIT_SPECS).length,
     custom: [...customPainters.keys()],

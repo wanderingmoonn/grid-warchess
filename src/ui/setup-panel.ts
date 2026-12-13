@@ -1926,7 +1926,7 @@ export function openSetupPanel(
             ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}
           </span>
           <b>${name}</b>
-          <i>${need.length > 1 ? `还差 ${need.length} 关` : '未解锁'}</i>
+          <i>${need.length > 1 ? `还差 ${need.length} 关` : need.length ? '先通关上一关' : '未解锁'}</i>
         </div>`;
       };
 
