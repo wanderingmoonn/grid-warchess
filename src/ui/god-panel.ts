@@ -318,11 +318,6 @@ export function godBarHtml(ui: GodUi): string {
   return `
     <div class="cmd-head">
       <b>上帝模式</b>
-      <span class="cmd-hint">${
-        ui.play === null
-          ? '全图无雾 · 摆兵摆城都不要钱 · 空手斜拖可框选'
-          : '全图无雾 · 点棋盘就是走子 · 空手斜拖可框选'
-      }</span>
     </div>
     ${selRow}
     <div class="god-group">
