@@ -63,8 +63,10 @@ import { firstWaveTurn, bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests,
 import { acceptContract, claimContract, evaluateContracts, refreshContract } from './core/roguelike/contracts.ts';
 import {
   buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
-  moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, unequipToStash, unlockUnitWithPermit,
+  moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, toggleProfileExpansion,
+  unequipToStash, unlockUnitWithPermit,
 } from './core/roguelike/stash.ts';
+import { normalizeExpeditionPacks } from './core/roguelike/packs.ts';
 import { clearRogueProgress, exportRogueCode, restoreRogueBackup, loadRogueProgress, storeRogueProgress, type RogueProgress } from './storage/rogue.ts';
 import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
@@ -6637,7 +6639,8 @@ function resumeRaid(saved: RogueProgress, fromTitle: boolean): boolean {
 function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
   switch (a.kind) {
     case 'move-unit': return moveBarracksUnit(p, a.uid, a.dir);
-    case 'zone': return { ...p, selectedZoneId: a.id };
+    case 'zone': return zoneById(a.id, p.expansions) ? { ...p, selectedZoneId: a.id } : p;
+    case 'toggle-pack': return toggleProfileExpansion(p, a.id);
     case 'heal': return healUnitInBarracks(p, a.id);
     case 'heal-all': return healAllBarracks(p);
     case 'equip': return equipFromStash(p, a.uid, a.slot, a.index);
@@ -6651,14 +6654,14 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
     case 'unlock': return unlockUnitWithPermit(p, a.id);
     case 'recruit': return buyRecruit(p, a.id);
     case 'accept': return { ...p, contracts: acceptContract(p.contracts, a.id) };
-    case 'refresh-contract': return { ...p, contracts: refreshContract(p.contracts, a.id, p.unlockedUnits) };
+    case 'refresh-contract': return { ...p, contracts: refreshContract(p.contracts, a.id, p.unlockedUnits, p.expansions) };
     case 'claim': return claimContract(p, a.id);
   }
 }
 
 function startZoneRaid(zoneId: string, selectedUids: string[]): boolean {
   const saved = readRogueProgress();
-  if (!saved || saved.run || !zoneById(zoneId)) return false;
+  if (!saved || saved.run || !zoneById(zoneId, saved.profile.expansions)) return false;
   const p = saved.profile;
   p.selectedZoneId = zoneId;
   if (!p.barracks.length) {
@@ -6915,7 +6918,8 @@ function startRogueStage(): void {
   rogue.stageStart = structuredClone(rogue.run);
   const st = stageAt(rogue.run.node);
   const zone = zoneById(rogue.run.zoneId);
-  const checked = validateLevel(zone ? buildZoneLevel(zone, rogue.run.seed) : st.level);
+  const raidPacks = normalizeExpeditionPacks(rogue.run.expansions);
+  const checked = validateLevel(zone ? buildZoneLevel(zone, rogue.run.seed, raidPacks) : st.level);
   if (!checked.ok) {
     toast(`这一关的数据有问题：${checked.errors[0] ?? '未知'}`);
     return;
@@ -6951,6 +6955,7 @@ function startRogueStage(): void {
     {
       ...DEFAULT_CONFIG,
       level: checked.level,
+      ...(raidPacks.length ? { expansionIds: raidPacks } : {}),
       ...(zone ? { extractZoneId: zone.id } : {}),
       startEra: rogue.run.cityEra,
       // 城市与经济单位都不产金：肉鸽的钱只能从战果来
@@ -6978,7 +6983,7 @@ function startRogueStage(): void {
   // 只有玩家能开箱/捡东西：敌人路过不开箱（2026-11-29）
   state.lootOwner = 'A';
   // 钥匙跨关保留（2026-11-29）：上锁箱要 1 把，一档箱有三成半概率爆
-  const scenario = zone && zoneScenario(zone, rogue.run.seed);
+  const scenario = zone && zoneScenario(zone, rogue.run.seed, raidPacks);
   state.lootKeys = (rogue.run.keys ?? 0) + (scenario?.mutator.bonusKeys ?? 0);
   /*
    * 箱子（2026-11-29）：越往后的关卡越多。
@@ -7587,10 +7592,10 @@ function syncRogueHud(): void {
   const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
   el.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
   if (zone) {
-    const { biome, mutator } = zoneScenario(zone, rogue.run.seed);
+    const { biome, mutator, theme } = zoneScenario(zone, rogue.run.seed, rogue.run.expansions);
     const chip = document.createElement('span');
     chip.className = 'rogue-chip';
-    chip.textContent = `${biome.name} · ${mutator.name}`;
+    chip.textContent = `${biome.name} · ${mutator.name}${theme.packId ? ` · ${theme.name}` : ''}`;
     chip.title = mutator.description;
     el.prepend(chip, ' ');
     const raid = rogue.run.activeRaid;

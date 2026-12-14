@@ -77,7 +77,7 @@ export const CULTIVATOR_IDS: ReadonlySet<string> = new Set([
  * 只剥"前缀"和"@参数"，不碰真实 id（真实 id 里没有冒号也没有 @）。
  */
 export function baseUnitId(id: string): string {
-  return id.replace(/^(?:[^:@]+:)+/, '').split('@')[0] as string;
+  return id.split('#')[0]!.replace(/^(?:[^:@]+:)+/, '').split('@')[0]!.replace(/~[LR]\d+$/g, '');
 }
 
 /** 从兵种定义查。给"手里只有 def"的场合用。 */

@@ -1,10 +1,19 @@
 import { surfaceTerrain } from '../bridges.ts';
 import type { LevelDef } from '../level.ts';
 import { nextRandom } from '../rng.ts';
-import { UNIT_TYPES } from '../config.ts';
 import type { Chest, GameState, Unit } from '../types.ts';
 import { earthTiles } from '../query.ts';
+import { isCultivatorUnit } from '../cultivation/identity.ts';
+import { expForRank, totalHpBonusForRank } from '../cultivation/progression.ts';
 import { placeChests } from './loot-spots.ts';
+import {
+  expeditionPoolForEra,
+  garrisonThemesForEra,
+  hasEraExpansion,
+  normalizeExpeditionPacks,
+  resolveUnitDef,
+  type GarrisonTheme,
+} from './packs.ts';
 
 export interface ExtractZone {
   id: string;
@@ -17,10 +26,13 @@ export interface ExtractZone {
   permitPool: string[];
 }
 
+const DEFAULT_UNLOCKED_SET = new Set(['militia', 'archer', 'ge', 'scout']);
+
 function zone(era: number, name: string, size: number, guards: string[]): ExtractZone {
   return {
-    id: 'zone-e' + era, name, era, size, chestCount: era + 3,
-    deepRadius: Math.floor(size * 0.65), guards, permitPool: era === 1 ? [] : guards.filter(t => UNIT_TYPES[t].category === 'combat'),
+    id: 'zone-e' + era, name, era, size, chestCount: Math.min(9, era + 3),
+    deepRadius: Math.floor(size * 0.65), guards,
+    permitPool: era === 1 ? [] : guards.filter(t => resolveUnitDef(t)?.category === 'combat'),
   };
 }
 
@@ -32,17 +44,47 @@ export const EXTRACT_ZONES: readonly ExtractZone[] = [
   zone(5, '钢铁战区', 32, ['commando', 'tank', 'artillery', 'hmg', 'crew']),
 ];
 
-export function zoneById(id?: string) {
-  return EXTRACT_ZONES.find(z => z.id === id);
+export const ERA6_ZONE: ExtractZone = zone(6, '信息高地', 32, []);
+export const ERA7_ZONE: ExtractZone = zone(7, '装甲禁区', 32, []);
+export const ERA8_ZONE: ExtractZone = zone(8, '聚变核心', 32, []);
+const EXTRA_ZONES: readonly ExtractZone[] = [ERA6_ZONE, ERA7_ZONE, ERA8_ZONE];
+
+/** 返回当前扩展配置下开放的全部战区（按已启用的高时代扩展动态追加 E6/E7/E8）。 */
+export function extractZonesFor(enabledPacks?: readonly string[] | null): readonly ExtractZone[] {
+  const out: ExtractZone[] = [...EXTRACT_ZONES];
+  for (const z of EXTRA_ZONES) {
+    if (hasEraExpansion(z.era, enabledPacks)) out.push(z);
+  }
+  return out;
 }
 
-/** 汇总指定时代区间内所有战区可产出的作战兵种许可（去重）。 */
-export function extractPermitsByEra(minEra = 2, maxEra = 5): string[] {
+export function zoneById(id?: string, enabledPacks?: readonly string[] | null) {
+  const list = enabledPacks !== undefined ? extractZonesFor(enabledPacks) : [...EXTRACT_ZONES, ...EXTRA_ZONES];
+  return list.find(z => z.id === id);
+}
+
+/** 战区可产出的常规作战兵种许可（不含英雄；E1 仅产出非默认解锁的扩展兵）。 */
+export function zonePermitPool(z: ExtractZone, enabledPacks?: readonly string[] | null): string[] {
+  const packs = normalizeExpeditionPacks(enabledPacks);
+  if (!packs.length) return [...z.permitPool];
+  const pool = expeditionPoolForEra(z.era, packs);
+  return z.era === 1 ? pool.filter(id => !DEFAULT_UNLOCKED_SET.has(id)) : pool;
+}
+
+/** 战区可产出的英雄一次性招募许可（仅高危守卫箱掉落）。 */
+export function zoneHeroPermitPool(z: ExtractZone, enabledPacks?: readonly string[] | null): string[] {
+  const packs = normalizeExpeditionPacks(enabledPacks);
+  if (!packs.length) return [];
+  return expeditionPoolForEra(z.era, packs, { heroesOnly: true });
+}
+
+/** 汇总指定时代区间内所有战区可产出的常规作战兵种许可（去重，不含英雄）。 */
+export function extractPermitsByEra(minEra = 2, maxEra = 5, enabledPacks?: readonly string[] | null): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const z of EXTRACT_ZONES) {
+  for (const z of extractZonesFor(enabledPacks)) {
     if (z.era < minEra || z.era > maxEra) continue;
-    for (const id of z.permitPool) {
+    for (const id of zonePermitPool(z, enabledPacks)) {
       if (seen.has(id)) continue;
       seen.add(id);
       out.push(id);
@@ -103,7 +145,25 @@ function randomIndex(zone: ExtractZone, seed: number) {
   };
 }
 
-export function zoneScenario(zone: ExtractZone, seed: number) {
+function pickGarrisonTheme(zone: ExtractZone, seed: number, enabledPacks?: readonly string[] | null): GarrisonTheme {
+  const themes = garrisonThemesForEra(zone.era, enabledPacks);
+  if (!themes.length) {
+    return { id: 'core', name: '常规守备军', packId: null, units: zone.guards.filter(t => resolveUnitDef(t)?.category === 'combat'), heroes: [] };
+  }
+  if (themes.length === 1) return themes[0]!;
+  // 开启扩展后提高扩展主题权重（3:1），让玩家勾选扩展后能直观遇到对应主题守军。
+  const weights = themes.map(t => (t.packId ? 3 : 1));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const rand = randomIndex(zone, seed ^ 0x2c1b3c6d);
+  let target = rand(total);
+  for (let i = 0; i < themes.length; i++) {
+    target -= weights[i]!;
+    if (target < 0) return themes[i]!;
+  }
+  return themes[themes.length - 1]!;
+}
+
+export function zoneScenario(zone: ExtractZone, seed: number, enabledPacks?: readonly string[] | null) {
   const rand = randomIndex(zone, seed);
   const biome = ZONE_BIOMES[rand(ZONE_BIOMES.length)];
   const mutator = ZONE_MUTATORS[rand(ZONE_MUTATORS.length)];
@@ -112,8 +172,10 @@ export function zoneScenario(zone: ExtractZone, seed: number) {
   const offset = 2 + rand(2);
   const depth = spawnEdge === 'west' || spawnEdge === 'north' ? offset : zone.size - 3 - offset;
   const cityPos = spawnEdge === 'west' || spawnEdge === 'east' ? { x: depth, y: lateral } : { x: lateral, y: depth };
-  const brief = `地貌：${biome.name} · 局势：${mutator.name} — 搜集物资，返回己方城市撤离。`;
-  return { biome, mutator, spawnEdge, cityPos, brief };
+  const theme = pickGarrisonTheme(zone, seed, enabledPacks);
+  const hasTheme = theme.packId !== null || garrisonThemesForEra(zone.era, enabledPacks).length > 1;
+  const brief = `地貌：${biome.name} · 局势：${mutator.name}${hasTheme ? ` · 驻军：${theme.name}` : ''} — 搜集物资，返回己方城市撤离。`;
+  return { biome, mutator, spawnEdge, cityPos, theme, brief };
 }
 
 type Scenario = ReturnType<typeof zoneScenario>;
@@ -219,10 +281,14 @@ function distanceRatio(city: Point, n: number, size = 2) {
   return (p: Point) => dist(p, center) / max;
 }
 
-export function buildZoneLevel(zone: ExtractZone, seed: number): LevelDef {
-  const { size: n, name, id, era, guards } = zone;
-  const scenario = zoneScenario(zone, seed);
-  const { cityPos, brief, mutator } = scenario;
+export function buildZoneLevel(zone: ExtractZone, seed: number, enabledPacks?: readonly string[] | null): LevelDef {
+  const { size: n, name, id, era } = zone;
+  const activePacks = normalizeExpeditionPacks(enabledPacks);
+  const scenario = zoneScenario(zone, seed, activePacks);
+  const { cityPos, brief, mutator, theme } = scenario;
+  const guards = theme.packId ? theme.units : (zone.guards.length ? zone.guards : theme.units);
+  const combatGuards = guards.filter(t => resolveUnitDef(t)?.category === 'combat');
+  const effectiveGuards = combatGuards.length ? combatGuards : theme.units;
   const rand = randomIndex(zone, seed ^ 0x51ed270b);
   const grid = terrain(n, scenario, rand);
   const ratio = distanceRatio(cityPos, n);
@@ -265,18 +331,22 @@ export function buildZoneLevel(zone: ExtractZone, seed: number): LevelDef {
     if (patrol) for (const i of route(pos)) reserved.add(i);
     pool.splice(pool.indexOf(pos), 1);
     const elite = mutator.id === 'elite' && i === count - 1;
-    const types = patrol ? guards.filter(t => UNIT_TYPES[t].category === 'combat') : guards;
-    const type = elite ? guards.reduce((a, b) => UNIT_TYPES[a].atk >= UNIT_TYPES[b].atk ? a : b)
-      : types[rand(types.length)];
+    const types = patrol ? effectiveGuards : guards;
+    // 英雄不进常规巡逻，仅在「精锐据点」局势作为战区深处首领出现。
+    const type = elite
+      ? (theme.heroes.length
+        ? theme.heroes[rand(theme.heroes.length)]!
+        : effectiveGuards.reduce((a, b) => (resolveUnitDef(a)?.atk ?? 0) >= (resolveUnitDef(b)?.atk ?? 0) ? a : b))
+      : types[rand(types.length)]!;
     return { ...pos, type, aiProfile: patrol ? 'core:patrol' : 'core:sentry', aiAutonomy: 1 };
   });
-  const fast = guards.filter(t => UNIT_TYPES[t].category === 'combat')
-    .sort((a, b) => UNIT_TYPES[b].move - UNIT_TYPES[a].move);
+  const fast = [...effectiveGuards]
+    .sort((a, b) => (resolveUnitDef(b)?.move ?? 0) - (resolveUnitDef(a)?.move ?? 0));
   for (let i = 0; i < (era >= 3 ? 2 : 1); i++) {
     const options = pool.filter(p => ratio(p) >= 0.50 && ratio(p) <= 0.85 && !reserved.has(index(p, n)));
     const pos = options[rand(options.length)];
     pool.splice(pool.indexOf(pos), 1);
-    deploy.push({ ...pos, type: fast[i], aiProfile: 'core:hunter', aiAutonomy: 1 });
+    deploy.push({ ...pos, type: fast[i % fast.length]!, aiProfile: 'core:hunter', aiAutonomy: 1 });
   }
   const rows = Array.from({ length: n }, (_, y) => grid.slice(y * n, y * n + n).join(''));
   return {
@@ -285,6 +355,7 @@ export function buildZoneLevel(zone: ExtractZone, seed: number): LevelDef {
     seats: { count: 2, ai: ['B'], cityless: ['B'] },
     deploy: { A: [], B: deploy },
     setup: { startEra: era }, ai: { pressure: 1 },
+    ...(activePacks.length ? { expansions: { require: activePacks } } : {}),
   };
 }
 
@@ -319,6 +390,17 @@ export function zoneChests(state: GameState, zone: ExtractZone, seed: number): C
   return chests;
 }
 
+/** 敌方修真守军按战区时代初始化对应境界，避免高时代战区刷出凡人期白给修士。 */
+function initEnemyCultivatorRealm(state: GameState, u: Unit, era: number): void {
+  if (!isCultivatorUnit(state, u)) return;
+  const rank = Math.min(4, Math.max(0, era - 1));
+  if (rank <= 0) return;
+  const bonus = totalHpBonusForRank(rank);
+  u.custom = { ...(u.custom ?? {}), rank, exp: expForRank(rank - 1) };
+  u.maxHpBonus = bonus;
+  u.hp = (state.unitTypes[u.type]?.maxHp ?? u.hp) + bonus;
+}
+
 /** 铺完箱子和塔后再定岗。只在新局调用，续盘保留原来的锚点。 */
 export function bindZoneAiAnchors(state: GameState, zone: ExtractZone): void {
   const { size: n } = zone;
@@ -331,6 +413,7 @@ export function bindZoneAiAnchors(state: GameState, zone: ExtractZone): void {
   const plain = earthTiles(state).flatMap((t, i) => t.terrain === 'plain' && !t.cityId ? [at(i, n)] : []);
   for (const u of state.units) {
     if (u.owner !== 'B' || !u.custom) continue;
+    initEnemyCultivatorRealm(state, u, zone.era);
     if (u.custom.unitAiProfile === 'core:hunter') u.custom.raidTarget = point(city);
     const patrol = u.custom.unitAiProfile === 'core:patrol';
     if (!patrol && u.custom.unitAiProfile !== 'core:sentry') continue;
@@ -370,15 +453,28 @@ export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed
     const edge = Math.min(p.x, p.y, n - 1 - p.x, n - 1 - p.y);
     return [{ p, score: (edge <= 2 ? n : 0) + dist(city, p) + rand(n) }];
   }).sort((a, b) => b.score - a.score);
-  const pool = zone.guards.filter(t => state.unitTypes[t].category === 'combat')
-    .sort((a, b) => state.unitTypes[a].cost - state.unitTypes[b].cost);
-  const spawned = candidates.slice(0, waveIndex < 3 ? 2 : 3).map(({ p }): Unit & { aiAutonomy: number } => {
-    const type = pool[rand(waveIndex === 1 ? Math.ceil(pool.length / 2) : pool.length)];
-    const def = state.unitTypes[type];
+  const activePacks = normalizeExpeditionPacks(state.config.expansionIds);
+  const { theme } = zoneScenario(zone, seed, activePacks);
+  const rawPool = theme.packId ? theme.units : (zone.guards.length ? zone.guards : theme.units);
+  const pool = rawPool.filter(t => state.unitTypes[t]?.category === 'combat' && !state.unitTypes[t]?.hero)
+    .sort((a, b) => state.unitTypes[a]!.cost - state.unitTypes[b]!.cost);
+  if (!pool.length) return [];
+  const heroPool = theme.heroes.filter(t => !!state.unitTypes[t]);
+  const hasEnemyHero = state.units.some(u => u.owner === 'B' && u.hp > 0 && state.unitTypes[u.type]?.hero);
+  const spawned = candidates.slice(0, waveIndex < 3 ? 2 : 3).map(({ p }, idx): Unit & { aiAutonomy: number } => {
+    const useHero = waveIndex >= 3 && idx === 0 && !hasEnemyHero && heroPool.length > 0;
+    const type = useHero
+      ? heroPool[rand(heroPool.length)]!
+      : pool[rand(waveIndex === 1 ? Math.ceil(pool.length / 2) : pool.length)]!;
+    const def = state.unitTypes[type]!;
     const unitAiProfile = def.range > 1 ? 'core:chaser' : 'core:hunter';
-    return { ...p, id: 'u' + state.nextUnitSeq++, owner: 'B', type, hp: def.maxHp,
+    const unit: Unit & { aiAutonomy: number } = {
+      ...p, id: 'u' + state.nextUnitSeq++, owner: 'B', type, hp: def.maxHp,
       moved: false, acted: false, kills: 0, aiAutonomy: 1,
-      custom: { unitAiProfile, unitAiAutonomy: 1, raidWave: waveIndex, raidTarget: point(city) } };
+      custom: { unitAiProfile, unitAiAutonomy: 1, raidWave: waveIndex, raidTarget: point(city) },
+    };
+    initEnemyCultivatorRealm(state, unit, zone.era);
+    return unit;
   });
   state.units.push(...spawned);
   return spawned;

@@ -6,7 +6,7 @@
  * 这是给玩家的止损出口——不给的话，"练三关一失误全没"会让人不想再开一局。
  */
 
-import { UNIT_TYPES, isPseudoUnit } from '../config.ts';
+import { isKnownExpeditionUnit } from './packs.ts';
 import { rankFromExp } from './exp.ts';
 import { ESCORT_SEAL } from './contracts.ts';
 import { itemById, isPermitItem, padGear } from './items.ts';
@@ -146,7 +146,7 @@ export function natural(n: unknown): number {
 }
 
 export function validUnitType(type: unknown): type is string {
-  return typeof type === 'string' && Object.hasOwn(UNIT_TYPES, type) && !isPseudoUnit(type);
+  return isKnownExpeditionUnit(type);
 }
 
 export function ensureRosterIdentity(units: readonly RosterUnit[], start = 1, reserved: readonly RosterUnit[] = []) {

@@ -1,15 +1,28 @@
-import { UNIT_TYPES } from '../config.ts';
 import { syncDiscoveredItems, type RogueProfile, type RunEnding } from './profile.ts';
 import type { StageResult } from './runner.ts';
 import { newRun, type RosterUnit } from './run-state.ts';
 import { cityCapacity, ensureRosterIdentity, healRoster, validUnitType } from './roster.ts';
-import { gearBonus, itemById, itemPrice, padGear, permitUnitId } from './items.ts';
-import { rankFromExp, rankStatBonus } from './exp.ts';
+import { itemById, itemPrice, padGear, permitUnitId } from './items.ts';
+import {
+  isHeroUnit,
+  isUnitEnabledInProfile,
+  normalizeExpeditionPacks,
+  resolveUnitDef,
+  toggleExpeditionPack,
+} from './packs.ts';
+import { rankFromExp, rosterUnitMaxHp } from './exp.ts';
 import { ESCORT_SEAL, evaluateContracts } from './contracts.ts';
 import { zoneById } from './zones.ts';
 
 export { DEFAULT_UNLOCKED_UNITS } from './profile.ts';
 export { ensureRosterIdentity } from './roster.ts';
+
+/** 切换营地扩展开关（方案 B：关闭扩展保留老兵/许可/已解锁档案，仅回退不可用的 E6 战区）。 */
+export function toggleProfileExpansion(p: RogueProfile, packId: string): RogueProfile {
+  const expansions = toggleExpeditionPack(p.expansions, packId);
+  const selectedZoneId = zoneById(p.selectedZoneId, expansions)?.id ?? 'zone-e5';
+  return { ...p, expansions, selectedZoneId };
+}
 
 export function moveBarracksUnit(p: RogueProfile, uid: string, dir: -1 | 1): RogueProfile {
   const i = p.barracks.findIndex(u => u.uid === uid);
@@ -21,16 +34,17 @@ export function moveBarracksUnit(p: RogueProfile, uid: string, dir: -1 | 1): Rog
 }
 
 export function createBarracksUnit(type: string, serial: number) {
-  if (!validUnitType(type)) throw new Error('未知兵种');
-  return ensureRosterIdentity([{ type, hp: UNIT_TYPES[type].maxHp, cardLv: 0 }], serial).roster[0];
+  const def = validUnitType(type) ? resolveUnitDef(type) : undefined;
+  if (!def) throw new Error('未知兵种');
+  return ensureRosterIdentity([{ type, hp: def.maxHp, cardLv: 0 }], serial).roster[0];
 }
 
 function base(u: RosterUnit) {
-  return UNIT_TYPES[u.type.split('~L')[0]];
+  return resolveUnitDef(u.type)!;
 }
 
 function maxHp(u: RosterUnit) {
-  return Math.round(base(u).maxHp * (1 + rankStatBonus(u.rank ?? 0).maxHpPct)) + gearBonus(u.gear).maxHp;
+  return rosterUnitMaxHp(u);
 }
 
 function slotAt(p: RogueProfile, uid: string, slot: number) {
@@ -79,9 +93,10 @@ export function sellStashItem(p: RogueProfile, index: number, source: 'stash' | 
 }
 
 export function buyRecruit(p: RogueProfile, type: string): RogueProfile {
-  if (!validUnitType(type) || !p.unlockedUnits.includes(type) || p.gold < UNIT_TYPES[type].cost) return p;
+  const def = validUnitType(type) ? resolveUnitDef(type) : undefined;
+  if (!def || def.hero || !isUnitEnabledInProfile(type, p.expansions) || !p.unlockedUnits.includes(type) || p.gold < def.cost) return p;
   const unit = createBarracksUnit(type, p.nextSerial);
-  return { ...p, gold: p.gold - UNIT_TYPES[type].cost, barracks: [...p.barracks, unit], nextSerial: p.nextSerial + 1 };
+  return { ...p, gold: p.gold - def.cost, barracks: [...p.barracks, unit], nextSerial: p.nextSerial + 1 };
 }
 
 export function healUnitInBarracks(p: RogueProfile, uid: string): RogueProfile {
@@ -98,22 +113,30 @@ export function healAllBarracks(p: RogueProfile): RogueProfile {
 
 export function unlockUnitWithPermit(p: RogueProfile, id: string): RogueProfile {
   const type = permitUnitId(id);
+  const def = type ? resolveUnitDef(type) : undefined;
   const index = p.permits.indexOf(id);
-  if (!type || index < 0 || p.unlockedUnits.includes(type) || p.gold < UNIT_TYPES[type].cost) return p;
+  if (!type || !def || index < 0 || !isUnitEnabledInProfile(type, p.expansions) || p.gold < def.cost) return p;
   const permits = [...p.permits];
   permits.splice(index, 1);
-  return { ...p, permits, gold: p.gold - UNIT_TYPES[type].cost, unlockedUnits: [...p.unlockedUnits, type] };
+  // 英雄许可不永久加入量产解锁表，每次消耗 1 张许可直接招募 1 名英雄入营。
+  if (isHeroUnit(type)) {
+    const hero = createBarracksUnit(type, p.nextSerial);
+    return { ...p, permits, gold: p.gold - def.cost, barracks: [...p.barracks, hero], nextSerial: p.nextSerial + 1 };
+  }
+  if (p.unlockedUnits.includes(type)) return p;
+  return { ...p, permits, gold: p.gold - def.cost, unlockedUnits: [...p.unlockedUnits, type] };
 }
 
 /** 整队移交给 run，留守者与基地金币不动。无效编队不产生部分扣款。 */
 export function deploySquadForRaid(p: RogueProfile, selectedUids: string[], seed = p.runs + 1, citySize = 2) {
-  const zone = zoneById(p.selectedZoneId);
+  const expansions = normalizeExpeditionPacks(p.expansions);
+  const zone = zoneById(p.selectedZoneId, expansions);
   const ids = new Set(selectedUids);
   if (![2, 3].includes(citySize) || !zone || !ids.size || ids.size !== selectedUids.length || ids.size > cityCapacity(citySize)) return null;
   const run = newRun(seed, { allowRestart: false, totalStages: 1 });
   for (const uid of ids) {
     const u = p.barracks.find(unit => unit.uid === uid && unit.hp > 0);
-    if (!u) return null;
+    if (!u || !isUnitEnabledInProfile(u.type, expansions)) return null;
     run.roster.push({ ...structuredClone(u), gear: padGear(u.gear) });
   }
   if (p.contracts.some(c => c.accepted && !c.completed && c.kind === 'escort')) {
@@ -123,6 +146,7 @@ export function deploySquadForRaid(p: RogueProfile, selectedUids: string[], seed
   }
   run.keys = p.keys;
   run.zoneId = zone.id;
+  if (expansions.length) run.expansions = expansions;
   run.unlockedUnits = [...p.unlockedUnits];
   run.cityEra = zone.era;
   run.nextSerial = p.nextSerial;

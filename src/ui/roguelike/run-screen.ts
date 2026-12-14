@@ -8,12 +8,22 @@
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
-import { ITEMS, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
+import { codexItemsFor, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
 import { RELICS, relicNames } from '../../core/roguelike/relics.ts';
-import { UNIT_TYPES } from '../../core/config.ts';
-import { expProgress, rankFromExp, rankStatBonus } from '../../core/roguelike/exp.ts';
+import {
+  expeditionPackCatalog,
+  isHeroUnit,
+  isUnitEnabledInProfile,
+  maxEraForPacks,
+  missingPacksForUnit,
+  normalizeExpeditionPacks,
+  packName,
+  resolveUnitDef,
+  unitPackId,
+} from '../../core/roguelike/packs.ts';
+import { cultivatorRealmLabel, expProgress, rankFromExp, rosterUnitMaxHp } from '../../core/roguelike/exp.ts';
 import { gearBonus, healCost, padGear, permitDisplayName, permitUnitId } from '../../core/roguelike/items.ts';
-import { EXTRACT_ZONES, zoneById, zoneScenario } from '../../core/roguelike/zones.ts';
+import { extractZonesFor, zoneById, zoneScenario } from '../../core/roguelike/zones.ts';
 import { syncDiscoveredItems, type RogueProfile } from '../../core/roguelike/profile.ts';
 import type { StageResult } from '../../core/roguelike/runner.ts';
 import { importRogueCode, type RogueProgress } from '../../storage/rogue.ts';
@@ -55,7 +65,7 @@ export interface RunPanelOptions {
 }
 
 export type BaseAction =
-  | { kind: 'zone' | 'recruit' | 'unlock' | 'heal' | 'accept' | 'refresh-contract' | 'claim'; id: string }
+  | { kind: 'zone' | 'recruit' | 'unlock' | 'heal' | 'accept' | 'refresh-contract' | 'claim' | 'toggle-pack'; id: string }
   | { kind: 'heal-all' }
   | { kind: 'move-unit'; uid: string; dir: -1 | 1 }
   | { kind: 'sell-item' | 'sell-permit'; index: number }
@@ -71,7 +81,7 @@ interface BaseControls {
   replace(progress: RogueProgress | 'backup'): boolean;
 }
 
-const unitName = (type: string) => esc(UNIT_TYPES[type.split(/[~#]/)[0]]?.name ?? '未知兵种');
+const unitName = (type: string) => esc(resolveUnitDef(type)?.name ?? '未知兵种');
 const soldier = (u: RosterUnit) => `${esc(String(u.serial ?? '新兵'))} · ${unitName(u.type)}`;
 const chips = (labels: string[]) => `<div class="rogue-stats">${labels.map(t => `<span class="rogue-chip">${t}</span>`).join('')}</div>`;
 function badge(id: string) {
@@ -81,16 +91,32 @@ function badge(id: string) {
 function lootTag(id: string) {
   return `<span class="rb-loot-tag" data-rarity="${itemRarity(id)}">${badge(id)} ${itemWithEffect(id)}</span>`;
 }
-const tabs = { deploy: '出勤编队', stash: '军械与许可', contracts: '委托板', codex: '装备图鉴', archive: '档案与存档' };
+function unitTags(type: string) {
+  const pack = unitPackId(type);
+  const parts: string[] = [];
+  if (pack) parts.push(`<span class="rb-source-tag">${esc(packName(pack))}</span>`);
+  if (isHeroUnit(type)) parts.push('<span class="rb-rarity" data-rarity="5">★英雄</span>');
+  return parts.join(' ');
+}
+const tabs = { deploy: '出勤编队', stash: '军械与许可', contracts: '委托板', packs: '扩展配置', codex: '装备图鉴', archive: '档案与存档' };
 const kinds = { all: '全部', weapon: '武器', armor: '护甲', misc: '杂项' };
 const contractTags = { procure: '采购', recon: '侦察', eliminate: '清除', escort: '押运' };
-const briefs = ['低危起步，轻装搜集', '骑兵巡防，可获二代许可', '火力密集，留意守卫塔', '装甲推进，纵深更大', '高速机动，深入搜寻许可'];
+const briefs: Record<number, string> = {
+  1: '低危起步，轻装搜集',
+  2: '骑兵巡防，可获二代许可',
+  3: '火力密集，留意守卫塔',
+  4: '装甲推进，纵深更大',
+  5: '高速机动，深入搜寻许可',
+  6: '高危现代/高魔战区，产出终局装备与英雄许可',
+  7: '装甲素体巡防，可获 E7 机甲许可与外骨骼装',
+  8: '终局聚变战区，产出聚变平台许可与聚变核心',
+};
 function button(act: string, label: string, attrs = '', disabled = false) {
   return `<button class="btn" data-act="${act}" ${attrs} ${disabled ? 'disabled' : ''}>${label}</button>`;
 }
 function health(u: RosterUnit) {
-  const def = UNIT_TYPES[u.type.split('~')[0]];
-  const max = Math.round((def?.maxHp ?? u.hp) * (1 + rankStatBonus(u.rank ?? 0).maxHpPct)) + gearBonus(u.gear).maxHp;
+  const def = resolveUnitDef(u.type);
+  const max = rosterUnitMaxHp(u);
   return { max, cost: healCost(def?.cost ?? 0, u.hp, max) };
 }
 
@@ -133,7 +159,15 @@ export function openBase(base: BaseControls) {
   let codexTier = 0;
   let focus: { uid: string; slot: number } | undefined;
   const cap = cityCapacity(citySizeFor(0));
-  const selected = new Set(p.barracks.slice(0, cap).map(u => u.uid!));
+  const selected = new Set(
+    p.barracks.filter(u => isUnitEnabledInProfile(u.type, p.expansions)).slice(0, cap).map(u => u.uid!),
+  );
+  function syncSelected() {
+    for (const uid of [...selected]) {
+      const u = p.barracks.find(item => item.uid === uid);
+      if (!u || !isUnitEnabledInProfile(u.type, p.expansions)) selected.delete(uid);
+    }
+  }
   const mask = document.createElement('div');
   mask.className = 'modal-mask rogue-mask';
   mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="远征营地">
@@ -149,24 +183,29 @@ export function openBase(base: BaseControls) {
 
   function unitCard(u: RosterUnit, idx: number) {
     const uid = u.uid!;
-    const checked = selected.has(uid);
+    const missing = missingPacksForUnit(u.type, p.expansions);
+    const locked = missing.length > 0;
+    const checked = !locked && selected.has(uid);
     const { max, cost } = health(u);
     const xp = expProgress(u.exp ?? 0);
     const slots = padGear(u.gear);
     const slot = focus?.uid === uid ? focus.slot : -1;
     const id = slots[slot];
     const bonus = gearBonusText(gearBonus(slots));
+    const tags = unitTags(u.type);
     const actions = slot < 0 ? '' : id ?
       `<strong>${lootTag(id)}</strong>` + button('unequip', '脱回仓库') + button('sell-slot', `出售 +${itemPrice(id)} 金`) :
       p.stash.map((item, i) => button('equip', '装上' + lootTag(item), `data-rarity="${itemRarity(item)}" data-index="${i}"`)).join('') || '仓库暂无装备，空格留给战利品。';
-    return `<article class="rb-card" data-uid="${uid}" data-selected="${checked}">
+    return `<article class="rb-card${locked ? ' is-locked' : ''}" data-uid="${uid}" data-selected="${checked}">
       <div class="rb-row rb-row-start rb-order"><b>#${idx + 1}${idx === 0 ? ' · 首位' : ''}</b>
+        ${tags}
         ${button('move-up', '↑', `data-id="${uid}" aria-label="上移${soldier(u)}"`, idx === 0)}
         ${button('move-down', '↓', `data-id="${uid}" aria-label="下移${soldier(u)}"`, idx === p.barracks.length - 1)}</div>
-      <div class="rb-row"><label><input type="checkbox" data-deploy="${uid}" ${checked ? 'checked' : ''} ${!checked && selected.size >= cap ? 'disabled' : ''}> ${soldier(u)}</label>
+      <div class="rb-row"><label><input type="checkbox" data-deploy="${uid}" ${checked ? 'checked' : ''} ${locked || (!checked && selected.size >= cap) ? 'disabled' : ''}> ${soldier(u)}</label>
         ${button('heal', cost ? `治疗 ${cost} 金` : '满血', `data-id="${uid}"`, !cost || cost > p.gold)}</div>
+      ${locked ? `<div class="rb-lock-note">需重新启用【${esc(missing.map(packName).join('、'))}】方可出勤</div>` : ''}
       <div class="rb-meter">生命 ${u.hp}/${max}<progress value="${u.hp}" max="${max}"></progress></div>
-      <div class="rb-meter">Lv.${xp.rank} · 经验 ${u.exp ?? 0}/${xp.next ?? '满级'}<progress value="${xp.ratio}" max="1"></progress></div>
+      <div class="rb-meter">Lv.${xp.rank}${(() => { const realm = cultivatorRealmLabel(u.type, xp.rank); return realm ? ` · ${realm}` : ''; })()} · 经验 ${u.exp ?? 0}/${xp.next ?? '满级'}<progress value="${xp.ratio}" max="1"></progress></div>
       <div class="rb-slots">${slots.map((item, i) => button('slot', item ?
         `${badge(item)} ${itemById(item)?.name ?? permitDisplayName(item)}<span class="rb-effect">${itemEffectText(item)}</span>` : '＋ 空格',
         `data-slot="${i}" ${item ? `data-rarity="${itemRarity(item)}"` : ''} title="${item ? itemWithEffect(item) : '空格'}" aria-pressed="${slot === i}"`)).join('')}</div>
@@ -186,20 +225,68 @@ export function openBase(base: BaseControls) {
         <div class="rb-row">${button('assign', '装备', `data-index="${i}"`, !available.length)}
         ${button('sell-item', `出售 +${itemPrice(item)} 金`, `data-index="${i}"`)}</div></article>`;
     }).join('');
+    const sortedUnlocked = [...p.unlockedUnits].sort((a, b) => {
+      const da = resolveUnitDef(a);
+      const db = resolveUnitDef(b);
+      return (da?.era ?? 0) - (db?.era ?? 0) || (da?.cost ?? 0) - (db?.cost ?? 0) || a.localeCompare(b);
+    });
     return `<h3>共享物品库 · ${p.stash.length}</h3><div class="rb-row rb-row-start">${Object.entries(kinds).map(([id, label]) =>
       button('filter', label, `data-id="${id}" aria-pressed="${id === filter}"`)).join('')}</div>
       <div class="rb-grid">${items || '暂无此类装备'}</div><h3>兵种许可 · ${p.permits.length}</h3>
       <div class="rb-grid">${p.permits.map((id, i) => {
         const type = permitUnitId(id)!;
-        const price = UNIT_TYPES[type].cost;
-        return `<article class="rb-card" data-rarity="${itemRarity(id)}"><b>${badge(id)} ${permitDisplayName(id)} · 许可</b><strong class="rb-effect">${itemEffectText(id)}</strong>
-          ${p.unlockedUnits.includes(type) ? '型号已解锁' : button('unlock', `消耗许可解锁 · ${price} 金`, `data-id="${id}"`, p.gold < price)}
+        const def = resolveUnitDef(type)!;
+        const price = def.cost;
+        const missing = missingPacksForUnit(type, p.expansions);
+        const actionBtn = missing.length
+          ? button('unlock', `需启用【${esc(missing.map(packName).join('、'))}】`, `data-id="${id}"`, true)
+          : def.hero
+            ? button('unlock', `消耗许可招募英雄 · ${price} 金`, `data-id="${id}"`, p.gold < price)
+            : p.unlockedUnits.includes(type)
+              ? '型号已解锁'
+              : button('unlock', `消耗许可解锁 · ${price} 金`, `data-id="${id}"`, p.gold < price);
+        return `<article class="rb-card${missing.length ? ' is-locked' : ''}" data-rarity="${itemRarity(id)}">
+          <b>${badge(id)} ${permitDisplayName(id)} ${unitTags(type)}</b>
+          <strong class="rb-effect">${itemEffectText(id)}</strong>
+          ${actionBtn}
           ${button('sell-permit', `出售 +${itemPrice(id)} 金`, `data-index="${i}"`)}</article>`;
       }).join('') || '从深处箱、守卫箱或委托中获取许可。'}</div>
-      <h3>已解锁型号 · 招募入营</h3><div class="rb-grid">${p.unlockedUnits.map(id => {
-        const def = UNIT_TYPES[id];
-        return button('recruit', `E${def.era} · ${unitName(id)}　招募 ${def.cost} 金`, `data-id="${id}"`, p.gold < def.cost);
+      <h3>已解锁型号 · 招募入营</h3><div class="rb-grid">${sortedUnlocked.map(id => {
+        const def = resolveUnitDef(id);
+        if (!def) return '';
+        const missing = missingPacksForUnit(id, p.expansions);
+        const pack = unitPackId(id);
+        const tag = pack ? `[${esc(packName(pack))}] ` : '';
+        const label = missing.length
+          ? `E${def.era} · ${tag}${unitName(id)}　需启用【${esc(missing.map(packName).join('、'))}】`
+          : `E${def.era} · ${tag}${unitName(id)}　招募 ${def.cost} 金`;
+        return button('recruit', label, `data-id="${id}"`, missing.length > 0 || p.gold < def.cost);
       }).join('')}</div>`;
+  }
+  function packsTab() {
+    const active = new Set(normalizeExpeditionPacks(p.expansions));
+    const catalog = expeditionPackCatalog();
+    const unitPacks = catalog.filter(e => e.kind === 'unit');
+    const rulePacks = catalog.filter(e => e.kind === 'rule');
+    const unsupported = catalog.filter(e => e.kind === 'unsupported');
+    const card = (e: typeof catalog[number]) => {
+      const on = active.has(e.id);
+      const meta = e.kind === 'unit' ? `${e.unitCount} 作战兵 · 最高 E${e.maxEra}` : '规则钩子';
+      const req = e.requires.length ? `<small>前置：${esc(e.requires.map(packName).join('、'))}</small>` : '';
+      return `<article class="rb-card rb-pack-card" data-selected="${on}">
+        <div class="rb-row"><b>${esc(e.name)}</b><span class="rb-source-tag">${meta}</span></div>
+        <small>${esc(e.reason)}</small>${req}
+        ${button('toggle-pack', on ? '已启用 · 点击关闭' : '未启用 · 点击开启', `data-id="${e.id}" aria-pressed="${on}"`)}</article>`;
+    };
+    return `<section class="rb-packs">
+      <div class="rb-pack-summary">已启用 <b>${active.size}</b> 项扩展 · 开放战区至 <b>E${maxEraForPacks([...active])}</b> · 守军按扩展主题编组；关闭扩展后对应老兵保留在兵营并暂缓出勤。</div>
+      <h3>兵种扩展（${unitPacks.filter(e => active.has(e.id)).length}/${unitPacks.length}）</h3>
+      <div class="rb-grid">${unitPacks.map(card).join('')}</div>
+      <h3>规则扩展（${rulePacks.filter(e => active.has(e.id)).length}/${rulePacks.length}）</h3>
+      <div class="rb-grid">${rulePacks.map(card).join('')}</div>
+      <details class="rb-unsupported"><summary>暂未开放的扩展（${unsupported.length} 项 · 查看原因）</summary>
+        <div class="rb-grid">${unsupported.map(e => `<article class="rb-card is-locked"><b>${esc(e.name)}</b><small>${esc(e.reason)}</small></article>`).join('')}</div>
+      </details></section>`;
   }
   function contracts() {
     return `<div class="rb-grid">${p.contracts.map(c => {
@@ -225,17 +312,18 @@ export function openBase(base: BaseControls) {
   }
   function codex() {
     const known = new Set(syncDiscoveredItems(p));
-    const items = Object.values(ITEMS).sort((a, b) => b.quality - a.quality);
+    const items = codexItemsFor(p.expansions, known);
     const tiers = [1, 2, 3, 4, 5] as const;
     const counts = tiers.map(r => {
       const all = items.filter(d => d.quality === r);
       return `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)} ${all.filter(d => known.has(d.id)).length}/${all.length}</span>`;
     });
     const cards = items.filter(d => (codexKind === 'all' || d.kind === codexKind) && (!codexTier || d.quality === codexTier))
-      .map(({ id, name, kind, quality }) => {
+      .map(({ id, name, kind, quality, packId }) => {
         const found = known.has(id);
+        const tag = packId ? ` <span class="rb-source-tag">${esc(packName(packId))}</span>` : '';
         return `<article class="rb-card${found ? '' : ' is-locked'}" data-rarity="${quality}">
-          <b>${badge(id)} ${found ? name : '未收录 · ???'} · ${kinds[kind]}</b>
+          <b>${badge(id)} ${found ? name : '未收录 · ???'} · ${kinds[kind]}${tag}</b>
           ${found ? `<strong class="rb-effect">${itemEffectText(id)}</strong>售价 ${itemPrice(id)} 金` : ''}
           <small>${itemDropHint(id)}</small></article>`;
       });
@@ -257,26 +345,34 @@ export function openBase(base: BaseControls) {
   }
   function draw(reset = false) {
     const scroll = reset ? 0 : body.scrollTop;
-    const zone = zoneById(p.selectedZoneId)!;
-    const squad = p.barracks.filter(u => selected.has(u.uid!));
+    syncSelected();
+    const activePacks = normalizeExpeditionPacks(p.expansions);
+    const zones = extractZonesFor(activePacks);
+    const zone = zoneById(p.selectedZoneId, activePacks) ?? zones[0]!;
+    const squad = p.barracks.filter(u => selected.has(u.uid!) && isUnitEnabledInProfile(u.type, activePacks));
     const count = p.barracks.length ? squad.length : 3;
     const escort = p.contracts.some(c => c.accepted && !c.completed && c.kind === 'escort');
     const free = count * 3 - squad.reduce((n, u) => n + padGear(u.gear).filter(Boolean).length, 0);
     const blocked = !count || (escort && !free);
+    const hasLockedUnit = p.barracks.some(u => !isUnitEnabledInProfile(u.type, activePacks));
     mask.querySelectorAll<HTMLElement>('[data-rogue-tab]').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.rogueTab === tab)));
     const stats = chips([`仓库 ${p.gold} 金`, `钥匙 ${p.keys}`, `兵营 ${p.barracks.length} 人`,
-      `出勤 ${count}/${cap}`, `最远进度 ${p.bestStage}`, `已接委托 ${p.contracts.filter(c => c.accepted).length}`]);
-    body.innerHTML = stats + (tab === 'deploy' ? `${expeditionBaseGuideHtml()}<div class="rb-zones">${EXTRACT_ZONES.map((z, i) =>
-      `<button data-zone-id="${z.id}" aria-pressed="${z === zone}"><b>E${z.era} · ${z.name}</b>
-      <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[i]}</small></button>`).join('')}</div>
+      `出勤 ${count}/${cap}`, `已开扩展 ${activePacks.length}`, `已接委托 ${p.contracts.filter(c => c.accepted).length}`]);
+    const packBar = `<div class="rb-row rb-pack-bar"><span>${activePacks.length
+      ? `当前扩展：${esc(activePacks.map(packName).join('、'))}`
+      : '当前仅原版兵种，可在「扩展配置」开启时代军备、奇想、修真、空军、装甲与规则扩展'}</span>
+      <button class="btn btn-sm" data-act="open-packs">扩展配置</button></div>`;
+    body.innerHTML = stats + (tab === 'deploy' ? `${expeditionBaseGuideHtml()}${packBar}<div class="rb-zones">${zones.map(z =>
+      `<button data-zone-id="${z.id}" aria-pressed="${z.id === zone.id}"><b>E${z.era} · ${z.name}</b>
+      <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[z.era] ?? ''}</small></button>`).join('')}</div>
       <div class="rb-row"><h3>出勤 ${count}/${cap} · 空携带格 ${Math.max(0, free - Number(escort))}${escort ? ' · 押运预留 1 格' : ''}</h3>
       ${button('heal-all', '一键全治', '', !p.barracks.some(u => health(u).cost))}</div>
       <div class="rb-grid rb-squad">${p.barracks.map(unitCard).join('') ||
         '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
       <p>空格留给战利品，同类装备只取最优。第 3 回合起，回到己方城内撤离。</p>`
-      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'codex' ? codex() : archive());
-    foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? '请选择出勤人员' : '请为封条腾出一格') : ''}
+      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'packs' ? packsTab() : tab === 'codex' ? codex() : archive());
+    foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? (hasLockedUnit ? '请选择可用出勤人员，或先重新启用对应扩展' : '请选择出勤人员') : '请为封条腾出一格') : ''}
       <button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤 · ${zone.name}</button>` :
       button('deploy', '返回出勤编队');
     foot.prepend(hardResetButton(base.onHardReset));
@@ -287,6 +383,8 @@ export function openBase(base: BaseControls) {
   mask.addEventListener('change', e => {
     const uid = (e.target as HTMLElement).dataset.deploy;
     if (!uid) return;
+    const u = p.barracks.find(item => item.uid === uid);
+    if (!u || !isUnitEnabledInProfile(u.type, p.expansions)) return;
     if (selected.has(uid)) selected.delete(uid);
     else if (selected.size < cap) selected.add(uid);
     draw();
@@ -305,8 +403,8 @@ export function openBase(base: BaseControls) {
     message('');
     const { rogueTab, zoneId, id = '' } = b.dataset;
     const index = Number(b.dataset.index);
-    if (rogueTab || act === 'deploy') {
-      tab = (rogueTab ?? 'deploy') as keyof typeof tabs;
+    if (rogueTab || act === 'deploy' || act === 'open-packs') {
+      tab = (rogueTab ?? (act === 'open-packs' ? 'packs' : 'deploy')) as keyof typeof tabs;
       focus = undefined;
       return draw(true);
     }
@@ -363,16 +461,24 @@ export function openBase(base: BaseControls) {
       action = { kind: act, ...focus, index };
     } else if (act === 'sell-item' || act === 'sell-permit') action = { kind: act, index };
     else if (act === 'heal-all') action = { kind: act };
-    else if (act === 'recruit' || act === 'heal' || act === 'unlock' || act === 'claim' || act === 'accept' || act === 'refresh-contract') {
+    else if (act === 'recruit' || act === 'heal' || act === 'unlock' || act === 'claim' || act === 'accept' || act === 'refresh-contract' || act === 'toggle-pack') {
       action = { kind: act, id };
     } else return;
+    const prevBarracksCount = p.barracks.length;
     const next = base.change(action);
     if (!next) return message('操作未完成，请检查金币、兵营或重新打开基地。');
-    if (act === 'recruit' && selected.size < cap) selected.add(next.barracks.at(-1)!.uid!);
+    const heroRecruited = act === 'unlock' && next.barracks.length > prevBarracksCount;
+    if ((act === 'recruit' || heroRecruited) && selected.size < cap) {
+      const added = next.barracks.at(-1);
+      if (added && isUnitEnabledInProfile(added.type, next.expansions)) selected.add(added.uid!);
+    }
     p = next;
+    syncSelected();
     focus = undefined;
     draw();
     if (act === 'recruit') message('新兵已入营。');
+    if (heroRecruited) message('英雄已消耗许可入营。');
+    if (act === 'toggle-pack') message('已更新扩展配置。');
     if (act === 'claim') message('已领取奖励并补充新委托。');
     if (act === 'refresh-contract') message('已刷新委托。');
     if (act === 'heal-all' && p.barracks.some(u => health(u).cost)) message('金币不足，部分伤员尚未治疗。');
@@ -385,14 +491,14 @@ export function openRunPanel(opts: RunPanelOptions): void {
   const { run } = opts;
   const cap = cityCapacity(citySizeFor(run.wallProgress));
   const zone = zoneById(run.zoneId);
-  const scenario = zone && zoneScenario(zone, run.seed);
+  const scenario = zone && zoneScenario(zone, run.seed, run.expansions);
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">
       <div class="modal-head">
         <h2 class="modal-title-ico">${uiIcon('swords')}${zone?.name ?? `远征搜掠 · 第 ${opts.stageNo} / ${opts.total} 关`}</h2>
-        <p>${zone && scenario ? `E${zone.era} · ${zone.size}×${zone.size} · ${zone.chestCount + scenario.mutator.chestDelta} 箱 · ${scenario.biome.name} · ${scenario.mutator.name}（${scenario.mutator.description}）` : esc(opts.stageTitle)}</p>
+        <p>${zone && scenario ? `E${zone.era} · ${zone.size}×${zone.size} · ${zone.chestCount + scenario.mutator.chestDelta} 箱 · ${scenario.biome.name} · ${scenario.mutator.name}${scenario.theme.packId ? ` · ${scenario.theme.name}` : ''}（${scenario.mutator.description}）` : esc(opts.stageTitle)}</p>
       </div>
       <div class="modal-body">
         ${zone ? '' : stageStepperHtml(opts.stageNo, opts.total)}

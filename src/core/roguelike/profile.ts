@@ -16,6 +16,7 @@
 
 import { generateInitialContracts, parseContracts, type ActiveContract } from './contracts.ts';
 import { isPermitItem, itemById } from './items.ts';
+import { isHeroUnit, normalizeExpeditionPacks } from './packs.ts';
 import { ensureRosterIdentity, natural, validUnitType } from './roster.ts';
 import type { RosterUnit } from './run-state.ts';
 import { zoneById } from './zones.ts';
@@ -24,6 +25,7 @@ export const DEFAULT_UNLOCKED_UNITS = ['militia', 'archer', 'ge', 'scout'] as co
 
 export interface RogueProfile {
   v: 2;
+  expansions?: string[];
   unlockedUnits: string[];
   barracks: RosterUnit[];
   stash: string[];
@@ -68,7 +70,7 @@ export function syncDiscoveredItems(p: RogueProfile, extra: readonly string[] = 
 
 export function emptyProfile(): RogueProfile {
   return {
-    v: 2, gold: 0, keys: 0, bestStage: 0, runs: 0, clears: 0,
+    v: 2, expansions: [], gold: 0, keys: 0, bestStage: 0, runs: 0, clears: 0,
     unlockedUnits: [...DEFAULT_UNLOCKED_UNITS], barracks: [], stash: [], discoveredItems: [], permits: [],
     contracts: generateInitialContracts(), fallen: [], nextSerial: 1, selectedZoneId: 'zone-e1',
   };
@@ -85,17 +87,19 @@ export function parseProfile(raw: string | null): RogueProfile {
     const obj = JSON.parse(raw);
     if (obj?.v !== 1 && obj?.v !== 2) return emptyProfile();
     const list = (x: unknown): string[] => Array.isArray(x) ? x.filter(id => typeof id === 'string') : [];
+    const expansions = normalizeExpeditionPacks(list(obj.expansions));
     const barracks = ensureRosterIdentity(Array.isArray(obj.barracks) ? obj.barracks : [], obj.nextSerial);
     const fallen = ensureRosterIdentity(Array.isArray(obj.fallen) ? obj.fallen : [], barracks.nextSerial, barracks.roster);
-    const unlockedUnits = [...new Set([...DEFAULT_UNLOCKED_UNITS, ...list(obj.unlockedUnits).filter(validUnitType)])];
+    const unlockedUnits = [...new Set([...DEFAULT_UNLOCKED_UNITS, ...list(obj.unlockedUnits).filter(id => validUnitType(id) && !isHeroUnit(id))])];
     const profile: RogueProfile = {
-      v: 2, gold: natural(obj.gold), keys: natural(obj.keys), bestStage: natural(obj.bestStage),
+      v: 2, expansions, gold: natural(obj.gold), keys: natural(obj.keys), bestStage: natural(obj.bestStage),
       runs: natural(obj.runs), clears: natural(obj.clears),
       ...(obj.extracts !== undefined ? { extracts: natural(obj.extracts) } : {}),
       unlockedUnits,
       barracks: barracks.roster, fallen: fallen.roster.slice(0, 10), nextSerial: fallen.nextSerial,
       stash: list(obj.stash).filter(id => itemById(id)), permits: list(obj.permits).filter(isPermitItem),
-      contracts: parseContracts(obj.contracts, unlockedUnits), selectedZoneId: zoneById(obj.selectedZoneId)?.id ?? 'zone-e1',
+      contracts: parseContracts(obj.contracts, unlockedUnits, expansions),
+      selectedZoneId: zoneById(obj.selectedZoneId, expansions)?.id ?? 'zone-e1',
     };
     profile.discoveredItems = syncDiscoveredItems({ ...profile, discoveredItems: list(obj.discoveredItems) });
     return profile;

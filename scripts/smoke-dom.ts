@@ -15781,6 +15781,75 @@ check('远征营地：图鉴双筛、已收录属性和兵营首位排序', () =
   } finally { w.close(); }
 });
 
+check('远征营地：扩展开关、E6战区解锁、英雄一次性招募与方案B关包锁定', () => {
+  const { w, click, tab, act, saved, debug } = extractWindow({
+    ...emptyProfile(), gold: 3000, permits: ['permit:phoenix'],
+  });
+  try {
+    const d = w.document;
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, ['fantasy', 'pack-contemporary']);
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
+    click('[data-zone-id="zone-e6"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e6');
+    tab('stash');
+    assert.match(d.querySelector('.rogue-panel')!.textContent!, /消耗许可招募英雄/);
+    act('unlock');
+    assert.equal(saved().profile.barracks.length, 1);
+    assert.equal(saved().profile.barracks[0].type, 'phoenix');
+    assert.equal(saved().profile.unlockedUnits.includes('phoenix'), false);
+    // 方案 B：关闭奇想与信息化后保留英雄并锁定出勤，E6 回退 E5
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, []);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e5');
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
+    assert.match(d.querySelector('.rb-lock-note')!.textContent!, /需重新启用【奇想】/);
+    assert.ok(d.querySelector('[data-deploy]:disabled'));
+    assert.ok(d.querySelector('[data-act="zone-start"]:disabled'));
+    // 重新启用奇想后可正常带英雄出勤，对局生效 fantasy 扩展
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    tab('deploy');
+    click('[data-deploy]');
+    act('zone-start');
+    assert.deepEqual([...(debug.state().config.expansionIds ?? [])], ['fantasy']);
+    assert.ok(debug.state().units.some(u => u.owner === 'A' && u.type.startsWith('phoenix')));
+  } finally { w.close(); }
+});
+
+check('远征营地：二期修真境界展示、聚变前置级联解锁E8与专属图鉴扩容', () => {
+  const { w, click, tab, saved } = extractWindow({
+    ...emptyProfile(), gold: 3000,
+    expansions: ['cultivation'],
+    unlockedUnits: ['militia', 'archer', 'ge', 'scout', 'sword-cultivator'],
+  });
+  try {
+    const d = w.document;
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
+    tab('stash');
+    click('[data-act="recruit"][data-id="sword-cultivator"]');
+    tab('deploy');
+    assert.match(d.querySelector('.rb-squad')!.textContent!, /剑修.*凡人/s);
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="armor-era8"]');
+    assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']);
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 8);
+    click('[data-zone-id="zone-e8"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e8');
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 40 件/);
+  } finally { w.close(); }
+});
+
 check('搜打撤：五页签原位切换、选区、解锁、招募与双向配装', () => {
   const { w, click, tab, act, saved } = extractWindow({
     ...emptyProfile(), gold: 2000, permits: ['permit:knight'], stash: ['sword', 'leather'],
@@ -15789,7 +15858,7 @@ check('搜打撤：五页签原位切换、选区、解锁、招募与双向配�
     const panel = w.document.querySelector('.rogue-panel');
     assert.equal(panel?.getAttribute('aria-label'), '远征营地');
     assert.match(panel!.querySelector('h2')!.textContent!, /远征营地/);
-    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 5);
+    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 6);
     assert.doesNotMatch(panel!.textContent!, /经典九关|新开一局/);
     assert.equal(panel?.querySelectorAll('[data-zone-id]').length, 5);
     click('[data-zone-id="zone-e5"]');
@@ -16013,7 +16082,7 @@ check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', (
     assert.match(w.document.querySelector('.rogue-bill .rb-loot-tag[data-rarity="3"]')!.textContent!, /稀有 .*解锁许可/);
     assert.equal(w.document.querySelector('[data-surplus] .rb-loot-tag[data-rarity="1"] .rb-rarity')?.textContent, '普通');
     assert.match(w.document.querySelector('[data-surplus]')!.textContent!, /铁剑（攻\+3）/);
-    assert.match(w.document.querySelector('.rogue-bill .rb-card')!.textContent!, /长矛（攻\+5）/);
+    assert.match(w.document.querySelector('.rogue-bill .rb-card')!.textContent!, /长矛（攻\+5\(\+14%\)）/);
     assert.deepEqual(saved().profile.stash, ['sword']);
     const gold = saved().profile.gold;
     act('sell-surplus');

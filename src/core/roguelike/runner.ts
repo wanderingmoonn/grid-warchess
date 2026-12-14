@@ -9,19 +9,35 @@
 
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 import { cityTiles } from '../rules.ts';
+import { isCultivatorDef, isCultivatorUnit } from '../cultivation/identity.ts';
+import { getExp, totalHpBonusForRank } from '../cultivation/progression.ts';
 import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
 import { registerRankGearVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
-import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneScenario } from './zones.ts';
+import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
 import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, lootForEra, lootFrom, padGear, parseGearType } from './items.ts';
 import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
 /** 铺兵时绑定永久身份，返回新的兵种表供下一名队员继续派生。 */
 export function bindRosterUnit(types: Record<string, UnitTypeDef>, unit: Unit, roster: RosterUnit) {
-  const variant = registerRankGearVariant(types, roster.type, rankFromExp(roster.exp ?? 0), roster.gear);
-  const hp = Math.min(roster.hp, variant.types[variant.id].maxHp);
-  return { types: variant.types, unit: { ...unit, type: variant.id, hp, rosterUid: roster.uid } };
+  const rank = rankFromExp(roster.exp ?? 0);
+  const variant = registerRankGearVariant(types, roster.type, rank, roster.gear);
+  const isCult = isCultivatorDef(types[roster.type]);
+  const hpBonus = isCult ? totalHpBonusForRank(rank) : 0;
+  const maxHp = variant.types[variant.id].maxHp + hpBonus;
+  const hp = Math.min(roster.hp, maxHp);
+  const bound: Unit = {
+    ...unit,
+    type: variant.id,
+    hp,
+    rosterUid: roster.uid,
+    ...(isCult ? {
+      ...(hpBonus > 0 ? { maxHpBonus: hpBonus } : {}),
+      custom: { ...(unit.custom ?? {}), rank, exp: roster.exp ?? 0 },
+    } : {}),
+  };
+  return { types: variant.types, unit: bound };
 }
 
 export type Phase = 'battle' | 'evac' | 'done';
@@ -190,19 +206,28 @@ function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slo
   const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
   const tier = chestTier(source);
   const roll = (hash32([ctx.run.seed, u.id, source, slot, count].join('#')) % 1000) / 1000;
-  if (!zone || !tier) return lootFrom(source, state.unitTypes[source], roll);
-  if (zone.permitPool.length && (tier === 3 || deep)) {
+  const packs = ctx.run.expansions ?? state.config.expansionIds;
+  if (!zone || !tier) return lootFrom(source, state.unitTypes[source], roll, packs);
+  const heroPool = zoneHeroPermitPool(zone, packs);
+  if (heroPool.length && tier === 3) {
+    const heroDraw = hash32([ctx.run.seed, u.id, count, source, 'hero'].join(':'));
+    if (heroDraw % 100 < 18) {
+      return makePermitId(heroPool[Math.floor(heroDraw / 100) % heroPool.length]!);
+    }
+  }
+  const permitPool = zonePermitPool(zone, packs);
+  if (permitPool.length && (tier === 3 || deep)) {
     const unlocked = ctx.run.unlockedUnits ?? [];
-    const allUnlocked = zone.permitPool.every(id => unlocked.includes(id));
+    const allUnlocked = permitPool.every(id => unlocked.includes(id));
     const chance = allUnlocked ? (tier === 3 ? 15 : 6) : (tier === 3 ? 40 : 15);
     const draw = hash32([ctx.run.seed, u.id, count, source].join(':'));
     if (draw % 100 < chance) {
-      const picked = pickPermitWeighted(zone.permitPool, unlocked, Math.floor(draw / 100));
+      const picked = pickPermitWeighted(permitPool, unlocked, Math.floor(draw / 100));
       if (picked) return makePermitId(picked);
     }
   }
-  const bonus = zoneScenario(zone, ctx.run.seed).mutator.lootTierBonus;
-  return lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + bonus), roll);
+  const bonus = zoneScenario(zone, ctx.run.seed, packs).mutator.lootTierBonus;
+  return lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + bonus), roll, packs);
 }
 
 function startingGear(ctx: RunnerCtx, u: Unit) {
@@ -216,7 +241,7 @@ function syncGear(state: GameState, ctx: RunnerCtx, u: Unit, gear: (string | nul
   const variant = registerRankGearVariant(state.unitTypes, roster?.type ?? base.replace(/~R\d+$/, ''), rank, gear);
   state.unitTypes = variant.types;
   u.type = variant.id;
-  u.hp = Math.min(u.hp, state.unitTypes[u.type].maxHp);
+  u.hp = Math.min(u.hp, state.unitTypes[u.type].maxHp + (u.maxHpBonus ?? 0));
 }
 
 function collect(state: GameState, ctx: RunnerCtx, raid: ActiveRaid, u: Unit, source: string, history?: RaidLootEntry[]): RaidLootEvent {
@@ -349,7 +374,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     picks.set(p.unitId, list);
   }
   let dropped = ctx.run.activeRaid?.overflowCount ?? 0;
-  const details = new Map<RosterUnit, { entries: RaidLootEntry[]; tiers: number[]; value: number; seal: boolean }>();
+  const details = new Map<RosterUnit, { entries: RaidLootEntry[]; tiers: number[]; value: number; seal: boolean; cultExp: number; maxHp: number }>();
   const toRoster = (u: typeof mine[number]): RosterUnit => {
     const original = u.rosterUid ? originals.get(u.rosterUid) : undefined;
     if (original) originals.delete(original.uid);
@@ -380,16 +405,18 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
       gear[slot] = item;
       value += itemPrice(item);
     }
+    const maxHp = (state.unitTypes[u.type]?.maxHp ?? 0) + (u.maxHpBonus ?? 0);
+    const cultExp = isCultivatorUnit(state, u) ? getExp(u) : 0;
     const record = original?.record;
     const result: RosterUnit = {
       ...original, type, gear, hp: u.hp, cardLv: original?.cardLv ?? 0,
       record: {
         ...record, kills: (record?.kills ?? 0) + u.kills, sorties: (record?.sorties ?? 0) + 1,
         lastLayer: zone?.era ?? ctx.stageIndex + 1,
-        wounds: (record?.wounds ?? 0) + Number(u.hp <= (state.unitTypes[u.type]?.maxHp ?? 0) / 4),
+        wounds: (record?.wounds ?? 0) + Number(u.hp <= maxHp / 4),
       },
     };
-    details.set(result, { entries, tiers, value, seal: gear.includes(ESCORT_SEAL) });
+    details.set(result, { entries, tiers, value, seal: gear.includes(ESCORT_SEAL), cultExp, maxHp });
     return result;
   };
 
@@ -441,8 +468,8 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     const identity = identified.roster[0];
     serial = identified.nextSerial;
     const gain = raidExp(detail.entries, true);
-    if (identity) expGainByUid[identity.uid] = gain;
-    const exp = (u.exp ?? 0) + gain;
+    const exp = Math.max((u.exp ?? 0) + gain, detail.cultExp);
+    if (identity) expGainByUid[identity.uid] = exp - (u.exp ?? 0);
     const { keep, sell, permits: carried } = keepBest(u.gear);
     permits.push(...carried);
     summary.chestTiers.push(...detail.tiers);
@@ -454,7 +481,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     }
     return {
       ...u, uid: u.uid ?? identity?.uid, serial: u.serial ?? identity?.serial,
-      hp: ctx.healIntake ? state.unitTypes[u.type]?.maxHp ?? u.hp : u.hp,
+      hp: ctx.healIntake ? detail.maxHp || (state.unitTypes[u.type]?.maxHp ?? u.hp) : u.hp,
       gear: keep, exp, rank: rankFromExp(exp),
       record: { ...u.record, extracts: (u.record?.extracts ?? 0) + 1, loot: (u.record?.loot ?? 0) + detail.value },
     };

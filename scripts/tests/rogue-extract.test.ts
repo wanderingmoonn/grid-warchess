@@ -3,19 +3,25 @@ import { assert, stats, test } from './support.ts';
 import { UNIT_TYPES } from '../../src/core/config.ts';
 import { validateLevel } from '../../src/core/level.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
-import { expForRank } from '../../src/core/cultivation/progression.ts';
-import { expProgress, raidExp, rankFromExp, registerRankGearVariant } from '../../src/core/roguelike/exp.ts';
+import { expForRank, getRank, totalHpBonusForRank } from '../../src/core/cultivation/progression.ts';
+import { baseUnitId, isCultivatorUnit } from '../../src/core/cultivation/identity.ts';
+import { cultivatorRealmLabel, expProgress, raidExp, rankFromExp, registerRankGearVariant, rosterUnitMaxHp } from '../../src/core/roguelike/exp.ts';
 import {
-  ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, registerGearVariant, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
+  codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, registerGearVariant, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
 } from '../../src/core/roguelike/items.ts';
 import { aiNextAction } from '../../src/core/ai.ts';
 import { claimedOf } from '../../src/core/unit-ai-turn.ts';
 import { playerView } from '../../src/core/fog.ts';
 import { applyAction } from '../../src/core/rules.ts';
 import { earthTiles } from '../../src/core/query.ts';
+import { EXPANSIONS } from '../../src/core/expansions.ts';
 import {
-  extractPermitsByEra, pickPermitWeighted, firstWaveTurn, spawnZoneReinforcement, bindZoneAiAnchors,
-  EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests, zoneScenario,
+  EXPEDITION_PACKS, expeditionPackCatalog, hasEra6Expansion, isHeroUnit, isUnitEnabledInProfile,
+  maxEraForPacks, missingPacksForUnit, normalizeExpeditionPacks, resolveUnitDef,
+} from '../../src/core/roguelike/packs.ts';
+import {
+  ERA6_ZONE, ERA7_ZONE, ERA8_ZONE, extractPermitsByEra, extractZonesFor, pickPermitWeighted, firstWaveTurn, spawnZoneReinforcement,
+  bindZoneAiAnchors, EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests, zoneHeroPermitPool, zonePermitPool, zoneScenario,
 } from '../../src/core/roguelike/zones.ts';
 import {
   abandonContract, acceptContract, claimContract, ESCORT_SEAL, evaluateContracts, generateInitialContracts,
@@ -24,7 +30,7 @@ import {
 import { emptyProfile, parseProfile, PROFILE_KEY } from '../../src/core/roguelike/profile.ts';
 import {
   moveBarracksUnit, buyRecruit, deploySquadForRaid, ensureRosterIdentity, equipFromStash, healAllBarracks, healUnitInBarracks,
-  sellStashItem, settleRaidToProfile, swapGearBetweenUnits, unequipToStash, unlockUnitWithPermit,
+  sellStashItem, settleRaidToProfile, swapGearBetweenUnits, toggleProfileExpansion, unequipToStash, unlockUnitWithPermit,
 } from '../../src/core/roguelike/stash.ts';
 import { newRun, parseRun, RUN_KEY, serializeRun } from '../../src/core/roguelike/run-state.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, type RaidLootEvent, bindRosterUnit, initRunner, settleStage, updateActiveRaid } from '../../src/core/roguelike/runner.ts';
@@ -69,20 +75,30 @@ test('等级、装备与旧档派生兵种沿用基础微缩模型', () => {
 });
 
 test('物品说明覆盖全部装备、许可、押运封条，汇总只算同类最优', () => {
-  assert.equal(Object.keys(ITEMS).length, 36);
+  assert.equal(Object.keys(ITEMS).length, 42);
+  assert.equal(Object.values(ITEMS).filter(d => !d.packId).length, 36);
   for (const [id, def] of Object.entries(ITEMS)) {
     assert.ok(itemEffectText(id).length > 0, `装备 ${id} 必须有属性说明`);
     assert.ok(itemPrice(id) > 0, `装备 ${id} 必须有售价`);
     assert.equal(itemEffectText(id), gearBonusText(def));
   }
   assert.equal(itemEffectText('sword'), '攻+3');
-  assert.equal(itemEffectText('musket'), '攻+9 · 射+1');
-  assert.equal(itemEffectText('sovereign_blade'), '攻+20 · 甲+3 · 血+10');
-  assert.equal(itemEffectText('titan_bulwark'), '甲+15 · 血+34');
-  assert.equal(itemEffectText('command_seal'), '攻+10 · 甲+5 · 血+18 · 射+1 · 视+2');
+  assert.equal(itemEffectText('musket'), '攻+9(+20%) · 射+1');
+  assert.equal(itemEffectText('sovereign_blade'), '攻+26(+48%) · 甲+6 · 血+45');
+  assert.equal(itemEffectText('titan_bulwark'), '甲+18(+38%) · 血+65(+45%)');
+  assert.equal(itemEffectText('command_seal'), '攻+12(+32%) · 甲+8(+25%) · 血+50(+35%) · 射+1 · 视+2');
   assert.equal(itemEffectText(permit), '占1格 · 回基地解锁兵种');
   assert.equal(itemEffectText(ESCORT_SEAL), '押运物资 · 占1格，带回完成押运委托');
-  assert.equal(gearBonusText(gearBonus(['sword', 'spear', 'mail'])), '攻+5 · 甲+4 · 血+8');
+  assert.equal(gearBonusText(gearBonus(['sword', 'spear', 'mail'])), '攻+5(+14%) · 甲+4 · 血+8(+15%)');
+
+  // 百分比与固定值混算：高时代单位受益随面板放大，且与营地血量上限口径一致
+  const tankTypes = { ...UNIT_TYPES };
+  const tankId = registerGearVariant(tankTypes, 'tank', ['rail_barrel', 'titan_bulwark', 'war_banner']);
+  const tank = UNIT_TYPES.tank;
+  const equipped = tankTypes[tankId];
+  assert.equal(equipped.atk, tank.atk + 22 + Math.round(tank.atk * 0.70));
+  assert.equal(equipped.armor, tank.armor + 29 + Math.round(tank.armor * 0.58));
+  assert.equal(equipped.maxHp, tank.maxHp + 110 + Math.round(tank.maxHp * 0.77));
 });
 
 test('经验按兵按档计数，深区与撤离只在最后取整', () => {
@@ -103,7 +119,8 @@ test('等级阈值、封顶与派生表隔离', () => {
   assert.equal(expProgress(20).ratio, 0.5);
   assert.equal(expProgress(1e9).next, null);
   const { types, id } = registerRankGearVariant(UNIT_TYPES, 'militia', 2, ['sword', 'spear', permit]);
-  assert.equal(types[id].atk, UNIT_TYPES.militia.atk + 6);
+  const rankedAtk = UNIT_TYPES.militia.atk + 1;
+  assert.equal(types[id].atk, rankedAtk + 5 + Math.round(rankedAtk * 0.14));
   assert.ok(types[id].maxHp > UNIT_TYPES.militia.maxHp);
   assert.equal(UNIT_TYPES[id], undefined);
 });
@@ -127,7 +144,7 @@ test('五档装备、许可、时代池与宝箱池', () => {
   assert.deepEqual(['carbine', 'rail_barrel', 'composite', 'aegis_plate', 'compass', 'field_radio', 'war_banner'].map(itemPrice),
     [340, 540, 480, 720, 220, 380, 640]);
   for (let era = 1; era <= 6; era++) {
-    const pool = new Set(Object.keys(ITEMS).filter(id => itemRarity(id) <= era && (era < 4 || itemRarity(id) >= 2)));
+    const pool = new Set(Object.keys(ITEMS).filter(id => !ITEMS[id].packId && itemRarity(id) <= era && (era < 4 || itemRarity(id) >= 2)));
     assert.deepEqual(new Set(Array.from({ length: 40 }, (_, i) => lootForEra(era, i / 40))), pool);
     for (const def of Object.values(UNIT_TYPES).filter(u => u.era === era)) {
       for (let i = 0; i < 10; i++) assert.ok(pool.has(lootForType(def, i / 10)));
@@ -681,6 +698,210 @@ test('兵营顺序不改原档，旧装备补图鉴，WRE2 保留出售后的发
   const code = importRogueCode(exportRogueCode({ profile, run: null }));
   assert.ok(code.ok);
   assert.deepEqual(code.progress.profile.discoveredItems, profile.discoveredItems);
+});
+
+test('远征扩展审计全覆盖：一期兵种/规则扩展、主题守军、E6战区与英雄不进常规巡逻', () => {
+  // 全部注册扩展都应在 EXPEDITION_PACKS 中有明确分类
+  for (const exp of EXPANSIONS) {
+    assert.ok(EXPEDITION_PACKS[exp.id], `扩展 ${exp.id} 缺少远征准入登记`);
+  }
+  const catalog = expeditionPackCatalog();
+  assert.deepEqual(
+    catalog.filter(e => e.kind === 'unit').map(e => e.id).sort(),
+    ['air', 'armor-era7', 'armor-era8', 'cultivation', 'era-arms', 'fantasy', 'pack-contemporary'],
+  );
+  assert.equal(hasEra6Expansion([]), false);
+  assert.equal(extractZonesFor([]).length, 5);
+  assert.equal(hasEra6Expansion(['fantasy']), false, 'E6 单位依赖信息化，单开奇想不应空开 E6 战区');
+  assert.equal(hasEra6Expansion(['era-arms']), false, 'E6 军备单位依赖信息化，单开时代军备不应空开 E6 战区');
+  assert.equal(hasEra6Expansion(['pack-contemporary']), true);
+  assert.equal(hasEra6Expansion(['fantasy', 'pack-contemporary']), true);
+  assert.equal(extractZonesFor(['pack-contemporary']).length, 6);
+  assert.equal(zoneById('zone-e6', []), undefined);
+  assert.equal(zoneById('zone-e6', ['pack-contemporary'])?.id, ERA6_ZONE.id);
+
+  // 逐一验证四个兵种扩展的主题守军、E6建局与英雄隔离
+  for (const pack of ['era-arms', 'fantasy', 'air', 'pack-contemporary'] as const) {
+    const packs = [pack];
+    let sawTheme = false;
+    for (let seed = 1; seed <= 24; seed++) {
+      const zone = pack === 'pack-contemporary' ? ERA6_ZONE : pack === 'air' ? EXTRACT_ZONES[4] : EXTRACT_ZONES[2];
+      const sc = zoneScenario(zone, seed, packs);
+      if (sc.theme.packId === pack) sawTheme = true;
+      const lvl = buildZoneLevel(zone, seed, packs);
+      const checked = validateLevel(lvl);
+      assert.ok(checked.ok, `${pack} seed=${seed}: ${checked.ok ? '' : checked.errors.join(';')}`);
+      // 常规巡逻与追猎绝不出现英雄单位
+      for (const u of checked.level.deploy?.B ?? []) {
+        if (u.aiProfile === 'core:patrol' || u.aiProfile === 'core:hunter') {
+          assert.equal(isHeroUnit(u.type), false, `${pack} 英雄 ${u.type} 不应进入常规巡逻/追猎`);
+        }
+      }
+      if (seed === 1) {
+        const s = createMatch({ ...DEFAULT_CONFIG, level: checked.level, expansionIds: packs, extractZoneId: zone.id }, seed);
+        assert.ok(s.units.some(u => u.owner === 'B'));
+        const wave = spawnZoneReinforcement(s, zone, seed, 1);
+        assert.ok(wave.length >= 2);
+        for (const u of wave) assert.equal(isHeroUnit(u.type), false, '第一波追兵不应刷出英雄');
+      }
+    }
+    assert.ok(sawTheme, `启用 ${pack} 后应能按扩展主题编组守军`);
+  }
+
+  // 奇想 + 信息化联动开放 E6 战区，且 E6 奇想英雄可进高危英雄许可池
+  const e6Combo = ['fantasy', 'pack-contemporary'];
+  const e6Fantasy = validateLevel(buildZoneLevel(ERA6_ZONE, 11, e6Combo));
+  assert.ok(e6Fantasy.ok);
+  const e6State = createMatch({ ...DEFAULT_CONFIG, level: e6Fantasy.level, expansionIds: e6Combo, extractZoneId: ERA6_ZONE.id }, 11);
+  assert.ok(spawnZoneReinforcement(e6State, ERA6_ZONE, 11, 1).length >= 2);
+  assert.ok(zoneHeroPermitPool(ERA6_ZONE, e6Combo).includes('evil-dragon-king'));
+  assert.ok(zoneHeroPermitPool(EXTRACT_ZONES[3], ['fantasy']).includes('phoenix'));
+  assert.ok(!zonePermitPool(EXTRACT_ZONES[3], ['fantasy']).includes('phoenix'));
+  assert.ok(extractPermitsByEra(2, 6, ['era-arms', 'pack-contemporary']).includes('ct_tank'));
+});
+
+test('英雄许可一次性招募、方案B中途关包锁定保留与WRE2兼容', () => {
+  let p = base(1);
+  p.gold = 5000;
+  p = toggleProfileExpansion(p, 'fantasy');
+  p = toggleProfileExpansion(p, 'pack-contemporary');
+  assert.deepEqual(p.expansions, ['fantasy', 'pack-contemporary']);
+  p.selectedZoneId = 'zone-e6';
+  const heroPermit = makePermitId('phoenix');
+  const unitPermit = makePermitId('mage');
+  assert.equal(itemRarity(heroPermit), 5);
+  assert.match(permitDisplayName(heroPermit), /不死鸟英雄招募许可/);
+  p.permits = [heroPermit, unitPermit];
+
+  // 英雄许可：消耗一次直接入营，不进入永久解锁表，无法通过 buyRecruit 量产
+  p = unlockUnitWithPermit(p, heroPermit);
+  assert.equal(p.permits.includes(heroPermit), false);
+  assert.equal(p.unlockedUnits.includes('phoenix'), false);
+  const hero = p.barracks.find(u => u.type === 'phoenix');
+  assert.ok(hero, '英雄许可应直接招募 1 名英雄入营');
+  assert.equal(buyRecruit(p, 'phoenix'), p, '英雄不可在兵营直接量产');
+
+  // 常规扩展兵许可：解锁后可招募，且进战区可正确绑定装备与属性
+  p = unlockUnitWithPermit(p, unitPermit);
+  assert.ok(p.unlockedUnits.includes('mage'));
+  p = buyRecruit(p, 'mage');
+  const mage = p.barracks.find(u => u.type === 'mage')!;
+  assert.ok(mage && !!resolveUnitDef(mage.type)?.name);
+
+  // 方案 B：中途关闭奇想和信息化后，英雄/法师/已解锁型号全部保留在档案中，但禁止出勤与招募，E6 回退到 E5
+  const disabled = toggleProfileExpansion(toggleProfileExpansion(p, 'fantasy'), 'pack-contemporary');
+  assert.deepEqual(disabled.expansions, []);
+  assert.equal(disabled.selectedZoneId, 'zone-e5');
+  assert.ok(disabled.barracks.some(u => u.uid === hero.uid));
+  assert.ok(disabled.barracks.some(u => u.uid === mage.uid));
+  assert.ok(disabled.unlockedUnits.includes('mage'));
+  assert.deepEqual(missingPacksForUnit(hero.type, disabled.expansions), ['fantasy']);
+  assert.equal(isUnitEnabledInProfile(hero.type, disabled.expansions), false);
+  assert.equal(deploySquadForRaid(disabled, [hero.uid!]), null, '关包后该包老兵禁止出勤');
+  assert.equal(buyRecruit(disabled, 'mage'), disabled, '关包后禁止招募该包已解锁型号');
+  const disabledWithPermit = { ...disabled, permits: [makePermitId('ranger')] };
+  assert.equal(unlockUnitWithPermit(disabledWithPermit, makePermitId('ranger')), disabledWithPermit, '关包后禁止使用该包许可');
+  // 原版民兵依然可以正常出勤
+  assert.ok(deploySquadForRaid(disabled, [disabled.barracks[0].uid!]));
+
+  // 重新开启奇想后，英雄立刻恢复可出勤，且 run 冻结 expansionIds
+  const reopened = toggleProfileExpansion(disabled, 'fantasy');
+  const deployed = deploySquadForRaid(reopened, [hero.uid!], 99)!;
+  assert.ok(deployed);
+  assert.deepEqual(deployed.run.expansions, ['fantasy']);
+
+  // WRE2 导出导入保留扩展配置与关闭状态下的扩展老兵，旧码缺 expansions 字段也能向后兼容
+  const roundtrip = importRogueCode(exportRogueCode({ profile: disabled, run: null }));
+  assert.ok(roundtrip.ok);
+  assert.ok(roundtrip.progress.profile.barracks.some(u => u.type === 'phoenix'));
+  assert.deepEqual(roundtrip.progress.profile.expansions, []);
+  const legacyProfile = structuredClone(disabled) as unknown as Record<string, unknown>;
+  delete legacyProfile.expansions;
+  const legacyRaw = Buffer.from(JSON.stringify({ profile: legacyProfile, run: null }));
+  const legacyCode = 'WRE2:' + legacyRaw.toString('base64url') + ':' + crc32(legacyRaw).toString(16).padStart(8, '0');
+  const legacyImport = importRogueCode(legacyCode);
+  assert.ok(legacyImport.ok);
+  assert.deepEqual(legacyImport.progress.profile.expansions, []);
+  assert.deepEqual(normalizeExpeditionPacks(['naval', 'fantasy', 'war-economy']), ['war-economy', 'fantasy']);
+});
+
+test('二期扩展：修真军衔境界联动、E7/E8终局战区级联依赖与6件扩展专属装备', () => {
+  // 1) 修士变体 ID 识别与军衔↔境界同步（进场境界血量 + 战中修为带回营地）
+  assert.equal(baseUnitId('sword-cultivator~R3#g:spirit_sword+jade_talisman'), 'sword-cultivator');
+  assert.equal(cultivatorRealmLabel('sword-cultivator', 3), '金丹');
+  assert.equal(cultivatorRealmLabel('militia', 3), null);
+
+  let p = base(0);
+  p.gold = 5000;
+  p = toggleProfileExpansion(p, 'cultivation');
+  p.permits = [makePermitId('sword-cultivator')];
+  p = unlockUnitWithPermit(p, makePermitId('sword-cultivator'));
+  p = buyRecruit(p, 'sword-cultivator');
+  const cult = p.barracks[0];
+  cult.exp = expForRank(2); // 金丹 (rank 3)
+  cult.rank = rankFromExp(cult.exp);
+  cult.gear = ['spirit_sword', null, null];
+  const campMax = rosterUnitMaxHp(cult);
+  cult.hp = campMax;
+  assert.equal(campMax, resolveUnitDef('sword-cultivator')!.maxHp + totalHpBonusForRank(3));
+
+  const cultLvl = validateLevel(buildZoneLevel(EXTRACT_ZONES[3], 17, ['cultivation']));
+  assert.ok(cultLvl.ok);
+  const cs = createMatch({ ...DEFAULT_CONFIG, level: cultLvl.level, expansionIds: ['cultivation'], extractZoneId: EXTRACT_ZONES[3].id }, 17);
+  bindZoneAiAnchors(cs, EXTRACT_ZONES[3]);
+  // 敌方高时代修真守军应按战区时代初始化境界
+  const enemyCult = cs.units.find(u => u.owner === 'B' && isCultivatorUnit(cs, u));
+  if (enemyCult) assert.equal(getRank(enemyCult), 3);
+
+  const city = cs.cities[0];
+  const { run } = deploySquadForRaid(p, [cult.uid!], 17)!;
+  const bound = bindRosterUnit(cs.unitTypes, { ...cs.units[0], id: 'my-cult', owner: 'A', type: 'sword-cultivator', x: city.x, y: city.y, hp: cult.hp }, run.roster[0]);
+  cs.unitTypes = bound.types;
+  assert.ok(isCultivatorUnit(cs, bound.unit), '穿戴装备后的修士仍应被修真系统识别');
+  assert.equal(getRank(bound.unit), 3, '金丹军衔进场直接进入金丹境界');
+  assert.equal(bound.types[bound.unit.type].maxHp + (bound.unit.maxHpBonus ?? 0), campMax, '营地与战场修士生命上限一致');
+
+  // 战中修炼获得更多修为后撤离，应把更高修为带回营地
+  const trained = { ...bound.unit, custom: { ...(bound.unit.custom ?? {}), exp: expForRank(3) + 5, rank: 4 } };
+  cs.units = [trained];
+  const res = settleStage(cs, initRunner(), { run, stageIndex: 0, expectedTurns: 12, evacTurns: 2, playerSeat: 'A' });
+  assert.equal(res.taken[0].exp, expForRank(3) + 5);
+  assert.equal(res.taken[0].rank, 4);
+
+  // 2) 装甲 E7 & 聚变 E8 自动级联前置 + 动态开放 E6/E7/E8 战区 + 合法建图增援
+  let ap = base(1);
+  ap.gold = 5000;
+  ap = toggleProfileExpansion(ap, 'armor-era8');
+  assert.deepEqual(ap.expansions, ['pack-contemporary', 'armor-era7', 'armor-era8']);
+  assert.equal(maxEraForPacks(ap.expansions), 8);
+  assert.equal(extractZonesFor(ap.expansions).length, 8);
+  for (const z of [ERA7_ZONE, ERA8_ZONE]) {
+    const lvl = validateLevel(buildZoneLevel(z, 21, ap.expansions));
+    assert.ok(lvl.ok, `${z.id} 建图应合法`);
+    const st = createMatch({ ...DEFAULT_CONFIG, level: lvl.level, expansionIds: ap.expansions, extractZoneId: z.id }, 21);
+    assert.ok(st.units.some(u => u.owner === 'B'));
+    assert.ok(spawnZoneReinforcement(st, z, 21, 1).length >= 2);
+  }
+  ap.selectedZoneId = 'zone-e8';
+  // 关闭前置「信息化」应级联关闭 E7/E8 并把选中战区回退到 E5
+  ap = toggleProfileExpansion(ap, 'pack-contemporary');
+  assert.deepEqual(ap.expansions, []);
+  assert.equal(ap.selectedZoneId, 'zone-e5');
+
+  // 3) 6 件扩展专属装备：原版不掉、开包可掉、图鉴按启用扩展动态扩容
+  assert.equal(codexItemsFor([]).length, 36);
+  assert.equal(codexItemsFor(['cultivation']).length, 38);
+  assert.equal(codexItemsFor(['fantasy', 'cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']).length, 42);
+  const vanillaDrops = new Set(Array.from({ length: 200 }, (_, i) => lootForEra(6, i / 200, [])));
+  for (const id of ['spirit_sword', 'jade_talisman', 'dragon_scale', 'arcane_focus', 'reactive_frame', 'fusion_core']) {
+    assert.ok(ITEMS[id] && itemPrice(id) > 0);
+    assert.equal(vanillaDrops.has(id), false, `未开扩展不应掉落专属装 ${id}`);
+  }
+  const allPackDrops = new Set(Array.from({ length: 200 }, (_, i) =>
+    lootForEra(6, i / 200, ['fantasy', 'cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8'])));
+  for (const id of ['spirit_sword', 'jade_talisman', 'dragon_scale', 'arcane_focus', 'reactive_frame', 'fusion_core']) {
+    assert.ok(allPackDrops.has(id), `启用对应扩展后应可掉落专属装 ${id}`);
+  }
 });
 
 console.log('搜打撤 通过 ' + stats.passed + ' 项，失败 ' + stats.failed + ' 项');

@@ -7,6 +7,7 @@
 
 import { ensureRosterIdentity, natural } from './roster.ts';
 import { ESCORT_SEAL, isPermitItem, itemById, padGear } from './items.ts';
+import { normalizeExpeditionPacks } from './packs.ts';
 import { zoneById } from './zones.ts';
 import type { RunnerSnapshot } from './runner.ts';
 import type { RaidLootEntry } from './exp.ts';
@@ -68,6 +69,7 @@ export interface StageRef {
 
 export interface RunState {
   zoneId?: string;
+  expansions?: string[];
   unlockedUnits?: string[];
   activeRaid?: ActiveRaid;
   nextSerial?: number;
@@ -213,6 +215,7 @@ export function parseRun(raw: string | null, start?: number, reserved: RosterUni
       ...(obj.keys !== undefined ? { keys: natural(obj.keys) } : {}),
       ...(obj.archived !== undefined ? { archived: obj.archived === true } : {}),
       ...(zoneById(obj.zoneId) ? { zoneId: obj.zoneId } : {}),
+      ...(Array.isArray(obj.expansions) ? { expansions: normalizeExpeditionPacks(ids(obj.expansions)) } : {}),
       ...(Array.isArray(obj.unlockedUnits) ? { unlockedUnits: ids(obj.unlockedUnits) } : {}),
       ...(activeRaid ? { activeRaid } : {}),
       ...((start !== undefined && roster.length) || obj.nextSerial !== undefined ? { nextSerial } : {}),
