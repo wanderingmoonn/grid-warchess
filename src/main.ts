@@ -1878,6 +1878,18 @@ function render(): void {
     commander: state.config.commanderMode === true,
     commanderRunning: commanderRun !== null,
     /*
+     * 上帝模式顶栏那颗「撤回」（2026-12-14 23:59 用户：按 B）。
+     * 上帝模式没有"我方"，战斗状态条继续藏着（`showBattleStatus()` 的 `!godMode()` +
+     * `me() === null` 两层）——只把撤回这颗单独放到顶栏：还能撤（undoStack 非空）、
+     * 没分出胜负、AI 没在跑、也不是在替对面补一手的时候才亮。
+     */
+    canUndo:
+      state.config.godMode === true &&
+      undoStack.length > 0 &&
+      !state.winner &&
+      !godRunning &&
+      !godPassing,
+    /*
      * 第二课（地形和远程兵）不再写死顶栏文案：它的目标就是"保住弓手、消灭对方"，
      * `goalText` 已经会按玩家视角翻译（`winner: 'B', loser: 'A'` → "保住「我方弓手」，消灭对方"）。
      * 以前写死的那句"击退敌军 · 保住弓手"是配旧关卡「守住渡口」的，留着会和文案打架。

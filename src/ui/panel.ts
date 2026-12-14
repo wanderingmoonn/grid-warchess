@@ -3184,6 +3184,15 @@ export interface TopbarState {
   commander?: boolean;
   /** 参谋部正在批量执行 */
   commanderRunning?: boolean;
+  /**
+   * 上帝模式的「撤回」能不能点（2026-12-14 23:59 用户）。
+   *
+   * 上帝模式没有"我方"→ 顶栏那条战斗状态条（金币 / 可动 / 撤回）是隐藏的
+   * （`showBattleStatus()` + `updateBattleStatus(me===null)` 两条都不让它出来）。
+   * 但「撤回」这颗不该跟着没：战役模式它在状态条里，上帝模式就单独放在顶栏
+   * `topbar-undo` 这一颗上（只在上帝模式显示，见 updateTopbar）。
+   */
+  canUndo?: boolean;
 }
 
 /**
@@ -3228,6 +3237,8 @@ export function topbarShell(): string {
       <button class="btn btn-sm btn-ghost-hud" data-act="online" data-ref="online">${uiIcon('online')}<span data-label>联机</span></button>
       <button class="btn btn-sm btn-ghost-hud" data-act="toggle-show-all" data-ref="show-all">${uiIcon('eye')}<span data-label>看全图</span></button>
       <button class="btn btn-sm btn-ghost-hud" data-act="settings" title="主题、视角、声音、导出、规则书">${uiIcon('settings')}<span data-label>设置</span></button>
+      <!-- 上帝模式的「撤回」（2026-12-14）：只在上帝模式显示——战役模式那颗在顶栏状态条里（battle-undo） -->
+      <button class="btn btn-sm btn-ghost-hud" data-act="undo" data-ref="topbar-undo" aria-label="撤回一步" title="撤回一步，仅本回合" hidden>${uiIcon('undo')}<span data-label>撤回</span></button>
     </div>
   `;
 }
@@ -3263,6 +3274,8 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.blackout ? 1 : 0,
     // 目标那一行里的"还剩几次"每回合都会变，进签名才会跟着重绘
     s.goalLine ?? '',
+    // 上帝模式那颗「撤回」的可用状态（undoStack 有没有东西）也进签名
+    s.canUndo ? 1 : 0,
   ].join('|');
   if (topbarSigs.get(root) === sig) return false;
   topbarSigs.set(root, sig);
@@ -3363,6 +3376,16 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (online) online.hidden = s.replay === true || s.tutorial === true;
   const exp = ref('export');
   if (exp) exp.hidden = s.replay === true;
+
+  /*
+   * 上帝模式的「撤回」（2026-12-14 23:59 用户：按 B——状态条继续藏着，
+   * 只把撤回这颗单独拿出来放顶栏）。战役模式不显示（那边由 battle-undo 负责）。
+   */
+  const undo = ref('topbar-undo') as HTMLButtonElement | null;
+  if (undo) {
+    undo.hidden = s.god !== true;
+    undo.disabled = !s.canUndo;
+  }
   return true;
 }
 

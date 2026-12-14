@@ -7284,6 +7284,51 @@ check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种�
   );
 });
 
+check('上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模式由状态条的 battle-undo 负责', () => {
+  /*
+   * 2026-12-14 23:59 用户：按 B——上帝模式没有"我方"，顶栏战斗状态条继续藏着，
+   * 只把「撤回」这颗单独拿出来放顶栏（data-ref="topbar-undo"，只在上帝模式显示）。
+   * 战役模式仍是状态条里的 battle-undo；顶栏那颗在战役模式必须是 hidden。
+   */
+  // ① 战役模式：状态条显示、battle-undo 在；顶栏 topbar-undo 必须隐藏
+  {
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 424262, {});
+    const w = bootWith(st);
+    const d = w.document;
+    assert.equal(d.querySelector<HTMLElement>('#battle-status')?.hidden, false, '战役模式：战斗状态条在');
+    assert.ok(d.querySelector('[data-ref="battle-undo"]'), '战役模式：状态条里有 battle-undo');
+    assert.equal(d.querySelector<HTMLElement>('[data-ref="topbar-undo"]')?.hidden, true, '战役模式：顶栏那颗撤回不显示');
+  }
+  // ② 上帝模式：状态条整条隐藏；顶栏那颗显示，一开始没东西可撤 → disabled
+  {
+    const st = godArena(424262);
+    godPut(st, 'a1', 'A', 'militia', 2, 2);
+    const w = bootWith(st);
+    const d = w.document;
+    const click = (sel: string) =>
+      d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(d.querySelector<HTMLElement>('#battle-status')?.hidden, true, '上帝模式：战斗状态条继续藏着（B 方案）');
+    const undo = d.querySelector<HTMLButtonElement>('[data-ref="topbar-undo"]')!;
+    assert.ok(undo && undo.hidden === false, '上帝模式：顶栏这颗撤回要显示出来');
+    assert.equal(undo.disabled, true, '刚开局没东西可撤 → 灰色');
+
+    // ③ 摆一个兵 → 顶栏那颗亮起来 → 点它撤掉
+    click('[data-act="god-tab"][data-tab="shelf"]');
+    click('#side [data-act="god-pick"][data-unit="militia"]');
+    const tile = [...d.querySelectorAll<HTMLElement>('.tile')].find(
+      (t) => !t.querySelector('.unit') && !t.classList.contains('t-water') && !t.classList.contains('t-mountain'),
+    )!;
+    const before = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    tile.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const afterPlace = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    assert.equal(afterPlace, before + 1, '摆兵成功');
+    assert.equal(d.querySelector<HTMLButtonElement>('[data-ref="topbar-undo"]')!.disabled, false, '摆了一步之后「撤回」亮起来');
+    click('[data-ref="topbar-undo"]');
+    const afterUndo = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    assert.equal(afterUndo, before, '点顶栏撤回 → 退回摆兵之前');
+  }
+});
+
 check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
   /*
    * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
