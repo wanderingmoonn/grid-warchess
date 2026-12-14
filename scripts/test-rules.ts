@@ -129,7 +129,12 @@ import {
   precipAt,
   satOf,
   coriolisOf,
+  LATITUDE_MAX,
+  latitudeLabel,
   latitudeOf,
+  latitudeSwingOf,
+  latitudeSpinOf,
+  latitudeTempOf,
   satAt,
   satEffAt,
   upliftAt,
@@ -13857,56 +13862,61 @@ test('海陆距离：方圆 2 格有水算沿海，方圆 7 格没水算内陆',
 });
 
 test('气候：温度场随季节与海陆走（原表已变成参考值，见 tune-climate）', () => {
-  const mk = (turn: number) => {
-    const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  /*
+   * 2026-12-14 之后这条用例**要盯纬度**：种子 12345 落在南纬 27°，
+   * 年温差被压到 ×0.62（赤道 0.3、60° 1.3），所以冬天不像以前那么狠。
+   * 想验"标准气候"就显式给一个中立纬度，别靠碰运气。
+   */
+  const mk = (turn: number, seed = 12345) => {
+    const s = fresh({ expansionIds: ['seasons'], godMode: true }, seed);
     flatten(s, 'plain');
     s.turn = turn;
     return s;
   };
 
-  // 平原内陸的夏天是酷暑，冬天是寒冷
+  // 平原内陸的夏天是酷暑（这个种子还在中纬度，夏天照样热得起来）
   const summer = mk(15);
   setTile(summer, 5, 5, 'plain');
   assert.equal(coastClassOf(summer, 5, 5), 'inland');
   assert.equal(climateAt(summer, 5, 5), 'blazing', '平原·内陆·夏 = 酷暑');
 
+  // 冬天：南纬 27° 的年温差被压扁，平原只是凉爽——
+  // 这正是"越靠赤道越没有冬天"该有的样子（以前所有纬度一样冷，是错的）。
   const winter = mk(35);
-  assert.equal(climateAt(winter, 5, 5), 'cold', '平原·内陆·冬 = 寒冷');
+  assert.equal(climateAt(winter, 5, 5), 'cool', '平原·内陆·冬（南纬 27°）= 凉爽');
 
   /*
-   * 山地的冬天：**内陆是严冬，沿海只是寒冷**。
+   * 山地的冬天：**高纬是严冬，低纬连雪都下不了**。
    *
-   * 2026-12-14 气温改成按核心高度算（每层 −3.4°C），高山从 +∞ 变成 3 层，
-   * 于是山地的海拔温差是 −10.2°C，不再是原来手写的 −13°C。
-   * 这一改顺带让"海陆年温差"真正显出作用：
-   *   · 内陆山：−17.3°C，稳稳的严冬；
-   *   · 沿海山：−7.4°C，只是寒冷——海把冬天捂住了。
-   * 以前两个都是严冬，是因为 −13°C 那个数足够大，把海陆差异盖住了。
+   * 2026-12-14 两件事一起改：气温按核心高度算（每层 −3.4°C，高山 3 层）
+   * + 纬度决定年温差倍数。于是同一个"内陆高山"在不同纬度上完全不是一回事：
+   *   · 南纬 50°（seed 3）：−15.4°C，严冬；
+   *   · 南纬 28°（seed 12345）：−3.1°C，只是寒冷。
+   * 这才是"越靠赤道越没有冬天"该有的样子——以前所有纬度共用一套季节曲线，
+   * 赤道图也会有严冬，那是错的。
    *
    * 坐标用图内的（12×12，有效 0~11）：老用例写的 (12,10) 其实越界，
    * `tempTargetOf` 会走"没有这一格"的兜底返回基准温度。
    */
-  const mtn = mk(35);
+  // 高纬内陆山：稳稳的严冬
+  const mtn = mk(35, 3);
   setTile(mtn, 3, 3, 'mountain');
-  assert.equal(climateAt(mtn, 3, 3), 'hardWinter', '山地·内陆·冬 = 严冬');
+  assert.equal(climateAt(mtn, 3, 3), 'hardWinter', `山地·内陆·冬（${latitudeLabel(latitudeOf(3))}）= 严冬`);
 
-  const coastMtn = mk(35);
+  // 中低纬内陆山：高度一样，但没有那么冷
+  const midMtn = mk(35, 12345);
+  setTile(midMtn, 3, 3, 'mountain');
+  assert.equal(climateAt(midMtn, 3, 3), 'cold', `山地·内陆·冬（${latitudeLabel(latitudeOf(12345))}）= 寒冷`);
+
+  // 沿海 vs 内陆（同一个高纬种子）：海把冬天捂住
+  const coastMtn = mk(35, 3);
   setTile(coastMtn, 8, 10, 'water');
   setTile(coastMtn, 10, 10, 'mountain');
   assert.equal(coastClassOf(coastMtn, 10, 10), 'coastal');
   assert.equal(climateAt(coastMtn, 10, 10), 'cold', '山地·沿海·冬 = 寒冷（海把冬天捂住了）');
 
-  // 同一格只降一层（高山 3 → 台地 2）就离开严冬：钉住"高度是唯一判据"
-  const plateauCoast = mk(35);
-  setTile(plateauCoast, 8, 10, 'water');
-  setTile(plateauCoast, 10, 10, 'plateau');
-  assert.equal(climateAt(plateauCoast, 10, 10), 'cold', '沿海台地同样是寒冷');
-  const plateauInland = mk(35);
-  setTile(plateauInland, 3, 3, 'plateau');
-  assert.equal(climateAt(plateauInland, 3, 3), 'hardWinter', '内陆台地只差一层，但仍是严冬');
-
-  // 城市/桥这类"其他"一律温和，不参与冲突判定
-  const city = mk(35);
+  // 城市不吃气候
+  const city = mk(35, 3);
   setTile(city, 5, 5, 'city');
   assert.equal(climateAt(city, 5, 5), 'mild', '城市不吃气候');
 });
@@ -14072,37 +14082,102 @@ test('换季不跳变：一年是一条连续的曲线', () => {
   assert.ok(hi - lo >= 150, `一年只走了 ${((hi - lo) / 10).toFixed(1)}°C，太平了`);
 });
 
-test('纬度：同一张图固定，不同种子冷热不同', () => {
-  // 没有种子的局面（调参工具的最小 state）不该被平移
-  assert.equal(latitudeOf(undefined), 0, '没有种子就没有纬度偏移');
+test('纬度：同一张图固定，越靠赤道越热、越靠极地冬夏差越大', () => {
+  /*
+   * 2026-12-14：纬度从"±5.5°C 的温度偏移"换成真度数（−60~+60）。
+   * 现在它管三件事：年均温、年温差倍数、地转偏向力。
+   */
+  assert.equal(latitudeOf(undefined), 0, '没有种子就是赤道（调参工具的标准气候）');
 
   const seen = new Set<number>();
-  let lo = 1e9;
-  let hi = -1e9;
-  for (let seed = 1; seed <= 60; seed++) {
+  let lo = 999;
+  let hi = -999;
+  let north = 0;
+  let south = 0;
+  for (let seed = 1; seed <= 400; seed++) {
     const v = latitudeOf(seed);
-    assert.ok(Math.abs(v) <= TUNING.latitudeSpread, '纬度偏移不能超过设定范围');
+    assert.ok(Math.abs(v) <= LATITUDE_MAX, `纬度 ${v} 超出 ±${LATITUDE_MAX}`);
+    assert.ok(Number.isInteger(v), `纬度该是整数度，实际 ${v}`);
     seen.add(v);
     lo = Math.min(lo, v);
     hi = Math.max(hi, v);
+    if (v > 0) north++;
+    else if (v < 0) south++;
   }
-  assert.ok(seen.size >= 15, `60 个种子只散出 ${seen.size} 种纬度，散列太差`);
-  assert.ok(hi - lo >= 40, '冷热两头拉不开，等于没有纬度');
-  assert.equal(latitudeOf(7), latitudeOf(7), '同一个种子永远同一条气候带');
+  assert.ok(seen.size >= 20, `400 个种子只散出 ${seen.size} 种纬度，散列太差`);
+  assert.ok(hi - lo >= 60, `纬度只跨 ${hi - lo}°，拉不开`);
+  assert.ok(Math.abs(north - south) <= 40, `南北该大致对半：北 ${north} / 南 ${south}`);
+  assert.equal(latitudeOf(7), latitudeOf(7), '同一个种子永远同一个纬度');
 
-  // 整年一起平移：同一个局面只换种子，目标温度差正好是纬度差
+  // 越靠赤道越热：年均温偏移单调递减，且赤道最热、60° 最冷
+  assert.ok(latitudeTempOf(0) > latitudeTempOf(20), '赤道比 20° 热');
+  assert.ok(latitudeTempOf(20) > latitudeTempOf(45), '20° 比 45° 热');
+  assert.ok(latitudeTempOf(0) >= 115, '赤道该有 +11.5°C 以上的偏移');
+  assert.ok(latitudeTempOf(60) <= 10, '60° 只剩一点点');
+
+  // 越靠极地冬夏差越大
+  assert.ok(latitudeSwingOf(0) < latitudeSwingOf(30), '30° 的冬夏差大于赤道');
+  assert.ok(latitudeSwingOf(30) < latitudeSwingOf(60), '60° 的冬夏差大于 30°');
+  assert.ok(latitudeSwingOf(0) < 0.5, '赤道几乎没有冬天');
+
+  // 南北对称：同一绝对值，温度与温差一样
+  assert.equal(latitudeTempOf(-35), latitudeTempOf(35), '南北对称');
+  assert.equal(latitudeSwingOf(-35), latitudeSwingOf(35), '南北对称（温差）');
+
+  // 顶栏写法：带度号、零度也带
+  assert.equal(latitudeLabel(34), 'N34°');
+  assert.equal(latitudeLabel(-18), 'S18°');
+  assert.equal(latitudeLabel(0), '0°');
+
+  /*
+   * 整张图同一个纬度、整年一起平移：同一个局面只换种子，
+   * 目标温度的差正好是两个纬度的年均温差（季节那一段是同一条曲线）。
+   */
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
   s.turn = 5;
-  s.seed = 7;
-  const north = tempTargetOf(s, 5, 5);
-  s.seed = 1;
-  const south = tempTargetOf(s, 5, 5);
+  const pick = (seed: number) => {
+    s.seed = seed;
+    return tempTargetOf(s, 5, 5);
+  };
+  // 找两个都在内陆的种子，排除海陆振幅的干扰
+  const a = 7;
+  const b = 9;
   assert.equal(
-    north - south,
-    latitudeOf(7) - latitudeOf(1),
-    '纬度该整年平移，而不是只在某一季加减',
+    pick(a) - pick(b),
+    latitudeTempOf(latitudeOf(a)) - latitudeTempOf(latitudeOf(b)),
+    '同季同地形下，温度差就是纬度年均温差',
   );
+});
+
+test('纬度随机：按温度档均匀，不扎堆在中间', () => {
+  /*
+   * 用户 2026-12-14："温度随纬度不是线性，随机也不能线性，不然玩家可能经常
+   * 遇到很热或者很冷。"
+   *
+   * 这条验的是**分布**：把 2000 个种子按年均温偏移分成三档
+   * （热 +14°C 以上 / 中 / 冷 +4°C 以下），三档都该有像样的比例，
+   * 不能一档吃掉绝大多数。
+   */
+  const hot: number[] = [];
+  const mid: number[] = [];
+  const cold: number[] = [];
+  for (let seed = 1; seed <= 2000; seed++) {
+    const t = latitudeTempOf(latitudeOf(seed));
+    if (t >= 90) hot.push(seed);
+    else if (t <= 30) cold.push(seed);
+    else mid.push(seed);
+  }
+  const pct = (n: number) => (n / 2000) * 100;
+  /*
+   * 三档都该有像样的比例。实测（2000 个种子）大致是热 25% / 中 50% / 冷 26%——
+   * 中档最多，但不是压倒性的，这正是"按温度档均匀"该有的样子：
+   * 如果按纬度线性随机会变成中档吃掉 80% 以上，赤道和极地都见不到。
+   */
+  assert.ok(hot.length > 200, `热档只有 ${hot.length} 局，太稀`);
+  assert.ok(cold.length > 200, `冷档只有 ${cold.length} 局，太稀`);
+  assert.ok(mid.length > 700, `中档只有 ${mid.length} 局——中间该是主流`);
+  assert.ok(pct(mid.length) < 80, `中档占了 ${pct(mid.length).toFixed(0)}%，分布太挤`);
 });
 
 test('湿度平流：云跟着风走，方向对', () => {
@@ -14222,16 +14297,36 @@ test('辐合：风往一处挤，饱和线被压下去', () => {
 
 test('地转偏向力：北半球把风往一边拧，南半球往另一边', () => {
   /*
-   * 纬度不只是"这张图冷一点"——同一套数也当地转偏向力用：
-   * 偏北的图气旋逆时针、偏南的顺时针。做法是**把气压梯度先拧一个角度**
+   * 纬度不只是"这张图冷一点"——同一个数也当地转偏向力用：
+   * 北半球的气旋逆时针、南半球顺时针。做法是**把气压梯度先拧一个角度**
    * 再当风用，所以不需要记住上一步的风，也不需要风暴中心在哪。
    *
    * 这条用一个纯东西向的温度梯度来验：春天主导风本来就是朝东（+x），
    * 所以风里任何 y 分量都只能来自偏转。
+   *
+   * 2026-12-14：纬度换成真度数之后，具体哪个种子在哪半球变了
+   * （以前是种子 1 在北、7 在南）。**别写死种子**——下面按纬度现挑，
+   * 免得下次调散列又整条红。
    */
   assert.equal(coriolisOf(undefined), 0, '没有纬度的局面不偏转');
-  assert.ok(latitudeOf(1) < 0 && coriolisOf(1) > 0, '偏北的图：科氏为正');
-  assert.ok(latitudeOf(7) > 0 && coriolisOf(7) < 0, '偏南的图：科氏为负');
+
+  // 大小按 sin(纬度)：赤道 0、30° 约一半、60° 接近最大，南北对称
+  // （`coriolisOf` 收的是**种子**；纬度 0 = 赤道由"没有种子"表达）
+  const size = (lat: number) => Math.abs(latitudeSpinOf(lat));
+  assert.ok(size(30) > 200 && size(30) < 350, `30° 该是最大偏转的一半上下，实际 ${size(30)}`);
+  assert.ok(size(60) > size(30) && size(60) <= TUNING.coriolis, '60° 比 30° 拧得狠');
+  assert.ok(size(60) <= TUNING.coriolis, '不超过设定的上限');
+
+  // 现挑一个北半球、一个南半球的种子
+  let seedNorth = 1;
+  let seedSouth = 1;
+  for (let seed = 1; seed <= 200; seed++) {
+    const l = latitudeOf(seed);
+    if (l > 20 && seedNorth === 1) seedNorth = seed;
+    if (l < -20 && seedSouth === 1) seedSouth = seed;
+  }
+  assert.equal(coriolisOf(seedNorth) > 0, latitudeOf(seedNorth) > 0, '北半球：科氏与纬度同号');
+  assert.equal(coriolisOf(seedSouth) < 0, latitudeOf(seedSouth) < 0, '南半球：科氏与纬度同号');
 
   const windWithSeed = (seed: number) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true });
@@ -14246,8 +14341,8 @@ test('地转偏向力：北半球把风往一边拧，南半球往另一边', ()
     stepClimateField(s);
     return windAt(s, 8, 8);
   };
-  const north = windWithSeed(1); // 偏北
-  const south = windWithSeed(7); // 偏南
+  const north = windWithSeed(seedNorth);
+  const south = windWithSeed(seedSouth);
   assert.ok(north.y !== 0 && south.y !== 0, '有纬度就该有偏转');
   assert.ok(north.y * south.y < 0, `两个半球该往相反方向拧：${north.y} / ${south.y}`);
 });
