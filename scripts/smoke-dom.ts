@@ -29,6 +29,7 @@ import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { CURRENT_VERSION } from '../src/core/save-migrate.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
@@ -6806,6 +6807,41 @@ check('G7：上帝模式「看谁的视野」——全图 / 以某一方的视�
   assert.equal(saved().fog, false, '选回全图 = 关雾');
   assert.equal(d.querySelectorAll('.tile.out').length, 0, '全图没有视野外格子');
   assert.equal(d.querySelectorAll('.unit').length, 2, '全图两边兵都看得见');
+});
+
+check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）读进来仍是上帝模式', () => {
+  /*
+   * 2026-12-14 G8 收尾。老存档只有 `config.godMode: true`，没有 `config.god`：
+   * G2 的 v12→v13 迁移在解码时补 `DEFAULT_GOD_ABILITIES`（`place/freeMount/fogView:'off'/knob`）。
+   * 不补的话读进来是"门面在、能力全没"（装甲断电、雾回来）。
+   *
+   * 这里走**完整读档入口**（`?loadSave=1` → `decodeGameState` → 迁移 → 启动），验的是
+   * "老档读进来仍是上帝模式"，而不只是规则层的迁移函数。
+   */
+  const old = godArena(424258);
+  old.version = CURRENT_VERSION - 1; // 12：这一版之前没有 config.god
+  delete (old.config as { god?: unknown }).god;
+  delete (old.config as { fogView?: unknown }).fogView;
+  const w = bootWith(old);
+  const d = w.document;
+
+  // ① 上帝模式 UI 都在：工具栏、标签页、视野三选、全图（fogView 'off'）
+  assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('上帝模式'), '老档读进来仍是上帝模式（工具栏）');
+  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 2, '侧栏标签页（战场概览 / 兵种货架）仍在');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '视野三选在（G7）');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, "fogView 默认 'off' → 全图，没有视野外的格子");
+
+  // ② 迁移真的把 config.god 补上了（看落盘：持久化里应该有默认能力组）
+  const saved = () => JSON.parse(durableMatchText(w)!) as {
+    version: number;
+    config: { godMode?: boolean; god?: { place?: boolean; freeMount?: boolean; fogView?: string; knob?: boolean } };
+  };
+  const after = saved();
+  assert.equal(after.version, CURRENT_VERSION, '读进来之后版本升到当前版');
+  assert.equal(after.config.godMode, true, '门面仍在');
+  assert.equal(after.config.god?.fogView, 'off', "默认能力组 fogView:'off'");
+  assert.equal(after.config.god?.freeMount, true, '默认能力组 freeMount:true');
+  assert.equal(after.config.god?.place, true, '默认能力组 place:true');
 });
 
 check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
