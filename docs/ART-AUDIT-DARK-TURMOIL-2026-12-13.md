@@ -55,16 +55,17 @@ npx tsx scripts/ui-shot.ts angled darkturmoil emperor  empty fitcheck root=dist
 
 ## 三、总账（27 个）
 
-| 组 | 数量 | 已画 | 单位（id 已核准） |
-|---|---|---|---|
-| 影系三兵 | 3 | 0 | 蚀影 `shadow-beast` / 暗影 `shade` / 影主 `shadow-lord` |
-| 血系三兵 | 3 | 0 | 淤血 `blood-pool` / 血肉 `flesh` / 血核 `blood-core` |
-| 骨系三兵 | 3 | 0 | 骸骨 `bone-skeleton` / 尸骸 `bone-corpse` / 不详 `bone-unnamed` |
-| 诡异系三兵 | 3 | 0 | 黑蝗 `black-locust` / 黑茧 `black-cocoon` / 诡异 `unnamable` |
-| 眷属三兵 | 3 | 0 | 眷属 `kindred` / 后裔 `descendant` / 子嗣 `offspring` |
-| 卫系（傀儡仆从） | 7 | 0 | 青铜卫 `bronze-guard` / 傀儡残躯 `puppet-wreck` / 暗影卫 `shadow-guard` / 号卫 `horn-guard` / 傀儡师 `puppet-master` / 勾魂使 `soul-hooker` / 血医 `blood-medic` |
-| 帝系 | 5 | 0 | 尸骸仙帝 `corpse-emperor` / 红尘仙 `mortal-immortal` / 沉眠地 `slumber-site` / 成帝碑 `imperial-stele` / 骨灰罐 `funerary-urn` |
-| **合计** | **27** | **0** | |
+| 组 | 数量 | 已画 | 文件 | 单位（id 已核准） |
+|---|---|---|---|---|
+| 影系三兵 | 3 | **3** | `shadows.ts` | 蚀影 `shadow-beast` / 暗影 `shade` / 影主 `shadow-lord` |
+| 血系三兵 | 3 | **3** | `blood.ts` | 淤血 `blood-pool` / 血肉 `flesh` / 血核 `blood-core` |
+| 骨系三兵 | 3 | **3** | `bones.ts` | 骸骨 `bone-skeleton` / 尸骸 `bone-corpse` / 不详 `bone-unnamed` |
+| 诡异系三兵 | 3 | **3** | `unnamable.ts` | 黑蝗 `black-locust` / 黑茧 `black-cocoon` / 诡异 `unnamable` |
+| 眷属三兵 | 3 | **3** | `kindred.ts` | 眷属 `kindred` / 后裔 `descendant` / 子嗣 `offspring` |
+| **卫系四兵** | **4** | **4** | `guards.ts` | 傀儡残躯 `puppet-wreck`（**基底**）/ 青铜卫 `bronze-guard` / 暗影卫 `shadow-guard` / 号卫 `horn-guard` |
+| **仆从三兵** | **3** | **3** | `servants.ts` | 傀儡师 `puppet-master` / 勾魂使 `soul-hooker` / 血医 `blood-medic` |
+| 帝系五件 | 5 | **5** | `imperial.ts` | 尸骸仙帝 `corpse-emperor` / 红尘仙 `mortal-immortal` / 沉眠地 `slumber-site` / 成帝碑 `imperial-stele` / 骨灰罐 `funerary-urn` |
+| **合计** | **27** | **27** | **7 个文件** | |
 
 > **id 全部从 `dark-turmoil-packs.ts` 的常量区核过**（43~3722 行，
 > `export const X = 'xxx-yyy'`）。注意几个容易猜错的：
@@ -277,3 +278,47 @@ for (const [id, spec] of Object.entries(SPECS)) {
 | `src/ui/cultivation/index.ts` | 修真包的登记表，**照它的结构写黑暗动乱的** |
 | `scripts/ui-shot.ts` | 截图脚本（**要先加 `darkturmoil` 档位**） |
 | `docs/ART-AUDIT-CULTIVATION-2026-12-12.md` | 修真包的完整画法与十三条规则（通用部分看它） |
+
+
+---
+
+## 九、✅ 全部画完（2026-12-14 10:59）
+
+**27 / 27**，7 个文件，`index.ts` 里**没有一件 `paint: null`**（只读登记表核过）。
+
+### 共用件（跨组复用，都在 `dark-turmoil/` 下）
+
+| 文件 | 作用 | 谁在用 |
+|---|---|---|
+| `cloud.ts` | 公用黑云（人形飞行单位） | 影/血系飞行、暗影卫、勾魂使、红尘仙 |
+| `shadow-strand.ts` | 公用暗影条 | 裔系、暗影卫、勾魂使、仙帝、成帝碑 |
+| `runes.ts` | 公用符文（黑/金两套笔法） | 子嗣、仙帝、红尘仙、成帝碑 |
+| `palette.ts` | 六套色系 + `EDGE` | 全部 |
+
+### 五组"三兵套" + 卫系四兵 + 仆从三兵 + 帝系五件
+
+**同一套骨架 + 一张色表 / 一个参数**是这一轮最省力的做法：
+
+* 裔系三件：`paintHeir`（`strands` 条数 + 剑光强度）
+* **卫系四件**：`paintBase(armor)`（0 / 0.4 / 0.6 / 0.9）——**残躯就是基底**
+* **仆从三件**：`paintRobedFigure(weapon: 'none')` + 各自的职业工具
+* 帝系两件：`drawRobedBody`（原样抄修士）+ 黑红/金袍色
+
+### 一条贯穿全包的教训（写在这里，下次画新包先读）
+
+**"看得见" ≠ "读得对"。** 六个层次，每层都翻过车：
+
+| 层次 | 问题 | 解决 |
+|---|---|---|
+| 位置 | 被别的东西盖住（号角/暗影条） | 移到上层 |
+| 尺寸 | 太小被身体吞掉（工具） | 放大 |
+| 形状 | 两条线 = 两根棍子（钳） | 闭合轮廓（扳手） |
+| 比例 | 有轮廓但没长度（扳手） | 长宽比 4:1 |
+| 关系 | 方向接近像画错（飘钩） | 方向拉开 |
+| 材质 | 均匀曲线 = 虫（钩子） | **直线 + 急折 + 收细** |
+
+> **"有功能的东西"结构是"直 + 折"；曲线只属于有机的东西（布/肉/雾/影）。**
+>
+> **"暗"和"脏"是两件事**：暗要提**亮度**，脏要提**饱和度** + 加亮芯。
+>
+> **小尺寸里加细节，加得越多读得越少。** 一格 20px：一个部位只给一个特征。
