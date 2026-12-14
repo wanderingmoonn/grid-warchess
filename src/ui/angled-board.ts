@@ -5568,8 +5568,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
   }
 
-  return {
+  const api = {
     draw,
+    /**
+     * **按指定时间重画一帧**（给 `ui-shot` 验证周期性动效用）。
+     *
+     * 正常路径的时间是 `(performance.now() - animOrigin)/1000`，
+     * `animOrigin` 在构造时取走——**在外面改全局时钟无效**，
+     * 截图永远停在同一个相位，所以留这个口子。
+     */
+    paintAt(timeSec: number): void {
+      composeCanvasFrame(timeSec);
+    },
     setPaused(next: boolean): void {
       if (paused === next) return;
       paused = next;
@@ -5752,4 +5762,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return [left / scene.w, top / scene.h];
     },
   };
+  /*
+   * 给截图脚本留口子（只在 `?debug=point` 时生效，玩家碰不到）。
+   */
+  if (typeof win !== 'undefined' && win) {
+    const q = new URLSearchParams(win.location.search);
+    if (q.get('debug') === 'point') {
+      /*
+       * **每次都覆盖**：`solo` 截图会重建 board，只留第一个实例的话
+       * `paintAt` 画的是一个已经不在页面上的 canvas（改了三帧都一样，就是撞了这个）。
+       */
+      (win as unknown as Record<string, unknown>).__angledBoard = api;
+    }
+  }
+  return api;
 }
