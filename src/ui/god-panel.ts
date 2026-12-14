@@ -114,17 +114,6 @@ export interface GodUi {
    * 否则只能反复重开新局碰运气。
    */
   latitude: number;
-  /**
-   * 「更多」折叠区是否展开。
-   *
-   * 2026-12-14 用户：速度、接管全灭、撤回、上传、测试旋钮这些"偶尔用一次"的，
-   * 不该一直摆在面前。默认收起。
-   *
-   * 为什么要这个布尔而不是靠 `<details>` 自己记：整条工具栏每次重绘都是
-   * `innerHTML = godBarHtml(...)` 整块换掉，DOM 上的 `open` 一换就没了。
-   * 所以开合状态记在 main 那边（`godMoreOpen`），渲染时按它加回去。
-   */
-  moreOpen?: boolean;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -170,16 +159,6 @@ export function godBarHtml(ui: GodUi): string {
     `;
   }
 
-  const eraChips =
-    ui.brush.kind === 'city'
-      ? `<div class="god-group">
-           <span class="god-label">城的时代</span>
-           <div class="chip-row">${ERAS.filter((e) => e.level <= eraCeilingOf(ui.state))
-             .map((e) => chip(ui.cityEra === e.level, 'god-city-era', e.name, `data-era="${e.level}"`))
-             .join('')}</div>
-         </div>`
-      : '';
-
   /*
    * 看谁的视野（2026-12-14 G7）：全图（关雾）/ 以某一方的视野看（雾照常算）。
    * 看的是**这一局的所有席位**——六席局里别只给红蓝。
@@ -204,39 +183,20 @@ export function godBarHtml(ui: GodUi): string {
     : '';
 
   /*
-   * 折叠区（默认收起）：速度 / 接管到全灭 / 撤回 / 上传 / 测试旋钮。
+   * 「更多」折叠区撤掉（2026-12-14 23:20 用户）：里面只剩 速度 / 接管全灭 / 撤回 / 上传，
+   * 展开看也没几样 → 直接平铺在工具栏里，不再要点「展开」。
    *
-   * 2026-12-14 用户：这些"偶尔用一次"的不该一直摆在面前。
-   * 用 `<details>`（原生可折叠，不用自己写开合状态），里面还是原来的那几组。
-   *
-   * ⚠️ 默认**收起**。展开状态不进 `godSig`——原生 `<details>` 的 open 是
-   * DOM 上的状态，而整条工具栏每次 `render()` 都会整块重建（`godSig` 变了才重建）。
-   * 所以这里用 `ui.foldOpen` 把它记在 main 那边（和 panel 的 openFolds 一个套路），
-   * 否则重绘一次就把用户展开的那块又收回去了。
+   * 原来这四样各在一处：速度 =「更多」里的 speedRow；后三颗 =「更多」里的 god-run-dead /
+   * undo / god-map-upload。现在：交给 AI · 一回合 / 接管 · 打到全灭 / 撤回 / 上传这张图
+   * 并成一行（aiActionsRow），速度另起一行（speedRow）。
    */
-  const moreOpen = ui.moreOpen === true;
-  const moreRow = `<div class="god-group god-more-wrap">
-      <span class="god-label">更多</span>
+  const aiActionsRow = `<div class="god-group">
       <div class="chip-row">
-        <button class="btn btn-sm god-more-btn" data-act="god-more-toggle" aria-expanded="${moreOpen}">${
-          moreOpen ? '收起 ▲' : '展开 ▼'
-        }</button>
-        <span class="hint">速度 · 接管全灭 · 撤回 · 上传</span>
+        <button class="btn btn-primary" data-act="god-run-round" title="AI 替当前这一方走完这一回合（顶栏那个「第 N 回合」只加 1），然后交还给你">交给 AI · 一回合</button>
+        <button class="btn" data-act="god-run-dead" title="AI 一直打到一方没兵为止，随时可以按停止">接管 · 打到全灭</button>
+        <button class="btn btn-sm" data-act="undo" title="退回上一步（包括战斗之前）">撤回</button>
+        <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
       </div>
-      ${
-        moreOpen
-          ? `<div class="god-more">
-               ${speedRow(ui)}
-               <div class="god-group">
-                 <div class="chip-row">
-                   <button class="btn" data-act="god-run-dead" title="AI 一直打到一方没兵为止，随时可以按停止">接管 · 打到全灭</button>
-                   <button class="btn btn-sm" data-act="undo" title="退回上一步（包括战斗之前）">撤回</button>
-                   <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
-                 </div>
-               </div>
-             </div>`
-          : ''
-      }
     </div>`;
 
   /*
@@ -293,13 +253,8 @@ export function godBarHtml(ui: GodUi): string {
         ${terrainChip}
       </div>
     </div>
-    ${eraChips}
-    <div class="god-group">
-      <div class="chip-row">
-        <button class="btn btn-primary" data-act="god-run-round" title="AI 替当前这一方走完这一回合（顶栏那个「第 N 回合」只加 1），然后交还给你">交给 AI · 一回合</button>
-      </div>
-    </div>
-    ${moreRow}
+    ${aiActionsRow}
+    ${speedRow(ui)}
     ${(() => {
       const note = ui.result || brushHint(ui, s);
       return note ? `<span class="god-status">${note}</span>` : '';
@@ -459,17 +414,30 @@ export function godShelfHtml(ui: GodUi): string {
   const sideChips = seatsOf(s)
     .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
     .join('');
+  /*
+   * 2026-12-14 23:20 用户：点了「城市」以后，工具栏原来会弹出来那一列「xx时代」
+   * 也挪到货架里来；货架从上到下是 阵营 / 城市(时代) / 橡皮 三行，
+   * 不再有「笔刷」这个标签。
+   */
+  const eraChips =
+    ui.brush.kind === 'city'
+      ? ERAS.filter((e) => e.level <= eraCeilingOf(s))
+          .map((e) => chip(ui.cityEra === e.level, 'god-city-era', e.name, `data-era="${e.level}"`))
+          .join('')
+      : '';
   const shelfBrushes = `
     <div class="god-group">
       <span class="god-label">阵营</span>
       <div class="chip-row">${sideChips}</div>
     </div>
     <div class="god-group">
-      <span class="god-label">笔刷</span>
       <div class="chip-row">
         ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
-        ${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}
+        ${eraChips}
       </div>
+    </div>
+    <div class="god-group">
+      <div class="chip-row">${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}</div>
     </div>`;
 
   /*

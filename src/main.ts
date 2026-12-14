@@ -5701,18 +5701,6 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     /*
-     * 「更多」折叠区（2026-12-14）。
-     *
-     * 速度 / 接管全灭 / 撤回 / 上传 / 测试旋钮——这些都是偶尔用一次的，
-     * 默认收起。展开状态记在 `godMoreOpen`，重绘之后不丢。
-     */
-    case 'god-more-toggle': {
-      godMoreOpen = !godMoreOpen;
-      render();
-      return;
-    }
-
-    /*
      * 侧栏标签页（2026-12-14 G4）：战场概览 ↔ 兵种货架。
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
@@ -8582,14 +8570,6 @@ async function runCommanderBatch(): Promise<void> {
 let godSide: PlayerId = 'A';
 /** 手上拿的是什么 */
 let godBrush: GodBrush = { kind: 'none' };
-/**
- * 「更多」折叠区是否展开。默认收起（2026-12-14 用户要求）。
- *
- * 记在这里而不是 DOM 上：整条工具栏每次重绘都是 `innerHTML` 整块换掉，
- * DOM 上的状态一换就没。进 `godSig`，变了就重画。
- */
-let godMoreOpen = false;
-/** 地形下拉菜单是否展开。和 `godMoreOpen` 同一个道理；点选完自动收起 */
 
 /* ── 框选（2026-11-10） ────────────────────────────────────────────────
  *
@@ -8922,7 +8902,6 @@ function godUi() {
     fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
-    moreOpen: godMoreOpen,
   };
 }
 
@@ -8975,9 +8954,6 @@ function renderGodBar(): void {
     godRect ? `${godRect.x0},${godRect.y0},${godRect.x1},${godRect.y1}` : '-',
     // 选区里的兵力会随批量操作变（删兵、放兵、平移），所以另算一个数
     godRect ? unitsInRect(state, godRect).length : 0,
-    // 折叠区 / 地形菜单的开合（2026-12-14）：要点一下「更多」才展开，
-    // 不进签名的话这次点击根本不会重画工具栏
-    godMoreOpen ? 'm' : '-',
     // 看谁的视野换一档：chip 高亮要跟着换
     state.config.god?.fogView ?? 'off',
   ].join('|');

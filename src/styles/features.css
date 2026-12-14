@@ -1101,28 +1101,6 @@
   flex-wrap: wrap;
 }
 
-/* 「更多」折叠区：默认收起，展开后在工具栏里再长出一截。
- *
- * 外层保持 `.god-group` 的横向排布（「更多」标签 + 展开按钮 一行），
- * 展开出来的 `.god-more` 另起一块贴左——所以这里用 `align-items: flex-start`，
- * 让展开后的那截不会被拉伸到整行宽。
- */
-.god-more-wrap {
-  align-items: flex-start;
-}
-.god-more {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  /* 撑满一行换下去：外层 `.god-group` 是 flex-wrap 横排，不换行的话
-     展开出来的那块会挤在「更多」标签右边那一格里 */
-  flex: 0 0 100%;
-  width: 100%;
-  padding: 8px 10px;
-  border-left: 2px solid var(--line, #3d4d6e);
-  margin-left: 2px;
-}
-
 .god-label {
   font-size: var(--fs-sm);
   color: var(--text-3);

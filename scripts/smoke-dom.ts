@@ -5770,11 +5770,9 @@ check('上帝模式开局：工具栏、兵种货架、全图视角一次到位'
   assert.ok(bar && !bar.hidden, '工具栏应该显示出来');
   assert.ok((bar!.textContent ?? '').includes('上帝模式'));
   assert.ok(doc.querySelector('[data-act="god-run-round"]'), '要有「交给 AI · 一回合」');
-  // 2026-12-14：接管全灭收进了「更多」折叠区，默认收起——先展开再找
-  assert.equal(doc.querySelector('[data-act="god-run-dead"]'), null, '折叠区默认收起');
-  click('[data-act="god-more-toggle"]');
-  assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '展开后要有「接管 · 打到全灭」');
-  click('[data-act="god-more-toggle"]');
+  // 2026-12-14 23:20：「更多」折叠区撤掉（平铺）→ 接管全灭直接就在工具栏里
+  assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '要有「接管 · 打到全灭」');
+  assert.equal(doc.querySelector('[data-act="god-more-toggle"]'), null, '「更多」折叠区已撤掉（平铺）');
   // 2026-12-14 G4 收尾：侧栏默认停在「战场概览」（普通面板），货架是第二个页签
   assert.ok(doc.querySelector('[data-act="god-tab"][data-tab="shelf"]'), '要有兵种货架页签');
   assert.ok(doc.querySelector('#side .card-seats'), '默认是战场概览（普通面板）');
@@ -5804,8 +5802,6 @@ check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销�
   // 2026-12-14 22:54：地形收进了侧栏「世界修改」页 → 先切页签，再点地形 chip
   click('[data-act="god-tab"][data-tab="world"]');
   click('[data-act="god-terrain"][data-terrain="forest"]');
-  // 撤销按钮也在「更多」折叠区里
-  click('[data-act="god-more-toggle"]');
 
   const board = doc.querySelector<HTMLElement>('#board')!;
   const tiles = board.querySelector<HTMLElement>('.tiles')!;
@@ -5953,8 +5949,6 @@ check('上帝模式：单格点击照旧，拖动尾巴不会把这一下吞掉�
 });
 
 check('上帝模式：工具栏有「上传这张图」，弹窗先把尺寸、城数和审核流程说清楚', () => {
-  // 2026-12-14：上传按钮收进了「更多」折叠区，先展开
-  if (!doc.querySelector('[data-act="god-map-upload"]')) click('[data-act="god-more-toggle"]');
   const btn = doc.querySelector<HTMLElement>('[data-act="god-map-upload"]');
   assert.ok(btn, '上帝模式工具栏要能上传地图');
 
@@ -6277,16 +6271,13 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
    *   · 工具栏里**不再有**它们（地形不再在工具栏上有菜单按钮；旋钮也不在「更多」里）；
    *   · 「世界修改」页里有（12 种地形 chip + 纬度/手数按钮）。
    */
-  assert.ok(bar.includes('data-act="god-more-toggle"'), '要有「更多」折叠按钮');
+  // 2026-12-14 23:20：「更多」折叠区平铺了 → 那里原来那几样直接就在工具栏里
+  assert.ok(!bar.includes('data-act="god-more-toggle"'), '「更多」折叠区已撤掉（平铺）');
   assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有测试旋钮（它在「世界修改」页）');
   assert.ok(!bar.includes('data-act="god-terrain-toggle"'), '工具栏里不该再有地形菜单按钮（它在「世界修改」页）');
-  const moreBar = godBarHtml({
-    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
-    selection: { w: 3, h: 2, cells: 6, units: 4 }, running: false, round: 1, result: '',
-    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
-    query: '', latitude: 0, moreOpen: true,
-  });
-  assert.ok(!moreBar.includes('god-lat-reroll'), '展开「更多」也不该有测试旋钮（它在「世界修改」页）');
+  for (const act of ['god-run-dead', 'undo', 'god-map-upload', 'god-speed']) {
+    assert.ok(bar.includes(`data-act="${act}"`), `平铺之后工具栏里该有 ${act}`);
+  }
   const worldHtml = godWorldHtml({
     state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
     selection: null, running: false, round: 1, result: '',
@@ -6425,8 +6416,6 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
 
 check('工具栏上能选 AI 速度，三档都在', () => {  // 沙盒要把几十回合一口气跑完，而"跑多快"因人而异：
   // 想看清每一步的人和只想看结果的人，不该被写死同一个档位
-  // 2026-12-14：速度收进了「更多」折叠区，先展开
-  if (!doc.querySelector('[data-act="god-speed"]')) click('[data-act="god-more-toggle"]');
   const chips = Array.from(doc.querySelectorAll<HTMLElement>('[data-act="god-speed"]'));
   assert.equal(chips.length, 3, `应该是慢/快/极快三档，实际 ${chips.length} 档`);
   assert.deepEqual(
@@ -6595,8 +6584,6 @@ await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它�
   w.eval(code);
 
   const d = w.document;
-  // 2026-12-14：打到全灭收进了「更多」折叠区，先展开
-  d.querySelector<HTMLElement>('[data-act="god-more-toggle"]')?.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const btn = d.querySelector<HTMLElement>('[data-act="god-run-dead"]');
   assert.ok(btn, '没有「打到全灭」按钮——工具栏没进上帝模式？');
   btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
@@ -6753,11 +6740,9 @@ check('G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不
     `翻完该提示一句轮到谁，实际：${toasts().join(' | ')}`,
   );
 
-  // ② 「让 AI 走」是动作不是开关：工具栏两颗按钮都在（打到全灭在「更多」折叠区里，默认收起）
+  // ② 「让 AI 走」是动作不是开关：工具栏两颗按钮都在（23:20 起平铺，不再藏进「更多」）
   assert.ok(d.querySelector('[data-act="god-run-round"]'), '「交给 AI · 一回合」要在');
-  click('[data-act="god-more-toggle"]');
   assert.ok(d.querySelector('[data-act="god-run-dead"]'), '「接管 · 打到全灭」要在');
-  click('[data-act="god-more-toggle"]');
 
   // ③ AI 正在打（godRunning）：点结束回合要被拦，回合数不能动
   click('[data-act="god-run-round"]');
@@ -7267,8 +7252,21 @@ check('兵种货架页：阵营 / 城市 / 橡皮摆在选兵种之前；工具�
   assert.ok(sideAt < pickAt, '阵营要排在选兵种之前');
   assert.ok(cityAt < pickAt && eraseAt < pickAt, '城市 / 橡皮要排在选兵种之前');
 
-  // 点一下城市 → 变成城市笔刷（工具栏「笔刷」组高亮）
+  // 2026-12-14 23:20：货架里没有「笔刷」标签了；点「城市」之后「xx时代」出现在货架里（不在工具栏）
+  assert.ok(!/god-label[^>]*>\s*笔刷\s*</.test(shelf), '货架里不该再有「笔刷」这一行标签');
+  assert.equal(shelf.indexOf('data-act="god-city-era"'), -1, '没点城市之前不该有时代按钮');
   click('#side [data-act="god-brush"][data-brush="city"]');
+  const shelf2 = d.querySelector('#side')?.innerHTML ?? '';
+  assert.ok(shelf2.includes('data-act="god-city-era"'), '点了城市之后，时代按钮要出现在货架里');
+  const sectorAt = shelf2.indexOf('data-act="god-city-era"');
+  const pickAt2 = shelf2.indexOf('data-act="god-pick"');
+  assert.ok(sectorAt >= 0 && sectorAt < pickAt2, '时代按钮排在选兵种之前');
+  const cityAt2 = shelf2.indexOf('data-brush="city"');
+  assert.ok(cityAt2 >= 0 && cityAt2 < sectorAt, '城市 chip 在时代按钮前面');
+  assert.ok(
+    !(d.querySelector('#commander')?.innerHTML ?? '').includes('god-city-era'),
+    '工具栏里不该再有「xx时代」（已挪到货架）',
+  );
   assert.ok(
     d.querySelector('#commander [data-act="god-brush"][data-brush="none"]') !== null,
     '工具栏仍有「操控」chip 可以放下笔刷',
