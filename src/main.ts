@@ -1761,9 +1761,10 @@ function render(): void {
    * 这个 class 必须在**手势开始之前**就在，所以放在每帧渲染里维护，
    * 而不是等 pointerdown 再贴。
    */
+  // 有笔刷 = 在摆东西（G5 后不再问"操控档"：有笔刷就只做落子）
   boardEl.classList.toggle(
     'brush-paint',
-    state.config.godMode === true && !replay && godBrush.kind !== 'none' && !godInControl(),
+    state.config.godMode === true && !replay && godBrush.kind !== 'none',
   );
   // 路线只演一次：下一次重绘不该再播一遍
   pendingMovePath = null;
@@ -2535,6 +2536,18 @@ function selectionReach(): number[] {
   return boardTactics(visible, selectedUnit(visible), activeBoardId)?.reach ?? [];
 }
 
+/**
+ * 这一方（的部队）现在归不归玩家指挥。
+ *
+ * 正常对局 = `me()`；**全图视角**（上帝模式 / 观战位）没有"我"，能动的
+ * 是**当前行动方**——和下面 `refreshSelection` 的 `spectating()` 分支
+ * （地球）同一个口径。2026-12-14 G5：非地球分支以前只认 `me()`，
+ * 上帝模式里 `me()` 是 null → 月球上选中的兵没有可达格、点空地也不走。
+ */
+function commandsSide(owner: PlayerId): boolean {
+  return spectating() ? owner === state.current : owner === me();
+}
+
 /** 根据当前选中单位重算可达、可攻击、可攻城集合 */
 function refreshSelection(): void {
   /*
@@ -2556,7 +2569,7 @@ function refreshSelection(): void {
     aimTiles = [];
     skillThreatTiles = [];
     const unit = selectedUnit(state);
-    if (unit && unit.owner === me() && boardIdOf(unit) === activeBoardId && !unit.acted) {
+    if (unit && commandsSide(unit.owner) && boardIdOf(unit) === activeBoardId && !unit.acted) {
       reach = selectionReach();
     }
     return;
@@ -4021,6 +4034,46 @@ function onBoardClick(e: Event): void {
     return;
   }
 
+  /*
+   * 上帝模式的棋盘点击（2026-12-14 G5 统一后的口径）——**排在非地球分支之前**：
+   *
+   *   · **有笔刷**（兵种／城／地形／橡皮）→ 落子 / 刷地形，交 `onGodClick`；
+   *     哪张图都一样（`godPaintAt` 按 `activeBoardId` 落，以前月球上点一下
+   *     会被下面的非地球分支接走 → 只弹一句地形名，落不了子）。
+   *   · **空手** → 落到普通点击路径（选中 / 走子 / 开火 / 强制移动），
+   *     地球、月球同一套。
+   *
+   * 以前是一条旁路：`if (!godInControl()) onGodClick(); else 走普通`——
+   * `godInControl()` = `godPlay !== null && !godRunning && godBrush.kind === 'none'`，
+   * 把"有没有笔刷"和"能不能操控"揉在一个布尔里。现在分开：笔刷只看
+   * `godBrush.kind`；"能不能走普通路径"的判定（AI 在走 / 没轮到我）在下面。
+   */
+  if (state.config.godMode === true && !replay) {
+    if (godBrush.kind !== 'none') {
+      onGodClick(e);
+      return;
+    }
+    if (godRunning || godPassing) {
+      toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+      return;
+    }
+    if (!godMyTurn()) {
+      toast(`现在是${state.players[state.current].name}（AI）的回合，等它走完`);
+      return;
+    }
+    // 上一次"交给 AI"那句结论到这儿就过期了：局面马上就要被你自己改。
+    // 不清的话它会一直占着状态行，把刚加的"这支兵还剩什么"压住。
+    if (godResult) {
+      godResult = '';
+      godSig = '';
+    }
+    /*
+     * 原来还有一段"空手点空地＝toast 地形名 + 选中这格"的探测。
+     * G4 之后属性卡（含地形说明）回到了「战场概览」，走普通路径点空地就会
+     * 选中这格并在侧栏出地形卡——不用再弹一句 toast 了。
+     */
+  }
+
   // 非地球棋盘使用当前地图的坐标和单位。
   if (activeBoardId !== EARTH) {
     const at = coords;
@@ -4066,7 +4119,8 @@ function onBoardClick(e: Event): void {
     // 点空地、手上又选着自己的人：下移动命令（走不走得通由规则层说）
     if (!pick) {
       const sel = selectedUnit(state);
-      if (sel && sel.owner === me() && boardIdOf(sel) === id && !sel.acted) {
+      // 上帝模式 / 观战位（spectating）：能动的是当前行动方（见 commandsSide）
+      if (sel && commandsSide(sel.owner) && boardIdOf(sel) === id && !sel.acted) {
         if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
       }
     }
@@ -4114,54 +4168,6 @@ function onBoardClick(e: Event): void {
     siege = [];
     render();
     return;
-  }
-  if (state.config.godMode === true) {
-    // 摆放档：这里点棋盘是"落子"，不是"走子"。走子那套判断（轮到我吗、
-    // 这格可达吗、能不能开火）在纯沙盒里一条都不成立，整块交出去。
-    if (!godInControl()) {
-      onGodClick(e);
-      return;
-    }
-    // 操控档：下面落到正常那一套（选中、走子、开火、强制移动全都照旧）。
-    // **2026-12-14 G1**：`me()` 在上帝模式返回 null（两边都不是我）——
-    // 正常那套里 `owner === me()` 的归属判断在上帝模式不成立；
-    // 上帝模式自己靠 `godMyTurn()` / `spectating()`（全图分支）走通。
-    // 已知残留：别的棋盘（月球）点击的 `owner === me()` 路径在上帝模式失效
-    // （见 G5），这一轮不动。
-    if (godRunning || godPassing) {
-      toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
-      return;
-    }
-    if (!godMyTurn()) {
-      toast(`现在是${state.players[state.current].name}（AI）的回合，等它走完`);
-      return;
-    }
-    // 上一次"交给 AI"那句结论到这儿就过期了：局面马上就要被你自己改。
-    // 不清的话它会一直占着状态行，把刚加的"这支兵还剩什么"压住。
-    if (godResult) {
-      godResult = '';
-      godSig = '';
-    }
-    // 空手点空地＝"看看这儿是什么"：沙盒里这比"取消选中"常用得多。
-    // 只在**手上没选中任何东西**时提示——手上有一支兵的时候，点别处
-    // 几乎总是"想走到那儿"，这时候弹地形名就是噪声。
-    const probe = coordsFromEvent(e);
-    if (!selectedUnitId() && probe && !cityAt(state, probe.x, probe.y)) {
-      if (stackAt(probe.x, probe.y).length === 0) {
-        /*
-         * 按**当前这张图**取格。
-         *
-         * 这里原来读 `state.tiles`（地球）：在空间站点一格虚空，
-         * 弹出来的是"地球上同一坐标"的地形，而且只弹一句 toast——
-         * 侧栏什么都不变，玩家以为"点了没反应"。
-         */
-        const tile = tileAtOn(state, activeBoardId, probe.x, probe.y);
-        if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
-        selection = { kind: 'tile', x: probe.x, y: probe.y };
-        render();
-        return;
-      }
-    }
   }
   // AI 正在行动：不许下子，但"看"必须留着。
   //
@@ -8800,16 +8806,6 @@ function godMyTurn(): boolean {
 }
 
 /**
- * 这一下点棋盘该按"操控"解释吗。
- *
- * 手上有摆放笔刷时**仍然先摆放**：沙盒里"我想在这儿加一个人"永远比
- * "我想走一步"急，而且摆完立刻能走，反过来的顺序要切两次模式。
- */
-function godInControl(): boolean {
-  return godPlay !== null && !godRunning && godBrush.kind === 'none';
-}
-
-/**
  * 还"能打"的部队。
  *
  * 建筑不算：军营、塔、磨坊既不会走也不会主动冲，把它们算进"还有兵"，
@@ -8979,6 +8975,12 @@ function godPaintAt(base: GameState, x: number, y: number): SandboxResult {
   return placeUnit(base, godSide, godBrush.type, x, y, activeBoardId);
 }
 
+/**
+ * 上帝模式的「落子」：**有笔刷**时点棋盘走这里（G5 之后只干这一件事）。
+ *
+ * 空手点棋盘不进来——那走 `onBoardClick` 的普通路径（选中 / 走子 / 开火），
+ * "看看这格是什么"也归那边（战场概览里的地形卡 / 属性卡）。
+ */
 function onGodClick(e: Event): void {
   if (godRunning || godPassing) {
     toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
@@ -9007,27 +9009,9 @@ function onGodClick(e: Event): void {
     render();
   }
 
-  // 空手：这一格上是什么。沙盒里没有属性卡这回事，
-  // 想知道血量就点一下，一句话说清就够了。
-  if (godBrush.kind === 'none') {
-    // 按图找：地球 (3,3) 和月球 (3,3) 是两个地方，只比坐标会查看错人
-    const u = state.units.find((v) => boardIdOf(v) === activeBoardId && v.x === x && v.y === y);
-    if (u) {
-      const def = utype(state, u.type);
-      toast(`${state.players[u.owner].name} · ${def.name} ${u.hp}/${def.maxHp} 血`);
-      return;
-    }
-    const city = cityAt(state, x, y);
-    if (city) {
-      toast(
-        city.owner ? `${state.players[city.owner].name} · ${city.era} 级城 ${city.hp}/${city.maxHp} 耐久` : '中立废墟',
-      );
-      return;
-    }
-    const tile = earthTiles(state)[idxOn(state, EARTH, x, y)];
-    if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
-    return;
-  }
+  // 空手不该走到这里（调用方只在有笔刷时叫 onGodClick）；真到了就当无事发生，
+  // 别把「先挑一个笔刷」的报错弹到走子路上。
+  if (godBrush.kind === 'none') return;
 
   godApply(godPaintAt(state, x, y));
 }
@@ -9103,14 +9087,9 @@ function godStrokeBegin(e: PointerEvent): boolean {
     return true;
   }
 
-  /*
-   * 有笔刷时，操控档不给画：那里的一举一动都是"真的走一步"，
-   * 拖过一片就等于替对手改局面。摆放档（`play === null`）才允许笔刷拖动。
-   *
-   * 框选**两种档都允许**：它只选不改，选完要按哪颗批量按钮还是玩家自己决定。
-   */
-  if (godInControl()) return false;
-
+  // 走到这儿说明手上有笔刷（空手在上面的框选分支就返回了）→ 起笔拖动绘制。
+  // G5 之前这里有一道 `if (godInControl()) return false`，那是"操控档不给画"的
+  // 门槛；现在口径统一为"有笔刷 → 落子"，没有这道门了。
   godStroke = { base: state, last: at, cells: new Set(), painted: 0, error: '', pid: e.pointerId };
   /*
    * 抓指针：手指/鼠标划出棋盘边界也还算数，不会拖到一半断掉。

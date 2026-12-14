@@ -7084,6 +7084,76 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
 });
 
+check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {
+  /*
+   * 2026-12-14 G5。
+   *
+   * 以前 onBoardClick 里有一条上帝模式旁路：`if (!godInControl()) onGodClick(); else 走普通`，
+   * 而 `godInControl()` = play !== null && !running && brush === 'none' —— 把"有没有笔刷"
+   * 和"能不能操控"揉在一个布尔里。现在口径统一：**有笔刷 → 落子；空手 → 普通路径**。
+   *
+   * 顺带修掉 G1 留下的一个残留：非地球图（月球）的走子只认 `owner === me()`，
+   * 上帝模式 me() 是 null → 月球上选中兵没有可达格、点空地也不走。改用 `commandsSide`。
+   */
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['space-age'], enabledUnits: Object.keys(UNIT_TYPES) },
+    424254,
+    {},
+  );
+  st.units = [];
+  st.cities = [];
+  st.current = 'A';
+  st.turn = 1;
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { units: { id: string; x: number; y: number; board?: string }[] };
+
+  // ① 切到月球（上帝模式里的「＋ 月球」开发按钮）
+  const addMoon = d.querySelector<HTMLElement>('[data-act="bl-add"]');
+  assert.ok(addMoon, '上帝模式该有「＋ 月球」按钮（devAdd）');
+  addMoon!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // ② 有笔刷 → 点棋盘 = 落子（在月球上摆一个民兵）
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  click('[data-act="god-pick"][data-unit="militia"]');
+  const moonTile = d.querySelector<HTMLElement>('.tile[data-x="1"][data-y="1"]');
+  assert.ok(moonTile, '月球图上该有 (1,1) 这格');
+  moonTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const placed = saved().units.find((u) => u.x === 1 && u.y === 1);
+  assert.ok(placed, '有笔刷点月球格 = 落子');
+
+  // ③ 空手 → 点兵 = 选中（普通路径），有可达格
+  click('[data-act="god-brush"][data-brush="none"]');
+  click(`.unit[data-id="${placed!.id}"]`);
+  assert.ok(
+    d.querySelector(`.unit[data-id="${placed!.id}"]`)?.classList.contains('selected'),
+    '空手点兵要选中它（普通路径）',
+  );
+  assert.ok(
+    d.querySelectorAll('.tile.reach').length > 0,
+    '月球上选中兵也要有可达格（G1 残留：owner === me() 在上帝模式恒 false）',
+  );
+
+  // ④ 点可达格 → 走子（非地球分支的 commandsSide 放行）
+  const reachTile = d.querySelector<HTMLElement>('.tile.reach');
+  assert.ok(reachTile, '要有点亮可达格');
+  const target = { x: Number(reachTile!.dataset.x), y: Number(reachTile!.dataset.y) };
+  reachTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const moved = saved().units.find((u) => u.id === placed!.id);
+  assert.ok(moved, '走过去之后兵还在');
+  assert.equal(moved!.x, target.x, '点可达格要把兵走过去（x）');
+  assert.equal(moved!.y, target.y, '点可达格要把兵走过去（y）');
+
+  // ⑤ 空手点空地 = 普通路径：选中地形格（战场概览出地形卡），不再弹一句 toast 了事
+  const emptyTile = Array.from(d.querySelectorAll<HTMLElement>('.tile:not(.reach)')).find(
+    (el) => !el.querySelector('.unit'),
+  );
+  assert.ok(emptyTile, '要找得到一格空地');
+  emptyTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+});
+
 console.log('\n点敌人就是开火');
 
 /**
