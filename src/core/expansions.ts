@@ -191,6 +191,26 @@ export interface TrueDamageAddCtx {
    */
   utype: (state: GameState, id: string) => UnitTypeDef;
   hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  /**
+   * 罩在**出手方**身上的某条友军光环值（取最强的一条，不叠乘）。
+   *
+   * ── 为什么加这个（2026-12-14）────────────────────────────────
+   *
+   * 修真要把真元从"能力"改成"属性"。改完之后它不能再靠
+   * `HookCtx.trueDamagePct` 那个**专用字段**拿光环——那是核心为真元
+   * 单开的一条通道，本身就是污染。
+   *
+   * 但扩展也不能直接 import `auras.ts`（会成环，
+   * `Cannot access 'EXPANSIONS' before initialization`），
+   * 所以照 `hasAbility` 的老办法：**核心把查询能力递进来**。
+   *
+   * ── 核心不认识具体属性 ──────────────────────────────────────
+   *
+   * 参数是 `AuraSpec` 的**字段名**（`'allyAtkPct'` / `'allyTrueDamagePct'` …），
+   * 核心只负责"去权威光环表查这个键、取最大的"，不知道那个键是什么含义。
+   * 以后别的扩展要读别的光环，用的是同一个口子，不用再改核心。
+   */
+  allyAuraPct?: (key: keyof AuraSpec) => number;
 }
 
 export interface MoveCtx {

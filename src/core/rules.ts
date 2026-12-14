@@ -186,6 +186,7 @@ import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
+import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -217,7 +218,7 @@ import {
   auraBonusOf, 
   allyArmorPctOf,
   allyAtkPctOf,
-  allyTrueDamagePctOf,
+  allyAuraOf,
   foeMovePctOf,
   foeMoveFlatOf,
   fearPenaltyOf, 
@@ -2449,8 +2450,38 @@ export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
   if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
-  return stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0;
+  if (stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0) return true;
+  /*
+   * ── 兵种定义上带「扩展属性」的也算有武器（2026-12-14）──────────
+   *
+   * 修真把真元**从能力改成了属性**（`traits['cultivation:trueDamage']`），
+   * 于是上面那条"有 damage 钩子"的判据对它失效了——灵体 `atk: 0`、
+   * 靠真元打人，改完之后会变成"没有武器、不能出手"。
+   *
+   * 判据用 **`rawUnitStat` 有没有这个键**，不是"值 > 0"：
+   * 灵体重生时的真元由境界决定（0 级确实是 0），但"它有没有真元这项属性"
+   * 是一件事，"现在是多少"是另一件事——有这项属性就该能出手，
+   * 打出来 0 伤害是结算的事。
+   *
+   * 走 `unit-stats` 这个**通用口子**，核心不认识"trueDamage"这个词：
+   * 以后别的扩展给自己的兵加一个"能造成伤害"的属性，这里自动认得。
+   */
+  for (const key of unitStatKeys()) {
+    if (rawUnitStat(def, key) !== undefined) {
+      // 只有"伤害类"的属性才算武器——目前扩展声明的键里，攻击性的是这些
+      if (OFFENSIVE_UNIT_STATS.has(key)) return true;
+    }
+  }
+  return false;
 }
+
+/**
+ * 哪些扩展属性算"能让这个兵出手"。
+ *
+ * 为什么不让 `unitStats` 自己声明：那会让"伤害能力"混进"数值提供"这个接口，
+ * 两个概念。这里列一张小表，加新键时补一行即可。
+ */
+const OFFENSIVE_UNIT_STATS = new Set(['trueDamage']);
 
 //旧代码残留，现在已经移动到aura.ts，这里只保留薄包装
 export function auraBonus(s: GameState, unit: Unit): { atk: number; armor: number } {
@@ -3799,8 +3830,6 @@ export function computeDamage(
     damage: atkNow,
     items: [],
     isCounter,
-    // 真元光环（赤炎珠）由这里注入：能力那一层不能自己查，见 HookCtx 的注释
-    trueDamagePct: allyTrueDamagePctOf(s, attacker)?.value ?? 0,
     terrainBonus,
     ignoreCover: false,
     distance: hitDistance ?? (city ? distBetweenUnits(s, attacker, city) : strikeDistance(s, attacker, defender)),
@@ -4016,6 +4045,14 @@ export function computeDamage(
         splash,
         utype,
         hasAbility: hasAbilityOn,
+        /*
+         * 通用光环查询：扩展自己说要问哪个键，核心只负责"查表取最强的一条"。
+         * 核心不认识那个键的含义——见 `TrueDamageAddCtx.allyAuraPct` 的说明。
+         */
+        allyAuraPct: (key) => {
+          const v = allyAuraOf(s, attacker, key);
+          return typeof v === 'number' ? v : 0;
+        },
       });
     }
   }

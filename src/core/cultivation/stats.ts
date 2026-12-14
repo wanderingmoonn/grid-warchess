@@ -1,6 +1,6 @@
 // 境界加成属性修正，返回的是增量
 
-import type { Unit } from '../types.ts';
+import type { GameState, Unit } from '../types.ts';
 import { getRank, getAgingYears } from './progression.ts';
 import { isSpirit, isSoulMasterSpirit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType } from './identity.ts';
 
@@ -131,6 +131,42 @@ export function trueDamageOf(u: Unit): number {
   return isBodyCultivatorType(u.type)
     ? Math.floor(base * BODY_TRUE_DAMAGE_MUL)
     : base;
+}
+
+/**
+ * 真元的**兵种基础值**：读 `traits['cultivation:trueDamage']`。
+ *
+ * ── 为什么要有这一层（2026-12-14）──────────────────────────────
+ *
+ * 真元本来是**属性**，只是当年没有扩展沙盒，才被迫做成一条能力
+ * （用户 2026-12-14：「真元其实也是属性之一，只不过每个修士类这个属性的
+ * 基础数值是 0，以前没有扩展沙盒所以做成了能力，现在有了，就要改回设计初衷」）。
+ *
+ * 属性都是「兵种基础值 + 境界修正」两段：
+ *   攻击 = `atk`        + `atkModifier`
+ *   护甲 = `armor`      + `armorModifier`
+ *   真元 = **这里读的** + `trueDamageForRank`
+ *
+ * 修士兵种的 `traits` 里都写着 `'cultivation:trueDamage': 0`——
+ * 写 0 而不是省略，是为了让它**看起来就是一项属性**（哪怕现在是 0）。
+ * 非修士不写这个键（用户：「没有这个属性的单位就不要写」），缺省 0。
+ *
+ * ⚠️ 这个函数**只取数，不做判断**——和 `unit-stats.ts` 的老规矩一致。
+ */
+export function trueDamageBaseOf(s: GameState, u: Unit): number {
+  const def = s.unitTypes[u.type];
+  const raw = def?.traits?.['cultivation:trueDamage'];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+}
+
+/**
+ * 真元：**基础值 + 境界修正**，这是"这个兵的真元是多少"的完整答案。
+ *
+ * 和 `trueDamageOf` 的关系：那个是"境界给了多少"（面板要分开说），
+ * 这个是"总共多少"。搬成属性之后，伤害结算要用的是这一个。
+ */
+export function trueDamageTotalOf(s: GameState, u: Unit): number {
+  return trueDamageBaseOf(s, u) + trueDamageOf(u);
 }
 
 /**

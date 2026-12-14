@@ -48,7 +48,7 @@ export const SPIRIT_CULTIVATOR: UnitTypeDef = {
   layer: 'air',
   flight: true, 
   summonedOnly: true,
-  abilities: ['qi-true-damage'],
+  traits: { 'cultivation:trueDamage': 0 },
   skills: [SPIRIT_REBIRTH_SKILL],
 };
 export const CULTIVATOR: UnitTypeDef = {
@@ -64,7 +64,7 @@ export const CULTIVATOR: UnitTypeDef = {
   maxHp: 20,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'], 
+  traits: { 'cultivation:trueDamage': 0 },
 };
 export const SWORD_CULTIVATOR: UnitTypeDef = {
   id: UNIT_IDS.SWORD_CULTIVATOR,
@@ -79,7 +79,7 @@ export const SWORD_CULTIVATOR: UnitTypeDef = {
   maxHp: 20,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'], 
+  traits: { 'cultivation:trueDamage': 0 },
   skills: [SWORD_SWEEP_SKILL],
 };
 
@@ -108,7 +108,8 @@ export const BODY_CULTIVATOR: UnitTypeDef = {
   maxHp: 30,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage', 'body-ward'],
+  traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['body-ward'],
 };
 
 /**
@@ -137,7 +138,7 @@ export const BLOOD_CULTIVATOR: UnitTypeDef = {
   maxHp: 22,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'],
+  traits: { 'cultivation:trueDamage': 0 },
   skills: [BLOOD_RITE_SKILL],
 };
 
@@ -169,7 +170,7 @@ export const SOUL_CULTIVATOR: UnitTypeDef = {
   maxHp: 24,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'],
+  traits: { 'cultivation:trueDamage': 0 },
 };
 
 export const SERVANT: UnitTypeDef = {

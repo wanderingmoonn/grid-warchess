@@ -93,6 +93,8 @@ import {
   SWORD_BASE_MUL,
   addDrill,
   digestDrill,
+  trueDamageTotalOf,
+  trueDamageWithMods,
 } from './stats.ts';
 import { getCultivationPanelLines } from './panel.ts';
 import { SPIRIT_STONE } from './resources.ts';
@@ -386,6 +388,73 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 */
 		if (isSpirit(earner)) return;
 		addDrill(earner, c.damage);
+	},
+
+	/**
+	 * 真元：**在真实伤害层追加一段**（2026-12-14 从能力改成属性）。
+	 *
+	 * ── 为什么走这个钩子，不走能力 ──────────────────────────────
+	 *
+	 * 真元本来是"每个兵天生带的一项属性"（用户：境界提升都是加属性，
+	 * 真元也是属性之一，只是当年没沙盒才做成能力）。做成能力有三个副作用：
+	 * 规则书数值印一列、能力又印一条；自定义兵种时多看到一个"要不要带真元"；
+	 * 核心为了把光环传进去专门开了个 `HookCtx.trueDamagePct` 字段。
+	 *
+	 * `extraTrueDamage` 这个口子当初就是**为了真元**加的——它的注释原文：
+	 * 「像修真真元、黑暗动乱暗蚀这种『某个兵天生带的、非技能性质的』额外伤害，
+	 * 只能被迫做成一条能力……这个钩子给它们一条不走能力的路」。
+	 *
+	 * ── 算的是什么 ──────────────────────────────────────────────
+	 *
+	 *   真元 = (兵种基础值 + 境界修正) × 光环倍率
+	 *
+	 * 三项分别对应属性那三段：
+	 *   ① `trueDamageBaseOf`  —— 兵种 `traits['cultivation:trueDamage']`（修士写 0）
+	 *   ② `trueDamageOf`      —— 境界给的（`trueDamageForRank`，体修再 × 系数）
+	 *   ③ `allyTrueDamagePctOf` —— 赤炎珠那类光环，取最强一条不叠乘
+	 *
+	 * ── 光环为什么在这里查，而不是核心注入 ────────────────────
+	 *
+	 * 以前核心在 `computeDamage` 里每一击都填一次 `trueDamagePct`，
+	 * 就为了让这个光环能生效——那是一条只服务修真的通道。
+	 * 现在修真自己查：核心不再需要认识"真元加成"这个概念。
+	 */
+	extraTrueDamage: (c) => {
+		if (!isCultivatorUnit(c.state, c.attacker)) return c.damage;
+		/*
+		 * ⚠️ **攻城不加真元**——这是原来那条能力的既有行为，不是新决定。
+		 *
+		 * 能力钩子要显式写 `againstCity: true` 才会在攻城时跑
+		 * （`rules.ts` 的 `bindHooks`），而 `qi-true-damage` 当年**没写**，
+		 * 所以它攻城时根本不生效。
+		 *
+		 * 搬过来必须原样保留，否则就是"顺手改了个平衡"——尺子已经抓到过：
+		 * 不补这一条，攻城伤害整体多出 7 点（3 级 22→29）。
+		 *
+		 * 判断依据：攻城的 `defender` 是城市的壳（`type: '__city__'`），
+		 * 它不在这一局的兵种表里。**别用 `c.defender.type` 字面比字符串**，
+		 * 那样以后有人给城换个壳类型就漏了。
+		 */
+		if (!c.state.unitTypes[c.defender.type]) return c.damage;
+		const base = trueDamageTotalOf(c.state, c.attacker);
+		if (base <= 0) return c.damage;
+		/*
+		 * 光环：赤炎珠那类「友军真元 +N%」，取最强的一条不叠乘。
+		 *
+		 * ⚠️ **不能静态 import `auras.ts`**（实测炸
+		 * `Cannot access 'EXPANSIONS' before initialization`）：
+		 * `auras.ts` → `ability-registry` → 顶层遍历 `EXPANSIONS`，
+		 * 那一刻注册表还没建好。
+		 *
+		 * 所以走核心递进来的 `allyAuraPct`：**和 `hasAbility` 是同一个模式**
+		 * （`rules.ts` → `expansions.ts` 这条链没法反向 import，就把要问的
+		 * 那件事当函数递进来）。核心不知道"真元"是什么，只知道
+		 * "有一条叫 allyTrueDamagePct 的光环值"——这比原来那个
+		 * 专用的 `trueDamagePct` 字段通用得多：以后别的属性要加光环，
+		 * 用的是同一个口子。
+		 */
+		const pct = c.allyAuraPct?.('allyTrueDamagePct') ?? 0;
+		return c.damage + trueDamageWithMods(base, pct);
 	},
 
 	/*
