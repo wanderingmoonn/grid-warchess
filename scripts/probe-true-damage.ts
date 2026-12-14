@@ -123,7 +123,16 @@ for (let r = 0; r <= 9; r++) {
   });
 }
 
-// ⑥ 攻城
+/*
+ * ⑥ 攻城
+ *
+ * ⚠️ 2026-12-14 语义修正：**攻城现在照常吃真元**。
+ *
+ * 之前真元走能力钩子，而 `bindHooks` 的老判据在攻城时默认跳过所有钩子，
+ * 所以这七条比"野战"少一整段真元。用户指出那读反了 `againstCity` 的本意
+ * （城市也是一坨血，所有伤害都该打上去）。核心改成默认全生效之后，
+ * 攻城伤害 = 原值 + 该级真元——实测逐级吻合（+7 / +12 / +18 / +26 / +37 / +50 / +66）。
+ */
 for (let r = 3; r <= 9; r++) strike({ scene: '攻城', rank: r, siege: true });
 
 console.log('场景'.padEnd(22) + '境界  掉血');
@@ -139,6 +148,48 @@ for (const row of rows) {
 const json = JSON.stringify(rows.map((r) => [r.scene, r.rank, r.dealt]));
 console.log('\n===BASELINE-JSON===');
 console.log(json);
+
+/*
+ * 和基线对拍（2026-12-14）。
+ *
+ * 基线存在 `scripts/tests/true-damage-baseline.json`，是**上一次认可的数值**。
+ * 改完真元/暗蚀相关的东西跑一遍，全绿才算没动到平衡。
+ *
+ * 更新基线用 `npm run probe:true-damage -- --update`，**只在确认新数值是对的之后**。
+ */
+const baselinePath = new URL('./tests/true-damage-baseline.json', import.meta.url);
+const cur = rows.map((r) => [r.scene, r.rank, r.dealt] as [string, number, number]);
+try {
+  const fs = await import('node:fs');
+  if (process.argv.includes('--update')) {
+    fs.writeFileSync(baselinePath, JSON.stringify(cur));
+    console.log(`\n✅ 基线已更新（${cur.length} 条）`);
+  } else if (fs.existsSync(baselinePath)) {
+    const base = JSON.parse(fs.readFileSync(baselinePath, 'utf8')) as [string, number, number][];
+    const diffs: string[] = [];
+    const n = Math.max(base.length, cur.length);
+    for (let i = 0; i < n; i++) {
+      const a = base[i];
+      const b = cur[i];
+      if (!a || !b) { diffs.push(`第 ${i} 条：条数对不上（基线 ${a?.[0] ?? '无'} / 现在 ${b?.[0] ?? '无'}）`); continue; }
+      if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2]) {
+        diffs.push(`${a[0]} ${a[1]} 级：${a[2]} → ${b[2]}`);
+      }
+    }
+    if (diffs.length === 0) {
+      console.log(`\n✅ 与基线一致（${cur.length} 个场景，差异 0）`);
+    } else {
+      console.log(`\n❌ 与基线有 ${diffs.length} 处不同：`);
+      for (const d of diffs) console.log('   ' + d);
+      console.log('\n  确认这些变化是预期的之后，用 --update 更新基线。');
+      process.exitCode = 1;
+    }
+  } else {
+    console.log('\n（没有基线文件，跳过对拍）');
+  }
+} catch (err) {
+  console.log('\n（对拍失败：' + (err as Error).message + '）');
+}
 if (fail > 0) {
   console.log(`\n⚠️ ${fail} 个场景没能跑起来（原因见上）——这不一定是真元的问题，可能是布景写错了`);
   process.exitCode = 1;

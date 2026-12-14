@@ -94,7 +94,6 @@ export const CORE_ABILITIES: AbilityDef[] = [
     hooks: {
       armorPhase: [
         {
-          againstCity: true,
           stage: ARMOR_STAGE.pierce,
           apply: (c) => {
             // 只有"我打你"才削甲。挨打时不能把自己的甲砍一半
@@ -279,7 +278,6 @@ export const CORE_ABILITIES: AbilityDef[] = [
     hooks: {
       damage: [
         {
-          againstCity: true,
           stage: DAMAGE_STAGE.rangeMul,
           apply: (c) => {
             if (c.side !== 'attacker') return;

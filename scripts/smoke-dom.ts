@@ -1874,9 +1874,9 @@ check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
   assert.ok(!text.includes('隐蔽中'), '出过手就不该还说隐蔽中');
 });
 
-check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
-  // 半径会被扩展改（修士按境界），比例会被单位自己的 custom.splashRatio 改。
-  // 侧栏要是照兵种表写死，玩家看到的就是一句谎话。
+check('溅射兵的属性卡里有「溅射」这一格（半径按"现在这一发"）', () => {
+  // 半径会被扩展改（修士按境界给），所以不能照兵种表写死。
+  // 长句说明（"各吃 X%"）2026-12-14 已从属性卡删掉，比例不再显示。
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, expansionIds: [] }, 918);
   st.current = 'A';
@@ -1897,15 +1897,18 @@ check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
     });
 
   paint();
-  let text = host.textContent ?? '';
-  assert.ok(text.includes(`主目标 ${splash} 格内`), '溅射行要写出半径');
-  assert.ok(text.includes('50%'), '没设比例时按全局默认 50% 显示');
-
-  // 单位自带比例：面板要跟着变
-  mine!.custom = { ...(mine!.custom ?? {}), splashRatio: 0.3 };
-  paint();
-  text = host.textContent ?? '';
-  assert.ok(text.includes('30%'), '单位自带 30% 时，面板不能还写 50%');
+  const text = host.textContent ?? '';
+  /*
+   * 2026-12-14 用户删掉了 `info.ts` 里那句「溅射：主目标 N 格内各吃 X%」。
+   *
+   * 理由和修真的那几行一样：属性卡是**数字**，不是一段规则说明。
+   * 现在属性网格里只有一格「溅射 N」（半径），比例不再出现在面板上。
+   *
+   * 这条用例改成守着"半径还在、长句没了"——半径那格是玩家算落点用的，
+   * 不能跟着句子一起被删掉。
+   */
+  assert.ok(text.includes('溅射'), '属性卡里还要有「溅射」这一格');
+  assert.ok(!text.includes('各吃'), '长句说明已删（2026-12-14 用户删）');
 });
 
 check('没有浓雾的对局里，对面的金币照旧显示', () => {

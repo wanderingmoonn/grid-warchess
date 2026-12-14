@@ -435,20 +435,20 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	extraTrueDamage: (c) => {
 		if (!isCultivatorUnit(c.state, c.attacker)) return c.damage;
 		/*
-		 * ⚠️ **攻城不加真元**——这是原来那条能力的既有行为，不是新决定。
+		 * 攻城**照常吃真元**（2026-12-14 用户定的语义修正）。
 		 *
-		 * 能力钩子要显式写 `againstCity: true` 才会在攻城时跑
-		 * （`rules.ts` 的 `bindHooks`），而 `qi-true-damage` 当年**没写**，
-		 * 所以它攻城时根本不生效。
+		 * ── 之前为什么没有 ────────────────────────────────────────
 		 *
-		 * 搬过来必须原样保留，否则就是"顺手改了个平衡"——尺子已经抓到过：
-		 * 不补这一条，攻城伤害整体多出 7 点（3 级 22→29）。
+		 * 它走的是能力钩子，而 `bindHooks` 的老判据是
+		 * `!cityTarget || h.againstCity`——**攻城时默认跳过所有钩子**，
+		 * 那条能力没写 `againstCity`，于是攻城不加真元。
+		 * 搬过来时我把它当"既有行为"原样保留了，尺子也证实了（差 7 点）。
 		 *
-		 * 判断依据：攻城的 `defender` 是城市的壳（`type: '__city__'`），
-		 * 它不在这一局的兵种表里。**别用 `c.defender.type` 字面比字符串**，
-		 * 那样以后有人给城换个壳类型就漏了。
+		 * 但用户指出这是读错了字段的意思：城市也是一坨血，所有伤害都该照常
+		 * 打上去；`againstCity` 的原意是"**只能**作用于城市"。
+		 * 现在 core 那边已经改成默认全生效（`onlyVsCity` 才是特例），
+		 * 所以这里不再需要任何"是不是城"的判断——**什么都加**。
 		 */
-		if (!c.state.unitTypes[c.defender.type]) return c.damage;
 		const base = trueDamageTotalOf(c.state, c.attacker);
 		if (base <= 0) return c.damage;
 		/*

@@ -2160,9 +2160,15 @@ export function run() {
       effectiveStats(s, body).atk > s.unitTypes['body-cultivator'].atk,
       '境界要加攻击，否则它只是个普通兵',
     );
+    /*
+     * 2026-12-14 用户删掉了这两段面板文案（"金刚不坏：当前减伤 N%…"、
+     * "体修：境界攻击 ×1.1…"）：属性卡上不该堆这种长句，
+     * 金刚不坏本身是能力，说明在能力那一栏。
+     * 这条改成**守着"它们不再出现"**，否则以后有人顺手加回来就没人发现。
+     */
     const lines = getCultivationPanelLines(s, body).join('\n');
-    assert.ok(lines.includes('金刚不坏'), '面板要写金刚不坏');
-    assert.ok(lines.includes('体修'), '面板要写流派系数');
+    assert.ok(!lines.includes('金刚不坏'), '金刚不坏不该再占属性卡（2026-12-14 用户删）');
+    assert.ok(!/体修：境界攻击/.test(lines), '体修系数长句不该再占属性卡');
   });
 
   test('金刚不坏：30% 起步，最后一档 50%', () => {

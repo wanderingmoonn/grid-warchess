@@ -893,7 +893,16 @@ function bindHooks<C>(
 ): BoundHook<C>[] {
   const out: BoundHook<C>[] = [];
   for (const h of stagedFor<C>(def, key, extra)) {
-    if (!cityTarget || h.againstCity) out.push({ stage: h.stage, self, foe, side, hook: h });
+    /*
+     * 默认**全部生效**，`onlyVsCity` 是反向特例（2026-12-14 用户定）。
+     *
+     * 老写法是 `!cityTarget || h.againstCity`——攻城时默认跳过所有钩子，
+     * 谁忘了写标记谁的加成就静默消失（实测 18 个 damage 钩子里 17 个中招：
+     * 冲锋 +5、狂暴 ×1.5、对地 +14 全都攻不下城）。
+     * 城市就是一块血，打上去的加成不该按"是不是城"再筛一遍。
+     */
+    if (h.onlyVsCity && !cityTarget) continue;
+    out.push({ stage: h.stage, self, foe, side, hook: h });
   }
   return out;
 }

@@ -178,22 +178,6 @@ function lifespanWords(left: number): string {
 /**
  * 尸骸仙帝。
  *
- * 数值按"**九级修士之上**"重调（2026-11-19，作者指出原值根本不够看）。
- *
- * 基准（现算的，不是抄的）：一个九级炼气士 = 基础 10 攻 / 0 甲 / 20 血
- * + 境界加成 攻 257 / 甲 119 / 血 9976 / 真元 66 / 射 +4 / 移 +3 / 5 段 / 溅射 2。
- * 也就是 **攻 267 · 甲 119 · 血 9996 · 真伤 66 · 5 段**。
- *
- * 所以这里每一项都要在上面那组之上：攻 340 / 甲 140 / 血 12000 / 暗蚀 80 / 6 段。
- * **唯一的例外是移动力 3**（九级修士是 5）——那是它刻意的弱点：
- * 追不上你，但它射程 6，你也别指望跑得掉。
- *
- * 不去复刻修士那套公式：它本来就不是修士兵种，复刻了也会随修真包改数值漂移。
- *
- * 魔法段（`magicAtk`）已经删掉，120 点并进暗蚀——魔法段是奇想包的东西，这个包不借。
- *
- * 造价写这么高不是让它能造（`summonedOnly` 挡死产线），是给 AI 估值用的：
- * AI 会据此认为"这东西极贵、不能随便送"。
  */
 const SHADOW_STEP_SKILL = {
   id: 'shadow-step',
@@ -497,8 +481,7 @@ function decayAbility(n: number): AbilityDef {
              * 一身装甲挡不住岁数。
              */
             api.hurt(state, self, dmg, {
-              attrition: true,
-              logText: (dealt) => `${state.unitTypes[self.type]?.name ?? '它'}又老了一分（−${dealt}）`,
+              attrition: true
             });
           },
         },
@@ -533,12 +516,7 @@ const DECAY_OF: Record<string, number> = {
  *
  * 修真那边叫"真元"——那是修士的东西。诡异用同一个词会很出戏，所以单独起名
  * **暗蚀**：无视护甲、每次攻击额外结算一次。实现上和真元是同一条路
- * （`DAMAGE_STAGE.trueDamage` 上加一段），只是换了个名字和一段数值表。
  *
- * ── 数值全是占位的 ────────────────────────────────────────────────
- *
- * 关卡节奏还没定，先按"能看出性格"给：暗影脆而快、蚀影慢而硬一点、影主厚而远。
- * 调的时候改下面这张表，别去改逻辑。
  * ══════════════════════════════════════════════════════════════════ */
 
 /**
@@ -1407,7 +1385,6 @@ const BLOOD_CLOT: AbilityDef = {
           }
           if (born > 0) {
             blood -= born * CLOT_DAMAGE;
-            c.state.log.push({ turn: c.state.turn, player: c.self.owner, text: '血又厚了一层——新的淤血聚了起来。' });
           }
           c.self.custom = { ...(c.self.custom ?? {}), blood };
         },
@@ -3475,7 +3452,6 @@ function heirSummon(o: {
             }
             api.spawn(state, self.owner, o.type, spot.x, spot.y);
             self.custom = { ...(self.custom ?? {}), [key]: o.every };
-            state.log.push({ turn: state.turn, player: self.owner, text: `${o.name}：又添了一个。` });
           },
         },
       ],
@@ -3549,11 +3525,6 @@ const OFFSPRING_DEF: UnitTypeDef = {
   maxHp: 180,
   range: 4,
   vision: 8,
-  /*
-   * "同时拥有真元和暗蚀"（2026-11-19 作者定的落法）：
-   * 真元做不了（那是修士境界系统的产物），**魔法段也不行**——那是奇想包的污染核心，
-   * 这个包不该借。所以这一段直接**并进暗蚀**：它的暗蚀值是全包最高的。
-   */
   flight: true,
   layer: 'air',
   summonedOnly: true,
@@ -8181,14 +8152,14 @@ export const DARK_TURMOIL: Expansion = {
      * 暗蚀是**兵种自带的固定值**，没有增减，所以直接读 traits 就是最终值。
      * 一条 `Number(traits[...] ?? 0)` 就够了，不需要中间那层。
      *
-     * ── 攻城不加 ────────────────────────────────────────────────
+     * ── 攻城照常吃（2026-12-14 用户定）──────────────────────────
      *
-     * 和真元一致：攻城的 `defender` 是城市的壳，不在兵种表里。
-     * 原来那条能力也没写 `againstCity`，所以攻城时本来就不生效——原样保留，
-     * 别顺手改了一个平衡。
+     * 原来是"攻城不加"，因为 `bindHooks` 老判据在攻城时默认跳过没写
+     * `againstCity` 的钩子。用户指出那读反了字段的本意：
+     * **城市也是一坨血，所有伤害都该打上去**。
+     * 核心已经改成默认全生效，所以这里什么都不用判断。
      */
     extraTrueDamage: (c) => {
-      if (!c.state.unitTypes[c.defender.type]) return c.damage;
       const amt = erosionOf(c.attacker, c.state);
       return amt > 0 ? c.damage + amt : c.damage;
     },

@@ -1,35 +1,16 @@
 // 面板
 
 import type { GameState, PlayerId, Unit } from '../types.ts';
-import { skillsOf } from '../query.ts';
-import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank, getMaxHp } from './progression.ts';
-import { isCultivatorUnit, isSwordCultivatorType, isBodyCultivatorType, isSpirit } from './identity.ts';
+import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank } from './progression.ts';
+import { isCultivatorUnit, isSpirit } from './identity.ts';
 import { drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
 import { LIBRARY_SPELL_SLOTS, activeLibrariesOf, knownSpells, researchCapOf, researchedOf, spellSlotsOf } from './spells.ts';
 import { PILLS, pillCarryCap, pillCountOf, pillsOf } from './pills.ts';
-import { 
-  trueDamageOf,
-  SWORD_BASE_MUL,
-  SWORD_SWEEP_MUL,
-  attTimesModifier,
-  realmAtkBase,
-  realmArmorBase,
-  realmRangeBase,
-  realmVisionBase,
-  realmAtkFor,
-  moveModifier,
-  RangeModifier,
-  BODY_ATK_MUL,
-  BODY_TRUE_DAMAGE_MUL,
-  BODY_MOVE_MUL,
-  BODY_RANGE_MUL,
-} from './stats.ts';
-import { sweepReachForRank } from './skills/index.ts';
+import { attTimesModifier, realmAtkBase, realmArmorBase, realmRangeBase, realmVisionBase } from './stats.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts';
-import { bodyWardPct, BODY_WARD_LABEL } from './abilities/body-ward.ts';
 
 // 原来在扩展里它是匿名的箭头函数，现在给它起个正式名字
 //
@@ -212,31 +193,6 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
 				.join('、');
 			lines.push(`携带丹药：${names}（${total} / ${cap}）`);
 		}
-	}
-
-	if (isSwordCultivatorType(unit.type)) {
-    lines.push(`剑修：境界加成在普攻时 ×${SWORD_BASE_MUL}，剑气纵横时 ×${SWORD_SWEEP_MUL}`);
-  }
-
-  if (isBodyCultivatorType(unit.type)) {
-    // 当前减伤是"此刻"的值：血一少，面板上的数字就该跟着涨，玩家才信这套机制
-    const ward = Math.round(bodyWardPct(unit.hp, getMaxHp(state, unit)) * 100);
-    lines.push(
-      `${BODY_WARD_LABEL}：当前减伤 ${ward}%（血越少越高，残血 50%）`,
-    );
-    // 上面那行「境界加成」印的是纯境界值（不乘系数），体修的射程/移动是要折算的，
-    // 所以这里把**折算后实际加到多少**也写出来，免得玩家对着 +1 的射程发呆。
-    lines.push(
-      `体修：境界攻击 ×${BODY_ATK_MUL}（+${realmAtkFor(unit)}）· ` +
-        `真元 ×${BODY_TRUE_DAMAGE_MUL}（${trueDamageOf(unit)} 点）· ` +
-        `移动 ×${BODY_MOVE_MUL}（+${moveModifier(unit)}）· 射程 ×${BODY_RANGE_MUL}（+${RangeModifier(unit)}）`,
-    );
-  }
-
-	const hasSwordSweep = skillsOf(state, unit).some((sk) => sk.id === 'sword-sweep');
-	if (hasSwordSweep) {
-	const reach = sweepReachForRank(getRank(unit));
-	lines.push(`剑气纵横：向指定方向挥出 ${reach} 格直线剑气，伤害受境界加成`);
 	}
 
 	if (rank > 0) {
