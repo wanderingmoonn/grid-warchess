@@ -44,7 +44,25 @@ export interface StoryCard {
  *
  * 一次最多返回一条：多张卡同时触发时排队弹（同时在屏幕上叠两张卡没法看）。
  * 剩下的下一次 `render` 会再被挑到。
+ *
+ * ── ⚠️ 只看最近 20 条（2026-12-14）────────────────────────────────
+ *
+ * 用户报：「实机测试的时候经常弹出 card」。
+ *
+ * 原来的循环从战报**第一条**开始扫。一条 `card` 只要没被记成"看过"，
+ * 就会一直躺在战报里，每次 `render` 都可能被重新挑出来。而它没被记上的可能很多：
+ * 存档读回来、回放、被打断、隐私模式下 localStorage 写不进去……
+ * 结果就是**玩家已经读过十回合的旧卡片，又弹一次**。
+ *
+ * 现在只看最近 20 条：
+ *   · 正常触发那一刻，"这条"一定在队尾，照样弹得到；
+ *   · 读档 / 回放 / 任何迟到很久的卡，排在 20 条以外，**自动不再弹**。
+ *
+ * 这和"剧情卡只在剧情发生的那一刻有意义"是一条口径——旧卡片重弹没有任何信息量，
+ * 只有打扰。
  */
+const LOOKBACK = 20;
+
 export function nextUnseenCard(state: GameState): StoryCard | null {
   const log = state.log;
   if (!log || log.length === 0) return null;
@@ -53,7 +71,7 @@ export function nextUnseenCard(state: GameState): StoryCard | null {
    * 遍历用 `for...of`、不取下标——**下标不该参与任何判断**
    * （见 `cardKey` 那段注释：`log` 会被裁，下标会平移）。
    */
-  for (const entry of log) {
+  for (const entry of log.slice(-LOOKBACK)) {
     if (!entry.card) continue;
     const key = cardKey(state, entry);
     if (seen.has(key)) continue;

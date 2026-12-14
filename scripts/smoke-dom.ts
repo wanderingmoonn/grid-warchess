@@ -11671,6 +11671,11 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
    * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
    */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
+  /*
+   * 2026-12-14：`side` 仍然在最后一块——黑暗动乱那 10 张测试关删了，
+   * 但帝骸渡还在，支线这一块留着给"零散的、没有先后顺序的关"用。
+   * 所以这里**不是**少一块，块数不变，只是内容变少了。
+   */
   assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
   /*
@@ -11955,11 +11960,15 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
   assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「渡口」');
 
-  // 支线组里是那两张带卷名的关
+  // 支线组：2026-12-14 起只剩帝骸渡（其余 10 张黑暗动乱测试关已删）
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(
     (el) => el.dataset.level,
   );
-  assert.ok(sideIds.includes('level:dark-turmoil') && sideIds.includes('level:shadow-tide'), `支线组缺关：${sideIds.join(',')}`);
+  assert.ok(sideIds.includes('level:bone-sea'), `支线组缺「帝骸渡」：${sideIds.join(',')}`);
+  assert.ok(
+    !sideIds.includes('level:dark-turmoil') && !sideIds.includes('level:shadow-tide'),
+    `黑暗动乱测试关已经删了，支线里不该还有：${sideIds.join(',')}`,
+  );
   assert.ok((body.textContent ?? '').includes('黑暗动乱'), '支线要显示卷名「黑暗动乱」');
 });
 
@@ -12176,7 +12185,12 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
     assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
 
-    const prev = { 'main-1': { cleared: true, at: 1 }, 'level:dark-turmoil': { cleared: true, at: 2 } };
+    /*
+     * `prev` 里那条是**别的章**的通关记录（原来写的是已删的 `level:dark-turmoil`）。
+     * 换成主线的 `main-2`：它验证的仍然是"别的章的记录不影响无双这一章的
+     * 计数和星级"，用哪一张不重要，但**必须是仍然存在的关**。
+     */
+    const prev = { 'main-1': { cleared: true, at: 1 }, 'main-2': { cleared: true, at: 2 } };
     const fourth = 'level:musou-stone-harbor';
     storage.setItem(PROGRESS_KEY, JSON.stringify({ ...prev,
       [fourth]: { cleared: true, at: 3, turns: 38, myLosses: 0, stars: ['harbor-fast', 'retired'] },
