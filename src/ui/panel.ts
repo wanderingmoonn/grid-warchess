@@ -64,6 +64,8 @@ import {
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { allyAuraOf } from '../core/auras.ts';
+import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -135,9 +137,7 @@ import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
-import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
 import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
-import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
  * 星图面板要显示的内容。
@@ -1546,6 +1546,49 @@ export function detailCardHtml(input: PanelInput, myTurn: boolean): string {
  * `unit` 有值表示"看的是这个单位"，`x/y` 是它脚下那一格：
  * 天气这类按格算的东西，两种卡走同一个入口。
  */
+/**
+ * 扩展塞进属性网格的格子（2026-12-14）。
+ *
+ * ── 为什么单开一个口子，而不是继续在核心堆硬编码 ──────────────
+ *
+ * 上面「魔法攻击 / 魔抗」那一格是核心直接 import 奇想包的 `magic.ts`
+ * 画出来的——那是"核心认识某个扩展的属性"的典型。
+ * 修真把真元从能力改回属性之后，也该进这一排数字（它本来就是属性），
+ * 但**不能再往核心加第二段硬编码**。
+ *
+ * 所以走 `Expansion.getUnitStatCells`：核心只负责把返回的
+ * {label, value} 画成格子，不知道那是真元还是别的什么。
+ *
+ * `label` 要转义（扩展虽然是自己人，但面板文案里出现过玩家输入的
+ * 兵种名）；`value` 也转义——同理，别为了省事留一个注入点。
+ */
+function extStatCells(s: GameState, unit: Unit): string {
+  const cells: string[] = [];
+  for (const e of activeExpansions(s)) {
+    if (!e.hooks.getUnitStatCells) continue;
+    /*
+     * 光环查询在这里递给扩展：UI 层已经在 `auras` 的下游
+     * （它会 import `expansions` 和 `ability-registry`），
+     * 而 `hooks.ts` 在上游导不进来——所以由这一层查好、传进去。
+     */
+    const cellsOf = e.hooks.getUnitStatCells({
+      state: s,
+      unit,
+      auraPct: (key) => {
+        const v = allyAuraOf(s, unit, key);
+        return typeof v === 'number' ? v : 0;
+      },
+      baseStat: (def, u, key, value) => applyBaseStatModifiers(def, u, key, value),
+    });
+    for (const cell of cellsOf) {
+      cells.push(
+        `<div class="info-row"><span>${escapeHtml(cell.label)}</span><b>${escapeHtml(cell.value)}</b></div>`,
+      );
+    }
+  }
+  return cells.join('');
+}
+
 function extPanelHtml(
   s: GameState,
   x: number,
@@ -2112,21 +2155,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           s,
           selectedUnit,
         )} / ${stats.vision}</b></div>
-        ${
-          // 魔法段单独一行：至尊法师的攻击是 0、伤害全在魔法上，
-          // 只写"攻击 0"等于告诉玩家这个兵不会打人。
-          // 魔攻/魔抗也走"单位现值"而不是兵种表：圣剑觉醒会往上叠 +8 魔攻 / +2 魔抗，
-          // 面板若只读 def，玩家会看到"技能说加了，数字没动"。
-          magicAtkOfUnitNow(s, selectedUnit, utype) > 0
-            ? `<div class="info-row"><span>魔法攻击 / 魔抗</span><b>${magicAtkOfUnitNow(
-                s,
-                selectedUnit,
-                utype,
-              )} / ${magicResOfUnitNow(s, selectedUnit, utype, (d, u, k, v) =>
-                applyBaseStatModifiers(d, u, k, v),
-              )}</b></div>`
-            : ''
-        }
+        ${extStatCells(s, selectedUnit)}
         ${
           // 多动：一回合能打几次、现在还剩几次。剩的次数少于总数时才看得出
           // "这个单位这回合还没打完"——所以永远显示"剩 / 共"，别只显示总数。

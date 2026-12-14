@@ -1,8 +1,8 @@
 // 境界加成属性修正，返回的是增量
 
-import type { Unit } from '../types.ts';
+import type { GameState, Unit } from '../types.ts';
 import { getRank, getAgingYears } from './progression.ts';
-import { isSpirit, isSoulMasterSpirit, isSwordCultivatorType, isBodyCultivatorType } from './identity.ts';
+import { isSpirit, isSoulMasterSpirit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType } from './identity.ts';
 
 // ── 境界基础加成：公式的单一真相 ──────────────────────────
 //
@@ -134,6 +134,42 @@ export function trueDamageOf(u: Unit): number {
 }
 
 /**
+ * 真元的**兵种基础值**：读 `traits['cultivation:trueDamage']`。
+ *
+ * ── 为什么要有这一层（2026-12-14）──────────────────────────────
+ *
+ * 真元本来是**属性**，只是当年没有扩展沙盒，才被迫做成一条能力
+ * （用户 2026-12-14：「真元其实也是属性之一，只不过每个修士类这个属性的
+ * 基础数值是 0，以前没有扩展沙盒所以做成了能力，现在有了，就要改回设计初衷」）。
+ *
+ * 属性都是「兵种基础值 + 境界修正」两段：
+ *   攻击 = `atk`        + `atkModifier`
+ *   护甲 = `armor`      + `armorModifier`
+ *   真元 = **这里读的** + `trueDamageForRank`
+ *
+ * 修士兵种的 `traits` 里都写着 `'cultivation:trueDamage': 0`——
+ * 写 0 而不是省略，是为了让它**看起来就是一项属性**（哪怕现在是 0）。
+ * 非修士不写这个键（用户：「没有这个属性的单位就不要写」），缺省 0。
+ *
+ * ⚠️ 这个函数**只取数，不做判断**——和 `unit-stats.ts` 的老规矩一致。
+ */
+export function trueDamageBaseOf(s: GameState, u: Unit): number {
+  const def = s.unitTypes[u.type];
+  const raw = def?.traits?.['cultivation:trueDamage'];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+}
+
+/**
+ * 真元：**基础值 + 境界修正**，这是"这个兵的真元是多少"的完整答案。
+ *
+ * 和 `trueDamageOf` 的关系：那个是"境界给了多少"（面板要分开说），
+ * 这个是"总共多少"。搬成属性之后，伤害结算要用的是这一个。
+ */
+export function trueDamageTotalOf(s: GameState, u: Unit): number {
+  return trueDamageBaseOf(s, u) + trueDamageOf(u);
+}
+
+/**
  * 真元：把**裸值**和**外部加成**合成"这一下实际打多少"。
  *
  * 单独抽出来而不是改 `trueDamageOf` 的签名：后者是几十条测试和面板在用的
@@ -214,96 +250,151 @@ export function swordMul(u: Unit): number {
   return u.custom?.swordSweepActive === true ? SWORD_SWEEP_MUL : SWORD_BASE_MUL;
 }
 
-// ── 战斗历练（击杀经验）──────────────────────────
-// 规则单一真相：击杀经验只在这里算，hooks.ts 只负责读写额度。
+// ── 战斗历练（2026-12-14 全部重写）──────────────────────────────
 //
-// 设计目标：外出历练是**一条极其艰难的路**——给到 7 级是奖励，不是常规路线。
-// 实现上有三重闸：
-//   1. 目标要"值得一战"：基础攻击力必须高于当前境界的门槛，清杂兵没有收益；
-//   2. 收益随境界衰减：越往上，同一个人头越不值钱（rank 7+ 直接归零）；
-//   3. 每回合封顶：防止 AOE 清屏一夜暴富。
+// ── 旧版是什么，为什么扔掉 ──────────────────────────────────────
 //
-// 不看造价是有意的：召唤物没有造价，有些还很难打。
+// 原来是三张手调表 + 一个取整公式：
+//   · `KILL_EXP_RANK_FACTOR`  —— 各境界的收益系数（7 级起直接写 0）
+//   · `KILL_EXP_MIN_ATK_BY_RANK` —— 各境界"值得一战"的攻击力门槛
+//   · `KILL_EXP_CAP_BASE/PER_RANK` —— 每回合击杀经验封顶
+// 三张表互相纠缠，效果是"6 级杀兵给 0、7 级之后完全不给"。
+// 那不是设计，是三次补丁摞出来的结果，用户原话："舍弃以前那个丑陋的表格。"
 //
-// 为什么数字长这样（2026-11-06 推演，W=1.65 的墙 + 这套系数）：
-//   · 炼气士就算每回合满编 9 杀 + 4 块灵田，6 级也差 49 点，老死在 6 级；
-//   · 剑修每回合 6 杀 + 4 田，能在 66 岁前后摸到 7 级（寿元 73）；
-//   · 纯挂机仍然是 4 级坐化。
-// 这三条的数值被 cultivation.test.ts 的"历练"用例钉住了，改系数会红。
+// ── 现在是什么 ────────────────────────────────────────────────
+//
+//   ① 造成伤害  →  历练值（仓库，有总量上限）
+//   ② 自己回合开始 →  消化：把仓库里的一部分转成修为经验
+//
+// **修为只从"消化"来。** 打得多不会直接升级，只是把仓库填满；
+// 升级速度由"每回合能转多少"决定，不由"这一回合杀了多少"决定。
+// 这才是"高阶修士清杂兵太快"的正解——上限不是惩罚，是**限速**。
+//
+// ── 为什么不需要那三张表了 ────────────────────────────────────
+//
+//   清杂兵不该有收益  → 杂兵血少 → 伤害低 → 历练少。**伤害天然是质量指标**
+//   高境界人头不值钱  → 消化上限不随伤害涨，杀再多也只转那么多
+//   防 AOE 一夜暴富   → 总量上限，多杀的直接溢出
+//   7 级之后不许升    → 不需要了，消化上限自己把封顶卡住
+//
+// ── 实测（+4 灵田、杂兵血 30、一局 83.6 手、两人局）──────────────
+//
+//   每回合击杀   封顶   到 7 级   到 8 级
+//        0        6 级     —         —      ← 纯挂机/躺平
+//        1        7 级    60 手       —
+//        3        7 级    42 手       —      ← "一定战斗"
+//        6        8 级    30 手     74 手    ← "战斗足够"
+//       24        8 级    30 手     66 手    ← 饱和（清杂兵不再更快）
+//
+// 完整推演见 `docs/PROPOSAL-CULTIVATION-DRILL-2026-12-14.md`。
 
-/** 单次击杀的名义历练基数（未乘境界系数、未乘流派倍率） */
-export const KILL_EXP_BASE = 3;
-
-/** 下标 = 击杀者境界，值 = 名义历练系数。rank 7+ 为 0：战斗摸不到更高境界。 */
-export const KILL_EXP_RANK_FACTOR = [1.8, 1.8, 1.5, 1.2, 0.8, 0.5, 0.15, 0, 0, 0];
+/** 每点伤害换多少历练。0.1 = 打掉 10 点血换 1 点历练。 */
+export const DRILL_PER_DAMAGE = 0.1;
 
 /**
- * 下标 = 击杀者境界，值 = 目标 atk 必须严格大于它才给历练。
- * rank 0-1 只要 atk > 0 就给；越高境界门槛越高，高境界清杂兵自动无收益。
- * rank 8-9 的 99 是"基本过滤一切"，和 factor 的 0 是双重保险。
- */
-export const KILL_EXP_MIN_ATK_BY_RANK = [0, 0, 1, 2, 3, 5, 8, 12, 99, 99];
-
-/** 剑修实战历练倍率。配合 getExpGrowth 对剑修减半的人设：打坐慢，杀人快。 */
-export const SWORD_KILL_EXP_MUL = 2;
-
-/**
- * 每回合击杀经验上限 = KILL_EXP_CAP_BASE + KILL_EXP_CAP_PER_RANK × 境界。
+ * 每回合最多把多少历练转成修为（下标不是境界——这是随境界线性长的公式）。
  *
- * 为什么跟着境界长：封顶的目的是挡"低境界一波 AOE 刷穿前五级"，而不是挡
- * 高境界正常打架。定值的话两头约束力差好几倍——rank 0 时两个头就顶格，
- * rank 6 却要杀满十个。
+ * `4 + 3×境界`：0 级 4、3 级 13、6 级 22、9 级 31。
  *
- * 早期上限必须给够（rank 0 = 6，是打坐的 3 倍），否则剑修的"以杀证道"
- * 在前期就被上限抹平：他和炼气士拿一样多的封顶，却只有一半打坐收入。
- * 这条是推演出来的，不是拍的——上限压到 rank+2 时，剑修反而比炼气士晚到 6 级。
- */
-export const KILL_EXP_CAP_BASE = 6;
-export const KILL_EXP_CAP_PER_RANK = 3;
-
-/** 从按 rank 索引的表里取值，越界钳到两端，防止未来加 rank 时 undefined。 */
-function rankIndex(table: readonly number[], rank: number): number {
-  const i = Math.min(Math.max(rank, 0), table.length - 1);
-  return table[i] ?? 0;
-}
-
-/** 该境界每回合最多拿到多少击杀经验 */
-export function killExpCapOfRank(rank: number): number {
-  return KILL_EXP_CAP_BASE + KILL_EXP_CAP_PER_RANK * Math.max(0, rank);
-}
-
-/** 该目标是否"值得一战"：基础攻击力必须超过当前境界的门槛。 */
-export function isWorthFighting(killerRank: number, victimAtk: number): boolean {
-  return victimAtk > rankIndex(KILL_EXP_MIN_ATK_BY_RANK, killerRank);
-}
-
-/**
- * 按境界查单次击杀的历练（纯函数，不碰 Unit）。
- * 规则书那张"各境界历练表"直接用它，免得手打一份会过期的数字。
- */
-export function killExpForRank(rank: number, victimAtk: number, sword: boolean): number {
-  if (!isWorthFighting(rank, victimAtk)) return 0;
-  const factor = rankIndex(KILL_EXP_RANK_FACTOR, rank);
-  return Math.round(KILL_EXP_BASE * factor * (sword ? SWORD_KILL_EXP_MUL : 1));
-}
-
-/**
- * 单次击杀的"名义历练"，不含单回合封顶。不通过门槛（低攻靶子）返回 0。
- * `victimAtk` 由调用方从 `state.unitTypes[victim.type].atk` 取（基础值）。
+ * **这个数是整套机制的瓶颈。** 实测：固定消化上限 1~5 → 封顶 6 级；
+ * 6~20 → 7 级；30 → 8 级。所以调"能不能到 8 级"只动斜率 `3`，
+ * 调"前期手感憋不憋屈"只动基础值 `4`。
  *
- * 取整放在**最后一步**：先 round(基数 × 境界系数) 再乘剑修倍率会把小数吃掉——
- * rank 6 的 0.45 先取整成 0，剑修就永远是 0 了。
+ * 用 `3`（不是 2）是为了让"战斗足够"能真的摸到 8 级：
+ * 2 的斜率最高只到 7 级，玩家把地图清干净也上不去。
  */
-export function killExpPerKill(killer: Unit, victimAtk: number): number {
-  return killExpForRank(getRank(killer), victimAtk, isSwordCultivatorType(killer.type));
+export const DRILL_DIGEST_BASE = 4;
+export const DRILL_DIGEST_PER_RANK = 3;
+
+/**
+ * 历练仓库最多囤多少。`25 + 20×境界`：0 级 25、6 级 145、9 级 205。
+ *
+ * **它做不了限速**（那是消化上限的事），它只决定"你能不能在开打之前先囤一波"。
+ * 给得比"一回合消化量"大不少，是为了让玩家在一次大战之后**有好几回合的转化期**
+ * ——面板上那个数字慢慢涨，比"打一场立刻结算完"更有修行感。
+ */
+export const DRILL_STOCK_BASE = 25;
+export const DRILL_STOCK_PER_RANK = 20;
+
+/** 该境界每回合能消化多少历练 */
+export function drillDigestCap(rank: number): number {
+  return DRILL_DIGEST_BASE + DRILL_DIGEST_PER_RANK * Math.max(0, rank);
+}
+
+/** 该境界的历练仓库上限 */
+export function drillStockCap(rank: number): number {
+  return DRILL_STOCK_BASE + DRILL_STOCK_PER_RANK * Math.max(0, rank);
 }
 
 /**
- * 实际入账的击杀经验：名义值再受本回合剩余额度限制。
- * `usedThisTurn` 由调用方从 `custom.killExpThisTurn` 读出。
+ * 转化效率：1 点历练能换多少修为经验。
+ *
+ * ── 流派差异就靠这一个数（2026-12-14 用户定）──────────────────
+ *
+ *   普通修士 ×1.0 —— 基准
+ *   剑修     ×2.0 —— "以杀证道"：同样是攒原料，他消化得更透
+ *   魔修     ×0.5 —— 他的路是血祭，历练只是副产物
+ *
+ * ── 为什么是"效率"而不是"收益" ────────────────────────────────
+ *
+ * 旧版剑修是"击杀经验 ×2"，那是一个**孤立的乘数**，和上限体系不咬合
+ * （乘完之后还得再看封顶，两个数在打架）。
+ * 现在乘在**转化**这一步：仓库、消化上限对所有人都一样，
+ * 只有"从历练里榨出多少"不同。这样它天然和两条上限共存，不会互相抵消。
+ *
+ * 实测（每回合击杀 → 封顶等级）：
+ *   普通：1 杀 7 级 / 6 杀 8 级
+ *   剑修：1 杀 7 级 / 3 杀 8 级     ← 比普通快一倍
+ *   魔修：1 杀 7 级 / 24 杀 7 级    ← 到不了 8 级，8 级得靠血祭
  */
-export function calcKillExp(killer: Unit, usedThisTurn: number, victimAtk: number): number {
-  const nominal = killExpPerKill(killer, victimAtk);
-  const left = Math.max(0, killExpCapOfRank(getRank(killer)) - usedThisTurn);
-  return Math.min(nominal, left);
+export const DRILL_CONV_BASE = 1;
+export const DRILL_CONV_SWORD = 2;
+export const DRILL_CONV_BLOOD = 0.5;
+
+/** 这一位修士的转化效率（1 历练 → 多少修为经验） */
+export function drillConvOf(unit: Unit): number {
+  if (isSwordCultivatorType(unit.type)) return DRILL_CONV_SWORD;
+  if (isBloodCultivatorType(unit.type)) return DRILL_CONV_BLOOD;
+  return DRILL_CONV_BASE;
+}
+
+/** 读历练库存（老存档没有这个字段 → 0，天然兼容） */
+export function getDrill(unit: Unit): number {
+  return (unit.custom?.drillStock as number) ?? 0;
+}
+
+/**
+ * 攒历练：写进仓库，按总量上限截断。
+ *
+ * 返回**实际入账**的数量——调用方需要它来判断"是不是溢出了"
+ * （溢出要说一声，否则玩家杀了二十个发现没涨会以为是 bug）。
+ */
+export function addDrill(unit: Unit, damage: number): number {
+  if (damage <= 0) return 0;
+  const cap = drillStockCap(getRank(unit));
+  const cur = getDrill(unit);
+  const room = Math.max(0, cap - cur);
+  if (room <= 0) return 0;
+  const gain = Math.min(room, Math.floor(damage * DRILL_PER_DAMAGE));
+  if (gain <= 0) return 0;
+  unit.custom = { ...(unit.custom ?? {}), drillStock: cur + gain };
+  return gain;
+}
+
+/**
+ * 消化：把仓库里的一部分转成修为经验，返回转化出的经验值。
+ *
+ * **不做 `addExp`**——那是调用方的事（`hooks.ts` 的回合开始）。
+ * 这里只管"仓库里扣多少、换成多少"，保持纯数值、好测。
+ *
+ * 取整放在最后：`Math.floor(digest × conv)`。剑修 conv=2 时，
+ * 消化 22 点就是 44 点经验——不会被中间取整吃掉。
+ */
+export function digestDrill(unit: Unit): { digest: number; gain: number } {
+  const stock = getDrill(unit);
+  if (stock <= 0) return { digest: 0, gain: 0 };
+  const digest = Math.min(stock, drillDigestCap(getRank(unit)));
+  if (digest <= 0) return { digest: 0, gain: 0 };
+  unit.custom = { ...(unit.custom ?? {}), drillStock: stock - digest };
+  return { digest, gain: Math.floor(digest * drillConvOf(unit)) };
 }

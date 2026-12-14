@@ -4,7 +4,7 @@ import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex 
 import { bridgeAt } from '../core/bridges.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { stackRank } from './unit-stack.ts';
-import { cityTiles, unitLayer, unitInLayerOn } from '../core/rules.ts';
+import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
@@ -4087,7 +4087,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         typeId: artId,
         owner: unit.owner,
         hp: unit.hp,
-        maxHp: def.maxHp,
+        /*
+         * 分母用 `maxHpOf`（基础 + `maxHpBonus`），**不是 `def.maxHp`**。
+         * 这里才是地图血条的真正入口——`angled-units` 那个渲染器只是
+         * 按传进来的 maxHp 画。用 def.maxHp 的话，有额外血量的兵
+         * （修士按境界加血、肉鸽强化、关卡个体化血量）会显示成满格，
+         * 而右侧属性卡（走 `maxHpOf`）是对的 —— 两边对不上（2026-12-14 修）。
+         */
+        maxHp: maxHpOf(state, unit),
         extraHp: unit.extraHp,
         selected,
         target,
@@ -4161,13 +4168,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.fillText(def.short, x, y - 14);
 
     // 生命条与额外护盾条
+    /*
+     * ⚠️ 分母必须是 `maxHpOf`，**不是 `def.maxHp`**（2026-12-14 修）。
+     *
+     * `def.maxHp` 只是兵种表里的基础值。单位身上还有 `maxHpBonus`
+     * （修士按境界加的血、肉鸽的强化、关卡的个体化血量），
+     * 属性卡那边一直用的是 `maxHpOf = 基础 + bonus`——所以同一个兵
+     * **地图血条和右侧属性卡会对不上**：卡上 100/140，地图上却是一条满格。
+     *
+     * 这个 bug 只有在"有额外血量的兵"身上才看得见，而基础兵种全是
+     * bonus 0，所以一直没暴露。
+     */
+    const hpMax = paintedState ? maxHpOf(paintedState, unit) : def.maxHp;
     ctx.fillStyle = '#ddd1b5';
     ctx.fillRect(x - 9, y - 7, 18, 2.2);
-    ctx.fillStyle = unit.hp * 2 > def.maxHp ? '#55906a' : '#ba623f';
-    ctx.fillRect(x - 9, y - 7, 18 * Math.max(0, Math.min(1, unit.hp / def.maxHp)), 2.2);
+    ctx.fillStyle = unit.hp * 2 > hpMax ? '#55906a' : '#ba623f';
+    ctx.fillRect(x - 9, y - 7, 18 * Math.max(0, Math.min(1, unit.hp / Math.max(1, hpMax))), 2.2);
     if (unit.extraHp && unit.extraHp > 0) {
       ctx.fillStyle = '#43a8d8';
-      ctx.fillRect(x - 9, y - 9.4, Math.min(18, 18 * (unit.extraHp / Math.max(1, def.maxHp))), 1.6);
+      ctx.fillRect(x - 9, y - 9.4, Math.min(18, 18 * (unit.extraHp / Math.max(1, hpMax))), 1.6);
     }
 
     // 可攻击目标角标准星
@@ -4390,7 +4409,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       ctx.lineWidth = 2;
       ctx.stroke();
       const before = motionEffects.hpDrops?.get(id);
-      const maxHp = paintedState.unitTypes[unit.type]?.maxHp;
+      /*
+       * 分母同样要用 `maxHpOf`（2026-12-14 一起修）：
+       * 这是"刚刚掉了多少血"的红条动画，按 `def.maxHp` 算的话，
+       * 有额外血量的单位掉血动画会画在错误的位置/长度。
+       */
+      const maxHp = maxHpOf(paintedState, unit);
       if (before !== undefined && maxHp) {
         const current = Math.max(0, Math.min(1, unit.hp / maxHp));
         ctx.fillStyle = '#cc7944';

@@ -186,6 +186,7 @@ import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
+import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -217,7 +218,7 @@ import {
   auraBonusOf, 
   allyArmorPctOf,
   allyAtkPctOf,
-  allyTrueDamagePctOf,
+  allyAuraOf,
   foeMovePctOf,
   foeMoveFlatOf,
   fearPenaltyOf, 
@@ -654,6 +655,29 @@ function debitHealth(target: BoardUnit, amount: number): void {
   target.hp -= amount; // hp-exempt: 兵和城墙共用扣血入口
 }
 
+/**
+ * 通知扩展"这一下真的打出了伤害"（2026-12-14）。
+ *
+ * 只有 `doAttack` 会调它——主命中一次、每一下溅射各一次。
+ * **反击不调**：反击是挨打之后还手，不是主动历练（见 `DealDamageCtx` 的说明）。
+ *
+ * 为什么单独抽成一个函数而不是在调用点直接写 for：
+ * 两处调用（主命中 / 溅射）必须长得一模一样，包括"damage <= 0 就跳过"
+ * 这条判断——少写一次就是"溅射能攒历练、主伤害不能"这种没人查得出来的 bug。
+ */
+function notifyDealDamage(
+  s: GameState,
+  attacker: Unit,
+  defender: Unit,
+  damage: number,
+  splash: boolean,
+): void {
+  if (damage <= 0) return;
+  for (const e of activeExpansions(s)) {
+    e.hooks.onDealDamage?.({ state: s, attacker, defender, damage, splash });
+  }
+}
+
 function hurtUnit(
   s: GameState,
   target: Unit,
@@ -870,7 +894,16 @@ function bindHooks<C>(
 ): BoundHook<C>[] {
   const out: BoundHook<C>[] = [];
   for (const h of stagedFor<C>(def, key, extra)) {
-    if (!cityTarget || h.againstCity) out.push({ stage: h.stage, self, foe, side, hook: h });
+    /*
+     * 默认**全部生效**，`onlyVsCity` 是反向特例（2026-12-14 用户定）。
+     *
+     * 老写法是 `!cityTarget || h.againstCity`——攻城时默认跳过所有钩子，
+     * 谁忘了写标记谁的加成就静默消失（实测 18 个 damage 钩子里 17 个中招：
+     * 冲锋 +5、狂暴 ×1.5、对地 +14 全都攻不下城）。
+     * 城市就是一块血，打上去的加成不该按"是不是城"再筛一遍。
+     */
+    if (h.onlyVsCity && !cityTarget) continue;
+    out.push({ stage: h.stage, self, foe, side, hook: h });
   }
   return out;
 }
@@ -2456,8 +2489,38 @@ export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
   if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
-  return stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0;
+  if (stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0) return true;
+  /*
+   * ── 兵种定义上带「扩展属性」的也算有武器（2026-12-14）──────────
+   *
+   * 修真把真元**从能力改成了属性**（`traits['cultivation:trueDamage']`），
+   * 于是上面那条"有 damage 钩子"的判据对它失效了——灵体 `atk: 0`、
+   * 靠真元打人，改完之后会变成"没有武器、不能出手"。
+   *
+   * 判据用 **`rawUnitStat` 有没有这个键**，不是"值 > 0"：
+   * 灵体重生时的真元由境界决定（0 级确实是 0），但"它有没有真元这项属性"
+   * 是一件事，"现在是多少"是另一件事——有这项属性就该能出手，
+   * 打出来 0 伤害是结算的事。
+   *
+   * 走 `unit-stats` 这个**通用口子**，核心不认识"trueDamage"这个词：
+   * 以后别的扩展给自己的兵加一个"能造成伤害"的属性，这里自动认得。
+   */
+  for (const key of unitStatKeys()) {
+    if (rawUnitStat(def, key) !== undefined) {
+      // 只有"伤害类"的属性才算武器——目前扩展声明的键里，攻击性的是这些
+      if (OFFENSIVE_UNIT_STATS.has(key)) return true;
+    }
+  }
+  return false;
 }
+
+/**
+ * 哪些扩展属性算"能让这个兵出手"。
+ *
+ * 为什么不让 `unitStats` 自己声明：那会让"伤害能力"混进"数值提供"这个接口，
+ * 两个概念。这里列一张小表，加新键时补一行即可。
+ */
+const OFFENSIVE_UNIT_STATS = new Set(['trueDamage']);
 
 //旧代码残留，现在已经移动到aura.ts，这里只保留薄包装
 export function auraBonus(s: GameState, unit: Unit): { atk: number; armor: number } {
@@ -3817,8 +3880,6 @@ export function computeDamage(
     damage: atkNow,
     items: [],
     isCounter,
-    // 真元光环（赤炎珠）由这里注入：能力那一层不能自己查，见 HookCtx 的注释
-    trueDamagePct: allyTrueDamagePctOf(s, attacker)?.value ?? 0,
     terrainBonus,
     ignoreCover: false,
     distance: hitDistance ?? (city ? distBetweenUnits(s, attacker, city) : strikeDistance(s, attacker, defender)),
@@ -4034,6 +4095,14 @@ export function computeDamage(
         splash,
         utype,
         hasAbility: hasAbilityOn,
+        /*
+         * 通用光环查询：扩展自己说要问哪个键，核心只负责"查表取最强的一条"。
+         * 核心不认识那个键的含义——见 `TrueDamageAddCtx.allyAuraPct` 的说明。
+         */
+        allyAuraPct: (key) => {
+          const v = allyAuraOf(s, attacker, key);
+          return typeof v === 'number' ? v : 0;
+        },
       });
     }
   }
@@ -6765,6 +6834,14 @@ function doAttack(
   // 走唯一出口：守御阵可能把这一下接走。注意 `defender` 仍然是他，
   // 所以反击判定、命中状态、击退都还作用在他身上（只有伤害被转走）。
   if (!neutralBridge) hurtUnit(s, defender, dmg, { source: attacker });
+  /*
+   * 历练：主命中这一下（2026-12-14）。
+   *
+   * 放在 `hurtUnit` 之后、`dmg` 还是那个净值——和溅射那条同一个口径。
+   * `neutralBridge` 那种（中立桥被炮火波及）不算"我打出的伤害"：
+   * 那不是冲着人去的，给历练会让"轰桥刷经验"成为一条路。
+   */
+  if (!neutralBridge) notifyDealDamage(s, attacker, defender, dmg, false);
 
   // 武器自带的状态（8 代的电磁脉冲炮 / 缓速弹）：打中了活人才能贴上（经过免疫校验）。
   // 这里把"层数"当"回合数"用——状态表本来就是按剩余回合记的，
@@ -6795,6 +6872,15 @@ function doAttack(
     hurtUnit(s, v.unit, v.dmg, { source: attacker });
     // 波及也算"命中"：寒水镜冻一片、赤炎珠熔一片都靠这里
     if (v.unit.hp > 0) runSplashHooks(s, attacker, v.unit, v.dmg);
+    /*
+     * 历练：溅射也算"我打出来的伤害"（2026-12-14）。
+     *
+     * 放在 `hurtUnit` 之后：那一刻 v.dmg 已经是过完护甲的净值，
+     * 和主命中那条同源。分开通知（带 `splash: true`）而不是合并成一个总数，
+     * 是因为扩展可能需要区分"主目标"和"余波"——修真目前不区分，
+     * 但别让下一个人为这件事改协议。
+     */
+    notifyDealDamage(s, attacker, v.unit, v.dmg, true);
   }
 
   if (neutralBridge) {

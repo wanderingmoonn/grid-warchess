@@ -114,7 +114,7 @@ export function isBodyCultivatorType(type: string): boolean {
 /**
  * 是不是魔修。
  *
- * 魔修不吃"打坐"和"击杀历练"两条常规路（见 progression.ts 的 getExpGrowth
+ * 魔修不走"打坐"这条常规路（见 progression.ts 的 getExpGrowth
  * 与 hooks.ts 的 onUnitKilled），全部修为来自「血祭」——那条路的经验绕过了
  * 每回合击杀上限，所以它不能同时再吃一份击杀经验，否则节奏直接翻倍。
  */

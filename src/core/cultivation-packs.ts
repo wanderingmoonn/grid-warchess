@@ -88,6 +88,22 @@ export const CULTIVATION_PACK: Expansion = {
   summary: '带来了会修炼成长的各种修士。',
   scale: 'large',
   hooks: CULTIVATION_HOOKS,
+  /*
+   * 兵种的「扩展属性」声明（2026-12-14）。
+   *
+   * 真元从"能力"改回了"属性"——它本来就是：境界提升给的全是属性，
+   * 真元只是当年没有沙盒才被塞进 abilities 的。
+   *
+   * 数据存在兵种定义的 `traits['cultivation:trueDamage']`（修士都写 0），
+   * 这里声明"trueDamage 这个键归我提供"，核心就能通过
+   * `unit-stats.ts` 问出来，而**不需要认识"真元"这个词**。
+   *
+   * 只有修真用到它，非修士不写这个键（缺省当 0）。
+   */
+  unitStats: {
+    keys: ['trueDamage'],
+    get: (def, key) => def.traits?.[`cultivation:${key}`],
+  },
   abilities: CULTIVATION_ABILITIES,
   // 产业链目标：灵田 → 宗门 → 藏经阁 → 研发（见 cultivation/ai-goals.ts）
   aiGoals: CULTIVATION_AI_GOALS,
@@ -98,7 +114,7 @@ export const CULTIVATION_PACK: Expansion = {
     SWORD_CULTIVATOR, 
     // 体修：第二个"能修炼的战斗流派"，靠金刚不坏硬抗（见 abilities/body-ward.ts）
     BODY_CULTIVATOR,
-    // 魔修：靠「血祭」炼化生灵升级，打坐与击杀历练都不给它（见 skills/blood-rite.ts）
+    // 魔修：靠「血祭」炼化生灵升级，打坐只给 1 点、历练转化只有 0.5 倍（见 skills/blood-rite.ts）
     BLOOD_CULTIVATOR,
     // 魂修：化灵之后不吃灵体削弱（判据在 identity.ts 的 SOUL_MASTER_IDS）
     SOUL_CULTIVATOR,

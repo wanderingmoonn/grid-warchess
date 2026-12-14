@@ -325,18 +325,16 @@ export interface HookCtx {
   /** 面板要显示的算式 */
   items: StatItem[];
   isCounter: boolean;
-  /**
-   * 攻方的**友军真元百分比**加成（0.1 = +10%），由规则层注入。
+  /*
+   * ── 这里原来是 `trueDamagePct`，2026-12-14 删掉了 ──────────────
    *
-   * 为什么不在这层查：`HookCtx` 的消费者里有 `qi-true-damage`，它属于
-   * cultivation 的初始化链上游（packs → hooks → abilities），往上 import
-   * `auras.ts` 会把 ability-registry 一并拉起，而它顶层要遍历 EXPANSIONS——
-   * 结果是启动即炸 "Cannot access 'EXPENSIONS' before initialization"。
-   * 所以规则层算好、注入进来，和 `terrainBonus` 同一个待遇。
+   * 那是核心为**修真真元**单开的一个字段：每一击都要在 `rules.ts` 里查一次
+   * `allyTrueDamagePctOf` 填进来，只为了让"赤炎珠光环能加到真元上"。
    *
-   * 以后再有"丹药临时涨真元"之类，也加在这里，别让能力自己去查。
+   * 真元改回属性之后，修真自己走 `ExpansionHooks.extraTrueDamage`，
+   * 光环从 `TrueDamageAddCtx.allyAuraPct('allyTrueDamagePct')` 拿——
+   * 那个口子对**所有**属性通用，核心不再需要认识"真元加成"这个概念。
    */
-  trueDamagePct?: number;
   /** 对手脚下地形带来的护甲加成，供「穿隙」扣掉 */
   terrainBonus: number;
   /** 已被标记"无视地形掩护"（穿隙），林地之主据此不强加护甲 */
@@ -353,8 +351,28 @@ export interface HookCtx {
  * 这一条让面板预览和 AI 试算可以随便调用它们。
  */
 export interface Staged<C> {
-  /** 攻击方钩子可以作用于固定城墙。 */
-  againstCity?: boolean;
+  /**
+   * **只对城市生效**（野战单位之间不生效）。
+   *
+   * ── 语义（2026-12-14 修正，用户定）──────────────────────────
+   *
+   * 「城市也是一坨血，所有伤害都该照常打上去。」所以这里的默认是
+   * **全部生效**，这个字段是那个方向的**反向特例**：某项加成只符合
+   * "砸城墙"这一种场景时才写它。
+   *
+   * ── 它原来是反的 ────────────────────────────────────────────
+   *
+   * 老字段叫 `againstCity`，判据是 `!cityTarget || h.againstCity`——
+   * 也就是说**攻城时默认全被跳过**，谁想让自己的钩子打城，得逐个加标记。
+   *
+   * 2026-11-30（`3fc32ba4` 统一城墙结算）引入它时只给 `破甲` / `长短皆可`
+   * 两个能力补了标记，其余全漏了：实测 **18 个 damage 钩子里 17 个
+   * 攻城时静默失效**（冲锋 +5、狂暴 ×1.5、追猎 +6、群势 +6、对地 +14 …）。
+   * 那不是设计，是"忘了写"。
+   *
+   * 现在反过来：**默认生效**，只有真要限定在城墙上才写 `onlyVsCity`。
+   */
+  onlyVsCity?: boolean;
   stage: number;
   apply: (c: C) => void;
 }

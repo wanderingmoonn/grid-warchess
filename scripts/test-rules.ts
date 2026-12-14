@@ -24,7 +24,7 @@ import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
 import { buildReplay } from '../src/core/replay-file.ts';
 import { buildWorld } from '../src/core/v4/world.ts';
-import { engineForAi } from '../src/core/ai-meta.ts';
+import { engineForAi, viewerSeatOf } from '../src/core/ai-meta.ts';
 import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
@@ -10410,6 +10410,70 @@ test('运行时托管开关优先于开局配置', () => {
   assert.equal(isAiSide(s, 'A'), false, '不该顺手把 A 也交出去');
   s.aiControl = { A: false, B: false };
   assert.equal(anyAiSide(s), false, '全收回之后应该没人托管');
+});
+
+/*
+ * 2026-12-14 用户报：「这一关轮到 ai 的回合时，战争迷雾会先消失再出现，
+ * 导致玩家可以看到 ai 的视野。」
+ *
+ * 根因是"视角席位"跟着 `state.current` 走：帝骸渡是 A/B 同盟 对 C（AI），
+ * A、B 都是真人，于是旧判据（只有一个真人时才钉住，否则跟着 current）
+ * 在 C 的回合里把视角交给了 C。
+ *
+ * 这里钉住三条：**轮到 AI 也不能把视角交给 AI**。
+ */
+test('视角席位：轮到 AI 时回到自己这一队，不偷看 AI 的视野（2026-12-14）', () => {
+  const allied = () => {
+    const s = fresh();
+    s.config.aiSeats = ['C'];
+    s.config.level = { id: 'allied-vs-ai', seats: { count: 3, ai: ['C'], teams: [['A', 'B'], ['C']] } };
+    return s;
+  };
+
+  // 轮到 A：就是 A
+  {
+    const s = allied();
+    s.current = 'A';
+    assert.equal(viewerSeatOf(s), 'A');
+  }
+  // 轮到 B：就是 B（同盟里两个真人各看各的）
+  {
+    const s = allied();
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'B', '同盟里的另一个真人席位仍然看自己');
+  }
+  // ★ 轮到 C（AI）：**不能是 C**，要回到同盟里的真人
+  {
+    const s = allied();
+    s.current = 'C';
+    assert.equal(viewerSeatOf(s), 'A', 'AI 的回合里视角必须回到自己这一队');
+  }
+  // 真要命的那一条：玩家在 C 回合看到的越少越好，绝不能比 A 回合多
+  {
+    const s = allied();
+    s.current = 'A';
+    const mine = playerView(s, viewerSeatOf(s)).visible.length;
+    s.current = 'C';
+    assert.equal(
+      playerView(s, viewerSeatOf(s)).visible.length,
+      mine,
+      'C 回合里玩家看到的格数必须和 A 回合一样——多一格都是泄露',
+    );
+  }
+
+  // 普通两家对 AI：只有一个真人，仍然是他
+  {
+    const s = fresh({ aiOpponent: true });
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'A', '两家局：AI 回合里视角仍是真人那一席');
+  }
+
+  // 热座（两个真人互为对手）：跟着当前席位走，不能钉死在 A
+  {
+    const s = fresh();
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'B', '热座里 B 的回合该看 B，否则他看不到自己的兵');
+  }
 });
 
 test('AI 拿 A 方也能自己走，不是只认 B', () => {

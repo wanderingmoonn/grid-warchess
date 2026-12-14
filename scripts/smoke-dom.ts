@@ -1875,9 +1875,9 @@ check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
   assert.ok(!text.includes('隐蔽中'), '出过手就不该还说隐蔽中');
 });
 
-check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
-  // 半径会被扩展改（修士按境界），比例会被单位自己的 custom.splashRatio 改。
-  // 侧栏要是照兵种表写死，玩家看到的就是一句谎话。
+check('溅射兵的属性卡里有「溅射」这一格（半径按"现在这一发"）', () => {
+  // 半径会被扩展改（修士按境界给），所以不能照兵种表写死。
+  // 长句说明（"各吃 X%"）2026-12-14 已从属性卡删掉，比例不再显示。
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, expansionIds: [] }, 918);
   st.current = 'A';
@@ -1898,15 +1898,18 @@ check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
     });
 
   paint();
-  let text = host.textContent ?? '';
-  assert.ok(text.includes(`主目标 ${splash} 格内`), '溅射行要写出半径');
-  assert.ok(text.includes('50%'), '没设比例时按全局默认 50% 显示');
-
-  // 单位自带比例：面板要跟着变
-  mine!.custom = { ...(mine!.custom ?? {}), splashRatio: 0.3 };
-  paint();
-  text = host.textContent ?? '';
-  assert.ok(text.includes('30%'), '单位自带 30% 时，面板不能还写 50%');
+  const text = host.textContent ?? '';
+  /*
+   * 2026-12-14 用户删掉了 `info.ts` 里那句「溅射：主目标 N 格内各吃 X%」。
+   *
+   * 理由和修真的那几行一样：属性卡是**数字**，不是一段规则说明。
+   * 现在属性网格里只有一格「溅射 N」（半径），比例不再出现在面板上。
+   *
+   * 这条用例改成守着"半径还在、长句没了"——半径那格是玩家算落点用的，
+   * 不能跟着句子一起被删掉。
+   */
+  assert.ok(text.includes('溅射'), '属性卡里还要有「溅射」这一格');
+  assert.ok(!text.includes('各吃'), '长句说明已删（2026-12-14 用户删）');
 });
 
 check('没有浓雾的对局里，对面的金币照旧显示', () => {
@@ -12261,6 +12264,11 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
    * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
    */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
+  /*
+   * 2026-12-14：`side` 仍然在最后一块——黑暗动乱那 10 张测试关删了，
+   * 但帝骸渡还在，支线这一块留着给"零散的、没有先后顺序的关"用。
+   * 所以这里**不是**少一块，块数不变，只是内容变少了。
+   */
   assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
   /*
@@ -12545,11 +12553,15 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
   assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「渡口」');
 
-  // 支线组里是那两张带卷名的关
+  // 支线组：2026-12-14 起只剩帝骸渡（其余 10 张黑暗动乱测试关已删）
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(
     (el) => el.dataset.level,
   );
-  assert.ok(sideIds.includes('level:dark-turmoil') && sideIds.includes('level:shadow-tide'), `支线组缺关：${sideIds.join(',')}`);
+  assert.ok(sideIds.includes('level:bone-sea'), `支线组缺「帝骸渡」：${sideIds.join(',')}`);
+  assert.ok(
+    !sideIds.includes('level:dark-turmoil') && !sideIds.includes('level:shadow-tide'),
+    `黑暗动乱测试关已经删了，支线里不该还有：${sideIds.join(',')}`,
+  );
   assert.ok((body.textContent ?? '').includes('黑暗动乱'), '支线要显示卷名「黑暗动乱」');
 });
 
@@ -12766,7 +12778,12 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
     assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
 
-    const prev = { 'main-1': { cleared: true, at: 1 }, 'level:dark-turmoil': { cleared: true, at: 2 } };
+    /*
+     * `prev` 里那条是**别的章**的通关记录（原来写的是已删的 `level:dark-turmoil`）。
+     * 换成主线的 `main-2`：它验证的仍然是"别的章的记录不影响无双这一章的
+     * 计数和星级"，用哪一张不重要，但**必须是仍然存在的关**。
+     */
+    const prev = { 'main-1': { cleared: true, at: 1 }, 'main-2': { cleared: true, at: 2 } };
     const fourth = 'level:musou-stone-harbor';
     storage.setItem(PROGRESS_KEY, JSON.stringify({ ...prev,
       [fourth]: { cleared: true, at: 3, turns: 38, myLosses: 0, stars: ['harbor-fast', 'retired'] },

@@ -125,6 +125,7 @@
     "diag:mechanics": "node --experimental-strip-types scripts/diag-mechanics.ts",
     "solve:economy": "node --experimental-strip-types scripts/solve-economy.ts",
     "probe:dark-turmoil": "node --experimental-strip-types scripts/probe-dark-turmoil.ts",
+    "probe:true-damage": "node --experimental-strip-types scripts/probe-true-damage.ts",
     "test:fast": "node --experimental-strip-types scripts/run-tests.ts --parallel 6",
     "test:serial": "node --experimental-strip-types scripts/run-tests.ts",
     "ci": "npx tsc --noEmit && npm run lint:boards && npm run test:rules && npm run test:ai-optimization && npm run test:ui && npm run test:rogue && npm run manual && git diff --ignore-cr-at-eol --exit-code -- public/manual.html 'public/manual-*.html' && npm run build",

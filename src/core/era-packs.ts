@@ -735,7 +735,6 @@ export const ARMOR_PIERCE_2: AbilityDef = {
   hooks: {
     armorPhase: [
       {
-        againstCity: true,
         stage: ARMOR_STAGE.postPierce,
         apply: (c) => {
           if (c.side !== 'attacker') return;
