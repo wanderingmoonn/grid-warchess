@@ -14,6 +14,7 @@ import type {
   Unit,
   Tile,
 } from './types.ts';
+import { godFogOff } from './types.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { spotlightCellsOn } from './spotlight.ts';
 import { reconCellsOn } from './recon.ts';
@@ -363,7 +364,8 @@ export function canSeeTileOn(
   x: number,
   y: number,
 ): boolean {
-  if (s.config.godMode === true) return true;
+  // 上帝模式关雾看全图（G3，2026-12-14：读 config.god.fogView === 'off'，不再读 godMode）
+  if (godFogOff(s)) return true;
   const grid = boardOf(s, board);
   const tile = tileAtOn(s, board, x, y);
   if (!tile) return false;

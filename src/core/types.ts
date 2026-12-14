@@ -1469,6 +1469,21 @@ export interface GodAbilities {
  * 会话态 `godPlay`/`godRunning`），不是常驻配置。
  */
 
+/**
+ * 上帝模式能力的两枚小判据（G3，2026-12-14）。
+ *
+ * 核心（rules / query / armor）读这两个，而不是自己 `god?.freeMount === true`
+ * 一类的写法——语义集中一处，将来加能力/改名只改这里。
+ * 非上帝模式（没有 `config.god`）→ 都是 false。
+ */
+export function godFreeMount(s: { config: { god?: GodAbilities } }): boolean {
+  return s.config.god?.freeMount === true;
+}
+/** 上帝模式关雾看全图（`fogView: 'off'`）。 */
+export function godFogOff(s: { config: { god?: GodAbilities } }): boolean {
+  return s.config.god?.fogView === 'off';
+}
+
 export interface MatchConfig {
   /** 旧回放使用其录制时的设施规则。 */
   facilityRules?: 'legacy' | 'neutral';

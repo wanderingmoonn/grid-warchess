@@ -17,6 +17,7 @@ import { surfaceTerrain } from "./bridges.ts";
  */
 
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import { godFreeMount } from './types.ts';
 import type { AuraSpec } from './ability-hooks.ts';
 import { navigable, passable } from './config.ts';
 import { addMark, marksAt } from './marks.ts';
@@ -844,7 +845,8 @@ export function offlineModules(s: GameState, u: Unit): Set<string> {
    * 供电不参与判断，装了什么就生效什么。超载停机也一并跳过——
    * 那是资源约束带来的代价，沙盒里没有资源。
    */
-  if (s.config.godMode === true) return out;
+  // 上帝模式「装甲不断电」读 config.god.freeMount（G3，2026-12-14）
+  if (godFreeMount(s)) return out;
   /*
    * 超载停机：这一回合整台离线。
    *

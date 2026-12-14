@@ -448,7 +448,7 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
-import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
+import { canSeeTileOn, skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
 import type { Board, Expansion } from '../src/core/types.ts';
 import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, declaredBoardIds, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
@@ -4650,6 +4650,72 @@ test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默
   const cout = migrateToLatest({ ...custom, version: 12 } as GameState);
   assert.equal(cout!.state.config.god!.freeMount, false, '已有的 god 不能被覆盖');
   assert.equal(cout!.state.config.god!.fogView, 'A', '已有的 fogView 不能被覆盖');
+});
+
+test('G3：核心能力读 config.god.*（freeMount / fogView），不再读 godMode', () => {
+  /*
+   * 2026-12-14 G3。
+   *
+   * 上帝模式的可选能力从 `godMode` 拆进 `config.god` 之后，核心三处
+   * （rules 的 doMount/doUnmount + canSeeTile、query 的 canSeeTileOn、armor 的断电豁免）
+   * 改读 `config.god.freeMount` / `config.god.fogView === 'off'`。
+   * **不判胜负那 3 处仍读 godMode**（模式定义，见 types.ts 的说明）。
+   *
+   * 这里验两个能力**真的听开关**：关了 freeMount 就扣钱；
+   * fogView 不是 'off' 就按视野算（不再全图可见）。
+   */
+  // ① freeMount 默认开：上帝模式装模块免费
+  {
+    const s = fresh({ expansionIds: ARMOR_EXPANSIONS, godMode: true });
+    const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
+    spawn(s, 'armor_dock', 'A', 6, 5);
+    spawn(s, 'armor_coal', 'A', 4, 5);
+    s.players.A.gold = 1000;
+    const before = s.players.A.gold;
+    const r = applyAction(s, { type: 'MOUNT', unitId: anvil.id, moduleId: 'autocannon' });
+    assert.ok(r.ok, `默认（freeMount:true）应该装得上：${!r.ok ? r.reason : ''}`);
+    assert.equal(r.state.players.A.gold, before, '默认组 freeMount:true → 装配不扣钱');
+  }
+
+  // ② freeMount 关掉：上帝模式也要扣钱
+  {
+    const s = fresh({ expansionIds: ARMOR_EXPANSIONS, godMode: true, god: { freeMount: false } });
+    const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
+    spawn(s, 'armor_dock', 'A', 6, 5);
+    spawn(s, 'armor_coal', 'A', 4, 5);
+    s.players.A.gold = 1000;
+    const before = s.players.A.gold;
+    const r = applyAction(s, { type: 'MOUNT', unitId: anvil.id, moduleId: 'autocannon' });
+    assert.ok(r.ok, `freeMount:false 也要装得上：${!r.ok ? r.reason : ''}`);
+    assert.equal(r.state.players.A.gold, before - MODULES.autocannon!.cost, 'freeMount:false → 装配照扣钱');
+  }
+
+  // ③ fogView 默认 'off'：全图可见（老行为）；改成 'A' 就按视野算
+  {
+    const s = fresh({ godMode: true });
+    const far = { x: s.w - 1, y: 0 };
+    assert.equal(canSeeTile(s, 'A', far.x, far.y), true, "默认 fogView:'off' → 全图可见");
+
+    const s2 = fresh({ godMode: true, god: { fogView: 'A' } });
+    assert.equal(s2.fog, true, "fogView:'A' → 雾开着");
+    const a = s2.units.find((u) => u.owner === 'A')!;
+    // 找一个 A 视野外、又没有城的格子
+    let unseen: { x: number; y: number } | null = null;
+    for (let y = 0; y < s2.h && !unseen; y++) {
+      for (let x = 0; x < s2.w; x++) {
+        if (s2.cities.some((c) => c.x <= x && x < c.x + c.size && c.y <= y && y < c.y + c.size)) continue;
+        if (s2.units.some((u) => u.x === x && u.y === y)) continue;
+        if (!canSeeTileOn(s2, 'A', EARTH, x, y)) { unseen = { x, y }; break; }
+      }
+    }
+    assert.ok(unseen, '应该能找到一格 A 视野外的地方');
+    assert.equal(
+      canSeeTile(s2, 'A', unseen!.x, unseen!.y),
+      false,
+      "fogView:'A' 时视野外不该全图可见（不再走 fogView==='off' 短路）",
+    );
+    assert.equal(canSeeTile(s2, 'A', a.x, a.y), true, '自己的兵脚下还是看得见');
+  }
 });
 
 test('金刚不坏只防物理：魔法和真元都不吃它', () => {

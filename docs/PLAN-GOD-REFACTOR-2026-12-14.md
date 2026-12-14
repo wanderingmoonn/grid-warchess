@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 20:05，**G2 完成**（`config.god` 开关表 + v12→v13 迁移）。下一步 G3。
+最近更新：2026-12-14 20:20，**G3 完成**（核心豁免读 `config.god.*`；不判胜负 3 处仍读 `godMode`）。下一步 G4。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -34,7 +34,7 @@
 | **G0** | **现状盘点** | 把 75 处 `godMode` 判断分类：哪些是"能力"、哪些是"两套实现必须合并"、哪些是"必须保留的模式级语义" | 每一处 `godMode` 都有归属（能力项 / 合并项 / 保留项），写在 §2 | ✅ **完成**（见 §2；2026-12-14） |
 | **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | ✅ **完成**（2026-12-14 晚；见 §0.1） |
 | **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.freeMount` / `god.fogView` / `god.knob`；`godMode` 只保留"以开关模式开局"的门面。**没有 `noWin`**（不判胜负是模式定义）**没有 `aiTakeOver`**（AI 代打是动作） | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | ✅ **完成**（2026-12-14 晚；见 §0.2） |
-| **G3** | **核心豁免搬进开关** | `rules.ts` 的 `doMount`/`doUnmount`、`query.ts:366`、`armor.ts:847` 改成读 `config.god.*`（`freeMount` / `fogView`）；**不判胜负那 3 处仍读 `godMode`**（模式定义） | rules 测试 1272 绿；上帝模式默认开关 = 旧行为的 100% 等价 | 未开始 |
+| **G3** | **核心豁免搬进开关** | `rules.ts` 的 `doMount`/`doUnmount`、`query.ts:366`、`armor.ts:847` 改成读 `config.god.*`（`freeMount` / `fogView`）；**不判胜负那 3 处仍读 `godMode`**（模式定义） | rules 测试 1272 绿；上帝模式默认开关 = 旧行为的 100% 等价 | ✅ **完成**（2026-12-14 晚；见 §0.3） |
 | **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | 未开始 |
 | **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | 未开始 |
 | **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | 未开始 |
@@ -109,6 +109,31 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 `state.config.god.*` 在新上帝模式局里齐全；`godMode:true` 的 v12 旧档读进来能力齐全。
 
 **下一步**：G3 —— 把 `rules.ts` / `query.ts` / `armor.ts` 的 `godMode` 豁免改为读 `config.god.*`。
+
+### 0.3 G3 做完了（2026-12-14 晚）
+
+**核心改读 `config.god.*` 的 7 处**（`types.ts` 新增两个判据 helper）：
+
+| 文件:行 | 原来 | 现在 |
+|---|---|---|
+| `types.ts`（新） | — | `godFreeMount(s)`、`godFogOff(s)` 两个判据 |
+| `rules.ts` `doMount` (~6282) / `doUnmount` (~6286) | `next.config.godMode === true` | `godFreeMount(next)` |
+| `rules.ts` `canSeeTile` 的扩展层 (~9408) | `s.config.godMode === true` → return false | `godFogOff(s)` |
+| `query.ts` `canSeeTileOn` (~368) | `s.config.godMode === true` → return true | `godFogOff(s)` |
+| `armor.ts` 断电豁免 (~849) | `s.config.godMode === true` | `godFreeMount(s)` |
+| `setup.ts` 的 `fog` 初值 | `godMode ? false : CONFIG.fogDefault` | 读 `godAbilities.fogView`：`'off'` → false；别的 → 雾开着 |
+
+**不动（用户 19:51：模式定义，读 `godMode`）**：`rules.ts` 的 `isEliminated` 982 / `checkWinner` 4650 /
+`retireLostSeat` 8871。
+
+**没动的**：`ai.ts` 2356/7098、`ai-v3.ts` 4618/10066 —— 文档 §2.2 列为「合并项」（AI 打分不该认模式），不属于 G3。
+
+**新增规则测试**：`G3：核心能力读 config.god.*（freeMount / fogView），不再读 godMode`
+（① freeMount 默认免费；② freeMount:false 照扣钱；③ fogView 默认 'off' 全图可见、'A' 按视野算）。
+
+**验收**：`tsc` 干净；`test:rules` **1273** 绿（+1）；`test:ui` 422 + 10 绿；`build` 过。
+
+**下一步**：G4 —— 侧栏 = 普通面板 + 货架标签页（去掉 `renderGodShelf` 整块替换）。
 
 ---
 

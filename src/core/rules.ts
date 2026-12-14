@@ -170,7 +170,7 @@ import type {
   UnitTypeDef,
   ProduceSource,
 } from './types.ts';
-import { seatsOf } from './types.ts';
+import { godFogOff, godFreeMount, seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
@@ -6278,11 +6278,12 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       // 它们直接改 next，所以成功时要自己把 state 包回来。
       case 'MOUNT': {
         // 上帝模式：免费装配、不吃回合（见 canMount 的说明）
-        const r = doMount(next, action.unitId, action.moduleId, { free: next.config.godMode === true });
+        // 上帝模式「装拆免费」读 config.god.freeMount（G3，2026-12-14；不再读 godMode）
+        const r = doMount(next, action.unitId, action.moduleId, { free: godFreeMount(next) });
         return r.ok ? { ok: true, state: next } : { ok: false, reason: r.reason };
       }
       case 'UNMOUNT': {
-        const r = doUnmount(next, action.unitId, action.moduleId, { free: next.config.godMode === true });
+        const r = doUnmount(next, action.unitId, action.moduleId, { free: godFreeMount(next) });
         return r.ok ? { ok: true, state: next } : { ok: false, reason: r.reason };
       }
       // 设备与整备（P5）。判定与效果都在 core/armor.ts，这里只转发。
@@ -9402,7 +9403,9 @@ export function canSeeTile(s: GameState, side: PlayerId, x: number, y: number, b
   if (canSeeTileOn(s, side, board, x, y)) return true;
   // 额外视野只有地球的索引，别的图直接跳过
   if (board !== EARTH) return false;
-  if (s.config.godMode === true) return false;
+  // 上帝模式关雾看全图 → 几何层（canSeeTileOn）已经返回 true，走不到这里；
+  // 这里只兜「关雾时不用再问扩展的额外视野」（G3 改读 config.god.fogView === 'off'）
+  if (godFogOff(s)) return false;
   if (tileAtOn(s, board, x, y)?.cityId) return true;
   const i = idxOn(s, EARTH, x, y);
   for (const e of activeExpansions(s)) {
