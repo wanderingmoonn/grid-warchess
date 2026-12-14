@@ -101,13 +101,28 @@ export function getExp(u: Unit): number {
  * `exp >= expForRank(r)`，所以它天然是"从 r 升到 r+1 的门槛"：
  *   expForRank(0) = 10  → 0 级升 1 级
  *   expForRank(1) = 30  → 1 级升 2 级（累计）
- *   expForRank(2) = 70  → 2 级升 3 级（累计）
+ *   expForRank(2) = 71  → 2 级升 3 级（累计）
  *
  * 6 级以上额外乘 HIGH_RANK_EXP_MUL（见那里的说明）：那是一道刻意的墙，
  * 不是曲线的一部分。
+ *
+ * ── 2026-12-14：0.05 → 0.1 ──────────────────────────────────────
+ *
+ * 用户："把 0.05·4^r 中的 0.05 改成 0.1，看看对节奏有什么变化。"
+ *
+ * 这个系数**只影响高阶**（4 的多少次方在低阶很小），实测：
+ *   0~3 级    +0% ~ +3%   一分钱没动
+ *   4~5 级    +11% / +27% 基本感觉不到
+ *   6~9 级    +42% ~ +98% 这才是这一刀真正切到的地方
+ *
+ * 节奏（两人局，1 岁 = 2 手，一局约 83.6 手 ≈ 42 岁）：
+ *   挂机 + 4 灵田到 6 级：36 岁 → **40 岁**（从"一局末尾"推到"一局之后"）
+ *   剑修 6 升 7：需要每岁杀 14 个 → **21 个**（封顶是 24，几乎要杀满）
+ *
+ * 完整的推演表和取舍在 `docs/CALC-CULTIVATION-EXP-Q01-2026-12-14.md`。
  */
 export function expForRank(rank: number): number {
-  const base = Math.floor(10 + 10 * rank * (rank + 1) + 0.05 * 4 ** rank);
+  const base = Math.floor(10 + 10 * rank * (rank + 1) + 0.1 * 4 ** rank);
   return rank >= HIGH_RANK_EXP_FROM ? Math.round(base * HIGH_RANK_EXP_MUL) : base;
 }
 
