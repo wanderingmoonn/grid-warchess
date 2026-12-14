@@ -22,7 +22,9 @@ import {
   npoly,
   nseg,
   nshadow,
+  nsubPeriscopeBreak,
   nsubWake,
+  nsubWaterVeil,
   nwaterWake,
   type NavalMat,
 } from './angled-units-naval-parts.ts';
@@ -696,87 +698,84 @@ function paintMinesweeper(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
 }
 
 /* ===========================================================================
- * 7. E4 潜艇（nv_submarine）：一战 U 艇半潜耐压壳 + 舰艏破网锯 + 铆钉指挥塔与双潜望镜
+ * 7. E4 潜艇（nv_submarine）：深潜海面下的一战 U 艇剪影 + 水面折射波纹覆盖 + 破水潜望镜与羽状尾迹
  * ======================================================================== */
 function paintSubmarine(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  // 潜艇专属半潜暗影水圈
-  nsubWake(ctx, 18.0, 6.2, pal, opts.selected, opts.target, m);
+  // 潜艇专属虚线声纳水下环
+  nsubWake(ctx, 18.2, 6.4, pal, opts.selected, opts.target, m);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 水下隐约可见的耐压艇体深色投影
-  ctx.fillStyle = 'rgba(14, 30, 44, 0.46)';
+  // ① 完全沉在海面之下的潜艇艇身（深蓝青半透剪影，略微上移避开血条并强化水下折射脊线）
+  const hullDeep = opts.dim ? 'rgba(28, 42, 54, 0.74)' : 'rgba(10, 42, 66, 0.80)';
+  const hullSpine = opts.dim ? 'rgba(66, 86, 100, 0.72)' : 'rgba(42, 114, 148, 0.78)';
+  const hullOutline = opts.dim ? 'rgba(18, 28, 38, 0.50)' : 'rgba(6, 26, 42, 0.62)';
+
+  // 水下雪茄耐压艇体（位于水波之下、血条上方清晰可读）
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.6, 17.6, 4.0, 0, 0, Math.PI * 2);
+  ctx.moveTo(-16.2, -0.2);
+  ctx.quadraticCurveTo(-13.4, -3.4, -4.0, -3.8);
+  ctx.lineTo(9.8, -3.6);
+  ctx.quadraticCurveTo(16.6, -3.0, 17.6, -0.6);
+  ctx.quadraticCurveTo(15.6, 2.0, 8.8, 2.2);
+  ctx.lineTo(-9.6, 2.0);
+  ctx.quadraticCurveTo(-15.0, 1.6, -16.2, -0.2);
+  ctx.closePath();
+  ctx.fillStyle = hullDeep;
   ctx.fill();
+  ctx.strokeStyle = hullOutline;
+  ctx.lineWidth = 0.68;
+  ctx.stroke();
 
-  // 半潜露水的窄长雪茄形上层建筑与鞍形压载水舱
+  // 水下方向舵与前水平潜舵（从斜俯视透出经典潜艇十字轮廓）
+  npoly(ctx, [[-17.8, -1.4], [-15.2, -3.2], [-14.0, -0.4], [-16.6, 1.2]], hullDeep, hullOutline, 0.45);
+  npoly(ctx, [[10.6, 0.8], [13.8, 2.0], [12.4, 2.8], [9.4, 1.6]], hullSpine);
+  npoly(ctx, [[10.2, -3.2], [13.2, -4.2], [12.0, -4.8], [9.0, -3.6]], hullSpine);
+
+  // 水下受光折射脊背与一战 U 艇前甲板小炮暗影
   npoly(ctx, [
-    [-16.4, 0.4],
-    [-14.2, -2.0],
-    [-8.0, -3.2],
-    [10.2, -3.4],
-    [16.8, -1.6],
-    [15.4, 0.6],
-  ], m.ironDark, m.edge, 0.62);
-  // 受光顶甲板脊线
+    [-12.2, -1.2],
+    [-6.0, -3.0],
+    [9.4, -2.8],
+    [15.4, -1.2],
+    [9.0, -0.2],
+    [-6.2, -0.2],
+  ], hullSpine);
+  // 水下隐约可见的阵营识别艇背条纹（半透压暗，隔水辨色）
+  ctx.save();
+  ctx.globalAlpha = 0.50;
+  npoly(ctx, [[-6.2, -2.6], [5.8, -2.5], [5.4, -1.0], [-5.8, -1.0]], pal.lit);
+  ctx.restore();
+
+  // 沉于水面正下方的铆钉圆筒指挥塔剪影（略高于艇身但仍在波面之下）
   npoly(ctx, [
-    [-14.0, -2.0],
-    [-7.6, -3.6],
-    [10.0, -3.8],
-    [16.2, -2.0],
-    [10.2, -2.4],
-    [-8.0, -2.3],
-  ], m.ironLit, m.edgeSoft, 0.42);
-  // 鞍形侧水舱浮起包覆块 + 流水孔
-  npoly(ctx, [[-8.6, -0.4], [8.8, -0.6], [7.6, -2.2], [-7.4, -2.0]], m.ironMid, m.edgeSoft, 0.4);
-  for (let i = -6; i <= 6; i += 2.4) {
-    nseg(ctx, i, -1.4, i + 0.9, -1.4, m.ironDark, 0.65);
-  }
+    [-3.6, -2.0],
+    [-3.0, -7.0],
+    [2.8, -7.0],
+    [3.6, -2.0],
+  ], hullDeep, hullOutline, 0.55);
+  npoly(ctx, [[-3.2, -2.2], [-2.8, -6.7], [0.0, -6.7], [0.0, -2.2]], hullSpine);
+  // 水下前甲板小炮轮廓（模糊浸没感）
+  nseg(ctx, 7.6, -2.6, 11.4, -3.8, hullOutline, 1.25);
 
-  // 一战 U 艇标志性舰艏破网锯齿（Net-cutter）
-  npoly(ctx, [
-    [15.6, -2.2],
-    [18.6, -4.2],
-    [17.8, -1.4],
-  ], m.steelMid, m.edge, 0.46);
-  nseg(ctx, 16.4, -3.0, 18.2, -3.8, m.steelLit, 0.55);
+  // ② 关键深度层：覆盖在整条潜艇之上的半透明海蓝水幕 + 折射水波 + 上升气泡
+  nsubWaterVeil(ctx, 17.8, 5.2, -0.8, m, opts.dim);
 
-  // 舰艏露水 88mm 甲板炮（一战破交 U 艇经典配置）
-  ndrawTurret(ctx, 8.2, -3.6, 2.8, 1.8, 1, 3.8, 1, m, m.ironLit, m.ironDark);
+  // ③ 破水而出的水面现象（清晰锐利，处在海面之上！）
+  nsubPeriscopeBreak(ctx, 0.6, -7.0, m, 12.2);
 
-  // 中央经典铆钉圆筒指挥塔（Conning Tower）
-  npoly(ctx, [
-    [-4.2, -3.4],
-    [-3.6, -11.4],
-    [3.2, -11.4],
-    [4.0, -3.4],
-  ], m.ironMid, m.edge, 0.64);
-  // 受光面与背光面分色
-  npoly(ctx, [[-4.0, -3.6], [-3.4, -11.2], [-0.4, -11.2], [-0.4, -3.6]], m.ironLit);
-  npoly(ctx, [[1.2, -3.6], [1.2, -11.2], [3.0, -11.2], [3.8, -3.6]], m.ironDark);
-  // 指挥塔醒目阵营识别带
-  npoly(ctx, [[-3.7, -8.8], [3.4, -8.8], [3.5, -7.1], [-3.8, -7.1]], pal.lit, m.edge, 0.42);
-  // 指挥塔顶部围栏
-  npoly(ctx, [[-3.8, -11.4], [3.4, -11.4], [3.4, -12.4], [-3.8, -12.4]], m.ironDark, m.edge, 0.42);
+  // 露出水面的锐利金属主潜望镜 + 副潜望镜
+  nseg(ctx, 0.8, -7.0, 0.8, -16.0, m.edge, 2.0);
+  nseg(ctx, 0.8, -7.0, 0.8, -16.0, m.steelLit, 1.15);
+  nseg(ctx, 0.8, -10.2, 0.8, -12.6, pal.lit, 1.45);
+  npoly(ctx, [[0.4, -16.5], [3.2, -16.5], [3.2, -15.1], [0.4, -15.1]], m.ironDark, m.edge, 0.42);
+  ncircle(ctx, 2.9, -15.8, 0.62, m.cyanGlow);
+  nseg(ctx, -1.6, -6.8, -1.6, -12.4, m.edge, 1.45);
+  nseg(ctx, -1.6, -6.8, -1.6, -12.4, m.steelMid, 0.75);
+  nseg(ctx, -1.6, -12.4, -0.5, -12.4, m.ironDark, 0.9);
+  ndrawFlag(ctx, -1.6, -12.0, 4.0, 2.1, pal, m.edge, -1);
 
-  // 双潜望镜（一高一低 + 镜筒顶青蓝反光镜片）
-  nseg(ctx, 0.8, -12.2, 0.8, -19.2, m.steelLit, 1.15);
-  npoly(ctx, [[0.6, -19.6], [2.8, -19.6], [2.8, -18.4], [0.6, -18.4]], m.ironDark, m.edge, 0.36);
-  ncircle(ctx, 2.5, -19.0, 0.52, m.cyanGlow);
-  nseg(ctx, -1.4, -12.2, -1.4, -16.4, m.steelMid, 0.9);
-  nseg(ctx, -1.4, -16.4, -0.2, -16.4, m.ironDark, 0.85);
-
-  // 前后破网防雷天线缆绳（从指挥塔斜拉至舰艏与舰尾）
-  rig(ctx, 2.4, -12.2, 16.4, -2.4, m);
-  rig(ctx, -3.0, -12.2, -14.8, -1.8, m);
-
-  // 指挥塔后方独立小旗杆 + 阵营旗（高出缆线不重叠） + 贴水破浪白沫
-  nseg(ctx, -3.4, -12.2, -4.0, -16.2, m.ironDark, 0.72);
-  ndrawFlag(ctx, -4.0, -16.0, 4.4, 2.3, pal, m.edge, -1);
-  nseg(ctx, 13.4, 0.6, 17.2, -0.6, m.foam, 1.25);
-  nseg(ctx, -13.0, 0.8, -17.6, 1.4, m.foamSoft, 1.1);
   ctx.restore();
 }
 

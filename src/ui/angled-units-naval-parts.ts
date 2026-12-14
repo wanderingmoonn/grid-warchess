@@ -225,7 +225,7 @@ export function nwaterWake(
   ctx.stroke();
 }
 
-/** 潜艇专用半潜涌浪与水下潜体暗影轮廓 */
+/** 潜艇专用水下深海暗影水圈（低对比半透明潜行底环） */
 export function nsubWake(
   ctx: CanvasRenderingContext2D,
   rx: number,
@@ -235,18 +235,84 @@ export function nsubWake(
   target: boolean,
   m: NavalMat,
 ): void {
+  // 深层水下暗影轮廓晕
   ctx.beginPath();
-  ctx.ellipse(0, 1.8, rx + 2.2, ry + 1.1, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = selected ? '#1f6c96' : target ? '#c4322b' : m.foamSoft;
-  ctx.lineWidth = selected || target ? 1.8 : 0.9;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.ellipse(0, 1.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 1.4, rx + 1.8, ry + 1.2, 0, 0, Math.PI * 2);
   ctx.fillStyle = m.subHalo;
   ctx.fill();
-  ctx.strokeStyle = pal.ring;
-  ctx.lineWidth = 0.9;
+
+  // 细虚线声纳/潜航阵营环（与水面实线涟漪区分）
+  ctx.save();
+  ctx.setLineDash([3.2, 2.4]);
+  ctx.beginPath();
+  ctx.ellipse(0, 1.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = selected ? '#5be0f5' : target ? '#e0483e' : pal.ring;
+  ctx.lineWidth = selected || target ? 1.65 : 1.05;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 覆盖在潜艇水下剪影之上的半透明海面水幕、折射光带与上升气泡（制造“在水底下”的深度错觉） */
+export function nsubWaterVeil(
+  ctx: CanvasRenderingContext2D,
+  rx: number,
+  ry: number,
+  cy: number,
+  _m: NavalMat,
+  dim: boolean,
+): void {
+  // 1. 盖在艇体之上的半透明海蓝水膜，把艇身视觉压进水下
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = dim ? 'rgba(62, 82, 96, 0.34)' : 'rgba(38, 114, 154, 0.34)';
+  ctx.fill();
+
+  // 2. 穿过艇体上方的海面波纹折光线（让水波明显处在潜艇“上方”）
+  ctx.strokeStyle = dim ? 'rgba(182, 196, 206, 0.30)' : 'rgba(166, 228, 252, 0.44)';
+  ctx.lineWidth = 0.85;
+  ctx.lineCap = 'round';
+  for (const [x0, y0, cx, cy2, x1, y1] of [
+    [-rx * 0.72, cy - ry * 0.38, -rx * 0.12, cy - ry * 0.72, rx * 0.48, cy - ry * 0.28],
+    [-rx * 0.56, cy + ry * 0.14, rx * 0.08, cy - ry * 0.18, rx * 0.72, cy + ry * 0.22],
+    [-rx * 0.35, cy + ry * 0.52, rx * 0.22, cy + ry * 0.28, rx * 0.62, cy + ry * 0.58],
+  ] as const) {
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy2, x1, y1);
+    ctx.stroke();
+  }
+
+  // 3. 尾桨与压载水舱冒出的细小上升气泡
+  const bubbleColor = dim ? 'rgba(200, 212, 220, 0.42)' : 'rgba(216, 246, 255, 0.66)';
+  for (const [bx, by, br] of [
+    [-rx * 0.78, cy - 0.6, 0.82],
+    [-rx * 0.64, cy - 2.3, 0.55],
+    [-rx * 0.88, cy - 2.8, 0.45],
+    [rx * 0.32, cy - 2.6, 0.5],
+  ] as const) {
+    ncircle(ctx, bx, by, br, bubbleColor);
+  }
+  ctx.restore();
+}
+
+/** 潜望镜破水处的水面同心涟漪与细长羽状尾迹（羽尾迹 = 经典潜航视觉符号） */
+export function nsubPeriscopeBreak(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  m: NavalMat,
+  wakeLen = 11.5,
+): void {
+  // 破水点细长 V 字羽状尾流（向舰尾左延伸）
+  nseg(ctx, x + 0.8, y, x - wakeLen, y - 1.5, m.foamSoft, 0.95);
+  nseg(ctx, x + 0.8, y, x - wakeLen * 0.92, y + 1.8, m.foamSoft, 0.95);
+  nseg(ctx, x + 0.6, y, x - wakeLen * 0.45, y - 0.5, m.foam, 1.1);
+  // 破水同心椭圆涟漪
+  ctx.beginPath();
+  ctx.ellipse(x, y, 3.6, 1.35, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = m.foam;
+  ctx.lineWidth = 0.85;
   ctx.stroke();
 }
 
