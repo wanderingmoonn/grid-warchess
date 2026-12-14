@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 21:35，**修侧栏宽度/高度抖动**（上帝模式宽度钉死 368；max-height 避开右下角「结束回合」浮卡）。下一步 G6。
+最近更新：2026-12-14 21:50，**G6 完成**（结束回合 = 普通 END_TURN；AI 正在打时 dispatch 拦插一脚）。下一步 G7。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -37,7 +37,7 @@
 | **G3** | **核心豁免搬进开关** | `rules.ts` 的 `doMount`/`doUnmount`、`query.ts:366`、`armor.ts:847` 改成读 `config.god.*`（`freeMount` / `fogView`）；**不判胜负那 3 处仍读 `godMode`**（模式定义） | rules 测试 1272 绿；上帝模式默认开关 = 旧行为的 100% 等价 | ✅ **完成**（2026-12-14 晚；见 §0.3） |
 | **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | ✅ **完成**（2026-12-14 晚；见 §0.4） |
 | **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | ✅ **完成**（2026-12-14 晚；见 §0.5） |
-| **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | 未开始 |
+| **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | ✅ **完成**（2026-12-14 晚；**改按 19:51 口径：不是开关**，见 §0.7） |
 | **G7** | **看雾：从哪一方看** | `godSeeSide` 能力：上帝模式下可以"以 A 方 / B 方 / 全图"的视角看；`spectating()` / `fog` 由开关决定而不是 `godMode` 写死 | 打开雾 + 选"从 A 看" → 看到 A 的视野（自己的兵可见、对面不可见）；选"全图" → 全图 | 未开始 |
 | **G8** | **旧档迁移 + 收尾** | `save-migrate.ts` 加一级（`godMode:true` → `config.god = {...}` 默认组）；`docs/ROADMAP.md` 记一笔；冒烟测试更新 | `test:rules` / `test:ui` 全绿；老档（`godMode:true`）读进来仍是上帝模式 | 未开始 |
 
@@ -227,6 +227,34 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 **新增断言**：G4 用例里 `#side-drawer` `data-god === 'true'`。
 
 **验收**：`test:css` 过；`tsc` 干净；`test:rules` 1273 绿；`test:ui` 424+10 绿；`build` 过。
+
+### 0.7 G6 做完了（2026-12-14 晚，按 19:51 口径 = 不是开关）
+
+**用户 19:51 定的口径**（盖过步骤表里"改为读开关"那行）：上帝模式**没有"对面"**；
+「让 AI 走一回合 / 打到全灭」是**动作**（`runGodFight` + `godRunning` 会话态），不是配置字段。
+所以 G6 不做 `config.god.*` 开关，只做「写清规则 + 补一个漏掉的守卫」：
+
+| 入口 | 行为 |
+|---|---|
+| 右下角「结束回合」`END_TURN`（默认 `godPlay === 'both'`） | **就是普通 END_TURN**：`applyAction` 翻方 + turn+1；`godAfterTurn()` 只收尾 → 冒一句「轮到 X，接着走」。不叫 AI、不弹交接遮罩 |
+| `godPlay === 'me'`（一步一交） | 翻方后由 `godAfterTurn()` 让 AI 补对面那一个回合再停下（这条档位现在 UI 已撤 chip，保留逻辑） |
+| 「交给 AI · 一回合」/「接管 · 打到全灭」 | 动作：`runGodFight('round'|'dead')` → `godRunning` 会话态，不写进配置 |
+
+**修的缺口**（`dispatch`）：`aiBusy()` 只看 `isAiSide(state.current)` → 上帝模式两边都不是 AI 席位 → 永远 false；
+于是 AI 正在打（`godRunning`/`godPassing`）时点「结束回合」能插进去把回合翻掉。
+→ `dispatch` 在 `aiBusy()` 守卫后面加：
+
+```ts
+if (godMode() && (godRunning || godPassing)) {
+  toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+  return false;
+}
+```
+（`runAiTurn` 内部走 `applyAction` 不走 `dispatch`，不会误伤。）
+
+**新增 UI 测试**：`G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不能被插一脚`（424256）。
+
+**验收**：`tsc` 干净；`test:rules` 1273 绿；`test:ui` **425** + 10 绿；`build` 过。
 
 ---
 

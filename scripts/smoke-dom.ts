@@ -6709,6 +6709,58 @@ check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹�
   assert.equal(saved().turn, 2, '只交割了一次：这一下不叫 AI');
 });
 
+check('G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不能被插一脚', () => {
+  /*
+   * 2026-12-14 G6（用户 19:51 定的口径）：结束回合 / AI 代打**不是开关**。
+   *
+   *   · `END_TURN` 本身就是普通的 END_TURN（翻方、turn+1）；`godAfterTurn` 只收尾：
+   *     `godPlay === 'both'`（默认、也是现在 UI 唯一可达的档）时只冒一句「轮到 X，接着走」；
+   *   · 「让 AI 走」是动作：工具栏的「交给 AI · 一回合」/「接管 · 打到全灭」（`runGodFight`）。
+   *     它们跑起来之后（`godRunning`），`dispatch` 要拦（以前 aiBusy() 管不到——god 两边
+   *     都不是 AI 席位 → 一直是 false，于是跑一半点结束回合会把回合翻掉）。
+   */
+  const st = godArena(424256);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 9, 9);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () =>
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
+  const toasts = () => Array.from(d.querySelectorAll('.toast')).map((t) => t.textContent ?? '');
+
+  // ① 默认档（both）：点结束回合 = 普通翻方 + 一句「轮到谁」，不叫 AI、不弹交接遮罩
+  click('[data-act="end-turn"]');
+  assert.equal(saved().current, 'B', '结束回合把行动方翻到对面');
+  assert.equal(saved().turn, 2, '只加了一个回合');
+  assert.equal(d.querySelector('#handoff'), null, '上帝模式不弹「把设备交给对方」');
+  assert.ok(
+    toasts().some((t) => t.includes('轮到') && t.includes('接着走')),
+    `翻完该提示一句轮到谁，实际：${toasts().join(' | ')}`,
+  );
+
+  // ② 「让 AI 走」是动作不是开关：工具栏两颗按钮都在（打到全灭在「更多」折叠区里，默认收起）
+  assert.ok(d.querySelector('[data-act="god-run-round"]'), '「交给 AI · 一回合」要在');
+  click('[data-act="god-more-toggle"]');
+  assert.ok(d.querySelector('[data-act="god-run-dead"]'), '「接管 · 打到全灭」要在');
+  click('[data-act="god-more-toggle"]');
+
+  // ③ AI 正在打（godRunning）：点结束回合要被拦，回合数不能动
+  click('[data-act="god-run-round"]');
+  assert.ok(d.querySelector('[data-act="god-stop"]'), '点下去应该立刻进入"正在打"');
+  const beforeTurn = saved().turn;
+  const beforeSide = saved().current;
+  click('[data-act="end-turn"]');
+  assert.equal(saved().turn, beforeTurn, 'AI 正在打时点结束回合不该插进去翻方');
+  assert.equal(saved().current, beforeSide, '行动方也不该被翻');
+  assert.ok(
+    toasts().some((t) => t.includes('AI 正在打')),
+    `该提示「AI 正在打，先按停止」，实际：${toasts().join(' | ')}`,
+  );
+  click('[data-act="god-stop"]'); // 收干净，别把后台 token 留给后面
+});
+
 check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
   const st = godArena(424244);
   godPut(st, 'p1', 'A', 'militia', 3, 3);

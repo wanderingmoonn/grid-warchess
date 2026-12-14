@@ -3555,6 +3555,19 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     toast('这一方正由 AI 行动');
     return false;
   }
+  /*
+   * 上帝模式：AI 正在跑（「交给 AI · 一回合」/「接管 · 打到全灭」/ 对面补一手）
+   * 的时候，任何 dispatch 都不许插进去（2026-12-14 G6）。
+   *
+   * `aiBusy()` 管不到这里——它看 `isAiSide(state.current)`，而上帝模式两边都不是
+   * AI 席位（aiSeats 空）→ 一直是 false。于是「正在打」的时候点右下角那颗
+   * 「结束回合」，END_TURN 会直接在 AI 跑到一半时把回合翻掉。
+   * 和 `onBoardClick` 里 god 块的那句 toast 用同一套话。
+   */
+  if (godMode() && (godRunning || godPassing)) {
+    toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+    return false;
+  }
   // 联机里轮到对方：能看棋盘，但不能替他走
   if (!myTurn()) {
     toast(watching() ? '观战位只能看，不能操作' : '等对方提交这一回合');
@@ -3660,8 +3673,19 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     clearSelection();
     render();
     if (!state.winner) {
-      // 沙盒里没有"把设备交给对方"这回事：对面那一方交给 AI 走一个回合，
-      // 或者（两边都归你时）直接把棋盘交给下一步。
+      /*
+       * 上帝模式的「结束回合」（2026-12-14 G6，用户 19:51 定的口径）：
+       *
+       *   · **不是开关**，也没有"把设备交给对方"这回事（`godMode` 下不会弹交接遮罩）。
+       *   · `END_TURN` 本身**就是普通的 END_TURN**：上面 `applyAction` 已经把
+       *     行动方翻过去了、turn +1 了。
+       *   · 翻完再调 `godAfterTurn()` 只是**收尾**：`godPlay === 'both'`（默认、
+       *     也是现在 UI 唯一能到的档位——「操控」档的三颗 chip 早就撤了）时
+       *     它只冒一句「轮到 X，接着走」；只有 `godPlay === 'me'` 时才会替对面
+       *     补走那一个回合（一步一交，见 `godAfterTurn` 的注释）。
+       *   · 「让 AI 走」是**动作**不是配置：工具栏的「交给 AI · 一回合」（`runGodFight('round')`）
+       *     和「接管 · 打到全灭」（`runGodFight('dead')`）是另外两颗按钮，和这里无关。
+       */
       if (godMode()) {
         void godAfterTurn();
         return true;
