@@ -1130,6 +1130,90 @@
   gap: 6px;
 }
 
+/*
+ * 上帝模式的侧栏标签页（2026-12-14 G4）：战场概览 / 兵种货架 / 世界修改。
+ * 就是一张横排三格的小卡，贴着侧栏最上面；按钮沿用 .chip 的样子。
+ */
+.god-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+
+.god-tabs .chip {
+  width: 100%;
+  text-align: center;
+}
+
+/* 货架片段外面包的壳（panelContent 的 god-shelf 卡）——它自己是一串卡，
+   这里只当容器用，不额外加边框/间距，免得套出两层卡片 */
+.god-shelf-tab {
+  display: contents;
+}
+
+/* 「世界修改」页外面包的壳（panelContent 的 god-world 卡）——同 .god-shelf-tab */
+.god-world-tab {
+  display: contents;
+}
+
+/* 地形那十来颗 chip 在 368px 侧栏里折行：定成固定列宽，看起来像个网格而不是一堆长短不一的药丸 */
+.god-world-terrains {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+}
+.god-world-terrains .chip {
+  width: 100%;
+  padding: 5px 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/*
+ * 兵种货架页最上面那块（2026-12-14 23:37 用户）：阵营 / 城市 / 清除 三行
+ * （三行文字标题对齐，后面跟各自的按钮）——**底下一道分割线**和「兵种筛选」分开：
+ * 下面按时代筛兵种的按钮也有「青铜时代」这些字，不隔开的话两组时代会混成一堆。
+ */
+.god-shelf-brushes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+/*
+ * 三行标题等宽对齐：阵营 / 城市 / 清除 都是两个字，按钮从同一条竖线起。
+ *
+ * `.god-group` 原本是 flex-wrap（工具栏里会折行）；这里一行里放了「标题 + 一串 chip」，
+ * 外层一 wrap，标题就单独占一行、chip 掉到下一行去（截图里「城市」下面那一排就是）。
+ * 所以这里改成不折行，让 `.chip-row` 吃掉剩余宽度、在它内部折。
+ */
+.god-shelf-brushes .god-group {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.god-shelf-brushes .chip-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.god-shelf-brushes .god-label {
+  flex: 0 0 auto;
+  min-width: 2.4em;
+  line-height: 1.9;
+}
+
+/* 窄屏那条 `.god-label { display: none }` 是给顶部工具栏收字的；
+   货架里这三行**标题本身**就是阵营/城市/清除，不能收（收了「青铜 铁器…」就没头没尾了） */
+@media (max-width: 720px) {
+  .god-shelf-brushes .god-label {
+    display: inline;
+  }
+}
+
 /* 货架会长到六十多个兵种，给个上限自己滚，别把下面"场上"那张卡顶出屏幕 */
 .god-shelf {
   margin-top: 10px;

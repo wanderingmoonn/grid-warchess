@@ -24,7 +24,7 @@ import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
 import { buildReplay } from '../src/core/replay-file.ts';
 import { buildWorld } from '../src/core/v4/world.ts';
-import { engineForAi } from '../src/core/ai-meta.ts';
+import { engineForAi, viewerSeatOf } from '../src/core/ai-meta.ts';
 import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
@@ -122,13 +122,19 @@ import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/
 import { WEATHER_UPKEEP_HP_CAP, weatherUpkeepHpLoss } from '../src/core/seasons/index.ts';
 import { effectLines, weatherEffect } from '../src/core/seasons/effect.ts';
 import type { WeatherDrivers } from '../src/core/seasons/effect.ts';
+import { windArrowCells } from '../src/core/seasons/view.ts';
 import {
   classifyClimate,
   climateAt,
   precipAt,
   satOf,
   coriolisOf,
+  LATITUDE_MAX,
+  latitudeLabel,
   latitudeOf,
+  latitudeSwingOf,
+  latitudeSpinOf,
+  latitudeTempOf,
   satAt,
   satEffAt,
   upliftAt,
@@ -451,7 +457,7 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
-import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
+import { canSeeTileOn, skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
 import type { Board, Expansion } from '../src/core/types.ts';
 import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, declaredBoardIds, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
@@ -4612,6 +4618,113 @@ test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
   assert.equal(raw.magicAtkBonus, undefined, '老字段要删掉');
   assert.equal(raw.magicResBonus, undefined, '老字段要删掉');
   assert.equal(raw.element, undefined, '老字段要删掉');
+});
+
+test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默认能力组', () => {
+  /*
+   * 2026-12-14 加（G2）。
+   *
+   * 上帝模式的能力从 `godMode: boolean` 拆进了 `config.god` 对象：
+   * 装拆免费 / 关雾 / 摆兵……现在核心读 `config.god.*`（不判胜负仍读
+   * `godMode`——那是模式的定义，不是可选能力）。
+   * 老存档里只有 `godMode: true`，**必须补上默认能力组**——不补的话
+   * 它读进来是"门面在、能力全没"：上帝模式会装甲断电、雾又回来。
+   *
+   * 其它形状不许动：非上帝模式不补、已有 `god` 不覆盖（新档为准）。
+   */
+  // ① 老档：godMode:true、没有 god → 补出默认组
+  const s = fresh({ godMode: true });
+  delete s.config.god;
+  const out = migrateToLatest({ ...s, version: 12 } as GameState);
+  assert.ok(out, 'v12 上帝模式存档必须能迁上来');
+  assert.equal(out!.state.config.godMode, true, '门面还在');
+  const g = out!.state.config.god;
+  assert.ok(g, '要补出 config.god');
+  assert.equal(g!.freeMount, true, '装拆免费要补上');
+  assert.equal(g!.fogView, 'off', '关雾要补上');
+  assert.equal(g!.place, true, '摆兵摆城要补上');
+
+  // ② 幂等：再跑一遍什么都不变
+  const again = migrateToLatest(out!.state);
+  assert.deepEqual(again!.state.config.god, g, '再跑一遍不该变');
+
+  // ③ 非上帝模式不补
+  const plain = fresh({});
+  delete plain.config.god;
+  const pout = migrateToLatest({ ...plain, version: 12 } as GameState);
+  assert.equal(pout!.state.config.god, undefined, '普通对局不该多出 god');
+
+  // ④ 已有 god 的新档：以它为准，不被默认组覆盖
+  const custom = fresh({ godMode: true, god: { freeMount: false, fogView: 'A' } });
+  const cout = migrateToLatest({ ...custom, version: 12 } as GameState);
+  assert.equal(cout!.state.config.god!.freeMount, false, '已有的 god 不能被覆盖');
+  assert.equal(cout!.state.config.god!.fogView, 'A', '已有的 fogView 不能被覆盖');
+});
+
+test('G3：核心能力读 config.god.*（freeMount / fogView），不再读 godMode', () => {
+  /*
+   * 2026-12-14 G3。
+   *
+   * 上帝模式的可选能力从 `godMode` 拆进 `config.god` 之后，核心三处
+   * （rules 的 doMount/doUnmount + canSeeTile、query 的 canSeeTileOn、armor 的断电豁免）
+   * 改读 `config.god.freeMount` / `config.god.fogView === 'off'`。
+   * **不判胜负那 3 处仍读 godMode**（模式定义，见 types.ts 的说明）。
+   *
+   * 这里验两个能力**真的听开关**：关了 freeMount 就扣钱；
+   * fogView 不是 'off' 就按视野算（不再全图可见）。
+   */
+  // ① freeMount 默认开：上帝模式装模块免费
+  {
+    const s = fresh({ expansionIds: ARMOR_EXPANSIONS, godMode: true });
+    const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
+    spawn(s, 'armor_dock', 'A', 6, 5);
+    spawn(s, 'armor_coal', 'A', 4, 5);
+    s.players.A.gold = 1000;
+    const before = s.players.A.gold;
+    const r = applyAction(s, { type: 'MOUNT', unitId: anvil.id, moduleId: 'autocannon' });
+    assert.ok(r.ok, `默认（freeMount:true）应该装得上：${!r.ok ? r.reason : ''}`);
+    assert.equal(r.state.players.A.gold, before, '默认组 freeMount:true → 装配不扣钱');
+  }
+
+  // ② freeMount 关掉：上帝模式也要扣钱
+  {
+    const s = fresh({ expansionIds: ARMOR_EXPANSIONS, godMode: true, god: { freeMount: false } });
+    const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
+    spawn(s, 'armor_dock', 'A', 6, 5);
+    spawn(s, 'armor_coal', 'A', 4, 5);
+    s.players.A.gold = 1000;
+    const before = s.players.A.gold;
+    const r = applyAction(s, { type: 'MOUNT', unitId: anvil.id, moduleId: 'autocannon' });
+    assert.ok(r.ok, `freeMount:false 也要装得上：${!r.ok ? r.reason : ''}`);
+    assert.equal(r.state.players.A.gold, before - MODULES.autocannon!.cost, 'freeMount:false → 装配照扣钱');
+  }
+
+  // ③ fogView 默认 'off'：全图可见（老行为）；改成 'A' 就按视野算
+  {
+    const s = fresh({ godMode: true });
+    const far = { x: s.w - 1, y: 0 };
+    assert.equal(canSeeTile(s, 'A', far.x, far.y), true, "默认 fogView:'off' → 全图可见");
+
+    const s2 = fresh({ godMode: true, god: { fogView: 'A' } });
+    assert.equal(s2.fog, true, "fogView:'A' → 雾开着");
+    const a = s2.units.find((u) => u.owner === 'A')!;
+    // 找一个 A 视野外、又没有城的格子
+    let unseen: { x: number; y: number } | null = null;
+    for (let y = 0; y < s2.h && !unseen; y++) {
+      for (let x = 0; x < s2.w; x++) {
+        if (s2.cities.some((c) => c.x <= x && x < c.x + c.size && c.y <= y && y < c.y + c.size)) continue;
+        if (s2.units.some((u) => u.x === x && u.y === y)) continue;
+        if (!canSeeTileOn(s2, 'A', EARTH, x, y)) { unseen = { x, y }; break; }
+      }
+    }
+    assert.ok(unseen, '应该能找到一格 A 视野外的地方');
+    assert.equal(
+      canSeeTile(s2, 'A', unseen!.x, unseen!.y),
+      false,
+      "fogView:'A' 时视野外不该全图可见（不再走 fogView==='off' 短路）",
+    );
+    assert.equal(canSeeTile(s2, 'A', a.x, a.y), true, '自己的兵脚下还是看得见');
+  }
 });
 
 test('金刚不坏只防物理：魔法和真元都不吃它', () => {
@@ -10299,6 +10412,70 @@ test('运行时托管开关优先于开局配置', () => {
   assert.equal(anyAiSide(s), false, '全收回之后应该没人托管');
 });
 
+/*
+ * 2026-12-14 用户报：「这一关轮到 ai 的回合时，战争迷雾会先消失再出现，
+ * 导致玩家可以看到 ai 的视野。」
+ *
+ * 根因是"视角席位"跟着 `state.current` 走：帝骸渡是 A/B 同盟 对 C（AI），
+ * A、B 都是真人，于是旧判据（只有一个真人时才钉住，否则跟着 current）
+ * 在 C 的回合里把视角交给了 C。
+ *
+ * 这里钉住三条：**轮到 AI 也不能把视角交给 AI**。
+ */
+test('视角席位：轮到 AI 时回到自己这一队，不偷看 AI 的视野（2026-12-14）', () => {
+  const allied = () => {
+    const s = fresh();
+    s.config.aiSeats = ['C'];
+    s.config.level = { id: 'allied-vs-ai', seats: { count: 3, ai: ['C'], teams: [['A', 'B'], ['C']] } };
+    return s;
+  };
+
+  // 轮到 A：就是 A
+  {
+    const s = allied();
+    s.current = 'A';
+    assert.equal(viewerSeatOf(s), 'A');
+  }
+  // 轮到 B：就是 B（同盟里两个真人各看各的）
+  {
+    const s = allied();
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'B', '同盟里的另一个真人席位仍然看自己');
+  }
+  // ★ 轮到 C（AI）：**不能是 C**，要回到同盟里的真人
+  {
+    const s = allied();
+    s.current = 'C';
+    assert.equal(viewerSeatOf(s), 'A', 'AI 的回合里视角必须回到自己这一队');
+  }
+  // 真要命的那一条：玩家在 C 回合看到的越少越好，绝不能比 A 回合多
+  {
+    const s = allied();
+    s.current = 'A';
+    const mine = playerView(s, viewerSeatOf(s)).visible.length;
+    s.current = 'C';
+    assert.equal(
+      playerView(s, viewerSeatOf(s)).visible.length,
+      mine,
+      'C 回合里玩家看到的格数必须和 A 回合一样——多一格都是泄露',
+    );
+  }
+
+  // 普通两家对 AI：只有一个真人，仍然是他
+  {
+    const s = fresh({ aiOpponent: true });
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'A', '两家局：AI 回合里视角仍是真人那一席');
+  }
+
+  // 热座（两个真人互为对手）：跟着当前席位走，不能钉死在 A
+  {
+    const s = fresh();
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'B', '热座里 B 的回合该看 B，否则他看不到自己的兵');
+  }
+});
+
 test('AI 拿 A 方也能自己走，不是只认 B', () => {
   const s = fresh({ aiAlly: true });
   s.config.aiOpponent = false; // 只有 A 是 AI
@@ -13848,47 +14025,78 @@ test('季节：每 10 回合轮换，春→夏→秋→冬→春', () => {
 test('海陆距离：方圆 2 格有水算沿海，方圆 7 格没水算内陆', () => {
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  // 在 (10,10) 放一格水
-  setTile(s, 10, 10, 'water');
+  // 在 (8,10) 放一格水。**别再往右挪**：图只有 12×12（有效坐标 0~11），
+  // 以前这条写在 (12,10)/(13,10) 上，其实早就越界了——`tileAtOn` 返回 null，
+  // `coastClassOf` 的"没有这一格"分支会直接答 inland，
+  // 只是旧的断言凑巧没暴露它（2026-12-14 改气温时撞出来的）。
+  setTile(s, 8, 10, 'water');
 
-  assert.equal(coastClassOf(s, 11, 10), 'coastal', '贴着水就是沿海');
-  assert.equal(coastClassOf(s, 12, 10), 'coastal', '隔一格还是沿海（2 格内）');
-  assert.equal(coastClassOf(s, 13, 10), 'nearshore', '隔三格不算沿海，也不算内陆');
+  assert.equal(coastClassOf(s, 9, 10), 'coastal', '贴着水就是沿海');
+  assert.equal(coastClassOf(s, 10, 10), 'coastal', '隔一格还是沿海（2 格内）');
+  assert.equal(coastClassOf(s, 11, 10), 'nearshore', '隔三格不算沿海，也不算内陆');
   // 离水 7 格以上：地图角落
   assert.equal(coastClassOf(s, 0, 0), 'inland', '方圆 7 格没水就是内陆');
 
   // 水面反过来判
-  assert.equal(coastClassOf(s, 10, 10), 'shore', '水格贴着陆地是沿岸');
+  assert.equal(coastClassOf(s, 8, 10), 'shore', '水格贴着陆地是沿岸');
 });
 
 test('气候：温度场随季节与海陆走（原表已变成参考值，见 tune-climate）', () => {
-  const mk = (turn: number) => {
-    const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  /*
+   * 2026-12-14 之后这条用例**要盯纬度**：种子 12345 落在南纬 27°，
+   * 年温差被压到 ×0.62（赤道 0.3、60° 1.3），所以冬天不像以前那么狠。
+   * 想验"标准气候"就显式给一个中立纬度，别靠碰运气。
+   */
+  const mk = (turn: number, seed = 12345) => {
+    const s = fresh({ expansionIds: ['seasons'], godMode: true }, seed);
     flatten(s, 'plain');
     s.turn = turn;
     return s;
   };
 
-  // 平原内陸的夏天是酷暑，冬天是寒冷
+  // 平原内陸的夏天是酷暑（这个种子还在中纬度，夏天照样热得起来）
   const summer = mk(15);
   setTile(summer, 5, 5, 'plain');
   assert.equal(coastClassOf(summer, 5, 5), 'inland');
   assert.equal(climateAt(summer, 5, 5), 'blazing', '平原·内陆·夏 = 酷暑');
 
+  // 冬天：南纬 27° 的年温差被压扁，平原只是凉爽——
+  // 这正是"越靠赤道越没有冬天"该有的样子（以前所有纬度一样冷，是错的）。
   const winter = mk(35);
-  assert.equal(climateAt(winter, 5, 5), 'cold', '平原·内陆·冬 = 寒冷');
+  assert.equal(climateAt(winter, 5, 5), 'cool', '平原·内陆·冬（南纬 27°）= 凉爽');
 
-  // 山地的冬天是严冬：海拔 −13°C，加上冬天的季节基准，落到 −11°C 左右。
-  // （原表这里写的是「寒冷」，但 −11°C 显然不是"寒冷"能概括的，
-  // 新模型给严冬更贴体感——这一格是有意偏离原表的。）
-  const mtn = mk(35);
-  setTile(mtn, 10, 10, 'water');
-  setTile(mtn, 12, 10, 'mountain');
-  assert.equal(coastClassOf(mtn, 12, 10), 'coastal');
-  assert.equal(climateAt(mtn, 12, 10), 'hardWinter', '山地·沿海·冬 = 严冬');
+  /*
+   * 山地的冬天：**高纬是严冬，低纬连雪都下不了**。
+   *
+   * 2026-12-14 两件事一起改：气温按核心高度算（每层 −3.4°C，高山 3 层）
+   * + 纬度决定年温差倍数。于是同一个"内陆高山"在不同纬度上完全不是一回事：
+   *   · 南纬 50°（seed 3）：−15.4°C，严冬；
+   *   · 南纬 28°（seed 12345）：−3.1°C，只是寒冷。
+   * 这才是"越靠赤道越没有冬天"该有的样子——以前所有纬度共用一套季节曲线，
+   * 赤道图也会有严冬，那是错的。
+   *
+   * 坐标用图内的（12×12，有效 0~11）：老用例写的 (12,10) 其实越界，
+   * `tempTargetOf` 会走"没有这一格"的兜底返回基准温度。
+   */
+  // 高纬内陆山：稳稳的严冬
+  const mtn = mk(35, 3);
+  setTile(mtn, 3, 3, 'mountain');
+  assert.equal(climateAt(mtn, 3, 3), 'hardWinter', `山地·内陆·冬（${latitudeLabel(latitudeOf(3))}）= 严冬`);
 
-  // 城市/桥这类"其他"一律温和，不参与冲突判定
-  const city = mk(35);
+  // 中低纬内陆山：高度一样，但没有那么冷
+  const midMtn = mk(35, 12345);
+  setTile(midMtn, 3, 3, 'mountain');
+  assert.equal(climateAt(midMtn, 3, 3), 'cold', `山地·内陆·冬（${latitudeLabel(latitudeOf(12345))}）= 寒冷`);
+
+  // 沿海 vs 内陆（同一个高纬种子）：海把冬天捂住
+  const coastMtn = mk(35, 3);
+  setTile(coastMtn, 8, 10, 'water');
+  setTile(coastMtn, 10, 10, 'mountain');
+  assert.equal(coastClassOf(coastMtn, 10, 10), 'coastal');
+  assert.equal(climateAt(coastMtn, 10, 10), 'cold', '山地·沿海·冬 = 寒冷（海把冬天捂住了）');
+
+  // 城市不吃气候
+  const city = mk(35, 3);
   setTile(city, 5, 5, 'city');
   assert.equal(climateAt(city, 5, 5), 'mild', '城市不吃气候');
 });
@@ -14054,37 +14262,102 @@ test('换季不跳变：一年是一条连续的曲线', () => {
   assert.ok(hi - lo >= 150, `一年只走了 ${((hi - lo) / 10).toFixed(1)}°C，太平了`);
 });
 
-test('纬度：同一张图固定，不同种子冷热不同', () => {
-  // 没有种子的局面（调参工具的最小 state）不该被平移
-  assert.equal(latitudeOf(undefined), 0, '没有种子就没有纬度偏移');
+test('纬度：同一张图固定，越靠赤道越热、越靠极地冬夏差越大', () => {
+  /*
+   * 2026-12-14：纬度从"±5.5°C 的温度偏移"换成真度数（−60~+60）。
+   * 现在它管三件事：年均温、年温差倍数、地转偏向力。
+   */
+  assert.equal(latitudeOf(undefined), 0, '没有种子就是赤道（调参工具的标准气候）');
 
   const seen = new Set<number>();
-  let lo = 1e9;
-  let hi = -1e9;
-  for (let seed = 1; seed <= 60; seed++) {
+  let lo = 999;
+  let hi = -999;
+  let north = 0;
+  let south = 0;
+  for (let seed = 1; seed <= 400; seed++) {
     const v = latitudeOf(seed);
-    assert.ok(Math.abs(v) <= TUNING.latitudeSpread, '纬度偏移不能超过设定范围');
+    assert.ok(Math.abs(v) <= LATITUDE_MAX, `纬度 ${v} 超出 ±${LATITUDE_MAX}`);
+    assert.ok(Number.isInteger(v), `纬度该是整数度，实际 ${v}`);
     seen.add(v);
     lo = Math.min(lo, v);
     hi = Math.max(hi, v);
+    if (v > 0) north++;
+    else if (v < 0) south++;
   }
-  assert.ok(seen.size >= 15, `60 个种子只散出 ${seen.size} 种纬度，散列太差`);
-  assert.ok(hi - lo >= 40, '冷热两头拉不开，等于没有纬度');
-  assert.equal(latitudeOf(7), latitudeOf(7), '同一个种子永远同一条气候带');
+  assert.ok(seen.size >= 20, `400 个种子只散出 ${seen.size} 种纬度，散列太差`);
+  assert.ok(hi - lo >= 60, `纬度只跨 ${hi - lo}°，拉不开`);
+  assert.ok(Math.abs(north - south) <= 40, `南北该大致对半：北 ${north} / 南 ${south}`);
+  assert.equal(latitudeOf(7), latitudeOf(7), '同一个种子永远同一个纬度');
 
-  // 整年一起平移：同一个局面只换种子，目标温度差正好是纬度差
+  // 越靠赤道越热：年均温偏移单调递减，且赤道最热、60° 最冷
+  assert.ok(latitudeTempOf(0) > latitudeTempOf(20), '赤道比 20° 热');
+  assert.ok(latitudeTempOf(20) > latitudeTempOf(45), '20° 比 45° 热');
+  assert.ok(latitudeTempOf(0) >= 115, '赤道该有 +11.5°C 以上的偏移');
+  assert.ok(latitudeTempOf(60) <= 10, '60° 只剩一点点');
+
+  // 越靠极地冬夏差越大
+  assert.ok(latitudeSwingOf(0) < latitudeSwingOf(30), '30° 的冬夏差大于赤道');
+  assert.ok(latitudeSwingOf(30) < latitudeSwingOf(60), '60° 的冬夏差大于 30°');
+  assert.ok(latitudeSwingOf(0) < 0.5, '赤道几乎没有冬天');
+
+  // 南北对称：同一绝对值，温度与温差一样
+  assert.equal(latitudeTempOf(-35), latitudeTempOf(35), '南北对称');
+  assert.equal(latitudeSwingOf(-35), latitudeSwingOf(35), '南北对称（温差）');
+
+  // 顶栏写法：带度号、零度也带
+  assert.equal(latitudeLabel(34), 'N34°');
+  assert.equal(latitudeLabel(-18), 'S18°');
+  assert.equal(latitudeLabel(0), '0°');
+
+  /*
+   * 整张图同一个纬度、整年一起平移：同一个局面只换种子，
+   * 目标温度的差正好是两个纬度的年均温差（季节那一段是同一条曲线）。
+   */
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
   s.turn = 5;
-  s.seed = 7;
-  const north = tempTargetOf(s, 5, 5);
-  s.seed = 1;
-  const south = tempTargetOf(s, 5, 5);
+  const pick = (seed: number) => {
+    s.seed = seed;
+    return tempTargetOf(s, 5, 5);
+  };
+  // 找两个都在内陆的种子，排除海陆振幅的干扰
+  const a = 7;
+  const b = 9;
   assert.equal(
-    north - south,
-    latitudeOf(7) - latitudeOf(1),
-    '纬度该整年平移，而不是只在某一季加减',
+    pick(a) - pick(b),
+    latitudeTempOf(latitudeOf(a)) - latitudeTempOf(latitudeOf(b)),
+    '同季同地形下，温度差就是纬度年均温差',
   );
+});
+
+test('纬度随机：按温度档均匀，不扎堆在中间', () => {
+  /*
+   * 用户 2026-12-14："温度随纬度不是线性，随机也不能线性，不然玩家可能经常
+   * 遇到很热或者很冷。"
+   *
+   * 这条验的是**分布**：把 2000 个种子按年均温偏移分成三档
+   * （热 +14°C 以上 / 中 / 冷 +4°C 以下），三档都该有像样的比例，
+   * 不能一档吃掉绝大多数。
+   */
+  const hot: number[] = [];
+  const mid: number[] = [];
+  const cold: number[] = [];
+  for (let seed = 1; seed <= 2000; seed++) {
+    const t = latitudeTempOf(latitudeOf(seed));
+    if (t >= 90) hot.push(seed);
+    else if (t <= 30) cold.push(seed);
+    else mid.push(seed);
+  }
+  const pct = (n: number) => (n / 2000) * 100;
+  /*
+   * 三档都该有像样的比例。实测（2000 个种子）大致是热 25% / 中 50% / 冷 26%——
+   * 中档最多，但不是压倒性的，这正是"按温度档均匀"该有的样子：
+   * 如果按纬度线性随机会变成中档吃掉 80% 以上，赤道和极地都见不到。
+   */
+  assert.ok(hot.length > 200, `热档只有 ${hot.length} 局，太稀`);
+  assert.ok(cold.length > 200, `冷档只有 ${cold.length} 局，太稀`);
+  assert.ok(mid.length > 700, `中档只有 ${mid.length} 局——中间该是主流`);
+  assert.ok(pct(mid.length) < 80, `中档占了 ${pct(mid.length).toFixed(0)}%，分布太挤`);
 });
 
 test('湿度平流：云跟着风走，方向对', () => {
@@ -14204,16 +14477,36 @@ test('辐合：风往一处挤，饱和线被压下去', () => {
 
 test('地转偏向力：北半球把风往一边拧，南半球往另一边', () => {
   /*
-   * 纬度不只是"这张图冷一点"——同一套数也当地转偏向力用：
-   * 偏北的图气旋逆时针、偏南的顺时针。做法是**把气压梯度先拧一个角度**
+   * 纬度不只是"这张图冷一点"——同一个数也当地转偏向力用：
+   * 北半球的气旋逆时针、南半球顺时针。做法是**把气压梯度先拧一个角度**
    * 再当风用，所以不需要记住上一步的风，也不需要风暴中心在哪。
    *
    * 这条用一个纯东西向的温度梯度来验：春天主导风本来就是朝东（+x），
    * 所以风里任何 y 分量都只能来自偏转。
+   *
+   * 2026-12-14：纬度换成真度数之后，具体哪个种子在哪半球变了
+   * （以前是种子 1 在北、7 在南）。**别写死种子**——下面按纬度现挑，
+   * 免得下次调散列又整条红。
    */
   assert.equal(coriolisOf(undefined), 0, '没有纬度的局面不偏转');
-  assert.ok(latitudeOf(1) < 0 && coriolisOf(1) > 0, '偏北的图：科氏为正');
-  assert.ok(latitudeOf(7) > 0 && coriolisOf(7) < 0, '偏南的图：科氏为负');
+
+  // 大小按 sin(纬度)：赤道 0、30° 约一半、60° 接近最大，南北对称
+  // （`coriolisOf` 收的是**种子**；纬度 0 = 赤道由"没有种子"表达）
+  const size = (lat: number) => Math.abs(latitudeSpinOf(lat));
+  assert.ok(size(30) > 200 && size(30) < 350, `30° 该是最大偏转的一半上下，实际 ${size(30)}`);
+  assert.ok(size(60) > size(30) && size(60) <= TUNING.coriolis, '60° 比 30° 拧得狠');
+  assert.ok(size(60) <= TUNING.coriolis, '不超过设定的上限');
+
+  // 现挑一个北半球、一个南半球的种子
+  let seedNorth = 1;
+  let seedSouth = 1;
+  for (let seed = 1; seed <= 200; seed++) {
+    const l = latitudeOf(seed);
+    if (l > 20 && seedNorth === 1) seedNorth = seed;
+    if (l < -20 && seedSouth === 1) seedSouth = seed;
+  }
+  assert.equal(coriolisOf(seedNorth) > 0, latitudeOf(seedNorth) > 0, '北半球：科氏与纬度同号');
+  assert.equal(coriolisOf(seedSouth) < 0, latitudeOf(seedSouth) < 0, '南半球：科氏与纬度同号');
 
   const windWithSeed = (seed: number) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true });
@@ -14228,8 +14521,8 @@ test('地转偏向力：北半球把风往一边拧，南半球往另一边', ()
     stepClimateField(s);
     return windAt(s, 8, 8);
   };
-  const north = windWithSeed(1); // 偏北
-  const south = windWithSeed(7); // 偏南
+  const north = windWithSeed(seedNorth);
+  const south = windWithSeed(seedSouth);
   assert.ok(north.y !== 0 && south.y !== 0, '有纬度就该有偏转');
   assert.ok(north.y * south.y < 0, `两个半球该往相反方向拧：${north.y} / ${south.y}`);
 });
@@ -14289,6 +14582,58 @@ test('维护费不足的扣血有上限（大单位不会被一场雨淋死）',
   const before = Math.round(12000 * 0.1);
   assert.equal(before, 1200, '修之前确实是 1200（记在这里，免得以后有人以为夸大）');
   assert.ok(weatherUpkeepHpLoss(12000) <= 10);
+});
+
+test('风向是方向数据，不是字符：视角一转它得跟着转', () => {
+  /*
+   * 2026-12-14 实机 bug：风向箭头永远指屏幕下方。
+   *
+   * 根因不是画错了，而是**根本没有"方向"这个东西**——以前这里返回的是
+   * `↘` `↑` 这类字符，字形的朝向是死的，相机一转就和地形对不上。
+   * 现在返回的是网格坐标里的向量，换算成屏幕角度是界面层的事
+   * （它在 `angled-board.ts` 里乘相机的 cosY/sinY/sinP）。
+   *
+   * 这条守两件事：
+   *   ① 箭头层给的是**向量**，不是字；
+   *   ② 同一个向量在不同 yaw 下算出来的屏幕方向必须不同——
+   *      也就是说"跟着转"这件事在数据上是成立的（不是靠字形碰巧）。
+   */
+  const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  flatten(s, 'plain');
+  s.turn = 1;
+  // 全图一股南风（朝 +y、速度 40），保证过得了「大风」那条线
+  for (const t of s.tiles) t.custom = { ...t.custom, temp: 160, wet: 30, windX: 0, windY: 40 };
+
+  const cells = windArrowCells(s);
+  assert.ok(cells.length > 0, '大风区应该画得出箭头');
+  for (const c of cells) {
+    assert.equal(typeof c.dir, 'object', `${c.x},${c.y} 该给向量，不是字符`);
+    assert.equal(c.dir.x, 0, '南风没有东西分量');
+    assert.ok(c.dir.y > 0, '南风朝 +y 吹');
+  }
+  // 隔一格画一个：不然整个大风季棋盘全长毛
+  const at = (x: number, y: number) => cells.some((c) => c.x === x && c.y === y);
+  assert.ok(at(0, 0) || at(1, 1), '偶数格上应该有');
+  assert.ok(!(at(0, 0) && at(1, 0)), '相邻两格不会都画');
+
+  /*
+   * 换算这一段是 `angled-board.ts` 里的四行，这里照抄一份验方向：
+   * 屏幕角度用 atan2，然后断言 yaw 转 180° 之后屏幕方向也翻过来。
+   */
+  const screenAngle = (dir: { x: number; y: number }, yaw: number): number => {
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const sp = 0.6; // 随便一个斜视角的压扁比，不影响"翻不翻"的结论
+    const rx = dir.x * cy - dir.y * sy;
+    const ry = (dir.x * sy + dir.y * cy) * sp;
+    return Math.atan2(ry, rx);
+  };
+  const a0 = screenAngle({ x: 0, y: 1 }, 0);
+  const a180 = screenAngle({ x: 0, y: 1 }, Math.PI);
+  assert.ok(a0 > 0, 'yaw=0 时南风在屏幕下方');
+  assert.ok(a180 < 0, 'yaw 转 180° 之后南风跑到屏幕上方——这就是"跟着转"');
+  // 俯视（相机不转）必须原样通过：老行为不能坏
+  assert.ok(Math.abs(screenAngle({ x: 0, y: 1 }, 0) - Math.PI / 2) < 1e-6, '俯视时正下方');
 });
 
 test('标签只挑最显眼的那一个讲：风大就说大风', () => {
@@ -14548,15 +14893,28 @@ test('高度阶梯：只有差 2 层以上才改射程，差 1 层不动', () =>
     '差 1 层不该改射程',
   );
 
-  // 丘陵打高山：制高点 +1、仰攻 -1，正好抵掉，不该变成 +2 或 -2
+  /*
+   * 丘陵打高山：**高山 2026-12-14 从 +∞ 改成 3 层**。
+   *
+   * 射手站在低处、目标在高处，是**仰攻**：射程减，不是加。改之前高山是无穷，
+   * `dh <= −2` 直接成立 → −1；现在高山 3 层、丘陵 1 层，差 2 层 → 一样是 −1。
+   * 结论没变，变的是"为什么"：以前靠无穷这个数值，现在靠一个真实的层数。
+   * 顺手把"只差 1 层就不动"那半边也钉住——台地(2) 打丘陵(1) 就该是 0。
+   */
   putTerrain(st, 3, 5, 'hill');
-  putTerrain(st, 6, 5, 'mountain'); // 5 层，比丘陵高 2 层
+  putTerrain(st, 6, 5, 'mountain'); // 3 层，比丘陵高 2 层
   u!.x = 3;
   u!.y = 5;
   assert.equal(
     effectiveRangeAgainst(st, u!, st.tiles[idx(st, 6, 5)] ?? null) - base,
+    -1,
+    '丘陵仰攻高山差 2 层：−1',
+  );
+  putTerrain(st, 6, 5, 'plateau'); // 2 层，比丘陵只高 1 层
+  assert.equal(
+    effectiveRangeAgainst(st, u!, st.tiles[idx(st, 6, 5)] ?? null) - base,
     0,
-    '丘陵仰攻高山该互相抵掉',
+    '丘陵打台地只差 1 层：不动',
   );
 });
 

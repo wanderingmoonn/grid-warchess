@@ -34,7 +34,7 @@ import type { BoardView } from './core/expansions.ts';
 import {
 
   DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
-  anyAiSide, engineForAi, isAiSide,
+  anyAiSide, engineForAi, isAiSide, viewerSeatOf,
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
@@ -147,10 +147,16 @@ import {
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
+/*
+ * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
+ * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
+ * 这是**界面读扩展的东西**，不是核心认识天气——核心那边早就拆干净了。
+ */
+import { latitudeOf, stepClimateField } from './core/seasons/field.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
 import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
-import { PLAYER_ORDER, seatsOf } from './core/types.ts';
+import { godFogOff, PLAYER_ORDER, seatsOf } from './core/types.ts';
 import type { Action, BoardId, City, CombatDefeats, GameState, MatchConfig, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
@@ -203,7 +209,7 @@ import {
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
-import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
 import { levelGoalDisplay } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
@@ -216,9 +222,8 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
-import type { GodBrush } from './ui/god-panel.ts';
-import { openMapUpload } from './ui/map-upload.ts';
+import { godBarHtml, godFieldHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
@@ -498,6 +503,8 @@ const sideDrawer = createSideDrawer({
     replaying: replay !== null,
     moveAvailable: reach.length > 0,
     attackAvailable: targets.length > 0 || siege.length > 0,
+    // 上帝模式的侧栏标签页（G4）；非上帝模式 undefined
+    godTab: state.config.godMode === true && replay === null ? godTab : undefined,
   }),
   selectedUnit,
   selectedCity,
@@ -1110,14 +1117,42 @@ function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat
   else saveMatch(state);
 }
 
-/** 双 AI 观战：谁都还没"入座"，给全图视角，否则看的是某一方的迷雾 */
+/**
+ * 上帝模式「看谁的视野」（2026-12-14 G7）——`config.god.fogView` 的取值：
+ *
+ *   · `'off'`（默认）= 关雾看全图（上帝模式一直以来的样子）；
+ *   · `'A'`/`'B'`…      = **以这一方的视野看**（雾照常算：只看得见那一方看得见的格子）。
+ *
+ * 返回要看的那一方；`null` 表示全图 / 非上帝模式。写这一方用 `setGodFogView`。
+ */
+function godFogSeat(s = state): PlayerId | null {
+  if (s.config.godMode !== true) return null;
+  const v = s.config.god?.fogView;
+  return v && v !== 'off' ? v : null;
+}
+
+/** 双 AI 观战 / 观战位 / 上帝模式看全图：谁都还没"入座"，给全图视角，否则看的是某一方的迷雾 */
 function spectating(s = state): boolean {
-  // 上帝模式也是全图：沙盒里藏信息毫无意义——盘上的兵都是自己摆上去的。
-  // 迷雾要是没关，摆完 B 方的兵下一帧就看不见了，这个模式会变得没法用。
-  if (s.config.godMode === true) return true;
+  /*
+   * 上帝模式看全图 = `fogView === 'off'`（G3 起 `godFogOff`；G7 改成读它）。
+   * 以前这里写死 `godMode ? true` ——「看谁的视野」选到某一方之后就不是全图了，
+   * 视角要按那一方的视野裁（`playerView(..., reveal=false)`）。
+   */
+  if (s.config.godMode === true) return godFogOff(s);
   // 房间观战位是同一回事：没有"我方"，迷雾就没有意义
   if (watching()) return true;
   return isAiSide(s, 'A') && isAiSide(s, 'B');
+}
+
+/**
+ * 这一局有没有"我的一方"（谁的行动都按当前行动方算）。
+ *
+ * 观战位 / 双 AI / 上帝模式都没有「我」。**和 `spectating()` 不是一回事**了（G7）：
+ * 上帝模式「看谁的视野」选了某一方时 `spectating()` 为 false（因为不全是全图），
+ * 但"两边都不是我、能动的是当前行动方"这条语义仍然成立。
+ */
+function noSeat(): boolean {
+  return godMode() || spectating();
 }
 
 // ---------- 联机 ----------
@@ -1179,12 +1214,23 @@ const {
   detachRoom, enterRoomFromUrl, rememberRoom, resumeRoom, sendOnlineAction, writeOnline,
 } = roomSession;
 /** 视角玩家：联机时永远是自己那一方，而不是"现在轮到谁" */
-function me(s = state): PlayerId {
+function me(s = state): PlayerId | null {
   if (s === state && tutorial.tutorialOn()) return 'A';
-  // 上帝模式没有"我的一方"：两边都归你摆，所以视角跟着当前行动方走。
-  // 这一步很重要——面板和点击判定里的 `mine` 都要有个主人，
-  // 固定成 A 会让"轮到蓝方时点蓝方的兵"变成点别人家的东西。
-  if (s.config.godMode === true) return s.current;
+  /*
+   * 上帝模式："两边都不是我"（用户 2026-12-14 定的，G1）。
+   *
+   * 以前这里返回 `s.current`——把"现在轮到谁"伪装成"我是谁"。于是所有
+   * `u.owner === me()` 的判断都跟着行动方漂：
+   *   · 轮到蓝方时，面板把蓝方的兵当成"我的"（产兵 / 升级按钮全亮）；
+   *   · 棋盘上"我的单位"高亮按行动方换边；
+   *   · 看雾 / 光环归属也都按行动方算。
+   *
+   * 现在返回 `null`：上帝模式里没有"我的一方"。调用方要区分两件事——
+   *   · "我是谁"→ `me()`（上帝模式是 null）
+   *   · "现在轮到谁"→ `state.current`
+   * `=== me()` 这种归属判断对 null 天然为 false（"不是我的"），正是要的。
+   */
+  if (s.config.godMode === true) return null;
   // 观战位没有"我的一方"，给谁都一样——渲染走的是全图，
   // 面板里所有"我的"判断都被 spectator 挡住了。
   if (watching()) return 'A';
@@ -1195,13 +1241,15 @@ function me(s = state): PlayerId {
   // 产兵、升级、技能全都亮着（点下去又被 aiBusy 挡住），视野也跟着 AI 走。
   // 现在"我是谁"是固定的，AI 走它的回合时，面板就是一张只读的卡。
   //
-  // 三家四家局不能只问 A/B 两席：电脑可能坐在 C（关卡「三岔口」就是）。
-  // 改成"场上只有一个真人时，我就是那个真人"——两人局的三种情形和以前完全等价
-  // （人机 → 真人那席；双 AI → 没有真人，跟当前席位走；热座 → 两个真人，跟当前席位走），
-  // 三家四家局则正确地认出了"只有一个真人"的那一局。
-  const humans = seatsOf(s).filter((p) => !isAiSide(s, p));
-  if (humans.length === 1) return humans[0]!;
-  return s.current;
+  // ── 判据搬去了 core（2026-12-14）──────────────────────────────
+  //
+  // 原来这里有一串"只有一个真人就用他，否则跟着 current 走"。它对两人局是对的，
+  // 但帝骸渡那种 **A/B 同盟 对 C（AI）** 会错：A、B 都是真人 → 跟着 current 走
+  // → C 的回合里视角变成 C → 玩家看见黑暗方的视野（用户报的"迷雾先消失再出现"）。
+  //
+  // 现在这段判据在 `core/ai-meta.ts` 的 `viewerSeatOf`：纯函数，`test:rules` 钉着，
+  // 演算过程和三种情形都写在那边的注释里。这里只保留界面独有的那四层。
+  return viewerSeatOf(s);
 }
 
 /**
@@ -1354,6 +1402,16 @@ function selectedCity(s: GameState): City | undefined {
   return s.cities.find((city) => city.id === id);
 }
 
+/**
+ * 面板输入。
+ *
+ * 上帝模式的两段侧栏片段（`godShelf` 货架、`godField` 场上）在这里拼好。
+ *
+ * ⚠️ 别在 `godUi()` 里调 `panelInput()`：`panelInput` → `godShelfHtml(godUi())` →
+ * `godUi()` 是个回路（2026-12-14 G4 踩过：`godUi().detail = godDetailHtml()` →
+ * `panelInput()`，无限递归）。属性卡现在归普通面板（`panelContent` 的 detail），
+ * `godUi()` 里不需要任何 panelInput 的东西。
+ */
 function panelInput(known?: PlayerView): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
@@ -1415,7 +1473,8 @@ function panelInput(known?: PlayerView): PanelInput {
     commanderRounds: room ? 1 : CONFIG.commanderSlots,
     // 热座：底栏那颗按钮变成「提交作战计划」，两边都交完才开推
     planHotseat: commanderHotseat(),
-    planReady: state.orderReady?.[me()] === true,
+    // 上帝模式没有"我"（me() 为 null）→ 热座「已提交」永远不成立，正好
+    planReady: me() !== null && state.orderReady?.[me()!] === true,
     forceMode: boardOperation.forceMode,
     combatInspectMode: boardOperation.combatInspectMode,
     combatTargetCount: targets.length + siege.length,
@@ -1436,6 +1495,26 @@ function panelInput(known?: PlayerView): PanelInput {
      * 现在四关都是路线图上的正常关卡，第 2 关打通了却拿不到战报卡，说不通。
      */
     battleCard: state.winner !== null && replay === null,
+    /*
+     * 上帝模式（2026-12-14 G4）：侧栏做成「标签页 + 当前页」。
+     * 三个字段只在上帝模式传；普通对局面板没有标签页（`godTab === undefined`）。
+     *
+     *   · `godShelf` — 货架页的内容（godShelfHtml）；
+     *   · `godField` — 战场概览页里那张 god 专属的「场上」卡（godFieldHtml：
+     *     两边兵数/城数 + 撤走部队）。
+     *
+     * 两段 HTML 在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
+     * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
+     * 同时省的也是这两段。
+     */
+    ...(state.config.godMode === true && replay === null
+      ? {
+          godTab,
+          godShelf: godShelfHtml(godUi()),
+          godField: godFieldHtml(godUi()),
+          godWorld: godWorldHtml(godUi()),
+        }
+      : {}),
   };
 }
 
@@ -1646,7 +1725,8 @@ function render(): void {
   syncBoardList(view);
   // 星图：盖在棋盘上的一层。没开就不画，开了才按当前视图算一遍
   starMapEl.hidden = !starOpen;
-  if (starOpen) renderStarMap(starMapEl, view, me(), starSel);
+  // 上帝模式 `me()` 为 null（两边都不是我）→ 占位用**当前行动方**（不是 'A'）
+  if (starOpen) renderStarMap(starMapEl, view, me() ?? state.current, starSel);
 
   const selected = selectedUnit(state);
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
@@ -1664,7 +1744,9 @@ function render(): void {
   const seenNow = new Set(view.visible);
   const heat = replay
     ? new Map<number, number>()
-    : visibleHeat(state, me(), {
+    // 上帝模式 spectating() 为 true → `active` 自然为 false，visibleHeat 立刻返回
+    // undefined（不画热图）；占位用当前行动方
+    : visibleHeat(state, me() ?? state.current, {
         visible: seenNow,
         dismissed: heatDismissTurn === state.turn,
         active: state.current === me() && !spectating(),
@@ -1701,8 +1783,10 @@ function render(): void {
      *
      * 每格的值 = 我方势头 − 敌方势头。正 = 我方在这片占优。
      */
-    const mine = fieldTwo(state, me());
-    const theirs = fieldTwo(state, me() === 'A' ? 'B' : 'A');
+    // 这一块在外面有 `!spectating()` 守卫——上帝模式 / 观战位进不来
+    const seat = me() ?? state.current;
+    const mine = fieldTwo(state, seat);
+    const theirs = fieldTwo(state, seat === 'A' ? 'B' : 'A');
     const out = new Map<number, number>();
     for (const [k, c] of mine.cells) {
       if (!seenNow.has(k)) continue;
@@ -1734,7 +1818,7 @@ function render(): void {
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
     // 可见集按**正在看的那张图**给：地球的索引在月球上不是一个位置
-    ...projectBoardOverlays(state, me(), activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
+    ...projectBoardOverlays(state, me() ?? state.current, activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
       boardViews.find((entry) => entry.id === activeBoardViewId())),
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
@@ -1748,8 +1832,9 @@ function render(): void {
     incomeHints: reach.length && tactics ? tactics.incomeHints() : undefined,
     impacts,
     hpDrops,
-    // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心
-    me: me(),
+    // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
+    // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
+    me: me() ?? state.current,
     /*
      * 新手教程的圈和城里红框。走渲染参数而不是渲染完再贴 class：
      * 棋盘每帧重建、首帧还在 rAF 里，贴上去的那一下经常白贴（城市红框就是这么丢的）。
@@ -1786,9 +1871,10 @@ function render(): void {
    * 这个 class 必须在**手势开始之前**就在，所以放在每帧渲染里维护，
    * 而不是等 pointerdown 再贴。
    */
+  // 有笔刷 = 在摆东西（G5 后不再问"操控档"：有笔刷就只做落子）
   boardEl.classList.toggle(
     'brush-paint',
-    state.config.godMode === true && !replay && godBrush.kind !== 'none' && !godInControl(),
+    state.config.godMode === true && !replay && godBrush.kind !== 'none',
   );
   // 路线只演一次：下一次重绘不该再播一遍
   pendingMovePath = null;
@@ -1810,25 +1896,22 @@ function render(): void {
 
   if (state.config.godMode === true && !replay) {
     /*
-     * 上帝模式把侧栏整块让给兵种货架：这个模式里没人要看属性卡，
-     * 兵是自己一手摆上去的，摆的时候就知道它是谁。
+     * 上帝模式（2026-12-14 G4）：侧栏 ≠ 货架整块替换了。
      *
-     * **例外是星图**：星图卡也在侧栏里。货架要是永远压在上面，
-     * 沙盒里点星球就只能看到一堆兵种，永远找不到自己那座空间站。
+     * 以前这里 `renderGodShelf()` 直接 `sideEl.innerHTML = godShelfHtml(...)`，
+     * 普通面板的卡片（card-seats / card-log / footer …）根本不在 DOM 里——
+     * 右下角三颗按钮（阵营/战报/说明）点了全落空（见计划文档 §5）。
+     * 现在照常 `renderPanel`，货架只是侧栏顶部标签页里的一个页签：
+     * `panelContent` 按 `godTab` 决定画货架还是画普通卡片。
+     *
+     * 星图不用再特判：星图卡本来就是普通面板里的一张卡（`card 'star'`），
+     * 切到「战场概览」时自然显示。
      */
     renderGodBar();
-    if (starOpen) {
-      // 清签名：关掉星图之后货架才会被重画回来（否则签名没变会早退）
-      godShelfSig = '';
-      keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
-    } else {
-      renderGodShelf();
-    }
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
   } else {
-    // 离开沙盒（新对局 / 导入 / 切回普通局）：两份签名作废，
-    // 下次再进上帝模式时不会拿着上一局的签名把重绘挡掉
+    // 离开沙盒（新对局 / 导入 / 切回普通局）：签名作废，下次进上帝模式不拿旧签名挡重绘
     godSig = '';
-    godShelfSig = '';
     keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
     renderCommander();
   }
@@ -1872,6 +1955,18 @@ function render(): void {
     commander: state.config.commanderMode === true,
     commanderRunning: commanderRun !== null,
     /*
+     * 上帝模式顶栏那颗「撤回」（2026-12-14 23:59 用户：按 B）。
+     * 上帝模式没有"我方"，战斗状态条继续藏着（`showBattleStatus()` 的 `!godMode()` +
+     * `me() === null` 两层）——只把撤回这颗单独放到顶栏：还能撤（undoStack 非空）、
+     * 没分出胜负、AI 没在跑、也不是在替对面补一手的时候才亮。
+     */
+    canUndo:
+      state.config.godMode === true &&
+      undoStack.length > 0 &&
+      !state.winner &&
+      !godRunning &&
+      !godPassing,
+    /*
      * 第二课（地形和远程兵）不再写死顶栏文案：它的目标就是"保住弓手、消灭对方"，
      * `goalText` 已经会按玩家视角翻译（`winner: 'B', loser: 'A'` → "保住「我方弓手」，消灭对方"）。
      * 以前写死的那句"击退敌军 · 保住弓手"是配旧关卡「守住渡口」的，留着会和文案打架。
@@ -1891,7 +1986,8 @@ function render(): void {
      * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
      * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
-    ...levelGoalDisplay(state, me()),
+    // 上帝模式没有关卡目标（也没有"我"）→ 占位用当前行动方
+    ...levelGoalDisplay(state, me() ?? state.current),
   });
   syncMatchGuide();
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
@@ -2133,7 +2229,9 @@ function recordChapterClear(): void {
   if (!levelId) return;
   const hit = nodeOfLevel(CHAPTERS, levelId);
   const progressKey = hit ? hit.node.id : levelId;
+  // 上帝模式没有"我"（me() 为 null）→ 关卡进度与它无关，直接退出
   const seat = me();
+  if (!seat) return;
   const myLosses = state.lossTally?.[seat] ?? 0;
   // 无双旧存档仍能通关，困难星只认当前选关目录里的要求。
   const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
@@ -2578,6 +2676,18 @@ function selectionReach(): number[] {
   return boardTactics(visible, selectedUnit(visible), activeBoardId)?.reach ?? [];
 }
 
+/**
+ * 这一方（的部队）现在归不归玩家指挥。
+ *
+ * 正常对局 = `me()`；**全图视角**（上帝模式 / 观战位）没有"我"，能动的
+ * 是**当前行动方**——和下面 `refreshSelection` 的 `spectating()` 分支
+ * （地球）同一个口径。2026-12-14 G5：非地球分支以前只认 `me()`，
+ * 上帝模式里 `me()` 是 null → 月球上选中的兵没有可达格、点空地也不走。
+ */
+function commandsSide(owner: PlayerId): boolean {
+  return noSeat() ? owner === state.current : owner === me();
+}
+
 /** 根据当前选中单位重算可达、可攻击、可攻城集合 */
 function refreshSelection(): void {
   /*
@@ -2599,7 +2709,7 @@ function refreshSelection(): void {
     aimTiles = [];
     skillThreatTiles = [];
     const unit = selectedUnit(state);
-    if (unit && unit.owner === me() && boardIdOf(unit) === activeBoardId && !unit.acted) {
+    if (unit && commandsSide(unit.owner) && boardIdOf(unit) === activeBoardId && !unit.acted) {
       reach = selectionReach();
     }
     return;
@@ -2718,7 +2828,7 @@ function refreshSelection(): void {
   // 按归属画不行——观战位的 me() 固定是 A，轮到 B 时整盘一片空白；
   // 两边都画也不行——两堆高亮叠在一起，看不出这一步到底谁有威胁。
   // 观战看的是"这一步它能打到哪"，那就只画这一步的主人。
-  if (spectating()) {
+  if (noSeat()) {
     if (unit.owner !== state.current || unit.acted || state.winner) {
       reach = [];
       targets = [];
@@ -2826,7 +2936,17 @@ let cachedView: {
 } | null = null;
 
 function viewNow(): PlayerView {
-  const viewer = replay ? 'A' : me();
+  /*
+   * `viewer` 在上帝模式 / 观战位**没有"我的一方"**（`me()` 返回 null）——
+   * 但 `playerView` 要一个 seat 来算可见格。这时的正确口径是：
+   *   · 上帝模式 / 观战位：`reveal=true`（spectating()），`playerView` 里
+   *     reveal 直接给全图（`allTilesOn`），所以传哪个 seat 都不影响结果；
+   *   · 占位用**当前行动方**（用户 2026-12-14 19:38：不是 'A'）。
+   * 真正按某一方视野看（G7 的"看谁的雾"）时，viewer 会换成那一方——
+   * 那是后话，这里先把 null 兜住。
+   */
+  // 上帝模式「看谁的视野」选到某一方 → viewer 换成那一方（雾按它算，G7）
+  const viewer = replay ? 'A' : godFogSeat() ?? me() ?? state.current;
   const reveal = Boolean(replay) || spectating() || state.showAll === true;
   const visibility = replay ? undefined : roomVisibility;
   if (cachedView?.source === state && cachedView.viewer === viewer && cachedView.reveal === reveal &&
@@ -3448,7 +3568,8 @@ function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
     if (!pinned || boardOperation.combatAim.pinned) return true;
     boardOperation.combatAim.pinned = true;
   } else {
-    const forecast = forecastCombat(viewNow(), me(), action);
+    // showCombatPreview 开头已有 godMode() 守卫，上帝模式走不到这里
+    const forecast = forecastCombat(viewNow(), me() ?? state.current, action);
     if (!forecast) return false;
     boardOperation.combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
   }
@@ -3575,6 +3696,19 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     toast('这一方正由 AI 行动');
     return false;
   }
+  /*
+   * 上帝模式：AI 正在跑（「交给 AI · 一回合」/「接管 · 打到全灭」/ 对面补一手）
+   * 的时候，任何 dispatch 都不许插进去（2026-12-14 G6）。
+   *
+   * `aiBusy()` 管不到这里——它看 `isAiSide(state.current)`，而上帝模式两边都不是
+   * AI 席位（aiSeats 空）→ 一直是 false。于是「正在打」的时候点右下角那颗
+   * 「结束回合」，END_TURN 会直接在 AI 跑到一半时把回合翻掉。
+   * 和 `onBoardClick` 里 god 块的那句 toast 用同一套话。
+   */
+  if (godMode() && (godRunning || godPassing)) {
+    toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+    return false;
+  }
   // 联机里轮到对方：能看棋盘，但不能替他走
   if (!myTurn()) {
     toast(watching() ? '观战位只能看，不能操作' : '等对方提交这一回合');
@@ -3686,8 +3820,19 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     clearSelection();
     render();
     if (!state.winner) {
-      // 沙盒里没有"把设备交给对方"这回事：对面那一方交给 AI 走一个回合，
-      // 或者（两边都归你时）直接把棋盘交给下一步。
+      /*
+       * 上帝模式的「结束回合」（2026-12-14 G6，用户 19:51 定的口径）：
+       *
+       *   · **不是开关**，也没有"把设备交给对方"这回事（`godMode` 下不会弹交接遮罩）。
+       *   · `END_TURN` 本身**就是普通的 END_TURN**：上面 `applyAction` 已经把
+       *     行动方翻过去了、turn +1 了。
+       *   · 翻完再调 `godAfterTurn()` 只是**收尾**：`godPlay === 'both'`（默认、
+       *     也是现在 UI 唯一能到的档位——「操控」档的三颗 chip 早就撤了）时
+       *     它只冒一句「轮到 X，接着走」；只有 `godPlay === 'me'` 时才会替对面
+       *     补走那一个回合（一步一交，见 `godAfterTurn` 的注释）。
+       *   · 「让 AI 走」是**动作**不是配置：工具栏的「交给 AI · 一回合」（`runGodFight('round')`）
+       *     和「接管 · 打到全灭」（`runGodFight('dead')`）是另外两颗按钮，和这里无关。
+       */
       if (godMode()) {
         void godAfterTurn();
         return true;
@@ -4063,6 +4208,46 @@ function onBoardClick(e: Event): void {
     return;
   }
 
+  /*
+   * 上帝模式的棋盘点击（2026-12-14 G5 统一后的口径）——**排在非地球分支之前**：
+   *
+   *   · **有笔刷**（兵种／城／地形／橡皮）→ 落子 / 刷地形，交 `onGodClick`；
+   *     哪张图都一样（`godPaintAt` 按 `activeBoardId` 落，以前月球上点一下
+   *     会被下面的非地球分支接走 → 只弹一句地形名，落不了子）。
+   *   · **空手** → 落到普通点击路径（选中 / 走子 / 开火 / 强制移动），
+   *     地球、月球同一套。
+   *
+   * 以前是一条旁路：`if (!godInControl()) onGodClick(); else 走普通`——
+   * `godInControl()` = `godPlay !== null && !godRunning && godBrush.kind === 'none'`，
+   * 把"有没有笔刷"和"能不能操控"揉在一个布尔里。现在分开：笔刷只看
+   * `godBrush.kind`；"能不能走普通路径"的判定（AI 在走 / 没轮到我）在下面。
+   */
+  if (state.config.godMode === true && !replay) {
+    if (godBrush.kind !== 'none') {
+      onGodClick(e);
+      return;
+    }
+    if (godRunning || godPassing) {
+      toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+      return;
+    }
+    if (!godMyTurn()) {
+      toast(`现在是${state.players[state.current].name}（AI）的回合，等它走完`);
+      return;
+    }
+    // 上一次"交给 AI"那句结论到这儿就过期了：局面马上就要被你自己改。
+    // 不清的话它会一直占着状态行，把刚加的"这支兵还剩什么"压住。
+    if (godResult) {
+      godResult = '';
+      godSig = '';
+    }
+    /*
+     * 原来还有一段"空手点空地＝toast 地形名 + 选中这格"的探测。
+     * G4 之后属性卡（含地形说明）回到了「战场概览」，走普通路径点空地就会
+     * 选中这格并在侧栏出地形卡——不用再弹一句 toast 了。
+     */
+  }
+
   // 非地球棋盘使用当前地图的坐标和单位。
   if (activeBoardId !== EARTH) {
     const at = coords;
@@ -4108,7 +4293,8 @@ function onBoardClick(e: Event): void {
     // 点空地、手上又选着自己的人：下移动命令（走不走得通由规则层说）
     if (!pick) {
       const sel = selectedUnit(state);
-      if (sel && sel.owner === me() && boardIdOf(sel) === id && !sel.acted) {
+      // 上帝模式 / 观战位（spectating）：能动的是当前行动方（见 commandsSide）
+      if (sel && commandsSide(sel.owner) && boardIdOf(sel) === id && !sel.acted) {
         if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
       }
     }
@@ -4156,50 +4342,6 @@ function onBoardClick(e: Event): void {
     siege = [];
     render();
     return;
-  }
-  if (state.config.godMode === true) {
-    // 摆放档：这里点棋盘是"落子"，不是"走子"。走子那套判断（轮到我吗、
-    // 这格可达吗、能不能开火）在纯沙盒里一条都不成立，整块交出去。
-    if (!godInControl()) {
-      onGodClick(e);
-      return;
-    }
-    // 操控档：下面落到正常那一套（选中、走子、开火、强制移动全都照旧）。
-    // 借的只有一样——`me()`：上帝模式里它返回"当前行动方"，正好就是你要走的那一方。
-    if (godRunning || godPassing) {
-      toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
-      return;
-    }
-    if (!godMyTurn()) {
-      toast(`现在是${state.players[state.current].name}（AI）的回合，等它走完`);
-      return;
-    }
-    // 上一次"交给 AI"那句结论到这儿就过期了：局面马上就要被你自己改。
-    // 不清的话它会一直占着状态行，把刚加的"这支兵还剩什么"压住。
-    if (godResult) {
-      godResult = '';
-      godSig = '';
-    }
-    // 空手点空地＝"看看这儿是什么"：沙盒里这比"取消选中"常用得多。
-    // 只在**手上没选中任何东西**时提示——手上有一支兵的时候，点别处
-    // 几乎总是"想走到那儿"，这时候弹地形名就是噪声。
-    const probe = coordsFromEvent(e);
-    if (!selectedUnitId() && probe && !cityAt(state, probe.x, probe.y)) {
-      if (stackAt(probe.x, probe.y).length === 0) {
-        /*
-         * 按**当前这张图**取格。
-         *
-         * 这里原来读 `state.tiles`（地球）：在空间站点一格虚空，
-         * 弹出来的是"地球上同一坐标"的地形，而且只弹一句 toast——
-         * 侧栏什么都不变，玩家以为"点了没反应"。
-         */
-        const tile = tileAtOn(state, activeBoardId, probe.x, probe.y);
-        if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
-        selection = { kind: 'tile', x: probe.x, y: probe.y };
-        render();
-        return;
-      }
-    }
   }
   // AI 正在行动：不许下子，但"看"必须留着。
   //
@@ -4681,6 +4823,12 @@ function handleStarAction(act: string, el: HTMLElement): void {
       }
       starOpen = true;
       starSel = null;
+      /*
+       * 2026-12-14 G4：星图卡是普通面板里的一张卡（`card 'star'`）。
+       * 上帝模式默认停在货架页，星图又盖在棋盘上——不切到「战场概览」
+       * 就找不到星图那张卡（以前星图一开会特判 renderPanel，现在没有那个分支了）。
+       */
+      if (godMode()) godTab = 'panel';
       render();
       return;
     case 'star-close':
@@ -4789,11 +4937,22 @@ function handleAction(act: string, el: HTMLElement): void {
       sideDrawer.clearSelectionAndDrawer();
       return;
     case 'dock-open':
+      /*
+       * 2026-12-14 G4：上帝模式下点「阵营 / 战报 / 说明」→ 先切到「战场概览」页。
+       * 三颗按钮要打开的东西（对局与阵营 / 战报 / 操作说明）都是普通面板里的卡，
+       * 停在货架页时点它们什么也看不到。
+       */
+      if (godMode()) godTab = 'panel';
       sideDrawer.openDesktopDock(el);
       return;
     case 'focus-ready': {
       if (!myTurn() || state.winner) return;
+      /*
+       * 上帝模式："可动轮巡"是"我的可动单位"，而上帝模式**没有"我"**
+       * （`me()` 为 null，G1）→ 这一步是 no-op。
+       */
       const side = me();
+      if (!side) return;
       const ready = unitsOf(state, side).filter((u) => {
         const def = state.unitTypes[u.type];
         if (!def || def.category === 'building' || underConstruction(u)) return false;
@@ -5496,6 +5655,18 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 看谁的视野（2026-12-14 G7）：全图 / 某一方。
+     * `data-fog="off"` 或某个席位 id；认不出来的值当「全图」。
+     */
+    case 'god-fog': {
+      const v = el.dataset.fog ?? 'off';
+      const next: 'off' | PlayerId =
+        v === 'off' ? 'off' : (PLAYER_ORDER.find((seat) => seat === v) ?? 'off');
+      setGodFogView(next);
+      return;
+    }
+
     // 操控档：谁亲手走。和上面的笔刷是两件事——笔刷决定"点下去放什么"，
     // 这一组决定"点下去是走子还是落子"
     case 'god-play': {
@@ -5513,20 +5684,13 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
-    case 'god-end-turn': {
-      // 对面在走时按不动：那一个回合不归你收尾
-      if (!godMyTurn() || state.winner) return;
-      dispatch({ type: 'END_TURN' });
-      return;
-    }
-
-    case 'god-quick': {
-      saveGodQuick(!godQuick);
-      // 签名作废，否则那一行提示（"空格 = 结束回合" / "打开后可用…"）不会跟着变
-      godSig = '';
-      render();
-      return;
-    }
+    /*
+     * `god-end-turn` / `god-quick` 两个 case 已在 2026-12-14 撤掉：
+     *   · 结束回合：上帝模式自带普通面板的「结束回合」（`data-act="end-turn"`），
+     *     走的是同一个 `dispatch({ type: 'END_TURN' })`，不需要再挂一颗；
+     *   · 快捷模式：搬进设置（「上帝模式快捷模式：启动 / 关闭」）。
+     * 留着这两个 case 会让人以为工具栏上还有那两颗按钮。
+     */
 
     case 'god-brush': {
       const b = el.dataset.brush;
@@ -5691,6 +5855,18 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 侧栏标签页（2026-12-14 G4）：战场概览 ↔ 兵种货架。
+     * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
+     */
+    case 'god-tab': {
+      const tab = el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : 'shelf';
+      if (godTab === tab) return;
+      godTab = tab;
+      render();
+      return;
+    }
+
     // 货架按扩展包切：再点一次当前那一档＝回到全部
     case 'god-pack': {
       const p = el.dataset.pack ?? '';
@@ -5721,14 +5897,19 @@ function handleAction(act: string, el: HTMLElement): void {
        * 放下笔刷有专门的按钮（工具栏的「查看/操控」），不需要在这里兼职。
        */
       godBrush = { kind: 'unit', type };
-      godShelfSig = '';   // 强制重排货架，让选中态立刻可见
       render();
       return;
     }
 
+    /*
+     * 城的时代（2026-12-14 23:37 用户）：货架里那排「青铜 / 铁器 / 火药 …」按钮
+     * 一直显示、省了"时代"二字——**点一个时代就直接拿「城市」笔刷**并设成那个时代
+     * （原来要先点「城市」再点时代，两步并成一步）。
+     */
     case 'god-city-era': {
       const n = Number(el.dataset.era ?? 1);
       godCityEra = Math.max(1, Math.min(5, Number.isFinite(n) ? Math.round(n) : 1));
+      godBrush = { kind: 'city' };
       render();
       return;
     }
@@ -5794,7 +5975,7 @@ function handleAction(act: string, el: HTMLElement): void {
       refreshSelection();
       boardViewport.markBoardDirty();
       invalidatePanel(sideEl);
-      godShelfSig = '';
+      // 2026-12-14 G4：`godShelfSig` 已随「侧栏 = 标签页」重构删掉（renderPanel 每次比 html）
       godSig = '';
 
       persistMatch();
@@ -5830,6 +6011,69 @@ function handleAction(act: string, el: HTMLElement): void {
       // 跑到一半也能改：runGodFight 每一回合都重新读一次档位，
       // 点完两三步之内就慢下来。这里不改 aiToken，不打断正在跑的那一回合。
       render();
+      return;
+    }
+
+    /*
+     * ── 测试旋钮：纬度 / 手数（2026-12-14）──────────────────────
+     *
+     * 天气那一整套（气温 / 年温差 / 地转偏向力 / 季节曲线）都挂在两个数上：
+     * 种子派生的纬度、以及 turn。想在沙盒里观察"赤道图会不会有严冬"
+     * "第 35 手是不是仲冬"，就得能原地改这两个数。
+     *
+     * 两个都**只改状态、不动棋盘**：不重新生成地形、不动兵和城。
+     * 所以改完看到的是"同一张图换了个气候前提"，变量只有一个。
+     */
+    case 'god-lat-reroll': {
+      /*
+       * 换纬度＝换种子。
+       *
+       * 为什么不直接写一个 lat 字段：纬度是 `latitudeOf(seed)` 散列出来的，
+       * 而回放 / 联机 / 存档全靠种子重算。真塞一个独立的纬度字段，
+       * 就得再教所有读档路径认它一遍（见 SAVE-COMPAT.md 的规矩）。
+       * 换个种子最省事，而且**顺手保证这张图仍然是可复现的**。
+       */
+      state.seed = randomSeed();
+      refreshAfterKnob('latitude');
+      return;
+    }
+
+    case 'god-lat-set': {
+      /*
+       * 调到指定纬度：**在现有种子里找一个最近似的**，不是精确赋值。
+       *
+       * 用户点「赤道」想的是"给我一张赤道图"，0.3° 和 0.0° 没有区别；
+       * 而精确赋值只能靠新开一个字段（见上一条），代价不划算。
+       * 扫 1~400 已经够密（每度大约 6 个候选），足够落到目标那一度上。
+       */
+      const want = Number(el.dataset.lat ?? 0);
+      if (!Number.isFinite(want)) return;
+      const found = nearestSeedForLatitude(want);
+      if (found === null) {
+        toast('找不到这个纬度的种子');
+        return;
+      }
+      state.seed = found;
+      refreshAfterKnob('latitude');
+      return;
+    }
+
+    case 'god-turn-set': {
+      /*
+       * 拨手数。
+       *
+       * 调的是 `state.turn`——它就是顶栏那个"第 N 回合"，每次结束回合 +1。
+       * 往前拨（+1/+10）**不走 `doEndTurn`**：那会顺便切行动方、扣维护费、
+       * 判一次胜负，副作用太多；这里要的只是"现在当成第 N 手"。
+       *
+       * 所以拨完之后**必须重跑一遍气候场**（`refreshAfterKnob` 里做），
+       * 否则温度还停在上一手：季节是由 turn 算的，而场是每回合走一步攒出来的。
+       * 不重跑的话，玩家会看到"拨到第 35 手、天还是春天"。
+       */
+      const delta = Number(el.dataset.turn ?? 0);
+      if (!Number.isFinite(delta) || delta === 0) return;
+      state.turn = Math.max(1, state.turn + delta);
+      refreshAfterKnob('turn');
       return;
     }
 
@@ -6299,7 +6543,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   let preview: TitleOptions['preview'];
   if (saved) {
     try {
-      const viewer = me(saved);
+      // 上帝模式存档没有"我"（me() 为 null）→ 占位用当前行动方；reveal 由 spectating 给
+      const viewer = godFogSeat(saved) ?? me(saved) ?? saved.current;
       preview = { viewer, view: playerView(saved, viewer, spectating(saved) || saved.showAll === true) };
     } catch {
       // 无法预览的旧存档仍可从原入口尝试继续。
@@ -7549,7 +7794,8 @@ function syncMatchGuide(): void {
     document.body.append(guide);
   }
   syncModeCoach({
-    state, me: me(), mode: expedition ? 'expedition' : musou ? 'musou' : null,
+    // 上帝模式 me() 为 null（G1）→ 占位用当前行动方（和面板 / 关卡目标同一口径）
+    state, me: me() ?? state.current, mode: expedition ? 'expedition' : musou ? 'musou' : null,
     evolved: musouEvolvedInMatch,
     evacReady: expedition ? evacReadiness(state, rogueCtx().playerSeat).ok : false,
     onOpenGuide: openModeGuide,
@@ -8165,6 +8411,20 @@ function resetCommanderRun(): void {
 /** 批量执行时每步的停顿。比"慢档"快得多：一次要跑 5 个回合，180ms 会拖成一分钟 */
 const BATCH_DELAY = 40;
 
+/**
+ * 指挥官模式的"我"。
+ *
+ * 指挥官模式与上帝模式互斥（开局面板里二选一），所以指挥官那条路上
+ * `me()` 不会为 null——但 G1（2026-12-14）之后 `me()` 的返回类型是
+ * `PlayerId | null`，这里给一个带说明的收窄，而不是到处写 `me()!`。
+ *
+ * 如果指挥官函数里真拿到 null（理论上不可能），这说明两模式互斥被破坏了——
+ * 那时候 `?? state.current` 会算出一个错的结果，但不会炸；测试里会显性暴露。
+ */
+function commanderSeat(): PlayerId {
+  return me() ?? state.current;
+}
+
 /** 现在是不是"轮到玩家当指挥官" */
 function commanderActive(): boolean {
   // 复盘里没有"参谋部"：那条横条会带着「执行 5 回合」的按钮一起出现，
@@ -8194,10 +8454,10 @@ function commanderHotseat(): boolean {
 /** 自己的产兵点：城市 + 军营。`era` 是它现在能产到第几代 */
 function ownSites(): Array<{ id: string; label: string; era: number; city: boolean }> {
   const out: Array<{ id: string; label: string; era: number; city: boolean }> = [];
-  for (const c of citiesOf(state, me())) {
+  for (const c of citiesOf(state, commanderSeat())) {
     out.push({ id: c.id, label: `${cityName(c)} · ${c.era} 代`, era: c.era, city: true });
   }
-  for (const u of unitsOf(state, me())) {
+  for (const u of unitsOf(state, commanderSeat())) {
     const d = utype(state, u.type);
     if (!isProducer(d)) continue;
     const x = String.fromCharCode(65 + u.x);
@@ -8231,9 +8491,9 @@ function slotProblem(unitId: string, site: string): string {
   }
   const def = state.unitTypes[unitId];
   if (!def) return '没有这个兵种';
-  if (heroBlocked(state, me(), def)) return '已在场';
+  if (heroBlocked(state, commanderSeat(), def)) return '已在场';
   // 没指定产兵点时按"最高级那座城"算：AI 会自己挑能造的那一座
-  const eras = citiesOf(state, me()).map((c) => c.era);
+  const eras = citiesOf(state, commanderSeat()).map((c) => c.era);
   const era = site
     ? (ownSites().find((s) => s.id === site)?.era ?? (eras.length > 0 ? Math.max(...eras) : 1))
     : eras.length > 0
@@ -8259,14 +8519,14 @@ function slotProblem(unitId: string, site: string): string {
 function slotCost(unitId: string, paid?: Set<string>): number {
   if (!unitId || unitId === ORDER_IDLE) return 0;
   if (unitId === ORDER_UPGRADE) {
-    const costs = citiesOf(state, me())
+    const costs = citiesOf(state, commanderSeat())
       .map((c) => upgradeCostOf(state, c))
       .filter((c): c is number => c !== null);
     return costs.length > 0 ? Math.min(...costs) : 0;
   }
   const def = state.unitTypes[unitId];
   if (!def) return 0;
-  const quote = recruitPriceOf(state, me(), def);
+  const quote = recruitPriceOf(state, commanderSeat(), def);
   if (!def.hero || !paid) return quote.gold;
   if (paid.has(def.id)) return Math.max(0, quote.gold - quote.unlockFee);
   paid.add(def.id);
@@ -8284,14 +8544,14 @@ function slotCost(unitId: string, paid?: Set<string>): number {
  * 分开算等于把这条走位逻辑（含"英雄解锁费只在第一格收"）抄两遍。
  */
 function estimateGold(): { avail: number[]; cost: number[] } {
-  const income = incomeOf(state, me());
-  const queue = ordersOf(state, me());
+  const income = incomeOf(state, commanderSeat());
+  const queue = ordersOf(state, commanderSeat());
   const paid = new Set<string>();
   const avail: number[] = [];
   const cost: number[] = [];
   let spent = 0;
   for (let i = 0; i < CONFIG.commanderSlots; i++) {
-    avail.push(state.players[me()].gold + i * income - spent);
+    avail.push(state.players[commanderSeat()].gold + i * income - spent);
     const c = slotCost(queue[i] ?? '', paid);
     cost.push(c);
     spent += c;
@@ -8302,8 +8562,8 @@ function estimateGold(): { avail: number[]; cost: number[] } {
 /** 只刷新金币提示，不重建队列条——否则玩家刚点出来的那一格会被抽走 */
 function refreshEstimates(): void {
   const est = estimateGold();
-  const queue = ordersOf(state, me());
-  const sites = orderSitesOf(state, me());
+  const queue = ordersOf(state, commanderSeat());
+  const sites = orderSitesOf(state, commanderSeat());
   commanderEl.querySelectorAll<HTMLElement>('[data-est]').forEach((el) => {
     const i = Number(el.dataset.est);
     const avail = est.avail[i] ?? 0;
@@ -8345,7 +8605,7 @@ function refreshEstimates(): void {
  * 两处都从 `orderDirectiveOf` 读，所以刷新、读档、联机同步之后显示不会和实际行为脱节。
  */
 function strategyRow(): string {
-  const dir = orderDirectiveOf(state, me());
+  const dir = orderDirectiveOf(state, commanderSeat());
   const strat = dir.strategy;
   const chip = (key: string, label: string, title: string) =>
     `<button class="chip ${strat === key ? 'active' : ''}" data-cmd="strategy" data-strategy="${key}" title="${title}">${label}</button>`;
@@ -8355,7 +8615,7 @@ function strategyRow(): string {
   const t = dir.target;
   const value = !t ? 'auto' : 'seat' in t ? `seat:${t.seat}` : `dir:${t.dx},${t.dy}`;
   const seatOpts = seatsOf(state)
-    .filter((x) => x !== me())
+    .filter((x) => x !== commanderSeat())
     .map((x) => `<option value="seat:${x}" ${value === `seat:${x}` ? 'selected' : ''}>只打 ${x} 方</option>`)
     .join('');
   const dirs: Array<[number, number, string]> = [
@@ -8414,13 +8674,13 @@ function renderCommander(): void {
    * 常规模式的手感是同一套：**城市是入口，兵种在右边点**。
    * 这里只负责把结果摆出来：排了哪几格、每格预计花多少、哪一格会空转。
    */
-  const queue = ordersOf(state, me());
-  const sites = orderSitesOf(state, me());
+  const queue = ordersOf(state, commanderSeat());
+  const sites = orderSitesOf(state, commanderSeat());
   const slots = CONFIG.commanderSlots;
   const online = room !== null;
   // 提交状态进签名：热座里"对面交了没有"会改变文案和按钮，不重画就一直显示旧状态。
   // 策略与方向也要进：改了策略却不重画，玩家点了"屯兵不动"界面还停在"自动"。
-  const curDir = orderDirectiveOf(state, me());
+  const curDir = orderDirectiveOf(state, commanderSeat());
   const dirKey = !curDir.target
     ? 'auto'
     : 'seat' in curDir.target
@@ -8478,9 +8738,9 @@ function renderCommander(): void {
 
   // 热座：这一格按钮是"交计划"，而且要显示"对面交了没有"
   const hotseat = commanderHotseat();
-  const mineReady = state.orderReady?.[me()] === true;
+  const mineReady = state.orderReady?.[commanderSeat()] === true;
   // 三家四家局里"对面"不止一个：只报"还差几家"，不再写死 A/B
-  const others = seatsOf(state).filter((x) => x !== me());
+  const others = seatsOf(state).filter((x) => x !== commanderSeat());
   const waiting = others.filter((x) => state.orderReady?.[x] !== true);
   const foeLabel =
     others.length <= 1
@@ -8551,8 +8811,8 @@ commanderEl.addEventListener('click', (e) => {
   }
   if (cmd === 'drop') {
     const idx = Number(el.closest<HTMLElement>('[data-idx]')?.dataset.idx ?? '-1');
-    const queue = [...ordersOf(state, me())];
-    const sites = [...orderSitesOf(state, me())];
+    const queue = [...ordersOf(state, commanderSeat())];
+    const sites = [...orderSitesOf(state, commanderSeat())];
     if (idx < 0 || idx >= queue.length) return;
     queue.splice(idx, 1);
     sites.splice(idx, 1);
@@ -8565,7 +8825,7 @@ commanderEl.addEventListener('click', (e) => {
   if (cmd === 'strategy') {
     const key = el.closest<HTMLElement>('[data-strategy]')?.dataset.strategy;
     if (!key) return;
-    const cur = orderDirectiveOf(state, me());
+    const cur = orderDirectiveOf(state, commanderSeat());
     // 只改策略、保留已选的进攻方向：这两件事是分开定的，改一个不该把另一个清掉
     dispatch({
       type: 'SET_DIRECTIVE',
@@ -8582,7 +8842,7 @@ commanderEl.addEventListener('click', (e) => {
 commanderEl.addEventListener('change', (e) => {
   const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-cmd="dir"]');
   if (!sel) return;
-  const cur = orderDirectiveOf(state, me());
+  const cur = orderDirectiveOf(state, commanderSeat());
   const v = sel.value;
   let target: OrderDirective['target'];
   if (v.startsWith('seat:')) target = { seat: v.slice(5) as PlayerId };
@@ -8606,8 +8866,8 @@ commanderEl.addEventListener('change', (e) => {
  */
 function enqueueOrder(type: string, site: string): void {
   if (!state.config.commanderMode) return;
-  const queue = [...ordersOf(state, me())];
-  const sites = [...orderSitesOf(state, me())];
+  const queue = [...ordersOf(state, commanderSeat())];
+  const sites = [...orderSitesOf(state, commanderSeat())];
   if (queue.length >= CONFIG.commanderSlots) {
     toast(`队列满了（${CONFIG.commanderSlots} 格）：先在顶部删掉一格`);
     return;
@@ -8775,8 +9035,8 @@ async function runCommanderBatch(): Promise<void> {
   // 这也正是"减负"——排一次能用很多批，想改再改。
   const rearm = applyAction(state, {
     type: 'SET_ORDERS',
-    queue: [...ordersOf(state, me())],
-    sites: [...orderSitesOf(state, me())],
+    queue: [...ordersOf(state, commanderSeat())],
+    sites: [...orderSitesOf(state, commanderSeat())],
   });
   if (rearm.ok) state = rearm.state;
 
@@ -8841,6 +9101,63 @@ function godSelectionForUi(): { w: number; h: number; cells: number; units: numb
 }
 
 /**
+ * 改完「测试」旋钮之后统一收尾（纬度 / 手数，2026-12-14）。
+ *
+ * 三件事：
+ *   1. **重跑气候场**。温度、湿度、风都是**攒出来**的（每回合走一步），
+ *      换了纬度或 turn 之后不重跑，场上还是旧气候——玩家会看到
+ *      "明明调到赤道了，还是冷的"。这里从当前 turn 起跑几步，让场重新收敛。
+ *   2. 作废视图缓存：`cachedView` 里存着"这个状态算出来的视野"，
+ *      天气一变，气温/风速这些读出来的东西也跟着变。
+ *   3. 清掉 `godSig` 与货架签名，让工具栏和侧栏重画（不然那一行"赤道/手数"
+ *      停在旧数上，看着像没生效）。
+ *
+ * **不压撤销**：这两个旋钮是"改前提再看一遍"，不是一步棋。
+ * 压进撤销栈的话，玩家想撤回一手棋会先撤回十次调纬度，很烦。
+ */
+function refreshAfterKnob(what: 'latitude' | 'turn'): void {
+  /*
+   * 从当前 turn 起跑三步气候场。
+   *
+   * 为什么不从第 1 手重跑一遍：那要跑几十上百步（一年 40 回合 × 每回合 2 步），
+   * 沙盒里点一下卡一下。三步足够让温度朝"这一季的目标"靠过去一大半，
+   * 而玩家真正要看的"这个纬度上大概多少度"已经能读出来了。
+   * 要精确复现某一手的天气，得重开一局——那是另一件事。
+   */
+  for (let i = 0; i < 3; i++) stepClimateField(state);
+  cachedView = null;
+  refreshMemory(state);
+  godSig = '';
+  godResult = '';
+  persistMatch();
+  render();
+  const lat = latitudeOf(state.seed);
+  const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
+  toast(what === 'latitude' ? `纬度改成 ${where}` : `拨到第 ${state.turn} 手`);
+}
+
+/**
+ * 在种子 1~400 里找一个纬度最接近 `want` 的。
+ *
+ * 400 个种子够密（每度大约 6 个候选），不必扫全部 20 亿。
+ * 找不到就返回 null，调用方提示一句——**不静默**改成别的纬度。
+ */
+function nearestSeedForLatitude(want: number): number | null {
+  const target = Math.max(0, Math.min(60, Math.abs(want)));
+  let best: number | null = null;
+  let bestErr = Infinity;
+  for (let seed = 1; seed <= 400; seed++) {
+    const err = Math.abs(Math.abs(latitudeOf(seed)) - target);
+    if (err < bestErr) {
+      bestErr = err;
+      best = seed;
+    }
+  }
+  // 差超过 1° 就不算"找到了"：玩家点「赤道」得到北纬 3° 会以为坏了
+  return bestErr <= 1 ? best : null;
+}
+
+/**
  * 批量操作的统一出口：**只压一次撤销**。
  *
  * 选二十个兵删掉，撤销一下就全回来——和"一笔拖动 = 一步"是同一条规矩。
@@ -8852,7 +9169,6 @@ function godBatchApply(next: GameState, msg: string): void {
   state = next;
   godResult = '';
   godSig = '';
-  godShelfSig = '';
   persistMatch();
   render();
   toast(msg);
@@ -8875,6 +9191,18 @@ let godCityEra = 0;
  * 一个回合就停住，等你。两者的区别在 AI 那半边看得很清楚：那边是循环，这边是一回合。
  */
 let godPlay: 'me' | 'both' | null = 'both';
+/**
+ * 右侧栏的标签页（2026-12-14 G4）：`'panel'` = 战场概览（普通面板），`'shelf'` = 兵种货架。
+ *
+ * 上帝模式过去把侧栏整块换成货架（`renderGodShelf` 直接 `innerHTML =`），
+ * 普通面板的卡片根本不在 DOM 里，右下角三颗按钮（阵营/战报/说明）全落空。
+ * 现在侧栏照常 `renderPanel`，货架只是一个标签页。
+ *
+ * **默认停在「战场概览」**（2026-12-14 用户）：上帝模式 = 普通战役模式 + 能力开关，
+ * 进去先看到的是正常的面板（属性卡 / 战报 / 席位）；要摆兵就点「兵种货架」页签。
+ * 纯界面状态，不进存档。
+ */
+let godTab: 'panel' | 'shelf' | 'world' = 'panel';
 /**
  * AI 正在替对面走那一个回合。
  *
@@ -8936,7 +9264,6 @@ let godSig = '';
  * 不需要重排 49 个兵种按钮，而重排会把货架的滚动位置清零——
  * 打一场仗要点几百步，站在货架下面看的人会被弹回顶部几百次。
  */
-let godShelfSig = '';
 
 /**
  * 沙盒里的 AI 速度档位。
@@ -8994,16 +9321,6 @@ function godMyTurn(): boolean {
 }
 
 /**
- * 这一下点棋盘该按"操控"解释吗。
- *
- * 手上有摆放笔刷时**仍然先摆放**：沙盒里"我想在这儿加一个人"永远比
- * "我想走一步"急，而且摆完立刻能走，反过来的顺序要切两次模式。
- */
-function godInControl(): boolean {
-  return godPlay !== null && !godRunning && godBrush.kind === 'none';
-}
-
-/**
  * 还"能打"的部队。
  *
  * 建筑不算：军营、塔、磨坊既不会走也不会主动冲，把它们算进"还有兵"，
@@ -9028,6 +9345,30 @@ function godCombatUnits(p: PlayerId): Unit[] {
 function godHasArmy(p: PlayerId): boolean {
   if (godCombatUnits(p).length > 0) return true;
   return state.pendingEgg?.owner === p;
+}
+
+/**
+ * 换「看谁的视野」（2026-12-14 G7）。
+ *
+ * `next`：`'off'` = 全图（关雾）；`'A'`/`'B'`… = 以那一方的视野看（雾照常算）。
+ *
+ * 两件事一起改：
+ *   · `config.god.fogView` —— 规则层（`canSeeTileOn` 读 `godFogOff`）、`spectating()`、
+ *     `viewNow()` 的 viewer/reveal 都读它；
+ *   · `state.fog` —— 渲染层判"这一格是不是视野外（`.tile.out`）"看的是 `state.fog`。
+ *     开局时 `setup.ts` 按 fogView 给过初值（'off'→false，别的一律 true），这里改档
+ *     得同步，否则选回「全图」之后棋盘还压着雾。
+ *
+ * 切完清掉选中（选中的兵可能在新视野里看不见了），并作废视图缓存。
+ */
+function setGodFogView(next: 'off' | PlayerId): void {
+  if (!godMode()) return;
+  const god = { ...(state.config.god ?? {}), fogView: next };
+  state = { ...state, config: { ...state.config, god }, fog: next !== 'off' };
+  cachedView = null;
+  clearSelection();
+  persistMatch();
+  render();
 }
 
 /**
@@ -9063,11 +9404,11 @@ function godUi() {
     play: godPlay,
     myTurn: godMyTurn(),
     passing: godPassing,
-    // 侧栏顶上那块属性卡：直接拿正常面板那一份（含光环/规则加成/技能按钮），
-    // 没选中任何东西时是空串
-    detail: godDetailHtml(),
     query: godQuery,
-    quick: godQuick,
+    // 看谁的视野（G7）：'off' 全图 / 某一方的席位
+    fogView: state.config.god?.fogView ?? 'off',
+    // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
+    latitude: latitudeOf(state.seed),
   };
 }
 
@@ -9096,23 +9437,6 @@ function godPickedSig(): string {
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
   }:${JSON.stringify(u.skillCd ?? {})}:${rank}`;
-}
-
-/**
- * 侧栏顶上那块属性卡。
- *
- * 直接复用正常面板的 `panelInput()` + `detailCardHtml()`——**不另写一份**。
- * 理由：属性卡里那套东西（光环、规则加成后的真实数值、击杀成长、技能按钮、上下船）
- * 全都挂在 `renderDetail` 上，重写一遍等于把"沙盒和实战数字不一致"这件事
- * 写进代码里。而 `panelInput()` 在上帝模式里本来就是对的：
- * `me()` 返回当前行动方、`spectating()` 返回 true 给全图视角。
- *
- * 唯一的额外判断是"什么都没选中时不要摆一个空卡片"。
- */
-function godDetailHtml(): string {
-  if (state.config.godMode !== true) return '';
-  if (selection.kind === 'none') return '';
-  return detailCardHtml(panelInput(), godMyTurn());
 }
 
 function renderGodBar(): void {
@@ -9149,6 +9473,8 @@ function renderGodBar(): void {
     godRect ? `${godRect.x0},${godRect.y0},${godRect.x1},${godRect.y1}` : '-',
     // 选区里的兵力会随批量操作变（删兵、放兵、平移），所以另算一个数
     godRect ? unitsInRect(state, godRect).length : 0,
+    // 看谁的视野换一档：chip 高亮要跟着换
+    state.config.god?.fogView ?? 'off',
   ].join('|');
   if (sig === godSig) return;
   godSig = sig;
@@ -9156,93 +9482,6 @@ function renderGodBar(): void {
   // 沙盒的签名去比，面板原地不动
   commanderSig = '';
   commanderEl.innerHTML = godBarHtml(godUi());
-}
-
-/** 属性卡的内容指纹：进签名用，避免每帧都白比一遍长字符串 */
-function godDetailSig(): string {
-  if (state.config.godMode !== true) return '-';
-  if (selection.kind === 'none') return '-';
-  const h = godDetailHtml();
-  /*
-   * 以前是「长度 + 前 64 字」，够区分"换了一张卡"，但**不够区分"同一个人
-   * 换了个境界"**——境界从 3 级改到 4 级，卡片里换的是数字和一两处文案，
-   * 长度经常一样、前 64 字也一模一样，签名没变就被早退挡掉了。
-   * （2026-12-12 用户报：「属性面板没更新，我差点以为出错了」。）
-   *
-   * 改成整段参与哈希：卡片本来就不长，算一遍比"改了却不重绘"便宜得多。
-   */
-  let hash = 0;
-  for (let i = 0; i < h.length; i++) {
-    hash = (hash * 31 + h.charCodeAt(i)) | 0;
-  }
-  return `${h.length}:${hash}`;
-}
-
-/**
- * 「场上」那两行的数字：就地改，不重排货架。
- *
- * 摆兵时它是每一下都在变的唯一一处内容，而它夹在一个几百按钮的长列表下面。
- * 改一次 `textContent` 是几十纳秒的事，重写整块 innerHTML 是几十毫秒的事。
- */
-function syncGodSideCounts(): void {
-  for (const p of seatsOf(state)) {
-    const el = sideEl.querySelector(`[data-god-count="${p}"]`);
-    if (!el) continue;
-    const text = godSideCountText(state, p);
-    if (el.textContent !== text) el.textContent = text;
-  }
-}
-
-function renderGodShelf(): void {
-  const pickedSig = godPickedSig();
-  /*
-   * 场上的兵数/城数**不进签名**。
-   *
-   * 它们以前在签名里，于是摆一个兵 = 整块重写几百个按钮的 innerHTML
-   * （每个按钮还带一行兵种属性提示）。那正是"摆兵比画地形卡"的来源：
-   * 画地形时兵数不变、货架不动；摆兵时每一下都重排一遍。
-   *
-   * 这两个数字本来就只有一处显示（下面「场上」那两行），就地改两个字就够了。
-   */
-  syncGodSideCounts();
-  const sig = [
-    Object.keys(state.unitTypes).length,
-    godSide,
-    godBrush.kind,
-    godBrush.kind === 'unit' ? godBrush.type : '',
-    // 换包 / 换时代都要重排整个货架，这两格必须进签名
-    godPack,
-    godEra,
-    // 各席位的金币都进签名：沙盒现在是两人局专属，但按席位写一遍不会错，
-    // 也不会哪天"沙盒支持三家"时漏掉重画
-    ...seatsOf(state).map((p) => state.players[p].gold),
-    // 战报条数进签名：这是唯一"局面没怎么变、但确实该重画"的东西。
-    // 只认长度不认内容——一条新战报必然让长度 +1（战报只增不减）。
-    state.log.length,
-    // AI 在跑的时候货架要收起来，这也得重画
-    godRunning ? 'run' : '-',
-    // 操控档决定货架顶上那句提示，AI 替对面走的时候又要换一句
-    godPlay ?? '-',
-    godPassing ? 'pass' : '-',
-    // 「手上这支兵」那块卡：id、血量、还能走/打、技能冷却。
-    // 只放 id 是不够的——开完技能冷却变了，卡片却还停在"就绪"上。
-    pickedSig,
-    // 货架的搜索词：不放进签名的话，敲字之后列表根本不会重排
-    godQuery,
-    // 属性卡整块内容进签名。它比上面那串签名更"粗"，但胜在不会漏：
-    // 光环、地形加成、天气、上下船入口，任何一样变了它都跟着变。
-    // 面板本来每帧就整块重建，这里多比一次字符串不算成本。
-    godDetailSig(),
-  ].join('|');
-  if (sig === godShelfSig) return;
-  godShelfSig = sig;
-  // 换包/换兵种会整块重排：滚动位置由 keepSideScroll 一起搬过去
-  keepSideScroll(() => {
-    // 侧栏被直接改写，普通面板的"上次写的是什么"缓存必须作废——
-    // 否则退出沙盒那一帧内容碰巧一样就会被跳过，货架留在屏幕上不走
-    invalidatePanel(sideEl);
-    sideEl.innerHTML = godShelfHtml(godUi());
-  });
 }
 
 /** 摆城时能放下 2×2 的角，扔给棋盘点亮成橙格 */function godCitySpots(): number[] {
@@ -9298,6 +9537,12 @@ function godPaintAt(base: GameState, x: number, y: number): SandboxResult {
   return placeUnit(base, godSide, godBrush.type, x, y, activeBoardId);
 }
 
+/**
+ * 上帝模式的「落子」：**有笔刷**时点棋盘走这里（G5 之后只干这一件事）。
+ *
+ * 空手点棋盘不进来——那走 `onBoardClick` 的普通路径（选中 / 走子 / 开火），
+ * "看看这格是什么"也归那边（战场概览里的地形卡 / 属性卡）。
+ */
 function onGodClick(e: Event): void {
   if (godRunning || godPassing) {
     toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
@@ -9326,27 +9571,9 @@ function onGodClick(e: Event): void {
     render();
   }
 
-  // 空手：这一格上是什么。沙盒里没有属性卡这回事，
-  // 想知道血量就点一下，一句话说清就够了。
-  if (godBrush.kind === 'none') {
-    // 按图找：地球 (3,3) 和月球 (3,3) 是两个地方，只比坐标会查看错人
-    const u = state.units.find((v) => boardIdOf(v) === activeBoardId && v.x === x && v.y === y);
-    if (u) {
-      const def = utype(state, u.type);
-      toast(`${state.players[u.owner].name} · ${def.name} ${u.hp}/${def.maxHp} 血`);
-      return;
-    }
-    const city = cityAt(state, x, y);
-    if (city) {
-      toast(
-        city.owner ? `${state.players[city.owner].name} · ${city.era} 级城 ${city.hp}/${city.maxHp} 耐久` : '中立废墟',
-      );
-      return;
-    }
-    const tile = earthTiles(state)[idxOn(state, EARTH, x, y)];
-    if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
-    return;
-  }
+  // 空手不该走到这里（调用方只在有笔刷时叫 onGodClick）；真到了就当无事发生，
+  // 别把「先挑一个笔刷」的报错弹到走子路上。
+  if (godBrush.kind === 'none') return;
 
   godApply(godPaintAt(state, x, y));
 }
@@ -9422,14 +9649,9 @@ function godStrokeBegin(e: PointerEvent): boolean {
     return true;
   }
 
-  /*
-   * 有笔刷时，操控档不给画：那里的一举一动都是"真的走一步"，
-   * 拖过一片就等于替对手改局面。摆放档（`play === null`）才允许笔刷拖动。
-   *
-   * 框选**两种档都允许**：它只选不改，选完要按哪颗批量按钮还是玩家自己决定。
-   */
-  if (godInControl()) return false;
-
+  // 走到这儿说明手上有笔刷（空手在上面的框选分支就返回了）→ 起笔拖动绘制。
+  // G5 之前这里有一道 `if (godInControl()) return false`，那是"操控档不给画"的
+  // 门槛；现在口径统一为"有笔刷 → 落子"，没有这道门了。
   godStroke = { base: state, last: at, cells: new Set(), painted: 0, error: '', pid: e.pointerId };
   /*
    * 抓指针：手指/鼠标划出棋盘边界也还算数，不会拖到一半断掉。
@@ -9838,7 +10060,8 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
 
 const roomChat = createRoomChat({
   getRoom: () => room,
-  getSpeakerName: () => state.players[me()].name,
+  // 上帝模式没有"我" → 退到当前行动方（聊天是房间功能，上帝模式用不到，但别炸）
+  getSpeakerName: () => state.players[me() ?? state.current].name,
   watching,
   isReadingRoom: () => roomPolling.isReading,
   pollRoom,
@@ -10121,17 +10344,12 @@ let searchComposing = false;
 /**
  * 重绘侧栏并把焦点、光标还回搜索框。
  *
- * `act` 决定重画哪一块：产兵列表走正常面板，货架走上帝模式那一份。
+ * 2026-12-14 G4 起货架也是 `renderPanel` 的一支（`godTab === 'shelf'` 时
+ * panelContent 画的是货架），所以这里不分了——都走 renderPanel。
  * 光标一律落在**末尾**——这两个框都是"边打边筛"，没有人在中间插入。
  */
 function repaintSearchPanel(act: string): void {
-  if (act === 'god-search') {
-    // 货架有签名缓存，不清掉的话重画会被跳过，敲字看着像没反应
-    godShelfSig = '';
-    renderGodShelf();
-  } else {
-    keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
-  }
+  keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
 
   const again = sideEl.querySelector<HTMLInputElement>(`[data-act="${act}"]`);
   if (!again) return;
@@ -10483,10 +10701,13 @@ window.addEventListener('error', (e) => {
  */
 function dropStaleSelfControl(): void {
   if (room || spectating()) return;
-  const my = state.aiControl?.[me()];
+  // 上帝模式 spectating() 为 true 已经早退；这里 null 只是类型兜底
+  const seat = me();
+  if (!seat) return;
+  const my = state.aiControl?.[seat];
   if (my !== true) return;
   const next = { ...(state.aiControl ?? {}) };
-  delete next[me()];
+  delete next[seat];
   state.aiControl = Object.keys(next).length > 0 ? next : undefined;
   invalidateAiRun();
   persistMatch();
@@ -10677,6 +10898,9 @@ function openSettings(): void {
     fog: state.fog !== false,
     blackout: hidesTerrainInFog(state.config.expansionIds),
     roomCode: room?.code ?? null,
+    // 上帝模式快捷模式（2026-12-14 从工具栏搬进设置）
+    godMode: state.config.godMode === true,
+    godQuick,
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
@@ -10686,6 +10910,13 @@ function openSettings(): void {
       render();
     },
     setVolume: (volume) => { chimeVolume = volume; },
+    // 上帝模式快捷模式：写入 localStorage，并把工具栏签名作废——
+    // 工具栏里已经不再显示这颗开关，签名作废是为了让按键提示（如果有）跟上
+    setGodQuick: (on) => {
+      saveGodQuick(on);
+      godSig = '';
+      render();
+    },
     onAction: (action) => handleAction(action, document.body),
   });
 }

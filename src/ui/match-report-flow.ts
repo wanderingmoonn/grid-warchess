@@ -14,7 +14,7 @@ export function createMatchReportFlow(deps: {
   getActionHistory: () => { actionLog: LoggedAction[] | null; actionDropped: number };
   isReplaying: () => boolean;
   watching: () => boolean;
-  me: () => PlayerId;
+  me: () => PlayerId | null;
   render: () => void;
   /**
    * 「回路线图」要不要给、点了做什么（2026-12-05 步 4）。
@@ -238,12 +238,20 @@ export function createMatchReportFlow(deps: {
       return;
     }
     /*
+     * 上帝模式没有"我的一方"（`me()` 返回 null，见 main.ts 的 G1）——但上帝模式
+     * 也不判胜负（checkWinner 直接返回 null），所以 `state.winner` 在上帝模式
+     * 永远为假，上面那行就早退了。这里再兜一句，免得哪天"不判胜负"变成了
+     * 可关的开关之后这里下标炸掉。
+     */
+    const seat = me();
+    if (!seat) return;
+    /*
      * 「回路线图」：赢了、而且这一局是路线图上的关才给。
      * `chapterBack` 返回 null 就不显示（自由对局、输了、教程局都会是 null）。
      */
     const back = chapterBack?.() ?? null;
     const next = chapterNext?.() ?? null;
-    openBattleCard(buildBattleCard(state, me(), BUILD_VERSION), document.body, {
+    openBattleCard(buildBattleCard(state, seat, BUILD_VERSION), document.body, {
       onCopied: () => toast('战报文字已复制'),
       ...(back ? { backLabel: back.label, onBack: back.go } : {}),
       ...(next ? { nextLabel: next.label, onNext: next.go } : {}),

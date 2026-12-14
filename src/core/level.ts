@@ -1220,281 +1220,6 @@ const DRAGON_PAINT: Array<[number, number, string]> = (() => {
   return out;
 })();
 
-/**
- * 「潮」系列：三张对称关的生成器（2026-11-18）。
- *
- * 三张关的**地图、玩家兵力、敌人群数完全一样**，只有两群敌人的成分不同。
- * 这样"哪一支更难缠"是可比出来的，而不是各写一张关、各配一套兵再猜。
- *
- * 一群敌人固定是 1 头领 + 3 中坚 + 2 杂兵：
- *   · 影系：影主 + 3 暗影 + 2 蚀影
- *   · 血系：血核 + 3 淤血 + 2 血肉
- *
- * 胜负只认"头领全死"。混编那关两个头领**同属一组**（组内是"且"），
- * 所以必须两个都杀掉——这正是我们想要的；分到两组的话就变成"杀一个就赢"。
- */
-/** 「潮」系列里一队敌人的编制：1 头领 + 2 中坚 + 1 杂兵 */
-const TIDE_SQUAD = {
-  shadow: { boss: 'shadow-lord', mid: 'shade', low: 'shadow-beast' },
-  blood: { boss: 'blood-core', mid: 'blood-pool', low: 'flesh' },
-  bone: { boss: 'bone-unnamed', mid: 'bone-corpse', low: 'bone-skeleton' },
-} as const;
-
-type TideKind = keyof typeof TIDE_SQUAD;
-
-function tideLevel(o: {
-  id: string;
-  name: string;
-  brief: string;
-  groups: TideKind[];
-  leader: string;
-  unit?: string;
-  opening: string;
-  growing: string;
-  down: string;
-}): LevelDef {
-  const squad = TIDE_SQUAD;
-
-  /**
-   * 一群敌人：1 头领 + 2 中坚 + 1 杂兵 = 4 个。
-   *
-   * 为什么是 4 而不是 6：第一版按"1+3+2"配，两群就是 12 个，比改动前的影潮（7 个）
-   * 多了近一倍，AI 打 AI 的结果直接从"玩家能压着打"变成"20 个行动被打穿"。
-   * 编队规模要贴着原来那关走，否则三张关之间能比、但和玩家记忆里的影潮对不上。
-   */
-  const group = (kind: TideKind, y: 'top' | 'bottom') => {
-    const t = squad[kind];
-    const y0 = y === 'top' ? 2 : 15;
-    const dir = y === 'top' ? 1 : -1;
-    return [
-      { type: t.boss, x: 15, y: y0 },
-      { type: t.mid, x: 14, y: y0 + dir },
-      { type: t.mid, x: 16, y: y0 + dir * 2 },
-      { type: t.low, x: 13, y: y0 },
-    ];
-  };
-
-  const kinds = new Set(o.groups);
-  const leaders = [...kinds].map((k) => squad[k].boss);
-
-  return {
-    id: o.id,
-    version: LEVEL_VERSION,
-    /*
-     * 支线关（`side`）：进菜单「关卡」栏里的「黑暗动乱」那一卷，不占主线的位置。
-     * 主线那条线有别人按顺序填，这张塞进去会打乱节奏。
-     */
-    side: true,
-    chapter: '黑暗动乱',
-    name: o.name,
-    brief: `${o.brief}（数值是占位版，先看这一关的节奏对不对。）`,
-    map: {
-      id: `levelmap:${o.id.replace('level:', '')}`,
-      name: o.name,
-      w: 18,
-      h: 18,
-      rows: rowsOf(18, 18, [
-        // 中间一片林子，把两边隔开一点，也给玩家一段可以撤退的路
-        [7, 4, 'f'], [8, 4, 'f'], [7, 5, 'f'], [8, 5, 'f'], [9, 5, 'f'],
-        [8, 12, 'f'], [9, 12, 'f'], [9, 13, 'f'],
-        [4, 9, 'h'], [5, 9, 'h'], [12, 9, 'h'], [13, 9, 'h'],
-      ]),
-      citiesA: [{ x: 1, y: 8 }],
-      // B 席没有城（cityless），这两组都不会用到
-      citiesB: [],
-      source: 'builtin',
-    },
-    /*
-     * B 是没有城的席位：敌人不造兵，只靠"自己长大"（暗影杀人、化血、增生）。
-     * 它也因此不吃"丢城"那套出局判定——兵打光才完。
-     */
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
-    // 第 5 代：玩家得拿得出打得穿 10+ 甲的东西，不然这关只有挨打的份
-    setup: { startEra: 5, firstSide: 'A' },
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        { type: 'tank', x: 4, y: 7 },
-        { type: 'tank', x: 4, y: 10 },
-        { type: 'commando', x: 3, y: 7 },
-        { type: 'commando', x: 3, y: 10 },
-        { type: 'hmg', x: 2, y: 11 },
-        { type: 'crew', x: 2, y: 6 },
-      ],
-      B: [...group(o.groups[0]!, 'top'), ...group(o.groups[1] ?? o.groups[0]!, 'bottom')],
-    },
-    /*
-     * 只认"头领全死"。不要"守住 N 回合"那种保底胜利条件——玩家实际打下来能压着打，
-     * 守满就判赢等于白打（这两版都试过了，见设计文档）。
-     * 混编关两个头领写在同一组里：组内是"且"，所以必须两个都死。
-     */
-    goals: leaders.map((t) => ({
-      kind: 'assassinate' as const,
-      winner: 'A' as const,
-      loser: 'B' as const,
-      unitType: t,
-      label: o.leader,
-      group: 1,
-    })),
-    events: [
-      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'card', title: o.name, text: o.opening }] },
-      { id: 'grows', when: { kind: 'turn', at: 10 }, do: [{ kind: 'card', title: o.name, text: o.growing }] },
-      ...leaders.map((t, i) => ({
-        id: `down-${i}`,
-        when: { kind: 'unitDied' as const, type: t },
-        do: [{ kind: 'card' as const, title: o.name, text: o.down }],
-      })),
-    ],
-  };
-}
-
-/**
- * 「大势」模板：24×24、**玩家双城**、**三队敌人**（2026-11-18）。
- *
- * 为什么另起一个模板而不是把「潮」关拉大：两群敌人只能比"两支谁更强"，
- * 要比"1 系 / 2 系 / 3 系混编"就得三群。地图也跟着放大（18→24）、玩家多一座城
- * （对面三路，一座城的经济撑不住）。
- *
- * 三队各占一条路（上/中/下），玩家两座城一上一下，中间靠机动。
- */
-function tideBigLevel(o: {
-  id: string;
-  name: string;
-  brief: string;
-  groups: [TideKind, TideKind, TideKind];
-  leader: string;
-  opening: string;
-  growing: string;
-  down: string;
-}): LevelDef {
-  /** 一队敌人：头领 + 中坚 + 杂兵，围着锚点摆 */
-  const group = (kind: TideKind, y0: number) => {
-    const t = TIDE_SQUAD[kind];
-    return [
-      { type: t.boss, x: 21, y: y0 },
-      { type: t.mid, x: 20, y: y0 - 1 },
-      { type: t.mid, x: 20, y: y0 + 1 },
-      { type: t.low, x: 22, y: y0 },
-    ];
-  };
-
-  const kinds = new Set(o.groups);
-  const leaders = [...kinds].map((k) => TIDE_SQUAD[k].boss);
-
-  return {
-    id: o.id,
-    version: LEVEL_VERSION,
-    side: true,
-    chapter: '黑暗动乱 · 大势',
-    name: o.name,
-    brief: `${o.brief}（数值是占位版，先看这一关的节奏对不对。）`,
-    map: {
-      id: `levelmap:${o.id.replace('level:', '')}`,
-      name: o.name,
-      w: 24,
-      h: 24,
-      rows: rowsOf(24, 24, [
-        // 上中下三条路各有一段林子和丘陵，给玩家卡位的地方
-        [8, 5, 'f'], [9, 5, 'f'], [8, 6, 'f'], [9, 6, 'f'],
-        [12, 11, 'h'], [13, 11, 'h'], [12, 12, 'h'],
-        [8, 18, 'f'], [9, 18, 'f'], [8, 19, 'f'],
-        [15, 8, 'h'], [16, 8, 'h'],
-        [15, 16, 'h'], [16, 16, 'h'],
-      ]),
-      // 玩家两座城，一上一下——三队敌人从右边三路压过来
-      citiesA: [{ x: 1, y: 4 }, { x: 1, y: 18 }],
-      citiesB: [],
-      source: 'builtin',
-    },
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
-    setup: { startEra: 5, firstSide: 'A' },
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        // 上路
-        { type: 'tank', x: 4, y: 5 },
-        { type: 'commando', x: 5, y: 6 },
-        { type: 'hmg', x: 3, y: 6 },
-        // 中路机动
-        { type: 'tank', x: 5, y: 11 },
-        { type: 'commando', x: 5, y: 12 },
-        // 下路
-        { type: 'tank', x: 4, y: 18 },
-        { type: 'commando', x: 5, y: 17 },
-        { type: 'hmg', x: 3, y: 17 },
-        // 经济
-        { type: 'crew', x: 2, y: 3 },
-        { type: 'crew', x: 2, y: 19 },
-      ],
-      B: [
-        ...group(o.groups[0], 4),
-        ...group(o.groups[1], 12),
-        ...group(o.groups[2], 20),
-      ],
-    },
-    /*
-     * 头领全死才算赢。同系三队只有一个头领兵种（一条目标就够），
-     * 混编时每种头领一条——写在同一组里（组内是"且"），所以必须全清。
-     */
-    goals: leaders.map((t) => ({
-      kind: 'assassinate' as const,
-      winner: 'A' as const,
-      loser: 'B' as const,
-      unitType: t,
-      label: o.leader,
-      group: 1,
-    })),
-    events: [
-      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'card', title: o.name, text: o.opening }] },
-      { id: 'grows', when: { kind: 'turn', at: 12 }, do: [{ kind: 'card', title: o.name, text: o.growing }] },
-      ...leaders.map((t, i) => ({
-        id: `down-${i}`,
-        when: { kind: 'unitDied' as const, type: t },
-        do: [{ kind: 'card' as const, title: o.name, text: o.down }],
-      })),
-    ],
-  };
-}
-
-/**
- * 「满潮」的地形：一条竖河把战场切成两半，只有两处渡口。
- *
- * 为什么给两个玩家一条河：同盟最怕"各打各的"，河把战场逼成两条战线，
- * 两个人必须先商量"谁守上渡口、谁守下渡口"，不然总有一边被穿过去。
- */
-function fullTidePaint(): Array<[number, number, string]> {
-  const paint: Array<[number, number, string]> = [];
-  const crossings = new Set([9, 10, 22, 23]);
-  for (let y = 0; y < 32; y += 1) {
-    const ch = crossings.has(y) ? '=' : '~';
-    paint.push([14, y, ch], [15, y, ch]);
-  }
-  // 东岸的山：分割出三条走廊，避免"一马平川"
-  for (const [x, y] of [
-    [24, 3], [25, 3], [24, 4], [30, 4], [30, 5], [24, 11], [25, 11],
-    [24, 12], [30, 19], [30, 20], [25, 27], [24, 27], [24, 28], [30, 27],
-  ] as const) {
-    paint.push([x, y, '^']);
-  }
-  // 西岸（玩家侧）的林子和丘陵：给防守方一点遮蔽和卡位
-  for (const [x, y] of [
-    [7, 3], [8, 3], [7, 4], [9, 10], [10, 10], [8, 11], [7, 20], [8, 20], [9, 21],
-    [10, 30], [11, 30], [8, 31], [12, 15], [12, 16],
-  ] as const) {
-    paint.push([x, y, 'f']);
-  }
-  for (const [x, y] of [
-    [6, 12], [7, 12], [11, 6], [11, 7], [6, 18], [10, 25], [11, 26],
-  ] as const) {
-    paint.push([x, y, 'h']);
-  }
-  // 东岸的沼泽：飞行单位不怕，地面单位得绕
-  for (const [x, y] of [[20, 8], [21, 9], [20, 23], [21, 24], [22, 15]] as const) {
-    paint.push([x, y, 'w']);
-  }
-  return paint;
-}
-
 /* ══════════════════════════════════════════════════════════════════
  * 「骨海」：64×64 的程序化地形
  *
@@ -2574,320 +2299,6 @@ export const LEVELS: LevelDef[] = [
     ],
   },
 
-  /* ── 玩家关 6：黑暗动乱（剧情 / 限时）────────────────────────── */
-  {
-    id: 'level:dark-turmoil',
-    version: LEVEL_VERSION,
-    // 2026-11-18：从「编辑器」栏挪到「支线」——它是剧情关，不是编辑器示例
-    side: true,
-    chapter: '黑暗动乱',
-    name: '黑暗动乱',
-    brief:
-      '16×16。尸骸仙帝在沉眠地苟延残喘，寿元将尽。在它把天地吃干之前杀掉它——或者，等它自己老死。' +
-      '（数值是占位版，先看循环能不能跑。）',
-    map: {
-      id: 'levelmap:dark-turmoil',
-      name: '黑暗动乱',
-      w: 16,
-      h: 16,
-      rows: rowsOf(16, 16, [
-        [5, 5, 'f'], [6, 5, 'f'], [5, 6, 'f'], [6, 6, 'f'],
-        [10, 9, 'f'], [11, 9, 'f'], [10, 10, 'f'],
-        [7, 2, 'h'], [8, 2, 'h'], [7, 3, 'h'],
-        [3, 12, 'h'], [4, 12, 'h'],
-      ]),
-      citiesA: [{ x: 1, y: 7 }],
-      // B 席没有城（cityless），这两组都不会用到
-      citiesB: [],
-      source: 'builtin',
-    },
-    /*
-     * B 是**没有城的席位**：仙帝的军团没有产线，全靠开局摆上去的那几个。
-     * 它也因此不吃"丢城"那套出局判定——兵打光就完。
-     */
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
-    setup: { startEra: 2, firstSide: 'A' },
-    // 这一关讲的是修真包的事，两个包都必须开
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        { type: 'qi-cultivator', x: 2, y: 6 },
-        { type: 'qi-cultivator', x: 2, y: 8 },
-        { type: 'sword-cultivator', x: 3, y: 7 },
-        { type: 'body-cultivator', x: 3, y: 9 },
-        { type: 'cultivation-servant', x: 1, y: 10 },
-      ],
-      B: [
-        { type: 'corpse-emperor', x: 12, y: 5 },
-        { type: 'slumber-site', x: 12, y: 7 },
-        // 两具"应急食品"：仙帝饿起来会先吃它们，玩家能亲眼看到这一幕
-        { type: 'qi-cultivator', x: 11, y: 6 },
-        { type: 'qi-cultivator', x: 13, y: 6 },
-      ],
-    },
-    /*
-     * 两条判据顺序很关键：
-     *   1. 仙帝没了（被打死，或者老死）→ 玩家赢。**老死也算赢**，这是这一关的核心张力：
-     *      你可以不打，但你得熬得住它出山吃人。
-     *   2. 它撑到第 60 次行动 → 它赢（不能无限拖）。
-     */
-    goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
-      { kind: 'survive', seat: 'B', untilTurn: 60, group: 2 },
-    ],
-    events: [
-      {
-        id: 'wake',
-        when: { kind: 'turn', at: 1 },
-        do: [
-          { kind: 'card', title: '黑暗动乱', text: '沉眠地的白骨又动了一下。它在数这个天地间还剩多少活物。' },
-        ],
-      },
-      {
-        id: 'devour-warning',
-        when: { kind: 'turn', at: 6 },
-        do: [{ kind: 'card', title: '黑暗动乱', text: '仙帝的呼吸越来越重——它快饿死了，而它带来的那两个"侍从"正站在它身边。' }],
-      },
-      {
-        id: 'emperor-down',
-        when: { kind: 'unitDied', type: 'corpse-emperor' },
-        do: [{ kind: 'card', title: '黑暗动乱', text: '尸骸散落一地。天地间忽然安静下来，只剩下风声。' }],
-      },
-    ],
-  },
-
-  /* ── 支线 1~3：三张对称关（影 / 血 / 混编）─────────────────────
-   *
-   * 为什么要做成**对称**的三张：这一套敌人（影系、血系）都是"越打越多"的设计，
-   * 强度到底合不合适，只跑空场看不出来。三张关的地图、玩家兵力、敌人**群数**
-   * 完全一样，只有两群敌人的成分不同：
-   *
-   *   影潮 = 影 + 影      血潮 = 血 + 血      浊潮 = 影 + 血
-   *
-   * 同一张图、同一批玩家兵，打三遍就能对照出"哪一支更难缠"，
-   * 而且不用改任何别的东西。等数值定下来，这三张关可以只留一张。
-   */
-  tideLevel({
-    id: 'level:shadow-tide',
-    name: '影潮',
-    brief:
-      '18×18。两团影主在远处的黑暗里醒来，它们会自己长大：影主定期分裂出暗影，' +
-      '暗影杀掉的每一个兵都会变成蚀影。**把两个影主都杀掉**，影潮才会退。',
-    groups: ['shadow', 'shadow'],
-    leader: '影主',
-    unit: 'shadow-lord',
-    opening: '远处的黑先动了。那不是夜——那是影潮。',
-    growing: '它们比开战时更多了。你打死的每一个，都会站起来。',
-    down: '一团影主散开了。剩下的那片黑，收得更紧了。',
-  }),
-  tideLevel({
-    id: 'level:blood-tide',
-    name: '血潮',
-    brief:
-      '18×18。两团血肉结晶在远处鼓胀：血核每回合自愈，满血就剥出新的血肉；' +
-      '每一具被它们打死的尸体都会重新站起来。**把两个血核都杀掉**，血潮才会干。',
-    groups: ['blood', 'blood'],
-    leader: '血核',
-    unit: 'blood-core',
-    opening: '风里有股铁锈味。地上的血在往一处聚。',
-    growing: '它们比开战时更多了。你流出来的每一滴，都成了它们。',
-    down: '一颗血核塌了。血还在流，但慢了。',
-  }),
-  tideLevel({
-    id: 'level:mixed-tide',
-    name: '浊潮',
-    brief:
-      '18×18。一边是影，一边是血——两种"会自己长大"的东西撞在同一片地上。' +
-      '**把影主和血核都杀掉**，这一夜才算过去。',
-    groups: ['shadow', 'blood'],
-    leader: '影主 / 血核',
-    unit: undefined,
-    opening: '一边在暗，一边在红。它们不是一伙的，但它们都在往你这边来。',
-    growing: '影在长，血也在长。你打死的每一个，都会换个样子站起来。',
-    down: '一头栽下去了。另一边的呼吸，变得更响。',
-  }),
-
-  /* ── 大势 1~5：24×24、玩家双城、三队敌人 ────────────────────────
-   *
-   * 三队分别占上/中/下三条路。五张关的**玩家兵力、地图、群数完全相同**，
-   * 只有三队的成分不同，所以"1 系 → 2 系 → 3 系混编"是能一条线比下来的：
-   *
-   *   三影 / 三血 / 三骨   ← 单系基线
-   *   影血               ← 两系
-   *   影血骨             ← 三系全上
-   */
-  tideBigLevel({
-    id: 'level:tide-all-shadow',
-    name: '三影',
-    brief:
-      '24×24，你有两座城，对面三条路各压来一队影。纯影系的基线：看它把三条路铺满要多久。',
-    groups: ['shadow', 'shadow', 'shadow'],
-    leader: '影主',
-    opening: '三条路上，黑一起涌过来了。',
-    growing: '影在复制自己。你杀掉的，正站在你面前。',
-    down: '一个影主散了。另外两片黑没有回头。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-all-blood',
-    name: '三血',
-    brief:
-      '24×24，双城对三条路上的三队血肉。纯血系的基线：它们不会追你，但你也杀不干净。',
-    groups: ['blood', 'blood', 'blood'],
-    leader: '血核',
-    opening: '三条路上的土都湿了，腥味从三个方向来。',
-    growing: '血越铺越厚。你打出去的每一刀都在喂它。',
-    down: '一颗血核塌了。地上的血还在往别处流。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-all-bone',
-    name: '三骨',
-    brief:
-      '24×24，双城对三条路上的三队枯骨。骨系不吃人，它**拼人**：骨头会吞掉血肉和暗影，长成更麻烦的东西。',
-    groups: ['bone', 'bone', 'bone'],
-    leader: '不详',
-    opening: '三条路上响起了骨头摩擦的声音。',
-    growing: '它们开始互相拼了。你打碎的每一块，都会去找下一块。',
-    down: '一具"不详"散了。地上散落的骨、血、影，正各自爬起来。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-shadow-blood',
-    name: '影血',
-    brief:
-      '24×24，双城对三队敌人：两路影、一路血。两系混编——影会再生，血会吸血，看它们怎么互相掩护。',
-    groups: ['shadow', 'shadow', 'blood'],
-    leader: '影主 / 血核',
-    opening: '一边是黑，一边是红，中间那道最安静。',
-    growing: '影在长，血也在长。它们不打起来，只一起朝你来。',
-    down: '一队倒了。另外两队的呼吸没变。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-three',
-    name: '影血骨',
-    brief:
-      '24×24，双城对**三系全上**。骨的零件会变成血、血会被骨吞掉长成骨——这是这套设计最极端的形状。',
-    groups: ['shadow', 'blood', 'bone'],
-    leader: '影主 / 血核 / 不详',
-    opening: '上、中、下三条路，三种东西同时醒了。',
-    growing: '它们开始交换零件了。你已经分不清哪一摊是哪一系。',
-    down: '一路清空了。另外两路，正把它剩下的东西捡走。',
-  }),
-
-  /*
-   * ── 满潮：32×32、两座城、三家（两个真人同盟 vs 全系列诡异）──────────
-   *
-   * 这是给"两个人一起打"用的：A/B 是同盟的两座城（各在北岸 / 南岸），
-   * C 是同一条河北岸……不，是**南岸**的荒野，铺满了三系 + 三个零散的东西。
-   * 河把两边隔开，只有两处渡口，所以"谁守哪一段、什么时候过河"是两个人要商量的事。
-   */
-  {
-    id: 'level:full-tide',
-    version: LEVEL_VERSION,
-    side: true,
-    chapter: '黑暗动乱 · 大势',
-    name: '满潮',
-    brief:
-      '32×32，两座城（A / B 同盟）对**全系列诡异**：影、血、骨三支 + 黑茧、黑蝗、诡异。' +
-      '一条河隔开两岸，只有两处渡口。把影主、血核、不详三个头都砍掉就算赢，' +
-      '但在这之前它们会一直往外长。（数值是占位版。）',
-    map: {
-      id: 'levelmap:full-tide',
-      name: '满潮',
-      w: 32,
-      h: 32,
-      rows: rowsOf(32, 32, fullTidePaint()),
-      citiesA: [{ x: 2, y: 6 }],
-      citiesB: [{ x: 2, y: 24 }],
-      source: 'builtin',
-    },
-    seats: {
-      count: 3,
-      ai: ['C'],
-      cityless: ['C'],
-      // A 和 B 是同盟：不能互打、可以穿过对方的兵，胜负按队算
-      teams: [['A', 'B'], ['C']],
-    },
-    setup: { startEra: 5, firstSide: 'A' },
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        { type: 'tank', x: 5, y: 5 },
-        { type: 'tank', x: 5, y: 8 },
-        { type: 'commando', x: 4, y: 6 },
-        { type: 'commando', x: 4, y: 9 },
-        { type: 'hmg', x: 3, y: 8 },
-        { type: 'crew', x: 3, y: 4 },
-      ],
-      B: [
-        { type: 'tank', x: 5, y: 23 },
-        { type: 'tank', x: 5, y: 26 },
-        { type: 'commando', x: 4, y: 24 },
-        { type: 'commando', x: 4, y: 27 },
-        { type: 'hmg', x: 3, y: 25 },
-        { type: 'crew', x: 3, y: 28 },
-      ],
-      C: [
-        // 影
-        { type: 'shadow-lord', x: 28, y: 6 },
-        { type: 'shade', x: 27, y: 7 },
-        { type: 'shade', x: 29, y: 7 },
-        { type: 'shadow-beast', x: 27, y: 6 },
-        // 血
-        { type: 'blood-core', x: 28, y: 16 },
-        { type: 'blood-pool', x: 27, y: 17 },
-        { type: 'blood-pool', x: 29, y: 17 },
-        { type: 'flesh', x: 27, y: 16 },
-        // 骨
-        { type: 'bone-unnamed', x: 28, y: 26 },
-        { type: 'bone-corpse', x: 27, y: 25 },
-        { type: 'bone-skeleton', x: 29, y: 25 },
-        // 不成系的三个
-        { type: 'black-cocoon', x: 30, y: 11 },
-        { type: 'black-locust', x: 29, y: 12 },
-        { type: 'black-locust', x: 29, y: 13 },
-        { type: 'unnamable', x: 26, y: 21 },
-        // 仆从：会占城的东西。带两个是为了让「断传承」在实战里看得见
-        { type: 'bronze-guard', x: 20, y: 10 },
-        { type: 'bronze-guard', x: 20, y: 22 },
-        { type: 'shadow-guard', x: 18, y: 6 },
-        { type: 'horn-guard', x: 19, y: 16 },
-        // 仆系：会造兵、会拉人、会（带毒地）治疗
-        { type: 'puppet-master', x: 22, y: 13 },
-        { type: 'soul-hooker', x: 19, y: 25 },
-        { type: 'blood-medic', x: 22, y: 8 },
-        // 裔系：仙帝的直系——看到弱城会撤
-        { type: 'offspring', x: 24, y: 20 },
-        { type: 'descendant', x: 25, y: 9 },
-        { type: 'kindred', x: 23, y: 26 },
-      ],
-    },
-    /*
-     * 三个头都死才算赢——写在同一组里（组内是"且"）。
-     * C 没有城，兵打光本来也会出局，所以"清剿干净"是另一条路。
-     */
-    goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'shadow-lord', label: '影主', group: 1 },
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'blood-core', label: '血核', group: 1 },
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'bone-unnamed', label: '不详', group: 1 },
-    ],
-    events: [
-      {
-        id: 'opens',
-        when: { kind: 'turn', at: 1 },
-        do: [{ kind: 'card', title: '满潮', text: '河对岸开始动了。不是一支，是整片。' }],
-      },
-      {
-        id: 'grows',
-        when: { kind: 'turn', at: 14 },
-        do: [{ kind: 'card', title: '满潮', text: '它们已经过了河。你们得决定谁守哪一段。' }],
-      },
-      {
-        id: 'one-down',
-        when: { kind: 'unitDied', type: 'bone-unnamed' },
-        do: [{ kind: 'card', title: '满潮', text: '那具拼起来的东西散了。地上的零件还在动。' }],
-      },
-    ],
-  },
-
   /*
    * ── 骨海：64×64、两人合作、八座城 ────────────────────────────────
    *
@@ -2995,28 +2406,32 @@ export const LEVELS: LevelDef[] = [
         when: { kind: 'turn', at: 1 },
         do: [
           { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 28, y1: 63 }, turns: 15 },
-          { kind: 'card', title: '帝骸渡', text: '还有一点光。趁它还在，把家看好——河那边，从来就看不清楚。' },
-        ],
-      },
-      {
-        id: 'opens',
-        when: { kind: 'turn', at: 1 },
-        do: [{ kind: 'card', title: '帝骸渡', text: '海那边很安静。安静得不像有活物。' }],
-      },
-      {
-        /*
-         * 这件事必须在开局就说：他倒下了还会从东南角的罐子里爬回来，
-         * 一次比一次薄。不说的话玩家会以为"打一次就完了"，然后被第二次吓一跳。
-         */
-        id: 'urn-hint',
-        when: { kind: 'turn', at: 2 },
-        do: [
+          /*
+           * 开场**只弹这一张**（2026-12-14）。
+           *
+           * 原来第 1 手同时挂了两张卡（这条 + `opens`），玩家一进关就是"关一个、
+           * 又一个"，而且第二张和这一张说的是同一件事（"那边看不清楚"）。
+           * 两句合成一句，`opens` 删掉。
+           */
           {
             kind: 'card',
             title: '帝骸渡',
-            text: '他倒下不是结束——东南角有一只罐子，里面还留着一份他自己。想让他真的死，先砸了那只罐子。',
+            text: '还有一点光。趁它还在，把家看好——海那边很安静，安静得不像有活物。',
           },
         ],
+      },
+      {
+        /*
+         * 罐子这件事**只说一句，不弹卡**（2026-12-14 用户定：第 2 手的弹卡去掉）。
+         *
+         * 罐子只是**可选**的一条捷径：砸了它，仙帝少回来几次；不砸，硬耗也行
+         * （血量上限每复活一次减半，薄到 200 以下就站不起来了）。
+         * 一个"可选项"不值得在第 2 手拦一次屏——玩家想找就找得到，
+         * 罐子复活时战报里也会自己说"他又站起来了，比上一次更薄"。
+         */
+        id: 'urn-hint',
+        when: { kind: 'turn', at: 2 },
+        do: [{ kind: 'log', text: '东南角那只罐子里，还留着一份他自己。' }],
       },
       {
         /*
@@ -3027,17 +2442,24 @@ export const LEVELS: LevelDef[] = [
          *
          * 用 `>=` 而不是 `=`：万一某次结算没跑到（动作被拒之类），
          * `=` 会让这一刻永久错过且不报错。
+         *
+         * ── 2026-12-14 用户定：**这一条要弹卡**，但只说四个字 ──────────
+         *
+         * 这是整张图上唯一一个"规则真的变了"的瞬间（视野从亮变黑），
+         * 值得拦一下。之前那段"刚才还看得清的地方，现在只剩下记忆"是我写的
+         * 抒情，玩家看两遍就烦——按用户要求砍成一句。
          */
         id: 'dark-closing',
         when: { kind: 'turn', at: 16 },
-        do: [{ kind: 'card', title: '帝骸渡', text: '黑暗正在笼罩。刚才还看得清的地方，现在只剩下记忆——而记忆也不总是靠得住。' }],
+        do: [{ kind: 'card', title: '帝骸渡', text: '黑暗正在笼罩。' }],
       },
       {
-        id: 'cross',
-        when: { kind: 'turn', at: 10 },
-        do: [{ kind: 'card', title: '帝骸渡', text: '三条堤坝都在退潮时露出来——它们也知道。' }],
-      },
-      {
+        /*
+         * 仙帝倒下。
+         *
+         * **这条会触发很多次**（罐子每把他拉回来一次，他就得再倒一次），
+         * 所以短：只说"罐子还开着"，罐子是什么在 `urn-hint` 的战报里说过一次了。
+         */
         id: 'down',
         when: { kind: 'unitDied', type: 'corpse-emperor' },
         do: [{ kind: 'card', title: '帝骸渡', text: '他倒下了。但海那边，罐子还开着。' }],

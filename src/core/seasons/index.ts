@@ -15,9 +15,9 @@ import { boardIdOf, EARTH } from '../board.ts';
 import type { Expansion, RangeCtx, TurnEndCtx, VisionCtx } from '../expansions.ts';
 import { activeExpansions } from '../expansions.ts';
 import { isNaval, SEASON_TURNS } from './climate.ts';
-import { climateAt, latitudeOf, stepClimateField, windAt } from './field.ts';
+import { climateAt, coriolisOf, latitudeLabel, latitudeOf, latitudeSwingOf, latitudeTempOf, stepClimateField, windAt } from './field.ts';
 import { effectAt, effectOfUnit } from './effect.ts';
-import { climateOverlayCells, seasonLabel, weatherBlock, windGlyphCells } from './view.ts';
+import { climateOverlayCells, seasonLabel, weatherBlock, windArrowCells } from './view.ts';
 import { seatsOf } from '../types.ts';
 import type { GameState, Unit } from '../types.ts';
 
@@ -64,6 +64,13 @@ export function weatherUpkeepHpLoss(maxHp: number, ratio = 0.1): number {
   return Math.max(1, Math.min(WEATHER_UPKEEP_HP_CAP, Math.round(maxHp * ratio)));
 }
 
+/** 把 0.1°C 的整数写成 `+18.0°C` / `−4.5°C`。只给顶栏提示用。 */
+function fmtSigned(tenths: number): string {
+  const sign = tenths < 0 ? '−' : '+';
+  const abs = Math.abs(tenths);
+  return `${sign}${Math.floor(abs / 10)}.${abs % 10}°C`;
+}
+
 export const SEASONS: Expansion = {
   id: 'seasons',
   name: '季节与气候',
@@ -72,16 +79,18 @@ export const SEASONS: Expansion = {
     '春夏秋冬每 10 回合轮换，但<b>换季不是跳变</b>：气温沿着一条连续的年曲线走，'
     + '从仲春 15°C 匀速升到仲夏 34°C、再落到仲冬 −6.5°C，一回合只走两度多；'
     + '水比热大，所以海水的升降永远比陆地慢半拍。'
-    + '<b>每张图有自己的气候带</b>：地图种子决定整年偏冷还是偏暖（±5.5°C），顶栏写着"偏北/偏南"，'
-    + '偏北的图冬天连平原都会进严冬。'
-    + '每格有气温、湿度与风：气温由季节基准、海陆年温差与地形海拔决定；湿度靠蒸发注入、'
+    + '<b>每张图有自己的纬度</b>：地图种子决定它在北纬 60° 到南纬 60° 之间的哪一条带上，'
+    + '顶栏写着「N34°」「S18°」或「0°」。<b>越靠赤道越热、也越没有冬天</b>：'
+    + '赤道附近全年基准 +18°C，一年到头只差几个度；往两极走基准掉下来，冬夏却拉得越来越开'
+    + '（60° 的年温差是赤道的四倍多）。'
+    + '每格有气温、湿度与风：气温由纬度、季节基准、海陆年温差与地形海拔决定；湿度靠蒸发注入、'
     + '随风吹、过饱和就下雨——<b>雨带会跟着风挪</b>，一场雨能从海上飘到内陆。'
     + '风往一处挤的地方空气被抬起来、更容易饱和，于是先下雨；风散开的地方反过来，天更晴。'
     + '所以雨是<b>沿风场排成的一条条带</b>，不是随机撒的斑点。'
     + '风是气压差吹出来的：冷处压高、暖处压低，所以山脚海边天生有风；再叠一层四季各不相同的'
     + '<b>主导风</b>（春西、夏南、秋东、冬北，四季两两相对），以及每两回合换一档的阵风。'
-    + '风还会被<b>地转偏向力</b>拧一个角度：偏北的图逆时针、偏南的顺时针、正中间不偏'
-    + '（同一个种子既决定这张图冷不冷，也决定它的气旋往哪边转）。'
+    + '风还会被<b>地转偏向力</b>拧一个角度：北半球逆时针、南半球顺时针，赤道上不偏，'
+    + '越往两极拧得越狠（按纬度的正弦算）。'
     + '<b>风暴要雨大风也大</b>：外海的大雨配上够强的风才算风暴，所以它总在阵风那几天出现，'
     + '平时海面只是阴天。'
     + '这些驱动一起给出一个**徽标**（严冬 / 寒冷 / 温和 / 大风 / 湿热 …），但徽标只是挑一个最显眼的讲，'
@@ -340,20 +349,26 @@ export const SEASONS: Expansion = {
         },
       ];
       /*
-       * 气候带：地图种子决定这张图整年偏冷还是偏暖（±5.5°C）。
+       * 纬度：地图种子决定这张图在赤道附近还是靠极地（−60°~+60°）。
        *
-       * 不写出来的话，玩家只会觉得"这局怎么这么冷"，猜不到是地图本身如此。
-       * 只在不冷不热的中段图才不显示——那才是"标准气候"，没什么好说的。
+       * 2026-12-14 从"偏南/偏北"改成真度数（用户定的），因为纬度现在不只影响
+       * 冷热——年温差和地转偏向力也按它算，玩家该知道自己在哪一条带上。
+       * 显示成 `N34°` / `S18°` / `0°`（零度也带度号）。
+       *
+       * 提示里把"它到底改变了什么"写全：只有年均温的话，玩家会以为
+       * 北纬 60° 只是"冷 10 度"，其实那里冬天长得吓人。
        */
       const lat = latitudeOf(state.seed);
-      if (Math.abs(lat) >= 30) {
-        const c = (Math.abs(lat) / 10).toFixed(1);
-        out.push({
-          id: 'seasons-latitude',
-          text: lat > 0 ? '偏南' : '偏北',
-          hint: `这张图的基准温度 ${lat > 0 ? '+' : '−'}${c}°C：由地图种子决定，整年一起平移`,
-        });
-      }
+      const north = lat > 0;
+      out.push({
+        id: 'seasons-latitude',
+        text: latitudeLabel(lat),
+        hint:
+          `${north ? '北纬' : lat < 0 ? '南纬' : '赤道'} ${Math.abs(Math.round(lat))}°：`
+          + `全年基准 ${fmtSigned(latitudeTempOf(lat))}，`
+          + `冬夏温差 ×${latitudeSwingOf(lat).toFixed(2)}`
+          + (Math.abs(lat) >= 30 ? `，风每步偏转 ${Math.abs(coriolisOf(state.seed))}‰` : ''),
+      });
       return out;
     },
     boardViews: () => [
@@ -367,8 +382,12 @@ export const SEASONS: Expansion = {
          * 气候按同一组坐标糊上去（玩家一眼就知道串台了，还会以为站上在下雨）。
          */
         cells: ({ state, board }) => ((board ?? EARTH) === EARTH ? climateOverlayCells(state) : []),
-        // 箭头只画大风区（见 windGlyphCells）：平时一格都没有，刮风季也不会糊成一片
-        glyph: ({ state, board }) => ((board ?? EARTH) === EARTH ? windGlyphCells(state) : []),
+        /*
+         * 风向只画大风区（见 windArrowCells），而且走 `arrows` 不给字符：
+         * 方向是数据，界面按相机旋转去画——走 `glyph` 的话箭头朝向是死的，
+         * 视角一转就和地形对不上。
+         */
+        arrows: ({ state, board }) => ((board ?? EARTH) === EARTH ? windArrowCells(state) : []),
       },
     ],
   },

@@ -9,7 +9,7 @@
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { abilityById, abilityNames } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
-import { adjacentRequirementText, heightOfTerrain, nearSpecText, splashRadiusOf, splashRatioOf } from './rules.ts';
+import { adjacentRequirementText, heightOfTerrain, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
 import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
@@ -157,17 +157,6 @@ export function describeUnit(
 
   /*
    * ── 「特殊能力」总览 + 每条说明 ────────────────────────────────
-   *
-   * 2026-12-01 一度删掉过，**又加回来了**（作者原话："最方便的观看地方还是这里，
-   * 不然还要去看规则书，来回翻找不好"）。
-   *
-   * 删的理由是"上方技能按钮已经写过了"。但实际上：
-   *   · 按钮只管**可点的技能**，被动能力（加速衰老、断传承、痴愚）根本没按钮；
-   *   · 按钮的说明在 `title` 里，要**悬停**才看得到，手机上等于没有；
-   *   · 玩家想知道"这东西还有什么本事"，最顺的地方就是这一屏文字。
-   *
-   * 挤占该看信息的问题改在别处解决了：**扩展补的行排在最前面**
-   * （见 `ui/panel.ts` 的 `notesBlock`），所以暗影领域、暗蚀那些不会被压下去。
    */
   const names = abilityNames(def);
   if (names.length > 0) {
@@ -264,36 +253,6 @@ export function describeUnit(
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
-  /*
-   * 溅射：**必须按"现在这一发"的半径和比例写**，不能照兵种表写死。
-   *
-   * 两样都会被改：
-   *   · 半径 —— 扩展按境界给（修士），兵种表里根本没有 `splash`；
-   *   · 比例 —— 单位自己的 `custom.splashRatio`（`splashRatioOf`）。
-   *
-   * 侧栏要是照兵种表印，玩家看到的就是一句谎话，所以 `smoke-dom.ts` 有一条
-   * "溅射兵的面板写的是'现在这一发'的半径和比例"钉着这件事。
-   *
-   * ── 和属性行有点重复，这条重复是**故意的**（2026-12-01）────────
-   *
-   * 属性行有「溅射 1」，这里又写"主目标 1 格内各吃 50%"。
-   * 一开始我按"重复"把它删了，结果 `smoke-dom.ts` 那条
-   * "溅射兵的面板写的是'现在这一发'的半径和比例"立刻红——
-   * 因为比例（那 50% / 30%）只有这里才有，属性行只写半径。
-   *
-   * 折中过"只在比例非默认时才说"，同样不对：玩家看不到"默认是 50%"
-   * 这件事，也没法确认扩展有没有改过它。**宁可多一行，不能少一个数**。
-   */
-  const baseSplash = def.splash ?? 0;
-  const radius = unit ? splashRadiusOf(s, unit) : baseSplash;
-  const ratio = unit ? splashRatioOf(unit) : CONFIG.splashRatio;
-  if (baseSplash > 0 || radius > 0) {
-    lines.push(
-      radius > 0
-        ? `溅射：主目标 ${radius} 格内的敌人各吃 ${Math.round(ratio * 100)}% 伤害（不打自己人）`
-        : '溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）',
-    );
-  }
   // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
   const hold = holdOf(def);
   if (hold) {

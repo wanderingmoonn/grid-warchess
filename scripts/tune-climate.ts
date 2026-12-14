@@ -23,6 +23,23 @@
  * 有些格子物理上就**不该**和原表一致，比如原表里"山地·近岸·夏 = 雷暴"，
  * 但山地夏天只有 16°C，打不了雷——新模型给"浓雾"更合理。
  * 所以脚本会把这些格子单独列出来，让人判断是"参数没调好"还是"表该改"。
+ *
+ * ── 2026-12-14：气温改成按海拔算，这张参考表又老了一截 ──────
+ *
+ * 原来每类地形有一个手写的温差（沙丘 +4°C、森林 −2.5°C…），现在气温只由
+ * 核心的 `terrainHeightOf` × −3.4°C/层 决定。于是：
+ *   · 森林高 0 层，跟平原同温（以前它被人为压低 2.5°C）；
+ *   · 沙丘高 1 层，跟丘陵同温（以前它被人为抬高 4°C）。
+ * 这两处**会让匹配率掉一两格**，而且是设计上要的——参考表本身是旧模型的产物，
+ * 别为了把它顶回去而给森林/沙丘加回特例。
+ *
+ * ── 同一天更晚：气温还开始受纬度影响 ─────────────────────
+ *
+ * 参考表是在**没有纬度**这个概念的时代做的。现在同一条地形在不同纬度上
+ * 温度完全不一样（赤道高山 22°C、南纬 60° 高山 −27°C），所以这张表只能
+ * 对**某一个纬度**有效。扫参固定用 `LAT_TUNE = 30`（+6°C 偏移，大致是当年的
+ * 平均感受）；换到赤道，整张表会整体偏热，匹配率塌到个位数——那不是调参
+ * 能修的，是基准选错了。**匹配率掉到这里就别再当 KPI 用了。**
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +49,7 @@ import {
   TUNING,
   climateAt,
   formatTemp,
+  latitudeOf,
   stepClimateField,
   tempAt,
   wetAt,
@@ -125,7 +143,19 @@ interface MiniState {
   config: { expansionIds: string[] };
   unitTypes: Record<string, unknown>;
   players: Record<string, { gold: number; res: Record<string, number> }>;
+  /**
+   * 纬度（2026-12-14 起温度按它算）。
+   *
+   * 这张参考表是**旧模型**（没有纬度这个概念）的产物，所以扫参要一个
+   * **中立纬度**：`LAT_TUNE = 30` 时年均温偏移是 +6°C，大致是那张表当年的
+   * 平均感受。用 0°（赤道，+12°C）会让整张参考表整体偏热、匹配率塌到 8%，
+   * 那不是调参能修的，是基准选错了。
+   */
+  seed: number;
 }
+
+/** 扫参用的中立纬度：找一个 30° 附近的种子（见 `MiniState.seed` 的注释） */
+const LAT_TUNE = 30;
 
 /**
  * 造一个只够跑气候场的小局面。
@@ -173,7 +203,30 @@ function makeScene(terrain: string, coast: Coast): MiniState {
     config: { expansionIds: ['seasons'] },
     unitTypes: {},
     players: { A: { gold: 0, res: {} }, B: { gold: 0, res: {} } },
+    seed: seedForLatitude(LAT_TUNE),
   };
+}
+
+/**
+ * 找一个落在指定纬度上的种子。
+ *
+ * 没有"纬度 → 种子"的逆函数（`latitudeOf` 是散列），所以扫一遍取最近的那个。
+ * 只跑一次，结果存起来——扫参要调 `makeScene` 几十轮，不该每轮都扫 2000 次。
+ */
+let seedCache: { lat: number; seed: number } | undefined;
+function seedForLatitude(lat: number): number {
+  if (seedCache?.lat === lat) return seedCache.seed;
+  let bestSeed = 1;
+  let bestErr = Infinity;
+  for (let seed = 1; seed <= 2000; seed++) {
+    const err = Math.abs(Math.abs(latitudeOf(seed)) - lat);
+    if (err < bestErr) {
+      bestErr = err;
+      bestSeed = seed;
+    }
+  }
+  seedCache = { lat, seed: bestSeed };
+  return bestSeed;
 }
 
 /**

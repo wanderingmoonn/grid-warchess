@@ -17,10 +17,12 @@ export function createSideDrawer(deps: {
     replaying: boolean;
     moveAvailable: boolean;
     attackAvailable: boolean;
+    /** 上帝模式的侧栏标签页（G4，2026-12-14）：非上帝模式是 undefined */
+    godTab?: 'panel' | 'shelf' | 'world';
   };
   selectedUnit: (state: GameState) => Unit | undefined;
   selectedCity: (state: GameState) => City | undefined;
-  me: () => PlayerId;
+  me: () => PlayerId | null;
   myTurn: () => boolean;
   watching: () => boolean;
   godMode: () => boolean;
@@ -157,26 +159,44 @@ export function createSideDrawer(deps: {
   }
 
   function updateDrawer(view: PlayerView): void {
-    const { state, starOpen, selectedKind, camp, replaying, moveAvailable, attackAvailable } = getDrawerState();
+    const { state, starOpen, selectedKind, camp, replaying, moveAvailable, attackAvailable, godTab } = getDrawerState();
     const unit = selectedUnit(view.state);
     const city = selectedCity(view.state);
-    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
+    const godShelf = godMode() && godTab === 'shelf';
+    const godWorld = godMode() && godTab === 'world';
+    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : godWorld ? '世界修改' : '战场概览';
+    /*
+     * 2026-12-14 G4：`godMode()` 不再**无条件**短路成 'god'。
+     *
+     * 以前上帝模式永远 `data-context='god'` → 侧栏是一直展开的浮层；而且那时
+     * 侧栏被 `renderGodShelf` 整块替换，右下角三颗按钮（阵营/战报/说明）
+     * 点下去要开的卡不在 DOM 里，全部落空（计划文档 §5）。
+     * 现在 godMode 只当**兜底**（什么都没选、没开 dock 时的展开态）——
+     * 选中单位 → 'unit'、点 dock → 'dock' 都按普通对局的规则来。
+     */
     const context = state.winner
       ? 'winner'
-      : godMode()
-        ? 'god'
-        : starOpen
-          ? 'star'
-          : unit
-            ? 'unit'
-            : city
-              ? 'city'
-              : selectedKind === 'tile'
-                ? 'tile'
-                : desktopDockOpen
-                  ? 'dock'
+      : starOpen
+        ? 'star'
+        : unit
+          ? 'unit'
+          : city
+            ? 'city'
+            : selectedKind === 'tile'
+              ? 'tile'
+              : desktopDockOpen
+                ? 'dock'
+                : godMode()
+                  ? 'god'
                   : 'idle';
     if (drawerEl.dataset.context !== context) drawerEl.dataset.context = context;
+    /*
+     * 上帝模式标记（2026-12-14）：侧栏标签页（战场概览 / 兵种货架）是一整块面板，
+     * 宽度不该跟着 context 变——CSS 用 `[data-god='true']` 把它钉成固定 368px。
+     * 复盘里不算（那会儿 `panelInput` 也不传 godTab）。
+     */
+    const godOn = godMode() && !replaying;
+    if (drawerEl.dataset.god !== String(godOn)) drawerEl.dataset.god = String(godOn);
     const compactUnit = !!unit && selectedKind === 'unit' && !camp &&
       unit.owner === me() && !state.config.commanderMode && !spectating() && !replaying && !starOpen;
     drawerEl.dataset.compactUnit = String(compactUnit);
@@ -187,13 +207,19 @@ export function createSideDrawer(deps: {
     }
     const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
       : watching() || replaying ? '全知视角 · 点棋盘查看详情'
-      : (() => {
-          const extra = showBattleStatus() ? '' : extraResourceSummary(view.state, me());
-          const resPrefix = showBattleStatus()
-            ? ''
-            : `${view.state.players[me()].gold} 金${extra ? ` · ${extra}` : ''} · `;
-          return `${resPrefix}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
-        })();
+      : godMode()
+        ? '上帝模式 · 点棋盘查看详情'
+        : (() => {
+            const seat = me();
+            // 上帝模式 / 观战位这条走不到（上面 godMode/watching 已经兜住了）——
+            // 这里 seat 只可能是真的席位。真到了 null 就退一句保守的话，别下标炸掉。
+            if (!seat) return '点棋盘查看详情';
+            const extra = showBattleStatus() ? '' : extraResourceSummary(view.state, seat);
+            const resPrefix = showBattleStatus()
+              ? ''
+              : `${view.state.players[seat].gold} 金${extra ? ` · ${extra}` : ''} · `;
+            return `${resPrefix}${citiesOf(view.state, seat).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+          })();
     drawerEl.dataset.expanded = String(drawerExpanded);
     drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
     const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');

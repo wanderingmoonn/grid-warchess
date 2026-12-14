@@ -57,7 +57,7 @@ import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { normalizeExpansionIds } from './expansions.ts';
-import { normalizePlayerNames } from './setup.ts';
+import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
 import type { AiFocus, GameState, PlayerId } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
 import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
@@ -68,7 +68,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 12;
+export const CURRENT_VERSION = 13;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -208,6 +208,14 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 12,
+    what: '上帝模式能力拆进 config.god：老档 godMode:true → 默认能力组',
+    run: (s) => {
+      fillGodAbilities(s);
+      return s;
+    },
+  },
 ];
 
 /**
@@ -256,6 +264,29 @@ export function mergeAiFocus(s: GameState): boolean {
  * 补的值是 `MOON_LANE_DISTANCE`（现在只有地月一条航道，按那条算不会错）。
  * 补完 `laneDistance` 就可以直接读 `l.distance`，不必再兜底。
  */
+/**
+ * 上帝模式老存档：`config.godMode === true` 但没有 `config.god` → 补上默认能力组。
+ *
+ * 为什么必须补：2026-12-14（G2）之后可选能力读的是 `config.god.*`（`freeMount` /
+ * `fogView` / `place` …），不再读 `godMode`。老存档里只有 `godMode: true`，
+ * 不补的话它读进来是"门面在、能力全没"——上帝模式里会装甲断电、雾又回来。
+ * （不判胜负不在这里：那是上帝模式的定义，读 `godMode`，仍是 true。）
+ *
+ * 只处理"门面在、能力缺"这一种形状：
+ *   · 非上帝模式 → 不动；
+ *   · 已有 `config.god` → 不动（新档，以它为准）；
+ *   · `godMode: true` 且没 `god` → 补 `DEFAULT_GOD_ABILITIES`。
+ *
+ * 幂等：补完再跑一遍，`god` 已在 → 直接返回 false。
+ */
+export function fillGodAbilities(s: GameState): boolean {
+  const cfg = s.config;
+  if (!cfg || cfg.godMode !== true) return false;
+  if (cfg.god && typeof cfg.god === 'object') return false;
+  cfg.god = { ...DEFAULT_GOD_ABILITIES };
+  return true;
+}
+
 export function fillLaneDistance(s: GameState): boolean {
   const lanes = s.starmap?.lanes;
   if (!Array.isArray(lanes)) return false;

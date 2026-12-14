@@ -58,9 +58,12 @@ export function weatherBadge(c: Climate): string {
 }
 
 /**
- * 风向箭头：指向风**吹向**的方向（八方位）。
+ * 风向箭头：指向风**吹向**的方向（八方位），**这一份只给文字面板用**。
  *
- * 只用整数比大小，不碰三角函数——回放两端得画出同一支箭头。
+ * 侧栏那段是 HTML 文本，画不了会转的箭头，所以这里还是得有一个字符版本。
+ * 棋盘上的那层不再用它了（见 `windArrowCells`）：那边的方向交给界面按相机换算。
+ *
+ * 只用整数比大小，不碰三角函数——回放两端得印出同一个字。
  * 横竖占优（1:3 以上）就画直箭头，否则画斜的。
  */
 function windArrow(w: { x: number; y: number }): string {
@@ -153,22 +156,30 @@ const CLIMATE_TINT: Record<Climate, string> = {
 };
 
 /**
- * 风向上的箭头：**只画在刮大风的格子上**。
+ * 风向上的方向：**只给刮大风的那几格，而且只给方向，不给字符**。
  *
- * 全图铺箭头太吵——秋天大风能占四分之一的地，而且大多数格子的风根本
- * 不影响规则，箭头只是底纹。只标"风真的会收钱的地方"，玩家一眼就知道
- * 该绕哪边走。再隔一格画一个，免得大风季整片棋盘长毛。
+ * 2026-12-14 改：以前这里返回的是 `↘` `↑` 这类**字符箭头**，核心把它当普通的字
+ * 印在格中央——而字形的朝向是死的，相机一转（甚至只是默认的 45° 斜视角）
+ * 就和地形对不上。实机上看到的就是"风向箭头永远指屏幕下方"。
+ *
+ * 方向是**数据**，不是文字：这里只说"世界坐标里往哪吹"，换算成屏幕角度
+ * 是界面层的事（它才知道相机转到哪了）。所以这条走 `arrows` 而不是 `glyph`。
+ *
+ * 全图铺箭头太吵——秋天大风能占四分之一的地，而且大多数格子的风根本不影响规则。
+ * 只标"风真的会收钱的地方"，玩家一眼就知道该绕哪边走。再隔一格画一个，
+ * 免得大风季整片棋盘长毛。
  */
-export function windGlyphCells(
+export function windArrowCells(
   s: GameState,
-): Array<{ x: number; y: number; text: string }> {
-  const out: Array<{ x: number; y: number; text: string }> = [];
+): Array<{ x: number; y: number; dir: { x: number; y: number } }> {
+  const out: Array<{ x: number; y: number; dir: { x: number; y: number } }> = [];
   for (let y = 0; y < earthH(s); y++) {
     for (let x = 0; x < earthW(s); x++) {
       if ((x + y) % 2 !== 0) continue; // 隔一格画一个
       if (!isGaleAt(s, x, y)) continue;
-      const text = windArrow(windAt(s, x, y)).trim();
-      if (text) out.push({ x, y, text });
+      const w = windAt(s, x, y);
+      if (w.x === 0 && w.y === 0) continue;
+      out.push({ x, y, dir: w });
     }
   }
   return out;

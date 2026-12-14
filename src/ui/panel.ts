@@ -64,6 +64,8 @@ import {
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { allyAuraOf } from '../core/auras.ts';
+import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -135,9 +137,7 @@ import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
-import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
 import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
-import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
  * 星图面板要显示的内容。
@@ -165,7 +165,15 @@ export interface PanelInput {
   rogueFloorDrops?: Array<{ index: number; itemId: string }>;
   rogueCanManagePack?: boolean;
   view: PlayerView;
-  me: PlayerId;
+  /**
+   * "我"是哪一方的席位。
+   *
+   * 2026-12-14 G1：上帝模式是「两边都不是我」→ **`null`**。
+   * 面板里所有"我的"判断（`mine`、`myTurn`、`s.players[me]`）都要先确认
+   * `me !== null` 或者走 `spectator` / `readOnly` 那条已经被守住的路径。
+   * 以前上帝模式返回 `state.current`，面板把它当"我的"用——那是错的。
+   */
+  me: PlayerId | null;
   selectedUnit: Unit | null;
   selectedCityId: string | null;
   /** 选中的军营（自己的军营点开就是产兵面板） */
@@ -336,6 +344,34 @@ export interface PanelInput {
    * 上，等于"越常用的模式越看不到产出"。这两个区块的可见条件本来就不该是同一个。
    */
   battleCard?: boolean;
+  /**
+   * 上帝模式（2026-12-14 G4）：侧栏顶部的标签页当前停在哪个。
+   *
+   * 只有上帝模式传（非上帝模式是 `undefined`，侧栏没有标签页）。
+   *   · `'panel'` = 战场概览（普通面板的卡片，默认页）；
+   *   · `'shelf'` = 兵种货架；
+   *   · `'world'` = 世界修改（地形笔刷 + 纬度/手数，2026-12-14 22:54 用户加的第三页）。
+   */
+  godTab?: 'panel' | 'shelf' | 'world';
+  /**
+   * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
+   *
+   * 只在 `godTab === 'shelf'` 时用。传字符串而不是在这里 import 上帝模式的
+   * UI 模块：panel.ts 是"普通面板"的通用件，不该反过来依赖 god-panel。
+   */
+  godShelf?: string;
+  /**
+   * 上帝模式「场上」卡的 HTML（`godFieldHtml(godUi())`）——放进「战场概览」页。
+   *
+   * 2026-12-14 G4 收尾从货架里拆出来的：兵数/城数 + 撤走部队。货架页只放货架。
+   */
+  godField?: string;
+  /**
+   * 「世界修改」页的 HTML（`godWorldHtml(godUi())`）——只在 `godTab === 'world'` 时用。
+   *
+   * 2026-12-14 22:54 用户：地形笔刷 / 纬度手数从顶部工具栏收进这里。
+   */
+  godWorld?: string;
 }
 
 export interface PanelReport {
@@ -789,8 +825,21 @@ function footerCards(detached: boolean, actions: string, extras: string): PanelC
 }
 
 function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
-  const { view, me } = input;
+  const { view, me: meRaw } = input;
+  /*
+   * 「两边都不是我」→ `input.me === null`（G1，2026-12-14）。
+   *
+   * **行为铁律（用户 2026-12-14 19:38）**：只能在**当前行动方**的回合操作那一方——
+   * 不能"A 方回合里替 B 方英雄放技能"。所以上帝模式**不**让两边都能动，
+   * `mine` 仍是 `owner === me`。（曾试过 `owner === me || godMode` → 撤回：
+   * 那等于上帝模式在 A 回合也能动 B，是 bug。）
+   *
+   * `me` 为 null 时，占位用**当前行动方**（`view.state.current`）——不是 'A'：
+   * 轮到谁，面板里"我的"就是谁（和原来上帝模式 `me() → s.current` 的行为一致）。
+   * 这也让 `myTurn` = `s.current === me` 在上帝模式自动成立（轮到的就是"我"）。
+   */
   const s = view.state;
+  const me: PlayerId = meRaw ?? s.current;
   /**
    * 「浓雾蔽野」把"看不清对面"当成规则本身，钱袋也得跟着看不见。
    *
@@ -931,7 +980,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     })
     .join('');
 
-  return [
+  const cards: PanelCard[] = [
     { key: 'seats', html: `<div class="card card-seats">
       <div class="battle-turn">
         ${turnBadge}
@@ -1087,6 +1136,56 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
         }
       </div>
     `),
+  ];
+  /*
+   * 上帝模式（2026-12-14 G4）：侧栏 = 标签页（战场概览 / 兵种货架 / 世界修改）+ 当前页的内容。
+   *
+   *   · `godTab === 'shelf'` → 只画货架那一张卡（`godShelf` 是 main 传进来的
+   *     完整片段；外面包一层 `<div class="god-shelf-tab">` 是因为货架片段有多个
+   *     顶层元素，而 `renderPanel` 认"一张卡一个根节点"）；
+   *   · `godTab === 'world'` → 「世界修改」页（`godWorld`：地形笔刷 + 纬度/手数，
+   *     2026-12-14 22:54 用户从顶部工具栏收进来的）；
+   *   · 否则（`'panel'`/未传）→ 就是上面那批普通卡片（战场概览）。
+   *
+   * 标签页头永远在最上面。**footer 卡（结束回合 / dock 三按钮）各页都要**：
+   * renderPanel 会把它摘到 `#footer-main` 单独画，所以它在 `cards` 里必须保留——
+   * 下面返回的是 `[tabRow, ...其余]`，footer 仍混在其中。
+   */
+  if (input.godTab === undefined) return cards;
+  const tab = (key: 'panel' | 'shelf' | 'world', label: string) =>
+    `<button type="button" role="tab" class="chip${input.godTab === key ? ' active' : ''}" aria-selected="${input.godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
+  const tabRow: PanelCard = {
+    key: 'god-tabs',
+    html: `<div class="card god-tabs" role="tablist" aria-label="上帝模式侧栏">
+      ${tab('panel', '战场概览')}${tab('shelf', '兵种货架')}${tab('world', '世界修改')}
+    </div>`,
+  };
+  if (input.godTab === 'shelf') {
+    const footer = cards.find((c) => c.key === 'footer');
+    return [
+      tabRow,
+      { key: 'god-shelf', html: `<div class="god-shelf-tab">${input.godShelf ?? ''}</div>` },
+      ...(footer ? [footer] : []),
+    ];
+  }
+  if (input.godTab === 'world') {
+    const footer = cards.find((c) => c.key === 'footer');
+    return [
+      tabRow,
+      { key: 'god-world', html: `<div class="god-world-tab">${input.godWorld ?? ''}</div>` },
+      ...(footer ? [footer] : []),
+    ];
+  }
+  // 战场概览：普通面板 + 一张 god 专属的「场上」卡（兵数 / 撤走部队），放在详情卡前面
+  const godField = input.godField
+    ? [{ key: 'god-field', html: `<div class="god-field-tab">${input.godField}</div>` }]
+    : [];
+  const detailIdx = cards.findIndex((c) => c.key === 'detail');
+  return [
+    tabRow,
+    ...(detailIdx > 0
+      ? [...cards.slice(0, detailIdx), ...godField, ...cards.slice(detailIdx)]
+      : [...cards, ...godField]),
   ];
 }
 
@@ -1447,6 +1546,49 @@ export function detailCardHtml(input: PanelInput, myTurn: boolean): string {
  * `unit` 有值表示"看的是这个单位"，`x/y` 是它脚下那一格：
  * 天气这类按格算的东西，两种卡走同一个入口。
  */
+/**
+ * 扩展塞进属性网格的格子（2026-12-14）。
+ *
+ * ── 为什么单开一个口子，而不是继续在核心堆硬编码 ──────────────
+ *
+ * 上面「魔法攻击 / 魔抗」那一格是核心直接 import 奇想包的 `magic.ts`
+ * 画出来的——那是"核心认识某个扩展的属性"的典型。
+ * 修真把真元从能力改回属性之后，也该进这一排数字（它本来就是属性），
+ * 但**不能再往核心加第二段硬编码**。
+ *
+ * 所以走 `Expansion.getUnitStatCells`：核心只负责把返回的
+ * {label, value} 画成格子，不知道那是真元还是别的什么。
+ *
+ * `label` 要转义（扩展虽然是自己人，但面板文案里出现过玩家输入的
+ * 兵种名）；`value` 也转义——同理，别为了省事留一个注入点。
+ */
+function extStatCells(s: GameState, unit: Unit): string {
+  const cells: string[] = [];
+  for (const e of activeExpansions(s)) {
+    if (!e.hooks.getUnitStatCells) continue;
+    /*
+     * 光环查询在这里递给扩展：UI 层已经在 `auras` 的下游
+     * （它会 import `expansions` 和 `ability-registry`），
+     * 而 `hooks.ts` 在上游导不进来——所以由这一层查好、传进去。
+     */
+    const cellsOf = e.hooks.getUnitStatCells({
+      state: s,
+      unit,
+      auraPct: (key) => {
+        const v = allyAuraOf(s, unit, key);
+        return typeof v === 'number' ? v : 0;
+      },
+      baseStat: (def, u, key, value) => applyBaseStatModifiers(def, u, key, value),
+    });
+    for (const cell of cellsOf) {
+      cells.push(
+        `<div class="info-row"><span>${escapeHtml(cell.label)}</span><b>${escapeHtml(cell.value)}</b></div>`,
+      );
+    }
+  }
+  return cells.join('');
+}
+
 function extPanelHtml(
   s: GameState,
   x: number,
@@ -1507,8 +1649,14 @@ function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): s
 }
 
 function renderDetail(input: PanelInput, myTurn: boolean): string {
-  const { view, me, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
+  const { view, me: meRaw, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
+  /*
+   * 上帝模式 `me` 为 null → 占位用**当前行动方** `view.state.current`
+   * （不是 'A'，见 panelContent 的长注释）。这样 `mine = owner === me`
+   * 只在轮到的那一方成立——不会出现"A 方回合替 B 方英雄放技能"。
+   */
   const s = view.state;
+  const me: PlayerId = meRaw ?? s.current;
   /**
    * 这一帧的视野。雾是"看不见就不说"的依据，面板也得守——
    * 棋盘上画着迷雾、侧栏却能把雾里的地形和敌情念出来，那雾就白罩了。
@@ -2007,21 +2155,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           s,
           selectedUnit,
         )} / ${stats.vision}</b></div>
-        ${
-          // 魔法段单独一行：至尊法师的攻击是 0、伤害全在魔法上，
-          // 只写"攻击 0"等于告诉玩家这个兵不会打人。
-          // 魔攻/魔抗也走"单位现值"而不是兵种表：圣剑觉醒会往上叠 +8 魔攻 / +2 魔抗，
-          // 面板若只读 def，玩家会看到"技能说加了，数字没动"。
-          magicAtkOfUnitNow(s, selectedUnit, utype) > 0
-            ? `<div class="info-row"><span>魔法攻击 / 魔抗</span><b>${magicAtkOfUnitNow(
-                s,
-                selectedUnit,
-                utype,
-              )} / ${magicResOfUnitNow(s, selectedUnit, utype, (d, u, k, v) =>
-                applyBaseStatModifiers(d, u, k, v),
-              )}</b></div>`
-            : ''
-        }
+        ${extStatCells(s, selectedUnit)}
         ${
           // 多动：一回合能打几次、现在还剩几次。剩的次数少于总数时才看得出
           // "这个单位这回合还没打完"——所以永远显示"剩 / 共"，别只显示总数。
@@ -2251,8 +2385,9 @@ function rebuildButton(s: GameState, unit: Unit, site?: City): string {
 }
 
 function renderCity(input: PanelInput, myTurn: boolean): string {
-  const { view, me, selectedCityId } = input;
+  const { view, me: meRaw, selectedCityId } = input;
   const s = view.state;
+  const me: PlayerId = meRaw ?? s.current;
   const city = selectedCityId ? cityById(s, selectedCityId) : undefined;
   if (!city) return '';
 
@@ -2865,9 +3000,10 @@ const DIRS_4: ReadonlyArray<readonly [number, number]> = [
  * 忽然造不出高级兵了。
  */
 function renderCamp(input: PanelInput, myTurn: boolean): string {
-  const { view, me, selectedCampId } = input;
-  const actionOpts = actionOptsOf(input);
+  const { view, me: meRaw, selectedCampId } = input;
   const s = view.state;
+  const me: PlayerId = meRaw ?? s.current;
+  const actionOpts = actionOptsOf(input);
   const camp = selectedCampId ? s.units.find((u) => u.id === selectedCampId) : undefined;
   if (!camp) return '';
 
@@ -3248,6 +3384,15 @@ export interface TopbarState {
   commander?: boolean;
   /** 参谋部正在批量执行 */
   commanderRunning?: boolean;
+  /**
+   * 上帝模式的「撤回」能不能点（2026-12-14 23:59 用户）。
+   *
+   * 上帝模式没有"我方"→ 顶栏那条战斗状态条（金币 / 可动 / 撤回）是隐藏的
+   * （`showBattleStatus()` + `updateBattleStatus(me===null)` 两条都不让它出来）。
+   * 但「撤回」这颗不该跟着没：战役模式它在状态条里，上帝模式就单独放在顶栏
+   * `topbar-undo` 这一颗上（只在上帝模式显示，见 updateTopbar）。
+   */
+  canUndo?: boolean;
 }
 
 /**
@@ -3293,6 +3438,8 @@ export function topbarShell(): string {
       <button class="btn btn-sm btn-ghost-hud" data-act="online" data-ref="online">${uiIcon('online')}<span data-label>联机</span></button>
       <button class="btn btn-sm btn-ghost-hud" data-act="toggle-show-all" data-ref="show-all">${uiIcon('eye')}<span data-label>看全图</span></button>
       <button class="btn btn-sm btn-ghost-hud" data-act="settings" title="主题、视角、声音、导出、规则书">${uiIcon('settings')}<span data-label>设置</span></button>
+      <!-- 上帝模式的「撤回」（2026-12-14）：只在上帝模式显示——战役模式那颗在顶栏状态条里（battle-undo） -->
+      <button class="btn btn-sm btn-ghost-hud" data-act="undo" data-ref="topbar-undo" aria-label="撤回一步" title="撤回一步，仅本回合" hidden>${uiIcon('undo')}<span data-label>撤回</span></button>
     </div>
   `;
 }
@@ -3348,6 +3495,8 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.goalSummary ?? '',
     s.goalDetails ?? '',
     s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
+    // 上帝模式那颗「撤回」的可用状态（undoStack 有没有东西）也进签名
+    s.canUndo ? 1 : 0,
   ].join('|');
   if (topbarSigs.get(root) === sig) return false;
   topbarSigs.set(root, sig);
@@ -3463,6 +3612,16 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (online) online.hidden = s.replay === true || s.tutorial === true;
   const exp = ref('export');
   if (exp) exp.hidden = s.replay === true;
+
+  /*
+   * 上帝模式的「撤回」（2026-12-14 23:59 用户：按 B——状态条继续藏着，
+   * 只把撤回这颗单独拿出来放顶栏）。战役模式不显示（那边由 battle-undo 负责）。
+   */
+  const undo = ref('topbar-undo') as HTMLButtonElement | null;
+  if (undo) {
+    undo.hidden = s.god !== true;
+    undo.disabled = !s.canUndo;
+  }
   return true;
 }
 

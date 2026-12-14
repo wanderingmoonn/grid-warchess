@@ -41,7 +41,7 @@ import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, ExtraSeat, GameState, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -82,6 +82,24 @@ export function clampBoardSize(n: unknown): number {
  * 青铜兵走得慢、打得近，图大了两边要磨十个回合才照面；
  * 现代图小了又摆不开坦克和火炮。开局面板选时代时会自动换成对应尺寸。
  */
+/**
+ * 上帝模式能力的默认组（2026-12-14，G2）。
+ *
+ * 就是上帝模式**一直以来的样子**：能摆兵摆城、装拆免费、关雾看全图、
+ * 有测试旋钮。`godMode: true` 建局时若 `config.god` 没写，
+ * 就用这一组——老行为 100% 等价。
+ *
+ * 想单开一项（比如"不关雾"）就把对应字段改成别的值。
+ *
+ * **不判胜负**不在这里：上帝模式本来就不判（读 `godMode`）。
+ */
+export const DEFAULT_GOD_ABILITIES: GodAbilities = {
+  place: true,
+  freeMount: true,
+  fogView: 'off',
+  knob: true,
+};
+
 export const DEFAULT_CONFIG: MatchConfig = {
   facilityRules: 'neutral',
   size: 12,
@@ -719,6 +737,13 @@ export function createMatch(
     }
   }
 
+  /*
+   * 上帝模式能力（G2，2026-12-14）：只在 godMode:true 时存在；
+   * 缺省用默认组，显式 config.god 以它为准（缺项补默认）。
+   */
+  const godAbilities: GodAbilities | undefined =
+    config.godMode === true ? { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) } : undefined;
+
   const state: GameState = {
     version: CURRENT_VERSION,
     // 记下"是哪一版程序开的局"，读档出问题时用来区分是迁移器 bug 还是老程序写的
@@ -844,6 +869,8 @@ export function createMatch(
       firstSeat,
       commanderMode,
       godMode: config.godMode === true,
+      // 上帝模式的能力开关（见 godAbilities；非上帝模式不写，别给普通对局多一个空对象）
+      ...(godAbilities ? { god: godAbilities } : {}),
       // 选卡模式要活进 config：读档/联机之后界面才知道"这一局有 BP"
       draftMode,
       // 两档选卡时限同样要活进 config：规则写 deadline 和界面倒计时都读这里。
@@ -898,15 +925,18 @@ export function createMatch(
       F: { id: 'F', name: DEFAULT_PLAYER_NAMES.F, gold: goldOf('F') },
     },
     nextUnitSeq: initialUnitIds.nextUnitSeq,
-    // 上帝模式一律关雾。
+    // 雾的初始档（state.fog）。
     //
-    // 不只是"看着爽"：AI 找方向靠两样东西——敌方的城，和**自己视野里**的敌军
-    // （见 ai.ts 的 advanceDistance）。沙盒里常常一座城都不摆，这时候它唯一的
-    // 方向来源就是看得见的敌人。实测（12×12、两边各 6 个民兵、一块平地、
-    // 没有城）：雾开着，12 个兵两排站到第 80 回合谁都没动一下，aiNextAction
-    // 直接返回 null；雾一关，5 个回合就打完了一边。
-    // 所以这个模式下雾不是偏好，是必须关掉。
-    fog: config.godMode === true ? false : CONFIG.fogDefault,
+    // 上帝模式过去一律关雾（`godMode` → fog=false）。2026-12-14（G3）改成
+    // 读 `config.god.fogView`：默认组是 `'off'`（关雾，老行为）；显式给了
+    // `'A'`/`'B'` 就开雾（以那一方视野看，G7）。
+    //
+    // 为什么老上帝模式必须关雾：AI 找方向靠两样东西——敌方的城，和**自己视野里**
+    // 的敌军（见 ai.ts 的 advanceDistance）。沙盒里常常一座城都不摆，这时候它
+    // 唯一的方向来源就是看得见的敌人。实测（12×12、两边各 6 个民兵、一块平地、
+    // 没有城）：雾开着，12 个兵两排站到第 80 回合谁都没动一下；雾一关，
+    // 5 个回合就打完了一边。所以默认关雾。
+    fog: godAbilities ? (godAbilities.fogView ?? 'off') !== 'off' : CONFIG.fogDefault,
     winner: null,
     log: [],
     memory: {

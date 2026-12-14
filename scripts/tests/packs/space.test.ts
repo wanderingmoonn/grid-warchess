@@ -1505,7 +1505,11 @@ test('天气视图只在看地球时有内容（跨扩展兼容）', () => {
     weather!.cells!({ state: s, viewer: 'A', board: 'earth' }).length > 0,
     '地球上照常有天气',
   );
-  assert.equal(weather!.glyph!({ state: s, viewer: 'A', board: 'moon' }).length, 0, '风箭头同理');
+  assert.equal(
+    weather!.arrows!({ state: s, viewer: 'A', board: 'moon' }).length,
+    0,
+    '风箭头同理（2026-12-14 起走 arrows 这一层，方向跟着相机转）',
+  );
 });
 
 test('天气不串到空间站：地球上在打雷，站里的核心舱不掉血', () => {

@@ -62,7 +62,7 @@ function airborne(s: { unitTypes: Record<string, { layer?: string; flight?: bool
  * 面板上"高 2 层"和表里的数字是同一个数。
  *
  *   valley / marsh −1 → plain（水、森林、城、桥）0 → hill / dune +1
- *   → plateau +2 → mountain +∞（站不上去）
+ *   → plateau +2 → mountain 3（站不上去，3 是个象征"比台地高一层"的数）
  *
  * 浅流、水域、深水都是 0：水面和陆地基准面齐平，真正的落差来自岸线而不是水深
  * （水文上的深浅由"能不能过、大舰会不会搁浅"表达，那是另一条规则）。
@@ -245,6 +245,11 @@ export function softenPeaks(g: Terrain[], w: number, h: number, keep?: ReadonlyS
     const t = g[i] as Terrain;
     if (t !== 'plain' && t !== 'forest' && t !== 'hill') continue;
     const height = terrainHeightOf(t);
+    /*
+     * 这两个数（4 / 3）是**绝对海拔时代**留下的：那时水里 0、平原 2、台地 4。
+     * 后来高度改成"相对平原的层数"，这几类地形就都是 0~2 了，所以两个判断
+     * 现在恒为真——行为没变（该抬的照抬），但别照着这两个数去理解高度。
+     */
     if (d === 1 && height < 4) g[i] = 'plateau';
     else if (d === 2 && height < 3) g[i] = 'hill';
   }

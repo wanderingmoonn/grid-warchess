@@ -8,7 +8,7 @@ import { registerSkill } from '../../skill-decl.ts';
 import { isSpirit } from '../identity.ts';
 import {
   getRank,
-  expForRank,
+  getExp,
   getMaxHp,
   totalHpBonusForRank,
   cleanupAfterRankDrop,
@@ -63,8 +63,25 @@ registerSkill({
 
     const oldRank = getRank(self);
     const newRank = Math.max(0, oldRank - SPIRIT_REBIRTH_RANK_DROP);
-    // 新经验：原 "x-1 升 x 门槛" 的一半（绝对量）
-    const newExp = Math.floor(expForRank(newRank) / SPIRIT_REBIRTH_EXP_DIV);
+    /*
+     * 新经验：**减半**。就这一句，不夹、不兜、不看门槛。
+     *
+     * ── 2026-12-14 用户纠正 ────────────────────────────────────
+     *
+     * 我一度把它改成「下限 + 本级宽度的一半」，理由是"经验减半之后
+     * 反推出来的等级会掉两级"。用户直接点破：
+     *
+     *   「灵体重生只掉 1 级，因为经验和等级是**解耦**的，
+     *     经验减少了并不会使等级减少，如果这种事情发生了才是问题。」
+     *
+     * 也就是说："经验减半导致掉级"这件事**本身**才是 bug，而不是"减半"
+     * 需要被绕开。正确做法是**等级显式写死**（下面那句 `custom.rank = newRank`），
+     * 经验爱是多少是多少——经验只决定"离下一级还差多少"。
+     *
+     * 任何"用门槛把经验垫到某一级区间里"的写法都是在**把等级重新绑回经验**，
+     * 正好违背 2026-11-04 那次解耦改动的初衷。别再往这个方向走。
+     */
+    const newExp = Math.floor(getExp(self) * (1 - 1 / SPIRIT_REBIRTH_EXP_DIV));
 
     // 合并技能（saved ∪ current，按 id 去重）
     const savedExtraSkills = (self.custom?.savedExtraSkills as SkillDef[]) ?? [];

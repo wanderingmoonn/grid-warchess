@@ -29,6 +29,7 @@ import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { CURRENT_VERSION } from '../src/core/save-migrate.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import { PROGRESS_KEY, markCleared, readProgress, writeProgress } from '../src/storage/chapter-progress.ts';
 import type { LevelDef } from '../src/core/level.ts';
@@ -89,7 +90,7 @@ import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tuto
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
-import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
+import { godBarHtml, godShelfHtml, godWorldHtml } from '../src/ui/god-panel.ts';
 import { setCultivationRank } from '../src/core/cultivation/progression.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
@@ -1874,9 +1875,9 @@ check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
   assert.ok(!text.includes('隐蔽中'), '出过手就不该还说隐蔽中');
 });
 
-check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
-  // 半径会被扩展改（修士按境界），比例会被单位自己的 custom.splashRatio 改。
-  // 侧栏要是照兵种表写死，玩家看到的就是一句谎话。
+check('溅射兵的属性卡里有「溅射」这一格（半径按"现在这一发"）', () => {
+  // 半径会被扩展改（修士按境界给），所以不能照兵种表写死。
+  // 长句说明（"各吃 X%"）2026-12-14 已从属性卡删掉，比例不再显示。
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, expansionIds: [] }, 918);
   st.current = 'A';
@@ -1897,15 +1898,18 @@ check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
     });
 
   paint();
-  let text = host.textContent ?? '';
-  assert.ok(text.includes(`主目标 ${splash} 格内`), '溅射行要写出半径');
-  assert.ok(text.includes('50%'), '没设比例时按全局默认 50% 显示');
-
-  // 单位自带比例：面板要跟着变
-  mine!.custom = { ...(mine!.custom ?? {}), splashRatio: 0.3 };
-  paint();
-  text = host.textContent ?? '';
-  assert.ok(text.includes('30%'), '单位自带 30% 时，面板不能还写 50%');
+  const text = host.textContent ?? '';
+  /*
+   * 2026-12-14 用户删掉了 `info.ts` 里那句「溅射：主目标 N 格内各吃 X%」。
+   *
+   * 理由和修真的那几行一样：属性卡是**数字**，不是一段规则说明。
+   * 现在属性网格里只有一格「溅射 N」（半径），比例不再出现在面板上。
+   *
+   * 这条用例改成守着"半径还在、长句没了"——半径那格是玩家算落点用的，
+   * 不能跟着句子一起被删掉。
+   */
+  assert.ok(text.includes('溅射'), '属性卡里还要有「溅射」这一格');
+  assert.ok(!text.includes('各吃'), '长句说明已删（2026-12-14 用户删）');
 });
 
 check('没有浓雾的对局里，对面的金币照旧显示', () => {
@@ -3665,6 +3669,7 @@ await checkAsync('编辑器页：地图和关卡都在这一栏，没解析前�
     play: null,
     myTurn: true,
     passing: false,
+    fogView: 'off',
     detail: '',
     query: '',
     quick: false,
@@ -5780,8 +5785,16 @@ check('上帝模式开局：工具栏、兵种货架、全图视角一次到位'
   assert.ok(bar && !bar.hidden, '工具栏应该显示出来');
   assert.ok((bar!.textContent ?? '').includes('上帝模式'));
   assert.ok(doc.querySelector('[data-act="god-run-round"]'), '要有「交给 AI · 一回合」');
+  // 2026-12-14 23:20：「更多」折叠区撤掉（平铺）→ 接管全灭直接就在工具栏里
   assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '要有「接管 · 打到全灭」');
-  assert.ok(doc.querySelector('.god-shelf'), '侧栏应该换成兵种货架');
+  assert.equal(doc.querySelector('[data-act="god-more-toggle"]'), null, '「更多」折叠区已撤掉（平铺）');
+  // 2026-12-14 G4 收尾：侧栏默认停在「战场概览」（普通面板），货架是第二个页签
+  assert.ok(doc.querySelector('[data-act="god-tab"][data-tab="shelf"]'), '要有兵种货架页签');
+  assert.ok(doc.querySelector('#side .card-seats'), '默认是战场概览（普通面板）');
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  assert.ok(doc.querySelector('.god-shelf'), '点兵种货架页签才看到货架');
+  assert.ok(doc.querySelector('#side .god-tabs'), '标签页头要在');
+  click('[data-act="god-tab"][data-tab="panel"]'); // 切回战场概览，后面几条用例按默认页继续
   // 全图：沙盒里藏信息没有意义，摆完 B 方的兵下一帧就看不见的沙盒没法用
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '不该有视野外的格子');
   assert.ok((doc.querySelector('[data-ref="who"]')?.textContent ?? '').includes('上帝模式'));
@@ -5801,6 +5814,8 @@ let lastDragCell: { x: number; y: number } | null = null;
 
 check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销只退一步', () => {
   // 挑一个地形笔刷：不依赖货架里有没有某个兵，也不会被"这格站着东西"挡住
+  // 2026-12-14 22:54：地形收进了侧栏「世界修改」页 → 先切页签，再点地形 chip
+  click('[data-act="god-tab"][data-tab="world"]');
   click('[data-act="god-terrain"][data-terrain="forest"]');
 
   const board = doc.querySelector<HTMLElement>('#board')!;
@@ -5884,6 +5899,9 @@ check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销�
       `撤回一次就该把 (${sx + k},${sy}) 一起退回去，说明整根拖动只压了一步`,
     );
   }
+
+  // 切回「战场概览」页——后面的用例（战报卡等）按默认页继续
+  click('[data-act="god-tab"][data-tab="panel"]');
 });
 
 check('上帝模式：单格点击照旧，拖动尾巴不会把这一下吞掉或画两遍', () => {
@@ -6251,9 +6269,9 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
-    detail: '',
+    fogView: 'off',
     query: '',
-    quick: false,
+    latitude: 0,
   });
   const text = bar.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(text.includes('3×2'), `要写选区尺寸：${text.slice(0, 120)}`);
@@ -6263,6 +6281,34 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     assert.ok(bar.includes(`data-act="${act}"`), `批量按钮缺了 ${act}`);
   }
   assert.ok(text.includes('删兵（4）'), '删兵按钮上要带数量——点之前就知道会动到几个');
+  /*
+   * 2026-12-14 22:54 用户：工具栏太满——**地形笔刷 + 测试旋钮（纬度/手数）**
+   * 全部挪进侧栏「世界修改」页（`godWorldHtml`）。这里钉两件事：
+   *   · 工具栏里**不再有**它们（地形不再在工具栏上有菜单按钮；旋钮也不在「更多」里）；
+   *   · 「世界修改」页里有（12 种地形 chip + 纬度/手数按钮）。
+   */
+  // 2026-12-14 23:20：「更多」折叠区平铺了 → 那里原来那几样直接就在工具栏里
+  assert.ok(!bar.includes('data-act="god-more-toggle"'), '「更多」折叠区已撤掉（平铺）');
+  assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有测试旋钮（它在「世界修改」页）');
+  assert.ok(!bar.includes('data-act="god-terrain-toggle"'), '工具栏里不该再有地形菜单按钮（它在「世界修改」页）');
+  for (const act of ['god-run-dead', 'undo', 'god-map-upload', 'god-speed']) {
+    assert.ok(bar.includes(`data-act="${act}"`), `平铺之后工具栏里该有 ${act}`);
+  }
+  const worldHtml = godWorldHtml({
+    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1, pickedRank: null,
+    selection: null, running: false, round: 1, result: '',
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
+    query: '', latitude: 0,
+  });
+  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
+    assert.ok(worldHtml.includes(`data-act="${act}"`), `「世界修改」页里缺了 ${act}`);
+  }
+  const worldText = worldHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(worldText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
+  assert.ok(worldText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
+  const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
+  assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({
@@ -6283,9 +6329,9 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
-    detail: '',
+    fogView: 'off',
     query: '',
-    quick: false,
+    latitude: 0,
   });
   assert.equal(bare.includes('god-batch-del'), false, '没选区就不该有批量按钮');
 });
@@ -6323,9 +6369,9 @@ check('沙盒货架也能按扩展包切一刀', () => {
       play: null,
       myTurn: false,
       passing: false,
-      detail: '',
+      fogView: 'off',
       query: '',
-      quick: false,
+      latitude: 0,
     });
   const picks = (html: string) => (html.match(/data-act="god-pick"/g) ?? []).length;
 
@@ -6366,6 +6412,8 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
   const click = (sel: string) =>
     doc.querySelector<HTMLElement>(sel)!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
+  // 2026-12-14 23:08：「阵营」从工具栏挪进了「兵种货架」页 → 先切过去
+  click('[data-act="god-tab"][data-tab="shelf"]');
   side!.scrollTop = 180;
   click('[data-act="god-side"][data-side="B"]'); // 换一边摆＝一次整块重绘
   assert.equal(side!.scrollTop, 180, '重绘之后滚轮位置要留着');
@@ -6381,6 +6429,7 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
     );
   }
   click('[data-act="god-side"][data-side="A"]');
+  click('[data-act="god-tab"][data-tab="panel"]'); // 切回战场概览，后面的用例按默认页继续
 });
 
 check('工具栏上能选 AI 速度，三档都在', () => {  // 沙盒要把几十回合一口气跑完，而"跑多快"因人而异：
@@ -6420,6 +6469,8 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
   );
   assert.ok(land, '本局应该有陆地战斗单位');
 
+  // 2026-12-14 G4：货架现在是「兵种货架」标签页，先进去
+  click('[data-act="god-tab"][data-tab="shelf"]');
   const chip = doc.querySelector<HTMLElement>(`[data-act="god-pick"][data-unit="${land!.id}"]`);
   assert.ok(chip, '货架上找不到这个兵种');
   chip!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -6448,7 +6499,8 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
 });
 
 check('换「城市」笔刷会把能放的 2×2 角点亮，点一格就盖起来', () => {
-  click('[data-act="god-brush"][data-brush="city"]');
+  // 2026-12-14 23:37：货架里「城市」变成了文字，直接点后面的一个「xx时代」按钮＝拿城市笔刷
+  click('#side [data-act="god-city-era"]');
   const spots = doc.querySelectorAll('.tile.placeable');
   assert.ok(spots.length > 0, '应该有橙格提示哪里能放城');
 
@@ -6669,11 +6721,139 @@ check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹�
   const saved = () =>
     JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
 
-  click('[data-act="god-end-turn"]');
+  click('[data-act="end-turn"]');
 
   assert.equal(d.querySelector('#handoff'), null, '沙盒里不该出现「把设备交给对方」那张遮罩');
   assert.equal(saved().current, 'B', '两边都归你时，结束回合只是把行动方翻过去');
   assert.equal(saved().turn, 2, '只交割了一次：这一下不叫 AI');
+});
+
+check('G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不能被插一脚', () => {
+  /*
+   * 2026-12-14 G6（用户 19:51 定的口径）：结束回合 / AI 代打**不是开关**。
+   *
+   *   · `END_TURN` 本身就是普通的 END_TURN（翻方、turn+1）；`godAfterTurn` 只收尾：
+   *     `godPlay === 'both'`（默认、也是现在 UI 唯一可达的档）时只冒一句「轮到 X，接着走」；
+   *   · 「让 AI 走」是动作：工具栏的「交给 AI · 一回合」/「接管 · 打到全灭」（`runGodFight`）。
+   *     它们跑起来之后（`godRunning`），`dispatch` 要拦（以前 aiBusy() 管不到——god 两边
+   *     都不是 AI 席位 → 一直是 false，于是跑一半点结束回合会把回合翻掉）。
+   */
+  const st = godArena(424256);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 9, 9);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () =>
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
+  const toasts = () => Array.from(d.querySelectorAll('.toast')).map((t) => t.textContent ?? '');
+
+  // ① 默认档（both）：点结束回合 = 普通翻方 + 一句「轮到谁」，不叫 AI、不弹交接遮罩
+  click('[data-act="end-turn"]');
+  assert.equal(saved().current, 'B', '结束回合把行动方翻到对面');
+  assert.equal(saved().turn, 2, '只加了一个回合');
+  assert.equal(d.querySelector('#handoff'), null, '上帝模式不弹「把设备交给对方」');
+  assert.ok(
+    toasts().some((t) => t.includes('轮到') && t.includes('接着走')),
+    `翻完该提示一句轮到谁，实际：${toasts().join(' | ')}`,
+  );
+
+  // ② 「让 AI 走」是动作不是开关：工具栏两颗按钮都在（23:20 起平铺，不再藏进「更多」）
+  assert.ok(d.querySelector('[data-act="god-run-round"]'), '「交给 AI · 一回合」要在');
+  assert.ok(d.querySelector('[data-act="god-run-dead"]'), '「接管 · 打到全灭」要在');
+
+  // ③ AI 正在打（godRunning）：点结束回合要被拦，回合数不能动
+  click('[data-act="god-run-round"]');
+  assert.ok(d.querySelector('[data-act="god-stop"]'), '点下去应该立刻进入"正在打"');
+  const beforeTurn = saved().turn;
+  const beforeSide = saved().current;
+  click('[data-act="end-turn"]');
+  assert.equal(saved().turn, beforeTurn, 'AI 正在打时点结束回合不该插进去翻方');
+  assert.equal(saved().current, beforeSide, '行动方也不该被翻');
+  assert.ok(
+    toasts().some((t) => t.includes('AI 正在打')),
+    `该提示「AI 正在打，先按停止」，实际：${toasts().join(' | ')}`,
+  );
+  click('[data-act="god-stop"]'); // 收干净，别把后台 token 留给后面
+});
+
+check('G7：上帝模式「看谁的视野」——全图 / 以某一方的视野看（雾照常算）', () => {
+  /*
+   * 2026-12-14 G7：`config.god.fogView`（`'off'` = 全图；`'A'`/`'B'` = 以那一方的视野看）。
+   * 工具栏「视野」那一组三选；`spectating()` 不再写死 `godMode → true`，改读 `godFogOff`。
+   * 验收：开雾 + 选 A → 只看见 A 的视野（自己的兵可见、对面不可见）。
+   */
+  const st = godArena(424257);
+  godPut(st, 'a1', 'A', 'militia', 2, 2);
+  godPut(st, 'b1', 'B', 'militia', 10, 10); // 离 A 很远，A 的视野照不到
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { fog?: boolean; config: { god?: { fogView?: string } } };
+
+  // ① 默认：fogView 'off' → 全图（关雾），两边都看得见、没有视野外的格子
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '工具栏要有「视野 · 全图」');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="A"]'), '工具栏要有「视野 · 红方」');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="B"]'), '工具栏要有「视野 · 蓝方」');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, '默认全图：不该有视野外的格子');
+  assert.equal(d.querySelectorAll('.unit').length, 2, '默认全图：两边兵都看得见');
+
+  // ② 选红方：雾照常算 —— A 的兵看得见，对面远处的兵看不见
+  click('[data-act="god-fog"][data-fog="A"]');
+  assert.equal(saved().config.god?.fogView, 'A', '选红方要写进 config.god.fogView');
+  assert.equal(saved().fog, true, '选红方 = 雾开着');
+  assert.ok(d.querySelectorAll('.tile.out').length > 0, '选了红方之后该有视野外的格子（.tile.out）');
+  assert.ok(d.querySelector('.unit[data-id="a1"]'), '红方自己的兵看得见');
+  assert.equal(d.querySelector('.unit[data-id="b1"]'), null, '红方看不见对面远处的兵');
+
+  // ③ 选蓝方：反过来
+  click('[data-act="god-fog"][data-fog="B"]');
+  assert.ok(d.querySelector('.unit[data-id="b1"]'), '蓝方看得见自己的兵');
+  assert.equal(d.querySelector('.unit[data-id="a1"]'), null, '蓝方看不见红方远处的兵');
+
+  // ④ 选回全图：雾关、全图恢复
+  click('[data-act="god-fog"][data-fog="off"]');
+  assert.equal(saved().config.god?.fogView, 'off');
+  assert.equal(saved().fog, false, '选回全图 = 关雾');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, '全图没有视野外格子');
+  assert.equal(d.querySelectorAll('.unit').length, 2, '全图两边兵都看得见');
+});
+
+check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）读进来仍是上帝模式', () => {
+  /*
+   * 2026-12-14 G8 收尾。老存档只有 `config.godMode: true`，没有 `config.god`：
+   * G2 的 v12→v13 迁移在解码时补 `DEFAULT_GOD_ABILITIES`（`place/freeMount/fogView:'off'/knob`）。
+   * 不补的话读进来是"门面在、能力全没"（装甲断电、雾回来）。
+   *
+   * 这里走**完整读档入口**（`?loadSave=1` → `decodeGameState` → 迁移 → 启动），验的是
+   * "老档读进来仍是上帝模式"，而不只是规则层的迁移函数。
+   */
+  const old = godArena(424258);
+  old.version = CURRENT_VERSION - 1; // 12：这一版之前没有 config.god
+  delete (old.config as { god?: unknown }).god;
+  delete (old.config as { fogView?: unknown }).fogView;
+  const w = bootWith(old);
+  const d = w.document;
+
+  // ① 上帝模式 UI 都在：工具栏、标签页、视野三选、全图（fogView 'off'）
+  assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('上帝模式'), '老档读进来仍是上帝模式（工具栏）');
+  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 3, '侧栏标签页（战场概览 / 兵种货架 / 世界修改）仍在');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '视野三选在（G7）');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, "fogView 默认 'off' → 全图，没有视野外的格子");
+
+  // ② 迁移真的把 config.god 补上了（看落盘：持久化里应该有默认能力组）
+  const saved = () => JSON.parse(durableMatchText(w)!) as {
+    version: number;
+    config: { godMode?: boolean; god?: { place?: boolean; freeMount?: boolean; fogView?: string; knob?: boolean } };
+  };
+  const after = saved();
+  assert.equal(after.version, CURRENT_VERSION, '读进来之后版本升到当前版');
+  assert.equal(after.config.godMode, true, '门面仍在');
+  assert.equal(after.config.god?.fogView, 'off', "默认能力组 fogView:'off'");
+  assert.equal(after.config.god?.freeMount, true, '默认能力组 freeMount:true');
+  assert.equal(after.config.god?.place, true, '默认能力组 place:true');
 });
 
 check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
@@ -6689,6 +6869,8 @@ check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
     };
 
   // 从货架上挑一个兵种：笔刷一上手，"点棋盘"就该回到"再摆一个"
+  // （2026-12-14 G4：货架是「兵种货架」标签页，先切过去）
+  click('[data-act="god-tab"][data-tab="shelf"]');
   click('[data-act="god-pick"][data-unit="militia"]');
   click('.tile[data-x="7"][data-y="7"]');
 
@@ -6750,6 +6932,10 @@ check('上帝模式：货架的按字搜索能筛兵，且框里的字不会被�
   const d = w.document;
   const picks = () => d.querySelectorAll('[data-act="god-pick"]').length;
   const input = () => d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
+  // 2026-12-14 G4：先进「兵种货架」页
+  d.querySelector<HTMLElement>('[data-act="god-tab"][data-tab="shelf"]')!.dispatchEvent(
+    new w.MouseEvent('click', { bubbles: true }),
+  );
 
   const before = picks();
   assert.ok(before > 20, `货架上该有一屏兵，实际 ${before}`);
@@ -6791,13 +6977,15 @@ check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜�
   space(d.body);
   assert.equal(saved().turn, t0, '快捷模式关着时，空格不该结束回合');
 
-  click('[data-act="god-quick"]');
-  assert.ok(
-    d.querySelector('[data-act="god-quick"]')?.classList.contains('active'),
-    '点一下之后开关该亮起来',
-  );
+  // 2026-12-14：开关搬进了设置（「上帝模式快捷模式」）——工具栏上不再有那颗 chip
+  assert.equal(d.querySelector('[data-act="god-quick"]'), null, '工具栏上不该再出现快捷模式开关');
+  click('[data-act="settings"]');
+  click('[data-act="set-god-quick"]');
+  click('[data-act="settings-close"]');
 
   // 焦点在搜索框里：空格是"打一个空格"，绝不能结束回合
+  // 2026-12-14 G4：搜索框在「兵种货架」页
+  click('[data-act="god-tab"][data-tab="shelf"]');
   const box = d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
   space(box);
   assert.equal(saved().turn, t0, '搜索框里按空格不该结束回合');
@@ -6823,7 +7011,7 @@ check('上帝模式：两边我都打——结束回合不叫 AI，另一边自�
       units: { id: string; x: number; y: number }[];
     };
 
-  click('[data-act="god-end-turn"]');
+  click('[data-act="end-turn"]');
 
   // 关键：这一档不许把对面交给 AI。回合交割完就停在那儿，等你自己接着走。
   assert.equal(saved().current, 'B', '两边都归你时，结束回合只是把行动方翻过去');
@@ -6912,6 +7100,374 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   assert.ok(after, '按钮不该消失');
   assert.equal(after!.disabled, true, '冷却中就该是灰的');
   assert.ok((after!.textContent ?? '').includes('回合'), '要写清还要等几回合');
+});
+
+check('上帝模式：只有轮到的那一方能操作（A 回合点不了 B 方英雄）', () => {
+  /*
+   * 2026-12-14 19:38 用户定的铁律：
+   *   · 上帝模式 `me()` 返回 null（「两边都不是我」）；
+   *   · 但**只能在当前行动方（state.current）的回合操作那一方**——
+   *     不能在 A 方回合里替 B 方英雄放技能。面板里 `me` 为 null 时占位
+   *     用 `state.current`，所以 `mine = owner === me` 只对轮到的那一方成立。
+   *
+   * 曾试过 `mine = owner === me || godMode`（两边都能动）——用户指出那是 bug，已撤。
+   */
+  const mk = (current: 'A' | 'B') => {
+    const st = createMatch(
+      {
+        ...DEFAULT_CONFIG,
+        size: 12,
+        startEra: 3,
+        godMode: true,
+        expansionIds: ['fantasy-core', 'fantasy-heroes'],
+        enabledUnits: Object.keys(UNIT_TYPES),
+      },
+      424252,
+      {},
+    );
+    for (const t of st.tiles) {
+      t.terrain = 'plain';
+      t.cityId = null;
+    }
+    st.units = [];
+    st.cities = [];
+    st.current = current;
+    st.turn = 1;
+    godPut(st, 'bHero', 'B', 'dwarf-king', 5, 5);
+    godPut(st, 'aFoe', 'A', 'militia', 7, 5);
+    return st;
+  };
+
+  // A 回合：点 B 方英雄 → 能看到属性卡（选中），但没有技能按钮（不是我的）
+  {
+    const w = bootWith(mk('A'));
+    const d = w.document;
+    d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(
+      d.querySelector('[data-act="hero-skill"]'),
+      null,
+      'A 回合里不能替 B 方英雄开技能（mine 不该成立）',
+    );
+  }
+
+  // B 回合：同一只英雄 → 技能按钮该出来且能按
+  {
+    const w = bootWith(mk('B'));
+    const d = w.document;
+    d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
+    assert.ok(btn, '轮到 B 的回合，B 方英雄该有技能按钮');
+    assert.equal(btn!.disabled, false, '轮到 B 的回合，技能按钮不该是灰的');
+  }
+});
+
+check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），右下角三颗按钮恢复可用', () => {
+  /*
+   * 2026-12-14 G4。
+   *
+   * 以前上帝模式侧栏被 `renderGodShelf` 整块替换成货架字符串，普通面板的卡片
+   * （card-seats / card-log / footer 三按钮）根本不在 DOM 里，点右下角
+   * 「阵营/战报/说明」全落空（计划文档 §5）。现在侧栏照常 renderPanel，
+   * 货架只是顶部标签页里的一个页签。
+   *
+   * 20:36 用户：货架页里还留着旧 UI（属性卡 / 战报 / 场上）→ 货架页只放货架；
+   * 默认页改成「战场概览」（上帝模式 = 普通战役模式 + 能力）。
+   */
+  const st = godArena(424253);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // ⓪ 侧栏带 data-god（CSS 用它把上帝模式的宽度钉死在 368，不跟 context 跳；2026-12-14 修）
+  assert.equal(
+    d.querySelector<HTMLElement>('#side-drawer')!.dataset.god,
+    'true',
+    '上帝模式的侧栏要标 data-god=true（宽度不随选中物跳）',
+  );
+
+  // ① 标签页头在侧栏顶部，三个页签都在；**默认停在「战场概览」**（普通面板）
+  const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
+  assert.equal(tabs.length, 3, '侧栏顶部该有三颗标签页按钮（战场概览 / 兵种货架 / 世界修改）');
+  const labels = Array.from(tabs).map((t) => (t.textContent ?? '').trim());
+  assert.deepEqual(labels, ['战场概览', '兵种货架', '世界修改'], '三个标签页的名字');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '默认是战场概览，不是货架');
+  assert.ok(d.querySelector('#side .card-seats'), '战场概览要画出普通面板的卡片（card-seats）');
+  assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
+  // 场上卡（兵数 / 撤走部队）也在战场概览这一页
+  const panelText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(panelText.includes('场上'), '战场概览里要有「场上」卡');
+  assert.ok(d.querySelector('#side [data-act="god-clear"]'), '「场上」卡里的撤走部队按钮');
+
+  // ② 切到「兵种货架」：货架卡出来，**旧 UI 不再跟着来**（属性卡/战报/场上都不在这页）
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  assert.ok(d.querySelector('#side .god-shelf'), '切到兵种货架');
+  const shelfText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(shelfText.includes('兵种货架'), '货架卡在');
+  assert.ok(!d.querySelector('#side .card-log'), '货架页不该再带一份战报卡（它在战场概览）');
+  assert.ok(!d.querySelector('#side [data-act="god-clear"]'), '货架页不该再有「场上 / 撤走部队」');
+  assert.equal(d.querySelector('#side .card-detail, #side [data-act="hero-skill"]'), null, '货架页不该再带属性卡');
+
+  // ③ 切回「战场概览」：普通面板的卡片回来
+  click('[data-act="god-tab"][data-tab="panel"]');
+  assert.ok(d.querySelector('#side .card-seats'), '切回战场概览，普通面板的卡片在');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '切走之后货架收起');
+
+  // ④ 右下角三颗按钮：停在货架页时点「阵营」→ 自动切到战场概览并展开对局与阵营
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  const dock = d.querySelector<HTMLElement>('[data-act="dock-open"][data-dock="match"]');
+  assert.ok(dock, '右下角的「阵营」按钮要在（footer 卡画到 #footer-main，两种页都保留）');
+  dock!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(d.querySelector('#side .god-shelf'), null, '点 dock 按钮后离开货架页');
+  assert.ok(d.querySelector('#side .card-seats'), '看到的是普通面板');
+  assert.equal(
+    d.querySelector<HTMLElement>('#side-drawer')!.dataset.context,
+    'dock',
+    "context 不再被 godMode 无条件短路成 'god'",
+  );
+  assert.equal(d.querySelector<HTMLDetailsElement>('[data-panel-fold="match"]')?.open, true, '对局与阵营卡要打开');
+
+  // ⑤ 「战报」按钮：切到战场概览、战报卡在
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  click('[data-act="dock-open"][data-dock="log"]');
+  assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
+});
+
+check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种之前；点时代就直接拿城市笔刷', () => {
+  /*
+   * 2026-12-14 23:08 用户："如果我要摆兵种，一般来说也会用上上面那个上帝模式面板里面的
+   * 选择阵营、城市、橡皮这 3 个功能，所以这 3 个功能应该塞到兵种货架里面，
+   * 排列在选兵种之前。"
+   * 23:20：「城市」点开才弹的「xx时代」也挪进来；没有「笔刷」标签。
+   * 23:37：改整齐——「阵营 / 城市 / 清除」三行**文字**标题（不是按钮），后面跟按钮；
+   *   「xx时代」一直显示、省掉"时代"二字（青铜/铁器/…）；点一个时代＝直接拿「城市」笔刷
+   *   （两步并一步）；底下一条分割线和「兵种筛选」隔开。
+   */
+  const st = godArena(424261);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 工具栏里不再有 阵营 / 城市 / 橡皮（只剩 操控 / 地形指示）
+  const bar = d.querySelector('#commander')?.innerHTML ?? '';
+  assert.ok(!bar.includes('data-act="god-side"'), '工具栏里不该再有阵营 chip');
+  assert.ok(!bar.includes('data-brush="city"'), '工具栏里不该再有「城市」chip');
+  assert.ok(!bar.includes('data-brush="erase"'), '工具栏里不该再有「橡皮」chip');
+
+  // 切到兵种货架
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  const side = d.querySelector('#side')!;
+  const shelf = side.innerHTML;
+  assert.ok(side.querySelector('.god-shelf'), '切到了兵种货架页');
+
+  // 三行标题是文字（god-label），不是按钮
+  const brushBlock = side.querySelector('.god-shelf-brushes');
+  assert.ok(brushBlock, '货架最上面那块（.god-shelf-brushes）在');
+  const labels = Array.from(brushBlock!.querySelectorAll('.god-label')).map((e) => (e.textContent ?? '').trim());
+  assert.deepEqual(labels, ['阵营', '城市', '清除'], '三行文字标题：阵营 / 城市 / 清除');
+  assert.equal(brushBlock!.querySelector('[data-brush="city"]'), null, '「城市」不再是一颗按钮（是文字）');
+
+  // 阵营按钮 / 时代按钮（一直显示） / 橡皮按钮 都在；神种和筛选都在 god-pick 之前
+  assert.ok(side.querySelector('[data-act="god-side"][data-side="A"]'), '阵营按钮在');
+  const eraBtns = Array.from(side.querySelectorAll('[data-act="god-city-era"]'));
+  assert.ok(eraBtns.length >= 3, `「xx时代」按钮该一直显示（实际 ${eraBtns.length} 个）`);
+  const eraTexts = eraBtns.map((b) => (b.textContent ?? '').trim());
+  assert.ok(eraTexts.every((t) => !t.includes('时代')), `省掉"时代"二字：${eraTexts.join(' / ')}`);
+  assert.ok(eraTexts.includes('青铜') && eraTexts.includes('铁器'), `时代名用 short：${eraTexts.join(' / ')}`);
+  assert.ok(side.querySelector('[data-act="god-brush"][data-brush="erase"]'), '「橡皮」按钮在');
+  const pickAt = shelf.indexOf('data-act="god-pick"');
+  const brushBlockAt = shelf.indexOf('god-shelf-brushes');
+  assert.ok(brushBlockAt >= 0 && brushBlockAt < pickAt, '这块排在选兵种之前');
+  // 分割线：.god-shelf-brushes 的 border-bottom 在 CSS 里；结构上它在兵种筛选之前（有 god-era 就比它，没有就比搜索框）
+  const filterAt = shelf.indexOf('data-act="god-era"') >= 0 ? shelf.indexOf('data-act="god-era"') : shelf.indexOf('data-act="god-search"');
+  assert.ok(filterAt >= 0 && brushBlockAt < filterAt, '分割线那块在兵种筛选之前');
+
+  // 点一个时代 → 直接就是「城市」笔刷 + 那个时代（不用先点城市）
+  click('#side [data-act="god-city-era"][data-era="2"]');
+  assert.ok(
+    d.querySelector('#side [data-act="god-city-era"][data-era="2"]')?.classList.contains('active'),
+    '点了铁器之后那颗时代按钮高亮',
+  );
+  // 城市笔刷生效的证据：棋盘上出现可放城的橙格（和原来点「城市」之后一样）
+  assert.ok(d.querySelectorAll('.tile.placeable').length > 0, '点时代之后就该拿上「城市」笔刷（能放城的橙格出现）');
+  assert.ok(
+    d.querySelector('#commander [data-act="god-brush"][data-brush="none"]') !== null,
+    '工具栏仍有「操控」chip 可以放下笔刷',
+  );
+});
+
+check('上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模式由状态条的 battle-undo 负责', () => {
+  /*
+   * 2026-12-14 23:59 用户：按 B——上帝模式没有"我方"，顶栏战斗状态条继续藏着，
+   * 只把「撤回」这颗单独拿出来放顶栏（data-ref="topbar-undo"，只在上帝模式显示）。
+   * 战役模式仍是状态条里的 battle-undo；顶栏那颗在战役模式必须是 hidden。
+   */
+  // ① 战役模式：状态条显示、battle-undo 在；顶栏 topbar-undo 必须隐藏
+  {
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 424262, {});
+    const w = bootWith(st);
+    const d = w.document;
+    assert.equal(d.querySelector<HTMLElement>('#battle-status')?.hidden, false, '战役模式：战斗状态条在');
+    assert.ok(d.querySelector('[data-ref="battle-undo"]'), '战役模式：状态条里有 battle-undo');
+    assert.equal(d.querySelector<HTMLElement>('[data-ref="topbar-undo"]')?.hidden, true, '战役模式：顶栏那颗撤回不显示');
+  }
+  // ② 上帝模式：状态条整条隐藏；顶栏那颗显示，一开始没东西可撤 → disabled
+  {
+    const st = godArena(424262);
+    godPut(st, 'a1', 'A', 'militia', 2, 2);
+    const w = bootWith(st);
+    const d = w.document;
+    const click = (sel: string) =>
+      d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(d.querySelector<HTMLElement>('#battle-status')?.hidden, true, '上帝模式：战斗状态条继续藏着（B 方案）');
+    const undo = d.querySelector<HTMLButtonElement>('[data-ref="topbar-undo"]')!;
+    assert.ok(undo && undo.hidden === false, '上帝模式：顶栏这颗撤回要显示出来');
+    assert.equal(undo.disabled, true, '刚开局没东西可撤 → 灰色');
+
+    // ③ 摆一个兵 → 顶栏那颗亮起来 → 点它撤掉
+    click('[data-act="god-tab"][data-tab="shelf"]');
+    click('#side [data-act="god-pick"][data-unit="militia"]');
+    const tile = [...d.querySelectorAll<HTMLElement>('.tile')].find(
+      (t) => !t.querySelector('.unit') && !t.classList.contains('t-water') && !t.classList.contains('t-mountain'),
+    )!;
+    const before = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    tile.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const afterPlace = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    assert.equal(afterPlace, before + 1, '摆兵成功');
+    assert.equal(d.querySelector<HTMLButtonElement>('[data-ref="topbar-undo"]')!.disabled, false, '摆了一步之后「撤回」亮起来');
+    click('[data-ref="topbar-undo"]');
+    const afterUndo = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    assert.equal(afterUndo, before, '点顶栏撤回 → 退回摆兵之前');
+  }
+});
+
+check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
+  /*
+   * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
+   * 把地形（原来工具栏「笔刷」组里的下拉菜单）+ 纬度/手数（原来「更多」折叠区「测试」组）
+   * 全收进来。工具栏里不再有它们。
+   */
+  const st = godArena(424259);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
+
+  // ① 三个标签页：战场概览 / 兵种货架 / 世界修改
+  const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
+  assert.deepEqual(
+    Array.from(tabs).map((t) => (t.textContent ?? '').trim()),
+    ['战场概览', '兵种货架', '世界修改'],
+    '三颗标签页',
+  );
+
+  // ② 工具栏里已经没有了（地形菜单按钮 / 旋钮）
+  const bar = d.querySelector('#commander')?.innerHTML ?? '';
+  assert.ok(!bar.includes('god-terrain-toggle'), '工具栏里不该再有地形菜单按钮');
+  assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有纬度旋钮');
+
+  // ③ 点「世界修改」：地形 chip 与 纬度/手数 都在
+  click('[data-act="god-tab"][data-tab="world"]');
+  const side = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(side.includes('世界修改') || d.querySelector('#side .god-world-tab'), '切到世界修改页');
+  assert.ok(d.querySelector('#side [data-act="god-terrain"][data-terrain="forest"]'), '地形 chip 在');
+  assert.ok(d.querySelector('#side [data-act="god-lat-reroll"]'), '「换一条纬度」在');
+  for (const delta of ['-10', '-1', '1', '10']) {
+    assert.ok(
+      d.querySelector(`#side [data-act="god-turn-set"][data-turn="${delta}"]`),
+      `手数 ±${delta} 在`,
+    );
+  }
+
+  // ④ 点一种地形 → 变成地形笔刷（工具栏「笔刷」组里出现当前地形 chip）
+  click('#side [data-act="god-terrain"][data-terrain="forest"]');
+  assert.ok(
+    d.querySelector('#commander [data-act="god-tab"][data-tab="world"]'),
+    '选了地形之后，工具栏「笔刷」组里有当前地形 chip（点它回到世界修改页）',
+  );
+  assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('森林'), 'chip 上写着地形名');
+
+  // ⑤ 点手数 +1 → state.turn 变了
+  const beforeTurn = saved().turn;
+  click('#side [data-act="god-turn-set"][data-turn="1"]');
+  assert.equal(saved().turn, beforeTurn + 1, '手数 +1 生效');
+});
+
+check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {
+  /*
+   * 2026-12-14 G5。
+   *
+   * 以前 onBoardClick 里有一条上帝模式旁路：`if (!godInControl()) onGodClick(); else 走普通`，
+   * 而 `godInControl()` = play !== null && !running && brush === 'none' —— 把"有没有笔刷"
+   * 和"能不能操控"揉在一个布尔里。现在口径统一：**有笔刷 → 落子；空手 → 普通路径**。
+   *
+   * 顺带修掉 G1 留下的一个残留：非地球图（月球）的走子只认 `owner === me()`，
+   * 上帝模式 me() 是 null → 月球上选中兵没有可达格、点空地也不走。改用 `commandsSide`。
+   */
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['space-age'], enabledUnits: Object.keys(UNIT_TYPES) },
+    424254,
+    {},
+  );
+  st.units = [];
+  st.cities = [];
+  st.current = 'A';
+  st.turn = 1;
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { units: { id: string; x: number; y: number; board?: string }[] };
+
+  // ① 切到月球（上帝模式里的「＋ 月球」开发按钮）
+  const addMoon = d.querySelector<HTMLElement>('[data-act="bl-add"]');
+  assert.ok(addMoon, '上帝模式该有「＋ 月球」按钮（devAdd）');
+  addMoon!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // ② 有笔刷 → 点棋盘 = 落子（在月球上摆一个民兵）
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  click('[data-act="god-pick"][data-unit="militia"]');
+  const moonTile = d.querySelector<HTMLElement>('.tile[data-x="1"][data-y="1"]');
+  assert.ok(moonTile, '月球图上该有 (1,1) 这格');
+  moonTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const placed = saved().units.find((u) => u.x === 1 && u.y === 1);
+  assert.ok(placed, '有笔刷点月球格 = 落子');
+
+  // ③ 空手 → 点兵 = 选中（普通路径），有可达格
+  click('[data-act="god-brush"][data-brush="none"]');
+  click(`.unit[data-id="${placed!.id}"]`);
+  assert.ok(
+    d.querySelector(`.unit[data-id="${placed!.id}"]`)?.classList.contains('selected'),
+    '空手点兵要选中它（普通路径）',
+  );
+  assert.ok(
+    d.querySelectorAll('.tile.reach').length > 0,
+    '月球上选中兵也要有可达格（G1 残留：owner === me() 在上帝模式恒 false）',
+  );
+
+  // ④ 点可达格 → 走子（非地球分支的 commandsSide 放行）
+  const reachTile = d.querySelector<HTMLElement>('.tile.reach');
+  assert.ok(reachTile, '要有点亮可达格');
+  const target = { x: Number(reachTile!.dataset.x), y: Number(reachTile!.dataset.y) };
+  reachTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const moved = saved().units.find((u) => u.id === placed!.id);
+  assert.ok(moved, '走过去之后兵还在');
+  assert.equal(moved!.x, target.x, '点可达格要把兵走过去（x）');
+  assert.equal(moved!.y, target.y, '点可达格要把兵走过去（y）');
+
+  // ⑤ 空手点空地 = 普通路径：选中地形格（战场概览出地形卡），不再弹一句 toast 了事
+  const emptyTile = Array.from(d.querySelectorAll<HTMLElement>('.tile:not(.reach)')).find(
+    (el) => !el.querySelector('.unit'),
+  );
+  assert.ok(emptyTile, '要找得到一格空地');
+  emptyTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 });
 
 console.log('\n点敌人就是开火');
@@ -11708,6 +12264,11 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
    * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
    */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
+  /*
+   * 2026-12-14：`side` 仍然在最后一块——黑暗动乱那 10 张测试关删了，
+   * 但帝骸渡还在，支线这一块留着给"零散的、没有先后顺序的关"用。
+   * 所以这里**不是**少一块，块数不变，只是内容变少了。
+   */
   assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
   /*
@@ -11992,11 +12553,15 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
   assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「渡口」');
 
-  // 支线组里是那两张带卷名的关
+  // 支线组：2026-12-14 起只剩帝骸渡（其余 10 张黑暗动乱测试关已删）
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(
     (el) => el.dataset.level,
   );
-  assert.ok(sideIds.includes('level:dark-turmoil') && sideIds.includes('level:shadow-tide'), `支线组缺关：${sideIds.join(',')}`);
+  assert.ok(sideIds.includes('level:bone-sea'), `支线组缺「帝骸渡」：${sideIds.join(',')}`);
+  assert.ok(
+    !sideIds.includes('level:dark-turmoil') && !sideIds.includes('level:shadow-tide'),
+    `黑暗动乱测试关已经删了，支线里不该还有：${sideIds.join(',')}`,
+  );
   assert.ok((body.textContent ?? '').includes('黑暗动乱'), '支线要显示卷名「黑暗动乱」');
 });
 
@@ -12213,7 +12778,12 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
     assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
 
-    const prev = { 'main-1': { cleared: true, at: 1 }, 'level:dark-turmoil': { cleared: true, at: 2 } };
+    /*
+     * `prev` 里那条是**别的章**的通关记录（原来写的是已删的 `level:dark-turmoil`）。
+     * 换成主线的 `main-2`：它验证的仍然是"别的章的记录不影响无双这一章的
+     * 计数和星级"，用哪一张不重要，但**必须是仍然存在的关**。
+     */
+    const prev = { 'main-1': { cleared: true, at: 1 }, 'main-2': { cleared: true, at: 2 } };
     const fourth = 'level:musou-stone-harbor';
     storage.setItem(PROGRESS_KEY, JSON.stringify({ ...prev,
       [fourth]: { cleared: true, at: 3, turns: 38, myLosses: 0, stars: ['harbor-fast', 'retired'] },
@@ -15540,6 +16110,8 @@ check('上帝模式：修士境界只在选中修士时出现，且高亮当前�
     detail: '',
     query: '',
     quick: false,
+    fogView: 'off' as const,
+    latitude: 0,
   };
 
   // ① 没选中：整排不出现

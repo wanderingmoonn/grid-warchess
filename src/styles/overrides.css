@@ -1879,10 +1879,31 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     pointer-events: none;
   }
 
+  /*
+   * 侧栏的尺寸（非 idle 的浮层态）。
+   *
+   * ── max-height 的 152（2026-12-14 修）──
+   * 以前是 `100dvh - chrome - 96`：底边落在 `100dvh - 84`，而右下角那块
+   * 「结束回合」浮卡（`#footer-main` 实测 112 高 + bottom 16，顶边在
+   * `100dvh - 128`）—— 侧栏内容一长就**钻到那张卡后面**（用户报的"太长了顶到
+   * 右下角 结束回合 那里"）。
+   * 实测（1440×900，Edge headless）：chrome=108 → 侧栏顶 120、footer 顶 772。
+   * 要让底边 ≤ footer 顶 − 12 的间隙：`100dvh - 108 - 152` = 640 → 底边 760。
+   * **改 footer 的高度时这里也要跟着改。**
+   *
+   * ── 上帝模式的 `data-god` ──
+   * 宽度原来按 `data-context` 分：god 368 / dock 348 / unit·star 336 /
+   * city 376 / tile 300。上帝模式（G4 起）里点兵 → context=unit、点城 →
+   * city、点 dock → dock……**每点一样宽就跳一次**（用户："宽度时而宽时而窄，
+   * 和点了什么按钮有关"）。上帝模式的标签页（战场概览 / 兵种货架）是同一块
+   * 面板，宽度不该跟着选中物变 → `[data-god='true']` 把全部 context 钉成
+   * 368px（选择器带 `:not([data-context='idle'])` 比 context 规则多一格，
+   * 优先级压得住）。
+   */
   .side-drawer:not([data-context='idle']) {
     top: calc(var(--chrome, 50px) + 12px);
     bottom: auto;
-    max-height: calc(100dvh - var(--chrome, 50px) - 96px);
+    max-height: calc(100dvh - var(--chrome, 50px) - 152px);
     width: 336px;
   }
 
@@ -1900,6 +1921,11 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
 
   .side-drawer[data-context='dock'] {
     width: 348px;
+  }
+
+  /* 上帝模式：不管 context 是什么（god/unit/city/tile/dock/star），宽度同一个 */
+  .side-drawer[data-god='true']:not([data-context='idle']) {
+    width: 368px;
   }
 
   .main.board-zoomed {

@@ -498,13 +498,14 @@ export function createAirCam(opts: AirCamOpts = {}): AirCam {
     const top: Vec2[] = [];
     const mid: Vec2[] = [];
     const se: Vec2[] = [];
-    for (const s of stations) {
-      const zm = (s.zt + s.zb) * 0.5;
-      const hz = (s.zt - s.zb) * 0.5;
-      nw.push(pt(s.x, -s.w * 0.64, zm + hz * 0.76));
-      top.push(pt(s.x, 0, s.zt));
-      mid.push(pt(s.x, s.w * 0.94, zm));
-      se.push(pt(s.x, s.w * 0.56, zm - hz * 0.82));
+    // 循环变量别叫 `s`：lint:boards 按名字把 `s` 当 GameState，`s.w` 会被误报成默认地球口径
+    for (const stn of stations) {
+      const zm = (stn.zt + stn.zb) * 0.5;
+      const hz = (stn.zt - stn.zb) * 0.5;
+      nw.push(pt(stn.x, -stn.w * 0.64, zm + hz * 0.76));
+      top.push(pt(stn.x, 0, stn.zt));
+      mid.push(pt(stn.x, stn.w * 0.94, zm));
+      se.push(pt(stn.x, stn.w * 0.56, zm - hz * 0.82));
     }
     return { nw, top, mid, se };
   };
@@ -548,8 +549,8 @@ export function createAirCam(opts: AirCamOpts = {}): AirCam {
     lw = 0.42,
   ): void => {
     const sub: FuselageStation[] = [sampleStation(stations, x0)];
-    for (const s of stations) {
-      if (s.x > x0 && s.x < x1) sub.push(s);
+    for (const stn of stations) {
+      if (stn.x > x0 && stn.x < x1) sub.push(stn);
     }
     sub.push(sampleStation(stations, x1));
     const r = railPts(sub);

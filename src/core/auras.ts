@@ -356,10 +356,52 @@ export function allyArmorPctOf(s: GameState, unit: Unit): AuraSource | null {
   return bestAllyPctOf(s, unit, (a) => a.allyArmorPct, ATTR_LABELS.allyArmorPct);
 }
 
-/** 罩在 unit 身上的**友军真元百分比**加成：取最强的一条，不叠乘。 */
-export function allyTrueDamagePctOf(s: GameState, unit: Unit): AuraSource | null {
-  return bestAllyPctOf(s, unit, (a) => a.allyTrueDamagePct, ATTR_LABELS.allyTrueDamagePct);
+/**
+ * 罩在 `unit` 身上的**任意一条友军光环**，取最强的一条（不叠乘）。
+ *
+ * ── 为什么是"任意一条"而不是每个属性一个函数（2026-12-14）────────
+ *
+ * 这里原来只有三个具名函数：`allyAtkPctOf` / `allyArmorPctOf` /
+ * `allyTrueDamagePctOf`。第三个是**核心为修真真元单开的**——
+ * 而真元改回属性之后，那条就不该再是核心的专用设施了。
+ *
+ * 现在给一个通用口子：调用方说"我要 `allyTrueDamagePct` 这个键"，
+ * 这里负责查表取最大。核心不知道那个键是什么含义。
+ *
+ * 老的三个具名函数**保留**（面板和 AI 还在用，且它们语义清楚），
+ * 但以后新加属性走这一个，别再新开具名函数。
+ */
+export function allyAuraOf<K extends keyof AuraSpec>(
+  s: GameState,
+  unit: Unit,
+  key: K,
+): AuraSpec[K] | undefined {
+  let best: AuraSpec | null = null;
+  let bestVal = -Infinity;
+  for (const ally of s.units) {
+    if (ally.id === unit.id || ally.owner !== unit.owner) continue;
+    const gap = distBetweenUnits(s, ally, unit);
+    for (const a of aurasOfUnit(s, ally)) {
+      const v = a[key];
+      if (typeof v !== 'number' || v <= 0) continue;
+      if (gap > (a.radius ?? 1)) continue;
+      if (v > bestVal) {
+        bestVal = v;
+        best = a;
+      }
+    }
+  }
+  return best?.[key];
 }
+
+/*
+ * 这里原来是 `allyTrueDamagePctOf` —— **核心为修真真元单开的**第三个具名函数。
+ *
+ * 2026-12-14 真元改回属性之后，修真是通过 `TrueDamageAddCtx.allyAuraPct
+ * ('allyTrueDamagePct')` 走通用的 `allyAuraOf` 取数的，核心不再需要一个
+ * 专门查"真元加成"的函数。删掉它，`ATTR_LABELS.allyTrueDamagePct`
+ * 留着（面板要显示"真元加成"这四个字）。
+ */
 
 /**
  * 盖在 unit 身上的**敌军移动力留存率**：取最小（最强的那个封锁），没有就是 1。

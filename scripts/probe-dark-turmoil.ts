@@ -1368,7 +1368,7 @@ section('3.18 帝骸渡的扩展与开局点灯');
   check('require 里有 blackout', (lvl?.expansions?.require ?? []).includes('blackout'), '');
   check('forbid 里有 bloodbath', (lvl?.expansions?.forbid ?? []).includes('bloodbath'), '');
 
-  /* 开局点灯那条事件：亮的是上下两半（各 32 行 × 64 列），亮 15 次行动 */
+  /* 开局点灯那条事件：亮的是**河左岸**（x 0~28，全高 64 行），亮 15 次行动 */
   const light = (lvl?.events ?? []).find((e) => e.id === 'first-light');
   check('有 first-light 事件', !!light, '');
   const reveals = (light?.do ?? []).filter((a) => a.kind === 'reveal') as Array<{

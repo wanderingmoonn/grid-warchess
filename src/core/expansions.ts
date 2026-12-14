@@ -191,6 +191,26 @@ export interface TrueDamageAddCtx {
    */
   utype: (state: GameState, id: string) => UnitTypeDef;
   hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  /**
+   * 罩在**出手方**身上的某条友军光环值（取最强的一条，不叠乘）。
+   *
+   * ── 为什么加这个（2026-12-14）────────────────────────────────
+   *
+   * 修真要把真元从"能力"改成"属性"。改完之后它不能再靠
+   * `HookCtx.trueDamagePct` 那个**专用字段**拿光环——那是核心为真元
+   * 单开的一条通道，本身就是污染。
+   *
+   * 但扩展也不能直接 import `auras.ts`（会成环，
+   * `Cannot access 'EXPANSIONS' before initialization`），
+   * 所以照 `hasAbility` 的老办法：**核心把查询能力递进来**。
+   *
+   * ── 核心不认识具体属性 ──────────────────────────────────────
+   *
+   * 参数是 `AuraSpec` 的**字段名**（`'allyAtkPct'` / `'allyTrueDamagePct'` …），
+   * 核心只负责"去权威光环表查这个键、取最大的"，不知道那个键是什么含义。
+   * 以后别的扩展要读别的光环，用的是同一个口子，不用再改核心。
+   */
+  allyAuraPct?: (key: keyof AuraSpec) => number;
 }
 
 export interface MoveCtx {
@@ -385,6 +405,41 @@ export interface KillCtx {
    * 自爆兵不会炸）。这一条是 2026-11-13 死亡合一之后才有的口子。
    */
   sweepDead: () => void;
+}
+
+/**
+ * 「真的造成了伤害」的通知（2026-12-14）。
+ *
+ * ── 为什么需要它 ─────────────────────────────────────────────────
+ *
+ * 修真的「战斗历练」改成了"按伤害攒，不按人头攒"，所以它需要**每一次伤害**。
+ * 可扩展层原来只有 `onUnitKilled`（只有打死才有），
+ * 而 `onStrike` 那条是**单位能力**的钩子（`stagedOfUnit` 只收挂载者的能力），
+ * 扩展根本够不着。
+ *
+ * 于是加这一个：主伤害 + 全部溅射，各通知一次。
+ *
+ * ── 只报"真打出来的"，不报纸面伤害 ────────────────────────────────
+ *
+ * `damage` 是已经过护甲、减伤、真实伤害各段结算之后的**净值**。
+ * 拿纸面伤害算历练，高甲单位就会变成提款机（打不动也照样涨）。
+ *
+ * ── 不报反击 ──────────────────────────────────────────────────────
+ *
+ * 反击是**挨打之后还手**，不是主动历练。修真那边靠这条区分
+ * "我出去历练"和"我在家里被人打"，所以这里明确不报。
+ * （如果以后有扩展要反击，再加一个 `kind: 'counter'` 字段，别让它自己判断。）
+ */
+export interface DealDamageCtx {
+  state: GameState;
+  /** 出手方 */
+  attacker: Unit;
+  /** 挨打方 */
+  defender: Unit;
+  /** 实际造成的伤害（净值，已过全部结算） */
+  damage: number;
+  /** 这一下是溅射余波还是主命中 */
+  splash: boolean;
 }
 
 export interface TurnStartCtx {
@@ -683,6 +738,13 @@ export interface ExpansionHooks {
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
   /**
+   * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
+   *
+   * 和 `onUnitKilled` 的区别就一句话：伤害发生了 vs 人死了。
+   * 修真用它攒「战斗历练」——打伤也算历练，不必等打死。
+   */
+  onDealDamage?: (c: DealDamageCtx) => void;
+  /**
    * 有副作用：**施工完成的那一刻**（工地变成正式建筑）。
    *
    * 两条路都要喊：回合开始到账完工（`advanceConstruction`）和
@@ -782,6 +844,60 @@ export interface ExpansionHooks {
    * 老调用方不传也不会坏。
    */
   getUnitPanelLines?: (c: { state: GameState; unit: Unit; viewer?: PlayerId }) => string[];
+
+  /**
+   * ★ 单位详情卡的**属性网格**里，扩展想加的几个格子（2026-12-14）。
+   *
+   * ── 和 `getUnitPanelLines` 的分工 ────────────────────────────
+   *
+   * `getUnitPanelLines` 是**说明区的纯文本行**（"真元：每次攻击附带 26 点…"），
+   * 挤在下面一堆字里；这个口子是**上面那排数字格子**，和生命、移动力、
+   * 攻击/护甲并排——玩家的眼睛本来就先扫那一排。
+   *
+   * 差别不只是位置：格子里是**纯数值**（标签 + 数字），没有解释性长句。
+   * 一项属性该在这里，一段规则说明该在下面。
+   *
+   * ── 为什么现在才开 ──────────────────────────────────────────
+   *
+   * 魔法攻击/魔抗那一格是**核心硬编码**的（`ui/panel.ts` 直接 import
+   * 奇想包的 `magic.ts`）——那正是"扩展污染核心"的形状。
+   * 修真要把真元也放进这一排时，不能再去核心加第二段硬编码，
+   * 所以开这个口子：**核心只知道"有几个格子要画"，不知道它们是什么属性**。
+   *
+   * `label` 是纯文本（核心会转义），`value` 也是纯文本——
+   * 扩展自己决定怎么拼（"26" / "36 / 14" / "2 格 · 50%"）。
+   *
+   * 返回空数组或不实现 = 不加格子。
+   */
+  getUnitStatCells?: (c: {
+    state: GameState;
+    unit: Unit;
+    viewer?: PlayerId;
+    /**
+     * 罩在这个单位身上的某条友军光环值（取最强一条，不叠乘）。
+     *
+     * 为什么不给整个 `auras.ts`：那条 import 会在初始化链上成环
+     * （`auras` → `ability-registry` → 顶层遍历 `EXPANSIONS`），
+     * `rules.ts` 里 `hasAbility` / `allyAuraPct` 用的是同一套办法——
+     * **把要问的那件事当函数递进来**。
+     *
+     * 核心不认识 `key` 的含义，只负责"查表取最大"。
+     */
+    auraPct: (key: keyof AuraSpec) => number;
+    /**
+     * 跑一遍「兵种基础值 + 能力修正」那套（`ability-registry` 的
+     * `applyBaseStatModifiers`）。魔抗要用它——圣剑觉醒这类能力会往上叠值。
+     *
+     * 同上，也是**递进来**而不是让扩展自己 import：`ability-registry`
+     * 顶层的 for 遍历注册表，扩展在自己文件里 import 它就成环。
+     */
+    baseStat: (
+      def: UnitTypeDef,
+      unit: Unit,
+      key: 'extraResist',
+      value: number,
+    ) => number;
+  }) => Array<{ label: string; value: string }>;
 
   /**
    * 选中一个**空格子**时，扩展想在侧栏补的几行。
@@ -975,6 +1091,26 @@ export interface BoardView {
     y: number;
     /** 一个字符（或很短的串），核心居中画出 */
     text: string;
+  }>;
+  /**
+   * 格子上画一根**会跟着视角转**的箭头。
+   *
+   * 和 `glyph` 的分工：`glyph` 给的是**屏幕上的字**，字形的朝向是死的；
+   * 这里给的是**世界坐标里的方向**，界面拿到后乘上当前相机的旋转再画。
+   *
+   * 为什么必须分开：风向、水流、任何"在棋盘平面上指向某个方向"的东西，
+   * 一旦把方向写成 `↘` 这种字符，相机一转（甚至只是默认的 45° 斜视角）
+   * 它就和地形对不上了——2026-12-14 实机看到的"风向箭头永远指屏幕下方"
+   * 就是这个毛病。方向是数据，不是文字。
+   *
+   * 单位、取值与 `glyph` 相同：`dir` 是**网格坐标**里的方向
+   * （`+x` 向右、`+y` 向下，和 `x/y` 一致），界面负责换算。
+   */
+  arrows?: (c: { state: GameState; viewer: PlayerId; board?: BoardId }) => Array<{
+    x: number;
+    y: number;
+    /** 方向向量（网格坐标，长度随意，零向量 = 不画） */
+    dir: { x: number; y: number };
   }>;
 }
 
