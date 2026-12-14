@@ -4,7 +4,7 @@ import type { GameState, PlayerId, Unit } from '../types.ts';
 import { skillsOf } from '../query.ts';
 import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank, getMaxHp, EXP_GROWTH_BLOOD } from './progression.ts';
 import { isCultivatorUnit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType, isSpirit } from './identity.ts';
-import { drillDigestCap, drillStockCap, drillConvOf, getDrill, DRILL_CONV_BLOOD } from './stats.ts';
+import { drillDigestCap, drillStockCap, drillConvOf, getDrill, DRILL_CONV_BLOOD, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
@@ -82,6 +82,56 @@ function drillLineOf(unit: Unit): string {
   if (isSpirit(unit)) return `${head}（灵体不攒历练）`;
   const convNote = conv === 1 ? '' : `，1 历练 = ${conv} 修为`;
   return `${head}（每回合可消化 ${Math.min(digest, stock)}${convNote}）`;
+}
+
+/**
+ * 属性网格里的「真元」格（2026-12-14）。
+ *
+ * ── 为什么从"说明区一行字"挪到这里 ──────────────────────────
+ *
+ * 用户 2026-12-14 看着奇想包的面板说：魔法攻击能和生命、攻击/护甲排在一排，
+ * 真元也可以，这样就不用写下面那行字了。
+ *
+ * 这个判断是对的，而且理由比"好看"更硬：**真元本来就是属性**。
+ * 属性该在属性网格里，说明该在说明区——把一项属性写成一句长话
+ * （"每次攻击附带 26 点无视护甲的真实伤害"）是把它当成规则，而不是当成数。
+ *
+ * ── 印哪个数 ────────────────────────────────────────────────
+ *
+ * 印**这一下实际打多少**：`trueDamageWithMods(裸值, 光环)`。
+ *
+ * 为什么不印裸值：玩家看面板是为了算"我这一下能打多少"。
+ * 有赤炎珠光环时裸值是 26、实际是 29——印 26 会让人以为光环坏了
+ * （这条口径和攻击/护甲那两格一致：它们印的也是加成之后的值）。
+ *
+ * ── 0 的时候不印 ────────────────────────────────────────────
+ *
+ * 凡人（0 级）真元是 0，那一格印出来只会占地方。
+ * 判断用"实际值 > 0"，所以 0 级修士的面板看不到真元——
+ * 和原来"境界 > 0 才写那行字"的条件一致。
+ */
+export function cultivationStatCells(
+  state: GameState,
+  unit: Unit,
+  /**
+   * 光环加成比例（0.1 = +10%）。由**调用方**查好传进来。
+   *
+   * ⚠️ 本文件不能自己去 `auras.ts` 查：`panel.ts` 被 `hooks.ts` 导入，
+   * 而 `hooks.ts` 在初始化链上游（packs → hooks → …），
+   * import `auras.ts` 会把它拉起来遍历还没赋值的 `EXPANSIONS`，
+   * 启动即炸 `Cannot access 'EXPANSIONS' before initialization`。
+   * （`stats.ts:179` 那条注释讲的是同一个坑。）
+   *
+   * 所以和 `trueDamageWithMods` 一样：**这一层只算，不查**。
+   */
+  auraPct = 0,
+): Array<{ label: string; value: string }> {
+  if (!isCultivatorUnit(state, unit)) return [];
+  const base = trueDamageTotalOf(state, unit);
+  if (base <= 0) return [];
+  const actual = trueDamageWithMods(base, auraPct);
+  if (actual <= 0) return [];
+  return [{ label: '真元', value: String(actual) }];
 }
 
 export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: PlayerId): string[] {
@@ -212,14 +262,6 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
 	}
 
 	if (rank > 0) {
-	const trueDmg = trueDamageOf(unit);
-	/*
-	 * 有光环加成时单独写一行「当前真元」。
-	 *
-	 * 下面那行「境界加成」印的是**境界给了多少**，不能混进光环；
-	 * 但玩家算伤害时看的是"这一下真元打多少"，所以有差额就得说清楚，
-	 * 否则"面板写 6、打出来 7"又要被当成 bug 排查一遍。
-	 */
 	// 这一行印的是"修到这一层本身给了多少"：**不乘流派系数、不扣衰老**。
 	// 超龄的惩罚在下面的「油尽灯枯」单独一行，灵体/剑修的系数由各自的说明行交代。
 	lines.push(
@@ -229,7 +271,16 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
       射程 +${realmRangeBase(rank)} · 神识 +${realmVisionBase(rank)} · 
       攻击次数 +${attTimesModifier(unit)}`,
 	);
-	if (trueDmg > 0) lines.push(`真元：每次攻击附带 ${trueDmg} 点无视护甲的真实伤害`);
+	/*
+	 * 真元**不再写在这里**（2026-12-14）。
+	 *
+	 * 它挪到属性网格里去了（和生命、移动力、攻击/护甲同一排）——那才是
+	 * "属性"该待的地方。原来那句"每次攻击附带 N 点无视护甲的真实伤害"
+	 * 是**说明**，挤在下面十几行字里；玩家扫面板时先看的是数字格子。
+	 *
+	 * 实现见文件下方的 `CULTIVATION_STAT_CELLS`（挂在扩展的
+	 * `getUnitStatCells` 上）。
+	 */
 	}
 
   const auraBonus = spiritAuraBonusOf(state, unit);	if (auraBonus > 0) {

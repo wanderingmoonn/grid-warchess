@@ -846,6 +846,47 @@ export interface ExpansionHooks {
   getUnitPanelLines?: (c: { state: GameState; unit: Unit; viewer?: PlayerId }) => string[];
 
   /**
+   * ★ 单位详情卡的**属性网格**里，扩展想加的几个格子（2026-12-14）。
+   *
+   * ── 和 `getUnitPanelLines` 的分工 ────────────────────────────
+   *
+   * `getUnitPanelLines` 是**说明区的纯文本行**（"真元：每次攻击附带 26 点…"），
+   * 挤在下面一堆字里；这个口子是**上面那排数字格子**，和生命、移动力、
+   * 攻击/护甲并排——玩家的眼睛本来就先扫那一排。
+   *
+   * 差别不只是位置：格子里是**纯数值**（标签 + 数字），没有解释性长句。
+   * 一项属性该在这里，一段规则说明该在下面。
+   *
+   * ── 为什么现在才开 ──────────────────────────────────────────
+   *
+   * 魔法攻击/魔抗那一格是**核心硬编码**的（`ui/panel.ts` 直接 import
+   * 奇想包的 `magic.ts`）——那正是"扩展污染核心"的形状。
+   * 修真要把真元也放进这一排时，不能再去核心加第二段硬编码，
+   * 所以开这个口子：**核心只知道"有几个格子要画"，不知道它们是什么属性**。
+   *
+   * `label` 是纯文本（核心会转义），`value` 也是纯文本——
+   * 扩展自己决定怎么拼（"26" / "36 / 14" / "2 格 · 50%"）。
+   *
+   * 返回空数组或不实现 = 不加格子。
+   */
+  getUnitStatCells?: (c: {
+    state: GameState;
+    unit: Unit;
+    viewer?: PlayerId;
+    /**
+     * 罩在这个单位身上的某条友军光环值（取最强一条，不叠乘）。
+     *
+     * 为什么不给整个 `auras.ts`：那条 import 会在初始化链上成环
+     * （`auras` → `ability-registry` → 顶层遍历 `EXPANSIONS`），
+     * `rules.ts` 里 `hasAbility` / `allyAuraPct` 用的是同一套办法——
+     * **把要问的那件事当函数递进来**。
+     *
+     * 核心不认识 `key` 的含义，只负责"查表取最大"。
+     */
+    auraPct: (key: keyof AuraSpec) => number;
+  }) => Array<{ label: string; value: string }>;
+
+  /**
    * 选中一个**空格子**时，扩展想在侧栏补的几行。
    *
    * 和 `getUnitPanelLines` 是对称的：核心只知道"这是一块平原/森林"，

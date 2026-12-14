@@ -96,7 +96,7 @@ import {
   trueDamageTotalOf,
   trueDamageWithMods,
 } from './stats.ts';
-import { getCultivationPanelLines } from './panel.ts';
+import { getCultivationPanelLines, cultivationStatCells } from './panel.ts';
 import { SPIRIT_STONE } from './resources.ts';
 import { MINE_MOUNTAIN_STONE_BONUS } from './units.ts';
 import { anomalyCellsFor, clearAnomaliesOfOthers } from './abilities/anomaly.ts';
@@ -163,6 +163,19 @@ function spellSearchOf(sp: SpellDef): string {
 }
 
 export const CULTIVATION_HOOKS: ExpansionHooks = {
+  /**
+   * 属性网格里加一格「真元」（2026-12-14）。
+   *
+   * 真元是属性，就该和生命、移动力、攻击/护甲排在一起；
+   * 原来它只是说明区的一行字（"每次攻击附带 26 点…"），
+   * 玩家扫面板时根本抓不到。
+   *
+   * ⚠️ 和上面 `getUnitPanelLines` 里那段"真元不再写在这里"是**一对**：
+   * 挪进格子之后，说明区那行字已经删了。别两头都写。
+   */
+  getUnitStatCells: ({ state, unit, auraPct }) =>
+    cultivationStatCells(state, unit, auraPct('allyTrueDamagePct')),
+
 	// 1. 击杀敌人获得历练（规则在 stats.ts，这里只管读写额度）
 	//
 	// 额度记在击杀者身上（custom.killExpThisTurn），随存档走。
