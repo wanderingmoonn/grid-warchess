@@ -1101,6 +1101,75 @@
   flex-wrap: wrap;
 }
 
+/* ── 地形下拉菜单（2026-12-14）────────────────────────────────────────
+ *
+ * 原来是 12 颗 chip 横着排一排，占掉整整一行。现在收成一颗按钮，
+ * 点开才出列表。`.god-menu-wrap` 撑定位上下文，`.god-menu` 绝对定位到按钮
+ * 下方——不参与工具栏排版，展开收起时上面的按钮不会跟着跳。
+ */
+.god-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.god-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(72px, 1fr));
+  gap: 2px;
+  padding: 6px;
+  background: var(--bg-2, #1d2433);
+  border: 1px solid var(--line, #3d4d6e);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.god-menu[hidden] {
+  display: none;
+}
+.god-menu-item {
+  padding: 5px 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.god-menu-item:hover {
+  background: var(--bg-3, #263149);
+  color: var(--text);
+}
+.god-menu-item.active {
+  border-color: var(--accent, #6ea8fe);
+  color: var(--accent, #6ea8fe);
+}
+
+/* 「更多」折叠区：默认收起，展开后在工具栏里再长出一截。
+ *
+ * 外层保持 `.god-group` 的横向排布（「更多」标签 + 展开按钮 一行），
+ * 展开出来的 `.god-more` 另起一块贴左——所以这里用 `align-items: flex-start`，
+ * 让展开后的那截不会被拉伸到整行宽。
+ */
+.god-more-wrap {
+  align-items: flex-start;
+}
+.god-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* 撑满一行换下去：外层 `.god-group` 是 flex-wrap 横排，不换行的话
+     展开出来的那块会挤在「更多」标签右边那一格里 */
+  flex: 0 0 100%;
+  width: 100%;
+  padding: 8px 10px;
+  border-left: 2px solid var(--line, #3d4d6e);
+  margin-left: 2px;
+}
+
 .god-label {
   font-size: var(--fs-sm);
   color: var(--text-3);

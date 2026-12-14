@@ -196,7 +196,7 @@ import {
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
-import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { battleStatusShell, detailCardHtml, invalidatePanel, renderFooterOnly, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { levelGoalLine } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
@@ -1747,6 +1747,13 @@ function render(): void {
      * 沙盒里点星球就只能看到一堆兵种，永远找不到自己那座空间站。
      */
     renderGodBar();
+    /*
+     * 结束回合钉在右下角（`#footer-main`），它归普通面板画。
+     * 上帝模式不调 `renderPanel`（侧栏被货架占了），所以这里单独把
+     * 那一块画出来——不然沙盒里没有结束回合（2026-12-14 用户确认了
+     * "结束回合已经钉死在右下角"，工具栏里那颗 `god-end-turn` 就该删）。
+     */
+    renderFooterOnly(footerEl, panelInput(view));
     if (starOpen) {
       // 清签名：关掉星图之后货架才会被重画回来（否则签名没变会早退）
       godShelfSig = '';
@@ -4620,6 +4627,20 @@ function handleStarAction(act: string, el: HTMLElement): void {
 }
 
 function handleAction(act: string, el: HTMLElement): void {
+  /*
+   * 地形下拉菜单：点任何别的 god 按钮都收起它。
+   *
+   * 菜单是绝对定位浮在工具栏上的（不占排版），一直悬着会挡住底下的按钮。
+   * 只有「开合」和「选地形」自己管它的状态，其它按下一个都该让它让路。
+   * 放在最前面改状态，后面的 `render()` 会用新的状态重画。
+   */
+  if (
+    godTerrainMenuOpen &&
+    act !== 'god-terrain-toggle' &&
+    act !== 'god-terrain'
+  ) {
+    godTerrainMenuOpen = false;
+  }
   // 复盘控件先处理：它在"对局已经结束/不该能操作"的时候仍然要能按，
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
@@ -5377,20 +5398,13 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
-    case 'god-end-turn': {
-      // 对面在走时按不动：那一个回合不归你收尾
-      if (!godMyTurn() || state.winner) return;
-      dispatch({ type: 'END_TURN' });
-      return;
-    }
-
-    case 'god-quick': {
-      saveGodQuick(!godQuick);
-      // 签名作废，否则那一行提示（"空格 = 结束回合" / "打开后可用…"）不会跟着变
-      godSig = '';
-      render();
-      return;
-    }
+    /*
+     * `god-end-turn` / `god-quick` 两个 case 已在 2026-12-14 撤掉：
+     *   · 结束回合：上帝模式自带普通面板的「结束回合」（`data-act="end-turn"`），
+     *     走的是同一个 `dispatch({ type: 'END_TURN' })`，不需要再挂一颗；
+     *   · 快捷模式：搬进设置（「上帝模式快捷模式：启动 / 关闭」）。
+     * 留着这两个 case 会让人以为工具栏上还有那两颗按钮。
+     */
 
     case 'god-brush': {
       const b = el.dataset.brush;
@@ -5551,6 +5565,32 @@ function handleAction(act: string, el: HTMLElement): void {
         godBrush.kind === 'terrain' && godBrush.terrain === t
           ? { kind: 'none' }
           : { kind: 'terrain', terrain: t };
+      // 从下拉菜单里选完就收起来：菜单是"挑一种"，不是"钉一个面板"
+      godTerrainMenuOpen = false;
+      render();
+      return;
+    }
+
+    /*
+     * 地形下拉菜单的开合（2026-12-14）。
+     *
+     * 地形那 12 种原来横着排一整行，现在收进一颗按钮后面。
+     * 点开＝显示 `.god-menu`（那里已经有 `hidden` 属性，这里只切状态）。
+     */
+    case 'god-terrain-toggle': {
+      godTerrainMenuOpen = !godTerrainMenuOpen;
+      render();
+      return;
+    }
+
+    /*
+     * 「更多」折叠区（2026-12-14）。
+     *
+     * 速度 / 接管全灭 / 撤回 / 上传 / 测试旋钮——这些都是偶尔用一次的，
+     * 默认收起。展开状态记在 `godMoreOpen`，重绘之后不丢。
+     */
+    case 'god-more-toggle': {
+      godMoreOpen = !godMoreOpen;
       render();
       return;
     }
@@ -8399,6 +8439,15 @@ async function runCommanderBatch(): Promise<void> {
 let godSide: PlayerId = 'A';
 /** 手上拿的是什么 */
 let godBrush: GodBrush = { kind: 'none' };
+/**
+ * 「更多」折叠区是否展开。默认收起（2026-12-14 用户要求）。
+ *
+ * 记在这里而不是 DOM 上：整条工具栏每次重绘都是 `innerHTML` 整块换掉，
+ * DOM 上的状态一换就没。进 `godSig`，变了就重画。
+ */
+let godMoreOpen = false;
+/** 地形下拉菜单是否展开。和 `godMoreOpen` 同一个道理；点选完自动收起 */
+let godTerrainMenuOpen = false;
 
 /* ── 框选（2026-11-10） ────────────────────────────────────────────────
  *
@@ -8707,9 +8756,10 @@ function godUi() {
     // 没选中任何东西时是空串
     detail: godDetailHtml(),
     query: godQuery,
-    quick: godQuick,
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
+    moreOpen: godMoreOpen,
+    terrainMenuOpen: godTerrainMenuOpen,
   };
 }
 
@@ -8779,6 +8829,10 @@ function renderGodBar(): void {
     godRect ? `${godRect.x0},${godRect.y0},${godRect.x1},${godRect.y1}` : '-',
     // 选区里的兵力会随批量操作变（删兵、放兵、平移），所以另算一个数
     godRect ? unitsInRect(state, godRect).length : 0,
+    // 折叠区 / 地形菜单的开合（2026-12-14）：要点一下「更多」才展开，
+    // 不进签名的话这次点击根本不会重画工具栏
+    godMoreOpen ? 'm' : '-',
+    godTerrainMenuOpen ? 't' : '-',
   ].join('|');
   if (sig === godSig) return;
   godSig = sig;
@@ -10288,6 +10342,9 @@ function openSettings(): void {
     fog: state.fog !== false,
     blackout: hidesTerrainInFog(state.config.expansionIds),
     roomCode: room?.code ?? null,
+    // 上帝模式快捷模式（2026-12-14 从工具栏搬进设置）
+    godMode: state.config.godMode === true,
+    godQuick,
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
@@ -10297,6 +10354,13 @@ function openSettings(): void {
       render();
     },
     setVolume: (volume) => { chimeVolume = volume; },
+    // 上帝模式快捷模式：写入 localStorage，并把工具栏签名作废——
+    // 工具栏里已经不再显示这颗开关，签名作废是为了让按键提示（如果有）跟上
+    setGodQuick: (on) => {
+      saveGodQuick(on);
+      godSig = '';
+      render();
+    },
     onAction: (action) => handleAction(action, document.body),
   });
 }

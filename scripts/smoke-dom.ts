@@ -5768,7 +5768,11 @@ check('上帝模式开局：工具栏、兵种货架、全图视角一次到位'
   assert.ok(bar && !bar.hidden, '工具栏应该显示出来');
   assert.ok((bar!.textContent ?? '').includes('上帝模式'));
   assert.ok(doc.querySelector('[data-act="god-run-round"]'), '要有「交给 AI · 一回合」');
-  assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '要有「接管 · 打到全灭」');
+  // 2026-12-14：接管全灭收进了「更多」折叠区，默认收起——先展开再找
+  assert.equal(doc.querySelector('[data-act="god-run-dead"]'), null, '折叠区默认收起');
+  click('[data-act="god-more-toggle"]');
+  assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '展开后要有「接管 · 打到全灭」');
+  click('[data-act="god-more-toggle"]');
   assert.ok(doc.querySelector('.god-shelf'), '侧栏应该换成兵种货架');
   // 全图：沙盒里藏信息没有意义，摆完 B 方的兵下一帧就看不见的沙盒没法用
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '不该有视野外的格子');
@@ -5789,7 +5793,11 @@ let lastDragCell: { x: number; y: number } | null = null;
 
 check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销只退一步', () => {
   // 挑一个地形笔刷：不依赖货架里有没有某个兵，也不会被"这格站着东西"挡住
+  // 2026-12-14：地形收进了下拉菜单，得先点开菜单按钮
+  click('[data-act="god-terrain-toggle"]');
   click('[data-act="god-terrain"][data-terrain="forest"]');
+  // 撤销按钮也在「更多」折叠区里
+  click('[data-act="god-more-toggle"]');
 
   const board = doc.querySelector<HTMLElement>('#board')!;
   const tiles = board.querySelector<HTMLElement>('.tiles')!;
@@ -5934,6 +5942,8 @@ check('上帝模式：单格点击照旧，拖动尾巴不会把这一下吞掉�
 });
 
 check('上帝模式：工具栏有「上传这张图」，弹窗先把尺寸、城数和审核流程说清楚', () => {
+  // 2026-12-14：上传按钮收进了「更多」折叠区，先展开
+  if (!doc.querySelector('[data-act="god-map-upload"]')) click('[data-act="god-more-toggle"]');
   const btn = doc.querySelector<HTMLElement>('[data-act="god-map-upload"]');
   assert.ok(btn, '上帝模式工具栏要能上传地图');
 
@@ -6240,7 +6250,6 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     passing: false,
     detail: '',
     query: '',
-    quick: false,
     latitude: 0,
   });
   const text = bar.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -6256,12 +6265,30 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
    *
    * 这两个是沙盒里观察天气的工具——天气全挂在纬度上，不能原地换纬度的话，
    * 想试一张赤道图只能重开新局碰运气。所以"按钮在不在"要钉住。
+   *
+   * 但 2026-12-14 晚上它们收进了「更多」折叠区（默认收起）——
+   * 所以这里**带 `moreOpen: true` 再画一遍**才看得到。
    */
+  assert.ok(bar.includes('data-act="god-more-toggle"'), '要有「更多」折叠按钮');
+  assert.ok(!bar.includes('god-lat-reroll'), '默认收起时旋钮不该露出来');
+  const moreBar = godBarHtml({
+    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
+    selection: { w: 3, h: 2, cells: 6, units: 4 }, running: false, round: 1, result: '',
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false,
+    detail: '', query: '', latitude: 0, moreOpen: true,
+  });
   for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
-    assert.ok(bar.includes(`data-act="${act}"`), `测试旋钮缺了 ${act}`);
+    assert.ok(moreBar.includes(`data-act="${act}"`), `展开之后测试旋钮缺了 ${act}`);
   }
-  assert.ok(text.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
-  assert.ok(text.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  const moreText = moreBar.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(moreText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
+  assert.ok(moreText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  // 地形菜单：默认收起（.god-menu 带 hidden），点开后才有那 12 个地形。
+  // 注意：12 个地形按钮**仍在 HTML 里**，只是被 hidden 罩住——所以判的是
+  // 「菜单是关着的」，不是「按钮不存在」。
+  assert.ok(bar.includes('data-act="god-terrain-toggle"'), '要有地形下拉按钮');
+  assert.ok(/class="god-menu"[^>]*hidden/.test(bar), '地形菜单默认收起');
+  assert.ok(!/class="god-menu"[^>]*data-open/.test(bar), '没点开就不该展开');
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({
@@ -6283,7 +6310,6 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     passing: false,
     detail: '',
     query: '',
-    quick: false,
     latitude: 0,
   });
   assert.equal(bare.includes('god-batch-del'), false, '没选区就不该有批量按钮');
@@ -6323,7 +6349,6 @@ check('沙盒货架也能按扩展包切一刀', () => {
       passing: false,
       detail: '',
       query: '',
-      quick: false,
       latitude: 0,
     });
   const picks = (html: string) => (html.match(/data-act="god-pick"/g) ?? []).length;
@@ -6384,6 +6409,8 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
 
 check('工具栏上能选 AI 速度，三档都在', () => {  // 沙盒要把几十回合一口气跑完，而"跑多快"因人而异：
   // 想看清每一步的人和只想看结果的人，不该被写死同一个档位
+  // 2026-12-14：速度收进了「更多」折叠区，先展开
+  if (!doc.querySelector('[data-act="god-speed"]')) click('[data-act="god-more-toggle"]');
   const chips = Array.from(doc.querySelectorAll<HTMLElement>('[data-act="god-speed"]'));
   assert.equal(chips.length, 3, `应该是慢/快/极快三档，实际 ${chips.length} 档`);
   assert.deepEqual(
@@ -6550,6 +6577,8 @@ await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它�
   w.eval(code);
 
   const d = w.document;
+  // 2026-12-14：打到全灭收进了「更多」折叠区，先展开
+  d.querySelector<HTMLElement>('[data-act="god-more-toggle"]')?.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const btn = d.querySelector<HTMLElement>('[data-act="god-run-dead"]');
   assert.ok(btn, '没有「打到全灭」按钮——工具栏没进上帝模式？');
   btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
@@ -6668,7 +6697,7 @@ check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹�
   const saved = () =>
     JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
 
-  click('[data-act="god-end-turn"]');
+  click('[data-act="end-turn"]');
 
   assert.equal(d.querySelector('#handoff'), null, '沙盒里不该出现「把设备交给对方」那张遮罩');
   assert.equal(saved().current, 'B', '两边都归你时，结束回合只是把行动方翻过去');
@@ -6790,11 +6819,11 @@ check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜�
   space(d.body);
   assert.equal(saved().turn, t0, '快捷模式关着时，空格不该结束回合');
 
-  click('[data-act="god-quick"]');
-  assert.ok(
-    d.querySelector('[data-act="god-quick"]')?.classList.contains('active'),
-    '点一下之后开关该亮起来',
-  );
+  // 2026-12-14：开关搬进了设置（「上帝模式快捷模式」）——工具栏上不再有那颗 chip
+  assert.equal(d.querySelector('[data-act="god-quick"]'), null, '工具栏上不该再出现快捷模式开关');
+  click('[data-act="settings"]');
+  click('[data-act="set-god-quick"]');
+  click('[data-act="settings-close"]');
 
   // 焦点在搜索框里：空格是"打一个空格"，绝不能结束回合
   const box = d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
@@ -6822,7 +6851,7 @@ check('上帝模式：两边我都打——结束回合不叫 AI，另一边自�
       units: { id: string; x: number; y: number }[];
     };
 
-  click('[data-act="god-end-turn"]');
+  click('[data-act="end-turn"]');
 
   // 关键：这一档不许把对面交给 AI。回合交割完就停在那儿，等你自己接着走。
   assert.equal(saved().current, 'B', '两边都归你时，结束回合只是把行动方翻过去');

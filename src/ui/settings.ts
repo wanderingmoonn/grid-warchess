@@ -74,6 +74,17 @@ export interface SettingsOptions {
   roomCode?: string | null;
   /** 肉鸽的战斗内设置不展示本体的导出、开局和联机入口。 */
   rogueBattle?: boolean;
+  /**
+   * 上帝模式的「快捷模式」：开着时按空格＝结束回合。
+   *
+   * 2026-12-14 从上帝模式工具栏搬进来（用户："快捷模式我觉得可以塞设置里面"）。
+   * 它是"设一次就不用碰"的东西，和主题、动效同类，不该占工具栏的位置。
+   *
+   * 只在上帝模式里出现（`godMode` 为真）——别的模式里开也没有意义。
+   */
+  godQuick?: boolean;
+  /** 这一局是不是上帝模式：决定上面那一行要不要露出来 */
+  godMode?: boolean;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -198,6 +209,22 @@ export function settingsHtml(o: SettingsOptions): string {
           : ''
       }
 
+      ${
+        o.godMode === true
+          ? `<section class="set-group">
+        <div class="set-title">上帝模式</div>
+        <div class="set-row">
+          <div class="set-label">快捷模式
+            <span class="set-hint">按空格直接结束回合</span>
+          </div>
+          <div class="chip-row">
+            ${chip(o.godQuick === true, 'set-god-quick', o.godQuick === true ? '启动' : '关闭', `data-quick="${o.godQuick === true ? '1' : '0'}"`)}
+          </div>
+        </div>
+      </section>`
+          : ''
+      }
+
       <section class="set-group">
         <div class="set-title">其它</div>
         <div class="set-actions">
@@ -217,6 +244,8 @@ interface SettingsDialogHandlers {
   setAngle: (angled: boolean) => void;
   setRelief: (relief: TerrainRelief) => void;
   setVolume: (volume: number) => void;
+  /** 上帝模式快捷模式（2026-12-14） */
+  setGodQuick?: (on: boolean) => void;
   onAction: (action: string) => void;
 }
 
@@ -276,6 +305,18 @@ export function openSettingsDialog(
       if (motion !== 'system' && motion !== 'full' && motion !== 'reduced') return;
       setUiMotion(motion, doc.documentElement);
       selectChip(act, 'motion', motion);
+    } else if (act === 'set-god-quick') {
+      /*
+       * 上帝模式快捷模式：启动 / 关闭（2026-12-14 从工具栏搬进来）。
+       *
+       * 这里只切按钮文字（启动 / 关闭），真正的状态由 `handlers.setGodQuick`
+       * 交给 main——它要顺手写 localStorage 和作废工具栏签名。
+       */
+      const on = button!.dataset.quick !== '1';
+      handlers.setGodQuick?.(on);
+      selectChip(act, 'quick', on ? '1' : '0');
+      // 按钮文字跟着变：chip() 把 label 写死了，这里改一下
+      if (button) button.textContent = on ? '启动' : '关闭';
     } else if (act === 'chime-test') {
       playChime(volume);
     } else if (act && act !== 'chime-range') {

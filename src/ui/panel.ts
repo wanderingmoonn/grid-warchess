@@ -464,6 +464,24 @@ export function invalidatePanel(el: HTMLElement): void {
 }
 
 /**
+ * 只画「结束回合」那一块（挂到 `#footer-main`），**不碰侧栏**。
+ *
+ * 2026-12-14：上帝模式把侧栏整块让给了兵种货架（`renderPanel` 不调），
+ * 于是钉在右下角的那颗「结束回合」没人画——它本来就是普通面板的一部分。
+ * 工具条上那颗 `god-end-turn` 删掉之后，上帝模式就没有结束回合可点了。
+ *
+ * 用户："结束回合现在钉死在右下角"。那就让上帝模式也把这块画出来：
+ * 货架归货架，结束回合归 `#footer-main`，两者互不相干。
+ *
+ * 为什么复用 `panelContent` 而不是另写一份：结束回合的文案（"剩 N 个单位"、
+ * "等待对方行动中"）和普通对局是同一份，另写一份迟早会不一致。
+ */
+export function renderFooterOnly(footerHost: HTMLElement, input: PanelInput): void {
+  const footer = panelContent(input).find((card) => card.key === 'footer');
+  if (footer) renderFooterCard(footerHost, footer.html);
+}
+
+/**
  * 把侧栏画到 `el` 里。
  *
  * `footerHost` 是**可选**的第二个挂载点：「结束回合」那一块会画到它里面去，

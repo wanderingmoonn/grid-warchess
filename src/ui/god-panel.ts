@@ -107,13 +107,6 @@ export interface GodUi {
    */
   query: string;
   /**
-   * 快捷模式：开着的时候键盘上有快捷键直接结束回合，不用去点那颗按钮。
-   *
-   * 摆一场歼灭战要按十几次「结束回合」，鼠标每次都得横跨半个屏幕；
-   * 而沙盒本来就是键盘党在用的东西（摆兵、刷地形都是连点）。
-   */
-  quick: boolean;
-  /**
    * 当前纬度（度，−60~+60），从 `state.seed` 派生。
    *
    * 2026-12-14 加的测试旋钮：天气那一整套（气温 / 年温差 / 地转偏向力）
@@ -121,6 +114,23 @@ export interface GodUi {
    * 否则只能反复重开新局碰运气。
    */
   latitude: number;
+  /**
+   * 「更多」折叠区是否展开。
+   *
+   * 2026-12-14 用户：速度、接管全灭、撤回、上传、测试旋钮这些"偶尔用一次"的，
+   * 不该一直摆在面前。默认收起。
+   *
+   * 为什么要这个布尔而不是靠 `<details>` 自己记：整条工具栏每次重绘都是
+   * `innerHTML = godBarHtml(...)` 整块换掉，DOM 上的 `open` 一换就没了。
+   * 所以开合状态记在 main 那边（`godMoreOpen`），渲染时按它加回去。
+   */
+  moreOpen?: boolean;
+  /**
+   * 地形下拉菜单是否展开。
+   *
+   * 和 `moreOpen` 同一个道理：整块重建会把它关上。只在用户点开的时候为真。
+   */
+  terrainMenuOpen?: boolean;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -212,40 +222,67 @@ export function godBarHtml(ui: GodUi): string {
     .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
     .join('');
 
-  // 操控档现在固定是"两边我都打"：沙盒的用途就是自己演一遍，
-  // 而"只摆放 / 我打一边"这两档和它抢的是同一个位置——想歇手的时候
-  // 下面那两颗「交给 AI」按钮才是正解（跑一回合 / 打到全灭）。
-  // 三颗 chip 留着只会让人以为"点了会换一种模式"，其实只是换谁来按鼠标。
+  /*
+   * 地形笔刷：**下拉菜单**（2026-12-14 用户要求）。
+   *
+   * 原来是 12 颗 chip 横着排一排——占掉整整一行，而你一次只会用其中一种。
+   * 改成"一颗按钮显示当前地形，点开选"之后，收起状态只占一格。
+   *
+   * 展开的那块摆在按钮下方、用绝对定位（`.god-menu`），不参与工具栏的
+   * 纵向排版——展开收起时上面那些按钮不会跟着跳。
+   */
+  const terrainList = paintTerrainsFor(s);
+  const curTerrain = ui.brush.kind === 'terrain' ? ui.brush.terrain : null;
+  const terrainMenu = terrainList
+    .map(
+      (t) =>
+        `<button class="god-menu-item${curTerrain === t ? ' active' : ''}" data-act="god-terrain" data-terrain="${t}">${terrainNameOf(t)}</button>`,
+    )
+    .join('');
 
-  // 轮次条：只在操控档出现。它要回答的是一句话——"现在该谁动"。
-  const turnRow =
-    ui.play === null
-      ? ''
-      : `<div class="god-group">
-           <span class="god-label">轮次</span>
-           <div class="chip-row">${turnLabel(ui, s)}<button class="btn btn-sm${ui.myTurn ? ' btn-primary' : ''}" data-act="god-end-turn"${
-             ui.myTurn ? '' : ' disabled'
-           } title="这一回合走完了，交给对面">结束回合</button>${chip(
-             ui.quick,
-             'god-quick',
-             '快捷模式',
-             'data-quick="1" title="开着的时候按空格直接结束回合，不用去点那颗按钮"',
-           )}<span class="hint">${ui.quick ? '空格 = 结束回合' : '打开后可用空格结束回合'}</span></div>
-         </div>`;
+  /*
+   * 折叠区（默认收起）：速度 / 接管到全灭 / 撤回 / 上传 / 测试旋钮。
+   *
+   * 2026-12-14 用户：这些"偶尔用一次"的不该一直摆在面前。
+   * 用 `<details>`（原生可折叠，不用自己写开合状态），里面还是原来的那几组。
+   *
+   * ⚠️ 默认**收起**。展开状态不进 `godSig`——原生 `<details>` 的 open 是
+   * DOM 上的状态，而整条工具栏每次 `render()` 都会整块重建（`godSig` 变了才重建）。
+   * 所以这里用 `ui.foldOpen` 把它记在 main 那边（和 panel 的 openFolds 一个套路），
+   * 否则重绘一次就把用户展开的那块又收回去了。
+   */
+  const terrainMenuBtn = `<div class="god-menu-wrap">
+      <button class="btn btn-sm god-menu-btn" data-act="god-terrain-toggle" title="地形笔刷：点开挑一种，再点棋盘刷下去">${
+        curTerrain ? terrainNameOf(curTerrain) : '刷地形'
+      }</button>
+      <div class="god-menu"${ui.terrainMenuOpen === true ? '' : ' hidden'}>${terrainMenu}</div>
+    </div>`;
 
-  // 地形笔刷常驻显示，不折进"笔刷"那一组里。
-  //
-  // 折起来的话没人知道这个模式还能改地形——而"摆一场渡河战"恰恰是沙盒
-  // 最想要的东西。六个 chip 占不了多少地方，摆出来比藏起来划算。
-  // 画笔名单跟着扩展开关走：没开「地形高差」就没有台地/熔岩那几颗按钮
-  const terrainChips = paintTerrainsFor(s).map((t) =>
-    chip(
-      ui.brush.kind === 'terrain' && ui.brush.terrain === t,
-      'god-terrain',
-      terrainNameOf(t),
-      `data-terrain="${t}"`,
-    ),
-  ).join('');
+  const moreOpen = ui.moreOpen === true;
+  const moreRow = `<div class="god-group god-more-wrap">
+      <span class="god-label">更多</span>
+      <div class="chip-row">
+        <button class="btn btn-sm god-more-btn" data-act="god-more-toggle" aria-expanded="${moreOpen}">${
+          moreOpen ? '收起 ▲' : '展开 ▼'
+        }</button>
+        <span class="hint">速度 · 接管全灭 · 撤回 · 上传 · 测试旋钮</span>
+      </div>
+      ${
+        moreOpen
+          ? `<div class="god-more">
+               ${speedRow(ui)}
+               <div class="god-group">
+                 <div class="chip-row">
+                   <button class="btn" data-act="god-run-dead" title="AI 一直打到一方没兵为止，随时可以按停止">接管 · 打到全灭</button>
+                   <button class="btn btn-sm" data-act="undo" title="退回上一步（包括战斗之前）">撤回</button>
+                   <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
+                 </div>
+               </div>
+               ${knobRow(ui)}
+             </div>`
+          : ''
+      }
+    </div>`;
 
   /*
    * 选区那一条。
@@ -289,10 +326,9 @@ export function godBarHtml(ui: GodUi): string {
     </div>
     ${selRow}
     <div class="god-group">
-      <span class="god-label">摆给</span>
+      <span class="god-label">阵营</span>
       <div class="chip-row">${sideChips}</div>
     </div>
-    ${turnRow}
     <div class="god-group">
       <span class="god-label">笔刷</span>
       <div class="chip-row">
@@ -306,27 +342,20 @@ export function godBarHtml(ui: GodUi): string {
         )}
         ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
         ${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}
+        ${terrainMenuBtn}
       </div>
     </div>
-    <div class="god-group">
-      <span class="god-label">刷地形</span>
-      <div class="chip-row">${terrainChips}</div>
-    </div>
     ${eraChips}
-    ${speedRow(ui)}
     <div class="god-group">
       <div class="chip-row">
         <button class="btn btn-primary" data-act="god-run-round" title="AI 替当前这一方走完这一回合（顶栏那个「第 N 回合」只加 1），然后交还给你">交给 AI · 一回合</button>
-        <button class="btn" data-act="god-run-dead" title="AI 一直打到一方没兵为止，随时可以按停止">接管 · 打到全灭</button>
-        <button class="btn btn-sm" data-act="undo" title="退回上一步（包括战斗之前）">撤回</button>
-        <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
       </div>
     </div>
+    ${moreRow}
     ${(() => {
       const note = ui.result || brushHint(ui, s);
       return note ? `<span class="god-status">${note}</span>` : '';
     })()}
-    ${knobRow(ui)}
   `;
 }
 
@@ -343,21 +372,6 @@ export function countUnits(s: GameState, p: PlayerId): number {
 /** 场上那一行的文字：`N 兵 · N 城`。货架和就地刷新共用同一份口径 */
 export function godSideCountText(s: GameState, p: PlayerId): string {
   return `${countUnits(s, p)} 兵 · ${s.cities.filter((c) => c.owner === p).length} 城`;
-}
-
-/**
- * "现在该谁动"。
- *
- * 三态要分清：AI 正在替对面走这一步、轮到玩家、轮到 AI 但还没推起来。
- * 最后一种看着像瞬间状态，其实会实打实出现在"你刚切到操控档、对面还没开跑"
- * 的那一帧上——那时候棋盘点不动，没有一句解释，玩家只会以为按钮坏了。
- */
-function turnLabel(ui: GodUi, s: GameState): string {
-  if (ui.passing) {
-    return `<span class="hint">${s.players[s.current].name}（AI）正在走这一步…</span>`;
-  }
-  if (ui.myTurn) return `<span class="hint">轮到${s.players[s.current].name}（你）</span>`;
-  return `<span class="hint">${s.players[s.current].name}（AI）的回合</span>`;
 }
 
 function brushHint(ui: GodUi, s: GameState): string {
