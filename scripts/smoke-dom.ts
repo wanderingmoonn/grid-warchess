@@ -7037,6 +7037,13 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 
+  // ⓪ 侧栏带 data-god（CSS 用它把上帝模式的宽度钉死在 368，不跟 context 跳；2026-12-14 修）
+  assert.equal(
+    d.querySelector<HTMLElement>('#side-drawer')!.dataset.god,
+    'true',
+    '上帝模式的侧栏要标 data-god=true（宽度不随选中物跳）',
+  );
+
   // ① 标签页头在侧栏顶部，两个页签都在；**默认停在「战场概览」**（普通面板）
   const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
   assert.equal(tabs.length, 2, '侧栏顶部该有两颗标签页按钮（战场概览 / 兵种货架）');

@@ -188,6 +188,13 @@ export function createSideDrawer(deps: {
                   ? 'god'
                   : 'idle';
     if (drawerEl.dataset.context !== context) drawerEl.dataset.context = context;
+    /*
+     * 上帝模式标记（2026-12-14）：侧栏标签页（战场概览 / 兵种货架）是一整块面板，
+     * 宽度不该跟着 context 变——CSS 用 `[data-god='true']` 把它钉成固定 368px。
+     * 复盘里不算（那会儿 `panelInput` 也不传 godTab）。
+     */
+    const godOn = godMode() && !replaying;
+    if (drawerEl.dataset.god !== String(godOn)) drawerEl.dataset.god = String(godOn);
     const compactUnit = !!unit && selectedKind === 'unit' && !camp &&
       unit.owner === me() && !state.config.commanderMode && !spectating() && !replaying && !starOpen;
     drawerEl.dataset.compactUnit = String(compactUnit);
