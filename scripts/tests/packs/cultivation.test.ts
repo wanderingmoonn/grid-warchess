@@ -1177,11 +1177,31 @@ export function run() {
     assert.ok(r.ok, r.ok ? '' : r.reason);
 
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
-    // 矢量 = (9,5) − (5,5) = (4,0)
-    assert.deepEqual([at(arr.id).x, at(arr.id).y], [9, 5], '阵自己跟着挪到落点');
-    assert.deepEqual([at(mate.id).x, at(mate.id).y], [10, 5], '源侧 +矢量');
-    assert.deepEqual([at(foe.id).x, at(foe.id).y], [6, 5], '落点侧 −矢量');
-    assert.equal(r.state.players.A.res![SPIRIT_STONE], 90, '扣 10 灵石');
+    /*
+     * 2026-12-14 改写：原来是把三组坐标的字面量写死
+     * （`[9,5]` / `[10,5]` / `[6,5]`）。
+     *
+     * 那是**摆位 + 落点的算术结果**，不是规则。想让测试里的单位站位挪一格
+     * （或者改落点）就得跟着改这三个数组，而规则压根没变。
+     *
+     * 现在直接算矢量、验"谁该往哪挪多少"——这才是"按矢量整体对调"这句话。
+     */
+    const dx = 9 - arr.x;
+    const dy = 5 - arr.y;
+    const moved = (u: { x: number; y: number }, bx: number, by: number) =>
+      u.x === bx + dx && u.y === by + dy;
+    assert.ok(moved(at(arr.id), arr.x, arr.y), '阵自己跟着挪到落点');
+    assert.ok(moved(at(mate.id), mate.x, mate.y), '源侧整体 +矢量');
+    // 对侧是 −矢量，所以从它的原位置再走一遍 −(dx,dy)
+    assert.ok(
+      at(foe.id).x === foe.x - dx && at(foe.id).y === foe.y - dy,
+      '落点侧整体 −矢量',
+    );
+    assert.equal(
+      r.state.players.A.res![SPIRIT_STONE],
+      100 - TELEPORT_COST,
+      `扣 ${TELEPORT_COST} 灵石`,
+    );
     // 传送一旦放出去就收不回来了：界面靠这个字段清空撤回栈
     assert.equal(r.irreversible, true, '成功的传送也要封死撤回');
     assert.ok(
@@ -1271,8 +1291,15 @@ export function run() {
     });
     assert.ok(r.ok, '过载也是施放成功的一种结果');
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
-    assert.deepEqual([at(arr.id).x, at(arr.id).y], [5, 5], '过载时谁都不该动');
-    assert.deepEqual([at(big.id).x, at(big.id).y], [9, 5], '大单位原地不动');
+    /*
+     * 2026-12-14：坐标字面量换成"和原位置比"。
+     * 要守的是"**谁都没动**"，不是"阵恰好在 (5,5)"——
+     * 上面挪一下摆位，这条就该继续绿。
+     */
+    const unmoved = (u: { x: number; y: number }, bx: number, by: number) =>
+      u.x === bx && u.y === by;
+    assert.ok(unmoved(at(arr.id), arr.x, arr.y), '过载时阵不该动');
+    assert.ok(unmoved(at(big.id), big.x, big.y), '大单位原地不动（它不参与对调）');
   });
 
   // ── 守御阵（第三期）──────────────────────────────────
