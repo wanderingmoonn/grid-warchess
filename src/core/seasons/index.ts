@@ -17,7 +17,7 @@ import { activeExpansions } from '../expansions.ts';
 import { isNaval, SEASON_TURNS } from './climate.ts';
 import { climateAt, latitudeOf, stepClimateField, windAt } from './field.ts';
 import { effectAt, effectOfUnit } from './effect.ts';
-import { climateOverlayCells, seasonLabel, weatherBlock, windGlyphCells } from './view.ts';
+import { climateOverlayCells, seasonLabel, weatherBlock, windArrowCells } from './view.ts';
 import { seatsOf } from '../types.ts';
 import type { GameState, Unit } from '../types.ts';
 
@@ -367,8 +367,12 @@ export const SEASONS: Expansion = {
          * 气候按同一组坐标糊上去（玩家一眼就知道串台了，还会以为站上在下雨）。
          */
         cells: ({ state, board }) => ((board ?? EARTH) === EARTH ? climateOverlayCells(state) : []),
-        // 箭头只画大风区（见 windGlyphCells）：平时一格都没有，刮风季也不会糊成一片
-        glyph: ({ state, board }) => ((board ?? EARTH) === EARTH ? windGlyphCells(state) : []),
+        /*
+         * 风向只画大风区（见 windArrowCells），而且走 `arrows` 不给字符：
+         * 方向是数据，界面按相机旋转去画——走 `glyph` 的话箭头朝向是死的，
+         * 视角一转就和地形对不上。
+         */
+        arrows: ({ state, board }) => ((board ?? EARTH) === EARTH ? windArrowCells(state) : []),
       },
     ],
   },

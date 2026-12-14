@@ -265,7 +265,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       .join('');
   }
 
-  function boardViews(): Array<{ id: string; label: string; hint: string; cells?: (c: { state: GameState; viewer: 'A'; board: string }) => Array<{ x: number; y: number; color: string }>; glyph?: (c: { state: GameState; viewer: 'A'; board: string }) => Array<{ x: number; y: number; text: string }> }> {
+  function boardViews(): Array<{ id: string; label: string; hint: string; cells?: (c: { state: GameState; viewer: 'A'; board: string }) => Array<{ x: number; y: number; color: string }>; glyph?: (c: { state: GameState; viewer: 'A'; board: string }) => Array<{ x: number; y: number; text: string }>; arrows?: (c: { state: GameState; viewer: 'A'; board: string }) => Array<{ x: number; y: number; dir: { x: number; y: number } }> }> {
     const out: ReturnType<typeof boardViews> = [];
     for (const e of activeExpansions(state)) {
       if (e.hooks.boardViews) out.push(...e.hooks.boardViews({ state }));
@@ -526,6 +526,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       const glyphs = wanted.glyph({ state, viewer: 'A', board: EARTH });
       if (glyphs.length > 0) {
         ui.boardGlyph = new Map(glyphs.map((g) => [g.y * earthW(state) + g.x, g.text]));
+      }
+    }
+    if (wanted?.arrows) {
+      const arrows = wanted.arrows({ state, viewer: 'A', board: EARTH });
+      if (arrows.length > 0) {
+        ui.boardArrow = new Map(arrows.map((a) => [a.y * earthW(state) + a.x, a.dir]));
       }
     }
     renderActiveBoard(boardEl!, view, ui, boardRotation.camera, () => { fitDirty = true; render(); }, terrainRelief);

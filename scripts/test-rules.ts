@@ -122,6 +122,7 @@ import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/
 import { WEATHER_UPKEEP_HP_CAP, weatherUpkeepHpLoss } from '../src/core/seasons/index.ts';
 import { effectLines, weatherEffect } from '../src/core/seasons/effect.ts';
 import type { WeatherDrivers } from '../src/core/seasons/effect.ts';
+import { windArrowCells } from '../src/core/seasons/view.ts';
 import {
   classifyClimate,
   climateAt,
@@ -14280,6 +14281,58 @@ test('维护费不足的扣血有上限（大单位不会被一场雨淋死）',
   const before = Math.round(12000 * 0.1);
   assert.equal(before, 1200, '修之前确实是 1200（记在这里，免得以后有人以为夸大）');
   assert.ok(weatherUpkeepHpLoss(12000) <= 10);
+});
+
+test('风向是方向数据，不是字符：视角一转它得跟着转', () => {
+  /*
+   * 2026-12-14 实机 bug：风向箭头永远指屏幕下方。
+   *
+   * 根因不是画错了，而是**根本没有"方向"这个东西**——以前这里返回的是
+   * `↘` `↑` 这类字符，字形的朝向是死的，相机一转就和地形对不上。
+   * 现在返回的是网格坐标里的向量，换算成屏幕角度是界面层的事
+   * （它在 `angled-board.ts` 里乘相机的 cosY/sinY/sinP）。
+   *
+   * 这条守两件事：
+   *   ① 箭头层给的是**向量**，不是字；
+   *   ② 同一个向量在不同 yaw 下算出来的屏幕方向必须不同——
+   *      也就是说"跟着转"这件事在数据上是成立的（不是靠字形碰巧）。
+   */
+  const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  flatten(s, 'plain');
+  s.turn = 1;
+  // 全图一股南风（朝 +y、速度 40），保证过得了「大风」那条线
+  for (const t of s.tiles) t.custom = { ...t.custom, temp: 160, wet: 30, windX: 0, windY: 40 };
+
+  const cells = windArrowCells(s);
+  assert.ok(cells.length > 0, '大风区应该画得出箭头');
+  for (const c of cells) {
+    assert.equal(typeof c.dir, 'object', `${c.x},${c.y} 该给向量，不是字符`);
+    assert.equal(c.dir.x, 0, '南风没有东西分量');
+    assert.ok(c.dir.y > 0, '南风朝 +y 吹');
+  }
+  // 隔一格画一个：不然整个大风季棋盘全长毛
+  const at = (x: number, y: number) => cells.some((c) => c.x === x && c.y === y);
+  assert.ok(at(0, 0) || at(1, 1), '偶数格上应该有');
+  assert.ok(!(at(0, 0) && at(1, 0)), '相邻两格不会都画');
+
+  /*
+   * 换算这一段是 `angled-board.ts` 里的四行，这里照抄一份验方向：
+   * 屏幕角度用 atan2，然后断言 yaw 转 180° 之后屏幕方向也翻过来。
+   */
+  const screenAngle = (dir: { x: number; y: number }, yaw: number): number => {
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const sp = 0.6; // 随便一个斜视角的压扁比，不影响"翻不翻"的结论
+    const rx = dir.x * cy - dir.y * sy;
+    const ry = (dir.x * sy + dir.y * cy) * sp;
+    return Math.atan2(ry, rx);
+  };
+  const a0 = screenAngle({ x: 0, y: 1 }, 0);
+  const a180 = screenAngle({ x: 0, y: 1 }, Math.PI);
+  assert.ok(a0 > 0, 'yaw=0 时南风在屏幕下方');
+  assert.ok(a180 < 0, 'yaw 转 180° 之后南风跑到屏幕上方——这就是"跟着转"');
+  // 俯视（相机不转）必须原样通过：老行为不能坏
+  assert.ok(Math.abs(screenAngle({ x: 0, y: 1 }, 0) - Math.PI / 2) < 1e-6, '俯视时正下方');
 });
 
 test('标签只挑最显眼的那一个讲：风大就说大风', () => {

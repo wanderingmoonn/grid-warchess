@@ -4209,6 +4209,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
       ui?.boardView ? [...ui.boardView] : null,
       ui?.boardGlyph ? [...ui.boardGlyph] : null,
+      // 方向层也要进签名：箭头是"相机转了该重画"的东西，漏了它会留在旧角度上
+      ui?.boardArrow ? [...ui.boardArrow].map(([i, d]) => `${i}:${d.x},${d.y}`) : null,
     ]);
   }
   let effectView: PlayerView | undefined;
@@ -4515,6 +4517,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return true;
   }
 
+  /** 方向层：值是对象，不能照抄上面的 `get(k) !== v`，得比两个分量 */
+  function sameArrowMap(
+    a?: ReadonlyMap<number, { x: number; y: number }>,
+    b?: ReadonlyMap<number, { x: number; y: number }>,
+  ): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.size !== b.size) return false;
+    for (const [k, v] of a) {
+      const w = b.get(k);
+      if (!w || w.x !== v.x || w.y !== v.y) return false;
+    }
+    return true;
+  }
+
   function site(): OverlaySite {
     const order = faces.length - 1;
     return { order, points: faces[order]!.points };
@@ -4682,7 +4698,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         sceneCache.camera.tilt === cam.tilt && sceneCache.camera.topDown === cam.topDown && sceneCache.ui?.me === ui?.me &&
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
-        sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph)) {
+        sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph) &&
+        sameArrowMap(sceneCache.ui?.boardArrow, ui?.boardArrow)) {
       // 命中层立即更新，画布合成等到同一浏览器帧统一执行。
       prepareInteractions(ui);
       queueCanvasFrame();
@@ -5053,6 +5070,44 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           targetCtx.textAlign = 'center';
           targetCtx.textBaseline = 'middle';
           targetCtx.fillText(glyph, gx, gy);
+        }
+        /*
+         * 会跟着视角转的方向标注（风向箭头）。
+         *
+         * 和上面那枚字符不一样：字符的字形朝向是死的，相机一转就和地形对不上。
+         * 这里拿到的是**网格坐标**里的方向，乘上相机旋转、按"平面俯视"算屏幕角度
+         * （tilt 只压扁不转向，所以在俯视平面上算完再乘 tilt 就对了）。
+         */
+        const arrow = ui?.boardArrow?.get(index);
+        if (arrow && (arrow.x !== 0 || arrow.y !== 0)) {
+          const [ax, ay] = project(x + 0.5, y + 0.5, elevation);
+          const rotX = arrow.x * metrics.cosY - arrow.y * metrics.sinY;
+          const rotY = (arrow.x * metrics.sinY + arrow.y * metrics.cosY) * metrics.sinP;
+          const len = Math.hypot(rotX, rotY);
+          if (len > 0.01) {
+            const ux = rotX / len;
+            const uy = rotY / len;
+            const half = 3.4;
+            const hx = ax + ux * half;
+            const hy = ay + uy * half;
+            const wingX = -uy * 2.2;
+            const wingY = ux * 2.2;
+            targetCtx.save();
+            targetCtx.strokeStyle = 'rgba(52, 92, 66, 0.9)';
+            targetCtx.fillStyle = 'rgba(52, 92, 66, 0.9)';
+            targetCtx.lineWidth = 1.2;
+            targetCtx.beginPath();
+            targetCtx.moveTo(ax - ux * half, ay - uy * half);
+            targetCtx.lineTo(hx, hy);
+            targetCtx.stroke();
+            targetCtx.beginPath();
+            targetCtx.moveTo(hx, hy);
+            targetCtx.lineTo(hx - ux * 2.6 + wingX, hy - uy * 2.6 + wingY);
+            targetCtx.lineTo(hx - ux * 2.6 - wingX, hy - uy * 2.6 - wingY);
+            targetCtx.closePath();
+            targetCtx.fill();
+            targetCtx.restore();
+          }
         }
 
         cellSurfaces.set(index, { order: faces.length - 1, points: top, x, y, z: elevation });
