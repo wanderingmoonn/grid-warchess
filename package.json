@@ -1,7 +1,7 @@
 {
   "name": "warchess",
   "private": true,
-  "version": "0.9.185",
+  "version": "0.9.186",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -37,7 +37,7 @@
     "test:space": "node --experimental-strip-types scripts/tests/packs/space.test.ts",
     "test:replay": "node --experimental-strip-types scripts/test-replay-file.ts",
     "test:net": "node --experimental-strip-types scripts/test-net-weights.ts",
-    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts",
+    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts && node --experimental-strip-types scripts/tests/imperial-cloud.test.ts",
     "rogue:extract-probe": "node --experimental-strip-types scripts/probe-extract-balance.ts",
     "test:rogue": "node --experimental-strip-types scripts/rogue-smoke.ts && node --experimental-strip-types scripts/rogue-ui-smoke.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts",
     "rogue:balance": "node --experimental-strip-types scripts/rogue-balance.ts",

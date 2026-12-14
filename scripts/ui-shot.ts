@@ -841,7 +841,12 @@ if (ARGS.includes('water-layers')) {
       const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
       const views = JSON.parse(json, (_, value) => value?.waterViewMap ? new Map(value.waterViewMap) : value);
       document.documentElement.dataset.motion = 'full';
-      let clock = 3000;
+      /*
+       * 时钟起点。默认 3000（大多数动效在这一刻刚好停在看得清的状态）。
+       * **验证周期性动效时用 `UI_SHOT_CLOCK` 指定几个不同时刻各抓一帧**，
+       * 否则你只能看到同一相位。例：`UI_SHOT_CLOCK=1500 npx tsx scripts/ui-shot.ts ...`
+       */
+      let clock = Number(process.env.UI_SHOT_CLOCK ?? 3000);
       const now = performance.now;
       Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
       const make = (cacheGround) => {
@@ -1482,20 +1487,36 @@ if (ARGS.includes('angled')) {
     const THRALLS = ['bronze-guard', 'puppet-wreck', 'shadow-guard', 'horn-guard', 'puppet-master', 'soul-hooker', 'blood-medic'];
     const EMPEROR = ['corpse-emperor', 'mortal-immortal', 'slumber-site', 'imperial-stele', 'funerary-urn'];
 
-    if (ARGS.some((a) => a.startsWith('solo='))) {
+    if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
 
       /*
        * `solo=<id>`：**只摆一件、摆在正中**，用来实机放大看细节。
        * 后面的 `solo=` 块会点三次放大按钮，再只截那一格放大 5 倍。
        */
-      const id = ARGS.find((a) => a.startsWith('solo='))!.slice(5);
+      /*
+       * `solo-air=<id>`：**在 solo 的基础上把这个单位放到空中层**，
+       * 用来验「腾空」的美术（黑云、地面投影、血条位置）。
+       *
+       * 引擎靠 `unit.layer === 'air'` 判腾空，并把 `y` 抬高 10，
+       * 所以这里只改 layer，抬升由引擎自己做（别手动改 y，
+       * 那会和血条、阵营环的偏移算两遍）。
+       */
+      const soloAir = ARGS.some((a) => a.startsWith('solo-air='));
+      const id = soloAir
+        ? ARGS.find((a) => a.startsWith('solo-air='))!.slice(9)
+        : ARGS.find((a) => a.startsWith('solo='))!.slice(5);
       add2(`solo-${id}`, id, 6, 6);
+      if (soloAir) {
+        (placed[placed.length - 1] as { layer?: string }).layer = 'air';
+        console.log('[darkturmoil] 腾空版:', id);
+      }
       /*
        * 并排放一个修士做参照 —— 这个包的第一判据是"和修真同框分不分得开"，
        * 只看一件东西没法判断大小和调子对不对。修士是 A 方（玩家）。
        */
       add2('solo-ref-qi', 'qi-cultivator', 4, 6, 'A');
-      add2('solo-ref-sword', 'sword-cultivator', 8, 6, 'A');
+      /* 右边参照用**民兵**：作者说「连民兵都能一眼看出朝向」，就拿它当标尺 */
+      add2('solo-ref-sword', 'swordsman', 8, 6, 'A');
       /*
        * `stack`：**同一格上空中 + 地面各一个**，专门验血条会不会重合。
        * 这是用户 2026-12-13 提的场景：「有时候会有飞行单位和地面单位位置重合」。
@@ -1608,7 +1629,25 @@ if (ARGS.includes('angled')) {
    * 整盘图里一个兵只有二十来像素，骨头缝、牙、爪全糊在一起，
    * 拿它判断"风格对不对"是自欺欺人（修真包踩过）。
    */
-  if (ARGS.some((a) => a.startsWith('solo='))) {
+  if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
+
+    /*
+     * ⚠️ **验证周期性动效时必须指定 `UI_SHOT_CLOCK`**（2026-12-14）。
+     *
+     * 正常渲染的时间是 `(performance.now() - animOrigin)/1000`，
+     * `animOrigin` 在 board 构造时就取走了——**改全局 performance.now 没用**，
+     * 截图永远停在同一个相位。
+     * 所以走 `board.paintAt(秒)` 手工重画一帧，再看。
+     */
+    const clockSec = process.env.UI_SHOT_CLOCK;
+    if (clockSec !== undefined) {
+      await evaluate(`(() => {
+        var b = window.__angledBoard;
+        window.__paintAtResult = b ? (typeof b.paintAt) : 'no-board';
+        if (b && typeof b.paintAt === 'function') b.paintAt(${Number(clockSec)} / 1000);
+      })()`);
+      await sleep(120);
+    }
 
     for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
     await sleep(400);
@@ -1634,8 +1673,12 @@ if (ARGS.includes('angled')) {
       var c = window.__boardPoint.of(${soloX0} + 0.5, ${soloRow} + 0.55);
       if (!c) return null;
       /* 以格心为基准，往上偏（单位在格子上方立着），框 300×300 */
-      var half = 150;
-      return { x: c.clientX - half, y: c.clientY - half - 45, width: half * 2, height: half * 2 };
+      /*
+       * 往上偏得多一点：单位是"站在格子上"的，高度接近两格。
+       * 偏 45 时大单位的头会被裁掉（2026-12-13 截尸骸撞上）。
+       */
+      var half = 165;
+      return { x: c.clientX - half, y: c.clientY - half - 105, width: half * 2, height: half * 2 };
     })()`) as { x: number; y: number; width: number; height: number } | null;
     if (box) await shot('30-solo', { ...box, scale: 6 });
     else console.log('[solo] 拿不到坐标');

@@ -25,7 +25,8 @@ import { cultivatorRealmLabel, expProgress, rankFromExp, rosterUnitMaxHp } from 
 import { gearBonus, healCost, padGear, permitDisplayName, permitUnitId } from '../../core/roguelike/items.ts';
 import { extractZonesFor, zoneById, zoneScenario } from '../../core/roguelike/zones.ts';
 import { syncDiscoveredItems, type RogueProfile } from '../../core/roguelike/profile.ts';
-import type { StageResult } from '../../core/roguelike/runner.ts';
+import { contractDifficulty, contractRefreshCost } from '../../core/roguelike/contracts.ts';
+import { MIN_EVAC_TURN, type StageResult } from '../../core/roguelike/runner.ts';
 import { importRogueCode, type RogueProgress } from '../../storage/rogue.ts';
 import { uiIcon } from '../icons.ts';
 /** 各面板各写一份，和别的 UI 文件保持一致（没有共享的 util） */
@@ -289,7 +290,10 @@ export function openBase(base: BaseControls) {
       </details></section>`;
   }
   function contracts() {
-    return `<div class="rb-grid">${p.contracts.map(c => {
+    const cost = contractRefreshCost(p.contractRefreshes);
+    const poor = p.gold < cost;
+    return `<p>刷新单条委托会清空该条进度。全板本次 ${cost} 金，每次增加 ${contractRefreshCost(1) - contractRefreshCost(0)} 金，完成任意委托或领奖后重置为 ${contractRefreshCost(0)} 金。${poor ? '金币不足。' : ''}</p>
+      <div class="rb-grid">${p.contracts.map(c => {
       const r = c.reward;
       const permitType = r.permit ? permitUnitId(r.permit) : null;
       const permitOwned = !!permitType && p.unlockedUnits.includes(permitType);
@@ -298,13 +302,14 @@ export function openBase(base: BaseControls) {
         : '';
       const rewards = [r.gold + ' 金', r.keys && r.keys + ' 钥匙', r.exp && r.exp + ' 经验（兵营首位）',
         permitTag].filter(Boolean);
+      const attrs = `data-id="${c.id}"`;
       const actions = c.completed
-        ? button('claim', '领取奖励', `data-id="${c.id}"`)
-        : c.accepted
-          ? `<div class="rb-row rb-row-start"><span>已接取</span>${button('refresh-contract', '刷新', `data-id="${c.id}"`)}</div>`
-          : `<div class="rb-row rb-row-start">${button('accept', '接取', `data-id="${c.id}"`)}${button('refresh-contract', '刷新', `data-id="${c.id}"`)}</div>`;
+        ? button('claim', '领取奖励', attrs)
+        : `<div class="rb-row rb-row-start">
+            ${c.accepted ? '<span>已接取</span>' : button('accept', '接取', attrs)}
+            ${button('refresh-contract', `刷新 · ${cost} 金`, attrs, poor)}</div>`;
       return `<article class="rb-card" data-selected="${c.accepted}">
-        <strong>${contractTags[c.kind]} · ${esc(c.title)}</strong>${esc(c.desc)}
+        <strong>【${contractDifficulty(c)}】${contractTags[c.kind]} · ${esc(c.title)}</strong>${esc(c.desc)}
         <progress value="${c.progress}" max="${c.target}"></progress>进度 ${c.progress}/${c.target}
         <b>${rewards.join(' · ')}</b>
         ${actions}</article>`;
@@ -370,7 +375,7 @@ export function openBase(base: BaseControls) {
       ${button('heal-all', '一键全治', '', !p.barracks.some(u => health(u).cost))}</div>
       <div class="rb-grid rb-squad">${p.barracks.map(unitCard).join('') ||
         '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
-      <p>空格留给战利品，同类装备只取最优。第 3 回合起，回到己方城内撤离。</p>`
+      <p>空格留给战利品，同类装备只取最优。第 ${MIN_EVAC_TURN} 回合起，回到己方城内撤离。</p>`
       : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'packs' ? packsTab() : tab === 'codex' ? codex() : archive());
     foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? (hasLockedUnit ? '请选择可用出勤人员，或先重新启用对应扩展' : '请选择出勤人员') : '请为封条腾出一格') : ''}
       <button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤 · ${zone.name}</button>` :

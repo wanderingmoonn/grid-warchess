@@ -25,7 +25,7 @@ import {
 } from '../../src/core/roguelike/zones.ts';
 import {
   abandonContract, acceptContract, claimContract, ESCORT_SEAL, evaluateContracts, generateInitialContracts,
-  refreshContract,
+  refreshContract, refreshProfileContract, contractRefreshCost, contractDifficulty,
 } from '../../src/core/roguelike/contracts.ts';
 import { emptyProfile, parseProfile, PROFILE_KEY } from '../../src/core/roguelike/profile.ts';
 import {
@@ -306,6 +306,93 @@ test('编队拒绝超额、重复与未知编号，留守者不随队出发', ()
   assert.equal(p.barracks.length, 5);
 });
 
+test('委托付费刷新跨槽递增、跨档保留，结算与领奖重置，失败不扣款', () => {
+  let p = base();
+  p.gold = 50;
+  p = refreshProfileContract(p, p.contracts[0].id);
+  assert.equal(p.gold, 30);
+  assert.equal(contractDifficulty(p.contracts[0]), '困难');
+  p = refreshProfileContract(p, p.contracts[1].id);
+  assert.equal(p.gold, 0);
+  assert.equal(contractRefreshCost(p.contractRefreshes), 40);
+  assert.equal(refreshProfileContract(p, p.contracts[0].id), p);
+  const code = importRogueCode(exportRogueCode({ profile: p, run: null }));
+  assert.ok(code.ok);
+  assert.deepEqual(code.progress.profile, p);
+  p.gold = 100;
+  assert.equal(refreshProfileContract(p, 'missing'), p);
+  const id = p.contracts[2].id;
+  p.contracts = acceptContract(p.contracts, id);
+  const { profile, run } = deploySquadForRaid(p, [p.barracks[0].uid!])!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level: buildZoneLevel(EXTRACT_ZONES[0], 1) }, 1);
+  const result = settleStage(s, initRunner(), { run, stageIndex: 0, expectedTurns: 12, evacTurns: 2, playerSeat: 'A' });
+  assert.equal(settleRaidToProfile(profile, result, 'wiped').contractRefreshes, 2);
+  result.summary.guardsKilled = 1;
+  const done = settleRaidToProfile(profile, result, 'wiped');
+  assert.equal(done.contractRefreshes, 0);
+  assert.equal(refreshProfileContract(done, id), done);
+  const paid = refreshProfileContract(done, done.contracts[0].id);
+  assert.equal(paid.gold, 80);
+  assert.equal(claimContract(paid, id).contractRefreshes, 0);
+});
+
+test('高危委托随开放战区调整，低时代不计进度，跨局达标后发放高额奖励', () => {
+  let p = toggleProfileExpansion(base(), 'pack-contemporary');
+  for (let i = 0; i < 2; i++) p = refreshProfileContract(p, p.contracts[0].id);
+  const risk = p.contracts[0];
+  assert.equal(contractDifficulty(risk), '高危');
+  assert.equal(risk.minEra, 6);
+  assert.equal(risk.kind, 'procure');
+  p.contracts = acceptContract(p.contracts, risk.id);
+  const raid = { extracted: true, era: 5, chestTiers: [1, 1, 2, 3], guardsKilled: 0, escorted: false };
+  assert.equal(evaluateContracts(p.contracts, raid)[0].progress, 0);
+  p.contracts = evaluateContracts(p.contracts, { ...raid, era: 6 });
+  const loaded = importRogueCode(exportRogueCode({ profile: p, run: null }));
+  assert.ok(loaded.ok);
+  p = toggleProfileExpansion(loaded.progress.profile, 'pack-contemporary');
+  assert.equal(p.contracts[0].minEra, 5);
+  assert.equal(p.contracts[0].progress, 4);
+  p.contracts = evaluateContracts(p.contracts, raid);
+  const done = p.contracts[0];
+  assert.ok(done.completed);
+  const claimed = claimContract(p, done.id);
+  assert.equal(claimed.gold - p.gold, 580);
+  assert.equal(claimed.barracks[0].exp, 50);
+  assert.equal(claimContract(claimed, done.id), claimed);
+});
+
+test('四类委托都能刷到高危，达到目标后按档发放金币与附加奖励', () => {
+  const kinds = new Set<string>();
+  for (let seed = 0; seed < 4; seed++) {
+    let p = base();
+    p.contracts = generateInitialContracts(seed);
+    const normal = p.contracts[0];
+    p = refreshProfileContract(p, normal.id);
+    const hard = p.contracts[0];
+    assert.equal(hard.minEra, 3);
+    assert.ok(hard.reward.gold > 240);
+    p = refreshProfileContract(p, hard.id);
+    const risk = p.contracts[0];
+    kinds.add(risk.kind);
+    assert.equal(risk.minEra, 5);
+    assert.ok(risk.reward.gold > hard.reward.gold);
+    p.contracts = acceptContract(p.contracts, risk.id);
+    const raid = { extracted: true, era: 5, chestTiers: [1], guardsKilled: 1, escorted: true };
+    for (let i = 0; i < risk.target; i++) {
+      assert.equal(p.contracts[0].completed, false);
+      p.contracts = evaluateContracts(p.contracts, raid);
+    }
+    const claimed = claimContract(p, risk.id);
+    assert.equal(claimed.gold - p.gold, risk.reward.gold);
+    if (risk.kind === 'eliminate') assert.equal(claimed.keys, 4);
+    if (risk.kind === 'escort' || risk.kind === 'recon') {
+      assert.ok(isPermitItem(risk.reward.permit));
+      assert.deepEqual(claimed.permits, [risk.reward.permit]);
+    }
+  }
+  assert.equal(kinds.size, 4);
+});
+
 test('委托跨局累计、刷新换单、全许可池与已解锁出率下调', () => {
   const p = base();
   const [a, b, c] = p.contracts;
@@ -356,11 +443,12 @@ test('委托跨局累计、刷新换单、全许可池与已解锁出率下调',
 });
 
 test('战场绑定同型老兵、深区开箱、满格、阵亡、抚恤与新兵编号', () => {
-  const p = base(4);
+  const reserve = base(6);
+  const p = moveBarracksUnit(reserve, reserve.barracks[5].uid!, -1);
   p.barracks[1].exp = 9;
   p.barracks[1].record!.kills = 7;
   p.barracks[1].gear = [permit, 'sword', null];
-  const ids = p.barracks.map(u => u.uid!);
+  const ids = p.barracks.slice(0, 4).map(u => u.uid!);
   const { profile, run } = deploySquadForRaid(p, ids, 123)!;
   const s = createMatch({ ...DEFAULT_CONFIG, level: buildZoneLevel(EXTRACT_ZONES[0], 123) }, 123);
   const city = s.cities[0];
@@ -395,9 +483,13 @@ test('战场绑定同型老兵、深区开箱、满格、阵亡、抚恤与新�
   assert.equal(veteran.rank, 2);
   assert.equal(run.roster[1].exp, 9);
   const home = settleRaidToProfile(profile, r, 'clear');
+  const wiped = settleRaidToProfile(profile, r, 'wiped');
+  assert.deepEqual(wiped.barracks.map(u => u.uid), ['u_0006', 'u_0005']);
+  assert.equal(wiped.raidOrder, undefined);
   assert.equal(home.fallen.length, 2);
-  assert.ok(home.barracks.some(u => u.serial === 'R-0005'));
-  assert.equal(home.nextSerial, 6);
+  assert.deepEqual(home.barracks.map(u => u.uid), [ids[1], ids[3], 'u_0006', 'u_0005', 'u_0007']);
+  assert.ok(home.barracks.some(u => u.serial === 'R-0007'));
+  assert.equal(home.nextSerial, 8);
   assert.ok(home.stash.includes('sword'));
   assert.deepEqual(home.permits, [permit]);
   assert.equal(settleRaidToProfile(profile, r, 'clear', true).stash.length, 0);
@@ -433,6 +525,12 @@ test('战中快照、中文与 WRE2 导出码往返，损坏码拒绝', () => {
     stageNode: 0, snap: { phase: 'evac', evacLeft: 2, clearedTurn: 9 },
     lootLog: [{ unitId: '老兵', tier: 2, deep: true }], stageStartSnapshot: serializeRun(progress.run),
   };
+  const legacy = structuredClone(progress);
+  Reflect.deleteProperty(legacy.profile, 'raidOrder');
+  const raw = Buffer.from(JSON.stringify(legacy));
+  const old = importRogueCode('WRE2:' + raw.toString('base64url') + ':' + crc32(raw).toString(16).padStart(8, '0'));
+  assert.ok(old.ok);
+  assert.deepEqual(old.progress.profile.raidOrder, ['u_0002', 'u_0001']);
   const code = exportRogueCode(progress);
   assert.match(code, /^WRE2:[\w-]+:[\da-f]{8}$/);
   assert.deepEqual(importRogueCode(code), { ok: true, progress });
@@ -688,9 +786,11 @@ test('兵营顺序不改原档，旧装备补图鉴，WRE2 保留出售后的发
   q.barracks[0].gear = ['leather', null, null];
   q.stash = ['sword'];
   delete q.discoveredItems;
+  Reflect.deleteProperty(q, 'contractRefreshes');
   const raw = Buffer.from(JSON.stringify({ profile: q, run: null }));
   const old = importRogueCode('WRE2:' + raw.toString('base64url') + ':' + crc32(raw).toString(16).padStart(8, '0'));
   assert.ok(old.ok);
+  assert.equal(old.progress.profile.contractRefreshes, 0);
   assert.deepEqual(old.progress.profile.discoveredItems, ['sword', 'leather']);
   const profile = parseProfile(JSON.stringify(q));
   assert.deepEqual(profile.discoveredItems, ['sword', 'leather']);

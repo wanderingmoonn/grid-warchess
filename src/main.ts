@@ -60,7 +60,7 @@ import {
   type RunEnding,
 } from './core/roguelike/profile.ts';
 import { firstWaveTurn, bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
-import { acceptContract, claimContract, evaluateContracts, refreshContract } from './core/roguelike/contracts.ts';
+import { acceptContract, claimContract, evaluateContracts, refreshProfileContract } from './core/roguelike/contracts.ts';
 import {
   buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
   moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, toggleProfileExpansion,
@@ -6654,7 +6654,7 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
     case 'unlock': return unlockUnitWithPermit(p, a.id);
     case 'recruit': return buyRecruit(p, a.id);
     case 'accept': return { ...p, contracts: acceptContract(p.contracts, a.id) };
-    case 'refresh-contract': return { ...p, contracts: refreshContract(p.contracts, a.id, p.unlockedUnits, p.expansions) };
+    case 'refresh-contract': return refreshProfileContract(p, a.id);
     case 'claim': return claimContract(p, a.id);
   }
 }
@@ -7608,6 +7608,7 @@ function syncRogueHud(): void {
   el.title = '委托按当前回城人员预估，撤离时结算。点击查看出勤与存档。';
   evac.textContent = `撤离（带走 ${ready.carried} / 丢下 ${ready.lost}）${ready.ok ? '' : ' · ' + ready.reason}`;
   evac.title = ready.ok ? '把城里的兵带回，立刻结算这一关' : ready.reason;
+  evac.disabled = !ready.ok;
   evac.classList.toggle('is-off', !ready.ok);
 
   if (!canRestart(rogue.run)) {

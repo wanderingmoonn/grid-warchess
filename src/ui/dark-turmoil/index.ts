@@ -26,7 +26,14 @@
  */
 import type { AngledUnitHitQuad, AngledUnitPaintOpts } from '../angled-units.ts';
 import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.ts';
-import { paintBoneSkeleton } from './bones.ts';
+import { paintBoneCorpse, paintBoneSkeleton, paintBoneUnnamed } from './bones.ts';
+import { paintDescendant, paintKindred, paintOffspring } from './kindred.ts';
+import { paintBlackCocoon, paintBlackLocust, paintUnnamable } from './unnamable.ts';
+import { paintBronzeGuard, paintHornGuard, paintPuppetWreck, paintShadowGuard } from './guards.ts';
+import { paintBloodMedic, paintPuppetMaster, paintSoulHooker } from './servants.ts';
+import {
+  paintCorpseEmperor, paintFuneraryUrn, paintImperialStele, paintMortalImmortal, paintSlumberSite,
+} from './imperial.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
@@ -77,33 +84,34 @@ const BLOOD_SPECS: Record<string, Spec> = {
 /** 骨系三兵：骸骨 → 尸骸 → 不详（**平时站地上**，不是空中单位）。 */
 const BONE_SPECS: Record<string, Spec> = {
   'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
-  'bone-corpse': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 23 },
-  'bone-unnamed': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
+  'bone-corpse': { paint: paintBoneCorpse, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
+  'bone-unnamed': { paint: paintBoneUnnamed, ringRx: 11.0, ringRy: 4.7, hitTop: 28, animated: true },
 };
 
 /** 诡异系：黑蝗（空中）/ 黑茧（建筑，不动）/ 诡异（空中）。 */
 const ROT_SPECS: Record<string, Spec> = {
-  'black-locust': { paint: null, ringRx: 7.4, ringRy: 3.4, hitTop: 12 },
-  'black-cocoon': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
-  'unnamable': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 25 },
+  /* ⚠️ 黑蝗**不是 animated**：它一下子能刷好多，每只都跑动画会拖帧（作者 2026-12-13） */
+  'black-locust': { paint: paintBlackLocust, ringRx: 7.4, ringRy: 3.4, hitTop: 12 },
+  'black-cocoon': { paint: paintBlackCocoon, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
+  'unnamable': { paint: paintUnnamable, ringRx: 10.4, ringRy: 4.5, hitTop: 25 },
 };
 
 /** 眷属三兵：人形，灰皮黑眼。子嗣会飞。 */
 const KINDRED_SPECS: Record<string, Spec> = {
-  'kindred': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
-  'descendant': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 26 },
-  'offspring': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28 },
+  'kindred': { paint: paintKindred, ringRx: 10.6, ringRy: 4.6, hitTop: 24 },
+  'descendant': { paint: paintDescendant, ringRx: 10.8, ringRy: 4.6, hitTop: 24 },
+  'offspring': { paint: paintOffspring, ringRx: 11.0, ringRy: 4.7, hitTop: 26, animated: true },
 };
 
 /** 卫系（傀儡仆从）七件：青铜 + 锈，和上面五套血肉是两套材质。 */
 const THRALL_SPECS: Record<string, Spec> = {
-  'bronze-guard': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
-  'puppet-wreck': { paint: null, ringRx: 8.4, ringRy: 3.8, hitTop: 12 },
-  'shadow-guard': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 24 },
-  'horn-guard': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
-  'puppet-master': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
-  'soul-hooker': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 25 },
-  'blood-medic': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
+  'bronze-guard': { paint: paintBronzeGuard, ringRx: 10.4, ringRy: 4.5, hitTop: 24 },
+  'puppet-wreck': { paint: paintPuppetWreck, ringRx: 9.8, ringRy: 4.2, hitTop: 20 },
+  'shadow-guard': { paint: paintShadowGuard, ringRx: 10.3, ringRy: 4.5, hitTop: 24 },
+  'horn-guard': { paint: paintHornGuard, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
+  'puppet-master': { paint: paintPuppetMaster, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
+  'soul-hooker': { paint: paintSoulHooker, ringRx: 10.3, ringRy: 4.5, hitTop: 25 },
+  'blood-medic': { paint: paintBloodMedic, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
 };
 
 /**
@@ -113,11 +121,23 @@ const THRALL_SPECS: Record<string, Spec> = {
  * 但光只能铺地面、不许盖住邻格单位（计划文档 0.1 节）。
  */
 const IMPERIAL_SPECS: Record<string, Spec> = {
-  'corpse-emperor': { paint: null, ringRx: 11.0, ringRy: 4.8, hitTop: 30 },
-  'mortal-immortal': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28 },
-  'slumber-site': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 18 },
-  'imperial-stele': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 26 },
-  'funerary-urn': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 18 },
+  /*
+   * `hitTop` 的用途（斜视时 `fitToCell` 是 `undefined`，只有俯视才按它等比缩放）：
+   *
+   *   `y += (hitTop - hitBottom) * scale / 2`
+   *
+   * 所以它 = **模型顶部到脚底的屏幕高度**。画笔的冠顶在 `-21.2`，
+   * 给 26 是"多留 5 给冠和浮空"。
+   *
+   * ⚠️ 我一度以为它是"超出格子"的原因，改成 26 之后发现**画面没变**——
+   * 因为 `solo` 场景会自动放大取景，**solo 图不能用来判断尺寸**。
+   * 要判断尺寸必须看 `rollcall` 全景。
+   */
+  'corpse-emperor': { paint: paintCorpseEmperor, ringRx: 11.0, ringRy: 4.8, hitTop: 26, animated: true },
+  'mortal-immortal': { paint: paintMortalImmortal, ringRx: 10.6, ringRy: 4.6, hitTop: 26, animated: true },
+  'slumber-site': { paint: paintSlumberSite, ringRx: 10.6, ringRy: 4.6, hitTop: 18, animated: true },
+  'imperial-stele': { paint: paintImperialStele, ringRx: 10.2, ringRy: 4.4, hitTop: 22, animated: true },
+  'funerary-urn': { paint: paintFuneraryUrn, ringRx: 10.2, ringRy: 4.4, hitTop: 18 },
 };
 
 /** 27 个 id 的总表。**加新东西时只往这七张分表里加。** */

@@ -25834,15 +25834,14 @@ test('撤离按钮：城里有人 + 过了最低回合 + 城里没敌人，才�
   me.x = city.x;
   me.y = city.y;
 
-  // ① 回合不够
-  s.turn = 1;
-  let r = evacReadiness(s, 'A');
-  assert.equal(r.ok, false, '开局就在城里也不能立刻收工');
-  assert.match(r.reason, /回合/);
+  for (s.turn = 1; s.turn < 5; s.turn++) {
+    const blocked = evacReadiness(s, 'A');
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.reason, /第 5 回合/);
+  }
 
-  // ② 门槛过了，人在城里：可以撤，并数出带走几个
-  s.turn = 5;
-  r = evacReadiness(s, 'A');
+  // 第 5 回合人在城里，可以撤
+  let r = evacReadiness(s, 'A');
   assert.equal(r.ok, true);
   assert.ok(r.carried >= 1, '城里的兵算"带走');
 
