@@ -102,6 +102,11 @@ export interface GodUi {
    */
   query: string;
   /**
+   * 看谁的视野（2026-12-14 G7）：`'off'` = 全图（关雾），或某一方的席位 id（雾按它算）。
+   * 对应 `config.god.fogView`；工具栏「视野」那一组三选。
+   */
+  fogView: 'off' | PlayerId;
+  /**
    * 当前纬度（度，−60~+60），从 `state.seed` 派生。
    *
    * 2026-12-14 加的测试旋钮：天气那一整套（气温 / 年温差 / 地转偏向力）
@@ -218,6 +223,18 @@ export function godBarHtml(ui: GodUi): string {
     .join('');
 
   /*
+   * 看谁的视野（2026-12-14 G7）：全图（关雾）/ 以某一方的视野看（雾照常算）。
+   * 看的是**这一局的所有席位**——六席局里别只给红蓝。
+   */
+  const fogChips =
+    chip(ui.fogView === 'off', 'god-fog', '全图', 'data-fog="off" title="关掉雾，整张图都看得见（上帝模式一直以来的样子）"') +
+    seatsOf(s)
+      .map((p) =>
+        chip(ui.fogView === p, 'god-fog', s.players[p].name, `data-fog="${p}" title="只看得见${s.players[p].name}看得见的格子（雾照常算）"`),
+      )
+      .join('');
+
+  /*
    * 地形笔刷：**下拉菜单**（2026-12-14 用户要求）。
    *
    * 原来是 12 颗 chip 横着排一排——占掉整整一行，而你一次只会用其中一种。
@@ -318,6 +335,10 @@ export function godBarHtml(ui: GodUi): string {
     <div class="god-group">
       <span class="god-label">阵营</span>
       <div class="chip-row">${sideChips}</div>
+    </div>
+    <div class="god-group">
+      <span class="god-label">视野</span>
+      <div class="chip-row">${fogChips}</div>
     </div>
     <div class="god-group">
       <span class="god-label">笔刷</span>

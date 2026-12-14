@@ -144,7 +144,7 @@ import { latitudeOf, stepClimateField } from './core/seasons/field.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
 import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
-import { PLAYER_ORDER, seatsOf } from './core/types.ts';
+import { godFogOff, PLAYER_ORDER, seatsOf } from './core/types.ts';
 import type { Action, BoardId, City, CombatDefeats, GameState, MatchConfig, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
@@ -1051,14 +1051,42 @@ function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat
   else saveMatch(state);
 }
 
-/** 双 AI 观战：谁都还没"入座"，给全图视角，否则看的是某一方的迷雾 */
+/**
+ * 上帝模式「看谁的视野」（2026-12-14 G7）——`config.god.fogView` 的取值：
+ *
+ *   · `'off'`（默认）= 关雾看全图（上帝模式一直以来的样子）；
+ *   · `'A'`/`'B'`…      = **以这一方的视野看**（雾照常算：只看得见那一方看得见的格子）。
+ *
+ * 返回要看的那一方；`null` 表示全图 / 非上帝模式。写这一方用 `setGodFogView`。
+ */
+function godFogSeat(s = state): PlayerId | null {
+  if (s.config.godMode !== true) return null;
+  const v = s.config.god?.fogView;
+  return v && v !== 'off' ? v : null;
+}
+
+/** 双 AI 观战 / 观战位 / 上帝模式看全图：谁都还没"入座"，给全图视角，否则看的是某一方的迷雾 */
 function spectating(s = state): boolean {
-  // 上帝模式也是全图：沙盒里藏信息毫无意义——盘上的兵都是自己摆上去的。
-  // 迷雾要是没关，摆完 B 方的兵下一帧就看不见了，这个模式会变得没法用。
-  if (s.config.godMode === true) return true;
+  /*
+   * 上帝模式看全图 = `fogView === 'off'`（G3 起 `godFogOff`；G7 改成读它）。
+   * 以前这里写死 `godMode ? true` ——「看谁的视野」选到某一方之后就不是全图了，
+   * 视角要按那一方的视野裁（`playerView(..., reveal=false)`）。
+   */
+  if (s.config.godMode === true) return godFogOff(s);
   // 房间观战位是同一回事：没有"我方"，迷雾就没有意义
   if (watching()) return true;
   return isAiSide(s, 'A') && isAiSide(s, 'B');
+}
+
+/**
+ * 这一局有没有"我的一方"（谁的行动都按当前行动方算）。
+ *
+ * 观战位 / 双 AI / 上帝模式都没有「我」。**和 `spectating()` 不是一回事**了（G7）：
+ * 上帝模式「看谁的视野」选了某一方时 `spectating()` 为 false（因为不全是全图），
+ * 但"两边都不是我、能动的是当前行动方"这条语义仍然成立。
+ */
+function noSeat(): boolean {
+  return godMode() || spectating();
 }
 
 // ---------- 联机 ----------
@@ -2545,7 +2573,7 @@ function selectionReach(): number[] {
  * 上帝模式里 `me()` 是 null → 月球上选中的兵没有可达格、点空地也不走。
  */
 function commandsSide(owner: PlayerId): boolean {
-  return spectating() ? owner === state.current : owner === me();
+  return noSeat() ? owner === state.current : owner === me();
 }
 
 /** 根据当前选中单位重算可达、可攻击、可攻城集合 */
@@ -2688,7 +2716,7 @@ function refreshSelection(): void {
   // 按归属画不行——观战位的 me() 固定是 A，轮到 B 时整盘一片空白；
   // 两边都画也不行——两堆高亮叠在一起，看不出这一步到底谁有威胁。
   // 观战看的是"这一步它能打到哪"，那就只画这一步的主人。
-  if (spectating()) {
+  if (noSeat()) {
     if (unit.owner !== state.current || unit.acted || state.winner) {
       reach = [];
       targets = [];
@@ -2805,7 +2833,8 @@ function viewNow(): PlayerView {
    * 真正按某一方视野看（G7 的"看谁的雾"）时，viewer 会换成那一方——
    * 那是后话，这里先把 null 兜住。
    */
-  const viewer = replay ? 'A' : me() ?? state.current;
+  // 上帝模式「看谁的视野」选到某一方 → viewer 换成那一方（雾按它算，G7）
+  const viewer = replay ? 'A' : godFogSeat() ?? me() ?? state.current;
   const reveal = Boolean(replay) || spectating() || state.showAll === true;
   const visibility = replay ? undefined : roomVisibility;
   if (cachedView?.source === state && cachedView.viewer === viewer && cachedView.reveal === reveal &&
@@ -5480,6 +5509,18 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 看谁的视野（2026-12-14 G7）：全图 / 某一方。
+     * `data-fog="off"` 或某个席位 id；认不出来的值当「全图」。
+     */
+    case 'god-fog': {
+      const v = el.dataset.fog ?? 'off';
+      const next: 'off' | PlayerId =
+        v === 'off' ? 'off' : (PLAYER_ORDER.find((seat) => seat === v) ?? 'off');
+      setGodFogView(next);
+      return;
+    }
+
     // 操控档：谁亲手走。和上面的笔刷是两件事——笔刷决定"点下去放什么"，
     // 这一组决定"点下去是走子还是落子"
     case 'god-play': {
@@ -6304,7 +6345,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   if (saved) {
     try {
       // 上帝模式存档没有"我"（me() 为 null）→ 占位用当前行动方；reveal 由 spectating 给
-      const viewer = me(saved) ?? saved.current;
+      const viewer = godFogSeat(saved) ?? me(saved) ?? saved.current;
       preview = { viewer, view: playerView(saved, viewer, spectating(saved) || saved.showAll === true) };
     } catch {
       // 无法预览的旧存档仍可从原入口尝试继续。
@@ -8856,6 +8897,30 @@ function godHasArmy(p: PlayerId): boolean {
   return state.pendingEgg?.owner === p;
 }
 
+/**
+ * 换「看谁的视野」（2026-12-14 G7）。
+ *
+ * `next`：`'off'` = 全图（关雾）；`'A'`/`'B'`… = 以那一方的视野看（雾照常算）。
+ *
+ * 两件事一起改：
+ *   · `config.god.fogView` —— 规则层（`canSeeTileOn` 读 `godFogOff`）、`spectating()`、
+ *     `viewNow()` 的 viewer/reveal 都读它；
+ *   · `state.fog` —— 渲染层判"这一格是不是视野外（`.tile.out`）"看的是 `state.fog`。
+ *     开局时 `setup.ts` 按 fogView 给过初值（'off'→false，别的一律 true），这里改档
+ *     得同步，否则选回「全图」之后棋盘还压着雾。
+ *
+ * 切完清掉选中（选中的兵可能在新视野里看不见了），并作废视图缓存。
+ */
+function setGodFogView(next: 'off' | PlayerId): void {
+  if (!godMode()) return;
+  const god = { ...(state.config.god ?? {}), fogView: next };
+  state = { ...state, config: { ...state.config, god }, fog: next !== 'off' };
+  cachedView = null;
+  clearSelection();
+  persistMatch();
+  render();
+}
+
 function godUi() {
   return {
     state,
@@ -8877,6 +8942,8 @@ function godUi() {
     myTurn: godMyTurn(),
     passing: godPassing,
     query: godQuery,
+    // 看谁的视野（G7）：'off' 全图 / 某一方的席位
+    fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
     moreOpen: godMoreOpen,
@@ -8937,6 +9004,8 @@ function renderGodBar(): void {
     // 不进签名的话这次点击根本不会重画工具栏
     godMoreOpen ? 'm' : '-',
     godTerrainMenuOpen ? 't' : '-',
+    // 看谁的视野换一档：chip 高亮要跟着换
+    state.config.god?.fogView ?? 'off',
   ].join('|');
   if (sig === godSig) return;
   godSig = sig;

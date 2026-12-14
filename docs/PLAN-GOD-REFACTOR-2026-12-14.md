@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 21:50，**G6 完成**（结束回合 = 普通 END_TURN；AI 正在打时 dispatch 拦插一脚）。下一步 G7。
+最近更新：2026-12-14 22:05，**G7 完成**（看雾：`fogView` 全图 / 以某一方的视野看；工具栏「视野」三选）。下一步 G8。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -38,7 +38,7 @@
 | **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | ✅ **完成**（2026-12-14 晚；见 §0.4） |
 | **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | ✅ **完成**（2026-12-14 晚；见 §0.5） |
 | **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | ✅ **完成**（2026-12-14 晚；**改按 19:51 口径：不是开关**，见 §0.7） |
-| **G7** | **看雾：从哪一方看** | `godSeeSide` 能力：上帝模式下可以"以 A 方 / B 方 / 全图"的视角看；`spectating()` / `fog` 由开关决定而不是 `godMode` 写死 | 打开雾 + 选"从 A 看" → 看到 A 的视野（自己的兵可见、对面不可见）；选"全图" → 全图 | 未开始 |
+| **G7** | **看雾：从哪一方看** | `godSeeSide` 能力：上帝模式下可以"以 A 方 / B 方 / 全图"的视角看；`spectating()` / `fog` 由开关决定而不是 `godMode` 写死 | 打开雾 + 选"从 A 看" → 看到 A 的视野（自己的兵可见、对面不可见）；选"全图" → 全图 | ✅ **完成**（2026-12-14 晚；见 §0.8） |
 | **G8** | **旧档迁移 + 收尾** | `save-migrate.ts` 加一级（`godMode:true` → `config.god = {...}` 默认组）；`docs/ROADMAP.md` 记一笔；冒烟测试更新 | `test:rules` / `test:ui` 全绿；老档（`godMode:true`）读进来仍是上帝模式 | 未开始 |
 
 **依赖**：G1 → G2 → G3 → G6 串行（语义先定、开关再加、豁免再搬）；G4 可独立做；
@@ -255,6 +255,37 @@ if (godMode() && (godRunning || godPassing)) {
 **新增 UI 测试**：`G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不能被插一脚`（424256）。
 
 **验收**：`tsc` 干净；`test:rules` 1273 绿；`test:ui` **425** + 10 绿；`build` 过。
+
+### 0.8 G7 做完了（2026-12-14 晚）
+
+**`config.god.fogView`**（G2 就有的字段，G3 只让 `setup.ts`/`canSeeTileOn` 读它）现在真正接通了：
+
+| 取值 | 含义 |
+|---|---|
+| `'off'`（默认） | 关雾看全图（上帝模式一直以来的样子） |
+| `'A'` / `'B'` …（任一席位） | **以那一方的视野看**：雾照常算，只看得见那一方看得见的格子 |
+
+**改了什么（`main.ts`）**
+
+- `godFogSeat(s)`（新）：`config.god.fogView` 对应的席位（`'off'`/非上帝 → null）。
+- **`spectating(s)` 不再写死 `godMode → true`**：上帝模式返回 `godFogOff(s)`（= fogView === 'off'）。
+- **`noSeat()`（新）**：`godMode() || spectating()` —— "有没有我的一方"。`commandsSide` 与 `refreshSelection`
+  的 `spectating()` 分支改用它（fogView 选了某一方后 `spectating()` 为 false，但"两边都不是我、能动的是
+  当前行动方"仍然成立——不改这两处，G5 的走子会断）。
+- `viewNow()`：`viewer = godFogSeat() ?? me() ?? state.current`（看某一方的雾时 viewer 换成那一方）；
+  `reveal` 本来就含 `spectating()`，跟着变 false → `playerView` 按视野裁。标题页预览 `viewer` 同理。
+- `setGodFogView(next)`（新）：改 `config.god.fogView` 并同步 `state.fog`（渲染层判 `.tile.out` 看 `state.fog`）、
+  作废 `cachedView`、清选中、存档、重绘。`case 'god-fog'`（`data-fog="off"|席位`）。
+- `godUi()` 加 `fogView`；`renderGodBar` 的签名加 fogView（换档 chip 高亮要重画）。
+
+**UI（`god-panel.ts`）**：工具栏「阵营」下面多一组 **「视野」**：`全图` / 各席位（按 `seatsOf` 列全，六席局也有）。
+`GodUi` 加 `fogView: 'off' | PlayerId`。
+
+**新增 UI 测试**：`G7：上帝模式「看谁的视野」——全图 / 以某一方的视野看（雾照常算）`（424257）：
+默认全图（无 `.tile.out`、两边兵都在）→ 选红方（fogView='A'、fog=true、出现 `.tile.out`、只看得到 A 的兵）→
+选蓝方（反过来）→ 选回全图（恢复）。
+
+**验收**：`test:css` 过；`tsc` 干净；`test:rules` 1273 绿；`test:ui` **426** + 10 绿；`build` 过。
 
 ---
 

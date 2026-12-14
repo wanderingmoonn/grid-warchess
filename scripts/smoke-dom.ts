@@ -3653,6 +3653,7 @@ await checkAsync('编辑器页：地图和关卡都在这一栏，没解析前�
     play: null,
     myTurn: true,
     passing: false,
+    fogView: 'off',
     detail: '',
     query: '',
     quick: false,
@@ -6254,6 +6255,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
+    fogView: 'off',
     query: '',
     latitude: 0,
   });
@@ -6279,7 +6281,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   const moreBar = godBarHtml({
     state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
     selection: { w: 3, h: 2, cells: 6, units: 4 }, running: false, round: 1, result: '',
-    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false,
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
     query: '', latitude: 0, moreOpen: true,
   });
   for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
@@ -6313,6 +6315,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
+    fogView: 'off',
     query: '',
     latitude: 0,
   });
@@ -6351,6 +6354,7 @@ check('沙盒货架也能按扩展包切一刀', () => {
       play: null,
       myTurn: false,
       passing: false,
+      fogView: 'off',
       query: '',
       latitude: 0,
     });
@@ -6759,6 +6763,49 @@ check('G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不
     `该提示「AI 正在打，先按停止」，实际：${toasts().join(' | ')}`,
   );
   click('[data-act="god-stop"]'); // 收干净，别把后台 token 留给后面
+});
+
+check('G7：上帝模式「看谁的视野」——全图 / 以某一方的视野看（雾照常算）', () => {
+  /*
+   * 2026-12-14 G7：`config.god.fogView`（`'off'` = 全图；`'A'`/`'B'` = 以那一方的视野看）。
+   * 工具栏「视野」那一组三选；`spectating()` 不再写死 `godMode → true`，改读 `godFogOff`。
+   * 验收：开雾 + 选 A → 只看见 A 的视野（自己的兵可见、对面不可见）。
+   */
+  const st = godArena(424257);
+  godPut(st, 'a1', 'A', 'militia', 2, 2);
+  godPut(st, 'b1', 'B', 'militia', 10, 10); // 离 A 很远，A 的视野照不到
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { fog?: boolean; config: { god?: { fogView?: string } } };
+
+  // ① 默认：fogView 'off' → 全图（关雾），两边都看得见、没有视野外的格子
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '工具栏要有「视野 · 全图」');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="A"]'), '工具栏要有「视野 · 红方」');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="B"]'), '工具栏要有「视野 · 蓝方」');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, '默认全图：不该有视野外的格子');
+  assert.equal(d.querySelectorAll('.unit').length, 2, '默认全图：两边兵都看得见');
+
+  // ② 选红方：雾照常算 —— A 的兵看得见，对面远处的兵看不见
+  click('[data-act="god-fog"][data-fog="A"]');
+  assert.equal(saved().config.god?.fogView, 'A', '选红方要写进 config.god.fogView');
+  assert.equal(saved().fog, true, '选红方 = 雾开着');
+  assert.ok(d.querySelectorAll('.tile.out').length > 0, '选了红方之后该有视野外的格子（.tile.out）');
+  assert.ok(d.querySelector('.unit[data-id="a1"]'), '红方自己的兵看得见');
+  assert.equal(d.querySelector('.unit[data-id="b1"]'), null, '红方看不见对面远处的兵');
+
+  // ③ 选蓝方：反过来
+  click('[data-act="god-fog"][data-fog="B"]');
+  assert.ok(d.querySelector('.unit[data-id="b1"]'), '蓝方看得见自己的兵');
+  assert.equal(d.querySelector('.unit[data-id="a1"]'), null, '蓝方看不见红方远处的兵');
+
+  // ④ 选回全图：雾关、全图恢复
+  click('[data-act="god-fog"][data-fog="off"]');
+  assert.equal(saved().config.god?.fogView, 'off');
+  assert.equal(saved().fog, false, '选回全图 = 关雾');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, '全图没有视野外格子');
+  assert.equal(d.querySelectorAll('.unit').length, 2, '全图两边兵都看得见');
 });
 
 check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
