@@ -33,7 +33,7 @@ import type { BoardView } from './core/expansions.ts';
 import {
 
   DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
-  anyAiSide, engineForAi, isAiSide,
+  anyAiSide, engineForAi, isAiSide, viewerSeatOf,
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
@@ -1194,13 +1194,15 @@ function me(s = state): PlayerId {
   // 产兵、升级、技能全都亮着（点下去又被 aiBusy 挡住），视野也跟着 AI 走。
   // 现在"我是谁"是固定的，AI 走它的回合时，面板就是一张只读的卡。
   //
-  // 三家四家局不能只问 A/B 两席：电脑可能坐在 C（关卡「三岔口」就是）。
-  // 改成"场上只有一个真人时，我就是那个真人"——两人局的三种情形和以前完全等价
-  // （人机 → 真人那席；双 AI → 没有真人，跟当前席位走；热座 → 两个真人，跟当前席位走），
-  // 三家四家局则正确地认出了"只有一个真人"的那一局。
-  const humans = seatsOf(s).filter((p) => !isAiSide(s, p));
-  if (humans.length === 1) return humans[0]!;
-  return s.current;
+  // ── 判据搬去了 core（2026-12-14）──────────────────────────────
+  //
+  // 原来这里有一串"只有一个真人就用他，否则跟着 current 走"。它对两人局是对的，
+  // 但帝骸渡那种 **A/B 同盟 对 C（AI）** 会错：A、B 都是真人 → 跟着 current 走
+  // → C 的回合里视角变成 C → 玩家看见黑暗方的视野（用户报的"迷雾先消失再出现"）。
+  //
+  // 现在这段判据在 `core/ai-meta.ts` 的 `viewerSeatOf`：纯函数，`test:rules` 钉着，
+  // 演算过程和三种情形都写在那边的注释里。这里只保留界面独有的那四层。
+  return viewerSeatOf(s);
 }
 
 /**
