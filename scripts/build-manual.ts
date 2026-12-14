@@ -41,21 +41,22 @@ import {
   BODY_MOVE_MUL,
   BODY_RANGE_MUL,
   BODY_TRUE_DAMAGE_MUL,
-  KILL_EXP_BASE,
-  KILL_EXP_CAP_BASE,
-  KILL_EXP_CAP_PER_RANK,
-  KILL_EXP_MIN_ATK_BY_RANK,
-  KILL_EXP_RANK_FACTOR,
+  DRILL_PER_DAMAGE,
+  DRILL_DIGEST_BASE,
+  DRILL_DIGEST_PER_RANK,
+  DRILL_STOCK_BASE,
+  DRILL_STOCK_PER_RANK,
+  DRILL_CONV_SWORD,
+  DRILL_CONV_BLOOD,
+  drillDigestCap,
+  drillStockCap,
   SPIRIT_ARMOR_MUL,
   SPIRIT_ATK_MUL,
   SPIRIT_MOVE_MUL,
   SPIRIT_RANGE_MUL,
   SWORD_BASE_MUL,
-  SWORD_KILL_EXP_MUL,
   SWORD_SWEEP_MUL,
   extraAttacksForRank,
-  killExpCapOfRank,
-  killExpForRank,
   moveForRank,
   realmArmorBase,
   realmAtkBase,
@@ -3044,16 +3045,6 @@ function cultivationRules(): string {
     .map(nearText)
     .join('，或 ');
 
-  // 「战斗历练」表里的参照目标：三代戟兵。
-  // 代价是规则书会跟着本体数值走——戟兵改攻击力，"单次"那两列自动变。
-  const refKillUnit = UNIT_TYPES['halberdier'];
-  const REF_KILL_ATK = refKillUnit?.atk ?? 21;
-  const REF_KILL_NAME = refKillUnit?.name ?? '戟兵';
-
-  // 系数归零的境界：从这一级起战斗不再给历练。
-  // 从表里找而不是写死 7，改系数时这句话不会骗人。
-  const KILL_EXP_ZERO_RANK = KILL_EXP_RANK_FACTOR.findIndex((f) => f === 0);
-
   // 「各境界一览表」：13 列，表头和数据行都从这张表生成，加列时不会漏改一边。
   //
   // 列宽必须固定：这张表原来借用兵种总表的 .overview，而那个类把第 1 列钉成 17%、
@@ -3101,8 +3092,9 @@ function cultivationRules(): string {
           境界加成也偏科：攻击 ×${BODY_ATK_MUL}，真元、移动、射程各 ×${BODY_TRUE_DAMAGE_MUL}，
           于是它永远比同伴慢半步、近一格。</li>
         <li><b>魔修（时代 3）</b>：以生灵为薪柴的一支。它几乎不靠打坐（每回合只有
-          ${EXP_GROWTH_BLOOD} 点），也<b>不吃击杀历练</b>——全部修为来自主动技能「血祭」，
-          那条路的经验绕过了每回合击杀上限，代价是每次都要烧掉
+          ${EXP_GROWTH_BLOOD} 点），战斗历练的<b>转化效率也只有 ${DRILL_CONV_BLOOD} 倍</b>
+          （同样攒一份原料，只换出别人一半的修为）——所以它主要的成长来自主动技能「血祭」，
+          那条路直接给修为、不走历练仓库，代价是每次都要烧掉
           ${BLOOD_RITE_LIFESPAN_COST} 年寿元，而且境界越高，同样的伤害折出的修为越少。</li>
       </ul>
 
@@ -3122,32 +3114,57 @@ function cultivationRules(): string {
             但它<b>不动天花板</b>——纯打坐仍然到 5 期封顶，再往上必须靠打仗续命。
           </div>
         </li>
-        <li><b>战斗击杀</b>：亲手击杀敌方单位时获得，但要满足三个条件——目标值得一战、你还没到收益归零的境界、本回合额度没用完。详见下面那张表。<br/>
-          <span class="c">单次 = ${KILL_EXP_BASE} 点 × 境界系数 × 流派倍率（剑修 ${SWORD_KILL_EXP_MUL} 倍），四舍五入。</span>
+        <li><b>战斗历练</b>：<b>造成伤害</b>就攒历练（不用打死），然后每回合自动转化一部分成修为。
+          详见下面那一节。<br/>
+          <span class="c">伤害 × ${DRILL_PER_DAMAGE} = 历练值；每回合最多转化 ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点。</span>
         </li>
       </ul>
 
-      <h4>战斗历练明细</h4>
-      <p>修士的成长主要靠打坐，出去历练是<b>另一条路</b>——它更快，但极其凶险，而且是唯一能摸到高境界的路。</p>
+      <h4>战斗历练与消化</h4>
+      <p>战斗不直接给修为，它给<b>原料</b>。原料要经过每一回合的<b>消化</b>才变成修为——这是两件事，也是这套机制的全部要点。</p>
+      <ol>
+        <li><b>打出伤害 → 攒历练</b>。每点伤害换 ${DRILL_PER_DAMAGE} 点历练，主目标和溅射都算。
+          打得多攒得多，<b>但仓库有上限</b>：${DRILL_STOCK_BASE} + ${DRILL_STOCK_PER_RANK} × 境界，满了再打就溢出。</li>
+        <li><b>每回合消化 → 变修为</b>。自己回合开始时，自动把仓库里最多
+          ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点历练转成修为经验。</li>
+      </ol>
+      <p class="c">所以<b>升级速度由"每回合能消化多少"决定，不由"这一回合杀了多少"决定</b>。
+        一波清场不会让你直接跳级——它只会把仓库填满，然后慢慢转化。
+        这正是这套设计要挡的东西：高阶修士清杂兵刷不出更多。</p>
+
+      <h4>转化效率（流派差异）</h4>
       <ul>
-        <li><b>看攻击力，不看造价</b>：目标的基础攻击力必须<b>高于</b>表里的门槛。召唤物没有造价，所以不能按价钱算；更难打的召唤物攻击力自然更高，一样能算出历练。</li>
-        <li><b>越往上越不值钱</b>：同一个敌人在你弱的时候是磨刀石，在你强的时候只是数字。${KILL_EXP_ZERO_RANK >= 0 ? `${KILL_EXP_ZERO_RANK} 级（${REALMS[KILL_EXP_ZERO_RANK]}期）起` : '最高境界时'}击杀不再给任何历练。</li>
-        <li><b>每回合封顶</b>：防止一波清屏直接跳级。上限 = ${KILL_EXP_CAP_BASE} + ${KILL_EXP_CAP_PER_RANK} × 境界，见最后一列。</li>
+        <li><b>炼气士 / 体修</b>：1 点历练 → 1 点修为。</li>
+        <li><b>剑修</b>：1 点历练 → ${DRILL_CONV_SWORD} 点修为。以杀证道：同样是攒原料，他消化得更透。</li>
+        <li><b>魔修</b>：1 点历练 → ${DRILL_CONV_BLOOD} 点修为。他的路是血祭，历练只是副产物。</li>
       </ul>
+      <p class="c">注意：<b>历练仓库和消化上限对所有流派是一样的</b>，区别只在"从历练里榨出多少修为"。
+        这个区别不会和上限互相抵消——剑修攒一样多的原料，转化出双倍的修为；魔修反过来。</p>
+
       <table>
-        <thead><tr><th>境界</th><th>系数</th><th>值得一战的最低攻击</th><th>单次·炼气士</th><th>单次·剑修</th><th>每回合上限</th></tr></thead>
+        <thead><tr><th>境界</th><th>每回合消化上限</th><th>历练仓库上限</th><th>打一回合能攒多少（够不够消化）</th></tr></thead>
         <tbody>
-          ${[...Array(MAX_RANK + 1).keys()].map((r) => `<tr>
+          ${[...Array(MAX_RANK + 1).keys()].map((r) => {
+            const digest = drillDigestCap(r);
+            const stock = drillStockCap(r);
+            /*
+             * 最后一列是"要造成多少伤害才喂满这一回合的消化"：
+             * 消化上限 ÷ 每点伤害的历练产出。给玩家一个直观的尺子——
+             * 比如 3 级要 130 点伤害，就是"打掉一个三代兵"的量级。
+             */
+            const needDmg = Math.ceil(digest / DRILL_PER_DAMAGE);
+            return `<tr>
             <td class="name">${r} ${REALMS[r]}</td>
-            <td>${KILL_EXP_RANK_FACTOR[r] ?? 0}</td>
-            <td>${(KILL_EXP_RANK_FACTOR[r] ?? 0) === 0 ? '—' : `> ${KILL_EXP_MIN_ATK_BY_RANK[r]}`}</td>
-            <td>${(KILL_EXP_RANK_FACTOR[r] ?? 0) === 0 ? '—' : killExpForRank(r, REF_KILL_ATK, false)}</td>
-            <td>${(KILL_EXP_RANK_FACTOR[r] ?? 0) === 0 ? '—' : killExpForRank(r, REF_KILL_ATK, true)}</td>
-            <td>${killExpCapOfRank(r)}</td>
-          </tr>`).join('')}
+            <td>${digest}</td>
+            <td>${stock}</td>
+            <td>${needDmg} 点伤害</td>
+          </tr>`;
+          }).join('')}
         </tbody>
       </table>
-      <p class="c">「单次」按攻击力 ${REF_KILL_ATK} 的目标（${REF_KILL_NAME}）计算；打更硬的敌人不会更多——系数只看你的境界，不看对面多强，但太弱的敌人直接不给。</p>
+      <p class="c">最后一列：这一级的消化上限对应多少伤害。低于这个数，这一回合就消化不满。</p>
+
+      </p>
 
       <div class="callout">
         <b>境界顿悟：</b>境界提升不仅是数值的暴涨，更是对天地法则的明悟。修士达到特定境界时会自动领悟新的技能、获得新的能力——具体几级解锁什么，见下一张表的最后一列。
@@ -3216,12 +3233,13 @@ function cultivationRules(): string {
         <li><b>修为</b>：按"实际打掉的伤害"折算。0 级每点伤害折
           ${Math.round(bloodRiteExpMul(0) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%，境界每高 1 级按 1 ÷ (1 + ${BLOOD_RITE_EXP_DECAY} × 境界) 衰减——
           ${MAX_RANK} 级只剩 ${Math.round(bloodRiteExpMul(MAX_RANK) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%。友军那部分伤害只按
-          ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为绕过每回合击杀上限</b>，
-          但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
+          ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为不走历练仓库、直接进修为</b>
+          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
         <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 年寿元。寿元就是这一支的油表：
           烧完就坐化，而境界提升会把油表加长——所以它总是在"多烧一点"和"活久一点"之间选。</li>
-        <li><b>魔修不吃击杀历练</b>：血祭已经是绕过上限的那条路，再叠一份击杀经验，
-          升级节奏会直接翻倍。</li>
+        <li><b>魔修的历练转化效率只有 ${DRILL_CONV_BLOOD} 倍</b>：他照样打、照样攒历练，
+          但换出来的修为只有别人的一半。所以想靠"疯狂刷"把魔修堆到 8 级是走不通的——
+          8 级得靠血祭。</li>
       </ul>
 
       <h3>阵法</h3>

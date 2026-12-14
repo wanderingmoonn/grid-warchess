@@ -98,7 +98,7 @@ export const CULTIVATION_PACK: Expansion = {
     SWORD_CULTIVATOR, 
     // 体修：第二个"能修炼的战斗流派"，靠金刚不坏硬抗（见 abilities/body-ward.ts）
     BODY_CULTIVATOR,
-    // 魔修：靠「血祭」炼化生灵升级，打坐与击杀历练都不给它（见 skills/blood-rite.ts）
+    // 魔修：靠「血祭」炼化生灵升级，打坐只给 1 点、历练转化只有 0.5 倍（见 skills/blood-rite.ts）
     BLOOD_CULTIVATOR,
     // 魂修：化灵之后不吃灵体削弱（判据在 identity.ts 的 SOUL_MASTER_IDS）
     SOUL_CULTIVATOR,

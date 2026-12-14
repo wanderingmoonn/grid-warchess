@@ -3,7 +3,7 @@ import { EARTH } from '../board.ts';
 import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
-import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isBloodCultivatorType, UNIT_IDS } from './identity.ts';
+import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isSpirit, UNIT_IDS } from './identity.ts';
 import {
   SECT_ID,
   SECT_MASTER_MIN_RANK,
@@ -91,7 +91,8 @@ import {
   moveModifier,
   swordMul,
   SWORD_BASE_MUL,
-  calcKillExp
+  addDrill,
+  digestDrill,
 } from './stats.ts';
 import { getCultivationPanelLines } from './panel.ts';
 import { SPIRIT_STONE } from './resources.ts';
@@ -332,43 +333,61 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (ownerRec?.snap[c.victim.id]) delete ownerRec.snap[c.victim.id];
 		}
 
-		const killer = c.killer;
 		/*
-		 * 化身分神：分身杀的人，修为归本体。
+		 * ── 击杀不再直接给修为（2026-12-14）────────────────────────
 		 *
-		 * 分身本身不是修士（它是另一类兵种），所以下面那条"杀敌加修为"不会给它。
-		 * 这里把功劳转回本体——否则"造个分身去砍人"等于把经验扔了，
+		 * 旧版在这里发"击杀历练"：三张表（境界系数 / atk 门槛 / 每回合封顶）
+		 * 一起决定给多少，6 级起归零、7 级之后彻底不给。
+		 *
+		 * 现在修为只从「消化历练」来（见 `onDealDamage` 和回合开始那一段），
+		 * **打死人这件事本身不产生任何数值**——伤害已经在打的过程中记过了，
+		 * 再给一份就是双通道。
+		 *
+		 * 分身（`cloneOf`）的功劳转移也一并删掉：它当初存在只是为了把
+		 * "击杀经验"转回本体，现在伤害发生在分身出手的那一刻，
+		 * `onDealDamage` 的 `attacker` 就是分身，转给谁需要在那边处理。
+		 */
+	},
+
+	/**
+	 * 战斗历练：**打出伤害就攒**（2026-12-14 重写）。
+	 *
+	 * ── 为什么挂在伤害上，不挂在击杀上 ────────────────────────────
+	 *
+	 * 用户要的机制是"战斗造成伤害会获得历练值"。挂在击杀上有两个毛病：
+	 *   · 打残一个高血量单位（最费劲的事）却一点不给；
+	 *   · AOE 一次打死五个拿一笔，而一刀一刀磨死一个拿零笔。
+	 * 挂在伤害上，付出的劳动和收获就成正比了。
+	 *
+	 * ── 这里只管往仓库里放，不管升级 ────────────────────────────
+	 *
+	 * 攒进来只是"原料到货"。修为要等自己回合开始"消化"那一步
+	 * （见下面 `turnStart` 里的 `digestDrill`）——这样升级速度由
+	 * "每回合能消化多少"决定，不由"这一回合杀了多少"决定。
+	 */
+	onDealDamage: (c) => {
+		/*
+		 * 化身分神：分身打出来的伤害，历练归本体。
+		 *
+		 * 分身不是修士（另一类兵种），下面那条"是修士才攒"会把它挡掉。
+		 * 但它的伤害是真打出去的——不转给本体就等于"造个分身去砍人"白砍，
 		 * 玩家会本能地觉得亏。
 		 */
-		const cloneOf = killer?.custom?.['cloneOf'] as string | undefined;
-		if (killer && cloneOf) {
-			const owner = c.state.units.find((u) => u.id === cloneOf);
-			if (owner && isCultivatorUnit(c.state, owner)) {
-				const victimAtk = c.state.unitTypes[c.victim.type]?.atk ?? 0;
-				const gain = calcKillExp(owner, 0, victimAtk);
-				if (gain > 0) addExp(owner, c.state, gain);
-			}
-			return;
-		}
-
-		if (!killer || !isCultivatorUnit(c.state, killer)) return;
-		// 魔修不吃击杀历练：它的修为全部来自「血祭」，那条路已经绕过了每回合上限。
-		// 再叠一份击杀经验就是双通道，升级节奏会直接翻倍（见 skills/blood-rite.ts）。
-		if (isBloodCultivatorType(killer.type)) return;
-
-		// 目标基础攻击力：不看造价、不看等级（召唤物没造价，英雄没等级）
-		const victimAtk = c.state.unitTypes[c.victim.type]?.atk ?? 0;
-
-		const prev = killer.custom ?? {};
-		const used = prev['killExpTurn'] === c.state.turn ? ((prev['killExpThisTurn'] as number) ?? 0) : 0;
-		const gain = calcKillExp(killer, used, victimAtk);
-
-		// 不值得一战 / 额度用光：不写任何东西，免得 custom 天天被无意义地重写
-		if (gain <= 0) return;
-
-		killer.custom = { ...prev, killExpTurn: c.state.turn, killExpThisTurn: used + gain };
-		addExp(killer, c.state, gain);
+		const cloneOf = c.attacker.custom?.['cloneOf'] as string | undefined;
+		const earner = cloneOf
+			? c.state.units.find((u) => u.id === cloneOf)
+			: c.attacker;
+		if (!earner || !isCultivatorUnit(c.state, earner)) return;
+		/*
+		 * 灵体不攒历练：它是死后逃出来的魂光，本来就没有"肉体去历练"这回事，
+		 * 而且它的所有数值都是打折的（见 `isSpirit` 那一套）。
+		 * 但**已经存在的仓库不清空**——灵体重生回肉身之后接着消化，
+		 * 这是"宿慧犹在"该有的样子。
+		 */
+		if (isSpirit(earner)) return;
+		addDrill(earner, c.damage);
 	},
+
 	/*
 	 * 族 7（攻击附加）的结算点：血真的掉了之后，看施法者身上有没有"待结算"。
 	 *
@@ -1276,6 +1295,41 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 看不见棋盘上有没有宗门，改进它就得把 GameState 塞进去（或做缓存），
       // 而缓存会过期——师父一走加成还挂着，玩家根本没法验证规则。
       addExp(u, state, getExpGrowth(u) * sectLegacyMul(state, u));
+
+      /*
+       * ── 消化历练（2026-12-14）───────────────────────────────────
+       *
+       * 把仓库里攒的历练转成修为。**这一步才是战斗真正换来升级的地方**——
+       * 打的时候只是往仓库里放原料（见 `onDealDamage`），
+       * 每到自己的回合才把原料变成修为。
+       *
+       * ── 为什么挨着打坐放 ──────────────────────────────────────
+       *
+       * 两者都是"这个单位每回合自动获得的成长"，同一个性质、同一个时机，
+       * 放在一起玩家算账最清楚：本回合 = 打坐 + 消化。
+       * 而且它必须在 `addExp(打坐)` **之后**——否则一次 `addExp` 里
+       * 同时进两笔，跨级判定会只看最后一次，容易少升一级。
+       *
+       * ── 魔修也吃这一条 ────────────────────────────────────────
+       *
+       * 旧版魔修"不吃击杀历练"，因为那会和血祭的每回合上限打架。
+       * 现在不会了：魔修的转化效率是 0.5（`drillConvOf`），
+       * 而消化上限对所有人都一样，血祭照旧是另一条独立的路。
+       * 这两个数相乘就是他的上限，天然咬合，不需要"整个跳过"这种特例。
+       */
+      const digested = digestDrill(u);
+      if (digested.gain > 0) {
+        addExp(u, state, digested.gain);
+        /*
+         * 战报：只在**消化得比较多**的时候说一句。
+         *
+         * 每回合都写一条"消化了 13 点历练"会把战报刷满——那是面板该说的，
+         * 不是战报该说的（面板上有一行常驻的「战斗历练：x/y」）。
+         * 这里只在"这一下真的推动了什么"的时候出声：跨级。
+         * 跨级由 `addExp` 自己写"突破至 X 期"，所以这里其实不用补——
+         * 留这个分支是为了以后想加"消化爆满"提示时有地方挂。
+         */
+      }
 		}
 	},
 

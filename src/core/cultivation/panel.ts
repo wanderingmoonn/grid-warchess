@@ -3,7 +3,8 @@
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { skillsOf } from '../query.ts';
 import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank, getMaxHp, EXP_GROWTH_BLOOD } from './progression.ts';
-import { isCultivatorUnit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType } from './identity.ts';
+import { isCultivatorUnit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType, isSpirit } from './identity.ts';
+import { drillDigestCap, drillStockCap, drillConvOf, getDrill, DRILL_CONV_BLOOD } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
@@ -41,6 +42,48 @@ import {
 //
 // `viewer` 是可选的：丹药那一行只该给本人看（敌方卡片上印"携带 0 颗"比不印
 // 更误导），但老调用方（测试、别的扩展）不传也不该坏，所以缺省就按"看不到"处理。
+/**
+ * 面板上「战斗历练」那一行（2026-12-14）。
+ *
+ * 格式：
+ *   战斗历练：87 / 145        本回合可消化 22
+ *   战斗历练：145 / 145（已满）
+ *
+ * ── 为什么要有这一行 ────────────────────────────────────────────
+ *
+ * 新机制下"打了伤害"和"涨了修为"之间隔着一个消化过程。玩家杀完一片，
+ * 修为立刻没什么变化，**如果没有这一行，他只会觉得"打了没用"**。
+ * 这一行就是那个中间态的可视化：左边是库存（我攒了多少原料），
+ * 右边是上限（还能囤多少）。
+ *
+ * ── 括号里那个数 ────────────────────────────────────────────────
+ *
+ * 「本回合可消化 N」直接来自 `drillDigestCap`——它就是**限速阀门的读数**。
+ * 玩家想算"我还差多久升级"，需要的就是这一个数。
+ *
+ * ── 三个特例 ────────────────────────────────────────────────────
+ *
+ *   · 灵体：不攒历练（见 hooks.ts 的 `onDealDamage`），但**旧库存还留着**，
+ *     所以照常显示，只是"可消化"那半句会说明它现在不能消化。
+ *   · 魔修：转化效率 0.5，面板要写清"1 历练 = 0.5 修为"，
+ *     否则他会以为自己算错了。
+ *   · 剑修：效率 2，同理。
+ * 效率不是 1 的时候把换算写出来，这是"面板必须和规则同一个数"的老规矩。
+ */
+function drillLineOf(unit: Unit): string {
+  const stock = getDrill(unit);
+  const cap = drillStockCap(getRank(unit));
+  const full = stock >= cap;
+  const digest = drillDigestCap(getRank(unit));
+  const conv = drillConvOf(unit);
+  const head = full
+    ? `战斗历练：${stock} / ${cap}（已满）`
+    : `战斗历练：${stock} / ${cap}`;
+  if (isSpirit(unit)) return `${head}（灵体不攒历练）`;
+  const convNote = conv === 1 ? '' : `，1 历练 = ${conv} 修为`;
+  return `${head}（每回合可消化 ${Math.min(digest, stock)}${convNote}）`;
+}
+
 export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: PlayerId): string[] {
   if (!isCultivatorUnit(state, unit)) return [];
 	const rank = getRank(unit);
@@ -57,6 +100,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
 	nextExp !== null
 			? `修为经验：${exp} / ${nextExp}`
 			: `修为经验：${exp}（已臻化境）`,
+	drillLineOf(unit),
 	`寿元：${age} / ${Number.isFinite(lifespan) ? lifespan : '∞'}`,
 	];
 
@@ -157,7 +201,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
     );
     lines.push(
       `血祭代价：每次 −${BLOOD_RITE_LIFESPAN_COST} 年寿元；` +
-        `打坐每回合只 +${EXP_GROWTH_BLOOD} 点，且不吃击杀历练`,
+        `打坐每回合只 +${EXP_GROWTH_BLOOD} 点，历练转化效率只有 ${DRILL_CONV_BLOOD} 倍（要修为靠血祭）`,
     );
   }
 

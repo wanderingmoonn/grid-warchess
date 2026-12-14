@@ -115,7 +115,7 @@ export const BODY_CULTIVATOR: UnitTypeDef = {
  * 魔修（时代 3）：靠血祭炼化生灵的一支。
  *
  * 它**不走常规修炼路**：打坐只有 1 点（见 progression.ts 的 getExpGrowth），
- * 击杀历练也被关掉（hooks.ts 的 onUnitKilled），全部修为来自「血祭」——
+ * 历练转化效率只有 0.5（stats.ts 的 drillConvOf），主要修为来自「血祭」——
  * 那条路的经验绕过了每回合击杀上限，所以不能再叠一份击杀经验。
  *
  * 代价是实打实的：打坐几乎不涨，血祭每次减 1 年寿元，而且折算率随境界下降

@@ -653,6 +653,29 @@ function debitHealth(target: BoardUnit, amount: number): void {
   target.hp -= amount; // hp-exempt: 兵和城墙共用扣血入口
 }
 
+/**
+ * 通知扩展"这一下真的打出了伤害"（2026-12-14）。
+ *
+ * 只有 `doAttack` 会调它——主命中一次、每一下溅射各一次。
+ * **反击不调**：反击是挨打之后还手，不是主动历练（见 `DealDamageCtx` 的说明）。
+ *
+ * 为什么单独抽成一个函数而不是在调用点直接写 for：
+ * 两处调用（主命中 / 溅射）必须长得一模一样，包括"damage <= 0 就跳过"
+ * 这条判断——少写一次就是"溅射能攒历练、主伤害不能"这种没人查得出来的 bug。
+ */
+function notifyDealDamage(
+  s: GameState,
+  attacker: Unit,
+  defender: Unit,
+  damage: number,
+  splash: boolean,
+): void {
+  if (damage <= 0) return;
+  for (const e of activeExpansions(s)) {
+    e.hooks.onDealDamage?.({ state: s, attacker, defender, damage, splash });
+  }
+}
+
 function hurtUnit(
   s: GameState,
   target: Unit,
@@ -6723,6 +6746,14 @@ function doAttack(
   // 走唯一出口：守御阵可能把这一下接走。注意 `defender` 仍然是他，
   // 所以反击判定、命中状态、击退都还作用在他身上（只有伤害被转走）。
   if (!neutralBridge) hurtUnit(s, defender, dmg, { source: attacker });
+  /*
+   * 历练：主命中这一下（2026-12-14）。
+   *
+   * 放在 `hurtUnit` 之后、`dmg` 还是那个净值——和溅射那条同一个口径。
+   * `neutralBridge` 那种（中立桥被炮火波及）不算"我打出的伤害"：
+   * 那不是冲着人去的，给历练会让"轰桥刷经验"成为一条路。
+   */
+  if (!neutralBridge) notifyDealDamage(s, attacker, defender, dmg, false);
 
   // 武器自带的状态（8 代的电磁脉冲炮 / 缓速弹）：打中了活人才能贴上（经过免疫校验）。
   // 这里把"层数"当"回合数"用——状态表本来就是按剩余回合记的，
@@ -6753,6 +6784,15 @@ function doAttack(
     hurtUnit(s, v.unit, v.dmg, { source: attacker });
     // 波及也算"命中"：寒水镜冻一片、赤炎珠熔一片都靠这里
     if (v.unit.hp > 0) runSplashHooks(s, attacker, v.unit, v.dmg);
+    /*
+     * 历练：溅射也算"我打出来的伤害"（2026-12-14）。
+     *
+     * 放在 `hurtUnit` 之后：那一刻 v.dmg 已经是过完护甲的净值，
+     * 和主命中那条同源。分开通知（带 `splash: true`）而不是合并成一个总数，
+     * 是因为扩展可能需要区分"主目标"和"余波"——修真目前不区分，
+     * 但别让下一个人为这件事改协议。
+     */
+    notifyDealDamage(s, attacker, v.unit, v.dmg, true);
   }
 
   if (neutralBridge) {

@@ -24,11 +24,17 @@ import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from '../../../src/core/cultivat
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
 import {
-  KILL_EXP_CAP_BASE,
-  KILL_EXP_CAP_PER_RANK,
-  SWORD_KILL_EXP_MUL,
-  killExpCapOfRank,
-  killExpForRank,
+  DRILL_PER_DAMAGE,
+  DRILL_DIGEST_BASE,
+  DRILL_DIGEST_PER_RANK,
+  DRILL_CONV_SWORD,
+  DRILL_CONV_BLOOD,
+  drillDigestCap,
+  drillStockCap,
+  drillConvOf,
+  getDrill,
+  addDrill,
+  digestDrill,
   trueDamageForRank,
   trueDamageOf,
 } from '../../../src/core/cultivation/stats.ts';
@@ -778,116 +784,157 @@ export function run() {
     assert.equal(second.open, true, '有异象时突破是公开战报');
   });
 
-  // ── 战斗历练与经验墙（2026-11-06）─────────────────────
+  // ── 战斗历练（2026-12-14 全部重写）─────────────────────────
   //
-  // 这一段钉的是"设计意图"，不是某个函数：
-  //   · 纯挂机到 4 级坐化（上面那条用例已经管了）；
-  //   · 常规路线（挂机 + 灵田）到 6 级为止；
-  //   · 只有剑修一路血战，才可能在寿元耗尽前摸到 7 级。
-  // 7/8/9 是对标本体未来更高时代的，本扩展不做过分数值膨胀——所以它们是
-  // "比赢一局还难的成就"，而不是练级路线。改了系数这里会红，那正是要的。
+  // 旧版的"三张表"（境界系数 / atk 门槛 / 每回合封顶）已经删干净了，
+  // 现在的机制是：
+  //   ① 造成伤害 → 攒历练（仓库，有上限）
+  //   ② 每回合 → 消化一部分成修为（消化有上限）
+  // 这一段钉的是**这个机制本身**，不是某组具体数字。
 
-  test('历练：不值得一战的目标不给经验', () => {
-    // 4 级门槛是 atk > 3：打 atk 3 的东西没有历练，atk 4 才有
-    assert.equal(killExpForRank(4, 3, false), 0, 'atk=3 不该过 4 级的门槛');
-    assert.equal(killExpForRank(4, 4, false), 2, 'atk=4 刚过门槛，3 × 0.8 = 2.4 → 2');
-  });
-
-  test('历练：取整在最后一步——6 级炼气 0 点，剑修仍有 1 点', () => {
-    // 3 × 0.15 = 0.45。先取整成 0 再乘 2 就永远是 0，剑修会被彻底归零。
-    assert.equal(killExpForRank(6, 21, false), 0, '炼气士 6 级清杂兵没有收益');
-    assert.equal(
-      killExpForRank(6, 21, true),
-      1,
-      `剑修 6 级还有 1 点（3 × 0.15 × ${SWORD_KILL_EXP_MUL} = 0.9 → 1）`,
-    );
-    assert.equal(killExpForRank(7, 99, true), 0, '7 级起战斗不再给历练');
-  });
-
-  test('历练：每回合封顶，杀再多也只拿一份', () => {
+  test('历练：伤害换历练，仓库满了就不再入账', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
-    qi.custom = { exp: 0, rank: 0 };
+    setCultivationExp(qi, 0);
+    assert.equal(getDrill(qi), 0, '开局仓库是空的');
 
-    // 直接驱动钩子：走真实引擎的话要摆一场能稳杀的仗，测的却是同一段代码
-    const kill = (id: string) => {
-      const victim = { id, type: 'militia', owner: 'B', x: 6, y: 5, hp: 0, kills: 0, moved: true, acted: true } as any;
-      CULTIVATION_HOOKS.onUnitKilled!({ state: s, victim, killer: qi, killerOwner: 'A' });
-    };
+    // 10 点伤害 → 1 点历练（系数 0.1）
+    assert.equal(addDrill(qi, 10), 1, `10 点伤害应该换 ${10 * DRILL_PER_DAMAGE} 点历练`);
+    assert.equal(getDrill(qi), 1);
+    // 打 0 点血不产生历练（穿不透护甲那种）
+    assert.equal(addDrill(qi, 0), 0, '0 伤害不该有历练');
 
-    assert.equal(killExpForRank(0, 13, false), 5, '0 级杀民兵一次 5 点');
-    assert.equal(killExpCapOfRank(0), KILL_EXP_CAP_BASE, '0 级上限就是基数');
-    assert.equal(
-      killExpCapOfRank(3),
-      KILL_EXP_CAP_BASE + 3 * KILL_EXP_CAP_PER_RANK,
-      '上限随境界线性上涨',
-    );
-    kill('v1');
-    assert.equal(getExp(qi), 5, '第一杀全额入账');
-    kill('v2'); // 额度 6，只给 1
-    assert.equal(getExp(qi), killExpCapOfRank(0), `第二杀应该只补到上限 ${killExpCapOfRank(0)}`);
-    kill('v3');
-    assert.equal(getExp(qi), killExpCapOfRank(0), '额度用光后不再涨');
-
-    // 换回合（s.turn 变）额度重置
-    const before = getExp(qi);
-    s.turn += 1;
-    kill('v4');
-    assert.equal(getExp(qi), before + 5, '新回合额度应该重置');
+    // 灌满：仓库上限由 `drillStockCap` 定
+    const cap = drillStockCap(0);
+    addDrill(qi, cap * 100);
+    assert.equal(getDrill(qi), cap, '仓库不能超过上限');
+    assert.equal(addDrill(qi, 100), 0, '满了之后再打，一点都进不来（溢出）');
   });
 
-  test('经验曲线：一条式子、不分段，0~3 级不受系数影响', () => {
-    /*
-     * ── 2026-12-14：**经验墙删掉了** ──────────────────────────────
-     *
-     * 用户：「墙 1.65 直接去掉，调整了指数项的系数就已经达到效果了。」
-     *
-     * 原来这条叫「经验墙：6 级起的门槛被单独抬高」，钉的是
-     * `expForRank(6) === round(839 × 1.65)`。现在墙没了，
-     * 6 级以上和低境界走**同一条式子**，这条用例改成守"没有分段"。
-     *
-     * 曲线（`10 + 10·r·(r+1) + 0.1·4^r`）的"本级要付"：
-     *   10 20 41 65 99 177 427 1369 5075 19841
-     * 相邻倍数：2.00 2.05 1.59 1.52 1.79 2.41 3.21 3.71 3.91
-     * ——单调变陡，**没有任何一段突然跳 5 倍**。这就是删墙要的结果。
-     */
-    const pay = (r: number) => (r === 0 ? expForRank(0) : expForRank(r) - expForRank(r - 1));
-    /*
-     * 没有断崖：相邻两级的"本级要付"比值不超过 4。
-     * 有墙的时候 5→6 是 139、6→7 是 685（4.93 倍），6→7 到 7→8 是 3.47 倍，
-     * 中间那道 5 倍跳就是"两段拼起来"的证据。
-     */
-    for (let r = 1; r <= 9; r++) {
-      const ratio = pay(r) / pay(r - 1);
-      assert.ok(ratio <= 4, `${r - 1}→${r} 与 ${r}→${r + 1} 之间跳了 ${ratio.toFixed(2)} 倍，曲线又被分段了`);
-    }
-    /* 6 级不再是特殊级：它必须能被同一条式子算出来 */
-    assert.equal(expForRank(6), Math.floor(10 + 10 * 6 * 7 + 0.1 * 4 ** 6), '6 级不许再被单独乘一个系数');
-    /* 低境界是这次改系的边界条件：0~3 级只动 0~3% */
-    assert.deepEqual(
-      [0, 1, 2, 3].map((r) => expForRank(r)),
-      [10, 30, 71, 136],
-      '0~3 级不该出现大变化',
-    );
+  test('历练：每回合只消化上限那么多，剩下的留到下回合', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(qi, 0);
+    // 0 级消化上限是 DRILL_DIGEST_BASE
+    const cap = drillDigestCap(0);
+    assert.equal(cap, DRILL_DIGEST_BASE, '0 级消化上限就是基数');
+
+    addDrill(qi, (cap + 10) * 10); // 攒够 cap+10 点
+    const before = getDrill(qi);
+    const d = digestDrill(qi);
+    assert.equal(d.digest, cap, '这一回合只消化上限那么多');
+    assert.equal(d.gain, Math.floor(cap * drillConvOf(qi)), '普通修士 1:1 转成修为');
+    assert.equal(getDrill(qi), before - cap, '剩下的留在仓库里');
   });
 
-  test('设计预算：剑修血战能摸到 7 级，炼气士不能', () => {
-    // 纯粹按导出的常量推演，不跑引擎：每回合 = 打坐 + 4 块灵田 + 满编击杀（受封顶）。
-    // 参照目标是 atk 21 的戟兵（三代常规兵），比它更硬的敌人不会给更多。
-    const REF_ATK = 21;
+  test('历练：转化效率分流派——剑修 2 倍、魔修 0.5 倍', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const sword = place2(s, 'A', 'sword-cultivator', 6, 5);
+    const blood = place2(s, 'A', 'blood-cultivator', 7, 5);
+
+    assert.equal(drillConvOf(qi), 1, '普通修士 1 历练 = 1 修为');
+    assert.equal(drillConvOf(sword), DRILL_CONV_SWORD, '剑修 1 历练 = 2 修为');
+    assert.equal(drillConvOf(blood), DRILL_CONV_BLOOD, '魔修 1 历练 = 0.5 修为');
+
+    /*
+     * 关键是：**仓库和消化上限对三者完全一样**，差别只在换算。
+     * 这正是"用转化效率调流派"的意思——它不会和上限互相抵消。
+     */
+    for (const u of [qi, sword, blood]) setCultivationExp(u, 0);
+    for (const u of [qi, sword, blood]) addDrill(u, 100);
+    const dq = digestDrill(qi), ds = digestDrill(sword), db = digestDrill(blood);
+    assert.equal(dq.digest, ds.digest, '三种流派消化掉同样多的历练');
+    assert.equal(dq.digest, db.digest, '三种流派消化掉同样多的历练');
+    assert.equal(ds.gain, dq.gain * 2, '剑修换出双倍修为');
+    assert.equal(db.gain, Math.floor(dq.digest * 0.5), '魔修只换出一半');
+  });
+
+  test('历练：清杂兵刷不出更多——伤害低就是历练少', () => {
+    /*
+     * 这条是新机制替换旧版"atk 门槛表"的地方。
+     *
+     * 旧版靠一张手写的「值得一战的最低攻击」表挡住杂兵，杂兵一律 0 收益。
+     * 现在不需要了：杂兵血少 → 伤害低 → 历练少，**伤害天然就是质量指标**。
+     * 打不死的高血量单位反而更值钱（你确实费了那么大劲）。
+     */
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const weak = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const strong = place2(s, 'A', 'qi-cultivator', 8, 5);
+    setCultivationExp(weak, 0);
+    setCultivationExp(strong, 0);
+
+    // 各打 100 点血：**境界不影响收获**（旧的系数表在这一步就把它打折了）
+    assert.equal(addDrill(weak, 100), addDrill(strong, 100), '同样 100 点伤害，境界高的不少拿');
+    // 但杂兵的 5 点血就是只值 0 点（0.5 向下取整）
+    assert.equal(addDrill(weak, 5), 0, '打杂兵 5 点伤害换不出历练——不用门槛表也挡得住');
+  });
+
+  test('历练：真打出来的伤害才攒——溅射算，反击不算', () => {
+    /*
+     * 这条守的是"挂在伤害上、不挂在击杀上"的语义。
+     * 直接驱动 `onDealDamage` 钩子，验的是 hooks 里那段接线。
+     */
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(qi, 0);
+    const foe = place2(s, 'B', 'militia', 6, 5);
+
+    // 主命中：攒
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 50, splash: false });
+    assert.equal(getDrill(qi), 5, '主命中 50 点伤害 → 5 点历练');
+    // 溅射：同样攒（不给打工的余波白打）
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 20, splash: true });
+    assert.equal(getDrill(qi), 7, '溅射的 20 点也算');
+    // 0 伤害（穿不透护甲）：不攒
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 0, splash: false });
+    assert.equal(getDrill(qi), 7, '打不动就不该有历练');
+  });
+
+  test('历练：分身打的伤害归本体', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(qi, 0);
+    // 一个"分身"：不是修士兵种，但记着本体 id
+    const clone = place2(s, 'A', 'militia', 7, 5);
+    clone.custom = { ...(clone.custom ?? {}), cloneOf: qi.id };
+    const foe = place2(s, 'B', 'militia', 6, 5);
+
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: clone, defender: foe, damage: 60, splash: false });
+    assert.equal(getDrill(qi), 6, '分身打的 60 点伤害，历练算在修士本体身上');
+    assert.equal(getDrill(clone), 0, '分身自己不留（它不是修士）');
+  });
+
+  test('设计预算：一定战斗到 7 级，战斗足够到 8 级', () => {
+    /*
+     * 纯按导出的常量推演，不跑引擎、不跑 AI。
+     * 每回合：打坐 + 4 块灵田 + 攒历练（受仓库上限）→ 再消化（受消化上限）。
+     *
+     * 参照"每回合杀几个杂兵"——杂兵血 30，是三代常规兵的量级。
+     * 用户 2026-12-14 定的两档：
+     *   · 经过一定战斗 → 7 级
+     *   · 战斗足够     → 8 级
+     */
     const FIELD_BONUS = 4;
-    const run = (sword: boolean, killsPerTurn: number) => {
-      const u = {
-        type: sword ? 'sword-cultivator' : 'qi-cultivator',
-        custom: { exp: 0, rank: 0 },
-      } as any;
+    const FOE_HP = 30;
+
+    const run = (type: string, killsPerTurn: number) => {
+      const u = { type, custom: { exp: 0, rank: 0, drillStock: 0 } } as any;
       let peak = 0;
       for (let age = 1; age <= 400; age++) {
         const rank = u.custom.rank as number;
-        const perKill = killExpForRank(rank, REF_ATK, sword);
-        const gain = Math.min(perKill * killsPerTurn, killExpCapOfRank(rank));
-        u.custom.exp += getExpGrowth(u) + FIELD_BONUS + gain;
+        // ① 这一回合打出来的伤害 → 历练（受仓库上限）
+        const dealt = killsPerTurn * FOE_HP;
+        addDrill(u, dealt);
+        // ② 打坐 + 消化
+        const digest = digestDrill(u);
+        u.custom.exp += getExpGrowth(u) + FIELD_BONUS + digest.gain;
         while (u.custom.rank < 9 && u.custom.exp >= expForRank(u.custom.rank)) u.custom.rank++;
         peak = Math.max(peak, u.custom.rank);
         // 寿元耗尽：超龄 3 年坐化（和 progression.ts 的 AGING_DEATH_AGE 一致）
@@ -898,39 +945,33 @@ export function run() {
       return peak;
     };
 
+    // 躺平（不打仗）：只靠打坐 + 灵田，封顶 6 级
+    assert.ok(run('qi-cultivator', 0) <= 6, '不打仗不该到 7 级——战斗必须是有意义的');
+    // 一定战斗：每回合 3 个，能到 7
+    assert.ok(run('qi-cultivator', 3) >= 7, '每回合 3 杀应该能到 7 级');
+    // 战斗足够：每回合 6 个，能到 8
+    assert.ok(run('qi-cultivator', 6) >= 8, '每回合 6 杀应该能摸到 8 级');
     /*
-     * ── 2026-12-14：删掉经验墙之后，这条口径又变了一次 ──────────────
-     *
-     * 有墙的时候（0.05 + 1.65@6）：只有剑修「血战」能摸到 7 级，
-     * 炼气士就算每回合 9 杀也到不了。
-     *
-     * 墙去掉之后，6→7 的门槛从 1384 掉回 **839**，7 级一下子松开了。
-     * 实测（+4 灵田、每回合击杀数 → 封顶等级）：
-     *
-     *   0 杀：  炼气 6 级   剑修 5 级
-     *   3 杀：  炼气 7 级   剑修 7 级   ← 3 杀就够到 7 级了
-     *   9 杀：  炼气 7 级   剑修 7 级
-     *
-     * 也就是说 **7 级不再是"血战才有的成就"**，而是"只要肯打就能到"。
-     * 用户 2026-12-14 的原话是「调整了指数项的系数就已经达到效果了」——
-     * 指数项确实让 8/9 级仍然极难（8→9 要 19841），但 7 级这道门被放开了。
-     *
-     * 这条用例于是改成守**放开之后的真实边界**，而不是守旧的设计意图：
-     *   · 不打仗（0 杀）到不了 7 级——打坐 + 灵田本身停在 6 级；
-     *   · 只要真打（3 杀起），两种流派都能摸到 7 级；
-     *   · 8 级仍然需要持续血战（见下一条断言）。
-     *
-     * ⚠️ 如果以后想让 7 级重新"值钱"，要么把手动 wall 请回来，
-     * 要么把 `0.1·4^r` 里的 4 换成更大的底数——不要再写"分级乘系数"。
+     * 剑修：转化 2 倍，但**打坐只有一半**（`getExpGrowth`）。
+     * 两者互相抵消掉一部分，所以他要 4 杀才到 8 级——比炼气士的 6 杀快，但不是 3 杀。
+     * （这个 4 是实测出来的，不要凭"2 倍效率"就以为会更快。）
      */
-    assert.ok(run(false, 0) <= 6, '不打仗（只打坐 + 灵田）到不了 7 级，封顶 6 级');
-    assert.ok(run(true, 3) >= 7, '剑修每回合 3 杀就该能摸到 7 级（墙去掉之后门槛只有 839）');
-    assert.ok(run(false, 3) >= 7, '炼气士每回合 3 杀也能摸到 7 级');
+    assert.ok(run('sword-cultivator', 4) >= 8, '剑修转化 2 倍，4 杀就能到 8 级');
+    assert.ok(run('sword-cultivator', 3) < 8, '剑修 3 杀还差一点（打坐减半抵掉了一部分优势）');
     /*
-     * 8 级仍然是硬门槛：指数项在 r=7 之后才真正陡起来（7→8 要 5075）。
-     * 拿"每回合 3 杀"去跑，到不了 8 级——这条保住"上面还有更难的东西"。
+     * 魔修转化 0.5：怎么打都到不了 8。
+     * 这不是 bug——他的 8 级要靠血祭（那条路直接给修为、不走仓库）。
      */
-    assert.ok(run(true, 3) < 8, '每回合 3 杀的强度应该到不了 8 级');
+    assert.ok(run('blood-cultivator', 24) < 8, '魔修靠打仗到不了 8 级，8 级得靠血祭');
+    /*
+     * 清杂兵刷不出更多：6 杀和 24 杀封顶一样。
+     * 这是新机制要挡的东西——旧的"每回合封顶"靠一张表，现在靠消化上限自然挡。
+     */
+    assert.equal(
+      run('qi-cultivator', 6),
+      run('qi-cultivator', 24),
+      '杀 24 个和杀 6 个封顶一样——高阶清杂兵刷不出额外收益',
+    );
   });
 
   // ── 阵法（2026-11-06）──────────────────────────────────
@@ -2255,7 +2296,20 @@ export function run() {
     const exp = getExp(r.state.units.find((u) => u.id === mage.id)!);
 
     assert.equal(exp, Math.floor(per * 3 * bloodRiteExpMul(0)), '伤害 × 折算率');
-    assert.ok(exp > killExpCapOfRank(0), `血祭(${exp}) 要能超过击杀上限(${killExpCapOfRank(0)})`);
+    /*
+     * 「绕过每回合上限」这条在 2026-12-14 的改版里换了含义：
+     * 旧的"每回合击杀上限"（`killExpCapOfRank`）已经删掉了，
+     * 现在血祭要绕过的是**消化上限**——它直接给修为经验，不进历练仓库，
+     * 所以不受 `drillDigestCap` 限制。
+     *
+     * 这就是血祭存在的意义：魔修转化效率只有 0.5，靠打仗升得慢，
+     * 血祭是那条"不看上限"的路（代价是寿元）。
+     */
+    assert.ok(
+      exp > drillDigestCap(0),
+      `血祭(${exp}) 要能超过消化上限(${drillDigestCap(0)})——它直接给修为，不走仓库`,
+    );
+    assert.equal(getDrill(r.state.units.find((u) => u.id === mage.id)!), 0, '血祭不产生历练，只给修为');
   });
 
   test('血祭：友军那部分只折四分之一修为', () => {
@@ -2293,21 +2347,40 @@ export function run() {
     assert.ok(bloodRiteExpMul(9) < bloodRiteExpMul(3));
   });
 
-  test('魔修：不吃击杀历练（血祭已经是绕过上限的那条路）', () => {
+  test('魔修：也攒历练，但转化效率只有一半（2026-12-14 改）', () => {
+    /*
+     * 旧版是"魔修完全不吃击杀历练"——因为那时击杀经验有每回合封顶，
+     * 血祭再给一份就是双通道，两个数会互相打架。
+     *
+     * 现在不打架了：仓库和消化上限对所有人都一样，魔修只是**转化效率 0.5**。
+     * 所以他也攒，只是换出来的修为少一半——血祭就自然是"另一条更快的路"。
+     *
+     * 这条用例守的是"他确实攒了，只是打折"，而不是"他被整个跳过"。
+     */
     const { s, mage } = mageScene();
     setCultivationExp(mage, expForRank(2)); // 3 级
     const foe = place2(s, 'B', 'halberdier', 6, 5);
 
-    const before = getExp(mage);
-    CULTIVATION_HOOKS.onUnitKilled({ state: s, victim: foe, killer: mage, killerOwner: 'A' });
-    assert.equal(getExp(mage), before, '魔修不该从击杀里拿修为');
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: mage, defender: foe, damage: 100, splash: false });
+    assert.equal(getDrill(mage), 10, '魔修照样攒历练（100 点伤害 → 10 点）');
 
-    // 对照：炼气士照常吃
+    /*
+     * 但消化出来的修为只有一半：3 级消化上限 13，100 点伤害的仓库够消化满，
+     * 13 × 0.5 = 6（向下取整），而不是 13。
+     */
+    const before = getExp(mage);
+    const d = digestDrill(mage);
+    assert.equal(d.gain, Math.floor(d.digest * DRILL_CONV_BLOOD), '魔修只换出一半修为');
+    addExp(mage, s, d.gain);
+    assert.equal(getExp(mage) - before, d.gain, '入账的就是那半份');
+
+    // 对照：炼气士同样 100 点伤害，换出整份
     const qi = place2(s, 'A', 'qi-cultivator', 5, 7);
     setCultivationExp(qi, expForRank(2));
-    const beforeQi = getExp(qi);
-    CULTIVATION_HOOKS.onUnitKilled({ state: s, victim: foe, killer: qi, killerOwner: 'A' });
-    assert.ok(getExp(qi) > beforeQi, '其他修士仍然吃击杀历练');
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 100, splash: false });
+    const dq = digestDrill(qi);
+    assert.equal(dq.digest, d.digest, '两者消化掉同样多的历练');
+    assert.ok(dq.gain > d.gain, '炼气士换出的修为更多');
   });
 
   // ── 宗门大殿（2026-11-08）──────────────────────────────

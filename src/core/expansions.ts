@@ -387,6 +387,41 @@ export interface KillCtx {
   sweepDead: () => void;
 }
 
+/**
+ * 「真的造成了伤害」的通知（2026-12-14）。
+ *
+ * ── 为什么需要它 ─────────────────────────────────────────────────
+ *
+ * 修真的「战斗历练」改成了"按伤害攒，不按人头攒"，所以它需要**每一次伤害**。
+ * 可扩展层原来只有 `onUnitKilled`（只有打死才有），
+ * 而 `onStrike` 那条是**单位能力**的钩子（`stagedOfUnit` 只收挂载者的能力），
+ * 扩展根本够不着。
+ *
+ * 于是加这一个：主伤害 + 全部溅射，各通知一次。
+ *
+ * ── 只报"真打出来的"，不报纸面伤害 ────────────────────────────────
+ *
+ * `damage` 是已经过护甲、减伤、真实伤害各段结算之后的**净值**。
+ * 拿纸面伤害算历练，高甲单位就会变成提款机（打不动也照样涨）。
+ *
+ * ── 不报反击 ──────────────────────────────────────────────────────
+ *
+ * 反击是**挨打之后还手**，不是主动历练。修真那边靠这条区分
+ * "我出去历练"和"我在家里被人打"，所以这里明确不报。
+ * （如果以后有扩展要反击，再加一个 `kind: 'counter'` 字段，别让它自己判断。）
+ */
+export interface DealDamageCtx {
+  state: GameState;
+  /** 出手方 */
+  attacker: Unit;
+  /** 挨打方 */
+  defender: Unit;
+  /** 实际造成的伤害（净值，已过全部结算） */
+  damage: number;
+  /** 这一下是溅射余波还是主命中 */
+  splash: boolean;
+}
+
 export interface TurnStartCtx {
   state: GameState;
   player: PlayerId;
@@ -682,6 +717,13 @@ export interface ExpansionHooks {
   modifyUpgradeCost?: (c: UpgradeCostCtx) => number | null;
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
+  /**
+   * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
+   *
+   * 和 `onUnitKilled` 的区别就一句话：伤害发生了 vs 人死了。
+   * 修真用它攒「战斗历练」——打伤也算历练，不必等打死。
+   */
+  onDealDamage?: (c: DealDamageCtx) => void;
   /**
    * 有副作用：**施工完成的那一刻**（工地变成正式建筑）。
    *
