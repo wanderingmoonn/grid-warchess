@@ -1,0 +1,305 @@
+# 上帝模式重构：把上帝模式做成「普通战役 + 一组能力」（2026-12-14 立）
+
+> **进度看第一节的进度表**；每做完一步就改它。
+> 这份文档写"怎么改"，不写"为什么这么改"——为什么都在 §0 的一句话里。
+>
+> 相关：`docs/ANNOUNCE-2026-11-05-god-mode.md`（上帝模式最早的公告，能力清单的原始出处）、
+> `docs/SAVE-COMPAT.md`（存档兼容规矩）、`docs/ROADMAP.md`（总看板）。
+
+---
+
+## 0. 进度表（**只看这一节就够了**）
+
+初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
+最近更新：2026-12-14 19:15（立）。
+
+**总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
+**「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
+（侧栏、属性卡、右下角三颗、结束回合），只是多了一些能力：摆兵摆城、刷地形、无胜负、
+无雾、装拆免费、改纬度手数、替 AI 走回合。
+
+**用户 2026-12-14 定下的七条前提**（下面每一步都以它们为准）：
+
+1. **上帝模式 =「两边都不是我」**。`me()` 不再返回 `state.current`。
+2. **无胜负是开关**（不是模式的固有行为）。
+3. **装拆免费是开关**。
+4. **开雾与否是开关**（不再是模式强行关雾）。
+5. **从哪个阵营看雾 = 上帝的能力**（想让我看到某一方的视野/雾）。
+6. **动棋盘**：有笔刷就落子，空手就走子（这条现在是靠 `godInControl()` 的
+   "有笔刷→落子 / 空手→走子" 做的，保留本意，但要接到统一路径上）。
+7. **侧栏是普通面板**；货架是**可切换到的一个标签页**（标签页头），不是把整块侧栏顶替掉。
+
+| # | 阶段 | 做什么 | 怎么算做完（验收） | 状态 |
+|---|---|---|---|---|
+| **G0** | **现状盘点** | 把 75 处 `godMode` 判断分类：哪些是"能力"、哪些是"两套实现必须合并"、哪些是"必须保留的模式级语义" | 每一处 `godMode` 都有归属（能力项 / 合并项 / 保留项），写在 §2 | ✅ **完成**（见 §2；2026-12-14） |
+| **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | 未开始 |
+| **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.noWin` / `god.freeMount` / `god.fogView` / `god.knob` / `god.aiTakeOver`；`godMode` 只保留"以开关模式开局"的门面 | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | 未开始 |
+| **G3** | **核心豁免搬进开关** | `rules.ts` 的 6 处 `godMode` 豁免、`query.ts:366`、`armor.ts:847` 改成读对应开关（`godNoWin` / `godFreeMount` / `godSeeSide` …） | rules 测试 1271 绿；上帝模式默认开关 = 旧行为的 100% 等价 | 未开始 |
+| **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | 未开始 |
+| **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | 未开始 |
+| **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | 未开始 |
+| **G7** | **看雾：从哪一方看** | `godSeeSide` 能力：上帝模式下可以"以 A 方 / B 方 / 全图"的视角看；`spectating()` / `fog` 由开关决定而不是 `godMode` 写死 | 打开雾 + 选"从 A 看" → 看到 A 的视野（自己的兵可见、对面不可见）；选"全图" → 全图 | 未开始 |
+| **G8** | **旧档迁移 + 收尾** | `save-migrate.ts` 加一级（`godMode:true` → `config.god = {...}` 默认组）；`docs/ROADMAP.md` 记一笔；冒烟测试更新 | `test:rules` / `test:ui` 全绿；老档（`godMode:true`）读进来仍是上帝模式 | 未开始 |
+
+**依赖**：G1 → G2 → G3 → G6 串行（语义先定、开关再加、豁免再搬）；G4 可独立做；
+G5 依赖 G1（`me()` 定下来才能统一点击路径）；G7 依赖 G2。
+
+---
+
+## 1. 目标态（一句话）
+
+```
+上帝模式 = 普通战役模式
+        + 一组能力开关（摆兵摆城 / 刷地形 / 无胜负 / 无雾 / 装拆免费 / 看谁家的雾 / 改纬度手数 / 替 AI 走）
+        + 侧栏多一个「兵种货架」标签页
+```
+
+普通模式里有的东西（面板、属性卡、战报、结束回合、三颗 dock 按钮、选中走子）
+**一个字都不写第二份**。上帝模式只是在它们旁边多挂了几样能力。
+
+---
+
+## 2. 现状盘点：75 处 `godMode` 的归属
+
+数据来自 2026-12-14 19:15 的 `grep -rn godMode src/ --include="*.ts"`（75 处，17 个文件）。
+下面**每一处都要归到三类之一**：
+
+- **能力项**：变成一个开关（G2 开出来的）
+- **合并项**：两套实现必须合并成一套（普通路径优先）
+- **保留项**：模式级语义，本来就该是上帝模式独有
+
+### 2.1 核心规则层（rules.ts，7 处）—— 全部是能力项
+
+| 行 | 现在做的事 | 归属 |
+|---|---|---|
+| 982 `isEliminated` | 上帝模式永不判出局 | **能力项 `godNoWin`** |
+| 4650 `checkWinner` | 上帝模式不判胜 | **能力项 `godNoWin`** |
+| 6281 `doMount` | 装模块免费 | **能力项 `godFreeMount`** |
+| 6285 `doUnmount` | 拆模块免费 | **能力项 `godFreeMount`** |
+| 8871 `retireLostSeat` | 不撤兵 | **能力项 `godNoWin`** |
+| 9405 `canSeeTile` 的扩展层 | 上帝模式跳过扩展 `extraVision` 钩子（因为 `query.ts:366` 已经直接返回 true，走不到这里；这个 `return false` 是"别问扩展了"） | **能力项 `godSeeSide`**（"全图"时连扩展视野都不用问；G7 落地时和 `query.ts:366` 一起改） |
+
+### 2.2 核心其它层
+
+| 文件:行 | 现在做的事 | 归属 |
+|---|---|---|
+| `query.ts:366` `canSeeTileOn` | 上帝模式全可见 | **能力项 `godSeeSide`**（"全图"就是它的一个取值） |
+| `armor.ts:847` | 上帝模式装甲一律在线 | **能力项 `godFreeMount`**（或单列 `godNoPower`；先归到它） |
+| `setup.ts:903` / `966` | 开局把 `godMode` 写进 config、把 `fog` 关掉 | **合并项**：`fog` 不再由 `godMode` 决定（`godNoFog` 开关决定） |
+| `ai.ts:2356` / `ai-v3.ts:4618` | AI 打分在上帝模式走另一条（基本档） | **合并项**：AI 打分不应认"模式"，应认"当前是不是在替上帝模式走"这个调用上下文 |
+| `ai.ts:7098` / `ai-v3.ts:10066` | 同上 | 同上 |
+| `types.ts:1691` | `godMode?: boolean` 定义 | **保留项**（模式门面），但语义收窄成"以开关模式开局" |
+
+### 2.3 界面层 main.ts（32 处）
+
+| 行 | 现在做的事 | 归属 |
+|---|---|---|
+| 1056 `spectating` | 上帝模式 = 全图视角 | **能力项 `godSeeSide`**（value: `'all'`） |
+| 1126 `me()` | **返回 `state.current`** | **合并项（G1 的核心）**：返回 `null`（"两边都不是我"） |
+| 1180 `showBattleStatus` | 上帝模式不画战斗状态条 | **合并项**：不该按模式关，按"有没有我方"关 |
+| 1547 / 1583 | 战斗预览 / 可读态 在上帝模式关掉 | **合并项**：同上，按"有没有我方"判 |
+| 1721 / 1728 / 1741 | 笔刷手势 / 强制横幅 / 上帝分支渲染 | **合并项**：渲染分支（G4）要拆 |
+| 1807 | `god:` 顶栏字段 | **保留项**（顶栏显示"上帝模式 · 全图"） |
+| 2378 | `devAdd` 只给上帝模式 | **保留项**（开发用） |
+| 2441 | 星图在上帝模式可建 | **保留项** |
+| 2693 | 摆城时点亮橙格 | **保留项**（摆城能力的视觉反馈） |
+| 3363 `showCombatPreview` | 上帝模式不弹战斗预览 | **合并项** |
+| 3503 | 上帝模式不走"确认开战" | **合并项**（上帝模式本来就没有"我的战斗"） |
+| 3604 `END_TURN` 后 `godAfterTurn` | 结束回合后替对面走 AI | **保留项**，但改成读开关（G6） |
+| 4070 棋盘点击 | 整块旁路 | **合并项（G5）** |
+| 4453 `selectCamp` | 上帝模式点军营不选生产 | **合并项**：G1 之后 `me()` 为 null 自然走到"普通选中" |
+| 5149 顶栏托管开关 | 上帝模式点了弹 toast | **保留项**（提示改用工具栏按钮） |
+| 8672 `godMode()` 本身 | `config.godMode === true` | **保留项** |
+| 8793–8869 `godUi/godPickedSig/godDetailHtml/renderGodBar/godDetailSig/syncGodSideCounts` | 上帝模式的 UI 助手 | **合并项**：G4 之后大半要删，属性卡回归普通面板 |
+| 9075 `godStrokeBegin` | 拖动绘制的门槛 | **合并项**（G5） |
+| 9233/9291 `godAfterTurn/runGodFight` 入口 | AI 代打 | **保留项** |
+| 9880 快捷模式空格 | `godQuick` | **保留项**（已搬设置） |
+| 9953 全屏快捷键 | 上帝模式不响应 | **合并项** |
+| 10346 设置传参 | `godMode` 给设置面板 | **保留项**（已在用） |
+
+### 2.4 界面层 side-drawer（4 处）—— 全部是合并项（G4 直接落点）
+
+| 行 | 现在做的事 | 归属 |
+|---|---|---|
+| 162 `title` | 上帝模式叫「沙盒兵种库」 | **合并项**：标题应跟当前标签页（"战场概览" / "兵种货架"）走 |
+| 165 `context` | **`godMode() ? 'god'` 短路**，所以 `desktopDockOpen` 永远轮不到 | **合并项**：**这就是右下角三颗按钮不生效的根因**（见 §5） |
+| 25 / 34 | 依赖注入里 `godMode: () => boolean` | 保留（G4 之后不再影响 context 短路） |
+
+### 2.5 界面层 setup-panel（13 处）—— 保留项
+
+开局面板里选角色（亲自指挥 / 指挥官 / 上帝模式）的 chip。G2 之后可以顺带把
+"上帝模式"拆成"上帝模式 + 勾一堆能力"，但**不是必须的**（后做）。
+
+### 2.6 其它
+
+`settings.ts` 3 处（快捷模式，已落位）、`match-report-flow.ts:121`（上帝模式不弹结算卡，**保留项**）、
+`report.ts:280`（报告里记 `godMode`，**保留项**）、`level.ts:3499` / `tutorial-basics-run.ts:34`
+（关卡/教程里写死 `godMode:false`，**保留项**）、`board-rotation.ts:182`（注释，已无代码）。
+
+---
+
+## 3. 目标数据形状：`config.god`
+
+在 `MatchConfig` 加一个可选对象（和 `godMode?: boolean` 并存，`godMode` 收窄为门面）：
+
+```ts
+/** 上帝模式的各项能力开关。2026-12-14 起从 `godMode` 一个布尔里拆出来。 */
+export interface GodAbilities {
+  /** 摆兵/摆城/刷地形/橡皮（＝原来的沙盒笔刷） */
+  place?: boolean;
+  /** 不判胜负、不判出局、不撤兵（＝原来 checkWinner/isEliminated/retireLostSeat 的豁免） */
+  noWin?: boolean;
+  /** 装/拆装甲免费、装甲不断电（＝原来 doMount/doUnmount/armor.ts 的豁免） */
+  freeMount?: boolean;
+  /**
+   * 看雾：`'off'` = 关雾看全图；`'A'`/`'B'`… = 以某一方的视野看（雾照常算）；
+   * 缺省 = 跟随普通模式的雾设置
+   */
+  fogView?: 'off' | PlayerId;
+  /** 改纬度/手数/换种子（测试旋钮） */
+  knob?: boolean;
+  /** 结束回合后由 AI 替**对面**走（godAfterTurn / runGodFight） */
+  aiTakeOver?: boolean;
+}
+```
+
+**注意**：`godMode: true` 仍然存在，含义收窄为"这局是上帝模式"的门面；
+`god` 对象存在时以它为准（缺字段走老行为，见 §4）。
+
+**命名对照**（文档里两个写法都指同一件事，统一起来）：
+- §2 表里写的 `godNoWin` / `godFreeMount` / `godSeeSide` / `godNoFog` 是**语义名**；
+- §3 接口里的字段是 `noWin` / `freeMount` / `fogView`（"关雾" 和 "看哪一方" 合并成
+  一个 `fogView`：`'off'` = 关雾全图、`'A'` = 看 A 的这一方）。
+- `godPlace` → `place`，`godKnob` → `knob`，`godAiTakeOver` → `aiTakeOver`。
+
+**`me()` 的新语义**（G1）：
+
+```ts
+function me(): PlayerId | null {
+  if (godMode()) return null;         // 两边都不是我
+  if (watching()) return 'A';          // 观战位：没有"我的一方"（保持原样）
+  ...
+}
+```
+
+**这会把所有 `me() === x` 的地方炸一遍**——这正是 G1 的工作量所在：
+它们要改成"我有没有这一方"（`null` 就跳过"我的"这类判断），或者改读显式参数。
+
+---
+
+## 4. 存档迁移
+
+`docs/SAVE-COMPAT.md` 的规矩：**只改 `src/core/save-migrate.ts`**。
+
+旧档是 `config.godMode === true`，新档是 `config.god = {...}`。迁移只做一件事：
+
+```
+godMode:true 且没有 config.god  →  config.god = { place:true, noWin:true, freeMount:true, fogView:'off', ... }
+```
+
+这样**老档读进来 = 现在的行为**，一个字段都不用自己认。
+`GameState.version` **不变**（形状没变，只是多了可选字段；见 SAVE-COMPAT §2：
+"改数值、改开关、改文案都不动版本号"）。
+
+⚠️ 这条必须在 G2 落地**同时**写，不然老档的 `godMode` 读进来会变成"只有门面、没有能力"。
+
+---
+
+## 5. 为什么"右下角三颗按钮不生效"是这次重构的直接证据
+
+> 2026-12-14 19:00 查到（`docs` 里这一条同时是 G4 的验收用例）。
+
+点「阵营/战报/说明」→ `openDesktopDock` 设 `desktopDockOpen = true` → `render()`。
+但 `side-drawer.ts:165` 的 `context` 判定把 `godMode()` 排在 `desktopDockOpen` 前面：
+
+```ts
+const context = state.winner ? 'winner'
+  : godMode() ? 'god'                    // ← 永远在这里短路
+  : ... : desktopDockOpen ? 'dock' : 'idle';
+```
+
+而且上帝模式下 `renderGodShelf()` 用 `sideEl.innerHTML = godShelfHtml(...)` **整块替换了侧栏**，
+普通面板的卡片（`[data-panel-fold="match"]` 等）根本不在 DOM 里，`openDesktopDock`
+里那几句 `sideEl.querySelector(...)` 全部落空。
+
+**G4 做完后**：侧栏不再被整块替换，普通面板的卡片回到 DOM 里，
+`context` 不再被 `godMode()` 短路 → 三颗按钮自然恢复。**不需要**给它们单独写上帝模式分支。
+
+---
+
+## 6. 分步：每一步动什么文件（施工顺序）
+
+### G1 — `me()` 返回 null
+
+- 改：`src/main.ts:1126` `me()` 的 godMode 分支 → `return null`
+- 改：所有 `me()` 的调用点里"把我当成一方"的（`unitsOf(state, me)`、`u.owner === me()`、
+  `state.players[me()]`）加 `me() !== null` 守卫或换 `currentSeat()` / `ownerSeat()`
+- **调用点实测 72 处**（`grep -rn "\bme()" src/main.ts`，2026-12-14）→ 先列清单，按
+  "会不会给 `state.players[null]` 下标 / 把 null 当 PlayerId 用" 分成**高危**与**可留**两批改；
+- 验收：`test:rules` 1271 绿；`test:ui` 绿。
+
+### G2 — `config.god` 开关
+
+- 改：`src/core/types.ts` 加 `GodAbilities`；`MatchConfig.god?: GodAbilities`
+- 改：`setup.ts` 建局时按 `godMode` 填默认 `god`
+- 改：`save-migrate.ts` 加一级（老档 `godMode:true` → 默认 `god`）
+- 验收：`godMode:true` 的旧档读进来 `config.god` 字段齐全。
+
+### G3 — 核心豁免搬进开关
+
+- 改：`rules.ts` 6 处、`query.ts:366`、`armor.ts:847`
+- 每条改成 `if (s.config.god?.noWin === true)` 之类；**`godMode` 本身不再被读**
+- 验收：`test:rules` 1271 绿。
+
+### G4 — 侧栏 = 普通面板 + 货架标签页
+
+- 改：`main.ts:1741-1771` `render()` 的 god 分支 → 删掉"整块替换"，侧栏照常 `renderPanel`，
+  货架改成 `renderPanel` 里的一个标签页卡（`data-tab`）
+- 改：`god-panel.ts`：`godShelfHtml` 改成"货架内容"（不再带整块 `sideEl` 的卡片）
+- 改：`side-drawer.ts:165` `context` 不再短路
+- 验收：上帝模式下点右下角三颗按钮能展开对应面板；货架是一个标签页可切。
+
+### G5 — 棋盘点击统一
+
+- 改：`main.ts:4070` 删掉 `if (godMode) { ... }` 旁路
+- 统一：`有笔刷 → 落子/刷地形`（收窄 `onGodClick`），`空手 → 普通选中/走子`
+- 验收：`test:ui` 里上帝模式的走子/落子用例。
+
+### G6 — 结束回合 + AI 代打
+
+- 改：`main.ts:3604` `if (godMode) godAfterTurn()` → `if (god?.aiTakeOver) godAfterTurn()`；
+  否则走普通 END_TURN（= 翻行动方）
+- 验收：不开 `aiTakeOver` 时，上帝模式结束回合 = 普通翻方。
+
+### G7 — 看雾
+
+- 改：`spectating()` / `fog` / `canSeeTile` / `canSeeTileOn` 改读 `god?.fogView`
+- 加 UI：工具栏"看谁的视野"三选（全图 / 红 / 蓝）
+- 验收：开雾 + 选 A → 只看见 A 的视野。
+
+### G8 — 迁移 + 收尾
+
+- 改：`save-migrate.ts`、`ROADMAP.md`、冒烟测试
+- 验收：全绿。
+
+---
+
+## 7. 不做的事（明确划掉）
+
+- **不做"上帝模式再复制一套普通面板"**——侧栏、属性卡、战报、结束回合全部复用。
+- **不给 dock 三按钮写上帝模式分支**——G4 做完它们自然恢复（§5）。
+- **不删 `onGodClick`**——它的"落子"那一半是新能力，要保留；只是"空手走子"那一半归普通路径。
+- **不改 `godBarHtml` 的能力按钮**（交给 AI · 一回合 / 接管 · 打到全灭）——保留，只把
+  它们挂的开关（`aiTakeOver`）接对。
+- **不在 G1 之前加新能力**——`me()` 的语义是所有能力的地基。
+
+---
+
+## 8. 风险
+
+| 风险 | 说明 | 对策 |
+|---|---|---|
+| `me()` 返回 null 炸一片 | 调用点 72 处，`state.players[me()]` 会 NPE | G1 单独一步，先 grep 清单分批改；每批 `tsc` + 测试 |
+| 老档读进来能力全丢 | 忘了写迁移 | G2 落地**同时**写 `save-migrate.ts`（§4） |
+| 两侧逻辑漂移 | 上帝模式和普通模式各维护一份 | 每步的验收都要求"普通路径不改一个字"：改完 `git diff` 里普通路径的 diff 应该为零 |
+| 侧栏标签页和 `data-context` 打架 | `god` context 和 `dock` context 抢 | G4 先把 `god` 短路去掉，看测试怎么说 |
