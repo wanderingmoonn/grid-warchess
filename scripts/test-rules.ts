@@ -13840,17 +13840,20 @@ test('季节：每 10 回合轮换，春→夏→秋→冬→春', () => {
 test('海陆距离：方圆 2 格有水算沿海，方圆 7 格没水算内陆', () => {
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  // 在 (10,10) 放一格水
-  setTile(s, 10, 10, 'water');
+  // 在 (8,10) 放一格水。**别再往右挪**：图只有 12×12（有效坐标 0~11），
+  // 以前这条写在 (12,10)/(13,10) 上，其实早就越界了——`tileAtOn` 返回 null，
+  // `coastClassOf` 的"没有这一格"分支会直接答 inland，
+  // 只是旧的断言凑巧没暴露它（2026-12-14 改气温时撞出来的）。
+  setTile(s, 8, 10, 'water');
 
-  assert.equal(coastClassOf(s, 11, 10), 'coastal', '贴着水就是沿海');
-  assert.equal(coastClassOf(s, 12, 10), 'coastal', '隔一格还是沿海（2 格内）');
-  assert.equal(coastClassOf(s, 13, 10), 'nearshore', '隔三格不算沿海，也不算内陆');
+  assert.equal(coastClassOf(s, 9, 10), 'coastal', '贴着水就是沿海');
+  assert.equal(coastClassOf(s, 10, 10), 'coastal', '隔一格还是沿海（2 格内）');
+  assert.equal(coastClassOf(s, 11, 10), 'nearshore', '隔三格不算沿海，也不算内陆');
   // 离水 7 格以上：地图角落
   assert.equal(coastClassOf(s, 0, 0), 'inland', '方圆 7 格没水就是内陆');
 
   // 水面反过来判
-  assert.equal(coastClassOf(s, 10, 10), 'shore', '水格贴着陆地是沿岸');
+  assert.equal(coastClassOf(s, 8, 10), 'shore', '水格贴着陆地是沿岸');
 });
 
 test('气候：温度场随季节与海陆走（原表已变成参考值，见 tune-climate）', () => {
@@ -13870,14 +13873,37 @@ test('气候：温度场随季节与海陆走（原表已变成参考值，见 t
   const winter = mk(35);
   assert.equal(climateAt(winter, 5, 5), 'cold', '平原·内陆·冬 = 寒冷');
 
-  // 山地的冬天是严冬：海拔 −13°C，加上冬天的季节基准，落到 −11°C 左右。
-  // （原表这里写的是「寒冷」，但 −11°C 显然不是"寒冷"能概括的，
-  // 新模型给严冬更贴体感——这一格是有意偏离原表的。）
+  /*
+   * 山地的冬天：**内陆是严冬，沿海只是寒冷**。
+   *
+   * 2026-12-14 气温改成按核心高度算（每层 −3.4°C），高山从 +∞ 变成 3 层，
+   * 于是山地的海拔温差是 −10.2°C，不再是原来手写的 −13°C。
+   * 这一改顺带让"海陆年温差"真正显出作用：
+   *   · 内陆山：−17.3°C，稳稳的严冬；
+   *   · 沿海山：−7.4°C，只是寒冷——海把冬天捂住了。
+   * 以前两个都是严冬，是因为 −13°C 那个数足够大，把海陆差异盖住了。
+   *
+   * 坐标用图内的（12×12，有效 0~11）：老用例写的 (12,10) 其实越界，
+   * `tempTargetOf` 会走"没有这一格"的兜底返回基准温度。
+   */
   const mtn = mk(35);
-  setTile(mtn, 10, 10, 'water');
-  setTile(mtn, 12, 10, 'mountain');
-  assert.equal(coastClassOf(mtn, 12, 10), 'coastal');
-  assert.equal(climateAt(mtn, 12, 10), 'hardWinter', '山地·沿海·冬 = 严冬');
+  setTile(mtn, 3, 3, 'mountain');
+  assert.equal(climateAt(mtn, 3, 3), 'hardWinter', '山地·内陆·冬 = 严冬');
+
+  const coastMtn = mk(35);
+  setTile(coastMtn, 8, 10, 'water');
+  setTile(coastMtn, 10, 10, 'mountain');
+  assert.equal(coastClassOf(coastMtn, 10, 10), 'coastal');
+  assert.equal(climateAt(coastMtn, 10, 10), 'cold', '山地·沿海·冬 = 寒冷（海把冬天捂住了）');
+
+  // 同一格只降一层（高山 3 → 台地 2）就离开严冬：钉住"高度是唯一判据"
+  const plateauCoast = mk(35);
+  setTile(plateauCoast, 8, 10, 'water');
+  setTile(plateauCoast, 10, 10, 'plateau');
+  assert.equal(climateAt(plateauCoast, 10, 10), 'cold', '沿海台地同样是寒冷');
+  const plateauInland = mk(35);
+  setTile(plateauInland, 3, 3, 'plateau');
+  assert.equal(climateAt(plateauInland, 3, 3), 'hardWinter', '内陆台地只差一层，但仍是严冬');
 
   // 城市/桥这类"其他"一律温和，不参与冲突判定
   const city = mk(35);

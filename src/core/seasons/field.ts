@@ -43,11 +43,16 @@
  *
  * ⚠️ 红线：本文件只能 import `climate.ts`（它不反向依赖这里）。
  * `climate.ts` 放类型、季节、海陆距离、效果表；`climateAt` 搬到了这里。
+ *
+ * 2026-12-14 起多允许问一件事：`terrain-defs.ts` 要"这类地形多高"。
+ * 那是核心的地形定义、不反向依赖扩展，也不在 `expansions.ts` 那条环里
+ * （见 `tempTargetOf` 里海拔那一段）。
  */
 import { earthW, earthH, earthTiles, tileAtOn } from '../query.ts';
 import { EARTH } from '../board.ts';
 import type { GameState, Terrain } from '../types.ts';
 import { setBoardTile } from '../board.ts';
+import { terrainHeightOf } from '../terrain-defs.ts';
 import {
   coastClassOf,
   seasonOf,
@@ -63,8 +68,6 @@ import {
 /* ------------------------------------------------------------------ */
 
 export interface TerrainClimate {
-  /** 海拔/地表造成的固定温差（0.1°C）：山地 −11°C，沙丘 +4°C */
-  temp: number;
   /**
    * 相对湿润倾向（百分数）。缺省湿度 = `饱和值 × 这个数 / 100`。
    *
@@ -107,8 +110,26 @@ export interface ClimateTuning {
    *
    * 2026-12-03 步 7：从 `Record<Terrain, …>` 放宽成部分表——月球/空间站那几种
    * 跟着太空包走，核心的气候表不替它们占位。查不到就按平原（见 `profileOf`）。
+   *
+   * 2026-12-14：**这里不再有 `temp`（海拔温差）这一列了**。气温改由核心的
+   * `terrainHeightOf` × `heightTemp` 算（见 `tempTargetOf`）——判据只有一条：
+   * 海拔。原来那一列手写数（沙丘 +4°C、森林 −2.5°C）和核心的高度表各说各话，
+   * 同高的两块地温度能差七八度，玩家没法理解。
+   * 剩下这几列都和高度无关，是地形自己的脾性：湿、蒸发、热容、成雾倾向。
    */
   terrain: Partial<Record<Terrain, TerrainClimate>>;
+  /**
+   * **海拔每高一层降多少度**（0.1°C，所以 −34 = −3.4°C/层）。
+   *
+   * 2026-12-14 取代了地形表里原先手写的 `temp` 列。判据只剩一条：核心的
+   * `terrainHeightOf`（谷地 −1 / 平原 0 / 丘陵 +1 / 台地 +2 / 高山 3）。
+   * 于是"同高就同温"自动成立，核心改高度表，天气跟着变，不用两边对账。
+   *
+   * 数值是**从旧的手写值反推**的：丘陵 +1 层原来是 −3.0°C、台地 +2 层 −6.0°C、
+   * 谷地 −1 层 −1.0°C，取平均约 −3.4。只有森林会跟着动（它高 0 层，
+   * 原来却手写 −2.5°C——它是"难走、遮视野"，不是"高"，删掉这个例外是对的）。
+   */
+  heightTemp: number;
   /** 海陆的**湿度加成**：靠海更潮 */
   coastWet: Record<Coast, number>;
   /** 季节的湿度偏移：春天化雪、秋高气爽 */
@@ -235,16 +256,16 @@ export const TUNING: ClimateTuning = {
   latitudeSpread: 55,
   coastAmp: { coastal: 60, nearshore: 85, inland: 115, shore: 105, shallow: 95, deep: 85 },
   terrain: {
-    shadow: { temp: 0, wet: 0, evap: 0, heat: 0 },
-    void: { temp: 0, wet: 0, evap: 0, heat: 0 },
-    plain: { temp: 0, wet: 62, evap: 2.6, heat: 480 },
-    forest: { temp: -25, wet: 78, evap: 3.4, heat: 420 },
-    hill: { temp: -30, wet: 72, evap: 3.0, heat: 450 },
-    mountain: { temp: -130, wet: 66, evap: 2.2, heat: 460, fogBias: 0.08 },
-    plateau: { temp: -60, wet: 60, evap: 2.0, heat: 440 },
-    valley: { temp: -10, wet: 70, evap: 2.8, heat: 470 },
-    marsh: { temp: -20, wet: 96, evap: 4.6, heat: 430 },
-    dune: { temp: 40, wet: 32, evap: 0.6, heat: 550 },
+    shadow: { wet: 0, evap: 0, heat: 0 },
+    void: { wet: 0, evap: 0, heat: 0 },
+    plain: { wet: 62, evap: 2.6, heat: 480 },
+    forest: { wet: 78, evap: 3.4, heat: 420 },
+    hill: { wet: 72, evap: 3.0, heat: 450 },
+    mountain: { wet: 66, evap: 2.2, heat: 460, fogBias: 0.08 },
+    plateau: { wet: 60, evap: 2.0, heat: 440 },
+    valley: { wet: 70, evap: 2.8, heat: 470 },
+    marsh: { wet: 96, evap: 4.6, heat: 430 },
+    dune: { wet: 32, evap: 0.6, heat: 550 },
     /*
      * 2026-12-03 步 7：月球/空间站那几种地形**不在这里**了。
      *
@@ -252,13 +273,15 @@ export const TUNING: ClimateTuning = {
      * "给值只为表完整"）。它们现在跟着太空包走；而且 `profileOf` 本来就有
      * "不认识就按平原"的兜底，所以地球上收到一格月壤也不会把天气搞崩。
      */
-    city: { temp: 0, wet: 55, evap: 2.0, heat: 480 },
-    bridge: { temp: 0, wet: 105, evap: 8.5, heat: 200 },
-    water: { temp: 0, wet: 105, evap: 8.5, heat: 100 },
-    shallow: { temp: 0, wet: 100, evap: 7.5, heat: 200 },
-    deep: { temp: 0, wet: 108, evap: 8.0, heat: 50 },
+    city: { wet: 55, evap: 2.0, heat: 480 },
+    bridge: { wet: 105, evap: 8.5, heat: 200 },
+    water: { wet: 105, evap: 8.5, heat: 100 },
+    shallow: { wet: 100, evap: 7.5, heat: 200 },
+    deep: { wet: 108, evap: 8.0, heat: 50 },
   },
   coastWet: { coastal: 16, nearshore: 7, inland: 0, shore: 0, shallow: 0, deep: 0 },
+  // −3.4°C / 层：从原来手写的丘陵 / 台地 / 谷地三个值反推（见 TerrainClimate 注释）
+  heightTemp: -34,
   seasonWet: { spring: 6, summer: 0, autumn: -3, winter: -18 },
   wetDecay: 0.09,
   wetDiffuse: 0.08,
@@ -362,7 +385,17 @@ export function satOf(temp: number): number {
  * 这一格**这一季的目标温度**（0.1°C）。
  *
  * 物理上就是"给足时间的话，这块地会被晒到多少度"：
- * 季节基准 → 按海陆振幅拉开年温差 → 加地形海拔修正。
+ * 季节基准 → 按海陆振幅拉开年温差 → **按海拔降温**。
+ *
+ * ── 海拔这一项 2026-12-14 换了来源 ─────────────────────────
+ *
+ * 以前读的是本文件地形表里手写的 `temp` 列，和核心的高度表各说各话：
+ * 沙丘高 1 层却 +4°C、丘陵高 1 层却 −3°C、台地比丘陵高 2 层却只差 3°C。
+ * 现在直接问核心要层数，乘一个"每层降几度"。**这是唯一的判据**——
+ * 不留例外：同高就同温。
+ *
+ * 高山现在是 3 层（2026-12-14 从 +∞ 改的）。不封顶：
+ * 层数乘下来是多少就是多少，clamp 到 −40°C 就够——反正那里也没人站得住。
  */
 export function tempTargetOf(s: GameState, x: number, y: number): number {
   const tile = tileAtOn(s, EARTH, x, y);
@@ -377,7 +410,8 @@ export function tempTargetOf(s: GameState, x: number, y: number): number {
    */
   const mean = TUNING.tempMean + latitudeOf(s.seed);
   const base = seasonBaseOf(s.turn);
-  return clampTemp(mean + (base - TUNING.tempMean) * amp + profileOf(tile.terrain).temp);
+  const altitude = Math.round(terrainHeightOf(tile.terrain) * TUNING.heightTemp);
+  return clampTemp(mean + (base - TUNING.tempMean) * amp + altitude);
 }
 
 /**
