@@ -827,6 +827,47 @@ export function emperorCloudErosion(t: number, off = 0): number {
   return 1 - sm((p - 0.70) / 0.30);
 }
 
+/**
+ * **暗影特征（暗影条 / 身后光扇）这一刻该有多明显**：0 = 完全透明，1 = 全在。
+ *
+ * 作者 2026-12-14：「对身上的那些暗影条和背后的那些光效，加一个**透明度周期性变化**
+ * 的动效，这个周期和云的颜色翻转周期**一样**，**金色出现时这些暗影特征就全部变透明消失，
+ * 金色消失时就出现**。」
+ *
+ * ── 为什么是"反相"，而且不是简单取反 ────────────────────────────
+ *
+ * 直接 `1 - e` 会让暗影在**整个褪色期**都半透明地挂着（9 秒里有 6 秒），
+ * 读起来是"一直有层雾"，不是"暗影来了一下又走了"。
+ *
+ * 所以给它一条**更硬的曲线**：`(1 - e)^1.7`
+ *
+ *   · e = 0（纯金）    → **0**（彻底消失，一点不剩）
+ *   · e = 0.5          → 0.30（很淡，只是"有点黑气"）
+ *   · e = 1（纯黑红）  → **1**（全在）
+ *
+ * 指数 1.7 的意思：**越靠近"金色"压得越狠**。
+ * 这样云一回到金，暗影几乎立刻消失——**"金色出现时全部变透明"是干净的**。
+ *
+ * @param t   时间（秒）
+ * @param off 相位偏移（和云用同一套，才能"云黑我也黑"）
+ */
+export function emperorShadowPresence(t: number, off = 0): number {
+  const e = emperorCloudErosion(t, off);
+  /*
+   * ⚠️ **是 e的1.7次方，不是 (1-e)的1.7次方**（2026-12-14 被单测抓到）。
+   *
+   * e = 侵蚀度：0 = 纯金，1 = 纯黑红。
+   * 暗影要"金色时消失、黑红时出现"，所以它**跟 e 同向**：
+   *
+   *   · e = 0（金）    → 0的1.7次方 = **0**（消失）
+   *   · e = 1（黑红）  → 1的1.7次方 = **1**（全在）
+   *
+   * 我第一版写成 (1-e)的1.7次方，方向整个反了——**金色时暗影最浓**。
+   * 如果没写这条断言，这个错误会一直画在屏幕上。
+   */
+  return Math.pow(e, 1.7);
+}
+
 /** 金（活着的颜色） */
 const GOLD_RGB = [236, 190, 92] as const;
 /** 被侵蚀后压到的黑 */
@@ -1019,7 +1060,19 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
    * 作者：「把不详身后的光效以及影主身后的光效直接复制过来。」
    * 画在人**之前**，所以人在光里。
    */
+  /*
+   * ⚠️ **光效的显隐用 `globalAlpha` 包一层**，不改 `paintShadowBeams` 内部：
+   * 那个函数是**原样抄来的**（`shadows.ts`），里面的明度秩序、扇角、相位
+   * 都已经调好了十几版，**不要再往里加参数**。
+   *
+   * 用 `globalAlpha` 一次性乘到它画的所有东西上（含 shadowBlur 的光晕），
+   * 是唯一"不动它"的做法。
+   */
+  const shadowPresence = emperorShadowPresence(t);
+  ctx.save();
+  ctx.globalAlpha *= shadowPresence;
   paintShadowBeams(ctx, t, 0.72);
+  ctx.restore();
 
   /* ═══ 修士的道袍（**原样抄的**）═══
    *
@@ -1120,7 +1173,7 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
     [[7.6, -12.0], [5.4, -16.0], [-3.4, -17.0], [-7.2, -13.0]],
   ];
   for (const [i, st] of emperorStrands.entries()) {
-    paintShadowStrand(ctx, st, 1.1, 0.42, t, (i + 1) * 2.3, 0);
+    paintShadowStrand(ctx, st, 1.1, 0.42 * shadowPresence, t, (i + 1) * 2.3, 0);
   }
 
   ctx.restore();

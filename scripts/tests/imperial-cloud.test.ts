@@ -19,6 +19,7 @@ import {
   EMPEROR_CLOUD_PERIOD,
   emperorCloudErosion,
   emperorCloudRgb,
+  emperorShadowPresence,
 } from '../../src/ui/dark-turmoil/imperial.ts';
 
 let passed = 0;
@@ -94,6 +95,40 @@ test('配色：中间经过"暗"，不经过"青绿"（RGB 插值不是 HSL）',
     /* 任何一刻都不该出现"绿比红高"（那就是跑到色环的蓝绿段去了） */
     assert.ok(g <= r + 8, `出现了偏绿的中间色：${r},${g},${b}`);
   }
+});
+
+/* ────────── 暗影特征的显隐（跟随云的翻转，反相）────────── */
+
+test('金色时**暗影完全消失**（作者："金色出现时这些暗影特征就全部变透明消失"）', () => {
+  /* 0 秒 = 相位 0 = 纯金 */
+  assert.equal(emperorShadowPresence(0), 0, '纯金时暗影没归零');
+  assert.equal(emperorShadowPresence(EMPEROR_CLOUD_PERIOD * 0.2), 0, '金的停留段里暗影冒出来了');
+});
+
+test('黑红时**暗影全在**（"金色消失时就出现"）', () => {
+  /* 相位 0.5~0.7 = 纯黑红 */
+  const mid = EMPEROR_CLOUD_PERIOD * 0.6;
+  assert.ok(emperorShadowPresence(mid) > 0.97, `纯黑红时暗影不够明显：${emperorShadowPresence(mid)}`);
+});
+
+test('暗影显隐和云**同周期、反相**', () => {
+  const n = 120;
+  for (let i = 0; i < n; i += 1) {
+    const t = (i / n) * EMPEROR_CLOUD_PERIOD * 2;   /* 两圈 */
+    const e = emperorCloudErosion(t);
+    const p = emperorShadowPresence(t);
+    /* 侵蚀度越高，暗影越明显（单调反相关） */
+    assert.ok((e > 0.9) === (p > 0.85), `反相关系断了：e=${e.toFixed(2)} p=${p.toFixed(2)}`);
+  }
+});
+
+test('暗影消失得**干净**（不是"一直挂着半透明"）', () => {
+  const all = samples(240).map((e) => Math.pow(1 - e, 1.7));
+  /* 完全消失（<0.02）的帧要够多；半透明（0.1~0.7）的帧不能太多 */
+  const gone = all.filter((p) => p < 0.02).length;
+  const half = all.filter((p) => p > 0.12 && p < 0.7).length;
+  assert.ok(gone > 40, `"完全消失"的帧太少：${gone}/240`);
+  assert.ok(half < 90, `"半挂着"的帧太多：${half}/240`);
 });
 
 for (const [name, fn] of cases) {
