@@ -261,10 +261,10 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.scale(opts.facing, 1);
   airGroundShadow(ctx, 13.6, 10.4, opts.airborne, m, true);
 
-  // 远侧对称反坦克武器短翼 + 地狱火导弹
+  // 远侧翼下地狱火导弹（画于短翼下方）+ 远侧对称反坦克武器短翼
+  cam.seg(ctx, [0.2, -5.8, -1.7], [5.2, -5.8, -1.7], m.whiteTop, 1.0);
+  cam.dot(ctx, [5.4, -5.8, -1.7], 0.55, m.amber);
   cam.symPoly(ctx, stubWing, -1, m.oliveDark, m.edge, 0.48);
-  cam.seg(ctx, [-0.4, -5.8, -1.6], [4.8, -5.8, -1.6], m.whiteTop, 1.0);
-  cam.dot(ctx, [5.0, -5.8, -1.6], 0.55, m.amber);
   // 远侧涡轴发动机舱 + 远起落架轮
   cam.poly(ctx, [[-4.4, -2.6, 2.2], [1.8, -2.6, 2.2], [1.8, -1.5, 0.6], [-4.4, -1.5, 0.6]], m.stealthDark, m.edge, 0.44);
   cam.seg(ctx, [2.8, -1.5, -1.8], [3.6, -2.4, -4.4], m.darkSteel, 0.78);
@@ -307,11 +307,11 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   // 阶梯纵列多面玻璃座舱盖
   cam.canopy(ctx, 1.2, 9.6, 1.35, 1.4, 3.7, m, { framed: true });
 
-  // 近侧武器短翼（挂满火箭巢 + 地狱火导弹，与远侧短翼严格对称！）
+  // 近侧翼下火箭巢 + 地狱火导弹（真实挂于武器短翼下方！）+ 近侧武器短翼
+  cam.poly(ctx, [[-0.4, 3.6, -1.3], [3.4, 3.6, -1.3], [3.4, 5.2, -2.5], [-0.4, 5.2, -2.5]], pal.lit, m.edge, 0.4);
+  cam.seg(ctx, [0.2, 5.8, -1.7], [5.6, 5.8, -1.7], m.whiteTop, 1.18);
+  cam.dot(ctx, [5.8, 5.8, -1.7], 0.62, m.amber);
   cam.symPoly(ctx, stubWing, 1, m.oliveLit, m.edge, 0.54);
-  cam.poly(ctx, [[-0.6, 3.6, -1.2], [3.0, 3.6, -1.2], [3.0, 5.2, -2.4], [-0.6, 5.2, -2.4]], pal.lit, m.edge, 0.4);
-  cam.seg(ctx, [-0.4, 5.8, -1.6], [5.2, 5.8, -1.6], m.whiteTop, 1.18);
-  cam.dot(ctx, [5.4, 5.8, -1.6], 0.62, m.amber);
 
   // 核心视觉锚点：严格与机身平行的真 3D 巨幅四叶旋转主旋翼（高透薄雾盘，绝不遮糊下方阿帕奇机身）+ 长弓雷达球！
   cam.seg(ctx, [0.8, 0, 2.4], [0.8, 0, 7.6], m.darkSteel, 1.45);
@@ -502,8 +502,8 @@ function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   cam.shadow(ctx, halfWing2D, -16.6, 15.4, 2.0, opts.airborne, m, 6.6);
 
   // 远翼双喷气吊舱（挂于翼下、进气口探出翼前缘！）+ 远侧大后掠翼 + 折角翼标
-  drawJetPod(2.6, -11.4, -0.9, false);
-  drawJetPod(6.0, -6.4, -1.4, false);
+  drawJetPod(3.4, -11.4, -0.7, false);
+  drawJetPod(6.8, -6.4, -1.2, false);
   cam.symPoly(ctx, wingHalf, -1, m.whiteLit, m.edge, 0.56);
   cam.wingMark(ctx, -3.4, 12.2, 0.25, 2.2, pal, m, -1);
 
@@ -533,8 +533,8 @@ function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ], pal.lit);
 
   // 近侧双涡扇吊舱（挂于翼下、进气口清晰探出翼前缘！）+ 近侧后掠大翼 + 折角翼标
-  drawJetPod(6.0, 6.4, -1.4, true);
-  drawJetPod(2.6, 11.4, -0.9, true);
+  drawJetPod(6.8, 6.4, -1.2, true);
+  drawJetPod(3.4, 11.4, -0.7, true);
   cam.symPoly(ctx, wingHalf, 1, m.whiteTop, m.edge, 0.6);
   cam.wingMark(ctx, -3.4, 12.2, 0.25, 2.4, pal, m, 1);
 
