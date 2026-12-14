@@ -74,7 +74,9 @@ import {
   underConstruction,
   unitYield,
   unitsOf,
-  unitAtOn,
+  unitInLayerOn,
+  unitLayer,
+  cityGarrison,
   upgradeCostOf,
   utype,
   sameTeam,
@@ -1780,7 +1782,7 @@ function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[
   for (let y = 0; y < boardOf(s, EARTH).h; y++) {
     for (let x = 0; x < boardOf(s, EARTH).w; x++) {
       if (surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) !== 'water') continue;
-      if (unitAtOn(s, EARTH, x, y)) continue;
+      if (unitInLayerOn(s, EARTH, x, y)) continue;
 
       const gap = bridgeGap(s, x, y, wade);
       if (!gap) continue;
@@ -2651,15 +2653,13 @@ function scoreMoveInner(
   //
   // 只守"正在出事"的那一座（见 pickGuardCity），而且守军有上限：城里蹲四个人
   // 等于把野战兵力锁死，攻方换到别处去打就赢了。城墙掉过血守两个，满血只守一个。
-  if (all.guardCityId && def.category === 'combat' && def.domain !== 'water') {
+  if (all.guardCityId && def.category === 'combat' && def.domain !== 'water' && unitLayer(s, unit) === 'ground') {
     const gc = cityById(s, all.guardCityId);
     if (gc) {
       const tiles = cityTiles(gc);
       const onTile = tiles.some((t) => t.x === x && t.y === y);
       const sitting = tiles.some((t) => t.x === unit.x && t.y === unit.y);
-      const mates = unitsOf(s, unit.owner).filter(
-        (a) => a.id !== unit.id && tiles.some((t) => t.x === a.x && t.y === a.y),
-      ).length;
+      const mates = cityGarrison(s, gc).filter(a => a.id !== unit.id).length;
       const want = gc.hp < gc.maxHp * 0.9 ? 2 : 1;
       if (mates < want) {
         const before = distToCity(unit, gc);
@@ -3928,7 +3928,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
       const x = unit.x + dx;
       const y = unit.y + dy;
       if (!inBoundsOn(s, EARTH, x, y)) continue;
-      if (unitAtOn(s, EARTH, x, y)) continue;
+      if (unitInLayerOn(s, EARTH, x, y)) continue;
       const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
       if (!tile || !passable(surfaceTerrain(tile))) continue;
       const side = enemySideScore(s, me, x, y);
@@ -4174,7 +4174,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
           const ny = u.y + dy;
           const t = tileAtOn(view, EARTH, nx, ny);
           if (!t) continue;
-          if (view.units.some((v) => v.x === nx && v.y === ny)) continue;
+          if (unitInLayerOn(view, EARTH, nx, ny)) continue;
           if (surfaceTerrain(t) === 'water' || surfaceTerrain(t) === 'mountain') continue;
           free += 1;
         }
@@ -4214,7 +4214,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
           const ny = u.y + dy;
           const t = tileAtOn(view, EARTH, nx, ny);
           if (!t) return false;
-          if (view.units.some((v) => v.x === nx && v.y === ny)) return false;
+          if (unitInLayerOn(view, EARTH, nx, ny)) return false;
           return surfaceTerrain(t) !== 'water' && surfaceTerrain(t) !== 'mountain';
         });
         if (!open) break;
@@ -5424,27 +5424,8 @@ function recruitCandidate(
   const slotsFor = (def: UnitTypeDef): Array<{ x: number; y: number }> => {
     const hit = slotCache.get(def.id);
     if (hit) return hit;
-    const water = def.domain === 'water';
-    let cells: Array<{ x: number; y: number }> = [];
-    if (src.kind === 'city') {
-      const city = cityById(s, src.id);
-      if (!city) return [];
-      cells = water
-        ? cityTiles(city).flatMap((t) => DIRS.map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy })))
-        : cityTiles(city);
-    } else {
-      // 军营占着自己那一格，兵从四邻出来
-      cells = DIRS.map(([dx, dy]) => ({ x: src.x + dx, y: src.y + dy }));
-    }
-
-    const out: Array<{ x: number; y: number }> = [];
-    for (const cell of cells) {
-      const tile = tileAtOn(s, EARTH, cell.x, cell.y);
-      if (!tile) continue;
-      if (!terrainWalkableOn(def, tile)) continue;
-      if (unitAtOn(s, EARTH, cell.x, cell.y)) continue;
-      out.push(cell);
-    }
+    const out = recruitSpawnCells(s, src.kind === 'city' ? src.id : undefined,
+      src.kind === 'camp' ? src.id : undefined, def.id);
     slotCache.set(def.id, out);
     return out;
   };
@@ -6158,7 +6139,7 @@ function ghostSpot(s: GameState): { x: number; y: number } {
       const t = tileAtOn(s, EARTH, x, y);
       if (!t || !passable(surfaceTerrain(t))) continue;
       if (blocked.has(`${x},${y}`)) continue;
-      if (unitAtOn(s, EARTH, x, y)) continue;
+      if (unitInLayerOn(s, EARTH, x, y)) continue;
       return { x, y };
     }
   }
@@ -6992,7 +6973,7 @@ function aiNextActionCoreInner(
      * 所以不算开图——AI 从中学不到任何关于敌人的信息，只是少提一个必被拒的动作。
      */
     if (action.type === 'BUILD') {
-      const occ = s.units.some((u) => u.hp > 0 && u.x === action.x && u.y === action.y);
+      const occ = unitInLayerOn(s, EARTH, action.x, action.y);
       const built = s.cities.some((c) => c.x === action.x && c.y === action.y);
       if (occ || built) { candidates.splice(i, 1); continue; }
     }

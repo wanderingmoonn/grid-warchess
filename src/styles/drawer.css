@@ -1,3 +1,26 @@
+.board .unit.stacked[data-layer="underwater"] { translate: -18% 24%; }
+.board .unit.stacked[data-layer="air"] { translate: 18% -24%; }
+.board .unit[data-layer="underwater"]::after {
+  content: "潜";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  border-radius: 50%;
+  background: #084660;
+  color: #e0fbff;
+  padding: 2px;
+  font-size: var(--fs-sm);
+}
+.stack-targets {
+  padding: 16px;
+  border: 1px solid var(--counter-edge);
+  border-radius: 12px;
+  background: var(--counter-face);
+  color: var(--on-light);
+}
+.stack-targets button { display: block; width: 100%; margin-top: 8px; padding: 10px; }
+.stack-targets::backdrop { background: rgb(0 0 0 / 38%); }
+
 /* ---------- 侧栏 ---------- */
 .side {
   display: flex;

@@ -304,6 +304,11 @@ import {
   cityById,
   cityRegenOf,
   cityGarrison,
+  cityCaptureProblem,
+  unitLayer,
+  defLayer,
+  isUnderwater,
+  lowestAt,
   drainDamageLedger,
   startDamageLedger,
   cityTiles,
@@ -18480,6 +18485,150 @@ test('扫雷舰：自己踩到水雷只受 4 点（它先切断雷索）', () =>
     `扫雷舰踩雷只吃 4 点，再减护甲 ${sweeperArmor}`,
   );
   assert.equal(marksOf(r.state).length, 0, '雷还是被引爆了');
+});
+
+function underwaterBattle(): GameState {
+  const s = fresh({ size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'] });
+  s.units = [];
+  s.current = 'A';
+  s.fog = false;
+  for (let y = 4; y <= 10; y++) for (let x = 4; x <= 11; x++) putTerrain(s, x, y, 'water');
+  return s;
+}
+
+test('水下层：三层互穿、同格停留和查询优先级', () => {
+  const s = underwaterBattle();
+  for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
+    assert.equal(defLayer(s.unitTypes[id]!), 'underwater');
+  }
+  const sub = place(s, 'A', 'nv_submarine', 5, 7);
+  const ship = place(s, 'B', 'nv_frigate', 6, 7);
+  const plane = place(s, 'B', 'militia', 7, 7);
+  plane.layer = 'air';
+  plane.x = ship.x;
+  assert.equal(unitLayer(s, plane), 'air');
+  assert.ok(reachableTiles(s, sub).has(idx(s, 7, 7)));
+  assert.ok(reachableTiles(s, ship).has(idx(s, 5, 7)));
+  assert.ok(reachableTiles(s, ship).has(idx(s, 4, 7)));
+  const moved = applyAction(s, { type: 'MOVE', unitId: sub.id, x: 6, y: 7 });
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  const next = moved.state;
+  assert.equal(unitsAtOn(next, EARTH, 6, 7).length, 3);
+  assert.equal(unitAtOn(next, EARTH, 6, 7)?.id, ship.id);
+  assert.equal(lowestAt(next, 6, 7)?.id, sub.id);
+  assert.ok(!canStandAt(next, 6, 7, sub.type));
+  next.units = next.units.filter(u => u.id !== ship.id);
+  assert.equal(unitAtOn(next, EARTH, 6, 7)?.id, plane.id);
+});
+
+test('水下层：敌潜艇封住单格水道，己方潜艇也不能重叠', () => {
+  const s = underwaterBattle();
+  for (let x = 0; x < s.w; x++) for (const y of [6, 8]) putTerrain(s, x, y, 'plain');
+  const sub = place(s, 'A', 'nv_submarine', 5, 7);
+  const other = place(s, 'B', 'nv_ssk', 6, 7);
+  assert.ok(!reachableTiles(s, sub).has(idx(s, 7, 7)));
+  other.owner = 'A';
+  assert.ok(!reachableTiles(s, sub).has(idx(s, 6, 7)));
+  assert.ok(!canStandAt(s, 6, 7, sub.type));
+});
+
+test('水下层：造船厂和海军船台按目标层下水，保留各自生产名单', () => {
+  for (const [yard, sub, ship] of [
+    ['nv-shipyard', 'nv_submarine', 'nv_frigate'],
+    ['nv-naval-yard', 'nv_attack_sub', 'nv_missile_boat'],
+  ]) {
+    const s = underwaterBattle();
+    const camp = place(s, 'A', yard, 6, 7);
+    const here = place(s, 'A', ship, 7, 7);
+    const open = (type: string) => recruitSpawnCells(s, undefined, camp.id, type).some(p => p.x === 7 && p.y === 7);
+    assert.ok(canProduce(s.unitTypes[yard], s.unitTypes[sub]).ok);
+    assert.ok(open(sub) && !open(ship));
+    s.players.A.gold = 99999;
+    s.config.enabledUnits = [...new Set([...s.config.enabledUnits, sub, ship])];
+    const recruit = (unitType: string) => {
+      const made = applyAction(s, { type: 'RECRUIT', unitId: camp.id, unitType, x: 7, y: 7 });
+      assert.ok(made.ok, made.ok ? '' : made.reason);
+      assert.equal(unitsAtOn(made.state, EARTH, 7, 7).length, 2);
+    };
+    recruit(sub);
+    here.type = sub;
+    assert.ok(open(ship) && !open(sub));
+    recruit(ship);
+    here.owner = 'B';
+    assert.ok(!open(sub));
+    assert.ok(!canProduce(s.unitTypes['nv-dock'], s.unitTypes[sub]).ok);
+  }
+});
+
+test('水下层：同格探潜、双方攻击、先手不反击与出手现形', () => {
+  const s = underwaterBattle();
+  s.fog = true;
+  const sub = place(s, 'A', 'nv_submarine', 6, 7);
+  const ship = place(s, 'B', 'nv_minesweeper', 7, 7);
+  ship.x = sub.x;
+  ship.hp = 200;
+  assert.ok(isUnderwater(s, sub) && !isHiddenFrom(s, sub, 'B'));
+  assert.ok(playerView(s, 'B', false).state.units.some(u => u.id === sub.id));
+  assert.ok(attackableTargets(s, ship).includes(sub) && attackableTargets(s, sub).includes(ship));
+  assert.ok(threatTiles(s, ship).has(idx(s, 6, 7)));
+  const double = computeDamage(s, ship, sub);
+  const plain = { ...s, unitTypes: { ...s.unitTypes, [ship.type]: { ...s.unitTypes[ship.type], abilities: [] } } };
+  // 反潜倍率在扣甲之前结算。
+  const armor = s.unitTypes[sub.type]!.armor;
+  assert.equal(double + armor, 2 * (computeDamage(plain, ship, sub) + armor));
+  const hit = applyAction(s, { type: 'ATTACK', unitId: sub.id, targetId: ship.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  const after = hit.state.units.find(u => u.id === sub.id)!;
+  assert.equal(after.hp, sub.hp);
+  hit.state.units.find(u => u.id === ship.id)!.x += 4;
+  assert.ok(after.acted && !isHiddenFrom(hit.state, after, 'B'));
+});
+
+test('水下层：港口双向出兵、封锁、抢修和同格潜母维修', () => {
+  const s = underwaterBattle();
+  const home = s.cities.find(c => c.owner === 'A')!;
+  const x = home.x - 1, y = home.y;
+  putTerrain(s, x, y, 'water');
+  const ship = place(s, 'A', 'nv_sub_tender', x, y);
+  const open = (type: string) => recruitSpawnCells(s, home.id, undefined, type).some(p => p.x === x && p.y === y);
+  assert.ok(open('nv_submarine'));
+  const sub = place(s, 'A', 'nv_submarine', 7, 7);
+  Object.assign(sub, { x, y, hp: 10 });
+  assert.ok(!open('nv_frigate'));
+  s.current = 'B';
+  const next = applyAction(s, { type: 'END_TURN' });
+  assert.ok(next.ok, next.ok ? '' : next.reason);
+  assert.equal(next.state.units.find(u => u.id === sub.id)?.hp, 20);
+  s.units = s.units.filter(u => u.id !== ship.id);
+  assert.ok(open('nv_frigate'));
+  const base = incomeOf(s, 'A');
+  sub.owner = 'B';
+  assert.equal(incomeOf(s, 'A'), base - 8);
+});
+
+test('水下层：溅射覆盖主目标下方的敌潜艇', () => {
+  const s = underwaterBattle();
+  const gun = place(s, 'A', 'gunboat', 5, 7);
+  s.unitTypes[gun.type] = { ...s.unitTypes[gun.type], splash: 1, atk: 40 };
+  const ship = place(s, 'B', 'nv_frigate', 6, 7);
+  const sub = place(s, 'B', 'nv_submarine', 7, 7);
+  sub.x = ship.x;
+  const hit = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: ship.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  assert.ok(hit.state.units.find(u => u.id === sub.id)!.hp < sub.hp);
+});
+
+test('水下层：潜艇不驻城、不接管废墟，入水触雷', () => {
+  const s = underwaterBattle();
+  const sub = place(s, 'A', 'nv_submarine', 6, 7);
+  const city = s.cities.find(c => c.owner === 'A')!;
+  const inside = { ...sub, x: city.x, y: city.y };
+  assert.ok(cityCaptureProblem(s, inside, city));
+  assert.equal(cityGarrison({ ...s, units: [inside] }, city).length, 0);
+  addMark(s, { kind: 'nv-mine', owner: 'B', x: 7, y: 7, charges: 1, hidden: true });
+  const moved = applyAction(s, { type: 'MOVE', unitId: sub.id, x: 7, y: 7 });
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  assert.ok(moved.state.units.find(u => u.id === sub.id)!.hp < sub.hp);
 });
 
 test('反潜：扫雷舰两格内就能看见潜艇，普通船两格看不见；也不顺带照出刺客', () => {

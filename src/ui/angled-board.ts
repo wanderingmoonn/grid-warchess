@@ -1,9 +1,10 @@
-import { boardOf } from '../core/board.ts';
+import { boardIdOf, boardOf } from '../core/board.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
-import { cityTiles, isAirborne } from '../core/rules.ts';
+import { stackRank } from './unit-stack.ts';
+import { cityTiles, unitLayer, unitInLayerOn } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
@@ -4041,10 +4042,41 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   ): void {
     const def = state.unitTypes[unit.type]!;
     const center = (def.footprint ?? 1) / 2;
-    const airborne = isAirborne(state, unit);
+    const layer = unitLayer(state, unit);
+    const airborne = layer === 'air';
+    const submerged = layer === 'underwater';
+    const offset = submerged && unitInLayerOn(state, boardIdOf(unit), unit.x, unit.y);
     const lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
-    const [x, groundY] = project(unit.x + center, unit.y + center, lift);
+    const [cx, cy] = project(unit.x + center, unit.y + center, lift);
     const pScale = cam.topDown ? 0.88 : perspAt(unit.x + center, unit.y + center, lift);
+    // 绘制、轮廓与点击多边形共用偏移后的锚点。
+    const x = cx - (offset ? 9 * pScale : 0);
+    const groundY = cy + (offset ? 12 * pScale : 0);
+    const badge = () => {
+      if (!submerged) return;
+      ctx.save();
+      ctx.translate(x - 9 * pScale, groundY);
+      ctx.scale(pScale, pScale);
+      ctx.fillStyle = selected ? '#036b80' : '#084660';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = target ? '#ff927b' : '#91e8ed';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('潜', 0, 0);
+      ctx.restore();
+      if (trackHit) {
+        const left = x - 16 * pScale, right = x - 2 * pScale;
+        const top = groundY - 7 * pScale, bottom = groundY + 7 * pScale;
+        faces.push({ cell: { x: unit.x, y: unit.y }, unitId: unit.id,
+          points: [[left, top], [right, top], [right, bottom], [left, bottom]] });
+      }
+    };
     const isMine = me !== undefined && unit.owner === me;
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
@@ -4078,6 +4110,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         time: frameTimeSec,
       };
       const hitPoly = paintAngledUnit(ctx, opts);
+      badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
         const sprite = outline && { outline, x, y: groundY, scale: pScale };
@@ -4148,6 +4181,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     ctx.restore();
+    badge();
     if (trackHit) {
       const sprite = cam.topDown ? undefined : { outline: cardShape, x, y, scale: pScale };
       const l = x + UNIT_CARD.left * pScale;
@@ -5400,7 +5434,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             if (g) garrisonUnits.push(...g);
           }
           garrisonUnits.sort(
-            (a, b) => camDistSq(b.x + 0.5, b.y + 0.5) - camDistSq(a.x + 0.5, a.y + 0.5) || Number(isAirborne(state, a)) - Number(isAirborne(state, b)),
+            (a, b) => camDistSq(b.x + 0.5, b.y + 0.5) - camDistSq(a.x + 0.5, a.y + 0.5) || stackRank(state, b) - stackRank(state, a),
           );
           for (const unit of garrisonUnits) {
             drawUnit(unit);
@@ -5429,9 +5463,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (blackoutHeights.has(index) || cityCellIds.has(index)) continue;
       const group = units.get(index);
       if (!group) continue;
-      group.sort((a, b) => Number(isAirborne(state, a)) - Number(isAirborne(state, b)));
+      group.sort((a, b) => stackRank(state, b) - stackRank(state, a));
       for (const unit of group) {
-        pendingUnits.push({ unit, key: distSq - (isAirborne(state, unit) ? 1e6 : 0) });
+        pendingUnits.push({ unit, key: distSq - (unitLayer(state, unit) === 'air' ? 1e6 : 0) });
       }
     }
 

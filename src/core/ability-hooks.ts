@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -256,6 +256,7 @@ export interface AbilityApi {
    * 传了 board 才能保证"在月面放技能不会在地球上画出炸点"。
    */
   noteHeat(s: GameState, x: number, y: number, board?: BoardId): void;
+  unitLayer(s: GameState, u: Unit): UnitLayer;
   isAirborne(s: GameState, u: Unit): boolean;
   /**
    * 这一格上有哪些单位（**只看 `board` 那张图**）。

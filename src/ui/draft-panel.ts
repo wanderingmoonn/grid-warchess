@@ -15,7 +15,7 @@ import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
 import { abilityById } from '../core/ability-registry.ts';
-import { airLayer } from '../core/rules.ts';
+import { airLayer, underwaterLayer } from '../core/rules.ts';
 import { EXPANSIONS, unitSourceIdOf, unitSourceOf } from '../core/expansions.ts';
 import { resourceName } from '../core/resources.ts';
 import { unitStatLine } from '../core/info.ts';
@@ -360,6 +360,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
    * 真正需要区分的是"能不能和地面同格"——那是空中层本身，现在一律叫「空中」；
    * 只掠水、仍在地面的（蜘蛛骑士的「跳跃」）另给一个标签。
    */
+  if (underwaterLayer(def)) tags.push('<span class="dp-tag">水下层</span>');
   if (airLayer(def)) tags.push('<span class="dp-tag is-air">空中</span>');
   else if ((def.abilities ?? []).some((a) => a === 'leap' || a === 'fly')) {
     tags.push('<span class="dp-tag is-air">掠水</span>');

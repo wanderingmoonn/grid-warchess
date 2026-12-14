@@ -543,6 +543,7 @@ export const abilityApi: AbilityApi = {
     if (board && board !== EARTH) return;
     noteHeatCell(s, x, y);
   },
+  unitLayer,
   isAirborne: (s, u) => isAirborne(s, u),
   // 扩展侧签名是 (s, board, x, y)：按图筛，别把别的图上同坐标的人算进来
   unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
@@ -1097,8 +1098,11 @@ export function occupantAt(
   y: number,
   excludeId?: string,
 ): Unit | undefined {
+  const mover = excludeId ? unitById(s, excludeId) : undefined;
+  const layer = mover ? unitLayer(s, mover) : 'ground';
   return s.units.find(
-    (u) => u.id !== excludeId && u.x === x && u.y === y && !utype(s, u.type).bridges,
+    (u) => u.id !== excludeId && boardIdOf(u) === boardIdOf(mover) && coversTile(s, u, x, y) &&
+      unitLayer(s, u) === layer && !utype(s, u.type).bridges,
   );
 }
 
@@ -1266,7 +1270,7 @@ export function effectiveRangeAgainst(
    *
    * 空中单位**整条跳过**：它不在坡上，也不在谷底。当年那个包在钩子里自己判了一次，
    * 现在轮到调用方判——漏了这一句就是"飞机也在吃俯射加成"，实测射程 4 变 3。 */
-  if (!isAirborne(s, attacker)) {
+  if (unitLayer(s, attacker) === 'ground') {
     const here = surfaceTerrain(tileUnder(s, attacker)) ?? null;
     range = rangeHeightAdjust(here, targetTerrain, range, s.unitTypes[attacker.type]?.range ?? 1);
   }
@@ -1311,8 +1315,7 @@ export function offWorld(u: Unit): boolean {
  * 移动判定会说"那格已经有人了"，玩家看到的是一个明明站着自己的兵却动不了的格子。
  */
 export function unitAt(s: GameState, x: number, y: number): Unit | undefined {
-  // null = 不按图筛。`unitAt` 的老语义是"全图混装里第一个命中的人"，
-  // 它在地球上是对的（地球上只有地球的单位），所以保持逐位不变；
+  // null = 不按图筛。按地面、空中、水下、建筑顺序挑选。
   // 要按图问就用 `unitAtOn`。
   return pickUnitAt(s, null, x, y);
 }
@@ -1346,6 +1349,7 @@ function pickUnitAt(
 ): Unit | undefined {
   let building: Unit | undefined;
   let air: Unit | undefined;
+  let sub: Unit | undefined;
   for (const u of s.units) {
     if (board !== null && boardIdOf(u) !== board) continue;
     if (!coversTile(s, u, x, y)) continue;
@@ -1354,27 +1358,32 @@ function pickUnitAt(
       building ??= u;
       continue;
     }
-    // 空中层：它不算"占着这一格"。地面单位优先返回，
-    // 因为"这一格站着谁"在绝大多数判定里问的是地面那个人（挡路、产兵格、踩地形）。
-    if (isAirborne(s, u)) {
+    const layer = unitLayer(s, u);
+    if (layer === 'underwater') {
+      sub ??= u;
+      continue;
+    }
+    if (layer === 'air') {
       air ??= u;
       continue;
     }
     return u;
   }
-  return air ?? building;
+  return air ?? sub ?? building;
 }
 
 /** 这一格上压在下面的那个（建筑优先）。强制选中/循环选中靠它。 */
 export function lowestAt(s: GameState, x: number, y: number): Unit | undefined {
   let building: Unit | undefined;
   let ground: Unit | undefined;
+  let sub: Unit | undefined;
   for (const u of s.units) {
     if (!coversTile(s, u, x, y)) continue;
     if (s.unitTypes[u.type]?.category === 'building') building ??= u;
-    else if (!isAirborne(s, u)) ground ??= u;
+    else if (isUnderwater(s, u)) sub ??= u;
+    else if (unitLayer(s, u) === 'ground') ground ??= u;
   }
-  return building ?? ground;
+  return building ?? sub ?? ground;
 }
 
 /** 这一格上的建筑（桥、塔、墙……）；没有就是 undefined */
@@ -1426,6 +1435,7 @@ export function buildProgress(s: GameState, u: Unit): BuildProgress {
  * 的判定，而玩家真正想要的是"这座塔是个可以守的地方"。护甲 + 视野就是这句话。
  */
 export function garrisonBonus(s: GameState, unit: Unit): number {
+  if (unitLayer(s, unit) !== 'ground') return 0;
   const here = buildingAt(s, unit.x, unit.y);
   if (!here || here.owner !== unit.owner) return 0;
   if (here.id === unit.id) return 0;
@@ -1498,7 +1508,7 @@ export function rebuildCost(city: City, free = false): number {
 export function cityCaptureProblem(s: GameState, unit: Unit, city: City): string | null {
   const def = utype(s, unit.type);
   if (unit.hp <= 0 || boardIdOf(unit) !== boardIdOf(city) || def.category === 'building' ||
-      def.domain === 'water' || def.move <= 0 || isAirborne(s, unit)) {
+      def.domain === 'water' || def.move <= 0 || unitLayer(s, unit) !== 'ground') {
     return '只有同一张图上能走动的地面部队可以入驻重建';
   }
   for (const h of hooksOfUnit(s, unit)) {
@@ -1515,14 +1525,14 @@ function canRecoverCityWith(s: GameState, unit: Unit, city: City): boolean {
   if (unit.cargo?.some((u) => cityCaptureProblem(s, { ...u, board: unit.board }, city) === null)) return true;
   if (!isProducer(utype(s, unit.type))) return false;
   return Object.values(s.unitTypes).some((def) =>
-    def.move > 0 && def.domain !== 'water' && !airLayer(def) && produceAt(s, { kind: 'camp', camp: unit }, def).ok,
+    def.move > 0 && def.domain !== 'water' && defLayer(def) === 'ground' && produceAt(s, { kind: 'camp', camp: unit }, def).ok,
   );
 }
 
 export function cityGarrison(s: GameState, city: City): Unit[] {
   const board = boardIdOf(city);
   return s.units.filter((u) =>
-    u.hp > 0 && u.owner === city.owner && boardIdOf(u) === board && !isAirborne(s, u) &&
+    u.hp > 0 && u.owner === city.owner && boardIdOf(u) === board && unitLayer(s, u) === 'ground' &&
     utype(s, u.type).category !== 'building' &&
     distBetweenUnits(s, u, city) === 0);
 }
@@ -1538,7 +1548,7 @@ export function rebuildProblem(s: GameState, unit: Unit, city: City): string | n
   const problem = cityCaptureProblem(s, unit, city);
   if (problem) return problem;
   if (distBetweenUnits(s, unit, city) !== 0) return '陆军入驻废墟后才能重建';
-  if (s.units.some((u) => u.hp > 0 && boardIdOf(u) === boardIdOf(city) && !isAirborne(s, u) &&
+  if (s.units.some((u) => u.hp > 0 && boardIdOf(u) === boardIdOf(city) && unitLayer(s, u) === 'ground' &&
       !sameTeam(s, u.owner, unit.owner) && distBetweenUnits(s, u, city) === 0)) {
     return '敌军仍在城址内，暂时无法重建';
   }
@@ -1637,8 +1647,9 @@ function nearSpecCount(
     if (!inBoundsOn(s, board, tx, ty)) return;
     const tile = tileAtOn(s, board, tx, ty);
     if (tile && terrain.includes(tile.terrain)) hits.add(`t:${tx},${ty}`);
-    const u = unitAtOn(s, board, tx, ty);
-    if (u && u.owner === owner && units.includes(u.type)) hits.add(`u:${u.id}`);
+    for (const u of unitsAtOn(s, board, tx, ty)) {
+      if (u.owner === owner && units.includes(u.type)) hits.add(`u:${u.id}`);
+    }
   };
   for (let dy = 0; dy < n; dy++) {
     for (let dx = 0; dx < n; dx++) {
@@ -1757,16 +1768,35 @@ export function airLayer(def: UnitTypeDef): boolean {
   return def.layer === 'air' || def.flight === true || hasFlag(def, 'airLayer');
 }
 
-/** 空中层：能飞，并且可以和地面单位同格 */
-export function isAirborne(s: GameState, u: Unit): boolean {
-  if (u.layer) return u.layer === 'air';
-  // 「反重力悬浮」把地面素体改成空中：模块在就现算，断电/拆下自动落地。
-  // 这条必须在 `airLayer(utype)` 之前——否则地面素体永远进不了空中层。
-  if (u.modules && u.modules.length > 0 && hasHoverModule(s, u)) return true;
-  return airLayer(utype(s, u.type));
+/** 静态占格层。水域通行仍由 domain 决定。 */
+export function defLayer(def: UnitTypeDef): UnitLayer {
+  return airLayer(def) ? 'air' : def.layer === 'underwater' ? 'underwater' : 'ground';
 }
 
-/** 同一格上的全部单位。空中 + 地面最多各一个，可以叠在一格。 */
+export function underwaterLayer(def: UnitTypeDef): boolean {
+  return defLayer(def) === 'underwater';
+}
+
+export function unitLayer(s: GameState, u: Unit): UnitLayer {
+  if (u.layer) return u.layer;
+  if (u.modules?.length && hasHoverModule(s, u)) return 'air';
+  return defLayer(utype(s, u.type));
+}
+
+export function isAirborne(s: GameState, u: Unit): boolean {
+  return unitLayer(s, u) === 'air';
+}
+
+export function isUnderwater(s: GameState, u: Unit): boolean {
+  return unitLayer(s, u) === 'underwater';
+}
+
+/** 占格查询只看指定层。展示和攻击选择用 unitsAtOn 获取整叠。 */
+export function unitInLayerOn(s: GameState, board: BoardId, x: number, y: number, layer: UnitLayer = 'ground'): Unit | undefined {
+  return s.units.find(u => boardIdOf(u) === board && coversTile(s, u, x, y) && unitLayer(s, u) === layer);
+}
+
+/** 同一格上的全部单位。水下、地面、空中各一名，另计可驻军建筑。 */
 export function unitsAt(s: GameState, x: number, y: number): Unit[] {
   return s.units.filter((u) => coversTile(s, u, x, y));
 }
@@ -1774,7 +1804,7 @@ export function unitsAt(s: GameState, x: number, y: number): Unit[] {
 /**
  * 同一格上的全部单位，**只看某一张图**。
  *
- * 和 `unitsAt` 一样是"全收"（空中和地面都算），区别只有按图过滤。
+ * 和 `unitsAt` 一样是"全收"（三层和建筑都算），区别只有按图过滤。
  * 这一层多图判定尤其要紧：空间站是 5×5 / 7×7 的小图，坐标很容易和地球撞号，
  * 不按图筛的结果就是"站里空着的甲板显示有 3 个人"。
  */
@@ -2271,21 +2301,21 @@ function tileStandsOk(
 ): boolean {
   const tile = tileAtOn(s, board, x, y);
   if (!tile || (opts.avoidCityId && tile.cityId === opts.avoidCityId)) return false;
+  const layer = opts.moving ? unitLayer(s, opts.moving) : defLayer(def);
   if (opts.bridging && def.bridges) {
     // 事件会搜索附近落点，成品桥只能落在可架桥的河床上。
     if (!canLayBridgeDeck(def, tile)) return false;
-  } else if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
+  } else if (layer !== 'air' && !terrainWalkableOn(def, tile, footprint)) {
     return false;
   }
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);
-    if (city?.ruined && !airLayer(def) && !neutralFacilities(s.config)) return false;
+    if (city?.ruined && layer === 'ground' && !neutralFacilities(s.config)) return false;
   }
   if (opts.ignoreUnits) return true;
-  const air = airLayer(def);
   return !s.units.some((u) => {
     if (boardIdOf(u) !== board) return false;
-    if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || isAirborne(s, u) !== air) return false;
+    if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || unitLayer(s, u) !== layer) return false;
     return !!def.bridges || !bridgeSupportedBy(tile, u);
   });
 }
@@ -2558,7 +2588,7 @@ function visionOfNow(s: GameState, unit: Unit): number {
   const selfDef = utype(s, unit.type);
   let r = selfDef.vision;
   // 驻军：塔上的哨位看得比平地远——这是"兵进驻"最直接的收益
-  const host = buildingAt(s, unit.x, unit.y);
+  const host = unitLayer(s, unit) === 'ground' ? buildingAt(s, unit.x, unit.y) : undefined;
   if (host && host.id !== unit.id && host.owner === unit.owner) {
     const hostDef = utype(s, host.type);
     if (hostDef.garrison && !underConstruction(host)) r = Math.max(r, hostDef.vision);
@@ -2576,7 +2606,7 @@ function visionOfNow(s: GameState, unit: Unit): number {
    * 这里保持同样的先后顺序，所以判据挪到了修正之后。
    */
   let here: Terrain | null = null;
-  if (!isAirborne(s, unit)) here = surfaceTerrain(tileUnder(s, unit)) ?? null;
+  if (unitLayer(s, unit) === 'ground') here = surfaceTerrain(tileUnder(s, unit)) ?? null;
   if (here) r = visionHeightAdjust(here, r);
   /*
    * 本体里视野就是 0 的东西（桥）**一格都不给**。
@@ -2758,7 +2788,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 地形护甲：**空中层不吃这一条**。飞机不在林子里、不在山脊上，
   // 脚下是什么对它没有任何意义——给它 +2 掩体等于让"贴着树林飞"变成一种战术，
   // 而空中层存在的理由恰恰是"从上面过去，地面的事与它无关"。
-  const terrainDef = tile && !isAirborne(s, u) ? terrainDefOf(surfaceTerrain(tile)) : 0;
+  const terrainDef = tile && unitLayer(s, u) === 'ground' ? terrainDefOf(surfaceTerrain(tile)) : 0;
   if (terrainDef !== 0) {
     armor += terrainDef;
     armorItems.push({ label: `地形 · ${terrainNameOf(surfaceTerrain(tile!) ?? 'plain')}`, delta: terrainDef });
@@ -2942,7 +2972,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const visionBase = def.vision;
   const visionItems: StatItem[] = [];
   let visionNow = visionBase;
-  const host = buildingAt(s, u.x, u.y);
+  const host = unitLayer(s, u) === 'ground' ? buildingAt(s, u.x, u.y) : undefined;
   if (host && host.id !== u.id && host.owner === u.owner) {
     const hostDef = utype(s, host.type);
     if (hostDef.garrison && !underConstruction(host) && hostDef.vision > visionNow) {
@@ -3251,7 +3281,7 @@ export function isHiddenFrom(s: GameState, unit: Unit, viewer: PlayerId): boolea
   // 「反潜」这类能力可以把这一格往外推（`detect` 钩子），推几格由能力自己按
   // 目标类型决定：声纳探的是潜艇，不该顺手把树林里的刺客一起照出来。
   for (const v of unitsOf(s, viewer)) {
-    if (distance(v, unit) <= 1 + detectBonus(s, v, unit)) return false;
+    if (boardIdOf(v) === boardIdOf(unit) && distBetweenUnits(s, v, unit) <= 1 + detectBonus(s, v, unit)) return false;
   }
   return true;
 }
@@ -3343,7 +3373,8 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
   // 「飞行」（fly-over）是掠空的加强版：同样掠水，另外还能和地面单位同格。
   // 注意 id 和名字是反的（2026-11-08 对调过名字）：fly = 掠空，fly-over = 飞行。
   const flyer = crossesWater(def);
-  const air = isAirborne(s, unit);
+  const layer = unitLayer(s, unit);
+  const air = layer === 'air';
   // 穿行：可以穿过敌军，只是不能停在上面
   const phasing = hasFlag(def, 'passThrough');
   // 水面地形代价是 99（对陆军而言就是"走不了"），所以水军必须单独给价格：
@@ -3399,7 +3430,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         if (boardIdOf(u) !== board || !coversTile(s, u, c.x, c.y)) return false;
         // 同队不挡路：能穿过去，但停不下来（见 blockedAnchor）
         if (sameTeam(s, u.owner, unit.owner)) return false;
-        if (isAirborne(s, u) !== air) return false;
+        if (unitLayer(s, u) !== layer) return false;
         return !bridgeSupportedBy(tileAtOn(s0, board, c.x, c.y), u);
       });
       if (hit) return true;
@@ -3492,7 +3523,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
       const here = s.units.filter((u) => boardIdOf(u) === board && u.id !== unit.id && coversTile(s, u, cx, cy));
       const blockers = here.filter((u) => {
         // 不同层不占位：脚底下站着敌人，头上那格照样能停
-        if (isAirborne(s, u) !== air) return false;
+        if (unitLayer(s, u) !== layer) return false;
         const d = utype(s, u.type);
         if (d.category !== 'building') return true;
         if (d.bridges) return !bridgeSupportedBy(tileAtOn(s0, board, cx, cy), u);
@@ -3567,8 +3598,18 @@ export function threatTiles(
   };
 
   // 走过了、或者根本不能动：只剩身前这一圈
+  // 叠放时原地也有攻击目标。只标出已看见的敌人，避免用威胁格探潜。
+  const markStackedTargets = () => {
+    for (const cell of tilesOfUnit(s, unit)) {
+      if (unitsAtOn(s, board, cell.x, cell.y).some(v =>
+        !sameTeam(s, unit.owner, v.owner) && canStrike(s, unit, v) && unitInSightOf(s, unit.owner, v))) {
+        out.add(idxOn(state, board, cell.x, cell.y));
+      }
+    }
+  };
   if (unit.moved || movePower(s, unit) === 0) {
     addAround(unit.x, unit.y);
+    markStackedTargets();
     return out;
   }
 
@@ -3582,6 +3623,7 @@ export function threatTiles(
   // 能走到的格子不用再叠一层红
   for (const i of reach.keys()) out.delete(i);
   out.delete(idxOn(state, board, unit.x, unit.y));
+  markStackedTargets();
 
   return out;
 }
@@ -3622,12 +3664,12 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
    */
   if (utype(s, attacker.type).armorFrame) {
     const off = offlineModules(s, attacker);
-    const air = isAirborne(s, target);
+    const layer = unitLayer(s, target);
     let reach = 0;
     for (const x of weaponsOf(attacker)) {
       if (off.has(x.id)) continue;
       const t = x.w.targets ?? 'both';
-      if (t !== 'both' && (t === 'air') !== air) continue;
+      if (t !== 'both' && t !== layer) continue;
       reach = Math.max(reach, x.w.range + armorRangeBonus(attacker));
     }
     // 一件能用的武器都没有 → 只剩撞击
@@ -3641,8 +3683,7 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
   const real = distBetweenUnits(s, attacker, target);
   const d = strikeDistance(s, attacker, target);
   if (d > range) return false;
-  // 距离 0 只会在"空中压着地面"时出现——那是贴着打，不是"打不到自己"
-  if (real === 0) return isAirborne(s, attacker) !== isAirborne(s, target);
+  if (real === 0) return unitLayer(s, attacker) !== unitLayer(s, target);
   return true;
 }
 
@@ -3740,7 +3781,7 @@ export function computeDamage(
   // 地形掩护按**挨打的那个人所在的那张图**取：月球单位站在环形山里，
   // 该拿环形山的 +2 甲，而不是地球上同一坐标那块地的掩护。
   const tile = city ? null : tileUnder(s, defender);
-  const terrainBonus = tile && !isAirborne(s, defender) ? terrainDefOf(surfaceTerrain(tile)) : 0;
+  const terrainBonus = tile && unitLayer(s, defender) === 'ground' ? terrainDefOf(surfaceTerrain(tile)) : 0;
   const fixed = !!city || neutralFacility;
   const defenderAura = fixed ? { atk: 0, armor: 0, move: 0 } : auraBonusOf(s, defender);
 
@@ -6444,7 +6485,7 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   // 走进废墟 = 接管。钱要在动之前就查：走到一半发现掏不起重建费，
   // 会留下一个"已经站在城里但城市还是别人的"的中间态，很难收拾。
   let rebuilding: City | undefined;
-  if (!neutralFacilities(s.config) && !isAirborne(s, unit)) {
+  if (!neutralFacilities(s.config) && unitLayer(s, unit) === 'ground') {
     const cityIds = new Set(tilesOfUnit(s, { ...unit, x, y }).map((p) => tileAtOn(s, boardIdOf(unit), p.x, p.y)?.cityId));
     for (const id of cityIds) {
       if (!id) continue;
@@ -6698,9 +6739,9 @@ function doAttack(
       return { ok: false, reason: `目标超出射程（这${isRam ? '只能撞击' : '件武器'} ${effRange} 格）` };
     }
     const t = wpn.targets ?? 'both';
-    const air = isAirborne(s, defender);
-    if (t === 'air' && !air) return { ok: false, reason: '这件武器只能打空中目标' };
-    if (t === 'ground' && air) return { ok: false, reason: '这件武器只能打地面目标' };
+    const layer = unitLayer(s, defender);
+    if (t === 'air' && layer !== 'air') return { ok: false, reason: '这件武器只能打空中目标' };
+    if (t === 'ground' && layer !== 'ground') return { ok: false, reason: '这件武器只能打地面目标' };
   }
 
   /*
@@ -7489,7 +7530,7 @@ export function buildSiteError(
       if (!inBoundsOn(s, boardIdOf(builder), tx, ty)) return '目标越界';
       const tile = tileAtOn(s, boardIdOf(builder), tx, ty);
       if (!tile) return '目标越界';
-      if (unitAtOn(s, boardIdOf(builder), tx, ty)) return '这里已经有单位或建筑了';
+      if (unitInLayerOn(s, boardIdOf(builder), tx, ty)) return '这里已经有单位或建筑了';
 
       // 敌方的城里不许动土。
       //
@@ -7558,7 +7599,7 @@ export function buildSiteError(
   if (hostCity) {
     const covered = (tx: number, ty: number) => tx >= x && tx < x + n && ty >= y && ty < y + n;
     const slotsLeft = cityTiles(hostCity).filter(
-      (t) => !covered(t.x, t.y) && !unitAtOn(s, boardIdOf(builder), t.x, t.y),
+      (t) => !covered(t.x, t.y) && !unitInLayerOn(s, boardIdOf(builder), t.x, t.y),
     );
     if (slotsLeft.length === 0) {
       return '这一格是这座城最后一个出兵位，建在这里会让它再也造不出兵';
@@ -7983,7 +8024,7 @@ export function recruitSpawnCells(
         return !!nb && !bridgeAt(nb) && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
       });
   }
-  return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId));
+  return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId, {}, boardIdOf(city)));
 }
 
 /**
@@ -8259,7 +8300,12 @@ function doRecruit(
   if (typeof at?.x === 'number' && typeof at?.y === 'number') {
     const want = slots.find((p) => p.x === at.x && p.y === at.y);
     if (!want) {
-      return { ok: false, reason: '这一格没法让新兵下水（水面已被占，或者不在产兵点旁边）' };
+      return {
+        ok: false,
+        reason: underwaterLayer(def)
+          ? '这里无法下水（水下层已被占，或者不在产兵点旁边）'
+          : '这一格没法让新兵下水（水面已被占，或者不在产兵点旁边）',
+      };
     }
     slot = want;
   }
