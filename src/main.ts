@@ -135,6 +135,12 @@ import {
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
+/*
+ * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
+ * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
+ * 这是**界面读扩展的东西**，不是核心认识天气——核心那边早就拆干净了。
+ */
+import { latitudeOf, stepClimateField } from './core/seasons/field.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
 import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
@@ -203,8 +209,7 @@ import {
   type MatchTimeline,
 } from './core/timeline.ts';
 import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
-import type { GodBrush } from './ui/god-panel.ts';
-import { openMapUpload } from './ui/map-upload.ts';
+import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
@@ -5621,6 +5626,69 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * ── 测试旋钮：纬度 / 手数（2026-12-14）──────────────────────
+     *
+     * 天气那一整套（气温 / 年温差 / 地转偏向力 / 季节曲线）都挂在两个数上：
+     * 种子派生的纬度、以及 turn。想在沙盒里观察"赤道图会不会有严冬"
+     * "第 35 手是不是仲冬"，就得能原地改这两个数。
+     *
+     * 两个都**只改状态、不动棋盘**：不重新生成地形、不动兵和城。
+     * 所以改完看到的是"同一张图换了个气候前提"，变量只有一个。
+     */
+    case 'god-lat-reroll': {
+      /*
+       * 换纬度＝换种子。
+       *
+       * 为什么不直接写一个 lat 字段：纬度是 `latitudeOf(seed)` 散列出来的，
+       * 而回放 / 联机 / 存档全靠种子重算。真塞一个独立的纬度字段，
+       * 就得再教所有读档路径认它一遍（见 SAVE-COMPAT.md 的规矩）。
+       * 换个种子最省事，而且**顺手保证这张图仍然是可复现的**。
+       */
+      state.seed = randomSeed();
+      refreshAfterKnob('latitude');
+      return;
+    }
+
+    case 'god-lat-set': {
+      /*
+       * 调到指定纬度：**在现有种子里找一个最近似的**，不是精确赋值。
+       *
+       * 用户点「赤道」想的是"给我一张赤道图"，0.3° 和 0.0° 没有区别；
+       * 而精确赋值只能靠新开一个字段（见上一条），代价不划算。
+       * 扫 1~400 已经够密（每度大约 6 个候选），足够落到目标那一度上。
+       */
+      const want = Number(el.dataset.lat ?? 0);
+      if (!Number.isFinite(want)) return;
+      const found = nearestSeedForLatitude(want);
+      if (found === null) {
+        toast('找不到这个纬度的种子');
+        return;
+      }
+      state.seed = found;
+      refreshAfterKnob('latitude');
+      return;
+    }
+
+    case 'god-turn-set': {
+      /*
+       * 拨手数。
+       *
+       * 调的是 `state.turn`——它就是顶栏那个"第 N 回合"，每次结束回合 +1。
+       * 往前拨（+1/+10）**不走 `doEndTurn`**：那会顺便切行动方、扣维护费、
+       * 判一次胜负，副作用太多；这里要的只是"现在当成第 N 手"。
+       *
+       * 所以拨完之后**必须重跑一遍气候场**（`refreshAfterKnob` 里做），
+       * 否则温度还停在上一手：季节是由 turn 算的，而场是每回合走一步攒出来的。
+       * 不重跑的话，玩家会看到"拨到第 35 手、天还是春天"。
+       */
+      const delta = Number(el.dataset.turn ?? 0);
+      if (!Number.isFinite(delta) || delta === 0) return;
+      state.turn = Math.max(1, state.turn + delta);
+      refreshAfterKnob('turn');
+      return;
+    }
+
     case 'god-run-round': {
       void runGodFight('round');
       return;
@@ -8368,6 +8436,64 @@ function godSelectionForUi(): { w: number; h: number; cells: number; units: numb
 }
 
 /**
+ * 改完「测试」旋钮之后统一收尾（纬度 / 手数，2026-12-14）。
+ *
+ * 三件事：
+ *   1. **重跑气候场**。温度、湿度、风都是**攒出来**的（每回合走一步），
+ *      换了纬度或 turn 之后不重跑，场上还是旧气候——玩家会看到
+ *      "明明调到赤道了，还是冷的"。这里从当前 turn 起跑几步，让场重新收敛。
+ *   2. 作废视图缓存：`cachedView` 里存着"这个状态算出来的视野"，
+ *      天气一变，气温/风速这些读出来的东西也跟着变。
+ *   3. 清掉 `godSig` 与货架签名，让工具栏和侧栏重画（不然那一行"赤道/手数"
+ *      停在旧数上，看着像没生效）。
+ *
+ * **不压撤销**：这两个旋钮是"改前提再看一遍"，不是一步棋。
+ * 压进撤销栈的话，玩家想撤回一手棋会先撤回十次调纬度，很烦。
+ */
+function refreshAfterKnob(what: 'latitude' | 'turn'): void {
+  /*
+   * 从当前 turn 起跑三步气候场。
+   *
+   * 为什么不从第 1 手重跑一遍：那要跑几十上百步（一年 40 回合 × 每回合 2 步），
+   * 沙盒里点一下卡一下。三步足够让温度朝"这一季的目标"靠过去一大半，
+   * 而玩家真正要看的"这个纬度上大概多少度"已经能读出来了。
+   * 要精确复现某一手的天气，得重开一局——那是另一件事。
+   */
+  for (let i = 0; i < 3; i++) stepClimateField(state);
+  cachedView = null;
+  refreshMemory(state);
+  godSig = '';
+  godShelfSig = '';
+  godResult = '';
+  persistMatch();
+  render();
+  const lat = latitudeOf(state.seed);
+  const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
+  toast(what === 'latitude' ? `纬度改成 ${where}` : `拨到第 ${state.turn} 手`);
+}
+
+/**
+ * 在种子 1~400 里找一个纬度最接近 `want` 的。
+ *
+ * 400 个种子够密（每度大约 6 个候选），不必扫全部 20 亿。
+ * 找不到就返回 null，调用方提示一句——**不静默**改成别的纬度。
+ */
+function nearestSeedForLatitude(want: number): number | null {
+  const target = Math.max(0, Math.min(60, Math.abs(want)));
+  let best: number | null = null;
+  let bestErr = Infinity;
+  for (let seed = 1; seed <= 400; seed++) {
+    const err = Math.abs(Math.abs(latitudeOf(seed)) - target);
+    if (err < bestErr) {
+      bestErr = err;
+      best = seed;
+    }
+  }
+  // 差超过 1° 就不算"找到了"：玩家点「赤道」得到北纬 3° 会以为坏了
+  return bestErr <= 1 ? best : null;
+}
+
+/**
  * 批量操作的统一出口：**只压一次撤销**。
  *
  * 选二十个兵删掉，撤销一下就全回来——和"一笔拖动 = 一步"是同一条规矩。
@@ -8582,6 +8708,8 @@ function godUi() {
     detail: godDetailHtml(),
     query: godQuery,
     quick: godQuick,
+    // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
+    latitude: latitudeOf(state.seed),
   };
 }
 

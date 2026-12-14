@@ -113,6 +113,14 @@ export interface GodUi {
    * 而沙盒本来就是键盘党在用的东西（摆兵、刷地形都是连点）。
    */
   quick: boolean;
+  /**
+   * 当前纬度（度，−60~+60），从 `state.seed` 派生。
+   *
+   * 2026-12-14 加的测试旋钮：天气那一整套（气温 / 年温差 / 地转偏向力）
+   * 全挂在纬度上，想观察"+18°C 的赤道图长什么样"就得能原地换纬度，
+   * 否则只能反复重开新局碰运气。
+   */
+  latitude: number;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -132,6 +140,37 @@ function speedRow(ui: GodUi): string {
   return `<div class="god-group">
       <span class="god-label">速度</span>
       <div class="chip-row">${chips}</div>
+    </div>`;
+}
+
+/**
+ * 测试旋钮：纬度 / 手数。
+ *
+ * 2026-12-14：这两项都**不是**摆兵摆城，它们是"让天气换个前提再看一遍"。
+ * 单独一组、放在最底下，因为它们是调试用的，不该抢笔刷的位置。
+ *
+ * 为什么纬度给一颗「重掷」而不是数字输入框：
+ * 纬度是从种子散列出来的，玩家心里想的是"我要一张赤道图"，
+ * 不是"我要北纬 0.000 度"。点一下换一个种子＝换一条气候带，
+ * 而且顺手保证"这张图在存档里是可复现的"（种子还在，回放照旧）。
+ */
+function knobRow(ui: GodUi): string {
+  const lat = Math.round(ui.latitude);
+  const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
+  return `<div class="god-group god-knobs">
+      <span class="god-label">测试</span>
+      <div class="chip-row">
+        <span class="hint" title="纬度由种子决定，管气温、年温差与地转偏向力">${escapeHtml(where)}</span>
+        <button class="btn btn-sm" data-act="god-lat-reroll" title="随机换一条纬度（换种子，整张图的气候带跟着变）">换一条纬度</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="0" title="调到赤道：全年最热，几乎没有冬天">赤道</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="30" title="调到北纬 30°：亚热带">N30</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="60" title="调到北纬 60°：冬天最狠">N60</button>
+        <span class="hint">手数 ${ui.state.turn}</span>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-10" title="往回拨 10 手（天气场会重新跑一遍）">−10</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-1" title="往回拨 1 手">−1</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="1" title="往前拨 1 手">+1</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="10" title="往前拨 10 手">+10</button>
+      </div>
     </div>`;
 }
 
@@ -287,6 +326,7 @@ export function godBarHtml(ui: GodUi): string {
       const note = ui.result || brushHint(ui, s);
       return note ? `<span class="god-status">${note}</span>` : '';
     })()}
+    ${knobRow(ui)}
   `;
 }
 

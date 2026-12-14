@@ -6241,6 +6241,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     detail: '',
     query: '',
     quick: false,
+    latitude: 0,
   });
   const text = bar.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(text.includes('3×2'), `要写选区尺寸：${text.slice(0, 120)}`);
@@ -6250,6 +6251,17 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     assert.ok(bar.includes(`data-act="${act}"`), `批量按钮缺了 ${act}`);
   }
   assert.ok(text.includes('删兵（4）'), '删兵按钮上要带数量——点之前就知道会动到几个');
+  /*
+   * 测试旋钮（2026-12-14）：纬度 / 手数。
+   *
+   * 这两个是沙盒里观察天气的工具——天气全挂在纬度上，不能原地换纬度的话，
+   * 想试一张赤道图只能重开新局碰运气。所以"按钮在不在"要钉住。
+   */
+  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
+    assert.ok(bar.includes(`data-act="${act}"`), `测试旋钮缺了 ${act}`);
+  }
+  assert.ok(text.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
+  assert.ok(text.includes(`手数 ${st.turn}`), '要把当前手数写出来');
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({
@@ -6272,6 +6284,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     detail: '',
     query: '',
     quick: false,
+    latitude: 0,
   });
   assert.equal(bare.includes('god-batch-del'), false, '没选区就不该有批量按钮');
 });
@@ -6311,6 +6324,7 @@ check('沙盒货架也能按扩展包切一刀', () => {
       detail: '',
       query: '',
       quick: false,
+      latitude: 0,
     });
   const picks = (html: string) => (html.match(/data-act="god-pick"/g) ?? []).length;
 
