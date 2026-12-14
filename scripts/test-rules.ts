@@ -4616,9 +4616,10 @@ test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默
    * 2026-12-14 加（G2）。
    *
    * 上帝模式的能力从 `godMode: boolean` 拆进了 `config.god` 对象：
-   * 无胜负 / 装拆免费 / 关雾 / 摆兵……现在核心读 `config.god.*`。
+   * 装拆免费 / 关雾 / 摆兵……现在核心读 `config.god.*`（不判胜负仍读
+   * `godMode`——那是模式的定义，不是可选能力）。
    * 老存档里只有 `godMode: true`，**必须补上默认能力组**——不补的话
-   * 它读进来是"门面在、能力全没"：上帝模式会开始判胜负、装甲断电。
+   * 它读进来是"门面在、能力全没"：上帝模式会装甲断电、雾又回来。
    *
    * 其它形状不许动：非上帝模式不补、已有 `god` 不覆盖（新档为准）。
    */
@@ -4630,7 +4631,6 @@ test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默
   assert.equal(out!.state.config.godMode, true, '门面还在');
   const g = out!.state.config.god;
   assert.ok(g, '要补出 config.god');
-  assert.equal(g!.noWin, true, '不判胜负要补上');
   assert.equal(g!.freeMount, true, '装拆免费要补上');
   assert.equal(g!.fogView, 'off', '关雾要补上');
   assert.equal(g!.place, true, '摆兵摆城要补上');
@@ -4646,9 +4646,9 @@ test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默
   assert.equal(pout!.state.config.god, undefined, '普通对局不该多出 god');
 
   // ④ 已有 god 的新档：以它为准，不被默认组覆盖
-  const custom = fresh({ godMode: true, god: { noWin: false, fogView: 'A' } });
+  const custom = fresh({ godMode: true, god: { freeMount: false, fogView: 'A' } });
   const cout = migrateToLatest({ ...custom, version: 12 } as GameState);
-  assert.equal(cout!.state.config.god!.noWin, false, '已有的 god 不能被覆盖');
+  assert.equal(cout!.state.config.god!.freeMount, false, '已有的 god 不能被覆盖');
   assert.equal(cout!.state.config.god!.fogView, 'A', '已有的 fogView 不能被覆盖');
 });
 

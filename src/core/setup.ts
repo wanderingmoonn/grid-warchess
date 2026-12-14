@@ -79,19 +79,19 @@ export function clampBoardSize(n: unknown): number {
 /**
  * 上帝模式能力的默认组（2026-12-14，G2）。
  *
- * 就是上帝模式**一直以来的样子**：能摆兵摆城、不判胜负、装拆免费、
- * 关雾看全图、有测试旋钮。`godMode: true` 建局时若 `config.god` 没写，
+ * 就是上帝模式**一直以来的样子**：能摆兵摆城、装拆免费、关雾看全图、
+ * 有测试旋钮。`godMode: true` 建局时若 `config.god` 没写，
  * 就用这一组——老行为 100% 等价。
  *
  * 想单开一项（比如"不关雾"）就把对应字段改成别的值。
+ *
+ * **不判胜负**不在这里：上帝模式本来就不判（读 `godMode`）。
  */
 export const DEFAULT_GOD_ABILITIES: GodAbilities = {
   place: true,
-  noWin: true,
   freeMount: true,
   fogView: 'off',
   knob: true,
-  aiTakeOver: true,
 };
 
 export const DEFAULT_CONFIG: MatchConfig = {

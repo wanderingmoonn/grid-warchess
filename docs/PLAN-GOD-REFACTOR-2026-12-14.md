@@ -33,8 +33,8 @@
 |---|---|---|---|---|
 | **G0** | **现状盘点** | 把 75 处 `godMode` 判断分类：哪些是"能力"、哪些是"两套实现必须合并"、哪些是"必须保留的模式级语义" | 每一处 `godMode` 都有归属（能力项 / 合并项 / 保留项），写在 §2 | ✅ **完成**（见 §2；2026-12-14） |
 | **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | ✅ **完成**（2026-12-14 晚；见 §0.1） |
-| **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.noWin` / `god.freeMount` / `god.fogView` / `god.knob` / `god.aiTakeOver`；`godMode` 只保留"以开关模式开局"的门面 | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | ✅ **完成**（2026-12-14 晚；见 §0.2） |
-| **G3** | **核心豁免搬进开关** | `rules.ts` 的 6 处 `godMode` 豁免、`query.ts:366`、`armor.ts:847` 改成读对应开关（`godNoWin` / `godFreeMount` / `godSeeSide` …） | rules 测试 1271 绿；上帝模式默认开关 = 旧行为的 100% 等价 | 未开始 |
+| **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.freeMount` / `god.fogView` / `god.knob`；`godMode` 只保留"以开关模式开局"的门面。**没有 `noWin`**（不判胜负是模式定义）**没有 `aiTakeOver`**（AI 代打是动作） | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | ✅ **完成**（2026-12-14 晚；见 §0.2） |
+| **G3** | **核心豁免搬进开关** | `rules.ts` 的 `doMount`/`doUnmount`、`query.ts:366`、`armor.ts:847` 改成读 `config.god.*`（`freeMount` / `fogView`）；**不判胜负那 3 处仍读 `godMode`**（模式定义） | rules 测试 1272 绿；上帝模式默认开关 = 旧行为的 100% 等价 | 未开始 |
 | **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | 未开始 |
 | **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | 未开始 |
 | **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | 未开始 |
@@ -92,11 +92,15 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 
 | 文件 | 改动 |
 |---|---|
-| `src/core/types.ts` | 新增 **`GodAbilities`**（`place` / `noWin` / `freeMount` / `fogView` / `knob` / `aiTakeOver`）；`MatchConfig` 加 **`god?: GodAbilities`**。`godMode?: boolean` 保留为"门面" |
+| `src/core/types.ts` | 新增 **`GodAbilities`**（`place` / `freeMount` / `fogView` / `knob`）；`MatchConfig` 加 **`god?: GodAbilities`**。`godMode?: boolean` 保留为"门面" |
 | `src/core/setup.ts` | 新增 **`DEFAULT_GOD_ABILITIES`**（全 `true` / `fogView:'off'`，就是上帝模式一直以来的样子）；`createMatch` 在 `godMode:true` 时写 `god = { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) }`；非上帝模式不写 `god` |
 | `src/core/save-migrate.ts` | 新增 **`fillGodAbilities(s)`**；**`CURRENT_VERSION` 12 → 13**；迁移表加 v12→v13：`godMode:true` 且没 `god` → 补 `DEFAULT_GOD_ABILITIES`（幂等；已有 `god` 不覆盖；非上帝模式不补） |
 | `docs/SAVE-COMPAT.md` | 版本链补 M12 / M13 两行 |
 | `scripts/test-rules.ts` | 新增测试 `v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默认能力组`（幂等 / 非上帝不补 / 已有不覆盖） |
+
+**用户 19:51 去掉了两个字段**（第一版多拆了）：
+- ~~`noWin`~~ —— 不判胜负/不判出局/不撤兵是**上帝模式的定义**，不是可选能力（`checkWinner` 等读 `godMode`）；
+- ~~`aiTakeOver`~~ —— 上帝模式**没有"对面"**；「让 AI 走一回合 / 打到全灭」是**动作**（`godPlay`/`godRunning` 会话态），不是配置。
 
 **为什么升了版本号**：按 SAVE-COMPAT 规矩"形状变了才 +1"——`config.god` 是新字段（形状变了），
 和 M9 加 `writtenBy` 同一个道理。文档 §4 原来写"版本不变"是错的，已按实际（+1）改。
@@ -134,11 +138,11 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 
 | 行 | 现在做的事 | 归属 |
 |---|---|---|
-| 982 `isEliminated` | 上帝模式永不判出局 | **能力项 `godNoWin`** |
-| 4650 `checkWinner` | 上帝模式不判胜 | **能力项 `godNoWin`** |
+| 982 `isEliminated` | 上帝模式永不判出局 | **保留项**（读 `godMode`；用户 19:51：模式定义，不是开关） |
+| 4650 `checkWinner` | 上帝模式不判胜 | **保留项**（读 `godMode`） |
 | 6281 `doMount` | 装模块免费 | **能力项 `godFreeMount`** |
 | 6285 `doUnmount` | 拆模块免费 | **能力项 `godFreeMount`** |
-| 8871 `retireLostSeat` | 不撤兵 | **能力项 `godNoWin`** |
+| 8871 `retireLostSeat` | 不撤兵 | **保留项**（读 `godMode`） |
 | 9405 `canSeeTile` 的扩展层 | 上帝模式跳过扩展 `extraVision` 钩子（因为 `query.ts:366` 已经直接返回 true，走不到这里；这个 `return false` 是"别问扩展了"） | **能力项 `godSeeSide`**（"全图"时连扩展视野都不用问；G7 落地时和 `query.ts:366` 一起改） |
 
 ### 2.2 核心其它层
@@ -209,8 +213,6 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 export interface GodAbilities {
   /** 摆兵/摆城/刷地形/橡皮（＝原来的沙盒笔刷） */
   place?: boolean;
-  /** 不判胜负、不判出局、不撤兵（＝原来 checkWinner/isEliminated/retireLostSeat 的豁免） */
-  noWin?: boolean;
   /** 装/拆装甲免费、装甲不断电（＝原来 doMount/doUnmount/armor.ts 的豁免） */
   freeMount?: boolean;
   /**
@@ -220,19 +222,22 @@ export interface GodAbilities {
   fogView?: 'off' | PlayerId;
   /** 改纬度/手数/换种子（测试旋钮） */
   knob?: boolean;
-  /** 结束回合后由 AI 替**对面**走（godAfterTurn / runGodFight） */
-  aiTakeOver?: boolean;
 }
 ```
+
+**哪些东西不在这里**（用户 2026-12-14 19:51 指出）：
+
+- **不判胜负 / 不判出局 / 不撤兵** → 这是上帝模式的定义，不是可选能力。关掉了那就不是上帝模式了。
+  `checkWinner` / `isEliminated` / `retireLostSeat` 读 `godMode` 本身。
+- **「让 AI 走一回合」/「让 AI 打到全灭」** → 上帝模式**没有"对面"**（两边都是上帝），
+  这是**一次性动作**（工具栏按钮 + 会话态 `godPlay` / `godRunning`），不是配置字段。
 
 **注意**：`godMode: true` 仍然存在，含义收窄为"这局是上帝模式"的门面；
 `god` 对象存在时以它为准（缺字段走老行为，见 §4）。
 
-**命名对照**（文档里两个写法都指同一件事，统一起来）：
-- §2 表里写的 `godNoWin` / `godFreeMount` / `godSeeSide` / `godNoFog` 是**语义名**；
-- §3 接口里的字段是 `noWin` / `freeMount` / `fogView`（"关雾" 和 "看哪一方" 合并成
-  一个 `fogView`：`'off'` = 关雾全图、`'A'` = 看 A 的这一方）。
-- `godPlace` → `place`，`godKnob` → `knob`，`godAiTakeOver` → `aiTakeOver`。
+**命名对照**：§2 表里的语义名 → 实际字段：`godFreeMount` → `freeMount`，
+`godSeeSide` / `godNoFog` → `fogView`（"关雾"和"看哪一方"合并），`godPlace` → `place`，
+`godKnob` → `knob`。**`godNoWin` 不进开关**（读 `godMode`）。
 
 **`me()` 的新语义**（G1）：
 
@@ -256,7 +261,7 @@ function me(): PlayerId | null {
 旧档是 `config.godMode === true`，新档是 `config.god = {...}`。迁移只做一件事：
 
 ```
-godMode:true 且没有 config.god  →  config.god = { place:true, noWin:true, freeMount:true, fogView:'off', ... }
+godMode:true 且没有 config.god  →  config.god = { place:true, freeMount:true, fogView:'off', knob:true }
 ```
 
 这样**老档读进来 = 现在的行为**，一个字段都不用自己认。
@@ -311,9 +316,10 @@ const context = state.winner ? 'winner'
 
 ### G3 — 核心豁免搬进开关
 
-- 改：`rules.ts` 6 处、`query.ts:366`、`armor.ts:847`
-- 每条改成 `if (s.config.god?.noWin === true)` 之类；**`godMode` 本身不再被读**
-- 验收：`test:rules` 1271 绿。
+- 改：`rules.ts`（`doMount` 6281 / `doUnmount` 6285 → `freeMount`；`canSeeTile` 9405 → `fogView`）、`query.ts:366` → `fogView`、`armor.ts:847` → `freeMount`
+- **不判胜负那 3 处（`isEliminated` 982 / `checkWinner` 4650 / `retireLostSeat` 8871）仍读 `godMode`**——
+  用户 19:51：那是上帝模式的定义，不是开关
+- 验收：`test:rules` 1272 绿。
 
 ### G4 — 侧栏 = 普通面板 + 货架标签页
 
@@ -331,9 +337,9 @@ const context = state.winner ? 'winner'
 
 ### G6 — 结束回合 + AI 代打
 
-- 改：`main.ts:3604` `if (godMode) godAfterTurn()` → `if (god?.aiTakeOver) godAfterTurn()`；
-  否则走普通 END_TURN（= 翻行动方）
-- 验收：不开 `aiTakeOver` 时，上帝模式结束回合 = 普通翻方。
+- **不是开关**（用户 19:51）：上帝模式没有"对面"。`if (godMode) godAfterTurn()` 是
+  会话态 `godPlay`（`'me'`/`'both'`）+ AI 代打动作（`godAfterTurn` / `runGodFight`），保持原样。
+- 这一项实际只剩：**`god.play === 'both'` 时 END_TURN = 普通翻方**（现状即如此）；`'me'` 时才叫 AI。
 
 ### G7 — 看雾
 
@@ -354,7 +360,7 @@ const context = state.winner ? 'winner'
 - **不给 dock 三按钮写上帝模式分支**——G4 做完它们自然恢复（§5）。
 - **不删 `onGodClick`**——它的"落子"那一半是新能力，要保留；只是"空手走子"那一半归普通路径。
 - **不改 `godBarHtml` 的能力按钮**（交给 AI · 一回合 / 接管 · 打到全灭）——保留，只把
-  它们挂的开关（`aiTakeOver`）接对。
+  不改成配置字段（AI 代打是动作）。
 - **不在 G1 之前加新能力**——`me()` 的语义是所有能力的地基。
 
 ---

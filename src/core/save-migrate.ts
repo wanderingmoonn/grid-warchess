@@ -267,9 +267,10 @@ export function mergeAiFocus(s: GameState): boolean {
 /**
  * 上帝模式老存档：`config.godMode === true` 但没有 `config.god` → 补上默认能力组。
  *
- * 为什么必须补：2026-12-14（G2）之后核心读的是 `config.god.*`（`noWin` /
- * `freeMount` / `fogView` …），不再读 `godMode`。老存档里只有 `godMode: true`，
- * 不补的话它读进来是"门面在、能力全没"——上帝模式里会开始判胜负、装甲断电。
+ * 为什么必须补：2026-12-14（G2）之后可选能力读的是 `config.god.*`（`freeMount` /
+ * `fogView` / `place` …），不再读 `godMode`。老存档里只有 `godMode: true`，
+ * 不补的话它读进来是"门面在、能力全没"——上帝模式里会装甲断电、雾又回来。
+ * （不判胜负不在这里：那是上帝模式的定义，读 `godMode`，仍是 true。）
  *
  * 只处理"门面在、能力缺"这一种形状：
  *   · 非上帝模式 → 不动；
