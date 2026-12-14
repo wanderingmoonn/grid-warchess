@@ -31,7 +31,7 @@
 import { earthW, tileAtOn } from '../core/query.ts';
 import { EARTH } from '../core/board.ts';
 import { effectHandlerOf, implOf } from '../core/skill-decl.ts';
-import { unitAtOn } from '../core/rules.ts';
+import { canStandAt } from '../core/rules.ts';
 import {
   attackableTargets,
   blockedFor,
@@ -321,7 +321,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
           const y = ferry.y + dy;
           if (!tileAtOn(s, EARTH, x, y)) continue;
           if (distance(ferry, { x, y }) !== 1) continue;
-          if (unitAtOn(s, EARTH, x, y)) continue;
+          if (!canStandAt(s, x, y, cargo.type, { moving: cargo }, EARTH)) continue;
           if (blockedFor(s, x, y, cargo)) continue;
           out.push({ type: 'UNLOAD', unitId: ferry.id, cargoId: cargo.id, x, y });
         }

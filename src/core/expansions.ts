@@ -1740,7 +1740,7 @@ export const VETERAN_CITY_HEAL = 0.08;
  */
 export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   if (!def) return false;
-  if (def.layer === 'air' || def.flight === true) return false;
+  if ((def.layer && def.layer !== 'ground') || def.flight === true) return false;
   if ((def.abilities ?? []).includes('fly-over')) return false;
   return def.domain !== 'water';
 }
@@ -1924,7 +1924,7 @@ export const EXPANSIONS: Expansion[] = [
           if (near.id === victim.id) continue;
           // 空中单位飞在上面：地面塌下去，砸不到它们。
           // 判据用 layer === 'air'，和自爆、区域防空同一个口径。
-          if (state.unitTypes[near.type]?.layer === 'air') continue;
+          if ((near.layer ?? state.unitTypes[near.type]?.layer) === 'air') continue;
           // 挨着的那一方也可能是 2×2：身体有一格压在环上就算挨着
           const ns = spanOf(near.type);
           let touches = false;
@@ -2346,6 +2346,20 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
   return EXPANSIONS.filter((e) => typeof e.unlockEra === 'number' && !on.has(e.id)).map(
     (e) => e.name,
   );
+}
+
+/** 建局、开局面板和关卡卡片共用。包级前置与单个兵种的 requiresPack 都要满足。 */
+export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
+  const live = enabledExpansionIds(expansionIds);
+  const out: Record<string, UnitTypeDef> = {};
+  for (const id of expansionIds) {
+    if (!live.has(id)) continue;
+    for (const u of expansionById(id)?.units ?? []) {
+      if (u.requiresPack && !live.has(u.requiresPack)) continue;
+      out[u.id] = { ...u };
+    }
+  }
+  return out;
 }
 
 /**

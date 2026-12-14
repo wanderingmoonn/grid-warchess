@@ -1,5 +1,5 @@
 import { earthW, earthTiles, inBoundsOn } from './query.ts';
-import { EARTH } from './board.ts';
+import { boardIdOf, EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
 /**
  * 「装甲与装配」的数据表与工具（时代 7）。
@@ -16,7 +16,7 @@ import { surfaceTerrain } from "./bridges.ts";
  *      30/70 折算；模块不走造价钩子，纯金币。
  */
 
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import type { GameState, PlayerId, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { godFreeMount } from './types.ts';
 import type { AuraSpec } from './ability-hooks.ts';
 import { navigable, passable } from './config.ts';
@@ -650,7 +650,7 @@ export function modulesOf(u: Unit): string[] {
 export function fitsFrame(u: Unit, def: UnitTypeDef, m: ModuleDef): boolean {
   if (m.frames && !m.frames.includes(def.id)) return false;
   if (m.excludeFrames && m.excludeFrames.includes(def.id)) return false;
-  if (m.groundOnly && def.layer === 'air') return false;
+  if (m.groundOnly && (def.flight || (def.layer && def.layer !== 'ground'))) return false;
   if (m.airOnly && def.layer !== 'air') return false;
   const cap = def.slots?.[m.slot] ?? 0;
   if (cap <= 0) return false;
@@ -1289,8 +1289,12 @@ function around(u: { x: number; y: number }): { x: number; y: number }[] {
   return out;
 }
 
-function isAirDef(def: UnitTypeDef | undefined): boolean {
-  return def?.layer === 'air' || def?.flight === true;
+// armor 是扩展注册的底层依赖，不能反向导入 rules。
+function deviceLayer(s: GameState, u: Unit): UnitLayer {
+  if (u.layer) return u.layer;
+  const def = s.unitTypes[u.type];
+  if (hasHoverModule(s, u) || def?.flight || def?.abilities?.includes('fly-over')) return 'air';
+  return def?.layer ?? 'ground';
 }
 
 /**
@@ -1308,7 +1312,8 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   const tile = earthTiles(s)[y * earthW(s) + x];
   if (!tile) return false;
   const def = s.unitTypes[mover.type];
-  const air = isAirDef(def);
+  const layer = deviceLayer(s, mover);
+  const air = layer === 'air';
   if (!air) {
     if (def?.domain === 'water') {
       if (!navigable(tile.terrain)) return false;
@@ -1317,7 +1322,7 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   for (const other of s.units) {
     if (other.id === mover.id || other.hp <= 0) continue;
     const od = s.unitTypes[other.type];
-    if (isAirDef(od) !== air) continue; // 不同层不互相挡
+    if (boardIdOf(other) !== boardIdOf(mover) || deviceLayer(s, other) !== layer) continue; // 不同层不互相挡
     const n = od?.footprint === 2 ? 2 : 1;
     if (x >= other.x && x < other.x + n && y >= other.y && y < other.y + n) return false;
   }
@@ -1347,7 +1352,7 @@ function spawnDrones(s: GameState, u: Unit, type: string, want: number): number 
   const alive = s.units.filter((d) => d.owner === u.owner && d.type === type && d.hp > 0).length;
   const room = Math.max(0, DRONE_CAP - alive);
   if (room === 0) return 0;
-  const hostAir = isAirDef(s.unitTypes[u.type]);
+  const hostAir = deviceLayer(s, u) === 'air';
   let n = 0;
   for (const sp of around(u)) {
     if (n >= Math.min(want, room)) break;
@@ -1497,7 +1502,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
 /** 无人机是空中单位：地面素体放出来时，得避开同一格里已经停着的空中单位 */
 function blockedByAirOnly(s: GameState, x: number, y: number): boolean {
   return s.units.some(
-    (d) => d.hp > 0 && d.x === x && d.y === y && isAirDef(s.unitTypes[d.type]),
+    (d) => d.hp > 0 && d.x === x && d.y === y && deviceLayer(s, d) === 'air',
   );
 }
 

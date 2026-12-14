@@ -1,4 +1,5 @@
-import { layUnitBridge, migrateBridges, stampBuiltDeck, surfaceTerrain } from './bridges.ts';
+import { migrateBridges, surfaceTerrain } from './bridges.ts';
+import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
  *
@@ -15,6 +16,7 @@ import {
   enabledExpansionIds,
   eraCeilingFor,
   expansionById,
+  expansionUnitsFor,
   normalizeExpansionIds,
 } from './expansions.ts';
 import { createDraft } from './draft.ts';
@@ -22,13 +24,17 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { evolutionsFrom } from './musou/rules.ts';
+import { addGeneralSpecialists } from './musou/general.ts';
 import {
   activeChallengesOf,
   applyChallengeUnitBuff,
   challengeEnemyBuffs,
   challengeUnitRemovals,
   challengePlayerLimits,
+  challengeOpeningGold,
   isPlayerSeatInChallenge,
+  supportsLevelChallenges,
 } from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { applyVariantToSeat } from './unit-variant.ts';
@@ -177,29 +183,7 @@ export function normalizePlayerNames(s: GameState): boolean {
   return touched;
 }
 
-/**
- * 这组扩展一共带来哪些兵种。
- *
- * 抽成独立函数是因为现在有**两处**要问这个问题，而它们必须给出同一个答案：
- *   · createMatch——决定这一局的 `state.unitTypes` 里有什么；
- *   · 开局面板的兵种池弹层——决定列表里该出现哪些格子。
- * 两边各写一遍的话，面板上勾着的船在进局后"造不出来"只是时间问题。
- *
- * 前置两条都要查：包级 `enabledExpansionIds`（前置包没开就不算），
- * 以及单位级 `requiresPack`（圣剑勇者要「信息化」那套才成立）。
- */
-export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
-  const live = enabledExpansionIds(expansionIds);
-  const out: Record<string, UnitTypeDef> = {};
-  for (const id of expansionIds) {
-    if (!live.has(id)) continue;
-    for (const u of expansionById(id)?.units ?? []) {
-      if (u.requiresPack && !live.has(u.requiresPack)) continue;
-      out[u.id] = { ...u };
-    }
-  }
-  return out;
-}
+export { expansionUnitsFor };
 
 export function createMatch(
   config: MatchConfig,
@@ -219,6 +203,11 @@ export function createMatch(
    */
   const checkedLevel = config.level ? validateLevel(config.level) : null;
   const level = checkedLevel && checkedLevel.ok ? checkedLevel.level : null;
+  // 只给新开局的关卡副本确定路线，读档不会经过建局，也不改编辑器里的原稿。
+  if (level?.musou) {
+    level.musou.evolution ??= 'general-v1';
+    level.musou.revive ??= !level.musou.allowProduce;
+  }
   /*
    * 关卡校验没过 → 这一局会**静默**按随机地图开。
    *
@@ -439,18 +428,7 @@ export function createMatch(
    * 拒绝整张图：图本身没毛病，是这一局的城更大。
    */
   const fixedMap = fixed && fixed.ok ? fixed.map : null;
-  /*
-   * 把城位夹进地图内。
-   *
-   * ⚠️ **必须把 `era` 一起带过去**（2026-12-08）。这个函数原来只返回 `{x,y}`，
-   * 于是 `MapPoint.era` 在这里被悄悄丢掉——3-3 的"两座敌城一个时代 3
-   * 一个时代 2"写了也不生效，两座都是 3，而且不报错。
-   */
-  const clampCityInto = (c: MapPoint): MapPoint => ({
-    x: Math.max(0, Math.min(Math.max(0, (fixedMap?.w ?? 0) - citySize), c.x)),
-    y: Math.max(0, Math.min(Math.max(0, (fixedMap?.h ?? 0) - citySize), c.y)),
-    ...(c.era !== undefined ? { era: c.era } : {}),
-  });
+  const fitCity = (point: MapPoint) => fixedMap ? clampCityInto(point, fixedMap, citySize) : point;
   /*
    * 多席位能不能用这张固定地图。
    *
@@ -465,7 +443,7 @@ export function createMatch(
    * 手绘图以前只有 A/B 两个城位，所以三家局也必须靠关卡补 C；
    * 现在地图文件里可以直接写 `cities: { C: [...], E: [...] }`。
    */
-  const extraCities: Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> = {
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {
     ...(fixedMap?.cities ?? {}),
     ...(level?.seats?.cities ?? {}),
   };
@@ -484,13 +462,11 @@ export function createMatch(
       .every(
         (p) => citylessSeats.includes(p) || (extraCities[p as ExtraSeat]?.length ?? 0) > 0,
       );
-  /* 第三四席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
-  /* 第 3~6 席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
-  const clampExtraCities = (): Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> => {
-    const out: Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> = {};
+  const clampExtraCities = (): Partial<Record<ExtraSeat, MapPoint[]>> => {
+    const out: Partial<Record<ExtraSeat, MapPoint[]>> = {};
     for (const seat of ['C', 'D', 'E', 'F'] as const) {
       const list = extraCities[seat];
-      if (list) out[seat] = list.map(clampCityInto);
+      if (list) out[seat] = list.map(fitCity);
     }
     return out;
   };
@@ -499,8 +475,8 @@ export function createMatch(
     fixedMap && multiOk
       ? layoutFromRows(
           fixedMap.rows,
-          fixedMap.citiesA.map(clampCityInto),
-          fixedMap.citiesB.map(clampCityInto),
+          fixedMap.citiesA.map(fitCity),
+          fixedMap.citiesB.map(fitCity),
           spawnPool,
           citySize,
           clampExtraCities(),
@@ -596,6 +572,7 @@ export function createMatch(
     if (unitTypes[id]) continue;
     unitTypes[id] = { ...def, builds: def.builds ? [...def.builds] : undefined };
   }
+  if (level?.musou?.evolution === 'general-v1') addGeneralSpecialists(unitTypes);
 
   // ---- 城市 ----
   const cities: City[] = [];
@@ -610,41 +587,17 @@ export function createMatch(
    * 一句改过的 config 就能把"1 个兵守住 20 次行动"变成"开着坦克守"。
    * 所以规则层必须再认一次，和固定地图、扩展规则同一个口径。
    */
-  const startEra = Math.max(
-    1,
-    Math.min(eraCeilingFor(expansionIds), level?.setup?.startEra ?? config.startEra),
-  );
+  const eraCeiling = eraCeilingFor(expansionIds);
+  const startEra = Math.max(1, Math.min(eraCeiling, level?.setup?.startEra ?? config.startEra));
 
-  /*
-   * `eraOverride`：**这一座城**自己的时代（2026-12-08）。
-   *
-   * 来源是地图里的 `citiesA/citiesB[].era`。优先级：
-   *   `MapPoint.era`  >  `seats.cityEra[owner]`  >  `setup.startEra`
-   * 越具体的越优先——同一张图上两座城时代不同是可以的（3-3 就是这么用的）。
-   */
-  const placeCity = (owner: PlayerId, left: number, top: number, eraOverride?: number) => {
-    const id = `c${citySeq++}`;
-    /*
-     * 这一座城自己的时代。
-     *
-     * 城的 `era` 本来就是逐城独立（收入、可造兵种、升级都读它），建局时统一写
-     * `startEra` 只是"没人给它别的值"。关卡可以让某一席晚点上班、带着高一级的城进城
-     * （`seats.cityEra`）——它进来那一刻就是铁器的城，不用先攒钱升。
-     */
-    const cityEra = Math.max(
-      1,
-      Math.min(
-        eraCeilingFor(expansionIds),
-        eraOverride ?? level?.seats?.cityEra?.[owner] ?? startEra,
-      ),
-    );
+  const placeCity = (owner: PlayerId, point: MapPoint) => {
     cities.push(placeCityUnit({ w, tiles }, {
-      id,
-      x: left,
-      y: top,
+      id: `c${citySeq++}`,
+      x: point.x,
+      y: point.y,
       size: citySize,
       owner,
-      era: cityEra,
+      era: deployedCityEra(point, level?.seats?.cityEra?.[owner], startEra, eraCeiling),
     }));
   };
 
@@ -697,9 +650,8 @@ export function createMatch(
     B: layout.citiesB,
     C: layout.citiesC ?? [],
     D: layout.citiesD ?? [],
-    // 随机生成器只摆 2~4 家；第 5/6 席的城位一律由关卡/手绘地图给（见 extraCities）
-    E: extraCities.E ?? [],
-    F: extraCities.F ?? [],
+    E: layout.citiesE ?? [],
+    F: layout.citiesF ?? [],
   };
   const layoutSpawns: Record<PlayerId, SpawnDef[]> = {
     A: layout.spawnsA,
@@ -730,28 +682,18 @@ export function createMatch(
     if (hiddenSeatList.includes(p)) continue;
     // 无城席位：本来就不该有城，直接跳过
     if (citylessList.includes(p)) continue;
-    for (const c of layoutCities[p]) placeCity(p, c.x, c.y, c.era);
+    for (const c of layoutCities[p]) placeCity(p, c);
   }
 
   // ---- 单位 ----
   const units: Unit[] = [];
-  let unitSeq = 1;
+  const initialUnitIds = { nextUnitSeq: 1 };
   const pushUnit = (owner: PlayerId, type: string, x: number, y: number) => {
     const def = unitTypes[type] ?? Object.values(unitTypes)[0];
     if (!def) throw new Error('没有可用兵种');
     // 兜底：万一候选池里只剩水军（玩家把陆军全禁了），也不能把船摆上岸
     if (def.domain === 'water') return;
-    units.push({
-      id: `u${unitSeq++}`,
-      type: def.id,
-      owner,
-      x,
-      y,
-      hp: def.maxHp,
-      kills: 0,
-      moved: false,
-      acted: false,
-    });
+    units.push(makeDeployedUnit(initialUnitIds, owner, def, { x, y }));
   };
 
   /*
@@ -808,6 +750,7 @@ export function createMatch(
     writtenBy: BUILD_VERSION,
     seed,
     config: {
+      ...(config.extractZoneId ? { extractZoneId: config.extractZoneId } : {}),
       facilityRules: config.facilityRules ?? 'neutral',
       size: clampBoardSize(config.size),
       startEra,
@@ -959,7 +902,7 @@ export function createMatch(
        * 普通对局**，玩家只会觉得"这关怎么什么都没有"。
        */
       ...(checkedLevel && checkedLevel.ok ? { level: checkedLevel.level } : {}),
-      ...(checkedLevel && checkedLevel.ok && config.levelChallenges?.length
+      ...(level && supportsLevelChallenges(level) && config.levelChallenges?.length
         ? { levelChallenges: [...new Set(config.levelChallenges)] }
         : {}),
     },
@@ -981,7 +924,7 @@ export function createMatch(
       E: { id: 'E', name: DEFAULT_PLAYER_NAMES.E, gold: goldOf('E') },
       F: { id: 'F', name: DEFAULT_PLAYER_NAMES.F, gold: goldOf('F') },
     },
-    nextUnitSeq: unitSeq,
+    nextUnitSeq: initialUnitIds.nextUnitSeq,
     // 雾的初始档（state.fog）。
     //
     // 上帝模式过去一律关雾（`godMode` → fog=false）。2026-12-14（G3）改成
@@ -1053,6 +996,7 @@ export function createMatch(
    *   · 这一格站不住（作者把兵写到水里、山里、或者跟城/别的兵叠上了）。
    * 静默跳过是最糟的选择——作者会以为"我明明写了"而查不出原因，所以战报里必须有一句。
    */
+  const deployedBridges: Unit[] = [];
   for (const p of seats) {
     // 未登场：它的兵要等 `deploy` 事件那一刻才出现（见 rules.ts 的 deploySeat）
     if (hiddenSeatList.includes(p)) continue;
@@ -1075,7 +1019,7 @@ export function createMatch(
        * 判据跟着 `built` 走：**只有明说"这是成品桥"的那一刻才放行**，
        * 别的场合它们照样不能站水——不然普通摆兵也能把桥塞进河里。
        */
-      if (!canStandAt(state, d.x, d.y, d.type, d.built ? { bridging: true } : {})) {
+      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built })) {
         state.log.push({
           turn: 1,
           player: p,
@@ -1083,90 +1027,21 @@ export function createMatch(
         });
         continue;
       }
-      state.units.push({
-        id: `u${state.nextUnitSeq++}`,
-        type: def.id,
-        owner: p,
-        x: d.x,
-        y: d.y,
-        hp: def.maxHp,
-        kills: 0,
-        moved: false,
-        acted: false,
-        /*
-         * `built: true` = 开局就是**成品**，不是工地（2026-12-07）。
-         *
-         * 桥这个兵种本身没有 `buildNeed`（不是工地），但它**站在水上**这件事
-         * 需要一个"已经架好了"的状态来表达——见下面部署完之后的
-         * `layUnitBridge` + `settleCompletedBridges` 那一段。
-         *
-         * 这里清掉 `buildLeft` 是给**将来**带建造回合的建筑用的：
-         * 那些兵种如果也想开局就在，写 `built: true` 就能跳过工期。
-         * 现在只对桥有意义。
-         */
-        ...(d.built ? { buildLeft: 0, buildDone: 0, buildNeed: 0 } : {}),
-        /*
-         * 单个兵的 AI 覆盖（2026-12-06）。
-         *
-         * 塞进 `custom` 而不是加一个 `Unit.aiProfile`：`custom` 是引擎
-         * "只存不读"的口袋，加具名字段等于核心开始认识"AI"这个概念。
-         * 读它的地方只有 `unit-ai.ts` 的 `unitAiOf`。
-         */
-        ...(d.aiProfile
-          ? { custom: { ...(d as { custom?: Record<string, unknown> }).custom, unitAiProfile: d.aiProfile, unitAiAutonomy: d.aiAutonomy } }
-          : {}),
-      });
+      const unit = makeDeployedUnit(state, p, def, d);
+      state.units.push(unit);
+      if (d.built && def.bridges) deployedBridges.push(unit);
     }
   }
 
-  /*
-   * ── 关卡部署的桥：只**铺桥面**，不落定（2026-12-07，用户定的）──────────
-   *
-   * 用户原话：「这个操作可以生成不可破坏的地形桥，也可以走建造流程造某一个
-   * 阵营的单位桥，这个单位桥会附带把脚下的格子变成地形桥，但是此时这种桥
-   * 是能拆的。现在的状态就是造出一种能拆的地形桥，和玩家习惯不同，需要改。」
-   *
-   * ── 以前这里做错了什么 ──────────────────────────────────────────
-   *
-   * 上一版调了 `settleCompletedBridges`，它会把桥单位**从 `units` 里移走**，
-   * 只在格子上留一条 `{ source: 'built', id, hp }` 记录。
-   * 结果桥变成"一格贴着标签的水"——**看不见、点不到、也不知道是谁的**。
-   * 玩家习惯的桥是"那儿站着一座桥"，不是"那一格有个隐形的血条"。
-   *
-   * ── 现在只铺面，单位留着 ────────────────────────────────────────
-   *
-   * `layUnitBridge` 做两件事：把格子铺成桥面（`source: 'unit'`）、
-   * 让这座桥归这个单位所有。单位仍然在 `units` 里，所以：
-   *   · **看得见**：棋盘上有一枚桥的棋子；
-   *   · **点得到**：点它出属性卡，显示谁造的、还剩多少耐久；
-   *   · **打得掉**：`bridgeSupportedBy` 认 `source: 'unit'`，
-   *     攻击它走 `bridgeCombatTarget` 那条路（需要 `source: 'built'`，
-   *     所以下面还要把这条 `unit` 记录升级成带耐久的形态——见 `asBuiltBridge`）；
-   *   · **能通行**：验过——兵既能站上桥格，也能穿过它到对岸。
-   *
-   * ⚠️ **别再调 `settleCompletedBridges`**。那一句就是"桥单位消失"的来源，
-   * 也是 2026-12-07 用户说"和玩家习惯不同"的那件事。
-   */
-  for (const p of seats) {
-    for (const d of levelDeploy[p] ?? []) {
-      if (!d.built) continue;
-      const u = state.units.find((x) => x.owner === p && x.x === d.x && x.y === d.y && x.type === d.type);
-      if (!u) continue;
-      layUnitBridge(state, u);
-      /*
-       * 再把它升级成"带耐久、能被攻击"的形态 —— **但单位留着**。
-       *
-       * 两种来源的区别（`bridges.ts` 写得死）：
-       *   · `source: 'unit'` —— 只"架在那里"，`bridgeCombatTarget` **不认**，打不掉；
-       *   · `source: 'built'` —— 有 id/hp/maxHp/armor，能被攻击。
-       * 而"单位消失"是 `settleCompletedBridges` 干的，**和这两者无关**。
-       *
-       * 所以要的是：格子记成 `built`（能打）+ 单位不删（看得见）。
-       * `stampBuiltDeck` 就是干这一件事的。
-       */
-      stampBuiltDeck(state, u);
-    }
+  if (level?.musou?.revive && !level.musou.allowProduce) {
+    const roster = state.units
+      .filter((u) => evolutionsFrom(state, u).length > 0)
+      .map((u) => ({ unitId: u.id, type: u.type }));
+    if (roster.length) (state.levelState ??= { fired: [] }).musouRoster = roster;
   }
+
+  // 等所有开局兵落位后再铺桥面，避免部署顺序改变其他单位的落点判定。
+  for (const unit of deployedBridges) finishDeployedBridge(state, unit);
 
   /*
    * 无城席位：开局先说一句。
@@ -1334,9 +1209,7 @@ export function createMatch(
     if (limits.forceFog) state.fog = true;
     for (const p of seats) {
       if (isPlayerSeatInChallenge(state, p)) {
-        if (limits.goldPct < 100) {
-          state.players[p].gold = Math.max(0, Math.floor((state.players[p].gold * limits.goldPct) / 100));
-        }
+        state.players[p].gold = challengeOpeningGold(state.players[p].gold, limits.goldPct);
       } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
         state.players[p].gold += enemyBuffs.goldBonus;
       }
@@ -1393,21 +1266,7 @@ export function createMatch(
             });
             continue;
           }
-          state.units.push({
-            id: `u${state.nextUnitSeq++}`,
-            type: def.id,
-            owner,
-            x: e.x,
-            y: e.y,
-            hp: def.maxHp,
-            kills: 0,
-            moved: false,
-            acted: false,
-            /* 和 `deploy` 同一个 `custom` 口袋：unit-ai.ts 的 unitAiOf 读它 */
-            ...(e.aiProfile
-              ? { custom: { unitAiProfile: e.aiProfile, unitAiAutonomy: e.aiAutonomy } }
-              : {}),
-          });
+          state.units.push(makeDeployedUnit(state, owner, def, e));
         }
       }
     }

@@ -447,7 +447,14 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
 export function finishDecode(s: GameState): GameState {
   // 顺序和原来 `loadMatch` 里手写的一致（改名 → 兵种表 → 扩展 id → 选卡池 → 摘兵种）
   normalizePlayerNames(s);
-  if (s.unitTypes) normalizeUnitTypes(s.unitTypes);
+  if (s.unitTypes) {
+    normalizeUnitTypes(s.unitTypes);
+    // 旧对局内嵌整份兵种表。补齐原版潜艇层级，保留自定义覆盖。
+    for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
+      const def = s.unitTypes[id];
+      if (def?.abilities?.includes('nv-submerge')) def.layer ??= 'underwater';
+    }
+  }
   if (Array.isArray(s.config?.expansionIds)) {
     s.config.expansionIds = normalizeExpansionIds(s.config.expansionIds);
   }

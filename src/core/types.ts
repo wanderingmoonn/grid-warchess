@@ -135,19 +135,20 @@ export const ELEMENT_NAME: Record<Element, string> = {
 export type UnitDomain = 'land' | 'water';
 
 /**
- * 移动层：地面还是空中。
+ * 移动层：地面（含水面）、空中或水下。
  *
  * 原版（青铜到现代）没有一个会飞的兵，但**规则层从一开始就得承认"天上还有一层"**：
  * 这件事没法后补——只要规则里假设了"一格一人"，后来再加飞行就得到处改判定
  * （占位、寻路、攻击距离、反击、渲染叠放），改一处漏一处。
  *
  * 所以层是类型上的第一等概念，不是某个兵种包的私货：
- *   · ground（缺省）—— 站地上，一格一个人
+ *   · ground（缺省）—— 地面部队与水面舰船
+ *   · underwater    —— 水下部队，与水面、空中分别占格
  *   · air           —— 飞行（2026-11-08 之前叫「掠空」），和地面**互不占格**，可以和地面单位叠在同一格
  *
  * 有了它，之后任何扩展想让"投石机抛射"“热气球侦察”进原版，都不用再改规则。
  */
-export type UnitLayer = 'ground' | 'air';
+export type UnitLayer = 'ground' | 'air' | 'underwater';
 
 /**
  * 技能的效果类型。
@@ -1042,6 +1043,7 @@ export type BoardUnit = Unit | City;
 export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
 
 export interface Unit extends BoardPiece {
+  rosterUid?: string;
   owner: PlayerId;
   type: string;
   /**
@@ -1485,6 +1487,7 @@ export function godFogOff(s: { config: { god?: GodAbilities } }): boolean {
 }
 
 export interface MatchConfig {
+  extractZoneId?: string;
   /** 旧回放使用其录制时的设施规则。 */
   facilityRules?: 'legacy' | 'neutral';
   /** 按种子重建开局时使用的地图生成规则版本。 */
@@ -3157,6 +3160,10 @@ export interface GameState {
      * 不能因为加了这个字段就让老存档里的事件"没发生过"。
      */
     counts?: Record<string, number>;
+    /** 无双首次满级的回合与已进化到顶的守军。按单位 id 记录，供限时满级和存活挑战判定。 */
+    /** 开局兵种与当前占用该名额的单位。进化、孵化不换 ID，复活才换。 */
+    musouRoster?: Array<{ unitId: string; type: string }>;
+    musouPeak?: { turn: number; unitIds: string[] };
     /**
      * 事件里 `{ kind: 'win' }` 判出的胜者（2026-11-17）。
      *

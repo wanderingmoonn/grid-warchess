@@ -19,7 +19,8 @@ import {
   attackableTargets,
   cityById,
   buildSiteError,
-  canSeeTile,
+  unitInSightOf,
+  unitLayer,
   effectiveStats,
   occupantAt,
   reachableTiles,
@@ -293,14 +294,14 @@ export function actFor(
    */
   if (
     v4Env('V4_ENCOUNTER_LOG') &&
-    (con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id))
+    (isBlocker(s, con, u) || con.yieldMoves.some((m) => m.unitId === u.id))
   ) {
     const cat = utype(s, u.type).category;
     if (cat === 'combat') {
       if (seenFoes(s, u).length > 0) tallyEnc('圈上·能打');
       else {
         const near = s.units
-          .filter((v) => v.owner !== u.owner && canSeeTile(s, u.owner, v.x, v.y))
+          .filter((v) => v.owner !== u.owner && unitInSightOf(s, u.owner, v))
           .sort((a, b) => manhattan(u, a) - manhattan(u, b) || (a.id < b.id ? -1 : 1))[0];
         if (!near) tallyEnc('圈上·没敌');
         else if (approachStep(s, u, near)) tallyEnc('圈上·够得着');
@@ -323,7 +324,7 @@ export function actFor(
     const sqA = squadOf(con, u);
     if (sqA && (sqA.stance === 'march' || sqA.stance === 'siege')) {
       const onKey =
-        con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id);
+        isBlocker(s, con, u) || con.yieldMoves.some((m) => m.unitId === u.id);
       if (onKey) {
         const foe = seenFoes(s, u).sort((a, b) => a.hp - b.hp || (a.id < b.id ? -1 : 1))[0];
         if (foe) {
@@ -348,7 +349,7 @@ export function actFor(
        * —— 表现就是"遭遇分支一次都进不去"。**能打谁问引擎**（`attackableTargets`/`canSeeTile`）。
        */
       const seenEnemies = s.units
-        .filter((v) => v.owner !== u.owner && canSeeTile(s, u.owner, v.x, v.y))
+        .filter((v) => v.owner !== u.owner && unitInSightOf(s, u.owner, v))
         .sort((a, b) => manhattan(u, a) - manhattan(u, b) || (a.id < b.id ? -1 : 1));
       /*
        * **只挑"冲我来的"那一个**（阶段 5 §2.6-B①，2026-11-28）。
@@ -448,7 +449,7 @@ export function actFor(
             if (spot) return { type: 'MOVE', unitId: u.id, x: spot.x, y: spot.y };
           }
         }
-      } else if (con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x)) {
+      } else if (isBlocker(s, con, u)) {
         /*
          * 守军贴着城还不够——**不许站在产兵格上**。
          *
@@ -656,7 +657,7 @@ function notOverwhelmed(s: GameState, world: World, sq: Squad): boolean {
  */
 function seenFoes(s: GameState, u: Unit): Unit[] {
   return attackableTargets(s, u).filter(
-    (v) => v.owner !== u.owner && canSeeTile(s, u.owner, v.x, v.y),
+    (v) => v.owner !== u.owner && unitInSightOf(s, u.owner, v),
   );
 }
 
@@ -1293,7 +1294,7 @@ export function recruitEcon(s: GameState, world: World, con: Constraints): Actio
 
 /** 这个单位是不是住在"必须空"的格子上 */
 export function isBlocker(s: GameState, con: Constraints, u: Unit): boolean {
-  return con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x);
+  return unitLayer(s, u) === 'ground' && con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x);
 }
 
 /** 一个单位当前的类别（战斗/经济），上层要按这个分队 */

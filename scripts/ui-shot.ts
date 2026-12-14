@@ -19,6 +19,7 @@
  *   node --experimental-strip-types scripts/ui-shot.ts modern mobile
  *   node --experimental-strip-types scripts/ui-shot.ts angled       # 斜俯视棋盘
  *   node --experimental-strip-types scripts/ui-shot.ts angled fog root=dist   # 看当前源码 + 迷雾
+ *   node --experimental-strip-types scripts/ui-shot.ts unit-outline root=dist # 兵模点选及范围遮挡
  *
  * **`root=dist`**：默认拍 `_publish/`（发布产物，平时是旧的）。要看当前源码的
  * 效果，先 `npm run build` 再带上它，否则拍出来的是上一次部署的版本。
@@ -274,7 +275,7 @@ async function goto(url: string) {
   await sleep(1400);
 }
 
-async function shot(name: string) {
+async function shot(name: string, clip?: { x: number; y: number; width: number; height: number; scale?: number }) {
   if (ARGS.includes('phase1') || ARGS.includes('combat') || ARGS.includes('phase3') || ARGS.includes('rollback')) {
     const overflow = await evaluate(`(() => [...document.querySelectorAll('.recruit-wrap, .setup-preset, .battle-resources, .combat-preview, .action-feedback, .title-copy, .title-visual, .side-drawer')]
       .filter((element) => {
@@ -283,7 +284,13 @@ async function shot(name: string) {
       }).map((element) => element.className))()`);
     if (overflow.length > 0) throw new Error('界面横向溢出：' + overflow.join(', '));
   }
-  const { data } = await page('Page.captureScreenshot', { format: 'png' });
+  /*
+   * `clip`：只截一块并放大（`scale` 是 CDP 的独立放大倍率）。
+   * `air` 档靠它把两个修士放大到能看清腿和云——整盘截图里只有二十来像素。
+   */
+  const params: Record<string, unknown> = { format: 'png' };
+  if (clip) params.clip = { ...clip, scale: clip.scale ?? 1 };
+  const { data } = await page('Page.captureScreenshot', params);
   const file = path.join(OUT, `${name}.png`);
   fs.writeFileSync(file, Buffer.from(data, 'base64'));
   console.log('  拍下', file);
@@ -295,6 +302,76 @@ async function evaluate(expression: string) {
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception?.description ?? ''));
   return r.result?.value;
 }
+
+/**
+ * `fitcheck` 用：把格子的**真实边界**画成红色菱形，叠在画布上。
+ *
+ * 坐标口径见调用处的说明：`of()` 给的是格心，角点要从 `x - 0.5` 起算。
+ * 用普通字符串而不是模板字符串——里面 [] 和 ${} 太多，之前拼错过一次。
+ */
+const FIT_DRAW = (cells = '[[2,8],[4,8],[6,8],[8,8]]') => `(() => {
+  var cells = ${cells};
+  var cv = document.querySelector('.angled-board');
+  var pt = window.__boardPoint;
+  if (!cv || !pt) return 'no canvas/point';
+  var r = cv.getBoundingClientRect();
+  var old = document.querySelector('.fit-overlay');
+  if (old) old.remove();
+  var box = document.createElement('div');
+  box.className = 'fit-overlay';
+  box.style.cssText = 'position:fixed;left:' + r.left + 'px;top:' + r.top +
+    'px;width:' + r.width + 'px;height:' + r.height + 'px;pointer-events:none;z-index:9999';
+  var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', String(r.width));
+  svg.setAttribute('height', String(r.height));
+  svg.style.cssText = 'position:absolute;left:0;top:0';
+  var drawn = 0;
+  for (var i = 0; i < cells.length; i++) {
+    var x = cells[i][0], y = cells[i][1];
+    var cs = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]];
+    var pts = [];
+    for (var j = 0; j < cs.length; j++) {
+      var q = pt.of(cs[j][0], cs[j][1]);
+      if (q) pts.push(q);
+    }
+    if (pts.length < 4) continue;
+    var d = 'M';
+    for (var k = 0; k < pts.length; k++) {
+      d += (k ? 'L' : '') + (pts[k].clientX - r.left) + ' ' + (pts[k].clientY - r.top);
+    }
+    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d + 'Z');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'rgba(255,0,80,0.95)');
+    path.setAttribute('stroke-width', '1.2');
+    svg.appendChild(path);
+    drawn++;
+  }
+  box.appendChild(svg);
+  document.body.appendChild(box);
+  return 'drawn ' + drawn;
+})()`;
+
+/** `fitcheck` 用：把那四座建筑连成一块的裁剪框 */
+const FIT_BOX = `(() => {
+  var cells = [[2,8],[4,8],[6,8],[8,8]];
+  var pts = [];
+  for (var i = 0; i < cells.length; i++) {
+    var q = window.__boardPoint && window.__boardPoint.of(cells[i][0], cells[i][1]);
+    if (q) pts.push(q);
+  }
+  if (pts.length < 4) return null;
+  var xs = [], ys = [];
+  for (var j = 0; j < pts.length; j++) { xs.push(pts[j].clientX); ys.push(pts[j].clientY); }
+  var pad = 72;
+  return {
+    x: Math.min.apply(null, xs) - pad,
+    y: Math.min.apply(null, ys) - pad - 62,
+    width: Math.max.apply(null, xs) - Math.min.apply(null, xs) + pad * 2,
+    height: pad * 2 + 104,
+  };
+})()`;
+
 
 /**
  * 按**文字**点按钮。
@@ -457,7 +534,11 @@ if (ARGS.includes('replay')) {
     const ended = applyAction(start, endTurn);
     if (!ended.ok) throw new Error(ended.reason);
     const report = buildMatchReport(ended.state, new Date('2026-12-01T00:00:00Z'), null, [endTurn]);
-    await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
+    /*
+   * godrank：拍上帝模式的「修士境界」那一排（2026-12-12）。
+   * 开修真包 + godMode，摆几个修士，然后截工具栏，确认按钮真的出来了。
+   */
+  await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
     await goto(BASE + '?loadSave=1' + theme);
     if (await evaluate(`!!document.querySelector('.title-screen')`)) {
       await click('[data-title="continue"]');
@@ -533,6 +614,166 @@ function boardRendererUrl(): string {
   return BASE + 'assets/' + file;
 }
 
+if (ARGS.includes('unit-outline')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 20261123);
+    state.fog = false;
+    state.current = 'A';
+    const cities = state.cities;
+    const tiles = state.tiles.map((tile) => ({ ...tile, terrain: 'plain' }));
+    state.cities = [];
+    state.tiles = state.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+    const first = { ...state.units[0]!, id: 'outline-first', type: 'militia', owner: 'A', x: 5, y: 5 };
+    const second = { ...first, id: 'outline-second', owner: 'B', x: 6, y: 6 };
+    const encode = (units) => JSON.stringify(playerView({ ...state, units }, 'A'), (_, value) =>
+      value instanceof Map ? { outlineMap: [...value] } : value);
+    const views = [encode([]), encode([first]), encode([second]), encode([first, second])];
+    const verify = async (url, jsonViews, units, width) => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
+      const views = jsonViews.map((json) => JSON.parse(json, (_, value) =>
+        value?.outlineMap ? new Map(value.outlineMap) : value));
+      document.documentElement.dataset.motion = 'reduced';
+      const check = (camera, frontIndex) => {
+        const rearIndex = 1 - frontIndex;
+        const frontUnit = units[frontIndex];
+        const rearUnit = units[rearIndex];
+        const render = (view, ui) => {
+          const canvas = document.createElement('canvas');
+          const board = createAngledBoard(canvas);
+          board.draw(view, ui, camera);
+          // 模拟缩放、平移后的浏览器坐标。采样仍以画布实际像素为准。
+          const rect = { left: 31, top: 23, width: canvas.width * 0.43, height: canvas.height * 0.43 };
+          canvas.getBoundingClientRect = () => rect;
+          const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          const pick = (x, y, preferred) => board.pick(rect.left + (x + 0.5) * rect.width / canvas.width,
+            rect.top + (y + 0.5) * rect.height / canvas.height, preferred);
+          return { canvas, board, pixels, pick };
+        };
+        const empty = render(views[0]);
+        const rear = render(views[1 + rearIndex]);
+        const front = render(views[1 + frontIndex]);
+        const both = render(views[3]);
+        const atRear = rearUnit.y * width + rearUnit.x;
+        const ui = { selectedId: null, selectedCityId: null, targets: [], siegeTargets: [] };
+        const tintCases = [
+          { reach: [atRear], threat: [] },
+          { reach: [], threat: [atRear] },
+        ].map((range) => ({
+          clear: render(views[0], { ...ui, ...range }),
+          withFront: render(views[1 + frontIndex], { ...ui, ...range }),
+          visible: 0, hidden: 0, solid: 0,
+        }));
+        const { canvas, board } = front;
+        const [anchorX, anchorY] = board.marker(frontUnit.x, frontUnit.y);
+        const res = canvas.width / board.sceneSize().w;
+        const count = { rear: 0, wrong: 0, front: 0 };
+        const priority = { shared: 0, frontOnly: 0, wrong: 0, sharedPoint: null };
+        const rearTarget = [rearUnit.id];
+        const bothTargets = [rearUnit.id, frontUnit.id];
+        const channels = (a, b, i) => Math.max(...[0, 1, 2].map((c) => Math.abs(a.pixels[i + c] - b.pixels[i + c])));
+        const transparentAt = (i) => channels(front, empty, i) === 0;
+        const sameCell = (a, b) => a?.x === b.x && a?.y === b.y;
+        for (let y = Math.floor(anchorY * canvas.height - 28 * res); y < anchorY * canvas.height; y++) {
+          for (let x = Math.floor(anchorX * canvas.width - 13 * res); x < anchorX * canvas.width + 13 * res; x++) {
+            const i = (y * canvas.width + x) * 4;
+            const transparent = transparentAt(i);
+            if (transparent && channels(rear, empty, i) > 20 && sameCell(rear.pick(x, y), rearUnit)) {
+              count.rear++;
+              if (!sameCell(both.pick(x, y), rearUnit)) count.wrong++;
+            } else if (channels(front, empty, i) > 20 && sameCell(both.pick(x, y), frontUnit)) {
+              count.front++;
+              const hit = both.pick(x, y, rearTarget);
+              // 单独绘制后排时可命中其轮廓，才算两个兵模的实心部分重叠。
+              if (rear.pick(x, y, rearTarget)?.targetUnitId === rearUnit.id) {
+                priority.shared++;
+                priority.sharedPoint ??= { u: (x + 0.5) / canvas.width, v: (y + 0.5) / canvas.height, yaw: camera.yaw };
+                if (hit?.targetUnitId !== rearUnit.id || both.pick(x, y, bothTargets)?.targetUnitId !== frontUnit.id) {
+                  priority.wrong++;
+                }
+              } else {
+                priority.frontOnly++;
+                if (hit?.targetUnitId || !sameCell(hit, frontUnit)) priority.wrong++;
+              }
+            }
+            // 相邻像素也透明时才检查裁剪，避开分数坐标处的抗锯齿边缘。
+            const stride = canvas.width * 4;
+            const inGap = transparent && [i - 4, i + 4, i - stride, i + stride].every(transparentAt);
+            for (const range of tintCases) {
+              if (channels(range.clear, empty, i) < 15) continue;
+              if (inGap) {
+                if (channels(range.clear, range.withFront, i) <= 2) range.visible++;
+                else range.hidden++;
+              } else if (channels(front, empty, i) > 20 && channels(range.withFront, front, i) <= 2) {
+                range.solid++;
+              }
+            }
+          }
+        }
+        return { ...count, priority, ranges: tintCases.map(({ visible, hidden, solid }) => ({ visible, hidden, solid })) };
+      };
+      return [
+        check(DEFAULT_ANGLED_CAMERA, 1),
+        check({ ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + Math.PI }, 0),
+      ];
+    };
+    const results = await evaluate(`(${verify})(${JSON.stringify(boardRendererUrl())}, ${JSON.stringify(views)}, ${JSON.stringify([first, second])}, ${state.w})`);
+    if (results.some(({ rear, wrong, front, ranges }) => !rear || wrong || !front ||
+      ranges.some(({ visible, hidden, solid }) => !visible || hidden || !solid))) {
+      throw new Error('斜俯视兵模选中或范围遮挡有误：' + JSON.stringify(results));
+    }
+    console.log('两个斜俯视朝向：透明处可选后排，移动和攻击范围透过空隙，实心处保持遮挡');
+    if (results.some(({ priority }) => !priority.shared || !priority.frontOnly || priority.wrong)) {
+      throw new Error('重叠兵模未按可用目标及前后顺序命中：' + JSON.stringify(results.map(({ priority }) => priority)));
+    }
+
+    const point = results[1].priority.sharedPoint;
+    const attacker = { ...first, id: 'outline-attacker', type: 'archer', x: 6, y: 4, hp: state.unitTypes.archer.maxHp };
+    const game = { ...state, cities, tiles, units: [attacker, first, second] };
+    const { MATCH_KEY, readMatchRecord } = await import('../src/storage/match-record.ts');
+    const saveKeys = [MATCH_KEY, MATCH_KEY + ':delta'];
+    for (const input of ['normal', 'shift', 'force']) {
+      await evaluate(`(() => {
+        localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(game))});
+        localStorage.setItem('warchess:board-angle-cam', ${JSON.stringify(JSON.stringify({ yaw: point.yaw }))});
+      })()`);
+      await goto(BASE + '?loadSave=1&view=angled&debug=point' + theme);
+      if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
+      await clickCellAt(attacker.x, attacker.y, state.w, state.h);
+      if (input === 'force') await click('[data-act="force-attack"]');
+      const raw = await evaluate(`(() => {
+        const canvas = document.querySelector('#board canvas[data-projection="angled"]');
+        if (!canvas) throw new Error('缺少斜俯视棋盘');
+        const rect = canvas.getBoundingClientRect();
+        const clientX = rect.left + ${point.u} * rect.width;
+        const clientY = rect.top + ${point.v} * rect.height;
+        const raw = window.__boardPoint.at(clientX, clientY);
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX, clientY, pointerType: 'mouse' }));
+        canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY, shiftKey: ${input === 'shift'} }));
+        return raw;
+      })()`);
+      await sleep(450); // 棋局动作会合并写入存档。
+      const entries = await evaluate(`Object.fromEntries(${JSON.stringify(saveKeys)}.map((key) => [key, localStorage.getItem(key)]))`);
+      const after = readMatchRecord({ getItem: (key) => entries[key] ?? null });
+      const outcome = {
+        raw, attacked: after?.units.find((u) => u.id === attacker.id)?.acted,
+        frontHp: after?.units.find((u) => u.id === first.id)?.hp,
+        rearHp: after?.units.find((u) => u.id === second.id)?.hp ?? 0,
+      };
+      if (raw?.x !== first.x || raw?.y !== first.y || !outcome.attacked ||
+        outcome.frontHp !== first.hp || outcome.rearHp >= second.hp) {
+        throw new Error('主棋盘未攻击重叠处的合法后排目标 (' + input + ')：' + JSON.stringify(outcome));
+      }
+    }
+    console.log('主棋盘普通攻击、Shift 和强制攻击均可从友军重叠处选中敌军；多个合法目标保持前后顺序');
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
 if (ARGS.includes('water-cache')) {
   try {
     const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
@@ -600,7 +841,12 @@ if (ARGS.includes('water-layers')) {
       const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
       const views = JSON.parse(json, (_, value) => value?.waterViewMap ? new Map(value.waterViewMap) : value);
       document.documentElement.dataset.motion = 'full';
-      let clock = 3000;
+      /*
+       * 时钟起点。默认 3000（大多数动效在这一刻刚好停在看得清的状态）。
+       * **验证周期性动效时用 `UI_SHOT_CLOCK` 指定几个不同时刻各抓一帧**，
+       * 否则你只能看到同一相位。例：`UI_SHOT_CLOCK=1500 npx tsx scripts/ui-shot.ts ...`
+       */
+      let clock = Number(process.env.UI_SHOT_CLOCK ?? 3000);
       const now = performance.now;
       Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
       const make = (cacheGround) => {
@@ -903,9 +1149,453 @@ if (ARGS.includes('angled')) {
       mkUnit('mom-b3', 'militia', 'B', mid + 3, midY),
     ] as never;
   }
+  /*
+   * `cultivation` 这一档：把五种修士放进真实棋盘（2026-12-11）。
+   *
+   * 为什么必须实机拍：修士美术初版在平面预览页里看着还行，放到斜俯视棋盘上
+   * 才发现比例和朝向都不对——预览页是 2D 平面，游戏是 3D 斜俯视，
+   * **只靠平面预览判断体态是不可靠的**。这一档专门给美术用。
+   *
+   * 五个人排两排：前排凡胎（0 级），后排登仙（8 级），一眼看出境界差异。
+   */
+  if (ARGS.includes('cultivation')) {
+    const { createMatch: makeCult } = await import('../src/core/setup.ts');
+    const cult = makeCult({ ...DEFAULT_CONFIG, expansionIds: ['cultivation'] }, 20261211);
+    cult.fog = false;
+    cult.current = 'A';
+    scene.units = cult.units;
+    scene.cities = cult.cities;
+    scene.tiles = cult.tiles;
+    scene.w = cult.w;
+    scene.h = cult.h;
+    scene.unitTypes = cult.unitTypes;
+    /*
+     * `air`：御空（layer = 'air'）。摆两组对照——第一排在地面，第二排御空，
+     * 同一排里五个流派都有，专门看"腾云驾雾"画得像不像。
+     */
+    const wantAir = ARGS.some((a) => a === 'air' || a.startsWith('air='));
+    const add = (id: string, type: string, x: number, y: number, rank: number, air = false): unknown => ({
+      id, type, owner: 'A', x, y,
+      hp: scene.unitTypes[type]?.maxHp ?? 20,
+      moved: false, acted: false, kills: 0,
+      ...(air ? { layer: 'air' as const } : {}),
+      custom: { rank, exp: 0 },
+    });
+    const ids = ARGS.includes('pair') ? ['sword-cultivator', 'blood-cultivator'] : ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator'];
+    /*
+     * ⚠️ 坐标**绝不能放在图的最下两行**（y=10/11）。
+     * 斜俯视的画布是从上往下压扁的，最下两行正好落在视野边缘、被裁掉——
+     * 数据在、`drawUnit` 也被调用了，但屏幕上就是没有。
+     * （2026-12-11 在这上面白查了三轮：先怀疑注册、再怀疑存档，最后是坐标。）
+     *
+     * 这里用地图正中的空地：4~9 行、5~9 列（12×12 图，中间那块是 plain）。
+     */
+    const baseX = 5, baseY = 4;
+    /*
+     * `ladder`：**同一个修士的 10 个等级排成一行**，专门看境界差异。
+     *
+     * 这是画境界美术时唯一有意义的视图——五种流派并排只看得出一件衣服，
+     * 同一个人 0~9 级连起来才看得出"长高了没有、光变了没有"。
+     * 摆两行（前排除非御空），行距 1 格。
+     */
+    /*
+     * `empty`：**把测试地图清干净**——单位、城、地形一起。
+     *
+     * ⚠️ 必须放在所有档位的**前面**（公共位置），不能塞进某一个分支：
+     * 一开始它写在 `buildings` 分支里，结果 `sect` 档根本没清，
+     * 建筑照样长在河里、被城墙挡着（2026-12-12 又踩了一次）。
+     *
+     * ⚠️ 地形也要抹平（用户：「你的测试地图没有全部抹成平原，
+     * 有些建筑都跑到水里面了」）。原来只清 `units` 和 `cities`，
+     * 地形原样带过去，随机地图上有河有山，建筑摆上去就"长在水里"——
+     * 我看着像在检查美术，其实在检查一张错的地图。
+     */
+    if (ARGS.includes('empty')) {
+      scene.units = [];
+      scene.cities = [];
+      for (const tile of scene.tiles) {
+        tile.terrain = 'plain';
+        tile.cityId = null;
+        delete tile.bridge;
+      }
+    }
+    if (ARGS.includes('summons')) {
+      /*
+       * `summons`：**四件法术召唤物并排**。
+       * 前两件是人形（要靠"空壳 vs 完整"区分），后两件是器物。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('s1', 'cultivation-ling-shen', 3, 3, 0),
+        add('s2', 'cultivation-clone', 5, 3, 0),
+        add('s3', 'cultivation-miao-men', 7, 3, 0),
+        add('s4', 'cultivation-hun-deng', 9, 3, 0),
+        // 灵体是空中单位（air=true），环会投在下方地面
+        add('s5', 'cultivator-spirit', 11, 3, 0, true),
+      ] as never;
+      console.log('[summons] 摆了四件召唤物');
+    } else if (ARGS.includes('masters')) {
+      /*
+       * `masters`：**阵师三档并排**，看"由浅到深"的档次有没有读出来。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('m1', 'cultivation-formation-master', 3, 3, 0),
+        add('m2', 'cultivation-formation-master-2', 5, 3, 0),
+        add('m3', 'cultivation-formation-master-3', 7, 3, 0),
+      ] as never;
+      console.log('[masters] 摆了阵师三档');
+    } else if (ARGS.includes('artifacts')) {
+      /*
+       * `artifacts`：**四件法器并排**。它们是 combat 单位，会悬浮，
+       * 所以排一行、留一格间距，看得出"悬浮高度"和"体型"的差别。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('a1', 'cultivation-artifact-wood', 3, 3, 0),
+        add('a2', 'cultivation-artifact-stone', 5, 3, 0),
+        add('a3', 'cultivation-artifact-water', 7, 3, 0),
+        add('a4', 'cultivation-artifact-fire', 9, 3, 0),
+      ] as never;
+      console.log('[artifacts] 摆了四件法器');
+    } else if (ARGS.includes('formations')) {
+      /*
+       * `formations`：**四座阵法并排**。它们贴地，所以要配 `empty`
+       * （抹平地形）才看得清——草地纹理会把阵纹吃掉一半。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('fm1', 'cultivation-kill-formation', 3, 3, 0),
+        add('fm2', 'cultivation-seal-formation', 5, 3, 0),
+        add('fm3', 'cultivation-guard-formation', 3, 6, 0),
+        add('fm4', 'cultivation-teleport-formation', 5, 6, 0),
+      ] as never;
+      console.log('[formations] 摆了四座阵法');
+      for (const t of ['cultivation-kill-formation','cultivation-seal-formation','cultivation-guard-formation','cultivation-teleport-formation']) {
+        console.log('  兵种表有', t, '?', !!scene.unitTypes[t]);
+      }
+    } else if (ARGS.includes('forge')) {
+      /*
+       * `forge`：**三档炼器炉并排**，看"一套画法递增"有没有读出来。
+       * 一档土窑（最矮）→ 二档玉拱地火 → 三档青铜鼎 + 悬空器胚。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('f1', 'cultivation-forge-1', 3, 3, 0),
+        add('f2', 'cultivation-forge-2', 5, 3, 0),
+        add('f3', 'cultivation-forge-3', 7, 3, 0),
+      ] as never;
+      console.log('[forge] 摆了三档炼器炉');
+    } else if (ARGS.includes('sect')) {
+      /*
+       * `sect`：**宗门系列**。目前只有宗门大殿（2×2），
+       * 后面每画一座就往这个列表里加一行。
+       * 配 `empty` 抹平地形、配 `fitcheck` 画格子边界。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        // 一排排开，互不遮挡（12×12 图，下半部是空地）
+        add('s-hall', 'cultivation-sect', 1, 2, 0),
+        add('s-scripture', 'cultivation-scripture-pavilion', 5, 2, 0),
+        add('s-silent', 'cultivation-silent-pavilion', 7, 2, 0),
+        add('s-alchemy', 'cultivation-alchemy-furnace', 9, 2, 0),
+        add('s-spring', 'cultivation-spirit-spring', 6, 5, 0),
+      ] as never;
+      console.log('[sect] 摆了 5 座宗门建筑（大殿 2×2 + 四座 1×1）');
+    } else if (ARGS.includes('buildings')) {
+      /*
+       * `buildings`：**修真包地块建筑并排**（灵田 / 灵矿 / 散灵台）。
+       * 下面一排摆三座现有建筑做对照（箭塔 / 磨坊 / 农田）——
+       * 确认新建筑和它们是同一个透视、同一个投影方向、差不多的体量。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        /*
+         * 摆位要避开城（城在 4,2 和 8,1 附近，占地 2×2；`empty` 时城已清空，
+         * 但默认档里它们还在）。这一排取 y=8：地图下半部是空地。
+         */
+        add('b-field', 'cultivation-spirit-field', 2, 8, 0),
+        add('b-mine', 'cultivation-spirit-mine', 4, 8, 0),
+        add('b-tower', 'cultivation-spirit-tower', 6, 8, 0),
+        // 对照：现有建筑（铁器时代的箭塔 / 磨坊），摆在同一排右边
+        add('o-tower', 'tower', 8, 8, 0),
+        add('o-mill', 'mill', 5, 10, 0),
+      ] as never;
+      console.log('[buildings] 摆了 3 座修真建筑 + 2 座对照');
+    } else if (ARGS.includes('workers')) {
+      /*
+       * `workers`：**三个建造工人并排放大**（仆役 / 执事 / 管事）。
+       * 画工人时用这一档：和修士摆一起看着小，单独放大才看得清衣料和手里东西。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('w-servant', 'cultivation-servant', 5, 4, 0),
+        add('w-deacon', 'cultivation-deacon', 6, 4, 0),
+        add('w-steward', 'cultivation-steward', 7, 4, 0),
+        // 下面一排放三个修士做对照：确认工人和修士是同一套骨架和画风
+        add('w-qi', 'qi-cultivator', 5, 6, 0),
+        add('w-sword', 'sword-cultivator', 6, 6, 0),
+        add('w-soul', 'soul-cultivator', 7, 6, 0),
+      ] as never;
+      console.log('[workers] 摆了 3 个工人 + 3 个修士（对照骨架）');
+    } else if (ARGS.includes('rollcall')) {
+      /*
+       * `rollcall`：**修真包全兵种点名**。每个单位各摆一个，排成网格。
+       *
+       * 用途是清点"还有哪些没有美术"——没有画笔的单位会退化成一格白卡片
+       * （`angled-board.ts` 的 paintUnit 兜底画法），一眼就能数出来。
+       * 颜色区分：有美术的人形，没美术的是白底汉字牌。
+       */
+      const { UNIT_IDS } = await import('../src/core/cultivation/identity.ts');
+      const all = Object.values(UNIT_IDS) as string[];
+      const cols = 7;
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        ...all.map((t, i) => add(`rc-${t}`, t,
+          1 + (i % cols), 1 + Math.floor(i / cols), 0)),
+      ] as never;
+      console.log('[rollcall] 摆了', all.length, '个修真单位');
+      const missing = all.filter((t) => !scene.unitTypes[t]);
+      if (missing.length) console.log('  ⚠️ 兵种表里没有:', missing.join(', '));
+    } else if (ARGS.some((a) => a === 'ladder' || a.startsWith('ladder='))) {
+      const arg = ARGS.find((a) => a.startsWith('ladder='))?.split('=')[1] ?? 'qi-cultivator';
+      const [which, rankList] = arg.includes(':') ? arg.split(':') : [arg, null];
+      const ranks = rankList ? rankList.split(',').map(Number) : Array.from({ length: 10 }, (_, i) => i);
+      // 两行各 5 个：12 格宽的图上，5 个一格一人正好不挤，行距 1 格
+      scene.units = [
+        ...scene.units,
+        ...ranks.map((r, i) =>
+          add(`ladder-${r}`, which, 2 + (i % 5), 4 + Math.floor(i / 5), r)),
+      ] as never;
+      console.log('[ladder] 摆了', ranks.length, '个等级:', ranks.join(','), '兵种:', which);
+    } else if (wantAir) {
+      /*
+       * 只摆一对：左边地面、右边御空，同一个流派同一个等级。
+       * 摆了十几个人反而看不清——这一档就是给"腿有没有、云像不像"用的。
+       * `air=/sword` 这类后缀可以换流派，等级用 `rank=5`。
+       */
+      /*
+       * `air=<画里用的 key>` 到兵种 id 的映射。注意**不能直接拼**：
+       * 体修的画笔 key 是 `fist`，兵种 id 却是 `body-cultivator`
+       * （2026-12-12 这里拼错过一次，结果那个人根本没上棋盘）。
+       */
+      const ART_KEY_TO_TYPE: Record<string, string> = {
+        qi: 'qi-cultivator', sword: 'sword-cultivator',
+        fist: 'body-cultivator', blood: 'blood-cultivator', soul: 'soul-cultivator',
+      };
+      const artKey = ARGS.find((a) => a.startsWith('air='))?.split('=')[1] ?? 'qi';
+      const one = ART_KEY_TO_TYPE[artKey] ?? 'qi-cultivator';
+      const rk = Number(ARGS.find((a) => a.startsWith('rank='))?.split('=')[1] ?? 3);
+      scene.units = [
+        ...scene.units,
+        add('cmp-gnd', one, baseX, baseY + 1, rk, false),
+        add('cmp-air', one, baseX + 2, baseY + 1, rk, true),
+      ] as never;
+      console.log('[air] 地面 vs 御空：', one, rk, '级');
+    } else {
+      scene.units = [
+        ...scene.units,
+        // 前排：凡胎 0 级
+        ...ids.map((t, i) => add(`cult-0-${i}`, t, baseX + i, baseY, 0)),
+        // 后排：登仙 8 级
+        ...ids.map((t, i) => add(`cult-8-${i}`, t, baseX + i, baseY + 1, 8)),
+      ] as never;
+      // 拍完要能数：这 10 个人必须都在
+      console.log('[cultivation] 摆了', ids.length * 2, '个修士 @', baseX, baseY, '/', baseX, baseY + 1);
+    }
+  }
+  /*
+   * `darkturmoil` 这一档（2026-12-13）：黑暗动乱扩展包的美术视图。
+   *
+   * 为什么和 `cultivation` 分成两个分支、而不是在那边加一个后缀：
+   * 两边的 `add()` 差得太多——修士要 `custom.rank`（境界），怪不要；
+   * 怪要 `owner: 'B'`（它们是敌人那一侧），修士是 `'A'`。
+   * 混在一个分支里，`add` 会长出七八个可选参数，谁都不敢动。
+   *
+   * ⚠️ 两个包**必须同时开**：主线关卡就是
+   * `require: ['cultivation', 'dark-turmoil']`，同场作战。
+   * 截图里没有修士，就检查不了"敌我分不分得开"——那是这个包的第一判据。
+   *
+   * 摆在 B 方（敌方），修士摆在 A 方（玩家），一眼看阵营。
+   */
+  if (ARGS.includes('darkturmoil')) {
+    const { createMatch: makeDT } = await import('../src/core/setup.ts');
+    const dt = makeDT(
+      { ...DEFAULT_CONFIG, expansionIds: ['cultivation', 'dark-turmoil'] },
+      20261213,
+    );
+    dt.fog = false;
+    dt.current = 'A';
+    scene.units = dt.units;
+    scene.cities = dt.cities;
+    scene.tiles = dt.tiles;
+    scene.w = dt.w;
+    scene.h = dt.h;
+    scene.unitTypes = dt.unitTypes;
+    /* 怪摆 B 方：它们是敌人。修士对照摆 A 方。 */
+    const add = (id: string, type: string, x: number, y: number, owner = 'B'): unknown => ({
+      id, type, owner, x, y,
+      hp: scene.unitTypes[type]?.maxHp ?? 20,
+      moved: false, acted: false, kills: 0,
+    });
+    /*
+     * `empty`：抹平地形。**必须写在所有档位之前**——修真那档就是因为塞在
+     * 某个分支里，别的档全没清（2026-12-12 踩过）。这里照抄它的位置。
+     */
+    /*
+     * `rollcall` 也要清场：点名图上有树、有城、有河，"影卫"会被树挡住一半，
+     * 那就没法数了。`empty` 或者 `rollcall` 都清（2026-12-13 撞上）。
+     */
+    if (ARGS.includes('empty') || ARGS.includes('rollcall')) {
+      scene.units = [];
+      scene.cities = [];
+      for (const tile of scene.tiles) {
+        tile.terrain = 'plain';
+        tile.cityId = null;
+        delete tile.bridge;
+      }
+    }
+    /*
+     * ⚠️ 坐标别放最下两行（斜俯视会把视野边缘裁掉，修真那档白查过三轮）。
+     * 12×12 图，用 2~9 行。列距 2 格：怪比人宽，贴着摆会互相盖住轮廓。
+     */
+    const placed: unknown[] = [];
+    const add2 = (id: string, type: string, x: number, y: number, owner = 'B'): void => {
+      placed.push(add(id, type, x, y, owner));
+    };
+    /*
+     * ⚠️ **列距至少 3 格**。白卡片（没有美术时的兜底）本身约 1.5 格宽，
+     * 列距 2 格时"影卫"和"号卫"会叠在一起看不出谁是谁（2026-12-13 撞上）。
+     * 有美术之后卡片换成真实模型，间距可以再收——但现在收不得。
+     */
+    const COL_GAP = 3;
+    const ROW_GAP = 2;
+    const drop = (list: ReadonlyArray<string>, baseX: number, baseY: number, cols: number): void => {
+      for (let i = 0; i < list.length; i += 1) {
+        add2(`dt-${list[i]}`, list[i]!, baseX + (i % cols) * COL_GAP, baseY + Math.floor(i / cols) * ROW_GAP);
+      }
+    };
+    /*
+     * `shadows` 这一组按**上中下竖排**摆，不横排（2026-12-13）。
+     * 三件横排要跨 7 格，透视下最右边那件必被画面裁掉；
+     * 竖排只占 3 格高，取景框好框，也符合"贴地 → 浮起 → 浮更高"的阅读顺序。
+     */
+    const SHADOWS = ['shadow-beast', 'shade', 'shadow-lord'];
+    const BLOOD = ['blood-pool', 'flesh', 'blood-core'];
+    const BONES = ['bone-skeleton', 'bone-corpse', 'bone-unnamed'];
+    const WEIRD = ['black-locust', 'black-cocoon', 'unnamable'];
+    const THRALLS = ['bronze-guard', 'puppet-wreck', 'shadow-guard', 'horn-guard', 'puppet-master', 'soul-hooker', 'blood-medic'];
+    const EMPEROR = ['corpse-emperor', 'mortal-immortal', 'slumber-site', 'imperial-stele', 'funerary-urn'];
+
+    if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
+
+      /*
+       * `solo=<id>`：**只摆一件、摆在正中**，用来实机放大看细节。
+       * 后面的 `solo=` 块会点三次放大按钮，再只截那一格放大 5 倍。
+       */
+      /*
+       * `solo-air=<id>`：**在 solo 的基础上把这个单位放到空中层**，
+       * 用来验「腾空」的美术（黑云、地面投影、血条位置）。
+       *
+       * 引擎靠 `unit.layer === 'air'` 判腾空，并把 `y` 抬高 10，
+       * 所以这里只改 layer，抬升由引擎自己做（别手动改 y，
+       * 那会和血条、阵营环的偏移算两遍）。
+       */
+      const soloAir = ARGS.some((a) => a.startsWith('solo-air='));
+      const id = soloAir
+        ? ARGS.find((a) => a.startsWith('solo-air='))!.slice(9)
+        : ARGS.find((a) => a.startsWith('solo='))!.slice(5);
+      add2(`solo-${id}`, id, 6, 6);
+      if (soloAir) {
+        (placed[placed.length - 1] as { layer?: string }).layer = 'air';
+        console.log('[darkturmoil] 腾空版:', id);
+      }
+      /*
+       * 并排放一个修士做参照 —— 这个包的第一判据是"和修真同框分不分得开"，
+       * 只看一件东西没法判断大小和调子对不对。修士是 A 方（玩家）。
+       */
+      add2('solo-ref-qi', 'qi-cultivator', 4, 6, 'A');
+      /* 右边参照用**民兵**：作者说「连民兵都能一眼看出朝向」，就拿它当标尺 */
+      add2('solo-ref-sword', 'swordsman', 8, 6, 'A');
+      /*
+       * `stack`：**同一格上空中 + 地面各一个**，专门验血条会不会重合。
+       * 这是用户 2026-12-13 提的场景：「有时候会有飞行单位和地面单位位置重合」。
+       */
+      if (ARGS.includes('stack')) {
+        /*
+         * 同一格：地面一个（骸骨，有画笔）+ 空中一个（修士，有画笔）。
+         * 用两个**都画得出**的东西，才看得出两条血条有没有重合。
+         */
+        add2('stack-ground', 'bone-skeleton', 6, 3, 'B');
+        add2('stack-air', 'qi-cultivator', 6, 3, 'A');
+        (placed[placed.length - 1] as { layer?: string }).layer = 'air';
+      }
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 单件特写:', id);
+    } else if (ARGS.includes('shadows')) {
+      /* 竖排：同一列（x=5），从上到下三格间距 3（影主最高，要留头顶空间） */
+      add2('dt-shadow-beast', 'shadow-beast', 5, 2);
+      add2('dt-shade', 'shade', 5, 5);
+      add2('dt-shadow-lord', 'shadow-lord', 5, 8);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 影系三件（竖排）');
+    } else if (ARGS.includes('blood')) {
+      drop(BLOOD, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 血系三件');
+    } else if (ARGS.includes('bones')) {
+      drop(BONES, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 骨系三件');
+    } else if (ARGS.includes('weird')) {
+      drop(WEIRD, 3, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 诡异系三件');
+    } else if (ARGS.includes('thralls')) {
+      drop(THRALLS, 2, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 卫系七件');
+    } else if (ARGS.includes('emperor')) {
+      drop(EMPEROR, 2, 3, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 帝系五件');
+    } else if (ARGS.includes('rollcall')) {
+      /*
+       * 全兵种点名：27 个各摆一个，排成网格。
+       * **没画的是白底汉字牌**——这是清点的唯一可信办法
+       * （别信脚本里的 `have` 集合，修真包被它骗过好几版）。
+       *
+       * 下面再摆一排修士做对照：那是"敌我分不分得开"的检查。
+       */
+      const { DARK_TURMOIL_UNIT_IDS } = await import('../src/ui/dark-turmoil/index.ts');
+      /*
+       * 点名用 **3 列**：27 个 / 3 = 9 行，正好把 12×12 的图竖向铺满；
+       * 4 列时第 4 列的卡片会压到第 3 列（白卡片约 1.5 格宽，2026-12-13 撞上）。
+       */
+      const cols = 3;
+      for (let i = 0; i < DARK_TURMOIL_UNIT_IDS.length; i += 1) {
+        add2(`rc-${DARK_TURMOIL_UNIT_IDS[i]}`, DARK_TURMOIL_UNIT_IDS[i]!,
+          2 + (i % cols) * COL_GAP, 1 + Math.floor(i / cols));
+      }
+      /* 对照：五个修士，A 方，竖着摆最右一列（横向摆不下 5 个） */
+      ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator']
+        .forEach((t, i) => add2(`cmp-${t}`, t, 10, 1 + i * 2, 'A'));
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[rollcall] 摆了', DARK_TURMOIL_UNIT_IDS.length, '个黑暗动乱单位 + 5 个修士对照');
+      const missing = DARK_TURMOIL_UNIT_IDS.filter((t) => !scene.unitTypes[t]);
+      if (missing.length) console.log('  ⚠️ 兵种表里没有:', missing.join(', '));
+    } else {
+      /* 默认：三套血肉各一排。 */
+      drop(SHADOWS, 3, 2, 3);
+      drop(BLOOD, 3, 6, 3);
+      drop(BONES, 3, 9, 3);
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 默认：影 / 血 / 骨 各一排');
+    }
+  }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
-  await goto(BASE + '?loadSave=1&view=angled' + theme);
+  await goto(BASE + '?loadSave=1&view=angled&debug=point&artdebug=1' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
   const info = (await evaluate(`(() => {
@@ -930,7 +1620,387 @@ if (ARGS.includes('angled')) {
     console.log('诊断：', JSON.stringify(diag));
     throw new Error(`斜俯视画布没出来：${JSON.stringify(info)}`);
   }
-  await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
+  /*
+   * `air` 档：不用整盘截图，而是问页面两个修士**在屏幕上的矩形**，
+   * 只截那一块并放大 4 倍。整盘图里修士只有二十来像素，腿和云全糊在一起。
+   */
+  /*
+   * `solo=<id>` 档：先点界面上的放大按钮，再只截**那一格**并放大 6 倍。
+   * 整盘图里一个兵只有二十来像素，骨头缝、牙、爪全糊在一起，
+   * 拿它判断"风格对不对"是自欺欺人（修真包踩过）。
+   */
+  if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
+
+    /*
+     * ⚠️ **验证周期性动效时必须指定 `UI_SHOT_CLOCK`**（2026-12-14）。
+     *
+     * 正常渲染的时间是 `(performance.now() - animOrigin)/1000`，
+     * `animOrigin` 在 board 构造时就取走了——**改全局 performance.now 没用**，
+     * 截图永远停在同一个相位。
+     * 所以走 `board.paintAt(秒)` 手工重画一帧，再看。
+     */
+    const clockSec = process.env.UI_SHOT_CLOCK;
+    if (clockSec !== undefined) {
+      await evaluate(`(() => {
+        var b = window.__angledBoard;
+        window.__paintAtResult = b ? (typeof b.paintAt) : 'no-board';
+        if (b && typeof b.paintAt === 'function') b.paintAt(${Number(clockSec)} / 1000);
+      })()`);
+      await sleep(120);
+    }
+
+    for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
+    await sleep(400);
+    /*
+     * 取景中心跟着档位走：`stack` 把两个人摆在第 3 行（同格），
+     * 普通 solo 摆在正中 (6,6)。写死一个坐标会让另一档截到空地
+     * （2026-12-13 撞了一次：截出来全是草）。
+     */
+    /*
+     * 取景：**以那一格的中心为准**，框一个正方形。
+     *
+     * ⚠️ 不要用"两格之间的跨度"来算宽高（2026-12-13 撞了两次）：
+     * 一是透视下两格在屏幕上的距离和格子本身不等，
+     * 二是缩放上限从 112 提到 224 之后，一格在屏幕上占的面积翻倍，
+     * 原来那套偏移量直接框到隔壁空地去了。
+     *
+     * 现在只取**一个点**（单位脚下那一格的中心），
+     * 用固定的像素半径框住。单位是"站在格子上"的，所以中心偏上一点才是它。
+     */
+    const soloRow = ARGS.includes('stack') ? 3 : 6;
+    const soloX0 = ARGS.includes('stack') ? 5 : 6;
+    const box = await evaluate(`(() => {
+      var c = window.__boardPoint.of(${soloX0} + 0.5, ${soloRow} + 0.55);
+      if (!c) return null;
+      /* 以格心为基准，往上偏（单位在格子上方立着），框 300×300 */
+      /*
+       * 往上偏得多一点：单位是"站在格子上"的，高度接近两格。
+       * 偏 45 时大单位的头会被裁掉（2026-12-13 截尸骸撞上）。
+       */
+      var half = 165;
+      return { x: c.clientX - half, y: c.clientY - half - 105, width: half * 2, height: half * 2 };
+    })()`) as { x: number; y: number; width: number; height: number } | null;
+    if (box) await shot('30-solo', { ...box, scale: 6 });
+    else console.log('[solo] 拿不到坐标');
+  }
+  if (ARGS.some((a) => a === "air" || a.startsWith("air="))) {
+    await click('[data-act="zoom-in"]');
+    await sleep(250);
+    /*
+     * 先把两个格心在屏幕上**画个红十字**，再截全图确认位置——
+     * 尺子不对，后面所有裁剪都是白费（这一档已经为坐标白查过好几轮）。
+     */
+    const box = await evaluate(`(() => {
+      const pt = window.__boardPoint;
+      if (!pt) return null;
+      const a = pt.of(5, 4);
+      const b = pt.of(7, 4);
+      if (!a || !b) return null;
+      for (const [p, c] of [[a, 'red'], [b, 'blue']]) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:fixed;left:' + (p.clientX - 5) + 'px;top:' + (p.clientY - 5) +
+          'px;width:10px;height:10px;border-radius:50%;background:' + c + ';z-index:99999;pointer-events:none';
+        document.body.appendChild(d);
+      }
+      const pad = 40;
+      const left = Math.min(a.clientX, b.clientX) - pad;
+      const top = Math.min(a.clientY, b.clientY) - pad - 40;
+      return {
+        x: left, y: top,
+        width: Math.abs(b.clientX - a.clientX) + pad * 2,
+        height: Math.abs(b.clientY - a.clientY) + pad * 2 + 46,
+        ax: a.clientX, ay: a.clientY, bx: b.clientX, by: b.clientY,
+        viewport: [innerWidth, innerHeight],
+      };
+    })()`) as Record<string, number> | { viewport: number[] } | null;
+    if (!box) throw new Error('air：拿不到两个单位的屏幕坐标（__boardPoint 缺失）');
+    console.log('[air] 坐标：', JSON.stringify(box));
+    await shot('30-air-frame');
+    await shot('30-air-closeup', { x: box.x, y: box.y, width: box.width, height: box.height, scale: 5 });
+    /*
+     * `airmotion`：再隔 320ms 拍第二张，比较两帧字节差异。
+     * 用来确认"七彩云真的在动"——静态的东西两帧应该几乎一样。
+     * 判定写在这里而不是另起脚本：它需要的就是这个场景，重搭一遍纯属浪费。
+     */
+    if (ARGS.includes('airmotion')) {
+      /**
+       * 量"这块区域隔 320ms 有没有变"。
+       *
+       * 判定阈值 2%：静态的东西两帧字节几乎一致（<1%），
+       * 有颜色的东西在轮转时至少 15%。
+       */
+      const measure = async (tag: string, c: { x: number; y: number; width: number; height: number }): Promise<number> => {
+        const clip = { ...c, scale: 5 };
+        const p1 = await shot(`30-air-m-${tag}-a`, clip);
+        await sleep(320);
+        const p2 = await shot(`30-air-m-${tag}-b`, clip);
+        const b1 = fs.readFileSync(p1);
+        const b2 = fs.readFileSync(p2);
+        let diff = 0;
+        const n = Math.min(b1.length, b2.length);
+        for (let i = 0; i < n; i++) if (b1[i] !== b2[i]) diff++;
+        const ratio = diff / n;
+        console.log(`[motion/${tag}] 两帧差异 ${diff}/${n} = ${(ratio * 100).toFixed(1)}%`,
+          ratio > 0.02 ? '✅ 在动' : '❌ 没动');
+        return ratio;
+      };
+      await measure('before', box);
+
+      if (ARGS.includes('airzoom')) {
+        /*
+         * ── 复现「滚轮缩放之后动态效果静止」──────────────────────────
+         *
+         * 滚轮监听挂在 `#board-scroll` 上（不是 canvas），派发到 canvas 不会触发。
+         * 缩放后要**等画面稳定**（滚动/重排会有几帧），否则量到的是抖动，
+         * 不是动画——第一版就是被这个骗了：整屏都在变，看起来"在动"。
+         */
+        await evaluate(`(() => {
+          const el = document.querySelector('#board-scroll');
+          const r = el.getBoundingClientRect();
+          for (let i = 0; i < 3; i++) {
+            el.dispatchEvent(new WheelEvent('wheel', {
+              deltaY: -120, deltaMode: 0,
+              clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+              bubbles: true, cancelable: true,
+            }));
+          }
+          return true;
+        })()`);
+        /*
+         * 缩放后**等画面彻底稳定**再量。
+         *
+         * 这里踩过一个坑：缩放会触发滚动条回弹 + 重排，那几秒里整块区域
+         * 一直在位移，两帧差异必然接近 100%——不管动画停没停。
+         * 量的时候如果看到"99%"，先怀疑测量框里的东西在动，不要当成"在动"。
+         */
+        await sleep(3000);
+        await evaluate(`(() => { const el = document.querySelector('#board-scroll');
+          window.__stab = { l: el.scrollLeft, t: el.scrollTop }; return true; })()`);
+        await sleep(400);
+        const moved = await evaluate(`(() => { const el = document.querySelector('#board-scroll');
+          return Math.abs(el.scrollLeft - window.__stab.l) + Math.abs(el.scrollTop - window.__stab.t); })()`);
+        console.log('[airzoom] 缩放后 400ms 内滚动位移:', moved, moved === 0 ? '(已稳定)' : '(还在动，数字不可信)');
+
+        const zoomW = await evaluate(`(() => {
+          const c = document.querySelector('.angled-board');
+          return c ? Math.round(c.getBoundingClientRect().width) : 0;
+        })()`);
+        console.log('[airzoom] 缩放后画布宽:', zoomW);
+
+        /*
+         * 重新问御空那个兵的坐标（zoom 后相机变了）。
+         * 它摆在 (7,5)（`cmp-air`），格心在脚底，身体在格心上方，
+         * 所以框要往上多留。
+         */
+        const q = await evaluate(`(() => {
+          const p = window.__boardPoint?.of?.(7, 5);
+          return p ? { x: p.clientX, y: p.clientY } : null;
+        })()`) as { x: number; y: number } | null;
+        if (q) {
+          await measure("after-zoom", { x: q.x - 40, y: q.y - 62, width: 80, height: 78 });
+          console.log('[airzoom] 缩放后 (7,5) 格心:', JSON.stringify(q));
+        }
+      }
+    }
+    await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
+  } else {
+    await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
+    /*
+     * 工人特写：`workers` 档截完整盘后，把三个人那一小块放大 6 倍再拍一张。
+     * 整盘图上他们只有二十来像素，看不清衣料和手里的东西。
+     */
+    if (ARGS.includes('buildings')) {
+      const box = await evaluate(`(() => {
+        /*
+         * 建筑比人大，框要往上多留（塔尖在格心上方 28），两边也要宽
+         * （地台左右各 8）。
+         */
+        const cells = [[2,8],[4,8],[6,8]];
+        // 注意：8,9 在画面右边缘，会被裁掉，所以框要往右多留
+        const pts = cells.map(([x,y]) => window.__boardPoint?.of?.(x,y)).filter(Boolean);
+        if (pts.length < 4) return null;
+        const xs = pts.map(p => p.clientX), ys = pts.map(p => p.clientY);
+        const pad = 50;
+        return {
+          x: Math.min(...xs) - pad, y: Math.min(...ys) - pad - 46,
+          width: Math.max(...xs) - Math.min(...xs) + pad * 2 + 40,
+          height: pad * 2 + 78,
+        };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      console.log('[buildings] 特写框:', JSON.stringify(box));
+
+
+      if (box) await shot('30-buildings-closeup', { ...box, scale: 9 });
+      else console.log('[buildings] 拿不到坐标，特写跳过');
+    }
+    /*
+     * `fitcheck`：**底座和格子对不对得上**（配 `buildings` 一起用）。
+     *
+     * ⚠️ 这里踩过一个坑：`__boardPoint.of(x, y)` 返回的是**格心**，
+     * 不是格子左上角（见 `angled-board.ts` 的 marker：`project(x + span/2, y + span/2)`）。
+     * 直接拿 `of(2,8) / of(3,8) …` 连成菱形，得到的是"把四个格心连起来"，
+     * 比真格子大一圈、还错开半格——用它检查"建筑有没有对齐格子"会得出完全错的结论。
+     *
+     * 正确：格的四个角 = `of(x - 0.5, y - 0.5)` 起绕一圈。
+     */
+    if (ARGS.includes('fitcheck')) {
+      /*
+       * `rot=N`：先按 N 次"左转"，再看底座还对不对得上。
+       * 用户报的是「不论旋转到哪个角度都不对」，所以必须能换角度验证。
+       */
+      const rot = Number(ARGS.find((a: string) => a.startsWith('rot='))?.split('=')[1] ?? 0);
+      for (let i = 0; i < rot; i++) {
+        await click('[data-act="board-angle-left"]');
+        await sleep(320);
+      }
+      if (rot) console.log('[fitcheck] 已左转', rot, '次');
+      /*
+       * 红框划哪几格：默认是 buildings 档那一排（y=8）。
+       * 黑暗动乱摆在 y=3，传它自己那一排，否则红框圈的是空草地（2026-12-13 撞上）。
+       */
+      const fitCells = ARGS.includes('darkturmoil') && ARGS.includes('empty')
+        ? '[[2,2],[4,2],[6,2],[8,2],[2,3],[4,3],[6,3]]'
+        : '[[2,8],[4,8],[6,8],[8,8]]';
+      const res = await evaluate(FIT_DRAW(fitCells));
+      console.log('[fitcheck] 格子真实边界:', res);
+      const fb = await evaluate(FIT_BOX);
+      if (fb) await shot(`30-fitcheck${rot ? '-rot' + rot : ''}`, { ...(fb as { x: number; y: number; width: number; height: number }), scale: 6 });
+      if (ARGS.includes('forge')) {
+        const fb3 = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(8, 4);
+          if (!a || !b) return null;
+          var pad = 50;
+          return { x: a.clientX - pad, y: a.clientY - pad - 110,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 150 };
+        })()`);
+        if (fb3) await shot('30-forge-closeup', { ...(fb3 as { x: number; y: number; width: number; height: number }), scale: 7 });
+      }
+      if (ARGS.includes('summons')) {
+        const fbS = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(12, 4);
+          if (!a || !b) return null;
+          var pad = 40;
+          return { x: a.clientX - pad, y: a.clientY - pad - 60,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 80 };
+        })()`);
+        if (fbS) await shot('30-summons-closeup', { ...(fbS as { x: number; y: number; width: number; height: number }), scale: 9 });
+      }
+      if (ARGS.includes('masters')) {
+        const fbM = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(8, 4);
+          if (!a || !b) return null;
+          var pad = 40;
+          return { x: a.clientX - pad, y: a.clientY - pad - 60,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 80 };
+        })()`);
+        if (fbM) await shot('30-masters-closeup', { ...(fbM as { x: number; y: number; width: number; height: number }), scale: 10 });
+      }
+      if (ARGS.includes('artifacts')) {
+        const fbA = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(12, 4);
+          if (!a || !b) return null;
+          var pad = 40;
+          return { x: a.clientX - pad, y: a.clientY - pad - 50,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 70 };
+        })()`);
+        if (fbA) await shot('30-artifacts-closeup', { ...(fbA as { x: number; y: number; width: number; height: number }), scale: 9 });
+      }
+      if (ARGS.includes('formations')) {
+        const fb4 = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(6, 7);
+          if (!a || !b) return null;
+          var pad = 44;
+          return { x: a.clientX - pad, y: a.clientY - pad - 24,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 40 };
+        })()`);
+        if (fb4) await shot('30-formations-closeup', { ...(fb4 as { x: number; y: number; width: number; height: number }), scale: 9 });
+      }
+
+      if (ARGS.includes('sect')) {
+        const sb = await evaluate(`(() => {
+          var a = window.__boardPoint.of(1, 2), b = window.__boardPoint.of(3, 4);
+          if (!a || !b) return null;
+          var pad = 60;
+          return { x: a.clientX - pad, y: a.clientY - pad - 90,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 110 };
+        })()`);
+        if (sb) await shot('30-sect-closeup', { ...(sb as { x: number; y: number; width: number; height: number }), scale: 6 });
+      }
+      // 再来一张只有前两座（灵田 + 灵矿）的大特写，看清细节
+      const fb2 = await evaluate(`(() => {
+        var a = window.__boardPoint.of(2, 8), b = window.__boardPoint.of(4, 8);
+        if (!a || !b) return null;
+        var pad = 52;
+        return { x: Math.min(a.clientX, b.clientX) - pad, y: Math.min(a.clientY, b.clientY) - pad - 46,
+                 width: Math.abs(b.clientX - a.clientX) + pad * 2, height: pad * 2 + 84 };
+      })()`);
+      if (fb2) await shot('30-fitcheck-detail', { ...(fb2 as { x: number; y: number; width: number; height: number }), scale: 12 });
+    }
+    if (ARGS.includes('workers')) {
+      const box = await evaluate(`(() => {
+        const cells = [[5,4],[6,4],[7,4],[5,6],[6,6],[7,6]];
+        const pts = cells.map(([x,y]) => window.__boardPoint?.of?.(x,y)).filter(Boolean);
+        if (pts.length < 6) return null;
+        const xs = pts.map(p => p.clientX), ys = pts.map(p => p.clientY);
+        const pad = 34;
+        return {
+          x: Math.min(...xs) - pad, y: Math.min(...ys) - pad - 30,
+          width: Math.max(...xs) - Math.min(...xs) + pad * 2,
+          height: pad * 2 + 34,
+        };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      console.log('[workers] 特写框:', JSON.stringify(box));
+      if (box) await shot('30-workers-closeup', { ...box, scale: 10 });
+      else console.log('[workers] 拿不到坐标，特写跳过');
+    }
+    /*
+     * 黑暗动乱的近景：框住"这一档实际摆的那一排"。
+     *
+     * ⚠️ 不能靠 `FIT_DRAW` 的红框——它写死了四格 [[2,8],[4,8],[6,8],[8,8]]，
+     * 是给 buildings 档用的。黑暗动乱摆在 y=3 附近，红框根本圈不到
+     * （2026-12-13 第一次跑就撞上了，红框里只有草地）。
+     * 所以这里按**档位名**算各自的格子范围。
+     */
+    if (ARGS.includes('darkturmoil') && (ARGS.includes('shadows') || ARGS.includes('blood')
+      || ARGS.includes('bones') || ARGS.includes('weird'))) {
+      /*
+       * 三件排一行（间隔 3 格），特写框要罩住**整行**：
+       * 摆位是 x = 3/6/9、y = 3，所以框从 (1,2) 到 (10,5)。
+       * `height` 必须按同样的比例放大，否则会被拉成一条窄长条
+       * （2026-12-13 第一次写成固定 +60 高度，截出来是一条缝）。
+       */
+      const pad = 30;
+      const box = await evaluate(`(() => {
+        var a = window.__boardPoint.of(2, 1), b = window.__boardPoint.of(8, 10);
+        if (!a || !b) return null;
+        var pad = ${pad};
+        var w = Math.abs(b.clientX - a.clientX) + pad * 2;
+        var h = Math.abs(b.clientY - a.clientY) + pad * 2;
+        return { x: a.clientX - pad, y: a.clientY - pad - 30,
+                 width: w, height: h + 40 };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      /* scale = 像素放大倍数：3 件横排要看清细节，给 12。 */
+      if (box) await shot('30-darkturmoil-closeup', { ...box, scale: 12 });
+      else console.log('[darkturmoil] 拿不到坐标，特写跳过');
+    }
+    if (ARGS.includes('darkturmoil') && (ARGS.includes('thralls') || ARGS.includes('emperor'))) {
+      const box = await evaluate(`(() => {
+        var a = window.__boardPoint.of(1, 1), b = window.__boardPoint.of(9, 7);
+        if (!a || !b) return null;
+        var pad = 40;
+        return { x: a.clientX - pad, y: a.clientY - pad - 40,
+                 width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                 height: Math.abs(b.clientY - a.clientY) + pad * 2 + 60 };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      if (box) await shot('30-darkturmoil-closeup', { ...box, scale: 5 });
+    }
+  }
   const layers = () => evaluate(`(() => {
     const board = document.querySelector('#board');
     const scroll = document.querySelector('#board-scroll');

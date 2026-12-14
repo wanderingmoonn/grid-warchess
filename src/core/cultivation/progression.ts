@@ -208,6 +208,67 @@ export function setCultivationExp(u: Unit, exp: number): void {
   getRank(u);   // 触发反推并写回
 }
 
+/**
+ * 直接把一个单位设到指定境界（**不改天花板，也不会被经验反推回去**）。
+ *
+ * 和 `setCultivationExp` 的区别，就是"等级"和"经验"到底谁说了算：
+ *   · `setCultivationExp(n)` 删掉 rank 缓存、让经验反推等级——**等级跟着经验走**；
+ *   · 这里两个值都写明：rank = 你要的等级，exp = 该等级的门槛——
+ *     **等级独立存在**，之后加经验只会往上加，不会把它拉回去。
+ *
+ * 为什么后者才是"解耦"的本意（用户 2026-12-12 纠正）：
+ * 当初把 `custom.rank` 从"每次反推"改成"显式字段"，目的之一就是
+ * **可以随意改一个单位的境界而不牵动经验**。用 `setCultivationExp`
+ * 去"扮演高境界"等于把等级重新绑回经验上——等级一改，经验一变，
+ * 下次 `getRank` 就从 exp 重新算，看着就像"掉级"。
+ *
+ * 谁在用：上帝模式的「修士境界」（验收美术/数值时要逐个改）。
+ *
+ * 血量：上限跟着等级重算（`totalHpBonusForRank`），并且**补满**——
+ * 这是调试入口，不该留个残血让人误以为是等级没生效。
+ */
+export function setCultivationRank(u: Unit, s: GameState, rank: number): void {
+  const r = Math.max(0, Math.min(MAX_RANK, Math.floor(rank)));
+  // 先记旧等级：要在改 custom 之前读（下面直接覆盖了 rank）
+  const old = getRank(u);
+  u.custom = { ...(u.custom ?? {}) };
+  // 等级显式写死（getRank 优先读它，addExp 也从它往上走）
+  u.custom.rank = r;
+  /*
+   * 经验跟着给到"刚好这一级"的门槛：这样以后再加经验会自然往上走，
+   * 而且面板上"到下一级还差多少"是对得上的。
+   * r = 0 时给 0；r > 0 时给 expForRank(r-1)（判定是 >= 才升，所以正好停在 r）。
+   */
+  u.custom.exp = r === 0 ? 0 : expForRank(r - 1);
+  // 上限和血量一起对齐
+  u.maxHpBonus = totalHpBonusForRank(r);
+  u.hp = getMaxHp(s, u);
+
+  /*
+   * ── 该发生的副作用，一件都不能少 ──────────────────────────────────
+   *
+   * 2026-12-12 用户报：「上帝模式直接设置等级后，那些因为升级而获得的技能
+   * 不会加到单位上」——原因就是这里原来只写了数值，**没有派发突破事件**。
+   *
+   * 现在分两种情况：
+   *   升（r > old）→ fireRankUp：通知所有监听器。
+   *       自动领悟御空、发异象、写「突破至 X 期」的战报，全都会跟着发生。
+   *       只派发**一次**（用最终等级），不逐级补——中间那些等级的战报
+   *       没有意义，调试时看着还乱。
+   *   降（r < old）→ cleanupAfterRankDrop：掉到门槛以下的能力要收回
+   *       （目前是灵体道果：rank < 4 就没有了）。
+   *
+   * 换句话说：**这个函数不只是「改个数字」，它是另一个「产生突破」的入口**，
+   * 和 addExp 同等待遇。以后升级时该发生什么，加在 fireRankUp 的监听器里，
+   * 这里会自动跟上。
+   */
+  if (r > old) {
+    fireRankUp(u, s, r);
+  } else if (r < old) {
+    cleanupAfterRankDrop(u, r);
+  }
+}
+
 /** 导出给测试用 */
 export function cultivationRank(u: Unit): number {
   return getRank(u);
@@ -299,16 +360,33 @@ export function addExp(u: Unit, s: GameState, amount: number): void {
      * 那一刻 extraAbilities 还没有它，所以战报不公开——和"异象从下一次
      * 突破才点亮"的口径一致（见 anomaly.ts 文件头）。
      */
-    const hasAnomaly = (u.extraAbilities ?? []).includes(ANOMALY_ABILITY_ID);
-    s.log.push({
-      turn: s.turn,
-      player: u.owner,
-      text: `${s.unitTypes[u.type]?.name ?? u.type} 突破至 ${REALMS[newRank]} 期！`,
-      ...(hasAnomaly ? { open: true } : {}),
-    });
-    for (const fn of rankUpListeners) {
-      fn(u, s);
-    }
+    fireRankUp(u, s, newRank);
+  }
+}
+
+/**
+ * 派发一次「突破」：写战报 + 通知所有监听器。
+ *
+ * 抽出来是因为**有两个入口会产生突破**：
+ *   ① `addExp` —— 正常升级（打怪、打坐、吃丹）；
+ *   ② `setCultivationRank` —— 上帝模式直接把等级设上去。
+ *
+ * 2026-12-12 用户报的「上帝模式直接设置等级后，那些因为升级而获得的技能
+ * 不会加到单位上」就是 ② 没走这里：境界数字改了，但
+ * `onRankUp` 的监听器（自动领悟御空、发异象）一个都没被通知。
+ *
+ * 所以凡是要产生突破的地方都必须经过这个函数——别再各自抄一遍。
+ */
+function fireRankUp(u: Unit, s: GameState, newRank: number): void {
+  const hasAnomaly = (u.extraAbilities ?? []).includes(ANOMALY_ABILITY_ID);
+  s.log.push({
+    turn: s.turn,
+    player: u.owner,
+    text: `${s.unitTypes[u.type]?.name ?? u.type} 突破至 ${REALMS[newRank]} 期！`,
+    ...(hasAnomaly ? { open: true } : {}),
+  });
+  for (const fn of rankUpListeners) {
+    fn(u, s);
   }
 }
 

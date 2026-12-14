@@ -20,7 +20,7 @@ import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } fro
 
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
-import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
+import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
 import type { BoardId, GameState, PlayerId, Terrain, Unit } from './types.ts';
 
@@ -67,7 +67,7 @@ export function placeUnit(
       const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
       return { ok: false, reason: `${def.name} 只能建在${names}上` };
     }
-    if (s.units.some((u) => boardIdOf(u) === board && u.x === x && u.y === y)) {
+    if (unitInLayerOn(s, board, x, y)) {
       return { ok: false, reason: '这一格已经站着东西了' };
     }
   } else if (!canStandAt(s, x, y, type, {}, board)) {
@@ -387,8 +387,8 @@ export function translateUnitsInRect(
   for (const u of movers) removeUnitBridge(next, u);
 
   // 已经占住的格（没在移动的那批人）
-  const taken = new Set<number>();
-  for (const u of next.units) for (const t of tilesOfUnit(next, u)) taken.add(t.y * next.w + t.x);
+  const taken = new Set<string>();
+  for (const u of next.units) for (const t of tilesOfUnit(next, u)) taken.add(`${unitLayer(next, u)}:${t.y * next.w + t.x}`);
 
   const movedUnits: Unit[] = [];
   for (const u of movers) {
@@ -399,7 +399,7 @@ export function translateUnitsInRect(
       return { ok: false, reason: '有单位会被推到棋盘外面' };
     }
     for (const t of tilesOfUnit(next, { ...u, x: nx, y: ny })) {
-      const i = t.y * next.w + t.x;
+      const i = `${unitLayer(next, u)}:${t.y * next.w + t.x}`;
       if (taken.has(i)) return { ok: false, reason: `(${t.x},${t.y}) 已经有人站着了` };
       taken.add(i);
     }

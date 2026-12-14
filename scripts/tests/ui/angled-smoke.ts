@@ -30,9 +30,23 @@ import { playerView } from '../../../src/core/fog.ts';
  * 用来数"雾罩了几次"（见文件末尾的迷雾回归用例）。不传就完全不记录。
  */
 function makeCanvas(doc: Document, fills?: string[]): HTMLCanvasElement {
-  (doc.defaultView as unknown as Record<string, unknown>).CanvasRenderingContext2D = function () {};
-  const canvas = doc.createElement('canvas');
   const noop = (): void => {};
+  // 画布和路径都只替换当前测试窗口的实现。像素、轮廓和选中顺序由浏览器 unit-outline 用例检查。
+  const win = doc.defaultView!;
+  Object.assign(win, {
+    CanvasRenderingContext2D: function () {},
+    Path2D: class {
+      roundRect = noop;
+      rect = noop;
+      moveTo = noop;
+      lineTo = noop;
+      closePath = noop;
+      addPath = noop;
+    },
+  });
+  // 离屏画布没有像素缓冲，继续走直接绘制路径，避免 jsdom 对每张画布输出未实现警告。
+  Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null, writable: true });
+  const canvas = doc.createElement('canvas');
   let fillStyle = '';
   const ctx = new Proxy(
     {},
@@ -137,4 +151,29 @@ export function run(): void {
     );
   }
   console.log('  ok   斜俯视棋盘：雾里的平原/丘陵/台地/谷地/沼泽顶面都罩了雾');
+
+  /*
+   * ── 城内驻军点选优先（2026-12-13）───────────────────────────────
+   * 城内有驻军的格必须返回该格且不带 cityId（选中驻军、悬停不跳格），
+   * 空城格返回该空城格坐标且带 cityId（点开城市，悬停跟随实际格位）。
+   */
+  {
+    const c = makeCanvas(new JSDOM('<!doctype html><div></div>').window.document);
+    const b = createAngledBoard(c, { cacheGround: false })!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
+    s.fog = false;
+    s.current = 'A';
+    const city = s.cities.find((entry) => entry.owner === 'A')!;
+    const occ = { x: city.x, y: city.y };
+    const emp = { x: city.x + 1, y: city.y + 1 };
+    s.units = [{ id: 'g1', owner: 'A', type: 'militia', x: occ.x, y: occ.y, hp: 20, kills: 0, moved: false, acted: false }];
+    b.draw(playerView(s, 'A'));
+    const [ox, oy] = b.marker(occ.x, occ.y);
+    const [ex, ey] = b.marker(emp.x, emp.y);
+    const hitOcc = b.pick(ox * 800, oy * 600);
+    const hitEmp = b.pick(ex * 800, ey * 600);
+    assert.deepEqual(hitOcc, { x: occ.x, y: occ.y }, '点选城内驻军格不应误命中 cityId 或跳格');
+    assert.deepEqual(hitEmp, { x: emp.x, y: emp.y, cityId: city.id }, '点选空城格应精确命中该格并带 cityId');
+    console.log('  ok   斜俯视棋盘：城内驻军格与空城格命中分离，不误选城市');
+  }
 }

@@ -271,7 +271,27 @@ export function renderActiveBoard(
   if (!canvasUnavailable && !unsupportedBoards.has(board) &&
       typeof board.ownerDocument.defaultView?.CanvasRenderingContext2D === 'function') {
     if (!angledFactory) {
-      angledLoad ??= import('./angled-board.ts').then((mod) => {
+      angledLoad ??= import('./angled-board.ts').then(async (mod) => {
+        /*
+         * 扩展自己的兵种美术在这里注册（`registerAngledUnitArt` 是运行时的表，
+         * 核心的 BUILTIN_UNIT_SPECS 不认识扩展兵种）。
+         *
+         * ⚠️ **必须显式调用 `registerCultivationArt()`，不能只 import 模块靠副作用。**
+         * 只 `await import(...)` 而不碰任何导出，打包器会把这个模块判成
+         * "没有可观察的副作用"整段删掉——构建能过、类型能过、运行时一个修士都不画。
+         * （2026-12-11 在这上面白跑了三轮截图。）
+         *
+         * 放在棋盘加载之后、和棋盘同一批懒加载：没开修真包的对局不需要这几十 KB。
+         */
+        const { registerCultivationArt } = await import('./cultivation/index.ts');
+        registerCultivationArt();
+        /*
+         * 黑暗动乱（2026-12-13）：同样的规矩——**必须显式调用**。
+         * 它现在一个画笔都没有（27 个 id 全登记成"未画"），
+         * 调用它是为了让调用点先立住，以后每画一件只改 `dark-turmoil/index.ts`。
+         */
+        const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
+        registerDarkTurmoilArt();
         angledFactory = mod.createAngledBoard;
       }).catch((error) => {
         canvasUnavailable = true;
@@ -394,8 +414,16 @@ export function paintCombatCues(board: HTMLElement, cues: readonly CombatCue[], 
   else delete layer.dataset.phase;
 }
 
+export interface BoardHit {
+  x: number;
+  y: number;
+  cityId?: string;
+  /** 本次优先命中的单位，供同格叠放时确认攻击对象。 */
+  targetUnitId?: string;
+}
+
 /** 从事件目标反推棋盘坐标 */
-export function coordsFromEvent(e: Event): { x: number; y: number; cityId?: string } | null {
+export function coordsFromEvent(e: Event, preferredUnitIds?: readonly string[]): BoardHit | null {
   const target = e.target as HTMLElement | null;
   if (!target) return null;
   const node = target.closest<HTMLElement>('[data-x]');
@@ -415,7 +443,7 @@ export function coordsFromEvent(e: Event): { x: number; y: number; cityId?: stri
   if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return null;
   if (ev.clientX === 0 && ev.clientY === 0) return null;
 
-  return cellAtPoint(board, ev.clientX, ev.clientY);
+  return cellAtPoint(board, ev.clientX, ev.clientY, preferredUnitIds);
 }
 
 /**
@@ -432,8 +460,11 @@ export function cellAtPoint(
   board: HTMLElement,
   clientX: number,
   clientY: number,
-): { x: number; y: number; cityId?: string } | null {
-  if (board.classList.contains('has-board-canvas')) return angledBoards.get(board)?.pick(clientX, clientY) ?? null;
+  preferredUnitIds?: readonly string[],
+): BoardHit | null {
+  if (board.classList.contains('has-board-canvas')) {
+    return angledBoards.get(board)?.pick(clientX, clientY, preferredUnitIds) ?? null;
+  }
   const tiles = board.querySelector<HTMLElement>('.tiles');
   if (!tiles) return null;
 

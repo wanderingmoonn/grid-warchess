@@ -5,6 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
+import { stackRank, chooseStackTarget } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
@@ -22,6 +23,11 @@ import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
+// 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
+import { isCultivatorDef } from './core/cultivation/identity.ts';
+import {
+  REALMS, MAX_RANK, getRank, setCultivationRank,
+} from './core/cultivation/progression.ts';
 import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
@@ -36,30 +42,36 @@ import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
 import { allLevels, applyLevelToConfig, levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
 import {
-  canRestart,
-  newRun,
+  canRestart, parseRun,
   restartRun,
   type RunState,
 } from './core/roguelike/run-state.ts';
-import { initRunner, keepPlaying, observe, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
-import { evacReadiness } from './core/roguelike/runner.ts';
+import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
 import { actLabel, isBossStage } from './core/roguelike/stages.ts';
-import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './ui/roguelike/run-screen.ts';
+import { hardResetButton, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
 import {
-  depositRun,
-  withdrawProfile,
+  depositRun, syncDiscoveredItems, type RogueProfile,
   type RunEnding,
 } from './core/roguelike/profile.ts';
-import { loadRogueProgress, storeRogueProgress, type RogueProgress } from './storage/rogue.ts';
+import { firstWaveTurn, bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
+import { acceptContract, claimContract, evaluateContracts, refreshProfileContract } from './core/roguelike/contracts.ts';
+import {
+  buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
+  moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, toggleProfileExpansion,
+  unequipToStash, unlockUnitWithPermit,
+} from './core/roguelike/stash.ts';
+import { normalizeExpeditionPacks } from './core/roguelike/packs.ts';
+import { clearRogueProgress, exportRogueCode, restoreRogueBackup, loadRogueProgress, storeRogueProgress, type RogueProgress } from './storage/rogue.ts';
 import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
-import { itemById, maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
+import { itemById, itemWithEffect, isPermitItem, rarityLabel, maxHpWithGear, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
 import { TACTICS, TACTIC_RATE, applyTacticNow } from './core/roguelike/tactics.ts';
 import {
@@ -98,7 +110,7 @@ import {
   activeSkillsOf,
   hasQuit,
   incomeOf,
-  isAirborne,
+  unitLayer,
   isArmed,
   isEliminated,
   movePower,
@@ -165,6 +177,7 @@ import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
+import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { earnedStarsOf, markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
@@ -196,8 +209,9 @@ import {
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
-import { battleStatusShell, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
-import { levelGoalLine } from './ui/level-goal-line.ts';
+import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
+import { levelGoalDisplay } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
 import {
@@ -329,6 +343,7 @@ appEl.innerHTML = `
     <header class="battle-header">
       <div class="topbar" id="topbar"></div>
       <div class="battle-status" id="battle-status" hidden></div>
+      <button type="button" class="challenge-track" data-ref="challenges" popovertarget="level-goal-info" hidden></button>
     </header>
     <div class="commander-bar" id="commander" hidden></div>
     <div class="replay-bar" id="replay" hidden></div>
@@ -365,7 +380,7 @@ appEl.innerHTML = `
         </div>
         <div class="side" id="side"></div>
       </aside>
-      <div class="footer-main" id="footer-main"></div>
+      <div id="footer-main"></div>
     </div>
     <div class="draft-mask" id="draft" hidden></div>
   </div>
@@ -391,6 +406,46 @@ window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl)
  */
 if (new URLSearchParams(location.search).get('debug') === 'point') {
   (window as unknown as Record<string, unknown>).__boardPoint = {
+    /**
+     * 当前局面里修士的等级快照（只读）。
+     *
+     * 为什么要有：`?debug=rank` 那条验收脚本要确认"点了境界按钮之后
+     * state 里的等级真的变了"，而 state 是模块内变量，页面读不到。
+     * 这里只吐一个数字，**不改任何状态**。
+     */
+    ranks: (): Array<{ id: string; type: string; rank: number; hp: number; x: number; y: number }> =>
+      state.units
+        .filter((u) => isCultivatorDef(state.unitTypes[u.type]))
+        .map((u) => ({ id: u.id, type: u.type, rank: getRank(u), hp: u.hp, x: u.x, y: u.y })),
+    /**
+     * 当前选中单位的**可达格数量**（蓝格）和攻击目标数（红格）。只读。
+     *
+     * 为什么要它：2026-12-12 用户补报"红格刷新了、蓝格没刷新"——
+     * 这两条是不同的计算链（`reach` 只在 refreshSelection 里算），
+     * 得能分别数出来才查得动。
+     */
+    reachInfo: (): { reach: number; targets: number } => ({
+      reach: reach.length,
+      targets: targets.length,
+    }),
+    /**
+     * **调试用：把场上所有修士设到指定等级**，不经过界面。
+     *
+     * 为什么需要：验收境界美术时要反复切换等级看效果，而"点选中 → 点按钮"
+     * 这条路在脚本里很脆（笔刷状态、格子位置、DOM 重建都会让它失效，
+     * 2026-12-12 在 anim-check 里踩过）。这里给一条直达的通道。
+     *
+     * 只挂 `?debug=point`，玩家碰不到。
+     */
+    setRanks: (rank: number): number => {
+      const list = state.units.filter((u) => isCultivatorDef(state.unitTypes[u.type]));
+      for (const u of list) setCultivationRank(u, state, rank);
+      cachedView = null;
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      render();
+      return list.length;
+    },
     /** 格子 → 屏幕坐标（像素）。斜俯视走 marker，平铺按 .tiles 比例算。 */
     of: (x: number, y: number): { clientX: number; clientY: number } | null => {
       const box = boardEl.getBoundingClientRect();
@@ -594,6 +649,7 @@ function examActionsWanted(): boolean {
 const examLevel = examParam
   ? levelById(examParam.includes(':') ? examParam : `level:${examParam}`)
   : null;
+let musouEvolvedInMatch = false;
 let state: GameState = examLevel
   ? createMatch(
       {
@@ -1002,6 +1058,9 @@ function invalidateAiRun(): number {
 function replaceMatchState(next: GameState): void {
   invalidateAiRun();
   resetCommanderRun();
+  musouEvolvedInMatch = false;
+  removeModeCoach();
+  if (state.lootOwner && !next.lootOwner) document.getElementById('rogue-strip')?.remove();
   state = next;
   /*
    * 换了一局：重新判断"动过没有"（2026-12-05 步 7）。
@@ -1047,6 +1106,13 @@ function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat
     return;
   }
   if (!isSaveScope(seat?.code ?? null)) return;
+  if (state.config.extractZoneId && !activeRogueStage()) return;
+  const stage = activeRogueStage();
+  if (stage?.run.activeRaid) {
+    stage.run.activeRaid.snap = stage.snap;
+    stage.run.activeRaid.matchSnapshot = exportMatch(state);
+    if (!rogueSave()) return;
+  }
   if (mode === 'queued') queueMatchSave(state);
   else saveMatch(state);
 }
@@ -1349,6 +1415,8 @@ function panelInput(known?: PlayerView): PanelInput {
 
   const view = known ?? viewNow();
   const picked = selectedUnit(view.state) ?? null;
+  const raid = picked?.owner === me() ? activeRogueStage()?.run.activeRaid : undefined;
+  const live = picked && raid?.unitGear?.[picked.id];
   return {
     view,
     me: me(),
@@ -1360,6 +1428,11 @@ function panelInput(known?: PlayerView): PanelInput {
      * 一起摆出来时，玩家会在"星球卡"上面看到刚才点的那块平原——像是没刷新。
      * 选中本身不清（关掉星图还要用），只是这一帧不显示。
      */
+    rogueLiveGear: live ?? undefined,
+    rogueCanManagePack: !!live && myTurn(),
+    rogueFloorDrops: live && picked ? state.drops?.flatMap((d, index) =>
+      d.x === picked.x && d.y === picked.y && d.fromType !== 'key' ? [{ index, itemId: d.fromType }] : []) : undefined,
+    rogueUnit: picked?.rosterUid ? activeRogueStage()?.run.roster.find(r => r.uid === picked.rosterUid) : undefined,
     selectedUnit: starOpen ? null : picked,
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
     selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
@@ -1462,6 +1535,8 @@ function enterReplay(text: string, name: string): boolean {
     toast(built.reason);
     return false;
   }
+  // 直接拖到首页的文件没有经过「更多 → 复盘」。校验通过后再撤掉首页，恢复棋盘绘制。
+  closeTitle?.();
   // 已经在复盘里又拖进来一份：只换这一份，别把 liveState 覆盖成上一份复盘的状态
   if (!replay) {
     rememberMatchCamera();
@@ -1910,13 +1985,28 @@ function render(): void {
      * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
     // 上帝模式没有关卡目标（也没有"我"）→ 占位用当前行动方
-    goalLine: levelGoalLine(state, me() ?? state.current),
+    ...levelGoalDisplay(state, me() ?? state.current),
   });
+  syncMatchGuide();
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
   // 第三个条件是那道对账单：档位换了但 DOM 没跟上，必须补量一次。
   const remeasure = boardViewport.needsFit;
-  if (remeasure) fitBoard();
+  if (remeasure) {
+    fitBoard();
+    /*
+     * 尺寸变了必须**重画棋盘位图**（2026-12-12 用户报的）。
+     *
+     * 原来这里只调 fitBoard()——它对普通 DOM 格子是对的（格子按百分比排，
+     * 改布局尺寸就跟着走）。但斜俯视棋盘是**一张 canvas 位图**：
+     * 尺寸一变，位图要么被拉伸模糊，要么被清空，看起来就是
+     * 「滚轮缩放之后所有贴图全部消失，要旋转一下才重新画出来」
+     * （旋转会触发一次真正的重绘，所以一转就恢复了）。
+     *
+     * markBoardDirty 是棋盘自己的"该重画了"信号，标上之后下一帧就会重绘。
+     */
+    boardViewport.markBoardDirty();
+  }
   // 顶栏内容没动、尺寸也没动，"还能不能往两边滚"就不会变——那道判断要读
   // scrollWidth，是笔强制布局，不值得每帧付一遍。滚动本身另有 scroll 监听。
   if (topbarChanged || remeasure) syncTopbarScroll();
@@ -2091,7 +2181,7 @@ function chapterBack(): { label: string; go: () => void } | null {
        * 不然它会跟着进开局面板、甚至跟到下一局。
        */
       if (tutorial.tutorialOn()) tutorial.tutorialExit();
-      newGameFlow('levels');
+      newGameFlow('levels', hit.chapter.id);
     },
   };
 }
@@ -2141,15 +2231,18 @@ function recordChapterClear(): void {
   const seat = me();
   if (!seat) return;
   const myLosses = state.lossTally?.[seat] ?? 0;
-  const earned = earnedChallengeIds(state, seat);
+  // 无双旧存档仍能通关，困难星只认当前选关目录里的要求。
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  const earned = earnedChallengeIds(state, seat).filter((id) => !challenges || challenges.some((c) => c.id === id));
   try {
     const before = readProgress(localStorage);
-    const prevStars = earnedStarsOf(before, progressKey);
+    const prevStars = earnedStarsOf(before, progressKey, challenges);
     const newlyLit = earned.filter((id) => !prevStars.has(id));
     const after = markCleared(before, progressKey, {
       turns: state.turn,
       myLosses,
       earnedStars: earned,
+      challenges,
     });
     if (after === before) return;
     writeProgress(localStorage, after);
@@ -3682,6 +3775,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     undoStack = [];
     undoLogMarks = [];
   } else {
+    if (stage?.run.activeRaid) raidUndo.set(state, { ...stage.run.activeRaid, matchSnapshot: undefined });
     undoStack.push(state);
     undoLogMarks.push(actionLog ? actionLog.length : -1);
     if (undoStack.length > UNDO_LIMIT) {
@@ -3692,6 +3786,11 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
+  if (action.type === 'EVOLVE' && actor === me()) musouEvolvedInMatch = true;
+  if (action.type === 'EVOLVE' && !before.levelState?.musouPeak && state.levelState?.musouPeak) {
+    const count = musouRecruitsLeft(state, actor);
+    if (count) toast(`满级加波！${count} 名新募民兵来袭，主动击杀后可继续攻击。`);
+  }
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });
@@ -3790,6 +3889,12 @@ function undoLast(): void {
     return;
   }
   state = prev;
+  const raid = raidUndo.get(prev);
+  if (raid && rogue && matchesRaid(prev, rogue.run)) {
+    rogue.run.activeRaid = raid;
+    rogue.snap = raid.snap;
+    syncRogueHud();
+  }
   /*
    * **日志跟着退**。不退的话，被撤掉的动作还在里面，
    * 导出给判分器时就是一个自相矛盾的序列（同一单位一回合走两次）。
@@ -3810,7 +3915,7 @@ function undoLast(): void {
 /**
  * 这一格上压着哪些单位，按"最上面那个先"排。
  *
- * 排序必须和渲染层的绘制顺序一致（见 board.ts：建筑 → 地面 → 空中）：
+ * 排序必须和渲染层的绘制顺序一致（见 board.ts：建筑 → 水下 → 地面 → 空中）：
  * 玩家眼睛看到谁在上面，第一次点就该选中谁，第二次点往下翻。
  */
 function stackAt(x: number, y: number): Unit[] {
@@ -3823,12 +3928,8 @@ function stackAt(x: number, y: number): Unit[] {
    * 之后的走子指令全按地球坐标下——月球的兵在地球上走，对面还看不见它。
    * 这个幽灵就是这么来的（2026-11-10 实机反馈）。
    */
-  const list = unitsAtOn(view, activeBoardId, x, y).slice();
-  const rank = (u: Unit) => {
-    if (utype(view, u.type).category === 'building') return 2;
-    return isAirborne(view, u) ? 0 : 1;
-  };
-  list.sort((a, b) => rank(a) - rank(b));
+  const list = unitsAtOn(view, activeBoardId, x, y);
+  list.sort((a, b) => stackRank(view, a) - stackRank(view, b));
   return list;
 }
 
@@ -3879,12 +3980,13 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
 /** 强制移动走不上这一格时，说清楚是为什么——静默无反应比报错更让人困惑 */
 function moveRefusal(coords: { x: number; y: number }): string {
   const unitId = selectedUnitId();
-  const blockers = stackAt(coords.x, coords.y).filter((u) => u.id !== unitId);
+  const mover = selectedUnit(state);
+  const blockers = stackAt(coords.x, coords.y).filter((u) =>
+    u.id !== unitId && (!mover || unitLayer(state, mover) === unitLayer(state, u)));
   if (blockers.length > 0) {
     const b = blockers[0]!;
     return `这一格被「${utype(state, b.type).name}」占着，走不上去`;
   }
-  const mover = selectedUnit(state);
   if (mover && mover.x === coords.x && mover.y === coords.y) return '它已经站在这了';
   const tile = earthTiles(state)[idxOn(state, EARTH, coords.x, coords.y)];
   const moverDef = mover ? utype(state, mover.type) : null;
@@ -4012,7 +4114,7 @@ function onBoardClick(e: Event): void {
     else return;
   }
 
-  const coords = coordsFromEvent(e);
+  let coords = coordsFromEvent(e);
   const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
@@ -4220,7 +4322,7 @@ function onBoardClick(e: Event): void {
     if (!at) return;
     const here = stackAt(at.x, at.y);
     if (here.length > 0) {
-      selection = { kind: 'unit', id: here[here.length - 1]!.id };
+      selection = { kind: 'unit', id: pickUnitId(at, false)! };
     } else {
       /*
        * 城里没站兵的那几格要能点开城。
@@ -4255,6 +4357,10 @@ function onBoardClick(e: Event): void {
   const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
+  if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
+    !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
+    coords = coordsFromEvent(e, targets);
+  }
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
   // 排在最前面，因为它是一个"已经上膛"的操作——这时候点棋盘的意思
@@ -4280,6 +4386,21 @@ function onBoardClick(e: Event): void {
   // 任何一格都只有两种结局：照做，或者被明确拒绝——选择与指令一律不做。
   const city = coords && (coords.cityId ? cityById(state, coords.cityId) : cityAt(state, coords.x, coords.y));
   const forcedFrom = latched && coords ? forceSource() : null;
+  const source = forceSource();
+  if (source && coords && !coords.cityId && !wantMove && targets.length > 1 &&
+      !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
+      !boardOperation.pendingSkill && !boardOperation.pendingDevice && !state.pendingEgg) {
+    const { x, y } = coords;
+    const options = stackAt(x, y).filter(u => targets.includes(u.id));
+    if (options.length > 1) {
+      chooseStackTarget(state, options, targetId => {
+        if (source === forceSource() && targets.includes(targetId)) {
+          dispatch({ type: 'ATTACK', unitId: source, targetId, x, y });
+        }
+      });
+      return;
+    }
+  }
   if (latched && coords && forcedFrom) {
     const cell = idxOn(state, EARTH, coords.x, coords.y);
     if (latched === 'move') {
@@ -4294,12 +4415,13 @@ function onBoardClick(e: Event): void {
     // 强制攻击：先在这一格里找我打得到的那个——包括压在我身下的那个。
     // 飞行单位停在敌人头顶时，"打它"和"飞到它那格"落在同一格上，
     // 所以这里的顺序是先目标、后走位。
-    const hit = coords.cityId ? undefined : stackAt(coords.x, coords.y).find((u) => targets.includes(u.id));
-    if (hit) {
+    const targetId = coords.cityId ? undefined :
+      coords.targetUnitId ?? stackAt(coords.x, coords.y).find((u) => targets.includes(u.id))?.id;
+    if (targetId) {
       dispatch({
         type: 'ATTACK',
         unitId: forcedFrom,
-        targetId: hit.id,
+        targetId,
         x: coords.x,
         y: coords.y,
       });
@@ -4347,7 +4469,7 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  const clickedUnitId = coords?.cityId ? null : pickUnitId(coords, wantAttack);
+  const clickedUnitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
   if (wantAttack && coords && !targets.includes(clickedUnitId ?? '')) {
     const striker = forceSource();
     if (striker && fireAtBridge(striker, coords)) return;
@@ -4438,7 +4560,7 @@ function onBoardClick(e: Event): void {
   // 现在走同一条只读路径；只有"手上捏着单位去点空地"这一种情况才提原因——
   // 那说明他其实是想动兵，光给一格地形对他没帮助。
   if (!myTurn()) {
-    const hitsUnit = Boolean(pickUnitId(coords, false));
+    const hitsUnit = !!coords && stackAt(coords.x, coords.y).length > 0;
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
     if (!hitsUnit && !hitsCity && unitId) {
       clearSelection();
@@ -4482,10 +4604,8 @@ function onBoardClick(e: Event): void {
   //    点这一格点到的永远是上面那个 DOM 元素，下面那个就再也选不中、更打不着。
   //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
   //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
-  if (coords && unitId && targets.length > 0) {
-    const stacked = state.units.find(
-      (u) => u.x === coords.x && u.y === coords.y && targets.includes(u.id),
-    );
+  if (coords && unitId && targets.length > 0 && !coords.targetUnitId) {
+    const stacked = stackAt(coords.x, coords.y).find(u => targets.includes(u.id));
     if (stacked) {
       dispatch({
         type: 'ATTACK',
@@ -4884,6 +5004,27 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'rogue-drop-slot':
+    case 'rogue-pickup-drop': {
+      if (!unitId || unitId !== el.dataset.unitId || !activeRogueStage() || !myTurn() || state.winner) return;
+      const ctx = rogueCtx();
+      if (act === 'rogue-drop-slot') {
+        if (!discardUnitGearSlot(state, ctx, unitId, Number(el.dataset.slot)).ok) return;
+      } else {
+        const result = pickupFloorDrop(state, ctx, unitId, Number(el.dataset.dropIndex));
+        if (!result.itemId) return;
+        announceRaidLoot([{ unitId, itemId: result.itemId, placed: true, tier: null, deep: false }]);
+      }
+      refreshMemory(state);
+      cachedView = null;
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      invalidatePanel(sideEl);
+      persistMatch();
+      syncRogueHud();
+      render();
+      return;
+    }
     case 'end-turn':
       dispatch({ type: 'END_TURN' });
       return;
@@ -5771,6 +5912,77 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 「修士境界」：改**当前选中的那一个**修士。
+     *
+     * 第一版是"改全场所有修士"，用户 2026-12-12 纠正：
+     * 「我说修改境界就是修改具体一个单位的境界，不是全场，一起修改了我怎么看差异。」
+     * 现在只动选中的那个，改完还能立刻在地图上对比旁边的兵。
+     *
+     * 走 `setCultivationRank`（核心新加的入口），不是 `setCultivationExp`。
+     * 后者会删掉 `custom.rank` 让经验反推等级——等于把等级重新绑回经验上，
+     * 看着就像"掉级"。用户原话：
+     * 「为什么会有掉级，理论上不可能获得经验的时候重置等级，
+     *   当初解耦的目的之一就是可以随意修改。」
+     *
+     * ⚠️ **改完必须 markBoardDirty()**（2026-12-12 用户第二次报的）。
+     * 棋盘是"脏了才重画"的，而它判断脏的依据是单位的位置/血量这类字段——
+     * 境界只改 `custom`，棋盘察觉不到，于是**移动格和攻击格全是旧的**。
+     * 用户原话：「地图上的可移动格子以及可攻击格子也没刷新。」
+     * 同理，属性面板也要靠 render() 重写（签名已含 rank）。
+     */
+    case 'god-rank': {
+      const target = selectedUnit(state);
+      if (!target || !isCultivatorDef(state.unitTypes[target.type])) {
+        toast('先点选一个修士');
+        return;
+      }
+      const n = Number(el.dataset.rank ?? 0);
+      const rank = Math.max(0, Math.min(MAX_RANK, Number.isFinite(n) ? Math.round(n) : 0));
+      setCultivationRank(target, state, rank);
+
+      /*
+       * ⚠️ 三处缓存必须一起作废，少一处就是"改了但显示没变"。
+       *
+       * 这个 bug 修了三轮才对，记清楚为什么（2026-12-12 用户报了三次）：
+       *
+       * ① **视野快照 `cachedView`** —— 真正的元凶。
+       *    `viewNow()` 的缓存判据是 `cachedView.source === state`，比的是**引用**。
+       *    而改境界是**原地改** state 里的单位（`u.custom.rank = r`），引用没变，
+       *    于是 viewNow 直接把**改之前的克隆**返回给面板 → 属性卡永远是旧的。
+       *    数据其实早改对了，是面板手里拿着一份旧快照。
+       *
+       * ② **棋盘脏标记**。棋盘按"单位位置/血量变了没"判断要不要重画，
+       *    境界只改 custom，它察觉不到 → 移动格/攻击格全是旧的。
+       *
+       * ③ **侧栏/工具栏签名**。不主动清的话，内容碰巧同长同前缀就会被跳过。
+       */
+      cachedView = null;
+      /*
+       * ④ **可达格 `reach`**（2026-12-12 用户第二次补报：红格刷新了、蓝格没刷新）。
+       *
+       * `reach`（蓝色＝能走到的格）和 `targets`（红色＝能打到的目标）不是同一条链：
+       *   · `targets` 在 `render()` 里每次现算，所以它会跟着变；
+       *   · `reach` 是模块级变量，**只在 `refreshSelection()` 里重算**。
+       * 改境界会改移动力（2 → 4），但没人叫 refreshSelection，蓝格就停在旧范围。
+       * 必须显式调一次。
+       *
+       * 顺序：先 refreshSelection（它内部读 viewNow，得在 cachedView 清空之后），
+       * 再标脏重画。
+       */
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      invalidatePanel(sideEl);
+      // 2026-12-14 G4：`godShelfSig` 已随「侧栏 = 标签页」重构删掉（renderPanel 每次比 html）
+      godSig = '';
+
+      persistMatch();
+      toast(`这个修士现在是 ${rank} 级（${REALMS[rank]}），${target.hp} 血`);
+      render();
+      return;
+    }
+
+
     case 'god-clear': {
       godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
       return;
@@ -6294,6 +6506,8 @@ async function runAiTurn(
 let closeTitle: (() => void) | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
+  removeModeCoach();
+  document.getElementById('musou-guide-btn')?.remove();
   /*
    * 挂到 body，不挂 #app：`appEl.innerHTML` 在启动时会被整块写一次，
    * 之后各处面板还会局部换 innerHTML。挂 body 就与这些渲染彻底无关，
@@ -6338,6 +6552,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   closeTitle = openTitle(host, {
     onClose: () => {
       closeTitle = null;
+      syncMatchGuide();
       setBoardCanvasPaused(boardEl, false);
     },
     // 「继续上一局」只认真打过的一局，见 hasRealSave 的注释
@@ -6358,6 +6573,10 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
           resetZoom();
         }
         replaceMatchState(saved);
+        if (saved.lootOwner === 'A') {
+          const progress = readRogueProgress();
+          if (progress?.run && matchesRaid(saved, progress.run)) resumeRaid(progress, false);
+        }
       }
       suspendSaves(false);
       /*
@@ -6624,31 +6843,142 @@ function mountGuideIfNeeded(): void {
   tutorial.tutorialSnapshot(state);
 }
 
-/**
- * ── 肉鸽切片控制器（2026-11-19） ──────────────────────────────
- *
- * 只做"串起来"这件事：开局 → 打 → 敌人清空后撤离 → 结算 → 下一关。
- * 规则在 `core/roguelike/*`，面板在 `ui/roguelike/run-screen.ts`，
- * 这里负责把它们和主循环（dispatch / render / 存档）接上。
- *
- * **三选一、整备、路线选择还没接**——先把 3 关跑通，节奏对不对比面板更重要。
- */
+/** 经典九关和自由出勤共用战场，分别在过关和回基地时结算。 */
 let rogue: {
   run: RunState;
   snap: RunnerSnapshot;
   settled: boolean;
-  /**
-   * 进这一关**之前**的那份 run（2026-11-21）。
-   *
-   * 「重开本关」要回到这个点：这一关挣的、掉的、抽的、花掉的一律作废。
-   * 只放内存、不进存档——刷新之后就没有了，那时重开就只是把"本关至今的
-   * 消耗"留着（少还原一点，但绝不会多给东西）。
-   */
+  /** 重开时还原进关前的资源，续盘时从 activeRaid 取回。 */
   stageStart?: RunState;
+  contracts?: RogueProfile['contracts'];
 } | null = null;
 
+const raidUndo = new WeakMap<GameState, NonNullable<RunState['activeRaid']>>();
+
+function matchesRaid(s: GameState, run: RunState): boolean {
+  const id = run.zoneId ? 'level:' + run.zoneId : stageAt(run.node).level.id;
+  return run.activeRaid?.stageNode === run.node && s.seed === run.seed &&
+    s.config.level?.id === id && s.config.extractZoneId === run.zoneId;
+}
+
+function resumeRaid(saved: RogueProgress, fromTitle: boolean): boolean {
+  const run = saved.run;
+  const raid = run?.activeRaid;
+  if (!run || !raid || room || replay) return false;
+  const board = raid.matchSnapshot ? importMatch(raid.matchSnapshot) : fromTitle ? loadMatch() : state;
+  if (!board || !matchesRaid(board, run)) return false;
+  const start = parseRun(raid.stageStartSnapshot ?? null);
+  rogue = { run, snap: raid.snap, settled: false, contracts: saved.profile.contracts,
+    stageStart: start?.seed === run.seed && start.node === run.node ? start : undefined };
+  replaceMatchState(board);
+  if (run.zoneId && !raid.unitGear) run.activeRaid = updateActiveRaid(board, board, raid.snap, rogueCtx());
+  undoStack = [];
+  undoLogMarks = [];
+  suspendSaves(false);
+  aiPaused = false;
+  if (fromTitle) {
+    closeTitle?.();
+    resetZoom();
+    clearSelection();
+    resetRecorder();
+    hasRealSave = true;
+    saveMatch(state);
+    renderWithCamera(loadMatchCamera(state));
+  }
+  syncRogueHud();
+  if (fromTitle) kickAiIfNeeded();
+  return true;
+}
+
+function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
+  switch (a.kind) {
+    case 'move-unit': return moveBarracksUnit(p, a.uid, a.dir);
+    case 'zone': return zoneById(a.id, p.expansions) ? { ...p, selectedZoneId: a.id } : p;
+    case 'toggle-pack': return toggleProfileExpansion(p, a.id);
+    case 'heal': return healUnitInBarracks(p, a.id);
+    case 'heal-all': return healAllBarracks(p);
+    case 'equip': return equipFromStash(p, a.uid, a.slot, a.index);
+    case 'unequip': return unequipToStash(p, a.uid, a.slot);
+    case 'sell-slot': {
+      const next = unequipToStash(p, a.uid, a.slot);
+      return next === p ? p : sellStashItem(next, next.stash.length - 1);
+    }
+    case 'sell-item': return sellStashItem(p, a.index);
+    case 'sell-permit': return sellStashItem(p, a.index, 'permits');
+    case 'unlock': return unlockUnitWithPermit(p, a.id);
+    case 'recruit': return buyRecruit(p, a.id);
+    case 'accept': return { ...p, contracts: acceptContract(p.contracts, a.id) };
+    case 'refresh-contract': return refreshProfileContract(p, a.id);
+    case 'claim': return claimContract(p, a.id);
+  }
+}
+
+function startZoneRaid(zoneId: string, selectedUids: string[]): boolean {
+  const saved = readRogueProgress();
+  if (!saved || saved.run || !zoneById(zoneId, saved.profile.expansions)) return false;
+  const p = saved.profile;
+  p.selectedZoneId = zoneId;
+  if (!p.barracks.length) {
+    p.barracks = ['militia', 'militia', 'archer'].map(type => createBarracksUnit(type, p.nextSerial++));
+    selectedUids = p.barracks.map(u => u.uid!);
+  }
+  const deployed = deploySquadForRaid(p, selectedUids, randomSeed());
+  if (!deployed || !writeRogueProgress(deployed)) return false;
+  rogue = { run: deployed.run, snap: initRunner(), settled: false, contracts: p.contracts };
+  startRogueStage();
+  return true;
+}
+
+function finishZoneRaid(result: ReturnType<typeof settleStage>): void {
+  const stage = rogue!;
+  const saved = readRogueProgress();
+  if (!saved || saved.run?.seed !== stage.run.seed) {
+    stage.settled = false;
+    toast('进度已更改，请重新打开基地');
+    return;
+  }
+  invalidateAiRun();
+  syncRogueHud();
+  const success = result.summary.extracted;
+  const ending = !success ? 'wiped' : result.halfDone ? 'abandon' : 'clear';
+  const profile = settleRaidToProfile(saved.profile, result, ending);
+  profile.extracts = (saved.profile.extracts ?? 0) + Number(success);
+  const contracts = profile.contracts.filter((c, i) => c.progress > saved.profile.contracts[i].progress)
+    .map(c => `${c.title} · ${c.progress}/${c.target}${c.completed ? ' · 已达成，回基地领奖' : ''}`);
+  let committedProfile = '';
+  function commitRaid() {
+    const latest = readRogueProgress();
+    if (latest?.run?.seed !== stage.run.seed) return false;
+    if (!writeRogueProgress({ profile, run: null })) return false;
+    committedProfile = JSON.stringify(readRogueProgress()?.profile);
+    const match = loadMatch();
+    if (match && matchesRaid(match, stage.run)) clearMatch();
+    hasRealSave = !!match && !matchesRaid(match, stage.run);
+    return true;
+  }
+  let stored = commitRaid();
+  openSettlePanel({
+    zone: true, detail: result, contracts, halfDone: result.halfDone,
+    ending: success ? undefined : 'wiped', gold: success ? result.gold : 0,
+    refund: success ? result.refund : 0, taken: result.taken, left: result.left,
+    onSellSurplus: () => {
+      if (!stored) stored = commitRaid();
+      const latest = readRogueProgress();
+      if (!stored || !latest || latest.run || JSON.stringify(latest.profile) !== committedProfile) return false;
+      const sold = settleRaidToProfile(saved.profile, result, ending, true);
+      sold.extracts = profile.extracts;
+      return writeRogueProgress({ profile: sold, run: null });
+    },
+    onNext: () => {
+      if (!stored && !commitRaid()) return false;
+      rogue = null;
+      openRoguelike();
+    },
+  });
+}
+
 function activeRogueStage(s = state): typeof rogue {
-  if (!rogue || rogue.settled || room || replay || s.config.level?.id !== stageAt(rogue.run.node).level.id) return null;
+  if (!rogue || rogue.settled || room || replay || !matchesRaid(s, rogue.run)) return null;
   return rogue;
 }
 
@@ -6656,7 +6986,7 @@ function readRogueProgress(): RogueProgress | null {
   try {
     return loadRogueProgress(localStorage);
   } catch {
-    toast('无法读取肉鸽存档');
+    toast('无法读取远征搜掠存档');
     return null;
   }
 }
@@ -6666,7 +6996,7 @@ function writeRogueProgress(progress: RogueProgress): boolean {
     storeRogueProgress(localStorage, progress);
     return true;
   } catch {
-    toast('无法保存肉鸽进度，请检查浏览器存储空间后重试');
+    toast('无法保存远征搜掠进度，请检查浏览器存储空间后重试');
     return false;
   }
 }
@@ -6676,9 +7006,10 @@ function rogueSave(): boolean {
   const saved = readRogueProgress();
   if (!saved) return false;
   if (saved.run?.seed !== rogue.run.seed || saved.run.node > rogue.run.node) {
-    toast('肉鸽进度已在另一个页面更新，请重新打开');
+    toast('远征搜掠进度已在另一个页面更新，请重新打开');
     return false;
   }
+  saved.profile.discoveredItems = syncDiscoveredItems(saved.profile, rogue.run.activeRaid?.discoveredInRaid);
   return writeRogueProgress({ ...saved, run: rogue.run });
 }
 
@@ -6695,30 +7026,53 @@ function rogueCtx() {
   };
 }
 
-function startFreshRun(allowRestart: boolean): void {
+function hardResetRogue(): boolean {
   const saved = readRogueProgress();
-  if (!saved || saved.run) {
-    if (saved?.run) openRoguelike();
-    else showRunPanel();
-    return;
+  if (!saved) return false;
+  if (saved.run && saved.run.seed !== rogue?.run.seed) {
+    toast('另一页已开启新战局，请重新打开远征营地');
+    return false;
   }
-  const taken = withdrawProfile(saved.profile);
-  const run = newRun(randomSeed(), { allowRestart });
-  run.gold = taken.gold;
-  run.keys = taken.keys;
-  if (writeRogueProgress({ profile: taken.profile, run })) {
-    rogue = { run, snap: initRunner(), settled: false };
-    if (taken.gold > 0 || taken.keys > 0) {
-      toast(`从仓库带出 ${taken.gold} 金${taken.keys > 0 ? `、${taken.keys} 把钥匙` : ''}`);
+  try {
+    clearRogueProgress(localStorage);
+  } catch {
+    toast('无法清空远征搜掠进度，请检查浏览器存储权限');
+    return false;
+  }
+  rogue = null;
+  syncRogueHud();
+  // 同一存档槽也可能是普通对局，只有搜打撤棋盘需要退出。
+  if (!room && !replay && isSaveScope(null)) {
+    const match = loadMatch();
+    if (match?.lootOwner === 'A') {
+      clearMatch();
+      hasRealSave = false;
+    }
+    if (state.lootOwner === 'A') {
+      suspendSaves(true);
+      replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
+      undoStack = [];
+      undoLogMarks = [];
+      clearSelection();
+      resetRecorder();
+      render();
     }
   }
-  showRunPanel();
+  openRoguelike();
+  return true;
 }
 
 function openRoguelike(): void {
   const saved = readRogueProgress();
   if (!saved) return;
-  rogue = saved.run ? { run: saved.run, snap: initRunner(), settled: false } : null;
+  if (resumeRaid(saved, true)) return;
+  if (saved.run?.zoneId && !saved.run.activeRaid) {
+    // 编队已扣除而首次棋盘写入中断，按同一个种子完成建局。
+    rogue = { run: saved.run, snap: initRunner(), settled: false, contracts: saved.profile.contracts };
+    startRogueStage();
+    return;
+  }
+  rogue = saved.run ? { run: saved.run, snap: initRunner(), settled: false, contracts: saved.profile.contracts } : null;
   syncRogueHud();
   showRunPanel();
 }
@@ -6726,31 +7080,65 @@ function openRoguelike(): void {
 function showRunPanel(): void {
   console.info('[rogue] 打开关卡面板', rogue ? `node=${rogue.run.node}` : 'no-run');
   const profile = readRogueProgress()?.profile;
+  if (!profile) return;
   if (!rogue) {
-    openRunPanel({
-      run: newRun(randomSeed(), { allowRestart: true }),
-      fresh: true,
-      stageNo: 1,
-      total: SLICE_STAGES.length,
-      stageTitle: '还没开始：选一档新开一局',
-      onStart: () => {},
+    let expected = JSON.stringify(profile);
+    const current = () => {
+      const saved = readRogueProgress();
+      return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
+    };
+    openBase({
+      onHardReset: () => !!current() && hardResetRogue(),
       profile,
-      onNewRun: startFreshRun,
-      onClose: () => {},
+      change(action) {
+        const saved = current();
+        if (!saved) return null;
+        const next = changeBase(saved.profile, action);
+        if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+        const fresh = readRogueProgress();
+        if (!fresh) return null;
+        expected = JSON.stringify(fresh.profile);
+        return fresh.profile;
+      },
+      start: (id, squad) => !!current() && startZoneRaid(id, squad),
+      exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
+      replace(target) {
+        if (!current()) return false;
+        try {
+          if (target === 'backup') {
+            if (!restoreRogueBackup(localStorage)) return false;
+          } else {
+            if (target.run?.activeRaid) {
+              const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
+              if (!board || !matchesRaid(board, target.run)) return false;
+            }
+            if (!writeRogueProgress(target)) return false;
+          }
+          openRoguelike();
+          return true;
+        } catch { return false; }
+      },
+      onClose: () => showTitle(),
     });
     return;
   }
   const st = stageAt(rogue.run.node);
+  const playing = activeRogueStage() !== null;
   openRunPanel({
+    playing,
+    onExport: playing ? () => exportRogueCode(loadRogueProgress(localStorage)) : undefined,
     run: rogue.run,
     stageNo: rogue.run.node + 1,
     total: SLICE_STAGES.length,
     stageTitle: `${actLabel(rogue.run.node)} · ${st.level.name}${isBossStage(rogue.run.node) ? ' · BOSS' : ''}`,
-    onStart: startRogueStage,
+    onStart: playing ? () => {} : startRogueStage,
     profile,
-    onNewRun: startFreshRun,
-    onAbandon: () => {
-      if (archiveRun('abandon')) rogue = null;
+    onHardReset: hardResetRogue,
+    onAbandon: rogue.run.zoneId ? undefined : () => {
+      if (archiveRun('abandon')) {
+        rogue = null;
+        syncRogueHud();
+      }
       showRunPanel();
     },
     /*
@@ -6767,7 +7155,7 @@ function showRunPanel(): void {
       rogueSave();
       showRunPanel();
     },
-    onClose: () => {},
+    onClose: () => { if (!playing) showTitle(); },
   });
 }
 
@@ -6780,9 +7168,12 @@ function startRogueStage(): void {
    * 免费建造次数、城墙进度、城血全都回到进关那一刻。拍在这里而不是
    * 结算之后，是因为玩家可能在**任何时候**想重开（中途被打崩就该能重来）。
    */
+  delete rogue.run.activeRaid;
   rogue.stageStart = structuredClone(rogue.run);
   const st = stageAt(rogue.run.node);
-  const checked = validateLevel(st.level);
+  const zone = zoneById(rogue.run.zoneId);
+  const raidPacks = normalizeExpeditionPacks(rogue.run.expansions);
+  const checked = validateLevel(zone ? buildZoneLevel(zone, rogue.run.seed, raidPacks) : st.level);
   if (!checked.ok) {
     toast(`这一关的数据有问题：${checked.errors[0] ?? '未知'}`);
     return;
@@ -6818,6 +7209,8 @@ function startRogueStage(): void {
     {
       ...DEFAULT_CONFIG,
       level: checked.level,
+      ...(raidPacks.length ? { expansionIds: raidPacks } : {}),
+      ...(zone ? { extractZoneId: zone.id } : {}),
       startEra: rogue.run.cityEra,
       // 城市与经济单位都不产金：肉鸽的钱只能从战果来
       noIncome: true,
@@ -6836,7 +7229,7 @@ function startRogueStage(): void {
         ? { noEconomySeats: ['B'], freeRebuild: true }
         : {}),
     },
-    randomSeed(),
+    rogue.run.seed,
     units,
   ));
   // 肉鸽才开"地上有战利品"（2026-11-29 真拾取）；普通对局不开，rules 里那段是空转
@@ -6844,12 +7237,13 @@ function startRogueStage(): void {
   // 只有玩家能开箱/捡东西：敌人路过不开箱（2026-11-29）
   state.lootOwner = 'A';
   // 钥匙跨关保留（2026-11-29）：上锁箱要 1 把，一档箱有三成半概率爆
-  state.lootKeys = rogue.run.keys ?? 0;
+  const scenario = zone && zoneScenario(zone, rogue.run.seed, raidPacks);
+  state.lootKeys = (rogue.run.keys ?? 0) + (scenario?.mutator.bonusKeys ?? 0);
   /*
    * 箱子（2026-11-29）：越往后的关卡越多。
    * 第 0 关 3 个，之后每关 +1，封顶 6——再多的话"要不要去搜"就变成"全搜一遍"。
    */
-  state.chests = placeChests(state, Math.min(6, 3 + rogue.run.node), randomSeed());
+  state.chests = zone ? zoneChests(state, zone, rogue.run.seed) : placeChests(state, Math.min(6, 3 + rogue.run.node), randomSeed());
   /*
    * 三档箱的守卫：**一座塔**（2026-11-29）。
    *
@@ -6906,7 +7300,7 @@ function startRogueStage(): void {
   state.units = state.units.filter((u) => {
     const def = state.unitTypes[u.type];
     const isCombat = !def || def.category === 'combat';
-    if (u.owner !== 'A') return isCombat; // 敌人那边照常只去经济单位
+    if (u.owner !== 'A') return isCombat || !!u.lootGuard; // 敌人那边照常只去经济单位
     if (hasRoster) return false; // 有花名册：一个默认兵都不要
     if (firstStage) return isCombat; // 第 1 关：保留战斗兵
     return false; // 后续关卡且没人：不送
@@ -6924,19 +7318,19 @@ function startRogueStage(): void {
        * 装备走"派生 type"（`militia#g:mail+sword`），和卡等级同一套路：
        * 只给玩家这一侧的兵套，不改双方共用的原表。
        */
-      const gtype = registerGearVariant(state.unitTypes, r.type, r.gear);
-      const def = state.unitTypes[gtype];
-      state.units.push({
+      const bound = bindRosterUnit(state.unitTypes, {
         id: `u${seq++}`,
-        type: gtype,
+        type: r.type,
         owner: 'A',
         x: spot.x,
         y: spot.y,
-        hp: Math.max(1, Math.min(r.hp, def?.maxHp ?? r.hp)),
+        hp: r.hp,
         kills: 0,
         moved: false,
         acted: false,
-      });
+      }, r);
+      state.unitTypes = bound.types;
+      state.units.push(bound.unit);
     }
     state.nextUnitSeq = seq;
   }
@@ -6979,6 +7373,10 @@ function startRogueStage(): void {
     rogueSave();
     toast(`${useAirdrop ? '空投援军' : '号角'}到位：${placed} 个民兵`);
   }
+  if (zone) {
+    bindZoneAiAnchors(state, zone);
+    refreshMemory(state);
+  }
   applyRogueStageSetup();
   state.aiControl = undefined;
   closeTitle?.();
@@ -6990,11 +7388,20 @@ function startRogueStage(): void {
   resetRecorder();
   rogue.snap = initRunner();
   rogue.settled = false;
+  rogue.run.activeRaid = {
+    stageNode: rogue.run.node, snap: rogue.snap, lootLog: [],
+    stageStartSnapshot: JSON.stringify(rogue.stageStart),
+  };
+  if (zone) rogue.run.activeRaid = updateActiveRaid(state, state, rogue.snap, rogueCtx());
+  undoStack = [];
+  undoLogMarks = [];
+  suspendSaves(false);
+  aiPaused = false;
   persistMatch();
   hasRealSave = true;
   render();
   focusOpeningCamera();
-  toast(`肉鸽 第 ${rogue.run.node + 1}/${SLICE_STAGES.length} 关：${st.level.name}`);
+  toast(zone && scenario ? `出勤 · ${zone.name}（${scenario.biome.name} · ${scenario.mutator.name}）` : `远征搜掠 第 ${rogue.run.node + 1}/${SLICE_STAGES.length} 关：${st.level.name}`);
   syncRogueHud();
   kickAiIfNeeded();
 }
@@ -7092,10 +7499,31 @@ function applyRogueStageSetup(): void {
   }
 }
 
+function announceRaidLoot(events: RaidLootEvent[]) {
+  if (!events.length) return;
+  const known = new Set(readRogueProgress()?.profile.discoveredItems);
+  toast(events.map(({ unitId, itemId, placed, tier }) => {
+    const u = state.units.find(v => v.id === unitId)!;
+    const roster = rogue?.run.roster.find(r => r.uid === u.rosterUid);
+    const who = [roster?.serial, state.unitTypes[roster?.type ?? u.type]?.name].filter(Boolean).join('·');
+    const item = `【${isPermitItem(itemId) ? '许可' : rarityLabel(itemId)}】${itemWithEffect(itemId)}`;
+    if (!placed) return `背囊已满！${item}留在脚下，可在右侧面板丢弃旧物品后拾取！`;
+    const fresh = itemById(itemId) && !known.has(itemId);
+    known.add(itemId);
+    const verb = tier ? '开启' + ['', '散落箱', '上锁箱', '守卫箱'][tier] + '获得' : '拾取';
+    return `✨ ${who} ${verb}${item}！${fresh ? '（新图鉴！）' : ''}`;
+  }).join(' '));
+}
+
 function rogueAfterAction(prev: GameState, next: GameState): void {
   const stage = activeRogueStage(next);
   if (!stage) return;
   if (next.winner && next.winner !== 'A') {
+    if (stage.run.zoneId) {
+      stage.run.activeRaid = updateActiveRaid(prev, next, stage.snap, rogueCtx());
+      finishRogueStage();
+      return;
+    }
     stage.settled = true;
     stage.run.keys = next.lootKeys ?? stage.run.keys;
     syncRogueHud();
@@ -7117,9 +7545,22 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   if (state.config.level) {
     state.config.level.ai = { ...(state.config.level.ai ?? {}), pressure: 1 };
   }
-  applyRushDirective(); // 每一手都重发，否则第二回合起敌人就站住了
+  if (!next.config.extractZoneId) applyRushDirective(); // 仅旧九关逐手重发冲锋令
   const before = stage.snap;
-  const after = observe(prev, next, before, rogueCtx());
+  const events: RaidLootEvent[] = [];
+  stage.run.activeRaid = updateActiveRaid(prev, next, before, rogueCtx(), events);
+  const { spawned, alertLevel, accelerated } = tickRaidEscalation(next, rogueCtx());
+  if (spawned.length || events.length) {
+    refreshMemory(next);
+    cachedView = null;
+  }
+  announceRaidLoot(events);
+  if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
+  if (spawned.length) {
+    keepPlaying(next);
+    toast(`⚠️ 警戒 Lv.${alertLevel}！${spawned.length} 名追兵已从战区外围切入！`);
+  }
+  const after = stage.run.activeRaid.snap;
   /*
    * 撤离一开始就把"先别判胜负"打开（2026-11-19）：
    * 否则 `doEndTurn` 会以"玩家已赢"为由早退，回合不推进、`moved` 不重置，
@@ -7132,7 +7573,7 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   // 撤离期间每一步都可能被引擎重新判胜（玩家清场即判胜），见到就抹掉
   if (after.phase !== 'battle' || foesLeft(state) === 0) keepPlaying(state);
   syncRogueHud();
-  if (before.clearedTurn === null && after.clearedTurn !== null && after.phase === 'battle') {
+  if (!stage.run.zoneId && before.clearedTurn === null && after.clearedTurn !== null && after.phase === 'battle') {
     toast('敌人清空了。回城（自己的城市）待两个回合就能撤出——也可以继续搜');
   }
   if (after.phase === before.phase && after.evacLeft === before.evacLeft) return;
@@ -7160,6 +7601,9 @@ function finishRogueStage(): void {
   rogue.settled = true;
   const st = stageAt(rogue.run.node);
   const res = settleStage(state, rogue.snap, rogueCtx());
+  if (rogue.run.zoneId) return finishZoneRaid(res);
+  delete rogue.run.activeRaid;
+  rogue.run.nextSerial = res.nextSerial;
   rogue.run.gold += res.gold + res.refund;
   // 战利品先入账，再收治疗费：这样"捡到的东西"能拿来付医药费
   rogue.run.gold += res.lootGold;
@@ -7212,7 +7656,7 @@ function finishRogueStage(): void {
   let saved = ending ? archiveRun(ending) : rogueSave();
   syncRogueHud();
   openSettlePanel({
-    gold: res.gold + res.refund,
+    gold: res.gold, detail: res, healPaid: heal.paid,
     taken: res.taken,
     left: res.left,
     refund: res.refund,
@@ -7332,66 +7776,97 @@ function offerRogueCards(after: () => void): void {
   });
 }
 
-/**
- * 顶栏的肉鸽状态条（2026-11-19）。
- *
- * 为什么需要：结算/三选一都是模态面板，**一旦某个面板没弹出来或被关掉，
- * 玩家就再也找不到回下一关的入口**（用户实机反馈"杀光敌军弹结算，然后呢"）。
- * 只要还在 run 里，顶栏就一直挂一个「肉鸽 1/3 · 下一关」，点它就能回到面板。
- *
- * 2026-11-21 起多一颗「重开本关」：只在**这一关真的在打**的时候出现
- * （判据是当前局面就是这一关的那张图），并且开局选过"不允许重开"就没有。
- */
+function syncMatchGuide(): void {
+  const enabled = (state.config.extractZoneId || state.config.level?.musou) &&
+    !state.winner && !replay && !tutorial.tutorialOn() && !spectating() && !closeTitle;
+  const expedition = enabled && state.config.extractZoneId && activeRogueStage();
+  const musou = enabled && !expedition && state.config.level?.musou;
+  const button = document.getElementById('musou-guide-btn');
+  if (!musou) button?.remove();
+  else if (!button) {
+    const guide = document.createElement('button');
+    guide.className = 'btn btn-sm';
+    guide.id = 'musou-guide-btn';
+    guide.textContent = '无双引导';
+    guide.onclick = () => openModeGuide('musou');
+    document.body.append(guide);
+  }
+  syncModeCoach({
+    // 上帝模式 me() 为 null（G1）→ 占位用当前行动方（和面板 / 关卡目标同一口径）
+    state, me: me() ?? state.current, mode: expedition ? 'expedition' : musou ? 'musou' : null,
+    evolved: musouEvolvedInMatch,
+    evacReady: expedition ? evacReadiness(state, rogueCtx().playerSeat).ok : false,
+    onOpenGuide: openModeGuide,
+  });
+}
+
+/** 只在当前棋盘与出勤存档匹配时显示，委托进度按当前城内人员预估。 */
 function syncRogueHud(): void {
   const total = SLICE_STAGES.length;
   let el = document.getElementById('rogue-hud') as HTMLButtonElement | null;
   let restart = document.getElementById('rogue-restart') as HTMLButtonElement | null;
   let evac = document.getElementById('rogue-evac') as HTMLButtonElement | null;
-  if (!rogue) {
-    el?.remove();
-    restart?.remove();
-    evac?.remove();
+  if (!rogue || rogue.settled || !activeRogueStage()) {
+    document.getElementById('rogue-strip')?.remove();
+    if (document.querySelector('#mode-guide-card[data-mode=expedition]')) removeModeCoach();
     return;
+  }
+  let strip = document.getElementById('rogue-strip');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.id = 'rogue-strip';
+    document.body.appendChild(strip);
   }
   if (!el) {
     el = document.createElement('button');
     el.id = 'rogue-hud';
     el.className = 'btn btn-sm rogue-hud';
     el.setAttribute('data-rogue-open', '');
-    document.body.appendChild(el);
+    strip.appendChild(el);
   }
-  el.textContent = `肉鸽 ${Math.min(rogue.run.node + 1, total)}/${total} · 下一关`;
-
-  /*
-   * 「重开本关」的显隐：
-   *   · 开局选了硬核（`allowRestart === false`）→ 永不出现；
-   *   · 当前局面不是这一关的图（在首页、面板里、刚结算完）→ 不出现，
-   *     免得玩家在"下一关"上点重开，结果把刚打赢的那一关重播一遍。
-   */
-  const inStage = activeRogueStage() !== null;
-
-  /*
-   * 「撤离」按钮（2026-11-30）：按了就带着**城里的兵**立刻结算。
-   * 只在"这一关正在打"的时候出现——面板里、首页上点它没有意义。
-   */
-  if (!inStage) {
-    evac?.remove();
-  } else {
-    if (!evac) {
-      evac = document.createElement('button');
-      evac.id = 'rogue-evac';
-      evac.className = 'btn btn-sm rogue-evac';
-      evac.setAttribute('data-rogue-evac', '');
-      document.body.appendChild(evac);
-    }
-    const ready = evacReadiness(state, rogueCtx().playerSeat);
-    // 按钮上直接写"带得走几个"，比事后结算才知道强
-    evac.textContent = ready.ok ? `撤离（带走 ${ready.carried} 人${ready.lost > 0 ? `，丢下 ${ready.lost}` : ''}）` : '撤离';
-    evac.title = ready.ok ? '把城里的兵带回，立刻结算这一关' : ready.reason;
-    evac.classList.toggle('is-off', !ready.ok);
+  if (!evac) {
+    evac = document.createElement('button');
+    evac.id = 'rogue-evac';
+    evac.className = 'btn btn-sm rogue-evac';
+    evac.setAttribute('data-rogue-evac', '');
+    strip.appendChild(evac);
+    const guide = document.createElement('button');
+    guide.id = 'rogue-guide';
+    guide.className = 'btn btn-sm';
+    guide.dataset.rogueGuide = '';
+    guide.textContent = '引导';
+    guide.onclick = () => openModeGuide('expedition');
+    strip.append(guide, hardResetButton(hardResetRogue));
   }
+  const ready = evacReadiness(state, rogueCtx().playerSeat);
+  // 按钮上直接写"带得走几个"，比事后结算才知道强
+  const zone = zoneById(rogue.run.zoneId);
+  const name = zone?.name ?? `远征搜掠 ${Math.min(rogue.run.node + 1, total)}/${total}`;
+  const accepted = zone ? rogue.contracts?.filter(c => c.accepted) ?? [] : [];
+  const pending = accepted.length ? evaluateContracts(accepted, settleStage(state, rogue.snap, rogueCtx()).summary) : [];
+  const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
+  el.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
+  if (zone) {
+    const { biome, mutator, theme } = zoneScenario(zone, rogue.run.seed, rogue.run.expansions);
+    const chip = document.createElement('span');
+    chip.className = 'rogue-chip';
+    chip.textContent = `${biome.name} · ${mutator.name}${theme.packId ? ` · ${theme.name}` : ''}`;
+    chip.title = mutator.description;
+    el.prepend(chip, ' ');
+    const raid = rogue.run.activeRaid;
+    const left = (raid?.nextWaveTurn ?? firstWaveTurn(zone)) - state.turn;
+    const alert = document.createElement('span');
+    alert.className = 'rogue-alert' + (left <= 2 ? ' is-warn' : '');
+    alert.textContent = `警戒 Lv.${raid?.alertLevel ?? 0} · 追兵 ${Math.max(1, Math.ceil(left / 2))} 回合后`;
+    el.append(' ', alert);
+  }
+  el.title = '委托按当前回城人员预估，撤离时结算。点击查看出勤与存档。';
+  evac.textContent = `撤离（带走 ${ready.carried} / 丢下 ${ready.lost}）${ready.ok ? '' : ' · ' + ready.reason}`;
+  evac.title = ready.ok ? '把城里的兵带回，立刻结算这一关' : ready.reason;
+  evac.disabled = !ready.ok;
+  evac.classList.toggle('is-off', !ready.ok);
 
-  if (!inStage || !canRestart(rogue.run)) {
+  if (!canRestart(rogue.run)) {
     restart?.remove();
     return;
   }
@@ -7401,7 +7876,7 @@ function syncRogueHud(): void {
     restart.className = 'btn btn-sm rogue-restart';
     restart.setAttribute('data-rogue-restart', '');
     restart.title = '放弃这一关的进展，用进关时的兵和金币重打（本关成果作废）';
-    document.body.appendChild(restart);
+    strip.appendChild(restart);
   }
   restart.textContent = rogue.run.restartsUsed > 0 ? `重开本关 · ${rogue.run.restartsUsed}` : '重开本关';
 }
@@ -7412,7 +7887,7 @@ function archiveRun(ending: RunEnding): boolean {
   if (!saved) return false;
   if (!saved.run) return true;
   if (saved.run.seed !== rogue.run.seed || saved.run.node > rogue.run.node) {
-    toast('肉鸽进度已在另一个页面更新，请重新打开');
+    toast('远征搜掠进度已在另一个页面更新，请重新打开');
     return false;
   }
   const before = saved.profile;
@@ -7500,7 +7975,6 @@ document.addEventListener('click', (ev) => {
   const hit = el?.closest?.('[data-rogue-open]');
   if (!hit) return;
   ev.preventDefault();
-  console.info('[rogue] 点击常驻入口');
   showRunPanel();
 });
 
@@ -8895,6 +9369,18 @@ function setGodFogView(next: 'off' | PlayerId): void {
   render();
 }
 
+/**
+ * 当前选中的那个单位的境界；没选中、或者选中的不是修士就返回 null。
+ *
+ * 「修士境界」那一排靠它决定显示与否——没选中修士时不出现，
+ * 免得工具栏上挂一排点了没反应的按钮。
+ */
+function pickedCultivatorRank(): number | null {
+  const u = selectedUnit(state);
+  if (!u || !isCultivatorDef(state.unitTypes[u.type])) return null;
+  return getRank(u);
+}
+
 function godUi() {
   return {
     state,
@@ -8906,6 +9392,7 @@ function godUi() {
     // 没挑过时代就按这一局的起始时代：从青铜开局的人摆出来的城，
     // 没有理由默认成另一个时代
     cityEra: godCityEra || state.config.startEra,
+    pickedRank: pickedCultivatorRank(),
     running: godRunning,
     round: godRound,
     result: godResult,
@@ -8933,9 +9420,21 @@ function godUi() {
 function godPickedSig(): string {
   const u = selectedUnit(state);
   if (!u) return '-';
+  /*
+   * 境界必须进签名（2026-12-12 用户报的）：
+   * 「修改之后右侧的属性面板没更新，我差点以为出错了，
+   *   实际上修改了但是显示没跟着变。」
+   *
+   * 属性卡里的"血量上限 / 攻击"全都随境界变，而改境界**不动 hp 之外的任何
+   * 已拼接字段**——签名一样就早退，卡片停在旧内容上。
+   * 这里把 rank 拼进来，改一级就重绘一次。
+   *
+   * 只对修士取 rank：别的兵种没有这个字段，白算一遍没意义。
+   */
+  const rank = isCultivatorDef(state.unitTypes[u.type]) ? `r${getRank(u)}` : '';
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
-  }:${JSON.stringify(u.skillCd ?? {})}`;
+  }:${JSON.stringify(u.skillCd ?? {})}:${rank}`;
 }
 
 function renderGodBar(): void {
@@ -9996,9 +10495,13 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   if (touchCombatInput || boardOperation.combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
     state.config.commanderMode || godMode() || starOpen || boardOperation.pendingSkill || boardOperation.buildPlan ||
     boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.forceMode === 'move') return;
+  if (targets.length && activeBoardId === EARTH && (boardOperation.forceMode === 'attack' || !event.altKey) &&
+    !state.pendingEgg && !boardOperation.pendingDevice) {
+    coords = coordsFromEvent(event, targets);
+  }
   if (!coords) return;
   const known = viewNow();
-  const directId = (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
+  const directId = coords.targetUnitId ?? (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
   const target = coords.cityId ? undefined :
     (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
       known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
@@ -10239,6 +10742,10 @@ try {
     console.warn(`[存档] 局面版本 ${state.version} 不是当前版本 ${CURRENT_VERSION}，可能有入口绕过了读档收口`);
   }
 
+  if (!resuming && state.lootOwner === 'A' && state.config.level) {
+    const progress = readRogueProgress();
+    if (progress?.run && matchesRaid(state, progress.run)) resumeRaid(progress, false);
+  }
   const patched = resuming ? 0 : repairLoadedState();
   if (!resuming) refreshMemory(state);
   if (bootSave && !resuming) persistMatch();

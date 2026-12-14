@@ -51,6 +51,9 @@ import {
   distToCity,
   incomeResOf,
   upgradeCostOf,
+  defLayer,
+  unitLayer,
+  unitInLayerOn,
   utype,
 } from '../../src/core/rules.ts';
 import { RESOURCES, resOf } from '../../src/core/resources.ts';
@@ -380,7 +383,7 @@ export function encodeGlobal(
       count += 1;
       if (def.cost < cheapest) cheapest = def.cost;
       if (def.cost > priciest) priciest = def.cost;
-      if (def.layer === 'air') air = 1;
+      if (defLayer(def) === 'air') air = 1;
       else if (def.domain === 'water') water = 1;
       else land = 1;
     }
@@ -841,7 +844,9 @@ function encodeOne(s: GameState, ctx: ActionContext, a: Action, f: Float32Array,
     put(c && c.owner === ctx.seat && !c.ruined ? 1 : 0);
     put(c?.ruined ? 1 : 0);
     // 落点上站着人（不管敌我）：MOVE 的落点绝不会有人，ATTACK 的落点必然有人
-    put(tile && s.units.some((x) => x.hp > 0 && x.x === tile!.x && x.y === tile!.y) ? 1 : 0);
+    const spawn = a.type === 'BUILD' || a.type === 'RECRUIT' ? s.unitTypes[a.unitType] : undefined;
+    const layer = spawn ? defLayer(spawn) : tgt ? unitLayer(s, tgt) : u ? unitLayer(s, u) : 'ground';
+    put(tile && unitInLayerOn(s, EARTH, tile.x, tile.y, layer) ? 1 : 0);
   }
   put(city && city.owner === ctx.seat ? 1 : 0);
 

@@ -4,7 +4,24 @@ import type { MatchCamera } from '../storage/save.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, type AngledCamera } from './angled-camera.ts';
 import { angledBoardMarker, BOARD_PAD, fitBoardBox } from './board.ts';
 
-const MAX_CELL_WIDTH = 112;
+/**
+ * 屏幕上**单格最大宽度**（CSS 像素）。放大上限就是拿它除以"1× 时的格子宽度"。
+ *
+ * 112 → **224**（2026-12-13 用户：「实机中缩放的大小上限有些不够，
+ * 我有时候想要看细节但是放大到最大也不行」）。
+ *
+ * 这个数直接决定"能不能看清一个兵的骨头缝"。原来 112 时，
+ * 一格里的单位美术大约 40~50 像素高，再小的细节（影主的竖瞳、骸骨的骨缝）
+ * 就糊在一起了——排查美术问题时特别难受。
+ *
+ * 224 是翻倍：单格 224 px 时，一个单位大约 90~100 像素高，
+ * 已经足够看清单个部件。
+ *
+ * ⚠️ 不要无脑往上加：这个值是**上限**，只有在玩家手动放大时才会用到，
+ * 平时（1×）完全是原来的尺寸，所以不影响性能。但如果加到 400+，
+ * 单个兵会撑满半个屏幕，反而看不出"它在棋盘上的位置"。
+ */
+const MAX_CELL_WIDTH = 224;
 const WHEEL_ZOOM_FACTOR = 1.12;
 const STANDARD_ZOOM_STEPS = [1, 1.5, 2, 3, 4, 5];
 

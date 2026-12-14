@@ -5,7 +5,7 @@
  * "带出去"只在**同一局内的关卡之间**有意义，跨局归零。
  * 搜打撤的"存"因此缺了最后一格：玩家没有"这一趟没白跑"的落点。
  *
- * 口径（刻意保守，先让它成立再调）：
+ * 以下存取比例仅用于旧九关，战区出勤另见 stash.ts：
  *   · **钱按比例入库**：放弃 30%、通关 50%、全灭 0%。不搞 100%，否则每局越滚越肥。
  *   · **钥匙全额入库**：它不是钱，是通行证；清零它等于惩罚玩家上一局的谨慎。
  *   · **下一局开局把仓库取空**：取多少就等于把余额移进这一局，
@@ -14,8 +14,30 @@
  * 这个文件只放数据与纯函数（不碰 localStorage），方便在 node 里直接测。
  */
 
+import { generateInitialContracts, parseContracts, type ActiveContract } from './contracts.ts';
+import { isPermitItem, itemById } from './items.ts';
+import { isHeroUnit, normalizeExpeditionPacks } from './packs.ts';
+import { ensureRosterIdentity, natural, validUnitType } from './roster.ts';
+import type { RosterUnit } from './run-state.ts';
+import { zoneById } from './zones.ts';
+
+export const DEFAULT_UNLOCKED_UNITS = ['militia', 'archer', 'ge', 'scout'] as const;
+
 export interface RogueProfile {
-  v: 1;
+  v: 2;
+  expansions?: string[];
+  unlockedUnits: string[];
+  barracks: RosterUnit[];
+  stash: string[];
+  discoveredItems?: string[];
+  permits: string[];
+  contracts: ActiveContract[];
+  contractRefreshes: number;
+  /** 出勤期间记录完整队列，包括留守者，结算后移除。 */
+  raidOrder?: string[];
+  fallen: RosterUnit[];
+  nextSerial: number;
+  selectedZoneId: string;
   /** 仓库里的钱（下一局开局自动带入并清零） */
   gold: number;
   /** 仓库里的钥匙（同上） */
@@ -26,6 +48,8 @@ export interface RogueProfile {
   runs: number;
   /** 通关几次 */
   clears: number;
+  /** 自由战区成功撤离次数，旧档尚未统计。 */
+  extracts?: number;
 }
 
 export const PROFILE_KEY = 'warchess:rogue:profile:v1';
@@ -42,8 +66,17 @@ export const DEPOSIT_RATIO = {
 
 export type RunEnding = keyof typeof DEPOSIT_RATIO;
 
+export function syncDiscoveredItems(p: RogueProfile, extra: readonly string[] = []): string[] {
+  const ids = [...p.discoveredItems ?? [], ...p.stash, ...p.barracks.flatMap(u => u.gear ?? []), ...extra];
+  return [...new Set(ids.filter((id): id is string => !!itemById(id)))];
+}
+
 export function emptyProfile(): RogueProfile {
-  return { v: 1, gold: 0, keys: 0, bestStage: 0, runs: 0, clears: 0 };
+  return {
+    v: 2, expansions: [], gold: 0, keys: 0, bestStage: 0, runs: 0, clears: 0,
+    unlockedUnits: [...DEFAULT_UNLOCKED_UNITS], barracks: [], stash: [], discoveredItems: [], permits: [],
+    contracts: generateInitialContracts(), contractRefreshes: 0, fallen: [], nextSerial: 1, selectedZoneId: 'zone-e1',
+  };
 }
 
 export function serializeProfile(p: RogueProfile): string {
@@ -54,18 +87,29 @@ export function serializeProfile(p: RogueProfile): string {
 export function parseProfile(raw: string | null): RogueProfile {
   if (!raw) return emptyProfile();
   try {
-    const obj = JSON.parse(raw) as Partial<RogueProfile>;
-    if (!obj || obj.v !== 1) return emptyProfile();
-    const num = (x: unknown): number =>
-      typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : 0;
-    return {
-      v: 1,
-      gold: num(obj.gold),
-      keys: num(obj.keys),
-      bestStage: num(obj.bestStage),
-      runs: num(obj.runs),
-      clears: num(obj.clears),
+    const obj = JSON.parse(raw);
+    if (obj?.v !== 1 && obj?.v !== 2) return emptyProfile();
+    const list = (x: unknown): string[] => Array.isArray(x) ? x.filter(id => typeof id === 'string') : [];
+    const expansions = normalizeExpeditionPacks(list(obj.expansions));
+    const barracks = ensureRosterIdentity(Array.isArray(obj.barracks) ? obj.barracks : [], obj.nextSerial);
+    const fallen = ensureRosterIdentity(Array.isArray(obj.fallen) ? obj.fallen : [], barracks.nextSerial, barracks.roster);
+    const unlockedUnits = [...new Set([...DEFAULT_UNLOCKED_UNITS, ...list(obj.unlockedUnits).filter(id => validUnitType(id) && !isHeroUnit(id))])];
+    const profile: RogueProfile = {
+      v: 2, expansions, gold: natural(obj.gold), keys: natural(obj.keys), bestStage: natural(obj.bestStage),
+      runs: natural(obj.runs), clears: natural(obj.clears),
+      ...(obj.extracts !== undefined ? { extracts: natural(obj.extracts) } : {}),
+      unlockedUnits,
+      barracks: barracks.roster, fallen: fallen.roster.slice(0, 10), nextSerial: fallen.nextSerial,
+      stash: list(obj.stash).filter(id => itemById(id)), permits: list(obj.permits).filter(isPermitItem),
+      contracts: parseContracts(obj.contracts, unlockedUnits, expansions),
+      contractRefreshes: natural(obj.contractRefreshes),
+      ...(Array.isArray(obj.raidOrder) ? {
+        raidOrder: [...new Set(list(obj.raidOrder).filter(id => /^[a-zA-Z0-9_-]{1,64}$/.test(id)))],
+      } : {}),
+      selectedZoneId: zoneById(obj.selectedZoneId, expansions)?.id ?? 'zone-e1',
     };
+    profile.discoveredItems = syncDiscoveredItems({ ...profile, discoveredItems: list(obj.discoveredItems) });
+    return profile;
   } catch {
     return emptyProfile();
   }

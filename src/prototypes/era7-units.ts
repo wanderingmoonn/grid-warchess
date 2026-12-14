@@ -345,7 +345,7 @@ function legalModulesFor(typeId: string, slot: ArmorSlot): ModuleDef[] {
     if (!m || m.slot !== slot) continue;
     if (m.frames && !m.frames.includes(typeId)) continue;
     if (m.excludeFrames && m.excludeFrames.includes(typeId)) continue;
-    if (m.groundOnly && def.layer === 'air') continue;
+    if (m.groundOnly && (def.flight || (def.layer && def.layer !== 'ground'))) continue;
     if (m.airOnly && def.layer !== 'air') continue;
     out.push(m);
   }

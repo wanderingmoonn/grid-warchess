@@ -26,6 +26,8 @@ import { seatsOf } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
+// 「修士境界」那一排要用 0~9 级的名字
+import { REALMS } from '../core/cultivation/progression.ts';
 
 export type GodBrush =
   | { kind: 'none' }
@@ -114,6 +116,18 @@ export interface GodUi {
    * 否则只能反复重开新局碰运气。
    */
   latitude: number;
+  /**
+   * 「修士境界」：**当前选中那个修士**的等级（`null` = 没选中，或者选中的不是修士）。
+   *
+   * 2026-12-12 用户纠正过一版：这里原来做成了"改场上所有修士"（2026-12-12 用户提的，
+   * 做境界差异的美术/数值验收时手动一个个升到化神太折磨），但那样看不到差异——**要逐个改
+   * 才能对比**。现在只在选中一个修士时出现。
+   *
+   * 为什么读这里而不是让面板自己查：面板拿到的 `GameState` 里单位是只读快照，
+   * 而"谁是修士、现在几级"的判断要用核心那两个函数（`isCultivatorDef` /
+   * `getRank`）。由 main 算好传进来，面板只负责画。
+   */
+  pickedRank: number | null;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -230,6 +244,38 @@ export function godBarHtml(ui: GodUi): string {
        </div>`
     : '';
 
+  /*
+   * 「修士境界」那一排：只在**这一局开了修真扩展**时出现。
+   *
+   * 为什么需要（2026-12-12 用户）：验收境界差异要把兵摆在不同等级看效果，
+   * 手动一个个升级太慢。点一下直接把场上所有修士拉到该等级。
+   *
+   * 为什么是"所有修士"而不是"选中的"：沙盒里最常见的用法是"摆一排五种修士，
+   * 一起调到化神看看"。按人调要连点十几次，而且点完就不记得哪些调过了。
+   * 想单独看某个，摆一个兵就行。
+   *
+   * 计数写在标签上（"修士 7"）：点之前就知道会动到几个，摆空了一看就知道
+   * 是没兵而不是按钮坏了。
+   */
+  /*
+   * 「修士境界」那一排：**只在选中了一个修士**时出现。
+   *
+   * 第一版做成了"改场上所有修士"（2026-12-12 用户纠正）：那样五个流派一起变，
+   * 根本看不出差别——验收要的就是"这一个现在是金丹，那个还是凡人"。
+   * 现在跟着选中走，点一次只改一个。
+   */
+  const rankRow =
+    ui.pickedRank === null
+      ? ''
+      : `<div class="god-group">
+           <span class="god-label">这个修士的境界<span class="hint">（现在 ${REALMS[ui.pickedRank]}）</span></span>
+           <div class="chip-row">
+             ${REALMS.map((name, i) =>
+               chip(ui.pickedRank === i, 'god-rank', `${i} ${name}`, `data-rank="${i}"`),
+             ).join('')}
+           </div>
+         </div>`;
+
   return `
     <div class="cmd-head">
       <b>上帝模式</b>
@@ -253,6 +299,7 @@ export function godBarHtml(ui: GodUi): string {
         ${terrainChip}
       </div>
     </div>
+    ${rankRow}
     ${aiActionsRow}
     ${speedRow(ui)}
     ${(() => {

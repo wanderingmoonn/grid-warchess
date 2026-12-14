@@ -12,12 +12,13 @@
  * （见 `musou/rules.ts` 里每个函数的第一句），普通对局零影响。
  */
 export interface MusouConfig {
+  /** 建局时写入使用的树。守城三关有专属路线，通用树按扩展裁剪。legacy 供旧版种子回放。 */
+  evolution?: 'defense-v1' | 'general-v1' | 'legacy';
   /**
    * 每击杀一个敌方单位得到的钱。
    *
-   * 不写＝按被杀单位的造价折算（30%，至少 5 金，见 `musouKillReward`）——
-   * 打掉一个 440 金的坦克给 132，打掉一个 25 金的民兵给 5。
-   * 写死一个固定值适合"敌人成色很单一"的关。
+   * 缺省按敌军造价的 100% 结算，至少 5 金，反击和溅射击杀同样有效。
+   * 关卡可指定固定金额，写 0 则关闭赏金。
    */
   goldPerKill?: number;
   /**
@@ -37,6 +38,8 @@ export interface MusouConfig {
    * 写 0 关掉。和进化同一套口径——都按**百分比**，兵升级之后治疗效果自动跟着走。
    */
   cityHealPct?: number;
+  /** 兼容旧关卡快照的击杀返还。内置守城关已改用定时波次，不设置此项。 */
+  chainTarget?: string;
   /**
    * 能不能生产单位。缺省 **false**——无双模式的核心约束就是"兵只能靠进化变强"。
    *
@@ -44,4 +47,6 @@ export interface MusouConfig {
    * 写 true 就等于退回普通产兵，只是多了进化。
    */
   allowProduce?: boolean;
+  /** 默认仅允许复活阵亡的开局守军。旧回放关闭，普通产兵模式不启用。 */
+  revive?: boolean;
 }

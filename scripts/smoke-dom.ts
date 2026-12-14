@@ -31,6 +31,7 @@ import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { CURRENT_VERSION } from '../src/core/save-migrate.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
+import { PROGRESS_KEY, markCleared, readProgress, writeProgress } from '../src/storage/chapter-progress.ts';
 import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { loadChapterScroll, saveChapterScroll } from '../src/ui/setup-panel.ts';
@@ -53,7 +54,7 @@ import {
   unitsOf,
   unitYieldAt,
 } from '../src/core/rules.ts';
-import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
+import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
@@ -90,6 +91,7 @@ import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tu
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml, godWorldHtml } from '../src/ui/god-panel.ts';
+import { setCultivationRank } from '../src/core/cultivation/progression.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
@@ -109,11 +111,17 @@ import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
-import { LEVELS, goalText, levelById } from '../src/core/level.ts';
-import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
+import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
+import { evolutionRoutes } from '../src/core/musou/rules.ts';
+import { hasAngledUnitArt } from '../src/ui/angled-units.ts';
+import { levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
+import { generateInitialContracts } from '../src/core/roguelike/contracts.ts';
+import { createBarracksUnit } from '../src/core/roguelike/stash.ts';
+import { EXTRACT_ZONES, zoneScenario } from '../src/core/roguelike/zones.ts';
+import { PROFILE_KEY, emptyProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
-import { ROGUE_PROGRESS_KEY, loadRogueProgress } from '../src/storage/rogue.ts';
+import { ROGUE_BACKUP_KEY, ROGUE_PROGRESS_KEY, loadRogueProgress, exportRogueCode } from '../src/storage/rogue.ts';
 import { RoomRequestGate, seatStorageKey, type RoomInfo, type RoomSeat, type RoomSnapshot, type RoomUpdate } from '../src/net/room.ts';
 import { createRoomSession } from '../src/net/room-session.ts';
 import { setUnitElementNow } from '../src/core/magic-fields.ts';
@@ -816,6 +824,10 @@ check('「结束回合」按钮不在磨砂层里：选择器不带 .side-drawer
    */
   const footer = doc.querySelector('#footer-main');
   assert.ok(footer, '页面上要有 #footer-main 这个独立挂载点');
+  assert.equal(footer!.querySelectorAll('.footer-main').length, 1, '只有回合操作单独固定');
+  assert.ok(!doc.querySelector('.footer-main .footer-main'), '窄屏不能出现两层固定底栏');
+  assert.ok(!footer!.querySelector('.side-footer, [data-panel-fold="match-actions"]'));
+  assert.ok(doc.querySelector('#side .side-footer'), '对局管理留在详情区，避免遮挡展开入口');
   assert.ok(
     !footer!.closest('.side-drawer'),
     '#footer-main 又跑回 .side-drawer 里了——Safari 会把它的 fixed 改成相对磨砂层定位，按钮会跑到屏幕外',
@@ -6243,6 +6255,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     pack: '',
     era: 0,
     cityEra: 1,
+  pickedRank: null,
     selection: { w: 3, h: 2, cells: 6, units: 4 },
     running: false,
     round: 1,
@@ -6279,7 +6292,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     assert.ok(bar.includes(`data-act="${act}"`), `平铺之后工具栏里该有 ${act}`);
   }
   const worldHtml = godWorldHtml({
-    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
+    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1, pickedRank: null,
     selection: null, running: false, round: 1, result: '',
     speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
     query: '', latitude: 0,
@@ -6302,6 +6315,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     pack: '',
     era: 0,
     cityEra: 1,
+  pickedRank: null,
     selection: null,
     running: false,
     round: 1,
@@ -6341,6 +6355,7 @@ check('沙盒货架也能按扩展包切一刀', () => {
       pack,
       era,
       cityEra: 1,
+  pickedRank: null,
       selection: null,
       running: false,
       round: 1,
@@ -7930,12 +7945,17 @@ check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写�
     assert.equal(complete.profile.bestStage, SLICE_STAGES.length);
 
     last.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
-    last.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="new"]')!.click();
+    assert.equal(last.document.querySelector('.rogue-panel [data-act="new"]'), null);
+    const taken = withdrawProfile(complete.profile);
+    assert.equal(taken.gold, complete.profile.gold);
+    assert.equal(taken.keys, complete.profile.keys);
+    assert.equal(taken.profile.gold, 0);
+    assert.equal(taken.profile.keys, 0);
+    last.document.querySelector<HTMLButtonElement>('[data-act="zone-start"]')!.click();
     const restarted = loadRogueProgress(last.localStorage);
     assert.equal(restarted.run?.node, 0);
-    assert.equal(restarted.run?.gold, complete.profile.gold);
     assert.equal(restarted.run?.keys, complete.profile.keys);
-    assert.equal(restarted.profile.gold, 0);
+    assert.equal(restarted.profile.gold, complete.profile.gold);
     assert.equal(restarted.profile.keys, 0);
     assert.equal(restarted.profile.clears, 1);
   } finally {
@@ -8420,6 +8440,43 @@ function posIn(w: ReturnType<typeof bootWith>, id: string) {
   };
   return saved.units.find((u) => u.id === id)!;
 }
+
+check('水下层：连点轮换三层，按层选择攻击目标', () => {
+  for (const hostile of [false, true]) {
+    const st = createMatch({ ...DEFAULT_CONFIG, startEra: 4, expansionIds: ['naval-fleet'] }, 20261026, {});
+    st.fog = false;
+    st.current = 'A';
+    const { x, y } = freeBlock(st, 2, 1);
+    for (const i of [0, 1]) st.tiles[y * st.w + x + i]!.terrain = 'water';
+    const owner = hostile ? 'B' : 'A';
+    const base = { x, y, owner, hp: 60, kills: 0, moved: false, acted: false } as const;
+    st.units.push({ ...base, type: 'nv_submarine', id: 'sub' }, { ...base, type: 'nv_frigate', id: 'ship' });
+    if (hostile) st.units.push({ ...base, owner: 'A', x: x + 1, type: 'nv_minesweeper', id: 'hunter' });
+    else st.units.push({ ...base, type: 'militia', layer: 'air', id: 'plane' });
+    const w = bootWith(st);
+    try {
+      const d = w.document;
+      const tap = (sel: string) => d.querySelector<HTMLElement>(sel)!.click();
+      const tile = '.tile[data-x="' + x + '"][data-y="' + y + '"]';
+      assert.ok(d.querySelector('.unit.stacked[data-layer="underwater"]'));
+      if (!hostile) {
+        for (const id of ['plane', 'ship', 'sub', 'plane']) {
+          tap(tile);
+          assert.ok(d.querySelector('.unit.selected[data-id="' + id + '"]'), id);
+          if (id === 'sub') assert.match(d.querySelector('.unit-sub')!.textContent!, /水下层/);
+        }
+      } else {
+        tap('.unit[data-id="hunter"]');
+        tap(tile);
+        assert.ok(d.querySelector('.stack-targets [data-target-id="ship"]'));
+        tap('.stack-targets [data-target-id="sub"]');
+        const saved = JSON.parse(durableMatchText(w)!) as typeof st;
+        assert.equal(saved.units.find(u => u.id === 'ship')?.hp, 60);
+        assert.ok((saved.units.find(u => u.id === 'sub')?.hp ?? 0) < 60);
+      }
+    } finally { w.close(); }
+  }
+});
 
 check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不走选中', () => {
   // 旧语义是"给下一次点击上膛，点完就卸下"：第二下点击已经回到普通语义，
@@ -9887,6 +9944,42 @@ await checkAsync('页面退出：返回缓存保留控制器，真正离开后�
     finishRead(JSON.stringify(report));
     await wait(30);
     assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true, '晚到的文件内容不能进入复盘');
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('无双矩形关卡拖到首页能直接复盘，尺寸与关卡一致且保留本机存档', async () => {
+  const original = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false }, 99887);
+  const w = bootWith(original, '?home=1');
+  const d = w.document;
+  const drop = (text: string) => {
+    const file = new w.File([text], 'musou.json', { type: 'application/json' });
+    const event = new w.Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+    w.dispatchEvent(event);
+  };
+  try {
+    drop('{}');
+    await wait(30);
+    assert.ok(d.querySelector('.title-screen'), '无效文件不能关闭首页');
+    for (const [key, size] of [['stone-harbor', '18×16'], ['dragon-vale', '20×18']]) {
+      const level = levelById('level:musou-' + key)!;
+      const start = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+      const action = { type: 'END_TURN' } as const;
+      const end = applyAction(start, action);
+      assert.ok(end.ok);
+      drop(JSON.stringify(buildMatchReport(end.state, new Date('2026-12-12T00:00:00Z'), null, [action])));
+      const until = Date.now() + 3000;
+      const ready = () => d.querySelector('#replay:not([hidden])')?.textContent?.includes(size);
+      while (!ready() && Date.now() < until) await wait(20);
+      assert.ok(ready(), '复盘显示 ' + size);
+      assert.equal(d.querySelector('.title-screen'), null);
+      assert.equal(JSON.parse(durableMatchText(w)!).seed, original.seed);
+    }
+    d.querySelector<HTMLButtonElement>('[data-act="rp-exit"]')!.click();
+    await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+    assert.equal(JSON.parse(durableMatchText(w)!).seed, original.seed);
   } finally {
     w.close();
   }
@@ -12160,7 +12253,7 @@ await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始�
   click('[data-tab="levels"]');
 });
 
-check('「关卡」栏：按章分组（新手教学 / 主线），支线单独一组，顶上没有「自由对局」', () => {
+check('「关卡」栏按新手教学、主线、无双、支线排布，顶上没有「自由对局」', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
   /*
@@ -12168,7 +12261,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
    * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
    */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
-  assert.deepEqual(folds, ['tutorial', 'main', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
+  assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
   /*
    * 2026-12-06：顶上那张「自由对局」卡删掉了。
@@ -12518,29 +12611,21 @@ check('双击关卡节点直接打开简报（不用再把鼠标挪到「确定�
    * 这条用例就是钉那个实现：连点两次同一个节点要开简报，中间隔太久不要。
    */
   click('[data-tab="levels"]');
-  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
-  assert.ok(first, '应该有一个"能点"的节点');
-
-  /*
-   * 上一条用例刚点过同一个节点，**间隔不到 450ms**——直接再点会被判成双击。
-   * 那不是 bug（真实玩家连点两下同一关就是想去），但会让这条用例测不到
-   * "单击不弹"这件事。所以先等过那个窗口。
-   */
-  const waitOutDoubleClick = (): void => {
-    const until = Date.now() + 500;
-    while (Date.now() < until) { /* 空转，测试里这几百毫秒不值钱 */ }
+  // 直接指定两次点击的时间。机器重绘速度和上一条用例不能改变 450 毫秒的边界。
+  const start = new window.MouseEvent('click').timeStamp + 1000;
+  const clickNode = (elapsed: number): void => {
+    const node = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+    assert.ok(node, '重绘后仍能选中同一个节点');
+    const ev = new window.MouseEvent('click', { bubbles: true });
+    Object.defineProperty(ev, 'timeStamp', { value: start + elapsed });
+    node.dispatchEvent(ev);
   };
-  waitOutDoubleClick();
-
-  // 只点一次：不该弹简报
-  first!.click();
+  clickNode(0);
   assert.equal(doc.querySelector('.picker-card'), null, '单击只是选中，不该弹简报');
-
-  // 再点一次同一个节点（重绘之后要重新查，元素已经换了）
-  const again = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
-  assert.ok(again, '重绘之后节点还在');
-  again!.click();
-  assert.ok(doc.querySelector('.picker-card'), '双击应该直接打开任务简报');
+  clickNode(450);
+  assert.equal(doc.querySelector('.picker-card'), null, '恰好 450 毫秒算两次单击');
+  clickNode(899);
+  assert.ok(doc.querySelector('.picker-card'), '间隔 449 毫秒双击应该直接打开任务简报');
 
   // 关掉简报，回到选关（不影响后面的用例）
   click('[data-act="brief-cancel"]');
@@ -12654,6 +12739,437 @@ await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那�
   await wait(30);
   await openViaHotkey();
   click('[data-tab="levels"]');
+});
+
+check('无双路线独立成行，旧版跳关记录、星级、折叠位置和重置互不干扰', () => {
+  const storage = window.localStorage;
+  const original = storage.getItem(PROGRESS_KEY);
+  const chapter = () => doc.querySelector<HTMLElement>('[data-chapter="musou"]')!;
+  const redraw = () => {
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+  };
+  try {
+    storage.removeItem(PROGRESS_KEY);
+    redraw();
+    assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
+      CHAPTERS.map((c) => c.id));
+    const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
+    assert.equal(slots.length, 5);
+    assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
+    assert.ok(slots.every((el, i) => !i ||
+      parseFloat(el.style.left) > parseFloat(slots[i - 1]!.style.left)));
+    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), ['01', '02', '03', '04', '05']);
+    assert.equal(chapter().querySelectorAll('.chapter-wire').length, 4);
+    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, 4);
+    assert.match(slots[1]!.querySelector<HTMLElement>('.is-locked')!.title, /单枪匹马/);
+    assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
+    assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
+
+    const prev = { 'main-1': { cleared: true, at: 1 }, 'level:dark-turmoil': { cleared: true, at: 2 } };
+    const fourth = 'level:musou-stone-harbor';
+    storage.setItem(PROGRESS_KEY, JSON.stringify({ ...prev,
+      [fourth]: { cleared: true, at: 3, turns: 38, myLosses: 0, stars: ['harbor-fast', 'retired'] },
+    }));
+    redraw();
+    const head = chapter().querySelector('.lvl-fold')!.textContent ?? '';
+    assert.ok(head.includes('1/5 关') && head.includes('★ 1/15'));
+    const done = chapter().querySelector<HTMLElement>('.is-done')!;
+    assert.equal(done.dataset.level, fourth);
+    assert.equal(done.querySelectorAll('.star.on').length, 1);
+    assert.match(done.textContent ?? '', /38 回合/);
+    assert.ok(chapter().querySelector('.is-open[data-level="level:musou-dragon-vale"]'));
+    assert.equal(chapter().querySelectorAll('.is-locked').length, 2, '早期缺关不补成绩');
+    const scroll = (id: string) => doc.querySelector<HTMLElement>(`[data-chapter="${id}"] .chapter-scroll`)!;
+    scroll('main').scrollLeft = 530;
+    scroll('musou').scrollLeft = 173;
+    click('[data-fold="main"]');
+    assert.equal(scroll('musou').scrollLeft, 173);
+    click('[data-fold="main"]');
+    assert.equal(scroll('main').scrollLeft, 530);
+    assert.equal(scroll('musou').scrollLeft, 173);
+
+    click(`[data-level="${fourth}"]`);
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'));
+    click('[data-act="challenge-all"]');
+    click('[data-act="brief-cancel"]');
+    const reset = '[data-act="reset-chapter"][data-chapter-id="musou"]';
+    click(reset);
+    assert.ok(chapter().querySelector('.is-done'), '第一次只确认');
+    click(reset);
+    assert.deepEqual(JSON.parse(storage.getItem(PROGRESS_KEY)!), prev);
+    assert.equal(chapter().querySelectorAll('button.chapter-node').length, 1);
+    assert.equal(chapter().querySelector('.chapter-node-stars'), null);
+    assert.equal(doc.querySelector('[data-act="confirm-level"]'), null, '不能通过旧选项重进锁定关卡');
+    assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
+  } finally {
+    if (original === null) storage.removeItem(PROGRESS_KEY);
+    else storage.setItem(PROGRESS_KEY, original);
+    redraw();
+  }
+});
+
+check('无双引导：简报打开四步说明，关闭后保留选关', () => {
+  const original = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    click('[data-level="level:musou-lone-scout"]');
+    click('[data-act="confirm-level"]');
+    click('[data-picker="brief"] [data-act="musou-guide"]');
+    assert.ok(doc.querySelector('.mode-guide-modal[data-mode-guide="musou"]'));
+    click('.mg-step-pill:last-child');
+    assert.match(doc.querySelector('.mg-body')!.textContent!, /满级加波/);
+    click('.mode-guide-mask');
+    assert.equal(doc.querySelector('.mode-guide-modal'), null);
+    click('[data-act="brief-cancel"]');
+  } finally {
+    if (original !== null) window.localStorage.setItem(PROGRESS_KEY, original);
+    else window.localStorage.removeItem(PROGRESS_KEY);
+  }
+});
+
+check('无双引导：击杀与进化点亮清单，回首页清理入口', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-lone-scout')! }, 1);
+  const w = bootWith(state, '?loadSave=1&roguedebug=1');
+  try {
+    const d = w.document;
+    const debug = (w as unknown as { __rogueTest: { state(): GameState; act(a: unknown): boolean } }).__rogueTest;
+    assert.equal(d.querySelector('#mode-guide-card'), null);
+    d.querySelector<HTMLElement>('[data-title="continue"]')!.click();
+    const card = d.querySelector('#mode-guide-card')!;
+    assert.match(card.textContent!, /第 1\/5 波/);
+    assert.equal(card.querySelectorAll('.is-done').length, 0);
+    d.querySelector<HTMLElement>('#musou-guide-btn')!.click();
+    assert.ok(d.querySelector('[data-mode-guide="musou"]'));
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(d.querySelector('.mode-guide-mask'), null);
+    const scout = debug.state().units.find(u => u.owner === 'A')!;
+    scout.kills++;
+    debug.state().players.A.gold = 45;
+    assert.ok(debug.act({ type: 'EVOLVE', unitId: scout.id, toType: 'knight' }));
+    assert.equal(card.querySelectorAll('.is-done').length, 2);
+    d.querySelector<HTMLElement>('[data-act="settings"]')!.click();
+    d.querySelector<HTMLElement>('[data-act="new-game"]')!.click();
+    assert.ok(d.querySelector('.title-screen'));
+    assert.equal(d.querySelector('#musou-guide-btn, #mode-guide-card'), null);
+  } finally { w.close(); }
+});
+
+check('无双简报显示实际开局金和胜负条件，顶栏随援军更新波次', () => {
+  const storage = window.localStorage;
+  const original = storage.getItem(PROGRESS_KEY);
+  try {
+    storage.removeItem(PROGRESS_KEY);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    for (const [id, waves, target, gold, second, third] of [
+      ['level:musou-lone-scout', 5, '全歼来敌', 20, 11, 25],
+      ['level:musou-twin-crossings', 5, '全歼来敌', 25, 17, 27],
+      ['level:musou-desert-command', 6, '击毁指挥坦克', 55, 9, 17],
+      ['level:musou-stone-harbor', 6, '全歼来敌', 113, 9, 17],
+      ['level:musou-dragon-vale', 6, '全歼来敌', 145, 9, 19],
+    ] as const) {
+      assert.equal(doc.querySelector('[data-chapter="musou"] .is-open')?.getAttribute('data-level'), id);
+      click(`[data-level="${id}"]`);
+      const { w, h } = levelById(id)!.map;
+      assert.ok(doc.querySelector('.start-summary')?.textContent?.includes(`${w} × ${h}`));
+      click('[data-act="confirm-level"]');
+      const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
+      assert.ok(brief.includes(`${w}×${h}`));
+      assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
+      assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
+      assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
+      assert.ok(brief.includes('城市免费跟进'));
+      assert.ok(!brief.includes('满级加一波') && !brief.includes('可继续攻击'));
+      assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
+      // 模拟完成当前关，下一次重绘只应开放紧接着的关卡。
+      writeProgress(storage, markCleared(readProgress(storage), id));
+      click('[data-act="brief-cancel"]');
+
+      let state = createMatch({ ...DEFAULT_CONFIG, level: levelById(id)! }, 1);
+      assert.equal(state.players.A.gold, gold);
+      assert.ok(levelGoalLine(state).includes(`第 1/${waves} 波`));
+      assert.ok(levelGoalLine(state).includes(`下波第${second}回合`));
+      while (state.turn < second) {
+        const result = applyAction(state, { type: 'END_TURN' });
+        assert.ok(result.ok);
+        state = result.state;
+      }
+      assert.ok(levelGoalLine(state).includes(`第 2/${waves} 波`));
+      assert.ok(levelGoalLine(state).includes(`下波第${third}回合`));
+      assert.equal(state.players.A.gold, gold, '空过到第二波不会涨金');
+      assert.ok(levelGoalLine(state).includes(target));
+    }
+    assert.equal(doc.querySelectorAll('[data-chapter="musou"] .is-done').length, 5);
+  } finally {
+    if (original === null) storage.removeItem(PROGRESS_KEY);
+    else storage.setItem(PROGRESS_KEY, original);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+  }
+});
+
+await checkAsync('无双胜利战报直接进下一关，最后一关回到无双路线，败局不解锁', async () => {
+  const nodes = CHAPTERS.find((c) => c.id === 'musou')!.nodes;
+  for (const [i, node] of nodes.entries()) {
+    const level = levelById(node.levelId)!;
+    const state = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+    const w = bootWith({ ...state, winner: 'A' }, '?loadSave=1', (win) => {
+      win.localStorage.setItem('warchess.setup.folded-chapters:v1', '["musou"]');
+      Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null });
+    });
+    try {
+      const d = w.document;
+      assert.ok(readProgress(w.localStorage)[node.id]?.cleared);
+      const back = d.querySelector<HTMLButtonElement>('[data-bc="back"]');
+      assert.ok(back);
+      const next = d.querySelector<HTMLButtonElement>('[data-bc="next"]');
+      const target = nodes[i + 1];
+      if (target) {
+        assert.ok(next);
+        next.click();
+        const after = readMatchRecord(w.localStorage)!;
+        assert.equal(after.config.level?.id, target.levelId);
+        assert.equal(after.turn, 1);
+        assert.equal(after.winner, null);
+        assert.equal(after.players.A.gold, levelById(target.levelId)!.setup!.gold!.A);
+        assert.ok(!readProgress(w.localStorage)[target.id]?.cleared);
+      } else {
+        assert.equal(next, null);
+        back.click();
+        for (let k = 0; k < 50 && !d.querySelector('.start-panel'); k++) await wait(20);
+        assert.ok(d.querySelector('[data-chapter="musou"] .chapter-node.is-done.active'));
+        assert.ok(d.querySelector('[data-tab="levels"].active'));
+      }
+    } finally {
+      w.close();
+    }
+  }
+  const lost = createMatch({ ...DEFAULT_CONFIG, level: levelById(nodes[0]!.levelId)! }, 1212);
+  const w = bootWith({ ...lost, winner: 'B' });
+  try {
+    assert.equal(w.document.querySelector('[data-bc="next"]'), null);
+    assert.deepEqual(readProgress(w.localStorage), {});
+  } finally {
+    w.close();
+  }
+});
+
+check('石门港与栖龙城的初始单位、专属单位和守军进化全程都能显示斜俯视兵模', () => {
+  for (const key of ['stone-harbor', 'dragon-vale']) {
+    const level = levelById('level:musou-' + key)!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+    const types = new Set([...s.units.map((u) => u.type), ...Object.keys(level.units ?? {})]);
+    for (const u of s.units.filter((u) => u.owner === 'A')) {
+      for (const route of evolutionRoutes(s, u.type)) {
+        for (const step of route) types.add(step.type);
+      }
+    }
+    for (const id of types) assert.ok(hasAngledUnitArt(s.unitTypes[id]!.artId ?? id), id);
+  }
+});
+
+check('龙蛋显示免费孵化倒计时，破壳后展示三条独立的魔龙路线', () => {
+  let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-dragon-vale')! }, 1);
+  const host = doc.createElement('div');
+  const egg = s.units.find((u) => u.type === 'dragon-egg')!;
+  for (const left of [2, 1, 0]) {
+    const selectedUnit = s.units.find((u) => u.id === egg.id)!;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    const block = host.querySelector('.evolve-block')!;
+    const choices = block.querySelectorAll<HTMLButtonElement>('[data-act="evolve"]');
+    if (left === 0) {
+      assert.doesNotMatch(block.textContent!, /免费孵化/);
+      assert.deepEqual(Array.from(choices, (b) => b.dataset.to), ['musou_wind_dragon', 'musou_guard_dragon', 'evil-dragon-king']);
+      break;
+    }
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0]!.disabled, false);
+    assert.match(choices[0]!.textContent!, /95 金/);
+    assert.ok(block.textContent!.includes('等 ' + left + ' 个己方回合免费孵化'));
+    for (let i = 0; i < 2; i++) {
+      const step = applyAction(s, { type: 'END_TURN' });
+      assert.ok(step.ok);
+      s = step.state;
+    }
+  }
+});
+
+check('无双战场显示真实赏金，城市升级不承诺产金', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-lone-scout')! }, 1);
+  const host = doc.createElement('div');
+  const status = doc.createElement('div');
+  status.innerHTML = battleStatusShell();
+  updateBattleStatus(status, st, 'A', false);
+  assert.equal(status.querySelector('[data-ref="battle-income"]')?.textContent, '0 金');
+  assert.match(status.querySelector('[data-ref="battle-income-stat"]')?.getAttribute('title') ?? '', /城市不产金/);
+  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null };
+  renderPanel(host, { ...input, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.ok(host.textContent?.includes('城市不产金'));
+  assert.ok(host.textContent?.includes('城市免费跟进'));
+  assert.ok(host.querySelector('[data-act="upgrade"]')?.textContent?.includes('提前升级'));
+  assert.match(host.textContent ?? '', /城内守军回血\s*每回合 \+15%/);
+  assert.match(host.textContent ?? '', /城防修复\s*被围，暂停修复/);
+  assert.doesNotMatch(host.textContent ?? '', /本城收入|本方每回合收入|收入 50/);
+  assert.ok(!host.querySelector('[data-act="recruit"]'));
+  const scout = st.units.find((u) => u.owner === 'A')!;
+  assert.match(host.querySelector('[data-revive][disabled]')?.textContent ?? '', /守军仍在场/);
+  const empty = { ...st, units: st.units.filter((u) => u.id !== scout.id) };
+  empty.players.A.gold = 99;
+  const cityPanel = () => renderPanel(host, { ...input, view: playerView(empty, 'A'), selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  cityPanel();
+  assert.match(host.querySelector('[data-revive][disabled]')?.textContent ?? '', /还差 1 金/);
+  empty.players.A.gold = 100;
+  cityPanel();
+  assert.doesNotMatch(levelGoalDisplay({ ...empty, levelState: undefined }).goalDetails, /复活/);
+  assert.match(levelGoalDisplay(empty).goalSummary ?? '', /点城市复活/);
+  assert.equal(host.querySelectorAll('[data-act="recruit"]').length, 1);
+  assert.match(host.querySelector('[data-act="recruit"][data-type="scout"]')?.textContent ?? '', /斥候.*100 金/);
+  renderPanel(host, { ...input, view: playerView(empty, 'A'), commander: true, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.equal(host.querySelector('[data-revive][data-act="order-add"]')?.getAttribute('data-site'), st.cities[0]!.id);
+  renderPanel(host, { ...input, selectedUnit: scout, selectedCityId: null });
+  assert.match(host.querySelector('[data-act="evolve"][data-to="knight"]')?.textContent ?? '', /45 金.*城市免费升至铁器/);
+  const foe = st.units.find((u) => u.owner === 'B')!;
+  renderPanel(host, { ...input, selectedUnit: foe, selectedCityId: null });
+  assert.ok(host.textContent?.includes('击杀 +25 金'));
+  assert.ok(!host.querySelector('[data-act="evolve"]'));
+
+  const legacy = { ...st.config.level!, challenges: undefined };
+  const locked = { ...st, config: { ...st.config, level: legacy, levelChallenges: ['def-iron-foe'] } };
+  const view = playerView(locked, 'A');
+  renderPanel(host, { ...input, view, selectedUnit: scout, selectedCityId: null });
+  assert.ok(host.querySelector('[data-act="evolve"]'));
+  assert.ok(!host.textContent?.includes('城市免费'));
+  renderPanel(host, { ...input, view, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.ok(!host.querySelector('[data-act="upgrade"]'));
+  assert.ok(host.textContent?.includes('禁止升级时代'));
+});
+
+check('自制无双面板显示本局终点、扩展专长和暂时不能进化的原因', () => {
+  const level = { ...levelById('level:musou-twin-crossings')!, musou: {}, units: undefined, expansions: undefined };
+  const host = doc.createElement('div');
+  const draw = (type: string, expansionIds: string[] = []) => {
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds, level }, 1);
+    const selectedUnit = s.units.find((u) => u.owner === 'A')!;
+    selectedUnit.type = type;
+    s.players.A.gold = 1000;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+  };
+  const button = (t: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${t}"]`);
+  draw('militia');
+  assert.match(host.querySelector('.evolve-tree')?.textContent ?? '', /3 个终点/);
+  assert.match(button('longbow')?.textContent ?? '', /火箭炮/);
+  assert.doesNotMatch(button('spearman')?.textContent ?? '', /火箭炮/);
+  draw('tank');
+  assert.match(host.querySelector('.evolve-peak')?.textContent ?? '', /已满级/);
+  draw('tank', ['pack-contemporary']);
+  assert.ok(button('ct_tank') && !host.querySelector('.evolve-peak'));
+  draw('serpent-man', ['fantasy']);
+  assert.equal(button('siren')?.disabled, true);
+  assert.match(button('siren')?.textContent ?? '', /浅滩/);
+  assert.equal(button('hydra')?.disabled, false);
+  draw('magic-dragon', ['fantasy']);
+  assert.match(button('musou_wind_dragon')?.textContent ?? '', /魔攻/);
+  assert.ok(button('musou_guard_dragon') && !button('evil-dragon-king'));
+});
+
+check('无双面板在花钱前列出完整进化树，选择后只显示剩余分支，终点不能再升级', () => {
+  let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-twin-crossings')! }, 1);
+  const host = doc.createElement('div');
+  const unitId = s.units.find((u) => u.owner === 'A')!.id;
+  function draw(): void {
+    const selectedUnit = s.units.find((u) => u.id === unitId)!;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+  }
+  const button = (to: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${to}"]`);
+  const advance = (toType: string) => {
+    const result = applyAction(s, { type: 'EVOLVE', unitId, toType });
+    assert.ok(result.ok);
+    s = result.state;
+    draw();
+  };
+  draw();
+  assert.equal(button('longbow')?.disabled, false);
+  assert.equal(button('crossbow')?.disabled, true);
+  assert.match(button('crossbow')?.textContent ?? '', /还差 20 金/);
+  assert.match(button('longbow')?.textContent ?? '', /射程 4.*榴弹炮.*特种部队/);
+  assert.doesNotMatch(button('longbow')?.textContent ?? '', /速射机枪组|反坦克导弹/);
+  assert.match(button('crossbow')?.textContent ?? '', /速射机枪组.*反坦克导弹/);
+  const tree = host.querySelector('details.evolve-tree')!;
+  assert.match(tree.textContent ?? '', /4 个终点/);
+  assert.equal(tree.querySelectorAll(':scope > ul > li').length, 2);
+  assert.match(tree.textContent ?? '', /速射机枪组.*共 315 金/);
+  s.players.A.gold = 500;
+  advance('crossbow');
+  assert.match(host.textContent ?? '', /2 个终点/);
+  assert.ok(button('musketeer') && button('gp_culverin'));
+  assert.doesNotMatch(host.querySelector('.evolve-block')!.textContent ?? '', /榴弹炮|特种部队/);
+  advance('musketeer');
+  assert.ok(button('mg'));
+  assert.ok(!button('rifleman'));
+  advance('mg');
+  advance('hmg');
+  assert.doesNotMatch(button('musou_gatling')?.textContent ?? '', /满级追加/);
+  advance('musou_gatling');
+  assert.match(host.textContent ?? '', /已满级 · 密集扫射/);
+  assert.ok(!host.querySelector('[data-act="evolve"], .evolve-tree'));
+});
+
+check('困难顶栏只展示勾选项，显示限时、本回合击杀与最高纪录，普通局收起', () => {
+  const level = levelById('level:musou-lone-scout')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: level.challenges!.map((c) => c.id) }, 1);
+  const host = doc.createElement('div');
+  const top = doc.createElement('div');
+  const header = doc.createElement('header');
+  const track = doc.createElement('button');
+  track.dataset.ref = 'challenges';
+  header.append(top, track);
+  top.innerHTML = topbarShell();
+  const unit = s.units.find((u) => u.owner === 'A')!;
+  unit.type = 'tank';
+  s.players.A.gold = 500;
+  const input = { me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
+  renderPanel(host, { ...input, view: playerView(s, 'A'), selectedUnit: unit });
+  assert.doesNotMatch(host.querySelector('[data-to="ct_tank"]')?.textContent ?? '', /满级追加/);
+  const result = applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType: 'ct_tank' });
+  assert.ok(result.ok);
+  const battle = result.state;
+  assert.ok(!battle.units.some((u) => u.type === 'musou_recruit'));
+  const enemy = battle.units.find((u) => u.owner === 'B')!;
+  const status = {
+    fog: false, blackout: false, turn: 1, current: 'A' as const, currentName: '守军', aiCurrent: false,
+    aiLevelName: '', aiAny: true, paused: false, speedName: '', roomCode: null, waitingForPeer: false,
+  };
+  updateTopbar(top, { ...status, ...levelGoalDisplay(battle) });
+  assert.match(top.querySelector('[data-ref="goal"]')?.textContent ?? '', /第 1\/5 波.*下波第11回合/);
+  assert.equal(track.hidden, false);
+  assert.equal(track.querySelectorAll('.challenge-item').length, 3);
+  assert.match(track.textContent ?? '', /限时 1\/45.*本回合 0\/2 杀.*0 金开局/);
+  const detail = top.querySelector('[data-ref="goal-info"]')!;
+  for (const c of level.challenges!) assert.ok(detail.textContent?.includes(c.desc));
+  const hit = applyAction(battle, { type: 'ATTACK', unitId: unit.id, targetId: enemy.id });
+  assert.ok(hit.ok);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(hit.state) });
+  assert.match(track.textContent ?? '', /本回合 1\/2 杀最高 1/);
+  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 1\/2 杀/);
+  const next = { ...hit.state, turn: 3, killTurns: { A: [1, 1] } };
+  updateTopbar(top, { ...status, ...levelGoalDisplay(next) });
+  assert.match(track.textContent ?? '', /✓ 横扫千军.*本回合 0\/2 杀最高 2/);
+  assert.match(detail.textContent ?? '', /已达标，待胜利/);
+  const main = levelById(CHAPTERS.find((ch) => ch.id === 'main')!.nodes[0]!.levelId)!;
+  const fast = main.challenges!.find((c) => c.check?.kind === 'maxTurns')!;
+  const other = createMatch({ ...DEFAULT_CONFIG, level: main, levelChallenges: [fast.id] }, 1);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(other) });
+  assert.equal(track.querySelectorAll('.challenge-item').length, 1);
+  assert.ok(detail.textContent?.includes(fast.desc) && !detail.textContent.includes('横扫千军'));
+  updateTopbar(top, { ...status, ...levelGoalDisplay({ ...other, turn: 11 }) });
+  assert.match(track.querySelector('.is-failed')?.textContent ?? '', /回合 11\/10/);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(createMatch(DEFAULT_CONFIG, 1)) });
+  assert.equal(track.hidden, true);
+  assert.equal(track.textContent, '');
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
@@ -13187,7 +13703,14 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
         const pixels = parseFloat(board.style.width);
         const scene = angled ? computePerspectiveMetrics(w, h, DEFAULT_ANGLED_CAMERA) : null;
         const cellWidth = scene ? angledCenterCellWidth(scene) * pixels / scene.w : (pixels - BOARD_PAD) / w;
-        assert.ok(Math.abs(cellWidth - 112) < 1, '实际格宽为 ' + cellWidth);
+        /*
+         * 上限 = `board-viewport.ts` 的 `MAX_CELL_WIDTH`。
+         * 112 → 224（2026-12-13 用户要求放大上限翻倍，方便看美术细节）。
+         * **这个数字改了这里也要跟着改**——断言就是用来守住这个行为的：
+         * 不同尺寸的棋盘放到最大时，格宽应该收敛到同一个上限，
+         * 而不是"大盘子放不大、小盘子放太大"。
+         */
+        assert.ok(Math.abs(cellWidth - 224) < 2, '实际格宽为 ' + cellWidth);
         if (!angled) assert.ok(Math.abs(cellWidth - (parseFloat(board.style.height) - BOARD_PAD) / h) < 1);
       }
     }
@@ -13199,12 +13722,28 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
     width = 900;
     viewport.fitBoard();
     assert.ok(viewport.zoom < narrowZoom, '视口变宽后应按格宽降低缩放倍数');
-    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 112) < 1);
+    /* 同上：正俯视的格宽上限也是 MAX_CELL_WIDTH（112 → 224）。 */
+    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 224) < 2);
 
     state = { ...state, w: 4, h: 4 };
     viewport.renderWithCamera({ board: EARTH, zoom: 3, x: 0.6, y: 0.6 });
-    assert.equal(viewport.zoom, 1);
-    assert.ok(!board.classList.contains('zoomed'));
+    /*
+     * ⚠️ **这条断言的口径变了**（2026-12-13，MAX_CELL_WIDTH 112 → 224）。
+     *
+     * 原来：小棋盘（4×4）在宽屏上 1× 时格子就已经很宽，**上限算出来是 1**，
+     * 所以"读一个 zoom=3 的存档"会被夹回 1，`zoomed` 类也不会加。
+     *
+     * 现在上限翻倍之后，4×4 在 900px 宽的屏幕上还能再放到约 1.4×，
+     * 所以 `zoom` 会停在 1.4 而不是 1。
+     *
+     * **这不是 bug**：它确实"还能放大"，不退回 1 是对的。
+     * 断言改成真正该守的东西——
+     *   · 存档里的 3 倍**不能被原样接受**（超过上限就要夹住）
+     *   · 夹到的值**必须正好等于上限**
+     */
+    const cap4x4 = viewport.nextZoom(1);
+    assert.ok(viewport.zoom < 3, '4×4 读 zoom=3 的存档要被夹住，实际 ' + viewport.zoom);
+    assert.ok(Math.abs(viewport.zoom - cap4x4) < 1e-6, '要夹到上限而不是随便一个值');
   } finally {
     rootStyle.setProperty('--chrome', chrome);
     Reflect.deleteProperty(globalThis, 'document');
@@ -13546,6 +14085,72 @@ check('点「用这份兵力」：编辑器里的 deploy 跟着变', () => {
   assert.ok(foot.includes('保存'), `要提醒还没保存，实际：${foot}`);
 });
 
+check('摆兵面板保存时保留已有的单兵行为与成品桥标记', () => {
+  const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const data = JSON.parse(ta.value);
+  data.map.rows[5] = '....~~~~....';
+  data.deploy.A = [
+    { type: 'militia', x: 4, y: 4, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+    { type: 'bridge', x: 6, y: 5, built: true },
+  ];
+  data.deploy.B = [{ type: 'archer', x: 8, y: 6 }];
+  ta.value = JSON.stringify(data);
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const editor = [...doc.querySelectorAll('.modal-mask')].pop()!;
+  editor.querySelector<HTMLElement>('[data-act="army"]')!.click();
+  const panel = [...doc.querySelectorAll('.modal-mask')].pop()!;
+  assert.notEqual(panel, editor);
+  panel.querySelector<HTMLElement>('[data-unit="bridge"]')!.click();
+  armyClick(5, 4); // 陆地不能铺桥
+  armyClick(7, 5);
+  data.deploy.A.push({ type: 'bridge', x: 7, y: 5, built: true });
+  panel.querySelector<HTMLElement>('[data-act="apply"]')!.click();
+  assert.deepEqual(JSON.parse(ta.value).deploy, data.deploy);
+});
+
+check('六席关卡的事件面板能选第五、第六席，应用后仍保留城址和部署字段', () => {
+  const top = () => [...doc.querySelectorAll<HTMLElement>('.modal-mask')].pop()!;
+  const ta = top().querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const data = JSON.parse(ta.value);
+  data.seats = {
+    count: 6, hidden: ['E', 'F'], cities: {
+      C: [{ x: 4, y: 1 }], D: [{ x: 7, y: 1 }],
+      E: [{ x: 1, y: 7, era: 3 }], F: [{ x: 4, y: 7, era: 4 }],
+    },
+  };
+  data.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 3 }, do: [
+      { kind: 'deploy', seat: 'E' }, { kind: 'deploy', seat: 'F' },
+      { kind: 'spawn', owner: 'F', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
+    ],
+  }];
+  ta.value = JSON.stringify(data);
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  for (let pass = 0; pass < 2; pass++) {
+    top().querySelector<HTMLElement>('[data-act="events"]')!.click();
+    const panel = top();
+    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-deploy-seat]')];
+    assert.deepEqual(pickers.map((el) => el.value), ['E', 'F']);
+    const owner = panel.querySelector<HTMLSelectElement>('[data-spawn-owner]')!;
+    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D', 'E', 'F']);
+    assert.equal(owner.value, 'F');
+    if (pass === 0) {
+      const type = panel.querySelector<HTMLSelectElement>('[data-spawn-type]')!;
+      type.value = 'bridge';
+      type.dispatchEvent(new window.Event('change', { bubbles: true }));
+      panel.querySelector<HTMLElement>('[data-pick-spawn]')!.click();
+      // 事件允许在陆地附近指定落点，到时再找相邻水格。
+      armyClick(5, 4);
+      data.events[0].do[2].units.push({ type: 'bridge', x: 5, y: 4, built: true });
+    }
+    panel.querySelector<HTMLElement>('[data-act="apply"]')!.click();
+    assert.ok(!panel.isConnected);
+    const saved = JSON.parse(ta.value);
+    assert.deepEqual(saved.seats.cities, data.seats.cities);
+    assert.deepEqual(saved.events[0].do, data.events[0].do);
+  }
+});
+
 // 收尾：关掉编辑器，别把窗口留给后面的用例
 {
   const mask = [...doc.querySelectorAll('.modal-mask')].pop();
@@ -13571,6 +14176,21 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
   assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');
+});
+
+check('席位里可开关通用无双，保存后能重新读出，关闭后不残留进化规则', () => {
+  const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const top = () => [...doc.querySelectorAll('.modal-mask')].pop()!;
+  for (const enabled of [true, false]) {
+    if (!enabled) top().querySelector<HTMLElement>('[data-act="seats"]')!.click();
+    const toggle = top().querySelector<HTMLInputElement>('[data-musou-mode]')!;
+    assert.equal(toggle.checked, !enabled);
+    toggle.click();
+    top().querySelector<HTMLElement>('[data-act="apply"]')!.click();
+    const data = JSON.parse(ta.value);
+    assert.deepEqual(data.musou, enabled ? { evolution: 'general-v1' } : undefined);
+  }
+  top().querySelector<HTMLElement>('[data-act="seats"]')!.click();
 });
 
 check('把某一家城的时代改成第 2 时代：写进 cityEra', () => {
@@ -14364,8 +14984,198 @@ check('画布不再给"没有城"的那一方摆城', () => {
   );
 });
 
-// 收尾
 topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
+
+// 复用当前的编辑器，逐项从完整的六席关卡开始。保存后再按正式入口解析一次。
+{
+  const editor = topMask()!;
+  const ta = editor.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const six = (): LevelDef => ({
+    id: 'user:editor-six', name: '城位回归', version: 1,
+    map: {
+      id: 'user:editor-map', name: '六席地图', w: 12, h: 12, rows: Array(12).fill('.'.repeat(12)),
+      citiesA: [{ x: 0, y: 0, era: 3 }], citiesB: [{ x: 10, y: 0, era: 2 }],
+    },
+    seats: {
+      count: 6, ai: ['B'], cityEra: { C: 2, E: 1 }, noUpgrade: ['C', 'F'],
+      cities: {
+        C: [{ x: 0, y: 10, era: 4 }], D: [{ x: 10, y: 10 }],
+        E: [{ x: 4, y: 8, era: 3 }], F: [{ x: 8, y: 4, era: 4 }],
+      },
+    },
+    setup: { gold: { A: 0, E: 50, F: 0 } },
+  });
+  const pick = (selector: string) => topMask()!.querySelector<HTMLElement>(selector)!;
+  const act = (name: string) => pick(`[data-act="${name}"]`).click();
+  const open = (name: string, level: LevelDef): void => {
+    ta.value = JSON.stringify(level);
+    ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+    act(name);
+    assert.notEqual(topMask(), editor, `打不开${name}面板`);
+  };
+  const apply = (): LevelDef => {
+    act('apply');
+    assert.equal(topMask(), editor, pick('[data-foot]').textContent ?? '没能应用面板');
+    const saved = JSON.parse(ta.value) as LevelDef;
+    assert.ok(validateLevel(saved).ok, '写回的关卡还要能重新打开');
+    return saved;
+  };
+
+  check('六席画布能显示紫青两家，裁掉边缘再撤销和重做保留逐城时代', () => {
+    const level = six();
+    open('canvas', level);
+    assert.match(pick('[data-size-line]').textContent!, /紫方 1 城.*青方 1 城/);
+    assert.equal(pick('[data-x="4"][data-y="8"]').textContent, 'E');
+    assert.equal(pick('[data-x="8"][data-y="4"]').textContent, 'F');
+    (pick('[data-w]') as HTMLInputElement).value = '8';
+    (pick('[data-h]') as HTMLInputElement).value = '8';
+    act('resize');
+    act('undo');
+    act('redo');
+    assert.equal(pick('[data-canvas]').childElementCount, 64);
+    act('undo');
+    assert.equal(pick('[data-canvas]').childElementCount, 144);
+    const saved = apply();
+    assert.deepEqual(saved.map.citiesA, level.map.citiesA);
+    assert.deepEqual(saved.map.citiesB, level.map.citiesB);
+    assert.deepEqual(saved.seats, level.seats);
+  });
+
+  check('撤销后刷同种地形、误点城格或框住整座城都不会抹掉重做', () => {
+    open('canvas', six());
+    pick('[data-ch="f"]').click();
+    paintAt(3, 3);
+    act('undo');
+    pick('[data-ch="."]').click();
+    paintAt(3, 3);
+    paintAt(0, 0);
+    pick('[data-rect]').click();
+    dragOnMap(1, 1, 0, 0);
+    act('redo');
+    assert.ok(pick('[data-x="3"][data-y="3"]').classList.contains('t-forest'));
+    pick('[data-ch="f"]').click();
+    dragOnMap(3, 3, 3, 3);
+    act('undo');
+    const saved = apply();
+    assert.equal(saved.map.rows[3][3], '.');
+    assert.equal(saved.seats?.cities?.F?.[0].era, 4);
+  });
+
+  check('反向刷矩形跳过城格，摆城时同一次按下只生效一次', () => {
+    open('canvas', six());
+    pick('[data-ch="f"]').click();
+    pick('[data-rect]').click();
+    dragOnMap(2, 2, 0, 0);
+    pick('[data-seat="E"]').click();
+    dragOnMap(6, 5, 7, 6);
+    const saved = apply();
+    assert.deepEqual(saved.map.rows.slice(0, 3).map((row) => row.slice(0, 3)), ['..f', '..f', 'fff']);
+    assert.deepEqual(saved.seats?.cities?.E, [{ x: 4, y: 8, era: 3 }, { x: 6, y: 5 }]);
+  });
+
+  check('无城的红方和紫方能保存，无城笔刷点到蓝城也不会删城', () => {
+    const level = six();
+    level.map.citiesA = [];
+    level.seats!.cityless = ['A', 'E'];
+    delete level.seats!.cities!.E;
+    delete level.seats!.cityEra!.E;
+    open('canvas', level);
+    pick('[data-seat="E"]').click();
+    paintAt(10, 0);
+    assert.match(pick('[data-foot]').textContent!, /没有城/);
+    const saved = apply();
+    assert.deepEqual(saved.map.citiesA, []);
+    assert.deepEqual(saved.map.citiesB, level.map.citiesB);
+    assert.deepEqual(saved.seats, level.seats);
+  });
+
+  check('第九座城在写回草稿之前拦下，撤销后能继续保存', () => {
+    const level = six();
+    level.seats!.cities!.C = Array.from({ length: 8 }, (_, i) => ({ x: (i % 4) * 2, y: i < 4 ? 2 : 4 }));
+    open('canvas', level);
+    const before = ta.value;
+    pick('[data-seat="C"]').click();
+    paintAt(0, 8);
+    act('apply');
+    assert.notEqual(topMask(), editor);
+    assert.match(pick('[data-issues]').textContent!, /最多 8/);
+    assert.equal(ta.value, before);
+    act('undo');
+    assert.equal(pick('[data-issues]').textContent, '');
+    assert.deepEqual(apply().seats?.cities, level.seats!.cities);
+  });
+
+  check('切换无城、还原城市和缩减席位保留其余城市、禁升城和开局金', () => {
+    const level = six();
+    open('seats', level);
+    pick('[data-cityless-for="C"]').click();
+    pick('[data-cityless-for="C"]').click();
+    pick('[data-cityless-for="E"]').click();
+    const empty = apply();
+    assert.deepEqual(empty.seats?.cityless, ['E']);
+    assert.equal(empty.seats?.cities?.E, undefined);
+    assert.deepEqual(empty.seats?.cities?.C, level.seats?.cities?.C);
+    assert.deepEqual(empty.seats?.cityEra, { C: 2 });
+    assert.deepEqual(empty.seats?.noUpgrade, ['C', 'F']);
+    assert.deepEqual(empty.setup?.gold, level.setup?.gold);
+    open('seats', empty);
+    pick('[data-cityless-for="E"]').click();
+    assert.equal(apply().seats?.cities?.E?.length, 1);
+    open('seats', empty);
+    pick('[data-count-btn="4"]').click();
+    const four = apply();
+    assert.equal(four.seats?.cityless, undefined);
+    assert.deepEqual(four.seats?.noUpgrade, ['C']);
+    assert.deepEqual(four.setup?.gold, { A: 0 });
+  });
+
+  check('胜负面板选中青方目标，护送区和事件区反向拖框的坐标与格数一致', () => {
+    const level = six();
+    const zone = { x0: 1, y0: 1, x1: 1, y1: 1 };
+    level.goals = [{ kind: 'escort', seat: 'F', zone }];
+    level.events = [{ id: 'light', when: { kind: 'turn', at: 1 }, do: [{ kind: 'reveal', zone }] }];
+    open('goals', level);
+    const seat = pick('[data-seat="0"]') as HTMLSelectElement;
+    assert.equal(seat.value, 'F');
+    assert.deepEqual([...seat.options].slice(4).map((opt) => opt.textContent), ['紫方', '青方']);
+    assert.equal(pick('[data-x="4"][data-y="8"]').textContent, 'E');
+    pick('[data-pick="0"]').click();
+    dragOnMap(8, 7, 5, 4);
+    const text = pick('[data-pick="0"]').textContent;
+    assert.equal(text, '5,4 → 8,7（16 格）');
+    const goals = apply();
+    const expected = { x0: 5, y0: 4, x1: 8, y1: 7 };
+    assert.deepEqual(goals.goals?.[0], { kind: 'escort', seat: 'F', zone: expected });
+    open('events', goals);
+    pick('[data-pick-do-zone]').click();
+    dragOnMap(8, 7, 5, 4);
+    assert.equal(pick('[data-pick-do-zone]').textContent, text);
+    const reveal = apply().events?.[0].do[0];
+    assert.ok(reveal?.kind === 'reveal');
+    assert.deepEqual(reveal.zone, expected);
+  });
+
+  check('胜负条件修改目标金额再切换席位，金额和相邻的回合数各自保存', () => {
+    const level = six();
+    level.goals = [{ kind: 'gold', seat: 'E', amount: 300 }, { kind: 'survive', seat: 'F', untilTurn: 15 }];
+    open('goals', level);
+    const amount = pick('[data-amount="0"]') as HTMLInputElement;
+    amount.value = '728';
+    amount.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const seat = pick('[data-seat="0"]') as HTMLSelectElement;
+    seat.value = 'F';
+    seat.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal((pick('[data-amount="0"]') as HTMLInputElement).value, '728');
+    const until = pick('[data-until="1"]') as HTMLInputElement;
+    until.value = '16';
+    until.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.deepEqual(apply().goals, [
+      { kind: 'gold', seat: 'F', amount: 728 }, { kind: 'survive', seat: 'F', untilTurn: 16 },
+    ]);
+  });
+}
+
+// 收尾
 topMask()?.querySelector<HTMLElement>('[data-act="close"]')?.click();
 
 check('信息层级：单位与对局管理默认收起，重绘保留展开状态', () => {
@@ -14970,8 +15780,8 @@ check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', (
   const intoStage = (w: ReturnType<typeof bootWith>, hard: boolean): Document => {
     const d = w.document;
     openTitle(d);
+    w.localStorage.setItem(RUN_KEY, JSON.stringify(newRun(87, { allowRestart: !hard })));
     d.querySelector<HTMLElement>('[data-title="rogue"]')!.click();
-    d.querySelector<HTMLElement>(hard ? '[data-act="new-hard"]' : '[data-act="new"]')!.click();
     d.querySelector<HTMLElement>('[data-act="start"]')!.click();
     return d;
   };
@@ -15107,9 +15917,7 @@ check('考卷：题号写错时退回普通开局，不抛错', () => {
   const d = w.document;
   assert.equal(d.querySelectorAll('.tile').length, 144, '找不到题号就按默认 12×12 开局');
 });
-console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
-// 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
-process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));
+
 
 check('路线图的横向位置会**跨次打开**记住（2026-12-08 用户第二次报）', () => {
   /*
@@ -15241,3 +16049,737 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
     else window.localStorage.setItem(progKey, prevRaw);
   }
 });
+
+/*
+ * 「修士境界」那一排只在**选中一个修士**时出现（2026-12-12）。
+ *
+ * 用户第一版反馈「修改境界不该改全场」之后改成跟着选中走，
+ * 这里钉住三件事：
+ *   ① 没选中（pickedRank = null）时这一排完全不出现；
+ *   ② 选中修士时出现 10 个按钮，且**当前等级那颗是高亮的**；
+ *   ③ 属性卡的内容会随境界变——这是用户报的"面板没更新"那条。
+ */
+check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    91,
+  );
+  const base = {
+    state: st,
+    side: 'A' as const,
+    brush: { kind: 'none' as const },
+    pack: '',
+    era: 0,
+    cityEra: 1,
+    selection: null,
+    running: false,
+    round: 1,
+    result: '',
+    speed: 0,
+    speedNames: ['慢', '快'],
+    log: [],
+    play: null,
+    myTurn: true,
+    passing: false,
+    detail: '',
+    query: '',
+    quick: false,
+    fogView: 'off' as const,
+    latitude: 0,
+  };
+
+  // ① 没选中：整排不出现
+  const none = godBarHtml({ ...base, pickedRank: null });
+  assert.ok(!none.includes('god-rank'), '没选中修士时不该出现境界按钮');
+
+  // ② 选中金丹（3 级）：10 颗按钮，3 级那颗 active
+  const picked = godBarHtml({ ...base, pickedRank: 3 });
+  const chips = picked.match(/data-act="god-rank"/g) ?? [];
+  assert.equal(chips.length, 10, `境界按钮要 10 颗（0~9），实际 ${chips.length}`);
+  const active = picked.match(/chip active" data-act="god-rank" data-rank="(\d+)"/);
+  assert.equal(active?.[1], '3', '当前等级那颗要高亮');
+  assert.ok(picked.includes('金丹'), '要写出当前境界名');
+});
+
+/*
+ * 属性卡必须随境界变。
+ *
+ * 用户 2026-12-12：「修改之后右侧的属性面板没更新，我差点以为出错了，
+ * 实际上修改了但是显示没跟着变。」
+ * 这条钉住"改完等级，属性卡 HTML 真的变了"——渲染层的签名有没有跟上另说，
+ * 但源头数据必须先变。
+ */
+check('修士改境界后，属性卡的内容跟着变', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    92,
+  );
+  const u = st.units.find((x) => x.type === 'qi-cultivator');
+  assert.ok(u, '这一局里要有炼气士');
+
+  const input = () => ({
+    view: { state: st, me: 'A' as const },
+    me: 'A' as const,
+    selectedUnit: u!,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    activeBoard: 'earth' as const,
+    star: null,
+    opsOpen: false,
+    logOpen: false,
+    openFolds: new Set<string>(),
+    canUndo: true,
+    canEndTurn: true,
+  }) as never;
+
+  const before = detailCardHtml(input(), true);
+  setCultivationRank(u!, st, 7);
+  const after = detailCardHtml(input(), true);
+  assert.ok(before !== after, '改了境界，属性卡 HTML 却一模一样');
+  assert.ok(!before.includes('合体') && after.includes('合体'), '改到 7 级后卡上要出现「合体」');
+});
+
+/*
+ * 这一段来自 main（新手教学的困难模式/星标检查），和上面两段是**独立的测试**，
+ * 合并时被 git 当成了同一处的修改。三段都留着。
+ */
+check('新手教学不显示困难模式或旧星标，通关和下一关解锁照常', () => {
+  const progKey = 'warchess:chapter-progress:v1';
+  const prevRaw = window.localStorage.getItem(progKey);
+  const legacy = JSON.stringify({
+    'tut-1': { cleared: true, at: 1000, turns: 8, myLosses: 0, stars: ['def-fast', 'def-iron-foe'] },
+  });
+  try {
+    window.localStorage.setItem(progKey, legacy);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    const chapter = doc.querySelector('[data-chapter="tutorial"]');
+    assert.ok(chapter);
+    const first = chapter.querySelector('.chapter-node.is-done[data-level="level:tutorial-basics"]');
+    const next = chapter.querySelector('.chapter-node.is-open[data-level="level:tutorial-crossing"]');
+    assert.ok(first);
+    assert.ok(next);
+    assert.equal(chapter.querySelector('.chapter-node-stars'), null);
+    assert.doesNotMatch(chapter.querySelector('.lvl-fold')?.textContent ?? '', /★/);
+    assert.doesNotMatch(first.getAttribute('title') ?? '', /星级|★/);
+
+    for (const id of ['level:tutorial-basics', 'level:tutorial-crossing']) {
+      click(`[data-chapter="tutorial"] [data-level="${id}"]`);
+      click('[data-act="confirm-level"]');
+      const brief = doc.querySelector('[data-picker="brief"]');
+      assert.ok(brief);
+      assert.equal(brief.querySelector('[data-hard-mode], [data-challenge-id]'), null);
+      assert.equal(brief.querySelector('[data-act="start"]')?.textContent?.trim(), '开始对局');
+      click('[data-act="brief-cancel"]');
+    }
+    assert.equal(window.localStorage.getItem(progKey), legacy);
+  } finally {
+    if (prevRaw === null) window.localStorage.removeItem(progKey);
+    else window.localStorage.setItem(progKey, prevRaw);
+  }
+});
+
+function extractWindow(profile = emptyProfile(), raw?: string) {
+  const w = bootWith(undefined, '?home=1&roguedebug=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder, confirm: () => true });
+    win.localStorage.setItem(ROGUE_PROGRESS_KEY, raw ?? JSON.stringify({ profile, run: null }));
+  });
+  const click = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, selector);
+    el.click();
+  };
+  const act = (name: string) => click(`.rogue-panel [data-act="${name}"]`);
+  const tab = (id: string) => click(`[data-rogue-tab="${id}"]`);
+  const saved = () => loadRogueProgress(w.localStorage);
+  const debug = (w as unknown as { __rogueTest: {
+    state(): GameState; run(): unknown; clearFoes(): number; act(action: unknown): boolean;
+  } }).__rogueTest;
+  assert.equal(w.document.querySelector('[data-title="rogue"] span')?.textContent, '远征搜掠');
+  click('[data-title="rogue"]');
+  return { w, click, act, tab, saved, debug };
+}
+
+check('远征引导：营地首访提示仅在出勤页显示，关闭后仍可翻阅四步说明', () => {
+  const { w, click, act, tab } = extractWindow();
+  try {
+    const d = w.document;
+    assert.equal(d.querySelectorAll('.mode-guide-banner li').length, 4);
+    tab('stash');
+    assert.equal(d.querySelector('.mode-guide-banner'), null);
+    tab('deploy');
+    act('dismiss-guide');
+    assert.equal(d.querySelector('.mode-guide-banner'), null);
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:mode-guide:v1')!)['expedition-base'], true);
+    act('open-guide');
+    assert.ok(d.querySelector('.mode-guide-modal[data-mode-guide="expedition"]'));
+    const step = () => d.querySelector('.mg-step-pill[aria-current="step"]')?.textContent;
+    assert.equal(step(), '1/4');
+    click('.mg-next');
+    assert.equal(step(), '2/4');
+    click('.mg-prev');
+    assert.equal(step(), '1/4');
+    click('.mg-step-pill:nth-child(3)');
+    click('.mg-next');
+    assert.equal(step(), '4/4');
+    assert.equal(d.querySelector('.mg-next')?.textContent, '开始体验');
+    click('.mg-next');
+    assert.equal(d.querySelector('.mode-guide-mask'), null);
+    act('zone-start');
+    assert.ok(d.querySelector('#mode-guide-card'));
+  } finally { w.close(); }
+});
+
+check('远征引导：踩箱与撤离实时更新，收起时保留按钮，关闭后可从顶栏重看', () => {
+  const { w, click, act, debug } = extractWindow();
+  try {
+    act('zone-start');
+    const d = w.document;
+    const toggle = d.querySelector<HTMLButtonElement>('#mode-guide-card .mg-toggle')!;
+    toggle.click();
+    const s = debug.state();
+    const u = s.units.find(u => u.rosterUid)!;
+    s.chests = [{ x: u.x - 1, y: u.y, tier: 1 }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x: u.x - 1, y: u.y }));
+    assert.equal(d.querySelector('.mg-toggle'), toggle);
+    assert.equal(toggle.textContent, '展开引导');
+    toggle.click();
+    assert.equal(d.querySelectorAll('.mg-checklist .is-done').length, 1);
+    debug.state().turn = 3;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.equal(debug.state().turn, 4);
+    assert.match(d.querySelector('[data-rogue-evac]:disabled')!.textContent!, /第 5 回合/);
+    assert.match(d.querySelector('.mg-checklist')!.textContent!, /第 5 回合/);
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.equal(debug.state().turn, 5);
+    assert.ok(d.querySelector('[data-rogue-evac]:enabled'));
+    assert.equal(d.querySelectorAll('.mg-checklist .is-done').length, 2);
+    assert.match(d.querySelector('.mg-checklist .is-ready')!.textContent!, /已可撤离/);
+    click('.mg-dismiss');
+    assert.equal(d.querySelector('#mode-guide-card'), null);
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:mode-guide:v1')!)['expedition-raid'], true);
+    click('#rogue-strip #rogue-guide[data-rogue-guide]');
+    assert.ok(d.querySelector('[data-mode-guide="expedition"]'));
+    click('.mode-guide-mask');
+  } finally { w.close(); }
+});
+
+check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重开，清除残局后可再次出勤', () => {
+  for (const entry of ['base', 'archive', 'playing', 'hud']) {
+    const { w, click, tab, act, saved, debug } = extractWindow({ ...emptyProfile(), gold: 800, stash: ['mail'] });
+    try {
+      w.confirm = () => { throw new Error('完全重开不能依赖 confirm'); };
+      if (entry === 'archive') tab('archive');
+      if (entry === 'playing' || entry === 'hud') {
+        act('zone-start');
+        assert.ok(saved().run?.activeRaid);
+        if (entry === 'playing') click('[data-rogue-open]');
+      }
+      const before = saved();
+      const button = w.document.querySelector<HTMLButtonElement>(entry === 'hud' ? '#rogue-strip [data-act="hard-reset"]' :
+        entry === 'archive' ? '[data-act="reset-profile"]' : '.rogue-panel [data-act="hard-reset"]')!;
+      if (entry === 'base') {
+        const original = w.setTimeout;
+        let expire: (() => void) | undefined;
+        w.setTimeout = ((fn: () => void, ms: number) => {
+          assert.equal(ms, 4000);
+          expire = fn;
+          return 1;
+        }) as typeof w.setTimeout;
+        button.click();
+        w.setTimeout = original;
+        expire!();
+        assert.equal(button.textContent, '完全重开');
+        assert.ok(!button.classList.contains('is-armed'));
+      }
+      button.click();
+      assert.equal(button.textContent, '再次确认完全重开');
+      assert.deepEqual(saved(), before);
+      button.click();
+      assert.deepEqual(saved(), { profile: emptyProfile(), run: null });
+      assert.equal(w.localStorage.getItem(ROGUE_BACKUP_KEY), null);
+      assert.equal(debug.run(), null);
+      assert.equal(debug.state().config.extractZoneId, undefined);
+      assert.equal(w.document.querySelector('#rogue-strip'), null);
+      assert.equal(w.document.querySelectorAll('.rogue-panel').length, 1);
+      assert.match(w.document.querySelector('.rogue-base')!.textContent!, /免费起步小队/);
+      if (entry === 'playing' || entry === 'hud') assert.equal(w.localStorage.getItem(MATCH_KEY), null);
+      act('zone-start');
+      assert.equal(saved().run?.roster.length, 3);
+    } finally { w.close(); }
+  }
+});
+
+check('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', () => {
+  const { w, click, act, saved, debug } = extractWindow();
+  try {
+    act('zone-start');
+    const state = debug.state();
+    const u = state.units.find(v => v.rosterUid)!;
+    const x = u.x - 1, y = u.y;
+    state.chests = [{ x, y, tier: 1 }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x, y }));
+    const item = saved().run!.activeRaid!.unitGear![u.id][0];
+    assert.ok(item);
+    if (!w.document.querySelector('[data-act="rogue-drop-slot"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
+    click('[data-act="rogue-drop-slot"]');
+    assert.equal(saved().run!.activeRaid!.unitGear![u.id][0], null);
+    assert.match(w.document.querySelector('.rb-floor')!.textContent!, /拾取/);
+    click('[data-act="rogue-pickup-drop"]');
+    assert.equal(saved().run!.activeRaid!.unitGear![u.id][0], item);
+    assert.equal(w.document.querySelector('.rb-floor'), null);
+    assert.ok(w.document.querySelector('[data-act="rogue-drop-slot"]'));
+  } finally { w.close(); }
+});
+
+check('远征营地：图鉴双筛、已收录属性和兵营首位排序', () => {
+  const { w, click, tab, saved, act } = extractWindow({ ...emptyProfile(), gold: 2000, stash: ['sword'] });
+  try {
+    const d = w.document;
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 1 \/ 36 件/);
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 36);
+    assert.equal(d.querySelectorAll('.rb-card.is-locked').length, 35);
+    assert.match(d.querySelector('.rb-card.is-locked')!.textContent!, /未收录 · \?\?\?/);
+    assert.match(d.querySelector('.rb-card:not(.is-locked)')!.textContent!, /铁剑.*攻\+3.*售价/s);
+    click('[data-act="codex-kind"][data-id="weapon"]');
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 12);
+    click('[data-act="codex-tier"][data-id="5"]');
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 2);
+    tab('stash');
+    click('[data-act="recruit"][data-id="militia"]');
+    click('[data-act="recruit"][data-id="militia"]');
+    tab('deploy');
+    assert.ok(d.querySelector('.rb-squad article:first-child [data-act="move-up"]:disabled'));
+    assert.ok(d.querySelector('.rb-squad article:last-child [data-act="move-down"]:disabled'));
+    act('move-down');
+    assert.equal(saved().profile.barracks[0].serial, 'R-0002');
+    assert.match(d.querySelector('.rb-squad article')!.textContent!, /#1 · 首位.*R-0002/s);
+    click('.rb-squad article:last-child [data-act="move-up"]');
+    assert.equal(saved().profile.barracks[0].serial, 'R-0001');
+  } finally { w.close(); }
+});
+
+check('远征营地：扩展开关、E6战区解锁、英雄一次性招募与方案B关包锁定', () => {
+  const { w, click, tab, act, saved, debug } = extractWindow({
+    ...emptyProfile(), gold: 3000, permits: ['permit:phoenix'],
+  });
+  try {
+    const d = w.document;
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, ['fantasy', 'pack-contemporary']);
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
+    click('[data-zone-id="zone-e6"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e6');
+    tab('stash');
+    assert.match(d.querySelector('.rogue-panel')!.textContent!, /消耗许可招募英雄/);
+    act('unlock');
+    assert.equal(saved().profile.barracks.length, 1);
+    assert.equal(saved().profile.barracks[0].type, 'phoenix');
+    assert.equal(saved().profile.unlockedUnits.includes('phoenix'), false);
+    // 方案 B：关闭奇想与信息化后保留英雄并锁定出勤，E6 回退 E5
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, []);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e5');
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
+    assert.match(d.querySelector('.rb-lock-note')!.textContent!, /需重新启用【奇想】/);
+    assert.ok(d.querySelector('[data-deploy]:disabled'));
+    assert.ok(d.querySelector('[data-act="zone-start"]:disabled'));
+    // 重新启用奇想后可正常带英雄出勤，对局生效 fantasy 扩展
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    tab('deploy');
+    click('[data-deploy]');
+    act('zone-start');
+    assert.deepEqual([...(debug.state().config.expansionIds ?? [])], ['fantasy']);
+    assert.ok(debug.state().units.some(u => u.owner === 'A' && u.type.startsWith('phoenix')));
+  } finally { w.close(); }
+});
+
+check('远征营地：二期修真境界展示、聚变前置级联解锁E8与专属图鉴扩容', () => {
+  const { w, click, tab, saved } = extractWindow({
+    ...emptyProfile(), gold: 3000,
+    expansions: ['cultivation'],
+    unlockedUnits: ['militia', 'archer', 'ge', 'scout', 'sword-cultivator'],
+  });
+  try {
+    const d = w.document;
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
+    tab('stash');
+    click('[data-act="recruit"][data-id="sword-cultivator"]');
+    tab('deploy');
+    assert.match(d.querySelector('.rb-squad')!.textContent!, /剑修.*凡人/s);
+    tab('packs');
+    click('[data-act="toggle-pack"][data-id="armor-era8"]');
+    assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']);
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 8);
+    click('[data-zone-id="zone-e8"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e8');
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 40 件/);
+  } finally { w.close(); }
+});
+
+check('搜打撤：五页签原位切换、选区、解锁、招募与双向配装', () => {
+  const { w, click, tab, act, saved } = extractWindow({
+    ...emptyProfile(), gold: 2000, permits: ['permit:knight'], stash: ['sword', 'leather'],
+  });
+  try {
+    const panel = w.document.querySelector('.rogue-panel');
+    assert.equal(panel?.getAttribute('aria-label'), '远征营地');
+    assert.match(panel!.querySelector('h2')!.textContent!, /远征营地/);
+    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 6);
+    assert.doesNotMatch(panel!.textContent!, /经典九关|新开一局/);
+    assert.equal(panel?.querySelectorAll('[data-zone-id]').length, 5);
+    click('[data-zone-id="zone-e5"]');
+    assert.match(panel!.textContent!, /32×32/);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e5');
+    tab('stash');
+    assert.match(panel!.querySelector('.rb-grid')!.textContent!, /普通.*铁剑.*攻\+3.*皮甲.*甲\+2 · 血\+4/s);
+    assert.equal(panel!.querySelector('.rb-card[data-rarity="3"] .rb-rarity')?.textContent, '稀有');
+    act('unlock');
+    assert.ok(saved().profile.unlockedUnits.includes('knight'));
+    click('[data-act="recruit"][data-id="militia"]');
+    act('assign');
+    assert.equal(saved().profile.barracks[0].gear?.[0], 'sword');
+    tab('deploy');
+    assert.match(panel!.textContent!, /R-0001 · 民兵/);
+    assert.equal(panel!.querySelector('[data-slot="0"][data-rarity="1"] .rb-rarity')?.textContent, '普通');
+    assert.equal(panel!.querySelectorAll('[data-slot]').length, 3);
+    assert.match(panel!.querySelector('[data-slot="0"]')!.textContent!, /铁剑.*攻\+3/);
+    assert.match(panel!.textContent!, /装备加成：攻\+3/);
+    click('[data-slot="0"]');
+    assert.match(panel!.textContent!, /铁剑（攻\+3）/);
+    act('unequip');
+    assert.equal(saved().profile.stash.length, 2);
+    click('[data-slot="1"]');
+    assert.match(panel!.textContent!, /装上普通 皮甲（甲\+2 · 血\+4）/);
+    act('equip');
+    assert.equal(saved().profile.barracks[0].gear?.[1], 'leather');
+    act('heal');
+    click('[data-deploy]');
+    assert.ok(panel!.querySelector('[data-act="zone-start"]:disabled'));
+    tab('contracts');
+    const beforeId = saved().profile.contracts[0].id;
+    act('accept');
+    assert.ok(saved().profile.contracts[0].accepted);
+    assert.ok(!panel!.querySelector('[data-act="abandon-contract"]'));
+    const gold = saved().profile.gold;
+    assert.match(panel!.querySelector('[data-act="refresh-contract"]')!.textContent!, /20 金/);
+    act('refresh-contract');
+    assert.equal(saved().profile.gold, gold - 20);
+    assert.match(panel!.textContent!, /【困难】.*E3/s);
+    act('refresh-contract');
+    assert.equal(saved().profile.gold, gold - 50);
+    assert.match(panel!.textContent!, /【高危】.*E5.*580 金/s);
+    assert.match(panel!.querySelector('[data-act="refresh-contract"]')!.textContent!, /40 金/);
+    assert.notEqual(saved().profile.contracts[0].id, beforeId);
+    assert.ok(!saved().profile.contracts[0].accepted);
+    tab('archive');
+    assert.equal(panel, w.document.querySelector('.rogue-panel'));
+  } finally { w.close(); }
+});
+
+check('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', () => {
+  const { w, tab, act, saved, click } = extractWindow({ ...emptyProfile(), gold: 600 });
+  try {
+    tab('archive');
+    act('export');
+    const box = w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!;
+    const code = box.value;
+    assert.match(code, /^WRE2:/);
+    box.value = code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
+    act('import');
+    assert.match(w.document.querySelector('.rb-feedback')!.textContent!, /校验失败/);
+    tab('deploy');
+    click('[data-zone-id="zone-e3"]');
+    tab('archive');
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!.value = code;
+    act('import');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e1');
+    tab('archive');
+    act('restore');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e3');
+  } finally { w.close(); }
+});
+
+check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤离回基地', () => {
+  const first = extractWindow({ ...emptyProfile(), keys: 2 });
+  let raw: string;
+  try {
+    first.tab('contracts');
+    first.click('[data-act="accept"][data-id="contract-1"]');
+    first.tab('deploy');
+    first.click('[data-zone-id="zone-e5"]');
+    first.act('zone-start');
+    const s = first.debug.state();
+    assert.equal(s.w, 32);
+    const scenario = zoneScenario(EXTRACT_ZONES[4], first.saved().run!.seed);
+    assert.equal(s.chests?.length, 8 + scenario.mutator.chestDelta);
+    assert.equal(s.lootKeys, 2 + scenario.mutator.bonusKeys);
+    assert.equal(first.w.document.querySelector('#rogue-strip .rogue-chip')?.textContent,
+      scenario.biome.name + ' · ' + scenario.mutator.name);
+    assert.ok(s.units.some(u => u.lootGuard));
+    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 6 回合后/);
+    const squad = s.units.filter(u => u.rosterUid);
+    assert.equal(squad.length, 3);
+    assert.ok(first.w.document.querySelector('[data-rogue-evac].is-off'));
+    const u = squad[0];
+    s.chests = [{ x: u.x - 1, y: u.y, tier: 2 }];
+    assert.ok(first.debug.act({ type: 'MOVE', unitId: u.id, x: u.x - 1, y: u.y }));
+    assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.tier, 2);
+    const live = first.saved().run!.activeRaid!.unitGear![u.id];
+    assert.ok(live[0] && !live[0].startsWith('chest:'));
+    assert.equal(first.debug.state().picked?.[0].fromType, live[0]);
+    assert.ok(first.saved().profile.discoveredItems?.includes(live[0]));
+    assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.deep, false);
+    raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { first.w.close(); }
+
+  const { w, debug, saved, act, click, tab } = extractWindow(emptyProfile(), raw);
+  try {
+    const s = debug.state();
+    assert.equal(s.picked?.length, 1);
+    assert.equal(s.lootKeys, 1 + zoneScenario(EXTRACT_ZONES[4], saved().run!.seed).mutator.bonusKeys);
+    assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*战区侦察/);
+    const unit = s.units.find(u => u.id === s.picked![0].unitId)!;
+    unit.x++;
+    s.turn = 4;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.match(w.document.querySelector('[data-rogue-evac]')!.textContent!, /带走 3.*丢下 0/);
+    click('[data-rogue-evac]:not(.is-off)');
+    assert.equal(saved().run, null);
+    assert.equal(saved().profile.barracks.length, 3);
+    assert.equal(saved().profile.extracts, 1);
+    assert.match(w.document.querySelector('.rogue-panel')!.textContent!, /本趟经验 \+12.*Lv\.0 → Lv\.1/s);
+    act('next');
+    assert.ok(w.document.querySelector('[data-act="zone-start"]'));
+    assert.equal(w.document.querySelector('[data-rogue-evac]'), null);
+    tab('contracts');
+    const expectedPermit = saved().profile.contracts.find(c => c.completed)!.reward.permit!;
+    act('claim');
+    assert.ok(saved().profile.permits.includes(expectedPermit));
+    assert.equal(saved().profile.contracts.length, 3);
+  } finally { w.close(); }
+});
+
+
+check('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重开', () => {
+  const source = extractWindow();
+  let code: string;
+  let seed: number;
+  try {
+    source.act('zone-start');
+    seed = source.debug.state().seed;
+    code = exportRogueCode(source.saved());
+  } finally { source.w.close(); }
+  const { w, act, tab, click, debug } = extractWindow();
+  try {
+    tab('archive');
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!.value = code;
+    act('import');
+    const board = debug.state();
+    assert.equal(board.seed, seed);
+    assert.equal(board.config.extractZoneId, 'zone-e1');
+    click('[data-rogue-open]');
+    assert.ok(w.document.querySelector('[data-act="export-raid"]'));
+    act('start');
+    assert.equal(debug.state(), board);
+  } finally { w.close(); }
+});
+
+check('远征调序后留守者原位保留，战中刷新、撤离回营与再次加载均保序', () => {
+  const first = extractWindow({ ...emptyProfile(), barracks: ['militia', 'militia', 'archer'].map((t, i) => createBarracksUnit(t, i + 1)) });
+  let raw: string;
+  try {
+    first.tab('contracts');
+    assert.equal(first.w.document.querySelectorAll('[data-act="refresh-contract"]:disabled').length, 3);
+    assert.match(first.w.document.querySelector('.rogue-panel')!.textContent!, /金币不足/);
+    first.tab('deploy');
+    first.act('move-down');
+    first.click('[data-deploy="u_0001"]');
+    first.act('zone-start');
+    assert.deepEqual(first.saved().run?.roster.map(u => u.uid), ['u_0002', 'u_0003']);
+    raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { first.w.close(); }
+  const second = extractWindow(emptyProfile(), raw);
+  try {
+    second.debug.state().turn = 4;
+    second.debug.clearFoes();
+    assert.ok(second.debug.act({ type: 'END_TURN' }));
+    second.click('[data-rogue-evac]:enabled');
+    assert.equal(second.saved().run, null);
+    assert.deepEqual(second.saved().profile.barracks.map(u => u.uid), ['u_0002', 'u_0001', 'u_0003']);
+    raw = second.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { second.w.close(); }
+  const third = extractWindow(emptyProfile(), raw);
+  try {
+    assert.match(third.w.document.querySelector('.rb-squad')!.textContent!, /R-0002.*R-0001.*R-0003/s);
+  } finally { third.w.close(); }
+});
+
+check('搜打撤：全员治疗扣款并保留未出勤个体', () => {
+  const profile = { ...emptyProfile(), gold: 200, barracks: [1, 2].map(n => ({ ...createBarracksUnit('militia', n), hp: 1 })) };
+  const { w, act, click, saved } = extractWindow(profile);
+  try {
+    act('heal-all');
+    assert.ok(saved().profile.gold < profile.gold);
+    assert.ok(saved().profile.barracks.every(u => u.hp === UNIT_TYPES.militia.maxHp));
+    click('[data-deploy="u_0001"]');
+    act('zone-start');
+    assert.deepEqual(saved().profile.barracks.map(u => u.uid), ['u_0001']);
+    assert.deepEqual(saved().run?.roster.map(u => u.uid), ['u_0002']);
+  } finally { w.close(); }
+});
+
+check('搜打撤：仓库按类别筛选保留原物品索引，重复许可可出售', () => {
+  const { w, tab, click, act, saved } = extractWindow({
+    ...emptyProfile(), stash: ['sword', 'leather', 'ration', 'war_banner'], permits: ['permit:militia'],
+  });
+  try {
+    tab('stash');
+    const best = w.document.querySelector('.rb-grid .rb-card')!;
+    assert.equal(best.querySelector('.rb-rarity[data-rarity="5"]')?.textContent, '传说');
+    assert.equal(best.querySelector('[data-act="sell-item"]')?.getAttribute('data-index'), '3');
+    click('[data-act="filter"][data-id="armor"]');
+    assert.equal(w.document.querySelectorAll('[data-act="sell-item"]').length, 1);
+    act('sell-item');
+    assert.deepEqual(saved().profile.stash, ['sword', 'ration', 'war_banner']);
+    assert.equal(saved().profile.gold, 60);
+    act('sell-permit');
+    assert.equal(saved().profile.permits.length, 0);
+    assert.ok(saved().profile.gold > 60);
+  } finally { w.close(); }
+});
+
+check('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，单位卡显示三格', () => {
+  const contracts = generateInitialContracts(3);
+  contracts[0].accepted = true;
+  const veteran = { ...createBarracksUnit('militia', 7), exp: 12, gear: ['sword', 'leather', 'ration'] };
+  const { w, click, act, saved, debug } = extractWindow({ ...emptyProfile(), contracts, barracks: [veteran] });
+  try {
+    assert.ok(w.document.querySelector('[data-act="zone-start"]:disabled'));
+    click('[data-slot="2"]');
+    act('unequip');
+    act('zone-start');
+    assert.equal(saved().run?.roster[0].gear?.[2], 'cargo:seal');
+    const u = debug.state().units.find(u => u.rosterUid === veteran.uid)!;
+    assert.match(u.type, /~R1#g:/);
+    click(`.tile[data-x="${u.x}"][data-y="${u.y}"]`);
+    assert.match(w.document.querySelector('.rb-pack')!.textContent!, /R-0007.*Lv\.1.*3\/3.*押运封条/s);
+    assert.match(w.document.querySelector('.rb-pack')!.textContent!, /铁剑（攻\+3）.*皮甲（甲\+2 · 血\+4）.*押运物资.*装备加成：攻\+3 · 甲\+2 · 血\+4/s);
+    assert.equal(w.document.querySelector('.rb-pack [data-rarity="4"] .rb-rarity')?.textContent, '史诗');
+    assert.equal(w.document.querySelectorAll('.rb-pack .rb-slots > [data-rarity]').length, 3);
+  } finally { w.close(); }
+});
+
+check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', () => {
+  const unit = { ...createBarracksUnit('archer', 4), gear: ['sword', 'spear', null] };
+  const { w, act, saved, click, debug } = extractWindow({ ...emptyProfile(), barracks: [unit] });
+  try {
+    act('zone-start');
+    debug.state().turn = 5;
+    const carrier = debug.state().units.find(u => u.rosterUid === unit.uid)!;
+    const { x, y } = debug.state().cities[0];
+    const to = { x: carrier.x === x ? x + 1 : x, y };
+    debug.state().drops = [{ ...to, fromType: 'permit:knight' }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: carrier.id, ...to }));
+    assert.ok(saved().run?.activeRaid?.unitGear?.[carrier.id].includes('permit:knight'));
+    click('[data-rogue-evac]');
+    assert.match(w.document.querySelector('.rogue-bill .rb-loot-tag[data-rarity="3"]')!.textContent!, /稀有 .*解锁许可/);
+    assert.equal(w.document.querySelector('[data-surplus] .rb-loot-tag[data-rarity="1"] .rb-rarity')?.textContent, '普通');
+    assert.match(w.document.querySelector('[data-surplus]')!.textContent!, /铁剑（攻\+3）/);
+    assert.match(w.document.querySelector('.rogue-bill .rb-card')!.textContent!, /长矛（攻\+5\(\+14%\)）/);
+    assert.deepEqual(saved().profile.stash, ['sword']);
+    const gold = saved().profile.gold;
+    act('sell-surplus');
+    assert.match(w.document.querySelector('[data-surplus] .rb-loot-tag')!.textContent!, /普通 铁剑/);
+    assert.equal(saved().profile.stash.length, 0);
+    act('next');
+    assert.equal(saved().profile.gold, gold + 40);
+  } finally { w.close(); }
+});
+
+check('搜打撤：战败不带回装备和经验，阵亡编号留在纪念墙', () => {
+  const { w, act, tab, saved, debug } = extractWindow();
+  try {
+    act('zone-start');
+    assert.ok(debug.act({ type: 'SURRENDER' }));
+    assert.equal(saved().profile.fallen.length, 3);
+    assert.equal(saved().profile.barracks.length, 0);
+    assert.equal(saved().profile.gold, 0);
+    act('next');
+    tab('archive');
+    assert.match(w.document.querySelector('.rogue-panel')!.textContent!, /纪念墙.*R-0001/s);
+  } finally { w.close(); }
+});
+
+check('搜打撤：战后写入失败保留原档，继续重试只结算一次', () => {
+  const { w, act, saved, click, debug } = extractWindow();
+  try {
+    act('zone-start');
+    debug.state().turn = 4;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    const write = w.Storage.prototype.setItem;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');
+      write.call(this, key, value);
+    };
+    click('[data-rogue-evac]');
+    assert.ok(saved().run?.activeRaid);
+    act('next');
+    assert.ok(w.document.querySelector('[data-act="next"]'));
+    w.Storage.prototype.setItem = write;
+    act('next');
+    assert.equal(saved().profile.extracts, 1);
+    assert.equal(saved().profile.barracks.length, 3);
+    assert.equal(saved().run, null);
+  } finally { w.close(); }
+});
+
+check('搜打撤：另一页开局后旧基地不能覆盖新进度', () => {
+  const { w, click, saved } = extractWindow();
+  try {
+    const run = newRun(753, { allowRestart: true });
+    w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));
+    click('[data-zone-id="zone-e4"]');
+    assert.equal(saved().run?.seed, 753);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e1');
+    assert.match(w.document.querySelector('.rb-feedback')!.textContent!, /重新打开基地/);
+  } finally { w.close(); }
+});
+
+console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
+// 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
+process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));

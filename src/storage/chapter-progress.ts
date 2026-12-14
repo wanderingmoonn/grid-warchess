@@ -113,7 +113,7 @@ export function writeProgress(storage: Storage, progress: ChapterProgress, key =
 export function markCleared(
   progress: ChapterProgress,
   nodeId: string,
-  score: { turns?: number; myLosses?: number; earnedStars?: readonly string[] } = {},
+  score: { turns?: number; myLosses?: number; earnedStars?: readonly string[]; challenges?: readonly { id: string }[] } = {},
   now = Date.now(),
 ): ChapterProgress {
   const prev = progress[nodeId];
@@ -121,19 +121,24 @@ export function markCleared(
   if (typeof score.turns === 'number') rec.turns = score.turns;
   if (typeof score.myLosses === 'number') rec.myLosses = score.myLosses;
   // 困难模式星级累计取并集：普通模式重打不会清掉已点亮的星
-  const mergedStars = [...new Set([...(prev?.stars ?? []), ...(score.earnedStars ?? [])])].slice(0, 3);
+  // 作者换过挑战时，先筛掉旧编号再截取三颗星。旧存档也不能反过来挤掉新版挑战。
+  const mergedStars = [...currentStars([...(prev?.stars ?? []), ...(score.earnedStars ?? [])], score.challenges)].slice(0, 3);
   if (mergedStars.length > 0) rec.stars = mergedStars;
   return { ...progress, [nodeId]: rec };
 }
 
+function currentStars(stars: readonly string[], challenges?: readonly { id: string }[]): Set<string> {
+  return new Set(challenges ? stars.filter((id) => challenges.some((c) => c.id === id)) : stars);
+}
+
 /** 查某节点已点亮的困难挑战 id 集合 */
-export function earnedStarsOf(progress: ChapterProgress, nodeId: string): Set<string> {
-  return new Set(progress[nodeId]?.stars ?? []);
+export function earnedStarsOf(progress: ChapterProgress, nodeId: string, challenges?: readonly { id: string }[]): Set<string> {
+  return currentStars(progress[nodeId]?.stars ?? [], challenges);
 }
 
 /** 查某节点记录的星数（0~3） */
-export function starCountOf(record: NodeRecord | null | undefined): number {
-  return Math.min(3, record?.stars?.length ?? 0);
+export function starCountOf(record: NodeRecord | null | undefined, challenges?: readonly { id: string }[]): number {
+  return Math.min(3, currentStars(record?.stars ?? [], challenges).size);
 }
 
 /** 已通关的节点 id 集合。`nodeState` 之类吃的是这个，不是整份进度 */

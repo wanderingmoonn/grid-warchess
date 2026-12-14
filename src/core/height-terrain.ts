@@ -45,8 +45,9 @@ export { HEIGHT_MAP_TERRAIN };
  * 两处写法的差别只允许是"一个也没有"。
  */
 function airborne(s: { unitTypes: Record<string, { layer?: string; flight?: boolean }> },
-                  unit: { type: string } | undefined | null): boolean {
+                  unit: { type: string; layer?: string } | undefined | null): boolean {
   if (!unit) return false;
+  if (unit.layer) return unit.layer === 'air';
   const def = s.unitTypes[unit.type];
   if (!def) return false;
   return def.layer === 'air' || def.flight === true;
@@ -335,7 +336,7 @@ export function visionHeightAdjust(here: Terrain | null, base: number): number {
 /** 这个单位是不是在**空中层**（判据与 `rules.airLayer` 同源） */
 export function isAirborneUnit(
   s: { unitTypes: Record<string, { layer?: string; flight?: boolean }> },
-  unit: { type: string } | undefined | null,
+  unit: { type: string; layer?: string } | undefined | null,
 ): boolean {
   return airborne(s, unit);
 }

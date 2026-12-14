@@ -10,6 +10,7 @@
  */
 
 import type { GameState, Unit } from '../core/types.ts';
+import { isAirborne } from '../core/rules.ts';
 import { deckFree, deckOf, deckSpecOf } from '../core/naval-carrier.ts';
 
 /** 贴着母舰、可以尝试回收的己方飞机（距离与规则层 recover 的 2 格对齐） */
@@ -19,7 +20,7 @@ function nearbyPlanes(s: GameState, carrier: Unit): Unit[] {
       u.owner === carrier.owner &&
       u.id !== carrier.id &&
       u.hp > 0 &&
-      s.unitTypes[u.type]?.layer === 'air' &&
+      isAirborne(s, u) &&
       Math.abs(u.x - carrier.x) + Math.abs(u.y - carrier.y) <= 2,
   );
 }

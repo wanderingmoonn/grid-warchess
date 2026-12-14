@@ -14,7 +14,7 @@ import { EARTH, boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { passable } from '../config.ts';
 import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
-import { occupantAt, recruitPriceOf, unitYieldAt, utype } from '../rules.ts';
+import { unitInLayerOn, unitLayer, occupantAt, recruitPriceOf, unitYieldAt, utype } from '../rules.ts';
 import { eraDef } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import { stanceOf } from './types.ts';
@@ -183,7 +183,7 @@ function assemblePoint(s: GameState, world: World, cityId: string): { x: number;
   ];
   for (const p of cand) {
     if (p.x < 0 || p.y < 0 || p.x >= boardOf(s, EARTH).w || p.y >= boardOf(s, EARTH).h) continue;
-    if (s.units.some((u) => u.x === p.x && u.y === p.y)) continue;
+    if (unitInLayerOn(s, EARTH, p.x, p.y)) continue;
     return p;
   }
   return undefined;
@@ -512,7 +512,7 @@ function planYield(
   for (let k = 0; k < N; k++) {
     const t = boardOf(s, EARTH).tiles[k];
     if (!t || t.terrain === 'city') continue;
-    if (s.units.some((u) => u.y * boardOf(s, EARTH).w + u.x === k)) continue;
+    if (groundAtIndex(s, k)) continue;
     if (!passable(surfaceTerrain(t))) continue;
     seeds.push(k);
   }
@@ -1176,7 +1176,7 @@ function planEconPosts(
      * ════════════════════════════════════════════════════════════════
      */
     const holeCells = cands
-      .filter((p) => !s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === p.y * boardOf(s, EARTH).w + p.x))
+      .filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y))
       .map((p) => p.y * boardOf(s, EARTH).w + p.x);
     if (holeCells.length > 0) {
       /* 唯一的场：多源（所有洞）、穿过人群、带前驱 */
@@ -1202,7 +1202,7 @@ function planEconPosts(
         for (const [k] of reachableTiles(s, u)) {
           const x = k % boardOf(s, EARTH).w;
           const y = (k - x) / boardOf(s, EARTH).w;
-          if (s.units.some((v) => v.id !== u.id && v.x === x && v.y === y)) continue;
+          if (occupantAt(s, x, y, u.id)) continue;
           if ((own[k] ?? Infinity) < here) {
             canWalk = true;
             break;
@@ -1219,7 +1219,7 @@ function planEconPosts(
           if (p < 0) break;
           cells.push(p);
           k = p;
-          if (!s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) {
+          if (!groundAtIndex(s, k)) {
             sink = true;
             break;
           }
@@ -1268,7 +1268,7 @@ function planEconPosts(
             break;
           }
           const isSink = idx === ch.cells.length - 1;
-          const occ = s.units.find((v) => v.y * boardOf(s, EARTH).w + v.x === cell);
+          const occ = groundAtIndex(s, cell);
           if (isSink) {
             if (occ) {
               ok = false;
@@ -1295,7 +1295,7 @@ function planEconPosts(
         /* 执行：从洞那一端往人这一端递补 */
         for (let idx = ch.cells.length - 1; idx >= 1; idx--) {
           const to = ch.cells[idx]!;
-          const mover = s.units.find((v) => v.y * boardOf(s, EARTH).w + v.x === ch.cells[idx - 1]!);
+          const mover = groundAtIndex(s, ch.cells[idx - 1]!);
           if (!mover || mover.owner !== world.me) continue;
           posts[mover.id] = { x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) };
           movedUnits.add(mover.id);
@@ -1404,7 +1404,7 @@ function planEconPosts(
   for (const p of usable) {
     const k = p.y * boardOf(s, EARTH).w + p.x;
     if (claimed.has(k)) continue;
-    if (s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) continue;
+    if (groundAtIndex(s, k)) continue;
     const eta = world.foeEta({ x: p.x, y: p.y });
     const risk = Number.isFinite(eta) ? Math.max(0, 20 - eta) * DANGER_W : 0;
     /* 到岗手数（含危险折算）：先扣掉它，再看回本 */
@@ -1435,7 +1435,7 @@ function planEconPosts(
     for (const p of usable) {
       const k = p.y * boardOf(s, EARTH).w + p.x;
       if (claimed.has(k)) continue;
-      if (s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) continue;
+      if (groundAtIndex(s, k)) continue;
       if (p.gold > gold) continue;
       if (!next) {
         next = { type: p.type, x: p.x, y: p.y };
@@ -1515,7 +1515,7 @@ function interceptAt(
       p.y < boardOf(s, EARTH).h &&
       !cityCells.has(p.y * boardOf(s, EARTH).w + p.x) &&
       passable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'water') &&
-      !s.units.some((u) => u.x === p.x && u.y === p.y),
+      !unitInLayerOn(s, EARTH, p.x, p.y),
   );
   if (cands.length === 0) return undefined;
   const dist = (p: { x: number; y: number }): number =>
@@ -1825,7 +1825,6 @@ function planMarch(
         let best: number | null = null;
         let bestD = here;
         for (const [k] of reachableTiles(s, u)) {
-          if (s.units.some((v) => v.id !== u.id && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
           if (usedF.has(k)) continue;
           const d = toBase[k] ?? Infinity;
           if (d < bestD) {
@@ -1906,7 +1905,7 @@ function planMarch(
             const t = tiles[k];
             if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
             /* 敌人占着的格不能当阵位（那是要打的地方，不是要站的地方） */
-            if (s.units.some((v) => v.owner !== world.me && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
+            if (s.units.some((v) => v.owner !== world.me && unitLayer(s, v) === 'ground' && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
             slots.push(k);
             if (slots.length >= n) break;
           }
@@ -1937,7 +1936,6 @@ function planMarch(
         let best: number | null = null;
         let bestD = here;
         for (const [k] of reachableTiles(s, u)) {
-          if (s.units.some((v) => v.id !== u.id && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
           if (taken.has(k)) continue;
           const d = field[k] ?? Infinity;
           if (d < bestD) {
@@ -3069,7 +3067,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 现在按用户原话判：**钱买得起的东西装不进空着的格子 = 格子紧**。
    */
   const freeCells = city
-    ? cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length
+    ? cityTiles(city).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length
     : cityCells;
   const bottleneck: 'cell' | 'gold' =
     freeCells > 0 && bestPrice > 0 && (s.players[world.me]?.gold ?? 0) >= freeCells * bestPrice
@@ -3348,7 +3346,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       spots,
       combat: picks,
       soldierSlots: world.myCities.reduce(
-        (n, c) => n + cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+        (n, c) => n + cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
         0,
       ),
     });
@@ -3378,7 +3376,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         spots,
         combat: picks,
         soldierSlots: world.myCities.reduce(
-          (n, c) => n + cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+          (n, c) => n + cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
           0,
         ),
       });
@@ -3421,7 +3419,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         eras.push({ era: e, spots: spots2, cityIncome: eraDef(e).cityIncome, cost });
       }
       const slots = world.myCities.reduce(
-        (n, c) => n + cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+        (n, c) => n + cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
         0,
       );
       const epts = projectWithEra({
@@ -3610,6 +3608,11 @@ export function taskOf(con: Constraints, unit: Unit): Squad | undefined {
 export function blockers(s: GameState, con: Constraints, world: World): Unit[] {
   const keep = new Set(con.keepClear);
   return s.units.filter(
-    (u) => u.owner === world.me && keep.has(u.y * boardOf(s, EARTH).w + u.x) && utype(s, u.type).category !== undefined,
+    (u) => u.owner === world.me && unitLayer(s, u) === 'ground' && keep.has(u.y * boardOf(s, EARTH).w + u.x) && utype(s, u.type).category !== undefined,
   );
+}
+
+function groundAtIndex(s: GameState, k: number): Unit | undefined {
+  const w = boardOf(s, EARTH).w;
+  return unitInLayerOn(s, EARTH, k % w, Math.floor(k / w));
 }

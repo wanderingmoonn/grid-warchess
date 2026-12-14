@@ -1,6 +1,6 @@
 import type { AiGoal, AiGoalCtx } from './ai-goal.ts';
 import { MODULES, canMount, energyReport, offlineModules, weaponsOf } from './armor.ts';
-import { isAirborne, strikeDistance, utype } from './rules.ts';
+import { unitLayer, strikeDistance, utype } from './rules.ts';
 import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
 /* ---------------------------------------------------------------------------
@@ -116,14 +116,14 @@ function moduleValueForArmor(m: (typeof MODULES)[string]): number {
  */
 export function bestWeaponFor(s: GameState, u: Unit, target: Unit): string | null {
   const off = offlineModules(s, u);
-  const air = isAirborne(s, target);
+  const layer = unitLayer(s, target);
   const armor = utype(s, target.type).armor;
   const dist = strikeDistance(s, u, target);
   let best: { id: string; v: number } | null = null;
   for (const x of weaponsOf(u)) {
     if (off.has(x.id)) continue;
     const t = x.w.targets ?? 'both';
-    if (t !== 'both' && (t === 'air') !== air) continue;
+    if (t !== 'both' && t !== layer) continue;
     if (dist > x.w.range) continue;
     const eff = x.w.pierce ? Math.floor(armor / 2) : armor;
     const per = Math.max(0, x.w.damage - eff) * (x.w.shots ?? 1);

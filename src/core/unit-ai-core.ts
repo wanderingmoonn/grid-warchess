@@ -43,7 +43,7 @@ import { EARTH } from './board.ts';
 import { earthH, earthW, tileAtOn } from './query.ts';
 import type { UnitAiCtx, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit } from './types.ts';
-import { attackableTargets, canSeeTile, canSiegeAt, footprintOf, reachableTiles, terrainWalkableOn } from './rules.ts';
+import { attackableTargets, canMove, canSeeTile, canSiegeAt, effectiveRange, footprintOf, isArmed, reachableTiles, terrainWalkableOn, underConstruction } from './rules.ts';
 
 /** 一个能走到的落点，以及走过去的步数 */
 interface Spot {
@@ -257,6 +257,10 @@ function visibleAt(c: UnitAiCtx, x: number, y: number): boolean {
  * 走不动就原地等（被围住时这是对的）。
  */
 function unexploredStep(c: UnitAiCtx, reason: string): UnitAiResult {
+  const target = c.unit.custom?.raidTarget as { x: number; y: number } | undefined;
+  if (target && c.state.config.extractZoneId) {
+    return approach(c, (_, x, y) => Math.abs(x - target.x) + Math.abs(y - target.y), '向撤离点推进');
+  }
   const s = c.state;
   /** 这一格附近有几格是黑的（越多越值得去）——半径 2 的一圈 */
   const darkness = (x: number, y: number): number => {
@@ -1203,6 +1207,67 @@ export function raider(c: UnitAiCtx): UnitAiResult {
   return unexploredStep(c, '什么都没看见');
 }
 
+type Anchor = Pick<Spot, 'x' | 'y'>;
+
+function anchorOf(value: unknown, fallback: Anchor, s: GameState): Anchor {
+  const p = value as Anchor | undefined;
+  return p && Number.isInteger(p.x) && Number.isInteger(p.y) &&
+    p.x >= 0 && p.x < earthW(s) && p.y >= 0 && p.y < earthH(s) ? p : fallback;
+}
+
+function separation(a: Anchor, b: Anchor): number {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+}
+
+/** 两种警戒共用落点约束，只有巡逻兵还要限制射击目标所在区域。 */
+function guardRoute(c: UnitAiCtx, patrol: boolean): UnitAiResult {
+  const { state: s, unit: u, def } = c;
+  if (underConstruction(u)) return { claim: { actions: [], reason: '施工中' } };
+  const home = anchorOf(u.custom?.aiHome, u, s);
+  const raw = u.custom?.aiLeash;
+  const leash = typeof raw === 'number' && Number.isFinite(raw) && raw >= 0
+    ? raw : Math.max(3, def.move + 1) + Number(patrol);
+  const anchors = [home];
+  let goal = home;
+  if (patrol) {
+    // 缺省沿离中线较远的轴向中场走。限制长度，让三个警戒圈在大图上仍相连。
+    const dx = Math.floor(earthW(s) / 2) - home.x;
+    const dy = Math.floor(earthH(s) / 2) - home.y;
+    const stride = (delta: number) => Math.sign(delta) * Math.min(Math.abs(delta), 4 * Math.floor(leash));
+    const fallback = Math.abs(dx) >= Math.abs(dy)
+      ? { x: home.x + stride(dx || -home.x), y: home.y }
+      : { x: home.x, y: home.y + stride(dy) };
+    const end = anchorOf(u.custom?.aiPatrolTo, fallback, s);
+    anchors.push(end, { x: Math.floor((home.x + end.x) / 2), y: Math.floor((home.y + end.y) / 2) });
+    // 双方每交棒一次 turn +1，给每个方向留足走完全程的己方行动轮。
+    const span = 2 * (1 + Math.ceil(separation(home, end) / Math.max(1, def.move)));
+    if (Math.floor((s.turn - 1) / span) % 2 === 0) goal = end;
+  }
+  const distance = (p: Anchor) => Math.min(...anchors.map(a => separation(a, p)));
+  const alarm = leash + effectiveRange(s, u) + (patrol ? 2 : 1);
+  const nearby = c.foes.filter(f => distance(f) <= alarm);
+  const ids = new Set((patrol ? nearby : c.foes).map(f => f.id));
+  const spots = canMove(u) ? spotsOf(c).filter(p => distance(p) <= leash) : [];
+  const move = (p: Anchor): Action => ({ type: 'MOVE', unitId: u.id, x: p.x, y: p.y });
+  // 原地、低移动代价、坐标依次优先。走后接管层会按新视野重问。
+  if (ids.size && !u.acted && isArmed(s, u)) {
+    for (const p of [{ x: u.x, y: u.y, cost: 0 }, ...spots]) {
+      const target = bestTarget(targetsFrom(c, p).filter(t => ids.has(t.id)), s);
+      if (!target) continue;
+      const actions: Action[] = separation(p, u) ? [move(p)] : [];
+      actions.push({ type: 'ATTACK', unitId: u.id, targetId: target.id });
+      return { claim: { actions, reason: '警戒射击' } };
+    }
+  }
+  const score = (p: Anchor) => nearby.length
+    ? Math.min(...nearby.map(f => separation(p, f))) : separation(p, goal);
+  const best = spots.sort((a, b) => score(a) - score(b))[0];
+  if (best && score(best) < score(u)) {
+    return { claim: { actions: [move(best)], reason: nearby.length ? '拦截' : patrol ? '巡逻' : '归位' } };
+  }
+  return { claim: { actions: [], reason: '原地警戒' } };
+}
+
 /* ── 注册表 ─────────────────────────────────────────────────────── */
 
 /**
@@ -1214,6 +1279,8 @@ export function raider(c: UnitAiCtx): UnitAiResult {
  */
 export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResult>> = {
   /* 通用（不看对方是什么兵，只认最近的/最近的城） */
+  'core:sentry': c => guardRoute(c, false),
+  'core:patrol': c => guardRoute(c, true),
   'core:chaser': chaser,
   'core:flee': flee,
   'core:marcher': marcher,

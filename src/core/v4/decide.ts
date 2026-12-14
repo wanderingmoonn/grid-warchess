@@ -18,7 +18,7 @@ import type { BandTask, Decision, TakeoverStage, UpgradeCandidate, V4Memory } fr
 import { econPaybackTurns, pickEraTarget, type EraTarget } from './era-target.ts';
 import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
-import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
+import { unitInLayerOn, cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
 import { passable } from '../config.ts';
 import { boardOf, EARTH } from '../board.ts';
 import { tileAtOn } from '../query.ts';
@@ -865,7 +865,7 @@ function econCandidates(
     /* ① 产能现算：城格去掉站着人的（占满就造不了，别把它算成产能） */
     const cap = Math.max(
       1,
-      cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+      cityTiles(city).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
     );
     const ladder = world.eraLadder(city);
     const now = ladder[0];

@@ -399,7 +399,7 @@ function knockDown(c: SkillCtx, victim: Unit, notes: string[]): void {
     (o) =>
       o !== victim &&
       o.hp > 0 &&
-      !c.api.isAirborne(s, o) &&
+      c.api.unitLayer(s, o) === 'ground' &&
       coversTile(s, o, victim.x, victim.y),
   );
   if (!ground) {

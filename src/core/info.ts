@@ -187,6 +187,9 @@ export function describeUnit(
     lines.push('只在水上行动：上不了岸，只能在临水的城市下水。能打岸上的目标，也会被岸上打。');
   }
   // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────
+  if (def.layer === 'underwater') {
+    lines.push('水下层：可从舰船下方穿行或停留，与水面、空中单位互不占格。');
+  }
   if (def.layer === 'air' || def.flight === true) {
     lines.push(
       '飞行：能掠过水面（也能停在水上），森林和丘陵按 1 步算，和地面单位互不占格；地上打天上距离 +1。河防对它不成立。');
@@ -443,10 +446,6 @@ export function describeUnit(
       `敌人踏进 ${def.range} 格射程时立即开火（反应射击），先打刚进来的那一个，` +
         '其次按"最近、血最少"选目标；打出去的发数和手动开火共用同一份次数',
     );
-  }
-
-  if (def.move === 0) {
-    lines.push('无法移动，也不能被推走');
   }
 
   if (def.range > 1) {

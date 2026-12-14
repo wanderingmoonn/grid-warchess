@@ -3,8 +3,9 @@ import { bridgeVisualKind } from './bridge-style.ts';
 import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { unitStatBits } from '../core/info.ts';
-import { canAttack, canMove, cityTiles, footprintOf, isArmed, movePower } from '../core/rules.ts';
+import { unitLayer, canAttack, canMove, cityTiles, footprintOf, isArmed, movePower } from '../core/rules.ts';
 import type { BoardUi } from './board.ts';
+import { stackRank, layerName } from './unit-stack.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
 
 interface Layers {
@@ -113,6 +114,11 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
   layers.cities.replaceChildren(cities);
   const targets = new Set(ui.targets);
   const units = doc.createDocumentFragment();
+  const groups = new Map<number, number>();
+  for (const u of state.units) {
+    const key = u.y * grid.w + u.x;
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+  }
   for (const unit of state.units) {
     const def = state.unitTypes[unit.type];
     if (!def) continue;
@@ -122,8 +128,13 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       targets.has(unit.id) ? 'targeted' : '',
     ].filter(Boolean).join(' ');
     node.dataset.id = unit.id;
+    node.dataset.layer = unitLayer(state, unit);
+    if (groups.get(unit.y * grid.w + unit.x)! > 1) {
+      node.classList.add('stacked');
+      node.style.zIndex = String(4 - stackRank(state, unit));
+    }
     spanAt(node, unit.x, unit.y, footprintOf(state, unit));
-    node.title = `${def.name} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
+    node.title = `${def.name} · ${layerName(state, unit)} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
     const glyph = doc.createElement('span');
     glyph.className = 'unit-glyph';
     glyph.textContent = def.short;

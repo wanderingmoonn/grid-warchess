@@ -9,14 +9,13 @@
  *      不用另写失败条件。
  */
 
-import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
 import { goalText, type LevelDef, type LevelGoal, type LevelZone } from '../core/level.ts';
-import { bindZoneDrag, cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { PlayerId } from '../core/types.ts';
+import { bindGridCoords, bindZoneDrag, centerZone, levelGrid, renderLevelGrid, zoneText } from './level-grid.ts';
+import { esc, levelOptions } from './level-html.ts';
 import { toast } from './toast.ts';
 
-const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 const KIND_NAME: Record<string, string> = {
   survive: '守住一段时间',
   escort: '把兵送到某处',
@@ -31,27 +30,12 @@ export interface LevelGoalsOptions {
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : ''));
-
 export function openLevelGoals(opts: LevelGoalsOptions): void {
   const level = opts.level;
-  const w = level.map.w;
-  const h = level.map.h;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEAT_ORDER.slice(0, seatCount);
-  const grid = gridFromRows(level.map.rows, w, h);
-  const cityAt = cityLookup(
-    {
-      A: level.map.citiesA,
-      B: level.map.citiesB,
-      ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
-      ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
-    },
-    2,
-  );
-  const catalog = { ...UNIT_TYPES, ...(level.units ?? {}) };
-  const unitList = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
+  const board = levelGrid(level);
+  const { w, h } = board;
+  const { seats, catalog, unitOptions: unitList, seatOptions: seatOpts, unitOptionsHtml: unitOpts } = levelOptions(level);
+  const seatCount = seats.length;
 
   let goals: LevelGoal[] = structuredClone(level.goals ?? []);
   /** 正在给第几条选护送区 */
@@ -103,18 +87,8 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   const pickHintEl = q<HTMLDivElement>('[data-pick-hint]');
   const footEl = q<HTMLDivElement>('[data-foot]');
 
-  const centerZone = (): LevelZone => ({ x0: Math.floor(w / 2), y0: Math.floor(h / 2), x1: Math.floor(w / 2), y1: Math.floor(h / 2) });
-
-  const seatOpts = (cur: PlayerId | undefined): string =>
-    seats.map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`).join('');
-
-  const unitOpts = (cur: string | undefined, allowAny: boolean): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何兵种</option>` : ''}${unitList
-      .map((d) => `<option value="${esc(d.id)}" ${cur === d.id ? 'selected' : ''}>${esc(d.name)}</option>`)
-      .join('')}`;
-
   const defaultGoal = (kind: LevelGoal['kind']): LevelGoal => {
-    if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone() };
+    if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone(w, h) };
     if (kind === 'assassinate') {
       const target = unitList.find((d) => d.summonedOnly === true)?.id;
       return {
@@ -220,15 +194,6 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
     return `${goalText(g)}${who}${extra}${grp}`;
   }
 
-  function zoneText(z: LevelZone): string {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
-    const cells = (x1 - x0 + 1) * (y1 - y0 + 1);
-    return `${x0},${y0} → ${x1},${y1}（${cells} 格）`;
-  }
-
   function renderList(): void {
     listEl.innerHTML =
       goals.length === 0
@@ -255,21 +220,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
 
   function renderMap(): void {
     const zone = preview ?? (picking !== null && goals[picking]?.kind === 'escort' ? (goals[picking] as { zone: LevelZone }).zone : null);
-    const inZone = (x: number, y: number): boolean =>
-      !!zone &&
-      x >= Math.min(zone.x0, zone.x1) &&
-      x <= Math.max(zone.x0, zone.x1) &&
-      y >= Math.min(zone.y0, zone.y1) &&
-      y <= Math.max(zone.y0, zone.y1);
-
-    renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
-      extraClass: (x, y) => (inZone(x, y) ? 'is-selected' : ''),
-    });
+    renderLevelGrid(canvasEl, { ...board, selectedZone: zone });
     pickStateEl.textContent = picking !== null ? '正在框选「送到哪里」…' : '';
   }
 
@@ -279,10 +230,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   };
 
   /* ---- 地图：拖框选护送区 ---- */
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const cell = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (cell) coordEl.textContent = `第 ${cell.dataset.x}, ${cell.dataset.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   bindZoneDrag(canvasEl, {
     enabled: () => picking !== null,
@@ -302,6 +250,17 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   });
 
   /* ---- 表单 ---- */
+  // 输入时先保存，失焦重绘时再刷新摘要。金额和回合数各自的表单字段都要读到。
+  const updateGoalNumber = (el: HTMLElement): boolean => {
+    const index = el.getAttribute('data-until') ?? el.getAttribute('data-amount');
+    if (index === null) return false;
+    const g = goals[Number(index)];
+    const value = Math.max(1, Math.round(Number((el as HTMLInputElement).value) || 1));
+    if (g?.kind === 'survive') g.untilTurn = value;
+    if (g?.kind === 'gold') g.amount = Math.min(99999, value);
+    return true;
+  };
+
   mask.addEventListener('input', (ev) => {
     const el = ev.target as HTMLElement;
     const groupAttr = el.getAttribute('data-group');
@@ -317,15 +276,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       renderList();
       return;
     }
-    const until = el.getAttribute('data-until');
-    if (until !== null) {
-      const g = goals[Number(until)];
-      if (g && g.kind === 'survive') g.untilTurn = Math.max(1, Math.round(Number((el as HTMLInputElement).value) || 1));
-      if (g && g.kind === 'gold') {
-        g.amount = Math.max(1, Math.min(99999, Math.round(Number((el as HTMLInputElement).value) || 1)));
-      }
-      return;
-    }
+    if (updateGoalNumber(el)) return;
     const label = el.getAttribute('data-label');
     if (label !== null) {
       const g = goals[Number(label)];
@@ -399,12 +350,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       renderList();
       return;
     }
-    const until = el.getAttribute('data-until');
-    if (until !== null) {
-      const g = goals[Number(until)];
-      if (g && g.kind === 'survive') g.untilTurn = Math.max(1, Math.round(Number(val) || 1));
-      renderList();
-    }
+    if (updateGoalNumber(el)) renderList();
   });
 
   mask.addEventListener('click', (ev) => {

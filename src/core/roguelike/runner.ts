@@ -7,12 +7,38 @@
  * **不改 rules.ts**：敌人清空、倒计时、入城判定都在这里看，规则层一个字没动。
  */
 
-import type { GameState, PlayerId } from '../types.ts';
+import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 import { cityTiles } from '../rules.ts';
-import type { RosterUnit, RunState } from './run-state.ts';
-import { itemPrice, keepBest, lootFrom, padGear, parseGearType } from './items.ts';
-import { cityCapacity, settleRoster } from './roster.ts';
+import { isCultivatorDef, isCultivatorUnit } from '../cultivation/identity.ts';
+import { getExp, totalHpBonusForRank } from '../cultivation/progression.ts';
+import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
+import { registerRankGearVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
+import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
+import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
+import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, lootForEra, lootFrom, padGear, parseGearType } from './items.ts';
+import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
+
+/** 铺兵时绑定永久身份，返回新的兵种表供下一名队员继续派生。 */
+export function bindRosterUnit(types: Record<string, UnitTypeDef>, unit: Unit, roster: RosterUnit) {
+  const rank = rankFromExp(roster.exp ?? 0);
+  const variant = registerRankGearVariant(types, roster.type, rank, roster.gear);
+  const isCult = isCultivatorDef(types[roster.type]);
+  const hpBonus = isCult ? totalHpBonusForRank(rank) : 0;
+  const maxHp = variant.types[variant.id].maxHp + hpBonus;
+  const hp = Math.min(roster.hp, maxHp);
+  const bound: Unit = {
+    ...unit,
+    type: variant.id,
+    hp,
+    rosterUid: roster.uid,
+    ...(isCult ? {
+      ...(hpBonus > 0 ? { maxHpBonus: hpBonus } : {}),
+      custom: { ...(unit.custom ?? {}), rank, exp: roster.exp ?? 0 },
+    } : {}),
+  };
+  return { types: variant.types, unit: bound };
+}
 
 export type Phase = 'battle' | 'evac' | 'done';
 
@@ -38,6 +64,13 @@ export interface RunnerCtx {
 }
 
 export interface StageResult {
+  discoveredInRaid?: string[];
+  expGainByUid: Record<string, number>;
+  permits: string[];
+  fallen: RosterUnit[];
+  nextSerial: number;
+  summary: RaidSummary;
+  surplus: string[];
   gold: number;
   /** 带走的人（已经受兵额限制） */
   taken: RosterUnit[];
@@ -139,6 +172,168 @@ export function onPlayerEndTurn(snap: RunnerSnapshot, _ctx: RunnerCtx): RunnerSn
   return left <= 0 ? { ...snap, phase: 'done', evacLeft: 0 } : { ...snap, evacLeft: left };
 }
 
+export function tickRaidEscalation(state: GameState, ctx: RunnerCtx) {
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const spawned: Unit[] = [];
+  let accelerated = false;
+  if (!zone) return { spawned, alertLevel: 0, nextWaveTurn: 0, accelerated };
+  const raid = ctx.run.activeRaid ??= { stageNode: ctx.run.node, snap: initRunner(), lootLog: [] };
+  raid.alertLevel ??= 0;
+  raid.nextWaveTurn ??= firstWaveTurn(zone);
+  const cleared = !foesOf(state, ctx.playerSeat);
+  if (cleared && raid.nextWaveTurn > state.turn + 2) {
+    raid.nextWaveTurn = state.turn + 2;
+    accelerated = true;
+  }
+  // 无兵时引擎可能直接跳回 A，不能一直等待 B。
+  if (state.turn >= raid.nextWaveTurn && (state.current === 'B' || cleared)) {
+    spawned.push(...spawnZoneReinforcement(state, zone, ctx.run.seed, ++raid.alertLevel));
+    raid.nextWaveTurn = state.turn + 6;
+  }
+  return { spawned, alertLevel: raid.alertLevel, nextWaveTurn: raid.nextWaveTurn, accelerated };
+}
+
+export interface RaidLootEvent {
+  unitId: string;
+  itemId: string;
+  tier: RaidLootEntry['tier'] | null;
+  deep: boolean;
+  placed: boolean;
+}
+
+function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slot: number, count: number, deep: boolean) {
+  if (itemById(source) || isPermitItem(source) || source === ESCORT_SEAL) return source;
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const tier = chestTier(source);
+  const roll = (hash32([ctx.run.seed, u.id, source, slot, count].join('#')) % 1000) / 1000;
+  const packs = ctx.run.expansions ?? state.config.expansionIds;
+  if (!zone || !tier) return lootFrom(source, state.unitTypes[source], roll, packs);
+  const heroPool = zoneHeroPermitPool(zone, packs);
+  if (heroPool.length && tier === 3) {
+    const heroDraw = hash32([ctx.run.seed, u.id, count, source, 'hero'].join(':'));
+    if (heroDraw % 100 < 18) {
+      return makePermitId(heroPool[Math.floor(heroDraw / 100) % heroPool.length]!);
+    }
+  }
+  const permitPool = zonePermitPool(zone, packs);
+  if (permitPool.length && (tier === 3 || deep)) {
+    const unlocked = ctx.run.unlockedUnits ?? [];
+    const allUnlocked = permitPool.every(id => unlocked.includes(id));
+    const chance = allUnlocked ? (tier === 3 ? 15 : 6) : (tier === 3 ? 40 : 15);
+    const draw = hash32([ctx.run.seed, u.id, count, source].join(':'));
+    if (draw % 100 < chance) {
+      const picked = pickPermitWeighted(permitPool, unlocked, Math.floor(draw / 100));
+      if (picked) return makePermitId(picked);
+    }
+  }
+  const bonus = zoneScenario(zone, ctx.run.seed, packs).mutator.lootTierBonus;
+  return lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + bonus), roll, packs);
+}
+
+function startingGear(ctx: RunnerCtx, u: Unit) {
+  return padGear(ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid)?.gear ?? parseGearType(u.type)?.gear);
+}
+
+function syncGear(state: GameState, ctx: RunnerCtx, u: Unit, gear: (string | null)[]) {
+  const roster = ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid);
+  const base = parseGearType(u.type)?.base ?? u.type;
+  const rank = roster ? rankFromExp(roster.exp ?? 0) : Number(/~R(\d+)$/.exec(base)?.[1] ?? 0);
+  const variant = registerRankGearVariant(state.unitTypes, roster?.type ?? base.replace(/~R\d+$/, ''), rank, gear);
+  state.unitTypes = variant.types;
+  u.type = variant.id;
+  u.hp = Math.min(u.hp, state.unitTypes[u.type].maxHp + (u.maxHpBonus ?? 0));
+}
+
+function collect(state: GameState, ctx: RunnerCtx, raid: ActiveRaid, u: Unit, source: string, history?: RaidLootEntry[]): RaidLootEvent {
+  const gear = raid.unitGear![u.id];
+  const slot = gear.indexOf(null);
+  const tier = chestTier(source);
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const city = state.cities.find(c => c.owner === ctx.playerSeat && !c.ruined);
+  const index = history?.findIndex(e => e.unitId === u.id && e.tier === tier) ?? -1;
+  const deep = history ? index >= 0 && history.splice(index, 1)[0].deep
+    : !!zone && !!city && Math.abs(u.x - city.x) + Math.abs(u.y - city.y) >= zone.deepRadius;
+  if (tier) raid.lootLog.push({ unitId: u.id, tier, deep });
+  const count = raid.lootLog.filter(e => e.unitId === u.id).length;
+  const itemId = rollItem(state, ctx, u, source, slot, count, deep);
+  if (slot < 0) {
+    (state.drops ??= []).push({ x: u.x, y: u.y, fromType: itemId });
+    raid.overflowCount = (raid.overflowCount ?? 0) + 1;
+  } else {
+    gear[slot] = itemId;
+    (state.picked ??= []).push({ unitId: u.id, fromType: itemId });
+    if (itemById(itemId) && !(raid.discoveredInRaid ??= []).includes(itemId)) raid.discoveredInRaid.push(itemId);
+    syncGear(state, ctx, u, gear);
+  }
+  return { unitId: u.id, itemId, tier, deep, placed: slot >= 0 };
+}
+
+export function discardUnitGearSlot(state: GameState, ctx: RunnerCtx, unitId: string, slot: number) {
+  const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
+  const gear = ctx.run.activeRaid?.unitGear?.[unitId];
+  if (!u || !gear || !Number.isInteger(slot) || slot < 0 || slot >= 3 || !gear[slot]) return { ok: false };
+  const dropped = gear[slot];
+  gear[slot] = null;
+  (state.drops ??= []).push({ x: u.x, y: u.y, fromType: dropped });
+  const i = state.picked?.findIndex(p => p.unitId === unitId && p.fromType === dropped) ?? -1;
+  if (i >= 0) state.picked!.splice(i, 1);
+  syncGear(state, ctx, u, gear);
+  return { ok: true, dropped };
+}
+
+export function pickupFloorDrop(state: GameState, ctx: RunnerCtx, unitId: string, dropIndex: number) {
+  const raid = ctx.run.activeRaid;
+  const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
+  const d = state.drops?.[dropIndex];
+  if (!u || !d || d.x !== u.x || d.y !== u.y || d.fromType === 'key' ||
+    !raid?.unitGear?.[unitId]?.includes(null)) return { ok: false };
+  state.drops!.splice(dropIndex, 1);
+  const event = collect(state, ctx, raid, u, d.fromType);
+  return { ok: true, itemId: event.itemId };
+}
+
+export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerSnapshot, ctx: RunnerCtx,
+  events: RaidLootEvent[] = []): ActiveRaid {
+  const previous = ctx.run.activeRaid;
+  const raid: ActiveRaid = {
+    ...previous, stageNode: ctx.run.node, snap: observe(prev, next, snap, ctx),
+    lootLog: [...previous?.lootLog ?? []],
+    guardsKilled: (previous?.guardsKilled ?? 0) + prev.units.filter(u => u.lootGuard && u.owner !== ctx.playerSeat && u.hp > 0 &&
+      !next.units.some(v => v.id === u.id && v.hp > 0)).length,
+  };
+  const zone = zoneById(ctx.run.zoneId ?? next.config.extractZoneId);
+  if (!zone) return raid;
+  raid.alertLevel ??= 0;
+  raid.nextWaveTurn ??= firstWaveTurn(zone);
+  raid.unitGear = { ...previous?.unitGear };
+  raid.discoveredInRaid = [...previous?.discoveredInRaid ?? []];
+  for (const u of next.units) {
+    if (u.owner === ctx.playerSeat) raid.unitGear[u.id] ??= startingGear(ctx, u);
+  }
+  // 老存档尚未结算的拾取记录只重放一次，保留开箱时的深度。
+  const backfill = !previous?.unitGear;
+  const oldCount = prev.picked?.length ?? 0;
+  const history = backfill && oldCount ? raid.lootLog.splice(0) : [];
+  const picks = next.picked?.splice(backfill ? 0 : oldCount) ?? [];
+  picks.forEach((p, i) => {
+    const u = next.units.find(v => v.id === p.unitId && v.owner === ctx.playerSeat);
+    if (!u) return;
+    raid.unitGear![u.id] = [...raid.unitGear![u.id]];
+    const old = backfill && i < oldCount;
+    const event = collect(next, ctx, raid, u, p.fromType, old ? history : undefined);
+    if (!old) events.push(event);
+  });
+  raid.lootLog.push(...history);
+  return raid;
+}
+
+function chestTier(source: string) {
+  if (source === 'chest:1') return 1;
+  if (source === 'chest:2') return 2;
+  if (source === 'chest:3') return 3;
+  return null;
+}
+
 /** 城内格子判定：城市占 size×size，直接用规则层的 cityTiles（口径只有一处） */
 function insideCitySet(state: GameState, seat: PlayerId): Set<string> {
   const city = state.cities.find((c) => c.owner === seat && !c.ruined);
@@ -160,51 +355,70 @@ function valueOfUnit(state: GameState, type: string): number {
  * 城内的人超过兵额才需要按身价排。
  */
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
-  /*
-   * 撤离点 ∪ 城内（2026-11-29）：站进撤离点撤出去的兵要能带走，
-   * 城内则保留原来的"回家=保住"口径。
-   */
-  const inside = insideCitySet(state, ctx.playerSeat);
-  const mine = state.units.filter((u) => u.owner === ctx.playerSeat);
-  const toRoster = (u: (typeof mine)[number]): RosterUnit => {
-    /*
-     * 装备挂在派生 type 上（形如 `militia#g:mail+sword`）。撤离时把尾巴剥掉、
-     * 装备原样记回花名册——**活着带出去的才是你的**。
-     * 阵亡的兵根本不会走到这里（`state.units` 里已经没了），所以"死了丢装备"是自动成立的。
-     */
-    const parsed = parseGearType(u.type);
-    const gear = padGear(parsed?.gear);
-    // 这一关捡到的东西：有空格就装进去，满了就丢（"带不回去"的痛）
-    for (const fromType of picksOf.get(u.id) ?? []) {
-      const slot = gear.indexOf(null);
-      if (slot < 0) {
-        dropped += 1;
-        continue;
-      }
-      const roll = (hash32(`${u.id}#${fromType}#${slot}`) % 1000) / 1000;
-      // 箱子掉落用 `chest:N`，没有对应兵种；`lootFrom` 两条路都认
-      gear[slot] = lootFrom(fromType, state.unitTypes[fromType], roll);
-    }
-    return {
-      type: parsed ? parsed.base : u.type,
-      hp: Math.max(1, u.hp),
-      cardLv: 0,
-      record: { kills: u.kills },
-      gear,
-    };
-  };
-
-  /*
-   * 拾取记录按"谁捡的"分组（2026-11-29 真拾取）。
-   * 捡到的人死了就不在 `mine` 里了，他捡的那些自然落空——这就是搜打撤的代价。
-   */
-  const picksOf = new Map<string, string[]>();
-  for (const p of state.picked ?? []) {
-    const arr = picksOf.get(p.unitId) ?? [];
-    arr.push(p.fromType);
-    picksOf.set(p.unitId, arr);
+  const defeated = !!state.winner && state.winner !== ctx.playerSeat;
+  const inside = defeated ? new Set<string>() : insideCitySet(state, ctx.playerSeat);
+  const mine = state.units.filter(u => u.owner === ctx.playerSeat && u.hp > 0);
+  const { roster, nextSerial } = ensureRosterIdentity(ctx.run.roster, ctx.run.nextSerial);
+  const originals = new Map(roster.map(r => [r.uid, r]));
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const logs = new Map<string, RaidLootEntry[]>();
+  for (const entry of ctx.run.activeRaid?.lootLog ?? []) {
+    const list = logs.get(entry.unitId) ?? [];
+    list.push(entry);
+    logs.set(entry.unitId, list);
   }
-  let dropped = 0;
+  const picks = new Map<string, string[]>();
+  for (const p of state.picked ?? []) {
+    const list = picks.get(p.unitId) ?? [];
+    list.push(p.fromType);
+    picks.set(p.unitId, list);
+  }
+  let dropped = ctx.run.activeRaid?.overflowCount ?? 0;
+  const details = new Map<RosterUnit, { entries: RaidLootEntry[]; tiers: number[]; value: number; seal: boolean; cultExp: number; maxHp: number }>();
+  const toRoster = (u: typeof mine[number]): RosterUnit => {
+    const original = u.rosterUid ? originals.get(u.rosterUid) : undefined;
+    if (original) originals.delete(original.uid);
+    const parsed = parseGearType(u.type);
+    const type = original?.type ?? (parsed?.base ?? u.type).replace(/~R\d+$/, '');
+    const live = ctx.run.activeRaid?.unitGear?.[u.id];
+    const gear = padGear(live ?? original?.gear ?? parsed?.gear);
+    const entries: RaidLootEntry[] = live ? logs.get(u.id) ?? [] : [];
+    const tiers: number[] = entries.map(e => e.tier);
+    let value = 0;
+    if (live) {
+      const starting = startingGear(ctx, u);
+      for (const id of gear) {
+        if (!id) continue;
+        const index = starting.indexOf(id);
+        if (index >= 0) starting.splice(index, 1);
+        else value += itemPrice(id);
+      }
+    } else for (const source of picks.get(u.id) ?? []) {
+      const tier = chestTier(source);
+      const logged = logs.get(u.id)?.[entries.length];
+      const deep = !!logged && logged.tier === tier && logged.deep;
+      if (tier) entries.push({ unitId: u.id, tier, deep });
+      const slot = gear.indexOf(null);
+      if (slot < 0) { dropped++; continue; }
+      if (tier) tiers.push(tier);
+      const item = rollItem(state, ctx, u, source, slot, entries.length, deep);
+      gear[slot] = item;
+      value += itemPrice(item);
+    }
+    const maxHp = (state.unitTypes[u.type]?.maxHp ?? 0) + (u.maxHpBonus ?? 0);
+    const cultExp = isCultivatorUnit(state, u) ? getExp(u) : 0;
+    const record = original?.record;
+    const result: RosterUnit = {
+      ...original, type, gear, hp: u.hp, cardLv: original?.cardLv ?? 0,
+      record: {
+        ...record, kills: (record?.kills ?? 0) + u.kills, sorties: (record?.sorties ?? 0) + 1,
+        lastLayer: zone?.era ?? ctx.stageIndex + 1,
+        wounds: (record?.wounds ?? 0) + Number(u.hp <= maxHp / 4),
+      },
+    };
+    details.set(result, { entries, tiers, value, seal: gear.includes(ESCORT_SEAL), cultExp, maxHp });
+    return result;
+  };
 
   const inCity: RosterUnit[] = [];
   const outside: RosterUnit[] = [];
@@ -223,17 +437,6 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
   const capacity = cityCapacity(state.config.citySize ?? 2);
   const valueOf = (u: RosterUnit): number => valueOfUnit(state, u.type);
   const split = settleRoster(inCity, outside, capacity, valueOf);
-  /*
-   * 遗物「军械」：带回来的人按兵种上限回满（2026-11-19）。
-   * 放在 settleRoster 之后，只影响"真的被带走的人"——没带走的不该白回血。
-   */
-  if (ctx.healIntake) {
-    split.taken = split.taken.map((u) => ({
-      ...u,
-      hp: state.unitTypes[u.type]?.maxHp ?? u.hp,
-    }));
-  }
-
   const halfDone = snap.clearedTurn === null;
   const turnsUsed = snap.clearedTurn ?? state.turn;
   const gold = settleGold({
@@ -250,16 +453,49 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
    * 掉落不再按击杀数算——现在靠"真的走过去捡"（`state.picked`），
    * 上面 `toRoster` 里已经把捡到的东西填进空格了。
    */
-  const taken = split.taken.map((u) => {
-    const { keep, sell } = keepBest(u.gear);
-    for (const id of sell) {
+  const expGainByUid: Record<string, number> = {};
+  const permits: string[] = [];
+  const surplus: string[] = [];
+  const summary: RaidSummary = {
+    extracted: split.taken.length > 0, era: zone?.era ?? ctx.run.cityEra, chestTiers: [],
+    guardsKilled: ctx.run.activeRaid?.guardsKilled ?? 0, escorted: false,
+  };
+  let serial = nextSerial;
+  const taken = split.taken.map(u => {
+    const detail = details.get(u)!;
+    // 临时兵种可能不在全局表中；单独发号，不能因过滤了一名临时兵而串档。
+    const identified = ensureRosterIdentity([u], serial);
+    const identity = identified.roster[0];
+    serial = identified.nextSerial;
+    const gain = raidExp(detail.entries, true);
+    const exp = Math.max((u.exp ?? 0) + gain, detail.cultExp);
+    if (identity) expGainByUid[identity.uid] = exp - (u.exp ?? 0);
+    const { keep, sell, permits: carried } = keepBest(u.gear);
+    permits.push(...carried);
+    summary.chestTiers.push(...detail.tiers);
+    summary.escorted ||= detail.seal;
+    if (zone) surplus.push(...sell);
+    else for (const id of sell) {
       sold.push(id);
       lootGold += itemPrice(id);
     }
-    return { ...u, gear: keep };
+    return {
+      ...u, uid: u.uid ?? identity?.uid, serial: u.serial ?? identity?.serial,
+      hp: ctx.healIntake ? detail.maxHp || (state.unitTypes[u.type]?.maxHp ?? u.hp) : u.hp,
+      gear: keep, exp, rank: rankFromExp(exp),
+      record: { ...u.record, extracts: (u.record?.extracts ?? 0) + 1, loot: (u.record?.loot ?? 0) + detail.value },
+    };
   });
-
-  return { gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped, keys: state.lootKeys ?? 0 };
+  const fallen: RosterUnit[] = zone || mine.some(u => u.rosterUid) || !mine.length
+    ? [...originals.values()].map(u => ({
+      ...u, record: { ...u.record, sorties: u.record.sorties + 1, lastLayer: zone?.era ?? ctx.stageIndex + 1 },
+    })) : [];
+  for (const u of [...split.left, ...fallen]) if (u.uid) expGainByUid[u.uid] = 0;
+  return {
+    discoveredInRaid: ctx.run.activeRaid?.discoveredInRaid,
+    gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped,
+    keys: state.lootKeys ?? 0, expGainByUid, permits, fallen, nextSerial: serial, summary, surplus,
+  };
 }
 
 /** 32 位字符串哈希：只用来把"兵+序号"变成稳定的 [0, 2^32) 整数 */
@@ -280,7 +516,7 @@ function hash32(s: string): number {
  *   ③ 过了最低回合（`MIN_EVAC_TURN`）——否则开局站在城里就能直接收工，
  *      前几关会被刷成白给。
  */
-const MIN_EVAC_TURN = 3;
+export const MIN_EVAC_TURN = 5;
 
 export interface EvacReadiness {
   /** 现在能不能撤 */

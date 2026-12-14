@@ -3,17 +3,18 @@
  *
  * ── 设计原则 ──────────────────────────────────────────────────────
  *
- * 1. **通关后解锁**：玩家首次通关任意关卡后，再次进入该关的任务简报时可勾选 0~3 项困难要求；
+ * 1. **通关后解锁**：支持困难模式的关卡首次通关后，再进简报可勾选 0~3 项困难要求；
  *    每达成 1 项要求获得 1 颗星（最多 3 星），跨多次挑战累计取并集，永不回退。
  * 2. **显式接口 + 自动兜底**：
  *    - 关卡作者可在 `LevelDef.challenges` 上声明最多 3 项定制挑战（修饰规则 + 通关判据）；
  *    - 未显式编写 `challenges` 的既有/自制关卡，由 `resolveLevelChallenges(level)` 按该关
  *      特征（是否有城、是否守城时限、地图规模）自动生成 3 项合理、可玩的困难挑战，
- *      确保每一张已通关关卡都能立刻体验困难模式。
+ *      新手教学只提供常规通关。
  * 3. **零侵入普通对局**：未选择困难挑战（`config.levelChallenges` 为空）时，
  *    所有修饰钩子立即短路，普通对局、旧存档与全部 AI 探针行为零变化。
  */
 
+import { CHAPTERS } from '../levels/chapters.ts';
 import type { LevelDef } from './level.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
 
@@ -114,6 +115,11 @@ export type LevelChallengeCheck =
    * 双方各走一次算 2，所以"两回合"通常写 4。
    */
   | { kind: 'killWindow'; count: number; withinTurns: number }
+  /** 首名守军达到进化终点的时限，或胜利时必须存活的满级守军数。 */
+  | { kind: 'musouPeakBy'; turn: number }
+  | { kind: 'musouPeakAlive'; min: number }
+  /** 关卡记录的事件不可触发。进度读数分别用于未触发、已触发，默认表示越线。 */
+  | { kind: 'avoidEvent'; eventId: string; progress?: [string, string] }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
   | { kind: 'noLossOfType'; type: string }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
@@ -127,6 +133,8 @@ export interface LevelChallenge {
   title: string;
   /** 一句话说明，展示在简报勾选卡与悬停提示 */
   desc: string;
+  /** 勾选增难修饰时显示在战场的短提示，详细规则仍以 desc 为准。 */
+  hint?: string;
   /** 可选：本项带来的实时增难修饰 */
   modifier?: LevelChallengeModifier;
   /** 可选：通关判据，缺省按 `clearWithModifier` 处理 */
@@ -142,6 +150,8 @@ export interface ChallengeEvalResult {
   status: ChallengeEvalStatus;
   /** 对局中或结算时的简短状态读数（如 "剩 6 步" / "已损 0/1"） */
   progressText?: string;
+  /** 顶栏和详情共用判定时的原始数值。达标后仍要赢下对局才能得星。 */
+  meter?: { label: string; value: number; goal: number; met?: boolean; best?: number; remaining?: boolean };
 }
 
 export type CustomChallengeEvaluator = (
@@ -159,6 +169,14 @@ export function registerChallengeEvaluator(id: string, fn: CustomChallengeEvalua
 
 /** 一关最多允许的困难挑战数（对应 3 颗星） */
 export const MAX_LEVEL_CHALLENGES = 3;
+
+const tutorialLevelIds = new Set(CHAPTERS.filter((chapter) => chapter.kind === 'tutorial')
+  .flatMap((chapter) => chapter.nodes.map((node) => node.levelId)));
+
+/** 按关卡 ID 判断，旧存档里的关卡快照也沿用当前的新手教学规则。 */
+export function supportsLevelChallenges(level: LevelDef): boolean {
+  return !tutorialLevelIds.has(level.id);
+}
 
 /** 推算关卡里玩家操作的主席位（第一个非 AI 席位，默认 'A'） */
 export function primaryPlayerSeatOfLevel(level: LevelDef): PlayerId {
@@ -178,7 +196,7 @@ function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
 
 /**
  * 为没有手写 `challenges` 的关卡生成 3 项适配该关结构的默认困难要求，
- * 确保任意已通关关卡再次进入时都有完整可用的三星挑战体验。
+ * 用于支持困难模式的关卡。
  */
 export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
   const me = primaryPlayerSeatOfLevel(level);
@@ -239,7 +257,7 @@ export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
 
 /** 获取某张关卡可用的 3 项困难挑战（优先使用关卡手写配置，否则走自动适配默认集） */
 export function resolveLevelChallenges(level: LevelDef | null | undefined): LevelChallenge[] {
-  if (!level) return [];
+  if (!level || !supportsLevelChallenges(level)) return [];
   const authored = level.challenges;
   if (authored && authored.length > 0) {
     return authored.slice(0, MAX_LEVEL_CHALLENGES);
@@ -299,7 +317,7 @@ export function challengeEnemyBuffs(state: GameState): {
 }
 
 /** 汇总当前激活挑战对玩家方的限制修饰 */
-export function challengePlayerLimits(state: GameState): {
+export function challengePlayerLimits(state: Pick<GameState, 'config'>): {
   goldPct: number;
   forbidUpgrade: boolean;
   forceFog: boolean;
@@ -309,7 +327,7 @@ export function challengePlayerLimits(state: GameState): {
   let forbidUpgrade = false;
   let forceFog = false;
   const banned = new Set<string>();
-  for (const c of activeChallengesOf(state)) {
+  for (const c of activeChallengesOfConfig(state.config)) {
     const m = c.modifier;
     if (!m) continue;
     if (m.playerGoldPct !== undefined) goldPct = Math.min(goldPct, m.playerGoldPct);
@@ -318,6 +336,11 @@ export function challengePlayerLimits(state: GameState): {
     for (const id of m.banUnits ?? []) banned.add(id);
   }
   return { goldPct, forbidUpgrade, forceFog, banUnits: [...banned] };
+}
+
+/** 简报和建局用相同的折扣与取整规则，0 金开局也要如实显示。 */
+export function challengeOpeningGold(gold: number, pct: number): number {
+  return pct < 100 ? Math.max(0, Math.floor((gold * pct) / 100)) : gold;
 }
 
 /** 汇总当前激活挑战要"拿掉"的玩家单位（按兵种累加，同兵种取最大值） */
@@ -335,7 +358,8 @@ export function challengeUnitRemovals(state: GameState): Array<{ type: string; c
 
 /** 这一局有没有勾选某条困难要求（事件条件 `challenge` 用） */
 export function isChallengeActive(state: GameState, id: string): boolean {
-  return state.config.levelChallenges?.includes(id) === true;
+  const { level, levelChallenges } = state.config;
+  return levelChallenges?.includes(id) === true && (!level || supportsLevelChallenges(level));
 }
 
 /** 当前挑战给玩家方的**单位上限**（0 = 不限制） */
@@ -431,14 +455,55 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       return { id: c.id, title: c.title, desc: c.desc, status: won ? 'pass' : lost ? 'fail' : 'pending' };
     }
 
+    if (check.kind === 'musouPeakBy') {
+      const turn = state.levelState?.musouPeak?.turn;
+      const met = turn !== undefined && turn <= check.turn;
+      const missed = !met && (state.turn > check.turn || won);
+      return {
+        id: c.id, title: c.title, desc: c.desc,
+        status: lost || missed ? 'fail' : won ? 'pass' : 'pending',
+        meter: { label: '满级限时', value: turn ?? state.turn, goal: check.turn, met },
+        progressText: turn === undefined ? `最晚第${check.turn}回合满级` : `第${turn}回合满级`,
+      };
+    }
+
+    if (check.kind === 'musouPeakAlive') {
+      const ids = state.levelState?.musouPeak?.unitIds ?? [];
+      const living = state.units.filter((u) => u.owner === me && u.hp > 0);
+      const count = living.filter((u) => ids.includes(u.id)).length;
+      const missing = state.levelState?.musouRoster?.filter((slot) => !living.some((u) => u.id === slot.unitId)).length ?? 0;
+      const failed = lost || living.length + missing < check.min || (won && count < check.min);
+      return {
+        id: c.id, title: c.title, desc: c.desc, status: failed ? 'fail' : won ? 'pass' : 'pending',
+        meter: { label: '满级', value: count, goal: check.min, met: count >= check.min },
+        progressText: `满级 ${count}/${check.min}`,
+      };
+    }
+
+    if (check.kind === 'avoidEvent') {
+      const breached = state.levelState?.fired.includes(check.eventId);
+      // 指定回合才检查的事件（如咒塔召援）在触发前给出倒计时。
+      const when = state.config.level?.events?.find((event) => event.id === check.eventId)?.when;
+      const deadline = when && 'all' in when ? when.all.find((w) => 'kind' in w && w.kind === 'turn' && !w.op) : undefined;
+      const at = deadline && 'kind' in deadline && deadline.kind === 'turn' ? deadline.at : undefined;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status: lost || breached ? 'fail' : won ? 'pass' : 'pending',
+        ...(at && state.turn < at ? { meter: { label: '剩', value: at - state.turn, goal: at - 1, remaining: true } } : {}),
+        progressText: breached ? check.progress?.[1] ?? '已越线' : check.progress?.[0] ?? '未越线',
+      };
+    }
+
     if (check.kind === 'maxTurns') {
       const ok = state.turn <= check.max;
       const left = Math.max(0, check.max - state.turn);
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
-      const progressText = ok
-        ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`)
-        : `超步 (${state.turn}/${check.max})`;
-      return { id: c.id, title: c.title, desc: c.desc, status, progressText };
+      const progressText = state.config.level?.musou
+        ? `回合 ${state.turn}/${check.max}`
+        : ok ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`) : `超步 (${state.turn}/${check.max})`;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status, progressText,
+        meter: { label: '回合', value: state.turn, goal: check.max },
+      };
     }
 
     if (check.kind === 'maxLosses') {
@@ -500,16 +565,18 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
        */
       const turns = [...(state.killTurns?.[me] ?? [])].sort((a, b) => a - b);
       let most = 0;
+      let start = 0;
       for (let i = 0; i < turns.length; i += 1) {
-        let n = 0;
-        for (let j = i; j < turns.length && turns[j]! - turns[i]! < check.withinTurns; j += 1) n += 1;
-        if (n > most) most = n;
+        while (start <= i && turns[i]! - turns[start]! >= check.withinTurns) start++;
+        most = Math.max(most, i - start + 1);
       }
+      const current = turns.filter((t) => t <= state.turn && state.turn - t < check.withinTurns).length;
       const ok = most >= check.count;
       const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
       return {
         id: c.id, title: c.title, desc: c.desc, status,
-        progressText: `窗口内最多 ${most}/${check.count} 杀`,
+        meter: { label: check.withinTurns === 1 ? '本回合' : '窗口', value: current, goal: check.count, best: most, met: ok },
+        progressText: `${check.withinTurns === 1 ? '单回合' : '窗口内'}最多 ${most}/${check.count} 杀`,
       };
     }
 
@@ -530,7 +597,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       title: c.title,
       desc: c.desc,
       status: won ? 'pass' : lost ? 'fail' : 'pending',
-      progressText: won ? '已达成' : undefined,
+      progressText: won ? '已达成' : c.hint || challengeModifierTags(c).join(' · ') || undefined,
     };
   });
 }
@@ -564,6 +631,7 @@ export function validateLevelChallenges(
     if (typeof o.title !== 'string' || !o.title.trim()) return { ok: false, error: `challenges[${i}].title 不能为空` };
     if (typeof o.desc !== 'string' || !o.desc.trim()) return { ok: false, error: `challenges[${i}].desc 不能为空` };
     const clone: LevelChallenge = { id: o.id.trim(), title: o.title.trim(), desc: o.desc.trim() };
+    if (typeof o.hint === 'string' && o.hint.trim()) clone.hint = o.hint.trim();
     if (o.modifier && typeof o.modifier === 'object') {
       const m = o.modifier as LevelChallengeModifier;
       clone.modifier = {

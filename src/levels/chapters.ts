@@ -267,20 +267,6 @@ const main: Chapter = {
       id: 'main-11',
       levelId: 'level:main-ch3-two-cities',
       num: '3-3',
-      /*
-       * ⚠️ **`requires: []` 必须显式写**（2026-12-08 用户报"下面这关还是解不开"）。
-       *
-       * 不写的话会走 `requiredNodes` 的默认规则：
-       *   `return prev.next ?? [prev.id]`
-       * 上一个节点是 main-10（3-2b），而它的 `next` 是 `['main-11']` ——
-       * 于是 main-11 的前置变成了**它自己**，永远锁死。
-       *
-       * 这正是 `chapter.ts` 注释里那个老坑（"第一版写成了 [node.id]，
-       * 自己当中自己的前置"）的另一个入口：**写 `requiresAny` 时一定要同时写 `requires`**，
-       * 否则"或"那组根本没机会被判定——`requires` 那条"与"先把你锁死了。
-       *
-       * 实测现象：3-2a、3-2b 都显示 ✓，3-3 仍然写"先通关上一关"。
-       */
       requires: [],
       /* 两条岔路汇合："或"——打完任意一条就开 */
       requiresAny: ['main-9', 'main-10'],
@@ -309,12 +295,31 @@ const main: Chapter = {
 };
 
 /**
+ * 无双自成一条路线。旧版自由选关用关卡 id 记进度，节点沿用同一个键，
+ * 已经单独打过的后几关也能重玩。直线默认逐关解锁，不另写 next 或 requires。
+ */
+const musou: Chapter = {
+  id: 'musou',
+  title: '无双',
+  brief: '杀敌进化，逐关解锁',
+  kind: 'story',
+  order: 2,
+  nodes: [
+    { num: '01', levelId: 'level:musou-lone-scout' },
+    { num: '02', levelId: 'level:musou-twin-crossings' },
+    { num: '03', levelId: 'level:musou-desert-command' },
+    { num: '04', levelId: 'level:musou-stone-harbor' },
+    { num: '05', levelId: 'level:musou-dragon-vale' },
+  ].map(({ num, levelId }) => ({ id: levelId, levelId, num })),
+};
+
+/**
  * 全部章，**按 `order` 排好**。
  *
  * 为什么在定义处就排好、而不是让界面去 sort：界面那边每次渲染都要用一份
  * 排好序的，两处各 sort 一次，迟早有一处漏了、章的顺序就随机跳。
  */
-export const CHAPTERS: readonly Chapter[] = [tutorial, main];
+export const CHAPTERS: readonly Chapter[] = [tutorial, main, musou];
 
 /** 单个章的出口，给用例和界面按 id 取 */
 export const chapterById = (id: string): Chapter | null => CHAPTERS.find((c) => c.id === id) ?? null;

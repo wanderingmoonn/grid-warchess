@@ -4,7 +4,7 @@ import { hidesTerrainInFog } from './blackout.ts';
 import { neutralFacilities } from './city.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { underConstruction } from './query.ts';
-import { seatsOf, type BoardId, type BridgeFacility, type BuiltBridge, type CombatAction, type GameState, type Terrain, type Tile, type Unit } from './types.ts';
+import { seatsOf, type BoardId, type BridgeFacility, type BuiltBridge, type CombatAction, type GameState, type Terrain, type Tile, type Unit, type UnitTypeDef } from './types.ts';
 
 /** 从当前棋盘或玩家视图查完工后的桥面。 */
 export function bridgeAt(tile: Tile | null | undefined): BridgeFacility | undefined {
@@ -38,12 +38,17 @@ export function surfaceTerrain(tile: Tile | null | undefined): Terrain | undefin
   return bridgeAt(tile) ? 'bridge' : tile?.terrain;
 }
 
+/** 落点预检和实际铺桥使用同一个河床条件，已有桥面不可覆盖。 */
+export function canLayBridgeDeck(def: UnitTypeDef, tile: Pick<Tile, 'terrain' | 'bridge'>): boolean {
+  return !!def.bridges && !tile.bridge && !!def.buildOn?.includes(tile.terrain);
+}
+
 export function layUnitBridge(s: GameState, unit: Unit): void {
   const def = s.unitTypes[unit.type];
   const id = boardIdOf(unit);
   if (!def?.bridges || unit.hp <= 0 || underConstruction(unit) || !hasBoard(s, id)) return;
   const tile = tileAtOn(s, id, unit.x, unit.y);
-  if (!tile || bridgeAt(tile) || !def.buildOn?.includes(tile.terrain)) return;
+  if (!tile || !canLayBridgeDeck(def, tile)) return;
   setBoardTile(boardOf(s, id), idxOn(s, id, unit.x, unit.y), { ...tile, bridge: { source: 'unit', unitId: unit.id } });
 }
 

@@ -47,8 +47,41 @@ export interface UnitStatVariantOptions {
    * 统一实现不该顺手把它们改掉。
    */
   id?: string;
+  artId?: string;
   /** 显式指定名字（装备变体要在面板上显示"兵·剑甲"这种） */
   name?: string;
+}
+
+/**
+ * 从一个兵种 id 剥回**原始兵种**（2026-12-11）。
+ *
+ * 变体 id 有三种来源，全都以原兵种 id 为前缀/主体：
+ *   · 关卡困难要求：`lv:archer@1@1@0@0@0@0`
+ *   · 肉鸽我军加成：`rg:militia@2@1@0@0`（还会套娃：`rg:rg:…`）
+ *   · 装备：`militia#g:sword+mail`
+ *
+ * **凡是要拿"兵种"和作者写的 id 比对的地方，都必须先过这一层。**
+ * 3-3 的斩首目标就栽在这：开启「百步穿杨」之后敌方弓手变成了 `lv:archer@…`，
+ * 而目标写的是 `archer`，场上一个也匹配不上 —— 开局直接判"敌方弓手全灭"。
+ */
+export function baseUnitType(type: string): string {
+  let t = type;
+  for (;;) {
+    if (t.startsWith('lv:')) {
+      t = t.slice(3).split('@')[0]!;
+      continue;
+    }
+    if (t.startsWith('rg:')) {
+      t = t.slice(3).split('@')[0]!;
+      continue;
+    }
+    const gearAt = t.indexOf('#g:');
+    if (gearAt > 0) {
+      t = t.slice(0, gearAt);
+      continue;
+    }
+    return t;
+  }
 }
 
 /**
@@ -80,7 +113,7 @@ export function unitStatVariant(
       ...def,
       id,
       /* 面板与棋盘模型沿用原兵种：变体只改数值，不该长得不一样 */
-      artId: def.artId ?? type,
+      artId: opts.artId ?? def.artId ?? type,
       ...(opts.name ? { name: opts.name } : {}),
       range: Math.max(1, def.range + range),
       vision: Math.max(1, def.vision + vision),
