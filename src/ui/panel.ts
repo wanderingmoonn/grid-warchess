@@ -323,6 +323,21 @@ export interface PanelInput {
    * 上，等于"越常用的模式越看不到产出"。这两个区块的可见条件本来就不该是同一个。
    */
   battleCard?: boolean;
+  /**
+   * 上帝模式（2026-12-14 G4）：侧栏顶部的标签页当前停在哪个。
+   *
+   * 只有上帝模式传（非上帝模式是 `undefined`，侧栏没有标签页）。
+   *   · `'shelf'` = 兵种货架（上帝模式默认：摆兵是这个模式的主活）；
+   *   · `'panel'` = 战场概览（普通面板的卡片）。
+   */
+  godTab?: 'panel' | 'shelf';
+  /**
+   * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
+   *
+   * 只在 `godTab === 'shelf'` 时用。传字符串而不是在这里 import 上帝模式的
+   * UI 模块：panel.ts 是"普通面板"的通用件，不该反过来依赖 god-panel。
+   */
+  godShelf?: string;
 }
 
 export interface PanelReport {
@@ -464,29 +479,6 @@ function actionOptsOf(input: PanelInput): {
     filter: input.actionFilter ?? '',
     folds: input.openFolds ?? NO_FOLDS,
   };
-}
-
-/** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
-export function invalidatePanel(el: HTMLElement): void {
-  panelCards.delete(el);
-}
-
-/**
- * 只画「结束回合」那一块（挂到 `#footer-main`），**不碰侧栏**。
- *
- * 2026-12-14：上帝模式把侧栏整块让给了兵种货架（`renderPanel` 不调），
- * 于是钉在右下角的那颗「结束回合」没人画——它本来就是普通面板的一部分。
- * 工具条上那颗 `god-end-turn` 删掉之后，上帝模式就没有结束回合可点了。
- *
- * 用户："结束回合现在钉死在右下角"。那就让上帝模式也把这块画出来：
- * 货架归货架，结束回合归 `#footer-main`，两者互不相干。
- *
- * 为什么复用 `panelContent` 而不是另写一份：结束回合的文案（"剩 N 个单位"、
- * "等待对方行动中"）和普通对局是同一份，另写一份迟早会不一致。
- */
-export function renderFooterOnly(footerHost: HTMLElement, input: PanelInput): void {
-  const footer = panelContent(input).find((card) => card.key === 'footer');
-  if (footer) renderFooterCard(footerHost, footer.html);
 }
 
 /**
@@ -940,7 +932,7 @@ function panelContent(input: PanelInput): PanelCard[] {
     })
     .join('');
 
-  return [
+  const cards: PanelCard[] = [
     { key: 'seats', html: `<div class="card card-seats">
       <div class="battle-turn">
         ${turnBadge}
@@ -1104,6 +1096,35 @@ function panelContent(input: PanelInput): PanelCard[] {
       </div>
     </div>` },
   ];
+  /*
+   * 上帝模式（2026-12-14 G4）：侧栏 = 标签页（战场概览 / 兵种货架）+ 当前页的内容。
+   *
+   *   · `godTab === 'shelf'` → 只画货架那一张卡（`godShelf` 是 main 传进来的
+   *     完整片段；外面包一层 `<div class="god-shelf-tab">` 是因为货架片段有多个
+   *     顶层元素，而 `renderPanel` 认"一张卡一个根节点"）；
+   *   · 否则（`'panel'`/未传）→ 就是上面那批普通卡片（战场概览）。
+   *
+   * 标签页头永远在最上面。**footer 卡（结束回合 / dock 三按钮）两种页都要**：
+   * renderPanel 会把它摘到 `#footer-main` 单独画，所以它在 `cards` 里必须保留——
+   * 下面返回的是 `[tabRow, ...其余]`，footer 仍混在其中。
+   */
+  if (input.godTab === undefined) return cards;
+  const tabRow: PanelCard = {
+    key: 'god-tabs',
+    html: `<div class="card god-tabs" role="tablist" aria-label="上帝模式侧栏">
+      <button type="button" role="tab" class="chip${input.godTab === 'panel' ? ' active' : ''}" aria-selected="${input.godTab === 'panel'}" data-act="god-tab" data-tab="panel">战场概览</button>
+      <button type="button" role="tab" class="chip${input.godTab === 'shelf' ? ' active' : ''}" aria-selected="${input.godTab === 'shelf'}" data-act="god-tab" data-tab="shelf">兵种货架</button>
+    </div>`,
+  };
+  if (input.godTab === 'shelf') {
+    const footer = cards.find((c) => c.key === 'footer');
+    return [
+      tabRow,
+      { key: 'god-shelf', html: `<div class="god-shelf-tab">${input.godShelf ?? ''}</div>` },
+      ...(footer ? [footer] : []),
+    ];
+  }
+  return [tabRow, ...cards];
 }
 
 /**

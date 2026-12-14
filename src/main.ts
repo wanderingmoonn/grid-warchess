@@ -196,7 +196,7 @@ import {
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
-import { battleStatusShell, detailCardHtml, invalidatePanel, renderFooterOnly, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { battleStatusShell, detailCardHtml, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { levelGoalLine } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
@@ -208,7 +208,7 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
+import { godBarHtml, godShelfHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
@@ -448,6 +448,8 @@ const sideDrawer = createSideDrawer({
     replaying: replay !== null,
     moveAvailable: reach.length > 0,
     attackAvailable: targets.length > 0 || siege.length > 0,
+    // 上帝模式的侧栏标签页（G4）；非上帝模式 undefined
+    godTab: state.config.godMode === true && replay === null ? godTab : undefined,
   }),
   selectedUnit,
   selectedCity,
@@ -1304,7 +1306,15 @@ function selectedCity(s: GameState): City | undefined {
   return s.cities.find((city) => city.id === id);
 }
 
-function panelInput(known?: PlayerView): PanelInput {
+/**
+ * 面板输入。
+ *
+ * `withoutGodShelf`：给 `godDetailHtml` 用的——它被 `godUi()` 调，而 `godUi()`
+ * 又要被这里的 `godShelf: godShelfHtml(godUi())` 调，不挡一下就是死循环
+ * （panelInput → godUi → godDetailHtml → panelInput → …）。
+ * 属性卡本身不需要 godShelf，所以那边传 true 跳过。
+ */
+function panelInput(known?: PlayerView, withoutGodShelf = false): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
@@ -1380,6 +1390,14 @@ function panelInput(known?: PlayerView): PanelInput {
      * 现在四关都是路线图上的正常关卡，第 2 关打通了却拿不到战报卡，说不通。
      */
     battleCard: state.winner !== null && replay === null,
+    /*
+     * 上帝模式（2026-12-14 G4）：侧栏做成「标签页 + 当前页」。
+     * 两个字段都只在上帝模式传；普通对局面板没有标签页（`godTab === undefined`）。
+     * 货架片段在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
+     */
+    ...(state.config.godMode === true && replay === null
+      ? { godTab, ...(withoutGodShelf ? {} : { godShelf: godShelfHtml(godUi()) }) }
+      : {}),
   };
 }
 
@@ -1758,32 +1776,22 @@ function render(): void {
 
   if (state.config.godMode === true && !replay) {
     /*
-     * 上帝模式把侧栏整块让给兵种货架：这个模式里没人要看属性卡，
-     * 兵是自己一手摆上去的，摆的时候就知道它是谁。
+     * 上帝模式（2026-12-14 G4）：侧栏 ≠ 货架整块替换了。
      *
-     * **例外是星图**：星图卡也在侧栏里。货架要是永远压在上面，
-     * 沙盒里点星球就只能看到一堆兵种，永远找不到自己那座空间站。
+     * 以前这里 `renderGodShelf()` 直接 `sideEl.innerHTML = godShelfHtml(...)`，
+     * 普通面板的卡片（card-seats / card-log / footer …）根本不在 DOM 里——
+     * 右下角三颗按钮（阵营/战报/说明）点了全落空（见计划文档 §5）。
+     * 现在照常 `renderPanel`，货架只是侧栏顶部标签页里的一个页签：
+     * `panelContent` 按 `godTab` 决定画货架还是画普通卡片。
+     *
+     * 星图不用再特判：星图卡本来就是普通面板里的一张卡（`card 'star'`），
+     * 切到「战场概览」时自然显示。
      */
     renderGodBar();
-    /*
-     * 结束回合钉在右下角（`#footer-main`），它归普通面板画。
-     * 上帝模式不调 `renderPanel`（侧栏被货架占了），所以这里单独把
-     * 那一块画出来——不然沙盒里没有结束回合（2026-12-14 用户确认了
-     * "结束回合已经钉死在右下角"，工具栏里那颗 `god-end-turn` 就该删）。
-     */
-    renderFooterOnly(footerEl, panelInput(view));
-    if (starOpen) {
-      // 清签名：关掉星图之后货架才会被重画回来（否则签名没变会早退）
-      godShelfSig = '';
-      keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
-    } else {
-      renderGodShelf();
-    }
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
   } else {
-    // 离开沙盒（新对局 / 导入 / 切回普通局）：两份签名作废，
-    // 下次再进上帝模式时不会拿着上一局的签名把重绘挡掉
+    // 离开沙盒（新对局 / 导入 / 切回普通局）：签名作废，下次进上帝模式不拿旧签名挡重绘
     godSig = '';
-    godShelfSig = '';
     keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
     renderCommander();
   }
@@ -4608,6 +4616,12 @@ function handleStarAction(act: string, el: HTMLElement): void {
       }
       starOpen = true;
       starSel = null;
+      /*
+       * 2026-12-14 G4：星图卡是普通面板里的一张卡（`card 'star'`）。
+       * 上帝模式默认停在货架页，星图又盖在棋盘上——不切到「战场概览」
+       * 就找不到星图那张卡（以前星图一开会特判 renderPanel，现在没有那个分支了）。
+       */
+      if (godMode()) godTab = 'panel';
       render();
       return;
     case 'star-close':
@@ -4730,6 +4744,12 @@ function handleAction(act: string, el: HTMLElement): void {
       sideDrawer.clearSelectionAndDrawer();
       return;
     case 'dock-open':
+      /*
+       * 2026-12-14 G4：上帝模式下点「阵营 / 战报 / 说明」→ 先切到「战场概览」页。
+       * 三颗按钮要打开的东西（对局与阵营 / 战报 / 操作说明）都是普通面板里的卡，
+       * 停在货架页时点它们什么也看不到。
+       */
+      if (godMode()) godTab = 'panel';
       sideDrawer.openDesktopDock(el);
       return;
     case 'focus-ready': {
@@ -5635,6 +5655,18 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 侧栏标签页（2026-12-14 G4）：战场概览 ↔ 兵种货架。
+     * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
+     */
+    case 'god-tab': {
+      const tab = el.dataset.tab === 'panel' ? 'panel' : 'shelf';
+      if (godTab === tab) return;
+      godTab = tab;
+      render();
+      return;
+    }
+
     // 货架按扩展包切：再点一次当前那一档＝回到全部
     case 'god-pack': {
       const p = el.dataset.pack ?? '';
@@ -5665,7 +5697,6 @@ function handleAction(act: string, el: HTMLElement): void {
        * 放下笔刷有专门的按钮（工具栏的「查看/操控」），不需要在这里兼职。
        */
       godBrush = { kind: 'unit', type };
-      godShelfSig = '';   // 强制重排货架，让选中态立刻可见
       render();
       return;
     }
@@ -8567,7 +8598,6 @@ function refreshAfterKnob(what: 'latitude' | 'turn'): void {
   cachedView = null;
   refreshMemory(state);
   godSig = '';
-  godShelfSig = '';
   godResult = '';
   persistMatch();
   render();
@@ -8609,7 +8639,6 @@ function godBatchApply(next: GameState, msg: string): void {
   state = next;
   godResult = '';
   godSig = '';
-  godShelfSig = '';
   persistMatch();
   render();
   toast(msg);
@@ -8632,6 +8661,15 @@ let godCityEra = 0;
  * 一个回合就停住，等你。两者的区别在 AI 那半边看得很清楚：那边是循环，这边是一回合。
  */
 let godPlay: 'me' | 'both' | null = 'both';
+/**
+ * 右侧栏的标签页（2026-12-14 G4）：`'panel'` = 战场概览（普通面板），`'shelf'` = 兵种货架。
+ *
+ * 上帝模式过去把侧栏整块换成货架（`renderGodShelf` 直接 `innerHTML =`），
+ * 普通面板的卡片根本不在 DOM 里，右下角三颗按钮（阵营/战报/说明）全落空。
+ * 现在侧栏照常 `renderPanel`，货架只是一个标签页；默认停在货架上（摆兵是这个
+ * 模式的主活），点「战场概览」切回去。纯界面状态，不进存档。
+ */
+let godTab: 'panel' | 'shelf' = 'shelf';
 /**
  * AI 正在替对面走那一个回合。
  *
@@ -8693,7 +8731,6 @@ let godSig = '';
  * 不需要重排 49 个兵种按钮，而重排会把货架的滚动位置清零——
  * 打一场仗要点几百步，站在货架下面看的人会被弹回顶部几百次。
  */
-let godShelfSig = '';
 
 /**
  * 沙盒里的 AI 速度档位。
@@ -8851,7 +8888,8 @@ function godPickedSig(): string {
 function godDetailHtml(): string {
   if (state.config.godMode !== true) return '';
   if (selection.kind === 'none') return '';
-  return detailCardHtml(panelInput(), godMyTurn());
+  // withoutGodShelf：这里是 godUi()→godShelfHtml 的回路里，别再往下算货架（会无限递归）
+  return detailCardHtml(panelInput(undefined, true), godMyTurn());
 }
 
 function renderGodBar(): void {
@@ -8899,82 +8937,6 @@ function renderGodBar(): void {
   // 沙盒的签名去比，面板原地不动
   commanderSig = '';
   commanderEl.innerHTML = godBarHtml(godUi());
-}
-
-/** 属性卡的内容指纹：进签名用，避免每帧都白比一遍长字符串 */
-function godDetailSig(): string {
-  if (state.config.godMode !== true) return '-';
-  if (selection.kind === 'none') return '-';
-  const h = godDetailHtml();
-  // 长度 + 前 64 字足够区分"换了一张卡"，又不用把整块 HTML 塞进签名比
-  return `${h.length}:${h.slice(0, 64)}`;
-}
-
-/**
- * 「场上」那两行的数字：就地改，不重排货架。
- *
- * 摆兵时它是每一下都在变的唯一一处内容，而它夹在一个几百按钮的长列表下面。
- * 改一次 `textContent` 是几十纳秒的事，重写整块 innerHTML 是几十毫秒的事。
- */
-function syncGodSideCounts(): void {
-  for (const p of seatsOf(state)) {
-    const el = sideEl.querySelector(`[data-god-count="${p}"]`);
-    if (!el) continue;
-    const text = godSideCountText(state, p);
-    if (el.textContent !== text) el.textContent = text;
-  }
-}
-
-function renderGodShelf(): void {
-  const pickedSig = godPickedSig();
-  /*
-   * 场上的兵数/城数**不进签名**。
-   *
-   * 它们以前在签名里，于是摆一个兵 = 整块重写几百个按钮的 innerHTML
-   * （每个按钮还带一行兵种属性提示）。那正是"摆兵比画地形卡"的来源：
-   * 画地形时兵数不变、货架不动；摆兵时每一下都重排一遍。
-   *
-   * 这两个数字本来就只有一处显示（下面「场上」那两行），就地改两个字就够了。
-   */
-  syncGodSideCounts();
-  const sig = [
-    Object.keys(state.unitTypes).length,
-    godSide,
-    godBrush.kind,
-    godBrush.kind === 'unit' ? godBrush.type : '',
-    // 换包 / 换时代都要重排整个货架，这两格必须进签名
-    godPack,
-    godEra,
-    // 各席位的金币都进签名：沙盒现在是两人局专属，但按席位写一遍不会错，
-    // 也不会哪天"沙盒支持三家"时漏掉重画
-    ...seatsOf(state).map((p) => state.players[p].gold),
-    // 战报条数进签名：这是唯一"局面没怎么变、但确实该重画"的东西。
-    // 只认长度不认内容——一条新战报必然让长度 +1（战报只增不减）。
-    state.log.length,
-    // AI 在跑的时候货架要收起来，这也得重画
-    godRunning ? 'run' : '-',
-    // 操控档决定货架顶上那句提示，AI 替对面走的时候又要换一句
-    godPlay ?? '-',
-    godPassing ? 'pass' : '-',
-    // 「手上这支兵」那块卡：id、血量、还能走/打、技能冷却。
-    // 只放 id 是不够的——开完技能冷却变了，卡片却还停在"就绪"上。
-    pickedSig,
-    // 货架的搜索词：不放进签名的话，敲字之后列表根本不会重排
-    godQuery,
-    // 属性卡整块内容进签名。它比上面那串签名更"粗"，但胜在不会漏：
-    // 光环、地形加成、天气、上下船入口，任何一样变了它都跟着变。
-    // 面板本来每帧就整块重建，这里多比一次字符串不算成本。
-    godDetailSig(),
-  ].join('|');
-  if (sig === godShelfSig) return;
-  godShelfSig = sig;
-  // 换包/换兵种会整块重排：滚动位置由 keepSideScroll 一起搬过去
-  keepSideScroll(() => {
-    // 侧栏被直接改写，普通面板的"上次写的是什么"缓存必须作废——
-    // 否则退出沙盒那一帧内容碰巧一样就会被跳过，货架留在屏幕上不走
-    invalidatePanel(sideEl);
-    sideEl.innerHTML = godShelfHtml(godUi());
-  });
 }
 
 /** 摆城时能放下 2×2 的角，扔给棋盘点亮成橙格 */function godCitySpots(): number[] {
@@ -9854,17 +9816,12 @@ let searchComposing = false;
 /**
  * 重绘侧栏并把焦点、光标还回搜索框。
  *
- * `act` 决定重画哪一块：产兵列表走正常面板，货架走上帝模式那一份。
+ * 2026-12-14 G4 起货架也是 `renderPanel` 的一支（`godTab === 'shelf'` 时
+ * panelContent 画的是货架），所以这里不分了——都走 renderPanel。
  * 光标一律落在**末尾**——这两个框都是"边打边筛"，没有人在中间插入。
  */
 function repaintSearchPanel(act: string): void {
-  if (act === 'god-search') {
-    // 货架有签名缓存，不清掉的话重画会被跳过，敲字看着像没反应
-    godShelfSig = '';
-    renderGodShelf();
-  } else {
-    keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
-  }
+  keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
 
   const again = sideEl.querySelector<HTMLInputElement>(`[data-act="${act}"]`);
   if (!again) return;

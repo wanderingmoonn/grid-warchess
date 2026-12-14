@@ -1199,6 +1199,28 @@
   gap: 6px;
 }
 
+/*
+ * 上帝模式的侧栏标签页（2026-12-14 G4）：战场概览 / 兵种货架。
+ * 就是一张横排两格的小卡，贴着侧栏最上面；按钮沿用 .chip 的样子。
+ */
+.god-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 6px;
+}
+
+.god-tabs .chip {
+  width: 100%;
+  text-align: center;
+}
+
+/* 货架片段外面包的壳（panelContent 的 god-shelf 卡）——它自己是一串卡，
+   这里只当容器用，不额外加边框/间距，免得套出两层卡片 */
+.god-shelf-tab {
+  display: contents;
+}
+
 /* 货架会长到六十多个兵种，给个上限自己滚，别把下面"场上"那张卡顶出屏幕 */
 .god-shelf {
   margin-top: 10px;

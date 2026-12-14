@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 20:20，**G3 完成**（核心豁免读 `config.god.*`；不判胜负 3 处仍读 `godMode`）。下一步 G4。
+最近更新：2026-12-14 20:45，**G4 完成**（侧栏 = 标签页 + 战场概览/兵种货架；dock 三按钮恢复）。下一步 G5。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -35,7 +35,7 @@
 | **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | ✅ **完成**（2026-12-14 晚；见 §0.1） |
 | **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.freeMount` / `god.fogView` / `god.knob`；`godMode` 只保留"以开关模式开局"的门面。**没有 `noWin`**（不判胜负是模式定义）**没有 `aiTakeOver`**（AI 代打是动作） | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | ✅ **完成**（2026-12-14 晚；见 §0.2） |
 | **G3** | **核心豁免搬进开关** | `rules.ts` 的 `doMount`/`doUnmount`、`query.ts:366`、`armor.ts:847` 改成读 `config.god.*`（`freeMount` / `fogView`）；**不判胜负那 3 处仍读 `godMode`**（模式定义） | rules 测试 1272 绿；上帝模式默认开关 = 旧行为的 100% 等价 | ✅ **完成**（2026-12-14 晚；见 §0.3） |
-| **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | 未开始 |
+| **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | ✅ **完成**（2026-12-14 晚；见 §0.4） |
 | **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | 未开始 |
 | **G6** | **结束回合 / 靠 AI 走** | `godAfterTurn` / `runGodFight` 保留，但 `END_TURN` 的 `if (godMode)` 分支改为读开关（"上帝模式下结束回合交给谁"）；空手走子时 `END_TURN` 就是普通 `END_TURN` | 上帝模式下点右下角结束回合 = 普通 END_TURN（除非开了"AI 代打"开关） | 未开始 |
 | **G7** | **看雾：从哪一方看** | `godSeeSide` 能力：上帝模式下可以"以 A 方 / B 方 / 全图"的视角看；`spectating()` / `fog` 由开关决定而不是 `godMode` 写死 | 打开雾 + 选"从 A 看" → 看到 A 的视野（自己的兵可见、对面不可见）；选"全图" → 全图 | 未开始 |
@@ -134,6 +134,26 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 **验收**：`tsc` 干净；`test:rules` **1273** 绿（+1）；`test:ui` 422 + 10 绿；`build` 过。
 
 **下一步**：G4 —— 侧栏 = 普通面板 + 货架标签页（去掉 `renderGodShelf` 整块替换）。
+
+### 0.4 G4 做完了（2026-12-14 晚）
+
+**改了什么**
+
+| 文件 | 改动 |
+|---|---|
+| `src/main.ts` | 新增 `let godTab: 'panel' \| 'shelf' = 'shelf'`（会话态，默认停在货架上）；`panelInput()` 传 `godTab` + `godShelf: godShelfHtml(godUi())`；`render()` 的 god 分支**删掉整块替换**（`renderGodShelf` / `renderFooterOnly` / star 特判）→ 照常 `renderPanel`；**删掉 `renderGodShelf` / `godShelfSig` / `godDetailSig` / `syncGodSideCounts`**；`repaintSearchPanel` 统一走 `renderPanel`；新增 `case 'god-tab'`；`dock-open` 在上帝模式先切到 `'panel'`；`star-open` 在上帝模式切到 `'panel'`；`getDrawerState` 传 `godTab` |
+| `src/ui/panel.ts` | `PanelInput` 加 **`godTab?: 'panel'\|'shelf'`**、**`godShelf?: string`**；`panelContent` 的 cards 改为 `const cards`，上帝模式返回 `[tabRow, ...]`：`godTab==='shelf'` → `[tabRow, god-shelf 卡, footer]`，否则 `[tabRow, ...普通卡片]`；标签页头 `data-act="god-tab" data-tab="panel/|shelf"`；**删掉** `invalidatePanel` / `renderFooterOnly`（只给整块替换用，已无引用） |
+| `src/ui/side-drawer.ts` | `getDrawerState` 加 `godTab`；`context` 的 `godMode()` **从无条件短路改成兜底**（winner→star→unit→city→tile→dock→`god`→idle）；`title` 在 `godTab==='shelf'` 时显示「沙盒兵种库」 |
+| `src/styles/features.css` | `.god-tabs`（两格横排）、`.god-shelf-tab`（`display: contents`，让货架片段里那几张卡直接成为 `.side` 的 flex 子项） |
+| `scripts/smoke-dom.ts` | 新增 `G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），右下角三颗按钮恢复可用`（424253） |
+
+**踩到的一个坑（值得记住）**：`panelInput` 现在要 `godShelfHtml(godUi())`，而 `godUi()` 里的 `detail: godDetailHtml()` 又会调 `panelInput()` →
+**无限递归**（3 条测试立刻挂：属性卡里没有「生命」）。修法：`panelInput(known?, withoutGodShelf?)`，
+`godDetailHtml()` 传 `withoutGodShelf=true`（属性卡不需要货架）打破回路。
+
+**验收**：`tsc` 干净；`test:rules` 1273 绿；`test:ui` **423 + 10** 绿（+1 G4 用例）；`build` 过。
+
+**下一步**：G5 —— 棋盘点击路径统一（删 `if (godMode) { … }` 旁路）。
 
 ---
 

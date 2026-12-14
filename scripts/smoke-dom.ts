@@ -7005,6 +7005,58 @@ check('上帝模式：只有轮到的那一方能操作（A 回合点不了 B �
   }
 });
 
+check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），右下角三颗按钮恢复可用', () => {
+  /*
+   * 2026-12-14 G4。
+   *
+   * 以前上帝模式侧栏被 `renderGodShelf` 整块替换成货架字符串，普通面板的卡片
+   * （card-seats / card-log / footer 三按钮）根本不在 DOM 里，点右下角
+   * 「阵营/战报/说明」全落空（计划文档 §5）。现在侧栏照常 renderPanel，
+   * 货架只是顶部标签页里的一个页签。
+   */
+  const st = godArena(424253);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // ① 标签页头在侧栏顶部，两个页签都在；默认停在「兵种货架」
+  const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
+  assert.equal(tabs.length, 2, '侧栏顶部该有两颗标签页按钮（战场概览 / 兵种货架）');
+  const labels = Array.from(tabs).map((t) => (t.textContent ?? '').trim());
+  assert.deepEqual(labels, ['战场概览', '兵种货架'], '两个标签页的名字');
+  assert.ok(d.querySelector('#side .god-shelf'), '默认停在兵种货架');
+
+  // ② 切到「战场概览」：普通面板的卡片回来了（card-seats），货架收起
+  click('[data-act="god-tab"][data-tab="panel"]');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '切到战场概览后货架该收起来');
+  assert.ok(d.querySelector('#side .card-seats'), '战场概览要画出普通面板的卡片（card-seats）');
+  assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
+
+  // ③ 切回「兵种货架」：货架回来了
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  assert.ok(d.querySelector('#side .god-shelf'), '切回兵种货架');
+
+  // ④ 右下角三颗按钮：停在货架页时点「阵营」→ 自动切到战场概览并展开对局与阵营
+  const dock = d.querySelector<HTMLElement>('[data-act="dock-open"][data-dock="match"]');
+  assert.ok(dock, '右下角的「阵营」按钮要在（footer 卡画到 #footer-main，两种页都保留）');
+  dock!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(d.querySelector('#side .god-shelf'), null, '点 dock 按钮后离开货架页');
+  assert.ok(d.querySelector('#side .card-seats'), '看到的是普通面板');
+  assert.equal(
+    d.querySelector<HTMLElement>('#side-drawer')!.dataset.context,
+    'dock',
+    "context 不再被 godMode 无条件短路成 'god'",
+  );
+  assert.equal(d.querySelector<HTMLDetailsElement>('[data-panel-fold="match"]')?.open, true, '对局与阵营卡要打开');
+
+  // ⑤ 「战报」按钮：切到战场概览、战报卡在
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  click('[data-act="dock-open"][data-dock="log"]');
+  assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
+});
+
 console.log('\n点敌人就是开火');
 
 /**

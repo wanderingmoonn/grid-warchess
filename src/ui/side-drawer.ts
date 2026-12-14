@@ -16,6 +16,8 @@ export function createSideDrawer(deps: {
     replaying: boolean;
     moveAvailable: boolean;
     attackAvailable: boolean;
+    /** 上帝模式的侧栏标签页（G4，2026-12-14）：非上帝模式是 undefined */
+    godTab?: 'panel' | 'shelf';
   };
   selectedUnit: (state: GameState) => Unit | undefined;
   selectedCity: (state: GameState) => City | undefined;
@@ -156,24 +158,34 @@ export function createSideDrawer(deps: {
   }
 
   function updateDrawer(view: PlayerView): void {
-    const { state, starOpen, selectedKind, camp, replaying, moveAvailable, attackAvailable } = getDrawerState();
+    const { state, starOpen, selectedKind, camp, replaying, moveAvailable, attackAvailable, godTab } = getDrawerState();
     const unit = selectedUnit(view.state);
     const city = selectedCity(view.state);
-    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
+    const godShelf = godMode() && godTab === 'shelf';
+    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : '战场概览';
+    /*
+     * 2026-12-14 G4：`godMode()` 不再**无条件**短路成 'god'。
+     *
+     * 以前上帝模式永远 `data-context='god'` → 侧栏是一直展开的浮层；而且那时
+     * 侧栏被 `renderGodShelf` 整块替换，右下角三颗按钮（阵营/战报/说明）
+     * 点下去要开的卡不在 DOM 里，全部落空（计划文档 §5）。
+     * 现在 godMode 只当**兜底**（什么都没选、没开 dock 时的展开态）——
+     * 选中单位 → 'unit'、点 dock → 'dock' 都按普通对局的规则来。
+     */
     const context = state.winner
       ? 'winner'
-      : godMode()
-        ? 'god'
-        : starOpen
-          ? 'star'
-          : unit
-            ? 'unit'
-            : city
-              ? 'city'
-              : selectedKind === 'tile'
-                ? 'tile'
-                : desktopDockOpen
-                  ? 'dock'
+      : starOpen
+        ? 'star'
+        : unit
+          ? 'unit'
+          : city
+            ? 'city'
+            : selectedKind === 'tile'
+              ? 'tile'
+              : desktopDockOpen
+                ? 'dock'
+                : godMode()
+                  ? 'god'
                   : 'idle';
     if (drawerEl.dataset.context !== context) drawerEl.dataset.context = context;
     const compactUnit = !!unit && selectedKind === 'unit' && !camp &&
