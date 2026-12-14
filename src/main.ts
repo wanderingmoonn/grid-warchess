@@ -1118,12 +1118,23 @@ const {
   detachRoom, enterRoomFromUrl, rememberRoom, resumeRoom, sendOnlineAction, writeOnline,
 } = roomSession;
 /** 视角玩家：联机时永远是自己那一方，而不是"现在轮到谁" */
-function me(s = state): PlayerId {
+function me(s = state): PlayerId | null {
   if (s === state && tutorial.tutorialOn()) return 'A';
-  // 上帝模式没有"我的一方"：两边都归你摆，所以视角跟着当前行动方走。
-  // 这一步很重要——面板和点击判定里的 `mine` 都要有个主人，
-  // 固定成 A 会让"轮到蓝方时点蓝方的兵"变成点别人家的东西。
-  if (s.config.godMode === true) return s.current;
+  /*
+   * 上帝模式："两边都不是我"（用户 2026-12-14 定的，G1）。
+   *
+   * 以前这里返回 `s.current`——把"现在轮到谁"伪装成"我是谁"。于是所有
+   * `u.owner === me()` 的判断都跟着行动方漂：
+   *   · 轮到蓝方时，面板把蓝方的兵当成"我的"（产兵 / 升级按钮全亮）；
+   *   · 棋盘上"我的单位"高亮按行动方换边；
+   *   · 看雾 / 光环归属也都按行动方算。
+   *
+   * 现在返回 `null`：上帝模式里没有"我的一方"。调用方要区分两件事——
+   *   · "我是谁"→ `me()`（上帝模式是 null）
+   *   · "现在轮到谁"→ `state.current`
+   * `=== me()` 这种归属判断对 null 天然为 false（"不是我的"），正是要的。
+   */
+  if (s.config.godMode === true) return null;
   // 观战位没有"我的一方"，给谁都一样——渲染走的是全图，
   // 面板里所有"我的"判断都被 spectator 挡住了。
   if (watching()) return 'A';
@@ -1338,6 +1349,12 @@ function panelInput(known?: PlayerView): PanelInput {
      * 面板本身早就有"只读"这一档（`readOnly`），缺的只是把复盘也算进去。
      */
     spectator: watching() || replay !== null,
+    /*
+     * 上帝模式：`me` 是 null（两边都不是我），但**两边都能操作**。
+     * 和 `spectator` 不同（观战只能看）；面板里 `mine` 用 `owner === me || godMode`
+     * 判——不然 B 方的兵在上帝模式里点不出技能按钮（G1，2026-12-14）。
+     */
+    godMode: state.config.godMode === true,
     replay: replay !== null,
     // 指挥官模式也走"只看"这条线：mine 关掉，但提示文案不一样。
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
@@ -1347,7 +1364,8 @@ function panelInput(known?: PlayerView): PanelInput {
     commanderRounds: room ? 1 : CONFIG.commanderSlots,
     // 热座：底栏那颗按钮变成「提交作战计划」，两边都交完才开推
     planHotseat: commanderHotseat(),
-    planReady: state.orderReady?.[me()] === true,
+    // 上帝模式没有"我"（me() 为 null）→ 热座「已提交」永远不成立，正好
+    planReady: me() !== null && state.orderReady?.[me()!] === true,
     forceMode: boardOperation.forceMode,
     combatInspectMode: boardOperation.combatInspectMode,
     combatTargetCount: targets.length + siege.length,
@@ -1576,7 +1594,8 @@ function render(): void {
   syncBoardList(view);
   // 星图：盖在棋盘上的一层。没开就不画，开了才按当前视图算一遍
   starMapEl.hidden = !starOpen;
-  if (starOpen) renderStarMap(starMapEl, view, me(), starSel);
+  // 星图是只读视图：上帝模式没有"我"（me() 为 null）→ 给个占位席位，星图跟方无关
+  if (starOpen) renderStarMap(starMapEl, view, me() ?? 'A', starSel);
 
   const selected = selectedUnit(state);
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
@@ -1594,7 +1613,9 @@ function render(): void {
   const seenNow = new Set(view.visible);
   const heat = replay
     ? new Map<number, number>()
-    : visibleHeat(state, me(), {
+    // 上帝模式 spectating() 为 true → `active` 自然为 false，visibleHeat 立刻返回
+    // undefined（不画热图）；`me() ?? 'A'` 只是占位，进不到这一步
+    : visibleHeat(state, me() ?? 'A', {
         visible: seenNow,
         dismissed: heatDismissTurn === state.turn,
         active: state.current === me() && !spectating(),
@@ -1631,8 +1652,10 @@ function render(): void {
      *
      * 每格的值 = 我方势头 − 敌方势头。正 = 我方在这片占优。
      */
-    const mine = fieldTwo(state, me());
-    const theirs = fieldTwo(state, me() === 'A' ? 'B' : 'A');
+    // 这一块在外面有 `!spectating()` 守卫——上帝模式 / 观战位进不来
+    const seat = me() ?? 'A';
+    const mine = fieldTwo(state, seat);
+    const theirs = fieldTwo(state, seat === 'A' ? 'B' : 'A');
     const out = new Map<number, number>();
     for (const [k, c] of mine.cells) {
       if (!seenNow.has(k)) continue;
@@ -1664,7 +1687,7 @@ function render(): void {
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
     // 可见集按**正在看的那张图**给：地球的索引在月球上不是一个位置
-    ...projectBoardOverlays(state, me(), activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
+    ...projectBoardOverlays(state, me() ?? 'A', activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
       boardViews.find((entry) => entry.id === activeBoardViewId())),
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
@@ -1678,8 +1701,9 @@ function render(): void {
     incomeHints: reach.length && tactics ? tactics.incomeHints() : undefined,
     impacts,
     hpDrops,
-    // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心
-    me: me(),
+    // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
+    // 上帝模式没有"我"→ 占位 'A'；全图视角下实心/空心本来就都画
+    me: me() ?? 'A',
     /*
      * 新手教程的圈和城里红框。走渲染参数而不是渲染完再贴 class：
      * 棋盘每帧重建、首帧还在 rAF 里，贴上去的那一下经常白贴（城市红框就是这么丢的）。
@@ -1828,7 +1852,8 @@ function render(): void {
      * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
      * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
-    goalLine: levelGoalLine(state, me()),
+    // 上帝模式没有关卡目标（也没有"我"）→ 'A' 占位，line 里按 goals 判会空手
+    goalLine: levelGoalLine(state, me() ?? 'A'),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -2055,7 +2080,9 @@ function recordChapterClear(): void {
   if (!levelId) return;
   const hit = nodeOfLevel(CHAPTERS, levelId);
   const progressKey = hit ? hit.node.id : levelId;
+  // 上帝模式没有"我"（me() 为 null）→ 关卡进度与它无关，直接退出
   const seat = me();
+  if (!seat) return;
   const myLosses = state.lossTally?.[seat] ?? 0;
   const earned = earnedChallengeIds(state, seat);
   try {
@@ -2745,7 +2772,16 @@ let cachedView: {
 } | null = null;
 
 function viewNow(): PlayerView {
-  const viewer = replay ? 'A' : me();
+  /*
+   * `viewer` 在上帝模式 / 观战位**没有"我的一方"**（`me()` 返回 null）——
+   * 但 `playerView` 要一个 seat 来算可见格。这时的正确口径是：
+   *   · 上帝模式 / 观战位：`reveal=true`（spectating()），`playerView` 里
+   *     reveal 直接给全图（`allTilesOn`），所以传哪个 seat 都不影响结果；
+   *   · 传 'A' 只是占个位（和 `watching()` 那条 `return 'A'` 一个道理）。
+   * 真正按某一方视野看（G7 的"看谁的雾"）时，viewer 会换成那一方——
+   * 那是后话，这里先把 null 兜住。
+   */
+  const viewer = replay ? 'A' : me() ?? 'A';
   const reveal = Boolean(replay) || spectating() || state.showAll === true;
   const visibility = replay ? undefined : roomVisibility;
   if (cachedView?.source === state && cachedView.viewer === viewer && cachedView.reveal === reveal &&
@@ -3367,7 +3403,8 @@ function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
     if (!pinned || boardOperation.combatAim.pinned) return true;
     boardOperation.combatAim.pinned = true;
   } else {
-    const forecast = forecastCombat(viewNow(), me(), action);
+    // showCombatPreview 开头已有 godMode() 守卫，上帝模式走不到这里
+    const forecast = forecastCombat(viewNow(), me() ?? 'A', action);
     if (!forecast) return false;
     boardOperation.combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
   }
@@ -4075,7 +4112,11 @@ function onBoardClick(e: Event): void {
       return;
     }
     // 操控档：下面落到正常那一套（选中、走子、开火、强制移动全都照旧）。
-    // 借的只有一样——`me()`：上帝模式里它返回"当前行动方"，正好就是你要走的那一方。
+    // **2026-12-14 G1**：`me()` 在上帝模式返回 null（两边都不是我）——
+    // 正常那套里 `owner === me()` 的归属判断在上帝模式不成立；
+    // 上帝模式自己靠 `godMyTurn()` / `spectating()`（全图分支）走通。
+    // 已知残留：别的棋盘（月球）点击的 `owner === me()` 路径在上帝模式失效
+    // （见 G5），这一轮不动。
     if (godRunning || godPassing) {
       toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
       return;
@@ -4699,7 +4740,12 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     case 'focus-ready': {
       if (!myTurn() || state.winner) return;
+      /*
+       * 上帝模式："可动轮巡"是"我的可动单位"，而上帝模式**没有"我"**
+       * （`me()` 为 null，G1）→ 这一步是 no-op。
+       */
       const side = me();
+      if (!side) return;
       const ready = unitsOf(state, side).filter((u) => {
         const def = state.unitTypes[u.type];
         if (!def || def.category === 'building' || underConstruction(u)) return false;
@@ -6193,7 +6239,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   let preview: TitleOptions['preview'];
   if (saved) {
     try {
-      const viewer = me(saved);
+      // 上帝模式存档没有"我"（me() 为 null）→ 占位 'A'；reveal 由 spectating 给（上帝模式为 true）
+      const viewer = me(saved) ?? 'A';
       preview = { viewer, view: playerView(saved, viewer, spectating(saved) || saved.showAll === true) };
     } catch {
       // 无法预览的旧存档仍可从原入口尝试继续。
@@ -7800,6 +7847,20 @@ function resetCommanderRun(): void {
 /** 批量执行时每步的停顿。比"慢档"快得多：一次要跑 5 个回合，180ms 会拖成一分钟 */
 const BATCH_DELAY = 40;
 
+/**
+ * 指挥官模式的"我"。
+ *
+ * 指挥官模式与上帝模式互斥（开局面板里二选一），所以指挥官那条路上
+ * `me()` 不会为 null——但 G1（2026-12-14）之后 `me()` 的返回类型是
+ * `PlayerId | null`，这里给一个带说明的收窄，而不是到处写 `me()!`。
+ *
+ * 如果指挥官函数里真拿到 null（理论上不可能），这说明两模式互斥被破坏了——
+ * 那时候 `?? 'A'` 会算出一个错的结果，但不会炸；测试里会显性暴露。
+ */
+function commanderSeat(): PlayerId {
+  return me() ?? 'A';
+}
+
 /** 现在是不是"轮到玩家当指挥官" */
 function commanderActive(): boolean {
   // 复盘里没有"参谋部"：那条横条会带着「执行 5 回合」的按钮一起出现，
@@ -7829,10 +7890,10 @@ function commanderHotseat(): boolean {
 /** 自己的产兵点：城市 + 军营。`era` 是它现在能产到第几代 */
 function ownSites(): Array<{ id: string; label: string; era: number; city: boolean }> {
   const out: Array<{ id: string; label: string; era: number; city: boolean }> = [];
-  for (const c of citiesOf(state, me())) {
+  for (const c of citiesOf(state, commanderSeat())) {
     out.push({ id: c.id, label: `${cityName(c)} · ${c.era} 代`, era: c.era, city: true });
   }
-  for (const u of unitsOf(state, me())) {
+  for (const u of unitsOf(state, commanderSeat())) {
     const d = utype(state, u.type);
     if (!isProducer(d)) continue;
     const x = String.fromCharCode(65 + u.x);
@@ -7866,9 +7927,9 @@ function slotProblem(unitId: string, site: string): string {
   }
   const def = state.unitTypes[unitId];
   if (!def) return '没有这个兵种';
-  if (heroBlocked(state, me(), def)) return '已在场';
+  if (heroBlocked(state, commanderSeat(), def)) return '已在场';
   // 没指定产兵点时按"最高级那座城"算：AI 会自己挑能造的那一座
-  const eras = citiesOf(state, me()).map((c) => c.era);
+  const eras = citiesOf(state, commanderSeat()).map((c) => c.era);
   const era = site
     ? (ownSites().find((s) => s.id === site)?.era ?? (eras.length > 0 ? Math.max(...eras) : 1))
     : eras.length > 0
@@ -7894,14 +7955,14 @@ function slotProblem(unitId: string, site: string): string {
 function slotCost(unitId: string, paid?: Set<string>): number {
   if (!unitId || unitId === ORDER_IDLE) return 0;
   if (unitId === ORDER_UPGRADE) {
-    const costs = citiesOf(state, me())
+    const costs = citiesOf(state, commanderSeat())
       .map((c) => upgradeCostOf(state, c))
       .filter((c): c is number => c !== null);
     return costs.length > 0 ? Math.min(...costs) : 0;
   }
   const def = state.unitTypes[unitId];
   if (!def) return 0;
-  const quote = recruitPriceOf(state, me(), def);
+  const quote = recruitPriceOf(state, commanderSeat(), def);
   if (!def.hero || !paid) return quote.gold;
   if (paid.has(def.id)) return Math.max(0, quote.gold - quote.unlockFee);
   paid.add(def.id);
@@ -7919,14 +7980,14 @@ function slotCost(unitId: string, paid?: Set<string>): number {
  * 分开算等于把这条走位逻辑（含"英雄解锁费只在第一格收"）抄两遍。
  */
 function estimateGold(): { avail: number[]; cost: number[] } {
-  const income = incomeOf(state, me());
-  const queue = ordersOf(state, me());
+  const income = incomeOf(state, commanderSeat());
+  const queue = ordersOf(state, commanderSeat());
   const paid = new Set<string>();
   const avail: number[] = [];
   const cost: number[] = [];
   let spent = 0;
   for (let i = 0; i < CONFIG.commanderSlots; i++) {
-    avail.push(state.players[me()].gold + i * income - spent);
+    avail.push(state.players[commanderSeat()].gold + i * income - spent);
     const c = slotCost(queue[i] ?? '', paid);
     cost.push(c);
     spent += c;
@@ -7937,8 +7998,8 @@ function estimateGold(): { avail: number[]; cost: number[] } {
 /** 只刷新金币提示，不重建队列条——否则玩家刚点出来的那一格会被抽走 */
 function refreshEstimates(): void {
   const est = estimateGold();
-  const queue = ordersOf(state, me());
-  const sites = orderSitesOf(state, me());
+  const queue = ordersOf(state, commanderSeat());
+  const sites = orderSitesOf(state, commanderSeat());
   commanderEl.querySelectorAll<HTMLElement>('[data-est]').forEach((el) => {
     const i = Number(el.dataset.est);
     const avail = est.avail[i] ?? 0;
@@ -7980,7 +8041,7 @@ function refreshEstimates(): void {
  * 两处都从 `orderDirectiveOf` 读，所以刷新、读档、联机同步之后显示不会和实际行为脱节。
  */
 function strategyRow(): string {
-  const dir = orderDirectiveOf(state, me());
+  const dir = orderDirectiveOf(state, commanderSeat());
   const strat = dir.strategy;
   const chip = (key: string, label: string, title: string) =>
     `<button class="chip ${strat === key ? 'active' : ''}" data-cmd="strategy" data-strategy="${key}" title="${title}">${label}</button>`;
@@ -7990,7 +8051,7 @@ function strategyRow(): string {
   const t = dir.target;
   const value = !t ? 'auto' : 'seat' in t ? `seat:${t.seat}` : `dir:${t.dx},${t.dy}`;
   const seatOpts = seatsOf(state)
-    .filter((x) => x !== me())
+    .filter((x) => x !== commanderSeat())
     .map((x) => `<option value="seat:${x}" ${value === `seat:${x}` ? 'selected' : ''}>只打 ${x} 方</option>`)
     .join('');
   const dirs: Array<[number, number, string]> = [
@@ -8049,13 +8110,13 @@ function renderCommander(): void {
    * 常规模式的手感是同一套：**城市是入口，兵种在右边点**。
    * 这里只负责把结果摆出来：排了哪几格、每格预计花多少、哪一格会空转。
    */
-  const queue = ordersOf(state, me());
-  const sites = orderSitesOf(state, me());
+  const queue = ordersOf(state, commanderSeat());
+  const sites = orderSitesOf(state, commanderSeat());
   const slots = CONFIG.commanderSlots;
   const online = room !== null;
   // 提交状态进签名：热座里"对面交了没有"会改变文案和按钮，不重画就一直显示旧状态。
   // 策略与方向也要进：改了策略却不重画，玩家点了"屯兵不动"界面还停在"自动"。
-  const curDir = orderDirectiveOf(state, me());
+  const curDir = orderDirectiveOf(state, commanderSeat());
   const dirKey = !curDir.target
     ? 'auto'
     : 'seat' in curDir.target
@@ -8113,9 +8174,9 @@ function renderCommander(): void {
 
   // 热座：这一格按钮是"交计划"，而且要显示"对面交了没有"
   const hotseat = commanderHotseat();
-  const mineReady = state.orderReady?.[me()] === true;
+  const mineReady = state.orderReady?.[commanderSeat()] === true;
   // 三家四家局里"对面"不止一个：只报"还差几家"，不再写死 A/B
-  const others = seatsOf(state).filter((x) => x !== me());
+  const others = seatsOf(state).filter((x) => x !== commanderSeat());
   const waiting = others.filter((x) => state.orderReady?.[x] !== true);
   const foeLabel =
     others.length <= 1
@@ -8186,8 +8247,8 @@ commanderEl.addEventListener('click', (e) => {
   }
   if (cmd === 'drop') {
     const idx = Number(el.closest<HTMLElement>('[data-idx]')?.dataset.idx ?? '-1');
-    const queue = [...ordersOf(state, me())];
-    const sites = [...orderSitesOf(state, me())];
+    const queue = [...ordersOf(state, commanderSeat())];
+    const sites = [...orderSitesOf(state, commanderSeat())];
     if (idx < 0 || idx >= queue.length) return;
     queue.splice(idx, 1);
     sites.splice(idx, 1);
@@ -8200,7 +8261,7 @@ commanderEl.addEventListener('click', (e) => {
   if (cmd === 'strategy') {
     const key = el.closest<HTMLElement>('[data-strategy]')?.dataset.strategy;
     if (!key) return;
-    const cur = orderDirectiveOf(state, me());
+    const cur = orderDirectiveOf(state, commanderSeat());
     // 只改策略、保留已选的进攻方向：这两件事是分开定的，改一个不该把另一个清掉
     dispatch({
       type: 'SET_DIRECTIVE',
@@ -8217,7 +8278,7 @@ commanderEl.addEventListener('click', (e) => {
 commanderEl.addEventListener('change', (e) => {
   const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-cmd="dir"]');
   if (!sel) return;
-  const cur = orderDirectiveOf(state, me());
+  const cur = orderDirectiveOf(state, commanderSeat());
   const v = sel.value;
   let target: OrderDirective['target'];
   if (v.startsWith('seat:')) target = { seat: v.slice(5) as PlayerId };
@@ -8241,8 +8302,8 @@ commanderEl.addEventListener('change', (e) => {
  */
 function enqueueOrder(type: string, site: string): void {
   if (!state.config.commanderMode) return;
-  const queue = [...ordersOf(state, me())];
-  const sites = [...orderSitesOf(state, me())];
+  const queue = [...ordersOf(state, commanderSeat())];
+  const sites = [...orderSitesOf(state, commanderSeat())];
   if (queue.length >= CONFIG.commanderSlots) {
     toast(`队列满了（${CONFIG.commanderSlots} 格）：先在顶部删掉一格`);
     return;
@@ -8410,8 +8471,8 @@ async function runCommanderBatch(): Promise<void> {
   // 这也正是"减负"——排一次能用很多批，想改再改。
   const rearm = applyAction(state, {
     type: 'SET_ORDERS',
-    queue: [...ordersOf(state, me())],
-    sites: [...orderSitesOf(state, me())],
+    queue: [...ordersOf(state, commanderSeat())],
+    sites: [...orderSitesOf(state, commanderSeat())],
   });
   if (rearm.ok) state = rearm.state;
 
@@ -8784,8 +8845,11 @@ function godPickedSig(): string {
  * 直接复用正常面板的 `panelInput()` + `detailCardHtml()`——**不另写一份**。
  * 理由：属性卡里那套东西（光环、规则加成后的真实数值、击杀成长、技能按钮、上下船）
  * 全都挂在 `renderDetail` 上，重写一遍等于把"沙盒和实战数字不一致"这件事
- * 写进代码里。而 `panelInput()` 在上帝模式里本来就是对的：
- * `me()` 返回当前行动方、`spectating()` 返回 true 给全图视角。
+ * 写进代码里。
+ *
+ * 2026-12-14 G1 之后的口径：上帝模式 `me()` 返回 **null**（两边都不是我），
+ * 由 `PanelInput.godMode` 让 `mine` 对两边都成立（两边都能操作）；
+ * `spectating()` 仍返回 true 给全图视角。
  *
  * 唯一的额外判断是"什么都没选中时不要摆一个空卡片"。
  */
@@ -9511,7 +9575,8 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
 
 const roomChat = createRoomChat({
   getRoom: () => room,
-  getSpeakerName: () => state.players[me()].name,
+  // 上帝模式没有"我" → 退到当前行动方（聊天是房间功能，上帝模式用不到，但别炸）
+  getSpeakerName: () => state.players[me() ?? state.current].name,
   watching,
   isReadingRoom: () => roomPolling.isReading,
   pollRoom,
@@ -10152,10 +10217,13 @@ window.addEventListener('error', (e) => {
  */
 function dropStaleSelfControl(): void {
   if (room || spectating()) return;
-  const my = state.aiControl?.[me()];
+  // 上帝模式 spectating() 为 true 已经早退；这里 null 只是类型兜底
+  const seat = me();
+  if (!seat) return;
+  const my = state.aiControl?.[seat];
   if (my !== true) return;
   const next = { ...(state.aiControl ?? {}) };
-  delete next[me()];
+  delete next[seat];
   state.aiControl = Object.keys(next).length > 0 ? next : undefined;
   invalidateAiRun();
   persistMatch();

@@ -6942,6 +6942,48 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   assert.ok((after!.textContent ?? '').includes('回合'), '要写清还要等几回合');
 });
 
+check('上帝模式：两边都不是我，但两边都能操作（B 方英雄也能开技能）', () => {
+  /*
+   * 2026-12-14 G1：`me()` 在上帝模式返回 null（「两边都不是我」）。
+   * 但上帝模式的能力是"左右都能操作"——之前 panel 里 `mine = owner === me`
+   * 会让 B 方的兵在上帝模式里点不出技能/拆不了（只有 A 方凑巧能）。
+   * 现在 PanelInput.godMode 让 `mine` 对两边都成立。
+   */
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 3,
+      godMode: true,
+      expansionIds: ['fantasy-core', 'fantasy-heroes'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+    },
+    424252,
+    {},
+  );
+  for (const t of st.tiles) {
+    t.terrain = 'plain';
+    t.cityId = null;
+  }
+  st.units = [];
+  st.cities = [];
+  st.current = 'A';
+  st.turn = 1;
+  // B 方的矮人王：上帝模式现在也要能选中它、开出技能
+  godPut(st, 'bHero', 'B', 'dwarf-king', 5, 5);
+  godPut(st, 'aFoe', 'A', 'militia', 7, 5);
+
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  click('.unit[data-id="bHero"]');
+  const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
+  assert.ok(btn, '上帝模式里点 B 方英雄，侧栏也该出现技能按钮');
+  assert.equal(btn!.disabled, false, '上帝模式里两边都能操作，不该是灰的');
+});
+
 console.log('\n点敌人就是开火');
 
 /**

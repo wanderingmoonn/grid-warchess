@@ -144,7 +144,15 @@ export interface StarPanelInfo {
 
 export interface PanelInput {
   view: PlayerView;
-  me: PlayerId;
+  /**
+   * "我"是哪一方的席位。
+   *
+   * 2026-12-14 G1：上帝模式是「两边都不是我」→ **`null`**。
+   * 面板里所有"我的"判断（`mine`、`myTurn`、`s.players[me]`）都要先确认
+   * `me !== null` 或者走 `spectator` / `readOnly` 那条已经被守住的路径。
+   * 以前上帝模式返回 `state.current`，面板把它当"我的"用——那是错的。
+   */
+  me: PlayerId | null;
   selectedUnit: Unit | null;
   selectedCityId: string | null;
   /** 选中的军营（自己的军营点开就是产兵面板） */
@@ -284,6 +292,18 @@ export interface PanelInput {
    * 观战是"两边都不归我"，指挥官是"归我，但这一手不亲自下"。
    */
   commander?: boolean;
+  /**
+   * 上帝模式：**`me` 是 null（两边都不是我），但两边都能操作**。
+   *
+   * 2026-12-14 G1 新增。它和 `spectator` 是两种不同的"没有我"：
+   *   · `spectator`  观战：两边都不归我，而且**不能动**（`mine` 全线失效）；
+   *   · `godMode`    上帝模式：两边都不归我，但**谁都能动**（`mine` 对任意
+   *     一方的单位/城/营都成立）——"我能替任意一方走子"是它的能力。
+   *
+   * 所以 panel 里 `mine` 的判定从 `owner === me` 变成
+   * `owner === me || godMode`。`me` 仍然是 null，只是不再是"能不能动"的依据。
+   */
+  godMode?: boolean;
   /**
    * 参谋部正在批量执行（指挥官模式）。
    *
@@ -777,7 +797,22 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
 }
 
 function panelContent(input: PanelInput): PanelCard[] {
-  const { view, me } = input;
+  const { view, me: meRaw } = input;
+  /*
+   * 「两边都不是我」→ `input.me === null`（G1，2026-12-14）。
+   *
+   * 上帝模式**不是** spectator：它两边都能操作（`input.godMode === true`
+   * 让 `mine` / `myTurn` 对任意一方成立）。但 `me` 仍会当下标/风格色用
+   * （`s.players[me]`、`me.toLowerCase()`）——那些只该在"我的"分支里走，
+   * 而现在分支已经由 `godMode` 放开，所以这里把 null 兜成 'A' 让它有个类型。
+   *
+   * ⚠️ 兜成 'A' 意味着：**凡是真用 `me` 代表"我"、而没经过 godMode/spectator
+   * 收口的地方，上帝模式会错算成 A 方**。这一轮已经收口的：mine（单位/城/营）、
+   * myTurn、canDisband、underCamp、sideIncome/HUD。剩下还在用 `me` 的
+   * （如产兵面板的「我的英雄是否在场」`aliveHere`）在上帝模式下本身不该显示
+   * 产兵面板，留着是后续 G2 的活。
+   */
+  const me: PlayerId = meRaw ?? 'A';
   const s = view.state;
   /**
    * 「浓雾蔽野」把"看不清对面"当成规则本身，钱袋也得跟着看不见。
@@ -822,7 +857,12 @@ function panelContent(input: PanelInput): PanelCard[] {
   const lostAll = !spectator && !quit && seatsOf(s).length > 2 && isEliminated(s, me);
   /** 只看不给动：观战位、已退出、城全丢光、指挥官模式都算，后面所有 `mine` 都挂在它上面 */
   const readOnly = spectator || quit || lostAll || input.commander === true;
-  const myTurn = !spectator && !quit && !lostAll && s.current === me && !s.winner;
+  /**
+   * 上帝模式（2026-12-14 G1）：没有"我的一方"，但**两边都能动**。
+   * `s.current === me` 这个判断对 null 恒 false，所以单独让它成立。
+   */
+  const godOn = input.godMode === true;
+  const myTurn = !spectator && !quit && !lostAll && (godOn || s.current === me) && !s.winner;
 
   const sideIncome = !spectator && !input.battleStatusInHeader ? incomeTextOf(s, me) : null;
   const noIncomeNote = sideIncome === null ? '' : incomeNoteOf(s, sideIncome);
@@ -1461,7 +1501,16 @@ function extPanelHtml(
 }
 
 function renderDetail(input: PanelInput, myTurn: boolean): string {
-  const { view, me, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
+  const { view, me: meRaw, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
+  /*
+   * 上帝模式：`me` 是 null（两边都不是我）——但 `mine` 由 `input.godMode` 让
+   * 两边都成立（见 PanelInput.godMode）。这里把 null 兜成 'A' 只是让类型成立：
+   *   · 进了 mine 分支的，'A' 只用来当下标（`s.players[me]`）和风格色；
+   *     对 God 模式来说这个下标是"占位"，不影响逻辑（pay/cost 那边才是真读数）。
+   *   · 没进 mine 分支的，用不到。
+   * 和 panelContent 里同一套处理，见那里的长注释。
+   */
+  const me: PlayerId = meRaw ?? 'A';
   const s = view.state;
   /**
    * 这一帧的视野。雾是"看不见就不说"的依据，面板也得守——
@@ -1608,7 +1657,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     const ratio = selectedUnit.hp / maxHpOf(s,selectedUnit);
     const spectator = input.spectator === true;
     const readOnly = spectator || input.commander === true;
-    const mine = !readOnly && selectedUnit.owner === me;
+    // 上帝模式（G1）：`me` 是 null（两边都不是我），但两边都能操作 → 谁的单位都算 mine
+    const mine = !readOnly && (selectedUnit.owner === me || input.godMode === true);
     // 残兵不给钱，按钮上就得写清楚——"回收 0 金"看着像程序出错
     const refund = disbandRefundOf(s, selectedUnit);
     const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
@@ -1692,7 +1742,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
      * 或者想腾出钱去升时代，撤回四成该由玩家自己拍板。规则层本来就允许
      * （只看是不是你的、船里有没有货），先前是界面拿 `mine` 一刀切掉了。
      */
-    const canDisband = !spectator && selectedUnit.owner === me && myTurn;
+    // 上帝模式两边都能操作（`me` 为 null，见 PanelInput.godMode）
+    const canDisband = !spectator && (selectedUnit.owner === me || input.godMode === true) && myTurn;
     const canBuildNow = mine && !selectedUnit.acted;
     // 建造清单只在"自己的单位"上出现：对敌方展示一份点不动的建造菜单没有意义
     const buildBlock =
@@ -1806,7 +1857,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     const under = buildingAt(s, selectedUnit.x, selectedUnit.y);
     const underCampDef = under ? utype(s, under.type) : null;
     const underCamp =
-      under && !readOnly && under.owner === me && isProducer(underCampDef) ? under : null;
+      under && !readOnly && (under.owner === me || input.godMode === true) && isProducer(underCampDef) ? under : null;
 
     // ── 真实数值 ──
     // 面板数字必须和结算同源：effectiveStats 把光环、击杀成长、威吓、
@@ -2137,7 +2188,8 @@ function rebuildButton(s: GameState, unit: Unit, site?: City): string {
 }
 
 function renderCity(input: PanelInput, myTurn: boolean): string {
-  const { view, me, selectedCityId } = input;
+  const { view, me: meRaw, selectedCityId } = input;
+  const me: PlayerId = meRaw ?? 'A';
   const s = view.state;
   const city = selectedCityId ? cityById(s, selectedCityId) : undefined;
   if (!city) return '';
@@ -2208,7 +2260,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
    */
   const spectating = input.spectator === true;
   const ordering = input.commander === true;
-  const mine = !spectating && city.owner === me;
+  const mine = !spectating && (city.owner === me || input.godMode === true);
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = city.hp / city.maxHp;
   const era = eraDef(city.era);
@@ -2720,7 +2772,8 @@ const DIRS_4: ReadonlyArray<readonly [number, number]> = [
  * 忽然造不出高级兵了。
  */
 function renderCamp(input: PanelInput, myTurn: boolean): string {
-  const { view, me, selectedCampId } = input;
+  const { view, me: meRaw, selectedCampId } = input;
+  const me: PlayerId = meRaw ?? 'A';
   const actionOpts = actionOptsOf(input);
   const s = view.state;
   const camp = selectedCampId ? s.units.find((u) => u.id === selectedCampId) : undefined;
@@ -2729,7 +2782,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
   const def = utype(s, camp.type);
   // 同城市面板：指挥官模式里军营也是"我的"，产兵列表照常显示，点下去是排进队列
   const ordering = input.commander === true;
-  const mine = input.spectator !== true && camp.owner === me;
+  const mine = input.spectator !== true && (camp.owner === me || input.godMode === true);
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = camp.hp / def.maxHp;
 

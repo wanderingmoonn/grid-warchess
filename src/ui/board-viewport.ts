@@ -39,7 +39,7 @@ export function createBoardViewport(deps: {
   resetBoardView: () => void;
   syncTopbarScroll: () => void;
   spectating: () => boolean;
-  me: () => PlayerId;
+  me: () => PlayerId | null;
   render: () => void;
 }) {
   const {

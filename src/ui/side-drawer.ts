@@ -19,7 +19,7 @@ export function createSideDrawer(deps: {
   };
   selectedUnit: (state: GameState) => Unit | undefined;
   selectedCity: (state: GameState) => City | undefined;
-  me: () => PlayerId;
+  me: () => PlayerId | null;
   myTurn: () => boolean;
   watching: () => boolean;
   godMode: () => boolean;
@@ -182,13 +182,19 @@ export function createSideDrawer(deps: {
     const readiness = compactUnit && myTurn() ? [moveAvailable ? '可移动' : '', attackAvailable ? '可攻击' : ''].filter(Boolean) : [];
     const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
       : watching() || replaying ? '全知视角 · 点棋盘查看详情'
-      : (() => {
-          const extra = showBattleStatus() ? '' : extraResourceSummary(view.state, me());
-          const resPrefix = showBattleStatus()
-            ? ''
-            : `${view.state.players[me()].gold} 金${extra ? ` · ${extra}` : ''} · `;
-          return `${resPrefix}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
-        })();
+      : godMode()
+        ? '上帝模式 · 点棋盘查看详情'
+        : (() => {
+            const seat = me();
+            // 上帝模式 / 观战位这条走不到（上面 godMode/watching 已经兜住了）——
+            // 这里 seat 只可能是真的席位。真到了 null 就退一句保守的话，别下标炸掉。
+            if (!seat) return '点棋盘查看详情';
+            const extra = showBattleStatus() ? '' : extraResourceSummary(view.state, seat);
+            const resPrefix = showBattleStatus()
+              ? ''
+              : `${view.state.players[seat].gold} 金${extra ? ` · ${extra}` : ''} · `;
+            return `${resPrefix}${citiesOf(view.state, seat).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+          })();
     drawerEl.dataset.expanded = String(drawerExpanded);
     drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
     const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');

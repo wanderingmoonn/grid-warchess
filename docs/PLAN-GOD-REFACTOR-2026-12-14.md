@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 19:15（立）。
+最近更新：2026-12-14 19:40，**G1 完成**（`me()` 上帝模式返回 null；panel 加 `godMode` 让两边都能操作）。下一步 G2。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -32,7 +32,7 @@
 | # | 阶段 | 做什么 | 怎么算做完（验收） | 状态 |
 |---|---|---|---|---|
 | **G0** | **现状盘点** | 把 75 处 `godMode` 判断分类：哪些是"能力"、哪些是"两套实现必须合并"、哪些是"必须保留的模式级语义" | 每一处 `godMode` 都有归属（能力项 / 合并项 / 保留项），写在 §2 | ✅ **完成**（见 §2；2026-12-14） |
-| **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | 未开始 |
+| **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | ✅ **完成**（2026-12-14 晚；见 §0.1） |
 | **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.noWin` / `god.freeMount` / `god.fogView` / `god.knob` / `god.aiTakeOver`；`godMode` 只保留"以开关模式开局"的门面 | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | 未开始 |
 | **G3** | **核心豁免搬进开关** | `rules.ts` 的 6 处 `godMode` 豁免、`query.ts:366`、`armor.ts:847` 改成读对应开关（`godNoWin` / `godFreeMount` / `godSeeSide` …） | rules 测试 1271 绿；上帝模式默认开关 = 旧行为的 100% 等价 | 未开始 |
 | **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | 未开始 |
@@ -43,6 +43,40 @@
 
 **依赖**：G1 → G2 → G3 → G6 串行（语义先定、开关再加、豁免再搬）；G4 可独立做；
 G5 依赖 G1（`me()` 定下来才能统一点击路径）；G7 依赖 G2。
+
+### 0.1 G1 做完了（2026-12-14 晚）
+
+**改了什么**
+
+| 文件 | 改动 |
+|---|---|
+| `src/main.ts` `me()` (≈1121) | 上帝模式分支 `return s.current` → **`return null`**；签名 `PlayerId \| null` |
+| `src/main.ts` `viewNow()` | `viewer = replay ? 'A' : me() ?? 'A'`（上帝模式 `reveal=true`，viewer 无所谓） |
+| `src/main.ts` 渲染参数（星图 viewer / visibleHeat / fieldTwo / projectBoardOverlays / 棋盘 `me`） | 占位 `me() ?? 'A'`（这些在上帝模式 early-return 或全图不走） |
+| `src/main.ts` `focus-ready` | `const side = me(); if (!side) return;`（上帝模式没有"我的可动单位"） |
+| `src/main.ts` `recordChapterClear` | `if (!seat) return;`（上帝模式不是关卡） |
+| `src/main.ts` `dropStaleSelfControl` | 用局部 `seat` 代替 `me()`（`spectating()` 已早退） |
+| `src/main.ts` 旧档预览 / 房间聊天 | `me(x) ?? 'A'` 占位（不会真炸） |
+| `src/main.ts` 指挥官段（`ownSites`…`runCommanderBatch`，24 处） | 新增 **`commanderSeat()`**（`me() ?? 'A'`，指挥官与上帝互斥，说明写在 helper 注释） |
+| `src/ui/panel.ts` | **`PanelInput.me: PlayerId \| null`**；**新增 `PanelInput.godMode?: boolean`**；`mine`（单位/城/营）、`myTurn`、`canDisband`、`underCamp` 改为 `owner === me \|\| godMode`；三个 render 函数体内 `const me: PlayerId = meRaw ?? 'A'`（占位，仅当下标/风格色） |
+| `src/ui/side-drawer.ts` | `me: () => PlayerId \| null`；caption 里上帝模式显示「上帝模式 · 点棋盘查看详情」、`!seat` 兜底 |
+| `src/ui/board-viewport.ts` / `match-report-flow.ts` | 签名 `me: () => PlayerId \| null`；战报卡 `if (!seat) return;` |
+
+**为什么 `PanelInput.godMode` 是必须的**：`me()` 变 null 后 `mine = owner === me` 在上帝模式恒 false →
+**B 方的兵点不出技能、拆不了**（之前只是碰巧：`me()` 返回 current，等于行动方）。上帝模式的能力是
+"两边都能操作"——`godMode` 让 `mine` 对任意一方成立。**不是 spectator**（观战位不能动）。
+
+**新增冒烟测试**：`上帝模式：两边都不是我，但两边都能操作（B 方英雄也能开技能）`（`424252`）。
+
+**验收**：`tsc` 干净；`test:rules` 1271 绿；`test:ui` **422 + 10** 绿；`build` 通过。
+
+**留给后续的已知残留**（不挡 G1 验收）
+
+1. **非地球棋盘（月球）的点击走子** `main.ts:4058` 的 `sel.owner === me()` 在上帝模式恒 false →
+   月球上"空手走子"不生效（地球走的是 `reach`/spectating 分支，没事）。**归 G5**（点击路径统一）。
+2. `panel.ts` 里 `aliveHere`（英雄是否在场）/ `s.players[me]` 在**产兵面板**的这些读数
+   ——上帝模式本不该出产兵面板（无金币），G2 再把 `mine` 收紧。
+3. `panelInput` 的 `spectator` **没有**加 godMode（曾试过 → 导致 `mine` 全 false，已撤回）。
 
 ---
 
