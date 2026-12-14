@@ -841,7 +841,12 @@ if (ARGS.includes('water-layers')) {
       const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
       const views = JSON.parse(json, (_, value) => value?.waterViewMap ? new Map(value.waterViewMap) : value);
       document.documentElement.dataset.motion = 'full';
-      let clock = 3000;
+      /*
+       * 时钟起点。默认 3000（大多数动效在这一刻刚好停在看得清的状态）。
+       * **验证周期性动效时用 `UI_SHOT_CLOCK` 指定几个不同时刻各抓一帧**，
+       * 否则你只能看到同一相位。例：`UI_SHOT_CLOCK=1500 npx tsx scripts/ui-shot.ts ...`
+       */
+      let clock = Number(process.env.UI_SHOT_CLOCK ?? 3000);
       const now = performance.now;
       Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
       const make = (cacheGround) => {
@@ -1625,6 +1630,24 @@ if (ARGS.includes('angled')) {
    * 拿它判断"风格对不对"是自欺欺人（修真包踩过）。
    */
   if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
+
+    /*
+     * ⚠️ **验证周期性动效时必须指定 `UI_SHOT_CLOCK`**（2026-12-14）。
+     *
+     * 正常渲染的时间是 `(performance.now() - animOrigin)/1000`，
+     * `animOrigin` 在 board 构造时就取走了——**改全局 performance.now 没用**，
+     * 截图永远停在同一个相位。
+     * 所以走 `board.paintAt(秒)` 手工重画一帧，再看。
+     */
+    const clockSec = process.env.UI_SHOT_CLOCK;
+    if (clockSec !== undefined) {
+      await evaluate(`(() => {
+        var b = window.__angledBoard;
+        window.__paintAtResult = b ? (typeof b.paintAt) : 'no-board';
+        if (b && typeof b.paintAt === 'function') b.paintAt(${Number(clockSec)} / 1000);
+      })()`);
+      await sleep(120);
+    }
 
     for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
     await sleep(400);
