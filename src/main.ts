@@ -208,7 +208,7 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godFieldHtml, godShelfHtml } from './ui/god-panel.ts';
+import { godBarHtml, godFieldHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
@@ -1433,7 +1433,12 @@ function panelInput(known?: PlayerView): PanelInput {
      * 同时省的也是这两段。
      */
     ...(state.config.godMode === true && replay === null
-      ? { godTab, godShelf: godShelfHtml(godUi()), godField: godFieldHtml(godUi()) }
+      ? {
+          godTab,
+          godShelf: godShelfHtml(godUi()),
+          godField: godFieldHtml(godUi()),
+          godWorld: godWorldHtml(godUi()),
+        }
       : {}),
   };
 }
@@ -4744,20 +4749,6 @@ function handleStarAction(act: string, el: HTMLElement): void {
 }
 
 function handleAction(act: string, el: HTMLElement): void {
-  /*
-   * 地形下拉菜单：点任何别的 god 按钮都收起它。
-   *
-   * 菜单是绝对定位浮在工具栏上的（不占排版），一直悬着会挡住底下的按钮。
-   * 只有「开合」和「选地形」自己管它的状态，其它按下一个都该让它让路。
-   * 放在最前面改状态，后面的 `render()` 会用新的状态重画。
-   */
-  if (
-    godTerrainMenuOpen &&
-    act !== 'god-terrain-toggle' &&
-    act !== 'god-terrain'
-  ) {
-    godTerrainMenuOpen = false;
-  }
   // 复盘控件先处理：它在"对局已经结束/不该能操作"的时候仍然要能按，
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
@@ -5705,20 +5696,6 @@ function handleAction(act: string, el: HTMLElement): void {
         godBrush.kind === 'terrain' && godBrush.terrain === t
           ? { kind: 'none' }
           : { kind: 'terrain', terrain: t };
-      // 从下拉菜单里选完就收起来：菜单是"挑一种"，不是"钉一个面板"
-      godTerrainMenuOpen = false;
-      render();
-      return;
-    }
-
-    /*
-     * 地形下拉菜单的开合（2026-12-14）。
-     *
-     * 地形那 12 种原来横着排一整行，现在收进一颗按钮后面。
-     * 点开＝显示 `.god-menu`（那里已经有 `hidden` 属性，这里只切状态）。
-     */
-    case 'god-terrain-toggle': {
-      godTerrainMenuOpen = !godTerrainMenuOpen;
       render();
       return;
     }
@@ -5740,7 +5717,7 @@ function handleAction(act: string, el: HTMLElement): void {
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
     case 'god-tab': {
-      const tab = el.dataset.tab === 'panel' ? 'panel' : 'shelf';
+      const tab = el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : 'shelf';
       if (godTab === tab) return;
       godTab = tab;
       render();
@@ -8613,7 +8590,6 @@ let godBrush: GodBrush = { kind: 'none' };
  */
 let godMoreOpen = false;
 /** 地形下拉菜单是否展开。和 `godMoreOpen` 同一个道理；点选完自动收起 */
-let godTerrainMenuOpen = false;
 
 /* ── 框选（2026-11-10） ────────────────────────────────────────────────
  *
@@ -8752,7 +8728,7 @@ let godPlay: 'me' | 'both' | null = 'both';
  * 进去先看到的是正常的面板（属性卡 / 战报 / 席位）；要摆兵就点「兵种货架」页签。
  * 纯界面状态，不进存档。
  */
-let godTab: 'panel' | 'shelf' = 'panel';
+let godTab: 'panel' | 'shelf' | 'world' = 'panel';
 /**
  * AI 正在替对面走那一个回合。
  *
@@ -8947,7 +8923,6 @@ function godUi() {
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
     moreOpen: godMoreOpen,
-    terrainMenuOpen: godTerrainMenuOpen,
   };
 }
 
@@ -9003,7 +8978,6 @@ function renderGodBar(): void {
     // 折叠区 / 地形菜单的开合（2026-12-14）：要点一下「更多」才展开，
     // 不进签名的话这次点击根本不会重画工具栏
     godMoreOpen ? 'm' : '-',
-    godTerrainMenuOpen ? 't' : '-',
     // 看谁的视野换一档：chip 高亮要跟着换
     state.config.god?.fogView ?? 'off',
   ].join('|');

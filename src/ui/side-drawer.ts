@@ -17,7 +17,7 @@ export function createSideDrawer(deps: {
     moveAvailable: boolean;
     attackAvailable: boolean;
     /** 上帝模式的侧栏标签页（G4，2026-12-14）：非上帝模式是 undefined */
-    godTab?: 'panel' | 'shelf';
+    godTab?: 'panel' | 'shelf' | 'world';
   };
   selectedUnit: (state: GameState) => Unit | undefined;
   selectedCity: (state: GameState) => City | undefined;
@@ -162,7 +162,8 @@ export function createSideDrawer(deps: {
     const unit = selectedUnit(view.state);
     const city = selectedCity(view.state);
     const godShelf = godMode() && godTab === 'shelf';
-    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : '战场概览';
+    const godWorld = godMode() && godTab === 'world';
+    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : godWorld ? '世界修改' : '战场概览';
     /*
      * 2026-12-14 G4：`godMode()` 不再**无条件**短路成 'god'。
      *

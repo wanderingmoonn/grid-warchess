@@ -89,7 +89,7 @@ import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tuto
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
-import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
+import { godBarHtml, godShelfHtml, godWorldHtml } from '../src/ui/god-panel.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
@@ -5801,8 +5801,8 @@ let lastDragCell: { x: number; y: number } | null = null;
 
 check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销只退一步', () => {
   // 挑一个地形笔刷：不依赖货架里有没有某个兵，也不会被"这格站着东西"挡住
-  // 2026-12-14：地形收进了下拉菜单，得先点开菜单按钮
-  click('[data-act="god-terrain-toggle"]');
+  // 2026-12-14 22:54：地形收进了侧栏「世界修改」页 → 先切页签，再点地形 chip
+  click('[data-act="god-tab"][data-tab="world"]');
   click('[data-act="god-terrain"][data-terrain="forest"]');
   // 撤销按钮也在「更多」折叠区里
   click('[data-act="god-more-toggle"]');
@@ -5888,6 +5888,9 @@ check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销�
       `撤回一次就该把 (${sx + k},${sy}) 一起退回去，说明整根拖动只压了一步`,
     );
   }
+
+  // 切回「战场概览」页——后面的用例（战报卡等）按默认页继续
+  click('[data-act="god-tab"][data-tab="panel"]');
 });
 
 check('上帝模式：单格点击照旧，拖动尾巴不会把这一下吞掉或画两遍', () => {
@@ -6269,34 +6272,36 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   }
   assert.ok(text.includes('删兵（4）'), '删兵按钮上要带数量——点之前就知道会动到几个');
   /*
-   * 测试旋钮（2026-12-14）：纬度 / 手数。
-   *
-   * 这两个是沙盒里观察天气的工具——天气全挂在纬度上，不能原地换纬度的话，
-   * 想试一张赤道图只能重开新局碰运气。所以"按钮在不在"要钉住。
-   *
-   * 但 2026-12-14 晚上它们收进了「更多」折叠区（默认收起）——
-   * 所以这里**带 `moreOpen: true` 再画一遍**才看得到。
+   * 2026-12-14 22:54 用户：工具栏太满——**地形笔刷 + 测试旋钮（纬度/手数）**
+   * 全部挪进侧栏「世界修改」页（`godWorldHtml`）。这里钉两件事：
+   *   · 工具栏里**不再有**它们（地形不再在工具栏上有菜单按钮；旋钮也不在「更多」里）；
+   *   · 「世界修改」页里有（12 种地形 chip + 纬度/手数按钮）。
    */
   assert.ok(bar.includes('data-act="god-more-toggle"'), '要有「更多」折叠按钮');
-  assert.ok(!bar.includes('god-lat-reroll'), '默认收起时旋钮不该露出来');
+  assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有测试旋钮（它在「世界修改」页）');
+  assert.ok(!bar.includes('data-act="god-terrain-toggle"'), '工具栏里不该再有地形菜单按钮（它在「世界修改」页）');
   const moreBar = godBarHtml({
     state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
     selection: { w: 3, h: 2, cells: 6, units: 4 }, running: false, round: 1, result: '',
     speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
     query: '', latitude: 0, moreOpen: true,
   });
+  assert.ok(!moreBar.includes('god-lat-reroll'), '展开「更多」也不该有测试旋钮（它在「世界修改」页）');
+  const worldHtml = godWorldHtml({
+    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
+    selection: null, running: false, round: 1, result: '',
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
+    query: '', latitude: 0,
+  });
   for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
-    assert.ok(moreBar.includes(`data-act="${act}"`), `展开之后测试旋钮缺了 ${act}`);
+    assert.ok(worldHtml.includes(`data-act="${act}"`), `「世界修改」页里缺了 ${act}`);
   }
-  const moreText = moreBar.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.ok(moreText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
-  assert.ok(moreText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
-  // 地形菜单：默认收起（.god-menu 带 hidden），点开后才有那 12 个地形。
-  // 注意：12 个地形按钮**仍在 HTML 里**，只是被 hidden 罩住——所以判的是
-  // 「菜单是关着的」，不是「按钮不存在」。
-  assert.ok(bar.includes('data-act="god-terrain-toggle"'), '要有地形下拉按钮');
-  assert.ok(/class="god-menu"[^>]*hidden/.test(bar), '地形菜单默认收起');
-  assert.ok(!/class="god-menu"[^>]*data-open/.test(bar), '没点开就不该展开');
+  const worldText = worldHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(worldText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
+  assert.ok(worldText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
+  const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
+  assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({
@@ -6827,7 +6832,7 @@ check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）�
 
   // ① 上帝模式 UI 都在：工具栏、标签页、视野三选、全图（fogView 'off'）
   assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('上帝模式'), '老档读进来仍是上帝模式（工具栏）');
-  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 2, '侧栏标签页（战场概览 / 兵种货架）仍在');
+  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 3, '侧栏标签页（战场概览 / 兵种货架 / 世界修改）仍在');
   assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '视野三选在（G7）');
   assert.equal(d.querySelectorAll('.tile.out').length, 0, "fogView 默认 'off' → 全图，没有视野外的格子");
 
@@ -7179,11 +7184,11 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
     '上帝模式的侧栏要标 data-god=true（宽度不随选中物跳）',
   );
 
-  // ① 标签页头在侧栏顶部，两个页签都在；**默认停在「战场概览」**（普通面板）
+  // ① 标签页头在侧栏顶部，三个页签都在；**默认停在「战场概览」**（普通面板）
   const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
-  assert.equal(tabs.length, 2, '侧栏顶部该有两颗标签页按钮（战场概览 / 兵种货架）');
+  assert.equal(tabs.length, 3, '侧栏顶部该有三颗标签页按钮（战场概览 / 兵种货架 / 世界修改）');
   const labels = Array.from(tabs).map((t) => (t.textContent ?? '').trim());
-  assert.deepEqual(labels, ['战场概览', '兵种货架'], '两个标签页的名字');
+  assert.deepEqual(labels, ['战场概览', '兵种货架', '世界修改'], '三个标签页的名字');
   assert.equal(d.querySelector('#side .god-shelf'), null, '默认是战场概览，不是货架');
   assert.ok(d.querySelector('#side .card-seats'), '战场概览要画出普通面板的卡片（card-seats）');
   assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
@@ -7224,6 +7229,59 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   click('[data-act="god-tab"][data-tab="shelf"]');
   click('[data-act="dock-open"][data-dock="log"]');
   assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
+});
+
+check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
+  /*
+   * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
+   * 把地形（原来工具栏「笔刷」组里的下拉菜单）+ 纬度/手数（原来「更多」折叠区「测试」组）
+   * 全收进来。工具栏里不再有它们。
+   */
+  const st = godArena(424259);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
+
+  // ① 三个标签页：战场概览 / 兵种货架 / 世界修改
+  const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
+  assert.deepEqual(
+    Array.from(tabs).map((t) => (t.textContent ?? '').trim()),
+    ['战场概览', '兵种货架', '世界修改'],
+    '三颗标签页',
+  );
+
+  // ② 工具栏里已经没有了（地形菜单按钮 / 旋钮）
+  const bar = d.querySelector('#commander')?.innerHTML ?? '';
+  assert.ok(!bar.includes('god-terrain-toggle'), '工具栏里不该再有地形菜单按钮');
+  assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有纬度旋钮');
+
+  // ③ 点「世界修改」：地形 chip 与 纬度/手数 都在
+  click('[data-act="god-tab"][data-tab="world"]');
+  const side = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(side.includes('世界修改') || d.querySelector('#side .god-world-tab'), '切到世界修改页');
+  assert.ok(d.querySelector('#side [data-act="god-terrain"][data-terrain="forest"]'), '地形 chip 在');
+  assert.ok(d.querySelector('#side [data-act="god-lat-reroll"]'), '「换一条纬度」在');
+  for (const delta of ['-10', '-1', '1', '10']) {
+    assert.ok(
+      d.querySelector(`#side [data-act="god-turn-set"][data-turn="${delta}"]`),
+      `手数 ±${delta} 在`,
+    );
+  }
+
+  // ④ 点一种地形 → 变成地形笔刷（工具栏「笔刷」组里出现当前地形 chip）
+  click('#side [data-act="god-terrain"][data-terrain="forest"]');
+  assert.ok(
+    d.querySelector('#commander [data-act="god-tab"][data-tab="world"]'),
+    '选了地形之后，工具栏「笔刷」组里有当前地形 chip（点它回到世界修改页）',
+  );
+  assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('森林'), 'chip 上写着地形名');
+
+  // ⑤ 点手数 +1 → state.turn 变了
+  const beforeTurn = saved().turn;
+  click('#side [data-act="god-turn-set"][data-turn="1"]');
+  assert.equal(saved().turn, beforeTurn + 1, '手数 +1 生效');
 });
 
 check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {

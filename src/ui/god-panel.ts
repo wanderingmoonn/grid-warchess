@@ -125,12 +125,6 @@ export interface GodUi {
    * 所以开合状态记在 main 那边（`godMoreOpen`），渲染时按它加回去。
    */
   moreOpen?: boolean;
-  /**
-   * 地形下拉菜单是否展开。
-   *
-   * 和 `moreOpen` 同一个道理：整块重建会把它关上。只在用户点开的时候为真。
-   */
-  terrainMenuOpen?: boolean;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -150,37 +144,6 @@ function speedRow(ui: GodUi): string {
   return `<div class="god-group">
       <span class="god-label">速度</span>
       <div class="chip-row">${chips}</div>
-    </div>`;
-}
-
-/**
- * 测试旋钮：纬度 / 手数。
- *
- * 2026-12-14：这两项都**不是**摆兵摆城，它们是"让天气换个前提再看一遍"。
- * 单独一组、放在最底下，因为它们是调试用的，不该抢笔刷的位置。
- *
- * 为什么纬度给一颗「重掷」而不是数字输入框：
- * 纬度是从种子散列出来的，玩家心里想的是"我要一张赤道图"，
- * 不是"我要北纬 0.000 度"。点一下换一个种子＝换一条气候带，
- * 而且顺手保证"这张图在存档里是可复现的"（种子还在，回放照旧）。
- */
-function knobRow(ui: GodUi): string {
-  const lat = Math.round(ui.latitude);
-  const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
-  return `<div class="god-group god-knobs">
-      <span class="god-label">测试</span>
-      <div class="chip-row">
-        <span class="hint" title="纬度由种子决定，管气温、年温差与地转偏向力">${escapeHtml(where)}</span>
-        <button class="btn btn-sm" data-act="god-lat-reroll" title="随机换一条纬度（换种子，整张图的气候带跟着变）">换一条纬度</button>
-        <button class="btn btn-sm" data-act="god-lat-set" data-lat="0" title="调到赤道：全年最热，几乎没有冬天">赤道</button>
-        <button class="btn btn-sm" data-act="god-lat-set" data-lat="30" title="调到北纬 30°：亚热带">N30</button>
-        <button class="btn btn-sm" data-act="god-lat-set" data-lat="60" title="调到北纬 60°：冬天最狠">N60</button>
-        <span class="hint">手数 ${ui.state.turn}</span>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-10" title="往回拨 10 手（天气场会重新跑一遍）">−10</button>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-1" title="往回拨 1 手">−1</button>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="1" title="往前拨 1 手">+1</button>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="10" title="往前拨 10 手">+10</button>
-      </div>
     </div>`;
 }
 
@@ -235,22 +198,15 @@ export function godBarHtml(ui: GodUi): string {
       .join('');
 
   /*
-   * 地形笔刷：**下拉菜单**（2026-12-14 用户要求）。
+   * 地形笔刷（2026-12-14 22:54 用户）：从工具栏挪进侧栏「世界修改」页。
    *
-   * 原来是 12 颗 chip 横着排一排——占掉整整一行，而你一次只会用其中一种。
-   * 改成"一颗按钮显示当前地形，点开选"之后，收起状态只占一格。
-   *
-   * 展开的那块摆在按钮下方、用绝对定位（`.god-menu`），不参与工具栏的
-   * 纵向排版——展开收起时上面那些按钮不会跟着跳。
+   * 下面只留一颗**当前地形**的指示 chip（有地形笔刷时才有）——点它跳去「世界修改」。
+   * 地形列表本身在那边（`godWorldHtml`）。
    */
-  const terrainList = paintTerrainsFor(s);
   const curTerrain = ui.brush.kind === 'terrain' ? ui.brush.terrain : null;
-  const terrainMenu = terrainList
-    .map(
-      (t) =>
-        `<button class="god-menu-item${curTerrain === t ? ' active' : ''}" data-act="god-terrain" data-terrain="${t}">${terrainNameOf(t)}</button>`,
-    )
-    .join('');
+  const terrainChip = curTerrain
+    ? chip(true, 'god-tab', `地形：${terrainNameOf(curTerrain)}`, 'data-tab="world" title="在「世界修改」页里换地形"')
+    : '';
 
   /*
    * 折叠区（默认收起）：速度 / 接管到全灭 / 撤回 / 上传 / 测试旋钮。
@@ -263,13 +219,6 @@ export function godBarHtml(ui: GodUi): string {
    * 所以这里用 `ui.foldOpen` 把它记在 main 那边（和 panel 的 openFolds 一个套路），
    * 否则重绘一次就把用户展开的那块又收回去了。
    */
-  const terrainMenuBtn = `<div class="god-menu-wrap">
-      <button class="btn btn-sm god-menu-btn" data-act="god-terrain-toggle" title="地形笔刷：点开挑一种，再点棋盘刷下去">${
-        curTerrain ? terrainNameOf(curTerrain) : '刷地形'
-      }</button>
-      <div class="god-menu"${ui.terrainMenuOpen === true ? '' : ' hidden'}>${terrainMenu}</div>
-    </div>`;
-
   const moreOpen = ui.moreOpen === true;
   const moreRow = `<div class="god-group god-more-wrap">
       <span class="god-label">更多</span>
@@ -277,7 +226,7 @@ export function godBarHtml(ui: GodUi): string {
         <button class="btn btn-sm god-more-btn" data-act="god-more-toggle" aria-expanded="${moreOpen}">${
           moreOpen ? '收起 ▲' : '展开 ▼'
         }</button>
-        <span class="hint">速度 · 接管全灭 · 撤回 · 上传 · 测试旋钮</span>
+        <span class="hint">速度 · 接管全灭 · 撤回 · 上传</span>
       </div>
       ${
         moreOpen
@@ -290,7 +239,6 @@ export function godBarHtml(ui: GodUi): string {
                    <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
                  </div>
                </div>
-               ${knobRow(ui)}
              </div>`
           : ''
       }
@@ -353,7 +301,7 @@ export function godBarHtml(ui: GodUi): string {
         )}
         ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
         ${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}
-        ${terrainMenuBtn}
+        ${terrainChip}
       </div>
     </div>
     ${eraChips}
@@ -525,11 +473,6 @@ export function godShelfHtml(ui: GodUi): string {
        </div>`
     : `<div class="card">
          <div class="card-title">兵种货架</div>
-         <div class="hint">${
-           ui.play === null
-             ? '点一个兵种当笔刷，再点棋盘落子；点同一个兵种可以取消。'
-             : '点兵种当笔刷＝接着摆放；再点一次同一个兵种放下笔刷，就能直接用棋盘走子。'
-         }</div>
          ${packRow(shelfDefs, ui.pack, 'god-pack')}
          ${eraChipRow(shelfDefs, ui.era, 'god-era')}
          ${godSearchBox(ui.query, pool.length, shelfDefs.length)}
@@ -564,5 +507,55 @@ export function godFieldHtml(ui: GodUi): string {
       <div class="card-title">场上</div>
       ${side('A')}
       ${side('B')}
+    </div>`;
+}
+
+/**
+ * 「世界修改」页（2026-12-14 22:54 用户）：**地形笔刷** + **测试旋钮**（纬度 / 手数）。
+ *
+ * 用户："上帝模式上面的面板还是太多东西了…… 在右侧卡片里面的战场概览、兵种货架
+ * 之外加一个标签页「世界修改」，把那些地形修改的东西全部丢这里，还有什么修改纬度
+ * 之类的东西也丢这里。"
+ *
+ * 这两样原来都在顶部工具栏（地形是「笔刷」组里的下拉菜单、纬度/手数是「更多」折叠区
+ * 里的一组），都是"偶尔才用一次"的：摆兵走子才是天天点的。挪进侧栏第三页之后
+ * 工具栏只剩 阵营 / 视野 / 笔刷 / 交给 AI / 更多。
+ *
+ * 地形沿用原来那套 `god-terrain`（点一种地形当笔刷，再点一次同一种放下）。
+ */
+export function godWorldHtml(ui: GodUi): string {
+  const s = ui.state;
+  const curTerrain = ui.brush.kind === 'terrain' ? ui.brush.terrain : null;
+  const terrains = paintTerrainsFor(s)
+    .map((t) => chip(curTerrain === t, 'god-terrain', terrainNameOf(t), `data-terrain="${t}"`))
+    .join('');
+
+  const lat = Math.round(ui.latitude);
+  const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
+
+  return `
+    <div class="card">
+      <div class="card-title">地形</div>
+      <div class="hint">点一种地形当笔刷，再点棋盘（按住拖过去能连着刷一片）。再点一次同一种放下笔刷。</div>
+      <div class="chip-row god-world-terrains">${terrains}</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">纬度 · 手数</div>
+      <div class="hint">纬度由种子决定，管气温、年温差与地转偏向力。换一条纬度＝换种子（这张图仍然可复现）。</div>
+      <div class="chip-row">
+        <span class="hint" title="纬度由种子决定，管气温、年温差与地转偏向力">${escapeHtml(where)}</span>
+        <button class="btn btn-sm" data-act="god-lat-reroll" title="随机换一条纬度（换种子，整张图的气候带跟着变）">换一条纬度</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="0" title="调到赤道：全年最热，几乎没有冬天">赤道</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="30" title="调到北纬 30°：亚热带">N30</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="60" title="调到北纬 60°：冬天最狠">N60</button>
+      </div>
+      <div class="chip-row" style="margin-top:8px">
+        <span class="hint">手数 ${s.turn}</span>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-10" title="往回拨 10 手（天气场会重新跑一遍）">−10</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-1" title="往回拨 1 手">−1</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="1" title="往前拨 1 手">+1</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="10" title="往前拨 10 手">+10</button>
+      </div>
     </div>`;
 }

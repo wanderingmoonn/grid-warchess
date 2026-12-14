@@ -1101,53 +1101,6 @@
   flex-wrap: wrap;
 }
 
-/* ── 地形下拉菜单（2026-12-14）────────────────────────────────────────
- *
- * 原来是 12 颗 chip 横着排一排，占掉整整一行。现在收成一颗按钮，
- * 点开才出列表。`.god-menu-wrap` 撑定位上下文，`.god-menu` 绝对定位到按钮
- * 下方——不参与工具栏排版，展开收起时上面的按钮不会跟着跳。
- */
-.god-menu-wrap {
-  position: relative;
-  display: inline-flex;
-}
-.god-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 30;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(72px, 1fr));
-  gap: 2px;
-  padding: 6px;
-  background: var(--bg-2, #1d2433);
-  border: 1px solid var(--line, #3d4d6e);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-}
-.god-menu[hidden] {
-  display: none;
-}
-.god-menu-item {
-  padding: 5px 8px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.god-menu-item:hover {
-  background: var(--bg-3, #263149);
-  color: var(--text);
-}
-.god-menu-item.active {
-  border-color: var(--accent, #6ea8fe);
-  color: var(--accent, #6ea8fe);
-}
-
 /* 「更多」折叠区：默认收起，展开后在工具栏里再长出一截。
  *
  * 外层保持 `.god-group` 的横向排布（「更多」标签 + 展开按钮 一行），
@@ -1200,12 +1153,12 @@
 }
 
 /*
- * 上帝模式的侧栏标签页（2026-12-14 G4）：战场概览 / 兵种货架。
- * 就是一张横排两格的小卡，贴着侧栏最上面；按钮沿用 .chip 的样子。
+ * 上帝模式的侧栏标签页（2026-12-14 G4）：战场概览 / 兵种货架 / 世界修改。
+ * 就是一张横排三格的小卡，贴着侧栏最上面；按钮沿用 .chip 的样子。
  */
 .god-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   padding: 6px;
 }
@@ -1219,6 +1172,25 @@
    这里只当容器用，不额外加边框/间距，免得套出两层卡片 */
 .god-shelf-tab {
   display: contents;
+}
+
+/* 「世界修改」页外面包的壳（panelContent 的 god-world 卡）——同 .god-shelf-tab */
+.god-world-tab {
+  display: contents;
+}
+
+/* 地形那十来颗 chip 在 368px 侧栏里折行：定成固定列宽，看起来像个网格而不是一堆长短不一的药丸 */
+.god-world-terrains {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+}
+.god-world-terrains .chip {
+  width: 100%;
+  padding: 5px 6px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* 货架会长到六十多个兵种，给个上限自己滚，别把下面"场上"那张卡顶出屏幕 */

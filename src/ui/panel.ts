@@ -327,10 +327,11 @@ export interface PanelInput {
    * 上帝模式（2026-12-14 G4）：侧栏顶部的标签页当前停在哪个。
    *
    * 只有上帝模式传（非上帝模式是 `undefined`，侧栏没有标签页）。
-   *   · `'shelf'` = 兵种货架（上帝模式默认：摆兵是这个模式的主活）；
-   *   · `'panel'` = 战场概览（普通面板的卡片）。
+   *   · `'panel'` = 战场概览（普通面板的卡片，默认页）；
+   *   · `'shelf'` = 兵种货架；
+   *   · `'world'` = 世界修改（地形笔刷 + 纬度/手数，2026-12-14 22:54 用户加的第三页）。
    */
-  godTab?: 'panel' | 'shelf';
+  godTab?: 'panel' | 'shelf' | 'world';
   /**
    * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
    *
@@ -344,6 +345,12 @@ export interface PanelInput {
    * 2026-12-14 G4 收尾从货架里拆出来的：兵数/城数 + 撤走部队。货架页只放货架。
    */
   godField?: string;
+  /**
+   * 「世界修改」页的 HTML（`godWorldHtml(godUi())`）——只在 `godTab === 'world'` 时用。
+   *
+   * 2026-12-14 22:54 用户：地形笔刷 / 纬度手数从顶部工具栏收进这里。
+   */
+  godWorld?: string;
 }
 
 export interface PanelReport {
@@ -1103,23 +1110,26 @@ function panelContent(input: PanelInput): PanelCard[] {
     </div>` },
   ];
   /*
-   * 上帝模式（2026-12-14 G4）：侧栏 = 标签页（战场概览 / 兵种货架）+ 当前页的内容。
+   * 上帝模式（2026-12-14 G4）：侧栏 = 标签页（战场概览 / 兵种货架 / 世界修改）+ 当前页的内容。
    *
    *   · `godTab === 'shelf'` → 只画货架那一张卡（`godShelf` 是 main 传进来的
    *     完整片段；外面包一层 `<div class="god-shelf-tab">` 是因为货架片段有多个
    *     顶层元素，而 `renderPanel` 认"一张卡一个根节点"）；
+   *   · `godTab === 'world'` → 「世界修改」页（`godWorld`：地形笔刷 + 纬度/手数，
+   *     2026-12-14 22:54 用户从顶部工具栏收进来的）；
    *   · 否则（`'panel'`/未传）→ 就是上面那批普通卡片（战场概览）。
    *
-   * 标签页头永远在最上面。**footer 卡（结束回合 / dock 三按钮）两种页都要**：
+   * 标签页头永远在最上面。**footer 卡（结束回合 / dock 三按钮）各页都要**：
    * renderPanel 会把它摘到 `#footer-main` 单独画，所以它在 `cards` 里必须保留——
    * 下面返回的是 `[tabRow, ...其余]`，footer 仍混在其中。
    */
   if (input.godTab === undefined) return cards;
+  const tab = (key: 'panel' | 'shelf' | 'world', label: string) =>
+    `<button type="button" role="tab" class="chip${input.godTab === key ? ' active' : ''}" aria-selected="${input.godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
   const tabRow: PanelCard = {
     key: 'god-tabs',
     html: `<div class="card god-tabs" role="tablist" aria-label="上帝模式侧栏">
-      <button type="button" role="tab" class="chip${input.godTab === 'panel' ? ' active' : ''}" aria-selected="${input.godTab === 'panel'}" data-act="god-tab" data-tab="panel">战场概览</button>
-      <button type="button" role="tab" class="chip${input.godTab === 'shelf' ? ' active' : ''}" aria-selected="${input.godTab === 'shelf'}" data-act="god-tab" data-tab="shelf">兵种货架</button>
+      ${tab('panel', '战场概览')}${tab('shelf', '兵种货架')}${tab('world', '世界修改')}
     </div>`,
   };
   if (input.godTab === 'shelf') {
@@ -1127,6 +1137,14 @@ function panelContent(input: PanelInput): PanelCard[] {
     return [
       tabRow,
       { key: 'god-shelf', html: `<div class="god-shelf-tab">${input.godShelf ?? ''}</div>` },
+      ...(footer ? [footer] : []),
+    ];
+  }
+  if (input.godTab === 'world') {
+    const footer = cards.find((c) => c.key === 'footer');
+    return [
+      tabRow,
+      { key: 'god-world', html: `<div class="god-world-tab">${input.godWorld ?? ''}</div>` },
       ...(footer ? [footer] : []),
     ];
   }
