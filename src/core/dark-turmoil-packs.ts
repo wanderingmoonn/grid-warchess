@@ -238,7 +238,6 @@ const EMPEROR_DEF: UnitTypeDef = {
   abilities: [
     'swift-aging',
     'emperor-cycle',
-    'shadow-erosion',
     'blood-clot',
     'soul-hook',
     'shadow-spawn',
@@ -565,35 +564,51 @@ const PACK_ABILITIES = new Map<string, AbilityDef>();
  * （2026-12-01 从一张独立的表搬过来）。
  * **没有这个 trait = 0** —— 大部分兵没有暗蚀，不用逐个写 0。
  */
-function erosionOf(u: Unit, state: GameState): number {
-  return Number(state.unitTypes[u.type]?.traits?.['dark-turmoil:erosion'] ?? 0);
+export function erosionOf(u: Unit, state: GameState): number {
+  /*
+   * ── 两个来源，按顺序问（2026-12-14）──────────────────────────
+   *
+   * `state.unitTypes` 是**本局的兵种表**，但它只收"玩家能造的兵 +
+   * 关卡摆上去的兵"。召唤出来的影主（`shadow-lord`）不在里面——
+   * `api.spawn` 只 push 进 `s.units`，不往兵种表里补。
+   *
+   * 于是只看 `state.unitTypes` 的话，"召唤出来的影主没有暗蚀"，
+   * 而它明明是这张表里暗蚀最高的几个之一。**这是原有 bug**，
+   * 不是这次改动引入的（搬过来之前 `erosionOf` 就是同一句）。
+   *
+   * 兜底用本包的 `units` 定义：这是**静态数据**，不随局变。
+   * 先问本局表（尊重关卡/自定义的覆盖），问不到再退回定义表。
+   */
+  const live = state.unitTypes[u.type]?.traits?.['dark-turmoil:erosion'];
+  if (live !== undefined) return Number(live);
+  return Number(OWN_UNITS.get(u.type)?.traits?.['dark-turmoil:erosion'] ?? 0);
 }
 
 /**
- * 「暗蚀」：和修真的真元走同一条路——在护甲结算之后的 `trueDamage` 阶段加一段伤害。
+ * 本包的兵种定义索引（id → 定义）。
  *
- * 为什么不做成新字段：伤害管线已经有这个阶段，真元、天气的真伤都挂在这里；
- * 再开一条"无视护甲的额外伤害"只会让"到底谁先算"变成一团。
+ * 用途只有一处：`erosionOf` 在"这个兵不在本局 unitTypes 里"时兜底。
+ * 建在模块级而不是每次查 `DARK_TURMOIL.units`，是因为那个对象在下面才定义
+ * （此处引用会撞 TDZ）。
  */
-const EROSION_ABILITY: AbilityDef = {
-  id: 'shadow-erosion',
-  name: '暗蚀',
-  summary: '每次攻击附带一段无视护甲的暗蚀伤害。',
-  valueLabel: (def) => `${Number(def.traits?.['dark-turmoil:erosion'] ?? 0)} 点`,
-  group: 'attack',
-  hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.trueDamage,
-        apply: (c) => {
-          if (c.side !== 'attacker') return;
-          const amt = erosionOf(c.self, c.state);
-          if (amt > 0) c.damage += amt;
-        },
-      },
-    ],
-  },
-};
+const OWN_UNITS = new Map<string, UnitTypeDef>();
+
+/*
+ * ── 「暗蚀」原来是这里的一条能力（2026-12-14 删掉）──────────────
+ *
+ * 它以前长这样：`AbilityDef` + `DAMAGE_STAGE.trueDamage` 钩子，
+ * 然后 8 个兵种的 `abilities` 里都写一遍 `'shadow-erosion'`。
+ *
+ * 但数值本来就是 `traits['dark-turmoil:erosion']`（2026-12-01 就搬过去了），
+ * 也就是说**它一直是一项属性，只是披着能力的外衣**——和修真真元一模一样的毛病。
+ *
+ * 现在改成扩展级的 `extraTrueDamage`（见 `DARK_TURMOIL.hooks`）：
+ * 不再占能力槽，规则书不再"数值印一列、能力又印一条"，
+ * 自定义兵种也不会被问"要不要带暗蚀"。
+ *
+ * **比真元那次简单得多**：暗蚀是兵种自带的固定值，不随境界涨、
+ * 也没有光环加成，所以直接读 traits 就是最终值，不用「基础值 + 修正」两段式。
+ */
 
 /**
  * 「暗影侵蚀」：击杀的单位原地变成蚀影。
@@ -757,7 +772,7 @@ const SHADOW_BEAST_DEF: UnitTypeDef = {
    * 现在影系三兵人人都有侵蚀，但**只有影主能生出暗影**——
    * 之前"暗影生蚀影、蚀影又生暗影"把血系"自己繁殖"的特点抢走了。
    */
-  abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-3' ],
+  abilities: ['shadow-possess', 'dull-wit', 'decay-3' ],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 8, 'dark-turmoil:shadow': 4 },
 };
@@ -793,7 +808,7 @@ const SHADE_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'shade-spread',
-  abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-4' ],
+  abilities: ['shadow-possess', 'dull-wit', 'decay-4' ],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 4, 'dark-turmoil:shadow': 2 },
 };
@@ -825,7 +840,7 @@ const SHADOW_LORD_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'shadow-lord-kite',
   // 影主也带「暗影侵蚀」：它自己打死的也要站起来
-  abilities: ['shadow-erosion', 'shadow-spawn', 'shadow-possess', 'dull-wit'],
+  abilities: ['shadow-spawn', 'shadow-possess', 'dull-wit'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 15, 'dark-turmoil:shadow': 8 },
 };
@@ -1528,7 +1543,7 @@ const FLESH_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'flesh-away-core',
-  abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-erosion', 'dull-wit', 'decay-5' ],
+  abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'dull-wit', 'decay-5' ],
   traits: { 'dark-turmoil:erosion': 5, 'dark-turmoil:shadow': 1 },
 };
 
@@ -1551,7 +1566,7 @@ const BLOOD_CORE_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'blood-core-deep',
-  abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'blood-grow', 'shadow-erosion', 'dull-wit'],
+  abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'blood-grow', 'dull-wit'],
   traits: { 'dark-turmoil:erosion': 12, 'dark-turmoil:shadow': 4 },
 };
 
@@ -2392,7 +2407,7 @@ const BLACK_LOCUST_DEF: UnitTypeDef = {
   // 半径 0 = 只有脚下那一格算暗影领域
   aiAutonomy: 1,
   aiProfile: 'locust-swarm',
-  abilities: ['shadow-erosion', 'blood-siphon', 'locust-breed', 'locust-cocoon', 'dull-wit'],
+  abilities: ['blood-siphon', 'locust-breed', 'locust-cocoon', 'dull-wit'],
   traits: { 'dark-turmoil:erosion': 3, 'dark-turmoil:shadow': 0 },
 };
 
@@ -2414,7 +2429,7 @@ const BLACK_COCOON_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'cocoon-nearest',
-  abilities: ['shadow-erosion', 'blood-siphon', 'cocoon-ascend', 'dull-wit'],
+  abilities: ['blood-siphon', 'cocoon-ascend', 'dull-wit'],
   traits: { 'dark-turmoil:erosion': 8, 'dark-turmoil:shadow': 6 },
 };
 
@@ -2438,7 +2453,7 @@ const UNNAMABLE_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'unnamable-stalk',
   // 2026-11-19：它自己也是"黑暗的产物"，所以自己也带「黑暗之源」
-  abilities: ['shadow-erosion', 'unnamable-formless', 'shadow-breath', 'dull-wit', 'dark-source'],
+  abilities: ['unnamable-formless', 'shadow-breath', 'dull-wit', 'dark-source'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 10, 'dark-turmoil:shadow': 6 },
 };
@@ -3550,7 +3565,6 @@ const OFFSPRING_DEF: UnitTypeDef = {
     'heir-withdraw',
     'scorn-city',
     'heir-summon-offspring',
-    'shadow-erosion',
   ],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 20, 'dark-turmoil:shadow': 1 },
@@ -3867,7 +3881,7 @@ const MORTAL_IMMORTAL_DEF: UnitTypeDef = {
   aiAutonomy: 0.6,
   aiProfile: 'mortal-immortal-harvest',
   // 2026-11-19 作者给的一套：飞、跳、化血、暗影侵蚀、断传承、痴愚
-  abilities: ['swift-aging', 'shadow-erosion', 'blood-clot', 'shadow-possess', 'break-lineage', 'dull-wit'],
+  abilities: ['swift-aging', 'blood-clot', 'shadow-possess', 'break-lineage', 'dull-wit'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 50, 'dark-turmoil:shadow': 3 },
 };
@@ -5185,7 +5199,6 @@ const BONE_UNNAMED_AI: UnitAiProfile = {
  * 本包的面板只印自己的词条，本地表够用。
  */
 for (const a of [
-  EROSION_ABILITY,
   SHADOW_POSSESS,
   SHADOW_SPAWN,
   BLOOD_CLOT,
@@ -8079,7 +8092,6 @@ export const DARK_TURMOIL: Expansion = {
     MORTAL_IMMORTAL_DEF,
   ],
   abilities: [
-    EROSION_ABILITY,
     SHADOW_POSSESS,
     SHADOW_SPAWN,
     BLOOD_CLOT,
@@ -8151,6 +8163,35 @@ export const DARK_TURMOIL: Expansion = {
     EMPEROR_CYCLE_AI,
   ],
   hooks: {
+    /**
+     * 暗蚀：在真实伤害层加一段（2026-12-14 从能力改成扩展钩子）。
+     *
+     * ── 为什么搬 ────────────────────────────────────────────────
+     *
+     * 数值早就在 `traits['dark-turmoil:erosion']` 上了，但挂载方式是
+     * `AbilityDef` + 9 个兵种的 `abilities` 里各写一遍 `'shadow-erosion'`。
+     * 结果是：规则书里"暗蚀"数值印一列、能力又印一条；
+     * 自定义兵种会被问"要不要带暗蚀"——而它本来就是兵种自带的属性。
+     *
+     * 修真真元那次（2026-12-14）刚把同一个毛病改掉，这里跟着改。
+     *
+     * ── 比真元简单在哪 ──────────────────────────────────────────
+     *
+     * 真元要「基础值 + 境界修正 + 光环」三段，因为它随境界涨、还有法器加成。
+     * 暗蚀是**兵种自带的固定值**，没有增减，所以直接读 traits 就是最终值。
+     * 一条 `Number(traits[...] ?? 0)` 就够了，不需要中间那层。
+     *
+     * ── 攻城不加 ────────────────────────────────────────────────
+     *
+     * 和真元一致：攻城的 `defender` 是城市的壳，不在兵种表里。
+     * 原来那条能力也没写 `againstCity`，所以攻城时本来就不生效——原样保留，
+     * 别顺手改了一个平衡。
+     */
+    extraTrueDamage: (c) => {
+      if (!c.state.unitTypes[c.defender.type]) return c.damage;
+      const amt = erosionOf(c.attacker, c.state);
+      return amt > 0 ? c.damage + amt : c.damage;
+    },
     onTurnStart: ({ state, player, api }) => {
       // 寿元那一套已经搬进「加速衰老」词条（面板上看得见）；这里只剩读碑到期的清算
       tickDoomed(state, api);
@@ -8292,6 +8333,24 @@ export const DARK_TURMOIL: Expansion = {
      * 仿修真那册写「真元 ×1.5（33 点）」的口径：**数字写出来，别只写能力名**。
      * 暗蚀是这里的"真元"，只写"有暗蚀"玩家根本算不出伤害。
      */
+    /**
+     * 属性网格里的「暗蚀」格（2026-12-14）。
+     *
+     * 和修真真元同一个位置、同一个理由：它是一项**属性**（兵种自带、有数值、
+     * 直接决定这一下多打多少），就该和生命、攻击/护甲排在一起，
+     * 而不是埋在下面十几行说明里。
+     *
+     * 原来这个数是由「暗蚀」那条能力的 `valueLabel` 印在说明区的。
+     * 能力删掉之后必须在这里补上——**不然玩家算不出伤害**，
+     * 这个包的面板注释自己就写着"只写'有暗蚀'玩家根本算不出伤害"。
+     *
+     * 没有暗蚀的兵（traits 里没这个键）不印：这个包几十个兵里只有 15 个有，
+     * 给其余每个都印一格 0 会把有用的那格淹掉。
+     */
+    getUnitStatCells: ({ state, unit }) => {
+      const amt = erosionOf(unit, state);
+      return amt > 0 ? [{ label: '暗蚀', value: `${amt} 点` }] : [];
+    },
     getUnitPanelLines: ({ state, unit }) => {
       const def = state.unitTypes[unit.type];
       const lines: string[] = [];
@@ -8356,6 +8415,15 @@ export const DARK_TURMOIL: Expansion = {
     },
   },
 };
+
+/*
+ * 填 `OWN_UNITS`（`erosionOf` 的兜底表）。
+ *
+ * 放在 `DARK_TURMOIL` 定义**之后**：上面那个 `const OWN_UNITS` 必须先存在
+ * （`erosionOf` 引用它时要已初始化），而这里要读 `DARK_TURMOIL.units`，
+ * 只能等它建完。两边的顺序由这两条依赖决定，别调换。
+ */
+for (const def of DARK_TURMOIL.units ?? []) OWN_UNITS.set(def.id, def);
 
 /* ══════════════════════════════════════════════════════════════════
  * 六、暗影领域（2026-11-18）

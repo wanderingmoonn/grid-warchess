@@ -884,6 +884,19 @@ export interface ExpansionHooks {
      * 核心不认识 `key` 的含义，只负责"查表取最大"。
      */
     auraPct: (key: keyof AuraSpec) => number;
+    /**
+     * 跑一遍「兵种基础值 + 能力修正」那套（`ability-registry` 的
+     * `applyBaseStatModifiers`）。魔抗要用它——圣剑觉醒这类能力会往上叠值。
+     *
+     * 同上，也是**递进来**而不是让扩展自己 import：`ability-registry`
+     * 顶层的 for 遍历注册表，扩展在自己文件里 import 它就成环。
+     */
+    baseStat: (
+      def: UnitTypeDef,
+      unit: Unit,
+      key: 'extraResist',
+      value: number,
+    ) => number;
   }) => Array<{ label: string; value: string }>;
 
   /**

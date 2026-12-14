@@ -2,9 +2,9 @@
 
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { skillsOf } from '../query.ts';
-import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank, getMaxHp, EXP_GROWTH_BLOOD } from './progression.ts';
-import { isCultivatorUnit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType, isSpirit } from './identity.ts';
-import { drillDigestCap, drillStockCap, drillConvOf, getDrill, DRILL_CONV_BLOOD, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
+import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank, getMaxHp } from './progression.ts';
+import { isCultivatorUnit, isSwordCultivatorType, isBodyCultivatorType, isSpirit } from './identity.ts';
+import { drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
@@ -30,13 +30,6 @@ import {
 import { sweepReachForRank } from './skills/index.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts';
 import { bodyWardPct, BODY_WARD_LABEL } from './abilities/body-ward.ts';
-import {
-  bloodRiteRadiusForRank,
-  bloodRiteExpMul,
-  BLOOD_RITE_RADIUS_STEP,
-  BLOOD_RITE_ALLY_EXP_MUL,
-  BLOOD_RITE_LIFESPAN_COST,
-} from './skills/index.ts';
 
 // 原来在扩展里它是匿名的箭头函数，现在给它起个正式名字
 //
@@ -175,18 +168,16 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
 		const q = qiAt(state, unit.x, unit.y);
 		const ex = previewExchange(state, unit);
 		const tail =
-			ex.delta > 0
-				? `每回合吸 ${ex.delta}`
-				: ex.delta < 0
-					? `灵气贫瘠，每回合漏 ${-ex.delta}`
-					: '不吸也不漏';
+			ex.delta >= 0
+				? `+ ${ex.delta}`
+				: `- ${-ex.delta}`;
 		lines.push(`脚下灵气：${Math.round(q)} / ${QI_MAX}（${tail}）`);
 	}
 	{
 		const slots = spellSlotsOf(unit);
 		const known = knownSpells(unit).length;
 		if (slots > 0 || known > 0) {
-			lines.push(`法术位：${known} / ${slots}（境界 ${Math.floor(rank / 2)}）`);
+			lines.push(`法术位：${known} / ${slots}`);
 		}
 		// 阵营的研发额度：只有开了藏经阁（或已研发过）才印，否则每张修士卡都多一行 0/0
 		const researchCap = researchCapOf(state, unit.owner);
@@ -239,19 +230,6 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
       `体修：境界攻击 ×${BODY_ATK_MUL}（+${realmAtkFor(unit)}）· ` +
         `真元 ×${BODY_TRUE_DAMAGE_MUL}（${trueDamageOf(unit)} 点）· ` +
         `移动 ×${BODY_MOVE_MUL}（+${moveModifier(unit)}）· 射程 ×${BODY_RANGE_MUL}（+${RangeModifier(unit)}）`,
-    );
-  }
-
-  if (isBloodCultivatorType(unit.type)) {
-    const r = getRank(unit);
-    lines.push(
-      `血祭：半径 ${bloodRiteRadiusForRank(r)} 格（每 ${BLOOD_RITE_RADIUS_STEP} 级 +1），` +
-        `每点伤害折 ${Math.round(bloodRiteExpMul(r) * 100)}% 修为（境界越高越低），` +
-        `友军伤害只算 ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}%`,
-    );
-    lines.push(
-      `血祭代价：每次 −${BLOOD_RITE_LIFESPAN_COST} 年寿元；` +
-        `打坐每回合只 +${EXP_GROWTH_BLOOD} 点，历练转化效率只有 ${DRILL_CONV_BLOOD} 倍（要修为靠血祭）`,
     );
   }
 

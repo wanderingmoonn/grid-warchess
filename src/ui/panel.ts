@@ -64,6 +64,7 @@ import {
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
+import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -134,9 +135,7 @@ import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
-import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
 import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
-import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
  * 星图面板要显示的内容。
@@ -1478,6 +1477,7 @@ function extStatCells(s: GameState, unit: Unit): string {
         const v = allyAuraOf(s, unit, key);
         return typeof v === 'number' ? v : 0;
       },
+      baseStat: (def, u, key, value) => applyBaseStatModifiers(def, u, key, value),
     });
     for (const cell of cellsOf) {
       cells.push(
@@ -2048,21 +2048,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           s,
           selectedUnit,
         )} / ${stats.vision}</b></div>
-        ${
-          // 魔法段单独一行：至尊法师的攻击是 0、伤害全在魔法上，
-          // 只写"攻击 0"等于告诉玩家这个兵不会打人。
-          // 魔攻/魔抗也走"单位现值"而不是兵种表：圣剑觉醒会往上叠 +8 魔攻 / +2 魔抗，
-          // 面板若只读 def，玩家会看到"技能说加了，数字没动"。
-          magicAtkOfUnitNow(s, selectedUnit, utype) > 0
-            ? `<div class="info-row"><span>魔法攻击 / 魔抗</span><b>${magicAtkOfUnitNow(
-                s,
-                selectedUnit,
-                utype,
-              )} / ${magicResOfUnitNow(s, selectedUnit, utype, (d, u, k, v) =>
-                applyBaseStatModifiers(d, u, k, v),
-              )}</b></div>`
-            : ''
-        }
         ${extStatCells(s, selectedUnit)}
         ${
           // 多动：一回合能打几次、现在还剩几次。剩的次数少于总数时才看得出

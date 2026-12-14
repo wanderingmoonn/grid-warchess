@@ -44,7 +44,7 @@ import {
 } from '../ability-hooks.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { cycleOfDef, elementOfDef, elementOfUnitIn, setUnitElementNow } from '../magic-fields.ts';
-import { amplifyMagic, fantasyExtraTrueDamage } from './magic.ts';
+import { amplifyMagic, fantasyExtraTrueDamage, magicAtkOfUnitNow, magicResOfUnitNow } from './magic.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { Expansion } from '../expansions.ts';
 import { addMark, markCountOf, marksAt } from '../marks.ts';
@@ -3929,6 +3929,36 @@ export const FANTASY: Expansion = {
    */
   hooks: {
     ...CORE.hooks,
+    /**
+     * 属性网格里的「魔法攻击 / 魔抗」格（2026-12-14 从核心搬来）。
+     *
+     * ── 为什么搬 ────────────────────────────────────────────────
+     *
+     * 这一格原来是**核心硬编码**的：`ui/panel.ts` 直接
+     * `import { magicAtkOfUnitNow } from '../core/fantasy/magic.ts'`，
+     * 也就是说核心认识"魔法"这个词。真正的扩展不该是那样的形状。
+     *
+     * 修真把真元改回属性时，核心开了 `Expansion.getUnitStatCells`
+     * 这个通用口子——奇想顺手把这一格也搬过来，核心就彻底不认识魔法了。
+     *
+     * ── 印的是"单位现值"，不是兵种表值 ──────────────────────────
+     *
+     * 圣剑觉醒会往上叠 +8 魔攻 / +2 魔抗（存在 `unit.custom`），
+     * 只读 `def` 的话玩家会看到"技能说加了、数字没动"。
+     * 魔抗还要再跑一遍 `extraResist` 那类能力修正（`baseStat` 口子）。
+     *
+     * ── 0 的时候不印 ────────────────────────────────────────────
+     *
+     * 只有法师有魔法，普通兵印一格 `0 / 0` 纯占地方。
+     */
+    getUnitStatCells: ({ state, unit, auraPct, baseStat }) => {
+      const utypeOf = (st: typeof state, id: string) => st.unitTypes[id]!;
+      const atk = magicAtkOfUnitNow(state, unit, utypeOf);
+      if (atk <= 0) return [];
+      const res = magicResOfUnitNow(state, unit, utypeOf, baseStat);
+      void auraPct; // 魔法暂时不吃光环；参数留着，以后有魔法光环时不用改口子
+      return [{ label: '魔法攻击 / 魔抗', value: `${atk} / ${res}` }];
+    },
     extraTrueDamage: (c) => fantasyExtraTrueDamage(c),
     /*
      * 属性精研·暗的放大：预览和技能评分走这条（实际结算在 `extraTrueDamage` 里）。
