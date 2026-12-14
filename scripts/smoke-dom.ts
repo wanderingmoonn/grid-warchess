@@ -5773,7 +5773,13 @@ check('上帝模式开局：工具栏、兵种货架、全图视角一次到位'
   click('[data-act="god-more-toggle"]');
   assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '展开后要有「接管 · 打到全灭」');
   click('[data-act="god-more-toggle"]');
-  assert.ok(doc.querySelector('.god-shelf'), '侧栏应该换成兵种货架');
+  // 2026-12-14 G4 收尾：侧栏默认停在「战场概览」（普通面板），货架是第二个页签
+  assert.ok(doc.querySelector('[data-act="god-tab"][data-tab="shelf"]'), '要有兵种货架页签');
+  assert.ok(doc.querySelector('#side .card-seats'), '默认是战场概览（普通面板）');
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  assert.ok(doc.querySelector('.god-shelf'), '点兵种货架页签才看到货架');
+  assert.ok(doc.querySelector('#side .god-tabs'), '标签页头要在');
+  click('[data-act="god-tab"][data-tab="panel"]'); // 切回战场概览，后面几条用例按默认页继续
   // 全图：沙盒里藏信息没有意义，摆完 B 方的兵下一帧就看不见的沙盒没法用
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '不该有视野外的格子');
   assert.ok((doc.querySelector('[data-ref="who"]')?.textContent ?? '').includes('上帝模式'));
@@ -6248,7 +6254,6 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
-    detail: '',
     query: '',
     latitude: 0,
   });
@@ -6275,7 +6280,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1,
     selection: { w: 3, h: 2, cells: 6, units: 4 }, running: false, round: 1, result: '',
     speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false,
-    detail: '', query: '', latitude: 0, moreOpen: true,
+    query: '', latitude: 0, moreOpen: true,
   });
   for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
     assert.ok(moreBar.includes(`data-act="${act}"`), `展开之后测试旋钮缺了 ${act}`);
@@ -6308,7 +6313,6 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
-    detail: '',
     query: '',
     latitude: 0,
   });
@@ -6347,7 +6351,6 @@ check('沙盒货架也能按扩展包切一刀', () => {
       play: null,
       myTurn: false,
       passing: false,
-      detail: '',
       query: '',
       latitude: 0,
     });
@@ -6446,6 +6449,8 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
   );
   assert.ok(land, '本局应该有陆地战斗单位');
 
+  // 2026-12-14 G4：货架现在是「兵种货架」标签页，先进去
+  click('[data-act="god-tab"][data-tab="shelf"]');
   const chip = doc.querySelector<HTMLElement>(`[data-act="god-pick"][data-unit="${land!.id}"]`);
   assert.ok(chip, '货架上找不到这个兵种');
   chip!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -6717,6 +6722,8 @@ check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
     };
 
   // 从货架上挑一个兵种：笔刷一上手，"点棋盘"就该回到"再摆一个"
+  // （2026-12-14 G4：货架是「兵种货架」标签页，先切过去）
+  click('[data-act="god-tab"][data-tab="shelf"]');
   click('[data-act="god-pick"][data-unit="militia"]');
   click('.tile[data-x="7"][data-y="7"]');
 
@@ -6778,6 +6785,10 @@ check('上帝模式：货架的按字搜索能筛兵，且框里的字不会被�
   const d = w.document;
   const picks = () => d.querySelectorAll('[data-act="god-pick"]').length;
   const input = () => d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
+  // 2026-12-14 G4：先进「兵种货架」页
+  d.querySelector<HTMLElement>('[data-act="god-tab"][data-tab="shelf"]')!.dispatchEvent(
+    new w.MouseEvent('click', { bubbles: true }),
+  );
 
   const before = picks();
   assert.ok(before > 20, `货架上该有一屏兵，实际 ${before}`);
@@ -6826,6 +6837,8 @@ check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜�
   click('[data-act="settings-close"]');
 
   // 焦点在搜索框里：空格是"打一个空格"，绝不能结束回合
+  // 2026-12-14 G4：搜索框在「兵种货架」页
+  click('[data-act="god-tab"][data-tab="shelf"]');
   const box = d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
   space(box);
   assert.equal(saved().turn, t0, '搜索框里按空格不该结束回合');
@@ -7013,6 +7026,9 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
    * （card-seats / card-log / footer 三按钮）根本不在 DOM 里，点右下角
    * 「阵营/战报/说明」全落空（计划文档 §5）。现在侧栏照常 renderPanel，
    * 货架只是顶部标签页里的一个页签。
+   *
+   * 20:36 用户：货架页里还留着旧 UI（属性卡 / 战报 / 场上）→ 货架页只放货架；
+   * 默认页改成「战场概览」（上帝模式 = 普通战役模式 + 能力）。
    */
   const st = godArena(424253);
   godPut(st, 'p1', 'A', 'militia', 3, 3);
@@ -7021,24 +7037,35 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 
-  // ① 标签页头在侧栏顶部，两个页签都在；默认停在「兵种货架」
+  // ① 标签页头在侧栏顶部，两个页签都在；**默认停在「战场概览」**（普通面板）
   const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
   assert.equal(tabs.length, 2, '侧栏顶部该有两颗标签页按钮（战场概览 / 兵种货架）');
   const labels = Array.from(tabs).map((t) => (t.textContent ?? '').trim());
   assert.deepEqual(labels, ['战场概览', '兵种货架'], '两个标签页的名字');
-  assert.ok(d.querySelector('#side .god-shelf'), '默认停在兵种货架');
-
-  // ② 切到「战场概览」：普通面板的卡片回来了（card-seats），货架收起
-  click('[data-act="god-tab"][data-tab="panel"]');
-  assert.equal(d.querySelector('#side .god-shelf'), null, '切到战场概览后货架该收起来');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '默认是战场概览，不是货架');
   assert.ok(d.querySelector('#side .card-seats'), '战场概览要画出普通面板的卡片（card-seats）');
   assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
+  // 场上卡（兵数 / 撤走部队）也在战场概览这一页
+  const panelText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(panelText.includes('场上'), '战场概览里要有「场上」卡');
+  assert.ok(d.querySelector('#side [data-act="god-clear"]'), '「场上」卡里的撤走部队按钮');
 
-  // ③ 切回「兵种货架」：货架回来了
+  // ② 切到「兵种货架」：货架卡出来，**旧 UI 不再跟着来**（属性卡/战报/场上都不在这页）
   click('[data-act="god-tab"][data-tab="shelf"]');
-  assert.ok(d.querySelector('#side .god-shelf'), '切回兵种货架');
+  assert.ok(d.querySelector('#side .god-shelf'), '切到兵种货架');
+  const shelfText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(shelfText.includes('兵种货架'), '货架卡在');
+  assert.ok(!d.querySelector('#side .card-log'), '货架页不该再带一份战报卡（它在战场概览）');
+  assert.ok(!d.querySelector('#side [data-act="god-clear"]'), '货架页不该再有「场上 / 撤走部队」');
+  assert.equal(d.querySelector('#side .card-detail, #side [data-act="hero-skill"]'), null, '货架页不该再带属性卡');
+
+  // ③ 切回「战场概览」：普通面板的卡片回来
+  click('[data-act="god-tab"][data-tab="panel"]');
+  assert.ok(d.querySelector('#side .card-seats'), '切回战场概览，普通面板的卡片在');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '切走之后货架收起');
 
   // ④ 右下角三颗按钮：停在货架页时点「阵营」→ 自动切到战场概览并展开对局与阵营
+  click('[data-act="god-tab"][data-tab="shelf"]');
   const dock = d.querySelector<HTMLElement>('[data-act="dock-open"][data-dock="match"]');
   assert.ok(dock, '右下角的「阵营」按钮要在（footer 卡画到 #footer-main，两种页都保留）');
   dock!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));

@@ -338,6 +338,12 @@ export interface PanelInput {
    * UI 模块：panel.ts 是"普通面板"的通用件，不该反过来依赖 god-panel。
    */
   godShelf?: string;
+  /**
+   * 上帝模式「场上」卡的 HTML（`godFieldHtml(godUi())`）——放进「战场概览」页。
+   *
+   * 2026-12-14 G4 收尾从货架里拆出来的：兵数/城数 + 撤走部队。货架页只放货架。
+   */
+  godField?: string;
 }
 
 export interface PanelReport {
@@ -1124,7 +1130,17 @@ function panelContent(input: PanelInput): PanelCard[] {
       ...(footer ? [footer] : []),
     ];
   }
-  return [tabRow, ...cards];
+  // 战场概览：普通面板 + 一张 god 专属的「场上」卡（兵数 / 撤走部队），放在详情卡前面
+  const godField = input.godField
+    ? [{ key: 'god-field', html: `<div class="god-field-tab">${input.godField}</div>` }]
+    : [];
+  const detailIdx = cards.findIndex((c) => c.key === 'detail');
+  return [
+    tabRow,
+    ...(detailIdx > 0
+      ? [...cards.slice(0, detailIdx), ...godField, ...cards.slice(detailIdx)]
+      : [...cards, ...godField]),
+  ];
 }
 
 /**

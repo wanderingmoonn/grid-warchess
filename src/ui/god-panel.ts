@@ -90,15 +90,10 @@ export interface GodUi {
   myTurn: boolean;
   /** AI 正在替对面走**这一个回合**（不是两边都托管，那个走的是 running） */
   passing: boolean;
-  /**
-   * 侧栏顶上那块「选中了什么」的完整属性卡（已经渲染好的 HTML，空串＝没选中）。
-   *
-   * 为什么是"渲染好的字符串"而不是让这里自己画：属性卡里那套东西
-   * （光环、规则加成、真实数值、技能按钮、上下船）和正常对局是**同一份代码**。
-   * 沙盒里另画一份精简版的话，迟早会出现"沙盒说 12、实战打出来 15"。
-   * 所以由 main 那边调 `detailCardHtml()` 生成，这里只负责摆位置。
+  /*
+   * 属性卡（`detail`）不在这里了：2026-12-14 G4 收尾后，属性卡归「战场概览」
+   * 那一页（普通面板的 card-detail），货架页只放货架。
    */
-  detail: string;
   /**
    * 货架的按字搜索词（空串＝不过滤）。
    *
@@ -440,29 +435,11 @@ function godSearchBox(q: string, shown: number, total: number): string {
   </div>`;
 }
 
-/** 最近这么几条战报。再多也读不过来，而且会把货架挤出屏幕 */
-const LOG_ROWS = 12;
-
 /**
- * 战报。
+ * 货架页：**只有兵种货架**（2026-12-14 G4 收尾）。
  *
- * 和正常对局那张卡的区别：这里不写"你"，两边都直呼其名——沙盒里没人
- * 是"你"，连视角都是全图的。
+ * 属性卡 / 战报在「战场概览」那一页；「场上」挪去 `godFieldHtml`。
  */
-function godLogHtml(ui: GodUi): string {
-  if (ui.log.length === 0) {
-    return '<div class="log-empty">还没有战报。摆完兵按「交给 AI」就有的看了。</div>';
-  }
-  const recent = ui.log.slice(-LOG_ROWS).reverse();
-  return `<div class="log">${recent
-    .map((e) => {
-      const side = e.player.toLowerCase();
-      return `<div class="log-item ${side}"><span class="who">${escapeHtml(ui.state.players[e.player].name)}</span>${escapeHtml(e.text)}</div>`;
-    })
-    .join('')}</div>`;
-}
-
-/** 侧栏：场上形势 + 战报 + 兵种货架。 */
 export function godShelfHtml(ui: GodUi): string {
   const s = ui.state;
 
@@ -512,22 +489,15 @@ export function godShelfHtml(ui: GodUi): string {
     </div>`;
   }).join('');
 
-  const side = (p: PlayerId) => `
-    <div class="god-side-row">
-      <span class="vs-dot ${p.toLowerCase()}"></span>
-      <b>${s.players[p].name}</b>
-      <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
-      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>
-    </div>`;
-
   /*
-   * AI 在打的时候，货架整块收掉。
+   * 2026-12-14 G4 收尾：**货架页只放货架**。
    *
-   * 两个理由：这时候点棋盘会被拦（"AI 正在打，先按停止"），货架留着也只是
-   * 一堆按不动的按钮；更重要的是战报——它是这几步里唯一能看到的东西，
-   * 压在六十个兵种下面等于没有。
+   * 以前这张卡里还塞着「手上这支兵」（属性卡）、「战报」、「场上」——
+   * 那是"侧栏被货架整块替换"时代的旧 UI。现在侧栏有「战场概览」那一页，
+   * 属性卡 / 战报都在那边；货架这一页只回答"还能摆什么"。
+   * 「场上」挪去 `godFieldHtml`（画在战场概览里）。
    */
-  const shelfCard = ui.running
+  return ui.running
     ? `<div class="card">
          <div class="card-title">兵种货架</div>
          <div class="hint">AI 在打，摆不了东西。先按「停止」，或者等它打完。</div>
@@ -551,35 +521,27 @@ export function godShelfHtml(ui: GodUi): string {
            }</div>`
          }</div>
        </div>`;
+}
 
-  /*
-   * 「手上这支兵」摆在货架**上面**。
-   *
-   * 不是塞进货架里：这块要回答的是"我这一下能做什么"，货架回答的是
-   * "还能摆什么"，摆完笔刷一放下就再也用不到货架了，而这块卡片
-   * 是操控档里每一步都要看的。AI 在跑的时候整块收掉——那时候没有
-   * "手上"这回事（点棋盘都不许）。
-   */
-  // AI 在跑的时候整块收掉：那时候点棋盘都不许，"选中了什么"没有意义
-  const picked = ui.running ? '' : ui.detail;
-
+/**
+ * 「场上」卡（2026-12-14 G4 收尾）：两边各几个兵/几座城 + 撤走部队。
+ *
+ * 从旧的 `godShelfHtml` 里拆出来——它原来跟着货架一起画，现在货架页只放货架，
+ * 这张卡归「战场概览」。
+ */
+export function godFieldHtml(ui: GodUi): string {
+  const s = ui.state;
+  const side = (p: PlayerId) => `
+    <div class="god-side-row">
+      <span class="vs-dot ${p.toLowerCase()}"></span>
+      <b>${s.players[p].name}</b>
+      <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
+      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>
+    </div>`;
   return `
-    ${picked}
-    ${shelfCard}
-
-    <div class="card">
-      <div class="card-title">战报</div>
-      ${godLogHtml(ui)}
-    </div>
-
     <div class="card">
       <div class="card-title">场上</div>
       ${side('A')}
       ${side('B')}
-      <div class="hint" style="margin-top:8px">
-        金库和产线在这个模式里不起作用：两边都不会自己造兵，场上这些就是全部家当。
-        城留着当靶子用——想试"这支部队啃不啃得下一座城"，就摆一座上去。
-      </div>
-    </div>
-  `;
+    </div>`;
 }

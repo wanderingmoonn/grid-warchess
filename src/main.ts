@@ -196,7 +196,7 @@ import {
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
-import { battleStatusShell, detailCardHtml, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { battleStatusShell, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { levelGoalLine } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
@@ -208,7 +208,7 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godShelfHtml } from './ui/god-panel.ts';
+import { godBarHtml, godFieldHtml, godShelfHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
@@ -1309,12 +1309,14 @@ function selectedCity(s: GameState): City | undefined {
 /**
  * 面板输入。
  *
- * `withoutGodShelf`：给 `godDetailHtml` 用的——它被 `godUi()` 调，而 `godUi()`
- * 又要被这里的 `godShelf: godShelfHtml(godUi())` 调，不挡一下就是死循环
- * （panelInput → godUi → godDetailHtml → panelInput → …）。
- * 属性卡本身不需要 godShelf，所以那边传 true 跳过。
+ * 上帝模式的两段侧栏片段（`godShelf` 货架、`godField` 场上）在这里拼好。
+ *
+ * ⚠️ 别在 `godUi()` 里调 `panelInput()`：`panelInput` → `godShelfHtml(godUi())` →
+ * `godUi()` 是个回路（2026-12-14 G4 踩过：`godUi().detail = godDetailHtml()` →
+ * `panelInput()`，无限递归）。属性卡现在归普通面板（`panelContent` 的 detail），
+ * `godUi()` 里不需要任何 panelInput 的东西。
  */
-function panelInput(known?: PlayerView, withoutGodShelf = false): PanelInput {
+function panelInput(known?: PlayerView): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
@@ -1392,11 +1394,18 @@ function panelInput(known?: PlayerView, withoutGodShelf = false): PanelInput {
     battleCard: state.winner !== null && replay === null,
     /*
      * 上帝模式（2026-12-14 G4）：侧栏做成「标签页 + 当前页」。
-     * 两个字段都只在上帝模式传；普通对局面板没有标签页（`godTab === undefined`）。
-     * 货架片段在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
+     * 三个字段只在上帝模式传；普通对局面板没有标签页（`godTab === undefined`）。
+     *
+     *   · `godShelf` — 货架页的内容（godShelfHtml）；
+     *   · `godField` — 战场概览页里那张 god 专属的「场上」卡（godFieldHtml：
+     *     两边兵数/城数 + 撤走部队）。
+     *
+     * 两段 HTML 在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
+     * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
+     * 同时省的也是这两段。
      */
     ...(state.config.godMode === true && replay === null
-      ? { godTab, ...(withoutGodShelf ? {} : { godShelf: godShelfHtml(godUi()) }) }
+      ? { godTab, godShelf: godShelfHtml(godUi()), godField: godFieldHtml(godUi()) }
       : {}),
   };
 }
@@ -8666,10 +8675,13 @@ let godPlay: 'me' | 'both' | null = 'both';
  *
  * 上帝模式过去把侧栏整块换成货架（`renderGodShelf` 直接 `innerHTML =`），
  * 普通面板的卡片根本不在 DOM 里，右下角三颗按钮（阵营/战报/说明）全落空。
- * 现在侧栏照常 `renderPanel`，货架只是一个标签页；默认停在货架上（摆兵是这个
- * 模式的主活），点「战场概览」切回去。纯界面状态，不进存档。
+ * 现在侧栏照常 `renderPanel`，货架只是一个标签页。
+ *
+ * **默认停在「战场概览」**（2026-12-14 用户）：上帝模式 = 普通战役模式 + 能力开关，
+ * 进去先看到的是正常的面板（属性卡 / 战报 / 席位）；要摆兵就点「兵种货架」页签。
+ * 纯界面状态，不进存档。
  */
-let godTab: 'panel' | 'shelf' = 'shelf';
+let godTab: 'panel' | 'shelf' = 'panel';
 /**
  * AI 正在替对面走那一个回合。
  *
@@ -8844,9 +8856,6 @@ function godUi() {
     play: godPlay,
     myTurn: godMyTurn(),
     passing: godPassing,
-    // 侧栏顶上那块属性卡：直接拿正常面板那一份（含光环/规则加成/技能按钮），
-    // 没选中任何东西时是空串
-    detail: godDetailHtml(),
     query: godQuery,
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
@@ -8868,28 +8877,6 @@ function godPickedSig(): string {
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
   }:${JSON.stringify(u.skillCd ?? {})}`;
-}
-
-/**
- * 侧栏顶上那块属性卡。
- *
- * 直接复用正常面板的 `panelInput()` + `detailCardHtml()`——**不另写一份**。
- * 理由：属性卡里那套东西（光环、规则加成后的真实数值、击杀成长、技能按钮、上下船）
- * 全都挂在 `renderDetail` 上，重写一遍等于把"沙盒和实战数字不一致"这件事
- * 写进代码里。
- *
- * 2026-12-14 G1 之后的口径：上帝模式 `me()` 返回 **null**（两边都不是我），
- * 面板里 `me` 为 null 时占位用**当前行动方**（`view.state.current`）——
- * **只有轮到的那一方能操作**（`mine` 仍是 `owner === me`；A 回合不能动 B）。
- * `spectating()` 仍返回 true 给全图视角。
- *
- * 唯一的额外判断是"什么都没选中时不要摆一个空卡片"。
- */
-function godDetailHtml(): string {
-  if (state.config.godMode !== true) return '';
-  if (selection.kind === 'none') return '';
-  // withoutGodShelf：这里是 godUi()→godShelfHtml 的回路里，别再往下算货架（会无限递归）
-  return detailCardHtml(panelInput(undefined, true), godMyTurn());
 }
 
 function renderGodBar(): void {

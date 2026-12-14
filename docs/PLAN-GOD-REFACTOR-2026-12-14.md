@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 20:45，**G4 完成**（侧栏 = 标签页 + 战场概览/兵种货架；dock 三按钮恢复）。下一步 G5。
+最近更新：2026-12-14 21:00，**G4 收尾**（货架页只放货架；默认页改战场概览；「场上」挪进战场概览）。下一步 G5。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -141,7 +141,7 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 
 | 文件 | 改动 |
 |---|---|
-| `src/main.ts` | 新增 `let godTab: 'panel' \| 'shelf' = 'shelf'`（会话态，默认停在货架上）；`panelInput()` 传 `godTab` + `godShelf: godShelfHtml(godUi())`；`render()` 的 god 分支**删掉整块替换**（`renderGodShelf` / `renderFooterOnly` / star 特判）→ 照常 `renderPanel`；**删掉 `renderGodShelf` / `godShelfSig` / `godDetailSig` / `syncGodSideCounts`**；`repaintSearchPanel` 统一走 `renderPanel`；新增 `case 'god-tab'`；`dock-open` 在上帝模式先切到 `'panel'`；`star-open` 在上帝模式切到 `'panel'`；`getDrawerState` 传 `godTab` |
+| `src/main.ts` | 新增 `let godTab: 'panel' \| 'shelf'`（会话态；默认值见 §0.4.1 改成 `'panel'`）；`panelInput()` 传 `godTab` + `godShelf: godShelfHtml(godUi())`；`render()` 的 god 分支**删掉整块替换**（`renderGodShelf` / `renderFooterOnly` / star 特判）→ 照常 `renderPanel`；**删掉 `renderGodShelf` / `godShelfSig` / `godDetailSig` / `syncGodSideCounts`**；`repaintSearchPanel` 统一走 `renderPanel`；新增 `case 'god-tab'`；`dock-open` 在上帝模式先切到 `'panel'`；`star-open` 在上帝模式切到 `'panel'`；`getDrawerState` 传 `godTab` |
 | `src/ui/panel.ts` | `PanelInput` 加 **`godTab?: 'panel'\|'shelf'`**、**`godShelf?: string`**；`panelContent` 的 cards 改为 `const cards`，上帝模式返回 `[tabRow, ...]`：`godTab==='shelf'` → `[tabRow, god-shelf 卡, footer]`，否则 `[tabRow, ...普通卡片]`；标签页头 `data-act="god-tab" data-tab="panel/|shelf"`；**删掉** `invalidatePanel` / `renderFooterOnly`（只给整块替换用，已无引用） |
 | `src/ui/side-drawer.ts` | `getDrawerState` 加 `godTab`；`context` 的 `godMode()` **从无条件短路改成兜底**（winner→star→unit→city→tile→dock→`god`→idle）；`title` 在 `godTab==='shelf'` 时显示「沙盒兵种库」 |
 | `src/styles/features.css` | `.god-tabs`（两格横排）、`.god-shelf-tab`（`display: contents`，让货架片段里那几张卡直接成为 `.side` 的 flex 子项） |
@@ -154,6 +154,31 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
 **验收**：`tsc` 干净；`test:rules` 1273 绿；`test:ui` **423 + 10** 绿（+1 G4 用例）；`build` 过。
 
 **下一步**：G5 —— 棋盘点击路径统一（删 `if (godMode) { … }` 旁路）。
+
+#### 0.4.1 G4 收尾（2026-12-14 20:36 用户反馈）
+
+> "现在战场概览和兵种货架有重合的功能，战场概览是正常的战役模式ui，没有问题，
+> 但是兵种货架里面却还有旧ui，理论上应该只有兵种货架功能。"
+
+**货架页 = 只有兵种货架**：
+
+| 旧 UI（从货架里拿掉） | 现在在哪 |
+|---|---|
+| 「手上这支兵」（属性卡 / `ui.detail`） | 战场概览的 `card-detail`（普通面板本来就画） |
+| 「战报」（`godLogHtml`） | 战场概览的 `card-log`（普通面板本来就画） |
+| 「场上」（兵数 · 城数 + 撤走部队） | 拆成 `godFieldHtml(ui)` → 放进**战场概览**（`PanelInput.godField`，`card key 'god-field'`，插在 detail 前面） |
+
+**默认页改成「战场概览」**（`godTab` 初始值 `'shelf' → 'panel'`）：上帝模式 = 普通战役
+模式 + 能力，进去先看到正常面板（属性卡/战报/席位）；要摆兵点「兵种货架」页签。
+
+**删掉的死代码**：`godLogHtml` / `LOG_ROWS`、`godDetailHtml`、`GodUi.detail` 字段、
+`panelInput` 的 `withoutGodShelf` 参数（递归的根没了：`godUi()` 不再回调 `panelInput`）。
+
+**测试调整**：`上帝模式开局` / `选兵种→点棋盘就落子` / `手上捏着笔刷` / `货架搜索` /
+`快捷模式搜索框` 都先点 `[data-act="god-tab"][data-tab="shelf"]`；G4 用例补充
+"货架页不再有 card-log / god-clear / 属性卡" 与 "战场概览有「场上」" 的断言。
+
+**验收**：`tsc` 干净；`test:rules` 1273 绿；`test:ui` 423 + 10 绿；`build` 过。
 
 ---
 
