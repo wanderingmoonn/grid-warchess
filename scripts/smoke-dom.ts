@@ -15672,8 +15672,15 @@ check('远征引导：踩箱与撤离实时更新，收起时保留按钮，关�
     assert.equal(toggle.textContent, '展开引导');
     toggle.click();
     assert.equal(d.querySelectorAll('.mg-checklist .is-done').length, 1);
-    debug.state().turn = 4;
+    debug.state().turn = 3;
     debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.equal(debug.state().turn, 4);
+    assert.match(d.querySelector('[data-rogue-evac]:disabled')!.textContent!, /第 5 回合/);
+    assert.match(d.querySelector('.mg-checklist')!.textContent!, /第 5 回合/);
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.equal(debug.state().turn, 5);
+    assert.ok(d.querySelector('[data-rogue-evac]:enabled'));
     assert.equal(d.querySelectorAll('.mg-checklist .is-done').length, 2);
     assert.match(d.querySelector('.mg-checklist .is-ready')!.textContent!, /已可撤离/);
     click('.mg-dismiss');
@@ -15894,7 +15901,15 @@ check('搜打撤：五页签原位切换、选区、解锁、招募与双向配�
     act('accept');
     assert.ok(saved().profile.contracts[0].accepted);
     assert.ok(!panel!.querySelector('[data-act="abandon-contract"]'));
+    const gold = saved().profile.gold;
+    assert.match(panel!.querySelector('[data-act="refresh-contract"]')!.textContent!, /20 金/);
     act('refresh-contract');
+    assert.equal(saved().profile.gold, gold - 20);
+    assert.match(panel!.textContent!, /【困难】.*E3/s);
+    act('refresh-contract');
+    assert.equal(saved().profile.gold, gold - 50);
+    assert.match(panel!.textContent!, /【高危】.*E5.*580 金/s);
+    assert.match(panel!.querySelector('[data-act="refresh-contract"]')!.textContent!, /40 金/);
     assert.notEqual(saved().profile.contracts[0].id, beforeId);
     assert.ok(!saved().profile.contracts[0].accepted);
     tab('archive');
@@ -16011,6 +16026,36 @@ check('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重�
   } finally { w.close(); }
 });
 
+check('远征调序后留守者原位保留，战中刷新、撤离回营与再次加载均保序', () => {
+  const first = extractWindow({ ...emptyProfile(), barracks: ['militia', 'militia', 'archer'].map((t, i) => createBarracksUnit(t, i + 1)) });
+  let raw: string;
+  try {
+    first.tab('contracts');
+    assert.equal(first.w.document.querySelectorAll('[data-act="refresh-contract"]:disabled').length, 3);
+    assert.match(first.w.document.querySelector('.rogue-panel')!.textContent!, /金币不足/);
+    first.tab('deploy');
+    first.act('move-down');
+    first.click('[data-deploy="u_0001"]');
+    first.act('zone-start');
+    assert.deepEqual(first.saved().run?.roster.map(u => u.uid), ['u_0002', 'u_0003']);
+    raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { first.w.close(); }
+  const second = extractWindow(emptyProfile(), raw);
+  try {
+    second.debug.state().turn = 4;
+    second.debug.clearFoes();
+    assert.ok(second.debug.act({ type: 'END_TURN' }));
+    second.click('[data-rogue-evac]:enabled');
+    assert.equal(second.saved().run, null);
+    assert.deepEqual(second.saved().profile.barracks.map(u => u.uid), ['u_0002', 'u_0001', 'u_0003']);
+    raw = second.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { second.w.close(); }
+  const third = extractWindow(emptyProfile(), raw);
+  try {
+    assert.match(third.w.document.querySelector('.rb-squad')!.textContent!, /R-0002.*R-0001.*R-0003/s);
+  } finally { third.w.close(); }
+});
+
 check('搜打撤：全员治疗扣款并保留未出勤个体', () => {
   const profile = { ...emptyProfile(), gold: 200, barracks: [1, 2].map(n => ({ ...createBarracksUnit('militia', n), hp: 1 })) };
   const { w, act, click, saved } = extractWindow(profile);
@@ -16071,7 +16116,7 @@ check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', (
   const { w, act, saved, click, debug } = extractWindow({ ...emptyProfile(), barracks: [unit] });
   try {
     act('zone-start');
-    debug.state().turn = 3;
+    debug.state().turn = 5;
     const carrier = debug.state().units.find(u => u.rosterUid === unit.uid)!;
     const { x, y } = debug.state().cities[0];
     const to = { x: carrier.x === x ? x + 1 : x, y };
@@ -16111,7 +16156,9 @@ check('搜打撤：战后写入失败保留原档，继续重试只结算一次'
   const { w, act, saved, click, debug } = extractWindow();
   try {
     act('zone-start');
-    debug.state().turn = 3;
+    debug.state().turn = 4;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
     const write = w.Storage.prototype.setItem;
     w.Storage.prototype.setItem = function (key, value) {
       if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');

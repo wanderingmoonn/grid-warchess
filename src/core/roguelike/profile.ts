@@ -32,6 +32,9 @@ export interface RogueProfile {
   discoveredItems?: string[];
   permits: string[];
   contracts: ActiveContract[];
+  contractRefreshes: number;
+  /** 出勤期间记录完整队列，包括留守者，结算后移除。 */
+  raidOrder?: string[];
   fallen: RosterUnit[];
   nextSerial: number;
   selectedZoneId: string;
@@ -72,7 +75,7 @@ export function emptyProfile(): RogueProfile {
   return {
     v: 2, expansions: [], gold: 0, keys: 0, bestStage: 0, runs: 0, clears: 0,
     unlockedUnits: [...DEFAULT_UNLOCKED_UNITS], barracks: [], stash: [], discoveredItems: [], permits: [],
-    contracts: generateInitialContracts(), fallen: [], nextSerial: 1, selectedZoneId: 'zone-e1',
+    contracts: generateInitialContracts(), contractRefreshes: 0, fallen: [], nextSerial: 1, selectedZoneId: 'zone-e1',
   };
 }
 
@@ -99,6 +102,10 @@ export function parseProfile(raw: string | null): RogueProfile {
       barracks: barracks.roster, fallen: fallen.roster.slice(0, 10), nextSerial: fallen.nextSerial,
       stash: list(obj.stash).filter(id => itemById(id)), permits: list(obj.permits).filter(isPermitItem),
       contracts: parseContracts(obj.contracts, unlockedUnits, expansions),
+      contractRefreshes: natural(obj.contractRefreshes),
+      ...(Array.isArray(obj.raidOrder) ? {
+        raidOrder: [...new Set(list(obj.raidOrder).filter(id => /^[a-zA-Z0-9_-]{1,64}$/.test(id)))],
+      } : {}),
       selectedZoneId: zoneById(obj.selectedZoneId, expansions)?.id ?? 'zone-e1',
     };
     profile.discoveredItems = syncDiscoveredItems({ ...profile, discoveredItems: list(obj.discoveredItems) });

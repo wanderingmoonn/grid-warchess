@@ -14,6 +14,10 @@ type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>;
 function decode(profileRaw: string | null, runRaw: string | null): RogueProgress {
   const profile = parseProfile(profileRaw);
   const run = parseRun(runRaw, profile.nextSerial, [...profile.barracks, ...profile.fallen]);
+  // 老战中档只剩两份独立队列，沿用留守者在前的旧布局，分别保留原顺序。
+  if (run?.zoneId && !profile.raidOrder) {
+    profile.raidOrder = [...profile.barracks, ...run.roster].map(u => u.uid!);
+  }
   if (run?.nextSerial) profile.nextSerial = Math.max(profile.nextSerial, run.nextSerial);
   return { profile, run };
 }
@@ -52,7 +56,9 @@ function checked(raw: string | null, external = false): RogueProgress | null {
     if (!['gold', 'keys', 'bestStage', 'runs', 'clears'].every(k => Number.isSafeInteger(p[k]) && p[k] >= 0)) return null;
     const progress = decode(JSON.stringify(p), JSON.stringify(obj.run));
     if (obj.run !== null && !progress.run) return null;
-    // 旧 WRE2 缺图鉴或扩展字段，补上推导值后仍逐字段双向校验。
+    // 为旧 WRE2 补齐新增字段后仍逐字段双向校验。
+    if (!Object.hasOwn(p, 'raidOrder') && progress.profile.raidOrder) p.raidOrder = progress.profile.raidOrder;
+    if (!Object.hasOwn(p, 'contractRefreshes')) p.contractRefreshes = 0;
     if (!Object.hasOwn(p, 'discoveredItems')) p.discoveredItems = progress.profile.discoveredItems;
     if (!Object.hasOwn(p, 'expansions')) p.expansions = progress.profile.expansions;
     if (!sameFields({ ...obj, profile: { ...p, v: 2 } }, progress)) return null;

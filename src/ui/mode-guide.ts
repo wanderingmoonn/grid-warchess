@@ -1,3 +1,4 @@
+import { MIN_EVAC_TURN } from '../core/roguelike/runner.ts';
 import { musouRevivalOptions } from '../core/rules.ts';
 import { startGoldFor } from '../core/setup.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
@@ -42,7 +43,7 @@ const steps = {
     ['远征营地 · 选区编队', '自由选择 E1–E5 战区，勾选出勤小队。每次出勤从 6 种地貌和 5 种局势词条中随机组合。兵营为空时，出发会自动签发免费起步小队。'],
     ['三格背囊 · 五档稀有度', '每名士兵有 3 格背囊，装备和战利品共用，出发前记得留空格。同类装备只生效一件，取最高品质。五档配色依次为普通、精良、稀有、史诗、传说。'],
     ['搜寻宝箱 · 警惕守军', '踩上宝箱自动开箱拾取。1 档散落箱直接开，有机会获得钥匙。2、3 档上锁箱要消耗钥匙。深处高阶箱可出紫色、金色装备和兵种解锁许可。留意哨兵警戒范围和巡逻路线。'],
-    ['回城撤离 · 养成循环', '第 3 回合起，让存活部队回到己方城内，点顶部「撤离」带回装备、许可、金币和老兵经验。城外部队及装备会损失，全灭也会失去兵员和装备。回营治疗、换装、解锁兵种、接委托。卡关可点「完全重开」。'],
+    ['回城撤离 · 养成循环', `第 ${MIN_EVAC_TURN} 回合起，让存活部队回到己方城内，点顶部「撤离」带回装备、许可、金币和老兵经验。城外部队及装备会损失，全灭也会失去兵员和装备。回营治疗、换装、解锁兵种、接委托。卡关可点「完全重开」。`],
   ],
 };
 
@@ -109,7 +110,7 @@ export function expeditionBaseGuideHtml(): string {
       <button class="btn btn-sm" data-act="open-guide">查看详细引导</button>
       <button class="btn btn-sm" data-act="dismiss-guide">知道了</button>
     </div></div>
-    <ol>${['选区留空格', '踩箱摸紫金/许可', '第 3 回合起回城撤离', '营地换装接委托'].map((label, i) =>
+    <ol>${['选区留空格', '踩箱摸紫金/许可', `第 ${MIN_EVAC_TURN} 回合起回城撤离`, '营地换装接委托'].map((label, i) =>
       `<li><b>${i + 1}</b> ${label}</li>`).join('')}</ol>
   </section>`;
 }
@@ -129,7 +130,7 @@ function checklist({ mode, state, me, evolved, evacReady }: CoachContext) {
     return [
       { done: picked, text: '移动部队踩上宝箱，自动开箱拾取' },
       { done: picked && state.turn >= 2, text: '留意顶部地貌与局势，避开敌军巡逻并预留背囊空格' },
-      { ready: evacReady, text: evacReady ? '已可撤离！点击顶部「撤离」带回收获' : '第 3 回合起退回己方城内，点顶部「撤离」带回战利品' },
+      { ready: evacReady, text: evacReady ? '已可撤离！点击顶部「撤离」带回收获' : `第 ${MIN_EVAC_TURN} 回合起退回己方城内，点顶部「撤离」带回战利品` },
     ];
   }
   const mine = state.units.filter(u => u.owner === me);
