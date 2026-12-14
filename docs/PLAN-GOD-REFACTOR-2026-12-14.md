@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 19:45，**G1 完成**（`me()` 上帝模式返回 null；占位用**当前行动方**，只有轮到的方能操作）。下一步 G2。
+最近更新：2026-12-14 20:05，**G2 完成**（`config.god` 开关表 + v12→v13 迁移）。下一步 G3。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -33,7 +33,7 @@
 |---|---|---|---|---|
 | **G0** | **现状盘点** | 把 75 处 `godMode` 判断分类：哪些是"能力"、哪些是"两套实现必须合并"、哪些是"必须保留的模式级语义" | 每一处 `godMode` 都有归属（能力项 / 合并项 / 保留项），写在 §2 | ✅ **完成**（见 §2；2026-12-14） |
 | **G1** | **`me()` 语义修正** | 上帝模式下 `me()` 返回「没有我」（`null`），不再返回 `state.current`；所有 `me()` 调用点区分"我是谁" vs "现在轮到谁" | `me()` 在上帝模式返回 `null`；**面板/棋盘/顶栏不再把行动方当成"我"**；属性卡、归属判断改读 `ownerOfSeat()` 之类的显式参数 | ✅ **完成**（2026-12-14 晚；见 §0.1） |
-| **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.noWin` / `god.freeMount` / `god.fogView` / `god.knob` / `god.aiTakeOver`；`godMode` 只保留"以开关模式开局"的门面 | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | 未开始 |
+| **G2** | **上帝能力开关表** | 在 `MatchConfig` 加一组独立的上帝能力开关（见 §3）：`god.place` / `god.noWin` / `god.freeMount` / `god.fogView` / `god.knob` / `god.aiTakeOver`；`godMode` 只保留"以开关模式开局"的门面 | `state.config.god.*` 存在；旧档迁移把 `godMode:true` 展开成默认开关组（见 §4 迁移） | ✅ **完成**（2026-12-14 晚；见 §0.2） |
 | **G3** | **核心豁免搬进开关** | `rules.ts` 的 6 处 `godMode` 豁免、`query.ts:366`、`armor.ts:847` 改成读对应开关（`godNoWin` / `godFreeMount` / `godSeeSide` …） | rules 测试 1271 绿；上帝模式默认开关 = 旧行为的 100% 等价 | 未开始 |
 | **G4** | **侧栏：普通面板 + 货架标签页** | 侧栏不再被 `renderGodShelf` 整块替换；普通面板照常 `renderPanel`；货架变成侧栏上的一个**标签页**（`data-tab="shelf"`），标签页头在侧栏顶部 | 上帝模式下侧栏可以点标签页头在「战场概览」和「兵种货架」之间切；**右下角三颗 dock 按钮恢复可用**（它们原来就是靠 `desktopDockOpen` → `context='dock'` 工作的） | 未开始 |
 | **G5** | **棋盘点击路径统一** | 去掉 `if (godMode) { if (!godInControl()) onGodClick; else 走普通 }` 的旁路：统一成"有笔刷 → 落子/刷地形；空手 → 走子（普通路径）"；`onGodClick` 只保留"落子"那一小段 | 有笔刷点棋盘 = 落子/刷地形；空手点棋盘 = 普通选中/走子（和普通模式同一条代码） | 未开始 |
@@ -85,6 +85,26 @@ B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一
    ——上帝模式本不该出产兵面板（无金币），G2 再看。
 3. `panelInput` 的 `spectator` **没有**加 godMode（曾试过 → `mine` 全 false，已撤回）。
    `PanelInput.godMode` 字段不存在（第一版加过，19:38 用户修正后删了）。
+
+### 0.2 G2 做完了（2026-12-14 晚）
+
+**改了什么**
+
+| 文件 | 改动 |
+|---|---|
+| `src/core/types.ts` | 新增 **`GodAbilities`**（`place` / `noWin` / `freeMount` / `fogView` / `knob` / `aiTakeOver`）；`MatchConfig` 加 **`god?: GodAbilities`**。`godMode?: boolean` 保留为"门面" |
+| `src/core/setup.ts` | 新增 **`DEFAULT_GOD_ABILITIES`**（全 `true` / `fogView:'off'`，就是上帝模式一直以来的样子）；`createMatch` 在 `godMode:true` 时写 `god = { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) }`；非上帝模式不写 `god` |
+| `src/core/save-migrate.ts` | 新增 **`fillGodAbilities(s)`**；**`CURRENT_VERSION` 12 → 13**；迁移表加 v12→v13：`godMode:true` 且没 `god` → 补 `DEFAULT_GOD_ABILITIES`（幂等；已有 `god` 不覆盖；非上帝模式不补） |
+| `docs/SAVE-COMPAT.md` | 版本链补 M12 / M13 两行 |
+| `scripts/test-rules.ts` | 新增测试 `v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默认能力组`（幂等 / 非上帝不补 / 已有不覆盖） |
+
+**为什么升了版本号**：按 SAVE-COMPAT 规矩"形状变了才 +1"——`config.god` 是新字段（形状变了），
+和 M9 加 `writtenBy` 同一个道理。文档 §4 原来写"版本不变"是错的，已按实际（+1）改。
+
+**验收**：`tsc` 干净；`test:rules` **1272** 绿（+1）；`test:ui` 422 + 10 绿；`build` 过。
+`state.config.god.*` 在新上帝模式局里齐全；`godMode:true` 的 v12 旧档读进来能力齐全。
+
+**下一步**：G3 —— 把 `rules.ts` / `query.ts` / `armor.ts` 的 `godMode` 豁免改为读 `config.god.*`。
 
 ---
 
@@ -240,8 +260,10 @@ godMode:true 且没有 config.god  →  config.god = { place:true, noWin:true, f
 ```
 
 这样**老档读进来 = 现在的行为**，一个字段都不用自己认。
-`GameState.version` **不变**（形状没变，只是多了可选字段；见 SAVE-COMPAT §2：
-"改数值、改开关、改文案都不动版本号"）。
+
+`GameState.version` **+1**（12 → 13）：按 SAVE-COMPAT 的规矩"形状变了才 +1"——
+`config.god` 是新字段（形状变了），和 M9 加 `writtenBy` 同一个道理。
+（原稿写"版本不变"是错的，G2 落地时按实际 +1。）
 
 ⚠️ 这条必须在 G2 落地**同时**写，不然老档的 `godMode` 读进来会变成"只有门面、没有能力"。
 

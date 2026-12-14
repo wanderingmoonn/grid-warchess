@@ -4611,6 +4611,47 @@ test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
   assert.equal(raw.element, undefined, '老字段要删掉');
 });
 
+test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默认能力组', () => {
+  /*
+   * 2026-12-14 加（G2）。
+   *
+   * 上帝模式的能力从 `godMode: boolean` 拆进了 `config.god` 对象：
+   * 无胜负 / 装拆免费 / 关雾 / 摆兵……现在核心读 `config.god.*`。
+   * 老存档里只有 `godMode: true`，**必须补上默认能力组**——不补的话
+   * 它读进来是"门面在、能力全没"：上帝模式会开始判胜负、装甲断电。
+   *
+   * 其它形状不许动：非上帝模式不补、已有 `god` 不覆盖（新档为准）。
+   */
+  // ① 老档：godMode:true、没有 god → 补出默认组
+  const s = fresh({ godMode: true });
+  delete s.config.god;
+  const out = migrateToLatest({ ...s, version: 12 } as GameState);
+  assert.ok(out, 'v12 上帝模式存档必须能迁上来');
+  assert.equal(out!.state.config.godMode, true, '门面还在');
+  const g = out!.state.config.god;
+  assert.ok(g, '要补出 config.god');
+  assert.equal(g!.noWin, true, '不判胜负要补上');
+  assert.equal(g!.freeMount, true, '装拆免费要补上');
+  assert.equal(g!.fogView, 'off', '关雾要补上');
+  assert.equal(g!.place, true, '摆兵摆城要补上');
+
+  // ② 幂等：再跑一遍什么都不变
+  const again = migrateToLatest(out!.state);
+  assert.deepEqual(again!.state.config.god, g, '再跑一遍不该变');
+
+  // ③ 非上帝模式不补
+  const plain = fresh({});
+  delete plain.config.god;
+  const pout = migrateToLatest({ ...plain, version: 12 } as GameState);
+  assert.equal(pout!.state.config.god, undefined, '普通对局不该多出 god');
+
+  // ④ 已有 god 的新档：以它为准，不被默认组覆盖
+  const custom = fresh({ godMode: true, god: { noWin: false, fogView: 'A' } });
+  const cout = migrateToLatest({ ...custom, version: 12 } as GameState);
+  assert.equal(cout!.state.config.god!.noWin, false, '已有的 god 不能被覆盖');
+  assert.equal(cout!.state.config.god!.fogView, 'A', '已有的 fogView 不能被覆盖');
+});
+
 test('金刚不坏只防物理：魔法和真元都不吃它', () => {
   /*
    * 2026-12-05 修正的设计语义（用户定）。

@@ -1427,6 +1427,37 @@ export type MapStyle =
   | 'isles'
   | 'river';
 
+/**
+ * 上帝模式的各项能力开关（2026-12-14，G2）。
+ *
+ * 原先这一堆能力全压在 `godMode: boolean` 一个布尔上：无胜负、装拆免费、
+ * 关雾、摆兵摆城……一个字段管好几件不相干的事，想单开一项都不行
+ * （比如"关胜负判定但不关雾"就做不到）。
+ *
+ * 现在拆成一组独立开关。`godMode: true` 仍然存在，含义收窄为
+ * **"这一局是上帝模式"的门面**；真正的行为读这里。
+ * 缺省字段 = 老行为（见 `DEFAULT_GOD_ABILITIES`）。
+ */
+export interface GodAbilities {
+  /** 摆兵/摆城/刷地形/橡皮（＝原来的沙盒笔刷） */
+  place?: boolean;
+  /** 不判胜负、不判出局、不撤兵（＝原来 checkWinner/isEliminated/retireLostSeat 的豁免） */
+  noWin?: boolean;
+  /** 装/拆装甲免费、装甲不断电（＝原来 doMount/doUnmount/armor.ts 的豁免） */
+  freeMount?: boolean;
+  /**
+   * 看雾：
+   *   · `'off'`    = 关雾看全图（老上帝模式的默认）；
+   *   · `'A'`/`'B'`… = 以某一方的视野看（雾照常算，G7 的"看谁的雾"）；
+   *   · 缺省        = 跟随普通模式的雾设置（`config.godMode` 开局时默认关雾）。
+   */
+  fogView?: 'off' | PlayerId;
+  /** 改纬度/手数/换种子（测试旋钮） */
+  knob?: boolean;
+  /** 结束回合后由 AI 替**对面**走（godAfterTurn / runGodFight） */
+  aiTakeOver?: boolean;
+}
+
 export interface MatchConfig {
   /** 旧回放使用其录制时的设施规则。 */
   facilityRules?: 'legacy' | 'neutral';
@@ -1687,8 +1718,13 @@ export interface MatchConfig {
    * 胜负也不按城判（checkWinner 在这个模式下直接返回 null）：
    * 沙盒要的答案是"这两支部队打起来谁赢"，不是"谁先丢光城"。
    * 一方没兵了由界面判停，见 main.ts 的 runGodFight。
+   *
+   * **2026-12-14 G2**：具体能力（无胜负 / 装拆免费 / 关雾 / 摆兵……）拆到
+   * 同级的 `god` 对象里了；`godMode` 只留作"这一局是上帝模式"的门面。
    */
   godMode?: boolean;
+  /** 上帝模式的能力开关（见 `GodAbilities`）；`godMode` 为真而它缺省时用默认组 */
+  god?: GodAbilities;
   /**
    * 记录逐回合摘要（默认关）。
    *

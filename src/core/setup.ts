@@ -35,7 +35,7 @@ import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, ExtraSeat, GameState, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -76,6 +76,24 @@ export function clampBoardSize(n: unknown): number {
  * 青铜兵走得慢、打得近，图大了两边要磨十个回合才照面；
  * 现代图小了又摆不开坦克和火炮。开局面板选时代时会自动换成对应尺寸。
  */
+/**
+ * 上帝模式能力的默认组（2026-12-14，G2）。
+ *
+ * 就是上帝模式**一直以来的样子**：能摆兵摆城、不判胜负、装拆免费、
+ * 关雾看全图、有测试旋钮。`godMode: true` 建局时若 `config.god` 没写，
+ * 就用这一组——老行为 100% 等价。
+ *
+ * 想单开一项（比如"不关雾"）就把对应字段改成别的值。
+ */
+export const DEFAULT_GOD_ABILITIES: GodAbilities = {
+  place: true,
+  noWin: true,
+  freeMount: true,
+  fogView: 'off',
+  knob: true,
+  aiTakeOver: true,
+};
+
 export const DEFAULT_CONFIG: MatchConfig = {
   facilityRules: 'neutral',
   size: 12,
@@ -901,6 +919,14 @@ export function createMatch(
       firstSeat,
       commanderMode,
       godMode: config.godMode === true,
+      /*
+       * 上帝模式的能力开关（2026-12-14 G2）：`godMode: true` 时缺省用默认组
+       * （老行为）；显式给了 `config.god` 就以那边为准（缺项补默认）。
+       * 非上帝模式不写这个字段，别给普通对局多一个空对象。
+       */
+      ...(config.godMode === true
+        ? { god: { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) } }
+        : {}),
       // 选卡模式要活进 config：读档/联机之后界面才知道"这一局有 BP"
       draftMode,
       // 两档选卡时限同样要活进 config：规则写 deadline 和界面倒计时都读这里。
