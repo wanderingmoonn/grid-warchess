@@ -6942,46 +6942,67 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   assert.ok((after!.textContent ?? '').includes('回合'), '要写清还要等几回合');
 });
 
-check('上帝模式：两边都不是我，但两边都能操作（B 方英雄也能开技能）', () => {
+check('上帝模式：只有轮到的那一方能操作（A 回合点不了 B 方英雄）', () => {
   /*
-   * 2026-12-14 G1：`me()` 在上帝模式返回 null（「两边都不是我」）。
-   * 但上帝模式的能力是"左右都能操作"——之前 panel 里 `mine = owner === me`
-   * 会让 B 方的兵在上帝模式里点不出技能/拆不了（只有 A 方凑巧能）。
-   * 现在 PanelInput.godMode 让 `mine` 对两边都成立。
+   * 2026-12-14 19:38 用户定的铁律：
+   *   · 上帝模式 `me()` 返回 null（「两边都不是我」）；
+   *   · 但**只能在当前行动方（state.current）的回合操作那一方**——
+   *     不能在 A 方回合里替 B 方英雄放技能。面板里 `me` 为 null 时占位
+   *     用 `state.current`，所以 `mine = owner === me` 只对轮到的那一方成立。
+   *
+   * 曾试过 `mine = owner === me || godMode`（两边都能动）——用户指出那是 bug，已撤。
    */
-  const st = createMatch(
-    {
-      ...DEFAULT_CONFIG,
-      size: 12,
-      startEra: 3,
-      godMode: true,
-      expansionIds: ['fantasy-core', 'fantasy-heroes'],
-      enabledUnits: Object.keys(UNIT_TYPES),
-    },
-    424252,
-    {},
-  );
-  for (const t of st.tiles) {
-    t.terrain = 'plain';
-    t.cityId = null;
+  const mk = (current: 'A' | 'B') => {
+    const st = createMatch(
+      {
+        ...DEFAULT_CONFIG,
+        size: 12,
+        startEra: 3,
+        godMode: true,
+        expansionIds: ['fantasy-core', 'fantasy-heroes'],
+        enabledUnits: Object.keys(UNIT_TYPES),
+      },
+      424252,
+      {},
+    );
+    for (const t of st.tiles) {
+      t.terrain = 'plain';
+      t.cityId = null;
+    }
+    st.units = [];
+    st.cities = [];
+    st.current = current;
+    st.turn = 1;
+    godPut(st, 'bHero', 'B', 'dwarf-king', 5, 5);
+    godPut(st, 'aFoe', 'A', 'militia', 7, 5);
+    return st;
+  };
+
+  // A 回合：点 B 方英雄 → 能看到属性卡（选中），但没有技能按钮（不是我的）
+  {
+    const w = bootWith(mk('A'));
+    const d = w.document;
+    d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(
+      d.querySelector('[data-act="hero-skill"]'),
+      null,
+      'A 回合里不能替 B 方英雄开技能（mine 不该成立）',
+    );
   }
-  st.units = [];
-  st.cities = [];
-  st.current = 'A';
-  st.turn = 1;
-  // B 方的矮人王：上帝模式现在也要能选中它、开出技能
-  godPut(st, 'bHero', 'B', 'dwarf-king', 5, 5);
-  godPut(st, 'aFoe', 'A', 'militia', 7, 5);
 
-  const w = bootWith(st);
-  const d = w.document;
-  const click = (sel: string) =>
-    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-
-  click('.unit[data-id="bHero"]');
-  const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
-  assert.ok(btn, '上帝模式里点 B 方英雄，侧栏也该出现技能按钮');
-  assert.equal(btn!.disabled, false, '上帝模式里两边都能操作，不该是灰的');
+  // B 回合：同一只英雄 → 技能按钮该出来且能按
+  {
+    const w = bootWith(mk('B'));
+    const d = w.document;
+    d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
+    assert.ok(btn, '轮到 B 的回合，B 方英雄该有技能按钮');
+    assert.equal(btn!.disabled, false, '轮到 B 的回合，技能按钮不该是灰的');
+  }
 });
 
 console.log('\n点敌人就是开火');

@@ -1349,12 +1349,6 @@ function panelInput(known?: PlayerView): PanelInput {
      * 面板本身早就有"只读"这一档（`readOnly`），缺的只是把复盘也算进去。
      */
     spectator: watching() || replay !== null,
-    /*
-     * 上帝模式：`me` 是 null（两边都不是我），但**两边都能操作**。
-     * 和 `spectator` 不同（观战只能看）；面板里 `mine` 用 `owner === me || godMode`
-     * 判——不然 B 方的兵在上帝模式里点不出技能按钮（G1，2026-12-14）。
-     */
-    godMode: state.config.godMode === true,
     replay: replay !== null,
     // 指挥官模式也走"只看"这条线：mine 关掉，但提示文案不一样。
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
@@ -1594,8 +1588,8 @@ function render(): void {
   syncBoardList(view);
   // 星图：盖在棋盘上的一层。没开就不画，开了才按当前视图算一遍
   starMapEl.hidden = !starOpen;
-  // 星图是只读视图：上帝模式没有"我"（me() 为 null）→ 给个占位席位，星图跟方无关
-  if (starOpen) renderStarMap(starMapEl, view, me() ?? 'A', starSel);
+  // 上帝模式 `me()` 为 null（两边都不是我）→ 占位用**当前行动方**（不是 'A'）
+  if (starOpen) renderStarMap(starMapEl, view, me() ?? state.current, starSel);
 
   const selected = selectedUnit(state);
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
@@ -1614,8 +1608,8 @@ function render(): void {
   const heat = replay
     ? new Map<number, number>()
     // 上帝模式 spectating() 为 true → `active` 自然为 false，visibleHeat 立刻返回
-    // undefined（不画热图）；`me() ?? 'A'` 只是占位，进不到这一步
-    : visibleHeat(state, me() ?? 'A', {
+    // undefined（不画热图）；占位用当前行动方
+    : visibleHeat(state, me() ?? state.current, {
         visible: seenNow,
         dismissed: heatDismissTurn === state.turn,
         active: state.current === me() && !spectating(),
@@ -1653,7 +1647,7 @@ function render(): void {
      * 每格的值 = 我方势头 − 敌方势头。正 = 我方在这片占优。
      */
     // 这一块在外面有 `!spectating()` 守卫——上帝模式 / 观战位进不来
-    const seat = me() ?? 'A';
+    const seat = me() ?? state.current;
     const mine = fieldTwo(state, seat);
     const theirs = fieldTwo(state, seat === 'A' ? 'B' : 'A');
     const out = new Map<number, number>();
@@ -1687,7 +1681,7 @@ function render(): void {
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
     // 可见集按**正在看的那张图**给：地球的索引在月球上不是一个位置
-    ...projectBoardOverlays(state, me() ?? 'A', activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
+    ...projectBoardOverlays(state, me() ?? state.current, activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
       boardViews.find((entry) => entry.id === activeBoardViewId())),
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
@@ -1702,8 +1696,8 @@ function render(): void {
     impacts,
     hpDrops,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
-    // 上帝模式没有"我"→ 占位 'A'；全图视角下实心/空心本来就都画
-    me: me() ?? 'A',
+    // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
+    me: me() ?? state.current,
     /*
      * 新手教程的圈和城里红框。走渲染参数而不是渲染完再贴 class：
      * 棋盘每帧重建、首帧还在 rAF 里，贴上去的那一下经常白贴（城市红框就是这么丢的）。
@@ -1852,8 +1846,8 @@ function render(): void {
      * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
      * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
-    // 上帝模式没有关卡目标（也没有"我"）→ 'A' 占位，line 里按 goals 判会空手
-    goalLine: levelGoalLine(state, me() ?? 'A'),
+    // 上帝模式没有关卡目标（也没有"我"）→ 占位用当前行动方
+    goalLine: levelGoalLine(state, me() ?? state.current),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -2777,11 +2771,11 @@ function viewNow(): PlayerView {
    * 但 `playerView` 要一个 seat 来算可见格。这时的正确口径是：
    *   · 上帝模式 / 观战位：`reveal=true`（spectating()），`playerView` 里
    *     reveal 直接给全图（`allTilesOn`），所以传哪个 seat 都不影响结果；
-   *   · 传 'A' 只是占个位（和 `watching()` 那条 `return 'A'` 一个道理）。
+   *   · 占位用**当前行动方**（用户 2026-12-14 19:38：不是 'A'）。
    * 真正按某一方视野看（G7 的"看谁的雾"）时，viewer 会换成那一方——
    * 那是后话，这里先把 null 兜住。
    */
-  const viewer = replay ? 'A' : me() ?? 'A';
+  const viewer = replay ? 'A' : me() ?? state.current;
   const reveal = Boolean(replay) || spectating() || state.showAll === true;
   const visibility = replay ? undefined : roomVisibility;
   if (cachedView?.source === state && cachedView.viewer === viewer && cachedView.reveal === reveal &&
@@ -3404,7 +3398,7 @@ function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
     boardOperation.combatAim.pinned = true;
   } else {
     // showCombatPreview 开头已有 godMode() 守卫，上帝模式走不到这里
-    const forecast = forecastCombat(viewNow(), me() ?? 'A', action);
+    const forecast = forecastCombat(viewNow(), me() ?? state.current, action);
     if (!forecast) return false;
     boardOperation.combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
   }
@@ -6239,8 +6233,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   let preview: TitleOptions['preview'];
   if (saved) {
     try {
-      // 上帝模式存档没有"我"（me() 为 null）→ 占位 'A'；reveal 由 spectating 给（上帝模式为 true）
-      const viewer = me(saved) ?? 'A';
+      // 上帝模式存档没有"我"（me() 为 null）→ 占位用当前行动方；reveal 由 spectating 给
+      const viewer = me(saved) ?? saved.current;
       preview = { viewer, view: playerView(saved, viewer, spectating(saved) || saved.showAll === true) };
     } catch {
       // 无法预览的旧存档仍可从原入口尝试继续。
@@ -7855,10 +7849,10 @@ const BATCH_DELAY = 40;
  * `PlayerId | null`，这里给一个带说明的收窄，而不是到处写 `me()!`。
  *
  * 如果指挥官函数里真拿到 null（理论上不可能），这说明两模式互斥被破坏了——
- * 那时候 `?? 'A'` 会算出一个错的结果，但不会炸；测试里会显性暴露。
+ * 那时候 `?? state.current` 会算出一个错的结果，但不会炸；测试里会显性暴露。
  */
 function commanderSeat(): PlayerId {
-  return me() ?? 'A';
+  return me() ?? state.current;
 }
 
 /** 现在是不是"轮到玩家当指挥官" */
@@ -8848,7 +8842,8 @@ function godPickedSig(): string {
  * 写进代码里。
  *
  * 2026-12-14 G1 之后的口径：上帝模式 `me()` 返回 **null**（两边都不是我），
- * 由 `PanelInput.godMode` 让 `mine` 对两边都成立（两边都能操作）；
+ * 面板里 `me` 为 null 时占位用**当前行动方**（`view.state.current`）——
+ * **只有轮到的那一方能操作**（`mine` 仍是 `owner === me`；A 回合不能动 B）。
  * `spectating()` 仍返回 true 给全图视角。
  *
  * 唯一的额外判断是"什么都没选中时不要摆一个空卡片"。

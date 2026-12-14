@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-14 19:40，**G1 完成**（`me()` 上帝模式返回 null；panel 加 `godMode` 让两边都能操作）。下一步 G2。
+最近更新：2026-12-14 19:45，**G1 完成**（`me()` 上帝模式返回 null；占位用**当前行动方**，只有轮到的方能操作）。下一步 G2。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -44,39 +44,47 @@
 **依赖**：G1 → G2 → G3 → G6 串行（语义先定、开关再加、豁免再搬）；G4 可独立做；
 G5 依赖 G1（`me()` 定下来才能统一点击路径）；G7 依赖 G2。
 
-### 0.1 G1 做完了（2026-12-14 晚）
+### 0.1 G1 做完了（2026-12-14 晚，含 19:38 用户修正）
 
-**改了什么**
+**用户 19:38 定的两条铁律**（盖过此前的实现选择）：
+
+1. **只有当前行动方能操作那一方**——A 方回合里不能替 B 方英雄放技能。
+   （我在第一版里加了 `PanelInput.godMode` 让 `mine` 两边都成立 → 用户指出是 bug，已撤。）
+2. **`me` 为 null 时的占位用「当前行动方」（`state.current`），不是 `'A'`**。
+
+**改了什么**（终版）
 
 | 文件 | 改动 |
 |---|---|
-| `src/main.ts` `me()` (≈1121) | 上帝模式分支 `return s.current` → **`return null`**；签名 `PlayerId \| null` |
-| `src/main.ts` `viewNow()` | `viewer = replay ? 'A' : me() ?? 'A'`（上帝模式 `reveal=true`，viewer 无所谓） |
-| `src/main.ts` 渲染参数（星图 viewer / visibleHeat / fieldTwo / projectBoardOverlays / 棋盘 `me`） | 占位 `me() ?? 'A'`（这些在上帝模式 early-return 或全图不走） |
+| `src/main.ts` `me()` | 上帝模式分支 `return s.current` → **`return null`**；签名 `PlayerId \| null` |
+| `src/main.ts` 占位 | 一律 **`me() ?? state.current`**：`viewNow` 的 viewer、星图 viewer、visibleHeat、fieldTwo、projectBoardOverlays、棋盘 `me`、`levelGoalLine`、`forecastCombat`、旧档预览 `me(saved) ?? saved.current`、`commanderSeat()` |
 | `src/main.ts` `focus-ready` | `const side = me(); if (!side) return;`（上帝模式没有"我的可动单位"） |
 | `src/main.ts` `recordChapterClear` | `if (!seat) return;`（上帝模式不是关卡） |
 | `src/main.ts` `dropStaleSelfControl` | 用局部 `seat` 代替 `me()`（`spectating()` 已早退） |
-| `src/main.ts` 旧档预览 / 房间聊天 | `me(x) ?? 'A'` 占位（不会真炸） |
-| `src/main.ts` 指挥官段（`ownSites`…`runCommanderBatch`，24 处） | 新增 **`commanderSeat()`**（`me() ?? 'A'`，指挥官与上帝互斥，说明写在 helper 注释） |
-| `src/ui/panel.ts` | **`PanelInput.me: PlayerId \| null`**；**新增 `PanelInput.godMode?: boolean`**；`mine`（单位/城/营）、`myTurn`、`canDisband`、`underCamp` 改为 `owner === me \|\| godMode`；三个 render 函数体内 `const me: PlayerId = meRaw ?? 'A'`（占位，仅当下标/风格色） |
-| `src/ui/side-drawer.ts` | `me: () => PlayerId \| null`；caption 里上帝模式显示「上帝模式 · 点棋盘查看详情」、`!seat` 兜底 |
+| `src/main.ts` 指挥官段（`ownSites`…`runCommanderBatch`，24 处） | `commanderSeat()` = `me() ?? state.current`，**不动指挥官模式**（用户：那是"早"的东西，等别人重构） |
+| `src/ui/panel.ts` | **`PanelInput.me: PlayerId \| null`**；三个 render 函数体内 `const me: PlayerId = meRaw ?? view.state.current`（占位用**当前行动方**）；`mine` / `myTurn` / `canDisband` / `underCamp` **保持** `owner === me` 原样（不放开到两边） |
+| `src/ui/side-drawer.ts` | `me: () => PlayerId \| null`；caption 上帝模式显示「上帝模式 · 点棋盘查看详情」、`!seat` 兜底 |
 | `src/ui/board-viewport.ts` / `match-report-flow.ts` | 签名 `me: () => PlayerId \| null`；战报卡 `if (!seat) return;` |
 
-**为什么 `PanelInput.godMode` 是必须的**：`me()` 变 null 后 `mine = owner === me` 在上帝模式恒 false →
-**B 方的兵点不出技能、拆不了**（之前只是碰巧：`me()` 返回 current，等于行动方）。上帝模式的能力是
-"两边都能操作"——`godMode` 让 `mine` 对任意一方成立。**不是 spectator**（观战位不能动）。
+**为什么占位用 `state.current`**：上帝模式 `me()` 是 null，但面板里 `s.players[me]`、`me.toLowerCase()`
+这些下标/风格色还需要一个合法席位。用当前行动方 → 轮到谁就"是谁"：
+`mine = owner === me` 只在**轮到的那一方**成立（A 回合点 B 方英雄 → 没技能按钮；
+B 回合 → 有）。这和上帝模式原来的 `me() → s.current` 行为一致，但 `me()` 本身
+的语义已改成 null（"两边都不是我"）。
 
-**新增冒烟测试**：`上帝模式：两边都不是我，但两边都能操作（B 方英雄也能开技能）`（`424252`）。
+**新增冒烟测试**：`上帝模式：只有轮到的那一方能操作（A 回合点不了 B 方英雄）`
+（`424252`）：A 回合点 B 方矮人王 → 无 `hero-skill` 按钮；B 回合 → 有且能按。
 
 **验收**：`tsc` 干净；`test:rules` 1271 绿；`test:ui` **422 + 10** 绿；`build` 通过。
 
-**留给后续的已知残留**（不挡 G1 验收）
+**留给后续的已知残留**
 
-1. **非地球棋盘（月球）的点击走子** `main.ts:4058` 的 `sel.owner === me()` 在上帝模式恒 false →
-   月球上"空手走子"不生效（地球走的是 `reach`/spectating 分支，没事）。**归 G5**（点击路径统一）。
-2. `panel.ts` 里 `aliveHere`（英雄是否在场）/ `s.players[me]` 在**产兵面板**的这些读数
-   ——上帝模式本不该出产兵面板（无金币），G2 再把 `mine` 收紧。
-3. `panelInput` 的 `spectator` **没有**加 godMode（曾试过 → 导致 `mine` 全 false，已撤回）。
+1. **非地球棋盘（月球）的点击走子** `main.ts` 非地球分支里 `sel.owner === me()` 在上帝模式恒 false →
+   月球上"空手走子"不生效（地球走的是 `reach`/spectating 分支，没事）。**归 G5**。
+2. `panel.ts` 里 `aliveHere`（英雄是否在场）等产兵面板读数在上帝模式占位=行动方
+   ——上帝模式本不该出产兵面板（无金币），G2 再看。
+3. `panelInput` 的 `spectator` **没有**加 godMode（曾试过 → `mine` 全 false，已撤回）。
+   `PanelInput.godMode` 字段不存在（第一版加过，19:38 用户修正后删了）。
 
 ---
 
