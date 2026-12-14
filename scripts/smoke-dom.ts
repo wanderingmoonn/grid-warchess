@@ -6403,6 +6403,8 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
   const click = (sel: string) =>
     doc.querySelector<HTMLElement>(sel)!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
+  // 2026-12-14 23:08：「阵营」从工具栏挪进了「兵种货架」页 → 先切过去
+  click('[data-act="god-tab"][data-tab="shelf"]');
   side!.scrollTop = 180;
   click('[data-act="god-side"][data-side="B"]'); // 换一边摆＝一次整块重绘
   assert.equal(side!.scrollTop, 180, '重绘之后滚轮位置要留着');
@@ -6418,6 +6420,7 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
     );
   }
   click('[data-act="god-side"][data-side="A"]');
+  click('[data-act="god-tab"][data-tab="panel"]'); // 切回战场概览，后面的用例按默认页继续
 });
 
 check('工具栏上能选 AI 速度，三档都在', () => {  // 沙盒要把几十回合一口气跑完，而"跑多快"因人而异：
@@ -7229,6 +7232,47 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   click('[data-act="god-tab"][data-tab="shelf"]');
   click('[data-act="dock-open"][data-dock="log"]');
   assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
+});
+
+check('兵种货架页：阵营 / 城市 / 橡皮摆在选兵种之前；工具栏里不再有它们', () => {
+  /*
+   * 2026-12-14 23:08 用户："如果我要摆兵种，一般来说也会用上上面那个上帝模式面板里面的
+   * 选择阵营、城市、橡皮这 3 个功能，所以这 3 个功能应该塞到兵种货架里面，
+   * 排列在选兵种之前。"
+   */
+  const st = godArena(424261);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 工具栏里不再有 阵营 / 城市 / 橡皮（只剩 操控 / 地形指示）
+  const bar = d.querySelector('#commander')?.innerHTML ?? '';
+  assert.ok(!bar.includes('data-act="god-side"'), '工具栏里不该再有阵营 chip');
+  assert.ok(!bar.includes('data-brush="city"'), '工具栏里不该再有「城市」chip');
+  assert.ok(!bar.includes('data-brush="erase"'), '工具栏里不该再有「橡皮」chip');
+
+  // 切到兵种货架：阵营 / 城市 / 橡皮都在，而且排在选兵种（god-pick）之前
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  const shelf = d.querySelector('#side')?.innerHTML ?? '';
+  assert.ok(d.querySelector('#side .god-shelf'), '切到了兵种货架页');
+  const sideAt = shelf.indexOf('data-act="god-side"');
+  const cityAt = shelf.indexOf('data-brush="city"');
+  const eraseAt = shelf.indexOf('data-brush="erase"');
+  const pickAt = shelf.indexOf('data-act="god-pick"');
+  assert.ok(sideAt >= 0, '货架里要有阵营 chip');
+  assert.ok(cityAt >= 0, '货架里要有「城市」chip');
+  assert.ok(eraseAt >= 0, '货架里要有「橡皮」chip');
+  assert.ok(pickAt >= 0, '货架里要有兵种（god-pick）');
+  assert.ok(sideAt < pickAt, '阵营要排在选兵种之前');
+  assert.ok(cityAt < pickAt && eraseAt < pickAt, '城市 / 橡皮要排在选兵种之前');
+
+  // 点一下城市 → 变成城市笔刷（工具栏「笔刷」组高亮）
+  click('#side [data-act="god-brush"][data-brush="city"]');
+  assert.ok(
+    d.querySelector('#commander [data-act="god-brush"][data-brush="none"]') !== null,
+    '工具栏仍有「操控」chip 可以放下笔刷',
+  );
 });
 
 check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {

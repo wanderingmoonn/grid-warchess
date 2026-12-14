@@ -180,11 +180,6 @@ export function godBarHtml(ui: GodUi): string {
          </div>`
       : '';
 
-  // 座位跟着这一局的人数走：六席局要能摆紫方/青方的城，而不是只有红蓝
-  const sideChips = seatsOf(s)
-    .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
-    .join('');
-
   /*
    * 看谁的视野（2026-12-14 G7）：全图（关雾）/ 以某一方的视野看（雾照常算）。
    * 看的是**这一局的所有席位**——六席局里别只给红蓝。
@@ -281,10 +276,6 @@ export function godBarHtml(ui: GodUi): string {
     </div>
     ${selRow}
     <div class="god-group">
-      <span class="god-label">阵营</span>
-      <div class="chip-row">${sideChips}</div>
-    </div>
-    <div class="god-group">
       <span class="god-label">视野</span>
       <div class="chip-row">${fogChips}</div>
     </div>
@@ -299,8 +290,6 @@ export function godBarHtml(ui: GodUi): string {
             ui.play === null ? '点一格看看那儿有什么' : '放下笔刷，点棋盘就是走子/开火'
           }"`,
         )}
-        ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
-        ${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}
         ${terrainChip}
       </div>
     </div>
@@ -459,6 +448,31 @@ export function godShelfHtml(ui: GodUi): string {
   }).join('');
 
   /*
+   * 2026-12-14 23:08 用户：**摆兵种的这几样东西跟着货架走**——「阵营」「城市」「橡皮」
+   * 从顶部工具栏挪到货架卡里、排在选兵种（和筛选）之前。
+   *
+   * 理由："如果我要摆兵种，一般来说也会用上上面那个上帝模式面板里面的选择阵营、
+   * 城市、橡皮这 3 个功能"。摆兵的人就在这一页，不必再仰头去点工具栏。
+   *
+   * 座位跟着这一局的人数走：六席局要能摆紫方/青方的城，而不是只有红蓝。
+   */
+  const sideChips = seatsOf(s)
+    .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
+    .join('');
+  const shelfBrushes = `
+    <div class="god-group">
+      <span class="god-label">阵营</span>
+      <div class="chip-row">${sideChips}</div>
+    </div>
+    <div class="god-group">
+      <span class="god-label">笔刷</span>
+      <div class="chip-row">
+        ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
+        ${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}
+      </div>
+    </div>`;
+
+  /*
    * 2026-12-14 G4 收尾：**货架页只放货架**。
    *
    * 以前这张卡里还塞着「手上这支兵」（属性卡）、「战报」、「场上」——
@@ -473,6 +487,7 @@ export function godShelfHtml(ui: GodUi): string {
        </div>`
     : `<div class="card">
          <div class="card-title">兵种货架</div>
+         ${shelfBrushes}
          ${packRow(shelfDefs, ui.pack, 'god-pack')}
          ${eraChipRow(shelfDefs, ui.era, 'god-era')}
          ${godSearchBox(ui.query, pool.length, shelfDefs.length)}
@@ -536,7 +551,6 @@ export function godWorldHtml(ui: GodUi): string {
   return `
     <div class="card">
       <div class="card-title">地形</div>
-      <div class="hint">点一种地形当笔刷，再点棋盘（按住拖过去能连着刷一片）。再点一次同一种放下笔刷。</div>
       <div class="chip-row god-world-terrains">${terrains}</div>
     </div>
 
