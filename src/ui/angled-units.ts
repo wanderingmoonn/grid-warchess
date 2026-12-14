@@ -26,6 +26,7 @@ import { ERA7_UNIT_SPECS } from './angled-units-era7.ts';
 import { SPACE_UNIT_SPECS } from './angled-units-space.ts';
 import { FANTASY_UNIT_SPECS } from './angled-units-fantasy.ts';
 import { NAVAL_UNIT_SPECS } from './angled-units-naval.ts';
+import { AIR_UNIT_SPECS } from './angled-units-air.ts';
 import { SDEX_MECHA_FRAME_SPECS } from './angled-units-mecha-frames.ts';
 
 export interface AngledUnitPaintOpts {
@@ -179,6 +180,7 @@ const BUILTIN_UNIT_SPECS = {
   ...SDEX_MECHA_FRAME_SPECS,
   ...FANTASY_UNIT_SPECS,
   ...NAVAL_UNIT_SPECS,
+  ...AIR_UNIT_SPECS,
 };
 const customPainters = new Map<string, AngledUnitPainter>();
 

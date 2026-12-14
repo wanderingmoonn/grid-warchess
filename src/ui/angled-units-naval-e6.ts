@@ -676,97 +676,178 @@ function paintOiler(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
 }
 
 /* ===========================================================================
- * 11. E6 海上钻井平台（nv_oil_platform）：四支柱桁架海工平台 + 高耸钻井井架 + 悬挑 H 停机坪 + 燃烧火炬臂
+ * 11. E6 海上钻井平台（nv_oil_platform）：严格 45° 等轴斜俯视立体结构
+ *     四菱角橘灰立柱与斜撑（北/西/东/南）+ 45° 立体甲板与生活舱 + 四面菱形桁架钻井井架 + 悬挑 H 停机坪 + 燃烧火炬臂
  * ======================================================================== */
 function paintOilPlatform(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 18.4, 7.2, pal, opts.selected, opts.target, 2.4);
+  nwaterWake(ctx, 18.6, 7.2, pal, opts.selected, opts.target, 2.2);
 
-  // 四根粗壮钢桁架橘灰立柱直插海面（带白色浪花环！）
-  for (const [lx, ly] of [[-12.0, 2.4], [11.6, 2.4], [-7.4, -1.6], [7.2, -1.6]] as const) {
-    npoly(ctx, [[lx - 1.5, ly], [lx - 1.3, ly - 10.6], [lx + 1.3, ly - 10.6], [lx + 1.5, ly]], m.orangeMid, m.edge, 0.5);
-    npoly(ctx, [[lx - 1.3, ly - 10.6], [lx, ly - 10.6], [lx, ly], [lx - 1.5, ly]], m.orangeLit);
-    // 柱脚海浪白沫环
+  // 辅助：画单根 45° 立体橘灰圆柱立柱与入水浪花环
+  const drawLeg = (lx: number, yTop: number, yWater: number, isBack = false) => {
+    const hw = 1.45;
+    // 入水白沫椭圆环
     ctx.beginPath();
-    ctx.ellipse(lx, ly + 0.3, 2.8, 1.0, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = m.foam;
+    ctx.ellipse(lx, yWater + 0.3, 2.9, 1.05, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = isBack ? m.foamSoft : m.foam;
     ctx.lineWidth = 0.85;
     ctx.stroke();
-  }
-  // 水上桁架横拉斜撑
-  nseg(ctx, -11.6, -2.4, 11.2, -2.4, m.ironDark, 1.0);
-  nseg(ctx, -11.4, -0.4, -7.2, -6.4, m.steelMid, 0.7);
-  nseg(ctx, 11.2, -0.4, 7.0, -6.4, m.steelMid, 0.7);
+    // 圆柱双面受光（西亮东暗）
+    npoly(ctx, [[lx - hw, yWater], [lx - hw * 0.88, yTop], [lx + hw * 0.88, yTop], [lx + hw, yWater]], isBack ? m.orangeMid : m.orangeMid, m.edge, 0.5);
+    if (!isBack) {
+      npoly(ctx, [[lx - hw, yWater], [lx - hw * 0.88, yTop], [lx + 0.05, yTop], [lx + 0.05, yWater]], m.orangeLit);
+    }
+  };
+  // 辅助：两根立柱之间的立体斜交 X 钢桁架
+  const drawJacketBrace = (x0: number, y0Top: number, y0Bot: number, x1: number, y1Top: number, y1Bot: number, col: string) => {
+    nseg(ctx, x0, y0Top + 1.4, x1, y1Bot - 1.2, col, 0.78);
+    nseg(ctx, x0, y0Bot - 1.2, x1, y1Top + 1.4, col, 0.78);
+    nseg(ctx, x0, (y0Top + y0Bot) * 0.52, x1, (y1Top + y1Bot) * 0.52, m.ironDark, 0.72);
+  };
 
-  // 厚重多层钢制工业主工作甲板平台（3/4 斜俯视立体厚度）
-  npoly(ctx, [
-    [-14.8, -7.2],
-    [0.0, -3.2],
-    [14.8, -7.2],
-    [14.8, -10.2],
-    [0.0, -6.2],
-    [-14.8, -10.2],
-  ], m.stealthShade, m.edge, 0.62);
-  npoly(ctx, [
-    [-14.8, -10.2],
-    [0.0, -14.4],
-    [14.8, -10.2],
-    [0.0, -6.2],
-  ], m.deckMid, m.edge, 0.62);
-  // 平台围边阵营识别带
-  npoly(ctx, [[-14.8, -8.8], [0.0, -4.8], [14.8, -8.8], [14.8, -10.0], [0.0, -6.0], [-14.8, -10.0]], pal.mid);
+  // ① 四菱角水下立柱严格对应 45° 菱形平台四角：北(0,-2.8) / 西(-11.2,0.5) / 东(11.2,0.5) / 南(0,3.8)
+  const legN = { x: 0, yt: -12.6, yb: -2.8 };
+  const legW = { x: -11.2, yt: -9.4, yb: 0.5 };
+  const legE = { x: 11.2, yt: -9.4, yb: 0.5 };
+  const legS = { x: 0, yt: -6.2, yb: 3.8 };
 
-  // 左侧白色生活居住舱块 + 悬挑外伸圆形亮橙直升机停机坪（H）
-  npoly(ctx, [[-12.8, -9.8], [-12.8, -15.4], [-4.8, -15.4], [-4.8, -9.8]], m.whiteTop, m.edge, 0.54);
-  npoly(ctx, [[-7.6, -9.8], [-7.6, -15.4], [-4.8, -15.4], [-4.8, -9.8]], m.stealthLit);
-  nseg(ctx, -11.6, -13.6, -8.4, -13.6, m.glassLit, 0.9);
-  // 悬挑停机坪（清晰白色 H 字标）
+  // 由远到近绘制：北柱 → 后两面斜撑(N-W, N-E) → 西/东柱 → 前两面斜撑(W-S, E-S) → 最前景南柱
+  drawLeg(legN.x, legN.yt, legN.yb, true);
+  drawJacketBrace(legN.x, legN.yt, legN.yb, legW.x, legW.yt, legW.yb, m.stealthShade);
+  drawJacketBrace(legN.x, legN.yt, legN.yb, legE.x, legE.yt, legE.yb, m.ironDark);
+  drawLeg(legW.x, legW.yt, legW.yb, false);
+  drawLeg(legE.x, legE.yt, legE.yb, false);
+  drawJacketBrace(legW.x, legW.yt, legW.yb, legS.x, legS.yt, legS.yb, m.steelMid);
+  drawJacketBrace(legE.x, legE.yt, legE.yb, legS.x, legS.yt, legS.yb, m.stealthShade);
+  drawLeg(legS.x, legS.yt, legS.yb, false);
+
+  // ② 45° 等轴立体主工作甲板（西亮侧壁 + 东暗侧壁 + 菱形顶甲板）
+  const dN: readonly [number, number] = [0, -14.4];
+  const dW: readonly [number, number] = [-14.6, -10.0];
+  const dS: readonly [number, number] = [0, -5.6];
+  const dE: readonly [number, number] = [14.6, -10.0];
+  const thick = 2.7;
+  // 西南受光侧壁
+  npoly(ctx, [dW, dS, [dS[0], dS[1] + thick], [dW[0], dW[1] + thick]], m.stealthMid, m.edge, 0.6);
+  // 东南背光侧壁
+  npoly(ctx, [dS, dE, [dE[0], dE[1] + thick], [dS[0], dS[1] + thick]], m.stealthShade, m.edge, 0.6);
+  // 阵营识别围边带（同样沿 SW/SE 双斜边走）
+  npoly(ctx, [dW, dS, [dS[0], dS[1] + 1.15], [dW[0], dW[1] + 1.15]], pal.lit);
+  npoly(ctx, [dS, dE, [dE[0], dE[1] + 1.15], [dS[0], dS[1] + 1.15]], pal.mid);
+  // 顶面 45° 菱形钢甲板
+  npoly(ctx, [dN, dW, dS, dE], m.deckMid, m.edge, 0.62);
+  // 甲板等轴网格细线
+  nseg(ctx, -7.3, -12.2, 7.3, -7.8, m.edgeSoft, 0.4);
+  nseg(ctx, 7.3, -12.2, -7.3, -7.8, m.edgeSoft, 0.4);
+
+  // 辅助：画严格沿 45° 等轴方向的 3D 立方体模块（中心 cx,cy，沿 NE/NW 半轴 u,v，高 h）
+  const isoBox = (
+    cx: number,
+    cy: number,
+    u: number,
+    v: number,
+    h: number,
+    topCol: string,
+    leftCol: string,
+    rightCol: string,
+  ) => {
+    const ux = u * 0.955;
+    const uy = -u * 0.295;
+    const vx = v * 0.955;
+    const vy = v * 0.295;
+    const pN: readonly [number, number] = [cx + ux - vx, cy + uy - vy];
+    const pE: readonly [number, number] = [cx + ux + vx, cy + uy + vy];
+    const pS: readonly [number, number] = [cx - ux + vx, cy - uy + vy];
+    const pW: readonly [number, number] = [cx - ux - vx, cy - uy - vy];
+    const lift = (p: readonly [number, number]): readonly [number, number] => [p[0], p[1] - h];
+    npoly(ctx, [pW, pS, lift(pS), lift(pW)], leftCol, m.edge, 0.5);
+    npoly(ctx, [pS, pE, lift(pE), lift(pS)], rightCol, m.edge, 0.5);
+    npoly(ctx, [lift(pN), lift(pW), lift(pS), lift(pE)], topCol, m.edge, 0.5);
+    return { pN, pE, pS, pW, lift };
+  };
+
+  // ③ 西北象限：45° 立体白色生活居住舱（严格与甲板 NW/SW 边平行）
+  const cabin = isoBox(-6.6, -10.8, 3.0, 2.2, 4.4, m.whiteTop, m.whiteLit, m.stealthMid);
+  // 生活舱 SW 受光墙倾斜蓝玻璃窗带
+  nseg(ctx, cabin.pW[0] + 1.0, cabin.pW[1] - 2.7, cabin.pS[0] - 0.8, cabin.pS[1] - 2.7, m.glassLit, 1.05);
+  // 悬挑西侧圆形 H 直升机停机坪（双斜钢撑从西角伸出）
+  nseg(ctx, -13.6, -10.2, -16.8, -13.0, m.ironDark, 0.85);
+  nseg(ctx, -11.4, -10.8, -15.2, -13.2, m.steelMid, 0.85);
   ctx.fillStyle = m.ironDark;
   ctx.strokeStyle = m.amber;
   ctx.lineWidth = 1.1;
   ctx.beginPath();
-  ctx.ellipse(-15.0, -13.2, 4.6, 2.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(-15.6, -13.2, 4.5, 1.9, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  nseg(ctx, -15.8, -13.2, -14.2, -13.2, m.whiteTop, 0.78);
-  nseg(ctx, -15.8, -14.1, -15.8, -12.3, m.whiteTop, 0.78);
-  nseg(ctx, -14.2, -14.1, -14.2, -12.3, m.whiteTop, 0.78);
+  nseg(ctx, -16.4, -13.2, -14.8, -13.2, m.whiteTop, 0.78);
+  nseg(ctx, -16.4, -14.0, -16.4, -12.4, m.whiteTop, 0.78);
+  nseg(ctx, -14.8, -14.0, -14.8, -12.4, m.whiteTop, 0.78);
 
-  // 右侧大油气分离罐 + 标志性斜伸伴生气燃烧火炬臂（跃动烈焰！）
-  npoly(ctx, [[5.4, -9.4], [5.4, -13.8], [11.2, -13.8], [11.2, -9.4]], m.amber, m.edge, 0.48);
-  nseg(ctx, 11.0, -11.4, 19.6, -21.2, m.steelMid, 1.35);
-  nseg(ctx, 11.4, -9.8, 19.6, -21.2, m.ironDark, 0.75);
-  // 火炬顶端分层燃烧火焰
+  // ④ 东北象限：45° 立体橘黄油气分离设备舱 + 沿东北轴伸出的伴生气燃烧火炬臂
+  isoBox(6.6, -10.6, 2.4, 2.0, 3.4, m.amber, m.orangeLit, m.orangeMid);
+  nseg(ctx, 9.6, -11.6, 19.2, -20.8, m.steelMid, 1.3);
+  nseg(ctx, 10.6, -10.4, 19.2, -20.8, m.ironDark, 0.72);
   ctx.beginPath();
-  ctx.moveTo(19.2, -21.2);
-  ctx.quadraticCurveTo(18.6, -25.4, 21.8, -26.8);
-  ctx.quadraticCurveTo(22.4, -23.0, 20.6, -21.0);
+  ctx.moveTo(18.8, -20.8);
+  ctx.quadraticCurveTo(18.2, -25.0, 21.4, -26.4);
+  ctx.quadraticCurveTo(22.0, -22.6, 20.2, -20.6);
   ctx.closePath();
   ctx.fillStyle = m.flameOuter;
   ctx.fill();
-  ncircle(ctx, 20.4, -22.6, 1.45, m.flameMid);
-  ncircle(ctx, 20.2, -22.2, 0.75, m.flameCore);
+  ncircle(ctx, 20.0, -22.2, 1.4, m.flameMid);
+  ncircle(ctx, 19.8, -21.8, 0.72, m.flameCore);
 
-  // 核心地标：中央极高耸钢桁架钻井井架塔（Derrick Tower）
-  npoly(ctx, [[-4.0, -9.6], [-1.4, -28.6], [1.4, -28.6], [4.0, -9.6]], 'rgba(200, 212, 224, 0.14)');
-  nseg(ctx, -4.0, -9.6, -1.4, -28.6, m.steelLit, 1.35);
-  nseg(ctx, 4.0, -9.6, 1.4, -28.6, m.stealthShade, 1.35);
-  nseg(ctx, -1.4, -28.6, 1.4, -28.6, m.orangeLit, 1.3);
-  // 井架 X 交叉钢腹杆
-  for (let i = 0; i < 4; i++) {
-    const t0 = i / 4;
-    const t1 = (i + 1) / 4;
-    const y0 = -10.2 - t0 * 17.8;
-    const y1 = -10.2 - t1 * 17.8;
-    const hw0 = 3.8 * (1 - t0 * 0.62);
-    const hw1 = 3.8 * (1 - t1 * 0.62);
-    nseg(ctx, -hw0, y0, hw1, y1, m.steelMid, 0.68);
-    nseg(ctx, hw0, y0, -hw1, y1, m.steelMid, 0.68);
-    nseg(ctx, -hw1, y1, hw1, y1, m.ironDark, 0.6);
-  }
-  // 钻塔顶端航空红灯 + 阵营旗
-  nseg(ctx, 0, -28.6, 0, -32.0, m.ironDark, 0.85);
-  ndrawFlag(ctx, 0, -31.8, 5.4, 2.7, pal, m.edge, -1);
+  // ⑤ 中央 45° 四面菱形立体钻井井架塔（底面四菱角 N/W/E/S → 顶冠四菱角 N/W/E/S！）
+  const baseY = -10.2;
+  const topY = -28.0;
+  const bRx = 4.3;
+  const bRy = 1.45;
+  const tRx = 1.45;
+  const tRy = 0.5;
+  const ptAt = (corner: 'N' | 'W' | 'E' | 'S', t: number): readonly [number, number] => {
+    const rx = bRx + (tRx - bRx) * t;
+    const ry = bRy + (tRy - bRy) * t;
+    const y = baseY + (topY - baseY) * t;
+    if (corner === 'N') return [0, y - ry];
+    if (corner === 'S') return [0, y + ry];
+    if (corner === 'W') return [-rx, y];
+    return [rx, y];
+  };
+  const drawTrussFace = (cA: 'N' | 'W' | 'E' | 'S', cB: 'N' | 'W' | 'E' | 'S', braceCol: string, tiers: number) => {
+    for (let i = 0; i < tiers; i++) {
+      const t0 = i / tiers;
+      const t1 = (i + 1) / tiers;
+      const a0 = ptAt(cA, t0);
+      const b0 = ptAt(cB, t0);
+      const a1 = ptAt(cA, t1);
+      const b1 = ptAt(cB, t1);
+      nseg(ctx, a0[0], a0[1], b1[0], b1[1], braceCol, 0.62);
+      nseg(ctx, b0[0], b0[1], a1[0], a1[1], braceCol, 0.62);
+      nseg(ctx, a1[0], a1[1], b1[0], b1[1], braceCol, 0.58);
+    }
+  };
+  // 后两面（NW、NE 背向深色钢桁架）+ 后北主柱
+  const bn = ptAt('N', 0), tn = ptAt('N', 1);
+  const bw = ptAt('W', 0), tw = ptAt('W', 1);
+  const be = ptAt('E', 0), te = ptAt('E', 1);
+  const bs = ptAt('S', 0), ts = ptAt('S', 1);
+  nseg(ctx, bn[0], bn[1], tn[0], tn[1], m.ironDark, 1.0);
+  drawTrussFace('N', 'W', 'rgba(42, 52, 62, 0.62)', 4);
+  drawTrussFace('N', 'E', 'rgba(30, 38, 46, 0.62)', 4);
+  // 中央垂直旋转钻杆直插钻台中心
+  nseg(ctx, 0, baseY + 0.4, 0, topY, m.gunDark, 1.1);
+  // 前两可见 45° 菱形立面（SW 西南受光面 + SE 东南背光面）
+  drawTrussFace('W', 'S', m.steelLit, 4);
+  drawTrussFace('E', 'S', m.stealthShade, 4);
+  // 西、东、南三根主立柱（按受光压出立体棱角）
+  nseg(ctx, bw[0], bw[1], tw[0], tw[1], m.steelLit, 1.3);
+  nseg(ctx, be[0], be[1], te[0], te[1], m.stealthShade, 1.3);
+  nseg(ctx, bs[0], bs[1], ts[0], ts[1], m.whiteLit, 1.35);
+  // 井架顶部 45° 菱形橘红天车冠盖 + 阵营旗
+  npoly(ctx, [tn, tw, ts, te], m.orangeLit, m.edge, 0.52);
+  nseg(ctx, 0, topY - 0.5, 0, topY - 4.2, m.ironDark, 0.85);
+  ndrawFlag(ctx, 0, topY - 4.0, 5.4, 2.7, pal, m.edge, -1);
 }
 
 /* ===========================================================================
