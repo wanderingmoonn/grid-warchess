@@ -47,6 +47,7 @@ export interface UnitStatVariantOptions {
    * 统一实现不该顺手把它们改掉。
    */
   id?: string;
+  artId?: string;
   /** 显式指定名字（装备变体要在面板上显示"兵·剑甲"这种） */
   name?: string;
 }
@@ -112,7 +113,7 @@ export function unitStatVariant(
       ...def,
       id,
       /* 面板与棋盘模型沿用原兵种：变体只改数值，不该长得不一样 */
-      artId: def.artId ?? type,
+      artId: opts.artId ?? def.artId ?? type,
       ...(opts.name ? { name: opts.name } : {}),
       range: Math.max(1, def.range + range),
       vision: Math.max(1, def.vision + vision),

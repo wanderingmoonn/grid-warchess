@@ -6,6 +6,10 @@
  * 这是给玩家的止损出口——不给的话，"练三关一失误全没"会让人不想再开一局。
  */
 
+import { isKnownExpeditionUnit } from './packs.ts';
+import { rankFromExp } from './exp.ts';
+import { ESCORT_SEAL } from './contracts.ts';
+import { itemById, isPermitItem, padGear } from './items.ts';
 import type { RosterUnit } from './run-state.ts';
 import { healCost, itemPrice } from './items.ts';
 
@@ -135,4 +139,51 @@ export function sellGearAt(
   unit.gear = gear;
   run.gold += price;
   return { item: id, gold: price };
+}
+
+export function natural(n: unknown): number {
+  return typeof n === 'number' && n >= 0 && Number.isSafeInteger(Math.floor(n)) ? Math.floor(n) : 0;
+}
+
+export function validUnitType(type: unknown): type is string {
+  return isKnownExpeditionUnit(type);
+}
+
+export function ensureRosterIdentity(units: readonly RosterUnit[], start = 1, reserved: readonly RosterUnit[] = []) {
+  const used = new Set(reserved.map(u => u.uid));
+  const numbers = new Set(reserved.map(u => serialNumber(u.serial)));
+  function serialNumber(serial?: string | number) {
+    const n = typeof serial === 'number' ? serial : Number(/^R-(\d+)$/.exec(serial ?? '')?.[1]);
+    return Number.isSafeInteger(n) && n > 0 && n < 1e12 ? n : 0;
+  }
+  let nextSerial = natural(start) > 0 && start < 1e12 ? natural(start) : 1;
+  for (const u of [...reserved, ...units]) {
+    const suffix = /^u_(\d{1,12})$/.exec(u?.uid ?? '');
+    nextSerial = Math.max(nextSerial, serialNumber(u?.serial) + 1, Number(suffix?.[1] ?? 0) + 1);
+  }
+  const roster = units.filter(u => typeof u?.type === 'string' && validUnitType(u.type.split('~L')[0]) &&
+    /^[\w:-]+(?:~L\d+)?$/.test(u.type) && natural(u.hp) > 0).map(u => {
+    let n = serialNumber(u.serial);
+    const keep = n && !numbers.has(n);
+    if (!keep) n = nextSerial++;
+    numbers.add(n);
+    const digits = String(n).padStart(4, '0');
+    let uid = typeof u.uid === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(u.uid) && !used.has(u.uid)
+      && !Object.hasOwn(Object.prototype, u.uid) ? u.uid : 'u_' + digits;
+    while (used.has(uid)) uid = 'u_' + String(nextSerial++).padStart(4, '0');
+    used.add(uid);
+    const exp = natural(u.exp);
+    const r = u.record;
+    const gear = padGear(Array.isArray(u.gear) ? u.gear : []).map(id =>
+      typeof id === 'string' && (itemById(id) || isPermitItem(id) || id === ESCORT_SEAL) ? id : null);
+    return {
+      type: u.type, hp: Math.min(10000, natural(u.hp)), cardLv: natural(u.cardLv),
+      uid, serial: keep ? u.serial! : 'R-' + digits, exp, rank: rankFromExp(exp), gear,
+      record: {
+        sorties: natural(r?.sorties), extracts: natural(r?.extracts), kills: natural(r?.kills),
+        loot: natural(r?.loot), lastLayer: natural(r?.lastLayer), wounds: natural(r?.wounds),
+      },
+    };
+  });
+  return { roster, nextSerial };
 }

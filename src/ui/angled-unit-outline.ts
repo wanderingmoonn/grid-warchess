@@ -2,12 +2,20 @@ import type { FaceBounds } from './board-face-index.ts';
 import { paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
 
 export interface AngledUnitOutline {
+  /** 实心像素轮廓：用于范围遮罩裁剪与重叠兵模间精确选后排 */
   path: Path2D;
+  /** 可见墨迹轮廓（含抗锯齿边缘）：后排兵模边缘透过前排缝隙露出时仍优先于前排空隙 */
+  inkPath: Path2D;
+  /** 闭合内部缝隙后的实心剪影：防止鼠标划过腿缝/武器缝/血条缝时穿透到后方地格或城体导致选格乱跳 */
+  solidPath: Path2D;
   bounds: FaceBounds;
 }
 
 const SAMPLES_PER_PIXEL = 2;
 const ALPHA_CUTOFF = 128;
+const INK_CUTOFF = 28;
+const HORIZ_GAP_BRIDGE = 5 * SAMPLES_PER_PIXEL;
+const VERTICAL_GAP_BRIDGE = 4 * SAMPLES_PER_PIXEL;
 const CACHE_LIMIT = 256;
 
 export function createAngledUnitOutlines(document: Document) {
@@ -39,27 +47,79 @@ export function createAngledUnitOutlines(document: Document) {
 
     const { data } = ctx.getImageData(0, 0, width, height);
     const path = new Path2D();
+    const inkPath = new Path2D();
+    const solidPath = new Path2D();
+    const closed = new Uint8Array(width * height);
     let l = width, r = 0, t = height, b = 0;
-    // 忽略淡投影，只把实心像素的连续区段加入路径，保留兵模内部的空隙。
+    // path 保留实心像素空隙供遮罩/重叠穿透用；inkPath 含抗锯齿边缘；
+    // solidPath 仅闭合兵模内部 ≤5px 横向/≤4px 纵向窄缝（腿缝、臂缝、血条缝），避免悬停乱跳又不吞没后排兵。
     for (let y = 0; y < height; y++) {
       let start = -1;
+      let inkStart = -1;
+      let prevSolidEnd = -1;
       for (let x = 0; x <= width; x++) {
-        const solid = x < width && data[(y * width + x) * 4 + 3]! >= ALPHA_CUTOFF;
+        const a = x < width ? data[(y * width + x) * 4 + 3]! : 0;
+        const solid = a >= ALPHA_CUTOFF;
+        const ink = a >= INK_CUTOFF;
         if (solid) {
           if (start < 0) start = x;
         } else if (start >= 0) {
           path.rect(left + start / SAMPLES_PER_PIXEL, top + y / SAMPLES_PER_PIXEL,
             (x - start) / SAMPLES_PER_PIXEL, 1 / SAMPLES_PER_PIXEL);
+          const fillFrom = prevSolidEnd >= 0 && start - prevSolidEnd <= HORIZ_GAP_BRIDGE ? prevSolidEnd : start;
+          closed.fill(1, y * width + fillFrom, y * width + x);
+          prevSolidEnd = x;
           l = Math.min(l, start);
           r = Math.max(r, x);
           t = Math.min(t, y);
           b = Math.max(b, y + 1);
           start = -1;
         }
+        if (ink) {
+          if (inkStart < 0) inkStart = x;
+        } else if (inkStart >= 0) {
+          // 边缘像素按半个采样格略微扩边，弥补 scale=1 采样与实际透视缩放间的亚像素偏差
+          const pad = 0.5;
+          inkPath.rect(
+            left + (inkStart - pad) / SAMPLES_PER_PIXEL,
+            top + (y - pad) / SAMPLES_PER_PIXEL,
+            (x - inkStart + pad * 2) / SAMPLES_PER_PIXEL,
+            (1 + pad * 2) / SAMPLES_PER_PIXEL,
+          );
+          inkStart = -1;
+        }
       }
     }
     if (r <= l) return undefined;
-    const outline = { path, bounds: {
+    // 纵向闭合 ≤4px 的窄缝（如头顶与血条、悬浮环之间）
+    for (let x = l; x < r; x++) {
+      let prevY = -1;
+      for (let y = t; y < b; y++) {
+        if (!closed[y * width + x]) continue;
+        if (prevY >= 0 && y - prevY > 1 && y - prevY <= VERTICAL_GAP_BRIDGE + 1) {
+          for (let gy = prevY + 1; gy < y; gy++) closed[gy * width + x] = 1;
+        }
+        prevY = y;
+      }
+    }
+    for (let y = t; y < b; y++) {
+      let start = -1;
+      for (let x = l; x <= r; x++) {
+        const on = x < r && closed[y * width + x] === 1;
+        if (on) {
+          if (start < 0) start = x;
+        } else if (start >= 0) {
+          solidPath.rect(
+            left + start / SAMPLES_PER_PIXEL,
+            top + y / SAMPLES_PER_PIXEL,
+            (x - start) / SAMPLES_PER_PIXEL,
+            1 / SAMPLES_PER_PIXEL,
+          );
+          start = -1;
+        }
+      }
+    }
+    const outline = { path, inkPath, solidPath, bounds: {
       l: left + l / SAMPLES_PER_PIXEL, r: left + r / SAMPLES_PER_PIXEL,
       t: top + t / SAMPLES_PER_PIXEL, b: top + b / SAMPLES_PER_PIXEL,
     } };
@@ -71,5 +131,7 @@ export function createAngledUnitOutlines(document: Document) {
   return {
     get,
     contains: (outline: AngledUnitOutline, x: number, y: number) => ctx?.isPointInPath(outline.path, x, y) ?? false,
+    containsInk: (outline: AngledUnitOutline, x: number, y: number) => ctx?.isPointInPath(outline.inkPath, x, y) ?? false,
+    containsSolid: (outline: AngledUnitOutline, x: number, y: number) => ctx?.isPointInPath(outline.solidPath, x, y) ?? false,
   };
 }

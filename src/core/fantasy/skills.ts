@@ -353,12 +353,14 @@ addSkillPart('fuse', 'run', (c) => {
     c.result.reason = '这个单位没有可合体的形态';
     return;
   }
-  if (c.state.units.some((x) => x.owner === c.self.owner && x.type === bossId && x.hp > 0)) {
+  const baseType = (t: string) => t.split('#')[0]!.replace(/~[LR]\d+$/g, '');
+  if (c.state.units.some((x) => x.owner === c.self.owner && baseType(x.type) === bossId && x.hp > 0)) {
     c.result.ok = false;
     c.result.reason = '牢大已经在场上了';
     return;
   }
-  const kin = c.state.units.filter((x) => x.owner === c.self.owner && x.type === c.self.type && x.hp > 0);
+  const selfBase = baseType(c.self.type);
+  const kin = c.state.units.filter((x) => x.owner === c.self.owner && baseType(x.type) === selfBase && x.hp > 0);
   if (kin.length < 2) {
     c.result.ok = false;
     c.result.reason = '至少要有两只大史莱姆才能合体';

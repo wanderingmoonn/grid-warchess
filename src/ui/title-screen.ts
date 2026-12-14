@@ -167,7 +167,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
       </div>
 
       <div class="title-links">
-        <button data-title="rogue">${uiIcon('swords')}<span>肉鸽</span></button>
+        <button data-title="rogue">${uiIcon('swords')}<span>远征搜掠</span></button>
         <button data-title="rogue2" title="if 线：房间图 / 事件 / 商店，与左边那套互相独立">${uiIcon('swords')}<span>肉鸽 2.0</span></button>
         <button data-title="online">${uiIcon('online')}<span>联机对战</span></button>
         <button data-title="manual">${uiIcon('book')}<span>规则手册</span></button>

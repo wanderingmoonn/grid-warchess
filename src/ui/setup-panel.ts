@@ -75,6 +75,7 @@ import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from 
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
 import { toast } from './toast.ts';
 import { openLevelEditor } from './level-editor.ts';
+import { openModeGuide } from './mode-guide.ts';
 import { musouDefenseInfo } from './level-goal-line.ts';
 import { openLevelManager } from './level-manager.ts';
 import { mapThumbSvg } from './map-thumb.ts';
@@ -2475,6 +2476,7 @@ export function openSetupPanel(
             <section class="field level-brief">
               <div class="level-brief-name">${esc(config.level?.name ?? '')}</div>
               <div class="field-hint">${esc(config.level?.brief ?? '')}</div>
+              ${config.level?.musou ? '<button type="button" class="btn btn-sm" data-act="musou-guide">无双玩法引导</button>' : ''}
               ${!defense && config.level?.musou && config.level.musou.evolution !== 'legacy'
                 ? '<div class="field-hint">无双模式下，击杀敌军可获得金币。选中守军查看进化树，同一处分叉只能选一条路线。</div>' : ''}
             </section>
@@ -3448,6 +3450,7 @@ export function openSetupPanel(
       }
 
       const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act === 'musou-guide') { openModeGuide('musou'); return; }
       if (act === 'cancel') close(null);
       // 面板打开期间，另一页也可能重置本章。过期的简报不能继续开局。
       if ((act === 'confirm-level' || act === 'start') && config.level &&

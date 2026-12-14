@@ -16,77 +16,187 @@
 /** 每个兵几个格 */
 import type { UnitTypeDef } from '../types.ts';
 import { unitStatVariant } from '../unit-variant.ts';
+import { isKnownExpeditionUnit, normalizeExpeditionPacks, packName, resolveUnitDef } from './packs.ts';
 
 export const GEAR_SLOTS = 3;
 
 export type GearKind = 'weapon' | 'armor' | 'misc';
+
+export type ItemRarity = 1 | 2 | 3 | 4 | 5;
+export const RARITY_META = {
+  1: { tier: 1, key: 'common', label: '普通' },
+  2: { tier: 2, key: 'uncommon', label: '精良' },
+  3: { tier: 3, key: 'rare', label: '稀有' },
+  4: { tier: 4, key: 'epic', label: '史诗' },
+  5: { tier: 5, key: 'legendary', label: '传说' },
+} as const;
+
+export function itemRarity(id: string | null | undefined): ItemRarity {
+  if (id === ESCORT_SEAL) return 4;
+  const type = permitUnitId(id);
+  if (!type) return itemById(id)?.quality ?? 1;
+  const def = resolveUnitDef(type);
+  if (def?.hero) return 5;
+  const era = def?.era ?? 1;
+  return era <= 1 ? 2 : era === 2 ? 3 : era === 3 ? 4 : 5;
+}
+
+export function itemDropHint(id: string): string {
+  const base = ({
+    1: 'E1–E3 · 搜寻近处的散落箱',
+    2: 'E1 起 · 散落箱或上锁箱',
+    3: 'E3 起 · 散落箱，或任意战区上锁箱',
+    4: 'E4 起 · 散落箱，或任意战区上锁箱',
+    5: 'E5 起散落箱，或各战区深处上锁箱、守卫箱',
+  })[itemRarity(id)];
+  const packId = itemById(id)?.packId;
+  return packId ? `【${packName(packId)}专属】· ${base}` : base;
+}
+
+export function rarityLabel(idOrTier: string | ItemRarity): string {
+  return RARITY_META[typeof idOrTier === 'number' ? idOrTier : itemRarity(idOrTier)].label;
+}
 
 export interface ItemDef {
   id: string;
   name: string;
   kind: GearKind;
   /** 只加面板，不带词条。品质同时决定"同类选谁生效"和售价 */
-  quality: 1 | 2 | 3;
+  quality: ItemRarity;
+  /** 可选扩展专属标记：仅启用对应扩展时进入掉落池与图鉴 */
+  packId?: string;
   atk?: number;
+  /** 攻击百分比加成（整数百分比，例如 25 表示 +25%） */
+  atkPct?: number;
   armor?: number;
+  /** 护甲百分比加成（整数百分比） */
+  armorPct?: number;
   maxHp?: number;
+  /** 生命上限百分比加成（整数百分比） */
+  maxHpPct?: number;
   range?: number;
   vision?: number;
 }
 
-/**
- * 首批装备（10 件）。
- *
- * 数值按"一件装备 = 兵种自身数值的 10~20%"给：再多就会盖过兵种差异，
- * 变成"谁装备好谁赢"，那就不是战棋了。
- */
 export const ITEMS: Record<string, ItemDef> = {
-  // ---- 武器 ----
+  // ---- 武器（12 件） ----
   sword: { id: 'sword', name: '铁剑', kind: 'weapon', quality: 1, atk: 3 },
-  spear: { id: 'spear', name: '长矛', kind: 'weapon', quality: 2, atk: 5 },
-  musket: { id: 'musket', name: '线膛枪', kind: 'weapon', quality: 3, atk: 9, range: 1 },
-  // ---- 护甲 ----
+  hand_axe: { id: 'hand_axe', name: '手斧', kind: 'weapon', quality: 1, atk: 3, atkPct: 12 },
+  sling: { id: 'sling', name: '投石索', kind: 'weapon', quality: 1, atk: 2, atkPct: 8, vision: 1 },
+  spear: { id: 'spear', name: '长矛', kind: 'weapon', quality: 2, atk: 5, atkPct: 14 },
+  war_bow: { id: 'war_bow', name: '战弓', kind: 'weapon', quality: 2, atk: 4, atkPct: 12, range: 1 },
+  halberd: { id: 'halberd', name: '钩镰戟', kind: 'weapon', quality: 2, atk: 6, atkPct: 15, armor: 2 },
+  musket: { id: 'musket', name: '线膛枪', kind: 'weapon', quality: 3, atk: 9, atkPct: 20, range: 1 },
+  lance: { id: 'lance', name: '骑枪', kind: 'weapon', quality: 3, atk: 10, atkPct: 26, maxHp: 16 },
+  carbine: { id: 'carbine', name: '连发卡宾', kind: 'weapon', quality: 4, atk: 14, atkPct: 28, range: 1, vision: 1 },
+  howitzer_sight: { id: 'howitzer_sight', name: '榴弹炮栓', kind: 'weapon', quality: 4, atk: 18, atkPct: 36, armor: 3 },
+  rail_barrel: { id: 'rail_barrel', name: '精工主炮管', kind: 'weapon', quality: 5, atk: 22, atkPct: 40, range: 1, armor: 5 },
+  sovereign_blade: { id: 'sovereign_blade', name: '帝王战戟', kind: 'weapon', quality: 5, atk: 26, atkPct: 48, armor: 6, maxHp: 45 },
+  spirit_sword: { id: 'spirit_sword', name: '青霜飞剑', kind: 'weapon', quality: 4, atk: 16, atkPct: 30, range: 1, vision: 1, packId: 'cultivation' },
+  arcane_focus: { id: 'arcane_focus', name: '秘法水晶核', kind: 'weapon', quality: 4, atk: 17, atkPct: 34, range: 1, vision: 1, packId: 'fantasy' },
+  // ---- 护甲（12 件 + 2 件扩展专属） ----
   leather: { id: 'leather', name: '皮甲', kind: 'armor', quality: 1, armor: 2, maxHp: 4 },
-  mail: { id: 'mail', name: '锁甲', kind: 'armor', quality: 2, armor: 4, maxHp: 8 },
-  plate: { id: 'plate', name: '板甲', kind: 'armor', quality: 3, armor: 7, maxHp: 14 },
-  // ---- 杂项 ----
-  scope: { id: 'scope', name: '瞄准镜', kind: 'misc', quality: 2, range: 1, vision: 1 },
+  buckler: { id: 'buckler', name: '圆木盾', kind: 'armor', quality: 1, armor: 3, armorPct: 10 },
+  padded_coat: { id: 'padded_coat', name: '棉甲', kind: 'armor', quality: 1, armor: 2, maxHp: 8, maxHpPct: 12 },
+  mail: { id: 'mail', name: '锁甲', kind: 'armor', quality: 2, armor: 4, maxHp: 8, maxHpPct: 15 },
+  tower_shield: { id: 'tower_shield', name: '塔盾', kind: 'armor', quality: 2, armor: 5, armorPct: 15, maxHp: 12 },
+  plate: { id: 'plate', name: '板甲', kind: 'armor', quality: 3, armor: 7, maxHp: 14, maxHpPct: 24 },
+  brigandine: { id: 'brigandine', name: '镶铁轻甲', kind: 'armor', quality: 3, armor: 5, maxHp: 14, maxHpPct: 20, vision: 1 },
+  cuirass: { id: 'cuirass', name: '胸甲', kind: 'armor', quality: 3, armor: 6, armorPct: 15, atkPct: 14, maxHp: 18 },
+  composite: { id: 'composite', name: '复合装甲', kind: 'armor', quality: 4, armor: 10, armorPct: 22, maxHp: 32, maxHpPct: 30 },
+  reactive_plate: { id: 'reactive_plate', name: '反应装甲', kind: 'armor', quality: 4, armor: 11, armorPct: 25, atkPct: 20, maxHp: 28, maxHpPct: 22 },
+  aegis_plate: { id: 'aegis_plate', name: '统帅圣盾甲', kind: 'armor', quality: 5, armor: 14, armorPct: 30, maxHp: 50, maxHpPct: 38, vision: 1 },
+  titan_bulwark: { id: 'titan_bulwark', name: '泰坦壁垒甲', kind: 'armor', quality: 5, armor: 18, armorPct: 38, maxHp: 65, maxHpPct: 45 },
+  dragon_scale: { id: 'dragon_scale', name: '古龙鳞甲', kind: 'armor', quality: 5, armor: 16, armorPct: 34, atkPct: 18, maxHp: 58, maxHpPct: 40, packId: 'fantasy' },
+  reactive_frame: { id: 'reactive_frame', name: '外骨骼反应框架', kind: 'armor', quality: 5, armor: 20, armorPct: 40, maxHp: 70, maxHpPct: 45, packId: 'armor-era7' },
+  // ---- 杂项（12 件 + 2 件扩展专属） ----
+  ration: { id: 'ration', name: '干粮', kind: 'misc', quality: 1, maxHp: 6, maxHpPct: 10, vision: 1 },
   binocular: { id: 'binocular', name: '望远镜', kind: 'misc', quality: 1, vision: 2 },
-  medkit: { id: 'medkit', name: '急救包', kind: 'misc', quality: 2, maxHp: 10 },
-  ration: { id: 'ration', name: '干粮', kind: 'misc', quality: 1, maxHp: 4, vision: 1 },
+  whetstone: { id: 'whetstone', name: '磨刀石', kind: 'misc', quality: 1, atk: 2, atkPct: 10, maxHp: 4 },
+  medkit: { id: 'medkit', name: '急救包', kind: 'misc', quality: 2, maxHp: 14, maxHpPct: 20 },
+  scope: { id: 'scope', name: '瞄准镜', kind: 'misc', quality: 2, atkPct: 10, range: 1, vision: 1 },
+  compass: { id: 'compass', name: '战地罗盘', kind: 'misc', quality: 3, atkPct: 14, maxHp: 14, maxHpPct: 16, vision: 2 },
+  ammo_pouch: { id: 'ammo_pouch', name: '穿甲弹匣', kind: 'misc', quality: 3, atk: 6, atkPct: 20, range: 1 },
+  field_radio: { id: 'field_radio', name: '战术电台', kind: 'misc', quality: 4, atk: 6, atkPct: 22, range: 1, vision: 2 },
+  trauma_kit: { id: 'trauma_kit', name: '战地手术箱', kind: 'misc', quality: 4, armor: 4, maxHp: 35, maxHpPct: 35 },
+  laser_rangefinder: { id: 'laser_rangefinder', name: '测距仪', kind: 'misc', quality: 4, atkPct: 25, range: 1, vision: 3 },
+  war_banner: { id: 'war_banner', name: '远征战旗', kind: 'misc', quality: 5, atkPct: 30, armor: 6, armorPct: 20, maxHp: 45, maxHpPct: 32, vision: 2 },
+  command_seal: { id: 'command_seal', name: '战区统帅令', kind: 'misc', quality: 5, atk: 12, atkPct: 32, armor: 8, armorPct: 25, maxHp: 50, maxHpPct: 35, range: 1, vision: 2 },
+  jade_talisman: { id: 'jade_talisman', name: '九霄护心玉', kind: 'misc', quality: 5, atkPct: 24, armor: 7, armorPct: 22, maxHp: 48, maxHpPct: 36, vision: 2, packId: 'cultivation' },
+  fusion_core: { id: 'fusion_core', name: '微型聚变核心', kind: 'misc', quality: 5, atk: 15, atkPct: 36, armor: 9, armorPct: 28, maxHp: 60, maxHpPct: 42, range: 1, vision: 2, packId: 'armor-era8' },
 };
 
 /** 装备的"身价"：卖店价与结算估值共用一把尺子 */
 export const ITEM_PRICE: Record<string, number> = {
-  sword: 40,
-  spear: 90,
-  musket: 200,
-  leather: 60,
-  mail: 160,
-  plate: 320,
-  scope: 120,
-  binocular: 50,
-  medkit: 110,
-  ration: 30,
+  // 武器
+  sword: 40, hand_axe: 45, sling: 45,
+  spear: 90, war_bow: 115, halberd: 110,
+  musket: 200, lance: 190,
+  carbine: 340, howitzer_sight: 360,
+  rail_barrel: 540, sovereign_blade: 580,
+  spirit_sword: 380, arcane_focus: 390,
+  // 护甲
+  leather: 60, buckler: 55, padded_coat: 55,
+  mail: 160, tower_shield: 165,
+  plate: 320, brigandine: 260, cuirass: 290,
+  composite: 480, reactive_plate: 500,
+  aegis_plate: 720, titan_bulwark: 760,
+  dragon_scale: 780, reactive_frame: 820,
+  // 杂项
+  ration: 30, binocular: 50, whetstone: 45,
+  medkit: 110, scope: 120,
+  compass: 220, ammo_pouch: 240,
+  field_radio: 380, trauma_kit: 370, laser_rangefinder: 410,
+  war_banner: 640, command_seal: 780,
+  jade_talisman: 720, fusion_core: 880,
 };
 
+export function makePermitId(unitId: string): string {
+  return 'permit:' + unitId;
+}
+
+export function permitUnitId(id?: string | null): string | null {
+  const type = id?.startsWith('permit:') ? id.slice(7) : '';
+  return isKnownExpeditionUnit(type) ? type : null;
+}
+
+export function isPermitItem(id?: string | null): boolean {
+  return permitUnitId(id) !== null;
+}
+
+export function permitDisplayName(id: string): string {
+  const type = permitUnitId(id);
+  const def = type ? resolveUnitDef(type) : undefined;
+  if (!def) return '未知许可';
+  return def.name + (def.hero ? '英雄招募许可' : '解锁许可');
+}
+
+export function permitPrice(id: string): number {
+  const type = permitUnitId(id);
+  const def = type ? resolveUnitDef(type) : undefined;
+  return def ? Math.ceil(def.cost / 2) : 0;
+}
+
 export function itemPrice(id: string): number {
-  return ITEM_PRICE[id] ?? 0;
+  return Object.hasOwn(ITEM_PRICE, id) ? ITEM_PRICE[id] : permitPrice(id);
 }
 
 export function itemById(id: string | null | undefined): ItemDef | undefined {
-  return id ? ITEMS[id] : undefined;
+  return id && Object.hasOwn(ITEMS, id) ? ITEMS[id] : undefined;
 }
 
 export interface GearBonus {
   atk: number;
+  atkPct: number;
   armor: number;
+  armorPct: number;
   maxHp: number;
+  maxHpPct: number;
   range: number;
   vision: number;
 }
 
-const EMPTY: GearBonus = { atk: 0, armor: 0, maxHp: 0, range: 0, vision: 0 };
+const EMPTY: GearBonus = { atk: 0, atkPct: 0, armor: 0, armorPct: 0, maxHp: 0, maxHpPct: 0, range: 0, vision: 0 };
 
 /**
  * 3 格能给的加总。
@@ -108,16 +218,50 @@ export function gearBonus(gear: readonly (string | null)[] | undefined): GearBon
   const out: GearBonus = { ...EMPTY };
   for (const def of best.values()) {
     out.atk += def.atk ?? 0;
+    out.atkPct += def.atkPct ?? 0;
     out.armor += def.armor ?? 0;
+    out.armorPct += def.armorPct ?? 0;
     out.maxHp += def.maxHp ?? 0;
+    out.maxHpPct += def.maxHpPct ?? 0;
     out.range += def.range ?? 0;
     out.vision += def.vision ?? 0;
   }
   return out;
 }
 
+export const ESCORT_SEAL = 'cargo:seal';
+
+function fmtStat(label: string, flat?: number, pct?: number): string {
+  if (flat && pct) return `${label}+${flat}(+${pct}%)`;
+  if (flat) return `${label}+${flat}`;
+  if (pct) return `${label}+${pct}%`;
+  return '';
+}
+
+export function gearBonusText(b: Partial<GearBonus>): string {
+  return [
+    fmtStat('攻', b.atk, b.atkPct),
+    fmtStat('甲', b.armor, b.armorPct),
+    fmtStat('血', b.maxHp, b.maxHpPct),
+    b.range && `射+${b.range}`,
+    b.vision && `视+${b.vision}`,
+  ].filter(Boolean).join(' · ');
+}
+
+export function itemEffectText(id: string): string {
+  if (id === ESCORT_SEAL) return '押运物资 · 占1格，带回完成押运委托';
+  const permit = permitUnitId(id);
+  if (permit) return resolveUnitDef(permit)?.hero ? '占1格 · 回基地消耗许可招募该英雄一次' : '占1格 · 回基地解锁兵种';
+  return gearBonusText(itemById(id) ?? {});
+}
+
+export function itemWithEffect(id: string): string {
+  const name = id === ESCORT_SEAL ? '押运封条' : itemById(id)?.name ?? (isPermitItem(id) ? permitDisplayName(id) : '');
+  return name ? `${name}（${itemEffectText(id)}）` : '';
+}
+
 export function gearIsEmpty(gear: readonly (string | null)[] | undefined): boolean {
-  return gearSig(gear) === '';
+  return !(gear ?? []).some(id => !!itemById(id) || isPermitItem(id));
 }
 
 /** 一组装备的签名（只取有效的、排过序的 id），用于生成派生 type */
@@ -198,6 +342,9 @@ export function registerGearVariant(
   const def = types[baseType];
   if (!def) return baseType;
   const b = gearBonus(gear);
+  const atk = b.atk + Math.round((def.atk ?? 0) * (b.atkPct / 100));
+  const armor = b.armor + Math.round((def.armor ?? 0) * (b.armorPct / 100));
+  const hp = b.maxHp + Math.round((def.maxHp ?? 0) * (b.maxHpPct / 100));
   /*
    * 克隆逻辑统一在 `core/unit-variant.ts`（2026-12-09）。
    * id（`兵种#g:装备`）和名字（"民兵·剑甲"）由这里给，保持原样——
@@ -209,9 +356,15 @@ export function registerGearVariant(
   return unitStatVariant(
     types,
     baseType,
-    { atk: b.atk, armor: b.armor, hp: b.maxHp, range: b.range, vision: b.vision },
-    { id, name: `${def.name}·${gearTags(gear)}` },
+    { atk, armor, hp, range: b.range, vision: b.vision },
+    { id, artId: def.artId ?? def.id, name: `${def.name}·${gearTags(gear)}` },
   );
+}
+
+/** 结合固定值与百分比装备加成后的生命上限（治疗、营地血条与战局变体共用同一公式） */
+export function applyGearMaxHp(baseMaxHp: number, gear: readonly (string | null)[] | undefined): number {
+  const b = gearBonus(gear);
+  return Math.max(1, baseMaxHp + b.maxHp + Math.round(baseMaxHp * (b.maxHpPct / 100)));
 }
 
 /** 这个兵带着这套装备时的血量上限（治疗、进场夹取 hp 都用它） */
@@ -221,7 +374,7 @@ export function maxHpWithGear(
   gear: readonly (string | null)[] | undefined,
 ): number {
   const base = types[baseType]?.maxHp ?? 0;
-  return Math.max(1, base + gearBonus(gear).maxHp);
+  return applyGearMaxHp(base, gear);
 }
 
 /**
@@ -253,26 +406,34 @@ export function gearTags(gear: readonly (string | null)[] | undefined): string {
 
 /** 各类里的"好东西"顺序（掉落与保留都按这个档次走） */
 const TIER: Record<GearKind, string[]> = {
-  weapon: ['sword', 'spear', 'musket'],
-  armor: ['leather', 'mail', 'plate'],
-  misc: ['ration', 'binocular', 'medkit', 'scope'],
+  weapon: ['sword', 'hand_axe', 'sling', 'spear', 'war_bow', 'halberd', 'musket', 'lance', 'carbine', 'howitzer_sight', 'rail_barrel', 'sovereign_blade', 'spirit_sword', 'arcane_focus'],
+  armor: ['leather', 'buckler', 'padded_coat', 'mail', 'tower_shield', 'plate', 'brigandine', 'cuirass', 'composite', 'reactive_plate', 'aegis_plate', 'titan_bulwark', 'dragon_scale', 'reactive_frame'],
+  misc: ['ration', 'binocular', 'whetstone', 'medkit', 'scope', 'compass', 'ammo_pouch', 'field_radio', 'trauma_kit', 'laser_rangefinder', 'war_banner', 'command_seal', 'jade_talisman', 'fusion_core'],
 };
 
-/**
- * 这一代的敌人身上能捡到什么（`roll` ∈ [0,1)，由调用方按 seed 生成，保证可复现）。
- *
- * 简单按"时代越后，好东西概率越高"来排，不查敌人兵种——
- * 这一刀要的是"打完有东西、格子满了带不下"，不是精确的装备掉落表。
- */
-export function lootForEra(era: number, roll: number): string {
-  const e = Math.max(1, Math.min(6, Math.floor(era)));
-  const kinds: GearKind[] = ['weapon', 'armor', 'misc'];
-  const kind = kinds[Math.floor(roll * kinds.length) % kinds.length]!;
-  const pool = TIER[kind];
-  // 时代 1~2 只能掉最低档，5 代开始有机会掉最高档
-  const reach = Math.max(1, Math.min(pool.length, Math.ceil(e / 2)));
-  const idx = Math.min(reach - 1, Math.floor((roll * 97) % reach));
-  return pool[idx]!;
+function drawLoot(era: number, roll: number, pool: string[], enabledPacks?: readonly string[] | null): string {
+  const max = Math.max(1, Math.floor(era));
+  const min = max >= 4 ? 2 : 1;
+  const active = new Set(normalizeExpeditionPacks(enabledPacks));
+  const eligible = pool.filter(id => {
+    const def = ITEMS[id];
+    if (def.packId && !active.has(def.packId)) return false;
+    return def.quality >= min && def.quality <= max;
+  });
+  const idx = Math.min(eligible.length - 1, Math.floor(Math.max(0, roll) * eligible.length));
+  return eligible[idx]!;
+}
+
+export function lootForEra(era: number, roll: number, enabledPacks?: readonly string[] | null): string {
+  return drawLoot(era, roll, Object.values(TIER).flat(), enabledPacks);
+}
+
+/** 列出当前图鉴应展示的装备：全部 36 件基础装 + 已启用扩展或曾发现的扩展专属装。 */
+export function codexItemsFor(enabledPacks?: readonly string[] | null, discovered?: ReadonlySet<string>): ItemDef[] {
+  const active = new Set(normalizeExpeditionPacks(enabledPacks));
+  return Object.values(ITEMS)
+    .filter(d => !d.packId || active.has(d.packId) || discovered?.has(d.id))
+    .sort((a, b) => b.quality - a.quality);
 }
 
 /**
@@ -284,10 +445,16 @@ export function lootForEra(era: number, roll: number): string {
 export function keepBest(gear: readonly (string | null)[] | undefined): {
   keep: (string | null)[];
   sell: string[];
+  permits: string[];
 } {
   const best = new Map<GearKind, ItemDef>();
   const sell: string[] = [];
+  const permits: string[] = [];
   for (const id of gear ?? []) {
+    if (id && isPermitItem(id)) {
+      permits.push(id);
+      continue;
+    }
     const def = itemById(id);
     if (!def) continue;
     const cur = best.get(def.kind);
@@ -303,29 +470,26 @@ export function keepBest(gear: readonly (string | null)[] | undefined): {
   const keep: (string | null)[] = [];
   for (const kind of ['weapon', 'armor', 'misc'] as GearKind[]) keep.push(best.get(kind)?.id ?? null);
   while (keep.length < GEAR_SLOTS) keep.push(null);
-  return { keep, sell };
+  return { keep, sell, permits };
 }
 
 /**
  * 从"什么兵种身上掉的"折算成一件物品（`lootForEra` 的表亲）。
  *
  * 规则层只记 `fromType`，这里负责翻译：
- * 贵的兵掉好东西、远程掉武器、重甲掉甲、其余掉杂项。
+ * 按时代限定品质、远程掉武器、重甲掉甲、其余掉杂项。
  */
-export function lootForType(def: UnitTypeDef | undefined, roll: number): string {
-  if (!def) return lootForEra(1, roll);
-  const tier = def.cost >= 420 ? 3 : def.cost >= 220 ? 2 : 1;
+export function lootForType(def: UnitTypeDef | undefined, roll: number, enabledPacks?: readonly string[] | null): string {
+  if (!def) return lootForEra(1, roll, enabledPacks);
   const kind: GearKind = def.range > 1 ? 'weapon' : def.armor >= 5 ? 'armor' : 'misc';
-  const pool = TIER[kind].filter((id) => (ITEMS[id]?.quality ?? 1) <= tier);
-  const list = pool.length > 0 ? pool : TIER[kind];
-  return list[Math.floor((roll * 97) % list.length)]!;
+  return drawLoot(def.era, roll, TIER[kind], enabledPacks);
 }
 /** 把"从什么身上掉的"折算成物品：`chest:N` 走箱子表，其余按兵种。 */
-export function lootFrom(fromType: string, def: UnitTypeDef | undefined, roll: number): string {
+export function lootFrom(fromType: string, def: UnitTypeDef | undefined, roll: number, enabledPacks?: readonly string[] | null): string {
   if (fromType.startsWith('chest:')) {
     const tier = Number(fromType.slice(6)) || 1;
     // 一档箱按二代池、二档按四代、三档按六代抽
-    return lootForEra(Math.min(6, tier * 2), roll);
+    return lootForEra(Math.min(6, tier * 2), roll, enabledPacks);
   }
-  return lootForType(def, roll);
+  return lootForType(def, roll, enabledPacks);
 }

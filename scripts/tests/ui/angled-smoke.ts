@@ -151,4 +151,29 @@ export function run(): void {
     );
   }
   console.log('  ok   斜俯视棋盘：雾里的平原/丘陵/台地/谷地/沼泽顶面都罩了雾');
+
+  /*
+   * ── 城内驻军点选优先（2026-12-13）───────────────────────────────
+   * 城内有驻军的格必须返回该格且不带 cityId（选中驻军、悬停不跳格），
+   * 空城格返回该空城格坐标且带 cityId（点开城市，悬停跟随实际格位）。
+   */
+  {
+    const c = makeCanvas(new JSDOM('<!doctype html><div></div>').window.document);
+    const b = createAngledBoard(c, { cacheGround: false })!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
+    s.fog = false;
+    s.current = 'A';
+    const city = s.cities.find((entry) => entry.owner === 'A')!;
+    const occ = { x: city.x, y: city.y };
+    const emp = { x: city.x + 1, y: city.y + 1 };
+    s.units = [{ id: 'g1', owner: 'A', type: 'militia', x: occ.x, y: occ.y, hp: 20, kills: 0, moved: false, acted: false }];
+    b.draw(playerView(s, 'A'));
+    const [ox, oy] = b.marker(occ.x, occ.y);
+    const [ex, ey] = b.marker(emp.x, emp.y);
+    const hitOcc = b.pick(ox * 800, oy * 600);
+    const hitEmp = b.pick(ex * 800, ey * 600);
+    assert.deepEqual(hitOcc, { x: occ.x, y: occ.y }, '点选城内驻军格不应误命中 cityId 或跳格');
+    assert.deepEqual(hitEmp, { x: emp.x, y: emp.y, cityId: city.id }, '点选空城格应精确命中该格并带 cityId');
+    console.log('  ok   斜俯视棋盘：城内驻军格与空城格命中分离，不误选城市');
+  }
 }

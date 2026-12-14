@@ -1042,6 +1042,7 @@ export type BoardUnit = Unit | City;
 export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
 
 export interface Unit extends BoardPiece {
+  rosterUid?: string;
   owner: PlayerId;
   type: string;
   /**
@@ -1428,6 +1429,7 @@ export type MapStyle =
   | 'river';
 
 export interface MatchConfig {
+  extractZoneId?: string;
   /** 旧回放使用其录制时的设施规则。 */
   facilityRules?: 'legacy' | 'neutral';
   /** 按种子重建开局时使用的地图生成规则版本。 */

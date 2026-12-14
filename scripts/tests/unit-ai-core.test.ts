@@ -128,7 +128,7 @@ function describe(claim: { actions: Array<{ type: string; x?: number; y?: number
 export function run() {
   console.log('\n核心单兵行为（core:）');
 
-  test('基础四种 + 索敌四种都注册了', () => {
+  test('核心单兵行为均已注册', () => {
     /*
      * 2026-12-06 加的后四种：用户提的「给单兵 ai 设计更丰富的索敌选项」。
      * 走路和 `chaser` 一样，只有开火时"先打谁"不同。
@@ -145,11 +145,13 @@ export function run() {
         'core:kiter-sniper',
         /* 2026-12-08：用户要的"会主动推进"的版本（字母序在 kiter-sniper 之后） */
         'core:marcher',
+        'core:patrol',
         'core:raider',
+        'core:sentry',
         'core:siege-runner',
         'core:sniper',
       ],
-      '十一种行为都要在表里（2026-12-08 加了 marcher / flee / flee-east）',
+      '十三种行为都要在表里（含巡逻与守点）',
     );
   });
 

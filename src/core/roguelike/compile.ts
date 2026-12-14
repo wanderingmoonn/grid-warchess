@@ -67,6 +67,7 @@ export function compileUnits(
       out[tid] = {
         ...def,
         id: tid,
+        artId: def.artId ?? def.id,
         name: `${def.name} +${level}`,
         /*
          * **只属于玩家席位**（2026-11-19）。

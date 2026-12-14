@@ -10,7 +10,13 @@ import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { hasAngledUnitArt, isUnitAnimating, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
+import {
+  resolveAngledUnitArt,
+  hasAngledUnitArt,
+  isUnitAnimating,
+  paintAngledUnit,
+  type AngledUnitPaintOpts,
+} from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
@@ -30,6 +36,7 @@ interface Face {
   cell: Cell;
   points: readonly Point[];
   unitId?: string;
+  cityBadge?: boolean;
   sprite?: { outline: AngledUnitOutline; x: number; y: number; scale: number };
 }
 const UNIT_CARD = { left: -13, top: -28, width: 26, height: 25, radius: 4, stroke: 2.1 };
@@ -158,7 +165,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const cardOutline = new Path2D();
   // 字牌的圆角和常态描边边缘。脚下淡投影不属于字牌轮廓。
   cardOutline.roundRect(cardBounds.l, cardBounds.t, width + stroke, height + stroke, radius + edge);
-  const cardShape = { path: cardOutline, bounds: cardBounds };
+  const cardShape = { path: cardOutline, inkPath: cardOutline, solidPath: cardOutline, bounds: cardBounds };
   let cam: AngledCamera = { ...DEFAULT_ANGLED_CAMERA };
   let metrics: PerspectiveMetrics = computePerspectiveMetrics(1, 1, cam);
   let scene = { w: metrics.w, h: metrics.h };
@@ -4042,7 +4049,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    const artId = def.artId ?? unit.type;
+    const artId = resolveAngledUnitArt(unit.type, def.artId);
     if (hasAngledUnitArt(artId)) {
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
@@ -4164,7 +4171,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const idxCell = y * paintedState.w + x;
     const bz = blackoutHeights.get(idxCell);
     const elev = bz !== undefined ? bz : heightAt(paintedState, x, y);
-    const poly = cellSurfaces.get(idxCell)?.points ?? rhombus(x, y, 1, elev);
+    const poly = cityWalkSurfaces.get(idxCell)?.points ?? cellSurfaces.get(idxCell)?.points ?? rhombus(x, y, 1, elev);
     const isReach = Boolean(latest?.ui?.reach?.includes(idxCell));
     ctx.save();
     ctx.beginPath();
@@ -5299,9 +5306,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
         /*
          * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
-         * 注意：这里没做迷雾过滤（fog 是按整块棋盘压暗的，没有逐格判据）——
+         * 视图已按视野裁剪，绘制时再跳过暗格。
          */
-        if (state.drops && state.drops.length > 0) {
+        if (!dark && state.drops && state.drops.length > 0) {
           const onTile = state.drops.filter((d) => d.x === x && d.y === y);
           const hasKey = onTile.some((d) => d.fromType === 'key');
           const here = onTile.filter((d) => d.fromType !== 'key').length;
@@ -5331,7 +5338,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
          * 箱子（2026-11-29）：走上去就开。三档用不同颜色，
          * 让玩家远远看一眼就知道"那一个值不值得绕路"。
          */
-        if (state.chests && state.chests.length > 0) {
+        if (!dark && state.chests && state.chests.length > 0) {
           const chest = state.chests.find((c) => c.x === x && c.y === y);
           if (chest) {
             const [cx2, cy2] = project(x + 0.5, y + 0.5, elevation + 0.3);
@@ -5368,9 +5375,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           const at = site();
           citySymbols.set(city.id, { at, paint: (ctx, selected, target) =>
             paintCity(ctx, city, target, selected, dark, hitCell, false) });
+          // 城内逐格压在城体大命中面之上：有驻军的格直接归该格（不带 cityId，点/悬停绝不误选城市或跳格），
+          // 空城格仍带 cityId 并精确对应当前格坐标，城顶轮廓与铭牌继续负责随时点开城市。
+          const walkPolys: Array<{ ct: { x: number; y: number }; ti: number; poly: Point[] }> = [];
           for (const ct of cityTiles(city)) {
-            cityWalkSurfaces.set(ct.y * grid.w + ct.x, {
-              order: at.order, points: rhombus(ct.x, ct.y, 1, 0.35), x: ct.x, y: ct.y, z: 0.35,
+            const ti = ct.y * grid.w + ct.x;
+            const poly = rhombus(ct.x, ct.y, 1, 0.35);
+            walkPolys.push({ ct, ti, poly });
+            faces.push({
+              cell: units.has(ti) ? { x: ct.x, y: ct.y } : { x: ct.x, y: ct.y, cityId: city.id },
+              points: poly,
+            });
+          }
+          const walkOrder = site().order;
+          for (const { ct, ti, poly } of walkPolys) {
+            cityWalkSurfaces.set(ti, {
+              order: walkOrder, points: poly, x: ct.x, y: ct.y, z: 0.35,
             });
           }
           // 城内驻军统一在 3D 城体之后按从远到近绘制，既不被城墙挡住，也能准确点选每个驻军
@@ -5465,6 +5485,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const badgeFace = (pillW: number): Face => {
         return {
           cell: { x: hitCell.x, y: hitCell.y, cityId: city.id },
+          cityBadge: true,
           points: [
             [bx - pillW / 2 - 3, by - pillH / 2 - 3],
             [bx + pillW / 2 + 3, by - pillH / 2 - 3],
@@ -5642,27 +5663,60 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const y = (clientY - rect.top) * scene.h / rect.height;
       const preferred = !cam.topDown && preferredUnitIds?.length ? preferredUnitIds : undefined;
       let frontUnit: Cell | undefined;
+      let inkUnit: Cell | undefined;
+      let gapUnit: Cell | undefined;
+      let badgeHit: Cell | undefined;
       for (let i = faces.length - 1; i >= 0; i--) {
         const extra = extraHits.get(i);
         if (extra) {
-          for (const { face, box } of extra) if (contains(face, box, x, y)) return frontUnit ?? face.cell;
+          for (const { face, box } of extra) {
+            if (!contains(face, box, x, y)) continue;
+            if (face.cityBadge) {
+              badgeHit ??= face.cell;
+              continue;
+            }
+            return frontUnit ?? inkUnit ?? gapUnit ?? face.cell;
+          }
         }
         const face = faces[i]!;
         const box = faceBoxes[i]!;
         const sprite = face.sprite;
-        const hit = sprite
-          ? x >= box.l && x <= box.r && y >= box.t && y <= box.b &&
-            unitOutlines.contains(sprite.outline, (x - sprite.x) / sprite.scale, (y - sprite.y) / sprite.scale)
-          : contains(face, box, x, y);
-        if (!hit) continue;
-        // 只在重叠兵模之间按当前指令挑目标。两名可用目标仍按绘制顺序取前景。
-        if (!preferred || !face.unitId) return frontUnit ?? face.cell;
-        if (preferred.includes(face.unitId)) {
-          return { ...face.cell, targetUnitId: face.unitId };
+        if (sprite) {
+          if (x < box.l - 1 || x > box.r + 1 || y < box.t - 1 || y > box.b + 1) continue;
+          const lx = (x - sprite.x) / sprite.scale;
+          const ly = (y - sprite.y) / sprite.scale;
+          if (!unitOutlines.contains(sprite.outline, lx, ly)) {
+            if (!frontUnit) {
+              if (gapUnit && !inkUnit && unitOutlines.containsInk(sprite.outline, lx, ly)) inkUnit = face.cell;
+              else if (!gapUnit && unitOutlines.containsSolid(sprite.outline, lx, ly)) gapUnit = face.cell;
+            }
+            continue;
+          }
+          // 只在重叠兵模之间按当前指令挑目标。两名可用目标仍按绘制顺序取前景。
+          if (!preferred || !face.unitId) return frontUnit ?? face.cell;
+          if (preferred.includes(face.unitId)) {
+            return { ...face.cell, targetUnitId: face.unitId };
+          }
+          frontUnit ??= face.cell;
+          continue;
         }
-        frontUnit ??= face.cell;
+        if (!contains(face, box, x, y)) continue;
+        // 城市前景铭牌（E1/血条）不抢驻军兵模的命中，也不把空城格的精确悬停坐标拉偏到另一格；
+        // 但在满编城市边缘或城体之外点击铭牌时仍稳定命中城市。
+        if (face.cityBadge) {
+          badgeHit ??= face.cell;
+          continue;
+        }
+        if (frontUnit) return frontUnit;
+        if (inkUnit) return inkUnit;
+        if (gapUnit) return gapUnit;
+        if (badgeHit && !face.cell.cityId) return badgeHit;
+        return face.cell;
       }
       if (frontUnit) return frontUnit;
+      if (inkUnit) return inkUnit;
+      if (gapUnit) return gapUnit;
+      if (badgeHit) return badgeHit;
       /*
        * 兜底：**没压在任何一面上时，取最近的那一面**（2026-12-03）。
        *
