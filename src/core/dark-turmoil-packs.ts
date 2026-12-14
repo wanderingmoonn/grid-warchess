@@ -1949,7 +1949,7 @@ const BONE_AIRBORNE: AbilityDef = {
           }
           if (c.self.layer !== 'air') return;
           const blocked = c.state.units.some(
-            (o) => o.id !== c.self.id && o.hp > 0 && o.x === c.self.x && o.y === c.self.y && o.layer !== 'air',
+            (o) => o.id !== c.self.id && o.hp > 0 && o.x === c.self.x && o.y === c.self.y && c.api.unitLayer(c.state, o) === 'ground',
           );
           if (blocked) return; // 地面被占，继续飘着
           c.self.layer = undefined;
@@ -2207,7 +2207,7 @@ const LOCUST_COCOON: AbilityDef = {
           if (!allLocust || eaten.length < 2) return; // 至少两只，不然一只也能结茧
           // 脚下必须没有地面单位
           const grounded = state.units.some(
-            (o) => o.id !== self.id && o.hp > 0 && o.x === self.x && o.y === self.y && o.layer !== 'air',
+            (o) => o.id !== self.id && o.hp > 0 && o.x === self.x && o.y === self.y && c.api.unitLayer(c.state, o) === 'ground',
           );
           if (grounded) return;
           for (const o of eaten) c.api.killUnit(state, o, undefined, '黑蝗被同类吞下');

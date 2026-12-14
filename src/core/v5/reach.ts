@@ -124,7 +124,7 @@ export interface Field {
 import { passable, navigable } from '../config.ts';
 import { surfaceTerrain, bridgeSupportedBy } from '../bridges.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { airLayer, searchMovement, terrainWalkable } from '../rules.ts';
+import { airLayer, defLayer, unitInLayerOn, searchMovement, terrainWalkable } from '../rules.ts';
 import { isActiveCity, sameTeam } from '../query.ts';
 
 /**
@@ -184,8 +184,8 @@ export function graph(s: GameState, opts: GraphOpts = {}): Reach {
     }
     /* 单位占位（`through` 见 `GraphOpts` 的注释） */
     if (through !== 'none') {
-      const occ = s.units.find((u) => u.y * w + u.x === k && !bridgeSupportedBy(tile, u));
-      if (occ) {
+      const occ = unitInLayerOn(s, EARTH, k % w, Math.floor(k / w), opts.unit && defLayer(opts.unit));
+      if (occ && !bridgeSupportedBy(tile, occ)) {
         if (occ.owner !== ally) return null; /* 敌人一律挡死 */
         if (through === 'empty') return null; /* 正着用：只走空格 */
         /* `units`：自己人可以穿，算一步（他得先让开） */
@@ -496,8 +496,8 @@ function turnGraph(s: GameState, opts: GraphOpts, move: number): Reach {
       if (!terrainOkAt(to)) continue;
       /* `through`：敌人挡死；`empty` 时自己人也挡 */
       if (through !== 'none') {
-        const occ = s.units.find((u) => u.y * w + u.x === to && !bridgeSupportedBy(board.tiles[to]!, u));
-        if (occ) {
+        const occ = unitInLayerOn(s, EARTH, to % w, Math.floor(to / w), unitDef && defLayer(unitDef));
+        if (occ && !bridgeSupportedBy(board.tiles[to]!, occ)) {
           if (occ.owner !== ally) continue;
           if (through === 'empty') continue;
         }

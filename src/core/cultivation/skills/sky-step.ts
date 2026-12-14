@@ -51,7 +51,7 @@ registerSkill({
     const targetAir = !c.api.isAirborne(c.state, c.self);
     const blockers = c.api
       .unitsAt(c.state, c.board, c.self.x, c.self.y)
-      .filter((u) => u.id !== c.self.id && c.api.isAirborne(c.state, u) === targetAir);
+      .filter((u) => u.id !== c.self.id && c.api.unitLayer(c.state, u) === (targetAir ? 'air' : 'ground'));
     if (blockers.length > 0) {
       c.result.ok = false;
       c.result.reason = targetAir ? '同一格已有其他空中单位' : '同一格已有其他地面单位';

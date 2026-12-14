@@ -5,6 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
+import { stackRank, chooseStackTarget } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
@@ -109,7 +110,7 @@ import {
   activeSkillsOf,
   hasQuit,
   incomeOf,
-  isAirborne,
+  unitLayer,
   isArmed,
   isEliminated,
   movePower,
@@ -3771,7 +3772,7 @@ function undoLast(): void {
 /**
  * 这一格上压着哪些单位，按"最上面那个先"排。
  *
- * 排序必须和渲染层的绘制顺序一致（见 board.ts：建筑 → 地面 → 空中）：
+ * 排序必须和渲染层的绘制顺序一致（见 board.ts：建筑 → 水下 → 地面 → 空中）：
  * 玩家眼睛看到谁在上面，第一次点就该选中谁，第二次点往下翻。
  */
 function stackAt(x: number, y: number): Unit[] {
@@ -3784,12 +3785,8 @@ function stackAt(x: number, y: number): Unit[] {
    * 之后的走子指令全按地球坐标下——月球的兵在地球上走，对面还看不见它。
    * 这个幽灵就是这么来的（2026-11-10 实机反馈）。
    */
-  const list = unitsAtOn(view, activeBoardId, x, y).slice();
-  const rank = (u: Unit) => {
-    if (utype(view, u.type).category === 'building') return 2;
-    return isAirborne(view, u) ? 0 : 1;
-  };
-  list.sort((a, b) => rank(a) - rank(b));
+  const list = unitsAtOn(view, activeBoardId, x, y);
+  list.sort((a, b) => stackRank(view, a) - stackRank(view, b));
   return list;
 }
 
@@ -3840,12 +3837,13 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
 /** 强制移动走不上这一格时，说清楚是为什么——静默无反应比报错更让人困惑 */
 function moveRefusal(coords: { x: number; y: number }): string {
   const unitId = selectedUnitId();
-  const blockers = stackAt(coords.x, coords.y).filter((u) => u.id !== unitId);
+  const mover = selectedUnit(state);
+  const blockers = stackAt(coords.x, coords.y).filter((u) =>
+    u.id !== unitId && (!mover || unitLayer(state, mover) === unitLayer(state, u)));
   if (blockers.length > 0) {
     const b = blockers[0]!;
     return `这一格被「${utype(state, b.type).name}」占着，走不上去`;
   }
-  const mover = selectedUnit(state);
   if (mover && mover.x === coords.x && mover.y === coords.y) return '它已经站在这了';
   const tile = earthTiles(state)[idxOn(state, EARTH, coords.x, coords.y)];
   const moverDef = mover ? utype(state, mover.type) : null;
@@ -4140,7 +4138,7 @@ function onBoardClick(e: Event): void {
     if (!at) return;
     const here = stackAt(at.x, at.y);
     if (here.length > 0) {
-      selection = { kind: 'unit', id: here[here.length - 1]!.id };
+      selection = { kind: 'unit', id: pickUnitId(at, false)! };
     } else {
       /*
        * 城里没站兵的那几格要能点开城。
@@ -4248,6 +4246,21 @@ function onBoardClick(e: Event): void {
   // 任何一格都只有两种结局：照做，或者被明确拒绝——选择与指令一律不做。
   const city = coords && (coords.cityId ? cityById(state, coords.cityId) : cityAt(state, coords.x, coords.y));
   const forcedFrom = latched && coords ? forceSource() : null;
+  const source = forceSource();
+  if (source && coords && !coords.cityId && !wantMove && targets.length > 1 &&
+      !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
+      !boardOperation.pendingSkill && !boardOperation.pendingDevice && !state.pendingEgg) {
+    const { x, y } = coords;
+    const options = stackAt(x, y).filter(u => targets.includes(u.id));
+    if (options.length > 1) {
+      chooseStackTarget(state, options, targetId => {
+        if (source === forceSource() && targets.includes(targetId)) {
+          dispatch({ type: 'ATTACK', unitId: source, targetId, x, y });
+        }
+      });
+      return;
+    }
+  }
   if (latched && coords && forcedFrom) {
     const cell = idxOn(state, EARTH, coords.x, coords.y);
     if (latched === 'move') {
@@ -4407,7 +4420,7 @@ function onBoardClick(e: Event): void {
   // 现在走同一条只读路径；只有"手上捏着单位去点空地"这一种情况才提原因——
   // 那说明他其实是想动兵，光给一格地形对他没帮助。
   if (!myTurn()) {
-    const hitsUnit = Boolean(pickUnitId(coords, false));
+    const hitsUnit = !!coords && stackAt(coords.x, coords.y).length > 0;
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
     if (!hitsUnit && !hitsCity && unitId) {
       clearSelection();
@@ -4452,9 +4465,7 @@ function onBoardClick(e: Event): void {
   //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
   //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
   if (coords && unitId && targets.length > 0 && !coords.targetUnitId) {
-    const stacked = state.units.find(
-      (u) => u.x === coords.x && u.y === coords.y && targets.includes(u.id),
-    );
+    const stacked = stackAt(coords.x, coords.y).find(u => targets.includes(u.id));
     if (stacked) {
       dispatch({
         type: 'ATTACK',

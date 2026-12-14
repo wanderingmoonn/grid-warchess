@@ -42,7 +42,8 @@
  * `solveEconAll` —— 选了目标之后再问"路上要不要投经济"。
  */
 import type { City, GameState } from '../types.ts';
-import { cityTiles } from '../rules.ts';
+import { EARTH } from '../board.ts';
+import { unitInLayerOn, cityTiles } from '../rules.ts';
 import type { World } from './world.ts';
 
 export interface EraTarget {
@@ -96,7 +97,7 @@ export function pickEraTarget(
   const slots = Math.max(
     1,
     /* 产兵格 = 城格，去掉站了人的（和 `decide.econCandidates` 同一个口径） */
-    cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+    cityTiles(city).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
   );
   const options = ladder.map((step) => {
     /*

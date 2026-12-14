@@ -54,7 +54,7 @@ const AIR_SUPERIORITY: AbilityDef = {
         stage: DAMAGE_STAGE.attackFlat,
         apply: (c) => {
           if (!c.foe) return;
-          if (c.api.utype(c.state, c.foe.type).layer !== 'air') return;
+          if (!c.api.isAirborne(c.state, c.foe)) return;
           c.damage += 12;
         },
       },
@@ -79,7 +79,7 @@ const GROUND_STRIKE: AbilityDef = {
         stage: DAMAGE_STAGE.attackFlat,
         apply: (c) => {
           if (!c.foe) return;
-          if (c.api.utype(c.state, c.foe.type).layer === 'air') return;
+          if (c.api.unitLayer(c.state, c.foe) !== 'ground') return;
           c.damage += 14;
         },
       },
@@ -566,7 +566,7 @@ function findAirspace(state: GameState, carrier: Unit, radius: number): { x: num
         if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
         // 已经有飞机停在那一格就不行（同层互斥）；地面单位不影响
         const busy = state.units.some(
-          (u) => u.x === x && u.y === y && state.unitTypes[u.type]?.layer === 'air',
+          (u) => u.x === x && u.y === y && (u.layer ?? state.unitTypes[u.type]?.layer) === 'air',
         );
         if (busy) continue;
         return { x, y };

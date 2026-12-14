@@ -1,4 +1,4 @@
-import { bridgeSupportedBy, surfaceTerrain } from '../bridges.ts';
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * v4 的**服务层**（阶段 1a）。
  *
@@ -56,6 +56,8 @@ import { boardOf, EARTH } from '../board.ts';
 import { idxOn } from '../query.ts';
 import { tileAtOn } from '../query.ts';
 import {
+  occupantAt,
+  unitInLayerOn,
   attackableTargets,
   attacksPerTurn,
   canSeeTile,
@@ -1489,7 +1491,7 @@ function distanceField(
         if (!t || !passable(t)) continue;
         /* 波与单位的关系（见 `through`） */
         if (through !== 'none') {
-          const occ = s.units.find((u) => u.y * boardOf(s, EARTH).w + u.x === nk && !bridgeSupportedBy(boardOf(s, EARTH).tiles[nk], u));
+          const occ = occupantAt(s, nx, ny);
           if (occ) {
             const ally = opt.ally ?? s.current;
             if (occ.owner !== ally) continue; /* 敌人一律挡死 */
@@ -2145,7 +2147,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     let cells = 0;
     for (const c of myCities) {
       if (c.ruined) continue;
-      cells += cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length;
+      cells += cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length;
     }
     const capacity = cells * turns;
 
@@ -2299,7 +2301,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    */
   const makeAt = (city: City): number => {
     const tiles = cityTiles(city);
-    const free = tiles.filter((p) => !s.units.some((x) => x.x === p.x && x.y === p.y)).length;
+    const free = tiles.filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length;
     const price = bestPerCell(city)?.gold ?? 0;
     const gold = s.players[me]?.gold ?? 0;
     return price > 0 ? Math.min(free, Math.floor(gold / price)) : 0;
@@ -2545,7 +2547,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     if (!unit || unit.gold <= 0) return Number.isFinite(recall) ? recall : Infinity;
     const men = Math.ceil(gap / Math.max(1, unit.worth));
     const slots = cityTiles(city).filter(
-      (t) => !s.units.some((x) => x.x === t.x && x.y === t.y),
+      (t) => !unitInLayerOn(s, EARTH, t.x, t.y),
     ).length;
     const income = incomeOf(s, me);
     const gold = s.players[me]?.gold ?? 0;
@@ -2919,7 +2921,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) return false;
         const t = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]);
         if (!t || !passable(t)) return false;
-        const occ = s.units.find((u) => u.x === x && u.y === y && !bridgeSupportedBy(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x], u));
+        const occ = occupantAt(s, x, y);
         return !occ || occ.owner === me;
       };
       let w = 1;
@@ -3020,7 +3022,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
            * 在 (4,6)/(4,7) 之间每手互换）。
            * 敌人和平民以外的自家单位（战斗兵）仍然排除——那种格是真的站不上。
            */
-          const occ = s.units.find((u) => u.y * boardOf(s, EARTH).w + u.x === k);
+          const occ = unitInLayerOn(s, EARTH, k % boardOf(s, EARTH).w, Math.floor(k / boardOf(s, EARTH).w));
           if (occ && (occ.owner !== me || utype(s, occ.type).category !== 'economy')) continue;
           const x = k % boardOf(s, EARTH).w;
           const y = (k - x) / boardOf(s, EARTH).w;

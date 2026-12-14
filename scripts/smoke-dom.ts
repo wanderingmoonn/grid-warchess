@@ -7888,6 +7888,43 @@ function posIn(w: ReturnType<typeof bootWith>, id: string) {
   return saved.units.find((u) => u.id === id)!;
 }
 
+check('水下层：连点轮换三层，按层选择攻击目标', () => {
+  for (const hostile of [false, true]) {
+    const st = createMatch({ ...DEFAULT_CONFIG, startEra: 4, expansionIds: ['naval-fleet'] }, 20261026, {});
+    st.fog = false;
+    st.current = 'A';
+    const { x, y } = freeBlock(st, 2, 1);
+    for (const i of [0, 1]) st.tiles[y * st.w + x + i]!.terrain = 'water';
+    const owner = hostile ? 'B' : 'A';
+    const base = { x, y, owner, hp: 60, kills: 0, moved: false, acted: false } as const;
+    st.units.push({ ...base, type: 'nv_submarine', id: 'sub' }, { ...base, type: 'nv_frigate', id: 'ship' });
+    if (hostile) st.units.push({ ...base, owner: 'A', x: x + 1, type: 'nv_minesweeper', id: 'hunter' });
+    else st.units.push({ ...base, type: 'militia', layer: 'air', id: 'plane' });
+    const w = bootWith(st);
+    try {
+      const d = w.document;
+      const tap = (sel: string) => d.querySelector<HTMLElement>(sel)!.click();
+      const tile = '.tile[data-x="' + x + '"][data-y="' + y + '"]';
+      assert.ok(d.querySelector('.unit.stacked[data-layer="underwater"]'));
+      if (!hostile) {
+        for (const id of ['plane', 'ship', 'sub', 'plane']) {
+          tap(tile);
+          assert.ok(d.querySelector('.unit.selected[data-id="' + id + '"]'), id);
+          if (id === 'sub') assert.match(d.querySelector('.unit-sub')!.textContent!, /水下层/);
+        }
+      } else {
+        tap('.unit[data-id="hunter"]');
+        tap(tile);
+        assert.ok(d.querySelector('.stack-targets [data-target-id="ship"]'));
+        tap('.stack-targets [data-target-id="sub"]');
+        const saved = JSON.parse(durableMatchText(w)!) as typeof st;
+        assert.equal(saved.units.find(u => u.id === 'ship')?.hp, 60);
+        assert.ok((saved.units.find(u => u.id === 'sub')?.hp ?? 0) < 60);
+      }
+    } finally { w.close(); }
+  }
+});
+
 check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不走选中', () => {
   // 旧语义是"给下一次点击上膛，点完就卸下"：第二下点击已经回到普通语义，
   // 点到的若是另一个兵，手上的兵就被换掉了——强制移动还没做完就被自己打断。

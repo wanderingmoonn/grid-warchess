@@ -283,7 +283,7 @@ const SUBMERGE: AbilityDef = {
   id: 'nv-submerge',
   name: '潜航',
   summary:
-    '迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新潜下去。',
+    '水下层：可与水面舰船、空中单位同格叠放，互不阻挡航线。迷雾中同格或相邻的敌人能发现它，反潜单位可在 2 格内发现它；攻击不会引来反击。一出手就现形，换回合才重新潜下去。',
   group: 'move',
   hooks: { hidden: (c) => !c.self.acted, noCounter: true },
 };
@@ -309,8 +309,7 @@ const AA_COVER: AbilityDef = {
         stage: DAMAGE_STAGE.attackFlat,
         apply: (c) => {
           if (!c.foe) return;
-          const foe = c.api.utype(c.state, c.foe.type);
-          if (foe.layer === 'air') c.damage += 12;
+          if (c.api.isAirborne(c.state, c.foe)) c.damage += 12;
         },
       },
     ],
@@ -390,7 +389,7 @@ const SUB_TENDER: AbilityDef = {
             if (u.owner !== c.owner || u.id === c.self.id) continue;
             const def = c.api.utype(c.state, u.type);
             if (!(def.abilities ?? []).includes('nv-submerge')) continue; // 只修潜艇
-            if (c.api.distance(u, c.self) > 1) continue;
+            if (boardIdOf(u) !== boardIdOf(c.self) || c.api.distance(u, c.self) > 1) continue;
             if (u.hp >= def.maxHp) continue;
             u.hp = Math.min(def.maxHp, u.hp + 6);
             fixed += 1;
@@ -755,6 +754,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 5,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     // 一战 U 艇：便宜、隐蔽、一发狠。它和第六时代的核潜艇是**同一条线**的两端，
     // 不是重复品——这里射程只有 3、甲 6，被逼出水面就是挨打。
@@ -868,6 +868,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 4,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     /*
      * U 艇 / 伊号：机械化那一代远洋潜艇，射程 3、甲 8、一发够狠。
@@ -1162,6 +1163,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     range: 5,
     vision: 6,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     // 水下刺客：迷雾局里贴脸才现形，先手不被反击。
     // 这条线现在有三段：E4 潜艇（便宜、射 3）→ E5 远洋潜艇（能真破交）
@@ -1182,6 +1184,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     range: 5,
     vision: 5,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     /*
      * AIP 常规潜艇（基洛 / 苍龙）：不开核反应堆也能在水下憋两周。

@@ -1720,7 +1720,7 @@ export const VETERAN_CITY_HEAL = 0.08;
  */
 export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   if (!def) return false;
-  if (def.layer === 'air' || def.flight === true) return false;
+  if ((def.layer && def.layer !== 'ground') || def.flight === true) return false;
   if ((def.abilities ?? []).includes('fly-over')) return false;
   return def.domain !== 'water';
 }
@@ -1904,7 +1904,7 @@ export const EXPANSIONS: Expansion[] = [
           if (near.id === victim.id) continue;
           // 空中单位飞在上面：地面塌下去，砸不到它们。
           // 判据用 layer === 'air'，和自爆、区域防空同一个口径。
-          if (state.unitTypes[near.type]?.layer === 'air') continue;
+          if ((near.layer ?? state.unitTypes[near.type]?.layer) === 'air') continue;
           // 挨着的那一方也可能是 2×2：身体有一格压在环上就算挨着
           const ns = spanOf(near.type);
           let touches = false;

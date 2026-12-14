@@ -1,3 +1,4 @@
+import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear, parseGearType } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
@@ -77,6 +78,7 @@ import {
 } from '../core/info.ts';
 import {
   airLayer,
+  underwaterLayer,
   attacksLeftOf,
   attacksPerTurn,
   splashRadiusOf,
@@ -1931,7 +1933,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
-          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
+          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
@@ -2365,7 +2367,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       const nb = earthTiles(s)[(t.y + dy) * earthW(s) + (t.x + dx)];
       // 港口认"船停得下的水面"：深水、桥面、浅流都算（和 navigable 同一条判定，
       // 不然会出现"规则里能下水、面板偏说需要临水"的两张皮）
-      return !!nb && navigable(nb.terrain) && !s.units.some((u) => u.x === t.x + dx && u.y === t.y + dy);
+      return !!nb && navigable(nb.terrain);
     }),
   );
 
@@ -2417,6 +2419,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
 
   // 地面坐满时还起得来几款空军：底部那句提示用得上。
   // 它只回答"是不是真的什么都造不了"，所以按"确实有落点"算，不是按兵种表里有几架。
+  const subReady = buildable.some(
+    d => underwaterLayer(d) && recruitSpawnCells(s, city.id, undefined, d.id).length > 0,
+  );
   const airReady = buildable.filter(
     (d) => airLayer(d) && recruitSpawnCells(s, city.id, undefined, d.id).length > 0,
   ).length;
@@ -2427,12 +2432,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     //   空军 → 直接问规则层（它可以悬在地面单位头顶上，所以"地面空位 0"不影响它）；
     //   陆军 → 城里还剩几个地面位置。
     // 前两条不能拿 freeSlots 代替：那个数是按地面算的，空军照着它会被误判成没地方。
-    const slotsOk =
-      def.domain === 'water'
-        ? hasPort
-        : airLayer(def)
-          ? recruitSpawnCells(s, city.id, undefined, def.id).length > 0
-          : freeSlots > 0;
+    const slotsOk = recruitSpawnCells(s, city.id, undefined, def.id).length > 0;
     // 下单模式下"城里有没有空位 / 现在轮不轮得到你"都不作数：那些是 AI 执行那一回合才面对的事
     const disabled = ordering ? queueFull : !myTurn || !slotsOk;
 
@@ -2446,7 +2446,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       extra = ` · +${def.income} 金`;
     }
     if (def.domain === 'water') {
+      if (underwaterLayer(def)) extra += ' · 水下层';
       if (!hasPort) extra += ' · 需要临水';
+      else if (!slotsOk) extra += ' · 没有可用出兵位置';
       else {
         // 能下水的水面不止一格时明说"可选"：不说的话，玩家按下去只看到
         // 船凭空出现在某一格上，永远不知道原来可以挑。
@@ -2589,7 +2591,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
                  ? '执行队列时扣费出兵。'
                  : freeSlots > 0
                    ? `空位 ${freeSlots} · 新兵本回合不能行动`
-                   : airReady > 0
+                   : subReady
+                     ? '地面位已满，仍可生产潜艇。'
+                     : airReady > 0
                      ? '地面位已满，仍可生产空军。'
                      : '城内已满，请先移出部队。'
              }
@@ -2824,7 +2828,7 @@ function recruitButton(
       <span class="tip-row">${escapeHtml(detail)}</span>
       ${builds.names.length > 0 ? `<span class="tip-row tip-abil">可建造：${escapeHtml(builds.names.join('、'))}（共 ${builds.names.length} 种）</span>` : ''}
     </span>`;
-  const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${def.domain === 'water' ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
+  const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : def.domain === 'water' ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
   const microStats = `<span class="recruit-micro" aria-hidden="true"><span>${uiIcon('hp', 'micro-ico')}${def.maxHp}</span>${
     def.atk > 0 ? `<span>${uiIcon('atk', 'micro-ico')}${def.atk}</span>` : ''
   }<span>${uiIcon('armor', 'micro-ico')}${def.armor}</span><span>${uiIcon('move', 'micro-ico')}${def.move}</span></span>`;
