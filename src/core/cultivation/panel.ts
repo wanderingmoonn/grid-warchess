@@ -19,9 +19,11 @@ import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts
 /**
  * 面板上「战斗历练」那一行（2026-12-14）。
  *
- * 格式：
- *   战斗历练：87 / 145        本回合可消化 22
+ * 格式（2026-12-14 用户改成"算式 + 结果"，不要一大串文字）：
+ *   战斗历练：87 / 145（−13×2 = 26 修为）
  *   战斗历练：145 / 145（已满）
+ *
+ * 普通修士效率 1 时不写 ×1（噪音）：战斗历练：87 / 145（−13 = 13 修为）
  *
  * ── 为什么要有这一行 ────────────────────────────────────────────
  *
@@ -30,10 +32,10 @@ import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts
  * 这一行就是那个中间态的可视化：左边是库存（我攒了多少原料），
  * 右边是上限（还能囤多少）。
  *
- * ── 括号里那个数 ────────────────────────────────────────────────
+ * ── 括号里那个式子 ──────────────────────────────────────────────
  *
- * 「本回合可消化 N」直接来自 `drillDigestCap`——它就是**限速阀门的读数**。
- * 玩家想算"我还差多久升级"，需要的就是这一个数。
+ * `−消化×效率 = 折成多少修为`。第一个数来自 `drillDigestCap`（限速阀门的
+ * 读数），效率是流派差（剑修 2、魔修 0.5）。
  *
  * ── 三个特例 ────────────────────────────────────────────────────
  *
@@ -48,14 +50,42 @@ function drillLineOf(unit: Unit): string {
   const stock = getDrill(unit);
   const cap = drillStockCap(getRank(unit));
   const full = stock >= cap;
-  const digest = drillDigestCap(getRank(unit));
-  const conv = drillConvOf(unit);
-  const head = full
-    ? `战斗历练：${stock} / ${cap}（已满）`
-    : `战斗历练：${stock} / ${cap}`;
+  /*
+   * 「已满」不再单独包一层括号——它要和后面的算式共用同一对括号，
+   * 否则会印成 `（已满）（−13×2 = 26 修为）`，两个括号并排很丑。
+   */
+  const head = `战斗历练：${stock} / ${cap}`;
+  const fullMark = full ? '已满 · ' : '';
   if (isSpirit(unit)) return `${head}（灵体不攒历练）`;
-  const convNote = conv === 1 ? '' : `，1 历练 = ${conv} 修为`;
-  return `${head}（每回合可消化 ${Math.min(digest, stock)}${convNote}）`;
+
+  /*
+   * 后半句 = **算式 + 结果**（2026-12-14 用户定）。
+   *
+   *   战斗历练：87 / 145（−13×2 = 26 修为）
+   *
+   * 为什么保留算式而不只给 26：玩家要能看出"我这个流派赢在哪"。
+   * 剑修的 ×2 和魔修的 ×0.5 是**他为什么和隔壁不一样**的答案，
+   * 只给结果的话那个差别就藏起来了。
+   *
+   * ⚠️ `digestRaw` 是**消化上限**，不是"这次实际消化量"——
+   * 库存不够时只能吃点库存那么多。两种都要印对：
+   *   库存 5、上限 13 → 实际吃 5（不能印 13，那是谎话）。
+   */
+  const capDigest = drillDigestCap(getRank(unit));
+  const digest = Math.min(capDigest, stock);
+  const conv = drillConvOf(unit);
+  if (digest <= 0) return `${head}（${fullMark}没有历练可消化）`;
+  /*
+   * 库存不够时，第一个数印**实际吃到多少**，但要能看出"这回合被库存卡住了"。
+   * 只印 `−8 = 8` 会让人以为"我每回合只能消化 8"，而真实上限是 13。
+   * 所以库存不足时把上限也带上：`−8/13×2`。
+   */
+  const limited = digest < capDigest;
+  const amount = limited ? `${digest}/${capDigest}` : `${digest}`;
+  // 效率 1 的时候别写 ×1，那是噪音
+  const expr = conv === 1 ? amount : `${amount}×${conv}`;
+  const gain = Math.floor(digest * conv);
+  return `${head}（${fullMark}−${expr} = ${gain} 修为）`;
 }
 
 /**

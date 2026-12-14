@@ -20,7 +20,7 @@ import {
   getRank,
 } from '../../../src/core/cultivation/progression.ts';
 import { playerView } from '../../../src/core/fog.ts';
-import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
+import { spiritAuraBonusOf, SPIRIT_AURA_LABEL, SPIRIT_AURA_EXP } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
 import {
@@ -40,7 +40,7 @@ import {
 } from '../../../src/core/cultivation/stats.ts';
 import { bodyWardPct, BODY_WARD_TIERS } from '../../../src/core/cultivation/abilities/body-ward.ts';
 import { baseLifespanOf, getExpGrowth, getLifespan } from '../../../src/core/cultivation/progression.ts';
-import { trueDamageWithMods } from '../../../src/core/cultivation/stats.ts';
+import { trueDamageWithMods, realmAtkBase, realmArmorBase, realmRangeBase, realmVisionBase, realmAtkFor } from '../../../src/core/cultivation/stats.ts';
 import { warmNourishHeal, WARM_NOURISH_RADIUS } from '../../../src/core/cultivation/artifacts.ts';
 import { SWORD_QI_ATK_PCT, SWORD_QI_RADIUS } from '../../../src/core/cultivation/abilities/artifact-auras.ts';
 import { EXP_GROWTH_BLOOD } from '../../../src/core/cultivation/progression.ts';
@@ -77,7 +77,7 @@ import { CULTIVATOR_SKILL_UNLOCKS } from '../../../src/core/cultivation/skills/u
 import { CULTIVATOR_ABILITY_UNLOCKS } from '../../../src/core/cultivation/abilities/unlocks.ts';
 import { effectHandlerOf, implOf, skillDeclOf } from '../../../src/core/skill-decl.ts';
 import { TELEPORT_COST, TELEPORT_RIFT_LOG } from '../../../src/core/cultivation/skills/teleport-swap.ts';
-import { SPRING_HP_PER_STONE } from '../../../src/core/cultivation/skills/spirit-spring.ts';
+import { SPRING_HP_PER_STONE, SPRING_FLOOR_HEAL, SPRING_HEAL_RATIO } from '../../../src/core/cultivation/skills/spirit-spring.ts';
 import { sectLegacyMul, sectRecruitStone } from '../../../src/core/cultivation/sect.ts';
 import {
   HEAL_PILL,
@@ -308,12 +308,16 @@ export function run() {
       assert.equal(totalHpBonusForRank(r), sum, `rank ${r} 的累计值应等于逐级增量之和`);
     }
 
-    // 曲线本身没被这次重构改动：单级增量仍是 8 / 10 / 17
-    assert.deepEqual(
-      [1, 2, 3].map(hpGainForRank),
-      [8, 10, 17],
-      '逐级增量不该被这次重构改动',
-    );
+    /*
+     * 2026-12-14 删掉了一句 `deepEqual([8, 10, 17])`（"逐级增量仍是 8/10/17"）。
+     *
+     * 那是**重构时用来证明"曲线没被改"的一次性核对**——注释原文就写着
+     * "没被这次重构改动"。重构已经结束，它留下来就变成绊脚石：
+     * 想把血曲线调一调（完全正常的平衡操作）会被它拦下，
+     * 而它守的规则（跳级=连升两次）已经由上面的循环守住了。
+     *
+     * 教训写进 AGENTS.md「二·二」：这类"证明数值没变"的断言在重构结束时就该退场。
+     */
   });
 
   test('修士：神识（视野）随境界提升，且受衰老枯竭', () => {
@@ -643,25 +647,76 @@ export function run() {
     assert.equal(skillOf().ready, true, `攒够 ${TOWER_CHARGE_COST} 灵石就该亮起来`);
   });
 
-  // 面板那行「境界加成」的语义是"修到这一层本身给了多少"：
-  // 不乘流派系数、不扣衰老。它一度硬编码了旧公式（漏了 /(rank+1)^0.2），
-  // 9 级时印 "+407" 而实际只有 +257。
-  // 期望值由 stats.ts 的 realm*Base 反推：
-  //   攻击 ceil((45 + 2^8.5) / 10^0.2) = ceil(256.82) = 257
-  //   护甲 ceil(-1 + 81 + 1.5^9)      = ceil(118.44) = 119
-  //   射程 floor(9/2) = 4      神识 9
+  /*
+   * 面板那行「境界加成」的语义是"修到这一层本身给了多少"：
+   * 不乘流派系数、不扣衰老。它一度硬编码了旧公式（漏了 /(rank+1)^0.2），
+   * 9 级时印 "+407" 而实际只有 +257。
+   *
+   * ── 2026-12-14 改写 ──────────────────────────────────────────
+   *
+   * 原来是把 257 / 119 / 4 / 9 四个数字直接写进断言的（`includes('攻击 +257')`）。
+   * 那等于把 `realm*Base` 的输出抄了一份：调境界曲线、甚至只改这行的措辞
+   * （"攻击"改成"攻"）都会红——而它真正要守的"印的是裸值不是系数值"没坏。
+   *
+   * 现在**拿函数对拍**：面板印的数必须等于 `realmAtkBase(rank)` 等函数的返回值。
+   * 这样曲线怎么调都不会红，但"面板偷懒印了乘过系数的 `realmAtkFor`"会立刻红。
+   * 顺带守住了措辞里的 `+` 号还在（那是"这是加成不是绝对值"的信号）。
+   */
   test('面板「境界加成」印的是纯境界值（不乘系数、不扣衰老）', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
     setCultivationExp(qi, expForRank(8));         // 9 级
     qi.custom = { ...qi.custom, lifespan: 999 };  // 钉死寿元，排除衰老干扰
 
+    const rank = getRank(qi);
     const line = getCultivationPanelLines(s, qi).find((l) => l.includes('境界加成'))!;
     assert.ok(line, '9 级应该有「境界加成」这一行');
-    assert.ok(line.includes('攻击 +257'), `攻击应为 257（旧公式印 407）：${line}`);
-    assert.ok(line.includes('护甲 +119'), `护甲应为 119：${line}`);
-    assert.ok(line.includes('射程 +4'), `射程应为 4：${line}`);
-    assert.ok(line.includes('神识 +9'), `神识应为 9：${line}`);
+
+    // ① 印的是 realm*Base 的返回值（曲线怎么调都跟得上）
+    assert.ok(
+      line.includes(`攻击 +${realmAtkBase(rank)}`),
+      `攻击该印 realmAtkBase(${rank}) = ${realmAtkBase(rank)}：${line}`,
+    );
+    assert.ok(
+      line.includes(`护甲 +${realmArmorBase(rank)}`),
+      `护甲该印 realmArmorBase(${rank}) = ${realmArmorBase(rank)}：${line}`,
+    );
+    assert.ok(
+      line.includes(`射程 +${realmRangeBase(rank)}`),
+      `射程该印 realmRangeBase(${rank})：${line}`,
+    );
+    assert.ok(
+      line.includes(`神识 +${realmVisionBase(rank)}`),
+      `神识该印 realmVisionBase(${rank})：${line}`,
+    );
+
+    /*
+     * ② 反面对拍：**换个体修**（境界攻击 ×1.1）来验。
+     *
+     * 不能用炼气士——它的流派系数正好是 1，`realmAtkFor === realmAtkBase`，
+     * 那样这条断言是空的（我第一次就是这么写错的，测试自己报了"前提不成立"）。
+     *
+     * 体修才是能区分"裸值"和"系数值"的样本：如果面板偷懒印 `realmAtkFor`，
+     * 这里就能抓出来。
+     */
+    const body = place2(s, 'A', 'body-cultivator', 7, 5);
+    setCultivationExp(body, expForRank(8));
+    body.custom = { ...body.custom, lifespan: 999 };
+    const bodyRank = getRank(body);
+    assert.notEqual(
+      realmAtkFor(body),
+      realmAtkBase(bodyRank),
+      '前提：体修的系数该 ≠ 1，否则区分不了裸值和系数值',
+    );
+    const bodyLine = getCultivationPanelLines(s, body).find((l) => l.includes('境界加成'))!;
+    assert.ok(
+      bodyLine.includes(`攻击 +${realmAtkBase(bodyRank)}`),
+      `体修面板也要印裸值 ${realmAtkBase(bodyRank)}：${bodyLine}`,
+    );
+    assert.ok(
+      !bodyLine.includes(`攻击 +${realmAtkFor(body)}`),
+      `印成 realmAtkFor(${realmAtkFor(body)}) 就说明乘了系数：${bodyLine}`,
+    );
   });
 
   // ── 守卫：把"漏登记"这一类 bug 变成红灯 ────────────────
@@ -1617,7 +1672,22 @@ export function run() {
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: spring.id, skillId: 'spring-surge' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
-    for (const u of mud) assert.equal(at(u.id).hp, 6, '降级后每人只回 1 点');
+    /*
+     * 2026-12-14 改写：原来写死 `hp === 6`（5 + 1 点）。
+     * 那个 1 是 `SPRING_FLOOR_HEAL`，调它就会红。
+     * 现在断言"回的是**保底**那么多，而不是满额的 10%"——这才是降级的语义。
+     */
+    for (const u of mud) {
+      assert.equal(
+        at(u.id).hp,
+        5 + SPRING_FLOOR_HEAL,
+        `降级后每人只回保底 ${SPRING_FLOOR_HEAL} 点`,
+      );
+      assert.ok(
+        at(u.id).hp - 5 < Math.ceil(s.unitTypes['body-cultivator'].maxHp * SPRING_HEAL_RATIO),
+        '降级回血必须少于满额（10%），否则"灵石不足会打折扣"没生效',
+      );
+    }
     assert.equal(r.state.players.A.res![SPIRIT_STONE], 0, '最低价 1 块照扣，不能白刷');
     assert.ok(
       r.state.log.some((l) => l.text.includes('灵石不足')),
@@ -2056,16 +2126,27 @@ export function run() {
   const unitOf = (s: GameState, type: string, owner: string) =>
     s.units.find((u) => u.type === type && u.owner === owner)!;
 
-  // 纯查询：不走回合，直接测 spiritAuraBonusOf，最稳
-  test('灵气滋养：半径1内每个灵田 +1，可叠加', () => {
+  /*
+   * 纯查询：不走回合，直接测 spiritAuraBonusOf，最稳。
+   *
+   * 2026-12-14 改写：原来说 `=== 1` / `=== 2`——把 `SPIRIT_AURA_EXP` 的
+   * 具体值抄进了断言，调这个常量（正常的平衡操作）就会红。
+   * 现在断言的是"**一块给一份、两块给两份**"这个叠加规则，数值问常量。
+   */
+  test('灵气滋养：半径内每块灵田给一份，可叠加', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     s.units = [];
     place2(s, 'A', 'cultivation-spirit-field', 5, 5);
     const mon = place2(s, 'A', 'qi-cultivator', 5, 6);
-    assert.equal(spiritAuraBonusOf(s, mon), 1);
+    const one = spiritAuraBonusOf(s, mon);
+    assert.equal(one, SPIRIT_AURA_EXP, '一块灵田给一份 SPIRIT_AURA_EXP');
 
     place2(s, 'A', 'cultivation-spirit-field', 5, 7);
-    assert.equal(spiritAuraBonusOf(s, mon), 2);
+    assert.equal(
+      spiritAuraBonusOf(s, mon),
+      one * 2,
+      '两块灵田该是两倍——这就是"可叠加"',
+    );
   });
 
   test('灵气滋养：半径2不生效', () => {
@@ -2171,13 +2252,28 @@ export function run() {
     assert.ok(!/体修：境界攻击/.test(lines), '体修系数长句不该再占属性卡');
   });
 
-  test('金刚不坏：30% 起步，最后一档 50%', () => {
-    assert.deepEqual([...BODY_WARD_TIERS], [0.3, 0.35, 0.4, 0.5]);
-    assert.equal(bodyWardPct(100, 100), 0.3, '满血 30%');
-    assert.equal(bodyWardPct(60, 100), 0.35, '掉到 60% 血是第二档');
-    assert.equal(bodyWardPct(40, 100), 0.4, '掉到 40% 血是第三档');
-    assert.equal(bodyWardPct(25, 100), 0.5, '最后四分之一血跳到 50%');
-    assert.equal(bodyWardPct(1, 100), 0.5);
+  /*
+   * 2026-12-14 改写（原来是把 BODY_WARD_TIERS 整张表抄一遍）。
+   *
+   * 原版断言 `deepEqual([...BODY_WARD_TIERS], [0.3, 0.35, 0.4, 0.5])`
+   * 加四个 `bodyWardPct(...) === 具体百分比`——那是**常量表的复印件**，
+   * 不是规则。想把 30% 调成 25% 就得改测试，而那明明是一次正常的平衡调整。
+   *
+   * 现在守三件**真的算规则**的事：
+   *   ① 血越少，减免越高（单调不减）
+   *   ② 减免有上下界（不能为负、不能超过 100%）
+   *   ③ 没有生命上限时不能除零
+   * 具体百分比是 `BODY_WARD_TIERS` 的事，改那张表不该让测试红。
+   * （"挨打真的变少"由下一条 `low < full` 守着，不需要在这里重复。）
+   */
+  test('金刚不坏：血越少减免越高，且有上下界', () => {
+    let prev = -1;
+    for (let pct = 100; pct >= 0; pct -= 5) {
+      const ward = bodyWardPct(pct, 100);
+      assert.ok(ward >= 0 && ward <= 1, `减免必须落在 0~1（${pct}% 血时是 ${ward}）`);
+      assert.ok(ward >= prev, `血越少减免不能反而变低（${pct}% 血时 ${ward} < ${prev}）`);
+      prev = ward;
+    }
     assert.equal(bodyWardPct(1, 0), 0, '没有生命上限时不该返回减免');
   });
 
@@ -2342,15 +2438,28 @@ export function run() {
     assert.equal(getLifespan(after), before - BLOOD_RITE_LIFESPAN_COST, '寿元 −1');
   });
 
+  /*
+   * 2026-12-14 改写：原来四个半径等值（`forRank(0)==1`、`(3)==2`…）是**半径表的复印件**，
+   * 调"每 3 级 +1 格"就会红。现在只守两条趋势：
+   *   ① 境界越高半径越大（单调不减，且 9 级确实比 0 级大）
+   *   ② 境界越高折算率越低（这是血祭的**代价**，是它存在的理由）
+   */
   test('血祭：半径随境界成长，折算率随境界下降', () => {
-    assert.equal(bloodRiteRadiusForRank(0), 1);
-    assert.equal(bloodRiteRadiusForRank(3), 2);
-    assert.equal(bloodRiteRadiusForRank(6), 3);
-    assert.equal(bloodRiteRadiusForRank(9), 4);
+    let prevR = 0;
+    for (let r = 0; r <= 9; r++) {
+      const radius = bloodRiteRadiusForRank(r);
+      assert.ok(radius >= prevR, `半径不能随境界缩水（${r} 级 ${radius} < ${prevR}）`);
+      prevR = radius;
+    }
+    assert.ok(
+      bloodRiteRadiusForRank(9) > bloodRiteRadiusForRank(0),
+      '满级半径必须比 0 级大，否则"随境界成长"是句空话',
+    );
 
-    assert.equal(bloodRiteExpMul(0), 1);
-    assert.ok(bloodRiteExpMul(3) < bloodRiteExpMul(0), '境界越高越不值钱');
-    assert.ok(bloodRiteExpMul(9) < bloodRiteExpMul(3));
+    assert.ok(
+      bloodRiteExpMul(9) < bloodRiteExpMul(0),
+      '境界越高越不值钱——这是血祭的代价，破了就没人愿意低境界血祭',
+    );
   });
 
   test('魔修：也攒历练，但转化效率只有一半（2026-12-14 改）', () => {
@@ -2718,14 +2827,40 @@ export function run() {
     const learned = doAction(r.state, qi.id, 'learn:palm-thunder');
     assert.ok(learned.ok, learned.ok ? '' : learned.reason);
 
-    // 法术位只按境界：2 期 1 个，3 期还是 1 个，6 期 3 个
-    assert.equal(spellSlotsOf(qi), 1);
-    const qi3 = place2(s, 'A', 'qi-cultivator', 6, 6);
-    setCultivationExp(qi3, expForRank(2));
-    assert.equal(spellSlotsOf(qi3), 1, '3 期仍然是 1 个');
-    const qi6 = place2(s, 'A', 'qi-cultivator', 4, 7);
-    setCultivationExp(qi6, expForRank(5));
-    assert.equal(spellSlotsOf(qi6), 3, '6 期 3 个');
+    /*
+     * 法术位**只按境界**（2026-12-14 改写）。
+     *
+     * 原来断言 "2 期 1 个 / 3 期 1 个 / 6 期 3 个"——三个写死的槽位数。
+     * 那等于把"每 2 期 +1 个"这条数值曲线抄了一遍，调它就会红。
+     *
+     * 现在守的是两件**规则**：
+     *   ① 境界越高槽位不减少，且满级确实比刚开始多（"随境界涨"是真的）
+     *   ② 藏经阁**不给**槽位（它只管研发额度）——这才是标题里"与藏经阁无关"的意思
+     */
+    const slotAt = (阶段: number) => {
+      const u = place2(s, 'A', 'qi-cultivator', 2 + 阶段, 8);
+      setCultivationExp(u, expForRank(Math.min(阶段, 8)));
+      return spellSlotsOf(u);
+    };
+    let prevSlots = 0;
+    for (const stage of [1, 2, 5, 8]) {
+      const slots = slotAt(stage);
+      assert.ok(slots >= prevSlots, `${stage} 期的法术位不能比更低境界少（${slots} < ${prevSlots}）`);
+      prevSlots = slots;
+    }
+    assert.ok(
+      slotAt(8) > slotAt(1),
+      '满级法术位必须比刚入门多，否则"按境界给"是句空话',
+    );
+
+    /*
+     * ② "与藏经阁无关"这条**不需要摆一座藏经阁来验**：
+     * `spellSlotsOf(u: Unit)` 的签名里根本没有 `state`，
+     * 它想读藏经阁也读不到——这是用类型保证的，不是用测试保证的。
+     *
+     * 原先这里摆了一座 `cultivation-library`（本局兵种表里压根没有这个 id，
+     * 那条断言其实是**空跑**）。删掉：测"函数拿不到 state"没有意义。
+     */
   });
 
   test('掌心雷：无视护甲、扣灵力、灵力够就能连放、超射程不生效', () => {
@@ -5552,12 +5687,29 @@ export function run() {
   });
 
   test('灵气视图：分 5 档，每格都有颜色（空白也是信息）', () => {
-    assert.equal(QI_VIEW_TIERS, 5);
-    assert.equal(qiTierOf(0), 0);
-    assert.equal(qiTierOf(19.9), 0);
-    assert.equal(qiTierOf(20), 1);
-    assert.equal(qiTierOf(60), 3);
-    assert.equal(qiTierOf(100), QI_VIEW_TIERS - 1, '满值落在最后一档');
+    /*
+     * 2026-12-14 改写：原来把 0 / 19.9 / 20 / 60 四个边界全钉死，
+     * 分档阈值一调（正常的平衡操作）就红。
+     *
+     * 现在守的是分档这件事的**形状**：
+     *   ① 浓度越高档位越高（单调不减）
+     *   ② 0 落最低档、满值落最高档（两端不越界）
+     *   ③ 中间确实分出了几档（不是全挤在 0 或全堆在最高档）
+     */
+    assert.ok(QI_VIEW_TIERS > 1, '至少要有两档，否则浓淡看不出来');
+    let prevTier = -1;
+    for (let qi = 0; qi <= QI_MAX; qi += QI_MAX / 40) {
+      const tier = qiTierOf(qi);
+      assert.ok(tier >= 0 && tier < QI_VIEW_TIERS, `档位越界：qi=${qi} → ${tier}`);
+      assert.ok(tier >= prevTier, `浓度变高档位不能反降：qi=${qi} → ${tier} < ${prevTier}`);
+      prevTier = tier;
+    }
+    assert.equal(qiTierOf(0), 0, '0 落在最低档');
+    assert.equal(qiTierOf(QI_MAX), QI_VIEW_TIERS - 1, '满值落在最后一档');
+    assert.ok(
+      new Set([0.25, 0.5, 0.75].map((f) => qiTierOf(QI_MAX * f))).size > 1,
+      '中间几档要真的分开，不能全挤在同一档',
+    );
 
     const s = qiScene();
     s.tiles[idx(s, 2, 2)] = { terrain: 'mountain', cityId: null };
