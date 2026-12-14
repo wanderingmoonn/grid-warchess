@@ -1,5 +1,22 @@
 # 项目长期笔记（只留指针与"别再踩"；细节都在 docs/）
 
+## 上帝模式重构（2026-12-14 完成）—— 新窗口动上帝模式先读这一段
+
+**`docs/PLAN-GOD-REFACTOR-2026-12-14.md`** 是唯一做法 + 进度（§0 进度表，§0.10~0.14 实机 UI 整理）。
+
+- 上帝模式 = **普通战役模式 + 一组能力**（`config.god.*`：`place` / `freeMount` / `fogView` / `knob`）；
+  不判胜负 / 不判出局 / 不撤兵仍是模式定义（读 `godMode`），不进开关。**存档 v12→v13**（`fillGodAbilities`）。
+- **`me()` 在上帝模式返回 `null`**（"两边都不是我"）；占位用**当前行动方** `state.current`（不是 'A'）。
+  `spectating()` 改读 `godFogOff`；`noSeat()` = `godMode() || spectating()`（"没有我的一方"）。
+- 侧栏三标签页：**战场概览 / 兵种货架 / 世界修改**。
+  货架页：阵营（文字）/ 城市（文字 + 时代按钮常显，点了就＝城市笔刷）/ 清除（文字）+ 橡皮；
+  世界修改页：地形笔刷 + 纬度/手数旋钮。工具栏：视野 · 笔刷(操控) · 交给 AI 一回合/接管全灭/撤回/上传 · 速度。
+- 看雾：`fogView: 'off'` 全图 / `'A'|'B'…` 以那一方视野看（雾照常算）。
+- 「结束回合」在上帝模式 = **普通 END_TURN**（翻方）；`godAfterTurn` 只在 `godPlay==='me'` 时替对面补一手。
+  工具栏「交给 AI」/「接管全灭」是**动作**（`godRunning`），不是开关。
+- 战役模式的「撤回」在顶栏 `#battle-status`（`battle-undo`）；上帝模式状态条藏，顶栏补了一颗 `topbar-undo`（B 方案）。
+- 测试：`npm run ci`（tsc / lint:boards / test:rules / test:ai-optimization / test:ui / test:rogue / manual / build）。
+
 ## 季节与天气：气温现在只认核心的"高度"（2026-12-14）
 
 用户定的三条：**气温 = `terrainHeightOf` × −3.4°C/层**、**不封顶**、**不留例外**。
@@ -107,7 +124,7 @@
 - **只许改 `src/core/save-migrate.ts`。** 四个读档入口全过 `decodeGameState`，
   联机房间走 `adoptRemoteState`。入口处手写 `normalizeXxx` 一律算违规。
 - `GameState.version` **只在存档形状变了时 +1**，改数值/平衡/AI 都不动。
-  现在是 **v5**（v4→v5 只是把散在四处的归一搬进一条链，行为不变）。
+  现在是 **v13**（v12 起是 `config.god`；v4→v5 只是把散在四处的归一搬进一条链，行为不变）。
 - `MIGRATED_FIELDS` 表里的字段，核心不许再读；`test:rules` 有两条用例盯着。
 - **一段迁移的价值 = 它让核心删掉了一处兜底。** 删不掉的是规则，不是迁移。
 - 读不开时**必须留 `*.broken` 备份 + 弹提示**，不许静默丢（用户 2026-12-04 定）。

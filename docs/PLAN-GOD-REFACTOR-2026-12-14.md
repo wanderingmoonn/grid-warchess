@@ -11,7 +11,7 @@
 ## 0. 进度表（**只看这一节就够了**）
 
 初始状态：2026-12-14 19:15，**一行代码都没改**，只有这份方案。
-最近更新：2026-12-15 00:05，「实机 UI 整理」：§0.10 侧栏第三页「世界修改」、§0.11 阵营/城市/橡皮挪进货架、§0.12 城的时代挪进货架城市行 + 「更多」折叠区平铺、§0.13 货架三行文字标题 + 时代常显去「时代」+ 分割线、§0.14 上帝模式顶栏补一颗「撤回」（B 方案）。
+最近更新：2026-12-15 00:25，「实机 UI 整理」：§0.10 侧栏第三页「世界修改」、§0.11 阵营/城市/橡皮挪进货架、§0.12 城的时代挪进货架城市行 + 「更多」折叠区平铺、§0.13 货架三行文字标题 + 时代常显去「时代」+ 分割线、§0.14 上帝模式顶栏补一颗「撤回」（B 方案）。**已合并**修真线（The-Age-of-Cultivation）与 origin/main v0.9.189，全部测试绿（§0.15）。
 
 **总目标**：上帝模式从"另一套模式"（换掉 UI + 换掉玩法路径）改成
 **「普通战役模式 + 一组能力开关」**。玩家用上帝模式看到的应该还是普通战役那一套界面
@@ -387,6 +387,19 @@ G7 看雾 `fogView` · G8 迁移 + 收尾。
 
 **测试**：新增「上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模式由状态条的 battle-undo 负责」（424262）。
 **验收**：`tsc` / `test:css` / `test:rules` 1273 / `test:ui` **430** + 10 / `build` 过；Edge 截图确认。
+
+### 0.15 合并 + 收尾（2026-12-15 00:25）
+
+- 本分支 `liuks-branch` 并入 **The-Age-of-Cultivation**（修真线，41 个 origin/main 没有的提交）和
+  **origin/main v0.9.189**（两道 merge：`01520f09` origin/main、`d8d199c0` TAC）。
+- 冲突处理要点：`main.ts` 的 `setGodFogView`（G7）与 `pickedCultivatorRank`（TAC）都保留；G4 删掉的
+  `godDetailSig` / `syncGodSideCounts` / `renderGodShelf` 仍删；`god-rank` 里残留的 `godShelfSig` 清掉；
+  `syncModeCoach` 的 me 用 `me() ?? state.current`；`panel.ts` 补回 `invalidatePanel`（TAC 侧在用）；
+  `god-panel.ts` 的 GodUi 字段并集（fogView / latitude / pickedRank），工具栏用我们的布局 + 保留 TAC 的 `rankRow`；
+  `angled-board.ts` 两边都留（sameArrowMap / stackRank 等）；
+  `angled-units-air-parts.ts` 循环变量 `s` → `stn`（lint:boards 把 `s` 当 GameState 误报 `state.w`）。
+- 文档整理：ROADMAP 的存档版本号 → v13；MEMORY.md 加了本节指针；`public/manual*.html` 重新生成。
+- **`npm run ci` 全绿**（tsc / lint:boards / test:rules 1321 / test:ai-optimization / test:ui 479+10 / test:rogue 36 / manual / build）。
 
 ---
 
