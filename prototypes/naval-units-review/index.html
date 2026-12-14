@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>海军扩展美术精审 · 时代 2~3（首批 9 单位）</title>
+  <style>
+    :root {
+      --bg: #e2e8ee;
+      --surface: rgba(245, 248, 252, 0.96);
+      --ink: #1b242c;
+      --muted: #586675;
+      --border: rgba(42, 62, 82, 0.22);
+      --accent: #275d8a;
+      --accent-ink: #f7fafd;
+      --shadow: 0 8px 24px rgba(18, 34, 52, 0.14);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; width: 100%; height: 100%; overflow: hidden;
+      background: radial-gradient(circle at 50% 30%, #edf3f8 0%, #d4dfe9 100%);
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+    .app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+      padding: 8px 14px; background: var(--surface);
+      border-bottom: 1px solid var(--border); backdrop-filter: blur(8px); z-index: 20;
+    }
+    .brand { display: flex; align-items: baseline; gap: 8px; margin-right: 4px; }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 800; }
+    .brand .sub { font-size: 11.5px; color: var(--muted); }
+    .ctrl-group {
+      display: inline-flex; align-items: center; gap: 3px; padding: 2px;
+      border-radius: 8px; background: rgba(42, 62, 82, 0.07);
+      border: 1px solid rgba(42, 62, 82, 0.12);
+    }
+    .ctrl-label { font-size: 11px; color: var(--muted); padding: 0 4px 0 6px; user-select: none; }
+    .btn {
+      appearance: none; border: 0; background: transparent; color: var(--ink);
+      font: inherit; font-size: 12px; font-weight: 600; padding: 4px 8px;
+      border-radius: 6px; cursor: pointer; white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .btn:hover { background: rgba(42, 62, 82, 0.10); }
+    .btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+    .unit-strip {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+      padding: 6px 14px; background: rgba(238, 244, 250, 0.92);
+      border-bottom: 1px solid var(--border);
+    }
+    .unit-chip {
+      appearance: none; border: 1px solid rgba(42, 62, 82, 0.18);
+      background: rgba(255, 255, 255, 0.88); color: var(--ink);
+      font: inherit; font-size: 11.5px; font-weight: 600; padding: 3px 8px;
+      border-radius: 999px; cursor: pointer;
+    }
+    .unit-chip:hover { border-color: var(--accent); }
+    .unit-chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 330px; }
+    .viewport {
+      position: relative; overflow: auto; display: flex; align-items: center; justify-content: center;
+      padding: 18px;
+    }
+    .stage { position: relative; display: inline-block; transform-origin: center center; }
+    #naval-board {
+      display: block; width: min(860px, 68vw); height: min(640px, 76vh);
+      border-radius: 12px; box-shadow: var(--shadow);
+      background: #1b4b6d;
+    }
+    .markers { position: absolute; inset: 0; pointer-events: none; }
+    .marker {
+      position: absolute; transform: translate(-50%, 6px);
+      padding: 2px 6px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(18, 30, 42, 0.84); color: #f4f8fc; white-space: nowrap;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .sidebar {
+      display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+      background: var(--surface); border-left: 1px solid var(--border); overflow-y: auto;
+    }
+    .closeup-box {
+      border-radius: 10px; border: 1px solid var(--border);
+      background: linear-gradient(180deg, #326a8f 0%, #1d4968 100%);
+      padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    }
+    .closeup-box.is-land {
+      background: linear-gradient(180deg, #b7c29f 0%, #8c9a76 100%);
+    }
+    #closeup-canvas { display: block; width: 280px; height: 220px; border-radius: 8px; }
+    .card-title { font-size: 15px; font-weight: 800; margin: 0; }
+    .card-tag { font-size: 12px; color: var(--muted); }
+    .card-notes { font-size: 12.5px; line-height: 1.6; color: var(--ink); }
+    .grid-gallery {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      padding-top: 6px; border-top: 1px solid var(--border);
+    }
+    .mini-card {
+      border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+      background: #fff; cursor: pointer; text-align: center;
+    }
+    .mini-card.is-active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(39, 93, 138, 0.25); }
+    .mini-card canvas { display: block; width: 100%; height: 74px; border-radius: 5px; }
+    .mini-card span { display: block; font-size: 11px; font-weight: 700; margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1>海军扩展美术精审</h1>
+        <span class="sub">时代 2~3 · 首批 9 单位（古典桨帆 / 船坞 / 大航海风帆）</span>
+      </div>
+      <div class="ctrl-group" role="group" aria-label="阵营">
+        <span class="ctrl-label">阵营</span>
+        <button class="btn" data-team="A" aria-pressed="true">红 A</button>
+        <button class="btn" data-team="B">蓝 B</button>
+        <button class="btn" data-team="C">绿 C</button>
+        <button class="btn" data-team="D">黄 D</button>
+        <button class="btn" data-team="VS">红蓝对抗</button>
+        <button class="btn" data-team="DIM">已行动</button>
+      </div>
+      <div class="ctrl-group" role="group" aria-label="朝向">
+        <span class="ctrl-label">朝向</span>
+        <button class="btn" data-facing="1" aria-pressed="true">向右</button>
+        <button class="btn" data-facing="-1">向左</button>
+      </div>
+      <div class="ctrl-group" role="group" aria-label="缩放">
+        <span class="ctrl-label">缩放</span>
+        <button class="btn" data-zoom="1" aria-pressed="true">1.0×</button>
+        <button class="btn" data-zoom="1.35">1.35×</button>
+        <button class="btn" data-zoom="1.75">1.75×</button>
+      </div>
+      <button class="btn" id="toggle-tags" aria-pressed="true">显示标签</button>
+    </header>
+    <div class="unit-strip" id="unit-strip"></div>
+    <main class="workspace">
+      <section class="viewport" id="viewport">
+        <div class="stage" id="stage">
+          <canvas id="naval-board"></canvas>
+          <div class="markers" id="markers"></div>
+        </div>
+      </section>
+      <aside class="sidebar">
+        <div class="closeup-box" id="closeup-box">
+          <canvas id="closeup-canvas" width="560" height="440"></canvas>
+        </div>
+        <div>
+          <h2 class="card-title" id="card-title">德罗蒙战舰</h2>
+          <div class="card-tag" id="card-tag">E2 · 德罗蒙战舰</div>
+        </div>
+        <div class="card-notes" id="card-notes"></div>
+        <div class="grid-gallery" id="grid-gallery"></div>
+      </aside>
+    </main>
+  </div>
+  <script type="module" src="/src/prototypes/naval-units-review.ts"></script>
+</body>
+</html>
