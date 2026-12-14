@@ -415,29 +415,30 @@ export function godShelfHtml(ui: GodUi): string {
     .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
     .join('');
   /*
-   * 2026-12-14 23:20 用户：点了「城市」以后，工具栏原来会弹出来那一列「xx时代」
-   * 也挪到货架里来；货架从上到下是 阵营 / 城市(时代) / 橡皮 三行，
-   * 不再有「笔刷」这个标签。
+   * 2026-12-14 23:37 用户：把货架上面那块弄整齐——
+   *   · 「城市」从按钮变成**文字**（和「阵营」一样是行标题），后面那排「xx时代」按钮
+   *     **一直显示**，并且省掉「时代」两字（用 `ERAS[].short`：青铜 / 铁器 / 火药…）；
+   *     点一个时代＝直接拿「城市」笔刷 + 设成那个时代（原来要先点城市、再点时代两步 → 一步）。
+   *   · 「橡皮」那行最前面写文字「清除」，后面放「橡皮」按钮，三行（阵营 / 城市 / 清除）对齐。
+   *   · 下面兵种那块（按包/按时代筛）和这三行之间画一条分割线，免得两组时代按钮混在一起。
    */
-  const eraChips =
-    ui.brush.kind === 'city'
-      ? ERAS.filter((e) => e.level <= eraCeilingOf(s))
-          .map((e) => chip(ui.cityEra === e.level, 'god-city-era', e.name, `data-era="${e.level}"`))
-          .join('')
-      : '';
+  const eraChips = ERAS.filter((e) => e.level <= eraCeilingOf(s))
+    .map((e) => chip(ui.brush.kind === 'city' && ui.cityEra === e.level, 'god-city-era', e.short, `data-era="${e.level}"`))
+    .join('');
   const shelfBrushes = `
-    <div class="god-group">
-      <span class="god-label">阵营</span>
-      <div class="chip-row">${sideChips}</div>
-    </div>
-    <div class="god-group">
-      <div class="chip-row">
-        ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
-        ${eraChips}
+    <div class="god-shelf-brushes">
+      <div class="god-group">
+        <span class="god-label">阵营</span>
+        <div class="chip-row">${sideChips}</div>
       </div>
-    </div>
-    <div class="god-group">
-      <div class="chip-row">${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}</div>
+      <div class="god-group">
+        <span class="god-label">城市</span>
+        <div class="chip-row">${eraChips}</div>
+      </div>
+      <div class="god-group">
+        <span class="god-label">清除</span>
+        <div class="chip-row">${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}</div>
+      </div>
     </div>`;
 
   /*

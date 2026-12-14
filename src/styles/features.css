@@ -1171,6 +1171,49 @@
   white-space: nowrap;
 }
 
+/*
+ * 兵种货架页最上面那块（2026-12-14 23:37 用户）：阵营 / 城市 / 清除 三行
+ * （三行文字标题对齐，后面跟各自的按钮）——**底下一道分割线**和「兵种筛选」分开：
+ * 下面按时代筛兵种的按钮也有「青铜时代」这些字，不隔开的话两组时代会混成一堆。
+ */
+.god-shelf-brushes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+/*
+ * 三行标题等宽对齐：阵营 / 城市 / 清除 都是两个字，按钮从同一条竖线起。
+ *
+ * `.god-group` 原本是 flex-wrap（工具栏里会折行）；这里一行里放了「标题 + 一串 chip」，
+ * 外层一 wrap，标题就单独占一行、chip 掉到下一行去（截图里「城市」下面那一排就是）。
+ * 所以这里改成不折行，让 `.chip-row` 吃掉剩余宽度、在它内部折。
+ */
+.god-shelf-brushes .god-group {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.god-shelf-brushes .chip-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.god-shelf-brushes .god-label {
+  flex: 0 0 auto;
+  min-width: 2.4em;
+  line-height: 1.9;
+}
+
+/* 窄屏那条 `.god-label { display: none }` 是给顶部工具栏收字的；
+   货架里这三行**标题本身**就是阵营/城市/清除，不能收（收了「青铜 铁器…」就没头没尾了） */
+@media (max-width: 720px) {
+  .god-shelf-brushes .god-label {
+    display: inline;
+  }
+}
+
 /* 货架会长到六十多个兵种，给个上限自己滚，别把下面"场上"那张卡顶出屏幕 */
 .god-shelf {
   margin-top: 10px;

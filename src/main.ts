@@ -5746,9 +5746,15 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 城的时代（2026-12-14 23:37 用户）：货架里那排「青铜 / 铁器 / 火药 …」按钮
+     * 一直显示、省了"时代"二字——**点一个时代就直接拿「城市」笔刷**并设成那个时代
+     * （原来要先点「城市」再点时代，两步并成一步）。
+     */
     case 'god-city-era': {
       const n = Number(el.dataset.era ?? 1);
       godCityEra = Math.max(1, Math.min(5, Number.isFinite(n) ? Math.round(n) : 1));
+      godBrush = { kind: 'city' };
       render();
       return;
     }

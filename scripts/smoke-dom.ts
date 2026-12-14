@@ -6481,7 +6481,8 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
 });
 
 check('换「城市」笔刷会把能放的 2×2 角点亮，点一格就盖起来', () => {
-  click('[data-act="god-brush"][data-brush="city"]');
+  // 2026-12-14 23:37：货架里「城市」变成了文字，直接点后面的一个「xx时代」按钮＝拿城市笔刷
+  click('#side [data-act="god-city-era"]');
   const spots = doc.querySelectorAll('.tile.placeable');
   assert.ok(spots.length > 0, '应该有橙格提示哪里能放城');
 
@@ -7219,11 +7220,15 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
 });
 
-check('兵种货架页：阵营 / 城市 / 橡皮摆在选兵种之前；工具栏里不再有它们', () => {
+check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种之前；点时代就直接拿城市笔刷', () => {
   /*
    * 2026-12-14 23:08 用户："如果我要摆兵种，一般来说也会用上上面那个上帝模式面板里面的
    * 选择阵营、城市、橡皮这 3 个功能，所以这 3 个功能应该塞到兵种货架里面，
    * 排列在选兵种之前。"
+   * 23:20：「城市」点开才弹的「xx时代」也挪进来；没有「笔刷」标签。
+   * 23:37：改整齐——「阵营 / 城市 / 清除」三行**文字**标题（不是按钮），后面跟按钮；
+   *   「xx时代」一直显示、省掉"时代"二字（青铜/铁器/…）；点一个时代＝直接拿「城市」笔刷
+   *   （两步并一步）；底下一条分割线和「兵种筛选」隔开。
    */
   const st = godArena(424261);
   const w = bootWith(st);
@@ -7237,36 +7242,42 @@ check('兵种货架页：阵营 / 城市 / 橡皮摆在选兵种之前；工具�
   assert.ok(!bar.includes('data-brush="city"'), '工具栏里不该再有「城市」chip');
   assert.ok(!bar.includes('data-brush="erase"'), '工具栏里不该再有「橡皮」chip');
 
-  // 切到兵种货架：阵营 / 城市 / 橡皮都在，而且排在选兵种（god-pick）之前
+  // 切到兵种货架
   click('[data-act="god-tab"][data-tab="shelf"]');
-  const shelf = d.querySelector('#side')?.innerHTML ?? '';
-  assert.ok(d.querySelector('#side .god-shelf'), '切到了兵种货架页');
-  const sideAt = shelf.indexOf('data-act="god-side"');
-  const cityAt = shelf.indexOf('data-brush="city"');
-  const eraseAt = shelf.indexOf('data-brush="erase"');
-  const pickAt = shelf.indexOf('data-act="god-pick"');
-  assert.ok(sideAt >= 0, '货架里要有阵营 chip');
-  assert.ok(cityAt >= 0, '货架里要有「城市」chip');
-  assert.ok(eraseAt >= 0, '货架里要有「橡皮」chip');
-  assert.ok(pickAt >= 0, '货架里要有兵种（god-pick）');
-  assert.ok(sideAt < pickAt, '阵营要排在选兵种之前');
-  assert.ok(cityAt < pickAt && eraseAt < pickAt, '城市 / 橡皮要排在选兵种之前');
+  const side = d.querySelector('#side')!;
+  const shelf = side.innerHTML;
+  assert.ok(side.querySelector('.god-shelf'), '切到了兵种货架页');
 
-  // 2026-12-14 23:20：货架里没有「笔刷」标签了；点「城市」之后「xx时代」出现在货架里（不在工具栏）
-  assert.ok(!/god-label[^>]*>\s*笔刷\s*</.test(shelf), '货架里不该再有「笔刷」这一行标签');
-  assert.equal(shelf.indexOf('data-act="god-city-era"'), -1, '没点城市之前不该有时代按钮');
-  click('#side [data-act="god-brush"][data-brush="city"]');
-  const shelf2 = d.querySelector('#side')?.innerHTML ?? '';
-  assert.ok(shelf2.includes('data-act="god-city-era"'), '点了城市之后，时代按钮要出现在货架里');
-  const sectorAt = shelf2.indexOf('data-act="god-city-era"');
-  const pickAt2 = shelf2.indexOf('data-act="god-pick"');
-  assert.ok(sectorAt >= 0 && sectorAt < pickAt2, '时代按钮排在选兵种之前');
-  const cityAt2 = shelf2.indexOf('data-brush="city"');
-  assert.ok(cityAt2 >= 0 && cityAt2 < sectorAt, '城市 chip 在时代按钮前面');
+  // 三行标题是文字（god-label），不是按钮
+  const brushBlock = side.querySelector('.god-shelf-brushes');
+  assert.ok(brushBlock, '货架最上面那块（.god-shelf-brushes）在');
+  const labels = Array.from(brushBlock!.querySelectorAll('.god-label')).map((e) => (e.textContent ?? '').trim());
+  assert.deepEqual(labels, ['阵营', '城市', '清除'], '三行文字标题：阵营 / 城市 / 清除');
+  assert.equal(brushBlock!.querySelector('[data-brush="city"]'), null, '「城市」不再是一颗按钮（是文字）');
+
+  // 阵营按钮 / 时代按钮（一直显示） / 橡皮按钮 都在；神种和筛选都在 god-pick 之前
+  assert.ok(side.querySelector('[data-act="god-side"][data-side="A"]'), '阵营按钮在');
+  const eraBtns = Array.from(side.querySelectorAll('[data-act="god-city-era"]'));
+  assert.ok(eraBtns.length >= 3, `「xx时代」按钮该一直显示（实际 ${eraBtns.length} 个）`);
+  const eraTexts = eraBtns.map((b) => (b.textContent ?? '').trim());
+  assert.ok(eraTexts.every((t) => !t.includes('时代')), `省掉"时代"二字：${eraTexts.join(' / ')}`);
+  assert.ok(eraTexts.includes('青铜') && eraTexts.includes('铁器'), `时代名用 short：${eraTexts.join(' / ')}`);
+  assert.ok(side.querySelector('[data-act="god-brush"][data-brush="erase"]'), '「橡皮」按钮在');
+  const pickAt = shelf.indexOf('data-act="god-pick"');
+  const brushBlockAt = shelf.indexOf('god-shelf-brushes');
+  assert.ok(brushBlockAt >= 0 && brushBlockAt < pickAt, '这块排在选兵种之前');
+  // 分割线：.god-shelf-brushes 的 border-bottom 在 CSS 里；结构上它在兵种筛选之前（有 god-era 就比它，没有就比搜索框）
+  const filterAt = shelf.indexOf('data-act="god-era"') >= 0 ? shelf.indexOf('data-act="god-era"') : shelf.indexOf('data-act="god-search"');
+  assert.ok(filterAt >= 0 && brushBlockAt < filterAt, '分割线那块在兵种筛选之前');
+
+  // 点一个时代 → 直接就是「城市」笔刷 + 那个时代（不用先点城市）
+  click('#side [data-act="god-city-era"][data-era="2"]');
   assert.ok(
-    !(d.querySelector('#commander')?.innerHTML ?? '').includes('god-city-era'),
-    '工具栏里不该再有「xx时代」（已挪到货架）',
+    d.querySelector('#side [data-act="god-city-era"][data-era="2"]')?.classList.contains('active'),
+    '点了铁器之后那颗时代按钮高亮',
   );
+  // 城市笔刷生效的证据：棋盘上出现可放城的橙格（和原来点「城市」之后一样）
+  assert.ok(d.querySelectorAll('.tile.placeable').length > 0, '点时代之后就该拿上「城市」笔刷（能放城的橙格出现）');
   assert.ok(
     d.querySelector('#commander [data-act="god-brush"][data-brush="none"]') !== null,
     '工具栏仍有「操控」chip 可以放下笔刷',
