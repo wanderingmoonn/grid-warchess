@@ -8,7 +8,7 @@ import { registerSkill } from '../../skill-decl.ts';
 import { isSpirit } from '../identity.ts';
 import {
   getRank,
-  expForRank,
+  getExp,
   getMaxHp,
   totalHpBonusForRank,
   cleanupAfterRankDrop,
@@ -64,35 +64,24 @@ registerSkill({
     const oldRank = getRank(self);
     const newRank = Math.max(0, oldRank - SPIRIT_REBIRTH_RANK_DROP);
     /*
-     * 新经验：目标等级的**起点**，加上"下一级门槛的一半"那一段的一半——
-     * 但**必须夹在 [该级下限, 下一级门槛) 之间**（2026-12-14 修）。
+     * 新经验：**减半**。就这一句，不夹、不兜、不看门槛。
      *
-     * ── 原来那一版会掉两级 ──────────────────────────────────────
+     * ── 2026-12-14 用户纠正 ────────────────────────────────────
      *
-     * 原文是 `floor(expForRank(newRank) / 2)`。可是 `expForRank(r)` 是
-     * **累计**门槛（从 0 级到 r 级的全部经验），它的**一半绝对不等于**
-     * "r 级里的某个位置"——等级越高、前面那段占比越大，一半越容易落回 r-1。
+     * 我一度把它改成「下限 + 本级宽度的一半」，理由是"经验减半之后
+     * 反推出来的等级会掉两级"。用户直接点破：
      *
-     * 实测（q=0.05 的旧曲线就已经错，不是这次改系数引起的）：
-     *   掉到 3 级：给 66，可 3 级的下限是 70  → 反推出 **2 级**
-     *   掉到 4 级：给 111，下限 133           → 反推出 **3 级**
-     *   掉到 5 级：给 180，下限 222           → 反推出 **4 级**
+     *   「灵体重生只掉 1 级，因为经验和等级是**解耦**的，
+     *     经验减少了并不会使等级减少，如果这种事情发生了才是问题。」
      *
-     * 也就是说「灵体重生」在 4~6 级一直是**掉两级**，和技能写的"降一级"不符。
-     * 2026-12-14 改系数（0.05→0.1）之后 3~5 级仍然错，测试直接抓到了。
+     * 也就是说："经验减半导致掉级"这件事**本身**才是 bug，而不是"减半"
+     * 需要被绕开。正确做法是**等级显式写死**（下面那句 `custom.rank = newRank`），
+     * 经验爱是多少是多少——经验只决定"离下一级还差多少"。
      *
-     * ── 现在的算法 ──────────────────────────────────────────────
-     *
-     *   下限 = expForRank(newRank - 1)      （0 级是 0）
-     *   宽度 = expForRank(newRank) - 下限   （这一级本身要付多少）
-     *   给   = 下限 + floor(宽度 / 2)        ← 站在这一级的一半处
-     *
-     * 语义和原来一样（"重生后大概练回一半"），但它**保证落在目标等级里**：
-     * 等级是显式存的（`custom.rank = newRank`），经验只决定"离下一级还有多远"。
+     * 任何"用门槛把经验垫到某一级区间里"的写法都是在**把等级重新绑回经验**，
+     * 正好违背 2026-11-04 那次解耦改动的初衷。别再往这个方向走。
      */
-    const floorExp = newRank <= 0 ? 0 : expForRank(newRank - 1);
-    const width = Math.max(0, expForRank(newRank) - floorExp);
-    const newExp = floorExp + Math.floor(width / SPIRIT_REBIRTH_EXP_DIV);
+    const newExp = Math.floor(getExp(self) * (1 - 1 / SPIRIT_REBIRTH_EXP_DIV));
 
     // 合并技能（saved ∪ current，按 id 去重）
     const savedExtraSkills = (self.custom?.savedExtraSkills as SkillDef[]) ?? [];
