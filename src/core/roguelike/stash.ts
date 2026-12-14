@@ -11,7 +11,7 @@ import {
   toggleExpeditionPack,
 } from './packs.ts';
 import { rankFromExp, rosterUnitMaxHp } from './exp.ts';
-import { ESCORT_SEAL, evaluateContracts } from './contracts.ts';
+import { ESCORT_SEAL, evaluateContracts, parseContracts } from './contracts.ts';
 import { zoneById } from './zones.ts';
 
 export { DEFAULT_UNLOCKED_UNITS } from './profile.ts';
@@ -21,7 +21,7 @@ export { ensureRosterIdentity } from './roster.ts';
 export function toggleProfileExpansion(p: RogueProfile, packId: string): RogueProfile {
   const expansions = toggleExpeditionPack(p.expansions, packId);
   const selectedZoneId = zoneById(p.selectedZoneId, expansions)?.id ?? 'zone-e5';
-  return { ...p, expansions, selectedZoneId };
+  return { ...p, expansions, selectedZoneId, contracts: parseContracts(p.contracts, p.unlockedUnits, expansions) };
 }
 
 export function moveBarracksUnit(p: RogueProfile, uid: string, dir: -1 | 1): RogueProfile {
@@ -151,7 +151,7 @@ export function deploySquadForRaid(p: RogueProfile, selectedUids: string[], seed
   run.cityEra = zone.era;
   run.nextSerial = p.nextSerial;
   run.wallProgress = (citySize - 2) * 2;
-  const profile = { ...p, runs: p.runs + 1, keys: 0, barracks: p.barracks.filter(u => !ids.has(u.uid!)) };
+  const profile = { ...p, raidOrder: p.barracks.map(u => u.uid!), runs: p.runs + 1, keys: 0, barracks: p.barracks.filter(u => !ids.has(u.uid!)) };
   return { profile, run };
 }
 
@@ -168,17 +168,24 @@ export function settleRaidToProfile(p: RogueProfile, result: StageResult, ending
   const returned = success ? result.taken : [];
   const surplus = success ? result.surplus : [];
   const summary = { ...result.summary, extracted: success };
+  // 按身价决定谁能带走后，恢复原编队顺序，战场新兵追加到队尾。
+  const { raidOrder, ...camp } = p;
+  const order = new Map(raidOrder?.map((uid, i) => [uid, i]));
+  const barracks = [...p.barracks, ...returned].sort((a, b) =>
+    (order.get(a.uid!) ?? order.size) - (order.get(b.uid!) ?? order.size));
+  const contracts = evaluateContracts(p.contracts, summary);
+  const completed = contracts.some((c, i) => c.completed && !p.contracts[i].completed);
   return {
-    ...p, discoveredItems: syncDiscoveredItems({ ...p, barracks: [...p.barracks, ...returned] },
+    ...camp, discoveredItems: syncDiscoveredItems({ ...p, barracks },
       [...result.surplus, ...result.sold, ...result.discoveredInRaid ?? []]),
     bestStage: Math.max(p.bestStage, summary.era), clears: p.clears + Number(success && ending === 'clear'),
-    barracks: [...p.barracks, ...returned],
+    barracks,
     fallen: [...lost.filter(u => u.uid).map(u => ({ ...u, gear: padGear([]) })), ...p.fallen].slice(0, 10),
     nextSerial: Math.max(p.nextSerial, result.nextSerial),
     gold: p.gold + (success ? result.gold + result.refund + result.lootGold : 0)
       + (sellSurplus ? surplus.reduce((sum, id) => sum + itemPrice(id), 0) : 0),
     keys: p.keys + result.keys, permits: success ? [...p.permits, ...result.permits] : p.permits,
     stash: sellSurplus ? p.stash : [...p.stash, ...surplus],
-    contracts: evaluateContracts(p.contracts, summary),
+    contracts, contractRefreshes: completed ? 0 : p.contractRefreshes,
   };
 }

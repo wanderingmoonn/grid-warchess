@@ -516,7 +516,7 @@ function hash32(s: string): number {
  *   ③ 过了最低回合（`MIN_EVAC_TURN`）——否则开局站在城里就能直接收工，
  *      前几关会被刷成白给。
  */
-const MIN_EVAC_TURN = 3;
+export const MIN_EVAC_TURN = 5;
 
 export interface EvacReadiness {
   /** 现在能不能撤 */
