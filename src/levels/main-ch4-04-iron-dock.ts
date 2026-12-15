@@ -214,7 +214,7 @@ export const mainCh4IronDock: LevelDef = {
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
    *   ① 两城俱全：头目砸塌任意一座城都算失败（modifier.loseOnCityLost；普通玩法里两城全毁才输）；
    *   ② 速战速决：28 步内打沉船督（他每一回合都在逼近，越快越安全）；
-   *   ③ 产能过热：造完某兵种后它立刻贵一倍，过几回合才回落（铁甲舰 / 要塞要错峰造）。
+   *   ③ 精锐敌军：敌军全员生命 +25%、攻击 +15%（船督更肉、炮艇更凶）。
    */
   challenges: [
     {
@@ -231,10 +231,10 @@ export const mainCh4IronDock: LevelDef = {
       check: { kind: 'maxTurns', max: 28 },
     },
     {
-      id: 'irondock-overheat',
-      title: '产能过热',
-      desc: '同一兵种造出一次后立刻贵一倍，过几回合才回落',
-      modifier: { productionOverheat: true },
+      id: 'irondock-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
       check: { kind: 'clearWithModifier' },
     },
   ],

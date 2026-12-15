@@ -101,7 +101,7 @@
  *   · 只用本体时代 1~4 兵种，不开任何扩展包；
  *   · 敌人不升级（noUpgrade: ['B']）；
  *   · 玩家没有城（cityless: ['A']）—— 兵死了补不回来；
- *   · 困难三星已补（2026-12-15 草稿，数值待实机校准）：攻城略地 / 兵不血刃 / 精锐敌军。
+ *   · 困难三星已补（2026-12-15 草稿，数值待实机校准）：攻城略地 / 兵不血刃 / 产能爬坡。
  */
 
 import type { LevelDef } from '../core/level.ts';
@@ -188,8 +188,8 @@ export const mainCh4IronRiders: LevelDef = {
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
    *   ① 攻城略地：40 步内打下敌城（时间压力 = 这一关的考点：慢了三点就变成他的）；
    *   ② 兵不血刃：阵亡不超过 3 个（无城方，损失太多就翻不了盘）；
-   *   ③ 精锐敌军：敌军全员生命 +25%、攻击 +15%（这一关要逐座啃要塞，硬一点就要算集火）。
-   * 没用价格类词条：这一关玩家无城、开局金 840 不穷，消费场景少。
+   *   ③ 产能爬坡：每造一次同一兵种成本 ×1.1 叠乘（这一关玩家虽无城，但可以造兵营
+   *     获得产线——这是预期解法，反复造兵就要算账）。
    */
   challenges: [
     {
@@ -205,10 +205,10 @@ export const mainCh4IronRiders: LevelDef = {
       check: { kind: 'maxLosses', max: 3 },
     },
     {
-      id: 'riders-elite',
-      title: '精锐敌军',
-      desc: '敌军全员生命 +25%、攻击 +15%',
-      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      id: 'riders-rising',
+      title: '产能爬坡',
+      desc: '每造一次同一兵种，它的成本再涨一成（100 → 110 → 121…）',
+      modifier: { risingCost: true },
       check: { kind: 'clearWithModifier' },
     },
   ],
