@@ -21508,20 +21508,18 @@ test('第 4 章 4-1「铁甲来潮」：河贯穿整列，水军能横穿全图�
     return t === 'water' || t === 'shallow';
   };
   /*
-   * ① 河是整条：y=8~9 两行每一格都是水（浅滩也是水）；
-   * y=10 除了河心两个沙洲（x=9~10）之外也都是水。
-   * 这样水军才有一条不断的水路从西到东。
+   * ① 河是整条：y=8~10 三行每一格都是水（浅滩 `s` 也是水——船能过，陆军也能过）。
+   *    **浅滩必须占满三行**：浅流每格代价 2，步兵移动力 2，一回合只够走一格；
+   *    如果浅滩只占河的两行、最底下一行仍是深水，陆军从岸上第一步就踩不到浅流，
+   *    根本过不了河（2026-12-15 用户实机报的坑）。
    */
-  for (let y = 8; y <= 9; y += 1) {
+  for (let y = 8; y <= 10; y += 1) {
     for (let x = 0; x < w; x += 1) {
+      if (y === 10 && (x === 9 || x === 10)) continue; // 河心沙洲
       assert.ok(isWater(x, y), `河没画满：(${x},${y}) 不是水`);
     }
   }
-  for (let x = 0; x < w; x += 1) {
-    if (x === 9 || x === 10) continue; // 沙洲
-    assert.ok(isWater(x, 10), `河底那一行漏了水：(${x},10)`);
-  }
-  /* 河心沙洲是陆地（站兵当跳板） */
+  /* 河心沙洲是陆地（站兵当跳板）：在 y=10 的 x=9~10 */
   assert.equal(s.tiles[10 * w + 9]!.terrain, 'plain', '河心沙洲 (9,10) 是平原');
   assert.equal(s.tiles[10 * w + 10]!.terrain, 'plain', '河心沙洲 (10,10) 是平原');
   /*
@@ -21561,12 +21559,52 @@ test('第 4 章 4-1「铁甲来潮」：河贯穿整列，水军能横穿全图�
   movedBoat = cur.units.find((u) => u.id === boat.id)!;
   assert.ok(movedBoat.x > 8, `炮艇能沿河往东开（水军不会被浅滩或沙洲卡死），实际停在 (${movedBoat.x},${movedBoat.y})`);
 
-  /* ③ 陆军有渡口：浅滩至少两处，且南岸的戟兵能走到北岸 */
+  /*
+   * ③ 陆军真的能过河：两处浅滩各占三行（每处 2 列 × 3 行 = 6 格），
+   *    而且从南岸的戟兵出发，一步一步（每回合走一格，浅流每格 2 点）能走到北岸。
+   */
   let shallow = 0;
   for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
     if (s.tiles[y * w + x]!.terrain === 'shallow') shallow += 1;
   }
-  assert.ok(shallow >= 8, `浅滩渡口至少 8 格（两处 × 4 格），实际 ${shallow}`);
+  assert.ok(shallow >= 12, `浅滩渡口至少 12 格（两处 × 6 格），实际 ${shallow}`);
+  /*
+   * 两处渡口是**整列**的浅流：x=4~5 与 x=15~16 的 y=8~10 都要是浅流。
+   * 整列的意思是：南岸的兵能从南岸那格直接踩进浅流、北岸的兵也能从北岸那格直接踩下来——
+   * 如果浅滩只在河中间两行（最靠岸那行还是深水），步兵一步就踩不到，过不了河。
+   */
+  for (const x of [4, 5, 14, 15]) {
+    for (let y = 8; y <= 10; y += 1) {
+      assert.equal(s.tiles[y * w + x]!.terrain, 'shallow', `渡口 (${x},${y}) 该是浅流`);
+    }
+  }
+  {
+    let curLand = s;
+    const hid = curLand.units.find((u) => u.type === 'halberdier' && u.owner === 'A')!.id;
+    for (let step = 0; step < 30 && curLand.turn < 60; step += 1) {
+      const hh = curLand.units.find((u) => u.id === hid)!;
+      if (hh.y <= 7) break;
+      const reach = reachableTiles(curLand, hh);
+      let best: { x: number; y: number } | null = null;
+      for (const k of reach.keys()) {
+        const x = k % w;
+        const y = Math.floor(k / w);
+        if (!best || y < best.y || (y === best.y && x < best.x)) best = { x, y };
+      }
+      if (best && best.y < hh.y) {
+        const r = applyAction(curLand, { type: 'MOVE', unitId: hid, x: best.x, y: best.y });
+        if (r.ok) curLand = r.state;
+      }
+      const e = applyAction(curLand, { type: 'END_TURN' });
+      if (!e.ok) break;
+      curLand = e.state;
+      const e2 = applyAction(curLand, { type: 'END_TURN' });
+      if (!e2.ok) break;
+      curLand = e2.state;
+    }
+    const hh = curLand.units.find((u) => u.id === hid)!;
+    assert.ok(hh.y <= 7, `陆军要能从南岸走过浅滩到北岸，实际停在 (${hh.x},${hh.y})`);
+  }
 
   /* ④ 开局在射程外：铁甲舰第一手打不到我方的炮艇（先看清再动） */
   const ironclad = s.units.find((u) => u.type === 'ironclad')!;
