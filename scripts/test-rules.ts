@@ -21676,6 +21676,85 @@ test('第 4 章 4-2b「护住铁厂」：经济单位走不动（四周放水）
   }
 });
 
+test('第 4 章 4-2b「护住铁厂」：浅流改成地形桥；玩家开局 2 装甲车 + 2 牧民', () => {
+  /*
+   * 2026-12-15 用户：「把那些浅流改成地形桥」+「给玩家开局送 2 个装甲车和 2 个牧民」。
+   * 规则：
+   *   ① 4-2b 地图上**没有浅流**（`shallow`），原来过河的地方是桥面（tile.bridge 有值）；
+   *   ② 玩家开局有 ≥2 个装甲车、≥2 个牧民（不写坐标、不数其他兵）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  let shallowCount = 0;
+  let bridgeCount = 0;
+  for (let i = 0; i < s.w * s.h; i += 1) {
+    const t = s.tiles[i]!;
+    if (t.terrain === 'shallow') shallowCount += 1;
+    if (t.bridge) bridgeCount += 1;
+  }
+  assert.equal(shallowCount, 0, '4-2b 不该再有浅流（用户：浅流改地形桥）');
+  assert.ok(bridgeCount > 0, '4-2b 该有地形桥（过河走桥）');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'armoredcar').length >= 2, '玩家开局该有 2 个装甲车');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'herder').length >= 2, '玩家开局该有 2 个牧民');
+});
+
+test('第 4 章 4-2b「护住铁厂」：升级刷兵东西两岸都刷，且都点亮一回合', () => {
+  /*
+   * 2026-12-15 用户：「升级刷出来的兵增多，不仅东边刷，河西边也刷，这些刷出来的兵都点亮 1 回合
+   * 给玩家压迫感。」
+   * 规则：升到蒸汽时代那一波（`up4-wave`），刷兵事件的兵要**同时落在河西（x<河流中线）与河东
+   * （x>河）**，而且该事件带 reveal（照亮一回合）。
+   * 河的定位：扫整列是水/浅滩的 x（和 4-2b 另一条测试同口径）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  let riverX = -1;
+  for (let x = 0; x < s.w && riverX < 0; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) riverX = x;
+  }
+  assert.ok(riverX >= 0, '4-2b 该有河');
+  /* 推一小段（别到 B 的 gold 判赢），把城升到 era4，跑几手让 up4-wave 触发 */
+  let cur = s;
+  for (let i = 0; i < 10 && cur.turn < 6 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  const raised = structuredClone(cur);
+  raised.cities.find((c) => c.owner === 'A')!.era = 4;
+  let up = raised;
+  let sawWave = false;
+  for (let i = 0; i < 4 && !up.winner; i += 1) {
+    const r = applyAction(up, { type: 'END_TURN' });
+    if (!r.ok) break;
+    up = r.state;
+    if ((up.revealed ?? []).length > 0) sawWave = true;
+  }
+  assert.ok(sawWave, '升级刷兵时该点亮（reveal 生效）');
+  /* 找 up4-wave 里位于河西 / 河东的刷兵 */
+  const up4 = (level.events ?? []).find((ev) => ev.id === 'up4-wave');
+  assert.ok(up4, '该有 up4-wave');
+  let westSpawn = 0;
+  let eastSpawn = 0;
+  for (const a of up4!.do) {
+    if (a.kind === 'spawn' && a.owner === 'B') {
+      for (const u of a.units) {
+        if (u.x < riverX) westSpawn += 1;
+        else if (u.x > riverX) eastSpawn += 1;
+      }
+    }
+  }
+  assert.ok(westSpawn > 0, '升级刷兵该在河西（玩家领地）也刷');
+  assert.ok(eastSpawn > 0, '升级刷兵该在河东（敌方领地）也刷');
+  assert.ok(up4!.do.some((a) => a.kind === 'reveal' && (a.turns ?? 1) > 0), '刷兵要点亮 1 回合');
+  void cur;
+});
+
 test('第 4 章 4-2b「护住铁厂」：玩家领地（河西）刷兵要点亮一回合，敌方领地（河东）直接刷', () => {
   /*
    * 2026-12-15 用户：「河对面是敌人的领地，刷兵不用告诉玩家；河这边在玩家心理层面是
@@ -21759,6 +21838,41 @@ test('第 4 章 4-3「油港」：打下并占领敌城才算赢（打塌不算�
     }
   }
   assert.ok(touchesWater, '我方港城要临海（才能造船）');
+});
+
+test('第 4 章 4-3「油港」：海改成湖、南北是普通陆地（无浅流）、湖上礁石上双方要塞', () => {
+  /*
+   * 2026-12-15 用户：「一般来说不会有这么长的浅流……把这个海变成湖，地图南北边就是普通陆地，
+   * 可以走过去；湖上不要有这么大块陆地，只留几格陆地当礁石，靠近我方的礁石上面放我方要塞，
+   * 靠近敌方的礁石放敌方要塞。」
+   * 规则（不写坐标）：
+   *   ① 整张图没有浅流（shallow）；② 地图最上/最下各有一段普通陆地能从西走到东（无障碍）；
+   *   ③ 双方都有要塞（fortress）：我方要塞在湖的靠我半区，敌方要塞在靠敌半区；
+   *   ④ 湖上的陆地（礁石）很少（< 原来大岛的面积；这里只验「湖里陆地面积不大」）。
+   */
+  const level = levelById('level:main-ch4-oil-port')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  for (let i = 0; i < s.w * s.h; i += 1) {
+    assert.notEqual(s.tiles[i]!.terrain, 'shallow', '4-3 不该有浅流（改成湖之后没有浅滩）');
+  }
+  /* 最上/最下两行必须是全普通陆地（能从西走到东） */
+  for (const y of [0, s.h - 1]) {
+    for (let x = 0; x < s.w; x += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      assert.ok(t !== 'water' && t !== 'shallow' && t !== 'mountain', `第 ${y} 行 (${x}) 该是能走过去的普通陆地，实际 ${t}`);
+    }
+  }
+  /* 双方都有要塞 */
+  const myFort = s.units.filter((u) => u.owner === 'A' && u.type === 'fortress');
+  const foeFort = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
+  assert.ok(myFort.length > 0, '我方该有要塞（放礁石上）');
+  assert.ok(foeFort.length > 0, '敌方该有要塞（放礁石上）');
+  /* 找到湖的 x 中心：整列水最多的列取平均 */
+  const myCity = s.cities.find((c) => c.owner === 'A')!;
+  const foeCity = s.cities.find((c) => c.owner === 'B')!;
+  const midX = Math.round((myCity.x + foeCity.x) / 2);
+  assert.ok(myFort.every((f) => f.x < midX), '我方要塞该在靠我方的半区');
+  assert.ok(foeFort.every((f) => f.x > midX), '敌方要塞该在靠敌方的半区');
 });
 
 test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {

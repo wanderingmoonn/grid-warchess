@@ -146,9 +146,9 @@ export const mainCh4HoldIron: LevelDef = {
       '.f......~...........', // 7
       '........~.....~.....', // 8
       '........~...~~.~....', // 9
-      '........s..~.~~.....', // 10 浅滩渡口（东岸 x=9 仍是平地）
-      '........s...~~......', // 11
-      '........s...~.~~....', // 12
+      '........=..~.~~.....', // 10 地形桥（原浅滩 `s` 改成桥 `=`）：陆军能过、水军不能穿
+      '........=...~~......', // 11
+      '........=...~.~~....', // 12
       '........~....~~.~...', // 13
       '........~.hhh..~....', // 14
       '........~.hh........', // 15
@@ -178,6 +178,14 @@ export const mainCh4HoldIron: LevelDef = {
        * 要塞是 autoAttack 建筑（射程 4），谁从北面压过来都会挨打。
        */
       { type: 'fortress', x: 2, y: 6 },
+      /*
+       * 2026-12-15 用户：「给玩家开局送 2 个装甲车和 2 个牧民」。
+       * 装甲车（core:chaser，移 5）放在城东空地、牧民（era1 经济单位，移 3）放在城北平原。
+       */
+      { type: 'armoredcar', x: 6, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'armoredcar', x: 7, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'herder', x: 3, y: 7 },
+      { type: 'herder', x: 4, y: 7 },
     ],
     B: [
       /*
@@ -348,19 +356,31 @@ export const mainCh4HoldIron: LevelDef = {
       do: [
         { kind: 'log', text: '他们看见我们升了。东面来了车，河面开来两条铁甲舰。' },
         /*
-         * 2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船，这样压力大一些。」
-         * 注意是**加上**船，不是把原来的兵换成船：东面的装甲车 + 机枪队照旧刷，
-         * 河面再加两条时代 4 的铁甲舰（`ironclad`：移 4、攻 40、甲 10、血 82、射 5）。
-         * 铁甲舰刷在河面（x=8 整列是水）：一条从北面 y=0 下来、一条从南面 y=15 上来；
-         * 挂 `core:kiter` 单兵 AI（无城席位不挂会发呆）。
-         * （河面按「敌方领地」口径，不点亮。）
+         * 2026-12-15 用户：「升级刷出来的兵增多，不仅东边刷，河西边也刷，这些刷出来的兵
+         * 都点亮 1 回合给玩家压迫感。」
+         * — 东岸（x=19，敌方领地）和西岸（x=0~1，玩家领地）都刷；
+         * — 多的兵：东岸 装甲车 ×2 + 机枪队 ×2；西岸 装甲车 ×2 + 机枪队 ×1；
+         * — 河面 2 条铁甲舰（时代 4 的船，x=8 的 y=0 / y=15；挂 `core:kiter`）；
+         * — **全部点亮 1 回合**（turns: 1）：西岸整片 (0,0)-(3,15) + 东岸 (17,0)-(19,15) + 河面 (7,0)-(9,15)。
+         *   （之前只有西岸的点亮；用户这次要「都点亮」）。
          */
+        { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 3, y1: 15 }, turns: 1 },
+        { kind: 'reveal', zone: { x0: 17, y0: 0, x1: 19, y1: 15 }, turns: 1 },
+        { kind: 'reveal', zone: { x0: 7, y0: 0, x1: 9, y1: 15 }, turns: 1 },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
+            /* 东岸（x=19） */
             { type: 'armoredcar', x: 19, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 19, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'mg', x: 19, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'mg', x: 19, y: 11, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            /* 西岸（x=0~1，玩家领地） */
+            { type: 'armoredcar', x: 0, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 0, y: 14, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'mg', x: 1, y: 13, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            /* 河面（x=8） */
             { type: 'ironclad', x: 8, y: 0, aiProfile: 'core:kiter', aiAutonomy: 1 },
             { type: 'ironclad', x: 8, y: 15, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
