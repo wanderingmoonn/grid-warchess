@@ -21966,12 +21966,19 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
   assert.equal(def.domain, 'water', '头目该是水上单位');
   assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
   assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
-  assert.ok((def.burst ?? 1) > 1, '头目该是多段攻击（burst > 1）');
+  assert.equal(def.burst, 4, '船督攻击次数该是 4（2026-12-15 用户：改到 4）');
   assert.ok(level.goals?.some((g) => g.kind === 'assassinate' && g.unitType === bossType), '4-4 该有斩首头目的 assassinate 目标');
   assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
   assert.ok(level.events?.some((e) => e.id === 'cities-lost'), '4-4 该有 cities-lost 事件（两城全毁判 B 赢）');
 
-  /* ③ 玩家 2 座城，都临水（滨海） */
+  /* 敌方没有陆军（2026-12-15 用户：那些敌方陆军都不需要了）：B 的单位全是水上单位 */
+  for (const u of s.units.filter((x) => x.owner === 'B')) {
+    assert.equal(s.unitTypes[u.type]?.domain, 'water', `4-4 敌方不该有陆军（${u.type} 的 domain 是 ${s.unitTypes[u.type]?.domain}）`);
+  }
+  /* 玩家开局 2 个农业公司（2026-12-15 用户：送 2 个农业公司） */
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'agribusiness').length, 2, '4-4 玩家开局该有 2 个农业公司');
+
+  /* ③ 玩家 2 座城，都临水（滨海）；一东一西（先后接敌） */
   const myCities = s.cities.filter((c) => c.owner === 'A');
   assert.equal(myCities.length, 2, '4-4 玩家该有 2 座城');
   for (const c of myCities) {
@@ -21983,6 +21990,8 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
     }
     assert.ok(touchesWater, `城 (${c.x},${c.y}) 该临水（滨海城市）`);
   }
+  /* 一东一西：两座城的 x 不同（船督从东边来，先撞东边那座） */
+  assert.notEqual(myCities[0]!.x, myCities[1]!.x, '两座城该有先后接敌的顺序（一东一西）');
 
   /* ① 头目被干掉 → A 赢 */
   {

@@ -9,14 +9,23 @@
  *
  * 2026-12-15 用户改掉了原来的「追一条船」设计（「追击这件事已经玩过一次了，这里再搞一次
  * 有些重复」），换成：
- *   · 玩家有 **2 座滨海城市**（河口南北两岸，都临水、能造船）；
+ *   · 玩家有 **2 座滨海城市**（河口海湾的南北岸，都临水、能造船）；
  *   · 敌方头目「船督」沿着河**从东边开过来**，**能快速把城市打破**（给它 `siege-master`
- *     「破城」能力——`siegeDamage` 钩子 ×2，是引擎里现成的；再加上 burst 3 的多段攻击：
+ *     「破城」能力——`siegeDamage` 钩子 ×2，是引擎里现成的；再加上 **burst 4** 的多段攻击：
  *     实测**一次攻城动作就把 99 血的蒸汽城打塌**）；
  *   · 玩家要做的就是**把船督干掉**（`assassinate` + `onlyGoals`）。
  *
+ * 2026-12-15 二次（用户）：
+ *   · 「4-4 那些敌方陆军都不需要了」→ B 只有水上的船（船督 + 炮艇；援军也只刷炮艇，不再刷装甲车）；
+ *   · 「船督攻击次数改到 4」→ burst 3 → **4**；
+ *   · 「给玩家开局送 2 个农业公司」→ deploy.A 加 2 条 `agribusiness`（era4 经济单位，按地形产金）；
+ *   · 「把其中一个城市往东边挪一下，让两个城市有个先后接敌的顺序」→ 西城留在北岸 (4,8)，
+ *     **东城挪到南岸 (14,13)**：船督从东边沿河过来**先撞东城，再往西撞西城**；
+ *   · 「把这个河搞弯曲一点点」→ 河道不再是一直行，中心线在 x=5~10 往北拱一格、
+ *     在 x=16~19 往南凹一格（3 行宽，仍是连通的水路）。
+ *
  * 头目的 AI：`core:siege-runner`（朝最近的敌城推进、原地/走近就 `SIEGE`）。
- * 它是水上单位，只能沿河走——从东边一路开到你西边的河口城下。
+ * 它是水上单位，只能沿河走——从东边一路开到你东边的城下，再往西。
  *
  * ── 输：两座城全被砸塌 ────────────────────────────────────────────
  *
@@ -24,27 +33,32 @@
  * `cityHp(A) <= 0`（这一席的城全没了 → 0）→ `win B` + 一张卡。
  *
  * ══════════════════════════════════════════════════════════════
- * 地图 32×24：横河 + 西端河口海湾 + 南北两座滨海城
+ * 地图 32×24：弯河 + 西端河口海湾 + 一东一西两座滨海城
  * ══════════════════════════════════════════════════════════════
  *
- *   y=10..12  河（~）贯穿 x=0..31（船督从东边沿河开过来）；
- *   西端 x=0..3、y=8..14 是河口海湾（~，接地图西缘）——两座城就趴在湾的南北岸：
- *     · 北岸城 2×2 左上角 (4,8)（(4,9)(5,9) 邻 y=10 河水；左边邻海湾水 → 临水能造船）；
- *     · 南岸城 2×2 左上角 (4,13)（(4,13)(5,13) 邻 y=12 河水；左边邻海湾水 → 临水）；
- *   北岸 y=8 与南岸 y=14 的中段（x=13..17）各有一段丘陵（h）；
- *   几片森林（f）点缀在南北两岸。
+ *   y=10..12 附近  河（~）贯穿 x=0..31，**弯曲**：
+ *       x=0..4   中心 y=11（y=10..12）
+ *       x=5..10  往北拱：中心 y=10（y=9..11）
+ *       x=11..15 中心 y=11（y=10..12）
+ *       x=16..19 往南凹：中心 y=12（y=11..13）
+ *       x=20..31 中心 y=11（y=10..12）
+ *   西端 x=0..3、y=8..14 是河口海湾（~，接地图西缘）；
+ *   **西城** 2×2 左上角 (4,8)（北岸，海湾东侧，邻海湾/河水）；
+ *   **东城** 2×2 左上角 (14,13)（南岸，河湾南凹的南边，邻河水）——船督从东边沿河来先撞它；
  *
  * ══════════════════════════════════════════════════════════════
  * 开局（startEra: 4，A 有城 ×2、B 无城 cityless；noUpgrade: ['B']）
  * ══════════════════════════════════════════════════════════════
  *
- *   A（玩家，西岸半岛）：
- *     城 2 座（蒸汽城，时代 4，都临水）
- *     步枪兵 ×2、装甲车 ×2、机枪队 ×2、工程师 ×1、**铁甲舰 ×2**（时代 4 的船，海湾里）
- *   B（敌方，河上 + 东岸）：
- *     「船督」×1（关卡独有兵种：summonedOnly、水上、atk55/甲14/血130/射5/移4/**burst 3**、
+ *   A（玩家）：
+ *     城 2 座（蒸汽城，时代 4，都临水）：西城 (4,8)、东城 (14,13)
+ *     步枪兵 ×2、装甲车 ×2、机枪队 ×2、工程师 ×1、**铁甲舰 ×2**（时代 4 的船，河面）
+ *     **农业公司 ×2**（era4 经济单位，按地形产金）
+ *   B（敌方，河上）：
+ *     「船督」×1（关卡独有兵种：summonedOnly、水上、atk55/甲14/血130/射5/移4/**burst 4**、
  *                **`siege-master` 破城**、`core:siege-runner`）
- *     炮艇 ×2（`core:kiter`，护航）、要塞 ×1（东岸河边）、火枪兵 ×2（`core:kiter-sniper`，东岸）
+ *     炮艇 ×2（`core:kiter`，护航）
+ *     （**没有敌方陆军**：不摆火枪兵、不摆要塞）
  *
  * ══════════════════════════════════════════════════════════════
  * 胜负
@@ -65,9 +79,9 @@ import type { LevelDef } from '../core/level.ts';
 
 export const mainCh4IronDock: LevelDef = {
   id: 'level:main-ch4-iron-dock',
-  version: 2,
+  version: 3,
   name: '铁坞',
-  brief: '一条强得离谱的船顺着河从东边开过来，两座滨海城挡在河口——在它把城砸塌之前，把它干掉。',
+  brief: '一条强得离谱的船顺着河从东边开过来，一东一西两座滨海城挡在河口——在它把城砸塌之前，把它干掉。',
   map: {
     id: 'levelmap:main-ch4-iron-dock',
     name: '铁坞',
@@ -75,10 +89,11 @@ export const mainCh4IronDock: LevelDef = {
     w: 32,
     h: 24,
     /*
-     * 32×24。地形字符：. 平原  h 丘陵  f 森林  ~ 水
+     * 32×24。地形字符：. 平原  f 森林  ~ 水
      *
-     * y=10..12 横河（~）贯穿 x=0..31；西端 x=0..3、y=8..14 是河口海湾。
-     * 北岸城 2×2 (4,8)、南岸城 2×2 (4,13)（都临水）。丘陵段 x=13..17（y=8 / y=14）。
+     * 弯河（3 行宽）：x=5..10 往北拱（y=9..11）、x=16..19 往南凹（y=11..13），其余 y=10..12。
+     * 西端 x=0..3、y=8..14 是河口海湾。
+     * 西城 2×2 (4,8)、东城 2×2 (14,13)（都临水）。
      */
     rows: [
       '................................', // 0
@@ -89,13 +104,13 @@ export const mainCh4IronDock: LevelDef = {
       '................................', // 5
       '................................', // 6
       '................................', // 7
-      '~~~~.........hhhhh..............', // 8  海湾 + 北岸城 (4,8) 在其东侧；丘陵段 x=13..17
-      '~~~~............................', // 9
-      '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~', // 10 河（x=0..31）
-      '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~', // 11
-      '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~', // 12
-      '~~~~............................', // 13 南岸城 (4,13)
-      '~~~~.........hhhhh..............', // 14 南岸丘陵段 x=13..17
+      '~~~~............................', // 8  海湾 + 西城 (4,8)
+      '~~~~..~~~~~.....................', // 9  河北拱（x=5..10 水到 y=9）
+      '~~~~~~~~~~~~~~~~....~~~~~~~~~~~~', // 10 河（x=16..19 以南凹为主）
+      '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~', // 11 河（中线）
+      '~~~~~......~~~~~~~~~~~~~~~~~~~~~', // 12 河（x=5..10 北拱后这行是陆地）
+      '~~~~............~~~~............', // 13 东城 (14,13) 邻 (14,12) 水
+      '~~~~............................', // 14
       '................................', // 15
       '................................', // 16
       '................................', // 17
@@ -106,8 +121,8 @@ export const mainCh4IronDock: LevelDef = {
       '................................', // 22
       '................................', // 23
     ],
-    /* 两座滨海城（河口海湾的南北岸），2×2 各占：建局时按左上角铺开 (4,8) / (4,13) */
-    citiesA: [{ x: 4, y: 8 }, { x: 4, y: 13 }],
+    /* 两座滨海城：西城 (4,8) 北岸、东城 (14,13) 南岸——船督从东来先撞东城 */
+    citiesA: [{ x: 4, y: 8 }, { x: 14, y: 13 }],
     citiesB: [],
   },
   /* 敌方无城、不升级；B 交给 AI */
@@ -117,12 +132,12 @@ export const mainCh4IronDock: LevelDef = {
   /*
    * 关卡独有兵种「船督」：借铁甲舰的模型（artId）。
    *
-   * 2026-12-15 用户两次定调：
+   * 2026-12-15 用户定调：
    *   ① 「头目的数值要高不少，考虑到时代 4 的特点是多段攻击，所以给他多段攻击次数要更多」
-   *      → atk 55（铁甲舰 40）、甲 14（10）、血 130（82）、**burst: 3**（铁甲舰 1）。
+   *      → atk 55（铁甲舰 40）、甲 14（10）、血 130（82）、**burst 4**（再改到 4）。
    *   ② 「强大的头目沿着河过来，能快速把城市打破（给头目加一个破城的能力，复用已经有的东西）」
    *      → 能力 `siege-master`（「破城」：`siegeDamage` 钩子 ×2，`abilities.ts` 里现成的）：
-   *        实测一次攻城动作（burst 3 段）就能把 99 血的蒸汽城打塌。
+   *        实测一次攻城动作（burst）就能把 99 血的蒸汽城打塌。
    *   行为 `core:siege-runner`：朝最近的敌城推进，走到射程内就 `SIEGE`。
    * `summonedOnly: true` = 不进产线、AI 不采购，全图只有部署上来的这一条。
    */
@@ -144,8 +159,8 @@ export const mainCh4IronDock: LevelDef = {
       domain: 'water',
       /** 破甲（铁甲舰原有）+ **破城**（`siege-master`：攻城伤害 ×2） */
       abilities: ['armor-pierce', 'siege-master'],
-      /** 时代 4 的特点是多段攻击——船督一回合打 3 段（机枪队 3、装甲车 2） */
-      burst: 3,
+      /** 时代 4 的特点是多段攻击——船督一回合打 **4** 段 */
+      burst: 4,
       summonedOnly: true,
       aiProfile: 'core:siege-runner',
       aiAutonomy: 1,
@@ -153,33 +168,32 @@ export const mainCh4IronDock: LevelDef = {
   },
   deploy: {
     A: [
-      /* 北岸城旁：步枪兵 + 装甲车 + 机枪队 + 工程师 */
-      { type: 'rifleman', x: 6, y: 8 },
-      { type: 'armoredcar', x: 6, y: 9 },
-      { type: 'mg', x: 7, y: 9 },
+      /* 西城（北岸）旁：步枪兵 + 装甲车 + 机枪队 + 工程师 */
+      { type: 'rifleman', x: 6, y: 7 },
+      { type: 'armoredcar', x: 7, y: 7 },
+      { type: 'mg', x: 6, y: 8 },
       { type: 'foreman', x: 7, y: 8 },
-      /* 南岸城旁：步枪兵 + 装甲车 + 机枪队 + 工程师 */
-      { type: 'rifleman', x: 6, y: 13 },
-      { type: 'armoredcar', x: 6, y: 14 },
-      { type: 'mg', x: 7, y: 14 },
-      { type: 'foreman', x: 7, y: 13 },
+      /* 东城（南岸）旁：步枪兵 + 装甲车 + 机枪队 + 工程师 */
+      { type: 'rifleman', x: 12, y: 14 },
+      { type: 'armoredcar', x: 13, y: 14 },
+      { type: 'mg', x: 12, y: 15 },
+      { type: 'foreman', x: 13, y: 15 },
       /*
-       * 两条**铁甲舰**（时代 4 的船，不是炮艇）——泊在两城之间的海湾/河面 (6,10)(6,12)，
-       * 正挡在船督西进的路上。这是蒸汽时代最后一关，开局直接给时代 4 的船。
+       * 两条**铁甲舰**（时代 4 的船）—— 一条在西城旁河面 (6,10)、一条在东城旁河面 (17,11)，
+       * 两城各有守船；船督从东来，先碰东边这一条。
        */
       { type: 'ironclad', x: 6, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
-      { type: 'ironclad', x: 6, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      { type: 'ironclad', x: 17, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      /* 两座**农业公司**（2026-12-15 用户：给玩家开局送 2 个农业公司）—— 靠东城的平原上，产金 */
+      { type: 'agribusiness', x: 9, y: 14 },
+      { type: 'agribusiness', x: 10, y: 14 },
     ],
     B: [
       /* 头目：船督，从东边河面 (26,11) 沿河往西开过来 */
       { type: 'boat_boss', x: 26, y: 11 },
-      /* 护航船：河上炮艇 ×2 */
+      /* 护航船：河上炮艇 ×2（**没有敌方陆军**：不摆火枪兵、不摆要塞） */
       { type: 'gunboat', x: 24, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
       { type: 'gunboat', x: 24, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
-      /* 东岸河边要塞（autoAttack 射程 4）+ 火枪兵 ×2（挡住玩家从东岸绕过去打船督） */
-      { type: 'fortress', x: 18, y: 8 },
-      { type: 'musketeer', x: 19, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-      { type: 'musketeer', x: 20, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
     ],
   },
   onlyGoals: true,
@@ -197,19 +211,20 @@ export const mainCh4IronDock: LevelDef = {
       id: 'intro',
       when: { kind: 'turn', at: 1 },
       do: [
-        /* 点亮河的东段 + 东岸守军（有限 3 手，不写负数） */
-        { kind: 'reveal', zone: { x0: 16, y0: 7, x1: 31, y1: 15 }, turns: 3 },
+        /* 点亮河的东段（有限 3 手，不写负数） */
+        { kind: 'reveal', zone: { x0: 18, y0: 7, x1: 31, y1: 15 }, turns: 3 },
         {
           kind: 'card',
           title: '铁坞',
           text:
             '「斥候」河的上游下来一条黑船，比哪条都大，正往我们这边开。\n' +
-            '「队长」它是冲着这两座城来的。一炮下来城墙就掉一块——趁它还没到城下，把它打沉。',
+            '「队长」它是冲着这两座城来的。先到东边那座——趁它还没到城下，把它打沉。',
         },
       ],
     },
     /*
-     * 援军：每 4 手从东边河面/码头刷一波（炮艇 + 装甲车），写死到第 24 手（够打到任何结局）。
+     * 援军：每 4 手从东边河面刷一波（**只刷炮艇**，不刷装甲车——没有敌方陆军），
+     * 写死到第 24 手（够打到任何结局）。
      */
     {
       id: 'reinforce-1',
@@ -221,7 +236,6 @@ export const mainCh4IronDock: LevelDef = {
           owner: 'B',
           units: [
             { type: 'gunboat', x: 20, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 20, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
@@ -230,14 +244,13 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-2',
       when: { kind: 'turn', at: 8 },
       do: [
-        { kind: 'log', text: '又一条船，岸上也来车了。' },
+        { kind: 'log', text: '又一条船开过来了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
             { type: 'gunboat', x: 21, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
             { type: 'gunboat', x: 21, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 20, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
@@ -252,8 +265,6 @@ export const mainCh4IronDock: LevelDef = {
           owner: 'B',
           units: [
             { type: 'gunboat', x: 22, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 21, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 22, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
@@ -269,7 +280,6 @@ export const mainCh4IronDock: LevelDef = {
           units: [
             { type: 'gunboat', x: 23, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
             { type: 'gunboat', x: 23, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 22, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
@@ -284,8 +294,6 @@ export const mainCh4IronDock: LevelDef = {
           owner: 'B',
           units: [
             { type: 'gunboat', x: 24, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 23, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 21, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
@@ -301,7 +309,6 @@ export const mainCh4IronDock: LevelDef = {
           units: [
             { type: 'gunboat', x: 25, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
             { type: 'gunboat', x: 25, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 24, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
