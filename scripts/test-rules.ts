@@ -21552,15 +21552,28 @@ test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会
   assert.equal(holding.winner, 'A', `守到 ${holdUntil} 手判 A 赢`);
   assert.ok(holding.turn >= holdUntil, `实际 turn=${holding.turn}`);
   cur = holding;
+});
 
+test('第 4 章 4-2b「护住铁厂」：升到蒸汽时代 → 在原波之上**加上**两条铁甲舰（不是替换）', () => {
   /*
-   * 升级刷兵：把 A 的城升到时代 4 → 事件 `up4-wave` 该多刷一波。
-   * 2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船」→ 刷出来的该是**船**（水上单位），
-   * 不刷也别是别的（这里验「敌方水上单位变多」，不数几条、不写兵种 id）。
+   * 2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船，这样压力大一些。」——是**加上**船，
+   * 原来的装甲车 + 机枪队照旧刷。这里从一把新局升到 era4 验：
+   *   ① 水上单位变多（刷出了船）；
+   *   ② 非水上单位也变多（原班的陆地兵还在刷，不是被船替换掉）。
+   * 不数几条、不写兵种 id。
    */
-  const beforeBoats = cur.units.filter((u) => u.owner === 'B' && cur.unitTypes[u.type]?.domain === 'water').length;
-  const before = cur.units.filter((u) => u.owner === 'B').length;
-  const raised = structuredClone(cur);
+  const level = levelById('level:main-ch4-hold-iron')!;
+  let s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 推到第 6 手（第一波刷兵之前，避免干扰计数） */
+  for (let i = 0; i < 12 && s.turn < 6 && !s.winner; i += 1) {
+    const r = applyAction(s, { type: 'END_TURN' });
+    if (!r.ok) break;
+    s = r.state;
+  }
+  const isBoat = (st: any, u: any) => u.owner === 'B' && st.unitTypes[u.type]?.domain === 'water';
+  const boats0 = s.units.filter((u) => isBoat(s, u)).length;
+  const land0 = s.units.filter((u) => u.owner === 'B' && !isBoat(s, u)).length;
+  const raised = structuredClone(s);
   raised.cities.find((c) => c.owner === 'A')!.era = 4;
   let up = raised;
   for (let i = 0; i < 6 && !up.winner; i += 1) {
@@ -21568,13 +21581,11 @@ test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会
     if (!r.ok) break;
     up = r.state;
   }
-  const afterBoats = up.units.filter((u) => u.owner === 'B' && up.unitTypes[u.type]?.domain === 'water').length;
-  assert.ok(
-    afterBoats > beforeBoats || up.winner !== null,
-    `升到时代 4 该刷出时代 4 的船（水上单位 ${beforeBoats} → ${afterBoats}）`,
-  );
-  const after = up.units.filter((u) => u.owner === 'B').length;
-  assert.ok(after > before || up.winner !== null, `升到时代 4 该来一波刷兵（${before} → ${after}）`);
+  assert.equal(up.winner, null, '这几手还不该分出胜负（不然验证不到刷兵）');
+  const boats1 = up.units.filter((u) => isBoat(up, u)).length;
+  const land1 = up.units.filter((u) => u.owner === 'B' && !isBoat(up, u)).length;
+  assert.ok(boats1 > boats0, `升到时代 4 该刷出船（水上单位 ${boats0} → ${boats1}）`);
+  assert.ok(land1 > land0, `原来的陆地兵也要照旧刷（「加上」不是「替换」：陆地 ${land0} → ${land1}）`);
 });
 
 test('第 4 章 4-2b「护住铁厂」：清掉经济单位 → 敌方进账变少（断粮规则）', () => {
@@ -21662,6 +21673,49 @@ test('第 4 章 4-2b「护住铁厂」：经济单位走不动（四周放水）
     const y = unitYield(s, u).gold ?? 0;
     const bare = s.unitTypes.planter!.incomeByTerrain!.plain!;
     assert.ok(y > bare, `种植园主该吃河岸 +3（裸值 ${bare}，实际 ${y}）`);
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：玩家领地（河西）刷兵要点亮一回合，敌方领地（河东）直接刷', () => {
+  /*
+   * 2026-12-15 用户：「河对面是敌人的领地，刷兵不用告诉玩家；河这边在玩家心理层面是
+   * 玩家的领地，所以刷兵需要点亮一回合告诉玩家，不然玩家会觉得被耍了。」
+   * 规则（不写坐标、不写事件 id）：
+   *   · 每个刷兵事件里，落在**河西（x < 河）**的兵 → 同一事件必须带 reveal（turns 为正数）；
+   *   · 落在**河东（x > 河）**或河面（x == 河）的兵 → 不要求（也不禁；这里验「没有多余的 reveal」不写死）。
+   * 河的定位：从开局找 x 列含浅滩（`s`）/水的纵向整列——这里用「玩家城在哪边」判断：
+   * 河西 = 玩家城那一侧（`citiesA[0].x` 那半边）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 河的中线：从地图扫「整列都有水/浅滩」的 x */
+  let riverX = -1;
+  for (let x = 0; x < s.w; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) { riverX = x; break; }
+  }
+  assert.ok(riverX >= 0, '4-2b 该有一条整列是水的河');
+  /* 玩家城在河的哪边，哪边就是「玩家领地」 */
+  const myCityX = s.cities.find((c) => c.owner === 'A')!.x;
+  const playerOnWest = myCityX < riverX;
+
+  for (const ev of level.events ?? []) {
+    const spawnUnits: { x: number }[] = [];
+    for (const a of ev.do) {
+      if (a.kind === 'spawn' && a.owner === 'B') for (const u of a.units) spawnUnits.push({ x: u.x });
+    }
+    if (spawnUnits.length === 0) continue;
+    const inPlayerLand = spawnUnits.some((u) => (playerOnWest ? u.x < riverX : u.x > riverX));
+    if (!inPlayerLand) continue;
+    const reveals = ev.do.filter((a) => a.kind === 'reveal') as { turns?: number }[];
+    assert.ok(reveals.length > 0, `事件「${ev.id}」在玩家领地刷兵，必须带 reveal 点亮告诉玩家`);
+    for (const rv of reveals) {
+      assert.ok((rv.turns ?? 1) > 0, `事件「${ev.id}」的 reveal 要用有限正数（不是负数永久亮）`);
+    }
   }
 });
 
