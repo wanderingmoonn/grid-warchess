@@ -21945,12 +21945,15 @@ test('第 4 章 4-3「油港」：海改成湖、南北是普通陆地（无浅�
   assert.ok(foeFort.every((f) => f.x > midX), '敌方要塞该在靠敌方的半区');
 });
 
-test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoals）；船督逃到东缘判 B 赢（escape）', () => {
+test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoals）；两座滨海城全毁判 B 赢（cities-lost）', () => {
   /*
-   * 规则（2026-12-15）：
+   * 规则（2026-12-15 用户改的设计：「玩家 2 个滨海城市，强大的头目沿着河过来能快速把城市打破，
+   * 玩家就是要把这个头目干掉」）：
    *   ① 胜利目标是 `assassinate`（unitType = 头目）+ `onlyGoals: true`：杀掉头目才赢；
-   *   ② 头目是关卡独有兵种（`summonedOnly`）、在**水上**、`core:flee-east`；
-   *   ③ 头目走到东缘（地图最东几列）→ `escape` 事件 `win B`。
+   *   ② 头目是关卡独有兵种（`summonedOnly`）、在**水上**、带**破城能力**（`siege-master`）、
+   *      时代 4 多段攻击（burst > 1），行为朝敌城推进（`core:siege-runner`）；
+   *   ③ 玩家有 **2 座城**，都临水（滨海）；
+   *   ④ 两座城全被砸塌（`cityHp(A) <= 0`）→ `cities-lost` 事件 `win B`。
    * 不写坐标、不写数值。
    */
   const level = levelById('level:main-ch4-iron-dock')!;
@@ -21962,9 +21965,24 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
   const def = s.unitTypes[bossType!]!;
   assert.equal(def.domain, 'water', '头目该是水上单位');
   assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
+  assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
+  assert.ok((def.burst ?? 1) > 1, '头目该是多段攻击（burst > 1）');
   assert.ok(level.goals?.some((g) => g.kind === 'assassinate' && g.unitType === bossType), '4-4 该有斩首头目的 assassinate 目标');
   assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
-  assert.ok(level.events?.some((e) => e.id === 'escape'), '4-4 该有 escape 事件（头目跑掉判 B 赢）');
+  assert.ok(level.events?.some((e) => e.id === 'cities-lost'), '4-4 该有 cities-lost 事件（两城全毁判 B 赢）');
+
+  /* ③ 玩家 2 座城，都临水（滨海） */
+  const myCities = s.cities.filter((c) => c.owner === 'A');
+  assert.equal(myCities.length, 2, '4-4 玩家该有 2 座城');
+  for (const c of myCities) {
+    let touchesWater = false;
+    for (let dy = 0; dy < 2 && !touchesWater; dy += 1) {
+      for (let dx = 0; dx < 2 && !touchesWater; dx += 1) {
+        if (adjacentToWater(s, c.x + dx, c.y + dy)) touchesWater = true;
+      }
+    }
+    assert.ok(touchesWater, `城 (${c.x},${c.y}) 该临水（滨海城市）`);
+  }
 
   /* ① 头目被干掉 → A 赢 */
   {
@@ -21973,15 +21991,18 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
     const r = applyAction(killed, { type: 'END_TURN' });
     assert.equal(r.ok ? r.state.winner : null, 'A', '杀掉头目该判 A 赢');
   }
-  /* ② 头目「走进」东缘区域（`enter` 要的是真的走进：先挪到头目在 x=27 的位置，再 MOVE 进 x=30）→ B 赢 */
+  /* ④ 两座城全被砸塌 → B 赢 */
   {
-    const escaped = structuredClone(s);
-    const b2 = escaped.units.find((u) => u.type === bossType)!;
-    b2.x = 27;
-    b2.y = 11;
-    escaped.current = 'B';
-    const r = applyAction(escaped, { type: 'MOVE', unitId: b2.id, x: 30, y: 11 } as never);
-    assert.equal(r.ok ? r.state.winner : null, 'B', '头目走进东缘该判 B 赢');
+    const razed = structuredClone(s);
+    for (const c of razed.cities) {
+      if (c.owner !== 'A') continue;
+      c.hp = 0;
+      c.ruined = true;
+      (c as { owner: PlayerId | null }).owner = null;
+      (c as { formerOwner?: PlayerId }).formerOwner = 'A';
+    }
+    const r = applyAction(razed, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : null, 'B', '两座城全毁该判 B 赢');
   }
 });
 
