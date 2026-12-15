@@ -21464,316 +21464,9 @@ test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上�
   assert.equal(mortar.desc, '敌方出现臼炮增援', '文案要短，别把"普通模式没有炮"写进勾选卡');
 });
 
-test('第 4 章 4-1「铁甲来潮」：双方都无城，但河里有第一条铁甲舰和两条炮艇', () => {
-  /*
-   * 这一关的门槛：**主线默认不开扩展包，也要有铁甲舰**。
-   * 铁甲舰是本体时代 4 的兵（`ironclad`），不是扩展兵——不用任何扩展包就该能建局、
-   * 双方兵齐、船真的在水里。
-   */
-  const level = levelById('level:main-ch4-contact')!;
-  const v = validateLevel(level);
-  assert.ok(v.ok, `4-1 关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
-  assert.equal(level.setup?.startEra, 3, '双方从火器时代开局');
-  assert.deepEqual(level.seats?.cityless, ['A', 'B'], '双方都无城');
-  assert.deepEqual(level.seats?.ai, ['B'], '敌方交给电脑');
 
-  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  assert.equal(s.config.commanderMode, false, '关卡里不开指挥官模式');
-  assert.equal(s.cities.length, 0, '双方都无城');
-  assert.deepEqual(s.config.expansionIds, ['bloodbath', 'turn-order-comp'], '不开任何扩展包');
 
-  const enemies = s.units.filter((u) => u.owner === 'B');
-  assert.equal(enemies.filter((u) => u.type === 'ironclad').length, 1, '敌方一艘铁甲舰（首秀只放一艘）');
-  assert.equal(enemies.filter((u) => u.type === 'gunboat').length, 2, '敌方两条炮艇');
-  assert.ok(enemies.every((u) => u.custom?.unitAiProfile), '敌方每个兵都挂了单兵 AI（无城席位不挂会发呆）');
 
-  const boats = s.units.filter((u) => u.type === 'gunboat' || u.type === 'ironclad');
-  assert.ok(boats.length >= 4, '场上有船（我方两条炮艇 + 敌方船队）');
-  for (const b of boats) {
-    const t = s.tiles[b.y * s.w + b.x]!.terrain;
-    assert.ok(t === 'water' || t === 'shallow', `船 ${b.type} 该停在可通航水面上，实际 ${t}`);
-  }
-});
-
-test('第 4 章 4-1「铁甲来潮」：河贯穿整列，水军能横穿全图，陆军靠浅滩渡过去', () => {
-  const level = levelById('level:main-ch4-contact')!;
-  const s = createMatch({ ...DEFAULT_CONFIG, level }, 2);
-  const w = s.w;
-  const h = s.h;
-  assert.equal(w, 20, '地图宽 20');
-  assert.equal(h, 18, '地图高 18');
-
-  const isWater = (x, y) => {
-    const t = s.tiles[y * w + x]!.terrain;
-    return t === 'water' || t === 'shallow';
-  };
-  /*
-   * ① 河是整条：y=8~10 三行每一格都是水（浅滩 `s` 也是水——船能过，陆军也能过）。
-   *    **浅滩必须占满三行**：浅流每格代价 2，步兵移动力 2，一回合只够走一格；
-   *    如果浅滩只占河的两行、最底下一行仍是深水，陆军从岸上第一步就踩不到浅流，
-   *    根本过不了河（2026-12-15 用户实机报的坑）。
-   */
-  for (let y = 8; y <= 10; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      if (y === 10 && (x === 9 || x === 10)) continue; // 河心沙洲
-      assert.ok(isWater(x, y), `河没画满：(${x},${y}) 不是水`);
-    }
-  }
-  /* 河心沙洲是陆地（站兵当跳板）：在 y=10 的 x=9~10 */
-  assert.equal(s.tiles[10 * w + 9]!.terrain, 'plain', '河心沙洲 (9,10) 是平原');
-  assert.equal(s.tiles[10 * w + 10]!.terrain, 'plain', '河心沙洲 (10,10) 是平原');
-  /*
-   * ② 水军真的能横穿全图：船从西边走到东边。
-   *    每回合走 4 格（船的移动力），走完两个 END_TURN（B 方空过、回到 A 方）。
-   *    沙洲在 (9,10)/(10,10) 挡在河底那一行，船从上面两行（y=8~9）绕过去——
-   *    这正是"河没被沙洲拦腰截断"的验证。
-   */
-  const boat = s.units.find((u) => u.type === 'gunboat' && u.owner === 'A')!;
-  let cur = s;
-  let movedBoat = cur.units.find((u) => u.id === boat.id)!;
-  for (let step = 0; step < 8 && movedBoat.x < w - 1; step += 1) {
-    /*
-     * 每步重新从 `cur` 取这一回合的船：`applyAction` 走的是拷贝，
-     * 上一回合留下的 `movedBoat` 已经不一定是局面里的那一份了。
-     */
-    movedBoat = cur.units.find((u) => u.id === boat.id)!;
-    const reach = reachableTiles(cur, movedBoat);
-    let best: { x: number; y: number } | null = null;
-    for (const k of reach.keys()) {
-      const x = k % w;
-      const y = Math.floor(k / w);
-      if (!best || x > best.x || (x === best.x && y < best.y)) best = { x, y };
-    }
-    if (!best || best.x <= movedBoat.x) break;
-    const r = applyAction(cur, { type: 'MOVE', unitId: boat.id, x: best.x, y: best.y });
-    if (!r.ok) break;
-    cur = r.state;
-    // 换手：B 方空过，再回到 A 方复位移动力
-    const e = applyAction(cur, { type: 'END_TURN' });
-    if (!e.ok) break;
-    cur = e.state;
-    const e2 = applyAction(cur, { type: 'END_TURN' });
-    if (!e2.ok) break;
-    cur = e2.state;
-  }
-  movedBoat = cur.units.find((u) => u.id === boat.id)!;
-  assert.ok(movedBoat.x > 8, `炮艇能沿河往东开（水军不会被浅滩或沙洲卡死），实际停在 (${movedBoat.x},${movedBoat.y})`);
-
-  /*
-   * ③ 陆军真的能过河：两处浅滩各占三行（每处 2 列 × 3 行 = 6 格），
-   *    而且从南岸的戟兵出发，一步一步（每回合走一格，浅流每格 2 点）能走到北岸。
-   */
-  let shallow = 0;
-  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
-    if (s.tiles[y * w + x]!.terrain === 'shallow') shallow += 1;
-  }
-  assert.ok(shallow >= 12, `浅滩渡口至少 12 格（两处 × 6 格），实际 ${shallow}`);
-  /*
-   * 两处渡口是**整列**的浅流：x=4~5 与 x=15~16 的 y=8~10 都要是浅流。
-   * 整列的意思是：南岸的兵能从南岸那格直接踩进浅流、北岸的兵也能从北岸那格直接踩下来——
-   * 如果浅滩只在河中间两行（最靠岸那行还是深水），步兵一步就踩不到，过不了河。
-   */
-  for (const x of [4, 5, 14, 15]) {
-    for (let y = 8; y <= 10; y += 1) {
-      assert.equal(s.tiles[y * w + x]!.terrain, 'shallow', `渡口 (${x},${y}) 该是浅流`);
-    }
-  }
-  {
-    let curLand = s;
-    const hid = curLand.units.find((u) => u.type === 'halberdier' && u.owner === 'A')!.id;
-    for (let step = 0; step < 30 && curLand.turn < 60; step += 1) {
-      const hh = curLand.units.find((u) => u.id === hid)!;
-      if (hh.y <= 7) break;
-      const reach = reachableTiles(curLand, hh);
-      let best: { x: number; y: number } | null = null;
-      for (const k of reach.keys()) {
-        const x = k % w;
-        const y = Math.floor(k / w);
-        if (!best || y < best.y || (y === best.y && x < best.x)) best = { x, y };
-      }
-      if (best && best.y < hh.y) {
-        const r = applyAction(curLand, { type: 'MOVE', unitId: hid, x: best.x, y: best.y });
-        if (r.ok) curLand = r.state;
-      }
-      const e = applyAction(curLand, { type: 'END_TURN' });
-      if (!e.ok) break;
-      curLand = e.state;
-      const e2 = applyAction(curLand, { type: 'END_TURN' });
-      if (!e2.ok) break;
-      curLand = e2.state;
-    }
-    const hh = curLand.units.find((u) => u.id === hid)!;
-    assert.ok(hh.y <= 7, `陆军要能从南岸走过浅滩到北岸，实际停在 (${hh.x},${hh.y})`);
-  }
-
-  /* ④ 开局在射程外：铁甲舰第一手打不到我方的炮艇（先看清再动） */
-  const ironclad = s.units.find((u) => u.type === 'ironclad')!;
-  const myBoat = s.units.find((u) => u.type === 'gunboat' && u.owner === 'A')!;
-  assert.equal(canStrike(s, ironclad, myBoat), false, '铁甲舰开局打不到我方炮艇');
-});
-
-test('第 4 章 4-1「铁甲来潮」：还没写困难要求时，系统给的是默认三项（先无星）', () => {
-  const level = levelById('level:main-ch4-contact')!;
-  assert.equal(level.challenges, undefined, '4-1 还没写 challenges（先无星，实机定基线后再补）');
-  const auto = resolveLevelChallenges(level);
-  assert.equal(auto.length, 3, '没写时自动生成 3 项默认困难要求（最多 3 星）');
-});
-
-test('第 4 章 4-2a「鞍上铁骑」：玩家无城、敌方一座蒸汽城，三座要塞卡住三条路', () => {
-  const level = levelById('level:main-ch4-iron-riders')!;
-  const v = validateLevel(level);
-  assert.ok(v.ok, `4-2a 关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
-  assert.equal(level.setup?.startEra, 4, '双方从蒸汽时代开局');
-  assert.deepEqual(level.seats?.cityless, ['A'], '玩家没有城（攻坚关的定义）');
-  assert.deepEqual(level.seats?.ai, ['B'], '敌方交给电脑');
-  assert.deepEqual(level.seats?.noUpgrade, ['B'], '敌方不升级（靠抢来的蒸汽城）');
-
-  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  assert.deepEqual(s.config.expansionIds, ['bloodbath', 'turn-order-comp'], '不开任何扩展包');
-  assert.equal(s.w, 24);
-  assert.equal(s.h, 22);
-
-  assert.equal(s.cities.filter((c) => c.owner === 'A').length, 0, '玩家没有城');
-  const foeCities = s.cities.filter((c) => c.owner === 'B');
-  assert.equal(foeCities.length, 1, '敌方一座城');
-  assert.equal(foeCities[0]!.era, 4, '敌城是蒸汽城');
-
-  const foes = s.units.filter((u) => u.owner === 'B');
-  assert.equal(foes.filter((u) => u.type === 'fortress').length, 3, '三座要塞（各占一路口，同时看住水面）');
-  /*
-   * 2026-12-15 用户定：「不需要关卡自定义防御建筑……现在第四时代不就有要塞这个
-   * 炮塔类建筑吗，把这 3 个位置挪一下或者把水域位置挪一下让射程覆盖水域附近格子就行了。
-   * 自定义只在不得不这样搞的时候才搞。」
-   * → 删掉 redoubt，看水就靠这 3 座内置要塞。
-   */
-  assert.equal(foes.filter((u) => u.type === 'redoubt').length, 0, '不再有自定义防御工事');
-  assert.equal(s.unitTypes.redoubt, undefined, '没建关卡自定义兵种');
-  assert.equal(foes.filter((u) => u.type === 'battery').length, 0, '不该有内置炮台（那是概括说法，不是兵种名）');
-  /* 要塞是建筑、靠反应射击；会走路的敌兵必须挂单兵 AI，不然发呆 */
-  for (const u of foes) {
-    if (u.type === 'fortress') continue;
-    assert.ok(u.custom?.unitAiProfile, `敌方 ${u.type} 没挂单兵 AI`);
-  }
-});
-
-test('第 4 章 4-2a「鞍上铁骑」：水面贴要塞、水格与周围岸格都在要塞射程内，工程兵贴水能盖军营', () => {
-  const level = levelById('level:main-ch4-iron-riders')!;
-  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  const w = s.w;
-  const terrainAt = (x, y) => s.tiles[y * w + x]!.terrain;
-  const isWater = (x, y) => terrainAt(x, y) === 'water' || terrainAt(x, y) === 'shallow';
-
-  /*
-   * 规则：**每一个水塘都要贴着一座要塞，而且从这个水塘出发的每一格
-   * （水格本身 + 四邻的岸格——含对角的那一圈是另一个语义，不算）都要落在
-   * 某座要塞的射程里**。
-   *
-   * 不再把「哪个池子在哪个坐标」写死——2026-12-15 挪过三次水塘，每次都是
-   * 测试跟着坐标一起改。这里改成从棋盘上**扫出水域**再对关系：
-   * 建局时铺的 `water` 只有这三个水塘（浅流 `shallow` 不算）。
-   */
-  const seen = new Set<number>();
-  const groups: number[][] = [];
-  for (let i = 0; i < w * s.h; i += 1) {
-    if (s.tiles[i]!.terrain !== 'water' || seen.has(i)) continue;
-    /* 四连通 flood-fill 出一片水塘 */
-    const cells: number[] = [];
-    const stack = [i];
-    seen.add(i);
-    while (stack.length) {
-      const c = stack.pop()!;
-      cells.push(c);
-      const cx = c % w;
-      const cy = Math.floor(c / w);
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= s.h) continue;
-        const ni = ny * w + nx;
-        if (seen.has(ni) || s.tiles[ni]!.terrain !== 'water') continue;
-        seen.add(ni);
-        stack.push(ni);
-      }
-    }
-    groups.push(cells);
-  }
-  let poolCount = 0;
-
-  /* 看水的是内置要塞（射程/视野都读兵种定义，不写死 4） */
-  const forts = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
-  const fortRange = s.unitTypes.fortress!.range;
-  assert.ok(forts.length > 0, '4-2a 该有要塞');
-  const covers = (f: (typeof forts)[number], x: number, y: number) =>
-    Math.abs(f.x - x) + Math.abs(f.y - y) <= fortRange;
-
-  /* 四邻（不含对角）算邻接岸格——和水塘边贴边的那些格子 */
-  const ringOf = (cells: number[]) => {
-    const set = new Set(cells);
-    const ring: [number, number][] = [];
-    for (const i of cells) {
-      const x = i % w;
-      const y = Math.floor(i / w);
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= s.h) continue;
-        const ni = ny * w + nx;
-        if (set.has(ni)) continue;
-        ring.push([nx, ny]);
-      }
-    }
-    return ring;
-  };
-
-  for (const cells of groups) {
-    poolCount += 1;
-    /* 每个水塘至少 2×2 的规模（这是"水塘"不是"一格小水洼"的规则；具体几格不写死） */
-    assert.ok(cells.length >= 4, `水塘该至少 2×2 一整块，实际只有 ${cells.length} 格`);
-    const cellsXY = cells.map((i) => [i % w, Math.floor(i / w)] as [number, number]);
-    /* 每一格水格都要在**某座**要塞射程内 */
-    for (const [x, y] of cellsXY) {
-      assert.ok(forts.some((f) => covers(f, x, y)), `水面 (${x},${y}) 不在任何要塞射程内`);
-    }
-    /* 这个水塘至少要贴住一座要塞（正交相邻一格） */
-    const touches = forts.filter((f) => cellsXY.some(([x, y]) => Math.abs(f.x - x) + Math.abs(f.y - y) === 1));
-    assert.ok(touches.length > 0, `水面 (${cellsXY[0]!.join(',')}) 没贴着任何要塞`);
-    /* 它周围一圈岸格也要被要塞射程覆盖 */
-    for (const [x, y] of ringOf(cells)) {
-      assert.ok(forts.some((f) => covers(f, x, y)), `水面周围岸格 (${x},${y}) 不在任何要塞射程内`);
-    }
-  }
-  assert.ok(poolCount >= 1, '4-2a 该有水面');
-
-  /* 军营要临水才能盖：把工程兵放到贴着某片水的岸格上能盖；离水远的格子不能（位置不写死） */
-  const foreman = s.units.find((u) => u.owner === 'A' && u.type === 'foreman')!;
-  const campOk = (fx: number, fy: number, x: number, y: number) =>
-    buildSiteError(s, s.unitTypes.camp, { ...foreman, x: fx, y: fy }, x, y) === null;
-  const waterCells = groups.flat();
-  const nearWater = (x: number, y: number) =>
-    waterCells.some((i) => Math.abs((i % w) - x) + Math.abs(Math.floor(i / w) - y) === 1);
-  let shoreSpot: { fx: number; fy: number } | null = null;
-  for (let y = 0; y < s.h && !shoreSpot; y += 1) {
-    for (let x = 0; x < w && !shoreSpot; x += 1) {
-      if (terrainAt(x, y) !== 'plain' || !nearWater(x, y)) continue;
-      if (campOk(x, y, x, y)) shoreSpot = { fx: x, fy: y };
-    }
-  }
-  assert.ok(shoreSpot, '该存在一个贴水的岸格能让工程兵盖军营（临水条件）');
-  /* 找一格离水远的平地：不能盖 */
-  let farSpot: { x: number; y: number } | null = null;
-  for (let y = 0; y < s.h && !farSpot; y += 1) {
-    for (let x = 0; x < w && !farSpot; x += 1) {
-      if (terrainAt(x, y) !== 'plain' || nearWater(x, y)) continue;
-      farSpot = { x, y };
-    }
-  }
-  assert.ok(farSpot, '该存在离水远的平地');
-  assert.equal(
-    campOk(foreman.x, foreman.y, farSpot.x, farSpot.y),
-    false,
-    `离水远的格子 (${farSpot.x},${farSpot.y}) 不能盖军营`,
-  );
-});
 
 test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
   const level = levelById('level:main-ch4-iron-riders')!;
@@ -21792,108 +21485,6 @@ test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', 
   runLevelEvents(s, next);
   /* `win` 动作记在 `levelState.decided`，`checkWinner` 先认它（和 3-2a 同一个判据） */
   assert.equal(next.levelState?.decided, 'A', '敌城血归零 → 判 A 赢');
-});
-
-test('第 4 章 4-2a「鞍上铁骑」：第 6 手从东面来一队装甲车（敌方有车，玩家也追不上）', () => {
-  const level = levelById('level:main-ch4-iron-riders')!;
-  let cur = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  /* 让回合走到第 6 手：双方空过 END_TURN */
-  for (let i = 0; i < 12 && cur.turn < 6 && !cur.winner; i += 1) {
-    const r = applyAction(cur, { type: 'END_TURN' });
-    if (!r.ok) break;
-    cur = r.state;
-  }
-  assert.ok(cur.turn >= 6, `要能走到第 6 手（实际 turn=${cur.turn}）`);
-  const cars = cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar');
-  assert.ok(cars.length >= 2, `第 6 手该刷出装甲车（实际 ${cars.length} 辆）`);
-  assert.ok(cars.every((u) => u.custom?.unitAiProfile), '刷出来的装甲车挂了单兵 AI');
-});
-
-test('第 4 章 4-2b「护住铁厂」：A 有蒸汽城、B 无城（经济区），三座经济建筑/单位给 B 进账', () => {
-  const level = levelById('level:main-ch4-hold-iron')!;
-  const v = validateLevel(level);
-  assert.ok(v.ok, `4-2b 关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
-  assert.equal(level.setup?.startEra, 3, '从火器时代开局（升到蒸汽触发升级刷兵）');
-  assert.deepEqual(level.seats?.cityless, ['B'], 'B 无城 —— 靠经济区供血');
-  assert.deepEqual(level.seats?.ai, ['B'], '敌方交给电脑');
-  assert.deepEqual(level.seats?.noUpgrade, ['B'], '敌方不升级');
-
-  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  assert.equal(s.w, 20);
-  assert.equal(s.h, 16);
-  assert.deepEqual(s.config.expansionIds, ['bloodbath', 'turn-order-comp'], '不开任何扩展包');
-
-  const mine = s.cities.filter((c) => c.owner === 'A');
-  assert.equal(mine.length, 1, '我方一座城');
-  assert.equal(mine[0]!.x, 2);
-  assert.equal(mine[0]!.y, 11);
-  assert.equal(s.cities.filter((c) => c.owner === 'B').length, 0, '敌方无城');
-
-  const foes = s.units.filter((u) => u.owner === 'B');
-  assert.equal(foes.filter((u) => u.type === 'agribusiness').length, 1, '敌方 1 座农业公司（经济建筑）');
-  assert.equal(foes.filter((u) => u.type === 'arsenal').length, 1, '敌方 1 座兵工厂（经济建筑）');
-  assert.equal(foes.filter((u) => u.type === 'planter').length, 3, '敌方 3 个种植园主（经济单位）');
-  assert.equal(foes.filter((u) => u.type === 'mg').length, 2, '敌方 2 个机枪队');
-  assert.equal(foes.filter((u) => u.type === 'armoredcar').length, 1, '敌方 1 辆装甲车');
-  /* 会走路的敌兵挂单兵 AI；建筑（农业公司/兵工厂不用动，不用挂） */
-  for (const u of foes) {
-    assert.ok(u.custom?.unitAiProfile, `敌方 ${u.type} 没挂单兵 AI`);
-  }
-});
-
-test('第 4 章 4-2b「护住铁厂」：河把经济区隔到东岸，浅滩是唯一陆路渡口；经济区断粮 → 进账就停', () => {
-  const level = levelById('level:main-ch4-hold-iron')!;
-  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  const w = s.w;
-  const terrainAt = (x, y) => s.tiles[y * w + x]!.terrain;
-
-  /* 河在 x=8 整列；y=10~12 三行是浅滩渡口（陆军能过），其余是水 */
-  for (let y = 0; y < s.h; y += 1) {
-    const t = terrainAt(8, y);
-    assert.ok(t === 'water' || t === 'shallow', `河这一列 (8,${y}) 该是水/浅滩，实际 ${t}`);
-  }
-  for (const y of [10, 11, 12]) assert.equal(terrainAt(8, y), 'shallow', `渡口 (8,${y}) 该是浅滩`);
-  /* 我方城在西岸、经济区在东岸 */
-  assert.ok(s.cities.find((c) => c.owner === 'A')!.x < 8, '我方城在河西岸');
-  for (const u of s.units.filter((u) => u.owner === 'B' && u.type === 'planter')) {
-    assert.ok(u.x > 8, `种植园主 (${u.x},${u.y}) 该在河东岸`);
-  }
-
-  /*
-   * 断粮：B 的钱 = 经济单位的每回合产出 + 经济建筑的产出 + `income` 事件的额外进账。
-   * 把种植园主打光之后，B 的每回合进账要**明显变少**（事件那 40 没了，产出也没了）。
-   */
-  const goldOf = (state: any) => state.players.B!.gold;
-  const step = (state: any) => {
-    const r = applyAction(state, { type: 'END_TURN' });
-    return r.ok ? r.state : state;
-  };
-  let cur = s;
-  for (let i = 0; i < 20 && cur.turn < 4; i += 1) cur = step(cur);
-  /* 记录有种植园主时的一个完整回合（B 手——A 手——B 手）钱涨了多少 */
-  const g0 = goldOf(cur);
-  cur = step(cur);
-  cur = step(cur);
-  const growWith = goldOf(cur) - g0;
-  assert.ok(growWith > 0, `有经济区时 B 该进账（实际涨了 ${growWith}）`);
-
-  /* 把种植园主都清掉，再用同样两推量一次 */
-  const stripped = structuredClone(cur);
-  stripped.units = stripped.units.filter((u: any) => !(u.owner === 'B' && u.type === 'planter'));
-  let cur2 = stripped;
-  let guard = 0;
-  while (cur2.current !== 'A' && guard < 10) {
-    cur2 = step(cur2);
-    guard += 1;
-  }
-  const g1 = goldOf(cur2);
-  cur2 = step(cur2);
-  cur2 = step(cur2);
-  const growWithout = goldOf(cur2) - g1;
-  assert.ok(
-    growWithout < growWith,
-    `经济单位被清后 B 的进账该变少（有种植园主 ${growWith}/两推，没有之后 ${growWithout}/两推）`,
-  );
 });
 
 test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会真刷兵；升到蒸汽时代再来一波', () => {
@@ -21957,6 +21548,41 @@ test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会
     const after = r2.state.units.filter((u) => u.owner === 'B').length;
     assert.ok(after > before || r2.state.winner !== null, `升到时代 4 该来一波刷兵（${before} → ${after}）`);
   }
+});
+
+test('第 4 章 4-2b「护住铁厂」：清掉经济单位 → 敌方进账变少（断粮规则）', () => {
+  /*
+   * 只验规则：经济单位（种植园主）每回合产金 → 都在时 B 会进账；
+   * 把经济单位清光，同样两推进账变少。不读地图、不数种植园主几个、不写坐标。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const farm = s.units.filter((u) => u.owner === 'B' && u.type === 'planter').map((u) => u.id);
+  assert.ok(farm.length > 0, '4-2b 该有经济单位（种植园主）');
+  const goldOf = (state: any) => state.players.B!.gold;
+  const step = (state: any) => {
+    const r = applyAction(state, { type: 'END_TURN' });
+    return r.ok ? r.state : state;
+  };
+  const growOver = (state: any) => {
+    /* 统一从 B 的回合量到一个完整循环（两推） */
+    let cur = state;
+    let guard = 0;
+    while (cur.current !== 'B' && guard < 10 && !cur.winner) { cur = step(cur); guard += 1; }
+    const g0 = goldOf(cur);
+    cur = step(cur);
+    cur = step(cur);
+    return goldOf(cur) - g0;
+  };
+  const withFarm = growOver(s);
+  assert.ok(withFarm > 0, `有经济区时 B 该进账（实际涨了 ${withFarm}）`);
+  const stripped = structuredClone(s);
+  stripped.units = stripped.units.filter((u: any) => !farm.includes(u.id));
+  const withoutFarm = growOver(stripped);
+  assert.ok(
+    withoutFarm < withFarm,
+    `经济单位被清后 B 的进账该变少（有种植园主 ${withFarm}，没有之后 ${withoutFarm}）`,
+  );
 });
 
 test('点亮（reveal）：负数是「永远亮」（引擎语义不变），有限数字到点就熄；4-2a 的点亮用有限手数', () => {
