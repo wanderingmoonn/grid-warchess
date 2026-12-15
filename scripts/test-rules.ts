@@ -21945,6 +21945,46 @@ test('第 4 章 4-3「油港」：海改成湖、南北是普通陆地（无浅�
   assert.ok(foeFort.every((f) => f.x > midX), '敌方要塞该在靠敌方的半区');
 });
 
+test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoals）；船督逃到东缘判 B 赢（escape）', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① 胜利目标是 `assassinate`（unitType = 头目）+ `onlyGoals: true`：杀掉头目才赢；
+   *   ② 头目是关卡独有兵种（`summonedOnly`）、在**水上**、`core:flee-east`；
+   *   ③ 头目走到东缘（地图最东几列）→ `escape` 事件 `win B`。
+   * 不写坐标、不写数值。
+   */
+  const level = levelById('level:main-ch4-iron-dock')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const bossType = Object.keys(level.units ?? {}).find((k) => (level.units as Record<string, { domain?: string }>)[k]!.domain === 'water');
+  assert.ok(bossType, '4-4 该有一个水上的关卡独有头目兵种');
+  const boss = s.units.find((u) => u.type === bossType);
+  assert.ok(boss, '4-4 开局该有头目单位');
+  const def = s.unitTypes[bossType!]!;
+  assert.equal(def.domain, 'water', '头目该是水上单位');
+  assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
+  assert.ok(level.goals?.some((g) => g.kind === 'assassinate' && g.unitType === bossType), '4-4 该有斩首头目的 assassinate 目标');
+  assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
+  assert.ok(level.events?.some((e) => e.id === 'escape'), '4-4 该有 escape 事件（头目跑掉判 B 赢）');
+
+  /* ① 头目被干掉 → A 赢 */
+  {
+    const killed = structuredClone(s);
+    killed.units = killed.units.filter((u) => u.type !== bossType);
+    const r = applyAction(killed, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : null, 'A', '杀掉头目该判 A 赢');
+  }
+  /* ② 头目「走进」东缘区域（`enter` 要的是真的走进：先挪到头目在 x=27 的位置，再 MOVE 进 x=30）→ B 赢 */
+  {
+    const escaped = structuredClone(s);
+    const b2 = escaped.units.find((u) => u.type === bossType)!;
+    b2.x = 27;
+    b2.y = 11;
+    escaped.current = 'B';
+    const r = applyAction(escaped, { type: 'MOVE', unitId: b2.id, x: 30, y: 11 } as never);
+    assert.equal(r.ok ? r.state.winner : null, 'B', '头目走进东缘该判 B 赢');
+  }
+});
+
 test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {
   /*
    * 规则（2026-12-15）：

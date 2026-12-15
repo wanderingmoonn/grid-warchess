@@ -151,14 +151,26 @@ export const mainCh4OilPort: LevelDef = {
       /* 守城步枪兵 ×2（在东岸城里侧） */
       { type: 'rifleman', x: 24, y: 10, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
       { type: 'rifleman', x: 24, y: 11, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-      /* 敌方舰队：两条铁甲舰 + 两条炮艇，在东岸近湖面（x=18..19） */
+      /*
+       * 敌方舰队：**三条铁甲舰** + 两条炮艇（东岸近湖面 x=17..19）。
+       * 2026-12-15 用户：「对面的船操作也不是很聪明，所以给 ai 开局多一艘时代 4 的船」
+       * → 多一条铁甲舰 (18,13)（原 2 铁甲 + 2 炮艇 → 3 铁甲 + 2 炮艇）。
+       */
       { type: 'ironclad', x: 19, y: 9, aiProfile: 'core:kiter', aiAutonomy: 1 },
       { type: 'ironclad', x: 19, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      { type: 'ironclad', x: 18, y: 13, aiProfile: 'core:kiter', aiAutonomy: 1 },
       { type: 'gunboat', x: 19, y: 13, aiProfile: 'core:kiter', aiAutonomy: 1 },
       { type: 'gunboat', x: 18, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
-      /* 敌方礁石 (19,8)(19,12) 上放**敌方要塞** 2 座（距 B 城 4/3，射程内罩得住油港城） */
+      /*
+       * 敌方礁石 (19,8)(19,12) 上放**敌方要塞** 2 座（距 B 城 4/3，射程内罩得住油港城）。
+       * 2026-12-15 用户：「4-3 由于对面 ai 有些蠢，我让一队步兵慢慢走过去就能清理干净敌人，
+       * 感觉缺少一些决策点，可以在对面城市附近再放 2 个要塞」→ 再加 2 座在敌城附近
+       * (23,8)(23,12)（距城 3，夹着城的上下两翼）。
+       */
       { type: 'fortress', x: 19, y: 8 },
       { type: 'fortress', x: 19, y: 12 },
+      { type: 'fortress', x: 23, y: 8 },
+      { type: 'fortress', x: 23, y: 12 },
     ],
   },
   onlyGoals: true,

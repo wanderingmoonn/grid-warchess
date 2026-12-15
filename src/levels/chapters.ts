@@ -332,7 +332,16 @@ const main: Chapter = {
       num: '4-3',
       requires: [],
       requiresAny: ['main-14', 'main-15'],
+      next: ['main-17'],
       at: { col: 12, row: 0 },
+    },
+    {
+      /* 4-4「铁坞」：章末头目（追一条船）；只接 4-3。 */
+      id: 'main-17',
+      levelId: 'level:main-ch4-iron-dock',
+      num: '4-4',
+      requires: ['main-16'],
+      at: { col: 13, row: 0 },
     },
   ],
 };
