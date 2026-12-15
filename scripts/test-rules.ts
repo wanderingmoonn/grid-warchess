@@ -409,6 +409,7 @@ import {
   sameTeam,
   teamOf,
   teamNameOf,
+  situationWhenHolds,
 } from '../src/core/rules.ts';
 import { buildBattleCard } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
@@ -21654,6 +21655,41 @@ test('第 4 章 4-2b「护住铁厂」：敌方开局金币清零，攒到 gold 
   assert.ok(cur.players.B.gold >= amount, `判 B 赢时 B 金币该 ≥ ${amount}（实际 ${cur.players.B.gold}）`);
 });
 
+test('目标提醒（通用）：gold 目标带 alertWhen → 条件成立时「该提醒」；4-2b 的敌方 gold 目标配了 alertWhen', () => {
+  /*
+   * 2026-12-15 用户：「敌方快收集满金币的时候玩家难以察觉，我觉得应该给关卡模式加一个通用功能，
+   * 就是在某些情况下让上面这个目标显示高亮闪烁提醒玩家。」
+   * → `LevelGoal` 的 gold 类型加 `alertWhen?: LevelWhen`，由 `situationWhenHolds` 评估，
+   *   `levelGoalDisplay` 返回 `goalAlert`，`panel.ts` 给顶栏目标 chip 加 `is-alert` 类做闪烁。
+   * 这里验规则层：① 4-2b 的 gold 目标带了 alertWhen；② 局势评估在阈值前后分别 false/true；
+   * ③ 没带 alertWhen 的关卡（比如 4-3 takeCity 目标）不会提醒。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const goldGoal = (s.config.level?.goals ?? []).find((g) => g.kind === 'gold') as
+    | { kind: 'gold'; amount: number; alertWhen?: unknown }
+    | undefined;
+  assert.ok(goldGoal, '4-2b 该有 gold 目标');
+  assert.ok(goldGoal!.alertWhen, '4-2b 的 gold 目标该带 alertWhen（提醒条件）');
+
+  /* 局势评估：金币没到提醒阈值 → false；超过 → true */
+  const aw = goldGoal!.alertWhen as { kind: string; value: number };
+  {
+    const low = structuredClone(s);
+    low.players.B.gold = Math.max(0, aw.value - 1);
+    assert.equal(situationWhenHolds(low, aw as never), false, '金币没到提醒阈值不该提醒');
+    const high = structuredClone(s);
+    high.players.B.gold = aw.value;
+    assert.equal(situationWhenHolds(high, aw as never), true, '金币到提醒阈值该提醒');
+  }
+  /* 提醒阈值该小于判赢线（不然来不及提醒） */
+  assert.ok(aw.value < goldGoal!.amount, `提醒阈值 ${aw.value} 该小于判赢线 ${goldGoal!.amount}`);
+
+  /* 4-3（takeCity 目标）没有 gold 目标 → 不会提醒 */
+  const oil = levelById('level:main-ch4-oil-port')!;
+  assert.ok(!(oil.goals ?? []).some((g) => g.kind === 'gold' && (g as { alertWhen?: unknown }).alertWhen), '4-3 没有 gold 目标提醒');
+});
+
 test('第 4 章 4-2b「护住铁厂」：经济单位走不动（四周放水），而且照样吃河岸 +3', () => {
   /*
    * 规则（2026-12-15 用户）：经济单位不能再「自己往河边跑、变成送死」。
@@ -21794,6 +21830,40 @@ test('第 4 章 4-2b「护住铁厂」：玩家领地（河西）刷兵要点亮
     assert.ok(reveals.length > 0, `事件「${ev.id}」在玩家领地刷兵，必须带 reveal 点亮告诉玩家`);
     for (const rv of reveals) {
       assert.ok((rv.turns ?? 1) > 0, `事件「${ev.id}」的 reveal 要用有限正数（不是负数永久亮）`);
+    }
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：西岸（玩家领地）刷兵点都在玩家开局要塞的北边', () => {
+  /*
+   * 2026-12-15 用户：「西边刷兵事件都检查一下，不要直接刷在城市附近，往北边挪到那个玩家开局要塞的北边。」
+   * 规则：4-2b 所有落在河西（x < 河流中线）的刷兵点，y 都要**小于玩家要塞的 y**（要塞北边）。
+   * 不写坐标、不写事件 id。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const myFort = s.units.find((u) => u.owner === 'A' && u.type === 'fortress');
+  assert.ok(myFort, '我方该有开局要塞');
+  let riverX = -1;
+  for (let x = 0; x < s.w && riverX < 0; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) riverX = x;
+  }
+  assert.ok(riverX >= 0, '4-2b 该有河');
+  for (const ev of level.events ?? []) {
+    for (const a of ev.do) {
+      if (a.kind !== 'spawn' || a.owner !== 'B') continue;
+      for (const u of a.units) {
+        if (u.x >= riverX) continue;
+        assert.ok(
+          u.y < myFort!.y,
+          `事件「${ev.id}」的西岸刷兵 (${u.x},${u.y}) 该在要塞 (${myFort!.x},${myFort!.y}) 北边（y < ${myFort!.y}）`,
+        );
+      }
     }
   }
 });

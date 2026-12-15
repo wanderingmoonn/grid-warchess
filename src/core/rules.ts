@@ -5795,6 +5795,38 @@ function cmpNum(a: number, op: '>=' | '<=' | '=' | '>' | '<' | undefined, b: num
   return a >= b;
 }
 
+/**
+ * **局势条件**单独评估（2026-12-15，关卡目标高亮提醒用）。
+ *
+ * `eventMatches` 需要「这一手」的上下文（died / moved / fired），界面层拿不到也不该造；
+ * 而提醒只用得到**读当前局面**的那几种叶子：金币 `gold`、城时代 `cityEra`、城血 `cityHp`、
+ * 无双峰值 `musouPeak`、困难项 `challenge`、场上无某兵 `noUnits`——外加 `all` / `any` / `not` 组合。
+ * 带时间或边沿的叶子（turn / fired / enter / unitDied）在这里恒为 false（"不知道"就当不提醒）。
+ *
+ * 纯函数：只读 `s`，不写。界面（`levelGoalDisplay`）和规则共用这一把尺子。
+ */
+export function situationWhenHolds(s: GameState, when: import('./level.ts').LevelWhen): boolean {
+  if ('all' in when) return when.all.every((w) => situationWhenHolds(s, w));
+  if ('any' in when) return when.any.some((w) => situationWhenHolds(s, w));
+  if ('not' in when) return !situationWhenHolds(s, when.not);
+  if (when.kind === 'gold') return cmpNum(s.players[when.seat]?.gold ?? 0, when.op, when.value);
+  if (when.kind === 'cityEra' || when.kind === 'cityHp') {
+    const own = s.cities.filter((c) => c.owner === when.seat && !c.ruined);
+    const actual = own.length === 0
+      ? 0
+      : when.kind === 'cityEra'
+        ? Math.max(...own.map((c) => c.era))
+        : Math.min(...own.map((c) => c.hp));
+    return cmpNum(actual, when.op, when.value);
+  }
+  if (when.kind === 'musouPeak') return !!s.levelState?.musouPeak;
+  if (when.kind === 'challenge') return isChallengeActive(s, when.id);
+  if (when.kind === 'noUnits') {
+    return !s.units.some((u) => u.owner === when.owner && baseUnitType(u.type) === when.type && u.hp > 0);
+  }
+  return false;
+}
+
 function eventMatches(
   when: import('./level.ts').LevelWhen,
   cur: GameState,

@@ -569,8 +569,14 @@ export type LevelGoal =
    * 和"守到第 N 次行动"是同一类"过程目标"，区别只在于衡量的是经济而不是时间。
    * 读的是**当前**金币（不是累计收入）——所以花钱会把它推远，作者想让它成立，
    * 就得保证这一关的金矿/收入撑得起这个数（或者由 `gold` 事件往里面注钱）。
+   *
+   * **`alertWhen`（2026-12-15 用户加的通用提醒）**：局势条件 `LevelWhen` 成立时，
+   * 顶栏这个目标高亮闪烁提醒玩家（比如「对方快攒到 `amount` 了」）。只在**读当前局面**
+   * 的叶子（gold / cityEra / cityHp / noUnits / all / any / not）上有效——
+   * 带时间/边沿的条件（turn / fired / enter / unitDied）视为不提醒。
+   * 由 `levelGoalDisplay` 评估、`panel.ts` 加 `is-alert` 类、`shell.css` 做闪烁动画。
    */
-  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number }
+  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number; alertWhen?: LevelWhen }
   /**
    * 打掉（或占领）**指定的某座城**算赢（2026-12-08 加的）。
    *
@@ -3872,7 +3878,17 @@ function normalizeGoals(
         errors.push(`胜利条件「攒钱」的金额要在 1~99999（现在 ${String(g.amount)}）`);
         continue;
       }
-      out.push({ kind: 'gold', seat, amount, ...groupOf(g.group, '攒钱', errors) });
+      /* 目标提醒（2026-12-15）：`alertWhen` 用同一套 `normalizeWhen` 校验并保留 */
+      const alertWhen = g.alertWhen === undefined || g.alertWhen === null
+        ? undefined
+        : normalizeWhen(g.alertWhen, '攒钱目标提醒', map, seated, errors);
+      out.push({
+        kind: 'gold',
+        seat,
+        amount,
+        ...groupOf(g.group, '攒钱', errors),
+        ...(alertWhen ? { alertWhen } : {}),
+      });
       continue;
     }
 

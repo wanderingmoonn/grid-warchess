@@ -3365,6 +3365,8 @@ export interface TopbarState {
   goalLine?: string;
   goalSummary?: string;
   goalDetails?: string;
+  /** 目标提醒：true → 顶栏目标 chip 高亮闪烁（`levelGoalDisplay` 按 `alertWhen` 算，2026-12-15） */
+  goalAlert?: boolean;
   challengeProgress?: readonly ChallengeEvalResult[];
   /**
    * 正在复盘（看一份回放）。
@@ -3494,6 +3496,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.goalLine ?? '',
     s.goalSummary ?? '',
     s.goalDetails ?? '',
+    s.goalAlert ? 1 : 0,
     s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
     // 上帝模式那颗「撤回」的可用状态（undoStack 有没有东西）也进签名
     s.canUndo ? 1 : 0,
@@ -3543,6 +3546,11 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     goal.hidden = text === '';
     goal.title = s.goalDetails || text;
     goal.textContent = s.goalSummary || text;
+    /*
+     * 目标提醒：`goalAlert` 为 true 时给 chip 加 `is-alert`（shell.css 里做高亮闪烁），
+     * 没触发就撤掉——别让动画一直挂着。
+     */
+    goal.classList.toggle('is-alert', !!s.goalAlert);
     const info = ref('goal-info');
     if (info) {
       if (!text && info.hidePopover) info.hidePopover();

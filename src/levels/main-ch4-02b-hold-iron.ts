@@ -25,7 +25,7 @@
  *
  * 光守城不行，玩家可以缩着不出击（尤其是 `survive` 撑 36 手那种）。所以敌方有一条
  * **钱袋子胜利**：
- *   · 敌方开局金币**清空**（`setup.gold: { A: 300, B: 0 }`）；
+ *   · 敌方开局金币**清空**（`setup.gold: { A: 400, B: 0 }`）；
  *   · `gold` 目标：B 手上金币到 `OVERFLOW_GOLD` = **1000** → 判 **B** 赢；
  *   · 经济区满编时每回合（一个 B 回合 = 两推）进账 **134**（放水后临水 +3：农业公司 51 +
  *     兵工厂 14 + 3 个种植园主各 23；实测 134）；
@@ -163,9 +163,10 @@ export const mainCh4HoldIron: LevelDef = {
   /* B 无城（cityless）→ 靠经济区供血；不升级（noUpgrade） */
   seats: { count: 2, ai: ['B'], noUpgrade: ['B'], cityless: ['B'] },
   /*
-   * 开局金：A **300**（2026-12-15 用户：200 太少先改成 300）；**B = 0**（用户：清空，攒钱目标才有意义）。
+   * 开局金：A **400**（2026-12-15 用户：200→300→400，「这关还是有些难度」）；
+   * **B = 0**（用户：清空，攒钱目标才有意义）。
    */
-  setup: { startEra: 3, firstSide: 'A', gold: { A: 300, B: 0 } },
+  setup: { startEra: 3, firstSide: 'A', gold: { A: 400, B: 0 } },
   deploy: {
     A: [
       /* 守军沿河西岸摆开（城 (2~3,11~12) 东侧） */
@@ -231,7 +232,18 @@ export const mainCh4HoldIron: LevelDef = {
    */
   goals: [
     { kind: 'survive', seat: 'A', untilTurn: 36, group: 1 },
-    { kind: 'gold', seat: 'B', amount: OVERFLOW_GOLD, group: 2 },
+    {
+      kind: 'gold',
+      seat: 'B',
+      amount: OVERFLOW_GOLD,
+      group: 2,
+      /*
+       * 目标提醒（2026-12-15 用户）：「敌方快收集满金币的时候玩家难以察觉」→ 顶栏目标
+       * 高亮闪烁。阈值 700（= 1000 的 70%）：无击杀时 turn 13 的 804 起开始闪，
+       * turn 15 938，turn 16 判赢 —— 给玩家 2~3 手反应时间。
+       */
+      alertWhen: { kind: 'gold', seat: 'B', op: '>=', value: 700 },
+    },
   ],
   events: [
     {
@@ -245,7 +257,9 @@ export const mainCh4HoldIron: LevelDef = {
           title: '护住铁厂',
           text:
             '「斥候」对岸那几个人在种地。他们没拿枪。\n' +
-            '「队长」他们种的东西变成子弹，一颗颗打过来。城守好——过河的这条路，也守好。',
+            '「队长」他们种的东西变成子弹。城守好——过河的路，也守好。\n' +
+            '「哨兵」还有——一升蒸汽时代，他们就知道我们来了：河两岸会涌出很多很多敌人。\n' +
+            '「队长」那就抢在他们前头：先断他的粮。',
         },
       ],
     },
@@ -291,41 +305,44 @@ export const mainCh4HoldIron: LevelDef = {
       ],
     },
     /*
-     * 第 20 手：两路一起压。西岸 (0,6)(0,7) 是玩家领地 → 点亮一回合；
+     * 第 20 手：两路一起压。西岸 (0,5)(1,5)（**要塞 (2,6) 的北边**，不贴城）是玩家领地 → 点亮一回合；
      * 东岸 (19,12) 是敌方领地 → 直接刷、不点亮（2026-12-15 用户口径）。
+     * 2026-12-15 二次（用户）：「西边刷兵事件都检查一下，不要直接刷在城市附近，
+     * 往北边挪到那个玩家开局要塞的北边」→ 原 (0,6)(0,7) 挪到 (0,5)(1,5)。
      */
     {
       id: 'wave-3',
       when: { kind: 'turn', at: 20 },
       do: [
         { kind: 'log', text: '两路人马一起压上来了。' },
-        { kind: 'reveal', zone: { x0: 0, y0: 5, x1: 2, y1: 8 }, turns: 1 },
+        { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 3, y1: 6 }, turns: 1 },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'armoredcar', x: 0, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'mg', x: 0, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 0, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'mg', x: 1, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
             { type: 'armoredcar', x: 19, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
     },
     /*
-     * 第 26 手：最后一波。西岸 (0,10) 是玩家领地 → 点亮一回合；
+     * 第 26 手：最后一波。西岸 (3,5)（**要塞 (2,6) 的北边**）是玩家领地 → 点亮一回合；
      * 东岸 (19,3)(19,4) 是敌方领地 → 直接刷、不点亮。
+     * 原 (0,10) 贴城，挪到 (3,5)。
      */
     {
       id: 'wave-4',
       when: { kind: 'turn', at: 26 },
       do: [
         { kind: 'log', text: '他们把所有能动的都派出来了。' },
-        { kind: 'reveal', zone: { x0: 0, y0: 9, x1: 2, y1: 11 }, turns: 1 },
+        { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 4, y1: 6 }, turns: 1 },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'armoredcar', x: 0, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 3, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'armoredcar', x: 19, y: 3, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'mg', x: 19, y: 4, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
           ],
