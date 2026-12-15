@@ -21527,14 +21527,31 @@ test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会
   const afterFirst = [...spawnedTypes].filter((t) => countOf(cur, t) > (opening[t] ?? 0));
   assert.ok(afterFirst.length > 0, `第 ${firstWaveAt} 手该刷出兵来（刷到的兵种：${[...spawnedTypes].join(',')}）`);
 
-  /* 守到时限 → A 赢（时限本身从 goals 里读，不写死 36） */
-  for (let i = 0; i < holdUntil + 60 && !cur.winner; i += 1) {
-    const r = applyAction(cur, { type: 'END_TURN' });
+  /*
+   * 守到时限 → A 赢。注意：4-2b 现在还有一条「B 攒够钱就赢」（`gold` 目标，
+   * 无击杀第 10 手就触发），所以不能真的空过——要先切断经济区（拆除敌军全部
+   * 经济单位）让 B 攒不到钱，再空过到时限。
+   */
+  const stripEconomy = (st: any) => {
+    const copy = structuredClone(st);
+    copy.units = copy.units.filter((u: any) => !(u.owner === 'B' && ['planter', 'agribusiness', 'arsenal'].includes(u.type)));
+    return copy;
+  };
+  let holding = stripEconomy(cur);
+  /* 让结算对齐到 A 的回合，再一路空过 */
+  for (let i = 0; i < 6 && holding.current !== 'A'; i += 1) {
+    const r = applyAction(holding, { type: 'END_TURN' });
     if (!r.ok) break;
-    cur = r.state;
+    holding = r.state;
   }
-  assert.equal(cur.winner, 'A', `守到 ${holdUntil} 手判 A 赢`);
-  assert.ok(cur.turn >= holdUntil, `实际 turn=${cur.turn}`);
+  for (let i = 0; i < holdUntil * 2 + 60 && !holding.winner; i += 1) {
+    const r = applyAction(holding, { type: 'END_TURN' });
+    if (!r.ok) break;
+    holding = r.state;
+  }
+  assert.equal(holding.winner, 'A', `守到 ${holdUntil} 手判 A 赢`);
+  assert.ok(holding.turn >= holdUntil, `实际 turn=${holding.turn}`);
+  cur = holding;
 
   /*
    * 升级刷兵：把 A 的城升到时代 4 → 事件 `up4-wave` 该多刷一波。
@@ -21583,6 +21600,95 @@ test('第 4 章 4-2b「护住铁厂」：清掉经济单位 → 敌方进账变�
     withoutFarm < withFarm,
     `经济单位被清后 B 的进账该变少（有种植园主 ${withFarm}，没有之后 ${withoutFarm}）`,
   );
+});
+
+test('第 4 章 4-2b「护住铁厂」：敌方开局金币清零，攒到 gold 目标的钱就判 B 赢', () => {
+  /*
+   * 规则（2026-12-15 用户定）：光让玩家守 36 手不够（玩家可以缩着不出击），
+   * 所以给敌方一条「钱袋子胜利」——开局金清空 + `gold` 目标；空过不管经济区，
+   * B 攒到 amount 就判 B 赢。数值从关卡自己的 goals 读，不写死 600 / 第 10 手。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(s.players.B.gold, 0, '4-2b 敌方开局金币清空');
+
+  const goldGoal = (level.goals ?? []).find((g) => g.kind === 'gold') as
+    | { kind: 'gold'; seat: 'B'; amount: number }
+    | undefined;
+  assert.ok(goldGoal, '4-2b 该有「敌方攒到 N 就赢」的 gold 目标');
+  assert.equal(goldGoal!.seat, 'B', 'gold 目标是敌方赢');
+  const amount = goldGoal!.amount;
+  assert.ok(amount > 0, 'amount 该是正数');
+
+  /* 空过（A 什么也不做、不碰经济区）：B 迟早攒到 amount → B 赢 */
+  let cur = s;
+  let bWon: { winner: string | null; turn: number } | null = null;
+  for (let i = 0; i < 120 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  bWon = { winner: cur.winner, turn: cur.turn };
+  assert.equal(bWon.winner, 'B', `空过不碰经济区，B 攒到 ${amount} 该判 B 赢（实际 winner=${bWon.winner}, turn=${bWon.turn}）`);
+  assert.ok(cur.players.B.gold >= amount, `判 B 赢时 B 金币该 ≥ ${amount}（实际 ${cur.players.B.gold}）`);
+});
+
+test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① `{ kind: 'gold', seat: 'B', amount: N }`：B 手上金币 ≥ N 且没出局 → B 赢；
+   *   ② 同一 group 里多条目标是「且」（必须同一赢家）；`survive(A)` + `gold(B)`
+   *      写在同一组永远不成立（赢家不同）——所以两条要分 group（组间是「或」）；
+   *   ③ 开局 B 的金币小于 N 时，开局不判赢。
+   * 用最小关卡验规则，不碰具体关卡的数值。
+   */
+  const mk = (goals: any[]) => ({
+    id: 'level:probe-gold-goal', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], source: 'builtin',
+    },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }] },
+    goals,
+  } as never);
+
+  /* ① B 攒到 N 判 B 赢（B 无城 cityless，无收入 → 手动把金币加上去） */
+  {
+    const lv = mk([{ kind: 'gold', seat: 'B', amount: 400 }]);
+    let s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+    assert.equal(s.winner, null, '开局金币为 0，不该判赢');
+    const poor = applyAction(structuredClone(s), { type: 'END_TURN' });
+    assert.equal(poor.ok ? poor.state.winner : 'x', null, '金币没到 amount 不判赢');
+    const rich = structuredClone(s);
+    rich.players.B.gold = 400;
+    const r = applyAction(rich, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', 'B', 'B 金币到 amount → 判 B 赢');
+  }
+  /* ② ③ 同组：survive(A) + gold(B) 永不成立；分 group 后 gold 先到 → B 赢 */
+  {
+    const same = mk([
+      { kind: 'survive', seat: 'A', untilTurn: 10 },
+      { kind: 'gold', seat: 'B', amount: 400 },
+    ]);
+    let s = createMatch({ ...DEFAULT_CONFIG, level: same }, 1);
+    s = structuredClone(s);
+    s.players.B.gold = 999;
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', null, '同组的 survive(A)+gold(B) 赢家不同 → 永远不成立');
+
+    const split = mk([
+      { kind: 'survive', seat: 'A', untilTurn: 10, group: 1 },
+      { kind: 'gold', seat: 'B', amount: 400, group: 2 },
+    ]);
+    let t = createMatch({ ...DEFAULT_CONFIG, level: split }, 1);
+    t = structuredClone(t);
+    t.players.B.gold = 999;
+    const r2 = applyAction(t, { type: 'END_TURN' });
+    assert.equal(r2.ok ? r2.state.winner : 'x', 'B', '分 group 后 gold(B) 成立 → B 赢');
+  }
 });
 
 test('点亮（reveal）：负数是「永远亮」（引擎语义不变），有限数字到点就熄；4-2a 的点亮用有限手数', () => {
