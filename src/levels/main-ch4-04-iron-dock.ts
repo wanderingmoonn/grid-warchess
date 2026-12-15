@@ -255,8 +255,10 @@ export const mainCh4IronDock: LevelDef = {
       ],
     },
     /*
-     * 援军：每 4 手从东边河面刷一波（**只刷炮艇**，不刷装甲车——没有敌方陆军），
-     * 写死到第 24 手（够打到任何结局）。
+     * 援军：每 4 手从**地图最东边的水面**（x=29，32 列地图靠东；河面 y=10/11/12）刷一波
+     * （**只刷炮艇**，不刷装甲车——没有敌方陆军），写死到第 24 手（够打到任何结局）。
+     * 2026-12-16 用户：原来刷在 x=20~25 河面中段，改成最东边；x=31 实测会被 AI 挪位，
+     * x=29 实测三条都在刷出点不动（x=29 已够东——再东是边缘 x=30/31）。
      */
     {
       id: 'reinforce-1',
@@ -267,7 +269,7 @@ export const mainCh4IronDock: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'gunboat', x: 20, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],
@@ -281,8 +283,8 @@ export const mainCh4IronDock: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'gunboat', x: 21, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'gunboat', x: 21, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],
@@ -296,7 +298,7 @@ export const mainCh4IronDock: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'gunboat', x: 22, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],
@@ -310,8 +312,8 @@ export const mainCh4IronDock: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'gunboat', x: 23, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'gunboat', x: 23, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],
@@ -325,7 +327,7 @@ export const mainCh4IronDock: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'gunboat', x: 24, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],
@@ -339,8 +341,8 @@ export const mainCh4IronDock: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'gunboat', x: 25, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'gunboat', x: 25, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 29, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],

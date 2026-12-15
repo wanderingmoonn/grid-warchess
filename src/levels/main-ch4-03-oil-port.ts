@@ -41,7 +41,8 @@
  *
  *   A（玩家，西岸）：
  *     港城 1 座（火器城，时代 3 起步——玩家能升到 4，触发升级刷兵）
- *     步枪兵 3、机枪队 1、炮艇 2、工程师 1
+ *     步枪兵 3、机枪队 1、炮艇 2、工程师 1（2026-12-16 用户：普通难度再加
+ *     装甲车 2、铁甲舰 1、种植园主 2——不然困难三星过不了）
  *   B（敌方，东岸）：
  *     油港城 1 座（蒸汽城，时代 4）
  *     步枪兵 2、铁甲舰 2（core:kiter）、炮艇 2（core:kiter）、**敌方要塞 2 座**（礁石 (16,12)(17,12)）
@@ -136,6 +137,15 @@ export const mainCh4OilPort: LevelDef = {
       { type: 'rifleman', x: 3, y: 11 },
       { type: 'mg', x: 4, y: 11 },
       { type: 'foreman', x: 2, y: 10 },
+      /*
+       * 2026-12-16 用户：「4-3 普通难度加 2 个装甲车和 1 个铁甲舰和 2 个种植园主」——
+       * 装甲车在城西空地、铁甲舰在湖西口（炮艇旁边）、种植园主在西岸（农业公司要临水能造）。
+       */
+      { type: 'armoredcar', x: 1, y: 10 },
+      { type: 'armoredcar', x: 1, y: 11 },
+      { type: 'ironclad', x: 9, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      { type: 'planter', x: 0, y: 12, aiProfile: 'core:marcher', aiAutonomy: 1 },
+      { type: 'planter', x: 2, y: 13, aiProfile: 'core:marcher', aiAutonomy: 1 },
       /* 两条炮艇：在我方城外的湖西口（x=9） */
       { type: 'gunboat', x: 9, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
       { type: 'gunboat', x: 9, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
