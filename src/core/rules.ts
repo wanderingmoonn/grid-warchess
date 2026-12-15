@@ -6117,7 +6117,8 @@ function deploySeat(s: GameState, seat: PlayerId): void {
  * 这一关能不能打通，是批量自检的事，不是引擎的事。
  */
 /**
- * 点亮一片区域：这些格子此后一直可见（见 `GameState.revealed`）。
+ * 点亮一片区域：这些格子此后一直可见（见 `GameState.revealed`），除非 `turns` 给了正数，
+ * 那就只亮到 `until` 那个行动序号为止、到期重新没入迷雾。
  *
  * 不播报：作者会自己配一句 `say`，引擎再补一句"视野点亮了 N 格"只会把战报弄脏。
  * 重复点亮同一片是幂等的（Set 去重），所以可以放心放进 `repeat` 的事件里。
@@ -6137,8 +6138,12 @@ function revealZone(
    * 两家局正好是一个完整的轮次。
    */
   /*
-   * 负数 = 一直亮。用一个大数而不是 `Infinity`：`Infinity` 存进 JSON 会变成 null，
+   * 负数 = 一直亮（语义保持不变，2026-12-15 用户定：保持负数=永久点亮）。
+   * 用一个大数而不是 `Infinity`：`Infinity` 存进 JSON 会变成 null，
    * 存档再读出来就成了"亮到 0"，反而全灭。999999 比任何一局的行动数都大。
+   *
+   * 「一直亮着的格子后期容易让人误解」是**关卡作者**的事（别在关卡里写负数，
+   * 写一个有限的手数就行），不是把引擎能力砍掉。
    */
   const FOREVER = 999999;
   const until = turns < 0 ? FOREVER : s.turn + Math.max(1, Math.round(turns));

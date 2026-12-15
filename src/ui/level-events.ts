@@ -524,6 +524,11 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         </span>`;
     }
     if (act.kind === 'reveal') {
+      /*
+       * `turns` 写负数 = 一直亮（引擎语义不变）。编辑器保留「一直亮」勾选框，
+       * 但给一句提示：一直亮的格子后期容易让人误解成那里还看得见，关卡里
+       * 尽量填有限的手数（2026-12-15 用户：关卡里别写负数，写有限数字）。
+       */
       const forever = (act.turns ?? 1) < 0;
       return `${kindSel}<span class="level-when-arg">
           点亮 <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
@@ -534,7 +539,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           <label class="editor-check"><input type="checkbox" data-reveal-forever="${key}" ${
             forever ? 'checked' : ''
           }> 一直亮</label>
-          <span class="field-hint">（到期重新没入迷雾；1 次 ≈ 亮到下一手）</span>
+          <span class="field-hint">（到期重新没入迷雾；1 次 ≈ 亮到下一手；一直亮的格子后期容易让人误解）</span>
         </span>`;
     }
     if (act.kind === 'gold') {

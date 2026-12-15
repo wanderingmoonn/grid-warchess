@@ -21639,49 +21639,68 @@ test('第 4 章 4-2a「鞍上铁骑」：玩家无城、敌方一座蒸汽城，
   assert.equal(foeCities[0]!.era, 4, '敌城是蒸汽城');
 
   const foes = s.units.filter((u) => u.owner === 'B');
-  assert.equal(foes.filter((u) => u.type === 'fortress').length, 3, '三座要塞（各占一路口）');
-  /* 看水的是本关自定义的防御工事（redoubt），不是内置的炮台（battery） */
-  assert.equal(foes.filter((u) => u.type === 'redoubt').length, 4, '四座防御工事（两座看中塘、两座看东塘）');
+  assert.equal(foes.filter((u) => u.type === 'fortress').length, 3, '三座要塞（各占一路口，同时看住水面）');
+  /*
+   * 2026-12-15 用户定：「不需要关卡自定义防御建筑……现在第四时代不就有要塞这个
+   * 炮塔类建筑吗，把这 3 个位置挪一下或者把水域位置挪一下让射程覆盖水域附近格子就行了。
+   * 自定义只在不得不这样搞的时候才搞。」
+   * → 删掉 redoubt，看水就靠这 3 座内置要塞。
+   */
+  assert.equal(foes.filter((u) => u.type === 'redoubt').length, 0, '不再有自定义防御工事');
+  assert.equal(s.unitTypes.redoubt, undefined, '没建关卡自定义兵种');
   assert.equal(foes.filter((u) => u.type === 'battery').length, 0, '不该有内置炮台（那是概括说法，不是兵种名）');
-  assert.equal(s.unitTypes.redoubt?.name, '防御工事', '自定义防御建筑的名字');
-  assert.equal(s.unitTypes.redoubt?.summonedOnly, true, '关卡自定义、不进产线');
-  /* 要塞/防御工事是建筑、靠反应射击；会走路的敌兵必须挂单兵 AI，不然发呆 */
+  /* 要塞是建筑、靠反应射击；会走路的敌兵必须挂单兵 AI，不然发呆 */
   for (const u of foes) {
-    if (u.type === 'fortress' || u.type === 'redoubt') continue;
+    if (u.type === 'fortress') continue;
     assert.ok(u.custom?.unitAiProfile, `敌方 ${u.type} 没挂单兵 AI`);
   }
 });
 
-test('第 4 章 4-2a「鞍上铁骑」：三个水面，防御工事看着中塘/东塘，工程兵能靠西池盖军营', () => {
+test('第 4 章 4-2a「鞍上铁骑」：三个水面，要塞看住中塘/东塘，工程兵能靠西池盖军营', () => {
   const level = levelById('level:main-ch4-iron-riders')!;
   const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
   const w = s.w;
   const terrainAt = (x, y) => s.tiles[y * w + x]!.terrain;
   const isWater = (x, y) => terrainAt(x, y) === 'water' || terrainAt(x, y) === 'shallow';
 
-  /* 三个水面各 2×2：西池 (6~7,13~14) / 中塘 (10~11,12~13) / 东塘 (19~20,11~12) */
-  for (const [x, y] of [[6, 13], [7, 13], [6, 14], [7, 14], [10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]]) {
-    assert.ok(isWater(x, y), `(${x},${y}) 该是水面`);
-  }
-
   /*
-   * 防御工事射程 4、视野 = 射程：中塘、东塘的每一格水都在某座防御工事的射程内
-   * （"这几个水面还能成为关键节点用敌方防御建筑看住"）。
+   * 三个水面各 2×2（2026-12-15 调整）：
+   *   西池 (6~7,13~14) 不动——贴玩家起点、不设防（工程兵盖军营）；
+   *   中塘 (12~13,11~12) —— 挪到要塞2 (13,9) 南面，四面水格都在它射程 4 内；
+   *   东塘 (17~18,12~13) —— 挪到要塞3 (16,12) 东面，四面水格都在它射程 4 内。
    */
-  const batteries = s.units.filter((u) => u.owner === 'B' && u.type === 'redoubt');
-  /* 只看三处主要水面（(13,6)/(13,7) 那两格浅流是地图上的小浅滩，不算要看的节点） */
-  const pools = [[6, 13], [7, 13], [6, 14], [7, 14], [10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]];
-  for (const [x, y] of pools) {
-    const covered = batteries.some((b) => Math.abs(b.x - x) + Math.abs(b.y - y) <= 4);
-    assert.ok(covered, `水面 (${x},${y}) 不在任何防御工事射程内`);
+  const west = [[6, 13], [7, 13], [6, 14], [7, 14]];
+  const mid = [[12, 11], [13, 11], [12, 12], [13, 12]];
+  const east = [[17, 12], [18, 12], [17, 13], [18, 13]];
+  for (const pool of [west, mid, east]) {
+    for (const [x, y] of pool) assert.ok(isWater(x, y), `(${x},${y}) 该是水面`);
+  }
+  /* 旧位置已经还原成陆地 */
+  for (const [x, y] of [[10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]]) {
+    assert.equal(isWater(x, y), false, `旧水面 (${x},${y}) 该已填平`);
   }
 
-  /* 军营要临水才能盖：工程兵走到西池南面 (8,16) 后，能在 (7,15)/(8,14) 侧贴水盖军营 */
+  /* 看水的是 3 座内置要塞（射程 4、视野 = 射程）：中塘每格被要塞2 盖、东塘每格被要塞3 盖 */
+  const forts = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
+  const covers = (fx, fy, x, y) => Math.abs(fx - x) + Math.abs(fy - y) <= 4;
+  for (const [x, y] of mid) {
+    assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `中塘 (${x},${y}) 不在任何要塞射程内`);
+    assert.ok(covers(13, 9, x, y), `中塘 (${x},${y}) 该在要塞2 (13,9) 的射程里`);
+  }
+  for (const [x, y] of east) {
+    assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `东塘 (${x},${y}) 不在任何要塞射程内`);
+    assert.ok(covers(16, 12, x, y), `东塘 (${x},${y}) 该在要塞3 (16,12) 的射程里`);
+  }
+  /* 西池留给玩家：不该被要塞盖到（否则开局工程兵靠近就被打） */
+  for (const [x, y] of west) {
+    assert.ok(!forts.some((f) => covers(f.x, f.y, x, y)), `西池 (${x},${y}) 不该在要塞射程内（留给我方落脚）`);
+  }
+
+  /* 军营要临水才能盖：工程兵站在西池边 (8,14)/(8,13)/(7,15) 能贴水盖军营 */
   const foreman = s.units.find((u) => u.owner === 'A' && u.type === 'foreman')!;
-  const probe = { ...foreman, x: 8, y: 16 };
-  const campOk = (x, y) => buildSiteError(s, s.unitTypes.camp, probe, x, y) === null;
-  assert.ok(campOk(7, 15) || campOk(8, 14), '工程兵贴西池能盖军营（临水条件）');
-  assert.equal(campOk(20, 20), false, '离水远的格子不能盖军营');
+  const campOk = (fx, fy, x, y) => buildSiteError(s, s.unitTypes.camp, { ...foreman, x: fx, y: fy }, x, y) === null;
+  assert.ok(campOk(8, 14, 8, 14) || campOk(8, 13, 8, 13) || campOk(7, 15, 7, 15), '工程兵贴西池能盖军营（临水条件）');
+  assert.equal(campOk(8, 14, 20, 20), false, '离水远的格子不能盖军营');
 });
 
 test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
@@ -21716,6 +21735,71 @@ test('第 4 章 4-2a「鞍上铁骑」：第 6 手从东面来一队装甲车（
   const cars = cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar');
   assert.ok(cars.length >= 2, `第 6 手该刷出装甲车（实际 ${cars.length} 辆）`);
   assert.ok(cars.every((u) => u.custom?.unitAiProfile), '刷出来的装甲车挂了单兵 AI');
+});
+
+test('点亮（reveal）：负数是「永远亮」（引擎语义不变），有限数字到点就熄；4-2a 的点亮用有限手数', () => {
+  /*
+   * 用户 2026-12-15：「保持负数就是永久点亮的语义，把这个关卡里面的点亮不要设置成
+   * 负数就行了，设置成一个有限数字。」
+   *
+   * 所以引擎不动（`turns < 0` = 一直亮，`FOREVER`）；要改的只是**关卡里的写法**——
+   * 4-2a 改成有限数字（60 手），到点熄掉，不再永久亮着。
+   *
+   * 这里两侧都钉住：
+   *   ① 引擎：`turns: -1` 推到 100 手以后还看得见（永久语义没被改坏）；
+   *   ② 4-2a：它的 reveal 全是正数，而且到时（60 手后）真的熄灭。
+   */
+  const mk = (turns: number | undefined) => ({
+    id: `level:probe-reveal-${turns ?? 'default'}`, version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 10 }] },
+    events: [{ id: 'intro', when: { kind: 'turn', at: 1 }, do: [{ kind: 'reveal', zone: { x0: 8, y0: 8, x1: 9, y1: 9 }, ...(turns === undefined ? {} : { turns }) }] }],
+  } as never);
+  const far = 8 * 12 + 8;
+
+  /* ① 负数 = 一直亮 */
+  {
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: mk(-1) }, 1);
+    for (let i = 0; i < 100 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.ok(cur.turn > 60, `要推到 60 手以后（实际 turn=${cur.turn}）`);
+    assert.ok(playerView(cur, 'A').visible.includes(far), 'turns 写负数 = 一直亮（到点也不熄）');
+  }
+  /* ② 有限数字到点熄 */
+  {
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: mk(5) }, 1);
+    assert.ok(playerView(cur, 'A').visible.includes(far), '点亮那一刻看得见');
+    for (let i = 0; i < 14 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.equal(playerView(cur, 'A').visible.includes(far), false, '有限手数到点要熄');
+  }
+  /* ③ 4-2a 的点亮全是正数（没有负数），并且 60 手后熄灭 */
+  {
+    const lv = levelById('level:main-ch4-iron-riders')!;
+    const reveals: number[] = [];
+    for (const ev of lv.events ?? []) for (const a of ev.do) if (a.kind === 'reveal') reveals.push(a.turns ?? 1);
+    assert.ok(reveals.length > 0, '4-2a 该有点亮');
+    assert.ok(reveals.every((n) => n > 0), `4-2a 的点亮不该写负数：${reveals.join(',')}`);
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+    /* (23,5) 在点亮区（敌城附近那块），离我方很远 */
+    const cell = 5 * cur.w + 23;
+    assert.ok(playerView(cur, 'A').visible.includes(cell), '开局敌城那块该点亮');
+    for (let i = 0; i < 140 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.ok(cur.turn > 60, `要推到 60 手以后（实际 turn=${cur.turn}）`);
+    assert.equal(playerView(cur, 'A').visible.includes(cell), false, '4-2a 的点亮过了 60 手该熄掉');
+  }
 });
 
 test('card 动作结束时自动检查一次胜利条件（不用再走一步才弹战报卡）', () => {
