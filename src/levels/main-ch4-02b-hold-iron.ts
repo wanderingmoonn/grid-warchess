@@ -87,9 +87,13 @@
  *       wave-1（北 x=0）、wave-3（北 x=0）、wave-4（北 x=0）；
  *     → 刷在**东岸（x>8，敌方领地）**的（wave-2 的 x=19、wave-3/4 的 x=19）和**河面**（铁甲舰 x=8）
  *       直接刷、不点亮；
- *   · up4-seen / up4-wave（`cityEra(A) >= 4` + 自引用）：玩家升到蒸汽时代时，**在原波（东面装甲车 +
- *     机枪队）之上再加上**两条铁甲舰（时代 4 的船，x=8 的 y=0 / y=15；是「加上」不是替换）。
- *     2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船，这样压力大一些。」
+ *   · up4-seen / up4-wave（`cityEra(A) >= 4` + 自引用）：玩家升到蒸汽时代时——
+ *       - **西岸（玩家领地，往北挪到 x=0~1, y=0~3）**：4 装甲车 + 4 步枪兵（之前贴城市边，用户改北）；
+ *       - **东岸（x=19, y=6~13）**：4 装甲车 + 4 步枪兵；
+ *       - **河面**：两条铁甲舰（时代 4 的船，x=8 的 y=0 / y=15）；
+ *       - **全部点亮 1 回合**（reveal turns: 1）。
+ *     2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船，这样压力大一些。」「(后来) 西边往北挪，
+ *     河西/河东都改成 4 装甲车 + 4 步枪兵。」
  *
  * ══════════════════════════════════════════════════════════════
  * 胜负
@@ -358,11 +362,13 @@ export const mainCh4HoldIron: LevelDef = {
         /*
          * 2026-12-15 用户：「升级刷出来的兵增多，不仅东边刷，河西边也刷，这些刷出来的兵
          * 都点亮 1 回合给玩家压迫感。」
-         * — 东岸（x=19，敌方领地）和西岸（x=0~1，玩家领地）都刷；
-         * — 多的兵：东岸 装甲车 ×2 + 机枪队 ×2；西岸 装甲车 ×2 + 机枪队 ×1；
-         * — 河面 2 条铁甲舰（时代 4 的船，x=8 的 y=0 / y=15；挂 `core:kiter`）；
-         * — **全部点亮 1 回合**（turns: 1）：西岸整片 (0,0)-(3,15) + 东岸 (17,0)-(19,15) + 河面 (7,0)-(9,15)。
-         *   （之前只有西岸的点亮；用户这次要「都点亮」）。
+         * 2026-12-15 二次（用户）：「西边的升级刷兵直接刷城市边上了，这样不好，往北边挪，
+         * 并且这几个升级刷在河西边的兵改成 4 个装甲车和 4 个步枪兵，升级刷在河东边的兵
+         * 也改成这个。」
+         * → 西岸（x=0~2, y=0~3 北边）4 装甲车 + 4 步枪兵；
+         *    东岸（x=19, y=6~13）4 装甲车 + 4 步枪兵；
+         *    河面 2 条铁甲舰（x=8 的 y=0 / y=15）；
+         *    **全部点亮 1 回合**（turns: 1）。
          */
         { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 3, y1: 15 }, turns: 1 },
         { kind: 'reveal', zone: { x0: 17, y0: 0, x1: 19, y1: 15 }, turns: 1 },
@@ -371,15 +377,24 @@ export const mainCh4HoldIron: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            /* 东岸（x=19） */
+            /* 东岸（x=19，敌方领地）：4 装甲车 + 4 步枪兵 */
+            { type: 'armoredcar', x: 19, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'armoredcar', x: 19, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'armoredcar', x: 19, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'mg', x: 19, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            { type: 'mg', x: 19, y: 11, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            /* 西岸（x=0~1，玩家领地） */
-            { type: 'armoredcar', x: 0, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'armoredcar', x: 0, y: 14, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'mg', x: 1, y: 13, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 19, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'rifleman', x: 19, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'rifleman', x: 19, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'rifleman', x: 19, y: 11, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'rifleman', x: 19, y: 13, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            /* 西岸（x=0~2，玩家领地，往北挪到 y=0~3）：4 装甲车 + 4 步枪兵 */
+            { type: 'armoredcar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 0, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'armoredcar', x: 1, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'rifleman', x: 0, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'rifleman', x: 0, y: 3, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'rifleman', x: 1, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'rifleman', x: 1, y: 3, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
             /* 河面（x=8） */
             { type: 'ironclad', x: 8, y: 0, aiProfile: 'core:kiter', aiAutonomy: 1 },
             { type: 'ironclad', x: 8, y: 15, aiProfile: 'core:kiter', aiAutonomy: 1 },
