@@ -57,7 +57,7 @@
  *     步枪兵 ×2、装甲车 ×2、机枪队 ×2、工程师 ×1、**铁甲舰 ×2**（时代 4 的船，河面）
  *     **农业公司 ×2**（era4 经济单位，按地形产金）
  *   B（敌方，河上）：
- *     「船督」×1（关卡独有兵种：summonedOnly、水上、atk55/甲14/血130/射5/移4/**burst 4**、
+ *     「船督」×1（关卡独有兵种：summonedOnly、水上、atk55/甲14/血200/射5/移4/**burst 4**、
  *                **`siege-master` 破城**、`core:siege-chaser`）
  *     炮艇 ×2（`core:kiter`，护航）
  *     （**没有敌方陆军**：不摆火枪兵、不摆要塞）
@@ -136,7 +136,7 @@ export const mainCh4IronDock: LevelDef = {
    *
    * 2026-12-15 用户定调：
    *   ① 「头目的数值要高不少，考虑到时代 4 的特点是多段攻击，所以给他多段攻击次数要更多」
-   *      → atk 55（铁甲舰 40）、甲 14（10）、血 130（82）、**burst 4**（再改到 4）。
+   *      → atk 55（铁甲舰 40）、甲 14（10）、血 200（82；2026-12-15 用户最后定 200）、**burst 4**（再改到 4）。
    *   ② 「强大的头目沿着河过来，能快速把城市打破（给头目加一个破城的能力，复用已经有的东西）」
    *      → 能力 `siege-master`（「破城」：`siegeDamage` 钩子 ×2，`abilities.ts` 里现成的）：
    *        实测一次攻城动作（burst）就能把 99 血的蒸汽城打塌。
@@ -157,7 +157,7 @@ export const mainCh4IronDock: LevelDef = {
       move: 4,
       atk: 55,
       armor: 14,
-      maxHp: 130,
+      maxHp: 200,
       range: 5,
       vision: 5,
       domain: 'water',
