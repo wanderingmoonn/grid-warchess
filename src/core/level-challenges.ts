@@ -82,6 +82,32 @@ export interface LevelChallengeModifier {
    * 这条改的是"养得起多少人"，不是"抹掉你的人"。
    */
   maxPlayerUnits?: number;
+  /**
+   * 困难词条「产能爬坡」（2026-12-15）：
+   * 玩家**每造一次**某个兵种，该兵种的金币成本就乘 1.1，多次叠乘。
+   *
+   * 只作用于玩家方、按兵种各自累计；向上取整。
+   * 例：100 金 → 第 2 个 110 → 第 3 个 121 → 第 4 个 134……
+   * 只涨**金币**那一段（多资源扩展的粮/材不涨）。
+   */
+  risingCost?: boolean;
+  /**
+   * 困难词条「产能过热」（2026-12-15）：
+   * 玩家每造出某种兵，该兵种的金币成本倍率当场 +1（→ 2 倍）；
+   * 此后**玩家每过一个自己的回合**倍率 -0.5，直到回到 1 倍。
+   *
+   * 只作用于玩家方、按兵种各自算；向上取整。
+   * 例：造了一个 → 下一个 2 倍；过一回合 1.5 倍；再过一回合回到 1 倍。
+   * 和「产能爬坡」同时勾时两者相乘（1.2 × 2 = 2.4）。
+   */
+  productionOverheat?: boolean;
+  /**
+   * 困难词条「涉水而过」（2026-12-15）：
+   * 开局把所有**地形桥**都变成浅流（桥面拆掉、桥的底座改浅流）。
+   *
+   * 实现上就是建局后自动跑一段「把所有带桥的格子改成 shallow」的地形事件。
+   */
+  bridgeToShallow?: boolean;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -387,6 +413,89 @@ export function isChallengeUnitBanned(state: GameState, seat: PlayerId, typeId: 
   return challengePlayerLimits(state).banUnits.includes(typeId);
 }
 
+/**
+ * 困难词条「产能爬坡」开关（只认勾了这个词条的挑战）。
+ */
+export function isRisingCostActive(state: Pick<GameState, 'config'>): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  return activeChallengesOfConfig(state.config).some((c) => c.modifier?.risingCost === true);
+}
+
+/**
+ * 困难词条「产能过热」开关（只认勾了这个词条的挑战）。
+ */
+export function isProductionOverheatActive(state: Pick<GameState, 'config'>): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  return activeChallengesOfConfig(state.config).some((c) => c.modifier?.productionOverheat === true);
+}
+
+/**
+ * 困难词条「涉水而过」开关（只认勾了这个词条的挑战）。
+ */
+export function isBridgeToShallowActive(state: Pick<GameState, 'config'>): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  return activeChallengesOfConfig(state.config).some((c) => c.modifier?.bridgeToShallow === true);
+}
+
+/** 产能爬坡：每造一次，倍率 ×1.1 */
+export const RISING_COST_FACTOR = 1.1;
+/** 产能过热：每次生产抬到 2 倍，之后每过一回合减 0.5，最低 1 */
+export const OVERHEAT_START_MULT = 2;
+export const OVERHEAT_RECOVER_STEP = 0.5;
+
+/**
+ * 这个兵种当前的金币成本倍率（玩家方、按兵种）。
+ *
+ * 两条词条各管各的倍率，最后相乘：
+ *   · 产能爬坡：`1.1 ^ 已造次数`（永久累计）；
+ *   · 产能过热：`1 + 0.5 × max(0, 剩余回合数)`，且最低 1。
+ * 没有勾任何成本类词条时返回 1（普通对局零影响）。
+ */
+export function challengeCostMultiplier(
+  state: Pick<GameState, 'config' | 'levelState' | 'turn'>,
+  owner: PlayerId,
+  typeId: string,
+): number {
+  let mult = 1;
+  if (isRisingCostActive(state)) {
+    const made = state.levelState?.challengeCost?.built?.[owner]?.[typeId] ?? 0;
+    if (made > 0) mult *= RISING_COST_FACTOR ** made;
+  }
+  if (isProductionOverheatActive(state)) {
+    const at = state.levelState?.challengeCost?.overheat?.[owner]?.[typeId];
+    if (at !== undefined) {
+      mult *= Math.max(1, OVERHEAT_START_MULT - OVERHEAT_RECOVER_STEP * Math.max(0, state.turn - at));
+    }
+  }
+  return mult;
+}
+
+/** 把倍率套到单价上：向上取整（玩家只会多付、不会少付）。 */
+export function challengeCostWithMultiplier(gold: number, mult: number): number {
+  if (mult <= 1) return gold;
+  return Math.ceil(gold * mult - 1e-9);
+}
+
+/**
+ * 记一次"玩家造出了某个兵种"（只在勾了产能爬坡或产能过热时生效）。
+ * 由 `doRecruit` 在扣钱、放兵之后调用。
+ */
+export function noteChallengeProductionMade(state: GameState, owner: PlayerId, typeId: string): void {
+  const rising = isRisingCostActive(state);
+  const overheat = isProductionOverheatActive(state);
+  if (!rising && !overheat) return;
+  if (!state.levelState) state.levelState = { fired: [] };
+  const cc = (state.levelState.challengeCost ??= { built: {}, overheat: {} });
+  if (rising) {
+    const box = ((cc.built ??= {})[owner] ??= {});
+    box[typeId] = (box[typeId] ?? 0) + 1;
+  }
+  if (overheat) {
+    const box = ((cc.overheat ??= {})[owner] ??= {});
+    box[typeId] = state.turn;
+  }
+}
+
 /** 某席位单位享有的困难模式敌军攻击百分比加成（返回 0 表示无加成） */
 export function challengeEnemyAtkPct(state: GameState, seat: PlayerId): number {
   if (!state.config.levelChallenges?.length) return 0;
@@ -432,6 +541,9 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.forbidUpgrade) tags.push('禁升时代');
   if (m.forceFog) tags.push('强制迷雾');
   if (m.banUnits?.length) tags.push(`禁造 ${m.banUnits.length} 兵种`);
+  if (m.risingCost) tags.push('越造越贵');
+  if (m.productionOverheat) tags.push('造完涨价');
+  if (m.bridgeToShallow) tags.push('桥变浅流');
   return tags;
 }
 
@@ -646,6 +758,9 @@ export function validateLevelChallenges(
         ...(typeof m.maxPlayerUnits === 'number' && Number.isFinite(m.maxPlayerUnits)
           ? { maxPlayerUnits: Math.max(1, Math.round(m.maxPlayerUnits)) }
           : {}),
+        ...(m.risingCost === true ? { risingCost: true } : {}),
+        ...(m.productionOverheat === true ? { productionOverheat: true } : {}),
+        ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])

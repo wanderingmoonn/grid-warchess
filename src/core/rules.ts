@@ -30,12 +30,15 @@ import {
 import type { TurnEndCtx } from './ability-hooks.ts';
 import {
   applyChallengeUnitBuff,
+  challengeCostMultiplier,
+  challengeCostWithMultiplier,
   challengePlayerUnitCap,
   isPlayerSeatInChallenge,
   challengeEnemyAtkPct,
   isChallengeActive,
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
+  noteChallengeProductionMade,
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
@@ -3121,6 +3124,18 @@ export function recruitCost(
   let cost = def.cost;
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyCost) cost = e.hooks.modifyCost({ state: s, player, unitType: def, cost, source });
+  }
+  /*
+   * 困难词条「产能爬坡 / 产能过热」（2026-12-15）。
+   *
+   * 放在扩展钩子之后、只对**玩家席位**生效（敌人不涨）：倍率是
+   * 1.1 的已造次方（爬坡）乘 过热倍率（2 倍起、每过一回合 -0.5），
+   * 最后向上取整。没有勾这两个词条时 `challengeCostMultiplier` 返回 1，零影响。
+   * 只涨金币这一段（扩展的粮/材不涨）——所以放在 `recruitCost` 里，不碰 `recruitResCost` 的额外资源。
+   */
+  if (isPlayerSeatInChallenge(s, player)) {
+    const mult = challengeCostMultiplier(s, player, def.id);
+    if (mult > 1) cost = challengeCostWithMultiplier(Math.max(0, cost), mult);
   }
   return Math.max(0, cost);
 }
@@ -8511,6 +8526,9 @@ function doRecruit(
   }
 
   pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
+  // 困难词条：记下"玩家造出了这个兵种"（产能爬坡 +1 次 / 产能过热把倍率抬回 2 倍）。
+  // 只在真的扣完钱、放出兵之后记——被拒的动作不该让价格涨。
+  if (isPlayerSeatInChallenge(s, s.current)) noteChallengeProductionMade(s, s.current, def.id);
   return { ok: true, state: s };
 }
 

@@ -6831,7 +6831,9 @@ check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）�
    * "老档读进来仍是上帝模式"，而不只是规则层的迁移函数。
    */
   const old = godArena(424258);
-  old.version = CURRENT_VERSION - 1; // 12：这一版之前没有 config.god
+  // 这一份老档是 v12 的形状（没有 config.god）；版本号降到 12 让它走 v12→v13 那一级
+  // （CURRENT_VERSION 会随别的迁移涨，写死 12 才是这份存档真正的形状）
+  old.version = 12;
   delete (old.config as { god?: unknown }).god;
   delete (old.config as { fogView?: unknown }).fogView;
   const w = bootWith(old);

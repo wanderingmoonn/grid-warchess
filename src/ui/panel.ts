@@ -1,5 +1,6 @@
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
+import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
 import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear, parseGearType } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
@@ -1917,6 +1918,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
              .map((id) => {
                const b = s.unitTypes[id]!;
                const price = recruitResCost(s, me, b);
+               const costMult = (isRisingCostActive(s) || isProductionOverheatActive(s))
+                 ? challengeCostMultiplier(s, me, b.id) : 1;
                const dis = !canBuildNow || !canPay(s.players[me], price);
                // 选址要求（临水、山边、挨着灵田……）统一由数据生成，
                // 不再为每种条件在这里写一个分支。
@@ -1953,7 +1956,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                );
                if ((b.footprint ?? 1) > 1) mods.push('占 2×2');
                if (b.garrison) mods.push('可驻军');
-               const tagLine = mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag;
+               const tagLine = (mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag)
+                 + (costMult > 1.001 ? ` · 本局涨价 ×${costMult.toFixed(2).replace(/\.?0+$/, '')}` : '');
                return `<button class="recruit-btn" data-act="build" data-type="${b.id}" ${dis ? 'disabled' : ''}>
                  <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
                  <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span></span>
@@ -2945,11 +2949,17 @@ function recruitButton(
     : disabled ? disabledReason || extra.replace(/^ · /, '') || '当前无法生产'
     : `还缺 ${costLabel(missing)}`;
   const tag = aliveHere ? ' · 场上已有' : unlockFee > 0 ? ` · 解锁 ${unlockFee}` : '';
+  // 困难词条「产能爬坡 / 产能过热」：玩家面板上要把涨价说清楚（价格数字本身已经跟着涨了）
+  let priceNote = '';
+  if ((isRisingCostActive(s) || isProductionOverheatActive(s)) && def.cost > 0) {
+    const mult = challengeCostMultiplier(s, me, def.id);
+    if (mult > 1.001) priceNote = ` · 本局涨价 ×${mult.toFixed(2).replace(/\.?0+$/, '')}`;
+  }
   // 血量必须出现在购买清单里：攻甲移射都是"打得怎么样"，血是"挨得怎么样"，
   // 一个新兵站上前线能顶几刀，玩家在按下生产之前就该知道。
   // 数值行只有一处来源（core/info 的 unitStatLine）：里面含「视野」，
   // 以前这里手写的版本漏了它，同一个兵在产兵面板和选卡面板看到的数字不一样。
-  const detail = `${unitStatLine(def)}${tag}`;
+  const detail = `${unitStatLine(def)}${tag}${priceNote}`;
   const act = mode === 'order' ? 'order-add' : 'recruit';
   const siteAttr = mode === 'order' && site ? ` data-site="${site}"` : '';
   /*

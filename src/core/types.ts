@@ -3213,6 +3213,18 @@ export interface GameState {
      * 更容易以为是显示坏了。
      */
     terrain?: { seq: number; cells: number[] };
+    /**
+     * 困难词条「产能爬坡 / 产能过热」的累计（2026-12-15）。
+     *
+     * 按**席位 → 兵种**记两样东西：
+     *   · `built`：已造次数（爬坡：每造一次 ×1.1，永久累计）；
+     *   · `overheat`：最近一次造出时的行动序号（过热：从 2 倍起，每过一回合减 0.5）。
+     * 和事件计数一样放在局面里：AI 试走跑的是同一套 `applyAction`，放外面会被演练改乱。
+     */
+    challengeCost?: {
+      built?: Partial<Record<PlayerId, Record<string, number>>>;
+      overheat?: Partial<Record<PlayerId, Record<string, number>>>;
+    };
   };
   /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。

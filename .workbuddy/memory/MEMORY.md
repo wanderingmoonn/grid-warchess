@@ -124,7 +124,7 @@
 - **只许改 `src/core/save-migrate.ts`。** 四个读档入口全过 `decodeGameState`，
   联机房间走 `adoptRemoteState`。入口处手写 `normalizeXxx` 一律算违规。
 - `GameState.version` **只在存档形状变了时 +1**，改数值/平衡/AI 都不动。
-  现在是 **v13**（v12 起是 `config.god`；v4→v5 只是把散在四处的归一搬进一条链，行为不变）。
+  现在是 **v14**（v12 起是 `config.god`；v13→v14 是困难词条 `levelState.challengeCost`；v4→v5 只是把散在四处的归一搬进一条链，行为不变）。
 - `MIGRATED_FIELDS` 表里的字段，核心不许再读；`test:rules` 有两条用例盯着。
 - **一段迁移的价值 = 它让核心删掉了一处兜底。** 删不掉的是规则，不是迁移。
 - 读不开时**必须留 `*.broken` 备份 + 弹提示**，不许静默丢（用户 2026-12-04 定）。
