@@ -21555,16 +21555,26 @@ test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会
 
   /*
    * 升级刷兵：把 A 的城升到时代 4 → 事件 `up4-wave` 该多刷一波。
-   * 这里只验「升到时代 4 → 敌方兵变多」这条规则，不数有几个。
+   * 2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船」→ 刷出来的该是**船**（水上单位），
+   * 不刷也别是别的（这里验「敌方水上单位变多」，不数几条、不写兵种 id）。
    */
+  const beforeBoats = cur.units.filter((u) => u.owner === 'B' && cur.unitTypes[u.type]?.domain === 'water').length;
   const before = cur.units.filter((u) => u.owner === 'B').length;
   const raised = structuredClone(cur);
   raised.cities.find((c) => c.owner === 'A')!.era = 4;
-  const r2 = applyAction(raised, { type: 'END_TURN' });
-  if (r2.ok) {
-    const after = r2.state.units.filter((u) => u.owner === 'B').length;
-    assert.ok(after > before || r2.state.winner !== null, `升到时代 4 该来一波刷兵（${before} → ${after}）`);
+  let up = raised;
+  for (let i = 0; i < 6 && !up.winner; i += 1) {
+    const r = applyAction(up, { type: 'END_TURN' });
+    if (!r.ok) break;
+    up = r.state;
   }
+  const afterBoats = up.units.filter((u) => u.owner === 'B' && up.unitTypes[u.type]?.domain === 'water').length;
+  assert.ok(
+    afterBoats > beforeBoats || up.winner !== null,
+    `升到时代 4 该刷出时代 4 的船（水上单位 ${beforeBoats} → ${afterBoats}）`,
+  );
+  const after = up.units.filter((u) => u.owner === 'B').length;
+  assert.ok(after > before || up.winner !== null, `升到时代 4 该来一波刷兵（${before} → ${after}）`);
 });
 
 test('第 4 章 4-2b「护住铁厂」：清掉经济单位 → 敌方进账变少（断粮规则）', () => {
@@ -21631,6 +21641,28 @@ test('第 4 章 4-2b「护住铁厂」：敌方开局金币清零，攒到 gold 
   bWon = { winner: cur.winner, turn: cur.turn };
   assert.equal(bWon.winner, 'B', `空过不碰经济区，B 攒到 ${amount} 该判 B 赢（实际 winner=${bWon.winner}, turn=${bWon.turn}）`);
   assert.ok(cur.players.B.gold >= amount, `判 B 赢时 B 金币该 ≥ ${amount}（实际 ${cur.players.B.gold}）`);
+});
+
+test('第 4 章 4-2b「护住铁厂」：经济单位走不动（四周放水），而且照样吃河岸 +3', () => {
+  /*
+   * 规则（2026-12-15 用户）：经济单位不能再「自己往河边跑、变成送死」。
+   * 做法：每个经济单位四邻放水（成岛）→ reachableTiles 为空；四邻是水 → 临水 +3 金。
+   * 这里只验规则：**走不动** + **有河岸收益**（不写坐标、不数几个）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const walkers = s.units.filter((u) => u.owner === 'B' && u.type === 'planter');
+  assert.ok(walkers.length > 0, '该有会走的经济单位（种植园主）');
+  for (const u of walkers) {
+    const reach = reachableTiles(s, u);
+    assert.equal(reach.size, 0, `${u.type} (${u.x},${u.y}) 放水后该走不动（能走的格数 ${reach.size}）`);
+  }
+  /* 临水加成：站在这格的产出 > 不带河岸的裸值（planter 平原 20 → 23） */
+  for (const u of walkers) {
+    const y = unitYield(s, u).gold ?? 0;
+    const bare = s.unitTypes.planter!.incomeByTerrain!.plain!;
+    assert.ok(y > bare, `种植园主该吃河岸 +3（裸值 ${bare}，实际 ${y}）`);
+  }
 });
 
 test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {
