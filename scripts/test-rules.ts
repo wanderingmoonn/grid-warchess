@@ -21719,6 +21719,48 @@ test('第 4 章 4-2b「护住铁厂」：玩家领地（河西）刷兵要点亮
   }
 });
 
+test('第 4 章 4-3「油港」：打下并占领敌城才算赢（打塌不算）；我方港城临海能造船', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① 这一关是双方有城的对峙关：`takeCity` + `capture: true` → 把敌城打塌不算赢、
+   *      必须**占领**（城归 A）；`onlyGoals: true` 时不占城不判赢。
+   *   ② 我方港城要临海（挨着水），才能造船——用 `adjacentToWater` 验。
+   * 不写具体坐标、不写数值。
+   */
+  const level = levelById('level:main-ch4-oil-port')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+
+  /* ① 城打塌 → 不判赢；占领 → 判 A 赢 */
+  const foeCity = s.cities.find((c) => c.owner === 'B');
+  assert.ok(foeCity, '4-3 该有敌方城');
+  const razed = structuredClone(s);
+  const rc = razed.cities.find((c) => c.id === foeCity!.id)!;
+  rc.ruined = true;
+  rc.hp = 0;
+  (rc as { owner: PlayerId | null }).owner = null;
+  (rc as { formerOwner?: PlayerId }).formerOwner = 'B';
+  const r1 = applyAction(razed, { type: 'END_TURN' } as never);
+  assert.notEqual(r1.ok ? r1.state.winner : razed.winner, 'A', '打塌不算赢（capture 要真占领）');
+
+  const captured = structuredClone(s);
+  const cc = captured.cities.find((c) => c.id === foeCity!.id)!;
+  cc.owner = 'A';
+  cc.ruined = false;
+  const r2 = applyAction(captured, { type: 'END_TURN' } as never);
+  assert.equal(r2.ok ? r2.state.winner : null, 'A', '占领敌城 → 判 A 赢');
+
+  /* ② 我方港城临海（四邻有水面） */
+  const myCity = s.cities.find((c) => c.owner === 'A');
+  assert.ok(myCity, '4-3 该有我方城');
+  let touchesWater = false;
+  for (let dy = 0; dy < 2 && !touchesWater; dy += 1) {
+    for (let dx = 0; dx < 2 && !touchesWater; dx += 1) {
+      if (adjacentToWater(s, myCity!.x + dx, myCity!.y + dy)) touchesWater = true;
+    }
+  }
+  assert.ok(touchesWater, '我方港城要临海（才能造船）');
+});
+
 test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {
   /*
    * 规则（2026-12-15）：
