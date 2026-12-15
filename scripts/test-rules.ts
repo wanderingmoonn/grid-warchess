@@ -21640,15 +21640,19 @@ test('第 4 章 4-2a「鞍上铁骑」：玩家无城、敌方一座蒸汽城，
 
   const foes = s.units.filter((u) => u.owner === 'B');
   assert.equal(foes.filter((u) => u.type === 'fortress').length, 3, '三座要塞（各占一路口）');
-  assert.equal(foes.filter((u) => u.type === 'battery').length, 4, '四座炮台（两座看中塘、两座看东塘）');
-  /* 要塞/炮台是建筑、靠反应射击；会走路的敌兵必须挂单兵 AI，不然发呆 */
+  /* 看水的是本关自定义的防御工事（redoubt），不是内置的炮台（battery） */
+  assert.equal(foes.filter((u) => u.type === 'redoubt').length, 4, '四座防御工事（两座看中塘、两座看东塘）');
+  assert.equal(foes.filter((u) => u.type === 'battery').length, 0, '不该有内置炮台（那是概括说法，不是兵种名）');
+  assert.equal(s.unitTypes.redoubt?.name, '防御工事', '自定义防御建筑的名字');
+  assert.equal(s.unitTypes.redoubt?.summonedOnly, true, '关卡自定义、不进产线');
+  /* 要塞/防御工事是建筑、靠反应射击；会走路的敌兵必须挂单兵 AI，不然发呆 */
   for (const u of foes) {
-    if (u.type === 'fortress' || u.type === 'battery') continue;
+    if (u.type === 'fortress' || u.type === 'redoubt') continue;
     assert.ok(u.custom?.unitAiProfile, `敌方 ${u.type} 没挂单兵 AI`);
   }
 });
 
-test('第 4 章 4-2a「鞍上铁骑」：三个水面，炮台看着中塘/东塘，工程兵能靠西池盖军营', () => {
+test('第 4 章 4-2a「鞍上铁骑」：三个水面，防御工事看着中塘/东塘，工程兵能靠西池盖军营', () => {
   const level = levelById('level:main-ch4-iron-riders')!;
   const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
   const w = s.w;
@@ -21661,15 +21665,15 @@ test('第 4 章 4-2a「鞍上铁骑」：三个水面，炮台看着中塘/东�
   }
 
   /*
-   * 炮台射程 4、视野 = 射程：中塘、东塘的每一格水都在某座炮台的射程内
-   * （"这几个水面还能成为关键节点用敌方炮塔看住"）。
+   * 防御工事射程 4、视野 = 射程：中塘、东塘的每一格水都在某座防御工事的射程内
+   * （"这几个水面还能成为关键节点用敌方防御建筑看住"）。
    */
-  const batteries = s.units.filter((u) => u.owner === 'B' && u.type === 'battery');
-  /* 只看三处主要水面（(13,6)/(13,7) 那两格浅流是地图上的小浅滩，不算炮台要看的节点） */
+  const batteries = s.units.filter((u) => u.owner === 'B' && u.type === 'redoubt');
+  /* 只看三处主要水面（(13,6)/(13,7) 那两格浅流是地图上的小浅滩，不算要看的节点） */
   const pools = [[6, 13], [7, 13], [6, 14], [7, 14], [10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]];
   for (const [x, y] of pools) {
     const covered = batteries.some((b) => Math.abs(b.x - x) + Math.abs(b.y - y) <= 4);
-    assert.ok(covered, `水面 (${x},${y}) 不在任何炮台射程内`);
+    assert.ok(covered, `水面 (${x},${y}) 不在任何防御工事射程内`);
   }
 
   /* 军营要临水才能盖：工程兵走到西池南面 (8,16) 后，能在 (7,15)/(8,14) 侧贴水盖军营 */
@@ -21712,6 +21716,34 @@ test('第 4 章 4-2a「鞍上铁骑」：第 6 手从东面来一队装甲车（
   const cars = cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar');
   assert.ok(cars.length >= 2, `第 6 手该刷出装甲车（实际 ${cars.length} 辆）`);
   assert.ok(cars.every((u) => u.custom?.unitAiProfile), '刷出来的装甲车挂了单兵 AI');
+});
+
+test('card 动作结束时自动检查一次胜利条件（不用再走一步才弹战报卡）', () => {
+  /*
+   * 用户 2026-12-15 报：「card 事件会打断胜利条件检查，需要多移动一步才会弹出
+   * 战报卡」。这里造一个最小关：A 打死 B 唯一单位后触发 unitDied 事件——
+   * 事件只放一张 card，另有一条 `assassinate` 目标。按老逻辑，事件之后
+   * `state.winner` 还是 null（要等下一次 applyAction 才会被 checkWinner 重算）；
+   * 现在 card 走完就自检，`winner` 当次就该落定。
+   */
+  const lv = {
+    id: 'level:probe-card-win', version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: { A: [{ type: 'militia', x: 5, y: 5 }], B: [{ type: 'militia', x: 6, y: 5 }] },
+    events: [{ id: 'win-card', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'card', text: '他倒下了' }] }],
+    goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+  } as never;
+  const s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+  const a = s.units[0]!;
+  const b = s.units[1]!;
+  const ready = structuredClone(s);
+  ready.units.find((u) => u.id === b.id)!.hp = 5;
+  const r = applyAction(ready, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.ok(r.state.log.some((l) => l.card), '事件该弹出一张 card');
+  assert.equal(r.state.winner, 'A', 'card 动作结束时就要判出胜负，不用再走一步');
 });
 
 test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {

@@ -4717,29 +4717,46 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return { order, points: faces[order]!.points };
   }
 
-  /** 重画选中部分前，排除挡在它前面的地块、城市和棋子命中面。 */
+  /**
+   * 重画选中部分前，排除挡在它前面的地块、城市和棋子命中面。
+   *
+   * ── 2026-12-15 性能：**所有遮挡面合成一个裁剪路径** ──────────────
+   *
+   * 以前是每个遮挡面各建一个 `Path2D`、每帧各调一次 `ctx.clip()`。
+   * 射程内站着很多敌方单位时，每个高亮格前面都压着好几个兵模，一帧里
+   * `ctx.clip` 能上千次（实测 512 格威胁 + 十几个兵 = 一次重绘 4000 次），
+   * 旋转视角时每一帧都要重放一遍，直接卡成幻灯片。
+   *
+   * 现在把这些矩形/兵模轮廓（各自带上矩形外框）全部 `addPath` 进**一个**
+   * 路径，只调一次 `ctx.clip(path, 'evenodd')`。每个遮挡面只在自己的矩形框里
+   * 画、框外是空的，再叠 evenodd 挖掉它——效果和一个个裁完全一致。
+   */
   function overlay(at: OverlaySite, margin: number, paint: DrawOverlay): void {
     const box = bounds(at.points);
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
     const blockers = faceIndex.overlappingAfter({ l, r, t, b }, at.order);
-    const clips = blockers.map((i) => {
-      const { points, sprite } = faces[i]!;
-      const clip = new Path2D();
-      clip.rect(l, t, r - l, b - t);
-      if (sprite) {
-        const { outline, x, y, scale } = sprite;
-        clip.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
-      } else {
-        clip.moveTo(...points[0]!);
-        for (let j = 1; j < points.length; j++) clip.lineTo(...points[j]!);
-        clip.closePath();
+    let clipPath: Path2D | undefined;
+    if (blockers.length > 0) {
+      clipPath = new Path2D();
+      for (const i of blockers) {
+        const { points, sprite } = faces[i]!;
+        const part = new Path2D();
+        part.rect(l, t, r - l, b - t);
+        if (sprite) {
+          const { outline, x, y, scale } = sprite;
+          part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
+        } else {
+          part.moveTo(...points[0]!);
+          for (let j = 1; j < points.length; j++) part.lineTo(...points[j]!);
+          part.closePath();
+        }
+        clipPath.addPath(part);
       }
-      return clip;
-    });
+    }
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
-      for (const clip of clips) ctx.clip(clip, 'evenodd');
+      if (clipPath) ctx.clip(clipPath, 'evenodd');
       paint(ctx);
       ctx.restore();
     };

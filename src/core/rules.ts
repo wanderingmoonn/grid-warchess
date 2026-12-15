@@ -5978,6 +5978,27 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
       turn: s.turn, player: 'A', text: act.text, open: true, system: true,
       card: { ...(act.title ? { title: act.title } : {}), ...(act.highlight ? { highlight: act.highlight } : {}) },
     });
+    /*
+     * ── card 结束时要**自动再查一遍胜利条件**（2026-12-15 用户报）────────
+     *
+     * 用户原话：「貌似 card 事件会打断胜利条件检查，需要多移动一步才会弹出
+     * 战报卡，让 card 动作结束的时候自动检查一遍胜利条件。」
+     *
+     * 背景：`applyAction` 的结尾是用 `checkWinner` 给 `result.state.winner`
+     * **重新赋值**的（见文件尾 `result.state.winner = result.state.winner ??
+     * checkWinner(result.state)`），而事件动作是在那**之后**才跑的——于是
+     * 事件里判出的胜负（`card` 之后紧接着 / 同时成立的目标、`win` 动作）
+     * 要等到下一手 `applyAction` 结束再查一次，才落到 `state.winner` 上。
+     * 中间这一手玩家看到的还是"没打完"，得再动一步才弹战报卡。
+     *
+     * 现在 card 动作走完就自检一次：常规目标（`goals`）与事件 `win`
+     * （`decided`）任一成立就把 `s.winner` 落定。只写不覆盖已定胜负；
+     * 普通对局里没有 level 目标时 checkWinner 仍然返回 null（不会误判）。
+     */
+    if (!s.winner) {
+      const decided = checkWinner(s);
+      if (decided) s.winner = decided;
+    }
     return;
   }
   if (act.kind === 'spawn') {
