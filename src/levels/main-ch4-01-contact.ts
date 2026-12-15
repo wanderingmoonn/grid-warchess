@@ -58,12 +58,11 @@
  * （和第 3 章 3-1、第 2 章 2-1 同一个理由：不另造一份"两份真相"）。
  *
  * ══════════════════════════════════════════════════════════════
- * 困难三星：先无星
+ * 困难三星（2026-12-15 草稿，数值待实机校准）
  * ══════════════════════════════════════════════════════════════
  *
- * 方案 2026-12-15 定：先按普通难度做完五关，实机打过、定下基线（多少手能赢、
- * 会死几个兵）之后，再逐关补 `challenges`（最多 3 项）。**本文件先不写
- * `challenges` 字段**——等实机基线出来再补，数值不猜。
+ * ① 速战速决：32 步内全歼；② 船不离水：两条炮艇一条都不沉；
+ * ③ 铁甲双至：敌方开局多一条铁甲舰。
  */
 
 import type { LevelDef } from '../core/level.ts';
@@ -178,8 +177,32 @@ export const mainCh4FirstContact: LevelDef = {
    */
   goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
   /*
-   * 不写 `challenges`：困难三星按方案先无星，实机定基线后再补（见文件头）。
+   * 困难三星（2026-12-15 草稿；数值待实机基线校准）：
+   *   ① 速战速决：32 步内全歼——比普通打法快一截；
+   *   ② 舰不沉：两条炮艇一条都不能沉（主力是船，船沉了就没人压河面）；
+   *   ③ 铁甲双至：敌方开局多一条铁甲舰（先打船的压力翻倍）。
    */
+  challenges: [
+    {
+      id: 'contact-fast',
+      title: '速战速决',
+      desc: '在 32 次行动内取胜',
+      check: { kind: 'maxTurns', max: 32 },
+    },
+    {
+      id: 'contact-gunboat',
+      title: '船不离水',
+      desc: '我方炮艇全程不沉',
+      check: { kind: 'noLossOfType', type: 'gunboat' },
+    },
+    {
+      id: 'contact-iron',
+      title: '铁甲双至',
+      desc: '敌方开局多一条铁甲舰',
+      modifier: { extraEnemyUnits: [{ type: 'ironclad', x: 17, y: 8, aiProfile: 'core:kiter', aiAutonomy: 1 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',

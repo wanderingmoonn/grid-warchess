@@ -101,7 +101,7 @@
  *   · 只用本体时代 1~4 兵种，不开任何扩展包；
  *   · 敌人不升级（noUpgrade: ['B']）；
  *   · 玩家没有城（cityless: ['A']）—— 兵死了补不回来；
- *   · 先无星（不写 challenges，系统给默认三项），实机定基线后再补三星。
+ *   · 困难三星已补（2026-12-15 草稿，数值待实机校准）：攻城略地 / 兵不血刃 / 精锐敌军。
  */
 
 import type { LevelDef } from '../core/level.ts';
@@ -185,9 +185,33 @@ export const mainCh4IronRiders: LevelDef = {
    * 硬凑一条 assassinate 只会让顶栏说一句意思不对的话。
    * 真正的胜负由下面 `city-broken` 那条事件判（`cityHp <= 1` → `win`）。
    *
-   * 不写 `challenges`：按方案先无星；实机定基线后逐关补三星
-   * （草稿：maxTurns / maxLosses / clearWithModifier）。
+   * 困难三星（2026-12-15 草稿，数值待实机校准）：
+   *   ① 攻城略地：40 步内打下敌城（时间压力 = 这一关的考点：慢了三点就变成他的）；
+   *   ② 兵不血刃：阵亡不超过 3 个（无城方，损失太多就翻不了盘）；
+   *   ③ 精锐敌军：敌军全员生命 +25%、攻击 +15%（这一关要逐座啃要塞，硬一点就要算集火）。
+   * 没用价格类词条：这一关玩家无城、开局金 840 不穷，消费场景少。
    */
+  challenges: [
+    {
+      id: 'riders-fast',
+      title: '攻城略地',
+      desc: '在 40 次行动内打下敌城',
+      check: { kind: 'maxTurns', max: 40 },
+    },
+    {
+      id: 'riders-lowloss',
+      title: '兵不血刃',
+      desc: '通关时我方阵亡单位不超过 3 个',
+      check: { kind: 'maxLosses', max: 3 },
+    },
+    {
+      id: 'riders-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',

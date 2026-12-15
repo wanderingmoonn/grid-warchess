@@ -245,6 +245,34 @@ export const mainCh4HoldIron: LevelDef = {
       alertWhen: { kind: 'gold', seat: 'B', op: '>=', value: 700 },
     },
   ],
+  /*
+   * 困难三星（2026-12-15 草稿，数值待实机校准）：
+   *   ① 城池不失：全程一座城都不能丢（守城关的基本功）；
+   *   ② 涉水而过：把地图上的桥都冲成浅流（架不了桥、也没有桥可守）——"守桥"这条捷径堵死；
+   *   ③ 产能过热：造完某兵种后它 2 倍贵，过几个回合才回落——逼你错峰买兵。
+   */
+  challenges: [
+    {
+      id: 'holdiron-wall',
+      title: '城池不失',
+      desc: '守住全部我方城池，全程没有城池沦陷',
+      check: { kind: 'noCityLost' },
+    },
+    {
+      id: 'holdiron-river',
+      title: '涉水而过',
+      desc: '开局所有桥都被水淹成浅流——没有桥可守，只能蹚水过河',
+      modifier: { bridgeToShallow: true },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'holdiron-overheat',
+      title: '产能过热',
+      desc: '同一兵种造出一次后立刻贵一倍，过几回合才回落',
+      modifier: { productionOverheat: true },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',

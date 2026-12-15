@@ -29,6 +29,7 @@ import {
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
 import {
+  activeChallengesOf,
   applyChallengeUnitBuff,
   challengeCostMultiplier,
   challengeCostWithMultiplier,
@@ -4792,6 +4793,24 @@ function checkWinner(s: GameState): PlayerId | null {
   // 按城判负会让第一回合就弹出"你赢了"，沙盒直接没法用。
   // 真正的停止条件是"一方没兵了"，由界面来判（main.ts 的 runGodFight）。
   if (s.config.godMode === true) return null;
+
+  /*
+   * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。
+   *
+   * 挂在关卡挑战上（`modifier.loseOnCityLost`）而不是写成关卡事件：城被打塌
+   * 之后它的 `owner` 会被置空，`cityHp` 读的是**当前**城血（拆掉废墟后 `min`
+   * 又回到另一座城的血）——事件那一下根本成立不了。这里用 `cityLostSeats`
+   * （丢城那一刻记下的）来判。必须排在 `decided` 之前：事件判出的胜负和它无关，
+   * 但排在所有常规判定前面才不会被后面的 onlyGoals 分支吞掉。
+   */
+  if (activeChallengesOf(s).some((c) => c.modifier?.loseOnCityLost)) {
+    const lost = s.cityLostSeats ?? [];
+    for (const p of seatsOf(s)) {
+      if (!lost.includes(p) || !isPlayerSeatInChallenge(s, p)) continue;
+      const foe = seatsOf(s).find((x) => x !== p && !isPlayerSeatInChallenge(s, x));
+      if (foe) return foe;
+    }
+  }
 
   /*
    * 事件里 `{ kind: 'win' }` 判出的胜者（2026-11-17）。

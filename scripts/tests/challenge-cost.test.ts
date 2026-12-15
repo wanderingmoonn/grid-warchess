@@ -136,6 +136,36 @@ export function run() {
     assert.ok(chal.log.some((l: any) => /浅流/.test(l.text)), '战报要说一句桥被淹成了浅流');
   });
 
+  test('丢城即败（两城俱全）：勾上后任意一座城塌了立刻判敌方赢；不勾不判', () => {
+    const lv: any = {
+      id: 'level:test-two-city', version: 1, name: '测试图', brief: 'x',
+      map: {
+        id: 'm', name: 'm', w: 12, h: 12,
+        rows: Array.from({ length: 12 }, () => '............'),
+        citiesA: [{ x: 1, y: 1 }, { x: 8, y: 8 }], citiesB: [], source: 'builtin',
+      },
+      seats: { count: 2, ai: ['B'], cityless: ['B'] },
+      setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+      deploy: { A: [{ type: MILITIA, x: 4, y: 4 }], B: [{ type: MILITIA, x: 9, y: 9 }] },
+      onlyGoals: true,
+      goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+      events: [],
+      challenges: [
+        { id: 'c-wall2', title: '两城俱全', desc: '丢任意一座城就判负', modifier: { loseOnCityLost: true }, check: { kind: 'clearWithModifier' } },
+      ],
+    };
+    const mk = (ch?: string[]) => createMatch({ ...DEFAULT_CONFIG, level: lv, ...(ch ? { levelChallenges: ch } : {}) } as any, 7);
+    // 城没丢：不判
+    let s = mk(['c-wall2']);
+    assert.equal(applyAction(s, { type: 'END_TURN' } as any).state.winner, null, '城都没丢不该判');
+    // 丢一座城（模拟 cityLostSeats 记了一笔）：勾了 → 判 B；没勾 → 不判
+    const lostCity = (st: any) => { st.cities[1].owner = null; st.cities[1].hp = 0; st.cities[1].ruined = true; st.cityLostSeats = ['A']; };
+    s = mk(['c-wall2']); lostCity(s);
+    assert.equal(applyAction(s, { type: 'END_TURN' } as any).state.winner, 'B', '勾了「两城俱全」丢一座城 → 判 B 赢');
+    s = mk(); lostCity(s);
+    assert.equal(applyAction(s, { type: 'END_TURN' } as any).state.winner, null, '没勾这条时丢一座城不判（普通玩法两城全毁才输）');
+  });
+
   test('涉水而过 + 产能爬坡可以同时勾，各管各的', () => {
     const level = makeLevel([[3, 3]]);
     const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['c-bridge', 'c-rise'] }, 1);

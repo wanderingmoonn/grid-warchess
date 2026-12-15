@@ -102,6 +102,14 @@ export interface LevelChallengeModifier {
    */
   productionOverheat?: boolean;
   /**
+   * 困难词条「两城俱全」（2026-12-15，4-4 用）：
+   * 关卡里我方**任意一座城丢了就判负**（普通玩法要两城全毁才输）。
+   *
+   * 由 `checkWinner` 读 `cityLostSeats` 判（城塌之后 owner 置空、`cityHp`
+   * 又回到另一座城的血，写成事件抓不到）。
+   */
+  loseOnCityLost?: boolean;
+  /**
    * 困难词条「涉水而过」（2026-12-15）：
    * 开局把所有**地形桥**都变成浅流（桥面拆掉、桥的底座改浅流）。
    *
@@ -544,6 +552,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.risingCost) tags.push('越造越贵');
   if (m.productionOverheat) tags.push('造完涨价');
   if (m.bridgeToShallow) tags.push('桥变浅流');
+  if (m.loseOnCityLost) tags.push('丢城即败');
   return tags;
 }
 
@@ -761,6 +770,7 @@ export function validateLevelChallenges(
         ...(m.risingCost === true ? { risingCost: true } : {}),
         ...(m.productionOverheat === true ? { productionOverheat: true } : {}),
         ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
+        ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])

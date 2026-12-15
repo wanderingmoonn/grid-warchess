@@ -3225,6 +3225,15 @@ export interface GameState {
       built?: Partial<Record<PlayerId, Record<string, number>>>;
       overheat?: Partial<Record<PlayerId, Record<string, number>>>;
     };
+    /**
+     * 局面里的数一旦跌到某个值就"锁死"不再回升（2026-12-15，4-4「两城俱全」用）。
+     *
+     * 记的是峰值/谷值：`minCityHp` = 玩家城血的历史最低（建局时 = 开局城血，
+     * 城塌了 = 0）。`cityHp` 条件读的是**当前**血——城一塌变废墟，`own` 过滤掉
+     * 废墟后只剩另一座城，`min` 又回到 99，事件那一下成立不了。
+     * 这里记"曾经掉到多少"，事件 `{ all: [challenge, cityLost] }` 才锁得住。
+     */
+    historic?: { minCityHp?: Partial<Record<PlayerId, number>> };
   };
   /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。

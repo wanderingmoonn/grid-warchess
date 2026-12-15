@@ -184,6 +184,38 @@ export const mainCh4OilPort: LevelDef = {
       label: '油港城',
     },
   ],
+  /*
+   * 困难三星（2026-12-15 草稿，数值待实机校准）：
+   *   ① 速战速决：55 步内占领油港城（海陆两条线都要快）；
+   *   ② 舰不沉：我方两条炮艇一条都不能沉（制海权归你）；
+   *   ③ 铁索横江：敌方湖口多两条炮艇（海军线被堵得更死，逼你走陆路或先清船）。
+   */
+  challenges: [
+    {
+      id: 'oilport-fast',
+      title: '速战速决',
+      desc: '在 55 次行动内占领油港城',
+      check: { kind: 'maxTurns', max: 55 },
+    },
+    {
+      id: 'oilport-gunboat',
+      title: '舰不沉',
+      desc: '我方炮艇全程不沉',
+      check: { kind: 'noLossOfType', type: 'gunboat' },
+    },
+    {
+      id: 'oilport-chain',
+      title: '铁索横江',
+      desc: '敌方湖口多两条炮艇',
+      modifier: {
+        extraEnemyUnits: [
+          { type: 'gunboat', x: 18, y: 9, aiProfile: 'core:kiter', aiAutonomy: 1 },
+          { type: 'gunboat', x: 18, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
+        ],
+      },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',
