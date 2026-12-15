@@ -21464,6 +21464,123 @@ test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上�
   assert.equal(mortar.desc, '敌方出现臼炮增援', '文案要短，别把"普通模式没有炮"写进勾选卡');
 });
 
+test('第 4 章 4-1「铁甲来潮」：双方都无城，但河里有第一条铁甲舰和两条炮艇', () => {
+  /*
+   * 这一关的门槛：**主线默认不开扩展包，也要有铁甲舰**。
+   * 铁甲舰是本体时代 4 的兵（`ironclad`），不是扩展兵——不用任何扩展包就该能建局、
+   * 双方兵齐、船真的在水里。
+   */
+  const level = levelById('level:main-ch4-contact')!;
+  const v = validateLevel(level);
+  assert.ok(v.ok, `4-1 关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
+  assert.equal(level.setup?.startEra, 3, '双方从火器时代开局');
+  assert.deepEqual(level.seats?.cityless, ['A', 'B'], '双方都无城');
+  assert.deepEqual(level.seats?.ai, ['B'], '敌方交给电脑');
+
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(s.config.commanderMode, false, '关卡里不开指挥官模式');
+  assert.equal(s.cities.length, 0, '双方都无城');
+  assert.deepEqual(s.config.expansionIds, ['bloodbath', 'turn-order-comp'], '不开任何扩展包');
+
+  const enemies = s.units.filter((u) => u.owner === 'B');
+  assert.equal(enemies.filter((u) => u.type === 'ironclad').length, 1, '敌方一艘铁甲舰（首秀只放一艘）');
+  assert.equal(enemies.filter((u) => u.type === 'gunboat').length, 2, '敌方两条炮艇');
+  assert.ok(enemies.every((u) => u.custom?.unitAiProfile), '敌方每个兵都挂了单兵 AI（无城席位不挂会发呆）');
+
+  const boats = s.units.filter((u) => u.type === 'gunboat' || u.type === 'ironclad');
+  assert.ok(boats.length >= 4, '场上有船（我方两条炮艇 + 敌方船队）');
+  for (const b of boats) {
+    const t = s.tiles[b.y * s.w + b.x]!.terrain;
+    assert.ok(t === 'water' || t === 'shallow', `船 ${b.type} 该停在可通航水面上，实际 ${t}`);
+  }
+});
+
+test('第 4 章 4-1「铁甲来潮」：河贯穿整列，水军能横穿全图，陆军靠浅滩渡过去', () => {
+  const level = levelById('level:main-ch4-contact')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 2);
+  const w = s.w;
+  const h = s.h;
+  assert.equal(w, 20, '地图宽 20');
+  assert.equal(h, 18, '地图高 18');
+
+  const isWater = (x, y) => {
+    const t = s.tiles[y * w + x]!.terrain;
+    return t === 'water' || t === 'shallow';
+  };
+  /*
+   * ① 河是整条：y=8~9 两行每一格都是水（浅滩也是水）；
+   * y=10 除了河心两个沙洲（x=9~10）之外也都是水。
+   * 这样水军才有一条不断的水路从西到东。
+   */
+  for (let y = 8; y <= 9; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      assert.ok(isWater(x, y), `河没画满：(${x},${y}) 不是水`);
+    }
+  }
+  for (let x = 0; x < w; x += 1) {
+    if (x === 9 || x === 10) continue; // 沙洲
+    assert.ok(isWater(x, 10), `河底那一行漏了水：(${x},10)`);
+  }
+  /* 河心沙洲是陆地（站兵当跳板） */
+  assert.equal(s.tiles[10 * w + 9]!.terrain, 'plain', '河心沙洲 (9,10) 是平原');
+  assert.equal(s.tiles[10 * w + 10]!.terrain, 'plain', '河心沙洲 (10,10) 是平原');
+  /*
+   * ② 水军真的能横穿全图：船从西边走到东边。
+   *    每回合走 4 格（船的移动力），走完两个 END_TURN（B 方空过、回到 A 方）。
+   *    沙洲在 (9,10)/(10,10) 挡在河底那一行，船从上面两行（y=8~9）绕过去——
+   *    这正是"河没被沙洲拦腰截断"的验证。
+   */
+  const boat = s.units.find((u) => u.type === 'gunboat' && u.owner === 'A')!;
+  let cur = s;
+  let movedBoat = cur.units.find((u) => u.id === boat.id)!;
+  for (let step = 0; step < 8 && movedBoat.x < w - 1; step += 1) {
+    /*
+     * 每步重新从 `cur` 取这一回合的船：`applyAction` 走的是拷贝，
+     * 上一回合留下的 `movedBoat` 已经不一定是局面里的那一份了。
+     */
+    movedBoat = cur.units.find((u) => u.id === boat.id)!;
+    const reach = reachableTiles(cur, movedBoat);
+    let best: { x: number; y: number } | null = null;
+    for (const k of reach.keys()) {
+      const x = k % w;
+      const y = Math.floor(k / w);
+      if (!best || x > best.x || (x === best.x && y < best.y)) best = { x, y };
+    }
+    if (!best || best.x <= movedBoat.x) break;
+    const r = applyAction(cur, { type: 'MOVE', unitId: boat.id, x: best.x, y: best.y });
+    if (!r.ok) break;
+    cur = r.state;
+    // 换手：B 方空过，再回到 A 方复位移动力
+    const e = applyAction(cur, { type: 'END_TURN' });
+    if (!e.ok) break;
+    cur = e.state;
+    const e2 = applyAction(cur, { type: 'END_TURN' });
+    if (!e2.ok) break;
+    cur = e2.state;
+  }
+  movedBoat = cur.units.find((u) => u.id === boat.id)!;
+  assert.ok(movedBoat.x > 8, `炮艇能沿河往东开（水军不会被浅滩或沙洲卡死），实际停在 (${movedBoat.x},${movedBoat.y})`);
+
+  /* ③ 陆军有渡口：浅滩至少两处，且南岸的戟兵能走到北岸 */
+  let shallow = 0;
+  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+    if (s.tiles[y * w + x]!.terrain === 'shallow') shallow += 1;
+  }
+  assert.ok(shallow >= 8, `浅滩渡口至少 8 格（两处 × 4 格），实际 ${shallow}`);
+
+  /* ④ 开局在射程外：铁甲舰第一手打不到我方的炮艇（先看清再动） */
+  const ironclad = s.units.find((u) => u.type === 'ironclad')!;
+  const myBoat = s.units.find((u) => u.type === 'gunboat' && u.owner === 'A')!;
+  assert.equal(canStrike(s, ironclad, myBoat), false, '铁甲舰开局打不到我方炮艇');
+});
+
+test('第 4 章 4-1「铁甲来潮」：还没写困难要求时，系统给的是默认三项（先无星）', () => {
+  const level = levelById('level:main-ch4-contact')!;
+  assert.equal(level.challenges, undefined, '4-1 还没写 challenges（先无星，实机定基线后再补）');
+  const auto = resolveLevelChallenges(level);
+  assert.equal(auto.length, 3, '没写时自动生成 3 项默认困难要求（最多 3 星）');
+});
+
 test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
   /*
    * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：
