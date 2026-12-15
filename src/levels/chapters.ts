@@ -309,16 +309,27 @@ const main: Chapter = {
       levelId: 'level:main-ch4-contact',
       num: '4-1',
       requires: ['main-12'],
-      next: ['main-14'],
+      next: ['main-14', 'main-15'],
       at: { col: 10, row: 0 },
     },
     {
       id: 'main-14',
       levelId: 'level:main-ch4-iron-riders',
       num: '4-2a',
-      /* 两条岔路是「或」：4-2b 还没建，暂时只接 4-2a */
       requires: ['main-13'],
+      /*
+       * 4-3 还没建，4-2a 暂时是章末——**显式写 `next: []`**：不写时 `nextOfNode`
+       * 会默认接到数组里的下一个节点（= main-15 4-2b），那就把两条岔路串成一条路了。
+       */
+      next: [],
       at: { col: 11, row: 0 },
+    },
+    {
+      id: 'main-15',
+      levelId: 'level:main-ch4-hold-iron',
+      num: '4-2b',
+      requires: ['main-13'],
+      at: { col: 11, row: 1 },
     },
   ],
 };

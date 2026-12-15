@@ -63,6 +63,7 @@ import { mainCh3Chase } from '../levels/main-ch3-04-chase.ts';
 /* 第 4 章「蒸汽」第一关（2026-12-15） */
 import { mainCh4FirstContact } from '../levels/main-ch4-01-contact.ts';
 import { mainCh4IronRiders } from '../levels/main-ch4-02a-iron-riders.ts';
+import { mainCh4HoldIron } from '../levels/main-ch4-02b-hold-iron.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -2775,6 +2776,7 @@ export const LEVELS: LevelDef[] = [
   /* ── 第 4 章「蒸汽」（2026-12-15 起，一关一关加）── */
   mainCh4FirstContact,
   mainCh4IronRiders,
+  mainCh4HoldIron,
 ];
 
 /**

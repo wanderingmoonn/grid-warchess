@@ -473,8 +473,9 @@ export function run() {
      * 2026-12-15：再加了 main-14（4-2a「鞍上铁骑」）；4-2b 还没建，
      * 所以 4-1 暂时只有 4-2a 一个下游，4-2a 自己是现阶段章末。
      */
-    assert.deepEqual(nextOf('main-13'), ['main-14'], 'main-13（4-1）→ 4-2a（4-2b 还没建）');
-    assert.deepEqual(nextOf('main-14'), [], 'main-14（4-2a）是现阶段章末');
+    assert.deepEqual(nextOf('main-13'), ['main-14', 'main-15'], 'main-13（4-1）→ 4-2a / 4-2b 两条岔路');
+    assert.deepEqual(nextOf('main-14'), [], 'main-14（4-2a）是现阶段章末（4-3 还没建）');
+    assert.deepEqual(nextOf('main-15'), [], 'main-15（4-2b）是现阶段章末（4-3 还没建）');
   });
 
   /*

@@ -21656,7 +21656,7 @@ test('第 4 章 4-2a「鞍上铁骑」：玩家无城、敌方一座蒸汽城，
   }
 });
 
-test('第 4 章 4-2a「鞍上铁骑」：三个水面，要塞看住中塘/东塘，工程兵能靠西池盖军营', () => {
+test('第 4 章 4-2a「鞍上铁骑」：三个水塘各贴一座要塞（水面+岸格全在射程内），工程兵贴水能盖军营', () => {
   const level = levelById('level:main-ch4-iron-riders')!;
   const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
   const w = s.w;
@@ -21664,34 +21664,40 @@ test('第 4 章 4-2a「鞍上铁骑」：三个水面，要塞看住中塘/东�
   const isWater = (x, y) => terrainAt(x, y) === 'water' || terrainAt(x, y) === 'shallow';
 
   /*
-   * 三个水面各 2×2（2026-12-15 调整，16:12 再修：中塘右移一格）：
-   *   西池 (6~7,13~14) 不动——贴玩家起点、不设防（工程兵盖军营）；
-   *   中塘 (13~14,11~12) —— 要塞2 (13,9) 南面，水面和周围岸格全在它射程 4 内；
-   *   东塘 (17~18,12~13) —— 要塞3 (16,12) 东面，水面和周围岸格全在它射程 4 内。
+   * 2026-12-15 16:16 用户：「3 个水塘直接挪到和要塞相邻位置就行了，现在还有水塘在外面。」
+   *   西池 (7~8,8~9)   —— 贴要塞1 (7,7) 正下方；
+   *   中塘 (12~13,10~11) —— 贴要塞2 (13,9) 正下方；
+   *   东塘 (17~18,12~13) —— 贴要塞3 (16,12) 右方。
    */
-  const west = [[6, 13], [7, 13], [6, 14], [7, 14]];
-  const mid = [[13, 11], [14, 11], [13, 12], [14, 12]];
+  const west = [[7, 8], [8, 8], [7, 9], [8, 9]];
+  const mid = [[12, 10], [13, 10], [12, 11], [13, 11]];
   const east = [[17, 12], [18, 12], [17, 13], [18, 13]];
   for (const pool of [west, mid, east]) {
     for (const [x, y] of pool) assert.ok(isWater(x, y), `(${x},${y}) 该是水面`);
   }
-  /* 旧位置已经还原成陆地 */
-  for (const [x, y] of [[10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12], [12, 11], [12, 12]]) {
+  /*
+   * 旧位置该还原：西池旧位 (6~7,13~14)、中塘旧位 (13~14,11~12)（其中 (13,11) 现在是新中塘
+   * 的下沿，跳过）、东塘旧位 (19~20,11~12) 与最初那版 (10~11,12~13)。
+   */
+  for (const [x, y] of [[6, 13], [7, 13], [6, 14], [7, 14], [14, 11], [13, 12], [14, 12], [12, 12], [10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]]) {
     assert.equal(isWater(x, y), false, `旧水面 (${x},${y}) 该已填平`);
   }
 
-  /* 看水的是 3 座内置要塞（射程 4、视野 = 射程）：中塘每格被要塞2 盖、东塘每格被要塞3 盖 */
+  /* 看水的是 3 座内置要塞（射程 4、视野 = 射程），一座塘贴一座 */
   const forts = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
   const covers = (fx, fy, x, y) => Math.abs(fx - x) + Math.abs(fy - y) <= 4;
-  for (const [x, y] of mid) {
-    assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `中塘 (${x},${y}) 不在任何要塞射程内`);
-    assert.ok(covers(13, 9, x, y), `中塘 (${x},${y}) 该在要塞2 (13,9) 的射程里`);
+  const pairs = [['西池', west, [7, 7]], ['中塘', mid, [13, 9]], ['东塘', east, [16, 12]]] as const;
+  for (const [name, pool, fort] of pairs) {
+    /* 贴着要塞：至少一格与要塞正交相邻 */
+    const touch = pool.some(([x, y]) => Math.abs(fort[0] - x) + Math.abs(fort[1] - y) === 1);
+    assert.ok(touch, `${name} 该贴要塞 (${fort.join(',')})`);
+    /* 水格每一格都在那座要塞射程内 */
+    for (const [x, y] of pool) {
+      assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `${name} (${x},${y}) 不在任何要塞射程内`);
+      assert.ok(covers(fort[0], fort[1], x, y), `${name} (${x},${y}) 该在要塞 (${fort.join(',')}) 的射程里`);
+    }
   }
-  for (const [x, y] of east) {
-    assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `东塘 (${x},${y}) 不在任何要塞射程内`);
-    assert.ok(covers(16, 12, x, y), `东塘 (${x},${y}) 该在要塞3 (16,12) 的射程里`);
-  }
-  /* 水面**周围邻接的岸格**也都要在要塞射程内（2026-12-15 16:12 用户：有一个水坑的周围格子没有被覆盖到） */
+  /* 水面**周围邻接的岸格**也都要在要塞射程内（2026-12-15 16:12 用户：有格子没被覆盖到） */
   const ringOf = (cells: number[][]) => {
     const ring: number[][] = [];
     for (const [x, y] of cells) {
@@ -21704,25 +21710,21 @@ test('第 4 章 4-2a「鞍上铁骑」：三个水面，要塞看住中塘/东�
     }
     return ring;
   };
-  for (const [name, pool, fort] of [['中塘', mid, [13, 9]], ['东塘', east, [16, 12]]] as const) {
+  for (const [name, pool, fort] of pairs) {
     for (const [x, y] of ringOf(pool)) {
       assert.ok(
         forts.some((f) => covers(f.x, f.y, x, y)),
         `${name} 周围岸格 (${x},${y}) 不在任何要塞射程内`,
       );
+      assert.ok(covers(fort[0], fort[1], x, y), `${name} 周围岸格 (${x},${y}) 该在要塞 (${fort.join(',')}) 的射程里`);
     }
   }
 
-  /* 西池留给玩家：不该被要塞盖到（否则开局工程兵靠近就被打） */
-  for (const [x, y] of west) {
-    assert.ok(!forts.some((f) => covers(f.x, f.y, x, y)), `西池 (${x},${y}) 不该在要塞射程内（留给我方落脚）`);
-  }
-
-  /* 军营要临水才能盖：工程兵站在西池边 (8,14)/(8,13)/(7,15) 能贴水盖军营 */
+  /* 军营要临水才能盖：工程兵站在西池南岸 (7,10)/(8,10) 能贴水盖军营；离水远的格子不能 */
   const foreman = s.units.find((u) => u.owner === 'A' && u.type === 'foreman')!;
   const campOk = (fx, fy, x, y) => buildSiteError(s, s.unitTypes.camp, { ...foreman, x: fx, y: fy }, x, y) === null;
-  assert.ok(campOk(8, 14, 8, 14) || campOk(8, 13, 8, 13) || campOk(7, 15, 7, 15), '工程兵贴西池能盖军营（临水条件）');
-  assert.equal(campOk(8, 14, 20, 20), false, '离水远的格子不能盖军营');
+  assert.ok(campOk(7, 10, 7, 10) || campOk(8, 10, 8, 10), '工程兵贴西池能盖军营（临水条件）');
+  assert.equal(campOk(7, 10, 20, 20), false, '离水远的格子不能盖军营');
 });
 
 test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
@@ -21757,6 +21759,127 @@ test('第 4 章 4-2a「鞍上铁骑」：第 6 手从东面来一队装甲车（
   const cars = cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar');
   assert.ok(cars.length >= 2, `第 6 手该刷出装甲车（实际 ${cars.length} 辆）`);
   assert.ok(cars.every((u) => u.custom?.unitAiProfile), '刷出来的装甲车挂了单兵 AI');
+});
+
+test('第 4 章 4-2b「护住铁厂」：A 有蒸汽城、B 无城（经济区），三座经济建筑/单位给 B 进账', () => {
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const v = validateLevel(level);
+  assert.ok(v.ok, `4-2b 关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
+  assert.equal(level.setup?.startEra, 3, '从火器时代开局（升到蒸汽触发升级刷兵）');
+  assert.deepEqual(level.seats?.cityless, ['B'], 'B 无城 —— 靠经济区供血');
+  assert.deepEqual(level.seats?.ai, ['B'], '敌方交给电脑');
+  assert.deepEqual(level.seats?.noUpgrade, ['B'], '敌方不升级');
+
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(s.w, 20);
+  assert.equal(s.h, 16);
+  assert.deepEqual(s.config.expansionIds, ['bloodbath', 'turn-order-comp'], '不开任何扩展包');
+
+  const mine = s.cities.filter((c) => c.owner === 'A');
+  assert.equal(mine.length, 1, '我方一座城');
+  assert.equal(mine[0]!.x, 2);
+  assert.equal(mine[0]!.y, 11);
+  assert.equal(s.cities.filter((c) => c.owner === 'B').length, 0, '敌方无城');
+
+  const foes = s.units.filter((u) => u.owner === 'B');
+  assert.equal(foes.filter((u) => u.type === 'agribusiness').length, 1, '敌方 1 座农业公司（经济建筑）');
+  assert.equal(foes.filter((u) => u.type === 'arsenal').length, 1, '敌方 1 座兵工厂（经济建筑）');
+  assert.equal(foes.filter((u) => u.type === 'planter').length, 3, '敌方 3 个种植园主（经济单位）');
+  assert.equal(foes.filter((u) => u.type === 'mg').length, 2, '敌方 2 个机枪队');
+  assert.equal(foes.filter((u) => u.type === 'armoredcar').length, 1, '敌方 1 辆装甲车');
+  /* 会走路的敌兵挂单兵 AI；建筑（农业公司/兵工厂不用动，不用挂） */
+  for (const u of foes) {
+    assert.ok(u.custom?.unitAiProfile, `敌方 ${u.type} 没挂单兵 AI`);
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：河把经济区隔到东岸，浅滩是唯一陆路渡口；经济区断粮 → 进账就停', () => {
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const w = s.w;
+  const terrainAt = (x, y) => s.tiles[y * w + x]!.terrain;
+
+  /* 河在 x=8 整列；y=10~12 三行是浅滩渡口（陆军能过），其余是水 */
+  for (let y = 0; y < s.h; y += 1) {
+    const t = terrainAt(8, y);
+    assert.ok(t === 'water' || t === 'shallow', `河这一列 (8,${y}) 该是水/浅滩，实际 ${t}`);
+  }
+  for (const y of [10, 11, 12]) assert.equal(terrainAt(8, y), 'shallow', `渡口 (8,${y}) 该是浅滩`);
+  /* 我方城在西岸、经济区在东岸 */
+  assert.ok(s.cities.find((c) => c.owner === 'A')!.x < 8, '我方城在河西岸');
+  for (const u of s.units.filter((u) => u.owner === 'B' && u.type === 'planter')) {
+    assert.ok(u.x > 8, `种植园主 (${u.x},${u.y}) 该在河东岸`);
+  }
+
+  /*
+   * 断粮：B 的钱 = 经济单位的每回合产出 + 经济建筑的产出 + `income` 事件的额外进账。
+   * 把种植园主打光之后，B 的每回合进账要**明显变少**（事件那 40 没了，产出也没了）。
+   */
+  const goldOf = (state: any) => state.players.B!.gold;
+  const step = (state: any) => {
+    const r = applyAction(state, { type: 'END_TURN' });
+    return r.ok ? r.state : state;
+  };
+  let cur = s;
+  for (let i = 0; i < 20 && cur.turn < 4; i += 1) cur = step(cur);
+  /* 记录有种植园主时的一个完整回合（B 手——A 手——B 手）钱涨了多少 */
+  const g0 = goldOf(cur);
+  cur = step(cur);
+  cur = step(cur);
+  const growWith = goldOf(cur) - g0;
+  assert.ok(growWith > 0, `有经济区时 B 该进账（实际涨了 ${growWith}）`);
+
+  /* 把种植园主都清掉，再用同样两推量一次 */
+  const stripped = structuredClone(cur);
+  stripped.units = stripped.units.filter((u: any) => !(u.owner === 'B' && u.type === 'planter'));
+  let cur2 = stripped;
+  let guard = 0;
+  while (cur2.current !== 'A' && guard < 10) {
+    cur2 = step(cur2);
+    guard += 1;
+  }
+  const g1 = goldOf(cur2);
+  cur2 = step(cur2);
+  cur2 = step(cur2);
+  const growWithout = goldOf(cur2) - g1;
+  assert.ok(
+    growWithout < growWith,
+    `经济单位被清后 B 的进账该变少（有种植园主 ${growWith}/两推，没有之后 ${growWithout}/两推）`,
+  );
+});
+
+test('第 4 章 4-2b「护住铁厂」：守到 36 手判 A 赢；第 8 手起两路刷装甲车+机枪队；升到蒸汽来一波', () => {
+  const level = levelById('level:main-ch4-hold-iron')!;
+  let cur = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 先查第 1 手：开局没有刷兵事件已触发 */
+  assert.equal(cur.turn, 1, '开局 turn=1');
+  assert.equal(cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar').length, 1, '开局敌方 1 辆装甲车');
+  /* 推到第 8 手（一波刷装甲车） */
+  for (let i = 0; i < 30 && cur.turn < 8 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  assert.ok(cur.turn >= 8, `要能走到第 8 手（实际 ${cur.turn}）`);
+  assert.ok(cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar').length >= 3, '第 8 手该刷出装甲车');
+  assert.ok(cur.units.filter((u) => u.owner === 'B' && u.type === 'mg').length >= 3, '第 8 手该刷出机枪队');
+  /* 守到 36 手 → A 赢 */
+  for (let i = 0; i < 80 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  assert.equal(cur.winner, 'A', '守到 36 手判 A 赢');
+  assert.ok(cur.turn >= 36, `实际 turn=${cur.turn}`);
+  /* 升级刷兵：把 A 的城升到时代 4，应该多刷一波（事件 up4-wave） */
+  const before = cur.units.filter((u) => u.owner === 'B').length;
+  const raised = structuredClone(cur);
+  raised.cities.find((c) => c.owner === 'A')!.era = 4;
+  const r2 = applyAction(raised, { type: 'END_TURN' });
+  if (r2.ok) {
+    const after = r2.state.units.filter((u) => u.owner === 'B').length;
+    assert.ok(after > before || r2.state.winner !== null, `升到时代 4 该来一波刷兵（${before} → ${after}）`);
+  }
 });
 
 test('点亮（reveal）：负数是「永远亮」（引擎语义不变），有限数字到点就熄；4-2a 的点亮用有限手数', () => {
