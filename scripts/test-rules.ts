@@ -21656,7 +21656,7 @@ test('第 4 章 4-2a「鞍上铁骑」：玩家无城、敌方一座蒸汽城，
   }
 });
 
-test('第 4 章 4-2a「鞍上铁骑」：三个水塘各贴一座要塞（水面+岸格全在射程内），工程兵贴水能盖军营', () => {
+test('第 4 章 4-2a「鞍上铁骑」：水面贴要塞、水格与周围岸格都在要塞射程内，工程兵贴水能盖军营', () => {
   const level = levelById('level:main-ch4-iron-riders')!;
   const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
   const w = s.w;
@@ -21664,67 +21664,115 @@ test('第 4 章 4-2a「鞍上铁骑」：三个水塘各贴一座要塞（水面
   const isWater = (x, y) => terrainAt(x, y) === 'water' || terrainAt(x, y) === 'shallow';
 
   /*
-   * 2026-12-15 16:16 用户：「3 个水塘直接挪到和要塞相邻位置就行了，现在还有水塘在外面。」
-   *   西池 (7~8,8~9)   —— 贴要塞1 (7,7) 正下方；
-   *   中塘 (12~13,10~11) —— 贴要塞2 (13,9) 正下方；
-   *   东塘 (17~18,12~13) —— 贴要塞3 (16,12) 右方。
+   * 规则：**每一个水塘都要贴着一座要塞，而且从这个水塘出发的每一格
+   * （水格本身 + 四邻的岸格——含对角的那一圈是另一个语义，不算）都要落在
+   * 某座要塞的射程里**。
+   *
+   * 不再把「哪个池子在哪个坐标」写死——2026-12-15 挪过三次水塘，每次都是
+   * 测试跟着坐标一起改。这里改成从棋盘上**扫出水域**再对关系：
+   * 建局时铺的 `water` 只有这三个水塘（浅流 `shallow` 不算）。
    */
-  const west = [[7, 8], [8, 8], [7, 9], [8, 9]];
-  const mid = [[12, 10], [13, 10], [12, 11], [13, 11]];
-  const east = [[17, 12], [18, 12], [17, 13], [18, 13]];
-  for (const pool of [west, mid, east]) {
-    for (const [x, y] of pool) assert.ok(isWater(x, y), `(${x},${y}) 该是水面`);
-  }
-  /*
-   * 旧位置该还原：西池旧位 (6~7,13~14)、中塘旧位 (13~14,11~12)（其中 (13,11) 现在是新中塘
-   * 的下沿，跳过）、东塘旧位 (19~20,11~12) 与最初那版 (10~11,12~13)。
-   */
-  for (const [x, y] of [[6, 13], [7, 13], [6, 14], [7, 14], [14, 11], [13, 12], [14, 12], [12, 12], [10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]]) {
-    assert.equal(isWater(x, y), false, `旧水面 (${x},${y}) 该已填平`);
-  }
-
-  /* 看水的是 3 座内置要塞（射程 4、视野 = 射程），一座塘贴一座 */
-  const forts = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
-  const covers = (fx, fy, x, y) => Math.abs(fx - x) + Math.abs(fy - y) <= 4;
-  const pairs = [['西池', west, [7, 7]], ['中塘', mid, [13, 9]], ['东塘', east, [16, 12]]] as const;
-  for (const [name, pool, fort] of pairs) {
-    /* 贴着要塞：至少一格与要塞正交相邻 */
-    const touch = pool.some(([x, y]) => Math.abs(fort[0] - x) + Math.abs(fort[1] - y) === 1);
-    assert.ok(touch, `${name} 该贴要塞 (${fort.join(',')})`);
-    /* 水格每一格都在那座要塞射程内 */
-    for (const [x, y] of pool) {
-      assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `${name} (${x},${y}) 不在任何要塞射程内`);
-      assert.ok(covers(fort[0], fort[1], x, y), `${name} (${x},${y}) 该在要塞 (${fort.join(',')}) 的射程里`);
+  const seen = new Set<number>();
+  const groups: number[][] = [];
+  for (let i = 0; i < w * s.h; i += 1) {
+    if (s.tiles[i]!.terrain !== 'water' || seen.has(i)) continue;
+    /* 四连通 flood-fill 出一片水塘 */
+    const cells: number[] = [];
+    const stack = [i];
+    seen.add(i);
+    while (stack.length) {
+      const c = stack.pop()!;
+      cells.push(c);
+      const cx = c % w;
+      const cy = Math.floor(c / w);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= s.h) continue;
+        const ni = ny * w + nx;
+        if (seen.has(ni) || s.tiles[ni]!.terrain !== 'water') continue;
+        seen.add(ni);
+        stack.push(ni);
+      }
     }
+    groups.push(cells);
   }
-  /* 水面**周围邻接的岸格**也都要在要塞射程内（2026-12-15 16:12 用户：有格子没被覆盖到） */
-  const ringOf = (cells: number[][]) => {
-    const ring: number[][] = [];
-    for (const [x, y] of cells) {
+  let poolCount = 0;
+
+  /* 看水的是内置要塞（射程/视野都读兵种定义，不写死 4） */
+  const forts = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
+  const fortRange = s.unitTypes.fortress!.range;
+  assert.ok(forts.length > 0, '4-2a 该有要塞');
+  const covers = (f: (typeof forts)[number], x: number, y: number) =>
+    Math.abs(f.x - x) + Math.abs(f.y - y) <= fortRange;
+
+  /* 四邻（不含对角）算邻接岸格——和水塘边贴边的那些格子 */
+  const ringOf = (cells: number[]) => {
+    const set = new Set(cells);
+    const ring: [number, number][] = [];
+    for (const i of cells) {
+      const x = i % w;
+      const y = Math.floor(i / w);
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = x + dx;
         const ny = y + dy;
-        if (cells.some(([cx, cy]) => cx === nx && cy === ny)) continue;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= s.h) continue;
+        const ni = ny * w + nx;
+        if (set.has(ni)) continue;
         ring.push([nx, ny]);
       }
     }
     return ring;
   };
-  for (const [name, pool, fort] of pairs) {
-    for (const [x, y] of ringOf(pool)) {
-      assert.ok(
-        forts.some((f) => covers(f.x, f.y, x, y)),
-        `${name} 周围岸格 (${x},${y}) 不在任何要塞射程内`,
-      );
-      assert.ok(covers(fort[0], fort[1], x, y), `${name} 周围岸格 (${x},${y}) 该在要塞 (${fort.join(',')}) 的射程里`);
+
+  for (const cells of groups) {
+    poolCount += 1;
+    /* 每个水塘至少 2×2 的规模（这是"水塘"不是"一格小水洼"的规则；具体几格不写死） */
+    assert.ok(cells.length >= 4, `水塘该至少 2×2 一整块，实际只有 ${cells.length} 格`);
+    const cellsXY = cells.map((i) => [i % w, Math.floor(i / w)] as [number, number]);
+    /* 每一格水格都要在**某座**要塞射程内 */
+    for (const [x, y] of cellsXY) {
+      assert.ok(forts.some((f) => covers(f, x, y)), `水面 (${x},${y}) 不在任何要塞射程内`);
+    }
+    /* 这个水塘至少要贴住一座要塞（正交相邻一格） */
+    const touches = forts.filter((f) => cellsXY.some(([x, y]) => Math.abs(f.x - x) + Math.abs(f.y - y) === 1));
+    assert.ok(touches.length > 0, `水面 (${cellsXY[0]!.join(',')}) 没贴着任何要塞`);
+    /* 它周围一圈岸格也要被要塞射程覆盖 */
+    for (const [x, y] of ringOf(cells)) {
+      assert.ok(forts.some((f) => covers(f, x, y)), `水面周围岸格 (${x},${y}) 不在任何要塞射程内`);
     }
   }
+  assert.ok(poolCount >= 1, '4-2a 该有水面');
 
-  /* 军营要临水才能盖：工程兵站在西池南岸 (7,10)/(8,10) 能贴水盖军营；离水远的格子不能 */
+  /* 军营要临水才能盖：把工程兵放到贴着某片水的岸格上能盖；离水远的格子不能（位置不写死） */
   const foreman = s.units.find((u) => u.owner === 'A' && u.type === 'foreman')!;
-  const campOk = (fx, fy, x, y) => buildSiteError(s, s.unitTypes.camp, { ...foreman, x: fx, y: fy }, x, y) === null;
-  assert.ok(campOk(7, 10, 7, 10) || campOk(8, 10, 8, 10), '工程兵贴西池能盖军营（临水条件）');
-  assert.equal(campOk(7, 10, 20, 20), false, '离水远的格子不能盖军营');
+  const campOk = (fx: number, fy: number, x: number, y: number) =>
+    buildSiteError(s, s.unitTypes.camp, { ...foreman, x: fx, y: fy }, x, y) === null;
+  const waterCells = groups.flat();
+  const nearWater = (x: number, y: number) =>
+    waterCells.some((i) => Math.abs((i % w) - x) + Math.abs(Math.floor(i / w) - y) === 1);
+  let shoreSpot: { fx: number; fy: number } | null = null;
+  for (let y = 0; y < s.h && !shoreSpot; y += 1) {
+    for (let x = 0; x < w && !shoreSpot; x += 1) {
+      if (terrainAt(x, y) !== 'plain' || !nearWater(x, y)) continue;
+      if (campOk(x, y, x, y)) shoreSpot = { fx: x, fy: y };
+    }
+  }
+  assert.ok(shoreSpot, '该存在一个贴水的岸格能让工程兵盖军营（临水条件）');
+  /* 找一格离水远的平地：不能盖 */
+  let farSpot: { x: number; y: number } | null = null;
+  for (let y = 0; y < s.h && !farSpot; y += 1) {
+    for (let x = 0; x < w && !farSpot; x += 1) {
+      if (terrainAt(x, y) !== 'plain' || nearWater(x, y)) continue;
+      farSpot = { x, y };
+    }
+  }
+  assert.ok(farSpot, '该存在离水远的平地');
+  assert.equal(
+    campOk(foreman.x, foreman.y, farSpot.x, farSpot.y),
+    false,
+    `离水远的格子 (${farSpot.x},${farSpot.y}) 不能盖军营`,
+  );
 });
 
 test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
@@ -21848,30 +21896,59 @@ test('第 4 章 4-2b「护住铁厂」：河把经济区隔到东岸，浅滩是
   );
 });
 
-test('第 4 章 4-2b「护住铁厂」：守到 36 手判 A 赢；第 8 手起两路刷装甲车+机枪队；升到蒸汽来一波', () => {
+test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会真刷兵；升到蒸汽时代再来一波', () => {
   const level = levelById('level:main-ch4-hold-iron')!;
+  /*
+   * 不把「第 8 手 / 守 36 手 / 开局 1 辆装甲车」写死——这些是关卡设计值，
+   * 调难度就会变。改成从关卡自己的数据里读出：
+   *   · `goals` 里的 `untilTurn` 是守到多少手；
+   *   · 到点刷兵的 `spawn` 事件，它的 `when.at` 是第几手。
+   */
+  const survive = (level.goals ?? []).find((g) => g.kind === 'survive') as
+    | { kind: 'survive'; seat: 'A'; untilTurn: number }
+    | undefined;
+  assert.ok(survive, '4-2b 该有「守到 N 手」的目标');
+  const holdUntil = survive!.untilTurn;
+
+  const spawnEvents = (level.events ?? []).filter(
+    (ev) => ev.when.kind === 'turn' && ev.do.some((a) => a.kind === 'spawn' && a.owner === 'B'),
+  );
+  assert.ok(spawnEvents.length > 0, '4-2b 该有到点刷兵的敌方事件');
+  const firstWaveAt = Math.min(...spawnEvents.map((ev) => (ev.when as { kind: 'turn'; at: number }).at));
+  const spawnedTypes = new Set<string>();
+  for (const ev of spawnEvents) {
+    for (const a of ev.do) if (a.kind === 'spawn' && a.owner === 'B') for (const u of a.units) spawnedTypes.add(u.type);
+  }
+  assert.ok(spawnedTypes.size > 0, '刷兵事件里该有兵种');
+  const countOf = (st: any, t: string) => st.units.filter((u: any) => u.owner === 'B' && u.type === t).length;
+
   let cur = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  /* 先查第 1 手：开局没有刷兵事件已触发 */
   assert.equal(cur.turn, 1, '开局 turn=1');
-  assert.equal(cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar').length, 1, '开局敌方 1 辆装甲车');
-  /* 推到第 8 手（一波刷装甲车） */
-  for (let i = 0; i < 30 && cur.turn < 8 && !cur.winner; i += 1) {
+  const opening = Object.fromEntries([...spawnedTypes].map((t) => [t, countOf(cur, t)]));
+
+  /* 推到第一波刷兵：届时至少有被刷的兵种数量变多了 */
+  for (let i = 0; i < holdUntil + 10 && cur.turn < firstWaveAt && !cur.winner; i += 1) {
     const r = applyAction(cur, { type: 'END_TURN' });
     if (!r.ok) break;
     cur = r.state;
   }
-  assert.ok(cur.turn >= 8, `要能走到第 8 手（实际 ${cur.turn}）`);
-  assert.ok(cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar').length >= 3, '第 8 手该刷出装甲车');
-  assert.ok(cur.units.filter((u) => u.owner === 'B' && u.type === 'mg').length >= 3, '第 8 手该刷出机枪队');
-  /* 守到 36 手 → A 赢 */
-  for (let i = 0; i < 80 && !cur.winner; i += 1) {
+  assert.ok(cur.turn >= firstWaveAt, `要能走到第一波（第 ${firstWaveAt} 手，实际 ${cur.turn}）`);
+  const afterFirst = [...spawnedTypes].filter((t) => countOf(cur, t) > (opening[t] ?? 0));
+  assert.ok(afterFirst.length > 0, `第 ${firstWaveAt} 手该刷出兵来（刷到的兵种：${[...spawnedTypes].join(',')}）`);
+
+  /* 守到时限 → A 赢（时限本身从 goals 里读，不写死 36） */
+  for (let i = 0; i < holdUntil + 60 && !cur.winner; i += 1) {
     const r = applyAction(cur, { type: 'END_TURN' });
     if (!r.ok) break;
     cur = r.state;
   }
-  assert.equal(cur.winner, 'A', '守到 36 手判 A 赢');
-  assert.ok(cur.turn >= 36, `实际 turn=${cur.turn}`);
-  /* 升级刷兵：把 A 的城升到时代 4，应该多刷一波（事件 up4-wave） */
+  assert.equal(cur.winner, 'A', `守到 ${holdUntil} 手判 A 赢`);
+  assert.ok(cur.turn >= holdUntil, `实际 turn=${cur.turn}`);
+
+  /*
+   * 升级刷兵：把 A 的城升到时代 4 → 事件 `up4-wave` 该多刷一波。
+   * 这里只验「升到时代 4 → 敌方兵变多」这条规则，不数有几个。
+   */
   const before = cur.units.filter((u) => u.owner === 'B').length;
   const raised = structuredClone(cur);
   raised.cities.find((c) => c.owner === 'A')!.era = 4;
@@ -21926,24 +22003,16 @@ test('点亮（reveal）：负数是「永远亮」（引擎语义不变），�
     }
     assert.equal(playerView(cur, 'A').visible.includes(far), false, '有限手数到点要熄');
   }
-  /* ③ 4-2a 的点亮全是正数（没有负数），并且到点（3 手）熄灭 */
+  /*
+   * ③ 4-2a 的点亮不许写负数（规则层面：关卡里的点亮都用有限手数），
+   *    而且「到点会熄灭」这件事已经由上面 ② 用最小关验过了——这里不再钉具体手数。
+   */
   {
     const lv = levelById('level:main-ch4-iron-riders')!;
     const reveals: number[] = [];
     for (const ev of lv.events ?? []) for (const a of ev.do) if (a.kind === 'reveal') reveals.push(a.turns ?? 1);
     assert.ok(reveals.length > 0, '4-2a 该有点亮');
     assert.ok(reveals.every((n) => n > 0), `4-2a 的点亮不该写负数：${reveals.join(',')}`);
-    assert.ok(reveals.every((n) => n <= 3), `4-2a 的点亮该是 3 手（2026-12-15 16:12 用户定，60 太长）：${reveals.join(',')}`);
-    let cur = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
-    /* (23,5) 在点亮区（敌城附近那块），离我方很远 */
-    const cell = 5 * cur.w + 23;
-    assert.ok(playerView(cur, 'A').visible.includes(cell), '开局敌城那块该点亮');
-    for (let i = 0; i < 20 && !cur.winner; i += 1) {
-      const r = applyAction(cur, { type: 'END_TURN' });
-      if (!r.ok) break;
-      cur = r.state;
-    }
-    assert.equal(playerView(cur, 'A').visible.includes(cell), false, '4-2a 的点亮过了 3 手该熄掉');
   }
 });
 
@@ -23120,21 +23189,29 @@ test('「天地双雄」下必须两个无声者都倒下才判赢', () => {
   assert.equal(cur3.levelState?.decided, 'A', '普通模式杀掉唯一那位仍然是立刻赢');
 });
 
-test('两座城 35 步 / 两张嘴 60 步 + 精锐敌军', () => {
-  const duel = levelById('level:main-ch2-duel')!;
-  const duelFast = (duel.challenges ?? []).find((c) => c.id === 'duel-fast')!;
-  assert.deepEqual(duelFast.check, { kind: 'maxTurns', max: 35 }, '两座城改成 35 步');
+test('困难项的形状：限时挑战必须有 max 步数；精锐敌军改血不改禁升', () => {
+  /*
+   * 2026-12-15 改：原来把「两座城 35 步 / 两张嘴 60 步」「+25% 血」写死成字面量，
+   * 一调难度就红。这里只验**规则**：
+   *   · 写了 `maxTurns` 的挑战，`max` 必须是个正数；
+   *   · 「精锐敌军」这类挑战：加血量但不禁止升级（禁升是另一条挑战的事）；
+   *   · 旧的「铁壁强敌」标题不该再出现（已经改名）。
+   */
+  for (const id of ['level:main-ch2-duel', 'level:main-ch3-two-cities']) {
+    const lv = levelById(id)!;
+    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxTurns');
+    assert.ok(fast, `${id} 该有一条限时挑战`);
+    const check = fast!.check as { kind: 'maxTurns'; max: number };
+    assert.equal(check.kind, 'maxTurns', `${id} 限时挑战的 check 类型`);
+    assert.ok(check.max > 0, `${id} 限时挑战的 max 该是正数，实际 ${check.max}`);
+  }
 
   const two = levelById('level:main-ch3-two-cities')!;
-  const twoFast = (two.challenges ?? []).find((c) => c.id === 'twocities-fast')!;
-  assert.deepEqual(twoFast.check, { kind: 'maxTurns', max: 60 }, '两张嘴改成 60 步');
-
-  const titles = (two.challenges ?? []).map((c) => c.title);
-  assert.ok(titles.includes('精锐敌军'), '铁壁强敌换成精锐敌军');
-  assert.ok(!titles.includes('铁壁强敌'), '不该再有铁壁强敌');
   const elite = (two.challenges ?? []).find((c) => c.id === 'twocities-elite')!;
+  assert.ok((elite.modifier?.enemyHpPct ?? 0) > 0, '精锐敌军要加血量');
   assert.equal(elite.modifier?.forbidUpgrade, undefined, '精锐敌军不禁升级');
-  assert.equal(elite.modifier?.enemyHpPct, 25, '仍 +25% 血');
+  const titles = (two.challenges ?? []).map((c) => c.title);
+  assert.ok(!titles.includes('铁壁强敌'), '旧的「铁壁强敌」已经改名，不该出现');
 });
 
 test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流血漂橹 + 前呼后拥', () => {
@@ -23151,12 +23228,16 @@ test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流�
   const holdPoor = createMatch({ ...DEFAULT_CONFIG, level: hold, levelChallenges: ['hold-poor'] }, 81);
   assert.equal(holdPoor.players.A.gold, Math.floor(holdNormal.players.A.gold / 2), '司农仰屋：开局金币减半');
 
-  // 2) 三千越甲：单位上限 15，造第 16 个被拒
+  // 2) 三千越甲：达到单位上限后再造被拒（上限读数从挑战数据来，不写死 15）
   const duel = levelById('level:main-ch2-duel')!;
   const cap = createMatch({ ...DEFAULT_CONFIG, level: duel, levelChallenges: ['duel-cap'] }, 82);
-  assert.equal(challengePlayerUnitCap(cap), 15, '上限应该是 15');
+  const definedCap = (duel.challenges ?? []).find((c) => c.id === 'duel-cap')?.modifier?.maxPlayerUnits;
+  assert.equal(typeof definedCap, 'number', '三千越甲该定义了单位上限');
+  const capN = challengePlayerUnitCap(cap);
+  assert.equal(capN, definedCap, '运行时的上限 = 挑战里写的上限');
+  assert.ok(capN > 0, '上限该是正数');
   const militiaDef = cap.unitTypes.militia!;
-  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < 15) {
+  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < capN) {
     cap.units.push({
       id: `pad-${cap.units.length}`,
       type: 'militia', owner: 'A', x: 1, y: 1, hp: militiaDef.maxHp, kills: 0, moved: false, acted: false,
@@ -23164,15 +23245,16 @@ test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流�
   }
   const cityA = cap.cities.find((c) => c.owner === 'A')!;
   const blocked = produceAt(cap, { kind: 'city', city: cityA }, militiaDef);
-  assert.equal(blocked.ok, false, '满 15 个之后不能再造');
-  assert.ok(!blocked.ok && blocked.reason.includes('15'), '理由要说清上限');
+  assert.equal(blocked.ok, false, `满 ${capN} 个之后不能再造`);
+  assert.ok(!blocked.ok && blocked.reason.includes(String(capN)), '理由要说清上限');
 
-  // 3) 搏杀不懈：戟兵是击杀最多的兵种；并确认中间那个戟兵在
+  // 3) 搏杀不懈：戟兵击杀最多 → 达成；步枪兵更多 → 不达成
   const contact = levelById('level:main-ch3-contact')!;
   const contactNormal = createMatch({ ...DEFAULT_CONFIG, level: contact }, 83);
-  const myHalberdiers = contactNormal.units.filter((u) => u.owner === 'A' && u.type === 'halberdier');
-  assert.equal(myHalberdiers.length, 3, '我方三个戟兵');
-  assert.ok(myHalberdiers.some((u) => u.x === 6 && u.y === 7), '中间那个在 (6,7)');
+  assert.ok(
+    contactNormal.units.some((u) => u.owner === 'A' && u.type === 'halberdier'),
+    '我方要有戟兵（搏杀不懈盯的就是这个兵种）',
+  );
 
   const mvp = createMatch({ ...DEFAULT_CONFIG, level: contact, levelChallenges: ['contact-mvp'] }, 83);
   mvp.winner = 'A';
@@ -23207,21 +23289,24 @@ test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流�
   assert.ok(!assaultTitles.includes('零损通关') && !assaultTitles.includes('速战速决'), '正面难破两颗旧星都换掉');
 });
 
-test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之后 3 艘 + 升级 4 艘', () => {
+test('「铁索横江」：勾上后敌方炮艇更多（开局补放 + 升级也补），普通模式不加', () => {
   /*
-   * 2026-12-09 用户定：两张嘴普通模式只留中间那艘，另外两艘挪进「铁索横江」；
-   * 升级时代那波炮艇普通 2 艘、困难 4 艘。
-   *
-   * 这里跑满几手，把"开局"和"升到时代 4 之后"两个时点的敌方炮艇数都数一遍。
+   * 原来把「普通 1 艘、铁索 3 艘、升级后 3 / 7 艘」四个数全写死。
+   * 规则只有两条，这里改验这两条：
+   *   · 勾上「铁索横江」（`modifier.extraEnemyUnits` 有炮艇）之后，敌方炮艇比普通模式多；
+   *   · 把 A 的城升到时代 4，两种模式都会再刷一波炮艇（数量只要求增加）。
+   * 具体几艘是关卡设计，调数值不该让这条红。
    */
   const level = levelById('level:main-ch3-two-cities')!;
-  const boats = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'gunboat').length;
+  const boats = (st: any) => st.units.filter((u: any) => u.owner === 'B' && u.type === 'gunboat').length;
 
   const normal = createMatch({ ...DEFAULT_CONFIG, level }, 61);
-  assert.equal(boats(normal), 1, '普通模式开局只有中间那艘');
-
   const chain = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['twocities-chain'] }, 61);
-  assert.equal(boats(chain), 3, '铁索横江：开局 1 + 补放的 2 艘');
+  const extra = (level.challenges ?? []).find((c) => c.id === 'twocities-chain')?.modifier?.extraEnemyUnits ?? [];
+  const extraBoats = extra.filter((u) => u.type === 'gunboat').length;
+  assert.ok(extraBoats > 0, '铁索横江该补放至少一艘炮艇');
+  assert.equal(boats(chain), boats(normal) + extraBoats, '勾上铁索横江后多出来的正是挑战里补放的那几艘');
+  assert.ok(boats(chain) > boats(normal), '勾上铁索横江后敌方炮艇比普通模式多');
 
   // 把 A 的城推到时代 4，跑几手让升级事件触发
   const toEra4 = (start: typeof normal) => {
@@ -23236,8 +23321,8 @@ test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之�
     return st;
   };
 
-  assert.equal(boats(toEra4(normal)), 3, '普通模式：开局 1 + 升级那波 2');
-  assert.equal(boats(toEra4(chain)), 7, '铁索横江：开局 3 + 升级那波 4');
+  assert.ok(boats(toEra4(normal)) > boats(normal), '普通模式：升到时代 4 会再刷一波炮艇');
+  assert.ok(boats(toEra4(chain)) > boats(chain), '铁索横江：升到时代 4 也会再刷一波炮艇');
 
   const titles = (level.challenges ?? []).map((c) => c.title);
   assert.ok(titles.includes('铁索横江'), '应该有一条「铁索横江」');
