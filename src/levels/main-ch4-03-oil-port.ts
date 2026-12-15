@@ -127,8 +127,8 @@ export const mainCh4OilPort: LevelDef = {
   },
   /* 双方有城；敌方不升级 */
   seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
-  /* 开局金：A 200（火器时代造一条炮艇 130 就得攒几次）；B 只留一点 */
-  setup: { startEra: 3, firstSide: 'A', gold: { A: 200 } },
+  /* 开局金：A 400（2026-12-16 用户从 200 提到 400）；B 只留一点 */
+  setup: { startEra: 3, firstSide: 'A', gold: { A: 400 } },
   deploy: {
     A: [
       /* 西岸守军：机枪队 + 步枪兵站城北，炮艇在近海 */
@@ -136,7 +136,7 @@ export const mainCh4OilPort: LevelDef = {
       { type: 'rifleman', x: 4, y: 10 },
       { type: 'rifleman', x: 3, y: 11 },
       { type: 'mg', x: 4, y: 11 },
-      { type: 'foreman', x: 2, y: 10 },
+      { type: 'foreman', x: 6, y: 10 }, /* 2026-12-16 用户：工程师放进城里（城 2×2 (6,10) 左上角） */
       /*
        * 2026-12-16 用户：「4-3 普通难度加 2 个装甲车和 1 个铁甲舰和 2 个种植园主」——
        * 装甲车在城西空地、铁甲舰在湖西口（炮艇旁边）、种植园主在西岸（农业公司要临水能造）。

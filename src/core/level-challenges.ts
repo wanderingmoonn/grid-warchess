@@ -459,15 +459,15 @@ export function isBridgeToShallowActive(state: Pick<GameState, 'config'>): boole
 }
 
 /**
- * 产能爬坡（2026-12-15 晚改，用户口径）：**阶梯倍率**——第一次 ×1.05，
- * 之后每次乘的倍率再 +0.01（第二次 ×1.06、第三次 ×1.07……），
- * 也就是第 k 次（从 1 数起）乘 `1.04 + 0.01*k`。
+ * 产能爬坡（2026-12-16 改，用户口径）：**阶梯倍率**——第一次 ×1.01，
+ * 之后每次乘的倍率再 +0.01（第二次 ×1.02、第三次 ×1.03……），
+ * 也就是第 k 次（从 1 数起）乘 `1.00 + 0.01*k`。
  * 目的：前几件涨得缓、越往后越陡。
  */
-export const RISING_COST_BASE_FACTOR = 1.05;
+export const RISING_COST_BASE_FACTOR = 1.01;
 export const RISING_COST_FACTOR_STEP = 0.01;
 
-/** 第 k 次（k 从 1 数起）爬坡乘的倍率：1.05、1.06、1.07…… */
+/** 第 k 次（k 从 1 数起）爬坡乘的倍率：1.01、1.02、1.03…… */
 export function risingCostStepFactor(k: number): number {
   return RISING_COST_BASE_FACTOR + RISING_COST_FACTOR_STEP * (Math.max(1, k) - 1);
 }
@@ -498,7 +498,7 @@ export const OVERHEAT_MIN = 1;
  * 这个兵种当前的金币成本倍率（玩家方、按兵种）。
  *
  * 两条词条各管各的倍率，最后相乘：
- *   · 产能爬坡：`1.05 × 1.06 × 1.07 × …`（第 k 次乘 `1.04 + 0.01k`，永久累计）；
+ *   · 产能爬坡：`1.01 × 1.02 × 1.03 × …`（第 k 次乘 `1.00 + 0.01k`，永久累计）；
  *   · 产能过热：`overheat[owner][typeId]` 存的就是当前绝对倍率（初始不存在 = 1）。
  * 没有勾任何成本类词条时返回 1（普通对局零影响）。
  */

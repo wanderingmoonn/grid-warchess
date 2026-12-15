@@ -193,11 +193,11 @@ export const mainCh4IronDock: LevelDef = {
       { type: 'agribusiness', x: 10, y: 14 },
     ],
     B: [
-      /* 头目：船督，从东边河面 (26,11) 沿河往西开过来 */
-      { type: 'boat_boss', x: 26, y: 11 },
-      /* 护航船：河上炮艇 ×2（**没有敌方陆军**：不摆火枪兵、不摆要塞） */
-      { type: 'gunboat', x: 24, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
-      { type: 'gunboat', x: 24, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      /* 头目：船督，从地图最东边河面 (31,11) 沿河往西开过来（2026-12-16 用户：放最东边） */
+      { type: 'boat_boss', x: 31, y: 11 },
+      /* 护航船：河上炮艇 ×2（**没有敌方陆军**：不摆火枪兵、不摆要塞）——跟头目一起右移到最东边 */
+      { type: 'gunboat', x: 31, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      { type: 'gunboat', x: 31, y: 12, aiProfile: 'core:kiter', aiAutonomy: 1 },
     ],
   },
   onlyGoals: true,

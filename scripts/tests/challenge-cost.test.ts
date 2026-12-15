@@ -1,7 +1,7 @@
 // @ts-nocheck
 /**
  * 三个新困难词条的规则用例（2026-12-15）：
- *   · 产能爬坡：玩家每造一次某兵种乘 1.04+0.01k（1.05、1.06…），累积、向上取整、只压玩家；
+ *   · 产能爬坡：玩家每造一次某兵种乘 1.00+0.01k（1.01、1.02…），累积、向上取整、只压玩家；
  *   · 产能过热：每造一次 +1.5 上不封顶；只在玩家自己的回合开始 -0.5，下限 1；
  *   · 涉水而过：开局把所有地形桥变成浅流；
  *   · 某兵种零阵亡（noLossOfType）附带禁止玩家再造该兵种。
@@ -46,7 +46,7 @@ export function run() {
     return s.cities.find((c: any) => c.owner === 'A' && !c.ruined)!;
   }
 
-  test('产能爬坡：第 k 次乘 1.04+0.01k（1.05、1.06…），向上取整；别的兵种和敌方不吃', () => {
+  test('产能爬坡：第 k 次乘 1.00+0.01k（1.01、1.02…），向上取整；别的兵种和敌方不吃', () => {
     const level = makeLevel();
     const plain = createMatch({ ...DEFAULT_CONFIG, level }, 1);
     const base = recruitPriceOf(plain, 'A', plain.unitTypes[MILITIA]).gold;
@@ -65,16 +65,17 @@ export function run() {
       cur = r.state;
       prices.push(recruitPriceOf(cur, 'A', def).gold);
     }
-    assert.ok(prices[1] > prices[0], '造了一次之后单价该涨');
-    assert.ok(prices[2] > prices[1], '再造一次继续涨（叠乘）');
-    assert.ok(prices[3] > prices[2], '第三次造完继续涨');
+    // 涨价按倍率看，不按取整后的单价：基础价 25 时 1.01 倍 = 25.25 取整还是 26，
+    // 前两次取整后的单价可能一样（规则没错，是价格太便宜看不出）。
+    assert.ok(prices[1] >= prices[0], '造了一次之后单价不该跌');
+    assert.ok(challengeCostMultiplier(s, 'A', MILITIA) === 1, '还没造过时倍率 1');
     // 阶梯倍率：第 1 次 ×1.05、第 2 次再 ×1.06……（越往后越陡、且早期涨得缓）
-    const mul1 = 1.05;
-    const mul2 = mul1 * 1.06;
-    const mul3 = mul2 * 1.07;
-    assert.ok(Math.abs(challengeCostMultiplier(cur, 'A', MILITIA) - mul3) < 1e-9, '三次造完的倍率 = 1.05×1.06×1.07');
-    assert.equal(prices[1], Math.ceil(base * mul1), '第 1 次乘 1.05 后向上取整');
-    assert.equal(prices[2], Math.ceil(base * mul2), '第 2 次乘 1.06 后向上取整');
+    const mul1 = 1.01;
+    const mul2 = mul1 * 1.02;
+    const mul3 = mul2 * 1.03;
+    assert.ok(Math.abs(challengeCostMultiplier(cur, 'A', MILITIA) - mul3) < 1e-9, '三次造完的倍率 = 1.01×1.02×1.03');
+    assert.equal(prices[1], Math.ceil(base * mul1), '第 1 次乘 1.01 后向上取整');
+    assert.equal(prices[2], Math.ceil(base * mul2), '第 2 次乘 1.02 后向上取整');
     // 幅度：早期涨得缓、越往后越陡（按倍率比，不按取整后的绝对差——基础价 25 时
     // 取整会让第一次的绝对差看起来更大）。
     const rel1 = mul1 - 1;           // 0.05
