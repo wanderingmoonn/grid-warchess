@@ -830,20 +830,26 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
- * `core:siege-chaser` —— **攻城优先，但路上能打到的敌人也打**（2026-12-15 加）。
+ * `core:siege-chaser` —— **先朝最近的城市走，到了再判断打谁**（2026-12-15 加/改）。
  *
  * 用户原话（4-4 头目「船督」）：「看上去是攻城，但是在路上如果没有城市却有其他可攻击
- * 目标的话，也应该攻击。」
+ * 目标的话，也应该攻击。」→ 第一版在「砸不到城」时先打人（原地 ATTACK），结果被路上
+ * 的兵吸在原地不往城走。用户再改（2026-12-15）：
+ *   「这个 siege-chaser 改成**不论如何都先往最近城市靠近，然后再判断攻击哪个目标**。
+ *    现在这个 ai 会先攻击后导致不往城市走。」
  *
- * `core:siege-runner` 是「一根筋朝城走，路上不打人」（3-2b / 3-3 的攻城炮靠这个纪律，
- * 改了会破坏那些关），所以这里单开一个行为，**只给「要顺着河过来、又会顺手清理拦路兵」
- * 的强头目用**。
+ * 所以这一版每一步的决策顺序是**先走位、后选目标**：
+ *   ① 原地就能砸城 → 直接 `SIEGE`（不挪）；
+ *   ② 还没到城下：**先走位**——
+ *        · 走一步能砸城 → 走到那个落点（+ `SIEGE`）；
+ *        · 否则按寻路步数挑**最靠近城**的落点走过去（绕渡口、绕山，同 `siege-runner`）；
+ *        这一刻**不**因为原地能打到人就停下来打；
+ *   ③ 落点定了（或者这一手已经走过）之后，**再判断攻击哪个目标**：
+ *        能砸城 → `SIEGE`；否则射程内有敌兵 → `ATTACK`；都没有就不打。
  *
- * 和 `siege-runner` 的唯一区别：在「砸不到城」的那一段，先看有没有能打的敌对单位——
- *   1. 原地能打 → 打（`ATTACK`）；
- *   2. 走一步能打 → 走过去打（`MOVE + ATTACK`）；
- *   3. 都不行 → 和 `siege-runner` 一样朝敌城推进（仍然会绕渡口、绕山）。
- * 砸城那一档仍然排在打人前面：能砸城就先砸城。
+ * 和 `core:siege-runner` 的区别：`siege-runner` 到了城下之后**路上什么都不打**；
+ * `siege-chaser` 走完位之后，如果够不着城但够得着人，顺手打一下。
+ * 砸城仍然优先于打人。
  */
 export function siegeChaser(c: UnitAiCtx): UnitAiResult {
   const cities = enemyCitiesByDistance(c);
@@ -851,10 +857,10 @@ export function siegeChaser(c: UnitAiCtx): UnitAiResult {
     if (c.foes.length > 0) return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '没有敌城了，转去追人');
     return unexploredStep(c, '没有敌城，也看不见人');
   }
-  /* ① 站在这里就能砸城 → 砸（砸城优先于打人） */
+  const hereSpot: Spot = { x: c.unit.x, y: c.unit.y, cost: 0 };
+  /* ① 原地就能砸城 → SIEGE（砸城优先，不挪） */
   for (const { city } of cities) {
-    const here: Spot = { x: c.unit.x, y: c.unit.y, cost: 0 };
-    if (canHitCityHere(c, here, city)) {
+    if (canHitCityHere(c, hereSpot, city)) {
       return {
         claim: {
           actions: [{ type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action],
@@ -863,69 +869,71 @@ export function siegeChaser(c: UnitAiCtx): UnitAiResult {
       };
     }
   }
-  /* ② 走一步能砸 → 走过去砸 */
-  if (!c.unit.moved) {
-    for (const spot of spotsOf(c)) {
+  /*
+   * ② 先走位：朝最近的城市靠近（**不论如何都先走**）。
+   *    优先挑「走完能砸城」的落点；没有就按寻路步数挑最靠近城的落点（`forward.score < here` 才走）。
+   */
+  const moves = c.unit.moved ? [] : spotsOf(c);
+  let moveTo: Spot | null = null;
+  if (moves.length > 0) {
+    outer: for (const sp of moves) {
       for (const { city } of cities) {
-        if (!canHitCityHere(c, spot, city)) continue;
-        return {
-          claim: {
-            actions: [
-              { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
-              { type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action,
-            ],
-            reason: '走过去砸城',
-          },
-        };
+        if (canHitCityHere(c, sp, city)) {
+          moveTo = sp;
+          break outer;
+        }
       }
     }
+    if (!moveTo) {
+      const cache = new Map<string, Map<number, number>>();
+      const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
+      const bestSteps = (x: number, y: number): number => {
+        let best = Infinity;
+        for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+        return best;
+      };
+      const here = bestSteps(c.unit.x, c.unit.y);
+      const forward = moves
+        .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
+        .filter((v) => Number.isFinite(v.score))
+        .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+      if (forward && forward.score < here) moveTo = forward.sp;
+    }
   }
-  /* ③ 砸不到城：原地能打到人 → 打 */
-  const attackHere = attackableTargets(c.state, c.unit);
-  if (attackHere.length > 0) {
+  /*
+   * ③ 落点定了（或这一手已经走过）→ 再判断攻击哪个目标：
+   *    能砸城 → SIEGE；否则射程内有敌兵 → ATTACK；都没有就不打。
+   */
+  const at: Unit = moveTo ? { ...c.unit, x: moveTo.x, y: moveTo.y } : c.unit;
+  for (const { city } of cities) {
+    if (canHitCityHere(c, { x: at.x, y: at.y, cost: 0 }, city)) {
+      return {
+        claim: {
+          actions: [
+            ...(moveTo ? [{ type: 'MOVE', unitId: c.unit.id, x: moveTo.x, y: moveTo.y } as Action] : []),
+            { type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action,
+          ],
+          reason: moveTo ? '走过去砸城' : '原地就能砸城',
+        },
+      };
+    }
+  }
+  const attacks = attackableTargets(c.state, at);
+  if (attacks.length > 0) {
     return {
       claim: {
-        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: attackHere[0]!.id } as Action],
-        reason: '砸不到城，先打能打的',
+        actions: [
+          ...(moveTo ? [{ type: 'MOVE', unitId: c.unit.id, x: moveTo.x, y: moveTo.y } as Action] : []),
+          { type: 'ATTACK', unitId: c.unit.id, targetId: attacks[0]!.id } as Action,
+        ],
+        reason: moveTo ? '走过去后打能打的' : '砸不到城，打能打的',
       },
     };
   }
-  /* ④ 走一步能打到人 → 走过去打 */
-  if (!c.unit.moved) {
-    for (const spot of spotsOf(c)) {
-      const probe: Unit = { ...c.unit, x: spot.x, y: spot.y };
-      const ts = attackableTargets(c.state, probe);
-      if (ts.length > 0) {
-        return {
-          claim: {
-            actions: [
-              { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
-              { type: 'ATTACK', unitId: c.unit.id, targetId: ts[0]!.id } as Action,
-            ],
-            reason: '走过去打拦路的',
-          },
-        };
-      }
-    }
-  }
-  /* ⑤ 都没得打 → 朝敌城推进（寻路步数，绕渡口绕山；同 siege-runner） */
-  const moves = c.unit.moved ? [] : spotsOf(c);
-  const cache = new Map<string, Map<number, number>>();
-  const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
-  const bestSteps = (x: number, y: number): number => {
-    let best = Infinity;
-    for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
-    return best;
-  };
-  const here = bestSteps(c.unit.x, c.unit.y);
-  const forward = moves
-    .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
-    .filter((v) => Number.isFinite(v.score))
-    .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
-  if (forward && forward.score < here) {
+  if (moveTo) {
     return {
       claim: {
-        actions: [{ type: 'MOVE', unitId: c.unit.id, x: forward.sp.x, y: forward.sp.y } as Action],
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: moveTo.x, y: moveTo.y } as Action],
         reason: '朝敌城推进',
       },
     };
