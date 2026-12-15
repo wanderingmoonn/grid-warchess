@@ -63,10 +63,11 @@ if (attacker.attacksLeft <= 0) attacker.acted = true;
 
 所以"围攻"比"单挑"更有效。这是这一版刻意要的效果：多动兵不该一个人守住一条线。
 
-### 自动开火的建筑
+### 带反应射击的建筑
 
-`fireBuildings()` 也走同一套：一次回合结束的自动开火会把这个建筑这一回合的
-次数**打满**，每一发都重新挑最近的 / 最弱的目标，战报合并成一行。
+当时的回合结束开火（后来改成**反应射击**，见 2026-11-11）也走同一套：
+建筑这一回合的次数**打满**，每一发都重新挑最近的 / 最弱的目标，战报合并成一行。
+（当时的 `fireBuildings()` 已删掉；现在是 `buildingVolley` / `reactionFireOn`。）
 
 ## 三、和别的机制的接口
 
@@ -94,11 +95,11 @@ if (attacker.attacksLeft <= 0) attacker.acted = true;
 | `src/core/rules.ts` `doAttack()` | 去掉内部的 `while` 循环：一次动作只打一发，扣一次次数，扣完才 `acted`；反击按 `countersLeft` 判定 |
 | `src/core/rules.ts` `resetUnitsFor()` | 回合开始 `delete u.attacksLeft` |
 | `src/core/rules.ts` `doEndTurn()` | 回合结束清空**所有**单位的 `countersLeft`（不只当前玩家） |
-| `src/core/rules.ts` `fireBuildings()` | 自动开火把次数打满，每发重挑目标 |
+| `src/core/rules.ts` `fireBuildings()` | 回合结束开火把次数打满，每发重挑目标（该函数后来改成反应射击的 `buildingVolley`） |
 | `src/core/info.ts` | 兵种说明里"连击 N 段"改成"多动 N 次"，并说明它同时决定反击次数 |
 | `src/ui/panel.ts` | 侧栏新增「多动：还剩 x / N 次」一行，替换原来那行「连击 N 段 · 每段独立减甲」 |
 | `scripts/build-manual.ts` | 词条、特性列、机制章节全部改成多动口径 |
-| `scripts/test-rules.ts` | 新增 `readyAgain()`；旧"连击"用例重写成多动用例，新增"建筑自动开火也要打满" |
+| `scripts/test-rules.ts` | 新增 `readyAgain()`；旧"连击"用例重写成多动用例，新增"建筑反应射击也要打满" |
 
 ## 五、影响范围
 

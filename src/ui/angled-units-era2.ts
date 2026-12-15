@@ -833,7 +833,7 @@ function paintTowerShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 }
 
 /* =========================================================================
-   8. 石堡（keep · 100 金 · 甲 7 · 射程 3 · 自动攻击）：
+   8. 石堡（keep · 100 金 · 甲 7 · 射程 3 · 反应射击）：
    E2 同源黄砂岩厚重方石堡 + 城垛口 + 铁门 + 暖赤陶瓦角亭 + 战旗（锁定西北受光）
    ========================================================================= */
 function paintKeep(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -961,7 +961,7 @@ function paintWatermill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 }
 
 /* =========================================================================
-   10. 寨垒（camp2 · 130 金 · 血 42 · 甲 5 · 产兵/自动攻击）：
+   10. 寨垒（camp2 · 130 金 · 血 42 · 甲 5 · 产兵/反应射击）：
    黄砂岩石基木栅寨墙 + 暖赤陶瓦门楼 + 营内瓦顶兵舍 + 高耸铁顶帅旗
    ========================================================================= */
 function paintCamp2(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {

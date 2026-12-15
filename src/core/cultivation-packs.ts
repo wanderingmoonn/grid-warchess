@@ -163,7 +163,7 @@ export const CULTIVATION_PACK: Expansion = {
   manualNotes: [
     `灵矿每相邻一座高山，额外产出 ${MINE_MOUNTAIN_STONE_BONUS} 灵石（四方向，不含斜角）。`,
     `散灵台基础攻击次数为 0：必须先花 ${TOWER_CHARGE_COST} 灵石「释放灵气」，才有 ${TOWER_BURST_CHARGES} 次开火机会，` +
-      `而且那几发是在**对手回合开始、建筑自动开火**时打出去的，不是在自己回合里点。`,
+      `而且那几发是在**对手回合开始、建筑反应射击**（清场射击）时打出去的，不是在自己回合里点。`,
   ],
 };
 

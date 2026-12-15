@@ -1065,7 +1065,7 @@ function paintMill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
 }
 
 /* =========================================================================
-   11. 军营（camp · 90 金 · 产兵/自动攻击建筑）：尖木栅栏围墙 + 双顶军帐 + 帅旗
+   11. 军营（camp · 90 金 · 产兵/反应射击建筑）：尖木栅栏围墙 + 双顶军帐 + 帅旗
    ========================================================================= */
 function paintCamp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getMat(opts.dim);

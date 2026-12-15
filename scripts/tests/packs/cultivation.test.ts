@@ -547,7 +547,7 @@ export function run() {
     assert.equal(rebornQi.hp, Math.max(1, Math.ceil(max * 0.1)), '恢复 10% 生命');
   });
 
-  test('散灵台：0攻基础、耗灵石开火、自动开火联动', () => {
+  test('散灵台：0攻基础、耗灵石开火、反应射击联动', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     s.fog = false; 
     s.tiles[5 * s.w + 6] = { terrain: 'plain', cityId: null };

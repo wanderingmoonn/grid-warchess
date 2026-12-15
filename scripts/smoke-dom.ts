@@ -1789,7 +1789,7 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
   assert.ok(html.includes('data-action="research:palm-thunder"'), '宗门大殿的产兵面板里要能点「研发」');
   assert.ok(text.includes('研发'), '面板上要有「研发」这一组');
   // 不还手的产兵建筑不该印"1 格内每回合 0 点"
-  assert.ok(!text.includes('自动开火'), 'atk 0 的建筑不该有自动开火那一行');
+  assert.ok(!text.includes('反应射击'), 'atk 0 的建筑不该有反应射击那一行');
 });
 
 check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
@@ -2545,7 +2545,7 @@ check('造兵之前悬停就能看到这个工兵能盖什么', () => {
 
 check('城市里不再直接产建筑', () => {
   const html = doc.querySelector('.side')?.innerHTML ?? '';
-  assert.ok(!html.includes('自动开火'), '建筑不该出现在城市生产列表里');
+  assert.ok(!html.includes('反应射击'), '建筑不该出现在城市生产列表里');
 });
 
 check('城内地面位站满时，空军按钮还能点（人口满了不等于造不出飞机）', () => {

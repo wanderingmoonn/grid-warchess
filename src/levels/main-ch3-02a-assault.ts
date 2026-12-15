@@ -245,7 +245,7 @@ export const mainCh3Assault: LevelDef = {
      *
      * 炮台是**建筑**（`category: 'building'`、`move: 0`），自己不移动，
      * 但只要敌人在射程里就开火。所以不用也没法给它挂 `aiProfile`——
-     * 它的"行为"是引擎里的自动开火，不是 AI 决策。
+     * 它的"行为"是引擎里的反应射击，不是 AI 决策。
      *
      * 守军的单兵 AI：
      *   · 戟兵 → `core:chaser`（近战追人）；
