@@ -469,7 +469,12 @@ export function run() {
      * 所以 3-4 不再章末，它接 4-1；4-1 自己是章末（4-2a / 4-2b 还没建）。
      */
     assert.deepEqual(nextOf('main-12'), ['main-13'], 'main-12（3-4）→ 4-1');
-    assert.deepEqual(nextOf('main-13'), [], 'main-13（4-1）是现阶段章末');
+    /*
+     * 2026-12-15：再加了 main-14（4-2a「鞍上铁骑」）；4-2b 还没建，
+     * 所以 4-1 暂时只有 4-2a 一个下游，4-2a 自己是现阶段章末。
+     */
+    assert.deepEqual(nextOf('main-13'), ['main-14'], 'main-13（4-1）→ 4-2a（4-2b 还没建）');
+    assert.deepEqual(nextOf('main-14'), [], 'main-14（4-2a）是现阶段章末');
   });
 
   /*

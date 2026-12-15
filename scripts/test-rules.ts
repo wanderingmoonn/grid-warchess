@@ -21619,6 +21619,68 @@ test('第 4 章 4-1「铁甲来潮」：还没写困难要求时，系统给的�
   assert.equal(auto.length, 3, '没写时自动生成 3 项默认困难要求（最多 3 星）');
 });
 
+test('第 4 章 4-2a「鞍上铁骑」：玩家无城、敌方一座蒸汽城，三座要塞卡住三条路', () => {
+  const level = levelById('level:main-ch4-iron-riders')!;
+  const v = validateLevel(level);
+  assert.ok(v.ok, `4-2a 关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
+  assert.equal(level.setup?.startEra, 4, '双方从蒸汽时代开局');
+  assert.deepEqual(level.seats?.cityless, ['A'], '玩家没有城（攻坚关的定义）');
+  assert.deepEqual(level.seats?.ai, ['B'], '敌方交给电脑');
+  assert.deepEqual(level.seats?.noUpgrade, ['B'], '敌方不升级（靠抢来的蒸汽城）');
+
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.deepEqual(s.config.expansionIds, ['bloodbath', 'turn-order-comp'], '不开任何扩展包');
+  assert.equal(s.w, 24);
+  assert.equal(s.h, 22);
+
+  assert.equal(s.cities.filter((c) => c.owner === 'A').length, 0, '玩家没有城');
+  const foeCities = s.cities.filter((c) => c.owner === 'B');
+  assert.equal(foeCities.length, 1, '敌方一座城');
+  assert.equal(foeCities[0]!.era, 4, '敌城是蒸汽城');
+
+  const foes = s.units.filter((u) => u.owner === 'B');
+  assert.equal(foes.filter((u) => u.type === 'fortress').length, 3, '三座要塞（各占一路口）');
+  /* 要塞是建筑、靠自动开火；会走路的敌兵必须挂单兵 AI，不然发呆 */
+  for (const u of foes) {
+    if (u.type === 'fortress') continue;
+    assert.ok(u.custom?.unitAiProfile, `敌方 ${u.type} 没挂单兵 AI`);
+  }
+});
+
+test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
+  const level = levelById('level:main-ch4-iron-riders')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const city = s.cities.find((c) => c.owner === 'B')!;
+  assert.equal(city.ruined, undefined, '开局城完好');
+  assert.equal(s.winner, null, '开局没有赢家');
+
+  /*
+   * 把一座城的血打到 0 之后跑一遍事件（和真打出那一下之后引擎做的事一样）：
+   * `city-broken`（`cityHp <= 1`）该立刻判 A 赢。
+   */
+  const next = structuredClone(s);
+  const hurtCity = next.cities.find((c) => c.id === city.id)!;
+  hurtCity.hp = 0;
+  runLevelEvents(s, next);
+  /* `win` 动作记在 `levelState.decided`，`checkWinner` 先认它（和 3-2a 同一个判据） */
+  assert.equal(next.levelState?.decided, 'A', '敌城血归零 → 判 A 赢');
+});
+
+test('第 4 章 4-2a「鞍上铁骑」：第 6 手从东面来一队装甲车（敌方有车，玩家也追不上）', () => {
+  const level = levelById('level:main-ch4-iron-riders')!;
+  let cur = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 让回合走到第 6 手：双方空过 END_TURN */
+  for (let i = 0; i < 12 && cur.turn < 6 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  assert.ok(cur.turn >= 6, `要能走到第 6 手（实际 turn=${cur.turn}）`);
+  const cars = cur.units.filter((u) => u.owner === 'B' && u.type === 'armoredcar');
+  assert.ok(cars.length >= 2, `第 6 手该刷出装甲车（实际 ${cars.length} 辆）`);
+  assert.ok(cars.every((u) => u.custom?.unitAiProfile), '刷出来的装甲车挂了单兵 AI');
+});
+
 test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
   /*
    * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：

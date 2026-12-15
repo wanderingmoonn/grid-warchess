@@ -293,14 +293,14 @@ const main: Chapter = {
     },
 
     /*
-     * ── 第 4 章「蒸汽」（2026-12-15）：目前只做了第 1 关 ─────────────
+     * ── 第 4 章「蒸汽」（2026-12-15）：目前做了 4-1、4-2a ──────────────
      *
      * 方案 + 进度 → `docs/DESIGN-MAIN-CH4-STEAM-2026-12-15.md`。
      * 五关：4-1 铁甲来潮 / 4-2a 鞍上铁骑 / 4-2b 护住铁厂 / 4-3 油港 / 4-4 铁坞。
      *
-     * 现在只建了 main-13（4-1）：**先不写 `next`**——下一关 4-2a 还没建，
-     * 写了 `lintChapters` 会报"指向不存在的节点"。不写时就是章末（`nextOfNode`
-     * 推出来是空）；等 4-2a / 4-2b 建好再补 `next: ['main-14', 'main-15']`。
+     * 形状照第 3 章：4-1 → 4-2a / 4-2b 二选一 → 汇合 → 章末。
+     * 4-2b 还没建，所以 4-1 的 `next` 暂时只写 `['main-14']`（4-2b 建好后
+     * 要补成 `['main-14', 'main-15']`，4-2a 的 `next` 也补成 `['main-15']`）。
      *
      * 和 3-4 一样：节点**不写 `title`**，名字只有一个来源 = 关卡文件的 `name`。
      */
@@ -309,7 +309,16 @@ const main: Chapter = {
       levelId: 'level:main-ch4-contact',
       num: '4-1',
       requires: ['main-12'],
+      next: ['main-14'],
       at: { col: 10, row: 0 },
+    },
+    {
+      id: 'main-14',
+      levelId: 'level:main-ch4-iron-riders',
+      num: '4-2a',
+      /* 两条岔路是「或」：4-2b 还没建，暂时只接 4-2a */
+      requires: ['main-13'],
+      at: { col: 11, row: 0 },
     },
   ],
 };
