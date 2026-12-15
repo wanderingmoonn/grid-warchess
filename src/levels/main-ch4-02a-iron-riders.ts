@@ -101,7 +101,7 @@
  *   · 只用本体时代 1~4 兵种，不开任何扩展包；
  *   · 敌人不升级（noUpgrade: ['B']）；
  *   · 玩家没有城（cityless: ['A']）—— 兵死了补不回来；
- *   · 困难三星已补（2026-12-15 草稿，数值待实机校准）：攻城略地 / 兵不血刃 / 产能爬坡。
+ *   · 困难三星已补（2026-12-15 草稿，数值待实机校准）：攻城略地 / 兵微将寡 / 产能爬坡。
  */
 
 import type { LevelDef } from '../core/level.ts';
@@ -187,7 +187,7 @@ export const mainCh4IronRiders: LevelDef = {
    *
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
    *   ① 攻城略地：40 步内打下敌城（时间压力 = 这一关的考点：慢了三点就变成他的）；
-   *   ② 兵不血刃：阵亡不超过 3 个（无城方，损失太多就翻不了盘）；
+   *   ② 兵微将寡：开局少一名我方机枪队（这一关的远程火力，抽掉一个，容错更低）；
    *   ③ 产能爬坡：每造一次同一兵种成本 ×1.1 叠乘（这一关玩家虽无城，但可以造兵营
    *     获得产线——这是预期解法，反复造兵就要算账）。
    */
@@ -199,10 +199,11 @@ export const mainCh4IronRiders: LevelDef = {
       check: { kind: 'maxTurns', max: 40 },
     },
     {
-      id: 'riders-lowloss',
-      title: '兵不血刃',
-      desc: '通关时我方阵亡单位不超过 3 个',
-      check: { kind: 'maxLosses', max: 3 },
+      id: 'riders-thin',
+      title: '兵微将寡',
+      desc: '开局少一名我方机枪队',
+      modifier: { removePlayerUnits: [{ type: 'mg', count: 1 }] },
+      check: { kind: 'clearWithModifier' },
     },
     {
       id: 'riders-rising',

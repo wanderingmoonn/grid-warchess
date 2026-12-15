@@ -40,6 +40,7 @@ import {
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
   noteChallengeProductionMade,
+  tickChallengeOverheat,
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
@@ -8545,7 +8546,7 @@ function doRecruit(
   }
 
   pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
-  // 困难词条：记下"玩家造出了这个兵种"（产能爬坡 +1 次 / 产能过热把倍率抬回 2 倍）。
+  // 困难词条：记下"玩家造出了这个兵种"（产能爬坡 +1 次 / 产能过热该兵种倍率 +1.5）。
   // 只在真的扣完钱、放出兵之后记——被拒的动作不该让价格涨。
   if (isPlayerSeatInChallenge(s, s.current)) noteChallengeProductionMade(s, s.current, def.id);
   return { ok: true, state: s };
@@ -9522,6 +9523,15 @@ function doEndTurn(s: GameState): ActionResult {
   const nextPlayer = nextSeat(s, s.current);
   s.current = nextPlayer;
   s.turn += 1;
+  /*
+   * 困难词条「产能过热」：**只在自己的回合开始时**降一次温（2026-12-15 晚改）。
+   *
+   * 以前按行动序号差在 `challengeCostMultiplier` 里现算，对手结束回合也会让
+   * 玩家的兵种凉 0.5——比"自己的回合"快一倍。现在改由这里、在把手交给
+   * nextPlayer 之后，仅当下一手是玩家席位时调用（`tickChallengeOverheat` 内部
+   * 会对敌方席位直接跳过——它只看 `overheat[nextPlayer]`，本来也没记敌人的）。
+   */
+  if (isPlayerSeatInChallenge(s, nextPlayer)) tickChallengeOverheat(s, nextPlayer);
 
   /*
    * 到期的点亮直接丢掉。

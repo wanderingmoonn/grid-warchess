@@ -92,13 +92,15 @@ export interface LevelChallengeModifier {
    */
   risingCost?: boolean;
   /**
-   * 困难词条「产能过热」（2026-12-15）：
-   * 玩家每造出某种兵，该兵种的金币成本倍率当场 +1（→ 2 倍）；
-   * 此后**玩家每过一个自己的回合**倍率 -0.5，直到回到 1 倍。
+   * 困难词条「产能过热」（2026-12-15 晚更新，用户改口径）：
+   * 玩家每造出某个兵种，该兵种的金币成本倍率 **+1.5**（上不封顶）；
+   * **玩家自己的每个回合开始时** -0.5，下限 1。
    *
    * 只作用于玩家方、按兵种各自算；向上取整。
-   * 例：造了一个 → 下一个 2 倍；过一回合 1.5 倍；再过一回合回到 1 倍。
-   * 和「产能爬坡」同时勾时两者相乘（1.2 × 2 = 2.4）。
+   * 例子：原价 100 → 造一个后 2.5 倍（250）→ 顶着再造就 4 倍（400）→
+   * 自己的下一个回合开始时回落 0.5。
+   * 对手的回合**不会**让倍率变凉（冷却挂在"玩家自己的回合开始"这个点上）。
+   * 和「产能爬坡」同时勾时两者相乘。
    */
   productionOverheat?: boolean;
   /**
@@ -447,20 +449,31 @@ export function isBridgeToShallowActive(state: Pick<GameState, 'config'>): boole
 
 /** 产能爬坡：每造一次，倍率 ×1.1 */
 export const RISING_COST_FACTOR = 1.1;
-/** 产能过热：每次生产抬到 2 倍，之后每过一回合减 0.5，最低 1 */
-export const OVERHEAT_START_MULT = 2;
+/**
+ * 产能过热（2026-12-15 晚改，用户口径）：
+ *   · 每造一次这个兵种，它的倍率 **+1.5**（上不封顶——顶着倍率继续造就继续加）；
+ *   · 冷却只在**玩家自己的回合**里发生：每过一个自己的回合，倍率 -0.5，下限 1。
+ *
+ * 前两版是"归一个时间戳、按行动序号差算"——那样对手的回合也会让它凉 0.5，
+ * 比玩家自己的回合凉得更快。现在改成**玩家自己的回合开始时**扣一次（由
+ * `tickChallengeOverheat` 在 `doEndTurn` 把回合交给下一家时、仅当下一家是
+ * 玩家席位才调用），只存当前绝对倍率 `overheat[owner][typeId]`，不存时间戳。
+ */
+export const OVERHEAT_STEP_UP = 1.5;
 export const OVERHEAT_RECOVER_STEP = 0.5;
+/** 最低回到 1 倍 */
+export const OVERHEAT_MIN = 1;
 
 /**
  * 这个兵种当前的金币成本倍率（玩家方、按兵种）。
  *
  * 两条词条各管各的倍率，最后相乘：
  *   · 产能爬坡：`1.1 ^ 已造次数`（永久累计）；
- *   · 产能过热：`1 + 0.5 × max(0, 剩余回合数)`，且最低 1。
+ *   · 产能过热：`overheat[owner][typeId]` 存的就是当前绝对倍率（初始不存在 = 1）。
  * 没有勾任何成本类词条时返回 1（普通对局零影响）。
  */
 export function challengeCostMultiplier(
-  state: Pick<GameState, 'config' | 'levelState' | 'turn'>,
+  state: Pick<GameState, 'config' | 'levelState'>,
   owner: PlayerId,
   typeId: string,
 ): number {
@@ -470,12 +483,29 @@ export function challengeCostMultiplier(
     if (made > 0) mult *= RISING_COST_FACTOR ** made;
   }
   if (isProductionOverheatActive(state)) {
-    const at = state.levelState?.challengeCost?.overheat?.[owner]?.[typeId];
-    if (at !== undefined) {
-      mult *= Math.max(1, OVERHEAT_START_MULT - OVERHEAT_RECOVER_STEP * Math.max(0, state.turn - at));
-    }
+    const m = state.levelState?.challengeCost?.overheat?.[owner]?.[typeId];
+    if (typeof m === 'number' && m > 1) mult *= m;
   }
   return mult;
+}
+
+/**
+ * 玩家**自己的回合开始时**降一次温（由 rules.ts 的 `doEndTurn` 在把手交给
+ * nextPlayer 之后、当 nextPlayer 是玩家席位时调用）。
+ *
+ * 只对"下一个行动的人"这一席的 overheat 生效：对手的回合不会让玩家的倍率变凉。
+ * 每条降到 1 就删掉（"不存在 = 1"），表不会随回合越滚越长。
+ */
+export function tickChallengeOverheat(state: GameState, seat: PlayerId): void {
+  if (!isProductionOverheatActive(state)) return;
+  const box = state.levelState?.challengeCost?.overheat?.[seat];
+  if (!box) return;
+  for (const typeId of Object.keys(box)) {
+    const cur = box[typeId] ?? 1;
+    const next = Math.max(OVERHEAT_MIN, cur - OVERHEAT_RECOVER_STEP);
+    if (next <= OVERHEAT_MIN + 1e-9) delete box[typeId];
+    else box[typeId] = next;
+  }
 }
 
 /** 把倍率套到单价上：向上取整（玩家只会多付、不会少付）。 */
@@ -500,7 +530,8 @@ export function noteChallengeProductionMade(state: GameState, owner: PlayerId, t
   }
   if (overheat) {
     const box = ((cc.overheat ??= {})[owner] ??= {});
-    box[typeId] = state.turn;
+    // 每造一次 +1.5，上不封顶（当前倍率是"顶着倍率再造也照样往上加"）
+    box[typeId] = (box[typeId] ?? 1) + OVERHEAT_STEP_UP;
   }
 }
 

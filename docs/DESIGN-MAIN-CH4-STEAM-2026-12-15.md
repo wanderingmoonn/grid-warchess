@@ -491,9 +491,9 @@ main-17  4-4   requires: ['main-16']
 
 | 关 | 星 1 | 星 2 | 星 3 |
 |---|---|---|---|
-| 4-1 铁甲来潮 | 速战速决 · 18 步内取胜（`maxTurns`） | 船不离水 · 炮艇全程不沉（`noLossOfType`） | 铁甲双至 · 敌方多 1 艘铁甲舰（`extraEnemyUnits`） |
-| 4-2a 鞍上铁骑 | 攻城略地 · 40 步内打下敌城（`maxTurns`） | 兵不血刃 · 阵亡 ≤ 3（`maxLosses`） | **产能爬坡** · 每造一次同兵种 ×1.1（`risingCost`） |
-| 4-2b 护住铁厂 | 城池不失 · 全程不丢城（`noCityLost`） | **涉水而过** · 桥全变浅流（`bridgeToShallow`） | **产能过热** · 造完某兵种 2 倍、慢慢回落（`productionOverheat`） |
+| 4-1 铁甲来潮 | 速战速决 · 14 步内取胜（`maxTurns`） | 船不离水 · 炮艇全程不沉（`noLossOfType`） | 铁甲双至 · 敌方多 1 艘铁甲舰（`extraEnemyUnits`） |
+| 4-2a 鞍上铁骑 | 攻城略地 · 40 步内打下敌城（`maxTurns`） | 兵微将寡 · 开局少一名机枪队（`removePlayerUnits`） | **产能爬坡** · 每造一次同兵种 ×1.1（`risingCost`） |
+| 4-2b 护住铁厂 | 城池不失 · 全程不丢城（`noCityLost`） | **涉水而过** · 桥全变浅流（`bridgeToShallow`） | **产能过热** · 每造一次同兵种 ×+1.5 上不封顶，自己的回合 -0.5 下限 1（`productionOverheat`） |
 | 4-3 油港 | 速战速决 · 55 步内占城（`maxTurns`） | 舰不沉 · 炮艇全程不沉（`noLossOfType`） | 铁索横江 · 敌方多 2 艘炮艇（`extraEnemyUnits`） |
 | 4-4 铁坞 | 两城俱全 · 丢任意一座城即判负（`loseOnCityLost`） | 速战速决 · 28 步内打沉船督（`maxTurns`） | 精锐敌军 · 敌血 +25% 攻 +15% |
 

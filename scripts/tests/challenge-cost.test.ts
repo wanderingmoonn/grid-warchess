@@ -81,7 +81,7 @@ export function run() {
     assert.equal(challengeCostMultiplier(plain, 'A', MILITIA), 1, '没勾词条时倍率恒为 1');
   });
 
-  test('产能过热：造出后该兵种 2 倍，之后每过一回合（行动序号 +1）减 0.5、最低回到 1 倍', () => {
+  test('产能过热：每造一次 +1.5 上不封顶；冷却只在玩家自己的回合减 0.5、下限 1', () => {
     const level = makeLevel();
     const plain = createMatch({ ...DEFAULT_CONFIG, level }, 1);
     const base = recruitPriceOf(plain, 'A', plain.unitTypes[MILITIA]).gold;
@@ -90,35 +90,45 @@ export function run() {
     const def = s.unitTypes[MILITIA];
     assert.equal(recruitPriceOf(s, 'A', def).gold, base, '开局没造过，原价');
 
-    const r = applyAction(s, { type: 'RECRUIT', cityId: cityA(s).id, unitType: MILITIA } as any);
-    assert.ok(r.ok, '造兵该成功');
-    s = r.state;
-    const hot = recruitPriceOf(s, 'A', def).gold;
-    assert.ok(hot >= Math.ceil(base * 2), '刚造完该兵种抬到 2 倍（向上取整）');
+    // 造一次：倍率 1 + 1.5 = 2.5（向上取整到 2.5 倍）
+    const r1 = applyAction(s, { type: 'RECRUIT', cityId: cityA(s).id, unitType: MILITIA } as any);
+    assert.ok(r1.ok, '造兵该成功');
+    s = r1.state;
+    assert.equal(challengeCostMultiplier(s, 'A', MILITIA), 2.5, '造一次后是 2.5 倍');
+    assert.equal(recruitPriceOf(s, 'A', def).gold, Math.ceil(base * 2.5), '单价按 2.5 倍向上取整');
 
-    // 每过一个行动序号（谁结束回合都算）倍率降 0.5
-    const seen = [challengeCostMultiplier(s, 'A', MILITIA)];
-    let walk = s;
-    for (let k = 0; k < 4; k += 1) {
-      walk = applyAction(walk, { type: 'END_TURN' } as any).state;
-      seen.push(challengeCostMultiplier(walk, 'A', MILITIA));
-    }
-    // 造完当下是 2 倍；每过 1 个行动序号降 0.5，最低 1（不会低于 1）
-    assert.equal(seen[0], 2, '刚造完是 2 倍');
-    assert.ok(seen.includes(1.5), '中间要经过 1.5 倍');
-    assert.equal(Math.min(...seen), 1, '最终回到 1 倍，且不低于 1');
-    for (let i = 1; i < seen.length; i += 1) {
-      assert.ok(seen[i] <= seen[i - 1], '倍率只能降不能升');
-    }
-    // 回到 1 倍后，价格等于原价
-    const calm = walk;
-    assert.equal(challengeCostMultiplier(calm, 'A', MILITIA), 1, '回到 1 倍');
-    assert.equal(recruitPriceOf(calm, 'A', def).gold, base, '回到 1 倍后是原价');
+    // 顶着倍率再造一次：+1.5 → 4 倍（上不封顶）
+    s.players.A.gold = 9000;
+    const r2 = applyAction(s, { type: 'RECRUIT', cityId: cityA(s).id, unitType: MILITIA } as any);
+    assert.ok(r2.ok, '第二下也该成功');
+    s = r2.state;
+    assert.equal(challengeCostMultiplier(s, 'A', MILITIA), 4, '顶着倍率再造 → 2.5 + 1.5 = 4');
+    assert.ok(recruitPriceOf(s, 'A', def).gold >= Math.ceil(base * 4), '第二下后单价 >= 4 倍');
 
-    // 1.5 倍那一下的单价：向上取整
-    let atHalf: any = s;
-    while (challengeCostMultiplier(atHalf, 'A', MILITIA) !== 1.5) atHalf = applyAction(atHalf, { type: 'END_TURN' } as any).state;
-    assert.equal(recruitPriceOf(atHalf, 'A', def).gold, Math.ceil(base * 1.5), '1.5 倍要向上取整');
+    // 对手的回合：A 结束回合后轮到 B —— A 的倍率不该变凉
+    const afterAEnd = applyAction(s, { type: 'END_TURN' } as any).state;
+    assert.equal(afterAEnd.current, 'B', '现在轮到 B');
+    assert.equal(challengeCostMultiplier(afterAEnd, 'A', MILITIA), 4, 'B 的回合不该让 A 的倍率变凉');
+
+    // B 结束回合 → A 的新回合开始：这才是 A 自己的回合，降 0.5 → 3.5
+    const afterBEnd = applyAction(afterAEnd, { type: 'END_TURN' } as any).state;
+    assert.equal(afterBEnd.current, 'A', '又轮到 A 了');
+    assert.equal(challengeCostMultiplier(afterBEnd, 'A', MILITIA), 3.5, 'A 自己的回合开始才降 0.5');
+
+    // 接着每过一个 A 自己的回合（要经过 B 的一手）减 0.5，最低 1
+    let cur = afterBEnd;
+    let mul = challengeCostMultiplier(cur, 'A', MILITIA);
+    for (let k = 0; k < 12; k += 1) {
+      const e1 = applyAction(cur, { type: 'END_TURN' } as any).state;   // A 结束
+      assert.equal(challengeCostMultiplier(e1, 'A', MILITIA), mul, 'A 结束回合到 B 的回合，不该再降');
+      cur = applyAction(e1, { type: 'END_TURN' } as any).state;         // B 结束
+      const next = challengeCostMultiplier(cur, 'A', MILITIA);
+      assert.ok(next <= mul, '只会降');
+      assert.ok(next >= 1, '下限 1');
+      mul = next;
+    }
+    assert.equal(mul, 1, '最终回到 1 倍');
+    assert.equal(recruitPriceOf(cur, 'A', def).gold, base, '回到 1 倍后是原价');
   });
 
   test('涉水而过：勾上后开局的桥全变浅流；没勾时桥还在', () => {
