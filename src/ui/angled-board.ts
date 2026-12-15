@@ -4736,13 +4736,27 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
     const blockers = faceIndex.overlappingAfter({ l, r, t, b }, at.order);
+    /*
+     * ⚠️ **每个 blocker 都 `addPath(rect)` 是错的**（2026-12-15 用户实机：
+     * 「旋转停下来之后地上显示的可移动格子和可攻击格子消失了很多格子」）。
+     *
+     * 合并成一个 `evenodd` 裁剪路径时，`rect(l,t,r,b)` 只能有 **一份**：
+     * 每个 blocker 都塞一遍同一个 rect，则 rect 内的点会被它穿越 N 次；
+     * N 为偶数时（很常见：高亮格前面压着 2 个/4 个兵模）穿越次数是偶数，
+     * evenodd 判定 "在裁剪区外" → **整格被裁掉、格子凭空消失**。
+     * （N 为奇数时恰好看起来正常，所以「转一下有些格子还在、有些没了」。）
+     *
+     * 正确构造：一次 `rect` + 每个 blocker 自己的轮廓（带变换）；点在 rect 内、
+     * 不在任何轮廓内 → 穿越 1 次 → 保留；点在轮廓内 → 穿越 2 次 → 挖掉。
+     * 这和"逐个 clip 求交"等价，但只调一次 `clip`。
+     */
     let clipPath: Path2D | undefined;
     if (blockers.length > 0) {
       clipPath = new Path2D();
+      clipPath.rect(l, t, r - l, b - t);
       for (const i of blockers) {
         const { points, sprite } = faces[i]!;
         const part = new Path2D();
-        part.rect(l, t, r - l, b - t);
         if (sprite) {
           const { outline, x, y, scale } = sprite;
           part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });

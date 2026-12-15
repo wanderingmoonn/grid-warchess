@@ -244,4 +244,77 @@ export function run(): void {
     assert.ok(fillCalls > 0, '重绘后应当画了东西');
     console.log('  ok   斜俯视棋盘：射程内很多敌方单位时，旋转重绘的 clip 合并成每个 overlay 一次');
   }
+
+  /*
+   * ── 合并裁剪路径里 rect 只能加一次（2026-12-15 用户实机）────────────────
+   *
+   * 用户报：「旋转停下来之后地上显示的可移动格子和可攻击格子消失了很多格子」。
+   *
+   * 上一版把每个遮挡面的 rect + 轮廓都 `addPath` 进同一个 evenodd 路径——于是
+   * 同一个 rect 被加了 N 次（N = 该格前面的遮挡面数）。evenodd 数穿越次数：
+   * rect 内、轮廓外的点穿越 N 次，N 为偶数时（格子前面正好 2 个/4 个兵模）
+   * 判成「在裁剪区外」→ **整个格子的高亮被裁掉、消失**。
+   *
+   * 判据：任何用来 clip 的 Path2D，`rect()` 最多只能调用一次（那一个外框），
+   * 其余都是遮挡轮廓。原来会看到 rectCalls = blockers 数（2、3、4…）。
+   */
+  {
+    const noop = (): void => {};
+    const win = new JSDOM('<!doctype html><div></div>').window;
+    const allPaths: Array<{ rectCalls: number; addPaths: number }> = [];
+    class FakePath2D {
+      rectCalls = 0;
+      addPaths = 0;
+      constructor() { allPaths.push(this as unknown as { rectCalls: number; addPaths: number }); }
+      roundRect = noop; rect = () => { this.rectCalls += 1; };
+      moveTo = noop; lineTo = noop; closePath = noop;
+      addPath = () => { this.addPaths += 1; };
+    }
+    Object.assign(win, { CanvasRenderingContext2D: function () {}, Path2D: FakePath2D });
+    Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null, writable: true });
+    const canvas = win.document.createElement('canvas');
+    const ctx = new Proxy({}, {
+      get: (_t, key) => {
+        if (key === 'canvas') return canvas;
+        if (key === 'measureText') return () => ({ width: 10 });
+        if (key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern') return () => ({ addColorStop: noop });
+        if (key === 'getImageData' || key === 'createImageData') return () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 });
+        return noop;
+      },
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    (canvas as unknown as { getContext: () => CanvasRenderingContext2D }).getContext = () => ctx;
+    Object.defineProperty(canvas, 'width', { value: 800, writable: true });
+    Object.defineProperty(canvas, 'height', { value: 600, writable: true });
+    Object.defineProperty(canvas, 'isConnected', { value: true });
+    (canvas as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
+      () => ({ x: 0, y: 0, width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600, toJSON: () => ({}) }) as DOMRect;
+
+    const b = createAngledBoard(canvas)!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], size: 16 }, 7);
+    s.fog = false;
+    s.current = 'A';
+    const mine = s.units.find((u) => u.owner === 'A')!;
+    const ui = {
+      selectedId: mine.id,
+      reach: Array.from({ length: 80 }, (_, i) => i),
+      targets: s.units.filter((u) => u.owner === 'B').map((u) => u.id),
+      threat: Array.from({ length: 200 }, (_, i) => i),
+      siegeTargets: [] as string[],
+      selectedCityId: null,
+      placeable: [], tutorialTiles: [], marqueeTiles: [],
+      me: 'A',
+    } as unknown as Parameters<typeof b.draw>[1];
+    allPaths.length = 0;
+    b.draw(playerView(s, 'A'), ui);
+    // clip 用的路径 = 被 ctx.clip 的那个 blob：只能有一次外框 rect（+ N 个轮廓）
+    const clipBlobs = allPaths.filter((p) => p.addPaths > 0);
+    assert.ok(clipBlobs.length > 0, '应当存在合并裁剪路径');
+    const bad = clipBlobs.filter((p) => p.rectCalls > 1);
+    assert.equal(
+      bad.length, 0,
+      `合并裁剪路径里有 ${bad.length} 个把 rect 加了好几次（rectCalls 最大 ${Math.max(...bad.map((p) => p.rectCalls))}）——偶数个遮挡面会把整格挖空`,
+    );
+    console.log('  ok   斜俯视棋盘：合并裁剪路径的外框 rect 只加一次（不再把整格挖空）');
+  }
 }
