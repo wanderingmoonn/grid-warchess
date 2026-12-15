@@ -187,7 +187,7 @@ export const mainCh4OilPort: LevelDef = {
   /*
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
    *   ① 速战速决：55 步内占领油港城（海陆两条线都要快）；
-   *   ② 舰不沉：我方两条炮艇一条都不能沉（制海权归你）；
+   *   ② 舰不沉：我方两条炮艇一条都不能沉（勾上后自动禁造炮艇——不然新造的船分不清）；
    *   ③ 铁索横江：敌方湖口多两条炮艇（海军线被堵得更死，逼你走陆路或先清船）。
    */
   challenges: [
@@ -200,7 +200,7 @@ export const mainCh4OilPort: LevelDef = {
     {
       id: 'oilport-gunboat',
       title: '舰不沉',
-      desc: '我方炮艇全程不沉',
+      desc: '我方炮艇全程不沉（开局后不能再造炮艇）',
       check: { kind: 'noLossOfType', type: 'gunboat' },
     },
     {

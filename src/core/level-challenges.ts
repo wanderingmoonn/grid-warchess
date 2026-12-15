@@ -420,7 +420,18 @@ export function isChallengeUpgradeForbidden(state: GameState, seat: PlayerId): b
 export function isChallengeUnitBanned(state: GameState, seat: PlayerId, typeId: string): boolean {
   if (!state.config.levelChallenges?.length) return false;
   if (!isPlayerSeatInChallenge(state, seat)) return false;
-  return challengePlayerLimits(state).banUnits.includes(typeId);
+  if (challengePlayerLimits(state).banUnits.includes(typeId)) return true;
+  /*
+   * 「某兵种零阵亡」类挑战（`noLossOfType`）附带**禁止玩家再造这个兵种**（2026-12-15）。
+   *
+   * 为什么：玩家能自己造炮艇/臼炮的话，打赢了也分不清场上那条船是不是开局那两条；
+   * "一条都不许沉"会变成"沉的只是我新造的"，判据就散了（4-3 油港 玩家能造船，
+   * 用户报的）。自动禁掉，口径只剩"开局发的那几条，一条都不能沉"。
+   */
+  for (const c of activeChallengesOf(state)) {
+    if (c.check?.kind === 'noLossOfType' && c.check.type === typeId) return true;
+  }
+  return false;
 }
 
 /**
@@ -447,8 +458,27 @@ export function isBridgeToShallowActive(state: Pick<GameState, 'config'>): boole
   return activeChallengesOfConfig(state.config).some((c) => c.modifier?.bridgeToShallow === true);
 }
 
-/** 产能爬坡：每造一次，倍率 ×1.1 */
-export const RISING_COST_FACTOR = 1.1;
+/**
+ * 产能爬坡（2026-12-15 晚改，用户口径）：**阶梯倍率**——第一次 ×1.05，
+ * 之后每次乘的倍率再 +0.01（第二次 ×1.06、第三次 ×1.07……），
+ * 也就是第 k 次（从 1 数起）乘 `1.04 + 0.01*k`。
+ * 目的：前几件涨得缓、越往后越陡。
+ */
+export const RISING_COST_BASE_FACTOR = 1.05;
+export const RISING_COST_FACTOR_STEP = 0.01;
+
+/** 第 k 次（k 从 1 数起）爬坡乘的倍率：1.05、1.06、1.07…… */
+export function risingCostStepFactor(k: number): number {
+  return RISING_COST_BASE_FACTOR + RISING_COST_FACTOR_STEP * (Math.max(1, k) - 1);
+}
+
+/** 已造 `made` 次时的爬坡总倍率：连乘 1.05 × 1.06 × … */
+export function risingCostMultiplier(made: number): number {
+  if (made <= 0) return 1;
+  let m = 1;
+  for (let k = 1; k <= made; k += 1) m *= risingCostStepFactor(k);
+  return m;
+}
 /**
  * 产能过热（2026-12-15 晚改，用户口径）：
  *   · 每造一次这个兵种，它的倍率 **+1.5**（上不封顶——顶着倍率继续造就继续加）；
@@ -468,7 +498,7 @@ export const OVERHEAT_MIN = 1;
  * 这个兵种当前的金币成本倍率（玩家方、按兵种）。
  *
  * 两条词条各管各的倍率，最后相乘：
- *   · 产能爬坡：`1.1 ^ 已造次数`（永久累计）；
+ *   · 产能爬坡：`1.05 × 1.06 × 1.07 × …`（第 k 次乘 `1.04 + 0.01k`，永久累计）；
  *   · 产能过热：`overheat[owner][typeId]` 存的就是当前绝对倍率（初始不存在 = 1）。
  * 没有勾任何成本类词条时返回 1（普通对局零影响）。
  */
@@ -480,7 +510,7 @@ export function challengeCostMultiplier(
   let mult = 1;
   if (isRisingCostActive(state)) {
     const made = state.levelState?.challengeCost?.built?.[owner]?.[typeId] ?? 0;
-    if (made > 0) mult *= RISING_COST_FACTOR ** made;
+    if (made > 0) mult *= risingCostMultiplier(made);
   }
   if (isProductionOverheatActive(state)) {
     const m = state.levelState?.challengeCost?.overheat?.[owner]?.[typeId];
@@ -739,7 +769,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
       return {
         id: c.id, title: c.title, desc: c.desc, status,
-        progressText: ok ? `${name}未损` : `${name}已损 ${lost2}`,
+        progressText: ok ? `${name}未损 · 禁造${name}` : `${name}已损 ${lost2}`,
       };
     }
 

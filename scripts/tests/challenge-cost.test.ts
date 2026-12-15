@@ -1,9 +1,10 @@
 // @ts-nocheck
 /**
  * 三个新困难词条的规则用例（2026-12-15）：
- *   · 产能爬坡：玩家每造一次某兵种，该兵种成本 ×1.1（叠乘、向上取整、只压玩家）；
- *   · 产能过热：造出后该兵种成本 2 倍，之后每过一回合（行动序号 +2）-0.5，回到 1 倍；
- *   · 涉水而过：开局把所有地形桥变成浅流。
+ *   · 产能爬坡：玩家每造一次某兵种乘 1.04+0.01k（1.05、1.06…），累积、向上取整、只压玩家；
+ *   · 产能过热：每造一次 +1.5 上不封顶；只在玩家自己的回合开始 -0.5，下限 1；
+ *   · 涉水而过：开局把所有地形桥变成浅流；
+ *   · 某兵种零阵亡（noLossOfType）附带禁止玩家再造该兵种。
  *
  * 只验规则关系（涨/不涨、谁涨、取整方向），不钉具体关卡数值。
  * 单独跑：`node --experimental-strip-types scripts/tests/challenge-cost.test.ts`
@@ -12,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats } from './support.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { applyAction, recruitPriceOf } from '../../src/core/rules.ts';
-import { evaluateChallenges, challengeCostMultiplier } from '../../src/core/level-challenges.ts';
+import { evaluateChallenges, challengeCostMultiplier, isChallengeUnitBanned } from '../../src/core/level-challenges.ts';
 
 export function run() {
   const MILITIA = 'militia';
@@ -45,7 +46,7 @@ export function run() {
     return s.cities.find((c: any) => c.owner === 'A' && !c.ruined)!;
   }
 
-  test('产能爬坡：每造一次同兵种，单价 ×1.1 叠乘、向上取整；别的兵种和敌方不吃', () => {
+  test('产能爬坡：第 k 次乘 1.04+0.01k（1.05、1.06…），向上取整；别的兵种和敌方不吃', () => {
     const level = makeLevel();
     const plain = createMatch({ ...DEFAULT_CONFIG, level }, 1);
     const base = recruitPriceOf(plain, 'A', plain.unitTypes[MILITIA]).gold;
@@ -67,8 +68,20 @@ export function run() {
     assert.ok(prices[1] > prices[0], '造了一次之后单价该涨');
     assert.ok(prices[2] > prices[1], '再造一次继续涨（叠乘）');
     assert.ok(prices[3] > prices[2], '第三次造完继续涨');
-    // 向上取整：第 2 次价格不能低于 1.1 倍基础价
-    assert.ok(prices[1] >= Math.ceil(base * 1.1), '涨价要向上取整，不能少收');
+    // 阶梯倍率：第 1 次 ×1.05、第 2 次再 ×1.06……（越往后越陡、且早期涨得缓）
+    const mul1 = 1.05;
+    const mul2 = mul1 * 1.06;
+    const mul3 = mul2 * 1.07;
+    assert.ok(Math.abs(challengeCostMultiplier(cur, 'A', MILITIA) - mul3) < 1e-9, '三次造完的倍率 = 1.05×1.06×1.07');
+    assert.equal(prices[1], Math.ceil(base * mul1), '第 1 次乘 1.05 后向上取整');
+    assert.equal(prices[2], Math.ceil(base * mul2), '第 2 次乘 1.06 后向上取整');
+    // 幅度：早期涨得缓、越往后越陡（按倍率比，不按取整后的绝对差——基础价 25 时
+    // 取整会让第一次的绝对差看起来更大）。
+    const rel1 = mul1 - 1;           // 0.05
+    const rel2 = mul2 - mul1;        // 0.063
+    const rel3 = mul3 - mul2;        // 0.07791
+    assert.ok(rel2 > rel1 && rel3 > rel2, '每再造一次的涨幅都该比上次大（前缓后陡）');
+    assert.ok((prices[1] - base) > 0, '还是会涨');
     // 另一个兵种没造过，不涨
     const other = Object.values(cur.unitTypes).find((d: any) => d.category !== 'building' && !d.summonedOnly && d.cost > 0 && d.id !== MILITIA) as any;
     if (other) {
@@ -174,6 +187,18 @@ export function run() {
     assert.equal(applyAction(s, { type: 'END_TURN' } as any).state.winner, 'B', '勾了「两城俱全」丢一座城 → 判 B 赢');
     s = mk(); lostCity(s);
     assert.equal(applyAction(s, { type: 'END_TURN' } as any).state.winner, null, '没勾这条时丢一座城不判（普通玩法两城全毁才输）');
+  });
+
+  test('某兵种零阵亡（noLossOfType）附带禁止玩家再造该兵种（4-3 炮艇不再混入新造的船）', () => {
+    const level = makeLevel();
+    level.challenges = [{ id: 'c-no-loss', title: '舰不沉', desc: '炮艇一条都不能沉', check: { kind: 'noLossOfType', type: 'gunboat' } }];
+    const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['c-no-loss'] } as any, 7);
+    assert.equal(isChallengeUnitBanned(s, 'A', 'gunboat'), true, '勾了「炮艇零阵亡」后 A 不能造炮艇');
+    assert.equal(isChallengeUnitBanned(s, 'B', 'gunboat'), false, '敌方不受影响');
+    assert.equal(isChallengeUnitBanned(s, 'A', MILITIA), false, '没勾这条的兵种照常能造');
+    // 没勾挑战时不禁
+    const plain = createMatch({ ...DEFAULT_CONFIG, level } as any, 7);
+    assert.equal(isChallengeUnitBanned(plain, 'A', 'gunboat'), false, '没勾这个词条时不禁止');
   });
 
   test('涉水而过 + 产能爬坡可以同时勾，各管各的', () => {

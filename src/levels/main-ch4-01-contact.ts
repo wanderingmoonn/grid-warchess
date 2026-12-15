@@ -179,7 +179,7 @@ export const mainCh4FirstContact: LevelDef = {
   /*
    * 困难三星（2026-12-15 草稿；数值待实机基线校准）：
    *   ① 速战速决：14 步内全歼——比普通打法快一截；
-   *   ② 舰不沉：两条炮艇一条都不能沉（主力是船，船沉了就没人压河面）；
+   *   ② 船不离水：两条炮艇一条都不能沉（勾上后自动禁造炮艇）；
    *   ③ 铁甲双至：敌方开局多一条铁甲舰（先打船的压力翻倍）。
    */
   challenges: [
@@ -192,7 +192,7 @@ export const mainCh4FirstContact: LevelDef = {
     {
       id: 'contact-gunboat',
       title: '船不离水',
-      desc: '我方炮艇全程不沉',
+      desc: '我方炮艇全程不沉（开局后不能再造炮艇）',
       check: { kind: 'noLossOfType', type: 'gunboat' },
     },
     {
