@@ -453,6 +453,14 @@ export interface UnitTypeDef {
   id: string;
   /** 复用另一兵种的棋盘模型，战斗数值仍以本兵种为准。 */
   artId?: string;
+  /**
+   * 棋盘美术缩放倍率（默认 1；只影响美术大小与命中框，**不改任何规则/数值**）。
+   *
+   * 2026-12-15 用户（4-4 头目「船督」）：「头目的美术借用要不要改一下尺寸，就是变大一圈，
+   * 这样能突出一些。」→ 关卡独有头目可以设置 artScale（例如 1.25）把借用来的模型放大一圈。
+   * 在 `angled-board.ts` 里乘到 `opts.scale`（并把 `fitToCell` 同比放大，俯视视角也跟着变大）。
+   */
+  artScale?: number;
   name: string;
   /** 棋盘上显示的单字图标 */
   short: string;

@@ -830,6 +830,110 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
+ * `core:siege-chaser` —— **攻城优先，但路上能打到的敌人也打**（2026-12-15 加）。
+ *
+ * 用户原话（4-4 头目「船督」）：「看上去是攻城，但是在路上如果没有城市却有其他可攻击
+ * 目标的话，也应该攻击。」
+ *
+ * `core:siege-runner` 是「一根筋朝城走，路上不打人」（3-2b / 3-3 的攻城炮靠这个纪律，
+ * 改了会破坏那些关），所以这里单开一个行为，**只给「要顺着河过来、又会顺手清理拦路兵」
+ * 的强头目用**。
+ *
+ * 和 `siege-runner` 的唯一区别：在「砸不到城」的那一段，先看有没有能打的敌对单位——
+ *   1. 原地能打 → 打（`ATTACK`）；
+ *   2. 走一步能打 → 走过去打（`MOVE + ATTACK`）；
+ *   3. 都不行 → 和 `siege-runner` 一样朝敌城推进（仍然会绕渡口、绕山）。
+ * 砸城那一档仍然排在打人前面：能砸城就先砸城。
+ */
+export function siegeChaser(c: UnitAiCtx): UnitAiResult {
+  const cities = enemyCitiesByDistance(c);
+  if (cities.length === 0) {
+    if (c.foes.length > 0) return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '没有敌城了，转去追人');
+    return unexploredStep(c, '没有敌城，也看不见人');
+  }
+  /* ① 站在这里就能砸城 → 砸（砸城优先于打人） */
+  for (const { city } of cities) {
+    const here: Spot = { x: c.unit.x, y: c.unit.y, cost: 0 };
+    if (canHitCityHere(c, here, city)) {
+      return {
+        claim: {
+          actions: [{ type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action],
+          reason: '原地就能砸城',
+        },
+      };
+    }
+  }
+  /* ② 走一步能砸 → 走过去砸 */
+  if (!c.unit.moved) {
+    for (const spot of spotsOf(c)) {
+      for (const { city } of cities) {
+        if (!canHitCityHere(c, spot, city)) continue;
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
+              { type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action,
+            ],
+            reason: '走过去砸城',
+          },
+        };
+      }
+    }
+  }
+  /* ③ 砸不到城：原地能打到人 → 打 */
+  const attackHere = attackableTargets(c.state, c.unit);
+  if (attackHere.length > 0) {
+    return {
+      claim: {
+        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: attackHere[0]!.id } as Action],
+        reason: '砸不到城，先打能打的',
+      },
+    };
+  }
+  /* ④ 走一步能打到人 → 走过去打 */
+  if (!c.unit.moved) {
+    for (const spot of spotsOf(c)) {
+      const probe: Unit = { ...c.unit, x: spot.x, y: spot.y };
+      const ts = attackableTargets(c.state, probe);
+      if (ts.length > 0) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
+              { type: 'ATTACK', unitId: c.unit.id, targetId: ts[0]!.id } as Action,
+            ],
+            reason: '走过去打拦路的',
+          },
+        };
+      }
+    }
+  }
+  /* ⑤ 都没得打 → 朝敌城推进（寻路步数，绕渡口绕山；同 siege-runner） */
+  const moves = c.unit.moved ? [] : spotsOf(c);
+  const cache = new Map<string, Map<number, number>>();
+  const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
+  const bestSteps = (x: number, y: number): number => {
+    let best = Infinity;
+    for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+    return best;
+  };
+  const here = bestSteps(c.unit.x, c.unit.y);
+  const forward = moves
+    .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
+    .filter((v) => Number.isFinite(v.score))
+    .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+  if (forward && forward.score < here) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: forward.sp.x, y: forward.sp.y } as Action],
+        reason: '朝敌城推进',
+      },
+    };
+  }
+  return { claim: { actions: [], reason: '城就在脸上却走不动，原地等' } };
+}
+
+/**
  * `core:flee` —— **一直往外逃，不主动接战**（2026-12-08 加）。
  *
  * 用途：护送关里的目标、一定要跑掉的传令兵、惊弓之鸟。
@@ -1285,6 +1389,7 @@ export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResul
   'core:flee': flee,
   'core:marcher': marcher,
   'core:siege-runner': siegeRunner,
+  'core:siege-chaser': siegeChaser,
   'core:kiter': kiter,
   'core:raider': raider,
   /*

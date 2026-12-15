@@ -4083,6 +4083,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const artId = resolveAngledUnitArt(unit.type, def.artId);
     if (hasAngledUnitArt(artId)) {
+      /*
+       * 美术缩放（`def.artScale`，默认 1）：2026-12-15 用户给 4-4 头目「船督」放大一圈用。
+       * 只乘在美术的 scale 上（命中框跟着放大）；规则、占地、数值都不变。
+       * 俯视时 `fitToCell` 也同比放大，不然会被"塞进一格"的钳制吃回去。
+       */
+      const artScale = def.artScale ?? 1;
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
         owner: unit.owner,
@@ -4103,8 +4109,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         spent,
         moved: unit.moved,
         airborne,
-        scale: pScale,
-        fitToCell: cam.topDown ? BASE_SCALE : undefined,
+        scale: pScale * artScale,
+        fitToCell: cam.topDown ? BASE_SCALE * artScale : undefined,
         x,
         y: groundY,
         facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
@@ -4120,7 +4126,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
-        const sprite = outline && { outline, x, y: groundY, scale: pScale };
+        const sprite = outline && { outline, x, y: groundY, scale: pScale * artScale };
         faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite, unitId: unit.id });
       }
       return;

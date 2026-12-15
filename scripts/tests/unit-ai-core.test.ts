@@ -148,10 +148,12 @@ export function run() {
         'core:patrol',
         'core:raider',
         'core:sentry',
+        /* 2026-12-15：4-4 船督——攻城优先，砸不到城时能打到人就打 */
+        'core:siege-chaser',
         'core:siege-runner',
         'core:sniper',
       ],
-      '十三种行为都要在表里（含巡逻与守点）',
+      '十四种行为都要在表里（含巡逻、守点与 siege-chaser）',
     );
   });
 
@@ -279,6 +281,36 @@ export function run() {
     assert.ok(
       c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
       `够得着城就该砸城，实际 ${describe(c)}`,
+    );
+  });
+
+  test('siege-chaser：够得着城就砸（和 siege-runner 一样，砸城优先）', () => {
+    const sc = scene({ probePos: [11, 12], foes: [['militia', 10, 12]], foeCity: [13, 12] });
+    const c = claimOf('core:siege-chaser', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
+      `够得着城就该砸城，实际 ${describe(c)}`,
+    );
+  });
+
+  test('siege-chaser：砸不到城、路上有能打到的敌人 → 打（siege-runner 不管人）', () => {
+    /*
+     * 2026-12-15 用户：「看上去是攻城，但是在路上如果没有城市却有其他可攻击目标的话，
+     * 也应该攻击。」
+     * 局面：probe 在 (6,10)，敌城在 (20,10) 远得很（够不着），旁边 (5,10) 有个民兵。
+     *   · siege-chaser：能打到人 → ATTACK（不是自顾自朝城走）；
+     *   · siege-runner（对照）：一只朝城走、不搭理这个人。
+     */
+    const sc = scene({ probePos: [6, 10], foes: [['militia', 5, 10]], foeCity: [14, 14] });
+    const c = claimOf('core:siege-chaser', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+      `砸不到城时该打路上能打的敌人，实际 ${describe(c)}`,
+    );
+    const runner = claimOf('core:siege-runner', sc);
+    assert.ok(
+      !runner.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+      `siege-runner 仍然不管人（对照组），实际 ${describe(runner)}`,
     );
   });
 

@@ -24,7 +24,9 @@
  *   · 「把这个河搞弯曲一点点」→ 河道不再是一直行，中心线在 x=5~10 往北拱一格、
  *     在 x=16~19 往南凹一格（3 行宽，仍是连通的水路）。
  *
- * 头目的 AI：`core:siege-runner`（朝最近的敌城推进、原地/走近就 `SIEGE`）。
+ * 头目的 AI：`core:siege-chaser`（**攻城优先**：落位能砸就 SIEGE、走过去能砸就 MOVE+SIEGE；
+ * **砸不到城时**「路上有能打到的敌对单位也打」（2026-12-15 用户：「看上去是攻城，但是在路上
+ * 如果没有城市却有其他可攻击目标的话，也应该攻击」）；都没有才朝敌城推进）。
  * 它是水上单位，只能沿河走——从东边一路开到你东边的城下，再往西。
  *
  * ── 输：两座城全被砸塌 ────────────────────────────────────────────
@@ -56,7 +58,7 @@
  *     **农业公司 ×2**（era4 经济单位，按地形产金）
  *   B（敌方，河上）：
  *     「船督」×1（关卡独有兵种：summonedOnly、水上、atk55/甲14/血130/射5/移4/**burst 4**、
- *                **`siege-master` 破城**、`core:siege-runner`）
+ *                **`siege-master` 破城**、`core:siege-chaser`）
  *     炮艇 ×2（`core:kiter`，护航）
  *     （**没有敌方陆军**：不摆火枪兵、不摆要塞）
  *
@@ -138,7 +140,7 @@ export const mainCh4IronDock: LevelDef = {
    *   ② 「强大的头目沿着河过来，能快速把城市打破（给头目加一个破城的能力，复用已经有的东西）」
    *      → 能力 `siege-master`（「破城」：`siegeDamage` 钩子 ×2，`abilities.ts` 里现成的）：
    *        实测一次攻城动作（burst）就能把 99 血的蒸汽城打塌。
-   *   行为 `core:siege-runner`：朝最近的敌城推进，走到射程内就 `SIEGE`。
+   *   行为 `core:siege-chaser`：攻城优先，砸不到城时能打到人就打，都没有才朝敌城推进。
    * `summonedOnly: true` = 不进产线、AI 不采购，全图只有部署上来的这一条。
    */
   units: {
@@ -146,6 +148,8 @@ export const mainCh4IronDock: LevelDef = {
       id: 'boat_boss',
       name: '船督',
       artId: 'ironclad',
+      /** 美术放大一圈（2026-12-15 用户：「头目的美术借用要不要改一下尺寸，就是变大一圈，这样能突出一些」） */
+      artScale: 1.25,
       short: '督',
       era: 4,
       category: 'combat',
@@ -162,7 +166,7 @@ export const mainCh4IronDock: LevelDef = {
       /** 时代 4 的特点是多段攻击——船督一回合打 **4** 段 */
       burst: 4,
       summonedOnly: true,
-      aiProfile: 'core:siege-runner',
+      aiProfile: 'core:siege-chaser',
       aiAutonomy: 1,
     },
   },
