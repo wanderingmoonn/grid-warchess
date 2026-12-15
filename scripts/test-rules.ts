@@ -21664,19 +21664,19 @@ test('第 4 章 4-2a「鞍上铁骑」：三个水面，要塞看住中塘/东�
   const isWater = (x, y) => terrainAt(x, y) === 'water' || terrainAt(x, y) === 'shallow';
 
   /*
-   * 三个水面各 2×2（2026-12-15 调整）：
+   * 三个水面各 2×2（2026-12-15 调整，16:12 再修：中塘右移一格）：
    *   西池 (6~7,13~14) 不动——贴玩家起点、不设防（工程兵盖军营）；
-   *   中塘 (12~13,11~12) —— 挪到要塞2 (13,9) 南面，四面水格都在它射程 4 内；
-   *   东塘 (17~18,12~13) —— 挪到要塞3 (16,12) 东面，四面水格都在它射程 4 内。
+   *   中塘 (13~14,11~12) —— 要塞2 (13,9) 南面，水面和周围岸格全在它射程 4 内；
+   *   东塘 (17~18,12~13) —— 要塞3 (16,12) 东面，水面和周围岸格全在它射程 4 内。
    */
   const west = [[6, 13], [7, 13], [6, 14], [7, 14]];
-  const mid = [[12, 11], [13, 11], [12, 12], [13, 12]];
+  const mid = [[13, 11], [14, 11], [13, 12], [14, 12]];
   const east = [[17, 12], [18, 12], [17, 13], [18, 13]];
   for (const pool of [west, mid, east]) {
     for (const [x, y] of pool) assert.ok(isWater(x, y), `(${x},${y}) 该是水面`);
   }
   /* 旧位置已经还原成陆地 */
-  for (const [x, y] of [[10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12]]) {
+  for (const [x, y] of [[10, 12], [11, 12], [10, 13], [11, 13], [19, 11], [20, 11], [19, 12], [20, 12], [12, 11], [12, 12]]) {
     assert.equal(isWater(x, y), false, `旧水面 (${x},${y}) 该已填平`);
   }
 
@@ -21691,6 +21691,28 @@ test('第 4 章 4-2a「鞍上铁骑」：三个水面，要塞看住中塘/东�
     assert.ok(forts.some((f) => covers(f.x, f.y, x, y)), `东塘 (${x},${y}) 不在任何要塞射程内`);
     assert.ok(covers(16, 12, x, y), `东塘 (${x},${y}) 该在要塞3 (16,12) 的射程里`);
   }
+  /* 水面**周围邻接的岸格**也都要在要塞射程内（2026-12-15 16:12 用户：有一个水坑的周围格子没有被覆盖到） */
+  const ringOf = (cells: number[][]) => {
+    const ring: number[][] = [];
+    for (const [x, y] of cells) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (cells.some(([cx, cy]) => cx === nx && cy === ny)) continue;
+        ring.push([nx, ny]);
+      }
+    }
+    return ring;
+  };
+  for (const [name, pool, fort] of [['中塘', mid, [13, 9]], ['东塘', east, [16, 12]]] as const) {
+    for (const [x, y] of ringOf(pool)) {
+      assert.ok(
+        forts.some((f) => covers(f.x, f.y, x, y)),
+        `${name} 周围岸格 (${x},${y}) 不在任何要塞射程内`,
+      );
+    }
+  }
+
   /* 西池留给玩家：不该被要塞盖到（否则开局工程兵靠近就被打） */
   for (const [x, y] of west) {
     assert.ok(!forts.some((f) => covers(f.x, f.y, x, y)), `西池 (${x},${y}) 不该在要塞射程内（留给我方落脚）`);
@@ -21781,24 +21803,24 @@ test('点亮（reveal）：负数是「永远亮」（引擎语义不变），�
     }
     assert.equal(playerView(cur, 'A').visible.includes(far), false, '有限手数到点要熄');
   }
-  /* ③ 4-2a 的点亮全是正数（没有负数），并且 60 手后熄灭 */
+  /* ③ 4-2a 的点亮全是正数（没有负数），并且到点（3 手）熄灭 */
   {
     const lv = levelById('level:main-ch4-iron-riders')!;
     const reveals: number[] = [];
     for (const ev of lv.events ?? []) for (const a of ev.do) if (a.kind === 'reveal') reveals.push(a.turns ?? 1);
     assert.ok(reveals.length > 0, '4-2a 该有点亮');
     assert.ok(reveals.every((n) => n > 0), `4-2a 的点亮不该写负数：${reveals.join(',')}`);
+    assert.ok(reveals.every((n) => n <= 3), `4-2a 的点亮该是 3 手（2026-12-15 16:12 用户定，60 太长）：${reveals.join(',')}`);
     let cur = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
     /* (23,5) 在点亮区（敌城附近那块），离我方很远 */
     const cell = 5 * cur.w + 23;
     assert.ok(playerView(cur, 'A').visible.includes(cell), '开局敌城那块该点亮');
-    for (let i = 0; i < 140 && !cur.winner; i += 1) {
+    for (let i = 0; i < 20 && !cur.winner; i += 1) {
       const r = applyAction(cur, { type: 'END_TURN' });
       if (!r.ok) break;
       cur = r.state;
     }
-    assert.ok(cur.turn > 60, `要推到 60 手以后（实际 turn=${cur.turn}）`);
-    assert.equal(playerView(cur, 'A').visible.includes(cell), false, '4-2a 的点亮过了 60 手该熄掉');
+    assert.equal(playerView(cur, 'A').visible.includes(cell), false, '4-2a 的点亮过了 3 手该熄掉');
   }
 });
 
