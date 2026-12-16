@@ -13,10 +13,10 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled } from '../../../src/core/rules.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
-import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
@@ -222,6 +222,7 @@ export function run() {
   runTiming();
   runP3();
   runP4();
+  runP5();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -233,6 +234,55 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP5() {
+  test('P5 粉末雨打死人 → 原地变成一只「不受控制」的雕像（新主人 = 死掉那个兵的主人；立刻激活）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3, data: { radius: 3, ticks: 0 } });
+    const a = place2(s, 'A', 'militia', 5, 4); // 范围内：A 方民兵
+    const b = place2(s, 'B', 'militia', 5, 6); // 范围内：B 方民兵（粉末主人自己）
+    const far = place2(s, 'A', 'militia', 5, 12); // 范围外
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' }); // 轮到 B（粉末主人）→ 结算
+    const st = r.state;
+    // 两个被 150 打死的民兵 → 各原地生成一只同主人雕像
+    const aStatue = st.units.find((u) => u.type === 'statue' && u.owner === 'A');
+    const bStatue = st.units.find((u) => u.type === 'statue' && u.owner === 'B');
+    assert.ok(aStatue, 'A 民兵倒下 → 原地生成 A 方雕像');
+    assert.ok(bStatue, 'B 民兵倒下 → 原地生成 B 方雕像（不分敌我）');
+    assert.equal(aStatue.x, 5); assert.equal(aStatue.y, 4, '原地（A 民兵的格子）');
+    assert.equal(bStatue.x, 5); assert.equal(bStatue.y, 6, '原地（B 民兵的格子）');
+    assert.equal(st.units.find((u) => u.id === a.id), undefined, 'A 民兵没了');
+    assert.equal(st.units.find((u) => u.id === b.id), undefined, 'B 民兵没了');
+    assert.ok(st.units.find((u) => u.id === far.id), '范围外的没事');
+    // 新雕像不受控制（单位级）
+    assert.equal(isUnitUncontrolled(aStatue, st.unitTypes['statue']), true, '新雕像标了不受控制');
+    assert.equal(isUnitUncontrolled(bStatue, st.unitTypes['statue']), true);
+    // 玩家（A）命令不了它
+    const cmd = applyAction(st, { type: 'MOVE', unitId: aStatue.id, x: 5, y: 3 });
+    assert.equal(cmd.ok, false);
+    assert.ok(/不受控制/.test(cmd.ok ? '' : cmd.reason), `要「不受控制」：${cmd.ok ? '' : cmd.reason}`);
+    // 立刻激活：有 aiProfile
+    const binding = unitAiOf(st, aStatue);
+    assert.ok(binding, '新雕像立刻有单兵 AI');
+    assert.equal(binding.profile.id, 'statue-stalk');
+  });
+
+  test('P5 普通（没被粉末转化的）雕像仍然能被玩家控制（单位级不算它）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    const statue = place2(s, 'A', 'statue', 5, 5);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'MOVE', unitId: statue.id, x: 5, y: 4 });
+    assert.equal(r.ok, true, `普通雕像玩家能操作：${r.ok ? '' : r.reason}`);
+    assert.equal(isUnitUncontrolled(statue, s.unitTypes['statue']), false, '普通雕像不在 uncontrolled');
+  });
+}
 
 export function runP4() {
   test('P4 雕像死亡 → 曼哈顿 3 的菱形每格铺一条 statue-dust（charges 3、owner = 原主人）', () => {

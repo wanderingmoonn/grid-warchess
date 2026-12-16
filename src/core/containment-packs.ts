@@ -224,12 +224,40 @@ function settleStatueDust(c: TurnStartCtx): void {
     }
     // 计数：这条粉末已经过了一次「自己方回合」
     mark.data = { ...(mark.data ?? {}), ticks: (mark.data?.ticks ?? 0) + 1 };
-    // 清除 hp<=0 的尸体，让「谁死了」的判断成立（清场由 doEndTurn 随后统一做，
-    // 但 P5 要在这里读「死了谁」——比对 before 里、现在不在 state.units 或 hp<=0 的）
-    // 注意：hurtPhysical 是扣 hp 不删单位；doEndTurn 在 onTurnStart 之后才 sweepDead。
-    // 所以这里先不手动删，等 P5 的比对用 hp<=0 判。
-    void before;
+
+    /*
+     * P5：粉末雨打死的人 → 原地生成一只雕像（不受玩家控制）。
+     *
+     * 判定「因这一下死掉」：打前 `before` 里活着（hp>0）、打后 `hp <= 0`（hurtPhysical
+     * 只扣 hp 不删单位；清场由稍后的 sweepDead 做）。
+     * 新雕像：`api.spawn(state, 死者.owner, 'statue', 死者.x, 死者.y, 死者.board)` —
+     * 归属 = **死掉那个兵的主人**（作者 2026-12-16 定）；然后打上单位级
+     * `custom['containment:uncontrolled'] = true`（不受玩家控制）。
+     */
+    for (const [id, was] of before) {
+      const now = state.units.find((u) => u.id === id);
+      if (!now) continue; // 已经不在场上（理论上不会）
+      if (now.hp > 0) continue; // 还活着
+      // 原地 spawn：先把它从场上摘掉（避免同格两个单位；sweepDead 本来也会删）
+      const victim = now;
+      state.units = state.units.filter((u) => u.id !== victim.id);
+      api.spawn(state, victim.owner, STATUE, victim.x, victim.y, victim.board ?? undefined);
+      const spawned = state.units[state.units.length - 1];
+      if (spawned) markUnitUncontrolled(spawned);
+      api.pushLog(
+        state,
+        victim.owner,
+        `${utypeName(state, victim.type)} 在粉末中倒下——原地化作一尊雕像（不受控制）。`,
+        true,
+      );
+      void was;
+    }
   }
+}
+
+/** 给单位打上「不受控制」的单位级标记（P5：粉末雨炸出来的新雕像） */
+function markUnitUncontrolled(u: Unit): void {
+  u.custom = { ...(u.custom ?? {}), 'containment:uncontrolled': true };
 }
 
 function utypeName(s: GameState, type: string): string {

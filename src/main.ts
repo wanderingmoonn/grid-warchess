@@ -4982,7 +4982,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!side) return;
       const ready = unitsOf(state, side).filter((u) => {
         const def = state.unitTypes[u.type];
-        if (!def || def.category === 'building' || def.uncontrolled === true || underConstruction(u)) return false;
+        if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
         return (canMove(u) && movePower(state, u) > 0) || (canAttack(u) && isArmed(state, u));
       });
       if (ready.length === 0) return;

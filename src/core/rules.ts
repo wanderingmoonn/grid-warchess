@@ -5643,6 +5643,20 @@ export function mergeDraftStep(
  * 统一在动作分发之前挡一次，而不是在 doMove / doAttack 里各写一遍：
  * 漏掉一个入口就是"能走不能打"这种半封印的 bug，而且很难发现。
  */
+/**
+ * 这个单位是否「不受玩家控制」（P0 兵种级 `uncontrolled` **或** 单位级覆写）。
+ *
+ * 单位级覆写（2026-12-17，粉末雨 P5）：`unit.custom['containment:uncontrolled'] === true`
+ * 或 `unit.custom.uncontrolled === true`。**核心读这一个键**——给"个别单位"
+ * 用（比如粉末雨炸出来的新雕像），而不是整个兵种。
+ */
+export function isUnitUncontrolled(unit: Unit, def?: UnitTypeDef): boolean {
+  if (def?.uncontrolled === true) return true;
+  const c = unit.custom;
+  if (!c) return false;
+  return c['containment:uncontrolled'] === true || c.uncontrolled === true;
+}
+
 function commandBlockedBy(s: GameState, action: Action, allowUncontrolled = false): string | null {
   if (
     action.type !== 'MOVE' &&
@@ -5663,7 +5677,7 @@ function commandBlockedBy(s: GameState, action: Action, allowUncontrolled = fals
    * 它自己不听命令——只听 `aiProfile` 的单兵 AI。那条路是 `runUncontrolledForTurn`
    * 自己用 `allowUncontrolled = true` 走内部入口，不算玩家命令。
    */
-  if (!allowUncontrolled && utype(s, unit.type)?.uncontrolled === true) {
+  if (!allowUncontrolled && isUnitUncontrolled(unit, utype(s, unit.type))) {
     return `${utype(s, unit.type)?.name ?? '这个单位'}不受控制`;
   }
   for (const e of activeExpansions(s)) {
@@ -6621,7 +6635,7 @@ function runUncontrolledForTurn(s: GameState): void {
   const me = s.current;
   // 没有 aiProfile 就不跑（和接管层同一个口径：不写 aiProfile / autonomy ≤ 0 的不会问）
   for (let guard = 0; guard < 16; guard++) {
-    const uc = s.units.filter((u) => u.owner === me && u.hp > 0 && utype(s, u.type)?.uncontrolled === true);
+    const uc = s.units.filter((u) => u.owner === me && u.hp > 0 && isUnitUncontrolled(u, utype(s, u.type)));
     if (uc.length === 0) return;
     let progressed = false;
     for (const u of uc) {
