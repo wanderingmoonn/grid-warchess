@@ -83,6 +83,15 @@ export const STATUE_GAZE = 'statue-gaze';
 export const SUPER_SENSE = 'super-sense';
 
 /**
+ * 「粉末雨」的兵种能力 id（2026-12-17 00:43 用户）：雕像被打碎时散落的粉末。
+ *
+ * 只是**登记给规则书/兵种面板看的名字和说明**——真正的效果在留痕 `statue-dust`
+ * （踩上受 150 走护甲、3 个自己方回合后原点复活）与 `CONTAINMENT.hooks` 里，
+ * 能力本身没有钩子（和「超感知」一样，引擎按 id 认）。
+ */
+export const STATUE_DUST_ABILITY = 'statue-dust';
+
+/**
  * 雕像是否「被注视」：有没有一个**敌方**的、非城市 / 非雕像的单位，
  * 视野罩得住它（`visionOf(o)` ≥ 距离），并且视线没被挡住。
  *
@@ -147,7 +156,7 @@ const STATUE_DEF: UnitTypeDef = {
   canHitAllies: true,
   aiAutonomy: 1,
   aiProfile: 'statue-stalk',
-  abilities: [STATUE_GAZE, SUPER_SENSE],
+  abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY],
 };
 
 /* ══════════════════════════════════════════════════════════════════
@@ -177,19 +186,14 @@ export const STATUE_DUST_TURNS = 3;
 const STATUE_DUST_MARK: MarkKindDef = {
   id: STATUE_DUST_KIND,
   name: '雕像粉末',
-  summary: '雕像的粉末。这片区域里的单位每回合受 150 点伤害（不分敌我），3 个自己方回合后聚合复活。',
+  summary: '雕像的粉末。站在粉末格上的单位每回合受 150 点伤害（不分敌我，走护甲）。3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。',
   hidden: false,
+  /*
+   * 没有 onEnter：粉末**不靠“踩上去”触发**（2026-12-17 00:46 用户）——是**站着就受伤**：
+   * 单位站在粉末格里，在「粉末主人的回合开始」被结算一次（见 settleStatueDust）。
+   * 只对**自己站着的那一格**的粉末结算（不是半径内所有粉末）。
+   */
 };
-
-/**
- * 一片粉末雨（一条 `statue-dust` 留痕）是否罩得住 (x, y)：
- * **曼哈顿距离 ≤ 3**（菱形，不含中心？——包含：中心格也算）。
- * `data.radius` 不填就用 `STATUE_DUST_RADIUS`。
- */
-function dustCovers(mark: { x: number; y: number; data?: Record<string, number> }, x: number, y: number): boolean {
-  const r = mark.data?.radius ?? STATUE_DUST_RADIUS;
-  return Math.abs(mark.x - x) + Math.abs(mark.y - y) <= r;
-}
 
 /**
  * 粉末雨的回合结算（P3）：**每方回合开始**跑（`Expansion.hooks.onTurnStart`）。
@@ -227,17 +231,22 @@ function settleStatueDust(c: TurnStartCtx): void {
   if (groups.size === 0) return;
 
   for (const [batch, marks] of groups) {
-    // 这一批的范围掩码：被批里任意一条留痕罩住的格子（同一次死亡 —— 25 格菱形）
-    const covers = (x: number, y: number) => marks.some((m) => dustCovers(m, x, y));
     // 这一批的「原点」= 原雕像死亡格（没有就取批里第一条的位置）
     const origin = readOrigin(marks[0]!) ?? { x: marks[0]!.x, y: marks[0]!.y };
+    /*
+     * 2026-12-17 00:46 用户：不是“踩上触发”，是**踩着就触发**——单位站在粉末格上，
+     * 在粉末主人的回合开始就挨一下（不是半径内所有单位，也不是只踩的那一下）。
+     * 只结算「单位所在的那一格」：`covered.has(y * w + x)`。
+     */
+    const covered = new Set<number>();
+    for (const m of marks) covered.add(marksKey(m.x, m.y));
     // 打前快照：活着的单位——打完比对谁死了（给 P5）
     const before = new Map<string, Unit>();
     for (const u of state.units) if (u.hp > 0) before.set(u.id, u);
-    // 罩得住的每个单位：不分敌我，各 150 物理伤（走护甲）—— 一批只打一次
+    // 站在粉末格上的每个单位（不分敌我）：各 150 物理伤（走护甲）——一批只打一次
     for (const u of [...state.units]) {
       if (u.hp <= 0) continue;
-      if (!covers(u.x, u.y)) continue;
+      if (!covered.has(marksKey(u.x, u.y))) continue;
       api.hurtPhysical(state, u, STATUE_DUST_DAMAGE, {
         logText: `${utypeName(state, u.type)} 被雕像粉末侵蚀，损失 ${STATUE_DUST_DAMAGE} 点生命`,
       });
@@ -247,22 +256,15 @@ function settleStatueDust(c: TurnStartCtx): void {
 
     /*
      * P5：粉末雨打死的人 → 原地生成一只雕像（不受玩家控制）。
-     *
-     * 判定「因这一下死掉」：打前 `before` 里活着（hp>0）、打后 `hp <= 0`（hurtPhysical
-     * 只扣 hp 不删单位；清场由稍后的 sweepDead 做）。
-     * 新雕像：`api.spawn(state, 死者.owner, 'statue', 死者.x, 死者.y, 死者.board)` —
-     * 归属 = **死掉那个兵的主人**（作者 2026-12-16 定）；然后打上单位级
-     * `custom['containment:uncontrolled'] = true`（不受玩家控制）。
+     * 判定「因这一下死掉」：打前 before 里活着（hp>0）、打后 hp <= 0（hurtPhysical 只扣
+     * hp 不删单位；清场由稍后的 sweepDead 做）。
+     * 归属 = **死掉那个兵的主人**；新雕像带单位级 `containment:uncontrolled`。
      */
     for (const [id, _was] of before) {
       const now = state.units.find((u) => u.id === id);
       if (!now) continue;
       if (now.hp > 0) continue; // 还活着
-      /*
-       * P7（2026-12-17 00:36 用户）：**粉末雨打碎的是雕像的话，不原地生成新雕像**
-       * ——否则一堆雕像互炸会无限自我复制（连锁）。其他兵种照旧变雕像。
-       */
-      if (now.type === STATUE) continue;
+      if (now.type === STATUE) continue; // P7：粉末打碎的雕像不生成新雕像
       const victim = now;
       state.units = state.units.filter((u) => u.id !== victim.id);
       api.spawn(state, victim.owner, STATUE, victim.x, victim.y, victim.board ?? undefined);
@@ -297,6 +299,11 @@ function settleStatueDust(c: TurnStartCtx): void {
     }
     void batch;
   }
+}
+
+/** 格子的合并键（x,y → 一个数）——用来做「站着的那一格有没有粉末」的集合。 */
+function marksKey(x: number, y: number): number {
+  return y * 1024 + x;
 }
 
 /** 一条留痕属于哪一批粉末雨（同一次雕像死亡铺的 25 格共用）。 */
@@ -434,6 +441,23 @@ const SUPER_SENSE_ABILITY: AbilityDef = {
   name: '超感知',
   summary: '视野不被遮挡：丘陵、台地、挡视线的单位都挡不住它的视线。',
   group: 'move',
+};
+
+/**
+ * 「粉末雨」（2026-12-17 00:43 用户）：雕像是怎么炸的。
+ *
+ * 只是**登记**（名字 + 说明 + 数值标签）给规则书/兵种面板看——效果跑在
+ * 留痕 `statue-dust`（`onEnter` 踩上 150 走护甲 / 3 个自己方回合后原点复活）
+ * 和 `CONTAINMENT.hooks` 里，不靠能力钩子（和「超感知」同一个做法：引擎按 id 认）。
+ */
+const STATUE_DUST_ABILITY_DEF: AbilityDef = {
+  id: STATUE_DUST_ABILITY,
+  name: '粉末雨',
+  summary:
+    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离）散落粉末：站在粉末格上的单位（不分敌我）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）；` +
+    `3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。`,
+  group: 'defense',
+  valueLabel: () => `${STATUE_DUST_RADIUS} 格 / ${STATUE_DUST_DAMAGE} 伤 / ${STATUE_DUST_TURNS} 回合复活`,
 };
 
 /* ── 单兵 AI：朝自己视野内最近的目标走，攻击它；不打城市 ────────────── */
@@ -609,7 +633,19 @@ export const CONTAINMENT: Expansion = {
     },
   },
   marks: [STATUE_DUST_MARK],
-  abilities: [STATUE_GAZE_ABILITY, SUPER_SENSE_ABILITY],
+  /*
+   * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
+   * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
+   */
+  manualNotes: [
+    '## 粉末雨（雕像）',
+    `雕像被打碎时，会在它倒下的那一格周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离，菱形）撒下粉末——粉末是**可见**的，双方都看得见。`,
+    `**站在**粉末格上的单位（不分敌我，只看它自己所在的那一格）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）。`,
+    `粉末留下 ${STATUE_DUST_TURNS} 个粉末主人自己的回合：到期时粉末重新聚合，在**雕像死亡的那一格**（被占则最近的空格）复活一只满血雕像。`,
+    '被粉末打死的**普通兵**（非雕像）会原地化作一只**不受玩家控制**的雕像（归原兵的主人）——它只听自己的单兵 AI；被粉末打碎的雕像则不会变出新雕像。',
+    '粉末雨只在**粉末主人的回合开始**计时（别的方回合不推进、不复活）。',
+  ],
+  abilities: [STATUE_GAZE_ABILITY, SUPER_SENSE_ABILITY, STATUE_DUST_ABILITY_DEF],
   units: [STATUE_DEF],
   unitAi: [STATUE_AI],
 };
