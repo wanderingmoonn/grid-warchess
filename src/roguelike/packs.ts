@@ -249,6 +249,10 @@ export const PACK_PLANS: Record<string, PackPlan> = {
     kind: 'locked',
     reason: '27 个单位全部 summonedOnly（只能由事件召唤），不进常规兵池；留给 L4',
   },
+  'containment': {
+    kind: 'locked',
+    reason: '收容物只在关卡里出现、全部 summonedOnly，不进常规兵池',
+  },
   'armor-era7': {
     kind: 'system',
     reason: '第 7 时代；前三层最高到 e6（装甲时代留给 L4）',

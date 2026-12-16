@@ -135,6 +135,10 @@ export const EXPEDITION_PACKS: Record<string, ExpeditionPackPlan> = {
     kind: 'unsupported',
     reason: '全部单位仅限事件召唤，不进入常规战区兵池',
   },
+  'containment': {
+    kind: 'unsupported',
+    reason: '收容物只在关卡里出现，全部不可造，不进入常规战区兵池',
+  },
 };
 
 {

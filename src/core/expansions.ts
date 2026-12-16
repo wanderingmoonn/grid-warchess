@@ -56,6 +56,8 @@ export { LAST_STAND_BONUS } from './last-stand.ts';
 //修真扩展包
 import { CULTIVATION_PACK } from './cultivation-packs.ts';
 import { DARK_TURMOIL } from './dark-turmoil-packs.ts';
+// 收容扩展包：一系列只能在关卡里遇到的收容物（2026-12-16 立项，空包骨架）
+import { CONTAINMENT } from './containment-packs.ts';
 import { CONTEMPORARY_BASE_PACK } from './contemporary-packs.ts';
 import { ARMOR_ERA7, ARMOR_ERA8 } from './armor-expansion.ts';
 // 海军两包（海战 / 现代海军）。舰船数值与两条海权规则都在 naval-packs.ts，
@@ -2177,6 +2179,9 @@ export const EXPANSIONS: Expansion[] = [
   // 「黑暗动乱」：剧情扩展，依赖修真包。排在最后——它的钩子只碰自己的兵种
   // （按 id 判断），不和任何别人的规则抢道。
   DARK_TURMOIL,
+  // 「收容」：和黑暗动乱同一种东西——一批不能造、只在关卡里出现的收容物。
+  // 排在最后：骨架期没有兵也没有钩子，不会和任何别人的规则抢道。
+  CONTAINMENT,
 ];
 
 /**
