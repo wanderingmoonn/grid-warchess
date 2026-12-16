@@ -42,11 +42,14 @@ export function starGradeOf(count: number): StarGrade | null {
   return null;
 }
 
-/** **一次通关**的成绩：哪几项挑战是这次一起达成的（同一次的挑战数决定材质）。 */
+/**
+ * 一颗星的材质记录（2026-12-16）：`ids` 放这颗星对应的挑战 id（按颗存就是 1 个）。
+ * 老版本曾按"一次通关一组"存（ids 2~3 个）——读的时候照样兼容。
+ */
 export interface StarAward {
-  /** 这次一起达成的挑战 id（1~3 个） */
+  /** 这颗星对应的挑战 id（按颗存 = 1 个；老记录可能一组 2~3 个） */
   ids: string[];
-  /** 这次拿到的材质：1 铜 / 2 银 / 3 金 */
+  /** 材质：1 项那次 = 铜 / 2 项 = 银 / 3 项 = 金 */
   grade: StarGrade;
 }
 
@@ -62,8 +65,14 @@ export interface NodeRecord {
   /** 困难模式已达成的挑战 id 列表（每项 1 颗星，跨多次挑战累计取并集，最多 3 颗） */
   stars?: string[];
   /**
-   * 每次通关留下的星级材质记录（2026-12-16，与 `stars` 并列）。
-   * 老记录没有这一项 = 按 `stars` 里的挑战数兜底成一颗铜星（见 `starGradesOf`）。
+   * 星级材质记录（2026-12-16，与 `stars` 并列）：
+   * **每颗已亮的挑战星 <= 1 条** `{ ids: [那颗星对应的挑战 id], grade }`——
+   * 也就是 `stars` 里每颗星各自的材质（ids 是单元素数组，等价于 stars[i] 的材质）。
+   *
+   * 老记录没有这一项：`starGradesOf` 兜底成**金星**（2026-12-16 用户定——
+   * 不然老玩家得为了拿金星把全部关卡重新打一遍）。
+   *
+   * 上限 = 一关最多 3 颗星 → awards 最多 3 条（0 颗 = 无 awards）。
    */
   awards?: StarAward[];
 }
@@ -119,6 +128,12 @@ function asRecord(value: unknown): NodeRecord | null {
     if (clean.length > 0) out.stars = clean;
   }
   if (Array.isArray(v.awards)) {
+    /*
+     * 上限 3 条：2026-12-16 用户定——3 颗星的组合一共就 8 种
+     * （0 星 1 种 / 1 星 3 种 / 2 星 3 种 / 3 星 1 种），所以每关的 awards
+     * 最多就是 3 条（每颗亮的星一条单元素记录）。老版本的"一次通关一组"
+     * 写法（ids 可能有 2~3 个）读进来也先留着，建局读取时不炸。
+     */
     const clean = v.awards
       .map((a) => asAward(a))
       .filter((a): a is StarAward => !!a)
@@ -174,29 +189,47 @@ export function markCleared(
   const mergedStars = [...currentStars([...(prev?.stars ?? []), ...(score.earnedStars ?? [])], score.challenges)].slice(0, 3);
   if (mergedStars.length > 0) rec.stars = mergedStars;
   /*
-   * 星级材质（2026-12-16）：**这次一起达成了几项**决定这次留下什么材质。
-   * 这一次达成的挑战要筛到「现在关卡里还存在的」——作者删掉的旧挑战不该算材质。
-   * 已留下的 awards 取并集保留（一次 1 项留下铜，下次 2 项留下银；高的不会被低的顶掉）。
+   * 星级材质（2026-12-16）：**这次一起达成了几项**决定这次每颗新星是什么材质，
+   * 并按**颗**记进 `awards`（每颗亮的挑战星一条 `{ ids: [挑战id], grade }`）。
+   *
+   * 为什么按颗而不是按"一次通关一组"（2026-12-16 用户）：一关就 3 颗星，
+   * 组合一共 8 种（0 星 1 种 / 1 星 3 种 / 2 星 3 种 / 3 星 1 种）；按颗存
+   * 每关最多 3 条，无限重打也不会让本地存档变大。
+   *
+   * 材质规则不变：这次达成 1 项 → 那颗铜；2 项 → 那两颗银；3 项 → 三颗金。
+   * 高级替换低级（同颗星取更高材质），低级不会顶掉高级。
    */
   const thisRun = [...new Set(score.earnedStars ?? [])].filter((id) =>
     !score.challenges || score.challenges.some((c) => c.id === id),
-  );
+  ).slice(0, 3);
   const grade = starGradeOf(thisRun.length);
-  const kept = (prev?.awards ?? []).map((a) => ({ ids: [...a.ids], grade: a.grade }));
-  if (grade) kept.push({ ids: thisRun.slice(0, 3), grade });
   /*
-   * 同一组挑战（同一串 ids）只留材质最高的那条；不同组都留着——
-   * 查询时每颗星取"包含它的所有记录里最高的材质"，所以这里不用扔低档。
-   * （2026-12-16：先 3 次各 1 铜、再 1 次 3 金 → 金那条留下、三条铜可以扔。
-   * 反过来：先 2 银 [a,b]、再 1 铜 [c] → 两条都留，查询得 a=银 b=银 c=铜。）
+   * 每颗星当前的材质：**只从旧 awards 里读**——没有 awards 的老记录**不是**"金星"，
+   * 而是"根本没记过材质"，这次打的星按真实材质记（1 项铜 / 2 项银 / 3 项金）。
+   * （老记录只有 `stars` 时，`starGradesOf` 读出来兜底金星——那是显示的兜底，
+   * 不该把这次新拿的铜写成金。）
    */
-  const byKey = new Map<string, StarAward>();
-  for (const a of kept) {
-    const key = [...a.ids].sort().join('\u0000');
-    const prevA = byKey.get(key);
-    if (!prevA || STAR_GRADE_RANK[a.grade] > STAR_GRADE_RANK[prevA.grade]) byKey.set(key, a);
+  const perStar = new Map<string, StarGrade>();
+  for (const a of prev?.awards ?? []) {
+    for (const id of a.ids) {
+      const old = perStar.get(id);
+      if (!old || STAR_GRADE_RANK[a.grade] > STAR_GRADE_RANK[old]) perStar.set(id, a.grade);
+    }
   }
-  if (byKey.size > 0) rec.awards = [...byKey.values()];
+  if (grade) {
+    for (const id of thisRun) {
+      const old = perStar.get(id);
+      if (!old || STAR_GRADE_RANK[grade] > STAR_GRADE_RANK[old]) perStar.set(id, grade);
+    }
+  }
+  // 老记录里没记过材质的星不写 awards；读的时候 `starGradesOf` 自会按金星兜底。
+  // 只给"现在这关还亮着的星"留记录（删掉的旧挑战不留），顺序跟 stars 走，最多 3 条
+  const awards: StarAward[] = [];
+  for (const id of mergedStars) {
+    const g = perStar.get(id);
+    if (g) awards.push({ ids: [id], grade: g });
+  }
+  if (awards.length > 0) rec.awards = awards;
   return { ...progress, [nodeId]: rec };
 }
 
@@ -212,10 +245,11 @@ export function earnedStarsOf(progress: ChapterProgress, nodeId: string, challen
 /**
  * 某节点每颗亮星各自是什么材质（2026-12-16）。
  *
- * 怎么算：同一次的挑战在 `awards` 里是一组（1 项 = 铜，2 项 = 银，3 项 = 金）；
- * 返回**每颗亮星**对应的材质（按 `stars` 的顺序取每颗星所在那组的材质）。
- * 老记录没有 `awards`：按 `stars` 里的挑战数兜底成一颗铜星（3 项也给一颗铜——
- * 当年是"三项各 1 颗星"，材质这个概念还没有，不追认成金）。
+ * 怎么算：`awards` 里每颗亮的星各一条 `{ ids: [id], grade }`；
+ * 每颗星的材质 = 包含它的所有记录里**最高的那个**（高级替换低级）。
+ * 返回按 `stars` 顺序每颗亮星的材质。
+ * 老记录没有 `awards`：**全部兜底成金星**（2026-12-16 用户定——不然老玩家
+ * 要为了拿金星把全部关卡重新打一遍）。只认 `stars` 里的亮星，有 3 颗就是 3 金星。
  */
 export function starGradesOf(
   progress: ChapterProgress,
@@ -227,11 +261,12 @@ export function starGradesOf(
   const stars = [...lit];
   if (stars.length === 0) return [];
   const awards = (rec?.awards ?? []).filter((a) => a.ids.some((id) => lit.has(id)));
-  if (awards.length === 0) return stars.map(() => 'bronze' as StarGrade);
+  /* 老记录（只有 stars、没有 awards）：按金星兜底 */
+  if (awards.length === 0) return stars.map(() => 'gold' as StarGrade);
   /*
-   * 每颗星取**所有包含它的记录里最高的材质**（2026-12-16：高级可替换低级）。
-   * 不能按"第一条包含它的记录"找：先拿铜、再一次性拿三金时，`awards` 里
-   * 铜那条在前、金那条在后，取第一条会把金盖回铜。
+   * 每颗星取**所有包含它的记录里最高的材质**（高级可替换低级）。
+   * 按颗存之后一条记录只含 1 个 id——但老版本按组存的多 id 记录也照样能读：
+   * 只要它的 ids 里有这颗星，就算这颗星吃到这个材质。
    */
   return stars.map((id) => {
     let best: StarGrade | null = null;
@@ -239,7 +274,9 @@ export function starGradesOf(
       if (!a.ids.includes(id)) continue;
       if (!best || STAR_GRADE_RANK[a.grade] > STAR_GRADE_RANK[best]) best = a.grade;
     }
-    return best ?? 'bronze';
+    /* 这面星在 awards 里找不到（比如作者新加挑战后老 stars 有它、awards 没有）：
+     * 按金星兜底，同老记录口径 */
+    return best ?? 'gold';
   });
 }
 

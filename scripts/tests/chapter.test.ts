@@ -1588,9 +1588,21 @@ export function run() {
     // 再打一次只达成 1 项 → 低级不会顶掉高级
     p = markCleared(p, 'main-1', { challenges: chs, earnedStars: ['a'] });
     assert.deepEqual(starGradesOf(p, 'main-1', chs), ['gold', 'gold', 'gold'], '再打 1 项不该把金星降回铜星');
-    // 老记录没有 awards：按现有 stars 兜底铜星（不追认成金）
+    // 老记录没有 awards：全部兜底**金星**（2026-12-16 用户定——不然老玩家得全重打）
     const legacy = { 'main-1': { cleared: true, at: 1, stars: ['a', 'b', 'c'] } };
-    assert.deepEqual(starGradesOf(legacy, 'main-1', chs), ['bronze', 'bronze', 'bronze'], '老记录兜底铜星');
+    assert.deepEqual(starGradesOf(legacy, 'main-1', chs), ['gold', 'gold', 'gold'], '老记录兜底金星');
+    // 老记录只有 1 颗星：那 1 颗也是金星
+    const legacy1 = { 'main-1': { cleared: true, at: 1, stars: ['a'] } };
+    assert.deepEqual(starGradesOf(legacy1, 'main-1', chs), ['gold'], '老记录 1 颗也兜底金星');
+    // awards 是"每颗亮的星一条"，最多 3 条——重打多少次都不会变长（本地存档不膨胀）
+    let cap = markCleared({}, 'main-1', { challenges: chs, earnedStars: ['a'] });
+    for (let k = 0; k < 20; k += 1) {
+      cap = markCleared(cap, 'main-1', { challenges: chs, earnedStars: ['a', 'b', 'c'] });
+    }
+    const awards = cap['main-1'].awards ?? [];
+    assert.ok(awards.length <= 3, `awards 最多 3 条（实际 ${awards.length}）`);
+    assert.ok(awards.every((a) => a.ids.length === 1), '每条 awards 只管一颗星（ids 单元素）');
+    assert.deepEqual(starGradesOf(cap, 'main-1', chs), ['gold', 'gold', 'gold'], '20 次重打全金后仍是三金星、不膨胀');
     // 重打普通模式（不勾挑战、earnedStars 空）不清材质
     const beforePlain = starGradesOf(p, 'main-1', chs);
     p = markCleared(p, 'main-1', { challenges: chs, earnedStars: [], turns: 30 });
