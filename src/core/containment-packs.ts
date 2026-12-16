@@ -23,7 +23,7 @@
 import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import type { Expansion, TurnStartCtx, UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 import type { MarkKindDef } from './marks.ts';
-import { addMark, marksOf } from './marks.ts';
+import { addMark, marksOf, removeMark } from './marks.ts';
 import type { AbilityDef } from './abilities.ts';
 import { registerStatus, type StatusDef } from './statuses.ts';
 import { boardIdOf, boardOf } from './board.ts';
@@ -207,23 +207,43 @@ function settleStatueDust(c: TurnStartCtx): void {
   const { state, player, api } = c;
   const dusts = marksOf(state).filter((m) => m.kind === STATUE_DUST_KIND);
   if (dusts.length === 0) return;
-  for (const mark of dusts) {
+  /*
+   * 2026-12-17 00:29：**一片粉末雨按批（batch）结算一次**，不是每格留痕各打一次
+   * ——P4 在 25 格上各铺了一条留痕，如果每条都打 150，范围内单位一轮就吃 25 次
+   * 150。同一批（原雕像死亡那次的 `custom['containment:batch']`）合在一起算。
+   *
+   * 没带 batch 的留痕（测试手插的、老存档）用 `owner:${owner}:${x},${y}` 当自己的批
+   * —— 每条自成一摊。
+   */
+  const groups = new Map<string, typeof dusts>();
+  for (const m of dusts) {
     // 只在自己方回合计（别的方回合：跳过这条，不动它）
-    if (mark.owner !== player) continue;
-    // 打前快照：活着的单位（id → {x,y,owner,hp}）——打完比对谁死了（给 P5）
+    if (m.owner !== player) continue;
+    const b = batchOf(m);
+    const arr = groups.get(b);
+    if (arr) arr.push(m);
+    else groups.set(b, [m]);
+  }
+  if (groups.size === 0) return;
+
+  for (const [batch, marks] of groups) {
+    // 这一批的范围掩码：被批里任意一条留痕罩住的格子（同一次死亡 —— 25 格菱形）
+    const covers = (x: number, y: number) => marks.some((m) => dustCovers(m, x, y));
+    // 这一批的「原点」= 原雕像死亡格（没有就取批里第一条的位置）
+    const origin = readOrigin(marks[0]!) ?? { x: marks[0]!.x, y: marks[0]!.y };
+    // 打前快照：活着的单位——打完比对谁死了（给 P5）
     const before = new Map<string, Unit>();
     for (const u of state.units) if (u.hp > 0) before.set(u.id, u);
-    // 罩得住的每个单位：不分敌我，各 150 物理伤（走护甲）
+    // 罩得住的每个单位：不分敌我，各 150 物理伤（走护甲）—— 一批只打一次
     for (const u of [...state.units]) {
       if (u.hp <= 0) continue;
-      if (!dustCovers(mark, u.x, u.y)) continue;
-      // 同一张图？留痕没有 board 字段（先按地球坐标）；以后做多图再补。这里先不管图。
+      if (!covers(u.x, u.y)) continue;
       api.hurtPhysical(state, u, STATUE_DUST_DAMAGE, {
         logText: `${utypeName(state, u.type)} 被雕像粉末侵蚀，损失 ${STATUE_DUST_DAMAGE} 点生命`,
       });
     }
-    // 计数：这条粉末已经过了一次「自己方回合」
-    mark.data = { ...(mark.data ?? {}), ticks: (mark.data?.ticks ?? 0) + 1 };
+    // 计数：这一批的每条留痕都过了一次「自己方回合」
+    for (const m of marks) m.data = { ...(m.data ?? {}), ticks: (m.data?.ticks ?? 0) + 1 };
 
     /*
      * P5：粉末雨打死的人 → 原地生成一只雕像（不受玩家控制）。
@@ -234,11 +254,10 @@ function settleStatueDust(c: TurnStartCtx): void {
      * 归属 = **死掉那个兵的主人**（作者 2026-12-16 定）；然后打上单位级
      * `custom['containment:uncontrolled'] = true`（不受玩家控制）。
      */
-    for (const [id, was] of before) {
+    for (const [id, _was] of before) {
       const now = state.units.find((u) => u.id === id);
-      if (!now) continue; // 已经不在场上（理论上不会）
+      if (!now) continue;
       if (now.hp > 0) continue; // 还活着
-      // 原地 spawn：先把它从场上摘掉（避免同格两个单位；sweepDead 本来也会删）
       const victim = now;
       state.units = state.units.filter((u) => u.id !== victim.id);
       api.spawn(state, victim.owner, STATUE, victim.x, victim.y, victim.board ?? undefined);
@@ -250,9 +269,78 @@ function settleStatueDust(c: TurnStartCtx): void {
         `${utypeName(state, victim.type)} 在粉末中倒下——原地化作一尊雕像（不受控制）。`,
         true,
       );
-      void was;
+    }
+
+    /*
+     * P6：3 个自己方回合后 → 雕像满血复活。
+     *
+     * 用户 00:29 定：**不是每个标记格都生成一个**——只在「被打碎的那只雕像死亡的那一格」
+     * （`custom['containment:origin']`）**原地生成一只**。其余留痕到期只删除、不生成。
+     * 那一格被占 → 找**最近的能站的格子**（按曼哈顿距离逐圈找）。
+     * 归属 = 原雕像的主人（`mark.owner`）。
+     */
+    if ((marks[0]!.data?.ticks ?? 0) >= STATUE_DUST_TURNS) {
+      const spot = nearestStandable(state, api, origin.x, origin.y, boardIdOfOfMark(state, marks[0]!));
+      if (spot) {
+        api.spawn(state, markOwnerOf(marks), STATUE, spot.x, spot.y);
+        const born = state.units[state.units.length - 1];
+        if (born) markUnitUncontrolled(born);
+        api.pushLog(state, markOwnerOf(marks), '雕像粉末重新聚合——一尊满血雕像复活了。', true);
+      }
+      // 整批到期：全部移除
+      for (const m of marks) removeMark(state, m.id);
+    }
+    void batch;
+  }
+}
+
+/** 一条留痕属于哪一批粉末雨（同一次雕像死亡铺的 25 格共用）。 */
+function batchOf(m: { id: string; owner: PlayerId; x: number; y: number; custom?: Record<string, unknown> }): string {
+  const b = m.custom?.['containment:batch'];
+  return typeof b === 'string' ? b : `solo:${m.owner}:${m.x},${m.y}:${m.id}`;
+}
+
+/** 一整批留痕的主人（同批同主人）。 */
+function markOwnerOf(marks: Array<{ owner: PlayerId }>): PlayerId {
+  return marks[0]!.owner;
+}
+
+/** 从某格开始按曼哈顿距离逐圈找「能站人」的格子（P6 复活落点）。 */
+function nearestStandable(
+  state: GameState,
+  api: TurnStartCtx['api'],
+  cx: number,
+  cy: number,
+  board: ReturnType<typeof boardIdOf>,
+): { x: number; y: number } | null {
+  const grid = boardOf(state, board);
+  for (let r = 0; r <= 13; r += 1) {
+    for (let dy = -r; dy <= r; dy += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+        if (!api.canStandAt(state, board, x, y, STATUE)) continue;
+        return { x, y };
+      }
     }
   }
+  return null;
+}
+
+/** 留痕上记的「原雕像死亡格」（P6 复活点）：`custom['containment:origin'] = { x, y }`。 */
+function readOrigin(mark: { custom?: Record<string, unknown> }): { x: number; y: number } | null {
+  const raw = mark.custom?.['containment:origin'];
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as { x?: unknown; y?: unknown };
+  if (typeof o.x !== 'number' || typeof o.y !== 'number') return null;
+  return { x: o.x, y: o.y };
+}
+
+/** 留痕的图：marks 目前没有 board 字段（先按地球）。 */
+function boardIdOfOfMark(_s: GameState, _mark: { owner: PlayerId }): ReturnType<typeof boardIdOf> {
+  return 'earth';
 }
 
 /** 给单位打上「不受控制」的单位级标记（P5：粉末雨炸出来的新雕像） */
@@ -283,6 +371,11 @@ function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s: GameS
   const grid = boardOf(s, board);
   const radius = STATUE_DUST_RADIUS;
   let placed = 0;
+  /*
+   * 同一批（同一次雕像死亡）的留痕共用一个 `batch` 标识 —— P6 复活时靠它认出
+   * 「这一批只复活**一只**雕像」，不会 25 格各长一只（2026-12-17）。
+   */
+  const batch = `${s.turn}:${victim.x},${victim.y}:${s.nextMarkSeq ?? 1}`;
   for (let dy = -radius; dy <= radius; dy += 1) {
     for (let dx = -radius; dx <= radius; dx += 1) {
       if (Math.abs(dx) + Math.abs(dy) > radius) continue; // 曼哈顿菱形
@@ -296,6 +389,7 @@ function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s: GameS
         y,
         charges: STATUE_DUST_TURNS,
         data: { radius, ticks: 0 },
+        custom: { 'containment:batch': batch, 'containment:origin': { x: victim.x, y: victim.y } },
       });
       placed += 1;
     }

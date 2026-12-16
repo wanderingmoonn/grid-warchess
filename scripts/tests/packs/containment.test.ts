@@ -223,6 +223,7 @@ export function run() {
   runP3();
   runP4();
   runP5();
+  runP6();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -234,6 +235,93 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP6() {
+  test('P6 3 个自己方回合后 → 在原雕像死亡的那一格复活一只满血雕像（不是每格都生）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    // 铺 25 格粉末（带 origin = (5,5) 原雕像死亡格），ticks 已到 2 → 再过 B 的 1 个回合就到期
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > 3) continue;
+      addMark(s, {
+        kind: 'statue-dust', owner: 'B', x: 5 + dx, y: 5 + dy, charges: 3,
+        data: { radius: 3, ticks: 2 },
+        custom: { 'containment:batch': 'b:t1', 'containment:origin': { x: 5, y: 5 } },
+      });
+    }
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始 → ticks 3 → 复活
+    assert.equal(r.ok, true);
+    const st = r.state;
+    const statues = st.units.filter((u) => u.type === 'statue');
+    assert.equal(statues.length, 1, '25 格粉末到期：只复活 1 只雕像（不是每格一只）');
+    assert.equal(statues[0]!.owner, 'B', '归属 = 原雕像主人（mark.owner）');
+    assert.equal(statues[0]!.x, 5, '在原雕像死亡格 x=5');
+    assert.equal(statues[0]!.y, 5, '在原雕像死亡格 y=5');
+    assert.equal(statues[0]!.hp, st.unitTypes['statue'].maxHp, '满血');
+    assert.equal(marksOf(st).filter((m) => m.kind === 'statue-dust').length, 0, '到期后留痕清空');
+  });
+
+  test('P6 复活格被占 → 找最近的能站格子（原格有人时不叠人）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > 3) continue;
+      addMark(s, {
+        kind: 'statue-dust', owner: 'B', x: 5 + dx, y: 5 + dy, charges: 3,
+        data: { radius: 3, ticks: 2 },
+        custom: { 'containment:batch': 'b:t2', 'containment:origin': { x: 5, y: 5 } },
+      });
+    }
+    // 中心 (5,5) 站着一只 B 自己的雕像（100 甲吃 150 → 掉 50，不会死，还占着格）
+    const occupant = place2(s, 'B', 'statue', 5, 5);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    const st = r.state;
+    const born = st.units.filter((u) => u.type === 'statue' && u.id !== occupant.id);
+    assert.equal(born.length, 1, '只复活 1 只');
+    const dist = Math.abs(born[0]!.x - 5) + Math.abs(born[0]!.y - 5);
+    assert.equal(dist, 1, '中心被占 → 落在最近的相邻格（曼哈顿 1）');
+    // 中心那只原居民还在（吃了 50 伤）
+    const occAfter = st.units.find((u) => u.id === occupant.id);
+    assert.ok(occAfter, '原占位的雕像还在（100甲→掉50，没死）');
+    assert.equal(occAfter!.hp, 50, '占位者吃了 150-100 甲 = 50 伤');
+  });
+
+  test('P6 没到 3 个自己方回合不复活（留痕还在）；别的方回合也不计', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > 3) continue;
+      addMark(s, {
+        kind: 'statue-dust', owner: 'B', x: 5 + dx, y: 5 + dy, charges: 3,
+        data: { radius: 3, ticks: 0 },
+        custom: { 'containment:batch': 'b:t3', 'containment:origin': { x: 5, y: 5 } },
+      });
+    }
+    // A 回合 → B 回合（ticks 1）→ A 回合（不计）→ B 回合（ticks 2）→ A：此时 2 次，不复活
+    s.current = 'A';
+    let st = applyAction(s, { type: 'END_TURN' }).state; // → B (ticks 1)
+    assert.equal(st.current, 'B');
+    assert.equal(st.units.filter((u) => u.type === 'statue').length, 0, '第 1 个自己方回合：不复活');
+    st = applyAction(st, { type: 'END_TURN' }).state; // → A（不计）
+    st = applyAction(st, { type: 'END_TURN' }).state; // → B（ticks 2）
+    assert.equal(st.current, 'B');
+    assert.equal(st.units.filter((u) => u.type === 'statue').length, 0, '第 2 个自己方回合：不复活');
+    assert.equal(marksOf(st).filter((m) => m.kind === 'statue-dust').length, 25, '还没到期，留痕都在');
+    st = applyAction(st, { type: 'END_TURN' }).state; // → A（不计）
+    st = applyAction(st, { type: 'END_TURN' }).state; // → B（ticks 3）
+    assert.equal(st.current, 'B');
+    assert.equal(st.units.filter((u) => u.type === 'statue').length, 1, '第 3 个自己方回合：复活');
+    assert.equal(marksOf(st).filter((m) => m.kind === 'statue-dust').length, 0, '到期后留痕清空');
+  });
+}
 
 export function runP5() {
   test('P5 粉末雨打死人 → 原地变成一只「不受控制」的雕像（新主人 = 死掉那个兵的主人；立刻激活）', () => {
