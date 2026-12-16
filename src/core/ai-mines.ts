@@ -1,18 +1,19 @@
-/** 仅两翼争夺使用。沿用双方视野内的单位，不查询迷雾背后的守军。 */
+/** 战役矿区走位。沿用双方视野内的单位，不查询迷雾背后的守军。 */
 import { canWorkMine, coversTile, mineOccupant } from './rules.ts';
-import { MINE_GOLD } from './campaign-mines.ts';
+import { mineGold } from './campaign-mines.ts';
 import type { GameState, Unit } from './types.ts';
 
 /** 给能直接进矿的走法加分。远处每矿只引导一名就近的战斗单位，避免全军挤向同一翼。 */
 export function mineMoveScore(s: GameState, u: Unit, x: number, y: number): number {
   if (!s.mineSites || !canWorkMine(s, u)) return 0;
   const moved = { ...u, x, y };
+  const reward = mineGold(s.config);
   let approach = 0, leave = 0;
   for (const site of s.mineSites) {
     const here = coversTile(s, u, site.x, site.y);
-    if (coversTile(s, moved, site.x, site.y)) return here ? 0 : MINE_GOLD * 4;
+    if (coversTile(s, moved, site.x, site.y)) return here ? 0 : reward * 4;
     if (here) {
-      leave = MINE_GOLD * 3;
+      leave = reward * 3;
       continue;
     }
     if (s.unitTypes[u.type]?.category !== 'combat' || mineOccupant(s, site)?.owner === u.owner) continue;

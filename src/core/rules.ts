@@ -18,7 +18,7 @@
  * （见 ability-hooks.ts 的说明）。以前这一层是一长串 `if (hasAbility(def,'xxx'))`，
  * 于是每加一个扩展兵种都要改这个文件，rules.ts 慢慢变成了一张兵种清单。
  */
-import { CITY_DIVERSION, MINE_GOLD, type MineSite } from './campaign-mines.ts';
+import { campaignEconomyGold, CITY_DIVERSION, mineGold, type MineSite } from './campaign-mines.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -1558,7 +1558,7 @@ export function rebuildActionFor(s: GameState, city: City): Extract<Action, { ty
 
 /** 重建按钮和结算共用此值。在清除 formerOwner 之前按本次破城归属计算。 */
 export function rebuiltCityHp(s: GameState, city: City, owner: PlayerId): number {
-  const fortified = s.config.fortifiedRebuild && city.formerOwner === owner &&
+  const fortified = (s.config.campaignV2 || s.config.fortifiedRebuild) && city.formerOwner === owner &&
     supportsFortifiedRebuild(s.config);
   return Math.max(1, Math.ceil(city.maxHp * (fortified ? CITY.fortifiedRebuildHpRatio : CITY.captureHpRatio)));
 }
@@ -4906,10 +4906,13 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyYield) yields = e.hooks.modifyYield({ state: s, unit: u, yields });
   }
-  // 在单位产量修正之后加入矿金，避免临水与农田加成放大矿区收益。移动预览也走此处。
-  if (s.config.mineContest && s.mineSites && canWorkMine(s, u)) {
+  // 先折算含临水和扩展修正的经济兵产金，最后单独加矿金。非金币资源保持原值。
+  if (s.config.campaignV2 && yields[GOLD]) {
+    yields = { ...yields, [GOLD]: campaignEconomyGold(s.config, def, yields[GOLD]) };
+  }
+  if (s.mineSites && canWorkMine(s, u)) {
     for (const site of s.mineSites) {
-      if (coversTile(s, u, site.x, site.y)) yields = { ...yields, [GOLD]: (yields[GOLD] ?? 0) + MINE_GOLD };
+      if (coversTile(s, u, site.x, site.y)) yields = { ...yields, [GOLD]: (yields[GOLD] ?? 0) + mineGold(s.config) };
     }
   }
   return cleanCost(yields);
@@ -4968,14 +4971,14 @@ export function mineOccupant(s: GameState, site: MineSite): Unit | undefined {
 }
 
 export function mineCount(s: GameState, p: PlayerId): number {
-  if (!s.config.mineContest || !s.mineSites) return 0;
+  if (!s.mineSites) return 0;
   return s.mineSites.filter(site => mineOccupant(s, site)?.owner === p).length;
 }
 
 /** 单城基础产金。无双的城只负责守备和休整，升级时代也不产金。 */
 export function cityIncomeOf(s: GameState, city: City): number {
   if (!isActiveCity(city) || isMusou(s) || s.config.noIncome) return 0;
-  const diverted = s.config.mineContest && s.mineSites?.length === 2 && boardIdOf(city) === EARTH;
+  const diverted = s.mineSites?.length && boardIdOf(city) === EARTH;
   return Math.max(0, eraDef(city.era).cityIncome - (diverted ? CITY_DIVERSION : 0));
 }
 
@@ -9443,7 +9446,7 @@ function doEndTurn(s: GameState): ActionResult {
 
   const label = Object.keys(income).length > 0 ? incomeLabel(income) : '没有收入';
   const mines = mineCount(s, nextPlayer);
-  const note = mines ? `（含 ${mines} 处矿区基础产金 ${mines * MINE_GOLD}）` : '';
+  const note = mines ? `（含 ${mines} 处矿区基础产金 ${mines * mineGold(s.config)}）` : '';
   pushLog(s, nextPlayer, `回合开始，获得 ${label}${note}`);
 
   for (const e of activeExpansions(s)) {

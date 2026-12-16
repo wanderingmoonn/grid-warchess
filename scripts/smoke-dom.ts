@@ -2844,22 +2844,28 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   assert.equal(doc.querySelector('[data-ailevel]'), null, '热座模式不该有难度选项');
 });
 
-check('标准战役默认经典，守城反攻可切换并在设置摘要标明', () => {
+check('标准战役只显示经典和战役2.0，切换保留种子并显示布矿目标', () => {
   assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
-  click('[data-rebuild-mode="fortified"]');
-  assert.equal(doc.querySelector('[data-rebuild-mode="fortified"]')?.getAttribute('aria-pressed'), 'true');
-  assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻/);
+  assert.equal(doc.querySelectorAll('[data-rebuild-mode]').length, 2);
   const seed = doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')!;
   seed.value = '121605';
   seed.dispatchEvent(new window.Event('input', { bubbles:true }));
-  click('[data-rebuild-mode="mines"]');
+  click('[data-rebuild-mode="v2"]');
   assert.equal(doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')?.value, '121605');
-  assert.equal(doc.querySelector('[data-rebuild-mode="mines"]')?.getAttribute('aria-pressed'), 'true');
-  assert.equal(doc.querySelector('[data-rebuild-mode="fortified"]')?.getAttribute('aria-pressed'), 'false');
-  assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /两翼争夺/);
-  assert.match(doc.querySelector('.start-advanced')!.textContent!, /金矿.*16 金/);
+  assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
+  assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
+  assert.match(doc.querySelector('.start-advanced')!.textContent!, /金矿.*30 金.*减半.*50%/);
+  const size = doc.querySelector<HTMLInputElement>('[data-field="size"]')!;
+  const before = size.value;
+  for (const [input, count] of [['12','2'], ['16','4'], ['20','6'], ['24','8']] as const) {
+    size.value = input;
+    size.dispatchEvent(new window.Event('input', { bubbles:true }));
+    assert.equal(doc.querySelector('[data-mine-target]')?.textContent, count);
+  }
+  size.value = before;
+  size.dispatchEvent(new window.Event('input', { bubbles:true }));
   click('[data-rebuild-mode="classic"]');
-  assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻|两翼争夺/);
+  assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
 });
 
 check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', () => {

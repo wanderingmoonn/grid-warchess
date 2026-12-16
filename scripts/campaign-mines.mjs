@@ -8,7 +8,12 @@ import { buildReplay } from '../src/core/replay-file.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { finishGame } from './lib/campaign-run.mjs';
 
-const [out, source, ...seeds] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const campaign = args.includes('--v2');
+const size = Number(args.find(a => a.startsWith('--size='))?.slice(7) ?? DEFAULT_CONFIG.size);
+const [out, source, ...seeds] = args.filter(a => a !== '--v2' && !a.startsWith('--size='));
+const experiment = campaign ? '战役2.0' : '两翼争夺';
+const variant = campaign ? {campaignV2:true} : {mineContest:true};
 if (!out || !source || !seeds.length) throw Error('指定输出目录、回放目录（传 - 可自动跑前 12 手）和地图种子列表');
 const dir = name => {
   const path = join(out, name);
@@ -29,7 +34,7 @@ function inspect(report, sites, enabled, seed, firstSide) {
   assert.equal(start.seed, seed);
   assert.equal(start.current, firstSide);
   assert.deepEqual(start.mineSites, enabled ? sites : undefined);
-  const last = [null,null], rec = {seed, firstSide, enabled, sites:sites.map(coord), first:null,
+  const last = sites.map(() => null), rec = {seed, firstSide, enabled, sites:sites.map(coord), first:null,
     entered:0, flips:0, attacks:0, incomeA:0, incomeB:0, history:[]};
   for (const [index, action] of session.actions.entries()) {
     const s = session.stateAt(index);
@@ -60,12 +65,12 @@ function inspect(report, sites, enabled, seed, firstSide) {
 for (const text of seeds) {
   const seed = Number(text);
   assert.ok(Number.isSafeInteger(seed) && seed > 0);
-  const sites = createMatch({...DEFAULT_CONFIG, mineContest:true}, seed).mineSites;
-  assert.equal(sites?.length,2);
+  const sites = createMatch({...DEFAULT_CONFIG, size, ...variant}, seed).mineSites;
+  assert.ok(sites && sites.length >= 2);
   let layout;
   for (const firstSide of ['A','B']) for (const enabled of [false,true]) {
-    const mode = enabled ? '两翼争夺' : '经典';
-    const config = {...DEFAULT_CONFIG, firstSide, mineContest:enabled};
+    const mode = enabled ? experiment : '经典';
+    const config = {...DEFAULT_CONFIG, size, firstSide, ...(enabled ? variant : {})};
     const id = seed+'-'+firstSide;
     const report = source === '-'
       ? finishGame(createMatch({...config, aiSeats:['A','B']}, seed), [], limit)
@@ -88,14 +93,14 @@ for (const text of seeds) {
     }
   }
 }
-const header = '地图种子,先手,规则,参照位置一,参照位置二,首次站上,走入次数,换方次数,附近主动攻击,A收矿次数,B收矿次数,第一笔因敌情改变的支出（自填）,最后觉得能翻盘的手数（自填）';
-const csv = games.map(r => [r.seed,r.firstSide,r.enabled?'两翼争夺':'经典',...r.sites,r.first,
+const header = '地图种子,先手,规则,地图大小,参照位置,首次站上,走入次数,换方次数,附近主动攻击,A收矿次数,B收矿次数,第一笔因敌情改变的支出（自填）,最后觉得能翻盘的手数（自填）';
+const csv = games.map(r => [r.seed,r.firstSide,r.enabled?experiment:'经典',size,r.sites.join('/'),r.first,
   r.entered,r.flips,r.attacks,r.enabled?r.incomeA:'',r.enabled?r.incomeB:'','',''].join(','));
 fs.writeFileSync(join(out,'逐局对照.csv'),'\uFEFF'+[header,...csv].join('\r\n')+'\r\n');
 fs.writeFileSync(join(out,'对照数据.json'),JSON.stringify(games));
 for (const enabled of [false,true]) {
   const rows = games.filter(r => r.enabled === enabled);
-  console.log(enabled?'两翼争夺':'经典', {games:rows.length, visits:rows.reduce((n,r)=>n+r.entered,0),
+  console.log(enabled?experiment:'经典', {games:rows.length, visits:rows.reduce((n,r)=>n+r.entered,0),
     attacks:rows.reduce((n,r)=>n+r.attacks,0), fights:rows.filter(r=>r.attacks).length,
     flips:rows.filter(r=>r.flips).length, bothPaid:rows.filter(r=>r.incomeA && r.incomeB).length});
 }

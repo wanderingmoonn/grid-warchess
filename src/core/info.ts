@@ -6,6 +6,7 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
+import { campaignEconomyGold } from './campaign-mines.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { abilityById, abilityNames } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
@@ -402,14 +403,16 @@ export function describeUnit(
     if (def.incomeByTerrain) {
       const parts = (Object.keys(def.incomeByTerrain) as Terrain[])
         .map((t) => {
-          const v = def.incomeByTerrain?.[t] ?? 0;
+          const v = campaignEconomyGold(s.config, def, def.incomeByTerrain?.[t] ?? 0);
           return `${TERRAIN_INFO[t].name} +${v}`;
         })
         .join(' · ');
       lines.push(`基础产出（金币，按所站地形）：${parts}`);
-      lines.push(`相邻水域额外 +${CONFIG.riverTradeBonus} 金`);
+      lines.push(s.config.campaignV2 && def.category === 'economy'
+        ? `战役2.0 · 上表为折算后产金。临水奖励先加 ${CONFIG.riverTradeBonus} 金，连同常规收入减半，矿金另计。`
+        : `相邻水域额外 +${CONFIG.riverTradeBonus} 金`);
     } else if (def.income) {
-      lines.push(`基础产出 ${def.income} 金（未计扩展加成）`);
+      lines.push(`基础产出 ${campaignEconomyGold(s.config, def, def.income)} 金（未计扩展加成）`);
     }
   }
 
@@ -510,7 +513,7 @@ export function describeTerrain(t: Terrain, s?: GameState): string[] {  const in
     return typeof v === 'number' && v > 0;
   });
   if (fit.length > 0) {
-    const names = fit.map((d) => `${d.name} +${d.incomeByTerrain?.[t] ?? 0}`).join('、');
+    const names = fit.map((d) => `${d.name} +${s ? campaignEconomyGold(s.config, d, d.incomeByTerrain?.[t] ?? 0) : d.incomeByTerrain?.[t] ?? 0}`).join('、');
     lines.push(`适合布置：${names}`);
   }
 
@@ -527,7 +530,7 @@ export function currentIncomeText(s: GameState, typeId: string): string {
     (a, b) => (table[b] ?? 0) - (table[a] ?? 0),
   )[0];
   if (!best) return '';
-  return `最佳地形：${TERRAIN_INFO[best].name}（+${table[best] ?? 0}）`;
+  return `最佳地形：${TERRAIN_INFO[best].name}（+${campaignEconomyGold(s.config, def, table[best] ?? 0)}）`;
 }
 
 /** 单位是不是"经济型"，UI 用来决定显不显示产出说明 */

@@ -26,7 +26,7 @@ function review(report) {
   requireData(c && report.actions?.length && !report.actionsDropped, '缺配置、缺动作或动作不完整');
   requireData(c.playerCount === 2 && c.size === 12 && c.startEra === 1 && c.citySize === defaults.citySize && c.facilityRules === defaults.facilityRules && !c.level && !c.fixedMap &&
     c.mapStyle === 'random' && c.mapSymmetry === 'fair' && !c.godMode && !c.commanderMode &&
-    !c.draftMode && !c.fortifiedRebuild && !c.mineContest && !c.noIncome && !report.initial && report.fog && !c.disabledUnits?.length &&
+    !c.draftMode && !c.campaignV2 && !c.fortifiedRebuild && !c.mineContest && !c.noIncome && !report.initial && report.fog && !c.disabledUnits?.length &&
     sameSet(c.expansionIds ?? [], defaults.expansionIds) &&
     sameSet(c.enabledUnits ?? [], defaults.enabledUnits), '非默认双人战役配置');
   const replay = buildReplay(report);

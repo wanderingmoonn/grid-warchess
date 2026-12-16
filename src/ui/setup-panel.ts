@@ -14,8 +14,8 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
-import { CITY_DIVERSION, MINE_GOLD, supportsMines } from '../core/campaign-mines.ts';
-import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit, supportsFortifiedRebuild } from '../core/config.ts';
+import { CITY_DIVERSION, MINE_GOLD, mineTarget, supportsMines } from '../core/campaign-mines.ts';
+import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
 import { buildListOf } from '../core/build-list.ts';
@@ -405,8 +405,7 @@ export function openSetupPanel(
       commanderMode: initial.commanderMode === true,
       godMode: initial.godMode === true,
       draftMode: initial.draftMode === true,
-      ...(initial.mineContest && supportsMines(initial) ? { mineContest: true } :
-        initial.fortifiedRebuild && supportsFortifiedRebuild(initial) ? { fortifiedRebuild: true } : {}),
+      ...(initial.campaignV2 && supportsMines(initial) ? { campaignV2: true } : {}),
       // 两档选卡时限：不传就是规则层那对默认值（禁用 25s / 选人 30s）
       draftBanMs: initial.draftBanMs,
       draftPickMs: initial.draftPickMs,
@@ -1123,11 +1122,9 @@ export function openSetupPanel(
        * 地图页（关卡自带地图）、关卡页（选中态）四处都要读它。
        */
       const levelOn = !!config.level;
-      const showRebuild = supportsFortifiedRebuild(config);
-      const showMines = supportsMines(config);
-      const mines = showMines && !!config.mineContest;
-      const fortified = showRebuild && !mines && !!config.fortifiedRebuild;
-      /* 关卡局是照着打的一局：沙盒/观战/选卡这些"玩另一局"的模式一律锁掉 */
+      const showCampaign = supportsMines(config);
+      const campaign = showCampaign && !!config.campaignV2;
+      // 关卡局不开放沙盒、观战和选卡。
       const roleLock = levelOn;
       const relChips = (id: string): string => {
         const out: string[] = [];
@@ -1419,21 +1416,18 @@ export function openSetupPanel(
             ${compact ? '' : sizeField}
 
             <details class="start-advanced"${advancedOpen ? ' open' : ''}>
-              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${mines ? ' · 两翼争夺' : fortified ? ' · 守城反攻' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
+              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${campaign ? ' · 战役2.0' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
               <div class="start-advanced-body">
             ${compact ? playerField + sizeField + firstField : ''}
-            ${showRebuild ? `<section class="field">
+            ${showCampaign ? `<section class="field">
               <div class="field-label">战役规则</div>
               <div class="chip-row" role="group" aria-label="战役规则">
-                <button class="chip ${fortified || mines ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!fortified && !mines}">经典</button>
-                <button class="chip ${fortified ? 'active' : ''}" data-rebuild-mode="fortified" aria-pressed="${fortified}">守城反攻</button>
-                ${showMines ? `<button class="chip ${mines ? 'active' : ''}" data-rebuild-mode="mines" aria-pressed="${mines}">两翼争夺</button>` : ''}
+                <button class="chip ${campaign ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!campaign}">经典</button>
+                <button class="chip ${campaign ? 'active' : ''}" data-rebuild-mode="v2" aria-pressed="${campaign}">战役2.0</button>
               </div>
-              <div class="field-hint">${mines
-                ? `中场两处金矿，地面部队每驻守一处，每回合 +${MINE_GOLD} 金。离开即停产。每城少收 ${CITY_DIVERSION} 金，重建仍为经典耐久。若地图无法放下两矿，沿用经典收入。`
-                : fortified
-                ? `城破前的原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久，其他人接管仍为 ${Math.round(CITY.captureHpRatio * 100)}%。费用不变。`
-                : `重建恢复 ${Math.round(CITY.captureHpRatio * 100)}% 耐久。选择守城反攻可提高原主重建时的耐久。`}</div>
+              <div class="field-hint">${campaign
+                ? `预计 <b data-mine-target>${mineTarget(config.fixedMap ? Math.min(config.fixedMap.w, config.fixedMap.h) : config.size)}</b> 处金矿，每处驻军每回合 +${MINE_GOLD} 金。地形受限时矿数会减少。每城少产 ${CITY_DIVERSION} 金，经济兵常规产金减半，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
+                : `沿用经典收入和重建耐久。选择战役2.0可争夺金矿、提高原主重建耐久。`}</div>
             </section>` : ''}
             <section class="field">
               <div class="field-label">
@@ -3332,11 +3326,9 @@ export function openSetupPanel(
       }
 
       const rebuildMode = target.closest<HTMLElement>('[data-rebuild-mode]')?.dataset.rebuildMode;
-      if (rebuildMode && supportsFortifiedRebuild(config)) {
-        delete config.mineContest;
-        delete config.fortifiedRebuild;
-        if (rebuildMode === 'fortified') config.fortifiedRebuild = true;
-        if (rebuildMode === 'mines' && supportsMines(config)) config.mineContest = true;
+      if (rebuildMode && supportsMines(config)) {
+        if (rebuildMode === 'v2') config.campaignV2 = true;
+        else delete config.campaignV2;
         paint();
         return;
       }
@@ -3672,6 +3664,8 @@ export function openSetupPanel(
      */
     const applySizeInput = (input: HTMLInputElement, commit: boolean): void => {
       config.size = clampBoardSize(input.value);
+      const count = mask.querySelector<HTMLElement>('[data-mine-target]');
+      if (count && !config.fixedMap) count.textContent = String(mineTarget(config.size));
       mask.querySelectorAll<HTMLElement>('[data-size]').forEach((el) => {
         el.classList.toggle('active', Number(el.dataset.size) === config.size);
       });
