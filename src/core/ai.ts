@@ -97,6 +97,8 @@ import { cityWorksRecruitBonus } from './city-works.ts';
 import { royalComboBonus } from './fantasy/ai.ts';
 import { canUseType, eraWindowOk } from './draft.ts';
 import { isArmed, orderDirectiveOf } from './rules.ts';
+import { mineMoveScore } from './ai-mines.ts';
+import { campaignEconomyGold } from './campaign-mines.ts';
 import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
@@ -891,7 +893,7 @@ function incomeAt(s: GameState, def: UnitTypeDef, x: number, y: number): number 
     });
     if (nearWater) income += CONFIG.riverTradeBonus;
   }
-  return income;
+  return campaignEconomyGold(s.config, def, income);
 }
 
 function resourceValue(s: GameState, owner: PlayerId, resources: Record<string,number | undefined>): number {
@@ -2335,10 +2337,11 @@ function scoreMove(
   all: Fields,
   traits: AiTraits,
 ): number {
-  const base = scoreMoveInner(s, unit, x, y, all, traits);
+  let base = scoreMoveInner(s, unit, x, y, all, traits);
   if (base <= -900) return base; // 已经判死（进不去/必被拒绝），不用再算钱
   const def = utype(s, unit.type);
   if (def.category === 'building') return base; // 建筑不动，这条是给走子用的
+  if (s.mineSites) base += mineMoveScore(s, unit, x, y);
   if (all.commit) return base;
   const toll = all.tactical.entryToll(unit, x, y);
   return toll > 0 ? base - Math.min(8, toll * 0.6) : base;
@@ -5586,7 +5589,7 @@ function recruitCandidate(
       // 回本 ≤8 回合的经济单位不冻结：它是"以后每回合多几金"，停了等于
       // 把攒钱速度砍掉一半。工匠（现在一个都没有时）同理，第一座磨坊/粮仓
       // 的边际收益比任何一个兵都高。
-      const ecoInc = maxIncome(d);
+      const ecoInc = campaignEconomyGold(s.config, d, maxIncome(d));
       const payback = ecoInc > 0 ? price / ecoInc : 99;
       const fastEco =
         (d.category === 'economy' && earners < Math.min(targetEarners,payback<=4 ? 6 : 4) && payback <= 8) ||
@@ -5794,7 +5797,7 @@ function recruitCandidate(
       if (!plan.urgent) score -= 14 * w.boom;
     }
     if (d.category === 'economy') {
-      const inc = maxIncome(d);
+      const inc = campaignEconomyGold(s.config, d, maxIncome(d));
       const payback = inc > 0 ? price / inc : 99;
       score += earners < targetEarners ? 34 - Math.min(18, payback * 1.5) : -14;
       // 弃城期：经济单位就是这一档的本钱，宁可晚一个兵也要先把水龙头拧大
