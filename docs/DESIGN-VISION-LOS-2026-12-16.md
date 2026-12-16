@@ -109,8 +109,8 @@ blocksVision?: boolean;
 |---|---|---|---|
 | ✅ 1 | 超覆盖直线 | 写 `visionLineCells(x0,y0,x1,y1)`（`src/core/sight.ts`），只返回经过的格 | 单元测试：水平/竖直/45° 对角/两格夹角不穿格（`scripts/tests/vision-los.test.ts`，6 项绿） |
 | ✅ 2 | 地形按高度遮挡 | 视线判定接进 `visibleTilesOn` / `inNaturalVision` / `tileVisibleTo`（`src/core/sight.ts` 的 `terrainBlocksSight` / `visionSourceSees`） | 测试：平地不挡 / 丘陵挡后面但丘陵本身可见 / 高地看低处不挡 / 空中不挡 / 城格不挡 / 单格与整表同口径（7 项） |
-| ⬜ 3 | 单位 `blocksVision` | `UnitTypeDef` 加字段；为真的单位挡一切（含空中单位看这个字段） | 测试：加了这个字段的单位挡住视线，没加的不挡 |
-| ⬜ 4 | 空中观察者不遮挡 | 空中单位看东西不受遮挡 | 测试：空中单位在墙后面仍看得见 |
+| ✅ 3 | 单位 `blocksVision` | `UnitTypeDef.blocksVision?`（默认不挡）；为真的单位挡一切的高度（地平挡平地），但**高处看低处 / 空中看仍不遮挡**（用户 22:39 口径：按它脚下那格+1 当高度比）；本体 5 个炮塔类建筑（箭塔/石堡/炮台/要塞/碉堡）打开 | 测试：带字段的挡、没写的不挡、5 塔挡/磨坊军营不挡、丘陵上看塔不挡、空中看塔不挡、空中带字段地面看仍挡（6 项） |
+| ✅ 4 | 空中观察者不遮挡 | 空中单位看东西不受遮挡（`visionSourceSees` 的 `airborne` 提前返回） | 测试：空中单位越过丘陵仍看得见 / 越过塔仍看得见 |
 | ⬜ 5 | 城格不变 | 城格永远可见、且不挡 | 测试：隔着山看城仍可见 |
 | ⬜ 6 | 回归 | `test:rules`、`test:ui`、AI 读数 | 全绿；记录哪些既有用例（潜行、塔）因遮挡变化而调整 |
 | ⬜ 7 | 收容物用上 | 雕像的「被注视」接 `canSeeTile` / `unitInSightOf` | 雕像 AI 能判断"有没有人看着我" |

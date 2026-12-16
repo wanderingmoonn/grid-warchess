@@ -144,6 +144,67 @@ export function run() {
     assert.equal(canSeeTile(s, 'A', 5, 3, EARTH), false);
     assert.equal(tileVisibleTo(s, 'A', 5, 3, EARTH), false);
   });
+
+  console.log('\n视野遮挡 · 单位挡视线（blocksVision）');
+
+  test('带 blocksVision 的单位：它自己看得见，它后面看不见（平地）', () => {
+    const s = flatScene();
+    place2(s, 'B', 'scout', 5, 4); // 敌人的兵挡路
+    s.unitTypes['scout'].blocksVision = true;
+    place2(s, 'A', 'archer', 5, 5);
+    assert.equal(visible(s, 5, 4), true, '挡路的那个兵本身看得见');
+    assert.equal(visible(s, 5, 3), false, '它后面的格子看不见');
+    assert.equal(visible(s, 5, 6), true, '别的地方不受影响');
+  });
+
+  test('没写 blocksVision 的单位不挡视线', () => {
+    const s = flatScene();
+    place2(s, 'B', 'scout', 5, 4);
+    place2(s, 'A', 'archer', 5, 5);
+    assert.equal(visible(s, 5, 3), true);
+    assert.equal(visible(s, 5, 4), true);
+  });
+
+  test('本体 5 个炮塔类建筑挡视线：换成磨坊/军营就不挡', () => {
+    for (const type of ['tower', 'keep', 'battery', 'fortress', 'bunker']) {
+      const s = flatScene();
+      place2(s, 'B', type, 5, 4); // 塔离观察者 1 格
+      place2(s, 'A', 'scout', 5, 5);
+      assert.equal(visible(s, 5, 4), true, `${type} 本身看得见`);
+      assert.equal(visible(s, 5, 3), false, `${type} 后面的格子该被挡`);
+    }
+    for (const type of ['mill', 'camp']) {
+      const s = flatScene();
+      place2(s, 'B', type, 5, 4);
+      place2(s, 'A', 'scout', 5, 5);
+      assert.equal(visible(s, 5, 3), true, `${type} 不挡视线`);
+    }
+  });
+
+  test('挡视线的单位也挡不了"高处看低处"：站丘陵上看，塔后面照样看得见', () => {
+    const s = flatScene();
+    place2(s, 'B', 'tower', 5, 4);
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 5).terrain = 'hill'; // 观察者在丘陵上（1），塔在平地（0）
+    assert.equal(visible(s, 5, 3), true);
+  });
+
+  test('挡视线的单位也挡不了"空中看"：空中弓手看塔后面照样看得见', () => {
+    const s = flatScene();
+    place2(s, 'B', 'tower', 5, 4);
+    const flyer = place2(s, 'A', 'archer', 5, 5);
+    flyer.layer = 'air';
+    assert.equal(visible(s, 5, 3), true);
+  });
+
+  test('空中单位带 blocksVision：地面观察者仍会被它挡（它挡的是"不高的眼睛"）', () => {
+    const s = flatScene();
+    const flyer = place2(s, 'B', 'scout', 5, 4);
+    flyer.layer = 'air';
+    s.unitTypes['scout'].blocksVision = true;
+    place2(s, 'A', 'archer', 5, 5);
+    assert.equal(visible(s, 5, 3), false);
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

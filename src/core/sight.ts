@@ -28,7 +28,8 @@
  * 返回的格子**按从起点到终点的顺序**，首尾都包含。
  */
 
-import { boardOf } from './board.ts';
+import { boardIdOf, boardOf } from './board.ts';
+import { coversTile } from './query.ts';
 import { surfaceTerrain } from './bridges.ts';
 import { terrainHeightOf } from './terrain-defs.ts';
 import type { BoardId, GameState, Unit } from './types.ts';
@@ -118,21 +119,26 @@ export function visionLineCells(x0: number, y0: number, x1: number, y1: number):
 }
 
 /* ══════════════════════════════════════════════════════════════════
- * 视线遮挡判定（2026-12-16，第 2 步）
+ * 视线遮挡判定（2026-12-16，第 2~3 步）
  *
  * ── 规则（用户 2026-12-16 定）───────────────────────────────────────
  *
  *   · 地形按**高度**挡：`terrainHeightOf(tile.terrain)`；
+ *   · 单位看它的 `blocksVision` 字段：为真就挡（挡一切的高度，地面/空中都算），
+ *     但**从高处看低处、空中看永远不被遮挡**——所以按"脚下高度 + 1"来比（比
+ *     观察者高就挡、不高于观察者不挡）；看它本身不受影响，挡的是它**后面**的格子；
  *   · 观察者是**空中单位** → 不被遮挡（直接看得见）；
  *   · 观察者**所在格高度** ≥ 线上每一格的高度 → 不被遮挡（"从高处看低处"）；
- *   · 线上的格子里只要有一格**比观察者所在格高**，视线就被挡住；
+ *   · 线上的格子里只要有一格**比观察者所在格高**（或被单位挡），视线就被挡住；
  *   · 城格不参与（永远可见，也不挡）；
- *   · 观察者自己和目标格本身不算挡路的格子；
+ *   · 观察者自己和目标格本身不算挡路的格子（它们**本身**都看得见）；
  *   · 挡路的那一格本身看得见（它 ≤ 阈值）——它**后面**的才看不见。
  *
- * ── 为什么读不着"单位是否遮挡"──────────────────────────────────────
+ * ── 为什么本文件不判断"是不是空中单位"────────────────────────────
  *
- * 单位遮挡（`blocksVision` 字段）是下一步（第 3 步）；这里先做地形高度。
+ * 判断空中的函数在 `height-terrain.ts`，而那个文件会把 `height-mapgen`
+ * 拖进来；本文件被 `query.ts`（很底层）引用，一 import 就会绕出模块循环
+ * （2026-12-16 踩过：`DIRS` 未初始化）。所以"是否空中"由调用方算好当参数传。
  * ======================================================================== */
 
 /** 一个视野来源：哪张图、哪一格、半径、站着的是谁（`unit` 只有单位来源才有） */
@@ -145,9 +151,34 @@ export interface VisionSourceInfo {
 }
 
 /**
- * 同一张图上，观察者 (ox, oy) 到目标 (tx, ty) 的视线有没有被**地形高度**挡住。
+ * 这一格上有没有"挡视线"的单位（`blocksVision: true`）。按图找，只看活着的。
+ * 城格不参与（`cityId` 非空直接跳过——城永远可见、不挡）。
+ */
+function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number): boolean {
+  const g = boardOf(s, board);
+  const tile = g.tiles[y * g.w + x];
+  if (tile?.cityId) return false;
+  for (const u of s.units) {
+    if (u.hp <= 0) continue;
+    if (boardIdOf(u) !== board) continue;
+    if (!coversTile(s, u, x, y)) continue;
+    if (s.unitTypes[u.type]?.blocksVision === true) return true;
+  }
+  return false;
+}
+
+/**
+ * 同一张图上，观察者 (ox, oy) 到目标 (tx, ty) 的视线有没有被挡住。
+ *
+ * 两个来源：
+ *   · **地形**按高度挡：这一格比观察者所在格**高**就挡（`h > oh`）；
+ *   · **带 `blocksVision` 的单位**：从它到它身后的格子都挡。但"高处看低处、
+ *     空中看"永远不被遮挡（用户 2026-12-16 补的口径）——所以它在**高度**上
+ *     按"脚下那格 + 1"算：比观察者高就挡（平地挡平地、挡低处），观察者站得
+ *     比它高（或空中，由调用方判）就不挡。
  *
  * 观察者脚下那一格和目标格本身不算挡路。城格跳过（永远可见，不参与遮挡）。
+ * 挡路的单位自己那格还是要能看得见——循环只走 `1 .. line.length-2`。
  */
 export function terrainBlocksSight(
   s: GameState,
@@ -166,7 +197,8 @@ export function terrainBlocksSight(
     const tile = g.tiles[y * g.w + x];
     if (!tile) continue;
     if (tile.cityId) continue;
-    const h = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
+    const terrainH = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
+    const h = unitBlocksAt(s, board, x, y) ? terrainH + 1 : terrainH;
     if (h > oh) return true;
   }
   return false;
