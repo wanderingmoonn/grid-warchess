@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from './support.ts';
 import { visionLineCells } from '../../src/core/sight.ts';
 import { boardOf, EARTH, idxOn } from '../../src/core/board.ts';
-import { visibleTilesOn, canSeeTile, tileVisibleTo, refreshMemory } from '../../src/core/rules.ts';
+import { visibleTilesOn, canSeeTile, tileVisibleTo, refreshMemory, applyAction, attackableTargets } from '../../src/core/rules.ts';
 
 const fmt = (cells) => cells.map((c) => `${c.x},${c.y}`).join(' ');
 
@@ -204,6 +204,46 @@ export function run() {
     s.unitTypes['scout'].blocksVision = true;
     place2(s, 'A', 'archer', 5, 5);
     assert.equal(visible(s, 5, 3), false);
+  });
+
+  console.log('\n视野遮挡 · 规则一致（第 6 步：看得见才打得到）');
+
+  test('隔着塔：弓手看不到塔后面的兵，也选不中它当攻击目标；塔本身选得中', () => {
+    const s = flatScene();
+    const tower = place2(s, 'B', 'tower', 5, 4);
+    const archer = place2(s, 'A', 'archer', 5, 5);
+    const foe = place2(s, 'B', 'militia', 5, 3);
+    s.current = 'A';
+    const targets = attackableTargets(s, archer).map((u) => u.id);
+    assert.equal(targets.includes(foe.id), false, '塔后面的兵看不见，选不中');
+    assert.equal(targets.includes(tower.id), true, '塔自己看得见、打得着');
+  });
+
+  test('隔着丘陵：后面的兵也选不中当攻击目标', () => {
+    const s = flatScene();
+    at(s, 5, 4).terrain = 'hill';
+    const archer = place2(s, 'A', 'archer', 5, 5);
+    const foe = place2(s, 'B', 'militia', 5, 3);
+    s.current = 'A';
+    assert.equal(attackableTargets(s, archer).map((u) => u.id).includes(foe.id), false);
+  });
+
+  test('真的造一座塔（BUILD 流程）：敌方造的塔立刻开始挡视线', () => {
+    /*
+     * 注意：塔自己（owner）也是视野来源，自己看自己不挡——所以要验"塔挡视线"，
+     * 得是**敌方**的塔挡**我方**的视线。这里让 B 方的工兵造塔，A 方弓手看。
+     */
+    const s = flatScene();
+    const bEng = place2(s, 'B', 'engineer', 5, 6);
+    const aArcher = place2(s, 'A', 'archer', 5, 5);
+    s.current = 'B';
+    const r = applyAction(s, { type: 'BUILD', unitId: bEng.id, unitType: 'tower', x: 5, y: 4 });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const st = r.state; // applyAction 返回新状态，不原地改 s
+    assert.equal(st.units.some((u) => u.type === 'tower' && u.owner === 'B'), true, '塔造出来了');
+    st.current = 'A';
+    assert.equal(canSeeTile(st, 'A', 5, 3, EARTH), false, '敌方塔后面的格子被挡住');
+    assert.equal(canSeeTile(st, 'A', 5, 4, EARTH), true, '塔自己看得见');
   });
 }
 
