@@ -1434,6 +1434,8 @@ export interface MatchConfig {
   facilityRules?: 'legacy' | 'neutral';
   /** 标准战役可选规则。城破前的所属方重建时获得更高的初始耐久。 */
   fortifiedRebuild?: boolean;
+  /** 标准双人战役的两翼矿区，与守城反攻互斥。 */
+  mineContest?: boolean;
   /** 按种子重建开局时使用的地图生成规则版本。 */
   mapGenerationVersion?: 1 | 2;
   /** 棋盘边长（正方形） */
@@ -2841,6 +2843,8 @@ export interface GameState {
    * 只有肉鸽会填，普通对局恒为 undefined。
    */
   chests?: Chest[];
+  /** 仅有两处可用矿区时写入。归属由当前驻军决定。 */
+  mineSites?: import('./campaign-mines.ts').MineSite[];
   /**
    * 谁能开箱、谁能捡地上的东西。**只有这一个席位**。
    *

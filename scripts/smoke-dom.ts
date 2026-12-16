@@ -2849,8 +2849,17 @@ check('标准战役默认经典，守城反攻可切换并在设置摘要标明'
   click('[data-rebuild-mode="fortified"]');
   assert.equal(doc.querySelector('[data-rebuild-mode="fortified"]')?.getAttribute('aria-pressed'), 'true');
   assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻/);
+  const seed = doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')!;
+  seed.value = '121605';
+  seed.dispatchEvent(new window.Event('input', { bubbles:true }));
+  click('[data-rebuild-mode="mines"]');
+  assert.equal(doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')?.value, '121605');
+  assert.equal(doc.querySelector('[data-rebuild-mode="mines"]')?.getAttribute('aria-pressed'), 'true');
+  assert.equal(doc.querySelector('[data-rebuild-mode="fortified"]')?.getAttribute('aria-pressed'), 'false');
+  assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /两翼争夺/);
+  assert.match(doc.querySelector('.start-advanced')!.textContent!, /金矿.*16 金/);
   click('[data-rebuild-mode="classic"]');
-  assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻/);
+  assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻|两翼争夺/);
 });
 
 check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', () => {

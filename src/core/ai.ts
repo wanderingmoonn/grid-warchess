@@ -95,6 +95,7 @@ import { cityWorksRecruitBonus } from './city-works.ts';
 import { royalComboBonus } from './fantasy/ai.ts';
 import { canUseType, eraWindowOk } from './draft.ts';
 import { isArmed, orderDirectiveOf } from './rules.ts';
+import { mineMoveScore } from './ai-mines.ts';
 import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
@@ -2333,10 +2334,11 @@ function scoreMove(
   all: Fields,
   traits: AiTraits,
 ): number {
-  const base = scoreMoveInner(s, unit, x, y, all, traits);
+  let base = scoreMoveInner(s, unit, x, y, all, traits);
   if (base <= -900) return base; // 已经判死（进不去/必被拒绝），不用再算钱
   const def = utype(s, unit.type);
   if (def.category === 'building') return base; // 建筑不动，这条是给走子用的
+  if (s.config.mineContest) base += mineMoveScore(s, unit, x, y);
   if (all.commit) return base;
   const toll = all.tactical.entryToll(unit, x, y);
   return toll > 0 ? base - Math.min(8, toll * 0.6) : base;

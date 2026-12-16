@@ -3,6 +3,7 @@ import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padG
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
+import { MINE_GOLD } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
@@ -111,6 +112,8 @@ import {
   recruitSpawnCells,
   rebuildCost,
   rebuiltCityHp,
+  mineCount,
+  mineOccupant,
   rebuildProblem,
   cityDefenseAfterUpgrade,
   cityIncomeOf,
@@ -712,6 +715,7 @@ export function battleStatusShell(): string {
     <div class="battle-status-stat">${uiIcon('gold', 'stat-ico stat-ico-gold')}<span>金币</span><b data-ref="battle-gold"></b></div>
     <div class="battle-status-extra" data-ref="battle-extra" hidden></div>
     <div class="battle-status-stat" data-ref="battle-income-stat">${uiIcon('income', 'stat-ico stat-ico-income')}<span>每回合</span><b data-ref="battle-income"></b></div>
+    <span class="battle-mine-count" data-ref="battle-mines" hidden></span>
   </div>
   <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
 }
@@ -742,6 +746,14 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   const incomeStat = root.querySelector<HTMLElement>('[data-ref="battle-income-stat"]')!;
   const gold = String(s.players[me].gold);
   const note = incomeNoteOf(s, income);
+  const mines = root.querySelector<HTMLElement>('[data-ref="battle-mines"]')!;
+  root.classList.toggle('has-campaign-mines', !!s.mineSites);
+  mines.hidden = !s.mineSites;
+  if (s.mineSites) {
+    const count = mineCount(s, me);
+    mines.textContent = `矿 ${count}/2`;
+    mines.title = `已驻守 ${count} 处金矿，每回合基础矿金 ${count * MINE_GOLD}，已计入收入`;
+  }
   const displayedIncome = note ? income : `+${income}`;
   if (goldEl.textContent !== gold) goldEl.textContent = gold;
   if (incomeEl.textContent !== displayedIncome) incomeEl.textContent = displayedIncome;
@@ -937,7 +949,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       </div>
       ${sideIncome !== null ? `<div class="battle-resources" aria-label="本方资源概览">
         <div><span>可用金币</span><strong>${s.players[me].gold}</strong></div>
-        <div${noIncomeNote ? ` title="${noIncomeNote}"` : ''}><span>每回合收入</span><b>${escapeHtml(sideIncome)}</b></div>
+        <div${noIncomeNote ? ` title="${noIncomeNote}"` : ''}><span>每回合收入${s.mineSites ? ` · 矿 ${mineCount(s, me)}/2` : ''}</span><b>${escapeHtml(sideIncome)}</b></div>
         <div><span>控制城市</span><b>${citiesOf(s, me).length}<small> 座</small></b></div>
       </div>` : ''}
       ${!spectator ? (() => {
@@ -1526,6 +1538,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
   if (selectedTile) {
     const grid = boardOf(s, board);
+    const mineInfo = board === EARTH && s.mineSites?.some(m => m.x === selectedTile.x && m.y === selectedTile.y)
+      ? `<div class="hint"><b>金矿 · 每回合 +${MINE_GOLD} 金</b>　地面部队驻守至己方回合开始时收取，离开即停产。</div>` : '';
     const ti = selectedTile.y * grid.w + selectedTile.x;
     const tile = grid.tiles[ti];
     if (tile) {
@@ -1559,7 +1573,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             <div class="unit-sub">坐标 ${coord}</div>
           </div>
         </div>
-        <div class="unit-notes"><div>· 未在视野内，地形未知。</div></div>
+        ${mineInfo}<div class="unit-notes"><div>· 未在视野内，地形未知。</div></div>
       `;
       }
 
@@ -1651,6 +1665,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                 .join('')}</div>`
             : ''
         }
+        ${mineInfo}
         ${seen ? extPanelHtml(s, selectedTile.x, selectedTile.y, undefined, me, board) : ''}
         <div class="unit-notes">${lines.map((l) => `<div>· ${l}</div>`).join('')}</div>
       `;
@@ -2081,6 +2096,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             : ''
         }
       </div>
+      ${s.mineSites?.some(site => mineOccupant(s, site)?.id === selectedUnit.id)
+        ? `<div class="hint"><b>驻守金矿 · 每回合 +${MINE_GOLD} 金</b>　离开即停产。</div>` : ''}
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
 
       ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}

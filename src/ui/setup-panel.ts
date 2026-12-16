@@ -14,6 +14,7 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
+import { CITY_DIVERSION, MINE_GOLD, supportsMines } from '../core/campaign-mines.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit, supportsFortifiedRebuild } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
@@ -404,7 +405,8 @@ export function openSetupPanel(
       commanderMode: initial.commanderMode === true,
       godMode: initial.godMode === true,
       draftMode: initial.draftMode === true,
-      ...(initial.fortifiedRebuild && supportsFortifiedRebuild(initial) ? { fortifiedRebuild: true } : {}),
+      ...(initial.mineContest && supportsMines(initial) ? { mineContest: true } :
+        initial.fortifiedRebuild && supportsFortifiedRebuild(initial) ? { fortifiedRebuild: true } : {}),
       // 两档选卡时限：不传就是规则层那对默认值（禁用 25s / 选人 30s）
       draftBanMs: initial.draftBanMs,
       draftPickMs: initial.draftPickMs,
@@ -1122,7 +1124,9 @@ export function openSetupPanel(
        */
       const levelOn = !!config.level;
       const showRebuild = supportsFortifiedRebuild(config);
-      const fortified = showRebuild && !!config.fortifiedRebuild;
+      const showMines = supportsMines(config);
+      const mines = showMines && !!config.mineContest;
+      const fortified = showRebuild && !mines && !!config.fortifiedRebuild;
       /* 关卡局是照着打的一局：沙盒/观战/选卡这些"玩另一局"的模式一律锁掉 */
       const roleLock = levelOn;
       const relChips = (id: string): string => {
@@ -1415,16 +1419,19 @@ export function openSetupPanel(
             ${compact ? '' : sizeField}
 
             <details class="start-advanced"${advancedOpen ? ' open' : ''}>
-              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${fortified ? ' · 守城反攻' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
+              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${mines ? ' · 两翼争夺' : fortified ? ' · 守城反攻' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
               <div class="start-advanced-body">
             ${compact ? playerField + sizeField + firstField : ''}
             ${showRebuild ? `<section class="field">
               <div class="field-label">战役规则</div>
               <div class="chip-row" role="group" aria-label="战役规则">
-                <button class="chip ${fortified ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!fortified}">经典</button>
+                <button class="chip ${fortified || mines ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!fortified && !mines}">经典</button>
                 <button class="chip ${fortified ? 'active' : ''}" data-rebuild-mode="fortified" aria-pressed="${fortified}">守城反攻</button>
+                ${showMines ? `<button class="chip ${mines ? 'active' : ''}" data-rebuild-mode="mines" aria-pressed="${mines}">两翼争夺</button>` : ''}
               </div>
-              <div class="field-hint">${fortified
+              <div class="field-hint">${mines
+                ? `中场两处金矿，地面部队每驻守一处，每回合 +${MINE_GOLD} 金。离开即停产。每城少收 ${CITY_DIVERSION} 金，重建仍为经典耐久。若地图无法放下两矿，沿用经典收入。`
+                : fortified
                 ? `城破前的原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久，其他人接管仍为 ${Math.round(CITY.captureHpRatio * 100)}%。费用不变。`
                 : `重建恢复 ${Math.round(CITY.captureHpRatio * 100)}% 耐久。选择守城反攻可提高原主重建时的耐久。`}</div>
             </section>` : ''}
@@ -1537,10 +1544,11 @@ export function openSetupPanel(
             <section class="field">
               <div class="field-label">地图种子</div>
               <div class="seed-row">
-                <code>${currentSeed}</code>
+                ${levelOn || config.fixedMap ? `<code>${currentSeed}</code>` :
+                  `<input class="text-input" aria-label="地图种子" data-field="battle-seed" type="text" inputmode="numeric" maxlength="10" value="${currentSeed}" />`}
                 <button class="btn btn-sm" data-act="reroll">换一张地图</button>
               </div>
-              <div class="field-hint">相同种子生成相同地图。</div>
+              <div class="field-hint">${config.fixedMap ? '固定地图不使用种子。' : levelOn ? '相同种子生成相同地图。' : '输入相同种子，保持地图设置一致，即可同图换先手或对照战役规则。'}</div>
             </section>
             <section class="field">
               <div class="field-label">数据收集 <span class="field-hint">记住本机选择</span></div>
@@ -3325,8 +3333,10 @@ export function openSetupPanel(
 
       const rebuildMode = target.closest<HTMLElement>('[data-rebuild-mode]')?.dataset.rebuildMode;
       if (rebuildMode && supportsFortifiedRebuild(config)) {
+        delete config.mineContest;
+        delete config.fortifiedRebuild;
         if (rebuildMode === 'fortified') config.fortifiedRebuild = true;
-        else delete config.fortifiedRebuild;
+        if (rebuildMode === 'mines' && supportsMines(config)) config.mineContest = true;
         paint();
         return;
       }
@@ -3473,6 +3483,15 @@ export function openSetupPanel(
       const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'musou-guide') { openModeGuide('musou'); return; }
       if (act === 'cancel') close(null);
+      if (act === 'start' && !config.level && !config.fixedMap) {
+        const field = mask.querySelector<HTMLInputElement>('[data-field="battle-seed"]');
+        if (field && !field.checkValidity()) {
+          const advanced = field.closest('details');
+          if (advanced) advanced.open = true;
+          field.reportValidity();
+          return;
+        }
+      }
       // 面板打开期间，另一页也可能重置本章。过期的简报不能继续开局。
       if ((act === 'confirm-level' || act === 'start') && config.level &&
           !checkSelection(clearedSet(readProgress(localStorage)))) {
@@ -3662,6 +3681,12 @@ export function openSetupPanel(
     mask.addEventListener('input', (e) => {
       const input = e.target as HTMLInputElement;
       if (input.dataset.field === 'size') applySizeInput(input, false);
+      if (input.dataset.field === 'battle-seed') {
+        const value = input.value.trim();
+        const valid = /^\d{1,10}$/.test(value) && Number(value) > 0 && Number(value) <= 4294967295;
+        input.setCustomValidity(valid ? '' : '请输入 1 至 4294967295 之间的整数种子');
+        if (valid) currentSeed = Number(value);
+      }
     });
     mask.addEventListener('change', (e) => {
       const input = e.target as HTMLInputElement;

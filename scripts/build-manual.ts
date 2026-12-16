@@ -21,6 +21,7 @@ import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
 import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
+import { CITY_DIVERSION, MINE_GOLD } from '../src/core/campaign-mines.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
@@ -1800,6 +1801,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
       <ul>
         <li>城市初始耐久 ${ERA1_HP}，随时代提升（见第 11 节）。</li>
         <li>城市耐久归零后变成<b>中立废墟</b>，暂停产出、产兵和恢复耐久。原主还有能入驻的部队时，可以争取重建最后一座城。</li>
+        <li><b>两翼争夺</b>可在双人标准战役的「高级与扩展设置 → 战役规则」选择。中场两处金矿位置公开。可移动的地面部队驻守时，每矿每回合增加 ${MINE_GOLD} 金，离开或阵亡即停产。金币随己方回合开始时的收入一起结算。矿区不可建造。每座城市少产 ${CITY_DIVERSION} 金，双方各守一矿时可补回双城差额。若地图无法放置两矿，本局采用经典收入。该选项和守城反攻互斥。</li>
         <li>陆军按普通寻路规则进出废墟。城址内没有敌军时，用入驻部队点击<b>重建</b>，支付城市耐久上限 × 2.5 金，即可恢复归属和原时代。经典规则恢复上限的 ${Math.round(CITY.captureHpRatio * 100)}%，向上取整。标准战役可在「高级与扩展设置」选择<b>守城反攻</b>，城破前的原主重建时恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%，其他人接管和重建费用不变。</li>
         <li><b>刚接管的城当回合产不了兵</b>，要等下一回合恢复。否则打下一座城就等于顺手补了一支部队，攻城反而成了补员。</li>
         <li><b>城破不等于守军死</b>：城里的守军会被逐出城外（能站哪站哪），四邻全被围死时原地留在废墟里，<b>但不会随城陷落</b>。建筑则一起损失。</li>

@@ -4276,7 +4276,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        */
       canvas.width, canvas.height,
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
-      ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
+      ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests, state.mineSites,
       garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
       ui?.boardView ? [...ui.boardView] : null,
       ui?.boardGlyph ? [...ui.boardGlyph] : null,
@@ -5279,6 +5279,35 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
 
         cellSurfaces.set(index, { order: faces.length - 1, points: top, x, y, z: elevation });
+
+        // 矿址公开，仅画地表标志，不新增命中面，移动和攻击高亮仍能覆盖它。
+        if (state.mineSites?.some(p => p.x === x && p.y === y)) {
+          const [mx, my] = project(x + 0.5, y + 0.5, elevation + 0.45);
+          targetCtx.save();
+          polygon(targetCtx, top, '#ffcd453d', '#ffdf70', 1.4);
+          targetCtx.translate(mx, my);
+          targetCtx.fillStyle = '#493018';
+          targetCtx.strokeStyle = '#ffe18b';
+          targetCtx.lineWidth = 1;
+          targetCtx.beginPath();
+          targetCtx.roundRect(-10, -6.2, 20, 12.4, 3);
+          targetCtx.fill();
+          targetCtx.stroke();
+          targetCtx.fillStyle = '#ffdf6c';
+          targetCtx.beginPath();
+          targetCtx.moveTo(-8, 0);
+          targetCtx.lineTo(-5, -3.6);
+          targetCtx.lineTo(-2, 0);
+          targetCtx.lineTo(-5, 3.6);
+          targetCtx.closePath();
+          targetCtx.fill();
+          targetCtx.fillStyle = '#fff5cf';
+          targetCtx.font = 'bold 8.8px system-ui, sans-serif';
+          targetCtx.textAlign = 'center';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.fillText('矿', 3.5, 0.3);
+          targetCtx.restore();
+        }
 
         // 地雷/水雷等地面标记
         const marks = marksByCell.get(index);

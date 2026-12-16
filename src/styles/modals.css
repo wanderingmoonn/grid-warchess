@@ -816,6 +816,12 @@
   margin-bottom: 6px;
 }
 
+.seed-row [data-field="battle-seed"] {
+  width: 13ch;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
 .seed-row code {
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: var(--fs-sm);
