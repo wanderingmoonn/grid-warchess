@@ -179,6 +179,7 @@ import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type Stor
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
+import { describeIncoming, exportWholeSaveCode, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -5628,6 +5629,18 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'export-save': {
+      /* 整份存档导出（2026-12-16 用户）：章节进度 + 远征搜掠 → 一个 WSA1 码，复制到剪贴板 */
+      exportWholeSaveFlow();
+      return;
+    }
+
+    case 'import-save': {
+      /* 整份存档导入：**合并**进本机（不覆盖本机已有记录），见 importWholeSaveFlow */
+      importWholeSaveFlow();
+      return;
+    }
+
     case 'import': {
       // 顶栏这颗按钮也挪到首页了，分支留作同一条实现（见 importMatchFlow）
       importMatchFlow();
@@ -6630,6 +6643,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     onEditor: openUnitEditorFlow,
     onImport: importMatchFlow,
     onReplay: pickReplayFile,
+    onExportSave: exportWholeSaveFlow,
+    onImportSave: importWholeSaveFlow,
   });
   window.requestIdleCallback?.(() => {
     if (host.querySelector('.title-screen') && !pageSignal.aborted && !setupPanel) {
@@ -8374,6 +8389,49 @@ function kickAiIfNeeded(): void {
  * 「导入对局」只在首页出现）。抽出来之后那段"换局要重置哪些东西"的清单
  * 只有一份，不会在两侧走岔。
  */
+/**
+ * 整份存档导出（2026-12-16）：把本机章节进度 + 远征搜掠打包成一个 WSA1 码，
+ * 复制到剪贴板（剪贴板不可用就弹输入框让玩家手动复制）。
+ */
+function exportWholeSaveFlow(): void {
+  const data = readWholeSave(localStorage);
+  const code = exportWholeSaveCode(data);
+  const summary = describeIncoming(data);
+  void navigator.clipboard
+    ?.writeText(code)
+    .then(() => toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入整份存档」粘贴即可`))
+    .catch(() => window.prompt(`复制下面的存档码到另一台设备「导入整份存档」：\n（${summary}）`, code));
+}
+
+/**
+ * 整份存档导入（2026-12-16）：粘贴 WSA1 码 → 与本机进度**合并**（不覆盖）→ 写回。
+ *
+ * 合并规则在 storage/whole-save.ts：挑战并集、材质取高、回合/损兵取小、
+ * 别的节点不动；远征搜掠数值取大、数组并集。导入前会先备份本机档。
+ */
+function importWholeSaveFlow(): void {
+  const text = window.prompt('粘贴另一台设备导出的整份存档码（WSA1:...）：');
+  if (!text) return;
+  const parsed = parseWholeSaveCode(text);
+  if (!parsed.ok) {
+    toast(`导入失败：${parsed.reason}`);
+    return;
+  }
+  const res = mergeWholeSaveIntoStorage(localStorage, parsed.data);
+  toast(
+    res.ok
+      ? `已合并存档（${describeIncoming(parsed.data)}）——本机已有的记录不会被覆盖`
+      : '存档已合并，但写不进浏览器存储（隐私模式？），刷新后可能丢失',
+  );
+  // 面板里的进度是渲染时读的快照；重开一次面板/首页看最新
+  try {
+    const levelTab = document.querySelector<HTMLElement>('[data-tab="levels"]');
+    if (levelTab) levelTab.click();
+  } catch {
+    /* 没开面板就只在下次打开时读新的 */
+  }
+}
+
 function importMatchFlow(): void {
   const text = window.prompt('粘贴对方发来的对局内容：');
   if (!text) return;

@@ -487,6 +487,7 @@ import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
 import { run as runCityOccupied } from './tests/city-occupied.test.ts';
+import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
@@ -26718,6 +26719,8 @@ runChapter();
 runChallengeCost();
 // 城 4 格全占：撤掉「最后一个出兵位」保护 + 同格循环点到城市（2026-12-16）
 runCityOccupied();
+// 整份存档导出 / 合并导入（2026-12-16）
+runWholeSave();
 // 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
