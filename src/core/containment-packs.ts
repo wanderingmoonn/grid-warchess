@@ -1,28 +1,31 @@
 /**
- * 「收容」扩展包（2026-12-16 立项，空包骨架）。
+ * 「收容」扩展包（2026-12-16 立项；第一只收容物「雕像」2026-12-16）。
  *
  * ── 这个包要做什么 ─────────────────────────────────────────────────
  *
- * 一系列**可怕的收容物**：也只能在关卡模式里遇到（单位不能造、不进产线、
+ * 一系列**可怕的收容物**：只能在关卡模式里遇到（单位不能造、不进产线、
  * 不进选卡池、AI 不采购）。每关怎么收容不一样，收容物的行为用**单兵 AI**
  * （`aiAutonomy` + `aiProfile` + `Expansion.unitAi`）——和「黑暗动乱」同一个思路。
  *
- * 收容物「打不死」的原因因兵而异：要么后果很严重，要么锁血。
+ * 收容物「打不死」的原因因兵而异：要么后果很严重，要么锁血（还没做）。
  *
  * ── 这一版做到哪 ─────────────────────────────────────────────────
  *
- * **只是空包骨架**：包已登记（`expansions.ts` 的 EXPANSIONS 里），
- * 第一只收容物「雕像」的占位数据还**没有**——等下一步做。
+ * **第一只收容物「雕像」**：
+ *   · 数值：血 100 / 甲 100 / 攻 150 / 移 8 / 射 1 / 视 9 / 攻击 1 次；
+ *   · 能力「凝视」（id `statue-gaze`）：不在任何非城市/非雕像的**视野**里时，
+ *     移动力归 0（被人盯着就不能动）；
+ *   · 单兵 AI：朝**自己视野内最近的目标**移动并攻击，**不攻击城市**。
  *
- * 到时候照这样长：
- *   · 每个收容物一条 `UnitTypeDef`（`summonedOnly: true`，不进货架）
- *   · 每个收容物一个 `UnitAiProfile`，挂进 `unitAi` 表
- *   · 锁血 / 兜后果的钩子挂进 `hooks`
- *   · 规则书写进 `manualNotes`
+ * 还没做：打不死（锁血/后果）、收容目标、规则书 `manualNotes`。
  */
 
-import type { Expansion, UnitAiProfile } from './expansions.ts';
+import type { Action, GameState, Unit, UnitTypeDef } from './types.ts';
+import type { Expansion, UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
+import type { AbilityDef } from './abilities.ts';
 import { registerStatus, type StatusDef } from './statuses.ts';
+import { boardIdOf } from './board.ts';
+import { distBetweenUnits, sameTeam } from './query.ts';
 
 /**
  * 扩展包的 id。
@@ -39,6 +42,7 @@ export const CONTAINMENT_ID = 'containment';
  * 以后真做收容进度 / 压制，状态就照这里的方式注册。
  *
  * ⚠️ 等第一只收容物做出来，**这条占位可以删掉**（换成真的状态）。
+ * 现在「雕像」已经做出来了，占位仍在（后面的收容状态会用到）。
  */
 export const CONTAINMENT_PLACEHOLDER_STATUS = 'containment-placeholder';
 
@@ -52,20 +56,209 @@ const PLACEHOLDER_STATUS: StatusDef = {
 };
 registerStatus(PLACEHOLDER_STATUS);
 
+/* ══════════════════════════════════════════════════════════════════
+ * 一、第一只收容物：雕像
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 雕像的兵种 id */
+export const STATUE = 'statue';
+
 /**
- * 骨架期的空单兵 AI 表（占位）。
+ * 「被注视停住」（id `statue-gaze`）的能力 id。
  *
- * 为什么是空 handler 而不是不写：`test:rules` 有一条护栏——
- * 「每个内置扩展都得有钩子或兵种，不许是空包」。
- * 包已经登记进 EXPANSIONS 了，但第一只收容物还没做，先不把兵放进来。
+ * 效果：雕像**不在任何非城市 / 非雕像单位的视野里**时，移动力归 0 —— 有人盯着
+ * 它就不能动。这里「视野」按**敌方单位的视野半径**（`visionOf` 那套）算：
+ * 敌方任何一个非雕像 / 非城市单位，曼哈顿距离 ≤ 它的视野，就算「看见雕像」。
  *
- * `handler` 返回 `{}` = 这一回合什么都没说，全局 AI 照常管它。
- * 等第一只收容物做出来，**把这个占位整组换掉**（一个收容物一个 profile）。
+ * 实现分两层：
+ *   · 规则层：`ExpansionHooks.modifyMove` 把雕像的移动力改成 0（真走不动，
+ *     `searchMovement` 预算 0 直接空集）；
+ *   · AI 层：雕像的单兵 AI 自己会先问同一个函数（`statueIsWatched`），
+ *     不被看时照常朝最近目标走。
  */
-const NO_UNIT_AI: UnitAiProfile = {
-  id: 'containment-placeholder',
-  handler: () => ({}),
+export const STATUE_GAZE = 'statue-gaze';
+
+/**
+ * 雕像是否「被注视」：有没有一个**敌方**的、非城市 / 非雕像的单位，
+ * 曼哈顿距离 ≤ 它自己的视野（`visionOf` 的粗算：兵种 `vision` 字段，按格数）。
+ *
+ * 口径说明（作者 2026-12-16）：
+ *   · 「非城市」：城市（city 单位）不算盯它的眼睛——城看不见它就不会停；
+ *   · 「非雕像」：雕像之间不互相盯（同类不算）；
+ *   · 只看**敌方**（`!sameTeam`）：自己的兵盯着它不算被人看着；
+ *   · 只算**开雾**（`!s.fog` 时所有人全知 → 永远被注视？不——关雾时就没
+ *     「看不见」这回事，规则本来就不该拦。这里按「有敌方在视野内」算，不看雾）。
+ */
+export function statueIsWatched(s: GameState, unit: Unit): boolean {
+  const range = s.unitTypes[unit.type]?.vision ?? 0;
+  if (range <= 0) return false;
+  const myBoard = boardIdOf(unit);
+  for (const o of s.units) {
+    if (o.hp <= 0) continue;
+    if (o.id === unit.id) continue;
+    if (sameTeam(s, o.owner, unit.owner)) continue;
+    if (boardIdOf(o) !== myBoard) continue;
+    const d = o.type;
+    if (d === STATUE) continue; // 同类不算
+    if (s.unitTypes[o.type]?.category === 'building') continue; // 城市/建筑不算
+    if (distBetweenUnits(s, o, unit) <= range) return true;
+  }
+  return false;
+}
+
+/**
+ * 雕像的数值（作者 2026-12-16 定）。
+ *
+ * 血 100 / 甲 100 / 攻 150 / 移 8 / 射 1 / 视 9 / 攻击 1 次。
+ * `summonedOnly: true`：只能由关卡生成，不进货架、不进选卡池、AI 不采购。
+ */
+const STATUE_DEF: UnitTypeDef = {
+  id: STATUE,
+  name: '雕像',
+  short: '像',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: 8,
+  atk: 150,
+  armor: 100,
+  maxHp: 100,
+  range: 1,
+  burst: 1,
+  vision: 9,
+  summonedOnly: true,
+  aiAutonomy: 1,
+  aiProfile: 'statue-stalk',
+  abilities: [STATUE_GAZE],
 };
+
+/* ── 能力：被注视就停住 ──────────────────────────────────────────── */
+
+const STATUE_GAZE_ABILITY: AbilityDef = {
+  id: STATUE_GAZE,
+  name: '凝视',
+  summary:
+    '不在任何敌人的视野里时，移动力归 0（被人盯着就不能动）；视野里没人时才能动。',
+  group: 'move',
+  hooks: {
+    // 移动力归 0 的唯一入口：能力的 baseStats.finalMove
+    //（只拿得到 def/unit/value，拿不到 state → 所以真正的判定写在
+    //  规则的 `modifyMove` 扩展钩子 + AI 里，见下面 CONTAINMENT.hooks.modifyMove）
+  },
+};
+
+/* ── 单兵 AI：朝自己视野内最近的目标走，攻击它；不打城市 ────────────── */
+
+/** 雕像的视野里、算数得上的敌方目标（非城市、非建筑）。 */
+function statueTargets(c: UnitAiCtx): Unit[] {
+  const s = c.state;
+  const range = c.def.vision ?? 0;
+  return c.foes.filter(
+    (f) =>
+      f.hp > 0 &&
+      boardIdOf(f) === boardIdOf(c.unit) &&
+      s.unitTypes[f.type]?.category !== 'building' &&
+      Math.abs(f.x - c.unit.x) + Math.abs(f.y - c.unit.y) <= range,
+  );
+}
+
+/**
+ * 雕像的单兵 AI：
+ *   1. 视野里**没有**目标 → 原地不动（`claim` 空动作 = 接管但不动）；
+ *   2. 挑一个**最近**的（同距离按坐标稳定排序）；
+ *   3. 已经够得着（射程 1 贴脸）→ 打它；
+ *   4. 够不着 → 朝它走：从可走落点里挑一个离目标最近的，走过去之后还够得着就顺手打；
+ *      走不了（移动力被凝视归 0）→ 原地不动。
+ *
+ * 不攻击城市：目标筛掉了 `category === 'building'`（城本身不是 `unit`，
+ * 城市在 `s.cities` 里，不在 `foes` 里——所以天然不会被当成目标）。
+ */
+const STATUE_AI: UnitAiProfile = {
+  id: 'statue-stalk',
+  handler: (c: UnitAiCtx): UnitAiResult => {
+    const me = c.unit;
+    const range = c.def.range ?? 1;
+
+    const targets = statueTargets(c);
+    if (targets.length === 0) return { claim: { actions: [], reason: '雕像：视野里没有目标' } };
+
+    const target = [...targets].sort(
+      (a, b) =>
+        Math.abs(a.x - me.x) + Math.abs(a.y - me.y) - (Math.abs(b.x - me.x) + Math.abs(b.y - me.y)) ||
+        a.y - b.y ||
+        a.x - b.x,
+    )[0]!;
+
+    const dist = Math.abs(target.x - me.x) + Math.abs(target.y - me.y);
+    if (dist <= range) {
+      return {
+        claim: {
+          actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action],
+          reason: `雕像：打最近的 ${target.type}`,
+        },
+      };
+    }
+
+    // 够不着 → 找离目标最近的可走落点
+    const spots = reachableSpots(c);
+    if (spots.length === 0) {
+      return { claim: { actions: [], reason: '雕像：走不动（被注视？）' } };
+    }
+    const best = spots
+      .map((sp) => ({
+        sp,
+        d: Math.abs(target.x - sp.x) + Math.abs(target.y - sp.y),
+      }))
+      .sort((a, b) => a.d - b.d || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
+    if (best.d >= dist) {
+      // 走了也没更近（比如被围住）→ 原地
+      return { claim: { actions: [], reason: '雕像：没有更近的落点' } };
+    }
+    const actions: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action];
+    // 走完能打（射程 1 贴着）就顺手打
+    if (best.d <= range) actions.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
+    return {
+      claim: { actions, reason: `雕像：朝 ${target.type} 走` },
+    };
+  },
+};
+
+/** 这一回合能走到的落点（含步数）。走不动（移动力 0）返回空。 */
+function reachableSpots(c: UnitAiCtx): Array<{ x: number; y: number; cost: number }> {
+  const s = c.state;
+  const me = c.unit;
+  const range = c.def.move ?? 0;
+  if (range <= 0) return [];
+  // BFS：按步数（不是步耗）——雕像移 8 够用了，简单直接
+  const out: Array<{ x: number; y: number; cost: number }> = [];
+  const seen = new Set<string>([`${me.x},${me.y}`]);
+  let frontier = [{ x: me.x, y: me.y, cost: 0 }];
+  while (frontier.length > 0) {
+    const next: typeof frontier = [];
+    for (const p of frontier) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const x = p.x + dx;
+        const y = p.y + dy;
+        const key = `${x},${y}`;
+        if (seen.has(key)) continue;
+        // 站不站得住由 api 判（地形、占位、友军）
+        if (!c.api.canStandAt(s, boardIdOf(me), x, y, me.type)) continue;
+        seen.add(key);
+        const cost = p.cost + 1;
+        out.push({ x, y, cost });
+        next.push({ x, y, cost });
+      }
+    }
+    if (next.length === 0) break;
+    if ((next[0]?.cost ?? 0) > (c.def.move ?? 0)) break;
+    frontier = next;
+  }
+  return out;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 二、扩展对象
+ * ══════════════════════════════════════════════════════════════════ */
 
 export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
@@ -80,13 +273,18 @@ export const CONTAINMENT: Expansion = {
   scale: 'large',
   statuses: [PLACEHOLDER_STATUS],
   /*
-   * 骨架期一个兵都没有。
+   * 凝视：被盯着就不能动。
    *
-   * `units: []` / `hooks: {}` 先空着，兵种和钩子等第一只收容物（雕像）定下来再往里放。
-   * 为什么带一个占位状态 + 空单兵 AI：`test:rules` 有一条"不许是空包"的护栏，
-   * 得有一个钩子 / 兵种 / 状态才算成立了。等兵种做出来，把占位统统换成真的。
+   * 这里只在 `modifyMove` 钩子里判——只有「雕像」这一类兵种受影响，
+   * 别的单位原样返回（和黑暗动乱一样按 id 判断，不碰别人的规则）。
    */
-  hooks: {},
-  units: [],
-  unitAi: [NO_UNIT_AI],
+  hooks: {
+    modifyMove: ({ state, unit, move }) => {
+      if (unit.type !== STATUE) return move;
+      return statueIsWatched(state, unit) ? 0 : move;
+    },
+  },
+  abilities: [STATUE_GAZE_ABILITY],
+  units: [STATUE_DEF],
+  unitAi: [STATUE_AI],
 };
