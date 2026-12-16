@@ -17,6 +17,7 @@ import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackab
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import '../../../src/core/unit-ai-turn.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
 
 /** 一片 16×16 的平地：城清光、单位清光（方便自己摆场景） */
@@ -217,6 +218,7 @@ export function run() {
 
   runFields();
   runP2();
+  runTiming();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -228,6 +230,69 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runTiming() {
+  test('canHitAllies 的副作用：友军也能把带 canHitAllies 的单位选为攻击目标', () => {
+    const s = flat();
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    const ally = place2(s, 'B', 'militia', 5, 4); // 自己方民兵
+    s.current = 'B';
+    assert.equal(
+      attackableTargets(s, ally).some((u) => u.id === statue.id),
+      true,
+      '友军能把「带 canHitAllies 的雕像」列为攻击目标（否则玩家没法处理自己单位变出来的雕像）',
+    );
+    // 规则层放行
+    const r = applyAction(s, { type: 'ATTACK', unitId: ally.id, targetId: statue.id });
+    assert.equal(r.ok, true, `友军可以攻击带 canHitAllies 的单位：${r.ok ? '' : r.reason}`);
+    // 普通友军之间仍不能互打
+    const s2 = flat();
+    const m1 = place2(s2, 'A', 'militia', 5, 5);
+    const m2 = place2(s2, 'A', 'militia', 5, 4);
+    s2.current = 'A';
+    assert.equal(attackableTargets(s2, m1).some((u) => u.id === m2.id), false, '普通友军不给选');
+    assert.equal(applyAction(s2, { type: 'ATTACK', unitId: m1.id, targetId: m2.id }).ok, false, '普通友军不能互打');
+  });
+
+  test('不受控制的单位在玩家回合开始时就自动执行（玩家操作之前）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    // B 方（玩家席位）有雕像，uncontrolled；A 方有兵在 9 格外（不被凝视 → 雕像能动）
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    place2(s, 'A', 'militia', 5, 10);
+    s.unitTypes['statue'].uncontrolled = true;
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' }); // A 结束 → 轮到 B
+    assert.equal(r.ok, true);
+    const st = r.state;
+    assert.equal(st.current, 'B', '回合到 B');
+    const u = st.units.find((x) => x.id === statue.id);
+    assert.ok(u, '雕像还在');
+    assert.equal(u.moved, true, '雕像在玩家回合开始时自己走过了（玩家还没操作）');
+  });
+
+  test('不受控制的单位：被凝视（走不动）时自动执行不动；玩家命令仍被拒', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    place2(s, 'A', 'militia', 5, 3); // 在雕像视野内 → 被凝视（移动力 0）
+    s.unitTypes['statue'].uncontrolled = true;
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    const st = r.state;
+    assert.equal(st.current, 'B');
+    const u = st.units.find((x) => x.id === statue.id);
+    assert.equal(u.moved, false, '被凝视走不动 → 原地');
+    // 玩家仍命令不了它
+    const cmd = applyAction(st, { type: 'MOVE', unitId: statue.id, x: 5, y: 4 });
+    assert.equal(cmd.ok, false);
+    assert.ok(/不受控制/.test(cmd.ok ? '' : cmd.reason));
+  });
+}
 
 export function runP2() {
   test('P2 雕像 AI 打自己人：自己方民兵贴脸 → 雕像直接攻击它', () => {

@@ -43,6 +43,7 @@ import {
   tickChallengeOverheat,
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
+import { isAiSide } from './ai-meta.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { isAirborneUnit, rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
 import { transformUnitType } from './unit-transform.ts';
@@ -3768,17 +3769,30 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
   return true;
 }
 
+/**
+ * 这个（友方）单位身上有没有 `canHitAllies`：有的话它**可以被友军选中当目标**
+ * （2026-12-16 23:50 用户补的副作用——不然玩家没法处理「自己单位转化成雕像」）。
+ */
+function targetIsHittableByAlly(s: GameState, u: Unit): boolean {
+  return utype(s, u.type)?.canHitAllies === true;
+}
+
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
   if (!canAttack(unit)) return [];
   /*
-   * 友伤（2026-12-16，粉末雨 P1）：兵种开了 `canHitAllies` 的单位可以攻击
-   * 自己人——「不能攻击友军」这条对手里拿自己人当目标时放行（但仍不能打自己）。
+   * 友伤（2026-12-16，粉末雨 P1 + 23:50 用户补的副作用）两边都要放行：
+   *   · 攻击方开了 `canHitAllies` → 可以打自己人；
+   *   · 目标身上有 `canHitAllies` → **友军也能把它列为攻击目标**（否则玩家没法
+   *     处理"自己单位转化成的雕像"）；但同盟之间本来就不能互打——见
+   *     `canStrike` 里的 `canHitAllies` 放行。仍不能打自己。
+   * 默认（两边都没开）：对手、非同盟、非自己——和以前完全一样。
    */
   const hitAllies = utype(s, unit.type)?.canHitAllies === true;
   return s.units.filter(
     (u) =>
       u.id !== unit.id &&
       (hitAllies ||
+        targetIsHittableByAlly(s, u) ||
         // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
         // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
         (u.owner !== unit.owner && !sameTeam(s, unit.owner, u.owner))) &&
@@ -5629,7 +5643,7 @@ export function mergeDraftStep(
  * 统一在动作分发之前挡一次，而不是在 doMove / doAttack 里各写一遍：
  * 漏掉一个入口就是"能走不能打"这种半封印的 bug，而且很难发现。
  */
-function commandBlockedBy(s: GameState, action: Action): string | null {
+function commandBlockedBy(s: GameState, action: Action, allowUncontrolled = false): string | null {
   if (
     action.type !== 'MOVE' &&
     action.type !== 'ATTACK' &&
@@ -5646,9 +5660,10 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
   /*
    * 不受玩家控制（2026-12-16，粉末雨 P0）：兵种开了 `uncontrolled` 的单位，
    * 玩家（`by` = s.current，即走命令这一方）不能给它下任何主动命令。
-   * 它自己不听命令——只听 `aiProfile` 的单兵 AI（接管层走的是自己的路径，不经这里）。
+   * 它自己不听命令——只听 `aiProfile` 的单兵 AI。那条路是 `runUncontrolledForTurn`
+   * 自己用 `allowUncontrolled = true` 走内部入口，不算玩家命令。
    */
-  if (utype(s, unit.type)?.uncontrolled === true) {
+  if (!allowUncontrolled && utype(s, unit.type)?.uncontrolled === true) {
     return `${utype(s, unit.type)?.name ?? '这个单位'}不受控制`;
   }
   for (const e of activeExpansions(s)) {
@@ -6375,6 +6390,11 @@ export function simulateCombat(s: GameState, action: Extract<Action, { type: 'AT
 }
 
 export function applyAction(s: GameState, action: Action, actor?: PlayerId): ActionResult {
+  return applyActionRaw(s, action, actor);
+}
+
+/** 内部入口：允许命令「不受控制」的单位（只给 `runUncontrolledForTurn` 用） */
+function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUncontrolled = false): ActionResult {
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
   const by = actor ?? s.current;
@@ -6407,7 +6427,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 
-  const blocked = commandBlockedBy(next, action);
+  const blocked = commandBlockedBy(next, action, allowUncontrolled);
   if (blocked) return { ok: false, reason: blocked };
 
   const result: ActionResult = (() => {
@@ -6581,6 +6601,74 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   }
 
   return result;
+}
+
+/**
+ * 玩家回合开始时，自动执行这一方所有「不受控制」（`uncontrolled`）的单位。
+ *
+ * 用户 2026-12-16 23:50：不受控单位应该**在玩家移动单位之前**就执行自己的单兵 AI
+ * ——否则玩家回合里根本没有时刻去跑它们。
+ *
+ * 做法：对 `s.current` 这一方的每个 `uncontrolled` 单位，按它的 `aiProfile`
+ * （走 `unit-ai.ts` 的 `unitAiClaimsOf`，和接管层同一套口径）问它要做什么；
+ * 有 `claim` 就按顺序用内部入口 `applyActionRaw(..., allowUncontrolled=true)` 执行，
+ * 直到它动不了（`moved && acted`、或 claim 空了）为止。
+ *
+ * ⚠️ 这里**只动不受控单位自己的命令**——玩家自己点的动作照旧被 `commandBlockedBy`
+ * 挡（`不受控制`）。`allowUncontrolled` 只在本函数内部用，不是给玩家留的后门。
+ */
+function runUncontrolledForTurn(s: GameState): void {
+  const me = s.current;
+  // 没有 aiProfile 就不跑（和接管层同一个口径：不写 aiProfile / autonomy ≤ 0 的不会问）
+  for (let guard = 0; guard < 16; guard++) {
+    const uc = s.units.filter((u) => u.owner === me && u.hp > 0 && utype(s, u.type)?.uncontrolled === true);
+    if (uc.length === 0) return;
+    let progressed = false;
+    for (const u of uc) {
+      // 已经动完的就不问
+      if (u.acted && u.moved) continue;
+      const claim = uncontrolledClaimOf(s, u);
+      if (!claim || claim.length === 0) continue;
+      for (const action of claim) {
+        const actorId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
+        if (actorId !== u.id) continue;
+        const r = applyActionRaw(s, action, me, true);
+        if (r.ok) {
+          // ⚠️ applyActionRaw 返回的是**新对象**（克隆出来的 `state`）——要把结果写回 s
+          copyActionResult(s, r.state);
+          progressed = true;
+          break; // 一个动作成功后，这一轮结束——下面重新扫（状态已变）
+        }
+      }
+    }
+    if (!progressed) return;
+  }
+}
+
+/**
+ * 把 `applyActionRaw` 返回的新 state 写回原 `s`（同一引用）。
+ * 只换字段、不换对象——调用方（doEndTurn）手里握的是这个 `s`。
+ */
+function copyActionResult(s: GameState, next: GameState): void {
+  // 逐个顶层字段：next 是 structuredClone 出来的，直接 assign
+  const dst = s as unknown as Record<string, unknown>;
+  const src = next as unknown as Record<string, unknown>;
+  for (const k of Object.keys(src)) dst[k] = src[k];
+}
+
+/**
+ * 问一个「不受控制」单位的单兵 AI 要做什么（和接管层 `unit-ai-turn.ts` 同一口径）。
+ * 返回动作列表（可能空）。没写 `aiProfile` / 没注册 profile → 返回 null（不动）。
+ */
+function uncontrolledClaimOf(s: GameState, u: Unit): Action[] | null {
+  // 动态 import 避免 rules ↔ unit-ai 模块循环（unit-ai-core 会 import rules）
+  return uncontrolledUnitAi(s, u);
+}
+
+/** 由 `unit-ai-turn.ts` 在模块初始化时注入——rules 不直接 import 它（避免循环依赖） */
+let uncontrolledUnitAi: (s: GameState, u: Unit) => Action[] | null = () => null;
+export function registerUncontrolledUnitAi(fn: (s: GameState, u: Unit) => Action[] | null): void {
+  uncontrolledUnitAi = fn;
 }
 
 /** 逐图清理失去支撑的桥面，河床一直保存在格子里。 */
@@ -6870,7 +6958,12 @@ function doAttack(
   if (boardIdOf(attacker) !== boardIdOf(defender)) {
     return { ok: false, reason: '不在同一张图上，打不到' };
   }
-  if (!neutralBridge && utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, defender.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军' };
+  if (
+    !neutralBridge &&
+    utype(s, attacker.type)?.canHitAllies !== true &&
+    utype(s, defender.type)?.canHitAllies !== true &&
+    sameTeam(s, defender.owner, attacker.owner)
+  ) return { ok: false, reason: '不能攻击友军' };
   /*
    * 看得见才打得到。
    *
@@ -9658,6 +9751,18 @@ function doEndTurn(s: GameState): ActionResult {
     tickMarks(s, nextPlayer, markApi(s));
     sweepDead(s);
   }
+
+  /*
+   * 不受玩家控制（2026-12-16 23:50 用户）：轮到玩家席位时，**在玩家操作之前**让
+   * 这一方所有 `uncontrolled` 的单位先按自己的单兵 AI（`aiProfile`）跑一遍。
+   *
+   * 为什么在这：玩家回合里没人调 AI 引擎，接管层（`unit-ai-turn.ts`）只在 AI 走棋时
+   * 被跑到——不受控单位如果不在这里自动执行，就永远轮不到它动。
+   *
+   * 只对**玩家席位**（`!isAiSide`）跑：AI 席位那边的接管层本来就在 AI 抽到它时跑，
+   * 不然会跑两遍。
+   */
+  if (!isAiSide(s, nextPlayer)) runUncontrolledForTurn(s);
 
   return { ok: true, state: s };
 }

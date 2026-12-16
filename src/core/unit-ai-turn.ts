@@ -407,3 +407,32 @@ export function claimedCount(s: GameState): number {
   if (!t || t.turn !== s.turn || t.current !== s.current) return 0;
   return Object.keys(t.claims).length;
 }
+
+/**
+ * 给「不受控制」单位用的单兵 AI 问询（2026-12-16 23:50）。
+ *
+ * 规则层（`rules.ts` 的 `runUncontrolledForTurn`）在**玩家回合开始时**要替
+ * `uncontrolled` 单位问它的 `aiProfile` 要做什么——但它不能 import 本文件
+ * （`unit-ai-core.ts` 会 import 它，形成循环）。所以由这里在模块加载时把
+ * 这个函数**注入**进 rules（`registerUncontrolledUnitAi`）。
+ *
+ * 口径和接管层 `nextClaimedAction` 完全一致：`playerView` 裁视野 → `claimOf`
+ * 问一次 → 取 `actions`；只不过这里只问**这一个**单位，不是扫全席。
+ */
+function uncontrolledClaimFor(s: GameState, unit: Unit): Action[] | null {
+  const me = s.current;
+  if (unit.owner !== me) return null;
+  const pv = playerView(s, me, false, true);
+  const view = pv.state;
+  const sides = sidesOf(view, me, new Set(pv.visible));
+  const vu = view.units.find((x) => x.id === unit.id);
+  if (!vu) return null;
+  const real = s.units.find((x) => x.id === unit.id) ?? unit;
+  const claim = claimOf(s, view, real, sides);
+  return claim ? claim.actions : null;
+}
+
+// 注入给 rules：玩家回合开始时由跑失控单位调用（import 是双向安全的静态引用，
+// 因为 rules 只在运行时**调用**这个已注入的函数，不 import 本文件）
+import { registerUncontrolledUnitAi } from './rules.ts';
+registerUncontrolledUnitAi(uncontrolledClaimFor);
