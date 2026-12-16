@@ -492,6 +492,7 @@ import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
+import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -6366,10 +6367,20 @@ test('每个内置扩展都被注册且带说明', () => {
     // 时代开关也算"干了事"：它没有钩子、没有兵种，但改了能升到第几级
     // （「信息化」就是这样——它只把时代上限抬到 6，兵全在「现代战争」里）
     const opensEra = typeof e.unlockEra === 'number';
+    /*
+     * 状态 / 单兵 AI 也算"干了事"（2026-12-16 加）：
+     * 这两个是 2026-12-04 之后才有的声明式内容——只带状态或单兵 AI 的包
+     * （比如「收容」）以前会被这条当成空包误伤。
+     */
+    const hasContent =
+      (e.statuses?.length ?? 0) > 0 ||
+      (e.unitAi?.length ?? 0) > 0 ||
+      (e.marks?.length ?? 0) > 0 ||
+      (e.abilities?.length ?? 0) > 0;
     // 纯表现层扩展（比如"浓雾"把地形也遮掉）没有钩子是正常的，
     // 但它必须自己声明过 presentationOnly，否则就是"注册了个什么都不干的包"
     assert.ok(
-      hasHooks || hasUnits || opensEra || e.presentationOnly === true,
+      hasHooks || hasUnits || opensEra || hasContent || e.presentationOnly === true,
       `${e.id} 既没有钩子也没有兵种，等于空包`,
     );
     if (e.presentationOnly) {
@@ -26890,6 +26901,8 @@ runWholeSave();
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
 runUnitAiCore();
+// 「收容」扩展包（2026-12-16 立项，空包骨架）
+runContainment();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');
