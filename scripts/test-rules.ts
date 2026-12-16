@@ -490,6 +490,7 @@ import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
+import { run as runVisionLos } from './tests/vision-los.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
@@ -26736,6 +26737,8 @@ runWholeSave();
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
 runUnitAiCore();
+// 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
+runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）
 runContainment();
   runRoguelike();
