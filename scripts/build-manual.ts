@@ -21,6 +21,7 @@ import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
 import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
+import { CITY_DIVERSION, MINE_GOLD } from '../src/core/campaign-mines.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
@@ -1809,7 +1810,9 @@ const CORE_BODY_MAIN = `    <section id="goal">
       <ul>
         <li>城市初始耐久 ${ERA1_HP}，随时代提升（见第 11 节）。</li>
         <li>城市耐久归零后变成<b>中立废墟</b>，暂停产出、产兵和恢复耐久。原主还有能入驻的部队时，可以争取重建最后一座城。</li>
-        <li>陆军按普通寻路规则进出废墟。城址内没有敌军时，用入驻部队点击<b>重建</b>，支付城市耐久上限 × 2.5 金，即可恢复归属和原时代。耐久恢复到上限的 ${Math.round(CITY.captureHpRatio * 100)}%。</li>
+        <li><b>战役2.0</b>可在双人标准战役的「高级与扩展设置 → 战役规则」选择。中场金矿随地图增多，12、16、20、24 格地图分别计划放 2、4、6、8 处，此后每 8 格再加两处。地形受限时实际数量以顶栏为准，隔水地图可能需要渡河争夺。</li>
+        <li>可移动的地面部队每驻守一矿，每回合增加 ${MINE_GOLD} 金，离开或阵亡即停产，矿区不可建造。己方回合开始时结算。每城少产 ${CITY_DIVERSION} 金，经济兵含临水奖励的常规产金减半并向下取整，原有正产出最低 1 金。建筑产金、其他资源及矿金不打折。若一对矿都无法放下，沿用经典收入。</li>
+        <li>陆军按普通寻路规则进出废墟。城址内没有敌军时，用入驻部队点击<b>重建</b>，支付城市耐久上限 × 2.5 金，即可恢复归属和原时代。经典规则恢复上限的 ${Math.round(CITY.captureHpRatio * 100)}%，向上取整。战役2.0中，城破前的原主重建时恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%，其他人接管和重建费用不变。</li>
         <li><b>刚接管的城当回合产不了兵</b>，要等下一回合恢复。否则打下一座城就等于顺手补了一支部队，攻城反而成了补员。</li>
         <li><b>城破不等于守军死</b>：城里的守军会被逐出城外（能站哪站哪），四邻全被围死时原地留在废墟里，<b>但不会随城陷落</b>。建筑则一起损失。</li>
         <li>攻陷后<b>时代等级会一起接收</b>——抢下一座时代 III 的城，你立刻就有它的产能。</li>
@@ -1827,7 +1830,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <li>上限 ${CONFIG.cityRegenCap}：城可以守住，但不会变成打不动的铁王八。</li>
       </ul>
       <div class="callout">
-        这条规则是冲着"刚被攻陷的城太脆"去的：攻陷时耐久只恢复到上限的 ${Math.round(CITY.captureHpRatio * 100)}%，
+        这条规则是冲着"刚被攻陷的城太脆"去的：按经典规则重建时耐久只恢复到上限的 ${Math.round(CITY.captureHpRatio * 100)}%，
         如果不再回血，对面留一个小队就能第二轮摘回去，等于白打。
         现在只要派驻军、清掉贴脸的敌人，它每回合自己往回爬。
       </div>

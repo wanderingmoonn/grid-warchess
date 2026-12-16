@@ -1378,6 +1378,18 @@
 /* 经济单位的移动产出预览：可达格右下角印出"站上来能收几金"。
    暖金底是收入的颜色（和面板里的金币语义一致），半透明底保证
    压在地形色上依然可读；pointer-events 穿透，不挡点格子。 */
+.tile-income.tile-mine {
+  top: 1px;
+  left: 1px;
+  bottom: auto;
+  right: auto;
+  color: #ffdf75;
+  background: #503213;
+  border-color: #ffd268;
+  padding: 1px 2px;
+  font-size: calc(var(--cell, 40px) * 0.24);
+}
+
 .tile-income {
   position: absolute;
   right: 2px;

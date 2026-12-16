@@ -8,7 +8,7 @@ import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit 
  * 同一个 (config, seed) 永远得到完全一样的一局，回放和联机才有意义。
  */
 
-import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable } from './config.ts';
+import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable, supportsFortifiedRebuild } from './config.ts';
 import { placeCityUnit } from './city.ts';
 import {
   EXPANSIONS,
@@ -24,6 +24,7 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { placeCampaignMines, supportsMines } from './campaign-mines.ts';
 import { evolutionsFrom } from './musou/rules.ts';
 import { addGeneralSpecialists } from './musou/general.ts';
 import {
@@ -727,6 +728,9 @@ export function createMatch(
     config: {
       ...(config.extractZoneId ? { extractZoneId: config.extractZoneId } : {}),
       facilityRules: config.facilityRules ?? 'neutral',
+      ...(config.campaignV2 && supportsMines(config) ? { campaignV2: true } :
+        config.mineContest && supportsMines(config) ? { mineContest: true } :
+        config.fortifiedRebuild && supportsFortifiedRebuild(config) ? { fortifiedRebuild: true } : {}),
       size: clampBoardSize(config.size),
       startEra,
       mapStyle: config.mapStyle ?? 'random',
@@ -1110,6 +1114,18 @@ export function createMatch(
   // 开局类扩展（改变初始金币、城市耐久等）
   for (const e of activeExpansions(state)) {
     e.hooks.onMatchStart?.({ state });
+  }
+
+  if (state.config.campaignV2 || state.config.mineContest) {
+    const sites = placeCampaignMines(state);
+    if (sites.length >= 2) state.mineSites = sites;
+    else {
+      // 无法成对放矿时保留原主重建，经济回退到经典值，避免无矿可争却扣收入。
+      if (state.config.campaignV2) state.config.fortifiedRebuild = true;
+      delete state.config.campaignV2;
+      delete state.config.mineContest;
+      state.log.push({ turn: 1, player: firstSeat, text: '本图缺少双方可达的两处中场矿区，本局采用经典收入。' });
+    }
   }
 
   // 后手补偿：按"实际拿到的开局本金"补一笔。

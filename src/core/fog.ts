@@ -400,6 +400,7 @@ export function viewOnBoard(view: PlayerView, id: BoardId): PlayerView {
       cities,
       // 留痕（水雷、火场）只在地球上，别的图先不给
       marks: id === EARTH ? view.state.marks : [],
+      mineSites: id === EARTH ? view.state.mineSites : undefined,
     },
     visible: view.visibleByBoard[id] ?? [],
     rememberedTiles: view.rememberedByBoard[id] ?? new Map(),

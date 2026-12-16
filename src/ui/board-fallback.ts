@@ -169,10 +169,11 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '',
     ].filter(Boolean).join(' ');
     const income = ui.incomeHints?.get(i)?.gold ?? 0;
-    if (income > 0) {
+    const mine = state.mineSites?.some(m => m.y * w + m.x === i);
+    if (mine || income > 0) {
       const badge = doc.createElement('span');
-      badge.className = 'tile-income';
-      badge.textContent = '+' + income;
+      badge.className = mine ? 'tile-income tile-mine' : 'tile-income';
+      badge.textContent = mine ? (income > 0 ? '矿 +' + income : '金矿') : '+' + income;
       node.replaceChildren(badge);
     } else if (node.firstChild) {
       node.replaceChildren();

@@ -344,6 +344,7 @@ import {
   idx,
   inBounds,
   incomeOf,
+  mineCount,
   incomeResOf,
   movePower,
   patchTerrain,
@@ -383,6 +384,7 @@ import {
   unitIncome,
   unitIncomeAt,
   unitYieldAt,
+  rebuiltCityHp,
   unitsAt,
   unitsAtOn,
   unitsOf,
@@ -9538,6 +9540,169 @@ test('旧回放保持入驻时自动重建', () => {
   const intoCity =
     b?.type === 'MOVE' && cityTiles(c2).some((t) => t.x === b.x && t.y === b.y);
   assert.ok(!intoCity, `没钱就不该往废墟里走，实际 ${JSON.stringify(b)}`);
+});
+
+test('战役2.0按地图规模配对布矿，换先手、读档和回放不改变矿址', () => {
+  for (const [size, count] of [[12,2],[16,4],[20,6],[24,8],[32,10],[64,18]] as const) {
+    const cfg = { ...DEFAULT_CONFIG, size, firstSide:'A' as const };
+    const base = createMatch(cfg, 121605);
+    const s = createMatch({ ...cfg, campaignV2:true }, 121605);
+    assert.deepEqual(s.tiles, base.tiles);
+    assert.deepEqual(s.cities, base.cities);
+    assert.deepEqual(s.units, base.units);
+    assert.equal(s.mineSites?.length, count);
+    assert.equal(new Set(s.mineSites!.map(p => p.y * size + p.x)).size, count);
+    assert.deepEqual(createMatch({ ...s.config, firstSide:'B' }, 121605).mineSites, s.mineSites);
+    const back = decodeGameState(encodeGameState(s))!;
+    assert.equal(back.config.campaignV2, true);
+    assert.deepEqual(back.mineSites, s.mineSites);
+    const replay = buildReplay({config:s.config, seed:s.seed, actions:[{ type:'END_TURN' }]});
+    assert.ok(replay.ok);
+    assert.deepEqual(replay.session.finalState.mineSites, s.mineSites);
+  }
+});
+
+test('战役2.0只折算经济兵自身产金，矿金足额叠加，原主重建同时生效', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, size:16, firstSide:'A', campaignV2:true }, 121605);
+  const [m,n] = s.mineSites!;
+  const a = findUnit(s,'A','militia');
+  const b = s.units.find(u => u.owner === 'A' && u.id !== a.id && u.type === 'militia')!;
+  s.units = [a,b];
+  const base = incomeOf(s,'A');
+  assert.equal(base,84);
+  Object.assign(a,m);
+  assert.equal(incomeOf(s,'A'),base+30);
+  Object.assign(b,n);
+  assert.equal(incomeOf(s,'A'),base+60);
+  a.type = 'lumberjack';
+  s.tiles[a.y*s.w+a.x]!.terrain = 'forest';
+  s.tiles[a.y*s.w+a.x-1]!.terrain = 'water';
+  const classic = { ...s, config:{ ...s.config, campaignV2:undefined }, mineSites:undefined };
+  assert.equal(unitIncome(classic,a),15);
+  assert.equal(unitYieldAt(s,a,a.x,a.y).gold,37);
+  assert.equal(incomeOf(s,'A'),base+67);
+  const city = citiesOf(s,'A')[0]!;
+  city.maxHp = 45;
+  city.formerOwner = 'A';
+  assert.equal(rebuiltCityHp(s,city,'A'),23);
+  assert.equal(rebuiltCityHp(s,city,'B'),14);
+});
+
+test('两翼争夺与经典同图，交换先手不改变矿址或地形，战报能复原', () => {
+  for (const seed of [121601, 121605, 121610, 121611]) {
+    const cfg = { ...DEFAULT_CONFIG, firstSide:'A' as const };
+    const base = createMatch(cfg, seed);
+    const s = createMatch({ ...cfg, mineContest:true, fortifiedRebuild:true }, seed);
+    const swap = createMatch({ ...cfg, mineContest:true, firstSide:'B' }, seed);
+    assert.equal(base.mineSites, undefined);
+    assert.equal(s.config.fortifiedRebuild, undefined);
+    assert.deepEqual(s.tiles, base.tiles);
+    assert.deepEqual(s.cities, base.cities);
+    assert.deepEqual(s.units, base.units);
+    assert.equal(s.mineSites?.length, 2);
+    assert.deepEqual(s.mineSites, swap.mineSites);
+    assert.equal(mineCount(s, 'A') + mineCount(s, 'B'), 0);
+    assert.equal(incomeOf(base,'A') - incomeOf(s,'A'), 16);
+    assert.equal(base.players.A.gold - s.players.A.gold, 16);
+    const back = decodeGameState(encodeGameState(s))!;
+    assert.deepEqual(back.mineSites, s.mineSites);
+    assert.equal(back.config.mineContest, true);
+    const replay = buildReplay({config:s.config, seed, actions:[{ type:'END_TURN' }]});
+    assert.ok(replay.ok);
+    assert.deepEqual(replay.session.finalState.mineSites, s.mineSites);
+  }
+});
+
+test('地面部队占矿立即计入收入，驻守结算一次，换人、离开、阵亡或起飞后重算', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, firstSide:'A', mineContest:true }, 121605);
+  const [m,n] = s.mineSites!;
+  const a = findUnit(s,'A','militia'), b = findUnit(s,'B','militia');
+  const origin = {x:a.x,y:a.y};
+  const gold = s.players.A.gold, baseA = incomeOf(s,'A'), baseB = incomeOf(s,'B');
+  assert.equal(unitYieldAt(s,a,m!.x,m!.y).gold, 16);
+  assert.equal(mineCount(s,'A'), 0);
+  Object.assign(a, m);
+  assert.equal(mineCount(s,'A'), 1);
+  assert.equal(incomeOf(s,'A'), baseA + 16);
+  assert.equal(s.players.A.gold, gold);
+  a.layer = 'air';
+  assert.equal(incomeOf(s,'A'), baseA);
+  delete a.layer;
+  a.hp = 0;
+  assert.equal(mineCount(s,'A'), 0);
+  a.hp = 1;
+  Object.assign(a, origin);
+  Object.assign(b, m);
+  assert.equal(incomeOf(s,'A'), baseA);
+  assert.equal(incomeOf(s,'B'), baseB + 16);
+  const end = applyAction(s, {type:'END_TURN'});
+  assert.ok(end.ok);
+  assert.equal(end.state.players.B.gold, s.players.B.gold + baseB + 16);
+  assert.equal(end.state.players.A.gold, gold);
+  Object.assign(a, n);
+  assert.equal(incomeOf(s,'A'), baseA + 16);
+  const other = s.units.find(u => u.owner === 'A' && u.id !== a.id && u.type === 'militia')!;
+  Object.assign(other, m);
+  Object.assign(b, origin);
+  assert.equal(mineCount(s,'A'), 2);
+  assert.equal(incomeOf(s,'A'), baseA + 32);
+});
+
+test('关卡、远征、肉鸽、沙盒、多人局均不放矿或扣矿金', () => {
+  for (const extra of [{ level: levelById('level:probe-flat')! }, { extractZoneId:'E1' },
+    { noIncome:true }, { godMode:true }, { playerCount:3 as const }]) {
+    const cfg = { ...DEFAULT_CONFIG, ...extra };
+    const s = createMatch({ ...cfg, mineContest:true }, 121605);
+    const trial = createMatch({ ...cfg, campaignV2:true }, 121605);
+    assert.equal(trial.config.campaignV2, undefined);
+    assert.equal(trial.mineSites, undefined);
+    assert.equal(incomeOf(trial,'A'), incomeOf(createMatch(cfg,121605),'A'));
+    assert.equal(s.config.mineContest, undefined);
+    assert.equal(s.mineSites, undefined);
+    assert.equal(incomeOf(s,'A'), incomeOf(createMatch(cfg,121605),'A'));
+  }
+});
+
+test('守城反攻只提高本次破城原主的重建耐久，读档和回放一致', () => {
+  for (const enabled of [false, true]) for (const former of ['A','B'] as const) {
+    const s = fresh(enabled ? { fortifiedRebuild: true } : {}, 8899);
+    const city = citiesOf(s, 'A')[0]!;
+    city.formerOwner = former;
+    city.owner = null;
+    city.ruined = true;
+    city.hp = 0;
+    city.maxHp = 45;
+    const foot = findUnit(s, 'A', 'militia');
+    foot.x = city.x;
+    foot.y = city.y;
+    s.units = [foot];
+    s.current = 'A';
+    s.players.A.gold = 500;
+    refreshMemory(s);
+    const loaded = decodeGameState(encodeGameState(s))!;
+    assert.equal(loaded.config.fortifiedRebuild, enabled || undefined);
+    const action = { type: 'REBUILD' as const, unitId: foot.id, cityId: city.id };
+    const result = applyAction(loaded, action);
+    assert.ok(result.ok);
+    const expected = enabled && former === 'A' ? 23 : 14;
+    assert.equal(cityById(result.state, city.id)?.hp, expected);
+    assert.equal(cityById(result.state, city.id)?.formerOwner, undefined);
+    assert.equal(result.state.players.A.gold, 500 - rebuildCost(city));
+    const replay = buildReplay({ seed: s.seed, config: s.config, initial: s, actions: [action] });
+    assert.ok(replay.ok);
+    assert.equal(cityById(replay.session.finalState, city.id)?.hp, expected);
+  }
+});
+
+test('专用模式和旧设施规则不会继承标准战役重建开关', () => {
+  const options: Partial<MatchConfig>[] = [
+    { level: levelById('level:probe-flat')! }, { extractZoneId: 'E1' }, { godMode: true },
+    { noIncome: true }, { freeRebuild: true }, { facilityRules: 'legacy' },
+  ];
+  for (const extra of options) {
+    const s = createMatch({ ...BASE, fortifiedRebuild: true, ...extra }, 8899);
+    assert.equal(s.config.fortifiedRebuild, undefined);
+  }
 });
 
 test('各代 AI 用显式重建恢复最后一座城市，动作可回放', () => {

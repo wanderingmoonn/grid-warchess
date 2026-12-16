@@ -18,6 +18,7 @@
  * （见 ability-hooks.ts 的说明）。以前这一层是一长串 `if (hasAbility(def,'xxx'))`，
  * 于是每加一个扩展兵种都要改这个文件，rules.ts 慢慢变成了一张兵种清单。
  */
+import { campaignEconomyGold, CITY_DIVERSION, mineGold, type MineSite } from './campaign-mines.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -80,6 +81,7 @@ import {
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
+  supportsFortifiedRebuild,
   CONFIG,
   WATER_TERRAINS,
   ERAS,
@@ -1564,14 +1566,21 @@ export function rebuildActionFor(s: GameState, city: City): Extract<Action, { ty
   return unit ? { type: 'REBUILD', unitId: unit.id, cityId: city.id } : null;
 }
 
+/** 重建按钮和结算共用此值。在清除 formerOwner 之前按本次破城归属计算。 */
+export function rebuiltCityHp(s: GameState, city: City, owner: PlayerId): number {
+  const fortified = (s.config.campaignV2 || s.config.fortifiedRebuild) && city.formerOwner === owner &&
+    supportsFortifiedRebuild(s.config);
+  return Math.max(1, Math.ceil(city.maxHp * (fortified ? CITY.fortifiedRebuildHpRatio : CITY.captureHpRatio)));
+}
+
 function finishCityRebuild(s: GameState, unit: Unit, city: City): void {
   const price = rebuildCost(city, s.config.freeRebuild === true);
   const previous = city.formerOwner ?? city.owner;
+  city.hp = rebuiltCityHp(s, city, unit.owner);
   s.players[unit.owner].gold -= price;
   city.owner = unit.owner;
   city.ruined = false;
   delete city.formerOwner;
-  city.hp = Math.max(1, Math.ceil(city.maxHp * CITY.captureHpRatio));
   city.capturedTurn = s.turn;
   const prefix = neutralFacilities(s.config) ? '' : '入驻废墟，';
   pushLog(s, unit.owner, `${prefix}支付 ${price} 金重建，${cityName(city)} 归你`, true);
@@ -4938,6 +4947,15 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyYield) yields = e.hooks.modifyYield({ state: s, unit: u, yields });
   }
+  // 先折算含临水和扩展修正的经济兵产金，最后单独加矿金。非金币资源保持原值。
+  if (s.config.campaignV2 && yields[GOLD]) {
+    yields = { ...yields, [GOLD]: campaignEconomyGold(s.config, def, yields[GOLD]) };
+  }
+  if (s.mineSites && canWorkMine(s, u)) {
+    for (const site of s.mineSites) {
+      if (coversTile(s, u, site.x, site.y)) yields = { ...yields, [GOLD]: (yields[GOLD] ?? 0) + mineGold(s.config) };
+    }
+  }
   return cleanCost(yields);
 }
 
@@ -4982,10 +5000,27 @@ export function unitYieldAt(s: GameState, u: Unit, x: number, y: number): Resour
   return yields;
 }
 
+/** 以当前站位为准，进出矿区本身不发钱。空地和地面驻军上方的飞机都不占矿。 */
+export function canWorkMine(s: GameState, u: Unit): boolean {
+  const def = s.unitTypes[u.type];
+  return !!def && boardIdOf(u) === EARTH && u.hp > 0 && def.category !== 'building' &&
+    def.domain !== 'water' && def.move > 0 && !isAirborne(s, u);
+}
+
+export function mineOccupant(s: GameState, site: MineSite): Unit | undefined {
+  return s.units.find(u => coversTile(s, u, site.x, site.y) && canWorkMine(s, u));
+}
+
+export function mineCount(s: GameState, p: PlayerId): number {
+  if (!s.mineSites) return 0;
+  return s.mineSites.filter(site => mineOccupant(s, site)?.owner === p).length;
+}
+
 /** 单城基础产金。无双的城只负责守备和休整，升级时代也不产金。 */
 export function cityIncomeOf(s: GameState, city: City): number {
   if (!isActiveCity(city) || isMusou(s) || s.config.noIncome) return 0;
-  return eraDef(city.era).cityIncome;
+  const diverted = s.mineSites?.length && boardIdOf(city) === EARTH;
+  return Math.max(0, eraDef(city.era).cityIncome - (diverted ? CITY_DIVERSION : 0));
 }
 
 /**
@@ -7528,6 +7563,9 @@ export function buildSiteError(
       const tx = x + dx;
       const ty = y + dy;
       if (!inBoundsOn(s, boardIdOf(builder), tx, ty)) return '目标越界';
+      if (boardIdOf(builder) === EARTH && s.mineSites?.some(m => m.x === tx && m.y === ty)) {
+        return '矿区须留给地面部队驻守，不可建造';
+      }
       const tile = tileAtOn(s, boardIdOf(builder), tx, ty);
       if (!tile) return '目标越界';
       if (unitInLayerOn(s, boardIdOf(builder), tx, ty)) return '这里已经有单位或建筑了';
@@ -9453,7 +9491,9 @@ function doEndTurn(s: GameState): ActionResult {
   recoverCities(s, nextPlayer);
 
   const label = Object.keys(income).length > 0 ? incomeLabel(income) : '没有收入';
-  pushLog(s, nextPlayer, `回合开始，获得 ${label}`);
+  const mines = mineCount(s, nextPlayer);
+  const note = mines ? `（含 ${mines} 处矿区基础产金 ${mines * mineGold(s.config)}）` : '';
+  pushLog(s, nextPlayer, `回合开始，获得 ${label}${note}`);
 
   for (const e of activeExpansions(s)) {
     e.hooks.onTurnStart?.({ state: s, player: nextPlayer, api: abilityApi });
