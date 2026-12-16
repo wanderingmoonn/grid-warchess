@@ -531,6 +531,22 @@ export interface UnitTypeDef {
    * 视线遮挡怎么算见 `src/core/sight.ts`。
    */
   blocksVision?: boolean;
+  /**
+   * 不受玩家控制（2026-12-16，粉末雨 P0）：为真 = 玩家不能操作这个单位。
+   *
+   * 不写 = 玩家可以照常操作。为真的单位：玩家对它的 MOVE / ATTACK / SIEGE /
+   * BUILD / UNIT_ACTION 一律被规则层拒掉（「不受控制」）——它只听自己的
+   * 单兵 AI（`aiProfile`）的。给收容物（如粉末雨里炸出来的新雕像）用。
+   */
+  uncontrolled?: boolean;
+  /**
+   * 友伤（2026-12-16，粉末雨 P1）：为真 = 这个单位**可以攻击自己人**。
+   *
+   * 不写 = 默认不能打自己人（同队/同盟都挡）。为真时「不能攻击友军」这条判据
+   * 对它放行：可攻击目标列表里有自己人、攻击/溅射能打到自己人。
+   * 给收容物（如雕像）和以后需要攻击自己人的兵用。
+   */
+  canHitAllies?: boolean;
   /** 固定每回合收入 */
   income?: number;
   /**

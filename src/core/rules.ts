@@ -3770,12 +3770,18 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
 
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
   if (!canAttack(unit)) return [];
+  /*
+   * 友伤（2026-12-16，粉末雨 P1）：兵种开了 `canHitAllies` 的单位可以攻击
+   * 自己人——「不能攻击友军」这条对手里拿自己人当目标时放行（但仍不能打自己）。
+   */
+  const hitAllies = utype(s, unit.type)?.canHitAllies === true;
   return s.units.filter(
     (u) =>
-      u.owner !== unit.owner &&
-      // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
-      // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
-      !sameTeam(s, unit.owner, u.owner) &&
+      u.id !== unit.id &&
+      (hitAllies ||
+        // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
+        // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
+        (u.owner !== unit.owner && !sameTeam(s, unit.owner, u.owner))) &&
       canStrike(s, unit, u) &&
       // 看得见才打得到（开雾时才管）。派生的候选列表和真正的校验共用这一条，
       // 否则 AI 会提一个必被拒的动作，界面也会画一个点不动的红框。
@@ -4322,7 +4328,8 @@ function splashVictims(
    */
   const board = opts.onBoard ?? boardIdOf(attacker);
   for (const v of s.units) {
-    if (sameTeam(s, v.owner, attacker.owner)) continue;
+    // 友伤（2026-12-16，P1）：攻击者开了 canHitAllies 时溅射也能波及自己人
+    if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, v.owner, attacker.owner)) continue;
     if (boardIdOf(v) !== board) continue;
     if (skip.has(v.id)) continue;
     // 占到任意一格就算被覆盖：多格单位只挨一份（名单按单位去重）
@@ -5629,12 +5636,21 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
     action.type !== 'SIEGE' &&
     action.type !== 'HERO_SKILL' &&
     action.type !== 'BUILD' &&
-    action.type !== 'USE_DEVICE'
+    action.type !== 'USE_DEVICE' &&
+    action.type !== 'UNIT_ACTION'
   ) {
     return null;
   }
   const unit = s.units.find((x) => x.id === action.unitId);
   if (!unit) return null;
+  /*
+   * 不受玩家控制（2026-12-16，粉末雨 P0）：兵种开了 `uncontrolled` 的单位，
+   * 玩家（`by` = s.current，即走命令这一方）不能给它下任何主动命令。
+   * 它自己不听命令——只听 `aiProfile` 的单兵 AI（接管层走的是自己的路径，不经这里）。
+   */
+  if (utype(s, unit.type)?.uncontrolled === true) {
+    return `${utype(s, unit.type)?.name ?? '这个单位'}不受控制`;
+  }
   for (const e of activeExpansions(s)) {
     const reason = e.hooks.canCommand?.({ state: s, unit });
     if (reason) return reason;
@@ -6854,7 +6870,7 @@ function doAttack(
   if (boardIdOf(attacker) !== boardIdOf(defender)) {
     return { ok: false, reason: '不在同一张图上，打不到' };
   }
-  if (!neutralBridge && sameTeam(s, defender.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军' };
+  if (!neutralBridge && utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, defender.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军' };
   /*
    * 看得见才打得到。
    *

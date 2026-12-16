@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets } from '../../../src/core/rules.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
@@ -212,10 +212,59 @@ export function run() {
     const claim = askStatue(s);
     assert.deepEqual(claim.actions, [], '只看到建筑时不把它当目标');
   });
+
+  runFields();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
   if (stats.failed > 0) process.exit(1);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
+ * ══════════════════════════════════════════════════════════════════ */
+
+export function runFields() {
+  test('P0 不受控制：兵种开了 uncontrolled → 玩家对它下 MOVE / ATTACK 被拒（「不受控制」）', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    place2(s, 'B', 'militia', 5, 4);
+    s.unitTypes['militia'].uncontrolled = true;
+    s.current = 'A';
+    const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: 5, y: 4 });
+    assert.equal(r.ok, false, '不受控制的单位走不动（玩家命令被拒）');
+    assert.ok(/不受控制/.test(r.ok ? '' : r.reason), `拒因要说「不受控制」：${r.ok ? '' : r.reason}`);
+    // 把它关回去 → 玩家又能操作
+    s.unitTypes['militia'].uncontrolled = false;
+    const r2 = applyAction(s, { type: 'MOVE', unitId: u.id, x: 6, y: 5 });
+    assert.equal(r2.ok, true, '默认（没写 uncontrolled）照常能走');
+  });
+
+  test('P1 友伤：兵种开了 canHitAllies → 能把自己人列进攻击目标、打得到', () => {
+    const s = flat();
+    const a = place2(s, 'A', 'militia', 5, 5);
+    const ally = place2(s, 'A', 'militia', 5, 4);
+    s.current = 'A';
+    // 默认：自己人不在攻击目标里
+    assert.equal(attackableTargets(s, a).some((u) => u.id === ally.id), false, '默认抽不到自己人');
+    // 开了友伤
+    s.unitTypes['militia'].canHitAllies = true;
+    assert.equal(attackableTargets(s, a).some((u) => u.id === ally.id), true, '开了友伤：自己人在目标列表里');
+    const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: ally.id });
+    assert.equal(r.ok, true, `开了友伤可以打自己人：${r.ok ? '' : r.reason}`);
+    // 自己不能打自己
+    assert.equal(attackableTargets(s, a).some((u) => u.id === a.id), false, '自己永远不在目标列表里');
+  });
+
+  test('P1 友伤：默认（没写 canHitAllies）仍然不能攻击友军', () => {
+    const s = flat();
+    const a = place2(s, 'A', 'militia', 5, 5);
+    const ally = place2(s, 'A', 'militia', 5, 4);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: ally.id });
+    assert.equal(r.ok, false);
+    assert.ok(/友军/.test(r.ok ? '' : r.reason), '拒因还是「不能攻击友军」');
+  });
 }
