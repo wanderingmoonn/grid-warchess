@@ -196,7 +196,7 @@ export const mainCh4OilPort: LevelDef = {
   ],
   /*
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
-   *   ① 速战速决：55 步内占领油港城（海陆两条线都要快）；
+   *   ① 速战速决：34 步内占领油港城（海陆两条线都要快）；
    *   ② 舰不沉：我方两条炮艇一条都不能沉（勾上后自动禁造炮艇——不然新造的船分不清）；
    *   ③ 铁索横江：敌方湖口多两条炮艇（海军线被堵得更死，逼你走陆路或先清船）。
    */
@@ -204,8 +204,8 @@ export const mainCh4OilPort: LevelDef = {
     {
       id: 'oilport-fast',
       title: '速战速决',
-      desc: '在 55 次行动内占领油港城',
-      check: { kind: 'maxTurns', max: 55 },
+      desc: '在 34 次行动内占领油港城',
+      check: { kind: 'maxTurns', max: 34 },
     },
     {
       id: 'oilport-gunboat',

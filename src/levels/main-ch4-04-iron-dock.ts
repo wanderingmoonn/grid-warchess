@@ -154,7 +154,7 @@ export const mainCh4IronDock: LevelDef = {
       era: 4,
       category: 'combat',
       cost: 300,
-      move: 4,
+      move: 5,
       atk: 55,
       armor: 14,
       maxHp: 200,
@@ -211,9 +211,10 @@ export const mainCh4IronDock: LevelDef = {
     },
   ],
   /*
-   * 困难三星（2026-12-15 草稿，数值待实机校准）：
+   * 困难三星（2026-12-16 用户改，数值待实机校准）：
    *   ① 两城俱全：头目砸塌任意一座城都算失败（modifier.loseOnCityLost；普通玩法里两城全毁才输）；
-   *   ② 速战速决：28 步内打沉船督（他每一回合都在逼近，越快越安全）；
+   *      ——它已经起到了限制回合数的作用（丢城即输），所以**不再另设「速战速决」**；
+   *   ② 铁甲不沉：开局两条铁甲舰一条都不沉（勾上后自动禁造铁甲舰，口径只剩开局那两条）；
    *   ③ 精锐敌军：敌军全员生命 +25%、攻击 +15%（船督更肉、炮艇更凶）。
    */
   challenges: [
@@ -225,10 +226,10 @@ export const mainCh4IronDock: LevelDef = {
       check: { kind: 'clearWithModifier' },
     },
     {
-      id: 'irondock-fast',
-      title: '速战速决',
-      desc: '在 28 次行动内打沉船督',
-      check: { kind: 'maxTurns', max: 28 },
+      id: 'irondock-ironclad',
+      title: '铁甲不沉',
+      desc: '我方铁甲舰全程不沉（开局后不能再造铁甲舰）',
+      check: { kind: 'noLossOfType', type: 'ironclad' },
     },
     {
       id: 'irondock-elite',

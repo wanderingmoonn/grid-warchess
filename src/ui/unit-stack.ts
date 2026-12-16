@@ -39,3 +39,29 @@ export function chooseStackTarget(s: GameState, options: Unit[], attack: (id: st
   if (dialog.showModal) dialog.showModal();
   else dialog.open = true;
 }
+
+/**
+ * 同格循环点选（2026-12-16 从 main.ts 的 `pickUnitId` 里抽出来的纯逻辑）。
+ *
+ * 点同一格时按顺序翻：单位们（`unitIds`，已在栈顶的排前面）…**最后才是城市**（`cityId`，有的话）。
+ * 这解决"城市 4 格全被建筑/驻军占满时，玩家连点同一格能不能点到城市"：
+ * 因为 cityId 排在最后，循环 1..n 次就会轮到它。
+ * `prev` 是上一次的 pick 结果（用来判断是不是"又点了同一格"）。
+ */
+export type PickCycle = { key: number; ids: string[]; index: number };
+
+export function cyclePick(
+  prev: PickCycle | null,
+  key: number,
+  unitIds: readonly string[],
+  cityId: string | null,
+): { picked: string | 'city' | null; next: PickCycle | null } {
+  const ids = cityId ? [...unitIds, 'city:' + cityId] : [...unitIds];
+  if (ids.length === 0) return { picked: null, next: null };
+  const sameList =
+    prev !== null && prev.key === key && prev.ids.length === ids.length && ids.every((id, i) => id === prev.ids[i]);
+  const index = sameList ? (prev!.index + 1) % ids.length : 0;
+  const hit = ids[index]!;
+  const picked = hit.startsWith('city:') ? ('city' as const) : hit;
+  return { picked, next: { key, ids, index } };
+}

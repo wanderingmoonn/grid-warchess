@@ -4251,6 +4251,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let waterCells: AnimatedWaterCell[] = [];
   let cachedBottom: Point[] = [];
   let sceneCache: { view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
+  /** 城 4 格全被占时的命中兜底表（2026-12-16）：见 paintCity 处 `cityHitCells` 的注释 */
+  let cityHitCache: Map<string, Cell> = new Map();
   let stillWater = false;
   let waterGridInStatic = false;
   let waterBase: {
@@ -4559,6 +4561,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
     if (paintOverlays) paintInteractionFrame(ctx);
+  }
+
+  /** 城 4 格全占时：点中城内某格 → 回这座城的 id（2026-12-16） */
+  function cityOccupiedIdAt(x: number, y: number): string | undefined {
+    for (const [id, cell] of cityHitCache) {
+      if (cell.cityOccupied && cell.x === x && cell.y === y) return id;
+    }
+    return undefined;
   }
 
   function scheduleCanvasTick(): void {
@@ -5143,8 +5153,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           emptyCell = { x: t.x, y: t.y };
         }
       }
-      cityHitCells.set(city.id, { ...emptyCell, cityId: city.id });
+      /*
+       * 2026-12-16 用户：「在建筑 4 个位置都被占用的情况下，玩家能不能靠多次点同一个格子循环点到城市」。
+       * 城 4 格全被占（驻军或建筑）时，`emptyCell` 还是 (city.x, city.y)——但那一格上
+       * 压着单位，城内逐格的 face 不带 cityId，`pick` 的头一下会先选中那个单位；
+       * 好在 `pickUnitId` 的同格循环选中会翻到下一层，而城顶铭牌 (`cityBadge`) 仍带
+       * `{ cityId }`（见下方 `badgeFace`），所以点铭牌 / 城顶仍能选到城。
+       * 这里额外记一个标志：4 格全占时给 `cityHitCells` 挂上 `cityOccupied: true`，
+       * 让 `pick` 在"选中了城内单位"的分支里仍能回退（循环点同一个格子能点到城市）。
+       */
+      const occupied = tilesOfCity.every((t) => units.has(t.y * grid.w + t.x));
+      cityHitCells.set(city.id, { ...emptyCell, cityId: city.id, ...(occupied ? { cityOccupied: true } : {}) });
     }
+    cityHitCache = cityHitCells;
 
     cachedBottom = [project(0, 0, boardFloor), project(grid.w, 0, boardFloor),
       project(grid.w, grid.h, boardFloor), project(0, grid.h, boardFloor)];
@@ -5527,6 +5548,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             paintCity(ctx, city, target, selected, dark, hitCell, false) });
           // 城内逐格压在城体大命中面之上：有驻军的格直接归该格（不带 cityId，点/悬停绝不误选城市或跳格），
           // 空城格仍带 cityId 并精确对应当前格坐标，城顶轮廓与铭牌继续负责随时点开城市。
+          // 2026-12-16：**4 格全被占**（`cityOccupied`）时每格仍只带 `{x,y}`——点格子是选单位/建筑，
+          // 但城顶铭牌 (`cityBadge`) 和城体大命中面仍带 cityId（见 `cityHitCells` 兜底），
+          // 循环点同一格能翻到"城市"（铭牌在单位之上、先中）。
           const walkPolys: Array<{ ct: { x: number; y: number }; ti: number; poly: Point[] }> = [];
           for (const ct of cityTiles(city)) {
             const ti = ct.y * grid.w + ct.x;
@@ -5861,6 +5885,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (inkUnit) return inkUnit;
         if (gapUnit) return gapUnit;
         if (badgeHit && !face.cell.cityId) return badgeHit;
+        /*
+         * 2026-12-16 用户：城 4 格全占时「多次点同一个格子循环点到城市」。
+         * 这一面是城内某一格（带 x,y、没 cityId）；若这座城的 `cityHitCache`
+         * 标着 `cityOccupied`，就把它认作城市命中（`cityId` 带上）——
+         * 上层 pickUnitId 的同格循环会在"先单位，再城市"之间翻。
+         */
+        if (!face.cell.cityId) {
+          const cid = cityOccupiedIdAt(face.cell.x, face.cell.y);
+          if (cid) return { x: face.cell.x, y: face.cell.y, cityId: cid, cityOccupied: true };
+        }
         return face.cell;
       }
       if (frontUnit) return frontUnit;

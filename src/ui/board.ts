@@ -418,6 +418,8 @@ export interface BoardHit {
   x: number;
   y: number;
   cityId?: string;
+  /** 城市 4 格全被占（驻军/建筑）时同样保留 cityId——循环点同一格要能点到城市（2026-12-16） */
+  cityOccupied?: boolean;
   /** 本次优先命中的单位，供同格叠放时确认攻击对象。 */
   targetUnitId?: string;
 }

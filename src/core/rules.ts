@@ -7763,28 +7763,11 @@ export function buildSiteError(
     return `${def.name}${adjacentRequirementText(def, (id) => s.unitTypes[id]?.name ?? id)}`;
   }
 
-  // 别把自己堵死：城市格的出兵位是产线的命门。
-  //
-  // 现实里踩过太多次——在城里仅剩的那格空地上盖一座塔，城市的产兵格就变成 0，
-  // 从此一兵不出，而界面上只是"没有可造的兵"这种不痛不痒的提示。
-  // 占 2×2 的建筑要一次吃掉四格，更容易把城堵死，所以按"盖完之后还剩几格"算。
-  const hostCity = s.cities.find(
-    (c) =>
-      c.owner === builder.owner &&
-      x >= c.x &&
-      x < c.x + c.size &&
-      y >= c.y &&
-      y < c.y + c.size,
-  );
-  if (hostCity) {
-    const covered = (tx: number, ty: number) => tx >= x && tx < x + n && ty >= y && ty < y + n;
-    const slotsLeft = cityTiles(hostCity).filter(
-      (t) => !covered(t.x, t.y) && !unitInLayerOn(s, boardIdOf(builder), t.x, t.y),
-    );
-    if (slotsLeft.length === 0) {
-      return '这一格是这座城最后一个出兵位，建在这里会让它再也造不出兵';
-    }
-  }
+  /*
+   * 2026-12-16 用户：「城市里面造建筑如果把 3 个格子都占用的话，最后一个格子会阻止玩家操作，
+   * 但是这个保护是在能拆除单位之前的东西，现在不需要了，直接把这个保护撤掉。」
+   * 所以这里不再拦"最后一个出兵位"——城全被占满是玩家自己的选择，能拆回来。
+   */
 
   // 距离：绝大多数建筑按 CONFIG.buildRange 算；少数"本来就要盖在远处"的
   // （海上钻井平台）在兵种数据里自己写一个更大的数——放宽的只是距离，

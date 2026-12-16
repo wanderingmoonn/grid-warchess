@@ -189,7 +189,7 @@ export const mainCh4IronRiders: LevelDef = {
    * 真正的胜负由下面 `city-broken` 那条事件判（`cityHp <= 1` → `win`）。
    *
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
-   *   ① 攻城略地：40 步内打下敌城（时间压力 = 这一关的考点：慢了三点就变成他的）；
+   *   ① 攻城略地：36 步内打下敌城（时间压力 = 这一关的考点：慢了三点就变成他的）；
    *   ② 兵微将寡：开局少一名我方机枪队（这一关的远程火力，抽掉一个，容错更低）；
    *   ③ 产能爬坡：每造一次同一兵种乘 1.01、1.02、1.03…（这一关玩家虽无城，但可以造
    *     兵营获得产线——这是预期解法，反复造兵就要算账）。
@@ -198,8 +198,8 @@ export const mainCh4IronRiders: LevelDef = {
     {
       id: 'riders-fast',
       title: '攻城略地',
-      desc: '在 40 次行动内打下敌城',
-      check: { kind: 'maxTurns', max: 40 },
+      desc: '在 36 次行动内打下敌城',
+      check: { kind: 'maxTurns', max: 36 },
     },
     {
       id: 'riders-thin',

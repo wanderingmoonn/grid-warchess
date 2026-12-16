@@ -486,6 +486,7 @@ import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
+import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
@@ -26715,6 +26716,8 @@ runAngledSmoke();
 runChapter();
 // 困难词条「产能爬坡 / 产能过热 / 涉水而过」（2026-12-15）
 runChallengeCost();
+// 城 4 格全占：撤掉「最后一个出兵位」保护 + 同格循环点到城市（2026-12-16）
+runCityOccupied();
 // 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）

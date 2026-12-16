@@ -5,7 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
-import { stackRank, chooseStackTarget } from './ui/unit-stack.ts';
+import { stackRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
@@ -188,7 +188,7 @@ import {
 } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
-import type { BoardUi } from './ui/board.ts';
+import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
@@ -3948,7 +3948,7 @@ function stackAt(x: number, y: number): Unit[] {
  * 飞行单位停在敌人头顶时，玩家按 Shift 点的意思一定是打脚下那个，
  * 不是选中自己的兵。
  */
-function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boolean): string | null {
+function pickUnitId(coords: BoardHit | null, preferTarget: boolean): string | null {
   if (!coords) {
     boardOperation.pickState = null;
     return null;
@@ -3967,6 +3967,20 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
       boardOperation.pickState = { key, ids, index: list.indexOf(hit) };
       return hit.id;
     }
+  }
+
+  /*
+   * 2026-12-16 用户：城市 4 格全被占（驻军/建筑）时，**多次点同一格要能点到城市**。
+   *
+   * 原来这一格上有单位 → 这里只会翻单位、永远翻不到城。
+   * 现在循环列表 = 单位们 +（该格属于"4 格全占的城"时）**城市**（放在最后）；
+   * 连点会依次翻完所有单位，再翻到城市。`cyclePick` 在 ui/unit-stack.ts 里。
+   */
+  const cityHere = coords.cityOccupied ? coords.cityId ?? null : null;
+  if (cityHere) {
+    const res = cyclePick(boardOperation.pickState, key, ids, cityHere);
+    boardOperation.pickState = res.next;
+    return res.picked === 'city' ? null : res.picked;
   }
 
   if (!boardOperation.pickState || boardOperation.pickState.key !== key) {
@@ -4065,15 +4079,16 @@ function canRepeatSkill(unitId: string, skillId: string): boolean {
  * 而那段等待恰恰是最想点开对面那个兵、看看它射程几格、还剩多少血的时候。
  * 动词不用在这里挡：面板拿到的 myTurn 是假，产兵/升级/技能本来就是灰的。
  */
-function inspectAt(coords: { x: number; y: number; cityId?: string } | null): void {
+function inspectAt(coords: BoardHit | null): void {
   if (!coords) return;
 
-  if (coords.cityId) {
+  if (coords.cityId && !coords.cityOccupied) {
     selectCity(coords.cityId);
     return;
   }
 
   const id = pickUnitId(coords, false);
+  // 2026-12-16：4 格全占的城市，连点同一格翻到"城市"时 pickUnitId 返回 null → 落到下面的 cityAt 分支打开城市
   const u = id ? viewNow().state.units.find((x) => x.id === id) : undefined;
   if (u) {
     // 自己的军营点开是产兵面板，只读的时候也一样：
@@ -4737,7 +4752,12 @@ function onBoardClick(e: Event): void {
   }
 
   // 3.5) 明确点中斜俯视城市主体或 E1 铭牌（且未落在可达格/单位标上）→ 直接打开城市面板
-  if (coords.cityId && city) {
+  // 2026-12-16：4 格全占的城走"同格循环"——这一次轮到城市才打开，否则先选中那格上的单位
+  if (coords.cityId && city && !coords.cityOccupied) {
+    selectCity(city.id);
+    return;
+  }
+  if (coords.cityOccupied && city && !clickedUnitId) {
     selectCity(city.id);
     return;
   }
