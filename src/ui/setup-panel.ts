@@ -1884,11 +1884,12 @@ export function openSetupPanel(
           /*
            * 成绩压成一行：卡片只有 124px 宽，写"已通关 · 12 回合 · 损 0"
            * 必然折成两行，把卡片撑高、和旁边那几张对不齐。
-           * 所以"已通关"用打勾表示，后面只留两个数。
+           * 所以"已通关"用打勾表示，后面只留一个数。
+           * 2026-12-16 用户：「打完一关之后不用显示损失多少，只需要显示用了多少回合」→
+           * 这里不再显示 `损 N`，只显示回合数（旧记录里仍有 myLosses，只是不展示）。
            */
           const bits: string[] = [];
           if (typeof rec?.turns === 'number') bits.push(`${rec.turns} 回合`);
-          if (typeof rec?.myLosses === 'number') bits.push(`损 ${rec.myLosses}`);
           if (!bits.length) bits.push('已通关');
           const showStars = supportsLevelChallenges(lv);
           const stars = showStars ? starsOf(lv) : 0;

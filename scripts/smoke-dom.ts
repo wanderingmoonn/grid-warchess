@@ -16025,6 +16025,10 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
     click('[data-tab="levels"]');
     const fordDone = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node.is-done[data-level="level:main-ford"]');
     assert.ok(fordDone, '写入通关记录后「渡口」应显示为已通关节点');
+    /* 2026-12-16 用户：通关节点只显示「用了多少回合」，不再显示损失数 */
+    const fordMeta = fordDone.querySelector('i')?.textContent ?? '';
+    assert.ok(fordMeta.includes('8 回合'), `已通关节点应显示回合数，实际：${fordMeta}`);
+    assert.ok(!fordMeta.includes('损'), `已通关节点不该再显示损失，实际：${fordMeta}`);
     const litStars = fordDone.querySelectorAll('.chapter-node-stars .star.on').length;
     assert.equal(litStars, 1, '已获 1 星时缩略图星标应点亮 1 颗');
     /* 2026-12-16：老记录（只有 stars、没有 awards）的亮星兜底是金星（老玩家不用重打） */

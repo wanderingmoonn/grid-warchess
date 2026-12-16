@@ -214,7 +214,8 @@ export const mainCh4IronDock: LevelDef = {
    * 困难三星（2026-12-16 用户改，数值待实机校准）：
    *   ① 两城俱全：头目砸塌任意一座城都算失败（modifier.loseOnCityLost；普通玩法里两城全毁才输）；
    *      ——它已经起到了限制回合数的作用（丢城即输），所以**不再另设「速战速决」**；
-   *   ② 铁甲不沉：开局两条铁甲舰一条都不沉（勾上后自动禁造铁甲舰，口径只剩开局那两条）；
+   *   ② 军需吃紧：「铁甲不沉」太难，用户 2026-12-16 让换一个**减少开局金币**的词条——
+   *      开局金 400 → 200（`playerGoldPct: 50`，和 2-2b「司农仰屋」同一条修饰）；
    *   ③ 精锐敌军：敌军全员生命 +25%、攻击 +15%（船督更肉、炮艇更凶）。
    */
   challenges: [
@@ -226,10 +227,11 @@ export const mainCh4IronDock: LevelDef = {
       check: { kind: 'clearWithModifier' },
     },
     {
-      id: 'irondock-ironclad',
-      title: '铁甲不沉',
-      desc: '我方铁甲舰全程不沉（开局后不能再造铁甲舰）',
-      check: { kind: 'noLossOfType', type: 'ironclad' },
+      id: 'irondock-gold',
+      title: '军需吃紧',
+      desc: '开局金币减半（400 → 200）',
+      modifier: { playerGoldPct: 50 },
+      check: { kind: 'clearWithModifier' },
     },
     {
       id: 'irondock-elite',
