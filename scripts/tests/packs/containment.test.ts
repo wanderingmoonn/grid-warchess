@@ -18,7 +18,7 @@ import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
-import { addMark, markKindOf } from '../../../src/core/marks.ts';
+import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
 
 /** 一片 16×16 的平地：城清光、单位清光（方便自己摆场景） */
@@ -221,6 +221,7 @@ export function run() {
   runP2();
   runTiming();
   runP3();
+  runP4();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -232,6 +233,52 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP4() {
+  test('P4 雕像死亡 → 曼哈顿 3 的菱形每格铺一条 statue-dust（charges 3、owner = 原主人）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    statue.hp = 1; // 1 血
+    // 把雕像护甲临时清零（局内共享 unitTypes）让民兵能打死它
+    const prevArmor = s.unitTypes['statue'].armor;
+    s.unitTypes['statue'].armor = 0;
+    const killer = place2(s, 'A', 'militia', 5, 4);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'ATTACK', unitId: killer.id, targetId: statue.id });
+    s.unitTypes['statue'].armor = prevArmor; // 还原
+    assert.equal(r.ok, true, `攻击要成功：${r.ok ? '' : r.reason}`);
+    const st = r.state;
+    assert.equal(st.units.find((u) => u.type === 'statue' && u.owner === 'B'), undefined, '雕像死了');
+    const dust = marksOf(st).filter((m) => m.kind === 'statue-dust');
+    assert.equal(dust.length, 25, '半径 3 的曼哈顿菱形 = 1+4+8+12 = 25 格');
+    for (const m of dust) {
+      assert.equal(m.charges, 3, '每条有 3 回合');
+      assert.equal(m.owner, 'B', '留痕主人 = 原雕像主人');
+      assert.ok(Math.abs(m.x - 5) + Math.abs(m.y - 5) <= 3, '都在曼哈顿 3 以内');
+    }
+    // 中心格有、四个角 (5±3,5) / (5,5±3) 有；对角 (5+2,5+2)（曼哈顿 4）没有
+    assert.ok(dust.some((m) => m.x === 5 && m.y === 5), '中心格有');
+    assert.ok(dust.some((m) => m.x === 8 && m.y === 5), '东 3 格有');
+    assert.equal(dust.some((m) => m.x === 7 && m.y === 7), false, '(7,7) 曼哈顿 4 → 没有');
+  });
+
+  test('P4 别的兵死了不铺粉末（只有雕像才铺）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    const m = place2(s, 'B', 'militia', 5, 5);
+    m.hp = 1;
+    const killer = place2(s, 'A', 'militia', 5, 4);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'ATTACK', unitId: killer.id, targetId: m.id });
+    assert.equal(r.ok, true);
+    assert.equal(marksOf(r.state).filter((x) => x.kind === 'statue-dust').length, 0, '普通兵死 = 不铺粉末');
+  });
+}
 
 export function runP3() {
   test('P3 粉末雨：自己的回合开始 → 范围内单位不分敌我各吃 150（走护甲，像 80 血兵被秒）', () => {

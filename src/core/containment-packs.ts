@@ -20,13 +20,13 @@
  * 还没做：打不死（锁血/后果）、收容目标、规则书 `manualNotes`。
  */
 
-import type { Action, GameState, Unit, UnitTypeDef } from './types.ts';
+import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import type { Expansion, TurnStartCtx, UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 import type { MarkKindDef } from './marks.ts';
-import { marksOf } from './marks.ts';
+import { addMark, marksOf } from './marks.ts';
 import type { AbilityDef } from './abilities.ts';
 import { registerStatus, type StatusDef } from './statuses.ts';
-import { boardIdOf } from './board.ts';
+import { boardIdOf, boardOf } from './board.ts';
 import { distBetweenUnits, sameTeam } from './query.ts';
 import { terrainBlocksSight } from './sight.ts';
 
@@ -236,6 +236,50 @@ function utypeName(s: GameState, type: string): string {
   return s.unitTypes[type]?.name ?? type;
 }
 
+/**
+ * 雕像死亡 → 铺 3 圈留痕（P4）。
+ *
+ * 在 `Expansion.hooks.onUnitKilled` 里调：`victim.type === 'statue'` 时，
+ * 以雕像脚下为中心、**曼哈顿距离 ≤ 3** 的菱形每一格上各放一条 `statue-dust`
+ * 留痕（`owner = victim.owner`、`charges: 3`、`data: { radius: 3, ticks: 0 }`），
+ * 写一条战报。
+ *
+ * 之后：这些留痕的结算全在 `settleStatueDust`（P3 已做）——**只在 victim.owner 的
+ * 回合开始时**对范围内每个单位打 150（走护甲）。
+ *
+ * ⚠️ `onUnitKilled` 里 victim 已经从 `s.units` 里摘掉了（`killUnit` 先 filter 再
+ * 喊钩子），所以只能从 victim 身上读坐标/owner/图——不能查 `s.units` 找它。
+ */
+function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s: GameState, p: PlayerId, text: string, open?: boolean) => void }): void {
+  const board = boardIdOf(victim);
+  const grid = boardOf(s, board);
+  const radius = STATUE_DUST_RADIUS;
+  let placed = 0;
+  for (let dy = -radius; dy <= radius; dy += 1) {
+    for (let dx = -radius; dx <= radius; dx += 1) {
+      if (Math.abs(dx) + Math.abs(dy) > radius) continue; // 曼哈顿菱形
+      const x = victim.x + dx;
+      const y = victim.y + dy;
+      if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+      addMark(s, {
+        kind: STATUE_DUST_KIND,
+        owner: victim.owner,
+        x,
+        y,
+        charges: STATUE_DUST_TURNS,
+        data: { radius, ticks: 0 },
+      });
+      placed += 1;
+    }
+  }
+  api.pushLog(
+    s,
+    victim.owner,
+    `雕像碎裂了——四面八方扬起雕像粉末（${placed} 格，3 回合内每回合 ${STATUE_DUST_DAMAGE} 伤）。`,
+    true,
+  );
+}
+
 /* ── 能力：被注视就停住 ──────────────────────────────────────────── */
 
 const STATUE_GAZE_ABILITY: AbilityDef = {
@@ -420,6 +464,13 @@ export const CONTAINMENT: Expansion = {
      * `AbilityApi`（`hurtPhysical` / `spawn` / `pushLog`）。
      */
     onTurnStart: (c: TurnStartCtx) => settleStatueDust(c),
+    /*
+     * 雕像死亡 → 铺 3 圈粉末留痕（P4）。别的兵死了一律不管。
+     */
+    onUnitKilled: (c) => {
+      if (c.victim.type !== STATUE) return;
+      scatterStatueDust(c.state, c.victim, c.api);
+    },
   },
   marks: [STATUE_DUST_MARK],
   abilities: [STATUE_GAZE_ABILITY, SUPER_SENSE_ABILITY],
