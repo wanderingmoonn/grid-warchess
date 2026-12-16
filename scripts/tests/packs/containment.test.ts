@@ -85,6 +85,8 @@ export function run() {
     assert.equal(d.aiAutonomy, 1, '单兵 AI 全权接管');
     assert.equal(d.aiProfile, 'statue-stalk');
     assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense'], '凝视 + 超感知');
+    assert.equal(d.canHitAllies, true, '友伤：雕像可以攻击自己人（P2）');
+    assert.notEqual(d.uncontrolled, true, '雕像本身不受玩家控制？不——新炸出来的才标记为不受控制');
     assert.ok(expansionById('containment').unitAi.some((p) => p.id === 'statue-stalk'), 'AI profile 要注册');
     // 不能在城里造出来
     const city = fresh({ expansionIds: ['containment'] }).cities.find((c) => c.owner === 'A' && !c.ruined);
@@ -214,6 +216,7 @@ export function run() {
   });
 
   runFields();
+  runP2();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -225,6 +228,47 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP2() {
+  test('P2 雕像 AI 打自己人：自己方民兵贴脸 → 雕像直接攻击它', () => {
+    const s = flat();
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    const ally = place2(s, 'B', 'militia', 5, 4); // 自己人贴脸
+    s.current = 'B';
+    const claim = askStatue(s);
+    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸直接打');
+    assert.equal(claim.actions[0]?.targetId, ally.id, '打的是自己方民兵');
+    // 规则层也真的打得中（canHitAllies 放行）
+    assert.ok(canSeeTile(s, 'B', 5, 4, EARTH));
+    const r = applyAction(s, { type: 'ATTACK', unitId: statue.id, targetId: ally.id });
+    assert.equal(r.ok, true, `雕像能攻击自己人：${r.ok ? '' : r.reason}`);
+    assert.ok((r.state ?? s).units.find((u) => u.id === statue.id));
+  });
+
+  test('P2 雕像 AI 不打雕像、不打建筑、只打「非雕像非城市」的单位', () => {
+    // 只有另一只雕像 → 不动
+    let s = flat();
+    place2(s, 'B', 'statue', 5, 5);
+    place2(s, 'A', 'statue', 5, 4);
+    s.current = 'B';
+    assert.deepEqual(askStatue(s).actions, [], '雕像不互相打');
+    // 只有敌方建筑 → 不动
+    s = flat();
+    place2(s, 'B', 'statue', 5, 5);
+    place2(s, 'A', 'tower', 5, 4);
+    s.current = 'B';
+    assert.deepEqual(askStatue(s).actions, [], '不把建筑当目标');
+    // 自己方和敌方都有兵 → 打最近的（不分敌我）
+    s = flat();
+    place2(s, 'B', 'statue', 5, 5);
+    place2(s, 'B', 'militia', 5, 4); // 自己人贴脸（最近）
+    place2(s, 'A', 'archer', 4, 5); // 敌人 1 格
+    s.current = 'B';
+    const claim = askStatue(s);
+    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸那一手打最近的');
+    assert.equal(claim.actions[0]?.targetId, s.units.find((u) => u.owner === 'B' && u.type === 'militia').id, '不分敌我 → 最近的自己人先挨打');
+  });
+}
 
 export function runFields() {
   test('P0 不受控制：兵种开了 uncontrolled → 玩家对它下 MOVE / ATTACK 被拒（「不受控制」）', () => {

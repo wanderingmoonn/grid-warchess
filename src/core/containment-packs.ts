@@ -141,6 +141,8 @@ const STATUE_DEF: UnitTypeDef = {
   burst: 1,
   vision: 9,
   summonedOnly: true,
+  // 友伤（2026-12-16，粉末雨 P2）：雕像可以攻击自己人
+  canHitAllies: true,
   aiAutonomy: 1,
   aiProfile: 'statue-stalk',
   abilities: [STATUE_GAZE, SUPER_SENSE],
@@ -181,10 +183,23 @@ const SUPER_SENSE_ABILITY: AbilityDef = {
 function statueTargets(c: UnitAiCtx): Unit[] {
   const s = c.state;
   const range = c.def.vision ?? 0;
-  return c.foes.filter(
+  const myBoard = boardIdOf(c.unit);
+  /*
+   * 作者 2026-12-16 23:37 定：**打所有「不是雕像、不是城市」的单位**——不分敌我
+   * （配合 `canHitAllies`），排除只有两样：
+   *   · 同类：`type === 'statue'`（雕像不互相打）；
+   *   · 城市/建筑：`category === 'building'`（不攻击城市）；
+   *   · 自己（`id !== c.unit.id`）。
+   *
+   * 不从 `c.foes` 筛：那一份只有敌方，打自己人得自己从 `s.units` 里拿。
+   * 仍在**同一张图**、**自己视野（9 格）内**。
+   */
+  return s.units.filter(
     (f) =>
+      f.id !== c.unit.id &&
       f.hp > 0 &&
-      boardIdOf(f) === boardIdOf(c.unit) &&
+      boardIdOf(f) === myBoard &&
+      f.type !== STATUE &&
       s.unitTypes[f.type]?.category !== 'building' &&
       Math.abs(f.x - c.unit.x) + Math.abs(f.y - c.unit.y) <= range,
   );

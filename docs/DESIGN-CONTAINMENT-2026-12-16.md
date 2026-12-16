@@ -123,7 +123,7 @@
 |---|---|---|---|---|
 | **P0** | **通用字段：不受玩家控制 `uncontrolled`** | `UnitTypeDef` 加 `uncontrolled?: boolean`（默认假）。为真：玩家不能操作它——`commandBlockedBy` 对它的 `MOVE / ATTACK / SIEGE / HERO_SKILL / BUILD / USE_DEVICE / UNIT_ACTION` 一律拒（「XX不受控制」）；界面的「可动 N / 可动轮巡」也不计它。它只由 `aiProfile` 驱动（接管层不走命令、不受影响） | 测试：开 `uncontrolled` 后玩家 `MOVE` 被拒（原因含「不受控制」），关掉后能走 | ✅ 完成（2026-12-16） |
 | **P1** | **通用字段：友伤 `canHitAllies`** | `UnitTypeDef` 加 `canHitAllies?: boolean`（默认假）。为真：`attackableTargets`（可把自己人列进目标、但**永远不含自己**）/ `doAttack`（放行「不能攻击友军」）/ `splashVictims`（溅射波及自己人）三处放行；**默认别的单位仍不能打自己人** | 测试：开了 `canHitAllies` → 自己人进目标表、能打中；没开的 → 「不能攻击友军」；自己永远不打自己 | ✅ 完成（2026-12-16） |
-| **P2** | **雕像开两个字段** | 雕像 `UnitTypeDef` 加 `canHitAllies: true`；**新生成的雕像**不写死 `uncontrolled`（那是「粉末雨产出来的新雕像」的事，见 P4）——雕像本身仍由玩家/AI 按常规操作 | 测试：雕像能打自己人；数值不变 | ⬜ |
+| **P2** | **雕像开 `canHitAllies` + AI 打所有「非雕像非城市」单位** | 雕像 `UnitTypeDef` 加 `canHitAllies: true`；`statueTargets` 改为从 `s.units` 里筛：**不分敌我**、只排除 `type === 'statue'` / `category === 'building'` / 自己，仍限同图 + 视野 9 内。**新生成的雕像**不写死 `uncontrolled`（那是 P5 粉末雨产新雕像的事） | 测试：雕像 AI 打自己方民兵（且规则层真打中）/ 不互相打 / 不打建筑 / 不分敌我打最近 | ✅ 完成（2026-12-16） |
 | **P3** | **粉末雨回合结算（`Expansion.hooks.onTurnStart`）** | 不在留痕的 `onTurnStart` 里做副作用（`MarkApi` 没有 `spawn`）——**留痕只当「粉末」的可见标记**（`statue-dust`，`hidden: false`、`charges: 3`、`data: { radius: 3 }`），**真正的结算写在 `CONTAINMENT.hooks.onTurnStart({ state, player, api })`**：每方回合开始扫 `s.marks` 里所有 `statue-dust`，**只在 `player === mark.owner` 时**计：范围内（曼哈顿 ≤ 3）**每个活着的单位**（**不分敌我**，遍历 `state.units`）`api.hurtPhysical(state, u, 150)`（返回实扣血，可能 0）；打前记快照、打后比对谁死了 | 测试：雕像死后留痕标记在；到了它主人的回合开始 → 范围内单位敌我各掉 150（走护甲）；范围外不掉；别的方回合不触发、不消耗 | ⬜ |
 | **P4** | **雕像死亡 → 铺 3 圈留痕** | 扩展 `hooks.onUnitKilled`：`victim.type === 'statue'` 时，在**曼哈顿 3 的菱形**（25 格或按半径算的格）上给每一格 `addMark(s, { kind: 'statue-dust', owner: victim.owner, x, y, charges: 3 })`，并 `pushLog` 写战报 | 测试：打死一只雕像 → 半径 3 内每格一条 `statue-dust`、charges=3 | ⬜ |
 | **P5** | **粉末雨打死人 → 原地生成雕像** | P3 那一回合里：对**因这一下死掉的单位**（打前 `hp>0`、打后不在 `state.units` 里）原地 `api.spawn(state, 死者.owner, 'statue', 死者.x, 死者.y, 死者.board)`；新雕像带 `uncontrolled`（不受玩家控制）+ 立刻激活（`aiProfile` 照常） | 测试：粉末雨打死 A 民兵 → 原地生成一只 A 方雕像、`uncontrolled` 为真、立刻有 `aiProfile` | ⬜ |
@@ -145,7 +145,7 @@
 6. **复活无条件**；格子上有人就找**最近的**能站的格子。
 7. **新字段两条都是通用的可选字段**：`uncontrolled?`（不受玩家控制）、`canHitAllies?`（友伤）——以后别的收容物也能用。
 8. **不防连锁**：粉末雨里死掉的雕像也会再炸一圈（「可怕的后果之一」）。
-9. **雕像的单兵 AI 打所有「不是雕像、不是城市」的单位**（作者 2026-12-16 23:37）：不再只打敌方——包括自己人（配合 `canHitAllies`）；排除的只有 `type === 'statue'` 和 `category === 'building'`（城/建筑）。**待 P2 改 `statueTargets`**。
+9. **雕像的单兵 AI 打所有「不是雕像、不是城市」的单位**（作者 2026-12-16 23:37）：不再只打敌方——包括自己人（配合 `canHitAllies`）；排除的只有 `type === 'statue'` 和 `category === 'building'`（城/建筑）。**P2 已改 `statueTargets`（从 `s.units` 筛，不分敌我）**。
 
 ### 9.2 实现上已查清楚的点（照这些写，不用再猜）
 
