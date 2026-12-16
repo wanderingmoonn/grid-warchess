@@ -258,6 +258,11 @@ function settleStatueDust(c: TurnStartCtx): void {
       const now = state.units.find((u) => u.id === id);
       if (!now) continue;
       if (now.hp > 0) continue; // 还活着
+      /*
+       * P7（2026-12-17 00:36 用户）：**粉末雨打碎的是雕像的话，不原地生成新雕像**
+       * ——否则一堆雕像互炸会无限自我复制（连锁）。其他兵种照旧变雕像。
+       */
+      if (now.type === STATUE) continue;
       const victim = now;
       state.units = state.units.filter((u) => u.id !== victim.id);
       api.spawn(state, victim.owner, STATUE, victim.x, victim.y, victim.board ?? undefined);
@@ -579,6 +584,15 @@ export const CONTAINMENT: Expansion = {
     modifyMove: ({ state, unit, move }) => {
       if (unit.type !== STATUE) return move;
       return statueIsWatched(state, unit) ? 0 : move;
+    },
+    /*
+     * 凝视也把**攻击次数**降为 0（2026-12-17 00:36 用户）——雕像被盯着时不该
+     * 还手。`attacksPerTurn` 读这个钩子；挨打时的反击次数 `countersLeft` 初始值
+     * 就是 `attacksPerTurn` → 0 就不反击了。
+     */
+    modifyAttacks: ({ state, unit, attacks }) => {
+      if (unit.type !== STATUE) return attacks;
+      return statueIsWatched(state, unit) ? 0 : attacks;
     },
     /*
      * 粉末雨回合结算（P3）：每方回合开始跑一次。

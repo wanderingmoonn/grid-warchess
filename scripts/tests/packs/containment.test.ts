@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn } from '../../../src/core/rules.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
@@ -224,6 +224,7 @@ export function run() {
   runP4();
   runP5();
   runP6();
+  runP7();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -235,6 +236,61 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP7() {
+  test('P7 粉末雨打碎的雕像 → 不原地生成新雕像（其他兵种照旧变雕像）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    statue.hp = 50; // 100 甲：150-100 = 50 → 一回合打死
+    addMark(s, {
+      kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3,
+      data: { radius: 3, ticks: 0 },
+      custom: { 'containment:batch': 'b:kill', 'containment:origin': { x: 5, y: 5 } },
+    });
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始结算
+    const st = r.state;
+    assert.equal(st.units.filter((u) => u.type === 'statue').length, 0, '被打碎的雕像不原地变出新雕像');
+    // 对照：同一片粉末里死了个民兵 → 照旧变雕像
+    const s2 = fresh({ expansionIds: ['containment'] });
+    for (const t of s2.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s2.units = [];
+    refreshMemory(s2);
+    place2(s2, 'A', 'militia', 5, 5); // 28 血 2 甲 → 150 必死
+    addMark(s2, {
+      kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3,
+      data: { radius: 3, ticks: 0 },
+      custom: { 'containment:batch': 'b:kill2', 'containment:origin': { x: 5, y: 5 } },
+    });
+    s2.current = 'A';
+    const r2 = applyAction(s2, { type: 'END_TURN' });
+    assert.equal(r2.state.units.filter((u) => u.type === 'statue' && u.owner === 'A').length, 1, '民兵照旧变雕像');
+  });
+
+  test('P7 凝视也把攻击次数降为 0 → 被凝视的雕像不反击', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    const statue = place2(s, 'B', 'statue', 5, 5);
+    // 把雕像护甲清 0 让民兵能打动（否则 13 攻打不穿 100 甲，看不出反击）
+    const prevArmor = s.unitTypes['statue'].armor;
+    s.unitTypes['statue'].armor = 0;
+    const atk = place2(s, 'A', 'militia', 5, 4); // 民兵视野 2 → 雕像被凝视
+    s.current = 'A';
+    assert.equal(statueIsWatched(s, statue), true, '雕像被凝视（A 的民兵盯着它）');
+    assert.equal(attacksPerTurn(s, statue), 0, '凝视：攻击次数 = 0');
+    const r = applyAction(s, { type: 'ATTACK', unitId: atk.id, targetId: statue.id });
+    s.unitTypes['statue'].armor = prevArmor;
+    assert.equal(r.ok, true);
+    const st = r.state;
+    assert.ok(st.units.find((u) => u.id === atk.id), '被凝视的雕像不反击 → 民兵没被打死');
+    assert.ok((st.units.find((u) => u.id === statue.id)?.hp ?? 100) < 100, '雕像确实挨了打（掉了血）');
+  });
+}
 
 export function runP6() {
   test('P6 3 个自己方回合后 → 在原雕像死亡的那一格复活一只满血雕像（不是每格都生）', () => {
