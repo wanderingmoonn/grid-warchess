@@ -57,6 +57,9 @@ export interface TitleOptions {
   onImport: () => void;
   /** 复盘：把一份对局数据（结束上传的那个 json）拖/选进来逐帧回看 */
   onReplay: () => void;
+  /** 整份存档（章节进度 + 远征搜掠）导出 / 合并导入（2026-12-16） */
+  onExportSave?: () => void;
+  onImportSave?: () => void;
 }
 
 /** 八个时代的色带：从青铜到聚变，附悬停特色说明 */
@@ -177,6 +180,8 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         <button data-title="editor">兵种编辑器</button>
         <button data-title="import">导入对局</button>
         <button data-title="replay" title="选一份对局数据（.json）逐帧回看">复盘</button>
+        <button data-title="export-save" title="把整份存档（章节进度、星级材质、远征搜掠）导出成一个码">导出整份存档</button>
+        <button data-title="import-save" title="粘贴整份存档码；会与本机进度合并，不覆盖本机记录">导入整份存档（合并）</button>
         </div>
         </details>
       </div>
@@ -315,6 +320,12 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         // 选完文件要看见棋盘，不能让首页盖在上面
         close();
         opts.onReplay();
+        break;
+      case 'export-save':
+        opts.onExportSave?.();
+        break;
+      case 'import-save':
+        opts.onImportSave?.();
         break;
     }
   });

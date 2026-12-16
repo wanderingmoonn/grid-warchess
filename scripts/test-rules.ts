@@ -409,6 +409,7 @@ import {
   sameTeam,
   teamOf,
   teamNameOf,
+  situationWhenHolds,
 } from '../src/core/rules.ts';
 import { buildBattleCard } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
@@ -484,6 +485,9 @@ import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
+import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
+import { run as runCityOccupied } from './tests/city-occupied.test.ts';
+import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
@@ -3393,7 +3397,7 @@ test('信息化时代：战斗单位的射程整体 +1', () => {
    * 用户点单（2026-11-09）："信息化时代的单位集体射程上升 1"。
    *
    * 这条钉的是**结果**，不是"某段代码有没有跑"：时代 6 的战斗单位逐个对一遍。
-   * 只算战斗单位——建筑（碉堡、指挥所）的射程是另一条设计轴（自动开火 + 视野），
+   * 只算战斗单位——建筑（碉堡、指挥所）的射程是另一条设计轴（反应射击 + 视野），
    * 仓库/钻井这种没有武器的也不动。
    *
    * 没有武器的（魔龙卵、补给舰、预警机）射程是 0，本来就不该有射程。
@@ -6967,7 +6971,7 @@ test('反击：看不见的攻击者不能还手', () => {
 
 test('塔：看不见的敌人不开火', () => {
   /*
-   * 自动开火一直在扫 `s.units`，不经过候选表，所以"看得见才打得到"从来没管到它：
+   * 反应射击一直在扫 `s.units`，不经过候选表，所以"看得见才打得到"从来没管到它：
    * 塔能照着射程内、视野外的人开火，反过来林子里的斥候在塔面前等于没藏。
    *
    * 用一座**临时兵种**（射 4 / 视 2）而不是碉堡：真实建筑 11-09 起已经
@@ -16793,13 +16797,13 @@ test('老存档：兵种被删除后读档不会炸（摘掉而不是抛错）',
   }
 });
 
-test('瞭望塔：视野 6（+2），看得比打得远，且不影响自动开火的射程', () => {
+test('瞭望塔：视野 6（+2），看得比打得远，且不影响反应射击的射程', () => {
   /*
    * 2026-11-09：视野 4 → 6。
    *
    * "这个数值合理吗"值得较真一次：`fireBuildings` 选靶用的是 `def.range`，
    * 视野只决定迷雾里能看多远（以及 AI 的信息）——**这条在 11-09 之后不成立了**，
-   * 自动开火现在也要过 `unitInSightOf`，所以视野成了开火的硬上限。
+   * 现在反应射击也要过 `unitInSightOf`，所以视野成了开火的硬上限。
    * 正因如此，这一轮把 5 座"视野 < 射程"的碉堡全部拉平（见下一条用例）。
    *
    * 放到全表里看：276 个兵种里视野 6 排不进前 10（侦察机 10、法师/航母 9、
@@ -16820,7 +16824,7 @@ test('瞭望塔：视野 6（+2），看得比打得远，且不影响自动开�
   }
 });
 
-test('自动开火的建筑：视野必须 ≥ 射程', () => {
+test('带反应射击的建筑：视野必须 ≥ 射程', () => {
   /*
    * 2026-11-09 起塔要"看得见才开火"，于是 `vision < range` 不再是"塔看得近一点"，
    * 而是**射程被悄悄砍掉**：造价、攻击都是按 range 定的，实际却打不了那么远。
@@ -16836,7 +16840,7 @@ test('自动开火的建筑：视野必须 ≥ 射程', () => {
     if (!d.autoAttack) continue;
     if ((d.vision ?? 0) < (d.range ?? 0)) bad.push(`${id} ${d.name} 视${d.vision} 射${d.range}`);
   }
-  assert.deepEqual(bad, [], `这些自动开火建筑的视野小于射程，实际打不到最远处：${bad.join('、')}`);
+  assert.deepEqual(bad, [], `这些反应射击建筑的视野小于射程，实际打不到最远处：${bad.join('、')}`);
 });
 
 test('三人局：只要还有一家看得见，就不算藏住', () => {
@@ -21464,6 +21468,699 @@ test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上�
   assert.equal(mortar.desc, '敌方出现臼炮增援', '文案要短，别把"普通模式没有炮"写进勾选卡');
 });
 
+
+
+
+
+test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
+  const level = levelById('level:main-ch4-iron-riders')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const city = s.cities.find((c) => c.owner === 'B')!;
+  assert.equal(city.ruined, undefined, '开局城完好');
+  assert.equal(s.winner, null, '开局没有赢家');
+
+  /*
+   * 把一座城的血打到 0 之后跑一遍事件（和真打出那一下之后引擎做的事一样）：
+   * `city-broken`（`cityHp <= 1`）该立刻判 A 赢。
+   */
+  const next = structuredClone(s);
+  const hurtCity = next.cities.find((c) => c.id === city.id)!;
+  hurtCity.hp = 0;
+  runLevelEvents(s, next);
+  /* `win` 动作记在 `levelState.decided`，`checkWinner` 先认它（和 3-2a 同一个判据） */
+  assert.equal(next.levelState?.decided, 'A', '敌城血归零 → 判 A 赢');
+});
+
+test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会真刷兵；升到蒸汽时代再来一波', () => {
+  const level = levelById('level:main-ch4-hold-iron')!;
+  /*
+   * 不把「第 8 手 / 守 36 手 / 开局 1 辆装甲车」写死——这些是关卡设计值，
+   * 调难度就会变。改成从关卡自己的数据里读出：
+   *   · `goals` 里的 `untilTurn` 是守到多少手；
+   *   · 到点刷兵的 `spawn` 事件，它的 `when.at` 是第几手。
+   */
+  const survive = (level.goals ?? []).find((g) => g.kind === 'survive') as
+    | { kind: 'survive'; seat: 'A'; untilTurn: number }
+    | undefined;
+  assert.ok(survive, '4-2b 该有「守到 N 手」的目标');
+  const holdUntil = survive!.untilTurn;
+
+  const spawnEvents = (level.events ?? []).filter(
+    (ev) => ev.when.kind === 'turn' && ev.do.some((a) => a.kind === 'spawn' && a.owner === 'B'),
+  );
+  assert.ok(spawnEvents.length > 0, '4-2b 该有到点刷兵的敌方事件');
+  const firstWaveAt = Math.min(...spawnEvents.map((ev) => (ev.when as { kind: 'turn'; at: number }).at));
+  const spawnedTypes = new Set<string>();
+  for (const ev of spawnEvents) {
+    for (const a of ev.do) if (a.kind === 'spawn' && a.owner === 'B') for (const u of a.units) spawnedTypes.add(u.type);
+  }
+  assert.ok(spawnedTypes.size > 0, '刷兵事件里该有兵种');
+  const countOf = (st: any, t: string) => st.units.filter((u: any) => u.owner === 'B' && u.type === t).length;
+
+  let cur = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(cur.turn, 1, '开局 turn=1');
+  const opening = Object.fromEntries([...spawnedTypes].map((t) => [t, countOf(cur, t)]));
+
+  /* 推到第一波刷兵：届时至少有被刷的兵种数量变多了 */
+  for (let i = 0; i < holdUntil + 10 && cur.turn < firstWaveAt && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  assert.ok(cur.turn >= firstWaveAt, `要能走到第一波（第 ${firstWaveAt} 手，实际 ${cur.turn}）`);
+  const afterFirst = [...spawnedTypes].filter((t) => countOf(cur, t) > (opening[t] ?? 0));
+  assert.ok(afterFirst.length > 0, `第 ${firstWaveAt} 手该刷出兵来（刷到的兵种：${[...spawnedTypes].join(',')}）`);
+
+  /*
+   * 守到时限 → A 赢。注意：4-2b 现在还有一条「B 攒够钱就赢」（`gold` 目标，
+   * 无击杀第 10 手就触发），所以不能真的空过——要先切断经济区（拆除敌军全部
+   * 经济单位）让 B 攒不到钱，再空过到时限。
+   */
+  const stripEconomy = (st: any) => {
+    const copy = structuredClone(st);
+    copy.units = copy.units.filter((u: any) => !(u.owner === 'B' && ['planter', 'agribusiness', 'arsenal'].includes(u.type)));
+    return copy;
+  };
+  let holding = stripEconomy(cur);
+  /* 让结算对齐到 A 的回合，再一路空过 */
+  for (let i = 0; i < 6 && holding.current !== 'A'; i += 1) {
+    const r = applyAction(holding, { type: 'END_TURN' });
+    if (!r.ok) break;
+    holding = r.state;
+  }
+  for (let i = 0; i < holdUntil * 2 + 60 && !holding.winner; i += 1) {
+    const r = applyAction(holding, { type: 'END_TURN' });
+    if (!r.ok) break;
+    holding = r.state;
+  }
+  assert.equal(holding.winner, 'A', `守到 ${holdUntil} 手判 A 赢`);
+  assert.ok(holding.turn >= holdUntil, `实际 turn=${holding.turn}`);
+  cur = holding;
+});
+
+test('第 4 章 4-2b「护住铁厂」：升到蒸汽时代 → 在原波之上**加上**两条铁甲舰（不是替换）', () => {
+  /*
+   * 2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船，这样压力大一些。」——是**加上**船，
+   * 原来的装甲车 + 机枪队照旧刷。这里从一把新局升到 era4 验：
+   *   ① 水上单位变多（刷出了船）；
+   *   ② 非水上单位也变多（原班的陆地兵还在刷，不是被船替换掉）。
+   * 不数几条、不写兵种 id。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  let s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 推到第 6 手（第一波刷兵之前，避免干扰计数） */
+  for (let i = 0; i < 12 && s.turn < 6 && !s.winner; i += 1) {
+    const r = applyAction(s, { type: 'END_TURN' });
+    if (!r.ok) break;
+    s = r.state;
+  }
+  const isBoat = (st: any, u: any) => u.owner === 'B' && st.unitTypes[u.type]?.domain === 'water';
+  const boats0 = s.units.filter((u) => isBoat(s, u)).length;
+  const land0 = s.units.filter((u) => u.owner === 'B' && !isBoat(s, u)).length;
+  const raised = structuredClone(s);
+  raised.cities.find((c) => c.owner === 'A')!.era = 4;
+  let up = raised;
+  for (let i = 0; i < 6 && !up.winner; i += 1) {
+    const r = applyAction(up, { type: 'END_TURN' });
+    if (!r.ok) break;
+    up = r.state;
+  }
+  assert.equal(up.winner, null, '这几手还不该分出胜负（不然验证不到刷兵）');
+  const boats1 = up.units.filter((u) => isBoat(up, u)).length;
+  const land1 = up.units.filter((u) => u.owner === 'B' && !isBoat(up, u)).length;
+  assert.ok(boats1 > boats0, `升到时代 4 该刷出船（水上单位 ${boats0} → ${boats1}）`);
+  assert.ok(land1 > land0, `原来的陆地兵也要照旧刷（「加上」不是「替换」：陆地 ${land0} → ${land1}）`);
+});
+
+test('第 4 章 4-2b「护住铁厂」：清掉经济单位 → 敌方进账变少（断粮规则）', () => {
+  /*
+   * 只验规则：经济单位（种植园主）每回合产金 → 都在时 B 会进账；
+   * 把经济单位清光，同样两推进账变少。不读地图、不数种植园主几个、不写坐标。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const farm = s.units.filter((u) => u.owner === 'B' && u.type === 'planter').map((u) => u.id);
+  assert.ok(farm.length > 0, '4-2b 该有经济单位（种植园主）');
+  const goldOf = (state: any) => state.players.B!.gold;
+  const step = (state: any) => {
+    const r = applyAction(state, { type: 'END_TURN' });
+    return r.ok ? r.state : state;
+  };
+  const growOver = (state: any) => {
+    /* 统一从 B 的回合量到一个完整循环（两推） */
+    let cur = state;
+    let guard = 0;
+    while (cur.current !== 'B' && guard < 10 && !cur.winner) { cur = step(cur); guard += 1; }
+    const g0 = goldOf(cur);
+    cur = step(cur);
+    cur = step(cur);
+    return goldOf(cur) - g0;
+  };
+  const withFarm = growOver(s);
+  assert.ok(withFarm > 0, `有经济区时 B 该进账（实际涨了 ${withFarm}）`);
+  const stripped = structuredClone(s);
+  stripped.units = stripped.units.filter((u: any) => !farm.includes(u.id));
+  const withoutFarm = growOver(stripped);
+  assert.ok(
+    withoutFarm < withFarm,
+    `经济单位被清后 B 的进账该变少（有种植园主 ${withFarm}，没有之后 ${withoutFarm}）`,
+  );
+});
+
+test('第 4 章 4-2b「护住铁厂」：敌方开局金币清零，攒到 gold 目标的钱就判 B 赢', () => {
+  /*
+   * 规则（2026-12-15 用户定）：光让玩家守 36 手不够（玩家可以缩着不出击），
+   * 所以给敌方一条「钱袋子胜利」——开局金清空 + `gold` 目标；空过不管经济区，
+   * B 攒到 amount 就判 B 赢。数值从关卡自己的 goals 读，不写死 600 / 第 10 手。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(s.players.B.gold, 0, '4-2b 敌方开局金币清空');
+
+  const goldGoal = (level.goals ?? []).find((g) => g.kind === 'gold') as
+    | { kind: 'gold'; seat: 'B'; amount: number }
+    | undefined;
+  assert.ok(goldGoal, '4-2b 该有「敌方攒到 N 就赢」的 gold 目标');
+  assert.equal(goldGoal!.seat, 'B', 'gold 目标是敌方赢');
+  const amount = goldGoal!.amount;
+  assert.ok(amount > 0, 'amount 该是正数');
+
+  /* 空过（A 什么也不做、不碰经济区）：B 迟早攒到 amount → B 赢 */
+  let cur = s;
+  let bWon: { winner: string | null; turn: number } | null = null;
+  for (let i = 0; i < 120 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  bWon = { winner: cur.winner, turn: cur.turn };
+  assert.equal(bWon.winner, 'B', `空过不碰经济区，B 攒到 ${amount} 该判 B 赢（实际 winner=${bWon.winner}, turn=${bWon.turn}）`);
+  assert.ok(cur.players.B.gold >= amount, `判 B 赢时 B 金币该 ≥ ${amount}（实际 ${cur.players.B.gold}）`);
+});
+
+test('目标提醒（通用）：gold 目标带 alertWhen → 条件成立时「该提醒」；4-2b 的敌方 gold 目标配了 alertWhen', () => {
+  /*
+   * 2026-12-15 用户：「敌方快收集满金币的时候玩家难以察觉，我觉得应该给关卡模式加一个通用功能，
+   * 就是在某些情况下让上面这个目标显示高亮闪烁提醒玩家。」
+   * → `LevelGoal` 的 gold 类型加 `alertWhen?: LevelWhen`，由 `situationWhenHolds` 评估，
+   *   `levelGoalDisplay` 返回 `goalAlert`，`panel.ts` 给顶栏目标 chip 加 `is-alert` 类做闪烁。
+   * 这里验规则层：① 4-2b 的 gold 目标带了 alertWhen；② 局势评估在阈值前后分别 false/true；
+   * ③ 没带 alertWhen 的关卡（比如 4-3 takeCity 目标）不会提醒。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const goldGoal = (s.config.level?.goals ?? []).find((g) => g.kind === 'gold') as
+    | { kind: 'gold'; amount: number; alertWhen?: unknown }
+    | undefined;
+  assert.ok(goldGoal, '4-2b 该有 gold 目标');
+  assert.ok(goldGoal!.alertWhen, '4-2b 的 gold 目标该带 alertWhen（提醒条件）');
+
+  /* 局势评估：金币没到提醒阈值 → false；超过 → true */
+  const aw = goldGoal!.alertWhen as { kind: string; value: number };
+  {
+    const low = structuredClone(s);
+    low.players.B.gold = Math.max(0, aw.value - 1);
+    assert.equal(situationWhenHolds(low, aw as never), false, '金币没到提醒阈值不该提醒');
+    const high = structuredClone(s);
+    high.players.B.gold = aw.value;
+    assert.equal(situationWhenHolds(high, aw as never), true, '金币到提醒阈值该提醒');
+  }
+  /* 提醒阈值该小于判赢线（不然来不及提醒） */
+  assert.ok(aw.value < goldGoal!.amount, `提醒阈值 ${aw.value} 该小于判赢线 ${goldGoal!.amount}`);
+
+  /* 4-3（takeCity 目标）没有 gold 目标 → 不会提醒 */
+  const oil = levelById('level:main-ch4-oil-port')!;
+  assert.ok(!(oil.goals ?? []).some((g) => g.kind === 'gold' && (g as { alertWhen?: unknown }).alertWhen), '4-3 没有 gold 目标提醒');
+});
+
+test('第 4 章 4-2b「护住铁厂」：经济单位走不动（四周放水），而且照样吃河岸 +3', () => {
+  /*
+   * 规则（2026-12-15 用户）：经济单位不能再「自己往河边跑、变成送死」。
+   * 做法：每个经济单位四邻放水（成岛）→ reachableTiles 为空；四邻是水 → 临水 +3 金。
+   * 这里只验规则：**走不动** + **有河岸收益**（不写坐标、不数几个）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const walkers = s.units.filter((u) => u.owner === 'B' && u.type === 'planter');
+  assert.ok(walkers.length > 0, '该有会走的经济单位（种植园主）');
+  for (const u of walkers) {
+    const reach = reachableTiles(s, u);
+    assert.equal(reach.size, 0, `${u.type} (${u.x},${u.y}) 放水后该走不动（能走的格数 ${reach.size}）`);
+  }
+  /* 临水加成：站在这格的产出 > 不带河岸的裸值（planter 平原 20 → 23） */
+  for (const u of walkers) {
+    const y = unitYield(s, u).gold ?? 0;
+    const bare = s.unitTypes.planter!.incomeByTerrain!.plain!;
+    assert.ok(y > bare, `种植园主该吃河岸 +3（裸值 ${bare}，实际 ${y}）`);
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：浅流改成地形桥；玩家开局 2 装甲车 + 2 牧民', () => {
+  /*
+   * 2026-12-15 用户：「把那些浅流改成地形桥」+「给玩家开局送 2 个装甲车和 2 个牧民」。
+   * 规则：
+   *   ① 4-2b 地图上**没有浅流**（`shallow`），原来过河的地方是桥面（tile.bridge 有值）；
+   *   ② 玩家开局有 ≥2 个装甲车、≥2 个牧民（不写坐标、不数其他兵）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  let shallowCount = 0;
+  let bridgeCount = 0;
+  for (let i = 0; i < s.w * s.h; i += 1) {
+    const t = s.tiles[i]!;
+    if (t.terrain === 'shallow') shallowCount += 1;
+    if (t.bridge) bridgeCount += 1;
+  }
+  assert.equal(shallowCount, 0, '4-2b 不该再有浅流（用户：浅流改地形桥）');
+  assert.ok(bridgeCount > 0, '4-2b 该有地形桥（过河走桥）');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'armoredcar').length >= 2, '玩家开局该有 2 个装甲车');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'herder').length >= 2, '玩家开局该有 2 个牧民');
+});
+
+test('第 4 章 4-2b「护住铁厂」：升级刷兵东西两岸都刷，且都点亮一回合', () => {
+  /*
+   * 2026-12-15 用户：「升级刷出来的兵增多，不仅东边刷，河西边也刷，这些刷出来的兵都点亮 1 回合
+   * 给玩家压迫感。」
+   * 规则：升到蒸汽时代那一波（`up4-wave`），刷兵事件的兵要**同时落在河西（x<河流中线）与河东
+   * （x>河）**，而且该事件带 reveal（照亮一回合）。
+   * 河的定位：扫整列是水/浅滩的 x（和 4-2b 另一条测试同口径）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  let riverX = -1;
+  for (let x = 0; x < s.w && riverX < 0; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) riverX = x;
+  }
+  assert.ok(riverX >= 0, '4-2b 该有河');
+  /* 推一小段（别到 B 的 gold 判赢），把城升到 era4，跑几手让 up4-wave 触发 */
+  let cur = s;
+  for (let i = 0; i < 10 && cur.turn < 6 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  const raised = structuredClone(cur);
+  raised.cities.find((c) => c.owner === 'A')!.era = 4;
+  let up = raised;
+  let sawWave = false;
+  for (let i = 0; i < 4 && !up.winner; i += 1) {
+    const r = applyAction(up, { type: 'END_TURN' });
+    if (!r.ok) break;
+    up = r.state;
+    if ((up.revealed ?? []).length > 0) sawWave = true;
+  }
+  assert.ok(sawWave, '升级刷兵时该点亮（reveal 生效）');
+  /* 找 up4-wave 里位于河西 / 河东的刷兵 */
+  const up4 = (level.events ?? []).find((ev) => ev.id === 'up4-wave');
+  assert.ok(up4, '该有 up4-wave');
+  let westSpawn = 0;
+  let eastSpawn = 0;
+  for (const a of up4!.do) {
+    if (a.kind === 'spawn' && a.owner === 'B') {
+      for (const u of a.units) {
+        if (u.x < riverX) westSpawn += 1;
+        else if (u.x > riverX) eastSpawn += 1;
+      }
+    }
+  }
+  assert.ok(westSpawn > 0, '升级刷兵该在河西（玩家领地）也刷');
+  assert.ok(eastSpawn > 0, '升级刷兵该在河东（敌方领地）也刷');
+  assert.ok(up4!.do.some((a) => a.kind === 'reveal' && (a.turns ?? 1) > 0), '刷兵要点亮 1 回合');
+  void cur;
+});
+
+test('第 4 章 4-2b「护住铁厂」：玩家领地（河西）刷兵要点亮一回合，敌方领地（河东）直接刷', () => {
+  /*
+   * 2026-12-15 用户：「河对面是敌人的领地，刷兵不用告诉玩家；河这边在玩家心理层面是
+   * 玩家的领地，所以刷兵需要点亮一回合告诉玩家，不然玩家会觉得被耍了。」
+   * 规则（不写坐标、不写事件 id）：
+   *   · 每个刷兵事件里，落在**河西（x < 河）**的兵 → 同一事件必须带 reveal（turns 为正数）；
+   *   · 落在**河东（x > 河）**或河面（x == 河）的兵 → 不要求（也不禁；这里验「没有多余的 reveal」不写死）。
+   * 河的定位：从开局找 x 列含浅滩（`s`）/水的纵向整列——这里用「玩家城在哪边」判断：
+   * 河西 = 玩家城那一侧（`citiesA[0].x` 那半边）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 河的中线：从地图扫「整列都有水/浅滩」的 x */
+  let riverX = -1;
+  for (let x = 0; x < s.w; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) { riverX = x; break; }
+  }
+  assert.ok(riverX >= 0, '4-2b 该有一条整列是水的河');
+  /* 玩家城在河的哪边，哪边就是「玩家领地」 */
+  const myCityX = s.cities.find((c) => c.owner === 'A')!.x;
+  const playerOnWest = myCityX < riverX;
+
+  for (const ev of level.events ?? []) {
+    const spawnUnits: { x: number }[] = [];
+    for (const a of ev.do) {
+      if (a.kind === 'spawn' && a.owner === 'B') for (const u of a.units) spawnUnits.push({ x: u.x });
+    }
+    if (spawnUnits.length === 0) continue;
+    const inPlayerLand = spawnUnits.some((u) => (playerOnWest ? u.x < riverX : u.x > riverX));
+    if (!inPlayerLand) continue;
+    const reveals = ev.do.filter((a) => a.kind === 'reveal') as { turns?: number }[];
+    assert.ok(reveals.length > 0, `事件「${ev.id}」在玩家领地刷兵，必须带 reveal 点亮告诉玩家`);
+    for (const rv of reveals) {
+      assert.ok((rv.turns ?? 1) > 0, `事件「${ev.id}」的 reveal 要用有限正数（不是负数永久亮）`);
+    }
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：西岸（玩家领地）刷兵点都在玩家开局要塞的北边', () => {
+  /*
+   * 2026-12-15 用户：「西边刷兵事件都检查一下，不要直接刷在城市附近，往北边挪到那个玩家开局要塞的北边。」
+   * 规则：4-2b 所有落在河西（x < 河流中线）的刷兵点，y 都要**小于玩家要塞的 y**（要塞北边）。
+   * 不写坐标、不写事件 id。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const myFort = s.units.find((u) => u.owner === 'A' && u.type === 'fortress');
+  assert.ok(myFort, '我方该有开局要塞');
+  let riverX = -1;
+  for (let x = 0; x < s.w && riverX < 0; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) riverX = x;
+  }
+  assert.ok(riverX >= 0, '4-2b 该有河');
+  for (const ev of level.events ?? []) {
+    for (const a of ev.do) {
+      if (a.kind !== 'spawn' || a.owner !== 'B') continue;
+      for (const u of a.units) {
+        if (u.x >= riverX) continue;
+        assert.ok(
+          u.y < myFort!.y,
+          `事件「${ev.id}」的西岸刷兵 (${u.x},${u.y}) 该在要塞 (${myFort!.x},${myFort!.y}) 北边（y < ${myFort!.y}）`,
+        );
+      }
+    }
+  }
+});
+
+test('第 4 章 4-3「油港」：打下并占领敌城才算赢（打塌不算）；我方港城临海能造船', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① 这一关是双方有城的对峙关：`takeCity` + `capture: true` → 把敌城打塌不算赢、
+   *      必须**占领**（城归 A）；`onlyGoals: true` 时不占城不判赢。
+   *   ② 我方港城要临海（挨着水），才能造船——用 `adjacentToWater` 验。
+   * 不写具体坐标、不写数值。
+   */
+  const level = levelById('level:main-ch4-oil-port')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+
+  /* ① 城打塌 → 不判赢；占领 → 判 A 赢 */
+  const foeCity = s.cities.find((c) => c.owner === 'B');
+  assert.ok(foeCity, '4-3 该有敌方城');
+  const razed = structuredClone(s);
+  const rc = razed.cities.find((c) => c.id === foeCity!.id)!;
+  rc.ruined = true;
+  rc.hp = 0;
+  (rc as { owner: PlayerId | null }).owner = null;
+  (rc as { formerOwner?: PlayerId }).formerOwner = 'B';
+  const r1 = applyAction(razed, { type: 'END_TURN' } as never);
+  assert.notEqual(r1.ok ? r1.state.winner : razed.winner, 'A', '打塌不算赢（capture 要真占领）');
+
+  const captured = structuredClone(s);
+  const cc = captured.cities.find((c) => c.id === foeCity!.id)!;
+  cc.owner = 'A';
+  cc.ruined = false;
+  const r2 = applyAction(captured, { type: 'END_TURN' } as never);
+  assert.equal(r2.ok ? r2.state.winner : null, 'A', '占领敌城 → 判 A 赢');
+
+  /* ② 我方港城临海（四邻有水面） */
+  const myCity = s.cities.find((c) => c.owner === 'A');
+  assert.ok(myCity, '4-3 该有我方城');
+  let touchesWater = false;
+  for (let dy = 0; dy < 2 && !touchesWater; dy += 1) {
+    for (let dx = 0; dx < 2 && !touchesWater; dx += 1) {
+      if (adjacentToWater(s, myCity!.x + dx, myCity!.y + dy)) touchesWater = true;
+    }
+  }
+  assert.ok(touchesWater, '我方港城要临海（才能造船）');
+});
+
+test('第 4 章 4-3「油港」：海改成湖、南北是普通陆地（无浅流）、湖上礁石上双方要塞', () => {
+  /*
+   * 2026-12-15 用户：「一般来说不会有这么长的浅流……把这个海变成湖，地图南北边就是普通陆地，
+   * 可以走过去；湖上不要有这么大块陆地，只留几格陆地当礁石，靠近我方的礁石上面放我方要塞，
+   * 靠近敌方的礁石放敌方要塞。」
+   * 规则（不写坐标）：
+   *   ① 整张图没有浅流（shallow）；② 地图最上/最下各有一段普通陆地能从西走到东（无障碍）；
+   *   ③ 双方都有要塞（fortress）：我方要塞在湖的靠我半区，敌方要塞在靠敌半区；
+   *   ④ 湖上的陆地（礁石）很少（< 原来大岛的面积；这里只验「湖里陆地面积不大」）。
+   */
+  const level = levelById('level:main-ch4-oil-port')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  for (let i = 0; i < s.w * s.h; i += 1) {
+    assert.notEqual(s.tiles[i]!.terrain, 'shallow', '4-3 不该有浅流（改成湖之后没有浅滩）');
+  }
+  /* 最上/最下两行必须是全普通陆地（能从西走到东） */
+  for (const y of [0, s.h - 1]) {
+    for (let x = 0; x < s.w; x += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      assert.ok(t !== 'water' && t !== 'shallow' && t !== 'mountain', `第 ${y} 行 (${x}) 该是能走过去的普通陆地，实际 ${t}`);
+    }
+  }
+  /* 双方都有要塞 */
+  const myFort = s.units.filter((u) => u.owner === 'A' && u.type === 'fortress');
+  const foeFort = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
+  assert.ok(myFort.length > 0, '我方该有要塞（放礁石上）');
+  assert.ok(foeFort.length > 0, '敌方该有要塞（放礁石上）');
+  /* 找到湖的 x 中心：整列水最多的列取平均 */
+  const myCity = s.cities.find((c) => c.owner === 'A')!;
+  const foeCity = s.cities.find((c) => c.owner === 'B')!;
+  const midX = Math.round((myCity.x + foeCity.x) / 2);
+  assert.ok(myFort.every((f) => f.x < midX), '我方要塞该在靠我方的半区');
+  assert.ok(foeFort.every((f) => f.x > midX), '敌方要塞该在靠敌方的半区');
+});
+
+test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoals）；两座滨海城全毁判 B 赢（cities-lost）', () => {
+  /*
+   * 规则（2026-12-15 用户改的设计：「玩家 2 个滨海城市，强大的头目沿着河过来能快速把城市打破，
+   * 玩家就是要把这个头目干掉」）：
+   *   ① 胜利目标是 `assassinate`（unitType = 头目）+ `onlyGoals: true`：杀掉头目才赢；
+   *   ② 头目是关卡独有兵种（`summonedOnly`）、在**水上**、带**破城能力**（`siege-master`）、
+   *      时代 4 多段攻击（burst > 1），行为朝敌城推进（`core:siege-runner`）；
+   *   ③ 玩家有 **2 座城**，都临水（滨海）；
+   *   ④ 两座城全被砸塌（`cityHp(A) <= 0`）→ `cities-lost` 事件 `win B`。
+   * 不写坐标、不写数值。
+   */
+  const level = levelById('level:main-ch4-iron-dock')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const bossType = Object.keys(level.units ?? {}).find((k) => (level.units as Record<string, { domain?: string }>)[k]!.domain === 'water');
+  assert.ok(bossType, '4-4 该有一个水上的关卡独有头目兵种');
+  const boss = s.units.find((u) => u.type === bossType);
+  assert.ok(boss, '4-4 开局该有头目单位');
+  const def = s.unitTypes[bossType!]!;
+  assert.equal(def.domain, 'water', '头目该是水上单位');
+  assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
+  assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
+  assert.equal(def.burst, 4, '船督攻击次数该是 4（2026-12-15 用户：改到 4）');
+  assert.ok(level.goals?.some((g) => g.kind === 'assassinate' && g.unitType === bossType), '4-4 该有斩首头目的 assassinate 目标');
+  assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
+  assert.ok(level.events?.some((e) => e.id === 'cities-lost'), '4-4 该有 cities-lost 事件（两城全毁判 B 赢）');
+
+  /* 敌方没有陆军（2026-12-15 用户：那些敌方陆军都不需要了）：B 的单位全是水上单位 */
+  for (const u of s.units.filter((x) => x.owner === 'B')) {
+    assert.equal(s.unitTypes[u.type]?.domain, 'water', `4-4 敌方不该有陆军（${u.type} 的 domain 是 ${s.unitTypes[u.type]?.domain}）`);
+  }
+  /* 玩家开局 2 个农业公司（2026-12-15 用户：送 2 个农业公司） */
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'agribusiness').length, 2, '4-4 玩家开局该有 2 个农业公司');
+
+  /* ③ 玩家 2 座城，都临水（滨海）；一东一西（先后接敌） */
+  const myCities = s.cities.filter((c) => c.owner === 'A');
+  assert.equal(myCities.length, 2, '4-4 玩家该有 2 座城');
+  for (const c of myCities) {
+    let touchesWater = false;
+    for (let dy = 0; dy < 2 && !touchesWater; dy += 1) {
+      for (let dx = 0; dx < 2 && !touchesWater; dx += 1) {
+        if (adjacentToWater(s, c.x + dx, c.y + dy)) touchesWater = true;
+      }
+    }
+    assert.ok(touchesWater, `城 (${c.x},${c.y}) 该临水（滨海城市）`);
+  }
+  /* 一东一西：两座城的 x 不同（船督从东边来，先撞东边那座） */
+  assert.notEqual(myCities[0]!.x, myCities[1]!.x, '两座城该有先后接敌的顺序（一东一西）');
+
+  /* ① 头目被干掉 → A 赢 */
+  {
+    const killed = structuredClone(s);
+    killed.units = killed.units.filter((u) => u.type !== bossType);
+    const r = applyAction(killed, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : null, 'A', '杀掉头目该判 A 赢');
+  }
+  /* ④ 两座城全被砸塌 → B 赢 */
+  {
+    const razed = structuredClone(s);
+    for (const c of razed.cities) {
+      if (c.owner !== 'A') continue;
+      c.hp = 0;
+      c.ruined = true;
+      (c as { owner: PlayerId | null }).owner = null;
+      (c as { formerOwner?: PlayerId }).formerOwner = 'A';
+    }
+    const r = applyAction(razed, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : null, 'B', '两座城全毁该判 B 赢');
+  }
+});
+
+test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① `{ kind: 'gold', seat: 'B', amount: N }`：B 手上金币 ≥ N 且没出局 → B 赢；
+   *   ② 同一 group 里多条目标是「且」（必须同一赢家）；`survive(A)` + `gold(B)`
+   *      写在同一组永远不成立（赢家不同）——所以两条要分 group（组间是「或」）；
+   *   ③ 开局 B 的金币小于 N 时，开局不判赢。
+   * 用最小关卡验规则，不碰具体关卡的数值。
+   */
+  const mk = (goals: any[]) => ({
+    id: 'level:probe-gold-goal', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], source: 'builtin',
+    },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }] },
+    goals,
+  } as never);
+
+  /* ① B 攒到 N 判 B 赢（B 无城 cityless，无收入 → 手动把金币加上去） */
+  {
+    const lv = mk([{ kind: 'gold', seat: 'B', amount: 400 }]);
+    let s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+    assert.equal(s.winner, null, '开局金币为 0，不该判赢');
+    const poor = applyAction(structuredClone(s), { type: 'END_TURN' });
+    assert.equal(poor.ok ? poor.state.winner : 'x', null, '金币没到 amount 不判赢');
+    const rich = structuredClone(s);
+    rich.players.B.gold = 400;
+    const r = applyAction(rich, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', 'B', 'B 金币到 amount → 判 B 赢');
+  }
+  /* ② ③ 同组：survive(A) + gold(B) 永不成立；分 group 后 gold 先到 → B 赢 */
+  {
+    const same = mk([
+      { kind: 'survive', seat: 'A', untilTurn: 10 },
+      { kind: 'gold', seat: 'B', amount: 400 },
+    ]);
+    let s = createMatch({ ...DEFAULT_CONFIG, level: same }, 1);
+    s = structuredClone(s);
+    s.players.B.gold = 999;
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', null, '同组的 survive(A)+gold(B) 赢家不同 → 永远不成立');
+
+    const split = mk([
+      { kind: 'survive', seat: 'A', untilTurn: 10, group: 1 },
+      { kind: 'gold', seat: 'B', amount: 400, group: 2 },
+    ]);
+    let t = createMatch({ ...DEFAULT_CONFIG, level: split }, 1);
+    t = structuredClone(t);
+    t.players.B.gold = 999;
+    const r2 = applyAction(t, { type: 'END_TURN' });
+    assert.equal(r2.ok ? r2.state.winner : 'x', 'B', '分 group 后 gold(B) 成立 → B 赢');
+  }
+});
+
+test('点亮（reveal）：负数是「永远亮」（引擎语义不变），有限数字到点就熄；4-2a 的点亮用有限手数', () => {
+  /*
+   * 用户 2026-12-15：「保持负数就是永久点亮的语义，把这个关卡里面的点亮不要设置成
+   * 负数就行了，设置成一个有限数字。」
+   *
+   * 所以引擎不动（`turns < 0` = 一直亮，`FOREVER`）；要改的只是**关卡里的写法**——
+   * 4-2a 改成有限数字（60 手），到点熄掉，不再永久亮着。
+   *
+   * 这里两侧都钉住：
+   *   ① 引擎：`turns: -1` 推到 100 手以后还看得见（永久语义没被改坏）；
+   *   ② 4-2a：它的 reveal 全是正数，而且到时（60 手后）真的熄灭。
+   */
+  const mk = (turns: number | undefined) => ({
+    id: `level:probe-reveal-${turns ?? 'default'}`, version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 10 }] },
+    events: [{ id: 'intro', when: { kind: 'turn', at: 1 }, do: [{ kind: 'reveal', zone: { x0: 8, y0: 8, x1: 9, y1: 9 }, ...(turns === undefined ? {} : { turns }) }] }],
+  } as never);
+  const far = 8 * 12 + 8;
+
+  /* ① 负数 = 一直亮 */
+  {
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: mk(-1) }, 1);
+    for (let i = 0; i < 100 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.ok(cur.turn > 60, `要推到 60 手以后（实际 turn=${cur.turn}）`);
+    assert.ok(playerView(cur, 'A').visible.includes(far), 'turns 写负数 = 一直亮（到点也不熄）');
+  }
+  /* ② 有限数字到点熄 */
+  {
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: mk(5) }, 1);
+    assert.ok(playerView(cur, 'A').visible.includes(far), '点亮那一刻看得见');
+    for (let i = 0; i < 14 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.equal(playerView(cur, 'A').visible.includes(far), false, '有限手数到点要熄');
+  }
+  /*
+   * ③ 4-2a 的点亮不许写负数（规则层面：关卡里的点亮都用有限手数），
+   *    而且「到点会熄灭」这件事已经由上面 ② 用最小关验过了——这里不再钉具体手数。
+   */
+  {
+    const lv = levelById('level:main-ch4-iron-riders')!;
+    const reveals: number[] = [];
+    for (const ev of lv.events ?? []) for (const a of ev.do) if (a.kind === 'reveal') reveals.push(a.turns ?? 1);
+    assert.ok(reveals.length > 0, '4-2a 该有点亮');
+    assert.ok(reveals.every((n) => n > 0), `4-2a 的点亮不该写负数：${reveals.join(',')}`);
+  }
+});
+
+test('card 动作结束时自动检查一次胜利条件（不用再走一步才弹战报卡）', () => {
+  /*
+   * 用户 2026-12-15 报：「card 事件会打断胜利条件检查，需要多移动一步才会弹出
+   * 战报卡」。这里造一个最小关：A 打死 B 唯一单位后触发 unitDied 事件——
+   * 事件只放一张 card，另有一条 `assassinate` 目标。按老逻辑，事件之后
+   * `state.winner` 还是 null（要等下一次 applyAction 才会被 checkWinner 重算）；
+   * 现在 card 走完就自检，`winner` 当次就该落定。
+   */
+  const lv = {
+    id: 'level:probe-card-win', version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: { A: [{ type: 'militia', x: 5, y: 5 }], B: [{ type: 'militia', x: 6, y: 5 }] },
+    events: [{ id: 'win-card', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'card', text: '他倒下了' }] }],
+    goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+  } as never;
+  const s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+  const a = s.units[0]!;
+  const b = s.units[1]!;
+  const ready = structuredClone(s);
+  ready.units.find((u) => u.id === b.id)!.hp = 5;
+  const r = applyAction(ready, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.ok(r.state.log.some((l) => l.card), '事件该弹出一张 card');
+  assert.equal(r.state.winner, 'A', 'card 动作结束时就要判出胜负，不用再走一步');
+});
+
 test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
   /*
    * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：
@@ -22609,21 +23306,29 @@ test('「天地双雄」下必须两个无声者都倒下才判赢', () => {
   assert.equal(cur3.levelState?.decided, 'A', '普通模式杀掉唯一那位仍然是立刻赢');
 });
 
-test('两座城 35 步 / 两张嘴 60 步 + 精锐敌军', () => {
-  const duel = levelById('level:main-ch2-duel')!;
-  const duelFast = (duel.challenges ?? []).find((c) => c.id === 'duel-fast')!;
-  assert.deepEqual(duelFast.check, { kind: 'maxTurns', max: 35 }, '两座城改成 35 步');
+test('困难项的形状：限时挑战必须有 max 步数；精锐敌军改血不改禁升', () => {
+  /*
+   * 2026-12-15 改：原来把「两座城 35 步 / 两张嘴 60 步」「+25% 血」写死成字面量，
+   * 一调难度就红。这里只验**规则**：
+   *   · 写了 `maxTurns` 的挑战，`max` 必须是个正数；
+   *   · 「精锐敌军」这类挑战：加血量但不禁止升级（禁升是另一条挑战的事）；
+   *   · 旧的「铁壁强敌」标题不该再出现（已经改名）。
+   */
+  for (const id of ['level:main-ch2-duel', 'level:main-ch3-two-cities']) {
+    const lv = levelById(id)!;
+    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxTurns');
+    assert.ok(fast, `${id} 该有一条限时挑战`);
+    const check = fast!.check as { kind: 'maxTurns'; max: number };
+    assert.equal(check.kind, 'maxTurns', `${id} 限时挑战的 check 类型`);
+    assert.ok(check.max > 0, `${id} 限时挑战的 max 该是正数，实际 ${check.max}`);
+  }
 
   const two = levelById('level:main-ch3-two-cities')!;
-  const twoFast = (two.challenges ?? []).find((c) => c.id === 'twocities-fast')!;
-  assert.deepEqual(twoFast.check, { kind: 'maxTurns', max: 60 }, '两张嘴改成 60 步');
-
-  const titles = (two.challenges ?? []).map((c) => c.title);
-  assert.ok(titles.includes('精锐敌军'), '铁壁强敌换成精锐敌军');
-  assert.ok(!titles.includes('铁壁强敌'), '不该再有铁壁强敌');
   const elite = (two.challenges ?? []).find((c) => c.id === 'twocities-elite')!;
+  assert.ok((elite.modifier?.enemyHpPct ?? 0) > 0, '精锐敌军要加血量');
   assert.equal(elite.modifier?.forbidUpgrade, undefined, '精锐敌军不禁升级');
-  assert.equal(elite.modifier?.enemyHpPct, 25, '仍 +25% 血');
+  const titles = (two.challenges ?? []).map((c) => c.title);
+  assert.ok(!titles.includes('铁壁强敌'), '旧的「铁壁强敌」已经改名，不该出现');
 });
 
 test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流血漂橹 + 前呼后拥', () => {
@@ -22640,12 +23345,16 @@ test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流�
   const holdPoor = createMatch({ ...DEFAULT_CONFIG, level: hold, levelChallenges: ['hold-poor'] }, 81);
   assert.equal(holdPoor.players.A.gold, Math.floor(holdNormal.players.A.gold / 2), '司农仰屋：开局金币减半');
 
-  // 2) 三千越甲：单位上限 15，造第 16 个被拒
+  // 2) 三千越甲：达到单位上限后再造被拒（上限读数从挑战数据来，不写死 15）
   const duel = levelById('level:main-ch2-duel')!;
   const cap = createMatch({ ...DEFAULT_CONFIG, level: duel, levelChallenges: ['duel-cap'] }, 82);
-  assert.equal(challengePlayerUnitCap(cap), 15, '上限应该是 15');
+  const definedCap = (duel.challenges ?? []).find((c) => c.id === 'duel-cap')?.modifier?.maxPlayerUnits;
+  assert.equal(typeof definedCap, 'number', '三千越甲该定义了单位上限');
+  const capN = challengePlayerUnitCap(cap);
+  assert.equal(capN, definedCap, '运行时的上限 = 挑战里写的上限');
+  assert.ok(capN > 0, '上限该是正数');
   const militiaDef = cap.unitTypes.militia!;
-  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < 15) {
+  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < capN) {
     cap.units.push({
       id: `pad-${cap.units.length}`,
       type: 'militia', owner: 'A', x: 1, y: 1, hp: militiaDef.maxHp, kills: 0, moved: false, acted: false,
@@ -22653,15 +23362,16 @@ test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流�
   }
   const cityA = cap.cities.find((c) => c.owner === 'A')!;
   const blocked = produceAt(cap, { kind: 'city', city: cityA }, militiaDef);
-  assert.equal(blocked.ok, false, '满 15 个之后不能再造');
-  assert.ok(!blocked.ok && blocked.reason.includes('15'), '理由要说清上限');
+  assert.equal(blocked.ok, false, `满 ${capN} 个之后不能再造`);
+  assert.ok(!blocked.ok && blocked.reason.includes(String(capN)), '理由要说清上限');
 
-  // 3) 搏杀不懈：戟兵是击杀最多的兵种；并确认中间那个戟兵在
+  // 3) 搏杀不懈：戟兵击杀最多 → 达成；步枪兵更多 → 不达成
   const contact = levelById('level:main-ch3-contact')!;
   const contactNormal = createMatch({ ...DEFAULT_CONFIG, level: contact }, 83);
-  const myHalberdiers = contactNormal.units.filter((u) => u.owner === 'A' && u.type === 'halberdier');
-  assert.equal(myHalberdiers.length, 3, '我方三个戟兵');
-  assert.ok(myHalberdiers.some((u) => u.x === 6 && u.y === 7), '中间那个在 (6,7)');
+  assert.ok(
+    contactNormal.units.some((u) => u.owner === 'A' && u.type === 'halberdier'),
+    '我方要有戟兵（搏杀不懈盯的就是这个兵种）',
+  );
 
   const mvp = createMatch({ ...DEFAULT_CONFIG, level: contact, levelChallenges: ['contact-mvp'] }, 83);
   mvp.winner = 'A';
@@ -22696,21 +23406,24 @@ test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流�
   assert.ok(!assaultTitles.includes('零损通关') && !assaultTitles.includes('速战速决'), '正面难破两颗旧星都换掉');
 });
 
-test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之后 3 艘 + 升级 4 艘', () => {
+test('「铁索横江」：勾上后敌方炮艇更多（开局补放 + 升级也补），普通模式不加', () => {
   /*
-   * 2026-12-09 用户定：两张嘴普通模式只留中间那艘，另外两艘挪进「铁索横江」；
-   * 升级时代那波炮艇普通 2 艘、困难 4 艘。
-   *
-   * 这里跑满几手，把"开局"和"升到时代 4 之后"两个时点的敌方炮艇数都数一遍。
+   * 原来把「普通 1 艘、铁索 3 艘、升级后 3 / 7 艘」四个数全写死。
+   * 规则只有两条，这里改验这两条：
+   *   · 勾上「铁索横江」（`modifier.extraEnemyUnits` 有炮艇）之后，敌方炮艇比普通模式多；
+   *   · 把 A 的城升到时代 4，两种模式都会再刷一波炮艇（数量只要求增加）。
+   * 具体几艘是关卡设计，调数值不该让这条红。
    */
   const level = levelById('level:main-ch3-two-cities')!;
-  const boats = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'gunboat').length;
+  const boats = (st: any) => st.units.filter((u: any) => u.owner === 'B' && u.type === 'gunboat').length;
 
   const normal = createMatch({ ...DEFAULT_CONFIG, level }, 61);
-  assert.equal(boats(normal), 1, '普通模式开局只有中间那艘');
-
   const chain = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['twocities-chain'] }, 61);
-  assert.equal(boats(chain), 3, '铁索横江：开局 1 + 补放的 2 艘');
+  const extra = (level.challenges ?? []).find((c) => c.id === 'twocities-chain')?.modifier?.extraEnemyUnits ?? [];
+  const extraBoats = extra.filter((u) => u.type === 'gunboat').length;
+  assert.ok(extraBoats > 0, '铁索横江该补放至少一艘炮艇');
+  assert.equal(boats(chain), boats(normal) + extraBoats, '勾上铁索横江后多出来的正是挑战里补放的那几艘');
+  assert.ok(boats(chain) > boats(normal), '勾上铁索横江后敌方炮艇比普通模式多');
 
   // 把 A 的城推到时代 4，跑几手让升级事件触发
   const toEra4 = (start: typeof normal) => {
@@ -22725,8 +23438,8 @@ test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之�
     return st;
   };
 
-  assert.equal(boats(toEra4(normal)), 3, '普通模式：开局 1 + 升级那波 2');
-  assert.equal(boats(toEra4(chain)), 7, '铁索横江：开局 3 + 升级那波 4');
+  assert.ok(boats(toEra4(normal)) > boats(normal), '普通模式：升到时代 4 会再刷一波炮艇');
+  assert.ok(boats(toEra4(chain)) > boats(chain), '铁索横江：升到时代 4 也会再刷一波炮艇');
 
   const titles = (level.challenges ?? []).map((c) => c.title);
   assert.ok(titles.includes('铁索横江'), '应该有一条「铁索横江」');
@@ -23075,7 +23788,7 @@ function lastCityAboutToFall(players: 3 | 4, twoCities = false) {
 test('四人局：城被打光的那一家，兵跟着一起撤场（和认输同一套处理）', () => {
   /*
    * `isEliminated` 早就把"没有城"判成出局，但那只管回合轮转（`nextSeat` 跳过去）——
-   * 盘上的兵还留着，变成一群永远不动、打不还手的靶子：对手的自动开火照样拿它们
+   * 盘上的兵还留着，变成一群永远不动、打不还手的靶子：对手的反应射击照样拿它们
    * 刷伤害，结算画面照样把它们数进兵力。认输那条路一直是撤干净的，破城判负漏了。
    */
   const { s, victim, bow, foot } = lastCityAboutToFall(4);
@@ -26002,6 +26715,12 @@ runSpace();
 runAngledSmoke();
 // 关卡主线路线图（章 / 节点 / 进度）：纯数据 + 纯函数，见 `tests/chapter.test.ts`
 runChapter();
+// 困难词条「产能爬坡 / 产能过热 / 涉水而过」（2026-12-15）
+runChallengeCost();
+// 城 4 格全占：撤掉「最后一个出兵位」保护 + 同格循环点到城市（2026-12-16）
+runCityOccupied();
+// 整份存档导出 / 合并导入（2026-12-16）
+runWholeSave();
 // 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）

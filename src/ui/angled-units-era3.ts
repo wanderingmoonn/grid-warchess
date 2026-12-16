@@ -816,7 +816,7 @@ function paintFactory(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 }
 
 /* =========================================================================
-   10. 堡寨（camp3 · 180 金 · 甲 6 · 血 52 · 产兵 + 自动攻击）：
+   10. 堡寨（camp3 · 180 金 · 甲 6 · 血 52 · 产兵 + 反应射击）：
    冷灰花岗岩棱角低堡墙 + 入口黑铁炮位 + 院内青灰瓦兵营主楼 + 黄铜顶高耸军旗
    ========================================================================= */
 function paintCamp3(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {

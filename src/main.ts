@@ -5,7 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
-import { stackRank, chooseStackTarget } from './ui/unit-stack.ts';
+import { stackRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
@@ -178,7 +178,8 @@ import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
-import { earnedStarsOf, markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
+import { earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
+import { describeIncoming, exportWholeSaveCode, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -188,7 +189,7 @@ import {
 } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
-import type { BoardUi } from './ui/board.ts';
+import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
@@ -2075,9 +2076,12 @@ function render(): void {
      * 自动弹战报卡。条件判断和置标志**放在同一个 if 里**，不提前算：
      * 提前算的话，"算出来 true 但没走到这一步"（比如以后有人在中间加了 early return）
      * 会让 `autoCardShown` 白白置成 true —— 那一整局就再也不会弹了。
+     *
+     * 2026-12-15 用户：「失败的时候也不会立刻弹出战报卡」→ **输了也弹**（原来只 `winner === me()`）。
+     * 胜负都要给一张"这一局干了什么"的结算卡。主线关输了给「回路线图」（`chapterBack` 已放宽，见那边）。
      */
     if (
-      state.winner === me() &&
+      state.winner !== null &&
       replay === null &&
       !tutorial.tutorialOn() &&
       !autoCardShown
@@ -2137,19 +2141,20 @@ function render(): void {
  * ── 什么时候给 ──────────────────────────────────────────────────
  *
  * 三个条件同时成立：
- *   1. 赢了（`state.winner === me()`）；
+ *   1. 这一局已经分出胜负（**赢了、输了都给**——2026-12-15 用户：「失败后的战报卡
+ *      下面也没有胜利后的战报卡里面的那个"回路线图"按钮」）；
  *   2. 这一局打的是路线图上的关（`nodeOfLevel` 找得到）；
  *   3. 不在复盘 / 观战里。
  *
  * ── 点了之后 ────────────────────────────────────────────────────
  *
  * 打开开局面板、直接落在关卡页；**把这一局从"要先确认覆盖"的路径上摘掉**——
- * 玩家刚通关，下一件事就是看路线图，不该再问一遍"要替换当前对局吗"。
+ * 玩家刚打完一局，下一件事就是看路线图，不该再问一遍"要替换当前对局吗"。
  *
  * 返回 `null` 就是不显示按钮。
  */
 function chapterBack(): { label: string; go: () => void } | null {
-  if (!state.winner || state.winner !== me()) return null;
+  if (!state.winner) return null;
   if (replay !== null || watching()) return null;
   /*
    * 教程局里**卡片还开着**时不给（2026-12-05 用户报的："新手什么按钮都可能按，
@@ -2250,7 +2255,9 @@ function recordChapterClear(): void {
     writeProgress(localStorage, after);
     if (newlyLit.length > 0) {
       const totalStars = after[progressKey]?.stars?.length ?? newlyLit.length;
-      toast(`困难挑战达成！新点亮 ${newlyLit.length} 颗星（本关 ${totalStars}/3 ★）`);
+      const g = starGradeOf(newlyLit.length);
+      const word = g === 'gold' ? '金星' : g === 'silver' ? '银星' : '铜星';
+      toast(`困难挑战达成！新点亮 ${newlyLit.length} 颗${word}（本关 ${totalStars}/3 ★）`);
     }
   } catch {
     /*
@@ -3942,7 +3949,7 @@ function stackAt(x: number, y: number): Unit[] {
  * 飞行单位停在敌人头顶时，玩家按 Shift 点的意思一定是打脚下那个，
  * 不是选中自己的兵。
  */
-function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boolean): string | null {
+function pickUnitId(coords: BoardHit | null, preferTarget: boolean): string | null {
   if (!coords) {
     boardOperation.pickState = null;
     return null;
@@ -3961,6 +3968,20 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
       boardOperation.pickState = { key, ids, index: list.indexOf(hit) };
       return hit.id;
     }
+  }
+
+  /*
+   * 2026-12-16 用户：城市 4 格全被占（驻军/建筑）时，**多次点同一格要能点到城市**。
+   *
+   * 原来这一格上有单位 → 这里只会翻单位、永远翻不到城。
+   * 现在循环列表 = 单位们 +（该格属于"4 格全占的城"时）**城市**（放在最后）；
+   * 连点会依次翻完所有单位，再翻到城市。`cyclePick` 在 ui/unit-stack.ts 里。
+   */
+  const cityHere = coords.cityOccupied ? coords.cityId ?? null : null;
+  if (cityHere) {
+    const res = cyclePick(boardOperation.pickState, key, ids, cityHere);
+    boardOperation.pickState = res.next;
+    return res.picked === 'city' ? null : res.picked;
   }
 
   if (!boardOperation.pickState || boardOperation.pickState.key !== key) {
@@ -4059,15 +4080,16 @@ function canRepeatSkill(unitId: string, skillId: string): boolean {
  * 而那段等待恰恰是最想点开对面那个兵、看看它射程几格、还剩多少血的时候。
  * 动词不用在这里挡：面板拿到的 myTurn 是假，产兵/升级/技能本来就是灰的。
  */
-function inspectAt(coords: { x: number; y: number; cityId?: string } | null): void {
+function inspectAt(coords: BoardHit | null): void {
   if (!coords) return;
 
-  if (coords.cityId) {
+  if (coords.cityId && !coords.cityOccupied) {
     selectCity(coords.cityId);
     return;
   }
 
   const id = pickUnitId(coords, false);
+  // 2026-12-16：4 格全占的城市，连点同一格翻到"城市"时 pickUnitId 返回 null → 落到下面的 cityAt 分支打开城市
   const u = id ? viewNow().state.units.find((x) => x.id === id) : undefined;
   if (u) {
     // 自己的军营点开是产兵面板，只读的时候也一样：
@@ -4731,7 +4753,12 @@ function onBoardClick(e: Event): void {
   }
 
   // 3.5) 明确点中斜俯视城市主体或 E1 铭牌（且未落在可达格/单位标上）→ 直接打开城市面板
-  if (coords.cityId && city) {
+  // 2026-12-16：4 格全占的城走"同格循环"——这一次轮到城市才打开，否则先选中那格上的单位
+  if (coords.cityId && city && !coords.cityOccupied) {
+    selectCity(city.id);
+    return;
+  }
+  if (coords.cityOccupied && city && !clickedUnitId) {
     selectCity(city.id);
     return;
   }
@@ -5599,6 +5626,18 @@ function handleAction(act: string, el: HTMLElement): void {
         ?.writeText(text)
         .then(() => toast('对局已复制到剪贴板，可以直接发给对方'))
         .catch(() => window.prompt('复制下面的内容发给对方：', text));
+      return;
+    }
+
+    case 'export-save': {
+      /* 整份存档导出（2026-12-16 用户）：章节进度 + 远征搜掠 → 一个 WSA1 码，复制到剪贴板 */
+      exportWholeSaveFlow();
+      return;
+    }
+
+    case 'import-save': {
+      /* 整份存档导入：**合并**进本机（不覆盖本机已有记录），见 importWholeSaveFlow */
+      importWholeSaveFlow();
       return;
     }
 
@@ -6604,6 +6643,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     onEditor: openUnitEditorFlow,
     onImport: importMatchFlow,
     onReplay: pickReplayFile,
+    onExportSave: exportWholeSaveFlow,
+    onImportSave: importWholeSaveFlow,
   });
   window.requestIdleCallback?.(() => {
     if (host.querySelector('.title-screen') && !pageSignal.aborted && !setupPanel) {
@@ -7249,7 +7290,7 @@ function startRogueStage(): void {
   /*
    * 三档箱的守卫：**一座塔**（2026-11-29）。
    *
-   * 用建筑而不是"驻守的兵"：建筑天然不动、自动开火，
+   * 用建筑而不是"驻守的兵"：建筑天然不动、会反应射击，
    * 不需要给 AI 加"守点"角色——那是这整套里最重的一块工作量。
    * 玩家一眼看得出"这箱子有东西罩着"，打不打就成了纯决策。
    */
@@ -8348,6 +8389,49 @@ function kickAiIfNeeded(): void {
  * 「导入对局」只在首页出现）。抽出来之后那段"换局要重置哪些东西"的清单
  * 只有一份，不会在两侧走岔。
  */
+/**
+ * 整份存档导出（2026-12-16）：把本机章节进度 + 远征搜掠打包成一个 WSA1 码，
+ * 复制到剪贴板（剪贴板不可用就弹输入框让玩家手动复制）。
+ */
+function exportWholeSaveFlow(): void {
+  const data = readWholeSave(localStorage);
+  const code = exportWholeSaveCode(data);
+  const summary = describeIncoming(data);
+  void navigator.clipboard
+    ?.writeText(code)
+    .then(() => toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入整份存档」粘贴即可`))
+    .catch(() => window.prompt(`复制下面的存档码到另一台设备「导入整份存档」：\n（${summary}）`, code));
+}
+
+/**
+ * 整份存档导入（2026-12-16）：粘贴 WSA1 码 → 与本机进度**合并**（不覆盖）→ 写回。
+ *
+ * 合并规则在 storage/whole-save.ts：挑战并集、材质取高、回合/损兵取小、
+ * 别的节点不动；远征搜掠数值取大、数组并集。导入前会先备份本机档。
+ */
+function importWholeSaveFlow(): void {
+  const text = window.prompt('粘贴另一台设备导出的整份存档码（WSA1:...）：');
+  if (!text) return;
+  const parsed = parseWholeSaveCode(text);
+  if (!parsed.ok) {
+    toast(`导入失败：${parsed.reason}`);
+    return;
+  }
+  const res = mergeWholeSaveIntoStorage(localStorage, parsed.data);
+  toast(
+    res.ok
+      ? `已合并存档（${describeIncoming(parsed.data)}）——本机已有的记录不会被覆盖`
+      : '存档已合并，但写不进浏览器存储（隐私模式？），刷新后可能丢失',
+  );
+  // 面板里的进度是渲染时读的快照；重开一次面板/首页看最新
+  try {
+    const levelTab = document.querySelector<HTMLElement>('[data-tab="levels"]');
+    if (levelTab) levelTab.click();
+  } catch {
+    /* 没开面板就只在下次打开时读新的 */
+  }
+}
+
 function importMatchFlow(): void {
   const text = window.prompt('粘贴对方发来的对局内容：');
   if (!text) return;

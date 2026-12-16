@@ -670,7 +670,7 @@ function paintArsenal(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 }
 
 /* =========================================================================
-   9. 兵站（camp4 · 240 金 · 甲 7 · 血 64 · 产兵 + 自动攻击）：
+   9. 兵站（camp4 · 240 金 · 甲 7 · 血 64 · 产兵 + 反应射击）：
    穿过前院的双轨钢铁道 + 红砖尖顶兵站主楼 + 铁架补给水塔 + 站前军需箱与战旗（锁定西北受光）
    ========================================================================= */
 function paintCamp4(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {

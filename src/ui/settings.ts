@@ -168,6 +168,11 @@ export function settingsHtml(o: SettingsOptions): string {
           <button class="btn btn-sm" data-act="new-match">新对局</button>
           <button class="btn btn-sm" data-act="new-game">回首页</button>
         </div>
+        <div class="set-title" style="margin-top:10px">存档同步 <span class="set-hint">章节进度 + 远征搜掠</span></div>
+        <div class="set-actions">
+          <button class="btn btn-sm" data-act="export-save" title="把整份存档（章节进度、星级材质、远征搜掠）导成一个码，去另一台设备粘贴导入">导出存档</button>
+          <button class="btn btn-sm" data-act="import-save" title="粘贴整份存档码；会与本机进度**合并**（不覆盖本机已有的通关记录）">导入存档（合并）</button>
+        </div>
         <div class="set-row">
           <div class="set-label">新对局快捷键
           </div>

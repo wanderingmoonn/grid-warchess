@@ -585,7 +585,7 @@ function paintCtIndustrial(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
 }
 
 /* =========================================================================
-   9. 联合作战中心（camp6 · 380 金 · 甲 10 · 血 92 · 产兵 + 自动攻击）：
+   9. 联合作战中心（camp6 · 380 金 · 甲 10 · 血 92 · 产兵 + 反应射击）：
    E6 同源洁净银白指挥大楼 + 标志性白色球形卫星雷达罩（Radome）+ 醒目 H 停机坪 + 通信天线（锁定西北受光）
    ========================================================================= */
 function paintCamp6(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {

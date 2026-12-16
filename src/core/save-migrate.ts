@@ -68,7 +68,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 13;
+export const CURRENT_VERSION = 14;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -216,6 +216,14 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 13,
+    what: '关卡困难词条「产能爬坡/产能过热」：存档里没有 challengeCost 的旧档补一个空表',
+    run: (s) => {
+      fillChallengeCost(s);
+      return s;
+    },
+  },
 ];
 
 /**
@@ -322,6 +330,19 @@ export function fillLevelEventCounts(s: GameState): boolean {
   }
   if (!touched) return false;
   s.levelState = { ...s.levelState, fired: [...fired], counts };
+  return true;
+}
+
+/**
+ * 关卡困难词条「产能爬坡 / 产能过热」的累计表（2026-12-15）。
+ *
+ * 老存档里没有 `levelState.challengeCost`；补一个空表，核心就不用到处
+ * 写 `?? {}` 兜底。普通对局（没有勾这两个词条）永远不会再往里面写东西。
+ */
+export function fillChallengeCost(s: GameState): boolean {
+  if (!s.levelState) return false;
+  if (s.levelState.challengeCost) return false;
+  s.levelState = { ...s.levelState, challengeCost: { built: {}, overheat: {} } };
   return true;
 }
 

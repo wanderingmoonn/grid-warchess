@@ -1,0 +1,139 @@
+// @ts-nocheck
+/**
+ * 整份存档导出 / 合并导入（2026-12-16）：
+ *   · 导出码带版本前缀 + 校验和，坏码 / 截断码要被拒；
+ *   · 导入是**合并**不是覆盖：挑战并集、材质取高、回合与损兵取小、别的节点不动；
+ *   · 远征搜掠按粗粒度合并（数值取大、数组并集、进行中的 run 优先本机）。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/whole-save.test.ts`
+ */
+import { pathToFileURL } from 'node:url';
+import { test, assert, stats } from './support.ts';
+import {
+  exportWholeSaveCode,
+  parseWholeSaveCode,
+  readWholeSave,
+  mergeWholeSave,
+  mergeWholeSaveIntoStorage,
+  mergeChapterProgress,
+  mergeNodeRecordsForTest,
+  WHOLE_SAVE_PREFIX,
+  WHOLE_SAVE_BACKUP_KEY,
+} from '../../src/storage/whole-save.ts';
+import { markCleared, readProgress, PROGRESS_KEY, writeProgress } from '../../src/storage/chapter-progress.ts';
+import { ROGUE_PROGRESS_KEY } from '../../src/storage/rogue.ts';
+
+function mem(): Storage {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { m.set(k, String(v)); },
+    removeItem: (k) => { m.delete(k); },
+    clear: () => { m.clear(); },
+    key: (i) => [...m.keys()][i] ?? null,
+    get length() { return m.size; },
+  } as Storage;
+}
+
+export function run() {
+  test('导出码：带 WSA1 前缀与校验和，能原样读回来；截断/改一个字符要被拒', () => {
+    const data = { v: 1, exportedAt: 123, progress: { 'main-1': { cleared: true, at: 1, turns: 8, stars: ['a'] } } };
+    const code = exportWholeSaveCode(data);
+    assert.ok(code.startsWith(WHOLE_SAVE_PREFIX), '要以 WSA1: 开头');
+    const back = parseWholeSaveCode(code);
+    assert.equal(back.ok, true);
+    assert.equal(back.ok && back.data.progress['main-1'].turns, 8);
+    // 截断：校验和不对 → 拒
+    const cut = code.slice(0, -4);
+    const r1 = parseWholeSaveCode(cut);
+    assert.equal(r1.ok, false, '截断的码要被拒');
+    // 乱内容 → 拒
+    assert.equal(parseWholeSaveCode('hello').ok, false);
+    assert.equal(parseWholeSaveCode('WSA1:abcd:00000000').ok, false);
+  });
+
+  test('合并：挑战并集、星级材质取高、回合/损兵取小；本机有而导入没有的节点保留', () => {
+    const local = markCleared({}, 'main-1', { turns: 30, myLosses: 5, earnedStars: ['a', 'b'] }, 100);
+    const incoming = markCleared({}, 'main-1', { turns: 20, myLosses: 3, earnedStars: ['a', 'b', 'c'] }, 200);
+    const merged = mergeChapterProgress(local, incoming);
+    const rec = merged['main-1'];
+    assert.deepEqual([...rec.stars].sort(), ['a', 'b', 'c'], '挑战取并集');
+    assert.equal(rec.turns, 20, '回合取更小的（更好的成绩）');
+    assert.equal(rec.myLosses, 3, '损兵取更小的');
+    // 材质取高：本机 a/b 银，导入 a/b/c 金 → 三颗金星
+    assert.deepEqual(rec.awards, [
+      { ids: ['a'], grade: 'gold' }, { ids: ['b'], grade: 'gold' }, { ids: ['c'], grade: 'gold' },
+    ]);
+    // 其它节点不动：本机独有节点保留
+    const local2 = { ...local, 'main-9': { cleared: true, at: 1, turns: 5, stars: ['x'] } };
+    const m2 = mergeChapterProgress(local2, incoming);
+    assert.ok(m2['main-9'], '本机独有的节点不能被导入抹掉');
+    assert.equal(m2['main-9'].turns, 5);
+  });
+
+  test('合并：低级不顶高级——本机金星、导入铜星，结果还是金', () => {
+    const local = markCleared({}, 'main-1', { earnedStars: ['a', 'b', 'c'] }, 100); // 一次 3 项 = 三金
+    // 导入这份：三条各一颗铜（老式 awards）
+    const incoming = {
+      'main-1': {
+        cleared: true, at: 200, turns: 99,
+        stars: ['a', 'b', 'c'],
+        awards: [{ ids: ['a'], grade: 'bronze' }, { ids: ['b'], grade: 'bronze' }, { ids: ['c'], grade: 'bronze' }],
+      },
+    };
+    const merged = mergeChapterProgress(local, incoming);
+    assert.deepEqual(merged['main-1'].awards.map((a) => a.grade), ['gold', 'gold', 'gold'], '金星不能被铜星顶掉');
+    assert.equal(merged['main-1'].turns, 99, '只有导入那份记了回合，取它');
+  });
+
+  test('整份导入：先备份本机档，再合并写回；写之前本机的都还在', () => {
+    const st = mem();
+    writeProgress(st, markCleared({}, 'main-1', { turns: 12, earnedStars: ['a'] }, 50), PROGRESS_KEY);
+    st.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: { gold: 100, bestStage: 2, barracks: ['b1'] }, run: { x: 1 } }));
+    const incoming = {
+      v: 1, exportedAt: 999,
+      progress: { ...markCleared({}, 'main-1', { turns: 9, earnedStars: ['a', 'b'] }, 60), 'main-2': { cleared: true, at: 1, turns: 7, stars: ['c'] } },
+      rogue: { profile: { gold: 500, bestStage: 3, barracks: ['b2'] }, run: null },
+    };
+    const res = mergeWholeSaveIntoStorage(st, incoming);
+    assert.equal(res.ok, true);
+    // 备份键在
+    const backup = JSON.parse(st.getItem(WHOLE_SAVE_BACKUP_KEY));
+    assert.equal(backup.progress['main-1'].turns, 12, '备份里是合并前的本机档');
+    // 合并结果
+    const after = readProgress(st, PROGRESS_KEY);
+    assert.equal(after['main-1'].turns, 9, '回合取小');
+    assert.deepEqual([...after['main-1'].stars].sort(), ['a', 'b'], '挑战并集');
+    assert.ok(after['main-2'], '导入独有的节点也收下');
+    // 远征搜掠：数值取大、数组并集、本机有 run 时不动 run
+    const rogue = JSON.parse(st.getItem(ROGUE_PROGRESS_KEY));
+    assert.equal(rogue.profile.gold, 500, '金币取大');
+    assert.equal(rogue.profile.bestStage, 3, '最远关取大');
+    assert.deepEqual([...rogue.profile.barracks].sort(), ['b1', 'b2'], '兵营并集');
+    assert.deepEqual(rogue.run, { x: 1 }, '本机有进行中的 run，保留本机的');
+  });
+
+  test('readWholeSave 读 localStorage：有章节进度和肉鸽进度', () => {
+    const st = mem();
+    writeProgress(st, markCleared({}, 'main-1', { turns: 12, earnedStars: ['a'] }, 50), PROGRESS_KEY);
+    st.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: { gold: 100 }, run: null }));
+    const data = readWholeSave(st, 1000);
+    assert.equal(data.v, 1);
+    assert.equal(data.progress['main-1'].turns, 12);
+    assert.ok(data.rogue);
+  });
+
+  test('合并 node record 的老记录（没有 awards 只有 stars）：兜底按同口径（金）参与比较', () => {
+    const local = { cleared: true, at: 1, stars: ['a', 'b'] }; // 老记录，无 awards
+    const incoming = { cleared: true, at: 2, stars: ['a', 'b', 'c'], awards: [{ ids: ['c'], grade: 'bronze' }] };
+    const m = mergeNodeRecordsForTest(local, incoming);
+    assert.equal(m.turns, undefined);
+    assert.deepEqual(m.awards.map((x) => x.grade), ['gold', 'gold', 'bronze'], '老记录的 a/b 金、新 c 铜');
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

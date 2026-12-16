@@ -251,7 +251,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
 
   // ---- 建筑 ----
   {
-    // 混凝土碉堡：底座的固定火力。自动开火、射程 5，
+    // 混凝土碉堡：底座的固定火力。反应射击、射程 5，
     // 比机械化碉堡（36 攻 / 13 甲 / 86 血）各项各高一档。
     // 2026-11-02 集体上调：攻 34→38、射程 4→5、视野 3→4。
     id: 'ct_pillbox',
@@ -266,7 +266,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     armor: 13,
     maxHp: 88,
     range: 5,
-    // 视野 = 射程：自动开火也要求看得见（见 config.ts bunker 的注释）
+    // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 5,
     autoAttack: true,
   },
@@ -543,7 +543,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     armor: 16,
     maxHp: 100,
     range: 4,
-    // 视野 = 射程：自动开火也要求看得见（见 config.ts bunker 的注释）
+    // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 4,
     burst: 4,
     autoAttack: true,

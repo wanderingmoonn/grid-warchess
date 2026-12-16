@@ -148,10 +148,12 @@ export function run() {
         'core:patrol',
         'core:raider',
         'core:sentry',
+        /* 2026-12-15：4-4 船督——攻城优先，砸不到城时能打到人就打 */
+        'core:siege-chaser',
         'core:siege-runner',
         'core:sniper',
       ],
-      '十三种行为都要在表里（含巡逻与守点）',
+      '十四种行为都要在表里（含巡逻、守点与 siege-chaser）',
     );
   });
 
@@ -279,6 +281,49 @@ export function run() {
     assert.ok(
       c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
       `够得着城就该砸城，实际 ${describe(c)}`,
+    );
+  });
+
+  test('siege-chaser：够得着城就砸（和 siege-runner 一样，砸城优先）', () => {
+    const sc = scene({ probePos: [11, 12], foes: [['militia', 10, 12]], foeCity: [13, 12] });
+    const c = claimOf('core:siege-chaser', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
+      `够得着城就该砸城，实际 ${describe(c)}`,
+    );
+  });
+
+  test('siege-chaser：砸不到城、旁边有能打的敌人 → 也**先朝城走**（不被原地吸住）', () => {
+    /*
+     * 2026-12-15 用户改口径：「这个 siege-chaser 改成**不论如何都先往最近城市靠近**，
+     * 然后再判断攻击哪个目标。现在这个 ai 会先攻击后导致不往城市走。」
+     * 局面：probe 在 (6,10)，旁边 (5,10) 有个民兵（原地够得着），敌城在 (14,14) 远。
+     *   · 旧版：原地能打到人 → ATTACK（停在原地，不往城走）；
+     *   · 现在：先朝城走（MOVE，x 变大）；走到 (9,10) 后够不着民兵 → 只走不打。
+     *   · siege-runner（对照）：也朝城走、不打人——两者这一手一样。
+     */
+    const sc = scene({ probePos: [6, 10], foes: [['militia', 5, 10]], foeCity: [14, 14] });
+    const c = claimOf('core:siege-chaser', sc);
+    const move = c.actions.find((a: { type: string }) => a.type === 'MOVE') as { x: number; y: number } | undefined;
+    assert.ok(move, `先往城走（不是原地打），实际 ${describe(c)}`);
+    assert.ok(move!.x > 6, `该朝城的方向走（x 变大），实际 ${describe(c)}`);
+    assert.ok(
+      !c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+      `先走位、走完够不着就不打，实际 ${describe(c)}`,
+    );
+  });
+
+  test('siege-chaser：走到离城更近的落点后，够得着敌人就顺手打（先走后打）', () => {
+    /*
+     * 同一个「先走位 → 再判断攻击目标」：probe (6,10)、民兵 (8,10)（朝城走一步后够得着）、
+     * 城 (14,14)。期望：MOVE（朝城）+ ATTACK（走完打）。
+     */
+    const sc = scene({ probePos: [6, 10], foes: [['militia', 8, 10]], foeCity: [14, 14] });
+    const c = claimOf('core:siege-chaser', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'MOVE') &&
+        c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+      `先走位、走完能打到就打，实际 ${describe(c)}`,
     );
   });
 

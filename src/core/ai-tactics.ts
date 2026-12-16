@@ -33,7 +33,7 @@ export interface TacticalMap {
    */
   soon: (unit: Unit, excludedEnemy?: string) => Exposure;
   /**
-   * 走进这一格要付的"入界费"：**只有本次新踏进**那些自动开火建筑的射程才算。
+   * 走进这一格要付的"入界费"：**只有本次新踏进**那些反应射击建筑的射程才算。
    *
    * 为什么和 `exposure` 不是一回事：那个估的是"我站这儿，挨多少"——站着不动
    * 也照样挨。2026-11-11 起建筑改成"敌人踏进射程就立刻打一发"，于是"走进去"
@@ -151,7 +151,7 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
       return result;
     },
     /*
-     * 入界费：只算**这一次新进入**的自动开火建筑。
+     * 入界费：只算**这一次新进入**的反应射击建筑。
      *
      * `grid` 本来就是"每一格被谁覆盖"，所以这里不用再扫全图：
      * 目标格的覆盖表减去当前格的覆盖表，差集就是"这一步新惹上的炮口"。

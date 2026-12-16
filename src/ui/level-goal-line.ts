@@ -1,6 +1,7 @@
 import { goalText, type LevelDef } from '../core/level.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
 import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/musou/rules.ts';
+import { situationWhenHolds } from '../core/rules.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 
 /** 无双守城的简报和顶栏共用同一个目标。末波后的 survive 是结算保护，玩家关心的是波次。 */
@@ -102,5 +103,12 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     });
     segments.push(`困难：${cParts.join(' · ')}`);
   }
-  return { goalLine: segments.join(' ｜ '), goalSummary, challengeProgress: chalEvals, goalDetails: details.join('\n\n') };
+  /*
+   * **目标提醒（2026-12-15 用户）**：任一目标带 `alertWhen` 且这个局势条件成立 → 顶栏目标
+   * 高亮闪烁（"敌方快攒满钱"那种）。`situationWhenHolds` 是纯读当前局面的评估器（见 rules.ts）。
+   */
+  const goalAlert = (goals ?? []).some(
+    (g) => g.kind === 'gold' && !!g.alertWhen && situationWhenHolds(s, g.alertWhen),
+  );
+  return { goalLine: segments.join(' ｜ '), goalSummary, challengeProgress: chalEvals, goalDetails: details.join('\n\n'), goalAlert };
 }

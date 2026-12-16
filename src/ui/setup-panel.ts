@@ -68,7 +68,10 @@ import {
   earnedStarsOf,
   readProgress,
   starCountOf,
+  starGradesOf,
+  STAR_GRADE_RANK,
   writeProgress,
+  type StarGrade,
 } from '../storage/chapter-progress.ts';
 import { CHAPTERS } from '../levels/chapters.ts';
 import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
@@ -1546,15 +1549,26 @@ export function openSetupPanel(
       const starsOf = (level: LevelDef) => starCountOf(
         progress[progressKeyOfLevel(level.id)], level.musou ? level.challenges : undefined,
       );
-      /** 缩略图右下角的 3 星徽章（只贴在缩略图内，不改变卡片尺寸，确保路线图 SVG 连线零偏移） */
-      const starsBadge = (count: number, total = MAX_LEVEL_CHALLENGES): string => {
+      /**
+       * 缩略图右下角的 3 星徽章（只贴在缩略图内，不改变卡片尺寸，确保路线图 SVG 连线零偏移）。
+       * 2026-12-16：每颗星带上材质 `is-bronze` / `is-silver` / `is-gold`——
+       * 一次通关达成的挑战数决定这次留下的星是铜/银/金，高材质替换低材质。
+       */
+      const starsBadge = (count: number, total = MAX_LEVEL_CHALLENGES, grades: readonly StarGrade[] = []): string => {
         const clamped = Math.max(0, Math.min(total, count));
-        const icons = Array.from(
-          { length: total },
-          (_, i) => `<span class="star${i < clamped ? ' on' : ''}">★</span>`,
-        ).join('');
-        return `<span class="chapter-node-stars${clamped >= total ? ' is-full' : ''}" aria-label="困难星级 ${clamped}/${total}" title="困难挑战已获 ${clamped}/${total} ★">${icons}</span>`;
+        const icons = Array.from({ length: total }, (_, i) => {
+          if (i >= clamped) return '<span class="star">★</span>';
+          const g = grades[i] ?? 'bronze';
+          return `<span class="star on is-${g}">★</span>`;
+        }).join('');
+        /* 整关最高材质也挂在徽章上：CSS 可以据此给"金色"加一圈金边（铜/银不加） */
+        const top = grades.slice(0, clamped).reduce<StarGrade | null>(
+          (best, g) => (!best || STAR_GRADE_RANK[g] > STAR_GRADE_RANK[best] ? g : best), null);
+        return `<span class="chapter-node-stars${clamped >= total ? ' is-full' : ''}${top ? ` is-${top}` : ''}" aria-label="困难星级 ${clamped}/${total}" title="困难挑战已获 ${clamped}/${total} ★">${icons}</span>`;
       };
+      /** 某关已点亮的星各自的材质（按 stars 的顺序；挑战列表给 musou 关筛旧项用） */
+      const gradesOf = (level: LevelDef): StarGrade[] =>
+        starGradesOf(progress, progressKeyOfLevel(level.id), level.musou ? level.challenges : undefined);
 
       /*
        * 关卡页：打哪一关。
@@ -1569,7 +1583,7 @@ export function openSetupPanel(
         const who = ai.length === 0 ? '全真人' : `${ai.map((p) => seatLabel[p] ?? p).join('、')}电脑`;
         const rec = progress[progressKeyOfLevel(l.id)];
         return `<button type="button" class="map-card ${config.level?.id === l.id ? 'active' : ''}" data-level="${esc(l.id)}" title="${esc(l.brief ?? '')}">
-           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared && supportsLevelChallenges(l) ? starsBadge(starsOf(l)) : ''}</span>
+           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared && supportsLevelChallenges(l) ? starsBadge(starsOf(l), MAX_LEVEL_CHALLENGES, gradesOf(l)) : ''}</span>
            <b>${esc(l.name)}</b>
            <i>${n} 家 · ${who}</i>
          </button>`;
@@ -1870,17 +1884,18 @@ export function openSetupPanel(
           /*
            * 成绩压成一行：卡片只有 124px 宽，写"已通关 · 12 回合 · 损 0"
            * 必然折成两行，把卡片撑高、和旁边那几张对不齐。
-           * 所以"已通关"用打勾表示，后面只留两个数。
+           * 所以"已通关"用打勾表示，后面只留一个数。
+           * 2026-12-16 用户：「打完一关之后不用显示损失多少，只需要显示用了多少回合」→
+           * 这里不再显示 `损 N`，只显示回合数（旧记录里仍有 myLosses，只是不展示）。
            */
           const bits: string[] = [];
           if (typeof rec?.turns === 'number') bits.push(`${rec.turns} 回合`);
-          if (typeof rec?.myLosses === 'number') bits.push(`损 ${rec.myLosses}`);
           if (!bits.length) bits.push('已通关');
           const showStars = supportsLevelChallenges(lv);
           const stars = showStars ? starsOf(lv) : 0;
           return `<button type="button" class="chapter-node is-done ${config.level?.id === lv.id ? 'active' : ''}" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}${stars > 0 ? `（困难星级 ${stars}/${MAX_LEVEL_CHALLENGES} ★）` : ''}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${showStars ? starsBadge(stars) : ''}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${showStars ? starsBadge(stars, MAX_LEVEL_CHALLENGES, gradesOf(lv)) : ''}
             </span>
             <b>${name}</b>
             <i>✓ ${esc(bits.join(' · '))}</i>
@@ -2405,24 +2420,40 @@ export function openSetupPanel(
             </section>`;
         }
         const earned = earnedStarsOf(progress, lvKey, lv.musou ? lvChallenges : undefined);
+        const gradeOfEarned = new Map(
+          starGradesOf(progress, lvKey, lv.musou ? lvChallenges : undefined).map((g, i) => [i, g] as const),
+        );
         const selected = new Set(config.levelChallenges ?? []);
         const validSelected = lvChallenges.filter((c) => selected.has(c.id));
         const newStarCount = validSelected.filter((c) => !earned.has(c.id)).length;
         const allSelected = validSelected.length === lvChallenges.length;
+        /* 已亮的星带上材质（铜/银/金） */
         const headStars = lvChallenges
-          .map((c) => {
+          .map((c, i) => {
             const lit = earned.has(c.id);
             const active = selected.has(c.id);
-            return `<span class="star${lit ? ' on' : ''}${active && !lit ? ' picking' : ''}">★</span>`;
+            const g = lit ? (gradeOfEarned.get(i) ?? 'bronze') : null;
+            return `<span class="star${lit ? ' on is-' + g : ''}${active && !lit ? ' picking' : ''}">★</span>`;
           })
           .join('');
+        /*
+         * 勾选提示（2026-12-16）：一次通关达成的挑战数决定这次的星是什么材质
+         * （1 铜 / 2 银 / 3 金）；已经拿过星的那几项不再算"新"——只用"没拿过的"算材质。
+         * 所以勾 2 项、其中 1 项已拿过 → 这次只算 1 项新的 → 铜星。
+         */
+        const allEarnedGold = lvChallenges.length > 0 && lvChallenges.every((c) => earned.has(c.id))
+          && starGradesOf(progress, lvKey, lv.musou ? lvChallenges : undefined).every((g) => g === 'gold');
+        /* 这一局勾的项里只要有一项是已得的 → 不能把整组凑成新材质，只能按"新的那几项"算 */
+
         const cards = lvChallenges
-          .map((c) => {
+          .map((c, idx) => {
             const isSel = selected.has(c.id);
             const isEarned = earned.has(c.id);
+            const cardGrade = gradeOfEarned.get(idx) ?? 'bronze';
+            const cardGradeWord = cardGrade === 'gold' ? '金' : cardGrade === 'silver' ? '银' : '铜';
             const tags = challengeModifierTags(c);
             const stateBadge = isEarned
-              ? `<span class="challenge-badge is-earned">${isSel ? '已获星 · 复挑中' : '已获星 ★'}</span>`
+              ? `<span class="challenge-badge is-earned">${isSel ? '已获星 · 复挑中' : `已获星 ${cardGradeWord}★`}</span>`
               : isSel
                 ? `<span class="challenge-badge is-pick">本次挑战 +1 ★</span>`
                 : `<span class="challenge-badge">1 ★</span>`;
@@ -2434,7 +2465,7 @@ export function openSetupPanel(
               data-challenge-id="${esc(c.id)}"
             >
               <span class="challenge-check" aria-hidden="true">
-                <span class="challenge-star${isEarned ? ' is-earned' : isSel ? ' is-pick' : ''}">★</span>
+                <span class="challenge-star${isEarned ? ` is-earned is-${cardGrade}` : isSel ? ' is-pick' : ''}">★</span>
                 <span class="challenge-tick">${isSel ? '✓' : ''}</span>
               </span>
               <span class="challenge-body">
@@ -2467,7 +2498,9 @@ export function openSetupPanel(
                 </div>
                 <button type="button" class="btn btn-sm" data-act="challenge-all">${allSelected ? '取消全选' : '全选 3 星'}</button>
               </div>
-              <div class="field-hint">可勾选 0~3 项困难通关要求叠加生效；每达成 1 项点亮 1 颗星，已获星级永久保留。</div>
+              <div class="field-hint">可勾选 0~3 项困难通关要求叠加生效；每达成 1 项点亮 1 颗星，已获星级永久保留。<br>
+                一次通关达成 1 项 = 铜星，2 项 = 银星，3 项 = 金星；高级星可替换低级星，低级星不会顶掉高级星。
+                ${allEarnedGold ? '已拿满 3 金星。' : ''}</div>
               <div class="challenge-list">${cards}</div>
             </section>`;
       })();

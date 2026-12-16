@@ -29,13 +29,18 @@ import {
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
 import {
+  activeChallengesOf,
   applyChallengeUnitBuff,
+  challengeCostMultiplier,
+  challengeCostWithMultiplier,
   challengePlayerUnitCap,
   isPlayerSeatInChallenge,
   challengeEnemyAtkPct,
   isChallengeActive,
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
+  noteChallengeProductionMade,
+  tickChallengeOverheat,
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
@@ -593,7 +598,7 @@ function redirectOf(s: GameState, victim: Unit, amount: number, source: Unit | u
 /**
  * 全引擎唯一的"扣血"出口。
  *
- * 以前 `hp -= dmg` 散在八处（普攻、溅射、反击、塔自动开火、地雷、技能直伤……），
+ * 以前 `hp -= dmg` 散在八处（普攻、溅射、反击、塔反应射击、地雷、技能直伤……），
  * 于是任何"对伤害本身做手脚"的规则——转移、减伤、护盾——都得改八遍，
  * 漏一处就是"普攻挡得住、溅射挡不住"这种半生效的 bug。
  *
@@ -3122,6 +3127,18 @@ export function recruitCost(
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyCost) cost = e.hooks.modifyCost({ state: s, player, unitType: def, cost, source });
   }
+  /*
+   * 困难词条「产能爬坡 / 产能过热」（2026-12-15）。
+   *
+   * 放在扩展钩子之后、只对**玩家席位**生效（敌人不涨）：倍率是
+   * 1.1 的已造次方（爬坡）乘 过热倍率（2 倍起、每过一回合 -0.5），
+   * 最后向上取整。没有勾这两个词条时 `challengeCostMultiplier` 返回 1，零影响。
+   * 只涨金币这一段（扩展的粮/材不涨）——所以放在 `recruitCost` 里，不碰 `recruitResCost` 的额外资源。
+   */
+  if (isPlayerSeatInChallenge(s, player)) {
+    const mult = challengeCostMultiplier(s, player, def.id);
+    if (mult > 1) cost = challengeCostWithMultiplier(Math.max(0, cost), mult);
+  }
   return Math.max(0, cost);
 }
 
@@ -4779,6 +4796,24 @@ function checkWinner(s: GameState): PlayerId | null {
   if (s.config.godMode === true) return null;
 
   /*
+   * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。
+   *
+   * 挂在关卡挑战上（`modifier.loseOnCityLost`）而不是写成关卡事件：城被打塌
+   * 之后它的 `owner` 会被置空，`cityHp` 读的是**当前**城血（拆掉废墟后 `min`
+   * 又回到另一座城的血）——事件那一下根本成立不了。这里用 `cityLostSeats`
+   * （丢城那一刻记下的）来判。必须排在 `decided` 之前：事件判出的胜负和它无关，
+   * 但排在所有常规判定前面才不会被后面的 onlyGoals 分支吞掉。
+   */
+  if (activeChallengesOf(s).some((c) => c.modifier?.loseOnCityLost)) {
+    const lost = s.cityLostSeats ?? [];
+    for (const p of seatsOf(s)) {
+      if (!lost.includes(p) || !isPlayerSeatInChallenge(s, p)) continue;
+      const foe = seatsOf(s).find((x) => x !== p && !isPlayerSeatInChallenge(s, x));
+      if (foe) return foe;
+    }
+  }
+
+  /*
    * 事件里 `{ kind: 'win' }` 判出的胜者（2026-11-17）。
    *
    * 必须排在所有常规判定前面：那个动作是作者**明确说"这一局到此为止"**，
@@ -5204,10 +5239,10 @@ export function upgradeCostOf(s: GameState, city: City): number | null {
 }
 
 /**
- * 一座能自动开火的建筑，把**这一回合剩下的攻击次数**打光。
+ * 一座带反应射击的建筑，把**这一回合剩下的攻击次数**打光。
  *
  * 以前那套是"守方在敌人接手回合时白打一轮"，和手动开火各算各的：一座塔
- * 在自己回合点一炮、敌人回合再自动一炮，一回合等于两次火力。现在改成
+ * 在自己回合点一炮、敌人回合再白打一炮，一回合等于两次火力。现在改成
  * **反应射击**——敌人踏进射程的那一刻就打，打出去的发数从 `attacksLeft`
  * 里扣。于是"自己回合手动开过两发、敌人再进来"只剩其余几发：一回合总共
  * 还是那么几次，变的只是时机，从"挨完打才还手"变成"进门就打"。
@@ -5795,6 +5830,38 @@ function cmpNum(a: number, op: '>=' | '<=' | '=' | '>' | '<' | undefined, b: num
   return a >= b;
 }
 
+/**
+ * **局势条件**单独评估（2026-12-15，关卡目标高亮提醒用）。
+ *
+ * `eventMatches` 需要「这一手」的上下文（died / moved / fired），界面层拿不到也不该造；
+ * 而提醒只用得到**读当前局面**的那几种叶子：金币 `gold`、城时代 `cityEra`、城血 `cityHp`、
+ * 无双峰值 `musouPeak`、困难项 `challenge`、场上无某兵 `noUnits`——外加 `all` / `any` / `not` 组合。
+ * 带时间或边沿的叶子（turn / fired / enter / unitDied）在这里恒为 false（"不知道"就当不提醒）。
+ *
+ * 纯函数：只读 `s`，不写。界面（`levelGoalDisplay`）和规则共用这一把尺子。
+ */
+export function situationWhenHolds(s: GameState, when: import('./level.ts').LevelWhen): boolean {
+  if ('all' in when) return when.all.every((w) => situationWhenHolds(s, w));
+  if ('any' in when) return when.any.some((w) => situationWhenHolds(s, w));
+  if ('not' in when) return !situationWhenHolds(s, when.not);
+  if (when.kind === 'gold') return cmpNum(s.players[when.seat]?.gold ?? 0, when.op, when.value);
+  if (when.kind === 'cityEra' || when.kind === 'cityHp') {
+    const own = s.cities.filter((c) => c.owner === when.seat && !c.ruined);
+    const actual = own.length === 0
+      ? 0
+      : when.kind === 'cityEra'
+        ? Math.max(...own.map((c) => c.era))
+        : Math.min(...own.map((c) => c.hp));
+    return cmpNum(actual, when.op, when.value);
+  }
+  if (when.kind === 'musouPeak') return !!s.levelState?.musouPeak;
+  if (when.kind === 'challenge') return isChallengeActive(s, when.id);
+  if (when.kind === 'noUnits') {
+    return !s.units.some((u) => u.owner === when.owner && baseUnitType(u.type) === when.type && u.hp > 0);
+  }
+  return false;
+}
+
 function eventMatches(
   when: import('./level.ts').LevelWhen,
   cur: GameState,
@@ -5978,6 +6045,27 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
       turn: s.turn, player: 'A', text: act.text, open: true, system: true,
       card: { ...(act.title ? { title: act.title } : {}), ...(act.highlight ? { highlight: act.highlight } : {}) },
     });
+    /*
+     * ── card 结束时要**自动再查一遍胜利条件**（2026-12-15 用户报）────────
+     *
+     * 用户原话：「貌似 card 事件会打断胜利条件检查，需要多移动一步才会弹出
+     * 战报卡，让 card 动作结束的时候自动检查一遍胜利条件。」
+     *
+     * 背景：`applyAction` 的结尾是用 `checkWinner` 给 `result.state.winner`
+     * **重新赋值**的（见文件尾 `result.state.winner = result.state.winner ??
+     * checkWinner(result.state)`），而事件动作是在那**之后**才跑的——于是
+     * 事件里判出的胜负（`card` 之后紧接着 / 同时成立的目标、`win` 动作）
+     * 要等到下一手 `applyAction` 结束再查一次，才落到 `state.winner` 上。
+     * 中间这一手玩家看到的还是"没打完"，得再动一步才弹战报卡。
+     *
+     * 现在 card 动作走完就自检一次：常规目标（`goals`）与事件 `win`
+     * （`decided`）任一成立就把 `s.winner` 落定。只写不覆盖已定胜负；
+     * 普通对局里没有 level 目标时 checkWinner 仍然返回 null（不会误判）。
+     */
+    if (!s.winner) {
+      const decided = checkWinner(s);
+      if (decided) s.winner = decided;
+    }
     return;
   }
   if (act.kind === 'spawn') {
@@ -6096,7 +6184,8 @@ function deploySeat(s: GameState, seat: PlayerId): void {
  * 这一关能不能打通，是批量自检的事，不是引擎的事。
  */
 /**
- * 点亮一片区域：这些格子此后一直可见（见 `GameState.revealed`）。
+ * 点亮一片区域：这些格子此后一直可见（见 `GameState.revealed`），除非 `turns` 给了正数，
+ * 那就只亮到 `until` 那个行动序号为止、到期重新没入迷雾。
  *
  * 不播报：作者会自己配一句 `say`，引擎再补一句"视野点亮了 N 格"只会把战报弄脏。
  * 重复点亮同一片是幂等的（Set 去重），所以可以放心放进 `repeat` 的事件里。
@@ -6116,8 +6205,12 @@ function revealZone(
    * 两家局正好是一个完整的轮次。
    */
   /*
-   * 负数 = 一直亮。用一个大数而不是 `Infinity`：`Infinity` 存进 JSON 会变成 null，
+   * 负数 = 一直亮（语义保持不变，2026-12-15 用户定：保持负数=永久点亮）。
+   * 用一个大数而不是 `Infinity`：`Infinity` 存进 JSON 会变成 null，
    * 存档再读出来就成了"亮到 0"，反而全灭。999999 比任何一局的行动数都大。
+   *
+   * 「一直亮着的格子后期容易让人误解」是**关卡作者**的事（别在关卡里写负数，
+   * 写一个有限的手数就行），不是把引擎能力砍掉。
    */
   const FOREVER = 999999;
   const until = turns < 0 ? FOREVER : s.turn + Math.max(1, Math.round(turns));
@@ -6648,7 +6741,7 @@ function pickHitCell(
 /**
  * 一次攻击的战况烈度记录：几何覆盖的所有格子各记一次。
  *
- * 攻击单位 / 攻城 / 塔自动开火共用——"打了哪儿"必须同一套几何，而且要和
+ * 攻击单位 / 攻城 / 塔的反应射击共用——"打了哪儿"必须同一套几何，而且要和
  * `splashVictims` 用**同一份格表**：玩家看见红格盖住了谁，谁就该掉血。
  * 以前三处各写各的（doAttack 用了旧签名的 noteHeat、doSiege 压根没写），
  * 症状就是"打到城的这一面，整个城都红"和"溅射覆盖到的城外空地不红"。
@@ -6659,7 +6752,7 @@ function noteStrikeHeat(
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
   /**
-   * 记到谁的账上、哪一回合。塔/炮台的自动开火是在**接手方回合开始**时结算的，
+   * 记到谁的账上、哪一回合。塔/炮台的反应射击是在**接手方回合开始**时结算的，
    * 要落到 `s.turn - 1` 才看得见，所以这里留个口子；不传就是"当前行动方打到对手"。
    */
   book?: { owner: PlayerId; turn: number },
@@ -7670,28 +7763,11 @@ export function buildSiteError(
     return `${def.name}${adjacentRequirementText(def, (id) => s.unitTypes[id]?.name ?? id)}`;
   }
 
-  // 别把自己堵死：城市格的出兵位是产线的命门。
-  //
-  // 现实里踩过太多次——在城里仅剩的那格空地上盖一座塔，城市的产兵格就变成 0，
-  // 从此一兵不出，而界面上只是"没有可造的兵"这种不痛不痒的提示。
-  // 占 2×2 的建筑要一次吃掉四格，更容易把城堵死，所以按"盖完之后还剩几格"算。
-  const hostCity = s.cities.find(
-    (c) =>
-      c.owner === builder.owner &&
-      x >= c.x &&
-      x < c.x + c.size &&
-      y >= c.y &&
-      y < c.y + c.size,
-  );
-  if (hostCity) {
-    const covered = (tx: number, ty: number) => tx >= x && tx < x + n && ty >= y && ty < y + n;
-    const slotsLeft = cityTiles(hostCity).filter(
-      (t) => !covered(t.x, t.y) && !unitInLayerOn(s, boardIdOf(builder), t.x, t.y),
-    );
-    if (slotsLeft.length === 0) {
-      return '这一格是这座城最后一个出兵位，建在这里会让它再也造不出兵';
-    }
-  }
+  /*
+   * 2026-12-16 用户：「城市里面造建筑如果把 3 个格子都占用的话，最后一个格子会阻止玩家操作，
+   * 但是这个保护是在能拆除单位之前的东西，现在不需要了，直接把这个保护撤掉。」
+   * 所以这里不再拦"最后一个出兵位"——城全被占满是玩家自己的选择，能拆回来。
+   */
 
   // 距离：绝大多数建筑按 CONFIG.buildRange 算；少数"本来就要盖在远处"的
   // （海上钻井平台）在兵种数据里自己写一个更大的数——放宽的只是距离，
@@ -8453,6 +8529,9 @@ function doRecruit(
   }
 
   pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
+  // 困难词条：记下"玩家造出了这个兵种"（产能爬坡 +1 次 / 产能过热该兵种倍率 +1.5）。
+  // 只在真的扣完钱、放出兵之后记——被拒的动作不该让价格涨。
+  if (isPlayerSeatInChallenge(s, s.current)) noteChallengeProductionMade(s, s.current, def.id);
   return { ok: true, state: s };
 }
 
@@ -9077,7 +9156,7 @@ function withdrawUnits(s: GameState, p: PlayerId): number {
  *
  * `isEliminated` 早就把"没有城"判成出局了，但那只管回合轮转（`nextSeat` 跳过去）——
  * **盘上的兵还留着**。于是出局者的部队变成一群永远不动、打不还手的靶子：
- * 对手的自动开火照样拿它们刷伤害，结算画面照样把它们数进兵力，
+ * 对手的反应射击照样拿它们刷伤害，结算画面照样把它们数进兵力，
  * 界面上还能看见一支"没人指挥的军队"杵在那儿。认输那条路一直是清干净的
  * （见 `doSurrender`），破城判负这条路漏了，这里补上。
  *
@@ -9118,7 +9197,7 @@ function doSurrender(s: GameState): ActionResult {
    * 三人四人局：认输只是**我**退出，剩下的人接着打。
    *
    * 两条要落实：把这家的兵从盘上撤走（留着就是一群打不还手的靶子，
-   * 还会一直被别人的自动开火当成目标），以及把当前行动权交给下一位——
+   * 还会一直挨别人的反应射击），以及把当前行动权交给下一位——
    * 否则 `current` 停在一个已经退出的席位上，局面就卡住了。
    */
   s.out = [...(s.out ?? []), me];
@@ -9427,6 +9506,15 @@ function doEndTurn(s: GameState): ActionResult {
   const nextPlayer = nextSeat(s, s.current);
   s.current = nextPlayer;
   s.turn += 1;
+  /*
+   * 困难词条「产能过热」：**只在自己的回合开始时**降一次温（2026-12-15 晚改）。
+   *
+   * 以前按行动序号差在 `challengeCostMultiplier` 里现算，对手结束回合也会让
+   * 玩家的兵种凉 0.5——比"自己的回合"快一倍。现在改由这里、在把手交给
+   * nextPlayer 之后，仅当下一手是玩家席位时调用（`tickChallengeOverheat` 内部
+   * 会对敌方席位直接跳过——它只看 `overheat[nextPlayer]`，本来也没记敌人的）。
+   */
+  if (isPlayerSeatInChallenge(s, nextPlayer)) tickChallengeOverheat(s, nextPlayer);
 
   /*
    * 到期的点亮直接丢掉。
@@ -9774,7 +9862,7 @@ export function cityInSightOf(s: GameState, viewer: PlayerId, city: City): boole
 /**
  * `p` 能不能**指到**这个单位：它站的格子看得见，而且它没有藏起来。
  *
- * 这是"看得见才打得到"的统一判据，攻击候选、塔的自动开火、挨打后的反击
+ * 这是"看得见才打得到"的统一判据，攻击候选、塔的反应射击、挨打后的反击
  * 三处共用。分成两个条件是因为它们回答的是不同的问题：
  *
  *   · `tileVisibleTo` —— 那片地你熟不熟（地形是公开的，只要视野够）；
@@ -9782,7 +9870,7 @@ export function cityInSightOf(s: GameState, viewer: PlayerId, city: City): boole
  *
  * 只查地形会漏掉后者：一个蹲在林子里、刚结束回合的斥候，格子看得见，
  * 但它在迷雾里就是不显形。以前靠"界面不画、AI 只吃 playerView"侥幸成立，
- * 换成塔的自动开火（它直接读 `s.units`）就立刻能打到看不见的人了。
+ * 换成塔的反应射击（它直接读 `s.units`）就立刻能打到看不见的人了。
  */
 export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
   if (!s.fog) return true;

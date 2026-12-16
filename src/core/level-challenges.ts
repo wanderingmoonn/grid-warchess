@@ -82,6 +82,42 @@ export interface LevelChallengeModifier {
    * 这条改的是"养得起多少人"，不是"抹掉你的人"。
    */
   maxPlayerUnits?: number;
+  /**
+   * 困难词条「产能爬坡」（2026-12-15）：
+   * 玩家**每造一次**某个兵种，该兵种的金币成本就乘 1.1，多次叠乘。
+   *
+   * 只作用于玩家方、按兵种各自累计；向上取整。
+   * 例：100 金 → 第 2 个 110 → 第 3 个 121 → 第 4 个 134……
+   * 只涨**金币**那一段（多资源扩展的粮/材不涨）。
+   */
+  risingCost?: boolean;
+  /**
+   * 困难词条「产能过热」（2026-12-15 晚更新，用户改口径）：
+   * 玩家每造出某个兵种，该兵种的金币成本倍率 **+1.5**（上不封顶）；
+   * **玩家自己的每个回合开始时** -0.5，下限 1。
+   *
+   * 只作用于玩家方、按兵种各自算；向上取整。
+   * 例子：原价 100 → 造一个后 2.5 倍（250）→ 顶着再造就 4 倍（400）→
+   * 自己的下一个回合开始时回落 0.5。
+   * 对手的回合**不会**让倍率变凉（冷却挂在"玩家自己的回合开始"这个点上）。
+   * 和「产能爬坡」同时勾时两者相乘。
+   */
+  productionOverheat?: boolean;
+  /**
+   * 困难词条「两城俱全」（2026-12-15，4-4 用）：
+   * 关卡里我方**任意一座城丢了就判负**（普通玩法要两城全毁才输）。
+   *
+   * 由 `checkWinner` 读 `cityLostSeats` 判（城塌之后 owner 置空、`cityHp`
+   * 又回到另一座城的血，写成事件抓不到）。
+   */
+  loseOnCityLost?: boolean;
+  /**
+   * 困难词条「涉水而过」（2026-12-15）：
+   * 开局把所有**地形桥**都变成浅流（桥面拆掉、桥的底座改浅流）。
+   *
+   * 实现上就是建局后自动跑一段「把所有带桥的格子改成 shallow」的地形事件。
+   */
+  bridgeToShallow?: boolean;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -384,7 +420,149 @@ export function isChallengeUpgradeForbidden(state: GameState, seat: PlayerId): b
 export function isChallengeUnitBanned(state: GameState, seat: PlayerId, typeId: string): boolean {
   if (!state.config.levelChallenges?.length) return false;
   if (!isPlayerSeatInChallenge(state, seat)) return false;
-  return challengePlayerLimits(state).banUnits.includes(typeId);
+  if (challengePlayerLimits(state).banUnits.includes(typeId)) return true;
+  /*
+   * 「某兵种零阵亡」类挑战（`noLossOfType`）附带**禁止玩家再造这个兵种**（2026-12-15）。
+   *
+   * 为什么：玩家能自己造炮艇/臼炮的话，打赢了也分不清场上那条船是不是开局那两条；
+   * "一条都不许沉"会变成"沉的只是我新造的"，判据就散了（4-3 油港 玩家能造船，
+   * 用户报的）。自动禁掉，口径只剩"开局发的那几条，一条都不能沉"。
+   */
+  for (const c of activeChallengesOf(state)) {
+    if (c.check?.kind === 'noLossOfType' && c.check.type === typeId) return true;
+  }
+  return false;
+}
+
+/**
+ * 困难词条「产能爬坡」开关（只认勾了这个词条的挑战）。
+ */
+export function isRisingCostActive(state: Pick<GameState, 'config'>): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  return activeChallengesOfConfig(state.config).some((c) => c.modifier?.risingCost === true);
+}
+
+/**
+ * 困难词条「产能过热」开关（只认勾了这个词条的挑战）。
+ */
+export function isProductionOverheatActive(state: Pick<GameState, 'config'>): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  return activeChallengesOfConfig(state.config).some((c) => c.modifier?.productionOverheat === true);
+}
+
+/**
+ * 困难词条「涉水而过」开关（只认勾了这个词条的挑战）。
+ */
+export function isBridgeToShallowActive(state: Pick<GameState, 'config'>): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  return activeChallengesOfConfig(state.config).some((c) => c.modifier?.bridgeToShallow === true);
+}
+
+/**
+ * 产能爬坡（2026-12-16 改，用户口径）：**阶梯倍率**——第一次 ×1.01，
+ * 之后每次乘的倍率再 +0.01（第二次 ×1.02、第三次 ×1.03……），
+ * 也就是第 k 次（从 1 数起）乘 `1.00 + 0.01*k`。
+ * 目的：前几件涨得缓、越往后越陡。
+ */
+export const RISING_COST_BASE_FACTOR = 1.01;
+export const RISING_COST_FACTOR_STEP = 0.01;
+
+/** 第 k 次（k 从 1 数起）爬坡乘的倍率：1.01、1.02、1.03…… */
+export function risingCostStepFactor(k: number): number {
+  return RISING_COST_BASE_FACTOR + RISING_COST_FACTOR_STEP * (Math.max(1, k) - 1);
+}
+
+/** 已造 `made` 次时的爬坡总倍率：连乘 1.05 × 1.06 × … */
+export function risingCostMultiplier(made: number): number {
+  if (made <= 0) return 1;
+  let m = 1;
+  for (let k = 1; k <= made; k += 1) m *= risingCostStepFactor(k);
+  return m;
+}
+/**
+ * 产能过热（2026-12-15 晚改，用户口径）：
+ *   · 每造一次这个兵种，它的倍率 **+1.5**（上不封顶——顶着倍率继续造就继续加）；
+ *   · 冷却只在**玩家自己的回合**里发生：每过一个自己的回合，倍率 -0.5，下限 1。
+ *
+ * 前两版是"归一个时间戳、按行动序号差算"——那样对手的回合也会让它凉 0.5，
+ * 比玩家自己的回合凉得更快。现在改成**玩家自己的回合开始时**扣一次（由
+ * `tickChallengeOverheat` 在 `doEndTurn` 把回合交给下一家时、仅当下一家是
+ * 玩家席位才调用），只存当前绝对倍率 `overheat[owner][typeId]`，不存时间戳。
+ */
+export const OVERHEAT_STEP_UP = 1.5;
+export const OVERHEAT_RECOVER_STEP = 0.5;
+/** 最低回到 1 倍 */
+export const OVERHEAT_MIN = 1;
+
+/**
+ * 这个兵种当前的金币成本倍率（玩家方、按兵种）。
+ *
+ * 两条词条各管各的倍率，最后相乘：
+ *   · 产能爬坡：`1.01 × 1.02 × 1.03 × …`（第 k 次乘 `1.00 + 0.01k`，永久累计）；
+ *   · 产能过热：`overheat[owner][typeId]` 存的就是当前绝对倍率（初始不存在 = 1）。
+ * 没有勾任何成本类词条时返回 1（普通对局零影响）。
+ */
+export function challengeCostMultiplier(
+  state: Pick<GameState, 'config' | 'levelState'>,
+  owner: PlayerId,
+  typeId: string,
+): number {
+  let mult = 1;
+  if (isRisingCostActive(state)) {
+    const made = state.levelState?.challengeCost?.built?.[owner]?.[typeId] ?? 0;
+    if (made > 0) mult *= risingCostMultiplier(made);
+  }
+  if (isProductionOverheatActive(state)) {
+    const m = state.levelState?.challengeCost?.overheat?.[owner]?.[typeId];
+    if (typeof m === 'number' && m > 1) mult *= m;
+  }
+  return mult;
+}
+
+/**
+ * 玩家**自己的回合开始时**降一次温（由 rules.ts 的 `doEndTurn` 在把手交给
+ * nextPlayer 之后、当 nextPlayer 是玩家席位时调用）。
+ *
+ * 只对"下一个行动的人"这一席的 overheat 生效：对手的回合不会让玩家的倍率变凉。
+ * 每条降到 1 就删掉（"不存在 = 1"），表不会随回合越滚越长。
+ */
+export function tickChallengeOverheat(state: GameState, seat: PlayerId): void {
+  if (!isProductionOverheatActive(state)) return;
+  const box = state.levelState?.challengeCost?.overheat?.[seat];
+  if (!box) return;
+  for (const typeId of Object.keys(box)) {
+    const cur = box[typeId] ?? 1;
+    const next = Math.max(OVERHEAT_MIN, cur - OVERHEAT_RECOVER_STEP);
+    if (next <= OVERHEAT_MIN + 1e-9) delete box[typeId];
+    else box[typeId] = next;
+  }
+}
+
+/** 把倍率套到单价上：向上取整（玩家只会多付、不会少付）。 */
+export function challengeCostWithMultiplier(gold: number, mult: number): number {
+  if (mult <= 1) return gold;
+  return Math.ceil(gold * mult - 1e-9);
+}
+
+/**
+ * 记一次"玩家造出了某个兵种"（只在勾了产能爬坡或产能过热时生效）。
+ * 由 `doRecruit` 在扣钱、放兵之后调用。
+ */
+export function noteChallengeProductionMade(state: GameState, owner: PlayerId, typeId: string): void {
+  const rising = isRisingCostActive(state);
+  const overheat = isProductionOverheatActive(state);
+  if (!rising && !overheat) return;
+  if (!state.levelState) state.levelState = { fired: [] };
+  const cc = (state.levelState.challengeCost ??= { built: {}, overheat: {} });
+  if (rising) {
+    const box = ((cc.built ??= {})[owner] ??= {});
+    box[typeId] = (box[typeId] ?? 0) + 1;
+  }
+  if (overheat) {
+    const box = ((cc.overheat ??= {})[owner] ??= {});
+    // 每造一次 +1.5，上不封顶（当前倍率是"顶着倍率再造也照样往上加"）
+    box[typeId] = (box[typeId] ?? 1) + OVERHEAT_STEP_UP;
+  }
 }
 
 /** 某席位单位享有的困难模式敌军攻击百分比加成（返回 0 表示无加成） */
@@ -432,6 +610,10 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.forbidUpgrade) tags.push('禁升时代');
   if (m.forceFog) tags.push('强制迷雾');
   if (m.banUnits?.length) tags.push(`禁造 ${m.banUnits.length} 兵种`);
+  if (m.risingCost) tags.push('越造越贵');
+  if (m.productionOverheat) tags.push('造完涨价');
+  if (m.bridgeToShallow) tags.push('桥变浅流');
+  if (m.loseOnCityLost) tags.push('丢城即败');
   return tags;
 }
 
@@ -587,7 +769,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
       return {
         id: c.id, title: c.title, desc: c.desc, status,
-        progressText: ok ? `${name}未损` : `${name}已损 ${lost2}`,
+        progressText: ok ? `${name}未损 · 禁造${name}` : `${name}已损 ${lost2}`,
       };
     }
 
@@ -646,6 +828,10 @@ export function validateLevelChallenges(
         ...(typeof m.maxPlayerUnits === 'number' && Number.isFinite(m.maxPlayerUnits)
           ? { maxPlayerUnits: Math.max(1, Math.round(m.maxPlayerUnits)) }
           : {}),
+        ...(m.risingCost === true ? { risingCost: true } : {}),
+        ...(m.productionOverheat === true ? { productionOverheat: true } : {}),
+        ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
+        ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])

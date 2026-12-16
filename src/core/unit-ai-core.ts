@@ -830,6 +830,118 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
+ * `core:siege-chaser` —— **先朝最近的城市走，到了再判断打谁**（2026-12-15 加/改）。
+ *
+ * 用户原话（4-4 头目「船督」）：「看上去是攻城，但是在路上如果没有城市却有其他可攻击
+ * 目标的话，也应该攻击。」→ 第一版在「砸不到城」时先打人（原地 ATTACK），结果被路上
+ * 的兵吸在原地不往城走。用户再改（2026-12-15）：
+ *   「这个 siege-chaser 改成**不论如何都先往最近城市靠近，然后再判断攻击哪个目标**。
+ *    现在这个 ai 会先攻击后导致不往城市走。」
+ *
+ * 所以这一版每一步的决策顺序是**先走位、后选目标**：
+ *   ① 原地就能砸城 → 直接 `SIEGE`（不挪）；
+ *   ② 还没到城下：**先走位**——
+ *        · 走一步能砸城 → 走到那个落点（+ `SIEGE`）；
+ *        · 否则按寻路步数挑**最靠近城**的落点走过去（绕渡口、绕山，同 `siege-runner`）；
+ *        这一刻**不**因为原地能打到人就停下来打；
+ *   ③ 落点定了（或者这一手已经走过）之后，**再判断攻击哪个目标**：
+ *        能砸城 → `SIEGE`；否则射程内有敌兵 → `ATTACK`；都没有就不打。
+ *
+ * 和 `core:siege-runner` 的区别：`siege-runner` 到了城下之后**路上什么都不打**；
+ * `siege-chaser` 走完位之后，如果够不着城但够得着人，顺手打一下。
+ * 砸城仍然优先于打人。
+ */
+export function siegeChaser(c: UnitAiCtx): UnitAiResult {
+  const cities = enemyCitiesByDistance(c);
+  if (cities.length === 0) {
+    if (c.foes.length > 0) return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '没有敌城了，转去追人');
+    return unexploredStep(c, '没有敌城，也看不见人');
+  }
+  const hereSpot: Spot = { x: c.unit.x, y: c.unit.y, cost: 0 };
+  /* ① 原地就能砸城 → SIEGE（砸城优先，不挪） */
+  for (const { city } of cities) {
+    if (canHitCityHere(c, hereSpot, city)) {
+      return {
+        claim: {
+          actions: [{ type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action],
+          reason: '原地就能砸城',
+        },
+      };
+    }
+  }
+  /*
+   * ② 先走位：朝最近的城市靠近（**不论如何都先走**）。
+   *    优先挑「走完能砸城」的落点；没有就按寻路步数挑最靠近城的落点（`forward.score < here` 才走）。
+   */
+  const moves = c.unit.moved ? [] : spotsOf(c);
+  let moveTo: Spot | null = null;
+  if (moves.length > 0) {
+    outer: for (const sp of moves) {
+      for (const { city } of cities) {
+        if (canHitCityHere(c, sp, city)) {
+          moveTo = sp;
+          break outer;
+        }
+      }
+    }
+    if (!moveTo) {
+      const cache = new Map<string, Map<number, number>>();
+      const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
+      const bestSteps = (x: number, y: number): number => {
+        let best = Infinity;
+        for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+        return best;
+      };
+      const here = bestSteps(c.unit.x, c.unit.y);
+      const forward = moves
+        .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
+        .filter((v) => Number.isFinite(v.score))
+        .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+      if (forward && forward.score < here) moveTo = forward.sp;
+    }
+  }
+  /*
+   * ③ 落点定了（或这一手已经走过）→ 再判断攻击哪个目标：
+   *    能砸城 → SIEGE；否则射程内有敌兵 → ATTACK；都没有就不打。
+   */
+  const at: Unit = moveTo ? { ...c.unit, x: moveTo.x, y: moveTo.y } : c.unit;
+  for (const { city } of cities) {
+    if (canHitCityHere(c, { x: at.x, y: at.y, cost: 0 }, city)) {
+      return {
+        claim: {
+          actions: [
+            ...(moveTo ? [{ type: 'MOVE', unitId: c.unit.id, x: moveTo.x, y: moveTo.y } as Action] : []),
+            { type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action,
+          ],
+          reason: moveTo ? '走过去砸城' : '原地就能砸城',
+        },
+      };
+    }
+  }
+  const attacks = attackableTargets(c.state, at);
+  if (attacks.length > 0) {
+    return {
+      claim: {
+        actions: [
+          ...(moveTo ? [{ type: 'MOVE', unitId: c.unit.id, x: moveTo.x, y: moveTo.y } as Action] : []),
+          { type: 'ATTACK', unitId: c.unit.id, targetId: attacks[0]!.id } as Action,
+        ],
+        reason: moveTo ? '走过去后打能打的' : '砸不到城，打能打的',
+      },
+    };
+  }
+  if (moveTo) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: moveTo.x, y: moveTo.y } as Action],
+        reason: '朝敌城推进',
+      },
+    };
+  }
+  return { claim: { actions: [], reason: '城就在脸上却走不动，原地等' } };
+}
+
+/**
  * `core:flee` —— **一直往外逃，不主动接战**（2026-12-08 加）。
  *
  * 用途：护送关里的目标、一定要跑掉的传令兵、惊弓之鸟。
@@ -1285,6 +1397,7 @@ export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResul
   'core:flee': flee,
   'core:marcher': marcher,
   'core:siege-runner': siegeRunner,
+  'core:siege-chaser': siegeChaser,
   'core:kiter': kiter,
   'core:raider': raider,
   /*

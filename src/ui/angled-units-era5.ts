@@ -628,7 +628,7 @@ function paintIndustrialPark(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
 }
 
 /* =========================================================================
-   8. 前进基地（camp5 · 300 金 · 甲 8 · 血 78 · 产兵 + 自动攻击）：
+   8. 前进基地（camp5 · 300 金 · 甲 8 · 血 78 · 产兵 + 反应射击）：
    沙袋混凝土军用围坪 + 波纹钢半圆指挥库（Quonset）+ 高耸钢架无线电铁塔 + 战旗（锁定西北受光）
    ========================================================================= */
 function paintCamp5(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {

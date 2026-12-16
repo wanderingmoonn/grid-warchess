@@ -1,4 +1,4 @@
-import { migrateBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
@@ -24,6 +24,7 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { earthTiles } from './query.ts';
 import { evolutionsFrom } from './musou/rules.ts';
 import { addGeneralSpecialists } from './musou/general.ts';
 import {
@@ -33,6 +34,7 @@ import {
   challengeUnitRemovals,
   challengePlayerLimits,
   challengeOpeningGold,
+  isBridgeToShallowActive,
   isPlayerSeatInChallenge,
   supportsLevelChallenges,
 } from './level-challenges.ts';
@@ -1314,6 +1316,35 @@ export function createMatch(
       }
     }
     for (const u of state.units) applyChallengeUnitBuff(state, u);
+    /*
+     * 困难词条「涉水而过」：开局把所有**地形桥**都变成浅流。
+     *
+     * 放在建局最后（在摆完兵、套完加成之后）：桥是开局部署的一部分（单位桥
+     * 的桥面在 `finishDeployedBridge` 里铺上），这里统一把它们拆掉、底座改浅流。
+     * 桥上的兵如果因此站不住（陆军站在浅流上是能站的，只有桥本身没了），
+     * 由 `refreshMemory` 和规则层照常处理；这里只改地形与桥面记录。
+     */
+    if (isBridgeToShallowActive(state)) {
+      const earth = earthTiles(state);
+      for (let i = 0; i < earth.length; i += 1) {
+        const tile = earth[i];
+        if (!tile || (!bridgeAt(tile) && tile.terrain !== 'bridge')) continue;
+        const next: Tile = { ...tile, terrain: 'shallow' };
+        delete next.bridge;
+        earth[i] = next;
+      }
+      // 开局摆的桥是"桥单位 + 脚下桥面"（`def.bridges` 的兵）。桥面已经改浅流，
+      // 桥单位跟着撤掉——不然场上还飘着一个"桥"对着浅流。
+      const bridges = state.units.filter((u) => state.unitTypes[u.type]?.bridges && u.hp > 0);
+      if (bridges.length > 0) state.units = state.units.filter((u) => !bridges.includes(u));
+      state.log.push({
+        turn: 1,
+        player: firstSeat,
+        text: '困难要求：桥都被水淹成了浅流',
+        open: true,
+        system: true,
+      });
+    }
     state.log.push({
       turn: 1,
       player: firstSeat,

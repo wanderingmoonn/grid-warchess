@@ -246,8 +246,9 @@ export function createMatchReportFlow(deps: {
     const seat = me();
     if (!seat) return;
     /*
-     * 「回路线图」：赢了、而且这一局是路线图上的关才给。
-     * `chapterBack` 返回 null 就不显示（自由对局、输了、教程局都会是 null）。
+     * 「回路线图」：这一局是路线图上的关就给（**赢了输了都给**——2026-12-15 用户：
+     * 失败的战报卡也要有「回路线图」按钮）。
+     * `chapterBack` 返回 null 就不显示（自由对局、教程局、复盘会是 null）。
      */
     const back = chapterBack?.() ?? null;
     const next = chapterNext?.() ?? null;

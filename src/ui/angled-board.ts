@@ -4083,6 +4083,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const artId = resolveAngledUnitArt(unit.type, def.artId);
     if (hasAngledUnitArt(artId)) {
+      /*
+       * 美术缩放（`def.artScale`，默认 1）：2026-12-15 用户给 4-4 头目「船督」放大一圈用。
+       * 只乘在美术的 scale 上（命中框跟着放大）；规则、占地、数值都不变。
+       * 俯视时 `fitToCell` 也同比放大，不然会被"塞进一格"的钳制吃回去。
+       */
+      const artScale = def.artScale ?? 1;
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
         owner: unit.owner,
@@ -4103,8 +4109,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         spent,
         moved: unit.moved,
         airborne,
-        scale: pScale,
-        fitToCell: cam.topDown ? BASE_SCALE : undefined,
+        scale: pScale * artScale,
+        fitToCell: cam.topDown ? BASE_SCALE * artScale : undefined,
         x,
         y: groundY,
         facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
@@ -4120,7 +4126,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
-        const sprite = outline && { outline, x, y: groundY, scale: pScale };
+        const sprite = outline && { outline, x, y: groundY, scale: pScale * artScale };
         faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite, unitId: unit.id });
       }
       return;
@@ -4245,6 +4251,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let waterCells: AnimatedWaterCell[] = [];
   let cachedBottom: Point[] = [];
   let sceneCache: { view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
+  /** 城 4 格全被占时的命中兜底表（2026-12-16）：见 paintCity 处 `cityHitCells` 的注释 */
+  let cityHitCache: Map<string, Cell> = new Map();
   let stillWater = false;
   let waterGridInStatic = false;
   let waterBase: {
@@ -4555,6 +4563,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (paintOverlays) paintInteractionFrame(ctx);
   }
 
+  /** 城 4 格全占时：点中城内某格 → 回这座城的 id（2026-12-16） */
+  function cityOccupiedIdAt(x: number, y: number): string | undefined {
+    for (const [id, cell] of cityHitCache) {
+      if (cell.cityOccupied && cell.x === x && cell.y === y) return id;
+    }
+    return undefined;
+  }
+
   function scheduleCanvasTick(): void {
     const win = canvas.ownerDocument.defaultView;
     if (!win || typeof win.requestAnimationFrame !== 'function' || rafId || paused || canvas.hidden || !canvas.isConnected) return;
@@ -4717,29 +4733,60 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return { order, points: faces[order]!.points };
   }
 
-  /** 重画选中部分前，排除挡在它前面的地块、城市和棋子命中面。 */
+  /**
+   * 重画选中部分前，排除挡在它前面的地块、城市和棋子命中面。
+   *
+   * ── 2026-12-15 性能：**所有遮挡面合成一个裁剪路径** ──────────────
+   *
+   * 以前是每个遮挡面各建一个 `Path2D`、每帧各调一次 `ctx.clip()`。
+   * 射程内站着很多敌方单位时，每个高亮格前面都压着好几个兵模，一帧里
+   * `ctx.clip` 能上千次（实测 512 格威胁 + 十几个兵 = 一次重绘 4000 次），
+   * 旋转视角时每一帧都要重放一遍，直接卡成幻灯片。
+   *
+   * 现在把这些矩形/兵模轮廓（各自带上矩形外框）全部 `addPath` 进**一个**
+   * 路径，只调一次 `ctx.clip(path, 'evenodd')`。每个遮挡面只在自己的矩形框里
+   * 画、框外是空的，再叠 evenodd 挖掉它——效果和一个个裁完全一致。
+   */
   function overlay(at: OverlaySite, margin: number, paint: DrawOverlay): void {
     const box = bounds(at.points);
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
     const blockers = faceIndex.overlappingAfter({ l, r, t, b }, at.order);
-    const clips = blockers.map((i) => {
-      const { points, sprite } = faces[i]!;
-      const clip = new Path2D();
-      clip.rect(l, t, r - l, b - t);
-      if (sprite) {
-        const { outline, x, y, scale } = sprite;
-        clip.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
-      } else {
-        clip.moveTo(...points[0]!);
-        for (let j = 1; j < points.length; j++) clip.lineTo(...points[j]!);
-        clip.closePath();
+    /*
+     * ⚠️ **每个 blocker 都 `addPath(rect)` 是错的**（2026-12-15 用户实机：
+     * 「旋转停下来之后地上显示的可移动格子和可攻击格子消失了很多格子」）。
+     *
+     * 合并成一个 `evenodd` 裁剪路径时，`rect(l,t,r,b)` 只能有 **一份**：
+     * 每个 blocker 都塞一遍同一个 rect，则 rect 内的点会被它穿越 N 次；
+     * N 为偶数时（很常见：高亮格前面压着 2 个/4 个兵模）穿越次数是偶数，
+     * evenodd 判定 "在裁剪区外" → **整格被裁掉、格子凭空消失**。
+     * （N 为奇数时恰好看起来正常，所以「转一下有些格子还在、有些没了」。）
+     *
+     * 正确构造：一次 `rect` + 每个 blocker 自己的轮廓（带变换）；点在 rect 内、
+     * 不在任何轮廓内 → 穿越 1 次 → 保留；点在轮廓内 → 穿越 2 次 → 挖掉。
+     * 这和"逐个 clip 求交"等价，但只调一次 `clip`。
+     */
+    let clipPath: Path2D | undefined;
+    if (blockers.length > 0) {
+      clipPath = new Path2D();
+      clipPath.rect(l, t, r - l, b - t);
+      for (const i of blockers) {
+        const { points, sprite } = faces[i]!;
+        const part = new Path2D();
+        if (sprite) {
+          const { outline, x, y, scale } = sprite;
+          part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
+        } else {
+          part.moveTo(...points[0]!);
+          for (let j = 1; j < points.length; j++) part.lineTo(...points[j]!);
+          part.closePath();
+        }
+        clipPath.addPath(part);
       }
-      return clip;
-    });
+    }
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
-      for (const clip of clips) ctx.clip(clip, 'evenodd');
+      if (clipPath) ctx.clip(clipPath, 'evenodd');
       paint(ctx);
       ctx.restore();
     };
@@ -5106,8 +5153,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           emptyCell = { x: t.x, y: t.y };
         }
       }
-      cityHitCells.set(city.id, { ...emptyCell, cityId: city.id });
+      /*
+       * 2026-12-16 用户：「在建筑 4 个位置都被占用的情况下，玩家能不能靠多次点同一个格子循环点到城市」。
+       * 城 4 格全被占（驻军或建筑）时，`emptyCell` 还是 (city.x, city.y)——但那一格上
+       * 压着单位，城内逐格的 face 不带 cityId，`pick` 的头一下会先选中那个单位；
+       * 好在 `pickUnitId` 的同格循环选中会翻到下一层，而城顶铭牌 (`cityBadge`) 仍带
+       * `{ cityId }`（见下方 `badgeFace`），所以点铭牌 / 城顶仍能选到城。
+       * 这里额外记一个标志：4 格全占时给 `cityHitCells` 挂上 `cityOccupied: true`，
+       * 让 `pick` 在"选中了城内单位"的分支里仍能回退（循环点同一个格子能点到城市）。
+       */
+      const occupied = tilesOfCity.every((t) => units.has(t.y * grid.w + t.x));
+      cityHitCells.set(city.id, { ...emptyCell, cityId: city.id, ...(occupied ? { cityOccupied: true } : {}) });
     }
+    cityHitCache = cityHitCells;
 
     cachedBottom = [project(0, 0, boardFloor), project(grid.w, 0, boardFloor),
       project(grid.w, grid.h, boardFloor), project(0, grid.h, boardFloor)];
@@ -5490,6 +5548,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             paintCity(ctx, city, target, selected, dark, hitCell, false) });
           // 城内逐格压在城体大命中面之上：有驻军的格直接归该格（不带 cityId，点/悬停绝不误选城市或跳格），
           // 空城格仍带 cityId 并精确对应当前格坐标，城顶轮廓与铭牌继续负责随时点开城市。
+          // 2026-12-16：**4 格全被占**（`cityOccupied`）时每格仍只带 `{x,y}`——点格子是选单位/建筑，
+          // 但城顶铭牌 (`cityBadge`) 和城体大命中面仍带 cityId（见 `cityHitCells` 兜底），
+          // 循环点同一格能翻到"城市"（铭牌在单位之上、先中）。
           const walkPolys: Array<{ ct: { x: number; y: number }; ti: number; poly: Point[] }> = [];
           for (const ct of cityTiles(city)) {
             const ti = ct.y * grid.w + ct.x;
@@ -5824,6 +5885,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (inkUnit) return inkUnit;
         if (gapUnit) return gapUnit;
         if (badgeHit && !face.cell.cityId) return badgeHit;
+        /*
+         * 2026-12-16 用户：城 4 格全占时「多次点同一个格子循环点到城市」。
+         * 这一面是城内某一格（带 x,y、没 cityId）；若这座城的 `cityHitCache`
+         * 标着 `cityOccupied`，就把它认作城市命中（`cityId` 带上）——
+         * 上层 pickUnitId 的同格循环会在"先单位，再城市"之间翻。
+         */
+        if (!face.cell.cityId) {
+          const cid = cityOccupiedIdAt(face.cell.x, face.cell.y);
+          if (cid) return { x: face.cell.x, y: face.cell.y, cityId: cid, cityOccupied: true };
+        }
         return face.cell;
       }
       if (frontUnit) return frontUnit;

@@ -291,6 +291,58 @@ const main: Chapter = {
       requires: ['main-11'],
       at: { col: 9, row: 0 },
     },
+
+    /*
+     * ── 第 4 章「蒸汽」（2026-12-15）：4-1、4-2a、4-2b、4-3 已建 ─────────
+     *
+     * 方案 + 进度 → `docs/DESIGN-MAIN-CH4-STEAM-2026-12-15.md`。
+     * 五关：4-1 铁甲来潮 / 4-2a 鞍上铁骑 / 4-2b 护住铁厂 / 4-3 油港 / 4-4 铁坞。
+     *
+     * 形状照第 3 章：4-1 → 4-2a / 4-2b 二选一 → 汇合（4-3）→ 章末（4-4）。
+     * 和 3-4 一样：节点**不写 `title`**，名字只有一个来源 = 关卡文件的 `name`。
+     */
+    {
+      id: 'main-13',
+      levelId: 'level:main-ch4-contact',
+      num: '4-1',
+      requires: ['main-12'],
+      next: ['main-14', 'main-15'],
+      at: { col: 10, row: 0 },
+    },
+    {
+      id: 'main-14',
+      levelId: 'level:main-ch4-iron-riders',
+      num: '4-2a',
+      requires: ['main-13'],
+      next: ['main-16'],
+      at: { col: 11, row: 0 },
+    },
+    {
+      id: 'main-15',
+      levelId: 'level:main-ch4-hold-iron',
+      num: '4-2b',
+      requires: ['main-13'],
+      next: ['main-16'],
+      at: { col: 11, row: 1 },
+    },
+    {
+      /* 4-3「油港」：4-2a / 4-2b 两条岔路的汇合点（"或"——打完任意一条就开） */
+      id: 'main-16',
+      levelId: 'level:main-ch4-oil-port',
+      num: '4-3',
+      requires: [],
+      requiresAny: ['main-14', 'main-15'],
+      next: ['main-17'],
+      at: { col: 12, row: 0 },
+    },
+    {
+      /* 4-4「铁坞」：章末头目（追一条船）；只接 4-3。 */
+      id: 'main-17',
+      levelId: 'level:main-ch4-iron-dock',
+      num: '4-4',
+      requires: ['main-16'],
+      at: { col: 13, row: 0 },
+    },
   ],
 };
 

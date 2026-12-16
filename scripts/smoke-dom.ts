@@ -1789,7 +1789,7 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
   assert.ok(html.includes('data-action="research:palm-thunder"'), '宗门大殿的产兵面板里要能点「研发」');
   assert.ok(text.includes('研发'), '面板上要有「研发」这一组');
   // 不还手的产兵建筑不该印"1 格内每回合 0 点"
-  assert.ok(!text.includes('自动开火'), 'atk 0 的建筑不该有自动开火那一行');
+  assert.ok(!text.includes('反应射击'), 'atk 0 的建筑不该有反应射击那一行');
 });
 
 check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
@@ -2545,7 +2545,7 @@ check('造兵之前悬停就能看到这个工兵能盖什么', () => {
 
 check('城市里不再直接产建筑', () => {
   const html = doc.querySelector('.side')?.innerHTML ?? '';
-  assert.ok(!html.includes('自动开火'), '建筑不该出现在城市生产列表里');
+  assert.ok(!html.includes('反应射击'), '建筑不该出现在城市生产列表里');
 });
 
 check('城内地面位站满时，空军按钮还能点（人口满了不等于造不出飞机）', () => {
@@ -6831,7 +6831,9 @@ check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）�
    * "老档读进来仍是上帝模式"，而不只是规则层的迁移函数。
    */
   const old = godArena(424258);
-  old.version = CURRENT_VERSION - 1; // 12：这一版之前没有 config.god
+  // 这一份老档是 v12 的形状（没有 config.god）；版本号降到 12 让它走 v12→v13 那一级
+  // （CURRENT_VERSION 会随别的迁移涨，写死 12 才是这份存档真正的形状）
+  old.version = 12;
   delete (old.config as { god?: unknown }).god;
   delete (old.config as { fogView?: unknown }).fogView;
   const w = bootWith(old);
@@ -16023,8 +16025,14 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
     click('[data-tab="levels"]');
     const fordDone = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node.is-done[data-level="level:main-ford"]');
     assert.ok(fordDone, '写入通关记录后「渡口」应显示为已通关节点');
+    /* 2026-12-16 用户：通关节点只显示「用了多少回合」，不再显示损失数 */
+    const fordMeta = fordDone.querySelector('i')?.textContent ?? '';
+    assert.ok(fordMeta.includes('8 回合'), `已通关节点应显示回合数，实际：${fordMeta}`);
+    assert.ok(!fordMeta.includes('损'), `已通关节点不该再显示损失，实际：${fordMeta}`);
     const litStars = fordDone.querySelectorAll('.chapter-node-stars .star.on').length;
     assert.equal(litStars, 1, '已获 1 星时缩略图星标应点亮 1 颗');
+    /* 2026-12-16：老记录（只有 stars、没有 awards）的亮星兜底是金星（老玩家不用重打） */
+    assert.ok(fordDone.querySelector('.chapter-node-stars .star.on.is-gold'), '老记录的星应画成金色');
     const headText = doc.querySelector('[data-chapter="main"] .lvl-fold')?.textContent ?? '';
     assert.ok(headText.includes('★ 1/'), `章标题应汇总星数，实际：${headText}`);
 

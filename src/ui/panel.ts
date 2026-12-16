@@ -1,5 +1,6 @@
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
+import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
 import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear, parseGearType } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
@@ -1917,6 +1918,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
              .map((id) => {
                const b = s.unitTypes[id]!;
                const price = recruitResCost(s, me, b);
+               const costMult = (isRisingCostActive(s) || isProductionOverheatActive(s))
+                 ? challengeCostMultiplier(s, me, b.id) : 1;
                const dis = !canBuildNow || !canPay(s.players[me], price);
                // 选址要求（临水、山边、挨着灵田……）统一由数据生成，
                // 不再为每种条件在这里写一个分支。
@@ -1953,7 +1956,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                );
                if ((b.footprint ?? 1) > 1) mods.push('占 2×2');
                if (b.garrison) mods.push('可驻军');
-               const tagLine = mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag;
+               const tagLine = (mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag)
+                 + (costMult > 1.001 ? ` · 本局涨价 ×${costMult.toFixed(2).replace(/\.?0+$/, '')}` : '');
                return `<button class="recruit-btn" data-act="build" data-type="${b.id}" ${dis ? 'disabled' : ''}>
                  <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
                  <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span></span>
@@ -2945,11 +2949,17 @@ function recruitButton(
     : disabled ? disabledReason || extra.replace(/^ · /, '') || '当前无法生产'
     : `还缺 ${costLabel(missing)}`;
   const tag = aliveHere ? ' · 场上已有' : unlockFee > 0 ? ` · 解锁 ${unlockFee}` : '';
+  // 困难词条「产能爬坡 / 产能过热」：玩家面板上要把涨价说清楚（价格数字本身已经跟着涨了）
+  let priceNote = '';
+  if ((isRisingCostActive(s) || isProductionOverheatActive(s)) && def.cost > 0) {
+    const mult = challengeCostMultiplier(s, me, def.id);
+    if (mult > 1.001) priceNote = ` · 本局涨价 ×${mult.toFixed(2).replace(/\.?0+$/, '')}`;
+  }
   // 血量必须出现在购买清单里：攻甲移射都是"打得怎么样"，血是"挨得怎么样"，
   // 一个新兵站上前线能顶几刀，玩家在按下生产之前就该知道。
   // 数值行只有一处来源（core/info 的 unitStatLine）：里面含「视野」，
   // 以前这里手写的版本漏了它，同一个兵在产兵面板和选卡面板看到的数字不一样。
-  const detail = `${unitStatLine(def)}${tag}`;
+  const detail = `${unitStatLine(def)}${tag}${priceNote}`;
   const act = mode === 'order' ? 'order-add' : 'recruit';
   const siteAttr = mode === 'order' && site ? ` data-site="${site}"` : '';
   /*
@@ -3365,6 +3375,8 @@ export interface TopbarState {
   goalLine?: string;
   goalSummary?: string;
   goalDetails?: string;
+  /** 目标提醒：true → 顶栏目标 chip 高亮闪烁（`levelGoalDisplay` 按 `alertWhen` 算，2026-12-15） */
+  goalAlert?: boolean;
   challengeProgress?: readonly ChallengeEvalResult[];
   /**
    * 正在复盘（看一份回放）。
@@ -3494,6 +3506,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.goalLine ?? '',
     s.goalSummary ?? '',
     s.goalDetails ?? '',
+    s.goalAlert ? 1 : 0,
     s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
     // 上帝模式那颗「撤回」的可用状态（undoStack 有没有东西）也进签名
     s.canUndo ? 1 : 0,
@@ -3543,6 +3556,11 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     goal.hidden = text === '';
     goal.title = s.goalDetails || text;
     goal.textContent = s.goalSummary || text;
+    /*
+     * 目标提醒：`goalAlert` 为 true 时给 chip 加 `is-alert`（shell.css 里做高亮闪烁），
+     * 没触发就撤掉——别让动画一直挂着。
+     */
+    goal.classList.toggle('is-alert', !!s.goalAlert);
     const info = ref('goal-info');
     if (info) {
       if (!text && info.hidePopover) info.hidePopover();

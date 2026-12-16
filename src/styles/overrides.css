@@ -3098,7 +3098,20 @@ button.chapter-node.is-done.active {
   color: rgba(255, 255, 255, 0.36);
 }
 
+/* 星级材质（2026-12-16）：一次通关达成 1 项 = 铜、2 项 = 银、3 项 = 金；未点亮的是暗灰 */
 .chapter-node-stars .star.on {
+  color: #f3c44f;
+}
+
+.chapter-node-stars .star.on.is-bronze {
+  color: #c47a44;
+}
+
+.chapter-node-stars .star.on.is-silver {
+  color: #c9d1d9;
+}
+
+.chapter-node-stars .star.on.is-gold {
   color: #f3c44f;
 }
 
@@ -3161,13 +3174,26 @@ button.chapter-node.is-done.active {
   color: var(--warn-deep);
 }
 
+.level-hard-stars .star.on.is-bronze {
+  color: #c47a44;
+}
+
+.level-hard-stars .star.on.is-silver {
+  color: #c9d1d9;
+}
+
+.level-hard-stars .star.on.is-gold {
+  color: var(--warn-deep);
+}
+
 .level-hard-stars .star.picking {
   color: var(--a);
 }
 
 .level-hard-pill,
 .level-hard-count,
-.level-hard-pick {
+.level-hard-pick,
+.level-hard-grade {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -3195,6 +3221,13 @@ button.chapter-node.is-done.active {
   background: var(--a-soft);
   color: var(--a);
   font-weight: 600;
+}
+
+.level-hard-grade {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .challenge-list {
@@ -3262,6 +3295,18 @@ button.chapter-node.is-done.active {
 
 .challenge-star.is-earned {
   color: var(--ok);
+}
+
+.challenge-star.is-earned.is-bronze {
+  color: #c47a44;
+}
+
+.challenge-star.is-earned.is-silver {
+  color: #c9d1d9;
+}
+
+.challenge-star.is-earned.is-gold {
+  color: #f3c44f;
 }
 
 .challenge-tick {

@@ -60,6 +60,12 @@ import { mainCh3Assault } from '../levels/main-ch3-02a-assault.ts';
 import { mainCh3HoldBridge } from '../levels/main-ch3-02b-hold-bridge.ts';
 import { mainCh3TwoCities } from '../levels/main-ch3-03-two-cities.ts';
 import { mainCh3Chase } from '../levels/main-ch3-04-chase.ts';
+/* 第 4 章「蒸汽」第一关（2026-12-15） */
+import { mainCh4FirstContact } from '../levels/main-ch4-01-contact.ts';
+import { mainCh4IronRiders } from '../levels/main-ch4-02a-iron-riders.ts';
+import { mainCh4HoldIron } from '../levels/main-ch4-02b-hold-iron.ts';
+import { mainCh4OilPort } from '../levels/main-ch4-03-oil-port.ts';
+import { mainCh4IronDock } from '../levels/main-ch4-04-iron-dock.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -319,7 +325,8 @@ export type LevelDo =
    */
   | { kind: 'terrain'; zone: LevelZone; to: LevelTerrain; only?: LevelTerrain[] }
   /**
-   * 点亮一片区域：这些格子此后**一直可见**（地形和上面的单位都不再被迷雾遮住）。
+   * 点亮一片区域：这些格子**亮若干手**（地形和上面的单位在这段时间里不再被迷雾遮住），
+   * 到期后重新没入迷雾。`turns` 写负数 = 一直亮（引擎仍支持，但关卡里别用，见下）。
    *
    * 用在不希望玩家瞎猜的地方：护送关的终点（不然开着雾根本不知道往哪走）、
    * 伏兵刷出来的位置（让"那儿有人"这件事立刻成立）。
@@ -331,6 +338,9 @@ export type LevelDo =
    * `turns`：亮几次行动（默认 1）。1 已经覆盖"当下 + 下一手"两个行动序号
    * （事件常在对方回合触发，只亮当下一手等于玩家没看见）。
    * **写负数 = 一直亮**（比如 `turns: -1`），给"地图上永久该知道的位置"用。
+   *
+   * 但作者注意：一直亮着的格子后期容易让人误解成"那里还看得见"（2026-12-15 用户
+   * 反馈）——**关卡里别写负数**，写一个有限的手数（比如 60），到点就熄。
    */
   | { kind: 'reveal'; zone: LevelZone; turns?: number }
   /**
@@ -560,8 +570,14 @@ export type LevelGoal =
    * 和"守到第 N 次行动"是同一类"过程目标"，区别只在于衡量的是经济而不是时间。
    * 读的是**当前**金币（不是累计收入）——所以花钱会把它推远，作者想让它成立，
    * 就得保证这一关的金矿/收入撑得起这个数（或者由 `gold` 事件往里面注钱）。
+   *
+   * **`alertWhen`（2026-12-15 用户加的通用提醒）**：局势条件 `LevelWhen` 成立时，
+   * 顶栏这个目标高亮闪烁提醒玩家（比如「对方快攒到 `amount` 了」）。只在**读当前局面**
+   * 的叶子（gold / cityEra / cityHp / noUnits / all / any / not）上有效——
+   * 带时间/边沿的条件（turn / fired / enter / unitDied）视为不提醒。
+   * 由 `levelGoalDisplay` 评估、`panel.ts` 加 `is-alert` 类、`shell.css` 做闪烁动画。
    */
-  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number }
+  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number; alertWhen?: LevelWhen }
   /**
    * 打掉（或占领）**指定的某座城**算赢（2026-12-08 加的）。
    *
@@ -2765,6 +2781,12 @@ export const LEVELS: LevelDef[] = [
   mainCh3HoldBridge,
   mainCh3TwoCities,
   mainCh3Chase,
+  /* ── 第 4 章「蒸汽」（2026-12-15 起，一关一关加）── */
+  mainCh4FirstContact,
+  mainCh4IronRiders,
+  mainCh4HoldIron,
+  mainCh4OilPort,
+  mainCh4IronDock,
 ];
 
 /**
@@ -3858,7 +3880,17 @@ function normalizeGoals(
         errors.push(`胜利条件「攒钱」的金额要在 1~99999（现在 ${String(g.amount)}）`);
         continue;
       }
-      out.push({ kind: 'gold', seat, amount, ...groupOf(g.group, '攒钱', errors) });
+      /* 目标提醒（2026-12-15）：`alertWhen` 用同一套 `normalizeWhen` 校验并保留 */
+      const alertWhen = g.alertWhen === undefined || g.alertWhen === null
+        ? undefined
+        : normalizeWhen(g.alertWhen, '攒钱目标提醒', map, seated, errors);
+      out.push({
+        kind: 'gold',
+        seat,
+        amount,
+        ...groupOf(g.group, '攒钱', errors),
+        ...(alertWhen ? { alertWhen } : {}),
+      });
       continue;
     }
 

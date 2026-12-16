@@ -197,6 +197,20 @@ body {
   border-color: var(--text);
 }
 
+/*
+ * 目标提醒（2026-12-15 用户）：`LevelGoal.alertWhen` 成立时（比如敌方快攒满金币），
+ * 顶栏目标 chip 高亮闪烁，提醒玩家「这条目标要出事了」。
+ */
+.level-goal.is-alert {
+  border-color: var(--danger-strong, #ff6b6b);
+  color: var(--danger-strong, #ff6b6b);
+  animation: goal-alert-blink 0.9s ease-in-out infinite;
+}
+@keyframes goal-alert-blink {
+  0%, 100% { background: var(--panel-2); box-shadow: 0 0 0 0 transparent; }
+  50% { background: var(--danger-strong, #ff6b6b); color: #fff; box-shadow: 0 0 10px 2px var(--danger-strong, #ff6b6b); }
+}
+
 /* 让挑战独占网格一行，不随横向工具栏移出屏幕，也不遮挡棋盘。 */
 .challenge-track:not([hidden]) {
   grid-column: 1 / -1;

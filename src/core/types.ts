@@ -453,6 +453,14 @@ export interface UnitTypeDef {
   id: string;
   /** 复用另一兵种的棋盘模型，战斗数值仍以本兵种为准。 */
   artId?: string;
+  /**
+   * 棋盘美术缩放倍率（默认 1；只影响美术大小与命中框，**不改任何规则/数值**）。
+   *
+   * 2026-12-15 用户（4-4 头目「船督」）：「头目的美术借用要不要改一下尺寸，就是变大一圈，
+   * 这样能突出一些。」→ 关卡独有头目可以设置 artScale（例如 1.25）把借用来的模型放大一圈。
+   * 在 `angled-board.ts` 里乘到 `opts.scale`（并把 `fitToCell` 同比放大，俯视视角也跟着变大）。
+   */
+  artScale?: number;
   name: string;
   /** 棋盘上显示的单字图标 */
   short: string;
@@ -560,7 +568,12 @@ export interface UnitTypeDef {
    * 站丘陵采石（也是建材）。一种兵，三种产出，位置本身就是选择。
    */
   yieldByTerrain?: Partial<Record<Terrain, Partial<Record<ResourceId, number>>>>;
-  /** 每回合自动对射程内最近的敌人开火（建筑用） */
+  /**
+   * 这座建筑带「反应射击」：敌人**踏进射程**的那一刻立刻打，打掉的是这一回合的
+   * `attacksLeft` 份额；自己回合开始时还会对射程内已经站着的敌人清一轮。
+   * 只是「带反应射击」的开关，不是一种独立的能力。（以前那套回合末白打一轮的
+   * 旧机制已经拆掉。）
+   */
   autoAttack?: boolean;
   /**
    * 这个单位能建造哪些建筑（建筑 id 列表）。
@@ -2957,6 +2970,8 @@ export interface GameState {
    *
    * 「点亮」是关卡事件的一种动作（`{ kind: 'reveal', zone, turns? }`）：写进来的
    * 格子在一段时间内对所有人可见，到了 `until` 那个行动序号之后就重新没入迷雾。
+   * `turns` 写负数 = 一直亮（引擎仍支持）；但关卡里别用——一直亮的格子后期容易
+   * 让人误解成"那里还看得见"，关卡都写有限的手数（2026-12-15 用户要求）。
    * 用在"终点在哪""伏兵从哪儿冒出来"这类不该让玩家瞎猜、但也不该白送情报的地方。
    *
    * 只记地球：关卡事件本来就只作用于地球那张图（`applyTerrainEvent` 同理）。
@@ -3198,6 +3213,27 @@ export interface GameState {
      * 更容易以为是显示坏了。
      */
     terrain?: { seq: number; cells: number[] };
+    /**
+     * 困难词条「产能爬坡 / 产能过热」的累计（2026-12-15）。
+     *
+     * 按**席位 → 兵种**记两样东西：
+     *   · `built`：已造次数（爬坡：每造一次 ×1.1，永久累计）；
+     *   · `overheat`：最近一次造出时的行动序号（过热：从 2 倍起，每过一回合减 0.5）。
+     * 和事件计数一样放在局面里：AI 试走跑的是同一套 `applyAction`，放外面会被演练改乱。
+     */
+    challengeCost?: {
+      built?: Partial<Record<PlayerId, Record<string, number>>>;
+      overheat?: Partial<Record<PlayerId, Record<string, number>>>;
+    };
+    /**
+     * 局面里的数一旦跌到某个值就"锁死"不再回升（2026-12-15，4-4「两城俱全」用）。
+     *
+     * 记的是峰值/谷值：`minCityHp` = 玩家城血的历史最低（建局时 = 开局城血，
+     * 城塌了 = 0）。`cityHp` 条件读的是**当前**血——城一塌变废墟，`own` 过滤掉
+     * 废墟后只剩另一座城，`min` 又回到 99，事件那一下成立不了。
+     * 这里记"曾经掉到多少"，事件 `{ all: [challenge, cityLost] }` 才锁得住。
+     */
+    historic?: { minCityHp?: Partial<Record<PlayerId, number>> };
   };
   /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。
