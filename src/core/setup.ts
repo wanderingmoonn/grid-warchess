@@ -24,6 +24,7 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { earthTiles } from './query.ts';
 import { evolutionsFrom } from './musou/rules.ts';
 import { addGeneralSpecialists } from './musou/general.ts';
 import {
@@ -1324,7 +1325,7 @@ export function createMatch(
      * 由 `refreshMemory` 和规则层照常处理；这里只改地形与桥面记录。
      */
     if (isBridgeToShallowActive(state)) {
-      const earth = state.tiles;
+      const earth = earthTiles(state);
       for (let i = 0; i < earth.length; i += 1) {
         const tile = earth[i];
         if (!tile || (!bridgeAt(tile) && tile.terrain !== 'bridge')) continue;
