@@ -1,17 +1,39 @@
 // @ts-nocheck
 /**
- * 核心视野更新 · 视线遮挡的几何用例（2026-12-16，第 1 步）。
+ * 核心视野更新 · 视线遮挡的用例（2026-12-16）。
  *
- * 这一步只做**超覆盖直线**（`src/core/sight.ts` 的 `visionLineCells`）：
- * 从观察者到目标格，线经过哪些格子、按什么顺序。不碰规则、不碰局面。
+ * 第 1 步：超覆盖直线（`src/core/sight.ts` 的 `visionLineCells`）——纯几何。
+ * 第 2 步：地形按高度遮挡视线——接进 `visibleTilesOn` / `canSeeTile` /
+ * `tileVisibleTo`，用真实局面（一片平地 + 自己摆的丘陵/台地/城格）验。
  *
  * 单独跑：`node --experimental-strip-types scripts/tests/vision-los.test.ts`
  */
 import { pathToFileURL } from 'node:url';
-import { test, assert, stats } from './support.ts';
+import { test, assert, stats, fresh, place2 } from './support.ts';
 import { visionLineCells } from '../../src/core/sight.ts';
+import { boardOf, EARTH, idxOn } from '../../src/core/board.ts';
+import { visibleTilesOn, canSeeTile, tileVisibleTo, refreshMemory } from '../../src/core/rules.ts';
 
 const fmt = (cells) => cells.map((c) => `${c.x},${c.y}`).join(' ');
+
+/**
+ * 一片 16×16 的平地：所有格子抹成平原、城清光、单位清光。
+ * 用来自己摆丘陵/台地，验地形遮挡。
+ */
+function flatScene() {
+  const s = fresh();
+  for (const t of s.tiles) {
+    if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  }
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  refreshMemory(s);
+  return s;
+}
+
+const at = (s, x, y) => s.tiles[y * s.w + x];
+const visible = (s, x, y) => visibleTilesOn(s, 'A', EARTH).has(idxOn(s, EARTH, x, y));
 
 export function run() {
   console.log('\n视野遮挡 · 超覆盖直线');
@@ -63,6 +85,64 @@ export function run() {
     assert.deepEqual(a[a.length - 1], { x: 1, y: 3 });
     assert.equal(a.length, b.length, '正反两条线经过的格子数一样');
     assert.equal(fmt(a), fmt([...b].reverse()), '正反两条线互为倒序');
+  });
+
+  console.log('\n视野遮挡 · 地形按高度挡视线');
+
+  test('平地看平地：同一高度不挡', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5); // 视野 4
+    assert.equal(visible(s, 5, 5), true, '自己那格当然看得见');
+    assert.equal(visible(s, 5, 3), true);
+  });
+
+  test('前方有丘陵（高一层）：丘陵本身看得见，它后面被挡', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 4).terrain = 'hill';
+    assert.equal(visible(s, 5, 4), true, '挡路的那格本身看得见');
+    assert.equal(visible(s, 5, 3), false, '丘陵后面的格子被挡');
+  });
+
+  test('站在丘陵上看平原：高处看低处不被挡', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 5).terrain = 'hill'; // 观察者站在丘陵上
+    assert.equal(visible(s, 5, 3), true);
+  });
+
+  test('站在台地（高两层）越过丘陵看后面：不被挡', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 7);
+    at(s, 5, 7).terrain = 'plateau'; // 观察者台地（2）
+    at(s, 5, 5).terrain = 'hill'; // 中间丘陵（1，比观察者矮）
+    assert.equal(visible(s, 5, 4), true);
+  });
+
+  test('空中单位不被地形挡住视野', () => {
+    const s = flatScene();
+    const flyer = place2(s, 'A', 'scout', 5, 5);
+    flyer.layer = 'air';
+    at(s, 5, 4).terrain = 'hill';
+    assert.equal(visible(s, 5, 3), true);
+  });
+
+  test('城格不挡：隔着城看过去仍看得见', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 4).cityId = 'city-x';
+    at(s, 5, 4).terrain = 'city';
+    assert.equal(visible(s, 5, 3), true);
+    assert.equal(visible(s, 5, 4), true);
+  });
+
+  test('单格判定 canSeeTile / tileVisibleTo 和整张可见表同口径', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 4).terrain = 'hill';
+    assert.equal(canSeeTile(s, 'A', 5, 4, EARTH), true);
+    assert.equal(canSeeTile(s, 'A', 5, 3, EARTH), false);
+    assert.equal(tileVisibleTo(s, 'A', 5, 3, EARTH), false);
   });
 }
 

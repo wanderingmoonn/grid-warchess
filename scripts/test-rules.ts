@@ -1442,6 +1442,11 @@ test('攻击造成伤害并触发反击', () => {
 
 test('远程单位站在射程外输出不吃反击', () => {
   const s = fresh();
+  /*
+   * 2026-12-16 起有视线遮挡：随机图 (5,6) 可能是沼泽（高度 −1），
+   * 站在洼地看平地会被高度挡住——所以先把这一小块抹成平原，只测"射程外不吃反击"。
+   */
+  flattenTerrain(s);
   const archer = findUnit(s, 'A', 'archer');
   const target = findUnit(s, 'B', 'militia');
   archer.x = 5;

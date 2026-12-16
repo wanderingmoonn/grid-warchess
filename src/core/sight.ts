@@ -28,6 +28,11 @@
  * 返回的格子**按从起点到终点的顺序**，首尾都包含。
  */
 
+import { boardOf } from './board.ts';
+import { surfaceTerrain } from './bridges.ts';
+import { terrainHeightOf } from './terrain-defs.ts';
+import type { BoardId, GameState, Unit } from './types.ts';
+
 /** 一格坐标 */
 export interface SightCell {
   x: number;
@@ -108,6 +113,104 @@ export function visionLineCells(x0: number, y0: number, x1: number, y1: number):
       yStep += 1;
     }
     out.push({ x, y });
+  }
+  return out;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 视线遮挡判定（2026-12-16，第 2 步）
+ *
+ * ── 规则（用户 2026-12-16 定）───────────────────────────────────────
+ *
+ *   · 地形按**高度**挡：`terrainHeightOf(tile.terrain)`；
+ *   · 观察者是**空中单位** → 不被遮挡（直接看得见）；
+ *   · 观察者**所在格高度** ≥ 线上每一格的高度 → 不被遮挡（"从高处看低处"）；
+ *   · 线上的格子里只要有一格**比观察者所在格高**，视线就被挡住；
+ *   · 城格不参与（永远可见，也不挡）；
+ *   · 观察者自己和目标格本身不算挡路的格子；
+ *   · 挡路的那一格本身看得见（它 ≤ 阈值）——它**后面**的才看不见。
+ *
+ * ── 为什么读不着"单位是否遮挡"──────────────────────────────────────
+ *
+ * 单位遮挡（`blocksVision` 字段）是下一步（第 3 步）；这里先做地形高度。
+ * ======================================================================== */
+
+/** 一个视野来源：哪张图、哪一格、半径、站着的是谁（`unit` 只有单位来源才有） */
+export interface VisionSourceInfo {
+  board: BoardId;
+  x: number;
+  y: number;
+  r: number;
+  unit?: Unit;
+}
+
+/**
+ * 同一张图上，观察者 (ox, oy) 到目标 (tx, ty) 的视线有没有被**地形高度**挡住。
+ *
+ * 观察者脚下那一格和目标格本身不算挡路。城格跳过（永远可见，不参与遮挡）。
+ */
+export function terrainBlocksSight(
+  s: GameState,
+  board: BoardId,
+  ox: number,
+  oy: number,
+  tx: number,
+  ty: number,
+): boolean {
+  const g = boardOf(s, board);
+  const oTile = g.tiles[oy * g.w + ox] ?? null;
+  const oh = oTile ? terrainHeightOf(surfaceTerrain(oTile) ?? 'plain') : 0;
+  const line = visionLineCells(ox, oy, tx, ty);
+  for (let i = 1; i < line.length - 1; i++) {
+    const { x, y } = line[i]!;
+    const tile = g.tiles[y * g.w + x];
+    if (!tile) continue;
+    if (tile.cityId) continue;
+    const h = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
+    if (h > oh) return true;
+  }
+  return false;
+}
+
+/** 曼哈顿圆（和 `query.ts` 的 `inVisionRange` 是同一个判据） */
+export function inSightCircle(dx: number, dy: number, r: number): boolean {
+  return Math.abs(dx) + Math.abs(dy) <= r;
+}
+
+/**
+ * 这个视野来源看不看得见 (x, y)：**在半径内 + 视线没被地形挡住**。
+ *
+ * 圆用 `inSightCircle`（和 `inVisionRange` 同一判据，调用方也在用 query 那一个）。
+ * 空中观察者：直接不遮挡。
+ */
+export function visionSourceSees(
+  s: GameState,
+  source: VisionSourceInfo,
+  x: number,
+  y: number,
+  airborne = false,
+): boolean {
+  if (airborne) return true;
+  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y);
+}
+
+/** 这一格（`cx,cy` 半径 `r` 的曼哈顿圆里、图内）看得见的格子（已扣除遮挡） */
+export function visionCircleCells(
+  s: GameState,
+  source: VisionSourceInfo,
+  airborne = false,
+): SightCell[] {
+  const g = boardOf(s, source.board);
+  const out: SightCell[] = [];
+  for (let dy = -source.r; dy <= source.r; dy++) {
+    for (let dx = -source.r; dx <= source.r; dx++) {
+      if (!inSightCircle(dx, dy, source.r)) continue;
+      const x = source.x + dx;
+      const y = source.y + dy;
+      if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+      if (!visionSourceSees(s, source, x, y, airborne)) continue;
+      out.push({ x, y });
+    }
   }
   return out;
 }

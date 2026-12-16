@@ -18,6 +18,7 @@ import { godFogOff } from './types.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { spotlightCellsOn } from './spotlight.ts';
 import { reconCellsOn } from './recon.ts';
+import { visionSourceSees } from './sight.ts';
 
 // ── 几何 ──
 //
@@ -294,12 +295,18 @@ export function combatTargetOf(s: GameState, action: CombatAction): BoardUnit | 
  * 规则层把 `forEachVisionSource` 注入进来，两边共用同一份判定。
  */
 
-/** 一个视野来源：哪张图上、圆心、半径（欧氏，和 `visibleTilesOn` 同一套） */
+/**
+ * 一个视野来源：哪张图上、圆心、半径。
+ *
+ * `unit` 只有"单位来源"才有（城市来源没有）——2026-12-16 视线遮挡要问它
+ * "是不是空中单位"（空中不被遮挡）。不写 `unit` 的来源按地面算。
+ */
 export interface VisionSource {
   board: BoardId;
   x: number;
   y: number;
   r: number;
+  unit?: Unit;
 }
 
 /** 规则层注入：把某一方此刻的视野来源喂给 `fn`（含扩展修正后的视野） */
@@ -336,7 +343,9 @@ export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: nu
   let lit = false;
   visionSourceWalker(s, p, (v) => {
     if (lit || v.board !== board) return;
-    if (inVisionRange(x - v.x, y - v.y, v.r)) lit = true;
+    if (!inVisionRange(x - v.x, y - v.y, v.r)) return;
+    // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住
+    if (visionSourceSees(s, v, x, y)) lit = true;
   });
   return lit;
 }

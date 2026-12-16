@@ -108,7 +108,7 @@ blocksVision?: boolean;
 | # | 步骤 | 要做什么 | 怎么算做完 |
 |---|---|---|---|
 | ✅ 1 | 超覆盖直线 | 写 `visionLineCells(x0,y0,x1,y1)`（`src/core/sight.ts`），只返回经过的格 | 单元测试：水平/竖直/45° 对角/两格夹角不穿格（`scripts/tests/vision-los.test.ts`，6 项绿） |
-| ⬜ 2 | 地形按高度遮挡 | 视线判定接进 `visibleTilesOn` / `inNaturalVision` | 测试：平原看丘陵后面被挡；站丘陵上看平原不挡；站台地看丘陵不挡 |
+| ✅ 2 | 地形按高度遮挡 | 视线判定接进 `visibleTilesOn` / `inNaturalVision` / `tileVisibleTo`（`src/core/sight.ts` 的 `terrainBlocksSight` / `visionSourceSees`） | 测试：平地不挡 / 丘陵挡后面但丘陵本身可见 / 高地看低处不挡 / 空中不挡 / 城格不挡 / 单格与整表同口径（7 项） |
 | ⬜ 3 | 单位 `blocksVision` | `UnitTypeDef` 加字段；为真的单位挡一切（含空中单位看这个字段） | 测试：加了这个字段的单位挡住视线，没加的不挡 |
 | ⬜ 4 | 空中观察者不遮挡 | 空中单位看东西不受遮挡 | 测试：空中单位在墙后面仍看得见 |
 | ⬜ 5 | 城格不变 | 城格永远可见、且不挡 | 测试：隔着山看城仍可见 |

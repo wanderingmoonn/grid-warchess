@@ -44,7 +44,7 @@ import {
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
-import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { isAirborneUnit, rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
 import { transformUnitType } from './unit-transform.ts';
 import { baseUnitType } from './unit-variant.ts';
 import {
@@ -57,6 +57,7 @@ import {
   usesEvolutionTree,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
+import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
   AbilityApi,
@@ -9666,17 +9667,23 @@ export function cityName(city: City): string {
  */
 /** `query.ts` 的 `canSeeTileOn` 靠这个拿到"谁看得见"（几何那一层只认圆） */
 registerVisionSources((s, p, fn) => {
-  forEachVisionSource(s, p, (board, x, y, r) => fn({ board, x, y, r }));
+  forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit }));
 });
 
+/**
+ * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。
+ *
+ * 2026-12-16 起多带一个 `unit`：视线遮挡要问"这个来源是不是空中单位"
+ * （空中不被遮挡）。城的来源没有 unit。
+ */
 function forEachVisionSource(
   s: GameState,
   p: PlayerId,
-  fn: (board: BoardId, x: number, y: number, r: number) => void,
+  fn: (board: BoardId, x: number, y: number, r: number, unit?: Unit) => void,
 ): void {
   for (const u of s.units) {
     if (u.owner !== p) continue;
-    fn(boardIdOf(u), u.x, u.y, visionOf(s, u));
+    fn(boardIdOf(u), u.x, u.y, visionOf(s, u), u);
   }
   for (const city of s.cities) {
     if (city.owner !== p || !isActiveCity(city)) continue;
@@ -9729,14 +9736,17 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
   const out = new Set<number>();
   const board = boardOf(s, id);
 
-  forEachVisionSource(s, p, (b, cx, cy, r) => {
+  forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (b !== id) return;
+    // 视线遮挡（2026-12-16）：「圆 ∩ 视线没被地形高度挡住」；空中观察者不遮挡
+    const airborne = unit !== undefined && isAirborneUnit(s, unit);
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (!inVisionRange(dx, dy, r)) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
+        if (!airborne && terrainBlocksSight(s, b, cx, cy, x, y)) continue;
         out.add(y * board.w + x);
       }
     }
@@ -9822,10 +9832,12 @@ export function tileVisibleTo(
     return set.has(y * boardOf(s, id).w + x);
   }
   let lit = false;
-  forEachVisionSource(s, p, (b, cx, cy, r) => {
+  forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (lit) return;
     if (b !== id) return;
-    if (inVisionRange(x - cx, y - cy, r)) lit = true;
+    if (!inVisionRange(x - cx, y - cy, r)) return;
+    if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit))) return;
+    lit = true;
   });
   if (lit) return true;
   // 额外视野只有地球的索引，别的图直接跳过
