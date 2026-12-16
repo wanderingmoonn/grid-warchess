@@ -172,9 +172,12 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
 
     const colW = (innerW - 32) / chals.length;
     g.font = '600 15px system-ui, "Microsoft YaHei", sans-serif';
+    /* 这次通关达成的挑战数决定这次星是什么材质（2026-12-16）：1 铜 / 2 银 / 3 金 */
+    const passedNow = chals.filter((c) => c.status === 'pass').length;
+    const gradeColor = passedNow >= 3 ? '#f3c44f' : passedNow === 2 ? '#c9d1d9' : '#c47a44';
     chals.forEach((c, idx) => {
       const ok = c.status === 'pass';
-      g.fillStyle = ok ? '#3f7a54' : '#8b8378';
+      g.fillStyle = ok ? gradeColor : '#8b8378';
       const label = `${ok ? '★' : '☆'} ${c.title}`;
       g.fillText(fitText(g, label, colW - 8), pad + 16 + idx * colW, boxY + 41);
     });

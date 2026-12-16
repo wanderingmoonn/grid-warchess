@@ -16027,6 +16027,8 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
     assert.ok(fordDone, '写入通关记录后「渡口」应显示为已通关节点');
     const litStars = fordDone.querySelectorAll('.chapter-node-stars .star.on').length;
     assert.equal(litStars, 1, '已获 1 星时缩略图星标应点亮 1 颗');
+    /* 2026-12-16：老记录（只有 stars、没有 awards）的亮星兜底是铜星 */
+    assert.ok(fordDone.querySelector('.chapter-node-stars .star.on.is-bronze'), '老记录的星应画成铜色');
     const headText = doc.querySelector('[data-chapter="main"] .lvl-fold')?.textContent ?? '';
     assert.ok(headText.includes('★ 1/'), `章标题应汇总星数，实际：${headText}`);
 

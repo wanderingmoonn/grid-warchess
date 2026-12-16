@@ -29,6 +29,8 @@ import {
   PROGRESS_KEY,
   readProgress,
   starCountOf,
+  starGradesOf,
+  starGradeOfNode,
   writeProgress,
 } from '../../src/storage/chapter-progress.ts';
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
@@ -1559,6 +1561,45 @@ export function run() {
     const back = readProgress(st);
     const earned = earnedStarsOf(back, 'main-1');
     assert.deepEqual([...earned].sort(), ['ford-elite', 'ford-fast', 'ford-no-loss']);
+  });
+
+  test('星级材质：一次通关达成 1 项 = 铜星、2 项 = 银星、3 项 = 金星；已获的星按那次一起达成的挑战数给材质', () => {
+    // ① 一次达成 1 项 → 那颗是铜星
+    let p = markCleared({}, 'main-1', { earnedStars: ['ford-fast'] }, 100);
+    assert.deepEqual(starGradesOf(p, 'main-1'), ['bronze'], '一次达成 1 项 = 铜星');
+    // ② 再一次达成 2 项 → 这两颗是银星（原来那 1 颗铜星不动）
+    p = markCleared(p, 'main-1', { earnedStars: ['ford-no-loss', 'ford-elite'] }, 200);
+    assert.equal(starCountOf(p['main-1']), 3);
+    assert.deepEqual(starGradesOf(p, 'main-1').sort(), ['bronze', 'silver', 'silver'], '2 项那组是银星、1 项那颗还是铜星');
+    assert.equal(starGradeOfNode(p, 'main-1'), 'silver', '整关最高材质 = 银');
+  });
+
+  test('星级材质：高级可替换低级（同一组挑战重打拿更高材质，低的不会顶掉高的）', () => {
+    const chs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    // 第一次三次各打一项（各有所有 3 颗 = 三颗铜）
+    let p = {};
+    p = markCleared(p, 'main-1', { challenges: chs, earnedStars: ['a'] });
+    p = markCleared(p, 'main-1', { challenges: chs, earnedStars: ['b'] });
+    p = markCleared(p, 'main-1', { challenges: chs, earnedStars: ['c'] });
+    assert.deepEqual(starGradesOf(p, 'main-1', chs), ['bronze', 'bronze', 'bronze']);
+    // 再一次打通，把三项一起达成 → 金星（更新这同一批挑战的材质）
+    p = markCleared(p, 'main-1', { challenges: chs, earnedStars: ['a', 'b', 'c'] });
+    assert.deepEqual(starGradesOf(p, 'main-1', chs), ['gold', 'gold', 'gold'], '一次达成 3 项 → 全部升级成金星');
+    // 再打一次只达成 1 项 → 低级不会顶掉高级
+    p = markCleared(p, 'main-1', { challenges: chs, earnedStars: ['a'] });
+    assert.deepEqual(starGradesOf(p, 'main-1', chs), ['gold', 'gold', 'gold'], '再打 1 项不该把金星降回铜星');
+    // 老记录没有 awards：按现有 stars 兜底铜星（不追认成金）
+    const legacy = { 'main-1': { cleared: true, at: 1, stars: ['a', 'b', 'c'] } };
+    assert.deepEqual(starGradesOf(legacy, 'main-1', chs), ['bronze', 'bronze', 'bronze'], '老记录兜底铜星');
+    // 重打普通模式（不勾挑战、earnedStars 空）不清材质
+    const beforePlain = starGradesOf(p, 'main-1', chs);
+    p = markCleared(p, 'main-1', { challenges: chs, earnedStars: [], turns: 30 });
+    assert.deepEqual(starGradesOf(p, 'main-1', chs), beforePlain, '重打普通模式不该清掉已拿到的材质');
+    // 先 2 银 [a,b]、再一次 1 铜 [c]：a/b 银、c 铜（银不会把 c 也带成银）
+    let q = {};
+    q = markCleared(q, 'main-1', { challenges: chs, earnedStars: ['a', 'b'] });
+    q = markCleared(q, 'main-1', { challenges: chs, earnedStars: ['c'] });
+    assert.deepEqual(starGradesOf(q, 'main-1', chs), ['silver', 'silver', 'bronze'], '按各自那次一起达成的数量算材质');
   });
 }
 

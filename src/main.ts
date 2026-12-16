@@ -178,7 +178,7 @@ import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
-import { earnedStarsOf, markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
+import { earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -2254,7 +2254,9 @@ function recordChapterClear(): void {
     writeProgress(localStorage, after);
     if (newlyLit.length > 0) {
       const totalStars = after[progressKey]?.stars?.length ?? newlyLit.length;
-      toast(`困难挑战达成！新点亮 ${newlyLit.length} 颗星（本关 ${totalStars}/3 ★）`);
+      const g = starGradeOf(newlyLit.length);
+      const word = g === 'gold' ? '金星' : g === 'silver' ? '银星' : '铜星';
+      toast(`困难挑战达成！新点亮 ${newlyLit.length} 颗${word}（本关 ${totalStars}/3 ★）`);
     }
   } catch {
     /*
