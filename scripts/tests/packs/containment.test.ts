@@ -13,7 +13,8 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
-import { applyAction, abilityApi, movePower, refreshMemory } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile } from '../../../src/core/rules.ts';
+import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
@@ -83,37 +84,36 @@ export function run() {
     assert.equal(d.summonedOnly, true, '雕像不能造，只能关卡摆');
     assert.equal(d.aiAutonomy, 1, '单兵 AI 全权接管');
     assert.equal(d.aiProfile, 'statue-stalk');
-    assert.deepEqual(d.abilities, ['statue-gaze']);
+    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense'], '凝视 + 超感知');
     assert.ok(expansionById('containment').unitAi.some((p) => p.id === 'statue-stalk'), 'AI profile 要注册');
     // 不能在城里造出来
     const city = fresh({ expansionIds: ['containment'] }).cities.find((c) => c.owner === 'A' && !c.ruined);
     assert.ok(city);
   });
 
-  test('凝视：敌人进了雕像的视野（≤9 格）→ 移动力归 0；出了视野 → 恢复 8', () => {
-    // ① 视野内
+  test('凝视：被敌人的视野罩住 → 移动力归 0；不被罩住 → 8（看的是敌人的视野，不是雕像的）', () => {
+    // ① 敌人民兵（视野 2）贴着雕像 → 被注视
     let s = flat();
     let st = place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'A', 'militia', 5, 3); // 距离 2
-    assert.equal(statueIsWatched(s, st), true, '有敌人在视野里 = 被注视');
+    place2(s, 'A', 'militia', 5, 4); // 距离 1 ≤ 民兵视野 2
+    assert.equal(statueIsWatched(s, st), true, '敌人视野罩得住 = 被注视');
     assert.equal(movePower(s, st), 0, '被注视 → 移动力 0');
-    // 走不动：点 MOVE 会被规则拒
     s.current = 'B';
     const r = applyAction(s, { type: 'MOVE', unitId: st.id, x: 5, y: 4 });
     assert.equal(r.ok, false, '被注视时走不动');
-    // ② 视野外（距离 10 > 9）
+    // ② 敌人民兵在 3 格外（超过民兵视野 2）→ 不被注视（虽然还在雕像的视野 9 里）
     s = flat();
     st = place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'A', 'militia', 5, 15);
-    assert.equal(statueIsWatched(s, st), false, '敌人在视野外 = 没被注视');
+    place2(s, 'A', 'militia', 5, 2); // 距离 3 > 民兵视野 2
+    assert.equal(statueIsWatched(s, st), false, '敌人看不见它 = 没被注视');
     assert.equal(movePower(s, st), 8, '没被注视 → 移动力 8');
-    s.current = 'B'; // 雕像属于 B，轮到它走
+    s.current = 'B';
     const r2 = applyAction(s, { type: 'MOVE', unitId: st.id, x: 5, y: 4 });
     assert.equal(r2.ok, true, '没被注视时可以走');
-    // ③ 边界：距离正好 9（最远一格）→ 仍算被注视
+    // ③ 换成弓手（视野 3）：距离 3 正好被罩住
     s = flat();
     st = place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'A', 'militia', 5, 14); // 9 格
+    place2(s, 'A', 'archer', 5, 2); // 距离 3 ≤ 弓手视野 3
     assert.equal(statueIsWatched(s, st), true);
     assert.equal(movePower(s, st), 0);
     // ④ 同阵营不算
@@ -121,6 +121,37 @@ export function run() {
     st = place2(s, 'B', 'statue', 5, 5);
     place2(s, 'B', 'militia', 5, 3);
     assert.equal(statueIsWatched(s, st), false, '自己人盯着不算');
+    assert.equal(movePower(s, st), 8);
+  });
+
+  test('超感知：雕像的视野不被丘陵挡住（对照：没这能力的 scout 会被挡）', () => {
+    const s = flat();
+    place2(s, 'B', 'statue', 5, 5);
+    s.tiles[4 * s.w + 5].terrain = 'hill'; // 雕像正前方一格丘陵
+    refreshMemory(s);
+    assert.equal(canSeeTile(s, 'B', 5, 3, EARTH), true, '有超感知：越过丘陵仍看得见后面');
+    const s2 = flat();
+    place2(s2, 'B', 'scout', 5, 5); // scout 没有超感知
+    s2.tiles[4 * s2.w + 5].terrain = 'hill';
+    refreshMemory(s2);
+    assert.equal(canSeeTile(s2, 'B', 5, 3, EARTH), false, '没超感知：被丘陵挡住');
+  });
+
+  test('凝视的视线也被遮挡：丘陵挡住敌弓手 → 雕像不算被注视', () => {
+    // 敌弓手（视野 3）在 (5,1)，雕像在 (5,4)：距离 3，正常被注视
+    let s = flat();
+    let st = place2(s, 'B', 'statue', 5, 4);
+    place2(s, 'A', 'archer', 5, 1);
+    refreshMemory(s);
+    assert.equal(statueIsWatched(s, st), true, '没有遮挡：敌弓手看得见雕像');
+    assert.equal(movePower(s, st), 0);
+    // 中间 (5,3) 立一座丘陵 → 弓手的视线被挡，看不到雕像 → 不被注视
+    s = flat();
+    st = place2(s, 'B', 'statue', 5, 4);
+    place2(s, 'A', 'archer', 5, 1);
+    s.tiles[3 * s.w + 5].terrain = 'hill';
+    refreshMemory(s);
+    assert.equal(statueIsWatched(s, st), false, '丘陵挡住敌弓手的视线 → 雕像不被注视');
     assert.equal(movePower(s, st), 8);
   });
 

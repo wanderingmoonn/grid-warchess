@@ -221,8 +221,9 @@ export function visionSourceSees(
   x: number,
   y: number,
   airborne = false,
+  unblocked = false,
 ): boolean {
-  if (airborne) return true;
+  if (airborne || unblocked) return true;
   return !terrainBlocksSight(s, source.board, source.x, source.y, x, y);
 }
 
@@ -231,6 +232,7 @@ export function visionCircleCells(
   s: GameState,
   source: VisionSourceInfo,
   airborne = false,
+  unblocked = false,
 ): SightCell[] {
   const g = boardOf(s, source.board);
   const out: SightCell[] = [];
@@ -240,7 +242,7 @@ export function visionCircleCells(
       const x = source.x + dx;
       const y = source.y + dy;
       if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
-      if (!visionSourceSees(s, source, x, y, airborne)) continue;
+      if (!visionSourceSees(s, source, x, y, airborne, unblocked)) continue;
       out.push({ x, y });
     }
   }

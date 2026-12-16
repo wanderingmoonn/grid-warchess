@@ -9922,7 +9922,13 @@ async function godAfterTurn(): Promise<void> {
  */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   if (!godMode() || godRunning) return;
-  if (!godHasArmy('A') || !godHasArmy('B')) {
+  /*
+   * 2026-12-16 用户：**「交给 AI · 一回合」不要「必须两边都有战斗单位」这道护栏**——
+   * 沙盒里想拿它模拟"某一方只有收容物（雕像，summonedOnly 但 category=combat 被
+   * 当成非战斗兵种）"时也要能点。只有「接管 · 打到全灭」还保留这道护栏
+   * （全灭要两边都有兵才好判"打光"）。
+   */
+  if (mode === 'dead' && (!godHasArmy('A') || !godHasArmy('B'))) {
     toast('两边都得有战斗单位才打得起来');
     return;
   }
@@ -9939,14 +9945,20 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   const maxTurns = mode === 'round' ? 1 : GOD_MAX_TURNS;
   let turns = 0;
 
+  /*
+   * 「一回合」模式**不按"两边都有战斗单位"提前收工**（2026-12-16 用户）：
+   * 沙盒里可能只摆了一方（比如只有雕像），点「交给 AI · 一回合」走完这一手
+   * 就行——让 AI 自己判有没有事可做。「打到全灭」仍按 `godHasArmy` 两头拦。
+   */
+  const armyGate = (p: PlayerId) => mode === 'round' || godHasArmy(p);
   try {
     while (token === aiToken && turns < maxTurns) {
       if (state.winner) break;
       // 认「蛋」也是认兵：不死鸟倒下那一刻这一方在盘上是空的，
       // 按 godCombatUnits 判断就会在这里收工，复活永远等不到下一回合。
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
-      if (!godHasArmy('A') || !godHasArmy('B')) break;
-      await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !godHasArmy('A') || !godHasArmy('B'));
+      if (!armyGate('A') || !armyGate('B')) break;
+      await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !armyGate('A') || !armyGate('B'));
       if (token !== aiToken) return;
       turns += 1;
       // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1

@@ -338,14 +338,22 @@ export function inVisionRange(dx: number, dy: number, r: number): boolean {
  * 只看圆形视野：单位与城市各给一个圆。这一条被 `canSeeTile` 和
  * `visibleTilesOn` 共用，所以"画得亮的格"和"打得到的格"不会再各算一套。
  */
+/** 这个视野来源（单位）有没有「超感知」：有的话视野不被遮挡 */
+function sourceHasSuperSense(s: GameState, unit: Unit | undefined): boolean {
+  if (!unit) return false;
+  const def = s.unitTypes[unit.type];
+  return !!def && (def.abilities ?? []).includes('super-sense');
+}
+
 export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: number, y: number): boolean {
   if (!visionSourceWalker) return false;
   let lit = false;
   visionSourceWalker(s, p, (v) => {
     if (lit || v.board !== board) return;
     if (!inVisionRange(x - v.x, y - v.y, v.r)) return;
-    // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住
-    if (visionSourceSees(s, v, x, y)) lit = true;
+    // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住；
+    // 带「超感知」（能力 super-sense）的单位视野不被遮挡
+    if (visionSourceSees(s, v, x, y, false, sourceHasSuperSense(s, v.unit))) lit = true;
   });
   return lit;
 }

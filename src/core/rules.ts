@@ -9740,13 +9740,15 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
     if (b !== id) return;
     // 视线遮挡（2026-12-16）：「圆 ∩ 视线没被地形高度挡住」；空中观察者不遮挡
     const airborne = unit !== undefined && isAirborneUnit(s, unit);
+    // 「超感知」：视野不被遮挡（地形高度、挡视线的单位都挡不住）
+    const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (!inVisionRange(dx, dy, r)) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
-        if (!airborne && terrainBlocksSight(s, b, cx, cy, x, y)) continue;
+        if (!airborne && !unblocked && terrainBlocksSight(s, b, cx, cy, x, y)) continue;
         out.add(y * board.w + x);
       }
     }
@@ -9836,7 +9838,8 @@ export function tileVisibleTo(
     if (lit) return;
     if (b !== id) return;
     if (!inVisionRange(x - cx, y - cy, r)) return;
-    if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit))) return;
+    const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
+    if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit), unblocked)) return;
     lit = true;
   });
   if (lit) return true;

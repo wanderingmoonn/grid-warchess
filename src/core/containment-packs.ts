@@ -26,6 +26,7 @@ import type { AbilityDef } from './abilities.ts';
 import { registerStatus, type StatusDef } from './statuses.ts';
 import { boardIdOf } from './board.ts';
 import { distBetweenUnits, sameTeam } from './query.ts';
+import { terrainBlocksSight } from './sight.ts';
 
 /**
  * 扩展包的 id。
@@ -66,44 +67,57 @@ export const STATUE = 'statue';
 /**
  * 「被注视停住」（id `statue-gaze`）的能力 id。
  *
- * 效果：雕像**不在任何非城市 / 非雕像单位的视野里**时，移动力归 0 —— 有人盯着
- * 它就不能动。这里「视野」按**敌方单位的视野半径**（`visionOf` 那套）算：
- * 敌方任何一个非雕像 / 非城市单位，曼哈顿距离 ≤ 它的视野，就算「看见雕像」。
+ * 效果：雕像**被别人的视野罩住**时，移动力归 0 —— 有人盯着它就不能动。
+ * 「别人的视野」= 敌方（非同一阵营）、**非城市、非雕像**单位的视野里看得到它。
+ * 「看得到」按引擎的真视野算：距离 ≤ 该单位的视野（`visionOf`），**且**视线没被
+ * 地形/挡视线的单位挡住（第 2~3 步做的遮挡；被注视者的「超感知」则无视遮挡）。
  *
- * 实现分两层：
- *   · 规则层：`ExpansionHooks.modifyMove` 把雕像的移动力改成 0（真走不动，
- *     `searchMovement` 预算 0 直接空集）；
- *   · AI 层：雕像的单兵 AI 自己会先问同一个函数（`statueIsWatched`），
- *     不被看时照常朝最近目标走。
+ * 实现：`ExpansionHooks.modifyMove` 里把雕像的移动力改成 0（真走不动，
+ * `searchMovement` 预算 0 直接空集）；单兵 AI 也走同一个 `statueIsWatched`。
  */
 export const STATUE_GAZE = 'statue-gaze';
 
+/** 「超感知」的兵种能力 id：这个单位的视野不被遮挡（地形/挡视线单位都挡不住它）。 */
+export const SUPER_SENSE = 'super-sense';
+
 /**
  * 雕像是否「被注视」：有没有一个**敌方**的、非城市 / 非雕像的单位，
- * 曼哈顿距离 ≤ 它自己的视野（`visionOf` 的粗算：兵种 `vision` 字段，按格数）。
+ * 视野罩得住它（`visionOf(o)` ≥ 距离），并且视线没被挡住。
  *
- * 口径说明（作者 2026-12-16）：
- *   · 「非城市」：城市（city 单位）不算盯它的眼睛——城看不见它就不会停；
- *   · 「非雕像」：雕像之间不互相盯（同类不算）；
- *   · 只看**敌方**（`!sameTeam`）：自己的兵盯着它不算被人看着；
- *   · 只算**开雾**（`!s.fog` 时所有人全知 → 永远被注视？不——关雾时就没
- *     「看不见」这回事，规则本来就不该拦。这里按「有敌方在视野内」算，不看雾）。
+ * 口径（作者 2026-12-16 定了两次，第二次为准）：
+ *   · 是**别人的视野罩住它**，不是它自己看不看得见别人；
+ *   · 「非城市」：城市 / 建筑单位不算盯它的眼睛；
+ *   · 「非雕像」：雕像之间不互相盯；
+ *   · 只看**敌方**（`!sameTeam`）：自己人盯着不算；
+ *   · 视野的「罩得住」= 距离 ≤ 那个单位的视野（`visionOf`）；
+ *   · 视线遮挡：那个单位到雕像的视线被地形/挡视线单位挡住 → 它看不见雕像、
+ *     就不算被注视（除非那个单位有「超感知」——那它无视遮挡）。
  */
 export function statueIsWatched(s: GameState, unit: Unit): boolean {
-  const range = s.unitTypes[unit.type]?.vision ?? 0;
-  if (range <= 0) return false;
   const myBoard = boardIdOf(unit);
   for (const o of s.units) {
     if (o.hp <= 0) continue;
     if (o.id === unit.id) continue;
     if (sameTeam(s, o.owner, unit.owner)) continue;
     if (boardIdOf(o) !== myBoard) continue;
-    const d = o.type;
-    if (d === STATUE) continue; // 同类不算
-    if (s.unitTypes[o.type]?.category === 'building') continue; // 城市/建筑不算
-    if (distBetweenUnits(s, o, unit) <= range) return true;
+    if (o.type === STATUE) continue; // 同类不算
+    const def = s.unitTypes[o.type];
+    if (!def) continue;
+    if (def.category === 'building') continue; // 城市/建筑不算
+    const range = def.vision ?? 0;
+    if (range <= 0) continue;
+    if (distBetweenUnits(s, o, unit) > range) continue;
+    // 视线被挡就看不见（除非观察者有「超感知」）
+    if (!hasSuperSense(s, o) && terrainBlocksSight(s, myBoard, o.x, o.y, unit.x, unit.y)) continue;
+    return true;
   }
   return false;
+}
+
+/** 这个单位有没有「超感知」：视野不被遮挡（不看地形高度、不看挡视线的单位） */
+function hasSuperSense(s: GameState, u: Unit): boolean {
+  const def = s.unitTypes[u.type];
+  return !!def && (def.abilities ?? []).includes(SUPER_SENSE);
 }
 
 /**
@@ -129,7 +143,7 @@ const STATUE_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'statue-stalk',
-  abilities: [STATUE_GAZE],
+  abilities: [STATUE_GAZE, SUPER_SENSE],
 };
 
 /* ── 能力：被注视就停住 ──────────────────────────────────────────── */
@@ -138,13 +152,27 @@ const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
   name: '凝视',
   summary:
-    '不在任何敌人的视野里时，移动力归 0（被人盯着就不能动）；视野里没人时才能动。',
+    '被任何敌方（非城市、非雕像）单位的视野罩住时，移动力归 0；不被罩住就能动。',
   group: 'move',
   hooks: {
     // 移动力归 0 的唯一入口：能力的 baseStats.finalMove
     //（只拿得到 def/unit/value，拿不到 state → 所以真正的判定写在
     //  规则的 `modifyMove` 扩展钩子 + AI 里，见下面 CONTAINMENT.hooks.modifyMove）
   },
+};
+
+/**
+ * 「超感知」：这个单位的**视野不被遮挡**（地形高度、挡视线的单位都挡不住它）。
+ *
+ * 实现不在能力钩子里，而是引擎在算视野时认这个能力 id（`query.inNaturalVision` /
+ * `rules.visibleTilesOn` / `rules.tileVisibleTo` 里查 `abilities.includes('super-sense')`）——
+ * 视野是几何，挂在能力上只登记这个名字和说明。
+ */
+const SUPER_SENSE_ABILITY: AbilityDef = {
+  id: SUPER_SENSE,
+  name: '超感知',
+  summary: '视野不被遮挡：丘陵、台地、挡视线的单位都挡不住它的视线。',
+  group: 'move',
 };
 
 /* ── 单兵 AI：朝自己视野内最近的目标走，攻击它；不打城市 ────────────── */
@@ -284,7 +312,7 @@ export const CONTAINMENT: Expansion = {
       return statueIsWatched(state, unit) ? 0 : move;
     },
   },
-  abilities: [STATUE_GAZE_ABILITY],
+  abilities: [STATUE_GAZE_ABILITY, SUPER_SENSE_ABILITY],
   units: [STATUE_DEF],
   unitAi: [STATUE_AI],
 };
