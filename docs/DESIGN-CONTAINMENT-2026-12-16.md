@@ -110,3 +110,63 @@
   现在**状态 / 单兵 AI / 格子留痕 / 能力**也算"干了事"（`scripts/test-rules.ts` 那条用例）。骨架期带着
   一个占位状态 + 一个空单兵 AI 表（`containment-placeholder`），做真兵时一起换掉。
 - 先别碰主线：这是独立分支，跟 4 章的困难三星、第 5 章不抢道。
+
+---
+
+## 9. 雕像 · 「被打爆的代价：粉末雨」步骤文档（2026-12-16 定稿，**开工前**）
+
+> 进度看本节开头的表（每做完一步改它）。为什么这么设计见 §7；口径是作者 2026-12-16 定的。
+
+### 9.0 进度表
+
+| # | 步骤 | 做什么 | 怎么算做完 | 状态 |
+|---|---|---|---|---|
+| **P0** | **通用字段：不受玩家控制 `uncontrolled`** | `UnitTypeDef` 加 `uncontrolled?: boolean`（默认假）。为真：玩家不能操作它——`applyAction` 对它的 `MOVE/ATTACK/SIEGE/BUILD/UNIT_ACTION` 一律拒；界面点它时给出「不受控制」提示、不给行动菜单。它只由 `aiProfile`（单兵 AI）驱动（接管层本来就走 `view.units` 里的单位，不受 `owner` 限制） | 测试：给一个单位开 `uncontrolled`，玩家 `MOVE` 被拒（「不受控制」），但它自己的 `unitAi` claim 动作能正常执行 | ⬜ |
+| **P1** | **通用字段：友伤 `canHitAllies`** | `UnitTypeDef` 加 `canHitAllies?: boolean`（默认假）。为真：`attackableTargets` / `doAttack` / `splashVictims` 里「不能攻击友军」的判定对它放行（可打自己人）；**不改变**别的单位（默认仍不能打自己人） | 测试：一个有 `canHitAllies` 的单位能以己方单位为攻击目标并造成伤害；没开的不行 | ⬜ |
+| **P2** | **雕像开两个字段** | 雕像 `UnitTypeDef` 加 `canHitAllies: true`；**新生成的雕像**不写死 `uncontrolled`（那是「粉末雨产出来的新雕像」的事，见 P4）——雕像本身仍由玩家/AI 按常规操作 | 测试：雕像能打自己人；数值不变 | ⬜ |
+| **P3** | **粉末雨回合结算（`Expansion.hooks.onTurnStart`）** | 不在留痕的 `onTurnStart` 里做副作用（`MarkApi` 没有 `spawn`）——**留痕只当「粉末」的可见标记**（`statue-dust`，`hidden: false`、`charges: 3`、`data: { radius: 3 }`），**真正的结算写在 `CONTAINMENT.hooks.onTurnStart({ state, player, api })`**：每方回合开始扫 `s.marks` 里所有 `statue-dust`，**只在 `player === mark.owner` 时**计：范围内（曼哈顿 ≤ 3）**每个活着的单位**（**不分敌我**，遍历 `state.units`）`api.hurtPhysical(state, u, 150)`（返回实扣血，可能 0）；打前记快照、打后比对谁死了 | 测试：雕像死后留痕标记在；到了它主人的回合开始 → 范围内单位敌我各掉 150（走护甲）；范围外不掉；别的方回合不触发、不消耗 | ⬜ |
+| **P4** | **雕像死亡 → 铺 3 圈留痕** | 扩展 `hooks.onUnitKilled`：`victim.type === 'statue'` 时，在**曼哈顿 3 的菱形**（25 格或按半径算的格）上给每一格 `addMark(s, { kind: 'statue-dust', owner: victim.owner, x, y, charges: 3 })`，并 `pushLog` 写战报 | 测试：打死一只雕像 → 半径 3 内每格一条 `statue-dust`、charges=3 | ⬜ |
+| **P5** | **粉末雨打死人 → 原地生成雕像** | P3 那一回合里：对**因这一下死掉的单位**（打前 `hp>0`、打后不在 `state.units` 里）原地 `api.spawn(state, 死者.owner, 'statue', 死者.x, 死者.y, 死者.board)`；新雕像带 `uncontrolled`（不受玩家控制）+ 立刻激活（`aiProfile` 照常） | 测试：粉末雨打死 A 民兵 → 原地生成一只 A 方雕像、`uncontrolled` 为真、立刻有 `aiProfile` | ⬜ |
+| **P6** | **3 个自己方回合后 → 雕像满血复活** | 同一 `onTurnStart`：每条 `statue-dust` 的「自己方回合计数」满 3（第 3 次 `player === mark.owner`）→ 在该标记格（或**最近的空格**：`api.canStandAt` 逐圈找 / `freeNeighbor`）`api.spawn(state, mark.owner, 'statue', …)` 满血雕像，归属 = **原雕像的主人**（`mark.owner`）；原格有人就找最近可站格；之后移除这条留痕 | 测试：雕像被打爆 → 3 个自己方回合后原地（或最近空格）复活一只满血雕像 | ⬜ |
+| **P7** | **连锁 / 防爆** | 不设防连锁：粉末雨里死掉的雕像照样触发 P4（再铺一圈留痕、再产新雕像）——「连锁就是可怕的后果之一」（作者 23:33 定）。要确认**不会无限递归**（死亡钩子→铺留痕→下个回合才结算；不会当场炸） | 测试：粉末雨里打死一只雕像 → 新的一圈留痕铺出来，没有当场死循环 | ⬜ |
+| **P8** | **规则书 + 回归** | `npm run manual` 重新生成（`manualNotes` 补一句粉末雨）；`test:rules` / `test:ui` / `lint:boards` 全绿 | 全绿、文档表打勾 | ⬜ |
+
+**依赖**：P0、P1 可并行；P2 依赖 P1（雕像开 `canHitAllies`）；P4 只要 P0/P1 就够（铺留痕）；P3/P5/P6 依赖 P4（留痕先铺上）；P7 依赖 P4~P6。
+
+**P3 的计时放哪（已定）**：**不放留痕的 `onTurnStart`**（`MarkApi` 没有 `spawn`）——放 `CONTAINMENT.hooks.onTurnStart`，它每方回合开始都调一次、带 `AbilityApi`（有 `spawn` / `hurtPhysical` / `pushLog`），也能看 `c.player` 判「自己方回合才计」。留痕 `statue-dust` 只当**可见标记**（给界面画粉末、给 `s.marks` 查范围），计数放留痕 `data`（比如 `data.ticks`）。
+
+### 9.1 口径（作者 2026-12-16 23:25~23:33 定，别改）
+
+1. **伤害走护甲**（`api.hurtPhysical`，不是真伤）。每回合 150。
+2. **不是一次炸**：范围内的单位**每回合**受到 150 伤害，不逃出去就持续受伤。
+3. **每回合末打一次**（`tickMarks` 在回合切换时跑——见 §9.2）、**共 3 回合**。
+4. **计数只在「自己方」回合算**（留痕的 `owner` 那一方才计；别的方回合触发时返回 `false` 不消耗）。
+5. **新雕像归属 = 死掉那个兵的主人**（不是原雕像主人）；**立刻激活**（有 `aiProfile`）。
+6. **复活无条件**；格子上有人就找**最近的**能站的格子。
+7. **新字段两条都是通用的可选字段**：`uncontrolled?`（不受玩家控制）、`canHitAllies?`（友伤）——以后别的收容物也能用。
+8. **不防连锁**：粉末雨里死掉的雕像也会再炸一圈（「可怕的后果之一」）。
+
+### 9.2 实现上已查清楚的点（照这些写，不用再猜）
+
+- **回合结算顺序**（`rules.ts` 的 `doEndTurn` 尾部）：**`Expansion.hooks.onTurnStart` 扩展钩子** →（`if (marksOf(s).length > 0)`）`tickMarks(s, nextPlayer, markApi(s))` → `sweepDead(s)`。
+  - 所以扩展钩子拿到的 `c.player` 是**接手的下一方** `nextPlayer`。
+  - 「每回合末打一次」= **就在 `Expansion.hooks.onTurnStart` 里做**（它在切到下一方时触发——等价于上一方回合的末尾结算）；留痕 `statue-dust` 只当可见标记（`hidden: false`、`charges: 3`）。
+- **「只在自己方回合算」**：`onTurnStart` 里 `if (c.player !== mark.owner) continue;`（别的方回合跳过这条标记、不动它的计数）。
+- **留痕 `hidden` 默认是 true（对敌隐藏）**——粉末雨要**双方可见**就写 `hidden: false`。
+- **`MarkApi`（`marks.ts`）只有 `utype / log / hurt / hurtPhysical / putStatus`——没有 `sweepDead`、也没有 `spawn`**。已确认：
+  · `hurtPhysical(unit, amount, text?, opts?)` 返回**实际扣掉的血**（可能为 0）；
+  · 清场不用自己操心——`doEndTurn` 在 `tickMarks` 之后紧跟 `sweepDead(s)`；
+  · 要**立刻**读「谁死了」（用来产新雕像）就在 `onTurnStart` 里自己比对「打前/打后」的快照；
+  · `spawn` 不在 `MarkApi`：`spawn` 在 `AbilityApi`（`c.api`）里。**留痕的 `onTurnStart` 拿不到 `AbilityApi`**（只有 `MarkApi`）。→ **已定：回合结算全部写在 `Expansion.hooks.onTurnStart`**（它每方回合开始都调一次、带 `api: AbilityApi`——有 `spawn` / `hurtPhysical` / `pushLog`，能看 `c.player` 判「自己方回合才计」）；留痕只当可见标记（给界面画粉末、给 `s.marks` 查范围，计数放 `data`）。
+- **`api.hurtPhysical(s, target, 150, { source: undefined, logText })`**：走护甲，返回实际扣血；**不分敌我**就是直接遍历 `s.units`（轨道引导就是这么干的：`armor-expansion.ts` 的 `ARMOR_LANCE`，`hurt(t, 156)` 对范围内每一个单位）。
+- **`api.spawn(s, owner, type, x, y, board)`**：`makeUnit` + `u.summoned = true`。**复活/产新雕像用这个**（不是 `spawnNear`，要原位/最近空格时自己找 `canStandAt`）。
+- **`uncontrolled` 的拦截点**：`applyAction` 里对 `MOVE / ATTACK / SIEGE / BUILD / UNIT_ACTION` 检查单位是否 `uncontrolled` → 拒（「不受控制」）；界面 `selectUnit` / 动作菜单那边加提示（不是必做，**规则层拒了就够**）。
+- **`canHitAllies` 的拦截点**：`attackableTargets` 的 `!sameTeam(s, unit.owner, u.owner)`、`doAttack` 的 `sameTeam(s, defender.owner, attacker.owner)`、`splashVictims` 的 `sameTeam(s, v.owner, attacker.owner)` 三处，对「攻击者（或溅射来源）带 `canHitAllies`」放行。
+- **别在扩展包里 `import rules.ts`**（循环依赖，`containment-packs.ts` 已经踩过一次）——用 `Expansion.hooks` 的 `api` 和 `marks.ts` 的 `addMark`（后者不反向依赖）。
+- **`canHitAllies` 的单位**（如雕像）的**单兵 AI** 目标表 `foes`（`unit-ai-turn.ts` 的 `sidesOf`）现在还只给「敌方」——若要它也能选自己人当目标，`statueTargets` 得自己从 `s.units` 里筛（P2/P5 做 AI 时一起改）。
+
+### 9.3 已知的坑
+
+- **防递归**：`onTurnStart` 里 `hurtPhysical` 打死一只雕像 → 它的 `onUnitKilled` 又铺一圈留痕（当场铺、下回合才结算，**不会当场死循环**）。但同一回合内如果有多条留痕挨着，每一条都会打一遍——这是设计（「连锁」）。
+- **`MarkApi` 没有 `spawn`**（已确认）：产新雕像、复活要用 `AbilityApi.spawn`——它只在 `Expansion.hooks.onTurnStart` 的 `api` 里。这就是为什么回合结算写在 `Expansion.hooks.onTurnStart`、留痕只做可见标记。
+- **多图**：留痕只在**地球**结算吗？`tickMarks` 是全局的、对 `s.marks` 里每条都跑（没有按图过滤）——雕像目前只在地球出现，先不管；如果以后上月球要补「按图」。
