@@ -110,6 +110,7 @@ import {
   recruitResCost,
   recruitSpawnCells,
   rebuildCost,
+  rebuiltCityHp,
   rebuildProblem,
   cityDefenseAfterUpgrade,
   cityIncomeOf,
@@ -2245,7 +2246,9 @@ function rebuildButton(s: GameState, unit: Unit, site?: City): string {
   const problem = rebuildProblem(s, unit, city);
   return `<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
     data-city="${escapeHtml(city.id)}"${problem ? ' disabled title="' + escapeHtml(problem) + '"' : ''}>
-    重建 · ${cost} 金</button>`;
+    重建 · ${cost} 金</button>${s.config.fortifiedRebuild
+      ? `<div class="hint">守城反攻 · 重建后耐久 ${rebuiltCityHp(s, city, unit.owner)}/${city.maxHp}</div>`
+      : ''}`;
 }
 
 function renderCity(input: PanelInput, myTurn: boolean): string {
@@ -2307,7 +2310,8 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       <div class="unit-title">中立废墟 ${cityName(city)}</div>
       <div class="unit-sub">${eraDef(city.era).name}</div>
     </div></div>
-    ${resident ? rebuildButton(s, resident, city) : '<div class="hint">陆军入驻后可重建。</div>'}`;
+    ${resident ? rebuildButton(s, resident, city) : `<div class="hint">陆军入驻后可重建。${s.config.fortifiedRebuild && !input.spectator && !input.replay
+      ? `我方重建后耐久 ${rebuiltCityHp(s, city, me)}/${city.maxHp}。` : ''}</div>`}`;
   }
 
   /*

@@ -6,8 +6,8 @@ import { DEFAULT_BUDGET, aiActionKey, aiStallGuard, aiStepCap, aiProgressFingerp
 import { buildMatchReport } from '../../src/core/report.ts';
 import assert from 'node:assert/strict';
 
-export function finishGame(s, actions) {
-  while (!s.winner && s.turn <= 200) {
+export function finishGame(s, actions, lastTurn = 200) {
+  while (!s.winner && s.turn <= lastTurn) {
     const budget = { ...DEFAULT_BUDGET }, rejected = new Set(), stall = aiStallGuard();
     const cap = aiStepCap(s);
     for (let n = 0; n < cap && !s.winner; n++) {

@@ -14,7 +14,7 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
-import { ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
+import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit, supportsFortifiedRebuild } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
 import { buildListOf } from '../core/build-list.ts';
@@ -404,6 +404,7 @@ export function openSetupPanel(
       commanderMode: initial.commanderMode === true,
       godMode: initial.godMode === true,
       draftMode: initial.draftMode === true,
+      ...(initial.fortifiedRebuild && supportsFortifiedRebuild(initial) ? { fortifiedRebuild: true } : {}),
       // 两档选卡时限：不传就是规则层那对默认值（禁用 25s / 选人 30s）
       draftBanMs: initial.draftBanMs,
       draftPickMs: initial.draftPickMs,
@@ -1120,6 +1121,8 @@ export function openSetupPanel(
        * 地图页（关卡自带地图）、关卡页（选中态）四处都要读它。
        */
       const levelOn = !!config.level;
+      const showRebuild = supportsFortifiedRebuild(config);
+      const fortified = showRebuild && !!config.fortifiedRebuild;
       /* 关卡局是照着打的一局：沙盒/观战/选卡这些"玩另一局"的模式一律锁掉 */
       const roleLock = levelOn;
       const relChips = (id: string): string => {
@@ -1412,9 +1415,19 @@ export function openSetupPanel(
             ${compact ? '' : sizeField}
 
             <details class="start-advanced"${advancedOpen ? ' open' : ''}>
-              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
+              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${fortified ? ' · 守城反攻' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
               <div class="start-advanced-body">
             ${compact ? playerField + sizeField + firstField : ''}
+            ${showRebuild ? `<section class="field">
+              <div class="field-label">战役规则</div>
+              <div class="chip-row" role="group" aria-label="战役规则">
+                <button class="chip ${fortified ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!fortified}">经典</button>
+                <button class="chip ${fortified ? 'active' : ''}" data-rebuild-mode="fortified" aria-pressed="${fortified}">守城反攻</button>
+              </div>
+              <div class="field-hint">${fortified
+                ? `城破前的原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久，其他人接管仍为 ${Math.round(CITY.captureHpRatio * 100)}%。费用不变。`
+                : `重建恢复 ${Math.round(CITY.captureHpRatio * 100)}% 耐久。选择守城反攻可提高原主重建时的耐久。`}</div>
+            </section>` : ''}
             <section class="field">
               <div class="field-label">
                 你的角色
@@ -3306,6 +3319,14 @@ export function openSetupPanel(
         config.aiSeats = undefined;
         // 指挥官模式保留：双 AI 观战时两边都受"一回合一个兵"的限制，
         // 这正是用来量"这套限制下 AI 到底能打成什么样"的场景。
+        paint();
+        return;
+      }
+
+      const rebuildMode = target.closest<HTMLElement>('[data-rebuild-mode]')?.dataset.rebuildMode;
+      if (rebuildMode && supportsFortifiedRebuild(config)) {
+        if (rebuildMode === 'fortified') config.fortifiedRebuild = true;
+        else delete config.fortifiedRebuild;
         paint();
         return;
       }

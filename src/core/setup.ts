@@ -8,7 +8,7 @@ import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit 
  * 同一个 (config, seed) 永远得到完全一样的一局，回放和联机才有意义。
  */
 
-import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable } from './config.ts';
+import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable, supportsFortifiedRebuild } from './config.ts';
 import { placeCityUnit } from './city.ts';
 import {
   EXPANSIONS,
@@ -727,6 +727,7 @@ export function createMatch(
     config: {
       ...(config.extractZoneId ? { extractZoneId: config.extractZoneId } : {}),
       facilityRules: config.facilityRules ?? 'neutral',
+      ...(config.fortifiedRebuild && supportsFortifiedRebuild(config) ? { fortifiedRebuild: true } : {}),
       size: clampBoardSize(config.size),
       startEra,
       mapStyle: config.mapStyle ?? 'random',

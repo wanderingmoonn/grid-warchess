@@ -9535,6 +9535,48 @@ test('旧回放保持入驻时自动重建', () => {
   assert.ok(!intoCity, `没钱就不该往废墟里走，实际 ${JSON.stringify(b)}`);
 });
 
+test('守城反攻只提高本次破城原主的重建耐久，读档和回放一致', () => {
+  for (const enabled of [false, true]) for (const former of ['A','B'] as const) {
+    const s = fresh(enabled ? { fortifiedRebuild: true } : {}, 8899);
+    const city = citiesOf(s, 'A')[0]!;
+    city.formerOwner = former;
+    city.owner = null;
+    city.ruined = true;
+    city.hp = 0;
+    city.maxHp = 45;
+    const foot = findUnit(s, 'A', 'militia');
+    foot.x = city.x;
+    foot.y = city.y;
+    s.units = [foot];
+    s.current = 'A';
+    s.players.A.gold = 500;
+    refreshMemory(s);
+    const loaded = decodeGameState(encodeGameState(s))!;
+    assert.equal(loaded.config.fortifiedRebuild, enabled || undefined);
+    const action = { type: 'REBUILD' as const, unitId: foot.id, cityId: city.id };
+    const result = applyAction(loaded, action);
+    assert.ok(result.ok);
+    const expected = enabled && former === 'A' ? 23 : 14;
+    assert.equal(cityById(result.state, city.id)?.hp, expected);
+    assert.equal(cityById(result.state, city.id)?.formerOwner, undefined);
+    assert.equal(result.state.players.A.gold, 500 - rebuildCost(city));
+    const replay = buildReplay({ seed: s.seed, config: s.config, initial: s, actions: [action] });
+    assert.ok(replay.ok);
+    assert.equal(cityById(replay.session.finalState, city.id)?.hp, expected);
+  }
+});
+
+test('专用模式和旧设施规则不会继承标准战役重建开关', () => {
+  const options: Partial<MatchConfig>[] = [
+    { level: levelById('level:probe-flat')! }, { extractZoneId: 'E1' }, { godMode: true },
+    { noIncome: true }, { freeRebuild: true }, { facilityRules: 'legacy' },
+  ];
+  for (const extra of options) {
+    const s = createMatch({ ...BASE, fortifiedRebuild: true, ...extra }, 8899);
+    assert.equal(s.config.fortifiedRebuild, undefined);
+  }
+});
+
 test('各代 AI 用显式重建恢复最后一座城市，动作可回放', () => {
   for (const [brain, nextAction] of [['v1', aiNextAction], ['v3', aiNextActionV3], ['v4', aiNextActionV4]]) {
     const s = fresh({ size: 16 }, 8899);

@@ -1432,6 +1432,8 @@ export interface MatchConfig {
   extractZoneId?: string;
   /** 旧回放使用其录制时的设施规则。 */
   facilityRules?: 'legacy' | 'neutral';
+  /** 标准战役可选规则。城破前的所属方重建时获得更高的初始耐久。 */
+  fortifiedRebuild?: boolean;
   /** 按种子重建开局时使用的地图生成规则版本。 */
   mapGenerationVersion?: 1 | 2;
   /** 棋盘边长（正方形） */

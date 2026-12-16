@@ -80,6 +80,7 @@ import {
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
+  supportsFortifiedRebuild,
   CONFIG,
   WATER_TERRAINS,
   ERAS,
@@ -1554,14 +1555,21 @@ export function rebuildActionFor(s: GameState, city: City): Extract<Action, { ty
   return unit ? { type: 'REBUILD', unitId: unit.id, cityId: city.id } : null;
 }
 
+/** 重建按钮和结算共用此值。在清除 formerOwner 之前按本次破城归属计算。 */
+export function rebuiltCityHp(s: GameState, city: City, owner: PlayerId): number {
+  const fortified = s.config.fortifiedRebuild && city.formerOwner === owner &&
+    supportsFortifiedRebuild(s.config);
+  return Math.max(1, Math.ceil(city.maxHp * (fortified ? CITY.fortifiedRebuildHpRatio : CITY.captureHpRatio)));
+}
+
 function finishCityRebuild(s: GameState, unit: Unit, city: City): void {
   const price = rebuildCost(city, s.config.freeRebuild === true);
   const previous = city.formerOwner ?? city.owner;
+  city.hp = rebuiltCityHp(s, city, unit.owner);
   s.players[unit.owner].gold -= price;
   city.owner = unit.owner;
   city.ruined = false;
   delete city.formerOwner;
-  city.hp = Math.max(1, Math.ceil(city.maxHp * CITY.captureHpRatio));
   city.capturedTurn = s.turn;
   const prefix = neutralFacilities(s.config) ? '' : '入驻废墟，';
   pushLog(s, unit.owner, `${prefix}支付 ${price} 金重建，${cityName(city)} 归你`, true);

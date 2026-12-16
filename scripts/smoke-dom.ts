@@ -1336,6 +1336,28 @@ check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮�
   assert.equal(status.querySelector('[data-res-id="spirit-stone"] b')?.textContent, '35', '灵石余额应准确显示');
 });
 
+check('守城反攻在废墟面板按当前席位显示重建后的耐久', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, fortifiedRebuild: true, firstSide: 'A' }, 823);
+  const city = citiesOf(st, 'A')[0]!;
+  city.ruined = true;
+  city.owner = null;
+  city.hp = 0;
+  city.maxHp = 45;
+  st.fog = false;
+  st.players.A.gold = 500;
+  const foot = st.units.find(u => u.owner === 'A' && u.type === 'militia')!;
+  foot.x = city.x;
+  foot.y = city.y;
+  const el = doc.createElement('div');
+  for (const former of ['A','B'] as const) {
+    city.formerOwner = former;
+    renderPanel(el, { view: playerView(st, 'A'), me:'A', selectedUnit:null, selectedCityId:city.id,
+      selectedCampId:null, selectedTile:null });
+    assert.ok(el.querySelector('[data-act="rebuild-city"]'));
+    assert.ok(el.textContent?.includes(former === 'A' ? '23/45' : '14/45'));
+  }
+});
+
 check('城市详情：中立废墟提示重建', () => {
   /*
    * 2026-11-21 用户报：城被打成废墟之后还能点升级。规则层已加闸门
@@ -2820,6 +2842,15 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   assert.ok(doc.querySelectorAll('[data-era]').length >= 5, '应该能选起始时代');
   // 双人热座的时候选"AI 有多聪明"是没有意义的，这一行不该出现
   assert.equal(doc.querySelector('[data-ailevel]'), null, '热座模式不该有难度选项');
+});
+
+check('标准战役默认经典，守城反攻可切换并在设置摘要标明', () => {
+  assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
+  click('[data-rebuild-mode="fortified"]');
+  assert.equal(doc.querySelector('[data-rebuild-mode="fortified"]')?.getAttribute('aria-pressed'), 'true');
+  assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻/);
+  click('[data-rebuild-mode="classic"]');
+  assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /守城反攻/);
 });
 
 check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', () => {
@@ -5753,6 +5784,7 @@ check('开局面板多了"上帝模式"这一档', () => {
 click('[data-role="god"]');
 
 check('选了上帝模式，对手那栏就收起来了', () => {
+  assert.equal(doc.querySelector('[data-rebuild-mode]'), null, '沙盒不提供守城反攻');
   // 热座/人机/双 AI 三个选项在这里没有意义：两边都由玩家摆
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(body.includes('纯单人沙盒'), `应该说明这是纯单人，实际：${body.slice(0, 80)}`);
