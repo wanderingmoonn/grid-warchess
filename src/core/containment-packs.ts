@@ -21,7 +21,9 @@
  */
 
 import type { Action, GameState, Unit, UnitTypeDef } from './types.ts';
-import type { Expansion, UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
+import type { Expansion, TurnStartCtx, UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
+import type { MarkKindDef } from './marks.ts';
+import { marksOf } from './marks.ts';
 import type { AbilityDef } from './abilities.ts';
 import { registerStatus, type StatusDef } from './statuses.ts';
 import { boardIdOf } from './board.ts';
@@ -147,6 +149,92 @@ const STATUE_DEF: UnitTypeDef = {
   aiProfile: 'statue-stalk',
   abilities: [STATUE_GAZE, SUPER_SENSE],
 };
+
+/* ══════════════════════════════════════════════════════════════════
+ * 二、粉末雨（P3）：留痕只当「粉末」的可见标记；回合结算在 Expansion.hooks.onTurnStart
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 粉末雨留痕的 kind id（`state.marks` 里用） */
+export const STATUE_DUST_KIND = 'statue-dust';
+
+/** 粉末雨的半径（曼哈顿距离）：**距中心 3 格以内** */
+export const STATUE_DUST_RADIUS = 3;
+
+/** 粉末雨每回合伤害（走护甲，`api.hurtPhysical`） */
+export const STATUE_DUST_DAMAGE = 150;
+
+/** 粉末雨持续几个「自己方回合」 */
+export const STATUE_DUST_TURNS = 3;
+
+/**
+ * 粉末雨的留痕种类。
+ *
+ * 只当**可见标记**（`hidden: false` 双方可见）——给界面画粉末、给
+ * `CONTAINMENT.hooks.onTurnStart` 扫范围。**副作用（打 150、产雕像、复活）
+ * 全写在 `onTurnStart` 里**：留痕的 `MarkApi` 没有 `spawn`（只有 utype/log/hurt/
+ * hurtPhysical/putStatus），而 `Expansion.hooks.onTurnStart` 带完整的 `AbilityApi`。
+ */
+const STATUE_DUST_MARK: MarkKindDef = {
+  id: STATUE_DUST_KIND,
+  name: '雕像粉末',
+  summary: '雕像的粉末。这片区域里的单位每回合受 150 点伤害（不分敌我），3 个自己方回合后聚合复活。',
+  hidden: false,
+};
+
+/**
+ * 一片粉末雨（一条 `statue-dust` 留痕）是否罩得住 (x, y)：
+ * **曼哈顿距离 ≤ 3**（菱形，不含中心？——包含：中心格也算）。
+ * `data.radius` 不填就用 `STATUE_DUST_RADIUS`。
+ */
+function dustCovers(mark: { x: number; y: number; data?: Record<string, number> }, x: number, y: number): boolean {
+  const r = mark.data?.radius ?? STATUE_DUST_RADIUS;
+  return Math.abs(mark.x - x) + Math.abs(mark.y - y) <= r;
+}
+
+/**
+ * 粉末雨的回合结算（P3）：**每方回合开始**跑（`Expansion.hooks.onTurnStart`）。
+ *
+ * 口径（作者 2026-12-16/17 定）：
+ *   · **只在 `player === mark.owner` 时计**——别的方回合触发时跳过（不消耗、不打）；
+ *   · 对罩得住的**每个活着的单位**（不分敌我，遍历 `state.units`）各
+ *     `api.hurtPhysical(state, u, 150)`（**走护甲**、返回实扣血，可能 0）；
+ *   · 打之前记一份「谁活着、在哪」，打完之后比对谁死了（P5 用）；
+ *   · `data.ticks` 累计（这次是第几次自己方回合），到 `STATUE_DUST_TURNS` 时 P6 处理复活。
+ *
+ * 现在**只做 P3** 的伤害；P5/P6 往这里续。
+ */
+function settleStatueDust(c: TurnStartCtx): void {
+  const { state, player, api } = c;
+  const dusts = marksOf(state).filter((m) => m.kind === STATUE_DUST_KIND);
+  if (dusts.length === 0) return;
+  for (const mark of dusts) {
+    // 只在自己方回合计（别的方回合：跳过这条，不动它）
+    if (mark.owner !== player) continue;
+    // 打前快照：活着的单位（id → {x,y,owner,hp}）——打完比对谁死了（给 P5）
+    const before = new Map<string, Unit>();
+    for (const u of state.units) if (u.hp > 0) before.set(u.id, u);
+    // 罩得住的每个单位：不分敌我，各 150 物理伤（走护甲）
+    for (const u of [...state.units]) {
+      if (u.hp <= 0) continue;
+      if (!dustCovers(mark, u.x, u.y)) continue;
+      // 同一张图？留痕没有 board 字段（先按地球坐标）；以后做多图再补。这里先不管图。
+      api.hurtPhysical(state, u, STATUE_DUST_DAMAGE, {
+        logText: `${utypeName(state, u.type)} 被雕像粉末侵蚀，损失 ${STATUE_DUST_DAMAGE} 点生命`,
+      });
+    }
+    // 计数：这条粉末已经过了一次「自己方回合」
+    mark.data = { ...(mark.data ?? {}), ticks: (mark.data?.ticks ?? 0) + 1 };
+    // 清除 hp<=0 的尸体，让「谁死了」的判断成立（清场由 doEndTurn 随后统一做，
+    // 但 P5 要在这里读「死了谁」——比对 before 里、现在不在 state.units 或 hp<=0 的）
+    // 注意：hurtPhysical 是扣 hp 不删单位；doEndTurn 在 onTurnStart 之后才 sweepDead。
+    // 所以这里先不手动删，等 P5 的比对用 hp<=0 判。
+    void before;
+  }
+}
+
+function utypeName(s: GameState, type: string): string {
+  return s.unitTypes[type]?.name ?? type;
+}
 
 /* ── 能力：被注视就停住 ──────────────────────────────────────────── */
 
@@ -326,7 +414,14 @@ export const CONTAINMENT: Expansion = {
       if (unit.type !== STATUE) return move;
       return statueIsWatched(state, unit) ? 0 : move;
     },
+    /*
+     * 粉末雨回合结算（P3）：每方回合开始跑一次。
+     * 放在这里而不是留痕的 `onTurnStart`：`MarkApi` 没有 `spawn`，而这里带完整的
+     * `AbilityApi`（`hurtPhysical` / `spawn` / `pushLog`）。
+     */
+    onTurnStart: (c: TurnStartCtx) => settleStatueDust(c),
   },
+  marks: [STATUE_DUST_MARK],
   abilities: [STATUE_GAZE_ABILITY, SUPER_SENSE_ABILITY],
   units: [STATUE_DEF],
   unitAi: [STATUE_AI],

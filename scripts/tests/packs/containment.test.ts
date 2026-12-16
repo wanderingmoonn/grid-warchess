@@ -18,6 +18,7 @@ import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
+import { addMark, markKindOf } from '../../../src/core/marks.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
 
 /** 一片 16×16 的平地：城清光、单位清光（方便自己摆场景） */
@@ -219,6 +220,7 @@ export function run() {
   runFields();
   runP2();
   runTiming();
+  runP3();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -230,6 +232,60 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP3() {
+  test('P3 粉末雨：自己的回合开始 → 范围内单位不分敌我各吃 150（走护甲，像 80 血兵被秒）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    // 中心 (5,5) 放一条 B 的粉末雨（半径 3、ticks 0）
+    addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3, data: { radius: 3, ticks: 0 } });
+    // B 自己一个民兵（范围 2 内）、A 一个民兵（范围 2 内）、A 一个范围外（距离 7）
+    const bIn = place2(s, 'B', 'militia', 5, 3);
+    const aIn = place2(s, 'A', 'militia', 5, 7);
+    const aOut = place2(s, 'A', 'militia', 5, 12);
+    s.current = 'A'; // 从 A 结束 → 轮到 B（mark.owner）→ 结算
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok, true);
+    const st = r.state;
+    assert.equal(st.current, 'B', '轮到 B（粉末的主人）');
+    // 民兵 hp 28 / 甲 2：150-2 = 148 → 必死
+    assert.equal(st.units.find((u) => u.id === bIn.id), undefined, '范围里、自己方的民兵也被打死了（不分敌我）');
+    assert.equal(st.units.find((u) => u.id === aIn.id), undefined, '范围里、敌方的民兵也被打死了');
+    assert.ok(st.units.find((u) => u.id === aOut.id), '范围外的民兵没事');
+    assert.equal(st.marks[0].data?.ticks, 1, '这条粉末过了一次自己的回合');
+  });
+
+  test('P3 粉末雨：走护甲（雕像 100 甲 → 150 只掉 50）；只在主人回合触发、才计数', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3, data: { radius: 3, ticks: 0 } });
+    const guard = place2(s, 'A', 'statue', 5, 4); // 雕像：hp 100 甲 100 → 吃 150 掉 50，还剩 50
+    // ① B 回合结束 → 轮到 A（不是 mark.owner）→ 不该触发
+    s.current = 'B';
+    const r1 = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.state.current, 'A');
+    assert.equal(r1.state.units.find((u) => u.id === guard.id)?.hp, 100, '不是粉末主人的回合：不掉血');
+    assert.equal(r1.state.marks[0].data?.ticks, 0, '不是粉末主人的回合：不计数');
+    // ② A 回合结束 → 轮到 B（mark.owner）→ 结算：打 150 穿 100 甲 → 掉 50
+    const r2 = applyAction(r1.state, { type: 'END_TURN' });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.state.current, 'B');
+    const guarded = r2.state.units.find((u) => u.id === guard.id);
+    assert.ok(guarded, '雕像还活着（150-100=50，hp 100→50）');
+    assert.equal(guarded.hp, 50, '走护甲：只掉 50');
+    assert.equal(r2.state.marks[0].data?.ticks, 1, '主自己的回合开始 → 计数 +1');
+  });
+
+  test('P3 粉末雨的留痕种类已注册（statue-dust）', () => {
+    assert.ok(markKindOf('statue-dust'), 'statue-dust 应该注册成留痕种类');
+    assert.equal(markKindOf('statue-dust')?.hidden, false, '粉末雨双方都看得见');
+  });
+}
 
 export function runTiming() {
   test('canHitAllies 的副作用：友军也能把带 canHitAllies 的单位选为攻击目标', () => {
