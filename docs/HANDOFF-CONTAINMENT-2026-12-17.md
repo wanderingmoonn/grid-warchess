@@ -29,6 +29,7 @@ CI 本地全绿：`tsc` / `lint:boards` / `test:rules 1466` / `test:ai-optimizat
 - `elder.ts` `paintHorrorElder`（秃顶骷髅脸、黑眼窝、尸蜡黄、破布、露骨前臂、枯爪、佝偻）；
 - `lizard.ts` `paintImmortalLizard`（暗青绿鳞、骨白腹鳞、背棘、黄眼竖瞳、利齿、三爪、粗尾）；
 - 注册：`containment/index.ts` 的 `registerContainmentArt()`（board.ts 懒加载调用）；角度表沿用 era1 约定：原点=双脚中心、受光西北、投影先画、朝右。
+- ⚠️ **画笔坐标系坑（2026-12-17 实机：两兵种完全看不见）**：`paintAngledUnit` 交给扩展画笔的 `opts.x/opts.y` 是**屏幕绝对坐标**、`opts.scale` 是放大后的倍数；而 `elder.ts`/`lizard.ts` 是按「1 倍、原点=脚心」写的，内部 `ctx.scale(opts.facing, 1)` 把 facing 当缩放倍数用 → 画到画布左上角（画面外）。修法：`registerContainmentArt` 用 `wrapContainmentPainter` 先 `translate(x,y)+scale(scale)` 再传 `facing=±1`（只决定镜像）；画笔文件不动。新收容画笔照这个约定写即可。回归：`containment.test` 的「收容美术落点」3 项。
 - 着色（雕像 mono 灰 / 蜡像蜡色）：**像素后处理**——离屏画 → `getImageData` → 改像素 → 用 **mini canvas source-over 合成**回去（`ctx.filter` 在实机不生效；`putImageData` 会覆盖透明背景）；
 - 不灭孽蜥重生放大：`angled-board.ts` paintUnit 里 `scale = 1 + 0.10*log2(hpMul)`（hpMul 1/2/4/8 → 1/1.1/1.2/1.3）。
 - 出图：`node --experimental-strip-types scripts/preview-shot.ts <页面.html> <out.png> 1120 560`（本环境无浏览器工具时改用 preview-shot；预览页 `.tmp/containment-preview.html` 已删）。
