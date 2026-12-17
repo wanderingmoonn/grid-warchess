@@ -105,6 +105,12 @@ function alreadyDone(u: Unit, action: Action): boolean {
       return u.moved === true;
     case 'ATTACK':
     case 'SIEGE':
+      /*
+       * 有多次攻击的单位（burst > 1 / 孽蜥成长出的「攻击次数」）要看**剩余次数**，
+       * 不是 `acted`：引擎只在 `attacksLeft <= 0` 时才把 `acted` 置 true（finishStrike），
+       * 看 `acted` 会让它第 1 刀打完就"这兵做完了"——剩下 100 多次全废（作者 2026-12-17）。
+       */
+      return u.acted === true || (u.attacksLeft ?? 1) <= 0;
     case 'HERO_SKILL':
     case 'USE_DEVICE':
     case 'BUILD':
@@ -306,9 +312,21 @@ export function primeUnitClaims(s: GameState): void {
   }
   // 不受控单位（不在 playerView 里）：按自己的视野单独问
   for (const u of uncontrolledUnitsOf(s, me)) {
-    if (u.acted && u.moved) continue;
+    if (doneForTurn(u)) continue;
     claimUncontrolled(s, me, u);
   }
+}
+
+/**
+ * 这个单位这一回合的「做完了」：走也走过了，攻击次数也打光了。
+ * 不能只看 `acted`——有多次攻击的单位（孽蜥成长后 100+ 次）只在 `attacksLeft <= 0`
+ * 时才置 `acted`，还剩几十次就跳过的话一回合只打一刀（作者 2026-12-17）。
+ */
+function doneForTurn(u: Unit): boolean {
+  if (!u.moved) return false;
+  // `acted` 只有在攻击次数打光时才置位（finishStrike）；没置位就说明还有次数可打
+  if (!u.acted) return false;
+  return true;
 }
 
 export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): Action | null {
@@ -323,7 +341,7 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
 
   // 不受控单位不在 view 里 → 用它们自己的视野单独问一遍（2026-12-17）
   for (const u of uncontrolledUnitsOf(s, me)) {
-    if (u.acted && u.moved) continue;
+    if (doneForTurn(u)) continue;
     const claim = claimUncontrolled(s, me, u);
     if (!claim) continue;
     const real = s.units.find((x) => x.id === u.id) ?? u;
@@ -349,7 +367,7 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
      */
     const real = s.units.find((x) => x.id === u.id) ?? u;
     /* 本回合已经动完的兵不必再问：问了也白问，还多烧一次 handler */
-    if (u.acted && u.moved) continue;
+    if (doneForTurn(real)) continue;
 
     const claim = claimOf(s, view, real, sides);
     if (!claim) continue;

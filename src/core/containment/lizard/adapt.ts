@@ -125,14 +125,66 @@ export function onAttackedFromOutOfVision(u: Unit): void {
   setAdapt(u, a);
 }
 
-/** 第 7 条：单次攻击没杀死单位 → 下回合攻击次数 +1（这里只是“排到下回合”→ 简化成立即 attacksPlus+1）。 */
-export function onOwnAttackNoKill(u: Unit, targetHp: number): void {
+/**
+ * 第 7 条：单次攻击没杀死单位 → **下回合**攻击次数 +1（作者 2026-12-17 再次确认口径）。
+ *
+ * 扣在哪一回合、补在哪一回合：
+ *   · 这一刀的「回合标记」：已经出手过的单位 `attacksLeft` 一定被 `finishStrike` 填过
+ *     （第一次攻击时 `attacksLeft ??= attacksPerTurn` 然后 -1），而 `s.turn` 就是当前回合序号，
+ *     所以"这一刀发生在第几回合" = `s.turn`。
+ *   · 先记进 `custom['lizard:nextTurnAttacks']`（待下回合生效的数），
+ *     **下回合开始**（`flushNextTurnAttacks`，由 `onTurnStart` 调）再把待生效的转到 `attacksPlus`。
+ *     这样同一回合里连砍 N 刀只算 N 个"下回合 +1"，本回合次数不变——
+ *     以前是立即 `attacksPlus += 1`，连砍时次数当场翻倍、越砍越多（作者："成长速度太快"）。
+ */
+export const NEXT_TURN_ATTACKS_KEY = 'lizard:nextTurnAttacks';
+
+interface PendingAttacks { turn: number; n: number; }
+
+function pendingOf(u: Unit): PendingAttacks {
+  const r = (u.custom as Record<string, unknown> | undefined)?.[NEXT_TURN_ATTACKS_KEY] as PendingAttacks | undefined;
+  if (r && typeof r === 'object' && typeof r.turn === 'number' && typeof r.n === 'number') return { turn: r.turn, n: r.n };
+  return { turn: 0, n: 0 };
+}
+
+/**
+ * 第 7 条：单次攻击没杀死单位 → 记一笔「下回合攻击次数 +1」。本回合有效次数不变。
+ * `atTurn`：打这一刀时是第几回合（`state.turn`）——**待生效账记的是"哪一回合打的"**，
+ * 下回合（`turn > atTurn`）才转正。不传 = 0（旧调用方），下一回合（turn ≥ 1）就生效。
+ */
+export function onOwnAttackNoKill(u: Unit, targetHp: number, atTurn = 0): void {
   if (!isLizard(u)) return;
-  if (targetHp > 0) {
-    const a = adaptOf(u);
-    a.attacksPlus += 1;
-    setAdapt(u, a);
-  }
+  if (targetHp <= 0) return;
+  const p = pendingOf(u);
+  // 同一回合里连砍：累加；跨了回合还没清掉的旧账先归到"之前那回合"，避免被新回合吃掉
+  p.turn = p.n > 0 ? Math.min(p.turn, atTurn) : atTurn;
+  p.n += 1;
+  u.custom = { ...(u.custom ?? {}), [NEXT_TURN_ATTACKS_KEY]: p };
+}
+
+/**
+ * 回合开始：把这个单位身上「待下回合生效」的攻击次数转到 `attacksPlus`。
+ * 返回真正加上去的次数（给测试/日志用）；没到新回合就原样不动。
+ *
+ * `atTurn` 是当前回合序号（`state.turn`）。待生效的 `turn` 存的是**记下这一笔时的回合**：
+ * 只要 `atTurn > pending.turn` 就说明已经跨过一回合，该生效了。
+ */
+export function flushNextTurnAttacks(u: Unit, atTurn: number): number {
+  if (!isLizard(u)) return 0;
+  const p = pendingOf(u);
+  // 回合号 0 是"不知道哪一回合"（旧调用方）：只要已经进入正式回合（atTurn ≥ 1）就该生效
+  const from = p.turn <= 0 ? 0 : p.turn;
+  if (p.n <= 0 || atTurn <= from) return 0;
+  const a = adaptOf(u);
+  a.attacksPlus += p.n;
+  const rest: PendingAttacks = { turn: atTurn, n: 0 };
+  u.custom = { ...(u.custom ?? {}), [ADAPT_KEY]: a, [NEXT_TURN_ATTACKS_KEY]: rest };
+  return p.n;
+}
+
+/** 这个单位下回合开始时还会多出来几次攻击（面板/测试用）。 */
+export function pendingAttacksOf(u: Unit): number {
+  return isLizard(u) ? pendingOf(u).n : 0;
 }
 
 /** 第 8 条：射程内可攻击单位数 ≥ ceil(射程面积/4) → 溅射半径 +1。 */

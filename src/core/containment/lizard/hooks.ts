@@ -14,6 +14,7 @@ import { addDmgTaken } from './ai.ts';
 import { splashThresholdOf } from './adapt.ts';
 import {
   adaptOf,
+  flushNextTurnAttacks,
   onDamagedLoseOverArmor,
   onDamagedBySourceType,
   resistMulAgainst,
@@ -72,6 +73,12 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
   onTurnStart: ({ state, player }) => {
     for (const u of state.units) {
       if (u.type !== LIZARD || u.hp <= 0 || u.owner !== player) continue;
+      /*
+       * 第 7 条「没杀死 → 下回合攻击次数 +1」（2026-12-17 作者再次确认）：上一回合记的
+       * 待生效次数在这一刻转到 `attacksPlus`。放在这里而不是出刀当时直接加：
+       * 立即加会让本回合连砍时次数当场翻倍、越砍越多（成长速度失控）。
+       */
+      flushNextTurnAttacks(u, state.turn);
       const range = rangeNow(state, u);
       const myBoard = u.board ?? 'earth';
       const inRange = state.units.filter(

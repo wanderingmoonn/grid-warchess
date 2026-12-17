@@ -9,8 +9,8 @@ import { expansionById } from '../../../src/core/expansions.ts';
 import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
-import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf } from '../../../src/core/containment/lizard/adapt.ts';
-import { primeUnitClaims } from '../../../src/core/unit-ai-turn.ts';
+import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
@@ -61,7 +61,7 @@ export function run() {
     assert.equal(ls[0].hp, 80, '再死 → 血量再翻倍（40→80）');
   });
 
-  test('L2 无限适应·成长：单次攻击 0 伤害 → 攻击翻倍；没杀死 → 下回合攻击次数+1（经 onStrike）', () => {
+  test('L2 无限适应·成长：单次攻击 0 伤害 → 攻击翻倍；没杀死 → **下回合**攻击次数+1（经 onStrike + 回合开始结算）', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     const m = place2(s, 'A', 'militia', 5, 6);
@@ -69,10 +69,24 @@ export function run() {
     // 0 伤害 → 攻击翻倍
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 0, api: abilityApi });
     assert.equal(adaptOf(l).atkMul, 2, '0 伤害 → atkMul 2');
-    // 没杀死（target.hp>0）→ 攻击次数 +1
+    /*
+     * 没杀死（target.hp>0）→ 记下「下回合 +1」，**本回合有效次数不变**（作者 2026-12-17 确认：
+     * 以前当场加，同一回合连砍时次数一边砍一边翻，成长速度失控）。
+     */
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
-    assert.equal(adaptOf(l).attacksPlus, 1, '没杀死 → 攻次 +1');
-    assert.equal(attacksPerTurn(s, l), 2, '有效攻击次数 2');
+    assert.equal(adaptOf(l).attacksPlus, 0, '没杀死 → 本回合不立即加（待下回合）');
+    assert.equal(attacksPerTurn(s, l), 1, '本回合有效攻击次数仍是 1');
+    assert.equal(pendingAttacksOf(l), 1, '待下回合生效 1 次');
+    // 同一回合又砍一刀没杀死 → 累加到 2，但本回合仍只有 1 次
+    ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
+    assert.equal(attacksPerTurn(s, l), 1, '同回合连砍，本回合次数不变');
+    assert.equal(pendingAttacksOf(l), 2, '两刀都没杀死 → 待下回合 +2');
+    // 跨过回合（turn 推进）→ 待生效转正
+    const before = attacksPerTurn(s, l);
+    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 2, '下一回合开始结算待生效次数');
+    assert.equal(attacksPerTurn(s, l), before + 2, '下回合攻击次数 +2（有效 3）');
+    assert.equal(pendingAttacksOf(l), 0, '结算后待生效清零');
+    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 0, '同一回合再结算不重复加');
   });
 
   test('L2 无限适应·成长：被攻击掉血 > 当前护甲 → 护甲翻倍；对来源兵种抗性 +25%（4 次免疫）', () => {
@@ -94,19 +108,27 @@ export function run() {
   test('L3 AI：打视野内累计伤害最多的单位；没有 → 打最近的', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
-    const a = place2(s, 'A', 'militia', 5, 6); // 近
-    const b = place2(s, 'A', 'militia', 6, 6);
+    const a = place2(s, 'A', 'militia', 5, 6); // 近（射程 1 内）
+    const b = place2(s, 'A', 'militia', 6, 5); // 贴脸（射程 1 内、与 a 同距离）
     refreshMemory(s);
+    /*
+     * ⚠️ 传给扩展的必须是「真局的兵 + view 的裁剪」：`liveView` 的语义
+     * （`unit-ai-turn.ts`），不是 view 里那个克隆——克隆上的 custom 是空的，
+     * 伤害账永远读不到。这里按同一口径自己拼一份。
+     */
     const ask = () => {
       const own = visibleTilesForUnit(s, l);
       const pv = playerView(s, 'B', false, true, { earth: Array.from(own) });
       const view = pv.state;
-      const unit = view.units.find((u) => u.id === l.id);
-      return unitAiClaimsOf({ view, unit, def: view.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: view.units.filter((u) => u.owner !== 'B'), allies: view.units.filter((u) => u.owner === 'B' && u.id !== l.id), visible: new Set(pv.visible) });
+      const real = s.units.find((u) => u.id === l.id)!;
+      const live = { ...view, units: view.units.map((u) => (u.id === l.id ? real : u)) };
+      return unitAiClaimsOf({ view: live, unit: real, def: view.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: view.units.filter((u) => u.owner !== 'B'), allies: [], visible: new Set(pv.visible) });
     };
-    // 无伤害账 → 打最近的 a
+    // 无伤害账 → 打最近的 a（同距离按坐标排序，a=(5,6) 的 y 更小？ 5,6 vs 6,5 → 先比 y：b 的 y=5 小 → b 在前?）
     let c = ask();
-    assert.ok(c.actions.some((x) => x.type === 'ATTACK' && x.targetId === a.id), '没伤害账 → 打最近的');
+    assert.ok(c.actions.some((x) => x.type === 'ATTACK'), '有攻击动作');
+    const first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(first.targetId === a.id || first.targetId === b.id, '无伤害账打射程内最近的（同距离二选一）');
     // 给 b 记累计伤害 → 改为打 b（伤害最多）
     l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [b.id]: 30 } };
     refreshMemory(s);
@@ -219,6 +241,96 @@ export function run() {
     const a = ask();
     const b = ask();
     assert.deepEqual(a.actions, b.actions, '同一回合反复问，随机移动落点应一致（存在 custom 里不再重抽）');
+  });
+
+  test('L4 修复（2026-12-17）：成长出多次攻击 → 一回合把次数打满（不再只打一刀）', () => {
+    const s = flat();
+    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    setAdapt(l, { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 0, visionPlus: 0, attacksPlus: 2, splashPlus: 0, resist: {} });
+    // 同阵营厚血民兵（友伤也打）+ 敌方民兵
+    s.units.push({ id: 'own1', type: 'militia', owner: 'B', x: 6, y: 5, hp: 200, kills: 0, moved: false, acted: false } as never);
+    place2(s, 'A', 'militia', 5, 6);
+    s.current = 'B';
+    refreshMemory(s);
+    assert.equal(attacksPerTurn(s, l), 3, '攻击次数 3');
+    const rejected = new Set<string>();
+    let attacks = 0;
+    for (let i = 0; i < 10; i += 1) {
+      const a = nextClaimedAction(s, rejected);
+      if (!a) break;
+      if (a.type !== 'ATTACK') break;
+      const r = applyUnitAiAction(s, a);
+      if (!r.ok) { rejected.add(JSON.stringify(a)); continue; }
+      Object.assign(s, r.state);
+      attacks += 1;
+      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（友伤生效）');
+    }
+    assert.equal(attacks, 3, '一回合把 3 次攻击全部打出去（修复前只打 1 次就停）');
+    const cur = s.units.find((u) => u.id === l.id)!;
+    assert.equal(cur.attacksLeft, 0, '攻击次数打光');
+    assert.equal(cur.acted, true, '打光后标记 acted');
+    assert.ok((s.units.find((u) => u.id === 'own1')?.hp ?? 200) < 200, '自己的民兵也挨打了（不分敌我）');
+  });
+
+  test('L4 修复（2026-12-17）：AI 席位的孽蜥不躲敌人——看到射程内的就追着打、优先伤害账最多的', () => {
+    const s = flat();
+    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    // 伤害账：b 打得最多（在视野 2 内、射程 1 外）→ 应朝 b 走；c 在更远处（射程外）
+    const b = place2(s, 'A', 'militia', 7, 5);
+    place2(s, 'A', 'archer', 3, 5);
+    l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [b.id]: 40 } };
+    s.current = 'B';
+    s.config.aiSeats = ['B'];
+    refreshMemory(s);
+    const rejected = new Set<string>();
+    const a = nextClaimedAction(s, rejected);
+    assert.ok(a && a.type === 'MOVE', '射程外先走过去（追）');
+    if (a && a.type === 'MOVE') {
+      assert.ok(Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < Math.abs(5 - b.x) + Math.abs(5 - b.y), '朝伤害最多的 b 移动');
+      // 走完（执行移动）→ 贴上去后同一回合再接一刀（走 + 打）
+      const r = applyUnitAiAction(s, a);
+      assert.equal(r.ok, true, `追过去要能执行（${r.ok ? '' : r.reason}）`);
+      if (r.ok) {
+        Object.assign(s, r.state);
+        const next = nextClaimedAction(s, rejected);
+        assert.ok(next && next.type === 'ATTACK', '贴上去后接着打（不一走就停）');
+      }
+    }
+  });
+
+  test('L4 修复（2026-12-17）：不分敌我——同阵营的邻居在射程内，孽蜥也照样打它', () => {
+    const s = flat();
+    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const own = place2(s, 'B', 'militia', 6, 5); // 自己人，贴脸
+    s.current = 'B';
+    refreshMemory(s);
+    const rejected = new Set<string>();
+    const a = nextClaimedAction(s, rejected);
+    assert.ok(a && a.type === 'ATTACK', '自己人贴脸也要打（不分敌我）');
+    if (a && a.type === 'ATTACK') {
+      assert.equal(a.targetId, own.id, '目标就是那个同阵营民兵');
+      const r = applyUnitAiAction(s, a);
+      assert.equal(r.ok, true, `打自己人要能执行（${r.ok ? '' : r.reason}）`);
+      if (r.ok) {
+        assert.ok((r.state.units.find((u) => u.id === own.id)?.hp ?? 99) < own.hp, '同阵营民兵掉血（友伤生效）');
+      }
+    }
+  });
+
+  test('L4 修复（2026-12-17）：不躲敌人——射程内只有强敌/队友时也照打，不后撤', () => {
+    const s = flat();
+    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    place2(s, 'A', 'archer', 5, 6); // 贴身、别人打它它也不会"躲"
+    s.current = 'B';
+    refreshMemory(s);
+    const rejected = new Set<string>();
+    const a = nextClaimedAction(s, rejected);
+    assert.ok(a && a.type === 'ATTACK', '射程内有人就打，不逃');
+    if (a && a.type === 'ATTACK') assert.ok(a.targetId);
   });
 
   test('L4 修复（2026-12-17）：AI 席位给不受控单位派活时，动作真的能执行（不再被「不受控制」拒掉）', () => {

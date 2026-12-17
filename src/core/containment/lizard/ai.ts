@@ -10,11 +10,16 @@
  *      ⚠️ **一次随机移动的落点定下来就不再换**（存 `custom['lizard:roam']`），直到看见人或
  *      走完为止。以前每手重算，结果它在几格之间来回横跳——"移动很迷惑"，作者 23:35 报。
  *   4. 不分敌我（有友伤，视野里的自己人也打）；不透视视野外（看不到就不知道人在哪）。
+ *   5. **一回合要把攻击次数打满**（作者 2026-12-17：截图上「还剩 108/109 次」却打不出来）。
+ *      引擎的 `acted` 只在 `attacksLeft <= 0` 时才为 true（见 rules.ts 的 finishStrike），
+ *      所以只要 `attacksLeft` 还有剩，这里就继续给下一个目标/补刀；以前每手只提一条
+ *      ATTACK，接管层做完第一条就认为"这个兵做完了"——剩 108 次全作废。
+ *   6. 不躲：看到符合条件的就来追、来打（不分敌我），不因为对方强/有队友在就绕开。
  */
 import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf } from '../../board.ts';
-import { adaptOf } from './adapt.ts';
+import { adaptOf, flushNextTurnAttacks } from './adapt.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
   Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -31,10 +36,15 @@ export function addDmgTaken(u: Unit, attackerId: string, n: number): void {
   u.custom = { ...(u.custom ?? {}), [DMG_TAKEN_KEY]: { ...cur, [attackerId]: (cur[attackerId] ?? 0) + n } };
 }
 
-/** 视野内可攻击的目标：非自己、活着、同图、距自己 ≤ 视野（不分敌我，不含建筑）。 */
+/**
+ * 视野内可攻击的目标：非自己、活着、同图、距自己 ≤ 视野（**不分敌我**，不含建筑）。
+ * 视野 = 实际视野（`base + adapt.visionPlus`，成长后会变大）；「不分敌我」——
+ * 自己人照样能打（`canHitAllies`），这是设计口径（作者 2026-12-17 再次确认：
+ * 不躲敌人、不挑阵营，看到符合条件的就追着打）。
+ */
 function targetsInVision(c: UnitAiCtx): Unit[] {
   const s = c.state;
-  const range = c.def.vision ?? 0;
+  const range = (c.def.vision ?? 0) + adaptOf(c.unit).visionPlus;
   const myBoard = boardIdOf(c.unit);
   return s.units.filter(
     (f) =>
@@ -50,7 +60,7 @@ function targetsInVision(c: UnitAiCtx): Unit[] {
 /** 视野内、有主的城市（不比阵营：孽蜥友伤，自己人的城也砸）——左上角距离 ≤ 视野。 */
 function citiesInVision(c: UnitAiCtx): Array<{ city: { id: string; x: number; y: number; size: number }; dist: number }> {
   const s = c.state;
-  const range = c.def.vision ?? 0;
+  const range = (c.def.vision ?? 0) + adaptOf(c.unit).visionPlus;
   const myBoard = boardIdOf(c.unit);
   const out: Array<{ city: { id: string; x: number; y: number; size: number }; dist: number }> = [];
   for (const city of s.cities) {
@@ -123,14 +133,78 @@ function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
   return [...seen.values()];
 }
 
+/**
+ * 这回合**还剩几次攻击**（和引擎同口径：没开打时就是本回合上限）。
+ * 为什么需要：AI 每手只返回一条 ATTACK，而接管层 `alreadyDone` 只在 `acted=true`
+ * 时才算"这兵做完了"。`acted` 由 `finishStrike` 在 `attacksLeft <= 0` 时才置位——
+ * 所以有连续攻击次数的单位（孽蜥成长后 100+ 次）会剩一大堆次数却不再出手。
+ */
+function attacksRemaining(c: UnitAiCtx): number {
+  if (c.unit.acted) return 0;
+  return Math.max(0, c.unit.attacksLeft ?? c.api.attacksPerTurn(c.state, c.unit));
+}
+
+/**
+ * 「下回合攻击次数 +1」的回合边界：上回合记的待生效次数，到这一回合开始才转进
+ * `attacksPlus`（作者 2026-12-17 再次确认口径：「有一次没打死 → 下回合次数+1」，
+ * 不是当场加）。`onTurnStart` 只对 `u.owner === player` 的兵生效，但孽蜥是**不受控**单位、
+ * 可能不在"当前行动方"那一席（比如它属于 B、这回合轮到 A）；所以这里按回合序号兜底：
+ * 只要 `state.turn > 记下时的回合`，就把它转过去（幂等：转完把待生效清零）。
+ */
+function settlePendingAttacks(c: UnitAiCtx): void {
+  if (c.unit.type !== 'immortal-lizard') return;
+  const pending = (c.unit.custom as Record<string, unknown> | undefined)?.['lizard:nextTurnAttacks'] as
+    { turn?: number; n?: number } | undefined;
+  if (!pending || !pending.n || typeof pending.turn !== 'number') return;
+  if (c.state.turn <= pending.turn) return;
+  /*
+   * ⚠️ 必须在**回合开始之前**、由 `onTurnStart` 的 `flushNextTurnAttacks` 转正；
+   * 这里只是"没赶上 onTurnStart"的兜底（比如孽蜥不在当前行动方、或者旧存档）。
+   * 兜底时用 `flushNextTurnAttacks` 同一份逻辑，别自己再加一遍——否则会和
+   * onTurnStart 抢着加（2026-12-17 实测多加了 1）。
+   */
+  flushNextTurnAttacks(c.unit, c.state.turn);
+}
+
 export const LIZARD_AI: UnitAiProfile = {
   id: 'lizard-stalk',
   handler: (c: UnitAiCtx): UnitAiResult => {
+    settlePendingAttacks(c);
     const me = c.unit;
     const range = (c.def.range ?? 1) + adaptOf(me).rangePlus;
     const targets = targetsInVision(c);
+    const left = attacksRemaining(c);
 
-    /** 朝某个目标走一步（够不着）/ 贴脸就打 */
+    /**
+     * 一回合内连续攻击（2026-12-17 作者）：`attacksLeft` 还有剩就不停——每次只提一条
+     * ATTACK（引擎每手执行一条），接管层做完一条还会再问，问到 `left <= 0` 或目标没了为止。
+     * 顺序：① 射程内能**这一刀杀死**的（补刀，不浪费次数）；② 射程内别的（不分敌我）；
+     * ③ 射程内没有 → 朝目标走一步（过去后顺手打）。
+     * 「伤害最多」只影响"打谁"的排序（在同类里优先），不影响"打不打"。
+     */
+    const pickTarget = (): Unit | null => {
+      if (targets.length === 0) return null;
+      const dmg = dmgTakenOf(me);
+      const inRange = targets.filter((t) => dist(t, me) <= range);
+      const rank = (a: Unit, b: Unit): number => {
+        // 伤害账多者优先 → 近者优先 → 坐标稳定排序
+        const da = dmg[a.id] ?? 0;
+        const db = dmg[b.id] ?? 0;
+        return db - da || dist(a, me) - dist(b, me) || a.y - b.y || a.x - b.x;
+      };
+      /*
+       * ⚠️ 不搞「补刀」小聪明：实测（2026-12-17）如果先挑"一刀能杀死的"，
+       * 一个蹭了伤害的回血民兵会抢在"伤害最多"的元凶前面——作者的口径是
+       * 「向对自己造成伤害最多的目标移动然后攻击」，补刀会把这条顺序打乱（测试也红）。
+       * 所以排序只有一条：伤害账多者优先 → 近者优先 → 坐标稳定排序。
+       * 一回合内次数多，就按这个顺序把能打的次数全打满（打死了自动换下一个）。
+       */
+      if (inRange.length > 0) return [...inRange].sort(rank)[0]!;
+      // 射程外：按伤害账 / 距离挑一个追
+      return [...targets].sort(rank)[0]!;
+    };
+
+    /** 朝某个目标走一步（够不着）；走到后本手顺手补一刀 */
     const approach = (target: Unit, label: string): UnitAiResult => {
       const d = dist(target, me);
       if (d <= range) {
@@ -143,7 +217,7 @@ export const LIZARD_AI: UnitAiProfile = {
           .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
         if (best.d < d) {
           const acts: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action];
-          if (best.d <= range) acts.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
+          if (best.d <= range && left > 0) acts.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
           return { claim: { actions: acts, reason: `${label}：朝 ${target.type} 走` } };
         }
       }
@@ -151,19 +225,11 @@ export const LIZARD_AI: UnitAiProfile = {
     };
 
     if (targets.length > 0) {
-      // ① 视野内对自己累计造成伤害最多的
-      const dmg = dmgTakenOf(me);
-      const withDmg = targets.filter((t) => (dmg[t.id] ?? 0) > 0);
-      let target: Unit;
-      if (withDmg.length > 0) {
-        target = [...withDmg].sort((a, b) => (dmg[b.id] ?? 0) - (dmg[a.id] ?? 0) || dist(a, me) - dist(b, me) || a.y - b.y || a.x - b.x)[0]!;
-      } else {
-        // ② 没有 → 最近的
-        target = [...targets].sort((a, b) => dist(a, me) - dist(b, me) || a.y - b.y || a.x - b.x)[0]!;
-      }
+      const target = pickTarget()!;
       const d = dist(target, me);
       if (d <= range) {
-        return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `不灭孽蜥：打 ${target.type}${withDmg.length ? '（伤害最多）' : '（最近）'}` } };
+        const why = (dmgTakenOf(me)[target.id] ?? 0) > 0 ? '伤害最多' : '最近';
+        return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `不灭孽蜥：打 ${target.type}（${why}）` } };
       }
       return approach(target, '不灭孽蜥');
     }
@@ -184,7 +250,7 @@ export const LIZARD_AI: UnitAiProfile = {
             claim: {
               actions: [
                 { type: 'MOVE', unitId: me.id, x: sp.x, y: sp.y } as Action,
-                { type: 'SIEGE', unitId: me.id, cityId: city.id } as Action,
+                ...(left > 0 ? [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action] : []),
               ],
               reason: '不灭孽蜥：走过去砸城',
             },

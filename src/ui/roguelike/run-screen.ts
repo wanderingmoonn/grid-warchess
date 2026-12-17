@@ -181,12 +181,13 @@ export function openBase(base: BaseControls): (() => void) | void {
   if (embedded) {
     // 嵌进主界面右栏：整个营地当一页（`.start-col` 的内容区），不要遮罩/弹窗外壳
     mask.classList.add('rogue-embed');
-    // 嵌入时面板顶栏已经写着「远征搜掠」，这里不再重复一个大标题——只留页签
+    /*
+     * 嵌入时面板顶栏已经写着「远征搜掠」，这里不再重复标题；顶部那行「玩法引导 / 返回」
+     * 按作者 2026-12-17 的要求整个去掉——「玩法引导」挪到左下角（底栏左侧），
+     * 「返回」变成右下角固定按钮「取消」（统一由底栏给），顶栏只留页签那一行。
+     */
     mask.innerHTML = `<div class="rogue-embed-inner" role="region" aria-label="远征营地">
-      <div class="modal-head"><div class="rb-row"><div class="mg-actions" style="margin-left:auto">
-        <button class="btn btn-sm" data-act="open-guide">玩法引导</button>
-        ${button('close', '返回')}</div></div>
-        <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
+      <div class="modal-head"><nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
           `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
       <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
   } else {
@@ -397,9 +398,22 @@ export function openBase(base: BaseControls): (() => void) | void {
         '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
       <p>空格留给战利品，同类装备只取最优。第 ${MIN_EVAC_TURN} 回合起，回到己方城内撤离。</p>`
       : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'packs' ? packsTab() : tab === 'codex' ? codex() : archive());
-    foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? (hasLockedUnit ? '请选择可用出勤人员，或先重新启用对应扩展' : '请选择出勤人员') : '请为封条腾出一格') : ''}
-      <button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤 · ${zone.name}</button>` :
-      button('deploy', '返回出勤编队');
+    /*
+     * 底栏（2026-12-17 作者）：嵌入主界面右栏时，和「关卡 / 战役」的底部一致——
+     * 左下角「玩法引导」，右下角钉死两个按钮「取消」「出发出勤」。其余页签
+     * （仓库/委托/…）也照旧给右下角「取消」+ 一个"返回出勤编队"，可随时回编队页。
+     * 弹窗模式（不在主界面里）保持老样：底部只有出发出勤 / 返回出勤编队。
+     */
+    const guideBtn = embedded ? `<button class="btn btn-sm rb-guide-btn" data-act="open-guide">玩法引导</button>` : '';
+    const cancelBtn = embedded ? `<button class="btn" data-act="cancel-expedition">取消</button>` : '';
+    const hint = tab === 'deploy' && blocked ? `<span class="rb-foot-hint">${!count ? (hasLockedUnit ? '请选择可用出勤人员，或先重新启用对应扩展' : '请选择出勤人员') : '请为封条腾出一格'}</span>` : '';
+    if (embedded) {
+      foot.innerHTML = `${guideBtn}<span class="rb-foot-spacer"></span>${hint}${cancelBtn}<button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤${tab === 'deploy' ? ` · ${zone.name}` : ''}</button>`;
+    } else {
+      foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? (hasLockedUnit ? '请选择可用出勤人员，或先重新启用对应扩展' : '请选择出勤人员') : '请为封条腾出一格') : ''}
+        <button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤 · ${zone.name}</button>` :
+        button('deploy', '返回出勤编队');
+    }
     foot.prepend(hardResetButton(base.onHardReset));
     if (tab === 'archive') body.querySelector('[data-act="restore"]')!.after(hardResetButton(base.onHardReset, true));
     body.scrollTop = scroll;
@@ -425,6 +439,7 @@ export function openBase(base: BaseControls): (() => void) | void {
     if (!b || b.disabled) return;
     if (act === 'open-guide') { openModeGuide('expedition'); return; }
     if (act === 'dismiss-guide') { dismissGuide('expedition-base'); draw(); return; }
+    if (act === 'cancel-expedition') { mask.remove(); base.onClose(); return; }
     message('');
     const { rogueTab, zoneId, id = '' } = b.dataset;
     const index = Number(b.dataset.index);
