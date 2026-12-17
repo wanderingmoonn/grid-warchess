@@ -9,7 +9,9 @@
  * 「凝视」「粉末雨」同一个做法（引擎按 id 认）。
  */
 import type { AbilityDef } from '../../abilities.ts';
+import { STRIKE_STAGE } from '../../ability-hooks.ts';
 import { WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR } from './data.ts';
+import { meltArmorOnStrike } from './waxing.ts';
 
 /** 增殖蜡像的能力定义 */
 export const WAX_ABILITIES: AbilityDef[] = [
@@ -30,5 +32,13 @@ export const WAX_ABILITIES: AbilityDef[] = [
     name: '熔甲',
     summary: '被攻击到的单位不论是否破防都获得 1 层「蜡化」：护甲减半，持续 3 回合；再次命中叠层并重置时长（多层叠乘：护甲 × 0.5^n）。',
     group: 'attack',
+    hooks: {
+      onStrike: [
+        {
+          stage: STRIKE_STAGE.afterDamage,
+          apply: (c) => meltArmorOnStrike(c),
+        },
+      ],
+    },
   },
 ];

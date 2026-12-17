@@ -19,6 +19,7 @@ export { WAX_ABILITIES } from './abilities.ts';
 export { settleWaxProliferate, WAX_PROLIFERATE_TURNS, WAX_PROLIF_COUNTER } from './proliferate.ts';
 export { absorbSoleWaxDamage, aliveWaxCount } from './ward.ts';
 export { assimilateOnWaxDamage } from './assimilate.ts';
+export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnStrike } from './waxing.ts';
 
 /** 增殖蜡像的钩子：onTurnStart = 增殖（S1）；absorbDamage = 锁血（S2）；S3~S4 再往这里加。 */
 export const WAX_HOOKS: ExpansionHooks = {

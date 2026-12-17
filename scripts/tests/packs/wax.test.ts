@@ -10,6 +10,8 @@ import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
 import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import { effectiveStats } from '../../../src/core/rules.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -182,6 +184,31 @@ export function run() {
     const wb = place2(s5, 'B', 'wax-effigy', 5, 4);
     CONTAINMENT.hooks.onUnitDamaged({ state: s5, unit: wb, amount: 8, source: wa, api: abilityApi });
     assert.equal(s5.units.some((u) => u.id === wb.id), true, '蜡像打蜡像不同化');
+  });
+  test('S4 熔甲/蜡化：蜡像打到（不论破防）→ 目标 +1 层蜡化，护甲 ×0.5^n，持续 3 回合', () => {
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const m = place2(s, 'B', 'militia', 5, 4); // 2 甲
+    const ab = abilityById('wax-melt-armor');
+    const strike = (dmg) => ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: dmg, api: abilityApi });
+    assert.equal(effectiveStats(s, m).armor, 2, '原本 2 甲');
+    strike(0); // 不破防（0 伤害）也要叠
+    assert.equal((m.status ?? {})['waxing'], 3, '蜡化挂上（3 回合）');
+    assert.ok(Math.abs(effectiveStats(s, m).armor - 1) < 1e-9, '1 层：护甲减半 → 1');
+    strike(8); // 再命中：叠层 + 重置
+    assert.equal((m.status ?? {})['waxing'], 3, '再命中重置为 3 回合');
+    assert.ok(Math.abs(effectiveStats(s, m).armor - 0.5) < 1e-9, '2 层：×0.25 → 0.5');
+    // 回合流逝：3 个自己方回合后蜡化消失，护甲回到 2
+    s.current = 'B';
+    let st = s;
+    for (let i = 0; i < 6; i++) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    const mm = st.units.find((u) => u.id === m.id);
+    assert.equal(((mm?.status ?? {})['waxing']) ?? 0, 0, '3 回合后蜡化消失');
+    assert.equal(effectiveStats(st, mm).armor, 2, '护甲恢复 2');
   });
 }
 

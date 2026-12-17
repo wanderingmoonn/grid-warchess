@@ -11,6 +11,7 @@ import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 import { WAX_MODULE } from './wax/index.ts';
+import { WAXING_STATUS_DEF } from './wax/waxing.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -34,7 +35,7 @@ export const CONTAINMENT: Expansion = {
     '它们各有自己的行为（单兵 AI），不能在关卡里被摧毁——要么后果很严重，要么打不死；' +
     '玩家要收容、控制它们，而不是摧毁。',
   scale: 'large',
-  statuses: [PLACEHOLDER_STATUS],
+  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF],
   /*
    * 各收容物的钩子合在一起（都是纯函数/或钩子：modifyMove / modifyAttacks /
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
