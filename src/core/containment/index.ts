@@ -12,11 +12,13 @@ import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
+import { ELDER_MODULE } from './elder/index.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
 export * from './wax/index.ts';
+export * from './elder/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 
 /**
@@ -44,6 +46,7 @@ export const CONTAINMENT: Expansion = {
   hooks: {
     ...STATUE_MODULE.hooks,
     ...WAX_MODULE.hooks,
+    ...ELDER_MODULE.hooks,
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -60,7 +63,7 @@ export const CONTAINMENT: Expansion = {
      */
     getTilePanelLines: ({ state, x, y }) => statueDustTileLines({ state, x, y }),
   },
-  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks],
+  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks],
   /*
    * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
    * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
@@ -80,7 +83,7 @@ export const CONTAINMENT: Expansion = {
     '**锁血**：全场同类蜡像只剩 1 只时，它挨打**血量不变**（不是锁在 1）；出现第 2 只就恢复正常掉血，再回到 1 只又锁上。',
     '增殖蜡像**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：朝视野内最近的非蜡像单位移动并攻击；视野里没有单位时攻击城市，并和同类散开。',
   ],
-  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, SUPER_SENSE_ABILITY],
-  units: [...STATUE_MODULE.units, ...WAX_MODULE.units],
-  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi],
+  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, SUPER_SENSE_ABILITY],
+  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units],
+  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi],
 };

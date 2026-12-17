@@ -493,6 +493,7 @@ import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runWax } from './tests/packs/wax.test.ts';
+import { run as runElder } from './tests/packs/elder.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -26760,6 +26761,7 @@ runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）
 runContainment();
 runWax();
+runElder();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');
