@@ -30,7 +30,7 @@ export const ELDER_DEF: UnitTypeDef = {
   armor: 100,
   maxHp: 130,
   range: 2,
-  burst: 1,
+  burst: 2, // 攻击次数 2（作者 2026-12-17 14:25）
   splash: 1,
   vision: 5,
   summonedOnly: true,

@@ -18,7 +18,7 @@ import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board
 import { bridgeAt, migrateBridges } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, isHiddenFrom, visibleTilesOn, visionOf } from './rules.ts';
+import { cityTiles, isHiddenFrom, isUnitUncontrolled, visibleTilesOn, visionOf } from './rules.ts';
 import { isAirborneUnit } from './height-terrain.ts';
 import { terrainBlocksSight } from './sight.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain, Unit } from './types.ts';
@@ -245,7 +245,20 @@ export function playerView(
    * 拿错表会把月球上的敌人当成"在地球视野里"直接下发。
    */
   cloned.units = cloned.units.filter((u) => {
-    if (u.owner === p) return true;
+    if (u.owner === p) {
+      /*
+       * **自己的「不受控制」单位也按视野裁**（2026-12-17 用户）：
+       * 它们不听玩家指挥、也不给玩家提供视野——视野外时不该漏给玩家额外信息
+       * （它的位置 / 它周围的地图），要等玩家自己的视野看到它（或它在视野里）才显示。
+       * 正常的、听指挥的单位照旧永远可见。
+       */
+      if (isUnitUncontrolled(u, cloned.unitTypes[u.type])) {
+        const id = boardIdOf(u);
+        const set = visibleSets[id];
+        return !!set && set.has(idxOn(s, id, u.x, u.y));
+      }
+      return true;
+    }
     if (concealed(u)) return false;
     const id = boardIdOf(u);
     const set = visibleSets[id];

@@ -52,7 +52,7 @@ export function run() {
     );
     const e = place2(s, 'B', 'horror-elder', 5, 5);
     assert.equal(isUnitUncontrolled(e, d), true, '不受玩家控制');
-    assert.equal(attacksPerTurn(s, e), 1);
+    assert.equal(attacksPerTurn(s, e), 2, '攻击次数 2（作者 2026-12-17）');
   });
 
   test('T0 扩展包登记：五个能力登记在收容包里（规则书/兵种面板能查到）', () => {
@@ -240,6 +240,16 @@ export function run() {
     assert.equal(vis.size, 64, '恐怖老人在口袋次元 → B 看得见 64 格全图');
     const visA = visibleTilesOn(s, 'A', 'pocket-dim');
     assert.equal(visA.size, 0, 'A 没老人在里面 → 看不见');
+  });
+
+  test('自己视野外的不受控单位在 playerView 里不显示（少给额外信息）；正常兵照旧显示', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    place2(s, 'B', 'militia', 12, 12); // 正常兵（对比）
+    refreshMemory(s);
+    const pv = playerView(s, 'B', false, true);
+    assert.equal(pv.state.units.some((u) => u.type === 'horror-elder'), false, '视野外 · 自己的不受控单位不显示');
+    assert.ok(pv.state.units.some((u) => u.type === 'militia'), '自己正常的兵照旧显示');
   });
 
   test('不受控单位不给玩家提供视野；但它自己（用自己的视野）仍能打视野内的目标', () => {
