@@ -3059,6 +3059,11 @@ export interface GameState {
    */
   aiControl?: Partial<Record<PlayerId, boolean>>;
   /**
+   * 关卡事件 `aiControl` 的倒计时（2026-12-17）：某席位交给 AI 后，还剩多少个**该席位的回合**，
+   * 到 0 自动把 `aiControl[seat]` 收回。键 = 席位，值 = 剩余回合。
+   */
+  aiAutoTurns?: Partial<Record<PlayerId, number>>;
+  /**
    * 指挥官模式的生产序列：每方一份，队首是"这一回合要造的兵种 id"。
    *
    * 为什么放进 GameState 而不是留在界面里：它直接决定规则层的产兵结果，

@@ -22,6 +22,7 @@ const KIND_NAME: Record<string, string> = {
   assassinate: '消灭某个目标',
   gold: '攒到指定金币',
   takeCity: '打下某座城',
+  waxBelow: '到点时蜡像少于 N 只',
 };
 
 export interface LevelGoalsOptions {
@@ -138,6 +139,15 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
           手上攒到
           <input type="number" class="level-mini-num" min="1" max="99999" data-amount="${i}" value="${g.amount}">
           金币<span class="field-hint">（看的是当前钱包，花钱会把它推远）</span>
+        </span>`;
+    } else if (g.kind === 'waxBelow') {
+      body = `<span class="level-when-arg">
+          <select class="level-mini-select" data-seat="${i}">${seatOpts(g.seat)}</select>
+          到第
+          <input type="number" class="level-mini-num" min="1" max="999" data-after="${i}" value="${g.afterTurn}">
+          次行动时，全场「增殖蜡像」少于
+          <input type="number" class="level-mini-num" min="1" max="999" data-max="${i}" value="${g.max}">
+          只
         </span>`;
     } else if (g.kind === 'takeCity') {
       /*

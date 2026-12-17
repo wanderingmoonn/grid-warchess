@@ -381,6 +381,7 @@ const containment: Chapter = {
   order: 5,
   nodes: [
     { id: 'containment-1', levelId: 'level:containment-01-evac', num: '容-1' },
+    { id: 'containment-2', levelId: 'level:containment-02-wax', num: '容-2' },
   ],
 };
 

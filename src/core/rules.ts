@@ -4672,6 +4672,13 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     if (isEliminated(s, goal.seat)) return null;
     return (s.players[goal.seat]?.gold ?? 0) >= goal.amount ? goal.seat : null;
   }
+  if (goal.kind === 'waxBelow') {
+    // 到 afterTurn 次行动时：全场活着的「增殖蜡像」< max → seat 赢（2026-12-17，收容第 2 关）
+    if (s.turn < goal.afterTurn) return null;
+    if (isEliminated(s, goal.seat)) return null;
+    const n = s.units.filter((u) => u.type === 'wax-effigy' && u.hp > 0).length;
+    return n < goal.max ? goal.seat : null;
+  }
   if (goal.kind === 'escort') {
     const arrived = s.units.some(
       (u) =>
@@ -4799,6 +4806,8 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     return stillHolding ? null : goal.seat;
   }
 
+  // 其余 kind 都在上面 return 了；这里以下只剩 assassinate（帮助 TS 收窄）
+  if (goal.kind !== 'assassinate') return null;
   // assassinate：被斩那一方场上已经没有这个兵种的兵了
   /*
    * 先确认这个兵种在本局**存在**。
@@ -4946,7 +4955,7 @@ function checkWinner(s: GameState): PlayerId | null {
     if (onlyGoals) {
       const goalSeats = new Set<PlayerId>();
       for (const g of goals) {
-        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive') {
+        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive' || g.kind === 'waxBelow') {
           goalSeats.add(g.seat);
         }
       }
@@ -6141,6 +6150,16 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
   if (act.kind === 'deploy') {
     deploySeat(s, act.seat);
+    return;
+  }
+  if (act.kind === 'aiControl') {
+    /*
+     * 把某席位交给 AI 托管 `turns` 个「该席位的回合」（2026-12-17，收容第 2 关）。
+     * 写 `s.aiControl[seat] = true`（isAiSide 会读它 → main 的 runAiLoop 会自动走这一方）；
+     * 倒计时记在 `s.aiAutoTurns[seat]`，每次轮到该席位时 -1，到 0 收回。
+     */
+    s.aiControl = { ...(s.aiControl ?? {}), [act.seat]: true };
+    s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [act.seat]: act.turns };
     return;
   }
   if (act.kind === 'terrain') {
@@ -9617,6 +9636,27 @@ function runTurnStart(s: GameState, u: Unit, p: PlayerId, from: number, to: numb
   );
 }
 
+/**
+ * 关卡事件 `aiControl` 的倒计时（2026-12-17）：进入 `p` 的回合时，若 `aiAutoTurns[p]` 有值就 -1，
+ * 到 0 时把 `aiControl[p]` 收回（交给玩家操作）。`aiControl` 全空就删掉这个字段。
+ */
+function tickAiAutoTurns(s: GameState, p: PlayerId): void {
+  const left = s.aiAutoTurns?.[p];
+  if (left === undefined) return;
+  const next = left - 1;
+  if (next > 0) {
+    s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [p]: next };
+    return;
+  }
+  // 到 0：收回
+  const at = { ...(s.aiAutoTurns ?? {}) };
+  delete at[p];
+  s.aiAutoTurns = Object.keys(at).length > 0 ? at : undefined;
+  const ac = { ...(s.aiControl ?? {}) };
+  delete ac[p];
+  s.aiControl = Object.keys(ac).length > 0 ? ac : undefined;
+}
+
 function doEndTurn(s: GameState): ActionResult {
   // 手里还有没落位的蛋：走之前替玩家放好，否则这一方永远等不到下一回合
   if (s.pendingEgg && s.pendingEgg.owner === s.current) autoPlaceEgg(s);
@@ -9739,6 +9779,11 @@ function doEndTurn(s: GameState): ActionResult {
   // 新回合开始，所有单位的反击次数重置 + 行动力满血（见 grantTurnTo）
   grantTurnTo(s, nextPlayer);
   advanceConstruction(s, nextPlayer);
+  /*
+   * 关卡事件「aiControl」倒计时（2026-12-17）：轮到 nextPlayer 时 -1，
+   * 到 0 就自动收回这一席的 AI 托管（`isAiSide` 回到真人可操作）。
+   */
+  tickAiAutoTurns(s, nextPlayer);
 
   for (const u of s.units) {
     if (u.owner !== nextPlayer) continue;
