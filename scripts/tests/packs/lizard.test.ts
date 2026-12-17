@@ -6,10 +6,11 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { primeUnitClaims } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
@@ -148,6 +149,27 @@ export function run() {
     refreshMemory(s);
     assert.equal(unitSeesTarget(s, l, m), true, '不灭孽蜥按自己的视野看得见');
     assert.equal(attackableTargets(s, l).length > 0, true, '能被列为攻击目标');
+  });
+  test('L4 修复（2026-12-17）：攻击翻倍（atkMul）要真的进伤害（modifyDamage），不只是面板', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 6);
+    refreshMemory(s);
+    const base = computeDamage(s, l, m, false);
+    const a = adaptOf(l); a.atkMul = 4; l.custom = { ...(l.custom ?? {}), 'lizard:adapt': a };
+    const boosted = computeDamage(s, l, m, false);
+    assert.ok(boosted > base * 2, `atkMul=4 的实际伤害应明显大于基础（${boosted} vs ${base}）`);
+  });
+
+  test('L4 修复（2026-12-17）：AI 席位路径也能让不受控单位动（primeUnitClaims/nextClaimedAction 补问）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    place2(s, 'A', 'militia', 5, 7);
+    s.current = 'B';
+    refreshMemory(s);
+    primeUnitClaims(s);
+    const claim = s.aiUnitClaims?.claims?.[l.id];
+    assert.ok(claim && claim.actions.length > 0, 'AI 席位下 primeUnitClaims 给不灭孽蜥派了活');
   });
 }
 

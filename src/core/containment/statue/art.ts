@@ -27,15 +27,38 @@ export function setStatueArt(u: Unit, artId: string): void {
 }
 
 /**
- * 死者的美术：有美术（兵种 def.artId 或单位自己的 statue:artId）就沿用；没有 → undefined（走随机）。
+ * 死者的美术：**查具体单位**（单位级的 `*:artId` 自定义美术键，如 statue:artId / wax:artId）；
+ * 单位没有 → 看兵种 def.artId（复用别的兵种美术）；都没有 → undefined（走随机）。
+ *
+ * 2026-12-17 用户：粉末雨把增殖蜡像变成雕像后，新雕像没有美术——蜡像没有自己的兵种美术，
+ * 而旧代码最后 `return victim.type` 把「兵种 id」当美术（'wax-effigy' 没画师）→ 新雕像找不到画师。
+ * 修：**不再拿兵种 id 当美术**（除非 UI 注入的 hasArt 说它有画师）。
  */
 export function victimArtOf(s: GameState, victim: Unit): string | undefined {
-  const own = statueArtOf(victim);
+  // ① 具体单位的美术（custom 里任意 *:artId 键）
+  const own = unitArtOf(victim);
   if (own) return own;
+  // ② 兵种的美术（def.artId 仅在它有画师时有效——由 UI 注入判断；没有注入时保守地检查是否是「无画师兵种」）
   const def = s.unitTypes[victim.type];
   if (def?.artId) return def.artId;
-  // 兵种自己的 id 有美术画笔 → 也能沿用（“没有美术”的判断在 UI 层：hasAngledUnitArt）
-  return victim.type;
+  // 兵种 id 本身就是美术（如民兵 'militia' 有画师）→ 可沿用；**没有画师的兵种 id（如 'wax-effigy'）不当作美术**
+  if (hasArtImpl ? hasArtImpl(victim.type) : true) return victim.type;
+  return undefined;
+}
+
+/** 单位级美术：查 custom 里所有 `*:artId` 键（statue:artId / wax:artId / 未来别的）。 */
+export function unitArtOf(u: Unit): string | undefined {
+  const c = (u.custom ?? {}) as Record<string, unknown>;
+  for (const k of Object.keys(c)) {
+    if (k.endsWith(':artId') && typeof c[k] === 'string' && (c[k] as string).length > 0) return c[k] as string;
+  }
+  return undefined;
+}
+
+/** 是否有专属画师（UI 注入：hasAngledUnitArt）。没注入时视为“有”。 */
+let hasArtImpl: ((artId: string) => boolean) | null = null;
+export function registerHasUnitArt(fn: ((artId: string) => boolean) | null): void {
+  hasArtImpl = fn;
 }
 
 /**

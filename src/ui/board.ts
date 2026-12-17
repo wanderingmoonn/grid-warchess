@@ -293,8 +293,10 @@ export function renderActiveBoard(
         const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
         registerDarkTurmoilArt();
         /* 雕像随机美术池（2026-12-17）：按开着的包过滤 + 排除会动的 + 非建筑 */
-        const { registerStatueArtPool } = await import('../core/containment/statue/art.ts');
-        const { listAngledUnitArtIds, hasAnimatedArt } = await import('./angled-units.ts');
+        const { registerStatueArtPool, registerHasUnitArt } = await import('../core/containment/statue/art.ts');
+        const { listAngledUnitArtIds, hasAnimatedArt, hasAngledUnitArt } = await import('./angled-units.ts');
+        // 有没有专属画师（核心的 victimArtOf 用它判断“死者兵种美术是否有画师”）
+        registerHasUnitArt((artId) => hasAngledUnitArt(artId));
         const { activeExpansions } = await import('../core/expansions.ts');
         registerStatueArtPool((state) => {
           // 开着的包里的兵种 id 集合（单位级 artId 也认）
@@ -313,7 +315,8 @@ export function renderActiveBoard(
           return out;
         });
         /* 蜡像随机美术池（2026-12-17）：所有非建筑单位（**可以是动图**）+ 开着的包 */
-        const { registerWaxArtPool } = await import('../core/containment/wax/art.ts');
+        const { registerWaxArtPool, registerHasWaxUnitArt } = await import('../core/containment/wax/art.ts');
+        registerHasWaxUnitArt((artId) => hasAngledUnitArt(artId));
         registerWaxArtPool((state) => {
           const openUnitIds = new Set<string>();
           for (const e of activeExpansions(state)) for (const u of e.units ?? []) openUnitIds.add(u.id);

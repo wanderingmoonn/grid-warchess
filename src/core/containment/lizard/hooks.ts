@@ -51,11 +51,17 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
     unit.type === LIZARD ? attacks + adaptOf(unit).attacksPlus : attacks,
   modifySplash: ({ attacker, splash }) =>
     attacker.type === LIZARD ? splash + adaptOf(attacker).splashPlus : splash,
-  /** 第 9 条：对来源兵种的伤害抗性（25%×层，4 层=免疫） */
+  /**
+   * 第 9 条：对来源兵种的伤害抗性（25%×层，4 层=免疫）；
+   * 以及：不灭孽蜥**自己打出的伤害**要乘 adapt.atkMul（「攻击翻倍」成长）——
+   * `modifyStatAtk` 只改面板（effectiveStats），实际的 `attackPowerNow` 不调它，
+   * 所以攻击翻倍要在这里（modifyDamage，扩展级）落到真伤害上。2026-12-17。
+   */
   modifyDamage: ({ attacker, defender, damage }) => {
-    if (defender.type !== LIZARD) return damage;
-    const mul = resistMulAgainst(defender, attacker.type);
-    return Math.round(damage * mul);
+    let dmg = damage;
+    if (attacker.type === LIZARD) dmg = Math.round(dmg * adaptOf(attacker).atkMul);
+    if (defender.type === LIZARD) dmg = Math.round(dmg * resistMulAgainst(defender, attacker.type));
+    return dmg;
   },
 
   // ── 带副作用：触发成长 ──

@@ -35,7 +35,7 @@
 
 import { playerView, visibleTilesForUnit } from './fog.ts';
 import { boardIdOf } from './board.ts';
-import { abilityApi, unitsOf } from './rules.ts';
+import { abilityApi, unitsOf, isUnitUncontrolled, utype } from './rules.ts';
 import { sameTeam } from './query.ts';
 import { seatsOf } from './types.ts';
 import { aiActionKey, unitAiClaimsOf, unitAiOf } from './unit-ai.ts';
@@ -273,6 +273,27 @@ function reask(
  * 代价是每回合多扫一遍全席的 profile——被 `unitAiOf` 的零开销短路挡住，
  * 没写 aiProfile 的兵连 handler 都不会调。
  */
+/**
+ * 当前这个玩家席位手上的「不受控」单位（2026-12-17 修：不受控单位不再给玩家提供视野，
+ * 于是 `playerView(me)` 里**没有它们** → AI 席位的接管层（primeUnitClaims / nextClaimedAction）永远看不到它们
+ * → AI 回合里不灭孽蜥等不受控单位一动不动。这里给它们各自用**自己的视野**建一份 view 来问。）
+ */
+function uncontrolledUnitsOf(s: GameState, me: PlayerId): Unit[] {
+  return s.units.filter((u) => u.owner === me && u.hp > 0 && isUnitUncontrolled(u, utype(s, u.type)));
+}
+
+/** 按单位自己的视野建一份 view（供不受控单位问单兵 AI） */
+function claimUncontrolled(s: GameState, me: PlayerId, unit: Unit): UnitClaim | null {
+  const ownVisible = visibleTilesForUnit(s, unit);
+  const pv = playerView(s, me, false, true, { [boardIdOf(unit)]: Array.from(ownVisible) });
+  const view = pv.state;
+  const sides = sidesOf(view, me, new Set(pv.visible));
+  const vu = view.units.find((x) => x.id === unit.id);
+  if (!vu) return null;
+  const real = s.units.find((x) => x.id === unit.id) ?? unit;
+  return claimOf(s, view, real, sides);
+}
+
 export function primeUnitClaims(s: GameState): void {
   const me = s.current;
   const pv = playerView(s, me, false, true);
@@ -282,6 +303,11 @@ export function primeUnitClaims(s: GameState): void {
     if (u.owner !== me || u.hp <= 0) continue;
     const real = s.units.find((x) => x.id === u.id) ?? u;
     claimOf(s, view, real, sides);
+  }
+  // 不受控单位（不在 playerView 里）：按自己的视野单独问
+  for (const u of uncontrolledUnitsOf(s, me)) {
+    if (u.acted && u.moved) continue;
+    claimUncontrolled(s, me, u);
   }
 }
 
@@ -295,6 +321,19 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
   const view = pv.state;
   const sides = sidesOf(view, me, new Set(pv.visible));
 
+  // 不受控单位不在 view 里 → 用它们自己的视野单独问一遍（2026-12-17）
+  for (const u of uncontrolledUnitsOf(s, me)) {
+    if (u.acted && u.moved) continue;
+    const claim = claimUncontrolled(s, me, u);
+    if (!claim) continue;
+    const real = s.units.find((x) => x.id === u.id) ?? u;
+    for (const action of claim.actions) {
+      const key = aiActionKey(action);
+      if (rejected.has(key)) continue;
+      if (alreadyDone(real, action)) continue;
+      return action;
+    }
+  }
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;
     /*

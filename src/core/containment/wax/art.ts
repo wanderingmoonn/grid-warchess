@@ -24,13 +24,27 @@ export function setWaxArt(u: Unit, artId: string): void {
   u.custom = { ...(u.custom ?? {}), [WAX_ART_KEY]: artId };
 }
 
-/** 同化：被同化单位的美术（有 artId 用 artId，否则用它自己的 type）；没有 → undefined */
+/**
+ * 同化：被同化单位的**具体单位美术**（单位级 *:artId 键，如 statue:artId / wax:artId）；
+ * 没有 → 兵种 artId（有画师时）；再没有 → undefined（走随机）。
+ * 2026-12-17 用户：别把「兵种 id」当美术（没有画师的兵种 id 会导致新单位无美术）。
+ */
 export function assimilatedArtOf(s: GameState, victim: Unit): string | undefined {
-  const own = waxArtOf(victim);
-  if (own) return own;
+  const c = (victim.custom ?? {}) as Record<string, unknown>;
+  for (const k of Object.keys(c)) {
+    if (k.endsWith(':artId') && typeof c[k] === 'string' && (c[k] as string).length > 0) return c[k] as string;
+  }
   const def = s.unitTypes[victim.type];
   if (def?.artId) return def.artId;
-  return victim.type;
+  // 兵种 id 有画师（如民兵）→ 可沿用；没画师的兵种 id（如蜡像自己）→ undefined（走随机）
+  if (hasArtImpl ? hasArtImpl(victim.type) : true) return victim.type;
+  return undefined;
+}
+
+/** 是否有专属画师（UI 注入 hasAngledUnitArt）。没注入时视为“有”。 */
+let hasArtImpl: ((artId: string) => boolean) | null = null;
+export function registerHasWaxUnitArt(fn: ((artId: string) => boolean) | null): void {
+  hasArtImpl = fn;
 }
 
 /** 随机池（UI 注入；池 = 所有非建筑，可为动图）。 */
