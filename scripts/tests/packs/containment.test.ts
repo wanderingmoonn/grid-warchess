@@ -18,6 +18,7 @@ import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
+import { scatterStatueDust } from '../../../src/core/containment/statue/dust.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
@@ -227,6 +228,7 @@ export function run() {
   runP6();
   runP7();
   runP8b();
+  runP8c();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -238,6 +240,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP8c() {
+  test('粉末雨不叠加：后被打碎的雕像产生的粉末覆盖前面的粉末；前一尊的复活流程仍会走完', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    // 直接铺两片（模拟两只雕像先后碎）：v1 在 (5,5)、v2 在 (8,5)（部分重叠）
+    scatterStatueDust(s, { id: 'v1', type: 'statue', owner: 'B', x: 5, y: 5, hp: 0 } as never, { pushLog: () => {} });
+    scatterStatueDust(s, { id: 'v2', type: 'statue', owner: 'B', x: 8, y: 5, hp: 0 } as never, { pushLog: () => {} });
+    // 覆盖后：同格只留新粉（整体只剩新批 25 条，旧的整批被收掉）
+    assert.equal(marksOf(s).filter((m) => m.kind === 'statue-dust').length, 25, '不叠加：旧批整批被收掉，只剩新批 25 格');
+    // 走 3 个自己方回合：新批复活（8,5）+ 旧批代办复活（5,5）各 1 只
+    s.current = 'A';
+    let st = s;
+    for (let i = 0; i < 6; i++) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    const statues = st.units.filter((u) => u.type === 'statue');
+    assert.equal(statues.length, 2, '前一只（被覆盖的旧批）和后一只各复活 1 只');
+    assert.ok(statues.some((u) => u.x === 5 && u.y === 5), '旧批在原雕像死亡格 (5,5) 复活');
+    assert.ok(statues.some((u) => u.x === 8 && u.y === 5), '新批在 (8,5) 复活');
+    assert.equal(marksOf(st).filter((m) => m.kind === 'statue-dust').length, 0, '到期留痕清空');
+  });
+}
 
 export function runP8b() {
   test('地形卡里能看见这一格的 mark（点格子 → 显示粉末雨）', () => {
@@ -268,13 +297,13 @@ export function runP8b() {
 }
 
 export function runP7() {
-  test('P7 粉末雨打碎的雕像 → 不原地生成新雕像（其他兵种照旧变雕像）', () => {
+  test('P7 粉末雨不打雕像（雕像站在粉末上不掉血）；普通兵被粉末打死照旧变雕像', () => {
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
     const statue = place2(s, 'B', 'statue', 5, 5);
-    statue.hp = 50; // 100 甲：150-100 = 50 → 一回合打死
+    statue.hp = 50; // 以前 100 甲：150-100=50 → 会被打死；现在粉末不打雕像
     addMark(s, {
       kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3,
       data: { radius: 3, ticks: 0 },
@@ -283,7 +312,10 @@ export function runP7() {
     s.current = 'A';
     const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始结算
     const st = r.state;
-    assert.equal(st.units.filter((u) => u.type === 'statue').length, 0, '被打碎的雕像不原地变出新雕像');
+    const alive = st.units.find((u) => u.id === statue.id);
+    assert.ok(alive, '雕像不被粉末打死（粉末雨不打雕像）');
+    assert.equal(alive.hp, 50, '雕像站在粉末上不掉血');
+    assert.equal(st.units.filter((u) => u.type === 'statue').length, 1, '也没有凭空冒出额外雕像');
     // 对照：同一片粉末里死了个民兵 → 照旧变雕像
     const s2 = fresh({ expansionIds: ['containment'] });
     for (const t of s2.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
@@ -363,7 +395,7 @@ export function runP6() {
         custom: { 'containment:batch': 'b:t2', 'containment:origin': { x: 5, y: 5 } },
       });
     }
-    // 中心 (5,5) 站着一只 B 自己的雕像（100 甲吃 150 → 掉 50，不会死，还占着格）
+    // 中心 (5,5) 站着一只 B 自己的雕像（占位；粉末雨不打雕像，它不掉血也不会死）
     const occupant = place2(s, 'B', 'statue', 5, 5);
     s.current = 'A';
     const r = applyAction(s, { type: 'END_TURN' });
@@ -372,10 +404,10 @@ export function runP6() {
     assert.equal(born.length, 1, '只复活 1 只');
     const dist = Math.abs(born[0]!.x - 5) + Math.abs(born[0]!.y - 5);
     assert.equal(dist, 1, '中心被占 → 落在最近的相邻格（曼哈顿 1）');
-    // 中心那只原居民还在（吃了 50 伤）
+    // 中心那只原居民还在、血没掉（粉末雨不打雕像）
     const occAfter = st.units.find((u) => u.id === occupant.id);
-    assert.ok(occAfter, '原占位的雕像还在（100甲→掉50，没死）');
-    assert.equal(occAfter!.hp, 50, '占位者吃了 150-100 甲 = 50 伤');
+    assert.ok(occAfter, '原占位的雕像还在');
+    assert.equal(occAfter!.hp, 100, '粉末雨不打雕像 → 占位者不掉血');
   });
 
   test('P6 没到 3 个自己方回合不复活（留痕还在）；别的方回合也不计', () => {
@@ -550,27 +582,30 @@ export function runP3() {
     assert.equal(st.units.find((u) => u.id === near.id)?.hp, 28, '半径内但没站在粉末上 → 不受伤');
   });
 
-  test('P3 粉末雨：走护甲（雕像 100 甲 → 150 只掉 50）；只在主人回合触发、才计数', () => {
+  test('P3 粉末雨：走护甲（非雕像：150 − 护甲）；只在主人回合触发、才计数', () => {
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
     addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3, data: { radius: 3, ticks: 0 } });
-    const guard = place2(s, 'A', 'statue', 5, 5); // 站在粉末格 (5,5)：hp 100 甲 100 → 吃 150 掉 50
+    // 非雕像（tank 13 甲）：hp 临时调 200，吃 150-13=137 → 剩 63
+    const guard = place2(s, 'A', 'tank', 5, 5);
+    guard.hp = 200;
+    const armor = s.unitTypes['tank'].armor;
     // ① B 回合结束 → 轮到 A（不是 mark.owner）→ 不该触发
     s.current = 'B';
     const r1 = applyAction(s, { type: 'END_TURN' });
     assert.equal(r1.ok, true);
     assert.equal(r1.state.current, 'A');
-    assert.equal(r1.state.units.find((u) => u.id === guard.id)?.hp, 100, '不是粉末主人的回合：不掉血');
+    assert.equal(r1.state.units.find((u) => u.id === guard.id)?.hp, 200, '不是粉末主人的回合：不掉血');
     assert.equal(r1.state.marks[0].data?.ticks, 0, '不是粉末主人的回合：不计数');
-    // ② A 回合结束 → 轮到 B（mark.owner）→ 结算：打 150 穿 100 甲 → 掉 50
+    // ② A 回合结束 → 轮到 B（mark.owner）→ 结算：打 150 穿 13 甲 → 掉 137
     const r2 = applyAction(r1.state, { type: 'END_TURN' });
     assert.equal(r2.ok, true);
     assert.equal(r2.state.current, 'B');
     const guarded = r2.state.units.find((u) => u.id === guard.id);
-    assert.ok(guarded, '雕像还活着（150-100=50，hp 100→50）');
-    assert.equal(guarded.hp, 50, '走护甲：只掉 50');
+    assert.ok(guarded, '还活着');
+    assert.equal(guarded.hp, 200 - (150 - armor), `走护甲：只掉 150-${armor}`);
     assert.equal(r2.state.marks[0].data?.ticks, 1, '主自己的回合开始 → 计数 +1');
   });
 

@@ -35,8 +35,8 @@ const STATUE_DUST_ABILITY_DEF: AbilityDef = {
   id: STATUE_DUST_ABILITY,
   name: '粉末雨',
   summary:
-    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离）散落粉末：站在粉末格上的单位（不分敌我）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）；` +
-    `3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。`,
+    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离）散落粉末：站在粉末格上的单位（不分敌我，**雕像除外**）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）；` +
+    `3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片（不叠加），但前一只的复活照旧。`,
   group: 'defense',
   valueLabel: () => `${STATUE_DUST_RADIUS} 格 / ${STATUE_DUST_DAMAGE} 伤 / ${STATUE_DUST_TURNS} 回合复活`,
 };

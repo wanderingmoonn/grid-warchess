@@ -102,8 +102,13 @@ export function settleStatueDust(c: TurnStartCtx): void {
     const before = new Map<string, Unit>();
     for (const u of state.units) if (u.hp > 0) before.set(u.id, u);
     // 站在粉末格上的每个单位（不分敌我）：各 150 物理伤（走护甲）——一批只打一次
+    /*
+     * 2026-12-17 10:30 用户：**粉末雨不攻击雕像**（雕像也不攻击别的雕像，同理）。
+     * 只打非雕像单位：雕像站在粉末上不吃这段伤害。
+     */
     for (const u of [...state.units]) {
       if (u.hp <= 0) continue;
+      if (u.type === STATUE) continue; // 粉末雨打不到雕像
       if (!covered.has(tileKey(u.x, u.y))) continue;
       api.hurtPhysical(state, u, STATUE_DUST_DAMAGE, {
         logText: `${utypeName(state, u.type)} 被雕像粉末侵蚀，损失 ${STATUE_DUST_DAMAGE} 点生命`,
@@ -145,8 +150,9 @@ export function settleStatueDust(c: TurnStartCtx): void {
      * 归属 = 原雕像的主人（`mark.owner`）。
      */
     if ((marks[0]!.data?.ticks ?? 0) >= STATUE_DUST_TURNS) {
+      const grid1 = boardOf(state, boardIdOfOfMark(state, marks[0]!));
       const d = nearestStandable(
-        { w: boardOf(state, boardIdOfOfMark(state, marks[0]!)).w, h: boardOf(state, boardIdOfOfMark(state, marks[0]!)).h },
+        { w: grid1.w, h: grid1.h },
         (x, y, type) => api.canStandAt(state, boardIdOfOfMark(state, marks[0]!), x, y, type),
         origin.x,
         origin.y,
@@ -160,6 +166,46 @@ export function settleStatueDust(c: TurnStartCtx): void {
       }
       // 整批到期：全部移除
       for (const m of marks) removeMark(state, m.id);
+    }
+
+    /*
+     * 被覆盖的旧批（2026-12-17 10:30 用户）：旧批的标记被新粉盖掉了，但它的「原雕像
+     * 复活流程」还得走完——每次这一批（同 owner）结算时，把挂在 mark 上的
+     * `custom['containment:covered']` 里的旧批各推进一个自己方回合；ticks 满 3 就
+     * 在旧批的 origin 格复活（同样受「原点被占 → 最近空格」）。
+     */
+    for (const m of marks) {
+      const covered = m.custom?.['containment:covered'] as
+        | Array<{ owner: PlayerId; origin: { x: number; y: number }; ticks: number; batch?: string }>
+        | undefined;
+      if (!covered || covered.length === 0) continue;
+      const rest: typeof covered = [];
+      for (const cb of covered) {
+        cb.ticks = (cb.ticks ?? 0) + 1;
+        if (cb.ticks >= STATUE_DUST_TURNS) {
+          const grid2 = boardOf(state, boardIdOfOfMark(state, m));
+          const d2 = nearestStandable(
+            { w: grid2.w, h: grid2.h },
+            (x, y, type) => api.canStandAt(state, boardIdOfOfMark(state, m), x, y, type),
+            cb.origin.x,
+            cb.origin.y,
+            STATUE,
+          );
+          if (d2) {
+            api.spawn(state, cb.owner, STATUE, d2.x, d2.y);
+            const born2 = state.units[state.units.length - 1];
+            if (born2) markUnitUncontrolled(born2);
+            api.pushLog(state, cb.owner, '雕像粉末重新聚合——一尊满血雕像复活了。', true);
+          }
+        } else {
+          rest.push(cb);
+        }
+      }
+      if (rest.length > 0) m.custom = { ...(m.custom ?? {}), 'containment:covered': rest };
+      else {
+        const { ['containment:covered']: _drop, ...other } = m.custom ?? {};
+        m.custom = other;
+      }
     }
     void batch;
   }
@@ -211,12 +257,65 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
    * 「这一批只复活**一只**雕像」，不会 25 格各长一只（2026-12-17）。
    */
   const batch = `${s.turn}:${victim.x},${victim.y}:${s.nextMarkSeq ?? 1}`;
+  /*
+   * 被新粉覆盖的旧批（2026-12-17 10:30 用户）：**每批只记一条代办**——铺完这一批后
+   * 挂到新批**第一条** mark 上（不是每格都挂，否则每格各复活一只）。
+   * 旧批自身（其 origin/ticks）在 `coveredBatches` 里；旧批被删掉的 mark 不再参与结算。
+   */
+  const coveredSeen = new Set<string>();
+  const coveredBatches: Array<{ owner: PlayerId; origin: { x: number; y: number }; ticks: number; batch: string }> = [];
+
+  /*
+   * 先把**这一带会被覆盖的旧批**整批收掉（2026-12-17 10:30 用户）：
+   * 新粉覆盖同格旧粉时，如果旧批只被覆盖“一部分”（两个菱形不完全重合，旧批边角还留着），
+   * 旧批的 marks 还在 → 旧批自己会再复活一次 + covered 又让它复活一次 = 两只。
+   * 所以：凡是同格被新粉覆盖到的旧批（`batch`），把它的**全部 mark** 删掉，
+   * 旧批的复活改由这个新批的 covered 代办推进（每批只记一条代办）。
+   */
+  const toCover = new Set<string>();
+  for (let dy = -radius; dy <= radius; dy += 1) {
+    for (let dx = -radius; dx <= radius; dx += 1) {
+      if (Math.abs(dx) + Math.abs(dy) > radius) continue;
+      const x = victim.x + dx;
+      const y = victim.y + dy;
+      if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+      for (const om of marksOf(s)) {
+        if (om.kind !== STATUE_DUST_KIND || om.x !== x || om.y !== y) continue;
+        const ob = om.custom?.['containment:batch'] as string | undefined;
+        if (ob && ob !== batch) toCover.add(ob);
+      }
+    }
+  }
+  for (const ob of toCover) {
+    for (const om of marksOf(s).filter((m) => m.kind === STATUE_DUST_KIND && m.custom?.['containment:batch'] === ob)) {
+      const oo = readOrigin(om);
+      if (!coveredSeen.has(ob)) {
+        coveredSeen.add(ob);
+        coveredBatches.push({ owner: om.owner, origin: oo ?? { x: om.x, y: om.y }, ticks: om.data?.ticks ?? 0, batch: ob });
+      }
+      removeMark(s, om.id);
+    }
+  }
+  /*
+   * 2026-12-17 10:30 用户：**粉末雨不叠加**——后被打碎的雕像产生的粉末覆盖之前雕像
+   * 产生的粉末标记（同一格只留新的那条），但**不影响前一个雕像的复活流程**。
+   *
+   * 实现：铺新粉时，同格上已有的 `statue-dust` 先摘掉（同格只留新的一条）；
+   * 被摘掉的旧批的「复活代办」（owner / origin / 已 ticks）记到**新 mark 的
+   * `custom['containment:covered']`** 上——结算新批时顺带把这批示的旧批推进一步
+   * （每过一次自己方回合 ticks+1，到 3 → 在原 origin 格复活），复活后移除该代办。
+   * 这样旧批的 25 格里即使被覆盖光了，它的复活流程照样走完。
+   */
   for (let dy = -radius; dy <= radius; dy += 1) {
     for (let dx = -radius; dx <= radius; dx += 1) {
       if (Math.abs(dx) + Math.abs(dy) > radius) continue; // 曼哈顿菱形
       const x = victim.x + dx;
       const y = victim.y + dy;
       if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+      // 同格残留的旧粉（上面已按批整批收掉；这里兜底再清一次）
+      for (const om of marksOf(s).filter((m) => m.kind === STATUE_DUST_KIND && m.x === x && m.y === y)) {
+        removeMark(s, om.id);
+      }
       addMark(s, {
         kind: STATUE_DUST_KIND,
         owner: victim.owner,
@@ -224,9 +323,18 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
         y,
         charges: STATUE_DUST_TURNS,
         data: { radius, ticks: 0 },
-        custom: { 'containment:batch': batch, 'containment:origin': { x: victim.x, y: victim.y } },
+        custom: {
+          'containment:batch': batch,
+          'containment:origin': { x: victim.x, y: victim.y },
+        },
       });
       placed += 1;
+    }
+  }
+  if (coveredBatches.length > 0) {
+    const first = marksOf(s).find((m) => m.custom?.['containment:batch'] === batch);
+    if (first) {
+      first.custom = { ...(first.custom ?? {}), 'containment:covered': coveredBatches };
     }
   }
   api.pushLog(
