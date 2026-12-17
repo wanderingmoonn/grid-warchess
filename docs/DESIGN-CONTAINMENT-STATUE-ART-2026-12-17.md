@@ -82,7 +82,16 @@
 
 ---
 
-## 4. 施工要点（确认后可直接开工）
+## 4. 完成（2026-12-17）
+
+- `src/core/containment/statue/art.ts`：`custom['statue:artId']`、`victimArtOf`（有美术沿用/无→随机）、`pickRandomStatueArt`（哈希、不推 seed）、`registerStatueArtPool`（池由 UI 注入）、`assignStatueArt`。
+- `dust.ts`：P5 粉末击杀 → `assignStatueArt(spawned, victim)`（死者有美术沿用，无→随机）；P6/P6b 复活 → `assignStatueArt(born)`（**重抽**）。
+- `src/ui/board.ts`：注册池 —— `listAngledUnitArtIds()` → 只留开着的包的兵种 + 排除动画(`hasAnimatedArt`) + 非建筑 + 不限人形。
+- `src/ui/angled-board.ts`：`unit.custom['statue:artId']` 优先于 `def.artId`；`mono` → `ctx.filter='grayscale(1)'` 包住 `paintAngledUnit`。
+- `src/ui/angled-units.ts`：`AngledUnitPaintOpts.mono` + `listAngledUnitArtIds()`。
+- 测试：`containment.test` +2（沿用/随机/池空）；`test:rules` 1445、`test:ui` 479、`lint` 绿。
+
+## 5. 施工要点（原计划，已据上实施）
 
 - `statue/art.ts`（新）：`pickRandomStatueArt(state, salt)`——池 = 内置/自定义 artId，**限 `s.config.expansionIds` 的包**，**排除动画**（`ANIMATED_ART` 集合里的）。`hashPick(s, salt, pool.length)`。
 - `dust.ts`：P5 = `victimArtOf(victim)`（有美术则抄 artId，没有 → `pickRandomStatueArt`）；P6/P6b 复活 → `pickRandomStatueArt` 重抽（**每次复活重抽**）。

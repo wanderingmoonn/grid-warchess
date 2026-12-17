@@ -292,6 +292,26 @@ export function renderActiveBoard(
          */
         const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
         registerDarkTurmoilArt();
+        /* 雕像随机美术池（2026-12-17）：按开着的包过滤 + 排除会动的 + 非建筑 */
+        const { registerStatueArtPool } = await import('../core/containment/statue/art.ts');
+        const { listAngledUnitArtIds, hasAnimatedArt } = await import('./angled-units.ts');
+        const { activeExpansions } = await import('../core/expansions.ts');
+        registerStatueArtPool((state) => {
+          // 开着的包里的兵种 id 集合（单位级 artId 也认）
+          const openUnitIds = new Set<string>();
+          for (const e of activeExpansions(state)) for (const u of e.units ?? []) openUnitIds.add(u.id);
+          const out: string[] = [];
+          for (const id of listAngledUnitArtIds()) {
+            if (hasAnimatedArt(id)) continue; // 排除会动的美术
+            // 只留：开着包里的（原版兵种 id 或 artId 来自开着包的兵种）
+            const def = state.unitTypes[id];
+            const belongs = def ? openUnitIds.has(id) : false;
+            if (!belongs) continue;
+            if (def?.category === 'building') continue; // 非建筑
+            out.push(id);
+          }
+          return out;
+        });
         angledFactory = mod.createAngledBoard;
       }).catch((error) => {
         canvasUnavailable = true;

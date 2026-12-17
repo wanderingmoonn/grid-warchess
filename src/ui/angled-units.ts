@@ -65,6 +65,8 @@ export interface AngledUnitPaintOpts {
   offlineModules?: ReadonlySet<string>;
   /** 占格边长（默认 1，「塔」等重型平台为 2） */
   footprint?: number;
+  /** 雕像：整只单位变黑白（全灰，2026-12-17）。true → 画完套 grayscale(1)。 */
+  mono?: boolean;
   /**
    * 这个单位的原始对象，**核心不读、不解释、只透传**。
    *
@@ -209,6 +211,14 @@ export function registerAngledUnitArt(
 ): void {
   customPainters.set(typeId, painter);
   if (spec) customSpecs.set(typeId, spec);
+}
+
+/**
+ * 全部已注册的美术 id（内置 + 自定义 + 动画），2026-12-17：给「雕像随机美术」的池子用。
+ * 过滤（按包/排动画/排建筑）由调用方做。
+ */
+export function listAngledUnitArtIds(): string[] {
+  return [...Object.keys(BUILTIN_UNIT_SPECS), ...customPainters.keys(), ...SUPPORTED_UNIT_ART];
 }
 
 export function hasAngledUnitArt(typeId: string): boolean {

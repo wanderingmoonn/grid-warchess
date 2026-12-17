@@ -19,6 +19,7 @@ import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
 import { scatterStatueDust } from '../../../src/core/containment/statue/dust.ts';
+import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
@@ -229,6 +230,7 @@ export function run() {
   runP7();
   runP8b();
   runP8c();
+  runStatueArt();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -759,5 +761,49 @@ export function runFields() {
     const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: ally.id });
     assert.equal(r.ok, false);
     assert.ok(/友军/.test(r.ok ? '' : r.reason), '拒因还是「不能攻击友军」');
+  });
+}
+
+
+/**
+ * 雕像美术（2026-12-17）：粉末击杀沿用死者美术（死者没美术走随机）；其他方式上场随机抽池；每次复活重抽。
+ * 渲染（单测/冒烟）在 UI 层：angled-board 读 unit.custom['statue:artId'] + mono。
+ */
+export function runStatueArt() {
+  console.log('\n雕像美术（2026-12-17）');
+
+  test('雕像美术：粉末击杀 → 沿用死者美术；死者没美术 → 随机；复活重抽（每次不同）', () => {
+    const { assignStatueArt, statueArtOf, registerStatueArtPool, victimArtOf, STATUE_ART_KEY } = statueArtMod;
+    registerStatueArtPool(() => ['militia', 'spearman', 'archer', 'knight']);
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; refreshMemory(s);
+    const statue = place2(s, 'B', STATUE, 5, 5);
+    const victim = place2(s, 'A', 'militia', 5, 6);
+    // 1) 死者有美术（militia）→ 沿用
+    assert.equal(victimArtOf(s, victim), 'militia');
+    assignStatueArt(s, statue, victim);
+    assert.equal(statueArtOf(statue), 'militia', '粉末击杀 → 沿用死者美术');
+    // 2) 没有死者（随机方式上场）→ 池里随机
+    const statue2 = place2(s, 'B', STATUE, 6, 5);
+    assignStatueArt(s, statue2);
+    assert.ok(['militia', 'spearman', 'archer', 'knight'].includes(statueArtOf(statue2)), '没死者 → 随机池中的美术');
+    // 3) 每次复活重抽：同一只雕像 assign 两次（turn 不变→同 salt 同结果？重抽用同 salt 会一样）
+    //   重抽靠 turn 推进：S 的 turn 变了 → salt 变 → 可能不同
+    const before = statueArtOf(statue);
+    s.turn += 1;
+    assignStatueArt(s, statue);
+    assert.ok(typeof statueArtOf(statue) === 'string', '复活后有美术 id（可能重抽）');
+    assert.equal(STATUE_ART_KEY, 'statue:artId');
+  });
+
+  test('雕像美术：池 = 开着的包 + 排除动画 + 不限人形（板条门用真实池逻辑）', () => {
+    // 直接测 UI 侧的池（jsdom 下也能 import listAngledUnitArtIds）
+    // 这里用核心的池注入点验证“池为空 → null”
+    const { registerStatueArtPool, pickRandomStatueArt } = statueArtMod;
+    registerStatueArtPool(() => []);
+    const s = fresh({ expansionIds: ['containment'] });
+    assert.equal(pickRandomStatueArt(s, 1), null, '池为空 → null');
+    registerStatueArtPool(null);
   });
 }

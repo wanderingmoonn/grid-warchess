@@ -4081,7 +4081,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    const artId = resolveAngledUnitArt(unit.type, def.artId);
+    /*
+     * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
+     * 雕像一律 mono（全灰）。
+     */
+    const statueArt = (unit.custom as Record<string, unknown> | undefined)?.['statue:artId'];
+    const artId = resolveAngledUnitArt(unit.type, typeof statueArt === 'string' && statueArt ? statueArt : def.artId);
+    const mono = unit.type === 'statue';
     if (hasAngledUnitArt(artId)) {
       /*
        * 美术缩放（`def.artScale`，默认 1）：2026-12-15 用户给 4-4 头目「船督」放大一圈用。
@@ -4121,8 +4127,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         unit,
         // 时钟：同为透传，核心不认识它的含义（8 级大乘的七彩流光要用）
         time: frameTimeSec,
+        mono,
       };
-      const hitPoly = paintAngledUnit(ctx, opts);
+      let hitPoly: ReturnType<typeof paintAngledUnit>;
+      if (mono) {
+        // 雕像全灰：整只单位套一次 grayscale(1)（2026-12-17）
+        ctx.save();
+        ctx.filter = 'grayscale(1)';
+        hitPoly = paintAngledUnit(ctx, opts);
+        ctx.restore();
+      } else {
+        hitPoly = paintAngledUnit(ctx, opts);
+      }
       badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));

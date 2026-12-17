@@ -18,6 +18,7 @@ import { addMark, marksOf, removeMark } from '../../marks.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
 import { STATUE } from './data.ts';
 import { markUnitUncontrolled } from '../common/uncontrolled.ts';
+import { assignStatueArt } from './art.ts';
 import { nearestStandable, tileKey } from '../common/marks.ts';
 
 /** 粉末雨留痕的 kind id（`state.marks` 里用） */
@@ -132,7 +133,11 @@ export function settleStatueDust(c: TurnStartCtx): void {
       state.units = state.units.filter((u) => u.id !== victim.id);
       api.spawn(state, victim.owner, STATUE, victim.x, victim.y, victim.board ?? undefined);
       const spawned = state.units[state.units.length - 1];
-      if (spawned) markUnitUncontrolled(spawned);
+      if (spawned) {
+        markUnitUncontrolled(spawned);
+        // 雕像美术：粉末击杀 → 沿用死者美术；死者没美术 → 随机（2026-12-17）
+        assignStatueArt(state, spawned, victim);
+      }
       api.pushLog(
         state,
         victim.owner,
@@ -161,7 +166,11 @@ export function settleStatueDust(c: TurnStartCtx): void {
       if (d) {
         api.spawn(state, markOwnerOf(marks), STATUE, d.x, d.y);
         const born = state.units[state.units.length - 1];
-        if (born) markUnitUncontrolled(born);
+        if (born) {
+          markUnitUncontrolled(born);
+          // 每次复活重抽美术（2026-12-17）
+          assignStatueArt(state, born);
+        }
         api.pushLog(state, markOwnerOf(marks), '雕像粉末重新聚合——一尊满血雕像复活了。', true);
       }
       // 整批到期：全部移除
@@ -194,7 +203,11 @@ export function settleStatueDust(c: TurnStartCtx): void {
           if (d2) {
             api.spawn(state, cb.owner, STATUE, d2.x, d2.y);
             const born2 = state.units[state.units.length - 1];
-            if (born2) markUnitUncontrolled(born2);
+            if (born2) {
+              markUnitUncontrolled(born2);
+              // 每次复活重抽美术（2026-12-17）
+              assignStatueArt(state, born2);
+            }
             api.pushLog(state, cb.owner, '雕像粉末重新聚合——一尊满血雕像复活了。', true);
           }
         } else {
