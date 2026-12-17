@@ -8,7 +8,7 @@
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
-import { codexItemsFor, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
+import { chestGoldRate, codexItemsFor, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
 import { RELICS, relicNames } from '../../core/roguelike/relics.ts';
 import {
   expeditionPackCatalog,
@@ -292,7 +292,7 @@ export function openBase(base: BaseControls) {
   function contracts() {
     const cost = contractRefreshCost(p.contractRefreshes);
     const poor = p.gold < cost;
-    return `<p>刷新单条委托会清空该条进度。全板本次 ${cost} 金，每次增加 ${contractRefreshCost(1) - contractRefreshCost(0)} 金，完成任意委托或领奖后重置为 ${contractRefreshCost(0)} 金。${poor ? '金币不足。' : ''}</p>
+    return `<p>普通委托最高稀有，困难最高史诗，高危可获传说许可。刷新清空该条进度，本次 ${cost} 金，每次增加 ${contractRefreshCost(1) - contractRefreshCost(0)} 金，完成任意委托或领奖后重置为 ${contractRefreshCost(0)} 金。${poor ? '金币不足。' : ''}</p>
       <div class="rb-grid">${p.contracts.map(c => {
       const r = c.reward;
       const permitType = r.permit ? permitUnitId(r.permit) : null;
@@ -300,7 +300,7 @@ export function openBase(base: BaseControls) {
       const permitTag = r.permit
         ? `${badge(r.permit)} ${permitDisplayName(r.permit)}${permitOwned ? '（已解锁）' : ''}`
         : '';
-      const rewards = [r.gold + ' 金', r.keys && r.keys + ' 钥匙', r.exp && r.exp + ' 经验（兵营首位）',
+      const rewards = [r.gold + ' 金', r.keys && r.keys + ' 钥匙', r.exp && (p.barracks.length ? r.exp + ' 经验（兵营首位）' : '空营领取不计经验'),
         permitTag].filter(Boolean);
       const attrs = `data-id="${c.id}"`;
       const actions = c.completed
@@ -370,7 +370,7 @@ export function openBase(base: BaseControls) {
       <button class="btn btn-sm" data-act="open-packs">扩展配置</button></div>`;
     body.innerHTML = stats + (tab === 'deploy' ? `${expeditionBaseGuideHtml()}${packBar}<div class="rb-zones">${zones.map(z =>
       `<button data-zone-id="${z.id}" aria-pressed="${z.id === zone.id}"><b>E${z.era} · ${z.name}</b>
-      <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[z.era] ?? ''}</small></button>`).join('')}</div>
+      <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[z.era] ?? ''}</small><small>守卫箱传说基础概率 ${chestGoldRate(z.era, 3)}%</small></button>`).join('')}</div>
       <div class="rb-row"><h3>出勤 ${count}/${cap} · 空携带格 ${Math.max(0, free - Number(escort))}${escort ? ' · 押运预留 1 格' : ''}</h3>
       ${button('heal-all', '一键全治', '', !p.barracks.some(u => health(u).cost))}</div>
       <div class="rb-grid rb-squad">${p.barracks.map(unitCard).join('') ||

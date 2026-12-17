@@ -350,6 +350,8 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
   return [...selected];
 }
 
+type SetupChoice = SetupResult | 'expedition' | null;
+
 /**
  * @param initial 上一次的设置
  * @param seed    这一局的种子
@@ -367,7 +369,7 @@ export function openSetupPanel(
     /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
     chapter?: string;
   } = {},
-): Promise<SetupResult | null> {
+): Promise<SetupChoice> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
       size: initial.size,
@@ -466,14 +468,14 @@ export function openSetupPanel(
     const mask = document.createElement('div');
     mask.className = 'modal-mask';
 
-    const close = (result: SetupResult | null) => {
+    const close = (result: SetupChoice) => {
       /*
        * 记住"从哪一栏开出来的"（2026-12-06）。
        *
        * 放在这里而不是点点页签就记：只有真的开了局，这一次的落点才算
        * 玩家的习惯。翻着看两下又点了取消，不该改变下次进来停在哪。
        */
-      if (result) saveLastTab(tab);
+      if (result && result !== 'expedition') saveLastTab(tab);
       alive = false;
       mask.remove();
       resolve(result);
@@ -2670,6 +2672,10 @@ export function openSetupPanel(
                 <b>${uiIcon('swords')}<span>战役</span></b>
                 <span>规则 · 时代 · 兵种</span>
               </button>
+              <button class="start-nav-item start-expedition" data-open-expedition>
+                <b>${uiIcon('flag')}<span>远征搜掠</span></b>
+                <span>编队 · 搜箱 · 撤离</span>
+              </button>
               <button class="start-nav-item ${tab === 'editor' ? 'active' : ''}" data-tab="editor">
                 <b>${uiIcon('iso')}<span>编辑器</span></b>
                 <span>关卡 · 地图</span>
@@ -3049,6 +3055,10 @@ export function openSetupPanel(
       }
 
       // 左侧导航：换页就是换一屏内容，滚动位置跟着归零
+      if (target.closest('[data-open-expedition]')) {
+        close('expedition');
+        return;
+      }
       const tabBtn = target.closest<HTMLElement>('[data-tab]');
       if (tabBtn?.dataset.tab) {
         const t = tabBtn.dataset.tab;

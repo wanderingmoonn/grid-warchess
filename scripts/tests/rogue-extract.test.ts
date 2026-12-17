@@ -7,7 +7,7 @@ import { expForRank, getRank, totalHpBonusForRank } from '../../src/core/cultiva
 import { baseUnitId, isCultivatorUnit } from '../../src/core/cultivation/identity.ts';
 import { cultivatorRealmLabel, expProgress, raidExp, rankFromExp, registerRankGearVariant, rosterUnitMaxHp } from '../../src/core/roguelike/exp.ts';
 import {
-  codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, registerGearVariant, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
+  chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, registerGearVariant, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
 } from '../../src/core/roguelike/items.ts';
 import { aiNextAction } from '../../src/core/ai.ts';
 import { claimedOf } from '../../src/core/unit-ai-turn.ts';
@@ -25,7 +25,7 @@ import {
 } from '../../src/core/roguelike/zones.ts';
 import {
   abandonContract, acceptContract, claimContract, ESCORT_SEAL, evaluateContracts, generateInitialContracts,
-  refreshContract, refreshProfileContract, contractRefreshCost, contractDifficulty,
+  parseContracts, refreshContract, refreshProfileContract, contractRefreshCost, contractDifficulty,
 } from '../../src/core/roguelike/contracts.ts';
 import { emptyProfile, parseProfile, PROFILE_KEY } from '../../src/core/roguelike/profile.ts';
 import {
@@ -152,6 +152,23 @@ test('五档装备、许可、时代池与宝箱池', () => {
   }
   const tiers = new Set(Array.from({ length: 30 }, (_, i) => itemRarity(lootFrom('chest:3', undefined, i / 30))));
   assert.deepEqual(tiers, new Set([2, 3, 4, 5]));
+});
+
+test('战区越高守卫箱越容易出传说，低区加成不越级，开扩展不绕过品质', () => {
+  for (let era = 1; era <= 8; era++) {
+    const guard = chestGoldRate(era, 3);
+    assert.ok(guard > chestGoldRate(era, 2));
+    assert.ok(chestGoldRate(era, 2) >= chestGoldRate(era, 1));
+    assert.ok(chestGoldRate(era, 3, true, 1) > guard);
+    if (era > 1) assert.ok(guard > chestGoldRate(era - 1, 3));
+  }
+  assert.ok(chestGoldRate(1, 3, true, 1) < chestGoldRate(3, 3));
+  for (const packs of [[], ['fantasy', 'cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']]) {
+    for (let n = 0; n < 60; n++) {
+      assert.equal(itemRarity(expeditionGear(true, 2, n / 60, packs)), 5);
+      assert.ok(itemRarity(expeditionGear(false, 8, n / 60, packs)) < 5);
+    }
+  }
 });
 
 test('同一兵同一格的战区结算随种子变化，同种子重放一致', () => {
@@ -357,7 +374,8 @@ test('高危委托随开放战区调整，低时代不计进度，跨局达标�
   assert.ok(done.completed);
   const claimed = claimContract(p, done.id);
   assert.equal(claimed.gold - p.gold, 580);
-  assert.equal(claimed.barracks[0].exp, 50);
+  assert.equal(claimed.barracks[0].exp, done.reward.exp);
+  assert.ok(risk.reward.exp! > done.reward.exp!, '高危经验随最高开放战区提升');
   assert.equal(claimContract(claimed, done.id), claimed);
 });
 
@@ -376,6 +394,7 @@ test('四类委托都能刷到高危，达到目标后按档发放金币与附�
     kinds.add(risk.kind);
     assert.equal(risk.minEra, 5);
     assert.ok(risk.reward.gold > hard.reward.gold);
+    assert.ok(normal.reward.exp! > 0 && hard.reward.exp! > normal.reward.exp! && risk.reward.exp! > hard.reward.exp!);
     p.contracts = acceptContract(p.contracts, risk.id);
     const raid = { extracted: true, era: 5, chestTiers: [1], guardsKilled: 1, escorted: true };
     for (let i = 0; i < risk.target; i++) {
@@ -384,6 +403,8 @@ test('四类委托都能刷到高危，达到目标后按档发放金币与附�
     }
     const claimed = claimContract(p, risk.id);
     assert.equal(claimed.gold - p.gold, risk.reward.gold);
+    assert.equal(claimed.barracks[0].exp, risk.reward.exp);
+    assert.equal(claimed.barracks[0].rank, rankFromExp(risk.reward.exp!));
     if (risk.kind === 'eliminate') assert.equal(claimed.keys, 4);
     if (risk.kind === 'escort' || risk.kind === 'recon') {
       assert.ok(isPermitItem(risk.reward.permit));
@@ -391,6 +412,34 @@ test('四类委托都能刷到高危，达到目标后按档发放金币与附�
     }
   }
   assert.equal(kinds.size, 4);
+});
+
+test('普通和困难委托不刷新传说许可，未完成旧单纠偏并保留进度，已完成的旧单兑现', () => {
+  for (const packs of [[], ['fantasy','cultivation','pack-contemporary','armor-era7','armor-era8']]) {
+    let board = generateInitialContracts(1, [], packs);
+    const seen = new Set<string>();
+    for (let i = 0; i < 72; i++) {
+      for (const c of board) {
+        if (!c.reward.permit) continue;
+        const difficulty = contractDifficulty(c);
+        seen.add(difficulty);
+        const rarity = itemRarity(c.reward.permit);
+        if (difficulty === '普通') assert.ok(rarity <= 3);
+        if (difficulty === '困难') assert.ok(rarity <= 4);
+        if (difficulty === '高危') assert.equal(rarity, 5);
+      }
+      board = refreshContract(board, board[i % board.length].id, [], packs);
+    }
+    assert.equal(seen.size, 3);
+  }
+  const legacy = generateInitialContracts(1)[2];
+  legacy.reward.permit = makePermitId('tank');
+  legacy.accepted = true;
+  const loaded = parseContracts([legacy])[0];
+  assert.equal(loaded.accepted, true);
+  assert.ok(isPermitItem(loaded.reward.permit) && itemRarity(loaded.reward.permit) < 5);
+  legacy.progress = legacy.target;
+  assert.equal(parseContracts([legacy])[0].reward.permit, legacy.reward.permit);
 });
 
 test('委托跨局累计、刷新换单、全许可池与已解锁出率下调', () => {
@@ -409,7 +458,7 @@ test('委托跨局累计、刷新换单、全许可池与已解锁出率下调',
   assert.equal(p.contracts[0].accepted, false);
   p.contracts = evaluateContracts(once, raid);
   const claimed = claimContract(p, a.id);
-  assert.equal(claimed.barracks[0].rank, 1);
+  assert.equal(claimed.barracks[0].rank, rankFromExp(a.reward.exp!));
   assert.equal(claimed.contracts.length, 3);
   assert.equal(claimed.contracts[0].kind, 'escort');
   assert.equal(claimContract(claimed, a.id), claimed);

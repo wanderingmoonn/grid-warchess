@@ -1395,12 +1395,8 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   color: var(--text-2);
 }
 
-/* 肉鸽：常驻的"下一关"入口（避开右下命令坞与左下缩放胶囊，锚定在顶栏下方左侧） */
+/* 远征及旧九关的状态栏入口 */
 .rogue-hud {
-  position: fixed;
-  top: calc(var(--chrome, 50px) + 12px);
-  left: 16px;
-  z-index: 60;
   box-shadow: var(--hud-shadow-sm);
   background: #e8c96a;
   border: 1px solid #c9a83f;
@@ -1414,15 +1410,8 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   color: #2f2b26;
 }
 
-/*
- * 「重开本关」（2026-11-21）：常驻在肉鸽入口的下方，同样避开底部浮层。
- * 2026-11-30：下移一格，把 52px 那一档让给「撤离」。
- */
+/* 旧九关重开入口 */
 .rogue-restart {
-  position: fixed;
-  top: calc(var(--chrome, 50px) + 92px);
-  left: 16px;
-  z-index: 60;
   background: var(--hud-glass);
   border: 1px solid var(--line);
   color: var(--text-2);
@@ -2585,10 +2574,6 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  * 绿色 = 明确的收益动作；`.is-off` 是"条件没满足"，仍然可点（点了会说原因）。
  */
 .rogue-evac {
-  position: fixed;
-  top: calc(var(--chrome, 50px) + 52px);
-  left: 16px;
-  z-index: 60;
   background: #2f7d5b;
   border: 1px solid #256349;
   color: #f2f7f4;
@@ -3631,15 +3616,34 @@ button.chapter-node.is-done.active {
 .rogue-bill strong { display: block; color: var(--ok-deep); }
 .rogue-bill mark { color: var(--text); background: var(--surface-warm-2); padding: 4px 8px; }
 #rogue-strip {
-  position: fixed;
-  top: calc(var(--chrome, 50px) + 8px);
-  left: 12px;
-  max-width: calc(100% - 24px);
+  grid-column: 1 / -1;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
+  align-items: stretch;
   gap: 6px;
-  z-index: 60;
-  pointer-events: none;
+  padding: 4px 10px;
+  border-top: 1px solid var(--line);
+}
+#rogue-strip .rogue-hud {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 6px;
+}
+#rogue-strip .rogue-info { min-width: 0; text-align: left; }
+#rogue-strip .rogue-alert { flex: none; white-space: nowrap; }
+#rogue-strip .rogue-chip { padding: 2px 6px; font-size: inherit; }
+@media (max-width: 1050px) {
+  #rogue-strip .rogue-hud { flex-wrap: wrap; gap: 2px 5px; justify-content: space-between; }
+  #rogue-strip .rogue-info { order: 1; flex-basis: 100%; }
+  #rogue-strip .rogue-chip { flex: 1 1 0; min-width: 0; }
+}
+@media (max-width: 760px) {
+  #rogue-strip { flex-wrap: wrap; padding: 3px 6px; gap: 4px; }
+  #rogue-strip .rogue-hud { flex-basis: 100%; }
+  #rogue-strip .rogue-evac { flex: 1 1 0; }
 }
 #rogue-strip .btn {
   position: static;
@@ -3652,7 +3656,7 @@ button.chapter-node.is-done.active {
   border: 1px solid var(--line);
 }
 #rogue-strip .rogue-evac:not(.is-off) { background: var(--ok-bg); border-color: var(--ok); }
-#rogue-strip .is-off { color: var(--text-2); }
+#rogue-strip .rogue-evac.is-off { color: var(--text-2); background: var(--panel-2); opacity: 1; }
 @media (max-width: 900px) {
   .rb-zones, .rb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

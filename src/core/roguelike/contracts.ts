@@ -1,6 +1,6 @@
 import type { RogueProfile } from './profile.ts';
 import { rankFromExp } from './exp.ts';
-import { isPermitItem, makePermitId } from './items.ts';
+import { isPermitItem, itemRarity, makePermitId } from './items.ts';
 import { maxEraForPacks } from './packs.ts';
 import { extractPermitsByEra, pickPermitWeighted } from './zones.ts';
 
@@ -33,7 +33,7 @@ export interface RaidSummary {
 }
 
 const templates: ContractDef[] = [
-  { kind: 'procure', title: '前线采购', desc: '带出两件箱中物资', target: 2, reward: { gold: 80, exp: 10 } },
+  { kind: 'procure', title: '前线采购', desc: '带出两件箱中物资', target: 2, reward: { gold: 80 } },
   { kind: 'recon', title: '战区侦察', desc: '在二代或以上战区撤离', target: 1, reward: { gold: 50 } },
   { kind: 'eliminate', title: '拆除守卫塔', desc: '击败一座守卫塔', target: 1, reward: { gold: 120, keys: 1 } },
   { kind: 'escort', title: '押运封条', desc: '携封条出勤并带回', target: 1, reward: { gold: 240 } },
@@ -57,21 +57,23 @@ function contractSeed(n: number): number {
 function rollContractPermit(
   kind: ContractDef['kind'],
   n: number,
+  minEra: number | undefined,
   unlocked: readonly string[],
   expansions?: readonly string[],
 ): string | undefined {
-  const pool = kind === 'recon'
-    ? extractPermitsByEra(2, 3, expansions)
-    : kind === 'escort'
-      ? extractPermitsByEra(3, maxEraForPacks(expansions), expansions)
-      : [];
+  if (kind !== 'recon' && kind !== 'escort') return undefined;
+  // 侦察和押运都按实际任务难度定许可池，不能靠反复刷普通押运抽传说。
+  const pool = !minEra ? extractPermitsByEra(2, 2, expansions)
+    : minEra === 3 ? extractPermitsByEra(3, 3, expansions)
+    : extractPermitsByEra(4, minEra, expansions);
   const unit = pickPermitWeighted(pool, unlocked, contractSeed(n));
   return unit ? makePermitId(unit) : undefined;
 }
 
 function offer(n: number, unlocked: readonly string[] = [], expansions?: readonly string[], minEra?: number): ActiveContract {
   const tpl = structuredClone(templates[n % templates.length]);
-  const permit = rollContractPermit(tpl.kind, n, unlocked, expansions);
+  const permit = rollContractPermit(tpl.kind, n, minEra, unlocked, expansions);
+  tpl.reward.exp = !minEra ? 50 : minEra === 3 ? 200 : 600 + 200 * (minEra - 5);
   if (permit) tpl.reward.permit = permit;
   if (minEra) {
     const tier = minEra === 3 ? 0 : 1;
@@ -81,7 +83,6 @@ function offer(n: number, unlocked: readonly string[] = [], expansions?: readonl
     tpl.desc = `E${minEra} 及以上 · ${spec.goal}，累计 ${tpl.target} ${unit}`;
     tpl.reward.gold = spec.gold[tier];
     if (tpl.reward.keys) tpl.reward.keys = tpl.target;
-    if (tpl.reward.exp) tpl.reward.exp = tier ? 50 : 25;
   }
   return { ...tpl, id: 'contract-' + n + (minEra ? '-' + minEra : ''), ...(minEra ? { minEra } : {}), accepted: false, completed: false, progress: 0 };
 }
@@ -108,12 +109,15 @@ export function parseContracts(
     const minEra = match[2] ? Math.min(Number(match[2]), maxEraForPacks(expansions)) : undefined;
     const next = offer(Number(match[1]), unlocked, expansions, minEra);
     if (board.some(b => b.kind === next.kind)) continue;
-    if ((next.kind === 'recon' || next.kind === 'escort') && typeof c?.reward?.permit === 'string' && isPermitItem(c.reward.permit)) {
-      next.reward.permit = c.reward.permit;
-    }
     next.accepted = c.accepted === true;
     if (next.accepted && Number.isSafeInteger(c.progress)) next.progress = Math.max(0, Math.min(c.progress, next.target));
     next.completed = next.progress === next.target;
+    const saved = c?.reward?.permit;
+    // 已做完的旧单按承诺兑现。未完成的越档许可改用同编号的新奖励，保留任务进度。
+    if ((next.kind === 'recon' || next.kind === 'escort') && typeof saved === 'string' && isPermitItem(saved) &&
+        (next.completed || itemRarity(saved) <= (!minEra ? 3 : minEra === 3 ? 4 : 5))) {
+      next.reward.permit = saved;
+    }
     board.push(next);
     if (board.length === MAX_CONTRACTS) break;
   }
@@ -178,12 +182,12 @@ export function evaluateContracts(board: readonly ActiveContract[], raid: RaidSu
   });
 }
 
-/** 采购经验发给领奖时指定的兵，默认给兵营首人。 */
+/** 所有委托经验发给领奖时指定的兵，默认给兵营首人。空营仍能领物资重新招募。 */
 export function claimContract(p: RogueProfile, id: string, uid = p.barracks[0]?.uid): RogueProfile {
   const done = p.contracts.find(c => c.id === id && c.accepted && c.completed);
   if (!done) return p;
   const { gold, exp, keys, permit } = done.reward;
-  if (exp && !p.barracks.some(u => u.uid === uid)) return p;
+  if (exp && p.barracks.length && !p.barracks.some(u => u.uid === uid)) return p;
   let n = nextNumber(p.contracts);
   while (p.contracts.some(c => c.kind === templates[n % templates.length].kind)) n++;
   return {

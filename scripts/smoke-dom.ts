@@ -16291,6 +16291,21 @@ function extractWindow(profile = emptyProfile(), raw?: string) {
   return { w, click, act, tab, saved, debug };
 }
 
+await checkAsync('远征在首页主按钮区和开始对局中均可直达，不会创建普通对局', async () => {
+  const w = bootWith(undefined, '?home=1', win => Object.assign(win, { TextEncoder, TextDecoder }));
+  try {
+    const d = w.document;
+    assert.ok(d.querySelector('.title-actions [data-title="rogue"]'));
+    d.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await wait(40);
+    d.querySelector<HTMLButtonElement>('.start-panel [data-open-expedition]')!.click();
+    await wait(20);
+    assert.equal(d.querySelector('.start-panel'), null);
+    assert.equal(d.querySelector('.title-screen'), null);
+    assert.ok(d.querySelector('.rogue-base [data-act="zone-start"]'));
+  } finally { w.close(); }
+});
+
 check('远征引导：营地首访提示仅在出勤页显示，关闭后仍可翻阅四步说明', () => {
   const { w, click, act, tab } = extractWindow();
   try {
@@ -16326,6 +16341,7 @@ check('远征引导：踩箱与撤离实时更新，收起时保留按钮，关�
   try {
     act('zone-start');
     const d = w.document;
+    assert.ok(d.querySelector('.battle-header > #rogue-strip'), '远征状态栏参与棋盘可用高度计算');
     const toggle = d.querySelector<HTMLButtonElement>('#mode-guide-card .mg-toggle')!;
     toggle.click();
     const s = debug.state();
