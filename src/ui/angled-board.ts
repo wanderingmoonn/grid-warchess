@@ -4107,7 +4107,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.save();
     if (img) {
       recolorPixels(img, mode);
-      ctx.putImageData(img, px0, py0);
+      /*
+       * ⚠️ 2026-12-17 实机二次反馈：putImageData 把矩形里**透明/半透明的像素**也换掉（直接覆盖，不合成）→
+       * 单位周围那块矩形盖住背景、看起来「一块不透明的方块」。
+       * 改：把着色后的像素放进一张**小 canvas**（离屏那块），再用主 ctx 的 drawImage **source-over 合成**回去 ——
+       * 只有不透明的像素会盖上来，透明处保留原背景。
+       */
+      const mini = getMiniCanvas(pw, ph);
+      if (mini) {
+        const mctx = mini.getContext('2d');
+        if (mctx) {
+          mctx.putImageData(img, 0, 0);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(mini, px0, py0);
+        }
+      } else {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(filterCanvas, px0, py0, pw, ph, px0, py0, pw, ph);
+      }
     } else {
       // 读不到像素：退回原图（至少画出来；不退回整张透明）
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -4115,6 +4132,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     ctx.restore();
     return hit;
+  }
+
+  /** 小 canvas（着色合成用，按 pw×ph 复用） */
+  let miniCanvas: HTMLCanvasElement | null = null;
+  function getMiniCanvas(pw: number, ph: number): HTMLCanvasElement | null {
+    const doc = canvas.ownerDocument;
+    if (!miniCanvas) miniCanvas = doc.createElement('canvas');
+    if (miniCanvas.width !== pw) miniCanvas.width = pw;
+    if (miniCanvas.height !== ph) miniCanvas.height = ph;
+    return miniCanvas;
   }
 
   /** 像素后处理：mono=灰度；wax=蜡色（橙黄）。就地改 ImageData。 */
@@ -4153,7 +4180,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     try {
       const img = ctx.getImageData(px0, py0, rw, rh);
       recolorPixels(img, mode);
-      ctx.putImageData(img, px0, py0);
+      const mini = getMiniCanvas(rw, rh);
+      const mctx = mini ? mini.getContext('2d') : null;
+      if (mini && mctx) {
+        mctx.putImageData(img, 0, 0);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(mini, px0, py0);
+        ctx.restore();
+      }
     } catch { /* 读不到像素（跨域/安全）→ 放弃着色 */ }
   }
 
