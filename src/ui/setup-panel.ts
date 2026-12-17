@@ -148,7 +148,7 @@ const RECORD_PREF_KEY = 'warchess.setup.record';
  * 就退回默认，不抛错。
  */
 const LAST_TAB_KEY = 'warchess.setup.last-tab:v1';
-type SetupTab = 'battle' | 'levels' | 'editor';
+type SetupTab = 'battle' | 'levels' | 'expedition' | 'editor';
 
 function tabStorage(): Storage | undefined {
   return typeof localStorage !== 'undefined' ? localStorage : undefined;
@@ -157,7 +157,7 @@ function tabStorage(): Storage | undefined {
 function loadLastTab(): SetupTab | undefined {
   try {
     const raw = tabStorage()?.getItem(LAST_TAB_KEY);
-    return raw === 'levels' || raw === 'battle' || raw === 'editor' ? raw : undefined;
+    return raw === 'levels' || raw === 'battle' || raw === 'expedition' || raw === 'editor' ? raw : undefined;
   } catch {
     /* 隐私模式读不到：退回默认的战役页 */
     return undefined;
@@ -365,9 +365,23 @@ export function openSetupPanel(
   initial: MatchConfig,
   seed: number,
   opts: {
-    tab?: 'battle' | 'levels' | 'editor';
+    tab?: 'battle' | 'levels' | 'expedition' | 'editor';
     /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
     chapter?: string;
+    /**
+     * 远征搜掠（2026-12-17）：把「远征营地」**嵌进右栏**渲染所需的整套回调。
+     * 以前点左栏「远征搜掠」是关掉面板、再弹一个整页营地窗口；现在改成和「关卡」
+     * 「战役」一样——右边直接显示营地的内容，面板本身不动。
+     * 不传就维持老行为（点左栏那一项 → close('expedition')，由 main 打开整页营地）。
+     */
+    expedition?: {
+      profile: import('../core/roguelike/profile.ts').RogueProfile;
+      change(action: import('./roguelike/run-screen.ts').BaseAction): import('../core/roguelike/profile.ts').RogueProfile | null;
+      start(zoneId: string, squad: string[]): boolean;
+      exportCode(): string;
+      replace(target: import('../storage/rogue.ts').RogueProgress | 'backup'): boolean;
+      onHardReset(): boolean;
+    };
   } = {},
 ): Promise<SetupChoice> {
   return new Promise((resolve) => {
@@ -477,6 +491,8 @@ export function openSetupPanel(
        */
       if (result && result !== 'expedition') saveLastTab(tab);
       alive = false;
+      unmountExpedition?.();
+      unmountExpedition = null;
       mask.remove();
       resolve(result);
     };
@@ -724,6 +740,8 @@ export function openSetupPanel(
     registerUserMaps(cachedMaps());
     let cloudNote = '';
     let alive = true;
+    /** 远征搜掠页嵌进来之后拿到的卸载函数（换页时摘掉旧营地） */
+    let unmountExpedition: (() => void) | null = null;
 
     /** 拉一次地图库。地图页上的「刷新」也走这里，所以单独拎出来 */
     const loadCloudMaps = (): void => {
@@ -2672,7 +2690,7 @@ export function openSetupPanel(
                 <b>${uiIcon('swords')}<span>战役</span></b>
                 <span>规则 · 时代 · 兵种</span>
               </button>
-              <button class="start-nav-item start-expedition" data-open-expedition>
+              <button class="start-nav-item start-expedition ${tab === 'expedition' ? 'active' : ''}" data-tab="expedition">
                 <b>${uiIcon('flag')}<span>远征搜掠</span></b>
                 <span>编队 · 搜箱 · 撤离</span>
               </button>
@@ -2694,31 +2712,32 @@ export function openSetupPanel(
                   : tab === 'levels'
                     ? `<h2>关卡</h2>
                        <p>选择关卡</p>`
-                    : `<h2>编辑器</h2>
-                       <p>创建关卡与地图</p>`
+                    : tab === 'expedition'
+                      ? `<h2>远征搜掠</h2>
+                         <p>编队 · 搜箱 · 撤离</p>`
+                      : `<h2>编辑器</h2>
+                         <p>创建关卡与地图</p>`
               }
             </div>
 
-            <div class="modal-body">${
-              tab === 'battle' ? battleView : tab === 'editor' ? levelsView : storyView
-            }</div>
-
-            <div class="modal-foot start-foot">
-              <div class="start-summary">${summary}</div>
-              <div class="start-actions">
-                <button class="btn" data-act="cancel">取消</button>
-                ${
-                  /*
-                   * 选了关：这里先是「确定」，点开简报窗口（看要求、挑扩展），
-                   * 真正的「开始对局」在窗口右下角。以前按钮直接就是开始，
-                   * 玩家可以一次都不看简报就开打，也可能点错了关却找不到回战役的路。
-                   */
-                  config.level
-                    ? `<button class="btn btn-primary" data-act="confirm-level">确定</button>`
-                    : `<button class="btn btn-primary" data-act="start">开始对局</button>`
-                }
-              </div>
-            </div>
+            ${
+              tab === 'expedition'
+                ? `<div class="modal-body exp-embed-host" data-expedition-host></div>`
+                : `<div class="modal-body">${
+                    tab === 'battle' ? battleView : tab === 'editor' ? levelsView : storyView
+                  }</div>
+                   <div class="modal-foot start-foot">
+                     <div class="start-summary">${summary}</div>
+                     <div class="start-actions">
+                       <button class="btn" data-act="cancel">取消</button>
+                       ${
+                         config.level
+                           ? `<button class="btn btn-primary" data-act="confirm-level">确定</button>`
+                           : `<button class="btn btn-primary" data-act="start">开始对局</button>`
+                       }
+                     </div>
+                   </div>`
+            }
           </div>
 
           ${
@@ -2912,6 +2931,29 @@ export function openSetupPanel(
       if (prevFocus) {
         mask.querySelector<HTMLElement>(prevFocus)?.focus({ preventScroll: true });
       }
+      /*
+       * 远征搜掠页（2026-12-17 用户）：不再是弹窗，直接填进右栏 —— 和点「关卡」
+       * 右边出路网、点「战役」右边出配置一样。营地本来就是一套完整的"弹窗"，
+       * 这里借 `openBase({ host })` 把它塞进 `.exp-embed-host`（带 host 时它返回
+       * 一个卸载函数），换页时把旧的那份摘掉；没拿到回调（老调用方）就走老路。
+       */
+      unmountExpedition?.();
+      unmountExpedition = null;
+      if (tab === 'expedition' && opts.expedition) {
+        const host = mask.querySelector<HTMLElement>('[data-expedition-host]');
+        if (host) {
+          void import('./roguelike/run-screen.ts').then(({ openBase }) => {
+            if (!alive || !host.isConnected) return;
+            const un = openBase({
+              ...opts.expedition!,
+              host,
+              // 嵌入时「返回」/开始出勤成功 = 整个开局面板关门（去标题或进棋盘）
+              onClose: () => close(null),
+            });
+            if (typeof un === 'function') unmountExpedition = un;
+          }).catch(() => {});
+        }
+      }
     };
 
     /*
@@ -3055,15 +3097,11 @@ export function openSetupPanel(
       }
 
       // 左侧导航：换页就是换一屏内容，滚动位置跟着归零
-      if (target.closest('[data-open-expedition]')) {
-        close('expedition');
-        return;
-      }
       const tabBtn = target.closest<HTMLElement>('[data-tab]');
       if (tabBtn?.dataset.tab) {
         const t = tabBtn.dataset.tab;
         // 白名单要跟着导航一起长：新加的页漏在这里，点了会掉回「战役」
-        const next = t === 'levels' ? 'levels' : t === 'editor' ? 'editor' : 'battle';
+        const next = t === 'levels' ? 'levels' : t === 'expedition' ? 'expedition' : t === 'editor' ? 'editor' : 'battle';
         if (next === tab) return;
         /*
          * **进「战役」页 = 我要自己定规则，关卡清掉**（2026-12-06）。

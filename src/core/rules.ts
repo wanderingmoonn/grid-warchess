@@ -7502,6 +7502,30 @@ function siegeAim(
   return { ok: true, hit, distance, weapon: picked?.w, moduleId: picked?.moduleId };
 }
 
+/**
+ * 某个单位自己能不能看见一座城：不受控单位用**它自己的视野**，其它单位用 owner 的视野。
+ * 城是 2×2（边长 size），任一格看得见就算看见。
+ */
+function attackerCanSeeCity(s: GameState, attacker: Unit, city: City): boolean {
+  if (!s.fog) return true;
+  if (!isUnitUncontrolled(attacker, utype(s, attacker.type))) return cityInSightOf(s, attacker.owner, city);
+  const id = boardIdOf(attacker);
+  if (boardIdOf(city) !== id) return false;
+  const r = visionOf(s, attacker);
+  const unblocked = (s.unitTypes[attacker.type]?.abilities ?? []).includes('super-sense');
+  const airborne = isAirborneUnit(s, attacker);
+  for (let dy = 0; dy < city.size; dy += 1) {
+    for (let dx = 0; dx < city.size; dx += 1) {
+      const x = city.x + dx;
+      const y = city.y + dy;
+      if (!inVisionRange(x - attacker.x, y - attacker.y, r)) continue;
+      if (!visionSourceSees(s, { board: id, x: attacker.x, y: attacker.y, r, unit: attacker }, x, y, airborne, unblocked)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 指向指定城格时，使用与实际开火相同的射程、占地和武器判定。 */
 export function canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean {
   return siegeAim(s, attacker, city, x, y).ok;
@@ -7520,7 +7544,13 @@ function doSiege(
   if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
   if (sameTeam(s, city.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军的城市' };
   if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
-  if (!cityInSightOf(s, attacker.owner, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
+  /*
+   * 看得见那座城才砸得到（2026-11-21）——但**不受控单位**按它**自己的视野**判
+   * （2026-12-17 修：AI 席位的孽蜥"走过去砸城"总被「看不见那座城（在视野外）」拒掉：
+   * 不受控单位不给 owner 提供视野，`cityInSightOf(owner)` 于是看不见它自己眼前的城）。
+   * 同 `doAttack` 用 `unitSeesTarget` 的那条口径。
+   */
+  if (!attackerCanSeeCity(s, attacker, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
 
   const aim = siegeAim(s, attacker, city, hitX, hitY, weaponId);
   if (!aim.ok) return aim;

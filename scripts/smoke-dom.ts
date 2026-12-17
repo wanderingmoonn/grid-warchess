@@ -12221,18 +12221,20 @@ console.log('\n关卡模式');
 openSetup();
 await wait(40);
 
-check('左侧三页：关卡 / 战役 / 编辑器', () => {
+check('左侧四页：关卡 / 战役 / 远征搜掠 / 编辑器', () => {
   /*
    * 2026-11-17：地图从导航里撤掉了。只有自由对局会选图，它变成战役页里的一个小窗口；
    * 上传和管理并进「编辑器」——和上传关卡是同一种事。
    * 2026-11-18：一度加过独立的「支线」页，后来并回「关卡」栏做成可折叠分组
-   * （支线不是"另一类玩法"，而是同一页里的一组关）——导航不许再长出第四项。
+   * （支线不是"另一类玩法"，而是同一页里的一组关）。
+   * 2026-12-17：用户要求「远征搜掠」也做成左边一栏、右侧显示内容（以前是点它关面板再弹整页营地），
+   *   所以现在是四页：关卡 / 战役 / 远征搜掠 / 编辑器。
    */
   const tabs = [...doc.querySelectorAll<HTMLElement>('[data-tab]')].map((el) => el.dataset.tab);
   assert.deepEqual(
     tabs,
-    ['levels', 'battle', 'editor'],
-    `三页的顺序应该是 关卡 / 战役 / 编辑器，实际 ${tabs.join(',')}`,
+    ['levels', 'battle', 'expedition', 'editor'],
+    `四页的顺序应该是 关卡 / 战役 / 远征搜掠 / 编辑器，实际 ${tabs.join(',')}`,
   );
 });
 
@@ -16300,11 +16302,13 @@ await checkAsync('远征在首页主按钮区和开始对局中均可直达，�
     assert.ok(d.querySelector('.title-actions [data-title="rogue"]'));
     d.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
     await wait(40);
-    d.querySelector<HTMLButtonElement>('.start-panel [data-open-expedition]')!.click();
-    await wait(20);
-    assert.equal(d.querySelector('.start-panel'), null);
-    assert.equal(d.querySelector('.title-screen'), null);
-    assert.ok(d.querySelector('.rogue-base [data-act="zone-start"]'));
+    // 2026-12-17：远征搜掠不再弹整页营地——它成了左栏第四页，右侧直接显示营地内容
+    d.querySelector<HTMLButtonElement>('.start-panel [data-tab="expedition"]')!.click();
+    await wait(80);
+    assert.ok(d.querySelector('.start-panel'), '面板还在（不关）');
+    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'), '右侧嵌入了营地');
+    assert.ok(d.querySelector('.rogue-embed [data-act="zone-start"]'), '营地内容（出发出勤）在右侧');
+    assert.equal(d.querySelector('.title-screen'), null, '首页已关闭');
   } finally { w.close(); }
 });
 

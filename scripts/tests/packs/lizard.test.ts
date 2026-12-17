@@ -194,6 +194,33 @@ export function run() {
     void before; void after;
   });
 
+  test('L3 修复（2026-12-17）：视野里没有可攻击单位但有城市 → 去砸城（不再只站着）', () => {
+    const s = flat();
+    s.cities = [];
+    for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    // 测试城市：A 的 2×2 城，贴着孽蜥视野（距离 2 ≤ 视野 2）
+    s.cities.push({ id: 'citytest', owner: 'A', x: 5, y: 7, size: 2, hp: 200, maxHp: 200, era: 1 } as never);
+    for (const t of s.tiles) {
+      if (t.x >= 5 && t.x < 7 && t.y >= 7 && t.y < 9) t.cityId = 'citytest';
+    }
+    refreshMemory(s);
+    const c = unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [l], visible: new Set() });
+    assert.ok(c.actions.some((x) => x.type === 'SIEGE'), '视野里没单位时也要砸城（有 SIEGE 动作）');
+  });
+
+  test('L3 修复（2026-12-17）：视野里没人也没城 → 随机移动的落点在这一回合不再变（不横跳）', () => {
+    const s = flat();
+    s.cities = [];
+    for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    refreshMemory(s);
+    const ask = () => unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [], visible: new Set() });
+    const a = ask();
+    const b = ask();
+    assert.deepEqual(a.actions, b.actions, '同一回合反复问，随机移动落点应一致（存在 custom 里不再重抽）');
+  });
+
   test('L4 修复（2026-12-17）：AI 席位给不受控单位派活时，动作真的能执行（不再被「不受控制」拒掉）', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);

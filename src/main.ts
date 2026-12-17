@@ -6720,12 +6720,60 @@ function newGameFlow(tab?: 'battle' | 'levels' | 'editor', chapter?: string): vo
 
 function startSetupPanel(
   openSetupPanel: OpenSetupPanel,
-  tab?: 'battle' | 'levels' | 'editor',
+  tab?: 'battle' | 'levels' | 'editor' | 'expedition',
   chapter?: string,
 ): void {
+  /*
+   * 远征搜掠嵌进开局面板的右栏（2026-12-17）：把「远征营地」那一套操作
+   * 打包传给面板——它和整页营地用的是同一批函数（changeBase / startZoneRaid / …），
+   * 这里只是把它们暴露出去，不另写一套。读档失败（没权限/隐私模式）就不传，
+   * 面板那一页退回老路（关面板 → openRoguelike）。
+   */
+  let expedition: Parameters<OpenSetupPanel>[2] extends infer O
+    ? O extends { expedition?: infer E } ? E : undefined
+    : undefined;
+  try {
+    const saved = readRogueProgress();
+    const profile = saved?.profile;
+    if (profile && !saved?.run) {
+      const snapshot = () => {
+        const cur = readRogueProgress();
+        return cur && !cur.run && JSON.stringify(cur.profile) === JSON.stringify(profile) ? cur : null;
+      };
+      expedition = {
+        profile,
+        change(action: BaseAction) {
+          const cur = snapshot();
+          if (!cur) return null;
+          const next = changeBase(cur.profile, action);
+          if (next === cur.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+          return readRogueProgress()?.profile ?? null;
+        },
+        start: (id, squad) => !!snapshot() && startZoneRaid(id, squad),
+        exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
+        replace(target) {
+          if (!snapshot()) return false;
+          try {
+            if (target === 'backup') {
+              if (!restoreRogueBackup(localStorage)) return false;
+            } else {
+              if (target.run?.activeRaid) {
+                const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
+                if (!board || !matchesRaid(board, target.run)) return false;
+              }
+              if (!writeRogueProgress(target)) return false;
+            }
+            return true;
+          } catch { return false; }
+        },
+        onHardReset: () => hardResetRogue(),
+      };
+    }
+  } catch { /* 读不到就退回老路 */ }
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
     ...(tab ? { tab } : {}),
     ...(chapter ? { chapter } : {}),
+    ...(expedition ? { expedition } : {}),
   }).then((result) => {
     /*
      * 取消 → 回主界面（2026-12-05，用户定的）。

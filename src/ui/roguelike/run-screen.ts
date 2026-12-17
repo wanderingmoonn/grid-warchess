@@ -80,6 +80,12 @@ interface BaseControls {
   start(zoneId: string, squad: string[]): boolean;
   exportCode(): string;
   replace(progress: RogueProgress | 'backup'): boolean;
+  /**
+   * 可选：把营地**嵌进某个容器**（主界面左栏「远征搜掠」那一页），而不是弹出整页弹窗。
+   * 返回卸载函数——调用方换页/关门时调它把营地摘掉。
+   * 没传就照旧 `document.body.appendChild(mask)`（弹窗）。
+   */
+  host?: HTMLElement;
 }
 
 const unitName = (type: string) => esc(resolveUnitDef(type)?.name ?? '未知兵种');
@@ -152,7 +158,7 @@ export function hardResetButton(reset: () => boolean, archive = false): HTMLButt
   return btn;
 }
 
-export function openBase(base: BaseControls) {
+export function openBase(base: BaseControls): (() => void) | void {
   let p = base.profile;
   let tab: keyof typeof tabs = 'deploy';
   let filter = 'all';
@@ -171,13 +177,27 @@ export function openBase(base: BaseControls) {
   }
   const mask = document.createElement('div');
   mask.className = 'modal-mask rogue-mask';
-  mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="远征营地">
-    <div class="modal-head"><div class="rb-row"><h2 class="modal-title-ico">${uiIcon('swords')}远征营地</h2>
-      <div class="mg-actions"><button class="btn btn-sm" data-act="open-guide">玩法引导</button>
-      ${button('close', '关闭')}</div></div>
-      <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
-        `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
-    <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
+  const embedded = !!base.host;
+  if (embedded) {
+    // 嵌进主界面右栏：整个营地当一页（`.start-col` 的内容区），不要遮罩/弹窗外壳
+    mask.classList.add('rogue-embed');
+    // 嵌入时面板顶栏已经写着「远征搜掠」，这里不再重复一个大标题——只留页签
+    mask.innerHTML = `<div class="rogue-embed-inner" role="region" aria-label="远征营地">
+      <div class="modal-head"><div class="rb-row"><div class="mg-actions" style="margin-left:auto">
+        <button class="btn btn-sm" data-act="open-guide">玩法引导</button>
+        ${button('close', '返回')}</div></div>
+        <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
+          `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
+      <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
+  } else {
+    mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="远征营地">
+      <div class="modal-head"><div class="rb-row"><h2 class="modal-title-ico">${uiIcon('swords')}远征营地</h2>
+        <div class="mg-actions"><button class="btn btn-sm" data-act="open-guide">玩法引导</button>
+        ${button('close', '关闭')}</div></div>
+        <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
+          `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
+      <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
+  }
   const body = mask.querySelector<HTMLElement>('.modal-body')!;
   const foot = mask.querySelector<HTMLElement>('.modal-foot')!;
   const message = (t: string) => { mask.querySelector('[role=status]')!.textContent = t; };
@@ -414,8 +434,14 @@ export function openBase(base: BaseControls) {
       return draw(true);
     }
     if (act === 'zone-start') {
-      if (base.start(p.selectedZoneId, p.barracks.filter(u => selected.has(u.uid!)).map(u => u.uid!))) mask.remove();
-      else message('出勤失败，请检查编队、存储空间或重新打开基地。');
+      if (base.start(p.selectedZoneId, p.barracks.filter(u => selected.has(u.uid!)).map(u => u.uid!))) {
+        /*
+         * 嵌入主界面面板时：开局面板是宿主，摘掉营地不够——要让宿主整个关门
+         * （`onClose` 在嵌入时绑的是"关面板"）。弹窗模式下 mask.remove() 照旧。
+         */
+        mask.remove();
+        if (base.host) base.onClose();
+      } else message('出勤失败，请检查编队、存储空间或重新打开基地。');
       return;
     }
     if (act === 'codex-kind') { codexKind = id; return draw(); }
@@ -451,7 +477,7 @@ export function openBase(base: BaseControls) {
         if (!window.confirm('用上次备份覆盖当前存档？')) return;
         target = 'backup';
       } else return;
-      if (base.replace(target)) mask.remove();
+      if (base.replace(target)) { mask.remove(); if (base.host) base.onClose(); }
       else message('操作失败，请检查备份、存档内容或存储空间。');
       return;
     }
@@ -489,6 +515,11 @@ export function openBase(base: BaseControls) {
     if (act === 'heal-all' && p.barracks.some(u => health(u).cost)) message('金币不足，部分伤员尚未治疗。');
   });
   draw();
+  if (embedded) {
+    base.host!.innerHTML = '';
+    base.host!.appendChild(mask);
+    return () => mask.remove();
+  }
   document.body.appendChild(mask);
 }
 
