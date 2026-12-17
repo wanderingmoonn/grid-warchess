@@ -129,7 +129,7 @@
 | **P5** | **粉末雨打死人 → 原地生成雕像** | `settleStatueDust` 里（**不分敌我**，范围内每个打死的都算）：打前 `before` 快照里活着、打后 `hp<=0` 的单位 → 从 `state.units` 摘掉、`api.spawn(state, 死者.owner, 'statue', 死者.x, 死者.y, 死者.board)` + `markUnitUncontrolled`（**单位级** `custom['containment:uncontrolled'] = true`）+ 战报。为此 `rules.isUnitUncontrolled(unit, def)` = 兵种级 `def.uncontrolled` **或** 单位级 custom；`commandBlockedBy`/`runUncontrolledForTurn`/界面可动计数 改用它 | 测试：范围内 A/B 民兵各被 150 打死 → 各原地生一只同主人雕像、`isUnitUncontrolled` 为真、玩家命令被拒「不受控制」、`unitAiOf` 立刻有 `statue-stalk`；普通雕像不受影响 | ✅ 完成（2026-12-17） |
 | **P6** | **3 个自己方回合后 → 雕像满血复活** | 00:29 用户定：**不是每个标记格都生成**——只由「原雕像死亡的那一格」（留痕 `custom['containment:origin']`）**原地生成一只**满血雕像；其余留痕到期只删除。同时修了 P3 的一个 bug：25 格留痕原来**每条各打一次 150（=25 次伤害）** → 改成**按批（`custom['containment:batch']`）结算一次**（一片粉末雨 = 一次 150）。格子被占 → 逐圈找最近 `api.canStandAt` 的格子；归属 = `mark.owner` | 测试：25 格带 origin 的粉末 ticks=2 → 下一回合只在 (5,5) 生 1 只满血；中心被占 → 落到相邻格；3 个自己方回合前不复活；别的方回合不计 | ✅ 完成（2026-12-17） |
 | **P7** | **连锁 / 防爆** | 00:36 用户：**粉末雨打碎的雕像不原地生成新雕像**（P5 循环里 `now.type === 'statue'` 跳过；其他兵种照旧变雕像）。P4 的 onUnitKilled 照旧铺新粉（「连锁就是可怕的后果之一」）。**另：凝视也把攻击次数降为 0**——`modifyAttacks`：被凝视的雕像 `attacksPerTurn = 0` → 挨打时 `countersLeft = 0` → **不反击** | 测试：粉末雨里雕像被打死 → 0 只新雕像（对照：民兵照旧变雕像）；被凝视雕像 `attacksPerTurn === 0`，打它它不反击 | ✅ 完成（2026-12-17） |
-| **P8** | **规则书 + 回归** | `npm run manual` 重新生成（`manualNotes` 补一句粉末雨）；`test:rules` / `test:ui` / `lint:boards` 全绿 | 全绿、文档表打勾 | ⬜ |
+| **P8** | **规则书 + 回归** | 已重生成 `npm run manual`（`public/manual-pack-containment.html` 含「粉末雨」能力词条与 6 条说明）；`tsc --noEmit`、`test:rules` 1410、`test:ui` 479、`lint:boards` 12/12、收容包 30 项**全绿** | 全绿；P0~P8 全表打勾 | ✅ 完成（2026-12-17） |
 
 **依赖**：P0、P1 可并行；P2 依赖 P1（雕像开 `canHitAllies`）；P4 只要 P0/P1 就够（铺留痕）；P3/P5/P6 依赖 P4（留痕先铺上）；P7 依赖 P4~P6。
 
