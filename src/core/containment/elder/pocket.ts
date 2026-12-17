@@ -11,6 +11,7 @@
  */
 import type { Board, GameState, Tile, Unit } from '../../types.ts';
 import { earthW, earthH } from '../../query.ts';
+import { boardOf } from '../../board.ts';
 import { nextRandom } from '../../rng.ts';
 import { addDecayTurns } from './decay.ts';
 
@@ -68,6 +69,8 @@ export function ensurePocket(s: GameState): string {
       w: size,
       h: size,
       tiles,
+      // 每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
+      pocketNextPulseTurn: s.turn + 10 + Math.floor(nextRandom(seed >>> 0).value * 11),
     } as Board,
   };
   return POCKET_BOARD;
@@ -106,6 +109,52 @@ export function isInPocket(u: Unit): boolean {
  * 「每回合」= 当前行动方的回合开始（对口袋里所有人，不分主人？—— 作者："里面所有单位每回合
  * 都会获得 2 层衰朽"→ 每个回合开始都对里面所有单位 +2）。
  */
+/**
+ * 口袋次元：每 **10~20 回合**（随机，种子化）把里面**所有非恐怖老人单位**随机传回地球
+ * （2026-12-17 作者）。
+ */
+export function pocketPulseOf(s: GameState): void {
+  const b = s.boards?.[POCKET_BOARD];
+  if (!b) return;
+  if (b.pocketNextPulseTurn === undefined) {
+    b.pocketNextPulseTurn = s.turn + 10 + Math.floor(nextRandom(s.seed >>> 0).value * 11);
+  }
+  if (s.turn < b.pocketNextPulseTurn) return;
+  const victims = s.units.filter((u) => u.hp > 0 && isInPocket(u) && u.type !== 'horror-elder');
+  for (const u of victims) {
+    const spot = randomEarthSpot(s);
+    if (!spot) continue;
+    u.board = 'earth';
+    u.x = spot.x;
+    u.y = spot.y;
+  }
+  // 排下一次
+  const r = nextRandom(s.seed >>> 0);
+  s.seed = r.seed >>> 0;
+  b.pocketNextPulseTurn = s.turn + 10 + Math.floor(r.value * 11);
+}
+
+/** 地球上一个随机可站陆地格；没找到返回 null。 */
+function randomEarthSpot(s: GameState): { x: number; y: number } | null {
+  const w = earthW(s);
+  const h = earthH(s);
+  const grid = boardOf(s, 'earth');
+  const spots: Array<{ x: number; y: number }> = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = grid.tiles[y * w + x];
+      if (!t) continue;
+      if (t.terrain === 'water' || t.terrain === 'mountain' || t.terrain === 'void') continue;
+      if (s.units.some((u) => u.hp > 0 && (u.board ?? 'earth') === 'earth' && u.x === x && u.y === y)) continue;
+      spots.push({ x, y });
+    }
+  }
+  if (spots.length === 0) return null;
+  const r = nextRandom(s.seed >>> 0);
+  s.seed = r.seed >>> 0;
+  return spots[Math.floor(r.value * spots.length)]!;
+}
+
 export function settlePocketDecay(s: GameState): void {
   if (!hasPocket(s)) return;
   const inside = s.units.filter((u) => u.hp > 0 && isInPocket(u));

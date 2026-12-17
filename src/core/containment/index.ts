@@ -15,7 +15,7 @@ import { WAXING_STATUS_DEF } from './wax/waxing.ts';
 import { ELDER_MODULE } from './elder/index.ts';
 import { LIZARD_MODULE } from './lizard/index.ts';
 import { DECAY_STATUS_DEF } from './elder/decay.ts';
-import { settlePocketDecay, POCKET_BOARD } from './elder/pocket.ts';
+import { settlePocketDecay, POCKET_BOARD, pocketPulseOf } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 import { mergeHooks } from './common/merge-hooks.ts';
 import { assignStatueArt } from './statue/art.ts';
@@ -72,6 +72,8 @@ export const CONTAINMENT: Expansion = {
       ELDER_MODULE.hooks.onTurnStart?.(c);
       LIZARD_MODULE.hooks.onTurnStart?.(c);
       settlePocketDecay(c.state);
+      // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
+      pocketPulseOf(c.state);
     },
     /*
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么

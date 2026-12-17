@@ -4031,10 +4031,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (trackHit) faces.push({ cell: hitCell, points: roof });
   }
 
-  /** 雕像：全灰 */
-  const MONO_FILTER = 'grayscale(1)';
+  /** 雕像：全灰（像素后处理，不再依赖 canvas ctx.filter —— 有些环境/合成会把 filter 吞掉） */
+  const MONO_MODE = 'mono' as const;
   /** 蜡像：蜡色（橙黄） */
-  const WAX_FILTER = 'sepia(0.85) saturate(1.6) hue-rotate(-12deg) brightness(1.06)';
+  const WAX_MODE = 'wax' as const;
   /** 离屏 canvas（给带滤镜的单位用；懒创建） */
   let filterCanvas: HTMLCanvasElement | null = null;
   let filterCtx: CanvasRenderingContext2D | null = null;
@@ -4047,13 +4047,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintColoredUnit(
     ctx: CanvasRenderingContext2D,
     opts: AngledUnitPaintOpts,
-    filter: string | undefined,
+    mode: 'mono' | 'wax' | undefined,
   ): ReturnType<typeof paintAngledUnit> {
-    if (!filter) return paintAngledUnit(ctx, opts);
+    if (!mode) return paintAngledUnit(ctx, opts);
     const doc = canvas.ownerDocument;
     if (!filterCanvas) {
       filterCanvas = doc.createElement('canvas');
-      filterCtx = filterCanvas.getContext('2d');
+      filterCtx = filterCanvas.getContext('2d', { willReadFrequently: true }) ?? filterCanvas.getContext('2d');
     }
     const fctx = filterCtx;
     if (!fctx) return paintAngledUnit(ctx, opts);
@@ -4070,13 +4070,67 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     } catch {
       /* 旧环境：用单位矩阵 */
     }
+    /*
+     * 只把单位画进离屏 canvas，然后**像素级后处理**（2026-12-17 用户：颜色还是没变）：
+     * 不再用 ctx.filter（部分环境/合成路径不把它落进像素），改为 getImageData → 改每个像素
+     * （mono=灰度；wax=橙黄）→ putImageData 到主 ctx 的同一位置。
+     */
     const hit = paintAngledUnit(fctx, opts);
+    let img: ImageData | null = null;
+    try {
+      img = fctx.getImageData(0, 0, w, h);
+    } catch {
+      img = null;
+    }
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.filter = filter;
-    ctx.drawImage(filterCanvas, 0, 0);
+    if (img) {
+      recolorPixels(img, mode);
+      ctx.putImageData(img, 0, 0);
+    } else {
+      ctx.drawImage(filterCanvas, 0, 0);
+    }
     ctx.restore();
     return hit;
+  }
+
+  /** 像素后处理：mono=灰度；wax=蜡色（橙黄）。就地改 ImageData。 */
+  function recolorPixels(img: ImageData, mode: 'mono' | 'wax'): void {
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i]!, g = d[i + 1]!, b = d[i + 2]!;
+      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (mode === 'mono') {
+        const v = Math.round(y);
+        d[i] = v; d[i + 1] = v; d[i + 2] = v;
+      } else {
+        // 蜡色（橙黄）：向暖黄偏——保留明度、把色相压向橙
+        d[i] = Math.min(255, y * 1.28 + 18);
+        d[i + 1] = Math.min(255, y * 1.02 + 6);
+        d[i + 2] = Math.max(0, y * 0.55);
+      }
+    }
+  }
+
+  /**
+   * 把主 ctx 上「以 (x,y)（场景坐标）为中心、约 40×60（×scale）的一小块区域」做像素后处理
+   * （mono=灰度 / wax=蜡色）。兜底卡牌用。2026-12-17。
+   */
+  function recolorRegion(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, mode: 'mono' | 'wax'): void {
+    let sx = 1, sy = 1;
+    try {
+      const m = ctx.getTransform?.();
+      if (m) { sx = Math.abs(m.a) || 1; sy = Math.abs(m.d) || 1; }
+    } catch { /* ignore */ }
+    const rw = Math.ceil(31 * scale * sx);
+    const rh = Math.ceil(52 * scale * sy);
+    const px0 = Math.round(x * sx - rw / 2);
+    const py0 = Math.round(y * sy - rh * 0.62);
+    try {
+      const img = ctx.getImageData(px0, py0, rw, rh);
+      recolorPixels(img, mode);
+      ctx.putImageData(img, px0, py0);
+    } catch { /* 读不到像素（跨域/安全）→ 放弃着色 */ }
   }
 
   function paintUnit(
@@ -4184,7 +4238,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        * 把 filter 冲掉。改成：先画到**离屏 canvas**（原样），再用主 ctx 的 filter 把离屏图 drawImage 贴上去
        * —— filter 在 drawImage 这一刻生效。
        */
-      const hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_FILTER : unit.type === 'wax-effigy' ? WAX_FILTER : undefined);
+      const hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
       badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
@@ -4195,14 +4249,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     const y = groundY + (cam.topDown ? 15.5 : 0);
+    /*
+     * 无画师走兜底卡牌（2026-12-17）：雕像/蜡像也要着色 —— 照常画，画完对块区域做**像素后处理**
+     * （ctx.filter 不靠谱：部分环境/合成会把 filter 吞掉）。
+     */
+    const cardMode: 'mono' | 'wax' | undefined = mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined;
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(pScale, pScale);
     ctx.translate(-x, -y);
     if (dim) ctx.globalAlpha = 0.72;
-    // 无专属画师走卡牌兜底：雕像/蜡像也要着色的（2026-12-17）
-    if (mono) ctx.filter = 'grayscale(1)';
-    else if (unit.type === 'wax-effigy') ctx.filter = 'sepia(0.85) saturate(1.6) hue-rotate(-12deg) brightness(1.06)';
 
     // 落地投影（空军投影偏下以体现悬空感）
     ctx.fillStyle = airborne ? '#2d271e42' : '#352e2460';
@@ -4271,6 +4327,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     ctx.restore();
+    if (cardMode) recolorRegion(ctx, x, y, pScale, cardMode);
     badge();
     if (trackHit) {
       const sprite = cam.topDown ? undefined : { outline: cardShape, x, y, scale: pScale };

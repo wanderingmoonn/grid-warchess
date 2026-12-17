@@ -23,6 +23,7 @@ import * as sandboxMod from '../../../src/core/sandbox.ts';
 import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import * as containmentMod from '../../../src/core/containment-packs.ts';
 import * as waxAssimilateMod from '../../../src/core/containment/wax/assimilate.ts';
+import * as pocketMod from '../../../src/core/containment/elder/pocket.ts';
 import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
@@ -235,6 +236,7 @@ export function run() {
   runP8b();
   runP8c();
   runStatueArt();
+  runPocketPulse();
   runElderSpawnHook();
 }
 
@@ -853,5 +855,35 @@ export function runElderSpawnHook() {
     const waxes = s.units.filter((u) => u.type === 'wax-effigy' && u.id !== wax.id);
     assert.equal(waxes.length, 1, '原地变成新蜡像');
     assert.equal(waxes[0].custom['wax:artId'], 'militia', '新蜡像美术 = 被同化单位的（militia）');
+  });
+}
+
+
+/** 口袋次元：每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17） */
+export function runPocketPulse() {
+  console.log('\n口袋次元随机传送（2026-12-17）');
+
+  test('口袋次元每 10~20 回合把里面所有非恐怖老人单位随机传回地球（老人留下）', () => {
+    const { ensurePocket, pocketPulseOf, POCKET_BOARD } = pocketMod;
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; refreshMemory(s);
+    ensurePocket(s);
+    const b = s.boards[POCKET_BOARD];
+    assert.ok(typeof b.pocketNextPulseTurn === 'number', '建口袋时初始化 pocketNextPulseTurn');
+    const gap = b.pocketNextPulseTurn - s.turn;
+    assert.ok(gap >= 10 && gap <= 20, `下一次脉冲在 10~20 回合内（实际 ${gap}）`);
+    const elder = place2(s, 'B', 'horror-elder', 2, 2); elder.board = POCKET_BOARD;
+    const st = place2(s, 'A', 'statue', 3, 3); st.board = POCKET_BOARD; st.custom = { 'statue:artId': 'militia' };
+    const wx = place2(s, 'A', 'wax-effigy', 4, 4); wx.board = POCKET_BOARD; wx.custom = { 'wax:artId': 'archer' };
+    s.turn = b.pocketNextPulseTurn;
+    pocketPulseOf(s);
+    assert.equal(st.board, 'earth', '雕像被传回地球');
+    assert.equal(wx.board, 'earth', '蜡像被传回地球');
+    assert.equal(elder.board, POCKET_BOARD, '恐怖老人留在口袋次元');
+    assert.equal(st.custom['statue:artId'], 'militia', '传送不丢美术（statue）');
+    assert.equal(wx.custom['wax:artId'], 'archer', '传送不丢美术（wax）');
+    const gap2 = s.boards[POCKET_BOARD].pocketNextPulseTurn - s.turn;
+    assert.ok(gap2 >= 10 && gap2 <= 20, `下一次脉冲再排 10~20（实际 ${gap2}）`);
   });
 }
