@@ -92,6 +92,8 @@ import type { PlayerView } from './core/fog.ts';
 import {
   abilityApi,
   applyAction,
+  applyUnitAiAction,
+  isUnitUncontrolled as isUnitUncontrolledRule,
   attackableTargets,
   bridgeAttackAt,
   buildSiteIndices,
@@ -6416,7 +6418,17 @@ async function runAiTurn(
       }
     }
 
-    const result = applyAction(state, action);
+    /*
+     * 不受控制单位（雕像/恐怖老人/增殖蜡像/不灭孽蜥）的动作：AI 席位的接管层会
+     * 替它们问出自己的单兵 AI 动作，但玩家那条 `applyAction` 会被「不受控制」挡掉
+     * （2026-12-17：AI 席位的孽蜥站着不动）。走 `applyUnitAiAction` 放行**只限
+     * 不受控单位自己**，普通兵和玩家命令照旧在 `applyAction` 里受一样检查。
+     */
+    const actorUnitId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
+    const actorUnit = actorUnitId ? state.units.find((u) => u.id === actorUnitId) : undefined;
+    const result = actorUnit && isUnitUncontrolledRule(actorUnit, state.unitTypes[actorUnit.type])
+      ? applyUnitAiAction(state, action)
+      : applyAction(state, action);
     if (!result.ok) {
       /*
        * **动作被拒要留痕**（2026-11-19）。

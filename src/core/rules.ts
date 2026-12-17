@@ -196,7 +196,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -6478,7 +6478,27 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   return applyActionRaw(s, action, actor);
 }
 
-/** 内部入口：允许命令「不受控制」的单位（只给 `runUncontrolledForTurn` 用） */
+/**
+ * AI 替「不受控制」单位执行它自己单兵 AI 要来的动作（2026-12-17）。
+ *
+ * 为什么单独开一个口子：`不受控制` 的语义是"**玩家**不能给它下命令"，
+ * 不是"连它自己单兵 AI 要做什么都做不了"。AI 席位的接管层（`unit-ai-turn.ts`）
+ * 会给这些单位问出动作，但主循环走的是公开的 `applyAction`，会被
+ * `commandBlockedBy` 以「XX不受控制」拒掉——于是 AI 席位的孽蜥/雕像永远站着不动
+ * （玩家回合开局有 `runUncontrolledForTurn` 兜底，所以只有"不受控单位在 AI 席位"
+ * 才暴露）。
+ *
+ * 约束：只有**轮到 `s.current` 这一席、且动作指向的是「不受控制」的单位**才放行；
+ * 玩家给不受控单位下命令走的仍是 `applyAction`（照拒）。别把它当玩家后门。
+ */
+export function applyUnitAiAction(s: GameState, action: Action): ActionResult {
+  const actorId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
+  const unit = actorId ? s.units.find((u) => u.id === actorId) : undefined;
+  const allow = !!unit && isUnitUncontrolled(unit, utype(s, unit.type));
+  return applyActionRaw(s, action, s.current, allow);
+}
+
+/** 内部入口：允许命令「不受控制」的单位（只给 `runUncontrolledForTurn` / `applyUnitAiAction` 用） */
 function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUncontrolled = false): ActionResult {
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
@@ -9912,6 +9932,13 @@ export function cityName(city: City): string {
 registerVisionSources((s, p, fn) => {
   forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit }));
 });
+
+/**
+ * 给收容等下层模块用的**实际视野**读数（2026-12-17）。
+ * 那些模块要判"某单位的视野罩不罩得住"，但不能 import 本文件（会成环，
+ * 见 `src/core/containment/README.md`）。这里把 `visionOf` 注入进 `query.ts`。
+ */
+registerVisionRadius((s, unit) => visionOf(s, unit));
 
 /**
  * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。

@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf } from '../../../src/core/rules.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
@@ -167,6 +167,22 @@ export function run() {
     refreshMemory(s);
     assert.equal(statueIsWatched(s, st), false, '丘陵挡住敌弓手的视线 → 雕像不被注视');
     assert.equal(movePower(s, st), 8);
+  });
+
+  test('凝视：按观察者的**实际视野**算（站高地看得更远 → 雕像照样被注视）', () => {
+    // 敌弓手（兵种视野 3）在 (5,1)，雕像在 (5,5)：距离 4 —— 原始视野够不着
+    let s = flat();
+    let st = place2(s, 'B', 'statue', 5, 5);
+    place2(s, 'A', 'archer', 5, 1);
+    refreshMemory(s);
+    assert.equal(statueIsWatched(s, st), false, '平地：弓手视野 3，距离 4 看不到 → 不被注视');
+    assert.equal(movePower(s, st), 8);
+    // 弓手站上高原（地形给视野加成）→ 实际视野 > 3 → 看得见雕像 → 被注视
+    s.tiles[1 * s.w + 5].terrain = 'plateau';
+    refreshMemory(s);
+    assert.ok(visionOf(s, s.units.find((u) => u.type === 'archer')) > 3, '高原上的弓手实际视野比兵种表大');
+    assert.equal(statueIsWatched(s, st), true, '实际视野罩得住 → 被注视');
+    assert.equal(movePower(s, st), 0, '被注视 → 移动力 0（不再因为只看兵种视野而放跑）');
   });
 
   test('凝视：城市 / 雕像不算盯它的眼睛', () => {

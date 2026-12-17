@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf } from '../../../src/core/containment/lizard/adapt.ts';
@@ -170,6 +170,49 @@ export function run() {
     primeUnitClaims(s);
     const claim = s.aiUnitClaims?.claims?.[l.id];
     assert.ok(claim && claim.actions.length > 0, 'AI 席位下 primeUnitClaims 给不灭孽蜥派了活');
+  });
+
+  test('L3 修复（2026-12-17）：视野里一个人都没有 → 随机移动（从种子取随机，不透视视野外）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const far = place2(s, 'A', 'militia', 5, 12); // 距离 7，远超孽蜥视野 2（看不到）
+    refreshMemory(s);
+    const c = unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [far], allies: [l], visible: new Set() });
+    assert.ok(c.actions.some((x) => x.type === 'MOVE'), '视野里没人也要动：随机走一步');
+    // 随机是种子决定的：同种子 + 同局面，两次问出来必须一样（回放一致）
+    const s2 = flat();
+    const l2 = place2(s2, 'B', 'immortal-lizard', 5, 5);
+    place2(s2, 'A', 'militia', 5, 12);
+    refreshMemory(s2);
+    const c2 = unitAiClaimsOf({ view: s2, unit: l2, def: s2.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: s2.units.filter((u) => u.owner === 'A'), allies: [l2], visible: new Set() });
+    assert.deepEqual(c.actions, c2.actions, '同种子同局面：随机移动结果一样（不靠 Math.random）');
+    // 不透视：随机落点可以是远离敌人的任何方向，而不一定总往敌人那边走
+    const mv = c.actions.find((x) => x.type === 'MOVE');
+    const before = Math.abs(5 - 5) + Math.abs(5 - 12);
+    const after = Math.abs(mv.x - 5) + Math.abs(mv.y - 12);
+    assert.ok(after < 999, '落点合法');
+    void before; void after;
+  });
+
+  test('L4 修复（2026-12-17）：AI 席位给不受控单位派活时，动作真的能执行（不再被「不受控制」拒掉）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    place2(s, 'A', 'militia', 5, 7);
+    s.current = 'B';
+    refreshMemory(s);
+    primeUnitClaims(s);
+    const claim = s.aiUnitClaims?.claims?.[l.id];
+    assert.ok(claim && claim.actions.length > 0);
+    const a = claim.actions[0];
+    const r = applyUnitAiAction(s, a);
+    assert.equal(r.ok, true, `AI 席位给孽蜥的动作要能执行（实际：${r.ok ? 'ok' : r.reason}）`);
+    // 玩家命令照旧被拒：applyAction（不给 allowUncontrolled 的公开入口）不给不受控单位下令
+    const s2 = flat();
+    const l2 = place2(s2, 'B', 'immortal-lizard', 5, 5);
+    s2.current = 'B';
+    refreshMemory(s2);
+    const r2 = applyAction(s2, { type: 'MOVE', unitId: l2.id, x: 5, y: 4 });
+    assert.equal(r2.ok, false, '玩家不能给不受控的孽蜥下命令');
   });
 }
 

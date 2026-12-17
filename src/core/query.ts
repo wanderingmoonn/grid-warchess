@@ -319,6 +319,26 @@ export function registerVisionSources(
 }
 
 /**
+ * 规则层注入：**某个单位此刻的实际视野半径**（含地形/驻军/状态/扩展钩子）。
+ *
+ * 为什么放这里：`visionOf` 住在 `rules.ts`（它会跑扩展的 `modifyVision` 钩子和状态修正），
+ * 而收容包里"凝视"这类判断要读"实际视野"，又不能 import `rules.ts`（会成环，见
+ * `src/core/containment/README.md`）。用和 `registerVisionSources` 同一个注入法：
+ * `rules.ts` 加载时注册，收容等低层模块用 `visionRadiusOf(s, unit)` 查。
+ * 没注入时返回 -1（调用方回退自己的估算）。
+ */
+let visionRadiusReader: ((s: GameState, unit: Unit) => number) | null = null;
+
+export function registerVisionRadius(fn: (s: GameState, unit: Unit) => number): void {
+  visionRadiusReader = fn;
+}
+
+/** 某个单位此刻的**实际视野半径**（走 `rules.visionOf` 注册进来的那份）；没注入返回 -1 */
+export function visionRadiusOf(s: GameState, unit: Unit): number {
+  return visionRadiusReader ? visionRadiusReader(s, unit) : -1;
+}
+
+/**
  * 视野半径判定：**曼哈顿距离**。
  *
  * 本作所有"几格"的口径都是曼哈顿（移动、攻击、威胁圈），视野原来写成

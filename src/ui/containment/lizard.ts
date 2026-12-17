@@ -1,19 +1,20 @@
 /**
- * 收容扩展 · 不灭孽蜥（`immortal-lizard`）美术草案（2026-12-17）。
+ * 收容扩展 · 不灭孽蜥（`immortal-lizard`）美术（2026-12-17 重画：四足贴地大蜥蜴）。
  *
- * 参照奇想包：
- *   · 蛇人（fantasy-era1 的 paintSerpentMan）：爬行类鳞色板 serpLit/SerpMid/SerpShade/SerpBelly
- *     （暗青绿硬鳞 #65967e / #3f6c58 / #264639 + 暖骨腹鳞 #d4c398）、粗壮盘尾、宽颈；
- *   · 西方龙（fantasy-era56 的 paintMagicDragon）：龙爪（drawDragonClaw 的三指利爪）、
- *     S 形长颈、背脊棘刺、腹鳞。
+ * 作者 2026-12-17 实机反馈：「不灭孽蜥被画成了人形，实际上这是个蜥蜴」——
+ * 第一版是双足站立的"蜥蜴人"，不对。现在是**四脚着地、贴地爬行的大蜥蜴**：
+ *   · 身体矮而长（头在右、尾拖在左）——不走人形；四条腿叉开撑地；
+ *   · 背脊一排棘刺、粗尾巴（前粗后细，尾尖上翘）；
+ *   · 凶恶的巨蜥头：长吻、琥珀色竖瞳眼、利齿、低棘冠；颈下/腹底骨白腹鳞；
+ *   · 暗青绿硬鳞（受光西北、背光右下，同标准人形约定）。
  *
- * 形象：一只**双足站立的爬行类巨蜥**——鳞甲青绿、背脊一排棘刺、粗尾拖地、
- *       利爪、凶恶的爬行类头颅（黄眼、竖瞳、利齿）；颈侧与腹部有**骨白色腹鳞**。
+ * ── 坐标系约定（和 `elder.ts` 一致，见 `containment/index.ts` 的 wrapContainmentPainter）─
+ * 原点 = 脚底中心，1 倍大小，y 向上为负；**只朝右画**，朝左由 `ctx.scale(opts.facing,1)` 镜像
+ * （`facing` 被外面包成 ±1，当镜像用——别把它当缩放倍数）。
  *
- * ── 增强适应（每个出生个体都靠 `scale` 放大，见下）────────────────
- * 调用方根据 `adapt.hpMul`（每次死亡复活 ×2）把 `opts.scale` 线性放大：
- *   scale = 1 + 0.12 * (hpMul 的 log2 之类) —— 在 `angled-board` 的 paintUnit 里已按 `opts.scale` 应用；
- *   本画笔自己不再缩放（引擎已经 scale 过了）。
+ * ── 尺寸 ──
+ * 四足身长约 22 单位（-11..+11），背高约 -9、最高棘刺 -11（比 21 高的人形矮一截，是趴着的）。
+ * 放大（重生后 `opts.scale`）已由外面乘过，本文件不再做缩放。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { poly, strokeSeg } from '../angled-units-era1.ts';
@@ -23,6 +24,7 @@ export const LIZARD_COL = {
   scaleLit: '#6f9a78',   // 受光鳞（西北）
   scaleMid: '#45705a',
   scaleShade: '#2a473a', // 背光鳞（右下）
+  scaleDeep: '#1d3329',  // 最暗鳞（鳞纹/背脊暗线）
   belly: '#c9b48a',      // 腹鳞 / 颈下（骨白暖色）
   bellyShade: '#9c8763',
   spine: '#22382e',      // 背脊棘刺
@@ -36,34 +38,38 @@ export const LIZARD_COL = {
 } as const;
 
 function shadow(ctx: CanvasRenderingContext2D): void {
+  // 贴地长影：朝东南（右下）拖出去
   ctx.save();
   ctx.fillStyle = 'rgba(28, 28, 20, 0.30)';
   ctx.beginPath();
-  ctx.ellipse(1.4, 0.8, 6.6, 2.6, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.6, 0.9, 11.2, 3.0, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
 /**
- * 不灭孽蜥：双足站立、前倾的爬行巨蜥。
- * 坐标沿用标准人形（原点=脚心，y 向上为负，总高≈21px，受光西北）。
+ * 不灭孽蜥：四足贴地的大蜥蜴（头在右、尾拖在左）。
+ * 坐标：原点=脚底中心，y 向上为负；朝右画。
  */
 export function paintImmortalLizard(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const C = LIZARD_COL;
+
   ctx.save();
   ctx.scale(opts.facing, 1);
+  // 整体放大到有存在感（一格约 29 单位宽，躯干和背棘要占满格子），并略上提离开血条
+  ctx.scale(1.45, 1.45);
+  ctx.translate(0, -1.4);
 
   shadow(ctx);
 
-  const C = LIZARD_COL;
-
-  // ── 1. 粗尾：从胯后拖到左下（蛇人式的盘绕尾，但更短更粗）──
+  // ── 1. 粗尾：从胯后拖到左下，前粗后细、尾尖上翘 ──
   ctx.beginPath();
-  ctx.moveTo(-2.6, -8.0);
-  ctx.quadraticCurveTo(-5.8, -6.4, -6.4, -3.0);
-  ctx.quadraticCurveTo(-6.6, -0.4, -4.4, 0.2);
-  ctx.quadraticCurveTo(-7.2, 1.2, -8.6, -1.4);   // 尾梢往上翘
-  ctx.quadraticCurveTo(-8.0, -6.0, -5.0, -8.6);
-  ctx.quadraticCurveTo(-3.8, -9.2, -2.6, -8.4);
+  ctx.moveTo(-5.0, -5.6);
+  ctx.quadraticCurveTo(-9.6, -4.6, -11.4, -1.6);
+  ctx.quadraticCurveTo(-12.6, 0.3, -10.4, 1.0);   // 尾尖往回勾
+  ctx.quadraticCurveTo(-9.6, -0.2, -8.4, -0.6);
+  ctx.quadraticCurveTo(-6.8, -1.2, -5.0, -1.2);
+  ctx.lineTo(-4.2, -4.0);
   ctx.closePath();
   ctx.fillStyle = C.scaleMid;
   ctx.fill();
@@ -72,130 +78,94 @@ export function paintImmortalLizard(ctx: CanvasRenderingContext2D, opts: AngledU
   ctx.lineJoin = 'round';
   ctx.stroke();
   // 尾的受光面（上缘）
-  ctx.beginPath();
-  ctx.moveTo(-3.0, -8.2);
-  ctx.quadraticCurveTo(-5.6, -6.4, -6.2, -3.0);
-  ctx.quadraticCurveTo(-6.4, -1.4, -5.4, -1.0);
-  ctx.quadraticCurveTo(-6.0, -3.6, -5.2, -6.0);
-  ctx.quadraticCurveTo(-4.4, -7.8, -3.0, -8.2);
-  ctx.closePath();
-  ctx.fillStyle = C.scaleLit;
-  ctx.fill();
+  poly(ctx, [[-5.2, -5.2], [-9.0, -4.2], [-10.8, -1.6], [-10.0, -1.2], [-8.2, -2.6], [-5.4, -3.6]], C.scaleLit);
   // 尾的背光面（下缘）
-  ctx.beginPath();
-  ctx.moveTo(-6.4, -2.8);
-  ctx.quadraticCurveTo(-6.6, -0.4, -4.4, 0.2);
-  ctx.quadraticCurveTo(-7.0, 1.4, -8.4, -1.2);
-  ctx.closePath();
-  ctx.fillStyle = C.scaleShade;
-  ctx.fill();
+  poly(ctx, [[-5.0, -1.4], [-8.2, -0.8], [-10.0, 0.4], [-11.0, 0.2], [-9.4, -0.4], [-5.8, -2.0]], C.scaleShade);
   // 尾节纹（几道横线）
-  strokeSeg(ctx, -5.2, -5.2, -4.8, -3.6, C.scaleShade, 0.34);
-  strokeSeg(ctx, -6.0, -3.2, -5.4, -1.8, C.scaleShade, 0.34);
+  strokeSeg(ctx, -7.4, -4.0, -7.0, -1.6, C.scaleShade, 0.34);
+  strokeSeg(ctx, -9.0, -3.2, -8.6, -1.4, C.scaleShade, 0.34);
+  strokeSeg(ctx, -10.2, -2.2, -9.8, -0.8, C.scaleShade, 0.3);
 
-  // ── 2. 双腿：粗壮的爬行类后肢（屈膝、爪足）──
-  // 后腿（背光）
-  poly(ctx, [[-2.6, -8.2], [-0.8, -8.2], [-1.6, -3.6], [-3.2, -3.2]], C.scaleShade, C.edge, 0.55);
-  poly(ctx, [[-3.4, -3.4], [-1.4, -3.8], [-0.6, -0.6], [-3.0, -0.2]], C.scaleShade, C.edge, 0.5);
-  // 后脚爪（三趾）
-  poly(ctx, [[-3.2, -0.4], [-0.4, -0.6], [-0.2, 0.5], [-3.4, 0.4]], C.clawShade, C.edge, 0.45);
-  // 前腿（受光）
-  poly(ctx, [[0.4, -8.0], [2.2, -7.8], [2.4, -3.2], [0.6, -3.4]], C.scaleMid, C.edge, 0.55);
-  poly(ctx, [[0.6, -3.6], [2.6, -3.2], [3.4, -0.2], [0.8, 0.2]], C.scaleLit, C.edge, 0.5);
-  // 前脚爪
-  poly(ctx, [[0.6, -0.4], [3.6, -0.2], [3.8, 0.7], [0.6, 0.6]], C.claw, C.edge, 0.45);
-  // 爪尖（小三角）
-  poly(ctx, [[3.6, -0.1], [4.6, 0.2], [3.7, 0.6]], C.claw, C.clawShade, 0.25);
-  poly(ctx, [[1.8, 0.0], [2.8, 0.5], [1.7, 0.8]], C.clawShade, undefined, 0);
+  // ── 2. 四条腿（叉开撑地，短而粗壮；远的先画、近的后画）──
+  // 远侧后腿（左后，往左后伸）
+  poly(ctx, [[-4.6, -4.6], [-2.8, -4.2], [-4.2, -1.0], [-6.2, -0.8]], C.scaleShade, C.edge, 0.5);
+  poly(ctx, [[-6.4, -1.0], [-4.0, -1.1], [-3.8, 0.5], [-6.6, 0.5]], C.clawShade, C.edge, 0.42);
+  // 远侧前腿（右前，往右前伸）
+  poly(ctx, [[4.2, -5.0], [6.0, -4.4], [6.8, -1.0], [5.0, -0.6]], C.scaleShade, C.edge, 0.5);
+  poly(ctx, [[5.0, -1.0], [7.2, -1.0], [7.4, 0.5], [5.0, 0.5]], C.clawShade, C.edge, 0.42);
 
-  // ── 3. 躯干：前倾的巨蜥上身（胸腔宽、腰窄——收腰让块面像活物）──
-  poly(ctx, [[-2.8, -15.6], [2.6, -15.2], [1.8, -11.6], [1.6, -9.8], [-1.8, -9.8], [-1.6, -12.0]], C.scaleMid, C.edge, 0.68);
-  // 受光面（西北）
-  poly(ctx, [[-2.6, -15.4], [0.2, -15.3], [0.2, -11.8], [0.0, -10.0], [-1.8, -10.0], [-1.6, -12.0]], C.scaleLit);
-  // 背光面（右下）
-  poly(ctx, [[0.9, -15.1], [2.4, -15.0], [1.8, -11.8], [1.6, -10.0], [1.0, -10.0]], C.scaleShade);
-  // 腹鳞（纵向一条暖色）
-  poly(ctx, [[-0.6, -14.6], [0.6, -14.5], [0.5, -10.4], [-0.4, -10.4]], C.belly);
-  poly(ctx, [[0.2, -14.5], [0.6, -14.5], [0.5, -10.4], [0.2, -10.4]], C.bellyShade);
-  // 胸鳞纹（两三道横纹）
-  strokeSeg(ctx, -1.6, -13.4, 1.2, -13.2, C.scaleShade, 0.34);
-  strokeSeg(ctx, -1.5, -12.2, 1.3, -12.0, C.scaleShade, 0.34);
-  strokeSeg(ctx, -1.4, -11.0, 1.4, -10.8, C.scaleShade, 0.34);
-
-  // 胯（接腰与腿，略前倾）
-  poly(ctx, [[-1.8, -10.2], [1.6, -10.2], [1.8, -8.4], [-1.7, -8.2]], C.scaleMid, C.edge, 0.55);
-  poly(ctx, [[-1.6, -10.1], [0.0, -10.1], [0.0, -8.4], [-1.5, -8.3]], C.scaleLit);
-  poly(ctx, [[0.7, -10.0], [1.5, -10.0], [1.7, -8.5], [0.8, -8.5]], C.scaleShade);
-
-  // ── 4. 背脊棘刺（从头后沿背脊到臀）──
-  poly(ctx, [[-2.6, -14.8], [-3.6, -15.4], [-2.8, -13.4]], C.spine, C.edge, 0.35);
-  poly(ctx, [[-2.9, -12.8], [-3.8, -13.0], [-2.9, -11.6]], C.spine, C.edge, 0.35);
-  poly(ctx, [[-3.0, -10.8], [-3.8, -10.8], [-3.0, -9.8]], C.spine, C.edge, 0.35);
-
-  // ── 5. 双臂与利爪（前伸的爬行类手爪）──
-  // 后臂（背光）：垂而前探
-  poly(ctx, [[-2.2, -15.2], [-3.6, -14.2], [-4.2, -11.4], [-3.0, -11.0]], C.scaleShade, C.edge, 0.5);
-  claw(ctx, -4.4, -10.8, 0.6, 1.0, C);
-  // 前臂（受光）：前伸
-  poly(ctx, [[2.4, -15.0], [4.6, -14.2], [6.0, -11.8], [4.6, -11.0]], C.scaleLit, C.edge, 0.5);
-  claw(ctx, 6.4, -11.4, -0.2, 1.05, C);
-
-  // ── 6. 颈部：S 形前探的爬行类长颈 ──
-  poly(ctx, [[-1.4, -15.4], [2.4, -15.2], [2.0, -17.4], [-0.6, -17.2]], C.scaleMid, C.edge, 0.58);
-  poly(ctx, [[-1.2, -15.5], [0.4, -15.4], [0.2, -17.2], [-0.6, -17.1]], C.scaleLit);
-  // 颈下腹鳞
-  poly(ctx, [[0.8, -15.6], [2.2, -15.5], [2.0, -17.2], [0.9, -17.2]], C.belly);
-
-  // ── 7. 头：凶恶的爬行类头颅（前探、长吻、黄眼竖瞳、利齿）──
-  const hx = 1.9, hy = -17.9;
-  ctx.save();
-  ctx.translate(hx, hy);
-  ctx.scale(0.88, 0.88);
-  ctx.translate(-hx, -hy);
-  // 颅
+  // ── 3. 躯干：低矮的长筒身（前胸宽厚、后腰略收）──
   poly(ctx, [
-    [hx - 1.6, hy - 0.6], [hx - 0.8, hy - 1.6], [hx + 0.6, hy - 1.5], [hx + 1.6, hy - 1.0],
-    [hx + 2.2, hy + 0.2], [hx + 1.4, hy + 0.9], [hx + 0.2, hy + 1.0], [hx - 1.2, hy + 0.6],
+    [-5.6, -6.2], [-3.0, -8.6], [1.6, -8.8], [5.2, -7.6], [6.4, -5.4],
+    [5.6, -3.0], [1.4, -2.0], [-3.6, -2.0], [-5.4, -3.2],
+  ], C.scaleMid, C.edge, 0.66);
+  // 受光面（背部西北）
+  poly(ctx, [[-4.8, -6.4], [-2.6, -8.2], [1.4, -8.4], [4.6, -7.2], [3.0, -6.6], [0.2, -6.4], [-3.4, -5.2]], C.scaleLit);
+  // 背光面（腹底/东侧）
+  poly(ctx, [[1.6, -4.4], [5.4, -4.6], [5.0, -2.6], [1.2, -2.4]], C.scaleShade);
+  poly(ctx, [[-3.4, -3.6], [-1.0, -3.2], [-0.6, -2.0], [-3.4, -2.0]], C.scaleShade);
+  // 腹鳞（贴地一条骨白）
+  poly(ctx, [[-3.2, -3.0], [4.4, -3.0], [4.0, -2.2], [-2.8, -2.2]], C.belly);
+  poly(ctx, [[0.6, -3.0], [4.4, -3.0], [4.0, -2.2], [0.6, -2.2]], C.bellyShade);
+
+  // ── 4. 背脊棘刺（从颈后沿背脊到臀）──
+  poly(ctx, [[-3.0, -8.2], [-4.0, -10.4], [-2.0, -8.6]], C.spine, C.edge, 0.3);
+  poly(ctx, [[-0.6, -8.6], [-1.2, -11.2], [0.6, -8.8]], C.spine, C.edge, 0.3);
+  poly(ctx, [[2.0, -8.4], [2.0, -10.8], [3.2, -7.8]], C.spine, C.edge, 0.3);
+  poly(ctx, [[4.4, -7.6], [5.0, -9.6], [5.4, -6.8]], C.spine, C.edge, 0.3);
+  // 背脊暗线（沿着背的弯势）
+  strokeSeg(ctx, -3.0, -7.8, 4.6, -7.0, C.scaleDeep, 0.36);
+
+  // ── 5. 颈部：向前伸的低颈（前探、粗，不是人的脖子）──
+  poly(ctx, [[5.0, -7.4], [7.6, -6.2], [8.2, -4.4], [6.4, -3.4], [5.2, -4.4]], C.scaleMid, C.edge, 0.56);
+  poly(ctx, [[5.4, -6.6], [7.2, -6.0], [7.6, -5.0], [6.2, -5.2]], C.scaleLit);
+  // 颈下腹鳞
+  poly(ctx, [[5.8, -4.6], [8.0, -4.6], [8.2, -3.8], [6.2, -3.6]], C.belly);
+
+  // ── 6. 头：凶恶的巨蜥头（长吻、黄眼竖瞳、利齿、低棘冠）──
+  const hx = 8.4, hy = -6.6;
+  // 颅（扁平长头）
+  poly(ctx, [
+    [hx - 1.4, hy + 0.6], [hx - 0.8, hy - 1.2], [hx + 0.8, hy - 1.4], [hx + 2.6, hy - 0.8],
+    [hx + 4.2, hy - 0.2], [hx + 3.8, hy + 0.8], [hx + 2.2, hy + 1.4], [hx + 0.2, hy + 1.4],
   ], C.scaleLit, C.edge, 0.55);
   // 头顶背光
-  poly(ctx, [[hx - 1.4, hy - 0.4], [hx - 0.6, hy - 1.5], [hx + 0.6, hy - 1.4], [hx + 1.4, hy - 0.8], [hx + 1.0, hy - 0.4]], C.scaleShade);
-  // 下颌（张开的嘴）
-  poly(ctx, [[hx + 0.2, hy + 0.9], [hx + 2.0, hy + 0.4], [hx + 1.6, hy + 1.3], [hx + 0.2, hy + 1.3]], C.scaleShade, C.edge, 0.45);
-  poly(ctx, [[hx + 0.6, hy + 0.7], [hx + 1.9, hy + 0.3], [hx + 1.5, hy + 0.7], [hx + 0.7, hy + 0.9]], C.mouth);
+  poly(ctx, [[hx - 1.2, hy + 0.2], [hx - 0.6, hy - 1.0], [hx + 0.8, hy - 1.2], [hx + 2.4, hy - 0.7], [hx + 1.6, hy - 0.2], [hx + 0.2, hy + 0.2]], C.scaleShade);
+  // 下颌（微微张开）
+  poly(ctx, [[hx + 0.4, hy + 1.2], [hx + 3.6, hy + 1.0], [hx + 3.2, hy + 1.9], [hx + 0.6, hy + 1.9]], C.scaleShade, C.edge, 0.42);
+  // 口内
+  poly(ctx, [[hx + 0.8, hy + 1.1], [hx + 3.3, hy + 0.7], [hx + 2.9, hy + 1.2], [hx + 0.9, hy + 1.4]], C.mouth);
   // 利齿
-  poly(ctx, [[hx + 1.1, hy + 0.2], [hx + 1.3, hy + 0.6], [hx + 1.4, hy + 0.2]], C.claw);
-  poly(ctx, [[hx + 1.5, hy + 0.2], [hx + 1.7, hy + 0.5], [hx + 1.8, hy + 0.2]], C.claw);
+  poly(ctx, [[hx + 1.6, hy + 0.7], [hx + 1.8, hy + 1.2], [hx + 2.1, hy + 0.7]], C.claw);
+  poly(ctx, [[hx + 2.4, hy + 0.6], [hx + 2.6, hy + 1.1], [hx + 2.9, hy + 0.6]], C.claw);
   // 眼：黄眼 + 竖瞳
-  poly(ctx, [[hx + 0.4, hy - 0.9], [hx + 1.3, hy - 0.8], [hx + 1.2, hy - 0.1], [hx + 0.4, hy - 0.2]], C.eye);
-  strokeSeg(ctx, hx + 0.85, hy - 0.8, hx + 0.85, hy - 0.15, C.eyePupil, 0.4);
+  poly(ctx, [[hx + 0.8, hy - 0.9], [hx + 2.0, hy - 0.8], [hx + 1.9, hy + 0.1], [hx + 0.8, hy + 0.01]], C.eye, C.edge, 0.22);
+  strokeSeg(ctx, hx + 1.35, hy - 0.8, hx + 1.35, hy - 0.02, C.eyePupil, 0.42);
   // 眉骨（凶恶上挑）
-  poly(ctx, [[hx + 0.1, hy - 1.1], [hx + 1.5, hy - 1.0], [hx + 1.3, hy - 0.8], [hx + 0.2, hy - 0.9]], C.scaleShade);
-  // 头后的低矮棘冠（爬行类，不像龙角）
-  poly(ctx, [[hx - 1.4, hy - 0.8], [hx - 2.1, hy - 1.2], [hx - 1.5, hy - 0.3]], C.spine, C.edge, 0.3);
-  poly(ctx, [[hx - 1.2, hy + 0.1], [hx - 1.9, hy + 0.2], [hx - 1.1, hy + 0.6]], C.spine, C.edge, 0.28);
-  // 鼻尖
-  poly(ctx, [[hx + 2.2, hy + 0.1], [hx + 2.5, hy + 0.4], [hx + 2.0, hy + 0.5]], C.scaleShade);
-  ctx.restore();
+  poly(ctx, [[hx + 0.2, hy - 1.1], [hx + 2.1, hy - 1.0], [hx + 1.8, hy - 0.7], [hx + 0.3, hy - 0.8]], C.scaleShade);
+  // 头后的低矮棘冠
+  poly(ctx, [[hx - 1.0, hy - 0.8], [hx - 1.9, hy - 1.6], [hx - 0.8, hy - 0.2]], C.spine, C.edge, 0.3);
+  poly(ctx, [[hx - 0.8, hy + 0.4], [hx - 1.8, hy + 0.4], [hx - 0.6, hy + 0.9]], C.spine, C.edge, 0.28);
+  // 鼻孔
+  poly(ctx, [[hx + 3.4, hy - 0.2], [hx + 3.7, hy + 0.05], [hx + 3.4, hy + 0.1]], C.scaleShade);
+
+  // ── 7. 近侧两条腿（受光侧，画在身体前面）──
+  // 近侧后腿（左后，往左后伸的粗壮腿）
+  poly(ctx, [[-4.2, -4.6], [-2.2, -4.4], [-2.8, -1.4], [-4.6, -0.6]], C.scaleMid, C.edge, 0.52);
+  poly(ctx, [[-4.8, -0.8], [-2.6, -0.9], [-2.3, 0.5], [-5.0, 0.5]], C.claw, C.edge, 0.42);
+  poly(ctx, [[-5.0, 0.3], [-4.0, 0.2], [-3.8, 0.5], [-5.0, 0.6]], C.clawShade);
+  // 近侧前腿（右前，撑地）
+  poly(ctx, [[3.6, -4.8], [5.4, -4.2], [5.6, -1.2], [4.0, -0.6]], C.scaleLit, C.edge, 0.52);
+  poly(ctx, [[3.8, -0.8], [6.0, -0.9], [6.2, 0.5], [3.8, 0.5]], C.claw, C.edge, 0.42);
+  poly(ctx, [[6.0, 0.2], [7.0, 0.15], [6.6, 0.5], [6.0, 0.6]], C.claw, C.clawShade, 0.22);
+  // 脚爪小三角（三趾）
+  poly(ctx, [[4.0, 0.3], [4.8, 0.5], [4.0, 0.7]], C.clawShade);
+  poly(ctx, [[4.9, 0.3], [5.7, 0.5], [4.9, 0.7]], C.clawShade);
+
+  // ── 8. 体侧鳞纹（几道短横纹，让它看起来像鳞片不是光滑板）──
+  strokeSeg(ctx, -1.8, -5.4, -0.8, -4.8, C.scaleDeep, 0.34);
+  strokeSeg(ctx, 0.6, -5.8, 2.0, -5.2, C.scaleDeep, 0.34);
+  strokeSeg(ctx, 2.8, -5.4, 3.8, -4.8, C.scaleDeep, 0.34);
 
   ctx.restore();
-}
-
-/** 利爪（三指，骨白 + 暗节） */
-function claw(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, r: number, C: typeof LIZARD_COL): void {
-  const ca = Math.cos(angle);
-  const sa = Math.sin(angle);
-  ctx.fillStyle = C.scaleLit;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.85, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = C.claw;
-  for (let i = -1; i <= 1; i++) {
-    const px = -sa * i * r * 0.7;
-    const py = ca * i * r * 0.7;
-    poly(ctx, [
-      [x + px * 0.6, y + py * 0.6],
-      [x + px * 1.5 + ca * 1.4, y + py * 1.5 + sa * 1.4],
-      [x + px * 1.9 + ca * 0.4, y + py * 1.9 + sa * 0.4],
-    ], C.claw, C.clawShade, 0.22);
-  }
 }
