@@ -244,6 +244,17 @@ export function run() {
     place2(s4, 'A', 'wax-effigy', 5, 6);
     const a4 = askWax(s4, w1);
     assert.ok(a4.actions.some((a) => a.type === 'MOVE'), '没单位没城 → 和同类散开');
+
+    // ⑤ 视野里没有可攻击目标、但有城、同类挤在一起 → 先和同类散开（不再直接砸城）
+    const s5 = flat();
+    const city5 = s5.cities.find((c) => c.owner === 'B');
+    const w5 = place2(s5, 'A', 'wax-effigy', city5.x + 2, city5.y + 1);
+    place2(s5, 'A', 'wax-effigy', city5.x + 2, city5.y + 2);
+    s5.units = [w5, ...s5.units.filter((u) => u.type === 'wax-effigy' && u.id !== w5.id)];
+    refreshMemory(s5);
+    const a5 = askWax(s5, w5);
+    assert.ok(a5.actions.some((a) => a.type === 'MOVE'), '视野内没目标 → 先和同类散开（哪怕有城）');
+    assert.ok(!a5.actions.some((a) => a.type === 'SIEGE'), '散开优先于砸城');
   });
 }
 

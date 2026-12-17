@@ -146,7 +146,17 @@ export const WAX_AI: UnitAiProfile = {
       return { claim: { actions: acts, reason: `蜡像：朝 ${target.type} 走` } };
     }
 
-    // ② 视野里没有（非蜡像的）单位 → 攻击城市 + 和其他同类散开
+    /*
+     * ② 视野里**没有可攻击目标** → **先和视野里的同类散开**（用户 2026-12-17 13:17：
+     * "视野里面没有可以攻击的目标时就要和视野里的同类散开"）。放在砸城之前：
+     * 以前没单位但视野里有城 → 直接砸城/朝城走，不散开 → 散得不够。
+     */
+    const sp0 = spreadSpot(c);
+    if (sp0) {
+      return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: sp0.x, y: sp0.y } as Action], reason: '蜡像：视野里没目标，和同类散开' } };
+    }
+
+    // ③ 视野里没有（非蜡像的）单位 → 攻击城市
     const cities = nearbyEnemyCities(c);
     if (cities.length > 0) {
       // 原地就能砸城 → 砸
@@ -183,11 +193,6 @@ export const WAX_AI: UnitAiProfile = {
       }
     }
 
-    // ③ 视野里没单位也没城 → 和同类散开
-    const sp = spreadSpot(c);
-    if (sp) {
-      return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: sp.x, y: sp.y } as Action], reason: '蜡像：和其他同类散开' } };
-    }
     return { claim: { actions: [], reason: '蜡像：视野里什么都没有' } };
   },
 };
