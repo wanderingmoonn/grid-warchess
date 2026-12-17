@@ -1,0 +1,41 @@
+/**
+ * 第二只收容物「增殖蜡像」的兵种数据与 id 常量（S0 骨架，2026-12-17）。
+ *
+ * 数值（作者 2026-12-17 10:58 定）：生命 30 / 护甲 5 / 移动 3 / 射程 1 / 视野 4 / 攻击 10，
+ * 攻击次数 1，无溅射。
+ * `summonedOnly: true`：只能由关卡生成，不进货架、不进选卡池、AI 不采购。
+ * `canHitAllies: true`：有友伤。
+ * `uncontrolled`: 不受玩家控制（只会按自己的单兵 AI 行动）。
+ */
+import type { UnitTypeDef } from '../../types.ts';
+
+/** 增殖蜡像的兵种 id（作者 11:02 定：就用这个） */
+export const WAX = 'wax-effigy';
+
+/** 增殖蜡像的三个能力 id */
+export const WAX_PROLIFERATE = 'wax-proliferate';
+export const WAX_ASSIMILATE = 'wax-assimilate';
+export const WAX_MELT_ARMOR = 'wax-melt-armor';
+
+/** 增殖蜡像的兵种定义 */
+export const WAX_DEF: UnitTypeDef = {
+  id: WAX,
+  name: '增殖蜡像',
+  short: '蜡',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: 3,
+  atk: 10,
+  armor: 5,
+  maxHp: 30,
+  range: 1,
+  burst: 1,
+  vision: 4,
+  summonedOnly: true,
+  canHitAllies: true,
+  uncontrolled: true,
+  aiAutonomy: 1,
+  aiProfile: 'wax-spread',
+  abilities: [WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR],
+};

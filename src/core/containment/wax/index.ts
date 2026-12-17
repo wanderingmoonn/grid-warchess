@@ -1,0 +1,27 @@
+/**
+ * 第二只收容物「增殖蜡像」的总出口（一物一文件夹，照 `statue/` 的形状）。
+ *
+ * S0（2026-12-17）：只有兵种数据 + 三个能力登记。行为（增殖/锁血/同化/熔甲/AI）
+ * 在后续步骤 S1~S5 里往这个文件夹加文件（`proliferate.ts` / `assimilate.ts` /
+ * `waxing.ts` / `ai.ts` …）。
+ */
+import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
+import type { AbilityDef } from '../../abilities.ts';
+import type { UnitTypeDef } from '../../types.ts';
+import { WAX_DEF } from './data.ts';
+import { WAX_ABILITIES } from './abilities.ts';
+
+export { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_DEF } from './data.ts';
+export { WAX_ABILITIES } from './abilities.ts';
+
+/** 增殖蜡像目前还没有钩子（S1 起加）。 */
+export const WAX_HOOKS: ExpansionHooks = {};
+
+/** 增殖蜡像这个收容物贡献给整个包的全部零件（S0：只有兵种 + 能力）。 */
+export const WAX_MODULE = {
+  units: [WAX_DEF] as UnitTypeDef[],
+  abilities: WAX_ABILITIES as AbilityDef[],
+  unitAi: [] as UnitAiProfile[],
+  marks: [] as never[],
+  hooks: WAX_HOOKS,
+};

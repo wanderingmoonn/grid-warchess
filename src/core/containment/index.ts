@@ -10,9 +10,11 @@ import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
+import { WAX_MODULE } from './wax/index.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
+export * from './wax/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 
 /**
@@ -39,13 +41,14 @@ export const CONTAINMENT: Expansion = {
    */
   hooks: {
     ...STATUE_MODULE.hooks,
+    ...WAX_MODULE.hooks,
     /*
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
      *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
      */
     getTilePanelLines: ({ state, x, y }) => statueDustTileLines({ state, x, y }),
   },
-  marks: [...STATUE_MODULE.marks],
+  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks],
   /*
    * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
    * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
@@ -59,7 +62,7 @@ export const CONTAINMENT: Expansion = {
     '粉末雨只在**粉末主人的回合开始**计时（别的方回合不推进、不复活）。',
     '**粉末不叠加**：后被打碎的雕像产生的粉末会**覆盖**同一格上之前的粉末；被覆盖的前一只雕像的复活流程照常走完。',
   ],
-  abilities: [...STATUE_MODULE.abilities, SUPER_SENSE_ABILITY],
-  units: [...STATUE_MODULE.units],
-  unitAi: [...STATUE_MODULE.unitAi],
+  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, SUPER_SENSE_ABILITY],
+  units: [...STATUE_MODULE.units, ...WAX_MODULE.units],
+  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi],
 };
