@@ -13,6 +13,7 @@ import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
+import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
@@ -255,6 +256,26 @@ export function run() {
     const a5 = askWax(s5, w5);
     assert.ok(a5.actions.some((a) => a.type === 'MOVE'), '视野内没目标 → 先和同类散开（哪怕有城）');
     assert.ok(!a5.actions.some((a) => a.type === 'SIEGE'), '散开优先于砸城');
+  });
+  test('S6 美术：增殖沿用父母美术；同化用被同化单位美术；其他/无→随机', () => {
+    const { assignWaxArt, waxArtOf, registerWaxArtPool } = waxArtMod;
+    registerWaxArtPool(() => ['militia', 'spearman', 'archer']);
+    const s = flat();
+    const w = place2(s, 'A', 'wax-effigy', 5, 5);
+    const spawn = place2(s, 'A', 'wax-effigy', 6, 5);
+    // 增殖：沿用父母（w 没自定义美术 → 用父母 type 当美术）
+    assignWaxArt(s, spawn, { mode: 'clone', parent: w });
+    assert.equal(waxArtOf(spawn), 'wax-effigy', '增殖沿用父母的美术');
+    // 同化：被同化单位民兵 → militia
+    const victim = place2(s, 'B', 'militia', 7, 5);
+    const spawn2 = place2(s, 'A', 'wax-effigy', 7, 5);
+    assignWaxArt(s, spawn2, { mode: 'assimilate', victim });
+    assert.equal(waxArtOf(spawn2), 'militia', '同化 → 用被同化单位的美术');
+    // 其他 → 随机池
+    const spawn3 = place2(s, 'A', 'wax-effigy', 8, 5);
+    assignWaxArt(s, spawn3, { mode: 'other' });
+    assert.ok(['militia','spearman','archer'].includes(waxArtOf(spawn3)), '其他 → 随机池');
+    registerWaxArtPool(null);
   });
 }
 

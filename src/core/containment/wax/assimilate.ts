@@ -18,6 +18,7 @@
 import type { GameState, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { WAX } from './data.ts';
+import { assignWaxArt } from './art.ts';
 
 /** 这个单位算不算"建筑/城市"（不同化）。 */
 function isBuilding(s: GameState, u: Unit): boolean {
@@ -52,5 +53,8 @@ export function assimilateOnWaxDamage(c: {
   const board = unit.board;
   state.units = state.units.filter((u) => u.id !== unit.id);
   api.spawn(state, owner, WAX, x, y, board);
+  const spawned = state.units[state.units.length - 1];
+  // 同化：新蜡像用**被同化的单位**的美术贴图（2026-12-17）
+  if (spawned) assignWaxArt(state, spawned, { mode: 'assimilate', victim: unit });
   api.pushLog(state, owner, '被蜡像击伤的人形被蜡封住了——原地变成一只新的增殖蜡像。', true);
 }

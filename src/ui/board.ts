@@ -312,6 +312,21 @@ export function renderActiveBoard(
           }
           return out;
         });
+        /* 蜡像随机美术池（2026-12-17）：所有非建筑单位（**可以是动图**）+ 开着的包 */
+        const { registerWaxArtPool } = await import('../core/containment/wax/art.ts');
+        registerWaxArtPool((state) => {
+          const openUnitIds = new Set<string>();
+          for (const e of activeExpansions(state)) for (const u of e.units ?? []) openUnitIds.add(u.id);
+          const out: string[] = [];
+          for (const id of listAngledUnitArtIds()) {
+            const def = state.unitTypes[id];
+            if (!def) continue;
+            if (!openUnitIds.has(id)) continue;
+            if (def.category === 'building') continue; // 非建筑
+            out.push(id); // 不排动画
+          }
+          return out;
+        });
         angledFactory = mod.createAngledBoard;
       }).catch((error) => {
         canvasUnavailable = true;

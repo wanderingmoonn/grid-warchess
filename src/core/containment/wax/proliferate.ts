@@ -16,6 +16,7 @@ import type { GameState, PlayerId, Unit } from '../../types.ts';
 import type { TurnStartCtx } from '../../expansions.ts';
 import { boardIdOf } from '../../board.ts';
 import { WAX } from './data.ts';
+import { assignWaxArt } from './art.ts';
 
 /** 一只蜡像要过几个自己方回合才复制（作者定：3） */
 export const WAX_PROLIFERATE_TURNS = 3;
@@ -46,6 +47,9 @@ export function settleWaxProliferate(c: TurnStartCtx): void {
     const spot = adjacentFreeSpot(state, w, api);
     if (spot) {
       api.spawn(state, w.owner, WAX, spot.x, spot.y, boardIdOf(w));
+      const spawned = state.units[state.units.length - 1];
+      // 增殖：新蜡像沿用父母的美术贴图（2026-12-17）
+      if (spawned) assignWaxArt(state, spawned, { mode: 'clone', parent: w });
       api.pushLog(state, w.owner, '增殖蜡像裂开一半——旁边多出了一只一模一样的蜡像。');
     }
     setCounter(w, 0);

@@ -4085,8 +4085,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
      * 雕像一律 mono（全灰）。
      */
-    const statueArt = (unit.custom as Record<string, unknown> | undefined)?.['statue:artId'];
-    const artId = resolveAngledUnitArt(unit.type, typeof statueArt === 'string' && statueArt ? statueArt : def.artId);
+    const customArt = (unit.custom as Record<string, unknown> | undefined);
+    const unitArt = (unit.type === 'statue' ? customArt?.['statue:artId'] : unit.type === 'wax-effigy' ? customArt?.['wax:artId'] : undefined);
+    const artId = resolveAngledUnitArt(unit.type, typeof unitArt === 'string' && unitArt ? unitArt : def.artId);
     const mono = unit.type === 'statue';
     if (hasAngledUnitArt(artId)) {
       /*
@@ -4134,6 +4135,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         // 雕像全灰：整只单位套一次 grayscale(1)（2026-12-17）
         ctx.save();
         ctx.filter = 'grayscale(1)';
+        hitPoly = paintAngledUnit(ctx, opts);
+        ctx.restore();
+      } else if (unit.type === 'wax-effigy') {
+        // 增殖蜡像 → 蜡色（橙黄）：sepia 向暖色 + 提亮（2026-12-17）
+        ctx.save();
+        ctx.filter = 'sepia(0.85) saturate(1.6) hue-rotate(-12deg) brightness(1.06)';
         hitPoly = paintAngledUnit(ctx, opts);
         ctx.restore();
       } else {
