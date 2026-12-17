@@ -16,18 +16,18 @@
  * 用城防/兵线压制等），最终目的就是「到点时蜡像数量 < 3」。
  *
  * ── 机制 ─────────────────────────────────────────────────────────
- *   · 事件 `handover`（第 12 次行动）：`aiControl` 把 A 交给 AI 玩 15 个 A 回合
+ *   · 事件 `handover`（第 40 次行动）：`aiControl` 把 A 交给 AI 玩 15 个 A 回合
  *     （`aiAutoTurns.A = 15`，每轮到 A 扣 1，到 0 收回）。
- *   · 目标 `waxBelow`：到第 42 次行动时（12 + 15×2，即 15 个 A 回合后），
+ *   · 目标 `waxBelow`：到第 70 次行动时（40 + 15×2，即 15 个 A 回合后），
  *     场上「增殖蜡像」< 3 只 → A 胜。
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 玩家自己准备的回合数（直到交给 AI 前） */
-export const WAX_LIMIT_TURN = 12;
+export const WAX_LIMIT_TURN = 40;
 /** 交给 AI 的玩家回合数 */
 export const WAX_AI_TURNS = 15;
-/** 判胜回合：12 次行动 + 15 个 A 回合（每 A 回合 = 2 次行动） */
+/** 判胜回合：40 次行动（玩家发展期）+ 15 个 A 回合（每 A 回合 = 2 次行动） */
 export const WAX_DECIDE_TURN = WAX_LIMIT_TURN + WAX_AI_TURNS * 2;
 /** 判胜阈值：到点时全场蜡像 < 3 只即胜 */
 export const WAX_MAX_LEFT = 3;
@@ -74,12 +74,9 @@ export const containment02Wax: LevelDef = {
       { type: 'rifleman', x: 3, y: 7 },
       { type: 'archer', x: 2, y: 6 },
     ],
-    /* 蜡像：东侧一窝（4 只）——它们自己会增殖 */
+    /* 蜡像：**只放 1 只、放在远处角落**（作者 22:29：一开始 4 个太难；先 1 只远处，玩家有 40 回合发展期） */
     B: [
-      { type: 'wax-effigy', x: 12, y: 4, aiProfile: 'wax-spread', aiAutonomy: 1 },
-      { type: 'wax-effigy', x: 13, y: 5, aiProfile: 'wax-spread', aiAutonomy: 1 },
-      { type: 'wax-effigy', x: 12, y: 6, aiProfile: 'wax-spread', aiAutonomy: 1 },
-      { type: 'wax-effigy', x: 13, y: 4, aiProfile: 'wax-spread', aiAutonomy: 1 },
+      { type: 'wax-effigy', x: 14, y: 1, aiProfile: 'wax-spread', aiAutonomy: 1 },
     ],
   },
   events: [

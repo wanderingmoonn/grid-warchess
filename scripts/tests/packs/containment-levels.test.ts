@@ -78,14 +78,14 @@ function run() {
     assert.notEqual(st.aiControl?.A, true, 'A 的 AI 托管被收回');
   });
 
-  test('第 2 关事件 handover：第 12 次行动触发 aiControl A 15 回合', () => {
+  test('第 2 关事件 handover：第 40 次行动触发 aiControl A 15 回合（1 只蜡像放远处）', () => {
     const lv = levelById('level:containment-02-wax');
     const s = fresh({ level: lv, expansionIds: ['containment'] });
     assert.equal(s.aiControl?.A, undefined, '开局不是 AI');
-    s.turn = 11; s.current = 'A';
+    s.turn = 39; s.current = 'A';
     refreshMemory(s);
     const r = applyAction(s, { type: 'END_TURN' });
-    assert.equal(r.state.aiControl?.A, true, 'turn 12 事件触发 → A 交给 AI');
+    assert.equal(r.state.aiControl?.A, true, 'turn 40 事件触发 → A 交给 AI');
     assert.equal(r.state.aiAutoTurns?.A, 15, '15 个 A 回合');
   });
 }
