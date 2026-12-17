@@ -14,7 +14,7 @@
  */
 
 /** 每个兵几个格 */
-import type { UnitTypeDef } from '../types.ts';
+import type { Chest, UnitTypeDef } from '../types.ts';
 import { unitStatVariant } from '../unit-variant.ts';
 import { isKnownExpeditionUnit, normalizeExpeditionPacks, packName, resolveUnitDef } from './packs.ts';
 
@@ -43,11 +43,11 @@ export function itemRarity(id: string | null | undefined): ItemRarity {
 
 export function itemDropHint(id: string): string {
   const base = ({
-    1: 'E1–E3 · 搜寻近处的散落箱',
+    1: '低时代战区 · 近处散落箱',
     2: 'E1 起 · 散落箱或上锁箱',
-    3: 'E3 起 · 散落箱，或任意战区上锁箱',
-    4: 'E4 起 · 散落箱，或任意战区上锁箱',
-    5: 'E5 起散落箱，或各战区深处上锁箱、守卫箱',
+    3: 'E3 起 · 散落箱，或低时代的上锁箱、守卫箱',
+    4: 'E4 起 · 散落箱，或深处、高阶宝箱',
+    5: '守卫箱概率最高，越高时代越常见。E3 起散落箱也有机会。',
   })[itemRarity(id)];
   const packId = itemById(id)?.packId;
   return packId ? `【${packName(packId)}专属】· ${base}` : base;
@@ -411,9 +411,9 @@ const TIER: Record<GearKind, string[]> = {
   misc: ['ration', 'binocular', 'whetstone', 'medkit', 'scope', 'compass', 'ammo_pouch', 'field_radio', 'trauma_kit', 'laser_rangefinder', 'war_banner', 'command_seal', 'jade_talisman', 'fusion_core'],
 };
 
-function drawLoot(era: number, roll: number, pool: string[], enabledPacks?: readonly string[] | null): string {
+function drawLoot(era: number, roll: number, pool: string[], enabledPacks?: readonly string[] | null, floor?: number): string {
   const max = Math.max(1, Math.floor(era));
-  const min = max >= 4 ? 2 : 1;
+  const min = floor ?? (max >= 4 ? 2 : 1);
   const active = new Set(normalizeExpeditionPacks(enabledPacks));
   const eligible = pool.filter(id => {
     const def = ITEMS[id];
@@ -426,6 +426,23 @@ function drawLoot(era: number, roll: number, pool: string[], enabledPacks?: read
 
 export function lootForEra(era: number, roll: number, enabledPacks?: readonly string[] | null): string {
   return drawLoot(era, roll, Object.values(TIER).flat(), enabledPacks);
+}
+
+/** 远征限定。每行依次是散落、上锁、守卫箱的传说基础概率（百分比），含许可。 */
+const EXPEDITION_GOLD_RATES = [
+  [0, 0, 1], [0, 0.5, 2], [0.5, 2, 5], [1.5, 5, 12],
+  [4, 10, 21], [7, 16, 30], [10, 23, 40], [14, 31, 52],
+] as const;
+
+export function chestGoldRate(era: number, tier: Chest['tier'], deep = false, bonus = 0): number {
+  const row = EXPEDITION_GOLD_RATES[era - 1] ?? EXPEDITION_GOLD_RATES[0];
+  const boosted = bonus > 0 && (tier > 1 || deep);
+  return row[tier - 1]! * (100 + (deep ? 15 : 0) + (boosted ? 15 : 0)) / 100;
+}
+
+/** 先定是否传说，再从同档装备抽取，避免开关扩展改变出金率。 */
+export function expeditionGear(legendary: boolean, quality: number, roll: number, packs?: readonly string[]): string {
+  return drawLoot(legendary ? 5 : Math.min(4, quality), roll, Object.values(TIER).flat(), packs, legendary ? 5 : undefined);
 }
 
 /** 列出当前图鉴应展示的装备：全部 36 件基础装 + 已启用扩展或曾发现的扩展专属装。 */

@@ -145,6 +145,24 @@ html[data-motion='reduced'] .title-bg i {
   cursor: not-allowed;
 }
 
+.title-expedition {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-color: var(--a);
+  background: color-mix(in srgb, var(--a) 10%, var(--panel));
+  font-weight: 700;
+}
+.title-expedition small {
+  font-weight: 400;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.title-expedition svg:last-child { margin-inline-start: auto; transform: rotate(-90deg); }
+
 .title-links {
   margin-top: 16px;
   display: flex;

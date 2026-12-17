@@ -167,11 +167,13 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
             ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu + cont
             : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut + cont;
         })()}
+        <button class="title-btn title-expedition" data-title="rogue">
+          ${uiIcon('flag')}<span>远征搜掠</span><small>编队 · 搜箱 · 撤离</small>${uiIcon('chevron')}
+        </button>
       </div>
 
       <div class="title-links">
-        <button data-title="rogue">${uiIcon('swords')}<span>远征搜掠</span></button>
-        <button data-title="rogue2" title="if 线：房间图 / 事件 / 商店，与左边那套互相独立">${uiIcon('swords')}<span>肉鸽 2.0</span></button>
+        <button data-title="rogue2" title="if 线：房间图 / 事件 / 商店，与远征搜掠互相独立">${uiIcon('swords')}<span>肉鸽 2.0</span></button>
         <button data-title="online">${uiIcon('online')}<span>联机对战</span></button>
         <button data-title="manual">${uiIcon('book')}<span>规则手册</span></button>
         <details class="title-tools">

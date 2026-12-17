@@ -532,6 +532,9 @@
   color: var(--text-3);
 }
 
+.start-nav-item > b > span { font: inherit; color: inherit; }
+.start-nav-item.start-expedition > b { color: var(--a); }
+
 .start-nav-item:hover {
   background: var(--panel);
 }
@@ -1013,9 +1016,11 @@
     padding: 7px 10px;
   }
 
-  .start-nav-item span {
+  .start-nav-item > span {
     display: none;
   }
+  .start-nav { flex-wrap: wrap; max-width: 100%; }
+  .start-nav-item { align-items: center; }
 
   .modal-foot {
     padding: 10px 12px;
@@ -3054,4 +3059,10 @@
 .seat-row.quit {
   opacity: 0.45;
   text-decoration: line-through;
+}
+
+@media (max-width: 560px) {
+  .start-nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1.4fr 1fr; }
+  .start-nav-item { padding: 9px 2px; }
+  .start-nav-item > b > svg { display: none; }
 }
