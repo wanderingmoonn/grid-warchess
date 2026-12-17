@@ -12,6 +12,7 @@ import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
+import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -72,6 +73,12 @@ export const CONTAINMENT: Expansion = {
     '被粉末打死的**普通兵**（非雕像）会原地化作一只**不受玩家控制**的雕像（归原兵的主人）——它只听自己的单兵 AI；被粉末打碎的雕像则不会变出新雕像。',
     '粉末雨只在**粉末主人的回合开始**计时（别的方回合不推进、不复活）。',
     '**粉末不叠加**：后被打碎的雕像产生的粉末会**覆盖**同一格上之前的粉末；被覆盖的前一只雕像的复活流程照常走完。',
+    '## 增殖蜡像',
+    `**增殖**：每只蜡像每 ${WAX_PROLIFERATE_TURNS} 个自己方回合，在相邻的空格里复制一只满血的自己（各自的计数，新蜡像从 0 开始计，没有复制上限）。`,
+    '**同化**：被蜡像打出实际伤害（破防）的非建筑单位，会立刻原地变成一只新的增殖蜡像。',
+    '**熔甲**：被蜡像攻击到的单位（不论是否破防）获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层并重置时长（n 层护甲 × 0.5^n）。',
+    '**锁血**：全场同类蜡像只剩 1 只时，它挨打**血量不变**（不是锁在 1）；出现第 2 只就恢复正常掉血，再回到 1 只又锁上。',
+    '增殖蜡像**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：朝视野内最近的非蜡像单位移动并攻击；视野里没有单位时攻击城市，并和同类散开。',
   ],
   abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, SUPER_SENSE_ABILITY],
   units: [...STATUE_MODULE.units, ...WAX_MODULE.units],
