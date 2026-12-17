@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf } from '../../../src/core/containment/lizard/adapt.ts';
@@ -126,6 +126,28 @@ export function run() {
     const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始 → onTurnStart 第 8 条
     const u = r.state.units.find((x) => x.id === l.id);
     assert.equal(adaptOf(u).splashPlus, 1, '射程内 2 单位 → 溅射 +1');
+  });
+  test('L3 修复（2026-12-17）：复活后最大生命也翻倍（用 maxHpBonus，修真同款）——40/40、80/80', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    let born = l;
+    for (let k = 1; k <= 2; k++) {
+      const v = { ...born };
+      s.units = s.units.filter((u) => u.id !== born.id);
+      CONTAINMENT.hooks.onUnitKilled({ state: s, victim: v, killerOwner: 'A', api: abilityApi, sweepDead: () => {} });
+      born = s.units.filter((u) => u.type === 'immortal-lizard')[0];
+      assert.equal(born.hp, 20 * 2 ** k, `第 ${k} 次死亡 hp = ${20 * 2 ** k}`);
+      assert.equal(maxHpOf(s, born), 20 * 2 ** k, `第 ${k} 次死亡 最大生命 = ${20 * 2 ** k}（不是 20）`);
+    }
+  });
+
+  test('L4 修复（2026-12-17）：不受控单位按自己的视野判看见（doAttack 不再被「owner 看不见」拒）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 6); // 贴脸
+    refreshMemory(s);
+    assert.equal(unitSeesTarget(s, l, m), true, '不灭孽蜥按自己的视野看得见');
+    assert.equal(attackableTargets(s, l).length > 0, true, '能被列为攻击目标');
   });
 }
 

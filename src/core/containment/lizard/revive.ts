@@ -31,8 +31,16 @@ export function reviveLizard(c: Pick<KillCtx, 'state' | 'victim' | 'api'>): bool
   const born = state.units[state.units.length - 1];
   if (!born || state.units.length === before) return false;
   born.custom = { ...(born.custom ?? {}), [ADAPT_KEY]: a };
-  const maxHp = state.unitTypes[LIZARD]?.maxHp ?? 20;
-  born.hp = maxHp * a.hpMul;
+  /*
+   * 2026-12-17 用户：右侧属性卡血量显示 “157 / 20”——复活只把 hp 设大了，最大生命没跟着翻倍。
+   * 修真包加最大生命靠 `unit.maxHpBonus`（`maxHpOf = 基础 + maxHpBonus`），照它来：
+   * 复活后 maxHpBonus = 上一次的 maxHpBonus + 基础最大生命（即最大生命翻倍）；hp 满血 = 新的最大生命。
+   */
+  const baseMax = state.unitTypes[LIZARD]?.maxHp ?? 20;
+  // 新最大生命 = 旧最大生命 × 2 → maxHpBonus = (base + prevBonus)*2 − base
+  const prevBonus = victim.maxHpBonus ?? 0;
+  born.maxHpBonus = baseMax + 2 * prevBonus;
+  born.hp = baseMax + born.maxHpBonus;
   api.pushLog(state, victim.owner, '不灭孽蜥的躯体翻涌着再次立起——血量翻倍，复活了。', true);
   return true;
 }

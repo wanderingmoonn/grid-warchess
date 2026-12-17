@@ -7002,7 +7002,12 @@ function doAttack(
    * 但规则层以前只看射程，于是可以对着自己视野外的东西开火。
    * 这条放在 `isArmed` 之后：先告诉玩家"这兵没武器"，再谈看不看得见。
    */
-  if (!neutralBridge && !unitInSightOf(s, attacker.owner, defender)) {
+  /*
+   * 2026-12-17 修：不受控单位**不给 owner 提供视野**之后，`unitInSightOf(attacker.owner, defender)`
+   * 对它永远是 false（owner 看不见）→ 它的 ATTACK 全被拒 → 不灭孽蜥“不会移动/打不了”。
+   * 改用 `unitSeesTarget(s, attacker, defender)`：不受控单位按**自己的视野**判（和 attackableTargets 同口径）。
+   */
+  if (!neutralBridge && !unitSeesTarget(s, attacker, defender)) {
     return { ok: false, reason: `看不见 ${utype(s, defender.type).name}（在视野外）` };
   }
 

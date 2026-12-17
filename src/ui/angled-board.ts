@@ -4031,6 +4031,54 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (trackHit) faces.push({ cell: hitCell, points: roof });
   }
 
+  /** 雕像：全灰 */
+  const MONO_FILTER = 'grayscale(1)';
+  /** 蜡像：蜡色（橙黄） */
+  const WAX_FILTER = 'sepia(0.85) saturate(1.6) hue-rotate(-12deg) brightness(1.06)';
+  /** 离屏 canvas（给带滤镜的单位用；懒创建） */
+  let filterCanvas: HTMLCanvasElement | null = null;
+  let filterCtx: CanvasRenderingContext2D | null = null;
+
+  /**
+   * 画一只单位：有滤镜（mono/蜡色）就画到离屏再用主 ctx.filter 贴上去；
+   * 否则直接画（原样）。
+   * 为什么离屏：paintAngledUnit 内部会 restore/save 把外层设的 ctx.filter 冲掉（2026-12-17）。
+   */
+  function paintColoredUnit(
+    ctx: CanvasRenderingContext2D,
+    opts: AngledUnitPaintOpts,
+    filter: string | undefined,
+  ): ReturnType<typeof paintAngledUnit> {
+    if (!filter) return paintAngledUnit(ctx, opts);
+    const doc = canvas.ownerDocument;
+    if (!filterCanvas) {
+      filterCanvas = doc.createElement('canvas');
+      filterCtx = filterCanvas.getContext('2d');
+    }
+    const fctx = filterCtx;
+    if (!fctx) return paintAngledUnit(ctx, opts);
+    const w = canvas.width;
+    const h = canvas.height;
+    if (filterCanvas.width !== w) filterCanvas.width = w;
+    if (filterCanvas.height !== h) filterCanvas.height = h;
+    fctx.setTransform(1, 0, 0, 1, 0, 0);
+    fctx.clearRect(0, 0, w, h);
+    // 离屏坐标系与主 ctx 相同：沿用当前 transform（环境没有 getTransform/DOMMatrix 时退回单位矩阵）
+    try {
+      const m = ctx.getTransform?.();
+      if (m) fctx.setTransform(m);
+    } catch {
+      /* 旧环境：用单位矩阵 */
+    }
+    const hit = paintAngledUnit(fctx, opts);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.filter = filter;
+    ctx.drawImage(filterCanvas, 0, 0);
+    ctx.restore();
+    return hit;
+  }
+
   function paintUnit(
     ctx: CanvasRenderingContext2D,
     unit: Unit,
@@ -4130,22 +4178,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         time: frameTimeSec,
         mono,
       };
-      let hitPoly: ReturnType<typeof paintAngledUnit>;
-      if (mono) {
-        // 雕像全灰：整只单位套一次 grayscale(1)（2026-12-17）
-        ctx.save();
-        ctx.filter = 'grayscale(1)';
-        hitPoly = paintAngledUnit(ctx, opts);
-        ctx.restore();
-      } else if (unit.type === 'wax-effigy') {
-        // 增殖蜡像 → 蜡色（橙黄）：sepia 向暖色 + 提亮（2026-12-17）
-        ctx.save();
-        ctx.filter = 'sepia(0.85) saturate(1.6) hue-rotate(-12deg) brightness(1.06)';
-        hitPoly = paintAngledUnit(ctx, opts);
-        ctx.restore();
-      } else {
-        hitPoly = paintAngledUnit(ctx, opts);
-      }
+      /*
+       * 滤镜（2026-12-17 用户「颜色还是没变」）：**不能** 在外层设 ctx.filter 再调 paintAngledUnit——
+       * paintAngledUnit 内部（custom 画笔那一段）会 `ctx.restore(); ctx.save()`（恢复外层状态），
+       * 把 filter 冲掉。改成：先画到**离屏 canvas**（原样），再用主 ctx 的 filter 把离屏图 drawImage 贴上去
+       * —— filter 在 drawImage 这一刻生效。
+       */
+      const hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_FILTER : unit.type === 'wax-effigy' ? WAX_FILTER : undefined);
       badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
