@@ -20,7 +20,7 @@ import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } fro
 
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
-import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
+import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
 import { marksOf, removeMark } from './marks.ts';
 import type { BoardId, GameState, PlayerId, Terrain, Unit } from './types.ts';
@@ -95,6 +95,10 @@ export function placeUnit(
   next.units.push(unit);
   layUnitBridge(next, unit);
   settleCompletedBridges(next);
+  // 上帝模式摆兵也算“出场”（2026-12-17）：玩家直接摆出的兵也要有美术/标记
+  for (const e of activeExpansions(next)) {
+    e.hooks.onUnitSpawned?.({ state: next, unit, api: abilityApi });
+  }
   return { ok: true, state: next };
 }
 

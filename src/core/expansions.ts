@@ -746,6 +746,13 @@ export interface ExpansionHooks {
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
   /**
+   * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
+   * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位
+   * 定美术（雕像/蜡像的随机/沿用贴图）、打标记……
+   * 传的是 `state` 与刚生成的 `unit`（拿得到它的坐标/主人/类型）。
+   */
+  onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
+  /**
    * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
    *
    * 和 `onUnitKilled` 的区别就一句话：伤害发生了 vs 人死了。

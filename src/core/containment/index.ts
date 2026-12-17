@@ -18,6 +18,8 @@ import { DECAY_STATUS_DEF } from './elder/decay.ts';
 import { settlePocketDecay, POCKET_BOARD } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 import { mergeHooks } from './common/merge-hooks.ts';
+import { assignStatueArt } from './statue/art.ts';
+import { assignWaxArt } from './wax/art.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -105,6 +107,19 @@ export const CONTAINMENT: Expansion = {
     onUnitDamaged: (c) => {
       WAX_MODULE.hooks.onUnitDamaged?.(c);
       LIZARD_MODULE.hooks.onUnitDamaged?.(c);
+    },
+    /*
+     * 单位出场（2026-12-17）：上帝模式摆兵 / 关卡摆的雕像、蜡像没有经过 P5/增殖/同化 ——
+     * 在这里补美术（没设过才补）。雕像默认随机；蜡像默认随机。
+     */
+    onUnitSpawned: (c) => {
+      const u = c.unit;
+      const custom = (u.custom ?? {}) as Record<string, unknown>;
+      if (u.type === 'statue') {
+        if (custom['statue:artId'] === undefined) assignStatueArt(c.state, u);
+      } else if (u.type === 'wax-effigy') {
+        if (custom['wax:artId'] === undefined) assignWaxArt(c.state, u, { mode: 'other' });
+      }
     },
   },
   marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks],

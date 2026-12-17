@@ -19,6 +19,10 @@ import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
 import { scatterStatueDust } from '../../../src/core/containment/statue/dust.ts';
+import * as sandboxMod from '../../../src/core/sandbox.ts';
+import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
+import * as containmentMod from '../../../src/core/containment-packs.ts';
+import * as waxAssimilateMod from '../../../src/core/containment/wax/assimilate.ts';
 import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
@@ -231,6 +235,7 @@ export function run() {
   runP8b();
   runP8c();
   runStatueArt();
+  runElderSpawnHook();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -805,5 +810,48 @@ export function runStatueArt() {
     const s = fresh({ expansionIds: ['containment'] });
     assert.equal(pickRandomStatueArt(s, 1), null, '池为空 → null');
     registerStatueArtPool(null);
+  });
+}
+
+
+/** 出场钩子 + 同化走死亡流程（2026-12-17 用户实机反馈） */
+export function runElderSpawnHook() {
+  console.log('\n出场钩子 / 同化死亡流程（2026-12-17）');
+
+  test('上帝摆兵 placeUnit 摆雕像/蜡像 → onUnitSpawned 给出场单位补美术', () => {
+    const { placeUnit } = sandboxMod;
+    const { registerStatueArtPool } = statueArtMod;
+    const waxArt = waxArtMod;
+    registerStatueArtPool(() => ['militia', 'archer']);
+    waxArt.registerWaxArtPool(() => ['spearman', 'knight']);
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    const r = placeUnit(s, 'A', 'statue', 5, 5, 'earth');
+    assert.equal(r.ok, true, '摆雕像');
+    assert.ok(r.state.units[0].custom && r.state.units[0].custom['statue:artId'], '摆出来的雕像也有美术（随机）');
+    const r2 = placeUnit(r.state, 'A', 'wax-effigy', 6, 5, 'earth');
+    assert.equal(r2.ok, true, '摆蜡像');
+    const w = r2.state.units.find((u) => u.type === 'wax-effigy');
+    assert.ok(w.custom && w.custom['wax:artId'], '摆出来的蜡像也有美术（随机）');
+    registerStatueArtPool(null); waxArt.registerWaxArtPool(null);
+  });
+
+  test('同化走完整死亡流程：被同化单位走 api.killUnit → onUnitKilled/损失统计（死亡钩子会触发）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; refreshMemory(s);
+    const wax = place2(s, 'B', 'wax-effigy', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 6);
+    s.current = 'B';
+    // 蜡像打民兵（伤害 > 0 → onUnitDamaged 触发同化 → 应走 killUnit: 损失统计 +1，m 消失，原地变蜡像）
+    const { assimilateOnWaxDamage } = waxAssimilateMod;
+    const beforeLoss = (s.lossTally ?? {})['A'] ?? 0;
+    assimilateOnWaxDamage({ state: s, unit: m, amount: 8, source: wax, api: abilityApi });
+    assert.equal(s.units.some((u) => u.id === m.id), false, '被同化单位没了');
+    assert.ok((s.lossTally ?? {})['A'] > beforeLoss, '走了死亡流程（损失统计 +1）');
+    const waxes = s.units.filter((u) => u.type === 'wax-effigy' && u.id !== wax.id);
+    assert.equal(waxes.length, 1, '原地变成新蜡像');
+    assert.equal(waxes[0].custom['wax:artId'], 'militia', '新蜡像美术 = 被同化单位的（militia）');
   });
 }

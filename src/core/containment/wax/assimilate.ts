@@ -51,7 +51,13 @@ export function assimilateOnWaxDamage(c: {
   const x = unit.x;
   const y = unit.y;
   const board = unit.board;
-  state.units = state.units.filter((u) => u.id !== unit.id);
+  /*
+   * 2026-12-17 用户：同化**绕过了死亡钩子**——很多“死亡时触发”的东西没跑。
+   * 修：先走**完整死亡流程**（`api.killUnit`：摘掉、写阵亡、损失统计、`onDeath` 亡语、
+   * `onUnitKilled` 钩子…），再 spawn 新蜡像。
+   * （killUnit 会触发 `onUnitKilled` → 比如粉末雨等；victim 已不在 units 里后 spawn 才放得下。）
+   */
+  api.killUnit(state, unit, source, '被蜡像击伤的人形被蜡封住了。');
   api.spawn(state, owner, WAX, x, y, board);
   const spawned = state.units[state.units.length - 1];
   // 同化：新蜡像用**被同化的单位**的美术贴图（2026-12-17）

@@ -470,6 +470,8 @@ export const abilityApi: AbilityApi = {
     const u = makeUnit(s, owner, type, x, y, board);
     u.summoned = true;
     s.units.push(u);
+    // 出场钩子（2026-12-17）：扩展在单位生成的那一刻定美术/打标记
+    fireUnitSpawned(s, u);
   },
   tileOf: (s, u) => tileUnder(s, u),
   /**
@@ -558,6 +560,17 @@ export const abilityApi: AbilityApi = {
   unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
   movePower: (s, u) => movePower(s, u),
 };
+
+/**
+ * 单位出场通知（2026-12-17）：`api.spawn` 与上帝模式 `placeUnit` 等处调用。
+ * 扩展的 `onUnitSpawned` 钩子在这里拿得到刚生成的单位。
+ */
+function fireUnitSpawned(s: GameState, unit: Unit): void {
+  for (const e of activeExpansions(s)) {
+    e.hooks.onUnitSpawned?.({ state: s, unit, api: abilityApi });
+  }
+}
+
 
 const skillApi: SkillApi = {
   ...abilityApi,

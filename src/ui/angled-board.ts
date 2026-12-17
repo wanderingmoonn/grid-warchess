@@ -4161,6 +4161,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.scale(pScale, pScale);
     ctx.translate(-x, -y);
     if (dim) ctx.globalAlpha = 0.72;
+    // 无专属画师走卡牌兜底：雕像/蜡像也要着色的（2026-12-17）
+    if (mono) ctx.filter = 'grayscale(1)';
+    else if (unit.type === 'wax-effigy') ctx.filter = 'sepia(0.85) saturate(1.6) hue-rotate(-12deg) brightness(1.06)';
 
     // 落地投影（空军投影偏下以体现悬空感）
     ctx.fillStyle = airborne ? '#2d271e42' : '#352e2460';
