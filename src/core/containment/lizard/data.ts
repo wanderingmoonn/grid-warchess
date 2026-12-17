@@ -1,0 +1,38 @@
+/**
+ * 第四只收容物「不灭孽蜥」的兵种数据与 id 常量（L0 骨架，2026-12-17）。
+ *
+ * 数值（作者 15:42 定）：生命 20 / 护甲 1 / 攻击 10 / 射程 1 / 视野 2 / 移动力 2 / 溅射 0 / 攻击次数 1。
+ * 不可造（`summonedOnly`）、不受控（`uncontrolled`）、有友伤（`canHitAllies`）。
+ * 能力「无限适应」（`lizard-adapt`）的九条成长后续步骤接到各钩子上。
+ */
+import type { UnitTypeDef } from '../../types.ts';
+
+/** 兵种 id */
+export const LIZARD = 'immortal-lizard';
+
+/** 能力 id */
+export const LIZARD_ADAPT = 'lizard-adapt';
+
+/** 兵种定义 */
+export const LIZARD_DEF: UnitTypeDef = {
+  id: LIZARD,
+  name: '不灭孽蜥',
+  short: '蜥',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: 2,
+  atk: 10,
+  armor: 1,
+  maxHp: 20,
+  range: 1,
+  burst: 1,
+  splash: 0,
+  vision: 2,
+  summonedOnly: true,
+  canHitAllies: true,
+  uncontrolled: true,
+  aiAutonomy: 1,
+  aiProfile: 'lizard-stalk',
+  abilities: [LIZARD_ADAPT],
+};

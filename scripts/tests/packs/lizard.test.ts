@@ -1,0 +1,136 @@
+// @ts-nocheck
+/**
+ * 「收容」第四只收容物「不灭孽蜥」（immortal-lizard）的用例。
+ * 设计定稿：`docs/DESIGN-CONTAINMENT-4TH-2026-12-17.md`。
+ */
+import { pathToFileURL } from 'node:url';
+import { test, assert, fresh, place2, stats } from '../support.ts';
+import { expansionById } from '../../../src/core/expansions.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
+import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
+import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+
+function flat() {
+  const s = fresh({ expansionIds: ['containment'] });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  refreshMemory(s);
+  return s;
+}
+
+export function run() {
+  console.log('\n不灭孽蜥（immortal-lizard）');
+
+  test('L0 数值：生命 20 / 护甲 1 / 攻击 10 / 射程 1 / 视野 2 / 移动 2 / 溅射 0 / 攻次 1', () => {
+    const s = flat();
+    const d = s.unitTypes['immortal-lizard'];
+    assert.ok(d, 'immortal-lizard 应该在 unitTypes');
+    assert.equal(d.maxHp, 20);
+    assert.equal(d.armor, 1);
+    assert.equal(d.atk, 10);
+    assert.equal(d.range, 1);
+    assert.equal(d.vision, 2);
+    assert.equal(d.move, 2);
+    assert.equal(d.splash, 0, '溅射 0');
+    assert.equal(d.burst, 1);
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    assert.equal(isUnitUncontrolled(l, d), true);
+    assert.equal(d.canHitAllies, true, '有友伤');
+    assert.equal(d.summonedOnly, true);
+    assert.equal(attacksPerTurn(s, l), 1);
+  });
+
+  test('L1 无限适应·死亡复活：血量翻倍原地复活（无限次、成长保留）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const victim = { ...l };
+    s.units = s.units.filter((u) => u.id !== l.id);
+    CONTAINMENT.hooks.onUnitKilled({ state: s, victim, killerOwner: 'A', api: abilityApi, sweepDead: () => {} });
+    let ls = s.units.filter((u) => u.type === 'immortal-lizard');
+    assert.equal(ls.length, 1, '原地复活了一只');
+    assert.equal(ls[0].hp, 40, '血量翻倍（20→40）');
+    assert.equal(ls[0].x, 5); assert.equal(ls[0].y, 5, '原地');
+    // 再死一次 → 80（无限次）
+    const v2 = { ...ls[0] }; s.units = s.units.filter((u) => u.id !== ls[0].id);
+    CONTAINMENT.hooks.onUnitKilled({ state: s, victim: v2, killerOwner: 'A', api: abilityApi, sweepDead: () => {} });
+    ls = s.units.filter((u) => u.type === 'immortal-lizard');
+    assert.equal(ls[0].hp, 80, '再死 → 血量再翻倍（40→80）');
+  });
+
+  test('L2 无限适应·成长：单次攻击 0 伤害 → 攻击翻倍；没杀死 → 下回合攻击次数+1（经 onStrike）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 6);
+    const ab = abilityById('lizard-adapt');
+    // 0 伤害 → 攻击翻倍
+    ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 0, api: abilityApi });
+    assert.equal(adaptOf(l).atkMul, 2, '0 伤害 → atkMul 2');
+    // 没杀死（target.hp>0）→ 攻击次数 +1
+    ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
+    assert.equal(adaptOf(l).attacksPlus, 1, '没杀死 → 攻次 +1');
+    assert.equal(attacksPerTurn(s, l), 2, '有效攻击次数 2');
+  });
+
+  test('L2 无限适应·成长：被攻击掉血 > 当前护甲 → 护甲翻倍；对来源兵种抗性 +25%（4 次免疫）', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 6);
+    // 第 2 条：损失血量 5 > 护甲 1 → armorMul 2；第 9 条：对 militia 抗性 1
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: l, amount: 5, source: m, api: abilityApi });
+    assert.equal(adaptOf(l).armorMul, 2, '护甲翻倍');
+    assert.equal(adaptOf(l).resist['militia'], 1, '对 militia 抗性 +1 层');
+    assert.equal(Math.round(effectiveStats(s, l).armor), 2, '有效护甲 2');
+    // 再被打 3 次（同兵种）→ 抗性 4 层 = 完全免疫
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: l, amount: 5, source: m, api: abilityApi });
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: l, amount: 5, source: m, api: abilityApi });
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: l, amount: 5, source: m, api: abilityApi });
+    assert.equal(adaptOf(l).resist['militia'], 4, '4 层 → 完全免疫');
+  });
+
+  test('L3 AI：打视野内累计伤害最多的单位；没有 → 打最近的', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const a = place2(s, 'A', 'militia', 5, 6); // 近
+    const b = place2(s, 'A', 'militia', 6, 6);
+    refreshMemory(s);
+    const ask = () => {
+      const own = visibleTilesForUnit(s, l);
+      const pv = playerView(s, 'B', false, true, { earth: Array.from(own) });
+      const view = pv.state;
+      const unit = view.units.find((u) => u.id === l.id);
+      return unitAiClaimsOf({ view, unit, def: view.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: view.units.filter((u) => u.owner !== 'B'), allies: view.units.filter((u) => u.owner === 'B' && u.id !== l.id), visible: new Set(pv.visible) });
+    };
+    // 无伤害账 → 打最近的 a
+    let c = ask();
+    assert.ok(c.actions.some((x) => x.type === 'ATTACK' && x.targetId === a.id), '没伤害账 → 打最近的');
+    // 给 b 记累计伤害 → 改为打 b（伤害最多）
+    l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [b.id]: 30 } };
+    refreshMemory(s);
+    c = ask();
+    assert.ok(c.actions.some((x) => x.type === 'ATTACK' && x.targetId === b.id), '有伤害账 → 打累计伤害最多的 b');
+  });
+
+  test('L2 射程面积/阈值：R=1 → 5 格 → 阈值 2；射程内 2 个单位 → 溅射 +1', () => {
+    assert.equal(rangeAreaOf(1), 5);
+    assert.equal(rangeAreaOf(2), 13);
+    assert.equal(splashThresholdOf(1), 2);
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    place2(s, 'A', 'militia', 5, 6);
+    place2(s, 'A', 'militia', 6, 5);
+    refreshMemory(s);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始 → onTurnStart 第 8 条
+    const u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 1, '射程内 2 单位 → 溅射 +1');
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

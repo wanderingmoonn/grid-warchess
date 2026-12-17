@@ -1,0 +1,162 @@
+/**
+ * 不灭孽蜥 · 「无限适应」（L1，2026-12-17）。
+ *
+ * 数值全部**永久成长、无上限**，存 `unit.custom['lizard:adapt']`：
+ *   { hpMul, armorMul, atkMul, movePlus, rangePlus, visionPlus, attacksPlus, splashPlus,
+ *     resist: { [attackerType]: 0..4 } }   ← resist 4 次 = 完全免疫
+ *
+ * 九条触发（作者 15:42 / 15:50）：
+ *   1 死亡 → 血量翻倍、原地复活（无限次、成长保留）—— l1 的 revive 里做
+ *   2 单次受伤损失血量 > 当前护甲 → 护甲翻倍
+ *   3 自己单次攻击不造成伤害 → 攻击翻倍
+ *   4 被 移动力 ≥ 自己 的单位攻击 → 移动力 +1（比来源当前数值）
+ *   5 被 射程 ≥ 自己 的单位攻击 → 射程 +1
+ *   6 被 视野外 的攻击 → 视野 +1
+ *   7 单次攻击没杀死单位 → 下回合攻击次数 +1
+ *   8 射程内可攻击单位数 ≥ ceil(射程面积/4)（射程面积 = 射程覆盖格数）→ 溅射半径 +1
+ *   9 每次被攻击导致坏血 → 对来源兵种伤害抗性 +25%，4 次完全免疫
+ */
+import type { Unit } from '../../types.ts';
+import { LIZARD } from './data.ts';
+
+/** custom 键 */
+export const ADAPT_KEY = 'lizard:adapt';
+
+export interface LizardAdapt {
+  hpMul: number;
+  armorMul: number;
+  atkMul: number;
+  movePlus: number;
+  rangePlus: number;
+  visionPlus: number;
+  attacksPlus: number;
+  splashPlus: number;
+  /** 对来源兵种的抗性次数（0..4；4=完全免疫） */
+  resist: Record<string, number>;
+}
+
+export function adaptOf(u: Unit): LizardAdapt {
+  const a = (u.custom as Record<string, unknown> | undefined)?.[ADAPT_KEY] as LizardAdapt | undefined;
+  if (a && typeof a === 'object') {
+    return {
+      hpMul: a.hpMul ?? 1,
+      armorMul: a.armorMul ?? 1,
+      atkMul: a.atkMul ?? 1,
+      movePlus: a.movePlus ?? 0,
+      rangePlus: a.rangePlus ?? 0,
+      visionPlus: a.visionPlus ?? 0,
+      attacksPlus: a.attacksPlus ?? 0,
+      splashPlus: a.splashPlus ?? 0,
+      resist: a.resist ?? {},
+    };
+  }
+  return { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 0, visionPlus: 0, attacksPlus: 0, splashPlus: 0, resist: {} };
+}
+
+export function setAdapt(u: Unit, a: LizardAdapt): void {
+  u.custom = { ...(u.custom ?? {}), [ADAPT_KEY]: a };
+}
+
+export function isLizard(u: Pick<Unit, 'type'>): boolean {
+  return u.type === LIZARD;
+}
+
+/** 射程覆盖的格子数：|dx|+|dy| ≤ range 的格数（曼哈顿，和 inVisionRange 同口径）。 */
+export function rangeAreaOf(range: number): number {
+  const r = Math.max(0, Math.floor(range));
+  if (r === 0) return 1;
+  return 1 + 2 * r * (r + 1);
+}
+
+/** 第 8 条阈值：射程内可攻击单位数 ≥ ceil(射程面积/4) */
+export function splashThresholdOf(range: number): number {
+  return Math.ceil(rangeAreaOf(range) / 4);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 九条触发（都在这里，钩子里调）
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 第 2 条：单次受伤损失血量 > 当前护甲 → 护甲翻倍。 */
+export function onDamagedLoseOverArmor(u: Unit, lossHp: number, curArmor: number): void {
+  if (!isLizard(u)) return;
+  if (lossHp > curArmor) {
+    const a = adaptOf(u);
+    a.armorMul *= 2;
+    setAdapt(u, a);
+  }
+}
+
+/** 第 3 条：自己单次攻击不造成伤害 → 攻击翻倍。 */
+export function onOwnAttackZeroDamage(u: Unit, dealt: number): void {
+  if (!isLizard(u)) return;
+  if (dealt <= 0) {
+    const a = adaptOf(u);
+    a.atkMul *= 2;
+    setAdapt(u, a);
+  }
+}
+
+/** 第 4 条：被移动力 ≥ 自己的单位攻击 → 移动力 +1（比来源当前数值）。 */
+export function onAttackedByMoveGe(u: Unit, sourceMove: number, myMove: number): void {
+  if (!isLizard(u)) return;
+  if (sourceMove >= myMove) {
+    const a = adaptOf(u);
+    a.movePlus += 1;
+    setAdapt(u, a);
+  }
+}
+
+/** 第 5 条：被射程 ≥ 自己的单位攻击 → 射程 +1。 */
+export function onAttackedByRangeGe(u: Unit, sourceRange: number, myRange: number): void {
+  if (!isLizard(u)) return;
+  if (sourceRange >= myRange) {
+    const a = adaptOf(u);
+    a.rangePlus += 1;
+    setAdapt(u, a);
+  }
+}
+
+/** 第 6 条：受到视野外的攻击 → 视野 +1。 */
+export function onAttackedFromOutOfVision(u: Unit): void {
+  if (!isLizard(u)) return;
+  const a = adaptOf(u);
+  a.visionPlus += 1;
+  setAdapt(u, a);
+}
+
+/** 第 7 条：单次攻击没杀死单位 → 下回合攻击次数 +1（这里只是“排到下回合”→ 简化成立即 attacksPlus+1）。 */
+export function onOwnAttackNoKill(u: Unit, targetHp: number): void {
+  if (!isLizard(u)) return;
+  if (targetHp > 0) {
+    const a = adaptOf(u);
+    a.attacksPlus += 1;
+    setAdapt(u, a);
+  }
+}
+
+/** 第 8 条：射程内可攻击单位数 ≥ ceil(射程面积/4) → 溅射半径 +1。 */
+export function onSplashCountReached(u: Unit, inRangeTargets: number, myRange: number): void {
+  if (!isLizard(u)) return;
+  if (inRangeTargets >= splashThresholdOf(myRange)) {
+    const a = adaptOf(u);
+    a.splashPlus += 1;
+    setAdapt(u, a);
+  }
+}
+
+/** 第 9 条：每次被攻击导致掉血 → 对来源兵种抗性 +1（4 次 = 完全免疫）。 */
+export function onDamagedBySourceType(u: Unit, sourceType: string): void {
+  if (!isLizard(u)) return;
+  const a = adaptOf(u);
+  const n = a.resist[sourceType] ?? 0;
+  if (n >= 4) return;
+  a.resist[sourceType] = n + 1;
+  setAdapt(u, a);
+}
+
+/** 对来源兵种此时伤害倍率：1 - 0.25×层（4 层=0 免疫） */
+export function resistMulAgainst(u: Unit, attackerType: string): number {
+  const n = adaptOf(u).resist[attackerType] ?? 0;
+  return Math.max(0, 1 - 0.25 * Math.min(4, n));
+}

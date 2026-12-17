@@ -1,0 +1,111 @@
+/**
+ * 不灭孽蜥 · 把「无限适应」的数值成长接到扩展钩子上（L2，2026-12-17）。
+ *
+ * 纯函数钩子（读 `custom['lizard:adapt']` 改数值；非不灭孽蜥一律原样返回）：
+ *   modifyArmor / modifyStatAtk / modifyMove / modifyRange / modifyVision / modifyAttacks / modifySplash / modifyDamage
+ * 带副作用的触发点（改 adapt 成长）：
+ *   onUnitDamaged（第 2/4/5/6/9）· onStrike（第 3/7）· 第 8 条在 onTurnStart 之外稍后接
+ *   第 1 条死亡复活在 revive.ts（onUnitKilled）
+ */
+import type { ExpansionHooks } from '../../expansions.ts';
+import type { GameState, Unit } from '../../types.ts';
+import { LIZARD } from './data.ts';
+import { addDmgTaken } from './ai.ts';
+import { splashThresholdOf } from './adapt.ts';
+import {
+  adaptOf,
+  onDamagedLoseOverArmor,
+  onDamagedBySourceType,
+  resistMulAgainst,
+} from './adapt.ts';
+
+/** 当前有效射程（给“来源射程 ≥ 自己”的判断用；不含地形高差——足够）。 */
+function rangeNow(s: GameState, u: Unit): number {
+  const a = adaptOf(u);
+  return Math.max(1, (s.unitTypes[u.type]?.range ?? 1) + a.rangePlus);
+}
+/** 当前有效移动（基础 + movePlus + 状态？简化：基础 + movePlus） */
+function moveNow(s: GameState, u: Unit): number {
+  const a = adaptOf(u);
+  return Math.max(1, (s.unitTypes[u.type]?.move ?? 1) + a.movePlus);
+}
+/** 当前有效视野 */
+function visionNow(s: GameState, u: Unit): number {
+  const a = adaptOf(u);
+  return Math.max(1, (s.unitTypes[u.type]?.vision ?? 1) + a.visionPlus);
+}
+
+export const LIZARD_HOOKS_REAL: ExpansionHooks = {
+  // ── 纯函数：改数值 ──
+  modifyArmor: ({ defender, armor }) =>
+    defender.type === LIZARD ? Math.round(armor * adaptOf(defender).armorMul) : armor,
+  modifyStatAtk: ({ unit, atk }) =>
+    unit.type === LIZARD ? Math.round(atk * adaptOf(unit).atkMul) : atk,
+  modifyMove: ({ unit, move }) =>
+    unit.type === LIZARD ? move + adaptOf(unit).movePlus : move,
+  modifyRange: ({ unit, range }) =>
+    unit.type === LIZARD ? range + adaptOf(unit).rangePlus : range,
+  modifyVision: ({ unit, base }) =>
+    unit && unit.type === LIZARD ? base + adaptOf(unit).visionPlus : base,
+  modifyAttacks: ({ unit, attacks }) =>
+    unit.type === LIZARD ? attacks + adaptOf(unit).attacksPlus : attacks,
+  modifySplash: ({ attacker, splash }) =>
+    attacker.type === LIZARD ? splash + adaptOf(attacker).splashPlus : splash,
+  /** 第 9 条：对来源兵种的伤害抗性（25%×层，4 层=免疫） */
+  modifyDamage: ({ attacker, defender, damage }) => {
+    if (defender.type !== LIZARD) return damage;
+    const mul = resistMulAgainst(defender, attacker.type);
+    return Math.round(damage * mul);
+  },
+
+  // ── 带副作用：触发成长 ──
+  /**
+   * 第 8 条：每回合开始（当前行动方）数“射程里可攻击的单位数” ≥ ceil(射程面积/4) → 溅射 +1。
+   * （纯函数钩子里不能写状态，所以放 onTurnStart。）
+   */
+  onTurnStart: ({ state, player }) => {
+    for (const u of state.units) {
+      if (u.type !== LIZARD || u.hp <= 0 || u.owner !== player) continue;
+      const range = rangeNow(state, u);
+      const myBoard = u.board ?? 'earth';
+      const inRange = state.units.filter(
+        (f) => f.id !== u.id && f.hp > 0 && (f.board ?? 'earth') === myBoard &&
+          Math.abs(f.x - u.x) + Math.abs(f.y - u.y) <= range &&
+          state.unitTypes[f.type]?.category !== 'building',
+      ).length;
+      if (inRange >= splashThresholdOf(range)) {
+        const a = adaptOf(u);
+        a.splashPlus += 1;
+        u.custom = { ...(u.custom ?? {}), 'lizard:adapt': a };
+      }
+    }
+  },
+  onUnitDamaged: ({ state, unit, amount, source }) => {
+    if (unit.type !== LIZARD || amount <= 0) return;
+    // AI 的累计伤害账（打伤害最多的单位）
+    if (source) addDmgTaken(unit, source.id, amount);
+    // 第 9 条：被攻击导致掉血 → 对来源兵种抗性 +1
+    if (source) onDamagedBySourceType(unit, source.type);
+    // 第 2 条：损失血量 > 当前护甲 → 护甲翻倍
+    const curArmor = Math.round((state.unitTypes[unit.type]?.armor ?? 0) * adaptOf(unit).armorMul);
+    onDamagedLoseOverArmor(unit, amount, curArmor);
+    if (source) {
+      // 第 4 条：来源当前移动力 ≥ 自己当前移动力 → 移动 +1
+      if (moveNow(state, source) >= moveNow(state, unit)) {
+        const a = adaptOf(unit); a.movePlus += 1;
+        unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
+      }
+      // 第 5 条：来源当前射程 ≥ 自己当前射程 → 射程 +1
+      if (rangeNow(state, source) >= rangeNow(state, unit)) {
+        const a = adaptOf(unit); a.rangePlus += 1;
+        unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
+      }
+      // 第 6 条：受到视野外的攻击 → 视野 +1（source 不在自己视野内）
+      const dist = Math.abs(source.x - unit.x) + Math.abs(source.y - unit.y);
+      if (dist > visionNow(state, unit)) {
+        const a = adaptOf(unit); a.visionPlus += 1;
+        unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
+      }
+    }
+  },
+};

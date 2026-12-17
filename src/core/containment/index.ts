@@ -13,14 +13,17 @@ import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './sta
 import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
 import { ELDER_MODULE } from './elder/index.ts';
+import { LIZARD_MODULE } from './lizard/index.ts';
 import { DECAY_STATUS_DEF } from './elder/decay.ts';
 import { settlePocketDecay, POCKET_BOARD } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
+import { mergeHooks } from './common/merge-hooks.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
 export * from './wax/index.ts';
 export * from './elder/index.ts';
+export * from './lizard/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 
 /**
@@ -46,9 +49,15 @@ export const CONTAINMENT: Expansion = {
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
    */
   hooks: {
-    ...STATUE_MODULE.hooks,
-    ...WAX_MODULE.hooks,
-    ...ELDER_MODULE.hooks,
+    /*
+     * 各收容物的钩子**按钩子名合并**（2026-12-17 重构）：同名的**值钩子**（modifyArmor /
+     * modifyMove / … 返回新值的）按顺序串——前一个的输出当后一个的输入；同名的**无值钩子**
+     * （onTurnStart / onUnitKilled / onUnitDamaged / onStrike…）逐个调用。
+     *
+     * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
+     * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
+     */
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -59,6 +68,7 @@ export const CONTAINMENT: Expansion = {
       STATUE_MODULE.hooks.onTurnStart?.(c);
       WAX_MODULE.hooks.onTurnStart?.(c);
       ELDER_MODULE.hooks.onTurnStart?.(c);
+      LIZARD_MODULE.hooks.onTurnStart?.(c);
       settlePocketDecay(c.state);
     },
     /*
@@ -87,9 +97,17 @@ export const CONTAINMENT: Expansion = {
     onUnitKilled: (c) => {
       STATUE_MODULE.hooks.onUnitKilled?.(c);
       ELDER_MODULE.hooks.onUnitKilled?.(c);
+      LIZARD_MODULE.hooks.onUnitKilled?.(c);
+    },
+    /*
+     * ⚠️ onUnitDamaged：蜡像（同化）与不灭孽蜥（无限适应触发）共用 → 串起来。
+     */
+    onUnitDamaged: (c) => {
+      WAX_MODULE.hooks.onUnitDamaged?.(c);
+      LIZARD_MODULE.hooks.onUnitDamaged?.(c);
     },
   },
-  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks],
+  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks],
   /*
    * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
    * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
@@ -116,8 +134,12 @@ export const CONTAINMENT: Expansion = {
     '「**复苏**」：被杀死时在口袋次元里满血复活。',
     '「**回归**」：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。',
     '恐怖老人**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：向视野内最残（现有血量 / 满血血量 最小）的单位移动和攻击；拥有「超感知」。',
+    '## 不灭孽蜥',
+    '「**无限适应**」：死亡后**血量翻倍**原地复活（无限次、成长保留）——九条成长**永久且无上限**：',
+    '1）单次受伤损失血量 > 自己当前护甲 → 护甲翻倍；2）自己单次攻击不造成伤害 → 攻击翻倍；3）被移动力 ≥ 自己的单位攻击 → 移动力 +1；4）被射程 ≥ 自己的单位攻击 → 射程 +1；5）受到视野外的攻击 → 视野 +1；6）单次攻击没杀死单位 → 下回合攻击次数 +1；7）射程内可攻击单位数 ≥ 射程面积（射程覆盖的格子数）的四分之一（向上取整）→ 溅射半径 +1；8）每次被攻击导致掉血 → 对该来源兵种的伤害抗性 +25%，4 次后完全免疫。',
+    '不灭孽蜥**不受玩家控制**（有友伤）：单兵 AI 攻击视野内**对自己累计伤害最多**的单位，没有就攻击最近的。',
   ],
-  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, SUPER_SENSE_ABILITY],
-  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units],
-  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi],
+  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, SUPER_SENSE_ABILITY],
+  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units],
+  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi],
 };

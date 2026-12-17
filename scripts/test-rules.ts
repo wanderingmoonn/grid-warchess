@@ -494,6 +494,7 @@ import { run as runVisionLos } from './tests/vision-los.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runWax } from './tests/packs/wax.test.ts';
 import { run as runElder } from './tests/packs/elder.test.ts';
+import { run as runLizard } from './tests/packs/lizard.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -26762,6 +26763,7 @@ runVisionLos();
 runContainment();
 runWax();
 runElder();
+runLizard();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');
