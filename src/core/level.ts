@@ -31,6 +31,7 @@ import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expan
 import { ERAS, UNIT_TYPES } from './config.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
+import { containment01Evac } from '../levels/containment-01-evac.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
  *
@@ -2787,6 +2788,8 @@ export const LEVELS: LevelDef[] = [
   mainCh4HoldIron,
   mainCh4OilPort,
   mainCh4IronDock,
+  /* ── 收容扩展章节（2026-12-17）── */
+  containment01Evac,
 ];
 
 /**

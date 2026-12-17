@@ -371,7 +371,20 @@ const musou: Chapter = {
  * 为什么在定义处就排好、而不是让界面去 sort：界面那边每次渲染都要用一份
  * 排好序的，两处各 sort 一次，迟早有一处漏了、章的顺序就随机跳。
  */
-export const CHAPTERS: readonly Chapter[] = [tutorial, main, musou];
+/** 收容扩展的章节（2026-12-17）：只在开了「收容」扩展包时显示 */
+const containment: Chapter = {
+  id: 'containment',
+  title: '收容',
+  brief: '一群可怕的收容物。把它们处理掉，或者从它们眼皮底下活着离开。',
+  kind: 'expansion',
+  needsExpansion: 'containment',
+  order: 5,
+  nodes: [
+    { id: 'containment-1', levelId: 'level:containment-01-evac', num: '容-1' },
+  ],
+};
+
+export const CHAPTERS: readonly Chapter[] = [tutorial, main, musou, containment];
 
 /** 单个章的出口，给用例和界面按 id 取 */
 export const chapterById = (id: string): Chapter | null => CHAPTERS.find((c) => c.id === id) ?? null;

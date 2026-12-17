@@ -12766,8 +12766,10 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
   try {
     storage.removeItem(PROGRESS_KEY);
     redraw();
+    /* 扩展主题章只在开了对应扩展包时显示（`needsExpansion`，见 setup-panel） */
+    const cfgNow = (window as unknown as { state?: { config?: { expansionIds?: string[] } } }).state?.config?.expansionIds;
     assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
-      CHAPTERS.map((c) => c.id));
+      CHAPTERS.filter((c) => !c.needsExpansion || (cfgNow ?? []).includes(c.needsExpansion)).map((c) => c.id));
     const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
     assert.equal(slots.length, 5);
     assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
