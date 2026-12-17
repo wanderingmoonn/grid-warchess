@@ -100,6 +100,46 @@ export function run() {
     for (let i = 0; i < 6; i++) st2 = applyAction(st2, { type: 'END_TURN' }).state;
     assert.ok(st2.units.filter((u) => u.type === 'wax-effigy').length >= 10, '无复制上限（5 只 → 各复制 1 → ≥10）');
   });
+  test('S2 锁血：全场只剩 1 只蜡像 → 挨打血量不变；出现第 2 只就恢复掉血', () => {
+    const s = flat();
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 4); // 13 攻 - 5 甲 = 8 伤害
+    s.current = 'A';
+    // 只剩这 1 只蜡像：打它 → 血量不变（30）
+    const r1 = applyAction(s, { type: 'ATTACK', unitId: m.id, targetId: w.id });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.state.units.find((u) => u.id === w.id)?.hp, 30, '只剩 1 只 → 挨打血量不变化');
+    // 第 2 只出现（摆一只新的）→ 不再锁血：再打能掉血
+    const s2 = flat();
+    const a1 = place2(s2, 'B', 'wax-effigy', 5, 5);
+    place2(s2, 'B', 'wax-effigy', 9, 9);
+    const m2 = place2(s2, 'A', 'militia', 5, 4);
+    s2.current = 'A';
+    const r2 = applyAction(s2, { type: 'ATTACK', unitId: m2.id, targetId: a1.id });
+    assert.equal(r2.ok, true);
+    const hp2 = r2.state.units.find((u) => u.id === a1.id)?.hp;
+    assert.ok(hp2 < 30, `有 2 只时不锁血：应该掉血（现在 hp=${hp2}）`);
+  });
+
+  test('S2 锁血：有 2 只时能掉血；打剩 1 只后又锁血', () => {
+    const s = flat();
+    const w1 = place2(s, 'B', 'wax-effigy', 5, 5);
+    const w2 = place2(s, 'B', 'wax-effigy', 9, 9);
+    const m = place2(s, 'A', 'militia', 5, 4);
+    s.current = 'A';
+    const r1 = applyAction(s, { type: 'ATTACK', unitId: m.id, targetId: w1.id });
+    assert.equal(r1.ok, true);
+    const hp1 = r1.state.units.find((u) => u.id === w1.id)?.hp;
+    assert.ok(hp1 < 30, '2 只时能掉血');
+    // 第 2 只死了（手动设 0 血，不经过伤害）→ 只剩 1 只 → 再打 w1 血不变
+    const st = structuredClone(r1.state);
+    st.units.find((u) => u.id === w2.id).hp = 0;
+    const mm = st.units.find((u) => u.id === m.id);
+    mm.acted = false; mm.moved = false; mm.attacksLeft = undefined;
+    const r2 = applyAction(st, { type: 'ATTACK', unitId: m.id, targetId: w1.id });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.state.units.find((u) => u.id === w1.id)?.hp, hp1, '死到只剩 1 只 → 又锁血（血量不再变）');
+  });
 }
 
 /** 把局面切到 A 的回合开始（确保从 B（蜡像主人）之前的 A 回合起走） */
