@@ -98,6 +98,12 @@ export interface StatusTickCtx {
    * 返回实际扣掉的血（可能为 0）。
    */
   hurt(amount: number): number;
+  /**
+   * 物理伤害（走护甲）：2026-12-17 加，给「衰朽」用（作者：每回合受 10% 最大生命物理伤、走护甲）。
+   * 和 hurt 的区别：hurt 不吃护甲（内生损耗）；hurtPhysical 走护甲（`raw - 护甲`）。
+   * 返回实际扣掉的血（可能为 0）。
+   */
+  hurtPhysical(amount: number): number;
   /** 这个单位此刻的生命上限（含境界加成、衰老等修正） */
   maxHpOf(unit: Unit): number;
   /** 兵种定义（状态要写"谁中毒了"，就得拿得到名字） */
@@ -368,7 +374,7 @@ export interface StatusDef {
    * 读的地方仍然只有 `hasFlagOn` 一处：它先问兵种表和能力，
    * 再问身上有没有状态在贡献这个标记。
    */
-  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer'>;
+  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer' | 'terrainPhase'>;
 
 }
 

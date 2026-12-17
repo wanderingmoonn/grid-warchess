@@ -13,6 +13,8 @@ import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './sta
 import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
 import { ELDER_MODULE } from './elder/index.ts';
+import { DECAY_STATUS_DEF } from './elder/decay.ts';
+import { settlePocketDecay } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 
 export * from './constants.ts';
@@ -38,7 +40,7 @@ export const CONTAINMENT: Expansion = {
     '它们各有自己的行为（单兵 AI），不能在关卡里被摧毁——要么后果很严重，要么打不死；' +
     '玩家要收容、控制它们，而不是摧毁。',
   scale: 'large',
-  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF],
+  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF],
   /*
    * 各收容物的钩子合在一起（都是纯函数/或钩子：modifyMove / modifyAttacks /
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
@@ -56,12 +58,21 @@ export const CONTAINMENT: Expansion = {
     onTurnStart: (c) => {
       STATUE_MODULE.hooks.onTurnStart?.(c);
       WAX_MODULE.hooks.onTurnStart?.(c);
+      ELDER_MODULE.hooks.onTurnStart?.(c);
+      settlePocketDecay(c.state);
     },
     /*
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
      *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
      */
     getTilePanelLines: ({ state, x, y }) => statueDustTileLines({ state, x, y }),
+    /*
+     * ⚠️ onUnitKilled 雕像（粉末雨铺粉）与恐怖老人（复苏）共用 —— 必须串起来（对象展开会覆盖）。
+     */
+    onUnitKilled: (c) => {
+      STATUE_MODULE.hooks.onUnitKilled?.(c);
+      ELDER_MODULE.hooks.onUnitKilled?.(c);
+    },
   },
   marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks],
   /*
@@ -82,6 +93,14 @@ export const CONTAINMENT: Expansion = {
     '**熔甲**：被蜡像攻击到的单位（不论是否破防）获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层并重置时长（n 层护甲 × 0.5^n）。',
     '**锁血**：全场同类蜡像只剩 1 只时，它挨打**血量不变**（不是锁在 1）；出现第 2 只就恢复正常掉血，再回到 1 只又锁上。',
     '增殖蜡像**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：朝视野内最近的非蜡像单位移动并攻击；视野里没有单位时攻击城市，并和同类散开。',
+    '## 恐怖老人',
+    '「**穿墙**」：可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。',
+    '「**衰朽**」：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。',
+    '「**捕猎**」（主动技能）：半径 2、残血阈值 50%（当前血量 / 最大血量 < 50%）、不分敌我、冷却 3 回合——把附近达标的单位拖进口袋次元。AI 在冷却完毕且半径内有达标猎物时释放。',
+    '「**口袋次元**」：一张新棋盘（懒创建），边长 = 地球边长的一半（下限 4），用平原 / 丘陵 / 高原组成随机迷宫；里面的所有单位每回合 +2 层衰朽（层数=回合数）。',
+    '「**复苏**」：被杀死时在口袋次元里满血复活。',
+    '「**回归**」：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。',
+    '恐怖老人**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：向视野内最残（现有血量 / 满血血量 最小）的单位移动和攻击；拥有「超感知」。',
   ],
   abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, SUPER_SENSE_ABILITY],
   units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units],

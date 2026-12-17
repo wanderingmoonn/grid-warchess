@@ -11,12 +11,12 @@
 | 步骤 | 要做什么 | 怎么算做完 | 状态 |
 |---|---|---|---|
 | **T0** | **骨架**：`src/core/containment/elder/`（data.ts / abilities.ts / index.ts）+ `containment/index.ts` 挂 `ELDER_MODULE` + `elder.test.ts` | 兵种 `horror-elder` 进 `unitTypes`（数值/不可造/友伤/不受控/超感知/五能力）；`elder.test` 3 项 | ✅ 完成（2026-12-17） |
-| **T1** | **穿墙**：穿敌军 + 过所有陆地地形（移动消耗 1） | 走 `passThrough` + 地形豁免；测试：能穿敌军、能上山/过水 | ⬜ |
-| **T2** | **衰朽状态**：10 回合、每回合 `ceil(10% 最大生命)` 物理伤（走护甲）、被命中 +10 回合；攻击附带 | 测试：扣血/走甲/加回合/到期 | ⬜ |
-| **T3** | **口袋次元 + 捕猎**：懒创建新棋盘 `pocket`（边长 max(4, 地球/2)、平原/丘陵/高原随机迷宫）；捕猎（半径 2 / <50% / 不分敌我 / 冷却 3）；里面所有单位每回合 +2 层衰朽 | 测试：新棋盘按需创建、大小、地形集合；捕猎拖人；每回合 +2 衰朽 | ⬜ |
-| **T4** | **单兵 AI**：向范围内最残（现血/满血）单位走+打；冷却好+有达标猎物 → 捕猎 | 测试：打最残、放捕猎 | ⬜ |
-| **T5** | **复苏 + 回归**：被杀时在口袋次元满血复活；口袋次元里没有敌人时回地球陆地格 | 测试：死后复活在口袋次元；回归 | ⬜ |
-| **T6** | **规则书 + 回归**：`manualNotes`、`npm run manual`、全量测试 | 规则书含恐怖老人；全绿 | ⬜ |
+| **T1** | **穿墙**：穿敌军 + 过所有陆地地形（移动消耗 1） | `elder/phase.ts`：`passThrough` + 新 flag `terrainPhase`（`terrainWalkable`/`FlagName`/`StatusDef.grantsFlags`/`AbilityHooks` 加）+ `moveCost` 返回 1 | ✅ 完成（2026-12-17） |
+| **T2** | **衰朽状态**：10 回合、每回合 `ceil(10% 最大生命)` 物理伤（走护甲）、被命中 +10 回合；攻击附带 | `elder/decay.ts`：状态 `decay`（`onTurnStart` 扣血走新加的 `StatusTickCtx.hurtPhysical`），能力 `elder-decay` 的 `onStrike` 调 `applyDecay`（+10 回合） | ✅ 完成（2026-12-17） |
+| **T3** | **口袋次元 + 捕猎**：懒创建新棋盘 `pocket`（边长 max(4, 地球/2)、平原/丘陵/高原随机迷宫）；捕猎（半径 2 / <50% / 不分敌我 / 冷却 3）；里面所有单位每回合 +2 层衰朽 | `elder/pocket.ts`（`ensurePocket` 懒创建，`nextRandom(s.seed)` 生成迷宫写回种子；`settlePocketDecay` 挂 onTurnStart 组合）、`elder/hunt.ts`（`tryHunt` 用 `hashPick` 随机落点，`onTurnStart` 里执行——⚠️ AI handler 的 `c.state` 是雾图投影，改不到真局面） | ✅ 完成（2026-12-17） |
+| **T4** | **单兵 AI**：向范围内最残（现血/满血）单位走+打；冷却好+有达标猎物 → 捕猎 | `elder/ai.ts`（`elder-stalk`：`fraggest` 选血/满血最小；够着 ATTACK、不够 MOVE） | ✅ 完成（2026-12-17） |
+| **T5** | **复苏 + 回归**：被杀时在口袋次元满血复活；口袋次元里没有敌人时回地球陆地格 | `elder/revive.ts`：`onUnitKilled` → `api.spawn` 在口袋次元满血复活；回归 = `onTurnStart` 里 `canReturnToEarth`（口袋无敌人）→ 直接跨图搬回地球（MOVE 不能跨图） | ✅ 完成（2026-12-17） |
+| **T6** | **规则书 + 回归**：`manualNotes`、`npm run manual`、全量测试 | manualNotes 加「## 恐怖老人」小节；规则书重生成；全量全绿 | ✅ 完成（2026-12-17） |
 
 **依赖**：T1、T2 独立；T3 依赖 T2（衰朽）；T4 依赖 T3（捕猎）；T5 依赖 T3（口袋次元）；T6 最后。
 

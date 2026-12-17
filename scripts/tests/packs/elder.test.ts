@@ -7,7 +7,14 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, canStandAt, reachableTiles, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import { applyDecay } from '../../../src/core/containment/elder/decay.ts';
+import { hasPocket } from '../../../src/core/containment/elder/pocket.ts';
+import { huntPreyOf } from '../../../src/core/containment/elder/hunt.ts';
+import { playerView } from '../../../src/core/fog.ts';
+import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -55,6 +62,173 @@ export function run() {
       assert.ok(ids.includes(id), `能力 ${id} 要在 CONTAINMENT.abilities 里`);
     }
     assert.ok((ex.units ?? []).some((u) => u.id === 'horror-elder'), '恐怖老人兵种要在 CONTAINMENT.units 里');
+  });
+  test('T1 穿墙：能站山/水/丘陵（步耗 1）、能穿敌军；普通兵不能', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    for (const [x, y, t] of [[5, 4, 'mountain'], [6, 5, 'water'], [4, 5, 'forest'], [5, 6, 'hill']]) {
+      s.tiles[y * s.w + x].terrain = t;
+    }
+    refreshMemory(s);
+    assert.equal(canStandAt(s, 5, 4, 'horror-elder'), true, '可以站到山上');
+    assert.equal(canStandAt(s, 6, 5, 'horror-elder'), true, '可以走过水域');
+    assert.equal(canStandAt(s, 5, 4, 'militia'), false, '普通兵不能站山（对照）');
+    const reach = reachableTiles(s, e);
+    assert.equal(reach.get(4 * s.w + 5), 1, '上山步耗 1');
+    assert.equal(reach.get(5 * s.w + 6), 1, '过水步耗 1');
+
+    // 穿敌军：越过敌军到后面
+    const s2 = flat();
+    const e2 = place2(s2, 'B', 'horror-elder', 5, 5);
+    place2(s2, 'A', 'militia', 6, 5);
+    place2(s2, 'A', 'militia', 7, 5);
+    refreshMemory(s2);
+    const r2 = reachableTiles(s2, e2);
+    assert.equal(r2.has(5 * s2.w + 8), true, '能穿过敌军走到后面');
+    const m = place2(s2, 'A', 'militia', 12, 5);
+    refreshMemory(s2);
+    const r3 = reachableTiles(s2, m);
+    assert.equal(r3.has(5 * s2.w + 8), false, '普通兵不能穿敌军（对照）');
+  });
+  test('T2 衰朽：10 回合、每回合 ceil(10% 最大生命) 物理伤（走护甲）；被命中 +10 回合；到期消失', () => {
+    const s = flat();
+    // e 放远（老人 AI 在 test-rules 下会自己动/打——只验衰朽状态，别让它打到 m）
+    const e = place2(s, 'B', 'horror-elder', 12, 12);
+    const m = place2(s, 'B', 'militia', 2, 2); // 28hp 2甲 → ceil(2.8)=3，3-2=1 伤（B 的兵：B 回合开始才 tick）
+    const ab = abilityById('elder-decay');
+    const hit = (dmg) => ab.hooks.onStrike[0].apply({ state: s, self: e, target: m, damage: dmg, api: abilityApi });
+    hit(8);
+    assert.equal(m.status?.decay, 10, '被命中 +10 回合');
+    hit(8);
+    assert.equal(m.status?.decay, 20, '再命中 +10 回合（叠加）');
+    // 过自己的回合：每回合掉 3-2甲=1 血
+    s.current = 'A';
+    const r1 = applyAction(s, { type: 'END_TURN' }).state; // A→B
+    const hpB = r1.units.find((u) => u.id === m.id)?.hp;
+    assert.equal(hpB, 27, 'B 的回合开始吃 1 点衰朽（3 伤走 2 甲）');
+
+    // 走护甲：100 甲的单位吃 3 伤不掉血
+    const s2 = flat();
+    const el = place2(s2, 'B', 'horror-elder', 5, 5);
+    applyDecay(s2, el);
+    s2.current = 'B';
+    let st = s2;
+    for (let i = 0; i < 2; i++) st = applyAction(st, { type: 'END_TURN' }).state;
+    assert.equal(st.units.find((u) => u.id === el.id)?.hp, 130, '衰朽走护甲：100 甲把 3 伤吃光');
+
+    // 到期消失：10 回合后 decay 没了
+    const s3 = flat();
+    const m3 = place2(s3, 'B', 'militia', 5, 5);
+    s3.units.find((u) => u.id === m3.id).hp = 999;
+    applyDecay(s3, m3);
+    s3.current = 'A';
+    let st3 = s3;
+    for (let i = 0; i < 22; i++) st3 = applyAction(st3, { type: 'END_TURN' }).state; // 11 个 B 回合
+    const mm = st3.units.find((u) => u.id === m3.id);
+    assert.ok(!mm || ((mm.status?.decay ?? 0) === 0), '10 回合后衰朽消失');
+  });
+  test('T3 口袋次元 + 捕猎：懒创建新棋盘、边长 max(4,地球/2)、平原/丘陵/高原迷宫；捕猎拖人进口袋、里面每回合 +2 衰朽', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 6);
+    m.hp = 10; // 10/28 < 50% → 猎物
+    refreshMemory(s);
+    assert.equal(hasPocket(s), false, '没人进过 → 还没建（懒创建）');
+    // 推进到 B 的回合：onTurnStart 里捕猎
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok, true);
+    assert.equal(r.state.current, 'B');
+    assert.equal(hasPocket(r.state), true, '捕猎后建了口袋次元');
+    const pb = r.state.boards['pocket-dim'];
+    const expectSize = Math.max(4, Math.floor(Math.min(r.state.w, r.state.h) / 2));
+    assert.equal(pb.w, expectSize, '边长 = max(4, 地球/2)');
+    assert.equal(pb.h, expectSize);
+    const terrains = new Set(pb.tiles.map((t) => t.terrain));
+    for (const tt of terrains) assert.ok(['plain', 'hill', 'plateau'].includes(tt), `口袋次元只有平原/丘陵/高原（看到 ${tt}）`);
+    const mm = r.state.units.find((u) => u.id === m.id);
+    assert.equal(mm.board, 'pocket-dim', '猎物被拖进口袋次元');
+    assert.equal(r.state.units.find((u) => u.id === e.id).custom['elder:huntCd'], 3, '捕猎进冷却 3 回合');
+    // 口袋次元里每回合 +2 层衰朽（层数=回合数 → 回合数 +2；它自己的回合开始会先 -1）
+    assert.equal(mm.status?.decay, 2, '拖进口袋的当回合 +2');
+    s.current = 'A';
+    const r2 = applyAction(r.state, { type: 'END_TURN' }); // 到 A 回合开始：A 的兵 tick -1、再口袋 +2
+    const mm2 = r2.state.units.find((u) => u.id === m.id);
+    assert.equal(mm2.status?.decay, 3, '每回合：自身 -1 + 口袋 +2 = 净 +1');
+  });
+
+  test('T3 捕猎阈/冷却：只有残血（<50%）、半径 2 内才捕；冷却期间不捕', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    const full = place2(s, 'A', 'militia', 5, 6); // 满血 → 不是猎物
+    refreshMemory(s);
+    assert.deepEqual(huntPreyOf(s, e), [], '满血不是猎物');
+    full.hp = 14; // 14/28 = 50% → 不是 < 50%
+    assert.deepEqual(huntPreyOf(s, e), [], '正好 50% 不算（阈值 50% 不含等号？暂时按 <50%）');
+    full.hp = 13;
+    assert.equal(huntPreyOf(s, e).length, 1, '13/28 < 50% → 是猎物');
+    // 距离 3 外不算
+    const s2 = flat();
+    const e2 = place2(s2, 'B', 'horror-elder', 5, 5);
+    const far = place2(s2, 'A', 'militia', 5, 8); // 距离 3 > 2
+    far.hp = 10;
+    refreshMemory(s2);
+    assert.equal(huntPreyOf(s2, e2).length, 0, '半径 2 以外不算');
+  });
+  test('T4 单兵 AI：打视野内最残的（血量/满血 最小）；冷却好 + 有猎物 → 捕猎（onTurnStart）', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    const full = place2(s, 'A', 'militia', 5, 6); // 满血（ratio 1）
+    const half = place2(s, 'A', 'militia', 6, 5); half.hp = 14; // 半血（ratio 0.5）→ 最残
+    refreshMemory(s);
+    const pv = playerView(s, 'A');
+    const view = pv.state;
+    const unit = view.units.find((u) => u.id === e.id);
+    const claim = unitAiClaimsOf({
+      view, unit, def: view.unitTypes['horror-elder'], api: abilityApi, own: [], rejected: new Set(),
+      foes: view.units.filter((u) => u.owner !== 'A'),
+      allies: view.units.filter((u) => u.owner === 'A' && u.id !== e.id),
+      visible: new Set(pv.visible),
+    });
+    assert.ok(claim.actions.some((a) => a.type === 'ATTACK' && a.targetId === half.id), '打最残的（半血民兵），不是满血的');
+  });
+  test('T5 复苏：恐怖老人被杀 → 在口袋次元满血复活（同主人）', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    const victim = { ...e };
+    // 模拟死亡：从 units 摘掉 + 调 onUnitKilled（真实流程 killUnit 先 filter 再喊钩子）
+    s.units = s.units.filter((u) => u.id !== e.id);
+    CONTAINMENT.hooks.onUnitKilled({ state: s, victim, killerOwner: 'A', api: abilityApi, sweepDead: () => {} });
+    const elders = s.units.filter((u) => u.type === 'horror-elder');
+    assert.equal(elders.length, 1, '在口袋次元复活了一只');
+    assert.equal(elders[0].board, 'pocket-dim', '复活在口袋次元');
+    assert.equal(elders[0].hp, 130, '满血');
+    assert.equal(elders[0].owner, 'B', '同主人');
+    assert.ok(s.boards?.['pocket-dim'], '口袋次元被建出来了');
+  });
+
+  test('T5 回归：口袋次元里没有敌人时，恐怖老人回归地球；有敌人时不回归', () => {
+    const s = flat();
+    s.boards = { 'pocket-dim': { id: 'pocket-dim', kind: 'shadow', name: '口袋次元', w: 8, h: 8, tiles: Array.from({ length: 64 }, () => ({ terrain: 'plain', cityId: null })) } };
+    const e = place2(s, 'B', 'horror-elder', 2, 2);
+    e.board = 'pocket-dim';
+    refreshMemory(s);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始 → 回归
+    const u = r.state.units.find((x) => x.id === e.id);
+    assert.equal(u.board, 'earth', '口袋无敌人 → 回归地球');
+
+    // 口袋里有敌人 → 不回归
+    const s2 = flat();
+    s2.boards = { 'pocket-dim': { id: 'pocket-dim', kind: 'shadow', name: '口袋次元', w: 8, h: 8, tiles: Array.from({ length: 64 }, () => ({ terrain: 'plain', cityId: null })) } };
+    const e2 = place2(s2, 'B', 'horror-elder', 2, 2);
+    e2.board = 'pocket-dim';
+    const foe = place2(s2, 'A', 'militia', 5, 5);
+    foe.board = 'pocket-dim';
+    refreshMemory(s2);
+    s2.current = 'A';
+    const r2 = applyAction(s2, { type: 'END_TURN' });
+    assert.equal(r2.state.units.find((x) => x.id === e2.id).board, 'pocket-dim', '口袋里有敌人 → 不回');
   });
 }
 

@@ -963,6 +963,8 @@ export interface AbilityHooks {
   moveCostMul?: (c: MoveCostCtx) => number;
   /** 能不能穿过敌军 */
   passThrough?: boolean;
+  /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
+  terrainPhase?: boolean;
   /** 能不能掠水（飞行、跳跃） */
   crossesWater?: boolean;
   /** 在不在空中层（能和地面单位同格）。目前只有「飞行」 */

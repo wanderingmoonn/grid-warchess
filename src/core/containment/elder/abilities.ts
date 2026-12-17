@@ -11,6 +11,9 @@
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN } from './data.ts';
+import { STRIKE_STAGE } from '../../ability-hooks.ts';
+import { elderPhaseMoveCost } from './phase.ts';
+import { applyDecay } from './decay.ts';
 
 export const ELDER_ABILITIES: AbilityDef[] = [
   {
@@ -18,12 +21,29 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '穿墙',
     summary: '可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。',
     group: 'move',
+    hooks: {
+      passThrough: true,
+      terrainPhase: true,
+      moveCost: elderPhaseMoveCost,
+    },
   },
   {
     id: ELDER_DECAY,
     name: '衰朽',
     summary: '被攻击到的目标获得「衰朽」：持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合。',
     group: 'attack',
+    hooks: {
+      onStrike: [
+        {
+          stage: STRIKE_STAGE.afterDamage,
+          apply: (c) => {
+            if (c.self.type !== 'horror-elder') return;
+            if (!c.target || c.target.hp <= 0) return;
+            applyDecay(c.state, c.target);
+          },
+        },
+      ],
+    },
   },
   {
     id: ELDER_HUNT,

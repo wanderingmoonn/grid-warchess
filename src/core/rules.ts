@@ -424,7 +424,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -2300,6 +2300,8 @@ export function crossesWater(def: UnitTypeDef): boolean {
 export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   if (def.domain === 'water') return navigable(terrain);
   if (passable(terrain)) return true;
+  // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
+  if (hasFlag(def, 'terrainPhase')) return true;
   // 掠水/飞行：水面、深水都能过（空中层连山都能过，这里只回答"水"这一档）
   return crossesWater(def) && (terrain === 'water' || terrain === 'deep');
 }
@@ -9416,6 +9418,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
           unit: u,
           val,
           hurt: (amount) => hurtUnit(s, u, amount, { attrition: true }).amount,
+          hurtPhysical: (amount) => hurtPhysical(s, u, amount),
           maxHpOf: (x) => maxHpOf(s, x),
           utypeOf: (typeId) => {
             const d = utype(s, typeId);
