@@ -12,16 +12,19 @@ import { WAX_DEF } from './data.ts';
 import { WAX_ABILITIES } from './abilities.ts';
 import { settleWaxProliferate } from './proliferate.ts';
 import { absorbSoleWaxDamage } from './ward.ts';
+import { assimilateOnWaxDamage } from './assimilate.ts';
 
 export { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_DEF } from './data.ts';
 export { WAX_ABILITIES } from './abilities.ts';
 export { settleWaxProliferate, WAX_PROLIFERATE_TURNS, WAX_PROLIF_COUNTER } from './proliferate.ts';
 export { absorbSoleWaxDamage, aliveWaxCount } from './ward.ts';
+export { assimilateOnWaxDamage } from './assimilate.ts';
 
 /** 增殖蜡像的钩子：onTurnStart = 增殖（S1）；absorbDamage = 锁血（S2）；S3~S4 再往这里加。 */
 export const WAX_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => settleWaxProliferate(c),
   absorbDamage: (c) => absorbSoleWaxDamage(c),
+  onUnitDamaged: (c) => assimilateOnWaxDamage(c),
 };
 
 /** 增殖蜡像这个收容物贡献给整个包的全部零件（S0：只有兵种 + 能力）。 */

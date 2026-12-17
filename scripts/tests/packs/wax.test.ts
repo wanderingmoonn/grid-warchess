@@ -8,7 +8,8 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -125,20 +126,62 @@ export function run() {
     const s = flat();
     const w1 = place2(s, 'B', 'wax-effigy', 5, 5);
     const w2 = place2(s, 'B', 'wax-effigy', 9, 9);
-    const m = place2(s, 'A', 'militia', 5, 4);
+    // 用远程打（蜡像射程 1 反击不到，免得被同化干扰）——找射程 ≥2 的兵
+    const archer = place2(s, 'A', 'archer', 5, 3);
     s.current = 'A';
-    const r1 = applyAction(s, { type: 'ATTACK', unitId: m.id, targetId: w1.id });
-    assert.equal(r1.ok, true);
+    const r1 = applyAction(s, { type: 'ATTACK', unitId: archer.id, targetId: w1.id });
+    assert.equal(r1.ok, true, r1.ok ? '' : r1.reason);
     const hp1 = r1.state.units.find((u) => u.id === w1.id)?.hp;
-    assert.ok(hp1 < 30, '2 只时能掉血');
+    assert.ok(hp1 !== undefined && hp1 < 30, `2 只时能掉血（hp=${hp1}）`);
     // 第 2 只死了（手动设 0 血，不经过伤害）→ 只剩 1 只 → 再打 w1 血不变
     const st = structuredClone(r1.state);
     st.units.find((u) => u.id === w2.id).hp = 0;
-    const mm = st.units.find((u) => u.id === m.id);
+    const mm = st.units.find((u) => u.id === archer.id);
     mm.acted = false; mm.moved = false; mm.attacksLeft = undefined;
-    const r2 = applyAction(st, { type: 'ATTACK', unitId: m.id, targetId: w1.id });
-    assert.equal(r2.ok, true);
+    const r2 = applyAction(st, { type: 'ATTACK', unitId: archer.id, targetId: w1.id });
+    assert.equal(r2.ok, true, r2.ok ? '' : r2.reason);
     assert.equal(r2.state.units.find((u) => u.id === w1.id)?.hp, hp1, '死到只剩 1 只 → 又锁血（血量不再变）');
+  });
+  test('S3 同化：蜡像对非建筑单位打出实际掉血 → 原地变一只新蜡像；不破防（0 伤害）/ 建筑 / 非蜡像来源都不变', () => {
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const m = place2(s, 'B', 'militia', 5, 4);
+    // 直接调钩子（蜡像不受控，玩家不能给它下 ATTACK；这里只验同化规则）
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: m, amount: 8, source: wx, api: abilityApi });
+    assert.equal(s.units.some((u) => u.id === m.id), false, '被打出实际伤害的民兵没了');
+    const born = s.units.find((u) => u.type === 'wax-effigy' && u.owner === 'B');
+    assert.ok(born, '民兵原地变成了新的蜡像（归原主人 B）');
+    assert.equal(born.x, 5); assert.equal(born.y, 4, '原地（民兵的格子）');
+    assert.equal(born.hp, 30, '满血');
+
+    // 0 伤害（被甲吃光）→ 不同化
+    const s2 = flat();
+    const wx2 = place2(s2, 'A', 'wax-effigy', 5, 5);
+    const m2 = place2(s2, 'B', 'militia', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s2, unit: m2, amount: 0, source: wx2, api: abilityApi });
+    assert.equal(s2.units.some((u) => u.id === m2.id), true, '没实际掉血 → 不同化');
+    assert.equal(s2.units.filter((u) => u.type === 'wax-effigy').length, 1, '没多出蜡像');
+
+    // 建筑 → 不同化（tower 是建筑）
+    const s3 = flat();
+    const wx3 = place2(s3, 'A', 'wax-effigy', 5, 5);
+    const b = place2(s3, 'B', 'tower', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s3, unit: b, amount: 8, source: wx3, api: abilityApi });
+    assert.equal(s3.units.some((u) => u.id === b.id), true, '城市/建筑不被同化');
+
+    // 非蜡像来源 → 不同化
+    const s4 = flat();
+    const other = place2(s4, 'A', 'militia', 5, 5);
+    const m4 = place2(s4, 'B', 'militia', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s4, unit: m4, amount: 8, source: other, api: abilityApi });
+    assert.equal(s4.units.some((u) => u.id === m4.id), true, '不是蜡像打的 → 不同化');
+
+    // 蜡像打蜡像 → 不同化（同类不互相同化）
+    const s5 = flat();
+    const wa = place2(s5, 'A', 'wax-effigy', 5, 5);
+    const wb = place2(s5, 'B', 'wax-effigy', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s5, unit: wb, amount: 8, source: wa, api: abilityApi });
+    assert.equal(s5.units.some((u) => u.id === wb.id), true, '蜡像打蜡像不同化');
   });
 }
 

@@ -13,7 +13,7 @@
 | **S0** | **骨架**：`src/core/containment/wax/`（data.ts / abilities.ts / index.ts）+ `containment/index.ts` 挂 `WAX_MODULE` + 规则测试 `scripts/tests/packs/wax.test.ts` | 兵种 `wax-effigy` 进 `unitTypes`（数值/不可造/友伤/不受控/3 个能力）；`wax.test` 3 项；`test:rules` 1417 绿；规则书收容册出现「增殖蜡像」 | ✅ 完成（2026-12-17） |
 | **S1** | **增殖**：每只每 3 个自己回合在相邻空格复制一只满血蜡像 | `wax/proliferate.ts`：计数 `custom['wax:prolif']`，满 3 → `api.spawn` 相邻空格（`api.canStandAt` 四邻）；邻格满不复制；新蜡像从 0 计；无上限。`containment/index.ts` 的 `onTurnStart` 串起 粉末雨+增殖（对象展开会覆盖！） | ✅ 完成（2026-12-17） |
 | **S2** | **锁血**：全场同类只剩 1 只 → 挨打血量不变 | `wax/ward.ts`：`absorbDamage` 里全场 `wax-effigy`（hp>0）== 1 → 全吞伤害（返回 amount，`hurtUnit` 的 toHp 归 0 → hp 不动）；出现第 2 只恢复掉血；回 1 只再锁；损耗（毒/烧/维护费）不走 absorbDamage 照常掉 | ✅ 完成（2026-12-17） |
-| **S3** | **同化**：被蜡像打出实际掉血的非建筑单位 → 原地变新蜡像 | 实扣血才变；0 伤害不变；城市/建筑不变 | ⬜ |
+| **S3** | **同化**：被蜡像打出实际掉血的非建筑单位 → 原地变新蜡像 | `wax/assimilate.ts`（`onUnitDamaged`）：`source.type===WAX` 且 `amount>0` 且非建筑、非蜡像 → 摘掉原单位 + `api.spawn` 同主人蜡像（原地满血）。0 伤害 / 建筑 / 非蜡像来源 / 蜡像打蜡像都不触发 | ✅ 完成（2026-12-17） |
 | **S4** | **熔甲 + 蜡化状态**：被打到（不论破防）叠 1 层，护甲 ×0.5^n，3 回合、叠层重置 | n 层护甲 = 原护甲 × 0.5^n；3 回合后消失 | ⬜ |
 | **S5** | **单兵 AI**：视野内最近的**非蜡像**单位 → 走+打；视野内没有单位 → 打城市 + 同类散开（抄 `shade-spread`） | 有目标打最近的；无目标打城；散开别挤 | ⬜ |
 | **S6** | **规则书 + 回归**：`manualNotes`、`npm run manual`、全量测试 | 规则书有蜡像条目；全绿 | ⬜ |
