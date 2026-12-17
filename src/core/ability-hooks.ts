@@ -87,6 +87,11 @@ export interface AbilityApi {
     type: string,
     opts?: { ignoreUnits?: boolean },
   ): boolean;
+  /**
+   * 这个单位在 (x, y) 落点上能不能砸到这座城（蜡像 AI“没单位时打城”用，2026-12-17）。
+   * 规则层实现（`canSiegeAt` 逐格问）——扩展不 import rules.ts（会成环），走这里。
+   */
+  canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean;
   freeNeighbor(s: GameState, u: Unit, type: string): { x: number; y: number } | null;
   /**
    * `u` 脚下那一格的地形（**按它所在的那张图**取）。

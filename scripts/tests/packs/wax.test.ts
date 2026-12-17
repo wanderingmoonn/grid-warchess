@@ -12,6 +12,8 @@ import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, ability
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
+import { playerView } from '../../../src/core/fog.ts';
+import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -88,8 +90,8 @@ export function run() {
   test('S1 增殖：四邻格都被占就不复制（不报错）；没有复制上限', () => {
     const s = flat();
     const w = place2(s, 'B', 'wax-effigy', 5, 5);
-    // 占满四个邻格（用 A 方民兵）
-    for (const [x, y] of [[5, 4], [5, 6], [4, 5], [6, 5]]) place2(s, 'A', 'militia', x, y);
+    // 占满四个邻格（用建筑：蜡像 AI 不打建筑，不会被打/动）
+    for (const [x, y] of [[5, 4], [5, 6], [4, 5], [6, 5]]) place2(s, 'A', 'tower', x, y);
     s.current = 'A';
     let st = st0(s);
     for (let i = 0; i < 6; i++) st = applyAction(st, { type: 'END_TURN' }).state;
@@ -187,8 +189,9 @@ export function run() {
   });
   test('S4 熔甲/蜡化：蜡像打到（不论破防）→ 目标 +1 层蜡化，护甲 ×0.5^n，持续 3 回合', () => {
     const s = flat();
-    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
-    const m = place2(s, 'B', 'militia', 5, 4); // 2 甲
+    // 蜡像放远（它不受控会自动行动——S5 后），m 放另一头平地：只测蜡化本身，不被蜡像打
+    const wx = place2(s, 'A', 'wax-effigy', 12, 12);
+    const m = place2(s, 'B', 'militia', 5, 4); // 平地，2 甲
     const ab = abilityById('wax-melt-armor');
     const strike = (dmg) => ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: dmg, api: abilityApi });
     assert.equal(effectiveStats(s, m).armor, 2, '原本 2 甲');
@@ -209,6 +212,56 @@ export function run() {
     const mm = st.units.find((u) => u.id === m.id);
     assert.equal(((mm?.status ?? {})['waxing']) ?? 0, 0, '3 回合后蜡化消失');
     assert.equal(effectiveStats(st, mm).armor, 2, '护甲恢复 2');
+  });
+  test('S5 单兵 AI：视野里最近的「非蜡像」单位 → 走过去打；没有单位 → 打城市；再没有 → 和同类散开', () => {
+    // ① 视野里有民兵（相邻）→ ATTACK 最近的
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const m = place2(s, 'B', 'militia', 5, 4);
+    const a1 = askWax(s, wx);
+    assert.ok(a1.actions.some((a) => a.type === 'ATTACK' && a.targetId === m.id), '视野内有单位 → 打最近的');
+
+    // ② 视野里有更远的民兵（距离 3，≤ 视野 4，但 > 射程 1）→ 先 MOVE 过去
+    const s2 = flat();
+    const wx2 = place2(s2, 'A', 'wax-effigy', 5, 5);
+    place2(s2, 'B', 'militia', 5, 2);
+    const a2 = askWax(s2, wx2);
+    assert.ok(a2.actions.some((a) => a.type === 'MOVE'), '够不着 → 先移动');
+
+    // ③ 视野里没有单位，但有敌城 → 砸城（SIEGE）
+    const s3 = flat();
+    const city = s3.cities.find((c) => c.owner === 'B');
+    assert.ok(city, '要有座 B 的城');
+    const wx3 = place2(s3, 'A', 'wax-effigy', city.x + 2, city.y + 1);
+    s3.units = [wx3];
+    refreshMemory(s3);
+    const a3 = askWax(s3, wx3);
+    assert.ok(a3.actions.some((a) => a.type === 'SIEGE'), '没单位 → 砸城');
+
+    // ④ 视野里没单位也没城，有同类挤在一起 → 散开（MOVE）
+    const s4 = flat();
+    const w1 = place2(s4, 'A', 'wax-effigy', 5, 5);
+    place2(s4, 'A', 'wax-effigy', 5, 6);
+    const a4 = askWax(s4, w1);
+    assert.ok(a4.actions.some((a) => a.type === 'MOVE'), '没单位没城 → 和同类散开');
+  });
+}
+
+/** 问蜡像的单兵 AI 要做什么（和 containment.test 的 askStatue 同一套） */
+function askWax(s, wx) {
+  const pv = playerView(s, 'A');
+  const view = pv.state;
+  const unit = view.units.find((u) => u.id === wx.id);
+  return unitAiClaimsOf({
+    view,
+    unit,
+    def: view.unitTypes['wax-effigy'],
+    api: abilityApi,
+    own: [],
+    rejected: new Set(),
+    foes: view.units.filter((u) => u.owner !== 'A'),
+    allies: view.units.filter((u) => u.owner === 'A' && u.id !== unit.id),
+    visible: new Set(pv.visible),
   });
 }
 

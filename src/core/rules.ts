@@ -459,6 +459,7 @@ export const abilityApi: AbilityApi = {
   distance,
   strikeDistance,
   canStandAt: (s, board, x, y, type, opts) => canStandAt(s, x, y, type, opts, board),
+  canSiegeAt: (s, attacker, city, x, y) => canSiegeAt(s, attacker, city, x, y),
   freeNeighbor,
   // 所有"凭空出现"的单位都从这条路走（召唤 / 分裂 / 孵化 / 裂殖 / 聚合）。
   // 在这里统一打标记，比让五个调用点各自记得打要可靠。

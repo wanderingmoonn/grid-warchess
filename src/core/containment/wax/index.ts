@@ -13,12 +13,14 @@ import { WAX_ABILITIES } from './abilities.ts';
 import { settleWaxProliferate } from './proliferate.ts';
 import { absorbSoleWaxDamage } from './ward.ts';
 import { assimilateOnWaxDamage } from './assimilate.ts';
+import { WAX_AI } from './ai.ts';
 
 export { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_DEF } from './data.ts';
 export { WAX_ABILITIES } from './abilities.ts';
 export { settleWaxProliferate, WAX_PROLIFERATE_TURNS, WAX_PROLIF_COUNTER } from './proliferate.ts';
 export { absorbSoleWaxDamage, aliveWaxCount } from './ward.ts';
 export { assimilateOnWaxDamage } from './assimilate.ts';
+export { WAX_AI } from './ai.ts';
 export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnStrike } from './waxing.ts';
 
 /** 增殖蜡像的钩子：onTurnStart = 增殖（S1）；absorbDamage = 锁血（S2）；S3~S4 再往这里加。 */
@@ -32,7 +34,7 @@ export const WAX_HOOKS: ExpansionHooks = {
 export const WAX_MODULE = {
   units: [WAX_DEF] as UnitTypeDef[],
   abilities: WAX_ABILITIES as AbilityDef[],
-  unitAi: [] as UnitAiProfile[],
+  unitAi: [WAX_AI] as UnitAiProfile[],
   marks: [] as never[],
   hooks: WAX_HOOKS,
 };

@@ -15,7 +15,7 @@
 | **S2** | **锁血**：全场同类只剩 1 只 → 挨打血量不变 | `wax/ward.ts`：`absorbDamage` 里全场 `wax-effigy`（hp>0）== 1 → 全吞伤害（返回 amount，`hurtUnit` 的 toHp 归 0 → hp 不动）；出现第 2 只恢复掉血；回 1 只再锁；损耗（毒/烧/维护费）不走 absorbDamage 照常掉 | ✅ 完成（2026-12-17） |
 | **S3** | **同化**：被蜡像打出实际掉血的非建筑单位 → 原地变新蜡像 | `wax/assimilate.ts`（`onUnitDamaged`）：`source.type===WAX` 且 `amount>0` 且非建筑、非蜡像 → 摘掉原单位 + `api.spawn` 同主人蜡像（原地满血）。0 伤害 / 建筑 / 非蜡像来源 / 蜡像打蜡像都不触发 | ✅ 完成（2026-12-17） |
 | **S4** | **熔甲 + 蜡化状态**：被打到（不论破防）叠 1 层，护甲 ×0.5^n，3 回合、叠层重置 | `wax/waxing.ts`：状态 `waxing`（回合数在 `status.waxing`、层数在 `statusData.waxing`，`modifyArmor` 返回 armor×0.5^n）；熔甲挂在能力 `wax-melt-armor` 的 `onStrike`（doAttack 每一下都来，不论 dmg 是否 0）→ `applyWaxing` | ✅ 完成（2026-12-17） |
-| **S5** | **单兵 AI**：视野内最近的**非蜡像**单位 → 走+打；视野内没有单位 → 打城市 + 同类散开（抄 `shade-spread`） | 有目标打最近的；无目标打城；散开别挤 | ⬜ |
+| **S5** | **单兵 AI**：视野内最近的**非蜡像**单位 → 走+打；视野内没有单位 → 打城市 + 同类散开（抄 `shade-spread`） | `wax/ai.ts`（`wax-spread`）：目标=视野内非蜡像非建筑单位（不分敌我）；够着→ATTACK、够不着→MOVE 最近落点；无目标→ `c.api.canSiegeAt` 砸城（新增 AbilityApi.canSiegeAt，扩展不 import rules）；无城→同类散开（`score = away×2 − near×0.3`，near 封顶 12）；注册进 WAX_MODULE.unitAi | ✅ 完成（2026-12-17） |
 | **S6** | **规则书 + 回归**：`manualNotes`、`npm run manual`、全量测试 | 规则书有蜡像条目；全绿 | ⬜ |
 
 **依赖**：S1~S5 各自独立可先做；S4（蜡化）依赖 S0 的兵种；S5 依赖 S0/S2（锁血）。做完这 7 步，第二只收容物「增殖蜡像」就齐了。
