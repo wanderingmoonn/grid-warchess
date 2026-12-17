@@ -12789,6 +12789,18 @@ test('城底下站着单位时不给盖，擦掉单位就先擦单位', () => {
   );
 });
 
+test('橡皮擦也能擦地上的留痕（mark）：这一格的一条/多条全擦掉，别格不动', () => {
+  const s = fresh({ godMode: true });
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 5, charges: 1 });
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 5, charges: 1 }); // 同格叠两条
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 6, charges: 1 });
+  const r = removeAt(s, 5, 5);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const left = marksOf(r.state);
+  assert.equal(left.some((m) => m.x === 5 && m.y === 5), false, '这一格的留痕要全擦掉');
+  assert.equal(left.some((m) => m.x === 5 && m.y === 6), true, '别格的留痕不动');
+});
+
 test('撤走部队只撤兵，城留着当靶子', () => {
   const s = fresh({ godMode: true });
   const citiesBefore = s.cities.length;

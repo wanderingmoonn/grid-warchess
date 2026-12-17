@@ -31,6 +31,7 @@ export {
   STATUE_DUST_MARK,
   settleStatueDust,
   scatterStatueDust,
+  statueDustTileLines,
 } from './dust.ts';
 
 /** 雕像的四个钩子（凝视：modifyMove/modifyAttacks；粉末雨：onTurnStart/onUnitKilled）。 */

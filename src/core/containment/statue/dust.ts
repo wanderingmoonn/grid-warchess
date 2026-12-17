@@ -236,3 +236,26 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
     true,
   );
 }
+
+
+/**
+ * 地形卡里补一行「粉末雨」（2026-12-17）：玩家点开一格能知道这块地上有什么
+ * （`Expansion.hooks.getTilePanelLines`）。返回纯文本行，核心负责转义。
+ *
+ * 只报**这一格**的 `statue-dust`（按 `state.marks` 查 x/y）。雾外（`viewer` 看不见）
+ * 由核心不调用钩子兜底；这里再按 `viewer` 过滤 `hidden`（粉末是可见的，`hidden: false`，
+ * 所以基本都显示）。返回空数组 = 这格没有粉末。
+ */
+export function statueDustTileLines(c: { state: GameState; x: number; y: number }): string[] {
+  const here = marksOf(c.state).filter(
+    (m) => m.kind === STATUE_DUST_KIND && m.x === c.x && m.y === c.y,
+  );
+  if (here.length === 0) return [];
+  // 同批的 25 格每格各一条，只看本格这一条（几回合后复活看 data.ticks）
+  const m = here[0]!;
+  const ticks = m.data?.ticks ?? 0;
+  const left = Math.max(0, STATUE_DUST_TURNS - ticks);
+  return [
+    `雕像粉末（站在这一格上，每回合受 ${STATUE_DUST_DAMAGE} 点伤害；再 ${left} 个自己方回合后复活）`,
+  ];
+}

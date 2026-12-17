@@ -8,7 +8,7 @@
 import type { Expansion } from '../expansions.ts';
 import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
-import { STATUE_MODULE } from './statue/index.ts';
+import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 
 export * from './constants.ts';
@@ -39,6 +39,11 @@ export const CONTAINMENT: Expansion = {
    */
   hooks: {
     ...STATUE_MODULE.hooks,
+    /*
+     * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
+     *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
+     */
+    getTilePanelLines: ({ state, x, y }) => statueDustTileLines({ state, x, y }),
   },
   marks: [...STATUE_MODULE.marks],
   /*

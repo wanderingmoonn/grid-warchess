@@ -19,6 +19,7 @@ import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
+import { removeAt } from '../../../src/core/sandbox.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
 
 /** 一片 16×16 的平地：城清光、单位清光（方便自己摆场景） */
@@ -225,6 +226,7 @@ export function run() {
   runP5();
   runP6();
   runP7();
+  runP8b();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -236,6 +238,34 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 /* ══════════════════════════════════════════════════════════════════
  * 粉末雨 P0/P1：通用字段 uncontrolled（不受控制）与 canHitAllies（友伤）
  * ══════════════════════════════════════════════════════════════════ */
+
+export function runP8b() {
+  test('地形卡里能看见这一格的 mark（点格子 → 显示粉末雨）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3, data: { radius: 3, ticks: 1 } });
+    const e = expansionById('containment');
+    const lines = e.hooks.getTilePanelLines({ state: s, x: 5, y: 5 });
+    assert.ok(lines.length > 0, '站在有粉末的格子上，地形卡要有一行');
+    assert.ok(lines.some((l) => l.includes('粉末')), '那行要说的是粉末');
+    assert.equal(e.hooks.getTilePanelLines({ state: s, x: 0, y: 0 }).length, 0, '空格子上没有 mark → 不显示');
+  });
+
+  test('橡皮擦：擦除掉这一格的 mark（粉末雨）', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    refreshMemory(s);
+    addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 5, charges: 3, data: { radius: 3, ticks: 0 } });
+    addMark(s, { kind: 'statue-dust', owner: 'B', x: 5, y: 6, charges: 3, data: { radius: 3, ticks: 0 } });
+    const r = removeAt(s, 5, 5);
+    assert.equal(r.ok, true, '擦这一格的粉末');
+    assert.equal(marksOf(r.state).some((m) => m.x === 5 && m.y === 5), false, '这一格的粉末没了');
+    assert.equal(marksOf(r.state).some((m) => m.x === 5 && m.y === 6), true, '别格的粉末还在');
+  });
+}
 
 export function runP7() {
   test('P7 粉末雨打碎的雕像 → 不原地生成新雕像（其他兵种照旧变雕像）', () => {

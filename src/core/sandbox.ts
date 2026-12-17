@@ -22,6 +22,7 @@ import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
+import { marksOf, removeMark } from './marks.ts';
 import type { BoardId, GameState, PlayerId, Terrain, Unit } from './types.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
@@ -212,6 +213,17 @@ export function removeAt(
       t.cityId = null;
       t.terrain = 'plain';
     }
+    return { ok: true, state: next };
+  }
+
+  /*
+   * 地上的留痕（2026-12-17 用户）：橡皮也擦这一格的 mark —— 粉末雨、地雷、火场……
+   * 一格可能叠了多条（比如同一格的粉末 + 别的），**一次擦掉这一格的全部**。
+   * 留痕没有 board 字段（目前只在地球），所以不按 board 过滤。
+   */
+  const hereMarks = marksOf(next).filter((m) => m.x === x && m.y === y);
+  if (hereMarks.length > 0) {
+    for (const m of hereMarks) removeMark(next, m.id);
     return { ok: true, state: next };
   }
 
