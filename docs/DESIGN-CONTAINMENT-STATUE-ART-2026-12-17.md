@@ -72,11 +72,19 @@
 
 ---
 
-## 3. 待作者拍板
+## 3. 已确认（作者 2026-12-17 16:20）
 
-1. **美术池**：随机池要不要**按扩展包开关过滤**（比如没开修真包就不抽修士美术）；要不要**排除会动的**美术；
-   要不要**限定“人形”还是所有非建筑**（海船/飞机/机甲 也算吗）。
-2. **黑白程度**：全灰（grayscale 1）还是“灰一点但留一点原色”（grayscale 0.8？）——现在 `dim` 调色板是 0.75 偏灰。
-3. **粉末击杀「沿用」**：死者有 `artScale`（头目放大）也一并抄吗？没有 artId 的死者直接用它自己的 `type` 当 artId？
-4. **随机**：每只雕像**进场**抽一次后**固定**？还是每次复活（P6b）重抽？
-5. 要不要给黑白雕像一个**描边/石质**的额外效果（比如淡淡的灰色轮廓），还是纯灰度就好。
+1. **随机池**：**按开着的扩展包过滤**（`s.config.expansionIds`；没开的包的美术不进池）；**排除会动的美术**（动画画笔）；**不需要只限人形**（海船/飞机/机甲都可以）。
+2. **黑白程度**：**全灰**（`grayscale(1)`，不留原色）。
+3. **粉末击杀「沿用」**：死者自己有美术（`unitTypes[type].artId` 或单位级 `artId`）→ 沿用；**死者没有美术 → 走随机那条路**。`artScale` 不抄？——按“沿用死者贴图”只抄美术 id（scale 不抄，保持统一大小）。
+4. **随机**：**每次复活重抽**（P6、P6b 复活时重选 artId）。
+5. **不加描边/石质**，**纯灰度**。
+
+---
+
+## 4. 施工要点（确认后可直接开工）
+
+- `statue/art.ts`（新）：`pickRandomStatueArt(state, salt)`——池 = 内置/自定义 artId，**限 `s.config.expansionIds` 的包**，**排除动画**（`ANIMATED_ART` 集合里的）。`hashPick(s, salt, pool.length)`。
+- `dust.ts`：P5 = `victimArtOf(victim)`（有美术则抄 artId，没有 → `pickRandomStatueArt`）；P6/P6b 复活 → `pickRandomStatueArt` 重抽（**每次复活重抽**）。
+- `angled-board.ts`：`resolveAngledUnitArt` 前，若有 `unit.custom['statue:artId']` → 用它；`opts.mono` 传入。
+- `angled-units.ts`：`AngledUnitPaintOpts.mono` → 全灰（`grayscale(1)`）。
