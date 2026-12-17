@@ -28,6 +28,8 @@ import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
+import { paintAngledUnit } from '../../../src/ui/angled-units.ts';
+import { registerContainmentArt } from '../../../src/ui/containment/index.ts';
 
 /** 一片 16×16 的平地：城清光、单位清光（方便自己摆场景） */
 function flat() {
@@ -238,6 +240,7 @@ export function run() {
   runStatueArt();
   runPocketPulse();
   runElderSpawnHook();
+  runContainmentArtPlacement();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -885,5 +888,73 @@ export function runPocketPulse() {
     assert.equal(wx.custom['wax:artId'], 'archer', '传送不丢美术（wax）');
     const gap2 = s.boards[POCKET_BOARD].pocketNextPulseTurn - s.turn;
     assert.ok(gap2 >= 10 && gap2 <= 20, `下一次脉冲再排 10~20（实际 ${gap2}）`);
+  });
+}
+
+/** 收容兵种美术"画在单位那一格"的回归（2026-12-17 实机：恐怖老人/不灭孽蜥完全看不见） */
+export function runContainmentArtPlacement() {
+  console.log('\n收容美术落点（2026-12-17）');
+  registerContainmentArt();
+  const ids = ['horror-elder', 'immortal-lizard'];
+
+  // 记账假 ctx：每次 fill 记下当时的变换（tx/ty/sx/sy）和填充色。
+  // 底下的阵营环是核心画的（半透明 rgba，也在单位坐标上）；画笔本体画的才是收容美术——
+  // 所以过滤掉 rgba 填充，只统计画笔本体。
+  function paintedPoints(id, x, y, scale, facing = 1) {
+    const pts = [];
+    let tx = 0, ty = 0, sx = 1, sy = 1;
+    let fill = '';
+    const stack = [];
+    const noop = () => {};
+    const ctx = new Proxy({}, {
+      get(_t, k) {
+        if (k === 'canvas') return { width: 800, height: 600 };
+        if (k === 'fill') return () => pts.push({ tx, ty, sx, sy, fill });
+        if (k === 'stroke') return noop;
+        if (k === 'save') return () => stack.push([tx, ty, sx, sy]);
+        if (k === 'restore') return () => { const p = stack.pop(); if (p) [tx, ty, sx, sy] = p; };
+        if (k === 'translate') return (dx, dy) => { tx += dx * sx; ty += dy * sy; };
+        if (k === 'scale') return (a, b) => { sx *= a; sy *= b; };
+        if (k === 'beginPath' || k === 'moveTo' || k === 'lineTo' || k === 'closePath' || k === 'quadraticCurveTo' || k === 'arc' || k === 'ellipse' || k === 'roundRect' || k === 'fillRect' || k === 'strokeRect' || k === 'setLineDash' || k === 'clearRect' || k === 'setTransform' || k === 'arcTo' || k === 'rect') return noop;
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop: noop });
+        if (k === 'getTransform') return () => ({ a: sx, d: sy, e: tx, f: ty });
+        if (k === 'fillStyle') return fill;
+        return undefined;
+      },
+      set(_t, k, v) { if (k === 'fillStyle') fill = v; return true; },
+    });
+    paintAngledUnit(ctx, { typeId: id, owner: 'A', hp: 20, maxHp: 20, selected: false, target: false, dim: false, isMine: true, spent: false, moved: false, airborne: false, scale, x, y, facing, unit: { custom: {} }, time: 0 });
+    return pts.filter((p) => !String(p.fill).startsWith('rgba('));
+  }
+
+  test('收容两兵种美术画在单位所在格（而不是画布外/原点）', () => {
+    for (const id of ids) {
+      const pts = paintedPoints(id, 400, 300, 2.1);
+      assert.ok(pts.length > 0, `${id} 应当真的画了东西`);
+      const near = pts.filter((p) => Math.abs(p.tx - 400) < 40 && Math.abs(p.ty - 300) < 60);
+      // 画笔本体的每一笔都应落在单位脚下 (400,300) 附近；落在 (0,0) 就是修之前"画在画布外"的老 bug
+      assert.equal(near.length, pts.length, `${id} 应全部画在单位 (400,300) 附近——有 ${pts.length - near.length} 笔落在 (${pts[0].tx},${pts[0].ty})`);
+    }
+  });
+  test('收容两兵种美术：单位放大（重生后 scale>1）时也跟着放大', () => {
+    for (const id of ids) {
+      const small = paintedPoints(id, 400, 300, 1);
+      const big = paintedPoints(id, 400, 300, 2.1);
+      assert.ok(big.length > 0 && small.length > 0, `${id} 两种 scale 都应当画出单位`);
+      // 画笔本体的缩放系数 = opts.scale（修复前被 facing 弄成 1 或 0）
+      assert.ok(Math.abs(Math.abs(big[big.length - 1].sx) - 2.1) < 0.01, `${id} 应按 opts.scale 放大（实际 ${big[big.length - 1].sx}）`);
+      assert.ok(Math.abs(Math.abs(small[small.length - 1].sx) - 1) < 0.01, `${id} 1 倍时缩放应为 1（实际 ${small[small.length - 1].sx}）`);
+    }
+  });
+  test('收容两兵种美术：朝左的单位（facing=-1）是镜像、不会被缩成 0', () => {
+    for (const id of ids) {
+      const seq = paintedPoints(id, 400, 300, 2.1, -1);
+      assert.ok(seq.length > 0, `${id} 朝左也应当画出单位`);
+      // 镜像只翻 x 的符号：缩放系数仍是 opts.scale，而不是 0
+      assert.ok(Math.abs(Math.abs(seq[seq.length - 1].sx) - 2.1) < 0.01, `${id} 朝左时缩放应为 2.1（实际 ${seq[seq.length - 1].sx}）`);
+      const near = seq.filter((p) => Math.abs(p.tx - 400) < 40 && Math.abs(p.ty - 300) < 60);
+      assert.equal(near.length, seq.length, `${id} 朝左时也画在单位脚下`);
+    }
   });
 }
