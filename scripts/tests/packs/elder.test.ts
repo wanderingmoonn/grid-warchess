@@ -7,7 +7,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, canStandAt, reachableTiles, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, canStandAt, reachableTiles, applyAction, abilityApi, visibleTilesOn, attackableTargets } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { applyDecay } from '../../../src/core/containment/elder/decay.ts';
 import { hasPocket } from '../../../src/core/containment/elder/pocket.ts';
@@ -229,6 +229,26 @@ export function run() {
     s2.current = 'A';
     const r2 = applyAction(s2, { type: 'END_TURN' });
     assert.equal(r2.state.units.find((x) => x.id === e2.id).board, 'pocket-dim', '口袋里有敌人 → 不回');
+  });
+  test('口袋次元全图视野：恐怖老人在口袋次元里 → 该玩家看得见口袋次元的每一个格子', () => {
+    const s = flat();
+    s.boards = { 'pocket-dim': { id: 'pocket-dim', kind: 'shadow', name: '口袋次元', w: 8, h: 8, tiles: Array.from({ length: 64 }, () => ({ terrain: 'plain', cityId: null })) } };
+    const e = place2(s, 'B', 'horror-elder', 2, 2);
+    e.board = 'pocket-dim';
+    refreshMemory(s);
+    const vis = visibleTilesOn(s, 'B', 'pocket-dim');
+    assert.equal(vis.size, 64, '恐怖老人在口袋次元 → B 看得见 64 格全图');
+    const visA = visibleTilesOn(s, 'A', 'pocket-dim');
+    assert.equal(visA.size, 0, 'A 没老人在里面 → 看不见');
+  });
+
+  test('不受控单位不给玩家提供视野；但它自己（用自己的视野）仍能打视野内的目标', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    place2(s, 'A', 'militia', 5, 6);
+    refreshMemory(s);
+    assert.equal(visibleTilesOn(s, 'B').has(6 * s.w + 5), false, '不受控单位不再给 B 提供视野');
+    assert.equal(attackableTargets(s, e).length > 0, true, '但不受控单位自己仍按自己的视野能打目标');
   });
 }
 

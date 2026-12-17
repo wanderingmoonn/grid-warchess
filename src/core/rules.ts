@@ -3806,7 +3806,8 @@ export function attackableTargets(s: GameState, unit: Unit): Unit[] {
       // 这里也要过隐匿判定：藏在林子里的兵，格子看得见不等于**它**看得见。
       // 以前只查地形，能打到是因为界面压根不画它、AI 又只吃 playerView，
       // 属于"碰巧打不到"；把条件写进候选表，才是真的打不到。
-      unitInSightOf(s, unit.owner, u),
+      // 不受控单位用自己的视野看（2026-12-17 起它不再给玩家提供视野）。
+      unitSeesTarget(s, unit, u),
   );
 }
 
@@ -9822,6 +9823,13 @@ function forEachVisionSource(
 ): void {
   for (const u of s.units) {
     if (u.owner !== p) continue;
+    /*
+     * 不受玩家控制的单位（`uncontrolled`）**不贡献视野**（2026-12-17 用户）：
+     * 它只听自己的单兵 AI，不是玩家的"眼睛"——以前它照样点亮玩家视野，玩家能白看它周围。
+     * 跳过它（城市视野照旧）。⚠️ 它自己的攻击合法性若走 tileVisibleTo，会因此看不到目标——
+     * 见 tileVisibleTo 里对 uncontrolled 单位的特判（它看自己的视野）。
+     */
+    if (isUnitUncontrolled(u, utype(s, u.type))) continue;
     fn(boardIdOf(u), u.x, u.y, visionOf(s, u), u);
   }
   for (const city of s.cities) {
@@ -9915,6 +9923,12 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
       for (const i of extra) out.add(i);
     }
   }
+  // 按图的额外视野（任何图都认，2026-12-17：口袋次元全图视野）
+  for (const e of activeExpansions(s)) {
+    const extra = e.hooks.extraVisionBoard?.({ state: s, player: p, board: id });
+    if (!extra || extra.length === 0) continue;
+    for (const i of extra) out.add(i);
+  }
 
   /*
    * 「点亮一回合」：核心机制，**不经过扩展钩子**，所以任何图都能用
@@ -9990,6 +10004,14 @@ export function tileVisibleTo(
       if (extra && extra.includes(i)) return true;
     }
   }
+  // 按图的额外视野（任何图都认，2026-12-17）
+  {
+    const i = idxOn(s, id, x, y);
+    for (const e of activeExpansions(s)) {
+      const extra = e.hooks.extraVisionBoard?.({ state: s, player: p, board: id });
+      if (extra && extra.includes(i)) return true;
+    }
+  }
   // 点亮 / 侦察：按这张图的格号比对（任何图都认）
   const spotCell = y * boardOf(s, id).w + x;
   if (spotlightCellsOn(s, p, id).includes(spotCell)) return true;
@@ -10029,6 +10051,26 @@ export function cityInSightOf(s: GameState, viewer: PlayerId, city: City): boole
 export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
   if (!s.fog) return true;
   return tileVisibleTo(s, p, u.x, u.y, boardIdOf(u)) && !isHiddenFrom(s, u, p);
+}
+
+/**
+ * 从**某个单位**的视角看：它能看见目标单位 u 吗（2026-12-17，给 controlled 单位用）。
+ *
+ * 不受控单位不给玩家提供视野（见 forEachVisionSource）；它自己仍按**自己的视野**
+ * （以它为中心的视野圆 + 遮挡）判断能不能打/被反击——不然它"看不见"任何人。
+ */
+export function unitSeesTarget(s: GameState, viewer: Unit, u: Unit): boolean {
+  if (!s.fog) return true;
+  if (isUnitUncontrolled(viewer, utype(s, viewer.type))) {
+    // 用自身视野：同图 + 距离 ≤ visionOf + 视线没被挡（复用 visionSourceSees 的逻辑）
+    if (boardIdOf(viewer) !== boardIdOf(u)) return false;
+    const r = visionOf(s, viewer);
+    if (!inVisionRange(u.x - viewer.x, u.y - viewer.y, r)) return false;
+    const unblocked = (s.unitTypes[viewer.type]?.abilities ?? []).includes('super-sense');
+    if (!visionSourceSees(s, { board: boardIdOf(viewer), x: viewer.x, y: viewer.y, r, unit: viewer }, u.x, u.y, isAirborneUnit(s, viewer), unblocked)) return false;
+    return !isHiddenFrom(s, u, viewer.owner);
+  }
+  return tileVisibleTo(s, viewer.owner, u.x, u.y, boardIdOf(u)) && !isHiddenFrom(s, u, viewer.owner);
 }
 
 /**

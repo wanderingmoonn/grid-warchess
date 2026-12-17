@@ -33,7 +33,8 @@
  * 现阶段不做处理。
  */
 
-import { playerView } from './fog.ts';
+import { playerView, visibleTilesForUnit } from './fog.ts';
+import { boardIdOf } from './board.ts';
 import { abilityApi, unitsOf } from './rules.ts';
 import { sameTeam } from './query.ts';
 import { seatsOf } from './types.ts';
@@ -422,7 +423,12 @@ export function claimedCount(s: GameState): number {
 function uncontrolledClaimFor(s: GameState, unit: Unit): Action[] | null {
   const me = s.current;
   if (unit.owner !== me) return null;
-  const pv = playerView(s, me, false, true);
+  /*
+   * 不受控单位用它**自己的视野**建视图（2026-12-17）：它不再给玩家提供视野，
+   * 但它自己得看得见——按它所在那张图，用 `visibleTilesForUnit(s, unit)` 当可见集。
+   */
+  const ownVisible = visibleTilesForUnit(s, unit);
+  const pv = playerView(s, me, false, true, { [boardIdOf(unit)]: Array.from(ownVisible) });
   const view = pv.state;
   const sides = sidesOf(view, me, new Set(pv.visible));
   const vu = view.units.find((x) => x.id === unit.id);

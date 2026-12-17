@@ -582,6 +582,12 @@ export interface ExpansionHooks {
    * 返回的是格索引（`y * w + x`），不是坐标对——调用方直接往 Set 里塞。
    */
   extraVision?: (c: { state: GameState; player: PlayerId }) => readonly number[];
+  /**
+   * 和 extraVision 一样、但**按图**给（2026-12-17，给「口袋次元」全图视野用）：
+   * 返回这张图上该玩家额外看得见的格索引（y * w + x）。任何图都认（extraVision 仍只地球）。
+   * 必须是纯函数。
+   */
+  extraVisionBoard?: (c: { state: GameState; player: PlayerId; board: BoardId }) => readonly number[];
 
   /**
    * 有单位真的掉了血（伤害已经写进 hp，死亡流程还没开始）。

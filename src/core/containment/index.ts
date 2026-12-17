@@ -14,7 +14,7 @@ import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
 import { ELDER_MODULE } from './elder/index.ts';
 import { DECAY_STATUS_DEF } from './elder/decay.ts';
-import { settlePocketDecay } from './elder/pocket.ts';
+import { settlePocketDecay, POCKET_BOARD } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 
 export * from './constants.ts';
@@ -67,6 +67,21 @@ export const CONTAINMENT: Expansion = {
      */
     getTilePanelLines: ({ state, x, y }) => statueDustTileLines({ state, x, y }),
     /*
+     * 恐怖老人在口袋里 → 该玩家看得见口袋次元每一个格子（2026-12-17 用户：给它加个效果）。
+     * 按图的额外视野；别的图返回空。
+     */
+    extraVisionBoard: ({ state, player, board }) => {
+      if (board !== POCKET_BOARD) return [];
+      const inside = state.units.some(
+        (u) => u.type === 'horror-elder' && u.hp > 0 && u.owner === player && (u.board ?? 'earth') === POCKET_BOARD,
+      );
+      const pb = state.boards?.[POCKET_BOARD];
+      if (!inside || !pb) return [];
+      const out: number[] = [];
+      for (let i = 0; i < pb.w * pb.h; i++) out.push(i);
+      return out;
+    },
+    /*
      * ⚠️ onUnitKilled 雕像（粉末雨铺粉）与恐怖老人（复苏）共用 —— 必须串起来（对象展开会覆盖）。
      */
     onUnitKilled: (c) => {
@@ -97,7 +112,7 @@ export const CONTAINMENT: Expansion = {
     '「**穿墙**」：可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。',
     '「**衰朽**」：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。',
     '「**捕猎**」（主动技能）：半径 2、残血阈值 50%（当前血量 / 最大血量 < 50%）、不分敌我、冷却 3 回合——把附近达标的单位拖进口袋次元。AI 在冷却完毕且半径内有达标猎物时释放。',
-    '「**口袋次元**」：一张新棋盘（懒创建），边长 = 地球边长的一半（下限 4），用平原 / 丘陵 / 高原组成随机迷宫；里面的所有单位每回合 +2 层衰朽（层数=回合数）。',
+    '「**口袋次元**」：一张新棋盘（懒创建），边长 = 地球边长的一半（下限 4），用平原 / 丘陵 / 高原组成随机迷宫；里面的所有单位每回合 +2 层衰朽（层数=回合数）；**恐怖老人在里面时、该玩家能看见口袋次元的每一个格子**。',
     '「**复苏**」：被杀死时在口袋次元里满血复活。',
     '「**回归**」：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。',
     '恐怖老人**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：向视野内最残（现有血量 / 满血血量 最小）的单位移动和攻击；拥有「超感知」。',

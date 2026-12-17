@@ -12,7 +12,7 @@ import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, ability
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
-import { playerView } from '../../../src/core/fog.ts';
+import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
@@ -260,7 +260,9 @@ export function run() {
 
 /** 问蜡像的单兵 AI 要做什么（和 containment.test 的 askStatue 同一套） */
 function askWax(s, wx) {
-  const pv = playerView(s, 'A');
+  // 蜡像是不受控的：它不再给 A 提供视野 → 用**它自己的视野**建视图（和 uncontrolledClaimFor 一致）
+  const own = visibleTilesForUnit(s, wx);
+  const pv = playerView(s, 'A', false, true, { earth: Array.from(own) });
   const view = pv.state;
   const unit = view.units.find((u) => u.id === wx.id);
   return unitAiClaimsOf({
