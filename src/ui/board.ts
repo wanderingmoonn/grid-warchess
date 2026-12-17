@@ -292,6 +292,9 @@ export function renderActiveBoard(
          */
         const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
         registerDarkTurmoilArt();
+        /* 收容扩展兵种美术（2026-12-17）：恐怖老人草案 */
+        const { registerContainmentArt } = await import('./containment/index.ts');
+        registerContainmentArt();
         /* 雕像随机美术池（2026-12-17）：按开着的包过滤 + 排除会动的 + 非建筑 */
         const { registerStatueArtPool, registerHasUnitArt } = await import('../core/containment/statue/art.ts');
         const { listAngledUnitArtIds, hasAnimatedArt, hasAngledUnitArt } = await import('./angled-units.ts');
