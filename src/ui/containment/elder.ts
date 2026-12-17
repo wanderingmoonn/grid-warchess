@@ -96,12 +96,12 @@ function torso(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; s
   // 破布上的暗污
   poly(ctx, [[-1.6, -11.2], [-0.6, -11.0], [-0.5, -9.8], [-1.7, -9.9]], ROT.clothDeep, undefined, 0);
 
-  // 上身：瘦骨、肋骨（整块胸腔）
-  poly(ctx, [[-2.2 + lean, -15.2], [1.9 + lean, -15.0], [2.1, -9.8], [-2.1, -9.8]], ROT.skinMid, ROT.edge, 0.68);
+  // 上身：瘦骨、肋骨（整块胸腔，收腰——肩宽腰窄）
+  poly(ctx, [[-2.2 + lean, -15.2], [1.9 + lean, -15.0], [1.6, -11.6], [1.8, -9.8], [-1.8, -9.8], [-1.5, -11.8]], ROT.skinMid, ROT.edge, 0.68);
   // 受光面（西北）
-  poly(ctx, [[-2.0 + lean, -15.0], [0.2 + lean, -14.9], [-0.1, -10.0], [-1.9, -10.0]], ROT.skinLit);
+  poly(ctx, [[-2.0 + lean, -15.0], [0.2 + lean, -14.9], [0.1, -11.8], [-0.1, -10.0], [-1.8, -10.0], [-1.5, -11.9]], ROT.skinLit);
   // 背光面（右下）
-  poly(ctx, [[0.8 + lean, -14.8], [1.7 + lean, -14.8], [1.9, -10.0], [0.9, -10.0]], ROT.skinShade);
+  poly(ctx, [[0.8 + lean, -14.8], [1.7 + lean, -14.8], [1.5, -11.8], [1.7, -10.0], [0.9, -10.0]], ROT.skinShade);
   // 肋骨：两三道弧线（用暗线画）
   strokeSeg(ctx, -1.3 + lean, -14.0, -0.2, -13.6, ROT.skinDeep, 0.32);
   strokeSeg(ctx, -1.2 + lean, -12.9, -0.1, -12.5, ROT.skinDeep, 0.32);

@@ -9,6 +9,7 @@
 import type { AngledUnitPainter } from '../angled-units.ts';
 import { registerAngledUnitArt } from '../angled-units.ts';
 import { paintHorrorElder } from './elder.ts';
+import { paintImmortalLizard } from './lizard.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -20,6 +21,7 @@ interface Spec {
 /** 恐怖老人：佝偻、高大（hitTop 26），单人格（ringRx 10.6） */
 const ELDER_SPECS: Readonly<Record<string, Spec>> = {
   'horror-elder': { paint: paintHorrorElder as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
+  'immortal-lizard': { paint: paintImmortalLizard as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
 };
 
 let registered = false;

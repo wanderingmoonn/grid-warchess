@@ -4256,7 +4256,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        * 只乘在美术的 scale 上（命中框跟着放大）；规则、占地、数值都不变。
        * 俯视时 `fitToCell` 也同比放大，不然会被"塞进一格"的钳制吃回去。
        */
-      const artScale = def.artScale ?? 1;
+      /*
+       * 不灭孽蜥：每次重生（adapt.hpMul ×2）美术**线性放大一点**（2026-12-17 作者："每次重生都线性变放大一些，不用管会不会超出格子"）。
+       * 重生次数 = log2(hpMul)；每重生一次 +10%：hpMul 1/2/4/8/16 → scale 1 / 1.10 / 1.20 / 1.30 / 1.40 …
+       */
+      const rebirthScale = unit.type === 'immortal-lizard'
+        ? 1 + 0.10 * Math.log2(Math.max(1, Number((unit.custom as Record<string, unknown> | undefined)?.['lizard:adapt']
+            ? ((unit.custom as Record<string, unknown>)['lizard:adapt'] as { hpMul?: number }).hpMul ?? 1
+            : 1)))
+        : 1;
+      const artScale = (def.artScale ?? 1) * rebirthScale;
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
         owner: unit.owner,
