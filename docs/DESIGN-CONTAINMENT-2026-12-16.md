@@ -63,13 +63,13 @@
 |---|---|---|---|
 | ✅ 0 | 立项 | 建分支（`feat/containment`） | 分支已建、已推 |
 | ✅ 1 | 名字 | 定为「睁眼」（id `containment`） | 本文第 2 节 |
-| ✅ 2 | 空包骨架 | `src/core/containment-packs.ts` + `expansions.ts` 登记 + 远征两表登记 + 骨架测试 | `test:rules`/`test:ui` 绿、`npm run manual` 出分册 |
+| ✅ 2 | 空包骨架 | `src/core/containment-packs.ts`（2026-12-17 拆成 `src/core/containment/` 文件夹 + 根入口薄壳，见 `containment/README.md`）+ `expansions.ts` 登记 + 远征两表登记 + 骨架测试 | `test:rules`/`test:ui` 绿、`npm run manual` 出分册 |
 | ✅ 3 | 第一只收容物「雕像」 | 数值：血 100 / 甲 100 / 攻 150 / 移 8 / 射 1 / 视 9 / 攻击 1 次；`summonedOnly`；能力「凝视」`statue-gaze` + 「超感知」`super-sense`；关卡 `deploy` 能摆 | 规则测试（`tests/packs/containment.test.ts`）：数值 / 被注视时移动力 0 / 不被注视能走 / 超感知视野不被丘陵挡 |
 | ✅ 4 | 雕像的本能（单兵 AI） | 朝**自己视野内最近的目标**移动并攻击，**不攻击城市** | 测试：够不着先走后打 / 贴脸直接打 / 打最近的 / 视野里没人不动 / 只有敌方建筑时不动 |
 
 > 注：「凝视」口径（作者 2026-12-16 澄清）：**被别人的视野罩住** → 移动力归 0（只要不是被城市 /
 > 其他雕像的视野罩住，就能动）。判定：**敌方、非城市 / 非雕像的单位**，它自己的视野能罩住雕像
-> （曼哈顿 ≤ 它的 `vision`、且视线没被遮挡）→ 被注视。实现：`containment-packs.ts` 的 `statueIsWatched`。
+> （曼哈顿 ≤ 它的 `vision`、且视线没被遮挡）→ 被注视。实现：`containment/statue/gaze.ts` 的 `statueIsWatched`。
 > 原来的「瞬间移动 + 扭断脖子」**暂缓**：这版先做成"普通移动 8 + 普攻 150"。
 | ⬜ 5 | 收容物的"打不死" | 锁血 / 后果严重两套 | 规则测试：打不死，或打死了触发后果 |
 | ⬜ 6 | 收容目标 | 关卡新目标（通用） + 判定 | 关卡里能写出"收容成功" |
@@ -100,7 +100,7 @@
 - **雕像的「凝视」**（2026-12-16 作者澄清后定稿）：**是"被别人的视野罩住"**——只要不是被
   城市 / 其他雕像的视野罩住，就能移动。判定 = 敌方（`!sameTeam`）、非城市 / 非雕像的单位，
   曼哈顿距离 ≤ 它自己的视野（`def.vision`），**且**它到雕像的视线没被地形/挡视线单位挡住
-  （被挡住就看不见雕像 → 不算被注视）。实现：`containment-packs.ts` 的 `statueIsWatched`。
+  （被挡住就看不见雕像 → 不算被注视）。实现：`containment/statue/gaze.ts` 的 `statueIsWatched`。
   另：原设计的「瞬间移动 + 扭断脖子」**还没做**（先普通移动 8 + 普攻 150）。
 - **`cityless` 席位"兵打光即出局"**：收容物打不死就不会出局，但「把它引开」「让它走丢」之类的失败条件要另算；也别让普通胜负规则（打光对手）把收容关提前结束 → 记得 `onlyGoals: true`。
 - **别在包里 import `unit-ai.ts` 这类会反向依赖 `expansions.ts` 的东西**（黑暗动乱 2026-11-18 的循环死过）——走 `Expansion.unitAi` 字段。
@@ -164,6 +164,7 @@
 - **`uncontrolled` 的拦截点**：`applyAction` 里对 `MOVE / ATTACK / SIEGE / BUILD / UNIT_ACTION` 检查单位是否 `uncontrolled` → 拒（「不受控制」）；界面 `selectUnit` / 动作菜单那边加提示（不是必做，**规则层拒了就够**）。
 - **`canHitAllies` 的拦截点**：`attackableTargets` 的 `!sameTeam(s, unit.owner, u.owner)`、`doAttack` 的 `sameTeam(s, defender.owner, attacker.owner)`、`splashVictims` 的 `sameTeam(s, v.owner, attacker.owner)` 三处，对「攻击者（或溅射来源）带 `canHitAllies`」放行。
 - **别在扩展包里 `import rules.ts`**（循环依赖，`containment-packs.ts` 已经踩过一次）——用 `Expansion.hooks` 的 `api` 和 `marks.ts` 的 `addMark`（后者不反向依赖）。
+- **目录结构（2026-12-17 拆）**：代码在 `src/core/containment/`：`constants.ts`、`common/`（共用：`uncontrolled.ts`、`marks.ts`、`abilities/super-sense.ts`）、`statue/`（`data.ts`/`gaze.ts`/`dust.ts`/`abilities.ts`/`ai.ts`/`index.ts`）、`index.ts`（装配 `CONTAINMENT`）；根入口 `containment-packs.ts` 只是薄壳 re-export。加新收容物照 `statue/` 的形状建文件夹 → 详见 `src/core/containment/README.md`。
 - **`canHitAllies` 的单位**（如雕像）的**单兵 AI** 目标表 `foes`（`unit-ai-turn.ts` 的 `sidesOf`）现在还只给「敌方」——若要它也能选自己人当目标，`statueTargets` 得自己从 `s.units` 里筛（P2/P5 做 AI 时一起改）。
 
 ### 9.3 已知的坑
