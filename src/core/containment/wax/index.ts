@@ -10,12 +10,16 @@ import type { AbilityDef } from '../../abilities.ts';
 import type { UnitTypeDef } from '../../types.ts';
 import { WAX_DEF } from './data.ts';
 import { WAX_ABILITIES } from './abilities.ts';
+import { settleWaxProliferate } from './proliferate.ts';
 
 export { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_DEF } from './data.ts';
 export { WAX_ABILITIES } from './abilities.ts';
+export { settleWaxProliferate, WAX_PROLIFERATE_TURNS, WAX_PROLIF_COUNTER } from './proliferate.ts';
 
-/** 增殖蜡像目前还没有钩子（S1 起加）。 */
-export const WAX_HOOKS: ExpansionHooks = {};
+/** 增殖蜡像的钩子：S1 = 增殖（onTurnStart）；S2~S4 再往这里加。 */
+export const WAX_HOOKS: ExpansionHooks = {
+  onTurnStart: (c) => settleWaxProliferate(c),
+};
 
 /** 增殖蜡像这个收容物贡献给整个包的全部零件（S0：只有兵种 + 能力）。 */
 export const WAX_MODULE = {

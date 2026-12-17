@@ -8,7 +8,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction } from '../../../src/core/rules.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -55,6 +55,57 @@ export function run() {
     }
     assert.ok((e.units ?? []).some((u) => u.id === 'wax-effigy'), '蜡像兵种要在 CONTAINMENT.units 里');
   });
+  test('S1 增殖：每只蜡像每 3 个自己方回合在相邻空格复制一只满血蜡像（各自计数）', () => {
+    const s = flat();
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    s.current = 'A';
+    // A 结束 → B 回合开始（第 1 个自己方回合）：还在计数，不复制
+    let st = applyAction(st0(s), { type: 'END_TURN' }).state;
+    assert.equal(st.current, 'B');
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '第 1 个自己方回合不复制');
+    // 第 2 个：仍不复制
+    st = applyAction(st, { type: 'END_TURN' }).state; // B→A
+    st = applyAction(st, { type: 'END_TURN' }).state; // A→B
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '第 2 个自己方回合不复制');
+    // 第 3 个：复制一只相邻的满血蜡像
+    st = applyAction(st, { type: 'END_TURN' }).state; // B→A
+    st = applyAction(st, { type: 'END_TURN' }).state; // A→B（第 3 个自己方回合）
+    const waxes = st.units.filter((u) => u.type === 'wax-effigy');
+    assert.equal(waxes.length, 2, '第 3 个自己方回合：复制出 1 只');
+    const child = waxes.find((u) => u.id !== w.id);
+    assert.ok(child, '新蜡像是另一只');
+    assert.equal(Math.abs(child.x - w.x) + Math.abs(child.y - w.y), 1, '复制在相邻格');
+    assert.equal(child.hp, 30, '满血');
+    // 新蜡像从 0 计数：下一回合（第 4 个自己方回合）还不会立刻复制
+    st = applyAction(st, { type: 'END_TURN' }).state; // B→A
+    st = applyAction(st, { type: 'END_TURN' }).state; // A→B
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 2, '新蜡像从 0 计，不会马上又复制');
+  });
+
+  test('S1 增殖：四邻格都被占就不复制（不报错）；没有复制上限', () => {
+    const s = flat();
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    // 占满四个邻格（用 A 方民兵）
+    for (const [x, y] of [[5, 4], [5, 6], [4, 5], [6, 5]]) place2(s, 'A', 'militia', x, y);
+    s.current = 'A';
+    let st = st0(s);
+    for (let i = 0; i < 6; i++) st = applyAction(st, { type: 'END_TURN' }).state;
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '邻格全满：不复制');
+    // 没有复制上限：5 只独立的蜡像（互不相邻）各过 3 个自己方回合 → 各复制 1 只 → 10 只
+    const s2 = flat();
+    const spots = [[2, 2], [8, 2], [2, 8], [8, 8], [5, 5]];
+    for (const [x, y] of spots) place2(s2, 'B', 'wax-effigy', x, y);
+    s2.current = 'A';
+    let st2 = st0(s2);
+    for (let i = 0; i < 6; i++) st2 = applyAction(st2, { type: 'END_TURN' }).state;
+    assert.ok(st2.units.filter((u) => u.type === 'wax-effigy').length >= 10, '无复制上限（5 只 → 各复制 1 → ≥10）');
+  });
+}
+
+/** 把局面切到 A 的回合开始（确保从 B（蜡像主人）之前的 A 回合起走） */
+function st0(s) {
+  s.current = 'A';
+  return s;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

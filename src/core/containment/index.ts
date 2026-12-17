@@ -43,6 +43,16 @@ export const CONTAINMENT: Expansion = {
     ...STATUE_MODULE.hooks,
     ...WAX_MODULE.hooks,
     /*
+     * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
+     * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
+     * 每个收容物的 onTurnStart 都跑。
+     * 以后哪个钩子被多个收容物共用，也照这个方式串起来（别用 `...A.hooks, ...B.hooks`）。
+     */
+    onTurnStart: (c) => {
+      STATUE_MODULE.hooks.onTurnStart?.(c);
+      WAX_MODULE.hooks.onTurnStart?.(c);
+    },
+    /*
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
      *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
      */
