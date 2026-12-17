@@ -277,6 +277,24 @@ export function run() {
     assert.ok(['militia','spearman','archer'].includes(waxArtOf(spawn3)), '其他 → 随机池');
     registerWaxArtPool(null);
   });
+  test('S7 恐怖老人衰朽光环：半径 2 内不分敌我（非自己）每回合 +2 层衰朽；半径外不加、自己不加', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; refreshMemory(s);
+    const el = place2(s, 'B', 'horror-elder', 5, 5);
+    /* 厚血单位（400 血）——老人不受控 AI 会在 B 回合开始打它们，杀不死才看得到光环的衰朽层数 */
+    const foe = place2(s, 'A', 'militia', 6, 5); foe.maxHpBonus = 400; foe.hp = 400;   // 距 1 → 加
+    const ally = place2(s, 'B', 'militia', 5, 7); ally.maxHpBonus = 400; ally.hp = 400; // 距 2，友军 → 也加（不分敌我）
+    const far = place2(s, 'A', 'militia', 8, 5); far.maxHpBonus = 400; far.hp = 400;     // 距 3 → 不加
+    // 直接调光环能力的 onTurnStart（不跑 END_TURN 的 AI——老人会攻击半径内的目标 → 命中还会叠 +10 衰朽）
+    const aura = abilityById('elder-aura');
+    assert.ok(aura?.hooks?.onTurnStart?.length, 'elder-aura 能力有 onTurnStart');
+    aura.hooks.onTurnStart[0].apply({ state: s, self: el, owner: 'B', board: 'earth', api: abilityApi });
+    assert.equal(foe.status?.decay, 2, '敌人 +2 层衰朽');
+    assert.equal(ally.status?.decay, 2, '友军也 +2（不分敌我）');
+    assert.equal(far.status?.decay, undefined, '半径外不加');
+    assert.equal(el.status?.decay, undefined, '自己不加');
+  });
 }
 
 /** 问蜡像的单兵 AI 要做什么（和 containment.test 的 askStatue 同一套） */

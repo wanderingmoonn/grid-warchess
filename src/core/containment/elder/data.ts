@@ -16,6 +16,7 @@ export const ELDER_DECAY = 'elder-decay';       // 攻击附带「衰朽」
 export const ELDER_HUNT = 'elder-hunt';         // 主动技能「捕猎」
 export const ELDER_REVIVE = 'elder-revive';     // 「复苏」
 export const ELDER_RETURN = 'elder-return';     // 主动技能「回归」
+export const ELDER_AURA = 'elder-aura';         // 衰朽光环：半径 2 内不分敌我（非自己）每回合 +2 层衰朽（2026-12-17 作者）
 
 /** 恐怖老人的兵种定义 */
 export const ELDER_DEF: UnitTypeDef = {
@@ -38,5 +39,5 @@ export const ELDER_DEF: UnitTypeDef = {
   uncontrolled: true,
   aiAutonomy: 1,
   aiProfile: 'elder-stalk',
-  abilities: [ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, 'super-sense'],
+  abilities: [ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, ELDER_AURA, 'super-sense'],
 };

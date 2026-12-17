@@ -10,8 +10,9 @@
  *   · 回归 `elder-return`：AI——T5
  */
 import type { AbilityDef } from '../../abilities.ts';
-import { ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN } from './data.ts';
-import { STRIKE_STAGE } from '../../ability-hooks.ts';
+import { ELDER, ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, ELDER_AURA } from './data.ts';
+import { addDecayTurns } from './decay.ts';
+import { STRIKE_STAGE, TURN_START } from '../../ability-hooks.ts';
 import { elderPhaseMoveCost } from './phase.ts';
 import { applyDecay } from './decay.ts';
 
@@ -62,5 +63,36 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '回归',
     summary: '在口袋次元里没有敌人的时候，回归地球上的任意一个陆地格子。',
     group: 'move',
+  },
+  {
+    /*
+     * 衰朽光环（2026-12-17 作者）：恐怖老人**半径 2** 内、**不分敌我、不包括自己**的单位，
+     * 每回合（它的回合开始时）获得 **2 层「衰朽」**。
+     * 用归属能力的 `onTurnStart` 钩子（跑在真 state 上）扫同图、距离 ≤2 的非自己单位 → addDecayTurns(u, 2)。
+     * 口袋次元里本来就有“每回合所有单位 +2 层衰朽”，这条是**恐怖老人身边的**光环（地球/任何图都生效）。
+     */
+    id: ELDER_AURA,
+    name: '衰朽光环',
+    summary: '半径 2 内的**所有**单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。',
+    group: 'support',
+    hooks: {
+      onTurnStart: [
+        {
+          stage: TURN_START.aura, // 光环段（200）
+          apply: (c) => {
+            if (c.self.type !== ELDER) return;
+            const me = c.self;
+            const myBoard = me.board ?? 'earth';
+            for (const u of c.state.units) {
+              if (u.id === me.id || u.hp <= 0) continue;
+              if ((u.board ?? 'earth') !== myBoard) continue;
+              const d = Math.abs(u.x - me.x) + Math.abs(u.y - me.y);
+              if (d > 2) continue;
+              addDecayTurns(u, 2);
+            }
+          },
+        },
+      ],
+    },
   },
 ];

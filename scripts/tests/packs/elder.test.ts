@@ -47,8 +47,8 @@ export function run() {
     assert.equal(d.canHitAllies, true, '有友伤');
     assert.deepEqual(
       [...d.abilities].sort(),
-      ['elder-decay', 'elder-hunt', 'elder-phase', 'elder-return', 'elder-revive', 'super-sense'].sort(),
-      '穿墙/衰朽/捕猎/复苏/回归 + 超感知',
+      ['elder-aura', 'elder-decay', 'elder-hunt', 'elder-phase', 'elder-return', 'elder-revive', 'super-sense'].sort(),
+      '穿墙/衰朽/捕猎/复苏/回归/衰朽光环 + 超感知',
     );
     const e = place2(s, 'B', 'horror-elder', 5, 5);
     assert.equal(isUnitUncontrolled(e, d), true, '不受玩家控制');
@@ -149,12 +149,12 @@ export function run() {
     const mm = r.state.units.find((u) => u.id === m.id);
     assert.equal(mm.board, 'pocket-dim', '猎物被拖进口袋次元');
     assert.equal(r.state.units.find((u) => u.id === e.id).custom['elder:huntCd'], 3, '捕猎进冷却 3 回合');
-    // 口袋次元里每回合 +2 层衰朽（层数=回合数 → 回合数 +2；它自己的回合开始会先 -1）
-    assert.equal(mm.status?.decay, 2, '拖进口袋的当回合 +2');
+    // 当回合：猎物先在老人的「衰朽光环」半径 2 内被 +2（2026-12-17 新光环），被拖进口袋后口袋再 +2 → 4
+    assert.equal(mm.status?.decay, 4, '拖进口袋的当回合：光环 +2 + 口袋 +2 = 4');
     s.current = 'A';
     const r2 = applyAction(r.state, { type: 'END_TURN' }); // 到 A 回合开始：A 的兵 tick -1、再口袋 +2
     const mm2 = r2.state.units.find((u) => u.id === m.id);
-    assert.equal(mm2.status?.decay, 3, '每回合：自身 -1 + 口袋 +2 = 净 +1');
+    assert.equal(mm2.status?.decay, 5, '每回合：自身 -1 + 口袋 +2 = 净 +1（4→5）');
   });
 
   test('T3 捕猎阈/冷却：只有残血（<50%）、半径 2 内才捕；冷却期间不捕', () => {
