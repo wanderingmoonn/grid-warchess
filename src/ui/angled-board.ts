@@ -4076,18 +4076,42 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * （mono=灰度；wax=橙黄）→ putImageData 到主 ctx 的同一位置。
      */
     const hit = paintAngledUnit(fctx, opts);
-    let img: ImageData | null = null;
+    /*
+     * ⚠️ 2026-12-17 实机 bug：整张 putImageData(0,0) 会把「整块离屏（含所有透明像素）」覆盖到主 ctx
+     * 的 (0,0) —— putImageData **无视 transform、且直接覆盖（不是合成）**，于是所有陆地被清成透明/错位花掉。
+     * 修：只取**围绕这个单位的一小块矩形**（离屏里只有这一块有像素），recolor 后 putImageData 贴回那一块。
+     * 坐标换算：离屏 fctx 用的 transform 与主 ctx 相同（m = ctx.getTransform），所以屏幕坐标 = 场景坐标×scale。
+     */
+    let sx = 1, sy = 1, ox = 0, oy = 0;
     try {
-      img = fctx.getImageData(0, 0, w, h);
-    } catch {
-      img = null;
+      const m = ctx.getTransform?.();
+      if (m) { sx = Math.abs(m.a) || 1; sy = Math.abs(m.d) || 1; ox = m.e || 0; oy = m.f || 0; }
+    } catch { /* ignore */ }
+    // 单位的屏幕中心（opts.x/opts.y 是场景坐标）
+    const cx = opts.x * sx + ox;
+    const cy = opts.y * sy + oy;
+    const rw = Math.ceil(34 * opts.scale * sx);
+    const rh = Math.ceil(58 * opts.scale * sy);
+    const px0 = Math.max(0, Math.floor(cx - rw / 2));
+    const py0 = Math.max(0, Math.floor(cy - rh * 0.62));
+    const pw = Math.min(w - px0, rw);
+    const ph = Math.min(h - py0, rh);
+    let img: ImageData | null = null;
+    if (pw > 0 && ph > 0) {
+      try {
+        img = fctx.getImageData(px0, py0, pw, ph);
+      } catch {
+        img = null;
+      }
     }
     ctx.save();
     if (img) {
       recolorPixels(img, mode);
-      ctx.putImageData(img, 0, 0);
+      ctx.putImageData(img, px0, py0);
     } else {
-      ctx.drawImage(filterCanvas, 0, 0);
+      // 读不到像素：退回原图（至少画出来；不退回整张透明）
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(filterCanvas, px0, py0, pw || w, ph || h, px0, py0, pw || w, ph || h);
     }
     ctx.restore();
     return hit;
