@@ -5,6 +5,7 @@ import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padG
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
+import { campaignEconomyGold, mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
@@ -115,6 +116,9 @@ import {
   recruitResCost,
   recruitSpawnCells,
   rebuildCost,
+  rebuiltCityHp,
+  mineCount,
+  mineOccupant,
   rebuildProblem,
   cityDefenseAfterUpgrade,
   cityIncomeOf,
@@ -750,6 +754,7 @@ export function battleStatusShell(): string {
     <div class="battle-status-stat">${uiIcon('gold', 'stat-ico stat-ico-gold')}<span>金币</span><b data-ref="battle-gold"></b></div>
     <div class="battle-status-extra" data-ref="battle-extra" hidden></div>
     <div class="battle-status-stat" data-ref="battle-income-stat">${uiIcon('income', 'stat-ico stat-ico-income')}<span>每回合</span><b data-ref="battle-income"></b></div>
+    <span class="battle-mine-count" data-ref="battle-mines" hidden></span>
   </div>
   <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
 }
@@ -780,6 +785,14 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   const incomeStat = root.querySelector<HTMLElement>('[data-ref="battle-income-stat"]')!;
   const gold = String(s.players[me].gold);
   const note = incomeNoteOf(s, income);
+  const mines = root.querySelector<HTMLElement>('[data-ref="battle-mines"]')!;
+  root.classList.toggle('has-campaign-mines', !!s.mineSites);
+  mines.hidden = !s.mineSites;
+  if (s.mineSites) {
+    const count = mineCount(s, me);
+    mines.textContent = `矿 ${count}/${s.mineSites.length}`;
+    mines.title = `已驻守 ${count} 处金矿，每回合基础矿金 ${count * mineGold(s.config)}，已计入收入`;
+  }
   const displayedIncome = note ? income : `+${income}`;
   if (goldEl.textContent !== gold) goldEl.textContent = gold;
   if (incomeEl.textContent !== displayedIncome) incomeEl.textContent = displayedIncome;
@@ -988,7 +1001,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       </div>
       ${sideIncome !== null ? `<div class="battle-resources" aria-label="本方资源概览">
         <div><span>可用金币</span><strong>${s.players[me].gold}</strong></div>
-        <div${noIncomeNote ? ` title="${noIncomeNote}"` : ''}><span>每回合收入</span><b>${escapeHtml(sideIncome)}</b></div>
+        <div${noIncomeNote ? ` title="${noIncomeNote}"` : ''}><span>每回合收入${s.mineSites ? ` · 矿 ${mineCount(s, me)}/${s.mineSites.length}` : ''}</span><b>${escapeHtml(sideIncome)}</b></div>
         <div><span>控制城市</span><b>${citiesOf(s, me).length}<small> 座</small></b></div>
       </div>` : ''}
       ${!spectator ? (() => {
@@ -1676,6 +1689,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
   if (selectedTile) {
     const grid = boardOf(s, board);
+    const mineInfo = board === EARTH && s.mineSites?.some(m => m.x === selectedTile.x && m.y === selectedTile.y)
+      ? `<div class="hint"><b>金矿 · 每回合 +${mineGold(s.config)} 金</b>　地面部队驻守至己方回合开始时收取，离开即停产。</div>` : '';
     const ti = selectedTile.y * grid.w + selectedTile.x;
     const tile = grid.tiles[ti];
     if (tile) {
@@ -1709,7 +1724,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             <div class="unit-sub">坐标 ${coord}</div>
           </div>
         </div>
-        <div class="unit-notes"><div>· 未在视野内，地形未知。</div></div>
+        ${mineInfo}<div class="unit-notes"><div>· 未在视野内，地形未知。</div></div>
       `;
       }
 
@@ -1801,6 +1816,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                 .join('')}</div>`
             : ''
         }
+        ${mineInfo}
         ${seen ? extPanelHtml(s, selectedTile.x, selectedTile.y, undefined, me, board) : ''}
         <div class="unit-notes">${lines.map((l) => `<div>· ${l}</div>`).join('')}</div>
       `;
@@ -2220,6 +2236,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             : ''
         }
       </div>
+      ${s.mineSites?.some(site => mineOccupant(s, site)?.id === selectedUnit.id)
+        ? `<div class="hint"><b>驻守金矿 · 每回合 +${mineGold(s.config)} 金</b>　离开即停产。</div>` : ''}
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
 
       ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}
@@ -2385,7 +2403,9 @@ function rebuildButton(s: GameState, unit: Unit, site?: City): string {
   const problem = rebuildProblem(s, unit, city);
   return `<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
     data-city="${escapeHtml(city.id)}"${problem ? ' disabled title="' + escapeHtml(problem) + '"' : ''}>
-    重建 · ${cost} 金</button>`;
+    重建 · ${cost} 金</button>${s.config.campaignV2 || s.config.fortifiedRebuild
+      ? `<div class="hint">重建后耐久 ${rebuiltCityHp(s, city, unit.owner)}/${city.maxHp}</div>`
+      : ''}`;
 }
 
 function renderCity(input: PanelInput, myTurn: boolean): string {
@@ -2448,7 +2468,8 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       <div class="unit-title">中立废墟 ${cityName(city)}</div>
       <div class="unit-sub">${eraDef(city.era).name}</div>
     </div></div>
-    ${resident ? rebuildButton(s, resident, city) : '<div class="hint">陆军入驻后可重建。</div>'}`;
+    ${resident ? rebuildButton(s, resident, city) : `<div class="hint">陆军入驻后可重建。${(s.config.campaignV2 || s.config.fortifiedRebuild) && !input.spectator && !input.replay
+      ? `我方重建后耐久 ${rebuiltCityHp(s, city, me)}/${city.maxHp}。` : ''}</div>`}`;
   }
 
   /*
@@ -2579,10 +2600,10 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     if (def.incomeByTerrain) {
       const best = Object.entries(def.incomeByTerrain).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0];
       if (best) {
-        extra = ` · ${terrainNameOf(best[0] as string)} +${best[1]}`;
+        extra = ` · ${terrainNameOf(best[0] as string)} +${campaignEconomyGold(s.config, def, best[1] ?? 0)}`;
       }
     } else if (def.income) {
-      extra = ` · +${def.income} 金`;
+      extra = ` · +${campaignEconomyGold(s.config, def, def.income)} 金`;
     }
     if (def.domain === 'water') {
       if (underwaterLayer(def)) extra += ' · 水下层';

@@ -252,7 +252,7 @@ export function createBoardViewport(deps: {
       }
     });
     // 容器宽、顶栏高（会换行）、参谋部栏高（会展开）—— 这三项决定可用空间
-    for (const el of [boardWrapEl, topbarEl, commanderEl]) ro.observe(el);
+    for (const el of [boardWrapEl, topbarEl.parentElement ?? topbarEl, commanderEl]) ro.observe(el);
     signal?.addEventListener('abort', () => {
       ro.disconnect();
       cancelQueuedFit?.();

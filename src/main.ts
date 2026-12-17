@@ -6743,6 +6743,10 @@ function startSetupPanel(
      * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
      */
     closeTitle?.();
+    if (result === 'expedition') {
+      openRoguelike();
+      return;
+    }
     /*
      * 这一局要不要提醒"会替换当前对局"（2026-12-05 步 7）。
      *
@@ -7858,7 +7862,8 @@ function syncRogueHud(): void {
   if (!strip) {
     strip = document.createElement('div');
     strip.id = 'rogue-strip';
-    document.body.appendChild(strip);
+    // 顶栏的实际高度由棋盘适应逻辑统一扣除，远征信息也要参与测量。
+    topbarEl.parentElement!.appendChild(strip);
   }
   if (!el) {
     el = document.createElement('button');
@@ -7888,7 +7893,10 @@ function syncRogueHud(): void {
   const accepted = zone ? rogue.contracts?.filter(c => c.accepted) ?? [] : [];
   const pending = accepted.length ? evaluateContracts(accepted, settleStage(state, rogue.snap, rogueCtx()).summary) : [];
   const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
-  el.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
+  const info = document.createElement('span');
+  info.className = 'rogue-info';
+  info.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
+  el.replaceChildren(info);
   if (zone) {
     const { biome, mutator, theme } = zoneScenario(zone, rogue.run.seed, rogue.run.expansions);
     const chip = document.createElement('span');
@@ -7903,7 +7911,7 @@ function syncRogueHud(): void {
     alert.textContent = `警戒 Lv.${raid?.alertLevel ?? 0} · 追兵 ${Math.max(1, Math.ceil(left / 2))} 回合后`;
     el.append(' ', alert);
   }
-  el.title = '委托按当前回城人员预估，撤离时结算。点击查看出勤与存档。';
+  el.title = el.textContent + '\n委托按当前回城人员预估，撤离时结算。点击查看出勤与存档。';
   evac.textContent = `撤离（带走 ${ready.carried} / 丢下 ${ready.lost}）${ready.ok ? '' : ' · ' + ready.reason}`;
   evac.title = ready.ok ? '把城里的兵带回，立刻结算这一关' : ready.reason;
   evac.disabled = !ready.ok;

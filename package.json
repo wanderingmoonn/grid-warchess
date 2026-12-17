@@ -1,7 +1,7 @@
 {
   "name": "warchess",
   "private": true,
-  "version": "0.9.189",
+  "version": "0.9.192",
   "type": "module",
   "scripts": {
     "dev": "vite",

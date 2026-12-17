@@ -15,7 +15,7 @@ import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
 import { registerRankGearVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
 import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
-import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, lootForEra, lootFrom, padGear, parseGearType } from './items.ts';
+import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, chestGoldRate, expeditionGear, itemRarity, lootFrom, padGear, parseGearType } from './items.ts';
 import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -208,26 +208,30 @@ function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slo
   const roll = (hash32([ctx.run.seed, u.id, source, slot, count].join('#')) % 1000) / 1000;
   const packs = ctx.run.expansions ?? state.config.expansionIds;
   if (!zone || !tier) return lootFrom(source, state.unitTypes[source], roll, packs);
-  const heroPool = zoneHeroPermitPool(zone, packs);
-  if (heroPool.length && tier === 3) {
-    const heroDraw = hash32([ctx.run.seed, u.id, count, source, 'hero'].join(':'));
-    if (heroDraw % 100 < 18) {
-      return makePermitId(heroPool[Math.floor(heroDraw / 100) % heroPool.length]!);
+  const bonus = zoneScenario(zone, ctx.run.seed, packs).mutator.lootTierBonus;
+  // 装备、普通许可、英雄许可共用一次品质判定，不因多开许可池绕过战区概率。
+  const key = [ctx.run.seed, u.id, count, source].join(':');
+  const legendary = hash32('quality:' + key) % 10000 < Math.round(chestGoldRate(zone.era, tier, deep, bonus) * 100);
+  if (tier === 3 || deep) {
+    if (legendary && tier === 3) {
+      const heroPool = zoneHeroPermitPool(zone, packs);
+      const heroDraw = hash32(key + ':hero');
+      if (heroPool.length && heroDraw % 100 < 35) {
+        return makePermitId(heroPool[Math.floor(heroDraw / 100) % heroPool.length]!);
+      }
     }
-  }
-  const permitPool = zonePermitPool(zone, packs);
-  if (permitPool.length && (tier === 3 || deep)) {
+    const pool = zonePermitPool(zone, packs).filter(id => (itemRarity(makePermitId(id)) === 5) === legendary);
     const unlocked = ctx.run.unlockedUnits ?? [];
-    const allUnlocked = permitPool.every(id => unlocked.includes(id));
+    const allUnlocked = pool.every(id => unlocked.includes(id));
     const chance = allUnlocked ? (tier === 3 ? 15 : 6) : (tier === 3 ? 40 : 15);
-    const draw = hash32([ctx.run.seed, u.id, count, source].join(':'));
-    if (draw % 100 < chance) {
-      const picked = pickPermitWeighted(permitPool, unlocked, Math.floor(draw / 100));
+    const draw = hash32(key);
+    if (pool.length && draw % 100 < chance) {
+      const picked = pickPermitWeighted(pool, unlocked, Math.floor(draw / 100));
       if (picked) return makePermitId(picked);
     }
   }
-  const bonus = zoneScenario(zone, ctx.run.seed, packs).mutator.lootTierBonus;
-  return lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + bonus), roll, packs);
+  const quality = Math.max(zone.era, tier + 1) + Number(deep) + (tier > 1 || deep ? bonus : 0);
+  return expeditionGear(legendary, quality, roll, packs);
 }
 
 function startingGear(ctx: RunnerCtx, u: Unit) {

@@ -389,6 +389,29 @@ body {
   scrollbar-width: none;
 }
 
+.battle-mine-count {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--warn-deep);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .has-campaign-mines .battle-status-amounts {
+    gap: 7px;
+  }
+  .has-campaign-mines .battle-status-amounts > .battle-status-stat > span {
+    display: none;
+  }
+  .has-campaign-mines .battle-status-stat > b {
+    font-size: var(--fs-sm);
+  }
+  .has-campaign-mines [data-ref="battle-undo"] > span {
+    display: none;
+  }
+}
+
 .battle-status-amounts::-webkit-scrollbar {
   display: none;
 }

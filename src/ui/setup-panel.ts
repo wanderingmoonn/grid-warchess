@@ -14,7 +14,8 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
-import { ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
+import { CITY_DIVERSION, MINE_GOLD, mineTarget, supportsMines } from '../core/campaign-mines.ts';
+import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
 import { buildListOf } from '../core/build-list.ts';
@@ -349,6 +350,8 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
   return [...selected];
 }
 
+type SetupChoice = SetupResult | 'expedition' | null;
+
 /**
  * @param initial 上一次的设置
  * @param seed    这一局的种子
@@ -366,7 +369,7 @@ export function openSetupPanel(
     /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
     chapter?: string;
   } = {},
-): Promise<SetupResult | null> {
+): Promise<SetupChoice> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
       size: initial.size,
@@ -407,6 +410,7 @@ export function openSetupPanel(
       commanderMode: initial.commanderMode === true,
       godMode: initial.godMode === true,
       draftMode: initial.draftMode === true,
+      ...(initial.campaignV2 && supportsMines(initial) ? { campaignV2: true } : {}),
       // 两档选卡时限：不传就是规则层那对默认值（禁用 25s / 选人 30s）
       draftBanMs: initial.draftBanMs,
       draftPickMs: initial.draftPickMs,
@@ -464,14 +468,14 @@ export function openSetupPanel(
     const mask = document.createElement('div');
     mask.className = 'modal-mask';
 
-    const close = (result: SetupResult | null) => {
+    const close = (result: SetupChoice) => {
       /*
        * 记住"从哪一栏开出来的"（2026-12-06）。
        *
        * 放在这里而不是点点页签就记：只有真的开了局，这一次的落点才算
        * 玩家的习惯。翻着看两下又点了取消，不该改变下次进来停在哪。
        */
-      if (result) saveLastTab(tab);
+      if (result && result !== 'expedition') saveLastTab(tab);
       alive = false;
       mask.remove();
       resolve(result);
@@ -1123,7 +1127,9 @@ export function openSetupPanel(
        * 地图页（关卡自带地图）、关卡页（选中态）四处都要读它。
        */
       const levelOn = !!config.level;
-      /* 关卡局是照着打的一局：沙盒/观战/选卡这些"玩另一局"的模式一律锁掉 */
+      const showCampaign = supportsMines(config);
+      const campaign = showCampaign && !!config.campaignV2;
+      // 关卡局不开放沙盒、观战和选卡。
       const roleLock = levelOn;
       const relChips = (id: string): string => {
         const out: string[] = [];
@@ -1415,9 +1421,19 @@ export function openSetupPanel(
             ${compact ? '' : sizeField}
 
             <details class="start-advanced"${advancedOpen ? ' open' : ''}>
-              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
+              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${campaign ? ' · 战役2.0' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
               <div class="start-advanced-body">
             ${compact ? playerField + sizeField + firstField : ''}
+            ${showCampaign ? `<section class="field">
+              <div class="field-label">战役规则</div>
+              <div class="chip-row" role="group" aria-label="战役规则">
+                <button class="chip ${campaign ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!campaign}">经典</button>
+                <button class="chip ${campaign ? 'active' : ''}" data-rebuild-mode="v2" aria-pressed="${campaign}">战役2.0</button>
+              </div>
+              <div class="field-hint">${campaign
+                ? `预计 <b data-mine-target>${mineTarget(config.fixedMap ? Math.min(config.fixedMap.w, config.fixedMap.h) : config.size)}</b> 处金矿，每处驻军每回合 +${MINE_GOLD} 金。地形受限时矿数会减少。每城少产 ${CITY_DIVERSION} 金，经济兵常规产金减半，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
+                : `沿用经典收入和重建耐久。选择战役2.0可争夺金矿、提高原主重建耐久。`}</div>
+            </section>` : ''}
             <section class="field">
               <div class="field-label">
                 你的角色
@@ -1527,10 +1543,11 @@ export function openSetupPanel(
             <section class="field">
               <div class="field-label">地图种子</div>
               <div class="seed-row">
-                <code>${currentSeed}</code>
+                ${levelOn || config.fixedMap ? `<code>${currentSeed}</code>` :
+                  `<input class="text-input" aria-label="地图种子" data-field="battle-seed" type="text" inputmode="numeric" maxlength="10" value="${currentSeed}" />`}
                 <button class="btn btn-sm" data-act="reroll">换一张地图</button>
               </div>
-              <div class="field-hint">相同种子生成相同地图。</div>
+              <div class="field-hint">${config.fixedMap ? '固定地图不使用种子。' : levelOn ? '相同种子生成相同地图。' : '输入相同种子，保持地图设置一致，即可同图换先手或对照战役规则。'}</div>
             </section>
             <section class="field">
               <div class="field-label">数据收集 <span class="field-hint">记住本机选择</span></div>
@@ -2655,6 +2672,10 @@ export function openSetupPanel(
                 <b>${uiIcon('swords')}<span>战役</span></b>
                 <span>规则 · 时代 · 兵种</span>
               </button>
+              <button class="start-nav-item start-expedition" data-open-expedition>
+                <b>${uiIcon('flag')}<span>远征搜掠</span></b>
+                <span>编队 · 搜箱 · 撤离</span>
+              </button>
               <button class="start-nav-item ${tab === 'editor' ? 'active' : ''}" data-tab="editor">
                 <b>${uiIcon('iso')}<span>编辑器</span></b>
                 <span>关卡 · 地图</span>
@@ -3034,6 +3055,10 @@ export function openSetupPanel(
       }
 
       // 左侧导航：换页就是换一屏内容，滚动位置跟着归零
+      if (target.closest('[data-open-expedition]')) {
+        close('expedition');
+        return;
+      }
       const tabBtn = target.closest<HTMLElement>('[data-tab]');
       if (tabBtn?.dataset.tab) {
         const t = tabBtn.dataset.tab;
@@ -3343,6 +3368,14 @@ export function openSetupPanel(
         return;
       }
 
+      const rebuildMode = target.closest<HTMLElement>('[data-rebuild-mode]')?.dataset.rebuildMode;
+      if (rebuildMode && supportsMines(config)) {
+        if (rebuildMode === 'v2') config.campaignV2 = true;
+        else delete config.campaignV2;
+        paint();
+        return;
+      }
+
       const draftBtn = target.closest<HTMLElement>('[data-draft-mode]');
       if (draftBtn?.dataset.draftMode) {
         config.draftMode = draftBtn.dataset.draftMode === 'on';
@@ -3485,6 +3518,15 @@ export function openSetupPanel(
       const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'musou-guide') { openModeGuide('musou'); return; }
       if (act === 'cancel') close(null);
+      if (act === 'start' && !config.level && !config.fixedMap) {
+        const field = mask.querySelector<HTMLInputElement>('[data-field="battle-seed"]');
+        if (field && !field.checkValidity()) {
+          const advanced = field.closest('details');
+          if (advanced) advanced.open = true;
+          field.reportValidity();
+          return;
+        }
+      }
       // 面板打开期间，另一页也可能重置本章。过期的简报不能继续开局。
       if ((act === 'confirm-level' || act === 'start') && config.level &&
           !checkSelection(clearedSet(readProgress(localStorage)))) {
@@ -3665,6 +3707,8 @@ export function openSetupPanel(
      */
     const applySizeInput = (input: HTMLInputElement, commit: boolean): void => {
       config.size = clampBoardSize(input.value);
+      const count = mask.querySelector<HTMLElement>('[data-mine-target]');
+      if (count && !config.fixedMap) count.textContent = String(mineTarget(config.size));
       mask.querySelectorAll<HTMLElement>('[data-size]').forEach((el) => {
         el.classList.toggle('active', Number(el.dataset.size) === config.size);
       });
@@ -3674,6 +3718,12 @@ export function openSetupPanel(
     mask.addEventListener('input', (e) => {
       const input = e.target as HTMLInputElement;
       if (input.dataset.field === 'size') applySizeInput(input, false);
+      if (input.dataset.field === 'battle-seed') {
+        const value = input.value.trim();
+        const valid = /^\d{1,10}$/.test(value) && Number(value) > 0 && Number(value) <= 4294967295;
+        input.setCustomValidity(valid ? '' : '请输入 1 至 4294967295 之间的整数种子');
+        if (valid) currentSeed = Number(value);
+      }
     });
     mask.addEventListener('change', (e) => {
       const input = e.target as HTMLInputElement;

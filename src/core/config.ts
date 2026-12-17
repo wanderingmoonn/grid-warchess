@@ -16,7 +16,7 @@
  * 所以民夫不产金，"磨坊"才产金 —— 这更接近历史，也更有决策感。
  */
 
-import type { Terrain, UnitCategory, UnitTypeDef } from './types.ts';
+import type { MatchConfig, Terrain, UnitCategory, UnitTypeDef } from './types.ts';
 
 /**
  * 算作「水」的四种地形。
@@ -149,11 +149,19 @@ export const ORDER_UPGRADE = '@upgrade';
  */
 export const ORDER_IDLE = '@idle';
 
+/** 守城反攻只供标准战役选择。关卡、远征、肉鸽、沙盒与旧设施规则沿用原值。 */
+export function supportsFortifiedRebuild(c: MatchConfig): boolean {
+  return !c.level && !c.extractZoneId && !c.noIncome && !c.freeRebuild && !c.holdWinner &&
+    !c.godMode && !c.examId && c.facilityRules !== 'legacy';
+}
+
 /** 城市参数（与时代无关的部分） */
 export const CITY = {  /** 边长：占 size × size 个格子 */
   size: 2,
   /** 被攻陷后易主时保留的血量比例 */
   captureHpRatio: 0.3,
+  /** 守城反攻开启时，原主收复本次被攻破的城市 */
+  fortifiedRebuildHpRatio: 0.5,
 };
 
 /**

@@ -524,6 +524,33 @@ const tag =
 await goto(BASE);
 await evaluate('localStorage.clear()');
 
+if (ARGS.includes('mines')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const start = createMatch({ ...DEFAULT_CONFIG, size:20, firstSide:'A', campaignV2:true, aiSeats:['B'] }, 121605);
+    if (start.mineSites?.length !== 6) throw Error('缺少矿区');
+    await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
+    for (const angle of ['flat', 'angled']) {
+      await goto(BASE + '?loadSave=1&view=' + angle + theme);
+      if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
+      await sleep(450);
+      await shot(`mines-${angle}-${tag}`);
+      const ok = await evaluate(`(() => {
+        const stat = document.querySelector('[data-ref="battle-income"]');
+        const mines = document.querySelector('[data-ref="battle-mines"]');
+        const amounts = document.querySelector('.battle-status-amounts');
+        return stat && mines && amounts && mines.textContent.includes('0/6') &&
+          mines.getBoundingClientRect().right <= amounts.getBoundingClientRect().right + 1;
+      })()`);
+      if (!ok) throw Error('矿区或收入显示不全');
+    }
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
 if (ARGS.includes('replay')) {
   try {
     const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
