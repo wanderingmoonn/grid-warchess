@@ -237,6 +237,8 @@ export interface AbilityApi {
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;
+  /** 单位当前的有效数值（含地形/光环/状态/扩展改甲；2026-12-18 给收容孽蜥第 3 条看目标护甲用） */
+  effectiveStats(s: GameState, u: Unit): { armor: number; atk: number };
   /**
    * 走完整的死亡流程：从棋盘删除、写战报、沉船、触发 onDeath 和 onUnitKilled。
    *

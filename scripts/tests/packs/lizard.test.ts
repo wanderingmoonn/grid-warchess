@@ -61,14 +61,33 @@ export function run() {
     assert.equal(ls[0].hp, 80, '再死 → 血量再翻倍（40→80）');
   });
 
-  test('L2 无限适应·成长：单次攻击 0 伤害 → 攻击翻倍；没杀死 → **下回合**攻击次数+1（经 onStrike + 回合开始结算）', () => {
+  test('L2 无限适应·成长：单次伤害 ≤ 敌方护甲 → 攻击翻倍（作者 2026-12-18 改口径）；没杀死 → **下回合**攻击次数+1', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     const m = place2(s, 'A', 'militia', 5, 6);
     const ab = abilityById('lizard-adapt');
-    // 0 伤害 → 攻击翻倍
+    // 0 伤害 → 攻击翻倍（老口径的子集）
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 0, api: abilityApi });
     assert.equal(adaptOf(l).atkMul, 2, '0 伤害 → atkMul 2');
+    /*
+     * 新口径：伤害 ≤ 目标护甲 → 翻倍。给目标挂一个护甲 5 的「状态/直接改甲」不行，
+     * 改用 `computeDamage` 的口径：militia 护甲 1、hp 28；damage=1（≤ 1）应翻倍。
+     * （上面 0 已经翻过一次 → 再翻一次 = 4；这里拆两次来说更清楚）
+     */
+    {
+      const s2 = flat();
+      const l2 = place2(s2, 'B', 'immortal-lizard', 5, 5);
+      const m2 = place2(s2, 'A', 'militia', 5, 6);
+      const armor = effectiveStats(s2, m2).armor;
+      assert.ok(armor >= 1, '目标有护甲');
+      // 伤害 = 护甲（没打穿）→ 翻倍
+      ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor, api: abilityApi });
+      assert.equal(adaptOf(l2).atkMul, 2, `伤害 ${armor} ≤ 护甲 ${armor} → 攻击翻倍`);
+      // 伤害 > 护甲（打穿了，但没打死）→ 不翻倍、只记「下回合攻次+1」
+      ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor + 1, api: abilityApi });
+      assert.equal(adaptOf(l2).atkMul, 2, '打穿护甲就不翻倍');
+      assert.equal(pendingAttacksOf(l2), 1, '打穿了但没杀死 → 记一笔下回合攻次+1');
+    }
     /*
      * 没杀死（target.hp>0）→ 记下「下回合 +1」，**本回合有效次数不变**（作者 2026-12-17 确认：
      * 以前当场加，同一回合连砍时次数一边砍一边翻，成长速度失控）。
@@ -331,6 +350,39 @@ export function run() {
     const a = nextClaimedAction(s, rejected);
     assert.ok(a && a.type === 'ATTACK', '射程内有人就打，不逃');
     if (a && a.type === 'ATTACK') assert.ok(a.targetId);
+  });
+
+  test('L4 修复（2026-12-18）：寻路绕障——被水挡住直路时绕开走到目标旁边再打', () => {
+    const s = flat();
+    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const tgt = place2(s, 'A', 'militia', 5, 7);
+    // (5,6) 是一片水（陆军走不进）：直线路径被挡，应绕 (4,6)/(6,6) 过去
+    s.tiles[6 * s.w + 5].terrain = 'water';
+    s.current = 'B';
+    refreshMemory(s);
+    const rejected = new Set<string>();
+    let moved = false;
+    let hit = false;
+    for (let i = 0; i < 6; i += 1) {
+      const cur = s.units.find((u) => u.id === l.id)!;
+      cur.moved = false; cur.acted = false; delete (cur as any).attacksLeft; delete (cur as any).moveSpent;
+      s.aiUnitClaims = undefined;
+      const a = nextClaimedAction(s, rejected);
+      if (!a) break;
+      const r = applyUnitAiAction(s, a);
+      if (!r.ok) { rejected.add(JSON.stringify(a)); break; }
+      Object.assign(s, r.state);
+      s.aiUnitClaims = undefined;
+      const after = s.units.find((u) => u.id === l.id)!;
+      after.moved = false; after.acted = false; delete (after as any).attacksLeft; delete (after as any).moveSpent;
+      s.aiUnitClaims = undefined;
+      if (a.type === 'MOVE') moved = true;
+      if (a.type === 'ATTACK') { hit = true; break; }
+    }
+    assert.ok(moved, '应能绕开水面移动');
+    assert.ok(hit, '绕过去后能打到目标（修复前要么站着不动、要么原地打转）');
+    assert.ok((s.units.find((u) => u.id === tgt.id)?.hp ?? 0) < 28, '目标掉血');
   });
 
   test('L4 修复（2026-12-17）：AI 席位给不受控单位派活时，动作真的能执行（不再被「不受控制」拒掉）', () => {

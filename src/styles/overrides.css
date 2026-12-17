@@ -3902,3 +3902,17 @@ button.chapter-node.is-done.active {
 .rogue-embed-inner { height: 100%; max-height: 100%; box-sizing: border-box; }
 .rogue-embed-inner { overflow: hidden; }
 .rogue-embed-inner > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+/* ── 属性卡：只显示当前数值，基础值/明细收进悬停浮层（2026-12-18）──────────
+ * .stat-chip 就是原来 .stat-grid > .info-row 那一格（外形不变），多挂了一个
+ * `data-hover-tip` 宿主：鼠标挪上去由 main.ts 的通用浮层把 .hover-tip 搬到 body 显示。
+ * 格子里不再有「（基础 X）」和那列 `stat-mods`，所以这里给悬停形态加一点"可悬停"的提示。
+ */
+.stat-grid > .info-row.stat-chip {
+  cursor: help;
+}
+.stat-grid > .info-row.stat-chip:hover {
+  border-color: var(--line-strong);
+}
+/* 浮层里的明细行沿用旧那套颜色：加成绿、削弱红（.tip-row 太素，加一条） */
+#hover-tip .tip-row b { font-weight: 600; }

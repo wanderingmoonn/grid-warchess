@@ -18,7 +18,8 @@
  */
 import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
-import { boardIdOf } from '../../board.ts';
+import { boardIdOf, xyOn } from '../../board.ts';
+import { reachableTilesOf } from '../../query.ts';
 import { adaptOf, flushNextTurnAttacks } from './adapt.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
@@ -107,13 +108,36 @@ function randomStep(c: UnitAiCtx): { x: number; y: number } | null {
   return { x: pick.x, y: pick.y };
 }
 
-/** 这一回合能走到的落点（含步数，走 adapt 后的移动力） */
+/**
+ * 这一回合能走到的落点（含步数 / 步耗）。
+ *
+ * 2026-12-18 修（作者：「寻路貌似是直线寻路，不会绕开障碍，会被地形卡住」）：
+ *   旧实现是在 `canStandAt` 上做**曼哈顿展开**（只看「这格站不站得住」），
+ *   再用 `|dx|+|dy|` 曼哈顿距离贪心挑「离目标最近的一格」——遇上山/河/墙/单位，
+ *   直线方向过不去，它就选个别的不省事的格子甚至原地打转，看起来就是被地形卡住。
+ *   现在改成走**引擎自己的可达集** `reachableTilesOf`（就是 `searchMovement`：
+ *   玩家界面高亮可达格那一把尺子，含地形代价、绕障、扩展改价），返回的是
+ *   `格号 → 步耗`。再按「真实步耗最少 → 曼哈顿距离更近 → 坐标」挑落点。
+ * 没注入可达集（不该出现，兜底）时退回旧 BFS，保证不至于动不了。
+ */
 function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
+  const board = boardIdOf(c.unit);
+  const reach = reachableTilesOf(c.state, c.unit);
+  if (reach && reach.size > 0) {
+    const out: Array<{ x: number; y: number; d: number }> = [];
+    for (const [idx, cost] of reach) {
+      const cell = xyOn(c.state, board, idx);
+      if (!cell) continue;
+      if (cell.x === c.unit.x && cell.y === c.unit.y) continue; // 原地不算「走」
+      out.push({ x: cell.x, y: cell.y, d: cost });
+    }
+    if (out.length > 0) return out;
+  }
   const move = (c.def.move ?? 0) + adaptOf(c.unit).movePlus;
   if (move <= 0) return [];
   const start = { x: c.unit.x, y: c.unit.y, d: 0 };
   const seen = new Map<string, { x: number; y: number; d: number }>([[`${start.x},${start.y}`, start]]);
-  let frontier = [start];
+  let frontier = [{ x: start.x, y: start.y, d: 0 }];
   for (let i = 0; i < move; i += 1) {
     const next: typeof frontier = [];
     for (const p of frontier) {
@@ -122,7 +146,7 @@ function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
         const y = p.y + dy;
         const key = `${x},${y}`;
         if (seen.has(key)) continue;
-        if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
+        if (!c.api.canStandAt(c.state, board, x, y, c.unit.type)) continue;
         const node = { x, y, d: p.d + 1 };
         seen.set(key, node);
         next.push(node);
@@ -130,7 +154,32 @@ function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
     }
     frontier = next;
   }
-  return [...seen.values()];
+  return [...seen.values()].filter((p) => p.d > 0);
+}
+
+/**
+ * 从 `from` 走到 `target` 或其相邻格的**最少步耗**（绕障后的最短路，走引擎同一把尺子
+ * `searchMovement`：它给的是「从这格出发一回合最远能到哪、各花几步」）。问不到返回 ∞。
+ * 用于 `approach` 挑落点：不再按曼哈顿直线贪心，而是问「站到这儿之后离目标还差几步」
+ * ——被河/山/墙一挡，曼哈顿更近的格子可能绕不过去，真实步数才会告诉它绕。
+ */
+function walkDistTo(c: UnitAiCtx, from: { x: number; y: number }, target: { x: number; y: number }): number {
+  const probe: Unit = { ...c.unit, x: from.x, y: from.y };
+  const reach = reachableTilesOf(c.state, probe);
+  if (!reach || reach.size === 0) {
+    return Math.abs(from.x - target.x) + Math.abs(from.y - target.y);
+  }
+  const board = boardIdOf(c.unit);
+  let best = Infinity;
+  /* 够到 = 曼哈顿 ≤ 射程（孽蜥射程 1；成长后射程会 >1，按实际射程算） */
+  const reachRange = Math.max(1, (c.def.range ?? 1) + adaptOf(c.unit).rangePlus);
+  for (const [idx, cost] of reach) {
+    const cell = xyOn(c.state, board, idx);
+    if (!cell) continue;
+    const d = Math.abs(cell.x - target.x) + Math.abs(cell.y - target.y);
+    if (d <= reachRange) best = Math.min(best, cost);
+  }
+  return best;
 }
 
 /**
@@ -204,21 +253,49 @@ export const LIZARD_AI: UnitAiProfile = {
       return [...targets].sort(rank)[0]!;
     };
 
-    /** 朝某个目标走一步（够不着）；走到后本手顺手补一刀 */
+    /**
+     * 朝某个目标走一步（够不着）；走到后本手顺手补一刀。
+     * 2026-12-18 绕障：以前挑落点用曼哈顿距离 `|dx|+|dy|` 贪心——**直线方向被河/山/墙/单位
+     * 挡住**时，它仍会按直线找「离目标近的格」，要么挑不动（原地站着），要么来回打转
+     * （作者：「直线寻路，不会绕开障碍，会被地形卡住」）。
+     * 现在给每个可走落点打分：**从落点走到目标的真实最短路（`walkDistTo`，引擎同款 Dijkstra）
+     * 优先**；同样近再比步耗小 / 曼哈顿近 / 坐标稳定。这样挡路的格子会被绕过去，只要
+     * 「绕过去比现在更近」就动——不再要求落点在直线上更近（绕路时曼哈顿可能先远后近）。
+     */
     const approach = (target: Unit, label: string): UnitAiResult => {
       const d = dist(target, me);
       if (d <= range) {
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
       }
-      const spots = steps(c).filter((p) => p.d > 0);
-      if (spots.length > 0) {
-        const best = spots
-          .map((sp) => ({ sp, d: dist(target, sp) }))
-          .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
-        if (best.d < d) {
-          const acts: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action];
-          if (best.d <= range && left > 0) acts.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
-          return { claim: { actions: acts, reason: `${label}：朝 ${target.type} 走` } };
+      /*
+       * 2026-12-18 绕障（作者：「直线寻路，不会绕开障碍，会被地形卡住」）：
+       *   `reachableTilesOf`（= 引擎 searchMovement：地形代价/占位/绕障/扩展改价，和玩家
+       *   高亮可达格同一把尺子）拿到「这一回合从原地能到的格」（含原地，滤掉）。
+       *   给每个落点打三个分（按优先级）：
+       *     ① 落在上面能**直接够到**目标（曼哈顿 ≤ 射程）——最优，一步到位；
+       *     ② 从落点走到目标的**真实最短路** `walkDistTo` 最小（Dijkstra，绕障后）；
+       *     ③ 步耗小 / 曼哈顿近 / 坐标稳定。
+       *   只要落点比「原地不动」更靠前（够得到，或真实路更短/不更远），就过去；
+       *   否则原地（走不到）。
+       *   ⚠️ 以前是曼哈顿直线贪心：挡路时「直线方向近」的格子到不了，它就卡住/打转。
+       */
+      const spots = steps(c).filter((p) => p.d > 0 && !(p.x === me.x && p.y === me.y));
+      const scored = spots
+        .map((sp) => ({ sp, real: walkDistTo(c, sp, target), man: dist(target, sp), hit: dist(target, sp) <= range }))
+        .filter((x) => x.real !== Infinity);
+      if (scored.length > 0) {
+        scored.sort((a, b) =>
+          (Number(b.hit) - Number(a.hit)) ||
+          a.real - b.real ||
+          a.sp.d - b.sp.d ||
+          a.man - b.man ||
+          a.sp.y - b.sp.y ||
+          a.sp.x - b.sp.x);
+        const best = scored[0]!;
+        const nowReal = walkDistTo(c, { x: me.x, y: me.y }, target);
+        const closer = best.hit || best.real <= nowReal || best.man < d;
+        if (closer) {
+          return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action], reason: `${label}：朝 ${target.type} 走` } };
         }
       }
       return { claim: { actions: [], reason: `${label}：走不到` } };

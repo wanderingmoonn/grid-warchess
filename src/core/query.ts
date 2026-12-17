@@ -339,6 +339,26 @@ export function visionRadiusOf(s: GameState, unit: Unit): number {
 }
 
 /**
+ * 规则层注入：**某个单位这一回合走得到的格（含步数代价、绕得开障碍、不含地形高价）**。
+ *
+ * 为什么放这里：`searchMovement` 住在 `rules.ts`（要读地形、占位、扩展的 moveCost 钩子），
+ * 而收容包的单兵 AI（孽蜥/雕像/蜡像/恐怖老人）不能 import `rules.ts`（会成环）。
+ * 以前各 AI 自己在 `canStandAt` 上做曼哈顿贪心 BFS：被河/山/墙一挡就只会"朝直线走一步"，
+ * 绕不过去。现在统一用引擎的 `searchMovement`（和玩家界面高亮的可达格同一把尺子），
+ * 返回「格号 → 步耗」。
+ */
+let reachableReader: ((s: GameState, unit: Unit) => Map<number, number>) | null = null;
+
+export function registerReachableTiles(fn: (s: GameState, unit: Unit) => Map<number, number>): void {
+  reachableReader = fn;
+}
+
+/** 某单位此刻可达格（格号 → 步耗）；没注入返回空 Map（调用方回退自己的估算） */
+export function reachableTilesOf(s: GameState, unit: Unit): Map<number, number> {
+  return reachableReader ? reachableReader(s, unit) : new Map();
+}
+
+/**
  * 视野半径判定：**曼哈顿距离**。
  *
  * 本作所有"几格"的口径都是曼哈顿（移动、攻击、威胁圈），视野原来写成

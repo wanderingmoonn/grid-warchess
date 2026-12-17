@@ -196,7 +196,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -545,6 +545,7 @@ export const abilityApi: AbilityApi = {
   convert: (s, unit, owner, logText) => convertUnit(s, unit, owner, logText),
   maxHpOf: (s, u) => maxHpOf(s, u),
   computeDamage: (s, attacker, defender, isCounter) => computeDamage(s, attacker, defender, isCounter),
+  effectiveStats: (s, u) => effectiveStats(s, u),
   splashRadiusOf: (s, u) => splashRadiusOf(s, u),
   attacksPerTurn: (s, u) => attacksPerTurn(s, u),
   killUnit: (s, victim, killer, logText) => killUnit(s, victim, killer, logText),
@@ -9969,6 +9970,9 @@ registerVisionSources((s, p, fn) => {
  * 见 `src/core/containment/README.md`）。这里把 `visionOf` 注入进 `query.ts`。
  */
 registerVisionRadius((s, unit) => visionOf(s, unit));
+
+/** 给收容单兵 AI 用的**可达格**（同一把尺子：searchMovement，含地形/占位/扩展改价；2026-12-18） */
+registerReachableTiles((s, unit) => searchMovement(s, unit));
 
 /**
  * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。

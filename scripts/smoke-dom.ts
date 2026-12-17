@@ -1841,14 +1841,21 @@ check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
   let text = host.textContent ?? '';
   assert.ok(text.includes('攻击次数'), '多次攻击的兵，侧栏要写出这件事');
   assert.ok(!text.includes('多动'), '"多动"这个旧词不该再出现在界面上');
-  assert.ok(text.includes(`还剩 ${burst} / ${burst} 次`), '还没出手时应该显示满次数');
+  // 2026-12-18：属性卡只显示当前值「还剩 N 次」，总数/上限收进悬停浮层（.hover-tip）
+  assert.ok(text.includes(`还剩 ${burst} 次`), '还没出手时应该显示满次数（当前值）');
   assert.ok(!text.includes('每段'), '不能再出现"每段"这种旧口径');
+  // 找「攻击次数」那一格的浮层（第一格是生命，所以按文本匹配那一格）
+  const atkChip = [...host.querySelectorAll('.stat-chip')].find((el) => (el.textContent ?? '').includes('攻击次数'));
+  assert.ok(atkChip, '要有「攻击次数」那一格');
+  const tip = atkChip?.querySelector('.hover-tip')?.textContent ?? '';
+  assert.ok(tip.length > 0, '属性格要有悬停浮层');
+  assert.ok(tip.includes(`${burst} 次`), '悬停浮层里要写本回合上限');
 
   // 打掉一发之后，面板要跟着变——不然玩家会以为还能再打满一轮
   (mine as Unit & { attacksLeft?: number }).attacksLeft = burst - 1;
   paint();
   text = host.textContent ?? '';
-  assert.ok(text.includes(`还剩 ${burst - 1} / ${burst} 次`), '出手之后剩余次数要跟着减');
+  assert.ok(text.includes(`还剩 ${burst - 1} 次`), '出手之后剩余次数要跟着减（当前值）');
 });
 
 check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
@@ -2379,20 +2386,20 @@ check('详情面板显示的是算上修正的真实数值', () => {
   });
   const html = host.innerHTML;
   const base = st.unitTypes.militia?.atk ?? 0;
-  assert.ok(html.includes('老兵不死'), '修正明细里要写出老兵不死');
-  assert.ok(html.includes(`（攻基础 ${base}）`), `攻击力后面应该点名标出基础值 ${base}`);
-  assert.ok(
-    host.querySelector('.stat-mods .stat-mod b.up'),
-    '有加成时应该出现带 up 样式的修正行',
-  );
+  /*
+   * 2026-12-18（作者）：属性卡只显示当前数值——基础值和逐条明细都收进悬停浮层
+   * （`.stat-chip[data-hover-tip] .hover-tip`），格子里不再印「（基础 10）」「攻 · 老兵不死 +7」。
+   */
+  const atkChip = [...host.querySelectorAll('.stat-chip')].find((el) => (el.textContent ?? '').includes('攻击 / 护甲'));
+  const chip = atkChip?.querySelector('.hover-tip');
+  assert.ok(chip, '攻击/护甲格要带悬停浮层');
+  const tipText = chip!.textContent ?? '';
+  assert.ok(tipText.includes('老兵不死'), '浮层里要写出修正明细「老兵不死」');
+  assert.ok(tipText.includes(`基础：${base} /`) || tipText.includes(`基础：${base}`), `浮层里要写基础攻击 ${base}`);
   const eff = effectiveStats(st, vet);
-  assert.ok(html.includes(`<b>${eff.atk}`) || html.includes(`${eff.atk}（基础`), '面板数字要等于 effectiveStats');
-  // 2026-11-11：攻击那一格在"有修正"时会跨两列，明细紧贴在自己那格下面。
-  // 不这么放的话，明细会被挤到半格宽里，一条"老兵不死 +2"折成三行。
-  assert.ok(
-    host.querySelector('.stat-span .stat-mods'),
-    '修正明细要在跨列的那一格里面（.stat-span .stat-mods）',
-  );
+  assert.ok(html.includes(`<b>${eff.atk} / ${eff.armor}</b>`), '格子里只显示当前数值（= effectiveStats）');
+  assert.ok(!html.includes('（攻基础'), '格子里不再印「（攻基础…）」这种括号');
+  assert.ok(!host.querySelector('.stat-mods'), '明细不再铺在格子里，只在浮层里');
 });
 
 check('属性卡：数值排成两列，标签在上、数值在下', () => {

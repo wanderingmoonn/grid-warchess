@@ -10,25 +10,32 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
   {
     id: LIZARD_ADAPT,
     name: '无限适应',
-    summary: '死亡后血量翻倍原地复活；被打/打不中会逐条永久成长（护甲/攻击/移动/射程/视野/攻击次数/溅射半径/对某兵种伤害抗性），成长无上限。',
+    summary: '死亡后血量翻倍原地复活；被打/一次攻击造成的伤害不超过对方护甲时会逐条永久成长（护甲/攻击/移动/射程/视野/攻击次数/溅射半径/对某兵种伤害抗性），成长无上限。',
     group: 'defense',
     hooks: {
       /*
-       * 第 3 条：单次攻击 0 伤害 → 攻击翻倍（立刻生效）。
-       * 第 7 条：单次没杀死单位 → **下回合**攻击次数 +1（作者 2026-12-17 再确认）。
-       *   ⚠️ 以前这里写的是 `a.attacksPlus += 1`，当场就加——同一回合连砍时
-       *   次数一边砍一边翻，越砍越多（作者："成长速度太快，一直加到能杀死"）。
-       *   现在改成记进待生效账（`onOwnAttackNoKill`），下一回合开始才转入
-       *   `attacksPlus`（见 `flushNextTurnAttacks`，由 `onTurnStart` 调）。
-       *   `target` 是**被结算时的引用**，`hurtUnit` 之后 `hp` 已经扣过了；
-       *   没打中（目标不存在）不算「没杀死」。
+       * 第 3 条（作者 2026-12-18 改口径）：「**单次攻击造成的敌人血量损失 ≤ 敌人的护甲**
+       *   → 攻击力翻倍」。
+       *   · 以前的写法是 `damage <= 0`（0 伤害）才翻倍——太窄：护甲 10 打掉 8 血不翻倍。
+       *   · 现在拿「这一刀真打出的伤害 `c.damage`」对比「目标当前护甲」：
+       *     `c.damage <= armorOf(target)` → `atkMul *= 2`（立刻生效，后面的刀按新攻击算，
+       *     同一回合能连续翻——这是设计：打不动就越来越能打动）。
+       *   · 护甲取 `api.effectiveStats(state, target).armor`（和战斗结算同源，含地形/光环/
+       *     扩展改甲）；拿不到（城市、异常）就当 0，退化成老口径「不破防才翻倍」。
+       *   · `damage` 是 `hurtUnit` 之后的**净伤害**（已扣护甲），所以"打掉的血"就是它。
+       * 第 7 条：单次没杀死单位 → **下回合**攻击次数 +1（记账，下一回合开始转正，
+       *   见 `onOwnAttackNoKill` / `flushNextTurnAttacks`）。
        */
       onStrike: [
         {
           stage: STRIKE_STAGE.afterDamage,
           apply: (c) => {
             if (!c.self || c.self.type !== LIZARD) return;
-            if (c.damage <= 0) {
+            let armor = 0;
+            try {
+              armor = c.api.effectiveStats(c.state, c.target).armor ?? 0;
+            } catch { armor = 0; }
+            if (c.damage <= armor) {
               const a = adaptOf(c.self);
               a.atkMul *= 2;
               c.self.custom = { ...(c.self.custom ?? {}), [ADAPT_KEY]: a };
