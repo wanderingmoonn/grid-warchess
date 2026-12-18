@@ -2971,8 +2971,24 @@ export interface GameState {
   drops?: LootDrop[];
   /** 这一局谁捡到了什么（结算时按拾取者填装备格，捡到的人死了就白捡） */
   picked?: { unitId: string; fromType: string }[];
-  /** 行动序号：每结束一次回合 +1 */
+  /** 行动序号：每结束一次回合 +1（版本号：回放/乐观锁/战报流水用；判定别读它，读 round 或 seatTurn） */
   turn: number;
+  /**
+   * 回合（轮）数：**走完一圈**才 +1（从第一个席位轮到最后一个席位，回到起点时加）。
+   *
+   * 和 `turn` 的区别：`turn` 数的是"行动次数"（每次结束回合 +1），两人局里
+   * "第 3 回合"其实是 A 的第二手——敌方回合也被数进去了。`round` 才是玩家
+   * 口头说的"第几回合"。
+   *
+   * 老存档没有这个字段：读档时由 `save-migrate.ts` 按 `floor(turn / 席位数量)` 补。
+   */
+  round?: number;
+  /**
+   * 每个席位自己的"第几个回合"（自己每轮到自己 +1）。按"自己的回合"计数的
+   * 东西（血战门槛之外的期限、冷却、收容物的「N 个自己方回合后」）读它。
+   * 老存档没有：由 `save-migrate.ts` 按轮次补。
+   */
+  seatTurn?: Partial<Record<PlayerId, number>>;
   current: PlayerId;
   /**
    * 地球的宽度。**新代码不要直接读**（2026-12-02 起标为废弃）。

@@ -9792,6 +9792,27 @@ function doEndTurn(s: GameState): ActionResult {
   s.current = nextPlayer;
   s.turn += 1;
   /*
+   * 回合计数（2026-12-18 · 席位与回合流转重构 第 0 步）。
+   *
+   * `turn` 数的是**行动次数**（每结束一次回合 +1）——两人局里 A 结束 +1、
+   * B 结束再 +1，所以"第 3 回合"其实是 A 的第二手，敌方回合也被数进去了。
+   *
+   * 现在补两个真正的计数：
+   *   · `seatTurn[nextPlayer]`：每个人自己的第几手（轮到自己 +1）；
+   *   · `round`：走完一圈（从第一席轮到最后一席、又回到起点）才 +1。
+   *
+   * 判定（血战门槛、等 N 回合、冷却）以后读这两个；`turn` 只留做版本号/流水。
+   * 幂等：一开始发的那一席也算它自己的第 1 个回合，所以开局默认是 1。
+   */
+  s.seatTurn = { ...(s.seatTurn ?? {}) };
+  s.seatTurn[nextPlayer] = (s.seatTurn[nextPlayer] ?? 0) + 1;
+  /* 走完一圈：这一手结束的位置 ≥ 上一手结束的位置（按轮转顺序环比）。 */
+  const order = seatsOf(s);
+  const prevIdx = order.indexOf(prevPlayer);
+  const nextIdx = order.indexOf(nextPlayer);
+  const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx;
+  s.round = (s.round ?? 0) + (wrapped ? 1 : 0);
+  /*
    * 困难词条「产能过热」：**只在自己的回合开始时**降一次温（2026-12-15 晚改）。
    *
    * 以前按行动序号差在 `challengeCostMultiplier` 里现算，对手结束回合也会让

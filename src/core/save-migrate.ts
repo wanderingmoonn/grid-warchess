@@ -58,7 +58,7 @@ import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { normalizeExpansionIds } from './expansions.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
-import type { AiFocus, GameState, PlayerId } from './types.ts';
+import { seatsOf, type AiFocus, type GameState, type PlayerId } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
 import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
@@ -68,7 +68,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 14;
+export const CURRENT_VERSION = 15;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -224,7 +224,56 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 14,
+    what: '回合计数：补 round（第几轮）与 seatTurn（每个席位自己的第几手）',
+    run: (s) => {
+      fillTurnCounts(s);
+      return s;
+    },
+  },
 ];
+
+/**
+ * 补「回合」的两个新计数（2026-12-18 · 席位与回合流转重构 第 0 步）。
+ *
+ * v14 之前的存档只有 `turn`（行动序号，每结束一次回合 +1），没有 `round`
+ * （走完一圈才 +1）和 `seatTurn`（每个人自己的第几手）。旧档读进来如果这两样
+ * 是 undefined，判定里 `s.round >= 50` 这种比较永远不成立，血战/期限全失效。
+ *
+ * 从 `turn` 反推：
+ *   · 一轮的席位数量 = `playerCount`（缺省 2）；
+ *   · `round = ceil(turn / 席位数量)`——`turn=1` 是第 1 轮，`turn=2`（第二席）
+ *     仍是第 1 轮，`turn=3` 回到第一席是第 2 轮；
+ *   · `seatTurn[p]`：每个席位已经轮到的次数 = `floor((turn - 1) / n) + 1`
+ *     （第一席先动，所以第一席多一次）。
+ *
+ * 只在字段缺省时补，不覆盖已有值（幂等）。
+ */
+function fillTurnCounts(s: GameState): void {
+  const n = Math.max(1, seatsCountOf(s));
+  const turn = typeof s.turn === 'number' && Number.isFinite(s.turn) ? s.turn : 1;
+  if (typeof s.round !== 'number' || !Number.isFinite(s.round)) {
+    s.round = Math.max(1, Math.ceil(turn / n));
+  }
+  if (!s.seatTurn || typeof s.seatTurn !== 'object') {
+    const turnsIn = Math.floor((turn - 1) / n);
+    const map: Partial<Record<PlayerId, number>> = {};
+    const list = seatsOf(s);
+    for (let i = 0; i < list.length; i += 1) {
+      // 当前这一轮里排在第 i 位、且已经轮到过的席位多 +1
+      map[list[i]!] = Math.max(1, turnsIn + (i <= ((turn - 1) % n) ? 1 : 0));
+    }
+    s.seatTurn = map;
+  }
+}
+
+/** 这一局坐几个席位（迁移里反推用）：优先读 config.playerCount，缺省 2。 */
+function seatsCountOf(s: GameState): number {
+  const n = s.config?.playerCount;
+  if (typeof n === 'number' && Number.isFinite(n)) return Math.max(1, Math.round(n));
+  return 2;
+}
 
 /**
  * 把老存档的两份 AI 记忆（`aiIntent` 攒钱目标 / `aiCommit` 产业链承诺）

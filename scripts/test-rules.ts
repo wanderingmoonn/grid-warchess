@@ -6286,7 +6286,8 @@ function garrisoned(s: GameState): { city: City; guard: Unit } {
 
 test('血战：第 50 回合前一切照旧', () => {
   const s = fresh({ expansionIds: ['bloodbath'] });
-  s.turn = BLOOD_TURN - 1;
+  // 2026-12-18：血战门槛改读 `round`（轮），不再读 `turn`（行动次数）
+  s.round = BLOOD_TURN - 1;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
   /*
@@ -6305,7 +6306,7 @@ test('血战：第 50 回合前一切照旧', () => {
 
 test('血战：第 50 回合起，回血、涨价、机动、视野削减全部撤销', () => {
   const s = fresh({ expansionIds: ['bloodbath'] });
-  s.turn = BLOOD_TURN;
+  s.round = BLOOD_TURN;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
 
@@ -6329,9 +6330,9 @@ test('血战：第 50 回合起，回血、涨价、机动、视野削减全部�
 test('血战真的会改变 AI 的升级决策', () => {
   // 同一笔钱：血战之前不够升级，血战之后够了
   const before = fresh({ expansionIds: ['bloodbath'] });
-  before.turn = BLOOD_TURN - 1;
+  before.round = BLOOD_TURN - 1;
   const after = fresh({ expansionIds: ['bloodbath'] });
-  after.turn = BLOOD_TURN;
+  after.round = BLOOD_TURN;
 
   const gold = LEGACY_UPGRADE_COST[1]; // 刚好够旧价，不够现价
   for (const s of [before, after]) {
@@ -23822,10 +23823,9 @@ test('四人局走完一圈：A→B→C→D→A，行动序号跟着涨四次', 
   }
   assert.deepEqual(seen, ['A', 'B', 'C', 'D']);
   assert.equal(s.current, 'A', '一圈走完回到第一家');
-  // `turn` 数的是**行动次数**，不是"每家各走过几次"：两人局里两者差一倍，
-  // 四人局里差四倍。血战阈值（BLOOD_TURN = 50）读的也是它，
-  // 所以四人局到血战大约是 12 轮、两人局是 25 轮——这条口径记在这里，
-  // 别哪天有人误以为"四人局的第 50 回合"还是二十多轮。
+  // `turn` 数的是**行动次数**（每结束一次回合 +1），不是"每家各走过几次"。
+  // 2026-12-18 起血战门槛改读 `round`（轮，走完一圈 +1）——任何人数都是同一把尺，
+  // `turn` 只留给回放/乐观锁/流水，别再拿它当"第几回合"。
   assert.equal(s.turn, 5, '四次行动之后序号是 5');
 });
 
@@ -23864,6 +23864,64 @@ test('四人局只剩一家：那一家才算赢', () => {
   const done = applyAction(mid.state, { type: 'END_TURN' });
   assert.ok(done.ok, done.ok ? '' : done.reason);
   assert.equal(done.state.winner, 'A', '只剩一家就该结束，赢的是最后活着的那家');
+});
+
+test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 0 步）。
+   *
+   * `turn` 数的是"行动次数"（每结束一次回合 +1）；`round` 是玩家口中的
+   * "第几回合"（走完一圈才 +1）；`seatTurn[p]` 是这一席自己的第几手。
+   * 这条钉的是"关系"，不是具体数值——两人局、三人局都要成立。
+   */
+  for (const n of [2, 3] as const) {
+    let s = freshMulti(n);
+    const seats = seatsOf(s);
+    assert.equal(seats.length, n, '坐席数量对得上');
+    const r0 = s.round ?? 0;
+    const st0 = { ...(s.seatTurn ?? {}) };
+    const turn0 = s.turn;
+    // 走完一圈（n 次结束回合）：round +1、每个席位多 1 手，turn 多 n
+    for (let i = 0; i < n; i += 1) {
+      const r = applyAction(s, { type: 'END_TURN' });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      s = r.state;
+    }
+    assert.equal(s.turn, turn0 + n, 'turn 是行动次数：n 次行动涨 n');
+    assert.equal((s.round ?? 0) - r0, 1, `${n} 人局走完一圈 round 只 +1`);
+    for (const p of seats) {
+      assert.equal((s.seatTurn?.[p] ?? 0) - (st0[p] ?? 0), 1, `${p} 在这一圈里只轮到自己一次`);
+    }
+    // 没走完一圈（只结束一次）：round 不动
+    const r2 = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    assert.equal(r2.state.round, s.round, '还剩 n-1 个席位没走完，round 不能涨');
+  }
+});
+
+test('回合计数：血战门槛按 round（轮），不是按 turn（行动次数）', () => {
+  /*
+   * 用户 2026-12-18："turns 经常把敌方回合也算进来"。
+   * 两人局里 A 结束会让 turn 涨 2 次才到同一家的下一手——所以以前"第 50 回合"
+   * 其实只到 A 的第 25 手。改成读 round（轮）之后，两人局/三人局都是同一把尺。
+   *
+   * 断言取"关系"（前一轮没开、过门槛开了），不钉具体回血数字。
+   */
+  for (const n of [2, 3] as const) {
+    const s = freshMulti(n, { expansionIds: ['bloodbath'] });
+    const city = citiesOf(s, 'A')[0]!;
+    const u = unitsOf(s, 'A').find((x) => x.type === 'militia') ?? unitsOf(s, 'A')[0]!;
+    // 城里有驻军才回血（`cityRegenOf` 的前置条件）
+    if (cityGarrison(s, city).length === 0) place(s, 'A', 'militia', city.x, city.y);
+    // 刚好到血战门槛前一轮：仍然照旧
+    s.round = BLOOD_TURN - 1;
+    assert.ok(cityRegenOf(s, city) > 0, `${n} 人局：第 ${BLOOD_TURN - 1} 轮城市照常回血`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move, `${n} 人局：第 ${BLOOD_TURN - 1} 轮机动照旧`);
+    // 跨过门槛：血战生效
+    s.round = BLOOD_TURN;
+    assert.equal(cityRegenOf(s, city), 0, `${n} 人局：第 ${BLOOD_TURN} 轮起城市不再回血`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move + 1, `${n} 人局：第 ${BLOOD_TURN} 轮起移动 +1`);
+  }
 });
 
 test('三人局认输之后：接手的这一家要能行动，不能继承上一轮的"已行动"标记', () => {
@@ -24427,31 +24485,35 @@ test('多人图：同一个种子永远同一张图（复盘、联机、公平�
 });
 
 
-test('血战按人数顺延：四人局第 60 次行动还没开打，两人局早就开了', () => {
-  // `turn` 数的是行动次数，两人局 50 次 ≈ 每家 25 轮；四人局一圈 4 次行动，
-  // 直接沿用 50 会提前到第 12 轮。所以刻度按人数等比放大。
-  assert.equal(bloodTurnOf(freshMulti(2)), BLOOD_TURN, '两人局一个数都不能变');
+test('血战：血战门槛只看 round（轮），不同人数用同一把尺', () => {
+  /*
+   * 2026-12-18 改：以前 `turn` 数的是行动次数（两人局 50 次 ≈ 每家 25 轮），
+   * 所以要拿「人数 / 2」把 50 放大成 75 / 100 去凑。
+   * 现在血战读 `round`（走完一圈 +1）——两人局、三人局、四人局一样都是
+   * 「第 50 轮起血战」，不再需要按人数顺延。
+   *
+   * 旧口径的数（2/3/4 人局 = 50/75/100）仍然由 `bloodTurnOf` 保留着（有老调用方/老测试在看它），
+   * 但血战判定不再读它了——这条钉的就是「判定认 round，不认 turn」这个关系。
+   */
+  assert.equal(bloodTurnOf(freshMulti(2)), BLOOD_TURN, 'old 口径：两人局一个数都不能变');
   assert.equal(bloodTurnOf(freshMulti(3)), 75);
   assert.equal(bloodTurnOf(freshMulti(4)), 100);
 
-  const four = freshMulti(4, { expansionIds: ['bloodbath'] });
-  four.turn = 60;
-  const city4 = citiesOf(four, 'A')[0]!;
-  assert.equal(
-    upgradeCostOf(four, city4),
-    ERAS[1].upgradeCost,
-    '四人局第 60 次行动还在开局，升级照现价（没提前打折）',
-  );
-  assert.equal(
-    movePower(four, unitsOf(four, 'A')[0]!),
-    utype(four, unitsOf(four, 'A')[0]!.type).move,
-    '机动也还没提速',
-  );
-
-  const two = fresh({ expansionIds: ['bloodbath'] });
-  two.turn = 60;
-  const city2 = citiesOf(two, 'A')[0]!;
-  assert.equal(upgradeCostOf(two, city2), LEGACY_UPGRADE_COST[1], '两人局第 60 次行动已经在血战里了');
+  for (const n of [2, 3, 4] as const) {
+    const s = freshMulti(n, { expansionIds: ['bloodbath'] });
+    const city = citiesOf(s, 'A')[0]!;
+    const u = unitsOf(s, 'A').find((x) => x.type === 'militia') ?? unitsOf(s, 'A')[0]!;
+    // 只把 `turn` 抬到很大的数、`round` 还在门槛前 → 血战不该开（说明没读 turn）
+    s.turn = 999;
+    s.round = BLOOD_TURN - 1;
+    assert.equal(upgradeCostOf(s, city), ERAS[1].upgradeCost, `${n} 人局：turn 再大也不提前血战`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move, `${n} 人局：turn 再大，机动也不提前`);
+    // 只把 `round` 抬到门槛、`turn` 仍是 1 → 血战该开（说明认 round）
+    s.turn = 1;
+    s.round = BLOOD_TURN;
+    assert.equal(upgradeCostOf(s, city), LEGACY_UPGRADE_COST[1], `${n} 人局：到第 50 轮就开血战`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move + 1, `${n} 人局：到第 50 轮机动 +1`);
+  }
 });
 
 test('多人局的顺序、名单、金币都不认识"对方"这个概念', () => {
@@ -27789,6 +27851,28 @@ test('旧存档修改器：版本链能一级级升上来，断了会明说', ()
   } finally {
     (MIGRATIONS as unknown as Array<unknown>).push(...saved);
   }
+});
+
+test('旧存档修改器：老档没有 round/seatTurn 时按 turn 反推补上', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 0 步）：v14 及更早的存档只有 `turn`
+   * （行动次数），没有 `round`（轮）和 `seatTurn`（每个人的第几手）。
+   * 迁移器按「一轮 = playerCount 个席位」反推：turn=5 的两人局在第 3 轮。
+   */
+  const base = createMatch(DEFAULT_CONFIG, 777, {});
+  // 造一份"老档"：去掉两个新字段
+  const old = { ...base, version: 14, turn: 5, round: undefined, seatTurn: undefined } as typeof base;
+  const up = migrateToLatest(old as typeof base);
+  assert.ok(up, 'v14 应当能升上来');
+  assert.equal(up!.state.version, CURRENT_VERSION, '升完是当前版');
+  // 两人局：turn=5 → 第 3 轮（ceil(5/2)）；A 走了 3 次、B 走了 2 次
+  assert.equal(up!.state.round, 3, 'round 按 turn / 席位数量 向上取整');
+  assert.equal(up!.state.seatTurn?.A, 3, 'A 多走一手');
+  assert.equal(up!.state.seatTurn?.B, 2, 'B 少走一手');
+  // 幂等：已经是当前版的不会再补一遍
+  const again = migrateToLatest({ ...up!.state, version: CURRENT_VERSION } as typeof base);
+  assert.ok(again);
+  assert.equal(again!.state.round, 3, '已有 round 不被覆盖');
 });
 
 test('旧存档修改器：已保证有值的字段，核心代码里不许再读', () => {

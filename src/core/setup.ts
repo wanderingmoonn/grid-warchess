@@ -914,6 +914,9 @@ export function createMatch(
     },
     unitTypes,
     turn: 1,
+    round: 1,
+    // 开局第一手是 firstSeat 自己的第 1 个回合（其余席位等轮到它们时从 1 开始）
+    seatTurn: { [firstSeat]: 1 },
     current: firstSeat,
     w,
     h,
