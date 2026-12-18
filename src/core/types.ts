@@ -22,16 +22,72 @@ export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
 export type SeatCount = 2 | 3 | 4 | 5 | 6;
 /**
- * 这一局用到的席位，按行动顺序。
+ * 一个**席位**：这一局里"一家"的全部资料。
  *
- * 放在 types.ts 而不是 rules.ts：它只读 `config.playerCount` 和一个常量表，
- * 而扩展层（expansions.ts / city-works.ts）也要用它按席位遍历——那些文件
- * 在 rules 的上游，从 rules 拿会造成循环依赖。
+ * 2026-12-18（席位与回合流转重构 第 1 步）起，席位是**数据**而不是固定编号：
+ *   · `id`        这一席的编号（一局内唯一）
+ *   · `controller` 谁在操作它：`'human'`（某个玩家）或 `'ai'`（某个版本的电脑）。
+ *                 AI 版本本身由 `config.aiLevel` 决定（basic / tactic / advanced）
+ *   · `priority`  一个回合里的行动优先级：**数字大的先动**；相同再比 `id`
+ *   · `team`      属于哪个队伍：同队不能互相攻击（缺省 = 各自一队）
+ *   · `color`     阵营颜色：可以指定，不写就是灰
+ *   · `first`     这一席是不是先手（老字段，见 `NextSeat` 的兼容）
+ *
+ * 现在（第 1 步）它只是把「已经写死的 6 个位置」原样表达出来，行为一个字不变；
+ * 第 2 步才会让 `nextSeat` 真按 `priority` 走、让 `addSeat` 中途加人。
  */
-export function seatsOf(s: { config: { playerCount?: number } }): PlayerId[] {
+export interface Seat {
+  id: PlayerId;
+  controller: 'human' | 'ai';
+  priority: number;
+  team: string;
+  color?: string;
+  /** 开局先手（缺省 false）。同一回合里它排在第一个行动 */
+  first?: boolean;
+}
+
+export interface SeatInit {
+  id?: PlayerId;
+  controller?: 'human' | 'ai';
+  priority?: number;
+  team?: string;
+  color?: string;
+  first?: boolean;
+}
+
+/**
+ * 把"开几个座"（老的 `playerCount` 口径）展开成一张默认席位表。
+ *
+ * 两人局 / 三人局 / 四人局的老行为一个字不变：`A` 先手、按 `A→B→C→D` 的顺序环转。
+ * 这里用**显式 priority** 表达那个老顺序：第一个位置 priority 最高 —— 这样等
+ * 第 2 步 `nextSeat` 改成按 priority 排序时，老对局仍然走同一条路。
+ */
+export function defaultSeats(s: { config: { playerCount?: number } }): Seat[] {
   const n = s.config.playerCount ?? 2;
   const count = Math.max(2, Math.min(PLAYER_ORDER.length, Math.round(n)));
-  return PLAYER_ORDER.slice(0, count);
+  return PLAYER_ORDER.slice(0, count).map((id, i) => ({
+    id,
+    controller: 'human' as const,
+    priority: count - i,
+    team: id,
+    first: i === 0,
+  }));
+}
+
+/**
+ * 这一局用到的席位（**行动顺序**：优先级高的在前；相同再比 id）。
+ *
+ * 2026-12-18 起：优先用 `s.seats`（席位表）；没有就用「按 config.playerCount 推出的默认席位」。
+ * 后者保证所有老调用点（传 `{ config: { playerCount } }` 的草稿/迁移代码）照旧能跑。
+ *
+ * 放在 types.ts 而不是 rules.ts：扩展层（expansions.ts / city-works.ts）也要按席位遍历——
+ * 那些文件在 rules 的上游，从 rules 拿会造成循环依赖。
+ */
+export function seatsOf(s: { config: { playerCount?: number }; seats?: Seat[] }): PlayerId[] {
+  const list = s.seats && s.seats.length > 0 ? s.seats : defaultSeats(s);
+  return [...list]
+    .sort((a, b) => (b.priority - a.priority) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((x) => x.id);
 }
 
 
@@ -1547,8 +1603,20 @@ export interface MatchConfig {
    * 取值就是"用 PLAYER_ORDER 的前几个席位"，各自为战、每家恰好一座城。
    * 缺省 2 而不是必填：老存档、老房间、分享链接读回来一个字都不用改，
    * 而它们全部都是两人局。
+   *
+   * 2026-12-18 起它降成**兼容输入**：`seats` 才是权威；读的一方一律走 `seatsOf(s)`。
    */
   playerCount?: SeatCount;
+  /**
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）。
+   *
+   * 一局里"谁在场、按什么顺序动、归哪个队、什么颜色"的唯一真相。
+   * 不写（老存档、老房间、老分享链接）= 由 `playerCount` 推出一张默认表。
+   * 新开的对局一律写它（`createMatch` 里按 `playerCount` 生成默认表）。
+   *
+   * 字段意思看 `Seat` 的注释。
+   */
+  seats?: Seat[];
   /**
    * 双城市开局：每家开局两座城（**只对三人四人局生效**）。
    *
@@ -2989,6 +3057,12 @@ export interface GameState {
    * 老存档没有：由 `save-migrate.ts` 按轮次补。
    */
   seatTurn?: Partial<Record<PlayerId, number>>;
+  /**
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）：这一局"谁在场、按什么顺序动"的真相。
+   * 不写（老存档/老房间/老分享链接）= 由 `config.playerCount` 推一份默认表。
+   * 新开局一律写它（见 `createMatch`）；读的一方统一走 `seatsOf(s)`。
+   */
+  seats?: Seat[];
   current: PlayerId;
   /**
    * 地球的宽度。**新代码不要直接读**（2026-12-02 起标为废弃）。

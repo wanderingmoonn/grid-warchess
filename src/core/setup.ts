@@ -44,7 +44,7 @@ import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -747,6 +747,27 @@ export function createMatch(
   const godAbilities: GodAbilities | undefined =
     config.godMode === true ? { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) } : undefined;
 
+  /*
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）。
+   *
+   * 把「这一局坐哪几家、谁先动、谁是电脑、归哪队」变成一张真正的数据表，
+   * 而不是只存在 `config.playerCount` 一个数字里。行为与老对局完全一致：
+   *   · 人数 = `seatList`（A、B、C、D…）
+   *   · 先手 = `firstSeat`（priority 最高）
+   *   · controller = `aiSeatList` 里有的就是 'ai'
+   *   · team = 自己一席（各自为战，不做组队）
+   *
+   * priority 用「人数 - 第几个」表达老顺序：第一个 action 位的 priority 最高。
+   * 第 2 步 `nextSeat` 改成按 priority 排序时，老对局走同一条路。
+   */
+  const seatTable: Seat[] = seatList.map((id, i) => ({
+    id,
+    controller: aiSeatList.includes(id) ? 'ai' : 'human',
+    priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
+    team: id,
+    first: id === firstSeat,
+  }));
+
   const state: GameState = {
     version: CURRENT_VERSION,
     // 记下"是哪一版程序开的局"，读档出问题时用来区分是迁移器 bug 还是老程序写的
@@ -913,6 +934,7 @@ export function createMatch(
         : {}),
     },
     unitTypes,
+    seats: seatTable,
     turn: 1,
     round: 1,
     // 开局第一手是 firstSeat 自己的第 1 个回合（其余席位等轮到它们时从 1 开始）

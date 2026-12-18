@@ -23866,6 +23866,47 @@ test('四人局只剩一家：那一家才算赢', () => {
   assert.equal(done.state.winner, 'A', '只剩一家就该结束，赢的是最后活着的那家');
 });
 
+test('席位表：一局有几家，seats 就有几项，顺序就是 seatsOf 的顺序', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 1 步）。
+   * 席位是数据：`s.seats` 记下 id / 控制者 / 优先级 / 队伍，`seatsOf` 从它派生。
+   * 断言只钉"关系"（有几个、谁先、谁在队里），不钉具体 priority 数值。
+   */
+  for (const n of [2, 3, 4] as const) {
+    const s = freshMulti(n);
+    assert.ok(Array.isArray(s.seats) && s.seats!.length === n, `${n} 人局 seats 有 ${n} 项`);
+    assert.deepEqual(seatsOf(s), s.seats!.map((x) => x.id), 'seatsOf 就是席位表的顺序');
+    // 等级：先手的 priority 最高；每个席位一个 id、一个队伍
+    const first = s.seats!.find((x) => x.first && x.id === s.current);
+    assert.ok(first, `${n} 人局先手在席位表里`);
+    assert.ok(first!.priority >= Math.max(...s.seats!.map((x) => x.priority)), '先手的优先级最高');
+    assert.equal(new Set(s.seats!.map((x) => x.id)).size, n, 'id 不重复');
+    assert.equal(new Set(s.seats!.map((x) => x.team)).size, n, '默认各自一队（不做组队）');
+    for (const x of s.seats!) assert.ok(x.controller === 'human' || x.controller === 'ai', '控制者只能是真人或电脑');
+  }
+  // 电脑席：aiSeats 里有的标 'ai'
+  const s = fresh({ playerCount: 2, aiSeats: ['B'] });
+  assert.equal(s.seats!.find((x) => x.id === 'B')!.controller, 'ai', 'aiSeats 里有 B → controller 是 ai');
+  assert.equal(s.seats!.find((x) => x.id === 'A')!.controller, 'human', '没在 aiSeats 里的是真人');
+});
+
+test('席位表：老存档没有 seats，seatsOf 仍按 playerCount 给出默认席位', () => {
+  /*
+   * 老存档 / 老房间 / 老分享链接都没有 `seats` 字段——不能因为少了它就读不出席位。
+   * 没有 seats 时 seatsOf 回落到「按 playerCount 推默认表」，行为与改前一致。
+   */
+  assert.deepEqual(seatsOf({ config: { playerCount: 2 } }), ['A', 'B'], '两人局默认');
+  assert.deepEqual(seatsOf({ config: { playerCount: 4 } }), ['A', 'B', 'C', 'D'], '四人局默认');
+  // 显式 seats 优先：给一张自定义顺序的表（C 先、A 后），seatsOf 必须按它来
+  const s = freshMulti(3);
+  s.seats = [
+    { id: 'C', controller: 'human', priority: 9, team: 'C' },
+    { id: 'A', controller: 'human', priority: 5, team: 'A' },
+    { id: 'B', controller: 'human', priority: 1, team: 'B' },
+  ];
+  assert.deepEqual(seatsOf(s), ['C', 'A', 'B'], 'seats 是权威：seatsOf 按 priority 降序排');
+});
+
 test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
   /*
    * 2026-12-18（席位与回合流转重构 第 0 步）。
