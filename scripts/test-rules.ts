@@ -404,6 +404,9 @@ import {
   // 三/四人局：席位轮转与出局判定
   others,
   nextSeat,
+  addSeat,
+  removeSeat,
+  isFreshSeat,
   aliveSeats,
   isEliminated,
   hasQuit,
@@ -23928,6 +23931,61 @@ test('席位 controller：能区分「哪个玩家」和「哪个版本的 AI」
   assert.deepEqual(aiControllerOf(s, 'B'), { engine: 'v3', level: 'advanced' }, 'B 是高级 v3');
   assert.deepEqual(aiControllerOf(s, 'C'), { engine: 'v1', level: 'basic' }, 'C 是初级 v1');
   assert.equal(aiControllerOf(s, 'A'), null, '真人席没有 AI 版本');
+});
+
+test('优先级轮转：priority 大的先动，相同比 id（不认阵营）', () => {
+  /*
+   * 2026-12-18（第 2 2步）：`nextSeat` 改成按席位表的 priority（数字大的先动、
+   * 相同再比 id），不再认 PLAYER_ORDER 的固定顺序——这就是「席位是数据」的兑现。
+   */
+  const s = freshMulti(3);
+  // C 的优先级最高（9）、A 次之（5）、B 最低（1）
+  s.seats = [
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 9, team: 'C' },
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'B' },
+  ];
+  assert.equal(nextSeat(s, 'C'), 'A', 'C（最高优先级）动完轮到 A（次高）');
+  assert.equal(nextSeat(s, 'A'), 'B', 'A 动完轮到 B');
+  assert.equal(nextSeat(s, 'B'), 'C', 'B 动完绕回 C（环转）');
+  // 相同 priority 比 id：A 与 B 都 5，A < B → A 先
+  s.seats = [
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'B' },
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'C' },
+  ];
+  assert.equal(nextSeat(s, 'A'), 'B', '同 priority 比 id：A < B，A 完了到 B');
+  assert.equal(nextSeat(s, 'B'), 'C', '同 priority 比 id：B > A，B 完了到 C');
+});
+
+test('中途加席：addSeat 加一个新阵营，参与轮转、无城无兵不算出局', () => {
+  /*
+   * 计划原文：新席位默认无城无兵、参与轮转；中途加入的席位按优先级自然轮到。
+   * 两人局中途加 C（priority 设得比 A/B 低）——它应该能轮到自己、且不算出局。
+   */
+  const s = fresh({ playerCount: 2 });
+  const before = seatsOf(s).length;
+  const { seat } = addSeat(s, { id: 'C', priority: -1, team: 'C' });
+  assert.equal(seat, 'C', '按给的 id 加进来');
+  assert.equal(seatsOf(s).length, before + 1, '席位表多了一项');
+  assert.ok(seatsOf(s).includes('C'), 'C 现在在席位表里');
+  assert.equal(isEliminated(s, 'C'), false, '刚加入的空席不算出局');
+  // 按优先级轮转：C 的 priority 最低 → 排在最后
+  assert.deepEqual(seatsOf(s).slice(-1), ['C'], 'C 排在轮转的最后');
+  assert.equal(nextSeat(s, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
+  assert.equal(nextSeat(s, 'C'), 'A', 'C 结束绕回最高优先级的 A');
+  // 两个原席位打完之后（只剩新加的空席）不会立刻分胜负
+  const alive = aliveSeats(s);
+  assert.ok(alive.includes('C'), 'aliveSeats 把刚加入的空席算活着');
+  void removeSeat;
+});
+
+test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {
+  const s = freshMulti(3);
+  assert.ok(seatsOf(s).includes('C'));
+  removeSeat(s, 'C');
+  assert.equal(seatsOf(s).includes('C'), false, 'C 不再在席位表里');
+  assert.equal(seatsOf(s).length, 2, '席位表少了一项');
 });
 
 test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {

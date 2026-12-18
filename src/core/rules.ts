@@ -176,6 +176,8 @@ import type {
   NearSpec,
   OrderDirective,
   SkillDef,
+  SeatController,
+  SeatInit,
   PlayerId,
   ResourceId,
   Terrain,
@@ -185,7 +187,7 @@ import type {
   UnitTypeDef,
   ProduceSource,
 } from './types.ts';
-import { godFogOff, godFreeMount, seatsOf } from './types.ts';
+import { defaultSeats, godFogOff, godFreeMount, normalizeController, PLAYER_ORDER, seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
@@ -1008,7 +1010,9 @@ export function isHiddenSeat(s: GameState, p: PlayerId): boolean {
  * 普通对局没有这个字段，这个函数恒为 false。
  */
 export function isCitylessSeat(s: GameState, p: PlayerId): boolean {
-  return s.config.level?.seats?.cityless?.includes(p) === true;
+  if (s.config.level?.seats?.cityless?.includes(p) === true) return true;
+  // 中途加的席位（`addSeat`）默认无城：同样按「兵打光才输」判
+  return s.seats?.some((x) => x.id === p && x.cityless === true) === true;
 }
 
 /**
@@ -1045,6 +1049,14 @@ function hasPendingSpawn(s: GameState, p: PlayerId): boolean {
 export function isEliminated(s: GameState, p: PlayerId): boolean {
   // 未登场：没城是正常的，判成出局会让整局在第一回合就结束
   if (isHiddenSeat(s, p)) return false;
+  /*
+   * 刚加入、还没铺开的空席（2026-12-18 第 2 步 `addSeat`）：
+   * 它还没有城、也没有兵，但这是"刚出场、还在等自己轮到回合去铺开"的正常状态——
+   * 不能按「无城＝出局」判死。只要它还在 `freshSeats` 里就活着；
+   * 一旦有了城或兵，调用方会把它从 `freshSeats` 划掉（`addSeat` 建城时已做；造兵/被放下时见 `settleFreshSeats`），
+   * 之后按正常规则判：有城就活、没城没兵就死。
+   */
+  if (isFreshSeat(s, p)) return false;
   if (hasQuit(s, p)) return true;
   if (s.config.godMode === true) return false;
   /*
@@ -1077,6 +1089,7 @@ export function isEliminated(s: GameState, p: PlayerId): boolean {
     return true;
   }
 
+
   /*
    * 有城席位：至少还保有一座运营中的城市，或有机会重建废墟。
    *
@@ -1108,7 +1121,13 @@ export function hasQuit(s: GameState, p: PlayerId): boolean {
 }
 
 /**
- * 下一个该行动的席位：按 PLAYER_ORDER 环转，跳过已经出局的。
+ * 下一个该行动的席位：按**优先级**环转（`seatsOf` 已按 priority 降序、同值比 id 排好），
+ * 跳过已经出局的与未登场的。
+ *
+ * 2026-12-18（席位与回合流转重构 第 2 步）：以前按 `PLAYER_ORDER` 的固定顺序转，
+ * 现在按席位表的 `priority`（数字大的先动，相同再比 id）——`seatsOf` 就给出这个序。
+ * 老对局（`defaultSeats` 把先手 priority 设最高、其余按原顺序递减）走同一条路，
+ * 行为一个字不变。
  *
  * 三个人打，一个人出局之后，剩下两家的回合要接得上，不能空转到出局者身上。
  * 全部出局（或只剩自己）时返回自己——调用方（doEndTurn）在那之前就判完胜负了。
@@ -1125,6 +1144,88 @@ export function nextSeat(s: GameState, from: PlayerId): PlayerId {
     return cand;
   }
   return from;
+}
+
+/**
+ * 一场战斗**中途**加一个新席位（2026-12-18 · 席位与回合流转重构 第 2 步）。
+ *
+ * 「席位的 id 是写死的 A~F、开局钉死」是老的；现在席位是数据（`s.seats`），
+ * 想加就能加——这是「战斗过程中加入新阵营」「每种收容物单独一个阵营」的地基。
+ *
+ * 加完之后：
+ *   · 新席位进 `s.seats`，**参与轮转**（`seatsOf` 按优先级排序，所以按 `priority` 自然轮到）；
+ *   · 默认**无城无兵**（`city`/`units` 都不给就是空席）——但**不算出局**：
+ *     一个"刚出场还没落脚"的席位会被 `isEliminated` 判死（无城＝出局），
+ *     所以临时记进 `levelState.hidden` 会不轮转——不行。这里用 `seatTurn` 记一笔
+ *     「这一席只是刚加入、还要等它自己铺开」的豁免（见 `isEliminated` 里的 `isFreshSeat`）；
+ *   · `players[id]` / `memory[id]` / `seatTurn[id]` 补齐（老数据只给 6 个席位建过）。
+ *
+ * `init` 可带：`id`（不写就取一个没用过的座位）、`controller`、`priority`
+ * （不写就用「比现有最低的还低」）、`team`（不写就自己一队）、`color`、
+ * 以及可选的 `city`（{x,y}）——给了就地建一座城（并算「已铺开」）。
+ */
+export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; state: GameState } {
+  const used = new Set(seatsOf(s));
+  const id = init.id ?? PLAYER_ORDER.find((p) => !used.has(p));
+  if (!id) throw new Error('没有空余的座位 id 了（A~F 全被占用）');
+  if (used.has(id)) throw new Error(`席位 ${id} 已经在场上了`);
+
+  const prios = s.seats && s.seats.length > 0 ? s.seats.map((x) => x.priority) : seatsOf(s).map(() => 0);
+  const priority = init.priority ?? Math.min(0, ...prios) - 1;
+  const controller: SeatController = init.controller !== undefined
+    ? normalizeController(init.controller)
+    : { kind: 'human', playerId: 'local' };
+
+  const seats = [...(s.seats && s.seats.length > 0 ? s.seats : defaultSeats(s))];
+  // 中途加的席位默认无城 → 标 cityless（兵打光才输），免得「无城」立刻把它判出局
+  seats.push({ id, controller, priority, team: init.team ?? id, color: init.color, cityless: true });
+  s.seats = seats;
+
+  // 老存档只给 6 个座位建过 players/memory；缺的就补一份默认值
+  if (!s.players[id]) s.players[id] = { id, name: `玩家${id}`, gold: 0 };
+  if (!s.memory[id]) s.memory[id] = { known: [] };
+
+  // 新席位带「刚加入」豁免（无城无兵时不算出局），放进 freshSeats 里
+  s.freshSeats = [...(s.freshSeats ?? []), id];
+
+  // 可选：就地给一座城（给了就算「已铺开」，撤掉豁免）
+  if (init.city) {
+    addCityFor(s, id, init.city);
+    s.freshSeats = (s.freshSeats ?? []).filter((x) => x !== id);
+  }
+
+  refreshMemory(s);
+  return { seat: id, state: s };
+}
+
+/**
+ * 这一席是不是「刚加入、还没铺开」的空席。
+ *
+ * 中途加的席位默认无城无兵（见 `addSeat`）——按「无城＝出局」的老判据会立刻被判死，
+ * 一加进来就没了。所以需要一个豁免：它刚加入、还没轮到它铺开（建城/造兵）的那段时间，
+ * 不算出局。一旦它有了城或兵，豁免自然失效（`isEliminated` 里正常判）。
+ */
+export function isFreshSeat(s: GameState, p: PlayerId): boolean {
+  if (!(s.freshSeats ?? []).includes(p)) return false;
+  // 一有城或兵就算"铺开了"：豁免自动失效（不用去每个造兵/建城的地方手动清理）
+  return citiesOf(s, p).length === 0 && unitsOf(s, p).length === 0;
+}
+
+/**
+ * 把一个席位从这一局里**拿掉**（认输 / 被淘汰 / 清场）。
+ *
+ * 注意区分「退出」(`hasQuit` / `s.out`) 和「不在这局里」：
+ *   · 退出 = 还在 `seatsOf` 里、但 `isEliminated` 为真（认输/城全没了）；
+ *   · 拿掉 = 从 `s.seats` 里删掉，彻底不在这一局——「这一局坐几家」变少。
+ * 两者不混用：拿掉会让 `seatsOf` 的长度变，所有按席位遍历的地方都少一家。
+ *
+ * 已有单位/城不清（调用方要先处理）；`s.players[id]`/`memory[id]` 保留，免得别处读空。
+ */
+export function removeSeat(s: GameState, id: PlayerId): void {
+  if (!s.seats || s.seats.length === 0) return;
+  s.seats = s.seats.filter((x) => x.id !== id);
+  s.freshSeats = (s.freshSeats ?? []).filter((x) => x !== id);
+  refreshMemory(s);
 }
 
 /** 从本局的兵种表里取定义（不是全局表，因为对局可能只启用了部分兵种） */
@@ -5011,6 +5112,8 @@ function checkWinner(s: GameState): PlayerId | null {
   const playing = seats.filter((p) => !isHiddenSeat(s, p));
   const alive = playing.filter((p) => {
     if (isEliminated(s, p)) return false;
+    // 刚加入、还没铺开的空席（`addSeat`）：没城没兵照样算活着
+    if (isFreshSeat(s, p)) return true;
     if (unitsOf(s, p).length > 0) return true;
     /*
      * 无城席位没有产线：**买得起也造不出来**。

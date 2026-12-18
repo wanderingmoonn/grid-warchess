@@ -44,6 +44,12 @@ export interface Seat {
   color?: string;
   /** 开局先手（缺省 false）。同一回合里它排在第一个行动 */
   first?: boolean;
+  /**
+   * 「没有城」的席位（2026-12-18 第 2 步 `addSeat`）：中途加的新席位默认无城，
+   * 它的出局条件同关卡 `cityless`——**兵打光才算输**（有城时照常按有城判）。
+   * 老席位没有这个字段（undefined），走原来的判据。
+   */
+  cityless?: boolean;
 }
 
 /**
@@ -84,6 +90,8 @@ export interface SeatInit {
   team?: string;
   color?: string;
   first?: boolean;
+  /** 可选：给新席位就地建一座城（不写 = 只加一个空席，无城无兵） */
+  city?: { x: number; y: number };
 }
 
 /**
@@ -3094,6 +3102,14 @@ export interface GameState {
    * 新开局一律写它（见 `createMatch`）；读的一方统一走 `seatsOf(s)`。
    */
   seats?: Seat[];
+  /**
+   * 「刚加入、还没铺开」的空席位（2026-12-18 · 第 2 步 `addSeat`）。
+   *
+   * 中途加的新席位默认无城无兵——按「无城＝出局」的老判据会立刻被判死，一加进来就没了。
+   * 这里记一个豁免：它刚加入、还没轮到它铺开（建城/造兵）的那段时间不算出局。
+   * 一有城或兵（或建了城）就把它从这里划掉，之后按正常判。
+   */
+  freshSeats?: PlayerId[];
   current: PlayerId;
   /**
    * 地球的宽度。**新代码不要直接读**（2026-12-02 起标为废弃）。
