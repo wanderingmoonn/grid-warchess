@@ -11403,7 +11403,9 @@ check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → �
     passive = act(passive, { type: 'END_TURN' });
     passive = endEnemyTurn(passive);
   }
-  assert.equal(passive.winner, null, '完全不造塔应该赢不了——否则这一课是白上的');
+  // 2026-12-18 第 3.5 步：默认胜负改成「占光城 或 清光单位」——兵被打光就判 B 赢，
+  // 这里要守的是「玩家不赢」而不是「一定没结果」。
+  assert.notEqual(passive.winner, 'A', '完全不造塔应该赢不了——否则这一课是白上的');
 });
 
 check('地形教学：提示指向丘陵，离开后恢复常规存档', () => {
@@ -11946,7 +11948,8 @@ check('战报卡：MVP 来自规则层的人头账，不开「老兵不死」也
    * 现在人头由 rules 的 creditKill 统一记（单位身上一份 + 局级 killTally 一份），
    * 这里验三件事：记上了、按兵种合并、击杀者自己阵亡也不丢。
    */
-  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 4321);
+  // 只测人头账的记账（清空单位后「对手没兵→判赢」会打断），用 holdWinner 跳过胜负
+  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [], holdWinner: true }, 4321);
   s.units = [];
   const put = (owner: 'A' | 'B', type: string, x: number, y: number, hp?: number) => {
     const def = s.unitTypes[type]!;

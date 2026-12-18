@@ -16,7 +16,7 @@
 | 3. 收容物切到独立席位、清理绕法 | 收容物各占一个席位（彼此天然互打、同类同席天然互不打）；去掉 `uncontrolled` / `canHitAllies` 的必要性；把「玩家回合开头跑」与「AI 接管层」两份自动行动逻辑收成一份；AI 补「非作战席位不造兵、不升级」 | 收容物在独立席位下行为与现状一致（对照测试）；`uncontrolled`/`canHitAllies` 只剩兼容读取；`test:rules` 全绿 | 部分完成（已落：`sameTeam` 认席位 team、setup 把关卡 teams 写进 Seat.team、`abilityApi.addSeat` 统一入口、**出场钩子收口** `fireUnitSpawnedForNew`（关卡摆兵/造兵也触发 `onUnitSpawned`，修「关卡放雕像没美术」）、独立席位 3 条规则测试；**暂停**：「生成时找/建自己席位」要开放席位 id，拆到 **3.2 步**；**还差**：去 `canHitAllies`/`uncontrolled`、合并两份自动行动逻辑、AI 不造兵——等 3.2 做完再回来） |
 | 3.2 席位 id 开放（原第 4 步上半，提前） | 把 `PlayerId` 从 `'A'..'F'` 放开到「够用即可」（见第十节，**推荐方案**：先扩到字符串集合、槽位扩容，暂不做任意动态创建）；`Record<PlayerId,…>` 改 `Record<string,…>` / 派生；`PLAYER_ORDER` 不再当唯一真相；座位 id 的来源统一走 `seatsOf(s)` 与席位表 | `tsc` 绿 + `test:rules` 全绿；4 收容物 + 3 玩家（7 席位）能同时坐进一局不炸；老存档/AI/UI 不回归 | 完成（`PlayerId = string`；`PLAYER_ORDER` 降为默认表；`angled-board` 颜色表 / `reports-digest` 求和改 `Record<string,…>`；`main.ts` 托管与上帝模式 / `resources.ts` 资源快照 / `space-age.ts` 在途火箭改为按 `seatsOf(s)` 遍历；新增 7 席同局测试；`test:rules` 1498 全绿、`test:space`/`test:net`/`test:ui`/`test:boot`/build 通过） |
 | 3.3 收容物「生成时找/建自己席位」落回（接 3.2 后） | 把 3 步撤掉的 `onUnitSpawned`「找/建独立席位 + 改 `u.owner`」逻辑加回来；上线前先解决「4 收容物 + 3 玩家 = 7 席」超 6 座上限；每收容物一席 | 关卡放雕像后 `u.owner` 是它自己的席位、有美术；同类同席天然不打、异类天然打（对照测试） | 完成（`abilityApi.adoptContainmentSeat`：生成时找 `@<兵种>` 席位、没有就 `addSeat` 开一个、把 `u.owner` 改过去（幂等，`custom['containment:seat']`）；收容物 `onUnitSpawned` 接上；顺带修 `setup.ts` 的 `startingPool` 没过滤 `summonedOnly`（开收容包建局 A/B 白送一只雕像）；`settlePocketDecay` 改为只在恐怖老人自己席位的回合结算；新增 6 条规则测试；`test:rules` 1504 全绿、`test:ui`/`boot`/`space`/`net`/build 通过） |
-| 3.5 胜负目标翻转（把「无城无兵=出局」从默认改回例外） | **默认胜利目标**改成「占领全部城市 / 清理干净所有敌对阵营的城市和单位」；`isEliminated` 只留「退出/出局」语义（不再是无城自动判负的触发器）；**「无城又无兵 → 移除这个席位」只在「≥3 席的战役模式」里生效**（用 `removeSeat`）；其余模式（上帝、关卡、肉鸽…）一律按各自胜利目标，不再出现「无城直接判负」 | `test:rules` 全绿；两人战役占光对方城 / 清光对方兵才算赢；≥3 席战役无城无兵自动移除席位的回归；上帝/关卡/肉鸽不再被「无城」误判；`cityless`/`freshSeats` 不再参与胜负（详见第九节） | 完成（`isCampaignMode`/`isCampaignMulti` 新增；`isEliminated` 只认认输 + ≥3 席战役无城无兵；`checkWinner` 默认胜负改成「占光敌对城 + 清光敌对单位」（非上帝/非 holdWinner/非考试）；`nextSeat` 跳「无城无兵也没援军」的空壳（godMode 豁免、freshSeats 豁免）；删了无用的 `canRecoverCityWith`；`retireLostSeat` 改看 `isActiveCity`；教程局补 `takeCity(capture)` 目标；改了一批老测试（`isEliminated`/胜负口径）守新规则；新增 3 条 3.5 规则测试；`test:rules` 1507 全绿、`test:ui` 483、`test:boot`、`test:rogue`、`test:space`、`test:net`、build 通过） |
+| 3.5 胜负目标翻转（把「无城无兵=出局」从默认改回例外） | **默认胜利目标**改成「占领全部城市 / 清理干净所有敌对阵营的城市和单位」；`isEliminated` 只留「退出/出局」语义（不再是无城自动判负的触发器）；**「无城又无兵 → 移除这个席位」只在「≥3 席的战役模式」里生效**（用 `removeSeat`）；其余模式（上帝、关卡、肉鸽…）一律按各自胜利目标，不再出现「无城直接判负」 | `test:rules` 全绿；两人战役占光对方城 / 清光对方兵才算赢；≥3 席战役无城无兵自动移除席位的回归；上帝/关卡/肉鸽不再被「无城」误判；`cityless`/`freshSeats` 不再参与胜负（详见第九节） | 完成（**2026-12-18 晚修正**（用户补充口径）：「占领全部城市 **或** 清理干净所有城市/单位 满足其一就赢」——`stillStands` 改为 `有兵 且 有城`（cityless 席位只看兵）；教程局加 `onlyGoals`（破城不算赢、重建占领才算）；一批只测机制、清空单位的测试改用 holdWinner 跳过胜负；`isCampaignMode`/`isCampaignMulti` 新增；`isEliminated` 只认认输 + ≥3 席战役无城无兵；`checkWinner` 默认胜负改成「占光敌对城 + 清光敌对单位」（非上帝/非 holdWinner/非考试）；`nextSeat` 跳「无城无兵也没援军」的空壳（godMode 豁免、freshSeats 豁免）；删了无用的 `canRecoverCityWith`；`retireLostSeat` 改看 `isActiveCity`；教程局补 `takeCity(capture)` 目标；改了一批老测试（`isEliminated`/胜负口径）守新规则；新增 3 条 3.5 规则测试；`test:rules` 1507 全绿、`test:ui` 483、`test:boot`、`test:rogue`、`test:space`、`test:net`、build 通过） |
 | 4. 动态席位 / 任意创建（可后置） | 战斗**中途**加一个新阵营且能带兵入场：`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位；席位 id 完全任意字符串、想加多少加多少 | 中途加入的新阵营能正常行动、能被打、能结算胜负；`test:rules` + `test:ui` 全绿 | 未完成 |
 
 ---
@@ -169,7 +169,10 @@
 
 ### 9.1 想翻成什么样
 
-- **默认胜利目标**：占领全部城市，或清理干净所有敌对阵营的城市和单位。
+- **默认胜利目标**：**占领全部城市**，**或** **清理干净所有敌对阵营的城市和单位**。
+  （2026-12-18 用户补充口径：「占领了所有城市，或者清理干净所有城市或者单位，就能赢，
+  不是非要把城市全占领并且把单位杀光。」——两条是**或**，满足其一就赢。
+  「占领」= 重建废墟那一步；「清理」= 把城市打破了（不一定要后面再重建）。）
 - **战役模式，≥3 席位开局**，有一条额外规则：**无城又无兵 → 移除这个席位**（就是现在这句，但只在
   「≥3 席的战役模式」里生效）。
 - **其他情况下**：都按各自这一局的胜利目标走，**不会出现「无城直接判负」**。
@@ -200,7 +203,7 @@
 ### 9.4 验收
 
 - `test:rules` 全绿；
-- 两人战役：占光对方城 / 清光对方兵才算赢（不再一丢城就判负）；
+- 两人战役：**占光对方城**（或清光对方兵）就赢——不是两样都要做；
 - ≥3 席战役：无城无兵自动移除席位（回归）；
 - 上帝 / 关卡 / 肉鸽：不再被「无城」误判；
 - `cityless` / `freshSeats` 不再参与胜负判定。

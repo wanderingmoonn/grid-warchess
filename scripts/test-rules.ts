@@ -1489,7 +1489,7 @@ test('击杀账：不开「老兵不死」也要记人头，击杀者阵亡后�
    * 现在由规则层在 fireKilled 里统一记两份：单位一份（给扩展读）、
    * 局级 killTally 一份（给战报卡读，单位死了也不丢）。
    */
-  const s = fresh({ expansionIds: [] });
+  const s = fresh({ holdWinner: true, expansionIds: [] });
   s.units = [];
   const killer = place(s, 'A', 'militia', 5, 5);
   const prey = place(s, 'B', 'militia', 6, 5);
@@ -1677,30 +1677,40 @@ test('耐久打空变废墟、守军被逐出城外，派兵入驻并付费才�
   assert.equal(applyAction(rebuilt.state, order).ok, false, '同一座城不能重复扣费');
 });
 
-test('两人战役（第 3.5 步翻转）：丢光城但还有兵不算输；清光单位 + 占光城才算赢', () => {
+test('两人战役（第 3.5 步翻转）：占光敌对城市 或 清光敌对单位 满足其一就赢；城兵都在才继续打', () => {
   /*
    * 2026-12-18 第 3.5 步：胜负目标翻转。
-   * 以前「无城=出局」是全局默认（丢光城立刻判负）；现在默认改成
-   * 「占光所有敌对城市 / 清光所有敌对单位」。
+   * 用户原话：「占领了所有城市，或者清理干净所有城市或者单位，就能赢，
+   * 不是非要把城市全占领并且把单位杀光。」
    */
-  // ① 丢光城但还有兵：不判负（以前的「丢光所有城市即判负」现在不成立）
+  // ① A 的城全丢光（占光）→ 哪怕 A 还有兵，也判 B 赢
   const s = fresh();
   s.cities = s.cities.filter((c) => c.owner !== 'A');
   assert.ok(unitsOf(s, 'A').length > 0, '这个用例的前提是 A 还有兵');
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok);
-  assert.equal(r.state.winner, null, 'A 还有兵，B 没占光 A 的单位 → 不判 B 赢');
+  assert.equal(r.state.winner, 'B', 'A 的城被占光 → B 赢');
 
-  // ② 把 B 的城全占掉 + 把 B 的单位全清掉 → A 赢
+  // ② B 的单位全清光（哪怕城还在）→ A 赢
   const s2 = fresh();
-  s2.cities = s2.cities.filter((c) => c.owner !== 'B'); // B 无城
-  s2.units = s2.units.filter((u) => u.owner !== 'B');   // B 无兵
+  s2.units = s2.units.filter((u) => u.owner !== 'B');
+  assert.ok(citiesOf(s2, 'B').length > 0, '前提：B 的城还在');
   const r2 = applyAction(s2, { type: 'END_TURN' });
   assert.ok(r2.ok);
-  assert.equal(r2.state.winner, 'A', '占光 B 的城 + 清光 B 的兵 → A 赢');
+  assert.equal(r2.state.winner, 'A', 'B 的单位被清光 → A 赢');
+
+  // ③ 城兵都在 → 谁也没被清干净，继续打
+  const s3 = fresh();
+  assert.ok(citiesOf(s3, 'B').length > 0 && unitsOf(s3, 'B').length > 0, '前提：B 城兵都在');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, null, 'B 城兵都在 → 不判 A 赢');
 });
 
-test('两人战役（第 3.5 步翻转）：没兵又没粮但还有城不算输（胜负不看钱粮）', () => {
+test('两人战役（第 3.5 步翻转）：没兵就被清光，不靠钱粮撑着（胜负不看钱粮）', () => {
+  /*
+   * 2026-12-18 用户口径：「占领全部城市，或清理干净所有城市或者单位，就能赢」——
+   * 单位清光了就是赢了，不管你还有没有城、还有没有钱。所以 A 一个兵都没有（城还在）
+   * 也该判 B 赢；钱粮再多也翻不了盘。
+   */
   // 不带 godMode：上帝模式走沙盒分支，不结算胜负
   const s = fresh({ expansionIds: ['city-works'] });
   s.units = s.units.filter((u) => u.owner !== 'A');
@@ -1709,7 +1719,7 @@ test('两人战役（第 3.5 步翻转）：没兵又没粮但还有城不算输
   s.players.A.res = { food: 0, material: 0 };
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(r.state.winner, null, 'A 还守着城、B 的单位也没被清光 → 不判 B 赢');
+  assert.equal(r.state.winner, 'B', 'A 的兵被清光 → 判 B 赢（城还在也没用）');
 });
 
 test('不能攻城自己的城市', () => {
@@ -1729,7 +1739,9 @@ test('不能攻城自己的城市', () => {
  * 而这条用例要证的只是"红格盖住谁、谁就掉血"。
  */
 function siegeScene() {
-  const s = fresh();
+  // 只测攻城/废墟机制：清空单位后「对手没兵」在 3.5 的默认胜负里就是「被清光 → 对方赢」，
+  // 会把对局提前结束；holdWinner 让这几个用例照常往下走。
+  const s = fresh({ holdWinner: true });
   s.current = 'A';
   s.units = [];
   const city = citiesOf(s, 'B')[0]!;
@@ -3628,7 +3640,7 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
 });
 
 test('奇想五代新增：独角兽重骑士免疫一级 debuff，不免疫二级 debuff', () => {
-  const s = fresh({ startEra: 5, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 5, expansionIds: FANTASY });
   const def = s.unitTypes['unicorn-knight']!;
   assert.ok(def, '独角兽重骑士应该在奇想包里');
   assert.equal(def.era, 5, '独角兽重骑士为时代 5 单位');
@@ -8644,7 +8656,7 @@ function fullCycle(s: GameState): GameState {
 }
 
 test('有驻军的城市每回合回血', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 1);
   const after = cityById(fullCycle(s), city.id);
   assert.ok(after);
@@ -8653,7 +8665,7 @@ test('有驻军的城市每回合回血', () => {
 });
 
 test('城里没有驻军就不回血', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 0);
   const after = cityById(fullCycle(s), city.id);
   assert.ok(after);
@@ -8692,7 +8704,7 @@ test('驻军越多回得越快，但有上限', () => {
 });
 
 test('回血不会超过耐久上限', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 1);
   city.hp = city.maxHp - 1;
   const after = cityById(fullCycle(s), city.id);
@@ -11003,7 +11015,7 @@ test('两档 AI 的决策都还是确定性的', () => {
 console.log('\n接续架桥 / 城陷冷却 / 采购权重');
 
 test('刚接管（包括入驻废墟）的城市当回合不能产兵，下一回合恢复', () => {
-  const s = fresh({ startEra: 2, size: 16 }, 7788);
+  const s = fresh({ holdWinner: true, startEra: 2, size: 16 }, 7788);
   assert.ok(citiesOf(s, 'B').length >= 2, '这局得让 B 有两座城，不然打下一座就直接结束');
   s.units = s.units.filter((u) => u.owner !== 'B');
   const city = citiesOf(s, 'B')[0];
@@ -11106,7 +11118,7 @@ test('隔河拆桥：远程能放箭，但一发只算一半', () => {
   // 以前是"必须贴到桥头"，一刀切的后果是远程连顺手拆座空桥都做不到。
   // 现在改成"准许打、但打折"：射程够就能朝桥开火，隔一格以上一发放一半，
   // 贴着桥头才是满伤。想真的断掉这条路，还是得把部队压到桥边。
-  const s = fresh({ startEra: 1, size: 12 }, 7171);
+  const s = fresh({ holdWinner: true, startEra: 1, size: 12 }, 7171);
   s.units = [];
   for (const t of s.tiles) {
     if (t.terrain !== 'city') t.terrain = 'plain';
@@ -11217,7 +11229,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
   // 一道三格宽、贯穿全图的横向水道，把 A 的城（南）和 B 的城（北）彻底隔开。
   // 这正是无渡口河图的样子：以前 AI 会在河岸上来回走、铺一格就换地方，
   // 打到第 200 回合还是过不去。
-  const s = fresh({ startEra: 1, size: 12 }, 6060);
+  const s = fresh({ holdWinner: true, startEra: 1, size: 12 }, 6060);
   s.units = [];
   // 先把地面抹平，只留这条河：这张图是为"架桥"这一件事造的，
   // 带上几片天然池塘反而会干扰"它是不是在同一条线上接着铺"的判定。
@@ -13033,21 +13045,15 @@ test('上帝模式不按"没城"判负，正常对局照旧判', () => {
   assert.equal(sandbox.state.winner, null, '沙盒里没城不算输——不然第一回合就"赢了"');
 
   /*
-   * 对照组（2026-12-18 第 3.5 步翻转）：同一局面关掉上帝模式、走正常对局 → A 还有兵，
-   * 按新默认（占光敌对城市 / 清光敌对单位）不算输；但 A 的兵被清光、B 还占着城 → B 赢。
+   * 对照组（2026-12-18 第 3.5 步翻转）：同一局面关掉上帝模式、走正常对局 →
+   * 按用户口径「占领全部城市 **或** 清理干净所有城市或者单位 就能赢」，
+   * A 的城全没了 → 直接判 B 赢（哪怕 A 还有兵）。
    */
   const plain = structuredClone(cur);
   delete plain.config.godMode;
   const normal = applyAction(plain, { type: 'END_TURN' });
   assert.ok(normal.ok, normal.ok ? '' : normal.reason);
-  assert.equal(normal.state.winner, null, '正常对局里丢光城但还有兵，不判负（3.5 翻转）');
-
-  const plainDead = structuredClone(plain);
-  plainDead.units = plainDead.units.filter((u) => u.owner !== 'A');
-  plainDead.current = 'A';
-  const dead = applyAction(plainDead, { type: 'END_TURN' });
-  assert.ok(dead.ok, dead.ok ? '' : dead.reason);
-  assert.equal(dead.state.winner, 'B', 'A 的兵也没了 → B 占光城清光兵 → B 赢');
+  assert.equal(normal.state.winner, 'B', '正常对局里城全丢了 → 判 B 赢（3.5 翻转）');
 });
 
 test('建筑按"建造"那套地形规则落地：桥能架在水上，军营不能', () => {
@@ -17772,7 +17778,7 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     modifyVision: (_s, _u, val, vision) => (val > 0 ? vision + 2 : vision),
   });
   try {
-    const flat = fresh();
+    const flat = fresh({ holdWinner: true });
     clearArea(flat, 3, 2, 4, 4);
     const s = unitOn(flat, 'A', 'militia', 3, 3);
     const me = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
@@ -18909,7 +18915,7 @@ test('海军：舰队航母是 2×2、三机位；同代终于有潜艇可给潜
 console.log('\n格子上留东西（Mark）');
 
 test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚就停', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   const ship = place(s, 'A', 'nv_minelayer', 5, 5);
@@ -18944,7 +18950,7 @@ test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚�
 });
 
 test('留痕：敌舰踩上去才炸（炸完就没了），自己的船踩不到自己的雷', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   // 两枚雷：一枚给自己人试、一枚给敌人踩（免得两边的船抢同一格）
@@ -19044,7 +19050,7 @@ test('留痕：跟着存档走（导出/导入之后雷还在原来的格子上�
 });
 
 test('扫雷舰：回合开始清掉相邻的敌方水雷，自己的和远处的都不动', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   const sweeper = place(s, 'A', 'nv_minesweeper', 5, 5);
@@ -19087,7 +19093,8 @@ test('扫雷舰：自己踩到水雷只受 4 点（它先切断雷索）', () =>
 });
 
 function underwaterBattle(): GameState {
-  const s = fresh({ size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'] });
+  // 只测海军机制（清空单位后默认胜负会把对局提前结束 → holdWinner 跳过胜负）
+  const s = fresh({ size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'], holdWinner: true });
   s.units = [];
   s.current = 'A';
   s.fog = false;
@@ -19564,7 +19571,7 @@ test('航母甲板：回合开始会把"整备"这个时机转告空军扩展', 
   });
   try {
     const s = createMatch(
-      { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-modern'] },
+      { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-modern'], holdWinner: true },
       7070,
     );
     s.units = [];
@@ -19733,6 +19740,7 @@ test('新舰种各司其职：甲板、潜母、补给舰互不重复', () => {
       size: 16,
       startEra: 6,
       expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'],
+      holdWinner: true,
     },
     8383,
   );
@@ -20009,7 +20017,7 @@ test('甲板起降：起飞后棋盘多一架、甲板少一架，返航反过�
 
 test('整备：轮到航母时只回一半血，不自动下放', () => {
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL, holdWinner: true },
     9107,
   );
   s.units = [];
@@ -24103,12 +24111,12 @@ test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独
  *   ② isEliminated 只认「退出」（认输）——≥3 席战役里「无城无兵」也算出局，其他模式不算；
  *   ③ 「无城无兵 → 出局」只在 ≥3 席战役里生效（关卡/上帝/肉鸽/两人局不适用）。
  */
-test('第 3.5 步：默认胜负 = 占光敌对城市 + 清光敌对单位（不是「无城就输」）', () => {
-  // ① 两人局：B 丢光城但还有兵 → 不判 A 赢
+test('第 3.5 步：默认胜负 = 占光敌对城市 或 清光敌对单位（满足其一即赢，不是「无城就输」）', () => {
+  // ① 两人局：B 丢光城但还有兵 → 占光城 → A 赢（符合用户原话「占领了所有城市就能赢」）
   const s = fresh();
   s.cities = s.cities.filter((c) => c.owner !== 'B');
   assert.ok(unitsOf(s, 'B').length > 0, '前提：B 还有兵');
-  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner, null, 'B 还有兵 → 不判 A 赢');
+  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner, 'A', 'B 的城全丢了（占光）→ A 赢');
 
   // ② B 的兵全清光（城也没了）→ A 赢
   const s2 = fresh();
@@ -24116,17 +24124,16 @@ test('第 3.5 步：默认胜负 = 占光敌对城市 + 清光敌对单位（不
   s2.units = s2.units.filter((u) => u.owner !== 'B');
   assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', 'B 无城无兵 → A 赢');
 
-  // ③ 只清光兵、但 B 还占着城 → 不判 A 赢
+  // ③ 只清光兵、但 B 还占着城 → 清光单位 → A 赢（「清理干净所有城市或者单位」）
   const s3 = fresh();
   s3.units = s3.units.filter((u) => u.owner !== 'B');
   assert.ok(citiesOf(s3, 'B').length > 0, '前提：B 有城');
-  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, null, 'B 仍有城 → 不判 A 赢');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, 'A', 'B 的单位被清光 → A 赢');
 
-  // ④ 只占光城、但 B 还有兵 → 不判 A 赢
+  // ④ 只是打残：B 还有城也有兵 → 不判赢
   const s4 = fresh();
-  s4.cities = s4.cities.filter((c) => c.owner !== 'B');
-  assert.ok(unitsOf(s4, 'B').length > 0, '前提：B 有兵');
-  assert.equal(applyAction(s4, { type: 'END_TURN' }).state.winner, null, 'B 仍有兵 → 不判 A 赢');
+  assert.ok(citiesOf(s4, 'B').length > 0 && unitsOf(s4, 'B').length > 0, '前提：B 城兵都在');
+  assert.equal(applyAction(s4, { type: 'END_TURN' }).state.winner, null, 'B 城兵都在 → 不判 A 赢');
 });
 
 test('第 3.5 步：「无城无兵=出局」只在 ≥3 席战役生效；两人局 / 关卡 / 上帝不算', () => {
@@ -24320,7 +24327,9 @@ test('两人局不受影响：认输仍然直接定胜负', () => {
  */
 function lastCityAboutToFall(players: 3 | 4, twoCities = false) {
   // 双城开局要更大的棋盘（四家是 20×20），跟着一起给
-  const s = freshMulti(players, twoCities ? { twoCities: true, size: 20 } : undefined);
+  // holdWinner：这个用例只测「城被打光 → 撤兵」，不想被 3.5 的默认胜负（清光单位/占光城就判赢）
+  // 提前结束打断——推到「接管」那一步还要继续走。
+  const s = freshMulti(players, { holdWinner: true, ...(twoCities ? { twoCities: true, size: 20 } : {}) });
   for (const t of s.tiles) if (t.terrain !== 'city') t.terrain = 'plain';
   const who = 'B' as const;
   const victim = citiesOf(s, who)[0]!;
@@ -25101,7 +25110,7 @@ test('守护光环：2 格内友军护甲 +2，3 格外吃不到', () => {
 });
 
 test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去掉 10 血并减速', () => {
-  const s = fresh({ startEra: 3, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   // 整张图铺平原：陷阱只认陆地，也让"埋在哪"可预期
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
@@ -25140,7 +25149,7 @@ test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去�
 });
 
 test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
-  const s = fresh({ startEra: 3, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const trap = place2(s, 'A', 'goblin-trapper', 5, 5);
@@ -25175,7 +25184,7 @@ test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
  * ══════════════════════════════════════════════════════════════════ */
 
 test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () => {
-  const s = fresh({ startEra: 3, expansionIds: ['pack-gunpowder'] });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const sapper = place2(s, 'A', 'combat-engineer', 5, 5);
@@ -25208,7 +25217,7 @@ test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () =
 });
 
 test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
-  const s = fresh({ startEra: 3, expansionIds: ['pack-gunpowder'] });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   place2(s, 'A', 'combat-engineer', 5, 5);
@@ -25230,7 +25239,7 @@ test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
 });
 
 test('地雷：扫雷兵清掉相邻的雷，自己踩雷只吃一半', () => {
-  const s = fresh({ startEra: 4, expansionIds: ['pack-industry'] });
+  const s = fresh({ holdWinner: true, startEra: 4, expansionIds: ['pack-industry'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const sweeper = place2(s, 'A', 'mine-sweeper', 5, 5);
@@ -25261,7 +25270,7 @@ test('地雷：扫雷兵清掉相邻的雷，自己踩雷只吃一半', () => {
 });
 
 test('地雷：布雷车撒的是反装甲雷，一发 30 点，上限 4 枚', () => {
-  const s = fresh({ startEra: 5, expansionIds: ['pack-modern'] });
+  const s = fresh({ holdWinner: true, startEra: 5, expansionIds: ['pack-modern'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   place2(s, 'A', 'minelayer-truck', 5, 5);

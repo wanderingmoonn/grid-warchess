@@ -17,7 +17,7 @@ import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 
 function flat() {
-  const s = fresh({ expansionIds: ['containment'] });
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.units = [];
   refreshMemory(s);

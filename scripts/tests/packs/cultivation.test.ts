@@ -363,7 +363,7 @@ export function run() {
     // 判定完全走真实规则：每轮走两次 END_TURN 等价于"我的回合开始一次"，
     // turnStartSkills 会让 age +1、经验 +2（getExpGrowth 在当前等级的基础上）。
     // 不调私有函数，只问"还在不在、hp 归没归零、rank 是几"。
-    const s = fresh({ expansionIds: ['cultivation'] }, 6201);
+    const s = fresh({ expansionIds: ['cultivation'], holdWinner: true }, 6201);
     s.units = []; // 场上只留一个修士，两座城都留着（丢城会判负，测不到曲线）
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
 
@@ -2223,7 +2223,7 @@ export function run() {
 
   // 回合触发：只测战报存在性和私有性，不测精确经验增量（打坐会污染）
   test('灵气滋养：灵田所属方回合开始写战报，且仅自己可见', () => {
-    let s = fresh({ expansionIds: ['cultivation'] });
+    let s = fresh({ expansionIds: ['cultivation'], holdWinner: true });
     s.units = [];
     place2(s, 'A', 'cultivation-spirit-field', 5, 5);
     place2(s, 'A', 'qi-cultivator', 5, 6);
@@ -2240,7 +2240,7 @@ export function run() {
   // 回合触发：对比法，只断言"有灵田的修士经验更多"
   test('灵气滋养：有灵田的修士经验多于无灵田（对比法）', () => {
     const runSeq = (withField: boolean) => {
-      let s = fresh({ expansionIds: ['cultivation'] });
+      let s = fresh({ expansionIds: ['cultivation'], holdWinner: true });
       s.units = [];
       if (withField) place2(s, 'A', 'cultivation-spirit-field', 5, 5);
       place2(s, 'A', 'qi-cultivator', 5, 6);

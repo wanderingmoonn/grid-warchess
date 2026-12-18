@@ -5212,16 +5212,25 @@ function checkWinner(s: GameState): PlayerId | null {
   const foesOf = (p: PlayerId): PlayerId[] => inPlay.filter((o) => o !== p && !sameTeam(s, p, o));
 
   /*
-   * 谁已经「被清了」：**没有活着的单位** 且 **没有运营中的城**（含废墟？不：废墟可以重建，算还有机会）。
-   * 这就是用户原话的「**占领全部城市** 加 **清理干净所有敌对阵营的城市和单位**」——两者都要：
-   *   · 占领了它的城、但还有兵 → 这个阵营还在打；
-   *   · 兵清光了、但还守着城 → 这个阵营还能再造兵。
-   * 守城关的援军（`hasPendingSpawn`）还没来时不算清光。
+   * 谁已经「被清了」——用户原话（2026-12-18）：
+   *   「**占领了所有城市**，或者**清理干净所有城市或者单位**，就能赢，
+   *     不是非要把城市全占领并且把单位杀光。」
+   *
+   * 两条**满足其一**就赢：
+   *   ① 城市全没了（被占走 或 被打成废墟）——占光城 / 打破了城；
+   *   ② 单位全没了（杀光/打没）。
+   * 所以站得住 = `有活着的单位` **并且** `有城（运营中）`——两样都在，才还在打。
+   *
+   * 唯一的例外是 **cityless 席位**（关卡设计上本来就无城的攻方，比如 4-2a 的 A）：
+   * 它「没城」是设计，不能算被占光——只看它还有没有兵。
+   * （`isCitylessSeat` 是关卡 seat.cityless / Seat.cityless 的口径。）
+   *
+   * 守城关的援军（`hasPendingSpawn`）还没来时不算清光（2026-12-06 用户要求）。
    */
   const stillStands = (p: PlayerId): boolean =>
     hasPendingSpawn(s, p) ||
-    unitsOf(s, p).some((u) => u.hp > 0) ||
-    citiesOf(s, p).some(isActiveCity);
+    (unitsOf(s, p).some((u) => u.hp > 0) &&
+      (isCitylessSeat(s, p) || citiesOf(s, p).some(isActiveCity)));
 
   const standing = inPlay.filter((p) => stillStands(p));
   /*

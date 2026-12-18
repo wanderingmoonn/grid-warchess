@@ -163,7 +163,7 @@ test('发射井：装一个单位、一炮送上头顶的空间站，每回合 1
    * 现在井只做一件事——把自己人送上**本站点轨道上的自己的站**。
    * 这条守三件事：装载复用货舱、发射一炮到站、每回合只能发一次。
    */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5, holdWinner: true });
   flatten(s, 'plain');
   s.players.A.gold = 5000;
   s.players.A.res = { food: 9999, material: 9999 };
@@ -519,7 +519,7 @@ test('发射井：建成点亮一整个敌方回合，之后熄灯', () => {
    * 判定方式是"敌方可见格里有没有井那一格"，因为"被看见"在引擎里
    * 就是"那一格进了敌方可见集"——只画特效是没用的。
    */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5, holdWinner: true });
   flatten(s, 'plain');
   s.players.A.gold = 5000;
   /* 初始兵力落点随地图变，会顺手把 (10,10) 看进眼里；这条测的是点亮机制，先清掉对手的视野源 */
@@ -930,7 +930,7 @@ console.log('\n太空战争：舱段与能量');
 
 /** 开一座 5×5 的站（核心舱在正中），返回核心舱与棋盘 id */
 function openStation(opts: { crew?: boolean } = {}): { state: GameState; core: Unit; board: string } {
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5, holdWinner: true });
   flatten(s, 'plain');
   s.players.A.gold = 99999;
   const silo = place2(s, 'A', SILO_ID, 5, 5);
@@ -1835,7 +1835,9 @@ console.log('\n太空：月球定居点');
 
 /** 把月球铺平，并在月面放一支建筑队（时代 5，会盖定居点） */
 function moonBuilder(extra: string[] = []): { state: GameState; crew: Unit } {
-  const s = fresh({ expansionIds: ['space-age', ...extra], startEra: 5 });
+  // 这一批用例只测月球机制、不测胜负：清空单位后对手「没兵」在 3.5 的默认胜负里
+  // 就是「被清光 → 对方赢」，会把对局提前结束。用 holdWinner 让它只管往下打。
+  const s = fresh({ expansionIds: ['space-age', ...extra], startEra: 5, holdWinner: true });
   s.current = 'A';
   s.players.A.gold = 99999;
   // 清空开局编制：否则地球的单位会挡路，验证"城丢光"时也会混进来
@@ -2543,7 +2545,7 @@ test('导弹类：打完这一回合自毁，而且不殉爆', () => {
    * 这是"区分攻击后的死亡不触发殉爆"那条：一回合打三发、回合末收场，
    * 收场那一下**不炸**。否则一次集束弹等于四次攻击。
    */
-  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
+  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6, holdWinner: true });
   flatten(s, 'plain');
   s.current = 'A';
   s.units = [];
