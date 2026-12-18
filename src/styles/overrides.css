@@ -3826,3 +3826,122 @@ button.chapter-node.is-done.active {
   #rogue-strip { gap: 3px; }
   #rogue-strip .btn { min-width: 0; padding: 4px 6px; }
 }
+
+/* ── 远征营地嵌进开局面板右栏（2026-12-17）────────────────────────────
+ * 左栏「远征搜掠」不再是"关面板再弹整页营地"，而是和「关卡」「战役」一样：
+ * 右边直接显示营地这一页。`openBase({ host })` 建的 `.rogue-embed` 就是那一页的根，
+ * 把它撑满 `.start-col` 剩下的高度，里面自己滚；不要遮罩、不要弹窗外框。
+ */
+.start-col .modal-body.exp-embed-host {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rogue-embed {
+  position: static;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.rogue-embed-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rogue-embed-inner .modal-head {
+  padding: 16px 20px 0;
+}
+.rogue-embed-inner .modal-head h2 { font-size: var(--fs-h2); }
+.rogue-embed-inner .modal-body {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px;
+}
+.rogue-embed-inner .modal-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+/*
+ * 嵌入营地的底部按钮条 —— 和「关卡 / 战役」的 .start-foot 一个排法：
+ *   左下角「玩法引导」… 右下角钉死两个按钮「取消」「出发出勤」（主按钮在最右）。
+ * 作者 2026-12-17：以前这页底部只有一颗「出发出勤」、顶部还有一行「玩法引导 / 返回」，
+ * 和关卡/战役的排版不一样；现在顶部那行抽掉，引导挪到左下，「返回」变「取消」。
+ */
+.rogue-embed-inner > .modal-foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.rogue-embed-inner > .modal-foot .rb-foot-spacer { flex: 1 1 auto; min-width: 0; }
+.rogue-embed-inner > .modal-foot .rb-foot-hint { font-size: var(--fs-sm); color: var(--text-2); }
+.rogue-embed-inner > .modal-foot .rb-guide-btn { margin-right: auto; }
+/* 底栏左起第二个按钮起都跟「玩法引导」贴着；「取消/出发出勤」被 spacer 推到右下角 */
+.rogue-embed-inner > .modal-foot > .btn:not(.rb-guide-btn) { margin-left: 0; }
+.rogue-embed-inner > .modal-head { padding-top: 10px; padding-bottom: 0; }
+.rogue-embed-inner > .modal-head .rb-tabs { margin: 0; }
+/* 嵌入时：让整个营地正好装进右栏（别撑出面板底被 clip），里面自己滚 */
+.rogue-embed,
+.rogue-embed-inner { height: 100%; max-height: 100%; box-sizing: border-box; }
+.rogue-embed-inner { overflow: hidden; }
+.rogue-embed-inner > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+/* ── 属性卡：只显示当前数值，基础值/明细收进悬停浮层（2026-12-18）──────────
+ * .stat-chip 就是原来 .stat-grid > .info-row 那一格（外形不变），多挂了一个
+ * `data-hover-tip` 宿主：鼠标挪上去由 main.ts 的通用浮层把 .hover-tip 搬到 body 显示。
+ * 格子里不再有「（基础 X）」和那列 `stat-mods`，所以这里给悬停形态加一点"可悬停"的提示。
+ */
+.stat-grid > .info-row.stat-chip {
+  cursor: help;
+}
+.stat-grid > .info-row.stat-chip:hover {
+  border-color: var(--line-strong);
+}
+/* 浮层里的明细行沿用旧那套颜色：加成绿、削弱红（.tip-row 太素，加一条） */
+#hover-tip .tip-row b { font-weight: 600; }
+
+/* ── 属性卡头像：有美术贴图时直接贴贴图，不要兜底汉字卡片那一套外框（2026-12-18）─
+ * `.unit-chip.has-art` 里是一张 `paintAngledUnit` 画出来的透明底贴图（data URL，只画主体，
+ * 无阵营环/血条）。作者：外框和浅色底本来是配汉字卡片的，"直接把美术贴图画在这里就行了"，
+ * 框着外框会让贴图小一圈、偏下 → 所以 has-art 时把边框/底色/阴影全去掉，贴图铺满。
+ */
+/* 两个类（`.unit-chip` + 阵营色）的选择器优先级要压过 `drawer.css` 的 `.unit-chip.a` 等 */
+.unit-head .unit-chip.has-art,
+.unit-head .unit-chip.has-art.a,
+.unit-head .unit-chip.has-art.b,
+.unit-head .unit-chip.has-art.c,
+.unit-head .unit-chip.has-art.d,
+.unit-head .unit-chip.has-art.e,
+.unit-head .unit-chip.has-art.f {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+.unit-chip .unit-chip-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}

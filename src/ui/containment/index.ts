@@ -1,0 +1,73 @@
+/**
+ * 收容扩展的兵种美术登记表（2026-12-17）。
+ *
+ * 走 `registerAngledUnitArt`（运行时可注册），不塞进核心 `BUILTIN_UNIT_SPECS`。
+ * 和 `cultivation/index.ts`、`dark-turmoil/index.ts` 同一个模式。
+ *
+ * 目前：恐怖老人（horror-elder）草案。
+ */
+import type { AngledUnitPainter } from '../angled-units.ts';
+import { registerAngledUnitArt } from '../angled-units.ts';
+import { paintHorrorElder } from './elder.ts';
+import { paintImmortalLizard } from './lizard.ts';
+
+interface Spec {
+  paint: AngledUnitPainter;
+  ringRx: number;
+  ringRy: number;
+  hitTop: number;
+}
+
+/** 恐怖老人：佝偻、高大（hitTop 26），单人格（ringRx 10.6） */
+const ELDER_SPECS: Readonly<Record<string, Spec>> = {
+  'horror-elder': { paint: paintHorrorElder as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
+  'immortal-lizard': { paint: paintImmortalLizard as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
+};
+
+/**
+ * 把收容画笔包成"以单位脚点为原点"的画法（2026-12-17 实机：恐怖老人/不灭孽蜥完全看不见）。
+ *
+ * 为什么需要包一层：
+ *   · `paintAngledUnit` 的 `opts.x / opts.y` 是**屏幕绝对坐标**（单位在哪一格就传哪一格），
+ *     界面给 `opts.scale` 也是放大后的倍数（棋盘里约 2.1、重生还要再放大）。
+ *   · 收容的两个画笔（`elder.ts` / `lizard.ts`）是按**1 倍坐标、原点=脚心**写的：
+ *     它们用 `ctx.scale(opts.facing, 1)` 把 `facing` 当**缩放倍数**用了（正确意思是左右镜像），
+ *     于是把原点挪回 (0,0) —— 画在屏幕左上角，离单位十万八千里（实际被画在画布外）。
+ *   · 修法不动画笔一行：外面先 `translate(opts.x, opts.y)`、`scale(opts.scale)` 回到
+ *     "以脚点为原点、1 倍"的坐标系，再给它一个 `facing` 只用来决定镜像（+1 / -1 当缩放用
+ *     就是 1 倍，正好）。这样两个画笔里 `ctx.scale(opts.facing, 1)` 恰好等于
+ *     "朝右 1 倍 / 朝左左右翻转"，方向也一起对了（以前 facing=-1 会把整个单位缩成 0）。
+ *   · 以后新写的收容画笔也按这个约定写即可（原点=脚心、1 倍、只认 facing 的正负）。
+ */
+function normFacing(facing: number): 1 | -1 {
+  return facing < 0 ? -1 : 1;
+}
+
+/** 把"1 倍、原点=脚心"的画笔包成 paintAngledUnit 要的形式 */
+export function wrapContainmentPainter(
+  paint: AngledUnitPainter,
+): AngledUnitPainter {
+  return (ctx, opts) => {
+    ctx.save();
+    ctx.translate(opts.x, opts.y);
+    ctx.scale(opts.scale, opts.scale);
+    // 画笔内部用 ctx.scale(opts.facing, 1)：给 ±1 才会是"镜像/不镜像"而不是 0 倍
+    paint(ctx, { ...opts, x: 0, y: 0, scale: 1, facing: normFacing(opts.facing) });
+    ctx.restore();
+    return [[0, 0], [0, 0], [0, 0], [0, 0]];
+  };
+}
+
+let registered = false;
+
+export function registerContainmentArt(): void {
+  if (registered) return;
+  registered = true;
+  for (const [id, spec] of Object.entries(ELDER_SPECS)) {
+    registerAngledUnitArt(id, wrapContainmentPainter(spec.paint), {
+      ringRx: spec.ringRx,
+      ringRy: spec.ringRy,
+      hitTop: spec.hitTop,
+    });
+  }
+}

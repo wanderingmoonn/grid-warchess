@@ -92,6 +92,8 @@ import type { PlayerView } from './core/fog.ts';
 import {
   abilityApi,
   applyAction,
+  applyUnitAiAction,
+  isUnitUncontrolled as isUnitUncontrolledRule,
   attackableTargets,
   bridgeAttackAt,
   buildSiteIndices,
@@ -4982,7 +4984,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!side) return;
       const ready = unitsOf(state, side).filter((u) => {
         const def = state.unitTypes[u.type];
-        if (!def || def.category === 'building' || underConstruction(u)) return false;
+        if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
         return (canMove(u) && movePower(state, u) > 0) || (canAttack(u) && isArmed(state, u));
       });
       if (ready.length === 0) return;
@@ -6416,7 +6418,17 @@ async function runAiTurn(
       }
     }
 
-    const result = applyAction(state, action);
+    /*
+     * 不受控制单位（雕像/恐怖老人/增殖蜡像/不灭孽蜥）的动作：AI 席位的接管层会
+     * 替它们问出自己的单兵 AI 动作，但玩家那条 `applyAction` 会被「不受控制」挡掉
+     * （2026-12-17：AI 席位的孽蜥站着不动）。走 `applyUnitAiAction` 放行**只限
+     * 不受控单位自己**，普通兵和玩家命令照旧在 `applyAction` 里受一样检查。
+     */
+    const actorUnitId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
+    const actorUnit = actorUnitId ? state.units.find((u) => u.id === actorUnitId) : undefined;
+    const result = actorUnit && isUnitUncontrolledRule(actorUnit, state.unitTypes[actorUnit.type])
+      ? applyUnitAiAction(state, action)
+      : applyAction(state, action);
     if (!result.ok) {
       /*
        * **动作被拒要留痕**（2026-11-19）。
@@ -6708,12 +6720,60 @@ function newGameFlow(tab?: 'battle' | 'levels' | 'editor', chapter?: string): vo
 
 function startSetupPanel(
   openSetupPanel: OpenSetupPanel,
-  tab?: 'battle' | 'levels' | 'editor',
+  tab?: 'battle' | 'levels' | 'editor' | 'expedition',
   chapter?: string,
 ): void {
+  /*
+   * 远征搜掠嵌进开局面板的右栏（2026-12-17）：把「远征营地」那一套操作
+   * 打包传给面板——它和整页营地用的是同一批函数（changeBase / startZoneRaid / …），
+   * 这里只是把它们暴露出去，不另写一套。读档失败（没权限/隐私模式）就不传，
+   * 面板那一页退回老路（关面板 → openRoguelike）。
+   */
+  let expedition: Parameters<OpenSetupPanel>[2] extends infer O
+    ? O extends { expedition?: infer E } ? E : undefined
+    : undefined;
+  try {
+    const saved = readRogueProgress();
+    const profile = saved?.profile;
+    if (profile && !saved?.run) {
+      const snapshot = () => {
+        const cur = readRogueProgress();
+        return cur && !cur.run && JSON.stringify(cur.profile) === JSON.stringify(profile) ? cur : null;
+      };
+      expedition = {
+        profile,
+        change(action: BaseAction) {
+          const cur = snapshot();
+          if (!cur) return null;
+          const next = changeBase(cur.profile, action);
+          if (next === cur.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+          return readRogueProgress()?.profile ?? null;
+        },
+        start: (id, squad) => !!snapshot() && startZoneRaid(id, squad),
+        exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
+        replace(target) {
+          if (!snapshot()) return false;
+          try {
+            if (target === 'backup') {
+              if (!restoreRogueBackup(localStorage)) return false;
+            } else {
+              if (target.run?.activeRaid) {
+                const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
+                if (!board || !matchesRaid(board, target.run)) return false;
+              }
+              if (!writeRogueProgress(target)) return false;
+            }
+            return true;
+          } catch { return false; }
+        },
+        onHardReset: () => hardResetRogue(),
+      };
+    }
+  } catch { /* 读不到就退回老路 */ }
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
     ...(tab ? { tab } : {}),
     ...(chapter ? { chapter } : {}),
+    ...(expedition ? { expedition } : {}),
   }).then((result) => {
     /*
      * 取消 → 回主界面（2026-12-05，用户定的）。
@@ -9413,29 +9473,14 @@ function godMyTurn(): boolean {
 }
 
 /**
- * 还"能打"的部队。
- *
- * 建筑不算：军营、塔、磨坊既不会走也不会主动冲，把它们算进"还有兵"，
- * 会让一场已经打完的仗在界面上继续跑到 400 次行动——玩家看着空棋盘
- * 等一个永远不会来的"全灭"。
+ * 这一方在盘上还有没有**任何**活着的单位（2026-12-18 作者：「打到全灭」的终止条件
+ * 改成「其中一方所有单位全部死亡」——以前只看战斗单位（`category === 'combat'`），
+ * 战斗单位死完就停，可经济单位/建筑/雕像这些还在，按"全灭"讲不算打完）。
+ * 单位死亡后已从 `state.units` 移除（`sweepDead`），所以 `unitsOf` 里活着的就是剩下的全部。
+ * 另外认「一枚等着孵的蛋」：不死鸟倒下时先留蛋、下回合才孵，不能在这一瞬判全灭。
  */
-function godCombatUnits(p: PlayerId): Unit[] {
-  return unitsOf(state, p).filter((u) => utype(state, u.type).category === 'combat');
-}
-
-/**
- * 这一方还有没有"人"。
- *
- * 比 godCombatUnits 多认一样东西：**一枚等着孵的蛋**。
- *
- * 不死鸟倒下时不会立刻站起来，而是留下一枚蛋，等下次轮到主人才孵。
- * 中间这段时间，这一方在盘上确实一个战斗单位都没有——只按 units 判断，
- * 「打到全灭」会在蛋出现的那一瞬间收工，于是"复活"这件事在这个模式下
- * 永远没有机会发生。玩家看到的是"不死鸟死了就没了"，而规则层其实是
- * 活着的，只是没人把它孵出来。
- */
-function godHasArmy(p: PlayerId): boolean {
-  if (godCombatUnits(p).length > 0) return true;
+function godHasAnyUnit(p: PlayerId): boolean {
+  if (unitsOf(state, p).some((u) => u.hp > 0)) return true;
   return state.pendingEgg?.owner === p;
 }
 
@@ -9889,9 +9934,9 @@ async function godAfterTurn(): Promise<void> {
   try {
     // 对面这一方也可能没兵了（刚被玩家打光）——那时候让它走一个空回合
     // 反而会把回合数推上去，不如直接判定结束
-    if (godHasArmy(state.current)) {
+    if (godHasAnyUnit(state.current)) {
       await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () =>
-        !godHasArmy(godSide),
+        !godHasAnyUnit(godSide),
       );
     } else {
       const end = applyAction(state, { type: 'END_TURN' });
@@ -9903,7 +9948,7 @@ async function godAfterTurn(): Promise<void> {
   // 被「停止」或别人抢了令牌：收尾交给那一下
   if (token !== aiToken) return;
 
-  if (!godHasArmy(godSide)) {
+  if (!godHasAnyUnit(godSide)) {
     godResult = `${state.players[godSide].name}的部队打光了`;
   } else {
     godResult = '';
@@ -9930,8 +9975,14 @@ async function godAfterTurn(): Promise<void> {
  */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   if (!godMode() || godRunning) return;
-  if (!godHasArmy('A') || !godHasArmy('B')) {
-    toast('两边都得有战斗单位才打得起来');
+  /*
+   * 2026-12-16 用户：**「交给 AI · 一回合」不要「必须两边都有战斗单位」这道护栏**——
+   * 沙盒里想拿它模拟"某一方只有收容物（雕像，summonedOnly 但 category=combat 被
+   * 当成非战斗兵种）"时也要能点。只有「接管 · 打到全灭」还保留这道护栏
+   * （全灭要两边都有兵才好判"打光"）。
+   */
+  if (mode === 'dead' && (!godHasAnyUnit('A') || !godHasAnyUnit('B'))) {
+    toast('两边都得有单位才打得起来');
     return;
   }
 
@@ -9947,14 +9998,25 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   const maxTurns = mode === 'round' ? 1 : GOD_MAX_TURNS;
   let turns = 0;
 
+  /*
+   * 「一回合」模式**不按"两边都有战斗单位"提前收工**（2026-12-16 用户）：
+   * 沙盒里可能只摆了一方（比如只有雕像），点「交给 AI · 一回合」走完这一手
+   * 就行——让 AI 自己判有没有事可做。「打到全灭」仍按 `godHasArmy` 两头拦。
+   */
+  /*
+   * 「打到全灭」（dead）的终止条件（2026-12-18 作者）：**这一方所有单位全部死亡**才算打完，
+   * 不再只看战斗单位（`godHasArmy` 只看 `category === 'combat'`）——经济单位/建筑还在就继续打。
+   * 「一回合」模式（round）保持原样，不设这道闸门。
+   */
+  const armyGate = (p: PlayerId) => mode === 'round' || godHasAnyUnit(p);
   try {
     while (token === aiToken && turns < maxTurns) {
       if (state.winner) break;
       // 认「蛋」也是认兵：不死鸟倒下那一刻这一方在盘上是空的，
       // 按 godCombatUnits 判断就会在这里收工，复活永远等不到下一回合。
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
-      if (!godHasArmy('A') || !godHasArmy('B')) break;
-      await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !godHasArmy('A') || !godHasArmy('B'));
+      if (!armyGate('A') || !armyGate('B')) break;
+      await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !armyGate('A') || !armyGate('B'));
       if (token !== aiToken) return;
       turns += 1;
       // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1
@@ -9971,7 +10033,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
   if (token !== aiToken) return;
 
-  const wiped = seatsOf(state).filter((p) => !godHasArmy(p));
+  const wiped = seatsOf(state).filter((p) => !godHasAnyUnit(p));
   if (wiped.length > 0) {
     godResult = `${state.players[wiped[0]!].name}的部队打光了`;
   } else if (state.pendingEgg) {

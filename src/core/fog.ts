@@ -18,8 +18,10 @@ import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board
 import { bridgeAt, migrateBridges } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, isHiddenFrom, visibleTilesOn } from './rules.ts';
-import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
+import { cityTiles, isHiddenFrom, isUnitUncontrolled, visibleTilesOn, visionOf } from './rules.ts';
+import { isAirborneUnit } from './height-terrain.ts';
+import { terrainBlocksSight } from './sight.ts';
+import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain, Unit } from './types.ts';
 
 export interface PlayerView {
   /** 可以直接喂给界面的状态：敌方单位已经被裁掉 */
@@ -243,7 +245,20 @@ export function playerView(
    * 拿错表会把月球上的敌人当成"在地球视野里"直接下发。
    */
   cloned.units = cloned.units.filter((u) => {
-    if (u.owner === p) return true;
+    if (u.owner === p) {
+      /*
+       * **自己的「不受控制」单位也按视野裁**（2026-12-17 用户）：
+       * 它们不听玩家指挥、也不给玩家提供视野——视野外时不该漏给玩家额外信息
+       * （它的位置 / 它周围的地图），要等玩家自己的视野看到它（或它在视野里）才显示。
+       * 正常的、听指挥的单位照旧永远可见。
+       */
+      if (isUnitUncontrolled(u, cloned.unitTypes[u.type])) {
+        const id = boardIdOf(u);
+        const set = visibleSets[id];
+        return !!set && set.has(idxOn(s, id, u.x, u.y));
+      }
+      return true;
+    }
     if (concealed(u)) return false;
     const id = boardIdOf(u);
     const set = visibleSets[id];
@@ -373,6 +388,32 @@ export function playerView(
  * "月球的兵和月球基地出现在地球"（2026-11-10 第二次反馈）。
  * 只有当所有单位、城市、幽灵本来就在地球上时，这份视图才真的只是地球那一份。
  */
+/**
+ * **某个单位自己的视野**（2026-12-17）：以它为中心的视野圆（同图、遮挡/超感知同口径）。
+ *
+ * 给 `uncontrolled` 单位的单兵 AI 用：它们不再给玩家提供视野（见 forEachVisionSource），
+ * 但它们自己还得看得见——AI 拿到的 playerView 要用这个可见集，而不是玩家的 visible。
+ */
+export function visibleTilesForUnit(s: GameState, u: Unit): Set<number> {
+  const out = new Set<number>();
+  const id = boardIdOf(u);
+  const board = boardOf(s, id);
+  const r = visionOf(s, u);
+  const unblocked = (s.unitTypes[u.type]?.abilities ?? []).includes('super-sense');
+  const airborne = isAirborneUnit(s, u);
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > r) continue; // 曼哈顿圆（和 inVisionRange 同口径？先按曼哈顿）
+      const x = u.x + dx;
+      const y = u.y + dy;
+      if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
+      if (!airborne && !unblocked && terrainBlocksSight(s, id, u.x, u.y, x, y)) continue;
+      out.add(y * board.w + x);
+    }
+  }
+  return out;
+}
+
 export function viewOnBoard(view: PlayerView, id: BoardId): PlayerView {
   const units = view.state.units.filter((u) => boardIdOf(u) === id);
   const cities = view.state.cities.filter((c) => boardIdOf(c) === id);

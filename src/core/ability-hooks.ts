@@ -87,6 +87,11 @@ export interface AbilityApi {
     type: string,
     opts?: { ignoreUnits?: boolean },
   ): boolean;
+  /**
+   * 这个单位在 (x, y) 落点上能不能砸到这座城（蜡像 AI“没单位时打城”用，2026-12-17）。
+   * 规则层实现（`canSiegeAt` 逐格问）——扩展不 import rules.ts（会成环），走这里。
+   */
+  canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean;
   freeNeighbor(s: GameState, u: Unit, type: string): { x: number; y: number } | null;
   /**
    * `u` 脚下那一格的地形（**按它所在的那张图**取）。
@@ -232,6 +237,8 @@ export interface AbilityApi {
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;
+  /** 单位当前的有效数值（含地形/光环/状态/扩展改甲；2026-12-18 给收容孽蜥第 3 条看目标护甲用） */
+  effectiveStats(s: GameState, u: Unit): { armor: number; atk: number };
   /**
    * 走完整的死亡流程：从棋盘删除、写战报、沉船、触发 onDeath 和 onUnitKilled。
    *
@@ -958,6 +965,8 @@ export interface AbilityHooks {
   moveCostMul?: (c: MoveCostCtx) => number;
   /** 能不能穿过敌军 */
   passThrough?: boolean;
+  /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
+  terrainPhase?: boolean;
   /** 能不能掠水（飞行、跳跃） */
   crossesWater?: boolean;
   /** 在不在空中层（能和地面单位同格）。目前只有「飞行」 */

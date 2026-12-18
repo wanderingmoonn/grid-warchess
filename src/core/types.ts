@@ -521,6 +521,32 @@ export interface UnitTypeDef {
   burst?: number;
   /** 视野半径 */
   vision: number;
+  /**
+   * 挡视线（2026-12-16，核心视野更新）：为真 = 这个单位挡别人的视线。
+   *
+   * 不写 = 不挡（默认）。为真的单位**挡一切**（不管高度，也不管自己是空中还是地面）——
+   * 空中单位挡不挡也看这个字段。看它本身不受影响，挡的是**它后面**的格子。
+   *
+   * 目前本体里只有 5 个炮塔类建筑（箭塔 / 石堡 / 炮台 / 要塞 / 碉堡）打开。
+   * 视线遮挡怎么算见 `src/core/sight.ts`。
+   */
+  blocksVision?: boolean;
+  /**
+   * 不受玩家控制（2026-12-16，粉末雨 P0）：为真 = 玩家不能操作这个单位。
+   *
+   * 不写 = 玩家可以照常操作。为真的单位：玩家对它的 MOVE / ATTACK / SIEGE /
+   * BUILD / UNIT_ACTION 一律被规则层拒掉（「不受控制」）——它只听自己的
+   * 单兵 AI（`aiProfile`）的。给收容物（如粉末雨里炸出来的新雕像）用。
+   */
+  uncontrolled?: boolean;
+  /**
+   * 友伤（2026-12-16，粉末雨 P1）：为真 = 这个单位**可以攻击自己人**。
+   *
+   * 不写 = 默认不能打自己人（同队/同盟都挡）。为真时「不能攻击友军」这条判据
+   * 对它放行：可攻击目标列表里有自己人、攻击/溅射能打到自己人。
+   * 给收容物（如雕像）和以后需要攻击自己人的兵用。
+   */
+  canHitAllies?: boolean;
   /** 固定每回合收入 */
   income?: number;
   /**
@@ -2609,6 +2635,11 @@ export interface Board {
   id: BoardId;
   kind: BoardKind;
   /**
+   * 口袋次元：下一次“把里面所有非恐怖老人单位随机传回地球”的回合（2026-12-17）。
+   * 建口袋时随机 10~20 回合后；到点传一次、再排下一个 10~20 回合。
+   */
+  pocketNextPulseTurn?: number;
+  /**
    * 这张图的环境（**旧写法：只有一条**）。
    *
    * 2026-12-03 步 2 之后优先用下面的 `hazards`（多条）。这个字段仍然认——
@@ -3035,6 +3066,11 @@ export interface GameState {
    * 缺省（undefined）时按 config 推导，所以旧存档照样能读。
    */
   aiControl?: Partial<Record<PlayerId, boolean>>;
+  /**
+   * 关卡事件 `aiControl` 的倒计时（2026-12-17）：某席位交给 AI 后，还剩多少个**该席位的回合**，
+   * 到 0 自动把 `aiControl[seat]` 收回。键 = 席位，值 = 剩余回合。
+   */
+  aiAutoTurns?: Partial<Record<PlayerId, number>>;
   /**
    * 指挥官模式的生产序列：每方一份，队首是"这一回合要造的兵种 id"。
    *

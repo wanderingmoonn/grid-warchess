@@ -1,0 +1,330 @@
+// @ts-nocheck
+/**
+ * 「收容」第二只收容物「增殖蜡像」（wax-effigy）的用例。
+ *
+ * 设计定稿：`docs/DESIGN-CONTAINMENT-WAX-2026-12-17.md`。
+ * 单独跑：`node --experimental-strip-types scripts/tests/packs/wax.test.ts`
+ */
+import { pathToFileURL } from 'node:url';
+import { test, assert, fresh, place2, stats } from '../support.ts';
+import { expansionById } from '../../../src/core/expansions.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import { effectiveStats } from '../../../src/core/rules.ts';
+import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
+import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
+import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+
+function flat() {
+  const s = fresh({ expansionIds: ['containment'] });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  refreshMemory(s);
+  return s;
+}
+
+export function run() {
+  console.log('\n增殖蜡像（wax-effigy）');
+
+  test('S0 数值：生命 30 / 护甲 5 / 移动 3 / 射程 1 / 视野 4 / 攻击 10 / 攻次 1 / 无溅射', () => {
+    const s = flat();
+    const d = s.unitTypes['wax-effigy'];
+    assert.ok(d, 'wax-effigy 应该进 unitTypes');
+    assert.equal(d.maxHp, 30);
+    assert.equal(d.armor, 5);
+    assert.equal(d.move, 3);
+    assert.equal(d.range, 1);
+    assert.equal(d.vision, 4);
+    assert.equal(d.atk, 10);
+    assert.equal(d.burst, 1);
+    assert.ok(!d.splash && (d.splashRadius ?? 0) === 0, '没有溅射半径');
+  });
+
+  test('S0 出处：不可造、不受控制、有友伤、能力=增殖/同化/熔甲', () => {
+    const s = flat();
+    const d = s.unitTypes['wax-effigy'];
+    assert.equal(d.summonedOnly, true, '不可造（只能由关卡生成）');
+    assert.equal(d.canHitAllies, true, '有友伤');
+    assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor'], '增殖 + 同化 + 熔甲');
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    assert.equal(isUnitUncontrolled(w, d), true, '不受玩家控制');
+    assert.equal(attacksPerTurn(s, w), 1, '每回合攻击次数 1');
+  });
+
+  test('S0 扩展包登记：三个能力登记在收容包里（规则书/兵种面板能查到）', () => {
+    const e = expansionById('containment');
+    assert.ok(e, '收容包在');
+    const ids = (e.abilities ?? []).map((a) => a.id);
+    for (const id of ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor']) {
+      assert.ok(ids.includes(id), `能力 ${id} 要在 CONTAINMENT.abilities 里`);
+    }
+    assert.ok((e.units ?? []).some((u) => u.id === 'wax-effigy'), '蜡像兵种要在 CONTAINMENT.units 里');
+  });
+  test('S1 增殖：每只蜡像每 3 个自己方回合在相邻空格复制一只满血蜡像（各自计数）', () => {
+    const s = flat();
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    s.current = 'A';
+    // A 结束 → B 回合开始（第 1 个自己方回合）：还在计数，不复制
+    let st = applyAction(st0(s), { type: 'END_TURN' }).state;
+    assert.equal(st.current, 'B');
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '第 1 个自己方回合不复制');
+    // 第 2 个：仍不复制
+    st = applyAction(st, { type: 'END_TURN' }).state; // B→A
+    st = applyAction(st, { type: 'END_TURN' }).state; // A→B
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '第 2 个自己方回合不复制');
+    // 第 3 个：复制一只相邻的满血蜡像
+    st = applyAction(st, { type: 'END_TURN' }).state; // B→A
+    st = applyAction(st, { type: 'END_TURN' }).state; // A→B（第 3 个自己方回合）
+    const waxes = st.units.filter((u) => u.type === 'wax-effigy');
+    assert.equal(waxes.length, 2, '第 3 个自己方回合：复制出 1 只');
+    const child = waxes.find((u) => u.id !== w.id);
+    assert.ok(child, '新蜡像是另一只');
+    assert.equal(Math.abs(child.x - w.x) + Math.abs(child.y - w.y), 1, '复制在相邻格');
+    assert.equal(child.hp, 30, '满血');
+    // 新蜡像从 0 计数：下一回合（第 4 个自己方回合）还不会立刻复制
+    st = applyAction(st, { type: 'END_TURN' }).state; // B→A
+    st = applyAction(st, { type: 'END_TURN' }).state; // A→B
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 2, '新蜡像从 0 计，不会马上又复制');
+  });
+
+  test('S1 增殖：四邻格都被占就不复制（不报错）；没有复制上限', () => {
+    const s = flat();
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    // 占满四个邻格（用建筑：蜡像 AI 不打建筑，不会被打/动）
+    for (const [x, y] of [[5, 4], [5, 6], [4, 5], [6, 5]]) place2(s, 'A', 'tower', x, y);
+    s.current = 'A';
+    let st = st0(s);
+    for (let i = 0; i < 6; i++) st = applyAction(st, { type: 'END_TURN' }).state;
+    assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '邻格全满：不复制');
+    // 没有复制上限：5 只独立的蜡像（互不相邻）各过 3 个自己方回合 → 各复制 1 只 → 10 只
+    const s2 = flat();
+    const spots = [[2, 2], [8, 2], [2, 8], [8, 8], [5, 5]];
+    for (const [x, y] of spots) place2(s2, 'B', 'wax-effigy', x, y);
+    s2.current = 'A';
+    let st2 = st0(s2);
+    for (let i = 0; i < 6; i++) st2 = applyAction(st2, { type: 'END_TURN' }).state;
+    assert.ok(st2.units.filter((u) => u.type === 'wax-effigy').length >= 10, '无复制上限（5 只 → 各复制 1 → ≥10）');
+  });
+  test('S2 锁血：全场只剩 1 只蜡像 → 挨打血量不变；出现第 2 只就恢复掉血', () => {
+    const s = flat();
+    const w = place2(s, 'B', 'wax-effigy', 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 4); // 13 攻 - 5 甲 = 8 伤害
+    s.current = 'A';
+    // 只剩这 1 只蜡像：打它 → 血量不变（30）
+    const r1 = applyAction(s, { type: 'ATTACK', unitId: m.id, targetId: w.id });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.state.units.find((u) => u.id === w.id)?.hp, 30, '只剩 1 只 → 挨打血量不变化');
+    // 第 2 只出现（摆一只新的）→ 不再锁血：再打能掉血
+    const s2 = flat();
+    const a1 = place2(s2, 'B', 'wax-effigy', 5, 5);
+    place2(s2, 'B', 'wax-effigy', 9, 9);
+    const m2 = place2(s2, 'A', 'militia', 5, 4);
+    s2.current = 'A';
+    const r2 = applyAction(s2, { type: 'ATTACK', unitId: m2.id, targetId: a1.id });
+    assert.equal(r2.ok, true);
+    const hp2 = r2.state.units.find((u) => u.id === a1.id)?.hp;
+    assert.ok(hp2 < 30, `有 2 只时不锁血：应该掉血（现在 hp=${hp2}）`);
+  });
+
+  test('S2 锁血：有 2 只时能掉血；打剩 1 只后又锁血', () => {
+    const s = flat();
+    const w1 = place2(s, 'B', 'wax-effigy', 5, 5);
+    const w2 = place2(s, 'B', 'wax-effigy', 9, 9);
+    // 用远程打（蜡像射程 1 反击不到，免得被同化干扰）——找射程 ≥2 的兵
+    const archer = place2(s, 'A', 'archer', 5, 3);
+    s.current = 'A';
+    const r1 = applyAction(s, { type: 'ATTACK', unitId: archer.id, targetId: w1.id });
+    assert.equal(r1.ok, true, r1.ok ? '' : r1.reason);
+    const hp1 = r1.state.units.find((u) => u.id === w1.id)?.hp;
+    assert.ok(hp1 !== undefined && hp1 < 30, `2 只时能掉血（hp=${hp1}）`);
+    // 第 2 只死了（手动设 0 血，不经过伤害）→ 只剩 1 只 → 再打 w1 血不变
+    const st = structuredClone(r1.state);
+    st.units.find((u) => u.id === w2.id).hp = 0;
+    const mm = st.units.find((u) => u.id === archer.id);
+    mm.acted = false; mm.moved = false; mm.attacksLeft = undefined;
+    const r2 = applyAction(st, { type: 'ATTACK', unitId: archer.id, targetId: w1.id });
+    assert.equal(r2.ok, true, r2.ok ? '' : r2.reason);
+    assert.equal(r2.state.units.find((u) => u.id === w1.id)?.hp, hp1, '死到只剩 1 只 → 又锁血（血量不再变）');
+  });
+  test('S3 同化：蜡像对非建筑单位打出实际掉血 → 原地变一只新蜡像；不破防（0 伤害）/ 建筑 / 非蜡像来源都不变', () => {
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const m = place2(s, 'B', 'militia', 5, 4);
+    // 直接调钩子（蜡像不受控，玩家不能给它下 ATTACK；这里只验同化规则）
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: m, amount: 8, source: wx, api: abilityApi });
+    assert.equal(s.units.some((u) => u.id === m.id), false, '被打出实际伤害的民兵没了');
+    const born = s.units.find((u) => u.type === 'wax-effigy' && u.owner === 'B');
+    assert.ok(born, '民兵原地变成了新的蜡像（归原主人 B）');
+    assert.equal(born.x, 5); assert.equal(born.y, 4, '原地（民兵的格子）');
+    assert.equal(born.hp, 30, '满血');
+
+    // 0 伤害（被甲吃光）→ 不同化
+    const s2 = flat();
+    const wx2 = place2(s2, 'A', 'wax-effigy', 5, 5);
+    const m2 = place2(s2, 'B', 'militia', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s2, unit: m2, amount: 0, source: wx2, api: abilityApi });
+    assert.equal(s2.units.some((u) => u.id === m2.id), true, '没实际掉血 → 不同化');
+    assert.equal(s2.units.filter((u) => u.type === 'wax-effigy').length, 1, '没多出蜡像');
+
+    // 建筑 → 不同化（tower 是建筑）
+    const s3 = flat();
+    const wx3 = place2(s3, 'A', 'wax-effigy', 5, 5);
+    const b = place2(s3, 'B', 'tower', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s3, unit: b, amount: 8, source: wx3, api: abilityApi });
+    assert.equal(s3.units.some((u) => u.id === b.id), true, '城市/建筑不被同化');
+
+    // 非蜡像来源 → 不同化
+    const s4 = flat();
+    const other = place2(s4, 'A', 'militia', 5, 5);
+    const m4 = place2(s4, 'B', 'militia', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s4, unit: m4, amount: 8, source: other, api: abilityApi });
+    assert.equal(s4.units.some((u) => u.id === m4.id), true, '不是蜡像打的 → 不同化');
+
+    // 蜡像打蜡像 → 不同化（同类不互相同化）
+    const s5 = flat();
+    const wa = place2(s5, 'A', 'wax-effigy', 5, 5);
+    const wb = place2(s5, 'B', 'wax-effigy', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s5, unit: wb, amount: 8, source: wa, api: abilityApi });
+    assert.equal(s5.units.some((u) => u.id === wb.id), true, '蜡像打蜡像不同化');
+  });
+  test('S4 熔甲/蜡化：蜡像打到（不论破防）→ 目标 +1 层蜡化，护甲 ×0.5^n，持续 3 回合', () => {
+    const s = flat();
+    // 蜡像放远（它不受控会自动行动——S5 后），m 放另一头平地：只测蜡化本身，不被蜡像打
+    const wx = place2(s, 'A', 'wax-effigy', 12, 12);
+    const m = place2(s, 'B', 'militia', 5, 4); // 平地，2 甲
+    const ab = abilityById('wax-melt-armor');
+    const strike = (dmg) => ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: dmg, api: abilityApi });
+    assert.equal(effectiveStats(s, m).armor, 2, '原本 2 甲');
+    strike(0); // 不破防（0 伤害）也要叠
+    assert.equal((m.status ?? {})['waxing'], 3, '蜡化挂上（3 回合）');
+    assert.ok(Math.abs(effectiveStats(s, m).armor - 1) < 1e-9, '1 层：护甲减半 → 1');
+    strike(8); // 再命中：叠层 + 重置
+    assert.equal((m.status ?? {})['waxing'], 3, '再命中重置为 3 回合');
+    assert.ok(Math.abs(effectiveStats(s, m).armor - 0.5) < 1e-9, '2 层：×0.25 → 0.5');
+    // 回合流逝：3 个自己方回合后蜡化消失，护甲回到 2
+    s.current = 'B';
+    let st = s;
+    for (let i = 0; i < 6; i++) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    const mm = st.units.find((u) => u.id === m.id);
+    assert.equal(((mm?.status ?? {})['waxing']) ?? 0, 0, '3 回合后蜡化消失');
+    assert.equal(effectiveStats(st, mm).armor, 2, '护甲恢复 2');
+  });
+  test('S5 单兵 AI：视野里最近的「非蜡像」单位 → 走过去打；没有单位 → 打城市；再没有 → 和同类散开', () => {
+    // ① 视野里有民兵（相邻）→ ATTACK 最近的
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const m = place2(s, 'B', 'militia', 5, 4);
+    const a1 = askWax(s, wx);
+    assert.ok(a1.actions.some((a) => a.type === 'ATTACK' && a.targetId === m.id), '视野内有单位 → 打最近的');
+
+    // ② 视野里有更远的民兵（距离 3，≤ 视野 4，但 > 射程 1）→ 先 MOVE 过去
+    const s2 = flat();
+    const wx2 = place2(s2, 'A', 'wax-effigy', 5, 5);
+    place2(s2, 'B', 'militia', 5, 2);
+    const a2 = askWax(s2, wx2);
+    assert.ok(a2.actions.some((a) => a.type === 'MOVE'), '够不着 → 先移动');
+
+    // ③ 视野里没有单位，但有敌城 → 砸城（SIEGE）
+    const s3 = flat();
+    const city = s3.cities.find((c) => c.owner === 'B');
+    assert.ok(city, '要有座 B 的城');
+    const wx3 = place2(s3, 'A', 'wax-effigy', city.x + 2, city.y + 1);
+    s3.units = [wx3];
+    refreshMemory(s3);
+    const a3 = askWax(s3, wx3);
+    assert.ok(a3.actions.some((a) => a.type === 'SIEGE'), '没单位 → 砸城');
+
+    // ④ 视野里没单位也没城，有同类挤在一起 → 散开（MOVE）
+    const s4 = flat();
+    const w1 = place2(s4, 'A', 'wax-effigy', 5, 5);
+    place2(s4, 'A', 'wax-effigy', 5, 6);
+    const a4 = askWax(s4, w1);
+    assert.ok(a4.actions.some((a) => a.type === 'MOVE'), '没单位没城 → 和同类散开');
+
+    // ⑤ 视野里没有可攻击目标、但有城、同类挤在一起 → 先和同类散开（不再直接砸城）
+    const s5 = flat();
+    const city5 = s5.cities.find((c) => c.owner === 'B');
+    const w5 = place2(s5, 'A', 'wax-effigy', city5.x + 2, city5.y + 1);
+    place2(s5, 'A', 'wax-effigy', city5.x + 2, city5.y + 2);
+    s5.units = [w5, ...s5.units.filter((u) => u.type === 'wax-effigy' && u.id !== w5.id)];
+    refreshMemory(s5);
+    const a5 = askWax(s5, w5);
+    assert.ok(a5.actions.some((a) => a.type === 'MOVE'), '视野内没目标 → 先和同类散开（哪怕有城）');
+    assert.ok(!a5.actions.some((a) => a.type === 'SIEGE'), '散开优先于砸城');
+  });
+  test('S6 美术：增殖沿用父母美术；同化用被同化单位美术；其他/无→随机', () => {
+    const { assignWaxArt, waxArtOf, registerWaxArtPool } = waxArtMod;
+    registerWaxArtPool(() => ['militia', 'spearman', 'archer']);
+    const s = flat();
+    const w = place2(s, 'A', 'wax-effigy', 5, 5);
+    const spawn = place2(s, 'A', 'wax-effigy', 6, 5);
+    // 增殖：沿用父母（w 没自定义美术 → 用父母 type 当美术）
+    assignWaxArt(s, spawn, { mode: 'clone', parent: w });
+    assert.equal(waxArtOf(spawn), 'wax-effigy', '增殖沿用父母的美术');
+    // 同化：被同化单位民兵 → militia
+    const victim = place2(s, 'B', 'militia', 7, 5);
+    const spawn2 = place2(s, 'A', 'wax-effigy', 7, 5);
+    assignWaxArt(s, spawn2, { mode: 'assimilate', victim });
+    assert.equal(waxArtOf(spawn2), 'militia', '同化 → 用被同化单位的美术');
+    // 其他 → 随机池
+    const spawn3 = place2(s, 'A', 'wax-effigy', 8, 5);
+    assignWaxArt(s, spawn3, { mode: 'other' });
+    assert.ok(['militia','spearman','archer'].includes(waxArtOf(spawn3)), '其他 → 随机池');
+    registerWaxArtPool(null);
+  });
+  test('S7 恐怖老人衰朽光环：半径 2 内不分敌我（非自己）每回合 +2 层衰朽；半径外不加、自己不加', () => {
+    const s = fresh({ expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; refreshMemory(s);
+    const el = place2(s, 'B', 'horror-elder', 5, 5);
+    /* 厚血单位（400 血）——老人不受控 AI 会在 B 回合开始打它们，杀不死才看得到光环的衰朽层数 */
+    const foe = place2(s, 'A', 'militia', 6, 5); foe.maxHpBonus = 400; foe.hp = 400;   // 距 1 → 加
+    const ally = place2(s, 'B', 'militia', 5, 7); ally.maxHpBonus = 400; ally.hp = 400; // 距 2，友军 → 也加（不分敌我）
+    const far = place2(s, 'A', 'militia', 8, 5); far.maxHpBonus = 400; far.hp = 400;     // 距 3 → 不加
+    // 直接调光环能力的 onTurnStart（不跑 END_TURN 的 AI——老人会攻击半径内的目标 → 命中还会叠 +10 衰朽）
+    const aura = abilityById('elder-aura');
+    assert.ok(aura?.hooks?.onTurnStart?.length, 'elder-aura 能力有 onTurnStart');
+    aura.hooks.onTurnStart[0].apply({ state: s, self: el, owner: 'B', board: 'earth', api: abilityApi });
+    assert.equal(foe.status?.decay, 2, '敌人 +2 层衰朽');
+    assert.equal(ally.status?.decay, 2, '友军也 +2（不分敌我）');
+    assert.equal(far.status?.decay, undefined, '半径外不加');
+    assert.equal(el.status?.decay, undefined, '自己不加');
+  });
+}
+
+/** 问蜡像的单兵 AI 要做什么（和 containment.test 的 askStatue 同一套） */
+function askWax(s, wx) {
+  // 蜡像是不受控的：它不再给 A 提供视野 → 用**它自己的视野**建视图（和 uncontrolledClaimFor 一致）
+  const own = visibleTilesForUnit(s, wx);
+  const pv = playerView(s, 'A', false, true, { earth: Array.from(own) });
+  const view = pv.state;
+  const unit = view.units.find((u) => u.id === wx.id);
+  return unitAiClaimsOf({
+    view,
+    unit,
+    def: view.unitTypes['wax-effigy'],
+    api: abilityApi,
+    own: [],
+    rejected: new Set(),
+    foes: view.units.filter((u) => u.owner !== 'A'),
+    allies: view.units.filter((u) => u.owner === 'A' && u.id !== unit.id),
+    visible: new Set(pv.visible),
+  });
+}
+
+/** 把局面切到 A 的回合开始（确保从 B（蜡像主人）之前的 A 回合起走） */
+function st0(s) {
+  s.current = 'A';
+  return s;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

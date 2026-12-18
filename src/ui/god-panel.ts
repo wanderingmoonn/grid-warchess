@@ -342,7 +342,7 @@ function brushHint(ui: GodUi, s: GameState): string {
     case 'city':
       return '笔刷：城市 —— 点 2×2 的左上角，橙格是能放的位置';
     case 'erase':
-      return '笔刷：橡皮 —— 点单位擦单位，点空城擦城；按住拖过去能连着擦';
+      return '笔刷：橡皮 —— 点单位擦单位、点城擦城、点地上的标记（粉末雨/地雷）也能擦；按住拖过去能连着擦';
     case 'terrain':
       return `笔刷：${terrainNameOf(ui.brush.terrain)} —— 点一格改地形，或按住拖过去整片刷（城格和站着东西的格改不了）`;
     default:

@@ -18,6 +18,7 @@ import { godFogOff } from './types.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { spotlightCellsOn } from './spotlight.ts';
 import { reconCellsOn } from './recon.ts';
+import { visionSourceSees } from './sight.ts';
 
 // ── 几何 ──
 //
@@ -294,12 +295,18 @@ export function combatTargetOf(s: GameState, action: CombatAction): BoardUnit | 
  * 规则层把 `forEachVisionSource` 注入进来，两边共用同一份判定。
  */
 
-/** 一个视野来源：哪张图上、圆心、半径（欧氏，和 `visibleTilesOn` 同一套） */
+/**
+ * 一个视野来源：哪张图上、圆心、半径。
+ *
+ * `unit` 只有"单位来源"才有（城市来源没有）——2026-12-16 视线遮挡要问它
+ * "是不是空中单位"（空中不被遮挡）。不写 `unit` 的来源按地面算。
+ */
 export interface VisionSource {
   board: BoardId;
   x: number;
   y: number;
   r: number;
+  unit?: Unit;
 }
 
 /** 规则层注入：把某一方此刻的视野来源喂给 `fn`（含扩展修正后的视野） */
@@ -309,6 +316,46 @@ export function registerVisionSources(
   fn: (s: GameState, p: PlayerId, cb: (v: VisionSource) => void) => void,
 ): void {
   visionSourceWalker = fn;
+}
+
+/**
+ * 规则层注入：**某个单位此刻的实际视野半径**（含地形/驻军/状态/扩展钩子）。
+ *
+ * 为什么放这里：`visionOf` 住在 `rules.ts`（它会跑扩展的 `modifyVision` 钩子和状态修正），
+ * 而收容包里"凝视"这类判断要读"实际视野"，又不能 import `rules.ts`（会成环，见
+ * `src/core/containment/README.md`）。用和 `registerVisionSources` 同一个注入法：
+ * `rules.ts` 加载时注册，收容等低层模块用 `visionRadiusOf(s, unit)` 查。
+ * 没注入时返回 -1（调用方回退自己的估算）。
+ */
+let visionRadiusReader: ((s: GameState, unit: Unit) => number) | null = null;
+
+export function registerVisionRadius(fn: (s: GameState, unit: Unit) => number): void {
+  visionRadiusReader = fn;
+}
+
+/** 某个单位此刻的**实际视野半径**（走 `rules.visionOf` 注册进来的那份）；没注入返回 -1 */
+export function visionRadiusOf(s: GameState, unit: Unit): number {
+  return visionRadiusReader ? visionRadiusReader(s, unit) : -1;
+}
+
+/**
+ * 规则层注入：**某个单位这一回合走得到的格（含步数代价、绕得开障碍、不含地形高价）**。
+ *
+ * 为什么放这里：`searchMovement` 住在 `rules.ts`（要读地形、占位、扩展的 moveCost 钩子），
+ * 而收容包的单兵 AI（孽蜥/雕像/蜡像/恐怖老人）不能 import `rules.ts`（会成环）。
+ * 以前各 AI 自己在 `canStandAt` 上做曼哈顿贪心 BFS：被河/山/墙一挡就只会"朝直线走一步"，
+ * 绕不过去。现在统一用引擎的 `searchMovement`（和玩家界面高亮的可达格同一把尺子），
+ * 返回「格号 → 步耗」。
+ */
+let reachableReader: ((s: GameState, unit: Unit) => Map<number, number>) | null = null;
+
+export function registerReachableTiles(fn: (s: GameState, unit: Unit) => Map<number, number>): void {
+  reachableReader = fn;
+}
+
+/** 某单位此刻可达格（格号 → 步耗）；没注入返回空 Map（调用方回退自己的估算） */
+export function reachableTilesOf(s: GameState, unit: Unit): Map<number, number> {
+  return reachableReader ? reachableReader(s, unit) : new Map();
 }
 
 /**
@@ -331,12 +378,22 @@ export function inVisionRange(dx: number, dy: number, r: number): boolean {
  * 只看圆形视野：单位与城市各给一个圆。这一条被 `canSeeTile` 和
  * `visibleTilesOn` 共用，所以"画得亮的格"和"打得到的格"不会再各算一套。
  */
+/** 这个视野来源（单位）有没有「超感知」：有的话视野不被遮挡 */
+function sourceHasSuperSense(s: GameState, unit: Unit | undefined): boolean {
+  if (!unit) return false;
+  const def = s.unitTypes[unit.type];
+  return !!def && (def.abilities ?? []).includes('super-sense');
+}
+
 export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: number, y: number): boolean {
   if (!visionSourceWalker) return false;
   let lit = false;
   visionSourceWalker(s, p, (v) => {
     if (lit || v.board !== board) return;
-    if (inVisionRange(x - v.x, y - v.y, v.r)) lit = true;
+    if (!inVisionRange(x - v.x, y - v.y, v.r)) return;
+    // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住；
+    // 带「超感知」（能力 super-sense）的单位视野不被遮挡
+    if (visionSourceSees(s, v, x, y, false, sourceHasSuperSense(s, v.unit))) lit = true;
   });
   return lit;
 }

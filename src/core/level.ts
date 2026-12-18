@@ -31,6 +31,8 @@ import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expan
 import { ERAS, UNIT_TYPES } from './config.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
+import { containment01Evac } from '../levels/containment-01-evac.ts';
+import { containment02Wax } from '../levels/containment-02-wax.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
  *
@@ -314,6 +316,8 @@ export type LevelDo =
    * 兵源固定用关卡自己的 `deploy`——事件里再写一遍坐标，作者会有两处要同步。
    */
   | { kind: 'deploy'; seat: PlayerId }
+  /** 把某席位交给 AI 托管若干「该席位的回合」，到数后自动收回（2026-12-17，收容第 2 关） */
+  | { kind: 'aiControl'; seat: PlayerId; turns: number }
   /**
    * 改地形：把 `zone` 里符合条件的地形改成 `to`。
    *
@@ -579,6 +583,11 @@ export type LevelGoal =
    */
   | { kind: 'gold'; seat: PlayerId; amount: number; group?: number; alertWhen?: LevelWhen }
   /**
+   * **到 `afterTurn` 次行动时，全场「增殖蜡像」数量 < `max`** → `seat` 赢（2026-12-17，收容第 2 关）。
+   * 到达之后若仍 >= max → 继续（判不了输，除非 `onlyGoals` 的目标方出局）。
+   */
+  | { kind: 'waxBelow'; seat: PlayerId; afterTurn: number; max: number; group?: number }
+  /**
    * 打掉（或占领）**指定的某座城**算赢（2026-12-08 加的）。
    *
    * ── 为什么要有这一种 ────────────────────────────────────────────
@@ -654,6 +663,9 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
     // 守方是别人、我要去打它的时候，说的是"在多少步内解决掉它"
     if (me && goal.seat !== me) return `${goal.untilTurn} 次行动内解决对方`;
     return `守住 ${goal.untilTurn} 次行动`;
+  }
+  if (goal.kind === 'waxBelow') {
+    return `${goal.afterTurn} 次行动时，场上「增殖蜡像」少于 ${goal.max} 只`;
   }
   if (goal.kind === 'gold') {
     if (me && goal.seat !== me) return `对方要攒到 ${goal.amount} 金币（别让它攒到）`;
@@ -2787,6 +2799,9 @@ export const LEVELS: LevelDef[] = [
   mainCh4HoldIron,
   mainCh4OilPort,
   mainCh4IronDock,
+  /* ── 收容扩展章节（2026-12-17）── */
+  containment01Evac,
+  containment02Wax,
 ];
 
 /**
@@ -3894,7 +3909,24 @@ function normalizeGoals(
       continue;
     }
 
-    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / assassinate / gold）`);
+    if (kind === 'waxBelow') {
+      const seat = seatOf(g.seat, '胜利条件「蜡像少于」的那一方');
+      if (!seat) continue;
+      const afterTurn = Math.round(Number(g.afterTurn));
+      const max = Math.round(Number(g.max));
+      if (!Number.isFinite(afterTurn) || afterTurn < 1 || afterTurn > 999) {
+        errors.push(`胜利条件「蜡像少于」的判定回合要在 1~999（现在 ${String(g.afterTurn)}）`);
+        continue;
+      }
+      if (!Number.isFinite(max) || max < 1 || max > 999) {
+        errors.push(`胜利条件「蜡像少于」的上限要在 1~999（现在 ${String(g.max)}）`);
+        continue;
+      }
+      out.push({ kind: 'waxBelow', seat, afterTurn, max, ...groupOf(g.group, '蜡像少于', errors) });
+      continue;
+    }
+
+    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / assassinate / takeCity / gold / waxBelow）`);
   }
   return out.length > 0 ? out : undefined;
 }
@@ -4071,6 +4103,20 @@ function normalizeDo(
       return undefined;
     }
     return { kind: 'deploy', seat };
+  }
+
+  if (kind === 'aiControl') {
+    const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
+    if (!seated.includes(seat)) {
+      errors.push(`事件「${id}」要把第 ${String(a.seat)} 家交给 AI，但这一关只坐 ${seated.join(' / ')}`);
+      return undefined;
+    }
+    const turns = Math.round(Number(a.turns));
+    if (!Number.isFinite(turns) || turns < 1 || turns > 99) {
+      errors.push(`事件「${id}」交给 AI 的回合数要在 1~99（现在 ${String(a.turns)}）`);
+      return undefined;
+    }
+    return { kind: 'aiControl', seat, turns };
   }
 
   if (kind === 'terrain') {

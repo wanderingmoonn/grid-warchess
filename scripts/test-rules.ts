@@ -492,7 +492,12 @@ import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
+import { run as runVisionLos } from './tests/vision-los.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
+import { run as runWax } from './tests/packs/wax.test.ts';
+import { run as runElder } from './tests/packs/elder.test.ts';
+import { run as runLizard } from './tests/packs/lizard.test.ts';
+import './tests/packs/containment-levels.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -1443,6 +1448,11 @@ test('攻击造成伤害并触发反击', () => {
 
 test('远程单位站在射程外输出不吃反击', () => {
   const s = fresh();
+  /*
+   * 2026-12-16 起有视线遮挡：随机图 (5,6) 可能是沼泽（高度 −1），
+   * 站在洼地看平地会被高度挡住——所以先把这一小块抹成平原，只测"射程外不吃反击"。
+   */
+  flattenTerrain(s);
   const archer = findUnit(s, 'A', 'archer');
   const target = findUnit(s, 'B', 'militia');
   archer.x = 5;
@@ -12946,6 +12956,18 @@ test('城底下站着单位时不给盖，擦掉单位就先擦单位', () => {
     false,
     '应该先把那个兵擦掉',
   );
+});
+
+test('橡皮擦也能擦地上的留痕（mark）：这一格的一条/多条全擦掉，别格不动', () => {
+  const s = fresh({ godMode: true });
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 5, charges: 1 });
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 5, charges: 1 }); // 同格叠两条
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 6, charges: 1 });
+  const r = removeAt(s, 5, 5);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const left = marksOf(r.state);
+  assert.equal(left.some((m) => m.x === 5 && m.y === 5), false, '这一格的留痕要全擦掉');
+  assert.equal(left.some((m) => m.x === 5 && m.y === 6), true, '别格的留痕不动');
 });
 
 test('撤走部队只撤兵，城留着当靶子', () => {
@@ -26901,8 +26923,13 @@ runWholeSave();
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
 runUnitAiCore();
+// 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
+runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）
 runContainment();
+runWax();
+runElder();
+runLizard();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');

@@ -44,8 +44,9 @@ import {
   tickChallengeOverheat,
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
+import { isAiSide } from './ai-meta.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
-import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { isAirborneUnit, rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
 import { transformUnitType } from './unit-transform.ts';
 import { baseUnitType } from './unit-variant.ts';
 import {
@@ -58,6 +59,7 @@ import {
   usesEvolutionTree,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
+import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
   AbilityApi,
@@ -194,7 +196,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -424,7 +426,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -459,6 +461,7 @@ export const abilityApi: AbilityApi = {
   distance,
   strikeDistance,
   canStandAt: (s, board, x, y, type, opts) => canStandAt(s, x, y, type, opts, board),
+  canSiegeAt: (s, attacker, city, x, y) => canSiegeAt(s, attacker, city, x, y),
   freeNeighbor,
   // 所有"凭空出现"的单位都从这条路走（召唤 / 分裂 / 孵化 / 裂殖 / 聚合）。
   // 在这里统一打标记，比让五个调用点各自记得打要可靠。
@@ -469,6 +472,8 @@ export const abilityApi: AbilityApi = {
     const u = makeUnit(s, owner, type, x, y, board);
     u.summoned = true;
     s.units.push(u);
+    // 出场钩子（2026-12-17）：扩展在单位生成的那一刻定美术/打标记
+    fireUnitSpawned(s, u);
   },
   tileOf: (s, u) => tileUnder(s, u),
   /**
@@ -540,6 +545,7 @@ export const abilityApi: AbilityApi = {
   convert: (s, unit, owner, logText) => convertUnit(s, unit, owner, logText),
   maxHpOf: (s, u) => maxHpOf(s, u),
   computeDamage: (s, attacker, defender, isCounter) => computeDamage(s, attacker, defender, isCounter),
+  effectiveStats: (s, u) => effectiveStats(s, u),
   splashRadiusOf: (s, u) => splashRadiusOf(s, u),
   attacksPerTurn: (s, u) => attacksPerTurn(s, u),
   killUnit: (s, victim, killer, logText) => killUnit(s, victim, killer, logText),
@@ -557,6 +563,17 @@ export const abilityApi: AbilityApi = {
   unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
   movePower: (s, u) => movePower(s, u),
 };
+
+/**
+ * 单位出场通知（2026-12-17）：`api.spawn` 与上帝模式 `placeUnit` 等处调用。
+ * 扩展的 `onUnitSpawned` 钩子在这里拿得到刚生成的单位。
+ */
+function fireUnitSpawned(s: GameState, unit: Unit): void {
+  for (const e of activeExpansions(s)) {
+    e.hooks.onUnitSpawned?.({ state: s, unit, api: abilityApi });
+  }
+}
+
 
 const skillApi: SkillApi = {
   ...abilityApi,
@@ -2306,6 +2323,8 @@ export function crossesWater(def: UnitTypeDef): boolean {
 export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   if (def.domain === 'water') return navigable(terrain);
   if (passable(terrain)) return true;
+  // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
+  if (hasFlag(def, 'terrainPhase')) return true;
   // 掠水/飞行：水面、深水都能过（空中层连山都能过，这里只回答"水"这一档）
   return crossesWater(def) && (terrain === 'water' || terrain === 'deep');
 }
@@ -3776,14 +3795,33 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
   return true;
 }
 
+/**
+ * 这个（友方）单位身上有没有 `canHitAllies`：有的话它**可以被友军选中当目标**
+ * （2026-12-16 23:50 用户补的副作用——不然玩家没法处理「自己单位转化成雕像」）。
+ */
+function targetIsHittableByAlly(s: GameState, u: Unit): boolean {
+  return utype(s, u.type)?.canHitAllies === true;
+}
+
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
   if (!canAttack(unit)) return [];
+  /*
+   * 友伤（2026-12-16，粉末雨 P1 + 23:50 用户补的副作用）两边都要放行：
+   *   · 攻击方开了 `canHitAllies` → 可以打自己人；
+   *   · 目标身上有 `canHitAllies` → **友军也能把它列为攻击目标**（否则玩家没法
+   *     处理"自己单位转化成的雕像"）；但同盟之间本来就不能互打——见
+   *     `canStrike` 里的 `canHitAllies` 放行。仍不能打自己。
+   * 默认（两边都没开）：对手、非同盟、非自己——和以前完全一样。
+   */
+  const hitAllies = utype(s, unit.type)?.canHitAllies === true;
   return s.units.filter(
     (u) =>
-      u.owner !== unit.owner &&
-      // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
-      // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
-      !sameTeam(s, unit.owner, u.owner) &&
+      u.id !== unit.id &&
+      (hitAllies ||
+        targetIsHittableByAlly(s, u) ||
+        // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
+        // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
+        (u.owner !== unit.owner && !sameTeam(s, unit.owner, u.owner))) &&
       canStrike(s, unit, u) &&
       // 看得见才打得到（开雾时才管）。派生的候选列表和真正的校验共用这一条，
       // 否则 AI 会提一个必被拒的动作，界面也会画一个点不动的红框。
@@ -3791,7 +3829,8 @@ export function attackableTargets(s: GameState, unit: Unit): Unit[] {
       // 这里也要过隐匿判定：藏在林子里的兵，格子看得见不等于**它**看得见。
       // 以前只查地形，能打到是因为界面压根不画它、AI 又只吃 playerView，
       // 属于"碰巧打不到"；把条件写进候选表，才是真的打不到。
-      unitInSightOf(s, unit.owner, u),
+      // 不受控单位用自己的视野看（2026-12-17 起它不再给玩家提供视野）。
+      unitSeesTarget(s, unit, u),
   );
 }
 
@@ -3826,7 +3865,9 @@ function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType
 export function siegeTargets(s: GameState, unit: Unit): City[] {
   if (unit.acted || unit.attacksLeft === 0 || underConstruction(unit) || !isArmed(s, unit)) return [];
   return s.cities.filter((city) => {
-    if (!isActiveCity(city) || sameTeam(s, city.owner, unit.owner)) return false;
+    // 友伤（2026-12-18）：开了 canHitAllies 的单位能把同阵营城市也列为可攻城目标
+    if (!isActiveCity(city)) return false;
+    if (utype(s, unit.type)?.canHitAllies !== true && sameTeam(s, city.owner, unit.owner)) return false;
     if (boardIdOf(city) !== boardIdOf(unit) || !cityInSightOf(s, unit.owner, city)) return false;
     return siegeAim(s, unit, city).ok;
   });
@@ -4330,7 +4371,8 @@ function splashVictims(
    */
   const board = opts.onBoard ?? boardIdOf(attacker);
   for (const v of s.units) {
-    if (sameTeam(s, v.owner, attacker.owner)) continue;
+    // 友伤（2026-12-16，P1）：攻击者开了 canHitAllies 时溅射也能波及自己人
+    if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, v.owner, attacker.owner)) continue;
     if (boardIdOf(v) !== board) continue;
     if (skip.has(v.id)) continue;
     // 占到任意一格就算被覆盖：多格单位只挨一份（名单按单位去重）
@@ -4642,6 +4684,13 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     if (isEliminated(s, goal.seat)) return null;
     return (s.players[goal.seat]?.gold ?? 0) >= goal.amount ? goal.seat : null;
   }
+  if (goal.kind === 'waxBelow') {
+    // 到 afterTurn 次行动时：全场活着的「增殖蜡像」< max → seat 赢（2026-12-17，收容第 2 关）
+    if (s.turn < goal.afterTurn) return null;
+    if (isEliminated(s, goal.seat)) return null;
+    const n = s.units.filter((u) => u.type === 'wax-effigy' && u.hp > 0).length;
+    return n < goal.max ? goal.seat : null;
+  }
   if (goal.kind === 'escort') {
     const arrived = s.units.some(
       (u) =>
@@ -4769,6 +4818,8 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     return stillHolding ? null : goal.seat;
   }
 
+  // 其余 kind 都在上面 return 了；这里以下只剩 assassinate（帮助 TS 收窄）
+  if (goal.kind !== 'assassinate') return null;
   // assassinate：被斩那一方场上已经没有这个兵种的兵了
   /*
    * 先确认这个兵种在本局**存在**。
@@ -4916,7 +4967,7 @@ function checkWinner(s: GameState): PlayerId | null {
     if (onlyGoals) {
       const goalSeats = new Set<PlayerId>();
       for (const g of goals) {
-        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive') {
+        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive' || g.kind === 'waxBelow') {
           goalSeats.add(g.seat);
         }
       }
@@ -5656,19 +5707,43 @@ export function mergeDraftStep(
  * 统一在动作分发之前挡一次，而不是在 doMove / doAttack 里各写一遍：
  * 漏掉一个入口就是"能走不能打"这种半封印的 bug，而且很难发现。
  */
-function commandBlockedBy(s: GameState, action: Action): string | null {
+/**
+ * 这个单位是否「不受玩家控制」（P0 兵种级 `uncontrolled` **或** 单位级覆写）。
+ *
+ * 单位级覆写（2026-12-17，粉末雨 P5）：`unit.custom['containment:uncontrolled'] === true`
+ * 或 `unit.custom.uncontrolled === true`。**核心读这一个键**——给"个别单位"
+ * 用（比如粉末雨炸出来的新雕像），而不是整个兵种。
+ */
+export function isUnitUncontrolled(unit: Unit, def?: UnitTypeDef): boolean {
+  if (def?.uncontrolled === true) return true;
+  const c = unit.custom;
+  if (!c) return false;
+  return c['containment:uncontrolled'] === true || c.uncontrolled === true;
+}
+
+function commandBlockedBy(s: GameState, action: Action, allowUncontrolled = false): string | null {
   if (
     action.type !== 'MOVE' &&
     action.type !== 'ATTACK' &&
     action.type !== 'SIEGE' &&
     action.type !== 'HERO_SKILL' &&
     action.type !== 'BUILD' &&
-    action.type !== 'USE_DEVICE'
+    action.type !== 'USE_DEVICE' &&
+    action.type !== 'UNIT_ACTION'
   ) {
     return null;
   }
   const unit = s.units.find((x) => x.id === action.unitId);
   if (!unit) return null;
+  /*
+   * 不受玩家控制（2026-12-16，粉末雨 P0）：兵种开了 `uncontrolled` 的单位，
+   * 玩家（`by` = s.current，即走命令这一方）不能给它下任何主动命令。
+   * 它自己不听命令——只听 `aiProfile` 的单兵 AI。那条路是 `runUncontrolledForTurn`
+   * 自己用 `allowUncontrolled = true` 走内部入口，不算玩家命令。
+   */
+  if (!allowUncontrolled && isUnitUncontrolled(unit, utype(s, unit.type))) {
+    return `${utype(s, unit.type)?.name ?? '这个单位'}不受控制`;
+  }
   for (const e of activeExpansions(s)) {
     const reason = e.hooks.canCommand?.({ state: s, unit });
     if (reason) return reason;
@@ -6115,6 +6190,16 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     deploySeat(s, act.seat);
     return;
   }
+  if (act.kind === 'aiControl') {
+    /*
+     * 把某席位交给 AI 托管 `turns` 个「该席位的回合」（2026-12-17，收容第 2 关）。
+     * 写 `s.aiControl[seat] = true`（isAiSide 会读它 → main 的 runAiLoop 会自动走这一方）；
+     * 倒计时记在 `s.aiAutoTurns[seat]`，每次轮到该席位时 -1，到 0 收回。
+     */
+    s.aiControl = { ...(s.aiControl ?? {}), [act.seat]: true };
+    s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [act.seat]: act.turns };
+    return;
+  }
   if (act.kind === 'terrain') {
     applyTerrainEvent(s, act);
     return;
@@ -6393,6 +6478,31 @@ export function simulateCombat(s: GameState, action: Extract<Action, { type: 'AT
 }
 
 export function applyAction(s: GameState, action: Action, actor?: PlayerId): ActionResult {
+  return applyActionRaw(s, action, actor);
+}
+
+/**
+ * AI 替「不受控制」单位执行它自己单兵 AI 要来的动作（2026-12-17）。
+ *
+ * 为什么单独开一个口子：`不受控制` 的语义是"**玩家**不能给它下命令"，
+ * 不是"连它自己单兵 AI 要做什么都做不了"。AI 席位的接管层（`unit-ai-turn.ts`）
+ * 会给这些单位问出动作，但主循环走的是公开的 `applyAction`，会被
+ * `commandBlockedBy` 以「XX不受控制」拒掉——于是 AI 席位的孽蜥/雕像永远站着不动
+ * （玩家回合开局有 `runUncontrolledForTurn` 兜底，所以只有"不受控单位在 AI 席位"
+ * 才暴露）。
+ *
+ * 约束：只有**轮到 `s.current` 这一席、且动作指向的是「不受控制」的单位**才放行；
+ * 玩家给不受控单位下命令走的仍是 `applyAction`（照拒）。别把它当玩家后门。
+ */
+export function applyUnitAiAction(s: GameState, action: Action): ActionResult {
+  const actorId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
+  const unit = actorId ? s.units.find((u) => u.id === actorId) : undefined;
+  const allow = !!unit && isUnitUncontrolled(unit, utype(s, unit.type));
+  return applyActionRaw(s, action, s.current, allow);
+}
+
+/** 内部入口：允许命令「不受控制」的单位（只给 `runUncontrolledForTurn` / `applyUnitAiAction` 用） */
+function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUncontrolled = false): ActionResult {
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
   const by = actor ?? s.current;
@@ -6425,7 +6535,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 
-  const blocked = commandBlockedBy(next, action);
+  const blocked = commandBlockedBy(next, action, allowUncontrolled);
   if (blocked) return { ok: false, reason: blocked };
 
   const result: ActionResult = (() => {
@@ -6599,6 +6709,74 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   }
 
   return result;
+}
+
+/**
+ * 玩家回合开始时，自动执行这一方所有「不受控制」（`uncontrolled`）的单位。
+ *
+ * 用户 2026-12-16 23:50：不受控单位应该**在玩家移动单位之前**就执行自己的单兵 AI
+ * ——否则玩家回合里根本没有时刻去跑它们。
+ *
+ * 做法：对 `s.current` 这一方的每个 `uncontrolled` 单位，按它的 `aiProfile`
+ * （走 `unit-ai.ts` 的 `unitAiClaimsOf`，和接管层同一套口径）问它要做什么；
+ * 有 `claim` 就按顺序用内部入口 `applyActionRaw(..., allowUncontrolled=true)` 执行，
+ * 直到它动不了（`moved && acted`、或 claim 空了）为止。
+ *
+ * ⚠️ 这里**只动不受控单位自己的命令**——玩家自己点的动作照旧被 `commandBlockedBy`
+ * 挡（`不受控制`）。`allowUncontrolled` 只在本函数内部用，不是给玩家留的后门。
+ */
+function runUncontrolledForTurn(s: GameState): void {
+  const me = s.current;
+  // 没有 aiProfile 就不跑（和接管层同一个口径：不写 aiProfile / autonomy ≤ 0 的不会问）
+  for (let guard = 0; guard < 16; guard++) {
+    const uc = s.units.filter((u) => u.owner === me && u.hp > 0 && isUnitUncontrolled(u, utype(s, u.type)));
+    if (uc.length === 0) return;
+    let progressed = false;
+    for (const u of uc) {
+      // 已经动完的就不问
+      if (u.acted && u.moved) continue;
+      const claim = uncontrolledClaimOf(s, u);
+      if (!claim || claim.length === 0) continue;
+      for (const action of claim) {
+        const actorId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
+        if (actorId !== u.id) continue;
+        const r = applyActionRaw(s, action, me, true);
+        if (r.ok) {
+          // ⚠️ applyActionRaw 返回的是**新对象**（克隆出来的 `state`）——要把结果写回 s
+          copyActionResult(s, r.state);
+          progressed = true;
+          break; // 一个动作成功后，这一轮结束——下面重新扫（状态已变）
+        }
+      }
+    }
+    if (!progressed) return;
+  }
+}
+
+/**
+ * 把 `applyActionRaw` 返回的新 state 写回原 `s`（同一引用）。
+ * 只换字段、不换对象——调用方（doEndTurn）手里握的是这个 `s`。
+ */
+function copyActionResult(s: GameState, next: GameState): void {
+  // 逐个顶层字段：next 是 structuredClone 出来的，直接 assign
+  const dst = s as unknown as Record<string, unknown>;
+  const src = next as unknown as Record<string, unknown>;
+  for (const k of Object.keys(src)) dst[k] = src[k];
+}
+
+/**
+ * 问一个「不受控制」单位的单兵 AI 要做什么（和接管层 `unit-ai-turn.ts` 同一口径）。
+ * 返回动作列表（可能空）。没写 `aiProfile` / 没注册 profile → 返回 null（不动）。
+ */
+function uncontrolledClaimOf(s: GameState, u: Unit): Action[] | null {
+  // 动态 import 避免 rules ↔ unit-ai 模块循环（unit-ai-core 会 import rules）
+  return uncontrolledUnitAi(s, u);
+}
+
+/** 由 `unit-ai-turn.ts` 在模块初始化时注入——rules 不直接 import 它（避免循环依赖） */
+let uncontrolledUnitAi: (s: GameState, u: Unit) => Action[] | null = () => null;
+export function registerUncontrolledUnitAi(fn: (s: GameState, u: Unit) => Action[] | null): void {
+  uncontrolledUnitAi = fn;
 }
 
 /** 逐图清理失去支撑的桥面，河床一直保存在格子里。 */
@@ -6888,7 +7066,12 @@ function doAttack(
   if (boardIdOf(attacker) !== boardIdOf(defender)) {
     return { ok: false, reason: '不在同一张图上，打不到' };
   }
-  if (!neutralBridge && sameTeam(s, defender.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军' };
+  if (
+    !neutralBridge &&
+    utype(s, attacker.type)?.canHitAllies !== true &&
+    utype(s, defender.type)?.canHitAllies !== true &&
+    sameTeam(s, defender.owner, attacker.owner)
+  ) return { ok: false, reason: '不能攻击友军' };
   /*
    * 看得见才打得到。
    *
@@ -6896,7 +7079,12 @@ function doAttack(
    * 但规则层以前只看射程，于是可以对着自己视野外的东西开火。
    * 这条放在 `isArmed` 之后：先告诉玩家"这兵没武器"，再谈看不看得见。
    */
-  if (!neutralBridge && !unitInSightOf(s, attacker.owner, defender)) {
+  /*
+   * 2026-12-17 修：不受控单位**不给 owner 提供视野**之后，`unitInSightOf(attacker.owner, defender)`
+   * 对它永远是 false（owner 看不见）→ 它的 ATTACK 全被拒 → 不灭孽蜥“不会移动/打不了”。
+   * 改用 `unitSeesTarget(s, attacker, defender)`：不受控单位按**自己的视野**判（和 attackableTargets 同口径）。
+   */
+  if (!neutralBridge && !unitSeesTarget(s, attacker, defender)) {
     return { ok: false, reason: `看不见 ${utype(s, defender.type).name}（在视野外）` };
   }
 
@@ -7317,8 +7505,35 @@ function siegeAim(
   return { ok: true, hit, distance, weapon: picked?.w, moduleId: picked?.moduleId };
 }
 
+/**
+ * 某个单位自己能不能看见一座城：不受控单位用**它自己的视野**，其它单位用 owner 的视野。
+ * 城是 2×2（边长 size），任一格看得见就算看见。
+ */
+function attackerCanSeeCity(s: GameState, attacker: Unit, city: City): boolean {
+  if (!s.fog) return true;
+  if (!isUnitUncontrolled(attacker, utype(s, attacker.type))) return cityInSightOf(s, attacker.owner, city);
+  const id = boardIdOf(attacker);
+  if (boardIdOf(city) !== id) return false;
+  const r = visionOf(s, attacker);
+  const unblocked = (s.unitTypes[attacker.type]?.abilities ?? []).includes('super-sense');
+  const airborne = isAirborneUnit(s, attacker);
+  for (let dy = 0; dy < city.size; dy += 1) {
+    for (let dx = 0; dx < city.size; dx += 1) {
+      const x = city.x + dx;
+      const y = city.y + dy;
+      if (!inVisionRange(x - attacker.x, y - attacker.y, r)) continue;
+      if (!visionSourceSees(s, { board: id, x: attacker.x, y: attacker.y, r, unit: attacker }, x, y, airborne, unblocked)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 指向指定城格时，使用与实际开火相同的射程、占地和武器判定。 */
 export function canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean {
+  // 友伤（2026-12-18）：开了 canHitAllies 的单位连自己的城也能砸——
+  // 这里的口径要和 doSiege 一致；否则 AI 会以为能砸、执行时又被拒，卡在城边。
+  if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, city.owner, attacker.owner)) return false;
   return siegeAim(s, attacker, city, x, y).ok;
 }
 
@@ -7333,9 +7548,19 @@ function doSiege(
   const reason = strikeReadiness(s, attacker);
   if (reason) return { ok: false, reason };
   if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
-  if (sameTeam(s, city.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军的城市' };
+  // 友伤（2026-12-18 用户）：开了 canHitAllies 的单位也可以攻击同阵营的城市
+  // （不灭孽蜥会砸自己的城）；没开友伤的仍不能打友军城市。
+  if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, city.owner, attacker.owner)) {
+    return { ok: false, reason: '不能攻击友军的城市' };
+  }
   if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
-  if (!cityInSightOf(s, attacker.owner, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
+  /*
+   * 看得见那座城才砸得到（2026-11-21）——但**不受控单位**按它**自己的视野**判
+   * （2026-12-17 修：AI 席位的孽蜥"走过去砸城"总被「看不见那座城（在视野外）」拒掉：
+   * 不受控单位不给 owner 提供视野，`cityInSightOf(owner)` 于是看不见它自己眼前的城）。
+   * 同 `doAttack` 用 `unitSeesTarget` 的那条口径。
+   */
+  if (!attackerCanSeeCity(s, attacker, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
 
   const aim = siegeAim(s, attacker, city, hitX, hitY, weaponId);
   if (!aim.ok) return aim;
@@ -9329,6 +9554,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
           unit: u,
           val,
           hurt: (amount) => hurtUnit(s, u, amount, { attrition: true }).amount,
+          hurtPhysical: (amount) => hurtPhysical(s, u, amount),
           maxHpOf: (x) => maxHpOf(s, x),
           utypeOf: (typeId) => {
             const d = utype(s, typeId);
@@ -9508,6 +9734,27 @@ function runTurnStart(s: GameState, u: Unit, p: PlayerId, from: number, to: numb
   );
 }
 
+/**
+ * 关卡事件 `aiControl` 的倒计时（2026-12-17）：进入 `p` 的回合时，若 `aiAutoTurns[p]` 有值就 -1，
+ * 到 0 时把 `aiControl[p]` 收回（交给玩家操作）。`aiControl` 全空就删掉这个字段。
+ */
+function tickAiAutoTurns(s: GameState, p: PlayerId): void {
+  const left = s.aiAutoTurns?.[p];
+  if (left === undefined) return;
+  const next = left - 1;
+  if (next > 0) {
+    s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [p]: next };
+    return;
+  }
+  // 到 0：收回
+  const at = { ...(s.aiAutoTurns ?? {}) };
+  delete at[p];
+  s.aiAutoTurns = Object.keys(at).length > 0 ? at : undefined;
+  const ac = { ...(s.aiControl ?? {}) };
+  delete ac[p];
+  s.aiControl = Object.keys(ac).length > 0 ? ac : undefined;
+}
+
 function doEndTurn(s: GameState): ActionResult {
   // 手里还有没落位的蛋：走之前替玩家放好，否则这一方永远等不到下一回合
   if (s.pendingEgg && s.pendingEgg.owner === s.current) autoPlaceEgg(s);
@@ -9630,6 +9877,11 @@ function doEndTurn(s: GameState): ActionResult {
   // 新回合开始，所有单位的反击次数重置 + 行动力满血（见 grantTurnTo）
   grantTurnTo(s, nextPlayer);
   advanceConstruction(s, nextPlayer);
+  /*
+   * 关卡事件「aiControl」倒计时（2026-12-17）：轮到 nextPlayer 时 -1，
+   * 到 0 就自动收回这一席的 AI 托管（`isAiSide` 回到真人可操作）。
+   */
+  tickAiAutoTurns(s, nextPlayer);
 
   for (const u of s.units) {
     if (u.owner !== nextPlayer) continue;
@@ -9682,6 +9934,18 @@ function doEndTurn(s: GameState): ActionResult {
     sweepDead(s);
   }
 
+  /*
+   * 不受玩家控制（2026-12-16 23:50 用户）：轮到玩家席位时，**在玩家操作之前**让
+   * 这一方所有 `uncontrolled` 的单位先按自己的单兵 AI（`aiProfile`）跑一遍。
+   *
+   * 为什么在这：玩家回合里没人调 AI 引擎，接管层（`unit-ai-turn.ts`）只在 AI 走棋时
+   * 被跑到——不受控单位如果不在这里自动执行，就永远轮不到它动。
+   *
+   * 只对**玩家席位**（`!isAiSide`）跑：AI 席位那边的接管层本来就在 AI 抽到它时跑，
+   * 不然会跑两遍。
+   */
+  if (!isAiSide(s, nextPlayer)) runUncontrolledForTurn(s);
+
   return { ok: true, state: s };
 }
 
@@ -9706,17 +9970,40 @@ export function cityName(city: City): string {
  */
 /** `query.ts` 的 `canSeeTileOn` 靠这个拿到"谁看得见"（几何那一层只认圆） */
 registerVisionSources((s, p, fn) => {
-  forEachVisionSource(s, p, (board, x, y, r) => fn({ board, x, y, r }));
+  forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit }));
 });
 
+/**
+ * 给收容等下层模块用的**实际视野**读数（2026-12-17）。
+ * 那些模块要判"某单位的视野罩不罩得住"，但不能 import 本文件（会成环，
+ * 见 `src/core/containment/README.md`）。这里把 `visionOf` 注入进 `query.ts`。
+ */
+registerVisionRadius((s, unit) => visionOf(s, unit));
+
+/** 给收容单兵 AI 用的**可达格**（同一把尺子：searchMovement，含地形/占位/扩展改价；2026-12-18） */
+registerReachableTiles((s, unit) => searchMovement(s, unit));
+
+/**
+ * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。
+ *
+ * 2026-12-16 起多带一个 `unit`：视线遮挡要问"这个来源是不是空中单位"
+ * （空中不被遮挡）。城的来源没有 unit。
+ */
 function forEachVisionSource(
   s: GameState,
   p: PlayerId,
-  fn: (board: BoardId, x: number, y: number, r: number) => void,
+  fn: (board: BoardId, x: number, y: number, r: number, unit?: Unit) => void,
 ): void {
   for (const u of s.units) {
     if (u.owner !== p) continue;
-    fn(boardIdOf(u), u.x, u.y, visionOf(s, u));
+    /*
+     * 不受玩家控制的单位（`uncontrolled`）**不贡献视野**（2026-12-17 用户）：
+     * 它只听自己的单兵 AI，不是玩家的"眼睛"——以前它照样点亮玩家视野，玩家能白看它周围。
+     * 跳过它（城市视野照旧）。⚠️ 它自己的攻击合法性若走 tileVisibleTo，会因此看不到目标——
+     * 见 tileVisibleTo 里对 uncontrolled 单位的特判（它看自己的视野）。
+     */
+    if (isUnitUncontrolled(u, utype(s, u.type))) continue;
+    fn(boardIdOf(u), u.x, u.y, visionOf(s, u), u);
   }
   for (const city of s.cities) {
     if (city.owner !== p || !isActiveCity(city)) continue;
@@ -9769,14 +10056,19 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
   const out = new Set<number>();
   const board = boardOf(s, id);
 
-  forEachVisionSource(s, p, (b, cx, cy, r) => {
+  forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (b !== id) return;
+    // 视线遮挡（2026-12-16）：「圆 ∩ 视线没被地形高度挡住」；空中观察者不遮挡
+    const airborne = unit !== undefined && isAirborneUnit(s, unit);
+    // 「超感知」：视野不被遮挡（地形高度、挡视线的单位都挡不住）
+    const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (!inVisionRange(dx, dy, r)) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
+        if (!airborne && !unblocked && terrainBlocksSight(s, b, cx, cy, x, y)) continue;
         out.add(y * board.w + x);
       }
     }
@@ -9803,6 +10095,12 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
       if (!extra || extra.length === 0) continue;
       for (const i of extra) out.add(i);
     }
+  }
+  // 按图的额外视野（任何图都认，2026-12-17：口袋次元全图视野）
+  for (const e of activeExpansions(s)) {
+    const extra = e.hooks.extraVisionBoard?.({ state: s, player: p, board: id });
+    if (!extra || extra.length === 0) continue;
+    for (const i of extra) out.add(i);
   }
 
   /*
@@ -9862,10 +10160,13 @@ export function tileVisibleTo(
     return set.has(y * boardOf(s, id).w + x);
   }
   let lit = false;
-  forEachVisionSource(s, p, (b, cx, cy, r) => {
+  forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (lit) return;
     if (b !== id) return;
-    if (inVisionRange(x - cx, y - cy, r)) lit = true;
+    if (!inVisionRange(x - cx, y - cy, r)) return;
+    const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
+    if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit), unblocked)) return;
+    lit = true;
   });
   if (lit) return true;
   // 额外视野只有地球的索引，别的图直接跳过
@@ -9873,6 +10174,14 @@ export function tileVisibleTo(
     const i = idxOn(s, EARTH, x, y);
     for (const e of activeExpansions(s)) {
       const extra = e.hooks.extraVision?.({ state: s, player: p });
+      if (extra && extra.includes(i)) return true;
+    }
+  }
+  // 按图的额外视野（任何图都认，2026-12-17）
+  {
+    const i = idxOn(s, id, x, y);
+    for (const e of activeExpansions(s)) {
+      const extra = e.hooks.extraVisionBoard?.({ state: s, player: p, board: id });
       if (extra && extra.includes(i)) return true;
     }
   }
@@ -9915,6 +10224,26 @@ export function cityInSightOf(s: GameState, viewer: PlayerId, city: City): boole
 export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
   if (!s.fog) return true;
   return tileVisibleTo(s, p, u.x, u.y, boardIdOf(u)) && !isHiddenFrom(s, u, p);
+}
+
+/**
+ * 从**某个单位**的视角看：它能看见目标单位 u 吗（2026-12-17，给 controlled 单位用）。
+ *
+ * 不受控单位不给玩家提供视野（见 forEachVisionSource）；它自己仍按**自己的视野**
+ * （以它为中心的视野圆 + 遮挡）判断能不能打/被反击——不然它"看不见"任何人。
+ */
+export function unitSeesTarget(s: GameState, viewer: Unit, u: Unit): boolean {
+  if (!s.fog) return true;
+  if (isUnitUncontrolled(viewer, utype(s, viewer.type))) {
+    // 用自身视野：同图 + 距离 ≤ visionOf + 视线没被挡（复用 visionSourceSees 的逻辑）
+    if (boardIdOf(viewer) !== boardIdOf(u)) return false;
+    const r = visionOf(s, viewer);
+    if (!inVisionRange(u.x - viewer.x, u.y - viewer.y, r)) return false;
+    const unblocked = (s.unitTypes[viewer.type]?.abilities ?? []).includes('super-sense');
+    if (!visionSourceSees(s, { board: boardIdOf(viewer), x: viewer.x, y: viewer.y, r, unit: viewer }, u.x, u.y, isAirborneUnit(s, viewer), unblocked)) return false;
+    return !isHiddenFrom(s, u, viewer.owner);
+  }
+  return tileVisibleTo(s, viewer.owner, u.x, u.y, boardIdOf(u)) && !isHiddenFrom(s, u, viewer.owner);
 }
 
 /**

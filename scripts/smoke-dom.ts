@@ -1841,14 +1841,21 @@ check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
   let text = host.textContent ?? '';
   assert.ok(text.includes('攻击次数'), '多次攻击的兵，侧栏要写出这件事');
   assert.ok(!text.includes('多动'), '"多动"这个旧词不该再出现在界面上');
-  assert.ok(text.includes(`还剩 ${burst} / ${burst} 次`), '还没出手时应该显示满次数');
+  // 2026-12-18：属性卡只显示当前值「还剩 N 次」，总数/上限收进悬停浮层（.hover-tip）
+  assert.ok(text.includes(`还剩 ${burst} 次`), '还没出手时应该显示满次数（当前值）');
   assert.ok(!text.includes('每段'), '不能再出现"每段"这种旧口径');
+  // 找「攻击次数」那一格的浮层（第一格是生命，所以按文本匹配那一格）
+  const atkChip = [...host.querySelectorAll('.stat-chip')].find((el) => (el.textContent ?? '').includes('攻击次数'));
+  assert.ok(atkChip, '要有「攻击次数」那一格');
+  const tip = atkChip?.querySelector('.hover-tip')?.textContent ?? '';
+  assert.ok(tip.length > 0, '属性格要有悬停浮层');
+  assert.ok(tip.includes(`${burst} 次`), '悬停浮层里要写本回合上限');
 
   // 打掉一发之后，面板要跟着变——不然玩家会以为还能再打满一轮
   (mine as Unit & { attacksLeft?: number }).attacksLeft = burst - 1;
   paint();
   text = host.textContent ?? '';
-  assert.ok(text.includes(`还剩 ${burst - 1} / ${burst} 次`), '出手之后剩余次数要跟着减');
+  assert.ok(text.includes(`还剩 ${burst - 1} 次`), '出手之后剩余次数要跟着减（当前值）');
 });
 
 check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
@@ -2379,20 +2386,20 @@ check('详情面板显示的是算上修正的真实数值', () => {
   });
   const html = host.innerHTML;
   const base = st.unitTypes.militia?.atk ?? 0;
-  assert.ok(html.includes('老兵不死'), '修正明细里要写出老兵不死');
-  assert.ok(html.includes(`（攻基础 ${base}）`), `攻击力后面应该点名标出基础值 ${base}`);
-  assert.ok(
-    host.querySelector('.stat-mods .stat-mod b.up'),
-    '有加成时应该出现带 up 样式的修正行',
-  );
+  /*
+   * 2026-12-18（作者）：属性卡只显示当前数值——基础值和逐条明细都收进悬停浮层
+   * （`.stat-chip[data-hover-tip] .hover-tip`），格子里不再印「（基础 10）」「攻 · 老兵不死 +7」。
+   */
+  const atkChip = [...host.querySelectorAll('.stat-chip')].find((el) => (el.textContent ?? '').includes('攻击 / 护甲'));
+  const chip = atkChip?.querySelector('.hover-tip');
+  assert.ok(chip, '攻击/护甲格要带悬停浮层');
+  const tipText = chip!.textContent ?? '';
+  assert.ok(tipText.includes('老兵不死'), '浮层里要写出修正明细「老兵不死」');
+  assert.ok(tipText.includes(`基础：${base} /`) || tipText.includes(`基础：${base}`), `浮层里要写基础攻击 ${base}`);
   const eff = effectiveStats(st, vet);
-  assert.ok(html.includes(`<b>${eff.atk}`) || html.includes(`${eff.atk}（基础`), '面板数字要等于 effectiveStats');
-  // 2026-11-11：攻击那一格在"有修正"时会跨两列，明细紧贴在自己那格下面。
-  // 不这么放的话，明细会被挤到半格宽里，一条"老兵不死 +2"折成三行。
-  assert.ok(
-    host.querySelector('.stat-span .stat-mods'),
-    '修正明细要在跨列的那一格里面（.stat-span .stat-mods）',
-  );
+  assert.ok(html.includes(`<b>${eff.atk} / ${eff.armor}</b>`), '格子里只显示当前数值（= effectiveStats）');
+  assert.ok(!html.includes('（攻基础'), '格子里不再印「（攻基础…）」这种括号');
+  assert.ok(!host.querySelector('.stat-mods'), '明细不再铺在格子里，只在浮层里');
 });
 
 check('属性卡：数值排成两列，标签在上、数值在下', () => {
@@ -6595,6 +6602,81 @@ check('点「交给 AI」立刻换成一整条"正在打"，按停止能收回',
  * 另开一页是因为这条要的是一盘只有一只 1 血凤凰的残局，
  * 而上面那些用例在同一个页面上已经摆了一堆东西。
  */
+await checkAsync('「打到全灭」的终止条件是一方所有单位全死（不只战斗单位）', async () => {
+  /*
+   * 2026-12-18 作者：以前只看战斗单位（category === 'combat'），战斗单位死完就停，
+   * 可经济单位/建筑还在，按"全灭"讲没打完。现在要一方**所有单位**都死才停。
+   */
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      godMode: true,
+      expansionIds: [],
+    },
+    20261027,
+    {},
+  );
+  for (const t of st.tiles) {
+    t.terrain = 'plain';
+    t.cityId = null;
+  }
+  st.units = [];
+  st.cities = [];
+  const put = (owner: 'A' | 'B', type: string, x: number, y: number) => {
+    const def = st.unitTypes[type];
+    assert.ok(def, `本局没有 ${type}`);
+    const u = {
+      id: `g${st.units.length}`,
+      type,
+      owner,
+      x,
+      y,
+      hp: def!.maxHp,
+      kills: 0,
+      moved: false,
+      acted: false,
+    };
+    st.units.push(u);
+    return u;
+  };
+  // A 只剩一个战斗单位（民兵）；B 有民兵 + 一个经济单位（农民，非战斗）
+  const a = put('A', 'militia', 5, 5);
+  put('B', 'militia', 5, 6);
+  put('B', 'farmer', 8, 8); // B 的非战斗单位
+  // A 的民兵很弱：1 血
+  a.hp = 1;
+  st.current = 'B';
+
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/?loadSave=1',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) {
+    (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  }
+  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  w.eval(code);
+
+  const d = w.document;
+  const btn = d.querySelector<HTMLElement>('[data-act="god-run-dead"]');
+  assert.ok(btn, '没有「打到全灭」按钮');
+  btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 等它打完：A 的民兵一定会被打掉（A 没别的单位）；等 A 的所有单位都没了就够。
+  const deadline = Date.now() + 12000;
+  let aAlive = true;
+  while (Date.now() < deadline) {
+    const saved = JSON.parse(durableMatchText(w) ?? '{}') as { units?: Array<{ owner: string; hp: number }> };
+    const units = saved.units ?? [];
+    aAlive = units.some((u) => u.owner === 'A' && u.hp > 0);
+    if (!aAlive) break;
+    await wait(50);
+  }
+  assert.ok(!aAlive, 'A 的战斗单位被打掉后，「打到全灭」应收工（A 已无任何单位）');
+});
+
 await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它还会孵出来', async () => {
   const st = createMatch(
     {
@@ -12221,18 +12303,20 @@ console.log('\n关卡模式');
 openSetup();
 await wait(40);
 
-check('左侧三页：关卡 / 战役 / 编辑器', () => {
+check('左侧四页：关卡 / 战役 / 远征搜掠 / 编辑器', () => {
   /*
    * 2026-11-17：地图从导航里撤掉了。只有自由对局会选图，它变成战役页里的一个小窗口；
    * 上传和管理并进「编辑器」——和上传关卡是同一种事。
    * 2026-11-18：一度加过独立的「支线」页，后来并回「关卡」栏做成可折叠分组
-   * （支线不是"另一类玩法"，而是同一页里的一组关）——导航不许再长出第四项。
+   * （支线不是"另一类玩法"，而是同一页里的一组关）。
+   * 2026-12-17：用户要求「远征搜掠」也做成左边一栏、右侧显示内容（以前是点它关面板再弹整页营地），
+   *   所以现在是四页：关卡 / 战役 / 远征搜掠 / 编辑器。
    */
   const tabs = [...doc.querySelectorAll<HTMLElement>('[data-tab]')].map((el) => el.dataset.tab);
   assert.deepEqual(
     tabs,
-    ['levels', 'battle', 'editor'],
-    `三页的顺序应该是 关卡 / 战役 / 编辑器，实际 ${tabs.join(',')}`,
+    ['levels', 'battle', 'expedition', 'editor'],
+    `四页的顺序应该是 关卡 / 战役 / 远征搜掠 / 编辑器，实际 ${tabs.join(',')}`,
   );
 });
 
@@ -12813,8 +12897,10 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
   try {
     storage.removeItem(PROGRESS_KEY);
     redraw();
+    /* 扩展主题章只在开了对应扩展包时显示（`needsExpansion`，见 setup-panel） */
+    const cfgNow = (window as unknown as { state?: { config?: { expansionIds?: string[] } } }).state?.config?.expansionIds;
     assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
-      CHAPTERS.map((c) => c.id));
+      CHAPTERS.filter((c) => !c.needsExpansion || (cfgNow ?? []).includes(c.needsExpansion)).map((c) => c.id));
     const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
     assert.equal(slots.length, 5);
     assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
@@ -16298,11 +16384,13 @@ await checkAsync('远征在首页主按钮区和开始对局中均可直达，�
     assert.ok(d.querySelector('.title-actions [data-title="rogue"]'));
     d.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
     await wait(40);
-    d.querySelector<HTMLButtonElement>('.start-panel [data-open-expedition]')!.click();
-    await wait(20);
-    assert.equal(d.querySelector('.start-panel'), null);
-    assert.equal(d.querySelector('.title-screen'), null);
-    assert.ok(d.querySelector('.rogue-base [data-act="zone-start"]'));
+    // 2026-12-17：远征搜掠不再弹整页营地——它成了左栏第四页，右侧直接显示营地内容
+    d.querySelector<HTMLButtonElement>('.start-panel [data-tab="expedition"]')!.click();
+    await wait(80);
+    assert.ok(d.querySelector('.start-panel'), '面板还在（不关）');
+    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'), '右侧嵌入了营地');
+    assert.ok(d.querySelector('.rogue-embed [data-act="zone-start"]'), '营地内容（出发出勤）在右侧');
+    assert.equal(d.querySelector('.title-screen'), null, '首页已关闭');
   } finally { w.close(); }
 });
 

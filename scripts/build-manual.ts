@@ -2924,12 +2924,32 @@ function packBook(e: Exp): Book {
     .join('、');
 
   // 大包自己的「补充规则」。以前只有合册会印，单独成册的包反而漏掉
-  const notesHtml =
-    (e.manualNotes ?? []).length > 0
-      ? `<ul class="pack-notes">${(e.manualNotes ?? [])
-          .map((n) => `<li>${rich(n)}</li>`)
-          .join('')}</ul>`
-      : '';
+  /*
+   * `manualNotes` 里以 `## ` 开头的一条是**小节标题**（和合册里的 noteSectionsOf 同一个
+   * 约定，见下面注释）——这里内联拆，让收容册的「粉末雨」「增殖蜡像」变成 h4 小节标题，
+   * 而不是把 "## ..." 当普通条目印出来（2026-12-17 修）。
+   */
+  const packNotes = e.manualNotes ?? [];
+  const noteSections: Array<{ title: string | null; lines: string[] }> = [];
+  for (const n of packNotes) {
+    const m = /^##\s+(.+)$/.exec(n.trim());
+    if (m) noteSections.push({ title: m[1]!, lines: [] });
+    else {
+      if (noteSections.length === 0) noteSections.push({ title: null, lines: [] });
+      noteSections[noteSections.length - 1]!.lines.push(n);
+    }
+  }
+  const notesHtml = noteSections.length > 0
+    ? noteSections
+        .map((sec) => {
+          const head = sec.title ? `<h4>${esc(sec.title)}</h4>` : '';
+          const list = sec.lines.length
+            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${rich(l)}</li>`).join('')}</ul>`
+            : '';
+          return `${head}${list}`;
+        })
+        .join('')
+    : '';
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';

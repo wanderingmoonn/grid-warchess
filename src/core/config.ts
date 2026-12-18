@@ -499,6 +499,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 3,
     vision: 3,
     autoAttack: true,
+    blocksVision: true,
   },
   mill: {
     id: 'mill',
@@ -645,6 +646,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 3,
     vision: 3,
     autoAttack: true,
+    blocksVision: true,
   },
   watermill: {
     id: 'watermill',
@@ -831,6 +833,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     splash: 1,
     vision: 4,
     autoAttack: true,
+    blocksVision: true,
   },
   factory: {
     id: 'factory',
@@ -952,6 +955,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 4,
     vision: 4,
     autoAttack: true,
+    blocksVision: true,
   },
   arsenal: {
     id: 'arsenal',
@@ -1087,6 +1091,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 留着原来的 3 等于把这座塔的射程悄悄砍成 3，而造价和攻击都是按 4 定的。
     vision: 4,
     autoAttack: true,
+    blocksVision: true,
   },
   industrialpark: {
     id: 'industrialpark',

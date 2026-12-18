@@ -48,6 +48,7 @@ import { carrierBlock } from './carrier-block.ts';
 import { foldLimit, foldRows } from './list-fold.ts';
 import { draftedCardsHtml } from './draft-panel.ts';
 import { uiIcon } from './icons.ts';
+import { unitThumbHtml } from './unit-thumb.ts';
 import {
   MODULES,
   canMount,
@@ -820,7 +821,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
     const readyCount = myTurnNow
       ? unitsOf(s, me).filter((u) => {
           const def = s.unitTypes[u.type];
-          if (!def || def.category === 'building' || underConstruction(u)) return false;
+          if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
           return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
         }).length
       : 0;
@@ -1115,7 +1116,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
               const readyLeft = myTurn && !spectator && !s.winner
                 ? unitsOf(s, me).filter((u) => {
                     const d = s.unitTypes[u.type];
-                    if (!d || d.category === 'building' || underConstruction(u)) return false;
+                    if (!d || d.category === 'building' || d.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
                     return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
                   }).length
                 : 0;
@@ -2052,53 +2053,81 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
      */
     const yields = unitYield(s, selectedUnit);
     const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
-    const modRow = (scope: string, it: { label: string; delta: number }): string =>
-      `<div class="info-row stat-mod"><span>${scope} · ${it.label}</span><b class="${
-        it.delta >= 0 ? 'up' : 'down'
-      }">${signed(it.delta)}</b></div>`;
-    const atkChanged = eff.atk !== eff.atkBase;
-    const armorChanged = eff.armor !== eff.armorBase;
-    const stats = effectiveStats(s, selectedUnit); 
-    // 只有一个数被改过时，括号里必须点名是哪一个——不写"甲基础 1"的话，
-    // "3 / 4（基础 1）"看起来像是攻击也变成了 1
-    const baseNote =
-      atkChanged && armorChanged
-        ? `（基础 ${eff.atkBase} / ${eff.armorBase}）`
-        : atkChanged
-          ? `（攻基础 ${eff.atkBase}）`
-          : armorChanged
-            ? `（甲基础 ${eff.armorBase}）`
-            : '';
-    const statModBlock =
-      eff.atkItems.length + eff.armorItems.length > 0
-        ? `<div class="stat-mods">${eff.atkItems.map((it) => modRow('攻', it)).join('')}${eff.armorItems
-            .map((it) => modRow('甲', it))
-            .join('')}</div>`
+    const stats = effectiveStats(s, selectedUnit);
+    /*
+     * 属性卡改版（作者 2026-12-18）：**只显示当前数值**，基础值和明细条目全放进
+     * 鼠标悬停的 `.hover-tip`（挂在 body 上那套通用浮层，见 main.ts 的
+     * `data-hover-tip`）——不再在格子里写「（基础 X）」「攻 · 老兵不死 +7」那种小字，
+     * 太臃肿（截图里「17 / 32（基础 10 / 1）」折行、旁边还挂一列明细）。
+     * 一格一个 `.stat-chip` 宿主：`data-hover-tip` + 隐藏的 `.hover-tip` 数据。
+     */
+    const statTip = (title: string, lines: string[], rows: Array<{ label: string; value: string }>): string => {
+      const head = rows.length > 0
+        ? rows.map((r) => `<span class="tip-row">${escapeHtml(r.label)}：<b>${escapeHtml(r.value)}</b></span>`).join('')
         : '';
+      const det = lines.length > 0
+        ? lines.map((l) => `<span class="tip-row tip-abil">${escapeHtml(l)}</span>`).join('')
+        : '';
+      return `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(title)}</b></span>${head}${det}</span>`;
+    };
+    // 明细条目 → "攻 · 老兵不死 +7" 这种文本（放进浮层，不再铺在格子里）
+    const itemLines = (scope: string, items: Array<{ label: string; delta: number }>): string[] =>
+      items.map((it) => `${scope} · ${it.label} ${signed(it.delta)}`);
+    const rateOf = attacksPerTurn(s, selectedUnit);
+    const leftAttacks = attacksLeftOf(s, selectedUnit);
 
     // 当前属性（运行时值优先：至尊法师每回合写 u.element）
     const elNow = elementOf(s, selectedUnit);
     const hasMastery = (def.abilities ?? []).includes('element-mastery');
     const canShift = cycleOfDef(def).length > 1;
 
-    /*
-     * 攻击/护甲这一格。
-     *
-     * 带修正明细时整组跨两列（明细写在自己那格下面），没有明细时就占半格——
-     * 不加这个判断的话，一个没吃过任何加成的民兵也会空出右边一整格，
-     * 看起来像"这里本该有个数字，没加载出来"。
-     */
-    const atkRow = `<div class="info-row">
-            <span class="stat-lbl">${uiIcon('atk', 'stat-ico stat-ico-atk')}攻击 / 护甲</span>
-            <b>${eff.atk} / ${eff.armor}${baseNote}</b>
-          </div>`;
-    const atkCell = statModBlock
-      ? `<div class="stat-span">${atkRow}${statModBlock}</div>`
-      : atkRow;
+    /** 一格属性：只显示当前值（`value`），基础值与明细放在悬停 `.hover-tip` 里 */
+    const statCell = (label: string, iconHtml: string, value: string, tip: string): string =>
+      `<div class="info-row stat-chip" data-hover-tip><span class="stat-lbl">${iconHtml}${label}</span><b>${value}</b>${tip}</div>`;
 
+    /*
+     * 攻击 / 护甲：只写「17 / 32」；浮层里写基础值（10 / 1）与逐条明细
+     * （攻 · 老兵不死 +7、甲 · 收容 +31…）。没有加成时浮层就只写基础值一行。
+     */
+    const atkTip = statTip(
+      '攻击 / 护甲',
+      [
+        ...itemLines('攻', eff.atkItems),
+        ...itemLines('甲', eff.armorItems),
+      ],
+      [
+        { label: '当前', value: `${eff.atk} / ${eff.armor}` },
+        { label: '基础', value: `${eff.atkBase} / ${eff.armorBase}` },
+      ],
+    );
+    const atkCell = statCell(
+      '攻击 / 护甲',
+      uiIcon('atk', 'stat-ico stat-ico-atk'),
+      `${eff.atk} / ${eff.armor}`,
+      atkTip,
+    );
+
+    /*
+     * 头像（2026-12-18 作者）：有美术贴图就画**这个具体单位**的贴图（同兵种的不同单位
+     * 可能长得不一样：雕像随机/沿用死者、蜡像同化/随机）；没有画师或没注册美术时
+     * 才退回兜底的汉字卡片。`unitThumbHtml` 返回 null 时用原样。
+     */
+    const chipArt = unitThumbHtml(
+      {
+        type: selectedUnit.type,
+        def,
+        owner: selectedUnit.owner,
+        hp: selectedUnit.hp,
+        custom: (selectedUnit.custom ?? null) as Record<string, unknown> | null,
+        size: 34,
+        mono: selectedUnit.type === 'statue',
+        unit: selectedUnit,
+      },
+      def.name,
+    );
     return `
       <div class="unit-head">
-        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
+        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
           <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
@@ -2163,27 +2192,45 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         ''
       }
       <div class="stat-grid">
-        <div class="info-row"><span class="stat-lbl">${uiIcon('hp', 'stat-ico stat-ico-hp')}生命</span><b>${selectedUnit.hp} / ${maxHpOf(
-          s,
-          selectedUnit,
-        )}</b></div>
-        <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}移动力</span><b>${
-          eff.move !== eff.moveBase ? `${eff.move}（基础 ${eff.moveBase}）` : eff.move
-        }</b></div>
+        ${statCell(
+          '生命',
+          uiIcon('hp', 'stat-ico stat-ico-hp'),
+          `${selectedUnit.hp} / ${maxHpOf(s, selectedUnit)}`,
+          statTip('生命', [], [
+            { label: '当前', value: `${selectedUnit.hp} / ${maxHpOf(s, selectedUnit)}` },
+            { label: '基础', value: String(def.maxHp) },
+          ]),
+        )}
+        ${statCell(
+          '移动力',
+          uiIcon('move', 'stat-ico stat-ico-move'),
+          String(eff.move),
+          statTip('移动力', itemLines('移', eff.moveItems), [
+            { label: '当前', value: String(eff.move) },
+            { label: '基础', value: String(eff.moveBase) },
+          ]),
+        )}
         ${atkCell}
-        <div class="info-row"><span class="stat-lbl">${uiIcon('range', 'stat-ico stat-ico-range')}射程 / 视野</span><b>${effectiveRange(
-          s,
-          selectedUnit,
-        )} / ${stats.vision}</b></div>
+        ${statCell(
+          '射程 / 视野',
+          uiIcon('range', 'stat-ico stat-ico-range'),
+          `${effectiveRange(s, selectedUnit)} / ${stats.vision}`,
+          statTip('射程 / 视野', [...itemLines('程', eff.rangeItems), ...itemLines('视', eff.visionItems)], [
+            { label: '当前', value: `${effectiveRange(s, selectedUnit)} / ${stats.vision}` },
+            { label: '基础', value: `${eff.rangeBase} / ${eff.visionBase}` },
+          ]),
+        )}
         ${extStatCells(s, selectedUnit)}
         ${
           // 多动：一回合能打几次、现在还剩几次。剩的次数少于总数时才看得出
           // "这个单位这回合还没打完"——所以永远显示"剩 / 共"，别只显示总数。
-          attacksPerTurn(s, selectedUnit) > 1
-            ? `<div class="info-row"><span>攻击次数</span><b>还剩 ${attacksLeftOf(
-                s,
-                selectedUnit,
-              )} / ${attacksPerTurn(s, selectedUnit)} 次</b></div>`
+          // 2026-12-18：也只写当前（还剩）值，总数与基础放进悬停浮层。
+          rateOf > 1
+            ? statCell('攻击次数', '', `还剩 ${leftAttacks} 次`, statTip('攻击次数', [], [
+                { label: '本回合上限', value: `${rateOf} 次` },
+                { label: '本回合剩余', value: `${leftAttacks} 次` },
+                { label: '兵种基础', value: `${def.burst ?? 1} 次` },
+              ]))
             : ''
         }
         ${

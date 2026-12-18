@@ -1,0 +1,43 @@
+/**
+ * 第三只收容物「恐怖老人」的兵种数据与 id 常量（T0 骨架，2026-12-17）。
+ *
+ * 数值（作者 13:42 定）：生命 130 / 护甲 100 / 攻击 30 / 移动 3 / 射程 2 / 溅射 1 / 视野 5。
+ * 能力：超感知（包内共用）+ 恐怖老人专属（穿墙 / 衰朽 / 捕猎 / 复苏 / 回归）。
+ * `summonedOnly`（不可造）、`uncontrolled`（不受控）、`canHitAllies`（有友伤）。
+ */
+import type { UnitTypeDef } from '../../types.ts';
+
+/** 恐怖老人的兵种 id */
+export const ELDER = 'horror-elder';
+
+/** 恐怖老人的能力 id */
+export const ELDER_PHASE = 'elder-phase';       // 穿墙（穿敌军 + 穿陆地地形，陆地移动消耗 1）
+export const ELDER_DECAY = 'elder-decay';       // 攻击附带「衰朽」
+export const ELDER_HUNT = 'elder-hunt';         // 主动技能「捕猎」
+export const ELDER_REVIVE = 'elder-revive';     // 「复苏」
+export const ELDER_RETURN = 'elder-return';     // 主动技能「回归」
+export const ELDER_AURA = 'elder-aura';         // 衰朽光环：半径 2 内不分敌我（非自己）每回合 +2 层衰朽（2026-12-17 作者）
+
+/** 恐怖老人的兵种定义 */
+export const ELDER_DEF: UnitTypeDef = {
+  id: ELDER,
+  name: '恐怖老人',
+  short: '老',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: 3,
+  atk: 30,
+  armor: 100,
+  maxHp: 130,
+  range: 2,
+  burst: 2, // 攻击次数 2（作者 2026-12-17 14:25）
+  splash: 1,
+  vision: 5,
+  summonedOnly: true,
+  canHitAllies: true,
+  uncontrolled: true,
+  aiAutonomy: 1,
+  aiProfile: 'elder-stalk',
+  abilities: [ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, ELDER_AURA, 'super-sense'],
+};

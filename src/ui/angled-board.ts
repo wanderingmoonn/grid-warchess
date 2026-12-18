@@ -12,7 +12,7 @@ import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import {
-  resolveAngledUnitArt,
+  unitArtIdOf,
   hasAngledUnitArt,
   isUnitAnimating,
   paintAngledUnit,
@@ -4031,6 +4031,167 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (trackHit) faces.push({ cell: hitCell, points: roof });
   }
 
+  /** 雕像：全灰（像素后处理，不再依赖 canvas ctx.filter —— 有些环境/合成会把 filter 吞掉） */
+  const MONO_MODE = 'mono' as const;
+  /** 蜡像：蜡色（橙黄） */
+  const WAX_MODE = 'wax' as const;
+  /** 离屏 canvas（给带滤镜的单位用；懒创建） */
+  let filterCanvas: HTMLCanvasElement | null = null;
+  let filterCtx: CanvasRenderingContext2D | null = null;
+
+  /**
+   * 画一只单位：有滤镜（mono/蜡色）就画到离屏再用主 ctx.filter 贴上去；
+   * 否则直接画（原样）。
+   * 为什么离屏：paintAngledUnit 内部会 restore/save 把外层设的 ctx.filter 冲掉（2026-12-17）。
+   */
+  function paintColoredUnit(
+    ctx: CanvasRenderingContext2D,
+    opts: AngledUnitPaintOpts,
+    mode: 'mono' | 'wax' | undefined,
+  ): ReturnType<typeof paintAngledUnit> {
+    if (!mode) return paintAngledUnit(ctx, opts);
+    const doc = canvas.ownerDocument;
+    if (!filterCanvas) {
+      filterCanvas = doc.createElement('canvas');
+      filterCtx = filterCanvas.getContext('2d', { willReadFrequently: true }) ?? filterCanvas.getContext('2d');
+    }
+    const fctx = filterCtx;
+    if (!fctx) return paintAngledUnit(ctx, opts);
+    const w = canvas.width;
+    const h = canvas.height;
+    if (filterCanvas.width !== w) filterCanvas.width = w;
+    if (filterCanvas.height !== h) filterCanvas.height = h;
+    fctx.setTransform(1, 0, 0, 1, 0, 0);
+    fctx.clearRect(0, 0, w, h);
+    // 离屏坐标系与主 ctx 相同：沿用当前 transform（环境没有 getTransform/DOMMatrix 时退回单位矩阵）
+    try {
+      const m = ctx.getTransform?.();
+      if (m) fctx.setTransform(m);
+    } catch {
+      /* 旧环境：用单位矩阵 */
+    }
+    /*
+     * 只把单位画进离屏 canvas，然后**像素级后处理**（2026-12-17 用户：颜色还是没变）：
+     * 不再用 ctx.filter（部分环境/合成路径不把它落进像素），改为 getImageData → 改每个像素
+     * （mono=灰度；wax=橙黄）→ putImageData 到主 ctx 的同一位置。
+     */
+    const hit = paintAngledUnit(fctx, opts);
+    /*
+     * ⚠️ 2026-12-17 实机 bug：整张 putImageData(0,0) 会把「整块离屏（含所有透明像素）」覆盖到主 ctx
+     * 的 (0,0) —— putImageData **无视 transform、且直接覆盖（不是合成）**，于是所有陆地被清成透明/错位花掉。
+     * 修：只取**围绕这个单位的一小块矩形**（离屏里只有这一块有像素），recolor 后 putImageData 贴回那一块。
+     * 坐标换算：离屏 fctx 用的 transform 与主 ctx 相同（m = ctx.getTransform），所以屏幕坐标 = 场景坐标×scale。
+     */
+    let sx = 1, sy = 1, ox = 0, oy = 0;
+    try {
+      const m = ctx.getTransform?.();
+      if (m) { sx = Math.abs(m.a) || 1; sy = Math.abs(m.d) || 1; ox = m.e || 0; oy = m.f || 0; }
+    } catch { /* ignore */ }
+    // 单位的屏幕中心（opts.x/opts.y 是场景坐标）
+    const cx = opts.x * sx + ox;
+    const cy = opts.y * sy + oy;
+    const rw = Math.ceil(34 * opts.scale * sx);
+    const rh = Math.ceil(58 * opts.scale * sy);
+    const px0 = Math.max(0, Math.floor(cx - rw / 2));
+    const py0 = Math.max(0, Math.floor(cy - rh * 0.62));
+    const pw = Math.min(w - px0, rw);
+    const ph = Math.min(h - py0, rh);
+    let img: ImageData | null = null;
+    if (pw > 0 && ph > 0) {
+      try {
+        img = fctx.getImageData(px0, py0, pw, ph);
+      } catch {
+        img = null;
+      }
+    }
+    ctx.save();
+    if (img) {
+      recolorPixels(img, mode);
+      /*
+       * ⚠️ 2026-12-17 实机二次反馈：putImageData 把矩形里**透明/半透明的像素**也换掉（直接覆盖，不合成）→
+       * 单位周围那块矩形盖住背景、看起来「一块不透明的方块」。
+       * 改：把着色后的像素放进一张**小 canvas**（离屏那块），再用主 ctx 的 drawImage **source-over 合成**回去 ——
+       * 只有不透明的像素会盖上来，透明处保留原背景。
+       */
+      const mini = getMiniCanvas(pw, ph);
+      if (mini) {
+        const mctx = mini.getContext('2d');
+        if (mctx) {
+          mctx.putImageData(img, 0, 0);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(mini, px0, py0);
+        }
+      } else {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(filterCanvas, px0, py0, pw, ph, px0, py0, pw, ph);
+      }
+    } else {
+      // 读不到像素：退回原图（至少画出来；不退回整张透明）
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(filterCanvas, px0, py0, pw || w, ph || h, px0, py0, pw || w, ph || h);
+    }
+    ctx.restore();
+    return hit;
+  }
+
+  /** 小 canvas（着色合成用，按 pw×ph 复用） */
+  let miniCanvas: HTMLCanvasElement | null = null;
+  function getMiniCanvas(pw: number, ph: number): HTMLCanvasElement | null {
+    const doc = canvas.ownerDocument;
+    if (!miniCanvas) miniCanvas = doc.createElement('canvas');
+    if (miniCanvas.width !== pw) miniCanvas.width = pw;
+    if (miniCanvas.height !== ph) miniCanvas.height = ph;
+    return miniCanvas;
+  }
+
+  /** 像素后处理：mono=灰度；wax=蜡色（橙黄）。就地改 ImageData。 */
+  function recolorPixels(img: ImageData, mode: 'mono' | 'wax'): void {
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i]!, g = d[i + 1]!, b = d[i + 2]!;
+      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (mode === 'mono') {
+        const v = Math.round(y);
+        d[i] = v; d[i + 1] = v; d[i + 2] = v;
+      } else {
+        // 蜡色（橙黄）：向暖黄偏——保留明度、把色相压向橙
+        d[i] = Math.min(255, y * 1.28 + 18);
+        d[i + 1] = Math.min(255, y * 1.02 + 6);
+        d[i + 2] = Math.max(0, y * 0.55);
+      }
+    }
+  }
+
+  /**
+   * 把主 ctx 上「以 (x,y)（场景坐标）为中心、约 40×60（×scale）的一小块区域」做像素后处理
+   * （mono=灰度 / wax=蜡色）。兜底卡牌用。2026-12-17。
+   */
+  function recolorRegion(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, mode: 'mono' | 'wax'): void {
+    let sx = 1, sy = 1;
+    try {
+      const m = ctx.getTransform?.();
+      if (m) { sx = Math.abs(m.a) || 1; sy = Math.abs(m.d) || 1; }
+    } catch { /* ignore */ }
+    const rw = Math.ceil(31 * scale * sx);
+    const rh = Math.ceil(52 * scale * sy);
+    const px0 = Math.round(x * sx - rw / 2);
+    const py0 = Math.round(y * sy - rh * 0.62);
+    try {
+      const img = ctx.getImageData(px0, py0, rw, rh);
+      recolorPixels(img, mode);
+      const mini = getMiniCanvas(rw, rh);
+      const mctx = mini ? mini.getContext('2d') : null;
+      if (mini && mctx) {
+        mctx.putImageData(img, 0, 0);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(mini, px0, py0);
+        ctx.restore();
+      }
+    } catch { /* 读不到像素（跨域/安全）→ 放弃着色 */ }
+  }
+
   function paintUnit(
     ctx: CanvasRenderingContext2D,
     unit: Unit,
@@ -4081,14 +4242,32 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    const artId = resolveAngledUnitArt(unit.type, def.artId);
+    /*
+     * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
+     * 雕像一律 mono（全灰）。
+     */
+    /*
+     * 具体单位的美术（2026-12-18）：统一走 `unitArtIdOf`——任意 `*:artId` 单位级键优先，
+     * 再兵种 artId，再变体剥离。渲染层和右侧属性卡头像读同一份。
+     */
+    const artId = unitArtIdOf(unit.type, def.artId, unit.custom as Record<string, unknown> | undefined);
+    const mono = unit.type === 'statue';
     if (hasAngledUnitArt(artId)) {
       /*
        * 美术缩放（`def.artScale`，默认 1）：2026-12-15 用户给 4-4 头目「船督」放大一圈用。
        * 只乘在美术的 scale 上（命中框跟着放大）；规则、占地、数值都不变。
        * 俯视时 `fitToCell` 也同比放大，不然会被"塞进一格"的钳制吃回去。
        */
-      const artScale = def.artScale ?? 1;
+      /*
+       * 不灭孽蜥：每次重生（adapt.hpMul ×2）美术**线性放大一点**（2026-12-17 作者："每次重生都线性变放大一些，不用管会不会超出格子"）。
+       * 重生次数 = log2(hpMul)；每重生一次 +10%：hpMul 1/2/4/8/16 → scale 1 / 1.10 / 1.20 / 1.30 / 1.40 …
+       */
+      const rebirthScale = unit.type === 'immortal-lizard'
+        ? 1 + 0.10 * Math.log2(Math.max(1, Number((unit.custom as Record<string, unknown> | undefined)?.['lizard:adapt']
+            ? ((unit.custom as Record<string, unknown>)['lizard:adapt'] as { hpMul?: number }).hpMul ?? 1
+            : 1)))
+        : 1;
+      const artScale = (def.artScale ?? 1) * rebirthScale;
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
         owner: unit.owner,
@@ -4121,8 +4300,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         unit,
         // 时钟：同为透传，核心不认识它的含义（8 级大乘的七彩流光要用）
         time: frameTimeSec,
+        mono,
       };
-      const hitPoly = paintAngledUnit(ctx, opts);
+      /*
+       * 滤镜（2026-12-17 用户「颜色还是没变」）：**不能** 在外层设 ctx.filter 再调 paintAngledUnit——
+       * paintAngledUnit 内部（custom 画笔那一段）会 `ctx.restore(); ctx.save()`（恢复外层状态），
+       * 把 filter 冲掉。改成：先画到**离屏 canvas**（原样），再用主 ctx 的 filter 把离屏图 drawImage 贴上去
+       * —— filter 在 drawImage 这一刻生效。
+       */
+      const hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
       badge();
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
@@ -4133,6 +4319,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     const y = groundY + (cam.topDown ? 15.5 : 0);
+    /*
+     * 无画师走兜底卡牌（2026-12-17）：雕像/蜡像也要着色 —— 照常画，画完对块区域做**像素后处理**
+     * （ctx.filter 不靠谱：部分环境/合成会把 filter 吞掉）。
+     */
+    const cardMode: 'mono' | 'wax' | undefined = mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined;
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(pScale, pScale);
@@ -4206,6 +4397,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     ctx.restore();
+    if (cardMode) recolorRegion(ctx, x, y, pScale, cardMode);
     badge();
     if (trackHit) {
       const sprite = cam.topDown ? undefined : { outline: cardShape, x, y, scale: pScale };
