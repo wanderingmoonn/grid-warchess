@@ -16,7 +16,7 @@ import { LEVELS, allLevels, levelById, playableLevels, validateLevel } from '../
 import { validateFixedMap } from '../src/core/fixed-maps.ts';
 import { citiesOf } from '../src/core/rules.ts';
 import { lintLevel } from '../src/core/level-lint.ts';
-import { applyAction, isCitylessSeat, isEliminated } from '../src/core/rules.ts';
+import { applyAction, isEliminated } from '../src/core/rules.ts';
 import { playerView } from '../src/core/fog.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { downloadLevelFile, downloadLevelsFile, parseLevelFileText } from '../src/core/level-io.ts';
@@ -338,7 +338,7 @@ check(
 /* ── 11. 无城席位（F1 第二步：数据与校验） ─────────────────────── */
 line('11. 无城席位');
 
-/** 一张"甲方没城"的关卡：地图里 citiesA 是空的，靠 seats.cityless 放行 */
+/** 一张"甲方没城"的关卡：地图里 citiesA 是空的（2026-12-18 第 3 步：没城是常态，不再需要 cityless 字段） */
 const citylessLevel = sample({
   id: 'user:probe-cityless',
   name: '无城探针',
@@ -352,14 +352,14 @@ const citylessLevel = sample({
     citiesB: [{ x: 7, y: 5 }],
     source: 'user',
   },
-  seats: { count: 2, ai: ['B'], cityless: ['A'] },
+  seats: { count: 2, ai: ['B'] },
   deploy: { A: [{ type: 'militia', x: 3, y: 3 }, { type: 'archer', x: 4, y: 3 }] },
 });
 
 const checked = validateLevel(citylessLevel);
-check(checked.ok, '标了无城的关卡能过校验', checked.ok ? '' : checked.errors.join('；'));
+check(checked.ok, '没城的关卡能过校验', checked.ok ? '' : checked.errors.join('；'));
 
-// 关键：**没有 cityless 这张免票，地图校验仍然要求两方都有城**。
+// 关键：**地图单独校验（上传那条路）仍然要求两方都有城**——
 // 放宽只发生在关卡那条路上，地图上传那条路必须保持原样。
 const strictMap = validateFixedMap(citylessLevel.map);
 check(!strictMap.ok, '地图单独校验（上传那条路）仍然要求双方有城');
@@ -367,13 +367,6 @@ check(
   validateFixedMap(citylessLevel.map, { allowEmpty: ['A'] }).ok,
   '带上 allowEmpty 才放行',
 );
-
-// 自相矛盾：既说没城，又给了城位
-const contradictory = validateLevel({
-  ...citylessLevel,
-  map: { ...citylessLevel.map, citiesA: [{ x: 1, y: 1 }] },
-});
-check(!contradictory.ok, '「没城 + 有城位」被拦下', contradictory.ok ? '竟然过了' : contradictory.errors[0]);
 
 // 建局：A 一座城都没有，B 照旧
 if (checked.ok) {
@@ -383,11 +376,11 @@ if (checked.ok) {
   check(s.units.filter((u) => u.owner === 'A').length === 2, '无城方靠 deploy 拿到兵', `实际 ${s.units.filter((u) => u.owner === 'A').length}`);
 }
 
-// lint：无城席位必须写 deploy
+// lint：没城位的席位必须写 deploy（不然开局零兵没法行动）
 const noDeploy = lintLevel({ ...citylessLevel, deploy: { B: [{ type: 'militia', x: 8, y: 4 }] } });
 check(
-  noDeploy.some((i) => i.severity === 'error' && i.text.includes('第一帧就出局')),
-  '无城席位没写兵力 → 报错（不让它静默变成"开局即输"）',
+  noDeploy.some((i) => i.severity === 'error' && i.text.includes('没写开局兵力')),
+  '没有城位的席位没写兵力 → 报错（不让它静默变成零兵开局）',
   noDeploy.map((i) => i.text).join(' | '),
 );
 const okLint = lintLevel(citylessLevel);
@@ -402,8 +395,6 @@ line('12. 无城席位的出局与收场');
 
 if (checked.ok) {
   const s0 = createMatch({ ...DEFAULT_CONFIG, level: checked.level }, 37);
-  check(isCitylessSeat(s0, 'A'), '局面里认得出 A 是无城席位');
-  check(!isCitylessSeat(s0, 'B'), 'B 不是无城席位');
   check(!isEliminated(s0, 'A'), '有兵就不算出局（哪怕一座城都没有）');
   check(!isEliminated(s0, 'B'), '有城的 B 正常');
 
@@ -419,7 +410,6 @@ if (checked.ok) {
   // 正常有城的局不受影响：三张内置关里随便取一张
   const builtin = LEVELS.find((l) => l.dev !== true)!;
   const sb = createMatch({ ...DEFAULT_CONFIG, level: builtin }, 5);
-  check(!isCitylessSeat(sb, 'A') && !isCitylessSeat(sb, 'B'), '内置关两张都不是无城席位');
   check(isEliminated(sb, 'A') === false, '内置关开局不会有人被误判出局');
 }
 
@@ -448,7 +438,7 @@ const duel = sample({
     citiesB: [],
     source: 'user',
   },
-  seats: { count: 2, ai: ['A', 'B'], cityless: ['A', 'B'] },
+  seats: { count: 2, ai: ['A', 'B'] },
   deploy: {
     A: [
       { type: 'militia', x: 2, y: 3 },

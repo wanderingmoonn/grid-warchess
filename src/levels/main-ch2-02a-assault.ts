@@ -63,7 +63,7 @@ export const mainCh2Assault: LevelDef = {
    * 正好把它触发——敌人会攒钱把自己升上来，"抢来的城"这个设定当场失效，
    * 玩家面对的很快就是铁器守军。
    */
-  seats: { count: 2, cityless: ['A'], ai: ['B'], cityEra: { B: 1 }, noUpgrade: ['B'] },
+  seats: { count: 2, ai: ['B'], cityEra: { B: 1 }, noUpgrade: ['B'] },
   /*
    * ── 两个调整（2026-12-06，玩家反馈）──────────────────────────────
    *

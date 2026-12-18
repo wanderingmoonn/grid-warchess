@@ -786,7 +786,8 @@ export interface LevelSeats {
    * 第三、第四席的城（左上角）。A/B 用地图自带的那两组，这里只写多出来的。
    *
    * `count` 是 3 就必须给 C；是 4 就必须给 C 和 D。
-   * **例外**：在 `cityless` 里点名的席位不需要城，见下面那个字段。
+   * 2026-12-18 第 3 步起**没城是常态**：任何席位都可以没有城（无城是关卡设计，
+   * 不再需要 `cityless` 那个字段来点名）。
    */
   cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   /** 哪些席位由电脑操作。不写＝全是真人；写了 B 就是 B 交给电脑 */
@@ -801,18 +802,7 @@ export interface LevelSeats {
    * **时代的领先是暂时的**：玩家花钱升两三次城就追平。所以想让第三方真的强，
    * 要落在"入场那一刻的兵力和兵种"上，别指望科技差一直压着。
    */
-  cityEra?: Partial<Record<PlayerId, number>>;  /**
-   * **没有城的席位**（2026-11-16 新增）。
-   *
-   * 语义：这一席开局就没有城、没有产线、没有收入，靠 `deploy` 摆的兵打一场。
-   * 出局条件跟着变：**兵打光即出局**（不是"城全丢光"——它从来没有城）。
-   *
-   * 用来表达"孤军""决斗图"这类玩法。三件事要注意：
-   *   · 必须写 `deploy`，否则开局零兵＝第一帧就出局（校验会拦）；
-   *   · 不能同时有城（`map.citiesA/B` 或 `seats.cities` 里给它城是自相矛盾的）；
-   *   · **兵打光就输，引擎不看你后面还有没有援军**。带波次的关卡要自己保证前期不被打光。
-   */
-  cityless?: PlayerId[];
+  cityEra?: Partial<Record<PlayerId, number>>;
   /**
    * **同盟**（2026-11-16）：同一组里的席位互为友军。
    *
@@ -1933,7 +1923,6 @@ export const LEVELS: LevelDef[] = [
        * 这正是这一关想展示的"孤军"玩法——护送一个目标穿越敌境，打不起也守不起，
        * 只能靠移动和走位。兵打光就输（cityless 的出局条件），所以护卫队不能乱送。
        */
-      cityless: ['A'],
       /*
        * 敌方的城**压回青铜**：这一关的"玩家兵种领先"就落在这里。
        *
@@ -2114,7 +2103,6 @@ export const LEVELS: LevelDef[] = [
        * 打光邪龙那一队就一起赢。
        */
       ai: ['C'],
-      cityless: ['C'],
       teams: [['A', 'B'], ['C']],
     },
     /*
@@ -2376,7 +2364,6 @@ export const LEVELS: LevelDef[] = [
     seats: {
       count: 3,
       ai: ['C'],
-      cityless: ['C'],
       teams: [['A', 'B'], ['C']],
     },
     setup: { startEra: 1, firstSide: 'A' },
@@ -3023,16 +3010,13 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   if (name.length > 24) errors.push('关卡名太长（最多 24 个字）');
 
   /*
-   * 先看 `seats.cityless`，再校验地图。
+   * 关卡的地图校验**总是允许空城**（2026-12-18 第 3 步：删了 `cityless`）。
    *
-   * 顺序不能反：地图校验会拦"某一方没有城"，而"没有城"正是无城席位该有的样子。
-   * 这里只做**最宽松的预读**（能认出席位就行），真正的合法性由 `normalizeSeats` 判。
+   * 「没城」是关卡里常见的设计（双方无城、攻方无城、邪龙无城……），
+   * 只有标准模式才要求双方有城——地图文件上传那条路（`validateFixedMap` 不传
+   * `allowEmpty`）仍然要求双方有城。
    */
-  const rawSeats = (obj.seats ?? {}) as Partial<LevelSeats> & Record<string, unknown>;
-  const rawCityless = (Array.isArray(rawSeats.cityless) ? rawSeats.cityless : [])
-    .map((p) => String(p).toUpperCase())
-    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | ExtraSeat));
-  const checkedMap = validateFixedMap(obj.map, { allowEmpty: rawCityless });
+  const checkedMap = validateFixedMap(obj.map, { allowEmpty: [...SEAT_ORDER] });
   if (!checkedMap.ok) {
     // 地图的错因原样带出来：作者在关卡里写错一格，和在地图文件里写错一格，
     // 要看到的是同一句话。
@@ -4307,37 +4291,6 @@ function normalizeSeats(
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];
 
   /*
-   * 无城席位（`cityless`）。
-   *
-   * 两道判断：① 只能是这一局坐人的席位；② 不能和城位同时存在——
-   * 两边都写是自相矛盾的配置，静默取一个会让作者查半天。
-   */
-  const cityless: PlayerId[] = [];
-  for (const p of Array.isArray(obj.cityless) ? obj.cityless : []) {
-    const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
-      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A~F）`);
-      continue;
-    }
-    if (!seated.includes(seat)) {
-      errors.push(`「没有城」的席位「${seat}」这一局没坐人（这一关只有 ${seated.join(' / ')} 家）`);
-      continue;
-    }
-    if (!cityless.includes(seat)) cityless.push(seat);
-  }
-  for (const seat of cityless) {
-    const own = [
-      ...(seat === 'A' ? map.citiesA : seat === 'B' ? map.citiesB : []),
-      ...(((obj.cities ?? {}) as Partial<Record<ExtraSeat, MapPoint[]>>)[seat as ExtraSeat] ?? []),
-    ];
-    if (own.length > 0) {
-      errors.push(
-        `第 ${seat} 家同时被标成「没有城」又有 ${own.length} 座城位：这两件事只能选一个（想让它没城就把城位删掉）`,
-      );
-    }
-  }
-
-  /*
    * 同盟。三条都是"写错就会造出坏局面"的：
    *   · 某个坐人的席位**没进任何队**：它默认和所有人敌对，作者以为它在队里；
    *   · 同一席位出现在两个队：敌我关系直接自相矛盾；
@@ -4405,20 +4358,10 @@ function normalizeSeats(
   for (const p of extraSeats) {
     const pts = normalizeMapPoints(rawCities[p]);
     /*
-     * 「没有城」的席位（合作关里靠事件刷兵的邪龙军团）**故意**没有城。
-     * 以前这里一刀切要求第三/第四家必须有城，于是 cityless 只能用在两家局
-     * （护送关的 A 走的是 citiesA 为空那条路）——三家局的"无城敌人"根本写不出来。
+     * 2026-12-18 第 3 步：**没城是常态**（删了 cityless）。第三/第四家也可以没有城位；
+     * 想让它有城就在 seat.cities.${p} 里写。没有城就不建城，不进 cities。
      */
-    if (cityless.includes(p)) {
-      if (pts.length > 0) {
-        errors.push(`第 ${p} 家既标了「没有城」，又在 seats.cities.${p} 里写了城位：二选一`);
-      }
-      continue;
-    }
-    if (pts.length === 0) {
-      errors.push(`第 ${p} 家没有城：这一关是 ${count} 家局，必须在 seats.cities.${p} 里给它一座城`);
-      continue;
-    }
+    if (pts.length === 0) continue;
     if (pts.length > 8) errors.push(`第 ${p} 家的城太多（最多 8 座）`);
     for (const c of pts) {
       if (c.x < 0 || c.y < 0 || c.x + 2 > map.w || c.y + 2 > map.h) {
@@ -4497,7 +4440,6 @@ function normalizeSeats(
   return {
     count: count as 2 | 3 | 4,
     ...(Object.keys(cities).length > 0 ? { cities } : {}),
-    ...(cityless.length > 0 ? { cityless } : {}),
     ...(teams ? { teams } : {}),
     ai,
     ...(hidden.length > 0 ? { hidden } : {}),

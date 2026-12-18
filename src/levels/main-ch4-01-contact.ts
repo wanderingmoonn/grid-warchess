@@ -113,7 +113,7 @@ export const mainCh4FirstContact: LevelDef = {
    * 双方都无城；B 交给电脑（主线关的硬要求：不写 ai 敌人永远不出手）。
    * 不写 `noUpgrade`：无城就升不了级，写了是废话。
    */
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   /*
    * 开局时代 3：这一关是"火器渡河部队打蒸汽船队"——玩家先用上一代的本钱
    * 去啃一艘蒸汽时代的铁甲舰，这也是"先打船还是先过河"这个取舍里的不对称。

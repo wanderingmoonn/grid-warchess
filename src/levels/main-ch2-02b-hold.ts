@@ -50,7 +50,7 @@ export const mainCh2Hold: LevelDef = {
     citiesA: [{ x: 1, y: 9 }],
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   setup: { startEra: 2, firstSide: 'A' },
   deploy: {
     /* 守军：两把长枪 + 两把长弓，开局都在城门里 */
@@ -226,4 +226,13 @@ export const mainCh2Hold: LevelDef = {
    * 波次也一起提前了（第 6 / 11 手），因为刷在 15 手的兵只剩 3 手跑不到城下。
    */
   goals: [{ kind: 'survive', seat: 'A', untilTurn: 30 }],
+  /*
+   * 2026-12-18（胜负条件重构第 3 步）：只认 `goals`。
+   * 原来靠 `hasPendingSpawn` 豁免「援军还没来别判死」；那个豁免删了，
+   * 清光 B 的兵就会走到默认胜负里被直接判 A 赢（12-06 修过的 bug 会回来）。
+   * 改成 `onlyGoals`：只有守到第 30 手才赢——中途清光 B 也不提前结束。
+   * 城破输不掉的顾虑：守城关 A 有城，城破兵光时走 `onlyGoals` 分支
+   * 「目标方站不住 → 判对手赢」（`stillStands`）补上了。
+   */
+  onlyGoals: true,
 };

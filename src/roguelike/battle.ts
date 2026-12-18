@@ -517,15 +517,6 @@ function makeLevel(init: BattleInit): {
       })
     : [];
 
-  const noCity: PlayerId[] = [];
-  if (!init.playerCity) noCity.push('A');
-  if (allyCity) {
-    noCity.push('C');
-  } else if (init.enemyCityCount === 0) {
-    noCity.push('B');
-  }
-  // 隐藏的中立席位也没有城（校验只认 cityless，不认 hidden）
-  if (neutralCells.length > 0) noCity.push('C');
   const id = `rogue2:${init.layer}:${init.kind}:${init.seed}`;
 
   const level: LevelDef = {
@@ -542,15 +533,15 @@ function makeLevel(init: BattleInit): {
       citiesB,
     },
     seats: allyCity
-      ? { count: 3, ai: ['B', 'C'], cityless: noCity, teams: [['A', 'B'], ['C']] }
+      ? { count: 3, ai: ['B', 'C'], teams: [['A', 'B'], ['C']] }
       : neutralCells.length > 0
         ? /*
            * 中立单位用**隐藏席位 C**：不占回合（引擎跳过 hidden）、不算出局、
            * 也不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
            * 玩家和它不同队，所以可以主动攻击它——它只反击。
            */
-          { count: 3, ai: ['B'], hidden: ['C'], cityless: noCity, teams: [['A'], ['B', 'C']] }
-        : { count: 2, ai: ['B'], cityless: noCity },
+          { count: 3, ai: ['B'], hidden: ['C'], teams: [['A'], ['B', 'C']] }
+        : { count: 2, ai: ['B'] },
     deploy: allyCity ? { A: deployA, B: deployB, C: deployC } : { A: deployA, B: deployB },
     /*
      * 关卡自己持有"这一关开哪些扩展"。

@@ -1805,11 +1805,24 @@ export function openSetupPanel(
                   : ''
               }
               ${
-                (config.level.seats?.cityless ?? []).length > 0
-                  ? `<div class="field-hint"><b>没有城的席位：</b>${(config.level.seats?.cityless ?? [])
-                      .map((p) => seatLabel[p] ?? p)
-                      .join('、')}——没有产线、没有收入，兵打光就输。</div>`
-                  : ''
+                (() => {
+                  /*
+                   * 没有城的席位（2026-12-18 第 3 步：cityless 字段删了）：
+                   * 按「城位为空」现算——该席位在地图 / seats.cities 里都没有城。
+                   */
+                  const lv = config.level;
+                  const seats = Array.from({ length: Math.max(2, lv.seats?.count ?? 2) }, (_, i) => 'ABCDEF'[i]!);
+                  const noCitySeats = seats.filter((p) => {
+                    if (lv.seats?.hidden?.includes(p)) return false;
+                    const own = p === 'A' ? lv.map.citiesA : p === 'B' ? lv.map.citiesB : (lv.seats?.cities as Record<string, unknown> | undefined)?.[p];
+                    return !(Array.isArray(own) && own.length > 0);
+                  });
+                  return noCitySeats.length > 0
+                    ? `<div class="field-hint"><b>没有城的席位：</b>${noCitySeats
+                        .map((p) => seatLabel[p] ?? p)
+                        .join('、')}——没有产线、没有收入。</div>`
+                    : '';
+                })()
               }
               ${
                 config.level.deploy

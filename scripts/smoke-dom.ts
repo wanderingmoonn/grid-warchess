@@ -11825,7 +11825,7 @@ check('反击机制：近战硬拼会吃一半反击，射程外开火不吃', (
       version: 1,
       name: '反击测试',
       map: { id: 'levelmap:test-counter-duel', name: '反击测试', source: 'builtin', w: 8, h: 8, rows, citiesA: [], citiesB: [] },
-      seats: { count: 2, cityless: ['A', 'B'] },
+      seats: { count: 2 },
       setup: { startEra: 3, firstSide: 'A' },
       deploy: {
         A: [{ type: attacker, x: 1, y: 4 }],
@@ -15114,18 +15114,18 @@ check('席位面板有「没有城」，勾上之后不再要求城的时代', (
   );
 });
 
-check('应用之后：seats.cityless 写进去，A 的城位清空', () => {
+check('应用之后：没有城的席位 = 城位清空（2026-12-18 第 3 步：cityless 字段删了）', () => {
   topMask()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
   const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
   const data = JSON.parse(ta.value) as {
     seats?: { cityless?: string[] };
     map?: { citiesA?: unknown[] };
   };
-  assert.deepEqual(data.seats?.cityless, ['A'], `cityless 应该是 ["A"]，实际 ${JSON.stringify(data.seats?.cityless)}`);
-  assert.equal((data.map?.citiesA ?? []).length, 0, 'A 的城位要一起清掉（不然数据自相矛盾）');
+  assert.equal(data.seats?.cityless, undefined, '不再写 cityless 这个字段');
+  assert.equal((data.map?.citiesA ?? []).length, 0, 'A 的城位要一起清掉（没城就是没城位）');
 });
 
-check('画布不再给"没有城"的那一方摆城', () => {
+check('画布可以给"没有城"的那一方重新摆城（不再有无城保护）', () => {
   topMask()?.querySelector<HTMLElement>('[data-act="canvas"]')?.click();
   const layer = topMask()!;
   layer.querySelector<HTMLElement>('[data-seat="A"]')?.click();
@@ -15135,11 +15135,7 @@ check('画布不再给"没有城"的那一方摆城', () => {
     ?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 
   const cell = canvas.querySelector<HTMLElement>('[data-x="5"][data-y="5"]');
-  assert.ok(!(cell?.className ?? '').includes('t-city'), '不该给无城席位放下城');
-  assert.ok(
-    (layer.querySelector('[data-foot]')?.textContent ?? '').includes('没有城'),
-    `要说明原因，实际：${layer.querySelector('[data-foot]')?.textContent}`,
-  );
+  assert.ok((cell?.className ?? '').includes('t-city'), '没城保护删了，可以直接摆城');
 });
 
 topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
@@ -15231,20 +15227,16 @@ topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
     assert.deepEqual(saved.seats?.cities?.E, [{ x: 4, y: 8, era: 3 }, { x: 6, y: 5 }]);
   });
 
-  check('无城的红方和紫方能保存，无城笔刷点到蓝城也不会删城', () => {
+  check('没城的红方和紫方（城位为空）能保存', () => {
     const level = six();
     level.map.citiesA = [];
-    level.seats!.cityless = ['A', 'E'];
     delete level.seats!.cities!.E;
     delete level.seats!.cityEra!.E;
     open('canvas', level);
-    pick('[data-seat="E"]').click();
-    paintAt(10, 0);
-    assert.match(pick('[data-foot]').textContent!, /没有城/);
     const saved = apply();
-    assert.deepEqual(saved.map.citiesA, []);
+    assert.deepEqual(saved.map.citiesA, [], 'A 没城位');
+    assert.equal(saved.seats?.cities?.E, undefined, 'E 没城位');
     assert.deepEqual(saved.map.citiesB, level.map.citiesB);
-    assert.deepEqual(saved.seats, level.seats);
   });
 
   check('第九座城在写回草稿之前拦下，撤销后能继续保存', () => {
@@ -15270,19 +15262,18 @@ topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
     pick('[data-cityless-for="C"]').click();
     pick('[data-cityless-for="E"]').click();
     const empty = apply();
-    assert.deepEqual(empty.seats?.cityless, ['E']);
-    assert.equal(empty.seats?.cities?.E, undefined);
-    assert.deepEqual(empty.seats?.cities?.C, level.seats?.cities?.C);
-    assert.deepEqual(empty.seats?.cityEra, { C: 2 });
+    assert.equal(empty.seats?.cities?.E, undefined, 'E 勾「没有城」= 城位删掉');
+    // 第 3 步：cityless 删了——取消「没有城」= 摆一座新城（空地上找位置），原来的坐标不再保留
+    assert.equal(empty.seats?.cities?.C?.length, 1, 'C 取消「没有城」后重新有城位');
+    assert.deepEqual(empty.seats?.cityEra, { C: 2 }, 'E 没了城，它的时代也删了');
     assert.deepEqual(empty.seats?.noUpgrade, ['C', 'F']);
     assert.deepEqual(empty.setup?.gold, level.setup?.gold);
     open('seats', empty);
     pick('[data-cityless-for="E"]').click();
-    assert.equal(apply().seats?.cities?.E?.length, 1);
+    assert.equal(apply().seats?.cities?.E?.length, 1, '取消「没有城」给它摆一座城');
     open('seats', empty);
     pick('[data-count-btn="4"]').click();
     const four = apply();
-    assert.equal(four.seats?.cityless, undefined);
     assert.deepEqual(four.seats?.noUpgrade, ['C']);
     assert.deepEqual(four.setup?.gold, { A: 0 });
   });

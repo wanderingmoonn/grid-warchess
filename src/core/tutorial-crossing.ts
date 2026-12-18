@@ -109,7 +109,7 @@ export const crossing: LevelDef = {
     citiesA: [],
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['A', 'B'] },
+  seats: { count: 2 },
   setup: { startEra: 1, firstSide: 'A', fog: false },
   deploy: {
     A: [

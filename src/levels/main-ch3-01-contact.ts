@@ -180,7 +180,7 @@ export const mainCh3FirstContact: LevelDef = {
    *
    * 不写 `noUpgrade`：无城就升不了级，写了是废话。
    */
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   /*
    * 双方都从火器时代开局（`startEra: 3`）——这一关是"同代对同代"，
    * 不是"我方新兵打对方老城"。科技差留给 3-2a / 3-2b。

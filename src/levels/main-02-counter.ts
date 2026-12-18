@@ -82,7 +82,7 @@ export const mainCounter: LevelDef = {
     citiesB: [],
   },
   /** `ai: ['B']` 同上：主线没有教程那套定时器，敌方得是电脑 */
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   /*
    * **不写 `fog: false`**（2026-12-06，计划第八节第 1 条）。
    *

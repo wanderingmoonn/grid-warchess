@@ -52,7 +52,7 @@ export function musouDefense(d: Defense): LevelDef {
       citiesA: [{ x, y }],
       citiesB: [],
     },
-    seats: { count: 2, ai: ['B'], cityless: ['B'], noUpgrade: ['B'] },
+    seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
     setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: d.openingGold, B: 0 } },
     expansions: d.general?.expansions ?? { require: ['pack-contemporary', 'era-arms'] },
     musou: d.general ? {

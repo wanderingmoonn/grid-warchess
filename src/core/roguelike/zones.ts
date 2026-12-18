@@ -352,7 +352,7 @@ export function buildZoneLevel(zone: ExtractZone, seed: number, enabledPacks?: r
   return {
     id: 'level:' + id, version: 1, name, brief,
     map: { id: 'map:' + id, name, w: n, h: n, rows, citiesA: [cityPos], citiesB: [], source: 'user' },
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
+    seats: { count: 2, ai: ['B'] },
     deploy: { A: [], B: deploy },
     setup: { startEra: era }, ai: { pressure: 1 },
     ...(activePacks.length ? { expansions: { require: activePacks } } : {}),

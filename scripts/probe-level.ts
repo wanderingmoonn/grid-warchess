@@ -65,11 +65,8 @@ for (const def of allLevels()) {
   ok(`${def.id}（${res.level.name} ${res.level.map.w}×${res.level.map.h}）`);
   check(res.level.map.rows.every((r) => r.length === res.level.map.w),
     `${def.id} 每行长度一致`);
-  // cityless 席位（护送关的 A）**没有城是故意的**，不能拿"双方各有城"卡它
-  const cityless = new Set(res.level.seats?.cityless ?? []);
-  const aOk = res.level.map.citiesA.length > 0 || cityless.has('A');
-  const bOk = res.level.map.citiesB.length > 0 || cityless.has('B');
-  check(aOk && bOk, `${def.id} 非无城席位各有城`);
+  // 2026-12-18 第 3 步：cityless 删了——关卡里没城是常态，不再检查「双方各有城」
+  // （地图文件上传那条路 validateFixedMap 仍要求双方有城）。
 
   /*
    * ★ `assassinate` 要打的兵种，必须真的会被部署上去（2026-12-06）。
@@ -1216,7 +1213,7 @@ line('24. 玩家关：孤城 / 斩首 / 黄雀 / 护送 / 邪龙');
       '邪龙：A / B 同队、C 单独一队',
       JSON.stringify(v.level.seats?.teams),
     );
-    check((v.level.seats?.cityless ?? []).includes('C'), '邪龙：C 是「没有城」的席位');
+    check(!v.level.seats?.cities?.C?.length, '邪龙：C 没有城位（没有城）');
     check(
       (v.level.expansions?.require ?? []).includes('fantasy'),
       '邪龙：要求开奇想',

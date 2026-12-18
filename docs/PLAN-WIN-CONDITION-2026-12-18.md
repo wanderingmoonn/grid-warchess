@@ -16,7 +16,7 @@
 | 0. 方案定稿 | 讨论定下：按规则枚举（`MatchOutcome`）、`assassinate` 拆成 `killTarget`/`keepTarget`、删三个豁免、`hidden` 改成 `addSeat` | 用户确认方案 | **完成**（2026-12-18） |
 | 1. 加 `MatchOutcome` 枚举 | 由 `config` 推导 `outcomeOf(s)`；`checkWinner` 的三个早退（`godMode`/`holdWinner`/`examId`）和 `level` 分支改成读它。**行为不变** | `test:rules` 全绿（一条测试不改） | **完成**（2026-12-18；tsc 绿 + `test:rules` **1515 项全绿**，一条测试没改） |
 | 2. 拆 `assassinate` | `killTarget`（**打光对手**的这个兵种→那席赢）/ `keepTarget`（**这一席**的这个兵种死光→那席**输**，其他席位继续打）；改 11 处关卡 + `goalText` + 编辑器 + 判定 | 每个旧 assassinate 都能对应到一个新 kind；2 人局行为等价 | **完成**（2026-12-18；tsc 绿、`test:rules` **1517**、`test:ui` **483** 全绿；新增 2 条规则测试） |
-| 3. 删三个豁免 | 删 `cityless` / `hasPendingSpawn` / `freshSeats`；出局只留 `standard` 且 ≥3 人时；`nextSeat` 的空壳跳过和 `isEliminated` 合并成一处 | 删完跑 3.5 那批测试确认没退化 | 未完成 |
+| 3. 删三个豁免 | 删 `cityless` / `hasPendingSpawn` / `freshSeats`；出局只留 `standard` 且 ≥3 人时；`nextSeat` 的空壳跳过和 `isEliminated` 合并成一处；`onlyGoals` 的「目标方出局」改用 `stillStands`（`isEliminated` 在关卡里恒 false）；守住城门改 `onlyGoals` | 删完跑 3.5 那批测试确认没退化 | **完成**（2026-12-18；tsc 绿、`test:rules` **1517** 全绿、`test:ui` **483** 全绿） |
 | 4. `hidden` → `addSeat` | `SeatInit` 加 `units`/`cityEra`；事件 `addSeat` 带 `city`/`cityEra`/`units`；黄雀改写；删 `hidden` 全链路（`seats.hidden`/`isHiddenSeat`/`deploySeat`/`levelState.hidden`） | 黄雀实机：第 8 次行动 C 带着铁器城 + 5 个兵登场 | 未完成 |
 | 5. 登记 3 套 manual 入口 | `outcomeOf`（肉鸽）/ `runGodFight`（上帝）/ `settleStage`（远征）各加一句「走 manual，不走 checkWinner」；`GUIDE-LEVEL-AUTHORING.md` 第 7 节改新口径 | 文档 + 注释 | 未完成 |
 | 6. 全量 `ci` | 收尾验证 | 全绿 | 未完成 |

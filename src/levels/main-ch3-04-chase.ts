@@ -125,7 +125,7 @@ export const mainCh3Chase: LevelDef = {
     /* 敌城在正中（占 (9,8)~(10,9)） */
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   /*
    * 开局：时代 3，我方 260 金。
    *

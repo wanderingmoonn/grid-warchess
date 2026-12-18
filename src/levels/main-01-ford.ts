@@ -69,7 +69,7 @@ export const mainFord: LevelDef = {
    * 一步步替对面走棋。搬到主线之后没有那套定时器了，不写 `ai` 就等于
    * "敌方永远不出手"——实机试打 12 回合，双方一个兵都没动过。
    */
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   setup: { startEra: 1, firstSide: 'A' },
   deploy: {
     A: [{ type: 'militia', x: 2, y: 4 }, { type: 'archer', x: 4, y: 5 }],

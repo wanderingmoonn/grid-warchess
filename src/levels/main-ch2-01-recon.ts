@@ -60,7 +60,7 @@ export const mainCh2Recon: LevelDef = {
    * 双方都无城。`ai: ['B']` 是主线关的硬要求——没有教程那套定时器，
    * 不写它敌人永远不出手（踩过）。
    */
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   setup: { startEra: 2, firstSide: 'A' },
   deploy: {
     /* 铁器：两把长枪顶线，两把长弓在 4 格外点名 */

@@ -35,7 +35,7 @@ export function cloneCities(src: CityPoints, seats: readonly PlayerId[] = PLAYER
 
 /** 与 levelCityPoints 对应。画布和席位面板用相同的规则拆回地图和席位配置。 */
 export function withLevelCities(level: LevelDef, cities: CityPoints): LevelDef {
-  const active = levelSeats(level).filter((seat) => !level.seats?.cityless?.includes(seat));
+  const active = levelSeats(level);
   const { A = [], B = [], ...extra } = cloneCities(cities, active);
   const next: LevelDef = { ...level, map: { ...level.map, citiesA: A, citiesB: B } };
   if (level.seats) {

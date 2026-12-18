@@ -1121,50 +1121,43 @@ export function run() {
     assert.equal(rA.ok, true, '玩家该能照常升级');
   });
 
-  test('★ 「守住城门」：把对面清光 ≠ 赢，因为后面还有援军没来', () => {
+  test('★ 「守住城门」：把对面清光 ≠ 赢——这关只认「守到 30 手」', () => {
     /*
      * 2026-12-06，用户报的：「击杀对面所有单位之后可以直接赢，
      * 但是我不知道之后有没有在特定回合数刷兵的事件」。
      *
-     * 根因：这一关攻方 B 是 `cityless`（无城），引擎的
-     * `isEliminated` 对无城席位的判定是"**兵打光就出局**"——
-     * 而它的援军写在**第 6 / 11 手才触发**的 `spawn` 事件里。
-     * 判定先跑，援军永远等不到出场。
-     *
-     * 修法：增了一条很窄的豁免——"这一关还有给它的刷兵事件没触发，
-     * 就不算它出局"。这一条钉住三个面：
-     *   ① 清光之后**不判出局**（援军还有机会）；
-     *   ② 事件全部刷过之后，**照常判出局**（豁免不能无限延长）；
-     *   ③ 没有关卡的普通对局一个字都不受影响。
+     * 2026-12-18 第 3 步：`hasPendingSpawn` 豁免删了，改由关卡自己写 `onlyGoals: true`：
+     * 这一关只认 `goals`（守到 30 手算赢），中途清光 B 也不提前结束。
+     *   ① 清光 B → 走一手，不判 A 赢（守到 30 手才算）；
+     *   ② 守到 30 手 → 判 A 赢；
+     *   ③ A 城破兵光 → 判 B 赢（`onlyGoals` 下「目标方站不住 → 对手赢」）。
      */
     const raw = levelById('level:main-ch2-hold')!;
     const v = validateLevel(raw);
     assert.ok(v.ok, `守住城门该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    const lv = (v as { ok: true; level: LevelDef }).level;
+    assert.equal(lv.onlyGoals, true, '守住城门写了 onlyGoals');
     const start = createMatch(
-      { ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level },
+      { ...DEFAULT_CONFIG, expansionIds: [], level: lv },
       1,
     );
 
-    const events = start.config.level?.events ?? [];
-    assert.ok(events.length >= 2, '这一关该有不止一个事件（初始卡片不算，后面该有刷兵）');
-
-    /*
-     * 2026-12-18 第 3.5 步：`isEliminated` 不再判「无城无兵=出局」（关卡本来也不该靠它），
-     * 这条测试原本钉的三段「是否判出局」改成钉**胜负**（这才是它要守的规则）：
-     *   ① 清光 B（援军还没来）→ 走一手，不判 A 赢（不能提前结束）；
-     *   ② 所有事件都触发过（援军来齐又被清光）→ 走一手，判 A 赢（该结束了）。
-     */
     const cleared = { ...start, units: start.units.filter((u) => u.owner !== 'B') };
     assert.equal(cleared.units.filter((u) => u.owner === 'B').length, 0, '前提：B 应该一个兵都没有');
     const afterClear = applyAction(cleared, { type: 'END_TURN' });
-    assert.notEqual(afterClear.state.winner, 'A', '还有援军没来：不能提前判 A 赢');
+    assert.notEqual(afterClear.state.winner, 'A', '清光 B 也不能提前判 A 赢（还没守到 30 手）');
 
-    const allFired = {
-      ...cleared,
-      levelState: { fired: events.map((e) => e.id) },
+    // 守到 30 手：把 turn 推过 untilTurn → survive 目标成立
+    const survived = { ...cleared, turn: 30 };
+    assert.equal(applyAction(survived, { type: 'END_TURN' }).state.winner, 'A', '守到 30 手 → A 赢');
+
+    // 城破兵光 → 判 B 赢（onlyGoals 下目标方站不住）
+    const gone = {
+      ...start,
+      cities: start.cities.map((c) => (c.owner === 'A' ? { ...c, hp: 0, ruined: true, owner: null } : c)),
+      units: start.units.filter((u) => u.owner !== 'A'),
     };
-    const afterAll = applyAction(allFired, { type: 'END_TURN' });
-    assert.equal(afterAll.state.winner, 'A', '援军都到齐了还一个兵都没有 → A 赢');
+    assert.equal(applyAction(gone, { type: 'END_TURN' }).state.winner, 'B', 'A 城破兵光 → B 赢');
   });
 
   test('主线第 2 章：「守住城门」躺平会输（这一关的整个意义）', () => {

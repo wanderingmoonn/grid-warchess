@@ -222,9 +222,8 @@ export function primaryPlayerSeatOfLevel(level: LevelDef): PlayerId {
   return seats.find((p) => !ai.has(p)) ?? 'A';
 }
 
-/** 推算该关玩家是否拥有城市 */
+/** 推算该关玩家是否拥有城市（2026-12-18 第 3 步：删了 cityless，直接看城位） */
 function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
-  if (level.seats?.cityless?.includes(seat)) return false;
   if (seat === 'A') return level.map.citiesA.length > 0;
   if (seat === 'B') return level.map.citiesB.length > 0;
   return (level.seats?.cities?.[seat as 'C' | 'D']?.length ?? 0) > 0;

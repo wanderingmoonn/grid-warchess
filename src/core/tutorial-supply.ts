@@ -48,7 +48,7 @@ export const supply: LevelDef = {
     citiesA: [{ x: 3, y: 4 }],
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['B'] },
+  seats: { count: 2 },
   /*
    * 开局 100 金（2026-12-05 从 165 降下来）。
    *

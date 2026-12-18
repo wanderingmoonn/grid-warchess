@@ -407,7 +407,6 @@ import {
   nextSeat,
   addSeat,
   removeSeat,
-  isFreshSeat,
   aliveSeats,
   isEliminated,
   isCampaignMode,
@@ -689,6 +688,21 @@ function freshMulti(n: 3 | 4, extra?: Partial<MatchConfig>, seed = 12345): GameS
   clearDecor(s);
   refreshMemory(s);
   return s;
+}
+
+/**
+ * 模拟「这一席的所有城都没了（被占光）」——和真实破城/易主同一形状：
+ * 城对象还在 `s.cities` 里（`originOwner` 不变，所以仍算「本来有城」），
+ * 只是 `ruined` / `owner = null`。
+ *
+ * 2026-12-18 第 3 步：`stillStands` / `hadCity` 看的是「这一席本来有没有城位」
+ * （`originOwner`）——以前测试直接 `s.cities = s.cities.filter(...)` 把城对象删掉，
+ * 那种改法连「本来有城」一起抹了，会误让「没城=设计如此」判定成立。
+ */
+function loseCitiesOf(s: GameState, owner: PlayerId): void {
+  for (const c of s.cities) {
+    if (c.owner === owner) Object.assign(c, { ruined: true, hp: 0, owner: null, formerOwner: owner });
+  }
 }
 
 function findUnit(s: GameState, owner: 'A' | 'B', type: string): Unit {
@@ -1686,7 +1700,7 @@ test('两人战役（第 3.5 步翻转）：占光敌对城市 或 清光敌对�
    */
   // ① A 的城全丢光（占光）→ 哪怕 A 还有兵，也判 B 赢
   const s = fresh();
-  s.cities = s.cities.filter((c) => c.owner !== 'A');
+  loseCitiesOf(s, 'A');
   assert.ok(unitsOf(s, 'A').length > 0, '这个用例的前提是 A 还有兵');
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok);
@@ -13046,12 +13060,15 @@ test('上帝模式不按"没城"判负，正常对局照旧判', () => {
   assert.equal(sandbox.state.winner, null, '沙盒里没城不算输——不然第一回合就"赢了"');
 
   /*
-   * 对照组（2026-12-18 第 3.5 步翻转）：同一局面关掉上帝模式、走正常对局 →
+   * 对照组（2026-12-18 第 3.5 步翻转）：关掉上帝模式、走正常对局 →
    * 按用户口径「占领全部城市 **或** 清理干净所有城市或者单位 就能赢」，
    * A 的城全没了 → 直接判 B 赢（哪怕 A 还有兵）。
+   * 用 loseCitiesOf 模拟（城被打塌/被占：城对象还在、originOwner 不改）——
+   * 上面 removeAt 是沙盒「擦城」，把城对象整个删了（`hadCity` 靠 originOwner 认「本来有城」）。
    */
-  const plain = structuredClone(cur);
+  const plain = freshMulti(2);
   delete plain.config.godMode;
+  loseCitiesOf(plain, 'A');
   const normal = applyAction(plain, { type: 'END_TURN' });
   assert.ok(normal.ok, normal.ok ? '' : normal.reason);
   assert.equal(normal.state.winner, 'B', '正常对局里城全丢了 → 判 B 赢（3.5 翻转）');
@@ -24030,10 +24047,11 @@ test('优先级轮转：priority 大的先动，相同比 id（不认阵营）',
   assert.equal(nextSeat(s, 'B'), 'C', '同 priority 比 id：B > A，B 完了到 C');
 });
 
-test('中途加席：addSeat 加一个新阵营，参与轮转、无城无兵不算出局', () => {
+test('中途加席：addSeat 加一个新阵营，参与轮转；无城无兵在 ≥3 席标准局算出局', () => {
   /*
-   * 计划原文：新席位默认无城无兵、参与轮转；中途加入的席位按优先级自然轮到。
-   * 两人局中途加 C（priority 设得比 A/B 低）——它应该能轮到自己、且不算出局。
+   * 第 3 步：freshSeats 豁免删了 —— 新席位不再「刚加入就豁免出局」。
+   * 三人标准局里无城无兵的席位算出局；想站住就得带城或兵。
+   * 轮转照旧：C 的 priority 设得比 A/B 低 → 排在最后，A→B→C 环转。
    */
   const s = fresh({ playerCount: 2 });
   const before = seatsOf(s).length;
@@ -24041,14 +24059,17 @@ test('中途加席：addSeat 加一个新阵营，参与轮转、无城无兵不
   assert.equal(seat, 'C', '按给的 id 加进来');
   assert.equal(seatsOf(s).length, before + 1, '席位表多了一项');
   assert.ok(seatsOf(s).includes('C'), 'C 现在在席位表里');
-  assert.equal(isEliminated(s, 'C'), false, '刚加入的空席不算出局');
-  // 按优先级轮转：C 的 priority 最低 → 排在最后
+  // 3 席标准局里无城无兵 → 算出局（不再豁免）
+  assert.equal(isEliminated(s, 'C'), true, '无城无兵的新席位在 ≥3 席标准局里算出局');
+  assert.equal(nextSeat(s, 'B'), 'A', '出局的空席不占回合，轮转跳过它');
+  // 按优先级轮转：带站的 C 的 priority 最低 → 排在最后
   assert.deepEqual(seatsOf(s).slice(-1), ['C'], 'C 排在轮转的最后');
-  assert.equal(nextSeat(s, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
-  assert.equal(nextSeat(s, 'C'), 'A', 'C 结束绕回最高优先级的 A');
-  // 两个原席位打完之后（只剩新加的空席）不会立刻分胜负
-  const alive = aliveSeats(s);
-  assert.ok(alive.includes('C'), 'aliveSeats 把刚加入的空席算活着');
+  const s2 = fresh({ playerCount: 2 });
+  addSeat(s2, { id: 'C', priority: -1, team: 'C', city: { x: 40, y: 40 } });
+  assert.ok(citiesOf(s2, 'C').length > 0, '带城的新席位有城');
+  assert.equal(isEliminated(s2, 'C'), false, '带城的新席位站得住');
+  assert.equal(nextSeat(s2, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
+  assert.equal(nextSeat(s2, 'C'), 'A', 'C 结束绕回最高优先级的 A');
   void removeSeat;
 });
 
@@ -24067,16 +24088,20 @@ test('扩展也能调 addSeat：abilityApi.addSeat 与规则层 addSeat 是同�
    */
   const s = fresh({ playerCount: 2 });
   assert.equal(seatsOf(s).includes('C'), false, '开局没有 C');
-  const r = abilityApi.addSeat(s, { id: 'C', priority: -1 });
+  const r = abilityApi.addSeat(s, { id: 'C', priority: -1, city: { x: 40, y: 40 } });
   assert.equal(r.seat, 'C', 'abilityApi.addSeat 返回新加进来的席位');
   assert.ok(seatsOf(s).includes('C'), 'C 进了席位表');
-  assert.equal(isEliminated(s, 'C'), false, '刚加的空席不算出局');
+  assert.equal(isEliminated(s, 'C'), false, '带城的新席位站得住');
 });
 
 test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevelEvents）', () => {
   /*
    * 2026-12-18 第 2 步收尾：把 addSeat 接到真入口——关卡事件 `{ kind: 'addSeat', seat }`。
-   * 两人局打到一半，事件把 C 加进来：席位表多 C、参与轮转、无城无兵不判出局。
+   * 两人局打到一半，事件把 C 加进来：席位表多 C、参与轮转。
+   * 第 3 步：cityless / freshSeats 删了 —— 关卡不按出局判负（outcomeOf=goals），
+   * 所以无城无兵的 C 在关卡里依然不出局；标准局里才算。
+   * 但「空壳不占回合」是全局的（canTakeTurn）：无城无兵的 C 会被 nextSeat 跳过。
+   * 要真的轮转到它，`addSeat` 得给它城或兵（第 4 步：事件里写 city/兵）。
    */
   const level = levelById('level:probe-flat')!;
   // 第 2 手才触发（开局第 1 手的事件在 createMatch 里就跑了）→ 模拟「中途加入」
@@ -24092,12 +24117,11 @@ test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevel
   next.turn = 2; // 模拟走到第 2 手
   runLevelEvents(s, next);
   assert.ok(seatsOf(next).includes('C'), '事件触发后 C 在席位表里');
-  assert.equal(next.seats!.some((x) => x.id === 'C' && x.cityless === true), true, '新席位标 cityless（无城）');
-  assert.equal(isEliminated(next, 'C'), false, '刚加入的无城无兵席位不算出局');
+  assert.equal(next.seats!.some((x) => x.id === 'C' && (x as { cityless?: boolean }).cityless === true), false, '不再有 cityless 标记');
+  assert.equal(isEliminated(next, 'C'), false, '关卡模式（goals）不看无城无兵出局');
   assert.ok(aliveSeats(next).includes('C'), 'aliveSeats 把它算活着');
-  // 参与轮转：C 的 priority 最低（-1）→ 排在老席位之后（A→B→C）
-  assert.equal(nextSeat(next, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
-  assert.equal(nextSeat(next, 'C'), 'A', 'C 结束绕回最高优先级的 A');
+  // 第 3 步后：无城无兵 = 空壳 → 不占回合（nextSeat 跳过它，回到 A）
+  assert.equal(nextSeat(next, 'B'), 'A', '空壳 C 不占回合，B 结束回到 A');
   // 新席位是「这一局坐几家」里多出来的一家
   assert.ok(seatsOf(next).length > seatsOf(s).length, '这一局坐的席位变多了');
 });
@@ -24115,14 +24139,14 @@ test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独
   // 四个收容物各开一个独立席位（约定：收容物的席位 id 以 `@` 开头，见 containment/index.ts）
   const ids = ['@statue', '@wax', '@elder', '@lizard'];
   for (const id of ids) {
-    const r = addSeat(s, { id, priority: -1, controller: { kind: 'ai' } });
+    // 第 3 步后新席位要带城才站得住（freshSeats 豁免已删），这里每席给一座城
+    const r = addSeat(s, { id, priority: -1, controller: { kind: 'ai' }, city: { x: 40, y: 40 } });
     assert.equal(r.seat, id, `新席位 ${id} 按给的 id 加进来`);
   }
   assert.equal(seatsOf(s).length, 7, '3 个玩家 + 4 个收容物 = 7 个席位（超过老的六座上限）');
   assert.equal(s.seats!.length, 7, '席位表里真的躺着 7 条');
-  // 新席位没城没兵也不算出局（刚加入的空席豁免）
   for (const id of ids) {
-    assert.equal(isEliminated(s, id), false, `${id} 作为刚加入的空席不算出局`);
+    assert.equal(isEliminated(s, id), false, `${id} 带城后站得住`);
   }
   // 每个都能单独拿自己的资源/记忆条目（老代码只给 A~F 建过，新席位要能补出来）
   assert.ok(s.players[ids[0]!], '新席位的 players 条目已补');
@@ -24138,13 +24162,13 @@ test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独
 test('第 3.5 步：默认胜负 = 占光敌对城市 或 清光敌对单位（满足其一即赢，不是「无城就输」）', () => {
   // ① 两人局：B 丢光城但还有兵 → 占光城 → A 赢（符合用户原话「占领了所有城市就能赢」）
   const s = fresh();
-  s.cities = s.cities.filter((c) => c.owner !== 'B');
+  loseCitiesOf(s, 'B');
   assert.ok(unitsOf(s, 'B').length > 0, '前提：B 还有兵');
   assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner, 'A', 'B 的城全丢了（占光）→ A 赢');
 
   // ② B 的兵全清光（城也没了）→ A 赢
   const s2 = fresh();
-  s2.cities = s2.cities.filter((c) => c.owner !== 'B');
+  loseCitiesOf(s2, 'B');
   s2.units = s2.units.filter((u) => u.owner !== 'B');
   assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', 'B 无城无兵 → A 赢');
 

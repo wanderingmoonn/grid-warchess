@@ -184,7 +184,7 @@ export const mainCh3Assault: LevelDef = {
    *
    * `cityless: ['A']`：玩家没有城，兵死了补不回来。
    */
-  seats: { count: 2, cityless: ['A'], ai: ['B'], cityEra: { B: 3 }, noUpgrade: ['B'] },
+  seats: { count: 2, ai: ['B'], cityEra: { B: 3 }, noUpgrade: ['B'] },
   /*
    * 玩家先手。
    *

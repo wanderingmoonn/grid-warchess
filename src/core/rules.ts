@@ -1112,90 +1112,64 @@ export function isHiddenSeat(s: GameState, p: PlayerId): boolean {
 }
 
 /**
- * 这一席是不是"没有城"的席位（关卡 `seats.cityless`，2026-11-16）。
+ * 这一席是否已经**退出 / 出局**（2026-12-18 · 第 3.5 步胜负目标翻转，第 3 步删豁免）。
  *
- * 和"未登场"（hidden）是两件不同的事：**它在场、占回合、要打仗，只是没有城**。
- * 所以它的出局条件是"兵打光"，而不是"城全丢光"——它从来没有城。
- * 普通对局没有这个字段，这个函数恒为 false。
- */
-export function isCitylessSeat(s: GameState, p: PlayerId): boolean {
-  // 席位表是权威（2026-12-18 第 2 步：出局语义挪到席位）；老档/老关卡没有 Seat.cityless 时回落 config.level
-  const seat = s.seats?.find((x) => x.id === p);
-  if (seat) return seat.cityless === true;
-  return s.config.level?.seats?.cityless?.includes(p) === true;
-}
-
-/**
- * 这一关**还有没有**给席位 `p` 刷兵的事件没触发（2026-12-06）。
+ * `isEliminated` 只回答「这一席已经不在这局里了」：
  *
- * 用途只有一个：`isEliminated` 判"无城席位兵打光了"时，先问一句
- * "它后面还有没有援军"。有就别判死——否则援军永远等不到出场
- * （用户报的：守城关把对面清干净就直接赢了，后面的波次根本没触发）。
+ *   1. 认输 / 被判弃权（`hasQuit`）→ 真（任何模式都算退出）；
+ *   2. **≥3 席的标准战役**里「无城又无兵」→ 真；
+ *   3. 其余（两人局、关卡、上帝、肉鸽、沙盒…）→ 假 —— 交给各自的胜利目标。
  *
- * ── 为什么条件写得这么窄 ────────────────────────────────────────
+ * **「无城无兵=出局」只在标准模式 ≥3 人时才有**（用户 2026-12-18）：
+ * 别处「无城」是常态（关卡双方无城、上帝沙盒、收容物空席…），
+ * 不该有这种「出局/移除席位」的规则。
  *
- * 这是**引擎地基**里的一条判断，普通对局也走这条路。所以：
- *   · 没有关卡就没有事件，一个都不受影响（`config.level?.events` 为空直接返回 false）；
- *   · 只认 `spawn` **且** `owner === p`——别人家的援军救不了它；
- *   · 只认**没触发过**的（`levelState.fired` 里没有）。
- *
- * `repeat` 的事件触发过还会再来，所以那种情况也算"还pending"——
- * 按 `counts` 判断不了未来（重复事件没有终点），保守地当成还有，
- * 玩家最多是"多等一会儿"，不会出现"援军没来就赢了"。
- */
-function hasPendingSpawn(s: GameState, p: PlayerId): boolean {
-  const events = s.config.level?.events;
-  if (!events || events.length === 0) return false;
-  const fired = new Set(s.levelState?.fired ?? []);
-  for (const ev of events) {
-    if (!ev.do.some((a) => a.kind === 'spawn' && a.owner === p)) continue;
-    /* 重复事件永远"还有下一次"，保守地算成 pending */
-    if (ev.repeat) return true;
-    if (!fired.has(ev.id)) return true;
-  }
-  return false;
-}
-
-/**
- * 这一席是否已经**退出 / 出局**（2026-12-18 · 第 3.5 步胜负目标翻转）。
- *
- * 以前这个函数是「无城＝出局」的**全局默认判据**（不管模式、不管几家），
- * 于是关卡、上帝、肉鸽都得靠 `cityless` / `godMode` / `holdWinner` 打补丁绕。
- * 现在口径翻过来：
- *
- *   · **默认不问「出局」**——胜负看「谁占光了敌对城市 / 清光了敌对单位」（`defaultWinByCampaign`）；
- *   · `isEliminated` 只回答「这一席已经不在这局里了」：
- *       1. 认输 / 被判弃权（`hasQuit`）→ 真；
- *       2. **≥3 席的战役模式**里「无城又无兵」→ 真（就是原来的话，但只在战役多人局生效）；
- *       3. 其余（两人局、关卡、上帝、肉鸽、沙盒…）→ 假，一切交给各自的胜利目标。
+ * 删掉的三件豁免（2026-12-18 第 3 步）：`cityless`、`hasPendingSpawn`、`freshSeats`。
+ *   · `cityless`：只有标准模式要求有城；「没城不算被占光」改用 `originOwner` 看
+ *     （见 `checkWinner` 的 `hadCity`）——设计上没城的席位本来就没城位。
+ *   · `hasPendingSpawn`（守城关援军没来别判死）：只在「占光城/清光兵」里起作用；
+ *     那类关卡都走 `goals`，不再靠这个判负。
+ *   · `freshSeats`（`addSeat` 新席位无城无兵不算出局）：出局只在 ≥3 席标准战役里判，
+ *     而 `addSeat` 用在新席位登场那一刻——**只要它在标准局里就要保证一登场有城或有兵**。
  *
  * 注意「退出」不等于「不在这局里」：退出的席位还留在 `seatsOf` 里（`removeSeat` 才是彻底拿掉）。
  */
 export function isEliminated(s: GameState, p: PlayerId): boolean {
   if (isHiddenSeat(s, p)) return false;
   if (hasQuit(s, p)) return true;
-  // 两人局 / 关卡 / 上帝 / 肉鸽…：没有「无城无兵自动出局」这条 —— 胜负交给各自的胜利目标
-  if (!isCampaignMulti(s)) return false;
-  // ≥3 席战役：无城又无兵 → 这一席不在了（原来那句「无城无兵自动移除席位」）
-  if (isFreshSeat(s, p)) return false;
-  if (s.config.godMode === true) return false;
+  const standard = outcomeOf(s) === 'standard';
+  if (!standard) return false; // 关卡 / 上帝 / 肉鸽…：没有「无城无兵出局」这条
+  if (seatsOf(s).length < 3) return false; // 两人局：也不判
+  // 上帝模式由 outcomeOf 归入 manual（上面已经返回），不用再单独判
   return !seatStillHolds(s, p);
 }
 
 /**
- * 这一席手上还有没有「能算还在这局里」的东西——**有城（运营中或可重建）或还有兵**。
+ * 这一席手上还有没有「能算还在这局里」的东西——**有运营中的城，或还有兵**。
  *
- * 只给 `isEliminated` 的「≥3 席战役」分支用。判据：
+ * 只给 `isEliminated` 的「≥3 席标准战役」分支用。判据：
  *   · 有一座没塌的城 → 有（哪怕一个兵都没有，还能造）；
  *   · 有兵 → 有（哪怕没城，兵还能打/占）；
- *   · 无城但还有没触发的刷兵事件 → 有（守城关的援军还没来，别提前判死）；
  *   · 否则 → 没有。
  */
 function seatStillHolds(s: GameState, p: PlayerId): boolean {
   if (citiesOf(s, p).some(isActiveCity)) return true;
   if (unitsOf(s, p).length > 0) return true;
-  if (hasPendingSpawn(s, p)) return true;
   return false;
+}
+
+/**
+ * 这一席这一回合**有没有东西可以动**——没兵又没城（也造不了兵）的空壳不该占回合。
+ *
+ * 2026-12-18 第 3 步：原来 `nextSeat` 里的"空壳跳过"和 `isEliminated` 各判各的
+ * （`isEliminated` 说「不算出局」，`nextSeat` 又说「无城无兵就跳过」）。
+ * 现在合成这一处判据：`nextSeat` 问的就是这一句。
+ *
+ * 上帝模式里「没兵」是常态（沙盒摆一块空地试兵），不按这条跳。
+ */
+function canTakeTurn(s: GameState, p: PlayerId): boolean {
+  if (s.config.godMode === true) return true;
+  return seatStillHolds(s, p);
 }
 
 /**
@@ -1279,14 +1253,10 @@ export function nextSeat(s: GameState, from: PlayerId): PlayerId {
     if (isHiddenSeat(s, cand)) continue;
     if (isEliminated(s, cand)) continue;
     /*
-     * 2026-12-18 第 3.5 步：`isEliminated` 现在只认「退出 / ≥3 席战役」。关卡 / 远征里的
-     * 无城无兵席位（以前靠 `cityless` 出局）不会停在 `isEliminated` 上，**但也不能让它占着
-     * 回合**（没兵没城也没援军，永远没法行动）。
-     * 这里单独跳它——“轮到个空壳”和“算不算出局”是两件事。
-     * 但「刚加入还没铺开的空席」（`isFreshSeat`，`addSeat` 新加的）得照常轮到它铺开；
-     * 上帝模式（沙盒）里"没兵"是常态，不按这条跳。
+     * 2026-12-18 第 3 步：原来这里的「无城无兵空壳跳过」和 `isEliminated` 各判各的。
+     * 现在都收进 `canTakeTurn`（= 没兵又没城的空壳不该占回合）。
      */
-    if (s.config.godMode !== true && !seatStillHolds(s, cand) && !isFreshSeat(s, cand)) continue;
+    if (!canTakeTurn(s, cand)) continue;
     return cand;
   }
   return from;
@@ -1300,15 +1270,15 @@ export function nextSeat(s: GameState, from: PlayerId): PlayerId {
  *
  * 加完之后：
  *   · 新席位进 `s.seats`，**参与轮转**（`seatsOf` 按优先级排序，所以按 `priority` 自然轮到）；
- *   · 默认**无城无兵**（`city`/`units` 都不给就是空席）——但**不算出局**：
- *     一个"刚出场还没落脚"的席位会被 `isEliminated` 判死（无城＝出局），
- *     所以临时记进 `levelState.hidden` 会不轮转——不行。这里用 `seatTurn` 记一笔
- *     「这一席只是刚加入、还要等它自己铺开」的豁免（见 `isEliminated` 里的 `isFreshSeat`）；
  *   · `players[id]` / `memory[id]` / `seatTurn[id]` 补齐（老数据只给 6 个席位建过）。
  *
  * `init` 可带：`id`（不写就取一个没用过的座位）、`controller`、`priority`
  * （不写就用「比现有最低的还低」）、`team`（不写就自己一队）、`color`、
- * 以及可选的 `city`（{x,y}）——给了就地建一座城（并算「已铺开」）。
+ * 以及可选的 `city`（{x,y}）——给了就地建一座城。
+ *
+ * 2026-12-18 第 3 步：删掉了 `cityless` 标记和 `freshSeats` 豁免。
+ * 标准模式 ≥3 人里「无城无兵=出局」——新席位一登场就要有城或有兵（`city` 或 `units`），
+ * 否则它会立刻被 `isEliminated` 判出局；`canTakeTurn` 也会让它跳过回合。
  */
 export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; state: GameState } {
   const used = new Set(seatsOf(s));
@@ -1323,8 +1293,7 @@ export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; st
     : { kind: 'human', playerId: 'local' };
 
   const seats = [...(s.seats && s.seats.length > 0 ? s.seats : defaultSeats(s))];
-  // 中途加的席位默认无城 → 标 cityless（纯描述；2026-12-18 第 3.5 步起不再参与胜负）
-  seats.push({ id, controller, priority, team: init.team ?? id, color: init.color, cityless: true });
+  seats.push({ id, controller, priority, team: init.team ?? id, color: init.color });
   s.seats = seats;
 
   // 老存档只给 6 个座位建过 players/memory；缺的就补一份默认值
@@ -1332,30 +1301,11 @@ export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; st
   else if (init.name !== undefined) s.players[id].name = init.name;
   if (!s.memory[id]) s.memory[id] = { known: [] };
 
-  // 新席位带「刚加入」豁免（无城无兵时不算出局），放进 freshSeats 里
-  s.freshSeats = [...(s.freshSeats ?? []), id];
-
-  // 可选：就地给一座城（给了就算「已铺开」，撤掉豁免）
-  if (init.city) {
-    addCityFor(s, id, init.city);
-    s.freshSeats = (s.freshSeats ?? []).filter((x) => x !== id);
-  }
+  // 可选：就地给一座城
+  if (init.city) addCityFor(s, id, init.city);
 
   refreshMemory(s);
   return { seat: id, state: s };
-}
-
-/**
- * 这一席是不是「刚加入、还没铺开」的空席。
- *
- * 中途加的席位默认无城无兵（见 `addSeat`）——按「无城＝出局」的老判据会立刻被判死，
- * 一加进来就没了。所以需要一个豁免：它刚加入、还没轮到它铺开（建城/造兵）的那段时间，
- * 不算出局。一旦它有了城或兵，豁免自然失效（`isEliminated` 里正常判）。
- */
-export function isFreshSeat(s: GameState, p: PlayerId): boolean {
-  if (!(s.freshSeats ?? []).includes(p)) return false;
-  // 一有城或兵就算"铺开了"：豁免自动失效（不用去每个造兵/建城的地方手动清理）
-  return citiesOf(s, p).length === 0 && unitsOf(s, p).length === 0;
 }
 
 /**
@@ -1371,7 +1321,6 @@ export function isFreshSeat(s: GameState, p: PlayerId): boolean {
 export function removeSeat(s: GameState, id: PlayerId): void {
   if (!s.seats || s.seats.length === 0) return;
   s.seats = s.seats.filter((x) => x.id !== id);
-  s.freshSeats = (s.freshSeats ?? []).filter((x) => x !== id);
   refreshMemory(s);
 }
 
@@ -5136,6 +5085,19 @@ function checkWinner(s: GameState): PlayerId | null {
   if (outcomeOf(s) === 'manual') return null;
 
   /*
+   * 这一席「站不站得住」—— 默认胜负与 `onlyGoals` 的「目标方出局 → 判对手赢」共用：
+   *   · 有活着的单位；
+   *   · 并且：本来有城位（`originOwner`）的话，得还有一座运营中的城。
+   * 「没城不算被占光」：设计上没城的席位（originOwner 不是它）只看兵。
+   * 提到这里是因为 `onlyGoals` 分支（下面）也要用。
+   */
+  const hadCity = (p: PlayerId): boolean =>
+    s.cities.some((c) => (c.originOwner ?? c.formerOwner) === p);
+  const stillStands = (p: PlayerId): boolean =>
+    unitsOf(s, p).some((u) => u.hp > 0) &&
+    (!hadCity(p) || citiesOf(s, p).some(isActiveCity));
+
+  /*
    * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。
    *
    * 挂在关卡挑战上（`modifier.loseOnCityLost`）而不是写成关卡事件：城被打塌
@@ -5289,10 +5251,16 @@ function checkWinner(s: GameState): PlayerId | null {
         }
       }
       const mine = [...goalSeats];
-      const myAlive = mine.some((p) => !isEliminated(s, p));
+      /*
+       * 「目标方出局」用 `stillStands`（站得住吗）判，不用 `isEliminated`：
+       * 第 3 步之后 `isEliminated` 只为「standard ≥3 人」服务，关卡模式下恒为 false
+       * （上面说了关卡没有「无城无兵出局」那条）——继续读它的话这个分支永远不生效。
+       * 「站得住」= 有活兵，并且本来有城位的话还有运营中的城（与默认胜负同一把尺）。
+       */
+      const myAlive = mine.some((p) => stillStands(p));
       /* 目标方全灭 → 输。不写这条的话这一局永远收不了场 */
       if (!myAlive && mine.length > 0) {
-        const others = seatsOf(s).filter((p) => !goalSeats.has(p) && !isEliminated(s, p));
+        const others = seatsOf(s).filter((p) => !goalSeats.has(p) && stillStands(p));
         if (others.length === 1) return others[0]!;
       }
       /* 目标方还活着 → 只认目标，不看别人出没出局 */
@@ -5351,17 +5319,8 @@ function checkWinner(s: GameState): PlayerId | null {
    *   ② 单位全没了（杀光/打没）。
    * 所以站得住 = `有活着的单位` **并且** `有城（运营中）`——两样都在，才还在打。
    *
-   * 唯一的例外是 **cityless 席位**（关卡设计上本来就无城的攻方，比如 4-2a 的 A）：
-   * 它「没城」是设计，不能算被占光——只看它还有没有兵。
-   * （`isCitylessSeat` 是关卡 seat.cityless / Seat.cityless 的口径。）
-   *
-   * 守城关的援军（`hasPendingSpawn`）还没来时不算清光（2026-12-06 用户要求）。
+   * `hadCity` / `stillStands` 定义在 `checkWinner` 开头（onlyGoals 分支也要用）。
    */
-  const stillStands = (p: PlayerId): boolean =>
-    hasPendingSpawn(s, p) ||
-    (unitsOf(s, p).some((u) => u.hp > 0) &&
-      (isCitylessSeat(s, p) || citiesOf(s, p).some(isActiveCity)));
-
   const standing = inPlay.filter((p) => stillStands(p));
   /*
    * "还剩几家站得住" —— 按「队」数：同队的几家算一队。
@@ -9796,14 +9755,12 @@ function retireLostSeat(s: GameState, p: PlayerId): void {
   if (s.config.godMode === true) return;
   if (hasQuit(s, p)) return;
   /*
-   * 2026-12-18 第 3.5 步：这里以前用 `!isEliminated(s, p)` 判「它是不是已经出局」。
-   * 现在 `isEliminated` 只认「退出 / ≥3 席战役无城无兵」——「还有兵」的席位不再是出局，
-   * 所以那条判据会变成「不撤兵」。
-   * 这一条真正要表达的是**「这个席位已经一座运营中的城都没有了（丢光城）」**——
+   * 这一条要表达的是**「这个席位已经一座运营中的城都没有了（丢光城）」**——
    * 直接看 `isActiveCity`，和 `isEliminated` 的语义解耦。
+   * 2026-12-18 第 3 步删掉了 `hasPendingSpawn` 那行（援军没来就先不撤）——
+   * 守卫者这局里没有援军也会按标准模式判出局。
    */
   if (citiesOf(s, p).some(isActiveCity)) return;
-  if (hasPendingSpawn(s, p)) return;
   const gone = withdrawUnits(s, p);
   if (gone === 0) return;
   pushLog(s, p, `${s.players[p].name} 的城市全部失守，${gone} 个单位撤离战场`, true);

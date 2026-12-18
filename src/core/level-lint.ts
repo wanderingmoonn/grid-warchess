@@ -70,8 +70,11 @@ export function standState(def: UnitTypeDef | undefined, t: Terrain, built = fal
 export function lintLevel(level: LevelDef): LevelIssue[] {
   const out: LevelIssue[] = [];
   const known = knownUnits(level);
-  const cityAt = cityLookup(levelCityPoints(level));
+  const cityPoints = levelCityPoints(level);
+  const cityAt = cityLookup(cityPoints);
   const seatList = levelSeats(level);
+  /** 这一席有没有城位（2026-12-18 第 3 步：cityless 删了，直接看有没有城位） */
+  const hasCityPoints = (seat: PlayerId): boolean => (cityPoints[seat]?.length ?? 0) > 0;
 
   // 开局只能用指定格。登场和增援可在两格内另找位置，编辑器无法预判届时的占位。
   function checkUnits(units: DeployUnit[] | undefined, label: string, owner: PlayerId, nearby: boolean): void {
@@ -272,7 +275,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   };
   for (const ev of level.events ?? []) {
     for (const leaf of stateLeaves(ev.when)) {
-      if ((level.seats?.cityless ?? []).includes(leaf.seat as never)) {
+      if (!hasCityPoints(leaf.seat as PlayerId)) {
         out.push({
           severity: 'warn',
           text: `事件「${ev.id}」的条件看的是第 ${leaf.seat} 家的城，但这一席没有城：这一条恒为 0。`,
@@ -301,24 +304,21 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   }
 
   /*
-   * 无城席位必须写 `deploy`。
+   * 「没有城位」的席位必须写 `deploy`。
    *
-   * 不写就是"开局零兵"，而零兵的无城席位第一帧就出局——这不是玩家能理解的失败，
-   * 是作者漏了一个字段。所以要在编辑器里当场拦，而不是等他自己发现。
+   * 2026-12-18 第 3 步：删了 `cityless`，没城改成「这一席在关卡里没有城位」现算。
+   * 没有城（也没有产线）的席位如果还不写 `deploy` → 开局零兵 → 没法行动，
+   * 在 ≥3 人标准战役里第一帧就出局；在关卡里也永远轮不到它做事。
+   * 所以照旧在编辑器里当场拦。
    */
-  for (const seat of level.seats?.cityless ?? []) {
-    if (level.seats?.hidden?.includes(seat)) {
-      out.push({
-        severity: 'error',
-        text: `第 ${seat} 家同时被标成「没有城」和「中途登场」：未登场的席位要靠 deploy 事件放城，两件事冲突。`,
-      });
-      continue;
-    }
+  for (const seat of seatList) {
+    if (level.seats?.hidden?.includes(seat)) continue;
+    if (hasCityPoints(seat)) continue;
     const list = level.deploy?.[seat] ?? [];
     if (list.length === 0) {
       out.push({
         severity: 'error',
-        text: `第 ${seat} 家标成了「没有城」，但没写开局兵力。它会以零兵开局、第一帧就出局——去「摆兵」里给它摆几个兵。`,
+        text: `第 ${seat} 家没有城位，又没写开局兵力。它会以零兵开局、没法行动——去「摆兵」里给它摆几个兵。`,
       });
     }
   }

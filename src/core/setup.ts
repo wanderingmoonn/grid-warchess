@@ -418,14 +418,15 @@ export function createMatch(
   const levelMap = level?.map ?? null;
   const fixedSource = levelMap ?? config.fixedMap ?? null;
   /*
-   * 第二道校验**必须带上 allowEmpty**。
+   * 第二道校验**必须带上 allowEmpty**（2026-12-18 第 3 步：删了 cityless）。
    *
    * 不带的话，无城关卡的地图在这里被判无效 → `fixedMap` 变 null →
    * 静默退回生成器，棋盘尺寸也跟着变（作者会看到"我做的 10×10 图变成了 12×12"）。
-   * 这正是"关卡校验失败会静默回落成随机地图"那一类坑，只是藏在更深一层。
+   * 现在**关卡里**没城是常态，所以关卡的图一律放行空城；非关卡的自定义图
+   * （`config.fixedMap`）照旧要求双方有城（`validateFixedMap` 不给 allowEmpty）。
    */
   const fixed = fixedSource
-    ? validateFixedMap(fixedSource, { allowEmpty: level?.seats?.cityless ?? [] })
+    ? validateFixedMap(fixedSource, level ? { allowEmpty: ['A', 'B', 'C', 'D', 'E', 'F'] } : {})
     : null;
   /*
    * 城位可能"贴边"，而本局的城可能是 3×3（「城郭」扩展）。
@@ -456,20 +457,10 @@ export function createMatch(
     ...(level?.seats?.cities ?? {}),
   };
   /*
-   * "没有城"的席位不算缺城。
-   *
-   * 以前这里一刀切要求第三四席都有城，于是三家局里只要有一家是 cityless
-   * （合作关的邪龙军团），条件就不成立 → 关卡地图被丢掉、**静默退回随机图**
-   * （玩家看到 28×18 变成了 12×12，而日志里一个字都没有）。
+   * 2026-12-18 第 3 步：删掉了 `multiOk`（"每个多出来的席位都要有城才用固定图"）。
+   * 以前没城是「第一回合就出局」的配置错；现在**没城是常态**（删了 cityless），
+   * 第三四席没有城位就只是「没有城」——照常走固定图，不退回随机图。
    */
-  const citylessSeats = level?.seats?.cityless ?? [];
-  const multiOk =
-    playerCount === 2 ||
-    seatList
-      .slice(2)
-      .every(
-        (p) => citylessSeats.includes(p) || (extraCities[p as ExtraSeat]?.length ?? 0) > 0,
-      );
   const clampExtraCities = (): Partial<Record<ExtraSeat, MapPoint[]>> => {
     const out: Partial<Record<ExtraSeat, MapPoint[]>> = {};
     for (const seat of ['C', 'D', 'E', 'F'] as const) {
@@ -480,7 +471,7 @@ export function createMatch(
   };
   const mapGenerationVersion = config.mapGenerationVersion === 1 ? 1 : 2;
   const layout =
-    fixedMap && multiOk
+    fixedMap
       ? layoutFromRows(
           fixedMap.rows,
           fixedMap.citiesA.map(fitCity),
@@ -677,19 +668,11 @@ export function createMatch(
    * 是配置决定的事实。它靠事件里的 `deploy` 上场。
    */
   const hiddenSeatList = (level?.seats?.hidden ?? []).filter((p) => seatList.includes(p));
-  /**
-   * **没有城的席位**（关卡 `seats.cityless`）。
-   *
-   * 和"未登场"不同：它在场、占回合、要打仗，只是没有城。所以这里只是不摆城，
-   * 出兵照旧走 `deploy`。出局条件在 rules.ts 里单独判（兵打光即出局）。
-   */
-  const citylessList = (level?.seats?.cityless ?? []).filter((p) => seatList.includes(p));
 
   for (const p of seats) {
     // 未登场的席位：地图上不给它城（要靠事件里的 deploy 放）
     if (hiddenSeatList.includes(p)) continue;
-    // 无城席位：本来就不该有城，直接跳过
-    if (citylessList.includes(p)) continue;
+    /* 没城的席位 layoutCities 就是空数组（2026-12-18 第 3 步：删了 cityless 字段） */
     for (const c of layoutCities[p]) placeCity(p, c);
   }
 
@@ -785,8 +768,6 @@ export function createMatch(
     priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
     team: teamOf(id),
     first: id === firstSeat,
-    // 关卡 seats.cityless 的席位：写进席位表（出局语义归席位，不再只挂在 config.level 上）
-    ...((level?.seats?.cityless ?? []).includes(id) ? { cityless: true } : {}),
   }));
 
   const state: GameState = {
@@ -1104,15 +1085,19 @@ export function createMatch(
    * 玩家看到对面"没有城"时第一反应是"这是 bug 吧"。一句话讲清三件事：
    * 它没有产线、没有收入、兵打光就输——这样后面看到它不造兵才不会以为是坏了。
    */
-  if (citylessList.length > 0) {
-    const names = citylessList.map((p) => state.players[p].name).join('、');
-    state.log.push({
-      turn: 1,
-      player: citylessList[0]!,
-      text: `${names}没有城：没有产线、没有收入，兵打光就输。`,
-      open: true,
-      system: true,
-    });
+  /* 没城的席位（2026-12-18 第 3 步删了 cityless 字段）：按"实际没城"现算，说一句 */
+  {
+    const citylessNow = seats.filter((p) => !hiddenSeatList.includes(p) && !cities.some((c) => c.owner === p));
+    if (citylessNow.length > 0) {
+      const names = citylessNow.map((p) => state.players[p].name).join('、');
+      state.log.push({
+        turn: 1,
+        player: citylessNow[0]!,
+        text: `${names}没有城：没有产线、没有收入。`,
+        open: true,
+        system: true,
+      });
+    }
   }
 
   /*

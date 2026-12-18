@@ -37,8 +37,8 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
   let count: SeatCount = (level.seats?.count ?? 2) as SeatCount;
   const ai = new Set<PlayerId>(level.seats?.ai ?? []);
   const hidden = new Set<PlayerId>(level.seats?.hidden ?? []);
-  /** 没有城的席位（靠开局兵力打）。和"中途登场"互斥，apply 时会拦 */
-  const cityless = new Set<PlayerId>(level.seats?.cityless ?? []);
+  /** 没有城的席位 = `cities[seat]` 为空（2026-12-18 第 3 步：cityless 字段删了，直接看有没有城位） */
+  const noCity = (seat: PlayerId): boolean => !(cities[seat]?.length);
   /** 只记"和开局时代不一样"的那些 */
   const cityEra: Partial<Record<PlayerId, number>> = { ...(level.seats?.cityEra ?? {}) };
   /**
@@ -181,7 +181,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       // 减席位：把尾巴上那几家的城 / 晚登场 / 时代一起清掉，别留下查不到的脏数据
       for (const seat of SEAT_ORDER.slice(n, count)) {
         delete cities[seat];
-        cityless.delete(seat);
         hidden.delete(seat);
         delete cityEra[seat];
         delete teamNo[seat];
@@ -233,13 +232,13 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
               hidden.has(seat) ? 'checked' : ''
             }> 中途才登场</label>
             <label class="editor-check"><input type="checkbox" data-cityless-for="${seat}" ${
-              cityless.has(seat) ? 'checked' : ''
+              !hasCity ? 'checked' : ''
             }> 没有城</label>
             ${
-              cityless.has(seat)
-                ? '<span class="level-seat-city">靠开局兵力打（没有产线、没有收入）</span>'
+              !hasCity
+                ? '<span class="level-seat-city is-missing">没有城：靠开局兵力打（没有产线、没有收入）</span>'
                 : `<label class="level-seat-era">城的时代 ${eraSel}</label>
-                   <span class="level-seat-city ${hasCity ? '' : 'is-missing'}">${hasCity ? '有城' : '没有城'}</span>`
+                   <span class="level-seat-city">有城</span>`
             }
             ${
               allied
@@ -263,10 +262,10 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         : `开局时代：锁定 ${ERAS[startEra - 1]?.name ?? startEra}`;
     startHintEl.textContent = startLabel;
 
-    const noCity = seated().filter((seat) => !cityless.has(seat) && !cities[seat]?.length);
+    const noCitySeats = seated().filter((seat) => noCity(seat));
     footEl.textContent =
-      noCity.length > 0
-        ? `${noCity.map((s) => SEAT_NAME[s] ?? s).join('、')}还没有城。${noCity.some((s) => s !== 'A' && s !== 'B') ? '去「画地图」给它们各摆一座。' : ''}`
+      noCitySeats.length > 0
+        ? `${noCitySeats.map((s) => SEAT_NAME[s] ?? s).join('、')}没有城：靠开局兵力打（没有产线、没有收入）；想给它城就勾掉「没有城」或去「画地图」摆一座。`
         : '城位可以在「画地图」里调整。中途登场的席位还需要在「事件」里设置登场时机。';
   };
 
@@ -324,9 +323,11 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     const citylessSeat = el.getAttribute('data-cityless-for') as PlayerId | null;
     if (citylessSeat) {
       if ((el as HTMLInputElement).checked) {
-        // 保存时再移除城和时代，勾错后取消能完整还原。
-        cityless.add(citylessSeat);
+        // "没有城" = 删掉这一席的城位（2026-12-18 第 3 步：cityless 字段删了，看城位）。
+        // 时代先留着：勾回来时还要用；「没有城」的席位它的 cityEra 在 apply 时统一删（见下方 eras）。
+        delete cities[citylessSeat];
       } else {
+        // 取消「没有城」= 给它找一块空地摆一座城
         if (!cities[citylessSeat]?.length) {
           const spot = findCitySpot(cities);
           if (!spot) {
@@ -336,7 +337,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
           }
           cities[citylessSeat] = [spot];
         }
-        cityless.delete(citylessSeat);
       }
       render();
       return;
@@ -364,11 +364,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       return;
     }
     if (act === 'apply') {
-      const clash = [...cityless].filter((seat) => hidden.has(seat));
-      if (clash.length > 0) {
-        footEl.textContent = `${clash.map((s) => SEAT_NAME[s] ?? s).join('、')}同时被标成「没有城」和「中途才登场」：未登场要靠 deploy 事件放城，这两件事冲突。`;
-        return;
-      }
       /*
        * 同盟：队号分组。校验三条，都是"写错就造出坏局面"的：
        * 队数不足 2（没有敌人）、某队只剩已出局的人（这里不涉及）、
@@ -392,11 +387,10 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       }
 
       const eras = { ...cityEra };
-      for (const seat of cityless) delete eras[seat];
+      for (const seat of seated()) if (noCity(seat)) delete eras[seat];
       const noUpgrade = level.seats?.noUpgrade?.filter((seat) => seated().includes(seat));
       const seats: LevelSeats = {
         count,
-        ...(cityless.size > 0 ? { cityless: [...cityless] } : {}),
         ...(teams ? { teams } : {}),
         // 显式写出来（含空数组）：这是"这一关的硬设定"，不留给面板去猜
         ai: [...ai],
