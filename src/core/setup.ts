@@ -39,7 +39,7 @@ import {
   isPlayerSeatInChallenge,
   supportsLevelChallenges,
 } from './level-challenges.ts';
-import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew } from './rules.ts';
 import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
@@ -1411,6 +1411,8 @@ export function createMatch(
   }
 
   refreshMemory(state);
+  // 出场通知收口（2026-12-18）：开局摆的兵（关卡 deploy / 开局编制 / 挑战额外敌军）也要被通知到
+  fireUnitSpawnedForNew(state);
   return state;
 }
 

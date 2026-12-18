@@ -575,10 +575,37 @@ export const abilityApi: AbilityApi = {
 /**
  * 单位出场通知（2026-12-17）：`api.spawn` 与上帝模式 `placeUnit` 等处调用。
  * 扩展的 `onUnitSpawned` 钩子在这里拿得到刚生成的单位。
+ *
+ * **幂等**：一个单位只通知一次（标记 `custom['unit:spawned']`）。
+ * 多处会调（api.spawn / 补触发扫描），没有这个标记会重复触发。
  */
 function fireUnitSpawned(s: GameState, unit: Unit): void {
+  const c = (unit.custom ??= {});
+  if (c['unit:spawned'] === true) return;
+  c['unit:spawned'] = true;
   for (const e of activeExpansions(s)) {
     e.hooks.onUnitSpawned?.({ state: s, unit, api: abilityApi });
+  }
+}
+
+/**
+ * 把「还没通知过出场的单位」补通知一遍（2026-12-18，收口）。
+ *
+ * 背景（用户报的）：`onUnitSpawned` 是「单位第一次出现在场上时」的钩子，但以前只有
+ * `api.spawn` / 上帝摆兵这几条路会调它。**关卡摆兵（`makeDeployedUnit`）、事件刷兵、
+ * 招募、孵化、肉鸽刷兵**等一堆出口都是直接 `s.units.push(...)`，钩子从来没响——
+ * 表现就是「关卡里摆的雕像没有美术贴图（还是汉字小卡片）」——因为收容的美术初始化
+ * 和「给自己开席位」都挂在 `onUnitSpawned` 上。
+ *
+ * 收口办法：**不逐处加调用**，而是每步扫一遍 `s.units`——凡是还没打过「已出场」标记的
+ * 单位，都补触发一次（幂等：标记挂在单位自己的 `custom['unit:spawned']` 上）。
+ * 这样无论哪个出口、哪条路径产出的单位，最终都会被通知到。
+ */
+export function fireUnitSpawnedForNew(s: GameState): void {
+  for (const u of s.units) {
+    const c = (u.custom ??= {});
+    if (c['unit:spawned'] === true) continue;
+    fireUnitSpawned(s, u);
   }
 }
 
@@ -6835,6 +6862,12 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUnc
      */
     runLevelEvents(s, result.state);
     settleCompletedBridges(result.state);
+    /*
+     * 出场通知收口（2026-12-18）：这一步里新冒出来的单位（招募/孵化/事件刷兵/…）
+     * 可能从没走过 `fireUnitSpawned`。每步扫一遍 `s.units`，没通知过的补一次。
+     * 放在最后：runLevelEvents 里刷出来的兵也要被通知到（它们同样有美术/席位要初始化）。
+     */
+    fireUnitSpawnedForNew(result.state);
   }
 
   return result;

@@ -34,6 +34,9 @@ export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense
  * `units` / `abilities` / `unitAi` / `marks` 都来自各收容物的 `*_MODULE`；
  * 以后加第二只收容物 = 在这里的数组里加一项。
  */
+/** 收容物兵种集合（生成时给它们各开一个独立席位，2026-12-18 第 3 步） */
+const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard']);
+
 export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
   name: '收容',
@@ -122,6 +125,14 @@ export const CONTAINMENT: Expansion = {
       } else if (u.type === 'wax-effigy') {
         if (custom['wax:artId'] === undefined) assignWaxArt(c.state, u, { mode: 'other' });
       }
+      /*
+       * 收容物独立席位（2026-12-18 第 3 步）——**暂未启用**：
+       * 「生成时找有没有自己的席位，没有就 addSeat 开一个」要依赖**开放的席位 id**
+       * （`PlayerId` 现在是 `'A'..'F'` 六座，一封 4 个收容物 + 3 个玩家就坐满了）。
+       * 等第 4 步把席位 id 放开（`PlayerId` → string）之后再打开这段；
+       * 现在先只保留「收容物兵种集合」这个常量（CONTAINMENT_TEAMS），不做换主。
+       */
+      void CONTAINMENT_TEAMS;
     },
   },
   marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks],

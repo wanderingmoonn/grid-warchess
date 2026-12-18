@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
+import { levelById } from '../../../src/core/level.ts';
 import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf, sameTeam } from '../../../src/core/rules.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
@@ -857,6 +858,23 @@ export function runElderSpawnHook() {
     const w = r2.state.units.find((u) => u.type === 'wax-effigy');
     assert.ok(w.custom && w.custom['wax:artId'], '摆出来的蜡像也有美术（随机）');
     registerStatueArtPool(null); waxArt.registerWaxArtPool(null);
+  });
+
+  test('关卡摆兵也触发出场钩子：关卡部署的雕像有美术（以前关卡摆兵不走 onUnitSpawned）', () => {
+    /*
+     * 2026-12-18（用户报）：打开关卡模式时雕像没有美术贴图（还是汉字小卡片）——
+     * 因为「生成时」钩子没收口：`api.spawn`/上帝摆兵会触发 `onUnitSpawned`，
+     * 但关卡摆兵（`makeDeployedUnit`）走的是另一条路，钩子从没响。
+     * 现在 `fireUnitSpawnedForNew` 在每步 / 开局末尾扫一遍，把没通知过的单位补一遍。
+     */
+    const { registerStatueArtPool } = statueArtMod;
+    registerStatueArtPool(() => ['militia', 'archer']);
+    // 收容第 1 关摆了 1 只雕像（B 方 deploy）
+    const s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:containment-01-evac')!, expansionIds: ['containment'] }, 1);
+    const st = s.units.find((u) => u.type === 'statue');
+    assert.ok(st, '关卡开着就摆着雕像');
+    assert.ok(st.custom && st.custom['statue:artId'], '关卡摆的雕像也要有美术（出场钩子要响）');
+    registerStatueArtPool(null);
   });
 
   test('同化走完整死亡流程：被同化单位走 api.killUnit → onUnitKilled/损失统计（死亡钩子会触发）', () => {
