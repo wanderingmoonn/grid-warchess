@@ -44,7 +44,8 @@ import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
+import { engineForAi } from './ai-meta.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -762,7 +763,9 @@ export function createMatch(
    */
   const seatTable: Seat[] = seatList.map((id, i) => ({
     id,
-    controller: aiSeatList.includes(id) ? 'ai' : 'human',
+    controller: aiSeatList.includes(id)
+      ? ({ kind: 'ai', engine: engineForAi({ level: config.aiLevel ?? 'advanced', brain: config.aiBrain ?? null }) } as SeatController)
+      : ({ kind: 'human', playerId: 'local' } as SeatController),
     priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
     team: id,
     first: id === firstSeat,

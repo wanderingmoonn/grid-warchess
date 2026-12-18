@@ -38,7 +38,7 @@ export type SeatCount = 2 | 3 | 4 | 5 | 6;
  */
 export interface Seat {
   id: PlayerId;
-  controller: 'human' | 'ai';
+  controller: SeatController;
   priority: number;
   team: string;
   color?: string;
@@ -46,9 +46,40 @@ export interface Seat {
   first?: boolean;
 }
 
+/**
+ * 谁在操作这一席。
+ *
+ * 2026-12-18（用户定）：不是"真人/电脑"两个词就完事——要能选**哪个玩家**、
+ * 或**哪个版本的 AI**，因为多人联机会用到这里。
+ *
+ *   · `{ kind: 'human', playerId }` —— 某个真人玩家。联机里"座位 + 令牌"就是玩家的身份：
+ *     服务端用 token 认座（`server/rooms.mjs` 的 `authorizedSeat`），没有账号/uid。
+ *     这里存 `playerId`：单机可以用 'local'（本地玩家）；联机用那一席的座位号或
+ *     玩家标识。**注意：绝不把明文 token 放进存档**——GameState 可导出/可回放，
+ *     存进去等于把座位送人。
+ *   · `{ kind: 'ai', engine?, level? }` —— 某个版本的电脑。`engine` 是内核
+ *     （'v1' 手写引擎 / 'v3' 目标驱动，见 `engineForAi`）；`level` 是档位
+ *     （'basic' / 'tactic' / 'advanced'，见 `aiLevelOf`）。两项都不写就用全局默认。
+ */
+export type SeatController =
+  | { kind: 'human'; playerId: string }
+  | { kind: 'ai'; engine?: 'v1' | 'v3'; level?: AiLevel };
+
+/** 老代码/老数据里存的是 `'human' | 'ai'` 两个词：读进来时按它转成新形状 */
+export function normalizeController(c: unknown): SeatController {
+  if (c === 'ai') return { kind: 'ai' };
+  if (c === 'human') return { kind: 'human', playerId: 'local' };
+  if (c && typeof c === 'object') {
+    const o = c as Record<string, unknown>;
+    if (o.kind === 'ai') return { kind: 'ai', ...(typeof o.engine === 'string' ? { engine: o.engine as 'v1' | 'v3' } : {}), ...(typeof o.level === 'string' ? { level: o.level as AiLevel } : {}) };
+    if (o.kind === 'human') return { kind: 'human', playerId: typeof o.playerId === 'string' ? o.playerId : 'local' };
+  }
+  return { kind: 'human', playerId: 'local' };
+}
+
 export interface SeatInit {
   id?: PlayerId;
-  controller?: 'human' | 'ai';
+  controller?: SeatController | 'human' | 'ai';
   priority?: number;
   team?: string;
   color?: string;
@@ -67,7 +98,7 @@ export function defaultSeats(s: { config: { playerCount?: number } }): Seat[] {
   const count = Math.max(2, Math.min(PLAYER_ORDER.length, Math.round(n)));
   return PLAYER_ORDER.slice(0, count).map((id, i) => ({
     id,
-    controller: 'human' as const,
+    controller: { kind: 'human', playerId: 'local' } as SeatController,
     priority: count - i,
     team: id,
     first: i === 0,

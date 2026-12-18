@@ -24,7 +24,7 @@ import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
 import { buildReplay } from '../src/core/replay-file.ts';
 import { buildWorld } from '../src/core/v4/world.ts';
-import { engineForAi, viewerSeatOf } from '../src/core/ai-meta.ts';
+import { engineForAi, viewerSeatOf, aiControllerOf } from '../src/core/ai-meta.ts';
 import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
@@ -23882,12 +23882,14 @@ test('席位表：一局有几家，seats 就有几项，顺序就是 seatsOf �
     assert.ok(first!.priority >= Math.max(...s.seats!.map((x) => x.priority)), '先手的优先级最高');
     assert.equal(new Set(s.seats!.map((x) => x.id)).size, n, 'id 不重复');
     assert.equal(new Set(s.seats!.map((x) => x.team)).size, n, '默认各自一队（不做组队）');
-    for (const x of s.seats!) assert.ok(x.controller === 'human' || x.controller === 'ai', '控制者只能是真人或电脑');
+    for (const x of s.seats!) assert.ok(x.controller.kind === 'human' || x.controller.kind === 'ai', '控制者只能是真人或电脑');
   }
-  // 电脑席：aiSeats 里有的标 'ai'
+  // 电脑席：aiSeats 里有的标成「某个版本的 AI」
   const s = fresh({ playerCount: 2, aiSeats: ['B'] });
-  assert.equal(s.seats!.find((x) => x.id === 'B')!.controller, 'ai', 'aiSeats 里有 B → controller 是 ai');
-  assert.equal(s.seats!.find((x) => x.id === 'A')!.controller, 'human', '没在 aiSeats 里的是真人');
+  assert.equal(s.seats!.find((x) => x.id === 'B')!.controller.kind, 'ai', 'aiSeats 里有 B → controller 是 ai');
+  assert.equal(s.seats!.find((x) => x.id === 'A')!.controller.kind, 'human', '没在 aiSeats 里的是真人');
+  // 真人席能指名「是哪个玩家」
+  assert.equal(typeof (s.seats!.find((x) => x.id === 'A')!.controller as { playerId?: string }).playerId, 'string', '真人席位带上 playerId');
 });
 
 test('席位表：老存档没有 seats，seatsOf 仍按 playerCount 给出默认席位', () => {
@@ -23900,11 +23902,32 @@ test('席位表：老存档没有 seats，seatsOf 仍按 playerCount 给出默�
   // 显式 seats 优先：给一张自定义顺序的表（C 先、A 后），seatsOf 必须按它来
   const s = freshMulti(3);
   s.seats = [
-    { id: 'C', controller: 'human', priority: 9, team: 'C' },
-    { id: 'A', controller: 'human', priority: 5, team: 'A' },
-    { id: 'B', controller: 'human', priority: 1, team: 'B' },
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 9, team: 'C' },
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'B' },
   ];
   assert.deepEqual(seatsOf(s), ['C', 'A', 'B'], 'seats 是权威：seatsOf 按 priority 降序排');
+});
+
+test('席位 controller：能区分「哪个玩家」和「哪个版本的 AI」，isAiSide 从席位表读', () => {
+  /*
+   * 2026-12-18（用户定）：controller 不是"真人/电脑"两个词就完事——
+   * 要能选**哪个玩家**（多人联机会用）和**哪个版本的 AI**（engine/level）。
+   * isAiSide 把席位表当权威，同时保留 config.aiSeats 的老路。
+   */
+  const s = freshMulti(3);
+  s.seats = [
+    { id: 'A', controller: { kind: 'human', playerId: 'alice' }, priority: 9, team: 'A' },
+    { id: 'B', controller: { kind: 'ai', engine: 'v3', level: 'advanced' }, priority: 5, team: 'B' },
+    { id: 'C', controller: { kind: 'ai', engine: 'v1', level: 'basic' }, priority: 1, team: 'C' },
+  ];
+  assert.equal(isAiSide(s, 'A'), false, 'human 席不是 AI');
+  assert.equal(isAiSide(s, 'B'), true, 'AI 席是 AI');
+  assert.equal(isAiSide(s, 'C'), true, 'AI 席是 AI');
+  // 「哪个版本的 AI」能逐席读出来（engine/level）
+  assert.deepEqual(aiControllerOf(s, 'B'), { engine: 'v3', level: 'advanced' }, 'B 是高级 v3');
+  assert.deepEqual(aiControllerOf(s, 'C'), { engine: 'v1', level: 'basic' }, 'C 是初级 v1');
+  assert.equal(aiControllerOf(s, 'A'), null, '真人席没有 AI 版本');
 });
 
 test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {

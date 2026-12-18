@@ -218,21 +218,46 @@ export function aiNameOf(s: GameState): string {
 /**
  * 这一席现在是电脑在走吗？
  *
- * 三层，**顺序不能换**：
+ * 四层，**顺序不能换**：
  *   1. 对局中途手动托管的（`aiControl`）——优先，因为玩家刚点过，
  *      下一回合就该听他的，而不是被开局配置顶回去；
- *   2. `config.aiSeats`——开局时定下的。注意 `[]` 是"全是真人"，不是"没设置"，
- *      所以判的是 `!== undefined`；
- *   3. 老存档：config 里没有 `aiSeats`，回落到 `aiOpponent` / `aiAlly`。
+ *   2. `s.seats` 里这一席的 `controller`（2026-12-18 · 席位与回合流转重构 第 1 步）——
+ *      席位表是权威：`controller.kind === 'ai'` 就是电脑在走，`'human'` 就是人在走。
+ *      这一层同时接住了「某个版本 AI」的写法（`engine`/`level`）；
+ *   3. `config.aiSeats`——老对局 / 老存档没有 `seats` 时用。注意 `[]` 是"全是真人"，
+ *      不是"没设置"，所以判的是 `!== undefined`；
+ *   4. 老存档：config 里没有 `aiSeats`，回落到 `aiOpponent` / `aiAlly`。
  *      那两个是两家局的语义（B 看前者、其余看后者），老存档、老房间、
  *      老复盘全靠这一条才对得上。
  */
 export function isAiSide(s: GameState, p: PlayerId): boolean {
   const override = s.aiControl?.[p];
   if (override !== undefined) return override;
+  // 2. 席位表的 controller 优先
+  const seat = s.seats?.find((x) => x.id === p);
+  if (seat) {
+    const c = seat.controller;
+    if (typeof c === 'string') return c === 'ai';
+    return c?.kind === 'ai';
+  }
   const seats = s.config.aiSeats;
   if (seats !== undefined) return seats.includes(p);
   return p === 'B' ? s.config.aiOpponent : s.config.aiAlly;
+}
+
+/**
+ * 这一席交给**哪个版本的 AI**（`s.seats` 里 `controller.kind === 'ai'` 时读它）。
+ *
+ * 2026-12-18：以前「哪档 AI / 哪个内核」是**整局一个**（`config.aiLevel` /
+ * `config.aiBrain`），没法表达「A 席初级、B 席高级」这种混编。
+ * 现在席位表里能逐席写：`controller = { kind:'ai', engine, level }`。
+ * 席位没写就回落到全局默认，保证老对局行为不变。
+ */
+export function aiControllerOf(s: GameState, p: PlayerId): { engine?: 'v1' | 'v3'; level?: AiLevel } | null {
+  const seat = s.seats?.find((x) => x.id === p);
+  const c = seat?.controller;
+  if (c && typeof c === 'object' && c.kind === 'ai') return { engine: c.engine, level: c.level };
+  return null;
 }
 
 /** 有电脑在场上就不需要"把设备交给下一位"的遮罩了 */

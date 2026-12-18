@@ -10,7 +10,8 @@
 | 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
 |---|---|---|---|
 | 0. 回合计数：加 `round` 与 `seatTurn` | 新增 `s.round`（走完一圈 +1）与 `s.seatTurn[席位]`（每个人自己的第几手）；把「等 N 回合」「第 N 回合起血战」「冷却/到期/回血」改读这两个；`s.turn` 降成「行动序号（版本号）」，只给回放、乐观锁、战报流水用，不再参与判定 | `tsc` 绿 + `test:rules` 全绿；3 人局里血战按「轮」触发（不再被 2 人局的 50 触发）；收容物「3 个自己方回合」与 `seatTurn` 一致；老存档没 `round` 也能读（只写在 `save-migrate.ts`） | 进行中（已落 `round/seatTurn` + 血战改读 `round` + v14→v15 迁移；其余按「自己回合」计数的地方等第八节清单逐条改） |
-| 1. 席位表数据化（行为零变化） | 新增 `s.seats: Seat[]`，`Seat = { id, controller, priority, team, color }`；`seatsOf(s)` 从它派生；2/3/4 家配置只是填一张默认表；`playerCount` 变成兼容输入、不再是唯一真相 | `tsc` 绿 + `test:rules` 全绿（1482 条一条不改）；2/3/4 家对局行为与改前一致（快照对比） | 进行中（`Seat`/`defaultSeats`/`seatsOf` 读表 + setup 生成默认表 + 测试；`nextSeat` 仍按老顺序、`addSeat` 等第 2 步） |
+| 1. 席位表数据化（行为零变化） | 新增 `s.seats: Seat[]`，`Seat = { id, controller, priority, team, color }`；`seatsOf(s)` 从它派生；2/3/4 家配置只是填一张默认表；`playerCount` 变成兼容输入、不再是唯一真相 | `tsc` 绿 + `test:rules` 全绿（1482 条一条不改）；2/3/4 家对局行为与改前一致（快照对比） | 完成 |
+| 1b. `controller` 能指名「谁」（被 1 收尾时补） | `SeatController = { kind:'human', playerId } \| { kind:'ai', engine?, level? }`；联机里「某个玩家」= 座位/令牌（token 不进存档）；`isAiSide` 读席位表的 controller（保留 `config.aiSeats`/`aiOpponent` 老路）；`aiControllerOf(s,p)` 读「哪版 AI」 | `isAiSide` 在 human/ai 两种 controller 下判对；`aiControllerOf` 读得出 engine/level；老存档没有 seats 时 `isAiSide` 仍按 `aiSeats` 判 | 完成 |
 | 2. 优先级轮转 + 中途加席 | `nextSeat` 改为按（优先级降序，id 升序）取下一个，跳过出局/隐藏席位；加 `addSeat`（关卡事件/扩展动作把新席位加进 `s.seats`）；加 `removeSeat`（出局语义挪到席位，不再绑 `PlayerId`） | 新席位默认无城无兵、参与轮转；中途加入的席位按优先级自然轮到；`test:rules` 全绿 + 一个「两家局中途加第三家」的回归用例 | 未完成 |
 | 3. 收容物切到独立席位、清理绕法 | 收容物各占一个席位（彼此天然互打、同类同席天然互不打）；去掉 `uncontrolled` / `canHitAllies` 的必要性；把「玩家回合开头跑」与「AI 接管层」两份自动行动逻辑收成一份；AI 补「非作战席位不造兵、不升级」 | 收容物在独立席位下行为与现状一致（对照测试）；`uncontrolled`/`canHitAllies` 只剩兼容读取；`test:rules` 全绿 | 未完成 |
 | 4. 动态席位（可后置） | 战斗**中途**加一个新阵营且能带兵入场：`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位 | 中途加入的新阵营能正常行动、能被打、能结算胜负；`test:rules` + `test:ui` 全绿 | 未完成 |
