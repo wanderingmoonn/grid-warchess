@@ -4590,7 +4590,8 @@ export function run() {
     const passive = getExp(byId(cur, mage.id)) - expBefore;
     assert.ok(passive >= 0, '没到第 5 回合，只有日常增长');
 
-    cur.turn = 5;
+    // 2026-12-18 第 8 节：苍蜣登阶按「轮」分批（state.round）——这里设的也应是 round
+    cur.round = 5;
     const expAt5 = getExp(byId(cur, mage.id));
     let at5 = applyAction(cur, { type: 'END_TURN' }).state;
     at5 = applyAction(at5, { type: 'END_TURN' }).state;

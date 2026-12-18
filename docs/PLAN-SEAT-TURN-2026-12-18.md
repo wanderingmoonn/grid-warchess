@@ -239,6 +239,61 @@
 
 > 下一步：按「确定要改」逐条改 + 补「三人局也按轮触发」的规则测试。
 
+### 8.2 已改（2026-12-18 第一轮：A + B 的「确定要改」）
+
+**用户拍板**（2026-12-18）：「先改 A 和 B」「天气是要按照 round 计算的，季节也一样」「苍蜣登阶的「每 5 回合」也是 round」。
+**C 类先不动**——等用户看完 8.3 的逐条说明再判断。
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| `ai.ts:5039/5073`、`ai-v3.ts:7571/7605` | `Math.floor(s.turn / seatsOf(s).length) % 2` | `(s.round ?? 0) % 2` |
+| `armor-expansion.ts:598`（母舱召唤） | `state.turn % spec.every` | `(state.seatTurn?.[player] ?? 0) % spec.every` |
+| `unit-ai-core.ts:1356`（巡逻往返） | `floor((turn-1)/span) % 2`，`span = 2×(1+ceil(…))` | `floor((seatTurn[owner]-1)/span) % 2`，`span = 1+ceil(…)` |
+| `ai.ts:6823`、`ai-v3.ts:9792`（僵持门槛） | `s.turn >= 20` | `(s.round ?? 0) >= 10` |
+| `cultivation/hooks.ts:1226`（苍蜣登阶） | `Math.floor(state.turn / 5)` | `Math.floor((state.round ?? 0) / 5)` |
+| `seasons/climate.ts:55`（`seasonOf`） | 入参 turn，`floor((n-1)/SEASON_TURNS)` | 入参改成 **round**（语义不变，调用方传 round） |
+| `seasons/view.ts:125`（`seasonLabel`） | 传 `state.turn` | 传 `state.round ?? 1` |
+| `seasons/field.ts:675/756/757/492` | 温度季节基准 / 湿度季节 / 主导风 / 阵风 读 `s.turn` | 全部改读 `s.round`；阵风 `floor((round-1)) % len`（等价于原两人局 `(turn-1)/2`） |
+| `seasons/index.ts:347`（顶栏徽章） | `seasonLabel(state.turn)` | `seasonLabel(state.round ?? 1)` |
+
+连带改的测试（把 `s.turn = N` 的场景改成 `s.round = N` / `seatTurn`）：气候 3 条、苍蜣登阶 1 条、重装母舱 1 条、
+巡逻 1 条、`weatherScene` 场景辅助；新增 5 条「三人局按轮」规则测试。
+`test:rules` **1512 全绿**（+5）；`test:ui` 483、`test:boot` 通过。
+
+### 8.3 C 类逐条清点（等你判断怎么改）
+
+> 这一批都是**用行动序号（s.turn）记时间**的东西。两人局「1 手 = 0.5 轮」时看着正好，
+> 3 人局就会错位。下面每条写清：**它是什么、现在怎么算、改成什么、改了对谁有影响**。
+> 你圈选哪几条要改。
+
+| # | 位置 | 这是什么 | 现在怎么算 | 三人局会怎样（错在哪） | 建议改成 |
+|---|---|---|---|---|---|
+| C1 | `rules.ts:345` `grantTempAbility` + `:339` `abilitiesOf` | 给一个单位**限时能力**（如精灵女王「林海」给友军 5 回合「穿林」） | `until = s.turn + turns`，之后每处判定 `t.until > s.turn` | 「5 回合」= 5 次行动 → 3 人局只撑 1.6 轮 | 按**自己的回合数**：存 `{ until: {seat: 自己第几手} }`，或按 `round` |
+| C2 | `rules.ts:371` `patchTerrain` + `:402` `expireTemps` | 把一片格子**临时改成地形**（林海变森林），到期还原 | 同上 `until = s.turn + turns` | 同上 | 同上 |
+| C3 | `rules.ts:6567` `revealZone` + `fog.ts:148`、`query.ts:445`、`rules.ts:10075/10556` | 点亮一片区域（「视野照亮」），到 `until` 灭 | `until = s.turn + turns`（默认 1）；注释自认「turns=1 覆盖两个行动序号，两家局正好一个轮次」 | 3 人局下 turns=1 只覆盖 1/3 轮 → 灭得太快 | 按轮（`s.round + turns`）或按「自己回合」 |
+| C4 | `rules.ts:1443` / `hazard.ts:169` | 临时能力是否还在生效（和 C1 同一个字段的读取） | `t.until > s.turn` | 同 C1 | 同 C1（一起改） |
+| C5 | `action-points.ts:307` `ledgerTurn` | 行动点账本「这一手是第几手」：`mark.turn` 开账时存的是 `s.turn`（自己的手） | `u.owner===current ? turn : turn-1` | 3 人局下「上一手」不一定是对方 → 别人的账被读成「没开账」 | 改存 `seatTurn[owner]` 或直接比 `mark.seat` |
+| C6 | `heat.ts:116/142` | 敌方回合挨打的「热度格子」：`heat[player][turn]` 记；`heatCells` 读 `s.turn - 1` | `String(s.turn - 1)` = 「上一次敌方回合」 | 3 人局下 `turn-1` 是另一个人的回合 | 要问**热度要读谁**：按轮/按席位 |
+| C7 | `dark-turmoil-packs.ts:3346` `retreatUntil` / `:8266` `doomAt` | 撤退持续 / 石碑倒计时：`state.turn + N` | 同 C1 | 同 C1 | 同 C1 |
+| C8 | `cultivation/skills/tianyan.ts:79` | 天眼回档：`wiped = s.turn - save.turn`（读「回档后过了几手」） | 差值 | 3 人局下「几手」变大 | 待定：这是显示文案用的数值 |
+| C9 | `containment/lizard/ai.ts:213` | 孽蜥「下一个回合多打几刀」：`pending.turn` 记触发时 `s.turn`，`state.turn <= pending.turn` 则还不能转正 | 行动序号比较 | 「下一手」在 3 人局是别人的动作 | 按「它自己的下一手」→ `seatTurn` |
+| C10 | `containment/elder/pocket.ts:124` | 口袋次元「10~20 回合后把所有非老人随机传回地球」：`pocketNextPulseTurn = s.turn + 10 + rand(11)` | 行动序号 | 3 人局下间隔变短（10 手 ≈ 3.3 轮） | 按轮或按自己回合 |
+| C11 | `rules.ts:9769` `s.fallen` | 阵亡记录只留「最近两手」：`r.turn >= s.turn - 1` | 行动序号 | 3 人局下会漏掉自己上一手的 | 待定（要看 `fallen` 被谁读） |
+| C12 | `rules.ts:5635` / `9738`、`seenAt`、`bornTurn` | 记「最后行动那一步」的快照 / 记忆里的看到时间 | `turn` 作版本号 | 这里 `turn` 就是版本号，**按行动数是对的** | 不动（已列「不是 bug」） |
+| C13 | `v5/tasklines.ts:143/161/195/218` | v5 任务线「期限」`s.turn + LINE_SPAN` | 行动序号 | v5 自己的玩法（且不是本次重构对象） | 不动（待 v5 自己处理） |
+| C14 | `draft.ts`（`s.turn` 相关） | 选卡轮次（待查） | — | — | 待查清后再说 |
+
+**已确认「不是 bug，不动」的**（在同一次清点里核过）：
+`space/missile.ts:292` 与 `space/space-age.ts:788` 的 `state.turn - 1` —— 那是「回合末钩子跑时 `turn` 已 +1，
+所以回到开火那一手的号」（`firedTurn` 也是开火时的 `turn`），同一手比较，正确；
+`skillTurn === s.turn` / `reactedTurn === s.turn` / `ferryBoostTurn === s.turn` 都是「这一手一次」，正确；
+`skillCd` 每自己的回合 −1（`turnStartSkills` 只对 `u.owner === p` 跑），正确。
+
+**要你定的三件事**：
+1. C1/C2/C3 这一套 `until` 体系，改「按自己的回合」还是「按轮」？（能力/地形/照亮都是「持续 N 回合」）
+2. C5/C6 的「上一手是谁」在 3 人局怎么算？
+3. C8/C11 这类「差值/最近两手」是否也要跟着改？
+
 ---
 
 ## 九、3.5 步：胜负目标翻转（2026-12-18 用户提出）

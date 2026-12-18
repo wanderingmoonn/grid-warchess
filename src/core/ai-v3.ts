@@ -7567,8 +7567,11 @@ function buildPlan(
        *
        * 相位按"轮"算，不按 s.turn 的奇偶：两人局里 s.turn 是一人一格轮着走的，
        * 直接取奇偶会变成"先手方永远出兵、后手方永远不动"——那不是 AI 的差别，是发牌。
+       * 2026-12-18 第 8 节：改读 `s.round`（走完一圈才 +1）——以前用
+       * `Math.floor(s.turn / seatsOf(s).length) % 2` 凑：`seatsOf` 是开局席位数，
+       * 3/4 人局或有人出局后除数和实际轮转对不上。
        */
-      const phase = Math.floor(s.turn / Math.max(1, seatsOf(s).length)) % 2;
+      const phase = (s.round ?? 0) % 2;
       // 建筑照旧只吃"留够目标价之后的那部分"：囤摊子比补兵慢得多
       buildAllowance = Math.max(0, gold - targetCost);
       allowance = savingAllowance(
@@ -7602,7 +7605,7 @@ function buildPlan(
       targetCityId = revive.cityId ?? null;
       goalScore = 0;
       goalNote = revive.note;
-      const phase = Math.floor(s.turn / Math.max(1, seatsOf(s).length)) % 2;
+      const phase = (s.round ?? 0) % 2;
       buildAllowance = Math.max(0, gold - targetCost);
       allowance = savingAllowance(
         gold, inc, targetCost, myCities.length, !abandonMode, phase,
@@ -9775,7 +9778,8 @@ function aiNextActionCoreInner(
    * 触发后只做一件事：`commit = true`。它的作用是关掉"追着路过的敌军打"
    * 那一路（见 Fields.commit 的说明），部队才会真的朝城下压。
    * 另外三道闸，免得开局集兵期就被误触发：
-   *   · `s.turn >= 20`——前十个回合双方本来就没接触，那不是僵持；
+   *   · `(s.round ?? 0) >= 10`——前十个回合双方本来就没接触，那不是僵持；
+   *     （2026-12-18 第 8 节：原来读 `s.turn >= 20`，是两人局「10 轮 = 20 手」的凑法；3 人局会被提前）
    *   · `myEcon > foeEcon`——经济落后还去压城是送死，那种局面该继续攒；
    *   · `myVal >= foeVal * 0.9`——兵力明显不如对面时，压城只是换个地方挨打。
    */
@@ -9789,7 +9793,7 @@ function aiNextActionCoreInner(
   const staleN = prevStale && prevStale.hp === hpNow ? prevStale.n + 1 : 0;
   s.aiStale = { hp: hpNow, n: staleN };
   const myEcon = unitsOf(view, me).filter((u) => utype(view, u.type).category === 'economy').length;
-  if (staleN >= 6 && s.turn >= 20 && myEcon > fields.foeEcon && myVal >= foeVal * 0.9) {
+  if (staleN >= 6 && (s.round ?? 0) >= 10 && myEcon > fields.foeEcon && myVal >= foeVal * 0.9) {
     fields.commit = true;
     if (aiTrace.on) aiTrace.staleCalls += 1;
   }

@@ -1351,9 +1351,11 @@ function guardRoute(c: UnitAiCtx, patrol: boolean): UnitAiResult {
       : { x: home.x, y: home.y + stride(dy) };
     const end = anchorOf(u.custom?.aiPatrolTo, fallback, s);
     anchors.push(end, { x: Math.floor((home.x + end.x) / 2), y: Math.floor((home.y + end.y) / 2) });
-    // 双方每交棒一次 turn +1，给每个方向留足走完全程的己方行动轮。
-    const span = 2 * (1 + Math.ceil(separation(home, end) / Math.max(1, def.move)));
-    if (Math.floor((s.turn - 1) / span) % 2 === 0) goal = end;
+    // 2026-12-18 第 8 节：巡逻往返按**自己的回合数**算（`seatTurn`）。
+    // 以前是 `Math.floor((s.turn - 1) / span) % 2`，`span` 写死 ×2（两人局每交棒一次
+    // turn+1 的假设）——3 人局里 turn 走得比自己的回合快，节拍对不上。
+    const span = 1 + Math.ceil(separation(home, end) / Math.max(1, def.move));
+    if (Math.floor(Math.max(0, (s.seatTurn?.[u.owner] ?? 1) - 1) / span) % 2 === 0) goal = end;
   }
   const distance = (p: Anchor) => Math.min(...anchors.map(a => separation(a, p)));
   const alarm = leash + effectiveRange(s, u) + (patrol ? 2 : 1);

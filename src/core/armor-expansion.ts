@@ -575,7 +575,10 @@ export const ARMOR_ERA7: Expansion = {
      * 召唤：无人机母舱每 2 回合放 1 架，场上最多 2 架。
      *
      * 引擎的 `summon` 只认兵种。按模块召唤要在这里自己数，所以先只做
-     * 「母舱」那一条，`every` 用回合号取模——纯函数，不依赖任何随机。
+     * 「母舱」那一条，`every` 用**自己的回合数**取模——纯函数，不依赖任何随机。
+     * 2026-12-18 第 8 节：原来写 `state.turn % spec.every`（行动序号），
+     * 3 人局每 3 次行动才碰到一次 2 的倍数 → 「每 2 回合」错位；改读 `seatTurn[player]`
+     * （这个席位自己的第几手；`onTurnStart` 是它自己的回合开始）。
      */
     onTurnStart: ({ state, player }) => {
       for (const u of state.units) {
@@ -595,7 +598,7 @@ export const ARMOR_ERA7: Expansion = {
         const bay = modulesOf(u).find((id) => MODULES[id]?.summon);
         if (!bay) continue;
         const spec = MODULES[bay]!.summon!;
-        if (state.turn % spec.every !== 0) continue;
+        if ((state.seatTurn?.[player] ?? 0) % spec.every !== 0) continue;
         const alive = state.units.filter((d) => d.owner === player && d.type === spec.type && d.hp > 0).length;
         if (alive >= spec.max) continue;
         // 放在身边最近的空格；满了就这一回合不放

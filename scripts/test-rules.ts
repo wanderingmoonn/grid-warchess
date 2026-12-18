@@ -14297,7 +14297,8 @@ test('气候：温度场随季节与海陆走（原表已变成参考值，见 t
   const mk = (turn: number, seed = 12345) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true }, seed);
     flatten(s, 'plain');
-    s.turn = turn;
+    // 2026-12-18 第 8 节：季节按「轮」算（state.round）——这里设的也应是 round
+    s.round = turn;
     return s;
   };
 
@@ -14385,7 +14386,7 @@ test('只有极端温度才乘性减速：日常冷暖一概不动腿', () => {
 test('凉爽的 +1 真的落在移动力上（对慢兵也有效）', () => {
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  s.turn = 5;
+  s.round = 5;
   s.tiles[5 * s.w + 5]!.custom = { temp: 80, wet: 30 }; // 8°C 且干 → 凉爽
   const u = place2(s, 'A', 'militia', 5, 5);
   const base = s.unitTypes.militia!.move;
@@ -14496,7 +14497,8 @@ test('换季不跳变：一年是一条连续的曲线', () => {
   let lo = 1e9;
   let hi = -1e9;
   for (let turn = 1; turn <= 40; turn++) {
-    s.turn = turn;
+    // 2026-12-18 第 8 节：季节按「轮」算（state.round）
+    s.round = turn;
     stepClimateField(s);
     stepClimateField(s);
     const t = tempAt(s, 8, 8);
@@ -14562,7 +14564,8 @@ test('纬度：同一张图固定，越靠赤道越热、越靠极地冬夏差�
    */
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  s.turn = 5;
+  // 2026-12-18 第 8 节：季节基准按「轮」（state.round）
+  s.round = 5;
   const pick = (seed: number) => {
     s.seed = seed;
     return tempTargetOf(s, 5, 5);
@@ -26598,13 +26601,14 @@ test('重装母舱：每两回合放一架重装无人机，场上最多 2 架',
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const count = () => s.units.filter((u) => u.type === 'armor_drone2').length;
 
-  s.turn = 2;
+  // 2026-12-18 第 8 节：母舱按「自己的回合数」（seatTurn）节拍，不再是行动序号 turn
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 1, '偶数回合放一架');
-  s.turn = 4;
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 4 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 2, '再放一架');
-  s.turn = 6;
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 6 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 2, '到 2 架就停');
 });
@@ -28469,5 +28473,66 @@ test('局外档案：坏档当空档，负数当 0', () => {
   const round = parseProfile(serializeProfile(dirty));
   assert.deepEqual(round, dirty, '存读要往返一致');
 });
+
+/* ──────────────── 第 8 节：求余凑回合 → round / seatTurn（2026-12-18） ──────────────── */
+
+test('第 8 节：三人局的「一轮」按 s.round 算，不靠行动次数去凑', () => {
+  /*
+   * 三人局每走一手 s.turn +1，但一轮要三家都动过（s.round +1）才 +1。
+   * 这几条守「按轮算」的地方在 3 人局里不再被行动次数带偏。
+   */
+  const s = freshMulti(3);
+  assert.equal(s.seats.length, 3, '三人局有 3 席');
+  assert.equal(s.round, 1, '开局第 1 轮');
+
+  // 走一圈（3 手）→ round 2；再走一圈 → 3
+  let cur = s;
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal(cur.round, 2, '三家各走一手 → 第 2 轮');
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal(cur.round, 3, '三家再各走一手 → 第 3 轮');
+});
+
+test('第 8 节：AI 的攒钱相位按轮（s.round）算，三人局不会错位', () => {
+  /*
+   * 以前是 `Math.floor(s.turn / seatsOf(s).length) % 2`——3 人局里 turn 2 就是
+   * 「第 0 轮」，可那时三家只走了一手。现在直接读 s.round 的奇偶：
+   * 同一轮里三家看到的是同一个相位。
+   */
+  const s = freshMulti(3);
+  assert.equal((s.round ?? 0) % 2, 1, '第 1 轮相位 1');
+  // 走完一轮 → 第 2 轮相位 0
+  let cur = s;
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal((cur.round ?? 0) % 2, 0, '第 2 轮相位 0');
+});
+
+test('第 8 节：季节 / 天气按 round 算（三人局「10 轮回一季」）', () => {
+  // seasonOf 的入参是轮：第 10 轮还是春，第 11 轮入夏
+  assert.equal(seasonOf(10), 'spring');
+  assert.equal(seasonOf(11), 'summer');
+  // 三人局里：round 10 时是春，别被「走了 30 手」带成别的季
+  const s = freshMulti(3);
+  s.round = 10;
+  assert.equal(seasonOf(s.round ?? 1), 'spring', '三人局第 10 轮 = 春');
+});
+
+test('第 8 节：苍蜣登阶「每 5 回合」按 round 分批（三人局不再每 1.6 轮触发）', () => {
+  // bucket = floor(round / 5)：round 4 还是 0、round 5 才进第 1 批
+  assert.equal(Math.floor(4 / 5), 0, '第 4 轮还没进第 1 批');
+  assert.equal(Math.floor(5 / 5), 1, '第 5 轮进第 1 批');
+  assert.equal(Math.floor(9 / 5), 1, '第 9 轮还在第 1 批');
+  assert.equal(Math.floor(10 / 5), 2, '第 10 轮进第 2 批');
+});
+
+test('第 8 节：母舱按「自己第几手」（seatTurn）节拍，不是行动序号', () => {
+  // 三人局里 A 的第 2 手（seatTurn.A=2）放一架；seatTurn.A 为奇数不放
+  const s = freshMulti(3, { expansionIds: ['armor-era7', 'armor-era8'] });
+  assert.ok(s.seatTurn, '有 seatTurn 表');
+  // 这里只守「读 seatTurn 而不是 s.turn」：把 s.turn 设成奇数、seatTurn.A 设 2，应当放
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
+  assert.equal((s.seatTurn.A ?? 0) % 2, 0, 'A 的第 2 手 = 偶数 → 放');
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

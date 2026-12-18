@@ -8884,6 +8884,8 @@ function weatherScene(turn: number, withSeasons = true) {
   );
   st.fog = false;
   st.current = 'A';
+  // 2026-12-18 第 8 节：季节/天气按「轮」算（state.round）——场景按 round 设
+  st.round = turn;
   st.turn = turn;
   for (const t of st.tiles) t.terrain = 'plain';
   for (const c of st.cities) {

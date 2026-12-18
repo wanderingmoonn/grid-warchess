@@ -122,9 +122,10 @@ export function weatherBlock(
  * 那是核心为这个扩展开的一个具名口子。现在走 `topbarBadges`，
  * 核心只认"一个 id 一段文字"。
  */
-export function seasonLabel(turn: number): string {
-  const season = seasonOf(turn);
-  const left = SEASON_TURNS - ((Math.max(1, turn) - 1) % SEASON_TURNS);
+export function seasonLabel(round: number): string {
+  // 入参是**第几轮**（state.round，走完一圈才 +1），不是行动序号——见 climate.ts 的 seasonOf
+  const season = seasonOf(round);
+  const left = SEASON_TURNS - ((Math.max(1, round) - 1) % SEASON_TURNS);
   return `${SEASON_NAME[season]} · 剩 ${left} 回合`;
 }
 

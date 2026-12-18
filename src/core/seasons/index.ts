@@ -344,7 +344,7 @@ export const SEASONS: Expansion = {
       const out = [
         {
           id: 'seasons-season',
-          text: seasonLabel(state.turn),
+          text: seasonLabel(state.round ?? 1),
           hint: `季节：每 ${SEASON_TURNS} 回合换一季`,
         },
       ];
