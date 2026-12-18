@@ -13,11 +13,18 @@
 - **重构期不 push、不在 main 上做**（AGENTS.md 二·五）；一次只做一个模块，做完停下等人验收。
 - **测试只盯规则，不钉数值和文案**（AGENTS.md 二·二）：标题要能读成一句规则；钉具体数字/整句文案的测试是错的。
 
+## 分支现状（2026-12-18 晚整理）
+
+- **当前操作分支 `liuks-branch`**（= origin/liuks-branch，已快进到 `a299e649`，含 main v0.9.194 + 席位/回合线全部提交 + 主线第 4 章）。
+- **`Containment`**：用户命名习惯的新分支（收容线，含席位/回合流转重构），由 `feat/containment` 改名而来、已推 `origin/Containment`。
+- 旧 `feat/containment`（本地+远端）已删；两个 `backup/*` 分支（`bd208139` / `1ad3f125`）已删——提交都在 main 里，要找回按 hash。
+- `Space-Age`、`The-Age-of-Cultivation` 已全部包含在 `liuks-branch`。
+
 ## 当前状态（2026-12-18 核对）
 
-- **席位与回合线**（分支 `feat/containment`）：`docs/PLAN-SEAT-TURN-2026-12-18.md`——排法 A 的 0/1/1b/2/3.2/3.3/3.5 + 第八节都做完（`round`/`seatTurn`、7 席、收容物认领独立席位、默认胜负改「或」、C6 窗口模型）；**下一步第 4 步「动态席位」**。交接看该文档第十一节。
+- **席位与回合线**：`docs/PLAN-SEAT-TURN-2026-12-18.md`——排法 A 的 0/1/1b/2/3.2/3.3/3.5 + 第八节都做完（`round`/`seatTurn`、7 席、收容物认领独立席位、默认胜负改「或」、C6 窗口模型）；**下一步第 4 步「动态席位」**。交接看该文档第十一节。
 - 存档 **v15**（v14→v15 给 `round`/`seatTurn` 兜底迁移）；旧存档兼容只许写在 `src/core/save-migrate.ts`（规矩见 `docs/SAVE-COMPAT.md`、AGENTS.md 五·五）。
-- 主线：第 1~4 章已做完（第 4 章在 `origin/main` 的 `10f535bf`，`liuks-branch` 尚未合入它）。故事和玩法是用户自己定的，**下一章先问用户，别自己编**。
+- 主线：第 1~4 章已做完（第 4 章 `10f535bf` 现已在本机各分支）。故事和玩法是用户自己定的，**下一章先问用户，别自己编**。
 - 扩展包：修真 35/35 美术画完（`docs/ART-AUDIT-CULTIVATION-2026-12-12.md`，第三节=16 条通用美术规则，动手画前先读）；黑暗动乱 0/27（`docs/ART-AUDIT-DARK-TURMOIL-2026-12-13.md`）。
 - 技能重构暂缓（`docs/PLAN-SKILL-REFACTOR.md` 备查）；平衡现阶段不做。
 - 各条线的细节和历史：`.workbuddy/memory/2026-12-*.md` 日志 + `docs/`。
