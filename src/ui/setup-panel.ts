@@ -350,7 +350,7 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
   return [...selected];
 }
 
-type SetupChoice = SetupResult | 'expedition' | null;
+type SetupChoice = SetupResult | 'expedition' | 'expedition-entered' | null;
 
 /**
  * @param initial 上一次的设置
@@ -368,20 +368,10 @@ export function openSetupPanel(
     tab?: 'battle' | 'levels' | 'expedition' | 'editor';
     /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
     chapter?: string;
-    /**
-     * 远征搜掠（2026-12-17）：把「远征营地」**嵌进右栏**渲染所需的整套回调。
-     * 以前点左栏「远征搜掠」是关掉面板、再弹一个整页营地窗口；现在改成和「关卡」
-     * 「战役」一样——右边直接显示营地的内容，面板本身不动。
-     * 不传就维持老行为（点左栏那一项 → close('expedition')，由 main 打开整页营地）。
-     */
-    expedition?: {
-      profile: import('../core/roguelike/profile.ts').RogueProfile;
-      change(action: import('./roguelike/run-screen.ts').BaseAction): import('../core/roguelike/profile.ts').RogueProfile | null;
-      start(zoneId: string, squad: string[]): boolean;
-      exportCode(): string;
-      replace(target: import('../storage/rogue.ts').RogueProgress | 'backup'): boolean;
-      onHardReset(): boolean;
-    };
+    /** 已有战局时交回主界面续盘。取消与成功进入战场走不同的收尾。 */
+    mountExpedition?: (
+      host: HTMLElement, cancel: () => void, entered: () => void,
+    ) => (() => void) | 'resume' | 'unavailable' | void;
   } = {},
 ): Promise<SetupChoice> {
   return new Promise((resolve) => {
@@ -489,7 +479,7 @@ export function openSetupPanel(
        * 放在这里而不是点点页签就记：只有真的开了局，这一次的落点才算
        * 玩家的习惯。翻着看两下又点了取消，不该改变下次进来停在哪。
        */
-      if (result && result !== 'expedition') saveLastTab(tab);
+      if (result && typeof result !== 'string') saveLastTab(tab);
       alive = false;
       unmountExpedition?.();
       unmountExpedition = null;
@@ -817,6 +807,8 @@ export function openSetupPanel(
     };
 
     const paint = (enter = false) => {
+      // 云地图、关卡等异步加载完成时，保留营地当前页签、勾选和输入内容。
+      if (!alive || (tab === 'expedition' && unmountExpedition)) return;
       autoFetchCloudLevels();
       // 选关、章总分和困难简报共用同一份通关记录。
       const progress = readProgress(localStorage);
@@ -2931,28 +2923,17 @@ export function openSetupPanel(
       if (prevFocus) {
         mask.querySelector<HTMLElement>(prevFocus)?.focus({ preventScroll: true });
       }
-      /*
-       * 远征搜掠页（2026-12-17 用户）：不再是弹窗，直接填进右栏 —— 和点「关卡」
-       * 右边出路网、点「战役」右边出配置一样。营地本来就是一套完整的"弹窗"，
-       * 这里借 `openBase({ host })` 把它塞进 `.exp-embed-host`（带 host 时它返回
-       * 一个卸载函数），换页时把旧的那份摘掉；没拿到回调（老调用方）就走老路。
-       */
       unmountExpedition?.();
       unmountExpedition = null;
-      if (tab === 'expedition' && opts.expedition) {
-        const host = mask.querySelector<HTMLElement>('[data-expedition-host]');
-        if (host) {
-          void import('./roguelike/run-screen.ts').then(({ openBase }) => {
-            if (!alive || !host.isConnected) return;
-            const un = openBase({
-              ...opts.expedition!,
-              host,
-              // 嵌入时「返回」/开始出勤成功 = 整个开局面板关门（去标题或进棋盘）
-              onClose: () => close(null),
-            });
-            if (typeof un === 'function') unmountExpedition = un;
-          }).catch(() => {});
-        }
+      if (tab === 'expedition') {
+        const host = mask.querySelector<HTMLElement>('[data-expedition-host]')!;
+        const mounted = opts.mountExpedition?.(
+          host, () => close(null), () => close('expedition-entered'),
+        );
+        if (typeof mounted === 'function') unmountExpedition = mounted;
+        else if (mounted === 'unavailable') {
+          host.innerHTML = '<p role="alert">无法读取远征存档，请检查浏览器存储权限后重试。</p><button class="btn" data-act="cancel">返回首页</button>';
+        } else close('expedition');
       }
     };
 
@@ -3899,6 +3880,7 @@ export function openSetupPanel(
     });
 
     paint(true);
+    if (!alive) return;
     document.body.appendChild(mask);
     loadCloudMaps();
     if (opts.chapter) revealChapter(opts.chapter);

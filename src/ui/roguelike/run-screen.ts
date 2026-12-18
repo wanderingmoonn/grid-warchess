@@ -146,7 +146,7 @@ export function hardResetButton(reset: () => boolean, archive = false): HTMLButt
     window.clearTimeout(timer);
     if (Date.now() < until) {
       disarm();
-      const mask = btn.closest('.modal-mask');
+      const mask = btn.closest('.rogue-embed, .modal-mask');
       if (reset()) mask?.remove();
       return;
     }
@@ -176,27 +176,26 @@ export function openBase(base: BaseControls): (() => void) | void {
     }
   }
   const mask = document.createElement('div');
-  mask.className = 'modal-mask rogue-mask';
   const embedded = !!base.host;
+  mask.className = embedded ? 'rogue-embed' : 'modal-mask rogue-mask';
+  const nav = `<nav class="rb-tabs" aria-label="远征营地">${Object.entries(tabs).map(([id, name]) =>
+    `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav>`;
   if (embedded) {
     // 嵌进主界面右栏：整个营地当一页（`.start-col` 的内容区），不要遮罩/弹窗外壳
-    mask.classList.add('rogue-embed');
     /*
      * 嵌入时面板顶栏已经写着「远征搜掠」，这里不再重复标题；顶部那行「玩法引导 / 返回」
      * 按作者 2026-12-17 的要求整个去掉——「玩法引导」挪到左下角（底栏左侧），
      * 「返回」变成右下角固定按钮「取消」（统一由底栏给），顶栏只留页签那一行。
      */
-    mask.innerHTML = `<div class="rogue-embed-inner" role="region" aria-label="远征营地">
-      <div class="modal-head"><nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
-          `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
+    mask.innerHTML = `<div class="rogue-embed-inner rogue-base" role="region" aria-label="远征营地">
+      <div class="modal-head">${nav}</div>
       <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
   } else {
     mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="远征营地">
       <div class="modal-head"><div class="rb-row"><h2 class="modal-title-ico">${uiIcon('swords')}远征营地</h2>
         <div class="mg-actions"><button class="btn btn-sm" data-act="open-guide">玩法引导</button>
         ${button('close', '关闭')}</div></div>
-        <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
-          `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
+        ${nav}</div>
       <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
   }
   const body = mask.querySelector<HTMLElement>('.modal-body')!;
@@ -398,12 +397,7 @@ export function openBase(base: BaseControls): (() => void) | void {
         '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
       <p>空格留给战利品，同类装备只取最优。第 ${MIN_EVAC_TURN} 回合起，回到己方城内撤离。</p>`
       : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'packs' ? packsTab() : tab === 'codex' ? codex() : archive());
-    /*
-     * 底栏（2026-12-17 作者）：嵌入主界面右栏时，和「关卡 / 战役」的底部一致——
-     * 左下角「玩法引导」，右下角钉死两个按钮「取消」「出发出勤」。其余页签
-     * （仓库/委托/…）也照旧给右下角「取消」+ 一个"返回出勤编队"，可随时回编队页。
-     * 弹窗模式（不在主界面里）保持老样：底部只有出发出勤 / 返回出勤编队。
-     */
+    // 嵌入页始终保留出勤入口，独立营地的其他页则先返回编队。
     const guideBtn = embedded ? `<button class="btn btn-sm rb-guide-btn" data-act="open-guide">玩法引导</button>` : '';
     const cancelBtn = embedded ? `<button class="btn" data-act="cancel-expedition">取消</button>` : '';
     const hint = tab === 'deploy' && blocked ? `<span class="rb-foot-hint">${!count ? (hasLockedUnit ? '请选择可用出勤人员，或先重新启用对应扩展' : '请选择出勤人员') : '请为封条腾出一格'}</span>` : '';
@@ -431,7 +425,7 @@ export function openBase(base: BaseControls): (() => void) | void {
   mask.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest('button');
     const act = b?.dataset.act;
-    if (e.target === mask || act === 'close') {
+    if ((!embedded && e.target === mask) || act === 'close') {
       mask.remove();
       base.onClose();
       return;
@@ -450,12 +444,7 @@ export function openBase(base: BaseControls): (() => void) | void {
     }
     if (act === 'zone-start') {
       if (base.start(p.selectedZoneId, p.barracks.filter(u => selected.has(u.uid!)).map(u => u.uid!))) {
-        /*
-         * 嵌入主界面面板时：开局面板是宿主，摘掉营地不够——要让宿主整个关门
-         * （`onClose` 在嵌入时绑的是"关面板"）。弹窗模式下 mask.remove() 照旧。
-         */
         mask.remove();
-        if (base.host) base.onClose();
       } else message('出勤失败，请检查编队、存储空间或重新打开基地。');
       return;
     }
@@ -492,7 +481,7 @@ export function openBase(base: BaseControls): (() => void) | void {
         if (!window.confirm('用上次备份覆盖当前存档？')) return;
         target = 'backup';
       } else return;
-      if (base.replace(target)) { mask.remove(); if (base.host) base.onClose(); }
+      if (base.replace(target)) mask.remove();
       else message('操作失败，请检查备份、存档内容或存储空间。');
       return;
     }

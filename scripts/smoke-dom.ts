@@ -16377,20 +16377,74 @@ function extractWindow(profile = emptyProfile(), raw?: string) {
   return { w, click, act, tab, saved, debug };
 }
 
-await checkAsync('远征在首页主按钮区和开始对局中均可直达，不会创建普通对局', async () => {
-  const w = bootWith(undefined, '?home=1', win => Object.assign(win, { TextEncoder, TextDecoder }));
+async function openEmbeddedBase(raw?: string) {
+  const w = bootWith(undefined, '?home=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder });
+    if (raw) win.localStorage.setItem(ROGUE_PROGRESS_KEY, raw);
+  });
+  const click = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, selector);
+    el.click();
+  };
+  try {
+    assert.ok(w.document.querySelector('.title-actions [data-title="rogue"]'));
+    click('[data-title="new"]');
+    await wait(40);
+    click('.start-panel [data-tab="expedition"]');
+    await wait(40);
+    return { w, click, saved: () => loadRogueProgress(w.localStorage) };
+  } catch (err) { w.close(); throw err; }
+}
+
+await checkAsync('开始对局的远征页能连续操作，切回后按最后选择的战区出勤，首页不遮挡战场', async () => {
+  const { w, click, saved } = await openEmbeddedBase();
+  let raw: string;
   try {
     const d = w.document;
-    assert.ok(d.querySelector('.title-actions [data-title="rogue"]'));
-    d.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'));
+    click('[data-rogue-tab="contracts"]');
+    assert.ok(d.querySelector('[data-rogue-tab="contracts"][aria-pressed="true"]'));
+    click('[data-act="accept"]:not(:disabled)');
+    assert.ok(saved().profile.contracts.some(c => c.accepted));
+    click('[data-rogue-tab="deploy"]');
+    click('[data-zone-id="zone-e2"]');
+    click('[data-zone-id="zone-e3"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e3');
+    assert.equal(d.querySelector('.rb-feedback')!.textContent, '');
+    click('.start-panel [data-tab="battle"]');
+    click('.start-panel [data-tab="expedition"]');
+    assert.ok(d.querySelector('[data-zone-id="zone-e3"][aria-pressed="true"]'));
+    click('.rogue-embed [data-act="zone-start"]');
     await wait(40);
-    // 2026-12-17：远征搜掠不再弹整页营地——它成了左栏第四页，右侧直接显示营地内容
-    d.querySelector<HTMLButtonElement>('.start-panel [data-tab="expedition"]')!.click();
-    await wait(80);
-    assert.ok(d.querySelector('.start-panel'), '面板还在（不关）');
-    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'), '右侧嵌入了营地');
-    assert.ok(d.querySelector('.rogue-embed [data-act="zone-start"]'), '营地内容（出发出勤）在右侧');
-    assert.equal(d.querySelector('.title-screen'), null, '首页已关闭');
+    assert.equal(saved().run?.zoneId, 'zone-e3');
+    assert.ok(saved().run?.activeRaid);
+    assert.ok(d.querySelector('#rogue-strip .rogue-chip'));
+    assert.equal(d.querySelector('.title-screen, .start-panel, .rogue-embed'), null);
+    raw = w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { w.close(); }
+
+  const resumed = await openEmbeddedBase(raw);
+  try {
+    assert.equal(resumed.saved().run?.seed, JSON.parse(raw).run.seed);
+    assert.ok(resumed.w.document.querySelector('#rogue-strip .rogue-chip'));
+    assert.equal(resumed.w.document.querySelector('.title-screen, .start-panel, .rogue-embed'), null);
+  } finally { resumed.w.close(); }
+});
+
+await checkAsync('嵌入的远征营地拒绝覆盖其他页面的进度，取消才返回首页', async () => {
+  const { w, click, saved } = await openEmbeddedBase();
+  try {
+    const run = newRun(753, { allowRestart: true });
+    w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));
+    click('[data-zone-id="zone-e2"]');
+    click('.rogue-embed [data-act="zone-start"]');
+    assert.equal(saved().run?.seed, run.seed);
+    assert.ok(w.document.querySelector('.rb-feedback')!.textContent);
+    click('[data-act="cancel-expedition"]');
+    await wait(40);
+    assert.ok(w.document.querySelector('.title-screen'));
+    assert.equal(w.document.querySelector('.start-panel'), null);
   } finally { w.close(); }
 });
 

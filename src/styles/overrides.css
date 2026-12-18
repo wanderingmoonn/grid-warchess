@@ -3468,6 +3468,14 @@ button.chapter-node.is-done.active {
   border-color: var(--a);
   background: var(--a-soft);
 }
+.rogue-base .rb-tabs button[aria-pressed="true"] {
+  font-weight: 750;
+  border-bottom-color: var(--a);
+  box-shadow: inset 0 -1px var(--a);
+}
+.rogue-base .rb-zones button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--a);
+}
 .rogue-base button:focus-visible { outline: 2px solid var(--a); outline-offset: -3px; }
 .rb-zones button:hover, .rb-tabs button:hover { background: var(--surface-hover); }
 .rb-zones, .rb-grid, .rb-slots {
@@ -3673,7 +3681,7 @@ button.chapter-node.is-done.active {
   .rb-card { padding: 10px; }
   .rb-meter { grid-template-columns: 52% 1fr; }
   .rogue-panel .modal-foot { flex-wrap: wrap; align-items: center; }
-  :is(.rogue-base, .rogue-bill) .modal-foot .btn { width: 100%; }
+  :is(.modal.rogue-base, .rogue-bill) .modal-foot .btn { width: 100%; }
   .rogue-panel button, #rogue-strip .btn, .rb-card label, .rb-card select {
     min-height: 44px;
     max-width: 100%;
@@ -3838,40 +3846,33 @@ button.chapter-node.is-done.active {
   flex-direction: column;
   overflow: hidden;
 }
-.rogue-embed {
-  position: static;
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-  background: transparent;
-  border-radius: 0;
-}
+.rogue-embed,
 .rogue-embed-inner {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  color: var(--text);
-  font-size: var(--fs-body);
-  line-height: 1.55;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow: hidden;
 }
-.rogue-embed-inner .modal-head {
-  padding: 16px 20px 0;
+.rogue-embed-inner > .modal-head {
+  flex: none;
+  padding: 8px 20px 0;
 }
-.rogue-embed-inner .modal-head h2 { font-size: var(--fs-h2); }
-.rogue-embed-inner .modal-body {
-  display: block;
-  flex: 1 1 auto;
-  min-height: 0;
+.rogue-embed-inner .rb-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+.rogue-embed-inner .rb-tabs button {
+  text-align: center;
+  padding: 10px 4px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.rogue-embed-inner > .modal-body {
   overflow-y: auto;
   padding: 14px 20px;
-}
-.rogue-embed-inner .modal-foot {
-  padding: 12px 20px;
-  border-top: 1px solid var(--line);
 }
 /*
  * 嵌入营地的底部按钮条 —— 和「关卡 / 战役」的 .start-foot 一个排法：
@@ -3895,13 +3896,17 @@ button.chapter-node.is-done.active {
 .rogue-embed-inner > .modal-foot .rb-guide-btn { margin-right: auto; }
 /* 底栏左起第二个按钮起都跟「玩法引导」贴着；「取消/出发出勤」被 spacer 推到右下角 */
 .rogue-embed-inner > .modal-foot > .btn:not(.rb-guide-btn) { margin-left: 0; }
-.rogue-embed-inner > .modal-head { padding-top: 10px; padding-bottom: 0; }
-.rogue-embed-inner > .modal-head .rb-tabs { margin: 0; }
-/* 嵌入时：让整个营地正好装进右栏（别撑出面板底被 clip），里面自己滚 */
-.rogue-embed,
-.rogue-embed-inner { height: 100%; max-height: 100%; box-sizing: border-box; }
-.rogue-embed-inner { overflow: hidden; }
-.rogue-embed-inner > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+@media (max-width: 920px) {
+  .rogue-embed-inner .rb-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rogue-embed-inner > .modal-head { padding: 4px 10px 0; }
+  .rogue-embed-inner .rb-tabs button { padding: 8px 2px; }
+  .rogue-embed-inner > .modal-body { padding: 10px; }
+  .rogue-embed-inner > .modal-foot { padding: 8px 10px; gap: 6px; }
+}
+@media (max-width: 640px) {
+  .rogue-embed-inner > .modal-foot .btn { padding-inline: 8px; }
+  .rogue-embed-inner > .modal-foot .rb-foot-spacer { display: none; }
+}
 
 /* ── 属性卡：只显示当前数值，基础值/明细收进悬停浮层（2026-12-18）──────────
  * .stat-chip 就是原来 .stat-grid > .info-row 那一格（外形不变），多挂了一个
