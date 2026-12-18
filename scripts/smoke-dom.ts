@@ -9877,7 +9877,12 @@ check('三人局城被打光：顶栏说"你的城全丢了"，席位栏把这�
    */
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, playerCount: 3 }, 5151);
+  /*
+   * 2026-12-18 第 3.5 步：≥3 席战役里「出局」= 无城又无兵（不只是城丢光）。
+   * 这里按新口径把 A 的城和兵都清掉，才是「已经出局」的现场。
+   */
   st.cities = st.cities.filter((c) => c.owner !== 'A');
+  st.units = st.units.filter((u) => u.owner !== 'A');
   st.current = 'B';
   renderPanel(host, {
     view: playerView(st, 'A'),

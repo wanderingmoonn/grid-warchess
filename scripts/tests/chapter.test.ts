@@ -1148,29 +1148,23 @@ export function run() {
     const events = start.config.level?.events ?? [];
     assert.ok(events.length >= 2, '这一关该有不止一个事件（初始卡片不算，后面该有刷兵）');
 
-    /* ① 把 B 的兵全删掉：还不算出局 */
+    /*
+     * 2026-12-18 第 3.5 步：`isEliminated` 不再判「无城无兵=出局」（关卡本来也不该靠它），
+     * 这条测试原本钉的三段「是否判出局」改成钉**胜负**（这才是它要守的规则）：
+     *   ① 清光 B（援军还没来）→ 走一手，不判 A 赢（不能提前结束）；
+     *   ② 所有事件都触发过（援军来齐又被清光）→ 走一手，判 A 赢（该结束了）。
+     */
     const cleared = { ...start, units: start.units.filter((u) => u.owner !== 'B') };
     assert.equal(cleared.units.filter((u) => u.owner === 'B').length, 0, '前提：B 应该一个兵都没有');
-    assert.equal(
-      isEliminated(cleared, 'B'),
-      false,
-      '还有援军没来，不能判它出局——否则玩家在援军到来前清干净就直接赢了',
-    );
+    const afterClear = applyAction(cleared, { type: 'END_TURN' });
+    assert.notEqual(afterClear.state.winner, 'A', '还有援军没来：不能提前判 A 赢');
 
-    /* ② 所有事件都标记成"触发过"：这时该判出局 */
     const allFired = {
       ...cleared,
       levelState: { fired: events.map((e) => e.id) },
     };
-    assert.equal(isEliminated(allFired, 'B'), true, '援军都到齐了还一个兵都没有，就该判出局');
-
-    /* ③ 普通对局（没有关卡）不受这条豁免影响 */
-    const free = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 1);
-    const freeCityless = free.cities.filter((c) => c.owner === 'B').length === 0;
-    if (freeCityless) {
-      const freeNoUnits = { ...free, units: free.units.filter((u) => u.owner !== 'B') };
-      assert.equal(isEliminated(freeNoUnits, 'B'), true, '普通对局里无城方没兵依然算出局');
-    }
+    const afterAll = applyAction(allFired, { type: 'END_TURN' });
+    assert.equal(afterAll.state.winner, 'A', '援军都到齐了还一个兵都没有 → A 赢');
   });
 
   test('主线第 2 章：「守住城门」躺平会输（这一关的整个意义）', () => {

@@ -94,7 +94,7 @@ import {
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
-import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf, citiesOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -1981,11 +1981,14 @@ test('月球定居点：月球上采购贵一倍，地球不受影响', () => {
   assert.equal(onMoon, onEarth * LUNAR_PRICE_MUL, '月球上按图翻倍');
 });
 
-test('月球定居点：算在"城丢光就输"里；被拆掉不留废墟', () => {
+test('月球定居点：被拆掉不留废墟、地形退回月壤', () => {
   /*
-   * 这条是"败走月球"的全部：地球城全丢、月球上还有一座，就不算出局；
-   * 那座也被拆掉，立刻出局。而且**不留废墟**——留废墟会让"来回易手"
-   * 变成一条刷城的漏洞。
+   * 这条是"败走月球"的一部分：定居点也算一座城（算进「城丢光」的判定）；
+   * 而且**不留废墟**——留废墟会让"来回易手"变成一条刷城的漏洞。
+   *
+   * 2026-12-18 第 3.5 步翻转后：「无城=出局」不再适用于两人局（`moonBuilder` 是两人局）——
+   * 原来这条用 `isEliminated` 验「城全丢就出局」的属性现在成立不了。
+   * 「月球定居点算一座城」这件事改验：只留它一座时 `citiesOf(A)` 能查到它、算 A 的城。
    */
   const { state, crew } = moonBuilder();
   const r = applyAction(state, {
@@ -1994,15 +1997,15 @@ test('月球定居点：算在"城丢光就输"里；被拆掉不留废墟', () 
   const done = finishSettlement(r.state);
   const mc = done.cities.find((c) => String(c.id).startsWith('mc'))!;
 
-  // 只剩月球这一座：还活着
+  // 只剩月球这一座：`citiesOf` 还是算 A 的城
   const onlyMoon = structuredClone(done);
   onlyMoon.cities = onlyMoon.cities.filter((c) => c.id === mc.id);
-  assert.equal(isEliminated(onlyMoon, 'A'), false, '只剩月球城不算输');
+  assert.equal(citiesOf(onlyMoon, 'A').length, 1, '月球定居点算一座（A 的）城');
+  assert.equal(isEliminated(onlyMoon, 'A'), false, '还有一座城 → 不出局');
 
-  // 拆掉它：出局、场上没有废墟、地形退回月壤
+  // 拆掉它：场上没有废墟、地形退回月壤
   destroyCity(onlyMoon, onlyMoon.cities[0]!);
   assert.equal(onlyMoon.cities.length, 0, '定居点不留废墟');
-  assert.equal(isEliminated(onlyMoon, 'A'), true, '城全丢就出局');
   const g = onlyMoon.boards!.moon!;
   assert.equal(g.tiles[4 * g.w + 4]!.terrain, 'regolith', '地形还原成月壤');
 });

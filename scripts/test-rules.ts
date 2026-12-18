@@ -409,7 +409,10 @@ import {
   isFreshSeat,
   aliveSeats,
   isEliminated,
+  isCampaignMode,
+  isCampaignMulti,
   hasQuit,
+  rebuildActionFor,
   produceAt,
   sameTeam,
   teamOf,
@@ -1674,18 +1677,30 @@ test('耐久打空变废墟、守军被逐出城外，派兵入驻并付费才�
   assert.equal(applyAction(rebuilt.state, order).ok, false, '同一座城不能重复扣费');
 });
 
-test('丢光所有城市即判负（哪怕还有一支军队）', () => {
+test('两人战役（第 3.5 步翻转）：丢光城但还有兵不算输；清光单位 + 占光城才算赢', () => {
+  /*
+   * 2026-12-18 第 3.5 步：胜负目标翻转。
+   * 以前「无城=出局」是全局默认（丢光城立刻判负）；现在默认改成
+   * 「占光所有敌对城市 / 清光所有敌对单位」。
+   */
+  // ① 丢光城但还有兵：不判负（以前的「丢光所有城市即判负」现在不成立）
   const s = fresh();
-  // A 还有兵，但一座城都没有了
   s.cities = s.cities.filter((c) => c.owner !== 'A');
   assert.ok(unitsOf(s, 'A').length > 0, '这个用例的前提是 A 还有兵');
-
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok);
-  assert.equal(r.state.winner, 'B', '城丢光了就该判负，不能靠军队苟着');
+  assert.equal(r.state.winner, null, 'A 还有兵，B 没占光 A 的单位 → 不判 B 赢');
+
+  // ② 把 B 的城全占掉 + 把 B 的单位全清掉 → A 赢
+  const s2 = fresh();
+  s2.cities = s2.cities.filter((c) => c.owner !== 'B'); // B 无城
+  s2.units = s2.units.filter((u) => u.owner !== 'B');   // B 无兵
+  const r2 = applyAction(s2, { type: 'END_TURN' });
+  assert.ok(r2.ok);
+  assert.equal(r2.state.winner, 'A', '占光 B 的城 + 清光 B 的兵 → A 赢');
 });
 
-test('没兵又没粮：金币再多也翻不了盘（判负按真实造价算）', () => {
+test('两人战役（第 3.5 步翻转）：没兵又没粮但还有城不算输（胜负不看钱粮）', () => {
   // 不带 godMode：上帝模式走沙盒分支，不结算胜负
   const s = fresh({ expansionIds: ['city-works'] });
   s.units = s.units.filter((u) => u.owner !== 'A');
@@ -1694,7 +1709,7 @@ test('没兵又没粮：金币再多也翻不了盘（判负按真实造价算�
   s.players.A.res = { food: 0, material: 0 };
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(r.state.winner, 'B', '粮材为 0 就造不出任何兵，该判负，不能拿着金币干耗');
+  assert.equal(r.state.winner, null, 'A 还守着城、B 的单位也没被清光 → 不判 B 赢');
 });
 
 test('不能攻城自己的城市', () => {
@@ -1983,7 +1998,17 @@ test('废墟保留城址，只有具备入驻能力的地面部队能维持重�
   city.hp = 0;
   assert.equal(s.tiles[townCell].cityId, city.id);
   assert.deepEqual(recruitSpawnCells(s, city.id, undefined, 'militia'), []);
-  assert.equal(isEliminated(s, 'B'), true);
+  /*
+   * 2026-12-18 第 3.5 步：「无城=出局」不再是全局默认（两人局丢光城也不判负）。
+   * 这一条原来用 `isEliminated(s,'B') === true` 来验「城塌了、只剩废墟 → 还能重建」——
+   * 现在改用「能不能重建这座废墟」这条更直接的关系来验：
+   *   · B 当值、兵都不在废墟上 → 没有能入驻的兵 → `rebuildActionFor` 给 null；
+   *   · 兵挪到废墟旁边（后面 REBUILD 那条路）→ 能重建。
+   */
+  const prevCurrent = s.current;
+  s.current = 'B';
+  assert.equal(rebuildActionFor(s, city), null, '兵都够不着废墟 → 没人能入驻重建');
+  s.current = prevCurrent;
   s.units = s.units.filter((u) => u.id !== fort.id);
   assert.equal(visibleTilesOf(s, 'B').has(townCell), false, '废墟本身不提供视野');
 
@@ -13007,12 +13032,22 @@ test('上帝模式不按"没城"判负，正常对局照旧判', () => {
   assert.ok(sandbox.ok, sandbox.ok ? '' : sandbox.reason);
   assert.equal(sandbox.state.winner, null, '沙盒里没城不算输——不然第一回合就"赢了"');
 
-  // 对照组：同一局面关掉上帝模式，老规则要照旧判 B 胜
+  /*
+   * 对照组（2026-12-18 第 3.5 步翻转）：同一局面关掉上帝模式、走正常对局 → A 还有兵，
+   * 按新默认（占光敌对城市 / 清光敌对单位）不算输；但 A 的兵被清光、B 还占着城 → B 赢。
+   */
   const plain = structuredClone(cur);
   delete plain.config.godMode;
   const normal = applyAction(plain, { type: 'END_TURN' });
   assert.ok(normal.ok, normal.ok ? '' : normal.reason);
-  assert.equal(normal.state.winner, 'B', '正常对局里没城就是输，这条不能一起被改掉');
+  assert.equal(normal.state.winner, null, '正常对局里丢光城但还有兵，不判负（3.5 翻转）');
+
+  const plainDead = structuredClone(plain);
+  plainDead.units = plainDead.units.filter((u) => u.owner !== 'A');
+  plainDead.current = 'A';
+  const dead = applyAction(plainDead, { type: 'END_TURN' });
+  assert.ok(dead.ok, dead.ok ? '' : dead.reason);
+  assert.equal(dead.state.winner, 'B', 'A 的兵也没了 → B 占光城清光兵 → B 赢');
 });
 
 test('建筑按"建造"那套地形规则落地：桥能架在水上，军营不能', () => {
@@ -23782,36 +23817,41 @@ test('行动权按座位环转，出局的座位被跳过', () => {
   assert.equal(hasQuit(s, 'B'), true);
 });
 
-test('出局判定：城全成废墟 + 兵全灭才算输，只剩废墟但还有人就不算', () => {
-  const s = freshMulti(2);
+test('出局判定（第 3.5 步）：≥3 席战役才「无城又无兵 = 出局」；两人局不算', () => {
+  /*
+   * 2026-12-18 第 3.5 步：原先「无城=出局」是全局默认；现在只在 **≥3 席的战役模式** 生效，
+   * 其他情况（两人局、关卡、上帝、肉鸽…）交给各自的胜利目标。
+   */
+  // ① ≥3 席战役：城全塌 + 兵全灭 → 出局；有城（哪怕没兵）或还剩兵 → 不算出局
+  const s = freshMulti(3);
   const citiesOfB = s.cities.filter((c) => c.owner === 'B');
   assert.ok(citiesOfB.length > 0, '前置：B 应该有城');
-
-  // 1）城还在（没塌）→ 哪怕一个兵都没有，也还活着（还能造）
   s.units = s.units.filter((u) => u.owner !== 'B');
   assert.equal(isEliminated(s, 'B'), false, '有完好的城就不该出局');
-
-  // 2）城全塌了、兵也全没了 → 必输（既造不了兵，也没人能走进废墟重建）
   for (const c of citiesOfB) {
     c.ruined = true;
     c.hp = 0;
   }
-  assert.equal(isEliminated(s, 'B'), true, '城全成废墟且兵全灭必须判出局');
-
-  // 3）城全塌了，但手上还有一个兵 → 还活着（他能走进去重建）
-  const spot = { x: 1, y: 1 };
+  assert.equal(isEliminated(s, 'B'), true, '≥3 席战役：城全成废墟且兵全灭 → 出局');
+  // 城全塌了但手上还有一个兵 → 还活着（他能走进去重建）
   s.units.push({
     id: 'survivor',
     type: 'militia',
     owner: 'B',
-    x: spot.x,
-    y: spot.y,
+    x: 1,
+    y: 1,
     hp: 40,
     kills: 0,
     moved: false,
     acted: false,
   });
   assert.equal(isEliminated(s, 'B'), false, '只剩废墟但还有人，不该判出局');
+
+  // ② 两人局（哪怕把城和兵都清光）：这条规则不适用
+  const two = freshMulti(2);
+  two.units = two.units.filter((u) => u.owner !== 'B');
+  for (const c of two.cities.filter((c) => c.owner === 'B')) { c.ruined = true; c.hp = 0; }
+  assert.equal(isEliminated(two, 'B'), false, '两人局：无城无兵也不算「出局」（按新默认走）');
 });
 
 test('四人局走完一圈：A→B→C→D→A，行动序号跟着涨四次', () => {
@@ -24055,6 +24095,84 @@ test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独
   // 每个都能单独拿自己的资源/记忆条目（老代码只给 A~F 建过，新席位要能补出来）
   assert.ok(s.players[ids[0]!], '新席位的 players 条目已补');
   assert.ok(s.memory[ids[0]!], '新席位的 memory 条目已补');
+});
+
+/*
+ * ═══ 2026-12-18 第 3.5 步：胜负目标翻转 ═══
+ *   ① 默认胜负 = 占光所有敌对城市 / 清光所有敌对单位（不再靠「无城=出局」）；
+ *   ② isEliminated 只认「退出」（认输）——≥3 席战役里「无城无兵」也算出局，其他模式不算；
+ *   ③ 「无城无兵 → 出局」只在 ≥3 席战役里生效（关卡/上帝/肉鸽/两人局不适用）。
+ */
+test('第 3.5 步：默认胜负 = 占光敌对城市 + 清光敌对单位（不是「无城就输」）', () => {
+  // ① 两人局：B 丢光城但还有兵 → 不判 A 赢
+  const s = fresh();
+  s.cities = s.cities.filter((c) => c.owner !== 'B');
+  assert.ok(unitsOf(s, 'B').length > 0, '前提：B 还有兵');
+  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner, null, 'B 还有兵 → 不判 A 赢');
+
+  // ② B 的兵全清光（城也没了）→ A 赢
+  const s2 = fresh();
+  s2.cities = s2.cities.filter((c) => c.owner !== 'B');
+  s2.units = s2.units.filter((u) => u.owner !== 'B');
+  assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', 'B 无城无兵 → A 赢');
+
+  // ③ 只清光兵、但 B 还占着城 → 不判 A 赢
+  const s3 = fresh();
+  s3.units = s3.units.filter((u) => u.owner !== 'B');
+  assert.ok(citiesOf(s3, 'B').length > 0, '前提：B 有城');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, null, 'B 仍有城 → 不判 A 赢');
+
+  // ④ 只占光城、但 B 还有兵 → 不判 A 赢
+  const s4 = fresh();
+  s4.cities = s4.cities.filter((c) => c.owner !== 'B');
+  assert.ok(unitsOf(s4, 'B').length > 0, '前提：B 有兵');
+  assert.equal(applyAction(s4, { type: 'END_TURN' }).state.winner, null, 'B 仍有兵 → 不判 A 赢');
+});
+
+test('第 3.5 步：「无城无兵=出局」只在 ≥3 席战役生效；两人局 / 关卡 / 上帝不算', () => {
+  // 三人战役：B 无城无兵 → isEliminated 为真
+  const trio = freshMulti(3);
+  trio.cities = trio.cities.filter((c) => c.owner !== 'B');
+  trio.units = trio.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(trio, 'B'), true, '≥3 席战役：无城无兵 → 出局');
+  assert.equal(isCampaignMulti(trio), true, '三人战役：isCampaignMulti 真');
+
+  // 两人局：同样无城无兵 → 不出局（不是多席战役）
+  const duo = freshMulti(2);
+  duo.cities = duo.cities.filter((c) => c.owner !== 'B');
+  duo.units = duo.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(duo, 'B'), false, '两人局：无城无兵不算出局');
+  assert.equal(isCampaignMulti(duo), false, '两人局：isCampaignMulti 假');
+
+  // 上帝模式（哪怕 ≥3 席）→ 不算
+  const god = freshMulti(3, { godMode: true });
+  god.cities = god.cities.filter((c) => c.owner !== 'B');
+  god.units = god.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(god, 'B'), false, '上帝模式：无城无兵不算出局');
+  assert.equal(isCampaignMode(god), false, '上帝模式：isCampaignMode 假');
+
+  // 关卡（≥3 席）→ 不算
+  const lv = freshMulti(3);
+  lv.config.level = { ...(lv.config.level ?? {}), id: 'level:test-35', name: 't', map: { id: 'm', name: 'm', source: 'builtin', w: 16, h: 16, rows: [], citiesA: [], citiesB: [] } } as never;
+  assert.equal(isCampaignMode(lv), false, '关卡：isCampaignMode 假');
+  assert.equal(isEliminated(lv, 'B'), false, '关卡：无城无兵不算出局（走自己的 goals）');
+
+  // 认输（退出）→ 任何模式都算出局
+  const quit = fresh();
+  quit.out = ['B'];
+  assert.equal(isEliminated(quit, 'B'), true, '认输 → 出局（与模式无关）');
+});
+
+test('第 3.5 步：三人战役里无城无兵的那一家退出轮转，剩下两家接着打', () => {
+  const s = freshMulti(3);
+  s.cities = s.cities.filter((c) => c.owner !== 'B');
+  s.units = s.units.filter((u) => u.owner !== 'B');
+  // B 出局 → nextSeat 跳过它
+  s.current = 'A';
+  const next = nextSeat(s, 'A');
+  assert.equal(next, 'C', 'B 无城无兵出局 → 下一手直接跳 C');
+  // 等 C 动完，绕回 A（不是 B）
+  assert.equal(nextSeat(s, 'C'), 'A', 'C 动完绕回 A');
 });
 
 test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
@@ -24639,17 +24757,23 @@ test('双城市开局（四家）：田字四区，两个基地都在自家那�
   assert.ok(seen.size >= 12, `四家双城的落点几乎没有随机性（只见到 ${seen.size} 种摆法）`);
 });
 
-test('双城市开局：真的进了对局——每家两座城，丢一座不算出局', () => {
+test('双城市开局：真的进了对局——每家两座城，丢一座不算出局（3.5：丢光城但还有兵也不算）', () => {
   const s = freshMulti(4, { twoCities: true, size: 16 } as never);
   for (const p of ['A', 'B', 'C', 'D'] as const) {
     assert.equal(citiesOf(s, p).length, 2, `${p} 家开局应该有两座城`);
   }
-  // 拆掉 A 的一座城：还活着；再拆一座：出局
+  // 拆掉 A 的一座城：还活着
   const mine = citiesOf(s, 'A');
   s.cities = s.cities.filter((c) => c !== mine[0]);
   assert.equal(isEliminated(s, 'A'), false, '丢一座城不该出局');
+  /*
+   * 2026-12-18 第 3.5 步：≥3 席战役里「无城无兵才算出局」——丢光两座城但还有兵 → 不算出局；
+   * 再把兵也清光 → 才算。
+   */
   s.cities = s.cities.filter((c) => c !== mine[1]);
-  assert.equal(isEliminated(s, 'A'), true, '两座都丢了才算出局');
+  assert.equal(isEliminated(s, 'A'), false, '丢光城但还有兵：不算出局（3.5）');
+  s.units = s.units.filter((u) => u.owner !== 'A');
+  assert.equal(isEliminated(s, 'A'), true, '无城又无兵 → 出局（≥3 席战役）');
 });
 
 test('双城市开局：棋盘不够大就自动抬到放得下八座城', () => {

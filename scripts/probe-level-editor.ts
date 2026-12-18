@@ -407,10 +407,10 @@ if (checked.ok) {
   check(!isEliminated(s0, 'A'), '有兵就不算出局（哪怕一座城都没有）');
   check(!isEliminated(s0, 'B'), '有城的 B 正常');
 
-  // 把 A 的兵拿掉：应当判出局
+  // 把 A 的兵拿掉：按 2026-12-18 第 3.5 步翻转，关卡不再靠「无城无兵 = 出局」判死（走自己的胜负）；
+  // 这里验的是「能收场」——推一次回合，应当由 B 拿下（默认胜负：清光 A 的单位）
   const s1 = { ...s0, units: s0.units.filter((u) => u.owner !== 'A') };
-  check(isEliminated(s1, 'A'), '兵打光 → 出局');
-  check(!isEliminated(s0, 'A') === true, '（对照）同一份关卡里有兵时不出局');
+  check(!isEliminated(s1, 'A'), '第 3.5 步后关卡不按 isEliminated 判死（走胜负目标）');
 
   // 收场：推一次回合，应当由 B 拿下
   const r = applyAction(s1, { type: 'END_TURN' });

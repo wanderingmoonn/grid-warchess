@@ -38,7 +38,7 @@ import {
 } from '../src/roguelike/run.ts';
 import { DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
 import { isUtilityUnit } from '../src/roguelike/packs.ts';
-import { applyAction, attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
+import { applyAction, attackableTargets, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
 import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, survivorsOf } from '../src/roguelike/battle.ts';
 import { makeRng } from '../src/roguelike/rng.ts';
@@ -344,12 +344,12 @@ console.log('\n[4] 关卡规格');
   const boss3 = buildBattle(bossFor(run3, 9).init);
   check(boss3.cities.filter((c) => c.owner === 'B').length === 2, 'L3 钟楼：敌方 2 座城');
   /*
-   * 无城判负：把我军全撤掉之后，A 席应当立刻算"出局"。
-   * 这条是这次改动的核心——上一版是靠"给一座营城"绕过去的。
+   * 2026-12-18 第 3.5 步：`isEliminated` 不再判「无城无兵=出局」——关卡/肉鸽走各自胜利目标。
+   * 这里「我军兵打光 = 输」的胜负改验 `outcomeOf`（肉鸽自己的胜负函数：`people('A')===0 → lose`）。
    */
   const wipe = { ...boss, units: boss.units.filter((u) => u.owner !== 'A') };
-  check(isEliminated(wipe, 'A'), '无城席位：兵打光＝出局');
-  check(!isEliminated(boss, 'A'), '还有兵时不算出局');
+  check(outcomeOf(wipe, undefined) === 'lose', '无城席位：兵打光＝输（肉鸽 outcomeOf）');
+  check(outcomeOf(boss, undefined) !== 'lose', '还有兵时不算输');
 }
 
 // ---------------------------------------------------------------- 5. 阵型

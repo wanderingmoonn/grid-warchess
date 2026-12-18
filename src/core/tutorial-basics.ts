@@ -64,4 +64,11 @@ export const basics: LevelDef = {
     A: [{ type: MY_UNIT, ...BASICS_MY_UNIT_AT }],
     B: [{ type: BAIT_UNIT, ...BASICS_BAIT_AT }],
   },
+  /*
+   * 2026-12-18 第 3.5 步：默认胜负改成「占光所有敌对城市 + 清光所有敌对单位」——
+   * 教程局走完是「把 B 的城打塌 → 入驻 → 重建占下」，但 B 的诱饵农民还活着（没被打死）。
+   * 没有目标的话，这一局按新默认判不到赢。
+   * 这里补上「占领 B 的城就赢（capture: true 必须真占领）」，和这一课教的步骤一一对应。
+   */
+  goals: [{ kind: 'takeCity', seat: 'A', target: 'B', capture: true }],
 };
