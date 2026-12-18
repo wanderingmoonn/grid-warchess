@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   // 从开局面板开一局修真 + 上帝模式
   await ev(`(() => { const b=document.querySelector('[data-act="play"], .title-actions .btn-primary, [data-title="new"]'); if(b) b.dispatchEvent(new MouseEvent('click',{bubbles:true})); })()`);
   await sleep(900);
-  await ev(`(() => { const b=document.querySelector('[data-exp="cultivation"]'); if(b && !b.checked) b.click(); })()`);
+  await ev(`(() => { document.querySelector('[data-tab="expansions"]')?.click(); const b=document.querySelector('[data-exp="cultivation"]'); if(b && !b.checked) b.click(); document.querySelector('[data-tab="battle"]')?.click(); })()`);
   await ev(`(() => { const b=document.querySelector('[data-role="god"]'); if(b) b.dispatchEvent(new MouseEvent('click',{bubbles:true})); })()`);
   await sleep(300);
   await ev(`(() => { const b=document.querySelector('[data-act="start"]'); if(b) b.dispatchEvent(new MouseEvent('click',{bubbles:true})); })()`);

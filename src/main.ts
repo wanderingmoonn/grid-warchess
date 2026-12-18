@@ -52,7 +52,7 @@ import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
 import { actLabel, isBossStage } from './core/roguelike/stages.ts';
-import { hardResetButton, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
+import { hardResetButton, mountExpeditionPacks, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
@@ -6725,15 +6725,24 @@ function startSetupPanel(
   tab?: 'battle' | 'levels' | 'editor' | 'expedition',
   chapter?: string,
 ): void {
+  const draft: { selected?: Set<string> } = {};
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
     ...(tab ? { tab } : {}),
     ...(chapter ? { chapter } : {}),
-    mountExpedition(host, cancel, entered) {
+    mountExpeditionPacks(host) {
+      const saved = readRogueProgress();
+      if (!saved || saved.run) {
+        host.textContent = saved ? '远征进行中，结束本次出勤后可更改扩展。' : '无法读取远征档案，请检查存储权限。';
+        return;
+      }
+      mountExpeditionPacks(host, saved.profile, expeditionSession(saved.profile).change);
+    },
+    mountExpedition(host, cancel, entered, configure) {
       // 每次切回营地都重新读档，避免沿用上次打开面板时的编队。
       const saved = readRogueProgress();
       if (!saved) return 'unavailable';
       if (saved.run) return 'resume';
-      return openExpeditionBase(saved.profile, cancel, { host, entered });
+      return openExpeditionBase(saved.profile, cancel, { host, entered, configure, draft });
     },
   }).then((result) => {
     /*
@@ -7147,34 +7156,42 @@ function openRoguelike(): void {
 }
 
 /** 首页和开局面板共享存档校验。成功写入后推进快照，仍拒绝覆盖其他页面的进度。 */
+function expeditionSession(profile: RogueProfile) {
+  let expected = JSON.stringify(profile);
+  function current() {
+    const saved = readRogueProgress();
+    return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
+  }
+  function change(action: BaseAction) {
+    const saved = current();
+    if (!saved) return null;
+    const next = changeBase(saved.profile, action);
+    if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+    const fresh = readRogueProgress();
+    if (!fresh || fresh.run) return null;
+    expected = JSON.stringify(fresh.profile);
+    return fresh.profile;
+  }
+  return { current, change };
+}
+
 function openExpeditionBase(
   profile: RogueProfile,
   cancel: () => void,
-  embedded?: { host: HTMLElement; entered: () => void },
+  embedded?: { host: HTMLElement; entered: () => void; configure: () => void; draft: { selected?: Set<string> } },
 ) {
   function leaveOnSuccess(ok: boolean) {
     if (ok) embedded?.entered();
     return ok;
   }
-  let expected = JSON.stringify(profile);
-  const current = () => {
-    const saved = readRogueProgress();
-    return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
-  };
+  const { current, change } = expeditionSession(profile);
   return openBase({
     host: embedded?.host,
+    configure: embedded?.configure,
+    draft: embedded?.draft,
     onHardReset: () => leaveOnSuccess(!!current() && hardResetRogue()),
     profile,
-    change(action) {
-      const saved = current();
-      if (!saved) return null;
-      const next = changeBase(saved.profile, action);
-      if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
-      const fresh = readRogueProgress();
-      if (!fresh) return null;
-      expected = JSON.stringify(fresh.profile);
-      return fresh.profile;
-    },
+    change,
     start: (id, squad) => leaveOnSuccess(!!current() && startZoneRaid(id, squad)),
     exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
     replace(target) {
