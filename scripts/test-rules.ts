@@ -24030,6 +24030,33 @@ test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevel
   assert.ok(seatsOf(next).length > seatsOf(s).length, '这一局坐的席位变多了');
 });
 
+test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独立席 + 3 玩家）', () => {
+  /*
+   * 2026-12-18 第 3.2 步：`PlayerId` 从 `'A'..'F'` 放开到任意字符串。
+   *
+   * 原来是 4 个收容物各占一席 + 3 个玩家 = 7 席，超过老六座 `PLAYER_ORDER` 的上限，
+   * `addSeat` 直接抛「没有空余的座位 id」。这条钉的是「能加进第 7、第 8 家」
+   * （关系：台数能超过 6），不钉具体 id 长什么样——只要加得进来、席位表认它就行。
+   */
+  const s = fresh({ playerCount: 3 });
+  assert.equal(seatsOf(s).length, 3, '开局三人局');
+  // 四个收容物各开一个独立席位（约定：收容物的席位 id 以 `@` 开头，见 containment/index.ts）
+  const ids = ['@statue', '@wax', '@elder', '@lizard'];
+  for (const id of ids) {
+    const r = addSeat(s, { id, priority: -1, controller: { kind: 'ai' } });
+    assert.equal(r.seat, id, `新席位 ${id} 按给的 id 加进来`);
+  }
+  assert.equal(seatsOf(s).length, 7, '3 个玩家 + 4 个收容物 = 7 个席位（超过老的六座上限）');
+  assert.equal(s.seats!.length, 7, '席位表里真的躺着 7 条');
+  // 新席位没城没兵也不算出局（刚加入的空席豁免）
+  for (const id of ids) {
+    assert.equal(isEliminated(s, id), false, `${id} 作为刚加入的空席不算出局`);
+  }
+  // 每个都能单独拿自己的资源/记忆条目（老代码只给 A~F 建过，新席位要能补出来）
+  assert.ok(s.players[ids[0]!], '新席位的 players 条目已补');
+  assert.ok(s.memory[ids[0]!], '新席位的 memory 条目已补');
+});
+
 test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
   /*
    * 2026-12-18（席位与回合流转重构 第 0 步）。

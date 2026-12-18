@@ -157,7 +157,7 @@ interface LooseSample {
 }
 
 const sumMap = (m: Partial<Record<PlayerId, number>> | undefined): number =>
-  m ? Object.values(m).reduce((a, b) => a + (b ?? 0), 0) : 0;
+  m ? Object.values(m).reduce<number>((a, b) => a + (b ?? 0), 0) : 0;
 
 /** 一帧里"全场军队身价"。v1 的 va+vb 和 v2 的 value 求和是同一件事 */
 const frameValue = (x: LooseSample): number => (x.value ? sumMap(x.value) : (x.va ?? 0) + (x.vb ?? 0));

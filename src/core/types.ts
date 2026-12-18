@@ -16,7 +16,7 @@
  * 四个身份共用一套编号，加一种玩法就不用再对齐四个表。
  * 取颜色名（红/蓝/绿/黄）在 ui 层做，规则层只管 A/B/C/D。
  */
-export type PlayerId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type PlayerId = string;
 /** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
 export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
@@ -130,7 +130,14 @@ export function seatsOf(s: { config: { playerCount?: number }; seats?: Seat[] })
 }
 
 
-/** 席位的固定顺序。人数决定取前几个，行动顺序也照它环转 */
+/**
+ * 席位 id 的默认顺序（2026-12-18 第 3.2 步：席位 id 开放）。
+ *
+ * 以前 `PlayerId` 是 `'A' | 'B' | 'C' | 'D' | 'E' | 'F'`，`PLAYER_ORDER` 是「谁能坐」的唯一名单：
+ * 一局最多六家，中途加席超过六家直接抛错。现在 `PlayerId = string`——席位 id 可以是任意字符串，
+ * **`PLAYER_ORDER` 只负责「默认表」**（普通对局按人数取前几个、`addSeat` 不写 id 时按顺序找一个空闲的），
+ * 不再是「席位只能有这几个」的限制。真正一局有哪些席位看 `s.seats` / `seatsOf(s)`。
+ */
 export const PLAYER_ORDER: readonly PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**

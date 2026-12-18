@@ -131,7 +131,7 @@ import {
   settlementProblem,
   settlementRazed,
 } from './settlement.ts';
-import { PLAYER_ORDER } from '../types.ts';
+import { seatsOf } from '../types.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
 import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
@@ -1029,7 +1029,8 @@ export const SPACE_AGE: Expansion = {
        * 而且对手得读得到"还有几回合到"，才谈得上在落点等它。
        * 每方一条（取最近的那一枚），不按人头刷屏。
        */
-      for (const owner of PLAYER_ORDER) {
+      // 2026-12-18 第 3.2 步：席位 id 开放后按这一局在场席位走（收容物席、第 7 家也可能发火箭）
+      for (const owner of seatsOf(state)) {
         if (transitCountOf(state, owner) === 0) continue;
         const trips = (state.transit ?? []).filter((t) => t.owner === owner);
         const soonest = Math.min(...trips.map((t) => Math.max(0, t.left)));

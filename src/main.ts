@@ -5465,11 +5465,14 @@ function handleAction(act: string, el: HTMLElement): void {
       }
       const p = state.current;
       const nowAi = !isAiSide(state, p);
-      // 两边都写一遍，避免"收回 A 的托管"时 B 的托管状态被顺手抹掉
-      // 四个席位都写一遍：这一局没坐人的席位也留着 false，别让 AI 接管空座
-      const next = Object.fromEntries(
-        PLAYER_ORDER.map((seat) => [seat, isAiSide(state, seat)]),
-      ) as Record<PlayerId, boolean>;
+      /*
+       * 每个席位都写一遍，避免"收回 A 的托管"时 B 的托管状态被顺手抹掉。
+       * 2026-12-18 第 3.2 步：席位 id 开放后不再只认 `PLAYER_ORDER` 六座——
+       * 收容物自己的席位（`@statue` 等）、第 7 家也要能托管，所以按这一局
+       * 实际在场的席位来写（没坐人的老席位也照旧留 false）。
+       */
+      const next: Record<PlayerId, boolean> = {};
+      for (const seat of seatsOf(state)) next[seat] = isAiSide(state, seat);
       next[p] = nowAi;
       state.aiControl = next;
       // 收回操作权要立刻掐掉正在跑的循环，否则它会把这一回合走完
@@ -5684,8 +5687,8 @@ function handleAction(act: string, el: HTMLElement): void {
     // ---------- 上帝模式 ----------
 
     case 'god-side': {
-      // 合法席位就认：六席局里紫方/青方也要能「摆给」
-      godSide = PLAYER_ORDER.find((seat) => seat === el.dataset.side) ?? 'A';
+      // 合法席位就认：六席局里紫方/青方也要能「摆给」；席位 id 开放后按这一局在场席位认
+      godSide = seatsOf(state).find((seat) => seat === el.dataset.side) ?? 'A';
       // 「我打这一方」跟着「摆给」走：换边摆的时候，操控的那一方也跟着换，
       // 否则会出现"摆给蓝方、却还在走红方"，两件事对不上
       godSig = '';
@@ -5703,7 +5706,7 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'god-fog': {
       const v = el.dataset.fog ?? 'off';
       const next: 'off' | PlayerId =
-        v === 'off' ? 'off' : (PLAYER_ORDER.find((seat) => seat === v) ?? 'off');
+        v === 'off' ? 'off' : (seatsOf(state).find((seat) => seat === v) ?? 'off');
       setGodFogView(next);
       return;
     }
