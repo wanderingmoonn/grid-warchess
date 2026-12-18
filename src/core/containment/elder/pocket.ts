@@ -9,11 +9,13 @@
  *
  * 随机：`nextRandom(s.seed)`（mulberry32）—— 生成时推进种子并**写回 s.seed**（回放一致）。
  */
-import type { Board, GameState, Tile, Unit } from '../../types.ts';
+import type { Board, GameState, PlayerId, Tile, Unit } from '../../types.ts';
+import { seatsOf } from '../../types.ts';
 import { earthW, earthH } from '../../query.ts';
 import { boardOf } from '../../board.ts';
 import { nextRandom } from '../../rng.ts';
 import { addDecayTurns } from './decay.ts';
+import { ELDER } from './data.ts';
 
 /** 口袋次元的棋盘 id */
 export const POCKET_BOARD = 'pocket-dim';
@@ -155,8 +157,18 @@ function randomEarthSpot(s: GameState): { x: number; y: number } | null {
   return spots[Math.floor(r.value * spots.length)]!;
 }
 
-export function settlePocketDecay(s: GameState): void {
+export function settlePocketDecay(s: GameState, player?: PlayerId): void {
   if (!hasPocket(s)) return;
+  /*
+   * 2026-12-18 第 3.3 步：收容物认领独立席位后，"每回合 +2 衰朽" 原来在**任何**席位的
+   * 回合开始都跑（以前两家局恰好等于每轮一次）——现在多出 `@horror-elder` 等席位，
+   * 一轮会触发好几次。口径改为**只在恐怖老人自己席位的回合开始**结算（老人没认领席位时
+   * 退回旧行为：谁都算，保持老存档/手摆场景不变）。
+   */
+  if (player !== undefined) {
+    const elderSeat = seatsOf(s).find((p) => p === `@${ELDER}`) ?? null;
+    if (elderSeat && player !== elderSeat) return;
+  }
   const inside = s.units.filter((u) => u.hp > 0 && isInPocket(u));
   if (inside.length === 0) return;
   for (const u of inside) addDecayTurns(u, 2);

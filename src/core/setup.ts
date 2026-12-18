@@ -388,9 +388,13 @@ export function createMatch(
 
   // 开局部队只给时代 1 的**陆军**战斗单位：
   // 高级兵靠城市升级，水军要临水城市自己造，经济单位和建筑同理。
+  //
+  // 2026-12-18（第 3.3 步顺带修）：**`summonedOnly` 的兵不进开局编制**——
+  // 它们只能由关卡摆 / 召唤 / 孵化出来（收容物的雕像、蜡像、恐怖老人、不灭孽蜥都是
+  // `summonedOnly`）。以前没过滤：开「收容」包建一局普通对局，A/B 开局各白送一只雕像。
   const startingPool = pool.filter((id) => {
     const d = catalog[id];
-    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water';
+    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water' && d?.summonedOnly !== true;
   });
   // 出生点只能用陆军：把水军从候选里剔掉，否则船会被摆在陆地上
   const spawnPool = (startingPool.length > 0 ? startingPool : pool).filter(

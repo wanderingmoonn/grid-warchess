@@ -570,6 +570,12 @@ export const abilityApi: AbilityApi = {
    * 走规则层的 `addSeat`（同一个函数，行为一致）。
    */
   addSeat: (s, init) => addSeat(s, init),
+  /*
+   * 收容物"认领自己的独立席位"（2026-12-18 · 第 3.3 步）。
+   * 收容扩展的 onUnitSpawned 调它：一只收容物生成时找 `@<兵种>` 这个席位，
+   * 没有就 addSeat 开一个，然后把它的 owner 改成这个席位。幂等（custom 里记着）。
+   */
+  adoptContainmentSeat: (s, unit, name) => adoptContainmentSeat(s, unit, name),
 };
 
 /**
@@ -607,6 +613,55 @@ export function fireUnitSpawnedForNew(s: GameState): void {
     if (c['unit:spawned'] === true) continue;
     fireUnitSpawned(s, u);
   }
+}
+
+/**
+ * 收容物单位"认领它自己的席位"（2026-12-18 · 席位与回合流转 第 3.3 步）。
+ *
+ * 为什么要有这一步：收容物（雕像 / 蜡像 / 恐怖老人 / 不灭孽蜥）**不该挂在某个玩家名下**。
+ * 以前它们挂在 A/B 名下，靠 `uncontrolled`（不听玩家命令）+ `canHitAllies`（能打自己人）
+ * 两样补丁撑出"非中立的中立"；而同一只收容物的两只单位挂在同一席位，就天然互打——
+ * 只能再在各自单兵 AI 里写「不打同类」。
+ *
+ * 现在：**每种收容物各占一个自己的席位**（席位 id = `@<兵种 id>`，如 `@statue`）。
+ *   · 一只收容物生成时：找有没有自己的席位（找 `@<type>`），没有就 `addSeat` 开一个；
+ *     然后把它的 `owner` 改成这个席位——同一只收容物在同一席位 = 同队 → 天然不互打；
+ *     别的席位（玩家、别的收容物）= 不同队 → 天然互打。
+ *   · 席位不给城、不产兵：它是 `cityless` 的空席（无城无兵时靠 `freshSeats` 活着）。
+ *
+ * 这是**幂等**的：同一只单位只认一次席（`custom['containment:seat']` 记下来），
+ * 后面 `fireUnitSpawnedForNew` 每步重扫也不会再改。
+ *
+ * 不写 `aiProfile` 也照旧能跑：收容物的 `uncontrolled` 标记还在（玩家照样不能指挥它）。
+ *
+ * 返回它认领到的席位（失败时保持原 owner 并返回 null）。
+ */
+export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string): PlayerId | null {
+  const c = (unit.custom ??= {});
+  if (typeof c['containment:seat'] === 'string') return c['containment:seat'] as PlayerId;
+  const seatId = `@${unit.type}`;
+  let seat = seatsOf(s).find((p) => p === seatId);
+  if (!seat) {
+    try {
+      const r = addSeat(s, {
+        id: seatId,
+        controller: { kind: 'ai' },
+        priority: -1,
+        team: seatId,
+        name: name ?? nameOfUnitType(s, unit.type),
+      });
+      seat = r.seat;
+    } catch {
+      return null;
+    }
+  }
+  unit.owner = seat;
+  c['containment:seat'] = seat;
+  return seat;
+}
+
+function nameOfUnitType(s: GameState, type: string): string {
+  return s.unitTypes[type]?.name ?? type;
 }
 
 
@@ -1216,7 +1271,8 @@ export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; st
   s.seats = seats;
 
   // 老存档只给 6 个座位建过 players/memory；缺的就补一份默认值
-  if (!s.players[id]) s.players[id] = { id, name: `玩家${id}`, gold: 0 };
+  if (!s.players[id]) s.players[id] = { id, name: init.name ?? `玩家${id}`, gold: 0 };
+  else if (init.name !== undefined) s.players[id].name = init.name;
   if (!s.memory[id]) s.memory[id] = { known: [] };
 
   // 新席位带「刚加入」豁免（无城无兵时不算出局），放进 freshSeats 里

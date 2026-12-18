@@ -286,6 +286,14 @@ export interface AbilityApi {
    * 返回 `{ seat, state }`（state 就是传入的 s，只是类型上给回）。
    */
   addSeat(s: GameState, init: import('./types.ts').SeatInit): { seat: PlayerId; state: GameState };
+  /**
+   * 收容物认领自己的独立席位（2026-12-18 · 第 3.3 步）。
+   *
+   * 一只收容物生成时调它：找 `@<兵种>` 这个席位，没有就 `addSeat` 开一个，
+   * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
+   * 幂等；已有结果记在 `custom['containment:seat']`。
+   */
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string): PlayerId | null;
 }
 
 /**

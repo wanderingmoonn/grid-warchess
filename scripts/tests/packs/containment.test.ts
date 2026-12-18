@@ -14,7 +14,8 @@ import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 import { levelById } from '../../../src/core/level.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf, sameTeam } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat } from '../../../src/core/rules.ts';
+import { seatsOf } from '../../../src/core/types.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
@@ -359,7 +360,8 @@ export function runP7() {
     });
     s2.current = 'A';
     const r2 = applyAction(s2, { type: 'END_TURN' });
-    assert.equal(r2.state.units.filter((u) => u.type === 'statue' && u.owner === 'A').length, 1, '民兵照旧变雕像');
+    // 2026-12-18 第 3.3 步：雕像生成时认领自己的独立席位（`@statue`），不再挂 A 名下
+    assert.equal(r2.state.units.filter((u) => u.type === 'statue').length, 1, '民兵照旧变雕像');
   });
 
   test('P7 凝视也把攻击次数降为 0 → 被凝视的雕像不反击', () => {
@@ -405,7 +407,8 @@ export function runP6() {
     const st = r.state;
     const statues = st.units.filter((u) => u.type === 'statue');
     assert.equal(statues.length, 1, '25 格粉末到期：只复活 1 只雕像（不是每格一只）');
-    assert.equal(statues[0]!.owner, 'B', '归属 = 原雕像主人（mark.owner）');
+    // 2026-12-18 第 3.3 步：复活的雕像认领自己的独立席位（`@statue`），不再挂原主人名下
+    assert.equal(statues[0]!.owner, '@statue', '归属 = 雕像自己的独立席位（@statue）');
     assert.equal(statues[0]!.x, 5, '在原雕像死亡格 x=5');
     assert.equal(statues[0]!.y, 5, '在原雕像死亡格 y=5');
     assert.equal(statues[0]!.hp, st.unitTypes['statue'].maxHp, '满血');
@@ -486,11 +489,14 @@ export function runP5() {
     s.current = 'A';
     const r = applyAction(s, { type: 'END_TURN' }); // 轮到 B（粉末主人）→ 结算
     const st = r.state;
-    // 两个被 150 打死的民兵 → 各原地生成一只同主人雕像
-    const aStatue = st.units.find((u) => u.type === 'statue' && u.owner === 'A');
-    const bStatue = st.units.find((u) => u.type === 'statue' && u.owner === 'B');
-    assert.ok(aStatue, 'A 民兵倒下 → 原地生成 A 方雕像');
-    assert.ok(bStatue, 'B 民兵倒下 → 原地生成 B 方雕像（不分敌我）');
+    // 两个被 150 打死的民兵 → 各原地生成一只雕像。
+    // 2026-12-18 第 3.3 步：雕像生成时认领自己的独立席位（`@statue`）——两只都归它，不再挂 A/B 名下。
+    const aStatue = st.units.find((u) => u.type === 'statue' && u.x === 5 && u.y === 4);
+    const bStatue = st.units.find((u) => u.type === 'statue' && u.x === 5 && u.y === 6);
+    assert.ok(aStatue, 'A 民兵倒下 → 原地生成雕像');
+    assert.ok(bStatue, 'B 民兵倒下 → 原地生成雕像（不分敌我）');
+    assert.equal(aStatue.owner, '@statue', '雕像归它自己的独立席位（不是 A）');
+    assert.equal(bStatue.owner, '@statue', '雕像归它自己的独立席位（不是 B）');
     assert.equal(aStatue.x, 5); assert.equal(aStatue.y, 4, '原地（A 民兵的格子）');
     assert.equal(bStatue.x, 5); assert.equal(bStatue.y, 6, '原地（B 民兵的格子）');
     assert.equal(st.units.find((u) => u.id === a.id), undefined, 'A 民兵没了');
@@ -1039,5 +1045,87 @@ export function runSeatHosting() {
     const s = threeSeats();
     assert.equal(sameTeam(s, 'C', 'C'), true, '自己和自己同队');
     assert.equal(sameTeam(s, 'C', 'A'), false, '不同席位不同队');
+  });
+
+  /*
+   * ═══ 2026-12-18 第 3.3 步：收容物「生成时认领自己的席位」═══
+   * 真实对局里收容物生成会走 onUnitSpawned → adoptContainmentSeat：
+   * 找 `@<兵种>` 这个席位，没有就 addSeat 开一个，然后把 owner 改成这个席位。
+   */
+  test('生成时认领席位：2 个玩家局里生成雕像 → 自动开 @statue 席位、owner 改成它', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    // 用真实出口（api.spawn）生成一只雕像
+    abilityApi.spawn(s, 'B', 'statue', 5, 5);
+    const st = s.units.find((u) => u.type === 'statue');
+    assert.ok(st, '雕像生成了');
+    assert.equal(st.owner, '@statue', '雕像认领了自己的独立席位（@statue）');
+    assert.ok(seatsOf(s).includes('@statue'), '席位表里多了 @statue');
+    assert.ok(s.players['@statue'], '新席位的 players 条目已补齐（名字/金币等，界面会读它）');
+  });
+
+  test('生成时认领席位：同种收容物共用同一个 @<兵种> 席位，不重复开席', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    abilityApi.spawn(s, 'A', 'statue', 5, 5);
+    abilityApi.spawn(s, 'B', 'statue', 6, 5);
+    const statues = s.units.filter((u) => u.type === 'statue');
+    assert.equal(statues.length, 2);
+    assert.equal(statues[0].owner, '@statue');
+    assert.equal(statues[1].owner, '@statue');
+    assert.equal(seatsOf(s).filter((p) => p === '@statue').length, 1, '两只雕像共用 1 个 @statue 席位');
+  });
+
+  test('生成时认领席位：不同的收容物各有自己的席位（雕像 @statue、蜡像 @wax-effigy）', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    abilityApi.spawn(s, 'B', 'statue', 5, 5);
+    abilityApi.spawn(s, 'B', 'wax-effigy', 6, 5);
+    assert.equal(s.units.find((u) => u.type === 'statue')!.owner, '@statue');
+    assert.equal(s.units.find((u) => u.type === 'wax-effigy')!.owner, '@wax-effigy');
+    assert.ok(seatsOf(s).includes('@statue') && seatsOf(s).includes('@wax-effigy'), '两个独立席位都在');
+  });
+
+  test('生成时认领席位：4 收容物 + 2 玩家 = 6 席同局（原来六座上限也装得下）', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    for (const [type, x, y] of [['statue', 4, 4], ['wax-effigy', 6, 4], ['horror-elder', 8, 4], ['immortal-lizard', 10, 4]] as const) {
+      abilityApi.spawn(s, 'A', type, x, y);
+    }
+    for (const id of ['@statue', '@wax-effigy', '@horror-elder', '@immortal-lizard']) {
+      assert.ok(seatsOf(s).includes(id), `席位表里有 ${id}`);
+    }
+  });
+
+  test('生成时认领席位：幂等（同一只单位不重复认领、不改派）', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    abilityApi.spawn(s, 'B', 'statue', 5, 5);
+    const st = s.units.find((u) => u.type === 'statue')!;
+    const seat1 = st.owner;
+    const count1 = seatsOf(s).length;
+    // 再调一次 adopt（模拟重扫 fireUnitSpawnedForNew）：不该开第二个席位
+    adoptContainmentSeat(s, st);
+    assert.equal(st.owner, seat1, 'owner 不变');
+    assert.equal(seatsOf(s).length, count1, '没有多开席位');
+  });
+
+  test('生成时认领席位：老对手（A/B）仍然能看到自己席位而无城可管', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    abilityApi.spawn(s, 'B', 'statue', 5, 5);
+    const st = s.units.find((u) => u.type === 'statue')!;
+    const aSeat = s.seats!.find((x) => x.id === 'A');
+    assert.ok(aSeat, 'A 的席位还在');
+    assert.equal('@statue' === st.owner, true, '雕像不是 A 的了');
+    // 新席位的 team 是自己（自成一队），和 A/B 不同队
+    assert.equal(sameTeam(s, st.owner, 'A'), false, '新席位和 A 不同队');
+    assert.equal(sameTeam(s, st.owner, st.owner), true, '自己和自己同队');
   });
 }

@@ -74,7 +74,7 @@ export const CONTAINMENT: Expansion = {
       WAX_MODULE.hooks.onTurnStart?.(c);
       ELDER_MODULE.hooks.onTurnStart?.(c);
       LIZARD_MODULE.hooks.onTurnStart?.(c);
-      settlePocketDecay(c.state);
+      settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       pocketPulseOf(c.state);
     },
@@ -126,13 +126,15 @@ export const CONTAINMENT: Expansion = {
         if (custom['wax:artId'] === undefined) assignWaxArt(c.state, u, { mode: 'other' });
       }
       /*
-       * 收容物独立席位（2026-12-18 第 3 步）——**暂未启用**：
-       * 「生成时找有没有自己的席位，没有就 addSeat 开一个」要依赖**开放的席位 id**
-       * （`PlayerId` 现在是 `'A'..'F'` 六座，一封 4 个收容物 + 3 个玩家就坐满了）。
-       * 等第 4 步把席位 id 放开（`PlayerId` → string）之后再打开这段；
-       * 现在先只保留「收容物兵种集合」这个常量（CONTAINMENT_TEAMS），不做换主。
+       * 收容物独立席位（2026-12-18 第 3.3 步）：
+       * 生成时找有没有自己的席位（id = `@<兵种>`），没有就 `addSeat` 开一个，
+       * 然后把 owner 改成这个席位——同种收容物在同一席位 = 同队（不互打），
+       * 别的席位（玩家、别的收容物）= 不同队（互打）。
+       * 席位 id 已开放（第 3.2 步），这里才做得成。
        */
-      void CONTAINMENT_TEAMS;
+      if (CONTAINMENT_TEAMS.has(u.type)) {
+        c.api.adoptContainmentSeat(c.state, u, u.type === 'statue' ? '雕像' : undefined);
+      }
     },
   },
   marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks],

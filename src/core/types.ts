@@ -90,6 +90,8 @@ export interface SeatInit {
   team?: string;
   color?: string;
   first?: boolean;
+  /** 可选：这一席的显示名（不写 = 沿用 `玩家<id>`） */
+  name?: string;
   /** 可选：给新席位就地建一座城（不写 = 只加一个空席，无城无兵） */
   city?: { x: number; y: number };
 }
