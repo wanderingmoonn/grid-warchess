@@ -319,6 +319,15 @@ export type LevelDo =
   /** 把某席位交给 AI 托管若干「该席位的回合」，到数后自动收回（2026-12-17，收容第 2 关） */
   | { kind: 'aiControl'; seat: PlayerId; turns: number }
   /**
+   * 中途加入一个新席位（2026-12-18 · 席位与回合流转 第 2 步 `addSeat`）。
+   *
+   * 和 `deploy` 的区别：`deploy` 是把**开局就坐人但未登场**（`seats.hidden`）的席位放上场；
+   * `addSeat` 是**之前根本没坐人**的席位——中途改打一个它。新席位进 `s.seats`、参与轮转，
+   * 默认无城无兵（标 cityless：兵打光才输，不会因无城被立即判出局）。
+   * `priority` 不写就给「比现有最低的还低」；`controller` 不写就是本地真人。
+   */
+  | { kind: 'addSeat'; seat: PlayerId; controller?: 'human' | 'ai'; priority?: number; team?: string; color?: string }
+  /**
    * 改地形：把 `zone` 里符合条件的地形改成 `to`。
    *
    * 三条兜底由引擎做，作者不用管：城格跳过；格上站着兵就挤到最近能站的空地
@@ -4117,6 +4126,32 @@ function normalizeDo(
       return undefined;
     }
     return { kind: 'aiControl', seat, turns };
+  }
+
+  if (kind === 'addSeat') {
+    /*
+     * 中途加入一个新席位（2026-12-18 第 2 步）。
+     * 和 deploy 相反：这里要求 seat **还没坐人**（不在 seated 里），不然就是重复加。
+     * seat 得是有效席位名（A~F）。
+     */
+    const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`事件「${id}」要加入的第 ${String(a.seat)} 家不是有效席位（只能是 A~F）`);
+      return undefined;
+    }
+    if (seated.includes(seat)) {
+      errors.push(`事件「${id}」要让第 ${String(a.seat)} 家加入，但这一关已经坐了这一家`);
+      return undefined;
+    }
+    const controller = a.controller === 'ai' ? 'ai' : a.controller === 'human' ? 'human' : undefined;
+    const priority = a.priority === undefined ? undefined : Math.round(Number(a.priority));
+    if (a.priority !== undefined && !Number.isFinite(priority!)) {
+      errors.push(`事件「${id}」加入席位时的 priority 要是数字（现在 ${String(a.priority)}）`);
+      return undefined;
+    }
+    const team = typeof a.team === 'string' && a.team ? a.team : undefined;
+    const color = typeof a.color === 'string' && a.color ? a.color : undefined;
+    return { kind: 'addSeat', seat, ...(controller ? { controller } : {}), ...(priority !== undefined ? { priority } : {}), ...(team ? { team } : {}), ...(color ? { color } : {}) };
   }
 
   if (kind === 'terrain') {

@@ -23988,6 +23988,35 @@ test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {
   assert.equal(seatsOf(s).length, 2, '席位表少了一项');
 });
 
+test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevelEvents）', () => {
+  /*
+   * 2026-12-18 第 2 步收尾：把 addSeat 接到真入口——关卡事件 `{ kind: 'addSeat', seat }`。
+   * 两人局打到一半，事件把 C 加进来：席位表多 C、参与轮转、无城无兵不判出局。
+   */
+  const level = levelById('level:probe-flat')!;
+  // 第 2 手才触发（开局第 1 手的事件在 createMatch 里就跑了）→ 模拟「中途加入」
+  const events = [{
+    id: 'mid-join',
+    when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'addSeat', seat: 'C', priority: -1 }],
+  }];
+  const s = createMatch({ ...DEFAULT_CONFIG, level: { ...level, events } }, 34);
+  assert.equal(seatsOf(s).includes('C'), false, '开局 C 还没加入');
+  // 走真入口：先把「这一手」跑过（applyAction 里就是 runLevelEvents(s, result.state)）
+  const next = structuredClone(s);
+  next.turn = 2; // 模拟走到第 2 手
+  runLevelEvents(s, next);
+  assert.ok(seatsOf(next).includes('C'), '事件触发后 C 在席位表里');
+  assert.equal(next.seats!.some((x) => x.id === 'C' && x.cityless === true), true, '新席位标 cityless（无城）');
+  assert.equal(isEliminated(next, 'C'), false, '刚加入的无城无兵席位不算出局');
+  assert.ok(aliveSeats(next).includes('C'), 'aliveSeats 把它算活着');
+  // 参与轮转：C 的 priority 最低（-1）→ 排在老席位之后（A→B→C）
+  assert.equal(nextSeat(next, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
+  assert.equal(nextSeat(next, 'C'), 'A', 'C 结束绕回最高优先级的 A');
+  // 新席位是「这一局坐几家」里多出来的一家
+  assert.ok(seatsOf(next).length > seatsOf(s).length, '这一局坐的席位变多了');
+});
+
 test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
   /*
    * 2026-12-18（席位与回合流转重构 第 0 步）。

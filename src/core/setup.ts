@@ -769,6 +769,8 @@ export function createMatch(
     priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
     team: id,
     first: id === firstSeat,
+    // 关卡 seats.cityless 的席位：写进席位表（出局语义归席位，不再只挂在 config.level 上）
+    ...((level?.seats?.cityless ?? []).includes(id) ? { cityless: true } : {}),
   }));
 
   const state: GameState = {

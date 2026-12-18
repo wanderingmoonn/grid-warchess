@@ -1010,9 +1010,10 @@ export function isHiddenSeat(s: GameState, p: PlayerId): boolean {
  * 普通对局没有这个字段，这个函数恒为 false。
  */
 export function isCitylessSeat(s: GameState, p: PlayerId): boolean {
-  if (s.config.level?.seats?.cityless?.includes(p) === true) return true;
-  // 中途加的席位（`addSeat`）默认无城：同样按「兵打光才输」判
-  return s.seats?.some((x) => x.id === p && x.cityless === true) === true;
+  // 席位表是权威（2026-12-18 第 2 步：出局语义挪到席位）；老档/老关卡没有 Seat.cityless 时回落 config.level
+  const seat = s.seats?.find((x) => x.id === p);
+  if (seat) return seat.cityless === true;
+  return s.config.level?.seats?.cityless?.includes(p) === true;
 }
 
 /**
@@ -6291,6 +6292,25 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
   if (act.kind === 'deploy') {
     deploySeat(s, act.seat);
+    return;
+  }
+  if (act.kind === 'addSeat') {
+    /*
+     * 关卡事件：中途加一个新席位（2026-12-18 第 2 步）。
+     * 包一层 try：重复加 / 座位满了就让事件失败但不炸整局——写一句战报说明。
+     */
+    try {
+      const r = addSeat(s, {
+        id: act.seat,
+        ...(act.controller ? { controller: act.controller } : {}),
+        ...(act.priority !== undefined ? { priority: act.priority } : {}),
+        ...(act.team ? { team: act.team } : {}),
+        ...(act.color ? { color: act.color } : {}),
+      });
+      s.log.push({ turn: s.turn, player: 'A', text: `第 ${r.seat} 家加入了这一局`, open: true, system: true });
+    } catch (err) {
+      s.log.push({ turn: s.turn, player: 'A', text: `加入席位失败：${err instanceof Error ? err.message : String(err)}`, open: true, system: true });
+    }
     return;
   }
   if (act.kind === 'aiControl') {
