@@ -72,7 +72,8 @@ export function ensurePocket(s: GameState): string {
       h: size,
       tiles,
       // 每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
-      pocketNextPulseTurn: s.turn + 10 + Math.floor(nextRandom(seed >>> 0).value * 11),
+      // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）算，不是行动序号
+      pocketNextPulseTurn: elderTurnOf(s) + 10 + Math.floor(nextRandom(seed >>> 0).value * 11),
     } as Board,
   };
   return POCKET_BOARD;
@@ -115,13 +116,24 @@ export function isInPocket(u: Unit): boolean {
  * 口袋次元：每 **10~20 回合**（随机，种子化）把里面**所有非恐怖老人单位**随机传回地球
  * （2026-12-17 作者）。
  */
+/**
+ * 恐怖老人席位自己的「第几手」（`seatTurn`）；老人还没认领席位（老存档/手摆场景）时退回行动序号，
+ * 保持旧行为不变。2026-12-18 第 8 节（C10）：「10~20 回合」按恐怖老人自己的回合数算。
+ */
+function elderTurnOf(s: GameState): number {
+  const seat = seatsOf(s).find((p) => p === `@${ELDER}`);
+  if (seat) return s.seatTurn?.[seat] ?? 0;
+  return s.turn;
+}
+
 export function pocketPulseOf(s: GameState): void {
   const b = s.boards?.[POCKET_BOARD];
   if (!b) return;
   if (b.pocketNextPulseTurn === undefined) {
-    b.pocketNextPulseTurn = s.turn + 10 + Math.floor(nextRandom(s.seed >>> 0).value * 11);
+    b.pocketNextPulseTurn = elderTurnOf(s) + 10 + Math.floor(nextRandom(s.seed >>> 0).value * 11);
   }
-  if (s.turn < b.pocketNextPulseTurn) return;
+  // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）判，不是行动序号 s.turn
+  if (elderTurnOf(s) < b.pocketNextPulseTurn) return;
   const victims = s.units.filter((u) => u.hp > 0 && isInPocket(u) && u.type !== 'horror-elder');
   for (const u of victims) {
     const spot = randomEarthSpot(s);
@@ -133,7 +145,7 @@ export function pocketPulseOf(s: GameState): void {
   // 排下一次
   const r = nextRandom(s.seed >>> 0);
   s.seed = r.seed >>> 0;
-  b.pocketNextPulseTurn = s.turn + 10 + Math.floor(r.value * 11);
+  b.pocketNextPulseTurn = elderTurnOf(s) + 10 + Math.floor(r.value * 11);
 }
 
 /** 地球上一个随机可站陆地格；没找到返回 null。 */

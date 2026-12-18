@@ -18,10 +18,11 @@
  *   · 一次伤害 = 一次计数（溅射打到三个人 = 三格各 +1，多动连打三次 = 那格 +3）；
  *   · 记的是**挨打那一刻**的格子，不是现在的格子——兵被打退、被打死后位置会变，
  *     复盘要看的是"当时在哪儿挨的打"；
- *   · 按回合分开存：`heat[玩家][回合][格] = 次数`。界面取 `s.turn - 1` 那一份，
- *     也就是"上一次敌方回合"。自己回合里吃到的反击记在自己这一回合的账上，
- *     不会污染上一回合的复盘；
- *   · 只留最近两回合，多的删掉——存档不该为一份提示无限长大。
+ *   · 按**轮**分开存：`heat[玩家][轮][格] = 次数`。界面取 `s.round - 1` 那一份，
+ *     也就是"上一轮"里玩家被打到的格子（**所有非己方**——包括对手、盟友——的攻击
+ *     覆盖到的格）。2026-12-18 第 8 节：以前按行动序号 `s.turn - 1` 存，两人局下
+ *     两人各一手正好是一轮；3 人局下 `turn - 1` 是另一个人的一手，不是"上一轮"；
+ *   · 只留最近两轮，多的删掉——存档不该为一份提示无限长大。
  *
  * 不计入的：中毒/灼烧这类回合开始的持续伤害、天气钩子在回合末扣的血。
  * 它们是"环境"，不是"对面打了你"，混进来会让"哪里打得最狠"失真。
@@ -97,29 +98,31 @@ function onStrikeRay(
   return x * dy === y * dx && Math.sign(x) === dx && Math.sign(y) === dy;
 }
 
-/** 在某一格上给某个玩家记一次挨打 */
+/** 在某一格上给某个玩家记一次挨打（`round` = 哪一轮，见文件头） */
 export function noteHeatAt(
   s: GameState,
   owner: PlayerId,   // 这一格算谁的账（挨打方）
-  turn: number,      // 落在哪一轮（大多数时候就是 s.turn）
+  round: number,     // 落在哪一轮（大多数时候就是 s.round）
   x: number,
   y: number,
 ): void {
   if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return;
   const perPlayer = ((s.heat ??= {})[owner] ??= {});
-  const key = String(turn);
+  const key = String(round);
   const cells = (perPlayer[key] ??= {});
   const i = y * earthW(s) + x;
   cells[i] = (cells[i] ?? 0) + 1;
 
+  // 只留最近两轮（当前轮和上一轮），更旧的删掉
+  const keepFrom = round - 1;
   for (const k of Object.keys(perPlayer)) {
-    if (Number(k) < s.turn - 1) delete perPlayer[k];
+    if (Number(k) < keepFrom) delete perPlayer[k];
   }
 }
 
 /** 兼容旧签名：把一个单位的锚点记一次（内部走 noteHeatAt） */
 export function noteHeat(s: GameState, victim: Unit): void {
-  noteHeatAt(s, victim.owner, s.turn, victim.x, victim.y);
+  noteHeatAt(s, victim.owner, s.round ?? 1, victim.x, victim.y);
 }
 
 /**
@@ -128,18 +131,22 @@ export function noteHeat(s: GameState, victim: Unit): void {
  */
 export function noteHeatCell(s: GameState, x: number, y: number): void {
   const victim: PlayerId = s.current === 'A' ? 'B' : 'A';
-  noteHeatAt(s, victim, s.turn, x, y);
+  noteHeatAt(s, victim, s.round ?? 1, x, y);
 }
 
 /**
- * 上一次敌方回合里，这个玩家的哪些格子挨了打（格索引 → 次数）。
+ * **上一轮**里，这个玩家的哪些格子挨了打（格索引 → 次数）。
  *
- * `s.turn - 1` 就是"上一次敌方回合"：回合是逐方推进的，轮到你时，
- * 上一个回合必然是敌方那一次。
+ * 2026-12-18 第 8 节：按「轮」（`s.round`）取上一轮 `round - 1` 的账。
+ * 以前取 `s.turn - 1`（"上一次敌方回合"）：两人局下两人各一手正好是一轮，
+ * 3 人局下 `turn - 1` 只是另一个人的一手、不是「上一轮」。
  */
 export function heatCells(s: GameState, player: PlayerId): Map<number, number> {
   const out = new Map<number, number>();
-  const cells = s.heat?.[player]?.[String(s.turn - 1)];
+  // 第 1 轮没有"上一轮" → 取不到（空表）
+  const prevRound = (s.round ?? 1) - 1;
+  if (prevRound < 1) return out;
+  const cells = s.heat?.[player]?.[String(prevRound)];
   if (!cells) return out;
   for (const [k, v] of Object.entries(cells)) {
     const i = Number(k);

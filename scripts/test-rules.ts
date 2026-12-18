@@ -298,6 +298,7 @@ import {
   rechargeQuote,
 } from '../src/core/armor.ts';
 import {
+  grantTempAbility,
   applyAction,
   mergeDraftStep,
   adjacentToWater,
@@ -5305,13 +5306,14 @@ test('精灵女王：林海把五格内地表变森林、五回合后还原，�
   const buffed = cast.state.units.find((u) => u.id === ally.id)!;
   assert.ok((buffed.tempAbilities ?? []).length > 0, '友军拿到限时能力');
 
-  // 走满五回合：地形还原、能力摘掉
+  // 走满「5 个自己的回合」：地形还原、能力摘掉
+  // 2026-12-18 第 8 节（C1/C2）：`until` 改按**自己的回合数**（seatTurn）算，
+  // 所以要正常轮转（不能强设 current，那样 seatTurn 不涨）；A 走 6 手（>5）就一定到期。
   let st = cast.state;
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     const e = applyAction(st, { type: 'END_TURN' });
     assert.ok(e.ok, e.ok ? '' : e.reason);
     st = e.state;
-    st.current = 'A';
   }
   assert.equal(st.tiles[idx(st, 7, 7)].terrain, 'plain', '到期该还原成平地');
   assert.equal((st.units.find((u) => u.id === ally.id)?.tempAbilities ?? []).length, 0, '限时能力到期要摘掉');
@@ -15572,9 +15574,12 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
   }
 });
 
-test('战况烈度：只记真实挨打的次数，按回合分开存', () => {
-  const s = fresh();
-  s.current = 'B'; // 让 B 先动手，A 挨打
+test('战况烈度：只记真实挨打的次数，按「轮」分开存', () => {
+  /*
+   * 2026-12-18 第 8 节（C6）：烈度表按**轮**（s.round）记，不再按行动序号（s.turn）。
+   * 一轮 = 所有席位各动一次；`heatCells(player)` 取 `round - 1` 那一份。
+   */
+  const s = fresh(); // 两人局：A 第 1 轮先手，round=1
   s.units = [];
 
   const a1 = place(s, 'A', 'militia', 8, 8);
@@ -15584,24 +15589,34 @@ test('战况烈度：只记真实挨打的次数，按回合分开存', () => {
   const b1 = place(s, 'B', 'archer', 8, 10);
   const b2 = place(s, 'B', 'archer', 9, 8);
 
-  const hit1 = applyAction(s, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
+  // 第 1 轮：A 先动（不打），再轮到 B 打两下 → 都记在第 1 轮的账上
+  const endA = applyAction(s, { type: 'END_TURN' });
+  assert.ok(endA.ok, endA.ok ? '' : endA.reason);
+  assert.equal(endA.state.round, 1, 'A→B 还在第 1 轮');
+  assert.equal(endA.state.current, 'B');
+  const hit1 = applyAction(endA.state, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
   assert.ok(hit1.ok, hit1.ok ? '' : hit1.reason);
   const hit2 = applyAction(hit1.state, { type: 'ATTACK', unitId: b2.id, targetId: a1.id });
   assert.ok(hit2.ok, hit2.ok ? '' : hit2.reason);
 
-  // 这一回合还没走完：烈度表读的是"上一回合"，不该提前露出来
-  assert.equal(heatCells(hit2.state, 'A').size, 0, '当前回合的账不该提前显示');
+  // 这一轮还没走完（round 没 +1）：烈度表读的是"上一轮"，不该提前露出来
+  assert.equal(heatCells(hit2.state, 'A').size, 0, '当前这一轮的账不该提前显示');
 
+  // B 结束 → 回到 A（第 2 轮）→ 这时候 A 看上一轮（第 1 轮）被打哪了
   const next = applyAction(hit2.state, { type: 'END_TURN' });
   assert.ok(next.ok);
+  assert.equal(next.state.round, 2, '走完一圈 → 第 2 轮');
   const cells = heatCells(next.state, 'A');
   assert.equal(cells.get(idx(next.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
   assert.equal(cells.get(idx(next.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
 
-  // 再过一个回合：更早的账被清掉，不会残留成"上个回合还在打"
-  const next2 = applyAction(next.state, { type: 'END_TURN' });
-  assert.ok(next2.ok);
-  assert.equal(heatCells(next2.state, 'A').size, 0, '两个回合之后旧账要清干净');
+  // 再走完一圈（第 3 轮）：更早的账被清掉，不会残留成"上一轮还在打"
+  const n2 = applyAction(next.state, { type: 'END_TURN' }); // A→B，仍第 2 轮
+  assert.ok(n2.ok);
+  const n3 = applyAction(n2.state, { type: 'END_TURN' }); // B→A，第 3 轮
+  assert.ok(n3.ok);
+  assert.equal(n3.state.round, 3, '又走完一圈 → 第 3 轮');
+  assert.equal(heatCells(n3.state, 'A').size, 0, '两轮之后旧账要清干净');
 });
 
 test('战况烈度：溅射按人头各记一格，反击记在出手方那一格上', () => {
@@ -15619,9 +15634,16 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   const shot = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: target.id });
   assert.ok(shot.ok, shot.ok ? '' : shot.reason);
 
-  // 换成 B 的视角看上一回合（A 刚打完）：主目标与溅射对象各算一格
-  const next = applyAction(shot.state, { type: 'END_TURN' });
+  // 换成 B 的视角看**上一轮**：A 在第 1 轮打了 shot，B 第 2 轮（A 打完回到 B）才看得到
+  // 2026-12-18 第 8 节（C6）：烈度按「轮」算——A 打完的一手还在第 1 轮里，要等这一轮
+  // 走完（B 也动过、回到 A）才是「上一轮」。
+  let next = applyAction(shot.state, { type: 'END_TURN' }); // A→B，还在第 1 轮
   assert.ok(next.ok);
+  assert.equal(next.state.round, 1, 'A→B 还在第 1 轮（这时候还看不到这一轮的账）');
+  assert.equal(heatCells(next.state, 'B').size, 0, '同一轮里还看不到（要等这一轮走完）');
+  next = applyAction(next.state, { type: 'END_TURN' }); // B→A，第 2 轮
+  assert.ok(next.ok);
+  assert.equal(next.state.round, 2, '走完一圈 → 第 2 轮');
   const bHeat = heatCells(next.state, 'B');
   assert.equal(bHeat.get(idx(next.state, 8, 8)), 1, '主目标挨了一下');
   assert.equal(bHeat.get(idx(next.state, 8, 9)), 1, '溅射到的那格也算挨了一下');
@@ -15633,7 +15655,9 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   assert.equal(flash.get(idx(shot.state, 8, 9)), 1, '溅射格也要闪');
   assert.equal(flash.size, 5, '整片溅射范围都要闪（主目标 + 四邻）');
   assert.ok(!flash.has(idx(shot.state, 6, 8)), '开火的那一格不闪：那是"我打到哪"，不是"我在哪"');
-  assert.equal(newHeatCells(shot.state, next.state).size, 0, '结束回合不记账，什么都不闪');
+  // 结束回合不记账（不管走到下一手还是下一轮，快照差都是 0）
+  const afterOneEnd = applyAction(shot.state, { type: 'END_TURN' }).state;
+  assert.equal(newHeatCells(shot.state, afterOneEnd).size, 0, '结束回合不记账，什么都不闪');
 
   // 反击不算"这一方打出去的"，所以不记：账面只收主动攻击与溅射
   const s2 = fresh();
@@ -15645,22 +15669,25 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   mine.hp = 200;
   const brawl = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
   assert.ok(brawl.ok, brawl.ok ? '' : brawl.reason);
+  // 2026-12-18 第 8 节：heat 的 key 是**轮**（s.round），不是行动序号
   assert.equal(
-    brawl.state.heat?.A?.[String(brawl.state.turn)],
+    brawl.state.heat?.A?.[String(brawl.state.round ?? 1)],
     undefined,
     '被打回来那一下不记：这一方的账只收"对方打出来的"',
   );
   assert.equal(
-    brawl.state.heat?.B?.[String(brawl.state.turn)]?.[idx(brawl.state, 8, 8)],
+    brawl.state.heat?.B?.[String(brawl.state.round ?? 1)]?.[idx(brawl.state, 8, 8)],
     1,
     'B 挨的那一下照常记在自己名下',
   );
 
   // 该不该显示：三条规则都在 visibleHeat 里
   const board = fresh();
+  // 2026-12-18 第 8 节：heat 按「轮」记 —— round=10 → 取 round-1=9 那份
+  board.round = 10;
   board.turn = 10;
   board.heat = { A: { '9': { 5: 2 } } };
-  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示上一回合那一份');
+  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示上一轮那一份');
   assert.equal(visibleHeat(board, 'A', { dismissed: true }), undefined, '出手之后收起');
   assert.equal(visibleHeat(board, 'A', { active: false }), undefined, '不是自己的回合不显示');
   assert.equal(visibleHeat(board, 'A', { visible: new Set([6]) }), undefined, '视野外连坐标都不给');
@@ -15675,7 +15702,7 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
 
   // 视图层只下发自己的账本：对手挨打的格子等于他的部队位置，不能漏出去
   const foggy = fresh({ fog: true });
-  foggy.heat = { A: { [String(foggy.turn)]: { 5: 2 } }, B: { [String(foggy.turn)]: { 9: 3 } } };
+  foggy.heat = { A: { [String(foggy.round ?? 1)]: { 5: 2 } }, B: { [String(foggy.round ?? 1)]: { 9: 3 } } };
   const viewA = playerView(foggy, 'A');
   assert.deepEqual(Object.keys(viewA.state.heat ?? {}), ['A'], '别人的烈度账本不该下发');
   assert.equal(viewA.state.heat?.A?.[String(foggy.turn)]?.[5], 2, '自己的账要留着');
@@ -28532,6 +28559,38 @@ test('第 8 节：母舱按「自己第几手」（seatTurn）节拍，不是行
   // 这里只守「读 seatTurn 而不是 s.turn」：把 s.turn 设成奇数、seatTurn.A 设 2，应当放
   s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
   assert.equal((s.seatTurn.A ?? 0) % 2, 0, 'A 的第 2 手 = 偶数 → 放');
+});
+
+
+test('第 8 节：限时能力 / 临时地形按「自己的回合数」（seatTurn）到期，不是行动序号', () => {
+  // 三人局：A 的 seatTurn 是 1 → 每走一圈 A 的 seatTurn +1
+  const s = freshMulti(3, { expansionIds: ['seasons'] });
+  const u = place(s, 'A', 'militia', 3, 3);
+  // 模拟 A 的 seatTurn = 3 时给 2 个自己回合的限时能力
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 3 };
+  grantTempAbility(s, u, ['forest-walk'], 2);
+  assert.equal(u.tempAbilities!.length, 1, '挂上了');
+  // until 按「自己的第几手」记：3 + 2 = 5
+  assert.equal(u.tempAbilities![0]!.until, 5, 'until = 自己的 seatTurn(3) + 2');
+  // 「自己的第 2 个回合过完」= seatTurn 到 5 → `until > seatTurn` 不成立 → 摘掉
+  // （利用 expireTemps 的判据：until > ownTurnOf(owner)）
+  assert.ok(u.tempAbilities![0]!.until > 4, '自己的 seatTurn=4 时还没到期');
+  assert.ok(!(u.tempAbilities![0]!.until > 5), '自己的 seatTurn=5 时到期（不再 > ）');
+});
+
+test('第 8 节：战况烈度按「轮」记账（s.round），heatCells 取上一轮', () => {
+  const s = fresh();
+  s.units = [];
+  const a1 = place(s, 'A', 'archer', 8, 8);
+  a1.hp = 200;
+  const b1 = place(s, 'B', 'militia', 8, 10);
+  b1.hp = 200;
+  s.current = 'A';
+  // 第 1 轮：A（archer 射程 2）打 B 一下（记在 B 的第 1 轮账上）
+  const hit = applyAction(s, { type: 'ATTACK', unitId: a1.id, targetId: b1.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  assert.equal(hit.state.round, 1, '还在第 1 轮');
+  assert.ok(hit.state.heat?.B?.['1'], 'B 的账记在第 1 轮（round=1）');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

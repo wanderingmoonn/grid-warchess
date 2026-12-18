@@ -40,7 +40,7 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
               a.atkMul *= 2;
               c.self.custom = { ...(c.self.custom ?? {}), [ADAPT_KEY]: a };
             } else if (c.target && c.target.hp > 0) {
-              onOwnAttackNoKill(c.self, c.target.hp, c.state?.turn ?? 0);
+              onOwnAttackNoKill(c.self, c.target.hp, c.state?.seatTurn?.[c.self.owner] ?? 0);
             }
           },
         },

@@ -335,16 +335,29 @@ export function adjacentRequirementText(
  * 而临时能力必须和永久能力走**同一条查询路径**——否则 AI 的估值、面板的
  * 显示、结算的判定会各自读一份，迟早出现"面板写着有、打起来没有"。
  */
+/**
+ * 某席位自己的「第几手」（`seatTurn`）；没有就按 0。
+ *
+ * 2026-12-18 第 8 节（C1~C4）：`tempAbilities.until` / `terrainPatches.until` /
+ * `revealed.until` 这些「持续 N 回合」的东西**按持有者/施放者自己的回合数**算，
+ * 不再用行动序号 `s.turn`。两人局里两者差不多（1 手 = 半轮），3 人局按自己回合
+ * 才对应玩家理解的「轮到我的第几个回合」。
+ */
+function ownTurnOf(s: GameState, owner: PlayerId): number {
+  return s.seatTurn?.[owner] ?? 0;
+}
+
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
-  const temps = (u.tempAbilities ?? []).filter((t) => t.until > s.turn).flatMap((t) => t.ids);
+  const now = ownTurnOf(s, u.owner);
+  const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
   if (temps.length === 0) return u.extraAbilities;
   return [...(u.extraAbilities ?? []), ...temps];
 }
 
-/** 给单位一组限时能力（`turns` 个全局回合后自动失效） */
+/** 给单位一组限时能力（`turns` 个**它自己的回合**后自动失效） */
 export function grantTempAbility(s: GameState, u: Unit, ids: string[], turns: number): void {
   if (ids.length === 0) return;
-  const until = s.turn + Math.max(1, Math.round(turns));
+  const until = ownTurnOf(s, u.owner) + Math.max(1, Math.round(turns));
   u.tempAbilities = [...(u.tempAbilities ?? []), { ids, until }];
 }
 
@@ -367,8 +380,11 @@ export function patchTerrain(
   cells: Array<{ x: number; y: number }>,
   terrain: Terrain,
   turns: number,
+  /** 谁的回合数（施法者席位）；不传 = 当前行动方（`s.current`） */
+  owner?: PlayerId,
 ): number {
-  const until = s.turn + Math.max(1, Math.round(turns));
+  // 2026-12-18 第 8 节（C2）：「持续 N 回合」按**施放者自己的回合数**（seatTurn）算
+  const until = ownTurnOf(s, owner ?? s.current) + Math.max(1, Math.round(turns));
   const patch = (s.terrainPatches ??= []);
   let changed = 0;
   for (const { x, y } of cells) {
@@ -387,7 +403,8 @@ export function patchTerrain(
      */
     if (t.terrain === 'city' || bridgeAt(t)) continue;
     // board 只在地球以外的图才写进记录：老存档/地球那条路一个字节都不变
-    patch.push(board === EARTH ? { x, y, from: t.terrain, until } : { x, y, board, from: t.terrain, until });
+    const who = owner ?? s.current;
+    patch.push(board === EARTH ? { x, y, from: t.terrain, until, owner: who } : { x, y, board, from: t.terrain, until, owner: who });
     setBoardTile(boardOf(s, board), idxOn(s, board, x, y), { ...t, terrain });
     changed += 1;
   }
@@ -399,7 +416,9 @@ function expireTemps(s: GameState): void {
   if (s.terrainPatches?.length) {
     const keep = [];
     for (const p of s.terrainPatches) {
-      if (p.until > s.turn) {
+      // 2026-12-18 第 8 节（C2）：按**施放者自己的回合数**判到期（老记录没 owner → 当成当前行动方）
+      const now = ownTurnOf(s, p.owner ?? s.current);
+      if (p.until > now) {
         keep.push(p);
         continue;
       }
@@ -412,7 +431,8 @@ function expireTemps(s: GameState): void {
   }
   for (const u of s.units) {
     if (!u.tempAbilities?.length) continue;
-    const live = u.tempAbilities.filter((t) => t.until > s.turn);
+    // 按**这个单位自己的回合数**判到期（同 C1）
+    const live = u.tempAbilities.filter((t) => t.until > ownTurnOf(s, u.owner));
     if (live.length === 0) delete u.tempAbilities;
     else u.tempAbilities = live;
   }
@@ -499,7 +519,7 @@ export const abilityApi: AbilityApi = {
     return u.hp > 0;
   },
   grantTempAbility: (s, u, ids, turns) => grantTempAbility(s, u, ids, turns),
-  patchTerrain: (s, board, cells, terrain, turns) => patchTerrain(s, board, cells, terrain, turns),
+  patchTerrain: (s, board, cells, terrain, turns, owner) => patchTerrain(s, board, cells, terrain, turns, owner),
   pushLog,
   citiesOf,
   distToCity,
@@ -1440,7 +1460,7 @@ function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
   const def = s.unitTypes[unit.type];
   if (def?.abilities?.includes(id)) return true;
   if (unit.extraAbilities?.includes(id)) return true;
-  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+  return Boolean(unit.tempAbilities?.some((t) => t.until > (s.seatTurn?.[unit.owner] ?? 0) && t.ids.includes(id)));
 }
 
 
@@ -5632,7 +5652,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
       s, b,
       { x: target.x, y: target.y, n: footprintOf(s, target) },
       undefined,
-      { owner: target.owner, turn: s.turn },
+      { owner: target.owner, turn: s.round ?? 1 },
     );
 
     // 炮台/要塞也吃溅射：不然"炮"这种单位反应射击时反而比手动开炮弱
@@ -6547,13 +6567,13 @@ function revealZone(
   turns = 1,
 ): void {
   /*
-   * 亮到"第几次行动"。
+   * 亮到"第几轮"。
    *
-   * `until = turn + turns`：默认 1 的时候，这一手和下一手都还看得见——
-   * 事件常常在**对方的回合**触发（伏兵刷出来那一刻），只亮当前这一手的话，
-   * 轮到玩家时早就灭了，等于没点。
-   * 判定在 `fog.ts` 里是 `until >= turn`，所以 turns=1 实际覆盖两个行动序号，
-   * 两家局正好是一个完整的轮次。
+   * 2026-12-18 第 8 节（C3）：`until = round + turns`（`s.round`，走完一圈才 +1）。
+   * 以前是 `s.turn + turns`（行动序号）——两人局里 turns=1 正好覆盖一个完整轮次，
+   * 3 人局只覆盖 1/3 轮。`reveal` 没有「谁的回合」可指（关卡事件），所以用「轮」：
+   * 一轮对所有席位各走一手，节拍与两人局的「一整个轮次」等价。
+   * 判定在各处都是 `until >= s.round`。
    */
   /*
    * 负数 = 一直亮（语义保持不变，2026-12-15 用户定：保持负数=永久点亮）。
@@ -6564,11 +6584,11 @@ function revealZone(
    * 写一个有限的手数就行），不是把引擎能力砍掉。
    */
   const FOREVER = 999999;
-  const until = turns < 0 ? FOREVER : s.turn + Math.max(1, Math.round(turns));
+  const until = turns < 0 ? FOREVER : (s.round ?? 1) + Math.max(1, Math.round(turns));
   // 同格取更晚的那个过期点；顺手把已经过期的清掉，别让状态无限长
   const keep = new Map<number, number>();
   for (const r of s.revealed ?? []) {
-    if (r.until < s.turn) continue;
+    if (r.until < (s.round ?? 1)) continue;
     keep.set(r.i, Math.max(keep.get(r.i) ?? 0, r.until));
   }
   let added = 0;
@@ -7202,8 +7222,9 @@ function noteStrikeHeat(
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
   /**
-   * 记到谁的账上、哪一回合。塔/炮台的反应射击是在**接手方回合开始**时结算的，
-   * 要落到 `s.turn - 1` 才看得见，所以这里留个口子；不传就是"当前行动方打到对手"。
+   * 记到谁的账上、哪一轮。塔/炮台的反应射击是在**接手方回合开始**时结算的，
+   * 要落到上一轮才看得见，所以这里留个口子；不传就是"当前行动方打到对手"。
+   * 2026-12-18 第 8 节：`book.turn` 现在装的是**轮**（`s.round`），不是行动序号。
    */
   book?: { owner: PlayerId; turn: number },
   weapon?: WeaponProfile,
@@ -9735,7 +9756,8 @@ function doSurrender(s: GameState): ActionResult {
 function rosterOf(s: GameState): Map<string, FallenRecord> {
   const out = new Map<string, FallenRecord>();
   const add = (u: Unit): void => {
-    out.set(u.id, { owner: u.owner, type: u.type, x: u.x, y: u.y, turn: s.turn });
+    // 2026-12-18 第 8 节（C11）：`turn` 这里存的是**轮**（s.round），招魂按「最近 2 轮」找
+    out.set(u.id, { owner: u.owner, type: u.type, x: u.x, y: u.y, turn: s.round ?? 1 });
   };
   for (const u of s.units) {
     add(u);
@@ -9763,10 +9785,10 @@ function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: A
   for (const [id, rec] of before) {
     if (!alive.has(id)) fresh.push(rec);
   }
-  // 只留"刚过去的这一轮"：死亡大多发生在**对手**回合（你的兵是被人打死的），
-  // 严格按"当前 turn"比会变成"轮到你时名单已经清空"，招魂永远扑空。
-  // 所以口径是"上一回合 + 本回合"，正好等于玩家说的"这一轮里倒下的人"。
-  const kept = (s.fallen ?? []).filter((r) => r.turn >= s.turn - 1);
+  // 只留"最近 2 轮"（本轮 + 上一轮）：死亡大多发生在**对手**回合/别人的回合里
+  // （你的兵是被人打死的），严格按"当前轮"比会变成"轮到你时名单已经清空"，招魂永远扑空。
+  // 2026-12-18 第 8 节（C11）：`r.turn` 存的是轮（s.round），不是行动序号。
+  const kept = (s.fallen ?? []).filter((r) => r.turn >= (s.round ?? 1) - 1);
   if (fresh.length === 0) {
     if (kept.length !== (s.fallen ?? []).length) s.fallen = kept;
     return;
@@ -10072,7 +10094,7 @@ function doEndTurn(s: GameState): ActionResult {
    * 它只是不让 `revealed` 随着一局越打越长（每波伏兵都留一条永远过期的记录）。
    */
   if (s.revealed && s.revealed.length > 0) {
-    const live = s.revealed.filter((r) => r.until >= s.turn);
+    const live = s.revealed.filter((r) => r.until >= (s.round ?? 1));
     if (live.length !== s.revealed.length) s.revealed = live;
   }
 
@@ -10553,7 +10575,7 @@ export function refreshMemory(s: GameState): void {
     const visByBoard: Record<BoardId, Set<number>> = {};
     for (const id of ids) visByBoard[id] = visibleTilesOn(s, p, id);
     for (const mark of s.revealed ?? []) {
-      if (mark.until >= s.turn) visByBoard[EARTH]!.add(mark.i);
+      if (mark.until >= (s.round ?? 1)) visByBoard[EARTH]!.add(mark.i);
     }
 
     const mem = s.memory[p];

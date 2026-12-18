@@ -45,7 +45,7 @@ addSkillPart('raise-dead', 'run', (c) => {
   const pool = (c.state.fallen ?? []).filter(
     (r) =>
       r.owner === owner &&
-      r.turn >= c.state.turn - 1 &&
+      r.turn >= (c.state.round ?? 1) - 1 &&
       !r.revived &&
       !!c.state.unitTypes[r.type] &&
       c.state.unitTypes[r.type]!.hero !== true,

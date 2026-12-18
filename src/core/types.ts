@@ -3302,7 +3302,7 @@ export interface GameState {
    * `board`（2026-12-02 加）：这笔改造落在哪张图上。地球不写（老存档的语义），
    * 别的图必须写——否则还原时会按地球的格号去改，把地球那块地搅乱。
    */
-  terrainPatches?: Array<{ x: number; y: number; board?: BoardId; from: Terrain; until: number }>;
+  terrainPatches?: Array<{ x: number; y: number; board?: BoardId; from: Terrain; until: number; owner?: PlayerId }>;
   aiResMark?: Partial<Record<PlayerId, { turn: number; stock: Record<string, number> }>>;
   /**
    * 僵持计数（AI 用，2026-11-15）。
@@ -3576,7 +3576,7 @@ export interface GameState {
     owner: PlayerId;
     /** 存点的施法者：他倒下时自动回档（"人遁其一"） */
     caster: string;
-    /** 存点时的 `s.turn`，只用来写"抹去了哪几回合" */
+    /** 存点时的 `s.seatTurn[owner]`（自己第几手），只用来写"抹去了几回合"（2026-12-18 第 8 节改按自己回合） */
     turn: number;
     units: Unit[];
   };
@@ -3674,7 +3674,7 @@ export interface FallenRecord {
   /** 倒下的大致位置（复活时只写进战报，不限制落点） */
   x: number;
   y: number;
-  /** 倒在哪一个 `s.turn` 上——"本回合"就是拿它比的 */
+  /** 倒在哪一轮（`s.round`）——招魂按「最近 2 轮」比它（2026-12-18 第 8 节改） */
   turn: number;
   /** 已经被招魂拉起来过一次，不能反复拉 */
   revived?: boolean;

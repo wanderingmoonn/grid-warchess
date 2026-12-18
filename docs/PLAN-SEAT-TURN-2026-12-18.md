@@ -294,6 +294,33 @@
 2. C5/C6 的「上一手是谁」在 3 人局怎么算？
 3. C8/C11 这类「差值/最近两手」是否也要跟着改？
 
+**用户 2026-12-18 回复**：「1-4 是自己的回合；5 行动点这个扩展很久无人维护了，随便处理但写好注释；
+6 应该是记录上个 round 里的所有非己方的攻击覆盖的格子，或许改动面还会大一些；7-9 都按自己的回合；
+10 按「恐怖老人」的回合；11 应该是最近 2 回合；14 不清楚选卡为什么会遇上 turns，再查一下」。
+
+### 8.4 C 类已改（2026-12-18 第二轮）
+
+| # | 位置 | 改法 |
+|---|---|---|
+| C1 | `rules.ts:345` `grantTempAbility` / `:339` `abilitiesOf` | `until = ownTurnOf(s, u.owner) + turns`（`seatTurn`）；新加 `ownTurnOf(s, owner)` 小助手 |
+| C2 | `rules.ts:371` `patchTerrain` / `:402` `expireTemps` | 加可选 `owner` 参数（林海传 `c.self.owner`）；`terrainPatches` 每条记 `owner`；到期按 `ownTurnOf(s, p.owner)` 判 |
+| C3 | `rules.ts:6567` `revealZone` + `fog.ts:148` / `query.ts:445` / `rules.ts:10097·10578` | reveal 没有「谁的回合」可指（关卡事件）→ 按**轮**（`s.round`）；`until = round + turns`，各处读 `until >= s.round` |
+| C4 | `rules.ts:1463` / `hazard.ts:169` | `t.until > ownTurnOf(s, u.owner)`（同 C1） |
+| C5 | `action-points.ts:306` `ledgerTurn` | 非当前方改看 `mark.turn`（它自己开账那手的 `s.turn`）；没开账退回 `s.turn - 1`；注释写明「扩展很久无人维护」 |
+| C6 | `heat.ts` 整个 | 记账 key 从 `s.turn` 改成 **`s.round`**（`noteHeatAt`/`noteHeat`/`noteHeatCell`、`book.turn` 传 round）；`heatCells(player)` 取 `round - 1`（上一轮）；保留最近 2 轮；**两人局里 A 刚打完的同一轮里看不到**（要等这一轮走完才显示） |
+| C7 | `dark-turmoil-packs.ts` `retreatUntil` / `doomAt` | 按 `seatTurn[owner]`：`retreatUntil = myTurn + WITHDRAW_TURNS`、`doomAt = seatTurn[unit.owner] + STELE_DOOM_TURNS`、判定同上 |
+| C8 | `cultivation/skills/tianyan.ts` | `wiped = seatTurn[owner] - save.turn`；存点记 `seatTurn[owner]` |
+| C9 | `containment/lizard/` `abilities·hooks·ai` | `onOwnAttackNoKill` / `flushNextTurnAttacks` 的 `atTurn` 改传 `seatTurn[owner]`；`ai.ts` 的 `pending.turn` 比较也改 seatTurn |
+| C10 | `containment/elder/pocket.ts` `pocketPulseOf` / `pocketNextPulseTurn` | 按**恐怖老人席位自己的回合数**（`seatTurn['@horror-elder']`；没认领席位时退回 `s.turn`）；加 `elderTurnOf(s)` |
+| C11 | `rules.ts:9770` `recordDeaths` + `rosterOf` + `ai/ai-v3/fantasy/skills` 的读点 | `FallenRecord.turn` 改存**轮**（`s.round`）；过滤 `r.turn >= (s.round ?? 1) - 1`（最近 2 轮） |
+| C14 | `draft.ts` 的 `s.turn` 全是 `{ turn: s.turn, player, text }` 的**战报条目**（`LogEntry.turn`） | 不是「轮次」用途、是日志序号 → **不动**（确认不是 bug） |
+
+连带改的测试：战况烈度 2 条（按轮改写）、林海 1 条（正常轮转让 `seatTurn` 涨）。
+`test:rules` **1512 全绿**；`test:ui` 483、`test:boot`/`test:rogue`/`test:space`/`test:net` 通过。
+
+**尚待确认**：C3 的 reveal 没有 owner，我先按「轮」处理（`until = round + turns`）；
+如果你想要的是别的口径（比如按某一席自己），说一声再改。
+
 ---
 
 ## 九、3.5 步：胜负目标翻转（2026-12-18 用户提出）

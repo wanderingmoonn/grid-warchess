@@ -3331,8 +3331,11 @@ const HEIR_WITHDRAW: AbilityDef = {
         stage: TURN_START.self,
         apply: (c) => {
           const { state, self } = c;
+          // 2026-12-18 第 8 节（C7）：撤离期按「自己的回合数」（seatTurn[owner]）算，
+          // 不再用行动序号 state.turn——3 人局下「10 回合」会变成 3.3 轮。
+          const myTurn = state.seatTurn?.[self.owner] ?? 0;
           const until = Number(self.custom?.retreatUntil ?? 0);
-          if (until > state.turn) return; // 还在撤
+          if (until > myTurn) return; // 还在撤
           if (until > 0) self.custom = { ...(self.custom ?? {}), retreatUntil: 0 };
           const sight = state.unitTypes[self.type]?.vision ?? 5;
           const weak = state.cities.find(
@@ -3343,7 +3346,7 @@ const HEIR_WITHDRAW: AbilityDef = {
               Math.abs(city.x - self.x) + Math.abs(city.y - self.y) <= sight,
           );
           if (!weak) return;
-          self.custom = { ...(self.custom ?? {}), retreatUntil: state.turn + WITHDRAW_TURNS };
+          self.custom = { ...(self.custom ?? {}), retreatUntil: myTurn + WITHDRAW_TURNS };
           state.log.push({
             turn: state.turn,
             player: self.owner,
@@ -3958,7 +3961,8 @@ function tickDoomed(state: GameState, api: AbilityApi): void {
   for (const u of [...state.units]) {
     if (u.hp <= 0) continue;
     const at = Number(u.custom?.doomAt ?? 0);
-    if (!at || at > state.turn) continue;
+    // 2026-12-18 第 8 节（C7）：读碑倒计时按「自己的回合数」（seatTurn[owner]）算
+    if (!at || at > (state.seatTurn?.[u.owner] ?? 0)) continue;
     const owner = (u.custom?.steleOwner ?? u.owner) as PlayerId;
     /*
      * 先把位置定下来，再杀人——顺序反过来会踩一个坑：
@@ -4424,7 +4428,8 @@ const HEIR_ORDER: UnitAiProfile = {
      * 才是"我没意见"——`claim: []` 是"这一手归我、我什么都不做"，
      * 那会让裔系在非撤离期集体站着不动。
      */
-    if (until <= state.turn) return {};
+    // 2026-12-18 第 8 节（C7）：撤离期按「自己的回合数」（seatTurn）算
+    if (until <= (state.seatTurn?.[c.unit.owner] ?? 0)) return {};
 
     /*
      * ── 撤离期：**接管**，往家里退 ─────────────────────────────
@@ -8263,7 +8268,7 @@ export const DARK_TURMOIL: Expansion = {
       unit.custom = {
         ...(unit.custom ?? {}),
         rank: Number(unit.custom?.rank ?? 0) + 1,
-        doomAt: state.turn + STELE_DOOM_TURNS,
+        doomAt: (state.seatTurn?.[unit.owner] ?? 0) + STELE_DOOM_TURNS,
         steleOwner: stele.owner,
       };
       unit.status = { ...(unit.status ?? {}), [IMPERIAL_GAZE]: STELE_BUFF_TURNS };

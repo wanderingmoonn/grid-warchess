@@ -442,7 +442,7 @@ export function canSeeTileOn(
   if (
     board === EARTH
     && (s.revealed?.length ?? 0) > 0
-    && s.revealed!.some((r) => r.i === y * grid.w + x && r.until >= s.turn)
+    && s.revealed!.some((r) => r.i === y * grid.w + x && r.until >= (s.round ?? 1))
   ) {
     return true;
   }
