@@ -225,6 +225,55 @@ export function hasAngledUnitArt(typeId: string): boolean {
   return SUPPORTED_UNIT_ART.has(typeId) || Object.hasOwn(BUILTIN_UNIT_SPECS, typeId) || customPainters.has(typeId);
 }
 
+/**
+ * 这个具体单位的美术 id（2026-12-18）。
+ *
+ * 同一个兵种，具体单位可能长得不一样：雕像（`custom['statue:artId']` 随机/沿用死者）、
+ * 增殖蜡像（`custom['wax:artId']`）、以及以后任何写 `*:artId` 单位级键的扩展。
+ * 规则：
+ *   ① 单位级 `*:artId` 键优先（同 `unitArtOf` 的口径）；
+ *   ② 否则兵种 `def.artId`（变体/别名复用别的兵种美术）；
+ *   ③ 否则变体 id 剥掉壳：`resolveAngledUnitArt(type, def.artId)`——
+ *      `rg:militia@…` / `lv:archer@…` / `militia#g:…` 都能剥回 `militia`。
+ *
+ * 渲染层（angled-board）和 ② 的解析要同一份，别各写各的（以前面板只认 `def.short`
+ * 兜底汉字卡片，同兵种不同单位在面板上就显示成一模一样的字）。
+ */
+export function unitArtIdOf(type: string, defArtId?: string, custom?: Record<string, unknown> | null): string {
+  if (custom) {
+    for (const k of Object.keys(custom)) {
+      if (k.endsWith(':artId')) {
+        const v = custom[k];
+        if (typeof v === 'string' && v.length > 0) return v;
+      }
+    }
+  }
+  /*
+   * 变体 id（`rg:militia@…` / `lv:archer@…` / `militia#g:…`）剥回原兵种后，再看原兵种
+   * 自己的 `artId`（有些兵种的 id 和美术 id 不一样，如 `musou_wind_dragon` → `dragon`）。
+   * 没剥出原兵种的（普通 id）才直接走 resolve。
+   */
+  const stripped = stripVariantPrefix(type);
+  if (stripped !== type) {
+    const base = stripped;
+    if (defArtId) return resolveAngledUnitArt(base, defArtId);
+    return base;
+  }
+  return resolveAngledUnitArt(type, defArtId);
+}
+
+/** 剥掉变体前缀（与 `unit-variant.ts` 的 `baseUnitType` 同口径；UI 侧不能 import core 的那个）。 */
+function stripVariantPrefix(type: string): string {
+  let t = type;
+  for (;;) {
+    if (t.startsWith('lv:')) { t = t.slice(3).split('@')[0]!; continue; }
+    if (t.startsWith('rg:')) { t = t.slice(3).split('@')[0]!; continue; }
+    const g = t.indexOf('#g:');
+    if (g > 0) { t = t.slice(0, g); continue; }
+    return t;
+  }
+}
+
 // 旧档可能没有 artId，也可能继承了中间等级 id。优先保留专属画师。
 export function resolveAngledUnitArt(type: string, artId?: string): string {
   const id = artId ?? type;

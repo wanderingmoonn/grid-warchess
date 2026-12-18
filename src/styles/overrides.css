@@ -3916,3 +3916,23 @@ button.chapter-node.is-done.active {
 }
 /* 浮层里的明细行沿用旧那套颜色：加成绿、削弱红（.tip-row 太素，加一条） */
 #hover-tip .tip-row b { font-weight: 600; }
+
+/* ── 属性卡头像：有美术贴图时显示具体单位的贴图（2026-12-18）───────────
+ * `.unit-chip.has-art` 里放的是一张 `paintAngledUnit` 画出来的小 canvas 截图（data URL），
+ * 所以给它一个浅色底（棋盘上单位美术本来就是画在浅色格子上/沙盘底上的，深色底会发灰），
+ * 并且去掉汉字用的字重/字号影响。
+ */
+.unit-chip.has-art {
+  padding: 0;
+  overflow: hidden;
+  background: var(--counter-face, #f6f1e2);
+  box-shadow: 0 2px 0 var(--counter-edge, rgba(0, 0, 0, 0.18));
+}
+.unit-chip .unit-chip-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}

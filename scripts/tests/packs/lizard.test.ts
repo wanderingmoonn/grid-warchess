@@ -352,6 +352,28 @@ export function run() {
     if (a && a.type === 'ATTACK') assert.ok(a.targetId);
   });
 
+  test('L4 修复（2026-12-18）：先向优先目标移动、再攻击（不会因为身边有贴脸小兵就站着打）', () => {
+    const s = flat();
+    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    const near = place2(s, 'A', 'militia', 6, 5);   // 贴脸小兵（没打过它）
+    const foe = place2(s, 'A', 'militia', 5, 7);    // 元凶：伤害账最多
+    l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [foe.id]: 40 } };
+    s.current = 'B';
+    refreshMemory(s);
+    const rejected = new Set<string>();
+    const first = nextClaimedAction(s, rejected);
+    assert.ok(first && first.type === 'MOVE', '优先目标不在射程内 → 先走（不是原地打贴脸的那个）');
+    if (first && first.type === 'MOVE') {
+      const r = applyUnitAiAction(s, first);
+      assert.equal(r.ok, true, `移动要能执行（${r.ok ? '' : r.reason}）`);
+      if (r.ok) Object.assign(s, r.state);
+    }
+    // 走到位后下一手会打「伤害最多的元凶」，不是旁边的小兵
+    const second = nextClaimedAction(s, rejected);
+    assert.ok(second && second.type === 'ATTACK' && second.targetId === foe.id, '走到位后打伤害最多的那个');
+  });
+
   test('L4 修复（2026-12-18）：寻路绕障——被水挡住直路时绕开走到目标旁边再打', () => {
     const s = flat();
     s.cities = []; for (const t of s.tiles) t.cityId = null;

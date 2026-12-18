@@ -12,7 +12,7 @@ import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import {
-  resolveAngledUnitArt,
+  unitArtIdOf,
   hasAngledUnitArt,
   isUnitAnimating,
   paintAngledUnit,
@@ -4246,9 +4246,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
      * 雕像一律 mono（全灰）。
      */
-    const customArt = (unit.custom as Record<string, unknown> | undefined);
-    const unitArt = (unit.type === 'statue' ? customArt?.['statue:artId'] : unit.type === 'wax-effigy' ? customArt?.['wax:artId'] : undefined);
-    const artId = resolveAngledUnitArt(unit.type, typeof unitArt === 'string' && unitArt ? unitArt : def.artId);
+    /*
+     * 具体单位的美术（2026-12-18）：统一走 `unitArtIdOf`——任意 `*:artId` 单位级键优先，
+     * 再兵种 artId，再变体剥离。渲染层和右侧属性卡头像读同一份。
+     */
+    const artId = unitArtIdOf(unit.type, def.artId, unit.custom as Record<string, unknown> | undefined);
     const mono = unit.type === 'statue';
     if (hasAngledUnitArt(artId)) {
       /*

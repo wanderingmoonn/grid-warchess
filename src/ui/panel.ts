@@ -48,6 +48,7 @@ import { carrierBlock } from './carrier-block.ts';
 import { foldLimit, foldRows } from './list-fold.ts';
 import { draftedCardsHtml } from './draft-panel.ts';
 import { uiIcon } from './icons.ts';
+import { unitThumbHtml } from './unit-thumb.ts';
 import {
   MODULES,
   canMount,
@@ -2106,9 +2107,27 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       atkTip,
     );
 
+    /*
+     * 头像（2026-12-18 作者）：有美术贴图就画**这个具体单位**的贴图（同兵种的不同单位
+     * 可能长得不一样：雕像随机/沿用死者、蜡像同化/随机）；没有画师或没注册美术时
+     * 才退回兜底的汉字卡片。`unitThumbHtml` 返回 null 时用原样。
+     */
+    const chipArt = unitThumbHtml(
+      {
+        type: selectedUnit.type,
+        def,
+        owner: selectedUnit.owner,
+        hp: selectedUnit.hp,
+        custom: (selectedUnit.custom ?? null) as Record<string, unknown> | null,
+        size: 34,
+        mono: selectedUnit.type === 'statue',
+        unit: selectedUnit,
+      },
+      def.name,
+    );
     return `
       <div class="unit-head">
-        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
+        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
           <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>

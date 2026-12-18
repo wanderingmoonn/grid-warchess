@@ -223,6 +223,14 @@ export const LIZARD_AI: UnitAiProfile = {
     const range = (c.def.range ?? 1) + adaptOf(me).rangePlus;
     const targets = targetsInVision(c);
     const left = attacksRemaining(c);
+    /*
+     * 一回合只能走一次（引擎 `moved` 标记：攻击也会把 moved 置 true）。还有移动力时
+     * 先「向目标移动」再打（2026-12-18 作者：「还是不会先向目标移动再攻击，往往有目标
+     * 就站着不动攻击」）。以前 `pickTarget` 先筛「射程内的人」——只要身边还有一个贴脸
+     * 的（哪怕是最近的/血最少的），它就直接原地开刀，从不先挪到「伤害最多」那个旁边。
+     * 现在：先看有没有「走一步能到、且更优先」的目标；有就走过去，没有才原地打。
+     */
+    const canMoveNow = !me.moved && left > 0;
 
     /**
      * 一回合内连续攻击（2026-12-17 作者）：`attacksLeft` 还有剩就不停——每次只提一条
@@ -231,25 +239,21 @@ export const LIZARD_AI: UnitAiProfile = {
      * ③ 射程内没有 → 朝目标走一步（过去后顺手打）。
      * 「伤害最多」只影响"打谁"的排序（在同类里优先），不影响"打不打"。
      */
+    /**
+     * 全局优先级：伤害账多者优先 → 近者优先 → 坐标稳定排序。
+     * 「先走再打」（2026-12-18）：只要**最高优先级的目标不在射程内**、而还有移动力，
+     * 就先 `approach` 过去（走到位后接管层下一手会再问、这次就在射程内开打）。
+     * 若最高优先级的目标已在射程内 → 直接打它（不再为别人绕路）。
+     * 这样「站在路边打贴脸的小兵、不去理远处打自己最多的元凶」的旧毛病就没了。
+     */
     const pickTarget = (): Unit | null => {
       if (targets.length === 0) return null;
       const dmg = dmgTakenOf(me);
-      const inRange = targets.filter((t) => dist(t, me) <= range);
       const rank = (a: Unit, b: Unit): number => {
-        // 伤害账多者优先 → 近者优先 → 坐标稳定排序
         const da = dmg[a.id] ?? 0;
         const db = dmg[b.id] ?? 0;
         return db - da || dist(a, me) - dist(b, me) || a.y - b.y || a.x - b.x;
       };
-      /*
-       * ⚠️ 不搞「补刀」小聪明：实测（2026-12-17）如果先挑"一刀能杀死的"，
-       * 一个蹭了伤害的回血民兵会抢在"伤害最多"的元凶前面——作者的口径是
-       * 「向对自己造成伤害最多的目标移动然后攻击」，补刀会把这条顺序打乱（测试也红）。
-       * 所以排序只有一条：伤害账多者优先 → 近者优先 → 坐标稳定排序。
-       * 一回合内次数多，就按这个顺序把能打的次数全打满（打死了自动换下一个）。
-       */
-      if (inRange.length > 0) return [...inRange].sort(rank)[0]!;
-      // 射程外：按伤害账 / 距离挑一个追
       return [...targets].sort(rank)[0]!;
     };
 
@@ -308,7 +312,16 @@ export const LIZARD_AI: UnitAiProfile = {
         const why = (dmgTakenOf(me)[target.id] ?? 0) > 0 ? '伤害最多' : '最近';
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `不灭孽蜥：打 ${target.type}（${why}）` } };
       }
-      return approach(target, '不灭孽蜥');
+      // 最高优先级的目标够不着（或被挡） → 先过去；走到位了下一手会打它
+      if (canMoveNow) return approach(target, '不灭孽蜥');
+      // 已经走过/没次数了：退而求其次，打射程内现成的（不再站着浪费）
+      const inRange = targets.filter((t) => dist(t, me) <= range);
+      if (inRange.length > 0 && left > 0) {
+        const dmg = dmgTakenOf(me);
+        const near = [...inRange].sort((a, b) => (dmg[b.id] ?? 0) - (dmg[a.id] ?? 0) || dist(a, me) - dist(b, me) || a.y - b.y || a.x - b.x)[0]!;
+        return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: near.id } as Action], reason: `不灭孽蜥：打 ${near.type}` } };
+      }
+      return { claim: { actions: [], reason: '不灭孽蜥：走不到' } };
     }
 
     // ③ 视野里没人但有城市 → 砸城：原地够得着就砸，走一步能砸就过去砸，否则朝最近的城走
