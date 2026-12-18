@@ -58,7 +58,12 @@ function targetsInVision(c: UnitAiCtx): Unit[] {
 }
 
 
-/** 视野内、有主的城市（不比阵营：孽蜥友伤，自己人的城也砸）——左上角距离 ≤ 视野。 */
+/**
+ * 视野内、有主的城市（不比阵营：孽蜥友伤，自己人的城也砸；2026-12-18 用户确认
+ * 「孽蜥也砸自己的城」）——左上角距离 ≤ 视野。
+ * ⚠️ 规则层 doSiege / canSiegeAt / siegeTargets 也对 canHitAllies 放行同阵营城市了，
+ * 否则这里会选自家城、执行时被「不能攻击友军的城市」拒掉。
+ */
 function citiesInVision(c: UnitAiCtx): Array<{ city: { id: string; x: number; y: number; size: number }; dist: number }> {
   const s = c.state;
   const range = (c.def.vision ?? 0) + adaptOf(c.unit).visionPlus;

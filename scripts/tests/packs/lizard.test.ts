@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
@@ -241,7 +241,7 @@ export function run() {
     for (const t of s.tiles) t.cityId = null;
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     // 测试城市：A 的 2×2 城，贴着孽蜥视野（距离 2 ≤ 视野 2）
-    s.cities.push({ id: 'citytest', owner: 'A', x: 5, y: 7, size: 2, hp: 200, maxHp: 200, era: 1 } as never);
+    s.cities.push({ id: 'citytest', owner: 'A', x: 5, y: 7, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
     for (const t of s.tiles) {
       if (t.x >= 5 && t.x < 7 && t.y >= 7 && t.y < 9) t.cityId = 'citytest';
     }
@@ -405,6 +405,102 @@ export function run() {
     assert.ok(moved, '应能绕开水面移动');
     assert.ok(hit, '绕过去后能打到目标（修复前要么站着不动、要么原地打转）');
     assert.ok((s.units.find((u) => u.id === tgt.id)?.hp ?? 0) < 28, '目标掉血');
+  });
+
+  test('2026-12-18 用户：不灭孽蜥也砸自己的城（canHitAllies 同阵营城市可攻城、可列攻城目标）', () => {
+    for (const who of ['A', 'B'] as const) {
+      const s = flat();
+      s.cities = [];
+      for (const t of s.tiles) t.cityId = null;
+      // 双方各留一个单位（没城又没兵会被判出局，回合就轮不过去）
+      const me = place2(s, who, 'immortal-lizard', 5, 5);
+      place2(s, who === 'A' ? 'B' : 'A', 'militia', 10, 10);
+      // 自己阵营的 2×2 城：贴着孽蜥（视野 2 内，射程 1 够得着）
+      s.cities.push({ id: 'owncity', owner: who, x: 5, y: 6, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
+      for (const t of s.tiles) {
+        if (t.x >= 5 && t.x < 7 && t.y >= 6 && t.y < 8) t.cityId = 'owncity';
+      }
+      // 对手给一座城（不然对手既没城也被判出局，回合轮不回来）
+      const foe = who === 'A' ? 'B' : 'A';
+      s.cities.push({ id: 'foecity', owner: foe, x: 10, y: 10, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
+      for (const t of s.tiles) {
+        if (t.x >= 10 && t.x < 12 && t.y >= 10 && t.y < 12) t.cityId = 'foecity';
+      }
+      s.current = who;
+      refreshMemory(s);
+      assert.equal(canSiegeAt(s, me, s.cities[0] as never, 5, 6), true, '孽蜥能对准自己的城（canSiegeAt 放行）');
+      assert.ok(siegeTargets(s, me).some((c) => c.id === 'owncity'), '自己的城要进 siegeTargets（AI 才会列）');
+      const r = applyUnitAiAction(s, { type: 'SIEGE', unitId: me.id, cityId: 'owncity' });
+      assert.equal(r.ok, true, `孽蜥砸自己的城要成功（实际：${r.ok ? 'ok' : r.reason}）`);
+      if (r.ok) assert.ok((r.state.cities.find((c) => c.id === 'owncity')?.hp ?? 200) < 200, '自己城掉血了');
+    }
+    // 没开友伤的单位仍不能砸友军的城
+    const s2 = flat();
+    s2.cities = [];
+    for (const t of s2.tiles) t.cityId = null;
+    const m = place2(s2, 'B', 'militia', 5, 5);
+    s2.cities.push({ id: 'owncity', owner: 'B', x: 5, y: 6, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
+    for (const t of s2.tiles) {
+      if (t.x >= 5 && t.x < 7 && t.y >= 6 && t.y < 8) t.cityId = 'owncity';
+    }
+    s2.current = 'B';
+    refreshMemory(s2);
+    assert.equal(canSiegeAt(s2, m, s2.cities[0] as never, 5, 6), false, '没开友伤的兵不能砸自己的城');
+    assert.equal(siegeTargets(s2, m).some((c) => c.id === 'owncity'), false, '没开友伤的兵看不到自己的城为攻城目标');
+    const r2 = applyAction(s2, { type: 'SIEGE', unitId: m.id, cityId: 'owncity' });
+    assert.equal(r2.ok, false, '没开友伤的兵砸自己的城被拒');
+  });
+
+  test('2026-12-18 用户：无限适应新增效果——每回合初射程大于视野时把视野提到射程 + 1', () => {
+    for (const who of ['A', 'B'] as const) {
+      const s = flat();
+      s.cities = [];
+      for (const t of s.tiles) t.cityId = null;
+      const l = place2(s, who, 'immortal-lizard', 5, 5);
+      place2(s, who === 'A' ? 'B' : 'A', 'militia', 10, 10);
+      // 双方各给一座城（有城才算还在局内，回合才轮得回来）
+      for (const [id, owner, x, y] of [['owncity', who, 1, 1], ['foecity', who === 'A' ? 'B' : 'A', 12, 12]] as const) {
+        s.cities.push({ id, owner, x, y, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
+        for (const t of s.tiles) {
+          if (t.x >= x && t.x < x + 2 && t.y >= y && t.y < y + 2) t.cityId = id;
+        }
+      }
+      // 先让射程涨到 5（视野只剩基础 2）：射程 5 > 视野 2
+      setAdapt(l, { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 4, visionPlus: 0, attacksPlus: 0, splashPlus: 0, resist: {} });
+      refreshMemory(s);
+      const before = effectiveStats(s, l).vision;
+      assert.ok(effectiveStats(s, l).range > before, '射程大于视野的前提成立');
+      s.current = who === 'A' ? 'B' : 'A'; // 对手结束回合 → 轮到孽蜥那一方
+      const r = applyAction(s, { type: 'END_TURN' });
+      assert.equal(r.state.current, who, '回合应该轮到孽蜥那一方');
+      const u = r.state.units.find((x) => x.id === l.id)!;
+      const st = effectiveStats(r.state, u);
+      assert.equal(st.vision, st.range + 1, '回合初：视野提升到比射程大 1');
+      assert.ok(st.vision > before, '视野确实涨了');
+      // 幂等：视野已经 = 射程 + 1 时，再过一个自己的回合不再继续涨
+      const afterFirst = st.vision;
+      const r2 = applyAction(r.state, { type: 'END_TURN' });
+      const r3 = applyAction(r2.state, { type: 'END_TURN' });
+      const u2 = r3.state.units.find((x) => x.id === l.id)!;
+      assert.equal(effectiveStats(r3.state, u2).vision, afterFirst, '已经比射程大 1 就不再加（幂等）');
+    }
+    // 不触发的情况：射程 ≤ 视野时不动
+    const s2 = flat();
+    s2.cities = [];
+    for (const t of s2.tiles) t.cityId = null;
+    const l2 = place2(s2, 'A', 'immortal-lizard', 5, 5);
+    place2(s2, 'B', 'militia', 10, 10);
+    for (const [id, owner, x, y] of [['c1', 'A', 1, 1], ['c2', 'B', 12, 12]] as const) {
+      s2.cities.push({ id, owner, x, y, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
+      for (const t of s2.tiles) {
+        if (t.x >= x && t.x < x + 2 && t.y >= y && t.y < y + 2) t.cityId = id;
+      }
+    }
+    setAdapt(l2, { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 0, visionPlus: 0, attacksPlus: 0, splashPlus: 0, resist: {} });
+    s2.current = 'B';
+    const rr = applyAction(s2, { type: 'END_TURN' });
+    const u3 = rr.state.units.find((x) => x.id === l2.id)!;
+    assert.equal(effectiveStats(rr.state, u3).vision, 2, '射程 1 ≤ 视野 2：不动');
   });
 
   test('L4 修复（2026-12-17）：AI 席位给不受控单位派活时，动作真的能执行（不再被「不受控制」拒掉）', () => {

@@ -35,6 +35,22 @@ function visionNow(s: GameState, u: Unit): number {
   const a = adaptOf(u);
   return Math.max(1, (s.unitTypes[u.type]?.vision ?? 1) + a.visionPlus);
 }
+/**
+ * 无限适应（2026-12-18 用户新增）：每回合初，当射程大于视野时，
+ * 视野提升到「射程 + 1」——保证「视野比射程大 1」，打得到的地方至少看得见。
+ * 只涨不降：射程没超过视野时不动，视原本就比射程大 1 以上时也不动。
+ * 用当前有效射程/视野（rangeNow/visionNow，含 adapt 成长）比较，写进 visionPlus 永久生效。
+ */
+function ensureVisionBeyondRange(s: GameState, u: Unit): void {
+  if (u.type !== LIZARD) return;
+  const range = rangeNow(s, u);
+  const vision = visionNow(s, u);
+  if (range > vision) {
+    const a = adaptOf(u);
+    a.visionPlus += range + 1 - vision;
+    u.custom = { ...(u.custom ?? {}), 'lizard:adapt': a };
+  }
+}
 
 export const LIZARD_HOOKS_REAL: ExpansionHooks = {
   // ── 纯函数：改数值 ──
@@ -48,6 +64,8 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
     unit.type === LIZARD ? range + adaptOf(unit).rangePlus : range,
   modifyVision: ({ unit, base }) =>
     unit && unit.type === LIZARD ? base + adaptOf(unit).visionPlus : base,
+  // 注：新增的「射程大于视野 → 视野提到射程+1」在 onTurnStart 的 ensureVisionBeyondRange 里落盘 visionPlus，
+  // 不靠这里临时算：玩家在两次回合之间看到的视野 / 迷雾 / 侦察都要一致。
   modifyAttacks: ({ unit, attacks }) =>
     unit.type === LIZARD ? attacks + adaptOf(unit).attacksPlus : attacks,
   modifySplash: ({ attacker, splash }) =>
@@ -79,6 +97,8 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
        * 立即加会让本回合连砍时次数当场翻倍、越砍越多（成长速度失控）。
        */
       flushNextTurnAttacks(u, state.turn);
+      // 2026-12-18 用户新增：每回合初，射程大于视野时把视野提到射程 + 1
+      ensureVisionBeyondRange(state, u);
       const range = rangeNow(state, u);
       const myBoard = u.board ?? 'earth';
       const inRange = state.units.filter(

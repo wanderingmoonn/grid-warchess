@@ -3865,7 +3865,9 @@ function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType
 export function siegeTargets(s: GameState, unit: Unit): City[] {
   if (unit.acted || unit.attacksLeft === 0 || underConstruction(unit) || !isArmed(s, unit)) return [];
   return s.cities.filter((city) => {
-    if (!isActiveCity(city) || sameTeam(s, city.owner, unit.owner)) return false;
+    // 友伤（2026-12-18）：开了 canHitAllies 的单位能把同阵营城市也列为可攻城目标
+    if (!isActiveCity(city)) return false;
+    if (utype(s, unit.type)?.canHitAllies !== true && sameTeam(s, city.owner, unit.owner)) return false;
     if (boardIdOf(city) !== boardIdOf(unit) || !cityInSightOf(s, unit.owner, city)) return false;
     return siegeAim(s, unit, city).ok;
   });
@@ -7529,6 +7531,9 @@ function attackerCanSeeCity(s: GameState, attacker: Unit, city: City): boolean {
 
 /** 指向指定城格时，使用与实际开火相同的射程、占地和武器判定。 */
 export function canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean {
+  // 友伤（2026-12-18）：开了 canHitAllies 的单位连自己的城也能砸——
+  // 这里的口径要和 doSiege 一致；否则 AI 会以为能砸、执行时又被拒，卡在城边。
+  if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, city.owner, attacker.owner)) return false;
   return siegeAim(s, attacker, city, x, y).ok;
 }
 
@@ -7543,7 +7548,11 @@ function doSiege(
   const reason = strikeReadiness(s, attacker);
   if (reason) return { ok: false, reason };
   if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
-  if (sameTeam(s, city.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军的城市' };
+  // 友伤（2026-12-18 用户）：开了 canHitAllies 的单位也可以攻击同阵营的城市
+  // （不灭孽蜥会砸自己的城）；没开友伤的仍不能打友军城市。
+  if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, city.owner, attacker.owner)) {
+    return { ok: false, reason: '不能攻击友军的城市' };
+  }
   if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
   /*
    * 看得见那座城才砸得到（2026-11-21）——但**不受控单位**按它**自己的视野**判
