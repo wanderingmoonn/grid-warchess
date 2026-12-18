@@ -6602,6 +6602,81 @@ check('点「交给 AI」立刻换成一整条"正在打"，按停止能收回',
  * 另开一页是因为这条要的是一盘只有一只 1 血凤凰的残局，
  * 而上面那些用例在同一个页面上已经摆了一堆东西。
  */
+await checkAsync('「打到全灭」的终止条件是一方所有单位全死（不只战斗单位）', async () => {
+  /*
+   * 2026-12-18 作者：以前只看战斗单位（category === 'combat'），战斗单位死完就停，
+   * 可经济单位/建筑还在，按"全灭"讲没打完。现在要一方**所有单位**都死才停。
+   */
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      godMode: true,
+      expansionIds: [],
+    },
+    20261027,
+    {},
+  );
+  for (const t of st.tiles) {
+    t.terrain = 'plain';
+    t.cityId = null;
+  }
+  st.units = [];
+  st.cities = [];
+  const put = (owner: 'A' | 'B', type: string, x: number, y: number) => {
+    const def = st.unitTypes[type];
+    assert.ok(def, `本局没有 ${type}`);
+    const u = {
+      id: `g${st.units.length}`,
+      type,
+      owner,
+      x,
+      y,
+      hp: def!.maxHp,
+      kills: 0,
+      moved: false,
+      acted: false,
+    };
+    st.units.push(u);
+    return u;
+  };
+  // A 只剩一个战斗单位（民兵）；B 有民兵 + 一个经济单位（农民，非战斗）
+  const a = put('A', 'militia', 5, 5);
+  put('B', 'militia', 5, 6);
+  put('B', 'farmer', 8, 8); // B 的非战斗单位
+  // A 的民兵很弱：1 血
+  a.hp = 1;
+  st.current = 'B';
+
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/?loadSave=1',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) {
+    (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  }
+  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  w.eval(code);
+
+  const d = w.document;
+  const btn = d.querySelector<HTMLElement>('[data-act="god-run-dead"]');
+  assert.ok(btn, '没有「打到全灭」按钮');
+  btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 等它打完：A 的民兵一定会被打掉（A 没别的单位）；等 A 的所有单位都没了就够。
+  const deadline = Date.now() + 12000;
+  let aAlive = true;
+  while (Date.now() < deadline) {
+    const saved = JSON.parse(durableMatchText(w) ?? '{}') as { units?: Array<{ owner: string; hp: number }> };
+    const units = saved.units ?? [];
+    aAlive = units.some((u) => u.owner === 'A' && u.hp > 0);
+    if (!aAlive) break;
+    await wait(50);
+  }
+  assert.ok(!aAlive, 'A 的战斗单位被打掉后，「打到全灭」应收工（A 已无任何单位）');
+});
+
 await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它还会孵出来', async () => {
   const st = createMatch(
     {

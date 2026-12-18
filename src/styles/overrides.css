@@ -3917,16 +3917,25 @@ button.chapter-node.is-done.active {
 /* 浮层里的明细行沿用旧那套颜色：加成绿、削弱红（.tip-row 太素，加一条） */
 #hover-tip .tip-row b { font-weight: 600; }
 
-/* ── 属性卡头像：有美术贴图时显示具体单位的贴图（2026-12-18）───────────
- * `.unit-chip.has-art` 里放的是一张 `paintAngledUnit` 画出来的小 canvas 截图（data URL），
- * 所以给它一个浅色底（棋盘上单位美术本来就是画在浅色格子上/沙盘底上的，深色底会发灰），
- * 并且去掉汉字用的字重/字号影响。
+/* ── 属性卡头像：有美术贴图时直接贴贴图，不要兜底汉字卡片那一套外框（2026-12-18）─
+ * `.unit-chip.has-art` 里是一张 `paintAngledUnit` 画出来的透明底贴图（data URL，只画主体，
+ * 无阵营环/血条）。作者：外框和浅色底本来是配汉字卡片的，"直接把美术贴图画在这里就行了"，
+ * 框着外框会让贴图小一圈、偏下 → 所以 has-art 时把边框/底色/阴影全去掉，贴图铺满。
  */
-.unit-chip.has-art {
+/* 两个类（`.unit-chip` + 阵营色）的选择器优先级要压过 `drawer.css` 的 `.unit-chip.a` 等 */
+.unit-head .unit-chip.has-art,
+.unit-head .unit-chip.has-art.a,
+.unit-head .unit-chip.has-art.b,
+.unit-head .unit-chip.has-art.c,
+.unit-head .unit-chip.has-art.d,
+.unit-head .unit-chip.has-art.e,
+.unit-head .unit-chip.has-art.f {
   padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
-  background: var(--counter-face, #f6f1e2);
-  box-shadow: 0 2px 0 var(--counter-edge, rgba(0, 0, 0, 0.18));
 }
 .unit-chip .unit-chip-art {
   display: block;

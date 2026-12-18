@@ -9473,29 +9473,14 @@ function godMyTurn(): boolean {
 }
 
 /**
- * 还"能打"的部队。
- *
- * 建筑不算：军营、塔、磨坊既不会走也不会主动冲，把它们算进"还有兵"，
- * 会让一场已经打完的仗在界面上继续跑到 400 次行动——玩家看着空棋盘
- * 等一个永远不会来的"全灭"。
+ * 这一方在盘上还有没有**任何**活着的单位（2026-12-18 作者：「打到全灭」的终止条件
+ * 改成「其中一方所有单位全部死亡」——以前只看战斗单位（`category === 'combat'`），
+ * 战斗单位死完就停，可经济单位/建筑/雕像这些还在，按"全灭"讲不算打完）。
+ * 单位死亡后已从 `state.units` 移除（`sweepDead`），所以 `unitsOf` 里活着的就是剩下的全部。
+ * 另外认「一枚等着孵的蛋」：不死鸟倒下时先留蛋、下回合才孵，不能在这一瞬判全灭。
  */
-function godCombatUnits(p: PlayerId): Unit[] {
-  return unitsOf(state, p).filter((u) => utype(state, u.type).category === 'combat');
-}
-
-/**
- * 这一方还有没有"人"。
- *
- * 比 godCombatUnits 多认一样东西：**一枚等着孵的蛋**。
- *
- * 不死鸟倒下时不会立刻站起来，而是留下一枚蛋，等下次轮到主人才孵。
- * 中间这段时间，这一方在盘上确实一个战斗单位都没有——只按 units 判断，
- * 「打到全灭」会在蛋出现的那一瞬间收工，于是"复活"这件事在这个模式下
- * 永远没有机会发生。玩家看到的是"不死鸟死了就没了"，而规则层其实是
- * 活着的，只是没人把它孵出来。
- */
-function godHasArmy(p: PlayerId): boolean {
-  if (godCombatUnits(p).length > 0) return true;
+function godHasAnyUnit(p: PlayerId): boolean {
+  if (unitsOf(state, p).some((u) => u.hp > 0)) return true;
   return state.pendingEgg?.owner === p;
 }
 
@@ -9949,9 +9934,9 @@ async function godAfterTurn(): Promise<void> {
   try {
     // 对面这一方也可能没兵了（刚被玩家打光）——那时候让它走一个空回合
     // 反而会把回合数推上去，不如直接判定结束
-    if (godHasArmy(state.current)) {
+    if (godHasAnyUnit(state.current)) {
       await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () =>
-        !godHasArmy(godSide),
+        !godHasAnyUnit(godSide),
       );
     } else {
       const end = applyAction(state, { type: 'END_TURN' });
@@ -9963,7 +9948,7 @@ async function godAfterTurn(): Promise<void> {
   // 被「停止」或别人抢了令牌：收尾交给那一下
   if (token !== aiToken) return;
 
-  if (!godHasArmy(godSide)) {
+  if (!godHasAnyUnit(godSide)) {
     godResult = `${state.players[godSide].name}的部队打光了`;
   } else {
     godResult = '';
@@ -9996,8 +9981,8 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
    * 当成非战斗兵种）"时也要能点。只有「接管 · 打到全灭」还保留这道护栏
    * （全灭要两边都有兵才好判"打光"）。
    */
-  if (mode === 'dead' && (!godHasArmy('A') || !godHasArmy('B'))) {
-    toast('两边都得有战斗单位才打得起来');
+  if (mode === 'dead' && (!godHasAnyUnit('A') || !godHasAnyUnit('B'))) {
+    toast('两边都得有单位才打得起来');
     return;
   }
 
@@ -10018,7 +10003,12 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
    * 沙盒里可能只摆了一方（比如只有雕像），点「交给 AI · 一回合」走完这一手
    * 就行——让 AI 自己判有没有事可做。「打到全灭」仍按 `godHasArmy` 两头拦。
    */
-  const armyGate = (p: PlayerId) => mode === 'round' || godHasArmy(p);
+  /*
+   * 「打到全灭」（dead）的终止条件（2026-12-18 作者）：**这一方所有单位全部死亡**才算打完，
+   * 不再只看战斗单位（`godHasArmy` 只看 `category === 'combat'`）——经济单位/建筑还在就继续打。
+   * 「一回合」模式（round）保持原样，不设这道闸门。
+   */
+  const armyGate = (p: PlayerId) => mode === 'round' || godHasAnyUnit(p);
   try {
     while (token === aiToken && turns < maxTurns) {
       if (state.winner) break;
@@ -10043,7 +10033,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
   if (token !== aiToken) return;
 
-  const wiped = seatsOf(state).filter((p) => !godHasArmy(p));
+  const wiped = seatsOf(state).filter((p) => !godHasAnyUnit(p));
   if (wiped.length > 0) {
     godResult = `${state.players[wiped[0]!].name}的部队打光了`;
   } else if (state.pendingEgg) {

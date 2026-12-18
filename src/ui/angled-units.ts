@@ -57,6 +57,11 @@ export interface AngledUnitPaintOpts {
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
   x: number;
   y: number;
+  /**
+   * 「只画主体」（2026-12-18）：不画阵营环、受击角标、血条、可行动圆点。
+   * 属性卡头像（`unit-thumb.ts`）用：贴图直接给到框里，不要棋盘那套状态圈。
+   */
+  bare?: boolean;
   /** 朝向：1 = 面向右前，-1 = 面向左前 */
   facing: 1 | -1;
   /** 时代 7/8 装甲素体当前装配的模块 id 列表 */
@@ -694,7 +699,7 @@ export function paintAngledUnit(
   ctx.scale(scale, scale);
 
   // 1. 克制的桌面战棋脚底阵营/选中/受击光环（水上单位由自身水纹承载；空中单位将定位环投落至正下方地格）
-  if (!spec?.waterUnit) {
+  if (!opts.bare && !spec?.waterUnit) {
     const baseRx = spec?.ringRx ?? 9.8;
     const baseRy = spec?.ringRy ?? 4.2;
     /*
@@ -762,6 +767,17 @@ export function paintAngledUnit(
     ctx.restore();
   }
   ctx.restore();
+  }
+
+  if (opts.bare) {
+    ctx.restore();
+    const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
+    return [
+      [x - hw, y - hitTop * scale],
+      [x + hw, y - hitTop * scale],
+      [x + hw, y + hitBottom * scale],
+      [x - hw, y + hitBottom * scale],
+    ];
   }
 
   // 3. 受击目标红色角标准星
