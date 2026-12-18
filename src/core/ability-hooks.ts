@@ -277,6 +277,15 @@ export interface AbilityApi {
   unitsAt(s: GameState, board: BoardId, x: number, y: number): Unit[];
   /** 算上扩展规则后的剩余移动力（已扣除 moveSpent） */
   movePower(s: GameState, u: Unit): number;
+  /**
+   * 中途加入一个新席位（2026-12-18 · 席位与回合流转 第 2 步 `addSeat`）。
+   *
+   * **扩展/能力/其他东西统一走这里**——不要各自往 `s.seats` 里 push。
+   * 关卡事件 `{ kind: 'addSeat' }` 也调同一个规则层函数（`rules.ts` 的 `addSeat`）。
+   * 签名和那个一致：`init` 可带 `id/controller/priority/team/color/city`。
+   * 返回 `{ seat, state }`（state 就是传入的 s，只是类型上给回）。
+   */
+  addSeat(s: GameState, init: import('./types.ts').SeatInit): { seat: PlayerId; state: GameState };
 }
 
 /**

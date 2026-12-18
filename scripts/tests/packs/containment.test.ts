@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf, sameTeam } from '../../../src/core/rules.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
@@ -257,6 +257,7 @@ export function run() {
   runPocketPulse();
   runElderSpawnHook();
   runContainmentArtPlacement();
+  runSeatHosting();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -972,5 +973,53 @@ export function runContainmentArtPlacement() {
       const near = seq.filter((p) => Math.abs(p.tx - 400) < 40 && Math.abs(p.ty - 300) < 60);
       assert.equal(near.length, seq.length, `${id} 朝左时也画在单位脚下`);
     }
+  });
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 席位托管（2026-12-18 第 3 步）：
+ *   收容物各占一个席位 → 天然互打（不同席位 ≠ 同队）、同席位同类天然不互打。
+ * ══════════════════════════════════════════════════════════════════ */
+export function runSeatHosting() {
+  console.log('\n收容物 · 独立席位');
+
+  /** 三席位（A 玩家、B 敌人、C 收容物独立席位），清掉地形让单位好摆 */
+  function threeSeats() {
+    const s = fresh({ playerCount: 3, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = [];
+    // 「独立席位」的收容物不需要友伤（canHitAllies）也能打到别人——这正是第 3 步要的
+    delete (s.unitTypes['statue'] as { canHitAllies?: boolean }).canHitAllies;
+    return s;
+  }
+
+  test('独立席位的收容物：不用 canHitAllies 也能打到别的席位（A、B 都算敌人）', () => {
+    const s = threeSeats();
+    const st = place2(s, 'C', 'statue', 8, 8);
+    place2(s, 'A', 'militia', 8, 7);
+    place2(s, 'B', 'militia', 8, 9);
+    s.current = 'C';
+    refreshMemory(s);
+    const targets = attackableTargets(s, st).map((u) => u.owner).sort();
+    assert.ok(targets.includes('A'), '独立席位能打 A');
+    assert.ok(targets.includes('B'), '独立席位能打 B');
+  });
+
+  test('同席位同类的收容物：天然不互打（同队）', () => {
+    const s = threeSeats();
+    const st1 = place2(s, 'C', 'statue', 8, 8);
+    place2(s, 'C', 'statue', 8, 7); // 同席位另一只（同类）
+    place2(s, 'A', 'militia', 8, 9);
+    s.current = 'C';
+    refreshMemory(s);
+    const owners = attackableTargets(s, st1).map((u) => u.owner);
+    assert.ok(owners.includes('A'), '能打 A');
+    assert.ok(!owners.includes('C'), '同席位（同类）不互打');
+  });
+
+  test('独立席位的收容物：同队判断按席位 team（同席位 = 同队）', () => {
+    const s = threeSeats();
+    assert.equal(sameTeam(s, 'C', 'C'), true, '自己和自己同队');
+    assert.equal(sameTeam(s, 'C', 'A'), false, '不同席位不同队');
   });
 }

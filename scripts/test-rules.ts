@@ -23988,6 +23988,19 @@ test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {
   assert.equal(seatsOf(s).length, 2, '席位表少了一项');
 });
 
+test('扩展也能调 addSeat：abilityApi.addSeat 与规则层 addSeat 是同一个入口', () => {
+  /*
+   * 2026-12-18：addSeat 不只给关卡事件用——扩展/能力也走它（避免各自 push s.seats）。
+   * abilityApi.addSeat 就是 rules 的 addSeat，同一个函数。
+   */
+  const s = fresh({ playerCount: 2 });
+  assert.equal(seatsOf(s).includes('C'), false, '开局没有 C');
+  const r = abilityApi.addSeat(s, { id: 'C', priority: -1 });
+  assert.equal(r.seat, 'C', 'abilityApi.addSeat 返回新加进来的席位');
+  assert.ok(seatsOf(s).includes('C'), 'C 进了席位表');
+  assert.equal(isEliminated(s, 'C'), false, '刚加的空席不算出局');
+});
+
 test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevelEvents）', () => {
   /*
    * 2026-12-18 第 2 步收尾：把 addSeat 接到真入口——关卡事件 `{ kind: 'addSeat', seat }`。

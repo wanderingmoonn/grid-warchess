@@ -564,6 +564,12 @@ export const abilityApi: AbilityApi = {
   // 扩展侧签名是 (s, board, x, y)：按图筛，别把别的图上同坐标的人算进来
   unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
   movePower: (s, u) => movePower(s, u),
+  /*
+   * 中途加席位的统一入口（2026-12-18 第 2 步）。
+   * 扩展 / 能力 / 关卡事件 / 上帝模式……都调这一个——别各自往 `s.seats` 里 push。
+   * 走规则层的 `addSeat`（同一个函数，行为一致）。
+   */
+  addSeat: (s, init) => addSeat(s, init),
 };
 
 /**

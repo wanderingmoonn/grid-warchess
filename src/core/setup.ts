@@ -761,13 +761,25 @@ export function createMatch(
    * priority 用「人数 - 第几个」表达老顺序：第一个 action 位的 priority 最高。
    * 第 2 步 `nextSeat` 改成按 priority 排序时，老对局走同一条路。
    */
+  /*
+   * 队伍的归属：关卡写了 `seats.teams`（如 `[['A','B'],['C']]`）就按它——同一组用同一个
+   * team 名（`team:<组号>`），否则各队为战（`team = id`）。席位表是 `sameTeam` 的唯一真相。
+   */
+  const levelTeams = level?.seats?.teams;
+  const teamOf = (id: PlayerId): string => {
+    if (levelTeams && levelTeams.length > 0) {
+      const gi = levelTeams.findIndex((g) => g.includes(id));
+      if (gi >= 0) return `team:${gi}`;
+    }
+    return id;
+  };
   const seatTable: Seat[] = seatList.map((id, i) => ({
     id,
     controller: aiSeatList.includes(id)
       ? ({ kind: 'ai', engine: engineForAi({ level: config.aiLevel ?? 'advanced', brain: config.aiBrain ?? null }) } as SeatController)
       : ({ kind: 'human', playerId: 'local' } as SeatController),
     priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
-    team: id,
+    team: teamOf(id),
     first: id === firstSeat,
     // 关卡 seats.cityless 的席位：写进席位表（出局语义归席位，不再只挂在 config.level 上）
     ...((level?.seats?.cityless ?? []).includes(id) ? { cityless: true } : {}),

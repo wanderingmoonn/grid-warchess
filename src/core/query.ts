@@ -278,7 +278,19 @@ export function isActiveCity(city: City): city is ActiveCity {
 export function sameTeam(s: GameState, a: PlayerId | null, b: PlayerId | null): boolean {
   if (a === null || b === null) return false;
   if (a === b) return true;
-  return s.config.level?.seats?.teams?.some((group) => group.includes(a) && group.includes(b)) ?? false;
+  /*
+   * 席位表的 `team` 是权威（2026-12-18 第 3 步）：席位带 team 时按它判——
+   * 同席（同队）天然不互打。老关卡（`config.level.seats.teams`）优先——
+   * 因为它是作者显式声明的同盟（而且老存档的席位 team 是默认的「各自一队」）。
+   */
+  const lvTeams = s.config.level?.seats?.teams;
+  if (lvTeams && lvTeams.length > 0) {
+    return lvTeams.some((group) => group.includes(a) && group.includes(b));
+  }
+  const sa = s.seats?.find((x) => x.id === a);
+  const sb = s.seats?.find((x) => x.id === b);
+  if (sa && sb && sa.team !== undefined && sb.team !== undefined) return sa.team === sb.team;
+  return false;
 }
 
 /** 旧攻城动作和按棋盘实体 ID 发出的攻击共用目标解析。 */
