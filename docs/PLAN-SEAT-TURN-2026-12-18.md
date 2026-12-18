@@ -1,0 +1,119 @@
+# 席位与回合流转重构（2026-12-18 · 草稿）
+
+**这份文档只定方向、划边界，不写代码。**
+目的：把「阵营写死、回合数把敌方回合也算进来、收容物靠挂别人名下活着」这三件事一次理顺。
+
+---
+
+## 一、进度表
+
+| 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
+|---|---|---|---|
+| 0. 回合计数：加 `round` 与 `seatTurn` | 新增 `s.round`（走完一圈 +1）与 `s.seatTurn[席位]`（每个人自己的第几手）；把「等 N 回合」「第 N 回合起血战」「冷却/到期/回血」改读这两个；`s.turn` 降成「行动序号（版本号）」，只给回放、乐观锁、战报流水用，不再参与判定 | `tsc` 绿 + `test:rules` 全绿；3 人局里血战按「轮」触发（不再被 2 人局的 50 触发）；收容物「3 个自己方回合」与 `seatTurn` 一致；老存档没 `round` 也能读（只写在 `save-migrate.ts`） | 未完成 |
+| 1. 席位表数据化（行为零变化） | 新增 `s.seats: Seat[]`，`Seat = { id, controller, priority, team, color }`；`seatsOf(s)` 从它派生；2/3/4 家配置只是填一张默认表；`playerCount` 变成兼容输入、不再是唯一真相 | `tsc` 绿 + `test:rules` 全绿（1482 条一条不改）；2/3/4 家对局行为与改前一致（快照对比） | 未完成 |
+| 2. 优先级轮转 + 中途加席 | `nextSeat` 改为按（优先级降序，id 升序）取下一个，跳过出局/隐藏席位；加 `addSeat`（关卡事件/扩展动作把新席位加进 `s.seats`）；加 `removeSeat`（出局语义挪到席位，不再绑 `PlayerId`） | 新席位默认无城无兵、参与轮转；中途加入的席位按优先级自然轮到；`test:rules` 全绿 + 一个「两家局中途加第三家」的回归用例 | 未完成 |
+| 3. 收容物切到独立席位、清理绕法 | 收容物各占一个席位（彼此天然互打、同类同席天然互不打）；去掉 `uncontrolled` / `canHitAllies` 的必要性；把「玩家回合开头跑」与「AI 接管层」两份自动行动逻辑收成一份；AI 补「非作战席位不造兵、不升级」 | 收容物在独立席位下行为与现状一致（对照测试）；`uncontrolled`/`canHitAllies` 只剩兼容读取；`test:rules` 全绿 | 未完成 |
+| 4. 动态席位（可后置） | 战斗**中途**加一个新阵营且能带兵入场：`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位 | 中途加入的新阵营能正常行动、能被打、能结算胜负；`test:rules` + `test:ui` 全绿 | 未完成 |
+
+---
+
+## 二、最终图景（用户 2026-12-18 定的目标）
+
+玩家或 AI 控制一个**席位**；席位是数据，字段包括：
+
+- `id`：是谁（一局内唯一）
+- `controller`：谁在操作它（某个玩家 / 某个版本的 AI）
+- 行动优先级：一个回合里**数字大的先动**；数字相同再比 `id`
+- 队伍：同一队伍无法相互攻击
+- 阵营颜色：可以指定；不写就是灰色
+- ……以后还能往上加字段
+
+**回合流转**：开始回合 → 优先级高的席位先动 → 依次结束回合 → 全部动完后**回合数 +1**。
+
+带来的好处（也是改造的理由）：
+
+- 战斗过程中**加入新阵营**成为可能；
+- 每种收容物可以**单独一个阵营**——天然不会内部攻击、天然攻击所有其他人；
+- 不再需要专门写「中立不中立」这件事；
+- 一局出现 10 个阵营也能按顺序执行。
+
+---
+
+## 三、现状有什么（2026-12-18 核对）
+
+**阵营是写死的固定座位。**
+- `PlayerId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F'`（`src/core/types.ts:19`），`PLAYER_ORDER` 固定 6 个。
+- 一局坐几家由 `config.playerCount` 决定：`seatsOf(s) = PLAYER_ORDER.slice(0, playerCount)`（`types.ts:31`）。**开局钉死，中途加不了人。**
+- 唯一能「中途登场」的是关卡隐藏席位（`seats.hidden`）：开局不占回合、不算出局，靠 `deploy` 事件上场；但**只有关卡**能用。
+
+**「回合」只有一个 `s.turn`，每次换手就 +1**（`rules.ts` 的 `doEndTurn`：`s.turn += 1`）。
+- 所以两人局里 A 结束（+1）、B 结束（+1），「第 3 回合」其实是 A 的第二手。
+- `s.turn` 数的是**行动次数**，不是「轮」。要算「我的第几个回合」，现在没有现成的数；`bloodTurnOf` 只能拿 `人数 / 2` 去缩放一个 50。
+- 收容物里**算得对的地方都是自己攒计数**：雕像复活每自己回合 `ticks + 1`、蜡像增殖用 `wax:prolif`。**凡是用 `s.turn` 做「等 N 回合」的，都沾了「别人的回合也数进去」这个错。**
+
+**收容物不是中立。** 它们挂在 A/B 名下，靠三样各写一遍的绕法：
+- `uncontrolled`（不受玩家控制，只听自己的单兵 AI）
+- `canHitAllies`（能打自己人）
+- `sameTeam`（「敌我」判据，只认 `owner`）
+—— 于是「不是我的兵、却能打我」要到处补判断。
+
+**规模（改动面）**：`rules.ts` 里读 `.owner` 192 处；`sameTeam(` 33 处；`s.current` 66 处；`seatsOf(` 在 16 个文件里；`Record<PlayerId,…>` 68 处。
+
+---
+
+## 四、要提前定下来的几件事
+
+1. **`s.turn` 的语义**
+   `s.turn` 保留为「行动序号 = 版本号」：只给回放、乐观锁、战报流水用，不参与任何判定。判定一律改读 `s.round`（轮）或 `s.seatTurn[id]`（我的第几手）。
+
+2. **席位的 id 是固定 6 槽还是开放集合**
+   - 只扩到 `'A'..'Z'`、`playerCount` 放开 → 改动较小；
+   - 真正开放（任意字符串、想加多少加多少）→ 68 处 `Record<PlayerId,…>` 都要变 Map/Record<string>，颜色/名字/联机座位改按 id 查。
+   建议先走**中间路**：`PlayerId` 扩到字符串、`playerCount` 降成兼容输入；**第 4 期再放开任意席位**。
+
+3. **优先级同值比 id**：`nextSeat` 在「存活且参与轮转」的席位里，按（priority 降序，id 升序）取下一个。
+
+4. **队伍与颜色**：`sameTeam` 从 `config.level.seats.teams` 改为读席位的 `team`；没有 `team` 就按「各自一队」（= 谁都能打谁）。颜色按 `Seat.color`，缺省灰。
+
+---
+
+## 五、每期要动哪里（给动手的人查）
+
+**第 0 期（回合计数）**
+- 加 `s.round`：`doEndTurn` 末尾判断「走完一圈」再 +1。
+- 加 `s.seatTurn[id]`：轮到自己时 +1。
+- 改读这两个的地方：`bloodTurnOf` 及血战那几条钩子（`expansions.ts:2115-2125`）、`level-challenges` 的 `max`/`check.turn` 门槛、`grantTempAbility`/`patchTerrain` 的 `until`、`revealed.until`、技能冷却 `skillCd` 的 −1（`turnStartSkills` 里本来就按自己回合减，不用动）、`action-points` 的 `ledgerTurn`、肉鸽 `raid.nextWaveTurn`、收容物的 `pocketNextPulseTurn` 与孽蜥「下一回合 +1」的 `pending.turn`。
+- 老存档兼容只写进 `src/core/save-migrate.ts`：没有 `round` 就按 `turn / seatsOf.length` 补。
+
+**第 1 期（席位表）**
+- 新增 `s.seats`；`seatsOf` 读表；`config.playerCount` 保留为输入，由开局生成默认表时使用。
+- 不删任何旧接口，行为一个字不变。
+
+**第 2 期（优先级轮转 + 加席）**
+- `nextSeat` 改排序；新增 `addSeat` / `removeSeat`。
+- `deploySeat` 的思路可复用（它已经在做「把隐藏席位叫上场」），但要从「关卡专用」放宽成「任意时刻」。
+
+**第 3 期（收容物独立席位）**
+- 收容物不再挂 A/B 名下；`sameTeam` 天然成立 → 可逐步删除 `uncontrolled` / `canHitAllies` 的特判（先并存验证，再删）。
+- 两套自动行动逻辑（`rules.ts` 的 `runUncontrolledForTurn` 在玩家回合开头跑；`unit-ai-turn.ts` 的 `primeUnitClaims` 在 AI 席位跑）收成一份。
+
+**第 4 期（动态席位）**
+- `deploy` 能在任意时刻给新席位放城/放兵；UI 颜色、战报过滤、`checkWinner`/`sameTeam` 认新席位。
+
+---
+
+## 六、已知的坑（动手前看）
+
+- **颜色 / 名字 / 存档 / 联机**：现在都按 `PLAYER_ORDER` 的位置推；席位有 `color` 后要改成按 `id` 查。
+- **`Record<PlayerId,…>` 68 处**：`PlayerId` 一改开放字符串，tsc 会把该改的地方顶出来——按这张清单走。
+- **AI 的「谁是敌人」**：`ai.ts` / `ai-v3.ts` 现在按 `owner !== me` / `enemySeats` 推导；有「队伍」后要改成 `!sameTeam`，否则同队互相打分、互相当敌人。
+- **`isEliminated`**：出局语义要挪到席位上（无城/无兵/隐藏），别继续绑在 `PlayerId` 上。
+- **「回合」和「轮」不能混**：能看见玩家界面上「第 N 回合」指的是 `round`，日志/回放里「第 N 手」指的是 `turn`。
+
+---
+
+## 七、不做的事
+
+- 不把 `'N'` 塞进 `PlayerId`（旧方案 C 已否）。
+- 不碰 v4（`src/core/v4/`）。
+- 不为了好看批量改测试；测试只守规则，不钉数值和文案（见 AGENTS.md 二·二）。
