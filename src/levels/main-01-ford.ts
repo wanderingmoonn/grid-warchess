@@ -99,10 +99,10 @@ export const mainFord: LevelDef = {
   /*
    * 赢法照旧：把那个弓手打掉（`B` 赢的条件反过来看，就是玩家要保的）。
    *
-   * 这里写的是 `winner: 'B', loser: 'A', unitType: 'archer'`——
-   * 意思是"弓手没了，B 赢"。所以玩家要做的正好相反：**保住弓手、打完敌人**。
+   * 这里写的是 `keepTarget`（2026-12-18 第 2 步拆了 `assassinate`）——
+   * 意思是"A 的弓手没了，A 输"。所以玩家要做的正好相反：**保住弓手、打完敌人**。
    */
-  goals: [{ kind: 'assassinate', winner: 'B', loser: 'A', unitType: 'archer', label: '我方弓手' }],
+  goals: [{ kind: 'keepTarget', seat: 'A', unitType: 'archer', label: '我方弓手' }],
   challenges: [
     {
       id: 'ford-fast',

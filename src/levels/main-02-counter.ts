@@ -170,8 +170,8 @@ export const mainCounter: LevelDef = {
   /*
    * 把**两个骑士**都打掉才算赢。
    *
-   * `assassinate` 的语义是"`loser` 场上再没有该兵种的兵"，所以两个骑士
-   * 自动变成"两个都打掉"，不用改写法。
+   * 这里写的是 `killTarget`（2026-12-18 第 2 步拆了 `assassinate`）——
+   * 意思是"打死 B 的骑士 → A 赢"。所以两个骑士自动变成"两个都打掉"，不用改写法。
    *
    * ── 2026-12-06 修的 bug：这里原来还写着 `hussar` ────────────────
    *
@@ -182,7 +182,7 @@ export const mainCounter: LevelDef = {
    * 玩家反馈的是"这一关太难"。难和不可能赢，在同一张关卡上感觉是差不多的，
    * 所以这个 bug 藏了一阵没人发现。**换关卡里的兵种时，`goals` 要一起查。**
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'knight', label: '骑士' }],
+  goals: [{ kind: 'killTarget', seat: 'A', unitType: 'knight', label: '骑士' }],
   challenges: [
     {
       id: 'counter-fast',

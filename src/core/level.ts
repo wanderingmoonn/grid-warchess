@@ -570,13 +570,26 @@ export type LevelGoal =
    */
   | { kind: 'escort'; seat: PlayerId; zone: LevelZone; unitType?: string; label?: string; group?: number }
   /**
-   * 斩首：`loser` 场上再没有该兵种的兵时，`winner` 赢。
+   * 击杀目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
+   * **把对手（敌方）这个兵种打光 → `seat` 赢**。
    *
-   * **限制**：这个兵种必须是"造不出来、这一关独有"的（关卡部署摆上去的那个）。
-   * 否则对方一边死一边补同型兵，这个条件永远不会成立。P4 里没有关卡用它，
-   * 留待以后给单位加"标记"之后再用它做真正的首领。
+   * 「对手」= 所有不同队的席位（`sameTeam` 那套口径）；2 人局就是那一家。
+   * `unitType` 不写 = 对方**兵全打光**才算（"清场"，不是"斩某个兵种"）。
+   *
+   * **限制**：指定 `unitType` 时那个兵种最好是"造不出来、这一关独有"的
+   * （`summonedOnly: true`）。否则对面一边死一边补同型兵，这个条件很难成立。
    */
-  | { kind: 'assassinate'; winner: PlayerId; loser: PlayerId; unitType?: string; label?: string; group?: number }
+  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
+  /**
+   * 保护目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
+   * **`seat` 自己的这个兵种死光 → 这一席输**。
+   *
+   * 多人局口径（用户 2026-12-18）：只判**这一席输**，其他席位继续战斗决出后续胜负；
+   * 不凭空给某个对手判赢。两人局里「这一席输了」= 对手赢。
+   *
+   * `unitType` 不写 = `seat` 的**兵全死光**才算（"全灭"）。
+   */
+  | { kind: 'keepTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
   /**
    * 攒钱：这一席手上金币到 `amount` 就算赢。
    *
@@ -710,7 +723,7 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
     return `对方要打下${what}`;
   }
   /*
-   * `label` 是**目标所有者自己起的名字**（第二关写的是"我方弓手"）。
+   * `label` 是**作者自己起的名字**（第二关写的是"我方弓手"）。
    * 从对面念的时候必须换掉"我方/敌方"这两个词，否则会念出
    * "消灭对方全部我方弓手"——2026-12-05 顶栏就是这个毛病。
    *
@@ -718,25 +731,16 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
    */
   const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
   const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
-  const mine = !me || goal.loser === me;
-  const what = mine ? raw : flip(raw);
-  if (me && goal.loser === me) {
-    /*
-     * 这是我"不能被消灭"的一方（第二关的弓手）。
-     * 说成"保住"比说"别被杀"顺口，而且直接告诉玩家该干什么。
-     */
-    return `保住${what}，消灭对方`;
+  if (!me || goal.seat === me) {
+    /* 站在 `seat` 这一边说 */
+    if (goal.kind === 'keepTarget') return `保住${raw}`;
+    // 击杀目标：把对手的这个兵种打光。名字里已写归属（"对方弓手"）就别再补"对方"
+    return /对方|敌方/.test(raw) ? `消灭${raw}` : `消灭对方全部${raw}`;
   }
-  /*
-   * 念法只有一种，但要看名字里有没有"对方"这个词：
-   *
-   *   · 作者起的名字里**没提谁家的人**（"守将""信使""主力"）→ 补一句"对方"，
-   *     说清是谁家的：**消灭对方全部「守将」**；
-   *   · 名字里已经写了归属（翻过来之后是"对方弓手"）→ 再说"对方"就重复了：
-   *     ~~消灭对方全部对方弓手~~ → **消灭对方弓手**。
-   */
-  if (/对方|敌方/.test(what)) return `消灭${what}`;
-  return `消灭对方全部${what}`;
+  /* 站在对面（会被打的一方）说 */
+  const theirs = flip(raw);
+  if (goal.kind === 'keepTarget') return `对方要消灭${theirs}`;
+  return `保住${theirs}`;
 }
 
 /**
@@ -1807,7 +1811,7 @@ export const LEVELS: LevelDef[] = [
      * （2026-11-18 实测：把守将删掉之后交棒，胜者仍是"未决"）。
      */
     goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'warden', label: '守将', group: 1 },
+      { kind: 'killTarget', seat: 'A', unitType: 'warden', label: '守将', group: 1 },
       { kind: 'survive', seat: 'B', untilTurn: 18, group: 2 },
     ],
     events: [
@@ -2412,7 +2416,7 @@ export const LEVELS: LevelDef[] = [
       ],
     },
     goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
+      { kind: 'killTarget', seat: 'A', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
     ],
     events: [
       {
@@ -3845,23 +3849,18 @@ function normalizeGoals(
       continue;
     }
 
-    if (kind === 'assassinate') {
-      const winner = seatOf(g.winner, '胜利条件「斩首」的获胜方');
-      const loser = seatOf(g.loser, '胜利条件「斩首」的被斩方');
-      if (!winner || !loser) continue;
-      if (winner === loser) {
-        errors.push('胜利条件「斩首」的获胜方和被斩方是同一家');
-        continue;
-      }
+    if (kind === 'killTarget' || kind === 'keepTarget') {
+      const label = kind === 'killTarget' ? '击杀目标' : '保护目标';
+      const seat = seatOf(g.seat, `胜利条件「${label}」的那一方`);
+      if (!seat) continue;
       const unitType = typeof g.unitType === 'string' && g.unitType.trim() ? g.unitType.trim() : undefined;
-      const label = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
+      const unitLabel = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
       out.push({
-        kind: 'assassinate',
-        winner,
-        loser,
+        kind,
+        seat,
         ...(unitType ? { unitType } : {}),
-        ...(label ? { label } : {}),
-        ...groupOf(g.group, '斩首', errors),
+        ...(unitLabel ? { label: unitLabel } : {}),
+        ...groupOf(g.group, label, errors),
       });
       continue;
     }
@@ -3935,7 +3934,7 @@ function normalizeGoals(
       continue;
     }
 
-    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / assassinate / takeCity / gold / waxBelow）`);
+    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / killTarget / keepTarget / takeCity / gold / waxBelow）`);
   }
   return out.length > 0 ? out : undefined;
 }

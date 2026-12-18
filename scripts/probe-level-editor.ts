@@ -237,14 +237,14 @@ check(
   hiddenNoDeploy.map((i) => i.text).join(' | '),
 );
 
-// 8.6 assassinate 的目标能被造出来 → **只警告**（难成立，但不是不可能；
+// 8.6 击杀目标的目标能被造出来 → **只警告**（难成立，但不是不可能；
 //     编辑器不替作者做这个决定，2026-11-16 定的口径）
 const buildableGoal = issuesOf(
-  sample({ goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'militia' }] }),
+  sample({ goals: [{ kind: 'killTarget', seat: 'A', unitType: 'militia' }] }),
 );
 check(
   buildableGoal.some((i) => i.severity === 'warn' && i.text.includes('一直补人')),
-  '斩首目标选了能造出来的兵种 → 警告',
+  '击杀目标选了能造出来的兵种 → 警告',
   buildableGoal.map((i) => `${i.severity}:${i.text}`).join(' | '),
 );
 check(

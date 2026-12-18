@@ -97,10 +97,12 @@ export function musouDefense(d: Defense): LevelDef {
     onlyGoals: true,
     goals: [
       { kind: 'takeCity', seat: 'B', target: 'A', label, group: 1 },
-      { kind: 'assassinate', winner: 'B', loser: 'A', label: d.defenders, group: 2 },
+      // 守军全灭 → A 输（保护目标：`keepTarget`）
+      { kind: 'keepTarget', seat: 'A', label: d.defenders, group: 2 },
       // 换手时先判胜负再刷兵。末波登场的下一手才允许全歼或斩首胜利。
       { kind: 'survive', seat: 'A', untilTurn: lastTurn + 1, group: 3 },
-      { kind: 'assassinate', winner: 'A', loser: 'B', ...(d.target ?? { label: '来袭敌军' }), group: 3 },
+      // 全歼来敌 → A 赢（击杀目标：`killTarget`）
+      { kind: 'killTarget', seat: 'A', ...(d.target ?? { label: '来袭敌军' }), group: 3 },
     ],
   };
 }

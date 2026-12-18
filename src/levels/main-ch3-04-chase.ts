@@ -406,9 +406,8 @@ export const mainCh3Chase: LevelDef = {
   ],
   goals: [
     {
-      kind: 'assassinate',
-      winner: 'A',
-      loser: 'B',
+      kind: 'killTarget',
+      seat: 'A',
       unitType: 'fugitive',
       label: '那个信使',
     },

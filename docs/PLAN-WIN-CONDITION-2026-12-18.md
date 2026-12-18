@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 0. 方案定稿 | 讨论定下：按规则枚举（`MatchOutcome`）、`assassinate` 拆成 `killTarget`/`keepTarget`、删三个豁免、`hidden` 改成 `addSeat` | 用户确认方案 | **完成**（2026-12-18） |
 | 1. 加 `MatchOutcome` 枚举 | 由 `config` 推导 `outcomeOf(s)`；`checkWinner` 的三个早退（`godMode`/`holdWinner`/`examId`）和 `level` 分支改成读它。**行为不变** | `test:rules` 全绿（一条测试不改） | **完成**（2026-12-18；tsc 绿 + `test:rules` **1515 项全绿**，一条测试没改） |
-| 2. 拆 `assassinate` | `killTarget`（打死某席位的某兵种→那席赢）/ `keepTarget`（该兵种死了→那席**输**，其他席位继续打）；改 11 处关卡 + `goalText` + 编辑器 + 判定 | 每个旧 assassinate 都能对应到一个新 kind；2 人局行为等价 | 未完成 |
+| 2. 拆 `assassinate` | `killTarget`（**打光对手**的这个兵种→那席赢）/ `keepTarget`（**这一席**的这个兵种死光→那席**输**，其他席位继续打）；改 11 处关卡 + `goalText` + 编辑器 + 判定 | 每个旧 assassinate 都能对应到一个新 kind；2 人局行为等价 | **完成**（2026-12-18；tsc 绿、`test:rules` **1517**、`test:ui` **483** 全绿；新增 2 条规则测试） |
 | 3. 删三个豁免 | 删 `cityless` / `hasPendingSpawn` / `freshSeats`；出局只留 `standard` 且 ≥3 人时；`nextSeat` 的空壳跳过和 `isEliminated` 合并成一处 | 删完跑 3.5 那批测试确认没退化 | 未完成 |
 | 4. `hidden` → `addSeat` | `SeatInit` 加 `units`/`cityEra`；事件 `addSeat` 带 `city`/`cityEra`/`units`；黄雀改写；删 `hidden` 全链路（`seats.hidden`/`isHiddenSeat`/`deploySeat`/`levelState.hidden`） | 黄雀实机：第 8 次行动 C 带着铁器城 + 5 个兵登场 | 未完成 |
 | 5. 登记 3 套 manual 入口 | `outcomeOf`（肉鸽）/ `runGodFight`（上帝）/ `settleStage`（远征）各加一句「走 manual，不走 checkWinner」；`GUIDE-LEVEL-AUTHORING.md` 第 7 节改新口径 | 文档 + 注释 | 未完成 |
@@ -104,24 +104,27 @@
 
 | 新 kind | 含义 | 判定 | 2 人局等价于 |
 |---|---|---|---|
-| **`killTarget`** | 打死 `seat` 的 `unitType` 兵 → `seat` 赢 | 该兵种场上没有存活单位 | 旧 `winner = 我` |
-| **`keepTarget`** | `seat` 的 `unitType` 兵**死了 → 那一席输**，其他席位继续打 | 该兵种没了 → `seat` 输 | 旧 `winner = 敌` |
+| **`killTarget`** `{ seat, unitType }` | **把对手**的这个兵种打光 → `seat` 赢 | 除 seat/队友之外的席位都没了这个兵种 | 旧 `winner = 我` |
+| **`keepTarget`** `{ seat, unitType }` | **`seat` 自己**的这个兵种死光 → 那一席输，其他席位继续打 | `seat` 没了这个兵种 → `seat` 输 | 旧 `winner = 敌` |
 
 **`keepTarget` 多人局口径（用户 2026-12-18 拍板）**：只判**这一席输**，其他席位继续战斗决出后续胜负。
-不凭空给某个对手判赢。
+不凭空给某个对手判赢。实现：这一席记进 `s.out`（和认输同一口径，`isEliminated` 认它）；
+两人局里 seat 输了自然只剩对手 → `keepTargetWinner` 返回对手。
 
-涉及 11 处关卡（全部要改）：
-- `main-01-ford`（旧 winner B, loser A → `keepTarget` A）
-- `main-02-counter`（→ `killTarget` A）
-- `main-ch2-01-recon`（→ `killTarget` A）
-- `main-ch2-04-stronghold`（→ `killTarget` A）
-- `main-ch3-04-chase`（→ `killTarget` A）
-- `main-ch4-01-contact`（→ `killTarget` A）
-- `main-ch4-04-iron-dock`（→ `killTarget` A）
-- `musou-defense`（2 条 → 拆）
-- `tutorial-build` / `tutorial-crossing` / `tutorial-supply`
+**12 处旧 assassinate → 新 kind 的对照**：
+- `main-01-ford`（winner B, loser A, archer）→ `keepTarget { seat: A, unitType: archer }`
+- `main-02-counter` → `killTarget { seat: A, unitType: knight }`
+- `main-ch2-01-recon` → `killTarget { seat: A, unitType: archer }`
+- `main-ch2-04-stronghold` → `killTarget { seat: A, unitType: harbinger }`
+- `main-ch3-04-chase` → `killTarget { seat: A, unitType: fugitive }`
+- `main-ch4-01-contact` → `killTarget { seat: A }`
+- `main-ch4-04-iron-dock` → `killTarget { seat: A, unitType: boat_boss }`
+- `musou-defense` 两条：守军 `keepTarget { seat: A }` / 来敌 `killTarget { seat: A }`
+- `tutorial-crossing` → `keepTarget { seat: A, unitType: archer }`；`tutorial-build` / `tutorial-supply` → `killTarget { seat: A }`
+- 内置 demo 关（`level:behead` 守将、邪龙 `corpse-emperor`）→ `killTarget { seat: A, … }`
 
-`validateLevel` 把旧 `assassinate` 标成已废弃、报错提示改写新写法。
+**`validateLevel` 不再认 `assassinate`**（未知 kind 报错，列出 `killTarget / keepTarget`）。
+`keepTarget` 的 `seat` 也进了 `onlyGoals` 的"目标方"集合（否则无双守城 A 的兵打光判不出输）。
 
 ---
 

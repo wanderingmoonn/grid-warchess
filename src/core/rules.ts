@@ -5055,9 +5055,19 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     return stillHolding ? null : goal.seat;
   }
 
-  // 其余 kind 都在上面 return 了；这里以下只剩 assassinate（帮助 TS 收窄）
-  if (goal.kind !== 'assassinate') return null;
-  // assassinate：被斩那一方场上已经没有这个兵种的兵了
+  /*
+   * ── 击杀目标 `killTarget` / 保护目标 `keepTarget`（2026-12-18 第 2 步）──
+   *
+   * 原来一种 `assassinate { winner, loser, unitType }` = "`loser` 的某兵种打光 → `winner` 赢"。
+   * 2 人局里两种语义碰巧等价（打死对面就是赢），≥3 人局会歧义，拆开：
+   *
+   *   · `killTarget { seat, unitType }` = **对手的这个兵种打光 → `seat` 赢**
+   *     （"对手" = 不同队的所有席位；2 人局就是那一家）
+   *   · `keepTarget { seat, unitType }` = **`seat` 的这个兵种死光 → `seat` 输**
+   *     （多人局只判这一席输，其他席位继续打；只有"只剩一家对手"时它才返回那一家）
+   */
+  if (goal.kind === 'keepTarget') return keepTargetWinner(s, goal);
+  if (goal.kind !== 'killTarget') return null;
   /*
    * 先确认这个兵种在本局**存在**。
    *
@@ -5066,13 +5076,53 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
    * 宁可这条目标不成立，也不要白送一场胜利。
    */
   if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
+  /* 对手 = 除了 seat 和它队友以外的席位 */
+  const foes = seatsOf(s).filter((p) => p !== goal.seat && !sameTeam(s, p, goal.seat));
   const stillThere = s.units.some(
-    (u) => u.owner === goal.loser && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
+    (u) => foes.includes(u.owner) && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
   );
   if (stillThere) return null;
   if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
-    city.owner === goal.loser && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
-  return goal.winner;
+    foes.includes(city.owner ?? '') && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
+  return goal.seat;
+}
+
+/**
+ * `keepTarget`：这一席的某个兵种死光 → 这一席输。
+ *
+ * 返回**已经输了的那一席**（不是赢家）。多人局口径（用户 2026-12-18）：
+ * 只判这一席输，其他席位继续战斗决出后续胜负；不凭空给某个对手判赢。
+ *
+ * 兵种不存在（写错了 id）= 条件不生效，免得一开局就把这一席判死。
+ */
+function keepTargetLoser(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
+  if (goal.kind !== 'keepTarget') return null;
+  if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
+  const stillThere = s.units.some(
+    (u) => u.owner === goal.seat && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
+  );
+  if (stillThere) return null;
+  return goal.seat;
+}
+
+/**
+ * `keepTarget` 在 `singleGoalWinner` 里：**这一席输了 → 对手赢**。
+ *
+ * 只在「只剩一家对手」（2 人局，或盟友之外只剩一家）时成立；≥3 人局里返回 null
+ * （其他席位继续战斗，由 `checkWinner` 后面的默认胜负去算）。
+ * 这条给无双守城这种 **onlyGoals 且 `keepTarget` 用来当"守军全灭即败"** 的关卡用：
+ * 它的 `goalSeats` 里全是自己人（takeCity seat=B 之类），不靠 `goalSeats` 那套
+ * 「目标方全灭 → 判对手赢」推不出来。
+ */
+function keepTargetWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
+  if (goal.kind !== 'keepTarget') return null;
+  if (keepTargetLoser(s, goal) === null) return null;
+  /* 无双守城：守军打光但城还在、钱够复活 → 先不判输（等玩家点城市复活） */
+  if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
+    city.owner === goal.seat && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
+  const foes = seatsOf(s).filter((p) => p !== goal.seat && !sameTeam(s, p, goal.seat));
+  if (foes.length !== 1) return null;
+  return foes[0]!;
 }
 
 function checkWinner(s: GameState): PlayerId | null {
@@ -5111,6 +5161,36 @@ function checkWinner(s: GameState): PlayerId | null {
    * 用 `checkWinner` 重新赋 winner——直接写会被下一次判定覆盖。
    */
   if (s.levelState?.decided) return s.levelState.decided;
+
+  /*
+   * ── 保护目标 `keepTarget`（2026-12-18 第 2 步）──
+   *
+   * 这一席的某个兵种死光 → **这一席输**（不是"判谁赢"）。
+   * 多人局口径（用户 2026-12-18）：只判这一席输，其他席位继续战斗决出后续胜负。
+   * 所以这里不直接 return 赢家，而是把这一席按「已经退出」记进 `s.out`——
+   * 和认输同一口径（`isEliminated` 认它），它不再轮回合、不再参与"剩几家"；
+   * 剩下的席位照常由后面的分组 / 默认胜负算出赢家。
+   *
+   * 两人局里「这一席输了」= 对手赢——后面那截自然会得出这个结论。
+   */
+  const keepTargetFails = (s.config.level?.goals ?? [])
+    .map((g) => keepTargetLoser(s, g))
+    .filter((x): x is PlayerId => x !== null);
+  if (keepTargetFails.length > 0) {
+    /*
+     * 无双「同归于尽且仍能复活」：守军打光但城还在、钱够复活 →
+     * 先判"输"会让玩家没机会点城市复活。所以这一条留给后面的 musou 判断处理。
+     */
+    const musouRevivable = (loser: PlayerId): boolean =>
+      !!s.levelState?.musouRoster && isMusouPlayer(s, loser) &&
+      s.cities.some((city) => city.owner === loser && musouRevivalOptions(s, city).some((o) => !o.reason));
+    for (const loser of keepTargetFails) {
+      if (musouRevivable(loser)) continue;
+      if ((s.out ?? []).includes(loser)) continue;
+      s.out = [...(s.out ?? []), loser];
+      pushLog(s, loser, `${s.players[loser]?.name ?? loser} 的目标兵种全灭，出局`, true);
+    }
+  }
 
   /*
    * 关卡目标：**提前**宣布赢。
@@ -5162,7 +5242,7 @@ function checkWinner(s: GameState): PlayerId | null {
       if (allHold && seat) {
         // 同归于尽且仍能复活时，等守军真正回场后再结算末波。
         if (s.levelState?.musouRoster && isMusouPlayer(s, seat) &&
-          goals.some((g) => g.kind === 'assassinate' && g.loser === seat && !g.unitType) &&
+          goals.some((g) => g.kind === 'keepTarget' && g.seat === seat && !g.unitType) &&
           !s.units.some((u) => u.owner === seat && u.hp > 0)) continue;
         return seat;
       }
@@ -5197,7 +5277,14 @@ function checkWinner(s: GameState): PlayerId | null {
     if (onlyGoals) {
       const goalSeats = new Set<PlayerId>();
       for (const g of goals) {
-        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive' || g.kind === 'waxBelow') {
+        /*
+         * 有 `seat` 的所有目标（含 2026-12-18 第 2 步新拆的 `killTarget` / `keepTarget`）。
+         * 少了 `keepTarget` 的话，这一关「目标方被打光」就永远判不出输——
+         * 例：无双守城 A 的兵打光（`keepTarget seat=A`），只有它还活着才不判；
+         * 它的兵打光了就该判 B 赢。
+         */
+        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive' || g.kind === 'waxBelow'
+          || g.kind === 'killTarget' || g.kind === 'keepTarget') {
           goalSeats.add(g.seat);
         }
       }

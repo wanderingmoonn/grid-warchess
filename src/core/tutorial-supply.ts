@@ -89,7 +89,7 @@ export const supply: LevelDef = {
    * 不接管"怎么算输"（见 `rules.ts` 的 `checkWinner` 注释）。
    * 所以输的那一半还得靠事件。
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+  goals: [{ kind: 'killTarget', seat: 'A' }],
   events: [{
     id: 'supply-city-fell',
     when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 },

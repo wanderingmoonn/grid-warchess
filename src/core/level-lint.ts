@@ -359,20 +359,21 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
       }
       continue;
     }
-    if (goal.kind !== 'assassinate') continue;
+    if (goal.kind !== 'killTarget' && goal.kind !== 'keepTarget') continue;
     /*
-     * 斩首的目标必须是"造不出来"的兵种。
+     * 目标兵种必须是"造不出来"的兵种。
      *
-     * 否则对面一边死一边补，`assassinate` 永远不会成立——玩家会以为"我明明杀了他"。
+     * 否则对面一边死一边补，这个条件永远不会成立——玩家会以为"我明明杀了他"。
      * 正确写法是在 `level.units` 里自带一个 `summonedOnly: true` 的单位。
      */
     const type = goal.unitType;
     if (!type) continue;
     const def = known[type];
+    const label = goal.kind === 'killTarget' ? '击杀目标' : '保护目标';
     if (!def) {
       out.push({
         severity: 'error',
-        text: `「斩首」的目标兵种「${type}」不存在，这个条件永远不会成立（不是白送胜利，是永远打不完）。`,
+        text: `「${label}」的兵种「${type}」不存在，这个条件永远不会成立（不是白送胜利，是永远打不完）。`,
       });
     } else if (def.summonedOnly !== true) {
       /*
@@ -384,7 +385,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
        */
       out.push({
         severity: 'warn',
-        text: `「斩首」的目标「${def.name}」玩家造得出来，对面会一直补人，条件很难成立。想让它可靠，在 units 里给它加 summonedOnly: true。`,
+        text: `「${label}」的「${def.name}」玩家造得出来，对面会一直补人，条件很难成立。想让它可靠，在 units 里给它加 summonedOnly: true。`,
       });
     }
   }

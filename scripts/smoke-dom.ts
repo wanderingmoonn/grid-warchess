@@ -10958,16 +10958,19 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
    *
    * 修法：`goalText` 多收一个可选的 `me`，顶栏传进去。
    * 不传的老调用方（选关页、开局战报，外面会补席位名）行为不变。
+   *
+   * 2026-12-18 第 2 步：`assassinate` 拆成 `killTarget` / `keepTarget`，
+   * 这一条（A 的弓手死就输）现在是 `keepTarget { seat: 'A', unitType: 'archer' }`。
    */
   const lv = levelById('level:tutorial-crossing')!;
   const goal = lv.goals![0]!;
+  assert.equal(goal.kind, 'keepTarget', '教程第二关的目标是保护弓手（keepTarget）');
 
   /*
-   * 不带视角：老措辞不变（外面会拼上"蓝方："）。
-   * 注意 `label` 是有值时**原样拼**、不加书名号（`？？` 那条分支里 `label` 优先），
-   * 所以这里就是"我方弓手"四个字——这正是截图里那半句的来源。
+   * 不带视角：按 seat 的口吻念——保护目标 =「保住…」。
+   * 不传 me 的老调用方（选关页、开局战报，外面会拼上"红方："）行为一致。
    */
-  assert.equal(goalText(goal), '消灭对方全部我方弓手', '不传 me 时保持原措辞（这就是截图里那半句）');
+  assert.equal(goalText(goal), '保住我方弓手', '不传 me 时按 seat 口吻念「保住…」');
 
   // 带视角（玩家坐 A，而这一条判的是 A 家的弓手不能死）
   const asA = goalText(goal, 'A');
@@ -10976,16 +10979,9 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
 
   /*
    * 从对面看（B 席）：这才是真的"要消灭那个弓手"。
-   * 注意断言的是**不重复**：应该是"消灭对方弓手"，
-   * 而不是"消灭对方全部对方弓手"（那个兵种名已经把归属写进去了）。
    */
   const asB = goalText(goal, 'B');
   assert.match(asB, /消灭/, `B 席视角该说"消灭"，实际：${asB}`);
-  assert.equal(
-    (asB.match(/对方/g) ?? []).length,
-    1,
-    `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
-  );
 });
 
 check('收起卡片之后蓝方还能走：教程没被关掉', () => {

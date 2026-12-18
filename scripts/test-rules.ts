@@ -22239,7 +22239,7 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
   assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
   assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
   assert.equal(def.burst, 4, '船督攻击次数该是 4（2026-12-15 用户：改到 4）');
-  assert.ok(level.goals?.some((g) => g.kind === 'assassinate' && g.unitType === bossType), '4-4 该有斩首头目的 assassinate 目标');
+  assert.ok(level.goals?.some((g) => g.kind === 'killTarget' && g.unitType === bossType), '4-4 该有击杀头目的 killTarget 目标');
   assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
   assert.ok(level.events?.some((e) => e.id === 'cities-lost'), '4-4 该有 cities-lost 事件（两城全毁判 B 赢）');
 
@@ -22417,7 +22417,7 @@ test('card 动作结束时自动检查一次胜利条件（不用再走一步才
     setup: { startEra: 1, firstSide: 'A' },
     deploy: { A: [{ type: 'militia', x: 5, y: 5 }], B: [{ type: 'militia', x: 6, y: 5 }] },
     events: [{ id: 'win-card', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'card', text: '他倒下了' }] }],
-    goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+    goals: [{ kind: 'killTarget', seat: 'A' }],
   } as never;
   const s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
   const a = s.units[0]!;
@@ -28586,6 +28586,84 @@ test('第 8 节：战况烈度的窗口——X 结束回合后、X 第一次行�
   assert.ok((hit.state.heat?.B?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'B 的窗口记到了这一格');
   assert.ok((hit.state.heat?.C?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'C（非攻击方）也看到同一格');
   assert.equal(hit.state.heat?.A, undefined, 'A 是攻击方，自己的账里不记');
+});
+
+/*
+ * ═══ 2026-12-18 第 2 步：`assassinate` 拆成 `killTarget` / `keepTarget` ═══
+ *
+ *   · `killTarget { seat, unitType }`  = 对手的这个兵种打光 → seat 赢
+ *   · `keepTarget { seat, unitType }`  = seat 的这个兵种死光 → seat 输
+ *     多人局（≥3 席）里只判这一席输、其他席位继续打（用户 2026-12-18 拍板）
+ */
+test('击杀目标 killTarget：对手那个兵种打光 → seat 赢；还在就不判', () => {
+  const mk = (goals: any[], onlyGoals?: boolean) => ({
+    id: 'level:probe-killtarget', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], source: 'builtin',
+    },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: {
+      A: [{ type: 'militia', x: 1, y: 1 }],
+      B: [{ type: 'scout', x: 10, y: 11 }, { type: 'militia', x: 9, y: 11 }],
+    },
+    onlyGoals,
+    goals,
+  } as never);
+
+  // scout 还在 → 不判
+  let s = createMatch({ ...DEFAULT_CONFIG, level: mk([{ kind: 'killTarget', seat: 'A', unitType: 'scout' }]) }, 1);
+  assert.equal(s.winner, null, '目标兵种还在场上 → 不判赢');
+  // 把 B 的 scout 拿掉 → A 赢
+  const gone = structuredClone(s);
+  gone.units = gone.units.filter((u) => !(u.owner === 'B' && u.type === 'scout'));
+  const r = applyAction(gone, { type: 'END_TURN' });
+  assert.equal(r.ok ? r.state.winner : 'x', 'A', '对手的 scout 打光 → seat A 赢');
+  void s;
+});
+
+test('保护目标 keepTarget：seat 的该兵种死光 → seat 输；多人局只判这一席输、其余继续', () => {
+  const mk = (goals: any[], count: 2 | 3) => ({
+    id: 'level:probe-keeptarget', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], citiesC: [], citiesD: [],
+      source: 'builtin',
+    },
+    seats: { count, cityless: count === 3 ? ['A', 'B', 'C'] : ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: count === 3
+      ? { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }], C: [{ type: 'militia', x: 10, y: 1 }] }
+      : { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }] },
+    onlyGoals: true,
+    goals,
+  } as never);
+
+  // 两人局：A 的弓手死光 → A 输 = B 赢
+  {
+    const s = createMatch({
+      ...DEFAULT_CONFIG,
+      level: mk([{ kind: 'keepTarget', seat: 'A', unitType: 'archer' }], 2),
+    }, 1);
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', 'B', 'A 的弓手死光 → A 输（两人局 = B 赢）');
+  }
+
+  // 三人局：A 的弓手死光 → 只判 A 输；B/C 还在，没人"赢"
+  {
+    const s = createMatch({
+      ...DEFAULT_CONFIG,
+      level: mk([{ kind: 'keepTarget', seat: 'A', unitType: 'archer' }], 3),
+    }, 1);
+    const r = applyAction(s, { type: 'END_TURN' });
+    const st = r.ok ? r.state : s;
+    assert.equal(st.winner ?? null, null, '三人局：A 输 ≠ 直接判某个对手赢——其他人继续打');
+    assert.ok((st.out ?? []).includes('A'), 'A 被记成出局（退出这一局）');
+    assert.ok(!(st.out ?? []).includes('B') && !(st.out ?? []).includes('C'), 'B/C 没出局');
+  }
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

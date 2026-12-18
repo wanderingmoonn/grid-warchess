@@ -1838,7 +1838,7 @@ export function openSetupPanel(
                        * 目标（他撑住就赢），写在玩家眼前像是在让他去守。进攻关里尤其误导。
                        */
                       .map((g) => {
-                        const seat = g.kind === 'assassinate' ? g.winner : g.seat;
+                        const seat = g.seat;
                         return `${seatLabel[seat] ?? seat}：${goalText(g)}`;
                       })
                       .join('；')}。没达成就算这一局还没打完；城丢了、兵打光了，照普通规则判输。</div>`
@@ -2567,7 +2567,7 @@ export function openSetupPanel(
               <div class="field-label">目标</div>
               <div class="level-goal-lines">${(config.level?.goals ?? [])
                 .map((g) => {
-                  const seat = g.kind === 'assassinate' ? g.winner : g.seat;
+                  const seat = g.seat;
                   const mine = seat === mySeat;
                   return `<div class="${mine ? 'is-mine' : ''}"><b>${seatLabel[seat] ?? seat}</b>${goalText(g)}</div>`;
                 })

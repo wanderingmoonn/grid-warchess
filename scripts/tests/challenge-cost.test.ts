@@ -172,7 +172,7 @@ export function run() {
       setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
       deploy: { A: [{ type: MILITIA, x: 4, y: 4 }], B: [{ type: MILITIA, x: 9, y: 9 }] },
       onlyGoals: true,
-      goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+      goals: [{ kind: 'killTarget', seat: 'A' }],
       events: [],
       challenges: [
         { id: 'c-wall2', title: '两城俱全', desc: '丢任意一座城就判负', modifier: { loseOnCityLost: true }, check: { kind: 'clearWithModifier' } },

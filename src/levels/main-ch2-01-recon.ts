@@ -95,7 +95,7 @@ export const mainCh2Recon: LevelDef = {
    * 纯显示用的目标。真正的胜负靠"无城席位兵打光"这条默认规则，
    * 这里那条斩首只是让顶栏有一句人话（敌方长弓是最后一个倒下的大概率对象）。
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'archer', label: '敌军弓手' }],
+  goals: [{ kind: 'killTarget', seat: 'A', unitType: 'archer', label: '敌军弓手' }],
   /*
    * ── 困难要求（2026-12-09 用户定）────────────────────────────────
    *

@@ -331,7 +331,7 @@ export const mainCh2Stronghold: LevelDef = {
   ],
   goals: [
     /* 显示用：顶栏说清"打谁"。真判赢的是上面那条 unitDied 事件 */
-    { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'harbinger', label: '无声者' },
+    { kind: 'killTarget', seat: 'A', unitType: 'harbinger', label: '无声者' },
   ],
   /*
    * ── 困难要求（2026-12-09 用户定）────────────────────────────────

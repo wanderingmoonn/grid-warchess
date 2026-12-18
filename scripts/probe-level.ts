@@ -106,11 +106,11 @@ for (const def of allLevels()) {
   for (const ev of lv.events ?? []) walk([ev]);
 
   for (const goal of lv.goals ?? []) {
-    if (goal.kind !== 'assassinate' || !goal.unitType) continue;
+    if ((goal.kind !== 'killTarget' && goal.kind !== 'keepTarget') || !goal.unitType) continue;
     check(
       deployed.has(goal.unitType),
-      `${def.id} 斩首要打的「${goal.unitType}」确实会被部署上场`,
-      `场上永远不会有这个兵种 → 第一手就判 ${goal.winner} 赢（` +
+      `${def.id} 「${goal.kind}」要打的「${goal.unitType}」确实会被部署上场`,
+      `场上永远不会有这个兵种 → 第一手就判 ${goal.seat} 赢（` +
         `这一关实际没得打）。部署表里有：${[...deployed].join('、') || '（空）'}`,
     );
   }
@@ -725,21 +725,21 @@ line('17. 另外两种目标');
   check(moved.ok && moved.state.winner === 'A', '护送：走到终点就赢',
     `胜方 ${moved.ok ? moved.state.winner ?? '无' : moved.reason ?? '动作被拒'}`);
 
-  // 斩首：B 的斥候没了就判 A 赢
+  // 击杀目标：B 的斥候没了就判 A 赢
   const assass = createMatch(
     {
       ...DEFAULT_CONFIG,
-      level: mk([{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'scout' }]) as never,
+      level: mk([{ kind: 'killTarget', seat: 'A', unitType: 'scout' }]) as never,
     },
     7,
   );
-  check(assass.winner === null, '斩首：目标还在，不判赢');
+  check(assass.winner === null, '击杀目标：目标还在，不判赢');
   const before = assass.units.filter((x) => x.owner === 'B' && x.type === 'scout').length;
-  check(before === 1, `被斩方开局确实有那个兵（${before} 个）`);
+  check(before === 1, `被击杀方开局确实有那个兵（${before} 个）`);
   // 直接从局面上拿掉那个斥候，再走一步让结算跑一遍
   assass.units = assass.units.filter((x) => !(x.owner === 'B' && x.type === 'scout'));
   const after = applyAction(assass, { type: 'END_TURN' } as Action);
-  check(after.ok && after.state.winner === 'A', '斩首：目标没了就判赢',
+  check(after.ok && after.state.winner === 'A', '击杀目标：目标没了就判赢',
     `胜方 ${after.ok ? after.state.winner ?? '无' : after.reason ?? '动作被拒'}`);
 }
 
@@ -753,7 +753,7 @@ line('18. 写错的胜利条件');
     ['守方不是这一局的人', mk([{ kind: 'survive', seat: 'D', untilTurn: 10 }])],
     ['时限越界', mk([{ kind: 'survive', seat: 'A', untilTurn: 0 }])],
     ['护送终点越界', mk([{ kind: 'escort', seat: 'A', zone: { x0: 0, y0: 0, x1: 99, y1: 99 } }])],
-    ['斩首自己', mk([{ kind: 'assassinate', winner: 'A', loser: 'A' }])],
+    ['旧写法 assassinate 已废弃', mk([{ kind: 'assassinate', winner: 'A', loser: 'A' }])],
   ];
   for (const [label, raw] of cases) {
     const res = validateLevel(raw);
@@ -816,8 +816,8 @@ line('19b. onlyGoals：占城不算赢，只有目标算');
   } else {
     check(bossLevel.onlyGoals === true, 'boss 关开了 onlyGoals',
       '这一关必须只认斩首——B 只有一座城，占城就会触发通用判负');
-    check((bossLevel.goals ?? []).some((g) => g.kind === 'assassinate'),
-      'boss 关的目标是斩首', 'onlyGoals 要配至少一条会成立的目标，否则这一局永远结束不了');
+    check((bossLevel.goals ?? []).some((g) => g.kind === 'killTarget'),
+      'boss 关的目标是击杀目标', 'onlyGoals 要配至少一条会成立的目标，否则这一局永远结束不了');
 
     const build = () => createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: bossLevel }, 1);
     /*

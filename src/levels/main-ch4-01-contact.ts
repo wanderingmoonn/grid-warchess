@@ -175,7 +175,7 @@ export const mainCh4FirstContact: LevelDef = {
    * ⚠️ 写这条**不要**写作 `assassinate` + `unitType`（3-4 那种点名某个兵）——
    * 那要求那个兵种是"造不出来、这一关独有"的，写错会永远不成立。
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+  goals: [{ kind: 'killTarget', seat: 'A' }],
   /*
    * 困难三星（2026-12-15 草稿；数值待实机基线校准）：
    *   ① 速战速决：14 步内全歼——比普通打法快一截；

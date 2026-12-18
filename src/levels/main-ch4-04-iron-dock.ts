@@ -203,9 +203,8 @@ export const mainCh4IronDock: LevelDef = {
   onlyGoals: true,
   goals: [
     {
-      kind: 'assassinate',
-      winner: 'A',
-      loser: 'B',
+      kind: 'killTarget',
+      seat: 'A',
       unitType: 'boat_boss',
       label: '船督',
     },
