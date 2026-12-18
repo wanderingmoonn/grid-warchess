@@ -9,15 +9,15 @@
 
 | 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
 |---|---|---|---|
-| 0. 回合计数：加 `round` 与 `seatTurn` | 新增 `s.round`（走完一圈 +1）与 `s.seatTurn[席位]`（每个人自己的第几手）；把「等 N 回合」「第 N 回合起血战」「冷却/到期/回血」改读这两个；`s.turn` 降成「行动序号（版本号）」，只给回放、乐观锁、战报流水用，不再参与判定 | `tsc` 绿 + `test:rules` 全绿；3 人局里血战按「轮」触发（不再被 2 人局的 50 触发）；收容物「3 个自己方回合」与 `seatTurn` 一致；老存档没 `round` 也能读（只写在 `save-migrate.ts`） | 进行中（已落 `round/seatTurn` + 血战改读 `round` + v14→v15 迁移；其余按「自己回合」计数的地方等第八节清单逐条改） |
+| 0. 回合计数：加 `round` 与 `seatTurn` | 新增 `s.round`（走完一圈 +1）与 `s.seatTurn[席位]`（每个人自己的第几手）；把「等 N 回合」「第 N 回合起血战」「冷却/到期/回血」改读这两个；`s.turn` 降成「行动序号（版本号）」，只给回放、乐观锁、战报流水用，不再参与判定 | `tsc` 绿 + `test:rules` 全绿；3 人局里血战按「轮」触发（不再被 2 人局的 50 触发）；收容物「3 个自己方回合」与 `seatTurn` 一致；老存档没 `round` 也能读（只写在 `save-migrate.ts`） | 完成（`round/seatTurn` + 血战改读 `round` + v14→v15 迁移；其余按「自己回合」计数的地方已在第八节收口） |
 | 1. 席位表数据化（行为零变化） | 新增 `s.seats: Seat[]`，`Seat = { id, controller, priority, team, color }`；`seatsOf(s)` 从它派生；2/3/4 家配置只是填一张默认表；`playerCount` 变成兼容输入、不再是唯一真相 | `tsc` 绿 + `test:rules` 全绿（1482 条一条不改）；2/3/4 家对局行为与改前一致（快照对比） | 完成 |
 | 1b. `controller` 能指名「谁」（被 1 收尾时补） | `SeatController = { kind:'human', playerId } \| { kind:'ai', engine?, level? }`；联机里「某个玩家」= 座位/令牌（token 不进存档）；`isAiSide` 读席位表的 controller（保留 `config.aiSeats`/`aiOpponent` 老路）；`aiControllerOf(s,p)` 读「哪版 AI」 | `isAiSide` 在 human/ai 两种 controller 下判对；`aiControllerOf` 读得出 engine/level；老存档没有 seats 时 `isAiSide` 仍按 `aiSeats` 判 | 完成 |
 | 2. 优先级轮转 + 中途加席 | `nextSeat` 改为按（优先级降序，id 升序）取下一个，跳过出局/隐藏席位；加 `addSeat`（关卡事件/扩展动作把新席位加进 `s.seats`）；加 `removeSeat`（出局语义挪到席位，不再绑 `PlayerId`） | 新席位默认无城无兵、参与轮转；中途加入的席位按优先级自然轮到；`test:rules` 全绿 + 一个「两家局中途加第三家」的回归用例 | 完成 |
-| 3. 收容物切到独立席位、清理绕法 | 收容物各占一个席位（彼此天然互打、同类同席天然互不打）；去掉 `uncontrolled` / `canHitAllies` 的必要性；把「玩家回合开头跑」与「AI 接管层」两份自动行动逻辑收成一份；AI 补「非作战席位不造兵、不升级」 | 收容物在独立席位下行为与现状一致（对照测试）；`uncontrolled`/`canHitAllies` 只剩兼容读取；`test:rules` 全绿 | 部分完成（已落：`sameTeam` 认席位 team、setup 把关卡 teams 写进 Seat.team、`abilityApi.addSeat` 统一入口、**出场钩子收口** `fireUnitSpawnedForNew`（关卡摆兵/造兵也触发 `onUnitSpawned`，修「关卡放雕像没美术」）、独立席位 3 条规则测试；**暂停**：「生成时找/建自己席位」要开放席位 id，拆到 **3.2 步**；**还差**：去 `canHitAllies`/`uncontrolled`、合并两份自动行动逻辑、AI 不造兵——等 3.2 做完再回来） |
+| 3. 收容物切到独立席位、清理绕法 | 收容物各占一个席位（彼此天然互打、同类同席天然互不打）；去掉 `uncontrolled` / `canHitAllies` 的必要性；把「玩家回合开头跑」与「AI 接管层」两份自动行动逻辑收成一份；AI 补「非作战席位不造兵、不升级」 | 收容物在独立席位下行为与现状一致（对照测试）；`uncontrolled`/`canHitAllies` 只剩兼容读取；`test:rules` 全绿 | 部分完成（已落：`sameTeam` 认席位 team、setup 把关卡 teams 写进 Seat.team、`abilityApi.addSeat` 统一入口、**出场钩子收口** `fireUnitSpawnedForNew`（关卡摆兵/造兵也触发 `onUnitSpawned`，修「关卡放雕像没美术」）、独立席位 3 条规则测试；「生成时找/建自己席位」已由 **3.2 + 3.3** 落回；**还差**：去 `canHitAllies`/`uncontrolled`、合并两份自动行动逻辑、AI 不造兵——见 11.2） |
 | 3.2 席位 id 开放（原第 4 步上半，提前） | 把 `PlayerId` 从 `'A'..'F'` 放开到「够用即可」（见第十节，**推荐方案**：先扩到字符串集合、槽位扩容，暂不做任意动态创建）；`Record<PlayerId,…>` 改 `Record<string,…>` / 派生；`PLAYER_ORDER` 不再当唯一真相；座位 id 的来源统一走 `seatsOf(s)` 与席位表 | `tsc` 绿 + `test:rules` 全绿；4 收容物 + 3 玩家（7 席位）能同时坐进一局不炸；老存档/AI/UI 不回归 | 完成（`PlayerId = string`；`PLAYER_ORDER` 降为默认表；`angled-board` 颜色表 / `reports-digest` 求和改 `Record<string,…>`；`main.ts` 托管与上帝模式 / `resources.ts` 资源快照 / `space-age.ts` 在途火箭改为按 `seatsOf(s)` 遍历；新增 7 席同局测试；`test:rules` 1498 全绿、`test:space`/`test:net`/`test:ui`/`test:boot`/build 通过） |
 | 3.3 收容物「生成时找/建自己席位」落回（接 3.2 后） | 把 3 步撤掉的 `onUnitSpawned`「找/建独立席位 + 改 `u.owner`」逻辑加回来；上线前先解决「4 收容物 + 3 玩家 = 7 席」超 6 座上限；每收容物一席 | 关卡放雕像后 `u.owner` 是它自己的席位、有美术；同类同席天然不打、异类天然打（对照测试） | 完成（`abilityApi.adoptContainmentSeat`：生成时找 `@<兵种>` 席位、没有就 `addSeat` 开一个、把 `u.owner` 改过去（幂等，`custom['containment:seat']`）；收容物 `onUnitSpawned` 接上；顺带修 `setup.ts` 的 `startingPool` 没过滤 `summonedOnly`（开收容包建局 A/B 白送一只雕像）；`settlePocketDecay` 改为只在恐怖老人自己席位的回合结算；新增 6 条规则测试；`test:rules` 1504 全绿、`test:ui`/`boot`/`space`/`net`/build 通过） |
 | 3.5 胜负目标翻转（把「无城无兵=出局」从默认改回例外） | **默认胜利目标**改成「占领全部城市 / 清理干净所有敌对阵营的城市和单位」；`isEliminated` 只留「退出/出局」语义（不再是无城自动判负的触发器）；**「无城又无兵 → 移除这个席位」只在「≥3 席的战役模式」里生效**（用 `removeSeat`）；其余模式（上帝、关卡、肉鸽…）一律按各自胜利目标，不再出现「无城直接判负」 | `test:rules` 全绿；两人战役占光对方城 / 清光对方兵才算赢；≥3 席战役无城无兵自动移除席位的回归；上帝/关卡/肉鸽不再被「无城」误判；`cityless`/`freshSeats` 不再参与胜负（详见第九节） | 完成（**遗留待办：胜负判断整套迟早要再过一遍（2026-12-18 用户：先放到待办里）——见 9.5**）。**2026-12-18 晚修正**（用户补充口径）：「占领全部城市 **或** 清理干净所有城市/单位 满足其一就赢」——`stillStands` 改为 `有兵 且 有城`（cityless 席位只看兵）；教程局加 `onlyGoals`（破城不算赢、重建占领才算）；一批只测机制、清空单位的测试改用 holdWinner 跳过胜负；`isCampaignMode`/`isCampaignMulti` 新增；`isEliminated` 只认认输 + ≥3 席战役无城无兵；`checkWinner` 默认胜负改成「占光敌对城 + 清光敌对单位」（非上帝/非 holdWinner/非考试）；`nextSeat` 跳「无城无兵也没援军」的空壳（godMode 豁免、freshSeats 豁免）；删了无用的 `canRecoverCityWith`；`retireLostSeat` 改看 `isActiveCity`；教程局补 `takeCity(capture)` 目标；改了一批老测试（`isEliminated`/胜负口径）守新规则；新增 3 条 3.5 规则测试；`test:rules` 1507 全绿、`test:ui` 483、`test:boot`、`test:rogue`、`test:space`、`test:net`、build 通过） |
-| 4. 动态席位 / 任意创建（可后置） | 战斗**中途**加一个新阵营且能带兵入场：`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位；席位 id 完全任意字符串、想加多少加多少 | 中途加入的新阵营能正常行动、能被打、能结算胜负；`test:rules` + `test:ui` 全绿 | 未完成 |
+| 4. 动态席位 / 任意创建（可后置） | 战斗**中途**加一个新阵营且能带兵入场：`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位；席位 id 完全任意字符串、想加多少加多少 | 中途加入的新阵营能正常行动、能被打、能结算胜负；`test:rules` + `test:ui` 全绿 | 未完成（**下一步**；详见 11 节交接说明） |
 
 ---
 
@@ -139,7 +139,9 @@
 > 用户 2026-12-18：「查清楚哪些以前的代码实际上需要 round 的效果、却迫不得已改成了 turns 求余的地方，
 > 我觉得这些地方应该挺多，甚至还有应该求余但是忘记求的地方，留个代办以后查了全部重构成 round。」
 
-**状态：待办（第 0 期之后专门做一轮，别和第 0 期混在一起）。**
+**状态：完成（2026-12-18 · 排法 A 里 3.2 → 3.3 → 3.5 之后的这一轮：8.1 盘点 → 8.2 A/B → 8.3 C 清点 → 8.4 C 改完 → C6 窗口模型）。
+验收：`test:rules` 1514 全绿；`test:ui` 483、`test:boot`/`test:rogue`/`test:space`/`test:net`/`vite build` 通过；
+只剩 C3（revealZone 没有 owner，暂按轮）待用户确认口径，见 8.4 末尾。**
 
 要查三类：
 
@@ -330,6 +332,8 @@
 - `main.ts` 的 `heatDismissTurn === state.turn` 正好对应「X 第一次行动前收起」，不用改。
 - 改了 3 条战况烈度测试（改成窗口模型）+ 新增一条「三人局其他 seat 也看得到」。
 
+> ✅ 第八节收口：A/B 改完、C 类 14 条按用户口径落定（C3 的 reveal 暂按轮，待用户确认）。
+
 ---
 
 ## 九、3.5 步：胜负目标翻转（2026-12-18 用户提出）
@@ -469,3 +473,36 @@
   因为它会随 3.2 的「`seatsOf(s).length` 不再等于轮转席位数」而更难对。
 
 > 规矩：用户拍板前**先别动代码**。先确认这段新顺序，再开下一期。
+
+---
+
+## 十一、交接（2026-12-18 晚 · 排法 A 走到了哪）
+
+**一句话**：排法 A 的 `3.2 → 3.3 → 3.5 → 第八节` 四步都做完了并全绿；**下一步是第 4 步「动态席位」**（还没开始）。
+
+### 11.1 本轮做完的（对照进度表）
+
+| 步骤 | 结果 | 关键改动 |
+|---|---|---|
+| 0 回合计数 | ✅ | `s.round`（走完一圈 +1）、`s.seatTurn[席位]`（自己第几手）；`s.turn` 降成版本号；血战改读 round；v14→v15 迁移 |
+| 3.2 席位 id 开放 | ✅ | `PlayerId` 改成 `string`；`PLAYER_ORDER` 降为默认表；7 席同局回归 |
+| 3.3 收容物认领独立席位 | ✅ | `abilityApi.adoptContainmentSeat`（生成时找 `@<兵种>` 席位、没有就 `addSeat`、改 `u.owner`，幂等）；修 `startingPool` 没过滤 `summonedOnly`（开局白送雕像） |
+| 3.5 胜负翻转 | ✅ | 默认胜负＝占光敌对城 **或** 清光敌对单位（`stillStands = 有兵 且（cityless 或 有城）`）；`isEliminated` 只留认输 + ≥3 席战役无城无兵；教程加 `onlyGoals` |
+| 第八节 | ✅ | A/B 改 round/seatTurn；C 类按用户口径全改；C6 战况烈度改成「窗口模型」 |
+
+**测试基线**：`test:rules` **1514** 全绿、`test:ui` 483、`test:boot`/`test:rogue`/`test:space`/`test:net`、`vite build` 通过。
+
+### 11.2 还没做完 / 等你的
+
+1. **第 4 步 动态席位**（未开始）：中途加阵营，`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位；席位 id 任意字符串。
+2. **第 3 步剩下的清理**（做第 4 步前顺手）：去掉 `canHitAllies`/`uncontrolled` 的必要性；把两份自动行动逻辑（`runUncontrolledForTurn` 与 `primeUnitClaims`）合并成一份；AI 补「非作战席位不造兵、不升级」。
+3. **C3 待你一句话**：`revealZone` 没有「谁的回合」可指（关卡事件），先按**轮**（`until = round + turns`）；要不要换别的口径？
+4. **9.5 的 8 条胜负遗留待办**（你说迟早要重做一遍）：`isCampaignMulti` 的 ≥3 席口径、`cityless`/`freshSeats` 豁免、`hasPendingSpawn` 豁免、三个早退（examId/holdWinner/godMode）、教程 `onlyGoals`、`retireLostSeat` 与出局重叠等。
+5. **上一轮遗留的行号是盘点时的**：A/B 改完后行号都漂了，清单以 8.2/8.4 的表为准，不要再按 8.1 里的行号找。
+
+### 11.3 接手的规矩（别踩）
+
+- 测试只守规则（AGENTS.md 二·二）；这次给一批「只测机制」的测试加了 `holdWinner: true`，别当它们是漏测。
+- 加关卡/字段先看 `validateLevel` 白名单（AGENTS 七·加关卡/加字段的坑）。
+- 别碰 `src/core/v4/`。
+- 每次改完跑对应闸门，`test:rules` 是这一块的主闸。
