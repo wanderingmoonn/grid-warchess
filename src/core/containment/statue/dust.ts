@@ -11,11 +11,11 @@
  * （`settleStatueDust`）里做——留痕的 `MarkApi` 没有 `spawn`，而 `Expansion.hooks.onTurnStart`
  * 带完整的 `AbilityApi`。
  */
-import type { GameState, PlayerId, Unit } from '../../types.ts';
+import type { BoardId, GameState, Mark, PlayerId, Unit } from '../../types.ts';
 import type { TurnStartCtx } from '../../expansions.ts';
 import type { MarkKindDef } from '../../marks.ts';
 import { addMark, marksOf, removeMark } from '../../marks.ts';
-import { boardIdOf, boardOf } from '../../board.ts';
+import { boardIdOf, boardOf, EARTH, hasBoard } from '../../board.ts';
 import { STATUE } from './data.ts';
 import { markUnitUncontrolled } from '../common/uncontrolled.ts';
 import { assignStatueArt } from './art.ts';
@@ -82,7 +82,7 @@ export function settleStatueDust(c: TurnStartCtx): void {
   for (const m of dusts) {
     // 只在自己方回合计（别的方回合：跳过这条，不动它）
     if (m.owner !== player) continue;
-    const b = batchOf(m);
+    const b = JSON.stringify([dustBoard(m), batchOf(m)]);
     const arr = groups.get(b);
     if (arr) arr.push(m);
     else groups.set(b, [m]);
@@ -91,6 +91,8 @@ export function settleStatueDust(c: TurnStartCtx): void {
 
   for (const [batch, marks] of groups) {
     // 这一批的「原点」= 原雕像死亡格（没有就取批里第一条的位置）
+    const board = dustBoard(marks[0]!);
+    if (!hasBoard(state, board)) continue;
     const origin = readOrigin(marks[0]!) ?? { x: marks[0]!.x, y: marks[0]!.y };
     /*
      * 2026-12-17 00:46 用户：不是"踩上触发"，是**踩着就触发**——单位站在粉末格上，
@@ -108,7 +110,7 @@ export function settleStatueDust(c: TurnStartCtx): void {
      * 只打非雕像单位：雕像站在粉末上不吃这段伤害。
      */
     for (const u of [...state.units]) {
-      if (u.hp <= 0) continue;
+      if (u.hp <= 0 || boardIdOf(u) !== board) continue;
       if (u.type === STATUE) continue; // 粉末雨打不到雕像
       if (!covered.has(tileKey(u.x, u.y))) continue;
       api.hurtPhysical(state, u, STATUE_DUST_DAMAGE, {
@@ -155,16 +157,15 @@ export function settleStatueDust(c: TurnStartCtx): void {
      * 归属 = 原雕像的主人（`mark.owner`）。
      */
     if ((marks[0]!.data?.ticks ?? 0) >= STATUE_DUST_TURNS) {
-      const grid1 = boardOf(state, boardIdOfOfMark(state, marks[0]!));
       const d = nearestStandable(
-        { w: grid1.w, h: grid1.h },
-        (x, y, type) => api.canStandAt(state, boardIdOfOfMark(state, marks[0]!), x, y, type),
+        boardOf(state, board),
+        (x, y, type) => api.canStandAt(state, board, x, y, type),
         origin.x,
         origin.y,
         STATUE,
       );
       if (d) {
-        api.spawn(state, markOwnerOf(marks), STATUE, d.x, d.y);
+        api.spawn(state, markOwnerOf(marks), STATUE, d.x, d.y, board);
         const born = state.units[state.units.length - 1];
         if (born) {
           markUnitUncontrolled(born);
@@ -192,16 +193,15 @@ export function settleStatueDust(c: TurnStartCtx): void {
       for (const cb of covered) {
         cb.ticks = (cb.ticks ?? 0) + 1;
         if (cb.ticks >= STATUE_DUST_TURNS) {
-          const grid2 = boardOf(state, boardIdOfOfMark(state, m));
           const d2 = nearestStandable(
-            { w: grid2.w, h: grid2.h },
-            (x, y, type) => api.canStandAt(state, boardIdOfOfMark(state, m), x, y, type),
+            boardOf(state, board),
+            (x, y, type) => api.canStandAt(state, board, x, y, type),
             cb.origin.x,
             cb.origin.y,
             STATUE,
           );
           if (d2) {
-            api.spawn(state, cb.owner, STATUE, d2.x, d2.y);
+            api.spawn(state, cb.owner, STATUE, d2.x, d2.y, board);
             const born2 = state.units[state.units.length - 1];
             if (born2) {
               markUnitUncontrolled(born2);
@@ -244,9 +244,10 @@ function readOrigin(mark: { custom?: Record<string, unknown> }): { x: number; y:
   return { x: o.x, y: o.y };
 }
 
-/** 留痕的图：marks 目前没有 board 字段（先按地球）。 */
-function boardIdOfOfMark(_s: GameState, _mark: { owner: PlayerId }): ReturnType<typeof boardIdOf> {
-  return 'earth';
+/** 旧存档的粉末没有记录地图，沿用地球。 */
+function dustBoard(mark: Mark): BoardId {
+  const board = mark.custom?.['containment:board'];
+  return typeof board === 'string' ? board : EARTH;
 }
 
 /**
@@ -293,14 +294,14 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
       const y = victim.y + dy;
       if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
       for (const om of marksOf(s)) {
-        if (om.kind !== STATUE_DUST_KIND || om.x !== x || om.y !== y) continue;
+        if (om.kind !== STATUE_DUST_KIND || dustBoard(om) !== board || om.x !== x || om.y !== y) continue;
         const ob = om.custom?.['containment:batch'] as string | undefined;
         if (ob && ob !== batch) toCover.add(ob);
       }
     }
   }
   for (const ob of toCover) {
-    for (const om of marksOf(s).filter((m) => m.kind === STATUE_DUST_KIND && m.custom?.['containment:batch'] === ob)) {
+    for (const om of marksOf(s).filter((m) => m.kind === STATUE_DUST_KIND && dustBoard(m) === board && m.custom?.['containment:batch'] === ob)) {
       const oo = readOrigin(om);
       if (!coveredSeen.has(ob)) {
         coveredSeen.add(ob);
@@ -326,7 +327,7 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
       const y = victim.y + dy;
       if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
       // 同格残留的旧粉（上面已按批整批收掉；这里兜底再清一次）
-      for (const om of marksOf(s).filter((m) => m.kind === STATUE_DUST_KIND && m.x === x && m.y === y)) {
+      for (const om of marksOf(s).filter((m) => m.kind === STATUE_DUST_KIND && dustBoard(m) === board && m.x === x && m.y === y)) {
         removeMark(s, om.id);
       }
       addMark(s, {
@@ -337,6 +338,7 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
         charges: STATUE_DUST_TURNS,
         data: { radius, ticks: 0 },
         custom: {
+          'containment:board': board,
           'containment:batch': batch,
           'containment:origin': { x: victim.x, y: victim.y },
         },
@@ -367,9 +369,9 @@ export function scatterStatueDust(s: GameState, victim: Unit, api: { pushLog: (s
  * 由核心不调用钩子兜底；这里再按 `viewer` 过滤 `hidden`（粉末是可见的，`hidden: false`，
  * 所以基本都显示）。返回空数组 = 这格没有粉末。
  */
-export function statueDustTileLines(c: { state: GameState; x: number; y: number }): string[] {
+export function statueDustTileLines(c: { state: GameState; x: number; y: number; board?: BoardId }): string[] {
   const here = marksOf(c.state).filter(
-    (m) => m.kind === STATUE_DUST_KIND && m.x === c.x && m.y === c.y,
+    (m) => m.kind === STATUE_DUST_KIND && dustBoard(m) === boardIdOf(c) && m.x === c.x && m.y === c.y,
   );
   if (here.length === 0) return [];
   // 同批的 25 格每格各一条，只看本格这一条（几回合后复活看 data.ticks）

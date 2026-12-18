@@ -18,7 +18,7 @@ import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf, unitAiOf } from '../../../src/core/unit-ai.ts';
 import '../../../src/core/unit-ai-turn.ts';
-import { scatterStatueDust } from '../../../src/core/containment/statue/dust.ts';
+import { scatterStatueDust, settleStatueDust, statueDustTileLines } from '../../../src/core/containment/statue/dust.ts';
 import * as sandboxMod from '../../../src/core/sandbox.ts';
 import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import * as containmentMod from '../../../src/core/containment-packs.ts';
@@ -383,6 +383,32 @@ export function runP7() {
 }
 
 export function runP6() {
+  test('粉末只在雕像死亡的地图上提示、伤人和复活，同坐标的另一张图独立结算', () => {
+    const s = flat();
+    const board = pocketMod.ensurePocket(s);
+    const earthUnit = place2(s, 'A', 'militia', 1, 1);
+    const hp = earthUnit.hp;
+    const scatter = (where, owner) => scatterStatueDust(s, {
+      type: 'statue', owner, board: where, x: 1, y: 1, hp: 0,
+    }, abilityApi);
+    scatter(board, 'B');
+    const tile = { state: s, x: 1, y: 1 };
+    assert.equal(statueDustTileLines(tile).length, 0);
+    assert.ok(statueDustTileLines({ ...tile, board }).length > 0);
+    scatter(EARTH, 'A');
+    const tick = () => settleStatueDust({ state: s, player: 'B', api: abilityApi });
+    tick();
+    assert.equal(earthUnit.hp, hp);
+    assert.ok(statueDustTileLines({ ...tile, board }).length > 0);
+    tick();
+    tick();
+    assert.equal(statueDustTileLines({ ...tile, board }).length, 0);
+    assert.ok(statueDustTileLines(tile).length > 0);
+    const revived = s.units.filter((u) => u.type === 'statue');
+    assert.deepEqual(revived.map((u) => [u.board, u.x, u.y]), [[board, 1, 1]]);
+    assert.equal(earthUnit.hp, hp);
+  });
+
   test('P6 3 个自己方回合后 → 在原雕像死亡的那一格复活一只满血雕像（不是每格都生）', () => {
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
