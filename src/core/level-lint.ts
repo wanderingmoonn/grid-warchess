@@ -123,7 +123,8 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   /* ---- 开局部署 ---- */
   for (const [key, units] of Object.entries(level.deploy ?? {})) {
     const owner = key as PlayerId;
-    checkUnits(units, `第 ${owner} 家的部署`, owner, !!level.seats?.hidden?.includes(owner));
+    // 第 4 步：seats.hidden / 未登场 删了——deploy 全是开局就摆的兵，近处的格站不了就是错
+    checkUnits(units, `第 ${owner} 家的部署`, owner, false);
   }
 
   /*
@@ -153,23 +154,6 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
         text: `第 ${key} 家的开局兵力里有 ${hit.length} 个被禁用的兵种（${hit
           .map((u) => known[u.type]?.name ?? u.type)
           .join('、')}）：开局就有一个，但这一关造不出第二个。`,
-      });
-    }
-  }
-
-  /*
-   * 未登场的席位必须有人叫它上场。
-   *
-   * 这是最容易漏的一条：`hidden` 的席位开局没城没兵、不占回合、不算出局，
-   * 唯一的出场方式是 `{ kind: 'deploy', seat }` 事件。忘了写，它就永远不来，
-   * 而且"还剩几家"也不算它——玩家那边看到的是"这关说有三家，我只见到两家"。
-   */
-  for (const seat of level.seats?.hidden ?? []) {
-    const called = (level.events ?? []).some((ev) => flattenDo(ev.do).some((a) => a.kind === 'deploy' && a.seat === seat));
-    if (!called) {
-      out.push({
-        severity: 'error',
-        text: `第 ${seat} 家标成了「开局未登场」，但没有任何事件把它叫上场（缺一个「让某家登场」的动作）。它会永远不出现。`,
       });
     }
   }
@@ -297,6 +281,10 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
       if (act.kind === 'spawn') {
         checkUnits(act.units, `事件「${ev.id}」刷兵`, act.owner, true);
       }
+      if (act.kind === 'addSeat' && act.units && act.units.length > 0) {
+        // 第 4 步：addSeat 的登场兵和刷兵同一种写法——到时会就近找空位，所以用「附近能站」口径
+        checkUnits(act.units, `事件「${ev.id}」给第 ${act.seat} 家摆的兵`, act.seat, true);
+      }
       if (act.kind === 'terrain') {
         checkTerrainAction(ev.id, act, level, hasSay, out);
       }
@@ -312,7 +300,6 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
    * 所以照旧在编辑器里当场拦。
    */
   for (const seat of seatList) {
-    if (level.seats?.hidden?.includes(seat)) continue;
     if (hasCityPoints(seat)) continue;
     const list = level.deploy?.[seat] ?? [];
     if (list.length === 0) {

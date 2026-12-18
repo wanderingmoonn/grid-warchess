@@ -55,6 +55,14 @@ export interface Seat {
   color?: string;
   /** 开局先手（缺省 false）。同一回合里它排在第一个行动 */
   first?: boolean;
+  /**
+   * 「不占回合的席位」（2026-12-18 第 4 步，原 `hidden` 的替代品之一）。
+   *
+   * 肉鸽 2.0 的中立单位：它**站在场上**（有兵、能被攻击、会反击），
+   * 但`nextSeat` 跳过它、不参与「还剩几家」的胜负统计。
+   * 和「未登场」不是一回事：未登场是还没来（不在席位表里，靠 `addSeat` 加进来）。
+   */
+  passive?: boolean;
 }
 
 /**
@@ -97,8 +105,14 @@ export interface SeatInit {
   first?: boolean;
   /** 可选：这一席的显示名（不写 = 沿用 `玩家<id>`） */
   name?: string;
-  /** 可选：给新席位就地建一座城（不写 = 只加一个空席，无城无兵） */
-  city?: { x: number; y: number };
+  /** 可选：给新席位就地建一座城（不写 = 只加一个空席，无城无兵）。`era` 是这座城自己的时代 */
+  city?: { x: number; y: number; era?: number };
+  /** 可选：这座城的时代（不写 = 走关卡的 `cityEra` / 开局时代） */
+  cityEra?: number;
+  /** 可选：新席位登场时摆的兵（和关卡 `deploy` 同一种写法；不写 = 没有兵） */
+  units?: Array<{ type: string; x: number; y: number; built?: boolean }>;
+  /** 可选：不占回合的席位（肉鸽 2.0 的中立） */
+  passive?: boolean;
 }
 
 /**
@@ -3373,13 +3387,6 @@ export interface GameState {
      * 重新算一次，直接写会被覆盖。`checkWinner` 会**先认这个**。
      */
     decided?: PlayerId;
-    /**
-     * 还没登场的席位（关卡 `seats.hidden`）。
-     *
-     * 它们不占回合、不算出局、不参与"还剩几家"——但**仍然在 `seatsOf` 里**，
-     * 因为"这一局有几个席位"是配置决定的事实，不该随场上情况变。
-     */
-    hidden?: PlayerId[];
     /**
      * 关卡目标"盯住哪座城"的**建局快照**（2026-12-09）。
      *

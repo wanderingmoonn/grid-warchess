@@ -661,17 +661,7 @@ export function createMatch(
     F: layout.spawnsF ?? [],
   };
 
-  /**
-   * 开局**不在场上**的席位（关卡 `seats.hidden`）。
-   *
-   * 不给城、不给兵、不占回合，但要留在 `seatsOf` 里——"这一局有几个席位"
-   * 是配置决定的事实。它靠事件里的 `deploy` 上场。
-   */
-  const hiddenSeatList = (level?.seats?.hidden ?? []).filter((p) => seatList.includes(p));
-
   for (const p of seats) {
-    // 未登场的席位：地图上不给它城（要靠事件里的 deploy 放）
-    if (hiddenSeatList.includes(p)) continue;
     /* 没城的席位 layoutCities 就是空数组（2026-12-18 第 3 步：删了 cityless 字段） */
     for (const c of layoutCities[p]) placeCity(p, c);
   }
@@ -693,7 +683,6 @@ export function createMatch(
    */
   const levelDeploy = level?.deploy ?? {};
   for (const p of seats) {
-    if (hiddenSeatList.includes(p)) continue;
     /*
      * **看"有没有这个键"，不看"里面几个兵"**（2026-11-18）。
      *
@@ -716,8 +705,6 @@ export function createMatch(
       // 关卡写了部署的席位也不送经济单位：那会把它写死的兵力再加两个，
       // 而作者要的正是"就这几个人"。
       if (levelDeploy[owner] !== undefined) continue;
-      // 还没登场的席位也不发经济单位：它连城都没有，发了也站在虚空里
-      if (hiddenSeatList.includes(owner)) continue;
       const ownCity = cities.find((c) => c.owner === owner);
       if (!ownCity) continue;
       for (let k = 0; k < 2; k++) {
@@ -760,6 +747,7 @@ export function createMatch(
     }
     return id;
   };
+  const passiveSeats = new Set<PlayerId>(level?.seats?.passive ?? []);
   const seatTable: Seat[] = seatList.map((id, i) => ({
     id,
     controller: aiSeatList.includes(id)
@@ -768,6 +756,7 @@ export function createMatch(
     priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
     team: teamOf(id),
     first: id === firstSeat,
+    ...(passiveSeats.has(id) ? { passive: true } : {}),
   }));
 
   const state: GameState = {
@@ -983,8 +972,6 @@ export function createMatch(
     // 由 `config` 推导的结算规则（2026-12-18 胜负条件重构 第 1 步）：写进 state，
     // `checkWinner` 只读它、不再自己读 godMode / holdWinner / examId / level
     outcome: outcomeOfConfig(config),
-    // 有未登场的席位才写这个字段：普通对局和以前一字不差
-    ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),
   };
 
   migrateBridges(state);
@@ -1034,8 +1021,6 @@ export function createMatch(
    */
   const deployedBridges: Unit[] = [];
   for (const p of seats) {
-    // 未登场：它的兵要等 `deploy` 事件那一刻才出现（见 rules.ts 的 deploySeat）
-    if (hiddenSeatList.includes(p)) continue;
     const list = levelDeploy[p];
     if (!list || list.length === 0) continue;
     for (const d of list) {
@@ -1087,7 +1072,7 @@ export function createMatch(
    */
   /* 没城的席位（2026-12-18 第 3 步删了 cityless 字段）：按"实际没城"现算，说一句 */
   {
-    const citylessNow = seats.filter((p) => !hiddenSeatList.includes(p) && !cities.some((c) => c.owner === p));
+    const citylessNow = seats.filter((p) => !cities.some((c) => c.owner === p));
     if (citylessNow.length > 0) {
       const names = citylessNow.map((p) => state.players[p].name).join('、');
       state.log.push({

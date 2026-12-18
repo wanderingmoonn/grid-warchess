@@ -36,7 +36,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
 
   let count: SeatCount = (level.seats?.count ?? 2) as SeatCount;
   const ai = new Set<PlayerId>(level.seats?.ai ?? []);
-  const hidden = new Set<PlayerId>(level.seats?.hidden ?? []);
   /** 没有城的席位 = `cities[seat]` 为空（2026-12-18 第 3 步：cityless 字段删了，直接看有没有城位） */
   const noCity = (seat: PlayerId): boolean => !(cities[seat]?.length);
   /** 只记"和开局时代不一样"的那些 */
@@ -64,7 +63,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     <div class="modal wide">
       <div class="modal-head">
         <h2>席位</h2>
-        <p>几家、谁交给电脑、谁中途登场、每家的城是第几级。</p>
+        <p>几家、谁交给电脑、每家的城是第几级。</p>
       </div>
       <div class="modal-body">
         <label class="editor-field level-seat-start">
@@ -181,7 +180,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       // 减席位：把尾巴上那几家的城 / 晚登场 / 时代一起清掉，别留下查不到的脏数据
       for (const seat of SEAT_ORDER.slice(n, count)) {
         delete cities[seat];
-        hidden.delete(seat);
         delete cityEra[seat];
         delete teamNo[seat];
       }
@@ -228,9 +226,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
             <label class="editor-check"><input type="checkbox" data-ai-for="${seat}" ${
               ai.has(seat) ? 'checked' : ''
             }> 电脑托管</label>
-            <label class="editor-check"><input type="checkbox" data-hidden-for="${seat}" ${
-              hidden.has(seat) ? 'checked' : ''
-            }> 中途才登场</label>
             <label class="editor-check"><input type="checkbox" data-cityless-for="${seat}" ${
               !hasCity ? 'checked' : ''
             }> 没有城</label>
@@ -266,7 +261,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     footEl.textContent =
       noCitySeats.length > 0
         ? `${noCitySeats.map((s) => SEAT_NAME[s] ?? s).join('、')}没有城：靠开局兵力打（没有产线、没有收入）；想给它城就勾掉「没有城」或去「画地图」摆一座。`
-        : '城位可以在「画地图」里调整。中途登场的席位还需要在「事件」里设置登场时机。';
+        : '城位可以在「画地图」里调整。中途才加入的席位：在「事件」里加一条「让某一家中途加入」。';
   };
 
   mask.addEventListener('change', (ev) => {
@@ -311,13 +306,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     if (aiSeat) {
       if ((el as HTMLInputElement).checked) ai.add(aiSeat);
       else ai.delete(aiSeat);
-      return;
-    }
-    const hiddenSeat = el.getAttribute('data-hidden-for') as PlayerId | null;
-    if (hiddenSeat) {
-      if ((el as HTMLInputElement).checked) hidden.add(hiddenSeat);
-      else hidden.delete(hiddenSeat);
-      render();
       return;
     }
     const citylessSeat = el.getAttribute('data-cityless-for') as PlayerId | null;
@@ -394,7 +382,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         ...(teams ? { teams } : {}),
         // 显式写出来（含空数组）：这是"这一关的硬设定"，不留给面板去猜
         ai: [...ai],
-        ...(hidden.size > 0 ? { hidden: [...hidden] } : {}),
         ...(Object.keys(eras).length > 0 ? { cityEra: eras } : {}),
         ...(noUpgrade?.length ? { noUpgrade } : {}),
       };

@@ -409,6 +409,7 @@ import {
   removeSeat,
   aliveSeats,
   isEliminated,
+  isPassiveSeat,
   isCampaignMode,
   isCampaignMulti,
   hasQuit,
@@ -21475,6 +21476,12 @@ test('部署校验覆盖所有席位，禁用名单按关卡检查一次，水�
 });
 
 test('开局和迟到登场共用逐城时代、席位默认、扩展上限及贴边城位', () => {
+  /*
+   * 2026-12-18 第 4 步：`hidden` / `deploy` 删了 —— 「迟到登场」改成 addSeat 事件，
+   * 城的坐标 / 逐城时代 / 席位时代全写在事件里。
+   *   · 开局：6 家照旧，逐城 era > 席位 cityEra > 开局 era > 上限；
+   *   · 迟到：count 2（只坐 A/B），事件 addSeat 把 C/D/E/F 加进来，时代规则同一份。
+   */
   const level = structuredClone(levelById('level:latecomer')!);
   level.map.rows = Array.from({ length: 16 }, () => '.'.repeat(16));
   level.map.citiesB = [{ x: 12, y: 1, era: 3 }, { x: 6, y: 1 }];
@@ -21489,14 +21496,22 @@ test('开局和迟到登场共用逐城时代、席位默认、扩展上限及�
   level.events = [];
   const config = { ...DEFAULT_CONFIG, level, citySize: 3, expansionIds: [] };
   const opening = createMatch(config, 41);
-  const arrivals = ['B', 'C', 'E', 'F'] as const;
-  level.seats.hidden = [...arrivals];
+  // 迟到登场：只坐 A/B，事件里 addSeat 把 C/D/E/F 加进来（城与时代写在事件里）
+  level.seats.count = 2;
+  level.seats.cities = undefined;
+  level.seats.cityEra = { B: 2 };
+  level.deploy = { A: [], B: [] };
   level.events = [{
     id: 'arrive', when: { kind: 'turn', at: 2 },
-    do: [...arrivals.map((seat) => ({ kind: 'deploy' as const, seat })), { kind: 'deploy', seat: 'C' }],
+    do: [
+      { kind: 'addSeat', seat: 'C', city: { x: 1, y: 12, era: 3 }, cityEra: 2 },
+      { kind: 'addSeat', seat: 'D', city: { x: 5, y: 12, era: 8 } },
+      { kind: 'addSeat', seat: 'E', city: { x: 14, y: 6 } },
+      { kind: 'addSeat', seat: 'F', city: { x: 14, y: 14, era: 4 } },
+    ],
   }];
   const waiting = createMatch(config, 41);
-  assert.deepEqual(waiting.cities.map((c) => c.owner), ['A', 'D']);
+  assert.deepEqual(waiting.cities.map((c) => c.owner), ['A', 'B', 'B']);
   const result = applyAction(waiting, { type: 'END_TURN' });
   assert.ok(result.ok, result.ok ? '' : result.reason);
   for (const state of [opening, result.state]) {
@@ -21519,14 +21534,20 @@ test('开局和迟到登场共用逐城时代、席位默认、扩展上限及�
 test('关卡登场和事件增援保留单兵行为与可拆成品桥，存读后仍有效', () => {
   const level = structuredClone(levelById('level:latecomer')!);
   level.map.rows[8] = '......~~~.......';
-  level.deploy!.C = [
-    { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
-    { type: 'bridge', x: 6, y: 8, built: true },
-  ];
+  // 第 4 步：`hidden` / `deploy` 删了 —— C 的登场兵写在 addSeat 事件的 units 里
   level.events = [{
     id: 'arrive', when: { kind: 'turn', at: 2 },
     do: [
-      { kind: 'deploy', seat: 'C' },
+      {
+        kind: 'addSeat',
+        seat: 'C',
+        city: { x: 12, y: 12 },
+        cityEra: 2,
+        units: [
+          { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+          { type: 'bridge', x: 6, y: 8, built: true },
+        ],
+      },
       { kind: 'spawn', owner: 'B', units: [{ type: 'bridge', x: 8, y: 8, built: true }] },
     ],
   }];
@@ -24071,6 +24092,42 @@ test('中途加席：addSeat 加一个新阵营，参与轮转；无城无兵在
   assert.equal(nextSeat(s2, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
   assert.equal(nextSeat(s2, 'C'), 'A', 'C 结束绕回最高优先级的 A');
   void removeSeat;
+});
+
+test('第 4 步：addSeat 带城、城时代和兵——新席位一登场就有城有兵', () => {
+  /*
+   * 黄雀的第三家（2026-12-18 第 4 步）：原来靠 `seats.hidden` + `deploy` 事件，
+   * 现在在 `addSeat` 里一次写全：city（坐标）、cityEra（时代）、units（兵）。
+   * 规则：给了 city → 有城，时代按 cityEra；给了 units → 兵摆上去了。
+   */
+  const s = fresh({ playerCount: 2 });
+  addSeat(s, {
+    id: 'C', priority: -1, team: 'C',
+    city: { x: 40, y: 40 }, cityEra: 2,
+    units: [{ type: 'spearman', x: 2, y: 2 }, { type: 'knight', x: 3, y: 2 }],
+  });
+  const cCity = citiesOf(s, 'C')[0];
+  assert.ok(cCity, '带 city 的新席位有城');
+  assert.equal(cCity.era, 2, '城的时代按 cityEra');
+  assert.equal(unitsOf(s, 'C').length, 2, 'units 里的兵都摆上了');
+  assert.equal(isEliminated(s, 'C'), false, '有城有兵的新席位站得住');
+  assert.equal(nextSeat(s, 'B'), 'C', '新席位参与轮转（轮得到它）');
+});
+
+test('第 4 步：passive 席位不占回合、不参与胜负（肉鸽中立）', () => {
+  /*
+   * `seats.hidden` 删了之后，肉鸽 2.0 的中立单位改用 `seats.passive`：
+   * 席位在场上（有兵、能被攻击）但 nextSeat 跳过它、也不算进「还剩几家」。
+   */
+  const s = fresh({ playerCount: 3 });
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.passive = true;
+  assert.equal(isPassiveSeat(s, 'C'), true, 'C 是不占回合的席位');
+  assert.equal(nextSeat(s, 'B'), 'A', 'B 结束跳过 passive 的 C，直接回到 A');
+  assert.equal(nextSeat(s, 'A'), 'B', 'A 结束轮到 B（不经过 C）');
+  // 不参与胜负：把 A 的兵清光 → 只剩 B 站得住 → B 赢（C 的兵不算数）
+  for (const u of s.units) if (u.owner === 'A') u.hp = 0;
+  const r = applyAction(s, { type: 'END_TURN' });
+  assert.equal(r.state.winner, 'B', 'passive 席位不参与「还剩几家」→ 只剩 B 站得住 → B 赢');
 });
 
 test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {

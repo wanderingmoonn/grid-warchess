@@ -16,7 +16,7 @@
  */
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES } from '../core/config.ts';
-import { maxHpOf } from '../core/rules.ts';
+import { isPassiveSeat, maxHpOf, seatsOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import type { LevelDef } from '../core/level.ts';
 import type { GameState, PlayerId, Unit } from '../core/types.ts';
@@ -536,11 +536,11 @@ function makeLevel(init: BattleInit): {
       ? { count: 3, ai: ['B', 'C'], teams: [['A', 'B'], ['C']] }
       : neutralCells.length > 0
         ? /*
-           * 中立单位用**隐藏席位 C**：不占回合（引擎跳过 hidden）、不算出局、
-           * 也不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
+           * 中立单位用**不占回合的席位 C**（`seats.passive`，2026-12-18 第 4 步）：
+           * 不占回合、不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
            * 玩家和它不同队，所以可以主动攻击它——它只反击。
            */
-          { count: 3, ai: ['B'], hidden: ['C'], teams: [['A'], ['B', 'C']] }
+          { count: 3, ai: ['B'], passive: ['C'], teams: [['A'], ['B', 'C']] }
         : { count: 2, ai: ['B'] },
     deploy: allyCity ? { A: deployA, B: deployB, C: deployC } : { A: deployA, B: deployB },
     /*
@@ -1195,8 +1195,8 @@ export function outcomeOf(s: GameState, init?: BattleInit): 'win' | 'lose' | nul
     const cityOwner: PlayerId = ally ? 'B' : 'A';
     const foe: PlayerId = ally ? 'C' : 'B';
     if (!s.cities.some((c) => c.owner === cityOwner && !c.ruined)) return 'lose';
-    const hidden = s.config.level?.seats?.hidden?.length ?? 0;
-    const seats = Math.max(1, (s.config.playerCount ?? 2) - hidden);
+    /* 第 4 步：hidden 删了——「轮转的席位」= 全部席位里去掉 passive（不占回合）的 */
+    const seats = Math.max(1, seatsOf(s).filter((p) => !isPassiveSeat(s, p)).length);
     const rounds = Math.ceil(s.turn / seats);
     /*
      * 提前赢：**所有波次都到齐了，而且都打光了**。

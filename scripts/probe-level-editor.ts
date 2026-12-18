@@ -227,16 +227,6 @@ check(
   inEnemyCity.map((i) => i.text).join(' | '),
 );
 
-// 8.5 hidden 席位没有 deploy 事件 → 错
-const hiddenNoDeploy = issuesOf(
-  sample({ seats: { count: 3, ai: ['B', 'C'], cities: { C: [{ x: 1, y: 6 }] }, hidden: ['C'] } }),
-);
-check(
-  hiddenNoDeploy.some((i) => i.severity === 'error' && i.text.includes('永远不出现')),
-  '未登场的席位没人叫它上场 → 报错',
-  hiddenNoDeploy.map((i) => i.text).join(' | '),
-);
-
 // 8.6 击杀目标的目标能被造出来 → **只警告**（难成立，但不是不可能；
 //     编辑器不替作者做这个决定，2026-11-16 定的口径）
 const buildableGoal = issuesOf(

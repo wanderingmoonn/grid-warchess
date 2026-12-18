@@ -14270,16 +14270,17 @@ check('六席关卡的事件面板能选第五、第六席，应用后仍保留�
   const top = () => [...doc.querySelectorAll<HTMLElement>('.modal-mask')].pop()!;
   const ta = top().querySelector<HTMLTextAreaElement>('textarea.level-json')!;
   const data = JSON.parse(ta.value);
+  // 第 4 步：`hidden` 删了 —— 事件面板的 addSeat 下拉列的是「还没坐的席位」
   data.seats = {
-    count: 6, hidden: ['E', 'F'], cities: {
+    count: 4, cities: {
       C: [{ x: 4, y: 1 }], D: [{ x: 7, y: 1 }],
-      E: [{ x: 1, y: 7, era: 3 }], F: [{ x: 4, y: 7, era: 4 }],
     },
   };
   data.events = [{
     id: 'arrive', when: { kind: 'turn', at: 3 }, do: [
-      { kind: 'deploy', seat: 'E' }, { kind: 'deploy', seat: 'F' },
-      { kind: 'spawn', owner: 'F', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
+      { kind: 'addSeat', seat: 'E', controller: 'ai' }, { kind: 'addSeat', seat: 'F', controller: 'ai' },
+      // 刷兵的 owner 得是开局就坐着的席（count 4 → A~D）；E/F 要靠 addSeat 才进来
+      { kind: 'spawn', owner: 'C', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
     ],
   }];
   ta.value = JSON.stringify(data);
@@ -14287,11 +14288,11 @@ check('六席关卡的事件面板能选第五、第六席，应用后仍保留�
   for (let pass = 0; pass < 2; pass++) {
     top().querySelector<HTMLElement>('[data-act="events"]')!.click();
     const panel = top();
-    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-deploy-seat]')];
+    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-addseat-seat]')];
     assert.deepEqual(pickers.map((el) => el.value), ['E', 'F']);
     const owner = panel.querySelector<HTMLSelectElement>('[data-spawn-owner]')!;
-    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D', 'E', 'F']);
-    assert.equal(owner.value, 'F');
+    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D']);
+    assert.equal(owner.value, 'C');
     if (pass === 0) {
       const type = panel.querySelector<HTMLSelectElement>('[data-spawn-type]')!;
       type.value = 'bridge';
@@ -14332,7 +14333,8 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
   // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
   assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
-  assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
+  // 第 4 步：`hidden` 删了——「晚登场」开关不再有（改用事件里的 addSeat）
+  assert.equal(doc.querySelector('[data-hidden-for="A"]'), null, '不再有「晚登场」开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');
 });
 

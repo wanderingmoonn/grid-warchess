@@ -20,7 +20,7 @@ import { bridgeAt as facilityAt, layUnitBridge, surfaceTerrain } from '../src/co
 
 import { aiNextAction } from '../src/core/ai.ts';
 import { isAiSide } from '../src/core/ai-meta.ts';
-import { applyAction, canStandAt, isEliminated, runLevelEvents } from '../src/core/rules.ts';
+import { applyAction, canStandAt, runLevelEvents, seatsOf } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch, startGoldFor } from '../src/core/setup.ts';
 import { allLevels, demoLevels, levelById, playableLevels, sideLevels, storyLevels, validateLevel } from '../src/core/level.ts';
 import { MAP_MAX_SIZE, MAP_MIN_SIZE, validateFixedMap } from '../src/core/fixed-maps.ts';
@@ -845,18 +845,19 @@ line('19b. onlyGoals：占城不算赢，只有目标算');
   }
 }
 
-/* ── 20. 未登场的席位（批次 5）──────────────────────────────── */
-line('20. 未登场：第三家第 8 次行动才上场');
+/* ── 20. 中途加入的席位（第 4 步：addSeat）────────────────────── */
+line('20. 中途加入：第三家第 8 次行动才加入这一局（addSeat）');
 {
   const lc = levelById('level:latecomer');
   if (!lc) {
     bad('找不到 level:latecomer', '注册表里没有这张关卡');
   } else {
     let s = createMatch({ ...DEFAULT_CONFIG, level: lc }, 20261115);
+    // 第 4 步：黄雀改成 count 2 + 事件 addSeat C —— 开局 C 根本不在席位表里
+    check(!seatsOf(s).includes('C'), '开局绿方不在席位表里（还没加入这一局）');
     check(s.cities.filter((c) => c.owner === 'C').length === 0, '开局绿方没有城');
     check(s.units.filter((u) => u.owner === 'C').length === 0, '开局绿方没有兵');
-    check(isEliminated(s, 'C') === false, '绿方没城，但**不算出局**');
-    check(s.winner === null, '开局没有判赢（三家局里只来了两家）');
+    check(s.winner === null, '开局没有判赢（两家局）');
 
     // 前 7 次行动应该只有红蓝两家在轮
     const order: string[] = [];
@@ -866,39 +867,26 @@ line('20. 未登场：第三家第 8 次行动才上场');
       if (!r.ok) break;
       s = r.state;
     }
-    check(order.every((p) => p === 'A' || p === 'B'), `未登场时不占回合（${order.join(' ')}）`,
+    check(order.every((p) => p === 'A' || p === 'B'), `第 8 手之前只有红蓝两家（${order.join(' ')}）`,
       `轮到了不该上场的人：${order.join(' ')}`);
 
-    // 再走一步到第 8 次行动，绿方该登场了
+    // 再走一步到第 8 次行动，事件把绿方加进来
     const r8 = applyAction(s, { type: 'END_TURN' } as Action);
     if (!r8.ok) {
       bad('第 8 次行动能走', r8.reason);
     } else {
       s = r8.state;
+      check(seatsOf(s).includes('C'), '第 8 次行动后 C 加入席位表');
       const cities = s.cities.filter((c) => c.owner === 'C').length;
       const units = s.units.filter((u) => u.owner === 'C').length;
-      check(cities === 1, `登场时放下了一座城（${cities}）`);
-      const wantUnits = lc.deploy?.C?.length ?? 0;
-      check(units === wantUnits, `登场时摆上了关卡写的那几个兵（${units}/${wantUnits}）`);
-      check((s.levelState?.hidden ?? []).length === 0, '"未登场"的名单空了');
-      check(s.log.some((l) => l.text.includes('登场了')), '战报里有一句登场提示');
-      check(s.winner === null, '登场不改变胜负');
+      check(cities === 1, `加入时放下了一座城（${cities}）`);
+      const cCity = s.cities.find((c) => c.owner === 'C');
+      check(cCity?.era === 2, `这座城是铁器时代（era ${cCity?.era}）`);
+      const wantUnits = 5;
+      check(units === wantUnits, `加入时摆上了铁器兵的五个兵（${units}/${wantUnits}）`);
+      check(s.log.some((l) => l.text.includes('加入了这一局')), '战报里有一句加入提示');
+      check(s.winner === null, '加入不改变胜负');
     }
-  }
-
-  // 未登场时守方就被打光：不该因为"还有一家没来"而卡住
-  {
-    let s = createMatch({ ...DEFAULT_CONFIG, level: lc! }, 20261115);
-    s.cities = s.cities.filter((c) => c.owner !== 'A');
-    const r = applyAction(s, { type: 'END_TURN' } as Action);
-    check(r.ok && r.state.winner === 'B', '未登场的那家不该拦住"只剩一家"的判定',
-      `胜方 ${r.ok ? r.state.winner ?? '无' : r.reason ?? '动作被拒'}`);
-  }
-
-  // 普通对局：完全没有这个字段
-  {
-    const plain = createMatch(DEFAULT_CONFIG, 5);
-    check(plain.levelState === undefined, '普通对局没有 levelState 字段（老行为不变）');
   }
 }
 

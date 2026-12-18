@@ -1014,7 +1014,7 @@ console.log('\n[15] 中立单位：不主动、AI 不打、被打会还手、不
       const hit = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: n.id, x: n.x, y: n.y });
       check(hit.ok && (hit.state.units.find((u) => u.id === a.id)?.hp ?? 0) < beforeHp, '攻击中立单位会遭到反击');
     }
-    check((s.config.level?.seats?.hidden ?? []).includes('C'), '中立单位躲在"隐藏席位"里（不占回合）');
+    check((s.config.level?.seats?.passive ?? []).includes('C'), '中立单位坐在"不占回合的席位"上（passive）');
   }
 
   // 胜负不把中立算进去：打光 B，A 仍然赢

@@ -47,6 +47,7 @@ import { cachedMaps, listSharedMaps, uploadSharedMap } from '../net/maps.ts';
 import {
   allLevels,
   applyLevelToConfig,
+  flattenDo,
   goalText,
   levelById,
   demoLevels,
@@ -1813,7 +1814,6 @@ export function openSetupPanel(
                   const lv = config.level;
                   const seats = Array.from({ length: Math.max(2, lv.seats?.count ?? 2) }, (_, i) => 'ABCDEF'[i]!);
                   const noCitySeats = seats.filter((p) => {
-                    if (lv.seats?.hidden?.includes(p)) return false;
                     const own = p === 'A' ? lv.map.citiesA : p === 'B' ? lv.map.citiesB : (lv.seats?.cities as Record<string, unknown> | undefined)?.[p];
                     return !(Array.isArray(own) && own.length > 0);
                   });
@@ -1830,11 +1830,19 @@ export function openSetupPanel(
                   : ''
               }
               ${
-                (config.level.seats?.hidden ?? []).length > 0
-                  ? `<div class="field-hint">开局只有 ${(config.level.seats?.count ?? 2) - (config.level.seats?.hidden ?? []).length} 家在场；${(config.level.seats?.hidden ?? [])
-                      .map((p) => seatLabel[p] ?? p)
-                      .join('、')}要到中途才登场。</div>`
-                  : ''
+                (() => {
+                  /*
+                   * 第 4 步：`seats.hidden` 删了 —— 「中途才有新的一家加入」现在写在
+                   * 事件的 `addSeat` 里（黄雀）。这里只做一句提示，不参与任何判定。
+                   */
+                  const addSeats = (config.level.events ?? []).flatMap((ev) =>
+                    flattenDo(ev.do).filter((a) => a.kind === 'addSeat'),
+                  );
+                  if (addSeats.length === 0) return '';
+                  return `<div class="field-hint">开局只有 ${config.level.seats?.count ?? 2} 家在场；${addSeats
+                    .map((a) => seatLabel[a.seat] ?? a.seat)
+                    .join('、')}要到中途才加入。</div>`;
+                })()
               }
               ${
                 (config.level.events ?? []).length > 0
@@ -2431,8 +2439,7 @@ export function openSetupPanel(
             : p === 'B'
               ? config.level?.map.citiesB.length ?? 0
               : config.level?.seats?.cities?.[p as 'C' | 'D']?.length ?? 0;
-        const hidden = (config.level?.seats?.hidden ?? []).includes(p);
-        return `${seatLabel[p] ?? p}${hidden ? '（中途登场）' : ''}：${troops} 兵 · ${cities} 城`;
+        return `${seatLabel[p] ?? p}：${troops} 兵 · ${cities} 城`;
       };
       const others = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
       const extraPacks = extraPacksOf(config);

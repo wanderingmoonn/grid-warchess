@@ -196,7 +196,7 @@ import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layU
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit } from './level.ts';
-import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
+import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles } from './query.ts';
@@ -1101,17 +1101,6 @@ export function others(s: GameState, p: PlayerId): PlayerId[] {
  * 现在抽出来给回合轮转也用）。
  */
 /**
- * 这一席是不是"还没登场"（关卡 `seats.hidden`）。
- *
- * 未登场 ≠ 出局。它没有城、没有兵，但那是**还没来**，不是**打没了**：
- * 不占回合、不算出局；靠一个 `deploy` 事件把它叫上场。
- * 普通对局没有 `levelState.hidden`，这个函数恒为 false。
- */
-export function isHiddenSeat(s: GameState, p: PlayerId): boolean {
-  return s.levelState?.hidden?.includes(p) === true;
-}
-
-/**
  * 这一席是否已经**退出 / 出局**（2026-12-18 · 第 3.5 步胜负目标翻转，第 3 步删豁免）。
  *
  * `isEliminated` 只回答「这一席已经不在这局里了」：
@@ -1135,7 +1124,6 @@ export function isHiddenSeat(s: GameState, p: PlayerId): boolean {
  * 注意「退出」不等于「不在这局里」：退出的席位还留在 `seatsOf` 里（`removeSeat` 才是彻底拿掉）。
  */
 export function isEliminated(s: GameState, p: PlayerId): boolean {
-  if (isHiddenSeat(s, p)) return false;
   if (hasQuit(s, p)) return true;
   const standard = outcomeOf(s) === 'standard';
   if (!standard) return false; // 关卡 / 上帝 / 肉鸽…：没有「无城无兵出局」这条
@@ -1243,15 +1231,24 @@ export function hasQuit(s: GameState, p: PlayerId): boolean {
  * 三个人打，一个人出局之后，剩下两家的回合要接得上，不能空转到出局者身上。
  * 全部出局（或只剩自己）时返回自己——调用方（doEndTurn）在那之前就判完胜负了。
  */
+/**
+ * 这一席是不是「不占回合的席位」（2026-12-18 第 4 步，原 `hidden` 的替代品之一）。
+ *
+ * 肉鸽 2.0 的中立单位：站在场上、有兵、能被攻击，但不轮到它行动、
+ * 不参与「还剩几家」的胜负统计。`nextSeat` / `checkWinner` 都跳过它。
+ */
+export function isPassiveSeat(s: GameState, p: PlayerId): boolean {
+  return s.seats?.find((x) => x.id === p)?.passive === true;
+}
+
 export function nextSeat(s: GameState, from: PlayerId): PlayerId {
   const seats = seatsOf(s);
   const start = Math.max(0, seats.indexOf(from));
   for (let k = 1; k <= seats.length; k += 1) {
     const cand = seats[(start + k) % seats.length]!;
     if (cand === from) break;
-    // 未登场的席位不轮：让它当回合，界面会停在一个"场上什么都没有"的玩家身上
-    if (isHiddenSeat(s, cand)) continue;
     if (isEliminated(s, cand)) continue;
+    if (isPassiveSeat(s, cand)) continue;
     /*
      * 2026-12-18 第 3 步：原来这里的「无城无兵空壳跳过」和 `isEliminated` 各判各的。
      * 现在都收进 `canTakeTurn`（= 没兵又没城的空壳不该占回合）。
@@ -1301,8 +1298,16 @@ export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; st
   else if (init.name !== undefined) s.players[id].name = init.name;
   if (!s.memory[id]) s.memory[id] = { known: [] };
 
-  // 可选：就地给一座城
-  if (init.city) addCityFor(s, id, init.city);
+  // 可选：就地给一座城（可写时代）；可选：摆它登场时的兵
+  if (init.city) addCityFor(s, id, init.city, init.cityEra);
+  if (init.units && init.units.length > 0) {
+    for (const d of init.units) {
+      const why = spawnFromEvent(s, id, d);
+      if (why) {
+        s.log.push({ turn: s.turn, player: 'A', text: `加入席位 ${id}：${why}（${d.type}）`, open: true, system: true });
+      }
+    }
+  }
 
   refreshMemory(s);
   return { seat: id, state: s };
@@ -5295,13 +5300,9 @@ function checkWinner(s: GameState): PlayerId | null {
    *     （远征普通节点的胜负在 `outcomeOf` 里读 `s.winner`）。
    */
   const seats = seatsOf(s);
-  /*
-   * "还剩几家"只数**在场的**席位（未登场的不算：否则丙还没来、甲乙打完只剩乙，
-   * 会以为"还有两家"而永远不收场）。
-   */
-  const playing = seats.filter((p) => !isHiddenSeat(s, p));
-  // 还在这一局里的席位：只排除「已退出 / 已出局」（`isEliminated` 现在只表示这两件事）
-  const inPlay = playing.filter((p) => !isEliminated(s, p));
+  // 还在这一局里的席位：排除「已退出 / 已出局」（`isEliminated` 现在只表示这两件事）
+  // 和「不占回合的席位」（passive，肉鸽中立——不参与胜负统计）
+  const inPlay = seats.filter((p) => !isEliminated(s, p) && !isPassiveSeat(s, p));
   if (inPlay.length <= 1) return inPlay[0] ?? null;
   /*
    * 一个席位是不是 "对手"：不同队（`sameTeam`）——同队之间本来就不能互打，
@@ -6483,13 +6484,9 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     }
     return;
   }
-  if (act.kind === 'deploy') {
-    deploySeat(s, act.seat);
-    return;
-  }
   if (act.kind === 'addSeat') {
     /*
-     * 关卡事件：中途加一个新席位（2026-12-18 第 2 步）。
+     * 关卡事件：中途加一个新席位（2026-12-18 第 2 步；第 4 步起城/时代/兵也在这里给）。
      * 包一层 try：重复加 / 座位满了就让事件失败但不炸整局——写一句战报说明。
      */
     try {
@@ -6499,6 +6496,9 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
         ...(act.priority !== undefined ? { priority: act.priority } : {}),
         ...(act.team ? { team: act.team } : {}),
         ...(act.color ? { color: act.color } : {}),
+        ...(act.city ? { city: act.city } : {}),
+        ...(act.cityEra !== undefined ? { cityEra: act.cityEra } : {}),
+        ...(act.units ? { units: act.units } : {}),
       });
       s.log.push({ turn: s.turn, player: 'A', text: `第 ${r.seat} 家加入了这一局`, open: true, system: true });
     } catch (err) {
@@ -6560,10 +6560,15 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
 }
 
 /** 登场前可能已经建过城，接着现有的最大编号往后排。 */
-function addCityFor(s: GameState, owner: PlayerId, point: MapPoint): void {
+function addCityFor(s: GameState, owner: PlayerId, point: MapPoint, eraOverride?: number): void {
   const size = citySizeOf(s);
   const { x, y } = clampCityInto(point, s, size);
-  const era = deployedCityEra(point, s.config.level?.seats?.cityEra?.[owner], s.config.startEra, eraCeilingOf(s));
+  const era = deployedCityEra(
+    point,
+    eraOverride ?? s.config.level?.seats?.cityEra?.[owner],
+    s.config.startEra,
+    eraCeilingOf(s),
+  );
   const maxSeq = s.cities.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
   const id = `c${maxSeq + 1}`;
   s.cities.push(placeCityUnit(s, {
@@ -6574,36 +6579,6 @@ function addCityFor(s: GameState, owner: PlayerId, point: MapPoint): void {
     owner,
     era,
   }));
-}
-
-/**
- * 让一个未登场的席位上场：放城 + 摆它在关卡 `deploy` 里写好的兵。
- *
- * 兵源只用关卡自己那份 `deploy`：如果事件里还要再写一遍坐标，作者就有两处要同步，
- * 改了一处忘了另一处是迟早的事。
- */
-function deploySeat(s: GameState, seat: PlayerId): void {
-  const hidden = s.levelState?.hidden ?? [];
-  const say = (text: string): void => {
-    s.log.push({ turn: s.turn, player: 'A', text, open: true, system: true });
-  };
-  if (!hidden.includes(seat)) {
-    say(`第 ${seat} 家已经在场上了`);
-    return;
-  }
-
-  const lv = s.config.level;
-  if (!lv) return;
-  for (const point of levelCityPoints(lv)[seat] ?? []) addCityFor(s, seat, point);
-
-  s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };
-
-  for (const d of lv.deploy?.[seat] ?? []) {
-    const why = spawnFromEvent(s, seat, d);
-    if (why) say(`关卡登场：${why}（${d.type}）`);
-  }
-  refreshMemory(s);
-  say(`${s.players[seat]?.name ?? seat} 登场了`);
 }
 
 /**
