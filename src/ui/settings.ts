@@ -18,6 +18,7 @@ import { uiIcon } from './icons.ts';
 import { setUiMode, setUiMotion, uiMotionAllowed } from './theme.ts';
 import type { UiMotionPreference } from './theme.ts';
 import { chimeLabel, playChime, saveChimeVolume } from './sound.ts';
+import { bgmLabel, getBgmVolume, setBgmVolume } from './bgm.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface SettingsOptions {
@@ -144,13 +145,24 @@ export function settingsHtml(o: SettingsOptions): string {
       <section class="set-group">
         <div class="set-title">声音</div>
         <div class="set-row">
+          <div class="set-label">背景音乐
+            <span class="set-hint">随时代自动平滑变奏</span>
+          </div>
+          <div class="set-control">
+            <input class="set-range" type="range" min="0" max="100" step="5"
+              value="${Math.round(getBgmVolume() * 100)}" data-act="bgm-range" aria-label="背景音乐音量" />
+            <span class="set-value" data-bgm-value>${bgmLabel(getBgmVolume())}</span>
+            <button class="btn btn-sm" data-act="bgm-toggle">${getBgmVolume() <= 0.001 ? '开启' : '静音'}</button>
+          </div>
+        </div>
+        <div class="set-row">
           <div class="set-label">铃声
             <span class="set-hint">回合开始时提醒</span>
           </div>
           <div class="set-control">
             <input class="set-range" type="range" min="0" max="100" step="5"
               value="${Math.round(o.chime * 100)}" data-act="chime-range" aria-label="铃声音量" />
-            <span class="set-value">${o.chimeText}</span>
+            <span class="set-value" data-chime-value>${o.chimeText}</span>
             <button class="btn btn-sm" data-act="chime-test">试听</button>
           </div>
         </div>
@@ -266,6 +278,16 @@ export function openSettingsDialog(
   mask.innerHTML = settingsHtml(options);
   if (!uiMotionAllowed(mask)) mask.querySelector('.modal')?.classList.add('no-enter');
   let volume = options.chime;
+  let lastNonZeroBgm = getBgmVolume() > 0.001 ? getBgmVolume() : 0.45;
+
+  function syncBgmUi(v: number): void {
+    const range = mask.querySelector<HTMLInputElement>('[data-act="bgm-range"]');
+    if (range) range.value = String(Math.round(v * 100));
+    const label = mask.querySelector('[data-bgm-value]');
+    if (label) label.textContent = bgmLabel(v);
+    const btn = mask.querySelector('[data-act="bgm-toggle"]');
+    if (btn) btn.textContent = v <= 0.001 ? '开启' : '静音';
+  }
 
   function close(): void {
     if (!mask.isConnected) return;
@@ -324,18 +346,32 @@ export function openSettingsDialog(
       if (button) button.textContent = on ? '启动' : '关闭';
     } else if (act === 'chime-test') {
       playChime(volume);
-    } else if (act && act !== 'chime-range') {
+    } else if (act === 'bgm-toggle') {
+      const cur = getBgmVolume();
+      const next = cur > 0.001 ? 0 : lastNonZeroBgm;
+      if (cur > 0.001) lastNonZeroBgm = cur;
+      setBgmVolume(next);
+      syncBgmUi(next);
+    } else if (act && act !== 'chime-range' && act !== 'bgm-range') {
       close();
       handlers.onAction(act);
     }
   });
   mask.addEventListener('input', (event) => {
     const input = event.target as HTMLInputElement;
-    if (input.dataset.act !== 'chime-range' || !Number.isFinite(input.valueAsNumber)) return;
+    if (!Number.isFinite(input.valueAsNumber)) return;
+    if (input.dataset.act === 'bgm-range') {
+      const v = Math.min(1, Math.max(0, input.valueAsNumber / 100));
+      if (v > 0.001) lastNonZeroBgm = v;
+      setBgmVolume(v);
+      syncBgmUi(v);
+      return;
+    }
+    if (input.dataset.act !== 'chime-range') return;
     volume = Math.min(1, Math.max(0, input.valueAsNumber / 100));
     saveChimeVolume(volume);
     handlers.setVolume(volume);
-    const label = mask.querySelector('.set-value');
+    const label = mask.querySelector('[data-chime-value]');
     if (label) label.textContent = chimeLabel(volume);
   });
   doc.addEventListener('keydown', onKey);
