@@ -48,6 +48,7 @@ import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotatio
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
 import { openSettingsDialog } from '../ui/settings.ts';
 import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
+import { eraForBgm, syncBgmEra } from '../ui/bgm.ts';
 import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
 import { manualBooks, openManualChooser } from '../ui/books.ts';
 import { openFeedbackPanel } from '../ui/feedback.ts';
@@ -497,6 +498,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     effects?: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'>,
   ): void {
     if (disposed) return;
+    syncBgmEra(eraForBgm(state, 'A'));
     refreshSelection();
     view ??= playerView(state, 'A');
     const ui: BoardUi = {

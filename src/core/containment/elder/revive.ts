@@ -8,6 +8,7 @@
  */
 import type { GameState, Unit } from '../../types.ts';
 import type { KillCtx } from '../../expansions.ts';
+import { boardOf, EARTH } from '../../board.ts';
 import { ELDER } from './data.ts';
 import { ensurePocket, freePocketSpots, isInPocket, POCKET_BOARD } from './pocket.ts';
 
@@ -41,8 +42,9 @@ export function canReturnToEarth(s: GameState, me: Unit): boolean {
  * 全图找一个能站的陆地格子（给 AI 用）。
  */
 export function returnToEarth(s: GameState, me: Unit, canStand: (s: GameState, x: number, y: number, type: string) => boolean): { x: number; y: number } | null {
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
+  const earth = boardOf(s, EARTH);
+  for (let y = 0; y < earth.h; y++) {
+    for (let x = 0; x < earth.w; x++) {
       if (canStand(s, x, y, me.type)) return { x, y };
     }
   }

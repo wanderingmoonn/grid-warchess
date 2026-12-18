@@ -82,7 +82,7 @@ export const CONTAINMENT: Expansion = {
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
      *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
      */
-    getTilePanelLines: ({ state, x, y }) => statueDustTileLines({ state, x, y }),
+    getTilePanelLines: statueDustTileLines,
     /*
      * 恐怖老人在口袋里 → 该玩家看得见口袋次元每一个格子（2026-12-17 用户：给它加个效果）。
      * 按图的额外视野；别的图返回空。

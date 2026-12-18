@@ -4,6 +4,8 @@
  * 只放纯函数（不碰 `rules.ts`、不碰 `state` 的写入）。
  */
 
+import type { BoardGrid } from '../../board.ts';
+
 /** 格子的合并键（x,y → 一个数）——用来做「站着的那一格有没有某留痕」的集合。 */
 export function tileKey(x: number, y: number): number {
   return y * 1024 + x;
@@ -18,7 +20,7 @@ export function tileKey(x: number, y: number): number {
  * `board` 要让调用方传（`canStandAt(s, board, x, y, type)` 的签名）。
  */
 export function nearestStandable(
-  state: { w: number; h: number },
+  grid: BoardGrid,
   canStandAt: (x: number, y: number, type: string) => boolean,
   cx: number,
   cy: number,
@@ -30,7 +32,7 @@ export function nearestStandable(
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const x = cx + dx;
         const y = cy + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+        if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
         if (!canStandAt(x, y, unitType)) continue;
         return { x, y };
       }
