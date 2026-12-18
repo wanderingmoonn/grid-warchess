@@ -16,7 +16,7 @@
 | 3. 收容物切到独立席位、清理绕法 | 收容物各占一个席位（彼此天然互打、同类同席天然互不打）；去掉 `uncontrolled` / `canHitAllies` 的必要性；把「玩家回合开头跑」与「AI 接管层」两份自动行动逻辑收成一份；AI 补「非作战席位不造兵、不升级」 | 收容物在独立席位下行为与现状一致（对照测试）；`uncontrolled`/`canHitAllies` 只剩兼容读取；`test:rules` 全绿 | 部分完成（已落：`sameTeam` 认席位 team、setup 把关卡 teams 写进 Seat.team、`abilityApi.addSeat` 统一入口、**出场钩子收口** `fireUnitSpawnedForNew`（关卡摆兵/造兵也触发 `onUnitSpawned`，修「关卡放雕像没美术」）、独立席位 3 条规则测试；**暂停**：「生成时找/建自己席位」要开放席位 id，拆到 **3.2 步**；**还差**：去 `canHitAllies`/`uncontrolled`、合并两份自动行动逻辑、AI 不造兵——等 3.2 做完再回来） |
 | 3.2 席位 id 开放（原第 4 步上半，提前） | 把 `PlayerId` 从 `'A'..'F'` 放开到「够用即可」（见第十节，**推荐方案**：先扩到字符串集合、槽位扩容，暂不做任意动态创建）；`Record<PlayerId,…>` 改 `Record<string,…>` / 派生；`PLAYER_ORDER` 不再当唯一真相；座位 id 的来源统一走 `seatsOf(s)` 与席位表 | `tsc` 绿 + `test:rules` 全绿；4 收容物 + 3 玩家（7 席位）能同时坐进一局不炸；老存档/AI/UI 不回归 | 完成（`PlayerId = string`；`PLAYER_ORDER` 降为默认表；`angled-board` 颜色表 / `reports-digest` 求和改 `Record<string,…>`；`main.ts` 托管与上帝模式 / `resources.ts` 资源快照 / `space-age.ts` 在途火箭改为按 `seatsOf(s)` 遍历；新增 7 席同局测试；`test:rules` 1498 全绿、`test:space`/`test:net`/`test:ui`/`test:boot`/build 通过） |
 | 3.3 收容物「生成时找/建自己席位」落回（接 3.2 后） | 把 3 步撤掉的 `onUnitSpawned`「找/建独立席位 + 改 `u.owner`」逻辑加回来；上线前先解决「4 收容物 + 3 玩家 = 7 席」超 6 座上限；每收容物一席 | 关卡放雕像后 `u.owner` 是它自己的席位、有美术；同类同席天然不打、异类天然打（对照测试） | 完成（`abilityApi.adoptContainmentSeat`：生成时找 `@<兵种>` 席位、没有就 `addSeat` 开一个、把 `u.owner` 改过去（幂等，`custom['containment:seat']`）；收容物 `onUnitSpawned` 接上；顺带修 `setup.ts` 的 `startingPool` 没过滤 `summonedOnly`（开收容包建局 A/B 白送一只雕像）；`settlePocketDecay` 改为只在恐怖老人自己席位的回合结算；新增 6 条规则测试；`test:rules` 1504 全绿、`test:ui`/`boot`/`space`/`net`/build 通过） |
-| 3.5 胜负目标翻转（把「无城无兵=出局」从默认改回例外） | **默认胜利目标**改成「占领全部城市 / 清理干净所有敌对阵营的城市和单位」；`isEliminated` 只留「退出/出局」语义（不再是无城自动判负的触发器）；**「无城又无兵 → 移除这个席位」只在「≥3 席的战役模式」里生效**（用 `removeSeat`）；其余模式（上帝、关卡、肉鸽…）一律按各自胜利目标，不再出现「无城直接判负」 | `test:rules` 全绿；两人战役占光对方城 / 清光对方兵才算赢；≥3 席战役无城无兵自动移除席位的回归；上帝/关卡/肉鸽不再被「无城」误判；`cityless`/`freshSeats` 不再参与胜负（详见第九节） | 完成（**2026-12-18 晚修正**（用户补充口径）：「占领全部城市 **或** 清理干净所有城市/单位 满足其一就赢」——`stillStands` 改为 `有兵 且 有城`（cityless 席位只看兵）；教程局加 `onlyGoals`（破城不算赢、重建占领才算）；一批只测机制、清空单位的测试改用 holdWinner 跳过胜负；`isCampaignMode`/`isCampaignMulti` 新增；`isEliminated` 只认认输 + ≥3 席战役无城无兵；`checkWinner` 默认胜负改成「占光敌对城 + 清光敌对单位」（非上帝/非 holdWinner/非考试）；`nextSeat` 跳「无城无兵也没援军」的空壳（godMode 豁免、freshSeats 豁免）；删了无用的 `canRecoverCityWith`；`retireLostSeat` 改看 `isActiveCity`；教程局补 `takeCity(capture)` 目标；改了一批老测试（`isEliminated`/胜负口径）守新规则；新增 3 条 3.5 规则测试；`test:rules` 1507 全绿、`test:ui` 483、`test:boot`、`test:rogue`、`test:space`、`test:net`、build 通过） |
+| 3.5 胜负目标翻转（把「无城无兵=出局」从默认改回例外） | **默认胜利目标**改成「占领全部城市 / 清理干净所有敌对阵营的城市和单位」；`isEliminated` 只留「退出/出局」语义（不再是无城自动判负的触发器）；**「无城又无兵 → 移除这个席位」只在「≥3 席的战役模式」里生效**（用 `removeSeat`）；其余模式（上帝、关卡、肉鸽…）一律按各自胜利目标，不再出现「无城直接判负」 | `test:rules` 全绿；两人战役占光对方城 / 清光对方兵才算赢；≥3 席战役无城无兵自动移除席位的回归；上帝/关卡/肉鸽不再被「无城」误判；`cityless`/`freshSeats` 不再参与胜负（详见第九节） | 完成（**遗留待办：胜负判断整套迟早要再过一遍（2026-12-18 用户：先放到待办里）——见 9.5**）。**2026-12-18 晚修正**（用户补充口径）：「占领全部城市 **或** 清理干净所有城市/单位 满足其一就赢」——`stillStands` 改为 `有兵 且 有城`（cityless 席位只看兵）；教程局加 `onlyGoals`（破城不算赢、重建占领才算）；一批只测机制、清空单位的测试改用 holdWinner 跳过胜负；`isCampaignMode`/`isCampaignMulti` 新增；`isEliminated` 只认认输 + ≥3 席战役无城无兵；`checkWinner` 默认胜负改成「占光敌对城 + 清光敌对单位」（非上帝/非 holdWinner/非考试）；`nextSeat` 跳「无城无兵也没援军」的空壳（godMode 豁免、freshSeats 豁免）；删了无用的 `canRecoverCityWith`；`retireLostSeat` 改看 `isActiveCity`；教程局补 `takeCity(capture)` 目标；改了一批老测试（`isEliminated`/胜负口径）守新规则；新增 3 条 3.5 规则测试；`test:rules` 1507 全绿、`test:ui` 483、`test:boot`、`test:rogue`、`test:space`、`test:net`、build 通过） |
 | 4. 动态席位 / 任意创建（可后置） | 战斗**中途**加一个新阵营且能带兵入场：`deploy` 任意时刻给新席位放城/放兵；UI 画新颜色；战报按新席位过滤；`checkWinner`/`sameTeam` 认新席位；席位 id 完全任意字符串、想加多少加多少 | 中途加入的新阵营能正常行动、能被打、能结算胜负；`test:rules` + `test:ui` 全绿 | 未完成 |
 
 ---
@@ -159,6 +159,86 @@
 - 全部改成读 `s.round` / `s.seatTurn[id]`，删掉求余的凑法；
 - `test:rules` 全绿后，把本节状态改成「完成」。
 
+### 8.1 盘点结果（2026-12-18，只查不改）
+
+> 扫了 `src/core/`（跳过 `v4/`）里所有 `s.turn / state.turn` 的用法，按三类分。
+> **`turn` 有正当用法**（战报的 `turn` 字段、`seenAt`、`bornTurn` 比较、`capturedTurn`、「这一手一回合一次」的
+> `skillTurn === s.turn` / `reactedTurn === s.turn` / `ferryBoostTurn === s.turn`）——这些**不是 bug**，不动。
+> 下面只列**疑似该按轮 / 该按自己的回合、却按行动次数**的。
+
+#### A 类：该用 `round` 却用 `turn` 求余 / 除
+
+| 文件:行 | 现在写的 | 语义 | 问题 |
+|---|---|---|---|
+| `ai.ts:5039` | `Math.floor(s.turn / Math.max(1, seatsOf(s).length)) % 2` | 「攒钱相位」：两人局里让先手/后手轮流进入紧缩期 | `seatsOf(s).length` 是**开局席位数**，3/4 人局或有人出局后除数是错的；应该是 `s.round % 2` |
+| `ai.ts:5073` | 同上（回收续攒的那一处） | 同上 | 同上 |
+| `ai-v3.ts:7571` | 同上 | 同上 | 同上 |
+| `ai-v3.ts:7605` | 同上 | 同上 | 同上 |
+| `armor-expansion.ts:598` | `state.turn % spec.every !== 0`（母舱每 `every` 回合放一架） | 「每 N 个自己的回合放一次」 | 用行动序号取模 = 全局节拍；3 人局每 3 次行动才碰到一次 2 的倍数 → 错位。应按**自己的回合**（`seatTurn[owner] % spec.every === 0`） |
+| `timeline.ts:341` | `s.turn % every !== 0` | 时间轴「每 N 回合采一帧」 | 是「按行动序号采样」的刻意设计（抽稀），**保留**；但要在注释里写明它按行动不按轮（现在没写） |
+| `cultivation/hooks.ts:1226` | `Math.floor(state.turn / 5)` | 苍蜣登阶：每 5 回合一次检定 | 同上：按行动序号分批；3 人局变成每 1.6 轮一次。待确认「5 回合」是全局还是自己的 |
+| `unit-ai-core.ts:1356` | `Math.floor((s.turn - 1) / span) % 2`，`span = 2 * 走完全程步数` | 巡逻 AI 往返 | `span` 写死了 ×2（两人局的假设），3 人局 ↔ 轮换对不上。应按 `s.round` 奇偶 |
+| `seasons/climate.ts:57` | `seasonOf(turn) = SEASON_ORDER[floor((n-1)/SEASON_TURNS) % 4]` | 季节：每 `SEASON_TURNS` 回合换季 | 季节是**全局天气**，按行动序号也算合理（谁是先手不影响换季）；待确认要不要按轮 |
+| `seasons/field.ts:757` | `TUNING.gust[floor((turn-1)/2) % len]` | 阵风节拍 | 同季节：全局节拍，待确认 |
+
+#### B 类：该求余 / 该按轮却忘了（把 `s.turn` 直接当「第几轮」用）
+
+| 文件:行 | 现在写的 | 语义 | 问题 |
+|---|---|---|---|
+| `expansions.ts:1796` `bloodTurnOf` | `round(BLOOD_TURN * n / 2)` | 血战门槛（2 人 50 / 3 人 75 / 4 人 100） | **第 0 期已改成 `bloodRoundOf()` + `state.round`**（`expansions.ts:2132-2142` 全部读 `state.round`）。`bloodTurnOf` 保留给老测试，新代码不许再用 |
+| `rules.ts:4861` | `if (s.turn < goal.untilTurn) return null`（`survive` 目标） | 关卡「守到第 N 次行动」 | 字段名/文案就是「第 N 次行动」（`level.ts:673` 写「N 次行动」），**是行动次数，按 turn 正确**；但若日后要让玩家理解为「轮」需换 `round` |
+| `rules.ts:4872` | `if (s.turn < goal.afterTurn) return null`（`waxBelow`） | 收容第 2 关「到第 N 次行动时蜡像少于 X」 | 同 survive：写作「次行动」，按 turn 正确 |
+| `ai.ts:6823` / `ai-v3.ts:9792` | `s.turn >= 20` | AI「僵持」判定的门槛：前十个回合没接触不算僵持 | 两人局下 20 行动 = 10 轮，3 人局下 20 行动 ≈ 6.6 轮 → 门槛被「提前」到更早。应改 `(s.round ?? 0) >= 10` |
+| `roguelike/runner.ts:189` `nextWaveTurn` | `state.turn >= raid.nextWaveTurn`，每次 +6 | 搜打撤的波次 | 搜打撤是 2 人局（A vs B），按行动序号 = 2 倍轮数——**先确认**它想表达的是「6 次行动」还是「3 轮」 |
+| `roguelike/runner.ts:549` `MIN_EVAC_TURN = 5` | `state.turn < 5` | 「第 5 回合起才能撤」 | 同上一行：两人局下 5 行动 = 2.5 轮（文案写「第 5 回合」）→ 语义待确认 |
+| `level-challenges.ts:643/673/679/755` | `state.turn > check.turn` / `turn <= max` / `t <= state.turn` | 关卡挑战的「步数/回合」门槛（`maxTurns`、`musouPeakBy`） | 文案有「步」（`剩 N 步`）→ 作者语义是**行动次数**；若玩家理解成轮需改文案。**先按行动次数保留** |
+| `expansions.ts` 血战 2132-2142 | 已改 `state.round` | — | ✅ 已完成 |
+
+#### C 类：按「行动次数」计时，却该按「自己的回合数」
+
+| 文件:行 | 现在写的 | 语义 | 问题 |
+|---|---|---|---|
+| `rules.ts:345-347` `grantTempAbility` | `until = s.turn + turns` | 临时能力持续 `turns` | `turns` 按行动序号算；3 人局「5 回合」变成 1.6 轮。应改 per-seat（存 `{ until: { seat: turn } }`）或按 `round` |
+| `rules.ts:371` `patchTerrain` | `until = s.turn + turns` | 临时地形（林海）持续 `turns` | 同上 |
+| `rules.ts:6567` `revealZone` | `until = s.turn + turns`（默认 1） | 点亮持续「回合」 | 注释自认「turns=1 覆盖两个行动序号，两家局正好一个轮次」——**两人局专属假设**。3 人局 turns=1 只覆盖 1/3 轮 |
+| `fog.ts:148` / `query.ts:445` / `rules.ts:10075` / `rules.ts:10556` | `r.until >= s.turn` | 上面三个 until 的读法 | 跟着上面一起改 |
+| `fog.ts:148` `revealed.until` | — | — | 同上 |
+| `hazard.ts:169` / `rules.ts:1443` | `t.until > s.turn` | 临时能力是否生效 | 同 `grantTempAbility` |
+| `rules.ts:402/415` `expireTemps` | `p.until > s.turn` | 到期回收（**每个席位回合开始都跑**） | 因为 `turnStartSkills` 每次切人跑一次而 `until` 是全局行动序号 → 3 人局里确实会「提前」到期 |
+| `rules.ts:9910-9913` `skillCd` | `cd - 1` 每自己的回合 | 技能冷却 | **按自己回合正确**（`turnStartSkills` 只对 `u.owner === p` 跑）——不是 bug，仅记录「这里是按自己回合」 |
+| `action-points.ts:307` `ledgerTurn` | `u.owner === s.current ? s.turn : s.turn - 1` | 行动点账本按「这一手」记 | 是「每手一本账」的设计（不是按轮）；3 人局下 `s.turn - 1` 是「上一个行动者的位置」= 不是他自己上一手 → **会读错**：应改 `s.seatTurn[u.owner]`（自己第几手）或 `lastActedTurn[u.owner]` |
+| `heat.ts:116/142` | `s.turn - 1` | 热度按上一手取 | 同 ledgerTurn：`s.turn - 1` 假设“上一手是对方” → 3 人局错。待查 |
+| `space/missile.ts:292/330` | `state.turn - 1` / `bornTurn` | 导弹自毁 / 年龄 | `bornTurn` 比较（`age = turn - bornTurn`）→ 按行动数（接受）；`fireTurn = turn - 1` 同 heat |
+| `space/space-age.ts:788` | `state.turn - 1` | 上一手记录 | 同 heat |
+| `dark-turmoil-packs.ts:3346` `retreatUntil` | `state.turn + WITHDRAW_TURNS` | 撤退持续 | 同 grantTempAbility |
+| `dark-turmoil-packs.ts:8266` `doomAt` | `state.turn + STELE_DOOM_TURNS` | 石碑倒计时 | 同 |
+| `roguelike/runner.ts:184-191` | `state.turn + 2` / `+ 6` | 波次间隔 | 同 B 类 nextWaveTurn |
+| `cultivation/skills/tianyan.ts:79` | `s.turn - save.turn` | 天眼「 wiped 了多久」 | 同 |
+| `containment/lizard/ai.ts:213` | `c.state.turn <= pending.turn` | 孽蜥「下一回合 +1」 | 是「下一次行动」的自增（`pending.turn` 记的是触发时的 turn）→ 两人局 = 下一手；3 人局 = 下一手仍是别人…**待确认** |
+| `rules.ts:5635` / `9738` | `{ ..., turn: s.turn }` | 记「最后行动那一步」的快照 | `turn` 作版本号（正当用法） |
+| `rules.ts:9769` `s.fallen` | `r.turn >= s.turn - 1` | 阵亡记录保留「最近两手」 | 按行动数（上个行动者）；3 人局下会漏掉自己上一手 → 待查 |
+| `containment/elder/pocket.ts:124` | `if (s.turn < b.pocketNextPulseTurn) return` | 口袋脉冲节拍 | `pocketNextPulseTurn` 是 `s.turn + N` 的写法 → 同 B 类 |
+| `level-challenges.ts:755` `withinTurns` | `t <= state.turn && state.turn - t < check.withinTurns` | 挑战窗口 | 同 maxTurns：按行动还是按轮待确认 |
+| `ai-plan.ts:533/668/697` | `turn < until` / `until <= turn` | AI 计划冷却 | AI 自己的节拍（每手一跑），按行动数可接受 → **不算 bug**，记录 |
+| `v5/tasklines.ts:143` | `s.turn + LINE_SPAN` | v5 任务线期限 | v5 自己的（且不是本次重构对象） |
+| `draft.ts` | `s.turn` 相关 | 选卡轮次 | 待查 |
+
+#### 8.1 汇总（一眼看）
+
+- **确定要改**（有明显「多人局就错」的）：`ai.ts:5039/5073`、`ai-v3.ts:7571/7605`（`s.round % 2`）；
+  `armor-expansion.ts:598`（`seatTurn[owner] % every`）；`unit-ai-core.ts:1356`（`s.round`）；
+  `ai.ts:6823`/`ai-v3.ts:9792`（`s.round >= 10`）；`action-points.ts:307` `ledgerTurn`；
+  `heat.ts:116/142`、`space/missile.ts:292`、`space/space-age.ts:788` 的 `s.turn - 1`（多人局读错）；
+  `rules.ts:345/371/6567` + `fog/query/hazard/expireTemps` 的 `until` 体系（改成按自己的回合或按 round）。
+- **待确认语义（要问用户）**：`level-challenges` 的「步/回合」；`reveled.until` 的「亮几回合」；
+  `roguelike` 的「第 5 回合起能撤」「波次 +6」；`seasons` 的季节/阵风节拍（全局 or 按轮）；
+  `cultivation/hooks.ts:1226` 的「每 5 回合」；`lizard/ai.ts:213` 的「下一回合」；`fallen` 的「最近两手」；`draft.ts`。
+- **确认不是 bug（不动）**：战报 `turn` 字段、`seenAt`、`bornTurn` 比较、`capturedTurn`、
+  `skillTurn === s.turn`、`reactedTurn === s.turn`、`ferryBoostTurn === s.turn`、`skillCd` 每自己回合 −1、
+  `timeline` 采样、`ai-plan` 冷却、`survive/waxBelow` 的「次行动」、`maxTurns`（暂时）。
+
+> 下一步：按「确定要改」逐条改 + 补「三人局也按轮触发」的规则测试。
+
 ---
 
 ## 九、3.5 步：胜负目标翻转（2026-12-18 用户提出）
@@ -207,6 +287,28 @@
 - ≥3 席战役：无城无兵自动移除席位（回归）；
 - 上帝 / 关卡 / 肉鸽：不再被「无城」误判；
 - `cityless` / `freshSeats` 不再参与胜负判定。
+
+### 9.5 遗留待办：胜负判断整套迟早要再过一遍（2026-12-18 用户：「先放一放到代办里面吧」）
+
+> 用户原话：「这些胜负判断的问题先放一放到代办里面吧，感觉迟早要重新处理一遍。」
+> —— 3.5 的「或」语义修正后（`stillStands` 改成 `有兵 且（cityless 或 有运营中的城）`），
+> 仍然有几处是**权宜**，不保证长期正确，记在这里以后专门翻：
+
+1. **`isCampaignMulti` 的「≥3 席」口径**：现在按 `seatsOf(s).length >= 3` 算。加席位（`addSeat`）后
+   席位表会变，一条「≥3 席」的规则可能中途被打破/满足。要想清是「开局席位」还是「当前席位」。
+2. **「无城无兵 → 出局」只是判 `isEliminated`**，没有真 `removeSeat` —— 席位表里它还在（UI 能看见、`seatsOf` 还数它）。
+   要不要真删席位、删了之后 `≥3 席` 判定怎么算，是个循环依赖，待想清楚。
+3. **`nextSeat` 跳「空壳」+ `seatStillHolds` 不是胜负判定但和它耦合**：
+   `isEliminated` 说「不算出局」，`nextSeat` 又说「无城无兵就跳过」——两套判据并存，容易再打架。
+4. **`cityless` 豁免（`stillStands` 里「cityless 席位不看城」）**：是为了 4-2a 这类「本来没城的关卡席」打的补丁；
+   它和「占光所有城市就赢」的关系需要再想：一个 cityless 席位如果还有兵，永远不算被占光。
+5. **`stillStands` 的 `hasPendingSpawn` 豁免**（2026-12-06 加的）——「还有援军没来就活着」。3.5 之后还成立吗？
+6. **`checkWinner` 的 `examId / holdWinner / godMode` 三个早退**：三个模式各有一句「不走默认胜负」，
+   其实它们当初就是因为没地方放才写进来的。
+7. **教程局 `onlyGoals`**：为了不让「破城」提前判赢，给它加了 `onlyGoals` —— 其他「破城即教学终点」的关卡
+   是不是也要这样，得再查一遍。
+8. **`retireLostSeat`（城被打光撤兵）**：现在看 `isActiveCity`；和「≥3 席战役无城无兵 → 出局」重叠，
+   两者是不是一回事，待想。
 
 ---
 
