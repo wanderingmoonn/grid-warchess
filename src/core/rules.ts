@@ -125,9 +125,10 @@ import {
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
-  noteHeatAt, 
-  noteHeatCell, 
-  strikeCoverCells 
+  clearHeatFor,
+  noteHeatFrom,
+  noteHeatCell,
+  strikeCoverCells
 } from './heat.ts';
 // 格子上留下的东西（水雷/地雷/火场……）。注册表要在这里 import 一次：
 // 它的副作用就是把各扩展声明的种类登记进全局表，没这两行 marks 一条都查不到。
@@ -5643,16 +5644,12 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
     noteVictim(target, dmg);
 
     /*
-     * 战况烈度要落到**挨打那一方**的账上、记在当前回合。
-     *
-     * 反应射击发生在对方的回合里：记到自己名下（`noteHeatCell`）对方看不见
-     * 这片红，记到"上一回合"又会飘到一段没人看的时间轴上。
+     * 战况烈度：这次反应射击（b 打的）覆盖到的格子 → 记给所有不是 b.owner 的席位
+     * （2026-12-18 第 8 节 C6 的窗口模型：不再用 book 指定记到谁账上）。
      */
     noteStrikeHeat(
       s, b,
       { x: target.x, y: target.y, n: footprintOf(s, target) },
-      undefined,
-      { owner: target.owner, turn: s.round ?? 1 },
     );
 
     // 炮台/要塞也吃溅射：不然"炮"这种单位反应射击时反而比手动开炮弱
@@ -7221,27 +7218,24 @@ function noteStrikeHeat(
   attacker: Unit,
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
-  /**
-   * 记到谁的账上、哪一轮。塔/炮台的反应射击是在**接手方回合开始**时结算的，
-   * 要落到上一轮才看得见，所以这里留个口子；不传就是"当前行动方打到对手"。
-   * 2026-12-18 第 8 节：`book.turn` 现在装的是**轮**（`s.round`），不是行动序号。
-   */
-  book?: { owner: PlayerId; turn: number },
   weapon?: WeaponProfile,
 ): void {
   /*
    * 战况烈度目前**只记地球**。
    *
-   * 它存的是一串格号（`heat[玩家][回合][格号]`），而格号只在某一张图里成立；
+   * 它存的是一串格号（`heat[玩家][格号]`），而格号只在某一张图里成立；
    * 界面的红格层读的也是地球那份可见格。月面往上写只会得到两类问题：
    * 和地球同号的格子互相串味，或者画在没人的地方。
    * 真要月面也显示，得先给 heat 加上"图"这一维——那是独立的一件事。
+   *
+   * 2026-12-18 第 8 节（C6 · 用户定的窗口）：这次攻击（`attacker.owner` 打的）
+   * 覆盖到的每一格 → 记给**所有不是攻击方**的席位（他们的「当前窗口」）。
+   * 不再用 `book` 指定「记到谁账上」——窗口模型下看客自动是「其他 seat」。
    */
   if (boardIdOf(attacker) !== EARTH) return;
   for (const i of strikeCellsOf(s, attacker, rect, hit, weapon)) {
     const { x, y } = xyOn(s, EARTH, i);
-    if (book) noteHeatAt(s, book.owner, book.turn, x, y);
-    else noteHeatCell(s, x, y);
+    noteHeatFrom(s, attacker.owner, x, y);
   }
 }
 
@@ -7430,7 +7424,6 @@ function doAttack(
     s, attacker,
     { x: defender.x, y: defender.y, n: footprintOf(s, defender) },
     { x: hitX, y: hitY },
-    undefined,
     wpn ?? undefined,
   );
 
@@ -7850,7 +7843,7 @@ function doSiege(
   }
 
   // 战况烈度：攻城按几何覆盖记，和攻击单位走同一套
-  noteStrikeHeat(s, attacker, rect, hit, undefined, weapon);
+  noteStrikeHeat(s, attacker, rect, hit, weapon);
 
   // 窃掠：砸墙还能顺手捞一笔。上限按对方金库算，
   // 不然一个盗贼反复敲同一座城就成了印钞机。
@@ -10052,6 +10045,12 @@ function doEndTurn(s: GameState): ActionResult {
    * 先把 current 换掉再清，中间那一瞬谁都不该看见。
    */
   clearSpotlightsOfOthers(s, prevPlayer);
+  /*
+   * 战况烈度的窗口：`prevPlayer` 结束了回合 → 它的「当前窗口」清空，从这一刻起
+   * 重新记（2026-12-18 第 8 节 C6：X 看到的格子 = 自上次 X 结束回合起、到 X 第一次行动前，
+   * 其他 seat 攻击覆盖的格子）。
+   */
+  clearHeatFor(s, prevPlayer);
 
   const nextPlayer = nextSeat(s, s.current);
   s.current = nextPlayer;

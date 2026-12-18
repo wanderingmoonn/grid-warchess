@@ -2087,9 +2087,8 @@ test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不�
    * 红格盖到谁，谁就必须掉血；没盖到的一个都不许掉——两边只要有一格对不上，
    * 玩家看到的就是"红了但没掉血"或者"掉了但没红"。
    */
-  const heat = new Set(
-    Object.keys(r.state.heat?.B?.[String(r.state.turn)] ?? {}).map(Number),
-  );
+  // 2026-12-18 第 8 节（C6 窗口模型）：heat[B] 直接是「格 → 次数」（不再按轮分层）
+  const heat = new Set(Object.keys(r.state.heat?.B ?? {}).map(Number));
   assert.ok(heat.size > 0, '攻城要记烈度');
   for (const u of r.state.units.filter((x) => x.owner === 'B')) {
     const lit = tilesOfUnit(r.state, u).some((t) => heat.has(idx(r.state, t.x, t.y)));
@@ -15574,12 +15573,14 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
   }
 });
 
-test('战况烈度：只记真实挨打的次数，按「轮」分开存', () => {
+test('战况烈度：窗口 = X 结束回合之后到 X 下一次行动前，其他 seat 打的格子；X 再结束就清空', () => {
   /*
-   * 2026-12-18 第 8 节（C6）：烈度表按**轮**（s.round）记，不再按行动序号（s.turn）。
-   * 一轮 = 所有席位各动一次；`heatCells(player)` 取 `round - 1` 那一份。
+   * 2026-12-18 第 8 节（C6 · 用户定的窗口）：
+   *   X 看到的格子 = **从上一个 X 结束回合之后**开始记录、到 X 这一回合第一次行动前，
+   *   **其他 seat** 攻击以及溅射覆盖的格子。
+   * 所以 `heat[X]` 是 X 的「当前窗口」：X 结束回合清空、别人打时记给所有非攻击方席位。
    */
-  const s = fresh(); // 两人局：A 第 1 轮先手，round=1
+  const s = fresh(); // 两人局：A 先手
   s.units = [];
 
   const a1 = place(s, 'A', 'militia', 8, 8);
@@ -15589,34 +15590,33 @@ test('战况烈度：只记真实挨打的次数，按「轮」分开存', () =>
   const b1 = place(s, 'B', 'archer', 8, 10);
   const b2 = place(s, 'B', 'archer', 9, 8);
 
-  // 第 1 轮：A 先动（不打），再轮到 B 打两下 → 都记在第 1 轮的账上
+  // A 结束回合 → 清空 A 的窗口（新窗口开始），轮到 B
   const endA = applyAction(s, { type: 'END_TURN' });
   assert.ok(endA.ok, endA.ok ? '' : endA.reason);
-  assert.equal(endA.state.round, 1, 'A→B 还在第 1 轮');
   assert.equal(endA.state.current, 'B');
+  assert.equal(heatCells(endA.state, 'A').size, 0, 'A 刚结束回合时窗口是空的');
+
+  // B 打两下 a1 → 記给所有非 B 席位（A）
   const hit1 = applyAction(endA.state, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
   assert.ok(hit1.ok, hit1.ok ? '' : hit1.reason);
   const hit2 = applyAction(hit1.state, { type: 'ATTACK', unitId: b2.id, targetId: a1.id });
   assert.ok(hit2.ok, hit2.ok ? '' : hit2.reason);
 
-  // 这一轮还没走完（round 没 +1）：烈度表读的是"上一轮"，不该提前露出来
-  assert.equal(heatCells(hit2.state, 'A').size, 0, '当前这一轮的账不该提前显示');
+  // 这时 A 的窗口已经有账（自 A 结束回合起就开始记）
+  const cells = heatCells(hit2.state, 'A');
+  assert.equal(cells.get(idx(hit2.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
+  assert.equal(cells.get(idx(hit2.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
 
-  // B 结束 → 回到 A（第 2 轮）→ 这时候 A 看上一轮（第 1 轮）被打哪了
+  // B 结束回合 → 清 B 的窗口，回到 A
   const next = applyAction(hit2.state, { type: 'END_TURN' });
   assert.ok(next.ok);
-  assert.equal(next.state.round, 2, '走完一圈 → 第 2 轮');
-  const cells = heatCells(next.state, 'A');
-  assert.equal(cells.get(idx(next.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
-  assert.equal(cells.get(idx(next.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
+  assert.equal(next.state.current, 'A');
+  assert.equal(heatCells(next.state, 'A').get(idx(next.state, 8, 8)), 2, '到 A 的回合，窗口还在');
 
-  // 再走完一圈（第 3 轮）：更早的账被清掉，不会残留成"上一轮还在打"
-  const n2 = applyAction(next.state, { type: 'END_TURN' }); // A→B，仍第 2 轮
+  // A 结束回合 → 清空 A 的窗口
+  const n2 = applyAction(next.state, { type: 'END_TURN' });
   assert.ok(n2.ok);
-  const n3 = applyAction(n2.state, { type: 'END_TURN' }); // B→A，第 3 轮
-  assert.ok(n3.ok);
-  assert.equal(n3.state.round, 3, '又走完一圈 → 第 3 轮');
-  assert.equal(heatCells(n3.state, 'A').size, 0, '两轮之后旧账要清干净');
+  assert.equal(heatCells(n2.state, 'A').size, 0, 'A 再结束回合 → 窗口清空');
 });
 
 test('战况烈度：溅射按人头各记一格，反击记在出手方那一格上', () => {
@@ -15634,16 +15634,11 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   const shot = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: target.id });
   assert.ok(shot.ok, shot.ok ? '' : shot.reason);
 
-  // 换成 B 的视角看**上一轮**：A 在第 1 轮打了 shot，B 第 2 轮（A 打完回到 B）才看得到
-  // 2026-12-18 第 8 节（C6）：烈度按「轮」算——A 打完的一手还在第 1 轮里，要等这一轮
-  // 走完（B 也动过、回到 A）才是「上一轮」。
-  let next = applyAction(shot.state, { type: 'END_TURN' }); // A→B，还在第 1 轮
+  // 2026-12-18 第 8 节（C6 · 窗口模型）：A 打的一下**立刻**记给所有非 A 席位（B）；
+  // 「窗口」从 B 上一次结束回合之后起算（首轮没有，就从开局起）。
+  let next = applyAction(shot.state, { type: 'END_TURN' }); // A→B
   assert.ok(next.ok);
-  assert.equal(next.state.round, 1, 'A→B 还在第 1 轮（这时候还看不到这一轮的账）');
-  assert.equal(heatCells(next.state, 'B').size, 0, '同一轮里还看不到（要等这一轮走完）');
-  next = applyAction(next.state, { type: 'END_TURN' }); // B→A，第 2 轮
-  assert.ok(next.ok);
-  assert.equal(next.state.round, 2, '走完一圈 → 第 2 轮');
+  assert.equal(next.state.current, 'B');
   const bHeat = heatCells(next.state, 'B');
   assert.equal(bHeat.get(idx(next.state, 8, 8)), 1, '主目标挨了一下');
   assert.equal(bHeat.get(idx(next.state, 8, 9)), 1, '溅射到的那格也算挨了一下');
@@ -15669,25 +15664,22 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   mine.hp = 200;
   const brawl = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
   assert.ok(brawl.ok, brawl.ok ? '' : brawl.reason);
-  // 2026-12-18 第 8 节：heat 的 key 是**轮**（s.round），不是行动序号
+  // 2026-12-18 第 8 节（C6 窗口模型）：heat[玩家] 直接是「格 → 次数」两层了
   assert.equal(
-    brawl.state.heat?.A?.[String(brawl.state.round ?? 1)],
+    brawl.state.heat?.A,
     undefined,
     '被打回来那一下不记：这一方的账只收"对方打出来的"',
   );
   assert.equal(
-    brawl.state.heat?.B?.[String(brawl.state.round ?? 1)]?.[idx(brawl.state, 8, 8)],
+    brawl.state.heat?.B?.[idx(brawl.state, 8, 8)],
     1,
     'B 挨的那一下照常记在自己名下',
   );
 
   // 该不该显示：三条规则都在 visibleHeat 里
   const board = fresh();
-  // 2026-12-18 第 8 节：heat 按「轮」记 —— round=10 → 取 round-1=9 那份
-  board.round = 10;
-  board.turn = 10;
-  board.heat = { A: { '9': { 5: 2 } } };
-  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示上一轮那一份');
+  board.heat = { A: { 5: 2 } };
+  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示自己窗口那一份');
   assert.equal(visibleHeat(board, 'A', { dismissed: true }), undefined, '出手之后收起');
   assert.equal(visibleHeat(board, 'A', { active: false }), undefined, '不是自己的回合不显示');
   assert.equal(visibleHeat(board, 'A', { visible: new Set([6]) }), undefined, '视野外连坐标都不给');
@@ -15702,17 +15694,19 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
 
   // 视图层只下发自己的账本：对手挨打的格子等于他的部队位置，不能漏出去
   const foggy = fresh({ fog: true });
-  foggy.heat = { A: { [String(foggy.round ?? 1)]: { 5: 2 } }, B: { [String(foggy.round ?? 1)]: { 9: 3 } } };
+  foggy.heat = { A: { 5: 2 }, B: { 9: 3 } };
   const viewA = playerView(foggy, 'A');
   assert.deepEqual(Object.keys(viewA.state.heat ?? {}), ['A'], '别人的烈度账本不该下发');
-  assert.equal(viewA.state.heat?.A?.[String(foggy.turn)]?.[5], 2, '自己的账要留着');
+  assert.equal(viewA.state.heat?.A?.[5], 2, '自己的账要留着');
 
   // 记账本身不该崩在"没有 heat 字段"的旧存档上
   const old = fresh();
   old.heat = undefined;
   const u = old.units[0]!;
   noteHeat(old, u);
-  assert.equal(old.heat?.[u.owner]?.[String(old.turn)]?.[u.y * old.w + u.x], 1);
+  // `noteHeat(单位)` 现在记给「不是它主人」的席位（窗口模型）
+  const other = u.owner === 'A' ? 'B' : 'A';
+  assert.equal(old.heat?.[other]?.[u.y * old.w + u.x], 1);
 });
 
 
@@ -28578,19 +28572,20 @@ test('第 8 节：限时能力 / 临时地形按「自己的回合数」（seatT
   assert.ok(!(u.tempAbilities![0]!.until > 5), '自己的 seatTurn=5 时到期（不再 > ）');
 });
 
-test('第 8 节：战况烈度按「轮」记账（s.round），heatCells 取上一轮', () => {
-  const s = fresh();
+test('第 8 节：战况烈度的窗口——X 结束回合后、X 第一次行动前，其他 seat 打到的格子', () => {
+  // 三人局：A 打完一下 → 记给所有不是 A 的席位（B、C 都看得到）
+  const s = freshMulti(3);
   s.units = [];
   const a1 = place(s, 'A', 'archer', 8, 8);
   a1.hp = 200;
   const b1 = place(s, 'B', 'militia', 8, 10);
   b1.hp = 200;
   s.current = 'A';
-  // 第 1 轮：A（archer 射程 2）打 B 一下（记在 B 的第 1 轮账上）
   const hit = applyAction(s, { type: 'ATTACK', unitId: a1.id, targetId: b1.id });
   assert.ok(hit.ok, hit.ok ? '' : hit.reason);
-  assert.equal(hit.state.round, 1, '还在第 1 轮');
-  assert.ok(hit.state.heat?.B?.['1'], 'B 的账记在第 1 轮（round=1）');
+  assert.ok((hit.state.heat?.B?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'B 的窗口记到了这一格');
+  assert.ok((hit.state.heat?.C?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'C（非攻击方）也看到同一格');
+  assert.equal(hit.state.heat?.A, undefined, 'A 是攻击方，自己的账里不记');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

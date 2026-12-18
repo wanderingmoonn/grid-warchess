@@ -3477,13 +3477,16 @@ export interface GameState {
   log: LogEntry[];
   memory: Record<PlayerId, PlayerMemory>;
   /**
-   * 战况烈度账本：`heat[玩家][回合][格索引] = 挨打次数`。
+   * 战况烈度账本：`heat[玩家][格索引] = 次数`——**该玩家的当前窗口**。
    *
-   * 只留最近两回合（见 core/heat.ts 的 noteHeat），界面读 `s.turn - 1`
-   * 那一份——也就是"上一次敌方回合我方在哪些格子挨了多少下"。
+   * 2026-12-18 第 8 节（C6）用户定的窗口：X 看到的格子 = 从上一个 X 结束回合之后起、
+   * 到 X 这一回合第一次行动前，**其他 seat** 攻击（及溅射）覆盖的格子。
+   * X 结束回合时清空（`clearHeatFor`）、别人打时记给所有非攻击方席位（`noteHeatFrom`）。
    * 复盘用的提示，不参与任何规则计算，旧存档没有这个字段照样能打。
+   * （老存档里的旧形状 `heat[玩家][轮][格]` 读进来会被当成「格索引=轮号」的怪值；
+   *  `heatCells` 会过滤掉非数字键——不致命。）
    */
-  heat?: Record<string, Record<string, Record<string, number>>>;
+  heat?: Record<string, Record<string, number>>;
   /**
    * 本局**第一座**被攻陷的城原本属于谁——也就是"谁先丢了城"。
    *

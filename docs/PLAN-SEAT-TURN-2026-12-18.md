@@ -307,7 +307,7 @@
 | C3 | `rules.ts:6567` `revealZone` + `fog.ts:148` / `query.ts:445` / `rules.ts:10097·10578` | reveal 没有「谁的回合」可指（关卡事件）→ 按**轮**（`s.round`）；`until = round + turns`，各处读 `until >= s.round` |
 | C4 | `rules.ts:1463` / `hazard.ts:169` | `t.until > ownTurnOf(s, u.owner)`（同 C1） |
 | C5 | `action-points.ts:306` `ledgerTurn` | 非当前方改看 `mark.turn`（它自己开账那手的 `s.turn`）；没开账退回 `s.turn - 1`；注释写明「扩展很久无人维护」 |
-| C6 | `heat.ts` 整个 | 记账 key 从 `s.turn` 改成 **`s.round`**（`noteHeatAt`/`noteHeat`/`noteHeatCell`、`book.turn` 传 round）；`heatCells(player)` 取 `round - 1`（上一轮）；保留最近 2 轮；**两人局里 A 刚打完的同一轮里看不到**（要等这一轮走完才显示） |
+| C6 | `heat.ts` 整个 | **窗口模型**（2026-12-18 用户二次确认）：`heat[X]` = X 的当前窗口 `Record<格, 次数>`（不按轮分层了）。X 结束回合 → `clearHeatFor(X)` 清空；其他 seat 攻击/溅射 → `noteHeatFrom(攻击方, …)` 记给**所有非攻击方席位**；X 第一次行动 → 界面收起（`heatDismissTurn`）。去掉了 `book` 参数。 |
 | C7 | `dark-turmoil-packs.ts` `retreatUntil` / `doomAt` | 按 `seatTurn[owner]`：`retreatUntil = myTurn + WITHDRAW_TURNS`、`doomAt = seatTurn[unit.owner] + STELE_DOOM_TURNS`、判定同上 |
 | C8 | `cultivation/skills/tianyan.ts` | `wiped = seatTurn[owner] - save.turn`；存点记 `seatTurn[owner]` |
 | C9 | `containment/lizard/` `abilities·hooks·ai` | `onOwnAttackNoKill` / `flushNextTurnAttacks` 的 `atTurn` 改传 `seatTurn[owner]`；`ai.ts` 的 `pending.turn` 比较也改 seatTurn |
@@ -320,6 +320,15 @@
 
 **尚待确认**：C3 的 reveal 没有 owner，我先按「轮」处理（`until = round + turns`）；
 如果你想要的是别的口径（比如按某一席自己），说一声再改。
+
+**2026-12-18 晚 · C6 改回窗口模型**（用户：「某一方（称作 X）看到的格子应该是从上一个 X 点结束回合后
+开始记录，直到 X 在本回合第一次行动前，其他 seat 攻击以及溅射覆盖的格子」）：
+- `heat[X]` 不再按轮分层，直接是 X 当前窗口的 `Record<格号, 次数>`；
+- X 结束回合 → `clearHeatFor(s, X)`；其他 seat 攻击 → `noteHeatFrom(s, 攻击方, x, y)`（记给所有非攻击方）；
+- 去掉 `noteStrikeHeat` 的 `book` 参数；`noteHeatCell` / `noteHeat` 改成走 `noteHeatFrom`；
+- 老存档旧形状（`heat[玩家][轮][格]`）读出时会被 `heatCells` / `heatTally` 的 `typeof === 'number'` 过滤掉；
+- `main.ts` 的 `heatDismissTurn === state.turn` 正好对应「X 第一次行动前收起」，不用改。
+- 改了 3 条战况烈度测试（改成窗口模型）+ 新增一条「三人局其他 seat 也看得到」。
 
 ---
 

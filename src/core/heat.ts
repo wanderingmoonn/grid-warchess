@@ -1,11 +1,11 @@
 /**
- * 战况烈度：上一回合里，这一格挨了多少下。
+ * 战况烈度：上回（自己上次结束回合之后）这一格被打了多少下。
  *
  * ── 它回答的问题 ───────────────────────────────────────────────────────
  *
  * 轮到你了，但上一回合对面到底打了哪儿？——是试探性地碰了一下左翼，
  * 还是把整条中路犁了一遍？这个问题在战报里翻起来很累，在看棋盘时却应该一眼可见。
- * 所以这里按"格"记账：**每块格子上，我方单位上一次被打了多少次**。
+ * 所以这里按"格"记账：**每块格子上，这一窗口里被打了多少次**（见下方口径）。
  *
  * ── 为什么不按"谁能打到这一格"算 ──────────────────────────────────────
  *
@@ -13,22 +13,24 @@
  * **已经发生过的事**——哪儿被打得最狠，就该往哪儿补人、修工事、或者干脆放弃。
  * 预测会把整条战线都标红（敌人射程本来就很长），反而什么都看不出来。
  *
- * ── 记账口径 ───────────────────────────────────────────────────────────
+ * ── 记账口径（2026-12-18 第 8 节 · 用户定的窗口）───────────────────────────
  *
- *   · 一次伤害 = 一次计数（溅射打到三个人 = 三格各 +1，多动连打三次 = 那格 +3）；
- *   · 记的是**挨打那一刻**的格子，不是现在的格子——兵被打退、被打死后位置会变，
- *     复盘要看的是"当时在哪儿挨的打"；
- *   · 按**轮**分开存：`heat[玩家][轮][格] = 次数`。界面取 `s.round - 1` 那一份，
- *     也就是"上一轮"里玩家被打到的格子（**所有非己方**——包括对手、盟友——的攻击
- *     覆盖到的格）。2026-12-18 第 8 节：以前按行动序号 `s.turn - 1` 存，两人局下
- *     两人各一手正好是一轮；3 人局下 `turn - 1` 是另一个人的一手，不是"上一轮"；
- *   · 只留最近两轮，多的删掉——存档不该为一份提示无限长大。
+ * 某一方 X 看到的格子 = **从上一个 X 结束回合之后开始，到 X 这一回合第一次行动之前**，
+ * **其他 seat** 发起的攻击（以及溅射覆盖）打到的格子。
+ *   · 所以 `heat[X]` 是 X 的「当前窗口」的账：`Record<格号, 次数>`（不再按轮分层）；
+ *   · X 结束回合（`clearHeatFor(s, X)`）→ 清空 X 的账，新窗口开始；
+ *   · 其他 seat 打（`noteHeatFrom(s, attackerOwner, x, y)`）→ 记给**所有不是攻击方的席位**；
+ *   · X 这一回合第一次行动 → 界面收起（`visibleHeat` 的 `dismissed`，main.ts 的 `heatDismissTurn`）。
+ *
+ * 一次伤害 = 一次计数（溅射打到三个人 = 三格各 +1，多动连打三次 = 那格 +3）；
+ * 记的是**那一刻**的格子（兵被打退、被打死后位置会变，复盘要看"当时在哪儿挨的打"）。
  *
  * 不计入的：中毒/灼烧这类回合开始的持续伤害、天气钩子在回合末扣的血。
  * 它们是"环境"，不是"对面打了你"，混进来会让"哪里打得最狠"失真。
  */
 
 import { earthW, earthH } from './query.ts';
+import { seatsOf } from './types.ts';
 import type { GameState, PlayerId, Unit } from './types.ts';
 
 /**
@@ -98,59 +100,64 @@ function onStrikeRay(
   return x * dy === y * dx && Math.sign(x) === dx && Math.sign(y) === dy;
 }
 
-/** 在某一格上给某个玩家记一次挨打（`round` = 哪一轮，见文件头） */
-export function noteHeatAt(
-  s: GameState,
-  owner: PlayerId,   // 这一格算谁的账（挨打方）
-  round: number,     // 落在哪一轮（大多数时候就是 s.round）
-  x: number,
-  y: number,
-): void {
+/**
+ * 在某一格上给某个「看客」玩家记一次（`viewer` = 谁看到的这份账）。
+ *
+ * 2026-12-18 第 8 节：语义从「挨打方」改成「看客的窗口」——见文件头。
+ */
+export function noteHeatAt(s: GameState, viewer: PlayerId, x: number, y: number): void {
   if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return;
-  const perPlayer = ((s.heat ??= {})[owner] ??= {});
-  const key = String(round);
-  const cells = (perPlayer[key] ??= {});
+  const perPlayer = ((s.heat ??= {})[viewer] ??= {});
   const i = y * earthW(s) + x;
-  cells[i] = (cells[i] ?? 0) + 1;
+  perPlayer[i] = (perPlayer[i] ?? 0) + 1;
+}
 
-  // 只留最近两轮（当前轮和上一轮），更旧的删掉
-  const keepFrom = round - 1;
-  for (const k of Object.keys(perPlayer)) {
-    if (Number(k) < keepFrom) delete perPlayer[k];
+/**
+ * 一次攻击（攻击方 = `attackerOwner`）覆盖的一格：记给**所有不是攻击方**的席位。
+ *
+ * 「其他 seat 攻击以及溅射覆盖的格子」——不管打到谁，别的席位都看得到这片红。
+ */
+export function noteHeatFrom(s: GameState, attackerOwner: PlayerId, x: number, y: number): void {
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return;
+  for (const p of seatsOf(s)) {
+    if (p === attackerOwner) continue;
+    noteHeatAt(s, p, x, y);
   }
 }
 
-/** 兼容旧签名：把一个单位的锚点记一次（内部走 noteHeatAt） */
+/** 兼容旧签名：把一个单位的锚点记一次（记给「不是它主人」的所有席位） */
 export function noteHeat(s: GameState, victim: Unit): void {
-  noteHeatAt(s, victim.owner, s.round ?? 1, victim.x, victim.y);
+  noteHeatFrom(s, victim.owner, victim.x, victim.y);
 }
 
 /**
- * 便捷版：默认"当前行动方打到对手"——记到对手账上、当前回合。
- * 攻击流程、技能、扩展能力实现默认走这条。
+ * 便捷版：当前行动方的攻击——记给**所有不是当前行动方**的席位。
  */
 export function noteHeatCell(s: GameState, x: number, y: number): void {
-  const victim: PlayerId = s.current === 'A' ? 'B' : 'A';
-  noteHeatAt(s, victim, s.round ?? 1, x, y);
+  noteHeatFrom(s, s.current, x, y);
 }
 
 /**
- * **上一轮**里，这个玩家的哪些格子挨了打（格索引 → 次数）。
+ * X 结束自己的回合：清空 X 的窗口（下一次别人打的重新记）。
+ * 2026-12-18 第 8 节：窗口「从上一个 X 结束回合后开始记录」。
+ */
+export function clearHeatFor(s: GameState, player: PlayerId): void {
+  if (s.heat && s.heat[player]) delete s.heat[player];
+}
+
+/**
+ * 这个玩家**当前窗口**里看到的格子（格索引 → 次数）。
  *
- * 2026-12-18 第 8 节：按「轮」（`s.round`）取上一轮 `round - 1` 的账。
- * 以前取 `s.turn - 1`（"上一次敌方回合"）：两人局下两人各一手正好是一轮，
- * 3 人局下 `turn - 1` 只是另一个人的一手、不是「上一轮」。
+ * 从 X 上一个结束回合之后起、到 X 这一回合第一次行动前，其他 seat 打到的格。
  */
 export function heatCells(s: GameState, player: PlayerId): Map<number, number> {
   const out = new Map<number, number>();
-  // 第 1 轮没有"上一轮" → 取不到（空表）
-  const prevRound = (s.round ?? 1) - 1;
-  if (prevRound < 1) return out;
-  const cells = s.heat?.[player]?.[String(prevRound)];
+  const cells = s.heat?.[player];
   if (!cells) return out;
   for (const [k, v] of Object.entries(cells)) {
     const i = Number(k);
-    if (v > 0) out.set(i, v);
+    // 老存档的旧形状（heat[玩家][轮][格]）里 v 是对象——跳过，别把对象塞进 Map
+    if (typeof v === 'number' && v > 0) out.set(i, v);
   }
   return out;
 }
@@ -167,21 +174,18 @@ export function heatStep(count: number): number {
 }
 
 /**
- * 把"所有玩家、所有回合"的记账摊平成「格索引 → 次数」。
+ * 把"所有玩家的当前窗口"的记账摊平成「格索引 → 次数」。
  *
- * 记账是按 (玩家, 回合) 分层的，而这个函数只关心"整盘棋一共记了多少"，
- * 用来给两个状态做差。分层信息在差里没有意义——一层一层比会漏掉
- * "回合推进导致记账从上一层挪到下一层"的情况。
+ * 2026-12-18 第 8 节（C6）：`heat` 变成「玩家 → 格 → 次数」两层了（不再按轮分层）。
+ * 这个函数只关心"整盘棋一共记了多少"，用来给两个状态做差。
  */
 function heatTally(s: GameState): Map<number, number> {
   const out = new Map<number, number>();
   for (const perPlayer of Object.values(s.heat ?? {})) {
-    for (const perTurn of Object.values(perPlayer ?? {})) {
-      for (const [k, v] of Object.entries(perTurn ?? {})) {
-        const i = Number(k);
-        if (!(v > 0)) continue;
-        out.set(i, (out.get(i) ?? 0) + v);
-      }
+    for (const [k, v] of Object.entries(perPlayer ?? {})) {
+      const i = Number(k);
+      if (typeof v !== 'number' || !(v > 0)) continue;
+      out.set(i, (out.get(i) ?? 0) + v);
     }
   }
   return out;
@@ -194,7 +198,7 @@ function heatTally(s: GameState): Map<number, number> {
  * 好处是不必按动作类型逐个特判——普攻、溅射、反击、攻城、技能直伤走的都是
  * `noteHeatCell`，谁记了账谁就浮出来。
  *
- * 只看"增加"：`noteHeatAt` 会顺手删掉过期回合的记账，那种减少和开火无关。
+ * 只看"增加"：结束回合时 `clearHeatFor` 会清空窗口（减少），那种变化和开火无关。
  * 移动、建造、招募都不会记账，所以返回空表，界面自然不闪。
  */
 export function newHeatCells(before: GameState, after: GameState): Map<number, number> {
