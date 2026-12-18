@@ -13,8 +13,8 @@
 
 | 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
 |---|---|---|---|
-| 0. 方案定稿 | 讨论定下：按规则枚举（`MatchOutcome`）、`assassinate` 拆成 `killTarget`/`keepTarget`、删三个豁免、`hidden` 改成 `addSeat` | 用户确认方案 | 未完成 |
-| 1. 加 `MatchOutcome` 枚举 | 由 `config` 推导 `outcomeOf(s)`；`checkWinner` 的三个早退（`godMode`/`holdWinner`/`examId`）和 `level` 分支改成读它。**行为不变** | `test:rules` 全绿（一条测试不改） | 未完成 |
+| 0. 方案定稿 | 讨论定下：按规则枚举（`MatchOutcome`）、`assassinate` 拆成 `killTarget`/`keepTarget`、删三个豁免、`hidden` 改成 `addSeat` | 用户确认方案 | **完成**（2026-12-18） |
+| 1. 加 `MatchOutcome` 枚举 | 由 `config` 推导 `outcomeOf(s)`；`checkWinner` 的三个早退（`godMode`/`holdWinner`/`examId`）和 `level` 分支改成读它。**行为不变** | `test:rules` 全绿（一条测试不改） | **完成**（2026-12-18；tsc 绿 + `test:rules` **1515 项全绿**，一条测试没改） |
 | 2. 拆 `assassinate` | `killTarget`（打死某席位的某兵种→那席赢）/ `keepTarget`（该兵种死了→那席**输**，其他席位继续打）；改 11 处关卡 + `goalText` + 编辑器 + 判定 | 每个旧 assassinate 都能对应到一个新 kind；2 人局行为等价 | 未完成 |
 | 3. 删三个豁免 | 删 `cityless` / `hasPendingSpawn` / `freshSeats`；出局只留 `standard` 且 ≥3 人时；`nextSeat` 的空壳跳过和 `isEliminated` 合并成一处 | 删完跑 3.5 那批测试确认没退化 | 未完成 |
 | 4. `hidden` → `addSeat` | `SeatInit` 加 `units`/`cityEra`；事件 `addSeat` 带 `city`/`cityEra`/`units`；黄雀改写；删 `hidden` 全链路（`seats.hidden`/`isHiddenSeat`/`deploySeat`/`levelState.hidden`） | 黄雀实机：第 8 次行动 C 带着铁器城 + 5 个兵登场 | 未完成 |

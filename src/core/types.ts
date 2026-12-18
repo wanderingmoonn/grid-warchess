@@ -17,6 +17,17 @@
  * 取颜色名（红/蓝/绿/黄）在 ui 层做，规则层只管 A/B/C/D。
  */
 export type PlayerId = string;
+/**
+ * 这一局**按什么规则结算胜负**（2026-12-18 胜负条件重构 第 1 步）。
+ *
+ * 以前 `checkWinner` 里每个模式各占一个早退（`godMode` / `holdWinner` / `examId`…），
+ * 加一个模式多一个 if。现在由 `config` 推导出这一个枚举，`checkWinner` 只认它。
+ *
+ *   · `standard` 普通战役（2 人 / ≥3 人）：占光敌对城市 **或** 清光敌对单位
+ *   · `goals`    关卡 / 教程 / 无双：只按关卡 `goals`
+ *   · `manual`   上帝 / 肉鸽守城 / 远征 / 考试：`checkWinner` 返回 null，外部结算
+ */
+export type MatchOutcome = 'standard' | 'goals' | 'manual';
 /** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
 export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
@@ -3465,6 +3476,14 @@ export interface GameState {
    * 那等于把对手的兵力白送过来，所以联机时界面层不写这个字段。
    */
   seeAllSeen?: boolean;
+  /**
+   * 这一局按什么规则结算胜负（2026-12-18 胜负条件重构 第 1 步）。
+   *
+   * 由 `config` 推导后写进来，`checkWinner` 只读它、不再自己读 `godMode` /
+   * `holdWinner` / `examId` / `level` 这些开关。旧存档没有这一项：读档迁移补上，
+   * 运行时缺省也按 `config` 现推（见 `outcomeOf`）。
+   */
+  outcome?: MatchOutcome;
   winner: PlayerId | null;
   /**
    * 已经退出的席位（认输 / 判弃权）。

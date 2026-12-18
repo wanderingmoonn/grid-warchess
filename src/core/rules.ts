@@ -1199,6 +1199,39 @@ function seatStillHolds(s: GameState, p: PlayerId): boolean {
 }
 
 /**
+ * 从 `config` 推这一局**按什么规则结算胜负**（2026-12-18 胜负条件重构 第 1 步）。
+ *
+ * 以前 `checkWinner` 里每个模式各占一个早退（`godMode` / `holdWinner` / `examId`…），
+ * 加一个模式多一个 if。现在由 `config` 推一个枚举出来，`checkWinner` 只认它；
+ * 优先级和原来的早退顺序一致：
+ *
+ *   · `manual`   上帝 / 肉鸽守城 / 远征 / 考试 —— `checkWinner` 返回 null，外部结算
+ *   · `goals`    关卡（`config.level` 存在）—— 只按关卡 `goals`
+ *   · `standard` 其余（普通战役，2 人 / ≥3 人都算）
+ *
+ * 建局时把结果抄一份进 `state.outcome` 留底；`outcomeOf(s)` 每次按 config 现推
+ * （见它的注释）——所以不依赖缓存，老存档也一样对。
+ */
+export function outcomeOfConfig(config: import('./types.ts').MatchConfig): import('./types.ts').MatchOutcome {
+  const c = config;
+  if (c.godMode === true || c.holdWinner === true || c.examId) return 'manual';
+  if (c.extractZoneId) return 'manual';
+  if (c.level) return 'goals';
+  return 'standard';
+}
+
+/**
+ * 这一局按什么规则结算胜负（以 `config` 为准，`state.outcome` 是建局时抄的一份提示）。
+ *
+ * 为什么不直接信 `state.outcome`：测试和调试会 `structuredClone` 一份局面再改 config
+ * （比如把上帝模式关掉当对照组），改完 config 而 outcome 还是旧的 → 读错了。
+ * 结算规则本来就完全由 config 决定，现场推一次是纯函数，比缓存一份更不容易漂。
+ */
+export function outcomeOf(s: GameState): import('./types.ts').MatchOutcome {
+  return outcomeOfConfig(s.config);
+}
+
+/**
  * 这一局是不是「战役模式」——普通对战（没有关卡、不是上帝、不是肉鸽/沙盒/考试）。
  *
  * 口径照 `supportsFortifiedRebuild` 那一组（配置层对"标准战役"的定义）：
@@ -5044,20 +5077,13 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
 
 function checkWinner(s: GameState): PlayerId | null {
   /*
-   * 肉鸽撤离：胜负先按下不表（2026-11-19）。
+   * 按结算规则分流（2026-12-18 胜负条件重构 第 1 步）。
    *
-   * `doEndTurn` 一进来就调这里，判到赢家就早退——不换手、不推进回合、
-   * 不重置 `moved`。肉鸽里"清空敌人"正是玩家判胜的时刻，于是第一次
-   * 结束回合之后回合永远停在原地（玩家看到的"撤离只有第一回合能动"）。
+   * 以前这里是三句各自的早退（`holdWinner` / `godMode` / `examId`），
+   * 现在收进 `outcomeOf(s)` 一个枚举：`manual` = 不归核心判（肉鸽撤离、
+   * 上帝沙盒、考试）；`goals` = 关卡（只按关卡 goals）；`standard` = 其余。
    */
-  if (s.config.holdWinner === true) return null;
-  // 上帝模式不判负。
-  //
-  // 沙盒里"城"只是可以摆上来挨打的靶子，不是根：有人就想试"二十个长弓手
-  // 能不能啃下一座铁器时代城"，这种局里没城的那一方恰恰是正常状态。
-  // 按城判负会让第一回合就弹出"你赢了"，沙盒直接没法用。
-  // 真正的停止条件是"一方没兵了"，由界面来判（main.ts 的 runGodFight）。
-  if (s.config.godMode === true) return null;
+  if (outcomeOf(s) === 'manual') return null;
 
   /*
    * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。
@@ -5208,15 +5234,11 @@ function checkWinner(s: GameState): PlayerId | null {
    *   · 默认胜负 = **占领全部城市 + 清理干净所有敌对阵营的城市和单位**（两个都要）：
    *     敌对阵营没有「运营中的城」且没有「活着的单位」→ 它站不住了 → 只剩一队 → 那一队赢；
    *   · 退出（认输）的席位不再参与；同盟按**队**判（`teams` 优先，其次席位表的 team）；
-   *   · **不走这条**的：上帝（沙盒）、肉鸽守城（`holdWinner`）、考试（`examId`）。
-   *     **关卡与远征**（`level` / `extractZoneId`）走 —— 它们不是特殊模式，只是给默认胜负
+   *   · **不走这条**的：请看 `checkWinner` 开头 —— `outcome === 'manual'` 直接 `return null`。
+   *     关卡与远征（`level` / `extractZoneId`）走 —— 它们不是特殊模式，只是给默认胜负
    *     加了层 `goals`（通关目标 / `onlyGoals`）；3.5 以前就是靠默认胜负收场的
    *     （远征普通节点的胜负在 `outcomeOf` 里读 `s.winner`）。
    */
-  {
-    const c = s.config;
-    if (c.godMode === true || c.holdWinner === true || c.examId) return null;
-  }
   const seats = seatsOf(s);
   /*
    * "还剩几家"只数**在场的**席位（未登场的不算：否则丙还没来、甲乙打完只剩乙，

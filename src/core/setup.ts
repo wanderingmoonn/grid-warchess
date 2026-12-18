@@ -39,7 +39,7 @@ import {
   isPlayerSeatInChallenge,
   supportsLevelChallenges,
 } from './level-challenges.ts';
-import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew } from './rules.ts';
+import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew, outcomeOfConfig } from './rules.ts';
 import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
@@ -999,6 +999,9 @@ export function createMatch(
       E: { known: [] },
       F: { known: [] },
     },
+    // 由 `config` 推导的结算规则（2026-12-18 胜负条件重构 第 1 步）：写进 state，
+    // `checkWinner` 只读它、不再自己读 godMode / holdWinner / examId / level
+    outcome: outcomeOfConfig(config),
     // 有未登场的席位才写这个字段：普通对局和以前一字不差
     ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),
   };
