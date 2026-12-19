@@ -40,7 +40,8 @@ export function addDmgTaken(u: Unit, attackerId: string, n: number): void {
 /**
  * 视野内可攻击的目标：非自己、活着、同图、距自己 ≤ 视野（**不分敌我**，不含建筑）。
  * 视野 = 实际视野（`base + adapt.visionPlus`，成长后会变大）；「不分敌我」——
- * 自己人照样能打（`canHitAllies`），这是设计口径（作者 2026-12-17 再次确认：
+ * 孽蜥占独立席位 `@immortal-lizard`，别的席位（A/B 以及其它收容物席位）对它来说都是
+ * 敌人；自己的同类同席不互打。这是设计口径（作者 2026-12-17 / 2026-12-19 确认：
  * 不躲敌人、不挑阵营，看到符合条件的就追着打）。
  */
 function targetsInVision(c: UnitAiCtx): Unit[] {
@@ -59,10 +60,9 @@ function targetsInVision(c: UnitAiCtx): Unit[] {
 
 
 /**
- * 视野内、有主的城市（不比阵营：孽蜥友伤，自己人的城也砸；2026-12-18 用户确认
- * 「孽蜥也砸自己的城」）——左上角距离 ≤ 视野。
- * ⚠️ 规则层 doSiege / canSiegeAt / siegeTargets 也对 canHitAllies 放行同阵营城市了，
- * 否则这里会选自家城、执行时被「不能攻击友军的城市」拒掉。
+ * 视野内、有主的城市——左上角距离 ≤ 视野。不比阵营：孽蜥在独立席位 `@immortal-lizard`，
+ * A/B 的城对它都是"别的席位"的城（2026-12-18 用户确认「孽蜥也砸自己的城」——
+ * 现在没有"自家城"了，原玩家的城一样砸）。
  */
 function citiesInVision(c: UnitAiCtx): Array<{ city: { id: string; x: number; y: number; size: number }; dist: number }> {
   const s = c.state;

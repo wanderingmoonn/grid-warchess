@@ -82,15 +82,10 @@ export function meltArmorOnStrike(c: {
   self: Unit;
   target: Unit;
   damage: number;
-  api: { putStatus: (s: GameState, target: Unit, key: string, turns: number) => boolean };
 }): void {
   const { state, self, target } = c;
   if (self.type !== 'wax-effigy') return;
   if (!target || target.hp <= 0) return;      // 已经死了的目标不再叠
   // 不论是否破防：叠 1 层蜡化（目标是建筑/城市？先不排除——蜡化对城市读不读护甲是另一回事）
   applyWaxing(state, target);
-  const def = state.unitTypes[target.type];
-  const name = def?.name ?? target.type;
-  c.api.putStatus; // (no-op 引用，保持签名一致)
-  void name;
 }

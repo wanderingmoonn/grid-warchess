@@ -1,12 +1,12 @@
 /**
- * 增殖蜡像的三个能力定义（S0：先登记能力 + 说明，行为后续步骤接上）。
+ * 增殖蜡像的三个能力定义。
  *
  *   · 「增殖」（wax-proliferate）：每 3 个自己方回合，在相邻格复制一只自己；
  *   · 「同化」（wax-assimilate）：被造成伤害（破防 = 实际扣血）的非建筑单位立刻变为新的蜡像；
  *   · 「熔甲」（wax-melt-armor）：被攻击到的单位不论是否破防都获得 1 层「蜡化」（护甲减半，叠层重置时长）。
  *
- * 能力本身不挂钩子——效果在 `onTurnStart` / 伤害钩子 / 状态（蜡化）里，和雕像的
- * 「凝视」「粉末雨」同一个做法（引擎按 id 认）。
+ * 增殖 / 同化 不挂能力钩子，效果走收容包的 `onTurnStart` / `onUnitDamaged` 钩子；
+ * 熔甲挂在自己能力的 `onStrike` 上（不论是否破防都要叠层）。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';

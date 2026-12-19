@@ -1,9 +1,10 @@
 /**
  * 第四只收容物「不灭孽蜥」的总出口（一物一文件夹）。
- * L0（2026-12-17）：兵种数据 + 能力登记。
+ * 兵种数据 + 能力 + 行为文件（`adapt.ts` 适应 · `revive.ts` 复活 · `hooks.ts` · `ai.ts`）。
  */
 import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
 import type { AbilityDef } from '../../abilities.ts';
+import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
 import { LIZARD_DEF } from './data.ts';
 import { LIZARD_ABILITIES } from './abilities.ts';
@@ -25,6 +26,6 @@ export const LIZARD_MODULE = {
   units: [LIZARD_DEF] as UnitTypeDef[],
   abilities: LIZARD_ABILITIES as AbilityDef[],
   unitAi: [LIZARD_AI] as UnitAiProfile[],
-  marks: [] as never[],
+  marks: [] as MarkKindDef[],
   hooks: LIZARD_HOOKS,
 };

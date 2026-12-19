@@ -93,7 +93,8 @@ function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
  * 离敌人不过分近的落点。返回要移动到的落点（没有合适的返回 null）。
  */
 function spreadSpot(c: UnitAiCtx): { x: number; y: number } | null {
-  const kin = c.allies.filter((a) => a.type === WAX && a.id !== c.unit.id && a.hp > 0);
+  /* 从全图找蜡像同类（比 c.allies 稳：c.allies 只认同席，蜡像若不在独立席位就找不到同类） */
+  const kin = c.state.units.filter((a) => a.type === WAX && a.id !== c.unit.id && a.hp > 0);
   if (kin.length === 0) return null;
   if (Math.min(...kin.map((k) => dist(k, c.unit))) > 3) return null;
   const tiles = steps(c).filter((p) => p.d > 0);
@@ -136,7 +137,7 @@ export const WAX_AI: UnitAiProfile = {
       }
       // 够不着 → 朝它走（挑离目标最近的可走落点），走完能打顺手打
       const spots = steps(c).filter((p) => p.d > 0);
-      if (spots.length === 0) return { claim: { actions: [], reason: '蜡像：走不动（被注视/移动力 0）' } };
+      if (spots.length === 0) return { claim: { actions: [], reason: '蜡像：走不动（四周围满了）' } };
       const best = spots
         .map((sp) => ({ sp, d: dist(target, sp) }))
         .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
