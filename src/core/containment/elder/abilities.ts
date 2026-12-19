@@ -22,6 +22,8 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '穿墙',
     summary: '可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。',
     group: 'move',
+    /* 信息深度 100（2026-12-19 用户）：可能和强力护盾/阻挡类规则冲突，先给上 */
+    infoDepth: 100,
     hooks: {
       passThrough: true,
       terrainPhase: true,
@@ -33,6 +35,8 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '衰朽',
     summary: '被攻击到的目标获得「衰朽」：持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合。',
     group: 'attack',
+    /* 信息深度 90（2026-12-19 用户）：比雕像「状态抗性」(100) 浅 → 衰朽贴不上雕像 */
+    infoDepth: 90,
     hooks: {
       onStrike: [
         {
@@ -51,12 +55,16 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '捕猎',
     summary: '主动技能（半径 2、残血阈值 50%、不分敌我、冷却 3 回合）：把附近残血单位拖进口袋次元。',
     group: 'support',
+    /* 信息深度 100（2026-12-19 用户）：强制位移，和「不能被移动」类规则冲突 */
+    infoDepth: 100,
   },
   {
     id: ELDER_REVIVE,
     name: '复苏',
     summary: '被杀死时，在口袋次元里满血复活。',
     group: 'defense',
+    /* 信息深度 200（2026-12-19 用户）：和「击杀即消失 / 锁血」类规则冲突时优先 */
+    infoDepth: 200,
   },
   {
     id: ELDER_RETURN,
@@ -75,6 +83,8 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '衰朽光环',
     summary: '半径 2 内的**所有**单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。',
     group: 'support',
+    /* 信息深度 90（同「衰朽」，2026-12-19）：光环也是给目标贴衰朽 */
+    infoDepth: 90,
     hooks: {
       onTurnStart: [
         {
