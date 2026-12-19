@@ -30,7 +30,7 @@ export const CHICKEN_SPREAD = 'chicken-spread';   // 离巢扩散（能力词条
 export const CHICKEN_DEF: UnitTypeDef = {
   id: CHICKEN,
   name: '否决，人类',
-  short: '鸡',
+  short: '否',
   era: 1,
   category: 'combat',
   cost: 0,

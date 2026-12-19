@@ -150,52 +150,41 @@ export function paintChickenEgg(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 export const CHICKEN_EGG_PAINT = paintChickenEgg;
 
 /* =========================================================================
-   否决，人类（chicken-human · 鸡人）—— 拔了毛的双足直立"鸡"
+   否决，人类（chicken-human）—— 一个"人形的、苍白无毛的"东西（原型照片参照）
    ------------------------------------------------------------------------
-   作者原话（2026-12-19）：「人类是无毛的双足直立的动物」——这只怪物就是
-   一只「拔了毛的鸡」，俗称鸡人。
+   2026-12-19 作者给了原型图后改画（上一版把鸡冠、鸡喙、肉垂、尾羽都画出来
+   →「太像鸡了」）。原型图：
+     · 一个**苍白、无毛、双足直立的人形**（不是动物化的鸡）——皮肤是灰白/米白；
+     · **头能转到背后**（图里头转到了身体后面，脸朝观众）；
+     · 脸：大而无神的白眼（黑瞳很小）、没有鼻子、嘴张着、一嘴参差的牙；
+     · 身形瘦、肩松、没有衣服（光身）——没有喙、没有冠、没有羽；
+     · 身边是**破壳的碎蛋壳**（白壳）、蛋液（红）、溅起的骨；
+     · 脚是鸡那样的三趾大爪，踩在东西上。
 
-   ── 标准人形约定（参照 `angled-units-era1.ts` / `drawLevySoldier` / `elder.ts`）─
-   · 原点 (0,0) = 双脚站立中心，y 向上为负；总高约 21px（头顶 ≈ -19、脚底 0）；
-   · **西北受光 / 东南背光**：每个块面都画「受光面（左上亮）+ 背光面（右下暗）」；
-   · 脚下投影第一个画，朝东南（右下）；
-   · 朝右画（朝左由 opts.facing 镜像）；
-   · 阵营色只走小件（脖子上系一条粗布/颈圈），不染整身。
-
-   ── 形象：光秃秃的鸡人 ─────────────────────────────────────────────
-   · **头**：鸡头侧面——光秃的粉白肉皮（带鸡皮疙瘩），尖喙 + 红色肉垂/鸡冠（拔了毛还留个肉冠）；
-     一只小圆眼（黑瞳）朝右；后颈光秃，能看见"被拔了毛"的一排小羽囊点；
-   · **脖子**：细长前伸（鸡脖子），光秃的粉白皮，正面受光、背面阴影；
-   · **躯干**：像人一样直立，但瘦长、胸骨像个尖胸脯；光鸡皮，淡粉带灰；
-     肋骨/胸骨线用暗线；腰上系一条阵营色布带；
-   · **双臂**：拔了毛的"翅膀"——光秃的小臂 + 几根残存硬羽/爪指（像手）；
-     前臂往前探（像要抓人），另一条垂下；
-   · **腿**：细长、鸡爪脚（三趾）；光秃的粉色腿，膝后一小撮残羽；
-   · **残羽**：屁股后被拔秃的地方留几根硬翎（一小撮尾羽），说明"刚被拔完毛"。
-
-   ── 尺寸 ──
-   与标准人形同高（约 21 单位）。比老人类更细长、更"光"。
+   ── 标准人形约定（同 era1：原点=脚底中心、y 向上为负、西北受光、投影先画、朝右）─
+   ── 画法：3.2~4 头身（比民兵矮壮、头更大，像半个"人"）；苍白灰白皮；深灰褐暗边。
    ========================================================================= */
 
-/** 鸡人的色板：光鸡皮（受光/中调/背光）+ 喙 + 肉冠 + 爪 + 残羽 */
+/** 鸡人的色板：苍白无毛的皮 + 灰白碎蛋壳 + 嘴里的黑 + 三趾爪 */
 export const CHICKEN_COL = {
-  skinLit: '#f1d7c5',     // 受光（西北）粉白肉皮
-  skinMid: '#e3c0ab',     // 中调
-  skinShade: '#b98f7c',   // 背光（右下）
-  skinDeep: '#8b6557',    // 最深（皮褶 / 眼窝 / 阴影线）
-  skinSpot: '#c99a86',    // 鸡皮疙瘩/斑点
-  beakLit: '#f0c25e',     // 喙受光（暖黄）
-  beakShade: '#c9963c',   // 喙背光
-  crestLit: '#d8503f',    // 鸡冠/肉垂 受光（红）
-  crestShade: '#9e3427',  // 鸡冠背光
-  clawLit: '#d9bd7e',     // 爪 受光
-  clawShade: '#9c7e47',   // 爪 背光
-  eyeWhite: '#f6f1e2',
-  eyePupil: '#1f1a14',
-  feather: '#c7b9a0',     // 残羽（被拔剩下的硬翎）
-  featherShade: '#968a72',
-  edge: 'rgba(60, 40, 30, 0.78)',
-  edgeSoft: 'rgba(80, 56, 42, 0.5)',
+  skinLit: '#efe9df',     // 受光（西北）灰白皮
+  skinMid: '#ddd5c7',     // 中调
+  skinShade: '#b6ab9a',   // 背光（右下）
+  skinDeep: '#8a7f6f',    // 最深（眼窝/腋下/影线）
+  skinSpot: '#c9bfae',    // 皮肤斑点（淡）
+  eyeWhite: '#fbfaf5',    // 大眼白
+  eyePupil: '#1c1a17',
+  mouthDark: '#2a201d',   // 张开的口腔
+  tooth: '#e9e3d2',       // 参差的牙
+  clawLit: '#e7dfcc',     // 三趾爪 受光
+  clawShade: '#b3a78f',   // 三趾爪 背光
+  shellLit: '#f7f4ea',    // 碎蛋壳 受光
+  shellShade: '#b9b2a0',  // 碎蛋壳 背光
+  shellEdge: 'rgba(70, 62, 48, 0.75)',
+  red: '#c4432f',         // 蛋液红（破壳/淌下来的那点）
+  redDark: '#8f2d20',
+  edge: 'rgba(60, 52, 44, 0.8)',
+  edgeSoft: 'rgba(80, 70, 58, 0.5)',
 } as const;
 
 function chickenShadow(ctx: CanvasRenderingContext2D): void {
@@ -203,180 +192,205 @@ function chickenShadow(ctx: CanvasRenderingContext2D): void {
   ctx.save();
   ctx.fillStyle = 'rgba(28, 23, 17, 0.32)';
   ctx.beginPath();
-  ctx.ellipse(1.8, 0.6, 4.8, 2.0, 0.12, 0, Math.PI * 2);
+  ctx.ellipse(1.8, 0.6, 5.2, 2.1, 0.12, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
-/** 细长的鸡腿 + 三趾鸡爪（前/后各一条）；腿光秃，膝后留一小撮残羽 */
-function chickenLegs(ctx: CanvasRenderingContext2D): void {
+/**
+ * 身后破开的蛋壳（原型图：背景是破壳的卵，人被半埋在壳里，蛋液红、牙骨白）。
+ * 画成**半埋在蛋里**的样子：壳比人矮一截（只到肩/胸），人的头和上身高出壳外。
+ * 左后一大瓣（歪向左上）+ 右后一小瓣 + 中间一块蛋液 + 零星骨片。
+ */
+function brokenShell(ctx: CanvasRenderingContext2D): void {
   const C = CHICKEN_COL;
-  // 后腿（背光侧，深）
-  poly(ctx, [[-1.9, -7.6], [-0.2, -7.6], [-0.9, -3.4], [-2.3, -3.6]], C.skinShade, C.edge, 0.52);
-  poly(ctx, [[-2.3, -3.6], [-0.9, -3.4], [-1.4, -0.1], [-2.6, -0.3]], C.skinShade, C.edge, 0.5);
-  // 后爪（三趾）
-  poly(ctx, [[-3.0, -0.3], [-0.9, -0.2], [-0.5, 0.6], [-1.0, 0.5], [-1.5, 1.0], [-2.0, 0.5], [-2.5, 0.9], [-3.1, 0.4]], C.clawShade, C.edge, 0.5);
-  // 前腿（受光侧，亮）
-  poly(ctx, [[0.0, -7.5], [1.8, -7.5], [2.2, -3.0], [0.6, -3.2]], C.skinLit, C.edge, 0.52);
-  poly(ctx, [[0.6, -3.2], [2.2, -3.0], [2.7, 0.0], [1.0, -0.1]], C.skinLit, C.edge, 0.5);
-  // 前爪
-  poly(ctx, [[0.5, -0.2], [3.3, -0.1], [3.7, 0.6], [3.1, 0.5], [2.7, 1.1], [2.2, 0.5], [1.8, 1.1], [1.3, 0.5], [0.6, 0.5]], C.clawLit, C.edge, 0.5);
-  // 膝盖后一小撮残羽（被拔了毛还剩的一小簇）
-  poly(ctx, [[0.4, -3.6], [-0.3, -4.3], [0.2, -4.6], [0.6, -4.1]], C.feather, C.edge, 0.35);
+  // 左后大瓣：破口锯齿轮廓，壳顶到 ~-13.5（肩的高度，人的头和胸露在外面）
+  poly(ctx, [
+    [-5.4, -1.0], [-7.4, -3.0], [-6.8, -6.4], [-5.6, -8.2], [-4.6, -6.6],
+    [-3.6, -9.6], [-2.6, -6.8], [-1.8, -5.0], [-1.6, -1.2],
+  ], C.shellLit, C.shellEdge, 0.55);
+  // 受光面（左上）
+  poly(ctx, [[-7.0, -3.2], [-6.6, -6.2], [-5.6, -7.8], [-4.6, -6.2], [-4.2, -4.0]], '#ffffff');
+  // 背光面（右下）
+  poly(ctx, [[-3.4, -6.2], [-2.8, -6.6], [-2.0, -4.6], [-1.8, -1.4], [-4.0, -1.2], [-3.8, -4.2]], C.shellShade);
+  // 右后小瓣
+  poly(ctx, [
+    [1.6, -1.4], [2.0, -4.6], [3.1, -7.6], [3.9, -5.8], [5.0, -8.0], [5.6, -5.0], [6.4, -3.6], [4.6, -1.2],
+  ], C.shellLit, C.shellEdge, 0.55);
+  poly(ctx, [[3.1, -4.6], [3.2, -6.8], [3.9, -5.6], [4.8, -7.4], [5.2, -4.6]], '#ffffff');
+  poly(ctx, [[4.6, -3.4], [5.2, -6.2], [6.0, -4.4], [6.2, -3.6], [4.8, -1.6], [4.4, -1.8]], C.shellShade);
+  // 壳上淌的红蛋液
+  poly(ctx, [[-3.6, -8.0], [-3.2, -5.4], [-3.6, -5.0], [-4.0, -7.2]], C.red, C.redDark, 0.3);
+  poly(ctx, [[4.2, -6.6], [4.6, -4.2], [5.0, -4.8], [4.8, -6.4]], C.red, C.redDark, 0.3);
+  // 地上的一小滩红（椭圆，比壳宽）
+  ctx.save();
+  ctx.fillStyle = C.red;
+  ctx.globalAlpha = 0.78;
+  ctx.beginPath();
+  ctx.ellipse(0.4, 0.6, 6.0, 2.0, 0.05, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // 破壳边上插着的碎骨/壳渣（原型的"骨头"）
+  poly(ctx, [[-6.2, -2.4], [-6.6, -4.6], [-5.6, -3.4]], C.shellLit, C.shellEdge, 0.35);
+  poly(ctx, [[5.8, -2.2], [6.6, -4.4], [6.4, -2.0]], C.shellLit, C.shellEdge, 0.35);
 }
 
-/** 躯干：光秃的鸡皮人形身躯——瘦长、胸骨略凸、可见肋骨线；腰间一条阵营色布带 */
-function chickenTorso(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }): void {
+/** 细长的苍白双腿 + 三趾大爪脚（原型图：光身子，脚是爪子） */
+function chickenLegs(ctx: CanvasRenderingContext2D): void {
   const C = CHICKEN_COL;
-  const lean = 0.5; // 微前倾（鸡脖子往前探）
-
-  // 腰下的"鸡尾"根部：一小撮被拔剩的硬翎尾巴（在腿后、躯干后）
-  poly(ctx, [[-2.4, -9.6], [-4.6, -8.6], [-3.4, -7.0], [-1.8, -7.6]], C.feather, C.edge, 0.45);
-  poly(ctx, [[-2.5, -8.9], [-4.2, -8.0], [-3.5, -7.4], [-2.2, -8.0]], C.featherShade, undefined, 0);
-
-  // 下摆（光皮）：胯部往下收窄 → 大腿根
-  poly(ctx, [[-2.5, -10.2], [2.2, -10.2], [2.7, -7.0], [-2.7, -7.2]], C.skinMid, C.edge, 0.62);
-  poly(ctx, [[-2.4, -10.0], [0.2, -10.0], [0.0, -7.2], [-2.5, -7.4]], C.skinLit);
-  poly(ctx, [[0.8, -10.0], [2.1, -10.0], [2.5, -7.1], [0.9, -7.2]], C.skinShade);
-
-  // 上身（瘦长、窄肩）
-  poly(ctx, [[-2.5 + lean, -15.6], [2.2 + lean, -15.4], [2.4, -9.8], [-2.4, -9.8]], C.skinMid, C.edge, 0.68);
-  // 西北受光面（左胸）
-  poly(ctx, [[-2.3 + lean, -15.4], [0.2 + lean, -15.3], [0.0, -10.0], [-2.2, -10.0]], C.skinLit);
-  // 东南背光面（右肋）
-  poly(ctx, [[0.8 + lean, -15.2], [2.0 + lean, -15.2], [2.2, -10.0], [0.9, -10.0]], C.skinShade);
-  // 胸骨（尖胸脯）——中间一条下凹的骨线 + 两侧小肋骨弧线
-  strokeSeg(ctx, 0.1 + lean, -15.0, 0.2, -10.6, C.skinDeep, 0.34);
-  strokeSeg(ctx, -1.3 + lean, -13.8, -0.1, -13.4, C.skinDeep, 0.3);
-  strokeSeg(ctx, -1.2 + lean, -12.6, -0.1, -12.3, C.skinDeep, 0.3);
-  strokeSeg(ctx, -1.0 + lean, -11.5, 0.0, -11.2, C.skinDeep, 0.3);
-  // 胸口一小片淡黄褐斑（像鸡胸前那块"围兜"色，淡）
-  ctx.save();
-  ctx.globalAlpha = 0.34;
-  poly(ctx, [[-1.7 + lean, -13.4], [0.9 + lean, -13.2], [1.2, -11.2], [-1.4, -11.0]], '#b89a6a');
-  ctx.globalAlpha = 1;
-  ctx.restore();
-  // 胸口的鸡皮疙瘩（几粒小斑）
+  // 后腿（背光侧，深）：从胯到脚
+  poly(ctx, [[-2.4, -7.4], [-0.4, -7.4], [-0.9, -3.8], [-2.5, -4.0]], C.skinShade, C.edge, 0.52);
+  poly(ctx, [[-2.5, -4.0], [-0.9, -3.8], [-1.4, -0.4], [-2.8, -0.6]], C.skinShade, C.edge, 0.5);
+  // 后爪（三趾大爪，向后/向前岔开）
+  poly(ctx, [[-3.2, -0.6], [-1.0, -0.5], [-0.4, 0.5], [-1.0, 0.4], [-1.6, 0.9], [-2.1, 0.4], [-2.7, 0.8], [-3.4, 0.3]], C.clawShade, C.edge, 0.5);
+  // 前腿（受光侧，亮）：略往前迈
+  poly(ctx, [[0.0, -7.3], [1.9, -7.3], [2.4, -3.4], [0.6, -3.6]], C.skinLit, C.edge, 0.52);
+  poly(ctx, [[0.6, -3.6], [2.4, -3.4], [3.0, -0.2], [1.2, -0.3]], C.skinLit, C.edge, 0.5);
+  // 前爪
+  poly(ctx, [[0.7, -0.4], [3.6, -0.3], [4.2, 0.6], [3.5, 0.5], [3.0, 1.1], [2.4, 0.5], [1.9, 1.1], [1.4, 0.5], [0.8, 0.5]], C.clawLit, C.edge, 0.5);
+  // 膝盖骨一点亮 + 淡斑
+  poly(ctx, [[0.9, -3.8], [1.9, -3.6], [1.9, -3.0], [0.9, -3.2]], '#ffffff', undefined, 0);
   ctx.fillStyle = C.skinSpot;
-  ctx.beginPath(); ctx.arc(-1.0 + lean, -11.0, 0.3, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(0.6 + lean, -12.0, 0.28, 0, Math.PI * 2); ctx.fill();
-
-  // 腰间：阵营色布带（粗布条，绕腰一圈 + 右边垂一截带尾）
-  poly(ctx, [[-2.5, -10.4], [2.3, -10.2], [2.3, -9.3], [-2.5, -9.5]], pal.mid, C.edge, 0.5);
-  poly(ctx, [[-2.3, -10.3], [0.2, -10.2], [0.2, -9.4], [-2.3, -9.6]], pal.lit);
-  poly(ctx, [[2.0, -9.5], [3.0, -9.0], [2.6, -6.4], [1.8, -6.6]], pal.shade, C.edge, 0.4);
-
-  // 后臂（背光侧）：一条光秃的"翅膀"垂着，末端是爪指
-  poly(ctx, [[-2.4 + lean, -15.0], [-1.2 + lean, -14.8], [-1.9, -11.4], [-3.2, -11.8]], C.skinShade, C.edge, 0.52);
-  poly(ctx, [[-3.2, -11.8], [-1.9, -11.4], [-2.5, -9.8], [-3.7, -10.0]], C.skinShade, C.edge, 0.5);
-  poly(ctx, [[-3.7, -10.0], [-4.6, -8.6], [-3.9, -8.8], [-3.4, -8.2], [-3.0, -9.7]], C.clawShade, C.edge, 0.4);
+  ctx.beginPath(); ctx.arc(1.6, -5.6, 0.28, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(2.0, -2.0, 0.24, 0, Math.PI * 2); ctx.fill();
 }
 
 /**
- * 鸡头：侧面朝右的光秃鸡头——
- * 粉白肉皮（鸡皮疙瘩）、尖喙、喙下红肉垂、头顶锯齿红肉冠、一只黑瞳圆眼。
+ * 躯干：苍白、无毛、瘦长的人形上身。
+ * 原型图：肩松、胸脯光、手臂垂着略往后；没有衣服。腰间不系东西（原型光的）。
+ * 背面（躯干后）露一点"头转过去"的回旋余量——我们把头和脖子朝右画。
+ */
+function chickenTorso(ctx: CanvasRenderingContext2D): void {
+  const C = CHICKEN_COL;
+  const lean = 0.4; // 微前倾
+
+  // 下摆：胯部（光皮）
+  poly(ctx, [[-2.7, -9.8], [2.3, -9.8], [2.8, -6.8], [-2.9, -7.0]], C.skinMid, C.edge, 0.62);
+  poly(ctx, [[-2.6, -9.6], [0.2, -9.6], [0.0, -7.0], [-2.7, -7.2]], C.skinLit);
+  poly(ctx, [[0.8, -9.6], [2.2, -9.6], [2.6, -6.9], [0.9, -7.0]], C.skinShade);
+
+  // 上身（瘦长、窄肩、松肩）
+  poly(ctx, [[-2.6 + lean, -15.2], [2.3 + lean, -15.0], [2.5, -9.4], [-2.5, -9.4]], C.skinMid, C.edge, 0.68);
+  // 西北受光面（左胸）
+  poly(ctx, [[-2.4 + lean, -15.0], [0.2 + lean, -14.9], [0.0, -9.6], [-2.3, -9.6]], C.skinLit);
+  // 东南背光面（右肋）
+  poly(ctx, [[0.8 + lean, -14.8], [2.1 + lean, -14.8], [2.3, -9.6], [0.9, -9.6]], C.skinShade);
+  // 胸骨线（很淡）+ 两道肋骨弧线
+  strokeSeg(ctx, 0.0 + lean, -14.4, 0.1, -10.4, C.skinDeep, 0.3);
+  strokeSeg(ctx, -1.4 + lean, -13.4, -0.2, -13.0, C.skinDeep, 0.26);
+  strokeSeg(ctx, -1.3 + lean, -12.2, -0.2, -11.9, C.skinDeep, 0.26);
+  // 胸口淡斑（原型皮肤上的点）
+  ctx.fillStyle = C.skinSpot;
+  ctx.beginPath(); ctx.arc(-0.9 + lean, -11.0, 0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0.7 + lean, -12.4, 0.28, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-0.2 + lean, -9.4, 0.22, 0, Math.PI * 2); ctx.fill();
+  // 腋下/肋下阴影
+  poly(ctx, [[-2.3 + lean, -13.6], [-1.6 + lean, -13.2], [-1.2, -10.4], [-2.1, -10.2]], C.skinShade, undefined, 0);
+}
+
+/**
+ * 头：苍白无毛的人头／鸡头的混合——没有喙、没有冠。
+ * 原型图：头转到背后，脸朝观众——大白眼（黑瞳小）、没鼻子、张着嘴、参差的牙。
+ * 这里朝右画（侧面偏 3/4）：
+ *   · 卵形的头，光秃秃（头顶平滑，无毛无冠）；
+ *   · 两只大而圆的白眼（黑瞳很小），有点惊恐/无神；
+ *   · 眼下一对小鼻孔；
+ *   · 张开的嘴：深色口腔 + 上下两排参差的牙；
+ *   · 耳朵（小耳，贴在头后）。
  */
 function chickenHead(ctx: CanvasRenderingContext2D): void {
   const C = CHICKEN_COL;
-  const hx = 0.9; // 前探（鸡脖子往前伸）
-  const hy = -17.4;
+  const hx = 0.8;
+  const hy = -17.6;
 
-  // 脖子：细长，往前伸（从肩到头的斜颈）
-  poly(ctx, [[-1.2, -15.4], [0.8, -15.4], [1.8, hy + 1.6], [0.0, hy + 1.6]], C.skinMid, C.edge, 0.55);
-  // 脖子受光面
-  poly(ctx, [[-1.1, -15.2], [0.1, -15.2], [0.7, hy + 1.8], [-0.1, hy + 1.8]], C.skinLit);
-  // 脖子背光面
-  poly(ctx, [[0.4, -15.1], [0.8, -15.1], [1.7, hy + 1.7], [1.1, hy + 1.7]], C.skinShade);
-  // 脖子上的羽囊小点（拔了毛剩下的小孔）
-  ctx.fillStyle = C.skinSpot;
-  for (const [px, py] of [[0.0, -14.6], [0.5, -13.8], [0.2, -13.0], [0.8, -12.4]]) {
-    ctx.beginPath(); ctx.arc(px, py, 0.22, 0, Math.PI * 2); ctx.fill();
-  }
+  // 脖子：细长、略前伸
+  poly(ctx, [[-1.1, -15.0], [0.8, -15.0], [1.3, hy + 1.5], [-0.3, hy + 1.5]], C.skinMid, C.edge, 0.55);
+  poly(ctx, [[-1.0, -14.8], [0.1, -14.8], [0.5, hy + 1.8], [-0.2, hy + 1.8]], C.skinLit);
+  poly(ctx, [[0.4, -14.7], [0.7, -14.7], [1.2, hy + 1.7], [0.8, hy + 1.7]], C.skinShade);
 
-  // 头（光秃的肉蛋形，略大一点：鸡头）
+  // 头（光秃的卵形；比标准人形头大一点）
   poly(ctx, [
-    [hx - 1.9, hy - 1.3], [hx + 1.4, hy - 1.5], [hx + 2.1, hy + 0.2],
-    [hx + 1.5, hy + 1.8], [hx - 0.7, hy + 2.2], [hx - 2.0, hy + 0.6],
+    [hx - 2.0, hy - 1.6], [hx + 1.2, hy - 2.0], [hx + 2.3, hy - 0.6],
+    [hx + 2.2, hy + 1.2], [hx + 1.2, hy + 2.4], [hx - 0.9, hy + 2.5], [hx - 2.2, hy + 0.6],
   ], C.skinLit, C.edge, 0.62);
   // 背光面（右下）
-  poly(ctx, [[hx + 0.5, hy - 1.2], [hx + 1.3, hy - 1.2], [hx + 1.9, hy + 0.3], [hx + 1.3, hy + 1.6], [hx + 0.5, hy + 1.8]], C.skinShade);
-  // 头顶鸡皮疙瘩
-  ctx.fillStyle = C.skinSpot;
-  ctx.beginPath(); ctx.arc(hx - 0.9, hy - 0.7, 0.26, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(hx - 0.1, hy - 1.0, 0.23, 0, Math.PI * 2); ctx.fill();
+  poly(ctx, [[hx + 0.6, hy - 1.6], [hx + 1.8, hy - 0.8], [hx + 2.0, hy + 0.8], [hx + 1.2, hy + 2.0], [hx + 0.4, hy + 2.2]], C.skinShade);
+  // 头顶受光一点
+  poly(ctx, [[hx - 1.4, hy - 1.4], [hx + 0.6, hy - 1.7], [hx + 0.8, hy - 0.9], [hx - 1.2, hy - 0.8]], '#ffffff', undefined, 0);
 
-  // 尖喙（上喙受光黄、下喙背光暗）：比之前更长、更尖
-  poly(ctx, [[hx + 1.6, hy + 0.1], [hx + 4.6, hy + 0.5], [hx + 1.8, hy + 0.9]], C.beakLit, C.edge, 0.55);
-  poly(ctx, [[hx + 1.7, hy + 0.85], [hx + 3.8, hy + 0.78], [hx + 1.7, hy + 1.35]], C.beakShade, C.edge, 0.45);
-  poly(ctx, [[hx + 3.8, hy + 0.45], [hx + 4.6, hy + 0.5], [hx + 3.8, hy + 0.75]], '#a87c2c');
+  // 小耳（贴在头后，靠左）
+  poly(ctx, [[hx - 2.0, hy + 0.2], [hx - 2.5, hy - 0.2], [hx - 2.4, hy + 0.8], [hx - 2.0, hy + 0.8]], C.skinMid, C.edge, 0.4);
 
-  // 喙下的红色肉垂
-  poly(ctx, [[hx + 1.4, hy + 1.1], [hx + 2.0, hy + 1.3], [hx + 1.8, hy + 2.8], [hx + 1.2, hy + 2.3]], C.crestLit, C.edge, 0.42);
-  poly(ctx, [[hx + 1.6, hy + 1.4], [hx + 1.95, hy + 1.5], [hx + 1.8, hy + 2.5], [hx + 1.55, hy + 2.1]], C.crestShade);
+  // 两只大圆眼（黑瞳很小、无神）——3/4 侧脸：一近一大一小
+  const eye = (ex: number, ey: number, r: number): void => {
+    ctx.fillStyle = C.eyeWhite;
+    ctx.beginPath(); ctx.arc(ex, ey, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = C.skinDeep; ctx.lineWidth = 0.3; ctx.stroke();
+    ctx.fillStyle = C.eyePupil;
+    ctx.beginPath(); ctx.arc(ex + r * 0.18, ey + 0.1, r * 0.38, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(ex + r * 0.05, ey - r * 0.25, r * 0.15, 0, Math.PI * 2); ctx.fill();
+  };
+  eye(hx + 0.5, hy - 0.2, 0.78);
+  eye(hx + 1.7, hy - 0.1, 0.62);
 
-  // 头顶一排红肉冠（拔了毛还剩的鸡冠，三瓣锯齿）
-  poly(ctx, [
-    [hx - 1.0, hy - 1.2], [hx - 0.7, hy - 2.5], [hx - 0.1, hy - 1.6],
-    [hx + 0.4, hy - 2.8], [hx + 0.8, hy - 1.6], [hx + 1.3, hy - 2.3], [hx + 1.2, hy - 1.1],
-  ], C.crestLit, C.edge, 0.5);
-  poly(ctx, [[hx - 0.3, hy - 1.5], [hx + 0.35, hy - 2.2], [hx + 0.8, hy - 1.5], [hx + 0.2, hy - 1.2]], C.crestShade);
+  // 鼻孔：两个小点（没鼻子）
+  ctx.fillStyle = C.skinDeep;
+  ctx.beginPath(); ctx.arc(hx + 1.2, hy + 0.9, 0.16, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx + 1.55, hy + 0.9, 0.16, 0, Math.PI * 2); ctx.fill();
 
-  // 一只圆眼（侧面只见一只）：白眼圈 + 黑瞳 + 高光
-  ctx.fillStyle = C.eyeWhite;
-  ctx.beginPath(); ctx.arc(hx + 0.6, hy + 0.15, 0.66, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = C.skinDeep; ctx.lineWidth = 0.28; ctx.stroke();
-  ctx.fillStyle = C.eyePupil;
-  ctx.beginPath(); ctx.arc(hx + 0.78, hy + 0.18, 0.32, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(hx + 0.67, hy + 0.02, 0.12, 0, Math.PI * 2); ctx.fill();
+  // 张开的嘴：深色口腔 + 参差的牙（上下一排）
+  poly(ctx, [[hx + 0.5, hy + 1.45], [hx + 1.9, hy + 1.35], [hx + 1.8, hy + 2.1], [hx + 0.7, hy + 2.15]], C.mouthDark, C.edge, 0.4);
+  // 上牙（几颗大小不一的方齿）
+  for (let i = 0; i < 4; i += 1) {
+    const tx = hx + 0.62 + i * 0.34;
+    poly(ctx, [[tx, hy + 1.45], [tx + 0.26, hy + 1.45], [tx + 0.26, hy + 1.45 + 0.34 + (i % 2) * 0.12], [tx, hy + 1.45 + 0.34 + (i % 2) * 0.12]], C.tooth);
+  }
+  // 下牙
+  for (let i = 0; i < 3; i += 1) {
+    const tx = hx + 0.9 + i * 0.34;
+    poly(ctx, [[tx, hy + 2.1], [tx + 0.26, hy + 2.1], [tx + 0.26, hy + 1.8], [tx, hy + 1.8]], C.tooth);
+  }
 
-  // 后脑：拔了毛剩下的残羽（两三根短硬翎往后翘）
-  poly(ctx, [[hx - 1.7, hy - 1.2], [hx - 2.8, hy - 2.0], [hx - 1.8, hy - 1.0]], C.feather, C.edge, 0.35);
-  poly(ctx, [[hx - 1.8, hy - 0.4], [hx - 2.9, hy - 0.7], [hx - 1.9, hy - 0.1]], C.featherShade, C.edge, 0.3);
+  // 后脑勺（原型里"头转到背后"：后脑秃秃一大块）——几道浅浅的褶皱线
+  strokeSeg(ctx, hx - 1.4, hy + 0.2, hx - 0.9, hy + 1.8, C.skinShade, 0.28);
+  strokeSeg(ctx, hx - 1.0, hy - 1.0, hx - 0.4, hy - 1.2, C.skinShade, 0.26);
 }
 
-/** 一条光秃的"翅膀臂"：从肩到肘到爪，爪指是几根尖爪（前爪伸向前方） */
+/** 一条垂着的长臂：肩→肘→手（手是几根细长爪指） */
 function chickenArm(ctx: CanvasRenderingContext2D, sx: number, sy: number, tx: number, ty: number, shade = false): void {
   const C = CHICKEN_COL;
   const skin = shade ? C.skinShade : C.skinLit;
-  const wx = (sx + tx) / 2 + 0.3;
+  const wx = (sx + tx) / 2 + (shade ? -0.6 : 0.4);
   const wy = (sy + ty) / 2;
   // 上臂
-  poly(ctx, [[sx, sy], [sx + 1.3, sy + 0.3], [wx + 0.4, wy + 0.3], [wx - 0.6, wy - 0.5]], skin, C.edge, 0.5);
+  poly(ctx, [[sx, sy], [sx + 1.2, sy + 0.3], [wx + 0.4, wy + 0.4], [wx - 0.6, wy - 0.5]], skin, C.edge, 0.5);
   // 前臂
-  poly(ctx, [[wx - 0.5, wy - 0.5], [wx + 0.5, wy + 0.2], [tx + 0.2, ty + 0.4], [tx - 0.8, ty - 0.5]], skin, C.edge, 0.48);
-  // 残羽：肘部后面一小撮
-  poly(ctx, [[wx - 0.5, wy - 0.4], [wx - 1.3, wy - 1.3], [wx - 0.9, wy - 0.1]], C.featherShade, C.edge, 0.3);
-  // 爪手：掌心 + 三根尖爪（向前抓的姿势）
-  poly(ctx, [[tx - 0.5, ty - 0.3], [tx + 0.9, ty], [tx + 0.3, ty + 0.8], [tx - 0.5, ty + 0.4]], skin, C.edge, 0.42);
-  poly(ctx, [[tx + 0.5, ty - 0.1], [tx + 2.2, ty - 0.5], [tx + 0.8, ty + 0.2]], C.clawLit, C.edge, 0.35);
-  poly(ctx, [[tx + 0.6, ty + 0.3], [tx + 2.4, ty + 0.4], [tx + 0.8, ty + 0.7]], C.clawLit, C.edge, 0.35);
-  poly(ctx, [[tx + 0.4, ty + 0.6], [tx + 1.3, ty + 1.5], [tx + 0.1, ty + 0.9]], C.clawShade, C.edge, 0.3);
+  poly(ctx, [[wx - 0.5, wy - 0.5], [wx + 0.5, wy + 0.3], [tx + 0.3, ty + 0.4], [tx - 0.7, ty - 0.5]], skin, C.edge, 0.48);
+  // 手：掌心 + 几根细长爪指（向下微弯、张开）
+  poly(ctx, [[tx - 0.5, ty - 0.2], [tx + 0.7, ty + 0.1], [tx + 0.3, ty + 0.9], [tx - 0.5, ty + 0.5]], skin, C.edge, 0.42);
+  poly(ctx, [[tx + 0.3, ty + 0.3], [tx + 0.9, ty + 1.9], [tx + 0.1, ty + 0.8]], C.clawLit, C.edge, 0.35);
+  poly(ctx, [[tx - 0.2, ty + 0.6], [tx - 0.1, ty + 2.1], [tx - 0.7, ty + 0.8]], C.clawShade, C.edge, 0.3);
 }
 
 /**
- * 否决，人类（鸡人）—— 一只拔了毛、双足直立的鸡。
+ * 否决，人类 —— 苍白、无毛、双足直立的人形（头能转到背后）。
  * 原点 = 脚底中心，1 倍大小；朝右画。
  */
 export function paintChickenHuman(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const pal = { mid: '#a34a3c', lit: '#c96a56', shade: '#7a3328' }; // 阵营布带的默认红（按阵营色走）
-
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   chickenShadow(ctx);
+  brokenShell(ctx);
   chickenLegs(ctx);
-  chickenTorso(ctx, pal);
+  chickenTorso(ctx);
   chickenHead(ctx);
 
-  // 前臂（受光侧）：抬起、往前伸（像要抓）
-  chickenArm(ctx, 2.9, -14.9, 5.6, -12.8, false);
-
-  // 屁股后面翘起的尾羽（拔了毛还留的几根硬翎，朝后上方翘）——压在最后面
-  const C = CHICKEN_COL;
-  poly(ctx, [[-2.6, -10.0], [-6.4, -12.2], [-5.8, -11.0], [-2.6, -9.2]], C.feather, C.edge, 0.45);
-  poly(ctx, [[-2.6, -9.6], [-5.6, -10.4], [-5.0, -9.4], [-2.4, -8.8]], C.featherShade, C.edge, 0.4);
-  poly(ctx, [[-5.8, -11.6], [-7.4, -12.8], [-6.4, -11.2]], C.featherShade, C.edge, 0.3);
+  // 前臂（受光侧）：垂着略往后伸，手是细长爪指
+  chickenArm(ctx, 2.9, -14.4, 4.4, -10.4, false);
+  // 后臂（背光侧）：垂在身后
+  chickenArm(ctx, -2.2, -14.4, -3.8, -10.6, true);
 
   ctx.restore();
 }

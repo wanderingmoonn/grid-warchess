@@ -164,6 +164,31 @@ export function run() {
     assert.equal(abilityApi.putStatus(s, ch, 'slow', 2), true, '鸡人本体照常被减速');
   });
 
+  test('C5b 卵先出生（场上还没有否决，人类）：认领的席位名是正式名「否决，人类」，不是「卵」', () => {
+    const s = flat();
+    const egg = place2(s, 'A', 'chicken-egg', 5, 5);
+    CONTAINMENT.hooks.onUnitSpawned?.({ state: s, unit: egg, api: abilityApi });
+    assert.equal(egg.owner, '@chicken-human', '卵并进 @chicken-human 席');
+    assert.equal(s.players['@chicken-human']?.name, '否决，人类', '席位名是正式名（不是「卵」也不是「鸡人」）');
+    // 后来鸡人生出来也进同一席、不另开
+    const ch = place2(s, 'A', 'chicken-human', 6, 5);
+    CONTAINMENT.hooks.onUnitSpawned?.({ state: s, unit: ch, api: abilityApi });
+    assert.equal(ch.owner, '@chicken-human', '鸡人也进同一席');
+    assert.equal(s.players['@chicken-human']?.name, '否决，人类', '席位名不变');
+  });
+
+  test('C5c 正式名称/说明里不出现口语简称「鸡人」', () => {
+    const s = flat();
+    const def = s.unitTypes['chicken-human'];
+    assert.equal(def.name, '否决，人类');
+    assert.equal(def.short.includes('鸡'), false, '棋盘单字不用「鸡」');
+    assert.equal((def.name ?? '').includes('鸡人'), false);
+    for (const ab of CONTAINMENT.abilities ?? []) {
+      if (!ab.id.startsWith('chicken')) continue;
+      assert.equal(`${ab.name}${ab.summary}`.includes('鸡人'), false, `能力「${ab.id}」的正式文案里不该出现「鸡人」`);
+    }
+  });
+
   test('C6 卵回血：每个自己方回合回 10（不超上限）', () => {
     const s = flat();
     const egg = place2(s, 'A', 'chicken-egg', 5, 5);

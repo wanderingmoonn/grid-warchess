@@ -51,13 +51,13 @@ export const CHICKEN_ABILITIES: AbilityDef[] = [
   {
     id: CHICKEN_HATCH,
     name: '孵化',
-    summary: '每 3 个自己方回合，卵孵化成一只满血的鸡人（新鸡人从 0 开始计）。',
+    summary: '每 3 个自己方回合，卵孵化成一只满血的否决，人类（新生的从 0 开始计）。',
     group: 'support',
   },
   {
     id: CHICKEN_LEAVE_EGG,
     name: '亡语·留卵',
-    summary: '鸡人死亡时，立刻原地留下一枚卵。',
+    summary: '否决，人类死亡时，立刻原地留下一枚卵。',
     group: 'defense',
   },
   EGG_SHELL_ABILITY,
@@ -70,13 +70,13 @@ export const CHICKEN_ABILITIES: AbilityDef[] = [
   {
     id: CHICKEN_GUARD,
     name: '警戒',
-    summary: '敌人进入卵 3 格内或进入自己 3 格内时，鸡人会去追打它；被攻击时也会追出去打。',
+    summary: '敌人进入卵 3 格内或进入自己 3 格内时，否决，人类会去追打它；被攻击时也会追出去打。',
     group: 'attack',
   },
   {
     id: CHICKEN_SPREAD,
     name: '离巢扩散',
-    summary: '卵 2 格内的鸡人达到 3 只时，多出来的鸡人会远离卵，去别处的空地。',
+    summary: '卵 2 格内的否决，人类达到 3 只时，多出来的会远离卵，去别处的空地。',
     group: 'move',
   },
 ];
