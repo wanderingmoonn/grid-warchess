@@ -9978,6 +9978,14 @@ async function godAfterTurn(): Promise<void> {
  * 为什么要 AI 来走：沙盒的看点就是"这两支部队对撞会怎样"。玩家亲自
  * 走一边，结果就带上了自己的水平，试数值这件事也就没意义了。
  */
+/*
+ * 上帝沙盒的胜负判定（**走 `runGodFight` 这一套，不走 `checkWinner`**）。
+ *
+ * 2026-12-18 胜负条件重构第 5 步的登记：`config.godMode` 在 `outcomeOf(s)` 里归为 `manual` ——
+ * 规则层的 `checkWinner` 直接返回 `null`（不判胜负）。沙盒的停止条件由这里算
+ * （一回合 / 打到一方没兵为止）。三套 `manual` 入口（肉鸽 `outcomeOf` / 上帝 `runGodFight` /
+ * 远征 `settleStage`）**不合并**（判定标准本来就不同），只在这里登记。
+ */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   if (!godMode() || godRunning) return;
   /*

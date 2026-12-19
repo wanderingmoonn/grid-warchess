@@ -1172,6 +1172,16 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
   return out;
 }
 
+/**
+ * 肉鸽守城的胜负判定（**走 `outcomeOf` 这一套，不走 `checkWinner`**）。
+ *
+ * 2026-12-18 胜负条件重构第 5 步的登记：`config.holdWinner`（守城）/ `extractZoneId`（远征）
+ * / `examId`（考试）在 `outcomeOf(s)` 里都归为 `manual` —— 规则层的 `checkWinner` 直接返回
+ * `null`（不判胜负），这些模式自己算。这里就是肉鸽守城那一套：玩家兵打光 = 输、
+ * 守满 N 轮且城还站着 = 赢（规则层看不见「守几轮」这种关卡私事）。
+ * 三套 `manual` 入口**不合并**（判定标准本来就不同），但都在这里登记，改的时候知道
+ * 「胜负有四个入口，别只改 checkWinner」。
+ */
 export function outcomeOf(s: GameState, init?: BattleInit): 'win' | 'lose' | null {
   /*
    * 玩家这一侧的"人"打光了就算输——**建筑不算人**。
