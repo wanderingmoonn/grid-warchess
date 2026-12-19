@@ -1,17 +1,18 @@
 /**
- * 恐怖老人 · 单兵 AI（T4，2026-12-17）。
+ * 恐怖老人 · 单兵 AI（2026-12-17）。
  *
  * 口径（作者 13:42 / 13:46 定）：
  *   · **向范围（视野 5）内最残的单位移动和攻击**——残 = 现有血量 / 满血血量（最小的那个）；
  *     不分敌我（现在各席位都是敌人——不再有友伤字段）；
  *   · **捕猎**：冷却完毕 + 半径 2 内有达标猎物（<50%）→ 释放（`tryHunt`）；
- *   · **回归**：在口袋次元里**没有敌人**时 → 回地球任意陆地格子（T5）。
+ *   · **回归**：在口袋次元里**没有敌人**时 → 回地球任意陆地格子。
  *   · 冷却每回合 -1（在 `onTurnStart` 里统一做？—— 这里作为 AI 的 handler 不做副作用；
  *     冷却递减放在 `settleElderCooldowns`，由 hooks.onTurnStart 调）。
  */
 import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf } from '../../board.ts';
+import { sameTeam } from '../../query.ts';
 import { ELDER } from './data.ts';
 import { huntCooldownOf, HUNT_CD_KEY } from './hunt.ts';
 
@@ -28,6 +29,8 @@ function elderTargets(c: UnitAiCtx): Unit[] {
       f.id !== c.unit.id &&
       f.hp > 0 &&
       boardIdOf(f) === myBoard &&
+      // 同席同类（另一只恐怖老人）不互打（2026-12-19）
+      !sameTeam(s, f.owner, c.unit.owner) &&
       s.unitTypes[f.type]?.category !== 'building' &&
       dist(f, c.unit) <= range,
   );

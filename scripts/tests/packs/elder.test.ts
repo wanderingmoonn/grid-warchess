@@ -263,6 +263,31 @@ export function run() {
     assert.ok(pv.state.units.some((u) => u.type === 'militia'), 'B 自己的兵照旧显示');
   });
 
+  test('衰朽走统一入口：普通单位照常叠；雕像有「状态抗性」（深度 100）→ 衰朽（深度 0）被挡', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 12, 12);
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const st = place2(s, 'A', 'statue', 6, 5);
+    const ab = abilityById('elder-decay');
+    ab.hooks.onStrike[0].apply({ state: s, self: e, target: m, damage: 1, api: abilityApi });
+    ab.hooks.onStrike[0].apply({ state: s, self: e, target: st, damage: 1, api: abilityApi });
+    assert.ok((m.status?.decay ?? 0) > 0, '普通兵照常叠衰朽');
+    assert.equal(st.status?.decay, undefined, '雕像状态抗性挡住衰朽（深度 0 < 100）');
+  });
+
+  test('捕猎与单兵 AI 不把同席的另一只恐怖老人当目标/猎物（同类同席不互打）', () => {
+    const s = flat();
+    const e1 = place2(s, '@horror-elder', 'horror-elder', 5, 5);
+    const e2 = place2(s, '@horror-elder', 'horror-elder', 6, 5);
+    e2.hp = 10;
+    refreshMemory(s);
+    assert.equal(huntPreyOf(s, e1).length, 0, '同席的残血恐怖老人不是猎物');
+    const m = place2(s, 'A', 'militia', 5, 6);
+    m.hp = 10;
+    refreshMemory(s);
+    assert.equal(huntPreyOf(s, e1).length, 1, '别的席位的残血单位照常是猎物');
+  });
+
   test('老人的视野属于它自己的 @horror-elder 席（独立席位共享视野），老人自己也能打视野内的目标', () => {
     const s = flat();
     const e = place2(s, 'B', 'horror-elder', 5, 5);

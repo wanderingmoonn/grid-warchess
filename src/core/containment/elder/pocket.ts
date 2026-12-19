@@ -1,5 +1,5 @@
 /**
- * 恐怖老人 · 「口袋次元」（T3，2026-12-17）：一张**懒创建**的新棋盘。
+ * 恐怖老人 · 「口袋次元」（2026-12-17）：一张**懒创建**的新棋盘。
  *
  * 口径（作者 13:42 / 13:46 定）：
  *   · **新棋盘**（懒创建：没人进过就不建）——照 `cultivation/shadow-world.ts` 的 `ensureShadowWorld`；
@@ -183,5 +183,5 @@ export function settlePocketDecay(s: GameState, player?: PlayerId): void {
   }
   const inside = s.units.filter((u) => u.hp > 0 && isInPocket(u));
   if (inside.length === 0) return;
-  for (const u of inside) addDecayTurns(u, 2);
+  for (const u of inside) addDecayTurns(u, 2, s);
 }

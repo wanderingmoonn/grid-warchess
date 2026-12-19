@@ -1,14 +1,15 @@
 /**
- * 恐怖老人 · 主动技能「捕猎」（T3，2026-12-17）。
+ * 恐怖老人 · 主动技能「捕猎」（2026-12-17）。
  *
  * 口径（作者 13:42 / 13:46 定）：
  *   · 半径 **2**；残血阈值 **50%**（当前血量 / 最大血量 < 0.5）；**不分敌我**；**冷却 3 回合**；
  *   · 把半径内达标的单位**拖进口袋次元**（随机落点，`hashPick`）；
  *   · 冷却存放在 `unit.custom['elder:huntCd']`（剩余冷却回合；每回合 -1）。
  *
- * 触发在单兵 AI 里（T4）：冷却 0 + 有达标猎物 → 释放。
+ * 触发在 ELDER_HOOKS.onTurnStart：冷却 0 + 有达标猎物 → 释放（单兵 AI 只提移动/攻击）。
  */
 import type { GameState, Unit } from '../../types.ts';
+import { sameTeam } from '../../query.ts';
 import { ensurePocket, freePocketSpots, POCKET_BOARD } from './pocket.ts';
 
 /** 捕猎半径 */
@@ -53,6 +54,8 @@ export function huntPreyOf(s: GameState, elder: Unit): Unit[] {
       u.id !== elder.id &&
       u.hp > 0 &&
       (u.board ?? 'earth') === myBoard &&
+      // 同席同类（另一只恐怖老人）不是猎物：同类同席不互打（2026-12-19）
+      !sameTeam(s, u.owner, elder.owner) &&
       dist(u, elder) <= HUNT_RADIUS &&
       isHuntPrey(s, u),
   );

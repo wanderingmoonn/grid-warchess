@@ -1,13 +1,13 @@
 /**
- * 恐怖老人的能力定义（T0，2026-12-17）。
+ * 恐怖老人的能力定义（2026-12-17）。
  *
  * 超感知来自 `../common/abilities/super-sense.ts`（包内共用），不在这里定义。
  * 这里只放恐怖老人专属的五个能力；行为分别挂在：
- *   · 穿墙 `elder-phase`：能力 hooks（passThrough + moveCost）——T1
- *   · 衰朽 `elder-decay`：onStrike 能力钩子——T2
- *   · 捕猎 `elder-hunt`：AI / 主动——T3
- *   · 复苏 `elder-revive`：onDeath 能力钩子——T5
- *   · 回归 `elder-return`：AI——T5
+ *   · 穿墙 `elder-phase`：能力 hooks（passThrough + moveCost）
+ *   · 衰朽 `elder-decay`：onStrike 能力钩子
+ *   · 捕猎 `elder-hunt`：AI / 主动
+ *   · 复苏 `elder-revive`：onUnitKilled 钩子（复苏/回归都在 elder/index.ts 的 ELDER_HOOKS）
+ *   · 回归 `elder-return`：AI / onTurnStart
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { ELDER, ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, ELDER_AURA } from './data.ts';
@@ -40,7 +40,7 @@ export const ELDER_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             if (c.self.type !== 'horror-elder') return;
             if (!c.target || c.target.hp <= 0) return;
-            applyDecay(c.state, c.target);
+            applyDecay(c.state, c.target, c.self, ELDER_DECAY);
           },
         },
       ],
@@ -88,7 +88,7 @@ export const ELDER_ABILITIES: AbilityDef[] = [
               if ((u.board ?? 'earth') !== myBoard) continue;
               const d = Math.abs(u.x - me.x) + Math.abs(u.y - me.y);
               if (d > 2) continue;
-              addDecayTurns(u, 2);
+              addDecayTurns(u, 2, c.state, me, ELDER_AURA);
             }
           },
         },
