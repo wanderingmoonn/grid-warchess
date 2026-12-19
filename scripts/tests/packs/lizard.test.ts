@@ -193,7 +193,7 @@ export function run() {
     }
   });
 
-  test('L4 修复（2026-12-17）：不受控单位按自己的视野判看见（doAttack 不再被「owner 看不见」拒）', () => {
+  test('独立席位的孽蜥按自己的视野判看见（doAttack 不被「owner 看不见」拒）', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     const m = place2(s, 'A', 'militia', 5, 6); // 贴脸
@@ -212,7 +212,7 @@ export function run() {
     assert.ok(boosted > base * 2, `atkMul=4 的实际伤害应明显大于基础（${boosted} vs ${base}）`);
   });
 
-  test('L4 修复（2026-12-17）：AI 席位路径也能让不受控单位动（primeUnitClaims/nextClaimedAction 补问）', () => {
+  test('AI 席位路径也能让孽蜥动（primeUnitClaims/nextClaimedAction 补问）', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     place2(s, 'A', 'militia', 5, 7);
@@ -278,7 +278,7 @@ export function run() {
     // checkWinner 会把 @immortal-lizard 判成唯一幸存者 → 第二刀直接被「对局已结束」拒。有城 = A/B 都活着。
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     setAdapt(l, { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 0, visionPlus: 0, attacksPlus: 2, splashPlus: 0, resist: {} });
-    // 同阵营厚血民兵（友伤也打）+ 敌方民兵
+    // 同席位厚血民兵（同席同类不互打，所以这里是别的兵种也算目标）+ 敌方民兵
     s.units.push({ id: 'own1', type: 'militia', owner: 'B', x: 6, y: 5, hp: 200, kills: 0, moved: false, acted: false } as never);
     place2(s, 'A', 'militia', 5, 6);
     // 3.3：孽蜥生成时认领自己的席位（@immortal-lizard），轮到自己那一席才问单兵 AI
@@ -294,7 +294,7 @@ export function run() {
       if (!r.ok) { rejected.add(JSON.stringify(a)); continue; }
       Object.assign(s, r.state);
       attacks += 1;
-      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（友伤生效）');
+      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（孽蜥独立席位，别的席位都是敌人）');
     }
     assert.equal(attacks, 3, '一回合把 3 次攻击全部打出去（修复前只打 1 次就停）');
     const cur = s.units.find((u) => u.id === l.id)!;
@@ -330,7 +330,7 @@ export function run() {
   });
 
   test('L4 修复：孽蜥认领独立席位后，邻居（谁的兵都一样）在射程内就照打', () => {
-    // 2026-12-19：``canHitAllies`` 删了——孽蜥在 @immortal-lizard 席，别的席位都是敌人。
+    // 2026-12-19：canHitAllies 删了——孽蜥在 @immortal-lizard 席，别的席位都是敌人。
     const s = flat();
     s.cities = []; for (const t of s.tiles) t.cityId = null;
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
@@ -414,6 +414,25 @@ export function run() {
     assert.ok(moved, '应能绕开水面移动');
     assert.ok(hit, '绕过去后能打到目标（修复前要么站着不动、要么原地打转）');
     assert.ok((s.units.find((u) => u.id === tgt.id)?.hp ?? 0) < 28, '目标掉血');
+  });
+
+  test('同席同类不互打：孽蜥的 AI 不把同席另一只孽蜥选作目标（别的席位的照打）', () => {
+    const s = flat();
+    const l1 = place2(s, '@immortal-lizard', 'immortal-lizard', 5, 5);
+    const l2 = place2(s, '@immortal-lizard', 'immortal-lizard', 6, 5);
+    const foe = place2(s, 'A', 'militia', 5, 6);
+    refreshMemory(s);
+    const own = visibleTilesForUnit(s, l1);
+    const c = unitAiClaimsOf({
+      view: s, unit: l1, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(),
+      foes: s.units.filter((u) => u.owner !== '@immortal-lizard'),
+      allies: s.units.filter((u) => u.owner === '@immortal-lizard' && u.id !== l1.id),
+      visible: new Set(own),
+    });
+    const atk = c.actions.find((x) => x.type === 'ATTACK');
+    assert.ok(atk, '有可打的别的席位目标');
+    assert.notEqual(atk.targetId, l2.id, '同席的另一只孽蜥不是目标');
+    assert.equal(atk.targetId, foe.id, '打的是别的席位的单位');
   });
 
   test('不灭孽蜥能砸任何城（它在 @immortal-lizard 席，谁的城都是敌人）；普通兵仍不能砸自己阵营的城', () => {

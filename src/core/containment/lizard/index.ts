@@ -15,7 +15,7 @@ import { LIZARD_AI } from './ai.ts';
 export { LIZARD, LIZARD_ADAPT, LIZARD_DEF } from './data.ts';
 export { LIZARD_ABILITIES } from './abilities.ts';
 
-/** 不灭孽蜥的钩子：无限适应的数值成长（L2）。 */
+/** 不灭孽蜥的钩子：无限适应的数值成长 + 死亡复活。 */
 export const LIZARD_HOOKS: ExpansionHooks = {
   ...LIZARD_HOOKS_REAL,
   /* 第 1 条：死亡 → 血量翻倍原地复活（无限次、成长保留） */

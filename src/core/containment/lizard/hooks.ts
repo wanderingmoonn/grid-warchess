@@ -1,5 +1,5 @@
 /**
- * 不灭孽蜥 · 把「无限适应」的数值成长接到扩展钩子上（L2，2026-12-17）。
+ * 不灭孽蜥 · 把「无限适应」的数值成长接到扩展钩子上（2026-12-17）。
  *
  * 纯函数钩子（读 `custom['lizard:adapt']` 改数值；非不灭孽蜥一律原样返回）：
  *   modifyArmor / modifyStatAtk / modifyMove / modifyRange / modifyVision / modifyAttacks / modifySplash / modifyDamage
@@ -20,20 +20,40 @@ import {
   resistMulAgainst,
 } from './adapt.ts';
 
-/** 当前有效射程（给“来源射程 ≥ 自己”的判断用；不含地形高差——足够）。 */
-function rangeNow(s: GameState, u: Unit): number {
-  const a = adaptOf(u);
-  return Math.max(1, (s.unitTypes[u.type]?.range ?? 1) + a.rangePlus);
+/*
+ * 2026-12-19：当前有效射程/移动/视野/护甲统一走 `api.effectiveStats`（含地形、光环、
+ * 状态、扩展改值，和面板显示同一个数）。以前这里是「基础 + adapt 的 plus」的简化算法，
+ * 和实际有效值对不上——比如站在丘陵上的目标护甲比面板显示的低、来源的实际射程比
+ * `基础 + 成长` 高。effectiveStats 拿到的是「此刻那个单位真正有多强」。
+ */
+type EffLike = { armor: number; atk?: number; move?: number; range?: number; vision?: number };
+type StatsApi = { effectiveStats?: (s: GameState, u: Unit) => EffLike };
+function effStats(api: StatsApi | undefined, s: GameState, u: Unit): EffLike | null {
+  try {
+    const st = api?.effectiveStats?.(s, u);
+    if (st) return st;
+  } catch { /* 拿不到就退回简化值 */ }
+  return null;
 }
-/** 当前有效移动（基础 + movePlus + 状态？简化：基础 + movePlus） */
-function moveNow(s: GameState, u: Unit): number {
-  const a = adaptOf(u);
-  return Math.max(1, (s.unitTypes[u.type]?.move ?? 1) + a.movePlus);
+function effRange(api: StatsApi | undefined, s: GameState, u: Unit): number {
+  const st = effStats(api, s, u);
+  if (st && typeof st.range === 'number') return Math.max(1, Math.round(st.range));
+  return Math.max(1, (s.unitTypes[u.type]?.range ?? 1) + adaptOf(u).rangePlus);
 }
-/** 当前有效视野 */
-function visionNow(s: GameState, u: Unit): number {
-  const a = adaptOf(u);
-  return Math.max(1, (s.unitTypes[u.type]?.vision ?? 1) + a.visionPlus);
+function effMove(api: StatsApi | undefined, s: GameState, u: Unit): number {
+  const st = effStats(api, s, u);
+  if (st && typeof st.move === 'number') return Math.max(1, Math.round(st.move));
+  return Math.max(1, (s.unitTypes[u.type]?.move ?? 1) + adaptOf(u).movePlus);
+}
+function effVision(api: StatsApi | undefined, s: GameState, u: Unit): number {
+  const st = effStats(api, s, u);
+  if (st && typeof st.vision === 'number') return Math.max(1, Math.round(st.vision));
+  return Math.max(1, (s.unitTypes[u.type]?.vision ?? 1) + adaptOf(u).visionPlus);
+}
+function effArmor(api: StatsApi | undefined, s: GameState, u: Unit): number {
+  const st = effStats(api, s, u);
+  if (st) return Math.round(st.armor);
+  return Math.round((s.unitTypes[u.type]?.armor ?? 0) * adaptOf(u).armorMul);
 }
 /**
  * 无限适应（2026-12-18 用户新增）：每回合初，当射程大于视野时，
@@ -41,10 +61,10 @@ function visionNow(s: GameState, u: Unit): number {
  * 只涨不降：射程没超过视野时不动，视原本就比射程大 1 以上时也不动。
  * 用当前有效射程/视野（rangeNow/visionNow，含 adapt 成长）比较，写进 visionPlus 永久生效。
  */
-function ensureVisionBeyondRange(s: GameState, u: Unit): void {
+function ensureVisionBeyondRange(s: GameState, u: Unit, api?: StatsApi): void {
   if (u.type !== LIZARD) return;
-  const range = rangeNow(s, u);
-  const vision = visionNow(s, u);
+  const range = effRange(api, s, u);
+  const vision = effVision(api, s, u);
   if (range > vision) {
     const a = adaptOf(u);
     a.visionPlus += range + 1 - vision;
@@ -88,7 +108,7 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
    * 第 8 条：每回合开始（当前行动方）数“射程里可攻击的单位数” ≥ ceil(射程面积/4) → 溅射 +1。
    * （纯函数钩子里不能写状态，所以放 onTurnStart。）
    */
-  onTurnStart: ({ state, player }) => {
+  onTurnStart: ({ state, player, api }) => {
     for (const u of state.units) {
       if (u.type !== LIZARD || u.hp <= 0 || u.owner !== player) continue;
       /*
@@ -98,8 +118,8 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
        */
       flushNextTurnAttacks(u, state.seatTurn?.[player] ?? 0);
       // 2026-12-18 用户新增：每回合初，射程大于视野时把视野提到射程 + 1
-      ensureVisionBeyondRange(state, u);
-      const range = rangeNow(state, u);
+      ensureVisionBeyondRange(state, u, api);
+      const range = effRange(api, state, u);
       const myBoard = u.board ?? 'earth';
       const inRange = state.units.filter(
         (f) => f.id !== u.id && f.hp > 0 && (f.board ?? 'earth') === myBoard &&
@@ -113,29 +133,31 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
       }
     }
   },
-  onUnitDamaged: ({ state, unit, amount, source }) => {
+  onUnitDamaged: ({ state, unit, amount, source, api }) => {
     if (unit.type !== LIZARD || amount <= 0) return;
     // AI 的累计伤害账（打伤害最多的单位）
     if (source) addDmgTaken(unit, source.id, amount);
     // 第 9 条：被攻击导致掉血 → 对来源兵种抗性 +1
     if (source) onDamagedBySourceType(unit, source.type);
     // 第 2 条：损失血量 > 当前护甲 → 护甲翻倍
-    const curArmor = Math.round((state.unitTypes[unit.type]?.armor ?? 0) * adaptOf(unit).armorMul);
+    // 2026-12-19：用 effectiveStats（含地形/光环/状态/自己 armorMul）取「当前护甲」，
+    // 以前是 round(基础 armor × armorMul)——没算地形光环，和面板显示的护甲对不上。
+    const curArmor = effArmor(api, state, unit);
     onDamagedLoseOverArmor(unit, amount, curArmor);
     if (source) {
       // 第 4 条：来源当前移动力 ≥ 自己当前移动力 → 移动 +1
-      if (moveNow(state, source) >= moveNow(state, unit)) {
+      if (effMove(api, state, source) >= effMove(api, state, unit)) {
         const a = adaptOf(unit); a.movePlus += 1;
         unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
       }
       // 第 5 条：来源当前射程 ≥ 自己当前射程 → 射程 +1
-      if (rangeNow(state, source) >= rangeNow(state, unit)) {
+      if (effRange(api, state, source) >= effRange(api, state, unit)) {
         const a = adaptOf(unit); a.rangePlus += 1;
         unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
       }
       // 第 6 条：受到视野外的攻击 → 视野 +1（source 不在自己视野内）
       const dist = Math.abs(source.x - unit.x) + Math.abs(source.y - unit.y);
-      if (dist > visionNow(state, unit)) {
+      if (dist > effVision(api, state, unit)) {
         const a = adaptOf(unit); a.visionPlus += 1;
         unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
       }

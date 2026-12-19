@@ -1,5 +1,5 @@
 /**
- * 不灭孽蜥 · 「无限适应」（L1，2026-12-17）。
+ * 不灭孽蜥 · 「无限适应」（2026-12-17）。
  *
  * 数值全部**永久成长、无上限**，存 `unit.custom['lizard:adapt']`：
  *   { hpMul, armorMul, atkMul, movePlus, rangePlus, visionPlus, attacksPlus, splashPlus,

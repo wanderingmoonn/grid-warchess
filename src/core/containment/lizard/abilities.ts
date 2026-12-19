@@ -1,5 +1,5 @@
 /**
- * 不灭孽蜥的能力定义（L0，2026-12-17）。
+ * 不灭孽蜥的能力定义（2026-12-17）。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';

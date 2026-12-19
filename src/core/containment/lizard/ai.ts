@@ -1,5 +1,5 @@
 /**
- * 不灭孽蜥 · 单兵 AI（L4，2026-12-17；2026-12-17 晚改：随机移动固定落点 + 能攻城）。
+ * 不灭孽蜥 · 单兵 AI（2026-12-17；2026-12-17 晚改：随机移动固定落点 + 能攻城）。
  *
  * 口径（作者 15:42 / 15:50 / 23:35）：
  *   1. 视野内**有人可打**：盯住**对自己累计造成伤害最多**的那个（`custom['lizard:dmgTaken']`）；
@@ -9,7 +9,7 @@
  *   3. 连城都没有：**随机移动**——在可走落点里挑一格走（种子 `hashPick`，回放一致）。
  *      ⚠️ **一次随机移动的落点定下来就不再换**（存 `custom['lizard:roam']`），直到看见人或
  *      走完为止。以前每手重算，结果它在几格之间来回横跳——"移动很迷惑"，作者 23:35 报。
- *   4. 不分敌我（每个席位都是敌人，不再有友伤字段）；不透视视野外（看不到就不知道人在哪）。
+ *   4. 不分敌我（孽蜥占独立席位 @immortal-lizard，别的席位都是敌人；同席同类不互打）；不透视视野外（看不到就不知道人在哪）。
  *   5. **一回合要把攻击次数打满**（作者 2026-12-17：截图上「还剩 108/109 次」却打不出来）。
  *      引擎的 `acted` 只在 `attacksLeft <= 0` 时才为 true（见 rules.ts 的 finishStrike），
  *      所以只要 `attacksLeft` 还有剩，这里就继续给下一个目标/补刀；以前每手只提一条
@@ -19,7 +19,7 @@
 import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf, xyOn } from '../../board.ts';
-import { reachableTilesOf } from '../../query.ts';
+import { reachableTilesOf, sameTeam } from '../../query.ts';
 import { adaptOf, flushNextTurnAttacks } from './adapt.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
@@ -53,6 +53,8 @@ function targetsInVision(c: UnitAiCtx): Unit[] {
       f.id !== c.unit.id &&
       f.hp > 0 &&
       boardIdOf(f) === myBoard &&
+      // 同席同类（另一只不灭孽蜥）不互打（2026-12-19）
+      !sameTeam(s, f.owner, c.unit.owner) &&
       s.unitTypes[f.type]?.category !== 'building' &&
       dist(f, c.unit) <= range,
   );
@@ -201,7 +203,7 @@ function attacksRemaining(c: UnitAiCtx): number {
 /**
  * 「下回合攻击次数 +1」的回合边界：上回合记的待生效次数，到这一回合开始才转进
  * `attacksPlus`（作者 2026-12-17 再次确认口径：「有一次没打死 → 下回合次数+1」，
- * 不是当场加）。`onTurnStart` 只对 `u.owner === player` 的兵生效，但孽蜥是**不受控**单位、
+ * 不是当场加）。`onTurnStart` 只对 `u.owner === player` 的兵生效；孽蜥占独立席位（@immortal-lizard）由 AI 行动、
  * 可能不在"当前行动方"那一席（比如它属于 B、这回合轮到 A）；所以这里按回合序号兜底：
  * 只要 `state.turn > 记下时的回合`，就把它转过去（幂等：转完把待生效清零）。
  */
