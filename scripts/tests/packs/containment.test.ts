@@ -935,7 +935,7 @@ export function runPocketPulse() {
 export function runContainmentArtPlacement() {
   console.log('\n收容美术落点（2026-12-17）');
   registerContainmentArt();
-  const ids = ['horror-elder', 'immortal-lizard', 'chicken-egg'];
+  const ids = ['horror-elder', 'immortal-lizard', 'chicken-egg', 'chicken-human'];
 
   // 记账假 ctx：每次 fill 记下当时的变换（tx/ty/sx/sy）和填充色。
   // 底下的阵营环是核心画的（半透明 rgba，也在单位坐标上）；画笔本体画的才是收容美术——
