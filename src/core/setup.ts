@@ -45,7 +45,7 @@ import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
 import { engineForAi } from './ai-meta.ts';
-import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, SeatState, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -747,7 +747,11 @@ export function createMatch(
     }
     return id;
   };
-  const passiveSeats = new Set<PlayerId>(level?.seats?.passive ?? []);
+  /**
+   * 席位状态（2026-12-19 预留，用户定）：关卡 `seats.state` 写了就照抄，不写 = active。
+   * `passive` 不占回合（肉鸽中立）、`dormant` 平时 passive、被打转 active（预留）。
+   */
+  const seatStates = level?.seats?.state ?? {};
   const seatTable: Seat[] = seatList.map((id, i) => ({
     id,
     controller: aiSeatList.includes(id)
@@ -756,7 +760,7 @@ export function createMatch(
     priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
     team: teamOf(id),
     first: id === firstSeat,
-    ...(passiveSeats.has(id) ? { passive: true } : {}),
+    ...(seatStates[id] && seatStates[id] !== 'active' ? { state: seatStates[id] as SeatState } : {}),
   }));
 
   const state: GameState = {

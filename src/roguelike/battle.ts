@@ -536,11 +536,11 @@ function makeLevel(init: BattleInit): {
       ? { count: 3, ai: ['B', 'C'], teams: [['A', 'B'], ['C']] }
       : neutralCells.length > 0
         ? /*
-           * 中立单位用**不占回合的席位 C**（`seats.passive`，2026-12-18 第 4 步）：
+           * 中立单位用**不占回合的席位 C**（`seats.state: { C: 'passive' }`，2026-12-19 三态化）：
            * 不占回合、不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
            * 玩家和它不同队，所以可以主动攻击它——它只反击。
            */
-          { count: 3, ai: ['B'], passive: ['C'], teams: [['A'], ['B', 'C']] }
+          { count: 3, ai: ['B'], state: { C: 'passive' }, teams: [['A'], ['B', 'C']] }
         : { count: 2, ai: ['B'] },
     deploy: allyCity ? { A: deployA, B: deployB, C: deployC } : { A: deployA, B: deployB },
     /*

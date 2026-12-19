@@ -28,6 +28,21 @@ export type PlayerId = string;
  *   · `manual`   上帝 / 肉鸽守城 / 远征 / 考试：`checkWinner` 返回 null，外部结算
  */
 export type MatchOutcome = 'standard' | 'goals' | 'manual';
+/**
+ * 席位状态（2026-12-19 预留，用户定）：这一席**在不在回合流转里**。
+ *
+ *   · `'active'`   正常：进回合流转，轮到它就自己行动；参与「还剩几家」的胜负统计。
+ *                   （不写 `state` 就是它——所有老数据和普通对局都是这个）
+ *   · `'passive'`  不进回合流转：`nextSeat` 跳过它、不参与「还剩几家」的胜负统计。
+ *                   肉鸽 2.0 的「中立单位」（站在场上、有兵、能被攻击）就是它。
+ *   · `'dormant'`  **中间态**（2026-12-19 预留，现在没人用）：平时按 `passive` 对待
+ *                   （不轮、不算胜负）；**一旦这一席有单位挨打，整个席位转 `active`**
+ *                   （之后正常轮、正常参与胜负）。「冬眠/装睡：被打醒」。
+ *
+ * 预留这三态是为了以后做「冬眠的第三方」「平时不动、惹了才打」这类关卡——
+ * 规则层已经按它判（见 `seatStateOf` / `isPassiveSeat` 和 `hurtUnit` 的激活）。
+ */
+export type SeatState = 'active' | 'passive' | 'dormant';
 /** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
 export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
@@ -56,13 +71,14 @@ export interface Seat {
   /** 开局先手（缺省 false）。同一回合里它排在第一个行动 */
   first?: boolean;
   /**
-   * 「不占回合的席位」（2026-12-18 第 4 步，原 `hidden` 的替代品之一）。
+   * 席位状态（2026-12-19 预留，用户定）：`'active' | 'passive' | 'dormant'`。
+   * 不写 = `'active'`（正常占回合）。见 `SeatState` 的说明。
    *
-   * 肉鸽 2.0 的中立单位：它**站在场上**（有兵、能被攻击、会反击），
-   * 但`nextSeat` 跳过它、不参与「还剩几家」的胜负统计。
-   * 和「未登场」不是一回事：未登场是还没来（不在席位表里，靠 `addSeat` 加进来）。
+   * 2026-12-18 第 4 步原来是一个 `passive?: boolean` 布尔：肉鸽 2.0 的中立单位
+   * 用它「不占回合」（原 `hidden` 的替代品）。现在换成这个三态枚举——
+   * `'passive'` 就是原来的 `passive: true`，另外预留了一个 `'dormant'`（被打醒）。
    */
-  passive?: boolean;
+  state?: SeatState;
 }
 
 /**
@@ -111,8 +127,8 @@ export interface SeatInit {
   cityEra?: number;
   /** 可选：新席位登场时摆的兵（和关卡 `deploy` 同一种写法；不写 = 没有兵） */
   units?: Array<{ type: string; x: number; y: number; built?: boolean }>;
-  /** 可选：不占回合的席位（肉鸽 2.0 的中立） */
-  passive?: boolean;
+  /** 可选：席位状态（不写 = `'active'`；`'passive'` = 不占回合，肉鸽 2.0 的中立） */
+  state?: SeatState;
 }
 
 /**

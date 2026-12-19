@@ -132,8 +132,10 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let waveIdx = 0;
   /** 三席守城：B 是友军、C 是攻方；两席局敌人仍是 B */
   const foeSeat = init.allyCity ? ('C' as const) : ('B' as const);
-  /** 这一局几个席位：回合按"每人一次"算，不能写死 /2（第 4 步：hidden 删了，passive 不占回合） */
-  const passiveSeats = state.config.level?.seats?.passive ?? [];
+  /** 这一局几个席位：回合按"每人一次"算，不能写死 /2 */
+  const passiveSeats = Object.entries(state.config.level?.seats?.state ?? {})
+    .filter(([, st]) => st !== 'active')
+    .map(([p]) => p);
   const seats = Math.max(1, (state.config.playerCount ?? 2) - passiveSeats.length);
   const roundsNow = (): number => Math.ceil(state.turn / seats);
 

@@ -410,6 +410,7 @@ import {
   aliveSeats,
   isEliminated,
   isPassiveSeat,
+  seatStateOf,
   isCampaignMode,
   isCampaignMulti,
   hasQuit,
@@ -24116,18 +24117,51 @@ test('第 4 步：addSeat 带城、城时代和兵——新席位一登场就有
 
 test('第 4 步：passive 席位不占回合、不参与胜负（肉鸽中立）', () => {
   /*
-   * `seats.hidden` 删了之后，肉鸽 2.0 的中立单位改用 `seats.passive`：
+   * 2026-12-19 三态化：`Seat.state = 'passive'`（原来是 `passive: boolean`）。
    * 席位在场上（有兵、能被攻击）但 nextSeat 跳过它、也不算进「还剩几家」。
    */
   const s = fresh({ playerCount: 3 });
-  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.passive = true;
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.state = 'passive';
   assert.equal(isPassiveSeat(s, 'C'), true, 'C 是不占回合的席位');
+  assert.equal(seatStateOf(s, 'C'), 'passive', 'C 的状态是 passive');
   assert.equal(nextSeat(s, 'B'), 'A', 'B 结束跳过 passive 的 C，直接回到 A');
   assert.equal(nextSeat(s, 'A'), 'B', 'A 结束轮到 B（不经过 C）');
   // 不参与胜负：把 A 的兵清光 → 只剩 B 站得住 → B 赢（C 的兵不算数）
   for (const u of s.units) if (u.owner === 'A') u.hp = 0;
   const r = applyAction(s, { type: 'END_TURN' });
   assert.equal(r.state.winner, 'B', 'passive 席位不参与「还剩几家」→ 只剩 B 站得住 → B 赢');
+});
+
+test('预留：dormant 席位平时同 passive，被打醒后整个席位转 active（进轮转/算胜负）', () => {
+  /*
+   * 2026-12-19 用户定：`Seat.state = 'dormant'` 是一种中间态——
+   * 平时按 passive 对待（不轮、不算胜负）；**一旦有单位挨打，整个席位转 active**。
+   * 现在没人用这个状态，但规则层已经按它判。
+   *   ① dormant 不占回合（同 passive）；
+   *   ② 挨打之后 state → active，下一手起轮到它、也参与「还剩几家」。
+   */
+  const s = fresh({ playerCount: 3 });
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.state = 'dormant';
+  assert.equal(seatStateOf(s, 'C'), 'dormant', 'C 开局是 dormant');
+  assert.equal(isPassiveSeat(s, 'C'), true, 'dormant 平时按 passive 对待（不占回合）');
+  assert.equal(nextSeat(s, 'B'), 'A', 'dormant 的 C 不占回合：B 结束直接回到 A');
+  // 打 C 的人一下：C 整席转 active（用物理直伤 hurtPhysical —— 不走视线判定）
+  const cUnit = s.units.find((u) => u.owner === 'C' && u.hp > 0)!;
+  hurtPhysical(s, cUnit, 10);
+  assert.equal(seatStateOf(s, 'C'), 'active', 'C 挨打之后整个席位转 active');
+  assert.equal(isPassiveSeat(s, 'C'), false, '转 active 后不再是不占回合的席位');
+  assert.equal(nextSeat(s, 'B'), 'C', '转 active 后下一手轮到 C');
+});
+
+test('预留：关卡的 seats.state 校验 active / passive / dormant，不认识的状态报错', () => {
+  const base = levelById('level:tri-corner')!;
+  const ok = validateLevel({ ...base, seats: { ...base.seats, state: { C: 'passive' } } });
+  assert.equal(ok.ok, true, ok.ok ? '' : (ok as { errors: string[] }).errors.join(' / '));
+  const bad = validateLevel({ ...base, seats: { ...base.seats, state: { C: 'sleepy' } as never } });
+  assert.equal(bad.ok, false, '不认识的席位状态要被拦下');
+  // 没坐的席位写状态也要报错
+  const ghost = validateLevel({ ...base, seats: { ...base.seats, state: { D: 'passive' } } });
+  assert.equal(ghost.ok, false, '没坐的席位写状态要报错');
 });
 
 test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {

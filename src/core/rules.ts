@@ -179,6 +179,7 @@ import type {
   SkillDef,
   SeatController,
   SeatInit,
+  SeatState,
   PlayerId,
   ResourceId,
   Terrain,
@@ -912,6 +913,14 @@ function hurtUnit(
   if (!opts.attrition) for (const h of hooksOfUnit(s, victim)) h.onDamaged?.(dctx);
 
   /*
+   * `dormant` 席位被打醒（2026-12-19 预留，用户定）：
+   * 平时按 passive 对待（不轮、不算胜负）；**一旦这一席有单位挨打**（真的掉了血），
+   * 整个席位转 `active`——之后正常进回合流转、正常参与胜负。
+   * 只认真的打到（`!attrition` 且 `dmg > 0`）：中毒、维护费这些自己掉的不到算「被打」。
+   */
+  if (!opts.attrition) wakeDormantSeat(s, victim.owner);
+
+  /*
    * 扩展层的"真的掉血了"通知（数值已写进 hp）。
    * 给"挨打就作废"这类规则用，见 ExpansionHooks.onUnitDamaged。
    * 传的是 `victim`：伤害被守御阵接走时，掉血的是接替者，不是原目标。
@@ -1232,13 +1241,42 @@ export function hasQuit(s: GameState, p: PlayerId): boolean {
  * 全部出局（或只剩自己）时返回自己——调用方（doEndTurn）在那之前就判完胜负了。
  */
 /**
- * 这一席是不是「不占回合的席位」（2026-12-18 第 4 步，原 `hidden` 的替代品之一）。
+ * 这一席的**状态**（2026-12-19 预留，用户定）：`'active' | 'passive' | 'dormant'`。
  *
- * 肉鸽 2.0 的中立单位：站在场上、有兵、能被攻击，但不轮到它行动、
+ *   · `'active'`   正常，进回合流转、参与胜负统计；
+ *   · `'passive'`  不进回合流转（`nextSeat` 跳过它）、不参与「还剩几家」的胜负统计
+ *                   （肉鸽 2.0 的中立单位）；
+ *   · `'dormant'`  中间态：平时同 `'passive'`，**被打后整个席位转 `'active'`**
+ *                   （见 `hurtUnit` 里的激活）。现在还没人用，先留着。
+ *
+ * 不写 `state` 的席位一律当 `'active'`（老数据、普通对局）。
+ */
+export function seatStateOf(s: GameState, p: PlayerId): SeatState {
+  return s.seats?.find((x) => x.id === p)?.state ?? 'active';
+}
+
+/**
+ * 这一席「现在不占回合」吗？——`'passive'` 和 `'dormant'` 都算（dormant 是"平时 passive"）。
+ *
+ * 肉鸽 2.0 的中立单位（`'passive'`）：站在场上、有兵、能被攻击，但不轮到它行动、
  * 不参与「还剩几家」的胜负统计。`nextSeat` / `checkWinner` 都跳过它。
  */
 export function isPassiveSeat(s: GameState, p: PlayerId): boolean {
-  return s.seats?.find((x) => x.id === p)?.passive === true;
+  return seatStateOf(s, p) !== 'active';
+}
+
+/**
+ * 把「冬眠」的席位打醒（2026-12-19 预留）：`dormant` → `active`，写一句战报。
+ *
+ * 只在 `hurtUnit`（真的挨打、不是自己掉血）里调。**整个席位一起醒**：
+ * 这一席的任何单位挨打，整席（它所有的兵和城）下一手起都进回合流转。
+ * 已经是 `active` / `passive` 的不动（`passive` 不会被动醒——那是不占回合的中立）。
+ */
+function wakeDormantSeat(s: GameState, p: PlayerId): void {
+  const seat = s.seats?.find((x) => x.id === p);
+  if (!seat || seat.state !== 'dormant') return;
+  seat.state = 'active';
+  pushLog(s, p, `${s.players[p]?.name ?? p} 被惹醒了，全员参战`, true);
 }
 
 export function nextSeat(s: GameState, from: PlayerId): PlayerId {
@@ -1290,7 +1328,10 @@ export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; st
     : { kind: 'human', playerId: 'local' };
 
   const seats = [...(s.seats && s.seats.length > 0 ? s.seats : defaultSeats(s))];
-  seats.push({ id, controller, priority, team: init.team ?? id, color: init.color });
+  seats.push({
+    id, controller, priority, team: init.team ?? id, color: init.color,
+    ...(init.state && init.state !== 'active' ? { state: init.state } : {}),
+  });
   s.seats = seats;
 
   // 老存档只给 6 个座位建过 players/memory；缺的就补一份默认值

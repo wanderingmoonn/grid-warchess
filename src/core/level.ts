@@ -70,7 +70,7 @@ import { mainCh4OilPort } from '../levels/main-ch4-03-oil-port.ts';
 import { mainCh4IronDock } from '../levels/main-ch4-04-iron-dock.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
+import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, SeatState, Terrain, UnitTypeDef } from './types.ts';
 import { validateLevelChallenges, type LevelChallenge } from './level-challenges.ts';
 export type { LevelChallenge, LevelChallengeCheck, LevelChallengeModifier } from './level-challenges.ts';
 
@@ -826,13 +826,17 @@ export interface LevelSeats {
    */
   teams?: PlayerId[][];
   /**
-   * 「不占回合的席位」（2026-12-18 第 4 步：原 `hidden` 的替代品之一）。
+   * **席位状态**（2026-12-19 预留，用户定）：给某一席指定 `'active' | 'passive' | 'dormant'`。
+   * 不写 = `'active'`（正常占回合）。
    *
-   * 肉鸽 2.0 的中立单位：站在场上、有兵、能被攻击，但 `nextSeat` 跳过它、
-   * 也不参与「还剩几家」的胜负统计。和 `hidden` 不同：它**一直在场**，
-   * 不是「等事件叫它上场」。
+   *   · `'passive'`  不进回合流转、不参与「还剩几家」的胜负统计
+   *                   （肉鸽 2.0 的中立单位就是它：站在场上、有兵、能被攻击）。
+   *   · `'dormant'`  中间态（预留，现在没人用）：平时同 `'passive'`，
+   *                   **一旦有单位挨打，整席转 `'active'`**。
+   *
+   * 2026-12-18 第 4 步原来的 `passive?: PlayerId[]`（便捷写法）被它取代。
    */
-  passive?: PlayerId[];
+  state?: Partial<Record<PlayerId, SeatState>>;
   /**
    * **这一席的城市不许升级时代**（2026-12-06）。
    *
@@ -4498,19 +4502,25 @@ function normalizeSeats(
     if (!noUpgrade.includes(seat)) noUpgrade.push(seat);
   }
 
-  /* 不占回合的席位（肉鸽 2.0 的中立，2026-12-18 第 4 步） */
-  const passive: PlayerId[] = [];
-  for (const raw of Array.isArray(obj.passive) ? obj.passive : []) {
-    const seat = String(raw).toUpperCase() as PlayerId;
+  /* 席位状态：active / passive / dormant（2026-12-19 预留，用户定；replace 掉 12-18 的 passive 数组） */
+  const SEAT_STATES = ['active', 'passive', 'dormant'] as const;
+  const seatState: Partial<Record<PlayerId, SeatState>> = {};
+  for (const [rawSeat, rawState] of Object.entries((obj.state ?? {}) as Record<string, unknown>)) {
+    const seat = String(rawSeat).toUpperCase() as PlayerId;
     if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
-      errors.push(`不占回合的席位「${String(raw)}」不是有效席位（只能是 A~F）`);
+      errors.push(`席位的状态写了「${String(rawSeat)}」，不是有效席位（只能是 A~F）`);
       continue;
     }
     if (!seated.includes(seat)) {
-      errors.push(`第 ${seat} 家被写成"不占回合"，但这一关没坐这一家`);
+      errors.push(`第 ${seat} 家被写了状态，但这一关没坐这一家`);
       continue;
     }
-    if (!passive.includes(seat)) passive.push(seat);
+    const st = String(rawState) as SeatState;
+    if (!SEAT_STATES.includes(st as (typeof SEAT_STATES)[number])) {
+      errors.push(`第 ${seat} 家的状态「${String(rawState)}」不认识（只能是 ${SEAT_STATES.join(' / ')}）`);
+      continue;
+    }
+    seatState[seat] = st;
   }
 
   return {
@@ -4520,6 +4530,6 @@ function normalizeSeats(
     ai,
     ...(Object.keys(cityEra).length > 0 ? { cityEra } : {}),
     ...(noUpgrade.length > 0 ? { noUpgrade } : {}),
-    ...(passive.length > 0 ? { passive } : {}),
+    ...(Object.keys(seatState).length > 0 ? { state: seatState } : {}),
   };
 }
