@@ -52,7 +52,7 @@ import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
 import { actLabel, isBossStage } from './core/roguelike/stages.ts';
-import { hardResetButton, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
+import { hardResetButton, mountExpeditionPacks, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
@@ -6728,57 +6728,25 @@ function startSetupPanel(
   tab?: 'battle' | 'levels' | 'editor' | 'expedition',
   chapter?: string,
 ): void {
-  /*
-   * 远征搜掠嵌进开局面板的右栏（2026-12-17）：把「远征营地」那一套操作
-   * 打包传给面板——它和整页营地用的是同一批函数（changeBase / startZoneRaid / …），
-   * 这里只是把它们暴露出去，不另写一套。读档失败（没权限/隐私模式）就不传，
-   * 面板那一页退回老路（关面板 → openRoguelike）。
-   */
-  let expedition: Parameters<OpenSetupPanel>[2] extends infer O
-    ? O extends { expedition?: infer E } ? E : undefined
-    : undefined;
-  try {
-    const saved = readRogueProgress();
-    const profile = saved?.profile;
-    if (profile && !saved?.run) {
-      const snapshot = () => {
-        const cur = readRogueProgress();
-        return cur && !cur.run && JSON.stringify(cur.profile) === JSON.stringify(profile) ? cur : null;
-      };
-      expedition = {
-        profile,
-        change(action: BaseAction) {
-          const cur = snapshot();
-          if (!cur) return null;
-          const next = changeBase(cur.profile, action);
-          if (next === cur.profile || !writeRogueProgress({ profile: next, run: null })) return null;
-          return readRogueProgress()?.profile ?? null;
-        },
-        start: (id, squad) => !!snapshot() && startZoneRaid(id, squad),
-        exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
-        replace(target) {
-          if (!snapshot()) return false;
-          try {
-            if (target === 'backup') {
-              if (!restoreRogueBackup(localStorage)) return false;
-            } else {
-              if (target.run?.activeRaid) {
-                const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
-                if (!board || !matchesRaid(board, target.run)) return false;
-              }
-              if (!writeRogueProgress(target)) return false;
-            }
-            return true;
-          } catch { return false; }
-        },
-        onHardReset: () => hardResetRogue(),
-      };
-    }
-  } catch { /* 读不到就退回老路 */ }
+  const draft: { selected?: Set<string> } = {};
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
     ...(tab ? { tab } : {}),
     ...(chapter ? { chapter } : {}),
-    ...(expedition ? { expedition } : {}),
+    mountExpeditionPacks(host) {
+      const saved = readRogueProgress();
+      if (!saved || saved.run) {
+        host.textContent = saved ? '远征进行中，结束本次出勤后可更改扩展。' : '无法读取远征档案，请检查存储权限。';
+        return;
+      }
+      mountExpeditionPacks(host, saved.profile, expeditionSession(saved.profile).change);
+    },
+    mountExpedition(host, cancel, entered, configure) {
+      // 每次切回营地都重新读档，避免沿用上次打开面板时的编队。
+      const saved = readRogueProgress();
+      if (!saved) return 'unavailable';
+      if (saved.run) return 'resume';
+      return openExpeditionBase(saved.profile, cancel, { host, entered, configure, draft });
+    },
   }).then((result) => {
     /*
      * 取消 → 回主界面（2026-12-05，用户定的）。
@@ -6808,6 +6776,7 @@ function startSetupPanel(
      * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
      */
     closeTitle?.();
+    if (result === 'expedition-entered') return;
     if (result === 'expedition') {
       openRoguelike();
       return;
@@ -7189,49 +7158,71 @@ function openRoguelike(): void {
   showRunPanel();
 }
 
+/** 首页和开局面板共享存档校验。成功写入后推进快照，仍拒绝覆盖其他页面的进度。 */
+function expeditionSession(profile: RogueProfile) {
+  let expected = JSON.stringify(profile);
+  function current() {
+    const saved = readRogueProgress();
+    return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
+  }
+  function change(action: BaseAction) {
+    const saved = current();
+    if (!saved) return null;
+    const next = changeBase(saved.profile, action);
+    if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+    const fresh = readRogueProgress();
+    if (!fresh || fresh.run) return null;
+    expected = JSON.stringify(fresh.profile);
+    return fresh.profile;
+  }
+  return { current, change };
+}
+
+function openExpeditionBase(
+  profile: RogueProfile,
+  cancel: () => void,
+  embedded?: { host: HTMLElement; entered: () => void; configure: () => void; draft: { selected?: Set<string> } },
+) {
+  function leaveOnSuccess(ok: boolean) {
+    if (ok) embedded?.entered();
+    return ok;
+  }
+  const { current, change } = expeditionSession(profile);
+  return openBase({
+    host: embedded?.host,
+    configure: embedded?.configure,
+    draft: embedded?.draft,
+    onHardReset: () => leaveOnSuccess(!!current() && hardResetRogue()),
+    profile,
+    change,
+    start: (id, squad) => leaveOnSuccess(!!current() && startZoneRaid(id, squad)),
+    exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
+    replace(target) {
+      if (!current()) return false;
+      try {
+        if (target === 'backup') {
+          if (!restoreRogueBackup(localStorage)) return false;
+        } else {
+          if (target.run?.activeRaid) {
+            const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
+            if (!board || !matchesRaid(board, target.run)) return false;
+          }
+          if (!writeRogueProgress(target)) return false;
+        }
+        openRoguelike();
+        return leaveOnSuccess(true);
+      } catch { return false; }
+    },
+    onClose: cancel,
+  });
+}
+
 function showRunPanel(): void {
   console.info('[rogue] 打开关卡面板', rogue ? `node=${rogue.run.node}` : 'no-run');
   const profile = readRogueProgress()?.profile;
   if (!profile) return;
   if (!rogue) {
-    let expected = JSON.stringify(profile);
-    const current = () => {
-      const saved = readRogueProgress();
-      return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
-    };
-    openBase({
-      onHardReset: () => !!current() && hardResetRogue(),
-      profile,
-      change(action) {
-        const saved = current();
-        if (!saved) return null;
-        const next = changeBase(saved.profile, action);
-        if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
-        const fresh = readRogueProgress();
-        if (!fresh) return null;
-        expected = JSON.stringify(fresh.profile);
-        return fresh.profile;
-      },
-      start: (id, squad) => !!current() && startZoneRaid(id, squad),
-      exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
-      replace(target) {
-        if (!current()) return false;
-        try {
-          if (target === 'backup') {
-            if (!restoreRogueBackup(localStorage)) return false;
-          } else {
-            if (target.run?.activeRaid) {
-              const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
-              if (!board || !matchesRaid(board, target.run)) return false;
-            }
-            if (!writeRogueProgress(target)) return false;
-          }
-          openRoguelike();
-          return true;
-        } catch { return false; }
-      },
-      onClose: () => showTitle(),
-    });
+    openExpeditionBase(profile, () => showTitle());
     return;
   }
   const st = stageAt(rogue.run.node);
