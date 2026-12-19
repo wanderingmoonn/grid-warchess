@@ -371,9 +371,9 @@ export function runP7() {
     assert.equal(r2.state.units.filter((u) => u.type === 'statue').length, 1, '民兵照旧变雕像');
   });
 
-  test('P7 凝视：被凝视时雕像自己回合的 moved/acted 被置真（不能主动移动/攻击）', () => {
-    // 2026-12-19：凝视不再用"把攻击次数归零"实现，而是雕像自己回合开始时把
-    // moved / acted 置真——它不能主动走、也不能主动打。
+  test('P7 凝视：被凝视时雕像自己回合的 moved/acted 被置真（不能动、不能打、也不能反击）', () => {
+    // 2026-12-19：凝视改成雕像自己回合开始时把 moved / acted 置真（不能主动走、
+    // 不能主动打）；「不能攻击」也包括不能反击 → countersLeft 清 0。
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
@@ -386,6 +386,16 @@ export function runP7() {
     const st = r.state.units.find((u) => u.id === statue.id);
     assert.equal(st.moved, true, '被凝视 → 这回合不能动');
     assert.equal(st.acted, true, '被凝视 → 这回合不能主动攻击');
+    // 不能反击：清 0 反击次数 → 挨打不还手
+    assert.equal(st.countersLeft, 0, '被凝视 → 本回合不能反击');
+    const s2 = r.state;
+    s2.current = 'A';
+    const prevArmor = s2.unitTypes['statue'].armor;
+    s2.unitTypes['statue'].armor = 0; // 让民兵能打穿
+    const hit = applyAction(s2, { type: 'ATTACK', unitId: atk.id, targetId: statue.id });
+    s2.unitTypes['statue'].armor = prevArmor;
+    assert.equal(hit.ok, true);
+    assert.ok(hit.state.units.find((u) => u.id === atk.id), '被凝视的雕像不反击 → 民兵没被打死');
   });
 }
 

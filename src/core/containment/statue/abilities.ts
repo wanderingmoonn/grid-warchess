@@ -35,6 +35,10 @@ const STATUE_GAZE_ABILITY: AbilityDef = {
           if (!statueIsWatched(c.state, c.self)) return;
           c.self.moved = true;
           c.self.acted = true;
+          // 「不能攻击」也包括不能反击（2026-12-19 用户）：把本回合的反击次数清 0
+          // ——挨打时 `canCounter` 读 defender.countersLeft，0 就不还手；
+          // `resetUnitsFor` 下回合会把它删掉，届时若凝视解除自然恢复。
+          c.self.countersLeft = 0;
         },
       },
     ],
