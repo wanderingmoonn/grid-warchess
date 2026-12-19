@@ -119,7 +119,8 @@ export function run() {
     assert.ok(d.querySelectorAll('p .m-black, li .m-black').length > 20, '逐字涂黑，不是一大段一个格');
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), false, '凝视还没解锁（第一关没打）');
-    assert.equal(text.includes('亡语'), false, '雕像亡语还没解锁');
+    // 注意：鸡人有自己的词条「亡语·留卵」——这里只能断言雕像那条规则特有的别的词（粉末 / 复活）
+    assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语还没解锁');
     assert.equal(text.includes('锁血'), false, '增殖蜡像还没解锁');
     assert.equal(d.body.querySelectorAll('template').length > 0, true, '原文留在模板里等解锁');
     /* 标点保留：黑块之间还能看到逗号/句号/冒号（文字、数字才涂） */
@@ -133,7 +134,7 @@ export function run() {
     const d = openManual(pageHtml, ['containment-1']);
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), true, '凝视词条已显示');
-    assert.equal(text.includes('亡语'), false, '雕像亡语仍未解锁');
+    assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
     assert.equal(text.includes('锁血'), false, '蜡像（第二关）仍未解锁');
   });
 
@@ -142,7 +143,7 @@ export function run() {
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('锁血'), true, '增殖蜡像规则已显示');
     assert.equal(text.includes('同化'), true, '增殖蜡像同化已显示');
-    assert.equal(text.includes('亡语'), false, '雕像亡语仍未解锁');
+    assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
     assert.equal(text.includes('适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');
   });
 
@@ -159,7 +160,7 @@ export function run() {
     const d = new JSDOM(devHtml, { runScripts: 'dangerously', url: 'http://localhost/manual-dev-pack-containment.html' }).window.document;
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), true, '开发版能看到凝视');
-    assert.equal(text.includes('亡语'), true, '开发版能看到亡语');
+    assert.equal(text.includes('雕像在被打碎时'), true, '开发版能看到雕像亡语规则');
     assert.equal(text.includes('适应'), true, '开发版能看到不灭孽蜥');
     assert.equal(text.includes('穿墙'), true, '开发版能看到恐怖老人');
   });

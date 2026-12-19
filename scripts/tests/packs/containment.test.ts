@@ -935,7 +935,7 @@ export function runPocketPulse() {
 export function runContainmentArtPlacement() {
   console.log('\n收容美术落点（2026-12-17）');
   registerContainmentArt();
-  const ids = ['horror-elder', 'immortal-lizard'];
+  const ids = ['horror-elder', 'immortal-lizard', 'chicken-egg'];
 
   // 记账假 ctx：每次 fill 记下当时的变换（tx/ty/sx/sy）和填充色。
   // 底下的阵营环是核心画的（半透明 rgba，也在单位坐标上）；画笔本体画的才是收容美术——
@@ -955,7 +955,7 @@ export function runContainmentArtPlacement() {
         if (k === 'restore') return () => { const p = stack.pop(); if (p) [tx, ty, sx, sy] = p; };
         if (k === 'translate') return (dx, dy) => { tx += dx * sx; ty += dy * sy; };
         if (k === 'scale') return (a, b) => { sx *= a; sy *= b; };
-        if (k === 'beginPath' || k === 'moveTo' || k === 'lineTo' || k === 'closePath' || k === 'quadraticCurveTo' || k === 'arc' || k === 'ellipse' || k === 'roundRect' || k === 'fillRect' || k === 'strokeRect' || k === 'setLineDash' || k === 'clearRect' || k === 'setTransform' || k === 'arcTo' || k === 'rect') return noop;
+        if (k === 'beginPath' || k === 'moveTo' || k === 'lineTo' || k === 'closePath' || k === 'quadraticCurveTo' || k === 'bezierCurveTo' || k === 'clip' || k === 'arc' || k === 'ellipse' || k === 'roundRect' || k === 'fillRect' || k === 'strokeRect' || k === 'setLineDash' || k === 'clearRect' || k === 'setTransform' || k === 'arcTo' || k === 'rect') return noop;
         if (k === 'measureText') return () => ({ width: 10 });
         if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop: noop });
         if (k === 'getTransform') return () => ({ a: sx, d: sy, e: tx, f: ty });
