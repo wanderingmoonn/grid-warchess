@@ -300,7 +300,7 @@ export interface AbilityApi {
    * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
    * 幂等；已有结果记在 `custom['containment:seat']`。
    */
-  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string): PlayerId | null;
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string): PlayerId | null;
 }
 
 /**
