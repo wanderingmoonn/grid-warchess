@@ -8,7 +8,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
@@ -45,10 +45,8 @@ export function run() {
     const s = flat();
     const d = s.unitTypes['wax-effigy'];
     assert.equal(d.summonedOnly, true, '不可造（只能由关卡生成）');
-    assert.equal(d.canHitAllies, true, '有友伤');
     assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor'], '增殖 + 同化 + 熔甲');
     const w = place2(s, 'B', 'wax-effigy', 5, 5);
-    assert.equal(isUnitUncontrolled(w, d), true, '不受玩家控制');
     assert.equal(attacksPerTurn(s, w), 1, '每回合攻击次数 1');
   });
 

@@ -44,7 +44,6 @@ import {
   tickChallengeOverheat,
 } from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
-import { isAiSide } from './ai-meta.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { isAirborneUnit, rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
 import { transformUnitType } from './unit-transform.ts';
@@ -641,20 +640,18 @@ export function fireUnitSpawnedForNew(s: GameState): void {
  * 收容物单位"认领它自己的席位"（2026-12-18 · 席位与回合流转 第 3.3 步）。
  *
  * 为什么要有这一步：收容物（雕像 / 蜡像 / 恐怖老人 / 不灭孽蜥）**不该挂在某个玩家名下**。
- * 以前它们挂在 A/B 名下，靠 `uncontrolled`（不听玩家命令）+ `canHitAllies`（能打自己人）
- * 两样补丁撑出"非中立的中立"；而同一只收容物的两只单位挂在同一席位，就天然互打——
- * 只能再在各自单兵 AI 里写「不打同类」。
+ * 以前它们挂在 A/B 名下时，只能靠 `uncontrolled`（不听玩家命令）+ `canHitAllies`（能打自己人）
+ * 两样补丁撑出"非中立的中立"；同一只收容物的两只单位挂在同一席位又会天然互打。
+ * 2026-12-19 两个补丁都删了，全靠各自的独立席位。
  *
  * 现在：**每种收容物各占一个自己的席位**（席位 id = `@<兵种 id>`，如 `@statue`）。
  *   · 一只收容物生成时：找有没有自己的席位（找 `@<type>`），没有就 `addSeat` 开一个；
  *     然后把它的 `owner` 改成这个席位——同一只收容物在同一席位 = 同队 → 天然不互打；
  *     别的席位（玩家、别的收容物）= 不同队 → 天然互打。
- *   · 席位不给城、不产兵：它是 `cityless` 的空席（无城无兵时靠 `freshSeats` 活着）。
+ *   · 席位不给城、不产兵（空席，`nextSeat` 会跳过空壳）。
  *
  * 这是**幂等**的：同一只单位只认一次席（`custom['containment:seat']` 记下来），
  * 后面 `fireUnitSpawnedForNew` 每步重扫也不会再改。
- *
- * 不写 `aiProfile` 也照旧能跑：收容物的 `uncontrolled` 标记还在（玩家照样不能指挥它）。
  *
  * 返回它认领到的席位（失败时保持原 owner 并返回 null）。
  */
@@ -4027,33 +4024,18 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
   return true;
 }
 
-/**
- * 这个（友方）单位身上有没有 `canHitAllies`：有的话它**可以被友军选中当目标**
- * （2026-12-16 23:50 用户补的副作用——不然玩家没法处理「自己单位转化成雕像」）。
- */
-function targetIsHittableByAlly(s: GameState, u: Unit): boolean {
-  return utype(s, u.type)?.canHitAllies === true;
-}
-
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
   if (!canAttack(unit)) return [];
   /*
-   * 友伤（2026-12-16，粉末雨 P1 + 23:50 用户补的副作用）两边都要放行：
-   *   · 攻击方开了 `canHitAllies` → 可以打自己人；
-   *   · 目标身上有 `canHitAllies` → **友军也能把它列为攻击目标**（否则玩家没法
-   *     处理"自己单位转化成的雕像"）；但同盟之间本来就不能互打——见
-   *     `canStrike` 里的 `canHitAllies` 放行。仍不能打自己。
-   * 默认（两边都没开）：对手、非同盟、非自己——和以前完全一样。
+   * 目标筛选：自己、同盟（`sameTeam`）都不能打——收容物各有独立席位（`@statue` 等），
+   * 同席同类永不互打、别的席位天然是敌人，不再需要「友伤」字段（2026-12-19 清掉）。
    */
-  const hitAllies = utype(s, unit.type)?.canHitAllies === true;
   return s.units.filter(
     (u) =>
       u.id !== unit.id &&
-      (hitAllies ||
-        targetIsHittableByAlly(s, u) ||
-        // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
-        // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
-        (u.owner !== unit.owner && !sameTeam(s, unit.owner, u.owner))) &&
+      // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
+      // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
+      u.owner !== unit.owner && !sameTeam(s, unit.owner, u.owner) &&
       canStrike(s, unit, u) &&
       // 看得见才打得到（开雾时才管）。派生的候选列表和真正的校验共用这一条，
       // 否则 AI 会提一个必被拒的动作，界面也会画一个点不动的红框。
@@ -4097,9 +4079,8 @@ function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType
 export function siegeTargets(s: GameState, unit: Unit): City[] {
   if (unit.acted || unit.attacksLeft === 0 || underConstruction(unit) || !isArmed(s, unit)) return [];
   return s.cities.filter((city) => {
-    // 友伤（2026-12-18）：开了 canHitAllies 的单位能把同阵营城市也列为可攻城目标
     if (!isActiveCity(city)) return false;
-    if (utype(s, unit.type)?.canHitAllies !== true && sameTeam(s, city.owner, unit.owner)) return false;
+    if (sameTeam(s, city.owner, unit.owner)) return false;
     if (boardIdOf(city) !== boardIdOf(unit) || !cityInSightOf(s, unit.owner, city)) return false;
     return siegeAim(s, unit, city).ok;
   });
@@ -4603,8 +4584,7 @@ function splashVictims(
    */
   const board = opts.onBoard ?? boardIdOf(attacker);
   for (const v of s.units) {
-    // 友伤（2026-12-16，P1）：攻击者开了 canHitAllies 时溅射也能波及自己人
-    if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, v.owner, attacker.owner)) continue;
+    if (sameTeam(s, v.owner, attacker.owner)) continue;
     if (boardIdOf(v) !== board) continue;
     if (skip.has(v.id)) continue;
     // 占到任意一格就算被覆盖：多格单位只挨一份（名单按单位去重）
@@ -6046,21 +6026,7 @@ export function mergeDraftStep(
  * 统一在动作分发之前挡一次，而不是在 doMove / doAttack 里各写一遍：
  * 漏掉一个入口就是"能走不能打"这种半封印的 bug，而且很难发现。
  */
-/**
- * 这个单位是否「不受玩家控制」（P0 兵种级 `uncontrolled` **或** 单位级覆写）。
- *
- * 单位级覆写（2026-12-17，粉末雨 P5）：`unit.custom['containment:uncontrolled'] === true`
- * 或 `unit.custom.uncontrolled === true`。**核心读这一个键**——给"个别单位"
- * 用（比如粉末雨炸出来的新雕像），而不是整个兵种。
- */
-export function isUnitUncontrolled(unit: Unit, def?: UnitTypeDef): boolean {
-  if (def?.uncontrolled === true) return true;
-  const c = unit.custom;
-  if (!c) return false;
-  return c['containment:uncontrolled'] === true || c.uncontrolled === true;
-}
-
-function commandBlockedBy(s: GameState, action: Action, allowUncontrolled = false): string | null {
+function commandBlockedBy(s: GameState, action: Action): string | null {
   if (
     action.type !== 'MOVE' &&
     action.type !== 'ATTACK' &&
@@ -6074,15 +6040,6 @@ function commandBlockedBy(s: GameState, action: Action, allowUncontrolled = fals
   }
   const unit = s.units.find((x) => x.id === action.unitId);
   if (!unit) return null;
-  /*
-   * 不受玩家控制（2026-12-16，粉末雨 P0）：兵种开了 `uncontrolled` 的单位，
-   * 玩家（`by` = s.current，即走命令这一方）不能给它下任何主动命令。
-   * 它自己不听命令——只听 `aiProfile` 的单兵 AI。那条路是 `runUncontrolledForTurn`
-   * 自己用 `allowUncontrolled = true` 走内部入口，不算玩家命令。
-   */
-  if (!allowUncontrolled && isUnitUncontrolled(unit, utype(s, unit.type))) {
-    return `${utype(s, unit.type)?.name ?? '这个单位'}不受控制`;
-  }
   for (const e of activeExpansions(s)) {
     const reason = e.hooks.canCommand?.({ state: s, unit });
     if (reason) return reason;
@@ -6814,27 +6771,18 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
 }
 
 /**
- * AI 替「不受控制」单位执行它自己单兵 AI 要来的动作（2026-12-17）。
+ * AI 替「收容物/单兵 AI」单位执行它自己单兵 AI 要来的动作（2026-12-17）。
  *
- * 为什么单独开一个口子：`不受控制` 的语义是"**玩家**不能给它下命令"，
- * 不是"连它自己单兵 AI 要做什么都做不了"。AI 席位的接管层（`unit-ai-turn.ts`）
- * 会给这些单位问出动作，但主循环走的是公开的 `applyAction`，会被
- * `commandBlockedBy` 以「XX不受控制」拒掉——于是 AI 席位的孽蜥/雕像永远站着不动
- * （玩家回合开局有 `runUncontrolledForTurn` 兜底，所以只有"不受控单位在 AI 席位"
- * 才暴露）。
- *
- * 约束：只有**轮到 `s.current` 这一席、且动作指向的是「不受控制」的单位**才放行；
- * 玩家给不受控单位下命令走的仍是 `applyAction`（照拒）。别把它当玩家后门。
+ * 2026-12-19：`uncontrolled`（不受玩家控制）这套删掉后，收容物各自有独立席位
+ * （`@statue` 等，controller=ai），玩家本来就不能指挥它们——不再需要单独的入口。
+ * 这个函数保留成 `applyAction(s, action, s.current)` 的别名（AI 主循环仍走它）。
  */
 export function applyUnitAiAction(s: GameState, action: Action): ActionResult {
-  const actorId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
-  const unit = actorId ? s.units.find((u) => u.id === actorId) : undefined;
-  const allow = !!unit && isUnitUncontrolled(unit, utype(s, unit.type));
-  return applyActionRaw(s, action, s.current, allow);
+  return applyActionRaw(s, action, s.current);
 }
 
-/** 内部入口：允许命令「不受控制」的单位（只给 `runUncontrolledForTurn` / `applyUnitAiAction` 用） */
-function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUncontrolled = false): ActionResult {
+/** 内部入口：动作分发（`applyAction` 与 `applyUnitAiAction` 都走这里） */
+function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionResult {
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
   const by = actor ?? s.current;
@@ -6867,7 +6815,7 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUnc
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 
-  const blocked = commandBlockedBy(next, action, allowUncontrolled);
+  const blocked = commandBlockedBy(next, action);
   if (blocked) return { ok: false, reason: blocked };
 
   const result: ActionResult = (() => {
@@ -7047,74 +6995,6 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUnc
   }
 
   return result;
-}
-
-/**
- * 玩家回合开始时，自动执行这一方所有「不受控制」（`uncontrolled`）的单位。
- *
- * 用户 2026-12-16 23:50：不受控单位应该**在玩家移动单位之前**就执行自己的单兵 AI
- * ——否则玩家回合里根本没有时刻去跑它们。
- *
- * 做法：对 `s.current` 这一方的每个 `uncontrolled` 单位，按它的 `aiProfile`
- * （走 `unit-ai.ts` 的 `unitAiClaimsOf`，和接管层同一套口径）问它要做什么；
- * 有 `claim` 就按顺序用内部入口 `applyActionRaw(..., allowUncontrolled=true)` 执行，
- * 直到它动不了（`moved && acted`、或 claim 空了）为止。
- *
- * ⚠️ 这里**只动不受控单位自己的命令**——玩家自己点的动作照旧被 `commandBlockedBy`
- * 挡（`不受控制`）。`allowUncontrolled` 只在本函数内部用，不是给玩家留的后门。
- */
-function runUncontrolledForTurn(s: GameState): void {
-  const me = s.current;
-  // 没有 aiProfile 就不跑（和接管层同一个口径：不写 aiProfile / autonomy ≤ 0 的不会问）
-  for (let guard = 0; guard < 16; guard++) {
-    const uc = s.units.filter((u) => u.owner === me && u.hp > 0 && isUnitUncontrolled(u, utype(s, u.type)));
-    if (uc.length === 0) return;
-    let progressed = false;
-    for (const u of uc) {
-      // 已经动完的就不问
-      if (u.acted && u.moved) continue;
-      const claim = uncontrolledClaimOf(s, u);
-      if (!claim || claim.length === 0) continue;
-      for (const action of claim) {
-        const actorId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
-        if (actorId !== u.id) continue;
-        const r = applyActionRaw(s, action, me, true);
-        if (r.ok) {
-          // ⚠️ applyActionRaw 返回的是**新对象**（克隆出来的 `state`）——要把结果写回 s
-          copyActionResult(s, r.state);
-          progressed = true;
-          break; // 一个动作成功后，这一轮结束——下面重新扫（状态已变）
-        }
-      }
-    }
-    if (!progressed) return;
-  }
-}
-
-/**
- * 把 `applyActionRaw` 返回的新 state 写回原 `s`（同一引用）。
- * 只换字段、不换对象——调用方（doEndTurn）手里握的是这个 `s`。
- */
-function copyActionResult(s: GameState, next: GameState): void {
-  // 逐个顶层字段：next 是 structuredClone 出来的，直接 assign
-  const dst = s as unknown as Record<string, unknown>;
-  const src = next as unknown as Record<string, unknown>;
-  for (const k of Object.keys(src)) dst[k] = src[k];
-}
-
-/**
- * 问一个「不受控制」单位的单兵 AI 要做什么（和接管层 `unit-ai-turn.ts` 同一口径）。
- * 返回动作列表（可能空）。没写 `aiProfile` / 没注册 profile → 返回 null（不动）。
- */
-function uncontrolledClaimOf(s: GameState, u: Unit): Action[] | null {
-  // 动态 import 避免 rules ↔ unit-ai 模块循环（unit-ai-core 会 import rules）
-  return uncontrolledUnitAi(s, u);
-}
-
-/** 由 `unit-ai-turn.ts` 在模块初始化时注入——rules 不直接 import 它（避免循环依赖） */
-let uncontrolledUnitAi: (s: GameState, u: Unit) => Action[] | null = () => null;
-export function registerUncontrolledUnitAi(fn: (s: GameState, u: Unit) => Action[] | null): void {
-  uncontrolledUnitAi = fn;
 }
 
 /** 逐图清理失去支撑的桥面，河床一直保存在格子里。 */
@@ -7402,12 +7282,9 @@ function doAttack(
   if (boardIdOf(attacker) !== boardIdOf(defender)) {
     return { ok: false, reason: '不在同一张图上，打不到' };
   }
-  if (
-    !neutralBridge &&
-    utype(s, attacker.type)?.canHitAllies !== true &&
-    utype(s, defender.type)?.canHitAllies !== true &&
-    sameTeam(s, defender.owner, attacker.owner)
-  ) return { ok: false, reason: '不能攻击友军' };
+  if (!neutralBridge && sameTeam(s, defender.owner, attacker.owner)) {
+    return { ok: false, reason: '不能攻击友军' };
+  }
   /*
    * 看得见才打得到。
    *
@@ -7841,34 +7718,21 @@ function siegeAim(
 }
 
 /**
- * 某个单位自己能不能看见一座城：不受控单位用**它自己的视野**，其它单位用 owner 的视野。
+ * 某个单位自己能不能看见一座城：用 owner 的视野（同一席位的单位共享视野）。
  * 城是 2×2（边长 size），任一格看得见就算看见。
+ *
+ * 2026-12-19：`uncontrolled` 删掉后不再有「单位不给 owner 提供视野」的特例，
+ * 这里和普通单位一样直接看 owner 的视野。
  */
 function attackerCanSeeCity(s: GameState, attacker: Unit, city: City): boolean {
   if (!s.fog) return true;
-  if (!isUnitUncontrolled(attacker, utype(s, attacker.type))) return cityInSightOf(s, attacker.owner, city);
-  const id = boardIdOf(attacker);
-  if (boardIdOf(city) !== id) return false;
-  const r = visionOf(s, attacker);
-  const unblocked = (s.unitTypes[attacker.type]?.abilities ?? []).includes('super-sense');
-  const airborne = isAirborneUnit(s, attacker);
-  for (let dy = 0; dy < city.size; dy += 1) {
-    for (let dx = 0; dx < city.size; dx += 1) {
-      const x = city.x + dx;
-      const y = city.y + dy;
-      if (!inVisionRange(x - attacker.x, y - attacker.y, r)) continue;
-      if (!visionSourceSees(s, { board: id, x: attacker.x, y: attacker.y, r, unit: attacker }, x, y, airborne, unblocked)) continue;
-      return true;
-    }
-  }
-  return false;
+  return cityInSightOf(s, attacker.owner, city);
 }
 
 /** 指向指定城格时，使用与实际开火相同的射程、占地和武器判定。 */
 export function canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean {
-  // 友伤（2026-12-18）：开了 canHitAllies 的单位连自己的城也能砸——
-  // 这里的口径要和 doSiege 一致；否则 AI 会以为能砸、执行时又被拒，卡在城边。
-  if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, city.owner, attacker.owner)) return false;
+  // 口径要和 doSiege 一致；否则 AI 会以为能砸、执行时又被拒，卡在城边。
+  if (sameTeam(s, city.owner, attacker.owner)) return false;
   return siegeAim(s, attacker, city, x, y).ok;
 }
 
@@ -7883,9 +7747,7 @@ function doSiege(
   const reason = strikeReadiness(s, attacker);
   if (reason) return { ok: false, reason };
   if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
-  // 友伤（2026-12-18 用户）：开了 canHitAllies 的单位也可以攻击同阵营的城市
-  // （不灭孽蜥会砸自己的城）；没开友伤的仍不能打友军城市。
-  if (utype(s, attacker.type)?.canHitAllies !== true && sameTeam(s, city.owner, attacker.owner)) {
+  if (sameTeam(s, city.owner, attacker.owner)) {
     return { ok: false, reason: '不能攻击友军的城市' };
   }
   if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
@@ -10301,18 +10163,6 @@ function doEndTurn(s: GameState): ActionResult {
     sweepDead(s);
   }
 
-  /*
-   * 不受玩家控制（2026-12-16 23:50 用户）：轮到玩家席位时，**在玩家操作之前**让
-   * 这一方所有 `uncontrolled` 的单位先按自己的单兵 AI（`aiProfile`）跑一遍。
-   *
-   * 为什么在这：玩家回合里没人调 AI 引擎，接管层（`unit-ai-turn.ts`）只在 AI 走棋时
-   * 被跑到——不受控单位如果不在这里自动执行，就永远轮不到它动。
-   *
-   * 只对**玩家席位**（`!isAiSide`）跑：AI 席位那边的接管层本来就在 AI 抽到它时跑，
-   * 不然会跑两遍。
-   */
-  if (!isAiSide(s, nextPlayer)) runUncontrolledForTurn(s);
-
   return { ok: true, state: s };
 }
 
@@ -10363,13 +10213,6 @@ function forEachVisionSource(
 ): void {
   for (const u of s.units) {
     if (u.owner !== p) continue;
-    /*
-     * 不受玩家控制的单位（`uncontrolled`）**不贡献视野**（2026-12-17 用户）：
-     * 它只听自己的单兵 AI，不是玩家的"眼睛"——以前它照样点亮玩家视野，玩家能白看它周围。
-     * 跳过它（城市视野照旧）。⚠️ 它自己的攻击合法性若走 tileVisibleTo，会因此看不到目标——
-     * 见 tileVisibleTo 里对 uncontrolled 单位的特判（它看自己的视野）。
-     */
-    if (isUnitUncontrolled(u, utype(s, u.type))) continue;
     fn(boardIdOf(u), u.x, u.y, visionOf(s, u), u);
   }
   for (const city of s.cities) {
@@ -10594,22 +10437,13 @@ export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
 }
 
 /**
- * 从**某个单位**的视角看：它能看见目标单位 u 吗（2026-12-17，给 controlled 单位用）。
+ * 从**某个单位**的视角看：它能看见目标单位 u 吗。
  *
- * 不受控单位不给玩家提供视野（见 forEachVisionSource）；它自己仍按**自己的视野**
- * （以它为中心的视野圆 + 遮挡）判断能不能打/被反击——不然它"看不见"任何人。
+ * 2026-12-19：`uncontrolled` 删掉后所有单位一样看 owner 的视野（收容物有独立席位，
+ * 自己就是 owner），不再有「不受控单位改用自身视野」的特例。
  */
 export function unitSeesTarget(s: GameState, viewer: Unit, u: Unit): boolean {
   if (!s.fog) return true;
-  if (isUnitUncontrolled(viewer, utype(s, viewer.type))) {
-    // 用自身视野：同图 + 距离 ≤ visionOf + 视线没被挡（复用 visionSourceSees 的逻辑）
-    if (boardIdOf(viewer) !== boardIdOf(u)) return false;
-    const r = visionOf(s, viewer);
-    if (!inVisionRange(u.x - viewer.x, u.y - viewer.y, r)) return false;
-    const unblocked = (s.unitTypes[viewer.type]?.abilities ?? []).includes('super-sense');
-    if (!visionSourceSees(s, { board: boardIdOf(viewer), x: viewer.x, y: viewer.y, r, unit: viewer }, u.x, u.y, isAirborneUnit(s, viewer), unblocked)) return false;
-    return !isHiddenFrom(s, u, viewer.owner);
-  }
   return tileVisibleTo(s, viewer.owner, u.x, u.y, boardIdOf(u)) && !isHiddenFrom(s, u, viewer.owner);
 }
 

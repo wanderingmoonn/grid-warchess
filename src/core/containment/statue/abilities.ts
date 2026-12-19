@@ -1,26 +1,43 @@
 /**
  * 雕像的能力定义（给规则书/兵种面板看的名字 + 说明）。
  *
- *   · 「凝视」（`statue-gaze`）——效果在 `gaze.ts` 的 `statueIsWatched` + hooks 里；
+ *   · 「凝视」（`statue-gaze`）——效果在 `gaze.ts` 的 `statueIsWatched`；本文件
+ *     的 `onTurnStart` 在雕像自己回合开始时若被非雕像的敌人看着，就把
+ *     `moved` / `acted` 直接置真（= 这一回合已经动过、已经打过）；
  *   · 「粉末雨」（`statue-dust`）——效果在 `dust.ts` 的留痕 + hooks 里；
  *   · 「超感知」（`super-sense`）——**包内共用能力**，定义在 `../common/abilities/super-sense.ts`。
- *
- * 能力本身不挂钩子（引擎按 id 认）——和「超感知」同一个做法。
  */
 import type { AbilityDef } from '../../abilities.ts';
+import { TURN_START } from '../../ability-hooks.ts';
 import { STATUE_GAZE, STATUE_DUST_ABILITY } from './data.ts';
+import { statueIsWatched } from './gaze.ts';
 import { STATUE_DUST_DAMAGE, STATUE_DUST_RADIUS, STATUE_DUST_TURNS } from './dust.ts';
 
 const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
   name: '凝视',
   summary:
-    '被任何敌方（非城市、非雕像）单位的视野罩住时，移动力归 0；不被罩住就能动。',
+    '被任何敌方（非城市、非雕像）单位的视野罩住时，这回合不能移动、不能攻击。',
   group: 'move',
   hooks: {
-    // 移动力归 0 的唯一入口：能力的 baseStats.finalMove
-    //（只拿得到 def/unit/value，拿不到 state → 所以真正的判定写在
-    //  规则的 `modifyMove` 扩展钩子 + AI 里，见 CONTAINMENT.hooks.modifyMove）
+    /*
+     * 2026-12-19 用户：不用把移动力/攻击次数归零，直接把它这一回合的
+     * `moved` / `acted` 置真就行（= 这回合已经动过、已经打过）。
+     * 放在自己回合开始（`TURN_START.self`）：此时 `resetUnitsFor` 刚把
+     * `moved/acted` 清回 false，正好按「现在有没有被看着」重新判一次。
+     * 被看着 → 这回合整个废掉；下一回合若凝视解除，重置后自然能动。
+     */
+    onTurnStart: [
+      {
+        stage: TURN_START.self,
+        apply: (c) => {
+          if (c.self.type !== 'statue') return;
+          if (!statueIsWatched(c.state, c.self)) return;
+          c.self.moved = true;
+          c.self.acted = true;
+        },
+      },
+    ],
   },
 };
 

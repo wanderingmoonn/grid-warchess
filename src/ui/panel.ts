@@ -821,7 +821,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
     const readyCount = myTurnNow
       ? unitsOf(s, me).filter((u) => {
           const def = s.unitTypes[u.type];
-          if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
+          if (!def || def.category === 'building' || underConstruction(u)) return false;
           return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
         }).length
       : 0;
@@ -1116,7 +1116,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
               const readyLeft = myTurn && !spectator && !s.winner
                 ? unitsOf(s, me).filter((u) => {
                     const d = s.unitTypes[u.type];
-                    if (!d || d.category === 'building' || d.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
+                    if (!d || d.category === 'building' || underConstruction(u)) return false;
                     return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
                   }).length
                 : 0;

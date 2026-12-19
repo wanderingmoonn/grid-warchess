@@ -93,7 +93,6 @@ import {
   abilityApi,
   applyAction,
   applyUnitAiAction,
-  isUnitUncontrolled as isUnitUncontrolledRule,
   attackableTargets,
   bridgeAttackAt,
   buildSiteIndices,
@@ -4986,7 +4985,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!side) return;
       const ready = unitsOf(state, side).filter((u) => {
         const def = state.unitTypes[u.type];
-        if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
+        if (!def || def.category === 'building' || underConstruction(u)) return false;
         return (canMove(u) && movePower(state, u) > 0) || (canAttack(u) && isArmed(state, u));
       });
       if (ready.length === 0) return;
@@ -6424,16 +6423,10 @@ async function runAiTurn(
     }
 
     /*
-     * 不受控制单位（雕像/恐怖老人/增殖蜡像/不灭孽蜥）的动作：AI 席位的接管层会
-     * 替它们问出自己的单兵 AI 动作，但玩家那条 `applyAction` 会被「不受控制」挡掉
-     * （2026-12-17：AI 席位的孽蜥站着不动）。走 `applyUnitAiAction` 放行**只限
-     * 不受控单位自己**，普通兵和玩家命令照旧在 `applyAction` 里受一样检查。
+     * 2026-12-19：`uncontrolled` 删掉后，收容物各占独立席位（`@statue` 等，controller=ai），
+     * 玩家本来就指挥不了它们；AI 替它们执行单兵 AI 动作时不需要再分叉——两种入口等价。
      */
-    const actorUnitId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
-    const actorUnit = actorUnitId ? state.units.find((u) => u.id === actorUnitId) : undefined;
-    const result = actorUnit && isUnitUncontrolledRule(actorUnit, state.unitTypes[actorUnit.type])
-      ? applyUnitAiAction(state, action)
-      : applyAction(state, action);
+    const result = applyUnitAiAction(state, action);
     if (!result.ok) {
       /*
        * **动作被拒要留痕**（2026-11-19）。
