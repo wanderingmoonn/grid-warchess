@@ -66,7 +66,11 @@ export function createChatDrag(deps: { getChatDock: () => HTMLElement | null }) 
         sx: chatShift.x,
         sy: chatShift.y,
       };
-      head.setPointerCapture?.(e.pointerId);
+      try {
+        head.setPointerCapture?.(e.pointerId);
+      } catch {
+        /* 指针已失效：拖不出面板边界时断一下，不影响拖动本身 */
+      }
       panel.classList.add('dragging');
       // 不拦这一下，标题文字会被顺手选中，拖起来像在划词
       e.preventDefault();

@@ -4037,14 +4037,29 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const MONO_MODE = 'mono' as const;
   /** 蜡像：蜡色（橙黄） */
   const WAX_MODE = 'wax' as const;
-  /** 离屏 canvas（给带滤镜的单位用；懒创建） */
-  let filterCanvas: HTMLCanvasElement | null = null;
-  let filterCtx: CanvasRenderingContext2D | null = null;
+
+  /** 这次调用要用的主 ctx 缩放与偏移（像素 = 场景坐标 × sx + ox）。读不到就退回单位矩阵。 */
+  function paintTransformOf(ctx: CanvasRenderingContext2D): { sx: number; sy: number; ox: number; oy: number } {
+    try {
+      const m = ctx.getTransform?.();
+      if (m) return { sx: Math.abs(m.a) || 1, sy: Math.abs(m.d) || 1, ox: m.e || 0, oy: m.f || 0 };
+    } catch { /* 旧环境：单位矩阵 */ }
+    return { sx: 1, sy: 1, ox: 0, oy: 0 };
+  }
 
   /**
-   * 画一只单位：有滤镜（mono/蜡色）就画到离屏再用主 ctx.filter 贴上去；
-   * 否则直接画（原样）。
-   * 为什么离屏：paintAngledUnit 内部会 restore/save 把外层设的 ctx.filter 冲掉（2026-12-17）。
+   * 画一只带滤镜的单位（mono 全灰 / wax 蜡色）：**只把这一只画进一块「刚好包住它」的小离屏**，
+   * 做像素级后处理后用主 ctx 以 source-over 贴回同一位置。
+   *
+   * 2026-12-19 防御性加固（用户实机报「旋转视角时雕像贴图跟其他雕像互换、点一下又对」；
+   * 无头浏览器没复现出来）：
+   *   · 原来离屏是**整个棋盘共用一张**（filterCanvas，按主 canvas 尺寸）＋共用一张 miniCanvas，
+   *     且每次调用都要 getImageData 一大块再回贴。Safari 下 GPU 合成与 2D 画布读回的时序
+   *     和 Chrome 不同，共用离屏 / 整屏尺寸的 getImageData 是这类「一帧后对、下一帧错」的
+   *     典型来源；这里改成**每次调用一张小 canvas**，尺寸只按该单位自己的包围框来，
+   *     互不共享、不改全局状态，任何环境都没有跨单位残留的余地。
+   *   · 取像素块按「单位实际画在哪」来定：先算 bounds → 平移原点画 → 读整块 → 贴回。
+   *     即使坐标算偏（比如旧环境没有 getTransform），也不会读成空白/别的单位的块。
    */
   function paintColoredUnit(
     ctx: CanvasRenderingContext2D,
@@ -4052,98 +4067,79 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     mode: 'mono' | 'wax' | undefined,
   ): ReturnType<typeof paintAngledUnit> {
     if (!mode) return paintAngledUnit(ctx, opts);
+
+    // ① 单位在「场景坐标」里的粗包围框：以锚点 (opts.x, opts.y) 为中心，
+    //    左右 ±38、上 46、下 20（paintAngledUnit 默认 hitTop 27 + 环 9.8 + 血条 7.4），
+    //    下面 pad 再留 18 兜住光环/描边/长枪/翅膀。
+    const probe = { l: opts.x - 38, t: opts.y - 46, r: opts.x + 38, b: opts.y + 20 };
+
+    // ② 包围框 → 设备像素矩形（带余量）
+    const { sx, sy, ox, oy } = paintTransformOf(ctx);
+    const pad = 18; // 场景单位：环 + 血条 + 采样误差
+    const cw = canvas.width;
+    const ch = canvas.height;
+    // 屏幕外的单位（或画布极小）：直接按原样画，不碰离屏（旧代码 getImageData 负坐标会抛）
+    const lx0 = Math.floor((probe.l - pad) * sx + ox);
+    const ly0 = Math.floor((probe.t - pad) * sy + oy);
+    const lx1 = Math.ceil((probe.r + pad) * sx + ox);
+    const ly1 = Math.ceil((probe.b + pad) * sy + oy);
+    if (lx1 <= 0 || ly1 <= 0 || lx0 >= cw || ly0 >= ch) return paintAngledUnit(ctx, opts);
+    const x0 = Math.max(0, lx0);
+    const y0 = Math.max(0, ly0);
+    const x1 = Math.min(cw, lx1);
+    const y1 = Math.min(ch, ly1);
+    const W = Math.max(1, x1 - x0);
+    const H = Math.max(1, y1 - y0);
+
+    // ③ 每次调用一张新画布（不用全局共用的离屏）
     const doc = canvas.ownerDocument;
-    if (!filterCanvas) {
-      filterCanvas = doc.createElement('canvas');
-      filterCtx = filterCanvas.getContext('2d', { willReadFrequently: true }) ?? filterCanvas.getContext('2d');
-    }
-    const fctx = filterCtx;
-    if (!fctx) return paintAngledUnit(ctx, opts);
-    const w = canvas.width;
-    const h = canvas.height;
-    if (filterCanvas.width !== w) filterCanvas.width = w;
-    if (filterCanvas.height !== h) filterCanvas.height = h;
-    fctx.setTransform(1, 0, 0, 1, 0, 0);
-    fctx.clearRect(0, 0, w, h);
-    // 离屏坐标系与主 ctx 相同：沿用当前 transform（环境没有 getTransform/DOMMatrix 时退回单位矩阵）
-    try {
-      const m = ctx.getTransform?.();
-      if (m) fctx.setTransform(m);
-    } catch {
-      /* 旧环境：用单位矩阵 */
-    }
-    /*
-     * 只把单位画进离屏 canvas，然后**像素级后处理**（2026-12-17 用户：颜色还是没变）：
-     * 不再用 ctx.filter（部分环境/合成路径不把它落进像素），改为 getImageData → 改每个像素
-     * （mono=灰度；wax=橙黄）→ putImageData 到主 ctx 的同一位置。
-     */
-    const hit = paintAngledUnit(fctx, opts);
-    /*
-     * ⚠️ 2026-12-17 实机 bug：整张 putImageData(0,0) 会把「整块离屏（含所有透明像素）」覆盖到主 ctx
-     * 的 (0,0) —— putImageData **无视 transform、且直接覆盖（不是合成）**，于是所有陆地被清成透明/错位花掉。
-     * 修：只取**围绕这个单位的一小块矩形**（离屏里只有这一块有像素），recolor 后 putImageData 贴回那一块。
-     * 坐标换算：离屏 fctx 用的 transform 与主 ctx 相同（m = ctx.getTransform），所以屏幕坐标 = 场景坐标×scale。
-     */
-    let sx = 1, sy = 1, ox = 0, oy = 0;
-    try {
-      const m = ctx.getTransform?.();
-      if (m) { sx = Math.abs(m.a) || 1; sy = Math.abs(m.d) || 1; ox = m.e || 0; oy = m.f || 0; }
-    } catch { /* ignore */ }
-    // 单位的屏幕中心（opts.x/opts.y 是场景坐标）
-    const cx = opts.x * sx + ox;
-    const cy = opts.y * sy + oy;
-    const rw = Math.ceil(34 * opts.scale * sx);
-    const rh = Math.ceil(58 * opts.scale * sy);
-    const px0 = Math.max(0, Math.floor(cx - rw / 2));
-    const py0 = Math.max(0, Math.floor(cy - rh * 0.62));
-    const pw = Math.min(w - px0, rw);
-    const ph = Math.min(h - py0, rh);
+    const tmp = doc.createElement('canvas');
+    tmp.width = W;
+    tmp.height = H;
+    const tctx = tmp.getContext('2d', { willReadFrequently: true }) ?? tmp.getContext('2d');
+    if (!tctx) return paintAngledUnit(ctx, opts);
+
+    // ④ 在同一坐标系里画：把原点平移到「这块小画布」上
+    tctx.setTransform(1, 0, 0, 1, 0, 0);
+    tctx.clearRect(0, 0, W, H);
+    const m = (() => { try { return ctx.getTransform?.(); } catch { return undefined; } })();
+    if (m) { tctx.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0); }
+    else { tctx.setTransform(sx, 0, 0, sy, -x0, -y0); }
+
+    paintAngledUnit(tctx, opts);
+
+    // ⑤ 像素级后处理（mono=灰度；wax=橙黄）：就地改这一块的像素
     let img: ImageData | null = null;
-    if (pw > 0 && ph > 0) {
-      try {
-        img = fctx.getImageData(px0, py0, pw, ph);
-      } catch {
-        img = null;
-      }
+    try {
+      img = tctx.getImageData(0, 0, W, H);
+    } catch {
+      img = null;
     }
+
     ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (img) {
       recolorPixels(img, mode);
-      /*
-       * ⚠️ 2026-12-17 实机二次反馈：putImageData 把矩形里**透明/半透明的像素**也换掉（直接覆盖，不合成）→
-       * 单位周围那块矩形盖住背景、看起来「一块不透明的方块」。
-       * 改：把着色后的像素放进一张**小 canvas**（离屏那块），再用主 ctx 的 drawImage **source-over 合成**回去 ——
-       * 只有不透明的像素会盖上来，透明处保留原背景。
-       */
-      const mini = getMiniCanvas(pw, ph);
-      if (mini) {
-        const mctx = mini.getContext('2d');
-        if (mctx) {
-          mctx.putImageData(img, 0, 0);
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(mini, px0, py0);
-        }
-      } else {
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(filterCanvas, px0, py0, pw, ph, px0, py0, pw, ph);
-      }
+      // putImageData 会覆盖整块（含透明像素），所以放回离屏再以 source-over 合成 ——
+      // 只让不透明像素盖上来，透明处保留原背景。
+      tctx.putImageData(img, 0, 0);
+      ctx.drawImage(tmp, x0, y0);
     } else {
-      // 读不到像素：退回原图（至少画出来；不退回整张透明）
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(filterCanvas, px0, py0, pw || w, ph || h, px0, py0, pw || w, ph || h);
+      // 读不到像素（跨域/安全/旧环境）：直接把这块原样贴回（至少画出来）
+      ctx.drawImage(tmp, x0, y0);
     }
     ctx.restore();
-    return hit;
-  }
-
-  /** 小 canvas（着色合成用，按 pw×ph 复用） */
-  let miniCanvas: HTMLCanvasElement | null = null;
-  function getMiniCanvas(pw: number, ph: number): HTMLCanvasElement | null {
-    const doc = canvas.ownerDocument;
-    if (!miniCanvas) miniCanvas = doc.createElement('canvas');
-    if (miniCanvas.width !== pw) miniCanvas.width = pw;
-    if (miniCanvas.height !== ph) miniCanvas.height = ph;
-    return miniCanvas;
+    // 命中框（给 unitOutlines.get / faces 用）：按 paintAngledUnit 的默认尺寸给
+    // （环 rx 13、hitTop 27、血条底 4.6+2.8）—— 与不带滤镜时的 hitPoly 同口径。
+    const hw = Math.max(13, 13) * opts.scale;
+    const hTop = 27 * opts.scale;
+    const hBot = 7.4 * opts.scale;
+    return [
+      [opts.x - hw, opts.y - hTop],
+      [opts.x + hw, opts.y - hTop],
+      [opts.x + hw, opts.y + hBot],
+      [opts.x - hw, opts.y + hBot],
+    ] as ReturnType<typeof paintAngledUnit>;
   }
 
   /** 像素后处理：mono=灰度；wax=蜡色（橙黄）。就地改 ImageData。 */
@@ -4182,9 +4178,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     try {
       const img = ctx.getImageData(px0, py0, rw, rh);
       recolorPixels(img, mode);
-      const mini = getMiniCanvas(rw, rh);
-      const mctx = mini ? mini.getContext('2d') : null;
-      if (mini && mctx) {
+      // 每次自建一块临时画布（不再复用全局 miniCanvas，2026-12-19 防御性加固）
+      const mini = canvas.ownerDocument.createElement('canvas');
+      mini.width = rw;
+      mini.height = rh;
+      const mctx = mini.getContext('2d');
+      if (mctx) {
         mctx.putImageData(img, 0, 0);
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
