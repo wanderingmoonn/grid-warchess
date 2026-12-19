@@ -23,16 +23,22 @@
  *   · 「增殖蜡像倒是可以就通关这一关就能解锁全部信息了」——第二关「蜡」整个
  *     就在考增殖蜡像，通关后就全给。
  *
- * ── 条目锁的键 ────────────────────────────────────────────────────
+ * ── 解锁条件写在哪（2026-12-19 二次改）────────────────────────────
  *
- * 用**原文**当键（`manualNotes` 里那一行字符串原样）：写规则的人不用另外给
- * 规则起 id，条件就贴在规则旁边。改一个字就要连着改这里的键——`npm run manual`
- * 有自检（解锁表里写了条件却对不上任何一条规则 = 报错）。
+ * 补充规则（`manualNotes`）的锁 **不在这张表里**——直接写在 `index.ts` 那行
+ * 文案末尾的 `<!-- unlock: 关卡id -->` 标记里（标记前面是给玩家看的文字，
+ * 标记本身不进页面；没写标记 = 永远显示；`<!-- unlock: -->` = 永远锁着）。
+ * 改文案只改 `manualNotes` 一处，不用再来这张表同步第二处。
+ *
+ * 这张表只剩两类不是"文案"的锁：
+ *   · `units`：兵种表的列（按兵种 + 列标题，来自兵种数据）；
+ *   · `terms`：机制词条（按词条键，词条正文在能力定义/通用词条里）。
+ *
+ * 涂黑是**逐字符**的：每个数字/文字一个黑格、标点保留（`build-manual.ts` 的
+ * `maskText`），让读者看得出这一条有多少内容，但读不出是什么。
  */
 import type { ManualGate, ManualUnlocks } from '../manual-lock.ts';
 import { STATUE, STATUE_DUST_ABILITY, STATUE_GAZE } from './statue/data.ts';
-import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
-import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 import { ELDER, ELDER_AURA, ELDER_DECAY, ELDER_HUNT, ELDER_PHASE, ELDER_RETURN, ELDER_REVIVE } from './elder/data.ts';
 import { LIZARD, LIZARD_ADAPT } from './lizard/data.ts';
 import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE } from './wax/data.ts';
@@ -53,43 +59,14 @@ const GATE_NEVER: ManualGate = [];
 const STATUE_STATS: ManualGate = GATE_NEVER;
 
 /**
- * 补充规则（`manualNotes`）的逐条锁。键 = `manualNotes` 里那一行原文。
- * 每条规则旁边写它的条件：`key: gate`。
+ * 补充规则（`manualNotes`）的条目锁：**不在这里写**（2026-12-19 用户要求——
+ * 「每次修改规则书文案就需要同时修改 2 个地方」）。
+ *
+ * 解锁条件直接写在 `manualNotes` 那一行的末尾：
+ *   `**亡语**：雕像在被打碎时…… <!-- unlock: level:containment-02-wax -->`
+ * 标记前面是给玩家看的文字，标记本身不进页面；没写标记 = 永远显示。
+ * 以后加新规则只改 `manualNotes` 一处。
  */
-export const CONTAINMENT_NOTE_GATES: Readonly<Record<string, ManualGate>> = {
-  /* ── 粉末雨（雕像）：第一关遇不上，全黑 ── */
-  '## 粉末雨（雕像）': GATE_NEVER,
-  [`雕像被打碎时，会在它倒下的那一格周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离，菱形）撒下粉末——粉末是**可见**的，双方都看得见。`]: GATE_NEVER,
-  [`**站在**粉末格上的单位（不分敌我，只看它自己所在的那一格）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）——**雕像不受粉末伤害**。`]: GATE_NEVER,
-  [`粉末留下 ${STATUE_DUST_TURNS} 个粉末主人自己的回合：到期时粉末重新聚合，在**雕像死亡的那一格**（被占则最近的空格）复活一只满血雕像。`]: GATE_NEVER,
-  '被粉末打死的**普通兵**（非雕像）会原地化作一只雕像（它加入 `@statue` 席、只听自己的单兵 AI，与别的席位互为敌人）；被粉末打碎的雕像则不会变出新雕像。': GATE_NEVER,
-  '粉末雨只在**粉末主人的回合开始**计时（别的方回合不推进、不复活）。': GATE_NEVER,
-  '**粉末不叠加**：后被打碎的雕像产生的粉末会**覆盖**同一格上之前的粉末；被覆盖的前一只雕像的复活流程照常走完。': GATE_NEVER,
-
-  /* ── 增殖蜡像：第二关就考它，通关这一关全部放出 ── */
-  '## 增殖蜡像': GATE_LV2,
-  [`**增殖**：每只蜡像每 ${WAX_PROLIFERATE_TURNS} 个自己方回合，在相邻的空格里复制一只满血的自己（各自的计数，新蜡像从 0 开始计，没有复制上限）。`]: GATE_LV2,
-  '**同化**：被蜡像打出实际伤害（破防）的非建筑单位，会立刻原地变成一只新的增殖蜡像。': GATE_LV2,
-  '**熔甲**：被蜡像攻击到的单位（不论是否破防）获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层并重置时长（n 层护甲 × 0.5^n）。': GATE_LV2,
-  '**锁血**：全场同类蜡像只剩 1 只时，它挨打**血量不变**（不是锁在 1）；出现第 2 只就恢复正常掉血，再回到 1 只又锁上。': GATE_LV2,
-  '增殖蜡像自己有独立席位（**按自己的单兵 AI 行动**，与别的席位互为敌人）：朝视野内最近的非蜡像单位移动并攻击；视野里没有单位时攻击城市，并和同类散开。': GATE_LV2,
-
-  /* ── 恐怖老人 / 不灭孽蜥：关卡还没写，全部涂黑 ── */
-  '## 恐怖老人': GATE_NEVER,
-  '「**穿墙**」：可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。': GATE_NEVER,
-  '「**衰朽**」：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。': GATE_NEVER,
-  '「**捕猎**」（主动技能）：半径 2、残血阈值 50%（当前血量 / 最大血量 < 50%）、不分敌我、冷却 3 回合——把附近达标的单位拖进口袋次元。AI 在冷却完毕且半径内有达标猎物时释放。': GATE_NEVER,
-  '「**口袋次元**」：一张新棋盘（懒创建），边长 = 地球边长的一半（下限 4），用平原 / 丘陵 / 高原组成随机迷宫；里面的所有单位每回合 +2 层衰朽（层数=回合数）；**恐怖老人在里面时、该玩家能看见口袋次元的每一个格子**。': GATE_NEVER,
-  '「**复苏**」：被杀死时在口袋次元里满血复活。': GATE_NEVER,
-  '「**回归**」：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。': GATE_NEVER,
-  '恐怖老人自己有独立席位（**按自己的单兵 AI 行动**，与别的席位互为敌人）：向视野内最残（现有血量 / 满血血量 最小）的单位移动和攻击；拥有「超感知」。': GATE_NEVER,
-  '## 不灭孽蜥': GATE_NEVER,
-  '「**无限适应**」：死亡后**血量翻倍**原地复活（无限次、成长保留）——九条成长**永久且无上限**：': GATE_NEVER,
-  '1）单次受伤损失血量 > 自己当前护甲 → 护甲翻倍；2）自己单次攻击不造成伤害 → 攻击翻倍；3）被移动力 ≥ 自己的单位攻击 → 移动力 +1；4）被射程 ≥ 自己的单位攻击 → 射程 +1；5）受到视野外的攻击 → 视野 +1；6）单次攻击没杀死单位 → 下回合攻击次数 +1；7）射程内可攻击单位数 ≥ 射程面积（射程覆盖的格子数）的四分之一（向上取整）→ 溅射半径 +1；8）每次被攻击导致掉血 → 对该来源兵种的伤害抗性 +25%，4 次后完全免疫。': GATE_NEVER,
-  '此外，**每回合开始时若射程大于视野，视野会提升到比射程大 1**（只涨不降）；不灭孽蜥把别的席位都当敌人，**谁的城都砸**。': GATE_NEVER,
-  '不灭孽蜥自己有独立席位（**按自己的单兵 AI 行动**，与别的席位互为敌人）：单兵 AI 攻击视野内**对自己累计伤害最多**的单位，没有就攻击最近的。': GATE_NEVER,
-};
-
 /**
  * 兵种表的列锁：兵种 id → 列标题 → 条件。
  * 只列要锁的列；没列出的照常显示。
@@ -105,8 +82,10 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
     视: STATUE_STATS,
     // 特性列的单项锁（凝视 → 第一关，其余 → 后面）在 `terms` 里管，这里不整列锁
   },
-  // 增殖蜡像：第二关就考它，通关这一关之前数值/特性也先黑
+  // 增殖蜡像：第二关就考它，通关这一关之前名称/图标/数值都先黑
   [WAX]: {
+    名称: GATE_LV2,
+    图标: GATE_LV2,
     攻: GATE_LV2,
     甲: GATE_LV2,
     血: GATE_LV2,
@@ -167,7 +146,6 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
 
 /** 给 `Expansion.manualUnlocks` 用的整张表 */
 export const CONTAINMENT_MANUAL_UNLOCKS: ManualUnlocks = {
-  notes: CONTAINMENT_NOTE_GATES,
   units: CONTAINMENT_UNIT_GATES,
   terms: CONTAINMENT_TERM_GATES,
 };

@@ -12,7 +12,7 @@
 import { test, assert, stats } from '../support.ts';
 import { manualGateOpen } from '../../../src/core/manual-lock.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
-import { CONTAINMENT_NOTE_GATES, CONTAINMENT_TERM_GATES } from '../../../src/core/containment/manual-unlocks.ts';
+import { CONTAINMENT_TERM_GATES } from '../../../src/core/containment/manual-unlocks.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
 import { clearedLevelIds, nodeOfLevel } from '../../../src/core/chapter.ts';
 import { JSDOM } from 'jsdom';
@@ -82,7 +82,9 @@ export function run() {
     for (const k of ['ab-wax-proliferate', 'ab-wax-assimilate', 'ab-wax-melt-armor']) {
       assert.equal(manualGateOpen(CONTAINMENT_TERM_GATES[k], cleared), true, `第二关通关后「${k}」解锁`);
     }
-    const waxNotes = Object.entries(CONTAINMENT_NOTE_GATES).filter(([raw, g]) => raw.includes('蜡像') && manualGateOpen(g, cleared));
+    /* 补充规则的解锁条件写在 manualNotes 行尾标记里：第二关的蜡像条目都带 LV2 标记 */
+    const notes = CONTAINMENT.manualNotes ?? [];
+    const waxNotes = notes.filter((raw) => raw.includes('蜡像') && raw.includes('level:containment-02-wax'));
     assert.ok(waxNotes.length > 0, '第二关通关后增殖蜡像的补充规则解锁');
     // 恐怖老人 / 不灭孽蜥仍在锁着（关卡还没写）
     for (const k of Object.keys(CONTAINMENT_TERM_GATES).filter((x) => /elder|lizard|splash/.test(x))) {
@@ -111,17 +113,26 @@ export function run() {
     const d = openManual(pageHtml, []);
     assert.equal(d.querySelectorAll('.m-black').length > 0, true, '页面里有黑块');
     assert.equal(d.querySelector('.m-black')?.textContent, '', '黑块里没有任何文字');
+    assert.equal(isBlack(d.querySelector('.m-black')!), true, '黑块是黑格元素');
+    /* 黑块按字符铺：字数多的规则黑格明显多于字数少的（用户：一个黑格看不出内容量） */
+    assert.ok(d.querySelectorAll('p .m-black, li .m-black').length > 20, '逐字涂黑，不是一大段一个格');
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), false, '凝视还没解锁（第一关没打）');
-    assert.equal(text.includes('粉末雨'), false, '粉末雨还没解锁');
+    assert.equal(text.includes('亡语'), false, '雕像亡语还没解锁');
+    assert.equal(text.includes('锁血'), false, '增殖蜡像还没解锁');
     assert.equal(d.body.querySelectorAll('template').length > 0, true, '原文留在模板里等解锁');
+    /* 标点保留：黑块之间还能看到逗号/句号/冒号（文字、数字才涂） */
+    const sample = d.querySelector('.pack-notes li .m-gate');
+    assert.ok(sample, '有规则的锁块');
+    const rest = sample!.textContent ?? '';
+    assert.ok(/[，。：；]/.test(rest), '标点不该被涂黑');
   });
 
   test('规则书页面：通了第一关 → 只把凝视词条换出来，其余仍是黑块', () => {
     const d = openManual(pageHtml, ['containment-1']);
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), true, '凝视词条已显示');
-    assert.equal(text.includes('粉末雨'), false, '粉末雨仍未解锁');
+    assert.equal(text.includes('亡语'), false, '雕像亡语仍未解锁');
     assert.equal(text.includes('锁血'), false, '蜡像（第二关）仍未解锁');
   });
 
@@ -129,14 +140,15 @@ export function run() {
     const d = openManual(pageHtml, ['containment-2']);
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('锁血'), true, '增殖蜡像规则已显示');
-    assert.equal(text.includes('粉末雨'), false, '粉末雨仍未解锁');
-    assert.equal(text.includes('无限适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');
+    assert.equal(text.includes('同化'), true, '增殖蜡像同化已显示');
+    assert.equal(text.includes('亡语'), false, '雕像亡语仍未解锁');
+    assert.equal(text.includes('适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');
   });
 
   test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {
     const d = openManual(pageHtml, ['containment-1', 'containment-2']);
     const text = d.body.textContent ?? '';
-    assert.equal(text.includes('无限适应'), false, '不灭孽蜥仍未解锁');
+    assert.equal(text.includes('适应'), false, '不灭孽蜥仍未解锁');
     assert.equal(text.includes('穿墙'), false, '恐怖老人仍未解锁');
     assert.ok(d.querySelectorAll('.m-black').length > 0, '还有黑块');
   });
@@ -146,8 +158,8 @@ export function run() {
     const d = new JSDOM(devHtml, { runScripts: 'dangerously', url: 'http://localhost/manual-dev-pack-containment.html' }).window.document;
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), true, '开发版能看到凝视');
-    assert.equal(text.includes('粉末雨'), true, '开发版能看到粉末雨');
-    assert.equal(text.includes('无限适应'), true, '开发版能看到不灭孽蜥');
+    assert.equal(text.includes('亡语'), true, '开发版能看到亡语');
+    assert.equal(text.includes('适应'), true, '开发版能看到不灭孽蜥');
     assert.equal(text.includes('穿墙'), true, '开发版能看到恐怖老人');
   });
 }

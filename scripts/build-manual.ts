@@ -24,7 +24,7 @@ import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { CITY_DIVERSION, MINE_GOLD } from '../src/core/campaign-mines.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
-import { MANUAL_BLACK_BLOCK, type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
+import { type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
 import { nodeOfLevel } from '../src/core/chapter.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
@@ -568,7 +568,32 @@ interface ManualLockState {
   forceOpen: boolean;
 }
 
-const lockState: ManualLockState = { unlocks: undefined, lockedTermGates: new Map(), currentUnit: null, forceOpen: false };
+const lockState: ManualLockState = {
+  unlocks: undefined,
+  lockedTermGates: new Map(),
+  currentUnit: null,
+  forceOpen: false,
+};
+
+/**
+ * 从一段文案里取出 `<!-- unlock: 关卡|关卡 -->` 标记（2026-12-19 用户要求：
+ * 解锁条件不要和文案分家写两处）。
+ *
+ * 标记前面的字是给玩家看的文案；标记本身不进页面。返回 `{ text, gate }`：
+ *   · 没写标记 → `gate = undefined`（永远显示）
+ *   · `<!-- unlock: -->`（冒号后为空）→ `gate = []`（永远锁着，等后面的关卡写好再填）
+ *   · `<!-- unlock: a|b -->` → 通关 a 和 b 才显示
+ * 文案里的关卡 id 写关卡 id（`level:containment-01-evac`）；出页面时由
+ * `gateAttr()` 换成节点 id。
+ */
+function takeMark(src: string): { text: string; gate: ManualGate | undefined } {
+  const m = /<!--\s*unlock\s*:([^>]*)-->/.exec(src);
+  if (!m) return { text: src, gate: undefined };
+  const gate = m[1]!.split('|').map((x) => x.trim()).filter(Boolean);
+  return { text: src.replace(m[0], '').replace(/\s+$/, ''), gate };
+}
+
+
 
 /**
  * 页面里的解锁条件编码：把**关卡 id** 换成**节点 id** 后用 `|` 连起来
@@ -591,10 +616,33 @@ function gateAttr(gate: ManualGate): string {
 }
 
 /**
- * 生成一个锁块。`lockedHtml` 是没解锁时外面看到的样子（默认一块黑），
- * `inner` 是解锁后要换出来的原文。
+ * 把一段已经转义好的 HTML 变成"逐字涂黑"的样子：**每个数字或文字字符一个黑格，
+ * 标点符号照常显示**（2026-12-19 用户要求：一个黑块看不出内容量）。
+ *
+ * 只处理文本节点，标签（`<b>`、`<a class="ref">`、`<span class="more">`）原样保留、
+ * 里面的字照样涂。HTML 实体（`&lt;` `&amp;` 等）是一个字符，不能被拆开涂。
  */
-function lockHtml(gate: ManualGate, inner: string, lockedHtml: string = MANUAL_BLACK_BLOCK): string {
+const TEXT_NODE_RE = /(<[^>]*>)/g;
+function maskText(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    if (/[\p{L}\p{N}]/u.test(ch)) out += '<span class="m-black"></span>';
+    else out += esc(ch);
+  }
+  return out;
+}
+function maskHtml(html: string): string {
+  return html
+    .split(TEXT_NODE_RE)
+    .map((part) => (part.startsWith('<') ? part : maskText(part)))
+    .join('');
+}
+
+/**
+ * 生成一个锁块。`inner` 是解锁后要换出来的原文；未解锁时**逐字涂黑**。
+ * `lockedHtml` 可覆盖（比如词条整行锁）。
+ */
+function lockHtml(gate: ManualGate, inner: string, lockedHtml: string = maskHtml(inner)): string {
   return `<span class="m-gate" data-gate="${esc(gateAttr(gate))}">${lockedHtml}<template>${inner}</template></span>`;
 }
 
@@ -615,21 +663,24 @@ function unitGate(unitId: string | null, col: string): ManualGate | undefined {
  * `'## 标题'` 也按整行原文算——整节都要锁时，标题跟着锁成黑块，否则玩家的
  * 规则书目录里会白挂着一个「粉末雨（雕像）」的标题。
  */
-function noteGate(_ext: { manualUnlocks?: ManualUnlocks }, raw: string): ManualGate | undefined {
-  /*
-   * 看 `lockState.unlocks` 而不是直接看 `ext.manualUnlocks`：
-   * 开发版（`dev`）把 `lockState.unlocks` 置成 undefined 来关掉涂黑——这里绕过
-   * 它就等于开发版照样被涂黑（踩过一次）。
-   */
-  if (lockState.unlocks === undefined) return undefined;
-  return lockState.unlocks.notes?.[raw];
+/**
+ * 补充规则里的一条：先按标记判断锁不锁（`<!-- unlock: 关卡 -->`）。
+ * 标记前面的文字原样渲染，标记本身不进页面。
+ * 开发版（`forceOpen`）时标记不生效。
+ */
+function noteBody(raw: string): string {
+  const { text, gate } = takeMark(raw);
+  const html = rich(text);
+  if (lockState.forceOpen || !gate) return html;
+  return lockHtml(gate, html);
 }
 
-/** 正文一段：锁了就给原文套上锁块（黑块），没锁就照常渲染 */
-function lockNote(ext: { manualUnlocks?: ManualUnlocks }, raw: string): string {
-  const gate = noteGate(ext, raw);
-  if (!gate) return rich(raw);
-  return lockHtml(gate, rich(raw));
+/** 小标题（`## 标题`）同样可以带标记：`## 标题 <!-- unlock: 关卡 -->` */
+function headingBody(src: string): string {
+  const { text, gate } = takeMark(src);
+  const html = rich(text.replace(/^##\s*/, ''));
+  if (lockState.forceOpen || !gate) return html;
+  return lockHtml(gate, html);
 }
 
 /**
@@ -654,9 +705,15 @@ function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}):
     const gate = lockTermGate(k);
     const body = `${rich(t.brief)}${t.more ? ` <span class="more">${rich(t.more)}</span>` : ''}`;
     if (gate) {
-      /* 锁着的词条：名字和解释都不给，外面只有一块黑，占满整行 */
+      /*
+       * 锁着的词条：保持 dt/dd 是 dl.terms 的直接子级（有 id 的 dt 是浮层找词条的
+       * 落点，不能多包一层 div）；dt/dd 上挂 data-gate，名字原文放 data-orig、
+       * 说明原文放 dd 自己的 template——解锁时页面脚本按 data-gate 把文字换回原文。
+       */
+      const attr = esc(gateAttr(gate));
       rows.push(
-        `<div class="m-term-gate" data-gate="${esc(gateAttr(gate))}">${MANUAL_BLACK_BLOCK}<template><dt id="t-${esc(k)}">${esc(t.name)}</dt><dd>${body}</dd></template></div>`,
+        `<dt id="t-${esc(k)}" class="m-locked" data-gate="${attr}" data-orig="${esc(t.name)}">${maskText(t.name)}</dt>` +
+          `<dd class="m-locked" data-gate="${attr}">${maskHtml(body)}<template>${body}</template></dd>`,
       );
     } else {
       rows.push(`<dt id="t-${esc(k)}">${esc(t.name)}</dt><dd>${body}</dd>`);
@@ -665,6 +722,8 @@ function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}):
   if (rows.length === 0) return '<p class="era-meta">这一册没有需要单独解释的机制。</p>';
   return `<dl class="terms">${rows.join('')}</dl>`;
 }
+
+
 
 /**
  * 一个词条要不要锁：先看本册扩展的 `manualUnlocks.terms`，再看兵种表顺手登记
@@ -1594,7 +1653,7 @@ const TIP_SCRIPT = `
  * 把 template 里的**子节点**直接搬进去——`<template>` 的 content 是另一个
  * DocumentFragment，不能直接当元素插。
  *
- * 词条锁（`.m-term-gate`）和表格锁、正文锁是三种外壳：外壳不同只是因为词条
+ * 词条锁（`.m-term-gate`）和表格锁、正文锁是几种外壳：外壳不同只是因为词条
  * 表和兵种表的结构不一样（`<dl>` 里必须是 dt/dd，不能多套一层 div）。
  */
 /**
@@ -1636,17 +1695,38 @@ const GATE_SCRIPT = `
     return true;
   }
 
-  var all = document.querySelectorAll('.m-gate, .m-term-gate');
+  /* 块级锁：<span class="m-gate" data-gate="…"><涂黑><template>原文</template></span> */
+  var all = document.querySelectorAll('.m-gate');
   for (var i = 0; i < all.length; i++) {
     var el = all[i];
     if (!pass(el.getAttribute('data-gate'))) continue;
     var tpl = el.querySelector('template');
     if (!tpl) continue;
     var parent = el.parentNode;
-    while (tpl.content.firstChild) {
-      parent.insertBefore(tpl.content.firstChild, el);
-    }
+    while (tpl.content.firstChild) parent.insertBefore(tpl.content.firstChild, el);
     parent.removeChild(el);
+  }
+  /*
+   * 词条锁：dt 是名字（原文就在 data-orig 里，转义过无所谓），dd 的原文藏在
+   * 它自己的 <template> 里（富文本 HTML 不太适合放进属性）。解锁时 dt 换回
+   * 名字、dd 把 template 里的子节点搬回来，然后去掉 m-locked。
+   */
+  var terms = document.querySelectorAll('dt.m-locked[data-gate], dd.m-locked[data-gate]');
+  for (var j = 0; j < terms.length; j++) {
+    var tn = terms[j];
+    if (!pass(tn.getAttribute('data-gate'))) continue;
+    if (tn.tagName === 'DT') {
+      tn.textContent = tn.getAttribute('data-orig') || '';
+    } else {
+      var tp = tn.querySelector('template');
+      if (tp) {
+        while (tn.firstChild) tn.removeChild(tn.firstChild);
+        while (tp.content.firstChild) tn.appendChild(tp.content.firstChild);
+      }
+    }
+    tn.classList.remove('m-locked');
+    tn.removeAttribute('data-gate');
+    tn.removeAttribute('data-orig');
   }
 })();
 </script>`;
@@ -1658,13 +1738,13 @@ const GATE_SCRIPT = `
 const GATE_CSS = `
   .m-black {
     display: inline-block;
-    width: 1em;
-    height: 1em;
-    vertical-align: -0.15em;
+    width: 0.92em;
+    height: 0.92em;
+    margin: 0 0.04em;
+    vertical-align: -0.12em;
     background: #141414;
     border-radius: 2px;
   }
-  .m-term-gate > .m-black { display: block; width: 100%; height: 1.15em; }
   .m-term-gate { display: contents; }
 `;
 
@@ -2986,7 +3066,7 @@ function mergedTable(
       const cells = raw.map(([cls, html], i) => {
         const col = useCols[i] ?? '';
         const gate = unitGate(u.id, col);
-        const inner = gate ? lockHtml(gate, html, MANUAL_BLACK_BLOCK) : html;
+        const inner = gate ? lockHtml(gate, html) : html;
         return `<td class="${cls}">${inner}</td>`;
       });
       lockState.currentUnit = null;
@@ -3181,19 +3261,18 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
       noteSections[noteSections.length - 1]!.lines.push(n);
     }
   }
+  /*
+   * 小节标题的锁：标题行本身带 `## 标题 <!-- unlock: 关卡 -->`，或用
+   * `'## 标题 \u0000'`？统一走同一条标记语法（2026-12-19）：
+   *   `## 增殖蜡像 <!-- unlock: level:containment-02-wax -->`
+   * 没写标记的标题永远显示。标题里的标记取出来再渲染；带标记就整块锁。
+   */
   const notesHtml = noteSections.length > 0
     ? noteSections
         .map((sec) => {
-          /* 标题自己可能被锁（整节都还没解锁）：写 `manualUnlocks.notes['## 标题']` */
-          const headRaw = sec.title ? `## ${sec.title}` : null;
-          const headGate = headRaw ? noteGate(e, headRaw) : undefined;
-          const head = sec.title
-            ? headGate
-              ? lockHtml(headGate, esc(sec.title))
-              : `<h4>${esc(sec.title)}</h4>`
-            : '';
+          const head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
           const list = sec.lines.length
-            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${lockNote(e, l)}</li>`).join('')}</ul>`
+            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${noteBody(l)}</li>`).join('')}</ul>`
             : '';
           return `${head}${list}`;
         })
@@ -3224,11 +3303,7 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
         ${reqNames ? `<dt>前置</dt><dd>需要先开「${esc(reqNames)}」</dd>` : ''}
         ${clashNames ? `<dt>冲突</dt><dd>不能和「${esc(clashNames)}」同时开：两套规则会互相拆台</dd>` : ''}
         ${linkNames ? `<dt>联动</dt><dd>和「${esc(linkNames)}」一起开才完整（不是前置，单开少一部分内容）</dd>` : ''}
-        <dt>怎么启用</dt><dd>新对局面板里勾选；规则以 id 记进存档，换机器打开不变</dd>
       </dl>
-      <p>这个包的兵在<b>生产面板里带徽标</b>（名字旁的小圆标写着它来自哪个包），
-        搜索框里敲包名也能过滤。产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，
-        和原版兵是同一把尺子。</p>
       ${PACK_NOTES[e.id] ?? ''}
     </section>
 
@@ -4162,15 +4237,9 @@ function groupBook(g: BookGroup, packs: readonly Exp[], dev = false): Book {
       const rendered = sections
         .map((sec, i) => {
           const id = `mn-${p.id}-${i + 1}`;
-          const headRaw = sec.title ? `## ${sec.title}` : null;
-          const headGate = headRaw ? noteGate(p, headRaw) : undefined;
-          const head = sec.title
-            ? headGate
-              ? lockHtml(headGate, esc(sec.title))
-              : `<h4 id="${esc(id)}">${esc(sec.title)}</h4>`
-            : '';
+          const head = sec.title ? `<h4 id="${esc(id)}">${headingBody(sec.title)}</h4>` : '';
           const list = sec.lines.length
-            ? `<ul>${sec.lines.map((n) => `<li>${lockNote(p, n)}</li>`).join('')}</ul>`
+            ? `<ul>${sec.lines.map((n) => `<li>${noteBody(n)}</li>`).join('')}</ul>`
             : '';
           return `${head}${list}`;
         })
@@ -4463,22 +4532,18 @@ for (const { b, html } of rendered) {
  * 另外守一条：每个锁着的条目在页面里必须真的是一块黑——外面不能露字。
  * 这里只查"锁的数量 = data-gate 的个数 > 0"，具体黑不黑看 CSS/页面测试。
  * --------------------------------------------------------------------------- */
+/* 旧的 notes 键表已不再使用：解锁条件写在 manualNotes 行尾的 `<!-- unlock: … -->` 标记里 */
 for (const e of EXPANSIONS) {
-  const u = e.manualUnlocks;
-  if (!u) continue;
-  const notes = new Set(e.manualNotes ?? []);
-  for (const [key, gate] of Object.entries(u.notes ?? {})) {
-    if (!notes.has(key)) {
-      const snippet = key.length > 26 ? `${key.slice(0, 26)}…` : key;
-      throw new Error(
-        `${e.name} 的 manualUnlocks.notes 里有一条对不上 manualNotes：「${snippet}」` +
-          `（改规则文字后要同步改这里的键，否则这条会一直对玩家显示）`,
-      );
-    }
+  for (const raw of e.manualNotes ?? []) {
+    const { gate } = takeMark(raw);
     for (const lv of gate ?? []) {
-      if (!nodeOfLevel(CHAPTERS, lv)) throw new Error(`${e.name} 的解锁条件指向了不存在的关卡：${lv}`);
+      if (!nodeOfLevel(CHAPTERS, lv)) {
+        throw new Error(`${e.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
+      }
     }
   }
+  const u = e.manualUnlocks;
+  if (!u) continue;
   for (const [unitId, cols] of Object.entries(u.units ?? {})) {
     const def = (e.units ?? []).find((x) => x.id === unitId);
     if (!def) throw new Error(`${e.name} 的 manualUnlocks.units 写了不存在的兵种：${unitId}`);
