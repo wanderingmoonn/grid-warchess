@@ -170,7 +170,14 @@ export interface AbilityApi {
    *
    * 返回是否真的贴上了（已有同等或更多的回合数时返回 false，战报就不要报了）。
    */
-  putStatus(s: GameState, target: Unit, key: string, turns: number): boolean;
+  putStatus(
+    s: GameState,
+    target: Unit,
+    key: string,
+    turns: number,
+    source?: Unit,
+    sourceAbility?: string,
+  ): boolean;
   /** 点燃一层；返回当前层数，到顶就返回 0 */
   addBurnLayer(target: Unit): number;
   /**
@@ -753,6 +760,52 @@ export interface DetectCtx {
 }
 
 /**
+ * 「状态要不要施加上」的判定上下文（2026-12-19 用户定）。
+ *
+ * 给「信息深度」这类跨规则裁决用的：核心在 `putStatusOn` 里、真正写状态之前，
+ * 问一遍挂了这个钩子的能力（一般是目标身上的「状态抗性」）：
+ * 「这次状态施加，你让不让它生效？」
+ *
+ * 钩子返回：
+ *   · `null`（或 undefined）→ 不表态，核心按它原来的规则（兵种等级免疫 / 诸邪辟邪）走；
+ *   · `true`  → **否决**这次施加（状态不贴上去）；
+ *   · `false` → 放行（硬放行：把目标身上的一般免疫也压掉，这是「更深的能力」要的效果）。
+ *
+ * 为什么是「钩子返回结论、核心照办」：深度比较属于收容物扩展的规则（每条能力各自
+ * 填自己的深度），核心只负责「在施加前问一句、按答案执行」，不认识「信息深度」
+ * 这个字段。没开收容物包时不会挂这个钩子，核心行为和以前完全一样。
+ *
+ * `source` 是「谁在施加」：能拿到就传（比如攻击者、施法者）；拿不到（状态自己
+ * 回合叠的、来源不明的）时为 `undefined`，比较时按信息深度 0 兜底。
+ */
+export interface StatusApplyGateCtx {
+  state: GameState;
+  /** 要被贴状态的那个单位 */
+  target: Unit;
+  /** 哪条状态（已注册的状态 id） */
+  status: string;
+  /** 要贴的回合数（层数） */
+  turns: number;
+  /** 谁在施加（没有来源时为 undefined → 深度按 0） */
+  source?: Unit;
+  /** 施加方那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「状态施加前」的裁决钩子（2026-12-19 新增，用户定）。
+ *
+ * 挂在**能力**上（`AbilityHooks.diffStatusEffect`），不是挂在 `ExpansionHooks`
+ * 上——这样「哪条能力说了算」才带得上它自己的信息深度。核心在状态真正写进
+ * `unit.status` 之前按顺序问一遍目标身上挂着这个钩子的能力，任何一个返回
+ * `true` 就否决、返回 `false` 就硬放行（见 `StatusApplyGateCtx` 的说明）。
+ *
+ * 目前只有收容物扩展用它（信息深度比较）。本体和别的扩展都不挂，所以它们
+ * 的行为不受影响。
+ */
+export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
+
+/**
  * 光环：只写数据，不写代码。
  *
  * 光环的效果就是"贴着我的友军/敌军加减几点"，没有第二种形态，
@@ -1000,6 +1053,12 @@ export interface AbilityHooks {
   detect?: (c: DetectCtx) => number;
   /** 免疫溅射 */
   immuneSplash?: boolean;
+  /**
+   * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
+   * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
+   * null = 不表态。核心只负责问，不比深度。
+   */
+  diffStatusEffect?: DiffStatusEffectFn;
   /**
    * 免疫不超过此等级的负面状态（1 = 免疫一级 debuff：中毒 / 灼烧 / 减速 / 诅咒；
    * 咒缚 / 迟缓 / 熔甲等二级及以上负面状态照常生效）。

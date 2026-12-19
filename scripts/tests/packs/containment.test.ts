@@ -30,6 +30,8 @@ import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import { waxingStacksOf } from '../../../src/core/containment/wax/waxing.ts';
 import { paintAngledUnit } from '../../../src/ui/angled-units.ts';
 import { registerContainmentArt } from '../../../src/ui/containment/index.ts';
 
@@ -98,7 +100,7 @@ export function run() {
     assert.equal(d.summonedOnly, true, '雕像不能造，只能关卡摆');
     assert.equal(d.aiAutonomy, 1, '单兵 AI 全权接管');
     assert.equal(d.aiProfile, 'statue-stalk');
-    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust'], '凝视 + 超感知 + 粉末雨');
+    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust', 'statue-status-resist'], '凝视 + 超感知 + 粉末雨 + 状态抗性');
     // 2026-12-19：雕像有独立席位（@statue），不再需要「友伤 / 不受玩家控制」两个补丁字段
     assert.equal((d as { canHitAllies?: boolean }).canHitAllies, undefined, '没有 canHitAllies 补丁字段');
     assert.equal((d as { uncontrolled?: boolean }).uncontrolled, undefined, '没有 uncontrolled 补丁字段');
@@ -1124,5 +1126,57 @@ export function runSeatHosting() {
     // 新席位的 team 是自己（自成一队），和 A/B 不同队
     assert.equal(sameTeam(s, st.owner, 'A'), false, '新席位和 A 不同队');
     assert.equal(sameTeam(s, st.owner, st.owner), true, '自己和自己同队');
+  });
+
+  /*
+   * ═══ 2026-12-19：信息深度（收容物之间的规则冲突）═══
+   *
+   * 雕像的「状态抗性」抵抗一切状态、深度 100；蜡像「熔甲」深度 200。
+   * 深度大者优先：熔甲能压过抗性给雕像贴蜡化；把熔甲深度调到比抗性浅就贴不上。
+   * 核心只给「状态施加前」时机，比较全在收容包（common/info-depth.ts）。
+   */
+  test('信息深度：雕像「状态抗性」抵抗一切状态（不分负面/正面、自己/别人）', () => {
+    const s = flat();
+    const st = place2(s, 'B', 'statue', 5, 5);
+    // 没来源的普通状态（深度 0）→ 被抗性挡掉
+    assert.equal(abilityApi.putStatus(s, st, 'slow', 2), false, '普通状态贴不上雕像');
+    // 自己给自己贴也不行（不分敌我）
+    assert.equal(abilityApi.putStatus(s, st, 'slow', 2, st), false, '雕像自己给自己贴也被挡');
+    assert.equal((st.status ?? {}).slow, undefined, '身上没有任何状态');
+  });
+
+  test('信息深度：熔甲（200）压过雕像状态抗性（100）→ 蜡化能贴上雕像', () => {
+    const s = flat();
+    const st = place2(s, 'B', 'statue', 5, 5);
+    const wx = place2(s, 'A', 'wax-effigy', 5, 4);
+    const ab = abilityById('wax-melt-armor');
+    assert.ok(ab?.hooks?.onStrike?.length, '熔甲有 onStrike 钩子');
+    ab.hooks.onStrike[0].apply({ state: s, self: wx, target: st, damage: 1, api: abilityApi });
+    assert.ok((st.status?.waxing ?? 0) > 0, '更深的能力（熔甲 200）压过抗性（100）：蜡化贴上了');
+    assert.equal(waxingStacksOf(st) > 0, true, '蜡化层数也在');
+  });
+
+  test('信息深度：把熔甲调得比抗性浅就贴不上（改深度 → 结果翻转，守的是"深者优先"这条规则）', () => {
+    const ab = abilityById('wax-melt-armor');
+    const orig = ab.infoDepth;
+    ab.infoDepth = 50;
+    try {
+      const s = flat();
+      const st = place2(s, 'B', 'statue', 5, 5);
+      const wx = place2(s, 'A', 'wax-effigy', 5, 4);
+      ab.hooks.onStrike[0].apply({ state: s, self: wx, target: st, damage: 1, api: abilityApi });
+      assert.equal(st.status?.waxing, undefined, '更浅的施加方（50 < 100）被抗性挡掉，蜡化贴不上');
+    } finally {
+      ab.infoDepth = orig;
+    }
+  });
+
+  test('信息深度：普通单位（无抗性）不受深度影响——熔甲照常贴', () => {
+    const s = flat();
+    const m = place2(s, 'B', 'militia', 5, 5);
+    const wx = place2(s, 'A', 'wax-effigy', 5, 4);
+    const ab = abilityById('wax-melt-armor');
+    ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: 1, api: abilityApi });
+    assert.ok((m.status?.waxing ?? 0) > 0, '普通兵身上没有抗性 → 熔甲照常贴蜡化');
   });
 }

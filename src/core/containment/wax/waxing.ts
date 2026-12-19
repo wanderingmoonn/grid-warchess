@@ -17,6 +17,7 @@
  */
 import type { GameState, Unit } from '../../types.ts';
 import { registerStatus, putStatusFromExtension, type StatusDef } from '../../statuses.ts';
+import { WAX_MELT_ARMOR } from './data.ts';
 
 /** 蜡化状态 id */
 export const WAXING_STATUS = 'waxing';
@@ -58,12 +59,18 @@ export function waxingStacksOf(u: Unit): number {
  * 给目标叠 1 层蜡化（第一次：1 层 + 3 回合；再次：层数 +1、回合重置回 3）。
  * 返回叠完后的层数（0 = 没贴上，比如免疫）。
  */
-export function applyWaxing(s: GameState, target: Unit): number {
+export function applyWaxing(s: GameState, target: Unit, source?: Unit, sourceAbility?: string): number {
   const prev = waxingStacksOf(target);
   const next = prev + 1;
-  // 贴状态：回合数 3（可能是刷新：已有 3 时 putStatusFromExtension 返回 false，没关系）
-  putStatusFromExtension(s, target, WAXING_STATUS, WAXING_TURNS);
-  // 回合数一定重置回 3（"多次命中…重置持续时间"）
+  // 贴状态：回合数 3。带上施加来源（蜡像 + 熔甲能力），「状态施加前」的信息深度裁决要用它。
+  //
+  // 返回值不能丢（2026-12-19）：已有 3 回合时 `putStatusFromExtension` 返回 false 是
+  // 「不用刷新、但早就贴上了」；而目标被挡掉（免疫 / 状态抗性压过）时它同样返回
+  // false、目标身上并没有蜡化——两者靠「目标此刻有没有蜡化」区分。
+  const alreadyOn = (target.status?.[WAXING_STATUS] ?? 0) > 0;
+  const ok = putStatusFromExtension(s, target, WAXING_STATUS, WAXING_TURNS, source, sourceAbility);
+  if (!ok && !alreadyOn) return 0; // 被挡掉了：不叠层、不写状态
+  // 贴上（或刷新）：回合数重置回 3、层数 +1（"多次命中…重置持续时间"）
   target.status = { ...(target.status ?? {}), [WAXING_STATUS]: WAXING_TURNS };
   target.statusData = { ...(target.statusData ?? {}), [WAXING_STATUS]: next };
   return next;
@@ -86,6 +93,7 @@ export function meltArmorOnStrike(c: {
   const { state, self, target } = c;
   if (self.type !== 'wax-effigy') return;
   if (!target || target.hp <= 0) return;      // 已经死了的目标不再叠
-  // 不论是否破防：叠 1 层蜡化（目标是建筑/城市？先不排除——蜡化对城市读不读护甲是另一回事）
-  applyWaxing(state, target);
+  // 不论是否破防：叠 1 层蜡化（目标是建筑/城市？先不排除——蜡化对城市读不读护甲是另一回事）。
+  // 把施加来源传给核心：收容物「信息深度」比较要靠它（熔甲深度 200 vs 目标「状态抗性」深度 100）。
+  applyWaxing(state, target, self, WAX_MELT_ARMOR);
 }

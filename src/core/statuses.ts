@@ -44,11 +44,13 @@ import type { GameState, Unit } from './types.ts';
  * ⚠️ **不要改成"没注入就自己直写 `u.status`"的兜底**。那正是这次要治的病：
  * 兜底一旦存在，下一个扩展就会用它，然后免疫又变成"看谁在贴"。
  */
-let putStatusImpl: ((s: GameState, target: Unit, key: string, turns: number) => boolean) | null = null;
+let putStatusImpl:
+  | ((s: GameState, target: Unit, key: string, turns: number, source?: Unit, sourceAbility?: string) => boolean)
+  | null = null;
 
 /** 由 `rules.ts` 在加载时调用（全仓库只有这一处调用点） */
 export function registerPutStatusImpl(
-  impl: (s: GameState, target: Unit, key: string, turns: number) => boolean,
+  impl: (s: GameState, target: Unit, key: string, turns: number, source?: Unit, sourceAbility?: string) => boolean,
 ): void {
   putStatusImpl = impl;
 }
@@ -65,6 +67,8 @@ export function putStatusFromExtension(
   target: Unit,
   key: string,
   turns: number,
+  source?: Unit,
+  sourceAbility?: string,
 ): boolean {
   if (!putStatusImpl) {
     throw new Error(
@@ -72,7 +76,7 @@ export function putStatusFromExtension(
       + '走到这里说明有文件在 import 顺序上跑到了 rules 之前。',
     );
   }
-  return putStatusImpl(s, target, key, turns);
+  return putStatusImpl(s, target, key, turns, source, sourceAbility);
 }
 
 /**

@@ -22,6 +22,9 @@ export const STATUE_GAZE = 'statue-gaze';
 /** 「粉末雨」的兵种能力 id（2026-12-17 00:43 用户）：雕像被打碎时散落的粉末。 */
 export const STATUE_DUST_ABILITY = 'statue-dust';
 
+/** 「状态抗性」的兵种能力 id（2026-12-19 用户）：抵抗一切状态施加（正面/负面、自己/别人都挡）。 */
+export const STATUE_STATUS_RESIST = 'statue-status-resist';
+
 /** 雕像的兵种定义 */
 export const STATUE_DEF: UnitTypeDef = {
   id: STATUE,
@@ -40,5 +43,5 @@ export const STATUE_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'statue-stalk',
-  abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY],
+  abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST],
 };

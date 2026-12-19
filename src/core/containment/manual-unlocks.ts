@@ -38,7 +38,7 @@
  * `maskText`），让读者看得出这一条有多少内容，但读不出是什么。
  */
 import type { ManualGate, ManualUnlocks } from '../manual-lock.ts';
-import { STATUE, STATUE_DUST_ABILITY, STATUE_GAZE } from './statue/data.ts';
+import { STATUE, STATUE_DUST_ABILITY, STATUE_GAZE, STATUE_STATUS_RESIST } from './statue/data.ts';
 import { ELDER, ELDER_AURA, ELDER_DECAY, ELDER_HUNT, ELDER_PHASE, ELDER_RETURN, ELDER_REVIVE } from './elder/data.ts';
 import { LIZARD, LIZARD_ADAPT } from './lizard/data.ts';
 import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE } from './wax/data.ts';
@@ -123,8 +123,9 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
  * 词的键是 `ref()` 用的那个：能力统一 `ab-<能力 id>`，通用词条就是小写英文键。
  */
 export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
-  // 第一关通关后：凝视（第一关的题）
+  // 第一关通关后：凝视（第一关的题）+ 状态抗性（2026-12-19 用户：第一关之后就揭示）
   [`ab-${STATUE_GAZE}`]: GATE_LV1,
+  [`ab-${STATUE_STATUS_RESIST}`]: GATE_LV1,
   // 雕像其余能力：粉末雨、超感知 —— 第一关遇不上
   [`ab-${STATUE_DUST_ABILITY}`]: GATE_NEVER,
   [`ab-${SUPER_SENSE}`]: GATE_NEVER,

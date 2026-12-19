@@ -5,13 +5,25 @@
  *     的 `onTurnStart` 在雕像自己回合开始时若被非雕像的敌人看着，就把
  *     `moved` / `acted` 直接置真（= 这一回合已经动过、已经打过）；
  *   · 「粉末雨」（`statue-dust`）——效果在 `dust.ts` 的留痕 + hooks 里；
+ *   · 「状态抗性」（`statue-status-resist`）——抵抗一切状态施加（深度 100）；挂在
+ *     `diffStatusEffect` 钩子上，和别的收容物能力冲突时按信息深度比大小
+ *     （比较逻辑在 `../common/info-depth.ts`）；
  *   · 「超感知」（`super-sense`）——**包内共用能力**，定义在 `../common/abilities/super-sense.ts`。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { TURN_START } from '../../ability-hooks.ts';
-import { STATUE_GAZE, STATUE_DUST_ABILITY } from './data.ts';
+import { STATUE_GAZE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST } from './data.ts';
 import { statueIsWatched } from './gaze.ts';
 import { STATUE_DUST_DAMAGE, STATUE_DUST_RADIUS } from './dust.ts';
+import { depthGate } from '../common/info-depth.ts';
+
+/**
+ * 「状态抗性」的信息深度（2026-12-19 用户定：雕像的抗性 100）。
+ *
+ * 比它浅的施加方（比如普通能力深度 0）都会被挡掉；比它深的（比如熔甲 200）能压过去。
+ * 平手（也是 100）不特殊处理——引擎自己给结果。
+ */
+export const STATUE_STATUS_RESIST_DEPTH = 100;
 
 const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
@@ -61,5 +73,29 @@ const STATUE_DUST_ABILITY_DEF: AbilityDef = {
   group: 'defense',
 };
 
-/** 雕像专属的能力定义（凝视 + 粉末雨）。 */
-export const STATUE_ABILITIES: AbilityDef[] = [STATUE_GAZE_ABILITY, STATUE_DUST_ABILITY_DEF];
+/**
+ * 「状态抗性」（2026-12-19 用户）：抵抗一切状态施加——不分负面/正面、不分别人/自己，
+ * 全部挡掉。和别的收容物的能力打架时靠**信息深度**（100）比大小：比 100 浅的
+ * （本体/别的扩展 = 0、或者别的收容物更浅的能力）挡掉；比 100 深的（比如熔甲 200）
+ * 压过去，状态照贴；平手不特殊处理。
+ *
+ * 实现：核心在「状态施加前」问目标的 `diffStatusEffect` 钩子，比较逻辑在
+ * `../common/info-depth.ts` 的 `depthGate`——核心只给时机，比较全在收容包。
+ */
+const STATUE_STATUS_RESIST_ABILITY: AbilityDef = {
+  id: STATUE_STATUS_RESIST,
+  name: '状态抗性',
+  summary: '抵抗一切状态施加：不分正面负面、不分敌我，所有状态都贴不上来。',
+  group: 'defense',
+  infoDepth: STATUE_STATUS_RESIST_DEPTH,
+  hooks: {
+    diffStatusEffect: (c) => depthGate(c, STATUE_STATUS_RESIST_DEPTH),
+  },
+};
+
+/** 雕像专属的能力定义（凝视 + 粉末雨 + 状态抗性）。 */
+export const STATUE_ABILITIES: AbilityDef[] = [
+  STATUE_GAZE_ABILITY,
+  STATUE_DUST_ABILITY_DEF,
+  STATUE_STATUS_RESIST_ABILITY,
+];

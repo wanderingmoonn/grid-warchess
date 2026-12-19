@@ -57,13 +57,14 @@ export function run() {
     assert.equal(clearedLevelIds(CHAPTERS, new Set()).size, 0, '没通关 → 空集');
   });
 
-  test('收容第一关：只放凝视词条，雕像其余（粉末雨、超感知、数值）仍锁着', () => {
+  test('收容第一关：放凝视和状态抗性两条词条，雕像其余（粉末雨、超感知、数值）仍锁着', () => {
     const lv1 = 'level:containment-01-evac';
     const cleared = new Set([lv1]);
     const open = Object.entries(CONTAINMENT_TERM_GATES)
       .filter(([, g]) => manualGateOpen(g, cleared))
       .map(([k]) => k);
     assert.ok(open.includes('ab-statue-gaze'), '第一关通关后凝视词条解锁');
+    assert.ok(open.includes('ab-statue-status-resist'), '第一关通关后状态抗性词条解锁（2026-12-19 用户定）');
     for (const k of ['ab-statue-dust', 'ab-super-sense']) {
       assert.equal(manualGateOpen(CONTAINMENT_TERM_GATES[k], cleared), false, `第一关还没有「${k}」，仍锁着`);
     }
@@ -72,8 +73,8 @@ export function run() {
     for (const col of Object.values(statueCols)) {
       assert.equal(manualGateOpen(col, cleared), false, '第一关通关后雕像数值列仍锁着');
     }
-    // 第一关只解锁一件东西：不是整只雕像
-    assert.deepEqual(open, ['ab-statue-gaze'], '第一关通关后只解锁凝视这一条词条');
+    // 第一关只解锁这两条词条：不是整只雕像
+    assert.deepEqual(open.sort(), ['ab-statue-gaze', 'ab-statue-status-resist'], '第一关通关后只解锁凝视、状态抗性两条词条');
   });
 
   test('收容第二关：增殖蜡像整章解锁（词条 + 补充规则）', () => {

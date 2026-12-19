@@ -21,6 +21,7 @@ import type {
 } from './ability-hooks.ts';
 import { EXPANSIONS } from './expansions.ts';
 import type { Terrain, Unit, UnitTypeDef } from './types.ts';
+import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -30,6 +31,13 @@ for (const e of EXPANSIONS) {
     if (!byId.has(a.id)) byId.set(a.id, a);
   }
 }
+
+/**
+ * 给扩展用：把"按 id 查能力定义"注入到收容包（其文件不能自己 import 本模块——
+ * 本模块顶层遍历 EXPANSIONS，而 EXPANSIONS 正在导入收容包，会形成循环）。
+ * 2026-12-19：信息深度比较（收容物侧）要按 id 查 `AbilityDef.infoDepth`。
+ */
+injectAbilityLookup((id) => byId.get(id));
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。

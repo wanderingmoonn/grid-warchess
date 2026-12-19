@@ -76,6 +76,7 @@ import type {
   TurnStartCtx,
 } from './ability-hooks.ts';
 import {
+  abilityById,
   applyBaseStatModifiers,
   canBeHealed,
   hasAbilityIn,
@@ -543,7 +544,7 @@ export const abilityApi: AbilityApi = {
    * 校验当场就能发现。**不要写成三个参数 + `arguments` 去猜**——那是把
    * 类型系统关掉了之后再手写一遍。
    */
-  putStatus: (s, target, key, turns) => {
+  putStatus: (s, target, key, turns, source, sourceAbility) => {
     /*
      * ── 形参校验（不是兜底，永久留着）──────────────────────────
      *
@@ -558,7 +559,7 @@ export const abilityApi: AbilityApi = {
         + `旧的三参写法 (target, key, turns) 会被当成 (s, target, key) 而全部错位。`,
       );
     }
-    return putStatusOn(s, target, key, turns);
+    return putStatusOn(s, target, key, turns, source, sourceAbility);
   },
   addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
@@ -2289,7 +2290,48 @@ function putStatusNoState(target: Unit, key: string, turns: number): boolean {
   return true;
 }
 
-function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+/**
+ * 状态施加前的「能力裁决」（2026-12-19，用户定的「信息深度」时机）。
+ *
+ * 核心只负责**问**：把「谁要给谁贴什么状态」交给目标身上挂着 `diffStatusEffect`
+ * 钩子的能力；至于「该不该被挡」的深度比较，全由收容物扩展在自己的钩子里算。
+ * 返回值：
+ *   · `undefined` → 没有任何能力表态，核心照它原来的免疫规则走；
+ *   · `true`      → 有能力的裁决结果是「否决这次施加」；
+ *   · `false`     → 有能力的裁决结果是「放行」——连目标的一般免疫也压掉。
+ *
+ * 只有目标身上的能力会被问（「状态抗性」挂在目标上）。施加方那条能力的深度由
+ * 扩展钩子自己从 `sourceAbility` 去查（`abilityById(...)`）。
+ */
+function statusApplyGate(
+  s: GameState,
+  target: Unit,
+  key: string,
+  turns: number,
+  source?: Unit,
+  sourceAbility?: string,
+): boolean | undefined {
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffStatusEffect;
+    if (!hook) continue;
+    const verdict = hook({ state: s, target, status: key, turns, source, sourceAbility });
+    if (verdict === true) return true;
+    if (verdict === false) return false;
+  }
+  return undefined;
+}
+
+function putStatusOn(
+  s: GameState,
+  target: Unit,
+  key: string,
+  turns: number,
+  source?: Unit,
+  sourceAbility?: string,
+): boolean {
   /*
    * 2026-12-04 第 11 步：这里原来和 `abilityApi.putStatus` 是**两份实现**，
    * 而且只有这一份判免疫。所以"能不能贴状态"取决于**谁在贴**：
@@ -2297,8 +2339,14 @@ function putStatusOn(s: GameState, target: Unit, key: string, turns: number): bo
    *
    * 现在：核心这一份 = "兵种能力等级免疫" + 共用的 `putStatusNoState`
    * （后者管注册校验、挡负面、取较大回合数）。
+   *
+   * 2026-12-19：在这之前先问「状态施加前」的能力裁决（信息深度，收容物扩展用）。
+   * 裁决放行（false）就把下面的等级免疫也跳过——那是「更深的能力」压过普通免疫；
+   * 否决（true）就直接不贴；不表态（undefined）照旧走原来的路。
    */
-  if (isImmuneToStatus(s, target, key)) return false;
+  const gate = statusApplyGate(s, target, key, turns, source, sourceAbility);
+  if (gate === true) return false;
+  if (gate !== false && isImmuneToStatus(s, target, key)) return false;
   return putStatusNoState(target, key, turns);
 }
 
@@ -2425,7 +2473,8 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   // 为 onHit 钩子与扩展技能增益绑定带状态免疫校验的 putStatus / addBurnLayer
   const hitApi: AbilityApi = {
     ...abilityApi,
-    putStatus: (_s, t, key, turns) => putStatusOn(s, t, key, turns),
+    putStatus: (_s, t, key, turns, src, ability) =>
+      putStatusOn(s, t, key, turns, src ?? attacker, ability),
     addBurnLayer: (t) => addBurnLayerOn(s, t),
   };
   const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: hitApi, touched };
@@ -7376,7 +7425,7 @@ function doAttack(
   // 这里把"层数"当"回合数"用——状态表本来就是按剩余回合记的，
   // 多一层和久一回合在这套引擎里是同一件事（见 STATUS_REGISTRY 的 slow）。
   if (!neutralBridge && wpn?.status && defender.hp > 0) {
-    putStatusOn(s, defender, wpn.status.id, wpn.status.stacks);
+    putStatusOn(s, defender, wpn.status.id, wpn.status.stacks, attacker);
   }
 
     // 战况烈度：一次攻击覆盖到的所有格，纯几何

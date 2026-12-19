@@ -32,6 +32,8 @@ export const WAX_ABILITIES: AbilityDef[] = [
     name: '熔甲',
     summary: '被攻击到的单位不论是否破防都获得 1 层「蜡化」：护甲减半，持续 3 回合；再次命中叠层并重置时长（多层叠乘：护甲 × 0.5^n）。',
     group: 'attack',
+    /* 信息深度 200（2026-12-19 用户定）：压过雕像「状态抗性」（100），蜡化能贴上雕像 */
+    infoDepth: 200,
     hooks: {
       onStrike: [
         {
