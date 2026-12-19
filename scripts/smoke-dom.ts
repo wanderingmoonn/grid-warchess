@@ -8430,9 +8430,10 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
     assert.equal(drawer.dataset.expanded, 'true');
     assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
 
-    const nextTurn = { ...damaged, turn: damaged.turn + 1, current: 'A' as const };
+    // 顶栏「第 N 回合」显示回合数（round）；交接推进一轮：round +1
+    const nextTurn = { ...damaged, turn: damaged.turn + 1, round: (damaged.round ?? 1) + 1, current: 'A' as const };
     sync(nextTurn);
-    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.turn} 回合`, '交接后的回合已同步');
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 回合`, '交接后的回合已同步');
     assert.equal(drawer.dataset.context, 'unit');
 
     sync(nextTurn, visible.filter((index) => index !== cell));
@@ -10181,13 +10182,13 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /播放/);
   assert.equal(bar()!.querySelector<HTMLInputElement>('[data-act="rp-seek"]')?.value, '0');
 
-  // 下一步
+  // 下一步（顶栏显示的是回合数 round：走 1 步还在第 1 轮；第 2 步才进第 2 轮）
   click('[data-act="rp-next"]');
-  assert.ok(turnText().includes('第 2 回合'), `走一步应当到第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 回合'), `走一步还在第 1 轮，实际「${turnText()}」`);
 
-  // 跳终局
+  // 跳终局（3 步后：round=2）
   click('[data-act="rp-last"]');
-  assert.ok(turnText().includes('第 4 回合'), `跳终局应当到第 4 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 2 回合'), `跳终局应当到第 2 回合，实际「${turnText()}」`);
 
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
@@ -10196,9 +10197,9 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.match(turnText(), /第 4 回合/, '拖动时应合并尚未绘制的目标帧');
+  assert.match(turnText(), /第 2 回合/, '拖动时应合并尚未绘制的目标帧');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
-  assert.ok(turnText().includes('第 2 回合'), `拖回第 1 步应当是第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 回合'), `拖回第 1 步应当是第 1 回合，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
