@@ -20,9 +20,15 @@ import {
   rageMulFor,
 } from './targets.ts';
 import { absorbSlenderDamage, restoreSlenderHp, rememberSlenderHp } from './immortal.ts';
+import { teleportToCrossBoardTarget } from './crossboard.ts';
 
 /** 回合开始：每只瘦长鬼影刷新名单（清死的、追加新看到的） */
-export function settleSlenderTargets(c: { state: import('../../types.ts').GameState; player: import('../../types.ts').PlayerId }): void {
+export function settleSlenderTargets(c: {
+  state: import('../../types.ts').GameState;
+  player: import('../../types.ts').PlayerId;
+  /** 没传就不用传送（老测试直接调 settleSlenderTargets({state, player}) 的兼容） */
+  canStand?: (s: import('../../types.ts').GameState, board: string, x: number, y: number, type: string) => boolean;
+}): void {
   const { state, player } = c;
   rememberRealState(state);
   const slenders = state.units.filter((u) => u.type === SLENDER && u.hp > 0 && u.owner === player);
@@ -31,12 +37,19 @@ export function settleSlenderTargets(c: { state: import('../../types.ts').GameSt
     pruneTargets(state, u);
     const seen = slenderWatchersOf(state, u).map((o) => o.id);
     if (seen.length > 0) pushTargets(u, seen);
+    /*
+     * 2026-12-20「步影随形」跨图：第一个想打的目标在别的图上（地球↔口袋次元……）
+     * → 移动力加了也没用，直接传送到目标所在格（有人就最近可站空格）。
+     * 注意：要在**追加新看到的目标之前**？不——先看传送（目标可能已经被 prune 掉死目标）。
+     * 顺序：prune → 传送（按名单里第一个还活着且跨图的）→ 再追加新看到的（同图的）。
+     */
+    if (c.canStand) teleportToCrossBoardTarget(state, u, c.canStand);
   }
 }
 
 export const SLENDER_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => {
-    settleSlenderTargets(c);
+    settleSlenderTargets({ state: c.state, player: c.player, canStand: (st, board, x, y, type) => c.api.canStandAt(st, board, x, y, type) });
     for (const u of c.state.units) if (u.type === SLENDER && u.hp > 0 && u.owner === c.player) rememberSlenderHp(u);
   },
   modifyMove: ({ state, unit, move }) => {

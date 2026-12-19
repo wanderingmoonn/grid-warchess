@@ -51,6 +51,7 @@ export {
   type SlenderRage,
 } from './targets.ts';
 export { supercoverLine, lineBetween, firstBlockerOnLine, type LineBlocker } from './line.ts';
+export { nearestStandableOn, crossBoardTarget, teleportToCrossBoardTarget } from './crossboard.ts';
 export { absorbSlenderDamage, restoreSlenderHp, rememberSlenderHp, SLENDER_LOCK_DEPTH, SLENDER_HP_GUARD_KEY } from './immortal.ts';
 export { settleSlenderTargets, SLENDER_HOOKS } from './hooks.ts';
 export { SLENDER_AI, PACE_KEY } from './ai.ts';

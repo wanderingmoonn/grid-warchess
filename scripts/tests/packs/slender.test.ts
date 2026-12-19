@@ -10,6 +10,8 @@ import { refreshMemory, applyAction, abilityApi, addSeat, movePower, attacksPerT
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
+import { boardIdOf } from '../../../src/core/board.ts';
+import { ensurePocket, freePocketSpots, POCKET_BOARD } from '../../../src/core/containment/elder/pocket.ts';
 import {
   SLENDER_AI,
   SLENDER,
@@ -34,6 +36,7 @@ import {
   isIgnored,
   rageOf,
   firstWantedTarget,
+  pruneTargets,
   IGNORE_ZERO_HITS,
 } from '../../../src/core/containment/slender/index.ts';
 
@@ -312,6 +315,7 @@ export function run() {
   run2();
   run3();
   run4();
+  run5();
 }
 
 // ── 2026-12-20 追加：城市挡路者 / 愈杀愈强 / 无视名单 ──
@@ -511,5 +515,93 @@ export function run4() {
     const reach = searchMovement(s, sl);
     // 5 格海 + 对岸一格：移动力至少 4+距离加成，5 格内可达（deep 每格只算 1 步）
     assert.ok(reach.has(8 * s.w + 8), '能走到海对面（跨海步耗不是 99）');
+  });
+}
+
+// ── 2026-12-20 追加：步影随形 · 跨图传送（目标在另一张图） ──
+export function run5() {
+  console.log('\n瘦长鬼影 · 跨图传送（2026-12-20）');
+
+  test('S25 跨图：目标在别的图（口袋次元）→ 直接传送到目标所在格', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    ensurePocket(s);
+    const spot = freePocketSpots(s)[0]!;
+    const m = place2(s, 'B', 'militia', spot.x, spot.y);
+    m.board = POCKET_BOARD;
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    s.current = sl.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    assert.equal(boardIdOf(sl), POCKET_BOARD, '传送到目标所在地图（口袋次元）');
+    assert.equal(Math.abs(sl.x - m.x) + Math.abs(sl.y - m.y) <= 1, true, '落在目标格上或紧挨着');
+    assert.equal(firstWantedTarget(s, sl)?.id, m.id, '名单还记着目标（跨图不算丢）');
+  });
+
+  test('S26 跨图：目标格上有人（站不下）→ 传到最近的可站空格', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    ensurePocket(s);
+    const spot = freePocketSpots(s)[0]!;
+    const m = place2(s, 'B', 'militia', spot.x, spot.y);
+    m.board = POCKET_BOARD;
+    // 目标格上再站一个单位（占住目标格）
+    s.units.push({ id: 'kblocker', type: 'archer', owner: 'B', board: POCKET_BOARD, x: spot.x, y: spot.y, hp: 22, kills: 0, moved: false, acted: false } as never);
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    s.current = sl.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    assert.equal(boardIdOf(sl), POCKET_BOARD, '在目标的地图上');
+    assert.equal(sl.x === m.x && sl.y === m.y, false, '目标格被占 → 不站在那里');
+    assert.equal(Math.abs(sl.x - m.x) + Math.abs(sl.y - m.y), 1, '落在紧挨着的最近空格');
+  });
+
+  test('S27 跨图：反向（鬼影在口袋次元、目标在地球）→ 传送到地球目标附近', () => {
+    const s = flat();
+    ensurePocket(s);
+    const pocketSpot = freePocketSpots(s)[0]!;
+    const sl = place2(s, 'A', SLENDER, pocketSpot.x, pocketSpot.y);
+    sl.board = POCKET_BOARD;
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 9, 9);
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    s.current = sl.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    assert.equal(boardIdOf(sl), 'earth', '传回地球');
+    assert.ok(Math.abs(sl.x - m.x) + Math.abs(sl.y - m.y) <= 1, '落在目标旁边');
+  });
+
+  test('S28 跨图：传送后同一回合就能打（传送 + 后续追杀照常）', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    ensurePocket(s);
+    const spot = freePocketSpots(s)[0]!;
+    const m = place2(s, 'B', 'militia', spot.x, spot.y);
+    m.board = POCKET_BOARD;
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    s.current = sl.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    const claim = askSlender(s, sl);
+    assert.equal(claim.actions[0]?.type, 'ATTACK', '传送后就在目标旁边 → 打');
+    assert.equal(claim.actions[0]?.targetId, m.id);
+  });
+
+  test('S29 跨图目标不会被划掉：同图 / 跨图的存活目标都保留在名单里', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    ensurePocket(s);
+    const spot = freePocketSpots(s)[0]!;
+    const m = place2(s, 'B', 'militia', spot.x, spot.y);
+    m.board = POCKET_BOARD;
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    pruneTargets(s, sl);
+    assert.deepEqual(targetsOf(sl), [m.id], '目标只是换了张图，不算“没了”');
   });
 }

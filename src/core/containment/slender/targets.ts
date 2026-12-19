@@ -72,10 +72,10 @@ export function rememberRealState(s: GameState): void {
  *   · 测试/直接调用传的是真局 → 传入的 s 里能找到 → 就用它（不会被旧真局带偏）。
  */
 export function pickLiveState(s: GameState, u: Unit): GameState {
-  const myBoard = boardIdOf(u);
   const ids = targetsOf(u);
+  /* 2026-12-20 跨图传送：名单里的目标可能在别的图上（口袋里 / 地球）——只按活着算，不看同图 */
   const has = (st: GameState | null): boolean =>
-    !!st && ids.some((id) => st.units.some((x) => x.id === id && x.hp > 0 && boardIdOf(x) === myBoard));
+    !!st && ids.some((id) => st.units.some((x) => x.id === id && x.hp > 0));
   if (has(s)) return s;
   if (lastRealState && has(lastRealState)) return lastRealState;
   return s;
@@ -84,10 +84,9 @@ export function pickLiveState(s: GameState, u: Unit): GameState {
 /** 找出名单里第一个还活着的目标单位对象（同图）。没有 → null。 */
 export function firstAliveTarget(s: GameState, u: Unit): Unit | null {
   const real = pickLiveState(s, u);
-  const myBoard = boardIdOf(u);
   const ids = targetsOf(u);
   for (const id of ids) {
-    const t = real.units.find((x) => x.id === id && x.hp > 0 && boardIdOf(x) === myBoard);
+    const t = real.units.find((x) => x.id === id && x.hp > 0);
     if (t) return t;
   }
   return null;
@@ -96,12 +95,10 @@ export function firstAliveTarget(s: GameState, u: Unit): Unit | null {
 /** 把名单里已经死了/不在的划掉（每回合开始调一次）。 */
 export function pruneTargets(s: GameState, u: Unit): void {
   const real = pickLiveState(s, u);
-  const myBoard = boardIdOf(u);
   const ids = targetsOf(u);
   if (ids.length === 0) return;
-  const alive = ids.filter((id) =>
-    real.units.some((x) => x.id === id && x.hp > 0 && boardIdOf(x) === myBoard),
-  );
+  /* 不按同图删：目标被拖到别的图也算活着（2026-12-20 跨图传送） */
+  const alive = ids.filter((id) => real.units.some((x) => x.id === id && x.hp > 0));
   if (alive.length !== ids.length) setTargets(u, alive);
 }
 
@@ -109,6 +106,8 @@ export function pruneTargets(s: GameState, u: Unit): void {
 export function distToFirstTarget(s: GameState, u: Unit): number | null {
   const t = firstAliveTarget(s, u);
   if (!t) return null;
+  /* 跨图（目标在另一张图）：坐标差没意义，不加移动力（下一回合会直接传送过去） */
+  if (boardIdOf(t) !== boardIdOf(u)) return null;
   return Math.abs(t.x - u.x) + Math.abs(t.y - u.y);
 }
 
@@ -213,11 +212,10 @@ export function resetRage(u: Unit): void {
 /** 第一个「还活着、且没有被列入无视」的目标（同图）。没有 → null。 */
 export function firstWantedTarget(s: GameState, u: Unit): Unit | null {
   const real = pickLiveState(s, u);
-  const myBoard = boardIdOf(u);
   const ignored = new Set(ignoreListOf(u));
   for (const id of targetsOf(u)) {
     if (ignored.has(id)) continue;
-    const t = real.units.find((x) => x.id === id && x.hp > 0 && boardIdOf(x) === myBoard);
+    const t = real.units.find((x) => x.id === id && x.hp > 0);
     if (t) return t;
   }
   return null;

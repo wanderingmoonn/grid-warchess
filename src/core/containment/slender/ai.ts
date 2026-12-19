@@ -213,6 +213,15 @@ export const SLENDER_AI: UnitAiProfile = {
     // 换了目标 → 攻击力翻倍记录清零（回到基础）
     syncRageWithTarget(me, target.id);
 
+    /*
+     * 2026-12-20 跨图（步影随形）：目标在另一张图（地球/口袋次元）→ 移动力加了也没用，
+     * 由 hooks.onTurnStart 直接传送到目标附近。这里若还没传（理论上不会到这）→ 不动，
+     * 别在本图上朝它的坐标乱走。
+     */
+    if (boardIdOf(target) !== boardIdOf(me)) {
+      return { claim: { actions: [], reason: '瘦长鬼影：目标在另一张图（等传送）' } };
+    }
+
     const left = attacksRemaining(c);
 
     // 1) 直线连线上第一个挡路的 → 先打掉它
