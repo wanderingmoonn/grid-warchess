@@ -351,6 +351,7 @@ import {
   idx,
   inBounds,
   incomeOf,
+  cityIncomeOf,
   mineCount,
   incomeResOf,
   movePower,
@@ -9738,50 +9739,86 @@ test('旧回放保持入驻时自动重建', () => {
   assert.ok(!intoCity, `没钱就不该往废墟里走，实际 ${JSON.stringify(b)}`);
 });
 
-test('战役2.0按地图规模配对布矿，换先手、读档和回放不改变矿址', () => {
-  for (const [size, count] of [[12,2],[16,4],[20,6],[24,8],[32,10],[64,18]] as const) {
+test('战役2.0不布矿、不扣城收，同种子开局、换先手、读档和战报都保留河流规则', () => {
+  for (const size of [12,16,20,24,32,64] as const) {
     const cfg = { ...DEFAULT_CONFIG, size, firstSide:'A' as const };
     const base = createMatch(cfg, 121605);
     const s = createMatch({ ...cfg, campaignV2:true }, 121605);
     assert.deepEqual(s.tiles, base.tiles);
     assert.deepEqual(s.cities, base.cities);
     assert.deepEqual(s.units, base.units);
-    assert.equal(s.mineSites?.length, count);
-    assert.equal(new Set(s.mineSites!.map(p => p.y * size + p.x)).size, count);
-    assert.deepEqual(createMatch({ ...s.config, firstSide:'B' }, 121605).mineSites, s.mineSites);
+    assert.equal(s.config.campaignEconomy, 'river');
+    assert.equal(s.mineSites, undefined);
+    // 开局还赠送农民、牧民，比较城市收入时不能混入这部分。
+    for (const city of s.cities) assert.equal(cityIncomeOf(s,city), cityIncomeOf(base,city));
+    assert.equal(createMatch({ ...s.config, firstSide:'B' }, 121605).mineSites, undefined);
     const back = decodeGameState(encodeGameState(s))!;
-    assert.equal(back.config.campaignV2, true);
-    assert.deepEqual(back.mineSites, s.mineSites);
+    assert.equal(back.config.campaignEconomy, 'river');
+    assert.equal(back.mineSites, undefined);
     const replay = buildReplay({config:s.config, seed:s.seed, actions:[{ type:'END_TURN' }]});
     assert.ok(replay.ok);
-    assert.deepEqual(replay.session.finalState.mineSites, s.mineSites);
+    assert.equal(replay.session.finalState.config.campaignEconomy, 'river');
+    assert.equal(replay.session.finalState.mineSites, undefined);
   }
 });
 
-test('战役2.0只折算经济兵自身产金，矿金足额叠加，原主重建同时生效', () => {
+test('战役2.0经济兵先按75%取整再临水翻倍，收入预览、合计和原主重建一致', () => {
   const s = createMatch({ ...DEFAULT_CONFIG, size:16, firstSide:'A', campaignV2:true }, 121605);
-  const [m,n] = s.mineSites!;
   const a = findUnit(s,'A','militia');
-  const b = s.units.find(u => u.owner === 'A' && u.id !== a.id && u.type === 'militia')!;
-  s.units = [a,b];
+  s.units = [a];
   const base = incomeOf(s,'A');
-  assert.equal(base,84);
-  Object.assign(a,m);
-  assert.equal(incomeOf(s,'A'),base+30);
-  Object.assign(b,n);
-  assert.equal(incomeOf(s,'A'),base+60);
-  a.type = 'lumberjack';
-  s.tiles[a.y*s.w+a.x]!.terrain = 'forest';
-  s.tiles[a.y*s.w+a.x-1]!.terrain = 'water';
-  const classic = { ...s, config:{ ...s.config, campaignV2:undefined }, mineSites:undefined };
-  assert.equal(unitIncome(classic,a),15);
-  assert.equal(unitYieldAt(s,a,a.x,a.y).gold,37);
-  assert.equal(incomeOf(s,'A'),base+67);
+  assert.equal(base, citiesOf(s,'A').reduce((sum,city) => sum + eraDef(city.era).cityIncome, 0));
+  Object.assign(a,{ type:'lumberjack', x:7, y:7 });
+  const i = a.y*s.w+a.x;
+  for (const tile of s.tiles) tile.terrain = 'plain';
+  s.tiles[i]!.terrain = 'forest';
+  const def = s.unitTypes.lumberjack!;
+  s.unitTypes = { ...s.unitTypes, lumberjack:{ ...def, incomeByTerrain:{forest:20,plain:7,hill:1} } };
+  const dry = unitIncome(s,a);
+  assert.equal(dry, 20 * 0.75);
+  const classic = { ...s, config:{ ...s.config, campaignV2:undefined, campaignEconomy:undefined } };
+  assert.equal(unitIncome(classic,a),20);
+  for (const kind of ['water','bridge','deep','shallow'] as const) {
+    s.tiles[i-1]!.terrain = kind;
+    assert.equal(unitIncome(classic,a),20 + CONFIG.riverTradeBonus);
+    assert.equal(unitIncomeAt(s,a,7,7),dry*2);
+    assert.equal(unitYieldAt(s,a,7,7).gold,dry*2);
+    assert.equal(incomeOf(s,'A'),base+dry*2);
+  }
+  s.tiles[i+1]!.terrain = 'water';
+  assert.equal(unitIncome(s,a),dry*2);
+  s.tiles[i]!.terrain = 'plain';
+  assert.equal(unitIncome(s,a),Math.floor(7 * 0.75)*2);
+  s.tiles[i]!.terrain = 'hill';
+  assert.equal(unitIncome(s,a),2);
+  s.tiles[i]!.terrain = 'city';
+  assert.equal(unitIncome(s,a),0);
+  s.unitTypes.lumberjack = { ...def, category:'building', incomeByTerrain:undefined, income:20 };
+  assert.equal(unitIncome(s,a),20*2);
   const city = citiesOf(s,'A')[0]!;
   city.maxHp = 45;
   city.formerOwner = 'A';
-  assert.equal(rebuiltCityHp(s,city,'A'),23);
-  assert.equal(rebuiltCityHp(s,city,'B'),14);
+  assert.ok(rebuiltCityHp(s,city,'A') > rebuiltCityHp(classic,city,'A'));
+  assert.equal(rebuiltCityHp(s,city,'B'),rebuiltCityHp(classic,city,'B'));
+});
+
+test('未标记经济版本的战役2.0旧战报与存档仍按矿区和减半收入结算', () => {
+  const config = { ...DEFAULT_CONFIG, size:16, firstSide:'A' as const, campaignV2:true };
+  const replay = buildReplay({config, seed:121605, actions:[{ type:'END_TURN' }]});
+  assert.ok(replay.ok);
+  const s = replay.session.finalState;
+  assert.equal(s.mineSites?.length,4);
+  delete s.config.campaignEconomy;
+  const back = decodeGameState(encodeGameState(s))!;
+  assert.equal(back.config.campaignEconomy,'mines');
+  const a = findUnit(back,'A','militia');
+  back.units = [a];
+  assert.equal(incomeOf(back,'A'),84);
+  Object.assign(a,back.mineSites![0]);
+  a.type = 'lumberjack';
+  back.tiles[a.y*back.w+a.x]!.terrain = 'forest';
+  back.tiles[a.y*back.w+a.x-1]!.terrain = 'water';
+  assert.equal(unitIncome(back,a),37);
 });
 
 test('两翼争夺与经典同图，交换先手不改变矿址或地形，战报能复原', () => {

@@ -1670,6 +1670,8 @@ export interface MatchConfig {
   facilityRules?: 'legacy' | 'neutral';
   /** 双人标准战役的组合规则。下方两个旧开关仅保留给历史对局和回放。 */
   campaignV2?: boolean;
+  /** 新战役采用临水翻倍，mines 仅供旧存档和战报还原。 */
+  campaignEconomy?: 'river' | 'mines';
   /** 首轮试验的原主重建规则。 */
   fortifiedRebuild?: boolean;
   /** 第二阶段试验的固定双矿规则。 */

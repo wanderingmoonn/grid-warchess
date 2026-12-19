@@ -14,7 +14,7 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
-import { CITY_DIVERSION, MINE_GOLD, mineTarget, supportsMines } from '../core/campaign-mines.ts';
+import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-economy.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
@@ -425,7 +425,7 @@ export function openSetupPanel(
       commanderMode: initial.commanderMode === true,
       godMode: initial.godMode === true,
       draftMode: initial.draftMode === true,
-      ...(initial.campaignV2 && supportsMines(initial) ? { campaignV2: true } : {}),
+      ...(initial.campaignV2 && supportsCampaignV2(initial) ? { campaignV2: true } : {}),
       // 两档选卡时限：不传就是规则层那对默认值（禁用 25s / 选人 30s）
       draftBanMs: initial.draftBanMs,
       draftPickMs: initial.draftPickMs,
@@ -1146,7 +1146,7 @@ export function openSetupPanel(
        * 地图页（关卡自带地图）、关卡页（选中态）四处都要读它。
        */
       const levelOn = !!config.level;
-      const showCampaign = supportsMines(config);
+      const showCampaign = supportsCampaignV2(config);
       const campaign = showCampaign && !!config.campaignV2;
       // 关卡局不开放沙盒、观战和选卡。
       const roleLock = levelOn;
@@ -1450,8 +1450,8 @@ export function openSetupPanel(
                 <button class="chip ${campaign ? 'active' : ''}" data-rebuild-mode="v2" aria-pressed="${campaign}">战役2.0</button>
               </div>
               <div class="field-hint">${campaign
-                ? `预计 <b data-mine-target>${mineTarget(config.fixedMap ? Math.min(config.fixedMap.w, config.fixedMap.h) : config.size)}</b> 处金矿，每处驻军每回合 +${MINE_GOLD} 金。地形受限时矿数会减少。每城少产 ${CITY_DIVERSION} 金，经济兵常规产金减半，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
-                : `沿用经典收入和重建耐久。选择战役2.0可争夺金矿、提高原主重建耐久。`}</div>
+                ? `经济单位基础产金降至 ${CAMPAIGN_ECONOMY_PERCENT}%（向下取整，正产出最低 1 金）。经济单位和经济建筑临水产金翻倍，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
+                : `沿用经典收入和重建耐久。选择战役2.0可启用临水产金翻倍和原主重建耐久加成。`}</div>
             </section>` : ''}
             <section class="field">
               <div class="field-label">
@@ -3427,7 +3427,7 @@ export function openSetupPanel(
       }
 
       const rebuildMode = target.closest<HTMLElement>('[data-rebuild-mode]')?.dataset.rebuildMode;
-      if (rebuildMode && supportsMines(config)) {
+      if (rebuildMode && supportsCampaignV2(config)) {
         if (rebuildMode === 'v2') config.campaignV2 = true;
         else delete config.campaignV2;
         paint();
@@ -3765,8 +3765,6 @@ export function openSetupPanel(
      */
     const applySizeInput = (input: HTMLInputElement, commit: boolean): void => {
       config.size = clampBoardSize(input.value);
-      const count = mask.querySelector<HTMLElement>('[data-mine-target]');
-      if (count && !config.fixedMap) count.textContent = String(mineTarget(config.size));
       mask.querySelectorAll<HTMLElement>('[data-size]').forEach((el) => {
         el.classList.toggle('active', Number(el.dataset.size) === config.size);
       });

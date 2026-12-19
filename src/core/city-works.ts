@@ -19,6 +19,7 @@
  *      产出平庸、耐久 +35%，于是最划算的用法是把它修在隘口上堵路。
  */
 
+import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { earthW, earthTiles } from './query.ts';
 import { navigable } from './config.ts';
 import { increaseCityMaxHp } from './city.ts';
@@ -280,7 +281,7 @@ function econResAt(def: UnitTypeDef, terrain: Terrain): 'gold' | 'food' | 'mater
  * 为什么不直接调 `rules.unitYield` 累加：那会让 `city-works → rules → expansions
  * → city-works` 成环，模块初始化顺序一旦变了就是 TDZ 崩。这里的口径写死成
  * "兵种表 × 脚下地形"，和 `modifyYield` 用的是同一个 `econResAt`，
- * 差一样东西：**临水贸易加成**（那 3 金是"靠水吃水"的补贴，不算进税基）。
+ * 差一样东西：**临水贸易加成**（经典的额外金币和战役2.0的翻倍部分均不算进税基）。
  *
  * 税官自己不算进税基——否则"N 个税官互相收税"会越叠越高。
  */
@@ -302,7 +303,9 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
 
     if (def.category === 'economy') {
       // 'gold' = 站在城里收钱，那份钱不变成粮材，也就不该计税
-      if (econResAt(def, terrain) !== 'gold') total += gold;
+      if (econResAt(def, terrain) !== 'gold') {
+        total += riverEconomy(s.config) ? campaignEconomyGold(s.config, def, gold) : gold;
+      }
     } else if (isEcoBuilding(def)) {
       // 经济建筑：磨坊磨粮、工厂出材，折的是八成（见 ECO_OUTPUT_SHARE）
       total += Math.max(1, Math.round(gold * ECO_OUTPUT_SHARE));

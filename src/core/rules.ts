@@ -18,7 +18,8 @@
  * （见 ability-hooks.ts 的说明）。以前这一层是一长串 `if (hasAbility(def,'xxx'))`，
  * 于是每加一个扩展兵种都要改这个文件，rules.ts 慢慢变成了一张兵种清单。
  */
-import { campaignEconomyGold, CITY_DIVERSION, mineGold, type MineSite } from './campaign-mines.ts';
+import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
+import { CITY_DIVERSION, mineGold, type MineSite } from './campaign-mines.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -5434,19 +5435,21 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
     for (const [id, n] of Object.entries(def.yield)) add(id, n);
   }
 
-  if ((out[GOLD] ?? 0) > 0 && adjacentToWater(s, u.x, u.y, boardIdOf(u))) {
-    // 桥面也要算"临水"：桥架在水上，桥下还是水。
-    // 只判 water 的话，玩家在河边修一座桥，反而把这一带的贸易加成弄没了——
-    // 这是实打实踩过的 bug（建桥之后沿岸农民全少 3 金收入）。
-    add(GOLD, CONFIG.riverTradeBonus);
+  const river = riverEconomy(s.config);
+  const gold = out[GOLD] ?? 0;
+  if (gold > 0) {
+    // 相邻多格水域也只算一次。浅流、深水和桥下的河水同样计入。
+    const nearWater = adjacentToWater(s, u.x, u.y, boardIdOf(u));
+    if (river) out[GOLD] = campaignEconomyGold(s.config, def, gold) * (nearWater ? 2 : 1);
+    else if (nearWater) add(GOLD, CONFIG.riverTradeBonus);
   }
 
   let yields = out;
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyYield) yields = e.hooks.modifyYield({ state: s, unit: u, yields });
   }
-  // 先折算含临水和扩展修正的经济兵产金，最后单独加矿金。非金币资源保持原值。
-  if (s.config.campaignV2 && yields[GOLD]) {
+  // 旧矿区规则先结算临水和扩展，再折半，最后单独加矿金。
+  if (s.config.campaignV2 && !river && yields[GOLD]) {
     yields = { ...yields, [GOLD]: campaignEconomyGold(s.config, def, yields[GOLD]) };
   }
   if (s.mineSites && canWorkMine(s, u)) {

@@ -524,25 +524,25 @@ const tag =
 await goto(BASE);
 await evaluate('localStorage.clear()');
 
-if (ARGS.includes('mines')) {
+if (ARGS.includes('campaign-river') || ARGS.includes('mines')) {
   try {
     const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
     const start = createMatch({ ...DEFAULT_CONFIG, size:20, firstSide:'A', campaignV2:true, aiSeats:['B'] }, 121605);
-    if (start.mineSites?.length !== 6) throw Error('缺少矿区');
+    if (start.mineSites || start.config.campaignEconomy !== 'river') throw Error('临水规则未启用');
     await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
     for (const angle of ['flat', 'angled']) {
       await goto(BASE + '?loadSave=1&view=' + angle + theme);
       if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
       await sleep(450);
-      await shot(`mines-${angle}-${tag}`);
+      await shot(`campaign-river-${angle}-${tag}`);
       const ok = await evaluate(`(() => {
         const stat = document.querySelector('[data-ref="battle-income"]');
         const mines = document.querySelector('[data-ref="battle-mines"]');
         const amounts = document.querySelector('.battle-status-amounts');
-        return stat && mines && amounts && mines.textContent.includes('0/6') &&
-          mines.getBoundingClientRect().right <= amounts.getBoundingClientRect().right + 1;
+        return stat && mines?.hidden && amounts && stat.getBoundingClientRect().width > 0 &&
+          stat.getBoundingClientRect().right <= amounts.getBoundingClientRect().right + 1;
       })()`);
-      if (!ok) throw Error('矿区或收入显示不全');
+      if (!ok) throw Error('隐藏矿区或显示收入失败');
     }
   } finally {
     proc.kill();

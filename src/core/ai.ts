@@ -72,6 +72,7 @@ import {
   stepCostBetween,
   produceAt,
   underConstruction,
+  unitIncomeAt,
   unitYield,
   unitsOf,
   unitInLayerOn,
@@ -98,7 +99,7 @@ import { royalComboBonus } from './fantasy/ai.ts';
 import { canUseType, eraWindowOk } from './draft.ts';
 import { isArmed, orderDirectiveOf } from './rules.ts';
 import { mineMoveScore } from './ai-mines.ts';
-import { campaignEconomyGold } from './campaign-mines.ts';
+import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
@@ -2368,7 +2369,9 @@ function scoreMoveInner(
 
   // 经济单位：哪儿赚得多去哪儿
   if (def.incomeByTerrain || typeof def.income === 'number') {
-    const gain = incomeAt(s, def, x, y) - incomeAt(s, def, unit.x, unit.y);
+    const gain = riverEconomy(s.config)
+      ? unitIncomeAt(s, unit, x, y) - unitIncomeAt(s, unit, unit.x, unit.y)
+      : incomeAt(s, def, x, y) - incomeAt(s, def, unit.x, unit.y);
     const base = gain * 4 - 1.5;
     if (aiLevelOf(s) === 'basic') return base;
 

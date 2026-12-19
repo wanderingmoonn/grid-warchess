@@ -21,7 +21,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
-import { UNIT_TYPES } from '../src/core/config.ts';
+import { CITY, UNIT_TYPES } from '../src/core/config.ts';
+import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
@@ -2855,7 +2856,7 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   assert.equal(doc.querySelector('[data-ailevel]'), null, '热座模式不该有难度选项');
 });
 
-check('标准战役只显示经典和战役2.0，切换保留种子并显示布矿目标', () => {
+check('标准战役只显示经典和战役2.0，切换保留种子并显示临水规则', () => {
   assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
   assert.equal(doc.querySelectorAll('[data-rebuild-mode]').length, 2);
   const seed = doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')!;
@@ -2865,16 +2866,12 @@ check('标准战役只显示经典和战役2.0，切换保留种子并显示布�
   assert.equal(doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')?.value, '121605');
   assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
   assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
-  assert.match(doc.querySelector('.start-advanced')!.textContent!, /金矿.*30 金.*减半.*50%/);
-  const size = doc.querySelector<HTMLInputElement>('[data-field="size"]')!;
-  const before = size.value;
-  for (const [input, count] of [['12','2'], ['16','4'], ['20','6'], ['24','8']] as const) {
-    size.value = input;
-    size.dispatchEvent(new window.Event('input', { bubbles:true }));
-    assert.equal(doc.querySelector('[data-mine-target]')?.textContent, count);
-  }
-  size.value = before;
-  size.dispatchEvent(new window.Event('input', { bubbles:true }));
+  const rules = doc.querySelector('.start-advanced')!.textContent!;
+  assert.ok(rules.includes(`${CAMPAIGN_ECONOMY_PERCENT}%`));
+  assert.ok(rules.includes(`${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%`));
+  assert.match(rules, /临水.*翻倍/);
+  assert.doesNotMatch(rules, /金矿|矿区|减半/);
+  assert.equal(doc.querySelector('[data-mine-target]'), null);
   click('[data-rebuild-mode="classic"]');
   assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
 });
