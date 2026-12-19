@@ -6,7 +6,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/slender.test.ts`
  */
 import { test, assert, fresh, place2, stats } from '../support.ts';
-import { refreshMemory, applyAction, abilityApi, addSeat, movePower, attacksPerTurn } from '../../../src/core/rules.ts';
+import { refreshMemory, applyAction, abilityApi, addSeat, movePower, attacksPerTurn, searchMovement } from '../../../src/core/rules.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
@@ -16,7 +16,6 @@ import {
   SLENDER_GAZE,
   SLENDER_STRIDE,
   SLENDER_IMMORTAL,
-  SLENDER_PACE,
   SLENDER_IMMORTAL_DEPTH,
   targetsOf,
   pushTargets,
@@ -99,12 +98,14 @@ export function run() {
     assert.equal(attacksPerTurn(s, sl), 4, '攻击次数 4');
   });
 
-  test('S1 能力：四个能力都在（注视记恨 / 步影随形 / 不死之身 / 踱步），锁血深度 1000', () => {
+  test('S1 能力：四个能力都在（记恨 / 步影随形 / 不死之身 / 愈杀愈强 / 无视），锁血深度 1000；「踱步」只是 AI 行为不是词条', () => {
     const s = flat();
     const d = s.unitTypes[SLENDER];
-    for (const id of [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_PACE]) {
+    for (const id of [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE, SLENDER_IGNORE]) {
       assert.ok(d.abilities.includes(id), `能力 ${id} 应在兵种上`);
     }
+    assert.equal(d.abilities.includes('slender-pace'), false, '踱步不该挂成兵种能力（不是词条）');
+    assert.equal(CONTAINMENT.abilities.some((a) => a.id === 'slender-pace'), false, '词条表里不该有「踱步」');
     assert.equal(SLENDER_IMMORTAL_DEPTH, 1000, '锁血信息深度 1000');
     const ab = CONTAINMENT.abilities.find((a) => a.id === SLENDER_IMMORTAL);
     assert.equal(ab.infoDepth, 1000, '能力定义的 infoDepth 也是 1000');
@@ -309,6 +310,8 @@ export function run() {
   });
 
   run2();
+  run3();
+  run4();
 }
 
 // ── 2026-12-20 追加：城市挡路者 / 愈杀愈强 / 无视名单 ──
@@ -421,5 +424,92 @@ export function run2() {
     recordStrikeOnSlender(sl, m.id, 5); // 掉血了 → 清零
     assert.equal(isIgnored(sl, m.id), false, '中间掉过血就不算“打很久不掉血”');
     assert.equal(rageOf(sl).zeroHits, 0, '0 伤害计数清零');
+  });
+}
+
+// ── 2026-12-20 追加：站在城市废墟上卡死 ──
+export function run3() {
+  console.log('\n瘦长鬼影 · 废墟上卡死（2026-12-20）');
+
+  test('S21 站在城市废墟上：动作必须是真的走得了的（不能被 doMove 以“目标格不可达”拒掉）', () => {
+    const s = flat();
+    const city = { id: 'c1', owner: null, formerOwner: 'B', x: 8, y: 8, size: 2, hp: 0, maxHp: 60, era: 1, ruined: true } as never;
+    s.cities.push(city);
+    for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) {
+      const t = s.tiles[(8 + dy) * s.w + (8 + dx)];
+      t.terrain = 'city';
+      t.cityId = 'c1';
+    }
+    const sl = place2(s, 'A', SLENDER, 8, 8); // 站在废墟格上
+    toSlenderSeat(s, sl);
+    const foe = place2(s, 'B', 'militia', 9, 9); // 对角 2 格，民兵视野 2 → 看得到它
+    refreshMemory(s);
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    assert.deepEqual(targetsOf(sl), [foe.id], '记仇名单里有那个敌人');
+    const claim = askSlender(s, sl);
+    assert.ok(claim.actions.length > 0, '应该给出动作');
+    assert.equal(claim.actions[0].type, 'MOVE', '先朝目标走');
+    const r = applyAction(s, { ...claim.actions[0], unitId: sl.id });
+    assert.equal(r.ok, true, `动作必须是引擎接受得了的（实际：${r.ok ? '' : (r as { reason?: string }).reason}）`);
+  });
+
+  test('S22 站在城市废墟上、没目标：踱步的一步也必须走得了（不能卡在原地）', () => {
+    const s = flat();
+    s.cities.push({ id: 'c1', owner: null, formerOwner: 'B', x: 8, y: 8, size: 2, hp: 0, maxHp: 60, era: 1, ruined: true } as never);
+    for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) {
+      const t = s.tiles[(8 + dy) * s.w + (8 + dx)];
+      t.terrain = 'city';
+      t.cityId = 'c1';
+    }
+    const sl = place2(s, 'A', SLENDER, 8, 8);
+    toSlenderSeat(s, sl);
+    refreshMemory(s);
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    assert.deepEqual(targetsOf(sl), [], '没人看到它');
+    const claim = askSlender(s, sl);
+    assert.equal(claim.actions[0].type, 'MOVE', '踱步');
+    const r = applyAction(s, { ...claim.actions[0], unitId: sl.id });
+    assert.equal(r.ok, true, `踱步那一步必须走得了（实际：${r.ok ? '' : (r as { reason?: string }).reason}）`);
+  });
+}
+
+// ── 2026-12-20 追加：海洋（深水）也拦不住 ──
+export function run4() {
+  console.log('\n瘦长鬼影 · 海洋（2026-12-20）');
+
+  test('S23 海洋（深水/外海）也拦不住：能穿过去、能站在海里，步耗 1', () => {
+    const s = flat();
+    // 5..9 列全是深水（外海），目标在海对岸
+    for (let y = 0; y < 16; y += 1) for (let x = 5; x <= 9; x += 1) s.tiles[y * s.w + x].terrain = 'deep';
+    const sl = place2(s, 'A', SLENDER, 4, 8);
+    toSlenderSeat(s, sl);
+    refreshMemory(s);
+    // 站海边：海里的格子可达（能走进去）
+    const reach = searchMovement(s, sl);
+    assert.ok(reach.has(8 * s.w + 5), '深水格 (5,8) 可达');
+    assert.ok(reach.has(8 * s.w + 6), '深水格 (6,8) 可达（海里走得动）');
+    // 直接走一步进海：引擎接受
+    s.current = sl.owner;
+    const r = applyAction(s, { type: 'MOVE', unitId: sl.id, x: 5, y: 8 } as never);
+    assert.equal(r.ok, true, `能走进深水（实际：${r.ok ? '' : (r as { reason?: string }).reason}）`);
+    const moved = (r as { state?: typeof s }).state;
+    const sl2 = moved?.units.find((u) => u.id === sl.id);
+    assert.equal(sl2?.x, 5, '站到深水格上');
+    // 站在海里还能继续动（不被“淹死/搁浅”拦）
+    if (moved && sl2) {
+      const reach2 = searchMovement(moved, sl2);
+      assert.ok(reach2.size > 0, '站在海里仍有可达格');
+    }
+  });
+
+  test('S24 海洋也拦不住：整个 5 格宽的海可以一气走穿（步耗不是 99）', () => {
+    const s = flat();
+    for (let y = 0; y < 16; y += 1) for (let x = 5; x <= 9; x += 1) s.tiles[y * s.w + x].terrain = 'deep';
+    const sl = place2(s, 'A', SLENDER, 4, 8);
+    toSlenderSeat(s, sl);
+    refreshMemory(s);
+    const reach = searchMovement(s, sl);
+    // 5 格海 + 对岸一格：移动力至少 4+距离加成，5 格内可达（deep 每格只算 1 步）
+    assert.ok(reach.has(8 * s.w + 8), '能走到海对面（跨海步耗不是 99）');
   });
 }

@@ -7,10 +7,10 @@
  *   · 「注视·记恨」（slender-gaze）：任何敌对单位的实际视野罩住它 → 记住那个单位
  *     （custom['slender:targets']，按被看到的顺序排队）；谁先被看到谁先死；
  *   · 「步影随形」（slender-stride）：移动力按离目标距离加成（每 3 格 +1，永不封顶）；
- *     能穿所有陆地地形与敌军（terrainPhase + passThrough）；与目标直线连线上挡路的顺手打掉；
+ *     能穿所有地形（含海洋/深水）与敌军（terrainPhase + passThrough）；与目标直线连线上挡路的顺手打掉；
  *   · 「不死之身」（slender-immortal）：锁血——永远一直锁、任何掉血都免掉；信息深度 1000
  *     （常规穿甲/破甲都比它浅，直接无效）；
- *   · 「踱步」（slender-pace）：没有目标时在相邻 2 格来回挪。
+ *   · 没有目标时在相邻 2 格来回挪（只是 AI 行为，不是词条，不挂能力表）。
  *
  * 不可造（summonedOnly）；生成时认领独立席位 `@slender`：同类同席不互打，别席都是敌人。
  */
@@ -23,7 +23,6 @@ export const SLENDER = 'slender-man';
 export const SLENDER_GAZE = 'slender-gaze';         // 被看到 → 记仇
 export const SLENDER_STRIDE = 'slender-stride';     // 距离加速 + 穿地形 + 打直线挡路
 export const SLENDER_IMMORTAL = 'slender-immortal'; // 锁血（信息深度 1000）
-export const SLENDER_PACE = 'slender-pace';         // 没目标时来回踱步
 export const SLENDER_ESCALATE = 'slender-escalate'; // 对同一目标，每次基础攻击力翻倍；换目标回到基础
 export const SLENDER_IGNORE = 'slender-ignore';     // 打很久也不掉血的 → 列入「无视」名单，不再追杀
 
@@ -52,5 +51,5 @@ export const SLENDER_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'slender-stalk',
-  abilities: [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_PACE, SLENDER_ESCALATE, SLENDER_IGNORE],
+  abilities: [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE, SLENDER_IGNORE],
 };

@@ -15,7 +15,7 @@ import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts
 import { boardIdOf } from '../../board.ts';
 import { reachableTilesOf, sameTeam } from '../../query.ts';
 import { SLENDER } from './data.ts';
-import { firstAliveTarget, firstWantedTarget, targetsOf, syncRageWithTarget, resetRage } from './targets.ts';
+import { firstAliveTarget, firstWantedTarget, targetsOf, syncRageWithTarget, resetRage, pickLiveState } from './targets.ts';
 import { firstBlockerOnLine, lineBetween, type LineBlocker } from './line.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
@@ -38,24 +38,37 @@ function setPace(u: Unit, p: Pace | null): void {
   u.custom = c;
 }
 
-/** 这一回合能走到的落点（引擎可达集；含步耗，不含原地） */
+/**
+ * 这一回合能走到的落点（引擎可达集；含步耗，不含原地）。
+ *
+ * ⚠️ 2026-12-20 修（实机 bug：站在城市废墟上后再也不动）：
+ * `reachableTilesOf` 是按**视角里那一份地图**算的（`c.state`），而 `doMove` 是在**真局**上按真地图算。
+ * 视角里地图的"城是不是废墟"可能和真局对不上（废墟是随视野刷新的记忆），
+ * 算出来的可达集就和 `doMove` 的判定不一致 → 鬼影提出一个真局拒掉的动作（"目标格不可达"），
+ * 直接被拒、动作进 `rejected`，下一手还是同一个动作 → 永远卡住。
+ * 所以这里在**真局**上直接问引擎拿可达集：用的就是 `doMove` 的那把尺子。
+ */
 function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
-  const board = boardIdOf(c.unit);
-  const reach = reachableTilesOf(c.state, c.unit);
+  const realState = pickLiveState(c.state, c.unit);
+  const realUnit = realState.units.find((x) => x.id === c.unit.id) ?? c.unit;
+  const board = boardIdOf(realUnit);
+  const reach = reachableTilesOf(realState, realUnit);
   const out: Array<{ x: number; y: number; d: number }> = [];
   if (!reach || reach.size === 0) return out;
-  const w = c.state.boards?.[board]?.w ?? c.state.w;
+  const w = realState.boards?.[board]?.w ?? realState.w;
   for (const [i, cost] of reach) {
     const x = i % w;
     const y = Math.floor(i / w);
-    if (x === c.unit.x && y === c.unit.y) continue;
+    if (x === realUnit.x && y === realUnit.y) continue;
     out.push({ x, y, d: cost });
   }
   return out;
 }
 
 function canStand(c: UnitAiCtx, x: number, y: number): boolean {
-  return c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type);
+  /* 同 steps：站在废墟上一类的情形，视角里的城况可能和真局对不上 → 问真局 */
+  const realState = pickLiveState(c.state, c.unit);
+  return c.api.canStandAt(realState, boardIdOf(c.unit), x, y, c.unit.type);
 }
 
 /** 这回合还剩几次攻击（和孽蜥同口径） */

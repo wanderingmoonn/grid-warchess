@@ -63,7 +63,7 @@
   - 这样「离得越远来得越快」——它一被看见就冲你来了。
 
 ### 3.2 地形不挡它
-- **穿地形**：照恐怖老人的 `terrainPhase`（`elder/phase.ts`）：所有陆地地形（山、河、丘陵）都能走，移动消耗 1。
+- **穿地形**：照恐怖老人的 `terrainPhase`（`elder/phase.ts`）：**所有地形（山、河、丘陵、海洋/深水）**都能走，移动消耗 1（2026-12-20 作者：海洋也拦不住它）。`deep`（外海）步耗原本 99，由 `moveCost` 钩子压到 1。
 - **穿敌军**：照 `passThrough`（可以穿过敌军，但停不下来）。
 - **一回合走不到目标**：就朝目标方向走最大步数；下回合继续（它有加成，很快追上）。
 
@@ -109,7 +109,7 @@
 |---|---|---|
 | 「被谁看到」判定 | 照 `statue/gaze.ts` 的 `statueIsWatched` 反过来：`visionRadiusOf(o)` 罩住它 + `terrainBlocksSight` 没挡住 | 敌方、非建筑；用实际视野 |
 | 记住目标 | `unit.custom['slender:targets'] = [单位 id…]` | 每回合 onTurnStart / AI 里读 |
-| 地形穿行 | `terrainPhase` + `passThrough`（`elder/phase.ts` 的写法：flag + 能力 `hooks: { terrainPhase: true, passThrough: true }`） | 所有陆地地形、穿敌军 |
+| 地形穿行 | `terrainPhase` + `passThrough`（`elder/phase.ts` 的写法：flag + 能力 `hooks: { terrainPhase: true, passThrough: true }`） | 所有地形（含海洋/深水）、穿敌军 |
 | 移动力加成 | `modifyMove`（`ExpansionHooks.modifyMove`：`({ state, unit, move }) => …`） | 离目标越远 +越多 |
 | 锁血 | `ExpansionHooks.absorbDamage`（照 `wax/ward.ts`） | 一直吞掉伤害 |
 | 攻高、攻次高 | 兵种 `atk: 60`、`burst: 4` | 近战 |
@@ -190,3 +190,13 @@
 | 3 | **无视名单**（新能力 `slender-ignore`） | 对同一目标**连续 8 次**（`IGNORE_ZERO_HITS`，先取的数）打到它一点血都不掉 → 目标进 `custom['slender:ignore']`；`firstWantedTarget` 跳过名单里的人（活着也不追），改追下一个；名单里的目标死了不会清（不影响）。 | ✅ |
 
 **测试**：slender.test 加 S15~S20（城市挡路 2 条、愈杀愈强 2 条、无视 2 条），`test:rules` 1579 全绿；规则书重生成（能力 168）。
+
+---
+
+## 11. 2026-12-20 追加：海洋也拦不住（核对现状）
+
+作者问「瘦长鬼影理论上也能穿过海洋，任何地形都拦不住，查一下现状并修改」。
+**核对结果：核心侧本来就已经放行**——`terrainPhase` 让 `terrainWalkable` 对任意地形（含 `deep` 外海 / `water` / `shallow`）返回 true，
+`stepCostInto` 对 `deep` 给的 99 又被能力的 `moveCost` 钩子压成 1；实测海战图（`naval-fleet`）上鬼影能从海里走到对岸、也能站在海里继续行动。
+真正不一致的地方是**措辞**：能力说明一直写「所有**陆地**地形」，而实际放行的是所有地形 → 已改成「能通过所有地形」，注释同步。
+新增测试 S23：`deep`（海洋）与 `water` 上可达、步耗 1、能走过去。
