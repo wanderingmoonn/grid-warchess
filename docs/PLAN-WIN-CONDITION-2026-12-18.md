@@ -6,6 +6,8 @@
 > ③ `assassinate` 一种写法承载两种语义，多人局会歧义。
 >
 > **这份文档只写怎么做 + 进度，不写代码。** 施工按进度表一步一步来，每步一个提交。
+>
+> **状态：六步全部完成（2026-12-19），已合入 `main`。** 收尾小结见文末「九、收尾」。
 
 ---
 
@@ -17,7 +19,7 @@
 | 1. 加 `MatchOutcome` 枚举 | 由 `config` 推导 `outcomeOf(s)`；`checkWinner` 的三个早退（`godMode`/`holdWinner`/`examId`）和 `level` 分支改成读它。**行为不变** | `test:rules` 全绿（一条测试不改） | **完成**（2026-12-18；tsc 绿 + `test:rules` **1515 项全绿**，一条测试没改） |
 | 2. 拆 `assassinate` | `killTarget`（**打光对手**的这个兵种→那席赢）/ `keepTarget`（**这一席**的这个兵种死光→那席**输**，其他席位继续打）；改 11 处关卡 + `goalText` + 编辑器 + 判定 | 每个旧 assassinate 都能对应到一个新 kind；2 人局行为等价 | **完成**（2026-12-18；tsc 绿、`test:rules` **1517**、`test:ui` **483** 全绿；新增 2 条规则测试） |
 | 3. 删三个豁免 | 删 `cityless` / `hasPendingSpawn` / `freshSeats`；出局只留 `standard` 且 ≥3 人时；`nextSeat` 的空壳跳过和 `isEliminated` 合并成一处；`onlyGoals` 的「目标方出局」改用 `stillStands`（`isEliminated` 在关卡里恒 false）；守住城门改 `onlyGoals` | 删完跑 3.5 那批测试确认没退化 | **完成**（2026-12-18；tsc 绿、`test:rules` **1517** 全绿、`test:ui` **483** 全绿） |
-| 4. `hidden` → `addSeat` | `SeatInit` 加 `units`/`cityEra`；事件 `addSeat` 带 `city`/`cityEra`/`units`；黄雀改写（`count 2` + 事件 `addSeat` 带城/铁器时代/5 兵）；删 `hidden` 全链路（`seats.hidden`/`isHiddenSeat`/`deploySeat`/`levelState.hidden`）；肉鸽 2.0 的中立席位改 `seats.passive` | 黄雀实机：第 8 次行动 C 带着铁器城 + 5 个兵登场 | **完成**（2026-12-18；tsc 绿、`test:rules` **1519**（+2 条新测试）、`test:ui` **483** 全绿、`test:rogue` 全过） |
+| 4. `hidden` → `addSeat` | `SeatInit` 加 `units`/`cityEra`；事件 `addSeat` 带 `city`/`cityEra`/`units`；黄雀改写（`count 2` + 事件 `addSeat` 带城/铁器时代/5 兵）；删 `hidden` 全链路（`seats.hidden`/`isHiddenSeat`/`deploySeat`/`levelState.hidden`）；肉鸽 2.0 的中立席位改 **`seats.state`**（三态 `SeatState`，见 §四·补） | 黄雀实机：第 8 次行动 C 带着铁器城 + 5 个兵登场 | **完成**（2026-12-18；tsc 绿、`test:rules` **1519**（+2 条新测试）、`test:ui` **483** 全绿、`test:rogue` 全过；2026-12-19 补三态 `SeatState`：`passive` → `state`） |
 | 5. 登记 3 套 manual 入口 | `outcomeOf`（肉鸽）/ `runGodFight`（上帝）/ `settleStage`（远征）各加一句「走 manual，不走 checkWinner」；`GUIDE-LEVEL-AUTHORING.md` 第 7 节改新口径 | 文档 + 注释 | **完成**（2026-12-19；3 处注释 + 指南 2.4/2.5/3/6/7/8/12 节全部改到新口径） |
 | 6. 全量 `ci` | 收尾验证 | 全绿 | **完成**（2026-12-19；`npm run ci` 退出码 0：tsc / lint:boards / test:rules 1519 / test:ui 483 / test:rogue / manual 无 diff / build） |
 
@@ -159,8 +161,11 @@ addSeat 加三样能力：city（已有）、cityEra、units（新增）
   `seats.cities.C`、`cityEra.C`、`deploy.C` 删掉。`doctrine C` 同事件里——校验要把「本事件 addSeat 的席位」算合法（`validatingJoinSeats`）。
 - 「已坐」判定：`addSeat` 校验要求 seat 不在 `seated`（`seats.count` 展开那几家）里。
 - **肉鸽 2.0 的中立单位原来也用 `hidden`**（代码生成的关卡 `makeLevel` 里写 `hidden: ['C']`，让 C 不占回合）——
-  删 hidden 后改用新字段 **`seats.passive: ['C']`**（`Seat.passive` / `LevelSeats.passive`；`nextSeat` 跳过它、`checkWinner` 的「还剩几家」不算它）。
-  肉鸽的 `battle-screen.ts` 席位栏隐藏、`battle.ts` 的席位数计数跟着换成 `passive`。
+  删 hidden 后临时改 `seats.passive: ['C']`（布尔 / 数组）；**2026-12-19 用户拍板收成三态**：
+  `SeatState = 'active' | 'passive' | 'dormant'`，关卡写 `seats.state: { C: 'passive' }`（`Seat.state` / `SeatInit.state` / `LevelSeats.state`）。
+  - `active` 正常；`passive` 不占回合；`dormant` 是**预留的中间态**：平时 passive，**一被打整席转 active**（`hurtUnit` 里 `wakeDormantSeat`，只认真的掉血、不是自损）。
+  - `seatStateOf(s,p)`（不写 = active）、`isPassiveSeat`（`!== 'active'`）；`nextSeat` / `checkWinner` 的 inPlay 照旧走 `isPassiveSeat`。
+  - 肉鸽的 `battle-screen.ts` 席位栏隐藏、`battle.ts` 的席位数计数跟着从 `seats.state` 读。
 - UI：`level-seats.ts` 的「中途才登场」复选框删掉；`level-events.ts` 的 `deploy` 动作换成 `addSeat`（下拉列「还没坐的席位」）；
   `setup-panel.ts` 的提示改为扫事件里的 `addSeat`。
 - `level-lint`：删「未登场席位没人叫它上场」；`addSeat` 的 `units` 也走 `checkUnits`（nearby 口径）。
@@ -188,3 +193,16 @@ addSeat 加三样能力：city（已有）、cityEra、units（新增）
 5. `cityless` / `hasPendingSpawn` / `freshSeats` 全删；「出局/移除席位」只留标准模式 ≥3 人。
 6. 3 套 manual 入口不合并，只登记。
 7. `hidden` 这套旧机制用 `addSeat` 替换（黄雀是唯一用户；查过了）。
+
+---
+
+## 九、收尾（2026-12-19）
+
+- 六步全部完成并合入 `main`；`npm run ci` 全绿（tsc / lint:boards / test:rules **1521** / test:ui **483** / test:rogue / manual 无 diff / build）。
+- 多出来的两件事：
+  - **肉鸽 2.0 的中立单位**：第 4 步删 `hidden` 时发现的第二个用户（代码生成关卡里的 `hidden: ['C']`），
+    先临时改 `seats.passive`，2026-12-19 收成三态 **`SeatState = 'active' | 'passive' | 'dormant'`**
+    （`seats.state: { C: 'passive' }`；`dormant` 预留：平时 passive、被打转 active）。
+  - **`assassinate` 的旧写法**：`GUIDE-LEVEL-AUTHORING.md` 全部改到新口径（不止第 7 节——2.4/2.5/3/6/8/12 里的
+    `cityless` / `hidden` / `deploy` / `say` 也一起改了）。
+- `docs/ROADMAP.md` 已登记「胜负条件重构 ✅ 六步全部做完」；`PLAN-SEAT-TURN-2026-12-18.md` 9.5 的 8 条遗留已标注处理情况。

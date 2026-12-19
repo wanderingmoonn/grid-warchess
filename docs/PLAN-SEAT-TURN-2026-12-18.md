@@ -405,6 +405,12 @@
 8. **`retireLostSeat`（城被打光撤兵）**：现在看 `isActiveCity`；和「≥3 席战役无城无兵 → 出局」重叠，
    两者是不是一回事，待想。
 
+**后续（2026-12-19）：这 8 条已由「胜负条件重构」处理**（`PLAN-WIN-CONDITION-2026-12-18.md` 六步全做完）：
+① `isEliminated` 改成 `outcomeOf(s) === 'standard' && seatsOf(s).length >= 3`（口径换了，仍看当前席位表）；
+② 仍不真 `removeSeat`（故意留的）；③ `nextSeat` 空壳与 `isEliminated` 合进 `canTakeTurn` ✓；
+④ `cityless` 删掉、改看 `originOwner` ✓；⑤ `hasPendingSpawn` 删掉 ✓；⑥ 三个早退收进 `outcomeOf` 的 `MatchOutcome` 枚举 ✓；
+⑦ 教程 `onlyGoals` 已有；⑧ `retireLostSeat` 删了 `hasPendingSpawn` 那行，仍是独立逻辑。
+
 ---
 
 ## 十、新的步骤顺序（2026-12-18 复盘后整理 · **待拍板**）
