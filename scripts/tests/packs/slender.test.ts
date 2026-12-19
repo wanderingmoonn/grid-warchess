@@ -27,6 +27,15 @@ import {
   firstBlockerOnLine,
   strideBonus,
   SLENDER_HOOKS,
+  SLENDER_ESCALATE,
+  SLENDER_IGNORE,
+  rageMulFor,
+  recordStrikeOnSlender,
+  resetRage,
+  isIgnored,
+  rageOf,
+  firstWantedTarget,
+  IGNORE_ZERO_HITS,
 } from '../../../src/core/containment/slender/index.ts';
 
 function flat() {
@@ -297,5 +306,120 @@ export function run() {
     for (let i = 0; i < 20; i += 1) abilityApi.hurtPhysical(s, sl, 999, {});
     assert.equal(sl.hp, 200, '血量一直是 200');
     assert.ok(s.units.some((u) => u.id === sl.id), '还活着');
+  });
+
+  run2();
+}
+
+// ── 2026-12-20 追加：城市挡路者 / 愈杀愈强 / 无视名单 ──
+
+export function run2() {
+  console.log('\n瘦长鬼影 · 追加（2026-12-20）');
+
+  test('S15 城市当挡路者：线连上有城 → 先去砸城（canSiegeAt 能砸就 SIEGE）', () => {
+    const s = flat();
+    s.cities = [];
+    const sl = place2(s, 'A', SLENDER, 3, 5);
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 12, 5);
+    // 城 2×2 摆在 (7,5) 当挡路者
+    s.cities.push({ id: 'c1', owner: 'B', x: 7, y: 5, size: 2, hp: 60, maxHp: 60, era: 1, ruined: false, kills: 0, moved: false, acted: false } as never);
+    for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) s.tiles[(5 + dy) * s.w + (7 + dx)].terrain = 'city';
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    const blocker = firstBlockerOnLine(s, sl, m, m.id);
+    assert.ok(blocker, '连线上有挡路的');
+    assert.equal(blocker.kind, 'city', '挡路的是城市');
+    const claim = askSlender(s, sl);
+    assert.equal(claim.actions[0].type, 'MOVE', '够不着城 → 先朝能砸城的位置走（或走到城边）');
+  });
+
+  test('S16 城市当挡路者：贴到城边 → 砸城（SIEGE）', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 6, 5);
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 12, 5);
+    s.cities.push({ id: 'c1', owner: 'B', x: 7, y: 5, size: 2, hp: 60, maxHp: 60, era: 1, ruined: false } as never);
+    for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) s.tiles[(5 + dy) * s.w + (7 + dx)].terrain = 'city';
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    const claim = askSlender(s, sl);
+    assert.equal(claim.actions[0].type, 'SIEGE', '贴到城边就砸城');
+    assert.equal(claim.actions[0].cityId, 'c1');
+  });
+
+  test('S17 愈杀愈强：对同一目标，下一次基础攻击力翻倍；换目标回到基础', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 6, 5);
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    // 初始倍率 1
+    assert.equal(rageMulFor(sl, m.id), 1, '一开始不翻倍');
+    recordStrikeOnSlender(sl, m.id, 10);
+    assert.equal(rageMulFor(sl, m.id), 2, '打了一次 → 下一次 ×2');
+    recordStrikeOnSlender(sl, m.id, 10);
+    assert.equal(rageMulFor(sl, m.id), 4, '又打一次 → ×4');
+    recordStrikeOnSlender(sl, m.id, 10);
+    assert.equal(rageMulFor(sl, m.id), 8, '第三次 → ×8（不封顶）');
+    // 换目标 → 回到基础
+    const m2 = place2(s, 'B', 'archer', 5, 6);
+    refreshMemory(s);
+    pushTargets(sl, [m.id, m2.id]);
+    resetRage(sl);
+    assert.equal(rageMulFor(sl, m.id), 1, '换目标后回到基础');
+  });
+
+  test('S18 愈杀愈强落到实战伤害：modifyDamage 对当前目标按 2^n 翻倍', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 6, 5);
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    const baseDmg = CONTAINMENT.hooks.modifyDamage({ state: s, attacker: sl, defender: m, damage: 100 });
+    assert.equal(baseDmg, 100, '没打之前不翻倍');
+    recordStrikeOnSlender(sl, m.id, 5);
+    const d2 = CONTAINMENT.hooks.modifyDamage({ state: s, attacker: sl, defender: m, damage: 100 });
+    assert.equal(d2, 200, '打了一次 → 这一下 ×2');
+    recordStrikeOnSlender(sl, m.id, 5);
+    const d3 = CONTAINMENT.hooks.modifyDamage({ state: s, attacker: sl, defender: m, damage: 100 });
+    assert.equal(d3, 400, '再打一次 → ×4');
+  });
+
+  test('S19 无视名单：打了很多次还是不掉血 → 列入无视，活着也不再追杀（追下一个）', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    const tank = place2(s, 'B', 'militia', 6, 5);
+    const next = place2(s, 'B', 'archer', 5, 7);
+    refreshMemory(s);
+    pushTargets(sl, [tank.id, next.id]);
+    // 打 tank 连续 0 伤害（比如对面对了锁血）
+    for (let i = 0; i < IGNORE_ZERO_HITS; i += 1) recordStrikeOnSlender(sl, tank.id, 0);
+    assert.equal(isIgnored(sl, tank.id), true, 'tank 进无视名单');
+    assert.equal(firstWantedTarget(s, sl)?.id, next.id, '跳过 tank，改追下一个目标');
+    // AI 也跳过：tank 在贴脸位、next 在下方 2 格 → 走向 next（不再去打 tank）
+    const m = place2(s, 'B', 'militia', 6, 5);
+    refreshMemory(s);
+    pushTargets(sl, [m.id, next.id]);
+    for (let i = 0; i < IGNORE_ZERO_HITS; i += 1) recordStrikeOnSlender(sl, m.id, 0);
+    const claim = askSlender(s, sl);
+    assert.equal(claim.actions[0].type, 'MOVE', '不理 tank，朝下一个目标走');
+  });
+
+  test('S20 无视名单：打掉血就清零连续 0 伤害计数（不会误列）', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 6, 5);
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    for (let i = 0; i < IGNORE_ZERO_HITS - 1; i += 1) recordStrikeOnSlender(sl, m.id, 0);
+    recordStrikeOnSlender(sl, m.id, 5); // 掉血了 → 清零
+    assert.equal(isIgnored(sl, m.id), false, '中间掉过血就不算“打很久不掉血”');
+    assert.equal(rageOf(sl).zeroHits, 0, '0 伤害计数清零');
   });
 }

@@ -6,7 +6,9 @@
  *   · 「步影随形」（slender-stride）——移动力按离目标距离加成（`hooks.ts` 的 modifyMove）；
  *     穿所有陆地地形 + 穿敌军（`passThrough` + `terrainPhase` + `moveCost`）；
  *   · 「不死之身」（slender-immortal）——锁血：永远一直锁、任何掉血都免掉；信息深度 1000；
- *   · 「踱步」（slender-pace）——没有目标时在相邻 2 格来回挪（`ai.ts`）。
+ *   · 「踱步」（slender-pace）——没有目标时在相邻 2 格来回挪（`ai.ts`）；
+ *   · 「愈杀愈强」（slender-escalate）——对同一目标每次基础攻击力翻倍，换目标清零（`hooks.ts` 的 modifyStatAtk）；
+ *   · 「无视」（slender-ignore）——打了很久不掉血的目标进「无视」名单（`targets.ts` 的 `custom['slender:ignore']`）。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import {
@@ -14,9 +16,14 @@ import {
   SLENDER_STRIDE,
   SLENDER_IMMORTAL,
   SLENDER_PACE,
+  SLENDER_ESCALATE,
+  SLENDER_IGNORE,
   SLENDER_IMMORTAL_DEPTH,
 } from './data.ts';
 import type { MoveCostCtx } from '../../ability-hooks.ts';
+import { STRIKE_STAGE } from '../../ability-hooks.ts';
+import { recordStrikeOnSlender } from './targets.ts';
+import { SLENDER } from './data.ts';
 
 /** 步影随形：陆地地形步耗一律 1（覆盖山/河/丘陵的全部代价） */
 export function slenderStrideMoveCost(_c: MoveCostCtx): number | undefined {
@@ -54,5 +61,36 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
     name: '踱步',
     summary: '没有被任何人看到时，在相邻的两格之间来回踱步。',
     group: 'move',
+  },
+  {
+    id: SLENDER_ESCALATE,
+    name: '愈杀愈强',
+    summary: '对同一个目标每攻击一次，下一次对它的基础攻击力翻倍；换目标就回到基础攻击力。',
+    group: 'attack',
+    hooks: {
+      /*
+       * 每打中一下：记一次（同一目标 hits+1 → 下次攻击力 = 基础 × 2^hits）。
+       * 这一刀**一点血没掉**（damage ≤ 0，比如对面锁血/护甲全挡）→ zeroHits+1；
+       * 连续 `IGNORE_ZERO_HITS` 次都不掉血 → 目标进「无视」名单、翻倍清零。
+       * （挂在这条能力的 onStrike：核心对每次命中（含 0 伤害）都调 afterDamage 段。）
+       */
+      onStrike: [
+        {
+          stage: STRIKE_STAGE.afterDamage,
+          apply: (c) => {
+            if (c.self.type !== SLENDER) return;
+            if (!c.target || !c.target.id) return;
+            // 只算“打中单位”（城市/建筑不算目标；打建筑是拆挡路，不叠倍率）
+            recordStrikeOnSlender(c.self, c.target.id, c.damage);
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: SLENDER_IGNORE,
+    name: '无视',
+    summary: '对一个目标打了很久它还是不掉血 → 把它列入「无视」名单，就算它活着也不再追杀。',
+    group: 'defense',
   },
 ];

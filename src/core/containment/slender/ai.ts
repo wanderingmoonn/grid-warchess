@@ -15,7 +15,7 @@ import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts
 import { boardIdOf } from '../../board.ts';
 import { reachableTilesOf, sameTeam } from '../../query.ts';
 import { SLENDER } from './data.ts';
-import { firstAliveTarget, targetsOf } from './targets.ts';
+import { firstAliveTarget, firstWantedTarget, targetsOf, syncRageWithTarget, resetRage } from './targets.ts';
 import { firstBlockerOnLine, lineBetween, type LineBlocker } from './line.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
@@ -90,17 +90,60 @@ function attackTarget(c: UnitAiCtx, target: Unit, label: string): UnitAiResult {
   return moveToward(c, target, label);
 }
 
-/** 挡路者：是城市/建筑就 SIEGE 还是 ATTACK？——单位建筑走 ATTACK（targetId），城市走 SIEGE */
+/** 在当前位置能否砸到这座城（逐格问 canSiegeAt：城的 2×2 里总有一格贴着） */
+function canSiegeCityNow(c: UnitAiCtx, city: { id: string; x: number; y: number; size: number }): boolean {
+  const me = c.unit;
+  for (let dy = 0; dy < city.size; dy += 1) {
+    for (let dx = 0; dx < city.size; dx += 1) {
+      if (c.api.canSiegeAt(c.state, me, city as never, city.x + dx, city.y + dy)) return true;
+    }
+  }
+  return false;
+}
+
+/** 站在 spot 上能否砸到这座城 */
+function canSiegeCityAt(c: UnitAiCtx, spot: { x: number; y: number }, city: { id: string; x: number; y: number; size: number }): boolean {
+  const probe: Unit = { ...c.unit, x: spot.x, y: spot.y };
+  for (let dy = 0; dy < city.size; dy += 1) {
+    for (let dx = 0; dx < city.size; dx += 1) {
+      if (c.api.canSiegeAt(c.state, probe, city as never, city.x + dx, city.y + dy)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 挡路者：城市走 SIEGE；建筑/单位走 ATTACK。
+ * 2026-12-19 修（用户报 bug）：之前用「距城市左上角 ≤ 射程+size−1」的近似判够不够得着，
+ * 但真正能不能砸由 `canSiegeAt`（含视线/地形）说了算，近似判会在某些方位判真、
+ * 规则层却拒掉 → 瘦长鬼影站在城边一直提 SIEGE、玩家看它没拆城。
+ * 现在改成：先问 `canSiegeAt`；否的话，走到一个「站上去就能砸」的可走格（走得到就过去），
+ * 走不到就继续朝城走。
+ */
 function attackBlocker(c: UnitAiCtx, b: LineBlocker, label: string): UnitAiResult {
   const me = c.unit;
-  const range = c.def.range ?? 1;
   if (b.kind === 'city') {
     const city = b.city;
-    // 走到城边上 / 直接砸
-    if (dist({ x: city.x, y: city.y }, me) <= range + (city.size - 1)) {
+    if (canSiegeCityNow(c, city)) {
       return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: label } };
     }
-    return moveToward(c, { x: city.x, y: city.y }, label);
+    // 这一回合能走到一个「贴上去就能砸」的格子 → 走过去
+    if (!me.moved) {
+      const spots = steps(c);
+      const best = spots
+        .filter((sp) => canSiegeCityAt(c, sp, city))
+        .sort((a, b2) => a.d - b2.d || a.y - b2.y || a.x - b2.x)[0];
+      if (best) {
+        return {
+          claim: {
+            actions: [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action],
+            reason: `${label}（走到能砸城的位置）`,
+          },
+        };
+      }
+    }
+    // 走不到能砸的位置：朝城的中心走
+    return moveToward(c, { x: city.x + (city.size - 1) / 2, y: city.y + (city.size - 1) / 2 }, label);
   }
   // 建筑/单位
   return attackTarget(c, b.unit, label);
@@ -143,16 +186,19 @@ export const SLENDER_AI: UnitAiProfile = {
     const me = c.unit;
     if (me.type !== SLENDER) return { claim: { actions: [], reason: '瘦长鬼影：不是瘦长鬼影' } };
 
-    const target = firstAliveTarget(c.state, me);
+    // 跳过「无视」名单里还活着但不再追的目标（2026-12-20）
+    const target = firstWantedTarget(c.state, me);
     if (!target) {
-      // 没目标 → 踱步（把旧名单清掉，不横跳）
-      if (targetsOf(me).length > 0) {
-        // 名单里全是死的：清空
+      // 没目标（或全被无视/死了）→ 踱步；旧名单里只剩死的就清掉
+      if (targetsOf(me).length > 0 && !firstAliveTarget(c.state, me)) {
         me.custom = { ...(me.custom ?? {}) };
         delete me.custom['slender:targets'];
       }
+      resetRage(me);
       return pace(c);
     }
+    // 换了目标 → 攻击力翻倍记录清零（回到基础）
+    syncRageWithTarget(me, target.id);
 
     const left = attacksRemaining(c);
 

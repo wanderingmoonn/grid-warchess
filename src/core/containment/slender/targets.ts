@@ -117,3 +117,119 @@ export function strideBonus(distance: number | null): number {
   if (distance === null || !Number.isFinite(distance)) return 0;
   return Math.floor(Math.max(0, distance) / 3);
 }
+
+
+/* ══════════════════════════════════════════════════════════════════
+ * 2026-12-20 追加（用户）：
+ *   · 「愈杀愈强」：对同一目标每攻击一次，下一次基础攻击力翻倍；换目标回基础。
+ *     → `custom['slender:rage'] = { target: id, hits: n }`；翻倍 = 2^n（n = 对该目标已打次数）。
+ *   · 「无视」：对同一目标打了很多次它还是不掉血（一点血都没掉）→ 列入
+ *     `custom['slender:ignore'] = [目标 id…]`：就算它还活着也不再追杀（名单里跳过它）。
+ *   这些是「当前正在追的第一个目标」的状态；换目标时重置。
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 无视名单键 */
+export const SLENDER_IGNORE_KEY = 'slender:ignore';
+/** 翻倍记录键：`{ target: id, hits: 已打次数, hpAt: 上次看到目标血量, zeroHits: 连续0伤害次数 }` */
+export const SLENDER_RAGE_KEY = 'slender:rage';
+
+export interface SlenderRage {
+  target: string;
+  hits: number;
+  /** 连续打了很多次目标还是一点血没掉（= 不掉血） */
+  zeroHits: number;
+}
+
+/** 无视名单（永远不再追杀的目标 id） */
+export function ignoreListOf(u: Unit): string[] {
+  const raw = (u.custom as Record<string, unknown> | undefined)?.[SLENDER_IGNORE_KEY];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((x): x is string => typeof x === 'string' && x.length > 0);
+}
+
+/** 添进无视名单（幂等） */
+export function addIgnored(u: Unit, id: string): void {
+  if (!id) return;
+  const cur = ignoreListOf(u);
+  if (cur.includes(id)) return;
+  u.custom = { ...(u.custom ?? {}), [SLENDER_IGNORE_KEY]: [...cur, id] };
+}
+
+/** 这个目标是不是已被无视 */
+export function isIgnored(u: Unit, id: string): boolean {
+  return ignoreListOf(u).includes(id);
+}
+
+/** 读翻倍记录（没有返回 null） */
+export function rageOf(u: Unit): SlenderRage | null {
+  const r = (u.custom as Record<string, unknown> | undefined)?.[SLENDER_RAGE_KEY] as SlenderRage | undefined;
+  if (!r || typeof r !== 'object' || typeof r.target !== 'string') return null;
+  return { target: r.target, hits: Number(r.hits) || 0, zeroHits: Number(r.zeroHits) || 0 };
+}
+
+export function setRage(u: Unit, r: SlenderRage | null): void {
+  const c: Record<string, unknown> = { ...(u.custom ?? {}) };
+  if (!r) delete c[SLENDER_RAGE_KEY];
+  else c[SLENDER_RAGE_KEY] = r;
+  u.custom = c;
+}
+
+/** 对 targetId 的当前基础攻击力倍率：2^hits（未记录 / 换了目标 → 1） */
+export function rageMulFor(u: Unit, targetId: string | null | undefined): number {
+  const r = rageOf(u);
+  if (!r || !targetId || r.target !== targetId) return 1;
+  return Math.pow(2, Math.max(0, r.hits));
+}
+
+/** 打目标还掉不掉血：连续多少次“0 伤害”就列入无视（作者没给数，先取 8） */
+export const IGNORE_ZERO_HITS = 8;
+
+/**
+ * 记一次对目标的出手：`dealt` 是这刀实际打掉的伤害（0 = 一点血没掉）。
+ *   · 同一个目标 → 继续累加 hits；换目标 → 重置成 1 次（倍率回 1 × 2 = 2 之前？——
+ *     翻倍从“下一次”开始：本次打完 hits+1，下次打就是 2^hits）；
+ *   · 伤害为 0 → zeroHits + 1；打掉血 → zeroHits 清零；
+ *   · zeroHits 达到 `IGNORE_ZERO_HITS` → 目标列入无视名单，翻倍记录清掉。
+ * 返回是否把目标列进了无视名单。
+ */
+export function recordStrikeOnSlender(u: Unit, targetId: string, dealt: number): boolean {
+  let r = rageOf(u);
+  if (!r || r.target !== targetId) r = { target: targetId, hits: 0, zeroHits: 0 };
+  r = { ...r, hits: r.hits + 1, zeroHits: dealt > 0 ? 0 : r.zeroHits + 1 };
+  setRage(u, r);
+  if (r.zeroHits >= IGNORE_ZERO_HITS) {
+    addIgnored(u, targetId);
+    setRage(u, null);
+    return true;
+  }
+  return false;
+}
+
+/** 换目标时：翻倍记录清零（回到基础攻击力）。 */
+export function resetRage(u: Unit): void {
+  if (rageOf(u)) setRage(u, null);
+}
+
+/** 第一个「还活着、且没有被列入无视」的目标（同图）。没有 → null。 */
+export function firstWantedTarget(s: GameState, u: Unit): Unit | null {
+  const real = pickLiveState(s, u);
+  const myBoard = boardIdOf(u);
+  const ignored = new Set(ignoreListOf(u));
+  for (const id of targetsOf(u)) {
+    if (ignored.has(id)) continue;
+    const t = real.units.find((x) => x.id === id && x.hp > 0 && boardIdOf(x) === myBoard);
+    if (t) return t;
+  }
+  return null;
+}
+
+/** 当前目标变了没有：如果 rage 记的目标不是现在的第一个想打的目标 → 清零并返回 true。 */
+export function syncRageWithTarget(u: Unit, currentTargetId: string | null): boolean {
+  const r = rageOf(u);
+  if (!r) return false;
+  if (r.target !== currentTargetId) {
+    setRage(u, null);
+    return true;
+  }
+  return false;
+}

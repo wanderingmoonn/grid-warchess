@@ -10,7 +10,15 @@
 import type { ExpansionHooks } from '../../expansions.ts';
 import { SLENDER } from './data.ts';
 import { slenderWatchersOf } from './gaze.ts';
-import { pruneTargets, pushTargets, distToFirstTarget, strideBonus, rememberRealState } from './targets.ts';
+import {
+  pruneTargets,
+  pushTargets,
+  distToFirstTarget,
+  strideBonus,
+  rememberRealState,
+  firstWantedTarget,
+  rageMulFor,
+} from './targets.ts';
 import { absorbSlenderDamage, restoreSlenderHp, rememberSlenderHp } from './immortal.ts';
 
 /** 回合开始：每只瘦长鬼影刷新名单（清死的、追加新看到的） */
@@ -36,6 +44,28 @@ export const SLENDER_HOOKS: ExpansionHooks = {
     const d = distToFirstTarget(state, unit);
     // 没有目标：不加速（基础 4）
     return move + strideBonus(d);
+  },
+  /*
+   * 2026-12-20「愈杀愈强」：对同一目标每攻击一次，下一次基础攻击力翻倍；换目标回到基础。
+   * 倍率 = 2^hits（hits 记在 custom['slender:rage']，每次攻击成功后由 onStrike 或
+   * onUnitDamaged? 记——见下）。这里只改“攻击力”，伤害结算仍走引擎。
+   */
+  modifyStatAtk: ({ state, unit, atk }) => {
+    if (unit.type !== SLENDER) return atk;
+    const t = firstWantedTarget(state, unit);
+    const mul = rageMulFor(unit, t?.id);
+    return Math.round(atk * mul);
+  },
+  /*
+   * 实战伤害：modifyStatAtk 只改面板（effectiveStats），`attackPowerNow` 不调它
+   * （孽蜥踩过同一个坑）→ 翻倍要在这里（modifyDamage，攻击−护甲之前的伤害）落到真伤害上。
+   * 只对「正在打的单位目标」翻倍；打城/打挡路建筑不翻倍（rage 只在打单位时记）。
+   */
+  modifyDamage: ({ attacker, defender, damage }) => {
+    if (attacker.type !== SLENDER) return damage;
+    if (!defender || !defender.id) return damage;
+    const mul = rageMulFor(attacker, defender.id);
+    return mul === 1 ? damage : Math.round(damage * mul);
   },
   absorbDamage: (c) => absorbSlenderDamage(c),
   onUnitDamaged: (c) => {
