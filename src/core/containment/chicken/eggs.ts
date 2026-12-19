@@ -6,7 +6,7 @@
  *     与有没有卵、卵在不在无关，每 3 回合必产；
  *   · **孵化**：每枚卵每 **3 个自己方回合**，孵出一只满血鸡人（新鸡人从 0 计）；
  *   · **亡语**：鸡人死亡时立刻原地（被占则最近空格）产下一枚卵；
- *   · **卵壳回血**：卵每自己方回合回 10 血（不超上限）。
+ *   · **卵壳回血**：卵与**否决，人类本体**每自己方回合各回 10 血（不超上限；2026-12-19 晚加本体）。
  *
  * 计数存在 `unit.custom['chicken:eggTimer']` / `['chicken:hatchTimer']`（数字，自己方回合数）。
  * 只在本方回合开始计（`onTurnStart` 时 `player === unit.owner`）；每只各自计数。
@@ -91,9 +91,12 @@ export function settleChickenEggs(c: TurnStartCtx): void {
   }
   const mine = state.units.filter((u) => u.hp > 0 && u.owner === player && (u.type === CHICKEN || u.type === CHICKEN_EGG));
 
-  // 1) 鸡人产卵
+  // 1) 鸡人：回血 + 产卵
   for (const u of mine) {
     if (u.type !== CHICKEN) continue;
+    // 回血（2026-12-19 晚：本体也吃「卵壳回血」）
+    const hpCap = api.maxHpOf(state, u);
+    if (u.hp > 0 && u.hp < hpCap) u.hp = Math.min(hpCap, u.hp + EGG_REGEN_PER_TURN);
     const n = counterOf(u, CHICKEN_LAY_COUNTER) + 1;
     if (n < CHICKEN_LAY_TURNS) {
       setCounter(u, CHICKEN_LAY_COUNTER, n);
@@ -106,7 +109,7 @@ export function settleChickenEggs(c: TurnStartCtx): void {
     api.pushLog(state, u.owner, '否决，人类产下了一枚卵。');
   }
 
-  // 2) 卵：孵化 + 回血（回血先做？先孵化也行——孵出来的鸡人不属于这一步）
+  // 2) 卵：回血 + 孵化
   for (const u of mine) {
     if (u.type !== CHICKEN_EGG) continue;
     // 回血

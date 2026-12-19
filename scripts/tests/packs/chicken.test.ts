@@ -65,11 +65,11 @@ function askChicken(s, chicken) {
 export function run() {
   console.log('\n否决，人类（鸡人）与卵');
 
-  test('C0 数值：鸡人 53/5/20×4/射1/移5/视6；卵 血100甲40、0 攻 0 移、不是建筑', () => {
+  test('C0 数值：鸡人 75/5/20×4/射1/移5/视6；卵 血100甲40、0 攻 0 移、不是建筑', () => {
     const s = flat();
     const c = s.unitTypes['chicken-human'];
     assert.ok(c, 'chicken-human 应该在 unitTypes');
-    assert.equal(c.maxHp, 53);
+    assert.equal(c.maxHp, 75);
     assert.equal(c.armor, 5);
     assert.equal(c.atk, 20);
     assert.equal(c.range, 1);
@@ -136,7 +136,7 @@ export function run() {
     assert.equal(s.units.filter((u) => u.type === 'chicken-egg').length, 0, '卵孵化后消失');
     const born = s.units.filter((u) => u.type === 'chicken-human');
     assert.equal(born.length, 1, '孵出一只鸡人');
-    assert.equal(born[0].hp, 53, '满血');
+    assert.equal(born[0].hp, 75, '满血');
     assert.equal(Math.abs((born[0].x - 5) + (born[0].y - 5)), 1, '在卵旁边');
   });
 
@@ -199,6 +199,23 @@ export function run() {
     egg.hp = 95;
     settleChickenEggs({ state: s, player: 'A', api });
     assert.equal(egg.hp, 100, '不超过上限');
+  });
+
+  test('C6b 否决，人类本体也有「卵壳回血」：每个自己方回合回 10（不超上限）', () => {
+    const s = flat();
+    const ch = place2(s, 'A', 'chicken-human', 5, 5);
+    assert.ok((s.unitTypes['chicken-human'].abilities ?? []).includes('chicken-egg-regen'), '本体挂着回血能力');
+    ch.hp = 30;
+    const api = abilityApi;
+    settleChickenEggs({ state: s, player: 'A', api });
+    assert.equal(ch.hp, 40, '回 10 血');
+    ch.hp = 70;
+    settleChickenEggs({ state: s, player: 'A', api });
+    assert.equal(ch.hp, 75, '不超过上限 75');
+    // 别方回合不回
+    ch.hp = 30;
+    settleChickenEggs({ state: s, player: 'B', api });
+    assert.equal(ch.hp, 30, '别方回合不回血');
   });
 
   test('C7 警戒：敌人进入自己 3 格内 → 去打（够得着就 ATTACK）', () => {

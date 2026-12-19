@@ -7,7 +7,7 @@
  *   · 「亡语·留卵」（chicken-leave-egg）：鸡人死亡立刻原地产一枚卵——`hooks.ts` 的 `onUnitKilled`；
  *   · 「卵壳」（chicken-egg-shell）：卵的**免疫负面**——挂在卵的能力钩子 `diffStatusEffect` 上，
  *     一律否决负面状态；
- *   · 「卵壳回血」（chicken-egg-regen）：卵每自己方回合回 10 血——走 `eggs.ts` 的 `settleChickenEggs`；
+ *   · 「卵壳回血」（chicken-egg-regen）：卵与**否决，人类本体**每自己方回合各回 10 血（2026-12-19 晚：本体也加）——走 `eggs.ts` 的 `settleChickenEggs`；
  *   · 「警戒」（chicken-guard）与「离巢扩散」（chicken-spread）只登记名字和说明，逻辑在 AI `ai.ts`。
  *
  * 为什么免疫负面挂在能力钩子上而不是扩展钩子：核心的 `statusApplyGate` 会遍历**目标身上**
@@ -64,7 +64,7 @@ export const CHICKEN_ABILITIES: AbilityDef[] = [
   {
     id: CHICKEN_EGG_REGEN,
     name: '卵壳回血',
-    summary: '卵在每个自己方回合开始时回复 10 点生命。',
+    summary: '卵和否决，人类在每个自己方回合开始时回复 10 点生命。',
     group: 'defense',
   },
   {
