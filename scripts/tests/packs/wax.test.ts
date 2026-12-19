@@ -17,7 +17,7 @@ import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
-  const s = fresh({ expansionIds: ['containment'] });
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.units = [];
   refreshMemory(s);
@@ -154,8 +154,10 @@ export function run() {
     // 直接调钩子（蜡像不受控，玩家不能给它下 ATTACK；这里只验同化规则）
     CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: m, amount: 8, source: wx, api: abilityApi });
     assert.equal(s.units.some((u) => u.id === m.id), false, '被打出实际伤害的民兵没了');
-    const born = s.units.find((u) => u.type === 'wax-effigy' && u.owner === 'B');
-    assert.ok(born, '民兵原地变成了新的蜡像（归原主人 B）');
+    // 2026-12-18 第 3.3 步：同化出来的新蜡像也认领自己的独立席位（`@wax-effigy`），不再挂原主人 B 名下
+    const born = s.units.find((u) => u.type === 'wax-effigy' && u.x === 5 && u.y === 4);
+    assert.ok(born, '民兵原地变成了新的蜡像');
+    assert.equal(born.owner, '@wax-effigy', '新蜡像归它自己的独立席位（@wax-effigy）');
     assert.equal(born.x, 5); assert.equal(born.y, 4, '原地（民兵的格子）');
     assert.equal(born.hp, 30, '满血');
 
@@ -203,12 +205,15 @@ export function run() {
     assert.equal((m.status ?? {})['waxing'], 3, '再命中重置为 3 回合');
     assert.ok(Math.abs(effectiveStats(s, m).armor - 0.5) < 1e-9, '2 层：×0.25 → 0.5');
     // 回合流逝：3 个自己方回合后蜡化消失，护甲回到 2
+    // 2026-12-18 第 3.3 步：蜡像认领自己的独立席位（`@wax-effigy`）后，一"轮"不止两家——
+    // 所以按「回到 B 的次数」来数，而不是固定 6 次 END_TURN。
     s.current = 'B';
     let st = s;
-    for (let i = 0; i < 6; i++) {
+    for (let left = 3; left > 0; ) {
       const r = applyAction(st, { type: 'END_TURN' });
-      if (!r.ok) break;
+      assert.equal(r.ok, true, r.ok ? '' : r.reason);
       st = r.state;
+      if (st.current === 'B') left -= 1;
     }
     const mm = st.units.find((u) => u.id === m.id);
     assert.equal(((mm?.status ?? {})['waxing']) ?? 0, 0, '3 回合后蜡化消失');

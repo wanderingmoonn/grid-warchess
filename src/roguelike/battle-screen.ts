@@ -133,8 +133,10 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   /** 三席守城：B 是友军、C 是攻方；两席局敌人仍是 B */
   const foeSeat = init.allyCity ? ('C' as const) : ('B' as const);
   /** 这一局几个席位：回合按"每人一次"算，不能写死 /2 */
-  const hiddenSeats = state.config.level?.seats?.hidden ?? [];
-  const seats = Math.max(1, (state.config.playerCount ?? 2) - hiddenSeats.length);
+  const passiveSeats = Object.entries(state.config.level?.seats?.state ?? {})
+    .filter(([, st]) => st !== 'active')
+    .map(([p]) => p);
+  const seats = Math.max(1, (state.config.playerCount ?? 2) - passiveSeats.length);
   const roundsNow = (): number => Math.ceil(state.turn / seats);
 
   /** 正在等落点的技能（和本体一个节奏：点技能 → 点地图） */
@@ -590,12 +592,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           <b>这一仗没有城</b>：所以没有生产、升级和招募——兵只从战利品、商店与事件里来。
         </div>`,
     });
-    // 隐藏席位（中立单位用的 C）不该出现在席位栏里：它不占回合、不参与胜负
-    if (hiddenSeats.length > 0) {
+    // 不占回合的席位（中立单位用的 C）不该出现在席位栏里：它不占回合、不参与胜负
+    if (passiveSeats.length > 0) {
       for (const row of sideEl!.querySelectorAll<HTMLElement>('.seat-row')) {
         const dot = row.querySelector('.vs-dot');
         const seat = dot ? [...dot.classList].find((c) => c.length === 1)?.toUpperCase() : null;
-        if (seat && hiddenSeats.includes(seat as never)) row.hidden = true;
+        if (seat && passiveSeats.includes(seat as never)) row.hidden = true;
       }
     }
     /*

@@ -17,7 +17,7 @@ import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 
 function flat() {
-  const s = fresh({ expansionIds: ['containment'] });
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.units = [];
   refreshMemory(s);
@@ -151,9 +151,17 @@ export function run() {
     assert.equal(r.state.units.find((u) => u.id === e.id).custom['elder:huntCd'], 3, '捕猎进冷却 3 回合');
     // 当回合：猎物先在老人的「衰朽光环」半径 2 内被 +2（2026-12-17 新光环），被拖进口袋后口袋再 +2 → 4
     assert.equal(mm.status?.decay, 4, '拖进口袋的当回合：光环 +2 + 口袋 +2 = 4');
-    s.current = 'A';
-    const r2 = applyAction(r.state, { type: 'END_TURN' }); // 到 A 回合开始：A 的兵 tick -1、再口袋 +2
-    const mm2 = r2.state.units.find((u) => u.id === m.id);
+    // 2026-12-18 第 3.3 步：老人认领自己的独立席位（`@horror-elder`）后，轮到 A 之前会先过它 ——
+    // 所以「一直 END_TURN 直到再次轮到 A」而不是只按一次。
+    assert.equal(r.state.current, 'B');
+    let st2 = r.state;
+    for (let i = 0; i < 10 && st2.current !== 'A'; i++) {
+      const step = applyAction(st2, { type: 'END_TURN' });
+      assert.equal(step.ok, true, step.ok ? '' : step.reason);
+      st2 = step.state;
+    }
+    assert.equal(st2.current, 'A', '再次轮到 A');
+    const mm2 = st2.units.find((u) => u.id === m.id);
     assert.equal(mm2.status?.decay, 5, '每回合：自身 -1 + 口袋 +2 = 净 +1（4→5）');
   });
 
@@ -203,7 +211,8 @@ export function run() {
     assert.equal(elders.length, 1, '在口袋次元复活了一只');
     assert.equal(elders[0].board, 'pocket-dim', '复活在口袋次元');
     assert.equal(elders[0].hp, 130, '满血');
-    assert.equal(elders[0].owner, 'B', '同主人');
+    // 2026-12-18 第 3.3 步：复活的老人认领自己的独立席位（`@horror-elder`），不再挂原主人 B 名下
+    assert.equal(elders[0].owner, '@horror-elder', '归它自己的独立席位（@horror-elder）');
     assert.ok(s.boards?.['pocket-dim'], '口袋次元被建出来了');
   });
 

@@ -152,7 +152,7 @@ export const mainCh4IronRiders: LevelDef = {
     citiesA: [],
     citiesB: [{ x: 21, y: 1 }],
   },
-  seats: { count: 2, cityless: ['A'], ai: ['B'], cityEra: { B: 4 }, noUpgrade: ['B'] },
+  seats: { count: 2, ai: ['B'], cityEra: { B: 4 }, noUpgrade: ['B'] },
   setup: { startEra: 4, firstSide: 'A', gold: { B: 0 } },
   deploy: {
     A: [

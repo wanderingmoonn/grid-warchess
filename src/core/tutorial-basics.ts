@@ -64,4 +64,14 @@ export const basics: LevelDef = {
     A: [{ type: MY_UNIT, ...BASICS_MY_UNIT_AT }],
     B: [{ type: BAIT_UNIT, ...BASICS_BAIT_AT }],
   },
+  /*
+   * 2026-12-18 第 3.5 步：默认胜负改成「占领全部城市 或 清理干净所有城市/单位」。
+   *
+   * 教程局走完是「把 B 的城打塌 → 入驻 → 重建占下」。但按新默认，**城被打塌**
+   * 本身（B 的城没了）就判 A 赢了——那样「走进废墟点重建」这一步就永远轮不到。
+   * 所以这关要 `onlyGoals`（只按目标算），目标「takeCity + capture:true」＝**真占领
+   * （重建）才算赢**，把「打塌不算赢」这层教完。
+   */
+  onlyGoals: true,
+  goals: [{ kind: 'takeCity', seat: 'A', target: 'B', capture: true }],
 };

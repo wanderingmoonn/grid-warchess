@@ -9,14 +9,15 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
   // 建局快照不带选关目录的 chapter。用关卡自身的规则和目标认出这类守城战。
   if (!level?.musou || level.musou.allowProduce || !level.onlyGoals || level.goals?.length !== 4) return null;
   const city = level.goals?.find((g) => g.kind === 'takeCity' && g.target === me);
-  const goal = level.goals?.find((g) => g.kind === 'assassinate' && g.winner === me);
-  if (city?.kind !== 'takeCity' || !city.label || goal?.kind !== 'assassinate') return null;
+  const goal = level.goals?.find((g) => g.kind === 'killTarget' && g.seat === me);
+  if (city?.kind !== 'takeCity' || !city.label || goal?.kind !== 'killTarget') return null;
+  const foe = level.seats?.ai?.[0] ?? (me === 'A' ? 'B' : 'A');
   const waves = level.events?.filter((e) =>
-    'kind' in e.when && e.when.kind === 'turn' && e.do.some((a) => a.kind === 'spawn' && a.owner === goal.loser),
+    'kind' in e.when && e.when.kind === 'turn' && e.do.some((a) => a.kind === 'spawn' && a.owner === foe),
   );
   if (!waves?.length) return null;
   if (!level.goals.some((g) => g.kind === 'survive' && g.seat === me && g.group === goal.group)) return null;
-  if (!level.goals.some((g) => g.kind === 'assassinate' && g.loser === me && !g.unitType)) return null;
+  if (!level.goals.some((g) => g.kind === 'keepTarget' && g.seat === me && !g.unitType)) return null;
   const objective = goal.unitType ? `击毁${goal.label ?? goal.unitType}` : '全歼来敌';
   const rule = musouRewardRule(level.musou);
   const reward = rule.fixed === undefined

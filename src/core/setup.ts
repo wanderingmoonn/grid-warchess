@@ -39,12 +39,13 @@ import {
   isPlayerSeatInChallenge,
   supportsLevelChallenges,
 } from './level-challenges.ts';
-import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew, outcomeOfConfig } from './rules.ts';
 import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
+import { engineForAi } from './ai-meta.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, SeatState, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -387,9 +388,13 @@ export function createMatch(
 
   // 开局部队只给时代 1 的**陆军**战斗单位：
   // 高级兵靠城市升级，水军要临水城市自己造，经济单位和建筑同理。
+  //
+  // 2026-12-18（第 3.3 步顺带修）：**`summonedOnly` 的兵不进开局编制**——
+  // 它们只能由关卡摆 / 召唤 / 孵化出来（收容物的雕像、蜡像、恐怖老人、不灭孽蜥都是
+  // `summonedOnly`）。以前没过滤：开「收容」包建一局普通对局，A/B 开局各白送一只雕像。
   const startingPool = pool.filter((id) => {
     const d = catalog[id];
-    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water';
+    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water' && d?.summonedOnly !== true;
   });
   // 出生点只能用陆军：把水军从候选里剔掉，否则船会被摆在陆地上
   const spawnPool = (startingPool.length > 0 ? startingPool : pool).filter(
@@ -413,14 +418,15 @@ export function createMatch(
   const levelMap = level?.map ?? null;
   const fixedSource = levelMap ?? config.fixedMap ?? null;
   /*
-   * 第二道校验**必须带上 allowEmpty**。
+   * 第二道校验**必须带上 allowEmpty**（2026-12-18 第 3 步：删了 cityless）。
    *
    * 不带的话，无城关卡的地图在这里被判无效 → `fixedMap` 变 null →
    * 静默退回生成器，棋盘尺寸也跟着变（作者会看到"我做的 10×10 图变成了 12×12"）。
-   * 这正是"关卡校验失败会静默回落成随机地图"那一类坑，只是藏在更深一层。
+   * 现在**关卡里**没城是常态，所以关卡的图一律放行空城；非关卡的自定义图
+   * （`config.fixedMap`）照旧要求双方有城（`validateFixedMap` 不给 allowEmpty）。
    */
   const fixed = fixedSource
-    ? validateFixedMap(fixedSource, { allowEmpty: level?.seats?.cityless ?? [] })
+    ? validateFixedMap(fixedSource, level ? { allowEmpty: ['A', 'B', 'C', 'D', 'E', 'F'] } : {})
     : null;
   /*
    * 城位可能"贴边"，而本局的城可能是 3×3（「城郭」扩展）。
@@ -451,20 +457,10 @@ export function createMatch(
     ...(level?.seats?.cities ?? {}),
   };
   /*
-   * "没有城"的席位不算缺城。
-   *
-   * 以前这里一刀切要求第三四席都有城，于是三家局里只要有一家是 cityless
-   * （合作关的邪龙军团），条件就不成立 → 关卡地图被丢掉、**静默退回随机图**
-   * （玩家看到 28×18 变成了 12×12，而日志里一个字都没有）。
+   * 2026-12-18 第 3 步：删掉了 `multiOk`（"每个多出来的席位都要有城才用固定图"）。
+   * 以前没城是「第一回合就出局」的配置错；现在**没城是常态**（删了 cityless），
+   * 第三四席没有城位就只是「没有城」——照常走固定图，不退回随机图。
    */
-  const citylessSeats = level?.seats?.cityless ?? [];
-  const multiOk =
-    playerCount === 2 ||
-    seatList
-      .slice(2)
-      .every(
-        (p) => citylessSeats.includes(p) || (extraCities[p as ExtraSeat]?.length ?? 0) > 0,
-      );
   const clampExtraCities = (): Partial<Record<ExtraSeat, MapPoint[]>> => {
     const out: Partial<Record<ExtraSeat, MapPoint[]>> = {};
     for (const seat of ['C', 'D', 'E', 'F'] as const) {
@@ -475,7 +471,7 @@ export function createMatch(
   };
   const mapGenerationVersion = config.mapGenerationVersion === 1 ? 1 : 2;
   const layout =
-    fixedMap && multiOk
+    fixedMap
       ? layoutFromRows(
           fixedMap.rows,
           fixedMap.citiesA.map(fitCity),
@@ -665,26 +661,8 @@ export function createMatch(
     F: layout.spawnsF ?? [],
   };
 
-  /**
-   * 开局**不在场上**的席位（关卡 `seats.hidden`）。
-   *
-   * 不给城、不给兵、不占回合，但要留在 `seatsOf` 里——"这一局有几个席位"
-   * 是配置决定的事实。它靠事件里的 `deploy` 上场。
-   */
-  const hiddenSeatList = (level?.seats?.hidden ?? []).filter((p) => seatList.includes(p));
-  /**
-   * **没有城的席位**（关卡 `seats.cityless`）。
-   *
-   * 和"未登场"不同：它在场、占回合、要打仗，只是没有城。所以这里只是不摆城，
-   * 出兵照旧走 `deploy`。出局条件在 rules.ts 里单独判（兵打光即出局）。
-   */
-  const citylessList = (level?.seats?.cityless ?? []).filter((p) => seatList.includes(p));
-
   for (const p of seats) {
-    // 未登场的席位：地图上不给它城（要靠事件里的 deploy 放）
-    if (hiddenSeatList.includes(p)) continue;
-    // 无城席位：本来就不该有城，直接跳过
-    if (citylessList.includes(p)) continue;
+    /* 没城的席位 layoutCities 就是空数组（2026-12-18 第 3 步：删了 cityless 字段） */
     for (const c of layoutCities[p]) placeCity(p, c);
   }
 
@@ -705,7 +683,6 @@ export function createMatch(
    */
   const levelDeploy = level?.deploy ?? {};
   for (const p of seats) {
-    if (hiddenSeatList.includes(p)) continue;
     /*
      * **看"有没有这个键"，不看"里面几个兵"**（2026-11-18）。
      *
@@ -728,8 +705,6 @@ export function createMatch(
       // 关卡写了部署的席位也不送经济单位：那会把它写死的兵力再加两个，
       // 而作者要的正是"就这几个人"。
       if (levelDeploy[owner] !== undefined) continue;
-      // 还没登场的席位也不发经济单位：它连城都没有，发了也站在虚空里
-      if (hiddenSeatList.includes(owner)) continue;
       const ownCity = cities.find((c) => c.owner === owner);
       if (!ownCity) continue;
       for (let k = 0; k < 2; k++) {
@@ -746,6 +721,47 @@ export function createMatch(
    */
   const godAbilities: GodAbilities | undefined =
     config.godMode === true ? { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) } : undefined;
+
+  /*
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）。
+   *
+   * 把「这一局坐哪几家、谁先动、谁是电脑、归哪队」变成一张真正的数据表，
+   * 而不是只存在 `config.playerCount` 一个数字里。行为与老对局完全一致：
+   *   · 人数 = `seatList`（A、B、C、D…）
+   *   · 先手 = `firstSeat`（priority 最高）
+   *   · controller = `aiSeatList` 里有的就是 'ai'
+   *   · team = 自己一席（各自为战，不做组队）
+   *
+   * priority 用「人数 - 第几个」表达老顺序：第一个 action 位的 priority 最高。
+   * 第 2 步 `nextSeat` 改成按 priority 排序时，老对局走同一条路。
+   */
+  /*
+   * 队伍的归属：关卡写了 `seats.teams`（如 `[['A','B'],['C']]`）就按它——同一组用同一个
+   * team 名（`team:<组号>`），否则各队为战（`team = id`）。席位表是 `sameTeam` 的唯一真相。
+   */
+  const levelTeams = level?.seats?.teams;
+  const teamOf = (id: PlayerId): string => {
+    if (levelTeams && levelTeams.length > 0) {
+      const gi = levelTeams.findIndex((g) => g.includes(id));
+      if (gi >= 0) return `team:${gi}`;
+    }
+    return id;
+  };
+  /**
+   * 席位状态（2026-12-19 预留，用户定）：关卡 `seats.state` 写了就照抄，不写 = active。
+   * `passive` 不占回合（肉鸽中立）、`dormant` 平时 passive、被打转 active（预留）。
+   */
+  const seatStates = level?.seats?.state ?? {};
+  const seatTable: Seat[] = seatList.map((id, i) => ({
+    id,
+    controller: aiSeatList.includes(id)
+      ? ({ kind: 'ai', engine: engineForAi({ level: config.aiLevel ?? 'advanced', brain: config.aiBrain ?? null }) } as SeatController)
+      : ({ kind: 'human', playerId: 'local' } as SeatController),
+    priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
+    team: teamOf(id),
+    first: id === firstSeat,
+    ...(seatStates[id] && seatStates[id] !== 'active' ? { state: seatStates[id] as SeatState } : {}),
+  }));
 
   const state: GameState = {
     version: CURRENT_VERSION,
@@ -913,7 +929,11 @@ export function createMatch(
         : {}),
     },
     unitTypes,
+    seats: seatTable,
     turn: 1,
+    round: 1,
+    // 开局第一手是 firstSeat 自己的第 1 个回合（其余席位等轮到它们时从 1 开始）
+    seatTurn: { [firstSeat]: 1 },
     current: firstSeat,
     w,
     h,
@@ -953,8 +973,9 @@ export function createMatch(
       E: { known: [] },
       F: { known: [] },
     },
-    // 有未登场的席位才写这个字段：普通对局和以前一字不差
-    ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),
+    // 由 `config` 推导的结算规则（2026-12-18 胜负条件重构 第 1 步）：写进 state，
+    // `checkWinner` 只读它、不再自己读 godMode / holdWinner / examId / level
+    outcome: outcomeOfConfig(config),
   };
 
   migrateBridges(state);
@@ -1004,8 +1025,6 @@ export function createMatch(
    */
   const deployedBridges: Unit[] = [];
   for (const p of seats) {
-    // 未登场：它的兵要等 `deploy` 事件那一刻才出现（见 rules.ts 的 deploySeat）
-    if (hiddenSeatList.includes(p)) continue;
     const list = levelDeploy[p];
     if (!list || list.length === 0) continue;
     for (const d of list) {
@@ -1055,15 +1074,19 @@ export function createMatch(
    * 玩家看到对面"没有城"时第一反应是"这是 bug 吧"。一句话讲清三件事：
    * 它没有产线、没有收入、兵打光就输——这样后面看到它不造兵才不会以为是坏了。
    */
-  if (citylessList.length > 0) {
-    const names = citylessList.map((p) => state.players[p].name).join('、');
-    state.log.push({
-      turn: 1,
-      player: citylessList[0]!,
-      text: `${names}没有城：没有产线、没有收入，兵打光就输。`,
-      open: true,
-      system: true,
-    });
+  /* 没城的席位（2026-12-18 第 3 步删了 cityless 字段）：按"实际没城"现算，说一句 */
+  {
+    const citylessNow = seats.filter((p) => !cities.some((c) => c.owner === p));
+    if (citylessNow.length > 0) {
+      const names = citylessNow.map((p) => state.players[p].name).join('、');
+      state.log.push({
+        turn: 1,
+        player: citylessNow[0]!,
+        text: `${names}没有城：没有产线、没有收入。`,
+        open: true,
+        system: true,
+      });
+    }
   }
 
   /*
@@ -1369,6 +1392,8 @@ export function createMatch(
   }
 
   refreshMemory(state);
+  // 出场通知收口（2026-12-18）：开局摆的兵（关卡 deploy / 开局编制 / 挑战额外敌军）也要被通知到
+  fireUnitSpawnedForNew(state);
   return state;
 }
 

@@ -161,7 +161,7 @@ export const mainCh4HoldIron: LevelDef = {
     citiesB: [],
   },
   /* B 无城（cityless）→ 靠经济区供血；不升级（noUpgrade） */
-  seats: { count: 2, ai: ['B'], noUpgrade: ['B'], cityless: ['B'] },
+  seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
   /*
    * 开局金：A **400**（2026-12-15 用户：200→300→400，「这关还是有些难度」）；
    * **B = 0**（用户：清空，攒钱目标才有意义）。

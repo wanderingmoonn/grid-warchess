@@ -55,8 +55,6 @@ export interface LevelCanvasOptions {
 export function openLevelCanvas(opts: LevelCanvasOptions): void {
   const level = opts.level;
   const seats = levelSeats(level);
-  /** 标了"没有城"的席位：画布不给它摆城（去「席位」面板改） */
-  const citylessSeats = new Set(level.seats?.cityless ?? []);
 
   let w = level.map.w;
   let h = level.map.h;
@@ -159,9 +157,6 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     cityAt = cityLookup(cities);
   };
 
-  const citylessHint = (seat: PlayerId): string =>
-    `${SEAT_NAME[seat]}标了「没有城」。要摆城，先去「席位」里取消勾选。`;
-
   const canPlaceCity = (seat: PlayerId, x: number, y: number): string | null => {
     const issue = cityPlacementIssue(grid, cityAt, x, y);
     if (!issue) return null;
@@ -191,11 +186,6 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
       } else if (paintTerrain(x, y, brush.ch)) {
         paintCellDom(x, y);
       }
-      return;
-    }
-    // 无城席的笔刷也不能撤掉别家的城。
-    if (citylessSeats.has(brush.seat)) {
-      footEl.textContent = citylessHint(brush.seat);
       return;
     }
     if (hit) {
@@ -245,9 +235,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     renderLevelGrid(canvasEl, { w, h, grid, cityAt });
     wInput.value = String(w);
     hInput.value = String(h);
-    const counts = seats.map((s) => citylessSeats.has(s)
-      ? `${SEAT_NAME[s]}无城`
-      : `${SEAT_NAME[s]} ${cities[s]?.length ?? 0} 城`);
+    const counts = seats.map((s) => `${SEAT_NAME[s]} ${cities[s]?.length ?? 0} 城`);
     sizeLineEl.textContent = `${w}×${h} · ${counts.join(' / ')}`;
   }
 
@@ -270,7 +258,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
         const on = brush.kind === 'city' && brush.seat === seat;
         return `<button type="button" class="level-brush ${on ? 'active' : ''}" data-seat="${seat}">
             <span class="level-swatch tile t-city own-${seat}"></span>
-            <span>${SEAT_NAME[seat]}${citylessSeats.has(seat) ? '无城' : '城'}</span>
+            <span>${SEAT_NAME[seat]}城</span>
           </button>`;
       })
       .join('');
@@ -362,9 +350,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     if (seatBtn) {
       brush = { kind: 'city', seat: seatBtn.dataset.seat as PlayerId };
       renderBrushes();
-      footEl.textContent = citylessSeats.has(brush.seat)
-        ? citylessHint(brush.seat)
-        : '点一下摆城（占 2×2），再点同一座城就撤掉。';
+      footEl.textContent = '点一下摆城（占 2×2），再点同一座城就撤掉。';
       return;
     }
 

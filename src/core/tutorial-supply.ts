@@ -48,7 +48,7 @@ export const supply: LevelDef = {
     citiesA: [{ x: 3, y: 4 }],
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['B'] },
+  seats: { count: 2 },
   /*
    * 开局 100 金（2026-12-05 从 165 降下来）。
    *
@@ -89,7 +89,7 @@ export const supply: LevelDef = {
    * 不接管"怎么算输"（见 `rules.ts` 的 `checkWinner` 注释）。
    * 所以输的那一半还得靠事件。
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+  goals: [{ kind: 'killTarget', seat: 'A' }],
   events: [{
     id: 'supply-city-fell',
     when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 },

@@ -358,6 +358,15 @@ function valueOfUnit(state: GameState, type: string): number {
  * 顺序很重要：**先按城内/城外分，再受兵额限制**——城外的人不管兵额多少都带不走，
  * 城内的人超过兵额才需要按身价排。
  */
+/**
+ * 远征搜掠的胜负判定（**走 `settleStage` 这一套，不走 `checkWinner`**）。
+ *
+ * 2026-12-18 胜负条件重构第 5 步的登记：`config.extractZoneId`（带撤离点的远征关）在
+ * `outcomeOf(s)` 里归为 `manual` —— 规则层的 `checkWinner` 直接返回 `null`（不判胜负）。
+ * 这一套读 `state.winner` 等局面量自己算：`winner` 不是玩家就输了、城里的人按兵额带走。
+ * 三套 `manual` 入口（肉鸽 `outcomeOf` / 上帝 `runGodFight` / 远征 `settleStage`）**不合并**
+ * （判定标准本来就不同），只在这里登记。
+ */
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
   const defeated = !!state.winner && state.winner !== ctx.playerSeat;
   const inside = defeated ? new Set<string>() : insideCitySet(state, ctx.playerSeat);

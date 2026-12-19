@@ -62,7 +62,7 @@ export const containment02Wax: LevelDef = {
     citiesB: [],
   },
   /* B 无城（只有蜡像）；cityless 的 "兵打光即输" 不适用于本例——B 的蜡像会增殖 */
-  seats: { count: 2, ai: ['B'], cityless: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   /* 兵种来自「收容」扩展包：关卡强制开这个包 */
   expansions: { require: ['containment'] },
   setup: { startEra: 4, firstSide: 'A' },

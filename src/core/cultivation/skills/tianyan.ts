@@ -76,7 +76,8 @@ export function restoreFromTianyan(
 ): number {
   const save = s.tianyan;
   if (!save) return 0;
-  const wiped = Math.max(0, s.turn - save.turn);
+  // 2026-12-18 第 8 节（C8）：按「自己的回合数」（seatTurn[owner]）算抹去了几手
+  const wiped = Math.max(0, (s.seatTurn?.[save.owner] ?? 0) - save.turn);
 
   // 只换棋盘：账目（`s.fallen`、击杀、金币、turn）原样留着
   s.units = JSON.parse(JSON.stringify(save.units)) as Unit[];
@@ -120,7 +121,7 @@ registerSkill({
       return;
     }
 
-    s.tianyan = { owner: self.owner, caster: self.id, turn: s.turn, units: snapshotUnits(s) };
-    c.result.log = `${name}施放${skillName}：留了一条退路（存点于第 ${s.turn} 回合，耗 ${p.spellCost} 灵力）`;
+    s.tianyan = { owner: self.owner, caster: self.id, turn: s.seatTurn?.[self.owner] ?? 0, units: snapshotUnits(s) };
+    c.result.log = `${name}施放${skillName}：留了一条退路（存点于第 ${s.seatTurn?.[self.owner] ?? 0} 回合，耗 ${p.spellCost} 灵力）`;
   },
 });

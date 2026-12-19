@@ -34,6 +34,9 @@ export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense
  * `units` / `abilities` / `unitAi` / `marks` 都来自各收容物的 `*_MODULE`；
  * 以后加第二只收容物 = 在这里的数组里加一项。
  */
+/** 收容物兵种集合（生成时给它们各开一个独立席位，2026-12-18 第 3 步） */
+const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard']);
+
 export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
   name: '收容',
@@ -71,7 +74,7 @@ export const CONTAINMENT: Expansion = {
       WAX_MODULE.hooks.onTurnStart?.(c);
       ELDER_MODULE.hooks.onTurnStart?.(c);
       LIZARD_MODULE.hooks.onTurnStart?.(c);
-      settlePocketDecay(c.state);
+      settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       pocketPulseOf(c.state);
     },
@@ -121,6 +124,16 @@ export const CONTAINMENT: Expansion = {
         if (custom['statue:artId'] === undefined) assignStatueArt(c.state, u);
       } else if (u.type === 'wax-effigy') {
         if (custom['wax:artId'] === undefined) assignWaxArt(c.state, u, { mode: 'other' });
+      }
+      /*
+       * 收容物独立席位（2026-12-18 第 3.3 步）：
+       * 生成时找有没有自己的席位（id = `@<兵种>`），没有就 `addSeat` 开一个，
+       * 然后把 owner 改成这个席位——同种收容物在同一席位 = 同队（不互打），
+       * 别的席位（玩家、别的收容物）= 不同队（互打）。
+       * 席位 id 已开放（第 3.2 步），这里才做得成。
+       */
+      if (CONTAINMENT_TEAMS.has(u.type)) {
+        c.api.adoptContainmentSeat(c.state, u, u.type === 'statue' ? '雕像' : undefined);
       }
     },
   },

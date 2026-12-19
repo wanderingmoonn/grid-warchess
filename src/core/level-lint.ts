@@ -70,8 +70,11 @@ export function standState(def: UnitTypeDef | undefined, t: Terrain, built = fal
 export function lintLevel(level: LevelDef): LevelIssue[] {
   const out: LevelIssue[] = [];
   const known = knownUnits(level);
-  const cityAt = cityLookup(levelCityPoints(level));
+  const cityPoints = levelCityPoints(level);
+  const cityAt = cityLookup(cityPoints);
   const seatList = levelSeats(level);
+  /** 这一席有没有城位（2026-12-18 第 3 步：cityless 删了，直接看有没有城位） */
+  const hasCityPoints = (seat: PlayerId): boolean => (cityPoints[seat]?.length ?? 0) > 0;
 
   // 开局只能用指定格。登场和增援可在两格内另找位置，编辑器无法预判届时的占位。
   function checkUnits(units: DeployUnit[] | undefined, label: string, owner: PlayerId, nearby: boolean): void {
@@ -120,7 +123,8 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   /* ---- 开局部署 ---- */
   for (const [key, units] of Object.entries(level.deploy ?? {})) {
     const owner = key as PlayerId;
-    checkUnits(units, `第 ${owner} 家的部署`, owner, !!level.seats?.hidden?.includes(owner));
+    // 第 4 步：seats.hidden / 未登场 删了——deploy 全是开局就摆的兵，近处的格站不了就是错
+    checkUnits(units, `第 ${owner} 家的部署`, owner, false);
   }
 
   /*
@@ -150,23 +154,6 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
         text: `第 ${key} 家的开局兵力里有 ${hit.length} 个被禁用的兵种（${hit
           .map((u) => known[u.type]?.name ?? u.type)
           .join('、')}）：开局就有一个，但这一关造不出第二个。`,
-      });
-    }
-  }
-
-  /*
-   * 未登场的席位必须有人叫它上场。
-   *
-   * 这是最容易漏的一条：`hidden` 的席位开局没城没兵、不占回合、不算出局，
-   * 唯一的出场方式是 `{ kind: 'deploy', seat }` 事件。忘了写，它就永远不来，
-   * 而且"还剩几家"也不算它——玩家那边看到的是"这关说有三家，我只见到两家"。
-   */
-  for (const seat of level.seats?.hidden ?? []) {
-    const called = (level.events ?? []).some((ev) => flattenDo(ev.do).some((a) => a.kind === 'deploy' && a.seat === seat));
-    if (!called) {
-      out.push({
-        severity: 'error',
-        text: `第 ${seat} 家标成了「开局未登场」，但没有任何事件把它叫上场（缺一个「让某家登场」的动作）。它会永远不出现。`,
       });
     }
   }
@@ -272,7 +259,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   };
   for (const ev of level.events ?? []) {
     for (const leaf of stateLeaves(ev.when)) {
-      if ((level.seats?.cityless ?? []).includes(leaf.seat as never)) {
+      if (!hasCityPoints(leaf.seat as PlayerId)) {
         out.push({
           severity: 'warn',
           text: `事件「${ev.id}」的条件看的是第 ${leaf.seat} 家的城，但这一席没有城：这一条恒为 0。`,
@@ -294,6 +281,10 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
       if (act.kind === 'spawn') {
         checkUnits(act.units, `事件「${ev.id}」刷兵`, act.owner, true);
       }
+      if (act.kind === 'addSeat' && act.units && act.units.length > 0) {
+        // 第 4 步：addSeat 的登场兵和刷兵同一种写法——到时会就近找空位，所以用「附近能站」口径
+        checkUnits(act.units, `事件「${ev.id}」给第 ${act.seat} 家摆的兵`, act.seat, true);
+      }
       if (act.kind === 'terrain') {
         checkTerrainAction(ev.id, act, level, hasSay, out);
       }
@@ -301,24 +292,20 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   }
 
   /*
-   * 无城席位必须写 `deploy`。
+   * 「没有城位」的席位必须写 `deploy`。
    *
-   * 不写就是"开局零兵"，而零兵的无城席位第一帧就出局——这不是玩家能理解的失败，
-   * 是作者漏了一个字段。所以要在编辑器里当场拦，而不是等他自己发现。
+   * 2026-12-18 第 3 步：删了 `cityless`，没城改成「这一席在关卡里没有城位」现算。
+   * 没有城（也没有产线）的席位如果还不写 `deploy` → 开局零兵 → 没法行动，
+   * 在 ≥3 人标准战役里第一帧就出局；在关卡里也永远轮不到它做事。
+   * 所以照旧在编辑器里当场拦。
    */
-  for (const seat of level.seats?.cityless ?? []) {
-    if (level.seats?.hidden?.includes(seat)) {
-      out.push({
-        severity: 'error',
-        text: `第 ${seat} 家同时被标成「没有城」和「中途登场」：未登场的席位要靠 deploy 事件放城，两件事冲突。`,
-      });
-      continue;
-    }
+  for (const seat of seatList) {
+    if (hasCityPoints(seat)) continue;
     const list = level.deploy?.[seat] ?? [];
     if (list.length === 0) {
       out.push({
         severity: 'error',
-        text: `第 ${seat} 家标成了「没有城」，但没写开局兵力。它会以零兵开局、第一帧就出局——去「摆兵」里给它摆几个兵。`,
+        text: `第 ${seat} 家没有城位，又没写开局兵力。它会以零兵开局、没法行动——去「摆兵」里给它摆几个兵。`,
       });
     }
   }
@@ -359,20 +346,21 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
       }
       continue;
     }
-    if (goal.kind !== 'assassinate') continue;
+    if (goal.kind !== 'killTarget' && goal.kind !== 'keepTarget') continue;
     /*
-     * 斩首的目标必须是"造不出来"的兵种。
+     * 目标兵种必须是"造不出来"的兵种。
      *
-     * 否则对面一边死一边补，`assassinate` 永远不会成立——玩家会以为"我明明杀了他"。
+     * 否则对面一边死一边补，这个条件永远不会成立——玩家会以为"我明明杀了他"。
      * 正确写法是在 `level.units` 里自带一个 `summonedOnly: true` 的单位。
      */
     const type = goal.unitType;
     if (!type) continue;
     const def = known[type];
+    const label = goal.kind === 'killTarget' ? '击杀目标' : '保护目标';
     if (!def) {
       out.push({
         severity: 'error',
-        text: `「斩首」的目标兵种「${type}」不存在，这个条件永远不会成立（不是白送胜利，是永远打不完）。`,
+        text: `「${label}」的兵种「${type}」不存在，这个条件永远不会成立（不是白送胜利，是永远打不完）。`,
       });
     } else if (def.summonedOnly !== true) {
       /*
@@ -384,7 +372,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
        */
       out.push({
         severity: 'warn',
-        text: `「斩首」的目标「${def.name}」玩家造得出来，对面会一直补人，条件很难成立。想让它可靠，在 units 里给它加 summonedOnly: true。`,
+        text: `「${label}」的「${def.name}」玩家造得出来，对面会一直补人，条件很难成立。想让它可靠，在 units 里给它加 summonedOnly: true。`,
       });
     }
   }

@@ -16,7 +16,7 @@
  */
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES } from '../core/config.ts';
-import { maxHpOf } from '../core/rules.ts';
+import { isPassiveSeat, maxHpOf, seatsOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import type { LevelDef } from '../core/level.ts';
 import type { GameState, PlayerId, Unit } from '../core/types.ts';
@@ -190,7 +190,7 @@ function makeLevel(init: BattleInit): {
   sizesB: number[];
   /** C 席（守城战的攻方）的格子 */
   cellsC: Cell[];
-  /** 中立单位站的格子（隐藏席位 C） */
+  /** 中立单位站的格子（不占回合的席位 C，`seats.passive`） */
   neutralCells: Cell[];
 } {
   const w = init.size;
@@ -517,15 +517,6 @@ function makeLevel(init: BattleInit): {
       })
     : [];
 
-  const noCity: PlayerId[] = [];
-  if (!init.playerCity) noCity.push('A');
-  if (allyCity) {
-    noCity.push('C');
-  } else if (init.enemyCityCount === 0) {
-    noCity.push('B');
-  }
-  // 隐藏的中立席位也没有城（校验只认 cityless，不认 hidden）
-  if (neutralCells.length > 0) noCity.push('C');
   const id = `rogue2:${init.layer}:${init.kind}:${init.seed}`;
 
   const level: LevelDef = {
@@ -542,15 +533,15 @@ function makeLevel(init: BattleInit): {
       citiesB,
     },
     seats: allyCity
-      ? { count: 3, ai: ['B', 'C'], cityless: noCity, teams: [['A', 'B'], ['C']] }
+      ? { count: 3, ai: ['B', 'C'], teams: [['A', 'B'], ['C']] }
       : neutralCells.length > 0
         ? /*
-           * 中立单位用**隐藏席位 C**：不占回合（引擎跳过 hidden）、不算出局、
-           * 也不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
+           * 中立单位用**不占回合的席位 C**（`seats.state: { C: 'passive' }`，2026-12-19 三态化）：
+           * 不占回合、不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
            * 玩家和它不同队，所以可以主动攻击它——它只反击。
            */
-          { count: 3, ai: ['B'], hidden: ['C'], cityless: noCity, teams: [['A'], ['B', 'C']] }
-        : { count: 2, ai: ['B'], cityless: noCity },
+          { count: 3, ai: ['B'], state: { C: 'passive' }, teams: [['A'], ['B', 'C']] }
+        : { count: 2, ai: ['B'] },
     deploy: allyCity ? { A: deployA, B: deployB, C: deployC } : { A: deployA, B: deployB },
     /*
      * 关卡自己持有"这一关开哪些扩展"。
@@ -767,9 +758,9 @@ export function buildBattle(init: BattleInit): GameState {
   if (s.players.C) s.players.C.name = init.allyCity ? '攻方' : '中立';
 
   /*
-   * 中立单位：主人是隐藏席位 C。
+   * 中立单位：主人是不占回合的席位 C（`seats.passive`，2026-12-18 第 4 步）。
    *
-   * `moved/acted: true` 让它连"自己回合"都没有（隐藏席位本来也不轮）；
+   * `moved/acted: true` 让它连"自己回合"都没有（不占回合的席位本来也不轮）；
    * `countersLeft` 给足，是因为它永远等不到"自己回合开始"的重置——
    * 不给的话，反击一次就再也不还手了。
    */
@@ -1181,6 +1172,16 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
   return out;
 }
 
+/**
+ * 肉鸽守城的胜负判定（**走 `outcomeOf` 这一套，不走 `checkWinner`**）。
+ *
+ * 2026-12-18 胜负条件重构第 5 步的登记：`config.holdWinner`（守城）/ `extractZoneId`（远征）
+ * / `examId`（考试）在 `outcomeOf(s)` 里都归为 `manual` —— 规则层的 `checkWinner` 直接返回
+ * `null`（不判胜负），这些模式自己算。这里就是肉鸽守城那一套：玩家兵打光 = 输、
+ * 守满 N 轮且城还站着 = 赢（规则层看不见「守几轮」这种关卡私事）。
+ * 三套 `manual` 入口**不合并**（判定标准本来就不同），但都在这里登记，改的时候知道
+ * 「胜负有四个入口，别只改 checkWinner」。
+ */
 export function outcomeOf(s: GameState, init?: BattleInit): 'win' | 'lose' | null {
   /*
    * 玩家这一侧的"人"打光了就算输——**建筑不算人**。
@@ -1204,8 +1205,8 @@ export function outcomeOf(s: GameState, init?: BattleInit): 'win' | 'lose' | nul
     const cityOwner: PlayerId = ally ? 'B' : 'A';
     const foe: PlayerId = ally ? 'C' : 'B';
     if (!s.cities.some((c) => c.owner === cityOwner && !c.ruined)) return 'lose';
-    const hidden = s.config.level?.seats?.hidden?.length ?? 0;
-    const seats = Math.max(1, (s.config.playerCount ?? 2) - hidden);
+    /* 第 4 步：hidden 删了——「轮转的席位」= 全部席位里去掉 passive（不占回合）的 */
+    const seats = Math.max(1, seatsOf(s).filter((p) => !isPassiveSeat(s, p)).length);
     const rounds = Math.ceil(s.turn / seats);
     /*
      * 提前赢：**所有波次都到齐了，而且都打光了**。

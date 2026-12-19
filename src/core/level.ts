@@ -70,7 +70,7 @@ import { mainCh4OilPort } from '../levels/main-ch4-03-oil-port.ts';
 import { mainCh4IronDock } from '../levels/main-ch4-04-iron-dock.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
+import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, SeatState, Terrain, UnitTypeDef } from './types.ts';
 import { validateLevelChallenges, type LevelChallenge } from './level-challenges.ts';
 export type { LevelChallenge, LevelChallengeCheck, LevelChallengeModifier } from './level-challenges.ts';
 
@@ -309,15 +309,30 @@ export type LevelDo =
   | { kind: 'card'; text: string; title?: string; highlight?: CardHighlight }
   /** 改这一席电脑的打法（守/攻/经营/停手），AI 下一手就按它来 */
   | { kind: 'doctrine'; seat: PlayerId; strategy: 'auto' | 'rush' | 'boom' | 'hold'; targetSeat?: PlayerId }
-  /**
-   * 让一个"未登场"的席位上场：放它的城、摆 `level.deploy` 里给它写好的兵。
-   *
-   * 只做一次（调用后把它从 `hidden` 里去掉）。重复调用不会放两座城。
-   * 兵源固定用关卡自己的 `deploy`——事件里再写一遍坐标，作者会有两处要同步。
-   */
-  | { kind: 'deploy'; seat: PlayerId }
   /** 把某席位交给 AI 托管若干「该席位的回合」，到数后自动收回（2026-12-17，收容第 2 关） */
   | { kind: 'aiControl'; seat: PlayerId; turns: number }
+  /**
+   * 中途加入一个新席位（2026-12-18 · 席位与回合流转 第 2 步 `addSeat`）。
+   *
+   * 之前根本没坐人的席位——中途改打一个它。新席位进 `s.seats`、参与轮转。
+   * 可带 `city`（坐标）—— 放这座城用哪个时代可用 `cityEra` 指定；
+   * 可带 `units`（和 `deploy` 同一种写法）—— 登场时摆的兵。
+   * 不写 `priority` 就给「比现有最低的还低」；不写 `controller` 就是本地真人。
+   *
+   * 2026-12-18 第 4 步：原来另有一条 `deploy` 动作（配合 `seats.hidden` 让未登场席位上场），
+   * 现在统一用 `addSeat`（城/时代/兵全写在事件里）。
+   */
+  | {
+      kind: 'addSeat';
+      seat: PlayerId;
+      controller?: 'human' | 'ai';
+      priority?: number;
+      team?: string;
+      color?: string;
+      city?: { x: number; y: number; era?: number };
+      cityEra?: number;
+      units?: DeployUnit[];
+    }
   /**
    * 改地形：把 `zone` 里符合条件的地形改成 `to`。
    *
@@ -561,13 +576,26 @@ export type LevelGoal =
    */
   | { kind: 'escort'; seat: PlayerId; zone: LevelZone; unitType?: string; label?: string; group?: number }
   /**
-   * 斩首：`loser` 场上再没有该兵种的兵时，`winner` 赢。
+   * 击杀目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
+   * **把对手（敌方）这个兵种打光 → `seat` 赢**。
    *
-   * **限制**：这个兵种必须是"造不出来、这一关独有"的（关卡部署摆上去的那个）。
-   * 否则对方一边死一边补同型兵，这个条件永远不会成立。P4 里没有关卡用它，
-   * 留待以后给单位加"标记"之后再用它做真正的首领。
+   * 「对手」= 所有不同队的席位（`sameTeam` 那套口径）；2 人局就是那一家。
+   * `unitType` 不写 = 对方**兵全打光**才算（"清场"，不是"斩某个兵种"）。
+   *
+   * **限制**：指定 `unitType` 时那个兵种最好是"造不出来、这一关独有"的
+   * （`summonedOnly: true`）。否则对面一边死一边补同型兵，这个条件很难成立。
    */
-  | { kind: 'assassinate'; winner: PlayerId; loser: PlayerId; unitType?: string; label?: string; group?: number }
+  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
+  /**
+   * 保护目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
+   * **`seat` 自己的这个兵种死光 → 这一席输**。
+   *
+   * 多人局口径（用户 2026-12-18）：只判**这一席输**，其他席位继续战斗决出后续胜负；
+   * 不凭空给某个对手判赢。两人局里「这一席输了」= 对手赢。
+   *
+   * `unitType` 不写 = `seat` 的**兵全死光**才算（"全灭"）。
+   */
+  | { kind: 'keepTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
   /**
    * 攒钱：这一席手上金币到 `amount` 就算赢。
    *
@@ -701,7 +729,7 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
     return `对方要打下${what}`;
   }
   /*
-   * `label` 是**目标所有者自己起的名字**（第二关写的是"我方弓手"）。
+   * `label` 是**作者自己起的名字**（第二关写的是"我方弓手"）。
    * 从对面念的时候必须换掉"我方/敌方"这两个词，否则会念出
    * "消灭对方全部我方弓手"——2026-12-05 顶栏就是这个毛病。
    *
@@ -709,25 +737,16 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
    */
   const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
   const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
-  const mine = !me || goal.loser === me;
-  const what = mine ? raw : flip(raw);
-  if (me && goal.loser === me) {
-    /*
-     * 这是我"不能被消灭"的一方（第二关的弓手）。
-     * 说成"保住"比说"别被杀"顺口，而且直接告诉玩家该干什么。
-     */
-    return `保住${what}，消灭对方`;
+  if (!me || goal.seat === me) {
+    /* 站在 `seat` 这一边说 */
+    if (goal.kind === 'keepTarget') return `保住${raw}`;
+    // 击杀目标：把对手的这个兵种打光。名字里已写归属（"对方弓手"）就别再补"对方"
+    return /对方|敌方/.test(raw) ? `消灭${raw}` : `消灭对方全部${raw}`;
   }
-  /*
-   * 念法只有一种，但要看名字里有没有"对方"这个词：
-   *
-   *   · 作者起的名字里**没提谁家的人**（"守将""信使""主力"）→ 补一句"对方"，
-   *     说清是谁家的：**消灭对方全部「守将」**；
-   *   · 名字里已经写了归属（翻过来之后是"对方弓手"）→ 再说"对方"就重复了：
-   *     ~~消灭对方全部对方弓手~~ → **消灭对方弓手**。
-   */
-  if (/对方|敌方/.test(what)) return `消灭${what}`;
-  return `消灭对方全部${what}`;
+  /* 站在对面（会被打的一方）说 */
+  const theirs = flip(raw);
+  if (goal.kind === 'keepTarget') return `对方要消灭${theirs}`;
+  return `保住${theirs}`;
 }
 
 /**
@@ -773,7 +792,8 @@ export interface LevelSeats {
    * 第三、第四席的城（左上角）。A/B 用地图自带的那两组，这里只写多出来的。
    *
    * `count` 是 3 就必须给 C；是 4 就必须给 C 和 D。
-   * **例外**：在 `cityless` 里点名的席位不需要城，见下面那个字段。
+   * 2026-12-18 第 3 步起**没城是常态**：任何席位都可以没有城（无城是关卡设计，
+   * 不再需要 `cityless` 那个字段来点名）。
    */
   cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   /** 哪些席位由电脑操作。不写＝全是真人；写了 B 就是 B 交给电脑 */
@@ -788,18 +808,7 @@ export interface LevelSeats {
    * **时代的领先是暂时的**：玩家花钱升两三次城就追平。所以想让第三方真的强，
    * 要落在"入场那一刻的兵力和兵种"上，别指望科技差一直压着。
    */
-  cityEra?: Partial<Record<PlayerId, number>>;  /**
-   * **没有城的席位**（2026-11-16 新增）。
-   *
-   * 语义：这一席开局就没有城、没有产线、没有收入，靠 `deploy` 摆的兵打一场。
-   * 出局条件跟着变：**兵打光即出局**（不是"城全丢光"——它从来没有城）。
-   *
-   * 用来表达"孤军""决斗图"这类玩法。三件事要注意：
-   *   · 必须写 `deploy`，否则开局零兵＝第一帧就出局（校验会拦）；
-   *   · 不能同时有城（`map.citiesA/B` 或 `seats.cities` 里给它城是自相矛盾的）；
-   *   · **兵打光就输，引擎不看你后面还有没有援军**。带波次的关卡要自己保证前期不被打光。
-   */
-  cityless?: PlayerId[];
+  cityEra?: Partial<Record<PlayerId, number>>;
   /**
    * **同盟**（2026-11-16）：同一组里的席位互为友军。
    *
@@ -817,15 +826,17 @@ export interface LevelSeats {
    */
   teams?: PlayerId[][];
   /**
-   * 开局**不在场上**的席位。
+   * **席位状态**（2026-12-19 预留，用户定）：给某一席指定 `'active' | 'passive' | 'dormant'`。
+   * 不写 = `'active'`（正常占回合）。
    *
-   * 和"出局"是两件事：出局是打没了，未登场是还没来。所以它不占回合、不算出局、
-   * 不参与"还剩几家"的统计；地图上没有它的城，也没有它的兵。
-   * 要靠一个 `deploy` 事件把它叫上场（那时才放城、摆兵）。
+   *   · `'passive'`  不进回合流转、不参与「还剩几家」的胜负统计
+   *                   （肉鸽 2.0 的中立单位就是它：站在场上、有兵、能被攻击）。
+   *   · `'dormant'`  中间态（预留，现在没人用）：平时同 `'passive'`，
+   *                   **一旦有单位挨打，整席转 `'active'`**。
    *
-   * 这一条是整套里最省事的表达方式：不用发明"中立阵营"，只是让某一席**晚一点上班**。
+   * 2026-12-18 第 4 步原来的 `passive?: PlayerId[]`（便捷写法）被它取代。
    */
-  hidden?: PlayerId[];
+  state?: Partial<Record<PlayerId, SeatState>>;
   /**
    * **这一席的城市不许升级时代**（2026-12-06）。
    *
@@ -1798,7 +1809,7 @@ export const LEVELS: LevelDef[] = [
      * （2026-11-18 实测：把守将删掉之后交棒，胜者仍是"未决"）。
      */
     goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'warden', label: '守将', group: 1 },
+      { kind: 'killTarget', seat: 'A', unitType: 'warden', label: '守将', group: 1 },
       { kind: 'survive', seat: 'B', untilTurn: 18, group: 2 },
     ],
     events: [
@@ -1835,19 +1846,8 @@ export const LEVELS: LevelDef[] = [
       source: 'builtin',
     },
     seats: {
-      count: 3,
-      cities: { C: [{ x: 12, y: 12 }] },
-      ai: ['B', 'C'],
-      /*
-       * 绿方开局**不在场上**：没有城、没有兵、不占回合。
-       * 前 8 次行动就是红蓝两家的事。
-       */
-      hidden: ['C'],
-      /*
-       * 它一进城就是**铁器时代**的城：能直接造长枪兵、长弓手，
-       * 不用像玩家那样先攒钱升城。这是它"后发而强"的全部来源。
-       */
-      cityEra: { C: 2 },
+      count: 2,
+      ai: ['B'],
     },
     setup: { startEra: 1, firstSide: 'A' },
     deploy: {
@@ -1863,17 +1863,6 @@ export const LEVELS: LevelDef[] = [
         { type: 'militia', x: 11, y: 4 },
         { type: 'archer', x: 10, y: 5 },
       ],
-      /*
-       * 绿方入场时的兵：五个铁器兵。对它来说这是"开局"，对打了 8 次行动的
-       * 两家来说这是**压过来的一堵墙**——所以数量不再给多，强在兵种和那座城。
-       */
-      C: [
-        { type: 'spearman', x: 10, y: 11 },
-        { type: 'spearman', x: 11, y: 11 },
-        { type: 'longbow', x: 10, y: 13 },
-        { type: 'longbow', x: 11, y: 13 },
-        { type: 'knight', x: 9, y: 12 },
-      ],
     },
     events: [
       {
@@ -1881,7 +1870,29 @@ export const LEVELS: LevelDef[] = [
         when: { kind: 'turn', at: 8 },
         do: [
           { kind: 'log', text: '东南角立起一座城——旌旗是铁器时代的。第三家来了。' },
-          { kind: 'deploy', seat: 'C' },
+          /*
+           * 第三家在第 8 次行动才**加入这一局**（`addSeat`，2026-12-18 第 4 步）。
+           * 开局只有 A/B 两家；城的坐标、铁器时代、五个兵全写在这里。
+           * 它一进城就是铁器时代的城：能直接造长枪兵、长弓手，不用先攒钱升城。
+           */
+          {
+            kind: 'addSeat',
+            seat: 'C',
+            controller: 'ai',
+            city: { x: 12, y: 12 },
+            cityEra: 2,
+            /*
+             * 绿方入场时的兵：五个铁器兵。对它来说这是"开局"，对打了 8 次行动的
+             * 两家来说这是**压过来的一堵墙**——所以数量不再给多，强在兵种和那座城。
+             */
+            units: [
+              { type: 'spearman', x: 10, y: 11 },
+              { type: 'spearman', x: 11, y: 11 },
+              { type: 'longbow', x: 10, y: 13 },
+              { type: 'longbow', x: 11, y: 13 },
+              { type: 'knight', x: 9, y: 12 },
+            ],
+          },
           /*
            * 直接扑向人数最多的那一家。
            *
@@ -1920,7 +1931,6 @@ export const LEVELS: LevelDef[] = [
        * 这正是这一关想展示的"孤军"玩法——护送一个目标穿越敌境，打不起也守不起，
        * 只能靠移动和走位。兵打光就输（cityless 的出局条件），所以护卫队不能乱送。
        */
-      cityless: ['A'],
       /*
        * 敌方的城**压回青铜**：这一关的"玩家兵种领先"就落在这里。
        *
@@ -2101,7 +2111,6 @@ export const LEVELS: LevelDef[] = [
        * 打光邪龙那一队就一起赢。
        */
       ai: ['C'],
-      cityless: ['C'],
       teams: [['A', 'B'], ['C']],
     },
     /*
@@ -2363,7 +2372,6 @@ export const LEVELS: LevelDef[] = [
     seats: {
       count: 3,
       ai: ['C'],
-      cityless: ['C'],
       teams: [['A', 'B'], ['C']],
     },
     setup: { startEra: 1, firstSide: 'A' },
@@ -2403,7 +2411,7 @@ export const LEVELS: LevelDef[] = [
       ],
     },
     goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
+      { kind: 'killTarget', seat: 'A', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
     ],
     events: [
       {
@@ -3010,16 +3018,13 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   if (name.length > 24) errors.push('关卡名太长（最多 24 个字）');
 
   /*
-   * 先看 `seats.cityless`，再校验地图。
+   * 关卡的地图校验**总是允许空城**（2026-12-18 第 3 步：删了 `cityless`）。
    *
-   * 顺序不能反：地图校验会拦"某一方没有城"，而"没有城"正是无城席位该有的样子。
-   * 这里只做**最宽松的预读**（能认出席位就行），真正的合法性由 `normalizeSeats` 判。
+   * 「没城」是关卡里常见的设计（双方无城、攻方无城、邪龙无城……），
+   * 只有标准模式才要求双方有城——地图文件上传那条路（`validateFixedMap` 不传
+   * `allowEmpty`）仍然要求双方有城。
    */
-  const rawSeats = (obj.seats ?? {}) as Partial<LevelSeats> & Record<string, unknown>;
-  const rawCityless = (Array.isArray(rawSeats.cityless) ? rawSeats.cityless : [])
-    .map((p) => String(p).toUpperCase())
-    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | ExtraSeat));
-  const checkedMap = validateFixedMap(obj.map, { allowEmpty: rawCityless });
+  const checkedMap = validateFixedMap(obj.map, { allowEmpty: [...SEAT_ORDER] });
   if (!checkedMap.ok) {
     // 地图的错因原样带出来：作者在关卡里写错一格，和在地图文件里写错一格，
     // 要看到的是同一句话。
@@ -3302,6 +3307,15 @@ const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
  */
 let validatingLevelUnits: Record<string, UnitTypeDef> = {};
 
+/**
+ * 校验这份关卡时，「中途加入」的席位（`addSeat` 事件里写到的 seat）。
+ *
+ * 这些席位在开局不在 `seated`（`seats.count` 展开的那几家）里，但它们会在事件里加入——
+ * 同一个事件里的 `doctrine` / `spawn` 指向它们、或别的条件里引用它们，都是合法的。
+ * 由 `normalizeEventsInner` 在扫描事件时填好，用完即清。
+ */
+let validatingJoinSeats: Set<PlayerId> = new Set();
+
 function normalizeEvents(
   raw: unknown,
   map: FixedMap,
@@ -3335,6 +3349,28 @@ function normalizeEventsInner(
   const seen = new Set<string>();
   const out: LevelEvent[] = [];
 
+  /* 第 4 步：先扫一遍事件表里 `addSeat` 的席位 —— 它们在事件里"中途加入"，
+     同一个事件里的 doctrine / spawn / 条件指向它们是合法的（校验用 widened 名单） */
+  const joinSeats = new Set<PlayerId>();
+  {
+    const scan = (list: unknown): void => {
+      if (!Array.isArray(list)) return;
+      for (const a of list) {
+        if (!a || typeof a !== 'object') continue;
+        const o = a as { kind?: unknown; seat?: unknown; then?: unknown; else?: unknown };
+        if (o.kind === 'addSeat') {
+          const seat = String(o.seat ?? '').toUpperCase() as PlayerId;
+          if (!seated.includes(seat)) joinSeats.add(seat);
+        }
+        if (o.kind === 'branch') { scan(o.then); scan(o.else); }
+      }
+    };
+    for (const item of raw) scan((item as { do?: unknown } | null)?.do);
+  }
+
+  const prevJoin = validatingJoinSeats;
+  validatingJoinSeats = joinSeats;
+  try {
   for (const item of raw) {
     const e = (item ?? {}) as Partial<LevelEvent>;
     const id = typeof e.id === 'string' ? e.id.trim() : '';
@@ -3362,6 +3398,9 @@ function normalizeEventsInner(
     if (when && acts.length > 0) {
       out.push({ id, when, do: acts, ...(e.repeat === true ? { repeat: true } : {}) });
     }
+  }
+  } finally {
+    validatingJoinSeats = prevJoin;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -3422,7 +3461,7 @@ function normalizeWhen(
   const ownerOf = (value: unknown): PlayerId | undefined | null => {
     if (value === undefined || value === null || value === '') return undefined;
     const seat = String(value).toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seated.includes(seat) && !validatingJoinSeats.has(seat)) {
       errors.push(`事件「${id}」的条件指了第 ${String(value)} 家，但这一关只坐 ${seated.join(' / ')}`);
       return null;
     }
@@ -3836,23 +3875,18 @@ function normalizeGoals(
       continue;
     }
 
-    if (kind === 'assassinate') {
-      const winner = seatOf(g.winner, '胜利条件「斩首」的获胜方');
-      const loser = seatOf(g.loser, '胜利条件「斩首」的被斩方');
-      if (!winner || !loser) continue;
-      if (winner === loser) {
-        errors.push('胜利条件「斩首」的获胜方和被斩方是同一家');
-        continue;
-      }
+    if (kind === 'killTarget' || kind === 'keepTarget') {
+      const label = kind === 'killTarget' ? '击杀目标' : '保护目标';
+      const seat = seatOf(g.seat, `胜利条件「${label}」的那一方`);
+      if (!seat) continue;
       const unitType = typeof g.unitType === 'string' && g.unitType.trim() ? g.unitType.trim() : undefined;
-      const label = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
+      const unitLabel = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
       out.push({
-        kind: 'assassinate',
-        winner,
-        loser,
+        kind,
+        seat,
         ...(unitType ? { unitType } : {}),
-        ...(label ? { label } : {}),
-        ...groupOf(g.group, '斩首', errors),
+        ...(unitLabel ? { label: unitLabel } : {}),
+        ...groupOf(g.group, label, errors),
       });
       continue;
     }
@@ -3926,7 +3960,7 @@ function normalizeGoals(
       continue;
     }
 
-    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / assassinate / takeCity / gold / waxBelow）`);
+    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / killTarget / keepTarget / takeCity / gold / waxBelow）`);
   }
   return out.length > 0 ? out : undefined;
 }
@@ -3962,6 +3996,8 @@ function normalizeDo(
   depth = 0,
 ): LevelDo | undefined {
   const a = (raw ?? {}) as Record<string, unknown>;
+  /* 第 4 步：`addSeat` 中途加入的席位也算「这一关的席位」（同一个事件里后面引用它们合法） */
+  const seatOk = (p: PlayerId): boolean => seated.includes(p) || validatingJoinSeats.has(p);
   const kind = String(a.kind ?? '');
 
   if (depth > 3) {
@@ -3989,7 +4025,7 @@ function normalizeDo(
 
   if (kind === 'spawn') {
     const owner = String(a.owner ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(owner)) {
+    if (!seatOk(owner)) {
       errors.push(`事件「${id}」刷的兵归「${String(a.owner)}」所有，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -4053,14 +4089,14 @@ function normalizeDo(
           return undefined;
         }
         const owner = h.owner === undefined ? undefined : (String(h.owner).toUpperCase() as PlayerId);
-        if (owner !== undefined && !seated.includes(owner)) {
+        if (owner !== undefined && !seatOk(owner)) {
           errors.push(`事件「${id}」的卡片要圈第 ${String(h.owner)} 家的兵，但这一关只坐 ${seated.join(' / ')}`);
           return undefined;
         }
         highlight = { kind: 'unitType', type, ...(owner ? { owner } : {}) };
       } else if (h.kind === 'city') {
         const seat = String(h.seat ?? '').toUpperCase() as PlayerId;
-        if (!seated.includes(seat)) {
+        if (!seatOk(seat)) {
           errors.push(`事件「${id}」的卡片要圈第 ${String(h.seat)} 家的城，但这一关只坐 ${seated.join(' / ')}`);
           return undefined;
         }
@@ -4075,7 +4111,7 @@ function normalizeDo(
 
   if (kind === 'doctrine') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」要改第 ${String(a.seat)} 家的打法，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -4087,7 +4123,7 @@ function normalizeDo(
     let targetSeat: PlayerId | undefined;
     if (a.targetSeat !== undefined && a.targetSeat !== '') {
       const t = String(a.targetSeat).toUpperCase() as PlayerId;
-      if (!seated.includes(t)) {
+      if (!seatOk(t)) {
         errors.push(`事件「${id}」指定了主攻第 ${String(a.targetSeat)} 家，但这一关没这一家`);
         return undefined;
       }
@@ -4096,18 +4132,9 @@ function normalizeDo(
     return { kind: 'doctrine', seat, strategy, ...(targetSeat ? { targetSeat } : {}) };
   }
 
-  if (kind === 'deploy') {
-    const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
-      errors.push(`事件「${id}」要让第 ${String(a.seat)} 家登场，但这一关只坐 ${seated.join(' / ')}`);
-      return undefined;
-    }
-    return { kind: 'deploy', seat };
-  }
-
   if (kind === 'aiControl') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」要把第 ${String(a.seat)} 家交给 AI，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -4117,6 +4144,80 @@ function normalizeDo(
       return undefined;
     }
     return { kind: 'aiControl', seat, turns };
+  }
+
+  if (kind === 'addSeat') {
+    /*
+     * 中途加入一个新席位（2026-12-18 第 2 步；第 4 步起替代 `deploy`）。
+     * 要求 seat **还没坐人**（不在 seated 里），不然就是重复加。
+     * seat 得是有效席位名（A~F）。
+     * 可带 `city`（坐标）—— 放这座城；`cityEra`（时代）；`units`（登场时摆的兵，写法同 deploy）。
+     */
+    const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`事件「${id}」要加入的第 ${String(a.seat)} 家不是有效席位（只能是 A~F）`);
+      return undefined;
+    }
+    if (seated.includes(seat)) {
+      errors.push(`事件「${id}」要让第 ${String(a.seat)} 家加入，但这一关已经坐了这一家`);
+      return undefined;
+    }
+    const controller = a.controller === 'ai' ? 'ai' : a.controller === 'human' ? 'human' : undefined;
+    const priority = a.priority === undefined ? undefined : Math.round(Number(a.priority));
+    if (a.priority !== undefined && !Number.isFinite(priority!)) {
+      errors.push(`事件「${id}」加入席位时的 priority 要是数字（现在 ${String(a.priority)}）`);
+      return undefined;
+    }
+    const team = typeof a.team === 'string' && a.team ? a.team : undefined;
+    const color = typeof a.color === 'string' && a.color ? a.color : undefined;
+    /* 城（坐标 + 可选逐城时代） */
+    let city: { x: number; y: number; era?: number } | undefined;
+    if (a.city !== undefined) {
+      const cx = Math.round(Number((a.city as { x?: unknown }).x));
+      const cy = Math.round(Number((a.city as { y?: unknown }).y));
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || cx < 0 || cy < 0 || cx >= map.w || cy >= map.h) {
+        errors.push(`事件「${id}」给第 ${String(a.seat)} 家放城的位置 (${String((a.city as { x?: unknown }).x)}, ${String((a.city as { y?: unknown }).y)}) 超出棋盘`);
+        return undefined;
+      }
+      const ce = (a.city as { era?: unknown }).era;
+      let era: number | undefined;
+      if (ce !== undefined) {
+        const n = Math.round(Number(ce));
+        if (!Number.isFinite(n) || n < 1 || n > 9) {
+          errors.push(`事件「${id}」给第 ${String(a.seat)} 家的城时代要在 1~9（现在 ${String(ce)}）`);
+          return undefined;
+        }
+        era = n;
+      }
+      city = { x: cx, y: cy, ...(era !== undefined ? { era } : {}) };
+    }
+    /* 城时代 */
+    let cityEra: number | undefined;
+    if (a.cityEra !== undefined) {
+      const ce = Math.round(Number(a.cityEra));
+      if (!Number.isFinite(ce) || ce < 1 || ce > 9) {
+        errors.push(`事件「${id}」给第 ${String(a.seat)} 家的城时代要在 1~9（现在 ${String(a.cityEra)}）`);
+        return undefined;
+      }
+      cityEra = ce;
+    }
+    /* 登场兵 */
+    let units: DeployUnit[] | undefined;
+    if (a.units !== undefined) {
+      units = normUnits(a.units, `事件「${id}」给第 ${String(a.seat)} 家摆的兵`, map, new Set(), errors);
+      if (units.length === 0) return undefined;
+    }
+    return {
+      kind: 'addSeat',
+      seat,
+      ...(controller ? { controller } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+      ...(team ? { team } : {}),
+      ...(color ? { color } : {}),
+      ...(city ? { city } : {}),
+      ...(cityEra !== undefined ? { cityEra } : {}),
+      ...(units ? { units } : {}),
+    };
   }
 
   if (kind === 'terrain') {
@@ -4163,7 +4264,7 @@ function normalizeDo(
 
   if (kind === 'gold') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」给金币的对象是「${String(a.seat)}」，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -4201,7 +4302,7 @@ function normalizeDo(
     let owner: PlayerId | undefined;
     if (a.owner !== undefined && a.owner !== '') {
       const seat = String(a.owner).toUpperCase() as PlayerId;
-      if (!seated.includes(seat)) {
+      if (!seatOk(seat)) {
         errors.push(`事件「${id}」的伤害只打「${String(a.owner)}」，但这一关只坐 ${seated.join(' / ')}`);
         return undefined;
       }
@@ -4221,7 +4322,7 @@ function normalizeDo(
 
   if (kind === 'win') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」判胜利的那一方是「${String(a.seat)}」，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -4271,37 +4372,6 @@ function normalizeSeats(
     return undefined;
   }
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];
-
-  /*
-   * 无城席位（`cityless`）。
-   *
-   * 两道判断：① 只能是这一局坐人的席位；② 不能和城位同时存在——
-   * 两边都写是自相矛盾的配置，静默取一个会让作者查半天。
-   */
-  const cityless: PlayerId[] = [];
-  for (const p of Array.isArray(obj.cityless) ? obj.cityless : []) {
-    const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
-      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A~F）`);
-      continue;
-    }
-    if (!seated.includes(seat)) {
-      errors.push(`「没有城」的席位「${seat}」这一局没坐人（这一关只有 ${seated.join(' / ')} 家）`);
-      continue;
-    }
-    if (!cityless.includes(seat)) cityless.push(seat);
-  }
-  for (const seat of cityless) {
-    const own = [
-      ...(seat === 'A' ? map.citiesA : seat === 'B' ? map.citiesB : []),
-      ...(((obj.cities ?? {}) as Partial<Record<ExtraSeat, MapPoint[]>>)[seat as ExtraSeat] ?? []),
-    ];
-    if (own.length > 0) {
-      errors.push(
-        `第 ${seat} 家同时被标成「没有城」又有 ${own.length} 座城位：这两件事只能选一个（想让它没城就把城位删掉）`,
-      );
-    }
-  }
 
   /*
    * 同盟。三条都是"写错就会造出坏局面"的：
@@ -4371,20 +4441,10 @@ function normalizeSeats(
   for (const p of extraSeats) {
     const pts = normalizeMapPoints(rawCities[p]);
     /*
-     * 「没有城」的席位（合作关里靠事件刷兵的邪龙军团）**故意**没有城。
-     * 以前这里一刀切要求第三/第四家必须有城，于是 cityless 只能用在两家局
-     * （护送关的 A 走的是 citiesA 为空那条路）——三家局的"无城敌人"根本写不出来。
+     * 2026-12-18 第 3 步：**没城是常态**（删了 cityless）。第三/第四家也可以没有城位；
+     * 想让它有城就在 seat.cities.${p} 里写。没有城就不建城，不进 cities。
      */
-    if (cityless.includes(p)) {
-      if (pts.length > 0) {
-        errors.push(`第 ${p} 家既标了「没有城」，又在 seats.cities.${p} 里写了城位：二选一`);
-      }
-      continue;
-    }
-    if (pts.length === 0) {
-      errors.push(`第 ${p} 家没有城：这一关是 ${count} 家局，必须在 seats.cities.${p} 里给它一座城`);
-      continue;
-    }
+    if (pts.length === 0) continue;
     if (pts.length > 8) errors.push(`第 ${p} 家的城太多（最多 8 座）`);
     for (const c of pts) {
       if (c.x < 0 || c.y < 0 || c.x + 2 > map.w || c.y + 2 > map.h) {
@@ -4424,25 +4484,7 @@ function normalizeSeats(
   }
 
   /*
-   * 未登场的席位：必须是这一局坐人的。
-   * 它有没有城由下面的 extraSeats 那段管（C/D 必须有 seats.cities，A/B 用地图的）。
-   */
-  const hidden: PlayerId[] = [];
-  for (const raw of Array.isArray(obj.hidden) ? obj.hidden : []) {
-    const seat = String(raw).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
-      errors.push(`未登场的席位「${String(raw)}」不是 A/B/C/D`);
-      continue;
-    }
-    if (!seated.includes(seat)) {
-      errors.push(`第 ${seat} 家被写成未登场，但这一关只坐 ${seated.join(' / ')}`);
-      continue;
-    }
-    if (!hidden.includes(seat)) hidden.push(seat);
-  }
-
-  /*
-   * 不许升级的席位（2026-12-06）。和 `ai` / `hidden` 同一套写法：
+   * 不许升级的席位（2026-12-06）。和 `ai` 同一套写法：
    * 按席位名收，写了个这一局没坐人的席位就报错——静默忽略会让作者
    * 以为设好了，而敌人照样升级。
    */
@@ -4460,14 +4502,34 @@ function normalizeSeats(
     if (!noUpgrade.includes(seat)) noUpgrade.push(seat);
   }
 
+  /* 席位状态：active / passive / dormant（2026-12-19 预留，用户定；replace 掉 12-18 的 passive 数组） */
+  const SEAT_STATES = ['active', 'passive', 'dormant'] as const;
+  const seatState: Partial<Record<PlayerId, SeatState>> = {};
+  for (const [rawSeat, rawState] of Object.entries((obj.state ?? {}) as Record<string, unknown>)) {
+    const seat = String(rawSeat).toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`席位的状态写了「${String(rawSeat)}」，不是有效席位（只能是 A~F）`);
+      continue;
+    }
+    if (!seated.includes(seat)) {
+      errors.push(`第 ${seat} 家被写了状态，但这一关没坐这一家`);
+      continue;
+    }
+    const st = String(rawState) as SeatState;
+    if (!SEAT_STATES.includes(st as (typeof SEAT_STATES)[number])) {
+      errors.push(`第 ${seat} 家的状态「${String(rawState)}」不认识（只能是 ${SEAT_STATES.join(' / ')}）`);
+      continue;
+    }
+    seatState[seat] = st;
+  }
+
   return {
     count: count as 2 | 3 | 4,
     ...(Object.keys(cities).length > 0 ? { cities } : {}),
-    ...(cityless.length > 0 ? { cityless } : {}),
     ...(teams ? { teams } : {}),
     ai,
-    ...(hidden.length > 0 ? { hidden } : {}),
     ...(Object.keys(cityEra).length > 0 ? { cityEra } : {}),
     ...(noUpgrade.length > 0 ? { noUpgrade } : {}),
+    ...(Object.keys(seatState).length > 0 ? { state: seatState } : {}),
   };
 }

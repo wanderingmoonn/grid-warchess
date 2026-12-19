@@ -109,7 +109,7 @@ export const crossing: LevelDef = {
     citiesA: [],
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['A', 'B'] },
+  seats: { count: 2 },
   setup: { startEra: 1, firstSide: 'A', fog: false },
   deploy: {
     A: [
@@ -138,5 +138,5 @@ export const crossing: LevelDef = {
       { type: 'militia', x: 2, y: 2 },
     ],
   },
-  goals: [{ kind: 'assassinate', winner: 'B', loser: 'A', unitType: 'archer', label: '我方弓手' }],
+  goals: [{ kind: 'keepTarget', seat: 'A', unitType: 'archer', label: '我方弓手' }],
 };

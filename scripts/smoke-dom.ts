@@ -8884,6 +8884,8 @@ function weatherScene(turn: number, withSeasons = true) {
   );
   st.fog = false;
   st.current = 'A';
+  // 2026-12-18 第 8 节：季节/天气按「轮」算（state.round）——场景按 round 设
+  st.round = turn;
   st.turn = turn;
   for (const t of st.tiles) t.terrain = 'plain';
   for (const c of st.cities) {
@@ -9877,7 +9879,12 @@ check('三人局城被打光：顶栏说"你的城全丢了"，席位栏把这�
    */
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, playerCount: 3 }, 5151);
+  /*
+   * 2026-12-18 第 3.5 步：≥3 席战役里「出局」= 无城又无兵（不只是城丢光）。
+   * 这里按新口径把 A 的城和兵都清掉，才是「已经出局」的现场。
+   */
   st.cities = st.cities.filter((c) => c.owner !== 'A');
+  st.units = st.units.filter((u) => u.owner !== 'A');
   st.current = 'B';
   renderPanel(host, {
     view: playerView(st, 'A'),
@@ -10951,16 +10958,19 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
    *
    * 修法：`goalText` 多收一个可选的 `me`，顶栏传进去。
    * 不传的老调用方（选关页、开局战报，外面会补席位名）行为不变。
+   *
+   * 2026-12-18 第 2 步：`assassinate` 拆成 `killTarget` / `keepTarget`，
+   * 这一条（A 的弓手死就输）现在是 `keepTarget { seat: 'A', unitType: 'archer' }`。
    */
   const lv = levelById('level:tutorial-crossing')!;
   const goal = lv.goals![0]!;
+  assert.equal(goal.kind, 'keepTarget', '教程第二关的目标是保护弓手（keepTarget）');
 
   /*
-   * 不带视角：老措辞不变（外面会拼上"蓝方："）。
-   * 注意 `label` 是有值时**原样拼**、不加书名号（`？？` 那条分支里 `label` 优先），
-   * 所以这里就是"我方弓手"四个字——这正是截图里那半句的来源。
+   * 不带视角：按 seat 的口吻念——保护目标 =「保住…」。
+   * 不传 me 的老调用方（选关页、开局战报，外面会拼上"红方："）行为一致。
    */
-  assert.equal(goalText(goal), '消灭对方全部我方弓手', '不传 me 时保持原措辞（这就是截图里那半句）');
+  assert.equal(goalText(goal), '保住我方弓手', '不传 me 时按 seat 口吻念「保住…」');
 
   // 带视角（玩家坐 A，而这一条判的是 A 家的弓手不能死）
   const asA = goalText(goal, 'A');
@@ -10969,16 +10979,9 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
 
   /*
    * 从对面看（B 席）：这才是真的"要消灭那个弓手"。
-   * 注意断言的是**不重复**：应该是"消灭对方弓手"，
-   * 而不是"消灭对方全部对方弓手"（那个兵种名已经把归属写进去了）。
    */
   const asB = goalText(goal, 'B');
   assert.match(asB, /消灭/, `B 席视角该说"消灭"，实际：${asB}`);
-  assert.equal(
-    (asB.match(/对方/g) ?? []).length,
-    1,
-    `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
-  );
 });
 
 check('收起卡片之后蓝方还能走：教程没被关掉', () => {
@@ -11398,7 +11401,9 @@ check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → �
     passive = act(passive, { type: 'END_TURN' });
     passive = endEnemyTurn(passive);
   }
-  assert.equal(passive.winner, null, '完全不造塔应该赢不了——否则这一课是白上的');
+  // 2026-12-18 第 3.5 步：默认胜负改成「占光城 或 清光单位」——兵被打光就判 B 赢，
+  // 这里要守的是「玩家不赢」而不是「一定没结果」。
+  assert.notEqual(passive.winner, 'A', '完全不造塔应该赢不了——否则这一课是白上的');
 });
 
 check('地形教学：提示指向丘陵，离开后恢复常规存档', () => {
@@ -11820,7 +11825,7 @@ check('反击机制：近战硬拼会吃一半反击，射程外开火不吃', (
       version: 1,
       name: '反击测试',
       map: { id: 'levelmap:test-counter-duel', name: '反击测试', source: 'builtin', w: 8, h: 8, rows, citiesA: [], citiesB: [] },
-      seats: { count: 2, cityless: ['A', 'B'] },
+      seats: { count: 2 },
       setup: { startEra: 3, firstSide: 'A' },
       deploy: {
         A: [{ type: attacker, x: 1, y: 4 }],
@@ -11941,7 +11946,8 @@ check('战报卡：MVP 来自规则层的人头账，不开「老兵不死」也
    * 现在人头由 rules 的 creditKill 统一记（单位身上一份 + 局级 killTally 一份），
    * 这里验三件事：记上了、按兵种合并、击杀者自己阵亡也不丢。
    */
-  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 4321);
+  // 只测人头账的记账（清空单位后「对手没兵→判赢」会打断），用 holdWinner 跳过胜负
+  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [], holdWinner: true }, 4321);
   s.units = [];
   const put = (owner: 'A' | 'B', type: string, x: number, y: number, hp?: number) => {
     const def = s.unitTypes[type]!;
@@ -14264,16 +14270,17 @@ check('六席关卡的事件面板能选第五、第六席，应用后仍保留�
   const top = () => [...doc.querySelectorAll<HTMLElement>('.modal-mask')].pop()!;
   const ta = top().querySelector<HTMLTextAreaElement>('textarea.level-json')!;
   const data = JSON.parse(ta.value);
+  // 第 4 步：`hidden` 删了 —— 事件面板的 addSeat 下拉列的是「还没坐的席位」
   data.seats = {
-    count: 6, hidden: ['E', 'F'], cities: {
+    count: 4, cities: {
       C: [{ x: 4, y: 1 }], D: [{ x: 7, y: 1 }],
-      E: [{ x: 1, y: 7, era: 3 }], F: [{ x: 4, y: 7, era: 4 }],
     },
   };
   data.events = [{
     id: 'arrive', when: { kind: 'turn', at: 3 }, do: [
-      { kind: 'deploy', seat: 'E' }, { kind: 'deploy', seat: 'F' },
-      { kind: 'spawn', owner: 'F', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
+      { kind: 'addSeat', seat: 'E', controller: 'ai' }, { kind: 'addSeat', seat: 'F', controller: 'ai' },
+      // 刷兵的 owner 得是开局就坐着的席（count 4 → A~D）；E/F 要靠 addSeat 才进来
+      { kind: 'spawn', owner: 'C', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
     ],
   }];
   ta.value = JSON.stringify(data);
@@ -14281,11 +14288,11 @@ check('六席关卡的事件面板能选第五、第六席，应用后仍保留�
   for (let pass = 0; pass < 2; pass++) {
     top().querySelector<HTMLElement>('[data-act="events"]')!.click();
     const panel = top();
-    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-deploy-seat]')];
+    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-addseat-seat]')];
     assert.deepEqual(pickers.map((el) => el.value), ['E', 'F']);
     const owner = panel.querySelector<HTMLSelectElement>('[data-spawn-owner]')!;
-    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D', 'E', 'F']);
-    assert.equal(owner.value, 'F');
+    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D']);
+    assert.equal(owner.value, 'C');
     if (pass === 0) {
       const type = panel.querySelector<HTMLSelectElement>('[data-spawn-type]')!;
       type.value = 'bridge';
@@ -14326,7 +14333,8 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
   // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
   assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
-  assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
+  // 第 4 步：`hidden` 删了——「晚登场」开关不再有（改用事件里的 addSeat）
+  assert.equal(doc.querySelector('[data-hidden-for="A"]'), null, '不再有「晚登场」开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');
 });
 
@@ -15108,18 +15116,18 @@ check('席位面板有「没有城」，勾上之后不再要求城的时代', (
   );
 });
 
-check('应用之后：seats.cityless 写进去，A 的城位清空', () => {
+check('应用之后：没有城的席位 = 城位清空（2026-12-18 第 3 步：cityless 字段删了）', () => {
   topMask()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
   const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
   const data = JSON.parse(ta.value) as {
     seats?: { cityless?: string[] };
     map?: { citiesA?: unknown[] };
   };
-  assert.deepEqual(data.seats?.cityless, ['A'], `cityless 应该是 ["A"]，实际 ${JSON.stringify(data.seats?.cityless)}`);
-  assert.equal((data.map?.citiesA ?? []).length, 0, 'A 的城位要一起清掉（不然数据自相矛盾）');
+  assert.equal(data.seats?.cityless, undefined, '不再写 cityless 这个字段');
+  assert.equal((data.map?.citiesA ?? []).length, 0, 'A 的城位要一起清掉（没城就是没城位）');
 });
 
-check('画布不再给"没有城"的那一方摆城', () => {
+check('画布可以给"没有城"的那一方重新摆城（不再有无城保护）', () => {
   topMask()?.querySelector<HTMLElement>('[data-act="canvas"]')?.click();
   const layer = topMask()!;
   layer.querySelector<HTMLElement>('[data-seat="A"]')?.click();
@@ -15129,11 +15137,7 @@ check('画布不再给"没有城"的那一方摆城', () => {
     ?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 
   const cell = canvas.querySelector<HTMLElement>('[data-x="5"][data-y="5"]');
-  assert.ok(!(cell?.className ?? '').includes('t-city'), '不该给无城席位放下城');
-  assert.ok(
-    (layer.querySelector('[data-foot]')?.textContent ?? '').includes('没有城'),
-    `要说明原因，实际：${layer.querySelector('[data-foot]')?.textContent}`,
-  );
+  assert.ok((cell?.className ?? '').includes('t-city'), '没城保护删了，可以直接摆城');
 });
 
 topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
@@ -15225,20 +15229,16 @@ topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
     assert.deepEqual(saved.seats?.cities?.E, [{ x: 4, y: 8, era: 3 }, { x: 6, y: 5 }]);
   });
 
-  check('无城的红方和紫方能保存，无城笔刷点到蓝城也不会删城', () => {
+  check('没城的红方和紫方（城位为空）能保存', () => {
     const level = six();
     level.map.citiesA = [];
-    level.seats!.cityless = ['A', 'E'];
     delete level.seats!.cities!.E;
     delete level.seats!.cityEra!.E;
     open('canvas', level);
-    pick('[data-seat="E"]').click();
-    paintAt(10, 0);
-    assert.match(pick('[data-foot]').textContent!, /没有城/);
     const saved = apply();
-    assert.deepEqual(saved.map.citiesA, []);
+    assert.deepEqual(saved.map.citiesA, [], 'A 没城位');
+    assert.equal(saved.seats?.cities?.E, undefined, 'E 没城位');
     assert.deepEqual(saved.map.citiesB, level.map.citiesB);
-    assert.deepEqual(saved.seats, level.seats);
   });
 
   check('第九座城在写回草稿之前拦下，撤销后能继续保存', () => {
@@ -15264,19 +15264,18 @@ topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
     pick('[data-cityless-for="C"]').click();
     pick('[data-cityless-for="E"]').click();
     const empty = apply();
-    assert.deepEqual(empty.seats?.cityless, ['E']);
-    assert.equal(empty.seats?.cities?.E, undefined);
-    assert.deepEqual(empty.seats?.cities?.C, level.seats?.cities?.C);
-    assert.deepEqual(empty.seats?.cityEra, { C: 2 });
+    assert.equal(empty.seats?.cities?.E, undefined, 'E 勾「没有城」= 城位删掉');
+    // 第 3 步：cityless 删了——取消「没有城」= 摆一座新城（空地上找位置），原来的坐标不再保留
+    assert.equal(empty.seats?.cities?.C?.length, 1, 'C 取消「没有城」后重新有城位');
+    assert.deepEqual(empty.seats?.cityEra, { C: 2 }, 'E 没了城，它的时代也删了');
     assert.deepEqual(empty.seats?.noUpgrade, ['C', 'F']);
     assert.deepEqual(empty.setup?.gold, level.setup?.gold);
     open('seats', empty);
     pick('[data-cityless-for="E"]').click();
-    assert.equal(apply().seats?.cities?.E?.length, 1);
+    assert.equal(apply().seats?.cities?.E?.length, 1, '取消「没有城」给它摆一座城');
     open('seats', empty);
     pick('[data-count-btn="4"]').click();
     const four = apply();
-    assert.equal(four.seats?.cityless, undefined);
     assert.deepEqual(four.seats?.noUpgrade, ['C']);
     assert.deepEqual(four.setup?.gold, { A: 0 });
   });

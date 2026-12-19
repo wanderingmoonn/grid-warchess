@@ -47,6 +47,7 @@ import { cachedMaps, listSharedMaps, uploadSharedMap } from '../net/maps.ts';
 import {
   allLevels,
   applyLevelToConfig,
+  flattenDo,
   goalText,
   levelById,
   demoLevels,
@@ -1805,11 +1806,23 @@ export function openSetupPanel(
                   : ''
               }
               ${
-                (config.level.seats?.cityless ?? []).length > 0
-                  ? `<div class="field-hint"><b>没有城的席位：</b>${(config.level.seats?.cityless ?? [])
-                      .map((p) => seatLabel[p] ?? p)
-                      .join('、')}——没有产线、没有收入，兵打光就输。</div>`
-                  : ''
+                (() => {
+                  /*
+                   * 没有城的席位（2026-12-18 第 3 步：cityless 字段删了）：
+                   * 按「城位为空」现算——该席位在地图 / seats.cities 里都没有城。
+                   */
+                  const lv = config.level;
+                  const seats = Array.from({ length: Math.max(2, lv.seats?.count ?? 2) }, (_, i) => 'ABCDEF'[i]!);
+                  const noCitySeats = seats.filter((p) => {
+                    const own = p === 'A' ? lv.map.citiesA : p === 'B' ? lv.map.citiesB : (lv.seats?.cities as Record<string, unknown> | undefined)?.[p];
+                    return !(Array.isArray(own) && own.length > 0);
+                  });
+                  return noCitySeats.length > 0
+                    ? `<div class="field-hint"><b>没有城的席位：</b>${noCitySeats
+                        .map((p) => seatLabel[p] ?? p)
+                        .join('、')}——没有产线、没有收入。</div>`
+                    : '';
+                })()
               }
               ${
                 config.level.deploy
@@ -1817,11 +1830,19 @@ export function openSetupPanel(
                   : ''
               }
               ${
-                (config.level.seats?.hidden ?? []).length > 0
-                  ? `<div class="field-hint">开局只有 ${(config.level.seats?.count ?? 2) - (config.level.seats?.hidden ?? []).length} 家在场；${(config.level.seats?.hidden ?? [])
-                      .map((p) => seatLabel[p] ?? p)
-                      .join('、')}要到中途才登场。</div>`
-                  : ''
+                (() => {
+                  /*
+                   * 第 4 步：`seats.hidden` 删了 —— 「中途才有新的一家加入」现在写在
+                   * 事件的 `addSeat` 里（黄雀）。这里只做一句提示，不参与任何判定。
+                   */
+                  const addSeats = (config.level.events ?? []).flatMap((ev) =>
+                    flattenDo(ev.do).filter((a) => a.kind === 'addSeat'),
+                  );
+                  if (addSeats.length === 0) return '';
+                  return `<div class="field-hint">开局只有 ${config.level.seats?.count ?? 2} 家在场；${addSeats
+                    .map((a) => seatLabel[a.seat] ?? a.seat)
+                    .join('、')}要到中途才加入。</div>`;
+                })()
               }
               ${
                 (config.level.events ?? []).length > 0
@@ -1838,7 +1859,7 @@ export function openSetupPanel(
                        * 目标（他撑住就赢），写在玩家眼前像是在让他去守。进攻关里尤其误导。
                        */
                       .map((g) => {
-                        const seat = g.kind === 'assassinate' ? g.winner : g.seat;
+                        const seat = g.seat;
                         return `${seatLabel[seat] ?? seat}：${goalText(g)}`;
                       })
                       .join('；')}。没达成就算这一局还没打完；城丢了、兵打光了，照普通规则判输。</div>`
@@ -2418,8 +2439,7 @@ export function openSetupPanel(
             : p === 'B'
               ? config.level?.map.citiesB.length ?? 0
               : config.level?.seats?.cities?.[p as 'C' | 'D']?.length ?? 0;
-        const hidden = (config.level?.seats?.hidden ?? []).includes(p);
-        return `${seatLabel[p] ?? p}${hidden ? '（中途登场）' : ''}：${troops} 兵 · ${cities} 城`;
+        return `${seatLabel[p] ?? p}：${troops} 兵 · ${cities} 城`;
       };
       const others = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
       const extraPacks = extraPacksOf(config);
@@ -2567,7 +2587,7 @@ export function openSetupPanel(
               <div class="field-label">目标</div>
               <div class="level-goal-lines">${(config.level?.goals ?? [])
                 .map((g) => {
-                  const seat = g.kind === 'assassinate' ? g.winner : g.seat;
+                  const seat = g.seat;
                   const mine = seat === mySeat;
                   return `<div class="${mine ? 'is-mine' : ''}"><b>${seatLabel[seat] ?? seat}</b>${goalText(g)}</div>`;
                 })

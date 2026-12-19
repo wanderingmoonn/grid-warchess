@@ -16,26 +16,165 @@
  * 四个身份共用一套编号，加一种玩法就不用再对齐四个表。
  * 取颜色名（红/蓝/绿/黄）在 ui 层做，规则层只管 A/B/C/D。
  */
-export type PlayerId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type PlayerId = string;
+/**
+ * 这一局**按什么规则结算胜负**（2026-12-18 胜负条件重构 第 1 步）。
+ *
+ * 以前 `checkWinner` 里每个模式各占一个早退（`godMode` / `holdWinner` / `examId`…），
+ * 加一个模式多一个 if。现在由 `config` 推导出这一个枚举，`checkWinner` 只认它。
+ *
+ *   · `standard` 普通战役（2 人 / ≥3 人）：占光敌对城市 **或** 清光敌对单位
+ *   · `goals`    关卡 / 教程 / 无双：只按关卡 `goals`
+ *   · `manual`   上帝 / 肉鸽守城 / 远征 / 考试：`checkWinner` 返回 null，外部结算
+ */
+export type MatchOutcome = 'standard' | 'goals' | 'manual';
+/**
+ * 席位状态（2026-12-19 预留，用户定）：这一席**在不在回合流转里**。
+ *
+ *   · `'active'`   正常：进回合流转，轮到它就自己行动；参与「还剩几家」的胜负统计。
+ *                   （不写 `state` 就是它——所有老数据和普通对局都是这个）
+ *   · `'passive'`  不进回合流转：`nextSeat` 跳过它、不参与「还剩几家」的胜负统计。
+ *                   肉鸽 2.0 的「中立单位」（站在场上、有兵、能被攻击）就是它。
+ *   · `'dormant'`  **中间态**（2026-12-19 预留，现在没人用）：平时按 `passive` 对待
+ *                   （不轮、不算胜负）；**一旦这一席有单位挨打，整个席位转 `active`**
+ *                   （之后正常轮、正常参与胜负）。「冬眠/装睡：被打醒」。
+ *
+ * 预留这三态是为了以后做「冬眠的第三方」「平时不动、惹了才打」这类关卡——
+ * 规则层已经按它判（见 `seatStateOf` / `isPassiveSeat` 和 `hurtUnit` 的激活）。
+ */
+export type SeatState = 'active' | 'passive' | 'dormant';
 /** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
 export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
 export type SeatCount = 2 | 3 | 4 | 5 | 6;
 /**
- * 这一局用到的席位，按行动顺序。
+ * 一个**席位**：这一局里"一家"的全部资料。
  *
- * 放在 types.ts 而不是 rules.ts：它只读 `config.playerCount` 和一个常量表，
- * 而扩展层（expansions.ts / city-works.ts）也要用它按席位遍历——那些文件
- * 在 rules 的上游，从 rules 拿会造成循环依赖。
+ * 2026-12-18（席位与回合流转重构 第 1 步）起，席位是**数据**而不是固定编号：
+ *   · `id`        这一席的编号（一局内唯一）
+ *   · `controller` 谁在操作它：`'human'`（某个玩家）或 `'ai'`（某个版本的电脑）。
+ *                 AI 版本本身由 `config.aiLevel` 决定（basic / tactic / advanced）
+ *   · `priority`  一个回合里的行动优先级：**数字大的先动**；相同再比 `id`
+ *   · `team`      属于哪个队伍：同队不能互相攻击（缺省 = 各自一队）
+ *   · `color`     阵营颜色：可以指定，不写就是灰
+ *   · `first`     这一席是不是先手（老字段，见 `NextSeat` 的兼容）
+ *
+ * 现在（第 1 步）它只是把「已经写死的 6 个位置」原样表达出来，行为一个字不变；
+ * 第 2 步才会让 `nextSeat` 真按 `priority` 走、让 `addSeat` 中途加人。
  */
-export function seatsOf(s: { config: { playerCount?: number } }): PlayerId[] {
+export interface Seat {
+  id: PlayerId;
+  controller: SeatController;
+  priority: number;
+  team: string;
+  color?: string;
+  /** 开局先手（缺省 false）。同一回合里它排在第一个行动 */
+  first?: boolean;
+  /**
+   * 席位状态（2026-12-19 预留，用户定）：`'active' | 'passive' | 'dormant'`。
+   * 不写 = `'active'`（正常占回合）。见 `SeatState` 的说明。
+   *
+   * 2026-12-18 第 4 步原来是一个 `passive?: boolean` 布尔：肉鸽 2.0 的中立单位
+   * 用它「不占回合」（原 `hidden` 的替代品）。现在换成这个三态枚举——
+   * `'passive'` 就是原来的 `passive: true`，另外预留了一个 `'dormant'`（被打醒）。
+   */
+  state?: SeatState;
+}
+
+/**
+ * 谁在操作这一席。
+ *
+ * 2026-12-18（用户定）：不是"真人/电脑"两个词就完事——要能选**哪个玩家**、
+ * 或**哪个版本的 AI**，因为多人联机会用到这里。
+ *
+ *   · `{ kind: 'human', playerId }` —— 某个真人玩家。联机里"座位 + 令牌"就是玩家的身份：
+ *     服务端用 token 认座（`server/rooms.mjs` 的 `authorizedSeat`），没有账号/uid。
+ *     这里存 `playerId`：单机可以用 'local'（本地玩家）；联机用那一席的座位号或
+ *     玩家标识。**注意：绝不把明文 token 放进存档**——GameState 可导出/可回放，
+ *     存进去等于把座位送人。
+ *   · `{ kind: 'ai', engine?, level? }` —— 某个版本的电脑。`engine` 是内核
+ *     （'v1' 手写引擎 / 'v3' 目标驱动，见 `engineForAi`）；`level` 是档位
+ *     （'basic' / 'tactic' / 'advanced'，见 `aiLevelOf`）。两项都不写就用全局默认。
+ */
+export type SeatController =
+  | { kind: 'human'; playerId: string }
+  | { kind: 'ai'; engine?: 'v1' | 'v3'; level?: AiLevel };
+
+/** 老代码/老数据里存的是 `'human' | 'ai'` 两个词：读进来时按它转成新形状 */
+export function normalizeController(c: unknown): SeatController {
+  if (c === 'ai') return { kind: 'ai' };
+  if (c === 'human') return { kind: 'human', playerId: 'local' };
+  if (c && typeof c === 'object') {
+    const o = c as Record<string, unknown>;
+    if (o.kind === 'ai') return { kind: 'ai', ...(typeof o.engine === 'string' ? { engine: o.engine as 'v1' | 'v3' } : {}), ...(typeof o.level === 'string' ? { level: o.level as AiLevel } : {}) };
+    if (o.kind === 'human') return { kind: 'human', playerId: typeof o.playerId === 'string' ? o.playerId : 'local' };
+  }
+  return { kind: 'human', playerId: 'local' };
+}
+
+export interface SeatInit {
+  id?: PlayerId;
+  controller?: SeatController | 'human' | 'ai';
+  priority?: number;
+  team?: string;
+  color?: string;
+  first?: boolean;
+  /** 可选：这一席的显示名（不写 = 沿用 `玩家<id>`） */
+  name?: string;
+  /** 可选：给新席位就地建一座城（不写 = 只加一个空席，无城无兵）。`era` 是这座城自己的时代 */
+  city?: { x: number; y: number; era?: number };
+  /** 可选：这座城的时代（不写 = 走关卡的 `cityEra` / 开局时代） */
+  cityEra?: number;
+  /** 可选：新席位登场时摆的兵（和关卡 `deploy` 同一种写法；不写 = 没有兵） */
+  units?: Array<{ type: string; x: number; y: number; built?: boolean }>;
+  /** 可选：席位状态（不写 = `'active'`；`'passive'` = 不占回合，肉鸽 2.0 的中立） */
+  state?: SeatState;
+}
+
+/**
+ * 把"开几个座"（老的 `playerCount` 口径）展开成一张默认席位表。
+ *
+ * 两人局 / 三人局 / 四人局的老行为一个字不变：`A` 先手、按 `A→B→C→D` 的顺序环转。
+ * 这里用**显式 priority** 表达那个老顺序：第一个位置 priority 最高 —— 这样等
+ * 第 2 步 `nextSeat` 改成按 priority 排序时，老对局仍然走同一条路。
+ */
+export function defaultSeats(s: { config: { playerCount?: number } }): Seat[] {
   const n = s.config.playerCount ?? 2;
   const count = Math.max(2, Math.min(PLAYER_ORDER.length, Math.round(n)));
-  return PLAYER_ORDER.slice(0, count);
+  return PLAYER_ORDER.slice(0, count).map((id, i) => ({
+    id,
+    controller: { kind: 'human', playerId: 'local' } as SeatController,
+    priority: count - i,
+    team: id,
+    first: i === 0,
+  }));
+}
+
+/**
+ * 这一局用到的席位（**行动顺序**：优先级高的在前；相同再比 id）。
+ *
+ * 2026-12-18 起：优先用 `s.seats`（席位表）；没有就用「按 config.playerCount 推出的默认席位」。
+ * 后者保证所有老调用点（传 `{ config: { playerCount } }` 的草稿/迁移代码）照旧能跑。
+ *
+ * 放在 types.ts 而不是 rules.ts：扩展层（expansions.ts / city-works.ts）也要按席位遍历——
+ * 那些文件在 rules 的上游，从 rules 拿会造成循环依赖。
+ */
+export function seatsOf(s: { config: { playerCount?: number }; seats?: Seat[] }): PlayerId[] {
+  const list = s.seats && s.seats.length > 0 ? s.seats : defaultSeats(s);
+  return [...list]
+    .sort((a, b) => (b.priority - a.priority) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((x) => x.id);
 }
 
 
-/** 席位的固定顺序。人数决定取前几个，行动顺序也照它环转 */
+/**
+ * 席位 id 的默认顺序（2026-12-18 第 3.2 步：席位 id 开放）。
+ *
+ * 以前 `PlayerId` 是 `'A' | 'B' | 'C' | 'D' | 'E' | 'F'`，`PLAYER_ORDER` 是「谁能坐」的唯一名单：
+ * 一局最多六家，中途加席超过六家直接抛错。现在 `PlayerId = string`——席位 id 可以是任意字符串，
+ * **`PLAYER_ORDER` 只负责「默认表」**（普通对局按人数取前几个、`addSeat` 不写 id 时按顺序找一个空闲的），
+ * 不再是「席位只能有这几个」的限制。真正一局有哪些席位看 `s.seats` / `seatsOf(s)`。
+ */
 export const PLAYER_ORDER: readonly PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**
@@ -1547,8 +1686,20 @@ export interface MatchConfig {
    * 取值就是"用 PLAYER_ORDER 的前几个席位"，各自为战、每家恰好一座城。
    * 缺省 2 而不是必填：老存档、老房间、分享链接读回来一个字都不用改，
    * 而它们全部都是两人局。
+   *
+   * 2026-12-18 起它降成**兼容输入**：`seats` 才是权威；读的一方一律走 `seatsOf(s)`。
    */
   playerCount?: SeatCount;
+  /**
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）。
+   *
+   * 一局里"谁在场、按什么顺序动、归哪个队、什么颜色"的唯一真相。
+   * 不写（老存档、老房间、老分享链接）= 由 `playerCount` 推出一张默认表。
+   * 新开的对局一律写它（`createMatch` 里按 `playerCount` 生成默认表）。
+   *
+   * 字段意思看 `Seat` 的注释。
+   */
+  seats?: Seat[];
   /**
    * 双城市开局：每家开局两座城（**只对三人四人局生效**）。
    *
@@ -2971,8 +3122,30 @@ export interface GameState {
   drops?: LootDrop[];
   /** 这一局谁捡到了什么（结算时按拾取者填装备格，捡到的人死了就白捡） */
   picked?: { unitId: string; fromType: string }[];
-  /** 行动序号：每结束一次回合 +1 */
+  /** 行动序号：每结束一次回合 +1（版本号：回放/乐观锁/战报流水用；判定别读它，读 round 或 seatTurn） */
   turn: number;
+  /**
+   * 回合（轮）数：**走完一圈**才 +1（从第一个席位轮到最后一个席位，回到起点时加）。
+   *
+   * 和 `turn` 的区别：`turn` 数的是"行动次数"（每次结束回合 +1），两人局里
+   * "第 3 回合"其实是 A 的第二手——敌方回合也被数进去了。`round` 才是玩家
+   * 口头说的"第几回合"。
+   *
+   * 老存档没有这个字段：读档时由 `save-migrate.ts` 按 `floor(turn / 席位数量)` 补。
+   */
+  round?: number;
+  /**
+   * 每个席位自己的"第几个回合"（自己每轮到自己 +1）。按"自己的回合"计数的
+   * 东西（血战门槛之外的期限、冷却、收容物的「N 个自己方回合后」）读它。
+   * 老存档没有：由 `save-migrate.ts` 按轮次补。
+   */
+  seatTurn?: Partial<Record<PlayerId, number>>;
+  /**
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）：这一局"谁在场、按什么顺序动"的真相。
+   * 不写（老存档/老房间/老分享链接）= 由 `config.playerCount` 推一份默认表。
+   * 新开局一律写它（见 `createMatch`）；读的一方统一走 `seatsOf(s)`。
+   */
+  seats?: Seat[];
   current: PlayerId;
   /**
    * 地球的宽度。**新代码不要直接读**（2026-12-02 起标为废弃）。
@@ -3156,7 +3329,7 @@ export interface GameState {
    * `board`（2026-12-02 加）：这笔改造落在哪张图上。地球不写（老存档的语义），
    * 别的图必须写——否则还原时会按地球的格号去改，把地球那块地搅乱。
    */
-  terrainPatches?: Array<{ x: number; y: number; board?: BoardId; from: Terrain; until: number }>;
+  terrainPatches?: Array<{ x: number; y: number; board?: BoardId; from: Terrain; until: number; owner?: PlayerId }>;
   aiResMark?: Partial<Record<PlayerId, { turn: number; stock: Record<string, number> }>>;
   /**
    * 僵持计数（AI 用，2026-11-15）。
@@ -3230,13 +3403,6 @@ export interface GameState {
      * 重新算一次，直接写会被覆盖。`checkWinner` 会**先认这个**。
      */
     decided?: PlayerId;
-    /**
-     * 还没登场的席位（关卡 `seats.hidden`）。
-     *
-     * 它们不占回合、不算出局、不参与"还剩几家"——但**仍然在 `seatsOf` 里**，
-     * 因为"这一局有几个席位"是配置决定的事实，不该随场上情况变。
-     */
-    hidden?: PlayerId[];
     /**
      * 关卡目标"盯住哪座城"的**建局快照**（2026-12-09）。
      *
@@ -3319,6 +3485,14 @@ export interface GameState {
    * 那等于把对手的兵力白送过来，所以联机时界面层不写这个字段。
    */
   seeAllSeen?: boolean;
+  /**
+   * 这一局按什么规则结算胜负（2026-12-18 胜负条件重构 第 1 步）。
+   *
+   * 由 `config` 推导后写进来，`checkWinner` 只读它、不再自己读 `godMode` /
+   * `holdWinner` / `examId` / `level` 这些开关。旧存档没有这一项：读档迁移补上，
+   * 运行时缺省也按 `config` 现推（见 `outcomeOf`）。
+   */
+  outcome?: MatchOutcome;
   winner: PlayerId | null;
   /**
    * 已经退出的席位（认输 / 判弃权）。
@@ -3331,13 +3505,16 @@ export interface GameState {
   log: LogEntry[];
   memory: Record<PlayerId, PlayerMemory>;
   /**
-   * 战况烈度账本：`heat[玩家][回合][格索引] = 挨打次数`。
+   * 战况烈度账本：`heat[玩家][格索引] = 次数`——**该玩家的当前窗口**。
    *
-   * 只留最近两回合（见 core/heat.ts 的 noteHeat），界面读 `s.turn - 1`
-   * 那一份——也就是"上一次敌方回合我方在哪些格子挨了多少下"。
+   * 2026-12-18 第 8 节（C6）用户定的窗口：X 看到的格子 = 从上一个 X 结束回合之后起、
+   * 到 X 这一回合第一次行动前，**其他 seat** 攻击（及溅射）覆盖的格子。
+   * X 结束回合时清空（`clearHeatFor`）、别人打时记给所有非攻击方席位（`noteHeatFrom`）。
    * 复盘用的提示，不参与任何规则计算，旧存档没有这个字段照样能打。
+   * （老存档里的旧形状 `heat[玩家][轮][格]` 读进来会被当成「格索引=轮号」的怪值；
+   *  `heatCells` 会过滤掉非数字键——不致命。）
    */
-  heat?: Record<string, Record<string, Record<string, number>>>;
+  heat?: Record<string, Record<string, number>>;
   /**
    * 本局**第一座**被攻陷的城原本属于谁——也就是"谁先丢了城"。
    *
@@ -3430,7 +3607,7 @@ export interface GameState {
     owner: PlayerId;
     /** 存点的施法者：他倒下时自动回档（"人遁其一"） */
     caster: string;
-    /** 存点时的 `s.turn`，只用来写"抹去了哪几回合" */
+    /** 存点时的 `s.seatTurn[owner]`（自己第几手），只用来写"抹去了几回合"（2026-12-18 第 8 节改按自己回合） */
     turn: number;
     units: Unit[];
   };
@@ -3528,7 +3705,7 @@ export interface FallenRecord {
   /** 倒下的大致位置（复活时只写进战报，不限制落点） */
   x: number;
   y: number;
-  /** 倒在哪一个 `s.turn` 上——"本回合"就是拿它比的 */
+  /** 倒在哪一轮（`s.round`）——招魂按「最近 2 轮」比它（2026-12-18 第 8 节改） */
   turn: number;
   /** 已经被招魂拉起来过一次，不能反复拉 */
   revived?: boolean;

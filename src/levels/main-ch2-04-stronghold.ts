@@ -70,7 +70,7 @@ export const mainCh2Stronghold: LevelDef = {
    * 没城就没法升级，不用写；有城的两关（夺回城关、两座城）早就写了。
    * 这一关是唯一漏的。
    */
-  seats: { count: 2, cityless: ['A'], ai: ['B'], noUpgrade: ['B'] },
+  seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
   /*
    * 敌城铁器：他们抢来的最好的一座。
    * 玩家这一关是**纯部队攻坚**——没有城，兵打完就没了，
@@ -331,7 +331,7 @@ export const mainCh2Stronghold: LevelDef = {
   ],
   goals: [
     /* 显示用：顶栏说清"打谁"。真判赢的是上面那条 unitDied 事件 */
-    { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'harbinger', label: '无声者' },
+    { kind: 'killTarget', seat: 'A', unitType: 'harbinger', label: '无声者' },
   ],
   /*
    * ── 困难要求（2026-12-09 用户定）────────────────────────────────

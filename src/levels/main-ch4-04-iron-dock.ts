@@ -128,7 +128,7 @@ export const mainCh4IronDock: LevelDef = {
     citiesB: [],
   },
   /* 敌方无城、不升级；B 交给 AI */
-  seats: { count: 2, ai: ['B'], cityless: ['B'], noUpgrade: ['B'] },
+  seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
   /* 开局：时代 4，我方 400 金（两座城、两条产线） */
   setup: { startEra: 4, firstSide: 'A', gold: { A: 400 } },
   /*
@@ -203,9 +203,8 @@ export const mainCh4IronDock: LevelDef = {
   onlyGoals: true,
   goals: [
     {
-      kind: 'assassinate',
-      winner: 'A',
-      loser: 'B',
+      kind: 'killTarget',
+      seat: 'A',
       unitType: 'boat_boss',
       label: '船督',
     },

@@ -125,9 +125,10 @@ import {
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
-  noteHeatAt, 
-  noteHeatCell, 
-  strikeCoverCells 
+  clearHeatFor,
+  noteHeatFrom,
+  noteHeatCell,
+  strikeCoverCells
 } from './heat.ts';
 // 格子上留下的东西（水雷/地雷/火场……）。注册表要在这里 import 一次：
 // 它的副作用就是把各扩展声明的种类登记进全局表，没这两行 marks 一条都查不到。
@@ -176,6 +177,9 @@ import type {
   NearSpec,
   OrderDirective,
   SkillDef,
+  SeatController,
+  SeatInit,
+  SeatState,
   PlayerId,
   ResourceId,
   Terrain,
@@ -185,7 +189,7 @@ import type {
   UnitTypeDef,
   ProduceSource,
 } from './types.ts';
-import { godFogOff, godFreeMount, seatsOf } from './types.ts';
+import { defaultSeats, godFogOff, godFreeMount, normalizeController, PLAYER_ORDER, seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
@@ -193,7 +197,7 @@ import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layU
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit } from './level.ts';
-import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
+import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles } from './query.ts';
@@ -333,16 +337,29 @@ export function adjacentRequirementText(
  * 而临时能力必须和永久能力走**同一条查询路径**——否则 AI 的估值、面板的
  * 显示、结算的判定会各自读一份，迟早出现"面板写着有、打起来没有"。
  */
+/**
+ * 某席位自己的「第几手」（`seatTurn`）；没有就按 0。
+ *
+ * 2026-12-18 第 8 节（C1~C4）：`tempAbilities.until` / `terrainPatches.until` /
+ * `revealed.until` 这些「持续 N 回合」的东西**按持有者/施放者自己的回合数**算，
+ * 不再用行动序号 `s.turn`。两人局里两者差不多（1 手 = 半轮），3 人局按自己回合
+ * 才对应玩家理解的「轮到我的第几个回合」。
+ */
+function ownTurnOf(s: GameState, owner: PlayerId): number {
+  return s.seatTurn?.[owner] ?? 0;
+}
+
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
-  const temps = (u.tempAbilities ?? []).filter((t) => t.until > s.turn).flatMap((t) => t.ids);
+  const now = ownTurnOf(s, u.owner);
+  const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
   if (temps.length === 0) return u.extraAbilities;
   return [...(u.extraAbilities ?? []), ...temps];
 }
 
-/** 给单位一组限时能力（`turns` 个全局回合后自动失效） */
+/** 给单位一组限时能力（`turns` 个**它自己的回合**后自动失效） */
 export function grantTempAbility(s: GameState, u: Unit, ids: string[], turns: number): void {
   if (ids.length === 0) return;
-  const until = s.turn + Math.max(1, Math.round(turns));
+  const until = ownTurnOf(s, u.owner) + Math.max(1, Math.round(turns));
   u.tempAbilities = [...(u.tempAbilities ?? []), { ids, until }];
 }
 
@@ -365,8 +382,11 @@ export function patchTerrain(
   cells: Array<{ x: number; y: number }>,
   terrain: Terrain,
   turns: number,
+  /** 谁的回合数（施法者席位）；不传 = 当前行动方（`s.current`） */
+  owner?: PlayerId,
 ): number {
-  const until = s.turn + Math.max(1, Math.round(turns));
+  // 2026-12-18 第 8 节（C2）：「持续 N 回合」按**施放者自己的回合数**（seatTurn）算
+  const until = ownTurnOf(s, owner ?? s.current) + Math.max(1, Math.round(turns));
   const patch = (s.terrainPatches ??= []);
   let changed = 0;
   for (const { x, y } of cells) {
@@ -385,7 +405,8 @@ export function patchTerrain(
      */
     if (t.terrain === 'city' || bridgeAt(t)) continue;
     // board 只在地球以外的图才写进记录：老存档/地球那条路一个字节都不变
-    patch.push(board === EARTH ? { x, y, from: t.terrain, until } : { x, y, board, from: t.terrain, until });
+    const who = owner ?? s.current;
+    patch.push(board === EARTH ? { x, y, from: t.terrain, until, owner: who } : { x, y, board, from: t.terrain, until, owner: who });
     setBoardTile(boardOf(s, board), idxOn(s, board, x, y), { ...t, terrain });
     changed += 1;
   }
@@ -397,7 +418,9 @@ function expireTemps(s: GameState): void {
   if (s.terrainPatches?.length) {
     const keep = [];
     for (const p of s.terrainPatches) {
-      if (p.until > s.turn) {
+      // 2026-12-18 第 8 节（C2）：按**施放者自己的回合数**判到期（老记录没 owner → 当成当前行动方）
+      const now = ownTurnOf(s, p.owner ?? s.current);
+      if (p.until > now) {
         keep.push(p);
         continue;
       }
@@ -410,7 +433,8 @@ function expireTemps(s: GameState): void {
   }
   for (const u of s.units) {
     if (!u.tempAbilities?.length) continue;
-    const live = u.tempAbilities.filter((t) => t.until > s.turn);
+    // 按**这个单位自己的回合数**判到期（同 C1）
+    const live = u.tempAbilities.filter((t) => t.until > ownTurnOf(s, u.owner));
     if (live.length === 0) delete u.tempAbilities;
     else u.tempAbilities = live;
   }
@@ -497,7 +521,7 @@ export const abilityApi: AbilityApi = {
     return u.hp > 0;
   },
   grantTempAbility: (s, u, ids, turns) => grantTempAbility(s, u, ids, turns),
-  patchTerrain: (s, board, cells, terrain, turns) => patchTerrain(s, board, cells, terrain, turns),
+  patchTerrain: (s, board, cells, terrain, turns, owner) => patchTerrain(s, board, cells, terrain, turns, owner),
   pushLog,
   citiesOf,
   distToCity,
@@ -562,16 +586,104 @@ export const abilityApi: AbilityApi = {
   // 扩展侧签名是 (s, board, x, y)：按图筛，别把别的图上同坐标的人算进来
   unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
   movePower: (s, u) => movePower(s, u),
+  /*
+   * 中途加席位的统一入口（2026-12-18 第 2 步）。
+   * 扩展 / 能力 / 关卡事件 / 上帝模式……都调这一个——别各自往 `s.seats` 里 push。
+   * 走规则层的 `addSeat`（同一个函数，行为一致）。
+   */
+  addSeat: (s, init) => addSeat(s, init),
+  /*
+   * 收容物"认领自己的独立席位"（2026-12-18 · 第 3.3 步）。
+   * 收容扩展的 onUnitSpawned 调它：一只收容物生成时找 `@<兵种>` 这个席位，
+   * 没有就 addSeat 开一个，然后把它的 owner 改成这个席位。幂等（custom 里记着）。
+   */
+  adoptContainmentSeat: (s, unit, name) => adoptContainmentSeat(s, unit, name),
 };
 
 /**
  * 单位出场通知（2026-12-17）：`api.spawn` 与上帝模式 `placeUnit` 等处调用。
  * 扩展的 `onUnitSpawned` 钩子在这里拿得到刚生成的单位。
+ *
+ * **幂等**：一个单位只通知一次（标记 `custom['unit:spawned']`）。
+ * 多处会调（api.spawn / 补触发扫描），没有这个标记会重复触发。
  */
 function fireUnitSpawned(s: GameState, unit: Unit): void {
+  const c = (unit.custom ??= {});
+  if (c['unit:spawned'] === true) return;
+  c['unit:spawned'] = true;
   for (const e of activeExpansions(s)) {
     e.hooks.onUnitSpawned?.({ state: s, unit, api: abilityApi });
   }
+}
+
+/**
+ * 把「还没通知过出场的单位」补通知一遍（2026-12-18，收口）。
+ *
+ * 背景（用户报的）：`onUnitSpawned` 是「单位第一次出现在场上时」的钩子，但以前只有
+ * `api.spawn` / 上帝摆兵这几条路会调它。**关卡摆兵（`makeDeployedUnit`）、事件刷兵、
+ * 招募、孵化、肉鸽刷兵**等一堆出口都是直接 `s.units.push(...)`，钩子从来没响——
+ * 表现就是「关卡里摆的雕像没有美术贴图（还是汉字小卡片）」——因为收容的美术初始化
+ * 和「给自己开席位」都挂在 `onUnitSpawned` 上。
+ *
+ * 收口办法：**不逐处加调用**，而是每步扫一遍 `s.units`——凡是还没打过「已出场」标记的
+ * 单位，都补触发一次（幂等：标记挂在单位自己的 `custom['unit:spawned']` 上）。
+ * 这样无论哪个出口、哪条路径产出的单位，最终都会被通知到。
+ */
+export function fireUnitSpawnedForNew(s: GameState): void {
+  for (const u of s.units) {
+    const c = (u.custom ??= {});
+    if (c['unit:spawned'] === true) continue;
+    fireUnitSpawned(s, u);
+  }
+}
+
+/**
+ * 收容物单位"认领它自己的席位"（2026-12-18 · 席位与回合流转 第 3.3 步）。
+ *
+ * 为什么要有这一步：收容物（雕像 / 蜡像 / 恐怖老人 / 不灭孽蜥）**不该挂在某个玩家名下**。
+ * 以前它们挂在 A/B 名下，靠 `uncontrolled`（不听玩家命令）+ `canHitAllies`（能打自己人）
+ * 两样补丁撑出"非中立的中立"；而同一只收容物的两只单位挂在同一席位，就天然互打——
+ * 只能再在各自单兵 AI 里写「不打同类」。
+ *
+ * 现在：**每种收容物各占一个自己的席位**（席位 id = `@<兵种 id>`，如 `@statue`）。
+ *   · 一只收容物生成时：找有没有自己的席位（找 `@<type>`），没有就 `addSeat` 开一个；
+ *     然后把它的 `owner` 改成这个席位——同一只收容物在同一席位 = 同队 → 天然不互打；
+ *     别的席位（玩家、别的收容物）= 不同队 → 天然互打。
+ *   · 席位不给城、不产兵：它是 `cityless` 的空席（无城无兵时靠 `freshSeats` 活着）。
+ *
+ * 这是**幂等**的：同一只单位只认一次席（`custom['containment:seat']` 记下来），
+ * 后面 `fireUnitSpawnedForNew` 每步重扫也不会再改。
+ *
+ * 不写 `aiProfile` 也照旧能跑：收容物的 `uncontrolled` 标记还在（玩家照样不能指挥它）。
+ *
+ * 返回它认领到的席位（失败时保持原 owner 并返回 null）。
+ */
+export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string): PlayerId | null {
+  const c = (unit.custom ??= {});
+  if (typeof c['containment:seat'] === 'string') return c['containment:seat'] as PlayerId;
+  const seatId = `@${unit.type}`;
+  let seat = seatsOf(s).find((p) => p === seatId);
+  if (!seat) {
+    try {
+      const r = addSeat(s, {
+        id: seatId,
+        controller: { kind: 'ai' },
+        priority: -1,
+        team: seatId,
+        name: name ?? nameOfUnitType(s, unit.type),
+      });
+      seat = r.seat;
+    } catch {
+      return null;
+    }
+  }
+  unit.owner = seat;
+  c['containment:seat'] = seat;
+  return seat;
+}
+
+function nameOfUnitType(s: GameState, type: string): string {
+  return s.unitTypes[type]?.name ?? type;
 }
 
 
@@ -801,6 +913,14 @@ function hurtUnit(
   if (!opts.attrition) for (const h of hooksOfUnit(s, victim)) h.onDamaged?.(dctx);
 
   /*
+   * `dormant` 席位被打醒（2026-12-19 预留，用户定）：
+   * 平时按 passive 对待（不轮、不算胜负）；**一旦这一席有单位挨打**（真的掉了血），
+   * 整个席位转 `active`——之后正常进回合流转、正常参与胜负。
+   * 只认真的打到（`!attrition` 且 `dmg > 0`）：中毒、维护费这些自己掉的不到算「被打」。
+   */
+  if (!opts.attrition) wakeDormantSeat(s, victim.owner);
+
+  /*
    * 扩展层的"真的掉血了"通知（数值已写进 hp）。
    * 给"挨打就作废"这类规则用，见 ExpansionHooks.onUnitDamaged。
    * 传的是 `victim`：伤害被守御阵接走时，掉血的是接替者，不是原目标。
@@ -990,111 +1110,112 @@ export function others(s: GameState, p: PlayerId): PlayerId[] {
  * 现在抽出来给回合轮转也用）。
  */
 /**
- * 这一席是不是"还没登场"（关卡 `seats.hidden`）。
+ * 这一席是否已经**退出 / 出局**（2026-12-18 · 第 3.5 步胜负目标翻转，第 3 步删豁免）。
  *
- * 未登场 ≠ 出局。它没有城、没有兵，但那是**还没来**，不是**打没了**：
- * 不占回合、不算出局；靠一个 `deploy` 事件把它叫上场。
- * 普通对局没有 `levelState.hidden`，这个函数恒为 false。
+ * `isEliminated` 只回答「这一席已经不在这局里了」：
+ *
+ *   1. 认输 / 被判弃权（`hasQuit`）→ 真（任何模式都算退出）；
+ *   2. **≥3 席的标准战役**里「无城又无兵」→ 真；
+ *   3. 其余（两人局、关卡、上帝、肉鸽、沙盒…）→ 假 —— 交给各自的胜利目标。
+ *
+ * **「无城无兵=出局」只在标准模式 ≥3 人时才有**（用户 2026-12-18）：
+ * 别处「无城」是常态（关卡双方无城、上帝沙盒、收容物空席…），
+ * 不该有这种「出局/移除席位」的规则。
+ *
+ * 删掉的三件豁免（2026-12-18 第 3 步）：`cityless`、`hasPendingSpawn`、`freshSeats`。
+ *   · `cityless`：只有标准模式要求有城；「没城不算被占光」改用 `originOwner` 看
+ *     （见 `checkWinner` 的 `hadCity`）——设计上没城的席位本来就没城位。
+ *   · `hasPendingSpawn`（守城关援军没来别判死）：只在「占光城/清光兵」里起作用；
+ *     那类关卡都走 `goals`，不再靠这个判负。
+ *   · `freshSeats`（`addSeat` 新席位无城无兵不算出局）：出局只在 ≥3 席标准战役里判，
+ *     而 `addSeat` 用在新席位登场那一刻——**只要它在标准局里就要保证一登场有城或有兵**。
+ *
+ * 注意「退出」不等于「不在这局里」：退出的席位还留在 `seatsOf` 里（`removeSeat` 才是彻底拿掉）。
  */
-export function isHiddenSeat(s: GameState, p: PlayerId): boolean {
-  return s.levelState?.hidden?.includes(p) === true;
+export function isEliminated(s: GameState, p: PlayerId): boolean {
+  if (hasQuit(s, p)) return true;
+  const standard = outcomeOf(s) === 'standard';
+  if (!standard) return false; // 关卡 / 上帝 / 肉鸽…：没有「无城无兵出局」这条
+  if (seatsOf(s).length < 3) return false; // 两人局：也不判
+  // 上帝模式由 outcomeOf 归入 manual（上面已经返回），不用再单独判
+  return !seatStillHolds(s, p);
 }
 
 /**
- * 这一席是不是"没有城"的席位（关卡 `seats.cityless`，2026-11-16）。
+ * 这一席手上还有没有「能算还在这局里」的东西——**有运营中的城，或还有兵**。
  *
- * 和"未登场"（hidden）是两件不同的事：**它在场、占回合、要打仗，只是没有城**。
- * 所以它的出局条件是"兵打光"，而不是"城全丢光"——它从来没有城。
- * 普通对局没有这个字段，这个函数恒为 false。
+ * 只给 `isEliminated` 的「≥3 席标准战役」分支用。判据：
+ *   · 有一座没塌的城 → 有（哪怕一个兵都没有，还能造）；
+ *   · 有兵 → 有（哪怕没城，兵还能打/占）；
+ *   · 否则 → 没有。
  */
-export function isCitylessSeat(s: GameState, p: PlayerId): boolean {
-  return s.config.level?.seats?.cityless?.includes(p) === true;
-}
-
-/**
- * 这一关**还有没有**给席位 `p` 刷兵的事件没触发（2026-12-06）。
- *
- * 用途只有一个：`isEliminated` 判"无城席位兵打光了"时，先问一句
- * "它后面还有没有援军"。有就别判死——否则援军永远等不到出场
- * （用户报的：守城关把对面清干净就直接赢了，后面的波次根本没触发）。
- *
- * ── 为什么条件写得这么窄 ────────────────────────────────────────
- *
- * 这是**引擎地基**里的一条判断，普通对局也走这条路。所以：
- *   · 没有关卡就没有事件，一个都不受影响（`config.level?.events` 为空直接返回 false）；
- *   · 只认 `spawn` **且** `owner === p`——别人家的援军救不了它；
- *   · 只认**没触发过**的（`levelState.fired` 里没有）。
- *
- * `repeat` 的事件触发过还会再来，所以那种情况也算"还pending"——
- * 按 `counts` 判断不了未来（重复事件没有终点），保守地当成还有，
- * 玩家最多是"多等一会儿"，不会出现"援军没来就赢了"。
- */
-function hasPendingSpawn(s: GameState, p: PlayerId): boolean {
-  const events = s.config.level?.events;
-  if (!events || events.length === 0) return false;
-  const fired = new Set(s.levelState?.fired ?? []);
-  for (const ev of events) {
-    if (!ev.do.some((a) => a.kind === 'spawn' && a.owner === p)) continue;
-    /* 重复事件永远"还有下一次"，保守地算成 pending */
-    if (ev.repeat) return true;
-    if (!fired.has(ev.id)) return true;
-  }
+function seatStillHolds(s: GameState, p: PlayerId): boolean {
+  if (citiesOf(s, p).some(isActiveCity)) return true;
+  if (unitsOf(s, p).length > 0) return true;
   return false;
 }
 
-export function isEliminated(s: GameState, p: PlayerId): boolean {
-  // 未登场：没城是正常的，判成出局会让整局在第一回合就结束
-  if (isHiddenSeat(s, p)) return false;
-  if (hasQuit(s, p)) return true;
-  if (s.config.godMode === true) return false;
-  /*
-   * 无城席位：兵打光才算输。
-   *
-   * 这是"没城＝出局"的第三个豁免（前两个是 godMode 和 hidden）。
-   * 注意它和 hidden 不能同时成立——那样开局就没有任何东西，谁也不知道该按哪条判；
-   * 关卡校验会把这种组合拦住。
-   *
-   * ── 但是：**后面还会刷兵时，不能凭"现在没兵"判死**（2026-12-06）──
-   *
-   * 用户报的现象：「守城关击杀对面所有单位之后可以直接赢，
-   * 但是我打完之后不知道之后还会不会有刷兵」。
-   *
-   * 根因就在这里：`cityless` 的席位（守城关的攻方）兵一打光就出局，
-   * 而它的援军写在**第 6 / 11 手才触发**的 `spawn` 事件里——判定先跑，
-   * 刷兵永远没机会。玩家在援军到来前把对面清干净，直接赢了。
-   *
-   * 现在补一条豁免：这一关**还有给 `p` 刷兵的事件没触发**，就不算它出局。
-   * 条件写得很窄，不会影响别的局：
-   *   · 只有关卡（`config.level`）才有事件，普通对局一个都不受；
-   *   · 事件得是 `spawn` **并且** `owner === p`（别人家的援军救不了它）；
-   *   · 得还没触发过（`fired` 里没有）。
-   *
-   * 刷完之后援军还在、豁免自然失效，判定回到"兵打光＝出局"。
-   */
-  if (isCitylessSeat(s, p)) {
-    if (unitsOf(s, p).length > 0) return false;
-    if (hasPendingSpawn(s, p)) return false;
-    return true;
-  }
+/**
+ * 这一席这一回合**有没有东西可以动**——没兵又没城（也造不了兵）的空壳不该占回合。
+ *
+ * 2026-12-18 第 3 步：原来 `nextSeat` 里的"空壳跳过"和 `isEliminated` 各判各的
+ * （`isEliminated` 说「不算出局」，`nextSeat` 又说「无城无兵就跳过」）。
+ * 现在合成这一处判据：`nextSeat` 问的就是这一句。
+ *
+ * 上帝模式里「没兵」是常态（沙盒摆一块空地试兵），不按这条跳。
+ */
+function canTakeTurn(s: GameState, p: PlayerId): boolean {
+  if (s.config.godMode === true) return true;
+  return seatStillHolds(s, p);
+}
 
-  /*
-   * 有城席位：至少还保有一座运营中的城市，或有机会重建废墟。
-   *
-   * 2026-11-19 修：以前只看 `citiesOf`，而它把**废墟也算成城**，于是
-   * "城全被砸成废墟 + 兵全灭"这一方会永远停在场上——它既产不出兵，
-   * 也没有单位能走进废墟重建，是一局已经输定但系统不认的僵尸席位。
-   *
-   * 判据的顺序有讲究：
-   *   1. 有一座**没塌**的城 → 活着（哪怕一个兵都没有，还能造）；
-   *   2. 一座城都没有 → 死（和以前一样）；
-   *   3. 全是废墟 → 需要有能入驻的部队，或能生产、运送这类部队的单位。
-   */
-  const cities = citiesOf(s, p);
-  if (cities.some(isActiveCity)) return false;
-  const sites = neutralFacilities(s.config)
-    ? s.cities.filter((city) => city.ruined && (city.formerOwner ?? city.owner) === p)
-    : cities;
-  return !sites.some((city) => s.units.some((u) => u.owner === p && canRecoverCityWith(s, u, city)));
+/**
+ * 从 `config` 推这一局**按什么规则结算胜负**（2026-12-18 胜负条件重构 第 1 步）。
+ *
+ * 以前 `checkWinner` 里每个模式各占一个早退（`godMode` / `holdWinner` / `examId`…），
+ * 加一个模式多一个 if。现在由 `config` 推一个枚举出来，`checkWinner` 只认它；
+ * 优先级和原来的早退顺序一致：
+ *
+ *   · `manual`   上帝 / 肉鸽守城 / 远征 / 考试 —— `checkWinner` 返回 null，外部结算
+ *   · `goals`    关卡（`config.level` 存在）—— 只按关卡 `goals`
+ *   · `standard` 其余（普通战役，2 人 / ≥3 人都算）
+ *
+ * 建局时把结果抄一份进 `state.outcome` 留底；`outcomeOf(s)` 每次按 config 现推
+ * （见它的注释）——所以不依赖缓存，老存档也一样对。
+ */
+export function outcomeOfConfig(config: import('./types.ts').MatchConfig): import('./types.ts').MatchOutcome {
+  const c = config;
+  if (c.godMode === true || c.holdWinner === true || c.examId) return 'manual';
+  if (c.extractZoneId) return 'manual';
+  if (c.level) return 'goals';
+  return 'standard';
+}
+
+/**
+ * 这一局按什么规则结算胜负（以 `config` 为准，`state.outcome` 是建局时抄的一份提示）。
+ *
+ * 为什么不直接信 `state.outcome`：测试和调试会 `structuredClone` 一份局面再改 config
+ * （比如把上帝模式关掉当对照组），改完 config 而 outcome 还是旧的 → 读错了。
+ * 结算规则本来就完全由 config 决定，现场推一次是纯函数，比缓存一份更不容易漂。
+ */
+export function outcomeOf(s: GameState): import('./types.ts').MatchOutcome {
+  return outcomeOfConfig(s.config);
+}
+
+/**
+ * 这一局是不是「战役模式」——普通对战（没有关卡、不是上帝、不是肉鸽/沙盒/考试）。
+ *
+ * 口径照 `supportsFortifiedRebuild` 那一组（配置层对"标准战役"的定义）：
+ * 关卡（`level`）、上帝（`godMode`）、肉鸽（`holdWinner`）、远征（`extractZoneId`）、考试（`examId`）都不算。
+ */
+export function isCampaignMode(s: GameState): boolean {
+  const c = s.config;
+  return !c.level && c.godMode !== true && c.holdWinner !== true && !c.extractZoneId && !c.examId;
+}
+
+/** 「≥3 席的战役」——只有这种对局才有「无城无兵自动移除该席位」那条额外规则 */
+export function isCampaignMulti(s: GameState): boolean {
+  return isCampaignMode(s) && seatsOf(s).length >= 3;
 }
 
 /** 还没出局的席位 */
@@ -1108,23 +1229,145 @@ export function hasQuit(s: GameState, p: PlayerId): boolean {
 }
 
 /**
- * 下一个该行动的席位：按 PLAYER_ORDER 环转，跳过已经出局的。
+ * 下一个该行动的席位：按**优先级**环转（`seatsOf` 已按 priority 降序、同值比 id 排好），
+ * 跳过已经出局的与未登场的。
+ *
+ * 2026-12-18（席位与回合流转重构 第 2 步）：以前按 `PLAYER_ORDER` 的固定顺序转，
+ * 现在按席位表的 `priority`（数字大的先动，相同再比 id）——`seatsOf` 就给出这个序。
+ * 老对局（`defaultSeats` 把先手 priority 设最高、其余按原顺序递减）走同一条路，
+ * 行为一个字不变。
  *
  * 三个人打，一个人出局之后，剩下两家的回合要接得上，不能空转到出局者身上。
  * 全部出局（或只剩自己）时返回自己——调用方（doEndTurn）在那之前就判完胜负了。
  */
+/**
+ * 这一席的**状态**（2026-12-19 预留，用户定）：`'active' | 'passive' | 'dormant'`。
+ *
+ *   · `'active'`   正常，进回合流转、参与胜负统计；
+ *   · `'passive'`  不进回合流转（`nextSeat` 跳过它）、不参与「还剩几家」的胜负统计
+ *                   （肉鸽 2.0 的中立单位）；
+ *   · `'dormant'`  中间态：平时同 `'passive'`，**被打后整个席位转 `'active'`**
+ *                   （见 `hurtUnit` 里的激活）。现在还没人用，先留着。
+ *
+ * 不写 `state` 的席位一律当 `'active'`（老数据、普通对局）。
+ */
+export function seatStateOf(s: GameState, p: PlayerId): SeatState {
+  return s.seats?.find((x) => x.id === p)?.state ?? 'active';
+}
+
+/**
+ * 这一席「现在不占回合」吗？——`'passive'` 和 `'dormant'` 都算（dormant 是"平时 passive"）。
+ *
+ * 肉鸽 2.0 的中立单位（`'passive'`）：站在场上、有兵、能被攻击，但不轮到它行动、
+ * 不参与「还剩几家」的胜负统计。`nextSeat` / `checkWinner` 都跳过它。
+ */
+export function isPassiveSeat(s: GameState, p: PlayerId): boolean {
+  return seatStateOf(s, p) !== 'active';
+}
+
+/**
+ * 把「冬眠」的席位打醒（2026-12-19 预留）：`dormant` → `active`，写一句战报。
+ *
+ * 只在 `hurtUnit`（真的挨打、不是自己掉血）里调。**整个席位一起醒**：
+ * 这一席的任何单位挨打，整席（它所有的兵和城）下一手起都进回合流转。
+ * 已经是 `active` / `passive` 的不动（`passive` 不会被动醒——那是不占回合的中立）。
+ */
+function wakeDormantSeat(s: GameState, p: PlayerId): void {
+  const seat = s.seats?.find((x) => x.id === p);
+  if (!seat || seat.state !== 'dormant') return;
+  seat.state = 'active';
+  pushLog(s, p, `${s.players[p]?.name ?? p} 被惹醒了，全员参战`, true);
+}
+
 export function nextSeat(s: GameState, from: PlayerId): PlayerId {
   const seats = seatsOf(s);
   const start = Math.max(0, seats.indexOf(from));
   for (let k = 1; k <= seats.length; k += 1) {
     const cand = seats[(start + k) % seats.length]!;
     if (cand === from) break;
-    // 未登场的席位不轮：让它当回合，界面会停在一个"场上什么都没有"的玩家身上
-    if (isHiddenSeat(s, cand)) continue;
     if (isEliminated(s, cand)) continue;
+    if (isPassiveSeat(s, cand)) continue;
+    /*
+     * 2026-12-18 第 3 步：原来这里的「无城无兵空壳跳过」和 `isEliminated` 各判各的。
+     * 现在都收进 `canTakeTurn`（= 没兵又没城的空壳不该占回合）。
+     */
+    if (!canTakeTurn(s, cand)) continue;
     return cand;
   }
   return from;
+}
+
+/**
+ * 一场战斗**中途**加一个新席位（2026-12-18 · 席位与回合流转重构 第 2 步）。
+ *
+ * 「席位的 id 是写死的 A~F、开局钉死」是老的；现在席位是数据（`s.seats`），
+ * 想加就能加——这是「战斗过程中加入新阵营」「每种收容物单独一个阵营」的地基。
+ *
+ * 加完之后：
+ *   · 新席位进 `s.seats`，**参与轮转**（`seatsOf` 按优先级排序，所以按 `priority` 自然轮到）；
+ *   · `players[id]` / `memory[id]` / `seatTurn[id]` 补齐（老数据只给 6 个席位建过）。
+ *
+ * `init` 可带：`id`（不写就取一个没用过的座位）、`controller`、`priority`
+ * （不写就用「比现有最低的还低」）、`team`（不写就自己一队）、`color`、
+ * 以及可选的 `city`（{x,y}）——给了就地建一座城。
+ *
+ * 2026-12-18 第 3 步：删掉了 `cityless` 标记和 `freshSeats` 豁免。
+ * 标准模式 ≥3 人里「无城无兵=出局」——新席位一登场就要有城或有兵（`city` 或 `units`），
+ * 否则它会立刻被 `isEliminated` 判出局；`canTakeTurn` 也会让它跳过回合。
+ */
+export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; state: GameState } {
+  const used = new Set(seatsOf(s));
+  const id = init.id ?? PLAYER_ORDER.find((p) => !used.has(p));
+  if (!id) throw new Error('没有空余的座位 id 了（A~F 全被占用）');
+  if (used.has(id)) throw new Error(`席位 ${id} 已经在场上了`);
+
+  const prios = s.seats && s.seats.length > 0 ? s.seats.map((x) => x.priority) : seatsOf(s).map(() => 0);
+  const priority = init.priority ?? Math.min(0, ...prios) - 1;
+  const controller: SeatController = init.controller !== undefined
+    ? normalizeController(init.controller)
+    : { kind: 'human', playerId: 'local' };
+
+  const seats = [...(s.seats && s.seats.length > 0 ? s.seats : defaultSeats(s))];
+  seats.push({
+    id, controller, priority, team: init.team ?? id, color: init.color,
+    ...(init.state && init.state !== 'active' ? { state: init.state } : {}),
+  });
+  s.seats = seats;
+
+  // 老存档只给 6 个座位建过 players/memory；缺的就补一份默认值
+  if (!s.players[id]) s.players[id] = { id, name: init.name ?? `玩家${id}`, gold: 0 };
+  else if (init.name !== undefined) s.players[id].name = init.name;
+  if (!s.memory[id]) s.memory[id] = { known: [] };
+
+  // 可选：就地给一座城（可写时代）；可选：摆它登场时的兵
+  if (init.city) addCityFor(s, id, init.city, init.cityEra);
+  if (init.units && init.units.length > 0) {
+    for (const d of init.units) {
+      const why = spawnFromEvent(s, id, d);
+      if (why) {
+        s.log.push({ turn: s.turn, player: 'A', text: `加入席位 ${id}：${why}（${d.type}）`, open: true, system: true });
+      }
+    }
+  }
+
+  refreshMemory(s);
+  return { seat: id, state: s };
+}
+
+/**
+ * 把一个席位从这一局里**拿掉**（认输 / 被淘汰 / 清场）。
+ *
+ * 注意区分「退出」(`hasQuit` / `s.out`) 和「不在这局里」：
+ *   · 退出 = 还在 `seatsOf` 里、但 `isEliminated` 为真（认输/城全没了）；
+ *   · 拿掉 = 从 `s.seats` 里删掉，彻底不在这一局——「这一局坐几家」变少。
+ * 两者不混用：拿掉会让 `seatsOf` 的长度变，所有按席位遍历的地方都少一家。
+ *
+ * 已有单位/城不清（调用方要先处理）；`s.players[id]`/`memory[id]` 保留，免得别处读空。
+ */
+export function removeSeat(s: GameState, id: PlayerId): void {
+  if (!s.seats || s.seats.length === 0) return;
+  s.seats = s.seats.filter((x) => x.id !== id);
+  refreshMemory(s);
 }
 
 /** 从本局的兵种表里取定义（不是全局表，因为对局可能只启用了部分兵种） */
@@ -1246,7 +1489,7 @@ function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
   const def = s.unitTypes[unit.type];
   if (def?.abilities?.includes(id)) return true;
   if (unit.extraAbilities?.includes(id)) return true;
-  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+  return Boolean(unit.tempAbilities?.some((t) => t.until > (s.seatTurn?.[unit.owner] ?? 0) && t.ids.includes(id)));
 }
 
 
@@ -1573,17 +1816,6 @@ export function cityCaptureProblem(s: GameState, unit: Unit, city: City): string
     if (reason) return reason;
   }
   return null;
-}
-
-function canRecoverCityWith(s: GameState, unit: Unit, city: City): boolean {
-  if (unit.hp <= 0) return false;
-  if (cityCaptureProblem(s, unit, city) === null) return true;
-  if (boardIdOf(unit) !== boardIdOf(city)) return false;
-  if (unit.cargo?.some((u) => cityCaptureProblem(s, { ...u, board: unit.board }, city) === null)) return true;
-  if (!isProducer(utype(s, unit.type))) return false;
-  return Object.values(s.unitTypes).some((def) =>
-    def.move > 0 && def.domain !== 'water' && defLayer(def) === 'ground' && produceAt(s, { kind: 'camp', camp: unit }, def).ok,
-  );
 }
 
 export function cityGarrison(s: GameState, city: City): Unit[] {
@@ -4818,9 +5050,19 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     return stillHolding ? null : goal.seat;
   }
 
-  // 其余 kind 都在上面 return 了；这里以下只剩 assassinate（帮助 TS 收窄）
-  if (goal.kind !== 'assassinate') return null;
-  // assassinate：被斩那一方场上已经没有这个兵种的兵了
+  /*
+   * ── 击杀目标 `killTarget` / 保护目标 `keepTarget`（2026-12-18 第 2 步）──
+   *
+   * 原来一种 `assassinate { winner, loser, unitType }` = "`loser` 的某兵种打光 → `winner` 赢"。
+   * 2 人局里两种语义碰巧等价（打死对面就是赢），≥3 人局会歧义，拆开：
+   *
+   *   · `killTarget { seat, unitType }` = **对手的这个兵种打光 → `seat` 赢**
+   *     （"对手" = 不同队的所有席位；2 人局就是那一家）
+   *   · `keepTarget { seat, unitType }` = **`seat` 的这个兵种死光 → `seat` 输**
+   *     （多人局只判这一席输，其他席位继续打；只有"只剩一家对手"时它才返回那一家）
+   */
+  if (goal.kind === 'keepTarget') return keepTargetWinner(s, goal);
+  if (goal.kind !== 'killTarget') return null;
   /*
    * 先确认这个兵种在本局**存在**。
    *
@@ -4829,31 +5071,77 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
    * 宁可这条目标不成立，也不要白送一场胜利。
    */
   if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
+  /* 对手 = 除了 seat 和它队友以外的席位 */
+  const foes = seatsOf(s).filter((p) => p !== goal.seat && !sameTeam(s, p, goal.seat));
   const stillThere = s.units.some(
-    (u) => u.owner === goal.loser && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
+    (u) => foes.includes(u.owner) && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
   );
   if (stillThere) return null;
   if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
-    city.owner === goal.loser && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
-  return goal.winner;
+    foes.includes(city.owner ?? '') && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
+  return goal.seat;
+}
+
+/**
+ * `keepTarget`：这一席的某个兵种死光 → 这一席输。
+ *
+ * 返回**已经输了的那一席**（不是赢家）。多人局口径（用户 2026-12-18）：
+ * 只判这一席输，其他席位继续战斗决出后续胜负；不凭空给某个对手判赢。
+ *
+ * 兵种不存在（写错了 id）= 条件不生效，免得一开局就把这一席判死。
+ */
+function keepTargetLoser(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
+  if (goal.kind !== 'keepTarget') return null;
+  if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
+  const stillThere = s.units.some(
+    (u) => u.owner === goal.seat && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
+  );
+  if (stillThere) return null;
+  return goal.seat;
+}
+
+/**
+ * `keepTarget` 在 `singleGoalWinner` 里：**这一席输了 → 对手赢**。
+ *
+ * 只在「只剩一家对手」（2 人局，或盟友之外只剩一家）时成立；≥3 人局里返回 null
+ * （其他席位继续战斗，由 `checkWinner` 后面的默认胜负去算）。
+ * 这条给无双守城这种 **onlyGoals 且 `keepTarget` 用来当"守军全灭即败"** 的关卡用：
+ * 它的 `goalSeats` 里全是自己人（takeCity seat=B 之类），不靠 `goalSeats` 那套
+ * 「目标方全灭 → 判对手赢」推不出来。
+ */
+function keepTargetWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
+  if (goal.kind !== 'keepTarget') return null;
+  if (keepTargetLoser(s, goal) === null) return null;
+  /* 无双守城：守军打光但城还在、钱够复活 → 先不判输（等玩家点城市复活） */
+  if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
+    city.owner === goal.seat && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
+  const foes = seatsOf(s).filter((p) => p !== goal.seat && !sameTeam(s, p, goal.seat));
+  if (foes.length !== 1) return null;
+  return foes[0]!;
 }
 
 function checkWinner(s: GameState): PlayerId | null {
   /*
-   * 肉鸽撤离：胜负先按下不表（2026-11-19）。
+   * 按结算规则分流（2026-12-18 胜负条件重构 第 1 步）。
    *
-   * `doEndTurn` 一进来就调这里，判到赢家就早退——不换手、不推进回合、
-   * 不重置 `moved`。肉鸽里"清空敌人"正是玩家判胜的时刻，于是第一次
-   * 结束回合之后回合永远停在原地（玩家看到的"撤离只有第一回合能动"）。
+   * 以前这里是三句各自的早退（`holdWinner` / `godMode` / `examId`），
+   * 现在收进 `outcomeOf(s)` 一个枚举：`manual` = 不归核心判（肉鸽撤离、
+   * 上帝沙盒、考试）；`goals` = 关卡（只按关卡 goals）；`standard` = 其余。
    */
-  if (s.config.holdWinner === true) return null;
-  // 上帝模式不判负。
-  //
-  // 沙盒里"城"只是可以摆上来挨打的靶子，不是根：有人就想试"二十个长弓手
-  // 能不能啃下一座铁器时代城"，这种局里没城的那一方恰恰是正常状态。
-  // 按城判负会让第一回合就弹出"你赢了"，沙盒直接没法用。
-  // 真正的停止条件是"一方没兵了"，由界面来判（main.ts 的 runGodFight）。
-  if (s.config.godMode === true) return null;
+  if (outcomeOf(s) === 'manual') return null;
+
+  /*
+   * 这一席「站不站得住」—— 默认胜负与 `onlyGoals` 的「目标方出局 → 判对手赢」共用：
+   *   · 有活着的单位；
+   *   · 并且：本来有城位（`originOwner`）的话，得还有一座运营中的城。
+   * 「没城不算被占光」：设计上没城的席位（originOwner 不是它）只看兵。
+   * 提到这里是因为 `onlyGoals` 分支（下面）也要用。
+   */
+  const hadCity = (p: PlayerId): boolean =>
+    s.cities.some((c) => (c.originOwner ?? c.formerOwner) === p);
+  const stillStands = (p: PlayerId): boolean =>
+    unitsOf(s, p).some((u) => u.hp > 0) &&
+    (!hadCity(p) || citiesOf(s, p).some(isActiveCity));
 
   /*
    * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。
@@ -4881,6 +5169,36 @@ function checkWinner(s: GameState): PlayerId | null {
    * 用 `checkWinner` 重新赋 winner——直接写会被下一次判定覆盖。
    */
   if (s.levelState?.decided) return s.levelState.decided;
+
+  /*
+   * ── 保护目标 `keepTarget`（2026-12-18 第 2 步）──
+   *
+   * 这一席的某个兵种死光 → **这一席输**（不是"判谁赢"）。
+   * 多人局口径（用户 2026-12-18）：只判这一席输，其他席位继续战斗决出后续胜负。
+   * 所以这里不直接 return 赢家，而是把这一席按「已经退出」记进 `s.out`——
+   * 和认输同一口径（`isEliminated` 认它），它不再轮回合、不再参与"剩几家"；
+   * 剩下的席位照常由后面的分组 / 默认胜负算出赢家。
+   *
+   * 两人局里「这一席输了」= 对手赢——后面那截自然会得出这个结论。
+   */
+  const keepTargetFails = (s.config.level?.goals ?? [])
+    .map((g) => keepTargetLoser(s, g))
+    .filter((x): x is PlayerId => x !== null);
+  if (keepTargetFails.length > 0) {
+    /*
+     * 无双「同归于尽且仍能复活」：守军打光但城还在、钱够复活 →
+     * 先判"输"会让玩家没机会点城市复活。所以这一条留给后面的 musou 判断处理。
+     */
+    const musouRevivable = (loser: PlayerId): boolean =>
+      !!s.levelState?.musouRoster && isMusouPlayer(s, loser) &&
+      s.cities.some((city) => city.owner === loser && musouRevivalOptions(s, city).some((o) => !o.reason));
+    for (const loser of keepTargetFails) {
+      if (musouRevivable(loser)) continue;
+      if ((s.out ?? []).includes(loser)) continue;
+      s.out = [...(s.out ?? []), loser];
+      pushLog(s, loser, `${s.players[loser]?.name ?? loser} 的目标兵种全灭，出局`, true);
+    }
+  }
 
   /*
    * 关卡目标：**提前**宣布赢。
@@ -4932,7 +5250,7 @@ function checkWinner(s: GameState): PlayerId | null {
       if (allHold && seat) {
         // 同归于尽且仍能复活时，等守军真正回场后再结算末波。
         if (s.levelState?.musouRoster && isMusouPlayer(s, seat) &&
-          goals.some((g) => g.kind === 'assassinate' && g.loser === seat && !g.unitType) &&
+          goals.some((g) => g.kind === 'keepTarget' && g.seat === seat && !g.unitType) &&
           !s.units.some((u) => u.owner === seat && u.hp > 0)) continue;
         return seat;
       }
@@ -4967,15 +5285,28 @@ function checkWinner(s: GameState): PlayerId | null {
     if (onlyGoals) {
       const goalSeats = new Set<PlayerId>();
       for (const g of goals) {
-        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive' || g.kind === 'waxBelow') {
+        /*
+         * 有 `seat` 的所有目标（含 2026-12-18 第 2 步新拆的 `killTarget` / `keepTarget`）。
+         * 少了 `keepTarget` 的话，这一关「目标方被打光」就永远判不出输——
+         * 例：无双守城 A 的兵打光（`keepTarget seat=A`），只有它还活着才不判；
+         * 它的兵打光了就该判 B 赢。
+         */
+        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive' || g.kind === 'waxBelow'
+          || g.kind === 'killTarget' || g.kind === 'keepTarget') {
           goalSeats.add(g.seat);
         }
       }
       const mine = [...goalSeats];
-      const myAlive = mine.some((p) => !isEliminated(s, p));
+      /*
+       * 「目标方出局」用 `stillStands`（站得住吗）判，不用 `isEliminated`：
+       * 第 3 步之后 `isEliminated` 只为「standard ≥3 人」服务，关卡模式下恒为 false
+       * （上面说了关卡没有「无城无兵出局」那条）——继续读它的话这个分支永远不生效。
+       * 「站得住」= 有活兵，并且本来有城位的话还有运营中的城（与默认胜负同一把尺）。
+       */
+      const myAlive = mine.some((p) => stillStands(p));
       /* 目标方全灭 → 输。不写这条的话这一局永远收不了场 */
       if (!myAlive && mine.length > 0) {
-        const others = seatsOf(s).filter((p) => !goalSeats.has(p) && !isEliminated(s, p));
+        const others = seatsOf(s).filter((p) => !goalSeats.has(p) && stillStands(p));
         if (others.length === 1) return others[0]!;
       }
       /* 目标方还活着 → 只认目标，不看别人出没出局 */
@@ -4994,64 +5325,76 @@ function checkWinner(s: GameState): PlayerId | null {
   }
 
   /*
-   * 出局判定，只剩一家时结束。
+   * ── 默认胜负：占光所有敌对阵营的城市 **和** 清光所有敌对阵营的单位（2026-12-18 第 3.5 步）──
    *
-   * 两人局和以前完全一样：一方出局 = 另一方赢。三人四人局里"一方出局"只是
-   * 少了一个人，剩下的人接着打——所以这里先算清楚谁还活着，再决定要不要收场。
-   * 两条出局条件：城被打光，或者一个兵都没有且连一个都造不起。
+   * 以前这里靠 `isEliminated`（「无城＝出局」/「没兵又造不起＝出局」）推「只剩一家」。
+   * 那套判据是全局默认，关卡、上帝、肉鸽都得打补丁绕；并且「无城自动出局」其实只是
+   * 战役多人局才有的规则，被当成了默认。
+   *
+   * 现在反过来：
+   *   · 默认胜负 = **占领全部城市 + 清理干净所有敌对阵营的城市和单位**（两个都要）：
+   *     敌对阵营没有「运营中的城」且没有「活着的单位」→ 它站不住了 → 只剩一队 → 那一队赢；
+   *   · 退出（认输）的席位不再参与；同盟按**队**判（`teams` 优先，其次席位表的 team）；
+   *   · **不走这条**的：请看 `checkWinner` 开头 —— `outcome === 'manual'` 直接 `return null`。
+   *     关卡与远征（`level` / `extractZoneId`）走 —— 它们不是特殊模式，只是给默认胜负
+   *     加了层 `goals`（通关目标 / `onlyGoals`）；3.5 以前就是靠默认胜负收场的
+   *     （远征普通节点的胜负在 `outcomeOf` 里读 `s.winner`）。
    */
   const seats = seatsOf(s);
+  // 还在这一局里的席位：排除「已退出 / 已出局」（`isEliminated` 现在只表示这两件事）
+  // 和「不占回合的席位」（passive，肉鸽中立——不参与胜负统计）
+  const inPlay = seats.filter((p) => !isEliminated(s, p) && !isPassiveSeat(s, p));
+  if (inPlay.length <= 1) return inPlay[0] ?? null;
   /*
-   * "还剩几家"只数**在场的**席位。
-   *
-   * 未登场的席位不算：否则三家局里丙还没来、甲乙打完只剩乙，
-   * `alive = [乙, 丙]` 会让对局以为"还有两家"而永远不收场，
-   * 而丙要到第 8 回合才来——那时候可能已经卡了好几回合。
+   * 一个席位是不是 "对手"：不同队（`sameTeam`）——同队之间本来就不能互打，
+   * 所以"清光敌对单位"按队算，而不是按单一席位算。
    */
-  const playing = seats.filter((p) => !isHiddenSeat(s, p));
-  const alive = playing.filter((p) => {
-    if (isEliminated(s, p)) return false;
-    if (unitsOf(s, p).length > 0) return true;
-    /*
-     * 无城席位没有产线：**买得起也造不出来**。
-     *
-     * 少了这一条会出一个很难查的现象——无城方兵打光了，`isEliminated` 说它出局，
-     * 但这里的"买得起一个兵"又把它算成活着，于是这局**永远收不了场**。
-     * 两条腿里必须砍掉这一条。
-     */
-    if (isCitylessSeat(s, p)) return false;
-    return Object.values(s.unitTypes).some(
-      (d) =>
-        d.category !== 'building' &&
-        !d.summonedOnly &&
-        canPay(s.players[p], recruitResCost(s, p, d)),
-    );
-  });
-  if (alive.length === playing.length) return null;
+  const foesOf = (p: PlayerId): PlayerId[] => inPlay.filter((o) => o !== p && !sameTeam(s, p, o));
 
   /*
-   * 同盟局按**队**判胜负。
+   * 谁已经「被清了」——用户原话（2026-12-18）：
+   *   「**占领了所有城市**，或者**清理干净所有城市或者单位**，就能赢，
+   *     不是非要把城市全占领并且把单位杀光。」
    *
-   * 这一条不是"顺便支持一下"，是**必须**：友军之间不能互相攻击（见 `sameTeam`
-   * 那几处判定），如果还按"只剩一家"收场，打光敌人之后 A、B 谁也打不了谁，
-   * 对局会永远停在那里。所以"只剩一队"就是结束条件。
+   * 两条**满足其一**就赢：
+   *   ① 城市全没了（被占走 或 被打成废墟）——占光城 / 打破了城；
+   *   ② 单位全没了（杀光/打没）。
+   * 所以站得住 = `有活着的单位` **并且** `有城（运营中）`——两样都在，才还在打。
    *
-   * 赢家仍然返回一个 `PlayerId`（队内第一个还活着的席位）——`winner` 的类型
-   * 不扩成"队伍"，界面层再把它翻译成"盟友胜利"。少改一处类型，就少一处
-   * 需要兼容的存档/回放分支。
+   * `hadCity` / `stillStands` 定义在 `checkWinner` 开头（onlyGoals 分支也要用）。
    */
-  const teams = s.config.level?.seats?.teams;
-  if (teams && teams.length > 0) {
-    const aliveTeams = teams.filter((g) => g.some((p) => alive.includes(p)));
-    if (aliveTeams.length > 1) return null;
-    if (aliveTeams.length === 1) return aliveTeams[0]!.find((p) => alive.includes(p)) ?? null;
-    return null; // 全灭：同归于尽
+  const standing = inPlay.filter((p) => stillStands(p));
+  /*
+   * "还剩几家站得住" —— 按「队」数：同队的几家算一队。
+   * 只剩一队（或一席）站得住 → 那一队赢。
+   */
+  const teamKey = (p: PlayerId): string => {
+    // 找它的队：先看关卡 teams，其次席位表 team（和 sameTeam 同一口径）
+    const lv = s.config.level?.seats?.teams;
+    if (lv && lv.length > 0) {
+      const gi = lv.findIndex((g) => g.includes(p));
+      if (gi >= 0) return `lv:${gi}`;
+    }
+    const seat = s.seats?.find((x) => x.id === p);
+    return seat?.team !== undefined && seat.team !== '' ? `t:${seat.team}` : `s:${p}`;
+  };
+  const standingTeams: PlayerId[] = [];
+  const seenTeams = new Set<string>();
+  for (const p of standing) {
+    const k = teamKey(p);
+    if (seenTeams.has(k)) continue;
+    seenTeams.add(k);
+    standingTeams.push(p);
   }
-
-  if (alive.length === 1) return alive[0]!;
-  // 一家都没了（同归于尽）：判给第一个还站着的……没有，那就平局
-  if (alive.length === 0) return null;
-  return null;
+  if (standingTeams.length === 0) return null; // 全没了：同归于尽
+  if (standingTeams.length > 1) return null;
+  const winner = standingTeams[0]!;
+  /*
+   * 同队有多个席位时，返回队内第一个「还在打」的席位（`winner` 是 PlayerId 不是队）。
+   * 这里直接返回第一个站得住的席位即可 —— 界面会把它翻译成「盟友胜利」。
+   */
+  void foesOf;
+  return winner;
 }
 
 /**
@@ -5411,16 +5754,12 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
     noteVictim(target, dmg);
 
     /*
-     * 战况烈度要落到**挨打那一方**的账上、记在当前回合。
-     *
-     * 反应射击发生在对方的回合里：记到自己名下（`noteHeatCell`）对方看不见
-     * 这片红，记到"上一回合"又会飘到一段没人看的时间轴上。
+     * 战况烈度：这次反应射击（b 打的）覆盖到的格子 → 记给所有不是 b.owner 的席位
+     * （2026-12-18 第 8 节 C6 的窗口模型：不再用 book 指定记到谁账上）。
      */
     noteStrikeHeat(
       s, b,
       { x: target.x, y: target.y, n: footprintOf(s, target) },
-      undefined,
-      { owner: target.owner, turn: s.turn },
     );
 
     // 炮台/要塞也吃溅射：不然"炮"这种单位反应射击时反而比手动开炮弱
@@ -6186,8 +6525,26 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     }
     return;
   }
-  if (act.kind === 'deploy') {
-    deploySeat(s, act.seat);
+  if (act.kind === 'addSeat') {
+    /*
+     * 关卡事件：中途加一个新席位（2026-12-18 第 2 步；第 4 步起城/时代/兵也在这里给）。
+     * 包一层 try：重复加 / 座位满了就让事件失败但不炸整局——写一句战报说明。
+     */
+    try {
+      const r = addSeat(s, {
+        id: act.seat,
+        ...(act.controller ? { controller: act.controller } : {}),
+        ...(act.priority !== undefined ? { priority: act.priority } : {}),
+        ...(act.team ? { team: act.team } : {}),
+        ...(act.color ? { color: act.color } : {}),
+        ...(act.city ? { city: act.city } : {}),
+        ...(act.cityEra !== undefined ? { cityEra: act.cityEra } : {}),
+        ...(act.units ? { units: act.units } : {}),
+      });
+      s.log.push({ turn: s.turn, player: 'A', text: `第 ${r.seat} 家加入了这一局`, open: true, system: true });
+    } catch (err) {
+      s.log.push({ turn: s.turn, player: 'A', text: `加入席位失败：${err instanceof Error ? err.message : String(err)}`, open: true, system: true });
+    }
     return;
   }
   if (act.kind === 'aiControl') {
@@ -6244,10 +6601,15 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
 }
 
 /** 登场前可能已经建过城，接着现有的最大编号往后排。 */
-function addCityFor(s: GameState, owner: PlayerId, point: MapPoint): void {
+function addCityFor(s: GameState, owner: PlayerId, point: MapPoint, eraOverride?: number): void {
   const size = citySizeOf(s);
   const { x, y } = clampCityInto(point, s, size);
-  const era = deployedCityEra(point, s.config.level?.seats?.cityEra?.[owner], s.config.startEra, eraCeilingOf(s));
+  const era = deployedCityEra(
+    point,
+    eraOverride ?? s.config.level?.seats?.cityEra?.[owner],
+    s.config.startEra,
+    eraCeilingOf(s),
+  );
   const maxSeq = s.cities.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
   const id = `c${maxSeq + 1}`;
   s.cities.push(placeCityUnit(s, {
@@ -6258,36 +6620,6 @@ function addCityFor(s: GameState, owner: PlayerId, point: MapPoint): void {
     owner,
     era,
   }));
-}
-
-/**
- * 让一个未登场的席位上场：放城 + 摆它在关卡 `deploy` 里写好的兵。
- *
- * 兵源只用关卡自己那份 `deploy`：如果事件里还要再写一遍坐标，作者就有两处要同步，
- * 改了一处忘了另一处是迟早的事。
- */
-function deploySeat(s: GameState, seat: PlayerId): void {
-  const hidden = s.levelState?.hidden ?? [];
-  const say = (text: string): void => {
-    s.log.push({ turn: s.turn, player: 'A', text, open: true, system: true });
-  };
-  if (!hidden.includes(seat)) {
-    say(`第 ${seat} 家已经在场上了`);
-    return;
-  }
-
-  const lv = s.config.level;
-  if (!lv) return;
-  for (const point of levelCityPoints(lv)[seat] ?? []) addCityFor(s, seat, point);
-
-  s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };
-
-  for (const d of lv.deploy?.[seat] ?? []) {
-    const why = spawnFromEvent(s, seat, d);
-    if (why) say(`关卡登场：${why}（${d.type}）`);
-  }
-  refreshMemory(s);
-  say(`${s.players[seat]?.name ?? seat} 登场了`);
 }
 
 /**
@@ -6316,13 +6648,13 @@ function revealZone(
   turns = 1,
 ): void {
   /*
-   * 亮到"第几次行动"。
+   * 亮到"第几轮"。
    *
-   * `until = turn + turns`：默认 1 的时候，这一手和下一手都还看得见——
-   * 事件常常在**对方的回合**触发（伏兵刷出来那一刻），只亮当前这一手的话，
-   * 轮到玩家时早就灭了，等于没点。
-   * 判定在 `fog.ts` 里是 `until >= turn`，所以 turns=1 实际覆盖两个行动序号，
-   * 两家局正好是一个完整的轮次。
+   * 2026-12-18 第 8 节（C3）：`until = round + turns`（`s.round`，走完一圈才 +1）。
+   * 以前是 `s.turn + turns`（行动序号）——两人局里 turns=1 正好覆盖一个完整轮次，
+   * 3 人局只覆盖 1/3 轮。`reveal` 没有「谁的回合」可指（关卡事件），所以用「轮」：
+   * 一轮对所有席位各走一手，节拍与两人局的「一整个轮次」等价。
+   * 判定在各处都是 `until >= s.round`。
    */
   /*
    * 负数 = 一直亮（语义保持不变，2026-12-15 用户定：保持负数=永久点亮）。
@@ -6333,11 +6665,11 @@ function revealZone(
    * 写一个有限的手数就行），不是把引擎能力砍掉。
    */
   const FOREVER = 999999;
-  const until = turns < 0 ? FOREVER : s.turn + Math.max(1, Math.round(turns));
+  const until = turns < 0 ? FOREVER : (s.round ?? 1) + Math.max(1, Math.round(turns));
   // 同格取更晚的那个过期点；顺手把已经过期的清掉，别让状态无限长
   const keep = new Map<number, number>();
   for (const r of s.revealed ?? []) {
-    if (r.until < s.turn) continue;
+    if (r.until < (s.round ?? 1)) continue;
     keep.set(r.i, Math.max(keep.get(r.i) ?? 0, r.until));
   }
   let added = 0;
@@ -6706,6 +7038,12 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, allowUnc
      */
     runLevelEvents(s, result.state);
     settleCompletedBridges(result.state);
+    /*
+     * 出场通知收口（2026-12-18）：这一步里新冒出来的单位（招募/孵化/事件刷兵/…）
+     * 可能从没走过 `fireUnitSpawned`。每步扫一遍 `s.units`，没通知过的补一次。
+     * 放在最后：runLevelEvents 里刷出来的兵也要被通知到（它们同样有美术/席位要初始化）。
+     */
+    fireUnitSpawnedForNew(result.state);
   }
 
   return result;
@@ -6964,26 +7302,24 @@ function noteStrikeHeat(
   attacker: Unit,
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
-  /**
-   * 记到谁的账上、哪一回合。塔/炮台的反应射击是在**接手方回合开始**时结算的，
-   * 要落到 `s.turn - 1` 才看得见，所以这里留个口子；不传就是"当前行动方打到对手"。
-   */
-  book?: { owner: PlayerId; turn: number },
   weapon?: WeaponProfile,
 ): void {
   /*
    * 战况烈度目前**只记地球**。
    *
-   * 它存的是一串格号（`heat[玩家][回合][格号]`），而格号只在某一张图里成立；
+   * 它存的是一串格号（`heat[玩家][格号]`），而格号只在某一张图里成立；
    * 界面的红格层读的也是地球那份可见格。月面往上写只会得到两类问题：
    * 和地球同号的格子互相串味，或者画在没人的地方。
    * 真要月面也显示，得先给 heat 加上"图"这一维——那是独立的一件事。
+   *
+   * 2026-12-18 第 8 节（C6 · 用户定的窗口）：这次攻击（`attacker.owner` 打的）
+   * 覆盖到的每一格 → 记给**所有不是攻击方**的席位（他们的「当前窗口」）。
+   * 不再用 `book` 指定「记到谁账上」——窗口模型下看客自动是「其他 seat」。
    */
   if (boardIdOf(attacker) !== EARTH) return;
   for (const i of strikeCellsOf(s, attacker, rect, hit, weapon)) {
     const { x, y } = xyOn(s, EARTH, i);
-    if (book) noteHeatAt(s, book.owner, book.turn, x, y);
-    else noteHeatCell(s, x, y);
+    noteHeatFrom(s, attacker.owner, x, y);
   }
 }
 
@@ -7172,7 +7508,6 @@ function doAttack(
     s, attacker,
     { x: defender.x, y: defender.y, n: footprintOf(s, defender) },
     { x: hitX, y: hitY },
-    undefined,
     wpn ?? undefined,
   );
 
@@ -7592,7 +7927,7 @@ function doSiege(
   }
 
   // 战况烈度：攻城按几何覆盖记，和攻击单位走同一套
-  noteStrikeHeat(s, attacker, rect, hit, undefined, weapon);
+  noteStrikeHeat(s, attacker, rect, hit, weapon);
 
   // 窃掠：砸墙还能顺手捞一笔。上限按对方金库算，
   // 不然一个盗贼反复敲同一座城就成了印钞机。
@@ -9435,9 +9770,13 @@ function retireLostSeat(s: GameState, p: PlayerId): void {
   if (seatsOf(s).length === 2) return;
   if (s.config.godMode === true) return;
   if (hasQuit(s, p)) return;
-  // 无城席位天生 0 城，别把它的军队当成"丢城撤离"撤走
-  if (isCitylessSeat(s, p)) return;
-  if (neutralFacilities(s.config) ? !isEliminated(s, p) : citiesOf(s, p).length > 0) return;
+  /*
+   * 这一条要表达的是**「这个席位已经一座运营中的城都没有了（丢光城）」**——
+   * 直接看 `isActiveCity`，和 `isEliminated` 的语义解耦。
+   * 2026-12-18 第 3 步删掉了 `hasPendingSpawn` 那行（援军没来就先不撤）——
+   * 守卫者这局里没有援军也会按标准模式判出局。
+   */
+  if (citiesOf(s, p).some(isActiveCity)) return;
   const gone = withdrawUnits(s, p);
   if (gone === 0) return;
   pushLog(s, p, `${s.players[p].name} 的城市全部失守，${gone} 个单位撤离战场`, true);
@@ -9492,7 +9831,8 @@ function doSurrender(s: GameState): ActionResult {
 function rosterOf(s: GameState): Map<string, FallenRecord> {
   const out = new Map<string, FallenRecord>();
   const add = (u: Unit): void => {
-    out.set(u.id, { owner: u.owner, type: u.type, x: u.x, y: u.y, turn: s.turn });
+    // 2026-12-18 第 8 节（C11）：`turn` 这里存的是**轮**（s.round），招魂按「最近 2 轮」找
+    out.set(u.id, { owner: u.owner, type: u.type, x: u.x, y: u.y, turn: s.round ?? 1 });
   };
   for (const u of s.units) {
     add(u);
@@ -9520,10 +9860,10 @@ function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: A
   for (const [id, rec] of before) {
     if (!alive.has(id)) fresh.push(rec);
   }
-  // 只留"刚过去的这一轮"：死亡大多发生在**对手**回合（你的兵是被人打死的），
-  // 严格按"当前 turn"比会变成"轮到你时名单已经清空"，招魂永远扑空。
-  // 所以口径是"上一回合 + 本回合"，正好等于玩家说的"这一轮里倒下的人"。
-  const kept = (s.fallen ?? []).filter((r) => r.turn >= s.turn - 1);
+  // 只留"最近 2 轮"（本轮 + 上一轮）：死亡大多发生在**对手**回合/别人的回合里
+  // （你的兵是被人打死的），严格按"当前轮"比会变成"轮到你时名单已经清空"，招魂永远扑空。
+  // 2026-12-18 第 8 节（C11）：`r.turn` 存的是轮（s.round），不是行动序号。
+  const kept = (s.fallen ?? []).filter((r) => r.turn >= (s.round ?? 1) - 1);
   if (fresh.length === 0) {
     if (kept.length !== (s.fallen ?? []).length) s.fallen = kept;
     return;
@@ -9787,10 +10127,37 @@ function doEndTurn(s: GameState): ActionResult {
    * 先把 current 换掉再清，中间那一瞬谁都不该看见。
    */
   clearSpotlightsOfOthers(s, prevPlayer);
+  /*
+   * 战况烈度的窗口：`prevPlayer` 结束了回合 → 它的「当前窗口」清空，从这一刻起
+   * 重新记（2026-12-18 第 8 节 C6：X 看到的格子 = 自上次 X 结束回合起、到 X 第一次行动前，
+   * 其他 seat 攻击覆盖的格子）。
+   */
+  clearHeatFor(s, prevPlayer);
 
   const nextPlayer = nextSeat(s, s.current);
   s.current = nextPlayer;
   s.turn += 1;
+  /*
+   * 回合计数（2026-12-18 · 席位与回合流转重构 第 0 步）。
+   *
+   * `turn` 数的是**行动次数**（每结束一次回合 +1）——两人局里 A 结束 +1、
+   * B 结束再 +1，所以"第 3 回合"其实是 A 的第二手，敌方回合也被数进去了。
+   *
+   * 现在补两个真正的计数：
+   *   · `seatTurn[nextPlayer]`：每个人自己的第几手（轮到自己 +1）；
+   *   · `round`：走完一圈（从第一席轮到最后一席、又回到起点）才 +1。
+   *
+   * 判定（血战门槛、等 N 回合、冷却）以后读这两个；`turn` 只留做版本号/流水。
+   * 幂等：一开始发的那一席也算它自己的第 1 个回合，所以开局默认是 1。
+   */
+  s.seatTurn = { ...(s.seatTurn ?? {}) };
+  s.seatTurn[nextPlayer] = (s.seatTurn[nextPlayer] ?? 0) + 1;
+  /* 走完一圈：这一手结束的位置 ≥ 上一手结束的位置（按轮转顺序环比）。 */
+  const order = seatsOf(s);
+  const prevIdx = order.indexOf(prevPlayer);
+  const nextIdx = order.indexOf(nextPlayer);
+  const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx;
+  s.round = (s.round ?? 0) + (wrapped ? 1 : 0);
   /*
    * 困难词条「产能过热」：**只在自己的回合开始时**降一次温（2026-12-15 晚改）。
    *
@@ -9808,7 +10175,7 @@ function doEndTurn(s: GameState): ActionResult {
    * 它只是不让 `revealed` 随着一局越打越长（每波伏兵都留一条永远过期的记录）。
    */
   if (s.revealed && s.revealed.length > 0) {
-    const live = s.revealed.filter((r) => r.until >= s.turn);
+    const live = s.revealed.filter((r) => r.until >= (s.round ?? 1));
     if (live.length !== s.revealed.length) s.revealed = live;
   }
 
@@ -10289,7 +10656,7 @@ export function refreshMemory(s: GameState): void {
     const visByBoard: Record<BoardId, Set<number>> = {};
     for (const id of ids) visByBoard[id] = visibleTilesOn(s, p, id);
     for (const mark of s.revealed ?? []) {
-      if (mark.until >= s.turn) visByBoard[EARTH]!.add(mark.i);
+      if (mark.until >= (s.round ?? 1)) visByBoard[EARTH]!.add(mark.i);
     }
 
     const mem = s.memory[p];

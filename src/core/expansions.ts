@@ -1800,6 +1800,20 @@ export function bloodTurnOf(s: { config: { playerCount?: number } }): number {
 }
 
 /**
+ * 这一局的血战刻度（**单位是 `round`（轮）**，2026-12-18 起）。
+ *
+ * 以前大家用 `turn` 的行动次数，2 人局是 50、3 人 75、4 人 100——等于拿
+ * 「人数/2」去放大，凑出来的。现在 `round` 本身就是「走完一圈 +1」，
+ * 所以任何人数都是同一个数：`BLOOD_TURN`（50 轮）。
+ *
+ * `bloodTurnOf` 保留着（老测试还在调用它、要守住「2/3/4 人局分别等于 50/75/100」
+ * 的旧口径），但血战判定**一律读这个**，别再读 `state.turn`。
+ */
+export function bloodRoundOf(): number {
+  return BLOOD_TURN;
+}
+
+/**
  * 涨价之前的升级费用表（下标 = 要升到的时代）。
  * 血战生效后按这个价走，也就是把第 20 轮那次涨价撤掉。
  *
@@ -2107,22 +2121,25 @@ export const EXPANSIONS: Expansion[] = [
     id: 'bloodbath',
     name: '血战',
     blurb: '第 50 回合起全面提速。',
-    summary: `第 ${BLOOD_TURN} 回合起（三/四人局按人数等比顺延）：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
+    summary: `第 ${BLOOD_TURN} 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
     hooks: {
       // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
       // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
-      // 血战给它们一个到期日：前 50 回合照常磨，之后全线提速，逼出一个结果。
-      modifyCityRegen: ({ state, regen }) => (state.turn >= bloodTurnOf(state) ? 0 : regen),
+      // 血战给它们一个到期日：前 50 轮照常磨，之后全线提速，逼出一个结果。
+      //
+      // 2026-12-18：门槛从 `state.turn`（行动次数）改成 `state.round`（轮）。
+      // 旧的 `bloodTurnOf` 是拿「人数/2」去放大 50 凑出来的，现在 2/3/4 人都读同一个 round。
+      modifyCityRegen: ({ state, regen }) => ((state.round ?? 0) >= bloodRoundOf() ? 0 : regen),
       modifyUpgradeCost: ({ state, cost, nextEra }) => {
         if (cost === null) return null;
-        return state.turn >= bloodTurnOf(state) ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
+        return (state.round ?? 0) >= bloodRoundOf() ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
       },
       // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
-      modifyMove: ({ state, move }) => (state.turn >= bloodTurnOf(state) && move >= 2 ? move + 1 : move),
-      modifyVision: ({ state, base }) => (state.turn >= bloodTurnOf(state) ? base + 1 : base),
+      modifyMove: ({ state, move }) => ((state.round ?? 0) >= bloodRoundOf() && move >= 2 ? move + 1 : move),
+      modifyVision: ({ state, base }) => ((state.round ?? 0) >= bloodRoundOf() ? base + 1 : base),
       onTurnStart: ({ state, player }) => {
-        const mark = bloodTurnOf(state);
-        if (state.turn !== mark) return;
+        const mark = bloodRoundOf();
+        if ((state.round ?? 0) !== mark) return;
         const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
         const seats = seatsOf(state);
         if (seats.length <= 2) {

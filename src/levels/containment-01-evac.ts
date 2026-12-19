@@ -60,7 +60,7 @@ export const containment01Evac: LevelDef = {
     citiesA: [],
     citiesB: [],
   },
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   /* 兵种来自「收容」扩展包（雕像/装甲车/步枪兵/牧民）：关卡强制开这个包 */
   expansions: { require: ['containment'] },
   setup: { startEra: 4, firstSide: 'A' },

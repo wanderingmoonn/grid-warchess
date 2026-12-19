@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets } from '../../../src/core/rules.ts';
+import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets, adoptContainmentSeat } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
@@ -15,11 +15,23 @@ import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
-  const s = fresh({ expansionIds: ['containment'] });
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.units = [];
   refreshMemory(s);
   return s;
+}
+
+/**
+ * 让 `place2` 摆出来的孽蜥认领自己的独立席位（2026-12-18 第 3.3 步），并把它那一席设为当前行动方。
+ * 真实对局里孽蜥生成时就走这条路，轮到 `@immortal-lizard` 这一席才问它的单兵 AI。
+ */
+function adoptLizard(s, l) {
+  adoptContainmentSeat(s, l);
+  s.current = l.owner;
+  s.aiUnitClaims = undefined;
+  refreshMemory(s);
+  return l.owner;
 }
 
 export function run() {
@@ -264,14 +276,15 @@ export function run() {
 
   test('L4 修复（2026-12-17）：成长出多次攻击 → 一回合把次数打满（不再只打一刀）', () => {
     const s = flat();
-    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    // 2026-12-18 第 3.3 步：**保留开局的两座城**——孽蜥认领自己的席位后，B 再没有城就成「无城席位」被判出局，
+    // checkWinner 会把 @immortal-lizard 判成唯一幸存者 → 第二刀直接被「对局已结束」拒。有城 = A/B 都活着。
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     setAdapt(l, { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 0, visionPlus: 0, attacksPlus: 2, splashPlus: 0, resist: {} });
     // 同阵营厚血民兵（友伤也打）+ 敌方民兵
     s.units.push({ id: 'own1', type: 'militia', owner: 'B', x: 6, y: 5, hp: 200, kills: 0, moved: false, acted: false } as never);
     place2(s, 'A', 'militia', 5, 6);
-    s.current = 'B';
-    refreshMemory(s);
+    // 3.3：孽蜥生成时认领自己的席位（@immortal-lizard），轮到自己那一席才问单兵 AI
+    adoptLizard(s, l);
     assert.equal(attacksPerTurn(s, l), 3, '攻击次数 3');
     const rejected = new Set<string>();
     let attacks = 0;
@@ -300,9 +313,8 @@ export function run() {
     const b = place2(s, 'A', 'militia', 7, 5);
     place2(s, 'A', 'archer', 3, 5);
     l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [b.id]: 40 } };
-    s.current = 'B';
     s.config.aiSeats = ['B'];
-    refreshMemory(s);
+    adoptLizard(s, l);
     const rejected = new Set<string>();
     const a = nextClaimedAction(s, rejected);
     assert.ok(a && a.type === 'MOVE', '射程外先走过去（追）');
@@ -359,8 +371,7 @@ export function run() {
     const near = place2(s, 'A', 'militia', 6, 5);   // 贴脸小兵（没打过它）
     const foe = place2(s, 'A', 'militia', 5, 7);    // 元凶：伤害账最多
     l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [foe.id]: 40 } };
-    s.current = 'B';
-    refreshMemory(s);
+    adoptLizard(s, l);
     const rejected = new Set<string>();
     const first = nextClaimedAction(s, rejected);
     assert.ok(first && first.type === 'MOVE', '优先目标不在射程内 → 先走（不是原地打贴脸的那个）');
@@ -376,13 +387,12 @@ export function run() {
 
   test('L4 修复（2026-12-18）：寻路绕障——被水挡住直路时绕开走到目标旁边再打', () => {
     const s = flat();
-    s.cities = []; for (const t of s.tiles) t.cityId = null;
+    // 2026-12-18 第 3.3 步：保留城（同上——孽蜥认领席位后 B 无城会被判出局、对局立刻结束）
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     const tgt = place2(s, 'A', 'militia', 5, 7);
     // (5,6) 是一片水（陆军走不进）：直线路径被挡，应绕 (4,6)/(6,6) 过去
     s.tiles[6 * s.w + 5].terrain = 'water';
-    s.current = 'B';
-    refreshMemory(s);
+    adoptLizard(s, l);
     const rejected = new Set<string>();
     let moved = false;
     let hit = false;

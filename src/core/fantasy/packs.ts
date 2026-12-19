@@ -3420,7 +3420,8 @@ addSkillPart('forest-tide', 'run', (c) => {
       cells.push({ x, y });
     }
   }
-  const changed = c.api.patchTerrain(c.state, boardIdOf(c.self), cells, 'forest', turns);
+  // 2026-12-18 第 8 节（C2）：传施法者席位 → 「持续 N 回合」按它自己的回合数算
+  const changed = c.api.patchTerrain(c.state, boardIdOf(c.self), cells, 'forest', turns, c.self.owner);
 
   let buffed = 0;
   for (const u of c.state.units) {

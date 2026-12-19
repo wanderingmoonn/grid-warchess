@@ -304,7 +304,16 @@ export interface ApLedger {
  * 正是靠这一点，在整个对面回合里都还挂着。
  */
 function ledgerTurn(s: GameState, u: Unit): number {
-  return u.owner === s.current ? s.turn : s.turn - 1;
+  if (u.owner === s.current) return s.turn;
+  /*
+   * 2026-12-18 第 8 节（C5）：这个扩展包很久没人维护了。原来这里是 `s.turn - 1`，
+   * 意思是"上一手一定是对方"——两人局成立，3 人局不成立（A 的账开在 turn=1，
+   * 到了 C 的回合 s.turn=3，`s.turn - 1 = 2` 对不上 A 的 `mark.turn=1`，会被读成"没开账"）。
+   * 修法很省事：**用这个单位自己上次开账那一刻的 `mark.turn`**——它记的就是开账时的
+   * `s.turn`，不管中间隔了几个席位都对得上。没开过账（刚招出来）就退回满池。
+   */
+  const mark = readMark(u);
+  return mark !== undefined ? mark.turn : s.turn - 1;
 }
 
 /**

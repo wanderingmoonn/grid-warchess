@@ -28,7 +28,7 @@ import {
   type LevelWhenLeaf,
   type LevelZone,
 } from '../core/level.ts';
-import type { PlayerId } from '../core/types.ts';
+import { PLAYER_ORDER, type PlayerId } from '../core/types.ts';
 import {
   bindGridCoords, bindZoneDrag, cellFromEvent, centerZone, levelGrid, renderLevelGrid, terrainAt,
   zoneBounds, zoneCellCount, zoneText,
@@ -53,7 +53,7 @@ const DO_KIND_NAME: Record<string, string> = {
   log: '只写进战报（不挡屏）',
   spawn: '刷一批兵',
   doctrine: '换这一家的打法',
-  deploy: '让某一家登场',
+  addSeat: '让某一家中途加入',
   terrain: '改一片地形',
   reveal: '点亮一片区域',
   gold: '给某一家金币',
@@ -101,7 +101,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const { w, h, grid } = board;
   const { seats, catalog, unitOptions, seatOptions, unitOptionsHtml } = levelOptions(level);
   const seatCount = seats.length;
-  const hiddenSeats = new Set(level.seats?.hidden ?? []);
+  /* 第 4 步：`seats.hidden` 删了——「还没坐的席位」= A~F 里不在 seats 里的（给 addSeat 事件选） */
+  const unseated: PlayerId[] = PLAYER_ORDER.filter((s) => !seats.includes(s));
 
   const firstCombat = unitOptions.find((d) => d.category === 'combat')?.id ?? unitOptions[0]?.id ?? 'militia';
 
@@ -171,7 +172,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           <ul class="level-help-list">
             <li><b>播报</b> —— 战报里写一句；带它的事件会把战报自动展开</li>
             <li><b>刷兵</b> —— 不看钱、不看产线，只看格子站不站得住</li>
-            <li><b>改 AI 打法 / 让席位登场 / 改地形 / 点亮 / 加扣金币</b></li>
+            <li><b>改 AI 打法 / 让某一家中途加入 / 改地形 / 点亮 / 加扣金币</b></li>
             <li><b>直接判胜</b> —— 不用等胜利条件，一局只认第一次</li>
             <li><b>如果…就…（分支）</b> —— 按当下局势二选一，可再嵌分支</li>
             <li><b>对区域内的单位造成伤害</b> —— 可无视护甲、可分多段、可只打一家</li>
@@ -222,9 +223,9 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const defaultDo = (kind: LevelDo['kind']): LevelDo => {
     if (kind === 'spawn') return { kind: 'spawn', owner: seats[1] ?? 'B', units: [] };
     if (kind === 'doctrine') return { kind: 'doctrine', seat: seats[1] ?? 'B', strategy: 'rush' };
-    if (kind === 'deploy') {
-      const seat = seats.find((s) => hiddenSeats.has(s)) ?? seats[seats.length - 1] ?? 'C';
-      return { kind: 'deploy', seat };
+    if (kind === 'addSeat') {
+      const seat = unseated[0] ?? 'C';
+      return { kind: 'addSeat', seat, controller: 'ai' };
     }
     if (kind === 'terrain') return { kind: 'terrain', zone: centerZone(w, h, 1), to: 'deep' };
     if (kind === 'reveal') return { kind: 'reveal', zone: centerZone(w, h, 1) };
@@ -511,16 +512,13 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
             .join('')}</select>
         </span>`;
     }
-    if (act.kind === 'deploy') {
-      const opts = seats.filter((s) => hiddenSeats.has(s));
-      if (opts.length === 0) {
-        return `${kindSel}<span class="level-spawn-empty">这一关没有「中途登场」的席位（在「席位」面板里设）。</span>`;
-      }
+    if (act.kind === 'addSeat') {
+      const opts = unseated.includes(act.seat) ? unseated : [act.seat, ...unseated];
       return `${kindSel}<span class="level-when-arg">
-          <select class="level-mini-select" data-deploy-seat="${key}">${opts
+          <select class="level-mini-select" data-addseat-seat="${key}">${opts
             .map((s) => `<option value="${s}" ${act.seat === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`)
             .join('')}</select>
-          上场（用这一关「摆兵」里给它写好的兵力）
+          中途加入这一局（城/时代/兵写在事件里）
         </span>`;
     }
     if (act.kind === 'reveal') {
@@ -641,7 +639,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         const span = (act.turns ?? 1) < 0 ? '一直亮' : act.turns && act.turns > 1 ? `${act.turns} 次` : '1 次';
         chips.push(`点亮 ${n} 格 · ${span}`);
       } else if (act.kind === 'doctrine') chips.push('换打法');
-      else if (act.kind === 'deploy') chips.push(`第 ${act.seat} 家登场`);
+      else if (act.kind === 'addSeat') chips.push(`第 ${act.seat} 家加入`);
       else if (act.kind === 'terrain') {
         // 真数一遍会被改到的格子：只按 `only` 过滤，不猜引擎的兜底（城格/占位）
         let cells = 0;
@@ -897,8 +895,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
             // 能在两格内另找位置，地形和城市冲突交给主面板的 lintLevel 提醒。
           }
         }
-        if (act.kind === 'deploy' && !hiddenSeats.has(act.seat)) {
-          out.push(`${at}：「${SEAT_NAME[act.seat] ?? act.seat}」不是中途登场的席位，这个动作不会有效果`);
+        if (act.kind === 'addSeat' && seats.includes(act.seat)) {
+          out.push(`${at}：「${SEAT_NAME[act.seat] ?? act.seat}」开局就已经坐了这一家，这个动作会失败`);
         }
       }
     }
@@ -1209,10 +1207,10 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (act && act.kind === 'doctrine') act.strategy = val as 'auto' | 'rush' | 'boom' | 'hold';
       return;
     }
-    const deploySeat = el.getAttribute('data-deploy-seat');
-    if (deploySeat) {
-      const act = doNode(deploySeat.split(':')[0]!);
-      if (act && act.kind === 'deploy') act.seat = val as PlayerId;
+    const addseatSeat = el.getAttribute('data-addseat-seat');
+    if (addseatSeat) {
+      const act = doNode(addseatSeat.split(':')[0]!);
+      if (act && act.kind === 'addSeat') act.seat = val as PlayerId;
       return;
     }
     const terrTo = el.getAttribute('data-terr-to');
@@ -1454,7 +1452,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         when: { kind: 'turn', at: 8 },
         do: [
           { kind: 'log', text: '第三方进场了。' },
-          { kind: 'deploy', seat: seats.find((s) => hiddenSeats.has(s)) ?? seats[seats.length - 1] ?? 'C' },
+          { kind: 'addSeat', seat: unseated[0] ?? 'C', controller: 'ai' },
         ],
       }),
     },

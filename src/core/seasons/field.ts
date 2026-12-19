@@ -489,7 +489,8 @@ export function tempTargetOf(s: GameState, x: number, y: number): number {
    */
   const lat = latitudeOf(s.seed);
   const mean = TUNING.tempMean + latitudeTempOf(lat);
-  const base = seasonBaseOf(s.turn);
+  // 2026-12-18 第 8 节：季节基准按「轮」（state.round）算
+  const base = seasonBaseOf(s.round ?? 1);
   const swing = latitudeSwingOf(lat);
   const altitude = Math.round(terrainHeightOf(tile.terrain) * TUNING.heightTemp);
   return clampTemp(mean + (base - TUNING.tempMean) * amp * swing + altitude);
@@ -672,7 +673,7 @@ function wetBaselineOf(s: GameState, x: number, y: number): number {
   if (!tile) return 0;
   const prof = profileOf(tile.terrain);
   const coast = coastClassOf(s, x, y);
-  const season = seasonOf(s.turn);
+  const season = seasonOf(s.round ?? 1);
   // 季节湿度偏移只对陆地生效：水的比热大，一年到头都潮，不会"秋高气爽"
   const seasonal = isWaterTerrain(tile.terrain) ? 0 : (TUNING.seasonWet[season] ?? 0);
   const ratio = (prof.wet + (TUNING.coastWet[coast] ?? 0) + seasonal) / 100;
@@ -753,9 +754,11 @@ export interface Wind {
  * 没有落库的风时也用它兜底（老存档、地图刚生成），所以"第一回合就有风"。
  */
 export function prevailingOf(s: GameState): Wind {
-  const base = TUNING.prevailing[seasonOf(s.turn)] ?? { x: 0, y: 0 };
-  const turn = Math.max(1, Math.floor(s.turn));
-  const g = (TUNING.gust[Math.floor((turn - 1) / 2) % TUNING.gust.length] ?? 100) / 100;
+  // 2026-12-18 第 8 节：季节 / 阵风都按**轮**算（`state.round`，走完一圈才 +1）。
+  // 原来 `(turn - 1) / 2` 是两人局「2 手 = 1 轮」的凑法，3 人局节拍对不上。
+  const round = Math.max(1, Math.floor(s.round ?? 1));
+  const base = TUNING.prevailing[seasonOf(round)] ?? { x: 0, y: 0 };
+  const g = (TUNING.gust[Math.floor(round - 1) % TUNING.gust.length] ?? 100) / 100;
   return { x: Math.round(base.x * g), y: Math.round(base.y * g) };
 }
 

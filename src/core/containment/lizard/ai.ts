@@ -210,14 +210,15 @@ function settlePendingAttacks(c: UnitAiCtx): void {
   const pending = (c.unit.custom as Record<string, unknown> | undefined)?.['lizard:nextTurnAttacks'] as
     { turn?: number; n?: number } | undefined;
   if (!pending || !pending.n || typeof pending.turn !== 'number') return;
-  if (c.state.turn <= pending.turn) return;
+  // 2026-12-18 第 8 节（C9）：按「自己的回合数」（seatTurn[owner]）判，不再是行动序号
+  if ((c.state.seatTurn?.[c.unit.owner] ?? 0) <= pending.turn) return;
   /*
    * ⚠️ 必须在**回合开始之前**、由 `onTurnStart` 的 `flushNextTurnAttacks` 转正；
    * 这里只是"没赶上 onTurnStart"的兜底（比如孽蜥不在当前行动方、或者旧存档）。
    * 兜底时用 `flushNextTurnAttacks` 同一份逻辑，别自己再加一遍——否则会和
    * onTurnStart 抢着加（2026-12-17 实测多加了 1）。
    */
-  flushNextTurnAttacks(c.unit, c.state.turn);
+  flushNextTurnAttacks(c.unit, c.state.seatTurn?.[c.unit.owner] ?? 0);
 }
 
 export const LIZARD_AI: UnitAiProfile = {

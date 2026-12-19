@@ -889,11 +889,11 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    */
   const quit = !spectator && hasQuit(s, me);
   /*
-   * 出局的另一种：最后一座城被人接管了。盘上的兵会被规则层撤走（见 rules 的
-   * `retireLostSeat`），但界面以前什么也不说——顶栏继续写"等待 XXX"，
-   * 玩家盯着一支已经不属于自己的军队，不知道自己在看什么。
+   * 出局的另一种（2026-12-18 第 3.5 步）：≥3 席战役里「无城又无兵」的席位会自动出局。
+   * 盘上的兵会被规则层撤走（见 rules 的 `retireLostSeat`），但界面以前什么也不说——
+   * 顶栏继续写"等待 XXX"，玩家盯着一支已经不属于自己的军队，不知道自己在看什么。
    *
-   * 只在多人局认这条：两人局城破就是终局，结算画面照旧。
+   * 只在多人局认这条：两人局不算出局（城破就是终局，按默认胜负结算）。
    */
   const lostAll = !spectator && !quit && seatsOf(s).length > 2 && isEliminated(s, me);
   /** 只看不给动：观战位、已退出、城全丢光、指挥官模式都算，后面所有 `mine` 都挂在它上面 */
@@ -982,7 +982,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       const mate = !spectator && p !== me && sameTeam(s, p, me);
       const cities = citiesOf(s, p).length;
       /*
-       * 出局有两张脸：主动认输，和最后一座城被人接管。
+       * 出局有两张脸：主动认输，和 ≥3 席战役里「无城又无兵」自动出局（2026-12-18 第 3.5 步）。
        * 席位栏只认 `hasQuit` 的话，后一种会一直亮着、显示"城 0"，看上去像还在打。
        */
       const quit = hasQuit(s, p) || isEliminated(s, p);

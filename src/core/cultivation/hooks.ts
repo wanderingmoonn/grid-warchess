@@ -1221,9 +1221,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			 * 取模会被"hook 在加一之前还是之后跑"这种细节坑到：只要有一次
 			 * 跳过了 5 的倍数，那一个周期的检定就永远丢了。记下已检定的批次，
 			 * 跨过新的批次就检定一次，早晚都不漏。
+			 *
+			 * 2026-12-18 第 8 节：批次按**轮**（`state.round`，走完一圈才 +1）算，
+			 * 不再用行动序号 `state.turn`——3 人局下「5 回合」会变成 1.6 轮。
 			 */
 			if (((u.status?.[BEETLE_STATUS] ?? 0) as number) > 0) {
-				const bucket = Math.floor(state.turn / 5);
+				const bucket = Math.floor((state.round ?? 0) / 5);
 				const last = Number(u.custom?.['beetleBucket'] ?? 0);
 				if (bucket > last) {
 					const gain = Number(u.custom?.['beetleExp'] ?? 15);

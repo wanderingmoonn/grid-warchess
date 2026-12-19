@@ -166,7 +166,7 @@ function hasAbility(s: GameState, unit: Unit, id: string): boolean {
   const def = s.unitTypes[unit.type];
   if (def?.abilities?.includes(id)) return true;
   if (unit.extraAbilities?.includes(id)) return true;
-  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+  return Boolean(unit.tempAbilities?.some((t) => t.until > (s.seatTurn?.[unit.owner] ?? 0) && t.ids.includes(id)));
 }
 
 /**

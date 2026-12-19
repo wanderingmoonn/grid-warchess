@@ -5467,11 +5467,14 @@ function handleAction(act: string, el: HTMLElement): void {
       }
       const p = state.current;
       const nowAi = !isAiSide(state, p);
-      // 两边都写一遍，避免"收回 A 的托管"时 B 的托管状态被顺手抹掉
-      // 四个席位都写一遍：这一局没坐人的席位也留着 false，别让 AI 接管空座
-      const next = Object.fromEntries(
-        PLAYER_ORDER.map((seat) => [seat, isAiSide(state, seat)]),
-      ) as Record<PlayerId, boolean>;
+      /*
+       * 每个席位都写一遍，避免"收回 A 的托管"时 B 的托管状态被顺手抹掉。
+       * 2026-12-18 第 3.2 步：席位 id 开放后不再只认 `PLAYER_ORDER` 六座——
+       * 收容物自己的席位（`@statue` 等）、第 7 家也要能托管，所以按这一局
+       * 实际在场的席位来写（没坐人的老席位也照旧留 false）。
+       */
+      const next: Record<PlayerId, boolean> = {};
+      for (const seat of seatsOf(state)) next[seat] = isAiSide(state, seat);
       next[p] = nowAi;
       state.aiControl = next;
       // 收回操作权要立刻掐掉正在跑的循环，否则它会把这一回合走完
@@ -5686,8 +5689,8 @@ function handleAction(act: string, el: HTMLElement): void {
     // ---------- 上帝模式 ----------
 
     case 'god-side': {
-      // 合法席位就认：六席局里紫方/青方也要能「摆给」
-      godSide = PLAYER_ORDER.find((seat) => seat === el.dataset.side) ?? 'A';
+      // 合法席位就认：六席局里紫方/青方也要能「摆给」；席位 id 开放后按这一局在场席位认
+      godSide = seatsOf(state).find((seat) => seat === el.dataset.side) ?? 'A';
       // 「我打这一方」跟着「摆给」走：换边摆的时候，操控的那一方也跟着换，
       // 否则会出现"摆给蓝方、却还在走红方"，两件事对不上
       godSig = '';
@@ -5705,7 +5708,7 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'god-fog': {
       const v = el.dataset.fog ?? 'off';
       const next: 'off' | PlayerId =
-        v === 'off' ? 'off' : (PLAYER_ORDER.find((seat) => seat === v) ?? 'off');
+        v === 'off' ? 'off' : (seatsOf(state).find((seat) => seat === v) ?? 'off');
       setGodFogView(next);
       return;
     }
@@ -9974,6 +9977,14 @@ async function godAfterTurn(): Promise<void> {
  *
  * 为什么要 AI 来走：沙盒的看点就是"这两支部队对撞会怎样"。玩家亲自
  * 走一边，结果就带上了自己的水平，试数值这件事也就没意义了。
+ */
+/*
+ * 上帝沙盒的胜负判定（**走 `runGodFight` 这一套，不走 `checkWinner`**）。
+ *
+ * 2026-12-18 胜负条件重构第 5 步的登记：`config.godMode` 在 `outcomeOf(s)` 里归为 `manual` ——
+ * 规则层的 `checkWinner` 直接返回 `null`（不判胜负）。沙盒的停止条件由这里算
+ * （一回合 / 打到一方没兵为止）。三套 `manual` 入口（肉鸽 `outcomeOf` / 上帝 `runGodFight` /
+ * 远征 `settleStage`）**不合并**（判定标准本来就不同），只在这里登记。
  */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   if (!godMode() || godRunning) return;

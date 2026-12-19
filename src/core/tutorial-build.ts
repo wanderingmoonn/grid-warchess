@@ -82,7 +82,7 @@ export const build: LevelDef = {
    * B 席没有城（`cityless`）：这一关玩家不需要去拆城，敌兵清完就算结束。
    * 不留城还有个好处——玩家不会跑去攻城，把课上成"攻城第二遍"。
    */
-  seats: { count: 2, cityless: ['B'] },
+  seats: { count: 2 },
   setup: {
     startEra: 1,
     firstSide: 'A',
@@ -164,5 +164,5 @@ export const build: LevelDef = {
    * 注意目标里没有"保住塔"这一条。塔被砍了也还能靠民兵打完—
    * 教程不该在这里罚人，学到"塔会自己打人"就够了。
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+  goals: [{ kind: 'killTarget', seat: 'A' }],
 };

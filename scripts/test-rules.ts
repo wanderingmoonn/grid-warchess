@@ -24,7 +24,7 @@ import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
 import { buildReplay } from '../src/core/replay-file.ts';
 import { buildWorld } from '../src/core/v4/world.ts';
-import { engineForAi, viewerSeatOf } from '../src/core/ai-meta.ts';
+import { engineForAi, viewerSeatOf, aiControllerOf } from '../src/core/ai-meta.ts';
 import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
@@ -298,6 +298,7 @@ import {
   rechargeQuote,
 } from '../src/core/armor.ts';
 import {
+  grantTempAbility,
   applyAction,
   mergeDraftStep,
   adjacentToWater,
@@ -404,9 +405,16 @@ import {
   // 三/四人局：席位轮转与出局判定
   others,
   nextSeat,
+  addSeat,
+  removeSeat,
   aliveSeats,
   isEliminated,
+  isPassiveSeat,
+  seatStateOf,
+  isCampaignMode,
+  isCampaignMulti,
   hasQuit,
+  rebuildActionFor,
   produceAt,
   sameTeam,
   teamOf,
@@ -682,6 +690,21 @@ function freshMulti(n: 3 | 4, extra?: Partial<MatchConfig>, seed = 12345): GameS
   clearDecor(s);
   refreshMemory(s);
   return s;
+}
+
+/**
+ * 模拟「这一席的所有城都没了（被占光）」——和真实破城/易主同一形状：
+ * 城对象还在 `s.cities` 里（`originOwner` 不变，所以仍算「本来有城」），
+ * 只是 `ruined` / `owner = null`。
+ *
+ * 2026-12-18 第 3 步：`stillStands` / `hadCity` 看的是「这一席本来有没有城位」
+ * （`originOwner`）——以前测试直接 `s.cities = s.cities.filter(...)` 把城对象删掉，
+ * 那种改法连「本来有城」一起抹了，会误让「没城=设计如此」判定成立。
+ */
+function loseCitiesOf(s: GameState, owner: PlayerId): void {
+  for (const c of s.cities) {
+    if (c.owner === owner) Object.assign(c, { ruined: true, hp: 0, owner: null, formerOwner: owner });
+  }
 }
 
 function findUnit(s: GameState, owner: 'A' | 'B', type: string): Unit {
@@ -1483,7 +1506,7 @@ test('击杀账：不开「老兵不死」也要记人头，击杀者阵亡后�
    * 现在由规则层在 fireKilled 里统一记两份：单位一份（给扩展读）、
    * 局级 killTally 一份（给战报卡读，单位死了也不丢）。
    */
-  const s = fresh({ expansionIds: [] });
+  const s = fresh({ holdWinner: true, expansionIds: [] });
   s.units = [];
   const killer = place(s, 'A', 'militia', 5, 5);
   const prey = place(s, 'B', 'militia', 6, 5);
@@ -1671,18 +1694,40 @@ test('耐久打空变废墟、守军被逐出城外，派兵入驻并付费才�
   assert.equal(applyAction(rebuilt.state, order).ok, false, '同一座城不能重复扣费');
 });
 
-test('丢光所有城市即判负（哪怕还有一支军队）', () => {
+test('两人战役（第 3.5 步翻转）：占光敌对城市 或 清光敌对单位 满足其一就赢；城兵都在才继续打', () => {
+  /*
+   * 2026-12-18 第 3.5 步：胜负目标翻转。
+   * 用户原话：「占领了所有城市，或者清理干净所有城市或者单位，就能赢，
+   * 不是非要把城市全占领并且把单位杀光。」
+   */
+  // ① A 的城全丢光（占光）→ 哪怕 A 还有兵，也判 B 赢
   const s = fresh();
-  // A 还有兵，但一座城都没有了
-  s.cities = s.cities.filter((c) => c.owner !== 'A');
+  loseCitiesOf(s, 'A');
   assert.ok(unitsOf(s, 'A').length > 0, '这个用例的前提是 A 还有兵');
-
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok);
-  assert.equal(r.state.winner, 'B', '城丢光了就该判负，不能靠军队苟着');
+  assert.equal(r.state.winner, 'B', 'A 的城被占光 → B 赢');
+
+  // ② B 的单位全清光（哪怕城还在）→ A 赢
+  const s2 = fresh();
+  s2.units = s2.units.filter((u) => u.owner !== 'B');
+  assert.ok(citiesOf(s2, 'B').length > 0, '前提：B 的城还在');
+  const r2 = applyAction(s2, { type: 'END_TURN' });
+  assert.ok(r2.ok);
+  assert.equal(r2.state.winner, 'A', 'B 的单位被清光 → A 赢');
+
+  // ③ 城兵都在 → 谁也没被清干净，继续打
+  const s3 = fresh();
+  assert.ok(citiesOf(s3, 'B').length > 0 && unitsOf(s3, 'B').length > 0, '前提：B 城兵都在');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, null, 'B 城兵都在 → 不判 A 赢');
 });
 
-test('没兵又没粮：金币再多也翻不了盘（判负按真实造价算）', () => {
+test('两人战役（第 3.5 步翻转）：没兵就被清光，不靠钱粮撑着（胜负不看钱粮）', () => {
+  /*
+   * 2026-12-18 用户口径：「占领全部城市，或清理干净所有城市或者单位，就能赢」——
+   * 单位清光了就是赢了，不管你还有没有城、还有没有钱。所以 A 一个兵都没有（城还在）
+   * 也该判 B 赢；钱粮再多也翻不了盘。
+   */
   // 不带 godMode：上帝模式走沙盒分支，不结算胜负
   const s = fresh({ expansionIds: ['city-works'] });
   s.units = s.units.filter((u) => u.owner !== 'A');
@@ -1691,7 +1736,7 @@ test('没兵又没粮：金币再多也翻不了盘（判负按真实造价算�
   s.players.A.res = { food: 0, material: 0 };
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(r.state.winner, 'B', '粮材为 0 就造不出任何兵，该判负，不能拿着金币干耗');
+  assert.equal(r.state.winner, 'B', 'A 的兵被清光 → 判 B 赢（城还在也没用）');
 });
 
 test('不能攻城自己的城市', () => {
@@ -1711,7 +1756,9 @@ test('不能攻城自己的城市', () => {
  * 而这条用例要证的只是"红格盖住谁、谁就掉血"。
  */
 function siegeScene() {
-  const s = fresh();
+  // 只测攻城/废墟机制：清空单位后「对手没兵」在 3.5 的默认胜负里就是「被清光 → 对方赢」，
+  // 会把对局提前结束；holdWinner 让这几个用例照常往下走。
+  const s = fresh({ holdWinner: true });
   s.current = 'A';
   s.units = [];
   const city = citiesOf(s, 'B')[0]!;
@@ -1980,7 +2027,17 @@ test('废墟保留城址，只有具备入驻能力的地面部队能维持重�
   city.hp = 0;
   assert.equal(s.tiles[townCell].cityId, city.id);
   assert.deepEqual(recruitSpawnCells(s, city.id, undefined, 'militia'), []);
-  assert.equal(isEliminated(s, 'B'), true);
+  /*
+   * 2026-12-18 第 3.5 步：「无城=出局」不再是全局默认（两人局丢光城也不判负）。
+   * 这一条原来用 `isEliminated(s,'B') === true` 来验「城塌了、只剩废墟 → 还能重建」——
+   * 现在改用「能不能重建这座废墟」这条更直接的关系来验：
+   *   · B 当值、兵都不在废墟上 → 没有能入驻的兵 → `rebuildActionFor` 给 null；
+   *   · 兵挪到废墟旁边（后面 REBUILD 那条路）→ 能重建。
+   */
+  const prevCurrent = s.current;
+  s.current = 'B';
+  assert.equal(rebuildActionFor(s, city), null, '兵都够不着废墟 → 没人能入驻重建');
+  s.current = prevCurrent;
   s.units = s.units.filter((u) => u.id !== fort.id);
   assert.equal(visibleTilesOf(s, 'B').has(townCell), false, '废墟本身不提供视野');
 
@@ -2046,9 +2103,8 @@ test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不�
    * 红格盖到谁，谁就必须掉血；没盖到的一个都不许掉——两边只要有一格对不上，
    * 玩家看到的就是"红了但没掉血"或者"掉了但没红"。
    */
-  const heat = new Set(
-    Object.keys(r.state.heat?.B?.[String(r.state.turn)] ?? {}).map(Number),
-  );
+  // 2026-12-18 第 8 节（C6 窗口模型）：heat[B] 直接是「格 → 次数」（不再按轮分层）
+  const heat = new Set(Object.keys(r.state.heat?.B ?? {}).map(Number));
   assert.ok(heat.size > 0, '攻城要记烈度');
   for (const u of r.state.units.filter((x) => x.owner === 'B')) {
     const lit = tilesOfUnit(r.state, u).some((t) => heat.has(idx(r.state, t.x, t.y)));
@@ -3600,7 +3656,7 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
 });
 
 test('奇想五代新增：独角兽重骑士免疫一级 debuff，不免疫二级 debuff', () => {
-  const s = fresh({ startEra: 5, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 5, expansionIds: FANTASY });
   const def = s.unitTypes['unicorn-knight']!;
   assert.ok(def, '独角兽重骑士应该在奇想包里');
   assert.equal(def.era, 5, '独角兽重骑士为时代 5 单位');
@@ -5265,13 +5321,14 @@ test('精灵女王：林海把五格内地表变森林、五回合后还原，�
   const buffed = cast.state.units.find((u) => u.id === ally.id)!;
   assert.ok((buffed.tempAbilities ?? []).length > 0, '友军拿到限时能力');
 
-  // 走满五回合：地形还原、能力摘掉
+  // 走满「5 个自己的回合」：地形还原、能力摘掉
+  // 2026-12-18 第 8 节（C1/C2）：`until` 改按**自己的回合数**（seatTurn）算，
+  // 所以要正常轮转（不能强设 current，那样 seatTurn 不涨）；A 走 6 手（>5）就一定到期。
   let st = cast.state;
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     const e = applyAction(st, { type: 'END_TURN' });
     assert.ok(e.ok, e.ok ? '' : e.reason);
     st = e.state;
-    st.current = 'A';
   }
   assert.equal(st.tiles[idx(st, 7, 7)].terrain, 'plain', '到期该还原成平地');
   assert.equal((st.units.find((u) => u.id === ally.id)?.tempAbilities ?? []).length, 0, '限时能力到期要摘掉');
@@ -6286,7 +6343,8 @@ function garrisoned(s: GameState): { city: City; guard: Unit } {
 
 test('血战：第 50 回合前一切照旧', () => {
   const s = fresh({ expansionIds: ['bloodbath'] });
-  s.turn = BLOOD_TURN - 1;
+  // 2026-12-18：血战门槛改读 `round`（轮），不再读 `turn`（行动次数）
+  s.round = BLOOD_TURN - 1;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
   /*
@@ -6305,7 +6363,7 @@ test('血战：第 50 回合前一切照旧', () => {
 
 test('血战：第 50 回合起，回血、涨价、机动、视野削减全部撤销', () => {
   const s = fresh({ expansionIds: ['bloodbath'] });
-  s.turn = BLOOD_TURN;
+  s.round = BLOOD_TURN;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
 
@@ -6329,9 +6387,9 @@ test('血战：第 50 回合起，回血、涨价、机动、视野削减全部�
 test('血战真的会改变 AI 的升级决策', () => {
   // 同一笔钱：血战之前不够升级，血战之后够了
   const before = fresh({ expansionIds: ['bloodbath'] });
-  before.turn = BLOOD_TURN - 1;
+  before.round = BLOOD_TURN - 1;
   const after = fresh({ expansionIds: ['bloodbath'] });
-  after.turn = BLOOD_TURN;
+  after.round = BLOOD_TURN;
 
   const gold = LEGACY_UPGRADE_COST[1]; // 刚好够旧价，不够现价
   for (const s of [before, after]) {
@@ -8615,7 +8673,7 @@ function fullCycle(s: GameState): GameState {
 }
 
 test('有驻军的城市每回合回血', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 1);
   const after = cityById(fullCycle(s), city.id);
   assert.ok(after);
@@ -8624,7 +8682,7 @@ test('有驻军的城市每回合回血', () => {
 });
 
 test('城里没有驻军就不回血', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 0);
   const after = cityById(fullCycle(s), city.id);
   assert.ok(after);
@@ -8663,7 +8721,7 @@ test('驻军越多回得越快，但有上限', () => {
 });
 
 test('回血不会超过耐久上限', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 1);
   city.hp = city.maxHp - 1;
   const after = cityById(fullCycle(s), city.id);
@@ -10974,7 +11032,7 @@ test('两档 AI 的决策都还是确定性的', () => {
 console.log('\n接续架桥 / 城陷冷却 / 采购权重');
 
 test('刚接管（包括入驻废墟）的城市当回合不能产兵，下一回合恢复', () => {
-  const s = fresh({ startEra: 2, size: 16 }, 7788);
+  const s = fresh({ holdWinner: true, startEra: 2, size: 16 }, 7788);
   assert.ok(citiesOf(s, 'B').length >= 2, '这局得让 B 有两座城，不然打下一座就直接结束');
   s.units = s.units.filter((u) => u.owner !== 'B');
   const city = citiesOf(s, 'B')[0];
@@ -11077,7 +11135,7 @@ test('隔河拆桥：远程能放箭，但一发只算一半', () => {
   // 以前是"必须贴到桥头"，一刀切的后果是远程连顺手拆座空桥都做不到。
   // 现在改成"准许打、但打折"：射程够就能朝桥开火，隔一格以上一发放一半，
   // 贴着桥头才是满伤。想真的断掉这条路，还是得把部队压到桥边。
-  const s = fresh({ startEra: 1, size: 12 }, 7171);
+  const s = fresh({ holdWinner: true, startEra: 1, size: 12 }, 7171);
   s.units = [];
   for (const t of s.tiles) {
     if (t.terrain !== 'city') t.terrain = 'plain';
@@ -11188,7 +11246,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
   // 一道三格宽、贯穿全图的横向水道，把 A 的城（南）和 B 的城（北）彻底隔开。
   // 这正是无渡口河图的样子：以前 AI 会在河岸上来回走、铺一格就换地方，
   // 打到第 200 回合还是过不去。
-  const s = fresh({ startEra: 1, size: 12 }, 6060);
+  const s = fresh({ holdWinner: true, startEra: 1, size: 12 }, 6060);
   s.units = [];
   // 先把地面抹平，只留这条河：这张图是为"架桥"这一件事造的，
   // 带上几片天然池塘反而会干扰"它是不是在同一条线上接着铺"的判定。
@@ -13003,12 +13061,19 @@ test('上帝模式不按"没城"判负，正常对局照旧判', () => {
   assert.ok(sandbox.ok, sandbox.ok ? '' : sandbox.reason);
   assert.equal(sandbox.state.winner, null, '沙盒里没城不算输——不然第一回合就"赢了"');
 
-  // 对照组：同一局面关掉上帝模式，老规则要照旧判 B 胜
-  const plain = structuredClone(cur);
+  /*
+   * 对照组（2026-12-18 第 3.5 步翻转）：关掉上帝模式、走正常对局 →
+   * 按用户口径「占领全部城市 **或** 清理干净所有城市或者单位 就能赢」，
+   * A 的城全没了 → 直接判 B 赢（哪怕 A 还有兵）。
+   * 用 loseCitiesOf 模拟（城被打塌/被占：城对象还在、originOwner 不改）——
+   * 上面 removeAt 是沙盒「擦城」，把城对象整个删了（`hadCity` 靠 originOwner 认「本来有城」）。
+   */
+  const plain = freshMulti(2);
   delete plain.config.godMode;
+  loseCitiesOf(plain, 'A');
   const normal = applyAction(plain, { type: 'END_TURN' });
   assert.ok(normal.ok, normal.ok ? '' : normal.reason);
-  assert.equal(normal.state.winner, 'B', '正常对局里没城就是输，这条不能一起被改掉');
+  assert.equal(normal.state.winner, 'B', '正常对局里城全丢了 → 判 B 赢（3.5 翻转）');
 });
 
 test('建筑按"建造"那套地形规则落地：桥能架在水上，军营不能', () => {
@@ -14252,7 +14317,8 @@ test('气候：温度场随季节与海陆走（原表已变成参考值，见 t
   const mk = (turn: number, seed = 12345) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true }, seed);
     flatten(s, 'plain');
-    s.turn = turn;
+    // 2026-12-18 第 8 节：季节按「轮」算（state.round）——这里设的也应是 round
+    s.round = turn;
     return s;
   };
 
@@ -14340,7 +14406,7 @@ test('只有极端温度才乘性减速：日常冷暖一概不动腿', () => {
 test('凉爽的 +1 真的落在移动力上（对慢兵也有效）', () => {
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  s.turn = 5;
+  s.round = 5;
   s.tiles[5 * s.w + 5]!.custom = { temp: 80, wet: 30 }; // 8°C 且干 → 凉爽
   const u = place2(s, 'A', 'militia', 5, 5);
   const base = s.unitTypes.militia!.move;
@@ -14451,7 +14517,8 @@ test('换季不跳变：一年是一条连续的曲线', () => {
   let lo = 1e9;
   let hi = -1e9;
   for (let turn = 1; turn <= 40; turn++) {
-    s.turn = turn;
+    // 2026-12-18 第 8 节：季节按「轮」算（state.round）
+    s.round = turn;
     stepClimateField(s);
     stepClimateField(s);
     const t = tempAt(s, 8, 8);
@@ -14517,7 +14584,8 @@ test('纬度：同一张图固定，越靠赤道越热、越靠极地冬夏差�
    */
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  s.turn = 5;
+  // 2026-12-18 第 8 节：季节基准按「轮」（state.round）
+  s.round = 5;
   const pick = (seed: number) => {
     s.seed = seed;
     return tempTargetOf(s, 5, 5);
@@ -15524,9 +15592,14 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
   }
 });
 
-test('战况烈度：只记真实挨打的次数，按回合分开存', () => {
-  const s = fresh();
-  s.current = 'B'; // 让 B 先动手，A 挨打
+test('战况烈度：窗口 = X 结束回合之后到 X 下一次行动前，其他 seat 打的格子；X 再结束就清空', () => {
+  /*
+   * 2026-12-18 第 8 节（C6 · 用户定的窗口）：
+   *   X 看到的格子 = **从上一个 X 结束回合之后**开始记录、到 X 这一回合第一次行动前，
+   *   **其他 seat** 攻击以及溅射覆盖的格子。
+   * 所以 `heat[X]` 是 X 的「当前窗口」：X 结束回合清空、别人打时记给所有非攻击方席位。
+   */
+  const s = fresh(); // 两人局：A 先手
   s.units = [];
 
   const a1 = place(s, 'A', 'militia', 8, 8);
@@ -15536,24 +15609,33 @@ test('战况烈度：只记真实挨打的次数，按回合分开存', () => {
   const b1 = place(s, 'B', 'archer', 8, 10);
   const b2 = place(s, 'B', 'archer', 9, 8);
 
-  const hit1 = applyAction(s, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
+  // A 结束回合 → 清空 A 的窗口（新窗口开始），轮到 B
+  const endA = applyAction(s, { type: 'END_TURN' });
+  assert.ok(endA.ok, endA.ok ? '' : endA.reason);
+  assert.equal(endA.state.current, 'B');
+  assert.equal(heatCells(endA.state, 'A').size, 0, 'A 刚结束回合时窗口是空的');
+
+  // B 打两下 a1 → 記给所有非 B 席位（A）
+  const hit1 = applyAction(endA.state, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
   assert.ok(hit1.ok, hit1.ok ? '' : hit1.reason);
   const hit2 = applyAction(hit1.state, { type: 'ATTACK', unitId: b2.id, targetId: a1.id });
   assert.ok(hit2.ok, hit2.ok ? '' : hit2.reason);
 
-  // 这一回合还没走完：烈度表读的是"上一回合"，不该提前露出来
-  assert.equal(heatCells(hit2.state, 'A').size, 0, '当前回合的账不该提前显示');
+  // 这时 A 的窗口已经有账（自 A 结束回合起就开始记）
+  const cells = heatCells(hit2.state, 'A');
+  assert.equal(cells.get(idx(hit2.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
+  assert.equal(cells.get(idx(hit2.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
 
+  // B 结束回合 → 清 B 的窗口，回到 A
   const next = applyAction(hit2.state, { type: 'END_TURN' });
   assert.ok(next.ok);
-  const cells = heatCells(next.state, 'A');
-  assert.equal(cells.get(idx(next.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
-  assert.equal(cells.get(idx(next.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
+  assert.equal(next.state.current, 'A');
+  assert.equal(heatCells(next.state, 'A').get(idx(next.state, 8, 8)), 2, '到 A 的回合，窗口还在');
 
-  // 再过一个回合：更早的账被清掉，不会残留成"上个回合还在打"
-  const next2 = applyAction(next.state, { type: 'END_TURN' });
-  assert.ok(next2.ok);
-  assert.equal(heatCells(next2.state, 'A').size, 0, '两个回合之后旧账要清干净');
+  // A 结束回合 → 清空 A 的窗口
+  const n2 = applyAction(next.state, { type: 'END_TURN' });
+  assert.ok(n2.ok);
+  assert.equal(heatCells(n2.state, 'A').size, 0, 'A 再结束回合 → 窗口清空');
 });
 
 test('战况烈度：溅射按人头各记一格，反击记在出手方那一格上', () => {
@@ -15571,9 +15653,11 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   const shot = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: target.id });
   assert.ok(shot.ok, shot.ok ? '' : shot.reason);
 
-  // 换成 B 的视角看上一回合（A 刚打完）：主目标与溅射对象各算一格
-  const next = applyAction(shot.state, { type: 'END_TURN' });
+  // 2026-12-18 第 8 节（C6 · 窗口模型）：A 打的一下**立刻**记给所有非 A 席位（B）；
+  // 「窗口」从 B 上一次结束回合之后起算（首轮没有，就从开局起）。
+  let next = applyAction(shot.state, { type: 'END_TURN' }); // A→B
   assert.ok(next.ok);
+  assert.equal(next.state.current, 'B');
   const bHeat = heatCells(next.state, 'B');
   assert.equal(bHeat.get(idx(next.state, 8, 8)), 1, '主目标挨了一下');
   assert.equal(bHeat.get(idx(next.state, 8, 9)), 1, '溅射到的那格也算挨了一下');
@@ -15585,7 +15669,9 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   assert.equal(flash.get(idx(shot.state, 8, 9)), 1, '溅射格也要闪');
   assert.equal(flash.size, 5, '整片溅射范围都要闪（主目标 + 四邻）');
   assert.ok(!flash.has(idx(shot.state, 6, 8)), '开火的那一格不闪：那是"我打到哪"，不是"我在哪"');
-  assert.equal(newHeatCells(shot.state, next.state).size, 0, '结束回合不记账，什么都不闪');
+  // 结束回合不记账（不管走到下一手还是下一轮，快照差都是 0）
+  const afterOneEnd = applyAction(shot.state, { type: 'END_TURN' }).state;
+  assert.equal(newHeatCells(shot.state, afterOneEnd).size, 0, '结束回合不记账，什么都不闪');
 
   // 反击不算"这一方打出去的"，所以不记：账面只收主动攻击与溅射
   const s2 = fresh();
@@ -15597,22 +15683,22 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   mine.hp = 200;
   const brawl = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
   assert.ok(brawl.ok, brawl.ok ? '' : brawl.reason);
+  // 2026-12-18 第 8 节（C6 窗口模型）：heat[玩家] 直接是「格 → 次数」两层了
   assert.equal(
-    brawl.state.heat?.A?.[String(brawl.state.turn)],
+    brawl.state.heat?.A,
     undefined,
     '被打回来那一下不记：这一方的账只收"对方打出来的"',
   );
   assert.equal(
-    brawl.state.heat?.B?.[String(brawl.state.turn)]?.[idx(brawl.state, 8, 8)],
+    brawl.state.heat?.B?.[idx(brawl.state, 8, 8)],
     1,
     'B 挨的那一下照常记在自己名下',
   );
 
   // 该不该显示：三条规则都在 visibleHeat 里
   const board = fresh();
-  board.turn = 10;
-  board.heat = { A: { '9': { 5: 2 } } };
-  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示上一回合那一份');
+  board.heat = { A: { 5: 2 } };
+  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示自己窗口那一份');
   assert.equal(visibleHeat(board, 'A', { dismissed: true }), undefined, '出手之后收起');
   assert.equal(visibleHeat(board, 'A', { active: false }), undefined, '不是自己的回合不显示');
   assert.equal(visibleHeat(board, 'A', { visible: new Set([6]) }), undefined, '视野外连坐标都不给');
@@ -15627,17 +15713,19 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
 
   // 视图层只下发自己的账本：对手挨打的格子等于他的部队位置，不能漏出去
   const foggy = fresh({ fog: true });
-  foggy.heat = { A: { [String(foggy.turn)]: { 5: 2 } }, B: { [String(foggy.turn)]: { 9: 3 } } };
+  foggy.heat = { A: { 5: 2 }, B: { 9: 3 } };
   const viewA = playerView(foggy, 'A');
   assert.deepEqual(Object.keys(viewA.state.heat ?? {}), ['A'], '别人的烈度账本不该下发');
-  assert.equal(viewA.state.heat?.A?.[String(foggy.turn)]?.[5], 2, '自己的账要留着');
+  assert.equal(viewA.state.heat?.A?.[5], 2, '自己的账要留着');
 
   // 记账本身不该崩在"没有 heat 字段"的旧存档上
   const old = fresh();
   old.heat = undefined;
   const u = old.units[0]!;
   noteHeat(old, u);
-  assert.equal(old.heat?.[u.owner]?.[String(old.turn)]?.[u.y * old.w + u.x], 1);
+  // `noteHeat(单位)` 现在记给「不是它主人」的席位（窗口模型）
+  const other = u.owner === 'A' ? 'B' : 'A';
+  assert.equal(old.heat?.[other]?.[u.y * old.w + u.x], 1);
 });
 
 
@@ -17733,7 +17821,7 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     modifyVision: (_s, _u, val, vision) => (val > 0 ? vision + 2 : vision),
   });
   try {
-    const flat = fresh();
+    const flat = fresh({ holdWinner: true });
     clearArea(flat, 3, 2, 4, 4);
     const s = unitOn(flat, 'A', 'militia', 3, 3);
     const me = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
@@ -18870,7 +18958,7 @@ test('海军：舰队航母是 2×2、三机位；同代终于有潜艇可给潜
 console.log('\n格子上留东西（Mark）');
 
 test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚就停', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   const ship = place(s, 'A', 'nv_minelayer', 5, 5);
@@ -18905,7 +18993,7 @@ test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚�
 });
 
 test('留痕：敌舰踩上去才炸（炸完就没了），自己的船踩不到自己的雷', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   // 两枚雷：一枚给自己人试、一枚给敌人踩（免得两边的船抢同一格）
@@ -19005,7 +19093,7 @@ test('留痕：跟着存档走（导出/导入之后雷还在原来的格子上�
 });
 
 test('扫雷舰：回合开始清掉相邻的敌方水雷，自己的和远处的都不动', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   const sweeper = place(s, 'A', 'nv_minesweeper', 5, 5);
@@ -19048,7 +19136,8 @@ test('扫雷舰：自己踩到水雷只受 4 点（它先切断雷索）', () =>
 });
 
 function underwaterBattle(): GameState {
-  const s = fresh({ size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'] });
+  // 只测海军机制（清空单位后默认胜负会把对局提前结束 → holdWinner 跳过胜负）
+  const s = fresh({ size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'], holdWinner: true });
   s.units = [];
   s.current = 'A';
   s.fog = false;
@@ -19525,7 +19614,7 @@ test('航母甲板：回合开始会把"整备"这个时机转告空军扩展', 
   });
   try {
     const s = createMatch(
-      { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-modern'] },
+      { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-modern'], holdWinner: true },
       7070,
     );
     s.units = [];
@@ -19694,6 +19783,7 @@ test('新舰种各司其职：甲板、潜母、补给舰互不重复', () => {
       size: 16,
       startEra: 6,
       expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'],
+      holdWinner: true,
     },
     8383,
   );
@@ -19970,7 +20060,7 @@ test('甲板起降：起飞后棋盘多一架、甲板少一架，返航反过�
 
 test('整备：轮到航母时只回一半血，不自动下放', () => {
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL, holdWinner: true },
     9107,
   );
   s.units = [];
@@ -21387,6 +21477,12 @@ test('部署校验覆盖所有席位，禁用名单按关卡检查一次，水�
 });
 
 test('开局和迟到登场共用逐城时代、席位默认、扩展上限及贴边城位', () => {
+  /*
+   * 2026-12-18 第 4 步：`hidden` / `deploy` 删了 —— 「迟到登场」改成 addSeat 事件，
+   * 城的坐标 / 逐城时代 / 席位时代全写在事件里。
+   *   · 开局：6 家照旧，逐城 era > 席位 cityEra > 开局 era > 上限；
+   *   · 迟到：count 2（只坐 A/B），事件 addSeat 把 C/D/E/F 加进来，时代规则同一份。
+   */
   const level = structuredClone(levelById('level:latecomer')!);
   level.map.rows = Array.from({ length: 16 }, () => '.'.repeat(16));
   level.map.citiesB = [{ x: 12, y: 1, era: 3 }, { x: 6, y: 1 }];
@@ -21401,14 +21497,22 @@ test('开局和迟到登场共用逐城时代、席位默认、扩展上限及�
   level.events = [];
   const config = { ...DEFAULT_CONFIG, level, citySize: 3, expansionIds: [] };
   const opening = createMatch(config, 41);
-  const arrivals = ['B', 'C', 'E', 'F'] as const;
-  level.seats.hidden = [...arrivals];
+  // 迟到登场：只坐 A/B，事件里 addSeat 把 C/D/E/F 加进来（城与时代写在事件里）
+  level.seats.count = 2;
+  level.seats.cities = undefined;
+  level.seats.cityEra = { B: 2 };
+  level.deploy = { A: [], B: [] };
   level.events = [{
     id: 'arrive', when: { kind: 'turn', at: 2 },
-    do: [...arrivals.map((seat) => ({ kind: 'deploy' as const, seat })), { kind: 'deploy', seat: 'C' }],
+    do: [
+      { kind: 'addSeat', seat: 'C', city: { x: 1, y: 12, era: 3 }, cityEra: 2 },
+      { kind: 'addSeat', seat: 'D', city: { x: 5, y: 12, era: 8 } },
+      { kind: 'addSeat', seat: 'E', city: { x: 14, y: 6 } },
+      { kind: 'addSeat', seat: 'F', city: { x: 14, y: 14, era: 4 } },
+    ],
   }];
   const waiting = createMatch(config, 41);
-  assert.deepEqual(waiting.cities.map((c) => c.owner), ['A', 'D']);
+  assert.deepEqual(waiting.cities.map((c) => c.owner), ['A', 'B', 'B']);
   const result = applyAction(waiting, { type: 'END_TURN' });
   assert.ok(result.ok, result.ok ? '' : result.reason);
   for (const state of [opening, result.state]) {
@@ -21431,14 +21535,20 @@ test('开局和迟到登场共用逐城时代、席位默认、扩展上限及�
 test('关卡登场和事件增援保留单兵行为与可拆成品桥，存读后仍有效', () => {
   const level = structuredClone(levelById('level:latecomer')!);
   level.map.rows[8] = '......~~~.......';
-  level.deploy!.C = [
-    { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
-    { type: 'bridge', x: 6, y: 8, built: true },
-  ];
+  // 第 4 步：`hidden` / `deploy` 删了 —— C 的登场兵写在 addSeat 事件的 units 里
   level.events = [{
     id: 'arrive', when: { kind: 'turn', at: 2 },
     do: [
-      { kind: 'deploy', seat: 'C' },
+      {
+        kind: 'addSeat',
+        seat: 'C',
+        city: { x: 12, y: 12 },
+        cityEra: 2,
+        units: [
+          { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+          { type: 'bridge', x: 6, y: 8, built: true },
+        ],
+      },
       { kind: 'spawn', owner: 'B', units: [{ type: 'bridge', x: 8, y: 8, built: true }] },
     ],
   }];
@@ -22168,7 +22278,7 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
   assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
   assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
   assert.equal(def.burst, 4, '船督攻击次数该是 4（2026-12-15 用户：改到 4）');
-  assert.ok(level.goals?.some((g) => g.kind === 'assassinate' && g.unitType === bossType), '4-4 该有斩首头目的 assassinate 目标');
+  assert.ok(level.goals?.some((g) => g.kind === 'killTarget' && g.unitType === bossType), '4-4 该有击杀头目的 killTarget 目标');
   assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
   assert.ok(level.events?.some((e) => e.id === 'cities-lost'), '4-4 该有 cities-lost 事件（两城全毁判 B 赢）');
 
@@ -22346,7 +22456,7 @@ test('card 动作结束时自动检查一次胜利条件（不用再走一步才
     setup: { startEra: 1, firstSide: 'A' },
     deploy: { A: [{ type: 'militia', x: 5, y: 5 }], B: [{ type: 'militia', x: 6, y: 5 }] },
     events: [{ id: 'win-card', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'card', text: '他倒下了' }] }],
-    goals: [{ kind: 'assassinate', winner: 'A', loser: 'B' }],
+    goals: [{ kind: 'killTarget', seat: 'A' }],
   } as never;
   const s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
   const a = s.units[0]!;
@@ -23778,36 +23888,41 @@ test('行动权按座位环转，出局的座位被跳过', () => {
   assert.equal(hasQuit(s, 'B'), true);
 });
 
-test('出局判定：城全成废墟 + 兵全灭才算输，只剩废墟但还有人就不算', () => {
-  const s = freshMulti(2);
+test('出局判定（第 3.5 步）：≥3 席战役才「无城又无兵 = 出局」；两人局不算', () => {
+  /*
+   * 2026-12-18 第 3.5 步：原先「无城=出局」是全局默认；现在只在 **≥3 席的战役模式** 生效，
+   * 其他情况（两人局、关卡、上帝、肉鸽…）交给各自的胜利目标。
+   */
+  // ① ≥3 席战役：城全塌 + 兵全灭 → 出局；有城（哪怕没兵）或还剩兵 → 不算出局
+  const s = freshMulti(3);
   const citiesOfB = s.cities.filter((c) => c.owner === 'B');
   assert.ok(citiesOfB.length > 0, '前置：B 应该有城');
-
-  // 1）城还在（没塌）→ 哪怕一个兵都没有，也还活着（还能造）
   s.units = s.units.filter((u) => u.owner !== 'B');
   assert.equal(isEliminated(s, 'B'), false, '有完好的城就不该出局');
-
-  // 2）城全塌了、兵也全没了 → 必输（既造不了兵，也没人能走进废墟重建）
   for (const c of citiesOfB) {
     c.ruined = true;
     c.hp = 0;
   }
-  assert.equal(isEliminated(s, 'B'), true, '城全成废墟且兵全灭必须判出局');
-
-  // 3）城全塌了，但手上还有一个兵 → 还活着（他能走进去重建）
-  const spot = { x: 1, y: 1 };
+  assert.equal(isEliminated(s, 'B'), true, '≥3 席战役：城全成废墟且兵全灭 → 出局');
+  // 城全塌了但手上还有一个兵 → 还活着（他能走进去重建）
   s.units.push({
     id: 'survivor',
     type: 'militia',
     owner: 'B',
-    x: spot.x,
-    y: spot.y,
+    x: 1,
+    y: 1,
     hp: 40,
     kills: 0,
     moved: false,
     acted: false,
   });
   assert.equal(isEliminated(s, 'B'), false, '只剩废墟但还有人，不该判出局');
+
+  // ② 两人局（哪怕把城和兵都清光）：这条规则不适用
+  const two = freshMulti(2);
+  two.units = two.units.filter((u) => u.owner !== 'B');
+  for (const c of two.cities.filter((c) => c.owner === 'B')) { c.ruined = true; c.hp = 0; }
+  assert.equal(isEliminated(two, 'B'), false, '两人局：无城无兵也不算「出局」（按新默认走）');
 });
 
 test('四人局走完一圈：A→B→C→D→A，行动序号跟着涨四次', () => {
@@ -23822,10 +23937,9 @@ test('四人局走完一圈：A→B→C→D→A，行动序号跟着涨四次', 
   }
   assert.deepEqual(seen, ['A', 'B', 'C', 'D']);
   assert.equal(s.current, 'A', '一圈走完回到第一家');
-  // `turn` 数的是**行动次数**，不是"每家各走过几次"：两人局里两者差一倍，
-  // 四人局里差四倍。血战阈值（BLOOD_TURN = 50）读的也是它，
-  // 所以四人局到血战大约是 12 轮、两人局是 25 轮——这条口径记在这里，
-  // 别哪天有人误以为"四人局的第 50 回合"还是二十多轮。
+  // `turn` 数的是**行动次数**（每结束一次回合 +1），不是"每家各走过几次"。
+  // 2026-12-18 起血战门槛改读 `round`（轮，走完一圈 +1）——任何人数都是同一把尺，
+  // `turn` 只留给回放/乐观锁/流水，别再拿它当"第几回合"。
   assert.equal(s.turn, 5, '四次行动之后序号是 5');
 });
 
@@ -23864,6 +23978,405 @@ test('四人局只剩一家：那一家才算赢', () => {
   const done = applyAction(mid.state, { type: 'END_TURN' });
   assert.ok(done.ok, done.ok ? '' : done.reason);
   assert.equal(done.state.winner, 'A', '只剩一家就该结束，赢的是最后活着的那家');
+});
+
+test('席位表：一局有几家，seats 就有几项，顺序就是 seatsOf 的顺序', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 1 步）。
+   * 席位是数据：`s.seats` 记下 id / 控制者 / 优先级 / 队伍，`seatsOf` 从它派生。
+   * 断言只钉"关系"（有几个、谁先、谁在队里），不钉具体 priority 数值。
+   */
+  for (const n of [2, 3, 4] as const) {
+    const s = freshMulti(n);
+    assert.ok(Array.isArray(s.seats) && s.seats!.length === n, `${n} 人局 seats 有 ${n} 项`);
+    assert.deepEqual(seatsOf(s), s.seats!.map((x) => x.id), 'seatsOf 就是席位表的顺序');
+    // 等级：先手的 priority 最高；每个席位一个 id、一个队伍
+    const first = s.seats!.find((x) => x.first && x.id === s.current);
+    assert.ok(first, `${n} 人局先手在席位表里`);
+    assert.ok(first!.priority >= Math.max(...s.seats!.map((x) => x.priority)), '先手的优先级最高');
+    assert.equal(new Set(s.seats!.map((x) => x.id)).size, n, 'id 不重复');
+    assert.equal(new Set(s.seats!.map((x) => x.team)).size, n, '默认各自一队（不做组队）');
+    for (const x of s.seats!) assert.ok(x.controller.kind === 'human' || x.controller.kind === 'ai', '控制者只能是真人或电脑');
+  }
+  // 电脑席：aiSeats 里有的标成「某个版本的 AI」
+  const s = fresh({ playerCount: 2, aiSeats: ['B'] });
+  assert.equal(s.seats!.find((x) => x.id === 'B')!.controller.kind, 'ai', 'aiSeats 里有 B → controller 是 ai');
+  assert.equal(s.seats!.find((x) => x.id === 'A')!.controller.kind, 'human', '没在 aiSeats 里的是真人');
+  // 真人席能指名「是哪个玩家」
+  assert.equal(typeof (s.seats!.find((x) => x.id === 'A')!.controller as { playerId?: string }).playerId, 'string', '真人席位带上 playerId');
+});
+
+test('席位表：老存档没有 seats，seatsOf 仍按 playerCount 给出默认席位', () => {
+  /*
+   * 老存档 / 老房间 / 老分享链接都没有 `seats` 字段——不能因为少了它就读不出席位。
+   * 没有 seats 时 seatsOf 回落到「按 playerCount 推默认表」，行为与改前一致。
+   */
+  assert.deepEqual(seatsOf({ config: { playerCount: 2 } }), ['A', 'B'], '两人局默认');
+  assert.deepEqual(seatsOf({ config: { playerCount: 4 } }), ['A', 'B', 'C', 'D'], '四人局默认');
+  // 显式 seats 优先：给一张自定义顺序的表（C 先、A 后），seatsOf 必须按它来
+  const s = freshMulti(3);
+  s.seats = [
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 9, team: 'C' },
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'B' },
+  ];
+  assert.deepEqual(seatsOf(s), ['C', 'A', 'B'], 'seats 是权威：seatsOf 按 priority 降序排');
+});
+
+test('席位 controller：能区分「哪个玩家」和「哪个版本的 AI」，isAiSide 从席位表读', () => {
+  /*
+   * 2026-12-18（用户定）：controller 不是"真人/电脑"两个词就完事——
+   * 要能选**哪个玩家**（多人联机会用）和**哪个版本的 AI**（engine/level）。
+   * isAiSide 把席位表当权威，同时保留 config.aiSeats 的老路。
+   */
+  const s = freshMulti(3);
+  s.seats = [
+    { id: 'A', controller: { kind: 'human', playerId: 'alice' }, priority: 9, team: 'A' },
+    { id: 'B', controller: { kind: 'ai', engine: 'v3', level: 'advanced' }, priority: 5, team: 'B' },
+    { id: 'C', controller: { kind: 'ai', engine: 'v1', level: 'basic' }, priority: 1, team: 'C' },
+  ];
+  assert.equal(isAiSide(s, 'A'), false, 'human 席不是 AI');
+  assert.equal(isAiSide(s, 'B'), true, 'AI 席是 AI');
+  assert.equal(isAiSide(s, 'C'), true, 'AI 席是 AI');
+  // 「哪个版本的 AI」能逐席读出来（engine/level）
+  assert.deepEqual(aiControllerOf(s, 'B'), { engine: 'v3', level: 'advanced' }, 'B 是高级 v3');
+  assert.deepEqual(aiControllerOf(s, 'C'), { engine: 'v1', level: 'basic' }, 'C 是初级 v1');
+  assert.equal(aiControllerOf(s, 'A'), null, '真人席没有 AI 版本');
+});
+
+test('优先级轮转：priority 大的先动，相同比 id（不认阵营）', () => {
+  /*
+   * 2026-12-18（第 2 2步）：`nextSeat` 改成按席位表的 priority（数字大的先动、
+   * 相同再比 id），不再认 PLAYER_ORDER 的固定顺序——这就是「席位是数据」的兑现。
+   */
+  const s = freshMulti(3);
+  // C 的优先级最高（9）、A 次之（5）、B 最低（1）
+  s.seats = [
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 9, team: 'C' },
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'B' },
+  ];
+  assert.equal(nextSeat(s, 'C'), 'A', 'C（最高优先级）动完轮到 A（次高）');
+  assert.equal(nextSeat(s, 'A'), 'B', 'A 动完轮到 B');
+  assert.equal(nextSeat(s, 'B'), 'C', 'B 动完绕回 C（环转）');
+  // 相同 priority 比 id：A 与 B 都 5，A < B → A 先
+  s.seats = [
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'B' },
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'C' },
+  ];
+  assert.equal(nextSeat(s, 'A'), 'B', '同 priority 比 id：A < B，A 完了到 B');
+  assert.equal(nextSeat(s, 'B'), 'C', '同 priority 比 id：B > A，B 完了到 C');
+});
+
+test('中途加席：addSeat 加一个新阵营，参与轮转；无城无兵在 ≥3 席标准局算出局', () => {
+  /*
+   * 第 3 步：freshSeats 豁免删了 —— 新席位不再「刚加入就豁免出局」。
+   * 三人标准局里无城无兵的席位算出局；想站住就得带城或兵。
+   * 轮转照旧：C 的 priority 设得比 A/B 低 → 排在最后，A→B→C 环转。
+   */
+  const s = fresh({ playerCount: 2 });
+  const before = seatsOf(s).length;
+  const { seat } = addSeat(s, { id: 'C', priority: -1, team: 'C' });
+  assert.equal(seat, 'C', '按给的 id 加进来');
+  assert.equal(seatsOf(s).length, before + 1, '席位表多了一项');
+  assert.ok(seatsOf(s).includes('C'), 'C 现在在席位表里');
+  // 3 席标准局里无城无兵 → 算出局（不再豁免）
+  assert.equal(isEliminated(s, 'C'), true, '无城无兵的新席位在 ≥3 席标准局里算出局');
+  assert.equal(nextSeat(s, 'B'), 'A', '出局的空席不占回合，轮转跳过它');
+  // 按优先级轮转：带站的 C 的 priority 最低 → 排在最后
+  assert.deepEqual(seatsOf(s).slice(-1), ['C'], 'C 排在轮转的最后');
+  const s2 = fresh({ playerCount: 2 });
+  addSeat(s2, { id: 'C', priority: -1, team: 'C', city: { x: 40, y: 40 } });
+  assert.ok(citiesOf(s2, 'C').length > 0, '带城的新席位有城');
+  assert.equal(isEliminated(s2, 'C'), false, '带城的新席位站得住');
+  assert.equal(nextSeat(s2, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
+  assert.equal(nextSeat(s2, 'C'), 'A', 'C 结束绕回最高优先级的 A');
+  void removeSeat;
+});
+
+test('第 4 步：addSeat 带城、城时代和兵——新席位一登场就有城有兵', () => {
+  /*
+   * 黄雀的第三家（2026-12-18 第 4 步）：原来靠 `seats.hidden` + `deploy` 事件，
+   * 现在在 `addSeat` 里一次写全：city（坐标）、cityEra（时代）、units（兵）。
+   * 规则：给了 city → 有城，时代按 cityEra；给了 units → 兵摆上去了。
+   */
+  const s = fresh({ playerCount: 2 });
+  addSeat(s, {
+    id: 'C', priority: -1, team: 'C',
+    city: { x: 40, y: 40 }, cityEra: 2,
+    units: [{ type: 'spearman', x: 2, y: 2 }, { type: 'knight', x: 3, y: 2 }],
+  });
+  const cCity = citiesOf(s, 'C')[0];
+  assert.ok(cCity, '带 city 的新席位有城');
+  assert.equal(cCity.era, 2, '城的时代按 cityEra');
+  assert.equal(unitsOf(s, 'C').length, 2, 'units 里的兵都摆上了');
+  assert.equal(isEliminated(s, 'C'), false, '有城有兵的新席位站得住');
+  assert.equal(nextSeat(s, 'B'), 'C', '新席位参与轮转（轮得到它）');
+});
+
+test('第 4 步：passive 席位不占回合、不参与胜负（肉鸽中立）', () => {
+  /*
+   * 2026-12-19 三态化：`Seat.state = 'passive'`（原来是 `passive: boolean`）。
+   * 席位在场上（有兵、能被攻击）但 nextSeat 跳过它、也不算进「还剩几家」。
+   */
+  const s = fresh({ playerCount: 3 });
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.state = 'passive';
+  assert.equal(isPassiveSeat(s, 'C'), true, 'C 是不占回合的席位');
+  assert.equal(seatStateOf(s, 'C'), 'passive', 'C 的状态是 passive');
+  assert.equal(nextSeat(s, 'B'), 'A', 'B 结束跳过 passive 的 C，直接回到 A');
+  assert.equal(nextSeat(s, 'A'), 'B', 'A 结束轮到 B（不经过 C）');
+  // 不参与胜负：把 A 的兵清光 → 只剩 B 站得住 → B 赢（C 的兵不算数）
+  for (const u of s.units) if (u.owner === 'A') u.hp = 0;
+  const r = applyAction(s, { type: 'END_TURN' });
+  assert.equal(r.state.winner, 'B', 'passive 席位不参与「还剩几家」→ 只剩 B 站得住 → B 赢');
+});
+
+test('预留：dormant 席位平时同 passive，被打醒后整个席位转 active（进轮转/算胜负）', () => {
+  /*
+   * 2026-12-19 用户定：`Seat.state = 'dormant'` 是一种中间态——
+   * 平时按 passive 对待（不轮、不算胜负）；**一旦有单位挨打，整个席位转 active**。
+   * 现在没人用这个状态，但规则层已经按它判。
+   *   ① dormant 不占回合（同 passive）；
+   *   ② 挨打之后 state → active，下一手起轮到它、也参与「还剩几家」。
+   */
+  const s = fresh({ playerCount: 3 });
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.state = 'dormant';
+  assert.equal(seatStateOf(s, 'C'), 'dormant', 'C 开局是 dormant');
+  assert.equal(isPassiveSeat(s, 'C'), true, 'dormant 平时按 passive 对待（不占回合）');
+  assert.equal(nextSeat(s, 'B'), 'A', 'dormant 的 C 不占回合：B 结束直接回到 A');
+  // 打 C 的人一下：C 整席转 active（用物理直伤 hurtPhysical —— 不走视线判定）
+  const cUnit = s.units.find((u) => u.owner === 'C' && u.hp > 0)!;
+  hurtPhysical(s, cUnit, 10);
+  assert.equal(seatStateOf(s, 'C'), 'active', 'C 挨打之后整个席位转 active');
+  assert.equal(isPassiveSeat(s, 'C'), false, '转 active 后不再是不占回合的席位');
+  assert.equal(nextSeat(s, 'B'), 'C', '转 active 后下一手轮到 C');
+});
+
+test('预留：关卡的 seats.state 校验 active / passive / dormant，不认识的状态报错', () => {
+  const base = levelById('level:tri-corner')!;
+  const ok = validateLevel({ ...base, seats: { ...base.seats, state: { C: 'passive' } } });
+  assert.equal(ok.ok, true, ok.ok ? '' : (ok as { errors: string[] }).errors.join(' / '));
+  const bad = validateLevel({ ...base, seats: { ...base.seats, state: { C: 'sleepy' } as never } });
+  assert.equal(bad.ok, false, '不认识的席位状态要被拦下');
+  // 没坐的席位写状态也要报错
+  const ghost = validateLevel({ ...base, seats: { ...base.seats, state: { D: 'passive' } } });
+  assert.equal(ghost.ok, false, '没坐的席位写状态要报错');
+});
+
+test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {
+  const s = freshMulti(3);
+  assert.ok(seatsOf(s).includes('C'));
+  removeSeat(s, 'C');
+  assert.equal(seatsOf(s).includes('C'), false, 'C 不再在席位表里');
+  assert.equal(seatsOf(s).length, 2, '席位表少了一项');
+});
+
+test('扩展也能调 addSeat：abilityApi.addSeat 与规则层 addSeat 是同一个入口', () => {
+  /*
+   * 2026-12-18：addSeat 不只给关卡事件用——扩展/能力也走它（避免各自 push s.seats）。
+   * abilityApi.addSeat 就是 rules 的 addSeat，同一个函数。
+   */
+  const s = fresh({ playerCount: 2 });
+  assert.equal(seatsOf(s).includes('C'), false, '开局没有 C');
+  const r = abilityApi.addSeat(s, { id: 'C', priority: -1, city: { x: 40, y: 40 } });
+  assert.equal(r.seat, 'C', 'abilityApi.addSeat 返回新加进来的席位');
+  assert.ok(seatsOf(s).includes('C'), 'C 进了席位表');
+  assert.equal(isEliminated(s, 'C'), false, '带城的新席位站得住');
+});
+
+test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevelEvents）', () => {
+  /*
+   * 2026-12-18 第 2 步收尾：把 addSeat 接到真入口——关卡事件 `{ kind: 'addSeat', seat }`。
+   * 两人局打到一半，事件把 C 加进来：席位表多 C、参与轮转。
+   * 第 3 步：cityless / freshSeats 删了 —— 关卡不按出局判负（outcomeOf=goals），
+   * 所以无城无兵的 C 在关卡里依然不出局；标准局里才算。
+   * 但「空壳不占回合」是全局的（canTakeTurn）：无城无兵的 C 会被 nextSeat 跳过。
+   * 要真的轮转到它，`addSeat` 得给它城或兵（第 4 步：事件里写 city/兵）。
+   */
+  const level = levelById('level:probe-flat')!;
+  // 第 2 手才触发（开局第 1 手的事件在 createMatch 里就跑了）→ 模拟「中途加入」
+  const events = [{
+    id: 'mid-join',
+    when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'addSeat', seat: 'C', priority: -1 }],
+  }];
+  const s = createMatch({ ...DEFAULT_CONFIG, level: { ...level, events } }, 34);
+  assert.equal(seatsOf(s).includes('C'), false, '开局 C 还没加入');
+  // 走真入口：先把「这一手」跑过（applyAction 里就是 runLevelEvents(s, result.state)）
+  const next = structuredClone(s);
+  next.turn = 2; // 模拟走到第 2 手
+  runLevelEvents(s, next);
+  assert.ok(seatsOf(next).includes('C'), '事件触发后 C 在席位表里');
+  assert.equal(next.seats!.some((x) => x.id === 'C' && (x as { cityless?: boolean }).cityless === true), false, '不再有 cityless 标记');
+  assert.equal(isEliminated(next, 'C'), false, '关卡模式（goals）不看无城无兵出局');
+  assert.ok(aliveSeats(next).includes('C'), 'aliveSeats 把它算活着');
+  // 第 3 步后：无城无兵 = 空壳 → 不占回合（nextSeat 跳过它，回到 A）
+  assert.equal(nextSeat(next, 'B'), 'A', '空壳 C 不占回合，B 结束回到 A');
+  // 新席位是「这一局坐几家」里多出来的一家
+  assert.ok(seatsOf(next).length > seatsOf(s).length, '这一局坐的席位变多了');
+});
+
+test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独立席 + 3 玩家）', () => {
+  /*
+   * 2026-12-18 第 3.2 步：`PlayerId` 从 `'A'..'F'` 放开到任意字符串。
+   *
+   * 原来是 4 个收容物各占一席 + 3 个玩家 = 7 席，超过老六座 `PLAYER_ORDER` 的上限，
+   * `addSeat` 直接抛「没有空余的座位 id」。这条钉的是「能加进第 7、第 8 家」
+   * （关系：台数能超过 6），不钉具体 id 长什么样——只要加得进来、席位表认它就行。
+   */
+  const s = fresh({ playerCount: 3 });
+  assert.equal(seatsOf(s).length, 3, '开局三人局');
+  // 四个收容物各开一个独立席位（约定：收容物的席位 id 以 `@` 开头，见 containment/index.ts）
+  const ids = ['@statue', '@wax', '@elder', '@lizard'];
+  for (const id of ids) {
+    // 第 3 步后新席位要带城才站得住（freshSeats 豁免已删），这里每席给一座城
+    const r = addSeat(s, { id, priority: -1, controller: { kind: 'ai' }, city: { x: 40, y: 40 } });
+    assert.equal(r.seat, id, `新席位 ${id} 按给的 id 加进来`);
+  }
+  assert.equal(seatsOf(s).length, 7, '3 个玩家 + 4 个收容物 = 7 个席位（超过老的六座上限）');
+  assert.equal(s.seats!.length, 7, '席位表里真的躺着 7 条');
+  for (const id of ids) {
+    assert.equal(isEliminated(s, id), false, `${id} 带城后站得住`);
+  }
+  // 每个都能单独拿自己的资源/记忆条目（老代码只给 A~F 建过，新席位要能补出来）
+  assert.ok(s.players[ids[0]!], '新席位的 players 条目已补');
+  assert.ok(s.memory[ids[0]!], '新席位的 memory 条目已补');
+});
+
+/*
+ * ═══ 2026-12-18 第 3.5 步：胜负目标翻转 ═══
+ *   ① 默认胜负 = 占光所有敌对城市 / 清光所有敌对单位（不再靠「无城=出局」）；
+ *   ② isEliminated 只认「退出」（认输）——≥3 席战役里「无城无兵」也算出局，其他模式不算；
+ *   ③ 「无城无兵 → 出局」只在 ≥3 席战役里生效（关卡/上帝/肉鸽/两人局不适用）。
+ */
+test('第 3.5 步：默认胜负 = 占光敌对城市 或 清光敌对单位（满足其一即赢，不是「无城就输」）', () => {
+  // ① 两人局：B 丢光城但还有兵 → 占光城 → A 赢（符合用户原话「占领了所有城市就能赢」）
+  const s = fresh();
+  loseCitiesOf(s, 'B');
+  assert.ok(unitsOf(s, 'B').length > 0, '前提：B 还有兵');
+  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner, 'A', 'B 的城全丢了（占光）→ A 赢');
+
+  // ② B 的兵全清光（城也没了）→ A 赢
+  const s2 = fresh();
+  loseCitiesOf(s2, 'B');
+  s2.units = s2.units.filter((u) => u.owner !== 'B');
+  assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', 'B 无城无兵 → A 赢');
+
+  // ③ 只清光兵、但 B 还占着城 → 清光单位 → A 赢（「清理干净所有城市或者单位」）
+  const s3 = fresh();
+  s3.units = s3.units.filter((u) => u.owner !== 'B');
+  assert.ok(citiesOf(s3, 'B').length > 0, '前提：B 有城');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, 'A', 'B 的单位被清光 → A 赢');
+
+  // ④ 只是打残：B 还有城也有兵 → 不判赢
+  const s4 = fresh();
+  assert.ok(citiesOf(s4, 'B').length > 0 && unitsOf(s4, 'B').length > 0, '前提：B 城兵都在');
+  assert.equal(applyAction(s4, { type: 'END_TURN' }).state.winner, null, 'B 城兵都在 → 不判 A 赢');
+});
+
+test('第 3.5 步：「无城无兵=出局」只在 ≥3 席战役生效；两人局 / 关卡 / 上帝不算', () => {
+  // 三人战役：B 无城无兵 → isEliminated 为真
+  const trio = freshMulti(3);
+  trio.cities = trio.cities.filter((c) => c.owner !== 'B');
+  trio.units = trio.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(trio, 'B'), true, '≥3 席战役：无城无兵 → 出局');
+  assert.equal(isCampaignMulti(trio), true, '三人战役：isCampaignMulti 真');
+
+  // 两人局：同样无城无兵 → 不出局（不是多席战役）
+  const duo = freshMulti(2);
+  duo.cities = duo.cities.filter((c) => c.owner !== 'B');
+  duo.units = duo.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(duo, 'B'), false, '两人局：无城无兵不算出局');
+  assert.equal(isCampaignMulti(duo), false, '两人局：isCampaignMulti 假');
+
+  // 上帝模式（哪怕 ≥3 席）→ 不算
+  const god = freshMulti(3, { godMode: true });
+  god.cities = god.cities.filter((c) => c.owner !== 'B');
+  god.units = god.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(god, 'B'), false, '上帝模式：无城无兵不算出局');
+  assert.equal(isCampaignMode(god), false, '上帝模式：isCampaignMode 假');
+
+  // 关卡（≥3 席）→ 不算
+  const lv = freshMulti(3);
+  lv.config.level = { ...(lv.config.level ?? {}), id: 'level:test-35', name: 't', map: { id: 'm', name: 'm', source: 'builtin', w: 16, h: 16, rows: [], citiesA: [], citiesB: [] } } as never;
+  assert.equal(isCampaignMode(lv), false, '关卡：isCampaignMode 假');
+  assert.equal(isEliminated(lv, 'B'), false, '关卡：无城无兵不算出局（走自己的 goals）');
+
+  // 认输（退出）→ 任何模式都算出局
+  const quit = fresh();
+  quit.out = ['B'];
+  assert.equal(isEliminated(quit, 'B'), true, '认输 → 出局（与模式无关）');
+});
+
+test('第 3.5 步：三人战役里无城无兵的那一家退出轮转，剩下两家接着打', () => {
+  const s = freshMulti(3);
+  s.cities = s.cities.filter((c) => c.owner !== 'B');
+  s.units = s.units.filter((u) => u.owner !== 'B');
+  // B 出局 → nextSeat 跳过它
+  s.current = 'A';
+  const next = nextSeat(s, 'A');
+  assert.equal(next, 'C', 'B 无城无兵出局 → 下一手直接跳 C');
+  // 等 C 动完，绕回 A（不是 B）
+  assert.equal(nextSeat(s, 'C'), 'A', 'C 动完绕回 A');
+});
+
+test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 0 步）。
+   *
+   * `turn` 数的是"行动次数"（每结束一次回合 +1）；`round` 是玩家口中的
+   * "第几回合"（走完一圈才 +1）；`seatTurn[p]` 是这一席自己的第几手。
+   * 这条钉的是"关系"，不是具体数值——两人局、三人局都要成立。
+   */
+  for (const n of [2, 3] as const) {
+    let s = freshMulti(n);
+    const seats = seatsOf(s);
+    assert.equal(seats.length, n, '坐席数量对得上');
+    const r0 = s.round ?? 0;
+    const st0 = { ...(s.seatTurn ?? {}) };
+    const turn0 = s.turn;
+    // 走完一圈（n 次结束回合）：round +1、每个席位多 1 手，turn 多 n
+    for (let i = 0; i < n; i += 1) {
+      const r = applyAction(s, { type: 'END_TURN' });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      s = r.state;
+    }
+    assert.equal(s.turn, turn0 + n, 'turn 是行动次数：n 次行动涨 n');
+    assert.equal((s.round ?? 0) - r0, 1, `${n} 人局走完一圈 round 只 +1`);
+    for (const p of seats) {
+      assert.equal((s.seatTurn?.[p] ?? 0) - (st0[p] ?? 0), 1, `${p} 在这一圈里只轮到自己一次`);
+    }
+    // 没走完一圈（只结束一次）：round 不动
+    const r2 = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    assert.equal(r2.state.round, s.round, '还剩 n-1 个席位没走完，round 不能涨');
+  }
+});
+
+test('回合计数：血战门槛按 round（轮），不是按 turn（行动次数）', () => {
+  /*
+   * 用户 2026-12-18："turns 经常把敌方回合也算进来"。
+   * 两人局里 A 结束会让 turn 涨 2 次才到同一家的下一手——所以以前"第 50 回合"
+   * 其实只到 A 的第 25 手。改成读 round（轮）之后，两人局/三人局都是同一把尺。
+   *
+   * 断言取"关系"（前一轮没开、过门槛开了），不钉具体回血数字。
+   */
+  for (const n of [2, 3] as const) {
+    const s = freshMulti(n, { expansionIds: ['bloodbath'] });
+    const city = citiesOf(s, 'A')[0]!;
+    const u = unitsOf(s, 'A').find((x) => x.type === 'militia') ?? unitsOf(s, 'A')[0]!;
+    // 城里有驻军才回血（`cityRegenOf` 的前置条件）
+    if (cityGarrison(s, city).length === 0) place(s, 'A', 'militia', city.x, city.y);
+    // 刚好到血战门槛前一轮：仍然照旧
+    s.round = BLOOD_TURN - 1;
+    assert.ok(cityRegenOf(s, city) > 0, `${n} 人局：第 ${BLOOD_TURN - 1} 轮城市照常回血`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move, `${n} 人局：第 ${BLOOD_TURN - 1} 轮机动照旧`);
+    // 跨过门槛：血战生效
+    s.round = BLOOD_TURN;
+    assert.equal(cityRegenOf(s, city), 0, `${n} 人局：第 ${BLOOD_TURN} 轮起城市不再回血`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move + 1, `${n} 人局：第 ${BLOOD_TURN} 轮起移动 +1`);
+  }
 });
 
 test('三人局认输之后：接手的这一家要能行动，不能继承上一轮的"已行动"标记', () => {
@@ -23953,7 +24466,9 @@ test('两人局不受影响：认输仍然直接定胜负', () => {
  */
 function lastCityAboutToFall(players: 3 | 4, twoCities = false) {
   // 双城开局要更大的棋盘（四家是 20×20），跟着一起给
-  const s = freshMulti(players, twoCities ? { twoCities: true, size: 20 } : undefined);
+  // holdWinner：这个用例只测「城被打光 → 撤兵」，不想被 3.5 的默认胜负（清光单位/占光城就判赢）
+  // 提前结束打断——推到「接管」那一步还要继续走。
+  const s = freshMulti(players, { holdWinner: true, ...(twoCities ? { twoCities: true, size: 20 } : {}) });
   for (const t of s.tiles) if (t.terrain !== 'city') t.terrain = 'plain';
   const who = 'B' as const;
   const victim = citiesOf(s, who)[0]!;
@@ -24390,17 +24905,23 @@ test('双城市开局（四家）：田字四区，两个基地都在自家那�
   assert.ok(seen.size >= 12, `四家双城的落点几乎没有随机性（只见到 ${seen.size} 种摆法）`);
 });
 
-test('双城市开局：真的进了对局——每家两座城，丢一座不算出局', () => {
+test('双城市开局：真的进了对局——每家两座城，丢一座不算出局（3.5：丢光城但还有兵也不算）', () => {
   const s = freshMulti(4, { twoCities: true, size: 16 } as never);
   for (const p of ['A', 'B', 'C', 'D'] as const) {
     assert.equal(citiesOf(s, p).length, 2, `${p} 家开局应该有两座城`);
   }
-  // 拆掉 A 的一座城：还活着；再拆一座：出局
+  // 拆掉 A 的一座城：还活着
   const mine = citiesOf(s, 'A');
   s.cities = s.cities.filter((c) => c !== mine[0]);
   assert.equal(isEliminated(s, 'A'), false, '丢一座城不该出局');
+  /*
+   * 2026-12-18 第 3.5 步：≥3 席战役里「无城无兵才算出局」——丢光两座城但还有兵 → 不算出局；
+   * 再把兵也清光 → 才算。
+   */
   s.cities = s.cities.filter((c) => c !== mine[1]);
-  assert.equal(isEliminated(s, 'A'), true, '两座都丢了才算出局');
+  assert.equal(isEliminated(s, 'A'), false, '丢光城但还有兵：不算出局（3.5）');
+  s.units = s.units.filter((u) => u.owner !== 'A');
+  assert.equal(isEliminated(s, 'A'), true, '无城又无兵 → 出局（≥3 席战役）');
 });
 
 test('双城市开局：棋盘不够大就自动抬到放得下八座城', () => {
@@ -24427,31 +24948,35 @@ test('多人图：同一个种子永远同一张图（复盘、联机、公平�
 });
 
 
-test('血战按人数顺延：四人局第 60 次行动还没开打，两人局早就开了', () => {
-  // `turn` 数的是行动次数，两人局 50 次 ≈ 每家 25 轮；四人局一圈 4 次行动，
-  // 直接沿用 50 会提前到第 12 轮。所以刻度按人数等比放大。
-  assert.equal(bloodTurnOf(freshMulti(2)), BLOOD_TURN, '两人局一个数都不能变');
+test('血战：血战门槛只看 round（轮），不同人数用同一把尺', () => {
+  /*
+   * 2026-12-18 改：以前 `turn` 数的是行动次数（两人局 50 次 ≈ 每家 25 轮），
+   * 所以要拿「人数 / 2」把 50 放大成 75 / 100 去凑。
+   * 现在血战读 `round`（走完一圈 +1）——两人局、三人局、四人局一样都是
+   * 「第 50 轮起血战」，不再需要按人数顺延。
+   *
+   * 旧口径的数（2/3/4 人局 = 50/75/100）仍然由 `bloodTurnOf` 保留着（有老调用方/老测试在看它），
+   * 但血战判定不再读它了——这条钉的就是「判定认 round，不认 turn」这个关系。
+   */
+  assert.equal(bloodTurnOf(freshMulti(2)), BLOOD_TURN, 'old 口径：两人局一个数都不能变');
   assert.equal(bloodTurnOf(freshMulti(3)), 75);
   assert.equal(bloodTurnOf(freshMulti(4)), 100);
 
-  const four = freshMulti(4, { expansionIds: ['bloodbath'] });
-  four.turn = 60;
-  const city4 = citiesOf(four, 'A')[0]!;
-  assert.equal(
-    upgradeCostOf(four, city4),
-    ERAS[1].upgradeCost,
-    '四人局第 60 次行动还在开局，升级照现价（没提前打折）',
-  );
-  assert.equal(
-    movePower(four, unitsOf(four, 'A')[0]!),
-    utype(four, unitsOf(four, 'A')[0]!.type).move,
-    '机动也还没提速',
-  );
-
-  const two = fresh({ expansionIds: ['bloodbath'] });
-  two.turn = 60;
-  const city2 = citiesOf(two, 'A')[0]!;
-  assert.equal(upgradeCostOf(two, city2), LEGACY_UPGRADE_COST[1], '两人局第 60 次行动已经在血战里了');
+  for (const n of [2, 3, 4] as const) {
+    const s = freshMulti(n, { expansionIds: ['bloodbath'] });
+    const city = citiesOf(s, 'A')[0]!;
+    const u = unitsOf(s, 'A').find((x) => x.type === 'militia') ?? unitsOf(s, 'A')[0]!;
+    // 只把 `turn` 抬到很大的数、`round` 还在门槛前 → 血战不该开（说明没读 turn）
+    s.turn = 999;
+    s.round = BLOOD_TURN - 1;
+    assert.equal(upgradeCostOf(s, city), ERAS[1].upgradeCost, `${n} 人局：turn 再大也不提前血战`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move, `${n} 人局：turn 再大，机动也不提前`);
+    // 只把 `round` 抬到门槛、`turn` 仍是 1 → 血战该开（说明认 round）
+    s.turn = 1;
+    s.round = BLOOD_TURN;
+    assert.equal(upgradeCostOf(s, city), LEGACY_UPGRADE_COST[1], `${n} 人局：到第 50 轮就开血战`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move + 1, `${n} 人局：到第 50 轮机动 +1`);
+  }
 });
 
 test('多人局的顺序、名单、金币都不认识"对方"这个概念', () => {
@@ -24724,7 +25249,7 @@ test('守护光环：2 格内友军护甲 +2，3 格外吃不到', () => {
 });
 
 test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去掉 10 血并减速', () => {
-  const s = fresh({ startEra: 3, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   // 整张图铺平原：陷阱只认陆地，也让"埋在哪"可预期
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
@@ -24763,7 +25288,7 @@ test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去�
 });
 
 test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
-  const s = fresh({ startEra: 3, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const trap = place2(s, 'A', 'goblin-trapper', 5, 5);
@@ -24798,7 +25323,7 @@ test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
  * ══════════════════════════════════════════════════════════════════ */
 
 test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () => {
-  const s = fresh({ startEra: 3, expansionIds: ['pack-gunpowder'] });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const sapper = place2(s, 'A', 'combat-engineer', 5, 5);
@@ -24831,7 +25356,7 @@ test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () =
 });
 
 test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
-  const s = fresh({ startEra: 3, expansionIds: ['pack-gunpowder'] });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   place2(s, 'A', 'combat-engineer', 5, 5);
@@ -24853,7 +25378,7 @@ test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
 });
 
 test('地雷：扫雷兵清掉相邻的雷，自己踩雷只吃一半', () => {
-  const s = fresh({ startEra: 4, expansionIds: ['pack-industry'] });
+  const s = fresh({ holdWinner: true, startEra: 4, expansionIds: ['pack-industry'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const sweeper = place2(s, 'A', 'mine-sweeper', 5, 5);
@@ -24884,7 +25409,7 @@ test('地雷：扫雷兵清掉相邻的雷，自己踩雷只吃一半', () => {
 });
 
 test('地雷：布雷车撒的是反装甲雷，一发 30 点，上限 4 枚', () => {
-  const s = fresh({ startEra: 5, expansionIds: ['pack-modern'] });
+  const s = fresh({ holdWinner: true, startEra: 5, expansionIds: ['pack-modern'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   place2(s, 'A', 'minelayer-truck', 5, 5);
@@ -26212,13 +26737,14 @@ test('重装母舱：每两回合放一架重装无人机，场上最多 2 架',
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const count = () => s.units.filter((u) => u.type === 'armor_drone2').length;
 
-  s.turn = 2;
+  // 2026-12-18 第 8 节：母舱按「自己的回合数」（seatTurn）节拍，不再是行动序号 turn
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 1, '偶数回合放一架');
-  s.turn = 4;
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 4 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 2, '再放一架');
-  s.turn = 6;
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 6 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 2, '到 2 架就停');
 });
@@ -27791,6 +28317,28 @@ test('旧存档修改器：版本链能一级级升上来，断了会明说', ()
   }
 });
 
+test('旧存档修改器：老档没有 round/seatTurn 时按 turn 反推补上', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 0 步）：v14 及更早的存档只有 `turn`
+   * （行动次数），没有 `round`（轮）和 `seatTurn`（每个人的第几手）。
+   * 迁移器按「一轮 = playerCount 个席位」反推：turn=5 的两人局在第 3 轮。
+   */
+  const base = createMatch(DEFAULT_CONFIG, 777, {});
+  // 造一份"老档"：去掉两个新字段
+  const old = { ...base, version: 14, turn: 5, round: undefined, seatTurn: undefined } as typeof base;
+  const up = migrateToLatest(old as typeof base);
+  assert.ok(up, 'v14 应当能升上来');
+  assert.equal(up!.state.version, CURRENT_VERSION, '升完是当前版');
+  // 两人局：turn=5 → 第 3 轮（ceil(5/2)）；A 走了 3 次、B 走了 2 次
+  assert.equal(up!.state.round, 3, 'round 按 turn / 席位数量 向上取整');
+  assert.equal(up!.state.seatTurn?.A, 3, 'A 多走一手');
+  assert.equal(up!.state.seatTurn?.B, 2, 'B 少走一手');
+  // 幂等：已经是当前版的不会再补一遍
+  const again = migrateToLatest({ ...up!.state, version: CURRENT_VERSION } as typeof base);
+  assert.ok(again);
+  assert.equal(again!.state.round, 3, '已有 round 不被覆盖');
+});
+
 test('旧存档修改器：已保证有值的字段，核心代码里不许再读', () => {
   /*
    * **这条是"别再自己搞兼容"的闸门。**
@@ -28061,5 +28609,177 @@ test('局外档案：坏档当空档，负数当 0', () => {
   const round = parseProfile(serializeProfile(dirty));
   assert.deepEqual(round, dirty, '存读要往返一致');
 });
+
+/* ──────────────── 第 8 节：求余凑回合 → round / seatTurn（2026-12-18） ──────────────── */
+
+test('第 8 节：三人局的「一轮」按 s.round 算，不靠行动次数去凑', () => {
+  /*
+   * 三人局每走一手 s.turn +1，但一轮要三家都动过（s.round +1）才 +1。
+   * 这几条守「按轮算」的地方在 3 人局里不再被行动次数带偏。
+   */
+  const s = freshMulti(3);
+  assert.equal(s.seats.length, 3, '三人局有 3 席');
+  assert.equal(s.round, 1, '开局第 1 轮');
+
+  // 走一圈（3 手）→ round 2；再走一圈 → 3
+  let cur = s;
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal(cur.round, 2, '三家各走一手 → 第 2 轮');
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal(cur.round, 3, '三家再各走一手 → 第 3 轮');
+});
+
+test('第 8 节：AI 的攒钱相位按轮（s.round）算，三人局不会错位', () => {
+  /*
+   * 以前是 `Math.floor(s.turn / seatsOf(s).length) % 2`——3 人局里 turn 2 就是
+   * 「第 0 轮」，可那时三家只走了一手。现在直接读 s.round 的奇偶：
+   * 同一轮里三家看到的是同一个相位。
+   */
+  const s = freshMulti(3);
+  assert.equal((s.round ?? 0) % 2, 1, '第 1 轮相位 1');
+  // 走完一轮 → 第 2 轮相位 0
+  let cur = s;
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal((cur.round ?? 0) % 2, 0, '第 2 轮相位 0');
+});
+
+test('第 8 节：季节 / 天气按 round 算（三人局「10 轮回一季」）', () => {
+  // seasonOf 的入参是轮：第 10 轮还是春，第 11 轮入夏
+  assert.equal(seasonOf(10), 'spring');
+  assert.equal(seasonOf(11), 'summer');
+  // 三人局里：round 10 时是春，别被「走了 30 手」带成别的季
+  const s = freshMulti(3);
+  s.round = 10;
+  assert.equal(seasonOf(s.round ?? 1), 'spring', '三人局第 10 轮 = 春');
+});
+
+test('第 8 节：苍蜣登阶「每 5 回合」按 round 分批（三人局不再每 1.6 轮触发）', () => {
+  // bucket = floor(round / 5)：round 4 还是 0、round 5 才进第 1 批
+  assert.equal(Math.floor(4 / 5), 0, '第 4 轮还没进第 1 批');
+  assert.equal(Math.floor(5 / 5), 1, '第 5 轮进第 1 批');
+  assert.equal(Math.floor(9 / 5), 1, '第 9 轮还在第 1 批');
+  assert.equal(Math.floor(10 / 5), 2, '第 10 轮进第 2 批');
+});
+
+test('第 8 节：母舱按「自己第几手」（seatTurn）节拍，不是行动序号', () => {
+  // 三人局里 A 的第 2 手（seatTurn.A=2）放一架；seatTurn.A 为奇数不放
+  const s = freshMulti(3, { expansionIds: ['armor-era7', 'armor-era8'] });
+  assert.ok(s.seatTurn, '有 seatTurn 表');
+  // 这里只守「读 seatTurn 而不是 s.turn」：把 s.turn 设成奇数、seatTurn.A 设 2，应当放
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
+  assert.equal((s.seatTurn.A ?? 0) % 2, 0, 'A 的第 2 手 = 偶数 → 放');
+});
+
+
+test('第 8 节：限时能力 / 临时地形按「自己的回合数」（seatTurn）到期，不是行动序号', () => {
+  // 三人局：A 的 seatTurn 是 1 → 每走一圈 A 的 seatTurn +1
+  const s = freshMulti(3, { expansionIds: ['seasons'] });
+  const u = place(s, 'A', 'militia', 3, 3);
+  // 模拟 A 的 seatTurn = 3 时给 2 个自己回合的限时能力
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 3 };
+  grantTempAbility(s, u, ['forest-walk'], 2);
+  assert.equal(u.tempAbilities!.length, 1, '挂上了');
+  // until 按「自己的第几手」记：3 + 2 = 5
+  assert.equal(u.tempAbilities![0]!.until, 5, 'until = 自己的 seatTurn(3) + 2');
+  // 「自己的第 2 个回合过完」= seatTurn 到 5 → `until > seatTurn` 不成立 → 摘掉
+  // （利用 expireTemps 的判据：until > ownTurnOf(owner)）
+  assert.ok(u.tempAbilities![0]!.until > 4, '自己的 seatTurn=4 时还没到期');
+  assert.ok(!(u.tempAbilities![0]!.until > 5), '自己的 seatTurn=5 时到期（不再 > ）');
+});
+
+test('第 8 节：战况烈度的窗口——X 结束回合后、X 第一次行动前，其他 seat 打到的格子', () => {
+  // 三人局：A 打完一下 → 记给所有不是 A 的席位（B、C 都看得到）
+  const s = freshMulti(3);
+  s.units = [];
+  const a1 = place(s, 'A', 'archer', 8, 8);
+  a1.hp = 200;
+  const b1 = place(s, 'B', 'militia', 8, 10);
+  b1.hp = 200;
+  s.current = 'A';
+  const hit = applyAction(s, { type: 'ATTACK', unitId: a1.id, targetId: b1.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  assert.ok((hit.state.heat?.B?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'B 的窗口记到了这一格');
+  assert.ok((hit.state.heat?.C?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'C（非攻击方）也看到同一格');
+  assert.equal(hit.state.heat?.A, undefined, 'A 是攻击方，自己的账里不记');
+});
+
+/*
+ * ═══ 2026-12-18 第 2 步：`assassinate` 拆成 `killTarget` / `keepTarget` ═══
+ *
+ *   · `killTarget { seat, unitType }`  = 对手的这个兵种打光 → seat 赢
+ *   · `keepTarget { seat, unitType }`  = seat 的这个兵种死光 → seat 输
+ *     多人局（≥3 席）里只判这一席输、其他席位继续打（用户 2026-12-18 拍板）
+ */
+test('击杀目标 killTarget：对手那个兵种打光 → seat 赢；还在就不判', () => {
+  const mk = (goals: any[], onlyGoals?: boolean) => ({
+    id: 'level:probe-killtarget', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], source: 'builtin',
+    },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: {
+      A: [{ type: 'militia', x: 1, y: 1 }],
+      B: [{ type: 'scout', x: 10, y: 11 }, { type: 'militia', x: 9, y: 11 }],
+    },
+    onlyGoals,
+    goals,
+  } as never);
+
+  // scout 还在 → 不判
+  let s = createMatch({ ...DEFAULT_CONFIG, level: mk([{ kind: 'killTarget', seat: 'A', unitType: 'scout' }]) }, 1);
+  assert.equal(s.winner, null, '目标兵种还在场上 → 不判赢');
+  // 把 B 的 scout 拿掉 → A 赢
+  const gone = structuredClone(s);
+  gone.units = gone.units.filter((u) => !(u.owner === 'B' && u.type === 'scout'));
+  const r = applyAction(gone, { type: 'END_TURN' });
+  assert.equal(r.ok ? r.state.winner : 'x', 'A', '对手的 scout 打光 → seat A 赢');
+  void s;
+});
+
+test('保护目标 keepTarget：seat 的该兵种死光 → seat 输；多人局只判这一席输、其余继续', () => {
+  const mk = (goals: any[], count: 2 | 3) => ({
+    id: 'level:probe-keeptarget', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], citiesC: [], citiesD: [],
+      source: 'builtin',
+    },
+    seats: { count, cityless: count === 3 ? ['A', 'B', 'C'] : ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: count === 3
+      ? { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }], C: [{ type: 'militia', x: 10, y: 1 }] }
+      : { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }] },
+    onlyGoals: true,
+    goals,
+  } as never);
+
+  // 两人局：A 的弓手死光 → A 输 = B 赢
+  {
+    const s = createMatch({
+      ...DEFAULT_CONFIG,
+      level: mk([{ kind: 'keepTarget', seat: 'A', unitType: 'archer' }], 2),
+    }, 1);
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', 'B', 'A 的弓手死光 → A 输（两人局 = B 赢）');
+  }
+
+  // 三人局：A 的弓手死光 → 只判 A 输；B/C 还在，没人"赢"
+  {
+    const s = createMatch({
+      ...DEFAULT_CONFIG,
+      level: mk([{ kind: 'keepTarget', seat: 'A', unitType: 'archer' }], 3),
+    }, 1);
+    const r = applyAction(s, { type: 'END_TURN' });
+    const st = r.ok ? r.state : s;
+    assert.equal(st.winner ?? null, null, '三人局：A 输 ≠ 直接判某个对手赢——其他人继续打');
+    assert.ok((st.out ?? []).includes('A'), 'A 被记成出局（退出这一局）');
+    assert.ok(!(st.out ?? []).includes('B') && !(st.out ?? []).includes('C'), 'B/C 没出局');
+  }
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

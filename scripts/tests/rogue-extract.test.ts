@@ -617,7 +617,9 @@ function watch(profile: string, foeX?: number, turn = 2, x = 7) {
   // AI 始终按视野裁剪，扩大测试兵视野，区分“出圈”和“消失”。
   s.unitTypes = { ...s.unitTypes, militia: { ...s.unitTypes.militia, vision: 10 } };
   s.current = 'B';
-  s.turn = turn;
+  // 2026-12-18 第 8 节：巡逻往返回从「行动序号」改成「自己的回合数」（seatTurn）——
+  // 这里给的是 B 席自己的第几手。
+  s.seatTurn = { ...(s.seatTurn ?? {}), B: turn };
   const guard = { ...s.units[0], type: 'militia', x, y: 8, moved: false, acted: false, custom: {
     unitAiProfile: profile, unitAiAutonomy: 1, aiHome: { x: 7, y: 8 }, aiLeash: 2, aiPatrolTo: { x: 11, y: 8 },
   } };
@@ -660,9 +662,11 @@ test('巡逻：同局面可复现，按交棒次数折返，近敌拦截、远�
   const outward = { type: 'MOVE', unitId, x: 9, y: 8 };
   assert.deepEqual(aiNextAction(structuredClone(s)), outward);
   assert.deepEqual(aiNextAction(s), outward);
-  assert.deepEqual(aiNextAction(watch('core:patrol', undefined, 4, 9)), { ...outward, x: 11 });
-  assert.deepEqual(aiNextAction(watch('core:patrol', undefined, 8, 11)), outward);
-  assert.deepEqual(aiNextAction(watch('core:patrol', 6)), { type: 'ATTACK', unitId, targetId: 'foe' });
+  // 2026-12-18 第 8 节：节拍改按「自己第几手」（seatTurn）——span=3，
+  // 第 1~3 手往 end、4~6 手往 home、7~9 手又往 end。
+  assert.deepEqual(aiNextAction(watch('core:patrol', undefined, 8, 9)), { ...outward, x: 11 });
+  assert.deepEqual(aiNextAction(watch('core:patrol', undefined, 5, 11)), outward);
+  assert.deepEqual(aiNextAction(watch('core:patrol', 8)), { type: 'ATTACK', unitId, targetId: 'foe' });
   assert.deepEqual(aiNextAction(watch('core:patrol', 1)), outward);
 });
 

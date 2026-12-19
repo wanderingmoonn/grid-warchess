@@ -145,7 +145,7 @@ export function playerView(
     if (id === EARTH && !reveal && (s.revealed?.length ?? 0) > 0) {
       const merged = new Set(set);
       // 只并**还没过期**的：`until >= turn` 表示"亮到这一手为止"
-      for (const r of s.revealed!) if (r.until >= s.turn) merged.add(r.i);
+      for (const r of s.revealed!) if (r.until >= (s.round ?? 1)) merged.add(r.i);
       set = merged;
     }
     /*

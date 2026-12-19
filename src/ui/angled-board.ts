@@ -3935,10 +3935,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
   }
 
-  const teams = {
+  // 席位 id 已开放（2026-12-18 第 3.2 步）：`PlayerId = string`，不再只是 A~F。
+  // 老六座保留原色；新席位（如收容物自己的席、或第 7 家）没有登记颜色 → 用灰色兜底。
+  const teams: Record<string, string> = {
     A: '#a64b40', B: '#356689', C: '#53714c', D: '#99722d', E: '#6f5aa8', F: '#2f7f80',
   };
-  const teamTints = {
+  const teamTints: Record<string, string> = {
     A: '#c46357', B: '#4e84ab', C: '#6c8f64', D: '#b88f42', E: '#927dd0', F: '#4fa8a9',
   };
 

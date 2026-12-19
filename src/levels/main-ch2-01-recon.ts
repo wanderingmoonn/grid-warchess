@@ -60,7 +60,7 @@ export const mainCh2Recon: LevelDef = {
    * 双方都无城。`ai: ['B']` 是主线关的硬要求——没有教程那套定时器，
    * 不写它敌人永远不出手（踩过）。
    */
-  seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
+  seats: { count: 2, ai: ['B'] },
   setup: { startEra: 2, firstSide: 'A' },
   deploy: {
     /* 铁器：两把长枪顶线，两把长弓在 4 格外点名 */
@@ -95,7 +95,7 @@ export const mainCh2Recon: LevelDef = {
    * 纯显示用的目标。真正的胜负靠"无城席位兵打光"这条默认规则，
    * 这里那条斩首只是让顶栏有一句人话（敌方长弓是最后一个倒下的大概率对象）。
    */
-  goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'archer', label: '敌军弓手' }],
+  goals: [{ kind: 'killTarget', seat: 'A', unitType: 'archer', label: '敌军弓手' }],
   /*
    * ── 困难要求（2026-12-09 用户定）────────────────────────────────
    *

@@ -672,10 +672,9 @@ export function run() {
       const foeCities = s.cities.filter((c) => c.owner === 'B').length;
       if (st.meta.slot === 3) {
         assert.equal(foeCities, 1, `${st.level.name} 是 Boss，应当有城`);
-        assert.ok(!(st.level.seats.cityless ?? []).includes('B'), 'Boss 不该是无城席位');
       } else {
+        // 第 3 步：cityless 字段删了——「精英关无城」直接用「城数为 0」表达
         assert.equal(foeCities, 0, `${st.level.name} 是精英关，不该有城`);
-        assert.ok((st.level.seats.cityless ?? []).includes('B'), '精英关的敌人是无城席位');
       }
       assert.equal(s.cities.filter((c) => c.owner === 'A').length, 1, '玩家必须有一座城');
       assert.ok(st.meta.evacTurns >= 1);

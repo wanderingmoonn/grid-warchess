@@ -130,7 +130,7 @@ export interface AbilityApi {
    * 月球投影）时，写入落在**地球**那一格——月球没变、地球凭空长树。
    * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
    */
-  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
+  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId): number;
   /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
   spawn(
     s: GameState,
@@ -277,6 +277,23 @@ export interface AbilityApi {
   unitsAt(s: GameState, board: BoardId, x: number, y: number): Unit[];
   /** 算上扩展规则后的剩余移动力（已扣除 moveSpent） */
   movePower(s: GameState, u: Unit): number;
+  /**
+   * 中途加入一个新席位（2026-12-18 · 席位与回合流转 第 2 步 `addSeat`）。
+   *
+   * **扩展/能力/其他东西统一走这里**——不要各自往 `s.seats` 里 push。
+   * 关卡事件 `{ kind: 'addSeat' }` 也调同一个规则层函数（`rules.ts` 的 `addSeat`）。
+   * 签名和那个一致：`init` 可带 `id/controller/priority/team/color/city`。
+   * 返回 `{ seat, state }`（state 就是传入的 s，只是类型上给回）。
+   */
+  addSeat(s: GameState, init: import('./types.ts').SeatInit): { seat: PlayerId; state: GameState };
+  /**
+   * 收容物认领自己的独立席位（2026-12-18 · 第 3.3 步）。
+   *
+   * 一只收容物生成时调它：找 `@<兵种>` 这个席位，没有就 `addSeat` 开一个，
+   * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
+   * 幂等；已有结果记在 `custom['containment:seat']`。
+   */
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string): PlayerId | null;
 }
 
 /**
