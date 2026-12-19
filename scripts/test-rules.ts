@@ -506,6 +506,7 @@ import { run as runWax } from './tests/packs/wax.test.ts';
 import { run as runElder } from './tests/packs/elder.test.ts';
 import { run as runLizard } from './tests/packs/lizard.test.ts';
 import './tests/packs/containment-levels.test.ts';
+import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -27456,6 +27457,7 @@ runContainment();
 runWax();
 runElder();
 runLizard();
+runContainmentManual();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');

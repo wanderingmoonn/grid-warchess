@@ -86,6 +86,11 @@ export interface SettingsOptions {
   godQuick?: boolean;
   /** 这一局是不是上帝模式：决定上面那一行要不要露出来 */
   godMode?: boolean;
+  /**
+   * 开发者模式（2026-12-19）：规则书打开不涂黑的开发版册子。
+   * 放设置里而不是首页：它是"设一次就不用碰"的偏好，和主题同类。
+   */
+  manualDev?: boolean;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -248,6 +253,14 @@ export function settingsHtml(o: SettingsOptions): string {
           <button class="btn btn-sm" data-act="manual">规则书</button>
           <button class="btn btn-sm" data-act="feedback">反馈问题</button>
         </div>
+        <div class="set-row">
+          <div class="set-label">开发者模式
+            <span class="set-hint">规则书不涂黑（打开开发版）</span>
+          </div>
+          <div class="chip-row">
+            ${chip(o.manualDev === true, 'set-manual-dev', o.manualDev === true ? '启动' : '关闭', `data-dev="${o.manualDev === true ? '1' : '0'}"`)}
+          </div>
+        </div>
       </section>
     </div>
 
@@ -263,6 +276,8 @@ interface SettingsDialogHandlers {
   setVolume: (volume: number) => void;
   /** 上帝模式快捷模式（2026-12-14） */
   setGodQuick?: (on: boolean) => void;
+  /** 开发者模式：规则书不涂黑（2026-12-19） */
+  setManualDev?: (on: boolean) => void;
   onAction: (action: string) => void;
 }
 
@@ -308,6 +323,15 @@ export function openSettingsDialog(
     }
   }
 
+  /** 只改一颗 chip 的当前值（`data-<key>`）：开发者模式这种"点一下翻面"的开关用 */
+  function setChipValue(act: string, key: string, value: string): void {
+    for (const button of mask.querySelectorAll<HTMLElement>(`[data-act="${act}"]`)) {
+      button.dataset[key] = value;
+      button.classList.toggle('active', value === '1');
+      button.setAttribute('aria-pressed', String(value === '1'));
+    }
+  }
+
   mask.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
     const button = target.closest<HTMLElement>('[data-act]');
@@ -343,6 +367,12 @@ export function openSettingsDialog(
       handlers.setGodQuick?.(on);
       selectChip(act, 'quick', on ? '1' : '0');
       // 按钮文字跟着变：chip() 把 label 写死了，这里改一下
+      if (button) button.textContent = on ? '启动' : '关闭';
+    } else if (act === 'set-manual-dev') {
+      /* 开发者模式：只切按钮文字（启动 / 关闭），真正的状态由 main 存到本机 */
+      const on = button!.dataset.dev !== '1';
+      handlers.setManualDev?.(on);
+      setChipValue(act, 'dev', on ? '1' : '0');
       if (button) button.textContent = on ? '启动' : '关闭';
     } else if (act === 'chime-test') {
       playChime(volume);

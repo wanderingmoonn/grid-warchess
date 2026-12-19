@@ -56,7 +56,7 @@ import {
 } from '../src/core/rules.ts';
 import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
-import { settingsHtml } from '../src/ui/settings.ts';
+import { openSettingsDialog, settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 
@@ -109,7 +109,8 @@ import { renderStarMap } from '../src/ui/star-map.ts';
 import { EARTH } from '../src/core/board.ts';
 import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
-import { manualBooks } from '../src/ui/books.ts';
+import { manualBooks, openManualChooser } from '../src/ui/books.ts';
+import { manualDevFile } from '../src/ui/manual-dev.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
 import { evolutionRoutes } from '../src/core/musou/rules.ts';
@@ -7803,6 +7804,76 @@ check('点「规则书」：一本就直开，多本先问看哪本', () => {
     assert.equal(doc.querySelector('.book-row'), null, '选完书单要收起来');
   } finally {
     window.open = opener;
+  }
+});
+
+check('规则书开发者模式：有涂黑内容的册子带开发版文件，书单在开发模式下打开它', () => {
+  /*
+   * 2026-12-19 用户：「还可以做一个开发者模式，我从这个模式进入之后看到的就是
+   * 正常的规则书」。核心册没有涂黑内容，不开开发者模式时打开正常文件；
+   * 开了之后点同一本，打开的是不涂黑的开发版。
+   */
+  const books = manualBooks(['containment']);
+  const core = books.find((b) => b.file === 'manual.html')!;
+  const containment = books.find((b) => b.file === 'manual-pack-containment.html')!;
+  assert.ok(containment, '开了收容扩展，书单里有收容册');
+  assert.equal(containment.devFile, 'manual-dev-pack-containment.html', '收容册带开发版文件');
+  assert.equal(core.devFile, undefined, '核心册没有涂黑内容，没有开发版');
+  assert.equal(manualDevFile('manual-pack-containment.html'), 'manual-dev-pack-containment.html', '文件名换法');
+
+  const opener = (window as unknown as { open: (u: string) => unknown }).open;
+  const opened: string[] = [];
+  (window as unknown as { open: (u: string) => unknown }).open = (u: string) => {
+    opened.push(u);
+    return null;
+  };
+  try {
+    const host = doc.createElement('div');
+    openManualChooser(books, host, true);
+    host.querySelector<HTMLElement>('.book-row[data-file="manual-dev-pack-containment.html"]')!
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(opened, ['./manual-dev-pack-containment.html'], '开发者模式打开的是不涂黑的开发版');
+    host.remove();
+
+    openManualChooser(books, host, false);
+    const files = Array.from(host.querySelectorAll<HTMLElement>('.book-row')).map((r) => r.dataset.file);
+    assert.ok(files.includes('manual-pack-containment.html'), '普通模式打开正常册子（会涂黑）');
+    assert.ok(!files.includes('manual-dev-pack-containment.html'), '普通模式不出现开发版');
+    host.remove();
+  } finally {
+    (window as unknown as { open: (u: string) => unknown }).open = opener;
+  }
+});
+
+check('设置弹窗：开发者模式开关在「其它」组里，点了就地切文字并交回主程序', () => {
+  const html = settingsHtml({ theme: 'legacy', motionPreference: 'system', chime: 0.5, chimeText: '铃声 50%', manualDev: true });
+  assert.ok(html.includes('data-act="set-manual-dev"'), '设置里有开发者模式开关');
+  assert.ok(html.includes('data-dev="1"'), '开启时按钮值要对');
+  let saved: boolean | null = null;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  try {
+    const dlg = openSettingsDialog(host, {
+      theme: 'legacy',
+      motionPreference: 'system',
+      chime: 0.5,
+      chimeText: '铃声 50%',
+      manualDev: true,
+    }, {
+      setAngle() {},
+      setRelief() {},
+      setVolume() {},
+      setManualDev(on) { saved = on; },
+      onAction() {},
+    });
+    const btn = dlg.mask.querySelector<HTMLElement>('[data-act="set-manual-dev"]')!;
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, false, '开着时点一下 → 关闭并交回主程序');
+    assert.equal(btn.textContent, '关闭', '按钮文字就地切到关闭');
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, true, '再点 → 开启');
+  } finally {
+    host.remove();
   }
 });
 

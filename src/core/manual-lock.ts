@@ -1,0 +1,99 @@
+/**
+ * 规则书「涂黑」：按已通关的关卡决定某条内容给不给玩家看（2026-12-19）。
+ *
+ * ── 设计（用户 2026-12-19 定）────────────────────────────────────
+ *
+ * 规则书原来把所有东西都印给玩家看，收容物那种"要靠试才知道规则"的关卡就没了题目。
+ * 现在每块内容可以挂一条**解锁条件**：条件是"通关某一张或某几张关卡"。
+ * 没通关就把那块内容**换成一张黑色方块**——不是灰字、不是问号，也不告诉玩家
+ * "通关哪一关才解锁"。
+ *
+ * 这是**通用机制**：核心只认识一句话——"条件没满足就不显示内容"。
+ * 哪只收容物的哪句话要哪一关才能看，不写在核心引擎里，而是写在收容扩展自己的
+ * 数据（规则书的解锁表）里；核心只负责按条件挡住。
+ *
+ * ── 两条规矩 ────────────────────────────────────────────────────
+ *
+ * 1. **核心引擎不认识"收容物"**：这里只出现 `ManualGate = 关卡 id 数组`。
+ * 2. **涂黑是给"翻书"的人看的**：生成规则书时不知道玩家通了哪些关（那是一台
+ *    设备上的事），所以每条内容**生成时就带齐**：外面是黑块（`template 原文`
+ *    包在里面，普通看页面的玩家看不见、悬停拿不到、打印只出黑块），页面里的
+ *    脚本按浏览器里的通关记录把黑块换成原文。它不是防作弊手段——"查看网页源代码"
+ *    的人还是能看到原文，这是"静态单文件规则书"这个形态本身决定的取舍。
+ *    开发者模式走另一个文件（`manual-dev-pack-<id>.html`），那本不涂黑。
+ *
+ * ── 数据形状 ────────────────────────────────────────────────────
+ *
+ * 解锁表（由扩展声明，见 `Expansion.manualUnlocks`）：
+ *
+ * ```ts
+ * {
+ *   notes: ['幂等键1', ...],          // 补充规则条目：按文字算的键，不用手写 id
+ *   units: { 'statue': { '移': [...关卡id] } },  // 兵种表：按兵种 + 列标题
+ *   terms: { 'ab-statue-gaze': [...] },          // 机制词条：按词条键
+ * }
+ * ```
+ *
+ * 空数组 = 永远锁着（先全部涂黑，等后面的关卡写好再填 id）。
+ */
+
+/** 一条内容的解锁条件：通关其中**全部**关卡后才显示。空数组 = 永远锁着。 */
+export type ManualGate = readonly string[];
+
+/**
+ * 一块被涂黑的内容。
+ *
+ * `raw` 是解锁后的原始 HTML 片段（已经过 `rich()` 转义，不含外层标签）。
+ * 生成时按**空进度**（什么都没通关）出页面：`raw` 留在 `<template>` 里，外面只露一块黑。
+ */
+export interface ManualLocked {
+  kind: 'locked';
+  gate: ManualGate;
+  raw: string;
+}
+
+/** 一块普通内容（本来就没人要求锁它）。字符串同样按普通内容处理。 */
+export type ManualCell = string | ManualLocked;
+
+/** 这个兵种行里有没有需要按列锁的——列解锁表：列标题 → 关卡 id 列表 */
+export type ManualUnitGates = Record<string, Record<string, ManualGate>>;
+
+/**
+ * 一个扩展声明的规则书解锁表（`Expansion.manualUnlocks`）。
+ *
+ * 没写 = 这个扩展的规则书跟以前一样全部可见。
+ */
+export interface ManualUnlocks {
+  /**
+   * 补充规则（`manualNotes`）的条目锁。
+   *
+   * 键是**条目的原文**（`manualNotes` 里那一条字符串）：生成器不用给每条规则起 id，
+   * 写规则的人也就在规则文字旁边写一行条件，两样东西挨着，改文字时不会忘了改条件。
+   */
+  notes?: Readonly<Record<string, ManualGate>>;
+  /**
+   * 兵种表的列锁：兵种 id → 列标题（`名称` / `图标` / `攻` / `特性` …）→ 关卡 id 列表。
+   * 没列出的列照常显示。
+   */
+  units?: ManualUnitGates;
+  /**
+   * 机制词条（`<dl class="terms">` 里的 dt 键）锁：词条键 → 关卡 id 列表。
+   * 词条键就是正文里 `ref()` 用的那个键（`ab-statue-gaze` / `splash` …）。
+   */
+  terms?: Readonly<Record<string, ManualGate>>;
+}
+
+/** 黑块占位的 HTML（页面里按空进度出）。文字只用作屏幕阅读器的说明，不泄密。 */
+export const MANUAL_BLACK_BLOCK = '<span class="m-black" aria-label="未解锁"></span>';
+
+/**
+ * 条件满不满足：`cleared` 里要**同时**有 `gate` 里的每一张关卡。
+ * 空条件 = 永远不满足（永远锁着）。
+ */
+export function manualGateOpen(gate: ManualGate | undefined, cleared: ReadonlySet<string>): boolean {
+  if (!gate || gate.length === 0) return false;
+  return gate.every((id) => cleared.has(id));
+}
+
+/** 页面里切换锁的脚本要用的版本号（改脚本时 +1，旧页面缓存不会读到新结构） */
+export const MANUAL_GATE_SCRIPT_VERSION = 1;

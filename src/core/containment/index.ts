@@ -20,6 +20,7 @@ import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 import { mergeHooks } from './common/merge-hooks.ts';
 import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
+import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -27,6 +28,12 @@ export * from './wax/index.ts';
 export * from './elder/index.ts';
 export * from './lizard/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
+export {
+  CONTAINMENT_MANUAL_UNLOCKS,
+  CONTAINMENT_NOTE_GATES,
+  CONTAINMENT_TERM_GATES,
+  CONTAINMENT_UNIT_GATES,
+} from './manual-unlocks.ts';
 
 /**
  * 整个「收容」包。
@@ -44,9 +51,8 @@ export const CONTAINMENT: Expansion = {
   blurb: '一群可怕的收容物，只在关卡里出现，不能造。',
   // 规则书用的完整说明（面板不印它）
   summary:
-    '收容物只能由关卡生成，不进货架、不进选卡池；开在战役模式里没有兵可造。' +
-    '它们各有自己的行为（单兵 AI），不能在关卡里被摧毁——要么后果很严重，要么打不死；' +
-    '玩家要收容、控制它们，而不是摧毁。',
+    '收容物只能由关卡生成，不进选卡池。' +
+    '它们各有自己的行为，玩家要收容、控制它们。',
   scale: 'large',
   statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF],
   /*
@@ -173,4 +179,9 @@ export const CONTAINMENT: Expansion = {
   abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, SUPER_SENSE_ABILITY],
   units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units],
   unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi],
+  /*
+   * 规则书「涂黑」的解锁表（2026-12-19）：哪条规则、哪个词条要通关哪一关才显示。
+   * 全写在 `./manual-unlocks.ts` 里——核心规则只认识"条件不满足就涂黑"。
+   */
+  manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
 };

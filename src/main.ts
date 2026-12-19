@@ -237,6 +237,7 @@ import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { manualBooks, openManualChooser } from './ui/books.ts';
+import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
@@ -8538,11 +8539,14 @@ function importMatchFlow(): void {
  */
 function openManualFlow(): void {
   const books = manualBooks(state.config.expansionIds);
+  /* 开发者模式（2026-12-19）：打开不涂黑的开发版册子 */
+  const dev = loadManualDev(window);
   if (books.length === 1) {
-    window.open(`./${books[0]!.file}`, '_blank', 'noopener');
+    const b = books[0]!;
+    window.open(`./${dev && b.devFile ? b.devFile : b.file}`, '_blank', 'noopener');
     return;
   }
-  openManualChooser(books);
+  openManualChooser(books, document.body, dev);
 }
 
 // ---------- 指挥官模式 ----------
@@ -11097,6 +11101,8 @@ function openSettings(): void {
     // 上帝模式快捷模式（2026-12-14 从工具栏搬进设置）
     godMode: state.config.godMode === true,
     godQuick,
+    // 开发者模式：规则书打开不涂黑的开发版（2026-12-19）
+    manualDev: loadManualDev(window),
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
@@ -11112,6 +11118,9 @@ function openSettings(): void {
       saveGodQuick(on);
       godSig = '';
       render();
+    },
+    setManualDev: (on) => {
+      saveManualDev(window, on);
     },
     onAction: (action) => handleAction(action, document.body),
   });
