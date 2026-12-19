@@ -641,8 +641,7 @@
         <span class="c">条件：目标存活 且 攻击者在其射程内 且 攻击方没有<a class="ref" href="#t-ab-first-strike">先手</a>能力</span>
       </div>
       <p>所以远程站在射程外输出可以完全不吃反击；近战互殴时双方都掉血。</p>
-      <h3>溅射与攻击次数</h3>
-      <p>两种"打得不只一下"的机制，一个是横着铺开，一个是竖着连打：</p>
+      <h3>溅射</h3>
       <ul>
         <li><b>溅射（splash）</b>：主目标周围 <b>N 格内</b>（曼哈顿距离，不含斜角）的敌人各吃 <b>默认 50%</b> 伤害。
           半径按兵种不同：臼炮 / 炮台是 1 格（主目标上下左右四格），火炮是 2 格。战报里会写"溅射了谁"。
@@ -650,25 +649,14 @@
         <li><b>半径和比例都不是写死的</b>：扩展可以改半径（修真按境界，境界不够就是 0 格，
           四舍五入到"每 4 级多一格"），单位自己带 <code>custom.splashRatio</code> 时按它自己的比例结算。
           所以选中单位时侧栏显示的那一行才是准的，别拿兵种表里的数字去推算。</li>
-        <li><b><a class="ref" href="#t-burst">攻击次数</a>（burst）</b>：一回合能发起 <b>N 次独立攻击</b>。次数不是固定的：
-          装甲车 2 次、机枪队 3 次、重机枪组 4 次。每次都是完整的一击（护甲各减一次），
-          <b>可以打不同的人</b>，攻击之间也能看到新的局面再决定下一发打谁。
-          次数没用完之前，这个单位<b>不算行动结束</b>。选中单位时侧栏那行「攻击次数」写的就是
-          "还剩几次 / 共几次"，不用再记兵种表上的数字。</li>
-        <li><b>攻击次数也影响反击</b>：反击次数等于攻方的攻击次数。三个单位围攻一个能打三次的兵，
-          它能还手三次；但同一个单位连打它三次，它也只还手三次——围攻比单挑更有效，
-          这是这一版刻意的改动。</li>
-        <li>表格里攻击列写成 <code>18×3</code> 表示"一击 18 点，一回合能打 3 次"。特性列只标
-          「溅射 N 格」这类额外属性，次数看攻击列就够了。</li>
+        <li>兵种表里「溅射」是一列基础属性（和攻、甲、移、射并排）：写的是溅射半径，没有就是「—」；
+          溅射比例按上面的默认值算。</li>
         <li><a class="ref" href="#t-ab-siege-master">破城</a>（攻城伤害 ×1.5）现在给到了整条炮线：臼炮、火炮、坦克、战列舰。高时代的城又厚又能回血，
           没有破城的攻城单位在城墙下只是刮痧。海上的攻城活归「浅水重炮舰」（岸轰），铁甲舰只管正面。</li>
-        <li>反击永远是一次正常攻击：不打折、不溅射、也不因为对方攻击次数多而变弱。</li>
+        <li>反击永远是一次正常攻击：不打折、不溅射。</li>
       </ul>
       <div class="callout">
-        攻击次数和溅射的软肋正好相反：次数多的兵一次只打一个人，<b>堆护甲</b>能减掉每一发；
         溅射是一次打一片，<b>散开阵型</b>才划算。
-        次数多的兵还有个自己的麻烦——第一次攻击之后它就<b>走不动了</b>（攻击会把移动一并作废），
-        所以剩下的几次只能站在原地打完，位置没选好就等于站着挨围攻。
       </div>
 
       <h3>为什么允许 0 伤害</h3>
@@ -951,7 +939,7 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="militia">
         <td class="name">民兵</td>
@@ -962,6 +950,7 @@
         <td class="num">28</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits">—</td>
       </tr>
@@ -974,6 +963,7 @@
         <td class="num">22</td>
         <td class="num">2</td>
         <td class="num">3</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -986,6 +976,7 @@
         <td class="num">26</td>
         <td class="num">4</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-ab-stealth">潜行</a></td>
       </tr>
@@ -998,6 +989,7 @@
         <td class="num">30</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
@@ -1010,6 +1002,7 @@
         <td class="num">34</td>
         <td class="num">3</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -1022,13 +1015,14 @@
         <td class="num">26</td>
         <td class="num">3</td>
         <td class="num">0</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-carry">装载 2</a></td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="farmer">
         <td class="name">农民</td>
@@ -1039,6 +1033,7 @@
         <td class="num">16</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +9</a></td>
       </tr>
@@ -1051,13 +1046,14 @@
         <td class="num">18</td>
         <td class="num">3</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-income">产出 台地 +10</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="laborer">
         <td class="name">奴隶</td>
@@ -1068,13 +1064,14 @@
         <td class="num">20</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-builds-laborer">可建 7 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="tower">
         <td class="name">箭塔</td>
@@ -1085,6 +1082,7 @@
         <td class="num">30</td>
         <td class="num">—</td>
         <td class="num">3</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1097,6 +1095,7 @@
         <td class="num">24</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +9</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1109,6 +1108,7 @@
         <td class="num">40</td>
         <td class="num">—</td>
         <td class="num">0</td>
+        <td class="num">—</td>
         <td class="num">0</td>
         <td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1121,6 +1121,7 @@
         <td class="num">34</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr></tbody>
@@ -1136,7 +1137,7 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="spearman">
         <td class="name">长枪兵</td>
@@ -1147,6 +1148,7 @@
         <td class="num">35</td>
         <td class="num">2</td>
         <td class="num">2</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -1159,6 +1161,7 @@
         <td class="num">20</td>
         <td class="num">2</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -1171,6 +1174,7 @@
         <td class="num">40</td>
         <td class="num">3</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -1183,6 +1187,7 @@
         <td class="num">24</td>
         <td class="num">2</td>
         <td class="num">3</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
@@ -1195,13 +1200,14 @@
         <td class="num">85</td>
         <td class="num">3</td>
         <td class="num">2</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="lumberjack">
         <td class="name">伐木工</td>
@@ -1212,13 +1218,14 @@
         <td class="num">20</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-ab-forest-walk">穿林</a> · <a class="ref" href="#t-income">产出 森林 +12</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="miller">
         <td class="name">民夫</td>
@@ -1229,13 +1236,14 @@
         <td class="num">22</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-builds-miller">可建 12 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="keep">
         <td class="name">石堡</td>
@@ -1246,6 +1254,7 @@
         <td class="num">42</td>
         <td class="num">—</td>
         <td class="num">3</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1258,6 +1267,7 @@
         <td class="num">28</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +14</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1270,6 +1280,7 @@
         <td class="num">42</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr></tbody>
@@ -1285,7 +1296,7 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="musketeer">
         <td class="name">火枪兵</td>
@@ -1296,6 +1307,7 @@
         <td class="num">36</td>
         <td class="num">2</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
@@ -1308,8 +1320,9 @@
         <td class="num">28</td>
         <td class="num">2</td>
         <td class="num">4</td>
+        <td class="num">1</td>
         <td class="num">3</td>
-        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a> · <a class="ref" href="#t-splash">溅射 1</a></td>
+        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a></td>
       </tr>
       <tr data-unit="halberdier">
         <td class="name">戟兵</td>
@@ -1320,6 +1333,7 @@
         <td class="num">46</td>
         <td class="num">2</td>
         <td class="num">2</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits">—</td>
       </tr>
@@ -1332,6 +1346,7 @@
         <td class="num">38</td>
         <td class="num">4</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">6</td>
         <td class="traits">—</td>
       </tr>
@@ -1344,13 +1359,14 @@
         <td class="num">46</td>
         <td class="num">4</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="planter">
         <td class="name">种植园主</td>
@@ -1361,13 +1377,14 @@
         <td class="num">24</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +24</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="engineer">
         <td class="name">劳工</td>
@@ -1378,13 +1395,14 @@
         <td class="num">24</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-builds-engineer">可建 19 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="battery">
         <td class="name">炮台</td>
@@ -1395,8 +1413,9 @@
         <td class="num">50</td>
         <td class="num">—</td>
         <td class="num">4</td>
+        <td class="num">1</td>
         <td class="num">4</td>
-        <td class="traits"><a class="ref" href="#t-splash">溅射 1</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
       <tr data-unit="factory">
         <td class="name">工厂</td>
@@ -1407,6 +1426,7 @@
         <td class="num">40</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 城市 +30</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1419,6 +1439,7 @@
         <td class="num">60</td>
         <td class="num">—</td>
         <td class="num">0</td>
+        <td class="num">—</td>
         <td class="num">0</td>
         <td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1431,6 +1452,7 @@
         <td class="num">52</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr></tbody>
@@ -1446,7 +1468,7 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="rifleman">
         <td class="name">步枪兵</td>
@@ -1457,6 +1479,7 @@
         <td class="num">38</td>
         <td class="num">2</td>
         <td class="num">5</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
@@ -1469,6 +1492,7 @@
         <td class="num">32</td>
         <td class="num">2</td>
         <td class="num">5</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -1481,6 +1505,7 @@
         <td class="num">54</td>
         <td class="num">5</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">5</td>
         <td class="traits">—</td>
       </tr>
@@ -1493,13 +1518,14 @@
         <td class="num">82</td>
         <td class="num">4</td>
         <td class="num">5</td>
+        <td class="num">—</td>
         <td class="num">5</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="agribusiness">
         <td class="name">农业公司</td>
@@ -1510,13 +1536,14 @@
         <td class="num">30</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +56</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="foreman">
         <td class="name">工程师</td>
@@ -1527,13 +1554,14 @@
         <td class="num">26</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-builds-foreman">可建 26 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="fortress">
         <td class="name">要塞</td>
@@ -1544,6 +1572,7 @@
         <td class="num">66</td>
         <td class="num">—</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1556,6 +1585,7 @@
         <td class="num">50</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 城市 +40</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1568,6 +1598,7 @@
         <td class="num">64</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr></tbody>
@@ -1583,7 +1614,7 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="hmg">
         <td class="name">重机枪组</td>
@@ -1594,6 +1625,7 @@
         <td class="num">37</td>
         <td class="num">2</td>
         <td class="num">5</td>
+        <td class="num">—</td>
         <td class="num">3</td>
         <td class="traits">—</td>
       </tr>
@@ -1606,6 +1638,7 @@
         <td class="num">53</td>
         <td class="num">3</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">5</td>
         <td class="traits"><a class="ref" href="#t-ab-stealth">潜行</a></td>
       </tr>
@@ -1618,6 +1651,7 @@
         <td class="num">102</td>
         <td class="num">3</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-ab-shield-wall">盾墙</a> · <a class="ref" href="#t-ab-siege-master">破城</a></td>
       </tr>
@@ -1630,13 +1664,14 @@
         <td class="num">63</td>
         <td class="num">2</td>
         <td class="num">7</td>
+        <td class="num">2</td>
         <td class="num">5</td>
-        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a> · <a class="ref" href="#t-splash">溅射 2</a></td>
+        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="crew">
         <td class="name">建筑队</td>
@@ -1647,13 +1682,14 @@
         <td class="num">30</td>
         <td class="num">2</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-builds-crew">可建 33 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>溅射</th><th>视</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="bunker">
         <td class="name">碉堡</td>
@@ -1664,6 +1700,7 @@
         <td class="num">86</td>
         <td class="num">—</td>
         <td class="num">4</td>
+        <td class="num">—</td>
         <td class="num">4</td>
         <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1676,6 +1713,7 @@
         <td class="num">60</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">2</td>
         <td class="traits"><a class="ref" href="#t-income">产出 平原 +34</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1688,6 +1726,7 @@
         <td class="num">120</td>
         <td class="num">—</td>
         <td class="num">0</td>
+        <td class="num">—</td>
         <td class="num">0</td>
         <td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td>
       </tr>
@@ -1700,6 +1739,7 @@
         <td class="num">78</td>
         <td class="num">—</td>
         <td class="num">1</td>
+        <td class="num">—</td>
         <td class="num">5</td>
         <td class="traits"><a class="ref" href="#t-produce">产兵（造价 90%）</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
       </tr></tbody>
@@ -2193,9 +2233,9 @@
       <h2><span class="sec-num">21</span>机制词条</h2>
       <p>正文与兵种表里带<b>虚线下划线</b>的词，鼠标停上去会浮一句说明，点一下跳到这里。
         只收能力之外的机制；能力在第 13 章那张表里，每条都是一个可跳转的锚点。</p>
-      <dl class="terms"><dt id="t-burst">攻击次数</dt><dd>一回合能发起 N 次独立攻击，每次都是完整的一击，可以换目标。 <span class="more">次数用完才算行动结束；它挨打时的反击次数也等于这个 N，所以围攻比单挑划算。</span></dd><dt id="t-builds">建造</dt><dd>能盖哪几类建筑；建造会占掉这个单位整个回合。 <span class="more">建造距离 2 格；沿已铺好的桥面可以再往外递两节。</span></dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-builds-laborer">可建造 · 奴隶</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔（共 7 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-auto">反应射击</dt><dd>敌人踏进射程那一刻就打，用掉的是这一回合的攻击次数。 <span class="more">和手动开火<b>共用同一份次数</b>：一回合总共还是那么几发，变的只是时机——
+      <dl class="terms"><dt id="t-builds">建造</dt><dd>能盖哪几类建筑；建造会占掉这个单位整个回合。 <span class="more">建造距离 2 格；沿已铺好的桥面可以再往外递两节。</span></dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-builds-laborer">可建造 · 奴隶</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔（共 7 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-auto">反应射击</dt><dd>敌人踏进射程那一刻就打，用掉的是这一回合的攻击次数。 <span class="more">和手动开火<b>共用同一份次数</b>：一回合总共还是那么几发，变的只是时机——
       从&quot;挨完打才还手&quot;变成&quot;进门就打&quot;。先打刚踏进射程的那个，它倒了还有余弹就按最近、血最少转火。
-      对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。</span></dd><dt id="t-immobile">不可移动</dt><dd>移动力 0：能开火、能产出，但永远不换位置。</dd><dt id="t-produce">产兵</dt><dd>这是一座产兵点：兵从营门四邻的空地出来，按它自己的档位决定能造哪些。 <span class="more">括号里是这座营和&quot;默认产能&quot;不一样的地方：几回合一批（默认当回合成型）、造价打几折（默认原价）、自己占几格编制（默认不占）。这三条都写在兵种数据的 `produce` 上，所以两座营可以完全不同——比如前进基地在它这儿产兵便宜一成。它不靠后方城市供货：城全丢了也照样出兵，但档位也不会跟着城市涨。</span></dd><dt id="t-builds-miller">可建造 · 民夫</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼（共 12 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-splash">溅射</dt><dd>打中目标时，周围若干格内的敌人各吃一份按比例折算的伤害。 <span class="more">默认比例 50%，只打敌人——友军站在炸点上不会掉血。半径和比例都能被扩展改（修真按境界撑大），单位自己带了比例就按自己的算，界面上显示的是当前值。</span></dd><dt id="t-builds-engineer">可建造 · 劳工</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙（共 19 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-foreman">可建造 · 工程师</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂（共 26 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-crew">可建造 · 建筑队</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂、碉堡、工业园、钢桥、前进基地、混凝土掩体墙、反坦克拒马、重机枪地堡（共 33 种）。建造占掉整个回合，范围 2 格。</dd></dl>
+      对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。</span></dd><dt id="t-immobile">不可移动</dt><dd>移动力 0：能开火、能产出，但永远不换位置。</dd><dt id="t-produce">产兵</dt><dd>这是一座产兵点：兵从营门四邻的空地出来，按它自己的档位决定能造哪些。 <span class="more">括号里是这座营和&quot;默认产能&quot;不一样的地方：几回合一批（默认当回合成型）、造价打几折（默认原价）、自己占几格编制（默认不占）。这三条都写在兵种数据的 `produce` 上，所以两座营可以完全不同——比如前进基地在它这儿产兵便宜一成。它不靠后方城市供货：城全丢了也照样出兵，但档位也不会跟着城市涨。</span></dd><dt id="t-builds-miller">可建造 · 民夫</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼（共 12 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-engineer">可建造 · 劳工</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙（共 19 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-foreman">可建造 · 工程师</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂（共 26 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-crew">可建造 · 建筑队</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂、碉堡、工业园、钢桥、前进基地、混凝土掩体墙、反坦克拒马、重机枪地堡（共 33 种）。建造占掉整个回合，范围 2 格。</dd></dl>
     </section>
 
 

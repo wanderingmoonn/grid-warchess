@@ -278,20 +278,6 @@ interface Term {
 /** 通用机制的词条。能力和地形各有自己的来源，不重复写在这里 */
 const GENERIC_TERMS: Term[] = [
   {
-    key: 'splash',
-    name: '溅射',
-    brief: '打中目标时，周围若干格内的敌人各吃一份按比例折算的伤害。',
-    more: `默认比例 ${Math.round(
-      CONFIG.splashRatio * 100,
-    )}%，只打敌人——友军站在炸点上不会掉血。半径和比例都能被扩展改（修真按境界撑大），单位自己带了比例就按自己的算，界面上显示的是当前值。`,
-  },
-  {
-    key: 'burst',
-    name: '攻击次数',
-    brief: '一回合能发起 N 次独立攻击，每次都是完整的一击，可以换目标。',
-    more: '次数用完才算行动结束；它挨打时的反击次数也等于这个 N，所以围攻比单挑划算。',
-  },
-  {
     key: 'income',
     name: '产出',
     brief: '回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。',
@@ -850,7 +836,6 @@ function traitsOf(u: UnitTypeDef): string {
       .map(([id, n]) => `+${n} ${resourceShort(id)}`);
     if (table.length > 0) parts.push(ref('income', `产出 ${table.join(' ')}`));
   }
-  if (u.splash) parts.push(ref('splash', `溅射 ${u.splash}`));
   // 产地要求：法器那类"挨着什么才造得出来"的兵，表格里必须写清楚，
   // 否则玩家看到一件四代法器只会以为它能从城市造出来。
   if (u.produceNear) {
@@ -940,7 +925,7 @@ function nearText(spec: { terrain?: string[]; unit?: string[]; count?: number })
   return need > 1 ? `${need} 个${parts.join('或')}` : parts.join('或');
 }
 
-const COLUMNS = ['名称', '图标', '造价', '攻', '甲', '血', '移', '射', '视', '特性'];
+const COLUMNS = ['名称', '图标', '造价', '攻', '甲', '血', '移', '射', '溅射', '视', '特性'];
 
 function unitTable(category: UnitCategory, eraLevel: number): string {
   const rows = Object.values(UNIT_TYPES).filter(
@@ -960,6 +945,7 @@ function unitTable(category: UnitCategory, eraLevel: number): string {
         <td class="num">${u.maxHp}</td>
         <td class="num">${u.move === 0 ? '—' : u.move}</td>
         <td class="num">${u.range}</td>
+        <td class="num">${u.splash ? u.splash : '—'}</td>
         <td class="num">${u.vision}</td>
         <td class="traits">${traitsOf(u)}</td>
       </tr>`,
@@ -2042,8 +2028,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <span class="c">条件：目标存活 且 攻击者在其射程内 且 攻击方没有${ref('ab-first-strike', '先手')}能力</span>
       </div>
       <p>所以远程站在射程外输出可以完全不吃反击；近战互殴时双方都掉血。</p>
-      <h3>溅射与攻击次数</h3>
-      <p>两种"打得不只一下"的机制，一个是横着铺开，一个是竖着连打：</p>
+      <h3>溅射</h3>
       <ul>
         <li><b>溅射（splash）</b>：主目标周围 <b>N 格内</b>（曼哈顿距离，不含斜角）的敌人各吃 <b>默认 ${Math.round(CONFIG.splashRatio * 100)}%</b> 伤害。
           半径按兵种不同：臼炮 / 炮台是 1 格（主目标上下左右四格），火炮是 2 格。战报里会写"溅射了谁"。
@@ -2051,25 +2036,14 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <li><b>半径和比例都不是写死的</b>：扩展可以改半径（修真按境界，境界不够就是 0 格，
           四舍五入到"每 4 级多一格"），单位自己带 <code>custom.splashRatio</code> 时按它自己的比例结算。
           所以选中单位时侧栏显示的那一行才是准的，别拿兵种表里的数字去推算。</li>
-        <li><b>${ref('burst', '攻击次数')}（burst）</b>：一回合能发起 <b>N 次独立攻击</b>。次数不是固定的：
-          装甲车 2 次、机枪队 3 次、重机枪组 4 次。每次都是完整的一击（护甲各减一次），
-          <b>可以打不同的人</b>，攻击之间也能看到新的局面再决定下一发打谁。
-          次数没用完之前，这个单位<b>不算行动结束</b>。选中单位时侧栏那行「攻击次数」写的就是
-          "还剩几次 / 共几次"，不用再记兵种表上的数字。</li>
-        <li><b>攻击次数也影响反击</b>：反击次数等于攻方的攻击次数。三个单位围攻一个能打三次的兵，
-          它能还手三次；但同一个单位连打它三次，它也只还手三次——围攻比单挑更有效，
-          这是这一版刻意的改动。</li>
-        <li>表格里攻击列写成 <code>18×3</code> 表示"一击 18 点，一回合能打 3 次"。特性列只标
-          「溅射 N 格」这类额外属性，次数看攻击列就够了。</li>
+        <li>兵种表里「溅射」是一列基础属性（和攻、甲、移、射并排）：写的是溅射半径，没有就是「—」；
+          溅射比例按上面的默认值算。</li>
         <li>${ref('ab-siege-master', '破城')}（攻城伤害 ×1.5）现在给到了整条炮线：臼炮、火炮、坦克、战列舰。高时代的城又厚又能回血，
           没有破城的攻城单位在城墙下只是刮痧。海上的攻城活归「浅水重炮舰」（岸轰），铁甲舰只管正面。</li>
-        <li>反击永远是一次正常攻击：不打折、不溅射、也不因为对方攻击次数多而变弱。</li>
+        <li>反击永远是一次正常攻击：不打折、不溅射。</li>
       </ul>
       <div class="callout">
-        攻击次数和溅射的软肋正好相反：次数多的兵一次只打一个人，<b>堆护甲</b>能减掉每一发；
         溅射是一次打一片，<b>散开阵型</b>才划算。
-        次数多的兵还有个自己的麻烦——第一次攻击之后它就<b>走不动了</b>（攻击会把移动一并作废），
-        所以剩下的几次只能站在原地打完，位置没选好就等于站着挨围攻。
       </div>
 
       <h3>为什么允许 0 伤害</h3>
@@ -3019,8 +2993,8 @@ function mergedTable(
 ): string {
   const magic = kind === 'fantasy';
   const cols = magic
-    ? ['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '视', '属性', '特性']
-    : ['名称', '图标', '来源', '时代', '造价', '攻', '甲', '血', '移', '射', '视', '特性'];
+    ? ['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '溅射', '视', '属性', '特性']
+    : ['名称', '图标', '来源', '时代', '造价', '攻', '甲', '血', '移', '射', '溅射', '视', '特性'];
   // 单册只有一个包时"来源"恒等于包名，多这一列只是把数值挤窄
   const useCols = withSource ? cols : cols.filter((c) => c !== '来源');
 
@@ -3059,6 +3033,7 @@ function mergedTable(
       raw.push(['num', String(u.maxHp)]);
       raw.push(['num', u.move === 0 ? '—' : String(u.move)]);
       raw.push(['num', String(u.range)]);
+      raw.push(['num', u.splash ? String(u.splash) : '—']);
       raw.push(['num', String(u.vision)]);
       if (magic) raw.push(['traits', elementCell(u)]);
       raw.push(['traits', magic ? fantasyTraits(u) : traitsOf(u)]);
@@ -4548,7 +4523,7 @@ for (const e of EXPANSIONS) {
     const def = (e.units ?? []).find((x) => x.id === unitId);
     if (!def) throw new Error(`${e.name} 的 manualUnlocks.units 写了不存在的兵种：${unitId}`);
     for (const [col, gate] of Object.entries(cols ?? {})) {
-      if (!['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '视', '属性', '特性'].includes(col)) {
+      if (!['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '溅射', '视', '属性', '特性'].includes(col)) {
         throw new Error(`${e.name} 的 manualUnlocks.units[${unitId}] 写了不存在的列：${col}`);
       }
       for (const lv of gate ?? []) {

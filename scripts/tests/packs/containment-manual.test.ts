@@ -88,7 +88,7 @@ export function run() {
     const waxNotes = notes.filter((raw) => raw.includes('蜡像') && raw.includes('level:containment-02-wax'));
     assert.ok(waxNotes.length > 0, '第二关通关后增殖蜡像的补充规则解锁');
     // 恐怖老人 / 不灭孽蜥仍在锁着（关卡还没写）
-    for (const k of Object.keys(CONTAINMENT_TERM_GATES).filter((x) => /elder|lizard|splash/.test(x))) {
+    for (const k of Object.keys(CONTAINMENT_TERM_GATES).filter((x) => /elder|lizard/.test(x))) {
       assert.equal(manualGateOpen(CONTAINMENT_TERM_GATES[k], new Set([lv2])), false, `第二关通关后「${k}」仍锁着`);
     }
   });

@@ -141,8 +141,6 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-${ELDER_RETURN}`]: GATE_NEVER,
   [`ab-${ELDER_AURA}`]: GATE_NEVER,
   [`ab-${LIZARD_ADAPT}`]: GATE_NEVER,
-  // 恐怖老人特性里还挂了一条通用「溅射」：它跟着恐怖老人一起未知
-  splash: GATE_NEVER,
 };
 
 /** 给 `Expansion.manualUnlocks` 用的整张表 */
