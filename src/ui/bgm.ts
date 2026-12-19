@@ -5,7 +5,9 @@
  * - 六首时代曲目拥有完全一致的拍速（102 BPM）与循环长度（75.294 秒），升级时代时按当前播放进度
  *   同步衔接（1.4 秒等功率交叉淡化），实现《文明 6》式的同拍平滑变奏切歌；
  * - 遵守浏览器自动播放策略：首次被拦截时挂一次性 pointerdown / keydown 解锁监听，玩家任意点击即刻出声；
- * - 切到后台标签页时自动暂停、切回自动续播；jsdom/无音频环境下静默跳过，不干扰测试。
+ * - **后台/失焦续播**（2026-12-19 用户）：切到别的窗口、看规则书、最小化时都接着放，
+ *   不再因为 `visibilitychange` 暂停（旧行为：失焦就暂停，玩家一打开规则书音乐就断）；
+ * - jsdom/无音频环境下静默跳过，不干扰测试。
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
@@ -82,7 +84,6 @@ let fadingOutAudio: HTMLAudioElement | null = null;
 let fadeTimer: number | null = null;
 let unlocked = false;
 let listenersAttached = false;
-let pausedByVisibility = false;
 
 function stopFade(): void {
   if (fadeTimer !== null) {
@@ -121,18 +122,12 @@ function attachGlobalListeners(): void {
   window.addEventListener('pointerdown', onUserGesture, true);
   window.addEventListener('keydown', onUserGesture, true);
 
-  document.addEventListener('visibilitychange', () => {
-    if (!activeAudio) return;
-    if (document.hidden) {
-      if (!activeAudio.paused) {
-        pausedByVisibility = true;
-        activeAudio.pause();
-      }
-    } else if (pausedByVisibility) {
-      pausedByVisibility = false;
-      if (bgmVolume > 0) void activeAudio.play().catch(() => {});
-    }
-  });
+  /*
+   * 2026-12-19 用户：以前这里监听 visibilitychange、切后台就 pause，玩家去看规则书
+   * 音乐戛然而止。现在**不再因失焦/隐藏而暂停**——浏览器本身不会因为切窗口停 mp3
+   * （只有自动播放策略会影响首次出声），这里什么都不做就行。
+   * 音量设为 0 时仍由 setBgmVolume 暂停（那是玩家自己的选择）。
+   */
 }
 
 function startEraTrack(era: number): void {
@@ -143,7 +138,7 @@ function startEraTrack(era: number): void {
 
   if (activeEra === clamped && activeAudio) {
     activeAudio.volume = bgmVolume;
-    if (bgmVolume > 0 && activeAudio.paused && !document.hidden) {
+    if (bgmVolume > 0 && activeAudio.paused) {
       void activeAudio.play().catch(() => {
         unlocked = false;
       });
@@ -175,7 +170,7 @@ function startEraTrack(era: number): void {
   activeAudio = next;
   activeEra = clamped;
 
-  if (bgmVolume <= 0 || document.hidden) {
+  if (bgmVolume <= 0) {
     if (prev) {
       try {
         prev.pause();
@@ -248,7 +243,7 @@ export function setBgmVolume(volume: number): void {
   }
   if (activeAudio && activeEra === (targetEra || activeEra)) {
     activeAudio.volume = bgmVolume;
-    if (activeAudio.paused && !document.hidden) {
+    if (activeAudio.paused) {
       void activeAudio.play().catch(() => {});
     }
   } else if (targetEra > 0) {
