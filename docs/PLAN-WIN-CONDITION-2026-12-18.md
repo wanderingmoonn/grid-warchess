@@ -19,7 +19,7 @@
 | 3. 删三个豁免 | 删 `cityless` / `hasPendingSpawn` / `freshSeats`；出局只留 `standard` 且 ≥3 人时；`nextSeat` 的空壳跳过和 `isEliminated` 合并成一处；`onlyGoals` 的「目标方出局」改用 `stillStands`（`isEliminated` 在关卡里恒 false）；守住城门改 `onlyGoals` | 删完跑 3.5 那批测试确认没退化 | **完成**（2026-12-18；tsc 绿、`test:rules` **1517** 全绿、`test:ui` **483** 全绿） |
 | 4. `hidden` → `addSeat` | `SeatInit` 加 `units`/`cityEra`；事件 `addSeat` 带 `city`/`cityEra`/`units`；黄雀改写（`count 2` + 事件 `addSeat` 带城/铁器时代/5 兵）；删 `hidden` 全链路（`seats.hidden`/`isHiddenSeat`/`deploySeat`/`levelState.hidden`）；肉鸽 2.0 的中立席位改 `seats.passive` | 黄雀实机：第 8 次行动 C 带着铁器城 + 5 个兵登场 | **完成**（2026-12-18；tsc 绿、`test:rules` **1519**（+2 条新测试）、`test:ui` **483** 全绿、`test:rogue` 全过） |
 | 5. 登记 3 套 manual 入口 | `outcomeOf`（肉鸽）/ `runGodFight`（上帝）/ `settleStage`（远征）各加一句「走 manual，不走 checkWinner」；`GUIDE-LEVEL-AUTHORING.md` 第 7 节改新口径 | 文档 + 注释 | **完成**（2026-12-19；3 处注释 + 指南 2.4/2.5/3/6/7/8/12 节全部改到新口径） |
-| 6. 全量 `ci` | 收尾验证 | 全绿 | 未完成 |
+| 6. 全量 `ci` | 收尾验证 | 全绿 | **完成**（2026-12-19；`npm run ci` 退出码 0：tsc / lint:boards / test:rules 1519 / test:ui 483 / test:rogue / manual 无 diff / build） |
 
 ---
 
