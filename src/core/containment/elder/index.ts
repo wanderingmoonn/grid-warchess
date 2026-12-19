@@ -8,7 +8,8 @@ import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
-import { ELDER_DEF } from './data.ts';
+import { ELDER_DEF, ELDER_RETURN } from './data.ts';
+import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
 import { ELDER_ABILITIES } from './abilities.ts';
 import { ELDER_AI, settleElderCooldowns } from './ai.ts';
 import { tryHunt, huntCooldownOf } from './hunt.ts';
@@ -35,9 +36,12 @@ export const ELDER_HOOKS: ExpansionHooks = {
       if (!canReturnToEarth(c.state, u)) continue;
       const spot = returnToEarth(c.state, u, (st, x, y, type) => c.api.canStandAt(st, 'earth', x, y, type));
       if (!spot) continue;
+      const toReturn = { board: 'earth', x: spot.x, y: spot.y };
+      if (askDisplaceGate({ state: c.state, target: u, source: u, sourceAbility: ELDER_RETURN, to: toReturn }) === true) continue;
       u.board = 'earth';
       u.x = spot.x;
       u.y = spot.y;
+      notifyDisplaced({ state: c.state, target: u, source: u, sourceAbility: ELDER_RETURN, to: toReturn });
       c.api.pushLog(c.state, u.owner, '恐怖老人从口袋次元里回归了。', true);
     }
   },

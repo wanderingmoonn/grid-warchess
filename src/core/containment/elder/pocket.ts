@@ -15,7 +15,8 @@ import { earthW, earthH } from '../../query.ts';
 import { boardOf } from '../../board.ts';
 import { nextRandom } from '../../rng.ts';
 import { addDecayTurns } from './decay.ts';
-import { ELDER } from './data.ts';
+import { ELDER, ELDER_AURA } from './data.ts';
+import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
 
 /** 口袋次元的棋盘 id */
 export const POCKET_BOARD = 'pocket-dim';
@@ -138,9 +139,12 @@ export function pocketPulseOf(s: GameState): void {
   for (const u of victims) {
     const spot = randomEarthSpot(s);
     if (!spot) continue;
+    const toPulse = { board: 'earth', x: spot.x, y: spot.y };
+    if (askDisplaceGate({ state: s, target: u, sourceAbility: ELDER_AURA, to: toPulse }) === true) continue;
     u.board = 'earth';
     u.x = spot.x;
     u.y = spot.y;
+    notifyDisplaced({ state: s, target: u, sourceAbility: ELDER_AURA, to: toPulse });
   }
   // 排下一次
   const r = nextRandom(s.seed >>> 0);

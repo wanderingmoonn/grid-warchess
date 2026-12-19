@@ -102,6 +102,7 @@ import {
   passable,
 } from './config.ts';
 import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
 import {
@@ -2324,6 +2325,56 @@ function statusApplyGate(
   return undefined;
 }
 
+/**
+ * 「强制位移前」的裁决（2026-12-19，给孽蜥的「空间抗性」这类对策用）。
+ *
+ * 和 `statusApplyGate` 同形：核心只问目标身上挂着 `diffDisplace` 钩子的能力，拿回
+ * 「能不能被搬走」的结论：`true` = 否决（留在原地）、`false` = 放行、`undefined` = 不表态。
+ *
+ * 目前只有恐怖老人的三处强制位移会调它（捕猎 / 回归 / 口袋脉冲），以及收容物自己的
+ * 强拉强拽类效果要调的话也走这一个。
+ */
+function displaceGateInner(
+  s: GameState,
+  target: Unit,
+  source?: Unit,
+  sourceAbility?: string,
+  to?: { board?: BoardId; x?: number; y?: number },
+): boolean | undefined {
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffDisplace;
+    if (!hook) continue;
+    const verdict = hook({ state: s, target, source, sourceAbility, to });
+    if (verdict === true) return true;
+    if (verdict === false) return false;
+  }
+  return undefined;
+}
+
+/* 收容包（恐怖老人等）不能 import rules.ts → 通过零依赖注入口子把它转出去 */
+injectDisplaceGate((c) => displaceGateInner(c.state, c.target, c.source, c.sourceAbility, c.to));
+injectDisplacedNotifier((c) => fireDisplaced(c.state, c.target, c.source, c.sourceAbility, c.to));
+
+/** 强制位移真的发生了：通知目标身上挂着 `onDisplaced` 的能力（2026-12-19） */
+function fireDisplaced(
+  s: GameState,
+  target: Unit,
+  source?: Unit,
+  sourceAbility?: string,
+  to?: { board?: BoardId; x?: number; y?: number },
+): void {
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.onDisplaced;
+    if (hook) hook({ state: s, target, source, sourceAbility, to });
+  }
+}
+
 function putStatusOn(
   s: GameState,
   target: Unit,
@@ -2347,7 +2398,31 @@ function putStatusOn(
   const gate = statusApplyGate(s, target, key, turns, source, sourceAbility);
   if (gate === true) return false;
   if (gate !== false && isImmuneToStatus(s, target, key)) return false;
-  return putStatusNoState(target, key, turns);
+  const ok = putStatusNoState(target, key, turns);
+  /*
+   * 2026-12-19：状态「没被挡住、真的走完了施加流程」就通知一次（哪怕值没变——
+   * 已有同等回合数时 putStatusNoState 返回 false，但状态确实贴在身上）。
+   * 孽蜥的对策靠这个翻倍：被同一种手段再次施加 = 没挡住 = 深度翻倍。
+   */
+  fireStatusApplied(s, target, key, source, sourceAbility);
+  return ok;
+}
+
+/** 状态真的贴上去了：通知目标身上挂着 `onStatusApplied` 的能力（2026-12-19） */
+function fireStatusApplied(
+  s: GameState,
+  target: Unit,
+  key: string,
+  source?: Unit,
+  sourceAbility?: string,
+): void {
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.onStatusApplied;
+    if (hook) hook({ state: s, target, status: key, source, sourceAbility });
+  }
 }
 
 /**

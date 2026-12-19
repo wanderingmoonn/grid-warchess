@@ -806,6 +806,76 @@ export interface StatusApplyGateCtx {
 export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
 
 /**
+ * 「强制位移前」的裁决上下文（2026-12-19 新增，给孽蜥「空间抗性」这类对策用）。
+ *
+ * 核心要把一个单位**强行搬走**之前（不是它自己走：捕猎把人拖进口袋、口袋脉冲把人
+ * 甩回地球、回归被挤走之类），会先问目标身上挂着 `diffDisplace` 钩子的能力。
+ * 和「状态施加前」是同一套形状：核心只给时机，**该不该被挡由能力自己按信息深度算**。
+ */
+export interface DisplaceGateCtx {
+  state: GameState;
+  /** 要被搬走的那个单位 */
+  target: Unit;
+  /** 谁在搬（没有明确来源时为 undefined → 深度按 0） */
+  source?: Unit;
+  /** 来源那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+  /** 往哪去（目标图 / 坐标；可能还没定，给个大概） */
+  to?: { board?: BoardId; x?: number; y?: number };
+}
+
+/**
+ * 「强制位移前」的裁决钩子。
+ *
+ * 挂在**能力**上（`AbilityHooks.diffDisplace`）。核心在把单位挪走之前问一遍目标
+ * 身上挂着这个钩子的能力：
+ *   · `true`  → **否决**这次位移（单位留在原地）；
+ *   · `false` → 放行（硬放行）；
+ *   · `undefined/null` → 不表态（平手 / 没有这类能力），交回核心自己的逻辑。
+ *
+ * 返回值语义与 `DiffStatusEffectFn` 一致。
+ */
+export type DiffDisplaceFn = (c: DisplaceGateCtx) => boolean | null | undefined;
+
+/**
+ * 「状态成功贴上之后」的钩子上下文（2026-12-19，给孽蜥「负面状态抗性」翻倍用）。
+ *
+ * 和 `StatusApplyGateCtx` 是同一个时机的前后两步：那个在「贴之前」裁决能不能贴，
+ * 这个在「真的贴上去了」之后通知一声。所以它**只会**在状态真的写进 `target.status`
+ * 时被调；被挡下、被免疫掉的不来。
+ */
+export interface StatusAppliedCtx {
+  state: GameState;
+  /** 状态贴到谁身上了 */
+  target: Unit;
+  /** 哪条状态 */
+  status: string;
+  /** 谁在施加（没有来源时为 undefined） */
+  source?: Unit;
+  /** 施加方那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「状态成功贴上之后」的能力钩子。挂在能力上（`AbilityHooks.onStatusApplied`）。
+ * 允许写副作用（比如把一条对策的深度翻倍）。
+ */
+export type StatusAppliedFn = (c: StatusAppliedCtx) => void;
+
+/**
+ * 「强制位移真的发生了」之后的钩子上下文（2026-12-19，给孽蜥「空间抗性」翻倍用）。
+ * 和 `DisplaceGateCtx` 同一形状：那个在搬之前裁决、这个在搬完之后通知（只会
+ * 在被真的搬走时来；被挡下的不会来）。
+ */
+export type DisplacedCtx = DisplaceGateCtx;
+
+/**
+ * 「强制位移之后」的能力钩子（挂在能力上，`AbilityHooks.onDisplaced`）。
+ * 允许写副作用（比如把一条对策的深度翻倍）。
+ */
+export type DisplacedFn = (c: DisplacedCtx) => void;
+
+/**
  * 光环：只写数据，不写代码。
  *
  * 光环的效果就是"贴着我的友军/敌军加减几点"，没有第二种形态，
@@ -1059,6 +1129,12 @@ export interface AbilityHooks {
    * null = 不表态。核心只负责问，不比深度。
    */
   diffStatusEffect?: DiffStatusEffectFn;
+  /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
+  diffDisplace?: DiffDisplaceFn;
+  /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
+  onStatusApplied?: StatusAppliedFn;
+  /** 「强制位移之后」（2026-12-19，给对策翻倍用）：见 `DisplacedFn` */
+  onDisplaced?: DisplacedFn;
   /**
    * 免疫不超过此等级的负面状态（1 = 免疫一级 debuff：中毒 / 灼烧 / 减速 / 诅咒；
    * 咒缚 / 迟缓 / 熔甲等二级及以上负面状态照常生效）。

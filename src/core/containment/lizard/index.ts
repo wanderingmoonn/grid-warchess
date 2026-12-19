@@ -8,6 +8,7 @@ import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
 import { LIZARD_DEF } from './data.ts';
 import { LIZARD_ABILITIES } from './abilities.ts';
+import { LIZARD_COUNTER_ABILITIES } from './counter.ts';
 import { LIZARD_HOOKS_REAL } from './hooks.ts';
 import { reviveLizard } from './revive.ts';
 import { LIZARD_AI } from './ai.ts';
@@ -24,7 +25,7 @@ export const LIZARD_HOOKS: ExpansionHooks = {
 
 export const LIZARD_MODULE = {
   units: [LIZARD_DEF] as UnitTypeDef[],
-  abilities: LIZARD_ABILITIES as AbilityDef[],
+  abilities: [...LIZARD_ABILITIES, ...LIZARD_COUNTER_ABILITIES] as AbilityDef[],
   unitAi: [LIZARD_AI] as UnitAiProfile[],
   marks: [] as MarkKindDef[],
   hooks: LIZARD_HOOKS,

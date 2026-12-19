@@ -10,6 +10,8 @@ import { refreshMemory, attacksPerTurn, effectiveStats, applyAction, applyUnitAi
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { counterDepthOf, setCounterDepth, bumpCounter } from '../../../src/core/containment/lizard/counter.ts';
+import { tryHunt, setHuntCooldown } from '../../../src/core/containment/elder/hunt.ts';
 import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
@@ -90,13 +92,14 @@ export function run() {
       const m2 = place2(s2, 'A', 'militia', 5, 6);
       const armor = effectiveStats(s2, m2).armor;
       assert.ok(armor >= 1, '目标有护甲');
-      // 伤害 = 护甲（没打穿）→ 翻倍
+      // 伤害 = 护甲（没打穿）→ 翻倍；同时「没杀死」也记一笔（第 3、7 条不互斥，2026-12-19 用户）
       ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor, api: abilityApi });
       assert.equal(adaptOf(l2).atkMul, 2, `伤害 ${armor} ≤ 护甲 ${armor} → 攻击翻倍`);
+      assert.equal(pendingAttacksOf(l2), 1, '没杀死也同时记「下回合攻次+1」（不互斥）');
       // 伤害 > 护甲（打穿了，但没打死）→ 不翻倍、只记「下回合攻次+1」
       ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor + 1, api: abilityApi });
       assert.equal(adaptOf(l2).atkMul, 2, '打穿护甲就不翻倍');
-      assert.equal(pendingAttacksOf(l2), 1, '打穿了但没杀死 → 记一笔下回合攻次+1');
+      assert.equal(pendingAttacksOf(l2), 2, '再记一笔 → 下回合攻次共 +2');
     }
     /*
      * 没杀死（target.hp>0）→ 记下「下回合 +1」，**本回合有效次数不变**（作者 2026-12-17 确认：
@@ -105,15 +108,16 @@ export function run() {
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
     assert.equal(adaptOf(l).attacksPlus, 0, '没杀死 → 本回合不立即加（待下回合）');
     assert.equal(attacksPerTurn(s, l), 1, '本回合有效攻击次数仍是 1');
-    assert.equal(pendingAttacksOf(l), 1, '待下回合生效 1 次');
-    // 同一回合又砍一刀没杀死 → 累加到 2，但本回合仍只有 1 次
+    // 这之前 0 伤害那一刀也记了「没杀死」（第3、7条不互斥）→ 待生效 2 次
+    assert.equal(pendingAttacksOf(l), 2, '0 伤害没杀死 → 也记「下回合攻次+1」（不互斥）');
+    // 同一回合又砍一刀没杀死 → 累加到 3，但本回合仍只有 1 次
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
     assert.equal(attacksPerTurn(s, l), 1, '同回合连砍，本回合次数不变');
-    assert.equal(pendingAttacksOf(l), 2, '两刀都没杀死 → 待下回合 +2');
+    assert.equal(pendingAttacksOf(l), 3, '三刀都没杀死 → 待下回合 +3');
     // 跨过回合（turn 推进）→ 待生效转正
     const before = attacksPerTurn(s, l);
-    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 2, '下一回合开始结算待生效次数');
-    assert.equal(attacksPerTurn(s, l), before + 2, '下回合攻击次数 +2（有效 3）');
+    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 3, '下一回合开始结算待生效次数');
+    assert.equal(attacksPerTurn(s, l), before + 3, '下回合攻击次数 +3（有效 4）');
     assert.equal(pendingAttacksOf(l), 0, '结算后待生效清零');
     assert.equal(flushNextTurnAttacks(l, s.turn + 1), 0, '同一回合再结算不重复加');
   });
@@ -433,6 +437,51 @@ export function run() {
     assert.ok(atk, '有可打的别的席位目标');
     assert.notEqual(atk.targetId, l2.id, '同席的另一只孽蜥不是目标');
     assert.equal(atk.targetId, foe.id, '打的是别的席位的单位');
+  });
+
+  test('对策·负面状态抗性：第一次挨负面状态长出深度 1；每次没挡住翻倍；超过施加方深度后挡住；封顶 10000', () => {
+    const s = flat();
+    const l = place2(s, 'A', 'immortal-lizard', 5, 5);
+    const wx = place2(s, 'B', 'wax-effigy', 5, 4);
+    const ab = abilityById('wax-melt-armor'); // 熔甲深度 200
+    let depth = 0;
+    for (let i = 1; i <= 10; i += 1) {
+      ab.hooks.onStrike[0].apply({ state: s, self: wx, target: l, damage: 1, api: abilityApi });
+      depth = counterDepthOf(l, 'lizard-counter-debuff');
+      if (i === 1) assert.equal(depth, 1, '第一次被施加负面状态：长出「负面状态抗性」深度 1');
+      else assert.ok(depth >= 1, '长出来后一直是这条能力');
+    }
+    assert.ok(depth > 200, '一直没挡住就一直翻倍（最终压过熔甲 200）');
+    assert.ok(l.extraAbilities.includes('lizard-counter-debuff'), '对策能力挂在 extraAbilities 上');
+    // 挡住后再挨同一招：不再翻倍（因为没贴上 = 没「获得」）
+    const before = depth;
+    ab.hooks.onStrike[0].apply({ state: s, self: wx, target: l, damage: 1, api: abilityApi });
+    assert.equal(counterDepthOf(l, 'lizard-counter-debuff'), before, '挡住之后不再翻倍');
+    // 封顶 10000
+    const a = adaptOf(l); void a;
+    setCounterDepth(l, 'lizard-counter-debuff', 8192);
+    bumpCounter(l, 'lizard-counter-debuff');
+    assert.equal(counterDepthOf(l, 'lizard-counter-debuff'), 10000, '翻倍封顶在无限适应的深度 10000');
+  });
+
+  test('对策·空间抗性：被恐怖老人捕猎（强制位移，深度 100）第一次长出深度 1，翻倍到 128 后挡住捕猎', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    const l = place2(s, 'A', 'immortal-lizard', 5, 6);
+    l.hp = 5;
+    refreshMemory(s);
+    let caughtCount = 0;
+    for (let i = 0; i < 12; i += 1) {
+      setHuntCooldown(e, 0);
+      const caught = tryHunt(s, e, abilityApi);
+      if (caught.length > 0) caughtCount += 1;
+      if (l.board === 'pocket-dim') { l.board = 'earth'; l.x = 5; l.y = 6; }
+      if (i === 0) assert.equal(counterDepthOf(l, 'lizard-counter-displace'), 1, '第一次被强制位移：长出「空间抗性」深度 1');
+    }
+    const depth = counterDepthOf(l, 'lizard-counter-displace');
+    assert.ok(depth >= 128, '一直没挡住就一直翻倍');
+    assert.ok(caughtCount < 12, '深度超过施加方(100)后就再没被拖走');
+    assert.equal(l.board, 'earth', '最后留在原地（捕猎被挡住）');
   });
 
   test('不灭孽蜥能砸任何城（它在 @immortal-lizard 席，谁的城都是敌人）；普通兵仍不能砸自己阵营的城', () => {
