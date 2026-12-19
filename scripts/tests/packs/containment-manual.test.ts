@@ -121,7 +121,7 @@ export function run() {
     assert.equal(text.includes('凝视'), false, '凝视还没解锁（第一关没打）');
     // 注意：鸡人有自己的词条「亡语·留卵」——这里只能断言雕像那条规则特有的别的词（粉末 / 复活）
     assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语还没解锁');
-    assert.equal(text.includes('锁血'), false, '增殖蜡像还没解锁');
+    assert.equal(text.includes('全场同类蜡像只剩'), false, '增殖蜡像还没解锁');
     assert.equal(d.body.querySelectorAll('template').length > 0, true, '原文留在模板里等解锁');
     /* 标点保留：黑块之间还能看到逗号/句号/冒号（文字、数字才涂） */
     const sample = d.querySelector('.pack-notes li .m-gate');
@@ -135,13 +135,13 @@ export function run() {
     const text = d.body.textContent ?? '';
     assert.equal(text.includes('凝视'), true, '凝视词条已显示');
     assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
-    assert.equal(text.includes('锁血'), false, '蜡像（第二关）仍未解锁');
+    assert.equal(text.includes('全场同类蜡像只剩'), false, '蜡像（第二关）仍未解锁');
   });
 
   test('规则书页面：通了第二关 → 增殖蜡像整章显示', () => {
     const d = openManual(pageHtml, ['containment-2']);
     const text = d.body.textContent ?? '';
-    assert.equal(text.includes('锁血'), true, '增殖蜡像规则已显示');
+    assert.equal(text.includes('全场同类蜡像只剩'), true, '增殖蜡像规则已显示');
     assert.equal(text.includes('同化'), true, '增殖蜡像同化已显示');
     assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
     assert.equal(text.includes('适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');

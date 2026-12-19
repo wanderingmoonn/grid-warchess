@@ -1,0 +1,176 @@
+/**
+ * 瘦长鬼影 · 单兵 AI（2026-12-19）。
+ *
+ * 口径（作者）：
+ *   · **被看到的单位按顺序记仇**（hooks 里做）；这里按名单**第一个还活着的**目标行动：
+ *     走到目标旁边（射程 1）用 4 段高攻打死；离得越远移动力越大（modifyMove 加成）；
+ *     地形/敌军都穿得过（terrainPhase + passThrough）；走不动（被墙挡住打不到）时朝它走；
+ *   · **连线上挡路的先打**：与目标直线连线上，第一个挡路的单位（建筑/城市/别的单位）→ 走过去打到它 → 打死再继续；
+ *   · **没有目标**：在相邻 2 格来回踱步（`custom['slender:pace']`，确定性随机挑方向，不横跳）。
+ *
+ * 行动纪律同孽蜥：一回合把 4 段打满（`attacksLeft` 还有剩就继续打）。
+ */
+import type { Action, Unit } from '../../types.ts';
+import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
+import { boardIdOf } from '../../board.ts';
+import { reachableTilesOf, sameTeam } from '../../query.ts';
+import { SLENDER } from './data.ts';
+import { firstAliveTarget, targetsOf } from './targets.ts';
+import { firstBlockerOnLine, lineBetween, type LineBlocker } from './line.ts';
+
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
+  Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+/** 踱步状态：相邻两格 + 当前在哪一格 */
+export const PACE_KEY = 'slender:pace';
+type Pace = { ax: number; ay: number; bx: number; by: number; atB: boolean; turn: number };
+
+function paceOf(u: Unit): Pace | null {
+  const p = (u.custom as Record<string, unknown> | undefined)?.[PACE_KEY] as Pace | undefined;
+  if (p && typeof p === 'object' && typeof p.ax === 'number' && typeof p.bx === 'number') return p;
+  return null;
+}
+
+function setPace(u: Unit, p: Pace | null): void {
+  const c: Record<string, unknown> = { ...(u.custom ?? {}) };
+  if (!p) delete c[PACE_KEY];
+  else c[PACE_KEY] = p;
+  u.custom = c;
+}
+
+/** 这一回合能走到的落点（引擎可达集；含步耗，不含原地） */
+function steps(c: UnitAiCtx): Array<{ x: number; y: number; d: number }> {
+  const board = boardIdOf(c.unit);
+  const reach = reachableTilesOf(c.state, c.unit);
+  const out: Array<{ x: number; y: number; d: number }> = [];
+  if (!reach || reach.size === 0) return out;
+  const w = c.state.boards?.[board]?.w ?? c.state.w;
+  for (const [i, cost] of reach) {
+    const x = i % w;
+    const y = Math.floor(i / w);
+    if (x === c.unit.x && y === c.unit.y) continue;
+    out.push({ x, y, d: cost });
+  }
+  return out;
+}
+
+function canStand(c: UnitAiCtx, x: number, y: number): boolean {
+  return c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type);
+}
+
+/** 这回合还剩几次攻击（和孽蜥同口径） */
+function attacksRemaining(c: UnitAiCtx): number {
+  if (c.unit.acted) return 0;
+  return Math.max(0, c.unit.attacksLeft ?? c.api.attacksPerTurn(c.state, c.unit));
+}
+
+/** 朝一个坐标走一步（够得着 → ATTACK 由调用方另判） */
+function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: string): UnitAiResult {
+  const me = c.unit;
+  const d = dist(target, me);
+  const spots = steps(c);
+  if (spots.length === 0) return { claim: { actions: [], reason: `${label}：走不动` } };
+  const best = spots
+    .map((sp) => ({ sp, d: dist(target, sp) }))
+    .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
+  if (best.d >= d && !(best.sp.x === target.x && best.sp.y === target.y)) {
+    // 走不到更近的地方；看能不能走到贴脸的格子（打得到）
+    return { claim: { actions: [], reason: `${label}：走不到` } };
+  }
+  return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action], reason: label } };
+}
+
+/** 打一个目标（同图、活着、能用 ATTACK 选它） */
+function attackTarget(c: UnitAiCtx, target: Unit, label: string): UnitAiResult {
+  const me = c.unit;
+  const range = c.def.range ?? 1;
+  if (dist(target, me) <= range) {
+    return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
+  }
+  return moveToward(c, target, label);
+}
+
+/** 挡路者：是城市/建筑就 SIEGE 还是 ATTACK？——单位建筑走 ATTACK（targetId），城市走 SIEGE */
+function attackBlocker(c: UnitAiCtx, b: LineBlocker, label: string): UnitAiResult {
+  const me = c.unit;
+  const range = c.def.range ?? 1;
+  if (b.kind === 'city') {
+    const city = b.city;
+    // 走到城边上 / 直接砸
+    if (dist({ x: city.x, y: city.y }, me) <= range + (city.size - 1)) {
+      return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: label } };
+    }
+    return moveToward(c, { x: city.x, y: city.y }, label);
+  }
+  // 建筑/单位
+  return attackTarget(c, b.unit, label);
+}
+
+/** 相邻 2 格来回挪（确定性随机挑方向） */
+function pace(c: UnitAiCtx): UnitAiResult {
+  const me = c.unit;
+  if (me.moved) return { claim: { actions: [], reason: '瘦长鬼影：踱步（这回合已挪）' } };
+  let p = paceOf(me);
+  const here = { x: me.x, y: me.y };
+  // 当前不在两格里的任何一格 → 重新挑一对相邻格
+  if (!p || !((p.ax === here.x && p.ay === here.y) || (p.bx === here.x && p.by === here.y))) {
+    const dirs: Array<[number, number]> = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    let idSum = 0;
+    for (let i = 0; i < me.id.length; i += 1) idSum += me.id.charCodeAt(i);
+    const salt = me.x * 97 + me.y * 61 + idSum;
+    const start = c.api.hashPick(c.state, salt, dirs.length) % dirs.length;
+    let chosen: [number, number] | null = null;
+    for (let k = 0; k < dirs.length; k += 1) {
+      const [dx, dy] = dirs[(start + k) % dirs.length]!;
+      if (canStand(c, me.x + dx, me.y + dy)) { chosen = [dx, dy]; break; }
+    }
+    if (!chosen) return { claim: { actions: [], reason: '瘦长鬼影：踱步，四周没地方挪' } };
+    const bx = me.x + chosen[0];
+    const by = me.y + chosen[1];
+    p = { ax: me.x, ay: me.y, bx, by, atB: false, turn: c.state.turn ?? 0 };
+    setPace(me, p);
+  }
+  // 走到另一格去
+  const to = p.atB ? { x: p.ax, y: p.ay } : { x: p.bx, y: p.by };
+  const np: Pace = { ...p, atB: !p.atB, turn: c.state.turn ?? 0 };
+  setPace(me, np);
+  return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: to.x, y: to.y } as Action], reason: '瘦长鬼影：踱步' } };
+}
+
+export const SLENDER_AI: UnitAiProfile = {
+  id: 'slender-stalk',
+  handler: (c: UnitAiCtx): UnitAiResult => {
+    const me = c.unit;
+    if (me.type !== SLENDER) return { claim: { actions: [], reason: '瘦长鬼影：不是瘦长鬼影' } };
+
+    const target = firstAliveTarget(c.state, me);
+    if (!target) {
+      // 没目标 → 踱步（把旧名单清掉，不横跳）
+      if (targetsOf(me).length > 0) {
+        // 名单里全是死的：清空
+        me.custom = { ...(me.custom ?? {}) };
+        delete me.custom['slender:targets'];
+      }
+      return pace(c);
+    }
+
+    const left = attacksRemaining(c);
+
+    // 1) 直线连线上第一个挡路的 → 先打掉它
+    const blocker = firstBlockerOnLine(c.state, me, { x: target.x, y: target.y }, target.id);
+    if (blocker) {
+      if (left <= 0) return { claim: { actions: [], reason: '瘦长鬼影：挡路的还没清完（次数用光）' } };
+      return attackBlocker(c, blocker, `瘦长鬼影：打掉连线上挡路的 ${blocker.kind === 'city' ? '城市' : blocker.unit.type}`);
+    }
+
+    // 2) 没挡路的 → 走到目标旁边打
+    if (dist(target, me) <= (c.def.range ?? 1)) {
+      if (left > 0) return attackTarget(c, target, `瘦长鬼影：杀了 ${target.type}`);
+      return { claim: { actions: [], reason: '瘦长鬼影：打完了' } };
+    }
+    return moveToward(c, target, `瘦长鬼影：朝 ${target.type} 走`);
+  },
+};
+
+void sameTeam;
+void lineBetween;
