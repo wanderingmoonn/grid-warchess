@@ -190,7 +190,7 @@ function makeLevel(init: BattleInit): {
   sizesB: number[];
   /** C 席（守城战的攻方）的格子 */
   cellsC: Cell[];
-  /** 中立单位站的格子（隐藏席位 C） */
+  /** 中立单位站的格子（不占回合的席位 C，`seats.passive`） */
   neutralCells: Cell[];
 } {
   const w = init.size;
@@ -758,9 +758,9 @@ export function buildBattle(init: BattleInit): GameState {
   if (s.players.C) s.players.C.name = init.allyCity ? '攻方' : '中立';
 
   /*
-   * 中立单位：主人是隐藏席位 C。
+   * 中立单位：主人是不占回合的席位 C（`seats.passive`，2026-12-18 第 4 步）。
    *
-   * `moved/acted: true` 让它连"自己回合"都没有（隐藏席位本来也不轮）；
+   * `moved/acted: true` 让它连"自己回合"都没有（不占回合的席位本来也不轮）；
    * `countersLeft` 给足，是因为它永远等不到"自己回合开始"的重置——
    * 不给的话，反击一次就再也不还手了。
    */
