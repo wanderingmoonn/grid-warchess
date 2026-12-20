@@ -103,6 +103,7 @@ import {
 } from './config.ts';
 import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
+import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
 import {
@@ -201,7 +202,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -451,7 +452,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -2690,6 +2691,8 @@ export function crossesWater(def: UnitTypeDef): boolean {
 export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   if (def.domain === 'water') return navigable(terrain);
   if (passable(terrain)) return true;
+  // 两栖（2026-12-20 巨型海鳗）：水/深水/浅水/陆地/桥/城全都能待
+  if (hasFlag(def, 'amphibious')) return true;
   // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
   if (hasFlag(def, 'terrainPhase')) return true;
   // 掠水/飞行：水面、深水都能过（空中层连山都能过，这里只回答"水"这一档）
@@ -3868,7 +3871,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
   /*
    * 走进 (nx,ny) 这一步的基础步耗（2026-12-20 用户定，放宽到任意 n×n）：
    *   · 1×1 不变：只看落脚那一格（stepCostInto 原样）；
-   *   · n×n（n>1）：这一步**进入**的 n² 格各自地形步耗的**平均值，向上取整**。
+   *   · n×n（n>1）：这一步**进入**的 n² 格各自地形步耗的**平均值，四舍五入**（2026-12-20 作者改）。
    *     "进入的格子" = 新的 n×n 覆盖格（同层地形），不再只看锚点。
    *     水军 / 飞行 / 空中 / 穿墙这类本来就每格 1 步的，平均后还是 1；
    *     地面单位经过丘陵、爬坡时按覆盖格平均。
@@ -3882,15 +3885,23 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
       return { cost: stepCostInto(s, unit, curIdx, idxOn(s0, board, nx, ny), { waterUnit, flyer: flyer || air }), terrain: anchorTerrain };
     }
     if (waterUnit || flyer || air) return { cost: 1, terrain: anchorTerrain };
+    // 两栖单位（2026-12-20）：水/深水/浅水按水军价 1 步算，不按陆军的 99 平均进来
+    const amphibious = hasFlag(def, 'amphibious');
     let sum = 0;
     let count = 0;
     for (const c of cellsAt(nx, ny)) {
       const ft = tileAtOn(s0, board, c.x, c.y);
-      sum += stepCostBetween(s, null, waterUnit ? ft?.terrain ?? anchorTerrain : surfaceTerrain(ft ?? anchorTile));
+      const terrain = waterUnit ? ft?.terrain ?? anchorTerrain : surfaceTerrain(ft ?? anchorTile);
+      if (amphibious && (terrain === 'water' || terrain === 'deep' || terrain === 'shallow')) {
+        sum += 1;
+      } else {
+        sum += stepCostBetween(s, null, terrain);
+      }
       count += 1;
     }
     if (count === 0) return { cost: 99, terrain: anchorTerrain };
-    return { cost: Math.ceil(sum / count), terrain: anchorTerrain };
+    // 四舍五入（2026-12-20 作者改：向上取整太苛刻——1 格森林 + 8 格平原本来 1.11 步，向上取整要 2 步）
+    return { cost: Math.round(sum / count), terrain: anchorTerrain };
   };
 
   /**
@@ -4739,6 +4750,8 @@ function splashVictims(
     onBoard?: BoardId;
     /** 覆盖半径；缺省读兵种/武器。跨图的技能要自己给 */
     radius?: number;
+    /** 是否把覆盖到的敌方城市也当溅射对象（默认是；传 false 关掉） */
+    cities?: boolean;
   } = {},
 ): Array<{ unit: Unit; dmg: number }> {
   const radius = opts.radius ?? splashRadiusOf(s, attacker, opts.weapon?.splash ?? (opts.weapon ? 0 : undefined));
@@ -4772,7 +4785,33 @@ function splashVictims(
     if (dmg <= 0) continue;
     out.push({ unit: v, dmg });
   }
+  /*
+   * 2026-12-20 作者：**溅射也要伤城**（原来只循环单位，城墙只能靠 SIEGE 打）。
+   * 没有任何单位受害者的规则里城市也要挨溅射——这里把「溅射覆盖到的敌方城市」当成一份
+   * 打击对象附在列表后面（unit 字段放城——城市也是 BoardUnit）。调用方用 `isCityUnit`
+   * 判它走 `hurtCity` 而不是 `hurtUnit`。
+   */
+  if (opts.cities !== false) {
+    for (const c of s.cities) {
+      if (!isActiveCity(c)) continue;
+      if (sameTeam(s, c.owner, attacker.owner)) continue;
+      if (boardIdOf(c) !== board) continue;
+      if (skip.has(c.id)) continue;
+      if (!coversAnySplashCell(c, covered, s, board)) continue;
+      const dmg = Math.floor(strikeDamage(s, attacker, c, opts.weapon, undefined, true) * ratio);
+      if (dmg <= 0) continue;
+      out.push({ unit: c as unknown as Unit, dmg });
+    }
+  }
   return out;
+}
+
+/** 城市的任一格是否落在溅射覆盖格集合里 */
+function coversAnySplashCell(c: City, covered: Set<number>, s: GameState, board: BoardId): boolean {
+  for (const t of cityTiles(c)) {
+    if (covered.has(idxOn(s, board, t.x, t.y))) return true;
+  }
+  return false;
 }
 
 /**
@@ -5924,6 +5963,11 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
       { excludeIds: [target.id] },
     );
     for (const v of splashed) {
+      if (isCityUnit(v.unit)) {
+        hurtCity(s, v.unit as unknown as City, v.dmg, b, 'splash');
+        splashNames.add(cityName(v.unit as unknown as City));
+        continue;
+      }
       hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
       splashNames.add(utype(s, v.unit.type).name);
       noteVictim(v.unit, v.dmg);
@@ -5935,6 +5979,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
       abilityApi.killUnit(s, target, b, `${utype(s, target.type).name} 被击毁`);
     }
     for (const v of splashed) {
+      if (isCityUnit(v.unit)) continue; // 城走 hurtCity，killUnit 不认城市
       if (v.unit.hp > 0) continue;
       if (!s.units.some((u) => u.id === v.unit.id)) continue;
       abilityApi.killUnit(s, v.unit, b, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
@@ -7161,6 +7206,8 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
      */
     runLevelEvents(s, result.state);
     settleCompletedBridges(result.state);
+    // 2026-12-20：本手有单位被挪过/地形变过 → 重算动态层（海鳗上岸/入水，见 stratum-hook）
+    refreshDynamicLayersAfterMove(result.state);
     /*
      * 出场通知收口（2026-12-18）：这一步里新冒出来的单位（招募/孵化/事件刷兵/…）
      * 可能从没走过 `fireUnitSpawned`。每步扫一遍 `s.units`，没通知过的补一次。
@@ -7318,6 +7365,10 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   if (rebuilding?.ruined) {
     finishCityRebuild(s, unit, rebuilding);
   }
+
+  // 2026-12-20：落定后按新位置重算「动态层」（海鳗：全身水/深水 → 水下层，否则普通层）。
+  // 只重算带 amphibious 能力的兵种（收容包注入的实现），别的单位不受影响。
+  refreshDynamicLayersAfterMove(s);
 
   return { ok: true, state: s, movePath };
 }
@@ -7571,6 +7622,11 @@ function doAttack(
     { hit: { x: hitX, y: hitY }, excludeIds: [defender.id], weapon: wpn ?? undefined },
   );
   for (const v of splashed) {
+    // 溅射波及到的城市（2026-12-20）：走 hurtCity（城墙扣耐久、破城结算），不按单位扣血
+    if (isCityUnit(v.unit)) {
+      hurtCity(s, v.unit as unknown as City, v.dmg, attacker, 'splash');
+      continue;
+    }
     // 每个受害者单独判一次：一座守御阵可能同时替好几个人挨溅射
     hurtUnit(s, v.unit, v.dmg, { source: attacker });
     // 波及也算"命中"：寒水镜冻一片、赤炎珠熔一片都靠这里
@@ -7588,6 +7644,7 @@ function doAttack(
 
   if (neutralBridge) {
     for (const v of splashed) {
+      if (isCityUnit(v.unit)) continue; // 城走 hurtCity（已在上面处理），不走 killUnit
       if (v.unit.hp <= 0) killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
     }
     finishStrike(s, attacker, wpn ?? undefined, wpnId);
@@ -7661,9 +7718,11 @@ function doAttack(
   // 击退之后
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.postStatus });
   const pushed = sctx.result.pushed;
+  const splashNameOf = (v: { unit: Unit }): string =>
+    isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : utype(s, v.unit.type).name;
   const splashText =
     splashed.length > 0
-      ? `，溅射 ${splashed.map((v) => utype(s, v.unit.type).name).join('、')}`
+      ? `，溅射 ${splashed.map(splashNameOf).join('、')}`
       : '';
   const statusText = statusTouched.length > 0 ? `，附带 ${statusTouched.join('、')}` : '';
   const pushText = pushed ? '，被推开 1 格' : '';
@@ -7737,6 +7796,7 @@ function doAttack(
 
   // 溅射打死的也走同一个出口（战报 / 沉船 / 亡语 / 击杀钩子都在里面）
   for (const v of splashed) {
+    if (isCityUnit(v.unit)) continue; // 城走 hurtCity，killUnit 不认城市
     if (v.unit.hp > 0) continue;
     killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
   }
@@ -7957,9 +8017,13 @@ function doSiege(
   const splashed = splashVictims(
     s, attacker,
     rect,
-    { hit, weapon },
+    { hit, weapon, excludeIds: [city.id] },
   );
   for (const v of splashed) {
+    if (isCityUnit(v.unit)) {
+      hurtCity(s, v.unit as unknown as City, v.dmg, attacker, 'splash');
+      continue;
+    }
     hurtUnit(s, v.unit, v.dmg, { source: attacker });
     if (v.unit.hp > 0) runSplashHooks(s, attacker, v.unit, v.dmg);
   }
@@ -7984,7 +8048,7 @@ function doSiege(
 
   const splashText =
     splashed.length > 0
-      ? `，溅射 ${splashed.map((v) => utype(s, v.unit.type).name).join('、')}`
+      ? `，溅射 ${splashed.map((v) => (isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : utype(s, v.unit.type).name)).join('、')}`
       : '';
   pushLog(
     s,
@@ -8003,7 +8067,7 @@ function doSiege(
     const byOwner = new Map<PlayerId, string[]>();
     for (const v of splashed) {
       const list = byOwner.get(v.unit.owner) ?? [];
-      list.push(utype(s, v.unit.type).name);
+      list.push(isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : utype(s, v.unit.type).name);
       byOwner.set(v.unit.owner, list);
     }
     for (const [owner, names] of byOwner) {
@@ -8015,6 +8079,7 @@ function doSiege(
   // 溅射打死的要走完整善后：删人、战报、沉船、击杀钩子。
   // 少这一段就会留下"血量 0 还站在场上"的兵——收口到 hurtUnit 时踩过这个坑。
   for (const v of splashed) {
+    if (isCityUnit(v.unit)) continue; // 城走 hurtCity，killUnit 不认城市
     if (v.unit.hp > 0) continue;
     killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
   }
@@ -10375,6 +10440,9 @@ registerVisionRadius((s, unit) => visionOf(s, unit));
 
 /** 给收容单兵 AI 用的**可达格**（同一把尺子：searchMovement，含地形/占位/扩展改价；2026-12-18） */
 registerReachableTiles((s, unit) => searchMovement(s, unit));
+
+/** 给收容单兵 AI 用的「能不能打到」（同一把尺子：canStrike；2026-12-20 海鳗 AI 用） */
+registerCanStrike((s, attacker, target) => canStrike(s, attacker, target));
 
 /**
  * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。

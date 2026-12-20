@@ -9,6 +9,9 @@
  * 写 `u.layer`（unitLayer 读它优先于兵种默认层）；换层后去掉多余的显式层字段
  *（`ground` 时删掉 `layer`，老存档/回放里地球单位本来就不写层）。
  * 不 import rules.ts（成环红线）；tileAtOn 是 query 的纯查询。
+ *
+ * 切层时机：不只在自己回合开始——**移动到哪一格就按落点切一��**（`hooks` 的
+ * `onUnitMoved` / rules 的 `refreshDynamicLayers`）；回合开始也重算一次。
  */
 import type { GameState, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
@@ -45,4 +48,28 @@ export function refreshEelLayer(s: GameState, u: Unit): 'underwater' | 'ground' 
     u.layer = 'underwater';
   }
   return layer;
+}
+
+
+/**
+ * 全图单位按当前位置重算动态层（2026-12-20）。
+ * 移动后（doMove 等把单位挪到新格子的动作）与回合开始调它——
+ * 否则海鳗游到岸上/入水后层还停在上一格的状态（水下层打架/上岸还潜着）。
+ *
+ * 只对**带 `amphibious` 能力**的兵种生效（`hasFlag` 判——海鳗的「两栖」能力）；
+ * `hasFlag` 由 rules 层传入（本文件夹不许 import rules.ts，防成环）。
+ */
+export function refreshDynamicLayers(
+  s: GameState,
+  isAmphibious: (def: import('../../types.ts').UnitTypeDef) => boolean,
+  only?: Unit,
+): void {
+  const list = only ? [only] : s.units;
+  for (const u of list) {
+    if (!u || u.hp <= 0) continue;
+    const def = s.unitTypes[u.type];
+    if (!def) continue;
+    if (!isAmphibious(def)) continue;
+    refreshEelLayer(s, u);
+  }
 }

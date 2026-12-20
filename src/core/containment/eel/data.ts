@@ -23,6 +23,7 @@ export const EEL_SEAT = '@giant-eel';
 export const EEL_MEMORY_AURA = 'eel-memory-aura';   // 记忆修改光环
 export const EEL_FEAR_AURA = 'eel-fear-aura';       // 恐惧光环
 export const EEL_REGENERATE = 'eel-regenerate';     // 超速恢复
+export const EEL_AMPHIBIOUS = 'eel-amphibious';     // 两栖：水陆都能待（不是单独的词条，只给引擎放行地形）
 
 /** 光环半径（作者定：两个都是 3） */
 export const EEL_AURA_RADIUS = 3;
@@ -57,5 +58,5 @@ export const EEL_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'eel-stalk',
-  abilities: [SUPER_SENSE, EEL_MEMORY_AURA, EEL_FEAR_AURA, EEL_REGENERATE],
+  abilities: [SUPER_SENSE, EEL_AMPHIBIOUS, EEL_MEMORY_AURA, EEL_FEAR_AURA, EEL_REGENERATE],
 };

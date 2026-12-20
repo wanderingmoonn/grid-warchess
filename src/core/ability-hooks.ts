@@ -1107,6 +1107,12 @@ export interface AbilityHooks {
   passThrough?: boolean;
   /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
   terrainPhase?: boolean;
+  /**
+   * 两栖：水陆都能待（2026-12-20 巨型海鳗）。
+   * `terrainWalkable` 放行**全部地形**（水/深水/浅水/陆地/桥/城）：海鳗全身水→水下层、
+   * 沾到浅水或陆地→普通层，两种地形都站得住；步耗按规则层口径（每步进入的 n² 格平均）。
+   */
+  amphibious?: boolean;
   /** 能不能掠水（飞行、跳跃） */
   crossesWater?: boolean;
   /** 在不在空中层（能和地面单位同格）。目前只有「飞行」 */

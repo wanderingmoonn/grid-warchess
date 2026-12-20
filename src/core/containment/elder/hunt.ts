@@ -9,7 +9,7 @@
  * 触发在 ELDER_HOOKS.onTurnStart：冷却 0 + 有达标猎物 → 释放（单兵 AI 只提移动/攻击）。
  */
 import type { GameState, Unit } from '../../types.ts';
-import { sameTeam } from '../../query.ts';
+import { sameTeam, distBetweenUnits } from '../../query.ts';
 import { ensurePocket, freePocketSpots, POCKET_BOARD } from './pocket.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
 import { ELDER_HUNT } from './data.ts';
@@ -23,8 +23,6 @@ export const HUNT_COOLDOWN = 3;
 /** 冷却存放键 */
 export const HUNT_CD_KEY = 'elder:huntCd';
 
-const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
-  Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
 /** 现在剩余冷却回合（0 = 可用） */
 export function huntCooldownOf(u: Unit): number {
@@ -58,7 +56,7 @@ export function huntPreyOf(s: GameState, elder: Unit): Unit[] {
       (u.board ?? 'earth') === myBoard &&
       // 同席同类（另一只恐怖老人）不是猎物：同类同席不互打（2026-12-19）
       !sameTeam(s, u.owner, elder.owner) &&
-      dist(u, elder) <= HUNT_RADIUS &&
+      distBetweenUnits(s, u, elder) <= HUNT_RADIUS &&
       isHuntPrey(s, u),
   );
 }

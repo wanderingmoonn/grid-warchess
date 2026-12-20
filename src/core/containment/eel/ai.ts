@@ -16,7 +16,7 @@
 import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
-import { distToUnit, distBetweenUnits, footprintOf, reachableTilesOf, sameTeam } from '../../query.ts';
+import { distToUnit, distBetweenUnits, footprintOf, reachableTilesOf, sameTeam, canStrikeOf } from '../../query.ts';
 import { EEL } from './data.ts';
 import { EEL_FORAGE_LEFT_KEY, lastEelRealState } from './hooks.ts';
 
@@ -111,22 +111,115 @@ function inReach(s: import('../../types.ts').GameState, eel: Unit, u: Unit): boo
   return distBetweenUnits(s, eel, u) <= range;
 }
 
-/** 走到某目标（曼哈顿最近的锚点），够得着就打 */
-function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: string): UnitAiResult {
-  const me = c.unit;
-  const real = lastEelRealState() ?? c.state;
-  const realMe = real.units.find((u) => u.id === me.id) ?? me;
+/** 真的能打（先问引擎 canStrike：射程、层、地形、恐惧封攻都在里面）；没注入时退回按距离估 */
+function canHit(s: import('../../types.ts').GameState, me: Unit, u: Unit): boolean {
+  const real = canStrikeOf(s, me, u);
+  if (real !== null) return real;
+  return inReach(s, me, u);
+}
+
+/** 当前这只海鳗这一回合能走到的落点（含原地；均来自真局） */
+function spotsOf(real: import('../../types.ts').GameState, realMe: Unit): Array<{ x: number; y: number; d: number }> {
   const board = boardIdOf(realMe);
   const w = boardOf(real, board).w;
   const reach = reachableTilesOf(real, realMe);
-  const spots: Array<{ x: number; y: number; d: number }> = [];
+  const spots: Array<{ x: number; y: number; d: number }> = [{ x: realMe.x, y: realMe.y, d: 0 }];
   for (const [i, cost] of reach) {
     const x = i % w;
     const y = Math.floor(i / w);
     if (x === realMe.x && y === realMe.y) continue;
     spots.push({ x, y, d: cost });
   }
-  if (spots.length === 0) return { claim: { actions: [], reason: `${label}：走不动` } };
+  return spots;
+}
+
+/**
+ * 「先移动，再攻击」（2026-12-20 作者）：引擎里攻击同时置 moved（不能先打再走、只能先走再打），
+ * 而且攻击这一下会吃掉 moved。目标当前就在射程里也**先挪到打完能站的水域/更优位置**——
+ * 这里按优先级：① 能站到「打完就栖息在水域里」的位置 → 走过去再打；
+ * ② 否则走一步能打着的落点（离目标最近的）→ 走过去再打；
+ * ③ 走不到能打的落点 → 原地打（够得着就打）；
+ * ④ 都打不到 → 朝目标走。
+ * 返回 { actions: [MOVE?, ATTACK?] }：MOVE 在前、ATTACK 在后。
+ */
+function approachAndAttack(
+  c: UnitAiCtx,
+  target: Unit,
+  real: import('../../types.ts').GameState,
+  realMe: Unit,
+  water: EelWater | null,
+  label: string,
+): UnitAiResult {
+  const me = c.unit;
+  const spots = spotsOf(real, realMe);
+  const canAttackNow = canHit(real, realMe, target);
+  // 哪些落点「站过去能打到」
+  const hitSpots = spots.filter((sp) => {
+    if (sp.x === realMe.x && sp.y === realMe.y) return canAttackNow;
+    const probe: Unit = { ...realMe, x: sp.x, y: sp.y };
+    return canHit(real, probe, target);
+  });
+  // ① 打完就栖息在水域里的落点（能完全装下 3×3 的水）
+  if (water) {
+    const habitat = hitSpots
+      .filter((sp) => alreadyInWaterAt(real, realMe, sp.x, sp.y))
+      .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x)[0];
+    if (habitat) {
+      if (habitat.x === realMe.x && habitat.y === realMe.y) {
+        return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
+      }
+      return {
+        claim: {
+          actions: [
+            { type: 'MOVE', unitId: me.id, x: habitat.x, y: habitat.y } as Action,
+            { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+          ],
+          reason: `${label}（先游到水域再打）`,
+        },
+      };
+    }
+  }
+  // ② 走一步能打着的落点：离目标最近（同距取步耗小的）
+  const gapOf = (x: number, y: number): number => {
+    const n = footprintOf(real, realMe);
+    const gx = Math.max(0, Math.max(target.x - (x + n - 1), x - target.x));
+    const gy = Math.max(0, Math.max(target.y - (y + n - 1), y - target.y));
+    return gx + gy;
+  };
+  const moveHit = hitSpots
+    .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
+    .sort((a, b) => gapOf(a.x, a.y) - gapOf(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
+  if (moveHit && (!canAttackNow || gapOf(moveHit.x, moveHit.y) < gapOf(realMe.x, realMe.y))) {
+    return {
+      claim: {
+        actions: [
+          { type: 'MOVE', unitId: me.id, x: moveHit.x, y: moveHit.y } as Action,
+          { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+        ],
+        reason: label,
+      },
+    };
+  }
+  // ③ 原地够得着 → 打
+  if (canAttackNow) {
+    return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
+  }
+  // ④ 都打不到 → 朝目标走（离目标更近的落点）
+  const best = spots
+    .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
+    .sort((a, b) => gapOf(a.x, a.y) - gapOf(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
+  if (best && gapOf(best.x, best.y) < gapOf(realMe.x, realMe.y)) {
+    return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action], reason: label } };
+  }
+  return { claim: { actions: [], reason: `${label}：走不到` } };
+}
+
+/** 走到某坐标（曼哈顿最近的锚点） */
+function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: string): UnitAiResult {
+  const me = c.unit;
+  const real = lastEelRealState() ?? c.state;
+  const realMe = real.units.find((u) => u.id === me.id) ?? me;
+  const spots = spotsOf(real, realMe);
   const origin = realMe;
   const gap = (x: number, y: number): number => {
     const n = footprintOf(real, realMe);
@@ -135,20 +228,13 @@ function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: strin
     return gx + gy;
   };
   const curGap = gap(origin.x, origin.y);
-  const best = spots.sort((a, b) => gap(a.x, a.y) - gap(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0]!;
-  if (gap(best.x, best.y) >= curGap) {
+  const best = spots
+    .filter((sp) => !(sp.x === origin.x && sp.y === origin.y))
+    .sort((a, b) => gap(a.x, a.y) - gap(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
+  if (!best || gap(best.x, best.y) >= curGap) {
     return { claim: { actions: [], reason: `${label}：走不到` } };
   }
   return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action], reason: label } };
-}
-
-/** 攻击一个单位（够得着直接打，够不着靠近） */
-function attackUnit(c: UnitAiCtx, target: Unit, s: import('../../types.ts').GameState, label: string): UnitAiResult {
-  const me = c.unit;
-  if (inReach(s, me, target)) {
-    return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
-  }
-  return moveToward(c, target, label);
 }
 
 /** 当前所在格是不是最好的水域栖息点 */
@@ -156,21 +242,26 @@ function atWater(eel: Unit, water: EelWater): boolean {
   return eel.x === water.x && eel.y === water.y;
 }
 
-/** 哪些格子（锚点）已经能把 3×3 全浸在水里（用于判断"已经栖息在水域里"） */
-function alreadyInWater(s: import('../../types.ts').GameState, eel: Unit): boolean {
+/** 锚点在 (ax,ay) 时 3×3 是否全在水/深水里 */
+function alreadyInWaterAt(s: import('../../types.ts').GameState, eel: Unit, ax: number, ay: number): boolean {
   const board = boardIdOf(eel);
   const grid = boardOf(s, board);
   const n = footprintOf(s, eel);
   for (let dy = 0; dy < n; dy += 1) {
     for (let dx = 0; dx < n; dx += 1) {
-      const x = eel.x + dx;
-      const y = eel.y + dy;
+      const x = ax + dx;
+      const y = ay + dy;
       if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) return false;
       const t = grid.tiles[y * grid.w + x];
       if (!t || !isWater(t.terrain)) return false;
     }
   }
   return true;
+}
+
+/** 哪些格子（锚点）已经能把 3×3 全浸在水里（用于判断"已经栖息在水域里"） */
+function alreadyInWater(s: import('../../types.ts').GameState, eel: Unit): boolean {
+  return alreadyInWaterAt(s, eel, eel.x, eel.y);
 }
 
 /** 档路者：在水域栖息路上挡住它的单位/建筑（敌方、同层、占住去路）——先朝它打 */
@@ -215,7 +306,7 @@ export const EEL_AI: UnitAiProfile = {
       const targets = visibleUnits(real, realMe, vis);
       if (targets.length === 0) return { claim: { actions: [], reason: '巨型海鳗：狂暴，视野内没有目标' } };
       const nearest = targets.sort((a, b) => distBetweenUnits(real, realMe, a) - distBetweenUnits(real, realMe, b))[0]!;
-      return attackUnit(c, nearest, real, `巨型海鳗：狂暴，杀视野内的 ${nearest.type}`);
+      return approachAndAttack(c, nearest, real, realMe, null, `巨型海鳗：狂暴，杀视野内的 ${nearest.type}`);
     }
 
     // 1）觅食：击杀视野内最近的 3 个非建筑单位（配额 > 0）
@@ -224,7 +315,7 @@ export const EEL_AI: UnitAiProfile = {
       const targets = visibleUnits(real, realMe, vis).filter((u) => u.owner !== realMe.owner);
       if (targets.length > 0) {
         const nearest = targets.sort((a, b) => distBetweenUnits(real, realMe, a) - distBetweenUnits(real, realMe, b))[0]!;
-        return attackUnit(c, nearest, real, `巨型海鳗：觅食，杀视野内最近的 ${nearest.type}`);
+        return approachAndAttack(c, nearest, real, realMe, water, `巨型海鳗：觅食，杀视野内最近的 ${nearest.type}`);
       }
     }
 
@@ -235,7 +326,7 @@ export const EEL_AI: UnitAiProfile = {
 
     // 3）走向最大水域；路上有挡路的先打
     const blocker = blockerOnPath(real, realMe, water);
-    if (blocker && inReach(real, realMe, blocker)) {
+    if (blocker && canHit(real, realMe, blocker)) {
       return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: blocker.id } as Action], reason: `巨型海鳗：清掉挡路的 ${blocker.type}` } };
     }
     if (atWater(realMe, water)) return { claim: { actions: [], reason: '巨型海鳗：已到水域' } };

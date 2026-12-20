@@ -162,7 +162,8 @@
 
 ### 9.2 n×n 占地与步耗（作者 2026-12-20 放宽：占地边长**任意正整数**，不再限 1|2）
 - `types.ts`：`footprint?: number`（任意正整数）；`query.ts` `footprintOf` 读任意正整数（`custom['footprint']` 与兵种表都是）；把 `=== 2` 写死处改成按 `n` 判（`armor.ts` / `expansions.ts` / `naval-packs.ts` / `campaign-mines.ts` / `info.ts` / UI 面板与标题预览）。
-- `searchMovement` 的 `stepCostInto`：现在只看**锚点**那一格。改成对 n×n 单位：算它这一步「进入」的所有格子（新的 n×n 覆盖格）各自的地形步耗 → **平均向上取整** `ceil(sum/n²)`。
-  - 1×1 不变（和以前一样 = 那一格的步耗 + 爬坡等）。
-  - 水/深水是水军 1；陆地按地形价（丘陵 2、林 1……）。
-  - `moveCost` / `moveCostMul` 钩子仍作用在（平均后的）这一步上。
+- `searchMovement` 的 `stepBaseCost`（2026-12-20 已做）：n×n 单位每步取它这一步「进入」的 n² 格地形价（`stepCostBetween`）的**平均值，四舍五入**（作者 12-20 改：向上取整太苛刻）。1×1 不变；水军/飞行/空中固定 1；两栖（海鳗）时水/深水/浅水格按 1 计入平均；`moveCost`/`moveCostMul` 仍作用在平均后的这一步上。
+- 2026-12-20 补：**两栖能力**（`amphibious` flag，海鳗专有）：`terrainWalkable` 放行全部地形（水/深水/浅水/陆地/桥/城）；动态层按落点重算（`doMove` 落定后 + `applyAction` 收尾调 `refreshDynamicLayersAfterMove`，收容包经 `stratum-hook.ts` 注入）；出场（`onUnitSpawned`）也按落点切层。
+- 2026-12-20 补：**溅射伤城**（作者拍板「所有单位的溅射都伤城」）：`splashVictims` 把覆盖到的敌方活跃城市也当溅射对象（半伤比例同单位）；`doAttack` / 反应射击 / `doSiege` 的溅射循环里城市走 `hurtCity`（城墙扣耐久），不走 `hurtUnit`/`killUnit`；攻城本身排除被攻那座城（`excludeIds: [city.id]`）。规则书「溅射」节同步加了一句。
+- 2026-12-20 补：**光环适配 n×n**：核心数值光环（`auras.ts` 全部）本来就用 `distBetweenUnits`（矩形最近边）→ 3×3 从整个身体外缘起算；恐怖老人「衰朽光环」和「捕猎」原来自写 `|dx|+|dy|`（按锚点），已改成 `distBetweenUnits`。海鳗自己的两个光环用 `distBetweenUnits`。
+- 2026-12-20 补：**海鳗 AI 先走再打**（`approachAndAttack`）：引擎里攻击同时置 `moved`（只能先走再打），所以 AI 给出 `[MOVE, ATTACK]` 序列：先站到「打完能栖息的水域」或「能打到的最近落点」再打；`query.canStrikeOf`（rules 注入 `canStrike`）判「真能打到」。

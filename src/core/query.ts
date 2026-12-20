@@ -372,6 +372,23 @@ export function reachableTilesOf(s: GameState, unit: Unit): Map<number, number> 
 }
 
 /**
+ * 「这个兵站在这儿能不能打那个目标」——由规则层注入 `canStrike`（2026-12-20，给海鳗 AI 用）。
+ * 收容包不能 import rules.ts（成环红线），但 AI 需要和引擎同一把尺子判「够不够得着」
+ *（含射程、层、地形、恐惧封攻等），否则会提出被规则层拒掉的动作。
+ * 没注入时退化成按射程 + 身体距离估（老行为）。
+ */
+let strikeReader: ((s: GameState, attacker: Unit, target: Unit) => boolean) | null = null;
+
+export function registerCanStrike(fn: (s: GameState, attacker: Unit, target: Unit) => boolean): void {
+  strikeReader = fn;
+}
+
+/** 能不能打（够得着）；没注入时返回 false 让调用方走自己的距离估算 */
+export function canStrikeOf(s: GameState, attacker: Unit, target: Unit): boolean | null {
+  return strikeReader ? strikeReader(s, attacker, target) : null;
+}
+
+/**
  * 视野半径判定：**曼哈顿距离**。
  *
  * 本作所有"几格"的口径都是曼哈顿（移动、攻击、威胁圈），视野原来写成

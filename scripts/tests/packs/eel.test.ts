@@ -10,6 +10,7 @@ import { refreshMemory, attacksPerTurn, applyAction, abilityApi, addSeat, movePo
 import { footprintOf, tilesOfUnit, coversTile, distBetweenUnits } from '../../../src/core/query.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { placeUnit } from '../../../src/core/sandbox.ts';
 import {
   EEL,
   EEL_DEF,
@@ -99,15 +100,21 @@ function run() {
     assert.equal(distBetweenUnits(s, { ...one, x: 8, y: 4 }, eel), 2, '再隔一格 = 距离 2');
   });
 
-  test('E2 n×n 步耗：进入的 9 格地形步耗平均后向上取整（森林价 2、平原 1 → 平均向上取整）', () => {
+  test('E2 n×n 步耗：进入的 9 格地形步耗平均后四舍五入（森林价 2、平原 1 → 平均后四舍五入）', () => {
     const s = flat();
     const eel = place2(s, 'A', EEL, 2, 2);
     // 锚点移到 (3,2)：新进入的 3×3 里 1 格是森林（stepCostBetween = 2）、8 格平原（1）
-    // → 平均 (8×1 + 2)/9 = 1.11 → 向上取整 = 2。若只看锚点那一格（平原）会算出 1。
+    // → 平均 (8×1 + 2)/9 = 1.11 → 四舍五入 = 1（若向上取整会算 2）；
     setTerrain(s, 3 + 2, 2 + 2, 'forest');
     const reach = searchMovement(s, eel);
     const idx = 2 * s.w + 3;
-    assert.equal(reach.get(idx), 2, '1 格森林 + 8 格平原 → 步耗 ceil(10/9)=2（不再是锚点那一格的 1）');
+    assert.equal(reach.get(idx), 1, '1 格森林 + 8 格平原 → 平均 1.11 四舍五入 = 1（向上取整太苛刻）');
+    // 变成 5 格森林（+4 格平原）→ 平均 (4+10)/9 = 1.55 → 四舍五入 = 2
+    const s5 = flat();
+    const eel5 = place2(s5, 'A', EEL, 2, 2);
+    for (const [dx, dy] of [[2, 0], [1, 1], [2, 1], [0, 2], [1, 2]] as const) setTerrain(s5, 3 + dx, 2 + dy, 'forest');
+    const reach5 = searchMovement(s5, eel5);
+    assert.equal(reach5.get(2 * s5.w + 3), 2, '5 格森林 + 4 格平原 → 平均 1.55 四舍五入 = 2');
     // 全平原 → 平均 1 → 1 步
     const s2 = flat();
     const eel2 = place2(s2, 'A', EEL, 2, 2);
@@ -286,8 +293,11 @@ function run() {
       visible: new Set(),
     });
     assert.ok(claim, '有动作');
-    assert.equal(claim.actions[0].type, 'ATTACK', '觅食时攻击最近的单位');
-    assert.equal(claim.actions[0].targetId, prey.id, '目标是最近的那个');
+    // 先移动（能打到它的最优落点）再攻击：动作序列里最后一条是 ATTACK，目标是最近的那个
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(atk, '觅食时要攻击最近的单位');
+    assert.equal(atk.targetId, prey.id, '目标是最近的那个');
+    if (claim.actions.length > 1) assert.equal(claim.actions[0].type, 'MOVE', '先走再打：MOVE 在 ATTACK 前面');
     assert.equal(EEL_AI.id, 'eel-stalk', 'AI profile id');
   });
 
@@ -296,6 +306,8 @@ function run() {
     fillWater(s, 2, 2, 6, 6, 'water');
     const eel = place2(s, '@giant-eel', EEL, 3, 3);
     toEelSeat(s, eel);
+    // 真局要登记为 s（不登记的话 AI 会读上一组测试留下的真局——上一局的单位不在 s 里）
+    rememberEelState(s);
     const claim = unitAiClaimsOf({
       view: s,
       unit: eel,
@@ -309,6 +321,92 @@ function run() {
     });
     assert.ok(claim, '有动作');
     assert.equal(claim.actions.length, 0, '已在栖息水域 → 不动不主动攻击');
+  });
+
+  test('E10 上帝模式摆兵：海鳗能放进水里/陆地/浅水（两栖），放进水里立刻是水下层', () => {
+    const s = flat({ godMode: true });
+    // 铺一片 5×5 水
+    for (let dy = 0; dy < 5; dy += 1) for (let dx = 0; dx < 5; dx += 1) s.tiles[(4 + dy) * s.w + (2 + dx)].terrain = 'water';
+    const w = placeUnit(s, 'A', EEL, 3, 5);
+    assert.equal(w.ok, true, `水上要能摆：${w.ok ? '' : w.reason}`);
+    const eel = w.state.units.find((u) => u.type === EEL);
+    assert.ok(eel, '海鳗已摆上');
+    assert.equal(eel.layer, 'underwater', '3×3 全在水里 → 水下层');
+    // 陆地也能摆（两栖）
+    const l = placeUnit(s, 'A', EEL, 11, 12);
+    assert.equal(l.ok, true, `陆上要能摆：${l.ok ? '' : l.reason}`);
+    // 沾到浅水也站得住（浅水 → 普通层）
+    s.tiles[5 * s.w + 3].terrain = 'shallow';
+    const sh = placeUnit(s, 'A', EEL, 2, 4);
+    assert.equal(sh.ok, true, `浅水边上要能摆：${sh.ok ? '' : sh.reason}`);
+    const eelSh = sh.state.units.find((u) => u.type === EEL);
+    assert.equal(eelSh.layer, undefined, '沾到浅水 → 普通层');
+  });
+
+  test('E11 移动后自动切层：游进水里 → 水下层，再上岸 → 普通层', () => {
+    const s = flat();
+    // 一片 6×6 水在 (6,6)：x∈[6,11], y∈[6,11]
+    for (let dy = 0; dy < 6; dy += 1) for (let dx = 0; dx < 6; dx += 1) s.tiles[(6 + dy) * s.w + (6 + dx)].terrain = 'water';
+    // 海鳗在岸上 (3,7)：3×3 占 x∈[3,5],y∈[7,9] → 全陆地 → 普通层
+    const eel = place2(s, '@giant-eel', EEL, 3, 7);
+    toEelSeat(s, eel);
+    s.current = eel.owner;
+    refreshEelLayer(s, eel);
+    assert.notEqual(eel.layer, 'underwater', '起初在岸上');
+    // 走到 (6,7)：3×3 占 x∈[6,8],y∈[7,9] 全在水里 → 自动切水下层
+    const r1 = applyAction(s, { type: 'MOVE', unitId: eel.id, x: 6, y: 7 });
+    assert.equal(r1.ok, true, `游进水里：${r1.ok ? '' : r1.reason}`);
+    // applyAction 返回的是克隆后的新局面——要读 r1.state 里的那只海鳗
+    const eelIn = r1.ok ? r1.state.units.find((u) => u.id === eel.id) : null;
+    assert.ok(eelIn, '移动后海鳗还在');
+    assert.equal(eelIn.layer, 'underwater', '落进全水 3×3 → 自动切到水下层');
+    // 下一手（新回合）再走回岸上 (3,7)：又回普通层
+    const st2 = r1.ok ? r1.state : s;
+    st2.current = eel.owner;
+    const e2 = st2.units.find((u) => u.id === eel.id);
+    e2.moved = false;
+    e2.acted = false;
+    const r2 = applyAction(st2, { type: 'MOVE', unitId: eel.id, x: 3, y: 7 });
+    assert.equal(r2.ok, true, `上岸：${r2.ok ? '' : r2.reason}`);
+    const eelOut = r2.ok ? r2.state.units.find((u) => u.id === eel.id) : null;
+    assert.notEqual(eelOut.layer, 'underwater', '回到全陆地 → 普通层');
+  });
+
+  test('E12 光环以 3×3 身体外缘起算：锚点右侧 3 格内（身体边 + 3）都算、再远不算', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 4, 4);
+    toEelSeat(s, eel);
+    // 锚点 (4,4) 的 3×3 占 x∈[4,6]；x=9 的 1×1 到身体右缘 = 9-6 = 3（算在光环里）
+    // 若只看锚点 (4,4)，距离是 5 → 会被误判在光环外
+    const inEdge = place2(s, 'A', 'militia', 9, 5);
+    const outEdge = place2(s, 'A', 'militia', 10, 5);
+    // 用恐惧光环看谁被赶走：x=9 被赶、x=10 不被赶（不被赶的人位置不动）
+    const posIn = { x: inEdge.x, y: inEdge.y };
+    const posOut = { x: outEdge.x, y: outEdge.y };
+    settleFearAura(s, eel);
+    assert.ok(inEdge.x !== posIn.x || inEdge.y !== posIn.y, '身体右缘 3 格内 → 在光环内被吓跑');
+    assert.equal(outEdge.x, posOut.x, '离身体 4 格 → 光环外不动');
+    assert.equal(outEdge.y, posOut.y, '离身体 4 格 → 光环外不动');
+  });
+
+  test('E13 溅射伤城：溅射范围盖到的敌方城市掉城墙耐久（所有单位的溅射都一样）', () => {
+    const s = flat();
+    s.fog = false;
+    s.units = [];
+    // B 城 2×2 在 (8,8)
+    const city = { id: 'c1', owner: 'B', x: 8, y: 8, size: 2, hp: 500, maxHp: 500, armor: 4, era: 1, ruined: false };
+    s.cities.push(city);
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      s.tiles[(8 + dy) * s.w + (8 + dx)].terrain = 'city';
+      s.tiles[(8 + dy) * s.w + (8 + dx)].cityId = 'c1';
+    }
+    // 炮台（溅射 1）在城左边 (5,8)，城内 (8,8) 站一个 B 守军
+    const gun = place2(s, 'A', 'battery', 5, 8);
+    const guard = place2(s, 'B', 'militia', 8, 8);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: guard.id });
+    assert.equal(r.ok, true, r.ok ? '' : r.reason);
+    assert.ok(r.ok && r.state.cities[0].hp < 500, `溅射盖到的城应掉墙耐久（现 hp=${r.ok ? r.state.cities[0].hp : '?'}）`);
   });
 
   test('E9 海鳗数据在收容包：能力定义齐全（三个海鳗能力 + 超感知）', () => {

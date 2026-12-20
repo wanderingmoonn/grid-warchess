@@ -15,9 +15,10 @@ import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
 import { nextRandom } from '../../rng.ts';
-import { EEL, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN, EEL_FEAR_SEAL_KEY } from './data.ts';
+import { EEL, EEL_AMPHIBIOUS, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN, EEL_FEAR_SEAL_KEY } from './data.ts';
 import { settleEelAuras } from './auras.ts';
-import { refreshEelLayer } from './stratum.ts';
+import { refreshEelLayer, refreshDynamicLayers } from './stratum.ts';
+import { injectDynamicLayerRefresh } from '../common/stratum-hook.ts';
 
 /** custom 键：下一次觅食还剩几个「海鳗自己的回合」 */
 export const EEL_FORAGE_KEY = 'eel:forageLeft';
@@ -165,6 +166,15 @@ function fearSealReason(unit: Unit): string | null {
   return isEelFearSealed(unit) ? '被恐惧光环吓到，本回合无法攻击' : null;
 }
 
+/**
+ * 把「移动落定后按 amphibious 重算动态层」登记给规则层（2026-12-20）。
+ * 规则层只认「带 amphibious 能力的兵种」：在本局里就是海鳗（EEL_AMPHIBIOUS 能力的 hook 带 amphibious:true）。
+ * 用能力 id 判，不 import ability-registry（成环红线）。
+ */
+injectDynamicLayerRefresh((s) => {
+  refreshDynamicLayers(s, (def) => (def.abilities ?? []).includes(EEL_AMPHIBIOUS));
+});
+
 export const EEL_HOOKS: ExpansionHooks = {
   onUnitSpawned: (c) => {
     const u = c.unit;
@@ -172,6 +182,8 @@ export const EEL_HOOKS: ExpansionHooks = {
     if (typeof u.custom?.[EEL_FORAGE_KEY] !== 'number') {
       u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: randomInt(c.state, EEL_FORAGE_MIN, EEL_FORAGE_MAX) };
     }
+    // 出场就按落点切层（上帝模式/关卡摆在水里 → 立刻是水下层，不用等回合开始）
+    refreshEelLayer(c.state, u);
   },
   onTurnStart: (c) => {
     settleEelTurnStart({
