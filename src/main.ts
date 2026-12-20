@@ -363,6 +363,7 @@ appEl.innerHTML = `
           </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
+          <button class="zoom-btn idle-unit-btn" data-act="next-idle" data-ref="next-idle" title="定位下一个待命单位（快捷键 Tab）" hidden><span class="idle-unit-dot" aria-hidden="true"></span><span data-label>待命 0</span></button>
           ${boardAngleControlsHtml()}
           <button class="zoom-btn" data-act="zoom-fit" data-ref="zoom-fit" title="让整张图回到屏幕里">${uiIcon('fit')}<span data-label>适应</span></button>
           <button class="zoom-btn zoom-btn-icon" data-act="zoom-out" title="缩小" aria-label="缩小">${uiIcon('minus')}</button>
@@ -1695,8 +1696,44 @@ function queueTerrainPaint(): void {
   });
 }
 
+function actionableOwnUnits(): Unit[] {
+  const mine = me();
+  if (!mine || !myTurn() || watching() || replay || state.winner || godMode()) return [];
+  const out: Unit[] = [];
+  for (const u of state.units) {
+    if (u.owner !== mine || u.hp <= 0) continue;
+    if (boardIdOf(u) !== activeBoardId) continue;
+    const def = state.unitTypes[u.type];
+    if (!def || def.category === 'building') continue;
+    if (!u.moved || canAttack(u)) out.push(u);
+  }
+  return out;
+}
+
+function syncIdleUnitBadge(): void {
+  const btn = appEl.querySelector<HTMLButtonElement>('[data-ref="next-idle"]');
+  if (!btn) return;
+  const list = actionableOwnUnits();
+  btn.hidden = list.length === 0;
+  const label = btn.querySelector<HTMLElement>('[data-label]');
+  if (label) label.textContent = `待命 ${list.length}`;
+}
+
+function focusNextIdleUnit(): void {
+  const list = actionableOwnUnits();
+  if (list.length === 0) return;
+  const curId = selectedUnitId();
+  const curIdx = curId ? list.findIndex((u) => u.id === curId) : -1;
+  const next = list[(curIdx + 1) % list.length]!;
+  selectUnit(next);
+  const b = boardOf(state, activeBoardId);
+  const marker = angledBoardMarker(boardEl, next.x, next.y);
+  centerBoardCamera(marker ? { x: marker[0], y: marker[1] } : { x: (next.x + 0.5) / b.w, y: (next.y + 0.5) / b.h });
+}
+
 function render(): void {
   syncBgmForState(state, me());
+  syncIdleUnitBadge();
   if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
     boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
     !myTurn() || watching() || replay || starOpen || boardOperation.buildPlan || boardOperation.pendingSkill || boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan)) {
@@ -4920,6 +4957,10 @@ function handleAction(act: string, el: HTMLElement): void {
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
     replayPlayback.handleReplayAction(act, el);
+    return;
+  }
+  if (act === 'next-idle') {
+    focusNextIdleUnit();
     return;
   }
   // 星图是只读视图，不走对局那道闸（复盘里也要能开）
@@ -10746,6 +10787,16 @@ boardWrapEl.addEventListener('mouseleave', () => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) return;
+    const t = event.target as HTMLElement | null;
+    if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable)) return;
+    const list = actionableOwnUnits();
+    if (list.length === 0) return;
+    event.preventDefault();
+    focusNextIdleUnit();
+    return;
+  }
   if (event.key !== 'Escape' || document.querySelector('.modal-mask, .title-screen')) return;
   if (!boardOperation.combatAim && !boardOperation.combatInspectMode) return;
   clearCombatPreview();

@@ -1406,6 +1406,10 @@ export function openSetupPanel(
                 ${presetCard('standard', '标准人机', '铁器 · 16×16<br>中级 AI')}
                 ${presetCard('hotseat', '本地双人', '青铜 · 12×12<br>轮流操作')}
                 ${presetCard('elevation', '高差战略', '铁器 · 16×16<br>地形高差 · 高级 AI')}
+                ${presetCard('sea-air', '海空争霸', '蒸汽 · 18×18<br>海军 + 空军 + 时代军备')}
+                ${presetCard('steel-tide', '钢铁洪流', '机械化 · 18×18<br>信息化 + 装甲 + 空军')}
+                ${presetCard('xianxia', '修真奇想', '青铜 · 16×16<br>修真 + 奇想 · 中级 AI')}
+                ${presetCard('space-frontier', '群星纪元', '信息化 · 16×16<br>太空时代 · 高级 AI')}
               </div>
             </section>` : ''}
             <section class="field" aria-label="地图">
@@ -3055,23 +3059,40 @@ export function openSetupPanel(
     mask.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       const preset = target.closest<HTMLElement>('[data-preset]')?.dataset.preset;
-      if (preset === 'learn' || preset === 'standard' || preset === 'hotseat' || preset === 'elevation') {
+      if (
+        preset === 'learn' ||
+        preset === 'standard' ||
+        preset === 'hotseat' ||
+        preset === 'elevation' ||
+        preset === 'sea-air' ||
+        preset === 'steel-tide' ||
+        preset === 'xianxia' ||
+        preset === 'space-frontier'
+      ) {
         const recordDetail = config.recordDetail;
         for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
-        // `elevation` 这个预设原本的意义就是"只开地形高差、别的都关"。
-        // 2026-12-03 高差并进本体之后，那个含义变成"只留默认包"——地形高差
-        // 已经无条件生效，不需要任何 id 去开它。
-        const presetExps = [...DEFAULT_CONFIG.expansionIds];
+        const presetTable: Record<string, { startEra: number; size: number; aiLevel: 'basic' | 'tactic' | 'advanced'; aiOpponent: boolean; exps: string[] }> = {
+          learn: { startEra: 1, size: 12, aiLevel: 'basic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
+          standard: { startEra: 2, size: 16, aiLevel: 'tactic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
+          hotseat: { startEra: 1, size: 12, aiLevel: 'advanced', aiOpponent: false, exps: [...DEFAULT_CONFIG.expansionIds] },
+          elevation: { startEra: 2, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
+          'sea-air': { startEra: 4, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'naval', 'air', 'era-arms'] },
+          'steel-tide': { startEra: 5, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'armor-era7', 'air'] },
+          xianxia: { startEra: 1, size: 16, aiLevel: 'tactic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'cultivation', 'fantasy'] },
+          'space-frontier': { startEra: 6, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age'] },
+        };
+        const spec = presetTable[preset]!;
+        const presetExps = [...new Set(spec.exps)];
         Object.assign(config, DEFAULT_CONFIG, {
           enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
           expansionIds: presetExps,
           disabledUnits: [],
           playerCount: 2,
-          startEra: preset === 'standard' || preset === 'elevation' ? 2 : 1,
-          size: preset === 'standard' || preset === 'elevation' ? 16 : 12,
-          aiOpponent: preset !== 'hotseat',
+          startEra: spec.startEra,
+          size: spec.size,
+          aiOpponent: spec.aiOpponent,
           aiAlly: false,
-          aiLevel: preset === 'learn' ? 'basic' : preset === 'standard' ? 'tactic' : 'advanced',
+          aiLevel: spec.aiLevel,
           aiBrain: 'script',
           firstSide: 'A',
           recordDetail,

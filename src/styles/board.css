@@ -1700,3 +1700,22 @@ html[data-ui-layout='refined'] .board.fog {
 .board-fallback .unit.owner-B { --unit-team: #285e89; }
 .board-fallback .unit.selected .unit-glyph { background: #c6e6f5; color: var(--on-light); }
 .board-fallback .unit.targeted .unit-glyph { background: #f9c5bb; color: var(--on-light); }
+
+/* 待命单位轮切徽章（zoom-bar 内） */
+.idle-unit-btn {
+  border-color: color-mix(in srgb, var(--brand-ink) 55%, var(--line-strong));
+  background: color-mix(in srgb, var(--surface-warm) 92%, var(--panel));
+  color: var(--brand-ink);
+  font-weight: 700;
+}
+.idle-unit-btn:hover {
+  border-color: var(--a);
+  color: var(--a);
+}
+.idle-unit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn-deep);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 30%, transparent);
+}
