@@ -6,6 +6,7 @@ import type { AngledCamera } from './angled-camera.ts';
 import type { createAngledBoard } from './angled-board.ts';
 import { renderBoardFallback } from './board-fallback.ts';
 import { combatCuesHtml } from './combat-feedback.ts';
+import type { CombatMotion } from './combat-motion.ts';
 import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
@@ -126,6 +127,7 @@ export interface BoardUi {
    * 只有调用方知道刚刚结算的是哪一下，棋盘看到的永远只是"已经算完的状态"。
    */
   impacts?: ReadonlyMap<string, number>;
+  combat?: CombatMotion;
   /**
    * 这一次动作里**真的掉了血**的单位：id → 掉血前的血量比例（0~1）。
    *

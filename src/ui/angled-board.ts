@@ -6,6 +6,7 @@ import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './br
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
+import { createCombatPainter } from './combat-art.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
@@ -4543,9 +4544,61 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let effectStart = 0;
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
   const effectDuration = 620;
+  const paintAttack = createCombatPainter(ctx);
+  let combat: BoardUi['combat'];
+
+  function inCombat(id: string): boolean {
+    return !!combat && (combat.attacker.id === id || combat.target?.id === id);
+  }
+
+  function paintCombat(now: number): void {
+    const m = combat;
+    const terrain = paintedState;
+    if (!m || !terrain) return;
+    const elapsed = Math.max(0, now - effectStart);
+    const anchor = (x: number, y: number, size: number, unit?: Unit) => {
+      const lift = heightAt(terrain, x, y) + (unit && unitLayer(terrain, unit) === 'air' ? 10 : 0);
+      const u = x + size / 2, v = y + size / 2;
+      const [px, py] = project(u, v, lift);
+      return { x: px, y: py, scale: cam.topDown ? 0.88 : perspAt(u, v, lift) };
+    };
+    const a = m.attacker;
+    const source = anchor(a.x, a.y, terrain.unitTypes[a.type]?.footprint ?? 1, a);
+    const dest = anchor(m.x, m.y, m.size, m.target);
+    const age = (elapsed - m.impactMs) / m.msPerSecond;
+    const owner = a.owner;
+    const colors = [teamTints[owner] ?? '#b5b3ac', teams[owner] ?? '#77746e',
+      owner === 'A' ? '#832d28' : owner === 'B' ? '#254c7c' : '#393b3c', '#261d29'];
+    // 保留真正的目标和原有血条，击杀只显示到冲击帧。这里绝不登记额外点击面。
+    const previous = m.target;
+    if (previous) {
+      const target = age < 0 ? previous : terrain.units.find(u => u.id === previous.id);
+      if (target && terrain.unitTypes[target.type]) {
+        const recoil = age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
+        ctx.save();
+        ctx.translate(recoil * Math.sign(dest.x - source.x), -recoil * .5);
+        paintUnit(ctx, target, terrain, latest?.ui?.selectedId === target.id, false, latest?.ui?.me, false);
+        ctx.restore();
+      }
+    }
+    const attacker = terrain.units.find(u => u.id === a.id);
+    paintAttack(m, elapsed, source, dest, colors, !attacker);
+    const shown = age < 0 ? a : attacker;
+    if (shown && terrain.unitTypes[shown.type]) {
+      const fraction = Math.max(0, Math.min(1, shown.hp / maxHpOf(terrain, shown)));
+      ctx.save();
+      ctx.translate(source.x, source.y);
+      ctx.scale(source.scale, source.scale);
+      ctx.fillStyle = '#302b27';
+      ctx.fillRect(-9, 4, 18, 3);
+      ctx.fillStyle = fraction > .5 ? '#5ba96d' : fraction > .25 ? '#d7a24d' : '#c95b4a';
+      ctx.fillRect(-8.5, 4.5, 17 * fraction, 2);
+      ctx.restore();
+    }
+  }
 
   function hasMotionEffects(now: number): boolean {
-    return !!motionEffects && now - effectStart < effectDuration && uiMotionAllowed(canvas);
+    return (!!combat || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
   }
 
   /**
@@ -4575,6 +4628,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (view === effectView) return;
     effectView = view;
     effectStart = performance.now();
+    combat = staticCtx && ui?.combat?.board === view.board && uiMotionAllowed(canvas) ? ui.combat : undefined;
     motionEffects = ui && (ui.movePath?.size || ui.impacts?.size || ui.hpDrops?.size)
       ? { movePath: ui.movePath, impacts: ui.impacts, hpDrops: ui.hpDrops }
       : undefined;
@@ -4583,7 +4637,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintMotionEffects(ctx: CanvasRenderingContext2D): void {
     const now = performance.now();
     if (!paintedState || !hasMotionEffects(now) || !motionEffects) return;
-    const fade = 1 - (now - effectStart) / effectDuration;
+    const age = now - effectStart - (combat?.impactMs ?? 0);
+    if (age < 0 || age >= effectDuration) return;
+    const fade = 1 - age / effectDuration;
     const ground = (x: number, y: number) => project(x + 0.5, y + 0.5, heightAt(paintedState!, x, y));
     const seen = paintedState.fog ? new Set(latest?.view.visible) : undefined;
     const visible = (x: number, y: number) => !seen || seen.has(y * paintedState!.w + x);
@@ -4777,11 +4833,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         return;
       }
       if (!paintedState) return;
+      // 战斗两端暂时不烘进底图。结束后只重建一次，恢复正常遮挡、血条和选中层。
+      if (combat && latest && (now - effectStart >= combat.durationMs || !uiMotionAllowed(canvas))) {
+        combat = undefined;
+        motionEffects = undefined;
+        sceneCache = undefined;
+        draw(latest.view, latest.ui);
+        return;
+      }
       const water = canAnimateWater(paintedState);
       // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
       const living = hasAnimatedUnits();
       const animating = water || living || hasMotionEffects(now);
-      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= 32)) {
+      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat ? 15 : 32))) {
         frameRequested = false;
         lastFrameAt = now;
         /*
@@ -5078,7 +5142,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const targets = new Set(ui.targets);
     for (const id of new Set([...targets, ...(ui.selectedId ? [ui.selectedId] : [])])) {
       const symbol = unitSymbols.get(id);
-      if (symbol) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
+      if (symbol && !inCombat(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
     }
     const sieges = new Set(ui.siegeTargets);
     const cityHighlights = new Set([ui.selectedCityId, ui.tutorialCityId, ui.tutorialOwnCityId]);
@@ -5099,6 +5163,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintInteractionFrame(ctx: CanvasRenderingContext2D): void {
     for (const { paint } of overlays) paint(ctx);
     paintHoverOverlay(ctx);
+    if (combat) paintCombat(performance.now());
     paintMotionEffects(ctx);
   }
   function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera, relief = terrainRelief): void {
@@ -5151,7 +5216,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         for (const unit of paintedState.units) {
           const def = paintedState.unitTypes[unit.type];
           if (!def) continue;
-          if (isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
+          if (!inCombat(unit.id) && isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
         }
       }
       // 命中层立即更新，画布合成等到同一浏览器帧统一执行。
@@ -5417,6 +5482,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        *   会变（缩放/位移）→ 必须不落笔，否则一定留残影
        *   只是颜色/亮度变 → 落笔也没事，但统一处理更省心
        */
+      if (inCombat(unit.id)) {
+        // 空裁剪保留原画笔生成的透明轮廓和命中顺序，避免把攻击者画成两份。
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.clip();
+        paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
+        targetCtx.restore();
+        return;
+      }
       if (isUnitAnimating(artId, unit)) {
         slowUnits.push(unit);
         /* 只登记不落笔——静态层里不能有它，否则会和每帧的补画叠在一起 */
@@ -5996,6 +6070,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       pendingDraw = undefined;
       effectView = undefined;
       motionEffects = undefined;
+      combat = undefined;
       sceneCache = undefined;
       elevationCache = undefined;
       crestCache = undefined;

@@ -191,6 +191,7 @@ import {
 } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
+import { combatMotion, type CombatMotion } from './ui/combat-motion.ts';
 import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
@@ -272,7 +273,7 @@ import {
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
-import { applyUiTheme, currentUiMotionPreference, installUiConsole, UI_MOTION_EVENT } from './ui/theme.ts';
+import { applyUiTheme, currentUiMotionPreference, installUiConsole, uiMotionAllowed, UI_MOTION_EVENT } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { openSettingsDialog } from './ui/settings.ts';
@@ -922,6 +923,7 @@ let actionFilter = '';
  */
 const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
+let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
 
 const {
   saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -1837,6 +1839,7 @@ function render(): void {
     incomeHints: reach.length && tactics ? tactics.incomeHints() : undefined,
     impacts,
     hpDrops,
+    combat: pendingCombat?.view === view && pendingCombat.motion.board === activeBoardId ? pendingCombat.motion : undefined,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
     // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
     me: me() ?? state.current,
@@ -1861,6 +1864,7 @@ function render(): void {
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
 
+  pendingCombat = undefined;
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -3629,7 +3633,16 @@ function actionFeedbackView(action?: Action): PlayerView | null {
 function recordActionOutcome(
   before: GameState,
   step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats },
-): void {
+  ai?: { before?: PlayerView; delay: number },
+): number {
+  const visible = ai?.before ?? step?.feedbackBefore;
+  pendingCombat = undefined;
+  if (visible && step && isCombatAction(step.action) && uiMotionAllowed(boardEl) &&
+      boardEl.classList.contains('has-board-canvas') && !document.hidden) {
+    const view = viewNow();
+    const motion = combatMotion(visible, view, step.action, activeBoardId, step.combatDefeats, ai?.delay);
+    if (motion) pendingCombat = { view, motion };
+  }
   if (step?.feedbackBefore) {
     const after = viewNow();
     const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats);
@@ -3637,6 +3650,12 @@ function recordActionOutcome(
       const cues = isCombatAction(step.action)
         ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats) : [];
       showActionFeedback(message, cues);
+      // 数字在命中时出现。重选、撤销会直接替换节点，不留延迟回调。
+      const impactMs = pendingCombat?.motion.impactMs;
+      if (impactMs) {
+        boardEl.querySelectorAll<HTMLElement>('.combat-cues[data-phase="result"] .combat-cue').forEach(node =>
+          node.animate?.([{ opacity: 0 }, { opacity: 0 }], impactMs));
+      }
     }
   }
 
@@ -3647,6 +3666,7 @@ function recordActionOutcome(
     if (step.action.type === 'END_TURN') noteTurnEnd();
     noteFinalFrame();
   }
+  return pendingCombat?.motion.durationMs ?? 0;
 }
 
 /**
@@ -6431,6 +6451,7 @@ async function runAiTurn(
      */
     const actorUnitId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
     const actorUnit = actorUnitId ? state.units.find((u) => u.id === actorUnitId) : undefined;
+    const combatBefore = delay > 0 && isCombatAction(action) ? viewNow() : undefined;
     const result = actorUnit && isUnitUncontrolledRule(actorUnit, state.unitTypes[actorUnit.type])
       ? applyUnitAiAction(state, action)
       : applyAction(state, action);
@@ -6476,7 +6497,8 @@ async function runAiTurn(
       }
     }
     rogueAfterAction(before, state);
-    recordActionOutcome(before, { action, actor });
+    const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats },
+      { before: combatBefore, delay });
     persistMatch(state.winner ? 'immediate' : 'queued');
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
@@ -6507,7 +6529,7 @@ async function runAiTurn(
 
     // 关键：即使 0ms 也要 await。同步跑完一整回合会把主线程占死，
     // 那段时间里按钮点不动、暂停按不下去——"AI 一快，界面就死了"。
-    await sleep(delay);
+    await sleep(Math.max(delay, attackMs));
   }
 
   /*
