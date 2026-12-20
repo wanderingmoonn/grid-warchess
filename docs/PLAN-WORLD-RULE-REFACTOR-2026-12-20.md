@@ -1,12 +1,14 @@
 # 世界规则重构（R2，2026-12-20 立）— 扩展包可以拆成「子条目」，对局中途也能开关包
 
-> **进度只看第一节的进度表**；每做完一步就改它。
-> 这份文档写"要做什么、怎么验收"，为什么这么做见 §2 的几条拍板。
-> 相关：`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`（R2 的出处）、
-> `docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md`（R1，2026-12-20 已做完）、
+> **进度只看第一节的进度表**；每做完一步就改它。  
+> 这份文档写"要做什么、怎么验收"，为什么这么做见 §2 的几条拍板。  
+> 相关：`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`（R2 的出处）、  
+> `docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md`（R1，2026-12-20 已做完）、  
 > `docs/ROADMAP.md`（总看板）、`AGENTS.md` 二·五（重构期规矩）。
 
 ---
+
+
 
 ## 一、进度表（**只看这一节就够了**）
 
@@ -143,6 +145,8 @@
 - **包 id 出现＝包内全部子条目都算开**；子条目 id 与包 id 同写时，子条目 id 被包 id 吞掉（不报错）。
 - `activeExpansions(s)` 的返回数组里，**开着的子条目也作为一条 `Expansion` 出现**（按包内顺序），
   调用方零改动就能 `e.hooks.xxx(...)`。缓存（`lastActive / lastCanon / lastIdsKey`）跟着认子条目 id。
+|  |  |
+| --- | --- |
 - 写个小工具：`subRuleOwnerOf(id): Expansion | null`（子条目 id → 所属包）、`subRulesOf(id): readonly Expansion[]`（包 id → 子条目）。
 
 ### B. 12 个小包合成一个「战术与规则机制」包（已做，2026-12-20）
