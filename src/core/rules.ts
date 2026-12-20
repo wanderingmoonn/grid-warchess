@@ -100,7 +100,18 @@ import {
   buildPowerOf,
   eraDef,
 } from './config.ts';
-import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import {
+  EXPANSIONS,
+  activeExpansions,
+  enabledExpansionIds,
+  enabledSubRuleIds,
+  eraCeilingOf,
+  expansionById,
+  expansionNameOf,
+  expansionUnitsFor,
+  lockedEraPacks,
+} from './expansions.ts';
+import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
@@ -160,6 +171,7 @@ import {
   costLabel,
   missingLabel,
   payRes,
+  registerResource,
   type ResourceCost,
   incomeLabel
 } from './resources.ts';
@@ -601,6 +613,16 @@ export const abilityApi: AbilityApi = {
   adoptContainmentSeat: (s, unit, name, seatKey) => adoptContainmentSeat(s, unit, name, seatKey),
   /* 拿掉一个席位（2026-12-20）：海鳗记忆修改光环新建的空阵营靠它清理 */
   removeSeat: (s, id) => removeSeat(s, id),
+  /*
+   * 对局中途开关世界规则（2026-12-20 R2 / D 步）：和 `applyAction(TOGGLE_RULE)` 同一条规则。
+   * 只有能力/收容物钩子拿得到这个 api（普通单位没有路径），开关权威在规则层。
+   * 返回是否真的改了（幂等 no-op 返回 false）。
+   */
+  setRuleOn: (s, ruleId, on, by) => {
+    const plan = planToggleRule(s.config.expansionIds, ruleId, on);
+    if (!plan.ok || !plan.changed) return false;
+    return doToggleRule(s, ruleId, on, by).ok;
+  },
 };
 
 /**
@@ -7178,6 +7200,8 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
         return doPlaceEgg(next, action.x, action.y);
       case 'SURRENDER':
         return doSurrender(next);
+      case 'TOGGLE_RULE':
+        return doToggleRule(next, action.ruleId, action.on, by);
       case 'END_TURN':
         return doEndTurn(next);
     }
@@ -9455,6 +9479,58 @@ function doPlanEnd(s: GameState): ActionResult {
   if (!s.config.commanderMode) return { ok: false, reason: '普通对局没有作战计划' };
   s.orderReady = {};
   s.planStart = undefined;
+  return { ok: true, state: s };
+}
+
+/**
+ * 对局中途开关一条世界规则（2026-12-20 R2 / D 步）。
+ *
+ * 这是 **`TOGGLE_RULE` 动作**的本体（`applyAction` 的 switch 里直接调它）；
+ * 扩展/收容物钩子想开关规则也走 `AbilityApi.setRuleOn`，它调的是同一个内部函数。
+ *
+ * 语义见 `docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md` §2 的拍板记录：
+ *   · 改 `config.expansionIds`（包 id 或子条目 id 都行）；
+ *   · **关**：只是该规则的钩子退出（`activeExpansions` 不再包含它）——不删 `state.unitTypes`、
+ *     不回滚已落地的数值（城的耐久/护甲、起始金币……都留着）；
+ *   · **开**：补 `state.unitTypes`（该规则带兵时）与 `RESOURCES`（该规则带资源时）、
+ *     把前置一起打开；**不补跑 `onMatchStart`**（那是在开局才该做的事）；
+ *   · 写一条战报，随动作进回放。
+ */
+function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId): ActionResult {
+  const plan = planToggleRule(s.config.expansionIds, ruleId, on);
+  if (!plan.ok) return { ok: false, reason: plan.reason };
+  if (!plan.changed) {
+    /* 已经就是这个状态：幂等成功，不写战报、不动任何东西 */
+    return { ok: true, state: s };
+  }
+  s.config.expansionIds = plan.ids;
+  if (on) {
+    /*
+     * 打开：把新开规则带的兵种补进 `state.unitTypes`。
+     * 用 `expansionUnitsFor`（它自己会按前置/requiresPack 过滤），已有的不覆盖——
+     * 局内的兵种表可能被关卡/自定义改过，别冲掉。
+     */
+    const units = expansionUnitsFor(plan.ids);
+    for (const [id, def] of Object.entries(units)) {
+      if (!s.unitTypes[id]) s.unitTypes[id] = { ...def };
+    }
+    /* 新开规则带的资源：登记进本局流通表（`registerResource` 幂等） */
+    const livePacks = enabledExpansionIds(plan.ids);
+    const liveSubs = enabledSubRuleIds(plan.ids);
+    for (const id of livePacks) {
+      for (const r of expansionById(id)?.resources ?? []) registerResource(r);
+    }
+    for (const e of EXPANSIONS) {
+      for (const r of e.subRules ?? []) {
+        if (liveSubs.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+      }
+    }
+  }
+  /* 战报：说清楚「哪条规则生效 / 失效了」——随动作进回放 */
+  const who = by ?? s.current;
+  const name = expansionNameOf(ruleId);
+  const text = on ? `${name} 开始生效` : `${name} 失效`;
+  pushLog(s, who, text, true);
   return { ok: true, state: s };
 }
 

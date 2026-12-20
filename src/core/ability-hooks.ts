@@ -308,6 +308,24 @@ export interface AbilityApi {
    * 不动单位/城（调用方要先确认它们都没了）。开局的 A/B… 和收容物席位不该被清。
    */
   removeSeat(s: GameState, id: PlayerId): void;
+  /**
+   * 对局中途开关一条世界规则（2026-12-20 R2 / D 步）。
+   *
+   * `ruleId` 可以是**扩展包 id**（整包开/关）也可以是**包的子条目 id**（只开/关那一条）。
+   * 和 `applyAction` 的 `TOGGLE_RULE` 走**同一套规则**（`planToggleRule`）：
+   *   · 关：该规则的钩子退出，已落地的数值不回滚、`unitTypes` 不动；
+   *   · 开：补 `unitTypes` / 资源、把前置一起打开；**不补跑 `onMatchStart`**；
+   *   · 写一条战报。
+   *
+   * 「权限位」——**只有能力/收容物/规则自己的钩子能调**（它们拿到的是 `c.api`）：
+   *   · 普通单位没有拿到 `AbilityApi` 的路径，所以玩家**不能**靠点单位开关规则；
+   *   · 玩家/事件/测试要开关，走 `TOGGLE_RULE` 动作（也是 `applyAction` 的正规入口）；
+   *   · 这里再要求调用方显式传 `by`：给「这是谁在开关」一个可查的落点——
+   *     基本就是当前行动方 `s.current`，也写进战报。
+   *
+   * 不占回合、不改 `current`；返回是否真的改了（幂等 no-op 返回 false）。
+   */
+  setRuleOn(s: GameState, ruleId: string, on: boolean, by: PlayerId): boolean;
 }
 
 /**

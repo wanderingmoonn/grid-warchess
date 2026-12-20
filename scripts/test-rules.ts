@@ -16991,6 +16991,186 @@ test('关卡可以点名子条目：require/forbid 认子条目 id，同包与�
   assert.deepEqual(active, ['high-mobility'], '关卡点名子条目：只有那一条生效');
 });
 
+test('TOGGLE_RULE：对局中途开关规则——关 trench 不加甲、开 war-economy 后击杀才拿钱', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：正式 Action `TOGGLE_RULE{ruleId,on}` 改 `config.expansionIds`。
+   *  · 关掉 `trench`（森林/丘陵 +2 甲）→ 之后站森林不再加甲（钩子退出），改前已算的数值不回滚；
+   *  · 中途开 `war-economy` → 之后击杀才开始拿钱（开之前杀拿不到）；
+   *  · 不消耗回合（turn/current 不变），写一条战报。
+   */
+  // ① 关 trench：站森林的单位护甲少 2
+  const s1 = fresh({ expansionIds: ['trench'] });
+  const u1 = findUnit(s1, 'A', 'militia');
+  u1.x = 5;
+  u1.y = 5;
+  const tile1 = s1.tiles[u1.y * s1.w + u1.x]!;
+  tile1.terrain = 'forest';
+  const armorOn = effectiveStats(s1, u1).armor;
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'trench', on: false });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  assert.equal(r1.state.turn, s1.turn, '开关规则不推进回合');
+  assert.equal(r1.state.current, s1.current, '开关规则不换行动方');
+  const u1b = r1.state.units.find((u) => u.id === u1.id)!;
+  assert.ok(effectiveStats(r1.state, u1b).armor < armorOn, '关掉 trench 后站森林不再加甲');
+  const sOff = fresh({ expansionIds: [] });
+  const uOff = findUnit(sOff, 'A', 'militia');
+  uOff.x = 5;
+  uOff.y = 5;
+  sOff.tiles[uOff.y * sOff.w + uOff.x]!.terrain = 'forest';
+  assert.equal(
+    effectiveStats(r1.state, u1b).armor,
+    effectiveStats(sOff, uOff).armor,
+    '关掉 trench 后站森林的甲和从没开过 trench 的同一格一样',
+  );
+  assert.equal(armorOn - effectiveStats(r1.state, u1b).armor, 2, '差值正是 trench 的 +2 甲');
+  assert.ok(r1.state.log.some((l) => l.text.includes('堑壕战') && l.text.includes('失效')), '战报要写清哪条规则失效了');
+
+  // ② 中途开 war-economy：开之前击杀不拿赏金、开之后拿
+  const s2 = fresh({ expansionIds: [] });
+  const { a: killer, b: victim } = duel(s2);
+  victim.hp = 3;
+  const goldBefore = s2.players.A.gold;
+  const kill0 = applyAction(s2, { type: 'ATTACK', unitId: killer.id, targetId: victim.id });
+  assert.ok(kill0.ok, '先打一下确认能打');
+  assert.equal(kill0.state.players.A.gold, goldBefore, '没开战争经济：击杀不拿赏金');
+
+  const s3 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 12345);
+  const s3open = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'war-economy', on: true });
+  assert.ok(s3open.ok, s3open.ok ? '' : s3open.reason);
+  assert.ok(activeExpansions(s3open.state).some((e) => e.id === 'war-economy'), '开了之后 war-economy 生效');
+  const { a: k4, b: v4 } = duel(s3open.state);
+  v4.hp = 3;
+  const gold4 = s3open.state.players.A.gold;
+  const kill4 = applyAction(s3open.state, { type: 'ATTACK', unitId: k4.id, targetId: v4.id });
+  assert.ok(kill4.ok, '开了战争经济之后击杀合法');
+  assert.ok(kill4.state.players.A.gold > gold4, '开了战争经济：击杀立刻拿赏金');
+
+  // ③ 认不出的规则：拒绝
+  const bad = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'nope-no-such', on: true });
+  assert.equal(bad.ok, false, '不认识的规则 id 要拒绝');
+});
+
+test('TOGGLE_RULE：关包不回滚已落地数值、不动 unitTypes；开包补兵种但不补跑 onMatchStart', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：用户定的「关包＝屏蔽特殊能力、数值不回滚」。
+   *  · 关 `fortress`：城的 +20 耐久 / +1 甲留在那，只是它的钩子退出；
+   *  · 关包不动 `state.unitTypes`；
+   *  · 开一个带兵的包（`war-economy` 没兵；换 `naval` / 用假包）→ 补兵种、不补跑 onMatchStart。
+   */
+  // ① 关 fortress：城的 +20/+1 留着
+  const s1 = fresh({ expansionIds: ['fortress'] });
+  const city1 = s1.cities[0]!;
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'fortress', on: false });
+  assert.ok(r1.ok);
+  const city1b = r1.state.cities.find((c) => c.id === city1.id)!;
+  assert.equal(city1b.armor, city1.armor, '城甲不回滚');
+  assert.equal(city1b.maxHp, city1.maxHp, '城耐久上限不回滚');
+  assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'fortress'), 'fortress 的钩子退出');
+
+  // ② 关包不动 unitTypes
+  const s2 = fresh({ expansionIds: ['naval'] });
+  const typesBefore = Object.keys(s2.unitTypes).sort().join(',');
+  const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'naval', on: false });
+  assert.ok(r2.ok);
+  assert.equal(Object.keys(r2.state.unitTypes).sort().join(','), typesBefore, '关包不删兵种表');
+
+  // ③ 中途开一个带兵的包：兵种补进来，但不补跑 onMatchStart
+  const s3 = fresh({ expansionIds: [] });
+  assert.ok(!s3.unitTypes.nv_galley, '开局没开海军：没有桨帆船');
+  const r3 = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'naval', on: true });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  assert.ok(r3.state.unitTypes.nv_galley, '中途开海军：桨帆船的兵种补进来了');
+
+  // ④ 不补跑 onMatchStart：`conscription` 开局减半起始金，中途开不扣钱
+  const s4 = fresh({ expansionIds: [] });
+  const goldA = s4.players.A.gold;
+  const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'conscription', on: true });
+  assert.ok(r4.ok);
+  assert.equal(r4.state.players.A.gold, goldA, '中途开 conscription 不补跑 onMatchStart（不扣起始金）');
+
+  // ⑤ 幂等：已经开着再开一次、已经关着再关一次都是 ok 且无变化
+  const r5 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'conscription', on: true });
+  assert.ok(r5.ok);
+  assert.deepEqual(r5.state.config.expansionIds, r4.state.config.expansionIds, '重复开同一个规则：写法不变');
+  const r6 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'war-economy', on: false });
+  assert.ok(r6.ok);
+  assert.deepEqual(r6.state.config.expansionIds, s4.config.expansionIds, '关一个本来就没开的规则：不改变配置');
+});
+
+test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 依赖拒绝）', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：粒度到「包」和「子条目」都行。
+   *  · 默认配置 `['tactics','bloodbath','turn-order-comp']` 再开一条子条目 `trench` 能生效；
+   *  · 整包开着时关掉其中一条子条目 → 变成「包 + 其余子条目」（包本身不再算整开）；
+   *  · 开有前置的包（`armor-era7` 要 `pack-contemporary`）→ 前置一起开；
+   *  · 开冲突的包（`cultivation` ↔ `city-works`）→ 拒绝；
+   *  · 关还有别的包依赖的前置 → 拒绝。
+   */
+  // ① 默认配置下再开一条子条目
+  const s1 = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 31);
+  assert.ok(activeExpansions(s1).some((e) => e.id === 'bloodbath'));
+  assert.ok(!activeExpansions(s1).some((e) => e.id === 'trench'));
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'trench', on: true });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  assert.ok(activeExpansions(r1.state).some((e) => e.id === 'trench'), '子条目 trench 开后生效');
+  assert.ok(activeExpansions(r1.state).some((e) => e.id === 'bloodbath'), '原来开着的子条目还在');
+  assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'last-stand'), '同包没开的不受牵连');
+
+  // ② 整包开 → 关一条子条目 → 变成「包 + 其余」
+  const s2 = fresh({ expansionIds: ['tactics'] });
+  assert.ok(activeExpansions(s2).some((e) => e.id === 'last-stand'));
+  const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: false });
+  assert.ok(r2.ok);
+  assert.ok(!activeExpansions(r2.state).some((e) => e.id === 'last-stand'), '关掉的子条目不再生效');
+  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'war-economy'), '同包其它子条目还在');
+  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在（包 + 其余子条目写法）');
+
+  // ③ 开有前置的包 → 前置一起开
+  const s3 = fresh({ expansionIds: [] });
+  const r3 = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'armor-era7', on: true });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  assert.ok(activeExpansions(r3.state).some((e) => e.id === 'armor-era7'), '目标包生效');
+  assert.ok(activeExpansions(r3.state).some((e) => e.id === 'pack-contemporary'), '前置也一起开了');
+
+  // ④ 冲突拒绝
+  const s4 = fresh({ expansionIds: ['city-works'] });
+  const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'cultivation', on: true });
+  assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
+  assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
+
+  // ⑤ 关还有依赖的前置 → 拒绝
+  const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });
+  const r5 = applyAction(s5, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
+  assert.equal(r5.ok, false, '还有装甲时代依赖它：要拒绝');
+  assert.ok(!r5.ok && r5.reason.includes('装甲时代'), `拒绝要指名依赖者，实际：${!r5.ok ? r5.reason : ''}`);
+
+  // ⑥ 回放能重演：动作序列里有 TOGGLE_RULE
+  const s6 = fresh({ expansionIds: ['trench'] });
+  const act: Action = { type: 'TOGGLE_RULE', ruleId: 'trench', on: false };
+  const after6 = applyAction(s6, act);
+  assert.ok(after6.ok);
+  const replay = buildReplay({ seed: s6.seed, config: s6.config, initial: s6, actions: [act] });
+  assert.ok(replay.ok, '回放要能重演');
+  assert.deepEqual(replay.session.finalState.config.expansionIds, after6.state.config.expansionIds, '重演后的规则开关一致');
+});
+
+test('AbilityApi.setRuleOn：能力/收容物钩子能开关规则，和 TOGGLE_RULE 同一套规则', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：`AbilityApi.setRuleOn(s, ruleId, on, by)` 是给能力/收容物钩子
+   * 用的入口——和 `applyAction(TOGGLE_RULE)` 走同一个 `planToggleRule`。
+   * 普通单位没有拿到 AbilityApi 的路径（只有能力/收容物钩子拿得到 c.api），所以玩家只能走 Action。
+   */
+  const s = fresh({ expansionIds: ['trench'] });
+  const ok = abilityApi.setRuleOn(s, 'trench', false, 'A');
+  assert.equal(ok, true, 'setRuleOn 关掉 trench 返回成功');
+  assert.ok(!activeExpansions(s).some((e) => e.id === 'trench'), '关掉后 trench 不再生效');
+  assert.ok(s.log.some((l) => l.text.includes('堑壕战') && l.text.includes('失效')), '写了一条战报');
+  // 幂等：再关一次返回 false（没有变化）
+  assert.equal(abilityApi.setRuleOn(s, 'trench', false, 'A'), false, '本来就没开：再关返回 false');
+  // 不认识的规则：返回 false，不抛
+  assert.equal(abilityApi.setRuleOn(s, 'nope', true, 'A'), false, '不认识的规则返回 false');
+});
+
 test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
   /*
    * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。

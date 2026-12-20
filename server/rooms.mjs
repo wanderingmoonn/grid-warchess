@@ -28,7 +28,7 @@ const ACTION_FIELDS = {
   RECHARGE: ['unitId'], LAUNCH: ['unitId'], RECOVER: ['unitId','planeId'], LOAD: ['unitId','cargoId'],
   UNLOAD: ['unitId','cargoId','x','y'], UPGRADE: ['cityId'], SET_ORDERS: ['queue','sites'],
   SET_DIRECTIVE: ['directive'], DISBAND: ['unitId'], HERO_SKILL: ['unitId','skillId','targetX','targetY','input'],
-  UNIT_ACTION: ['unitId','actionId'], PLACE_EGG: ['x','y'], SURRENDER: [], END_TURN: [],
+  UNIT_ACTION: ['unitId','actionId'], PLACE_EGG: ['x','y'], SURRENDER: [], TOGGLE_RULE: ['ruleId','on'], END_TURN: [],
   DRAFT_START: [], DRAFT_SKIP: [], DRAFT_BAN: ['unitId'], DRAFT_PICK: ['unitId'], DRAFT_TIMEOUT: [],
 };
 
@@ -176,6 +176,8 @@ function actionFrom(raw) {
       }
     } else if (field === 'directive') {
       if (!object(value) || JSON.stringify(value).length > 1024) fail(400, '作战指令无效');
+    } else if (field === 'on') {
+      if (typeof value !== 'boolean') fail(400, '开关参数无效');
     } else if (typeof value !== 'string' || value.length > 128) {
       fail(400, '动作参数无效');
     }

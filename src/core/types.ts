@@ -3874,6 +3874,15 @@ type ActionBase =
    * "已提交"抹掉，界面立刻又能点提交，排队条和实际节奏就错位了。
    */
   | { type: 'PLAN_END' }
+  /**
+   * 对局中途开关一条世界规则（2026-12-20 R2 / D 步）。
+   *
+   * `ruleId` 可以是**扩展包 id**（整包开/关）也可以是**包的子条目 id**（只开/关那一条）。
+   * 开关的结果写进 `state.config.expansionIds`；关掉只是该规则的钩子退出——
+   * 已经落地的数值（城的耐久/护甲、起始金币…）不回滚，`state.unitTypes` 也不动。
+   * 开包时补 `state.unitTypes` 与资源表，但**不补跑 `onMatchStart`**。
+   */
+  | { type: 'TOGGLE_RULE'; ruleId: string; on: boolean }
   | { type: 'END_TURN' };
 
 /**
