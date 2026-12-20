@@ -9,7 +9,7 @@
  *   为后续戈兵、重步兵、骑士等装备齐全的精锐兵种留出清晰阶梯与剪影辨识空间。
  */
 
-import { hand, hinge, type BronzeJoint } from './combat-bronze.ts';
+import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
 import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
@@ -412,7 +412,7 @@ function drawLevySoldier(
   pal: TeamClothPalette,
   dim: boolean,
   variant: 0 | 1,
-  j?: BronzeJoint,
+  j?: LimbPose,
 ): void {
   // 低饱和写实粗麻、暖肤、深棕发、原木、暗铜色板（与沙盘地形同源）
   const edge = dim ? 'rgba(42, 39, 35, 0.65)' : 'rgba(38, 32, 24, 0.72)';
@@ -648,14 +648,14 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.save();
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
-  drawLevySoldier(ctx, pal, dim, 1, opts.pose?.bronze?.back);
+  drawLevySoldier(ctx, pal, dim, 1, opts.pose?.joints?.back);
   ctx.restore();
 
   // 前排民兵（略靠前下方，前倾平举短矛护阵）
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.02, 1.02);
-  drawLevySoldier(ctx, pal, dim, 0, opts.pose?.bronze?.front);
+  drawLevySoldier(ctx, pal, dim, 0, opts.pose?.joints?.front);
   ctx.restore();
   ctx.restore();
 }

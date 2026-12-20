@@ -7,6 +7,8 @@
  * - 水军由单舟舢板升级为重檐双层战楼与多桨划水的重型楼船。
  */
 
+import { hand, hinge, type LimbPose } from './combat-joints.ts';
+import { drawPort } from './combat-iron.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 
@@ -151,10 +153,11 @@ function drawFace(ctx: CanvasRenderingContext2D, m: Era2Mat, hx: number, hy: num
 /* =========================================================================
    1. 长枪兵（spearman · 65 金 · 盾墙）：冷钢圆锥铁盔 + 铁札甲 + 醒目大阵营盾 + 超长钢矛
    ========================================================================= */
-function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1): void {
+function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
   drawShadow(ctx, 2.0, 0.6, 4.9, 2.0);
   drawLegs(ctx, m, true, variant === 0 ? 0.95 : 0.75);
 
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   const lean = variant === 0 ? 0.45 : 0.15;
   // 铁甲下裙 + 阵营战袍边
   poly(ctx, [[-2.7, -9.8], [2.5, -9.8], [3.0, -6.2], [-3.0, -6.4]], pal.mid, m.edge, 0.6);
@@ -180,6 +183,7 @@ function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 护鼻铁条
   strokeSeg(ctx, hx + 0.4, hy - 1.2, hx + 0.5, hy + 0.9, m.steelLit, 0.85);
 
+  if (j) hand(ctx, j, 1.5, -13.3, variant === 0 ? 0.72 : 1.02, 0.17, 3.1);
   // 超长钢矛（比民兵木矛更长、更直、配冷钢菱形长枪头）
   const sx0 = variant === 0 ? -5.8 : -4.4;
   const sy0 = variant === 0 ? -7.2 : -6.2;
@@ -206,7 +210,9 @@ function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     [sx1 + ux * 1.2 + px * 1.3, sy1 + uy * 1.2 + py * 1.3],
     [sx1 + ux * 5.2, sy1 + uy * 5.2],
   ], m.steelLit);
+  if (j) ctx.restore();
 
+  if (j) hinge(ctx, 1, -11, -0.2 * j.load, 1.5 * j.load - j.strike, -1.2 * j.load);
   // 标志性「盾墙」大鸢形铁缘战盾（护在身前，1× 一眼认出长枪兵！）
   const shx = 2.6 + lean * 0.6;
   const shy = -10.6;
@@ -232,6 +238,8 @@ function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.strokeStyle = m.ironDark;
   ctx.lineWidth = 0.45;
   ctx.stroke();
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 }
 
 function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -242,13 +250,13 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawSpearmanSoldier(ctx, pal, m, 1);
+  drawSpearmanSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
-  drawSpearmanSoldier(ctx, pal, m, 0);
+  drawSpearmanSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
   ctx.restore();
 
   ctx.restore();
@@ -257,7 +265,7 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 /* =========================================================================
    2. 弩兵（crossbow · 82 金 · 破甲 · 射程 3）：宽檐铁笠盔 + 横置 T 形钢臂强弩
    ========================================================================= */
-function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1): void {
+function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
   drawShadow(ctx, 1.8, 0.6, 4.6, 1.9);
   drawLegs(ctx, m, false, variant === 0 ? 0.9 : 0.72, variant === 0);
 
@@ -266,6 +274,7 @@ function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.translate(0, yDrop);
 
+  if (j) hinge(ctx, 0, -7, j.pull * 0.12 - j.kick * 0.17, 0, 0);
   // 厚实绗缝棉甲 + 阵营罩袍
   poly(ctx, [[-2.6, -9.8], [2.4, -9.8], [2.8, -6.5], [-2.8, -6.7]], m.leatherMid, m.edge, 0.58);
   poly(ctx, [[-2.7 + lean, -15.2], [2.4 + lean, -15.0], [2.5, -9.6], [-2.5, -9.6]], pal.mid, m.edge, 0.65);
@@ -291,6 +300,7 @@ function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ], m.steelMid, m.edge, 0.62);
   poly(ctx, [[hx - 4.0, hy - 1.3], [hx - 1.8, hy - 3.3], [hx + 0.3, hy - 3.3], [hx + 0.1, hy - 0.7]], m.steelLit);
 
+  if (j) hinge(ctx, 1, -13, j.pull * (0.35 * j.aim - 0.17) - j.kick * 0.12, 1.4 * j.pull - 1.7 * j.kick, -0.65 * j.pull);
   // 标志性「横置机械强弩」（木托水平前指 + 宽弧冷钢横弩臂 + 上膛铁镞短矢）
   const cx0 = -0.4 + lean;
   const cy0 = -12.6;
@@ -311,7 +321,7 @@ function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 拉紧弩弦
   ctx.beginPath();
   ctx.moveTo(6.2, -16.8);
-  ctx.lineTo(3.4, -12.9);
+  ctx.lineTo(3.4 + 2.6 * (j?.slack ?? 0), -12.9);
   ctx.lineTo(5.4, -9.6);
   ctx.strokeStyle = 'rgba(245, 240, 226, 0.85)';
   ctx.lineWidth = 0.65;
@@ -320,9 +330,11 @@ function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   strokeSeg(ctx, cx0, cy0, cx1, cy1, m.edge, 2.8);
   strokeSeg(ctx, cx0, cy0, cx1, cy1, m.woodMid, 1.75);
   strokeSeg(ctx, cx0 + 0.4, cy0 - 0.35, cx1 - 0.5, cy1 - 0.35, m.woodLit, 0.55);
-  poly(ctx, [[cx1 - 0.6, cy1 - 1.0], [cx1 + 2.8, cy1 - 0.1], [cx1 - 0.6, cy1 + 0.9]], m.steelLit, m.edge, 0.45);
+  if (!j?.empty) poly(ctx, [[cx1 - 0.6, cy1 - 1.0], [cx1 + 2.8, cy1 - 0.1], [cx1 - 0.6, cy1 + 0.9]], m.steelLit, m.edge, 0.45);
   // 双手稳托弩托
   poly(ctx, [[1.2 + lean, -13.8], [2.4 + lean, -13.2], [5.4, -12.2], [4.4, -11.2]], m.skinLit, m.edge, 0.48);
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 
   ctx.restore();
 }
@@ -335,13 +347,13 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawCrossbowSoldier(ctx, pal, m, 1);
+  drawCrossbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.1, 1.5);
   ctx.scale(1.0, 1.0);
-  drawCrossbowSoldier(ctx, pal, m, 0);
+  drawCrossbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
   ctx.restore();
 
   ctx.restore();
@@ -350,10 +362,11 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 /* =========================================================================
    3. 长弓手（longbow · 90 金 · 射程 4）：铁额帽 + 阵营长战袍 + 高过头顶紫杉巨长弓 + 拒马木桩
    ========================================================================= */
-function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1): void {
+function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
   drawShadow(ctx, 1.8, 0.6, 4.5, 1.9);
   drawLegs(ctx, m, false, variant === 0 ? 0.9 : 0.72);
 
+  if (j) hinge(ctx, 0, -7, -0.1 * (j.pull - j.slack) + 0.07 * j.kick, 0, 0);
   const lean = variant === 0 ? 0.45 : 0.2;
   // 锁甲底衫 + 长摆阵营纹章战袍（比时代 1 弓手明显更精锐正规）
   poly(ctx, [[-2.6, -9.8], [2.4, -9.8], [2.9, -5.8], [-2.9, -6.0]], pal.mid, m.edge, 0.6);
@@ -377,18 +390,24 @@ function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   poly(ctx, [[hx - 1.9, hy - 2.4], [hx + 0.1, hy - 3.1], [hx + 0.2, hy - 1.0], [hx - 1.9, hy - 0.9]], m.steelLit);
 
   // 高过头顶的超长紫杉长弓（全高约 22px，从膝下直贯头顶上方，射程 4 辨识度无敌！）
+  const { pull = 0, slack = 0, kick = 0 } = j ?? {};
   const aimUp = variant === 1 ? -1.4 : -0.4;
-  const handX = 5.6;
-  const handY = -13.6 + aimUp;
-  const bowTopX = 4.4;
+  const handX = 5.6 + 3.0 * pull - 0.65 * kick;
+  const handY = -13.6 + aimUp - 1.4 * pull;
+  const bowTopX = 4.4 - 1.2 * pull + 3.6 * slack;
   const bowTopY = -26.8 + aimUp;
-  const bowBotX = 4.0;
-  const bowBotY = -3.4 + aimUp;
-  const drawX = 1.6;
-  const drawY = -13.6 + aimUp * 0.4;
+  const bowBotX = 4.0 - 1.2 * pull + 3.6 * slack;
+  const bowBotY = -3.4 + aimUp - 2.7 * pull;
+  const drawX = 1.6 - 4.1 * pull + 9.6 * slack;
+  const drawY = -13.6 + aimUp * 0.4 - 1.45 * pull;
 
   // 臂
   poly(ctx, [[1.3 + lean, -14.2], [2.4 + lean, -13.6], [handX, handY + 0.6], [handX - 0.4, handY - 0.6]], m.steelMid, m.edge, 0.48);
+  if (pull > 0) {
+    const elbow = -1.5 - 5.4 * pull;
+    strokeSeg(ctx, -1.2 + lean, -14, elbow, -14.5, m.steelMid, 2);
+    strokeSeg(ctx, elbow, -14.5, 1.6 - 4.1 * pull - kick, drawY, m.skinLit, 1.3);
+  }
 
   // 绷紧长弦
   ctx.beginPath();
@@ -402,8 +421,8 @@ function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   // 超长紫杉木弓身（深红棕紫杉木 + 上下牛角弓弭高光）
   ctx.beginPath();
   ctx.moveTo(bowTopX, bowTopY);
-  ctx.quadraticCurveTo(8.8, -19.8 + aimUp, handX + 1.1, handY);
-  ctx.quadraticCurveTo(8.4, -7.8 + aimUp, bowBotX, bowBotY);
+  ctx.quadraticCurveTo(8.8 + 3.2 * pull, -19.8 + aimUp, handX + 1.1, handY);
+  ctx.quadraticCurveTo(8.4 + 3.2 * pull, -7.8 + aimUp, bowBotX, bowBotY);
   ctx.strokeStyle = m.edge;
   ctx.lineWidth = 2.5;
   ctx.lineCap = 'round';
@@ -413,18 +432,21 @@ function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(bowTopX, bowTopY);
-  ctx.quadraticCurveTo(8.4, -19.8 + aimUp, handX + 0.9, handY);
+  ctx.quadraticCurveTo(8.4 + 3.2 * pull, -19.8 + aimUp, handX + 0.9, handY);
   ctx.strokeStyle = m.woodLit;
   ctx.lineWidth = 0.55;
   ctx.stroke();
 
   // 长羽箭（钢穿甲箭簇）
-  const ax1 = 12.2;
-  const ay1 = -15.4 + aimUp * 1.4;
-  strokeSeg(ctx, drawX, drawY, ax1, ay1, m.woodDark, 1.0);
-  poly(ctx, [[ax1 - 1.3, ay1 - 0.8], [ax1 + 1.8, ay1 - 0.2], [ax1 - 1.1, ay1 + 0.9]], m.steelLit, m.edge, 0.4);
-  strokeSeg(ctx, drawX - 0.6, drawY - 0.7, drawX + 0.9, drawY - 0.1, pal.lit, 0.9);
-  strokeSeg(ctx, drawX - 0.6, drawY + 0.7, drawX + 0.9, drawY + 0.1, pal.lit, 0.9);
+  if (!j?.empty) {
+    const ax1 = 12.2 + 6.2 * slack;
+    const ay1 = -15.4 + aimUp * 1.4 - 1.3 * pull;
+    strokeSeg(ctx, drawX, drawY, ax1, ay1, m.woodDark, 1.0);
+    poly(ctx, [[ax1 - 1.3, ay1 - 0.8], [ax1 + 1.8, ay1 - 0.2], [ax1 - 1.1, ay1 + 0.9]], m.steelLit, m.edge, 0.4);
+    strokeSeg(ctx, drawX - 0.6, drawY - 0.7, drawX + 0.9, drawY - 0.1, pal.lit, 0.9);
+    strokeSeg(ctx, drawX - 0.6, drawY + 0.7, drawX + 0.9, drawY + 0.1, pal.lit, 0.9);
+  }
+  if (j) ctx.restore();
 }
 
 function paintLongbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -435,13 +457,13 @@ function paintLongbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(-3.7, -2.7);
   ctx.scale(0.95, 0.95);
-  drawLongbowSoldier(ctx, pal, m, 1);
+  drawLongbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(2.8, 1.5);
   ctx.scale(1.0, 1.0);
-  drawLongbowSoldier(ctx, pal, m, 0);
+  drawLongbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
   ctx.restore();
 
   // 前阵两根斜插地面的尖削拒马木桩（长弓阵地标志细节）
@@ -615,10 +637,11 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 /* =========================================================================
    5. 伐木工（lumberjack · 70 金 · 林间经济）：厚皮坎肩 + 宽刃亮钢伐木斧 + 树桩与叠放原木堆
    ========================================================================= */
-function drawLumberjackPerson(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, swinging: boolean): void {
+function drawLumberjackPerson(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, swinging: boolean, j?: LimbPose): void {
   drawShadow(ctx, 1.8, 0.6, 4.5, 1.9);
   drawLegs(ctx, m, false, swinging ? 0.95 : 0.78);
 
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   const lean = swinging ? 0.65 : 0.3;
   // 粗布衬衫 + 耐磨深褐皮坎肩 + 阵营腰带与头巾
   poly(ctx, [[-2.6, -9.8], [2.4, -9.8], [2.8, -6.6], [-2.7, -6.8]], m.clothShade, m.edge, 0.58);
@@ -638,6 +661,7 @@ function drawLumberjackPerson(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   ], pal.mid, m.edge, 0.58);
   poly(ctx, [[hx - 2.1, hy - 1.1], [hx - 1.8, hy - 2.9], [hx + 0.4, hy - 3.0], [hx + 0.1, hy - 1.1]], pal.lit);
 
+  if (j) hand(ctx, j, 3.3, -14.4, swinging ? 1.5 : 1.27, 0.67, 1.6);
   // 标志性「经典伐木大斧」：偏竖粗木柄（顶端微穿出斧眼）+ 后侧方平斧踵 + 前侧上下对称外展月牙弧形亮钢斧刃
   const ax0 = swinging ? 1.8 : 1.0;
   const ay0 = swinging ? -8.4 : -9.0;
@@ -696,6 +720,8 @@ function drawLumberjackPerson(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   const gripX = ax0 + adx * 0.42;
   const gripY = ay0 + ady * 0.42;
   poly(ctx, [[1.0 + lean, -14.0], [2.4 + lean, -13.5], [gripX + 0.7, gripY + 0.6], [gripX - 0.8, gripY - 0.5]], m.clothLit, m.edge, 0.48);
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 }
 
 function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -729,7 +755,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.0, 1.0);
-  drawLumberjackPerson(ctx, pal, m, true);
+  drawLumberjackPerson(ctx, pal, m, true, opts.pose?.joints?.front);
   ctx.restore();
 
   ctx.restore();
@@ -742,6 +768,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   const m = getMat(opts.dim);
   ctx.save();
   ctx.scale(opts.facing, 1);
+  const j = opts.pose?.joints?.front;
 
   // 后排穿工装持铁镐的石匠民夫（区别于时代 1 赤膊奴隶）
   ctx.save();
@@ -751,12 +778,14 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   drawLegs(ctx, m, false, 0.82);
   poly(ctx, [[-2.6, -15.2], [2.4, -15.0], [2.7, -6.5], [-2.7, -6.7]], m.clothMid, m.edge, 0.62);
   poly(ctx, [[-2.4, -15.0], [0.3, -14.9], [0.1, -6.7], [-2.5, -6.8]], m.clothLit);
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 皮革工匠围裙 + 阵营肩巾
   poly(ctx, [[-1.6, -13.2], [2.0, -13.0], [2.2, -6.6], [-1.8, -6.8]], m.leatherMid, m.edge, 0.5);
   poly(ctx, [[-2.6, -15.3], [2.3, -15.1], [2.1, -13.4], [-2.5, -13.6]], pal.mid);
   drawFace(ctx, m, 0.2, -17.8);
   poly(ctx, [[-2.0, -18.8], [-1.6, -20.8], [1.6, -20.8], [2.0, -18.8]], m.hairDark, m.edge, 0.52);
   poly(ctx, [[-2.1, -19.2], [2.1, -19.2], [2.1, -18.3], [-2.1, -18.3]], pal.lit);
+  if (j) hand(ctx, j, 1, -15, 1.13, 0.57, 1.5);
   // 肩扛铁镐
   strokeSeg(ctx, -3.6, -11.4, 5.2, -20.8, m.edge, 1.9);
   strokeSeg(ctx, -3.6, -11.4, 5.2, -20.8, m.woodMid, 1.1);
@@ -769,6 +798,8 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.strokeStyle = m.steelLit;
   ctx.lineWidth = 1.35;
   ctx.stroke();
+  if (j) ctx.restore();
+  if (j) ctx.restore();
   ctx.restore();
 
   // 前排推独轮石料车的民夫
@@ -776,6 +807,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-1.0, 1.4);
   drawShadow(ctx, 1.6, 0.6, 4.2, 1.8);
   drawLegs(ctx, m, false, 0.95);
+  if (j) hinge(ctx, 0, -7, j.lean * 1.2, 0, 0);
   poly(ctx, [[-2.0, -14.8], [2.8, -14.2], [2.5, -6.6], [-2.5, -6.8]], m.clothMid, m.edge, 0.62);
   poly(ctx, [[-1.8, -14.6], [0.6, -14.4], [0.3, -6.8], [-2.3, -6.9]], m.clothLit);
   poly(ctx, [[-2.2, -10.6], [2.6, -10.2], [2.6, -9.0], [-2.3, -9.4]], pal.mid);
@@ -784,10 +816,12 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   poly(ctx, [[-1.2, -18.4], [-0.8, -20.4], [2.4, -20.4], [2.8, -18.4]], pal.mid, m.edge, 0.55);
   // 前伸推车双臂
   poly(ctx, [[1.6, -13.2], [2.8, -12.6], [5.4, -9.6], [4.2, -8.8]], m.skinLit, m.edge, 0.48);
+  if (j) ctx.restore();
   ctx.restore();
 
   // 标志性「满载黄砂岩砌块的独轮木推车」（一眼区分时代 2 民夫与时代 1 奴隶！）
   drawShadow(ctx, 7.0, 1.8, 5.4, 2.0);
+  if (j) hinge(ctx, 9.8, -0.6, 0.16 * j.load - 0.24 * j.strike, 1.35 * j.strike, 0);
   // 木车轮
   ctx.beginPath();
   ctx.arc(9.8, -0.6, 2.8, 0, Math.PI * 2);
@@ -810,6 +844,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   poly(ctx, [[5.6, -7.2], [8.8, -8.0], [8.8, -6.2], [5.6, -5.4]], m.sandShade, m.edge, 0.52);
   // 车斗侧挂小阵营布条
   poly(ctx, [[5.2, -5.4], [7.6, -5.0], [7.4, -2.4], [5.2, -2.8]], pal.mid);
+  if (j) ctx.restore();
 
   ctx.restore();
 }
@@ -841,6 +876,8 @@ function paintTowerShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   ctx.save();
   ctx.scale(opts.facing, 1);
+  const motion = opts.pose?.joints;
+  const j = motion?.front;
 
   // 厚重高干舷双头楼船大船壳
   poly(ctx, [
@@ -857,8 +894,10 @@ function paintTowerShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   // 一排四支斜入水面的重型战桨
   for (const ox of [-7.4, -3.2, 1.0, 5.2]) {
+    if (motion) hinge(ctx, ox, -0.6, motion.wave * 0.68, 0, 0);
     strokeSeg(ctx, ox, -0.6, ox - 2.6, 3.8, m.edge, 1.6);
     strokeSeg(ctx, ox, -0.6, ox - 2.6, 3.8, m.woodLit, 0.85);
+    if (motion) ctx.restore();
   }
 
   // 第一层宽阔木战楼（带射箭箭孔与阵营垂幡）
@@ -868,6 +907,8 @@ function paintTowerShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   for (const ax of [-6.0, -2.6, 1.2, 4.8]) {
     poly(ctx, [[ax - 0.6, -11.4], [ax + 0.6, -11.4], [ax + 0.6, -9.2], [ax - 0.6, -9.2]], m.ironDark);
   }
+  drawPort(ctx, motion?.back, 4.8, -10.4, 1);
+  drawPort(ctx, j, 1.2, -10.4, 1);
   // 一层暖赤陶瓦飞檐
   poly(ctx, [[-10.4, -12.6], [-8.2, -15.4], [8.4, -15.4], [10.4, -12.6]], m.tileMid, m.edge, 0.65);
   poly(ctx, [[-10.0, -12.8], [-8.0, -15.2], [0.8, -15.2], [0.4, -12.8]], m.tileLit);
@@ -882,12 +923,14 @@ function paintTowerShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   poly(ctx, [[-7.2, -20.8], [-4.2, -24.0], [0.4, -24.0], [0.2, -20.8]], m.tileLit);
   poly(ctx, [[0.4, -24.0], [4.4, -24.0], [7.2, -20.8], [0.2, -20.8]], m.tileShade);
 
+  if (motion) hinge(ctx, 0, -21, 0.1 * (motion.wave - motion.pulse), 0, 0);
   // 中军高耸帅旗（远景极有大舰气势）
   strokeSeg(ctx, -0.4, -24.0, -0.4, -32.2, m.edge, 1.6);
   strokeSeg(ctx, -0.4, -24.0, -0.4, -32.2, m.woodLit, 0.9);
   poly(ctx, [[-0.2, -32.0], [-9.2, -30.2], [-7.8, -28.0], [-9.4, -25.8], [-0.2, -26.8]], pal.mid, m.edge, 0.52);
   poly(ctx, [[-0.2, -31.8], [-6.0, -30.6], [-5.4, -27.4], [-0.2, -27.8]], pal.lit);
 
+  if (motion) ctx.restore();
   // 前舷浪花高光
   strokeSeg(ctx, -10.8, 3.0, 10.6, 3.0, 'rgba(246, 252, 255, 0.78)', 0.95);
   ctx.restore();
@@ -919,6 +962,9 @@ function paintKeep(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   // 箭孔
   poly(ctx, [[-5.6, -12.6], [-4.4, -12.0], [-4.4, -8.8], [-5.6, -9.4]], m.ironDark);
   poly(ctx, [[4.4, -12.0], [5.6, -12.6], [5.6, -9.4], [4.4, -8.8]], m.ironDark);
+  const j = opts.pose?.joints?.front;
+  const dir = opts.combat && opts.combat.target.x < opts.x ? -1 : 1;
+  drawPort(ctx, j, dir * 5, -10.8, dir);
   // 拱形包铁木门（左下墙面）
   poly(ctx, [[-6.2, 1.0], [-6.2, -4.2], [-4.2, -4.6], [-2.4, -2.6], [-2.4, 2.6]], m.woodDark, m.edge, 0.6);
   strokeSeg(ctx, -5.8, -2.2, -2.6, -0.8, m.ironDark, 0.7);
@@ -946,8 +992,10 @@ function paintKeep(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   // 堡顶高旗
   strokeSeg(ctx, 0.0, -28.4, 0.0, -34.2, m.edge, 1.4);
   strokeSeg(ctx, 0.0, -28.4, 0.0, -34.2, m.steelLit, 0.8);
+  if (j) hinge(ctx, 0, -33, 0.22 * j.pull - 0.35 * j.kick, 0, 0);
   poly(ctx, [[0.2, -34.0], [6.6, -32.4], [0.2, -30.6]], pal.mid, m.edge, 0.48);
   poly(ctx, [[0.2, -33.8], [4.2, -32.8], [0.2, -32.0]], pal.lit);
+  if (j) ctx.restore();
 }
 
 /* =========================================================================
@@ -1000,7 +1048,7 @@ function paintWatermill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.stroke();
   // 八片外探水叶板与木辐条
   for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4;
+    const a = (i * Math.PI) / 4 + (opts.pose?.joints?.front.spin ?? 0) * 0.5;
     const ix = Math.cos(a) * 4.6;
     const iy = Math.sin(a) * 6.8;
     const ox = Math.cos(a) * 6.2;
@@ -1064,12 +1112,17 @@ function paintCamp2(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   };
   drawGatePillar(-8.2, 2.6, true);
   drawGatePillar(8.2, 2.4, false);
+  const j = opts.pose?.joints?.front;
+  const dir = opts.combat && opts.combat.target.x < opts.x ? -1 : 1;
+  drawPort(ctx, j, dir * 3, -8, dir);
 
   // 高耸铁枪头军旗（寨垒最高视觉焦点）
   strokeSeg(ctx, -8.2, -8.8, -8.2, -24.4, m.edge, 1.8);
   strokeSeg(ctx, -8.2, -8.8, -8.2, -24.4, m.steelLit, 0.95);
+  if (j) hinge(ctx, -8, -21, 0.23 * j.pull - 0.32 * j.kick, 0, 0);
   poly(ctx, [[-8.0, -24.2], [2.4, -22.6], [0.8, -20.0], [2.6, -17.4], [-8.0, -18.4]], pal.mid, m.edge, 0.55);
   poly(ctx, [[-8.0, -24.0], [-1.6, -23.0], [-2.2, -18.8], [-8.0, -19.2]], pal.lit);
+  if (j) ctx.restore();
   poly(ctx, [[-8.8, -24.4], [-8.2, -26.8], [-7.6, -24.4]], m.steelLit, m.edge, 0.45);
 }
 

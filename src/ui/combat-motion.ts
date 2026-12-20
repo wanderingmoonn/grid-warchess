@@ -65,7 +65,7 @@ export function combatMotion(
         ? 'timber'
         : s.unitTypes[targetType]?.domain === 'water'
           ? 'water'
-          : targetType === 'anc_rammed_wall'
+          : targetType === 'anc_rammed_wall' || targetType === 'med_wall'
             ? 'earth'
             : undefined,
     x,

@@ -2,7 +2,22 @@
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { CombatMotion } from './combat-motion.ts';
 
-import { bronzeAction, bronzeMoves, bronzeById, type BronzePose, type Missile } from './combat-bronze.ts';
+import { bronzeMoves } from './combat-bronze.ts';
+import { ironMoves } from './combat-iron.ts';
+import { jointAction, type JointPose, type Missile } from './combat-joints.ts';
+
+const jointMoves = [...bronzeMoves, ...ironMoves];
+const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
+const fixedStructures = new Set([
+  'mill',
+  'tower',
+  'anc_watchtower',
+  'camp',
+  'watermill',
+  'keep',
+  'camp2',
+  'med_donjon',
+]);
 
 const models = [
   { id: 'anc_bronzesword', hit: 1.3, end: 2.34, scale: 0.3, fire: 1.16, interval: 0 },
@@ -11,7 +26,7 @@ const models = [
   { id: 'gp_siegecannon', hit: 2.13, end: 3.44, scale: 0.31, fire: 1.13, interval: 0 },
   { id: 'tank', hit: 1.66, end: 2.97, scale: 0.238, fire: 1.43, interval: 0 },
   { id: 'cnt_mlrs', hit: 2.51, end: 4.15, scale: 0.239, fire: 1.18, interval: 0.32 },
-  ...bronzeMoves,
+  ...jointMoves,
 ].map((model, kind) => ({ ...model, kind }));
 const byArt = new Map(models.map((model) => [model.id, model]));
 export const combatModel = (id: string) => byArt.get(id);
@@ -25,7 +40,7 @@ export interface CombatFrame {
 }
 
 export interface CombatPose {
-  bronze?: BronzePose;
+  joints?: JointPose;
   turn?: number;
   kick?: number;
   fired?: number;
@@ -368,7 +383,16 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     z: number,
     missile?: Missile,
   ) {
-    const rise = (missile === 'stone' ? 42 : missile === 'javelin' ? 15 : [0, 0, 24, 91, 1, 92][id]) * z;
+    const rise =
+      (missile === 'boulder'
+        ? 61
+        : missile === 'bolt' || missile === 'ballista'
+          ? 4
+          : missile === 'stone'
+            ? 42
+            : missile === 'javelin'
+              ? 15
+              : [0, 0, 24, 91, 1, 92][id]) * z;
     const dx = b.x - a.x,
       dy = b.y - a.y;
     const Y = (v: number) => a.y + dy * v - 4 * rise * v * (1 - v);
@@ -402,7 +426,16 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     if (u < 0 || u >= 1) return;
     const [x, y] = pos(u);
     save(x, y, ang, z);
-    if (missile === 'stone') {
+    if (missile === 'boulder') {
+      circ(0, 0, 9, '#947758', ink, 1.6);
+      poly('#d6bd8f', [-8, -2, -4, -8, 3, -7, 6, -3, -2, 0]);
+    } else if (missile === 'bolt' || missile === 'ballista') {
+      const heavy = missile === 'ballista';
+      const length = heavy ? 80 : 32;
+      ln(ink, heavy ? 7 : 4, -length, 0, 0, 0);
+      ln(heavy ? '#c8d6d4' : '#d1ad79', heavy ? 3.6 : 2, -length, 0, 0, 0);
+      poly('#e4edf1', [-10, -5, 3, 0, -10, 5, -7, 0], ink);
+    } else if (missile === 'stone') {
       circ(0, 0, 6, '#786854', '#45382b', 1.5);
       circ(-1, -2, 3.1, '#c2af8b');
     } else if (missile === 'javelin') {
@@ -454,10 +487,10 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       ay = 0,
       angle = 0;
     save(0, 0, 0, dir, 1);
-    const bronze = bronzeById.get(opts.typeId);
-    if (bronze) {
-      const action = bronzeAction(bronze, t, tx, ty);
-      pose.bronze = action.pose;
+    const move = byJointId.get(opts.typeId);
+    if (move) {
+      const action = jointAction(move, t, tx, ty);
+      pose.joints = action.pose;
       ax = action.x;
       ay = action.y;
       if (action.water) {
@@ -469,7 +502,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
           ln('#f8ffff', 0.9, x, 2 + sin(i) * 2, x - 2 - p * 3, 2.4 + sin(i) * 2);
         }
         end();
-      } else if (action.cart || bronze.id === 'anc_ram') {
+      } else if (action.cart || move.id === 'anc_ram') {
         for (let i = 0; i < 4; i++) dust(ax - 6 - i * 2, ay, (t - 0.34 - i * 0.23) * 1.36, 7, 0.145, i + 9);
       }
     } else if (idx < 2) {
@@ -549,11 +582,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     if (!defeated || t < hit) {
       save(ax, ay);
       // 固定建筑保持原来的朝向，只有抛射物跟随目标。
-      if (
-        bronze &&
-        !bronze.reach &&
-        (bronze.id === 'mill' || bronze.id === 'tower' || bronze.id === 'anc_watchtower' || bronze.id === 'camp')
-      ) {
+      if (move && fixedStructures.has(move.id)) {
         g.scale(dir, 1);
         draw(g, pal, { ...opts, pose });
       } else draw(g, pal, { ...opts, facing: 1, pose });
@@ -566,11 +595,14 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       const age = t - hit - offset,
         dt = t - fire - offset;
       const b = { x: tx + (j ? 2 : 0), y: ty };
-      if (bronze) {
-        const origin = j ? bronze.second : bronze.origin;
+      if (move) {
+        const origin = j ? move.second : move.origin;
         if (origin && dt >= 0) {
           const u = dt / (hit - fire);
-          if (u < 1.36) shot(2, { x: origin[0], y: origin[1] }, b, u, z, bronze.missile);
+          if (u < 1.36) {
+            const x = origin[0] * (move.id === 'watermill' ? dir : 1);
+            shot(2, { x, y: origin[1] }, b, u, z, move.missile);
+          }
         }
       } else if (idx >= 2 && dt >= 0) {
         const a =
@@ -592,8 +624,8 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         }
       }
       if (age >= 0) {
-        save(b.x, b.y, 0, 0.72 * z);
-        burst(0, 0, age * 1.32, j * 31 + 8, !bronze && idx >= 3);
+        save(b.x, b.y, 0, (move?.missile === 'boulder' ? 1.28 : 0.72) * z);
+        burst(0, 0, age * 1.32, j * 31 + 8, !move && idx >= 3);
         if (motion.surface === 'water' || motion.surface === 'timber') {
           // 从水线扬起的飞沫和桥面飞屑都有重力下落，受击主体仍由棋盘层显示。
           const water = motion.surface === 'water';
@@ -615,7 +647,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
             37,
             age * 1.38,
             motion.surface === 'earth' ? 24 : 13,
-            motion.surface === 'earth' || (!bronze && idx >= 3) ? 1.1 : 0.74,
+            motion.surface === 'earth' || (!move && idx >= 3) ? 1.1 : 0.74,
           );
         end();
       }
