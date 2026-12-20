@@ -1,3 +1,4 @@
+import { terrainPassable } from '../terrain-defs.ts';
 import { surfaceTerrain } from '../bridges.ts';
 /**
  * **约束层**：把"要做什么"翻译成"哪几格必须空、哪几个兵归哪队、去打哪座城"。
@@ -12,7 +13,7 @@ import { surfaceTerrain } from '../bridges.ts';
  */
 import { EARTH, boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
-import { passable } from '../config.ts';
+
 import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
 import { unitInLayerOn, unitLayer, occupantAt, recruitPriceOf, unitYieldAt, utype } from '../rules.ts';
 import { eraDef } from '../config.ts';
@@ -513,7 +514,7 @@ function planYield(
     const t = boardOf(s, EARTH).tiles[k];
     if (!t || t.terrain === 'city') continue;
     if (groundAtIndex(s, k)) continue;
-    if (!passable(surfaceTerrain(t))) continue;
+    if (!terrainPassable(surfaceTerrain(t))) continue;
     seeds.push(k);
   }
 
@@ -896,14 +897,14 @@ function planColumns(
    * 于是"离目标更近"的比较全失效，兵会绕着障碍打转（S-011 实测：全队漂到西北角）。
    */
   const snap = (p: { x: number; y: number }): { x: number; y: number } => {
-    if (passable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'wall')) return p;
+    if (terrainPassable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'wall')) return p;
     for (let r = 1; r <= 2; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const x = p.x + dx;
           const y = p.y + dy;
           if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
-          if (passable(surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) ?? 'wall')) return { x, y };
+          if (terrainPassable(surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) ?? 'wall')) return { x, y };
         }
       }
     }
@@ -1514,7 +1515,7 @@ function interceptAt(
       p.x < boardOf(s, EARTH).w &&
       p.y < boardOf(s, EARTH).h &&
       !cityCells.has(p.y * boardOf(s, EARTH).w + p.x) &&
-      passable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'water') &&
+      terrainPassable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'water') &&
       !unitInLayerOn(s, EARTH, p.x, p.y),
   );
   if (cands.length === 0) return undefined;
@@ -1903,7 +1904,7 @@ function planMarch(
             const k = y * boardOf(s, EARTH).w + x;
             if (used.has(k)) continue;
             const t = tiles[k];
-            if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
+            if (!t || !terrainPassable(surfaceTerrain(t)) || t.terrain === 'city') continue;
             /* 敌人占着的格不能当阵位（那是要打的地方，不是要站的地方） */
             if (s.units.some((v) => v.owner !== world.me && unitLayer(s, v) === 'ground' && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
             slots.push(k);
@@ -2251,7 +2252,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
           const y = city.y + dy;
           if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
           const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
-          if (!tile || !passable(surfaceTerrain(tile))) continue;
+          if (!tile || !terrainPassable(surfaceTerrain(tile))) continue;
           /*
            * **"城格"要按 `cityId` 判，不能按地形判**（2026-11-27 踩的）：
            * 废墟的格子地形已经不是 `city`，只看地形会把集结点选到废墟格上，
@@ -2850,7 +2851,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         const dy = foe ? Math.sign(foe.y - cy) : 0;
         const far = { x: cx + dx * 2, y: cy + dy * 2 };
         const near = { x: cx + dx, y: cy + dy };
-        const okFar = passable(surfaceTerrain(tileAtOn(s, EARTH, far.x, far.y)) ?? 'water');
+        const okFar = terrainPassable(surfaceTerrain(tileAtOn(s, EARTH, far.x, far.y)) ?? 'water');
         const at = foe && okFar ? far : foe ? near : undefined;
         squads.push({
           id: 'guard',

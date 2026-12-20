@@ -1,3 +1,4 @@
+import { terrainPassable } from '../terrain-defs.ts';
 import { surfaceTerrain } from '../bridges.ts';
 /**
  * **v5 的事实层**：只回答"是多少"，不做任何"该不该"。
@@ -41,7 +42,7 @@ import { surfaceTerrain } from '../bridges.ts';
  * `opt.unit` 给了就按这个兵种判（`terrainWalkable`）：水军只走水面、
  * 飞行兵地形不管。不给 = 陆军口径（`passable`），和克隆前的老行为一致。
  */
-import { eraDef, passable } from '../config.ts';
+import {eraDef} from '../config.ts';
 import { graph as reachGraph, field as reachField, type Field, type Where } from './reach.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import { boardOf, EARTH } from '../board.ts';
@@ -2642,7 +2643,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         const k = y * boardOf(s, EARTH).w + x;
         if (inCity.has(k)) continue;
         const terr = surfaceTerrain(tileAtOn(s, EARTH, x, y));
-        if (!terr || !passable(terr)) continue;
+        if (!terr || !terrainPassable(terr)) continue;
         let steps = Infinity;
         for (const f of fields) steps = Math.min(steps, f[k] ?? Infinity);
         if (steps <= range) seats += 1;
@@ -2672,7 +2673,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
   const reachCache = new Map<string, boolean>();
   /**
    * **走得到这座城吗**：城的 2×2 格 + 外面一圈里，有没有一格在我的距离场里是有限的。
-   * 水面走不通（`passable('water')` 为假），所以断河时这里一定是 `false`。
+   * 水面走不通（`terrainPassable('water')` 为假），所以断河时这里一定是 `false`。
    */
   const canReach = (city: City): boolean => {
     const hit = reachCache.get(city.id);
@@ -2737,7 +2738,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
           const by = y - dy;
           if (bx < 0 || by < 0 || bx >= boardOf(s, EARTH).w || by >= boardOf(s, EARTH).h) continue;
           const back = surfaceTerrain(tileAtOn(s, EARTH, bx, by));
-          if (!back || !passable(back) || back === 'city') continue;
+          if (!back || !terrainPassable(back) || back === 'city') continue;
           /* 朝前数：连续的"能架桥的格"，到岸为止；超过 4 格说明这条不是窄口 */
           let cells = 0;
           let cx = x;
@@ -2747,7 +2748,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
             if (cx < 0 || cy < 0 || cx >= boardOf(s, EARTH).w || cy >= boardOf(s, EARTH).h) break;
             const t = surfaceTerrain(tileAtOn(s, EARTH, cx, cy));
             if (!t) break;
-            if (passable(t)) {
+            if (terrainPassable(t)) {
               far = { x: cx, y: cy };
               break;
             }
@@ -2813,7 +2814,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         const nk = ny * boardOf(s, EARTH).w + nx;
         if (seen.has(nk)) continue;
         const t = surfaceTerrain(tileAtOn(s, EARTH, nx, ny));
-        if (!t || !passable(t) || t === 'bridge') continue;
+        if (!t || !terrainPassable(t) || t === 'bridge') continue;
         seen.add(nk);
         q.push(nk);
       }
@@ -3036,7 +3037,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
            */
           if (keep.has(k) || nearBridge.has(k)) continue;
           const t = surfaceTerrain(boardOf(s, EARTH).tiles[k]);
-          if (!t || !passable(t)) continue;
+          if (!t || !terrainPassable(t)) continue;
           /*
            * **自家经济兵站着的格，仍然算候选。**
            *

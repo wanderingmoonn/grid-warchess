@@ -19,9 +19,10 @@
  *      产出平庸、耐久 +35%，于是最划算的用法是把它修在隘口上堵路。
  */
 
+import { terrainNavigable } from './terrain-defs.ts';
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { earthW, earthTiles } from './query.ts';
-import { navigable } from './config.ts';
+
 import { increaseCityMaxHp } from './city.ts';
 import { isProducer } from './produce.ts';
 import type { Expansion } from './expansions.ts';
@@ -270,7 +271,7 @@ function econResAt(def: UnitTypeDef, terrain: Terrain): 'gold' | 'food' | 'mater
   if (def.id === 'herder') return 'mixed';
   if (terrain === 'city') return 'gold';
   // 水域与平原：种的就是粮。桥面也算水域（桥下还是河）
-  if (terrain === 'plain' || navigable(terrain)) return 'food';
+  if (terrain === 'plain' || terrainNavigable(terrain)) return 'food';
   // 森林、丘陵、高山、沼泽……剩下的都算材料
   return 'material';
 }

@@ -8,7 +8,7 @@ import { raidExp } from '../core/roguelike/exp.ts';
 import { campaignEconomyGold } from '../core/campaign-economy.ts';
 import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
-import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
+import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 import { bridgeDisplayName } from './bridge-style.ts';
 /**
@@ -27,8 +27,6 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  navigable,
-  passable,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
 import {
@@ -2575,7 +2573,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       const nb = earthTiles(s)[(t.y + dy) * earthW(s) + (t.x + dx)];
       // 港口认"船停得下的水面"：深水、桥面、浅流都算（和 navigable 同一条判定，
       // 不然会出现"规则里能下水、面板偏说需要临水"的两张皮）
-      return !!nb && navigable(nb.terrain);
+      return !!nb && terrainNavigable(nb.terrain);
     }),
   );
 
@@ -3108,8 +3106,8 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     const t = earthTiles(s)[y * earthW(s) + x];
     if (!t) continue;
     if (s.units.some((u) => u.x === x && u.y === y)) continue;
-    if (navigable(t.terrain)) waterSlots.push({ x, y });
-    else if (passable(surfaceTerrain(t))) landOpen += 1;
+    if (terrainNavigable(t.terrain)) waterSlots.push({ x, y });
+    else if (terrainPassable(surfaceTerrain(t))) landOpen += 1;
   }
   /** 这个兵种能不能从这座营出来（和 doRecruit 同一条判据） */
   const slotsOf = (d: { id: string }): number => recruitSpawnCells(s, undefined, camp.id, d.id).length;

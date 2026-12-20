@@ -29,9 +29,10 @@
  *   4. 不做伤害玩家的特殊照顾。它就是一个贪心的、会算账的对手。
  */
 
+import { terrainPassable, terrainNavigable } from '../src/core/terrain-defs.ts';
 import { EARTH } from '../src/core/board.ts';
 import { hasAbility } from '../src/core/abilities.ts';
-import { CONFIG, ORDER_IDLE, ORDER_UPGRADE, navigable, passable } from '../src/core/config.ts';
+import {CONFIG, ORDER_IDLE, ORDER_UPGRADE} from '../src/core/config.ts';
 import { hasHold, holdOf, holdRoom } from '../src/core/carry.ts';
 import { isProducer } from '../src/core/produce.ts';
 import { cityGap } from '../src/core/geo.ts';
@@ -751,7 +752,7 @@ function escapeRoutes(
     const ny = y + dy;
     if (!inBounds(s, nx, ny)) continue;
     const tile = s.tiles[ny * s.w + nx];
-    if (!tile || !passable(tile.terrain)) continue;
+    if (!tile || !terrainPassable(tile.terrain)) continue;
     if (excludeCityId && tile.cityId === excludeCityId) continue;
     // 别的地方可能站着人，但那是暂时的；地形才是永久性的墙。
     // 出城要按"从城里往外走"的真实价算：往高处走还要加爬坡费。
@@ -1083,11 +1084,11 @@ export function cityDistanceField(
       if (mode === 'water') {
         // 水军的图只走水面：深水、桥面、浅滩都算
         // （浅滩是水军抄近路的地方，不是只有陆军能过）
-        if (!navigable(tile.terrain)) continue;
+        if (!terrainNavigable(tile.terrain)) continue;
       } else if (mode === 'land') {
         // 严格旱路：水面和高山一样是墙
-        if (!passable(tile.terrain)) continue;
-      } else if (!passable(tile.terrain) && tile.terrain !== 'water') {
+        if (!terrainPassable(tile.terrain)) continue;
+      } else if (!terrainPassable(tile.terrain) && tile.terrain !== 'water') {
         // 涉水估算：过不去的地形（山、火山）仍然是墙，水给"很贵但有限"的价
         continue;
       }
@@ -1363,7 +1364,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
       const j = ny * s.w + nx;
       if (seen.has(j)) continue;
       const t = s.tiles[j];
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !terrainPassable(t.terrain)) continue;
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
         const c = cityById(s, t.cityId);
@@ -1447,7 +1448,7 @@ function bridgeGap(
     // 身后得是陆地或已经架好的桥，否则这桥不通向任何地方
     if (!inBounds(s, x - dx, y - dy)) continue;
     const back = s.tiles[(y - dy) * s.w + (x - dx)];
-    if (!back || !passable(back.terrain)) continue;
+    if (!back || !terrainPassable(back.terrain)) continue;
 
     let steps = 0;
     let cx = x;
@@ -1457,7 +1458,7 @@ function bridgeGap(
       if (!inBounds(s, cx, cy)) break;
       const t = s.tiles[cy * s.w + cx];
       if (!t) break;
-      if (passable(t.terrain)) {
+      if (terrainPassable(t.terrain)) {
         far = { x: cx, y: cy };
         break;
       }
@@ -1606,7 +1607,7 @@ function nearestEnemyPort(
         const inside = dx >= 0 && dx < c.size && dy >= 0 && dy < c.size;
         if (inside) continue;
         const t = s.tiles[(c.y + dy) * s.w + (c.x + dx)];
-        if (t && navigable(t.terrain)) hasPort = true;
+        if (t && terrainNavigable(t.terrain)) hasPort = true;
       }
     }
     if (!hasPort) continue;
@@ -1678,7 +1679,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   let open = 0;
   for (const [dx, dy] of DIRS) {
     const t = tileAtOn(s, EARTH, unit.x + dx, unit.y + dy);
-    if (t && passable(t.terrain)) open += 1;
+    if (t && terrainPassable(t.terrain)) open += 1;
   }
   const choke = open <= 2 ? 1.7 : open <= 3 ? 1.25 : 0.7;
   const adjacent = foe.some((e) => distance(e, unit) <= 1);
@@ -2710,7 +2711,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
       if (!inBounds(s, x, y)) continue;
       if (unitAt(s, x, y)) continue;
       const tile = s.tiles[y * s.w + x];
-      if (!tile || !passable(tile.terrain)) continue;
+      if (!tile || !terrainPassable(tile.terrain)) continue;
       const side = enemySideScore(s, me, x, y);
       if (side <= 0) continue;
       for (const c of cargo) {
@@ -3358,7 +3359,7 @@ function recruitCandidate(
     for (const cell of cells) {
       const tile = tileAtOn(s, EARTH, cell.x, cell.y);
       if (!tile) continue;
-      if (water ? !navigable(tile.terrain) : !passable(tile.terrain)) continue;
+      if (water ? !terrainNavigable(tile.terrain) : !terrainPassable(tile.terrain)) continue;
       if (unitAt(s, cell.x, cell.y)) continue;
       out.push(cell);
     }
@@ -3857,7 +3858,7 @@ function ghostSpot(s: GameState): { x: number; y: number } {
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
       const t = tileAtOn(s, EARTH, x, y);
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !terrainPassable(t.terrain)) continue;
       if (blocked.has(`${x},${y}`)) continue;
       if (unitAt(s, x, y)) continue;
       return { x, y };

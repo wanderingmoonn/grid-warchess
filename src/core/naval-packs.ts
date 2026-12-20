@@ -16,9 +16,9 @@
  *
  * ── 为什么不给海军加新地形 ────────────────────────────────────────────
  *
- * "浅水 / 深水"听起来是海军该有的东西，但它会渗进三处核心：`navigable()`、
+ * "浅水 / 深水"听起来是海军该有的东西，但它会渗进三处核心：`terrainNavigable()`、
  * 寻路、以及城市生成。扩展虽然能登记新地形（`Expansion.terrains`），
- * 却没法告诉 `navigable()` "这一格也算水面"——那就只能改引擎。
+ * 却没法告诉 `terrainNavigable()` "这一格也算水面"——那就只能改引擎。
  * 所以这一版**不加地形**，改用两条不需要新地形的规则表达"海权"：
  * 封锁（船贴着城，城不回血）和港口抢修（船贴着自家城，每回合修）。
  *
@@ -36,6 +36,7 @@
  * E4 0.50~0.54、E5 0.38~0.52、E6 0.24~0.37。
  */
 
+import { terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
@@ -43,7 +44,7 @@ import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
-import { navigable } from './config.ts';
+
 import { boardIdOf } from './board.ts';
 import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
@@ -1476,7 +1477,7 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
   const far = new Int16Array(w * h).fill(-1);
   const queue: number[] = [];
   for (let i = 0; i < g.length; i++) {
-    if (navigable(g[i]!)) continue;
+    if (terrainNavigable(g[i]!)) continue;
     far[i] = 0;
     queue.push(i);
   }
@@ -1489,7 +1490,7 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const k = ny * w + nx;
-      if (!navigable(g[k]!)) continue;
+      if (!terrainNavigable(g[k]!)) continue;
       if (far[k] !== -1) continue;
       far[k] = far[i]! + 1;
       queue.push(k);
@@ -1785,6 +1786,7 @@ export const NAVAL: Expansion = {
       boards: ['earth', 'sea'],
       owner: 'naval',
       surface: true,
+      passage: 'water',
     },
   ],
   afterTerrain: deepenWater,

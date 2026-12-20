@@ -63,9 +63,7 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  navigable,
   nextUpgradeCost,
-  passable,
 } from '../src/core/config.ts';
 import {
   LINEAR_ERA_ROUTE,
@@ -486,7 +484,7 @@ import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
 import { buildAllDeclared, ensureBoardBuilt, ensureStarmap } from '../src/core/space/planets.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
-import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
+import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainNavigable, terrainPassable } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
@@ -7384,7 +7382,7 @@ function waterWithBank(
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const t = s.tiles[idx(s, nx, ny)];
-        // 浅滩不算"岸"：船能开上去（`navigable()`），拿它当陆地会误判
+        // 浅滩不算"岸"：船能开上去（`terrainNavigable()`），拿它当陆地会误判
         if (
           t.terrain === 'water' ||
           t.terrain === 'shallow' ||
@@ -7535,7 +7533,7 @@ test('水军只能在水上走，而且真的走得动', () => {
   const reach = reachableTiles(s, boat);
   assert.ok(reach.size > 0, '船必须能动（水面代价别按陆军的 99 算）');
   for (const i of reach.keys()) {
-    // 浅滩也算水面（`navigable()` 包含它）：渡口本来就是"陆军能涉、船能过"的口子
+    // 浅滩也算水面（`terrainNavigable()` 包含它）：渡口本来就是"陆军能涉、船能过"的口子
     const t = s.tiles[i]?.terrain;
     assert.ok(t === 'water' || t === 'shallow', `船的落点只能是水面，实际 ${t}`);
   }
@@ -7573,7 +7571,7 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   // 工兵站在旁边
   const near = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const)
     .map(([dx, dy]) => ({ x: mx + dx, y: my + dy }))
-    .find((p) => p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h && passable(s.tiles[p.y * s.w + p.x]!.terrain));
+    .find((p) => p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h && terrainPassable(s.tiles[p.y * s.w + p.x]!.terrain));
   assert.ok(near, '沼泽旁边总得有一格能站人的地方');
   const laborer = place(s, 'A', 'laborer', near!.x, near!.y);
 
@@ -10461,7 +10459,7 @@ function armyOf(s: GameState, owner: 'A' | 'B', ids: string[], at: { x: number; 
     for (let ring = 1; ring < 8; ring++) {
       const spot = { x: at.x + ring, y: at.y };
       const tile = s.tiles[idx(s, spot.x, spot.y)];
-      if (!tile || !passable(tile.terrain) || unitAt(s, spot.x, spot.y)) continue;
+      if (!tile || !terrainPassable(tile.terrain) || unitAt(s, spot.x, spot.y)) continue;
       s.units.push({
         id: `tz${k++}_${ring}`,
         type: id,
@@ -10529,7 +10527,7 @@ test('战术：正面打不穿、对面一屋子农民，就该转骚扰', () =>
         const x = foeCity.x + dx;
         const y = foeCity.y + dy;
         const tile = s.tiles[idx(s, x, y)];
-        if (!tile || !passable(tile.terrain) || unitAt(s, x, y)) continue;
+        if (!tile || !terrainPassable(tile.terrain) || unitAt(s, x, y)) continue;
         const def = s.unitTypes[farmer];
         s.units.push({ id: `tf${n}`, type: farmer, owner: 'B', x, y, hp: def.maxHp, kills: 0, moved: false, acted: false });
         n += 1;
@@ -12973,7 +12971,7 @@ test('刷地形：能改能连着刷；城格和站着人的格也能刷（上�
   // 山：真的挡路
   const rock = paintTerrain(s, spot.x, spot.y, 'mountain');
   assert.ok(rock.ok, rock.ok ? '' : rock.reason);
-  assert.ok(!passable('mountain'), '高山不可通行');
+  assert.ok(!terrainPassable('mountain'), '高山不可通行');
 
   /*
    * 2026-12-02 用户："沙盒模式就不要考虑什么规则意义了，越自由越好。"
@@ -15360,12 +15358,12 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   //   water   —— 深水，只有船能走
   //   shallow —— 浅滩，陆军涉水、水军也过（水军的抄近路）
   //   bridge  —— 桥面，两边都能过
-  assert.equal(passable('water'), false, '深水陆军不该走得过去');
-  assert.equal(passable('shallow'), true, '浅流陆军该能涉过去');
-  assert.equal(navigable('water'), true);
-  assert.equal(navigable('bridge'), true);
-  assert.equal(navigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
-  assert.equal(navigable('plain'), false, '船不该能开上平原');
+  assert.equal(terrainPassable('water'), false, '深水陆军不该走得过去');
+  assert.equal(terrainPassable('shallow'), true, '浅流陆军该能涉过去');
+  assert.equal(terrainNavigable('water'), true);
+  assert.equal(terrainNavigable('bridge'), true);
+  assert.equal(terrainNavigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
+  assert.equal(terrainNavigable('plain'), false, '船不该能开上平原');
   assert.equal(terrainCostOf('shallow'), 2, '踩水走一格该顶两格');
   assert.equal(terrainDefOf('shallow'), -1, '站在水里没处躲，防御该是负的');
 
@@ -15621,7 +15619,7 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
           const ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
           const j = ny * s.w + nx;
-          if (seen.has(j) || !passable(at(nx, ny))) continue;
+          if (seen.has(j) || !terrainPassable(at(nx, ny))) continue;
           seen.add(j);
           q.push(j);
         }
@@ -16823,6 +16821,35 @@ test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算
   }
   assert.deepEqual(bad, [], `表里有的地形都该原样通过：${bad.join('；')}`);
   assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
+});
+
+test('地形自己回答「谁能过」：每条地形定义都写明 passage', () => {
+  /*
+   * 2026-12-20（R1 / B 步）：原来 `config.ts` 的 `passable()` / `navigable()` 写死地形名
+   * （`t !== 'water' && t !== 'deep' && t !== 'mountain'`），加一种地形就得回来改核心。
+   * 现在「谁能过」是地形自己的事：每条定义带 `passage`，查询走 `terrainPassable` / `terrainNavigable`。
+   * 这条守两件事：每种地形都得有 passage；两个查询只是 passage 的读法（不会各说各话）。
+   */
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  for (const t of all) {
+    const p = TERRAIN_DEFS[t].passage;
+    assert.ok(
+      p === 'ground' || p === 'water' || p === 'both' || p === 'none',
+      `${t} 的 passage 不是合法取值（${String(p)}）`,
+    );
+    const canLand = p === 'ground' || p === 'both';
+    const canNav = p === 'water' || p === 'both';
+    assert.equal(terrainPassable(t), canLand, `${t}: terrainPassable 和 passage 对不上`);
+    assert.equal(terrainNavigable(t), canNav, `${t}: terrainNavigable 和 passage 对不上`);
+  }
+  // 认不出来的地形：不放行（宁可过不去，不静默放行坏数据）
+  assert.equal(terrainPassable('no-such-terrain'), false);
+  assert.equal(terrainNavigable('no-such-terrain'), false);
+  // 边界：高山谁都不能过；水只有船能停
+  assert.equal(terrainPassable('mountain'), false);
+  assert.equal(terrainNavigable('mountain'), false);
+  assert.equal(terrainPassable('water'), false);
+  assert.equal(terrainNavigable('water'), true);
 });
 
 test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
@@ -19704,10 +19731,10 @@ test('深水：离岸两格起、而且要成片，浅流原地不动', () => {
   assert.equal(deepCount, 9, `5×5 的水面该留下 3×3 的深水，实际 ${deepCount}`);
 
   // 通行判定：船进得去，陆军进不去
-  assert.equal(navigable('deep'), true, '船应该能进深水');
-  assert.equal(passable('deep'), false, '陆军不该能进深水');
-  assert.equal(navigable('shallow'), true, '浅流仍然双方都能过');
-  assert.equal(passable('shallow'), true);
+  assert.equal(terrainNavigable('deep'), true, '船应该能进深水');
+  assert.equal(terrainPassable('deep'), false, '陆军不该能进深水');
+  assert.equal(terrainNavigable('shallow'), true, '浅流仍然双方都能过');
+  assert.equal(terrainPassable('shallow'), true);
 });
 
 test('吃水：浅流能让小船过，2×2 的大舰进不去', () => {
@@ -20137,7 +20164,7 @@ test('掠水：飞机能停在深水上，陆军进不去', () => {
 });
 
 test('四面环水的军营：飞行兵出得来，陆军出不来（出兵位按兵种判）', () => {
-  // 这条守的是"旁路判断拿 passable() 当通用地形判据"这一类 bug：
+  // 这条守的是"旁路判断拿 terrainPassable() 当通用地形判据"这一类 bug：
   // recruitSpawnCells 的军营分支原来写的是 `def.domain === 'water' ? navigable : passable`，
   // 非水军一律按陆军判，于是营门四邻全是水时，**飞行兵也被算成"无出兵格"**——
   // 规则层自己把这个兵种从产线上掐掉了，AI 的候选表跟着一起少一行。
@@ -24705,7 +24732,7 @@ function landReach(
   const ok = (x: number, y: number) =>
     mode === 'noRock'
       ? terrainFromChar(L.rows[y]![x]!) !== 'mountain'
-      : passable(terrainFromChar(L.rows[y]![x]!));
+      : terrainPassable(terrainFromChar(L.rows[y]![x]!));
   const seen = new Set<number>([from.y * w + from.x]);
   const stack = [from];
   while (stack.length > 0) {

@@ -1,3 +1,4 @@
+import { terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthTiles, inBoundsOn } from './query.ts';
 import { boardIdOf, EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
@@ -19,7 +20,7 @@ import { surfaceTerrain } from "./bridges.ts";
 import type { GameState, PlayerId, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { godFreeMount } from './types.ts';
 import type { AuraSpec } from './ability-hooks.ts';
-import { navigable, passable } from './config.ts';
+
 import { addMark, marksAt } from './marks.ts';
 
 /* ===========================================================================
@@ -1316,8 +1317,8 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   const air = layer === 'air';
   if (!air) {
     if (def?.domain === 'water') {
-      if (!navigable(tile.terrain)) return false;
-    } else if (!passable(surfaceTerrain(tile))) return false;
+      if (!terrainNavigable(tile.terrain)) return false;
+    } else if (!terrainPassable(surfaceTerrain(tile))) return false;
   }
   for (const other of s.units) {
     if (other.id === mover.id || other.hp <= 0) continue;
@@ -1432,7 +1433,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
         if (n >= 2) break;
         if (!standableFor(s, u, sp.x, sp.y)) continue;
         const tile = earthTiles(s)[sp.y * earthW(s) + sp.x];
-        if (!tile || !passable(surfaceTerrain(tile))) continue;
+        if (!tile || !terrainPassable(surfaceTerrain(tile))) continue;
         if (marksAt(s, sp.x, sp.y).some((k) => k.kind === MINE_KIND)) continue;
         addMark(s, { kind: MINE_KIND, owner: u.owner, x: sp.x, y: sp.y, charges: 1 });
         n += 1;

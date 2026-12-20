@@ -20,11 +20,12 @@
  *   node --experimental-strip-types scripts/probe-turn-graph.ts
  *   ... --size 16 --pairs 200
  */
+import { terrainPassable } from '../src/core/terrain-defs.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { graph, field } from '../src/core/v5/reach.ts';
 import { boardOf, EARTH } from '../src/core/board.ts';
 import { surfaceTerrain } from '../src/core/bridges.ts';
-import { passable } from '../src/core/config.ts';
+import {} from '../src/core/config.ts';
 import { searchMovement } from '../src/core/rules.ts';
 import type { GameState, Unit, UnitTypeDef } from '../src/core/types.ts';
 
@@ -116,7 +117,7 @@ function trueTurnsAll(from: number): Float64Array {
 const spots: number[] = [];
 for (let k = 0; k < b.w * b.h; k++) {
   const t = surfaceTerrain(b.tiles[k]);
-  if (t && passable(t)) spots.push(k);
+  if (t && terrainPassable(t)) spots.push(k);
 }
 
 let checked = 0;

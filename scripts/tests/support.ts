@@ -1,6 +1,6 @@
 // @ts-nocheck
 
-import { CITY, CONFIG, UNIT_TYPES, eraDef, isPseudoUnit, passable } from '../../src/core/config.ts';
+import {CITY, CONFIG, UNIT_TYPES, eraDef, isPseudoUnit} from '../../src/core/config.ts';
 
 import assert from 'node:assert/strict';
 import { cityTiles, idx, refreshMemory } from '../../src/core/rules.ts';

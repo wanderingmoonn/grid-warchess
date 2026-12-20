@@ -1,3 +1,4 @@
+import { terrainPassable } from './terrain-defs.ts';
 import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 /**
@@ -8,7 +9,7 @@ import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit 
  * 同一个 (config, seed) 永远得到完全一样的一局，回放和联机才有意义。
  */
 
-import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable, supportsFortifiedRebuild } from './config.ts';
+import {CITY, CONFIG, UNIT_TYPES, isPseudoUnit, supportsFortifiedRebuild} from './config.ts';
 import { placeCityUnit } from './city.ts';
 import {
   EXPANSIONS,
@@ -1418,7 +1419,7 @@ function freeSpotNear(
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= w || y >= h) continue;
         const t = tiles[y * w + x];
-        if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
+        if (!t || !terrainPassable(surfaceTerrain(t)) || t.terrain === 'city') continue;
         if (units.some((u) => u.x === x && u.y === y)) continue;
         return { x, y };
       }

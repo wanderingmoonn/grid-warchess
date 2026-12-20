@@ -12,7 +12,8 @@
  * "点一下要干什么"留在各个面板里，因为那才是它们各自的东西。
  */
 
-import { passable } from '../core/config.ts';
+
+import { terrainPassable } from '../core/terrain-defs.ts';
 import { cityLookup, DEFAULT_CITY_SIZE as EDITOR_CITY_SIZE, type CityHit } from '../core/fixed-maps.ts';
 import { levelCityPoints, levelSeats } from '../core/level-deployment.ts';
 import type { LevelDef, LevelZone } from '../core/level.ts';
@@ -75,7 +76,7 @@ export function cityPlacementIssue(
       const other = cityAt(x + dx, y + dy);
       if (other) return other;
       const terrain = terrainAt(grid, x + dx, y + dy);
-      if (!passable(terrain)) return { terrain };
+      if (!terrainPassable(terrain)) return { terrain };
     }
   }
   return null;

@@ -129,6 +129,7 @@ export const CULTIVATION_PACK: Expansion = {
       boards: ['shadow'],
       owner: 'cultivation',
       surface: true,
+      passage: 'ground',
     },
   ],
   units: [

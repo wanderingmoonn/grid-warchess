@@ -58,7 +58,7 @@ import {
   musouKillReward,
   usesEvolutionTree,
 } from './musou/rules.ts';
-import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
+import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
@@ -99,8 +99,6 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  navigable,
-  passable,
 } from './config.ts';
 import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
@@ -2684,7 +2682,7 @@ export function crossesWater(def: UnitTypeDef): boolean {
  * 这个兵种能不能**走进**这一格——只看地形，不看占位与城市归属。
  *
  * 存在的理由：外面（AI 的出城判定、各种"走不走得过去"的估算）到处在写
- * `passable(tile.terrain)`，而 `passable` 说的是"**陆军**能不能走"：
+ * `terrainPassable(tile.terrain)`，而 `passable` 说的是"**陆军**能不能走"：
  * 对它来说水永远是墙。于是水军（本来就活在水上）和掠水/飞行的兵
  * 在每个这样写的地方都会被判成"过不去"。
  *
@@ -2692,8 +2690,8 @@ export function crossesWater(def: UnitTypeDef): boolean {
  * 只出现在**旁路判断**上：能走，但 AI 和预览都说不能走。
  */
 export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
-  if (def.domain === 'water') return navigable(terrain);
-  if (passable(terrain)) return true;
+  if (def.domain === 'water') return terrainNavigable(terrain);
+  if (terrainPassable(terrain)) return true;
   // 两栖（2026-12-20 巨型海鳗）：水/深水/浅水/陆地/桥/城全都能待
   if (hasFlag(def, 'amphibious')) return true;
   // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
@@ -8437,7 +8435,7 @@ export function buildSiteError(
           const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
           return `${def.name} 只能建在${names}上`;
         }
-      } else if (!passable(tile.terrain)) {
+      } else if (!terrainPassable(tile.terrain)) {
         return '水面和高山上不能建造';
       }
       if (bridgeAt(tile)) {
@@ -8450,7 +8448,7 @@ export function buildSiteError(
     // 桥只能跨"一窄条水"：要有一侧是陆地，否则是一片汪洋，架不起来
     const touchesLand = DIRS.some(([dx, dy]) => {
       const nb = tileAtOn(s, boardIdOf(builder), x + dx, y + dy);
-      return !!nb && passable(surfaceTerrain(nb));
+      return !!nb && terrainPassable(surfaceTerrain(nb));
     });
     if (!touchesLand) return '这里四面都是水，架不了桥';
   }
@@ -8870,7 +8868,7 @@ export function recruitSpawnCells(
         const t = tileAtOn(s, campBoard, x, y);
         if (!t) continue;
         // 判据必须是**这个兵种**的，不是"陆军能不能走"。
-        // 这里以前写 `passable()`，于是军营一圈全是水时，飞行兵也算"没地方出兵"——
+        // 这里以前写 `terrainPassable()`，于是军营一圈全是水时，飞行兵也算"没地方出兵"——
         // 而它明明能停在水面上（canStandAt 放行）。规则层自己把兵卡在了产线上。
         if (!terrainWalkableOn(def, t)) continue;
         if (!canStandAt(s, x, y, unitTypeId, {}, campBoard)) continue;

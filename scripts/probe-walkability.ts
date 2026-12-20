@@ -16,7 +16,7 @@
  *
  * `v4/world.ts` 的 `distanceField` 邻格扩展写的是：
  *
- *     const t = surfaceTerrain(tile); if (!t || !passable(t)) continue;
+ *     const t = surfaceTerrain(tile); if (!t || !terrainPassable(t)) continue;
  *
  * **只认地形，不看兵种，也不看飞行**。这一行是本探针要量的东西。
  *
@@ -26,7 +26,8 @@
  *   ... --terrain marsh       只看一种地形
  *   ... --only-mismatch       只打"规则层与 AI 不一致"的部分
  */
-import { UNIT_TYPES, passable } from '../src/core/config.ts';
+import { terrainPassable } from '../src/core/terrain-defs.ts';
+import {UNIT_TYPES} from '../src/core/config.ts';
 import { airLayer, terrainWalkable } from '../src/core/rules.ts';
 import { EXPANSIONS } from '../src/core/expansions.ts';
 import type { Terrain, UnitTypeDef } from '../src/core/types.ts';
@@ -55,7 +56,7 @@ const nameOf: Record<string, string> = {
 };
 
 /** AI 侧（`v4/world.ts` 的 `distanceField`）实际用的判据：只认地形 */
-const aiAllows = (t: Terrain): boolean => passable(t as never);
+const aiAllows = (t: Terrain): boolean => terrainPassable(t as never);
 
 /**
  * 规则层：这个兵种能不能站在这种地形上。
@@ -164,7 +165,7 @@ console.log('  规则层按**兵种**判通行：');
 console.log('    rules.terrainWalkable(def, terrain) —— 看 domain（水/陆）、crossesWater（掠水）、airLayer（飞行）');
 console.log('    rules.airLayer(def)                  —— 飞行兵完全不判地形');
 console.log('  AI 事实层只看**地形**：');
-console.log('    v4/world.ts distanceField：`if (!passable(t)) continue;` —— 同一张场给所有兵用');
+console.log('    v4/world.ts distanceField：`if (!terrainPassable(t)) continue;` —— 同一张场给所有兵用');
 console.log('');
 console.log('  所以"不同兵走不同地形"这件事，规则层是**做了的**；');
 console.log(`  AI 是**没做**的（${gaps.length} / ${list.length} 个兵种上两者不一致）。`);

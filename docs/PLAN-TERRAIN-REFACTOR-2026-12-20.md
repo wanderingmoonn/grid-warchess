@@ -19,7 +19,7 @@
 |---|---|---|---|
 | 0. 方案定稿 | 讨论定下 §2 的几条：兜底一律 `void` 且归核心；`passable`/`navigable` 删掉，改问地形；地形自带 `hooks`（先给 `onEnter`/`onTurnStart`/`onLeave` 三个时机）；扩展地形定义归扩展；`terrains`/`terrainDefs` 合一个入口 | 用户确认本方案 | **完成**（2026-12-20，见 §2） |
 | **A. 定义归位** | ① `deep` 深水搬进海军包、`shadow` 阴影乱流搬进修真包，删掉 `FOREIGN_TERRAIN_DEFS`；② `owner` 从枚举改成扩展 id 字符串（核心 = `'core'`）；③ `terrainTableFor` 按任意扩展 id 过滤，不再写死 `space`；④ 报错文案用 `expansionById(owner)?.name`，不写三目；⑤ `void` 留在核心（兜底值） | 核心目录里搜不到 `deep`/`shadow`；开海军包深水可用、关包读档变 `void` 且警告里带包名；`test:rules` 绿 | ✅ **完成**（2026-12-20；`deep`→`NAVAL.terrainDefs`、`shadow`→`CULTIVATION_PACK.terrainDefs`、删 `FOREIGN_TERRAIN_DEFS`、`TerrainOwner = string`、`terrainTableFor` 按 `owner` 并表、警告用 `expansionById(owner)?.name`（注入 `setTerrainOwnerLabel`）。顺带：`expansions.ts` 统一扫 `EXPANSIONS` 的 `terrainDefs` 登记、删 `space-age.ts` 的顶层 `registerTerrainDefs` 调用（C 的一半）。tsc 绿；`test:rules` 1609+38 全绿；`test:ui` 488+10+12 全绿；实测开海军包深水保留、关包读档变 `void` 且警告带「海军」；阴影乱流同理 |
-| **B. 地形自己回答「谁能过」** | ① `TerrainDef` 加 `passable: boolean`（默认陆军能不能走）、`navigable: boolean`（默认船能不能停）；② **删掉** `config.ts` 的 `passable()`/`navigable()` 两个函数，**96 处调用点逐一改**成问地形（`terrainPassable(t)` / `terrainNavigable(t)` 或读定义）；③ `terrainWalkable`/`terrainWalkableOn` 的豁免（`crossesWater`/`terrainPhase`/`amphibious`/`TERRAIN_STEP_ONE`）保持不动；④ 修正 `void` 现在被 `passable()` 当成「能过」的漏 | `grep passable(` / `navigable(` 除新名字外 0 命中；`passable` 与否的既有测试（山/水/深水/浅滩/桥）全绿、行为不退化；`void` 陆军不可过 | **未完成** |
+| **B. 地形自己回答「谁能过」** | ① `TerrainDef` 加 `passage: 'ground' \| 'water' \| 'both' \| 'none'`；② 新增 `terrainPassable(t)` / `terrainNavigable(t)`（`terrain-defs.ts`），**删掉** `config.ts` 的 `passable()`/`navigable()` 两个函数，**全部调用点（含 v4/v5、脚本）** 改问新函数；③ `terrainWalkable`/`terrainWalkableOn` 的豁免（`crossesWater`/`terrainPhase`/`amphibious`/`TERRAIN_STEP_ONE`）保持不动；④ `void` 的 passage 定 `'ground'`（= 改前 `passable('void')` 行为：可通行、cost 99 走不进去、太空步靠 `TERRAIN_STEP_ONE` 放行） | `grep passable(` / `navigable(` 除新名字外 0 命中；`test:rules` 绿、行为不变（19 种地形逐一对比旧函数 0 差异）；新增「每种地形都写明 passage」规则测试 | ✅ **完成**（2026-12-20；`terrain-defs.ts` 加 `passage` + 两个查询；`config.ts` 删两函数；22 个 src 文件 + 8 个脚本改调用；新增 1 条规则测试（`test:rules` **1610**）；tsc 绿、`test:ui` 488+10+12 绿） |
 | **C. 扩展声明地形的入口收口** | ① 只留 `Expansion.terrainDefs` 一个字段，`terrains`（名字清单）从它派生；② `registerTerrainDefs` 的顶层手动调用删掉，改由注册表统一收集（`expansions.ts` 手上有全部扩展）；③ `terrainTableFor` 加按 `expansionIds` 的记忆 | 深水/阴影乱流（A 搬完）不写单独的名字清单也能被画笔/校验读到；`terrainTableFor` 不再每次重建对象 | **未完成** |
 | **D. 白名单放开 + 渲染兜底** | ① `LEVEL_TERRAINS`（关卡事件能改的）、`PAINT_TERRAINS`（上帝模式能刷的）、`terrainIdsForBoard`、`mapgen` 的 `CHAR` 表、`info.ts` 的 `switch (d.id)`、`build-manual.ts` 手写的 `TERRAIN_TABLE`：改成「核心 + 本局开的包带来的」；② `angled-board.ts` 的配色 / 高度 / 剖面表加兜底色（缺省用平原色、高度 0），并让地形定义能带**可选**的渲染色；③ `resolveTerrainId` 的警告文案不再写死包名 | 新地形能画出来（不是全黑/无高度）；规则书地形表从定义派生（删掉手写那份）；`npm run manual` 无 diff；`test:rules`+`test:ui` 绿 | **未完成** |
 | **E. 地形副作用：地形自带 `hooks`** | `TerrainDef` 加 `hooks?: TerrainHooks`（先给 `onEnter` / `onTurnStart` / `onLeave` 三个时机，签名里带格子/兵）。引擎在对应时机调「这格地形的钩子」。第一个用户：阴影乱流每回合掉血（从现在写在修真包 `onTurnStart` 里手扫单位挪到 `shadow` 地形的 `onTurnStart`）。沼泽陷足（`MARSH_BOG_E` 现在没人用）不在本轮补，另提 | 地形 `onTurnStart` 能对站在上面的兵造成效果（测试地形验）；阴影乱流行为不变（同一格掉同样的血）；修真/收容包里原来手扫的代码能删 | **未完成** |
@@ -121,15 +121,16 @@
 - `resolveTerrainId` 的文案：`const owner = expansionById(known.owner)?.name ?? known.owner`。
 - `void` 留在 `CORE_TERRAIN_DEFS`（它现在是兜底值）。
 
-### B. 地形自己回答「谁能过」
+### B. 地形自己回答「谁能过」（已做，2026-12-20）
 
-- `TerrainDef` 加 `passable: boolean`（默认陆军能不能过）、`navigable: boolean`（默认船能不能停）。
-  取值按现状：平原/森林/丘陵/台地/谷地/沼泽/沙丘/城/桥 = `passable:true`；水域/深水 = `navigable:true, passable:false`；
-  浅流 = 两个 `true`；高山/虚空 = 两个 `false`；月壤/环形山 = `passable:true`；甲板/破损 = `passable:true`；阴影乱流 = `passable:true`。
-- 删 `config.ts` 的 `passable()` / `navigable()`，新增 `terrain-defs.ts` 的查询函数（名字待定，如 `terrainPassable(t)` / `terrainNavigable(t)`），
-  **96 处调用点逐一改**（AI、规则、地图生成、拆迁、面板……）。
-- `terrainWalkable` 那层的兵种豁免**不动**（`crossesWater` / `terrainPhase` / `amphibious` / `TERRAIN_STEP_ONE`）。
-- 顺手修正：现在 `passable('void')` 为 `true` 是漏（虚空没被排除），改后 `void` 陆军不可过。
+- `TerrainDef` 加 `passage: 'ground' | 'water' | 'both' | 'none'`（一个枚举，代替原计划的两个布尔）：
+  平原/森林/丘陵/台地/谷地/沼泽/沙丘/城/月壤/环形山/甲板/破损/阴影乱流 = `'ground'`；
+  水域/深水 = `'water'`；浅流、桥 = `'both'`；高山 = `'none'`。
+  `void` 取 `'ground'`：保持改前 `passable('void') === true` 的行为——可通行、靠 `cost = 99` 挡住，
+  「太空步」走进去是 `TERRAIN_STEP_ONE`（void → void-walk）那层豁免，若写 `'none'` 会把太空突击队也挡住。
+- 删 `config.ts` 的 `passable()` / `navigable()`；`terrain-defs.ts` 新增 `terrainPassable(t)` / `terrainNavigable(t)`（读 `passage`）。
+  **全部调用点**（src 22 个文件 + 脚本 8 个）改成新名字；`terrainWalkable` 那层的兵种豁免**不动**。
+- 规则测试新增一条「每条地形定义都写明 passage、两个查询与 passage 一致」。
 
 ### C. 扩展声明地形的入口收口
 

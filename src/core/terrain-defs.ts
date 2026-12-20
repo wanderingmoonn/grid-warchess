@@ -111,6 +111,19 @@ export interface TerrainDef {
    * 现在只有两处会问这件事（画法的分层），所以先写成数据。
    */
   surface: boolean;
+  /**
+   * 谁能走进去 / 停上去（2026-12-20 R1 / B 步：地形自己回答「谁能过」）。
+   *
+   *   · `'ground'` —— 默认陆军能走（陆地、城、桥、月壤、甲板……）
+   *   · `'water'`  —— 默认水军能走（水域、深水）
+   *   · `'both'`   —— 两边都能（浅流：陆军涉水、水军滑过；桥面：双方都能踩）
+   *   · `'none'`   —— 谁都不能（高山、虚空——航天员走虚空那种是兵种自己的豁免，不写这里）
+   *
+   * 兵种的例外（飞行掠水 `crossesWater`、穿墙 `terrainPhase`、两栖 `amphibious`、
+   * 走虚空 `TERRAIN_STEP_ONE` 的 `void-walk`）仍在 `rules.ts` 的 `terrainWalkable` 那层判，
+   * 不写在这里。
+   */
+  passage: 'ground' | 'water' | 'both' | 'none';
 }
 
 /** 一部分地形的定义（核心自己那 12 种） */
@@ -127,6 +140,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'forest',
@@ -140,6 +154,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'hill',
@@ -153,6 +168,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'water',
@@ -166,6 +182,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'water',
   },
   {
     id: 'mountain',
@@ -194,6 +211,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'none',
   },
   {
     id: 'bridge',
@@ -207,6 +225,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'both',
   },
   {
     id: 'city',
@@ -220,6 +239,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'plateau',
@@ -233,6 +253,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'valley',
@@ -246,6 +267,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'marsh',
@@ -259,6 +281,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'dune',
@@ -272,6 +295,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'ground',
   },
   {
     id: 'shallow',
@@ -285,6 +309,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['earth'],
     owner: 'core',
     surface: true,
+    passage: 'both',
   },
   {
     id: 'void',
@@ -306,6 +331,15 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     boards: ['station'],
     owner: 'core',
     surface: false,
+    /*
+     * 2026-12-20（B 步）：`passage` 写 `'ground'` 而不是 `'none'`——和改前
+     * `passable('void')` 的行为逐位一致：改前它不在「water/deep/mountain 排除名单」
+     * 里 → `terrainWalkable` 放行；真正挡住人的是 `cost = 99`（走不进去）。
+     * 「太空步」那条豁免在 `stepCostInto` 的 `TERRAIN_STEP_ONE`（void → void-walk）
+     * 把 99 改成 1，所以只能由带太空步的兵走进去——这一层不动。
+     * 写成 `'none'` 会把太空突击队也一并挡在门外（测试`太空步`会红）。
+     */
+    passage: 'ground',
   },
 ];
 
@@ -485,6 +519,32 @@ export function resolveTerrainId(
 /** 地形的中文名。查不到就原样返回那个字符串（别把坏名字吞成"平原"） */
 export function terrainNameOf(t: Terrain | string): string {
   return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.name ?? String(t);
+}
+
+/**
+ * 地形自己回答「陆军能不能走进去」（2026-12-20 R1 / B 步）。
+ *
+ * 替代原来的 `config.ts` 里的 `passable()`（那个函数写死 `t !== 'water' && t !== 'deep'
+ * && t !== 'mountain'`，已删）。现在读地形定义上的 `passage`：
+ *   · `'ground'` / `'both'` → 能走；`'water'` / `'none'` → 不能走。
+ * 认不出来的地形按不能走（宁可过不去，不可静默放行坏数据）。
+ */
+export function terrainPassable(t: Terrain | string | null | undefined): boolean {
+  if (t == null) return false;
+  const p = (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.passage;
+  return p === 'ground' || p === 'both';
+}
+
+/**
+ * 地形自己回答「水军能不能停上去」（2026-12-20 R1 / B 步）。
+ *
+ * 替代原来的 `config.ts` 里的 `navigable()`（写死四种水面，已删）。
+ * 读地形定义的 `passage`：`'water'` / `'both'` → 能停；认不出来 → 不能停。
+ */
+export function terrainNavigable(t: Terrain | string | null | undefined): boolean {
+  if (t == null) return false;
+  const p = (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.passage;
+  return p === 'water' || p === 'both';
 }
 
 /**

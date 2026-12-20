@@ -22,11 +22,12 @@
  *   node --experimental-strip-types scripts/probe-walk-per-unit.ts
  *   ... --size 16
  */
+import { terrainPassable, terrainNavigable } from '../src/core/terrain-defs.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { graph, field } from '../src/core/v5/reach.ts';
 import { boardOf, EARTH } from '../src/core/board.ts';
 import { surfaceTerrain } from '../src/core/bridges.ts';
-import { UNIT_TYPES, passable, navigable } from '../src/core/config.ts';
+import {UNIT_TYPES} from '../src/core/config.ts';
 import { EXPANSIONS } from '../src/core/expansions.ts';
 import { airLayer } from '../src/core/rules.ts';
 import type { GameState, UnitTypeDef } from '../src/core/types.ts';
@@ -80,8 +81,8 @@ const shared: number[] = [];
 for (let k = 0; k < n; k++) {
   const t = surfaceTerrain(board.tiles[k]);
   if (t === undefined) continue;
-  const byLand = passable(t);
-  const byWater = navigable(t);
+  const byLand = terrainPassable(t);
+  const byWater = terrainNavigable(t);
   if (byWater && !byLand) wetOnly.push(k);
   else if (byLand && !byWater) dryOnly.push(k);
   else shared.push(k); /* 两边都能走，不参与判别 */

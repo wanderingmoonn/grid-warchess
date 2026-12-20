@@ -1,3 +1,4 @@
+import { terrainPassable } from './terrain-defs.ts';
 import { earthW, earthH, tileAtOn } from './query.ts';
 import { EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
@@ -33,7 +34,7 @@ import { surfaceTerrain } from "./bridges.ts";
 import { solvePower } from './power-solver.ts';
 import type { PowerEcon, PowerInput, PowerPlan, PowerUnit } from './power-solver.ts';
 import { isProducer } from './produce.ts';
-import { passable } from './config.ts';
+
 import { cityAt, incomeOf, recruitSpawnCells } from './rules.ts';
 import {
   damageToCity,
@@ -256,7 +257,7 @@ export function econSurvey(s: GameState, me: PlayerId): EconSurvey {
   for (let y = 0; y < earthH(s); y += 1) {
     for (let x = 0; x < earthW(s); x += 1) {
       const t = tileAtOn(s, EARTH, x, y);
-      if (!t || !passable(surfaceTerrain(t))) continue;
+      if (!t || !terrainPassable(surfaceTerrain(t))) continue;
       if (t.terrain === 'city' || cityAt(s, x, y)) continue;
       if (spawn.has(y * earthW(s) + x)) continue;
       const dOwn = Math.min(...own.map((c) => Math.abs(x - c.x) + Math.abs(y - c.y)));

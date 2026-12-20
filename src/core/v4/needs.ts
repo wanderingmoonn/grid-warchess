@@ -1,3 +1,4 @@
+import { terrainPassable } from '../terrain-defs.ts';
 import { surfaceTerrain } from '../bridges.ts';
 import { boardOf, EARTH } from '../board.ts';
 /**
@@ -35,7 +36,7 @@ import { boardOf, EARTH } from '../board.ts';
  * 三条都在批 2 / 批 3 修，不在这里。
  */
 
-import { passable } from '../config.ts';
+
 import type { City, GameState } from '../types.ts';
 
 /** 需求有多硬：硬（不腾出功能就废）> 停驻（站那儿就是它的任务）> 路过（只是途经） */
@@ -140,7 +141,7 @@ export function geometricNeeds(
         const y = city.y + dy;
         if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
         const t = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]);
-        if (!t || !passable(t)) continue;
+        if (!t || !terrainPassable(t)) continue;
         (inside ? inner : ring).push(y * boardOf(s, EARTH).w + x);
       }
     }

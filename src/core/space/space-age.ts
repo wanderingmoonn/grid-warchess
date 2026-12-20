@@ -257,6 +257,7 @@ export const SPACE_AGE: Expansion = {
       boards: ['moon'],
       owner: 'space-age',
       surface: true,
+      passage: 'ground',
     },
     {
       id: 'crater',
@@ -270,6 +271,7 @@ export const SPACE_AGE: Expansion = {
       boards: ['moon'],
       owner: 'space-age',
       surface: true,
+      passage: 'ground',
     },
     {
       id: 'deck',
@@ -283,6 +285,7 @@ export const SPACE_AGE: Expansion = {
       boards: ['station'],
       owner: 'space-age',
       surface: false,
+      passage: 'ground',
     },
     {
       id: 'wreck',
@@ -296,6 +299,7 @@ export const SPACE_AGE: Expansion = {
       boards: ['station'],
       owner: 'space-age',
       surface: false,
+      passage: 'ground',
     },
   ],
   /*
