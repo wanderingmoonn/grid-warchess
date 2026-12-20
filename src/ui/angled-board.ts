@@ -4325,6 +4325,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * （ctx.filter 不靠谱：部分环境/合成会把 filter 吞掉）。
      */
     const cardMode: 'mono' | 'wax' | undefined = mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined;
+    /*
+     * 2026-12-20 作者：**兜底字牌按占地边长等比放大**（3×3 的海鳗字牌应是 3 倍大，
+     * 不是和 1×1 民兵一样大）。在「已有坐标 × pScale」之上再乘一个 fp：
+     * 卡片以占地中心为缩放中心——左上角在 (x - fp/2, y)，宽高 × fp。
+     * 放大的是**整张牌**（框、顶部色条、汉字、血条、角标、命中框一起），
+     * 1×1 时 fp=1 与原样逐像素一致。
+     */
+    const fp = Math.max(1, def.footprint ?? 1);
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(pScale, pScale);
@@ -4334,12 +4342,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // 落地投影（空军投影偏下以体现悬空感）
     ctx.fillStyle = airborne ? '#2d271e42' : '#352e2460';
     ctx.beginPath();
-    ctx.ellipse(x, y + (airborne ? 6 : 1), airborne ? 9 : 11, airborne ? 3.2 : 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + (airborne ? 6 : 1) * fp, airborne ? 9 : 11 * fp, airborne ? 3.2 : 4 * fp, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 棋子卡片主体
+    // 卡片坐标系：以占地中心为缩放中心；单位 = 原字牌坐标系（≈ 1 格），整块按 fp 放大。
+    // 原字牌的几何：中心在锚点上方 16 处（卡框 top=-28..-3，字 y=-14，血条 y=-7）；
+    // 卡心仍钉在 (x, y-16——原锚点处的卡心位置)，于是 3×3 的牌以它为中心向四周扩出去，
+    // 牌面正好盖住 3×3 的块，不会因为 fp 变大而把牌心往上推。
+    const cx0 = x;
+    const cy0 = y - 16;
+    ctx.save();
+    ctx.translate(cx0, cy0);
+    ctx.scale(fp, fp);
+    ctx.translate(-cx0, -cy0);
+    const bx = x;
+    const by = y;
+    // 卡片主体
     ctx.beginPath();
-    ctx.roundRect(x + UNIT_CARD.left, y + UNIT_CARD.top, UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
+    ctx.roundRect(bx + UNIT_CARD.left, by + (UNIT_CARD.top + 16), UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
     ctx.fillStyle = selected ? '#dceff6' : target ? '#fae8df' : dim ? '#ebe5d3' : '#f9f3df';
     ctx.fill();
     ctx.strokeStyle = selected ? '#23678d' : target ? '#b93831' : teams[unit.owner];
@@ -4348,13 +4368,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     // 顶部阵营色条
     ctx.fillStyle = dim ? '#969081' : teams[unit.owner];
-    ctx.fillRect(x - 8, y - 26, 16, 2);
+    ctx.fillRect(bx - 8, by - 26, 16, 2);
 
     // 己方可行动状态小圆点（绿 = 可走可打，橙 = 已走仍可打）
     if (isMine && !spent) {
       ctx.fillStyle = unit.moved ? '#d48b2c' : '#4a9a5e';
       ctx.beginPath();
-      ctx.arc(x + 9.5, y - 24.5, 2.3, 0, Math.PI * 2);
+      ctx.arc(bx + 9.5, by - 24.5, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -4363,9 +4383,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.font = 'bold 17px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(def.short, x, y - 14);
+    ctx.fillText(def.short, bx, by - 14);
 
-    // 生命条与额外护盾条
+    // 生命条与额外护盾条（跟着字牌一起按 fp 放大）
     /*
      * ⚠️ 分母必须是 `maxHpOf`，**不是 `def.maxHp`**（2026-12-14 修）。
      *
@@ -4379,33 +4399,37 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      */
     const hpMax = paintedState ? maxHpOf(paintedState, unit) : def.maxHp;
     ctx.fillStyle = '#ddd1b5';
-    ctx.fillRect(x - 9, y - 7, 18, 2.2);
+    ctx.fillRect(bx - 9, by - 7, 18, 2.2);
     ctx.fillStyle = unit.hp * 2 > hpMax ? '#55906a' : '#ba623f';
-    ctx.fillRect(x - 9, y - 7, 18 * Math.max(0, Math.min(1, unit.hp / Math.max(1, hpMax))), 2.2);
+    ctx.fillRect(bx - 9, by - 7, 18 * Math.max(0, Math.min(1, unit.hp / Math.max(1, hpMax))), 2.2);
     if (unit.extraHp && unit.extraHp > 0) {
       ctx.fillStyle = '#43a8d8';
-      ctx.fillRect(x - 9, y - 9.4, Math.min(18, 18 * (unit.extraHp / Math.max(1, hpMax))), 1.6);
+      ctx.fillRect(bx - 9, by - 9.4, Math.min(18, 18 * (unit.extraHp / Math.max(1, hpMax))), 1.6);
     }
 
     // 可攻击目标角标准星
     if (target) {
       ctx.strokeStyle = '#c4322b';
       ctx.lineWidth = 1.6;
-      strokeLine(ctx, [x - 15, y - 24], [x - 15, y - 30], '#c4322b', 1.6);
-      strokeLine(ctx, [x - 15, y - 30], [x - 9, y - 30], '#c4322b', 1.6);
-      strokeLine(ctx, [x + 15, y - 24], [x + 15, y - 30], '#c4322b', 1.6);
-      strokeLine(ctx, [x + 15, y - 30], [x + 9, y - 30], '#c4322b', 1.6);
+      strokeLine(ctx, [bx - 15, by - 24], [bx - 15, by - 30], '#c4322b', 1.6);
+      strokeLine(ctx, [bx - 15, by - 30], [bx - 9, by - 30], '#c4322b', 1.6);
+      strokeLine(ctx, [bx + 15, by - 24], [bx + 15, by - 30], '#c4322b', 1.6);
+      strokeLine(ctx, [bx + 15, by - 30], [bx + 9, by - 30], '#c4322b', 1.6);
     }
 
     ctx.restore();
-    if (cardMode) recolorRegion(ctx, x, y, pScale, cardMode);
+    ctx.restore();
+    // 字牌整体缩放倍数 = 透视 × fp；下面命中框与 sprite 用它，与画面逐点对上。
+    const cardScale = pScale * fp;
+    if (cardMode) recolorRegion(ctx, x, y, cardScale, cardMode);
     badge();
     if (trackHit) {
-      const sprite = cam.topDown ? undefined : { outline: cardShape, x, y, scale: pScale };
-      const l = x + UNIT_CARD.left * pScale;
-      const r = l + UNIT_CARD.width * pScale;
-      const t = y + UNIT_CARD.top * pScale;
-      const b = t + UNIT_CARD.height * pScale;
+      // 卡心在 (x, y-16)（缩放后不动，只放大卡框）：sprite 的 outline 以卡心为缩放中心
+      const sprite = cam.topDown ? undefined : { outline: cardShape, x, y: y - 16, scale: cardScale };
+      const l = x + UNIT_CARD.left * cardScale;
+      const r = l + UNIT_CARD.width * cardScale;
+      const t = (y - 16) + (UNIT_CARD.top + 16) * cardScale;
+      const b = t + UNIT_CARD.height * cardScale;
       faces.push({
         cell: { x: unit.x, y: unit.y },
         points: [[l, t], [r, t], [r, b], [l, b]],

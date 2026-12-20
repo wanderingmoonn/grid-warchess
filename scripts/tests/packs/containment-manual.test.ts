@@ -175,6 +175,27 @@ export function run() {
     assert.deepEqual(pgot, ['名称', '图标', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'], '扩展册同样按新列序');
   });
 
+  test('规则书跟随游戏主题：localStorage 的 warchess:ui=modern 时 html 带 data-ui=modern（浅色则不带）', () => {
+    const html = readFileSync(new URL('../../../public/manual.html', import.meta.url), 'utf8');
+    // 深色
+    const dark = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://localhost/manual.html',
+      beforeParse(w) {
+        w.localStorage.setItem('warchess:ui', 'modern');
+      },
+    }).window.document.documentElement;
+    assert.equal(dark.getAttribute('data-ui'), 'modern', '设置里选了深色（modern）→ 规则书也切到深色');
+    // 浅色（legacy 或不存）
+    const light = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://localhost/manual.html',
+    }).window.document.documentElement;
+    assert.equal(light.getAttribute('data-ui'), null, '没选深色 → 规则书保持浅色');
+    // 深色样式块确实存在（否则属性挂了也不变样）
+    assert.ok(html.includes("[data-ui='modern']"), '深色变量块在页面里');
+  });
+
   test('规则书页面：开发者版不涂黑——一打开就全部可见', () => {
     assert.equal(devHtml.includes('data-gate='), false, '开发版里没有黑块');
     const d = new JSDOM(devHtml, { runScripts: 'dangerously', url: 'http://localhost/manual-dev-pack-containment.html' }).window.document;

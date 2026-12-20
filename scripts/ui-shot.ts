@@ -1620,6 +1620,30 @@ if (ARGS.includes('angled')) {
       console.log('[darkturmoil] 默认：影 / 血 / 骨 各一排');
     }
   }
+  /*
+   * `eel` 档（2026-12-20）：验证「兜底汉字卡片按占地边长放大」。
+   * 摆一只 3×3 的巨型海鳗 + 一只 1×1 的民兵做对照（同屏一眼看出字牌大小差）。
+   * 需要开「收容」包才有海鳗兵种：单独建一局、把单位塞进当前 scene。
+   */
+  if (ARGS.includes('eel')) {
+    const { createMatch: makeEel } = await import('../src/core/setup.ts');
+    const eelMatch = makeEel({ ...DEFAULT_CONFIG, expansionIds: ['containment'] }, 20261220);
+    eelMatch.fog = false;
+    eelMatch.current = 'A';
+    scene.unitTypes = eelMatch.unitTypes;
+    scene.units = eelMatch.units as never;
+    scene.cities = eelMatch.cities as never;
+    const mk = (id: string, type: string, owner: string, x: number, y: number): unknown => ({
+      id, type, owner, x, y, hp: scene.unitTypes[type]?.maxHp ?? 20, moved: false, acted: false, kills: 0,
+    });
+    scene.units = [
+      ...scene.units,
+      mk('eel-1', 'giant-eel', 'A', 4, 4),
+      mk('cmp-1', 'militia', 'A', 8, 4),
+      mk('cmp-2', 'militia', 'A', 8, 6),
+    ] as never;
+    console.log('[eel] 摆了 3×3 海鳗 (4,4) + 1×1 民兵对照');
+  }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
   await goto(BASE + '?loadSave=1&view=angled&debug=point&artdebug=1' + theme);
