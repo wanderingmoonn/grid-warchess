@@ -21,9 +21,12 @@ import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
 import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
-import { CITY_DIVERSION, MINE_GOLD } from '../src/core/campaign-mines.ts';
+import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
+import { type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
+import { nodeOfLevel } from '../src/core/chapter.ts';
+import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 // 修真那一册的正文要从这些地方取数字，一个都不许在文案里手打。
 import {
@@ -275,20 +278,6 @@ interface Term {
 /** 通用机制的词条。能力和地形各有自己的来源，不重复写在这里 */
 const GENERIC_TERMS: Term[] = [
   {
-    key: 'splash',
-    name: '溅射',
-    brief: '打中目标时，周围若干格内的敌人各吃一份按比例折算的伤害。',
-    more: `默认比例 ${Math.round(
-      CONFIG.splashRatio * 100,
-    )}%，只打敌人——友军站在炸点上不会掉血。半径和比例都能被扩展改（修真按境界撑大），单位自己带了比例就按自己的算，界面上显示的是当前值。`,
-  },
-  {
-    key: 'burst',
-    name: '攻击次数',
-    brief: '一回合能发起 N 次独立攻击，每次都是完整的一击，可以换目标。',
-    more: '次数用完才算行动结束；它挨打时的反击次数也等于这个 N，所以围攻比单挑划算。',
-  },
-  {
     key: 'income',
     name: '产出',
     brief: '回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。',
@@ -309,9 +298,9 @@ const GENERIC_TERMS: Term[] = [
       对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。`,
   },
   {
-    key: 'immobile',
-    name: '不可移动',
-    brief: '移动力 0：能开火、能产出，但永远不换位置。',
+    key: 'building',
+    name: '建筑',
+    brief: '移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。',
   },
   {
     key: 'carry',
@@ -530,6 +519,156 @@ function ref(key: string, label?: string): string {
   return `<a class="ref" href="#t-${esc(key)}">${esc(label ?? t.name)}</a>`;
 }
 
+/* ---------------------------------------------------------------------------
+ * 规则书「涂黑」（2026-12-19）。
+ *
+ * 通用机制：每条内容可以挂一个解锁条件（要通关哪几张关卡）；没满足就换成
+ * 黑块。**哪些内容要哪一关**写在扩展的 `manualUnlocks` 里，核心只认
+ * "条件不满足就不显示内容"（见 src/core/manual-lock.ts 文件头）。
+ *
+ * 生成时按**空进度**（什么都没通关）出：锁着的内容外面只有黑块，原文塞在
+ * `<template>` 里；页面脚本按浏览器里的通关记录把黑块换成原文。
+ * 外层 `<span data-gate="关卡|关卡">` 留着，解锁后给词条表/浮层认出它已经开了。
+ *
+ * 三个变体按粒度不同：
+ *   lockedCell   —— 表格里的一格（可能是空格的 `<td>` 或只有占位符的文本）
+ *   lockedTerm   —— 词条表里的一条 `<dt>/<dd>`（黑块占满整行）
+ *   lockedInText —— 正文一行里的某个片段，用 `<span>` 包着
+ * ------------------------------------------------------------------------- */
+
+interface ManualLockState {
+  /** 当前这一册（或这一块表格）的解锁表 */
+  unlocks: ManualUnlocks | undefined;
+  /**
+   * 本册已经锁住的词条键 → 条件。
+   * 词条表在兵种表之后生成，到时按这个把锁住的词条也锁上——哪怕这词条从没被
+   * 别的兵种提过（比如某只收容物只解锁了「凝视」，它的「粉末雨」也要占一行）。
+   */
+  lockedTermGates: Map<string, ManualGate>;
+  /** 正在渲染的兵种 id（给 traitsOf 里的 `锁('特性', …)` 认） */
+  currentUnit: string | null;
+  /**
+   * 开发版（不涂黑）开关。为真时任何地方都不许把 `unlocks` 改回有值——
+   * 兵种表按包循环时每次都会重设 `unlocks`，不挡住它开发版就白做了。
+   */
+  forceOpen: boolean;
+}
+
+const lockState: ManualLockState = {
+  unlocks: undefined,
+  lockedTermGates: new Map(),
+  currentUnit: null,
+  forceOpen: false,
+};
+
+/**
+ * 从一段文案里取出 `<!-- unlock: 关卡|关卡 -->` 标记（2026-12-19 用户要求：
+ * 解锁条件不要和文案分家写两处）。
+ *
+ * 标记前面的字是给玩家看的文案；标记本身不进页面。返回 `{ text, gate }`：
+ *   · 没写标记 → `gate = undefined`（永远显示）
+ *   · `<!-- unlock: -->`（冒号后为空）→ `gate = []`（永远锁着，等后面的关卡写好再填）
+ *   · `<!-- unlock: a|b -->` → 通关 a 和 b 才显示
+ * 文案里的关卡 id 写关卡 id（`level:containment-01-evac`）；出页面时由
+ * `gateAttr()` 换成节点 id。
+ */
+function takeMark(src: string): { text: string; gate: ManualGate | undefined } {
+  const m = /<!--\s*unlock\s*:([^>]*)-->/.exec(src);
+  if (!m) return { text: src, gate: undefined };
+  const gate = m[1]!.split('|').map((x) => x.trim()).filter(Boolean);
+  return { text: src.replace(m[0], '').replace(/\s+$/, ''), gate };
+}
+
+
+
+/**
+ * 页面里的解锁条件编码：把**关卡 id** 换成**节点 id** 后用 `|` 连起来
+ * （全部满足）；空条件 = 永远锁着（写成空串，页面脚本判不满足）。
+ *
+ * 为什么换：扩展的 `manualUnlocks` 写关卡 id（`level:containment-01-evac`——
+ * 关卡 id 稳定），但浏览器里的通关记录按**节点 id**（`containment-1`）存。
+ * 两边靠同一张章节表（`CHAPTERS`）对起来，`nodeOfLevel` 对不上的关卡 id
+ * 直接报错——写错一个 id 的后果是"这内容永远锁着"，不会有人在页面上喊疼，
+ * 不如让 `npm run manual` 当场失败。
+ */
+function gateAttr(gate: ManualGate): string {
+  if (gate.length === 0) return '';
+  const nodeIds = gate.map((levelId) => {
+    const hit = nodeOfLevel(CHAPTERS, levelId);
+    if (!hit) throw new Error(`规则书解锁条件指向了不存在的关卡：${levelId}`);
+    return hit.node.id;
+  });
+  return [...new Set(nodeIds)].join('|');
+}
+
+/**
+ * 把一段已经转义好的 HTML 变成"逐字涂黑"的样子：**每个数字或文字字符一个黑格，
+ * 标点符号照常显示**（2026-12-19 用户要求：一个黑块看不出内容量）。
+ *
+ * 只处理文本节点，标签（`<b>`、`<a class="ref">`、`<span class="more">`）原样保留、
+ * 里面的字照样涂。HTML 实体（`&lt;` `&amp;` 等）是一个字符，不能被拆开涂。
+ */
+const TEXT_NODE_RE = /(<[^>]*>)/g;
+function maskText(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    if (/[\p{L}\p{N}]/u.test(ch)) out += '<span class="m-black"></span>';
+    else out += esc(ch);
+  }
+  return out;
+}
+function maskHtml(html: string): string {
+  return html
+    .split(TEXT_NODE_RE)
+    .map((part) => (part.startsWith('<') ? part : maskText(part)))
+    .join('');
+}
+
+/**
+ * 生成一个锁块。`inner` 是解锁后要换出来的原文；未解锁时**逐字涂黑**。
+ * `lockedHtml` 可覆盖（比如词条整行锁）。
+ */
+function lockHtml(gate: ManualGate, inner: string, lockedHtml: string = maskHtml(inner)): string {
+  return `<span class="m-gate" data-gate="${esc(gateAttr(gate))}">${lockedHtml}<template>${inner}</template></span>`;
+}
+
+/** 这一册现在有没有人要用锁（没有就不必背那段脚本和样式之外的开关） */
+/**
+ * 兵种表的某一列（或某一格）要不要锁：看本册扩展的 `manualUnlocks.units[兵种][列]`。
+ * 返回 undefined = 不锁。
+ */
+function unitGate(unitId: string | null, col: string): ManualGate | undefined {
+  if (!unitId || !lockState.unlocks?.units) return undefined;
+  return lockState.unlocks.units[unitId]?.[col];
+}
+
+/**
+ * 补充规则里的一条的锁：看 `unlocks.notes[原文]`。
+ *
+ * 条目用**原文**当键（`manualNotes` 里那一行字符串原样），小节标题写
+ * `'## 标题'` 也按整行原文算——整节都要锁时，标题跟着锁成黑块，否则玩家的
+ * 规则书目录里会白挂着一个「粉末雨（雕像）」的标题。
+ */
+/**
+ * 补充规则里的一条：先按标记判断锁不锁（`<!-- unlock: 关卡 -->`）。
+ * 标记前面的文字原样渲染，标记本身不进页面。
+ * 开发版（`forceOpen`）时标记不生效。
+ */
+function noteBody(raw: string): string {
+  const { text, gate } = takeMark(raw);
+  const html = rich(text);
+  if (lockState.forceOpen || !gate) return html;
+  return lockHtml(gate, html);
+}
+
+/** 小标题（`## 标题`）同样可以带标记：`## 标题 <!-- unlock: 关卡 -->` */
+function headingBody(src: string): string {
+  const { text, gate } = takeMark(src);
+  const html = rich(text.replace(/^##\s*/, ''));
+  if (lockState.forceOpen || !gate) return html;
+  return lockHtml(gate, html);
+}
+
 /**
  * 本册的词条表。
  *
@@ -549,14 +688,36 @@ function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}):
     if (!withAbilities && k.startsWith('ab-')) continue;
     const t = termOf(k);
     if (!t) continue;
-    rows.push(
-      `<dt id="t-${esc(k)}">${esc(t.name)}</dt><dd>${rich(t.brief)}${
-        t.more ? ` <span class="more">${rich(t.more)}</span>` : ''
-      }</dd>`,
-    );
+    const gate = lockTermGate(k);
+    const body = `${rich(t.brief)}${t.more ? ` <span class="more">${rich(t.more)}</span>` : ''}`;
+    if (gate) {
+      /*
+       * 锁着的词条：保持 dt/dd 是 dl.terms 的直接子级（有 id 的 dt 是浮层找词条的
+       * 落点，不能多包一层 div）；dt/dd 上挂 data-gate，名字原文放 data-orig、
+       * 说明原文放 dd 自己的 template——解锁时页面脚本按 data-gate 把文字换回原文。
+       */
+      const attr = esc(gateAttr(gate));
+      rows.push(
+        `<dt id="t-${esc(k)}" class="m-locked" data-gate="${attr}" data-orig="${esc(t.name)}">${maskText(t.name)}</dt>` +
+          `<dd class="m-locked" data-gate="${attr}">${maskHtml(body)}<template>${body}</template></dd>`,
+      );
+    } else {
+      rows.push(`<dt id="t-${esc(k)}">${esc(t.name)}</dt><dd>${body}</dd>`);
+    }
   }
   if (rows.length === 0) return '<p class="era-meta">这一册没有需要单独解释的机制。</p>';
   return `<dl class="terms">${rows.join('')}</dl>`;
+}
+
+
+
+/**
+ * 一个词条要不要锁：先看本册扩展的 `manualUnlocks.terms`，再看兵种表顺手登记
+ * 的 `lockedTermGates`（两只收容物共用「超感知」时，只要有一个要锁就锁）。
+ */
+function lockTermGate(key: string): ManualGate | undefined {
+  const direct = lockState.unlocks?.terms?.[key];
+  return direct ?? lockState.lockedTermGates.get(key);
 }
 
 /**
@@ -610,7 +771,19 @@ function traitsOf(u: UnitTypeDef): string {
      * 面板走的是同一个函数——所以"面板有、规则书没有"这种不同步不会再出现。
      */
     const value = a.valueLabel?.(u);
-    parts.push(value ? `${ref(`ab-${id}`)}（${rich(value)}）` : ref(`ab-${id}`));
+    const traitHtml = value ? `${ref(`ab-${id}`)}（${rich(value)}）` : ref(`ab-${id}`);
+    /*
+     * 特性列里的某一项自己带锁（比如雕像的「粉末雨」要通关某关后才显示）：
+     * 没解锁时这一项换成黑块，同一格里的别的特性照常显示。词条表那边也要锁——
+     * 登记进 `lockedTermGates`，就算别的兵种没提过它，词条表也会给它留一行黑块。
+     */
+    const gate = lockState.unlocks?.terms?.[`ab-${id}`];
+    if (gate) {
+      lockState.lockedTermGates.set(`ab-${id}`, gate);
+      parts.push(lockHtml(gate, traitHtml));
+    } else {
+      parts.push(traitHtml);
+    }
   }
   // 自带技能也要印：魔修、剑修、散灵台的本体价值全在这条上，
   // 光看攻/血那一行会以为它们只是"弱一点的兵"。
@@ -663,7 +836,6 @@ function traitsOf(u: UnitTypeDef): string {
       .map(([id, n]) => `+${n} ${resourceShort(id)}`);
     if (table.length > 0) parts.push(ref('income', `产出 ${table.join(' ')}`));
   }
-  if (u.splash) parts.push(ref('splash', `溅射 ${u.splash}`));
   // 产地要求：法器那类"挨着什么才造得出来"的兵，表格里必须写清楚，
   // 否则玩家看到一件四代法器只会以为它能从城市造出来。
   if (u.produceNear) {
@@ -728,7 +900,9 @@ function traitsOf(u: UnitTypeDef): string {
     parts.push(ref('produce', extra.length > 0 ? `产兵（${extra.join(' · ')}）` : '产兵'));
   }
   if (u.autoAttack) parts.push(ref('auto'));
-  if (u.move === 0) parts.push(ref('immobile'));
+  // 移动力 0 不单列「不可移动」词条（2026-12-20 作者：那不是能力也不是特性）：
+  // 建筑本来就是移动力 0（表里「移」那格显示 —），这格只给「建筑」挂一条通用解释。
+  if (u.category === 'building') parts.push(ref('building', '建筑'));
   return parts.length > 0 ? parts.join(' · ') : '—';
 }
 
@@ -753,7 +927,8 @@ function nearText(spec: { terrain?: string[]; unit?: string[]; count?: number })
   return need > 1 ? `${need} 个${parts.join('或')}` : parts.join('或');
 }
 
-const COLUMNS = ['名称', '图标', '造价', '攻', '甲', '血', '移', '射', '视', '特性'];
+// 列顺序（作者 2026-12-20 定）：造价之后是 血 → 甲 → 攻 → 射 → 视 → 移 → 溅射 → 特性
+const COLUMNS = ['名称', '图标', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
 
 function unitTable(category: UnitCategory, eraLevel: number): string {
   const rows = Object.values(UNIT_TYPES).filter(
@@ -768,12 +943,13 @@ function unitTable(category: UnitCategory, eraLevel: number): string {
         <td class="name">${esc(u.name)}</td>
         <td class="glyph">${esc(u.short)}</td>
         <td class="num">${u.cost}</td>
-        <td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>
-        <td class="num">${u.armor}</td>
         <td class="num">${u.maxHp}</td>
-        <td class="num">${u.move === 0 ? '—' : u.move}</td>
+        <td class="num">${u.armor}</td>
+        <td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>
         <td class="num">${u.range}</td>
         <td class="num">${u.vision}</td>
+        <td class="num">${u.move === 0 ? '—' : u.move}</td>
+        <td class="num">${u.splash ? u.splash : '—'}</td>
         <td class="traits">${traitsOf(u)}</td>
       </tr>`,
     )
@@ -1001,6 +1177,42 @@ const MANUAL_CSS = `
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -1129,15 +1341,15 @@ const MANUAL_CSS = `
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -1161,11 +1373,11 @@ const MANUAL_CSS = `
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -1245,7 +1457,7 @@ const MANUAL_CSS = `
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -1282,8 +1494,8 @@ const MANUAL_CSS = `
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -1344,6 +1556,23 @@ const MANUAL_CSS = `
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -1361,6 +1590,11 @@ interface Book {
   subtitle: string;
   nav: string;
   body: string;
+  /**
+   * 这一册有没有"涂黑"的内容（2026-12-19）：有就带页面脚本（按通关记录把黑块
+   * 换成原文）。没有的册子一个字节都不多背。
+   */
+  gated?: boolean;
 }
 
 /**
@@ -1447,6 +1681,139 @@ const TIP_SCRIPT = `
 })();
 </script>`;
 
+/**
+ * 规则书「涂黑」的页面脚本（2026-12-19）。
+ *
+ * 生成时按空进度出：锁着的内容外面只有一块黑，原文塞在后面的 `<template>` 里。
+ * 这段脚本读浏览器里的章节通关记录（和游戏本体同一个 localStorage 键），
+ * 把条件满足的黑块换成原文；条件不满足的保持黑块。
+ *
+ * ── 为什么要同步跑、为什么用 firstElementChild ──────────────────────
+ *
+ * 一边解析一边改 DOM：页面不是 `defer`，脚本放在 `</main>` 后面，轮到它跑时
+ * 上面的内容都解析完了。替换用 `parentNode.insertBefore` / `removeChild`，
+ * 把 template 里的**子节点**直接搬进去——`<template>` 的 content 是另一个
+ * DocumentFragment，不能直接当元素插。
+ *
+ * 词条锁（`.m-term-gate`）和表格锁、正文锁是几种外壳：外壳不同只是因为词条
+ * 表和兵种表的结构不一样（`<dl>` 里必须是 dt/dd，不能多套一层 div）。
+ */
+/**
+ * 规则书「涂黑」的页面脚本。
+ *
+ * 生成时按空进度出：锁着的内容外面只有一块黑，原文塞在后面的 `<template>` 里。
+ * 这段脚本读浏览器里的章节通关记录（和游戏本体同一个 localStorage 键），
+ * 把条件满足的黑块换成原文；条件不满足的保持黑块。
+ *
+ * 两点说明：
+ *   · data-gate 里写的是**关卡 id**（`level:containment-01-evac`）。
+ *     进度里存的是**节点 id**（`containment-1`）——生成器出页面时按同一张
+ *     章节表把两边对起来（见 `gateAttr`）。
+ *   · 替换是同步跑的：脚本放在 `</main>` 后面，轮到它跑时上面的内容都解析完了。
+ *     `<template>` 的 content 是另一个 DocumentFragment，不能直接当元素插，
+ *     要把里面的子节点一个个搬出来。
+ */
+const GATE_SCRIPT = `
+<script>
+(function () {
+  var KEY = 'warchess:chapter-progress:v1';
+  var cleared = null;
+  try {
+    var raw = window.localStorage.getItem(KEY);
+    if (raw) {
+      var prog = JSON.parse(raw);
+      cleared = {};
+      for (var id in prog) {
+        if (prog[id] && prog[id].cleared === true) cleared[id] = true;
+      }
+    }
+  } catch (e) { cleared = null; }
+  if (!cleared) return;
+
+  function pass(gate) {
+    var need = gate ? gate.split('|').filter(Boolean) : [];
+    if (!need.length) return false;
+    for (var i = 0; i < need.length; i++) if (!cleared[need[i]]) return false;
+    return true;
+  }
+
+  /* 块级锁：<span class="m-gate" data-gate="…"><涂黑><template>原文</template></span> */
+  var all = document.querySelectorAll('.m-gate');
+  for (var i = 0; i < all.length; i++) {
+    var el = all[i];
+    if (!pass(el.getAttribute('data-gate'))) continue;
+    var tpl = el.querySelector('template');
+    if (!tpl) continue;
+    var parent = el.parentNode;
+    while (tpl.content.firstChild) parent.insertBefore(tpl.content.firstChild, el);
+    parent.removeChild(el);
+  }
+  /*
+   * 词条锁：dt 是名字（原文就在 data-orig 里，转义过无所谓），dd 的原文藏在
+   * 它自己的 <template> 里（富文本 HTML 不太适合放进属性）。解锁时 dt 换回
+   * 名字、dd 把 template 里的子节点搬回来，然后去掉 m-locked。
+   */
+  var terms = document.querySelectorAll('dt.m-locked[data-gate], dd.m-locked[data-gate]');
+  for (var j = 0; j < terms.length; j++) {
+    var tn = terms[j];
+    if (!pass(tn.getAttribute('data-gate'))) continue;
+    if (tn.tagName === 'DT') {
+      tn.textContent = tn.getAttribute('data-orig') || '';
+    } else {
+      var tp = tn.querySelector('template');
+      if (tp) {
+        while (tn.firstChild) tn.removeChild(tn.firstChild);
+        while (tp.content.firstChild) tn.appendChild(tp.content.firstChild);
+      }
+    }
+    tn.classList.remove('m-locked');
+    tn.removeAttribute('data-gate');
+    tn.removeAttribute('data-orig');
+  }
+})();
+</script>`;
+
+/**
+ * 规则书主题跟随（2026-12-20 作者）。
+ *
+ * 规则书是独立打开的静态页：没有游戏的 `<html data-ui>`，所以在这里自己读
+ * 游戏「设置 → 浅色/深色」写进 localStorage 的同一个键 `warchess:ui`；
+ * 值是 `modern` 就是深色，其它一律浅色（和游戏 `resolveUiMode` 同一口径）。
+ * 再顺手监听 `storage` 事件——两个标签页同时开着，游戏里切主题，规则书也跟着变。
+ */
+const THEME_SCRIPT = `
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>`;
+
+/**
+ * 规则书「涂黑」的样式：一块实心黑方块，和正文行高对齐。
+ * 不写任何字（不提示"通关哪一关解锁"），也不给 title。
+ */
+const GATE_CSS = `
+  .m-black {
+    display: inline-block;
+    width: 0.92em;
+    height: 0.92em;
+    margin: 0 0.04em;
+    vertical-align: -0.12em;
+    background: #141414;
+    border-radius: 2px;
+  }
+  .m-term-gate { display: contents; }
+`;
+
 /** 一册书的完整 HTML。页脚带文件名，翻到打印版也知道自己在看哪本 */
 function page(b: Book): string {
   // 没有一颗机制引用的册子（季节与气候、小型合订本）不必背这 2.5KB 脚本
@@ -1462,7 +1829,7 @@ function page(b: Book): string {
 -->
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${b.title}</title>
-<style>${MANUAL_CSS}</style>
+<style>${MANUAL_CSS}</style>${b.gated ? `<style>${GATE_CSS}</style>` : ''}${THEME_SCRIPT}
 </head>
 <body>
 <div class="layout">
@@ -1482,7 +1849,7 @@ ${b.body}
       ${b.title} · 由 build-manual.ts 生成，数值直接取自配置，改完请重跑 <code>npm run manual</code>。
     </footer>
   </main>
-</div>${needTip ? TIP_SCRIPT : ''}
+</div>${b.gated ? GATE_SCRIPT : ''}${needTip ? TIP_SCRIPT : ''}
 </body>
 </html>
 `;
@@ -1741,34 +2108,23 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <span class="c">条件：目标存活 且 攻击者在其射程内 且 攻击方没有${ref('ab-first-strike', '先手')}能力</span>
       </div>
       <p>所以远程站在射程外输出可以完全不吃反击；近战互殴时双方都掉血。</p>
-      <h3>溅射与攻击次数</h3>
-      <p>两种"打得不只一下"的机制，一个是横着铺开，一个是竖着连打：</p>
+      <h3>溅射</h3>
       <ul>
         <li><b>溅射（splash）</b>：主目标周围 <b>N 格内</b>（曼哈顿距离，不含斜角）的敌人各吃 <b>默认 ${Math.round(CONFIG.splashRatio * 100)}%</b> 伤害。
           半径按兵种不同：臼炮 / 炮台是 1 格（主目标上下左右四格），火炮是 2 格。战报里会写"溅射了谁"。
-          <b>只打敌人，不打自己人</b>——打的是阵型，不是一个人。</li>
+          <b>只打敌人，不打自己人</b>——打的是阵型，不是一个人。
+          溅射范围盖到的<b>敌方城市</b>也一样吃半伤：城墙掉耐久（同比例），和打单位同一份格子表。</li>
         <li><b>半径和比例都不是写死的</b>：扩展可以改半径（修真按境界，境界不够就是 0 格，
           四舍五入到"每 4 级多一格"），单位自己带 <code>custom.splashRatio</code> 时按它自己的比例结算。
           所以选中单位时侧栏显示的那一行才是准的，别拿兵种表里的数字去推算。</li>
-        <li><b>${ref('burst', '攻击次数')}（burst）</b>：一回合能发起 <b>N 次独立攻击</b>。次数不是固定的：
-          装甲车 2 次、机枪队 3 次、重机枪组 4 次。每次都是完整的一击（护甲各减一次），
-          <b>可以打不同的人</b>，攻击之间也能看到新的局面再决定下一发打谁。
-          次数没用完之前，这个单位<b>不算行动结束</b>。选中单位时侧栏那行「攻击次数」写的就是
-          "还剩几次 / 共几次"，不用再记兵种表上的数字。</li>
-        <li><b>攻击次数也影响反击</b>：反击次数等于攻方的攻击次数。三个单位围攻一个能打三次的兵，
-          它能还手三次；但同一个单位连打它三次，它也只还手三次——围攻比单挑更有效，
-          这是这一版刻意的改动。</li>
-        <li>表格里攻击列写成 <code>18×3</code> 表示"一击 18 点，一回合能打 3 次"。特性列只标
-          「溅射 N 格」这类额外属性，次数看攻击列就够了。</li>
+        <li>兵种表里「溅射」是一列基础属性（和攻、甲、移、射并排）：写的是溅射半径，没有就是「—」；
+          溅射比例按上面的默认值算。</li>
         <li>${ref('ab-siege-master', '破城')}（攻城伤害 ×1.5）现在给到了整条炮线：臼炮、火炮、坦克、战列舰。高时代的城又厚又能回血，
           没有破城的攻城单位在城墙下只是刮痧。海上的攻城活归「浅水重炮舰」（岸轰），铁甲舰只管正面。</li>
-        <li>反击永远是一次正常攻击：不打折、不溅射、也不因为对方攻击次数多而变弱。</li>
+        <li>反击永远是一次正常攻击：不打折、不溅射。</li>
       </ul>
       <div class="callout">
-        攻击次数和溅射的软肋正好相反：次数多的兵一次只打一个人，<b>堆护甲</b>能减掉每一发；
         溅射是一次打一片，<b>散开阵型</b>才划算。
-        次数多的兵还有个自己的麻烦——第一次攻击之后它就<b>走不动了</b>（攻击会把移动一并作废），
-        所以剩下的几次只能站在原地打完，位置没选好就等于站着挨围攻。
       </div>
 
       <h3>为什么允许 0 伤害</h3>
@@ -1811,8 +2167,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
       <ul>
         <li>城市初始耐久 ${ERA1_HP}，随时代提升（见第 11 节）。</li>
         <li>城市耐久归零后变成<b>中立废墟</b>，暂停产出、产兵和恢复耐久。原主还有能入驻的部队时，可以争取重建最后一座城。</li>
-        <li><b>战役2.0</b>可在双人标准战役的「高级与扩展设置 → 战役规则」选择。中场金矿随地图增多，12、16、20、24 格地图分别计划放 2、4、6、8 处，此后每 8 格再加两处。地形受限时实际数量以顶栏为准，隔水地图可能需要渡河争夺。</li>
-        <li>可移动的地面部队每驻守一矿，每回合增加 ${MINE_GOLD} 金，离开或阵亡即停产，矿区不可建造。己方回合开始时结算。每城少产 ${CITY_DIVERSION} 金，经济兵含临水奖励的常规产金减半并向下取整，原有正产出最低 1 金。建筑产金、其他资源及矿金不打折。若一对矿都无法放下，沿用经典收入。</li>
+        <li>双人标准战役可在「战役规则」中选择<b>战役2.0</b>。城市按正常时代收入产金，争夺河岸可以提高经济单位和经济建筑的收益。</li>
         <li>陆军按普通寻路规则进出废墟。城址内没有敌军时，用入驻部队点击<b>重建</b>，支付城市耐久上限 × 2.5 金，即可恢复归属和原时代。经典规则恢复上限的 ${Math.round(CITY.captureHpRatio * 100)}%，向上取整。战役2.0中，城破前的原主重建时恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%，其他人接管和重建费用不变。</li>
         <li><b>刚接管的城当回合产不了兵</b>，要等下一回合恢复。否则打下一座城就等于顺手补了一支部队，攻城反而成了补员。</li>
         <li><b>城破不等于守军死</b>：城里的守军会被逐出城外（能站哪站哪），四邻全被围死时原地留在废墟里，<b>但不会随城陷落</b>。建筑则一起损失。</li>
@@ -1842,11 +2197,12 @@ const CORE_BODY_MAIN = `    <section id="goal">
       <div class="formula">
         每回合收入 = Σ 每座城市按自己的时代贡献<br />
         &nbsp;&nbsp;+ Σ 每个经济单位 / 经济建筑按所在地形产出<br />
-        &nbsp;&nbsp;+ 相邻水域的额外 ${CONFIG.riverTradeBonus} 金<br />
+        &nbsp;&nbsp;+ 临水加成（经典规则每个产金单位额外 ${CONFIG.riverTradeBonus} 金，战役2.0 临水产金翻倍）<br />
         <span class="c">再过一个扩展钩子，最后取整</span>
       </div>
       <p>经济单位的产出看它<b>站在哪儿</b>：农民在平原最赚、牧民在丘陵最赚、伐木工在森林最赚、工程师在城里最赚。城里对农民几乎是零产出，所以人必须撒到野外去。</p>
-      <p>「临水 +${CONFIG.riverTradeBonus}」是一条通用规则，适用于所有经济单位和经济建筑——这是水利、灌溉、运输的抽象。所以河边的平原是整个地图上最值钱的地。</p>
+      <p><b>战役2.0</b> 中，经济单位的基础产金按 ${CAMPAIGN_ECONOMY_PERCENT}% 向下取整，有产出时最低 1 金。经济建筑的基础产金不变。临水时，两者的产金都翻倍。例如原产 20 金的经济单位平时产 15 金，临水产 30 金。</p>
+      <p>相邻浅流、深水或桥梁也算临水。多面临水只加成一次，原本不产金的格子仍然不产金。</p>
       <div class="callout">
         经济单位很脆（护甲 1~4，血 16~30）。它创造了一个新玩法：<b>你的后方开始有必须保护的东西</b>，推进时得留人看家。
       </div>
@@ -2717,9 +3073,10 @@ function mergedTable(
   withSource = true,
 ): string {
   const magic = kind === 'fantasy';
+  // 属性顺序（作者 2026-12-20）：造价之后 血 → 甲 → 攻 →(魔攻/魔抗)→ 射 → 视 → 移 → 溅射 →(属性)→ 特性
   const cols = magic
-    ? ['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '视', '属性', '特性']
-    : ['名称', '图标', '来源', '时代', '造价', '攻', '甲', '血', '移', '射', '视', '特性'];
+    ? ['名称', '图标', '来源', '时代', '造价', '血', '甲', '魔攻', '魔抗', '攻', '射', '视', '移', '溅射', '属性', '特性']
+    : ['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
   // 单册只有一个包时"来源"恒等于包名，多这一列只是把数值挤窄
   const useCols = withSource ? cols : cols.filter((c) => c !== '来源');
 
@@ -2733,28 +3090,41 @@ function mergedTable(
       `<tr class="grp" id="p-${esc(p.id)}"><td colspan="${useCols.length}">${esc(p.name)} · ${units.length} 个</td></tr>`,
     );
     for (const u of units) {
-      const cells = [
-        `<td class="name">${esc(u.name)}</td>`,
-        `<td class="glyph">${esc(u.short)}</td>`,
-        ...(withSource ? [`<td class="src">${esc(shortPackName(p))}</td>`] : []),
-        `<td class="num">${u.era}</td>`,
-        `<td class="num">${u.cost}</td>`,
-        `<td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>`,
+      /* 这一块表格的锁表：进来就换成这个包的（兵种表按包循环）。
+         开发版（dev）把 `lockState.unlocks` 清成了 undefined 并且不再改回来——
+         `dev` 时这里就不该重新赋值（赋值了开发版立刻又变回涂黑）。 */
+      if (!lockState.forceOpen) lockState.unlocks = p.manualUnlocks;
+      lockState.currentUnit = u.id;
+      /* 先把每一列的内容算出来（带 class），再按列标题统一套锁 */
+      const raw: Array<[cls: string, html: string]> = [
+        ['name', esc(u.name)],
+        ['glyph', esc(u.short)],
+        ...(withSource ? ([['src', esc(shortPackName(p))]] as Array<[string, string]>) : []),
+        ['num', String(u.era)],
+        ['num', String(u.cost)],
+        ['num', String(u.maxHp)],
+        ['num', String(u.armor)],
       ];
       if (magic) {
         const mAtk = magicAtkOfDef(u);
-        cells.push(`<td class="num">${mAtk || '—'}</td>`);
-        cells.push(`<td class="num">${u.armor}</td>`);
-        cells.push(`<td class="num">${magicResOfDef(u)}</td>`);
-      } else {
-        cells.push(`<td class="num">${u.armor}</td>`);
+        raw.push(['num', mAtk ? String(mAtk) : '—']);
+        raw.push(['num', String(magicResOfDef(u))]);
       }
-      cells.push(`<td class="num">${u.maxHp}</td>`);
-      cells.push(`<td class="num">${u.move === 0 ? '—' : u.move}</td>`);
-      cells.push(`<td class="num">${u.range}</td>`);
-      cells.push(`<td class="num">${u.vision}</td>`);
-      if (magic) cells.push(`<td class="traits">${elementCell(u)}</td>`);
-      cells.push(`<td class="traits">${magic ? fantasyTraits(u) : traitsOf(u)}</td>`);
+      raw.push(['num', `${u.atk}${u.burst ? `×${u.burst}` : ''}`]);
+      raw.push(['num', String(u.range)]);
+      raw.push(['num', String(u.vision)]);
+      raw.push(['num', u.move === 0 ? '—' : String(u.move)]);
+      raw.push(['num', u.splash ? String(u.splash) : '—']);
+      if (magic) raw.push(['traits', elementCell(u)]);
+      raw.push(['traits', magic ? fantasyTraits(u) : traitsOf(u)]);
+      /* 列标题按 useCols 的顺序对：单元格数组和 useCols 一一对应（跳过「来源」时也成立） */
+      const cells = raw.map(([cls, html], i) => {
+        const col = useCols[i] ?? '';
+        const gate = unitGate(u.id, col);
+        const inner = gate ? lockHtml(gate, html) : html;
+        return `<td class="${cls}">${inner}</td>`;
+      });
+      lockState.currentUnit = null;
       rows.push(`<tr data-unit="${esc(u.id)}">${cells.join('')}</tr>`);
     }
   }
@@ -2907,9 +3277,16 @@ function armorModuleSection(): string {
     </section>`;
 }
 
-/** 单个大包一本（城市工坊、季节这类不归组的） */
-function packBook(e: Exp): Book {
+/**
+ * 生成单个大包的正文。`dev` 是"开发版"（不涂黑）：开发版交给
+ * `manual-dev-pack-<id>.html`——作者从开发者模式进去看到的就是完整的规则书。
+ */
+function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
   resetTerms();
+  lockState.forceOpen = dev;
+  lockState.unlocks = dev ? undefined : e.manualUnlocks;
+  lockState.lockedTermGates = new Map();
+  lockState.currentUnit = null;
   const units = liveUnits(e);
   const eras = [...new Set(units.map((u) => u.era))].sort((a, b) => a - b);
   const reqNames = (e.requires ?? [])
@@ -2939,12 +3316,18 @@ function packBook(e: Exp): Book {
       noteSections[noteSections.length - 1]!.lines.push(n);
     }
   }
+  /*
+   * 小节标题的锁：标题行本身带 `## 标题 <!-- unlock: 关卡 -->`，或用
+   * `'## 标题 \u0000'`？统一走同一条标记语法（2026-12-19）：
+   *   `## 增殖蜡像 <!-- unlock: level:containment-02-wax -->`
+   * 没写标记的标题永远显示。标题里的标记取出来再渲染；带标记就整块锁。
+   */
   const notesHtml = noteSections.length > 0
     ? noteSections
         .map((sec) => {
-          const head = sec.title ? `<h4>${esc(sec.title)}</h4>` : '';
+          const head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
           const list = sec.lines.length
-            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${rich(l)}</li>`).join('')}</ul>`
+            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${noteBody(l)}</li>`).join('')}</ul>`
             : '';
           return `${head}${list}`;
         })
@@ -2954,15 +3337,20 @@ function packBook(e: Exp): Book {
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
   const nav = `
-    <a href="#pack-intro">1. 这个包是什么</a>
+    <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
     ${armorMods ? '<a href="#pack-mods">3. 装备表</a>' : ''}
     <a href="#pack-terms">${armorMods ? '4' : '3'}. 机制词条</a>
   `;
 
+  /*
+   * 有没有"涂黑"的内容：兵种表和词条表是懒渲染（模板字面量在拼 body 时求值），
+   * 所以先把 `notesHtml` 之外的部分拼出来，再看锁状态。最简单的判据：生成完
+   * 之后看 body 里有没有 `data-gate`。
+   */
   const body = `
     <section id="pack-intro">
-      <h2><span class="sec-num">01</span>这个包是什么</h2>
+      <h2><span class="sec-num">01</span>简介</h2>
       <p>${rich(e.summary)}</p>${notesHtml}
       <dl class="kv">
         <dt>兵种数量</dt><dd>${units.length} 个</dd>
@@ -2970,11 +3358,7 @@ function packBook(e: Exp): Book {
         ${reqNames ? `<dt>前置</dt><dd>需要先开「${esc(reqNames)}」</dd>` : ''}
         ${clashNames ? `<dt>冲突</dt><dd>不能和「${esc(clashNames)}」同时开：两套规则会互相拆台</dd>` : ''}
         ${linkNames ? `<dt>联动</dt><dd>和「${esc(linkNames)}」一起开才完整（不是前置，单开少一部分内容）</dd>` : ''}
-        <dt>怎么启用</dt><dd>新对局面板里勾选；规则以 id 记进存档，换机器打开不变</dd>
       </dl>
-      <p>这个包的兵在<b>生产面板里带徽标</b>（名字旁的小圆标写着它来自哪个包），
-        搜索框里敲包名也能过滤。产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，
-        和原版兵是同一把尺子。</p>
       ${PACK_NOTES[e.id] ?? ''}
     </section>
 
@@ -2987,17 +3371,29 @@ function packBook(e: Exp): Book {
 
     <section id="pack-terms">
       <h2><span class="sec-num">${armorMods ? '04' : '03'}</span>机制词条</h2>
-      <p>表里带虚线下划线的词，鼠标停上去会浮一句说明；点一下停在这里。</p>
       ${termTable(takeTerms())}
     </section>
   `;
 
+  /*
+   * 有没有"涂黑"的内容：看最终正文里还有没有 `data-gate`。开发版（`dev`）
+   * 用同一段渲染、只是把解锁表清空了，所以这里的分支对两版都自然成立。
+   */
+  const gated = body.includes('data-gate=');
+  lockState.unlocks = undefined;
+  lockState.lockedTermGates = new Map();
+  lockState.currentUnit = null;
+  lockState.forceOpen = false;
   return {
-    file: `public/manual-pack-${e.id}.html`,
-    title: `时代与回旋镖 · ${e.name}`,
-    subtitle: `扩展分册 · ${units.length ? `${units.length} 个兵种` : '只改规则'} · 本文件由 npm run manual 从配置自动生成`,
-    nav,
-    body,
+    book: {
+      file: `public/manual-pack-${e.id}.html`,
+      title: `时代与回旋镖 · ${e.name}`,
+      subtitle: `扩展分册 · ${units.length ? `${units.length} 个兵种` : '只改规则'}`,
+      nav,
+      body,
+      gated,
+    },
+    hasGate: gated,
   };
 }
 
@@ -3674,7 +4070,7 @@ const BOOK_GROUPS: BookGroup[] = [
     file: 'public/manual-pack-fantasy.html',
     title: '时代与回旋镖 · 奇幻扩展',
     subtitle:
-      '奇想五包的合册 · 本文件由 npm run manual 从配置自动生成，数值与代码一致。行内虚线词可悬停看说明。',
+      '奇想合册',
     ids: ['fantasy'],
     kind: 'fantasy',
     rulesHtml: () => fantasyRules(), 
@@ -3700,7 +4096,7 @@ const BOOK_GROUPS: BookGroup[] = [
     file: 'public/manual-pack-eras.html',
     title: '时代与回旋镖 · 时代兵备',
     subtitle:
-      '一个包的兵种扩充合册（另附「信息化」底座）· 本文件由 npm run manual 从配置自动生成，数值与代码一致。行内虚线词可悬停看说明。',
+      '兵种扩充合册',
     ids: ['era-arms', 'pack-contemporary'],
     kind: 'era',
     intro: `<p>这一册只有<b>一个包</b>：<b>「时代军备」</b>。前五个时代各补一队兵——
@@ -3721,7 +4117,7 @@ const BOOK_GROUPS: BookGroup[] = [
     file: 'public/manual-pack-naval.html',
     title: '时代与回旋镖 · 海战扩展',
     subtitle:
-      '海上力量合册 · 本文件由 npm run manual 从配置自动生成，数值与代码一致。行内虚线词可悬停看说明。',
+      '海上力量',
     ids: ['naval'],
     kind: 'era',
     intro: `<p>这一册只有<b>一个包</b>：<b>「海军」</b>（2026-11-04 之前是「海战」+「现代海军」两个）。
@@ -3767,7 +4163,7 @@ const BOOK_GROUPS: BookGroup[] = [
     file: 'public/manual-pack-air.html',
     title: '时代与回旋镖 · 空军扩展',
     subtitle:
-      '空中力量合册 · 本文件由 npm run manual 从配置自动生成，数值与代码一致。行内虚线词可悬停看说明。',
+      '空中力量',
     ids: ['air'],
     kind: 'era',
     intro: `<p>这一册只有<b>一个包</b>：<b>「空军」</b>（2026-11-04 之前是「空军」+「现代空军」两个），
@@ -3834,8 +4230,9 @@ function groupMembers(g: BookGroup): Exp[] {
   return EXPANSIONS.filter((e) => e.scale === 'large' && g.ids.includes(e.id));
 }
 
-function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
+function groupBook(g: BookGroup, packs: readonly Exp[], dev = false): Book {
   resetTerms();
+  lockState.forceOpen = dev;
   const total = packs.reduce((n, p) => n + (liveUnits(p).length), 0);
   const eras = [...new Set(packs.flatMap((p) => liveUnits(p).map((u) => u.era)))].sort(
     (a, b) => a - b,
@@ -3887,13 +4284,16 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
   const notesFromPacks = packs
     .filter((p) => (p.manualNotes ?? []).length > 0)
     .map((p) => {
+      /* 每包换一次锁表：合册里几个包各有各的 manualUnlocks */
+      lockState.unlocks = lockState.forceOpen ? undefined : p.manualUnlocks;
+      lockState.lockedTermGates = new Map();
       const sections = noteSectionsOf(p.manualNotes ?? []);
       const rendered = sections
         .map((sec, i) => {
           const id = `mn-${p.id}-${i + 1}`;
-          const head = sec.title ? `<h4 id="${esc(id)}">${esc(sec.title)}</h4>` : '';
+          const head = sec.title ? `<h4 id="${esc(id)}">${headingBody(sec.title)}</h4>` : '';
           const list = sec.lines.length
-            ? `<ul>${sec.lines.map((n) => `<li>${rich(n)}</li>`).join('')}</ul>`
+            ? `<ul>${sec.lines.map((n) => `<li>${noteBody(n)}</li>`).join('')}</ul>`
             : '';
           return `${head}${list}`;
         })
@@ -4002,7 +4402,12 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
     </section>
   `;
 
-  return { file: g.file, title: g.title, subtitle: g.subtitle, nav, body };
+  const gated = body.includes('data-gate=');
+  lockState.unlocks = undefined;
+  lockState.lockedTermGates = new Map();
+  lockState.currentUnit = null;
+  lockState.forceOpen = false;
+  return { file: g.file, title: g.title, subtitle: g.subtitle, nav, body, gated };
 }
 
 /* ---------------------------------------------------------------------------
@@ -4018,26 +4423,38 @@ const largeExps = EXPANSIONS.filter((e) => e.scale === 'large');
  */
 const grouped = new Set<string>();
 const groupBooks: Book[] = [];
+const groupBooksDev: Book[] = [];
 for (const g of BOOK_GROUPS) {
   const members = groupMembers(g);
   // 一个成员都没有就不出空册——以后删包或改名时不会留下一本只有封面的书
   if (members.length === 0) continue;
   for (const m of members) grouped.add(m.id);
   groupBooks.push(groupBook(g, members));
+  groupBooksDev.push(groupBook(g, members, true));
+}
+
+/* 单个大包：正常版 / 开发版（不涂黑）各渲染一遍；有涂黑内容的才出开发版 */
+const soloPacks = largeExps.filter((e) => !grouped.has(e.id));
+const soloBooks: Book[] = [];
+const soloDevBooks: Book[] = [];
+for (const e of soloPacks) {
+  const { book, hasGate } = packBookHtml(e);
+  soloBooks.push(book);
+  if (hasGate) soloDevBooks.push(packBookHtml(e, true).book);
 }
 
 const books: Book[] = [
   {
     file: 'public/manual.html',
     title: '时代与回旋镖 · 规则书',
-    subtitle: '本文件由 npm run manual 从配置自动生成，数值与代码一致。扩展的规则在各自分册里。',
+    subtitle: '基础规则',
     nav: CORE_NAV,
     body: CORE_BODY,
   },
   {
     file: 'public/manual-small.html',
-    title: '时代与回旋镖 · 扩展规则（小型）',
-    subtitle: '只改规则、不带兵种的那批扩展，合成一册。本文件由 npm run manual 从配置自动生成。',
+    title: '时代与回旋镖 · 扩展规则',
+    subtitle: '只改规则、不带兵种的小型扩展，合成一册。',
     nav: `
     <a href="#small-intro">1. 扩展怎么用</a>
     ${SMALL_EXPANSIONS.map((e, i) => `<a href="#exp-${esc(e.id)}">${i + 2}. ${esc(e.name)}</a>`).join('\n    ')}
@@ -4045,13 +4462,30 @@ const books: Book[] = [
     body: SMALL_BODY,
   },
   ...groupBooks,
-  ...largeExps.filter((e) => !grouped.has(e.id)).map(packBook),
+  ...soloBooks,
+];
+
+/*
+ * ── 开发版规则书：不涂黑（2026-12-19）────────────────────────────
+ *
+ * 从「开发者模式」进入规则书时打开的文件：这本里没有任何黑块，作者看到的是
+ * 完整内容，方便对照检查。只有带涂黑内容的册子才多出这一份（文件名
+ * `manual-dev-<原名去掉 manual- 前缀>`），别的册子本来就不涂黑，不用再来一份。
+ *
+ * 开发版是同一段渲染函数、只把 `dev` 传成 true（解锁表清空）——两版共用一套
+ * 模板，不会出现"改了一边忘了另一边"。
+ */
+const devBooks: Book[] = [
+  ...groupBooksDev.filter((b) => b.gated).map((b) => ({ ...b, file: b.file.replace(/manual-/, 'manual-dev-'), gated: false })),
+  ...soloDevBooks.map((b) => ({ ...b, file: b.file.replace(/manual-/, 'manual-dev-'), gated: false })),
 ];
 
 mkdirSync('public', { recursive: true });
 
 // 先渲染再写：page() 只拼字符串，渲染一次就够，后面覆盖自检直接用这份结果
 const rendered = books.map((b) => ({ b, html: page(b) }));
+/* 开发版（不涂黑）只在有涂黑内容的册子上多出：`manual-dev-*.html` */
+const renderedDev = devBooks.map((b) => ({ b, html: page(b) }));
 
 /*
  * 自检：册子里不许出现被转义掉的标签。
@@ -4068,7 +4502,7 @@ for (const { b, html } of rendered) {
   }
 }
 
-for (const { b, html } of rendered) {
+for (const { b, html } of [...rendered, ...renderedDev]) {
   writeFileSync(b.file, html, 'utf-8');
   const kb = Math.round(html.length / 1024);
   console.log(`  ${b.file.replace('public/', '')} ← ${b.title.replace('时代与回旋镖 · ', '')}（${kb}KB）`);
@@ -4083,9 +4517,9 @@ for (const { b, html } of rendered) {
  *
  * 只删 manual-pack-*.html 且不在本次书单里的，别的文件一概不碰。
  * --------------------------------------------------------------------------- */
-const keep = new Set(books.map((b) => b.file.replace('public/', '')));
+const keep = new Set([...books, ...devBooks].map((b) => b.file.replace('public/', '')));
 for (const f of readdirSync('public')) {
-  if (!/^manual-pack-.+\.html$/.test(f) || keep.has(f)) continue;
+  if (!/^manual-(dev-)?pack-.+\.html$/.test(f) || keep.has(f)) continue;
   unlinkSync(join('public', f));
   console.log(`  - 删除过期分册 ${f}`);
 }
@@ -4139,6 +4573,48 @@ for (const { b, html } of rendered) {
   const leaked = declaredResourceIds.filter((id) => html.includes(id));
   if (leaked.length > 0) {
     throw new Error(`${b.file} 里出现未翻译的资源 id：${leaked.join('、')}`);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 涂黑自检（2026-12-19）：解锁表里写了条件、却对不上东西，就是写错了。
+ *
+ * `manualUnlocks.notes` 的键是规则的原文。改了 `manualNotes` 的文字忘了同步改
+ * 这里的键 → 这条规则会**永远显示给玩家**（因为它没锁上），不会有人报错。
+ * 所以这里把每个键对照原文：对不上就当场失败。词条同理（指向不存在的词条）。
+ *
+ * 另外守一条：每个锁着的条目在页面里必须真的是一块黑——外面不能露字。
+ * 这里只查"锁的数量 = data-gate 的个数 > 0"，具体黑不黑看 CSS/页面测试。
+ * --------------------------------------------------------------------------- */
+/* 旧的 notes 键表已不再使用：解锁条件写在 manualNotes 行尾的 `<!-- unlock: … -->` 标记里 */
+for (const e of EXPANSIONS) {
+  for (const raw of e.manualNotes ?? []) {
+    const { gate } = takeMark(raw);
+    for (const lv of gate ?? []) {
+      if (!nodeOfLevel(CHAPTERS, lv)) {
+        throw new Error(`${e.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
+      }
+    }
+  }
+  const u = e.manualUnlocks;
+  if (!u) continue;
+  for (const [unitId, cols] of Object.entries(u.units ?? {})) {
+    const def = (e.units ?? []).find((x) => x.id === unitId);
+    if (!def) throw new Error(`${e.name} 的 manualUnlocks.units 写了不存在的兵种：${unitId}`);
+    for (const [col, gate] of Object.entries(cols ?? {})) {
+      if (!['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '魔攻', '魔抗', '射', '视', '移', '溅射', '属性', '特性'].includes(col)) {
+        throw new Error(`${e.name} 的 manualUnlocks.units[${unitId}] 写了不存在的列：${col}`);
+      }
+      for (const lv of gate ?? []) {
+        if (!nodeOfLevel(CHAPTERS, lv)) throw new Error(`${e.name} 的解锁条件指向了不存在的关卡：${lv}`);
+      }
+    }
+  }
+  for (const [key, gate] of Object.entries(u.terms ?? {})) {
+    if (!termOf(key)) throw new Error(`${e.name} 的 manualUnlocks.terms 指向了不存在的词条：${key}`);
+    for (const lv of gate ?? []) {
+      if (!nodeOfLevel(CHAPTERS, lv)) throw new Error(`${e.name} 的解锁条件指向了不存在的关卡：${lv}`);
+    }
   }
 }
 

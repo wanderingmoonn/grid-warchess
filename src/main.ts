@@ -52,7 +52,7 @@ import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
 import { actLabel, isBossStage } from './core/roguelike/stages.ts';
-import { hardResetButton, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
+import { hardResetButton, mountExpeditionPacks, openBase, openCardChoice, openRestPanel, openRunPanel, openSettlePanel, type BaseAction } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
@@ -93,7 +93,6 @@ import {
   abilityApi,
   applyAction,
   applyUnitAiAction,
-  isUnitUncontrolled as isUnitUncontrolledRule,
   attackableTargets,
   bridgeAttackAt,
   buildSiteIndices,
@@ -238,6 +237,7 @@ import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { manualBooks, openManualChooser } from './ui/books.ts';
+import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
@@ -1943,6 +1943,8 @@ function render(): void {
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
+    // 顶栏「第 N 回合」显示回合数（`round`，走完一圈 +1）；老存档没有 round 时退回 turn
+    round: state.round ?? state.turn,
     turn: state.turn,
     current: state.current,
     currentName: state.players[state.current].name,
@@ -4986,7 +4988,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!side) return;
       const ready = unitsOf(state, side).filter((u) => {
         const def = state.unitTypes[u.type];
-        if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
+        if (!def || def.category === 'building' || underConstruction(u)) return false;
         return (canMove(u) && movePower(state, u) > 0) || (canAttack(u) && isArmed(state, u));
       });
       if (ready.length === 0) return;
@@ -6424,16 +6426,10 @@ async function runAiTurn(
     }
 
     /*
-     * 不受控制单位（雕像/恐怖老人/增殖蜡像/不灭孽蜥）的动作：AI 席位的接管层会
-     * 替它们问出自己的单兵 AI 动作，但玩家那条 `applyAction` 会被「不受控制」挡掉
-     * （2026-12-17：AI 席位的孽蜥站着不动）。走 `applyUnitAiAction` 放行**只限
-     * 不受控单位自己**，普通兵和玩家命令照旧在 `applyAction` 里受一样检查。
+     * 2026-12-19：`uncontrolled` 删掉后，收容物各占独立席位（`@statue` 等，controller=ai），
+     * 玩家本来就指挥不了它们；AI 替它们执行单兵 AI 动作时不需要再分叉——两种入口等价。
      */
-    const actorUnitId = 'unitId' in action ? (action as { unitId?: string }).unitId : undefined;
-    const actorUnit = actorUnitId ? state.units.find((u) => u.id === actorUnitId) : undefined;
-    const result = actorUnit && isUnitUncontrolledRule(actorUnit, state.unitTypes[actorUnit.type])
-      ? applyUnitAiAction(state, action)
-      : applyAction(state, action);
+    const result = applyUnitAiAction(state, action);
     if (!result.ok) {
       /*
        * **动作被拒要留痕**（2026-11-19）。
@@ -6728,57 +6724,25 @@ function startSetupPanel(
   tab?: 'battle' | 'levels' | 'editor' | 'expedition',
   chapter?: string,
 ): void {
-  /*
-   * 远征搜掠嵌进开局面板的右栏（2026-12-17）：把「远征营地」那一套操作
-   * 打包传给面板——它和整页营地用的是同一批函数（changeBase / startZoneRaid / …），
-   * 这里只是把它们暴露出去，不另写一套。读档失败（没权限/隐私模式）就不传，
-   * 面板那一页退回老路（关面板 → openRoguelike）。
-   */
-  let expedition: Parameters<OpenSetupPanel>[2] extends infer O
-    ? O extends { expedition?: infer E } ? E : undefined
-    : undefined;
-  try {
-    const saved = readRogueProgress();
-    const profile = saved?.profile;
-    if (profile && !saved?.run) {
-      const snapshot = () => {
-        const cur = readRogueProgress();
-        return cur && !cur.run && JSON.stringify(cur.profile) === JSON.stringify(profile) ? cur : null;
-      };
-      expedition = {
-        profile,
-        change(action: BaseAction) {
-          const cur = snapshot();
-          if (!cur) return null;
-          const next = changeBase(cur.profile, action);
-          if (next === cur.profile || !writeRogueProgress({ profile: next, run: null })) return null;
-          return readRogueProgress()?.profile ?? null;
-        },
-        start: (id, squad) => !!snapshot() && startZoneRaid(id, squad),
-        exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
-        replace(target) {
-          if (!snapshot()) return false;
-          try {
-            if (target === 'backup') {
-              if (!restoreRogueBackup(localStorage)) return false;
-            } else {
-              if (target.run?.activeRaid) {
-                const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
-                if (!board || !matchesRaid(board, target.run)) return false;
-              }
-              if (!writeRogueProgress(target)) return false;
-            }
-            return true;
-          } catch { return false; }
-        },
-        onHardReset: () => hardResetRogue(),
-      };
-    }
-  } catch { /* 读不到就退回老路 */ }
+  const draft: { selected?: Set<string> } = {};
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
     ...(tab ? { tab } : {}),
     ...(chapter ? { chapter } : {}),
-    ...(expedition ? { expedition } : {}),
+    mountExpeditionPacks(host) {
+      const saved = readRogueProgress();
+      if (!saved || saved.run) {
+        host.textContent = saved ? '远征进行中，结束本次出勤后可更改扩展。' : '无法读取远征档案，请检查存储权限。';
+        return;
+      }
+      mountExpeditionPacks(host, saved.profile, expeditionSession(saved.profile).change);
+    },
+    mountExpedition(host, cancel, entered, configure) {
+      // 每次切回营地都重新读档，避免沿用上次打开面板时的编队。
+      const saved = readRogueProgress();
+      if (!saved) return 'unavailable';
+      if (saved.run) return 'resume';
+      return openExpeditionBase(saved.profile, cancel, { host, entered, configure, draft });
+    },
   }).then((result) => {
     /*
      * 取消 → 回主界面（2026-12-05，用户定的）。
@@ -6808,6 +6772,7 @@ function startSetupPanel(
      * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
      */
     closeTitle?.();
+    if (result === 'expedition-entered') return;
     if (result === 'expedition') {
       openRoguelike();
       return;
@@ -7189,49 +7154,71 @@ function openRoguelike(): void {
   showRunPanel();
 }
 
+/** 首页和开局面板共享存档校验。成功写入后推进快照，仍拒绝覆盖其他页面的进度。 */
+function expeditionSession(profile: RogueProfile) {
+  let expected = JSON.stringify(profile);
+  function current() {
+    const saved = readRogueProgress();
+    return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
+  }
+  function change(action: BaseAction) {
+    const saved = current();
+    if (!saved) return null;
+    const next = changeBase(saved.profile, action);
+    if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
+    const fresh = readRogueProgress();
+    if (!fresh || fresh.run) return null;
+    expected = JSON.stringify(fresh.profile);
+    return fresh.profile;
+  }
+  return { current, change };
+}
+
+function openExpeditionBase(
+  profile: RogueProfile,
+  cancel: () => void,
+  embedded?: { host: HTMLElement; entered: () => void; configure: () => void; draft: { selected?: Set<string> } },
+) {
+  function leaveOnSuccess(ok: boolean) {
+    if (ok) embedded?.entered();
+    return ok;
+  }
+  const { current, change } = expeditionSession(profile);
+  return openBase({
+    host: embedded?.host,
+    configure: embedded?.configure,
+    draft: embedded?.draft,
+    onHardReset: () => leaveOnSuccess(!!current() && hardResetRogue()),
+    profile,
+    change,
+    start: (id, squad) => leaveOnSuccess(!!current() && startZoneRaid(id, squad)),
+    exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
+    replace(target) {
+      if (!current()) return false;
+      try {
+        if (target === 'backup') {
+          if (!restoreRogueBackup(localStorage)) return false;
+        } else {
+          if (target.run?.activeRaid) {
+            const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
+            if (!board || !matchesRaid(board, target.run)) return false;
+          }
+          if (!writeRogueProgress(target)) return false;
+        }
+        openRoguelike();
+        return leaveOnSuccess(true);
+      } catch { return false; }
+    },
+    onClose: cancel,
+  });
+}
+
 function showRunPanel(): void {
   console.info('[rogue] 打开关卡面板', rogue ? `node=${rogue.run.node}` : 'no-run');
   const profile = readRogueProgress()?.profile;
   if (!profile) return;
   if (!rogue) {
-    let expected = JSON.stringify(profile);
-    const current = () => {
-      const saved = readRogueProgress();
-      return saved && !saved.run && JSON.stringify(saved.profile) === expected ? saved : null;
-    };
-    openBase({
-      onHardReset: () => !!current() && hardResetRogue(),
-      profile,
-      change(action) {
-        const saved = current();
-        if (!saved) return null;
-        const next = changeBase(saved.profile, action);
-        if (next === saved.profile || !writeRogueProgress({ profile: next, run: null })) return null;
-        const fresh = readRogueProgress();
-        if (!fresh) return null;
-        expected = JSON.stringify(fresh.profile);
-        return fresh.profile;
-      },
-      start: (id, squad) => !!current() && startZoneRaid(id, squad),
-      exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
-      replace(target) {
-        if (!current()) return false;
-        try {
-          if (target === 'backup') {
-            if (!restoreRogueBackup(localStorage)) return false;
-          } else {
-            if (target.run?.activeRaid) {
-              const board = importMatch(target.run.activeRaid.matchSnapshot ?? '');
-              if (!board || !matchesRaid(board, target.run)) return false;
-            }
-            if (!writeRogueProgress(target)) return false;
-          }
-          openRoguelike();
-          return true;
-        } catch { return false; }
-      },
-      onClose: () => showTitle(),
-    });
+    openExpeditionBase(profile, () => showTitle());
     return;
   }
   const st = stageAt(rogue.run.node);
@@ -8543,11 +8530,14 @@ function importMatchFlow(): void {
  */
 function openManualFlow(): void {
   const books = manualBooks(state.config.expansionIds);
+  /* 开发者模式（2026-12-19）：打开不涂黑的开发版册子 */
+  const dev = loadManualDev(window);
   if (books.length === 1) {
-    window.open(`./${books[0]!.file}`, '_blank', 'noopener');
+    const b = books[0]!;
+    window.open(`./${dev && b.devFile ? b.devFile : b.file}`, '_blank', 'noopener');
     return;
   }
-  openManualChooser(books);
+  openManualChooser(books, document.body, dev);
 }
 
 // ---------- 指挥官模式 ----------
@@ -9434,13 +9424,13 @@ let godSig = '';
 let godSpeed = 1;
 
 /**
- * 「打到全灭」的安全上限（单位"次行动"，不是回合）。
+ * 「打到全灭」的安全上限——**按回合数（`state.round`）算，不是按行动次数**（2026-12-19 用户）。
  *
- * 一场歼灭战正常二三十回合就完了，这里给到 400 次行动，因为撞上它只有
- * 一种情况：两边谁也打不动谁（隔着河、全是高甲单位、或者只剩建筑）。
+ * 一场歼灭战正常二三十轮就完了，这里给到 400 轮，因为撞上它只有
+ * 一种情况：几方谁也打不动谁（隔着河、全是高甲单位、或者只剩建筑）。
  * 那种局面继续跑只是在空转，不如停下来告诉玩家"没分出胜负"。
  */
-const GOD_MAX_TURNS = 400;
+const GOD_MAX_ROUNDS = 400;
 
 /**
  * 沙盒里的 AI 不许产兵、不许升时代。
@@ -9487,6 +9477,18 @@ function godMyTurn(): boolean {
 function godHasAnyUnit(p: PlayerId): boolean {
   if (unitsOf(state, p).some((u) => u.hp > 0)) return true;
   return state.pendingEgg?.owner === p;
+}
+
+/**
+ * 上帝模式里**还在打的席位**（2026-12-19：收容物独立成席 `@statue` 之后，
+ * 只认 A/B 两席已经不行了——摆一只雕像时它在 `@statue` 席，A/B 都没兵，
+ * 「打到全灭」会被「两边都得有单位」拦掉、点了没反应）。
+ *
+ * 口径：**这一局里的每一个席位都算一方**（A、B、`@statue`、`@horror-elder`…），
+ * 有单位的席位就是「还在打」。全灭 = 剩不到 2 席有兵。
+ */
+function godLiveSeats(): PlayerId[] {
+  return seatsOf(state).filter((p) => godHasAnyUnit(p));
 }
 
 /**
@@ -9994,8 +9996,8 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
    * 当成非战斗兵种）"时也要能点。只有「接管 · 打到全灭」还保留这道护栏
    * （全灭要两边都有兵才好判"打光"）。
    */
-  if (mode === 'dead' && (!godHasAnyUnit('A') || !godHasAnyUnit('B'))) {
-    toast('两边都得有单位才打得起来');
+  if (mode === 'dead' && godLiveSeats().length < 2) {
+    toast('至少得有两方有单位才打得起来');
     return;
   }
 
@@ -10008,8 +10010,9 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   godSig = '';
   render();
 
-  const maxTurns = mode === 'round' ? 1 : GOD_MAX_TURNS;
+  const maxTurns = mode === 'round' ? 1 : GOD_MAX_ROUNDS;
   let turns = 0;
+  const round0 = state.round ?? 0;
 
   /*
    * 「一回合」模式**不按"两边都有战斗单位"提前收工**（2026-12-16 用户）：
@@ -10021,19 +10024,27 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
    * 不再只看战斗单位（`godHasArmy` 只看 `category === 'combat'`）——经济单位/建筑还在就继续打。
    * 「一回合」模式（round）保持原样，不设这道闸门。
    */
-  const armyGate = (p: PlayerId) => mode === 'round' || godHasAnyUnit(p);
+  /*
+   * 「打到全灭」的停止条件（2026-12-19 用户）：
+   *   · **只剩 1 方还有兵**（或 0 方）→ 打完；
+   *   · **回合数（`state.round`）跑到 400 轮** → 停（谁也打不动的空转）。
+   * 不是「只要有 1 方没兵就停」——擦掉雕像后 `@statue` 席没兵是常态，不该当成"打完了"。
+   */
+  const armyGate = () => mode === 'round' || godLiveSeats().length >= 2;
   try {
     while (token === aiToken && turns < maxTurns) {
       if (state.winner) break;
       // 认「蛋」也是认兵：不死鸟倒下那一刻这一方在盘上是空的，
       // 按 godCombatUnits 判断就会在这里收工，复活永远等不到下一回合。
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
-      if (!armyGate('A') || !armyGate('B')) break;
-      await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !armyGate('A') || !armyGate('B'));
+      if (!armyGate()) break;
+      await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !armyGate());
       if (token !== aiToken) return;
       turns += 1;
       // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1
       godRound = turns + 1;
+      // 400 轮到了就停（按 round，不按行动次数）
+      if (mode === 'dead' && (state.round ?? 0) - round0 >= GOD_MAX_ROUNDS) break;
       render();
     }
   } finally {
@@ -10046,15 +10057,28 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
   if (token !== aiToken) return;
 
-  const wiped = seatsOf(state).filter((p) => !godHasAnyUnit(p));
-  if (wiped.length > 0) {
-    godResult = `${state.players[wiped[0]!].name}的部队打光了`;
+  /*
+   * 收尾文案（2026-12-19 用户）：只有「剩 ≤1 方有兵」才说打光了——
+   * 之前用 `seatsOf(state).filter(!godHasAnyUnit)`，把**每个没兵的席位**
+   * 都算成"打光"（擦掉雕像后 `@statue` 席还在、没人 → 就报"雕像的部队打光了"）。
+   */
+  const liveSeats = godLiveSeats();
+  const allSeats = seatsOf(state);
+  if (liveSeats.length <= 1 && allSeats.length > 1) {
+    if (liveSeats.length === 0) {
+      godResult = '全部打光了';
+    } else {
+      // 只剩一方有兵：点名被打光的那几方，以及谁赢了
+      const gone = allSeats.filter((p) => !godHasAnyUnit(p));
+      const winnerName = state.players[liveSeats[0]!]?.name ?? liveSeats[0];
+      godResult = `${state.players[gone[0]!]?.name ?? gone[0]}的部队打光了，${winnerName}赢了`;
+    }
   } else if (state.pendingEgg) {
     // 停在一枚蛋上：不是"打光了"，是还没孵出来。按「打到全灭」再点一次，
     // AI 会先把它孵出来接着打。
     godResult = `${state.players[state.pendingEgg.owner].name}还有一枚蛋没孵`;
   } else if (mode === 'dead') {
-    godResult = `打了 ${turns} 次行动，两边都还有兵`;
+    godResult = `打了 ${turns} 次行动，还有 ${liveSeats.length} 方有兵`;
   } else {
     // 交还的那一方要点名：只走了一个回合，回合方翻过面了，
     // 不说清楚就得自己盯顶栏才知道现在轮到谁
@@ -11068,6 +11092,8 @@ function openSettings(): void {
     // 上帝模式快捷模式（2026-12-14 从工具栏搬进设置）
     godMode: state.config.godMode === true,
     godQuick,
+    // 开发者模式：规则书打开不涂黑的开发版（2026-12-19）
+    manualDev: loadManualDev(window),
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
@@ -11083,6 +11109,9 @@ function openSettings(): void {
       saveGodQuick(on);
       godSig = '';
       render();
+    },
+    setManualDev: (on) => {
+      saveManualDev(window, on);
     },
     onAction: (action) => handleAction(action, document.body),
   });

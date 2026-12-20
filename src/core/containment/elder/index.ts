@@ -1,14 +1,15 @@
 /**
  * 第三只收容物「恐怖老人」的总出口（一物一文件夹）。
  *
- * T0（2026-12-17）：兵种数据 + 能力登记。行为在后续步骤里往这个文件夹加文件：
- *   T1 phase.ts（穿墙）· T2 decay.ts（衰朽）· T3 pocket.ts + hunt.ts（口袋次元/捕猎）
- *   T4 ai.ts（AI）· T5 revive.ts + return.ts（复苏/回归）
+ * 兵种数据 + 能力（`abilities.ts`）+ 行为文件：`phase.ts`（穿墙）· `decay.ts`（衰朽）·
+ * `pocket.ts` + `hunt.ts`（口袋次元/捕猎）· `ai.ts`（AI）· `revive.ts` + `return.ts`（复苏/回归）。
  */
 import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
 import type { AbilityDef } from '../../abilities.ts';
+import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
-import { ELDER_DEF } from './data.ts';
+import { ELDER_DEF, ELDER_RETURN } from './data.ts';
+import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
 import { ELDER_ABILITIES } from './abilities.ts';
 import { ELDER_AI, settleElderCooldowns } from './ai.ts';
 import { tryHunt, huntCooldownOf } from './hunt.ts';
@@ -35,9 +36,12 @@ export const ELDER_HOOKS: ExpansionHooks = {
       if (!canReturnToEarth(c.state, u)) continue;
       const spot = returnToEarth(c.state, u, (st, x, y, type) => c.api.canStandAt(st, 'earth', x, y, type));
       if (!spot) continue;
+      const toReturn = { board: 'earth', x: spot.x, y: spot.y };
+      if (askDisplaceGate({ state: c.state, target: u, source: u, sourceAbility: ELDER_RETURN, to: toReturn }) === true) continue;
       u.board = 'earth';
       u.x = spot.x;
       u.y = spot.y;
+      notifyDisplaced({ state: c.state, target: u, source: u, sourceAbility: ELDER_RETURN, to: toReturn });
       c.api.pushLog(c.state, u.owner, '恐怖老人从口袋次元里回归了。', true);
     }
   },
@@ -48,11 +52,11 @@ export const ELDER_HOOKS: ExpansionHooks = {
   },
 };
 
-/** 恐怖老人这个收容物贡献给整个包的全部零件（T0：只有兵种 + 能力）。 */
+/** 恐怖老人这个收容物贡献给整个包的全部零件。 */
 export const ELDER_MODULE = {
   units: [ELDER_DEF] as UnitTypeDef[],
   abilities: ELDER_ABILITIES as AbilityDef[],
   unitAi: [ELDER_AI] as UnitAiProfile[],
-  marks: [] as never[],
+  marks: [] as MarkKindDef[],
   hooks: ELDER_HOOKS,
 };

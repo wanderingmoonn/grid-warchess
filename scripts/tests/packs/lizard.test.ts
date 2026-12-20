@@ -6,10 +6,12 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets, adoptContainmentSeat } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets, adoptContainmentSeat } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { counterDepthOf, setCounterDepth, bumpCounter } from '../../../src/core/containment/lizard/counter.ts';
+import { tryHunt, setHuntCooldown } from '../../../src/core/containment/elder/hunt.ts';
 import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
@@ -50,8 +52,6 @@ export function run() {
     assert.equal(d.splash, 0, '溅射 0');
     assert.equal(d.burst, 1);
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
-    assert.equal(isUnitUncontrolled(l, d), true);
-    assert.equal(d.canHitAllies, true, '有友伤');
     assert.equal(d.summonedOnly, true);
     assert.equal(attacksPerTurn(s, l), 1);
   });
@@ -92,13 +92,14 @@ export function run() {
       const m2 = place2(s2, 'A', 'militia', 5, 6);
       const armor = effectiveStats(s2, m2).armor;
       assert.ok(armor >= 1, '目标有护甲');
-      // 伤害 = 护甲（没打穿）→ 翻倍
+      // 伤害 = 护甲（没打穿）→ 翻倍；同时「没杀死」也记一笔（第 3、7 条不互斥，2026-12-19 用户）
       ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor, api: abilityApi });
       assert.equal(adaptOf(l2).atkMul, 2, `伤害 ${armor} ≤ 护甲 ${armor} → 攻击翻倍`);
+      assert.equal(pendingAttacksOf(l2), 1, '没杀死也同时记「下回合攻次+1」（不互斥）');
       // 伤害 > 护甲（打穿了，但没打死）→ 不翻倍、只记「下回合攻次+1」
       ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor + 1, api: abilityApi });
       assert.equal(adaptOf(l2).atkMul, 2, '打穿护甲就不翻倍');
-      assert.equal(pendingAttacksOf(l2), 1, '打穿了但没杀死 → 记一笔下回合攻次+1');
+      assert.equal(pendingAttacksOf(l2), 2, '再记一笔 → 下回合攻次共 +2');
     }
     /*
      * 没杀死（target.hp>0）→ 记下「下回合 +1」，**本回合有效次数不变**（作者 2026-12-17 确认：
@@ -107,15 +108,16 @@ export function run() {
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
     assert.equal(adaptOf(l).attacksPlus, 0, '没杀死 → 本回合不立即加（待下回合）');
     assert.equal(attacksPerTurn(s, l), 1, '本回合有效攻击次数仍是 1');
-    assert.equal(pendingAttacksOf(l), 1, '待下回合生效 1 次');
-    // 同一回合又砍一刀没杀死 → 累加到 2，但本回合仍只有 1 次
+    // 这之前 0 伤害那一刀也记了「没杀死」（第3、7条不互斥）→ 待生效 2 次
+    assert.equal(pendingAttacksOf(l), 2, '0 伤害没杀死 → 也记「下回合攻次+1」（不互斥）');
+    // 同一回合又砍一刀没杀死 → 累加到 3，但本回合仍只有 1 次
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
     assert.equal(attacksPerTurn(s, l), 1, '同回合连砍，本回合次数不变');
-    assert.equal(pendingAttacksOf(l), 2, '两刀都没杀死 → 待下回合 +2');
+    assert.equal(pendingAttacksOf(l), 3, '三刀都没杀死 → 待下回合 +3');
     // 跨过回合（turn 推进）→ 待生效转正
     const before = attacksPerTurn(s, l);
-    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 2, '下一回合开始结算待生效次数');
-    assert.equal(attacksPerTurn(s, l), before + 2, '下回合攻击次数 +2（有效 3）');
+    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 3, '下一回合开始结算待生效次数');
+    assert.equal(attacksPerTurn(s, l), before + 3, '下回合攻击次数 +3（有效 4）');
     assert.equal(pendingAttacksOf(l), 0, '结算后待生效清零');
     assert.equal(flushNextTurnAttacks(l, s.turn + 1), 0, '同一回合再结算不重复加');
   });
@@ -195,7 +197,7 @@ export function run() {
     }
   });
 
-  test('L4 修复（2026-12-17）：不受控单位按自己的视野判看见（doAttack 不再被「owner 看不见」拒）', () => {
+  test('独立席位的孽蜥按自己的视野判看见（doAttack 不被「owner 看不见」拒）', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     const m = place2(s, 'A', 'militia', 5, 6); // 贴脸
@@ -214,7 +216,7 @@ export function run() {
     assert.ok(boosted > base * 2, `atkMul=4 的实际伤害应明显大于基础（${boosted} vs ${base}）`);
   });
 
-  test('L4 修复（2026-12-17）：AI 席位路径也能让不受控单位动（primeUnitClaims/nextClaimedAction 补问）', () => {
+  test('AI 席位路径也能让孽蜥动（primeUnitClaims/nextClaimedAction 补问）', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     place2(s, 'A', 'militia', 5, 7);
@@ -280,7 +282,7 @@ export function run() {
     // checkWinner 会把 @immortal-lizard 判成唯一幸存者 → 第二刀直接被「对局已结束」拒。有城 = A/B 都活着。
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     setAdapt(l, { hpMul: 1, armorMul: 1, atkMul: 1, movePlus: 0, rangePlus: 0, visionPlus: 0, attacksPlus: 2, splashPlus: 0, resist: {} });
-    // 同阵营厚血民兵（友伤也打）+ 敌方民兵
+    // 同席位厚血民兵（同席同类不互打，所以这里是别的兵种也算目标）+ 敌方民兵
     s.units.push({ id: 'own1', type: 'militia', owner: 'B', x: 6, y: 5, hp: 200, kills: 0, moved: false, acted: false } as never);
     place2(s, 'A', 'militia', 5, 6);
     // 3.3：孽蜥生成时认领自己的席位（@immortal-lizard），轮到自己那一席才问单兵 AI
@@ -296,7 +298,7 @@ export function run() {
       if (!r.ok) { rejected.add(JSON.stringify(a)); continue; }
       Object.assign(s, r.state);
       attacks += 1;
-      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（友伤生效）');
+      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（孽蜥独立席位，别的席位都是敌人）');
     }
     assert.equal(attacks, 3, '一回合把 3 次攻击全部打出去（修复前只打 1 次就停）');
     const cur = s.units.find((u) => u.id === l.id)!;
@@ -331,22 +333,23 @@ export function run() {
     }
   });
 
-  test('L4 修复（2026-12-17）：不分敌我——同阵营的邻居在射程内，孽蜥也照样打它', () => {
+  test('L4 修复：孽蜥认领独立席位后，邻居（谁的兵都一样）在射程内就照打', () => {
+    // 2026-12-19：canHitAllies 删了——孽蜥在 @immortal-lizard 席，别的席位都是敌人。
     const s = flat();
     s.cities = []; for (const t of s.tiles) t.cityId = null;
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
-    const own = place2(s, 'B', 'militia', 6, 5); // 自己人，贴脸
-    s.current = 'B';
+    const own = place2(s, 'B', 'militia', 6, 5); // B 的民兵，贴脸
+    adoptLizard(s, l);
     refreshMemory(s);
     const rejected = new Set<string>();
     const a = nextClaimedAction(s, rejected);
-    assert.ok(a && a.type === 'ATTACK', '自己人贴脸也要打（不分敌我）');
+    assert.ok(a && a.type === 'ATTACK', '贴脸敌人要打');
     if (a && a.type === 'ATTACK') {
-      assert.equal(a.targetId, own.id, '目标就是那个同阵营民兵');
+      assert.equal(a.targetId, own.id, '目标就是那个邻居');
       const r = applyUnitAiAction(s, a);
-      assert.equal(r.ok, true, `打自己人要能执行（${r.ok ? '' : r.reason}）`);
+      assert.equal(r.ok, true, `要能执行（${r.ok ? '' : r.reason}）`);
       if (r.ok) {
-        assert.ok((r.state.units.find((u) => u.id === own.id)?.hp ?? 99) < own.hp, '同阵营民兵掉血（友伤生效）');
+        assert.ok((r.state.units.find((u) => u.id === own.id)?.hp ?? 99) < own.hp, '邻居掉血');
       }
     }
   });
@@ -417,34 +420,91 @@ export function run() {
     assert.ok((s.units.find((u) => u.id === tgt.id)?.hp ?? 0) < 28, '目标掉血');
   });
 
-  test('2026-12-18 用户：不灭孽蜥也砸自己的城（canHitAllies 同阵营城市可攻城、可列攻城目标）', () => {
+  test('同席同类不互打：孽蜥的 AI 不把同席另一只孽蜥选作目标（别的席位的照打）', () => {
+    const s = flat();
+    const l1 = place2(s, '@immortal-lizard', 'immortal-lizard', 5, 5);
+    const l2 = place2(s, '@immortal-lizard', 'immortal-lizard', 6, 5);
+    const foe = place2(s, 'A', 'militia', 5, 6);
+    refreshMemory(s);
+    const own = visibleTilesForUnit(s, l1);
+    const c = unitAiClaimsOf({
+      view: s, unit: l1, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(),
+      foes: s.units.filter((u) => u.owner !== '@immortal-lizard'),
+      allies: s.units.filter((u) => u.owner === '@immortal-lizard' && u.id !== l1.id),
+      visible: new Set(own),
+    });
+    const atk = c.actions.find((x) => x.type === 'ATTACK');
+    assert.ok(atk, '有可打的别的席位目标');
+    assert.notEqual(atk.targetId, l2.id, '同席的另一只孽蜥不是目标');
+    assert.equal(atk.targetId, foe.id, '打的是别的席位的单位');
+  });
+
+  test('对策·负面状态抗性：第一次挨负面状态长出深度 1；每次没挡住翻倍；超过施加方深度后挡住；封顶 10000', () => {
+    const s = flat();
+    const l = place2(s, 'A', 'immortal-lizard', 5, 5);
+    const wx = place2(s, 'B', 'wax-effigy', 5, 4);
+    const ab = abilityById('wax-melt-armor'); // 熔甲深度 200
+    let depth = 0;
+    for (let i = 1; i <= 10; i += 1) {
+      ab.hooks.onStrike[0].apply({ state: s, self: wx, target: l, damage: 1, api: abilityApi });
+      depth = counterDepthOf(l, 'lizard-counter-debuff');
+      if (i === 1) assert.equal(depth, 1, '第一次被施加负面状态：长出「负面状态抗性」深度 1');
+      else assert.ok(depth >= 1, '长出来后一直是这条能力');
+    }
+    assert.ok(depth > 200, '一直没挡住就一直翻倍（最终压过熔甲 200）');
+    assert.ok(l.extraAbilities.includes('lizard-counter-debuff'), '对策能力挂在 extraAbilities 上');
+    // 挡住后再挨同一招：不再翻倍（因为没贴上 = 没「获得」）
+    const before = depth;
+    ab.hooks.onStrike[0].apply({ state: s, self: wx, target: l, damage: 1, api: abilityApi });
+    assert.equal(counterDepthOf(l, 'lizard-counter-debuff'), before, '挡住之后不再翻倍');
+    // 封顶 10000
+    const a = adaptOf(l); void a;
+    setCounterDepth(l, 'lizard-counter-debuff', 8192);
+    bumpCounter(l, 'lizard-counter-debuff');
+    assert.equal(counterDepthOf(l, 'lizard-counter-debuff'), 10000, '翻倍封顶在无限适应的深度 10000');
+  });
+
+  test('对策·空间抗性：被恐怖老人捕猎（强制位移，深度 100）第一次长出深度 1，翻倍到 128 后挡住捕猎', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 5, 5);
+    const l = place2(s, 'A', 'immortal-lizard', 5, 6);
+    l.hp = 5;
+    refreshMemory(s);
+    let caughtCount = 0;
+    for (let i = 0; i < 12; i += 1) {
+      setHuntCooldown(e, 0);
+      const caught = tryHunt(s, e, abilityApi);
+      if (caught.length > 0) caughtCount += 1;
+      if (l.board === 'pocket-dim') { l.board = 'earth'; l.x = 5; l.y = 6; }
+      if (i === 0) assert.equal(counterDepthOf(l, 'lizard-counter-displace'), 1, '第一次被强制位移：长出「空间抗性」深度 1');
+    }
+    const depth = counterDepthOf(l, 'lizard-counter-displace');
+    assert.ok(depth >= 128, '一直没挡住就一直翻倍');
+    assert.ok(caughtCount < 12, '深度超过施加方(100)后就再没被拖走');
+    assert.equal(l.board, 'earth', '最后留在原地（捕猎被挡住）');
+  });
+
+  test('不灭孽蜥能砸任何城（它在 @immortal-lizard 席，谁的城都是敌人）；普通兵仍不能砸自己阵营的城', () => {
     for (const who of ['A', 'B'] as const) {
       const s = flat();
       s.cities = [];
       for (const t of s.tiles) t.cityId = null;
-      // 双方各留一个单位（没城又没兵会被判出局，回合就轮不过去）
       const me = place2(s, who, 'immortal-lizard', 5, 5);
       place2(s, who === 'A' ? 'B' : 'A', 'militia', 10, 10);
-      // 自己阵营的 2×2 城：贴着孽蜥（视野 2 内，射程 1 够得着）
-      s.cities.push({ id: 'owncity', owner: who, x: 5, y: 6, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
+      adoptLizard(s, me);   // 认领 @immortal-lizard 席
+      // 贴着孽蜥的城（不管原本是谁的：在孽蜥眼里都是别席位的 → 敌人）
+      s.cities.push({ id: 'tcity', owner: who, x: 5, y: 6, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
       for (const t of s.tiles) {
-        if (t.x >= 5 && t.x < 7 && t.y >= 6 && t.y < 8) t.cityId = 'owncity';
+        if (t.x >= 5 && t.x < 7 && t.y >= 6 && t.y < 8) t.cityId = 'tcity';
       }
-      // 对手给一座城（不然对手既没城也被判出局，回合轮不回来）
-      const foe = who === 'A' ? 'B' : 'A';
-      s.cities.push({ id: 'foecity', owner: foe, x: 10, y: 10, size: 2, hp: 200, maxHp: 200, armor: 4, era: 1 } as never);
-      for (const t of s.tiles) {
-        if (t.x >= 10 && t.x < 12 && t.y >= 10 && t.y < 12) t.cityId = 'foecity';
-      }
-      s.current = who;
       refreshMemory(s);
-      assert.equal(canSiegeAt(s, me, s.cities[0] as never, 5, 6), true, '孽蜥能对准自己的城（canSiegeAt 放行）');
-      assert.ok(siegeTargets(s, me).some((c) => c.id === 'owncity'), '自己的城要进 siegeTargets（AI 才会列）');
-      const r = applyUnitAiAction(s, { type: 'SIEGE', unitId: me.id, cityId: 'owncity' });
-      assert.equal(r.ok, true, `孽蜥砸自己的城要成功（实际：${r.ok ? 'ok' : r.reason}）`);
-      if (r.ok) assert.ok((r.state.cities.find((c) => c.id === 'owncity')?.hp ?? 200) < 200, '自己城掉血了');
+      assert.equal(canSiegeAt(s, me, s.cities[0] as never, 5, 6), true, '孽蜥能对准这座城');
+      assert.ok(siegeTargets(s, me).some((c) => c.id === 'tcity'), '这座城要进 siegeTargets');
+      const r = applyUnitAiAction(s, { type: 'SIEGE', unitId: me.id, cityId: 'tcity' });
+      assert.equal(r.ok, true, `孽蜥砸城要成功（实际：${r.ok ? 'ok' : r.reason}）`);
+      if (r.ok) assert.ok((r.state.cities.find((c) => c.id === 'tcity')?.hp ?? 200) < 200, '城掉血了');
     }
-    // 没开友伤的单位仍不能砸友军的城
+    // 普通兵仍不能砸自己阵营的城
     const s2 = flat();
     s2.cities = [];
     for (const t of s2.tiles) t.cityId = null;
@@ -455,10 +515,10 @@ export function run() {
     }
     s2.current = 'B';
     refreshMemory(s2);
-    assert.equal(canSiegeAt(s2, m, s2.cities[0] as never, 5, 6), false, '没开友伤的兵不能砸自己的城');
-    assert.equal(siegeTargets(s2, m).some((c) => c.id === 'owncity'), false, '没开友伤的兵看不到自己的城为攻城目标');
+    assert.equal(canSiegeAt(s2, m, s2.cities[0] as never, 5, 6), false, '普通兵不能砸自己的城');
+    assert.equal(siegeTargets(s2, m).some((c) => c.id === 'owncity'), false, '普通兵看不到自己的城为攻城目标');
     const r2 = applyAction(s2, { type: 'SIEGE', unitId: m.id, cityId: 'owncity' });
-    assert.equal(r2.ok, false, '没开友伤的兵砸自己的城被拒');
+    assert.equal(r2.ok, false, '普通兵砸自己的城被拒');
   });
 
   test('2026-12-18 用户：无限适应新增效果——每回合初射程大于视野时把视野提到射程 + 1', () => {
@@ -513,11 +573,11 @@ export function run() {
     assert.equal(effectiveStats(rr.state, u3).vision, 2, '射程 1 ≤ 视野 2：不动');
   });
 
-  test('L4 修复（2026-12-17）：AI 席位给不受控单位派活时，动作真的能执行（不再被「不受控制」拒掉）', () => {
+  test('孽蜥的独立席位是 AI 席位：轮到 @immortal-lizard 时它自己行动、动作能执行；玩家不能给它下命令', () => {
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     place2(s, 'A', 'militia', 5, 7);
-    s.current = 'B';
+    adoptLizard(s, l);
     refreshMemory(s);
     primeUnitClaims(s);
     const claim = s.aiUnitClaims?.claims?.[l.id];
@@ -525,13 +585,15 @@ export function run() {
     const a = claim.actions[0];
     const r = applyUnitAiAction(s, a);
     assert.equal(r.ok, true, `AI 席位给孽蜥的动作要能执行（实际：${r.ok ? 'ok' : r.reason}）`);
-    // 玩家命令照旧被拒：applyAction（不给 allowUncontrolled 的公开入口）不给不受控单位下令
+    // 玩家（B）命令不了它：它已经不是 B 的单位了（不是你的单位）
     const s2 = flat();
     const l2 = place2(s2, 'B', 'immortal-lizard', 5, 5);
+    adoptLizard(s2, l2);
     s2.current = 'B';
     refreshMemory(s2);
     const r2 = applyAction(s2, { type: 'MOVE', unitId: l2.id, x: 5, y: 4 });
-    assert.equal(r2.ok, false, '玩家不能给不受控的孽蜥下命令');
+    assert.equal(r2.ok, false, '玩家不能给孽蜥下命令');
+    assert.ok(/不是你的单位/.test(r2.ok ? '' : r2.reason), `不应因「不受控制」被拒：${r2.ok ? '' : r2.reason}`);
   });
 }
 

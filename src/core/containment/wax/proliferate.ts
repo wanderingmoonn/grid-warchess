@@ -12,7 +12,7 @@
  * 计数存在 `unit.custom['wax:prolif']`（数字）：每次自己方回合 +1；到 3 → 复制并归 0。
  * 用 `api.spawn` 生成，新单位自动是满血（`makeUnit` 的 `hp = maxHp`）。
  */
-import type { GameState, PlayerId, Unit } from '../../types.ts';
+import type { GameState, Unit } from '../../types.ts';
 import type { TurnStartCtx } from '../../expansions.ts';
 import { boardIdOf } from '../../board.ts';
 import { WAX } from './data.ts';
@@ -70,11 +70,3 @@ function adjacentFreeSpot(state: GameState, w: Unit, api: TurnStartCtx['api']): 
   }
   return null;
 }
-
-/** 这个单位是不是蜡像（给别处判断用）。 */
-export function isWaxUnit(u: Pick<Unit, 'type'>): boolean {
-  return u.type === WAX;
-}
-
-/** 蜡像的主人（给战报/判断用）。 */
-export type WaxOwner = PlayerId;

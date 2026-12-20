@@ -1,27 +1,18 @@
 import { EARTH, boardIdOf, boardOf } from './board.ts';
-import { passable, supportsFortifiedRebuild } from './config.ts';
-import type { City, GameState, MatchConfig, UnitTypeDef } from './types.ts';
+import { passable } from './config.ts';
+import type { City, GameState, MatchConfig } from './types.ts';
 
 export interface MineSite { x: number; y: number }
 
-/** 旧两翼争夺存档仍按原值重放。城收调整与矿金分开，增产不额外削减城市。 */
+/** 仅用于旧两翼争夺及战役2.0矿区存档和战报。城收调整与矿金分开，增产不额外削减城市。 */
 export const MINE_GOLD = 30;
 export const CITY_DIVERSION = 8;
 export const mineGold = (config: MatchConfig): number => config.campaignV2 ? MINE_GOLD : 16;
-
-export function campaignEconomyGold(config: MatchConfig, def: UnitTypeDef, gold: number): number {
-  return config.campaignV2 && def.category === 'economy' && gold > 0
-    ? Math.max(1, Math.floor(gold / 2)) : gold;
-}
 
 /** 12、16、20、24 格分别放 2、4、6、8 矿。更大的图每 8 格增加一对。 */
 export function mineTarget(span: number): number {
   const extra = span <= 24 ? Math.floor((span - 12) / 4) : 3 + Math.floor((span - 24) / 8);
   return 2 * (1 + Math.max(0, extra));
-}
-
-export function supportsMines(c: MatchConfig): boolean {
-  return supportsFortifiedRebuild(c) && (c.playerCount ?? 2) === 2;
 }
 
 /** 只读开局地形，不使用随机数。用两边城门出发的最短陆路筛掉孤岛与偏向一方的矿址。 */
@@ -64,7 +55,8 @@ export function placeCampaignMines(s: GameState): MineSite[] {
   const occupied = new Set<number>();
   for (const u of s.units) {
     if (boardIdOf(u) !== EARTH) continue;
-    const n = s.unitTypes[u.type]?.footprint ?? 1;
+    const fp = s.unitTypes[u.type]?.footprint;
+    const n = typeof fp === 'number' && fp >= 1 ? fp : 1;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) occupied.add((u.y + j) * w + u.x + i);
   }
   const span = Math.min(w, h);

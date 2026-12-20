@@ -21,9 +21,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
-import { UNIT_TYPES } from '../src/core/config.ts';
+import { CITY, UNIT_TYPES } from '../src/core/config.ts';
+import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
-import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
+import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
@@ -56,7 +57,7 @@ import {
 } from '../src/core/rules.ts';
 import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
-import { settingsHtml } from '../src/ui/settings.ts';
+import { openSettingsDialog, settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 
@@ -109,7 +110,8 @@ import { renderStarMap } from '../src/ui/star-map.ts';
 import { EARTH } from '../src/core/board.ts';
 import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
-import { manualBooks } from '../src/ui/books.ts';
+import { manualBooks, openManualChooser } from '../src/ui/books.ts';
+import { manualDevFile } from '../src/ui/manual-dev.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
 import { evolutionRoutes } from '../src/core/musou/rules.ts';
@@ -1207,6 +1209,36 @@ check('换地图：格子与棋子都按新局面重建，旧节点一个不留'
       .sort();
     const want = viewBig.state.units.map((u) => u.id).sort();
     assert.deepEqual(shown, want, '盘上应该正好是新局面的那些兵');
+  } finally {
+    host.remove();
+  }
+});
+
+check('兜底汉字卡片按占地放大：3×3 单位的节点带 --fp=3（CS 依赖它放大字形），1×1 为 1', () => {
+  const host = doc.createElement('div');
+  host.className = 'board';
+  doc.body.appendChild(host);
+  try {
+    // 用一个 3×3 的兵种（收容扩展的巨型海鳗）和 1×1 的民兵同场
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['containment'] }, 9191);
+    st.fog = false;
+    st.current = 'A';
+    for (const t of st.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    st.units = [
+      { id: 'fp-big', type: 'giant-eel', owner: 'A', x: 2, y: 2, hp: st.unitTypes['giant-eel']!.maxHp, moved: false, acted: false, kills: 0 },
+      { id: 'fp-small', type: 'militia', owner: 'A', x: 1, y: 1, hp: st.unitTypes.militia!.maxHp, moved: false, acted: false, kills: 0 },
+    ];
+    renderBoard(host, playerView(st, 'A'), emptyUi);
+    const big = host.querySelector<HTMLElement>('.unit[data-id="fp-big"]')!;
+    const small = host.querySelector<HTMLElement>('.unit[data-id="fp-small"]')!;
+    assert.ok(big && small, '两个单位都画出来了');
+    assert.equal(big.dataset.footprint, '3', '3×3 单位节点标 3');
+    assert.equal(big.style.getPropertyValue('--fp'), '3', '3×3 单位 --fp=3');
+    assert.equal(small.style.getPropertyValue('--fp'), '1', '1×1 单位 --fp=1');
+    // 盒子宽度：3×3 节点占 3 格宽（100% 的 3/16），1×1 占 1/16
+    assert.ok(big.style.width.includes('18.75%') || parseFloat(big.style.width) > parseFloat(small.style.width), '3×3 的盒子比 1×1 宽 3 倍');
+    // 样式表里确实用 --fp 放大字（jsdom 不做布局，只能钉样式声明）
+    assert.match(css, /\.board-fallback \.unit-glyph\s*\{[^}]*font-size:\s*calc\(1em \* var\(--fp\)\)/);
   } finally {
     host.remove();
   }
@@ -2844,7 +2876,10 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   click('[data-title="new"]');
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该弹出设置面板');
-  assert.ok(doc.querySelectorAll('.expansion-item').length >= 6, '应该列出全部扩展规则');
+  click('[data-tab="expansions"]');
+  const listed = [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-exp]')].map(el => el.dataset.exp);
+  assert.deepEqual(listed.sort(), availableExpansions().map(e => e.id).sort());
+  click('[data-act="packs-done"]');
   assert.ok(doc.querySelectorAll('[data-size]').length >= 3, '应该能选棋盘大小');
   // 兵种池不再直接铺在页面上：战役页只有一行摘要 + 一颗「调整兵种池」
   assert.ok(doc.querySelector('[data-act="unit-pool"]'), '应该有兵种池入口');
@@ -2855,7 +2890,7 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   assert.equal(doc.querySelector('[data-ailevel]'), null, '热座模式不该有难度选项');
 });
 
-check('标准战役只显示经典和战役2.0，切换保留种子并显示布矿目标', () => {
+check('标准战役只显示经典和战役2.0，切换保留种子并显示临水规则', () => {
   assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
   assert.equal(doc.querySelectorAll('[data-rebuild-mode]').length, 2);
   const seed = doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')!;
@@ -2865,16 +2900,12 @@ check('标准战役只显示经典和战役2.0，切换保留种子并显示布�
   assert.equal(doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')?.value, '121605');
   assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
   assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
-  assert.match(doc.querySelector('.start-advanced')!.textContent!, /金矿.*30 金.*减半.*50%/);
-  const size = doc.querySelector<HTMLInputElement>('[data-field="size"]')!;
-  const before = size.value;
-  for (const [input, count] of [['12','2'], ['16','4'], ['20','6'], ['24','8']] as const) {
-    size.value = input;
-    size.dispatchEvent(new window.Event('input', { bubbles:true }));
-    assert.equal(doc.querySelector('[data-mine-target]')?.textContent, count);
-  }
-  size.value = before;
-  size.dispatchEvent(new window.Event('input', { bubbles:true }));
+  const rules = doc.querySelector('.start-advanced')!.textContent!;
+  assert.ok(rules.includes(`${CAMPAIGN_ECONOMY_PERCENT}%`));
+  assert.ok(rules.includes(`${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%`));
+  assert.match(rules, /临水.*翻倍/);
+  assert.doesNotMatch(rules, /金矿|矿区|减半/);
+  assert.equal(doc.querySelector('[data-mine-target]'), null);
   click('[data-rebuild-mode="classic"]');
   assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
 });
@@ -2901,6 +2932,8 @@ check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', (
 });
 
 check('扩展条目只印一句话，规则细则留给规则书', () => {
+  assert.equal(doc.querySelector('[data-exp]'), null);
+  click('[data-tab="expansions"]');
   /*
    * 2026-11-04：面板原来直接印 `summary`。一条扩展动辄一百多字，
    * 有的干脆把十几个兵种名一口气列完（"桨帆船、德罗蒙、卡拉克、盖伦……"），
@@ -2982,13 +3015,14 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
   // 勾修真：应当被拒（paint 之后要重新查节点）
   box('cultivation').click();
   assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
-  const note = doc.querySelector<HTMLElement>('.map-note.is-bad');
+  const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
   assert.ok(note, '该给一行提示');
   assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
 
   // 收尾：把城郭取消，别把这一局的配置留给后面的用例
   box('city-works').click();
   assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+  click('[data-act="packs-done"]');
 });
 
 check('状态徽章：自己人和敌人都看得见（含自己的产兵建筑）', () => {
@@ -3097,10 +3131,11 @@ check('开局面板：点选项只更新内容，不重播入场动画', () => {
 /** 勾/取消一个扩展。**每次都要重新取一次节点**：勾选会整块重绘面板，
  *  上一次抓到的那个 checkbox 已经是野节点了，事件根本冒不到遮罩上。 */
 function setExpansion(id: string, on: boolean): void {
+  click('[data-tab="expansions"]');
   const box = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
-  assert.ok(box, `开局面板里应有「${id}」这一项`);
-  box!.checked = on;
-  box!.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.ok(box, `配置页应有「${id}」这一项`);
+  if (box.checked !== on) box.click();
+  click('[data-act="packs-done"]');
 }
 
 check('扩展兵种也在兵种池里，而且真的关得掉', () => {
@@ -3325,11 +3360,13 @@ check('地貌按钮属于本体：地形高差并进本体后六颗常驻，开�
   for (const id of ['random', 'river-h', 'ridge', 'open']) {
     assert.ok(doc.querySelector(`[data-mapstyle="${id}"]`), `基础地貌 ${id} 该一直在`);
   }
+  click('[data-tab="expansions"]');
   assert.equal(
     doc.querySelector('[data-exp="height-terrain"]'),
     null,
     '不该再有「地形高差」的勾选框',
   );
+  click('[data-act="packs-done"]');
 
   // 选了某个地貌之后点回随机，仍要能退回来（这条与扩展无关，别一起丢了）
   doc.querySelector<HTMLElement>('[data-mapstyle="isles"]')!
@@ -3347,11 +3384,13 @@ check('地貌按钮属于本体：地形高差并进本体后六颗常驻，开�
 });
 
 check('扩展规则可以勾选并高亮', () => {
+  click('[data-tab="expansions"]');
   const box = doc.querySelector<HTMLInputElement>('[data-exp="veterans"]');
   assert.ok(box, '找不到老兵扩展');
   box.checked = true;
   box.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.ok(doc.querySelector('.expansion-item.on'), '勾选后卡片应该高亮');
+  assert.ok(doc.querySelector('.expansion-item.on [data-exp="veterans"]'), '勾选后卡片应该高亮');
+  click('[data-act="packs-done"]');
 });
 
 check('兵种至少保留一个，不能全取消', () => {
@@ -3483,43 +3522,20 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
     Array.from(doc.querySelectorAll('[data-era]')).map((n) => n.textContent?.trim());
   assert.deepEqual(erasNow(), ['青铜', '铁器', '火器', '蒸汽', '机械化'], '不勾包时五格封顶');
 
-  const arms = doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]');
-  assert.ok(arms, '开局面板里应有「时代军备」这一项');
-  arms.checked = true;
-  arms.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(
-    erasNow(),
-    ['青铜', '铁器', '火器', '蒸汽', '机械化'],
-    '时代军备带来的是兵，不是时代——第六格不该因为勾了它出现',
-  );
-
-  const base = doc.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]');
-  assert.ok(base, '开局面板里应有「信息化」这一项');
-  base.checked = true;
-  base.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(
-    erasNow(),
-    ['青铜', '铁器', '火器', '蒸汽', '机械化', '信息化'],
-    '「信息化」才是第六时代的开关',
-  );
-
-  // 把开关关掉：第六格收回去，军备包还在（它不依赖信息化）。
-  // 注意要**重新查一次**节点：勾上信息化会让面板整块重绘，
-  // 上面抓的 base 已经是一个摘下来的旧节点，对它的修改不会进配置。
-  const baseAgain = doc.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]')!;
-  baseAgain.checked = false;
-  baseAgain.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(erasNow(), ['青铜', '铁器', '火器', '蒸汽', '机械化'], '关掉之后第六格要收回去');
-  assert.ok(
-    doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]')?.checked,
-    '信息化关掉不该连带关掉时代军备',
-  );
-  const armsAgain = doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]');
-  armsAgain!.checked = false;
-  armsAgain!.dispatchEvent(new window.Event('change', { bubbles: true }));
+  setExpansion('era-arms', true);
+  assert.equal(erasNow().length, 5, '军备包不解锁时代');
+  setExpansion('pack-contemporary', true);
+  assert.equal(erasNow().at(-1), '信息化');
+  setExpansion('pack-contemporary', false);
+  assert.equal(erasNow().length, 5, '关闭信息化后收回时代');
+  click('[data-tab="expansions"]');
+  assert.ok(doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]')?.checked);
+  click('[data-exp="era-arms"]');
+  click('[data-act="packs-done"]');
 });
 
 check('开局：装甲时代勾上信息化，聚变时代补齐整条前置链', () => {
+  click('[data-tab="expansions"]');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;
@@ -3537,6 +3553,7 @@ check('开局：装甲时代勾上信息化，聚变时代补齐整条前置链'
   toggle('armor-era8', false);
   toggle('armor-era7', false);
   toggle('pack-contemporary', false);
+  click('[data-act="packs-done"]');
 });
 
 check('点兵种不重绘弹层，不会把列表弹回顶部', () => {
@@ -7806,6 +7823,76 @@ check('点「规则书」：一本就直开，多本先问看哪本', () => {
   }
 });
 
+check('规则书开发者模式：有涂黑内容的册子带开发版文件，书单在开发模式下打开它', () => {
+  /*
+   * 2026-12-19 用户：「还可以做一个开发者模式，我从这个模式进入之后看到的就是
+   * 正常的规则书」。核心册没有涂黑内容，不开开发者模式时打开正常文件；
+   * 开了之后点同一本，打开的是不涂黑的开发版。
+   */
+  const books = manualBooks(['containment']);
+  const core = books.find((b) => b.file === 'manual.html')!;
+  const containment = books.find((b) => b.file === 'manual-pack-containment.html')!;
+  assert.ok(containment, '开了收容扩展，书单里有收容册');
+  assert.equal(containment.devFile, 'manual-dev-pack-containment.html', '收容册带开发版文件');
+  assert.equal(core.devFile, undefined, '核心册没有涂黑内容，没有开发版');
+  assert.equal(manualDevFile('manual-pack-containment.html'), 'manual-dev-pack-containment.html', '文件名换法');
+
+  const opener = (window as unknown as { open: (u: string) => unknown }).open;
+  const opened: string[] = [];
+  (window as unknown as { open: (u: string) => unknown }).open = (u: string) => {
+    opened.push(u);
+    return null;
+  };
+  try {
+    const host = doc.createElement('div');
+    openManualChooser(books, host, true);
+    host.querySelector<HTMLElement>('.book-row[data-file="manual-dev-pack-containment.html"]')!
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(opened, ['./manual-dev-pack-containment.html'], '开发者模式打开的是不涂黑的开发版');
+    host.remove();
+
+    openManualChooser(books, host, false);
+    const files = Array.from(host.querySelectorAll<HTMLElement>('.book-row')).map((r) => r.dataset.file);
+    assert.ok(files.includes('manual-pack-containment.html'), '普通模式打开正常册子（会涂黑）');
+    assert.ok(!files.includes('manual-dev-pack-containment.html'), '普通模式不出现开发版');
+    host.remove();
+  } finally {
+    (window as unknown as { open: (u: string) => unknown }).open = opener;
+  }
+});
+
+check('设置弹窗：开发者模式开关在「其它」组里，点了就地切文字并交回主程序', () => {
+  const html = settingsHtml({ theme: 'legacy', motionPreference: 'system', chime: 0.5, chimeText: '铃声 50%', manualDev: true });
+  assert.ok(html.includes('data-act="set-manual-dev"'), '设置里有开发者模式开关');
+  assert.ok(html.includes('data-dev="1"'), '开启时按钮值要对');
+  let saved: boolean | null = null;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  try {
+    const dlg = openSettingsDialog(host, {
+      theme: 'legacy',
+      motionPreference: 'system',
+      chime: 0.5,
+      chimeText: '铃声 50%',
+      manualDev: true,
+    }, {
+      setAngle() {},
+      setRelief() {},
+      setVolume() {},
+      setManualDev(on) { saved = on; },
+      onAction() {},
+    });
+    const btn = dlg.mask.querySelector<HTMLElement>('[data-act="set-manual-dev"]')!;
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, false, '开着时点一下 → 关闭并交回主程序');
+    assert.equal(btn.textContent, '关闭', '按钮文字就地切到关闭');
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, true, '再点 → 开启');
+  } finally {
+    host.remove();
+  }
+});
+
 console.log('\n启动兜底');
 
 /**
@@ -8430,9 +8517,10 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
     assert.equal(drawer.dataset.expanded, 'true');
     assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
 
-    const nextTurn = { ...damaged, turn: damaged.turn + 1, current: 'A' as const };
+    // 顶栏「第 N 回合」显示回合数（round）；交接推进一轮：round +1
+    const nextTurn = { ...damaged, turn: damaged.turn + 1, round: (damaged.round ?? 1) + 1, current: 'A' as const };
     sync(nextTurn);
-    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.turn} 回合`, '交接后的回合已同步');
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 回合`, '交接后的回合已同步');
     assert.equal(drawer.dataset.context, 'unit');
 
     sync(nextTurn, visible.filter((index) => index !== cell));
@@ -10181,13 +10269,13 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /播放/);
   assert.equal(bar()!.querySelector<HTMLInputElement>('[data-act="rp-seek"]')?.value, '0');
 
-  // 下一步
+  // 下一步（顶栏显示的是回合数 round：走 1 步还在第 1 轮；第 2 步才进第 2 轮）
   click('[data-act="rp-next"]');
-  assert.ok(turnText().includes('第 2 回合'), `走一步应当到第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 回合'), `走一步还在第 1 轮，实际「${turnText()}」`);
 
-  // 跳终局
+  // 跳终局（3 步后：round=2）
   click('[data-act="rp-last"]');
-  assert.ok(turnText().includes('第 4 回合'), `跳终局应当到第 4 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 2 回合'), `跳终局应当到第 2 回合，实际「${turnText()}」`);
 
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
@@ -10196,9 +10284,9 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.match(turnText(), /第 4 回合/, '拖动时应合并尚未绘制的目标帧');
+  assert.match(turnText(), /第 2 回合/, '拖动时应合并尚未绘制的目标帧');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
-  assert.ok(turnText().includes('第 2 回合'), `拖回第 1 步应当是第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 回合'), `拖回第 1 步应当是第 1 回合，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
@@ -12309,21 +12397,20 @@ console.log('\n关卡模式');
 openSetup();
 await wait(40);
 
-check('左侧四页：关卡 / 战役 / 远征搜掠 / 编辑器', () => {
-  /*
-   * 2026-11-17：地图从导航里撤掉了。只有自由对局会选图，它变成战役页里的一个小窗口；
-   * 上传和管理并进「编辑器」——和上传关卡是同一种事。
-   * 2026-11-18：一度加过独立的「支线」页，后来并回「关卡」栏做成可折叠分组
-   * （支线不是"另一类玩法"，而是同一页里的一组关）。
-   * 2026-12-17：用户要求「远征搜掠」也做成左边一栏、右侧显示内容（以前是点它关面板再弹整页营地），
-   *   所以现在是四页：关卡 / 战役 / 远征搜掠 / 编辑器。
-   */
-  const tabs = [...doc.querySelectorAll<HTMLElement>('[data-tab]')].map((el) => el.dataset.tab);
-  assert.deepEqual(
-    tabs,
-    ['levels', 'battle', 'expedition', 'editor'],
-    `四页的顺序应该是 关卡 / 战役 / 远征搜掠 / 编辑器，实际 ${tabs.join(',')}`,
-  );
+check('扩展配置与各个模式并列，关卡无需经过战役就能开启收容章节', () => {
+  const tabs = [...doc.querySelectorAll<HTMLElement>('.start-nav [data-tab]')].map(el => el.dataset.tab);
+  assert.deepEqual(tabs, ['levels', 'battle', 'expedition', 'expansions', 'editor']);
+  const origin = doc.querySelector<HTMLElement>('.start-nav .active')!.dataset.tab;
+  click('[data-tab="levels"]');
+  click('[data-find-pack="containment"]');
+  assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  click('[data-exp="containment"]');
+  click('[data-act="packs-done"]');
+  assert.ok(doc.querySelector('[data-tab="levels"].active'));
+  assert.ok(doc.querySelector('[data-level="level:containment-01-evac"]'));
+  setExpansion('containment', false);
+  assert.equal(doc.querySelector('[data-level="level:containment-01-evac"]'), null);
+  click(`[data-tab="${origin}"]`);
 });
 
 await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始对局」还落在关卡栏', async () => {
@@ -13411,102 +13498,29 @@ check('选了关卡：停在关卡页，点「确定」才弹出简报', () => {
   assert.ok((balance[0].textContent ?? '').includes('兵'), '兵力卡要写几个兵');
 });
 
-check('换扩展：抽屉复用原来那份列表，锁定项写在上面', () => {
-  const entry = doc.querySelector<HTMLElement>('[data-act="exp-drawer"]');
-  assert.ok(entry, '简报页要有「换扩展重打」入口');
-  click('[data-act="exp-drawer"]');
-
-  const drawer = doc.querySelector<HTMLElement>('.exp-drawer');
-  assert.ok(drawer, '点开应该有抽屉');
-  const text = drawer!.textContent ?? '';
-  assert.ok(text.includes('固定了扩展规则'), '抽屉里要说明这一关固定了哪些扩展，实际：' + text.slice(0, 160));
-
-  const items = drawer!.querySelectorAll('.expansion-item');
-  assert.ok(items.length > 10, '抽屉里应该是完整的扩展列表，实际 ' + items.length + ' 条');
-
-  /*
-   * 下面几条**不再钉死具体的扩展 id**。
-   *
-   * 原来写的是 `[data-exp="bloodbath"]` 和 `[data-exp="turn-order-comp"]`，
-   * 它们假设"血战是关卡没提到的包""先后手补偿一定被禁用"。2026-11-16
-   * 孤城关把血战提成了 `require`（必须开），于是"没提到的包还能勾"这条
-   * 当场变红——而功能其实完全正确：它现在就该是勾着且点不动的。
-   *
-   * 判据改成从**抽屉自己的标记**反推：
-   *   · 锁定的条目一定带 `.expansion-req` 且 disabled；
-   *   · "还能勾"的条目 = 没锁、没被关卡点名（没有任何 `.expansion-req`）、
-   *     而且当前没勾（这样点一下必然是"加"，入口上才会出现它的名字）。
-   */
-  const locked = [...drawer!.querySelectorAll<HTMLInputElement>('[data-exp]:disabled')];
-  assert.ok(locked.length > 0, '这一关锁定的包要在列表里点不动');
-  assert.ok(
-    locked.some((el) => (el.closest('.expansion-item')?.textContent ?? '').includes('必须开')),
-    `「必须开」的包要写出来，实际锁定 ${locked.length} 条`,
-  );
-  assert.ok(
-    locked.some((el) => (el.closest('.expansion-item')?.textContent ?? '').includes('禁用')),
-    '「禁用」的包也要写出来',
-  );
-
-  /*
-   * 还得"不跟已经开着的包打架"。
-   *
-   * 抽屉里有一批互斥包（战争经济 × 老兵不死 之类）：勾上去会被直接拒掉并提示冲突，
-   * 入口那一行当然不会变。这不是功能坏了，是选到了一个不能同开的候选。
-   */
-  const onIds = [...drawer!.querySelectorAll<HTMLInputElement>('[data-exp]')]
-    .filter((el) => el.checked)
-    .map((el) => el.dataset.exp!);
-  const freeInput = [...drawer!.querySelectorAll<HTMLInputElement>('[data-exp]')].find(
-    (el) =>
-      !el.disabled &&
-      !el.checked &&
-      !el.closest('.expansion-item')?.querySelector('.expansion-req') &&
-      conflictsWith(onIds, el.dataset.exp!).length === 0,
-  );
-  assert.ok(freeInput, '关卡没提到的包必须还能勾（抽屉里应该至少有一个）');
-  const freeId = freeInput!.dataset.exp!;
-  const freeName = freeInput!.closest('.expansion-item')?.querySelector('b')?.textContent ?? '';
-  assert.ok(freeName.length > 0, '条目上要有包名');
-
-  // 勾一个包：抽屉要留着（不然每勾一个就得重新点开），入口那一行要跟着变
-  click('[data-act="exp-drawer"]');
-  const free2 = doc.querySelector<HTMLInputElement>(`.exp-drawer [data-exp="${freeId}"]`);
-  assert.ok(free2, `抽屉里能找到「${freeName}」`);
-  free2!.click();
-  assert.ok(doc.querySelector('.exp-drawer'), '勾完包抽屉不该自己关掉');
-  const entryNow = doc.querySelector<HTMLElement>('[data-act="exp-drawer"]')?.textContent ?? '';
-  assert.ok(entryNow.includes(freeName), `入口那一行要列出已经加了什么，实际：${entryNow}`);
-
-  // 警告档：能开、不锁，但要说清"会变难"
-  click('[data-act="exp-drawer"]');
-  const warned = [...doc.querySelectorAll<HTMLInputElement>('.exp-drawer [data-exp]')].find(
-    (el) => !el.disabled && !!el.closest('.expansion-item')?.querySelector('.expansion-req.is-warn'),
-  );
-  assert.ok(warned, '警告档的包要在列表里（孤城配了「会变难」的包）');
-  assert.ok(!warned!.disabled, '警告不是禁用：还得能勾');
-  const warnTag = warned!.closest('.expansion-item')?.querySelector('.expansion-req.is-warn');
-  assert.ok(warnTag, '这一档要在条目上标出来');
-  assert.ok((warnTag!.textContent ?? '').includes('变难'), '标签要写清楚是变难，不是禁用');
-
-  /*
-   * 这句提醒在**简报窗口**里（`expLockNote` 渲染在「这一关固定」那一块）。
-   *
-   * 2026-12-06：不能查 `.modal-body`——抽屉盖在简报上面，`.modal-body` 读到的是
-   * 抽屉底下那一层；选中关卡时留在编辑器页，那一层根本不是简报。
-   * 所以按窗口去查，结论才不会随"当前停在哪一页"漂。
-   */
-  const briefWin = doc.querySelector('[data-picker="brief"]');
-  assert.ok(briefWin, '这一段应当在简报窗口里');
-  const briefText = briefWin!.textContent ?? '';
-  assert.ok(briefText.includes('明显变难'), '简报页也要提醒一句，实际：' + briefText.slice(0, 200));
-  click('[data-act="exp-close"]');
-  assert.equal(doc.querySelector('.exp-drawer'), null, '点关闭应该收起抽屉');
-
-  // 再点一次取消勾选，免得把状态带进后面开局的那一局
-  click('[data-act="exp-drawer"]');
-  doc.querySelector<HTMLInputElement>(`.exp-drawer [data-exp="${freeId}"]`)!.click();
-  click('[data-act="exp-close"]');
+check('简报进入扩展配置保留必开、禁用和警告，完成后回到原关卡', () => {
+  click('[data-act="configure-packs"]');
+  assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  const page = doc.querySelector('.setup-packs')!;
+  assert.ok(page.textContent?.includes('固定了扩展规则'));
+  const locked = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:disabled')];
+  assert.ok(locked.some(el => el.checked && el.closest('.expansion-item')?.textContent?.includes('必须开')));
+  assert.ok(locked.some(el => !el.checked && el.closest('.expansion-item')?.textContent?.includes('禁用')));
+  assert.ok(page.querySelector('.expansion-item:has(.expansion-req.is-warn) [data-exp]:enabled'));
+  const checked = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:checked')].map(el => el.dataset.exp!);
+  const free = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:enabled:not(:checked)')].find(el =>
+    !el.closest('.expansion-item')?.querySelector('.expansion-req') && !conflictsWith(checked, el.dataset.exp!).length);
+  assert.ok(free);
+  const name = free.closest('.expansion-item')!.querySelector('b')!.textContent!;
+  free.click();
+  assert.ok(doc.querySelector('.setup-packs'));
+  click('[data-act="packs-done"]');
+  const brief = doc.querySelector('[data-picker="brief"]')!;
+  assert.ok(brief.textContent?.includes('明显变难'));
+  assert.ok(brief.querySelector('.exp-entry')?.textContent?.includes(name));
+  click('[data-act="configure-packs"]');
+  click(`[data-exp="${free.dataset.exp}"]`);
+  click('[data-act="packs-done"]');
 });
 
 check('选「斩首」：两条目标都标了归属', () => {
@@ -13553,7 +13567,7 @@ check('简报窗口点「取消」：退回「关卡」栏，不把整个面板�
    *
    * 这里自己走一遍完整流程（选关 → 确定 → 取消），不依赖上一条留下的状态。
    */
-  doc.querySelector<HTMLElement>('[data-act="exp-close"]')?.click();
+  doc.querySelector<HTMLElement>('[data-act="packs-done"]')?.click();
   click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   const confirm = doc.querySelector<HTMLElement>('[data-act="confirm-level"]');
@@ -16376,20 +16390,97 @@ function extractWindow(profile = emptyProfile(), raw?: string) {
   return { w, click, act, tab, saved, debug };
 }
 
-await checkAsync('远征在首页主按钮区和开始对局中均可直达，不会创建普通对局', async () => {
-  const w = bootWith(undefined, '?home=1', win => Object.assign(win, { TextEncoder, TextDecoder }));
+async function openEmbeddedBase(raw?: string) {
+  const w = bootWith(undefined, '?home=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder });
+    if (raw) win.localStorage.setItem(ROGUE_PROGRESS_KEY, raw);
+  });
+  const click = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, selector);
+    el.click();
+  };
+  try {
+    assert.ok(w.document.querySelector('.title-actions [data-title="rogue"]'));
+    click('[data-title="new"]');
+    await wait(40);
+    click('.start-panel [data-tab="expedition"]');
+    await wait(40);
+    return { w, click, saved: () => loadRogueProgress(w.localStorage) };
+  } catch (err) { w.close(); throw err; }
+}
+
+await checkAsync('开始对局的远征页能连续操作，切回后按最后选择的战区出勤，首页不遮挡战场', async () => {
+  const { w, click, saved } = await openEmbeddedBase();
+  let raw: string;
   try {
     const d = w.document;
-    assert.ok(d.querySelector('.title-actions [data-title="rogue"]'));
-    d.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'));
+    click('[data-rogue-tab="contracts"]');
+    assert.ok(d.querySelector('[data-rogue-tab="contracts"][aria-pressed="true"]'));
+    click('[data-act="accept"]:not(:disabled)');
+    assert.ok(saved().profile.contracts.some(c => c.accepted));
+    click('[data-rogue-tab="deploy"]');
+    click('[data-zone-id="zone-e2"]');
+    click('[data-zone-id="zone-e3"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e3');
+    assert.equal(d.querySelector('.rb-feedback')!.textContent, '');
+    click('.start-panel [data-tab="battle"]');
+    click('.start-panel [data-tab="expedition"]');
+    assert.ok(d.querySelector('[data-zone-id="zone-e3"][aria-pressed="true"]'));
+    click('.rogue-embed [data-act="zone-start"]');
     await wait(40);
-    // 2026-12-17：远征搜掠不再弹整页营地——它成了左栏第四页，右侧直接显示营地内容
-    d.querySelector<HTMLButtonElement>('.start-panel [data-tab="expedition"]')!.click();
-    await wait(80);
-    assert.ok(d.querySelector('.start-panel'), '面板还在（不关）');
-    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'), '右侧嵌入了营地');
-    assert.ok(d.querySelector('.rogue-embed [data-act="zone-start"]'), '营地内容（出发出勤）在右侧');
-    assert.equal(d.querySelector('.title-screen'), null, '首页已关闭');
+    assert.equal(saved().run?.zoneId, 'zone-e3');
+    assert.ok(saved().run?.activeRaid);
+    assert.ok(d.querySelector('#rogue-strip .rogue-chip'));
+    assert.equal(d.querySelector('.title-screen, .start-panel, .rogue-embed'), null);
+    raw = w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { w.close(); }
+
+  const resumed = await openEmbeddedBase(raw);
+  try {
+    assert.equal(resumed.saved().run?.seed, JSON.parse(raw).run.seed);
+    assert.ok(resumed.w.document.querySelector('#rogue-strip .rogue-chip'));
+    assert.equal(resumed.w.document.querySelector('.title-screen, .start-panel, .rogue-embed'), null);
+  } finally { resumed.w.close(); }
+});
+
+await checkAsync('远征与普通对局的扩展互不覆盖，往返配置页保留出勤勾选', async () => {
+  const profile = emptyProfile();
+  profile.barracks = ['militia', 'archer'].map(type => createBarracksUnit(type, profile.nextSerial++));
+  const { w, click, saved } = await openEmbeddedBase(JSON.stringify({ profile, run: null }));
+  try {
+    const d = w.document;
+    const unit = d.querySelector<HTMLInputElement>('[data-deploy]')!;
+    unit.click();
+    click('[data-act="open-packs"]');
+    assert.ok(d.querySelector('[data-tab="expansions"].active'));
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    click('[data-pack-scope="standard"]');
+    assert.equal(d.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]')!.checked, false);
+    click('[data-exp="containment"]');
+    assert.deepEqual(saved().profile.expansions, ['pack-contemporary']);
+    click('[data-act="packs-done"]');
+    assert.ok(d.querySelector('[data-zone-id="zone-e6"]'));
+    assert.equal(d.querySelector<HTMLInputElement>(`[data-deploy="${unit.dataset.deploy}"]`)!.checked, false);
+    click('[data-tab="levels"]');
+    assert.ok(d.querySelector('[data-level="level:containment-01-evac"]'));
+  } finally { w.close(); }
+});
+
+await checkAsync('嵌入的远征营地拒绝覆盖其他页面的进度，取消才返回首页', async () => {
+  const { w, click, saved } = await openEmbeddedBase();
+  try {
+    const run = newRun(753, { allowRestart: true });
+    w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));
+    click('[data-zone-id="zone-e2"]');
+    click('.rogue-embed [data-act="zone-start"]');
+    assert.equal(saved().run?.seed, run.seed);
+    assert.ok(w.document.querySelector('.rb-feedback')!.textContent);
+    click('[data-act="cancel-expedition"]');
+    await wait(40);
+    assert.ok(w.document.querySelector('.title-screen'));
+    assert.equal(w.document.querySelector('.start-panel'), null);
   } finally { w.close(); }
 });
 

@@ -524,25 +524,25 @@ const tag =
 await goto(BASE);
 await evaluate('localStorage.clear()');
 
-if (ARGS.includes('mines')) {
+if (ARGS.includes('campaign-river') || ARGS.includes('mines')) {
   try {
     const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
     const start = createMatch({ ...DEFAULT_CONFIG, size:20, firstSide:'A', campaignV2:true, aiSeats:['B'] }, 121605);
-    if (start.mineSites?.length !== 6) throw Error('缺少矿区');
+    if (start.mineSites || start.config.campaignEconomy !== 'river') throw Error('临水规则未启用');
     await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
     for (const angle of ['flat', 'angled']) {
       await goto(BASE + '?loadSave=1&view=' + angle + theme);
       if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
       await sleep(450);
-      await shot(`mines-${angle}-${tag}`);
+      await shot(`campaign-river-${angle}-${tag}`);
       const ok = await evaluate(`(() => {
         const stat = document.querySelector('[data-ref="battle-income"]');
         const mines = document.querySelector('[data-ref="battle-mines"]');
         const amounts = document.querySelector('.battle-status-amounts');
-        return stat && mines && amounts && mines.textContent.includes('0/6') &&
-          mines.getBoundingClientRect().right <= amounts.getBoundingClientRect().right + 1;
+        return stat && mines?.hidden && amounts && stat.getBoundingClientRect().width > 0 &&
+          stat.getBoundingClientRect().right <= amounts.getBoundingClientRect().right + 1;
       })()`);
-      if (!ok) throw Error('矿区或收入显示不全');
+      if (!ok) throw Error('隐藏矿区或显示收入失败');
     }
   } finally {
     proc.kill();
@@ -1619,6 +1619,30 @@ if (ARGS.includes('angled')) {
       scene.units = [...scene.units, ...placed] as never;
       console.log('[darkturmoil] 默认：影 / 血 / 骨 各一排');
     }
+  }
+  /*
+   * `eel` 档（2026-12-20）：验证「兜底汉字卡片按占地边长放大」。
+   * 摆一只 3×3 的巨型海鳗 + 一只 1×1 的民兵做对照（同屏一眼看出字牌大小差）。
+   * 需要开「收容」包才有海鳗兵种：单独建一局、把单位塞进当前 scene。
+   */
+  if (ARGS.includes('eel')) {
+    const { createMatch: makeEel } = await import('../src/core/setup.ts');
+    const eelMatch = makeEel({ ...DEFAULT_CONFIG, expansionIds: ['containment'] }, 20261220);
+    eelMatch.fog = false;
+    eelMatch.current = 'A';
+    scene.unitTypes = eelMatch.unitTypes;
+    scene.units = eelMatch.units as never;
+    scene.cities = eelMatch.cities as never;
+    const mk = (id: string, type: string, owner: string, x: number, y: number): unknown => ({
+      id, type, owner, x, y, hp: scene.unitTypes[type]?.maxHp ?? 20, moved: false, acted: false, kills: 0,
+    });
+    scene.units = [
+      ...scene.units,
+      mk('eel-1', 'giant-eel', 'A', 4, 4),
+      mk('cmp-1', 'militia', 'A', 8, 4),
+      mk('cmp-2', 'militia', 'A', 8, 6),
+    ] as never;
+    console.log('[eel] 摆了 3×3 海鳗 (4,4) + 1×1 民兵对照');
   }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);

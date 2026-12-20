@@ -307,7 +307,13 @@ export function createBoardRotation(deps: {
         yaw: angledCam.yaw,
         moved: false,
       };
-      boardScrollEl.setPointerCapture?.(e.pointerId);
+      // setPointerCapture 在规范里允许抛 NotFoundError（指针已失效/合成事件/浏览器合成手势），
+      // 不包 try 会冒到 window error 兜底 → 弹「运行时出错，页面没能启动」红条（2026-12-19 修）
+      try {
+        boardScrollEl.setPointerCapture?.(e.pointerId);
+      } catch {
+        /* 抓不住只影响拖出边界后还能继续转，旋转本身照旧 */
+      }
       boardScrollEl.classList.add('orbiting');
       setAngledBoardHover(boardEl, null);
       showAngleHud(formatAngleHud(angledCam));

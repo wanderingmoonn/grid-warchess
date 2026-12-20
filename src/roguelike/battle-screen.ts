@@ -51,6 +51,7 @@ import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
 import { eraForBgm, syncBgmEra } from '../ui/bgm.ts';
 import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
 import { manualBooks, openManualChooser } from '../ui/books.ts';
+import { loadManualDev } from '../ui/manual-dev.ts';
 import { openFeedbackPanel } from '../ui/feedback.ts';
 import { uiIcon } from '../ui/icons.ts';
 import type { BoardUi } from '../ui/board.ts';
@@ -364,8 +365,13 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       onAction: (action) => {
         if (action === 'manual') {
           const books = manualBooks(state.config.expansionIds);
-          if (books.length === 1) window.open(`./${books[0]!.file}`, '_blank', 'noopener');
-          else openManualChooser(books, host);
+          const dev = loadManualDev(window);
+          if (books.length === 1) {
+            const b = books[0]!;
+            window.open(`./${dev && b.devFile ? b.devFile : b.file}`, '_blank', 'noopener');
+          } else {
+            openManualChooser(books, host, dev);
+          }
         } else if (action === 'feedback') {
           openFeedbackPanel({ current: () => state, timeline: () => null }, host);
         }

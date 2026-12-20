@@ -13,9 +13,9 @@
  *   · 视线遮挡：那个单位到雕像的视线被地形/挡视线单位挡住 → 它看不见雕像、
  *     就不算被注视（除非那个单位有「超感知」——那它无视遮挡）。
  *
- * 实现：`ExpansionHooks.modifyMove` 里把雕像的移动力改成 0（真走不动，
- * `searchMovement` 预算 0 直接空集）；`modifyAttacks` 也把它降为 0（被盯着时不还手）。
- * 单兵 AI 也走同一个 `statueIsWatched`。
+ * 实现：能力 `statue-gaze` 的 `onTurnStart` 在雕像自己回合开始时调本函数——
+ * 被看着就把 `moved` / `acted` 直接置真（这回合已经动过、已经打过），
+ * 不再把移动力、攻击次数归零。单兵 AI 也走同一个 `statueIsWatched`。
  */
 import type { GameState, Unit } from '../../types.ts';
 import { boardIdOf } from '../../board.ts';

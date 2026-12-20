@@ -1679,15 +1679,21 @@ html[data-ui-layout='refined'] .board.fog {
   place-content: center;
   color: var(--on-light);
   pointer-events: none;
+  /* 占地边长（1×1=1、2×2=2、3×3=3…）：由 board-fallback.ts 写在节点上。
+     汉字卡片和边框按它等比放大，大单位才看得出它占了几格（2026-12-20 用户：汉字卡片不随占地变，容易看错位置）。 */
+  --fp: 1;
 }
 
 .board-fallback .unit-glyph {
-  padding: 1px 4px;
-  border: 2px solid var(--unit-team, #655f51);
-  border-radius: 4px;
+  padding: calc(1px * var(--fp)) calc(4px * var(--fp));
+  border: calc(2px * var(--fp)) solid var(--unit-team, #655f51);
+  border-radius: calc(4px * var(--fp));
   background: #fbf4df;
   color: var(--on-light);
   font-weight: 700;
+  /* 字号：一格大小的字 × 占地边长。1×1 保持原样（1em），3×3 就是 3 倍大。 */
+  font-size: calc(1em * var(--fp));
+  line-height: 1;
 }
 
 .board-fallback .unit.owner-A { --unit-team: #82362a; }

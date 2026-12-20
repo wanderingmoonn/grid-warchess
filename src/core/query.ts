@@ -189,7 +189,7 @@ export function skillsOf(
 
 // ── 占地：一格与多格 ──────────────────────────────────────────────────
 //
-// 单位/建筑以**左上角为锚点**占 n×n 格（n = 1 或 2）。为什么不做成
+// 单位/建筑以**左上角为锚点**占 n×n 格（n = 任意正整数，缺省 1）。为什么不做成
 // "中心点 + 半径"：锚点语义下 `u.x/u.y` 只需要读一次，所有既有的
 // 存档、AI 打分、渲染定位都不用改形状；而 2×2 的"中心"其实是 2.5 格，
 // 半格坐标会污染每一个距离计算。
@@ -199,7 +199,7 @@ export function skillsOf(
 //   2. 距离（distToUnit / distToUnitRect）
 //   3. 落子（canStandAt / buildSiteError / 产兵位）
 
-/** 占地边长：1（缺省）或 2。传单位或兵种 id 都行。 */
+/** 占地边长：缺省 1，**任意正整数**（2026-12-20 用户定：原只允许 1|2）。传单位或兵种 id 都行。 */
 export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | Pick<City, 'size'> | string): number {
   /*
    * 单位自己的覆盖（法相天地）：放大之后就是 2×2。
@@ -210,10 +210,11 @@ export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | Pic
   if (typeof u !== 'string') {
     if ('size' in u) return u.size;
     const over = u.custom?.['footprint'];
-    if (over === 2 || over === 1) return over;
+    if (typeof over === 'number' && Number.isInteger(over) && over >= 1) return over;
   }
   const type = typeof u === 'string' ? u : u.type;
-  return s.unitTypes[type]?.footprint === 2 ? 2 : 1;
+  const fp = s.unitTypes[type]?.footprint;
+  return typeof fp === 'number' && Number.isInteger(fp) && fp >= 1 ? fp : 1;
 }
 
 /** 这一格是不是被它占着。锚点左上，占 n×n。 */
@@ -368,6 +369,23 @@ export function registerReachableTiles(fn: (s: GameState, unit: Unit) => Map<num
 /** 某单位此刻可达格（格号 → 步耗）；没注入返回空 Map（调用方回退自己的估算） */
 export function reachableTilesOf(s: GameState, unit: Unit): Map<number, number> {
   return reachableReader ? reachableReader(s, unit) : new Map();
+}
+
+/**
+ * 「这个兵站在这儿能不能打那个目标」——由规则层注入 `canStrike`（2026-12-20，给海鳗 AI 用）。
+ * 收容包不能 import rules.ts（成环红线），但 AI 需要和引擎同一把尺子判「够不够得着」
+ *（含射程、层、地形、恐惧封攻等），否则会提出被规则层拒掉的动作。
+ * 没注入时退化成按射程 + 身体距离估（老行为）。
+ */
+let strikeReader: ((s: GameState, attacker: Unit, target: Unit) => boolean) | null = null;
+
+export function registerCanStrike(fn: (s: GameState, attacker: Unit, target: Unit) => boolean): void {
+  strikeReader = fn;
+}
+
+/** 能不能打（够得着）；没注入时返回 false 让调用方走自己的距离估算 */
+export function canStrikeOf(s: GameState, attacker: Unit, target: Unit): boolean | null {
+  return strikeReader ? strikeReader(s, attacker, target) : null;
 }
 
 /**

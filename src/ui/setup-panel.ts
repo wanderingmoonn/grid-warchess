@@ -14,7 +14,7 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
-import { CITY_DIVERSION, MINE_GOLD, mineTarget, supportsMines } from '../core/campaign-mines.ts';
+import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-economy.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
@@ -149,7 +149,7 @@ const RECORD_PREF_KEY = 'warchess.setup.record';
  * 就退回默认，不抛错。
  */
 const LAST_TAB_KEY = 'warchess.setup.last-tab:v1';
-type SetupTab = 'battle' | 'levels' | 'expedition' | 'editor';
+type SetupTab = 'battle' | 'levels' | 'expedition' | 'editor' | 'expansions';
 
 function tabStorage(): Storage | undefined {
   return typeof localStorage !== 'undefined' ? localStorage : undefined;
@@ -329,7 +329,7 @@ function saveRecordPref(on: boolean): void {
 /**
  * 关卡没固定、由玩家自己加的那些扩展。
  *
- * 入口那一行（"N 个额外扩展在生效"）和抽屉里的勾选状态都看这一份。
+ * 入口那一行（"N 个额外扩展在生效"）和扩展配置页的勾选状态都看这一份。
  * `require` 是关卡强制的、`forbid` 是关卡禁掉的，都不算"玩家加的"，
  * 列进入口会让玩家以为那是自己选的。
  */
@@ -351,7 +351,7 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
   return [...selected];
 }
 
-type SetupChoice = SetupResult | 'expedition' | null;
+type SetupChoice = SetupResult | 'expedition' | 'expedition-entered' | null;
 
 /**
  * @param initial 上一次的设置
@@ -369,20 +369,11 @@ export function openSetupPanel(
     tab?: 'battle' | 'levels' | 'expedition' | 'editor';
     /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
     chapter?: string;
-    /**
-     * 远征搜掠（2026-12-17）：把「远征营地」**嵌进右栏**渲染所需的整套回调。
-     * 以前点左栏「远征搜掠」是关掉面板、再弹一个整页营地窗口；现在改成和「关卡」
-     * 「战役」一样——右边直接显示营地的内容，面板本身不动。
-     * 不传就维持老行为（点左栏那一项 → close('expedition')，由 main 打开整页营地）。
-     */
-    expedition?: {
-      profile: import('../core/roguelike/profile.ts').RogueProfile;
-      change(action: import('./roguelike/run-screen.ts').BaseAction): import('../core/roguelike/profile.ts').RogueProfile | null;
-      start(zoneId: string, squad: string[]): boolean;
-      exportCode(): string;
-      replace(target: import('../storage/rogue.ts').RogueProgress | 'backup'): boolean;
-      onHardReset(): boolean;
-    };
+    /** 已有战局时交回主界面续盘。取消与成功进入战场走不同的收尾。 */
+    mountExpedition?: (
+      host: HTMLElement, cancel: () => void, entered: () => void, configure: () => void,
+    ) => (() => void) | 'resume' | 'unavailable' | void;
+    mountExpeditionPacks?: (host: HTMLElement) => void;
   } = {},
 ): Promise<SetupChoice> {
   return new Promise((resolve) => {
@@ -425,7 +416,7 @@ export function openSetupPanel(
       commanderMode: initial.commanderMode === true,
       godMode: initial.godMode === true,
       draftMode: initial.draftMode === true,
-      ...(initial.campaignV2 && supportsMines(initial) ? { campaignV2: true } : {}),
+      ...(initial.campaignV2 && supportsCampaignV2(initial) ? { campaignV2: true } : {}),
       // 两档选卡时限：不传就是规则层那对默认值（禁用 25s / 选人 30s）
       draftBanMs: initial.draftBanMs,
       draftPickMs: initial.draftPickMs,
@@ -490,7 +481,7 @@ export function openSetupPanel(
        * 放在这里而不是点点页签就记：只有真的开了局，这一次的落点才算
        * 玩家的习惯。翻着看两下又点了取消，不该改变下次进来停在哪。
        */
-      if (result && result !== 'expedition') saveLastTab(tab);
+      if (result && typeof result !== 'string') saveLastTab(tab);
       alive = false;
       unmountExpedition?.();
       unmountExpedition = null;
@@ -611,8 +602,11 @@ export function openSetupPanel(
      * 窗口右下角才是「开始对局」。
      */
     let briefOpen = false;
-    /* 关卡模式的「换扩展」抽屉：和兵种池一样，是盖在面板上的一层 */
-    let expDrawerOpen = false;
+    let packScope: 'standard' | 'expedition' = 'standard';
+    let packOrigin: SetupTab = 'levels';
+    let returnToBrief = false;
+    let newlyEnabledChapter: string | undefined;
+    const requiredPacks = () => expandPrerequisites(config.level?.expansions?.require ?? []);
 
     /** 把一颗按钮翻译回选择器，重绘之后靠它把键盘焦点还给同一个按钮 */
     const selectorFor = (el: HTMLElement): string | null => {
@@ -636,7 +630,7 @@ export function openSetupPanel(
     };
 
     /**
-     * 左侧三页：关卡（打哪一关）、战役（怎么打）、编辑器。
+     * 左侧导航切换关卡、战役、远征、扩展配置和编辑器。
      *
      * 落点优先级：调用方指定的 `opts.tab` > 上次开局时那一栏 > 战役页。
      * 关卡的落点最后那个兜底是给"啥都没记过"的新玩家的——他要的第一件事
@@ -710,7 +704,7 @@ export function openSetupPanel(
       Object.assign(config, applyLevelToConfig(config, null));
       lastNodeClick = { id: '', at: 0 };
       briefOpen = false;
-      expDrawerOpen = false;
+      returnToBrief = false;
       return false;
     };
     /**
@@ -817,7 +811,22 @@ export function openSetupPanel(
         });
     };
 
+    function showPacks(scope: typeof packScope) {
+      if (tab !== 'expansions') {
+        packOrigin = tab;
+        returnToBrief = briefOpen;
+        briefOpen = false;
+      }
+      packScope = scope;
+      tab = 'expansions';
+      expNote = '';
+      resetScroll = true;
+      paint();
+    }
+
     const paint = (enter = false) => {
+      // 云地图、关卡等异步加载完成时，保留营地当前页签、勾选和输入内容。
+      if (!alive || (tab === 'expedition' && unmountExpedition)) return;
       autoFetchCloudLevels();
       // 选关、章总分和困难简报共用同一份通关记录。
       const progress = readProgress(localStorage);
@@ -848,7 +857,6 @@ export function openSetupPanel(
       // 兵种池弹层有自己的滚动区，而且它盖在上面——不单独记一份的话，
       // 在弹层里点「全选」这种会重绘的操作会把两百多个兵种弹回第一行。
       const prevPoolScroll = mask.querySelector<HTMLElement>('.pool-body')?.scrollTop ?? 0;
-      const prevDrawerScroll = mask.querySelector<HTMLElement>('.exp-drawer-body')?.scrollTop ?? 0;
       const prevPickerScroll = mask.querySelector<HTMLElement>('.picker-body')?.scrollTop ?? 0;
       // 重绘前按固定章序记下当前位置。折叠的章没有滚动容器，沿用原值。
       // 点卡片会触发重绘，横向位置保持不变才能在原地双击打开简报。
@@ -1146,7 +1154,7 @@ export function openSetupPanel(
        * 地图页（关卡自带地图）、关卡页（选中态）四处都要读它。
        */
       const levelOn = !!config.level;
-      const showCampaign = supportsMines(config);
+      const showCampaign = supportsCampaignV2(config);
       const campaign = showCampaign && !!config.campaignV2;
       // 关卡局不开放沙盒、观战和选卡。
       const roleLock = levelOn;
@@ -1179,7 +1187,7 @@ export function openSetupPanel(
        * 只锁**关卡提到的那些**。没提到的照旧归玩家——关卡没有意见，
        * 就不该替玩家做决定（这也是 `LevelExpansionRules` 的三档语义）。
        */
-      const lockedRequire = new Set(levelOn ? config.level?.expansions?.require ?? [] : []);
+      const lockedRequire = new Set(requiredPacks());
       const lockedForbid = new Set(levelOn ? config.level?.expansions?.forbid ?? [] : []);
       // 第三档：不锁、只提醒。开了会让这一关明显变难
       const warned = new Set(levelOn ? config.level?.expansions?.warn ?? [] : []);
@@ -1270,7 +1278,25 @@ export function openSetupPanel(
           <div class="expansion-list expansion-grid">${otherExps.map(renderExpCard).join('')}</div>
         </div>`);
       }
-      const expItems = expGroupBlocks.join('');
+      const enabledCount = allExps.filter(e => lockedRequire.has(e.id) ||
+        (!lockedForbid.has(e.id) && config.expansionIds.includes(e.id))).length;
+      const standardPacks = packScope === 'standard';
+      const packView = tab === 'expansions' ? `
+        <div class="modal-body setup-packs">
+          ${standardPacks ? `
+            ${config.level ? `<div class="pack-level">
+              <b>已选关卡 · ${esc(config.level.name)}</b>
+              <button class="btn btn-sm" data-act="clear-pack-level">取消选关</button>
+            </div>${expLockNote}` : ''}
+            ${compact && lockedPacks.length ? `<div class="field-hint">${eraHint}</div>` : ''}
+            <div class="exp-groups">${expGroupBlocks.join('')}</div>`
+          : '<div class="rogue-base" data-expedition-packs></div>'}
+        </div>
+        <div class="modal-foot start-foot">
+          <span class="pack-feedback${expNote ? ' is-bad' : ''}" role="status">${expNote ? esc(expNote) :
+            standardPacks ? `本局已启用 ${enabledCount} 项扩展` : '远征配置随档案保存'}</span>
+          <button class="btn btn-primary" data-act="packs-done">${returnToBrief ? '返回简报' : '完成'}</button>
+        </div>` : '';
 
       /* ── 战役页：这一局怎么打 ── */
       /*
@@ -1440,7 +1466,7 @@ export function openSetupPanel(
             ${compact ? '' : sizeField}
 
             <details class="start-advanced"${advancedOpen ? ' open' : ''}>
-              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}${campaign ? ' · 战役2.0' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
+              <summary><span><b>高级设置</b><small>${compact ? '人数 · 棋盘大小 · 先手' : config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${campaign ? ' · 战役2.0' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
               <div class="start-advanced-body">
             ${compact ? playerField + sizeField + firstField : ''}
             ${showCampaign ? `<section class="field">
@@ -1450,8 +1476,8 @@ export function openSetupPanel(
                 <button class="chip ${campaign ? 'active' : ''}" data-rebuild-mode="v2" aria-pressed="${campaign}">战役2.0</button>
               </div>
               <div class="field-hint">${campaign
-                ? `预计 <b data-mine-target>${mineTarget(config.fixedMap ? Math.min(config.fixedMap.w, config.fixedMap.h) : config.size)}</b> 处金矿，每处驻军每回合 +${MINE_GOLD} 金。地形受限时矿数会减少。每城少产 ${CITY_DIVERSION} 金，经济兵常规产金减半，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
-                : `沿用经典收入和重建耐久。选择战役2.0可争夺金矿、提高原主重建耐久。`}</div>
+                ? `经济单位基础产金降至 ${CAMPAIGN_ECONOMY_PERCENT}%（向下取整，正产出最低 1 金）。经济单位和经济建筑临水产金翻倍，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
+                : `沿用经典收入和重建耐久。选择战役2.0可启用临水产金翻倍和原主重建耐久加成。`}</div>
             </section>` : ''}
             <section class="field">
               <div class="field-label">
@@ -1549,14 +1575,6 @@ export function openSetupPanel(
                 <span class="pool-open-go">展开</span>
               </button>
               <div class="field-hint">至少保留一种；高时代兵种需升级城市。</div>
-            </section>
-
-            <section class="field">
-              <div class="field-label">扩展规则 <span class="field-hint">${config.expansionIds.length > 0 ? `已启用 ${config.expansionIds.length} 项` : '按题材分类，勾选即生效'}</span></div>
-              ${compact && lockedPacks.length > 0 ? `<div class="field-hint">${eraHint}</div>` : ''}
-              ${expLockNote}
-              <div class="exp-groups">${expItems}</div>
-              ${expNote ? `<div class="map-note is-bad">${esc(expNote)}</div>` : ''}
             </section>
 
             <section class="field">
@@ -2383,6 +2401,11 @@ export function openSetupPanel(
        * 只留一个入口，关卡页最上面直接是「新手教学」章。
        * 想退出已选的关卡也还是同一个动作——不用再另外找出口。
        */
+      const revealNewChapter = tab === 'levels' && !briefOpen ? newlyEnabledChapter : undefined;
+      if (revealNewChapter) {
+        folded[revealNewChapter] = true;
+        newlyEnabledChapter = undefined;
+      }
       const levelsTabView = `
         ${CHAPTERS.map(chapterBlock).join('')}
 
@@ -2427,8 +2450,7 @@ export function openSetupPanel(
        * 全部由关卡决定，把它们灰一片放在这儿，玩家只会反复去点、反复想"是不是我漏了什么"。
        * 这里只回答三件事：**这是什么关、我要面对什么、还能改什么**。
        *
-       * 唯一留给玩家的是扩展包（换包重打同一关是一种重玩价值），它走一个抽屉，
-       * 抽屉里就是原来那份扩展列表——依赖 / 联动 / 冲突那套标记已经写好了，不要重写第二份。
+       * 简报展示额外扩展的摘要，修改时进入共享配置页。
        */
       const defense = musouDefenseInfo(config.level, mySeat);
       const sideOf = (p: PlayerId): string => {
@@ -2619,7 +2641,7 @@ export function openSetupPanel(
 
             <section class="field">
               <div class="field-label">换扩展重打 <span class="field-hint">可选，会改变难度</span></div>
-              <button type="button" class="exp-entry" data-act="exp-drawer">
+              <button type="button" class="exp-entry" data-act="configure-packs">
                 <span class="exp-entry-main">${extraPacks.length > 0 ? `${extraPacks.length} 个额外扩展在生效` : '没有额外扩展'}</span>
                 <span class="exp-entry-sub">${extraPacks.length > 0 ? extraPacks.map((id) => expansionById(id)?.name ?? id).join('、') : '点开挑'}</span>
                 <span class="exp-entry-arrow">▸</span>
@@ -2714,6 +2736,10 @@ export function openSetupPanel(
                 <b>${uiIcon('flag')}<span>远征搜掠</span></b>
                 <span>编队 · 搜箱 · 撤离</span>
               </button>
+              <button class="start-nav-item ${tab === 'expansions' ? 'active' : ''}" data-tab="expansions">
+                <b>${uiIcon('settings')}<span>扩展配置</span></b>
+                <span>关卡 · 战役 · 远征</span>
+              </button>
               <button class="start-nav-item ${tab === 'editor' ? 'active' : ''}" data-tab="editor">
                 <b>${uiIcon('iso')}<span>编辑器</span></b>
                 <span>关卡 · 地图</span>
@@ -2724,14 +2750,20 @@ export function openSetupPanel(
           <div class="start-col">
             <div class="modal-head">
               ${
-                tab === 'battle'
+                tab === 'expansions'
+                  ? `<h2>扩展配置</h2>
+                     <nav class="pack-scopes" aria-label="扩展适用模式">
+                       <button data-pack-scope="standard" aria-pressed="${standardPacks}">关卡与战役</button>
+                       <button data-pack-scope="expedition" aria-pressed="${!standardPacks}">远征搜掠</button>
+                     </nav>`
+                  : tab === 'battle'
                   ? levelOn
                     ? `<h2>任务简报</h2>
                        <p>地图、兵力与时代由关卡指定。</p>`
                     : `<h2>${compact ? '设置对局' : '战役'}</h2>`
                   : tab === 'levels'
                     ? `<h2>关卡</h2>
-                       <p>选择关卡</p>`
+                       <p>选择关卡${!config.expansionIds.includes('containment') ? ' · <button class="pack-link" data-act="configure-packs" data-find-pack="containment">在扩展配置中开启「收容」章节</button>' : ''}</p>`
                     : tab === 'expedition'
                       ? `<h2>远征搜掠</h2>
                          <p>编队 · 搜箱 · 撤离</p>`
@@ -2741,7 +2773,7 @@ export function openSetupPanel(
             </div>
 
             ${
-              tab === 'expedition'
+              tab === 'expansions' ? packView : tab === 'expedition'
                 ? `<div class="modal-body exp-embed-host" data-expedition-host></div>`
                 : `<div class="modal-body">${
                     tab === 'battle' ? battleView : tab === 'editor' ? levelsView : storyView
@@ -2822,23 +2854,6 @@ export function openSetupPanel(
               : ''
           }
           <input type="file" data-field="map-file" accept=".json,.txt,application/json,text/plain" hidden />
-          ${
-            expDrawerOpen && levelOn
-              ? `<div class="exp-drawer-layer" data-act="exp-backdrop">
-                   <div class="exp-drawer">
-                     <div class="exp-drawer-head">
-                       <div>
-                         <b>换扩展重打</b>
-                         <span>同一张关，换一套规则。改完直接开始，就是新的一局。</span>
-                       </div>
-                       <button class="btn btn-sm" data-act="exp-close">关闭</button>
-                     </div>
-                     <div class="exp-drawer-locks">${expLockNote || '<span class="field-hint">这一关没有锁定任何扩展包，全部由你决定。</span>'}</div>
-                     <div class="exp-drawer-body"><div class="expansion-list">${expItems}</div></div>
-                   </div>
-                 </div>`
-              : ''
-          }
         </div>
       `;
 
@@ -2893,8 +2908,6 @@ export function openSetupPanel(
         }
         const pool = mask.querySelector<HTMLElement>('.pool-body');
         if (pool) pool.scrollTop = prevPoolScroll;
-        const drawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
-        if (drawer) drawer.scrollTop = prevDrawerScroll;
         const picker = mask.querySelector<HTMLElement>('.picker-body');
         if (picker) picker.scrollTop = prevPickerScroll;
         boxes.forEach((box, i) => {
@@ -2948,31 +2961,26 @@ export function openSetupPanel(
           if (!boxes.some((box, i) => box?.scrollLeft !== before[i])) restoreScroll();
         });
       }
+      if (revealNewChapter) revealChapter(revealNewChapter);
       if (prevFocus) {
         mask.querySelector<HTMLElement>(prevFocus)?.focus({ preventScroll: true });
       }
-      /*
-       * 远征搜掠页（2026-12-17 用户）：不再是弹窗，直接填进右栏 —— 和点「关卡」
-       * 右边出路网、点「战役」右边出配置一样。营地本来就是一套完整的"弹窗"，
-       * 这里借 `openBase({ host })` 把它塞进 `.exp-embed-host`（带 host 时它返回
-       * 一个卸载函数），换页时把旧的那份摘掉；没拿到回调（老调用方）就走老路。
-       */
       unmountExpedition?.();
       unmountExpedition = null;
-      if (tab === 'expedition' && opts.expedition) {
-        const host = mask.querySelector<HTMLElement>('[data-expedition-host]');
-        if (host) {
-          void import('./roguelike/run-screen.ts').then(({ openBase }) => {
-            if (!alive || !host.isConnected) return;
-            const un = openBase({
-              ...opts.expedition!,
-              host,
-              // 嵌入时「返回」/开始出勤成功 = 整个开局面板关门（去标题或进棋盘）
-              onClose: () => close(null),
-            });
-            if (typeof un === 'function') unmountExpedition = un;
-          }).catch(() => {});
-        }
+      if (tab === 'expansions' && !standardPacks) {
+        const host = mask.querySelector<HTMLElement>('[data-expedition-packs]')!;
+        if (opts.mountExpeditionPacks) opts.mountExpeditionPacks(host);
+        else host.textContent = '请在远征营地中配置扩展。';
+      }
+      if (tab === 'expedition') {
+        const host = mask.querySelector<HTMLElement>('[data-expedition-host]')!;
+        const mounted = opts.mountExpedition?.(
+          host, () => close(null), () => close('expedition-entered'), () => showPacks('expedition'),
+        );
+        if (typeof mounted === 'function') unmountExpedition = mounted;
+        else if (mounted === 'unavailable') {
+          host.innerHTML = '<p role="alert">无法读取远征存档，请检查浏览器存储权限后重试。</p><button class="btn" data-act="cancel">返回首页</button>';
+        } else close('expedition');
       }
     };
 
@@ -3116,10 +3124,43 @@ export function openSetupPanel(
         return;
       }
 
+      const scope = target.closest<HTMLElement>('[data-pack-scope]')?.dataset.packScope;
+      if (scope === 'standard' || scope === 'expedition') {
+        if (scope !== packScope) showPacks(scope);
+        return;
+      }
+      if (target.closest('[data-act="configure-packs"]')) {
+        const findContainment = target.closest('[data-find-pack="containment"]');
+        showPacks('standard');
+        if (findContainment) {
+          const box = mask.querySelector<HTMLInputElement>('[data-exp="containment"]');
+          box?.focus({ preventScroll: true });
+          box?.closest('.expansion-item')?.scrollIntoView?.({ block: 'center' });
+        }
+        return;
+      }
+      if (target.closest('[data-act="clear-pack-level"]')) {
+        Object.assign(config, applyLevelToConfig(config, null));
+        expNote = '';
+        returnToBrief = false;
+        paint();
+        return;
+      }
+      if (target.closest('[data-act="packs-done"]')) {
+        tab = packOrigin;
+        briefOpen = returnToBrief && !!config.level;
+        resetScroll = true;
+        paint();
+        return;
+      }
       // 左侧导航：换页就是换一屏内容，滚动位置跟着归零
       const tabBtn = target.closest<HTMLElement>('[data-tab]');
       if (tabBtn?.dataset.tab) {
         const t = tabBtn.dataset.tab;
+        if (t === 'expansions') {
+          if (tab !== 'expansions') showPacks(tab === 'expedition' ? 'expedition' : 'standard');
+          return;
+        }
         // 白名单要跟着导航一起长：新加的页漏在这里，点了会掉回「战役」
         const next = t === 'levels' ? 'levels' : t === 'expedition' ? 'expedition' : t === 'editor' ? 'editor' : 'battle';
         if (next === tab) return;
@@ -3139,31 +3180,10 @@ export function openSetupPanel(
          */
         if (next === 'battle') {
           Object.assign(config, applyLevelToConfig(config, null));
-          expDrawerOpen = false;
           briefOpen = false;
         }
         tab = next;
         resetScroll = true;
-        paint();
-        return;
-      }
-
-      /*
-       * 关卡：选一张＝把面板设成这一关的样子。
-       *
-       * 翻译只在 `applyLevelToConfig` 里做一次（面板和脚本共用），这里不重复读
-       * `level.seats` —— 两处各读一份，迟早有一处漏掉，表现是"面板写三家、建出来两家"。
-       */
-      if (target.closest('[data-act="exp-drawer"]')) {
-        expDrawerOpen = true;
-        paint();
-        return;
-      }
-      if (
-        target.closest('[data-act="exp-close"]') ||
-        (target as HTMLElement).dataset.act === 'exp-backdrop'
-      ) {
-        expDrawerOpen = false;
         paint();
         return;
       }
@@ -3281,8 +3301,6 @@ export function openSetupPanel(
           : null;
         if (!picked) return;
         Object.assign(config, applyLevelToConfig(config, picked));
-        // 换了关，抽屉里「这一关锁定哪些包」已经变了，收起来重新看
-        expDrawerOpen = false;
         /*
          * **双击直接进简报**（2026-12-05，用户提的）。
          *
@@ -3427,7 +3445,7 @@ export function openSetupPanel(
       }
 
       const rebuildMode = target.closest<HTMLElement>('[data-rebuild-mode]')?.dataset.rebuildMode;
-      if (rebuildMode && supportsMines(config)) {
+      if (rebuildMode && supportsCampaignV2(config)) {
         if (rebuildMode === 'v2') config.campaignV2 = true;
         else delete config.campaignV2;
         paint();
@@ -3765,8 +3783,6 @@ export function openSetupPanel(
      */
     const applySizeInput = (input: HTMLInputElement, commit: boolean): void => {
       config.size = clampBoardSize(input.value);
-      const count = mask.querySelector<HTMLElement>('[data-mine-target]');
-      if (count && !config.fixedMap) count.textContent = String(mineTarget(config.size));
       mask.querySelectorAll<HTMLElement>('[data-size]').forEach((el) => {
         el.classList.toggle('active', Number(el.dataset.size) === config.size);
       });
@@ -3812,21 +3828,12 @@ export function openSetupPanel(
        * 键盘、脚本、以后换控件都可能绕开 disabled。锁的是**关卡提到的那几个**，
        * 其余包照旧归玩家。
        */
-      const lockedByLevel = config.level
-        ? [...(config.level.expansions?.require ?? []), ...(config.level.expansions?.forbid ?? [])]
-        : [];
+      const lockedByLevel = [...requiredPacks(), ...(config.level?.expansions?.forbid ?? [])];
       if (lockedByLevel.includes(id)) {
         // 把界面拨回关卡要的样子（万一它被改过），然后什么都不做
         paint();
         return;
       }
-      // 地貌列表是扩展的函数：勾上/取消可能让"地貌"一栏多出或少掉几个 chip。
-      // 记下变动前后的选项数，变了就整块重绘（不重绘的话新 chip 要等下次重绘才出现）。
-      const stylesBefore = mapStylesFor(config.expansionIds).length;
-      // 时代按钮也一样是扩展的函数：「现代战争」勾上就多出「信息化」这一格。
-      const erasBefore = ERAS.filter((e) => e.level <= eraCeilingFor(config.expansionIds)).length;
-      // 兵种池同样是扩展的函数：这一包带的兵会多出来 / 少掉十几格。
-      const unitsBefore = Object.keys(unitPool().catalog).length;
       if (input.checked) {
         /*
          * 冲突：**直接拒绝**，并且说清是谁挡着。
@@ -3835,7 +3842,9 @@ export function openSetupPanel(
          * 他的选择，而且下一步开局他会发现规则少了一整包。拒绝 + 指名，
          * 玩家自己决定撤哪个。
          */
-        const clash = conflictsWith(config.expansionIds, id);
+        const effective = new Set([...config.expansionIds, ...requiredPacks()]);
+        for (const forbidden of config.level?.expansions?.forbid ?? []) effective.delete(forbidden);
+        const clash = conflictsWith([...effective], id);
         if (clash.length > 0) {
           expNote = `「${expansionById(id)?.name ?? id}」和「${clash
             .map((x) => expansionById(x)?.name ?? x)
@@ -3852,13 +3861,8 @@ export function openSetupPanel(
         }
         expNote = '';
         config.expansionIds.push(...added);
-        for (const need of added) {
-          const box = mask.querySelector<HTMLInputElement>('[data-exp="' + need + '"]');
-          if (box) {
-            box.checked = true;
-            box.closest('.expansion-item')?.classList.add('on');
-          }
-        }
+        const unlocked = CHAPTERS.find(ch => ch.needsExpansion && added.includes(ch.needsExpansion));
+        if (unlocked) newlyEnabledChapter = unlocked.id;
       } else {
         const dependent = config.expansionIds.find((pack) => expansionById(pack)?.requires?.includes(id));
         if (dependent) {
@@ -3868,6 +3872,9 @@ export function openSetupPanel(
         }
         expNote = '';
         config.expansionIds = config.expansionIds.filter((x) => x !== id);
+        if (CHAPTERS.some(ch => ch.id === newlyEnabledChapter && ch.needsExpansion === id)) {
+          newlyEnabledChapter = undefined;
+        }
         // 这一包的兵从名单里消失了，那些"关掉"的记录也就没了意义——
         // 留着的话，下次再把这一包勾回来，玩家会发现几条船还是关着的，
         // 而他上次关它们可能已经是好几局以前的事。
@@ -3887,38 +3894,12 @@ export function openSetupPanel(
       // 显示这件事——玩家只会觉得"我明明选了现代"。
       const ceilingNow = eraCeilingFor(config.expansionIds);
       if (config.startEra > ceilingNow) config.startEra = ceilingNow;
-      const erasAfter = ERAS.filter((e) => e.level <= ceilingNow).length;
-      // 选项数变了就重绘（地貌 chip、时代按钮、兵种池的格子都要增删）。
-      // 其余情况只改边框，避免 checkbox 闪。
-      if (
-        available.length !== stylesBefore ||
-        erasAfter !== erasBefore ||
-        Object.keys(unitPool().catalog).length !== unitsBefore
-      ) {
-        paint();
-        return;
-      }
-      // 让卡片边框跟着变，不重绘整个面板（否则 checkbox 会闪）
-      input.closest('.expansion-item')?.classList.toggle('on', input.checked);
-      /*
-       * 入口那一行单独刷一次。
-       *
-       * 有些包只改数值（战争经济这类），勾上不会让兵种池 / 时代 / 地貌的**数量**变，
-       * 上面于是走了"只改边框、不整块重绘"那条快路——入口那一行还是旧的。
-       * 玩家刚勾完，回头看见"没有额外扩展"，会以为没勾上，再点一次又取消了。
-       */
-      const packs = extraPacksOf(config);
-      const mainEl = mask.querySelector('.exp-entry-main');
-      const subEl = mask.querySelector('.exp-entry-sub');
-      if (mainEl) {
-        mainEl.textContent = packs.length > 0 ? `${packs.length} 个额外扩展在生效` : '没有额外扩展';
-      }
-      if (subEl) {
-        subEl.textContent = packs.length > 0 ? packs.map((x) => expansionById(x)?.name ?? x).join('、') : '点开挑';
-      }
+      // 页面上的扩展计数、依赖和警告与实际选择保持同步，paint 会保留焦点与滚动位置。
+      paint();
     });
 
     paint(true);
+    if (!alive) return;
     document.body.appendChild(mask);
     loadCloudMaps();
     if (opts.chapter) revealChapter(opts.chapter);

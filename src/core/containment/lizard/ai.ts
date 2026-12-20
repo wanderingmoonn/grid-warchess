@@ -1,5 +1,5 @@
 /**
- * 不灭孽蜥 · 单兵 AI（L4，2026-12-17；2026-12-17 晚改：随机移动固定落点 + 能攻城）。
+ * 不灭孽蜥 · 单兵 AI（2026-12-17；2026-12-17 晚改：随机移动固定落点 + 能攻城）。
  *
  * 口径（作者 15:42 / 15:50 / 23:35）：
  *   1. 视野内**有人可打**：盯住**对自己累计造成伤害最多**的那个（`custom['lizard:dmgTaken']`）；
@@ -9,7 +9,7 @@
  *   3. 连城都没有：**随机移动**——在可走落点里挑一格走（种子 `hashPick`，回放一致）。
  *      ⚠️ **一次随机移动的落点定下来就不再换**（存 `custom['lizard:roam']`），直到看见人或
  *      走完为止。以前每手重算，结果它在几格之间来回横跳——"移动很迷惑"，作者 23:35 报。
- *   4. 不分敌我（有友伤，视野里的自己人也打）；不透视视野外（看不到就不知道人在哪）。
+ *   4. 不分敌我（孽蜥占独立席位 @immortal-lizard，别的席位都是敌人；同席同类不互打）；不透视视野外（看不到就不知道人在哪）。
  *   5. **一回合要把攻击次数打满**（作者 2026-12-17：截图上「还剩 108/109 次」却打不出来）。
  *      引擎的 `acted` 只在 `attacksLeft <= 0` 时才为 true（见 rules.ts 的 finishStrike），
  *      所以只要 `attacksLeft` 还有剩，这里就继续给下一个目标/补刀；以前每手只提一条
@@ -19,7 +19,7 @@
 import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf, xyOn } from '../../board.ts';
-import { reachableTilesOf } from '../../query.ts';
+import { reachableTilesOf, sameTeam } from '../../query.ts';
 import { adaptOf, flushNextTurnAttacks } from './adapt.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
@@ -40,7 +40,8 @@ export function addDmgTaken(u: Unit, attackerId: string, n: number): void {
 /**
  * 视野内可攻击的目标：非自己、活着、同图、距自己 ≤ 视野（**不分敌我**，不含建筑）。
  * 视野 = 实际视野（`base + adapt.visionPlus`，成长后会变大）；「不分敌我」——
- * 自己人照样能打（`canHitAllies`），这是设计口径（作者 2026-12-17 再次确认：
+ * 孽蜥占独立席位 `@immortal-lizard`，别的席位（A/B 以及其它收容物席位）对它来说都是
+ * 敌人；自己的同类同席不互打。这是设计口径（作者 2026-12-17 / 2026-12-19 确认：
  * 不躲敌人、不挑阵营，看到符合条件的就追着打）。
  */
 function targetsInVision(c: UnitAiCtx): Unit[] {
@@ -52,6 +53,8 @@ function targetsInVision(c: UnitAiCtx): Unit[] {
       f.id !== c.unit.id &&
       f.hp > 0 &&
       boardIdOf(f) === myBoard &&
+      // 同席同类（另一只不灭孽蜥）不互打（2026-12-19）
+      !sameTeam(s, f.owner, c.unit.owner) &&
       s.unitTypes[f.type]?.category !== 'building' &&
       dist(f, c.unit) <= range,
   );
@@ -59,10 +62,9 @@ function targetsInVision(c: UnitAiCtx): Unit[] {
 
 
 /**
- * 视野内、有主的城市（不比阵营：孽蜥友伤，自己人的城也砸；2026-12-18 用户确认
- * 「孽蜥也砸自己的城」）——左上角距离 ≤ 视野。
- * ⚠️ 规则层 doSiege / canSiegeAt / siegeTargets 也对 canHitAllies 放行同阵营城市了，
- * 否则这里会选自家城、执行时被「不能攻击友军的城市」拒掉。
+ * 视野内、有主的城市——左上角距离 ≤ 视野。不比阵营：孽蜥在独立席位 `@immortal-lizard`，
+ * A/B 的城对它都是"别的席位"的城（2026-12-18 用户确认「孽蜥也砸自己的城」——
+ * 现在没有"自家城"了，原玩家的城一样砸）。
  */
 function citiesInVision(c: UnitAiCtx): Array<{ city: { id: string; x: number; y: number; size: number }; dist: number }> {
   const s = c.state;
@@ -201,7 +203,7 @@ function attacksRemaining(c: UnitAiCtx): number {
 /**
  * 「下回合攻击次数 +1」的回合边界：上回合记的待生效次数，到这一回合开始才转进
  * `attacksPlus`（作者 2026-12-17 再次确认口径：「有一次没打死 → 下回合次数+1」，
- * 不是当场加）。`onTurnStart` 只对 `u.owner === player` 的兵生效，但孽蜥是**不受控**单位、
+ * 不是当场加）。`onTurnStart` 只对 `u.owner === player` 的兵生效；孽蜥占独立席位（@immortal-lizard）由 AI 行动、
  * 可能不在"当前行动方"那一席（比如它属于 B、这回合轮到 A）；所以这里按回合序号兜底：
  * 只要 `state.turn > 记下时的回合`，就把它转过去（幂等：转完把待生效清零）。
  */

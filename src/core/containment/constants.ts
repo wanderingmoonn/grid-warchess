@@ -33,11 +33,3 @@ export const PLACEHOLDER_STATUS: StatusDef = {
 };
 
 registerStatus(PLACEHOLDER_STATUS);
-
-/**
- * 单位级 `uncontrolled` 覆写用的 custom 键（P5：粉末雨炸出来的新雕像「不受玩家控制」）。
- *
- * 核心的 `rules.isUnitUncontrolled` 读的就是这个键（也认 `custom.uncontrolled`）。
- * 之所以放在本文件而不是 `statue/`：以后别的收容物也可能用「某个实例不受控」。
- */
-export const UNCONTROLLED_CUSTOM_KEY = 'containment:uncontrolled';

@@ -48,6 +48,13 @@ const VALUE_FIELD: Record<string, string> = {
   modifyStepCost: 'cost',
   modifyRangeAgainst: 'range',
   modifyTrueDamage: 'damage',
+  /*
+   * 2026-12-19：absorbDamage 是「返回吸收了多少点」的钩子（`hurtUnit` 里
+   * `toHp = max(0, toHp - absorbed)`）。蜡像的锁血（ward.ts）与瘦长鬼影的锁血都在它上面；
+   * 之前这里没登记 → 合并后只剩第一个（蜡像）的，第二个直接丢。照「伤害被一步步吃光」
+   * 串起来：前一个把 amount 吃掉多少，入参 amount 就减多少（吃掉的总和就是返回值）。
+   */
+  absorbDamage: 'amount',
 };
 
 /** 返回数组（合并）的钩子名 */
@@ -98,6 +105,21 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
       const field = VALUE_FIELD[name];
       if (!field) {
         out[name] = fns[0]!;
+      } else if (name === 'absorbDamage') {
+        // 返回「吸收了多少」的钩子：逐个问，剩余量递减，返回总共吸收了多少
+        out[name] = (c: unknown) => {
+          let remaining = Number((c as { amount?: number })?.amount ?? 0);
+          let total = 0;
+          for (const f of fns) {
+            if (remaining <= 0) break;
+            const got = Number(f({ ...(c as object), amount: remaining }) ?? 0);
+            if (got > 0) {
+              total += got;
+              remaining = Math.max(0, remaining - got);
+            }
+          }
+          return total;
+        };
       } else {
         out[name] = (c: unknown) => {
           let cur = { ...(c as Record<string, unknown>) };

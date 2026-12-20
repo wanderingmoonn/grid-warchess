@@ -1,0 +1,64 @@
+/**
+ * 「收容」包 · **信息深度**（2026-12-19 用户定的概念）。
+ *
+ * ── 为什么有这个 ──────────────────────────────────────────────────
+ *
+ * 收容物都是"强得离谱、只能收容控制不能清理"的东西：它们的某些能力天然
+ * **不走普通免疫**（比如蜡像的「熔甲」会把蜡化硬贴上去，哪怕目标写着免疫）。
+ * 如果把这个当成"特例"写，后来的人会以为是 bug，也不好处理**两个收容物的
+ * 规则直接矛盾**的情况。
+ *
+ * 所以给"和收容物相关的能力"加一个自定义字段 **信息深度**（`AbilityDef.infoDepth`）：
+ * 越深，在世界观里越靠近根源，两条规则打架时深度大的优先。本体和其它扩展的
+ * 能力不填这个字段 = 默认 **0**；收容物可以填正数，也可以填负数（比普通能力
+ * 还后生效），没有上下限。
+ *
+ * ── 核心只提供时机，比较全在这里 ─────────────────────────────────
+ *
+ * 核心引擎（`rules.ts` 的 `putStatusOn`）在「状态施加前」问一遍目标身上挂着
+ * `diffStatusEffect` 钩子的能力，拿回结论照办；**它不认识"信息深度"**。
+ * 真正的「深度大者胜」逻辑写在这里，由收容物的能力（如雕像的「状态抗性」）挂上。
+ *
+ * ── 规则 ────────────────────────────────────────────────────────
+ *
+ *   · 目标有「状态抗性」这类"抵抗一切状态"的能力 → 这次施加原本会被挡掉
+ *     （能力自己的信息深度 = 抗性的深度）；
+ *   · 施加方那条能力的信息深度 **大于** 抗性的深度 → 压过抗性，放行（返回 false）；
+ *   · 否则 → 抗性生效，否决（返回 true）。
+ *   · 平手（深度相等）→ **不做特殊规定**："引擎运行成什么样就是什么样"（用户原话）。
+ *     这里按"不表态"（返回 undefined）处理，交回核心按它原来的规则走——
+ *     既不特意放行也不特意否决，结果由引擎自己给出。
+ *   · 施加来源缺失（没有 `sourceAbility`，比如状态自己回合叠的）→ 深度按 0 兜底。
+ */
+import type { StatusApplyGateCtx } from '../../ability-hooks.ts';
+import type { AbilityDef } from '../../abilities.ts';
+import { lookupAbility } from './ability-lookup-hook.ts';
+
+/** 一条能力的信息深度；没填 = 0（本体 / 别的扩展 / 普通能力）。 */
+export function infoDepthOf(def: AbilityDef | undefined): number {
+  const d = def?.infoDepth;
+  return typeof d === 'number' && Number.isFinite(d) ? d : 0;
+}
+
+/** 按能力 id 查它的信息深度（查不到按 0；注入见 `ability-lookup-hook.ts`）。 */
+export function abilityInfoDepth(id: string | undefined): number {
+  if (!id) return 0;
+  return infoDepthOf(lookupAbility(id));
+}
+
+/**
+ * 能力钩子 `diffStatusEffect` 的通用裁决：让「抗性深度」和「施加方深度」比大小。
+ *
+ * 由挂了"抵抗一切状态"的能力（雕像的「状态抗性」）调用：
+ *   `diffStatusEffect: (c) => depthGate(c, STATUE_STATUS_RESIST)`
+ *
+ * @param c           核心递过来的状态施加上下文
+ * @param resistDepth 这条抗性能力自己的信息深度
+ * @returns true = 否决施加；false = 放行；undefined = 不表态（平手 / 没有抗性时）
+ */
+export function depthGate(c: StatusApplyGateCtx, resistDepth: number): boolean | undefined {
+  const attackDepth = c.sourceAbility !== undefined ? abilityInfoDepth(c.sourceAbility) : 0;
+  if (attackDepth > resistDepth) return false; // 更深：压过抗性，放行
+  if (attackDepth < resistDepth) return true;  // 更浅：抗性生效，否决
+  return undefined;                            // 平手：不表态，交回引擎
+}
