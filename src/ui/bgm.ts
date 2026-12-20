@@ -25,6 +25,19 @@ const ERA_TRACKS: Readonly<Record<number, string>> = {
   5: '/audio/bgm/era5_mechanized.mp3',
   6: '/audio/bgm/era6_modern.mp3',
 };
+const MUSOU_FINAL_WAVE_TRACK = '/audio/bgm/musou_final_wave.mp3';
+
+export type BgmTrackId = `era:${number}` | 'musou:final';
+
+function trackUrl(id: BgmTrackId): string | undefined {
+  if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
+  const era = Number(id.slice(4));
+  return ERA_TRACKS[clampEra(era)];
+}
+
+function isEraTrack(id: BgmTrackId | null): boolean {
+  return Boolean(id && id.startsWith('era:'));
+}
 
 function clampEra(era: number): number {
   if (!Number.isFinite(era)) return 1;
@@ -70,6 +83,34 @@ export function eraForBgm(state: GameState, owner?: PlayerId | null): number {
   return clampEra(era);
 }
 
+/**
+ * 判断当前是否处于无双模式的最后一波出怪阶段：
+ * 查关卡事件表里最后一个 `musou-wave-*` 刷兵事件（按回合 `when.at` 最大，同回合取靠后者），
+ * 一旦该事件写入 `state.levelState.fired`，即视为进入末波决战。
+ */
+export function isMusouFinalWave(state: GameState): boolean {
+  const level = state.config.level;
+  if (!level?.musou || !level.events?.length) return false;
+  let lastWaveId: string | null = null;
+  let lastWaveTurn = -Infinity;
+  for (const ev of level.events) {
+    if (!ev.id.startsWith('musou-wave-')) continue;
+    const at = 'kind' in ev.when && ev.when.kind === 'turn' ? ev.when.at : -Infinity;
+    if (at >= lastWaveTurn) {
+      lastWaveTurn = at;
+      lastWaveId = ev.id;
+    }
+  }
+  if (!lastWaveId) return false;
+  return Boolean(state.levelState?.fired?.includes(lastWaveId));
+}
+
+/** 根据当前对局状态选择应播放的 BGM 曲目 ID（无双末波优先，其余按时代选曲）。 */
+export function bgmTrackForState(state: GameState, owner?: PlayerId | null): BgmTrackId {
+  if (isMusouFinalWave(state)) return 'musou:final';
+  return `era:${eraForBgm(state, owner)}`;
+}
+
 function canPlayAudio(): boolean {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return false;
   if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent ?? '')) return false;
@@ -77,8 +118,8 @@ function canPlayAudio(): boolean {
 }
 
 let bgmVolume = loadBgmVolume();
-let targetEra = 0;
-let activeEra = 0;
+let targetTrack: BgmTrackId | null = null;
+let activeTrack: BgmTrackId | null = null;
 let activeAudio: HTMLAudioElement | null = null;
 let fadingOutAudio: HTMLAudioElement | null = null;
 let fadeTimer: number | null = null;
@@ -110,12 +151,12 @@ function attachGlobalListeners(): void {
     unlocked = true;
     window.removeEventListener('pointerdown', onUserGesture, true);
     window.removeEventListener('keydown', onUserGesture, true);
-    if (bgmVolume > 0 && targetEra > 0) {
-      if (activeAudio && activeEra === targetEra) {
+    if (bgmVolume > 0 && targetTrack) {
+      if (activeAudio && activeTrack === targetTrack) {
         activeAudio.volume = bgmVolume;
         void activeAudio.play().catch(() => {});
       } else {
-        startEraTrack(targetEra);
+        startTrack(targetTrack);
       }
     }
   };
@@ -130,13 +171,12 @@ function attachGlobalListeners(): void {
    */
 }
 
-function startEraTrack(era: number): void {
+function startTrack(trackId: BgmTrackId): void {
   if (!canPlayAudio()) return;
-  const clamped = clampEra(era);
-  const url = ERA_TRACKS[clamped];
+  const url = trackUrl(trackId);
   if (!url) return;
 
-  if (activeEra === clamped && activeAudio) {
+  if (activeTrack === trackId && activeAudio) {
     activeAudio.volume = bgmVolume;
     if (bgmVolume > 0 && activeAudio.paused) {
       void activeAudio.play().catch(() => {
@@ -148,27 +188,31 @@ function startEraTrack(era: number): void {
 
   stopFade();
   const prev = activeAudio;
+  const prevTrack = activeTrack;
   const prevTime = prev && Number.isFinite(prev.currentTime) ? prev.currentTime : 0;
+  const shouldSyncPhase = isEraTrack(prevTrack) && isEraTrack(trackId);
 
   const next = new Audio(url);
   next.loop = true;
   next.preload = 'auto';
   next.volume = prev ? 0 : bgmVolume;
 
-  const syncPhase = (): void => {
-    if (prev && prevTime > 0.05) {
-      try {
-        const dur = Number.isFinite(next.duration) && next.duration > 1 ? next.duration : LOOP_DURATION_SEC;
-        next.currentTime = prevTime % dur;
-      } catch {
-        // ignore seek before ready
+  if (shouldSyncPhase) {
+    const syncPhase = (): void => {
+      if (prev && prevTime > 0.05) {
+        try {
+          const dur = Number.isFinite(next.duration) && next.duration > 1 ? next.duration : LOOP_DURATION_SEC;
+          next.currentTime = prevTime % dur;
+        } catch {
+          // ignore seek before ready
+        }
       }
-    }
-  };
-  next.addEventListener('loadedmetadata', syncPhase, { once: true });
+    };
+    next.addEventListener('loadedmetadata', syncPhase, { once: true });
+  }
 
   activeAudio = next;
-  activeEra = clamped;
+  activeTrack = trackId;
 
   if (bgmVolume <= 0) {
     if (prev) {
@@ -191,7 +235,7 @@ function startEraTrack(era: number): void {
           next.volume = bgmVolume;
           return;
         }
-        // 1.4 秒等功率交叉淡化，实现同拍平滑跨时代切歌
+        // 1.4 秒等功率交叉淡化，实现平滑切歌
         fadingOutAudio = prev;
         const startVolume = prev.volume;
         const t0 = performance.now();
@@ -219,15 +263,23 @@ function startEraTrack(era: number): void {
   }
 }
 
-/** 同步当前对局时代对应的背景音乐（若时代未变则零开销直接返回） */
-export function syncBgmEra(era: number): void {
+function syncBgmTrack(trackId: BgmTrackId): void {
   if (!canPlayAudio()) return;
   attachGlobalListeners();
-  const clamped = clampEra(era);
-  targetEra = clamped;
+  targetTrack = trackId;
   if (bgmVolume <= 0) return;
-  if (activeEra === clamped && activeAudio) return;
-  startEraTrack(clamped);
+  if (activeTrack === trackId && activeAudio) return;
+  startTrack(trackId);
+}
+
+/** 同步当前对局时代对应的背景音乐（若时代未变则零开销直接返回） */
+export function syncBgmEra(era: number): void {
+  syncBgmTrack(`era:${clampEra(era)}`);
+}
+
+/** 同步当前对局状态对应的背景音乐（无双模式最后一波自动切为决战曲，其余按时代切曲） */
+export function syncBgmForState(state: GameState, owner?: PlayerId | null): void {
+  syncBgmTrack(bgmTrackForState(state, owner));
 }
 
 /** 实时调整背景音乐音量（0 = 静音暂停，>0 = 立即恢复并生效） */
@@ -241,13 +293,13 @@ export function setBgmVolume(volume: number): void {
     if (activeAudio) activeAudio.pause();
     return;
   }
-  if (activeAudio && activeEra === (targetEra || activeEra)) {
+  if (activeAudio && activeTrack === (targetTrack ?? activeTrack)) {
     activeAudio.volume = bgmVolume;
     if (activeAudio.paused) {
       void activeAudio.play().catch(() => {});
     }
-  } else if (targetEra > 0) {
-    startEraTrack(targetEra);
+  } else if (targetTrack) {
+    startTrack(targetTrack);
   }
 }
 
