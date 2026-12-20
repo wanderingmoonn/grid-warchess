@@ -6,7 +6,8 @@ import { bronzeMoves } from './combat-bronze.ts';
 import { ironMoves } from './combat-iron.ts';
 import { jointAction, type JointPose, type Missile } from './combat-joints.ts';
 
-const jointMoves = [...bronzeMoves, ...ironMoves];
+import { powderMoves } from './combat-powder.ts';
+const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
   'mill',
@@ -17,7 +18,26 @@ const fixedStructures = new Set([
   'keep',
   'camp2',
   'med_donjon',
+  'battery',
+  'gp_bastion',
+  'factory',
+  'camp3',
 ]);
+
+const missileRise: Record<Missile, number> = {
+  arrow: 24,
+  bolt: 4,
+  ballista: 4,
+  stone: 42,
+  javelin: 15,
+  boulder: 61,
+  round: 0,
+  ball: 12,
+  shell: 95,
+  grenade: 66,
+  rocket: 66,
+};
+const explosiveMissiles = new Set<Missile>(['ball', 'shell', 'rocket', 'grenade']);
 
 const models = [
   { id: 'anc_bronzesword', hit: 1.3, end: 2.34, scale: 0.3, fire: 1.16, interval: 0 },
@@ -41,6 +61,7 @@ export interface CombatFrame {
 
 export interface CombatPose {
   joints?: JointPose;
+  side?: number;
   turn?: number;
   kick?: number;
   fired?: number;
@@ -375,6 +396,24 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
+  function powderSmoke(x: number, y: number, t: number, size: number, seed: number) {
+    if (t < 0 || t > 0.86) return;
+    save(x, y);
+    for (let i = 0; i < 9; i++) {
+      const p = (t - i * 0.009) / 0.77;
+      if (p <= 0 || p >= 1) continue;
+      const drift = rnd(seed + i);
+      g.globalAlpha = 0.51 * (1 - p) ** 2;
+      circ(
+        size * (2 + drift * 13) * out(p),
+        size * ((rnd(seed + i + 9) - 0.55) * 9 * out(p) - 12 * p),
+        size * (1.1 + 5.5 * p),
+        i % 3 ? '#f4f0da' : '#bfc2b6',
+      );
+    }
+    end();
+  }
+
   function shot(
     id: number,
     a: { x: number; y: number },
@@ -383,16 +422,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     z: number,
     missile?: Missile,
   ) {
-    const rise =
-      (missile === 'boulder'
-        ? 61
-        : missile === 'bolt' || missile === 'ballista'
-          ? 4
-          : missile === 'stone'
-            ? 42
-            : missile === 'javelin'
-              ? 15
-              : [0, 0, 24, 91, 1, 92][id]) * z;
+    const rise = (missile ? missileRise[missile] : [0, 0, 24, 91, 1, 92][id]) * z;
     const dx = b.x - a.x,
       dy = b.y - a.y;
     const Y = (v: number) => a.y + dy * v - 4 * rise * v * (1 - v);
@@ -409,7 +439,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         const [x, y] = pos(v);
         save();
         g.globalAlpha = q * (id === 5 ? 0.5 : 0.76);
-        if (id === 5 || id === 3) {
+        if (id === 5 || (id === 3 && missile !== 'ball')) {
           circ(x, y - 2 * rnd(i + 26), z * (3 + (1 - q) * 9), id === 5 ? '#f4f0de' : '#63564884');
           if (id === 5 && i < 9) glow(x, y, 12 * z, '#ff902b');
         }
@@ -443,7 +473,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       ln('#d89d54', 2.3, -56, -0.4, 0, -0.4);
       poly('#dbbd7a', [-11, -4, 3, 0, -11, 4, -9, 0], ink);
     } else if (id === 2) arrow(0, 0, 0, 1);
-    if (id === 3) {
+    if (id === 3 && missile !== 'grenade') {
       circ(0, 0, 6, '#363538', '#edaa4e', 1.5);
       circ(-2, -2, 1.8, '#f3c385');
     }
@@ -451,7 +481,18 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       glow(0, 0, 14, '#ffb429');
       ln('#fffddd', 3, -22, 0, 0, 0);
     }
-    if (id === 5) {
+    if (missile === 'grenade') {
+      g.rotate(9 * u);
+      circ(0, 0, 7, '#343537', ink, 1.6);
+      ln('#ae8c51', 3, 3, -5, 6, -10);
+      glow(6, -10, 6, '#ffa62f');
+    } else if (missile === 'rocket') {
+      ln('#86532b', 3.3, -105, 0, -20, 0);
+      poly('#ffae41', [-29, -5, -68 - 10 * sin(70 * u), 0, -29, 5]);
+      ln(ink, 11, -33, 0, -6, 0);
+      ln('#d8dadd', 7, -33, 0, -6, 0);
+      poly('#dfb755', [-9, -6, 0, 0, -9, 6], ink);
+    } else if (id === 5) {
       {
         poly('#ff9d28', [-31, -5, -66 - 10 * sin(u * 150), 0, -30, 5]);
         poly('#ffffca', [-31, -3, -57, 0, -30, 3]);
@@ -491,6 +532,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     if (move) {
       const action = jointAction(move, t, tx, ty);
       pose.joints = action.pose;
+      pose.side = dir;
       ax = action.x;
       ay = action.y;
       if (action.water) {
@@ -595,13 +637,30 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       const age = t - hit - offset,
         dt = t - fire - offset;
       const b = { x: tx + (j ? 2 : 0), y: ty };
+      const explosive = move?.missile ? explosiveMissiles.has(move.missile) : !move && idx >= 3;
       if (move) {
         const origin = j ? move.second : move.origin;
         if (origin && dt >= 0) {
           const u = dt / (hit - fire);
-          if (u < 1.36) {
-            const x = origin[0] * (move.id === 'watermill' ? dir : 1);
-            shot(2, { x, y: origin[1] }, b, u, z, move.missile);
+          if (u < 1.36 || dt < 0.86) {
+            const { missile, id } = move;
+            const x = origin[0] * (id === 'watermill' || id === 'factory' ? dir : 1);
+            const a = { x, y: origin[1] };
+            if (id === 'battery') a.x += (dir - 1) * (j ? -1.2 : 2.4);
+            if (id === 'camp3') a.x += (dir - 1) * 8.2;
+            if (missile === 'round') {
+              a.x += 1.1;
+              a.y -= 1.9;
+            }
+            const mode = missile === 'round' ? 4 : missile === 'rocket' ? 5 : explosive ? 3 : 2;
+            if (u < 1.5) shot(mode, a, b, u, z, missile);
+            if (mode !== 2 && missile !== 'grenade') {
+              const tilt =
+                missile === 'shell' ? -0.96 : missile === 'rocket' ? -0.68 : missile === 'round' ? -0.15 : -0.3;
+              const size = missile === 'round' ? 0.53 : missile === 'rocket' ? 0.66 : 1;
+              flare(a.x, a.y, tilt, dt, z * size * 0.79);
+              powderSmoke(a.x, a.y, dt, size, 32 + j * 13);
+            }
           }
         }
       } else if (idx >= 2 && dt >= 0) {
@@ -625,7 +684,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       }
       if (age >= 0) {
         save(b.x, b.y, 0, (move?.missile === 'boulder' ? 1.28 : 0.72) * z);
-        burst(0, 0, age * 1.32, j * 31 + 8, !move && idx >= 3);
+        burst(0, 0, age * 1.32, j * 31 + 8, explosive);
         if (motion.surface === 'water' || motion.surface === 'timber') {
           // 从水线扬起的飞沫和桥面飞屑都有重力下落，受击主体仍由棋盘层显示。
           const water = motion.surface === 'water';
@@ -647,7 +706,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
             37,
             age * 1.38,
             motion.surface === 'earth' ? 24 : 13,
-            motion.surface === 'earth' || (!move && idx >= 3) ? 1.1 : 0.74,
+            motion.surface === 'earth' || explosive ? 1.1 : 0.74,
           );
         end();
       }

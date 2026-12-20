@@ -1,5 +1,16 @@
 // 各时代的动作参数只描述原画上的握点、步幅与出手节奏。时钟和目标来自已结算的战斗。
-export type Missile = 'stone' | 'arrow' | 'javelin' | 'bolt' | 'ballista' | 'boulder';
+export type Missile =
+  | 'stone'
+  | 'arrow'
+  | 'javelin'
+  | 'bolt'
+  | 'ballista'
+  | 'boulder'
+  | 'round'
+  | 'ball'
+  | 'shell'
+  | 'grenade'
+  | 'rocket';
 export interface JointMove {
   id: string;
   reach: number;
@@ -65,12 +76,29 @@ const ease = (n: number) => {
 };
 export function jointAction(m: JointMove, t: number, tx: number, ty: number) {
   const { id, hit, fire, end, reach } = m;
-  const water = id === 'boat' || id === 'anc_trireme' || id === 'tower_ship' || id === 'med_cog';
-  const cart = id === 'anc_chariot' || id === 'anc_standard' || id === 'med_siegetower' || id === 'med_wagon';
+  const water =
+    id === 'boat' ||
+    id === 'anc_trireme' ||
+    id === 'tower_ship' ||
+    id === 'med_cog' ||
+    id === 'gunboat' ||
+    id === 'gp_shipofline';
+  const cart =
+    id === 'anc_chariot' ||
+    id === 'anc_standard' ||
+    id === 'med_siegetower' ||
+    id === 'med_wagon' ||
+    id === 'gp_quartermaster' ||
+    id === 'engineer';
   const heavy = cart || water || id === 'anc_ram' || id === 'anc_elephant';
   // 长兵先撤手架平，再沿固定枪轴送出。军团前排用剑，仅后排持投枪。
   const spear =
-    id === 'spearman' || id === 'med_pikeman' || id === 'anc_hoplite' || id === 'militia' || id === 'anc_skirmisher';
+    id === 'halberdier' ||
+    id === 'spearman' ||
+    id === 'med_pikeman' ||
+    id === 'anc_hoplite' ||
+    id === 'militia' ||
+    id === 'anc_skirmisher';
   const height = id === 'anc_hoplite' ? 15 : 12;
   // 目标在画面正上/下方时先侧移让出身位，沿纵深的枪杆在屏幕上投影变短。
   const depth = spear ? 1 - ease(tx / (reach + 3)) : 0;
@@ -127,7 +155,8 @@ export function jointAction(m: JointMove, t: number, tx: number, ty: number) {
     };
   };
   const pulse = ease(t / 0.2) * (1 - ease((t - end + 0.4) / 0.4));
-  const stride = advance * 1.55 + retreat * 0.93;
+  const cavalry = id === 'hussar' || id === 'gp_cuirassier';
+  const stride = cavalry ? (1.48 * t) / hit : id === 'gp_dragoon' ? 0.75 * t : advance * 1.55 + retreat * 0.93;
   const swing = Math.sin(2 * Math.PI * stride) * pulse;
   const pose: JointPose = {
     front: arm(m.interval),
