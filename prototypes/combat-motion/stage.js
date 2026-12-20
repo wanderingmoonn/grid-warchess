@@ -5,8 +5,8 @@ const $ = (id) => document.getElementById(id),
   screenCtx = screenCanvas.getContext('2d', { alpha: false });
 const units = [
   ['剑士', '踏步斩', '铁器时代', 34, 1.3, 3.68],
-  ['骑兵', '长枪冲锋', '铁器时代', 48, 1.6, 3.98],
-  ['弓箭手', '抛射', '青铜时代', 26, 1.96, 3.94],
+  ['骑兵', '长枪冲锋', '铁器时代', 48, 1.04, 2.84],
+  ['弓箭手', '抛射', '青铜时代', 26, 1.79, 3.35],
   ['火炮', '曲射轰击', '火器时代', 62, 2.13, 4.42],
   ['坦克', '穿甲直射', '机械化时代', 76, 1.66, 4.04],
   ['导弹发射车', '双弹齐射', '信息化时代', 94, 2.51, 4.9],
@@ -37,7 +37,7 @@ let g = screenCtx,
   flat = false,
   wide = false,
   detail = true,
-  idx = 0,
+  idx = 1,
   clock = 0,
   playing = true,
   cycle = true,
@@ -489,84 +489,214 @@ function person(team, t, run = 0, step = 0, kind = 'guard', action = 0) {
   legs(step, run, dy, 10 + action * 5);
   save(0, -30 + dy, tilt);
   g.translate(0, 30);
-  if (kind === 'archer') {
-    box(-17, -67, 9, 34, leather, 2, ink);
-    for (let i = 0; i < 3; i++) {
-      ln('#453931', 1.4, -15 + i * 3, -55, -21 + i * 3, -75 + i * 2);
-      ln(white, 3, -19 + i * 3, -70 + i * 2, -21 + i * 3, -76 + i * 2);
-    }
-    const draw = s(0.44, 1.13, t) * (1 - s(1.19, 1.25, t));
-    const lift = fade(0.05, 0.76, 1.62, 2.34, t),
-      a = 0.32 - 0.79 * lift;
-    const x = 23 + 5 * draw,
-      y = -40 - 17 * lift;
-    arm(5, -51, x, y, team);
-    torso(team, t, run, true);
-    save(x, y, a);
-    const pull = -9 - draw * 21;
-    ln(ink, 4, -12, -32, 0, -18, 2, 0, 0, 18, -12, 32);
-    ln('#e5ac59', 2.3, -12, -32, 0, -18, 2, 0, 0, 18, -12, 32);
-    ln('#f9eed4', 1, -12, -32, pull, 0, -12, 32);
-    if (t < 1.22 || t > 3.3) arrow(pull + 44, 0, 0, 1);
-    end();
-    arm(-7, -51, x + cos(a) * pull - 7 * s(1.2, 1.3, t), y + sin(a) * pull - 7 * draw, team);
+  if (kind === 'guard') {
+    ln(ink, 4, 0, -14, 24, -83);
+    ln('#c49968', 2, 0, -14, 24, -83);
+    poly('#e1e6d4', [20, -79, 28, -94, 27, -77], ink, 1.3);
+  }
+  torso(team, t, run);
+  if (kind === 'guard') {
+    arm(5, -50, 15, -41, team);
+    shield(15, -40, team);
   } else {
-    if (kind === 'guard') {
-      ln(ink, 4, 0, -14, 24, -83);
-      ln('#c49968', 2, 0, -14, 24, -83);
-      poly('#e1e6d4', [20, -79, 28, -94, 27, -77], ink, 1.3);
-    }
-    torso(team, t, run);
-    if (kind === 'guard') {
-      arm(5, -50, 15, -41, team);
-      shield(15, -40, team);
-    } else {
-      const a = bladeAngle(t),
-        prep = fade(0.69, 1.1, 1.19, 1.33, t);
-      const x = 13 - 14 * prep + action * 5,
-        y = -42 - 27 * prep - 6 * action;
-      arm(3, -52, x - 9 * cos(a), y - 9 * sin(a), team);
-      sword(x, y, a);
-      arm(-8, -50, x, y, team);
-    }
+    const a = bladeAngle(t),
+      prep = fade(0.69, 1.1, 1.19, 1.33, t);
+    const x = 13 - 14 * prep + action * 5,
+      y = -42 - 27 * prep - 6 * action;
+    arm(3, -52, x - 9 * cos(a), y - 9 * sin(a), team);
+    sword(x, y, a);
+    arm(-8, -50, x, y, team);
   }
   poly('#82939c', [-15, -49, -12, -55, -6, -56, 0, -51, -2, -46, -12, -44], ink, 1.4);
   ln('#ecdfbf', 1.5, -14, -51, -8, -55, -3, -53);
   end();
 }
-function horse(t, run, step, thrust) {
+// 同一个搭箭点驱动手指、弓弦和箭尾。脱弦后，手指继续后移，弦独立回弹。
+const shaftLength = 53;
+function bowPose(t) {
+  const release = fireTime(2),
+    dt = t - release;
+  const open = fade(0.22, 0.93, release + 0.29, 2.27, t),
+    load = s(0.34, 1.03, t);
+  const lift = fade(0.1, 0.71, release + 0.35, 2.42, t);
+  const snap = s(release, release + 0.052, t);
+  const spring = dt > 0 ? Math.exp(-17 * dt) * sin(86 * dt) : 0;
+  const a = 0.57 - 0.95 * lift + 0.12 * bell(release, release + 0.31, t);
+  const x = 18 + 8 * lift + 8 * open + 1.6 * bell(release, release + 0.22, t),
+    y = -36 - 22 * lift - 16.5 * open;
+  const draw = load * (1 - snap),
+    pull = 10 + 30 * draw + 3 * spring;
+  const nock = [x - pull * cos(a), y - pull * sin(a)];
+  const V = fade(release, release + 0.095, release + 0.34, 2.26, t);
+  return {
+    x,
+    y,
+    a,
+    draw,
+    open,
+    spring,
+    nock,
+    fingers: [
+      mix(nock[0], -4 - 11 * V, snap * (1 - s(1.7, 2.47, t))),
+      mix(nock[1], -60 - 3 * V, snap * (1 - s(1.7, 2.47, t))),
+    ],
+    tip: [nock[0] + shaftLength * cos(a), nock[1] + shaftLength * sin(a)],
+  };
+}
+function archer(t, run, step) {
+  const {
+    x,
+    y,
+    a,
+    draw,
+    open,
+    spring,
+    nock,
+    tip,
+    fingers: [fx, fy],
+  } = bowPose(t);
+  const settle = bell(fireTime(2), fireTime(2) + 0.3, t);
+  const sway = -4 * open - 2 * settle,
+    dy = 0.85 * sin(t * 4) + run * 2 - 1.5 * open;
+  legs(step, run, dy, 10 + 6 * open);
+  save(sway, dy, -0.04 * open);
+  box(-17, -67, 9, 34, leather, 2, ink);
+  for (let i = 0; i < 3; i++) {
+    ln('#453931', 1.4, -15 + i * 3, -55, -21 + i * 3, -75 + i * 2);
+    ln(white, 3, -19 + i * 3, -70 + i * 2, -21 + i * 3, -76 + i * 2);
+  }
+  torso(red, t, run, true);
+  end();
+  const sx = sway + 7 + open * 2,
+    sy = -50 + dy - open * 5;
+  const [ex, ey] = joint(sx, sy, x, y, 17.6 - 1.5 * open, 17.6 - 1.5 * open, 1);
+  limb(sx, sy, ex, ey, 5.6, red[2], red[1]);
+  limb(ex, ey, x, y, 4.7, '#503323', '#c69358');
+  ln('#ffe0a4', 1.4, ex + 1, ey - 2, ex + 4, ey - 4);
+  save(x, y, a);
+  // 满弓时弓梢后掠，上下弓臂受力弯曲，松弦恢复原有弧度。
+  const wing = 10 + 9 * draw + 1.3 * spring,
+    h = 39 - 5 * draw;
+  for (const dir of [-1, 1]) {
+    const path = [0, 0, 1, dir * 10, -2 - 3 * draw, dir * 20, -wing - 1, dir * (h - 4), -wing, dir * h];
+    ln(ink, 5, ...path);
+    ln('#c18442', 3.1, ...path);
+    ln('#ffdb82', 1.25, ...path);
+    ln(gold, 3.5, -wing - 1, dir * (h - 3), -wing, dir * h);
+  }
+  ln(ink, 4, 0, -5, 0, 5);
+  end();
+  for (const dir of [-1, 1]) {
+    const X = x - wing * cos(a) - dir * h * sin(a),
+      Y = y - wing * sin(a) + dir * h * cos(a);
+    ln('#543d2c', 1.9, X, Y, ...nock);
+    ln('#fff5ce', 0.9, X, Y, ...nock);
+  }
+  if (t < fireTime(2) || t > 3.08) arrow(...tip, a, 1);
+  hand(x, y);
+  const rearX = sway - 7,
+    rearY = -50 + dy;
+  const elbowX = mix(-7, -27, open) - 4 * settle,
+    elbowY = mix(-35, -56, open) - 3 * settle;
+  limb(rearX, rearY, elbowX, elbowY, 6.3, red[2], red[1]);
+  limb(elbowX, elbowY, fx, fy, 5.4, '#62432e', '#bc804c');
+  hand(fx, fy);
+  ln('#e5b46a', 1.6, elbowX + 3, elbowY - 3, elbowX + 5, elbowY + 1);
+}
+// 踏地、腾空、前蹄接地、收腿由同一段冲刺距离驱动，镜头不预先追赶。
+function charge(t) {
+  const hit = units[1][4],
+    u = ramp(0.27, hit, t),
+    p = u * u * (1.85 - 0.85 * u);
+  const brace = bell(hit, hit + 0.23, t),
+    rise = bell(hit + 0.08, hit + 0.58, t);
+  return {
+    travel: p,
+    drift: -11 * bell(0, 0.44, t) + 12 * brace - 34 * s(hit + 0.18, hit + 0.65, t),
+    phase: p * 2.34 + 0.18,
+    run: fade(0.23, 0.47, hit - 0.025, hit + 0.18, t),
+    crouch: bell(0.01, 0.42, t),
+    brace,
+    rise,
+    thrust: fade(0.18, 0.77, hit + 0.11, hit + 0.74, t),
+  };
+}
+// 反解每轮前、后蹄落地的时刻。蹄声和扬尘共用同一组时标。
+let strikes;
+function hoofTimes() {
+  if (strikes) return strikes;
+  strikes = [];
+  for (const target of [0.45, 0.545, 1, 1.095, 1.45, 1.545, 2, 2.095, 2.45]) {
+    let lo = 0.27,
+      hi = units[1][4];
+    for (let n = 0; n < 15; n++) {
+      const mid = (lo + hi) / 2;
+      if (charge(mid).phase < target) lo = mid;
+      else hi = mid;
+    }
+    strikes.push(hi);
+  }
+  return strikes;
+}
+function horse(t) {
+  const { phase, run, crouch, brace, rise, thrust } = charge(t);
+  const hit = units[1][4];
   const hair = '#3d2d2b',
     coat = '#a95633',
     lit = '#d48b4e',
-    bob = run * sin(step * 2) * 2;
+    stride = TAU * phase;
+  const bob = 5 * crouch + run * (4 * cos(stride - 0.4) - 1.5) + 4 * brace - 4 * rise + 0.65 * sin(5 * t);
+  const pitch = 0.09 * crouch + run * 0.115 * sin(stride) - 0.195 * rise + 0.095 * brace;
+  function mount() {
+    save(0, bob - 39, pitch);
+    g.translate(0, 39);
+  }
   function pair(side) {
     for (const front of [-1, 1]) {
-      const a = step + (side ? 0 : PI) + front * 0.81,
-        lift = max(0, cos(a)) ** 2;
-      const x = front * 29,
-        y = -35 + bob,
-        foot = x + front * 6 + run * 21 * sin(a),
-        fy = -5 - run * 17 * lift;
-      const [jx, jy] = joint(x, y, foot, fy, 19, 18, front);
-      const c = side ? coat : '#643524';
-      limb(x, y, jx, jy, front === 1 ? 7 : 9, c, side ? lit : coat);
-      limb(jx, jy, foot, fy, 4.3, hair, c);
-      ln('#e3b677', 4, foot, fy, foot + 1, fy + 2);
-      poly(hair, [foot - 3, fy, foot + 2, fy, foot + 6, fy + 5, foot - 3, fy + 5], ink, 1);
+      // 一侧两蹄先后着地，支撑相反向扫过，抬蹄时经膝、跗关节向前收回。
+      const offset = (front > 0 ? 0.45 : 0) + (side ? 0.095 : 0),
+        cycle = (phase + offset) % 1;
+      const stance = cycle < 0.34,
+        swing = ramp(0.34, 1, cycle);
+      const sweep = stance ? 1 - (2 * cycle) / 0.34 : -1 + 2 * ease(swing);
+      const x = front * 26 * cos(pitch),
+        y = -37 + bob + front * 26 * sin(pitch);
+      const lift = sin(PI * swing);
+      const retreat = ramp(hit + 0.15, hit + 0.71, t);
+      const hoofStep = s(0.06 + 0.24 * side, 0.67 + 0.24 * side, retreat);
+      const reset = front < 0 ? 34 * (s(hit + 0.18, hit + 0.65, t) - hoofStep) : 0;
+      const foot =
+        front * 29 + (side ? 4 : -4) + run * (18 * sweep + front * 3) + front * (brace * 9 + 5 * rise) + reset;
+      const fy = -5 - run * lift * (front > 0 ? 19 : 15) - (front > 0 ? 13 * rise : 8 * sin(hoofStep * PI));
+      const c = side ? coat : '#6a3524',
+        toe = run * lift * (front > 0 ? -5 : 5);
+      const [jx, jy] = joint(x, y, foot + toe, fy - 7, 18, 16, -front);
+      limb(x, y, jx, jy, front > 0 ? 7 : 9, c, side ? lit : coat);
+      limb(jx, jy, foot + toe, fy - 7, 4.6, hair, c);
+      limb(foot + toe, fy - 7, foot, fy + 1, 3.8, hair, '#e1ad6e');
+      save(foot, fy, -toe * 0.1);
+      poly(hair, [-3, 0, 2, 0, 6, 5, -3, 5], ink, 1.1);
+      end();
     }
   }
   pair(0);
-  save(0, bob);
-  const tail = sin(t * 9) * 5 - run * 16;
-  poly(hair, [-29, -48, -45, -43, -65, -14 - tail, -54, -17 - tail, -59, -10 - tail, -38, -23, -29, -38], ink);
+  mount();
+  const tail = -13 + 5 * sin(t * 6) + run * (20 + 4 * sin(stride)),
+    tr = -44 - run * 23;
+  poly(
+    hair,
+    [-28, -49, -47, -45, tr - 7, -27 - tail, tr + 4, -29 - tail, tr, -23 - tail, -40, -30, -30, -38],
+    ink,
+  );
+  ln('#75422c', 1.7, -34, -46, -45, -40, tr, -29 - tail);
   oval(-3, -39, 39, 17, coat, ink, 1.8);
   circ(-27, -39, 16, coat);
   oval(24, -40, 15, 17, coat);
   poly(lit, [-40, -43, -35, -51, -20, -54, 18, -52, 29, -55, 21, -48, -28, -45]);
   end();
   pair(1);
-  save(0, bob);
-  save(24, -39, -0.05 + run * 0.06 * sin(step));
+  mount();
+  save(24, -39, -0.08 + 0.265 * run + 0.115 * run * sin(stride - 0.86) - 0.1 * rise);
   poly(
     coat,
     [-11, -5, 5, -29, 16, -39, 30, -38, 31, -27, 43, -14, 40, -7, 33, -7, 17, -17, 13, 1, 4, 12],
@@ -586,26 +716,33 @@ function horse(t, run, step, thrust) {
   poly(red[2], [-28, -50, 10, -51, 11, -32, -13, -23, -30, -30], ink, 1.8);
   poly(red[1], [-26, -47, 7, -47, 6, -33, -12, -28, -27, -32], gold, 1.4);
   ln(white, 2, -18, -36, -13, -32, -8, -36);
-  save(-6, -50, 0.15 * thrust + 0.06 * run, 0.88);
+
+  const lean = 0.06 + 0.36 * thrust + 0.07 * run * sin(stride - 1.3) - 0.33 * brace - 0.22 * rise;
+  save(-6, -50 - run * (3 + 2 * cos(stride - 0.8)), lean, 0.88);
   g.translate(0, 31);
   torso(red, t, run);
   limb(-3, -31, 13, -21, 7, steel, '#d6dccc');
   limb(13, -21, 4, -5, 5, '#394451', steel);
   ln(ink, 6, 4, -4, 10, -3);
-  arm(0, -52, 20, -42, red);
-  save(20, -42, -0.58 + 0.48 * thrust);
+  // 右手前递，枪杆在落点前压平，收枪过程跟随身体后仰。
+  const drive = fade(0.75, 1.025, 1.075, 1.32, t);
+  const gripX = 13 + drive * 12 - 5 * brace,
+    gripY = -41 + 5 * drive;
+  arm(0, -52, gripX, gripY, red);
+  const aim = -0.61 + 0.72 * thrust - 0.08 * run * (1 - drive) + 0.04 * sin(stride) * run - 0.1 * rise;
+  save(gripX, gripY, aim - lean - pitch);
   ln(ink, 5, -42, 0, 91, 0);
   ln('#d6a258', 3, -42, 0, 91, 0);
   poly('#dadeca', [87, -5, 111, 0, 88, 5, 83, 0], ink, 1.4);
   poly('#758b9e', [86, 0, 109, 0, 88, 4]);
-  poly(red[1], [84, -1, 83, 9, 55, 14 + 3 * sin(t * 8), 64, 8, 51, 7, 70, 3], red[3]);
+  poly(red[1], [84, -1, 83, 9, 55, 14 + 3 * sin(t * 16), 64, 8, 51, 7, 70, 3], red[3]);
   end();
   shield(-7, -40, red);
   end();
   end();
 }
 function arrow(x, y, a, sz) {
-  save(x, y, a, sz);
+  save(x, y, a, (sz * shaftLength) / 45, sz);
   ln('#382d23', 2, -45, 0, 0, 0);
   ln('#fbe4aa', 0.7, -43, -1, -3, -1);
   poly('#d4ddda', [-9, -4, 2, 0, -9, 4, -6, 0], ink);
@@ -662,6 +799,75 @@ function stripe(x, y, w, h) {
   box(x, y + 1, w, 1.5, red[0]);
   box(x + w * 0.4, y, 2.6, h, white);
 }
+// 在炮座上建立刚体坐标系。炮管、炮盾、舱盖和天线共用同一转角。
+function bearing(t) {
+  const slew = s(0.24, 1.14, t),
+    settle = 0.034 * bell(1.04, 1.25, t);
+  return -1.18 + 1.14 * slew + settle - 0.2 * s(2.56, 3.48, t);
+}
+function turret(t, kick) {
+  const yaw = bearing(t);
+  const xy = (x, y, h = 0) => [x * cos(yaw) - y * sin(yaw), x * sin(yaw) + y * cos(yaw) - h];
+  const p = (pairs, h) => pairs.map(([x, y]) => xy(x, y, h));
+  const rim = [
+    [-27, -10],
+    [-21, -15],
+    [14, -15],
+    [24, -9],
+    [24, 9],
+    [12, 15],
+    [-21, 15],
+    [-27, 10],
+  ];
+  const lid = rim.map(([x, y]) => [x * 0.9, y * 0.84]);
+  const low = p(rim, -6),
+    high = p(lid, 9);
+  save(-4, -49);
+  oval(0, 9, 25, 9, '#253637', ink, 1.7);
+  oval(0, 6, 23, 8, '#7d8664', ink, 1.3);
+  const [rx, ry] = xy(-19, -6, 7);
+  ln(ink, 1.6, rx, ry, rx - 4 - 3 * kick, ry - 27);
+  circ(rx - 4 - 3 * kick, ry - 27, 1.75, red[0]);
+  // 炮轴长度固定；只在发射后沿滑轨退入炮盾。
+  save(0, 0, yaw);
+  g.translate(-kick * 8, 0);
+  box(12, -4, 69, 8, grad(0, -4, 0, 4, '#bcc4aa', '#60725e', '#304441'), 1, ink, 1.7);
+  box(69, -6, 13, 12, oliveDk, 2, ink, 1.5);
+  ln(oliveLt, 2, 71, -4, 80, -4);
+  box(78, -3, 3, 6, ink);
+  for (const x of [34, 38, 63]) ln(ink, 1.2, x, -4, x, 4);
+  end();
+  for (let i = 0; i < rim.length; i++) {
+    const j = (i + 1) % rim.length;
+    if (low[i][0] <= low[j][0]) continue;
+    poly(
+      i === 5 ? '#4f6452' : i === 3 ? '#394735' : '#384d45',
+      [...low[i], ...low[j], ...high[j], ...high[i]],
+      ink,
+      1.5,
+    );
+  }
+  poly(oliveLt, high.flat(), ink, 1.65);
+  save(0, -9, yaw);
+  poly('#738568', [-23, -7, -17, -11, 10, -11, 18, -6, 16, 7, 10, 11, -17, 11, -23, 7]);
+  ln('#c6c999', 1.2, -23, -7, -17, -11, 11, -11, 18, -6);
+  box(-21, -10, 11, 20, red[1], 1);
+  box(-17, -10, 3, 20, white);
+  box(-8, -9, 16, 16, oliveDk, 3, ink, 1.2);
+  circ(0, -2, 6.6, '#8a9675', ink, 1);
+  ln('#d2cd98', 1.2, -4, -5, 1, -7);
+  ln(ink, 1.5, -2, 0, 2, 0);
+  box(10, -7, 4, 11, ink, 1);
+  box(11, -5, 2, 6, '#98dfd8');
+  for (let i = 0; i < 4; i++) ln('#354740', 1.5, -8 + i * 4, 8, -9 + i * 4, 10);
+  end();
+  save(0, 0, yaw);
+  poly('#506454', [16, -11, 24, -9, 31, -6, 31, 6, 22, 9, 16, 7], ink, 1.5);
+  poly('#a7af85', [17, -10, 23, -8, 30, -5, 23, -3, 16, -5]);
+  ln(ink, 1.25, 24, -8, 24, 7);
+  end();
+  end();
+}
 function tank(t, kick, roll) {
   box(-52, -25, 107, 24, '#212e30', 12, ink, 2);
   for (let j = -4; j <= 4; j++) wheel(j * 10.6, -11, 8.5, roll);
@@ -676,27 +882,7 @@ function tank(t, kick, roll) {
   for (let k = 0; k < 4; k++) ln(ink, 1.4, -43 + k * 4, -29, -42 + k * 4, -23);
   stripe(7, -27, 8, 10);
   circ(51, -30, 3.4, '#ffe7a1', ink);
-  ln(ink, 1.6, -26, -47, -30 - 3 * sin(t * 8) * kick, -80);
-  circ(-30 - 3 * sin(t * 8) * kick, -80, 1.5, red[0]);
-  const aim = s(0.46, 1.12, t),
-    a = -0.27 + 0.23 * aim - 0.08 * kick;
-  save(8, -48, a, 0.56 + 0.44 * aim, 1);
-  g.translate(-kick * 13, 0);
-  box(0, -4, 66, 8, grad(0, -4, 0, 4, '#a9b09b', '#667761', '#304441'), 1, ink, 1.6);
-  box(55, -6, 15, 12, oliveDk, 2, ink, 1.6);
-  ln(oliveLt, 2, 57, -4, 68, -4);
-  for (let x of [21, 25, 49]) ln(ink, 1, x, -4, x, 4);
-  end();
-  save(-4 * (1 - aim), 0);
-  hull(-30, -56, 48, 17, '#607457', '#a7af87');
-  poly(oliveDk, [18, -55, 27, -62, 34, -45, 24, -38, 18, -39], ink, 1.6);
-  ln('#9da880', 2, 21, -54, 26, -43);
-  box(-21, -67, 23, 6, '#536456', 2, ink, 1.6);
-  box(0, -61, 10, 4, ink);
-  box(1, -61, 6, 2, '#94dcdf');
-  stripe(-23, -54, 17, 13);
-  ln('#e9dbac', 2, 2, -51, 10, -47, 2, -43);
-  end();
+  turret(t, kick);
   end();
 }
 function missile(x, y, a, z = 1) {
@@ -738,11 +924,11 @@ function launcher(t, kick, roll) {
   end();
   end();
 }
-function actor(id, t, walk, step, kick, icon = false) {
+function actor(id, t, walk, step, kick) {
   const wind = fade(0.75, 1.24, 1.5, 1.94, t);
   if (id === 0) person(red, t, walk, step, 'sword', wind);
-  if (id === 1) horse(t, walk, step, icon ? 0.74 : fade(0.53, 1.38, 1.87, 2.72, t));
-  if (id === 2) person(red, t, walk, step, 'archer');
+  if (id === 1) horse(t);
+  if (id === 2) archer(t, walk, step);
   if (id === 3) cannon(t, kick, step);
   if (id === 4) tank(t, kick, step);
   if (id === 5) launcher(t, kick, step);
@@ -753,7 +939,7 @@ function marks(id) {
   return id === 5 ? [hit, hit + 0.32] : [hit];
 }
 function fireTime(id) {
-  return [1.16, 1.37, 1.22, 1.13, 1.43, 1.18][id];
+  return [1.16, 0.93, 1.28, 1.13, 1.43, 1.18][id];
 }
 function shadow(x, y, width) {
   oval(x + width * 0.25, y, width * 1.26, width * 0.28, '#0d222735');
@@ -891,7 +1077,7 @@ function arc(x, y, t) {
   end();
 }
 function shot(id, a, b, u, z, j) {
-  const rise = [0, 0, 69, 91, 4, 92][id] * z;
+  const rise = [0, 0, 38, 91, 4, 92][id] * z;
   const dx = b.x - a.x,
     dy = b.y - a.y;
   const Y = (v) => a.y + dy * v - 4 * rise * v * (1 - v);
@@ -977,17 +1163,26 @@ function scene(id, t) {
   const tx = X + range,
     ty = Y;
 
-  const approach = id === 0 ? s(0.48, 1.24, t) : id === 1 ? ramp(0.22, 1.57, t) ** 1.55 : s(0.04, 0.77, t);
-  const back = id === 1 ? s(1.7, 2.37, t) : s(hit + 0.2, hit + 1.04, t);
+  const gallop = id === 1 ? charge(t) : null;
+  const approach = id === 0 ? s(0.48, 1.24, t) : s(0.04, 0.77, t);
+  const back = s(hit + 0.2, hit + 1.04, t);
   const A = X - range,
     z1 = z * (id === 1 ? 0.92 : 1);
-  const advance = melee ? range * 2 - z1 * (id === 1 ? 132 : 75) : half * 1.08;
-  const ax = A + advance * approach * (1 - back * (melee ? (id === 0 ? 0.62 : 0.33) : 0)),
+  const advance = melee ? range * 2 - z1 * (id === 1 ? 137 : 75) : half * 1.08;
+  const riderX = (when) => {
+    const m = charge(when);
+    return A + advance * m.travel + z1 * m.drift;
+  };
+  const ax = gallop ? riderX(t) : A + advance * approach * (1 - back * (id === 0 ? 0.62 : 0)),
     ay = Y;
-  const walk = melee
-    ? fade(0.21, 0.53, hit - 0.09, hit + 0.14, t) + 0.62 * bell(hit + 0.2, hit + 0.97, t)
-    : 0.65 * bell(0, 0.78, t);
-  const step = melee ? t * (id === 1 ? 16 : 19) : (ax - A) / z / 11;
+  const walk = gallop
+    ? gallop.run
+    : melee
+      ? fade(0.21, 0.53, hit - 0.09, hit + 0.14, t) + 0.62 * bell(hit + 0.2, hit + 0.97, t)
+      : id === 2
+        ? 0.7 * bell(0, 0.53, t)
+        : 0.65 * bell(0, 0.78, t);
+  const step = melee ? t * 19 : (ax - A) / z / 11;
   let kick = 0;
   for (const m of marks(id)) {
     const q = t - fire - (m - hit);
@@ -1001,10 +1196,11 @@ function scene(id, t) {
     }
     if (big && blast > 0) shake += Math.exp(-10 * blast) * 5;
   }
-  const focus = detail && !wide ? fade(0.25, hit - 0.04, last + 0.23, duration - 0.12, t) : 0;
+  const focus =
+    detail && !wide ? fade(gallop ? 0.71 : 0.25, gallop ? 1.27 : hit - 0.04, last + 0.3, duration - 0.12, t) : 0;
   const zoom = 1 + focus * (melee ? 0.18 : 0.098);
   save(X + sin(t * 177) * shake, Y + cos(t * 109) * shake * 0.8, 0, zoom);
-  g.translate(-X - focus * range * (melee ? 0.71 : 0.11), -Y + focus * half * 0.36);
+  g.translate(-X - focus * range * (gallop ? 0.56 : melee ? 0.71 : 0.11), -Y + focus * half * 0.36);
   g.drawImage(ground, -40, -45, W + 390, H + 90);
   for (const [x, y, k] of ripples) {
     const q = 0.5 + 0.5 * sin(t * 2 + k);
@@ -1030,7 +1226,14 @@ function scene(id, t) {
     }
     end();
   }
-  if (detail)
+  if (detail && gallop) {
+    for (const tt of hoofTimes()) {
+      const q = t - tt;
+      if (q >= 0 && q < 0.68) dust(riderX(tt) - 24 * z, ay, q * 1.42, 8, 0.84 * z, round(tt * 100));
+    }
+    if (age > 0) dust(tx - 100 * z, ay, age, 17, z);
+  }
+  if (detail && !gallop)
     for (let j = 0; j < 11; j++) {
       let q = t - (0.23 + j * (melee ? 0.093 : 0.042));
       if (q > 0 && q < 0.85) dust(ax - 23 * z - q * 78 * z, ay, q, 5, z * (id === 1 ? 0.84 : 0.46), j * 33);
@@ -1062,7 +1265,11 @@ function scene(id, t) {
   end();
   if (id === 1 && detail && walk > 0.2) {
     save(ax, ay, 0, z1);
-    for (let i = 0; i < 5; i++) ln('#fff0b890', 1.3, -40, -19 - i * 8, -60 - 25 * rnd(i), -18 - i * 8);
+    g.globalAlpha = walk * ramp(0.31, 0.88, t);
+    for (let i = 0; i < 8; i++) {
+      const L = 28 + rnd(i) * 43;
+      ln('#fff0b89c', 1.25, -44, -20 - i * 7, -44 - L, -17 - i * 7);
+    }
     end();
   }
   if (id >= 2)
@@ -1071,21 +1278,21 @@ function scene(id, t) {
         u = dt / (hit - fire);
       const f = rack(fire + j * 0.32),
         offset = j ? 1 : -14;
-      const a =
-        id === 2
-          ? { x: ax + 41 * z, y: ay - 64 * z }
-          : id === 3
-            ? { x: ax + 40 * z, y: ay - 59 * z }
-            : id === 4
-              ? { x: ax + 78 * z, y: ay - 51 * z }
-              : {
-                  x: ax + (-33 + (j ? 62 : 69) * cos(f) - offset * sin(f)) * z,
-                  y: ay + (-32 + (j ? 62 : 69) * sin(f) + offset * cos(f)) * z,
-                };
+      const tip = id === 2 ? bowPose(fire).tip : null;
+      const a = tip
+        ? { x: ax + tip[0] * z, y: ay + tip[1] * z }
+        : id === 3
+          ? { x: ax + 40 * z, y: ay - 59 * z }
+          : id === 4
+            ? { x: ax + (82 * cos(bearing(fire)) - 4) * z, y: ay + (82 * sin(bearing(fire)) - 49) * z }
+            : {
+                x: ax + (-33 + (j ? 62 : 69) * cos(f) - offset * sin(f)) * z,
+                y: ay + (-32 + (j ? 62 : 69) * sin(f) + offset * cos(f)) * z,
+              };
       const b = { x: tx + (j ? 20 : 0) * z, y: ty - (big ? 29 : 41) * z };
       if (u >= 0 && u <= 1.8) shot(id, a, b, u, z, j);
       if (detail && big) {
-        flare(a.x, a.y, id === 5 ? f + PI : id === 4 ? 0 : -0.55, dt, z * (id === 5 ? 0.55 : 1));
+        flare(a.x, a.y, id === 5 ? f + PI : id === 4 ? bearing(fire) : -0.55, dt, z * (id === 5 ? 0.55 : 1));
         dust(a.x, a.y, dt, 17, 0.66 * z);
         dust(ax, ay, dt, 15, z);
       }
@@ -1111,7 +1318,13 @@ function scene(id, t) {
   const conceal = detail && id === 0 ? fade(0.85, 1.1, 1.5, 1.77, t) : 0;
   save();
   g.globalAlpha = 1 - conceal;
-  hp(ax, ay - z * (id === 1 ? 126 : id === 5 ? 112 : id === 3 ? 85 : 100), z, red, 1);
+  hp(
+    ax,
+    ay - z * (id === 1 ? 132 : id === 5 ? 112 : id === 4 ? 146 : id === 2 ? 129 : id === 3 ? 85 : 100),
+    z,
+    red,
+    1,
+  );
   end();
   // 各片段使用独立靶兵，重武器片段的示例伤害等于剩余耐久。
   let health = 1;
@@ -1173,16 +1386,25 @@ function soundtrack(id, full = true) {
       synth(t + 0.1 + rnd(j) * 0.68, 0.12, 700 + rnd(j) * 1051, 210, 0.079 * vol, 0.58, 0.7);
   }
   if (full) {
-    if (id < 2)
-      for (let i = 0; i < (id === 1 ? 11 : 4); i++) thud(0.23 + i * (id === 1 ? 0.115 : 0.23), 0.57 + i * 0.046);
+    if (id === 0) for (let i = 0; i < 4; i++) thud(0.23 + i * 0.23, 0.57 + i * 0.046);
+    if (id === 1) {
+      hoofTimes().forEach((time, i) => thud(time, 0.6 + i * 0.06));
+      synth(0.41, 0.65, 270, 71, 0.32, 0.93, 0.23, 1.4, 0.49);
+      thud(M + 0.29, 0.61);
+      thud(M + 0.49, 0.48);
+    }
     if (id === 2) {
-      synth(0.4, 0.83, 142, 392, 0.087, 0.52, 0.08, 1, 0.32);
-      synth(F, 0.21, 720, 123, 0.29, 0.18, 0.73);
+      synth(0.3, 0.97, 124, 380, 0.14, 0.6, 0.08, 0.83, 0.48);
+      synth(F, 0.27, 610, 99, 0.41, 0.19, 0.73);
+      synth(F, 0.08, 1700, 420, 0.17, 0.78, 0.77);
     }
     if (id >= 3) {
       synth(0.05, 0.87, 62, 85, 0.22, 0.48, 0.053, 1, 0.16);
       for (let i = 0; i < 6; i++) thud(0.12 + i * 0.089, 0.27);
-      if (id !== 3) synth(0.52, 0.64, 154, 310, 0.064, 0.2, 0.15, 0.4, 0.14);
+      if (id === 4) {
+        synth(0.24, 0.95, 110, 253, 0.083, 0.31, 0.13, 0.47, 0.16);
+        thud(1.17, 0.68);
+      } else if (id === 5) synth(0.52, 0.64, 154, 310, 0.064, 0.2, 0.15, 0.4, 0.14);
     }
     for (const m of marks(id)) {
       let t = F + m - M;
@@ -1204,6 +1426,8 @@ const svg = (path) =>
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
   path +
   '"/></svg>';
+const revised = [1, 2, 4];
+let trio = true;
 const sounds = new Map();
 let audioCtx, source;
 function stopSound() {
@@ -1286,7 +1510,7 @@ function ui() {
   $('replay').innerHTML = svg('M4 4v6h6 M4 10a8 8 0 1 1 1 7') + '<span>重播</span>';
   $('mode').innerHTML =
     svg('M16 3l4 4-4 4M20 7H7a4 4 0 0 0-4 4 M8 21l-4-4 4-4M4 17h13a4 4 0 0 0 4-4') +
-    (cycle ? '六兵轮播' : '单兵循环');
+    (trio ? '三兵轮播' : cycle ? '六兵轮播' : '单兵循环');
   $('speed').textContent = speed + '×';
   $('zoom').innerHTML =
     svg(wide ? 'M8 4v4H4m16 0h-4V4m0 16v-4h4M4 16h4v4' : 'M4 9V4h5M15 4h5v5m0 6v5h-5M9 20H4v-5') +
@@ -1303,6 +1527,7 @@ function ui() {
 function choose(i) {
   then = performance.now();
   idx = (i + 6) % 6;
+  if (!revised.includes(idx)) trio = false;
   clock = 0;
   playing = true;
   ui();
@@ -1344,9 +1569,9 @@ for (let i = 0; i < 6; i++) {
   $('units').appendChild(b);
   b.onclick = () => choose(i);
   init(b.firstChild.getContext('2d'));
-  let n = [1.61, 1.13, 1.62, 1.69, 1.39, 1.29][i];
-  save([105, 85, 104, 116, 103, 114][i], 151, 0, n);
-  actor(i, [0.26, 1.3, 0.96, 0.2, 1, 0.68][i], 0, 0, 0, true);
+  let n = [1.61, 1.13, 1.37, 1.69, 1.39, 1.29][i];
+  save([105, 82, 92, 116, 103, 114][i], 151, 0, n);
+  actor(i, [0.26, 1.01, 1.1, 0.2, 1.28, 0.68][i], 0, 0, 0);
   end();
 }
 $('play').onclick = pause;
@@ -1360,7 +1585,14 @@ $('sound').onclick = () => {
   syncSound();
 };
 $('mode').onclick = () => {
-  cycle = !cycle;
+  if (trio) {
+    trio = false;
+    cycle = false;
+  } else if (!cycle) cycle = true;
+  else {
+    trio = true;
+    if (!revised.includes(idx)) choose(revised[0]);
+  }
   ui();
 };
 $('iso').onclick = () => view(false, wide);
@@ -1418,7 +1650,8 @@ function animate(now) {
   then = now;
   if (playing && !document.hidden) {
     clock += dt * speed;
-    if (clock >= units[idx][5]) choose(idx + (cycle ? 1 : 0));
+    if (clock >= units[idx][5])
+      choose(trio ? revised[(revised.indexOf(idx) + 1) % revised.length] : idx + (cycle ? 1 : 0));
     else draw();
   }
   requestAnimationFrame(animate);
