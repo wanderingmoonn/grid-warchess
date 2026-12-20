@@ -515,6 +515,9 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
  * 留在那边，因为它们是**解码**的一部分：不修根本拼不出 `GameState`。
  */
 export function finishDecode(s: GameState): GameState {
+  if (s.config?.campaignV2 && !s.config.campaignEconomy && s.mineSites?.length) {
+    s.config.campaignEconomy = 'mines';
+  }
   // 顺序和原来 `loadMatch` 里手写的一致（改名 → 兵种表 → 扩展 id → 选卡池 → 摘兵种）
   normalizePlayerNames(s);
   if (s.unitTypes) {

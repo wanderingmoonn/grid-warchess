@@ -6,7 +6,7 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
-import { campaignEconomyGold } from './campaign-mines.ts';
+import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { abilityById, abilityNames } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
@@ -370,11 +370,13 @@ export function describeUnit(
         })
         .join(' · ');
       lines.push(`基础产出（金币，按所站地形）：${parts}`);
-      lines.push(s.config.campaignV2 && def.category === 'economy'
-        ? `战役2.0 · 上表为折算后产金。临水奖励先加 ${CONFIG.riverTradeBonus} 金，连同常规收入减半，矿金另计。`
-        : `相邻水域额外 +${CONFIG.riverTradeBonus} 金`);
+      if (riverEconomy(s.config)) lines.push('战役2.0 · 表中为基础产金，相邻水域时翻倍。');
+      else if (s.config.campaignV2 && def.category === 'economy') {
+        lines.push(`旧版战役2.0 · 临水先加 ${CONFIG.riverTradeBonus} 金，再将常规收入减半，矿金另计。`);
+      } else lines.push(`相邻水域额外 +${CONFIG.riverTradeBonus} 金`);
     } else if (def.income) {
       lines.push(`基础产出 ${campaignEconomyGold(s.config, def, def.income)} 金（未计扩展加成）`);
+      if (riverEconomy(s.config)) lines.push('相邻水域时产金翻倍。');
     }
   }
 
@@ -453,8 +455,11 @@ export const ELEMENT_EFFECT: Partial<Record<Element, string>> = {
 };
 
 /** 地形说明，直接给面板用。传了 state 才会算高度（高度是扩展给的）。 */
-export function describeTerrain(t: Terrain, s?: GameState): string[] {  const info = TERRAIN_INFO[t];
-  const lines = [`进入消耗：${info.cost}`, `防御：${info.defense}`, info.note];
+export function describeTerrain(t: Terrain, s?: GameState): string[] {
+  const info = TERRAIN_INFO[t];
+  const note = t === 'water' && s && riverEconomy(s.config)
+    ? '相邻的经济单位和经济建筑产金翻倍。多格水域不叠加。' : info.note;
+  const lines = [`进入消耗：${info.cost}`, `防御：${info.defense}`, note];
 
   if (s && heightRuleOn(s)) {
     const h = heightOfTerrain(s, t);

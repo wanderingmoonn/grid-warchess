@@ -197,6 +197,8 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
  * 那一层的迁移。改这一处之前，先读 `docs/SAVE-COMPAT.md` 第一节的适用范围。
  */
 function configForReplaySetup(config: MatchConfig): MatchConfig {
+  // 仅种子战报没有开局快照可供判断。旧版战役2.0尚未记录经济规则。
+  if (config.campaignV2 && !config.campaignEconomy) config = { ...config, campaignEconomy: 'mines' };
   // v0.9.173 及以前未标路线的种子报告使用旧边表。带开局快照的报告不走这里。
   const level = config.level;
   // v0.9.178 及以前的种子报告中，最后一名守军阵亡立即判负。

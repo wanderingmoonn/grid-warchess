@@ -5,7 +5,8 @@ import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padG
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
-import { campaignEconomyGold, mineGold } from '../core/campaign-mines.ts';
+import { campaignEconomyGold } from '../core/campaign-economy.ts';
+import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';

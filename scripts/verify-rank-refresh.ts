@@ -140,12 +140,14 @@ async function main(): Promise<void> {
   })()`));
   await sleep(900);
 
+  await clickSel('[data-tab="expansions"]');
   console.log('[2] 勾修真:', await evaluate<boolean>(`(() => {
     const b = document.querySelector('[data-exp="cultivation"]');
     if (!b) return false;
     if (!b.checked) b.click();
     return b.checked;
   })()`));
+  await clickSel('[data-tab="battle"]');
   console.log('[3] 点上帝模式:', await clickSel('[data-role="god"]'));
   await sleep(400);
   console.log('[4] 开始:', await clickSel('[data-act="start"]'));

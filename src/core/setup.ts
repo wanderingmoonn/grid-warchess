@@ -25,7 +25,8 @@ import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, t
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { earthTiles } from './query.ts';
-import { placeCampaignMines, supportsMines } from './campaign-mines.ts';
+import { supportsCampaignV2 } from './campaign-economy.ts';
+import { placeCampaignMines } from './campaign-mines.ts';
 import { evolutionsFrom } from './musou/rules.ts';
 import { addGeneralSpecialists } from './musou/general.ts';
 import {
@@ -771,8 +772,9 @@ export function createMatch(
     config: {
       ...(config.extractZoneId ? { extractZoneId: config.extractZoneId } : {}),
       facilityRules: config.facilityRules ?? 'neutral',
-      ...(config.campaignV2 && supportsMines(config) ? { campaignV2: true } :
-        config.mineContest && supportsMines(config) ? { mineContest: true } :
+      ...(config.campaignV2 && supportsCampaignV2(config)
+        ? { campaignV2: true, campaignEconomy: config.campaignEconomy ?? 'river' } :
+        config.mineContest && supportsCampaignV2(config) ? { mineContest: true } :
         config.fortifiedRebuild && supportsFortifiedRebuild(config) ? { fortifiedRebuild: true } : {}),
       size: clampBoardSize(config.size),
       startEra,
@@ -1171,13 +1173,14 @@ export function createMatch(
     e.hooks.onMatchStart?.({ state });
   }
 
-  if (state.config.campaignV2 || state.config.mineContest) {
+  if (state.config.campaignEconomy === 'mines' || state.config.mineContest) {
     const sites = placeCampaignMines(state);
     if (sites.length >= 2) state.mineSites = sites;
     else {
       // 无法成对放矿时保留原主重建，经济回退到经典值，避免无矿可争却扣收入。
       if (state.config.campaignV2) state.config.fortifiedRebuild = true;
       delete state.config.campaignV2;
+      delete state.config.campaignEconomy;
       delete state.config.mineContest;
       state.log.push({ turn: 1, player: firstSeat, text: '本图缺少双方可达的两处中场矿区，本局采用经典收入。' });
     }

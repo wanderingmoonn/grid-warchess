@@ -3062,7 +3062,8 @@
 }
 
 @media (max-width: 560px) {
-  .start-nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1.4fr 1fr; }
+  .start-nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1.65fr 1.65fr 1.3fr; }
   .start-nav-item { padding: 9px 2px; }
   .start-nav-item > b > svg { display: none; }
+  .start-nav-item > b { font-size: clamp(11px, 3.4vw, 14px); white-space: nowrap; }
 }
