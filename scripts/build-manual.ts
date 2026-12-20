@@ -925,7 +925,8 @@ function nearText(spec: { terrain?: string[]; unit?: string[]; count?: number })
   return need > 1 ? `${need} 个${parts.join('或')}` : parts.join('或');
 }
 
-const COLUMNS = ['名称', '图标', '造价', '攻', '甲', '血', '移', '射', '溅射', '视', '特性'];
+// 列顺序（作者 2026-12-20 定）：造价之后是 血 → 甲 → 攻 → 射 → 视 → 移 → 溅射 → 特性
+const COLUMNS = ['名称', '图标', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
 
 function unitTable(category: UnitCategory, eraLevel: number): string {
   const rows = Object.values(UNIT_TYPES).filter(
@@ -940,13 +941,13 @@ function unitTable(category: UnitCategory, eraLevel: number): string {
         <td class="name">${esc(u.name)}</td>
         <td class="glyph">${esc(u.short)}</td>
         <td class="num">${u.cost}</td>
-        <td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>
-        <td class="num">${u.armor}</td>
         <td class="num">${u.maxHp}</td>
-        <td class="num">${u.move === 0 ? '—' : u.move}</td>
+        <td class="num">${u.armor}</td>
+        <td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>
         <td class="num">${u.range}</td>
-        <td class="num">${u.splash ? u.splash : '—'}</td>
         <td class="num">${u.vision}</td>
+        <td class="num">${u.move === 0 ? '—' : u.move}</td>
+        <td class="num">${u.splash ? u.splash : '—'}</td>
         <td class="traits">${traitsOf(u)}</td>
       </tr>`,
     )
@@ -2993,9 +2994,10 @@ function mergedTable(
   withSource = true,
 ): string {
   const magic = kind === 'fantasy';
+  // 属性顺序（作者 2026-12-20）：造价之后 血 → 甲 → 攻 →(魔攻/魔抗)→ 射 → 视 → 移 → 溅射 →(属性)→ 特性
   const cols = magic
-    ? ['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '溅射', '视', '属性', '特性']
-    : ['名称', '图标', '来源', '时代', '造价', '攻', '甲', '血', '移', '射', '溅射', '视', '特性'];
+    ? ['名称', '图标', '来源', '时代', '造价', '血', '甲', '魔攻', '魔抗', '攻', '射', '视', '移', '溅射', '属性', '特性']
+    : ['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
   // 单册只有一个包时"来源"恒等于包名，多这一列只是把数值挤窄
   const useCols = withSource ? cols : cols.filter((c) => c !== '来源');
 
@@ -3021,21 +3023,19 @@ function mergedTable(
         ...(withSource ? ([['src', esc(shortPackName(p))]] as Array<[string, string]>) : []),
         ['num', String(u.era)],
         ['num', String(u.cost)],
-        ['num', `${u.atk}${u.burst ? `×${u.burst}` : ''}`],
+        ['num', String(u.maxHp)],
+        ['num', String(u.armor)],
       ];
       if (magic) {
         const mAtk = magicAtkOfDef(u);
         raw.push(['num', mAtk ? String(mAtk) : '—']);
-        raw.push(['num', String(u.armor)]);
         raw.push(['num', String(magicResOfDef(u))]);
-      } else {
-        raw.push(['num', String(u.armor)]);
       }
-      raw.push(['num', String(u.maxHp)]);
-      raw.push(['num', u.move === 0 ? '—' : String(u.move)]);
+      raw.push(['num', `${u.atk}${u.burst ? `×${u.burst}` : ''}`]);
       raw.push(['num', String(u.range)]);
-      raw.push(['num', u.splash ? String(u.splash) : '—']);
       raw.push(['num', String(u.vision)]);
+      raw.push(['num', u.move === 0 ? '—' : String(u.move)]);
+      raw.push(['num', u.splash ? String(u.splash) : '—']);
       if (magic) raw.push(['traits', elementCell(u)]);
       raw.push(['traits', magic ? fantasyTraits(u) : traitsOf(u)]);
       /* 列标题按 useCols 的顺序对：单元格数组和 useCols 一一对应（跳过「来源」时也成立） */
@@ -4524,7 +4524,7 @@ for (const e of EXPANSIONS) {
     const def = (e.units ?? []).find((x) => x.id === unitId);
     if (!def) throw new Error(`${e.name} 的 manualUnlocks.units 写了不存在的兵种：${unitId}`);
     for (const [col, gate] of Object.entries(cols ?? {})) {
-      if (!['名称', '图标', '来源', '时代', '造价', '攻', '魔攻', '甲', '魔抗', '血', '移', '射', '溅射', '视', '属性', '特性'].includes(col)) {
+      if (!['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '魔攻', '魔抗', '射', '视', '移', '溅射', '属性', '特性'].includes(col)) {
         throw new Error(`${e.name} 的 manualUnlocks.units[${unitId}] 写了不存在的列：${col}`);
       }
       for (const lv of gate ?? []) {

@@ -1213,6 +1213,36 @@ check('换地图：格子与棋子都按新局面重建，旧节点一个不留'
   }
 });
 
+check('兜底汉字卡片按占地放大：3×3 单位的节点带 --fp=3（CS 依赖它放大字形），1×1 为 1', () => {
+  const host = doc.createElement('div');
+  host.className = 'board';
+  doc.body.appendChild(host);
+  try {
+    // 用一个 3×3 的兵种（收容扩展的巨型海鳗）和 1×1 的民兵同场
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['containment'] }, 9191);
+    st.fog = false;
+    st.current = 'A';
+    for (const t of st.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    st.units = [
+      { id: 'fp-big', type: 'giant-eel', owner: 'A', x: 2, y: 2, hp: st.unitTypes['giant-eel']!.maxHp, moved: false, acted: false, kills: 0 },
+      { id: 'fp-small', type: 'militia', owner: 'A', x: 1, y: 1, hp: st.unitTypes.militia!.maxHp, moved: false, acted: false, kills: 0 },
+    ];
+    renderBoard(host, playerView(st, 'A'), emptyUi);
+    const big = host.querySelector<HTMLElement>('.unit[data-id="fp-big"]')!;
+    const small = host.querySelector<HTMLElement>('.unit[data-id="fp-small"]')!;
+    assert.ok(big && small, '两个单位都画出来了');
+    assert.equal(big.dataset.footprint, '3', '3×3 单位节点标 3');
+    assert.equal(big.style.getPropertyValue('--fp'), '3', '3×3 单位 --fp=3');
+    assert.equal(small.style.getPropertyValue('--fp'), '1', '1×1 单位 --fp=1');
+    // 盒子宽度：3×3 节点占 3 格宽（100% 的 3/16），1×1 占 1/16
+    assert.ok(big.style.width.includes('18.75%') || parseFloat(big.style.width) > parseFloat(small.style.width), '3×3 的盒子比 1×1 宽 3 倍');
+    // 样式表里确实用 --fp 放大字（jsdom 不做布局，只能钉样式声明）
+    assert.match(css, /\.board-fallback \.unit-glyph\s*\{[^}]*font-size:\s*calc\(1em \* var\(--fp\)\)/);
+  } finally {
+    host.remove();
+  }
+});
+
 check('单位被打掉之后，它的节点要从盘上摘掉', () => {
   const host = doc.createElement('div');
   host.className = 'board';

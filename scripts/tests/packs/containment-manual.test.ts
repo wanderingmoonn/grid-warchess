@@ -155,6 +155,26 @@ export function run() {
     assert.ok(d.querySelectorAll('.m-black').length > 0, '还有黑块');
   });
 
+  test('规则书兵种表列序：造价之后依次是 血、甲、攻、射、视、移、溅射、特性', () => {
+    // 以生成好的 public/manual.html 为准（基础册）：任一张兵种表都要按这个顺序
+    const html = readFileSync(new URL('../../../public/manual.html', import.meta.url), 'utf8');
+    const d = new JSDOM(html).window.document;
+    const tables = [...d.querySelectorAll('table')].filter((t) => t.querySelector('thead th')?.textContent === '名称');
+    assert.ok(tables.length > 0, '基础册里至少有兵种表');
+    const want = ['名称', '图标', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
+    for (const t of tables) {
+      const got = [...t.querySelectorAll('thead th')].map((th) => th.textContent);
+      assert.deepEqual(got, want, '列头顺序应为 造价 → 血甲攻射视移溅射 → 特性');
+    }
+    // 扩展合册（收容册）带「时代」列，其余顺序一致
+    const pack = readFileSync(new URL('../../../public/manual-pack-containment.html', import.meta.url), 'utf8');
+    const pd = new JSDOM(pack).window.document;
+    const pt = [...pd.querySelectorAll('table')].filter((t) => t.querySelector('thead th')?.textContent === '名称')[0];
+    assert.ok(pt, '收容册有兵种表');
+    const pgot = [...pt.querySelectorAll('thead th')].map((th) => th.textContent);
+    assert.deepEqual(pgot, ['名称', '图标', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'], '扩展册同样按新列序');
+  });
+
   test('规则书页面：开发者版不涂黑——一打开就全部可见', () => {
     assert.equal(devHtml.includes('data-gate='), false, '开发版里没有黑块');
     const d = new JSDOM(devHtml, { runScripts: 'dangerously', url: 'http://localhost/manual-dev-pack-containment.html' }).window.document;

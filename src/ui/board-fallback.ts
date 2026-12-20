@@ -133,7 +133,11 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       node.classList.add('stacked');
       node.style.zIndex = String(4 - stackRank(state, unit));
     }
-    spanAt(node, unit.x, unit.y, footprintOf(state, unit));
+    const fp = footprintOf(state, unit);
+    spanAt(node, unit.x, unit.y, fp);
+    // 占地边长写到节点上：CSS 靠它把汉字卡片按占地等比放大（3×3 的海鳗卡片就是 3 倍大）
+    node.dataset.footprint = String(fp);
+    node.style.setProperty('--fp', String(fp));
     node.title = `${def.name} · ${layerName(state, unit)} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
     const glyph = doc.createElement('span');
     glyph.className = 'unit-glyph';
