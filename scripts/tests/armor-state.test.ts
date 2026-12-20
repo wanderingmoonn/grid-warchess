@@ -20,7 +20,11 @@ import {
   extraHpBonusOf,
   setOverheatTurn,
   overheatTurnOf,
+  doMount,
+  doUnmount,
+  armorUnitActions,
 } from '../../src/core/armor.ts';
+import { itemDefOf } from '../../src/core/items.ts';
 import { ammoLeftOf, setAmmoLeft } from '../../src/core/rules.ts';
 import { migrateToLatest } from '../../src/core/save-migrate.ts';
 import { decodeGameState, encodeGameState } from '../../src/core/state-file.ts';
@@ -42,7 +46,9 @@ export function run(): void {
     assert.equal(extraHpBonusOf(u), 52);
     setOverheatTurn(u, 7);
     assert.equal(overheatTurnOf(u), 7);
-    assert.ok(armorStateOf(u).modules, '状态在 custom.armor 里');
+    /* G 步（2026-12-20）：模块 = 物品，住 `Unit.items`（装甲槽）；`custom.armor.modules` 不再写 */
+    assert.equal(armorStateOf(u).modules, undefined, '模块清单搬进 Unit.items 了');
+    assert.ok((u.items ?? []).some((it) => it.id === 'autocannon' && it.slot === 'main'), '模块在 Unit.items 里（装甲槽）');
     // 直接暴露的 Unit 字段：老名字都不该有
     for (const k of ['charges', 'weaponUse', 'extraHp', 'extraHpBonus', 'overheatTurn', 'ammoLeft']) {
       assert.equal(k in u, false, `Unit 上不该再有 ${k}`);
@@ -75,6 +81,69 @@ export function run(): void {
     assert.equal(ammoLeftOf(s, u), 0);
     setAmmoLeft(s, u, 3);
     assert.equal(u.custom?.ammoPlus, undefined, '没有 ammo 的兵种写弹药是无操作');
+  });
+
+  // ── R3 物品层 · G 步（2026-12-20）：装甲模块 = 物品 ─────────────────────
+
+  test('装甲模块 = 物品：装上模块后 Unit.items 里有这件（装甲槽、被动、可见）', () => {
+    const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], godMode: true });
+    s.units = [];
+    const anvil = place2(s, 'A', 'armor_anvil', 5, 5);
+    place2(s, 'A', 'armor_dock', 6, 5);
+    place2(s, 'A', 'armor_coal', 4, 5);
+    s.players.A.gold = 2000;
+    const r = doMount(s, anvil.id, 'autocannon');
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const got = s.units.find((u) => u.id === anvil.id)!;
+    const it = (got.items ?? []).find((x) => x.id === 'autocannon');
+    assert.ok(it, '装在 Unit.items 里');
+    assert.equal(it!.slot, 'main', '占的是主武器槽（装甲槽 = 物品槽同一种类型）');
+    const def = itemDefOf('autocannon');
+    assert.ok(def, '模块有对应的物品定义（MODULES 派生）');
+    assert.equal(def!.activate, 'passive');
+    assert.equal(def!.visible, 'always');
+    assert.deepEqual(modulesOf(got), ['autocannon'], 'modulesOf 读 Unit.items');
+  });
+
+  test('设备次数住在模块实例的 left 上，卸下时实例一起从 Unit.items 移除', () => {
+    const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], godMode: true });
+    s.units = [];
+    const anvil = place2(s, 'A', 'armor_anvil', 5, 5);
+    place2(s, 'A', 'armor_dock', 6, 5);
+    place2(s, 'A', 'armor_coal', 4, 5);
+    s.players.A.gold = 2000;
+    assert.ok(doMount(s, anvil.id, 'smoke').ok, '装烟幕');
+    const got = s.units.find((u) => u.id === anvil.id)!;
+    assert.equal(chargesLeft(got, 'smoke'), 2, '装上有两次');
+    setCharge(got, 'smoke', 1);
+    assert.equal((got.items ?? []).find((x) => x.id === 'smoke')?.left, 1, '次数写着实例的 left');
+    assert.equal(doUnmount(s, anvil.id, 'smoke').ok, true, '卸下');
+    const after = s.units.find((u) => u.id === anvil.id)!;
+    assert.equal((after.items ?? []).some((x) => x.id === 'smoke'), false, '卸下：Unit.items 里没了');
+    assert.deepEqual(modulesOf(after), []);
+  });
+
+  test('装甲单位有「装配 / 拆卸」按钮（unitActions）；装不上的灰着写原因', () => {
+    const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], godMode: true });
+    s.units = [];
+    const anvil = place2(s, 'A', 'armor_anvil', 5, 5);
+    place2(s, 'A', 'armor_dock', 6, 5);
+    place2(s, 'A', 'armor_coal', 4, 5);
+    s.players.A.gold = 2000;
+    let opts = armorUnitActions(s, anvil);
+    assert.ok(opts.some((o) => o.id === 'mount:autocannon' && !o.disabled), '有坞有电有钱：速射炮可装');
+    /* 隼装不上榴弹发射器（素体白名单）——拿隼来验「装不上的灰着写原因」 */
+    const hawk = place2(s, 'A', 'armor_hawk', 7, 6);
+    const hawkOpts = armorUnitActions(s, hawk);
+    const bad = hawkOpts.find((o) => o.id === 'mount:grenade');
+    assert.ok(bad, '榴弹发射器也在列表里');
+    assert.equal(bad!.disabled, true, '隼装不上榴弹（素体白名单）');
+    assert.ok(bad!.note, '灰着要写原因');
+    assert.ok(doMount(s, anvil.id, 'autocannon').ok);
+    const mounted = s.units.find((u) => u.id === anvil.id)!;
+    opts = armorUnitActions(s, mounted);
+    assert.ok(opts.some((o) => o.id === 'unmount:autocannon'), '装上之后出现卸下按钮');
+    assert.ok(!opts.some((o) => o.id === 'mount:autocannon'), '已装的不再列装');
   });
 
   test('旧档 v15 迁移：Unit 上的 7 个旧字段搬进 custom，再跑一遍不变（幂等）', () => {

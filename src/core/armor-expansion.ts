@@ -21,6 +21,10 @@ import {
   modulesOf,
   offlineModules,
   setOverheatTurn,
+  MODULE_ITEM_DEFS,
+  armorUnitActions,
+  doMount,
+  doUnmount,
 } from './armor.ts';
 import { marksAt } from './marks.ts';
 
@@ -496,7 +500,20 @@ export const ARMOR_ERA7: Expansion = {
   requires: ['pack-contemporary'],
   units: ARMOR_UNITS,
   marks: [ARMOR_MINE, ARMOR_SMOKE, ARMOR_LANCE],
+  /* R3 物品层 G 步（2026-12-20）：模块 = 物品（由 MODULES 自动派生） */
+  items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era7'),
   hooks: {
+    /*
+     * R3 物品层 G 步（2026-12-20）：装甲单位的「装配 / 拆卸」按钮走通用 `UNIT_ACTION`
+     * （`armorUnitActions` 列出；`mount:<模块>` / `unmount:<模块>` 由核心的 `doMount/doUnmount` 执行）。
+     */
+    unitActions: ({ state, unit, viewer }) => (unit.owner === viewer ? armorUnitActions(state, unit) : []),
+    onUnitAction: ({ state, unit, actionId }) => {
+      const m = /^(mount|unmount):(.+)$/.exec(actionId);
+      if (!m) return `认不出这个操作：${actionId}`;
+      const res = m[1] === 'mount' ? doMount(state, unit.id, m[2]!) : doUnmount(state, unit.id, m[2]!);
+      return res.ok ? null : (res.reason ?? '装不上');
+    },
     /**
      * 烟幕：站在烟里的己方单位挨**远程**打时少掉 30%。
      *
@@ -706,5 +723,6 @@ export const ARMOR_ERA8: Expansion = {
   units: ARMOR8_UNITS,
   // 空对象，不是"忘了写"：留痕种类按 id 注册进全局表（7 代那份已经在了），
   // 钩子也全走 7 代。这里再填一份就会跑两遍（见本节开头）。
+  items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era8'),
   hooks: {},
 };
