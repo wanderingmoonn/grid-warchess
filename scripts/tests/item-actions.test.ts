@@ -1,0 +1,189 @@
+// @ts-nocheck
+/**
+ * R3 物品层 · D 步：物品动作（拾取 / 使用 / 放下）+ 满槽拦截 + 死亡掉落（2026-12-20）。
+ *
+ * 测规则：走上去自动捡、满了不捡留原地、点击拾取走同一个判定、use 占行动、
+ * drop 不占行动掉脚下、死了按 onDropOnDeath 掉。
+ */
+import { test, assert, fresh, place2, stats } from './support.ts';
+import { EXPANSIONS } from '../../src/core/expansions.ts';
+import { applyAction, refreshMemory } from '../../src/core/rules.ts';
+import { itemsOf } from '../../src/core/items.ts';
+import {
+  itemDropFrom,
+  pickUpItemDrops,
+  dropItemAction,
+  dropItemsOnDeath,
+  useItemActionId,
+  dropItemActionId,
+  floorItemsAt,
+} from '../../src/core/item-actions.ts';
+
+/** 假扩展：两件 gear 物品（被动 / 手动） */
+function withProbe(fn: (id: string) => void): void {
+  const id = 'item-probe-d';
+  EXPANSIONS.push({
+    id,
+    name: '物品动作验收探针',
+    summary: '测试用',
+    hooks: {},
+    items: [
+      { id: 'd-passive', name: '验收·被动', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always' },
+      { id: 'd-active', name: '验收·手动', summary: '', owner: id, slot: 'gear', activate: 'active', visible: 'whenActive', consume: true },
+      { id: 'd-keep', name: '验收·不掉落', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always', onDropOnDeath: false },
+    ],
+  });
+  try {
+    fn(id);
+  } finally {
+    const at = EXPANSIONS.findIndex((e) => e.id === id);
+    if (at >= 0) EXPANSIONS.splice(at, 1);
+  }
+}
+
+/** 一块平地，摆一个兵，开假包 */
+function scene(id: string) {
+  const s = fresh({ expansionIds: [id] });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  s.drops = [];
+  s.lootOwner = 'A';
+  const u = place2(s, 'A', 'militia', 5, 5);
+  refreshMemory(s);
+  return { s, u };
+}
+
+export function run(): void {
+  console.log('\nR3 物品层 · D 步（拾取 / 使用 / 放下 / 死亡掉落）');
+
+  test('走上去自动捡（MOVE 落地）：地上的 item:<id> 进背包、drops 变空', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      /* 把兵摆到 (4,5)，物品在 (5,5)，往右走一步就踩上去 */
+      u.x = 4;
+      s.drops = [{ x: 5, y: 5, fromType: itemDropFrom('d-passive') }];
+      const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: 5, y: 5 });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      const after = r.state.units.find((x) => x.id === u.id);
+      assert.equal(itemsOf(after).length, 1, '走上去自动捡进背包');
+      assert.equal(itemsOf(after)[0].id, 'd-passive');
+      assert.equal(r.state.drops.length, 0, '捡走就不在地上');
+    });
+  });
+
+  test('槽满拦截：3 格满后第 4 件不捡、留原地不丢', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+      ];
+      const res = pickUpItemDrops(s, u);
+      assert.equal(res.picked.length, 3, '3 格装满 3 件');
+      assert.equal(res.left.length, 1, '第 4 件留在原地');
+      assert.equal(s.drops.length, 1, '地上还剩那一件');
+      assert.ok(res.left[0].reason.includes('满了'), res.left[0].reason);
+    });
+  });
+
+  test('点击拾取走同一个判定：floorItemsAt 给出能不能捡 + 原因', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [{ x: 5, y: 5, fromType: itemDropFrom('d-passive') }];
+      const list = floorItemsAt(s, u, 5, 5);
+      assert.equal(list.length, 1);
+      assert.equal(list[0].canPick, true);
+      assert.equal(list[0].name, '验收·被动');
+      /* 塞满 3 格 → 同一件变成不能捡 + 原因 */
+      pickUpItemDrops(s, u);
+      s.drops.push(
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+      );
+      pickUpItemDrops(s, u);
+      s.drops.push({ x: 5, y: 5, fromType: itemDropFrom('d-passive') });
+      const list2 = floorItemsAt(s, u, 5, 5);
+      assert.equal(list2[0].canPick, false);
+      assert.ok(list2[0].reason.includes('满了'), list2[0].reason);
+    });
+  });
+
+  test('使用（active）：点一次生效、占非移动动作；passive 不能 use:', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [
+        { x: 5, y: 5, fromType: itemDropFrom('d-active') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+      ];
+      pickUpItemDrops(s, u);
+      const active = itemsOf(u).find((it) => it.id === 'd-active');
+      const passive = itemsOf(u).find((it) => it.id === 'd-passive');
+      s.current = 'A';
+      u.moved = false;
+      u.acted = false;
+      const act = applyAction(s, { type: 'UNIT_ACTION', unitId: u.id, actionId: useItemActionId(active.uid) });
+      assert.ok(act.ok, act.ok ? '' : act.reason);
+      const after = act.state.units.find((x) => x.id === u.id);
+      assert.equal(itemsOf(after).find((it) => it.id === 'd-active').on, true, '点了才生效');
+      assert.equal(after.acted, true, 'active 那一下占一次非移动动作');
+      /* passive 的不能用 use: */
+      const bad = applyAction(act.state, { type: 'UNIT_ACTION', unitId: u.id, actionId: useItemActionId(passive.uid) });
+      assert.equal(bad.ok, false, 'passive 不用点');
+    });
+  });
+
+  test('放下（drop）：不占行动、掉到脚下 drops（item:<id>），背包少一件', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [{ x: 5, y: 5, fromType: itemDropFrom('d-passive') }];
+      pickUpItemDrops(s, u);
+      const inst = itemsOf(u)[0];
+      u.acted = false;
+      const act = applyAction(s, { type: 'UNIT_ACTION', unitId: u.id, actionId: dropItemActionId(inst.uid) });
+      assert.ok(act.ok, act.ok ? '' : act.reason);
+      const after = act.state.units.find((x) => x.id === u.id);
+      assert.equal(itemsOf(after).length, 0, '背包少一件');
+      assert.equal(after.acted, false, '放下不占行动');
+      assert.equal(after.moved, false);
+      assert.equal(act.state.drops.length, 1);
+      assert.equal(act.state.drops[0].fromType, itemDropFrom('d-passive'));
+      assert.equal(act.state.drops[0].x, u.x);
+      assert.equal(act.state.drops[0].y, u.y);
+    });
+  });
+
+  test('死亡掉落：默认掉到死者格子；onDropOnDeath:false 的不掉', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-keep') },
+      ];
+      pickUpItemDrops(s, u);
+      assert.equal(itemsOf(u).length, 2);
+      dropItemsOnDeath(s, u);
+      assert.equal(s.drops.length, 1, '只掉默认的；onDropOnDeath:false 的不掉');
+      assert.equal(s.drops[0].fromType, itemDropFrom('d-passive'));
+      assert.equal(s.drops[0].x, 5);
+      assert.equal(s.drops[0].y, 5);
+    });
+  });
+
+  test('放下后再捡回来：drop → pickUp 回到背包（往返不丢）', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [{ x: 5, y: 5, fromType: itemDropFrom('d-passive') }];
+      pickUpItemDrops(s, u);
+      const inst = itemsOf(u)[0];
+      assert.equal(dropItemAction(s, u, inst.uid), null);
+      assert.equal(itemsOf(u).length, 0);
+      const back = pickUpItemDrops(s, u);
+      assert.equal(back.picked.length, 1);
+      assert.equal(itemsOf(u)[0].id, 'd-passive');
+    });
+  });
+}

@@ -47,6 +47,7 @@ import {
   type RunState,
 } from './core/roguelike/run-state.ts';
 import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { pickUpItemDrops } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
@@ -5096,6 +5097,29 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'item-pickup': {
+      /* R3 物品层 D 步：面板「脚下物品」的「拾取」按钮（新手拾取，走同一套 canPickUp 判定） */
+      const id = el.dataset.id ?? '';
+      if (!id || !myTurn() || state.winner) return;
+      const u = state.units.find((x) => x.id === id);
+      const idx = Number(el.dataset.dropIndex);
+      if (!u || !Number.isFinite(idx)) return;
+      const d = state.drops?.[idx];
+      if (!d || d.x !== u.x || d.y !== u.y) return;
+      const res = pickUpItemDrops(state, u);
+      if (res.picked.length > 0) {
+        refreshMemory(state);
+        cachedView = null;
+        refreshSelection();
+        boardViewport.markBoardDirty();
+        invalidatePanel(sideEl);
+        persistMatch();
+        render();
+      } else if (res.left.length > 0) {
+        toast(res.left[0].reason);
+      }
+      return;
+    }
     case 'rogue-drop-slot':
     case 'rogue-pickup-drop': {
       if (!unitId || unitId !== el.dataset.unitId || !activeRogueStage() || !myTurn() || state.winner) return;

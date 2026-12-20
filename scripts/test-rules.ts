@@ -516,6 +516,7 @@ import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
 import { run as runArmorState } from './tests/armor-state.test.ts';
 import { run as runItems } from './tests/items.test.ts';
+import { run as runItemActions } from './tests/item-actions.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runWax } from './tests/packs/wax.test.ts';
 import { run as runElder } from './tests/packs/elder.test.ts';
@@ -28056,6 +28057,8 @@ runUnitAiCore();
 runArmorState();
 // R3 物品层 C 步：定义 + 注册 + 槽位表 + 实例
 runItems();
+// R3 物品层 D 步：物品动作（拾取/使用/放下）+ 死亡掉落
+runItemActions();
 // 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
 runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）

@@ -67,6 +67,8 @@ import {
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
+import { bagOf, isItemActive, itemDefOf } from '../core/items.ts';
+import { useItemActionId, dropItemActionId } from '../core/item-actions.ts';
 import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
@@ -1663,6 +1665,70 @@ function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): s
     ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}${floor}</div>`;
 }
 
+/**
+ * 物品区（R3 物品层 · D 步，2026-12-20）：背包按槽位类型分组 + 单位脚下能捡的「脚下物品」。
+ *
+ * 显示口径（用户定）：装备类槽（gear / main / sub / plate / system / device）照远征 3 格 UI 的样子；
+ * 其余非装备槽（pill / sea / book…）照修真的丹药列表 UI（名字、剩余、按钮）。脚下物品照远征的
+ * 「脚下物品」一行 + 拾取按钮。
+ * 只画自己的单位、自己回合才出按钮（`mine && myTurn` 由调用方保证）。
+ */
+function itemPackBlock(s: GameState, u: Unit, _me: PlayerId, myTurn: boolean): string {
+  const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
+  if (groups.length === 0) return '';
+  const EQUIP = new Set(['gear', 'main', 'sub', 'plate', 'system', 'device']);
+  const parts: string[] = [];
+  for (const g of groups) {
+    if (EQUIP.has(g.slot)) {
+      /* 装备类：远征 3 格的格子样式（空位也画） */
+      const cells: string[] = [];
+      for (let i = 0; i < g.cap; i += 1) {
+        const inst = g.items[i];
+        if (!inst) {
+          cells.push('<span class="rb-slot is-empty">空</span>');
+          continue;
+        }
+        const def = itemDefOf(inst.id);
+        const name = def?.name ?? inst.id;
+        const active = def ? isItemActive(def, inst) : false;
+        const btn = myTurn && def && def.activate === 'active'
+          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}">${active ? '关闭' : '激活'}</button>`
+          : '';
+        cells.push(`<span class="rb-slot${active ? ' is-active' : ''}" title="${escapeHtml(def?.summary ?? '')}">${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${btn}</span>`);
+      }
+      parts.push(`<div class="rb-pack-item"><b>${escapeHtml(g.slot)}</b> <span class="rb-slots">${cells.join('')}</span></div>`);
+    } else {
+      /* 非装备：修真丹药列表的样子（一行一种：名字 + 剩余 + 用） */
+      const rows = g.items.map((inst) => {
+        const def = itemDefOf(inst.id);
+        const name = def?.name ?? inst.id;
+        const active = def ? isItemActive(def, inst) : false;
+        const btn = myTurn && def && def.activate === 'active'
+          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}">${active ? '关闭' : '激活'}</button>`
+          : '';
+        const drop = myTurn
+          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}">放下</button>`
+          : '';
+        return `<div class="rb-floor-item"><span>${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${active ? ' · 生效中' : ''}</span>${btn}${drop}</div>`;
+      }).join('');
+      parts.push(`<div class="rb-pack-item"><b>${escapeHtml(g.slot)}</b> ${g.items.length}/${g.cap}${rows ? `<div class="rb-floor">${rows}</div>` : ''}</div>`);
+    }
+  }
+  /* 脚下物品（照远征的「脚下物品」：名字 + 拾取按钮；满了按钮灰着并写原因） */
+  const dropsHere = (s.drops ?? []).flatMap((d, index) =>
+    d.x === u.x && d.y === u.y && d.fromType.startsWith('item:')
+      ? [{ index, id: d.fromType.slice(5) }]
+      : [],
+  );
+  const floor = dropsHere.length > 0
+    ? `<div class="rb-floor"><b>脚下物品</b>${dropsHere.map(({ index, id }) => {
+        const def = itemDefOf(id);
+        return `<div class="rb-floor-item"><span>${escapeHtml(def?.name ?? id)}</span><button class="btn btn-xs" data-act="item-pickup" data-id="${escapeHtml(u.id)}" data-drop-index="${index}">拾取</button></div>`;
+      }).join('')}</div>`
+    : '';
+  return `<div class="rb-pack"><b>背包</b>${parts.join('')}${floor}</div>`;
+}
+
 function renderDetail(input: PanelInput, myTurn: boolean): string {
   const { view, me: meRaw, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
   /*
@@ -2301,6 +2367,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       ${armorBlock(s, selectedUnit, mine && myTurn)}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
       ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
+      ${itemPackBlock(s, selectedUnit, me, myTurn)}
       ${cargoBlock}
       ${buildBlock}
       ${notesBlock}

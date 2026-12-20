@@ -3084,8 +3084,16 @@ export interface RevealMark {
 export interface LootDrop {
   x: number;
   y: number;
-  /** 掉落的来源兵种 id（结算时折算成物品） */
+  /**
+   * 掉落的来源兵种 id（结算时折算成物品）。
+   *
+   * R3 物品层（2026-12-20 D 步）起多一种写法：`item:<ItemDef.id>` = **具体的一件物品**
+   * （走上去由 `pickUpItemDrops` 捡进 `Unit.items`，槽满了留原地）。
+   * 其余（兵种 id、`chest:N`、`key`）仍是远征"从什么身上掉的"的老写法。
+   */
   fromType: string;
+  /** 具体物品还剩几次（只有 `item:<id>` 掉落用得上；不写 = 物品默认） */
+  left?: number;
 }
 /**
  * 地图上的箱子（2026-11-29，肉鸽"搜"的正主）。

@@ -140,6 +140,7 @@ import {
   type WeaponProfile,
 } from './armor.ts';
 import { itemTableFor } from './items.ts';
+import { pickUpItemDrops, useItemAction, dropItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop } from './item-actions.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
@@ -4987,6 +4988,8 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
    * 普通对局不开肉鸽，`drops` 一直是 undefined，这一段不产生任何状态。
    */
   if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
+  /* R3 物品层 D 步：死者背包里可掉落的物品摊到地上（`onDropOnDeath` 不写 = 掉） */
+  dropItemsOnDeath(s, victim);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
   if (utype(s, victim.type).category !== 'building') {
@@ -9790,6 +9793,18 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
   if (u.owner !== s.current) return { ok: false, reason: '只能给自己人下命令' };
 
   /*
+   * R3 物品层（D 步，2026-12-20）：`use:<物品 uid>` / `drop:<物品 uid>` 是**核心自己认**的
+   * 两种物品操作，不归任何扩展——所以先于扩展的 `onUnitAction` 分流。
+   * （物品 id 也是 uid 形式 `i1、i2…`，和修真的 `use:<丹药 id>` 不会撞。）
+   */
+  const itemOp = parseItemActionId(actionId);
+  if (itemOp) {
+    const reason = itemOp.kind === 'use' ? useItemAction(s, u, itemOp.uid) : dropItemAction(s, u, itemOp.uid);
+    if (reason) return { ok: false, reason };
+    return { ok: true, state: s };
+  }
+
+  /*
    * **谁列出了这个按钮，就由谁执行**。
    *
    * 以前是"取第一个声明了 unitActions 的扩展"——那时候只有一个修真包，
@@ -11071,6 +11086,11 @@ function pickUpAt(s: GameState, unit: Unit): void {
       left.push(d);
       continue;
     }
+    /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层——槽满了留原地，不进 `picked` 账 */
+    if (isItemDrop(d.fromType)) {
+      left.push(d);
+      continue;
+    }
     if (d.fromType === 'key') {
       // 钥匙直接进计数，不占 3 格、也不进拾取账
       s.lootKeys = (s.lootKeys ?? 0) + 1;
@@ -11080,6 +11100,8 @@ function pickUpAt(s: GameState, unit: Unit): void {
     s.picked.push({ unitId: unit.id, fromType: d.fromType });
   }
   s.drops = left;
+  /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层——槽满了留原地 */
+  pickUpItemDrops(s, unit);
 }
 
 /*
