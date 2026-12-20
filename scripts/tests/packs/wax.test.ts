@@ -8,7 +8,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
@@ -41,14 +41,12 @@ export function run() {
     assert.ok(!d.splash && (d.splashRadius ?? 0) === 0, '没有溅射半径');
   });
 
-  test('S0 出处：不可造、不受控制、有友伤、能力=增殖/同化/熔甲', () => {
+  test('出处：不可造、独立席位（不靠友伤/不受控补丁）、能力=增殖/同化/熔甲', () => {
     const s = flat();
     const d = s.unitTypes['wax-effigy'];
     assert.equal(d.summonedOnly, true, '不可造（只能由关卡生成）');
-    assert.equal(d.canHitAllies, true, '有友伤');
     assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor'], '增殖 + 同化 + 熔甲');
     const w = place2(s, 'B', 'wax-effigy', 5, 5);
-    assert.equal(isUnitUncontrolled(w, d), true, '不受玩家控制');
     assert.equal(attacksPerTurn(s, w), 1, '每回合攻击次数 1');
   });
 
@@ -151,7 +149,7 @@ export function run() {
     const s = flat();
     const wx = place2(s, 'A', 'wax-effigy', 5, 5);
     const m = place2(s, 'B', 'militia', 5, 4);
-    // 直接调钩子（蜡像不受控，玩家不能给它下 ATTACK；这里只验同化规则）
+    // 直接调钩子（蜡像在独立席位 @wax-effigy，玩家不能给它下 ATTACK；这里只验同化规则）
     CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: m, amount: 8, source: wx, api: abilityApi });
     assert.equal(s.units.some((u) => u.id === m.id), false, '被打出实际伤害的民兵没了');
     // 2026-12-18 第 3.3 步：同化出来的新蜡像也认领自己的独立席位（`@wax-effigy`），不再挂原主人 B 名下
@@ -192,7 +190,7 @@ export function run() {
   });
   test('S4 熔甲/蜡化：蜡像打到（不论破防）→ 目标 +1 层蜡化，护甲 ×0.5^n，持续 3 回合', () => {
     const s = flat();
-    // 蜡像放远（它不受控会自动行动——S5 后），m 放另一头平地：只测蜡化本身，不被蜡像打
+    // 蜡像放远（它在独立席位、由自己的 AI 行动），m 放另一头平地：只测蜡化本身，不被蜡像打
     const wx = place2(s, 'A', 'wax-effigy', 12, 12);
     const m = place2(s, 'B', 'militia', 5, 4); // 平地，2 甲
     const ab = abilityById('wax-melt-armor');
@@ -287,7 +285,7 @@ export function run() {
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = []; refreshMemory(s);
     const el = place2(s, 'B', 'horror-elder', 5, 5);
-    /* 厚血单位（400 血）——老人不受控 AI 会在 B 回合开始打它们，杀不死才看得到光环的衰朽层数 */
+    /* 厚血单位（400 血）——老人独立席位 AI 会在回合开始打它们，杀不死才看得到光环的衰朽层数 */
     const foe = place2(s, 'A', 'militia', 6, 5); foe.maxHpBonus = 400; foe.hp = 400;   // 距 1 → 加
     const ally = place2(s, 'B', 'militia', 5, 7); ally.maxHpBonus = 400; ally.hp = 400; // 距 2，友军 → 也加（不分敌我）
     const far = place2(s, 'A', 'militia', 8, 5); far.maxHpBonus = 400; far.hp = 400;     // 距 3 → 不加
@@ -304,7 +302,7 @@ export function run() {
 
 /** 问蜡像的单兵 AI 要做什么（和 containment.test 的 askStatue 同一套） */
 function askWax(s, wx) {
-  // 蜡像是不受控的：它不再给 A 提供视野 → 用**它自己的视野**建视图（和 uncontrolledClaimFor 一致）
+  // 蜡像在独立席位 @wax-effigy：它不给 A 提供视野 → 用**它自己的视野**建视图（和独立席位的视野一致）
   const own = visibleTilesForUnit(s, wx);
   const pv = playerView(s, 'A', false, true, { earth: Array.from(own) });
   const view = pv.state;

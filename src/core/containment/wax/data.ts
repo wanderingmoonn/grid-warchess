@@ -1,11 +1,11 @@
 /**
- * 第二只收容物「增殖蜡像」的兵种数据与 id 常量（S0 骨架，2026-12-17）。
+ * 第二只收容物「增殖蜡像」的兵种数据与 id 常量（2026-12-17）。
  *
  * 数值（作者 2026-12-17 10:58 定）：生命 30 / 护甲 5 / 移动 3 / 射程 1 / 视野 4 / 攻击 10，
  * 攻击次数 1，无溅射。
  * `summonedOnly: true`：只能由关卡生成，不进货架、不进选卡池、AI 不采购。
- * `canHitAllies: true`：有友伤。
- * `uncontrolled`: 不受玩家控制（只会按自己的单兵 AI 行动）。
+ * 蜡像生成时认领自己的独立席位 `@wax-effigy`：同类同席永不互打，别的席位都是敌人；
+ * 按自己的单兵 AI 行动。不用「友伤 / 不受玩家控制」补丁（2026-12-19 清掉）。
  */
 import type { UnitTypeDef } from '../../types.ts';
 
@@ -33,8 +33,6 @@ export const WAX_DEF: UnitTypeDef = {
   burst: 1,
   vision: 4,
   summonedOnly: true,
-  canHitAllies: true,
-  uncontrolled: true,
   aiAutonomy: 1,
   aiProfile: 'wax-spread',
   abilities: [WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR],

@@ -55,7 +55,8 @@ export function placeCampaignMines(s: GameState): MineSite[] {
   const occupied = new Set<number>();
   for (const u of s.units) {
     if (boardIdOf(u) !== EARTH) continue;
-    const n = s.unitTypes[u.type]?.footprint ?? 1;
+    const fp = s.unitTypes[u.type]?.footprint;
+    const n = typeof fp === 'number' && fp >= 1 ? fp : 1;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) occupied.add((u.y + j) * w + u.x + i);
   }
   const span = Math.min(w, h);

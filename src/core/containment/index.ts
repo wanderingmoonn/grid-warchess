@@ -14,19 +14,31 @@ import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
 import { ELDER_MODULE } from './elder/index.ts';
 import { LIZARD_MODULE } from './lizard/index.ts';
+import { CHICKEN_MODULE } from './chicken/index.ts';
+import { SLENDER_MODULE } from './slender/index.ts';
+import { EEL_MODULE } from './eel/index.ts';
 import { DECAY_STATUS_DEF } from './elder/decay.ts';
 import { settlePocketDecay, POCKET_BOARD, pocketPulseOf } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
 import { mergeHooks } from './common/merge-hooks.ts';
 import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
+import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
 export * from './wax/index.ts';
 export * from './elder/index.ts';
 export * from './lizard/index.ts';
+export * from './chicken/index.ts';
+export * from './slender/index.ts';
+export * from './eel/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
+export {
+  CONTAINMENT_MANUAL_UNLOCKS,
+  CONTAINMENT_TERM_GATES,
+  CONTAINMENT_UNIT_GATES,
+} from './manual-unlocks.ts';
 
 /**
  * 整个「收容」包。
@@ -35,7 +47,7 @@ export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense
  * 以后加第二只收容物 = 在这里的数组里加一项。
  */
 /** 收容物兵种集合（生成时给它们各开一个独立席位，2026-12-18 第 3 步） */
-const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard']);
+const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel']);
 
 export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
@@ -44,9 +56,8 @@ export const CONTAINMENT: Expansion = {
   blurb: '一群可怕的收容物，只在关卡里出现，不能造。',
   // 规则书用的完整说明（面板不印它）
   summary:
-    '收容物只能由关卡生成，不进货架、不进选卡池；开在战役模式里没有兵可造。' +
-    '它们各有自己的行为（单兵 AI），不能在关卡里被摧毁——要么后果很严重，要么打不死；' +
-    '玩家要收容、控制它们，而不是摧毁。',
+    '收容物只能由关卡生成，不进选卡池。' +
+    '它们各有自己的行为，玩家要收容、控制它们。',
   scale: 'large',
   statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF],
   /*
@@ -62,7 +73,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -74,6 +85,9 @@ export const CONTAINMENT: Expansion = {
       WAX_MODULE.hooks.onTurnStart?.(c);
       ELDER_MODULE.hooks.onTurnStart?.(c);
       LIZARD_MODULE.hooks.onTurnStart?.(c);
+      CHICKEN_MODULE.hooks.onTurnStart?.(c);
+      SLENDER_MODULE.hooks.onTurnStart?.(c);
+      EEL_MODULE.hooks.onTurnStart?.(c);
       settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       pocketPulseOf(c.state);
@@ -105,6 +119,8 @@ export const CONTAINMENT: Expansion = {
       STATUE_MODULE.hooks.onUnitKilled?.(c);
       ELDER_MODULE.hooks.onUnitKilled?.(c);
       LIZARD_MODULE.hooks.onUnitKilled?.(c);
+      CHICKEN_MODULE.hooks.onUnitKilled?.(c);
+      EEL_MODULE.hooks.onUnitKilled?.(c);
     },
     /*
      * ⚠️ onUnitDamaged：蜡像（同化）与不灭孽蜥（无限适应触发）共用 → 串起来。
@@ -112,6 +128,9 @@ export const CONTAINMENT: Expansion = {
     onUnitDamaged: (c) => {
       WAX_MODULE.hooks.onUnitDamaged?.(c);
       LIZARD_MODULE.hooks.onUnitDamaged?.(c);
+      CHICKEN_MODULE.hooks.onUnitDamaged?.(c);
+      SLENDER_MODULE.hooks.onUnitDamaged?.(c);
+      EEL_MODULE.hooks.onUnitDamaged?.(c);
     },
     /*
      * 单位出场（2026-12-17）：上帝模式摆兵 / 关卡摆的雕像、蜡像没有经过 P5/增殖/同化 ——
@@ -134,43 +153,59 @@ export const CONTAINMENT: Expansion = {
        */
       if (CONTAINMENT_TEAMS.has(u.type)) {
         c.api.adoptContainmentSeat(c.state, u, u.type === 'statue' ? '雕像' : undefined);
+        if (u.type === 'giant-eel') EEL_MODULE.hooks.onUnitSpawned?.(c);
+      } else if (u.type === 'chicken-egg') {
+        /*
+         * 卵和鸡人是**同一席**（`@chicken-human`，2026-12-19）：卵不另开一席，而是并进
+         * 鸡人那一席（同席 = 同队、不互打）。默认按兵种 id 开会变成 `@chicken-egg`，
+         * 把卵和鸡人拆成两席 → 自家互打，所以这里指定席位 key。
+         */
+        // 席位名用正式名「否决人类」：席位的名字只在第一次开席时定，卵可能比鸡人先生出来
+        c.api.adoptContainmentSeat(c.state, u, '否决人类', '@chicken-human');
       }
     },
   },
-  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks],
+  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks, ...CHICKEN_MODULE.marks, ...SLENDER_MODULE.marks, ...EEL_MODULE.marks],
   /*
    * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
    * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
    */
+  /*
+   * 涂黑标记 `<!-- unlock: 关卡id|关卡id -->` 直接写在这里（2026-12-19 用户）：
+   * 标记前面的文字按标记锁；没写标记 = 永远显示；`<!-- unlock: -->` = 永远锁着。
+   * 改文案只改这一处，不用再去解锁表里同步。
+   */
   manualNotes: [
-    '## 粉末雨（雕像）',
-    `雕像被打碎时，会在它倒下的那一格周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离，菱形）撒下粉末——粉末是**可见**的，双方都看得见。`,
-    `**站在**粉末格上的单位（不分敌我，只看它自己所在的那一格）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）——**雕像不受粉末伤害**。`,
-    `粉末留下 ${STATUE_DUST_TURNS} 个粉末主人自己的回合：到期时粉末重新聚合，在**雕像死亡的那一格**（被占则最近的空格）复活一只满血雕像。`,
-    '被粉末打死的**普通兵**（非雕像）会原地化作一只**不受玩家控制**的雕像（归原兵的主人）——它只听自己的单兵 AI；被粉末打碎的雕像则不会变出新雕像。',
-    '粉末雨只在**粉末主人的回合开始**计时（别的方回合不推进、不复活）。',
-    '**粉末不叠加**：后被打碎的雕像产生的粉末会**覆盖**同一格上之前的粉末；被覆盖的前一只雕像的复活流程照常走完。',
-    '## 增殖蜡像',
-    `**增殖**：每只蜡像每 ${WAX_PROLIFERATE_TURNS} 个自己方回合，在相邻的空格里复制一只满血的自己（各自的计数，新蜡像从 0 开始计，没有复制上限）。`,
-    '**同化**：被蜡像打出实际伤害（破防）的非建筑单位，会立刻原地变成一只新的增殖蜡像。',
-    '**熔甲**：被蜡像攻击到的单位（不论是否破防）获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层并重置时长（n 层护甲 × 0.5^n）。',
-    '**锁血**：全场同类蜡像只剩 1 只时，它挨打**血量不变**（不是锁在 1）；出现第 2 只就恢复正常掉血，再回到 1 只又锁上。',
-    '增殖蜡像**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：朝视野内最近的非蜡像单位移动并攻击；视野里没有单位时攻击城市，并和同类散开。',
-    '## 恐怖老人',
-    '「**穿墙**」：可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。',
-    '「**衰朽**」：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。',
-    '「**捕猎**」（主动技能）：半径 2、残血阈值 50%（当前血量 / 最大血量 < 50%）、不分敌我、冷却 3 回合——把附近达标的单位拖进口袋次元。AI 在冷却完毕且半径内有达标猎物时释放。',
-    '「**口袋次元**」：一张新棋盘（懒创建），边长 = 地球边长的一半（下限 4），用平原 / 丘陵 / 高原组成随机迷宫；里面的所有单位每回合 +2 层衰朽（层数=回合数）；**恐怖老人在里面时、该玩家能看见口袋次元的每一个格子**。',
-    '「**复苏**」：被杀死时在口袋次元里满血复活。',
-    '「**回归**」：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。',
-    '恐怖老人**不受玩家控制**（按自己的单兵 AI 行动，有友伤）：向视野内最残（现有血量 / 满血血量 最小）的单位移动和攻击；拥有「超感知」。',
-    '## 不灭孽蜥',
-    '「**无限适应**」：死亡后**血量翻倍**原地复活（无限次、成长保留）——九条成长**永久且无上限**：',
-    '1）单次受伤损失血量 > 自己当前护甲 → 护甲翻倍；2）自己单次攻击不造成伤害 → 攻击翻倍；3）被移动力 ≥ 自己的单位攻击 → 移动力 +1；4）被射程 ≥ 自己的单位攻击 → 射程 +1；5）受到视野外的攻击 → 视野 +1；6）单次攻击没杀死单位 → 下回合攻击次数 +1；7）射程内可攻击单位数 ≥ 射程面积（射程覆盖的格子数）的四分之一（向上取整）→ 溅射半径 +1；8）每次被攻击导致掉血 → 对该来源兵种的伤害抗性 +25%，4 次后完全免疫。',
-    '此外，**每回合开始时若射程大于视野，视野会提升到比射程大 1**（只涨不降）；不灭孽蜥有友伤，**自己的城也砸**。',
-    '不灭孽蜥**不受玩家控制**（有友伤）：单兵 AI 攻击视野内**对自己累计伤害最多**的单位，没有就攻击最近的。',
+    '## 雕像',
+    `**凝视**：雕像在被注视时无法行动。 <!-- unlock: level:containment-01-evac -->`,
+    `**亡语**：雕像在被打碎时，会化作粉末撒在周围半径 ${STATUE_DUST_RADIUS} 格。**站在**粉末格上的非雕像单位会因为无法看到雕像的全貌而被雕像攻击，在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点物理伤害。后被打碎的雕像产生的粉末会**覆盖**同一格上之前的粉末。 <!-- unlock: -->`,
+    `**复活**：粉末留下 ${STATUE_DUST_TURNS} 个回合，到期时粉末重新聚合复活成一个满血雕像。 <!-- unlock: -->`,
+    '**转化**：被粉末打死的单位会原地化作一只雕像（它加入 `@statue` 席、只听自己的单兵 AI，与别的席位互为敌人）；被粉末打碎的雕像则不会变出新雕像。 <!-- unlock: -->',
+    '## 增殖蜡像 <!-- unlock: level:containment-02-wax -->',
+    `**增殖**：每只蜡像每 ${WAX_PROLIFERATE_TURNS} 个自己方回合，在相邻的空格里复制一只满血的自己。 <!-- unlock: level:containment-02-wax -->`,
+    '**同化**：被蜡像破防的非建筑单位，会立刻原地变成一只新的增殖蜡像。 <!-- unlock: level:containment-02-wax -->',
+    '**熔甲**：被蜡像攻击到的单位不论是否破防获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层数并重置时长，n 层护甲 × 0.5^n。 <!-- unlock: level:containment-02-wax -->',
+    '**锁血**：全场同类蜡像只剩 1 只时，它进入无敌状态。 <!-- unlock: level:containment-02-wax -->',
+    '## 恐怖老人 <!-- unlock: -->',
+    '**穿墙**：可以穿过敌军，也能通过所有陆地地形。 <!-- unlock: -->',
+    '**衰朽**：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。 <!-- unlock: -->',
+    '**捕猎**：把半径2范围内血量低于50%的单位拖进口袋次元。冷却 3 回合。 <!-- unlock: -->',
+    '**口袋次元**：用平原 / 丘陵 / 高原组成的迷宫；里面的所有单位每回合 +2 层衰朽；随机若干回合会把口袋次元内的单位全部随机扔回地球上；**恐怖老人对口袋次元拥有完全视野**。 <!-- unlock: -->',
+    '**复苏**：被杀死时在口袋次元里满血复活。 <!-- unlock: -->',
+    '**回归**：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。 <!-- unlock: -->',
+    '## 不灭孽蜥 <!-- unlock: -->',
+    '**适应**：死亡后**血量翻倍**原地复活，并变得更加强大。 <!-- unlock: -->',
+    '## 巨型海鳗 <!-- unlock: -->',
+    '**记忆修改光环**：半径 3 格。巨型海鳗每个回合开始时，光环内非收容物单位的阵营随机变成现存的另一个非收容物阵营、或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。新建的阵营会留下自己的标记：里面的单位死光后，这个空阵营就自动清掉。 <!-- unlock: -->',
+    '**恐惧光环**：半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。 <!-- unlock: -->',
+    '**超速恢复**：每个自己方回合开始时回满血；死亡时原地满血复活。 <!-- unlock: -->',
   ],
-  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, SUPER_SENSE_ABILITY],
-  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units],
-  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi],
+  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, ...CHICKEN_MODULE.abilities, ...SLENDER_MODULE.abilities, ...EEL_MODULE.abilities, SUPER_SENSE_ABILITY],
+  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units, ...CHICKEN_MODULE.units, ...SLENDER_MODULE.units, ...EEL_MODULE.units],
+  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi, ...CHICKEN_MODULE.unitAi, ...SLENDER_MODULE.unitAi, ...EEL_MODULE.unitAi],
+  /*
+   * 规则书「涂黑」的解锁表（2026-12-19）：哪条规则、哪个词条要通关哪一关才显示。
+   * 全写在 `./manual-unlocks.ts` 里——核心规则只认识"条件不满足就涂黑"。
+   */
+  manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
 };

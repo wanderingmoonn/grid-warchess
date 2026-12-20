@@ -1,0 +1,214 @@
+// @ts-nocheck
+/**
+ * 规则书「涂黑」的规则测试（2026-12-19）。
+ *
+ * 只钉**规则**，不钉具体文案：
+ *   · 条件不满足 → 不显示；全部满足 → 显示；
+ *   · 空条件 = 永远锁着；
+ *   · 收容扩展的解锁表：第一关只放凝视词条；第二关放增殖蜡像；恐怖老人/不灭孽蜥全锁。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/packs/containment-manual.test.ts`
+ */
+import { test, assert, stats } from '../support.ts';
+import { manualGateOpen } from '../../../src/core/manual-lock.ts';
+import { CONTAINMENT } from '../../../src/core/containment/index.ts';
+import { CONTAINMENT_TERM_GATES } from '../../../src/core/containment/manual-unlocks.ts';
+import { CHAPTERS } from '../../../src/levels/chapters.ts';
+import { clearedLevelIds, nodeOfLevel } from '../../../src/core/chapter.ts';
+import { JSDOM } from 'jsdom';
+import { readFileSync } from 'node:fs';
+
+/** 用给定通关记录（节点 id 集合）打开生成好的规则书页面，返回 document */
+function openManual(html: string, clearedNodes: string[]) {
+  const prog = Object.fromEntries(clearedNodes.map((id) => [id, { cleared: true, at: 1 }]));
+  return new JSDOM(html, {
+    runScripts: 'dangerously',
+    url: 'http://localhost/manual-pack-containment.html',
+    beforeParse(w) {
+      w.localStorage.setItem('warchess:chapter-progress:v1', JSON.stringify(prog));
+    },
+  }).window.document;
+}
+const isBlack = (el: Element) => el.classList.contains('m-black');
+
+export function run() {
+  console.log('\n规则书涂黑（2026-12-19）');
+
+  test('manualGateOpen：条件里的关卡全部通关才算开', () => {
+    const none = new Set<string>();
+    assert.equal(manualGateOpen(['a'], none), false, '一个都没通关 → 锁着');
+    assert.equal(manualGateOpen(['a', 'b'], new Set(['a'])), false, '缺一个 → 锁着');
+    assert.equal(manualGateOpen(['a', 'b'], new Set(['a', 'b'])), true, '全部通关 → 开');
+    assert.equal(manualGateOpen(['a'], new Set(['a', 'other'])), true, '多通关别的关不影响');
+  });
+
+  test('manualGateOpen：空条件 = 永远锁着（先全黑，等后面的关卡写好再填）', () => {
+    const all = new Set(['level:containment-01-evac', 'level:containment-02-wax', 'x']);
+    assert.equal(manualGateOpen([], all), false, '空数组永远不开');
+    assert.equal(manualGateOpen(undefined, all), false, '没有条件也不开');
+  });
+
+  test('clearedLevelIds：进度里存节点 id，按章节表换算成关卡 id', () => {
+    const lv1 = 'level:containment-01-evac';
+    const hit = nodeOfLevel(CHAPTERS, lv1);
+    assert.ok(hit, '收容第一关在章节表里');
+    const cleared = new Set([hit.node.id]);
+    assert.equal(clearedLevelIds(CHAPTERS, cleared).has(lv1), true, '节点通关 → 对应关卡 id 算通关');
+    assert.equal(clearedLevelIds(CHAPTERS, new Set()).size, 0, '没通关 → 空集');
+  });
+
+  test('收容第一关：放凝视和状态抗性两条词条，雕像其余（粉末雨、超感知、数值）仍锁着', () => {
+    const lv1 = 'level:containment-01-evac';
+    const cleared = new Set([lv1]);
+    const open = Object.entries(CONTAINMENT_TERM_GATES)
+      .filter(([, g]) => manualGateOpen(g, cleared))
+      .map(([k]) => k);
+    assert.ok(open.includes('ab-statue-gaze'), '第一关通关后凝视词条解锁');
+    assert.ok(open.includes('ab-statue-status-resist'), '第一关通关后状态抗性词条解锁（2026-12-19 用户定）');
+    for (const k of ['ab-statue-dust', 'ab-super-sense']) {
+      assert.equal(manualGateOpen(CONTAINMENT_TERM_GATES[k], cleared), false, `第一关还没有「${k}」，仍锁着`);
+    }
+    // 雕像的数值列第一关也遇不上：仍锁着
+    const statueCols = CONTAINMENT.manualUnlocks?.units?.['statue'] ?? {};
+    for (const col of Object.values(statueCols)) {
+      assert.equal(manualGateOpen(col, cleared), false, '第一关通关后雕像数值列仍锁着');
+    }
+    // 第一关只解锁这两条词条：不是整只雕像
+    assert.deepEqual(open.sort(), ['ab-statue-gaze', 'ab-statue-status-resist'], '第一关通关后只解锁凝视、状态抗性两条词条');
+  });
+
+  test('收容第二关：增殖蜡像整章解锁（词条 + 补充规则）', () => {
+    const lv2 = 'level:containment-02-wax';
+    const cleared = new Set([lv2]);
+    for (const k of ['ab-wax-proliferate', 'ab-wax-assimilate', 'ab-wax-melt-armor']) {
+      assert.equal(manualGateOpen(CONTAINMENT_TERM_GATES[k], cleared), true, `第二关通关后「${k}」解锁`);
+    }
+    /* 补充规则的解锁条件写在 manualNotes 行尾标记里：第二关的蜡像条目都带 LV2 标记 */
+    const notes = CONTAINMENT.manualNotes ?? [];
+    const waxNotes = notes.filter((raw) => raw.includes('蜡像') && raw.includes('level:containment-02-wax'));
+    assert.ok(waxNotes.length > 0, '第二关通关后增殖蜡像的补充规则解锁');
+    // 恐怖老人 / 不灭孽蜥仍在锁着（关卡还没写）
+    for (const k of Object.keys(CONTAINMENT_TERM_GATES).filter((x) => /elder|lizard/.test(x))) {
+      assert.equal(manualGateOpen(CONTAINMENT_TERM_GATES[k], new Set([lv2])), false, `第二关通关后「${k}」仍锁着`);
+    }
+  });
+
+  test('恐怖老人 / 不灭孽蜥：两关都通了也全部涂黑（还没写对应关卡）', () => {
+    const both = new Set(['level:containment-01-evac', 'level:containment-02-wax']);
+    const stillLocked = Object.entries(CONTAINMENT_TERM_GATES).filter(
+      ([k, g]) => /elder|lizard/.test(k) && !manualGateOpen(g, both),
+    );
+    assert.ok(stillLocked.length >= 7, '两只收容物的能力词条全部仍锁着');
+    const unitGates = CONTAINMENT.manualUnlocks?.units ?? {};
+    for (const id of ['horror-elder', 'immortal-lizard']) {
+      assert.ok(unitGates[id], `「${id}」的兵种列有锁`);
+      for (const g of Object.values(unitGates[id]!)) assert.equal(manualGateOpen(g, both), false, `${id} 两关都通了仍锁`);
+    }
+  });
+
+  /* ── 生成好的页面：黑块 / 原文按通关记录切换 ─────────────────────── */
+  const pageHtml = readFileSync(new URL('../../../public/manual-pack-containment.html', import.meta.url), 'utf8');
+  const devHtml = readFileSync(new URL('../../../public/manual-dev-pack-containment.html', import.meta.url), 'utf8');
+
+  test('规则书页面：什么都没通关时，收容物规则全是黑块，不露答案', () => {
+    const d = openManual(pageHtml, []);
+    assert.equal(d.querySelectorAll('.m-black').length > 0, true, '页面里有黑块');
+    assert.equal(d.querySelector('.m-black')?.textContent, '', '黑块里没有任何文字');
+    assert.equal(isBlack(d.querySelector('.m-black')!), true, '黑块是黑格元素');
+    /* 黑块按字符铺：字数多的规则黑格明显多于字数少的（用户：一个黑格看不出内容量） */
+    assert.ok(d.querySelectorAll('p .m-black, li .m-black').length > 20, '逐字涂黑，不是一大段一个格');
+    const text = d.body.textContent ?? '';
+    assert.equal(text.includes('凝视'), false, '凝视还没解锁（第一关没打）');
+    // 注意：鸡人有自己的词条「亡语·留卵」——这里只能断言雕像那条规则特有的别的词（粉末 / 复活）
+    assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语还没解锁');
+    assert.equal(text.includes('全场同类蜡像只剩'), false, '增殖蜡像还没解锁');
+    assert.equal(d.body.querySelectorAll('template').length > 0, true, '原文留在模板里等解锁');
+    /* 标点保留：黑块之间还能看到逗号/句号/冒号（文字、数字才涂） */
+    const sample = d.querySelector('.pack-notes li .m-gate');
+    assert.ok(sample, '有规则的锁块');
+    const rest = sample!.textContent ?? '';
+    assert.ok(/[，。：；]/.test(rest), '标点不该被涂黑');
+  });
+
+  test('规则书页面：通了第一关 → 只把凝视词条换出来，其余仍是黑块', () => {
+    const d = openManual(pageHtml, ['containment-1']);
+    const text = d.body.textContent ?? '';
+    assert.equal(text.includes('凝视'), true, '凝视词条已显示');
+    assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
+    assert.equal(text.includes('全场同类蜡像只剩'), false, '蜡像（第二关）仍未解锁');
+  });
+
+  test('规则书页面：通了第二关 → 增殖蜡像整章显示', () => {
+    const d = openManual(pageHtml, ['containment-2']);
+    const text = d.body.textContent ?? '';
+    assert.equal(text.includes('全场同类蜡像只剩'), true, '增殖蜡像规则已显示');
+    assert.equal(text.includes('同化'), true, '增殖蜡像同化已显示');
+    assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
+    assert.equal(text.includes('适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');
+  });
+
+  test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {
+    const d = openManual(pageHtml, ['containment-1', 'containment-2']);
+    const text = d.body.textContent ?? '';
+    assert.equal(text.includes('适应'), false, '不灭孽蜥仍未解锁');
+    assert.equal(text.includes('穿墙'), false, '恐怖老人仍未解锁');
+    assert.ok(d.querySelectorAll('.m-black').length > 0, '还有黑块');
+  });
+
+  test('规则书兵种表列序：造价之后依次是 血、甲、攻、射、视、移、溅射、特性', () => {
+    // 以生成好的 public/manual.html 为准（基础册）：任一张兵种表都要按这个顺序
+    const html = readFileSync(new URL('../../../public/manual.html', import.meta.url), 'utf8');
+    const d = new JSDOM(html).window.document;
+    const tables = [...d.querySelectorAll('table')].filter((t) => t.querySelector('thead th')?.textContent === '名称');
+    assert.ok(tables.length > 0, '基础册里至少有兵种表');
+    const want = ['名称', '图标', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
+    for (const t of tables) {
+      const got = [...t.querySelectorAll('thead th')].map((th) => th.textContent);
+      assert.deepEqual(got, want, '列头顺序应为 造价 → 血甲攻射视移溅射 → 特性');
+    }
+    // 扩展合册（收容册）带「时代」列，其余顺序一致
+    const pack = readFileSync(new URL('../../../public/manual-pack-containment.html', import.meta.url), 'utf8');
+    const pd = new JSDOM(pack).window.document;
+    const pt = [...pd.querySelectorAll('table')].filter((t) => t.querySelector('thead th')?.textContent === '名称')[0];
+    assert.ok(pt, '收容册有兵种表');
+    const pgot = [...pt.querySelectorAll('thead th')].map((th) => th.textContent);
+    assert.deepEqual(pgot, ['名称', '图标', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'], '扩展册同样按新列序');
+  });
+
+  test('规则书跟随游戏主题：localStorage 的 warchess:ui=modern 时 html 带 data-ui=modern（浅色则不带）', () => {
+    const html = readFileSync(new URL('../../../public/manual.html', import.meta.url), 'utf8');
+    // 深色
+    const dark = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://localhost/manual.html',
+      beforeParse(w) {
+        w.localStorage.setItem('warchess:ui', 'modern');
+      },
+    }).window.document.documentElement;
+    assert.equal(dark.getAttribute('data-ui'), 'modern', '设置里选了深色（modern）→ 规则书也切到深色');
+    // 浅色（legacy 或不存）
+    const light = new JSDOM(html, {
+      runScripts: 'dangerously',
+      url: 'http://localhost/manual.html',
+    }).window.document.documentElement;
+    assert.equal(light.getAttribute('data-ui'), null, '没选深色 → 规则书保持浅色');
+    // 深色样式块确实存在（否则属性挂了也不变样）
+    assert.ok(html.includes("[data-ui='modern']"), '深色变量块在页面里');
+  });
+
+  test('规则书页面：开发者版不涂黑——一打开就全部可见', () => {
+    assert.equal(devHtml.includes('data-gate='), false, '开发版里没有黑块');
+    const d = new JSDOM(devHtml, { runScripts: 'dangerously', url: 'http://localhost/manual-dev-pack-containment.html' }).window.document;
+    const text = d.body.textContent ?? '';
+    assert.equal(text.includes('凝视'), true, '开发版能看到凝视');
+    assert.equal(text.includes('雕像在被打碎时'), true, '开发版能看到雕像亡语规则');
+    assert.equal(text.includes('适应'), true, '开发版能看到不灭孽蜥');
+    assert.equal(text.includes('穿墙'), true, '开发版能看到恐怖老人');
+  });
+}
+
+if (process.argv[1]?.endsWith('containment-manual.test.ts')) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

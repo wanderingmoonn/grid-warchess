@@ -10,6 +10,7 @@ import type { AngledUnitPainter } from '../angled-units.ts';
 import { registerAngledUnitArt } from '../angled-units.ts';
 import { paintHorrorElder } from './elder.ts';
 import { paintImmortalLizard } from './lizard.ts';
+import { paintChickenEgg, paintChickenHuman } from './chicken.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -22,6 +23,9 @@ interface Spec {
 const ELDER_SPECS: Readonly<Record<string, Spec>> = {
   'horror-elder': { paint: paintHorrorElder as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
   'immortal-lizard': { paint: paintImmortalLizard as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
+  /* 第五只鸡人：本轮只画卵（白色的蛋）；鸡人本体还没画，等看过标准人形再定 */
+  'chicken-egg': { paint: paintChickenEgg as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
+  'chicken-human': { paint: paintChickenHuman as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.4, hitTop: 27 },
 };
 
 /**

@@ -16,7 +16,7 @@ export const SUPER_SENSE = 'super-sense';
 export const SUPER_SENSE_ABILITY: AbilityDef = {
   id: SUPER_SENSE,
   name: '超感知',
-  summary: '视野不被遮挡：丘陵、台地、挡视线的单位都挡不住它的视线。',
+  summary: '视野不被遮挡。',
   group: 'move',
 };
 

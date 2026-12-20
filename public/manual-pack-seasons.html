@@ -21,6 +21,42 @@
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -149,15 +185,15 @@
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -181,11 +217,11 @@
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -265,7 +301,7 @@
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -302,8 +338,8 @@
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -364,6 +400,23 @@
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -374,13 +427,27 @@
     a { color: inherit; text-decoration: none; }
   }
 </style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
 </head>
 <body>
 <div class="layout">
   <nav>
     <div class="nav-title">目录</div>
     
-    <a href="#pack-intro">1. 这个包是什么</a>
+    <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
     
     <a href="#pack-terms">3. 机制词条</a>
@@ -390,12 +457,12 @@
   <main>
     <header class="page-head">
       <h1>时代与回旋镖 · 季节与气候</h1>
-      <p>扩展分册 · 只改规则 · 本文件由 npm run manual 从配置自动生成</p>
+      <p>扩展分册 · 只改规则</p>
     </header>
 
 
     <section id="pack-intro">
-      <h2><span class="sec-num">01</span>这个包是什么</h2>
+      <h2><span class="sec-num">01</span>简介</h2>
       <p>春夏秋冬每 10 回合轮换，但<b>换季不是跳变</b>：气温沿着一条连续的年曲线走，从仲春 15°C 匀速升到仲夏 34°C、再落到仲冬 −6.5°C，一回合只走两度多；水比热大，所以海水的升降永远比陆地慢半拍。<b>每张图有自己的纬度</b>：地图种子决定它在北纬 60° 到南纬 60° 之间的哪一条带上，顶栏写着「N34°」「S18°」或「0°」。<b>越靠赤道越热、也越没有冬天</b>：赤道附近全年基准 +18°C，一年到头只差几个度；往两极走基准掉下来，冬夏却拉得越来越开（60° 的年温差是赤道的四倍多）。每格有气温、湿度与风：气温由纬度、季节基准、海陆年温差与地形海拔决定；湿度靠蒸发注入、随风吹、过饱和就下雨——<b>雨带会跟着风挪</b>，一场雨能从海上飘到内陆。风往一处挤的地方空气被抬起来、更容易饱和，于是先下雨；风散开的地方反过来，天更晴。所以雨是<b>沿风场排成的一条条带</b>，不是随机撒的斑点。风是气压差吹出来的：冷处压高、暖处压低，所以山脚海边天生有风；再叠一层四季各不相同的<b>主导风</b>（春西、夏南、秋东、冬北，四季两两相对），以及每两回合换一档的阵风。风还会被<b>地转偏向力</b>拧一个角度：北半球逆时针、南半球顺时针，赤道上不偏，越往两极拧得越狠（按纬度的正弦算）。<b>风暴要雨大风也大</b>：外海的大雨配上够强的风才算风暴，所以它总在阵风那几天出现，平时海面只是阴天。这些驱动一起给出一个<b>徽标</b>（严冬 / 寒冷 / 温和 / 大风 / 湿热 …），但徽标只是挑一个最显眼的讲，<b>真正生效的效果是各驱动分别算一档再叠加的</b>：气温 5°C 一档（10~20°C 是舒适带）、湿度三段、风一条线、降水看大小。<b>产出加成一律相加不相乘</b>（温度 −50%~+20%、湿度 −10%~+25%、降水 +5%~+15%，合计夹在 −60%~+90%），怎么叠都在能心算的范围里。潮湿天（相对湿度 ≥ 80%）每个单位要交 <b>4 金</b>维护费——固定金额，便宜的单位心疼、高级经济单位几乎无感，高时代自然更扛天气。<b>日常的冷暖只动经济与护甲，不拖慢部队</b>——只有严冬（−10°C 以下）与酷暑（32°C 以上）真的走不动；而<b>大风只打空军</b>：风过线时逆风飞进那一格，每格多花 1 点移动力，地面部队一格都不受影响。<b>有些效果是几个驱动凑出来的</b>，面板会单独列一条带名字的，不用自己拿温度湿度去推：「浓雾：视野和射程都压到 2」——起雾要 20°C 以下、不下雨、相对湿度 ≥ 76%，而且<b>只按得住视野 ≤5 的部队</b>，看得更远的单位雾里照样看得远；「雷暴」「风暴」「封冻」「浮冰」同理，各占一行并写明伤害或限制。气候不影响城市。</p>
       <dl class="kv">
         <dt>兵种数量</dt><dd>0 个</dd>
@@ -403,11 +470,7 @@
         
         
         
-        <dt>怎么启用</dt><dd>新对局面板里勾选；规则以 id 记进存档，换机器打开不变</dd>
       </dl>
-      <p>这个包的兵在<b>生产面板里带徽标</b>（名字旁的小圆标写着它来自哪个包），
-        搜索框里敲包名也能过滤。产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，
-        和原版兵是同一把尺子。</p>
       
     </section>
 
@@ -420,7 +483,6 @@
 
     <section id="pack-terms">
       <h2><span class="sec-num">03</span>机制词条</h2>
-      <p>表里带虚线下划线的词，鼠标停上去会浮一句说明；点一下停在这里。</p>
       <p class="era-meta">这一册没有需要单独解释的机制。</p>
     </section>
   

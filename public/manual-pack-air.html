@@ -21,6 +21,42 @@
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -149,15 +185,15 @@
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -181,11 +217,11 @@
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -265,7 +301,7 @@
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -302,8 +338,8 @@
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -364,6 +400,23 @@
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -374,6 +427,20 @@
     a { color: inherit; text-decoration: none; }
   }
 </style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
 </head>
 <body>
 <div class="layout">
@@ -392,7 +459,7 @@
   <main>
     <header class="page-head">
       <h1>时代与回旋镖 · 空军扩展</h1>
-      <p>空中力量合册 · 本文件由 npm run manual 从配置自动生成，数值与代码一致。行内虚线词可悬停看说明。</p>
+      <p>空中力量</p>
     </header>
 
 
@@ -463,8 +530,8 @@
       
     <div class="scroll-x">
       <table class="wide">
-        <thead><tr><th>名称</th><th>图标</th><th>来源</th><th>时代</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
-        <tbody><tr class="grp" id="p-air"><td colspan="12">空军 · 18 个</td></tr><tr data-unit="af_balloon"><td class="name">侦察气球</td><td class="glyph">球</td><td class="src">空军</td><td class="num">4</td><td class="num">90</td><td class="num">0</td><td class="num">0</td><td class="num">30</td><td class="num">2</td><td class="num">0</td><td class="num">9</td><td class="traits">—</td></tr><tr data-unit="af_scout"><td class="name">侦察机</td><td class="glyph">侦</td><td class="src">空军</td><td class="num">4</td><td class="num">150</td><td class="num">14</td><td class="num">1</td><td class="num">45</td><td class="num">7</td><td class="num">1</td><td class="num">10</td><td class="traits">—</td></tr><tr data-unit="af_biplane"><td class="name">双翼战斗机</td><td class="glyph">翼</td><td class="src">空军</td><td class="num">4</td><td class="num">210</td><td class="num">26</td><td class="num">2</td><td class="num">60</td><td class="num">8</td><td class="num">2</td><td class="num">6</td><td class="traits">—</td></tr><tr data-unit="af_transport"><td class="name">运输机</td><td class="glyph">运</td><td class="src">空军</td><td class="num">5</td><td class="num">300</td><td class="num">4</td><td class="num">3</td><td class="num">120</td><td class="num">8</td><td class="num">1</td><td class="num">6</td><td class="traits"><a class="ref" href="#t-carry">装载 2</a></td></tr><tr data-unit="af_naval_plane"><td class="name">舰载机</td><td class="glyph">舰</td><td class="src">空军</td><td class="num">5</td><td class="num">330</td><td class="num">38</td><td class="num">3</td><td class="num">70</td><td class="num">8</td><td class="num">3</td><td class="num">7</td><td class="traits"><a class="ref" href="#t-ab-af-anti-ship">反舰</a></td></tr><tr data-unit="af_fighter"><td class="name">活塞战斗机</td><td class="glyph">战</td><td class="src">空军</td><td class="num">5</td><td class="num">340</td><td class="num">44</td><td class="num">4</td><td class="num">80</td><td class="num">9</td><td class="num">3</td><td class="num">7</td><td class="traits"><a class="ref" href="#t-ab-af-superiority">制空</a></td></tr><tr data-unit="af_dive_bomber"><td class="name">俯冲轰炸机</td><td class="glyph">俯</td><td class="src">空军</td><td class="num">5</td><td class="num">380</td><td class="num">62</td><td class="num">3</td><td class="num">85</td><td class="num">8</td><td class="num">2</td><td class="num">6</td><td class="traits"><a class="ref" href="#t-ab-af-anti-ship">反舰</a></td></tr><tr data-unit="af_sturmovik"><td class="name">强击机</td><td class="glyph">强</td><td class="src">空军</td><td class="num">5</td><td class="num">420</td><td class="num">66</td><td class="num">7</td><td class="num">110</td><td class="num">6</td><td class="num">2</td><td class="num">5</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_heavy_bomber"><td class="name">重型轰炸机</td><td class="glyph">轰</td><td class="src">空军</td><td class="num">5</td><td class="num">620</td><td class="num">52</td><td class="num">4</td><td class="num">160</td><td class="num">5</td><td class="num">4</td><td class="num">6</td><td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a> · <a class="ref" href="#t-splash">溅射 1</a></td></tr><tr data-unit="af_drone"><td class="name">无人机</td><td class="glyph">无</td><td class="src">空军</td><td class="num">6</td><td class="num">280</td><td class="num">44</td><td class="num">1</td><td class="num">40</td><td class="num">9</td><td class="num">4</td><td class="num">11</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_heli"><td class="name">武装直升机</td><td class="glyph">直</td><td class="src">空军</td><td class="num">6</td><td class="num">480</td><td class="num">60</td><td class="num">6</td><td class="num">100</td><td class="num">7</td><td class="num">3</td><td class="num">8</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_heavy_transport"><td class="name">重型运输机</td><td class="glyph">重</td><td class="src">空军</td><td class="num">6</td><td class="num">520</td><td class="num">6</td><td class="num">4</td><td class="num">170</td><td class="num">10</td><td class="num">2</td><td class="num">8</td><td class="traits"><a class="ref" href="#t-carry">装载 4</a></td></tr><tr data-unit="af_attack_jet"><td class="name">攻击机</td><td class="glyph">攻</td><td class="src">空军</td><td class="num">6</td><td class="num">620</td><td class="num">88</td><td class="num">8</td><td class="num">120</td><td class="num">9</td><td class="num">3</td><td class="num">7</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_awacs"><td class="name">预警机</td><td class="glyph">警</td><td class="src">空军</td><td class="num">6</td><td class="num">620</td><td class="num">0</td><td class="num">4</td><td class="num">140</td><td class="num">8</td><td class="num">0</td><td class="num">13</td><td class="traits"><a class="ref" href="#t-ab-af-command">空中指挥</a></td></tr><tr data-unit="af_ew"><td class="name">电子战机</td><td class="glyph">电</td><td class="src">空军</td><td class="num">6</td><td class="num">660</td><td class="num">20</td><td class="num">4</td><td class="num">110</td><td class="num">10</td><td class="num">4</td><td class="num">10</td><td class="traits"><a class="ref" href="#t-ab-af-jam">电子压制</a></td></tr><tr data-unit="af_jet"><td class="name">喷气战斗机</td><td class="glyph">喷</td><td class="src">空军</td><td class="num">6</td><td class="num">700</td><td class="num">78</td><td class="num">5</td><td class="num">90</td><td class="num">12</td><td class="num">5</td><td class="num">9</td><td class="traits"><a class="ref" href="#t-ab-af-superiority">制空</a></td></tr><tr data-unit="af_stealth"><td class="name">隐身战斗机</td><td class="glyph">隐</td><td class="src">空军</td><td class="num">6</td><td class="num">900</td><td class="num">86</td><td class="num">4</td><td class="num">85</td><td class="num">12</td><td class="num">5</td><td class="num">9</td><td class="traits"><a class="ref" href="#t-ab-af-superiority">制空</a> · <a class="ref" href="#t-ab-af-stealth">隐身</a></td></tr><tr data-unit="af_strategic"><td class="name">战略轰炸机</td><td class="glyph">略</td><td class="src">空军</td><td class="num">6</td><td class="num">950</td><td class="num">74</td><td class="num">6</td><td class="num">200</td><td class="num">8</td><td class="num">4</td><td class="num">8</td><td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a> · <a class="ref" href="#t-splash">溅射 2</a></td></tr></tbody>
+        <thead><tr><th>名称</th><th>图标</th><th>来源</th><th>时代</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
+        <tbody><tr class="grp" id="p-air"><td colspan="13">空军 · 18 个</td></tr><tr data-unit="af_balloon"><td class="name">侦察气球</td><td class="glyph">球</td><td class="src">空军</td><td class="num">4</td><td class="num">90</td><td class="num">30</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">9</td><td class="num">2</td><td class="num">—</td><td class="traits">—</td></tr><tr data-unit="af_scout"><td class="name">侦察机</td><td class="glyph">侦</td><td class="src">空军</td><td class="num">4</td><td class="num">150</td><td class="num">45</td><td class="num">1</td><td class="num">14</td><td class="num">1</td><td class="num">10</td><td class="num">7</td><td class="num">—</td><td class="traits">—</td></tr><tr data-unit="af_biplane"><td class="name">双翼战斗机</td><td class="glyph">翼</td><td class="src">空军</td><td class="num">4</td><td class="num">210</td><td class="num">60</td><td class="num">2</td><td class="num">26</td><td class="num">2</td><td class="num">6</td><td class="num">8</td><td class="num">—</td><td class="traits">—</td></tr><tr data-unit="af_transport"><td class="name">运输机</td><td class="glyph">运</td><td class="src">空军</td><td class="num">5</td><td class="num">300</td><td class="num">120</td><td class="num">3</td><td class="num">4</td><td class="num">1</td><td class="num">6</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-carry">装载 2</a></td></tr><tr data-unit="af_naval_plane"><td class="name">舰载机</td><td class="glyph">舰</td><td class="src">空军</td><td class="num">5</td><td class="num">330</td><td class="num">70</td><td class="num">3</td><td class="num">38</td><td class="num">3</td><td class="num">7</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-anti-ship">反舰</a></td></tr><tr data-unit="af_fighter"><td class="name">活塞战斗机</td><td class="glyph">战</td><td class="src">空军</td><td class="num">5</td><td class="num">340</td><td class="num">80</td><td class="num">4</td><td class="num">44</td><td class="num">3</td><td class="num">7</td><td class="num">9</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-superiority">制空</a></td></tr><tr data-unit="af_dive_bomber"><td class="name">俯冲轰炸机</td><td class="glyph">俯</td><td class="src">空军</td><td class="num">5</td><td class="num">380</td><td class="num">85</td><td class="num">3</td><td class="num">62</td><td class="num">2</td><td class="num">6</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-anti-ship">反舰</a></td></tr><tr data-unit="af_sturmovik"><td class="name">强击机</td><td class="glyph">强</td><td class="src">空军</td><td class="num">5</td><td class="num">420</td><td class="num">110</td><td class="num">7</td><td class="num">66</td><td class="num">2</td><td class="num">5</td><td class="num">6</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_heavy_bomber"><td class="name">重型轰炸机</td><td class="glyph">轰</td><td class="src">空军</td><td class="num">5</td><td class="num">620</td><td class="num">160</td><td class="num">4</td><td class="num">52</td><td class="num">4</td><td class="num">6</td><td class="num">5</td><td class="num">1</td><td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a></td></tr><tr data-unit="af_drone"><td class="name">无人机</td><td class="glyph">无</td><td class="src">空军</td><td class="num">6</td><td class="num">280</td><td class="num">40</td><td class="num">1</td><td class="num">44</td><td class="num">4</td><td class="num">11</td><td class="num">9</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_heli"><td class="name">武装直升机</td><td class="glyph">直</td><td class="src">空军</td><td class="num">6</td><td class="num">480</td><td class="num">100</td><td class="num">6</td><td class="num">60</td><td class="num">3</td><td class="num">8</td><td class="num">7</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_heavy_transport"><td class="name">重型运输机</td><td class="glyph">重</td><td class="src">空军</td><td class="num">6</td><td class="num">520</td><td class="num">170</td><td class="num">4</td><td class="num">6</td><td class="num">2</td><td class="num">8</td><td class="num">10</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-carry">装载 4</a></td></tr><tr data-unit="af_attack_jet"><td class="name">攻击机</td><td class="glyph">攻</td><td class="src">空军</td><td class="num">6</td><td class="num">620</td><td class="num">120</td><td class="num">8</td><td class="num">88</td><td class="num">3</td><td class="num">7</td><td class="num">9</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-ground-strike">对地攻击</a></td></tr><tr data-unit="af_awacs"><td class="name">预警机</td><td class="glyph">警</td><td class="src">空军</td><td class="num">6</td><td class="num">620</td><td class="num">140</td><td class="num">4</td><td class="num">0</td><td class="num">0</td><td class="num">13</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-command">空中指挥</a></td></tr><tr data-unit="af_ew"><td class="name">电子战机</td><td class="glyph">电</td><td class="src">空军</td><td class="num">6</td><td class="num">660</td><td class="num">110</td><td class="num">4</td><td class="num">20</td><td class="num">4</td><td class="num">10</td><td class="num">10</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-jam">电子压制</a></td></tr><tr data-unit="af_jet"><td class="name">喷气战斗机</td><td class="glyph">喷</td><td class="src">空军</td><td class="num">6</td><td class="num">700</td><td class="num">90</td><td class="num">5</td><td class="num">78</td><td class="num">5</td><td class="num">9</td><td class="num">12</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-superiority">制空</a></td></tr><tr data-unit="af_stealth"><td class="name">隐身战斗机</td><td class="glyph">隐</td><td class="src">空军</td><td class="num">6</td><td class="num">900</td><td class="num">85</td><td class="num">4</td><td class="num">86</td><td class="num">5</td><td class="num">9</td><td class="num">12</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-af-superiority">制空</a> · <a class="ref" href="#t-ab-af-stealth">隐身</a></td></tr><tr data-unit="af_strategic"><td class="name">战略轰炸机</td><td class="glyph">略</td><td class="src">空军</td><td class="num">6</td><td class="num">950</td><td class="num">200</td><td class="num">6</td><td class="num">74</td><td class="num">4</td><td class="num">8</td><td class="num">8</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a></td></tr></tbody>
       </table>
     </div>
     </section>
@@ -478,7 +545,7 @@
     <section id="g-terms">
       <h2><span class="sec-num">04</span>机制词条</h2>
       <p>只收<b>这一册兵种真的用到</b>的那几条。想查全部能力，见核心规则书第 13 章。</p>
-      <dl class="terms"><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-ab-af-anti-ship">反舰</dt><dd>对水面单位造成 +12 伤害。</dd><dt id="t-ab-af-superiority">制空</dt><dd>对空中层目标造成 +12 伤害。战斗机的本职。</dd><dt id="t-ab-af-ground-strike">对地攻击</dt><dd>对地面层目标造成 +14 伤害。强击机与攻击机的本职。</dd><dt id="t-ab-siege-master">破城</dt><dd>攻城伤害 ×2。</dd><dt id="t-splash">溅射</dt><dd>打中目标时，周围若干格内的敌人各吃一份按比例折算的伤害。 <span class="more">默认比例 50%，只打敌人——友军站在炸点上不会掉血。半径和比例都能被扩展改（修真按境界撑大），单位自己带了比例就按自己的算，界面上显示的是当前值。</span></dd><dt id="t-ab-af-command">空中指挥</dt><dd>相邻的友军 +2 攻击。预警机的价值不在自己开火。</dd><dt id="t-ab-af-jam">电子压制</dt><dd>相邻的敌军 −2 攻击。</dd><dt id="t-ab-af-stealth">隐身</dt><dd>迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。</dd></dl>
+      <dl class="terms"><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-ab-af-anti-ship">反舰</dt><dd>对水面单位造成 +12 伤害。</dd><dt id="t-ab-af-superiority">制空</dt><dd>对空中层目标造成 +12 伤害。战斗机的本职。</dd><dt id="t-ab-af-ground-strike">对地攻击</dt><dd>对地面层目标造成 +14 伤害。强击机与攻击机的本职。</dd><dt id="t-ab-siege-master">破城</dt><dd>攻城伤害 ×2。</dd><dt id="t-ab-af-command">空中指挥</dt><dd>相邻的友军 +2 攻击。预警机的价值不在自己开火。</dd><dt id="t-ab-af-jam">电子压制</dt><dd>相邻的敌军 −2 攻击。</dd><dt id="t-ab-af-stealth">隐身</dt><dd>迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。</dd></dl>
     </section>
   
     <footer>

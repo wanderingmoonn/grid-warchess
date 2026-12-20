@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<!--
+  2026-11-11 补：以前这里没有 viewport，手机上打开规则书整页按 980px 渲染再缩小 ——
+  文字小到读不了，十二列的兵种表挤成一团，"数据和顶上的分类对不上"有一大半是它。
+  顺带让 @media (max-width: 860px) 在真机上第一次真正生效（原来视口按 980 算，永远不触发）。
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>时代与回旋镖 · 收容</title>
+<style>
+  :root {
+    --bg: #f5f2ea;
+    --panel: #ffffff;
+    --panel-2: #faf8f4;
+    --text: #2b2823;
+    --muted: #6b6459;
+    --faint: #9a9287;
+    --line: #e2ddd3;
+    --a: #2f6ea8;
+    --b: #b8433a;
+    --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.75 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    gap: 44px;
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 48px 28px 100px;
+  }
+  nav {
+    position: sticky;
+    top: 40px;
+    align-self: start;
+    font-size: 13px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+  nav .nav-title {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--faint);
+    margin-bottom: 10px;
+  }
+  nav a {
+    display: block;
+    padding: 4px 0 4px 10px;
+    color: var(--muted);
+    text-decoration: none;
+    border-left: 2px solid transparent;
+  }
+  nav a:hover { color: var(--text); border-left-color: var(--line); }
+  .pack-diagram {
+    margin: 10px 0 18px; padding: 10px 6px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+    overflow-x: auto;
+  }
+  .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  nav a.sub { padding-left: 22px; font-size: 12px; }
+  nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
+  /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
+  nav details.nav-group { margin: 2px 0; }
+  nav details.nav-group > summary {
+    display: flex; align-items: center; gap: 6px;
+    cursor: pointer; list-style: none; padding: 2px 0;
+  }
+  nav details.nav-group > summary::-webkit-details-marker { display: none; }
+  nav details.nav-group > summary::before {
+    content: '▸'; font-size: 10px; color: var(--faint); width: 10px;
+  }
+  nav details.nav-group[open] > summary::before { content: '▾'; }
+  nav details.nav-group > summary i {
+    font-style: normal; font-size: 11px; color: var(--faint);
+  }
+  nav details.nav-group > a { display: block; padding-top: 1px; padding-bottom: 1px; }
+
+  main { min-width: 0; }
+  header.page-head { margin-bottom: 44px; }
+  header.page-head h1 {
+    font-size: 28px;
+    font-weight: 600;
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  header.page-head p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  section { margin-bottom: 48px; scroll-margin-top: 24px; }
+  h2 {
+    font-size: 19px;
+    font-weight: 600;
+    margin: 0 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  h2 .sec-num { color: var(--faint); font-weight: 400; margin-right: 8px; }
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 26px 0 8px;
+  }
+  h4 {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    margin: 18px 0 7px;
+    letter-spacing: 0.02em;
+  }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin-bottom: 5px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9em;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  b { font-weight: 600; }
+
+  .formula {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 12px 0 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 14px;
+    line-height: 1.9;
+    color: var(--text);
+  }
+  .formula .c { color: var(--faint); }
+
+  .callout {
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
+    border-radius: 10px;
+    padding: 12px 15px;
+    margin: 14px 0 18px;
+    font-size: 14px;
+    color: var(--callout-text);
+  }
+  .callout b { color: var(--callout-strong); }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin: 8px 0 18px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  th {
+    text-align: left;
+    font-weight: 500;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel-2);
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  td {
+    padding: 6px 9px;
+    border-bottom: 1px solid var(--row-line);
+    vertical-align: top;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
+  td.name { font-weight: 500; white-space: nowrap; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  td.nowrap { white-space: nowrap; }
+  /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
+  table.overview { table-layout: fixed; }
+  table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
+  table.overview th:nth-child(2), table.overview td:nth-child(2) { width: 7%; }
+  table.overview th:nth-child(3), table.overview td:nth-child(3) { width: 11%; }
+  table.overview th:nth-child(4), table.overview td:nth-child(4) { width: 11%; }
+  /* 修真各境界表：13 列，列宽由 <colgroup> 给（不借用 .overview 的列宽，
+     那个类把第 1 列钉在 17%，而这里的「境界」只有一个数字）。
+     数字居中才好竖着扫；名称和特殊能力左对齐，它们是文字。 */
+  table.rank-table { table-layout: fixed; font-size: 12px; }
+  table.rank-table th, table.rank-table td { padding: 6px 5px; text-align: center; }
+  table.rank-table th:nth-child(3), table.rank-table td:nth-child(3),
+  table.rank-table th:nth-child(13), table.rank-table td:nth-child(13) { text-align: left; }
+  td.glyph {
+    text-align: center;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  td.traits { color: var(--muted); font-size: 12px; }
+  td.traits b { color: var(--a); font-weight: 500; }
+
+  /* 合册的总表列多，窄屏上让它自己滚。阈值取 700：正文区在 1080 宽下是 764px，
+     所以桌面上不滚；手机上滚，但那种屏幕本来也读不了十五列 */
+  .scroll-x { overflow-x: auto; margin: 8px 0 18px; }
+  .scroll-x table { margin: 0; min-width: 700px; }
+
+  /*
+   * 长表：表头吸顶 + 首列吸左（2026-11-11）。
+   *
+   * 起因是用户那句"兵种一多，数据和顶上那几个分类根本对不上"：
+   *   ① 89 行的表滚过两屏之后表头早就没了，12 个数字列全靠记；
+   *   ② 手机上横向滚一下，兵种名跟着滚出去，一屏只剩一串光秃秃的数字。
+   *
+   * 为什么以前不做吸顶：.scroll-x 是 overflow-x: auto，按规范它同时
+   * 把 overflow-y 也算成 auto —— 它本身就是滚动容器，
+   * thead 的 position: sticky; top: 0 会相对它自己贴，
+   * 而它自己不纵向滚，等于没效果。现在反过来利用这一点：
+   * 给它一个 max-height 让它真的纵向滚，表头就贴在它自己的顶边。
+   *
+   * 代价是页面上多一层内滚动，所以只给长表挂（>20 行），短表照旧。
+   */
+  .scroll-x.tall {
+    max-height: 74vh;
+    overflow: auto;
+    /* 圆角改由容器提供（表格自己那条 overflow: hidden 会把 sticky 废掉，见下） */
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding-bottom: 1px;
+  }
+  /*
+   * 表格自己那条 overflow: hidden（用来裁圆角）是表头吸顶失效的第二个原因：
+   * 它让 table 成为 sticky 的包含滚动容器，而 table 自己不滚。
+   * 长表把这条撤掉，圆角交给外层 .scroll-x.tall。
+   */
+  .scroll-x.tall table {
+    overflow: visible;
+    border: none;
+    border-radius: 0;
+  }
+  .scroll-x.tall thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--panel-2);
+    box-shadow: inset 0 -1px 0 var(--line);
+  }
+  .scroll-x.tall th:first-child,
+  .scroll-x.tall td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    /* 必须不透明：底下滚过去的数字会从半透明里透出来，比不吸左还乱 */
+    background: var(--panel);
+  }
+  /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
+  /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
+  .scroll-x.tall thead th:first-child { z-index: 4; }
+  /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
+  .scroll-x.tall tr.grp td { position: static; }
+
+  table.wide { font-size: 12px; }
+  table.wide th, table.wide td { padding: 6px 8px; }
+  td.src { color: var(--faint); font-size: 12px; white-space: nowrap; }
+  /* 分组行：包与包的边界。写了 !important 是因为 :nth-child(even) 的斑马纹
+     会把它盖掉，而这条边界比斑马纹重要得多 */
+  tr.grp td {
+    background: var(--panel-2) !important;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  /* 机制引用：正文里只留名字，解释在悬停浮层与词条表里 */
+  a.ref {
+    color: inherit;
+    text-decoration: none;
+    border-bottom: 1px dashed #bfb6a4;
+    cursor: help;
+  }
+  a.ref:hover, a.ref:focus { color: var(--a); border-bottom-color: var(--a); outline: none; }
+  td.traits a.ref { color: var(--a); }
+
+  .tip {
+    position: fixed;
+    z-index: 90;
+    max-width: 320px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--tip-bg);
+    color: var(--tip-text);
+    font-size: 12px;
+    line-height: 1.65;
+    box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .tip.on { opacity: 1; }
+
+  .terms {
+    display: grid;
+    grid-template-columns: 132px 1fr;
+    gap: 7px 18px;
+    margin: 6px 0 18px;
+    font-size: 13px;
+  }
+  .terms dt {
+    color: var(--text);
+    font-weight: 500;
+    padding-top: 1px;
+    scroll-margin-top: 24px;
+  }
+  .terms dd { margin: 0; color: var(--muted); }
+  .terms dd .more { color: var(--faint); }
+  .terms dt:target { color: var(--a); }
+
+  .era-block {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px 6px;
+    margin-bottom: 20px;
+  }
+  .era-block h3 { margin-top: 0; }
+  .era-meta {
+    font-size: 12px;
+    color: var(--faint);
+    margin: 0 0 4px;
+  }
+  .era-block table { border: none; background: transparent; }
+  .era-block th { background: transparent; border-bottom: 1px solid var(--line); }
+  .era-block tbody tr:nth-child(even) { background: transparent; }
+
+  .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 16px; font-size: 14px; margin-bottom: 16px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+
+  footer {
+    margin-top: 60px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--faint);
+  }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; gap: 24px; padding: 28px 18px 70px; }
+    nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+  }
+  @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
+    body { background: #fff; font-size: 11pt; }
+    .layout { display: block; max-width: none; padding: 0; }
+    nav { display: none; }
+    .tip { display: none; }
+    a.ref { border-bottom: none; }
+    section { page-break-inside: avoid; margin-bottom: 26px; }
+    .era-block, table, .callout, .formula { page-break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
+</head>
+<body>
+<div class="layout">
+  <nav>
+    <div class="nav-title">目录</div>
+    
+    <a href="#pack-intro">1. 简介</a>
+    <a href="#pack-units">2. 兵种表</a>
+    
+    <a href="#pack-terms">3. 机制词条</a>
+  
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <h1>时代与回旋镖 · 收容</h1>
+      <p>扩展分册 · 8 个兵种</p>
+    </header>
+
+
+    <section id="pack-intro">
+      <h2><span class="sec-num">01</span>简介</h2>
+      <p>收容物只能由关卡生成，不进选卡池。它们各有自己的行为，玩家要收容、控制它们。</p><h4>雕像</h4><ul class="pack-notes"><li><b>凝视</b>：雕像在被注视时无法行动。</li><li><b>亡语</b>：雕像在被打碎时，会化作粉末撒在周围半径 3 格。<b>站在</b>粉末格上的非雕像单位会因为无法看到雕像的全貌而被雕像攻击，在每个自己方回合开始时受 150 点物理伤害。后被打碎的雕像产生的粉末会<b>覆盖</b>同一格上之前的粉末。</li><li><b>复活</b>：粉末留下 3 个回合，到期时粉末重新聚合复活成一个满血雕像。</li><li><b>转化</b>：被粉末打死的单位会原地化作一只雕像（它加入 `@statue` 席、只听自己的单兵 AI，与别的席位互为敌人）；被粉末打碎的雕像则不会变出新雕像。</li></ul><h4>增殖蜡像</h4><ul class="pack-notes"><li><b>增殖</b>：每只蜡像每 3 个自己方回合，在相邻的空格里复制一只满血的自己。</li><li><b>同化</b>：被蜡像破防的非建筑单位，会立刻原地变成一只新的增殖蜡像。</li><li><b>熔甲</b>：被蜡像攻击到的单位不论是否破防获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层数并重置时长，n 层护甲 × 0.5^n。</li><li><b>锁血</b>：全场同类蜡像只剩 1 只时，它进入无敌状态。</li></ul><h4>恐怖老人</h4><ul class="pack-notes"><li><b>穿墙</b>：可以穿过敌军，也能通过所有陆地地形。</li><li><b>衰朽</b>：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。</li><li><b>捕猎</b>：把半径2范围内血量低于50%的单位拖进口袋次元。冷却 3 回合。</li><li><b>口袋次元</b>：用平原 / 丘陵 / 高原组成的迷宫；里面的所有单位每回合 +2 层衰朽；随机若干回合会把口袋次元内的单位全部随机扔回地球上；<b>恐怖老人对口袋次元拥有完全视野</b>。</li><li><b>复苏</b>：被杀死时在口袋次元里满血复活。</li><li><b>回归</b>：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。</li></ul><h4>不灭孽蜥</h4><ul class="pack-notes"><li><b>适应</b>：死亡后<b>血量翻倍</b>原地复活，并变得更加强大。</li></ul><h4>巨型海鳗</h4><ul class="pack-notes"><li><b>记忆修改光环</b>：半径 3 格。巨型海鳗每个回合开始时，光环内非收容物单位的阵营随机变成现存的另一个非收容物阵营、或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。新建的阵营会留下自己的标记：里面的单位死光后，这个空阵营就自动清掉。</li><li><b>恐惧光环</b>：半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。</li><li><b>超速恢复</b>：每个自己方回合开始时回满血；死亡时原地满血复活。</li></ul>
+      <dl class="kv">
+        <dt>兵种数量</dt><dd>8 个</dd>
+        <dt>覆盖时代</dt><dd>1（青铜时代）</dd>
+        
+        
+        
+      </dl>
+      
+    </section>
+
+    <section id="pack-units">
+      <h2><span class="sec-num">02</span>兵种表</h2>
+      
+    <div class="scroll-x">
+      <table class="wide">
+        <thead><tr><th>名称</th><th>图标</th><th>时代</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
+        <tbody><tr class="grp" id="p-containment"><td colspan="12">收容 · 8 个</td></tr><tr data-unit="immortal-lizard"><td class="name">不灭孽蜥</td><td class="glyph">蜥</td><td class="num">1</td><td class="num">0</td><td class="num">20</td><td class="num">1</td><td class="num">10×1</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-lizard-adapt">无限适应</a></td></tr><tr data-unit="statue"><td class="name">雕像</td><td class="glyph">像</td><td class="num">1</td><td class="num">0</td><td class="num">100</td><td class="num">100</td><td class="num">150×1</td><td class="num">1</td><td class="num">9</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-statue-gaze">凝视</a> · <a class="ref" href="#t-ab-super-sense">超感知</a> · <a class="ref" href="#t-ab-statue-dust">粉末雨</a> · <a class="ref" href="#t-ab-statue-status-resist">状态抗性</a></td></tr><tr data-unit="chicken-human"><td class="name">否决人类</td><td class="glyph">否</td><td class="num">1</td><td class="num">0</td><td class="num">75</td><td class="num">5</td><td class="num">20×4</td><td class="num">1</td><td class="num">6</td><td class="num">5</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-chicken-lay">产卵</a> · <a class="ref" href="#t-ab-chicken-leave-egg">留卵</a> · <a class="ref" href="#t-ab-chicken-egg-regen">卵壳回血</a></td></tr><tr data-unit="giant-eel"><td class="name">巨型海鳗</td><td class="glyph">鳗</td><td class="num">1</td><td class="num">0</td><td class="num">1000000</td><td class="num">300</td><td class="num">500×2</td><td class="num">3</td><td class="num">10</td><td class="num">6</td><td class="num">3</td><td class="traits"><a class="ref" href="#t-ab-super-sense">超感知</a> · <a class="ref" href="#t-ab-eel-amphibious">两栖</a> · <a class="ref" href="#t-ab-eel-memory-aura">记忆修改光环</a> · <a class="ref" href="#t-ab-eel-fear-aura">恐惧光环</a> · <a class="ref" href="#t-ab-eel-regenerate">超速恢复</a></td></tr><tr data-unit="horror-elder"><td class="name">恐怖老人</td><td class="glyph">老</td><td class="num">1</td><td class="num">0</td><td class="num">130</td><td class="num">100</td><td class="num">30×2</td><td class="num">2</td><td class="num">5</td><td class="num">3</td><td class="num">1</td><td class="traits"><a class="ref" href="#t-ab-elder-phase">穿墙</a> · <a class="ref" href="#t-ab-elder-decay">衰朽</a> · <a class="ref" href="#t-ab-elder-hunt">捕猎</a> · <a class="ref" href="#t-ab-elder-revive">复苏</a> · <a class="ref" href="#t-ab-elder-return">回归</a> · <a class="ref" href="#t-ab-elder-aura">衰朽光环</a> · <a class="ref" href="#t-ab-super-sense">超感知</a></td></tr><tr data-unit="chicken-egg"><td class="name">卵</td><td class="glyph">卵</td><td class="num">1</td><td class="num">0</td><td class="num">100</td><td class="num">40</td><td class="num">0×1</td><td class="num">0</td><td class="num">0</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-chicken-hatch">孵化</a> · <a class="ref" href="#t-ab-chicken-egg-shell">卵壳</a> · <a class="ref" href="#t-ab-chicken-egg-regen">卵壳回血</a></td></tr><tr data-unit="slender-man"><td class="name">瘦长鬼影</td><td class="glyph">影</td><td class="num">1</td><td class="num">0</td><td class="num">200</td><td class="num">10</td><td class="num">60×4</td><td class="num">1</td><td class="num">1</td><td class="num">4</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-slender-gaze">记恨</a> · <a class="ref" href="#t-ab-slender-stride">步影随形</a> · <a class="ref" href="#t-ab-slender-immortal">不死之身</a> · <a class="ref" href="#t-ab-slender-escalate">愈杀愈强</a></td></tr><tr data-unit="wax-effigy"><td class="name">增殖蜡像</td><td class="glyph">蜡</td><td class="num">1</td><td class="num">0</td><td class="num">30</td><td class="num">5</td><td class="num">10×1</td><td class="num">1</td><td class="num">4</td><td class="num">3</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-wax-proliferate">增殖</a> · <a class="ref" href="#t-ab-wax-assimilate">同化</a> · <a class="ref" href="#t-ab-wax-melt-armor">熔甲</a></td></tr></tbody>
+      </table>
+    </div>
+    </section>
+
+    
+
+    <section id="pack-terms">
+      <h2><span class="sec-num">03</span>机制词条</h2>
+      <dl class="terms"><dt id="t-ab-lizard-adapt">无限适应</dt><dd>死亡后血量翻倍原地复活；被打/一次攻击造成的伤害不超过对方护甲时会逐条永久成长（护甲/攻击/移动/射程/视野/攻击次数/溅射半径/对某兵种伤害抗性），成长无上限；每回合开始时，若射程大于视野，视野提升到比射程大 1。</dd><dt id="t-ab-statue-gaze">凝视</dt><dd>被任何敌方单位的视野罩住时，这回合不能行动。</dd><dt id="t-ab-super-sense">超感知</dt><dd>视野不被遮挡。</dd><dt id="t-ab-statue-dust">粉末雨</dt><dd>雕像被打碎时，会在周围 3 格散落粉末：站在粉末格上的非雕像单位在每个回合开始时受 150 点物理伤害；3 个回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片，但前一只的复活照旧。</dd><dt id="t-ab-statue-status-resist">状态抗性</dt><dd>抵抗一切状态施加。</dd><dt id="t-ab-chicken-lay">产卵</dt><dd>每 3 个回合，在相邻的一个空格产下一枚卵。</dd><dt id="t-ab-chicken-leave-egg">留卵</dt><dd>否决人类死亡时，立刻原地留下一枚卵。</dd><dt id="t-ab-chicken-egg-regen">卵壳回血</dt><dd>卵和否决人类在每个自己方回合开始时回复 10 点生命。</dd><dt id="t-ab-eel-amphibious">两栖</dt><dd>水陆都能去：全身在水/深水时潜入水下层，沾到浅水或陆地就回到普通层。</dd><dt id="t-ab-eel-memory-aura">记忆修改光环</dt><dd>光环半径 3 格。巨型海鳗每个回合开始时，把光环内非收容物单位的阵营随机改成现存的另一个非收容物阵营，或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。</dd><dt id="t-ab-eel-fear-aura">恐惧光环</dt><dd>光环半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。</dd><dt id="t-ab-eel-regenerate">超速恢复</dt><dd>每个自己方回合开始时回满血；死亡时原地满血复活。</dd><dt id="t-ab-elder-phase">穿墙</dt><dd>可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。</dd><dt id="t-ab-elder-decay">衰朽</dt><dd>被攻击到的目标获得「衰朽」：持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合。</dd><dt id="t-ab-elder-hunt">捕猎</dt><dd>主动技能（半径 2、残血阈值 50%、不分敌我、冷却 3 回合）：把附近残血单位拖进口袋次元。</dd><dt id="t-ab-elder-revive">复苏</dt><dd>被杀死时，在口袋次元里满血复活。</dd><dt id="t-ab-elder-return">回归</dt><dd>在口袋次元里没有敌人的时候，回归地球上的任意一个陆地格子。</dd><dt id="t-ab-elder-aura">衰朽光环</dt><dd>半径 2 内的<b>所有</b>单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。</dd><dt id="t-ab-chicken-hatch">孵化</dt><dd>每 3 个回合，卵孵化成一只满血的否决人类。</dd><dt id="t-ab-chicken-egg-shell">卵壳</dt><dd>卵免疫一切负面状态。</dd><dt id="t-ab-slender-gaze">记恨</dt><dd>任何敌对单位的视野罩住它时，它会记住那个单位，并按被看到的顺序一个个追杀过去；对一个目标打了很久它还是不掉血，就把它列入「无视」名单，就算它活着也不再追杀。</dd><dt id="t-ab-slender-stride">步影随形</dt><dd>移动力按与目标的距离加成（每离 3 格 +1）；能通过所有地形；与目标直线连线上挡路的都会被顺手打掉。</dd><dt id="t-ab-slender-immortal">不死之身</dt><dd>锁血：永远不会掉血。</dd><dt id="t-ab-slender-escalate">愈杀愈强</dt><dd>对同一个目标每攻击一次，下一次对它的基础攻击力翻倍；换目标就回到基础攻击力。</dd><dt id="t-ab-wax-proliferate">增殖</dt><dd>每 3 个自己方回合，在相邻的一个空格复制一只满血的增殖蜡像（新蜡像从 0 开始计）。</dd><dt id="t-ab-wax-assimilate">同化</dt><dd>被造成伤害并破防（实际扣了血）的非建筑单位，立刻变成一只新的增殖蜡像。</dd><dt id="t-ab-wax-melt-armor">熔甲</dt><dd>被攻击到的单位不论是否破防都获得 1 层「蜡化」：护甲减半，持续 3 回合；再次命中叠层并重置时长（多层叠乘：护甲 × 0.5^n）。</dd></dl>
+    </section>
+  
+    <footer>
+      时代与回旋镖 · 收容 · 由 build-manual.ts 生成，数值直接取自配置，改完请重跑 <code>npm run manual</code>。
+    </footer>
+  </main>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+<script>
+(function () {
+  var tip = document.getElementById('tip');
+  if (!tip) return;
+  var cur = null;
+
+  /** 从词条落点读一句话。取不到就返回空串，浮层不弹（而不是弹一个空框） */
+  function textOf(href) {
+    var key = (href || '').slice(1);
+    if (!key) return '';
+    var el = document.getElementById(key);
+    if (!el) return '';
+    // 能力总表：一行一个能力，效果在第二格
+    if (el.tagName === 'TR') {
+      var cell = el.cells && el.cells[1];
+      return cell ? cell.textContent : '';
+    }
+    // 词条表：<dt> 名字，下一格 <dd> 是说明。more 太长，浮层只要第一段
+    var dd = el.nextElementSibling;
+    if (!dd) return '';
+    var brief = dd.firstChild ? dd.firstChild.textContent : dd.textContent;
+    return (brief || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function show(a) {
+    var text = textOf(a.getAttribute('href'));
+    if (!text) return;
+    tip.textContent = text;
+    tip.classList.add('on');
+    var r = a.getBoundingClientRect();
+    var w = tip.offsetWidth;
+    var h = tip.offsetHeight;
+    var x = r.left + r.width / 2 - w / 2;
+    var y = r.top - h - 9;
+    if (y < 8) y = r.bottom + 9;
+    if (x < 8) x = 8;
+    if (x + w > window.innerWidth - 8) x = window.innerWidth - w - 8;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+    cur = a;
+  }
+
+  function hide() {
+    tip.classList.remove('on');
+    cur = null;
+  }
+
+  document.addEventListener('mouseover', function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a.ref') : null;
+    if (a) { if (a !== cur) show(a); } else hide();
+  });
+  document.addEventListener('mouseout', function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a.ref') : null;
+    if (a && a === cur && !a.contains(e.relatedTarget)) hide();
+  });
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a.ref') : null;
+    if (a) show(a);
+  });
+  document.addEventListener('focusout', hide);
+  window.addEventListener('scroll', hide, true);
+})();
+</script>
+</body>
+</html>

@@ -23,6 +23,11 @@ export interface ManualBook {
   title: string;
   /** 一句话说明这本讲什么 */
   note: string;
+  /**
+   * 开发版文件（不涂黑）：只有带涂黑内容的册子才有。开了「开发者模式」时
+   * 打开这一本，普通玩家打开 `file`（2026-12-19）。
+   */
+  devFile?: string;
 }
 
 /** 核心规则书的文件名。其它册都由 build-manual.ts 生成 */
@@ -113,11 +118,14 @@ export function manualBooks(enabled: string[]): ManualBook[] {
   // 剩下的单个大包（城郭与物料、季节与气候这类）仍各自一本
   for (const e of active) {
     if (e.scale !== 'large' || grouped.has(e.id)) continue;
+    /* 有 manualUnlocks 的册子才有涂黑内容：同一张表决定有没有开发版（见 build-manual.ts） */
+    const gated = (e.manualUnlocks?.notes ?? e.manualUnlocks?.terms ?? e.manualUnlocks?.units) !== undefined;
     books.push({
       file: `manual-pack-${e.id}.html`,
       title: e.name,
       // 优先用一句话的 blurb：summary 是写给规则书看的，列表里塞一整段没人读
       note: e.blurb ?? e.summary.split('。')[0] ?? e.summary,
+      ...(gated ? { devFile: `manual-dev-pack-${e.id}.html` } : {}),
     });
   }
 
@@ -129,9 +137,12 @@ export function manualBooks(enabled: string[]): ManualBook[] {
  *
  * 只有一本书的时候调用方应该直接打开它，别为了形式多问一次；
  * 这个函数只在真的存在"看哪本"这个选择时才被调。
+ *
+ * `dev`（开发者模式，2026-12-19）：为真时点了书打开的是开发版文件（不涂黑）；
+ * 没有开发版的册子照旧打开 `file`。
  */
-export function openManualChooser(books: ManualBook[], host: HTMLElement = document.body): void {
-  const mask = document.createElement('div');
+export function openManualChooser(books: ManualBook[], host: HTMLElement = document.body, dev = false): void {
+  const mask = host.ownerDocument.createElement('div');
   mask.className = 'modal-mask';
 
   const close = () => mask.remove();
@@ -140,9 +151,13 @@ export function openManualChooser(books: ManualBook[], host: HTMLElement = docum
   });
 
   const open = (file: string) => {
-    window.open(`./${file}`, '_blank', 'noopener');
+    /* 用宿主所在的那个窗口开：jsdom 用例里 host 是它自己 document 里的节点，全局
+       `window` 是 Node 包装层拿不到的那个（既有那条冒烟测试跑在打包后的全局上） */
+    (host.ownerDocument.defaultView ?? window).open(`./${file}`, '_blank', 'noopener');
     close();
   };
+  /** 开发者模式：有 devFile 的打开开发版；没有的原样 */
+  const fileOf = (b: ManualBook): string => (dev && b.devFile ? b.devFile : b.file);
 
   mask.innerHTML = `
     <div class="modal modal-narrow">
@@ -155,7 +170,7 @@ export function openManualChooser(books: ManualBook[], host: HTMLElement = docum
           ${books
             .map(
               (b) => `
-            <button class="book-row" data-file="${b.file}">
+            <button class="book-row" data-file="${fileOf(b)}">
               <b>${b.title}</b>
               <span>${b.note}</span>
             </button>`,

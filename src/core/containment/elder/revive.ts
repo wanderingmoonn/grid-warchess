@@ -1,10 +1,10 @@
 /**
- * 恐怖老人 · 「复苏」+ 「回归」（T5，2026-12-17）。
+ * 恐怖老人 · 「复苏」+ 「回归」（2026-12-17）。
  *
  *   · 「复苏」：被杀死时，在**口袋次元**里**满血复活**。
  *     挂在 `onUnitKilled`（死亡钩子）或能力 `onDeath`：用 `api.spawn(owner, ELDER, x, y, POCKET)`。
  *   · 「回归」：在**口袋次元里没有敌人**的时候，回地球任意一个陆地格子。
- *     （T4 的 AI 里已有简化版：isInPocket && 无敌人 → 找地球空地。这里给“标记/MOVE”的底层函数。）
+ *     （ELDER_HOOKS.onTurnStart 里做：isInPocket && 无敌人 → 找地球空地。）
  */
 import type { GameState, Unit } from '../../types.ts';
 import type { KillCtx } from '../../expansions.ts';

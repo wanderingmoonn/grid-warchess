@@ -72,7 +72,7 @@ export function titleMatchPreview({ viewer, view }: TitleMatchPreview): string {
   }
   for (const unit of units) {
     const def = s.unitTypes[unit.type];
-    if (def) marker(unit.x, unit.y, def.footprint === 2 ? 2 : 1, unit.owner, unitInsignia(unitRole(def)), 'hero-match-unit');
+    if (def) marker(unit.x, unit.y, def.footprint && def.footprint >= 1 ? def.footprint : 1, unit.owner, unitInsignia(unitRole(def)), 'hero-match-unit');
   }
 
   const turn = Number.isSafeInteger(s.turn) ? `第 ${s.turn} 回合` : '';

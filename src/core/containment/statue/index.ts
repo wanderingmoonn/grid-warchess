@@ -10,7 +10,6 @@ import type { AbilityDef } from '../../abilities.ts';
 import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
 import { STATUE_DEF, STATUE } from './data.ts';
-import { statueIsWatched } from './gaze.ts';
 import { STATUE_ABILITIES } from './abilities.ts';
 import { STATUE_AI } from './ai.ts';
 import { STATUE_DUST_MARK, settleStatueDust, scatterStatueDust } from './dust.ts';
@@ -34,21 +33,14 @@ export {
   statueDustTileLines,
 } from './dust.ts';
 
-/** 雕像的四个钩子（凝视：modifyMove/modifyAttacks；粉末雨：onTurnStart/onUnitKilled）。 */
+/**
+ * 雕像的钩子（粉末雨：onTurnStart/onUnitKilled）。
+ *
+ * 「凝视」不在这里：它由雕像能力 `statue-gaze` 的 `onTurnStart` 在雕像自己回合
+ * 开始时把 `moved` / `acted` 置真（见 `abilities.ts`），不再从 modifyMove /
+ * modifyAttacks 上把移动力、攻击次数归零。
+ */
 export const STATUE_HOOKS: ExpansionHooks = {
-  modifyMove: ({ state, unit, move }) => {
-    if (unit.type !== STATUE) return move;
-    return statueIsWatched(state, unit) ? 0 : move;
-  },
-  /*
-   * 凝视也把**攻击次数**降为 0（2026-12-17 00:36 用户）——雕像被盯着时不该还手。
-   * `attacksPerTurn` 读这个钩子；挨打时的反击次数 `countersLeft` 初始值就是
-   * `attacksPerTurn` → 0 就不反击了。
-   */
-  modifyAttacks: ({ state, unit, attacks }) => {
-    if (unit.type !== STATUE) return attacks;
-    return statueIsWatched(state, unit) ? 0 : attacks;
-  },
   onTurnStart: (c) => settleStatueDust(c),
   onUnitKilled: (c) => {
     if (c.victim.type !== STATUE) return;

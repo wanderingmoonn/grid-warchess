@@ -57,7 +57,7 @@ import {
 } from '../src/core/rules.ts';
 import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
-import { settingsHtml } from '../src/ui/settings.ts';
+import { openSettingsDialog, settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 
@@ -110,7 +110,8 @@ import { renderStarMap } from '../src/ui/star-map.ts';
 import { EARTH } from '../src/core/board.ts';
 import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
-import { manualBooks } from '../src/ui/books.ts';
+import { manualBooks, openManualChooser } from '../src/ui/books.ts';
+import { manualDevFile } from '../src/ui/manual-dev.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
 import { evolutionRoutes } from '../src/core/musou/rules.ts';
@@ -1208,6 +1209,36 @@ check('换地图：格子与棋子都按新局面重建，旧节点一个不留'
       .sort();
     const want = viewBig.state.units.map((u) => u.id).sort();
     assert.deepEqual(shown, want, '盘上应该正好是新局面的那些兵');
+  } finally {
+    host.remove();
+  }
+});
+
+check('兜底汉字卡片按占地放大：3×3 单位的节点带 --fp=3（CS 依赖它放大字形），1×1 为 1', () => {
+  const host = doc.createElement('div');
+  host.className = 'board';
+  doc.body.appendChild(host);
+  try {
+    // 用一个 3×3 的兵种（收容扩展的巨型海鳗）和 1×1 的民兵同场
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['containment'] }, 9191);
+    st.fog = false;
+    st.current = 'A';
+    for (const t of st.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    st.units = [
+      { id: 'fp-big', type: 'giant-eel', owner: 'A', x: 2, y: 2, hp: st.unitTypes['giant-eel']!.maxHp, moved: false, acted: false, kills: 0 },
+      { id: 'fp-small', type: 'militia', owner: 'A', x: 1, y: 1, hp: st.unitTypes.militia!.maxHp, moved: false, acted: false, kills: 0 },
+    ];
+    renderBoard(host, playerView(st, 'A'), emptyUi);
+    const big = host.querySelector<HTMLElement>('.unit[data-id="fp-big"]')!;
+    const small = host.querySelector<HTMLElement>('.unit[data-id="fp-small"]')!;
+    assert.ok(big && small, '两个单位都画出来了');
+    assert.equal(big.dataset.footprint, '3', '3×3 单位节点标 3');
+    assert.equal(big.style.getPropertyValue('--fp'), '3', '3×3 单位 --fp=3');
+    assert.equal(small.style.getPropertyValue('--fp'), '1', '1×1 单位 --fp=1');
+    // 盒子宽度：3×3 节点占 3 格宽（100% 的 3/16），1×1 占 1/16
+    assert.ok(big.style.width.includes('18.75%') || parseFloat(big.style.width) > parseFloat(small.style.width), '3×3 的盒子比 1×1 宽 3 倍');
+    // 样式表里确实用 --fp 放大字（jsdom 不做布局，只能钉样式声明）
+    assert.match(css, /\.board-fallback \.unit-glyph\s*\{[^}]*font-size:\s*calc\(1em \* var\(--fp\)\)/);
   } finally {
     host.remove();
   }
@@ -7792,6 +7823,76 @@ check('点「规则书」：一本就直开，多本先问看哪本', () => {
   }
 });
 
+check('规则书开发者模式：有涂黑内容的册子带开发版文件，书单在开发模式下打开它', () => {
+  /*
+   * 2026-12-19 用户：「还可以做一个开发者模式，我从这个模式进入之后看到的就是
+   * 正常的规则书」。核心册没有涂黑内容，不开开发者模式时打开正常文件；
+   * 开了之后点同一本，打开的是不涂黑的开发版。
+   */
+  const books = manualBooks(['containment']);
+  const core = books.find((b) => b.file === 'manual.html')!;
+  const containment = books.find((b) => b.file === 'manual-pack-containment.html')!;
+  assert.ok(containment, '开了收容扩展，书单里有收容册');
+  assert.equal(containment.devFile, 'manual-dev-pack-containment.html', '收容册带开发版文件');
+  assert.equal(core.devFile, undefined, '核心册没有涂黑内容，没有开发版');
+  assert.equal(manualDevFile('manual-pack-containment.html'), 'manual-dev-pack-containment.html', '文件名换法');
+
+  const opener = (window as unknown as { open: (u: string) => unknown }).open;
+  const opened: string[] = [];
+  (window as unknown as { open: (u: string) => unknown }).open = (u: string) => {
+    opened.push(u);
+    return null;
+  };
+  try {
+    const host = doc.createElement('div');
+    openManualChooser(books, host, true);
+    host.querySelector<HTMLElement>('.book-row[data-file="manual-dev-pack-containment.html"]')!
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(opened, ['./manual-dev-pack-containment.html'], '开发者模式打开的是不涂黑的开发版');
+    host.remove();
+
+    openManualChooser(books, host, false);
+    const files = Array.from(host.querySelectorAll<HTMLElement>('.book-row')).map((r) => r.dataset.file);
+    assert.ok(files.includes('manual-pack-containment.html'), '普通模式打开正常册子（会涂黑）');
+    assert.ok(!files.includes('manual-dev-pack-containment.html'), '普通模式不出现开发版');
+    host.remove();
+  } finally {
+    (window as unknown as { open: (u: string) => unknown }).open = opener;
+  }
+});
+
+check('设置弹窗：开发者模式开关在「其它」组里，点了就地切文字并交回主程序', () => {
+  const html = settingsHtml({ theme: 'legacy', motionPreference: 'system', chime: 0.5, chimeText: '铃声 50%', manualDev: true });
+  assert.ok(html.includes('data-act="set-manual-dev"'), '设置里有开发者模式开关');
+  assert.ok(html.includes('data-dev="1"'), '开启时按钮值要对');
+  let saved: boolean | null = null;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  try {
+    const dlg = openSettingsDialog(host, {
+      theme: 'legacy',
+      motionPreference: 'system',
+      chime: 0.5,
+      chimeText: '铃声 50%',
+      manualDev: true,
+    }, {
+      setAngle() {},
+      setRelief() {},
+      setVolume() {},
+      setManualDev(on) { saved = on; },
+      onAction() {},
+    });
+    const btn = dlg.mask.querySelector<HTMLElement>('[data-act="set-manual-dev"]')!;
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, false, '开着时点一下 → 关闭并交回主程序');
+    assert.equal(btn.textContent, '关闭', '按钮文字就地切到关闭');
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, true, '再点 → 开启');
+  } finally {
+    host.remove();
+  }
+});
+
 console.log('\n启动兜底');
 
 /**
@@ -8416,9 +8517,10 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
     assert.equal(drawer.dataset.expanded, 'true');
     assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
 
-    const nextTurn = { ...damaged, turn: damaged.turn + 1, current: 'A' as const };
+    // 顶栏「第 N 回合」显示回合数（round）；交接推进一轮：round +1
+    const nextTurn = { ...damaged, turn: damaged.turn + 1, round: (damaged.round ?? 1) + 1, current: 'A' as const };
     sync(nextTurn);
-    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.turn} 回合`, '交接后的回合已同步');
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 回合`, '交接后的回合已同步');
     assert.equal(drawer.dataset.context, 'unit');
 
     sync(nextTurn, visible.filter((index) => index !== cell));
@@ -10167,13 +10269,13 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /播放/);
   assert.equal(bar()!.querySelector<HTMLInputElement>('[data-act="rp-seek"]')?.value, '0');
 
-  // 下一步
+  // 下一步（顶栏显示的是回合数 round：走 1 步还在第 1 轮；第 2 步才进第 2 轮）
   click('[data-act="rp-next"]');
-  assert.ok(turnText().includes('第 2 回合'), `走一步应当到第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 回合'), `走一步还在第 1 轮，实际「${turnText()}」`);
 
-  // 跳终局
+  // 跳终局（3 步后：round=2）
   click('[data-act="rp-last"]');
-  assert.ok(turnText().includes('第 4 回合'), `跳终局应当到第 4 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 2 回合'), `跳终局应当到第 2 回合，实际「${turnText()}」`);
 
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
@@ -10182,9 +10284,9 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.match(turnText(), /第 4 回合/, '拖动时应合并尚未绘制的目标帧');
+  assert.match(turnText(), /第 2 回合/, '拖动时应合并尚未绘制的目标帧');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
-  assert.ok(turnText().includes('第 2 回合'), `拖回第 1 步应当是第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 回合'), `拖回第 1 步应当是第 1 回合，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
