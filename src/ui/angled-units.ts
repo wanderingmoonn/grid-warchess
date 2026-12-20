@@ -9,6 +9,7 @@
  *   为后续戈兵、重步兵、骑士等装备齐全的精锐兵种留出清晰阶梯与剪影辨识空间。
  */
 
+import { hand, hinge, type BronzeJoint } from './combat-bronze.ts';
 import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
 import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
@@ -411,6 +412,7 @@ function drawLevySoldier(
   pal: TeamClothPalette,
   dim: boolean,
   variant: 0 | 1,
+  j?: BronzeJoint,
 ): void {
   // 低饱和写实粗麻、暖肤、深棕发、原木、暗铜色板（与沙盘地形同源）
   const edge = dim ? 'rgba(42, 39, 35, 0.65)' : 'rgba(38, 32, 24, 0.72)';
@@ -437,7 +439,7 @@ function drawLevySoldier(
   ctx.fill();
 
   // 2. 双腿与麻布绑腿、草鞋（细长写实比例，稳健前后跨步）
-  const stride = variant === 0 ? 1.0 : 0.75;
+  const stride = (variant === 0 ? 1.0 : 0.75) + (j?.strike ?? 0) * 0.36;
   // 后腿（深影侧）
   poly(ctx, [
     [-2.1, -7.8], [-0.4, -7.8], [-1.3 * stride - 1.1, -2.5], [-2.7 * stride - 0.9, -2.7],
@@ -462,6 +464,7 @@ function drawLevySoldier(
     [0.6 * stride + 0.4, -0.2], [3.0 * stride + 0.6, -0.1], [3.2 * stride + 0.6, 0.8], [0.6 * stride + 0.4, 0.8],
   ], woodDark);
 
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 3. 粗麻短褐躯干（微前倾，自然窄肩收腰，绝非胖方盒）
   const lean = variant === 0 ? 0.6 : 0.1;
   // 下摆开叉布裾
@@ -559,6 +562,7 @@ function drawLevySoldier(
     [hx - 2.1, hy - 1.1], [hx - 3.7, hy - 0.1], [hx - 3.3, hy + 0.6], [hx - 1.9, hy - 0.4],
   ], pal.shade);
 
+  if (j) hand(ctx, j, 1, -13.5, variant === 0 ? 0.54 : 0.9, 0.18, 3.3);
   // 7. 朴素长木矛（削尖原木长杆 + 麻绳扎原始小铜镞，无旗穗、无华饰）
   const sx0 = variant === 0 ? -7.2 : -5.6;
   const sy0 = variant === 0 ? -8.6 : -7.2;
@@ -631,6 +635,29 @@ function drawLevySoldier(
   ctx.beginPath();
   ctx.arc(rearGripX, rearGripY, 1.0, 0, Math.PI * 2);
   ctx.fill();
+  if (j) ctx.restore();
+  if (j) ctx.restore();
+}
+
+function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts) {
+  const { facing, dim } = opts;
+  ctx.save();
+  ctx.scale(facing, 1);
+
+  // 后排民兵（略靠后上方，高斜持矛）
+  ctx.save();
+  ctx.translate(-3.6, -2.8);
+  ctx.scale(0.95, 0.95);
+  drawLevySoldier(ctx, pal, dim, 1, opts.pose?.bronze?.back);
+  ctx.restore();
+
+  // 前排民兵（略靠前下方，前倾平举短矛护阵）
+  ctx.save();
+  ctx.translate(3.4, 1.5);
+  ctx.scale(1.02, 1.02);
+  drawLevySoldier(ctx, pal, dim, 0, opts.pose?.bronze?.front);
+  ctx.restore();
+  ctx.restore();
 }
 
 /**
@@ -696,7 +723,7 @@ export function paintAngledUnit(
    */
   const custom = customPainters.get(opts.typeId);
 
-  const { x, y, scale, owner, dim, selected, target, isMine, spent, moved, hp, maxHp, extraHp, facing } = opts;
+  const { x, y, scale, owner, dim, selected, target, isMine, spent, moved, hp, maxHp, extraHp } = opts;
   const pal = getAngledUnitTeamPalette(owner, dim);
 
   ctx.save();
@@ -752,27 +779,9 @@ export function paintAngledUnit(
   } else {
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  if (model && spec) {
-    paintCombatModel(ctx, opts, pal, model.kind, spec.paint);
-  } else if (spec) {
-    spec.paint(ctx, pal, opts);
-  } else {
-    ctx.scale(facing, 1);
-
-    // 后排民兵（略靠后上方，高斜持矛）
-    ctx.save();
-    ctx.translate(-3.6, -2.8);
-    ctx.scale(0.95, 0.95);
-    drawLevySoldier(ctx, pal, dim, 1);
-    ctx.restore();
-
-    // 前排民兵（略靠前下方，前倾平举短矛护阵）
-    ctx.save();
-    ctx.translate(3.4, 1.5);
-    ctx.scale(1.02, 1.02);
-    drawLevySoldier(ctx, pal, dim, 0);
-    ctx.restore();
-  }
+  const drawBody = spec?.paint ?? paintLevy;
+  if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
+  else drawBody(ctx, pal, opts);
   ctx.restore();
   }
 

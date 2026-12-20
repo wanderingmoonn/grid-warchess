@@ -2,6 +2,8 @@
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { CombatMotion } from './combat-motion.ts';
 
+import { bronzeAction, bronzeMoves, bronzeById, type BronzePose, type Missile } from './combat-bronze.ts';
+
 const models = [
   { id: 'anc_bronzesword', hit: 1.3, end: 2.34, scale: 0.3, fire: 1.16, interval: 0 },
   { id: 'knight', hit: 1.04, end: 1.96, scale: 0.218, fire: 0.93, interval: 0 },
@@ -9,6 +11,7 @@ const models = [
   { id: 'gp_siegecannon', hit: 2.13, end: 3.44, scale: 0.31, fire: 1.13, interval: 0 },
   { id: 'tank', hit: 1.66, end: 2.97, scale: 0.238, fire: 1.43, interval: 0 },
   { id: 'cnt_mlrs', hit: 2.51, end: 4.15, scale: 0.239, fire: 1.18, interval: 0.32 },
+  ...bronzeMoves,
 ].map((model, kind) => ({ ...model, kind }));
 const byArt = new Map(models.map((model) => [model.id, model]));
 export const combatModel = (id: string) => byArt.get(id);
@@ -22,6 +25,7 @@ export interface CombatFrame {
 }
 
 export interface CombatPose {
+  bronze?: BronzePose;
   turn?: number;
   kick?: number;
   fired?: number;
@@ -247,7 +251,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
-  function missile(x: number, y: number, a: number, z = 1) {
+  function drawMissile(x: number, y: number, a: number, z = 1) {
     save(x, y, a, z);
     poly(steel, [-35, 0, -40, -9, -24, -4, -24, 4, -40, 9], ink);
     box(-36, -4, 27, 8, '#f9f1cd', 1, ink, 1.4);
@@ -356,8 +360,15 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
-  function shot(id: number, a: { x: number; y: number }, b: { x: number; y: number }, u: number, z: number) {
-    const rise = [0, 0, 24, 91, 1, 92][id] * z;
+  function shot(
+    id: number,
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    u: number,
+    z: number,
+    missile?: Missile,
+  ) {
+    const rise = (missile === 'stone' ? 42 : missile === 'javelin' ? 15 : [0, 0, 24, 91, 1, 92][id]) * z;
     const dx = b.x - a.x,
       dy = b.y - a.y;
     const Y = (v: number) => a.y + dy * v - 4 * rise * v * (1 - v);
@@ -391,7 +402,14 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     if (u < 0 || u >= 1) return;
     const [x, y] = pos(u);
     save(x, y, ang, z);
-    if (id === 2) arrow(0, 0, 0, 1);
+    if (missile === 'stone') {
+      circ(0, 0, 6, '#786854', '#45382b', 1.5);
+      circ(-1, -2, 3.1, '#c2af8b');
+    } else if (missile === 'javelin') {
+      ln('#382819', 4.2, -56, 0, 0, 0);
+      ln('#d89d54', 2.3, -56, -0.4, 0, -0.4);
+      poly('#dbbd7a', [-11, -4, 3, 0, -11, 4, -9, 0], ink);
+    } else if (id === 2) arrow(0, 0, 0, 1);
     if (id === 3) {
       circ(0, 0, 6, '#363538', '#edaa4e', 1.5);
       circ(-2, -2, 1.8, '#f3c385');
@@ -405,7 +423,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         poly('#ff9d28', [-31, -5, -66 - 10 * sin(u * 150), 0, -30, 5]);
         poly('#ffffca', [-31, -3, -57, 0, -30, 3]);
       }
-      missile(0, 0, 0, 1);
+      drawMissile(0, 0, 0, 1);
     }
     end();
   }
@@ -436,7 +454,25 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       ay = 0,
       angle = 0;
     save(0, 0, 0, dir, 1);
-    if (idx < 2) {
+    const bronze = bronzeById.get(opts.typeId);
+    if (bronze) {
+      const action = bronzeAction(bronze, t, tx, ty);
+      pose.bronze = action.pose;
+      ax = action.x;
+      ay = action.y;
+      if (action.water) {
+        save(ax, ay);
+        for (let i = 0; i < 12; i++) {
+          const p = (t * 2.8 + rnd(37 + i)) % 1;
+          const x = 12 - 26 * p;
+          g.globalAlpha = action.pose.pulse * (1 - p);
+          ln('#f8ffff', 0.9, x, 2 + sin(i) * 2, x - 2 - p * 3, 2.4 + sin(i) * 2);
+        }
+        end();
+      } else if (action.cart || bronze.id === 'anc_ram') {
+        for (let i = 0; i < 4; i++) dust(ax - 6 - i * 2, ay, (t - 0.34 - i * 0.23) * 1.36, 7, 0.145, i + 9);
+      }
+    } else if (idx < 2) {
       const rider = idx === 1;
       const reach = clamp(1 - (rider ? 22 : 19) / max(1, hypot(tx, ty + 11)), 0.14, 0.72);
       if (rider) {
@@ -512,7 +548,15 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     }
     if (!defeated || t < hit) {
       save(ax, ay);
-      draw(g, pal, { ...opts, facing: 1, pose });
+      // 固定建筑保持原来的朝向，只有抛射物跟随目标。
+      if (
+        bronze &&
+        !bronze.reach &&
+        (bronze.id === 'mill' || bronze.id === 'tower' || bronze.id === 'anc_watchtower' || bronze.id === 'camp')
+      ) {
+        g.scale(dir, 1);
+        draw(g, pal, { ...opts, pose });
+      } else draw(g, pal, { ...opts, facing: 1, pose });
 
       end();
     }
@@ -522,7 +566,13 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       const age = t - hit - offset,
         dt = t - fire - offset;
       const b = { x: tx + (j ? 2 : 0), y: ty };
-      if (idx >= 2 && dt >= 0) {
+      if (bronze) {
+        const origin = j ? bronze.second : bronze.origin;
+        if (origin && dt >= 0) {
+          const u = dt / (hit - fire);
+          if (u < 1.36) shot(2, { x: origin[0], y: origin[1] }, b, u, z, bronze.missile);
+        }
+      } else if (idx >= 2 && dt >= 0) {
         const a =
           idx === 2
             ? j
@@ -543,8 +593,30 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       }
       if (age >= 0) {
         save(b.x, b.y, 0, 0.72 * z);
-        burst(0, 0, age * 1.32, j * 31 + 8, idx >= 3);
-        dust(0, 37, age * 1.38, 13, idx >= 3 ? 1.1 : 0.74);
+        burst(0, 0, age * 1.32, j * 31 + 8, !bronze && idx >= 3);
+        if (motion.surface === 'water' || motion.surface === 'timber') {
+          // 从水线扬起的飞沫和桥面飞屑都有重力下落，受击主体仍由棋盘层显示。
+          const water = motion.surface === 'water';
+          for (let i = 0; i < 16; i++) {
+            const p = age * 1.6 - rnd(19 + i) * 0.13;
+            if (p <= 0 || p >= 0.95) continue;
+            const x = (rnd(78 + i) - 0.5) * 168 * p,
+              y = 34 - p * (90 + 135 * rnd(i)) + 204 * p * p;
+            if (y > 39) continue;
+            save(x, y, i + p * 8);
+            g.globalAlpha = 1 - p;
+            if (water) oval(0, 0, 3, 6, i % 2 ? '#b0efff' : '#ffffff');
+            else ln(i % 2 ? '#976133' : '#e7be80', 3, -6, 0, 6, 0);
+            end();
+          }
+        } else
+          dust(
+            0,
+            37,
+            age * 1.38,
+            motion.surface === 'earth' ? 24 : 13,
+            motion.surface === 'earth' || (!bronze && idx >= 3) ? 1.1 : 0.74,
+          );
         end();
       }
     }

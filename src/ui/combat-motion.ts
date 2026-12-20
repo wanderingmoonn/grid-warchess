@@ -18,6 +18,7 @@ export interface CombatMotion {
   size: number;
   msPerSecond: number;
   impactMs: number;
+  surface?: 'water' | 'timber' | 'earth';
   durationMs: number;
 }
 
@@ -42,6 +43,7 @@ export function combatMotion(
   const target = combatTargetOf(s, action) ?? bridgeCombatTarget(s, attacker, action)?.target;
   if (!target || boardIdOf(target) !== board) return;
   const city = isCityUnit(target);
+  const targetType = city ? '' : target.type;
   const unit = city ? undefined : s.units.find((u) => u.id === target.id);
   const x = unit ? unit.x : (action.x ?? target.x),
     y = unit ? unit.y : (action.y ?? target.y);
@@ -58,6 +60,14 @@ export function combatMotion(
     board,
     attacker,
     target: unit,
+    surface:
+      s.unitTypes[targetType]?.bridges || targetType === 'anc_palisade'
+        ? 'timber'
+        : s.unitTypes[targetType]?.domain === 'water'
+          ? 'water'
+          : targetType === 'anc_rammed_wall'
+            ? 'earth'
+            : undefined,
     x,
     y,
     size: unit ? footprintOf(s, unit) : 1,
