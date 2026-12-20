@@ -19,9 +19,9 @@
 | 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
 |---|---|---|---|
 | 0. 方案定稿 | 讨论三轮（§2 拍板）：单位级物品挂 `Unit.items`；槽位按**类型**；`activate` 两档、`visible` 三档；注册跟扩展走；动作占不占回合看物品自己；显示照远征（装备类）/ 修真（非装备）；联机只露"生效中"的；上帝模式能塞；规则书照装甲模块表；双形态留给法器；AI 先不管 | 用户确认本方案（§2） | **完成**（2026-12-20，用户拍板见 §2） |
-| **A. 物品定义 + 注册 + 槽位表** | ① `Expansion.items?: ItemDef[]`（`ItemDef`：`id/name/summary/owner/slot/activate/visible/unitForm?/grantsAbility?/effects?`）；② 全量注册表 + 按扩展过滤（"能不能拿到"看本局启用的扩展；定义全量可查，存档/迁移靠它）；③ 槽位表 `Expansion.slots?: SlotDef[]` + `UnitTypeDef.slots` + 默认 `gear: 3`；④ 纯函数：`itemsOf(u)`、`slotsOf(u, def)`、`hasFreeSlot(u, itemDef)`、`canPickUp(u, item)`、`addItem`/`removeItem`；⑤ 物品实例 `ItemInstance { id, uid, slot, left?, on? }`，uid 由 `state.nextItemSeq` 发（和 `Mark` 一个套路） | `test:rules`：一个假包声明一件物品 → 开包能拿到、关包拿不到（定义还在注册表里）；槽位满 `hasFreeSlot` 为 false；tsc 绿 | ⬜ 未完成 |
-| **B. 清污染：扩展字段搬进 `Unit.custom`** | ① `Unit.modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn` → `Unit.custom.armor.{modules,charges,weaponUse,extraHp,extraHpBonus,overheatTurn}`（读写全走 `armor.ts` 的小工具）；② `Unit.ammoLeft` → `Unit.custom.ammoPlus.left`（读写走 `outOfAmmo`/`finishStrike`/`makeUnit` 的小工具）；③ `types.ts` 删这 7 个具名字段；④ **只动存储位置、行为不变** | `grep` 确认 `src/` 里 `unit.modules`/`unit.charges`/`unit.weaponUse`/`unit.extraHp`/`unit.extraHpBonus`/`unit.overheatTurn`/`unit.ammoLeft` 的直读只剩下 `armor.ts` 与规则层的工具函数；`test:rules` 绿（钉这些字段的老断言改成走工具函数） | ⬜ 未完成 |
-| **C. 旧档迁移 v16** | ① `save-migrate` 加 `v15 → v16` 一步：把旧档 `Unit` 上的 7 个字段搬进 `custom`；`#g:` 兵种 id → `Unit.items`（按 `gearSig` 拆出物品 id、`slot:'gear'`）；`custom.pills` → `Unit.items`（`slot:'pill'`）；② `MIGRATED_FIELDS` 加这 7 个字段（核心不许再 `?? 兜底`）；③ 迁移幂等（重复跑不变） | `test:rules`：造一份 v15 旧档（带 `modules`、`#g:` 兵种、`custom.pills`）→ `migrateToLatest` 后三种东西都在该在的位置、旧字段被删；再跑一遍结果不变 | ⬜ 未完成 |
+| **A. 清污染：扩展字段搬进 `Unit.custom`** | ① `Unit.modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn` → `Unit.custom.armor.{modules,charges,weaponUse,extraHp,extraHpBonus,overheatTurn}`（读写全走 `armor.ts` 的小工具）；② `Unit.ammoLeft` → `Unit.custom.ammoPlus.left`（读写走 `outOfAmmo`/`finishStrike`/`makeUnit` 的小工具）；③ `types.ts` 删这 7 个具名字段；④ **只动存储位置、行为不变** | `grep` 确认 `src/` 里 `unit.modules`/`unit.charges`/`unit.weaponUse`/`unit.extraHp`/`unit.extraHpBonus`/`unit.overheatTurn`/`unit.ammoLeft` 的直读只剩下 `armor.ts` 与规则层的工具函数；`test:rules` 绿（钉这些字段的老断言改成走工具函数） | ⬜ 未完成 |
+| **B. 旧档迁移 v16** | ① `save-migrate` 加 `v15 → v16` 一步：把旧档 `Unit` 上的 7 个字段搬进 `custom`；`#g:` 兵种 id → `Unit.items`（按 `gearSig` 拆出物品 id、`slot:'gear'`）；`custom.pills` → `Unit.items`（`slot:'pill'`）；② `MIGRATED_FIELDS` 加这 7 个字段（核心不许再 `?? 兜底`）；③ 迁移幂等（重复跑不变） | `test:rules`：造一份 v15 旧档（带 `modules`、`#g:` 兵种、`custom.pills`）→ `migrateToLatest` 后三种东西都在该在的位置、旧字段被删；再跑一遍结果不变 | ⬜ 未完成 |
+| **C. 物品定义 + 注册 + 槽位表** | ① `Expansion.items?: ItemDef[]`（`ItemDef`：`id/name/summary/owner/slot/activate/visible/unitForm?/grantsAbility?/effects?`）；② 全量注册表 + 按扩展过滤（"能不能拿到"看本局启用的扩展；定义全量可查，存档/迁移靠它）；③ 槽位表 `Expansion.slots?: SlotDef[]` + `UnitTypeDef.slots` + 默认 `gear: 3`；④ 纯函数：`itemsOf(u)`、`slotsOf(u, def)`、`hasFreeSlot(u, itemDef)`、`canPickUp(u, item)`、`addItem`/`removeItem`；⑤ 物品实例 `ItemInstance { id, uid, slot, left?, on? }`，uid 由 `state.nextItemSeq` 发（和 `Mark` 一个套路） | `test:rules`：一个假包声明一件物品 → 开包能拿到、关包拿不到（定义还在注册表里）；槽位满 `hasFreeSlot` 为 false；tsc 绿 | ⬜ 未完成 |
 | **D. 物品动作：拾取 / 放下 / 使用 + 满槽拦截** | ① `pickUpAt` 改走 `canPickUp`：走上去自动捡（满了**原地不动**，不再溢出掉地上）；② 面板「脚下物品」按钮（点击拾取，灰着写原因）；③ `UNIT_ACTION` 新增 `use:<物品id>`（`activate:'active'` 才需要点；占一次非移动动作）与 `drop:<物品id>`（不占行动，掉到脚下 `state.drops`）；④ `state.drops` 支持 `item:<id>`（具体是哪件）；⑤ 死亡掉落 `onDropOnDeath`；⑥ 动作全部原子（要么全成要么不动） | `test:rules`：走到一件 `gear` 物品上自动捡进 `Unit.items`；背包满时捡不起来、物品还在原地；点击拾取走同一个函数；`use:` 一次后 `left` 减一；`drop:` 后 `Unit.items` 少一件、`drops` 多一件 | ⬜ 未完成 |
 | **E. 丹药并表** | ① `PillDef` 去函数化：`apply` 拆成钩子/能力（回春丹、聚灵丹 = `use` 钩子；护体丹贴状态不变）；② 丹药 `ItemDef`（`slot:'pill'`、`activate:'active'`）；③ 携带上限从 `pillCountOf` 改成 `pill` 槽位（`Expansion.slots`：`3 + ⌊境界/2⌋`）；④ `custom.pills` 读写点改成 `Unit.items`；⑤ 对手视图 `redactUnit` 从抹 `custom.pills` 改成按物品 `visible` 裁 | 修真包测试全绿（丹药行为不变）；`test:rules`：修士 5 颗丹药上限制生效、吃一颗少一颗；对手视图里看不到别人的丹药 | ⬜ 未完成 |
 | **F. 藏品与法器** | ① **藏书**改造成物品：`research` 产出一件「藏书物品」（`activate:'passive'`），带上就 `grantsAbility`，不再是"躺在一个数组里"；② 4 件法器（青木剑 / 玄石印 / 寒水镜 / 赤炎珠）加 `ItemDef`（`slot:'sea'` 识海、`unitForm:{type, onRelease}`）；③ 收/放动作：修士把一个己方法器单位收进识海（删单位 → 变成 `Unit.items` 里的物品）、从识海放出来（按 `unitForm` 生成单位或掉地上），剩余 HP / 冷却跟着走；④ 单位形态行为不变（占位、能打、有 AI、离神识移速减半） | 修真包测试全绿；`test:rules`：法器收进去 → 场上没有这个单位、修士 `items` 里多一件；放出来 → 场上又是那个单位、血量没回满 | ⬜ 未完成 |
@@ -34,7 +34,7 @@
 > 注：**R3 的正式内容**（收容物真的带一件物品）和 **R4**（无兵种收容物骨架）等本文件全部完成后，回到
 > `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` 的 §5 再做。
 
-> 步骤说明：A→B→C 是"地基"（定义 → 清污染 → 迁移），D 是"动作"，E→F→G→H 是"四处并表"（按风险从小到大：丹药 → 藏品+法器 → 装甲 → 远征），I→J 是"界面+外围"，K 收口。
+> 步骤说明：A→B→C 是"地基"（**先搬旧字段 → 再迁移 → 最后上物品层**——2026-12-20 晚 A 步试过一次，上物品层顺带删 `Unit` 上 7 个旧字段会连累 `src/ui` 与测试，故把清污染/迁移提前），D 是"动作"，E→F→G→H 是"四处并表"（按风险从小到大：丹药 → 藏品+法器 → 装甲 → 远征），I→J 是"界面+外围"，K 收口。
 
 ---
 
@@ -165,7 +165,7 @@ export interface SlotDef {
 
 ## 五、每一步的做法（动手前看这一节）
 
-### A. 物品定义 + 注册 + 槽位表（新文件 `src/core/items.ts`）
+### C. 物品定义 + 注册 + 槽位表（新文件 `src/core/items.ts`）
 
 1. `Expansion.items?: ItemDef[]`、`Expansion.slots?: SlotDef[]`（`expansions.ts`）；`ITEM_REGISTRY` 由 `EXPANSIONS` 全量收集（和 `mark-registry.ts` 一样是"定义全量、启用按包"）。
 2. `itemDefOf(id)` 全量查；`itemsAvailable(s)` 按本局启用的扩展过滤（"能不能拿到"）。
@@ -174,7 +174,7 @@ export interface SlotDef {
 5. `GameState` 加 `nextItemSeq?: number`（同 `nextMarkSeq`）；`Unit` 加 `items?: ItemInstance[]`。
 6. **验收**：`test-rules` 新增「扩展能声明自己的物品」一条（假包 + 开/关包）；tsc 绿。
 
-### B. 清污染：7 个字段搬进 `Unit.custom`
+### A. 清污染：7 个字段搬进 `Unit.custom`
 
 1. 新增 `src/core/armor-state.ts`（或直接在 `armor.ts` 里）小工具：`armorStateOf(u)`、`setModuleList(u, ids)`、`chargeOf(u, id)`、`weaponUseOf(u)`、`extraHpOf(u)` 等 —— 只有这几个函数读写 `u.custom.armor`。
 2. `ammo`:规则层 `outOfAmmo` / `finishStrike` / `makeUnit` / `sandbox.ts:93,372` / `musou/rules.ts:214` / `roguelike/battle.ts:1166` / `fantasy/magic.ts:95,370` 改读 `custom.ammoPlus.left`；
@@ -182,7 +182,7 @@ export interface SlotDef {
 4. UI 的 `unit.modules`（`angled-board.ts:4303`）改走 `modulesOf(u)`；测试里的直读改成工具函数；
 5. **验收**：上述 grep 结果只剩工具函数；`test:rules` 绿。
 
-### C. 旧档迁移 v16（只写 `save-migrate.ts`）
+### B. 旧档迁移 v16（只写 `save-migrate.ts`）
 
 1. `MIGRATIONS` 加 `{ from: 15 }`：对每个 `s.units`：
    - 旧 `modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn` → `custom.armor.*`（删旧字段）；
