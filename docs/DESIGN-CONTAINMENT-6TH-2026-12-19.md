@@ -187,7 +187,7 @@
 |---|---|---|---|
 | 1 | **城市挡路时没被拆** | 之前用「距城左上角 ≤ 射程+size−1」的近似判够不够得着，规则层 `canSiegeAt` 却按真实攻城判定（含视线）→ 判真但被拒，卡在城边。改成先问 `canSiegeAt`；否就走到一个「站上去就能砸」的可走格（`steps` + `canSiegeCityAt`）；走不到就朝城中心走。 | ✅ |
 | 2 | **愈杀愈强**（新能力 `slender-escalate`） | 对同一目标每攻击一次，下一次对它的基础攻击力翻倍（2^n，不封顶）；换目标回基础。记录 `custom['slender:rage'] = { target, hits, zeroHits }`；`modifyStatAtk`（面板）+ `modifyDamage`（实战，和孽蜥同一坑）都乘；`onStrike` 里 `recordStrikeOnSlender` 记一次。 | ✅ |
-| 3 | **无视名单**（新能力 `slender-ignore`） | 对同一目标**连续 8 次**（`IGNORE_ZERO_HITS`，先取的数）打到它一点血都不掉 → 目标进 `custom['slender:ignore']`；`firstWantedTarget` 跳过名单里的人（活着也不追），改追下一个；名单里的目标死了不会清（不影响）。 | ✅ |
+| 3 | **无视名单**（最初做成单独能力 `slender-ignore`；**2026-12-20 作者定并入「记恨」**：它是记恨的结果之一，不再单列特性） | 对同一目标**连续 8 次**（`IGNORE_ZERO_HITS`，先取的数）打到它一点血都不掉 → 目标进 `custom['slender:ignore']`；`firstWantedTarget` 跳过名单里的人（活着也不追），改追下一个；名单里的目标死了不会清（不影响）。效果并入「记恨」（`slender-gaze`）的说明里。 | ✅ |
 
 **测试**：slender.test 加 S15~S20（城市挡路 2 条、愈杀愈强 2 条、无视 2 条），`test:rules` 1579 全绿；规则书重生成（能力 168）。
 
