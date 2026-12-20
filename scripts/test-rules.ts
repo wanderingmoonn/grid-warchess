@@ -16773,6 +16773,38 @@ test('关卡能改的地形跟着地形定义走，不能改城/虚空/桥', () 
   assert.ok(!LEVEL_TERRAINS.includes('bridge' as never), '桥面不能由事件改');
 });
 
+test('扩展包能带自己的地形（收容包验收地形 silt-probe）：开包能走能站有防御，关包读档变虚空', () => {
+  /*
+   * 2026-12-20（R1 / F 步，R1 的验收物）：收容包 `CONTAINMENT.terrainDefs` 带了一个
+   * 只用于测试的验收地形 `silt-probe`。它证明整条链路都通了（A~E），而核心一行没改：
+   *   · 开了收容包：它在这一局的地形表里、能走（passage）、能站、有防御；
+   *   · 没开收容包：读档读成 `void` + 警告（不是平原）。
+   */
+  const t = 'silt-probe' as Terrain;
+  assert.ok(TERRAIN_DEFS[t], '验收地形应该在全局地形表里（收容包加载时登记）');
+  const on = terrainTableFor(['containment']);
+  assert.ok(on[t], '开了收容包，验收地形在那一局的地形表里');
+  assert.equal(terrainTableFor([])[t], undefined, '没开收容包，它不在表里');
+  assert.ok(terrainPassable(t), '验收地形能走');
+  assert.ok(terrainDefOf(t) > 0, '验收地形有防御加成');
+  const s = fresh({ expansionIds: ['containment'] });
+  putTerrain(s, 6, 6, t);
+  assert.ok(canStandAt(s, 6, 6, 'militia'), '陆军能站上验收地形');
+  // 关包读档 → void + 警告
+  const closed = fresh({ expansionIds: [] });
+  putTerrain(closed, 6, 6, t);
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => warns.push(a.join(' '));
+  let back;
+  try {
+    back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(closed))));
+  } finally { console.warn = origWarn; }
+  assert.ok(back, '存档读得回来');
+  assert.equal(back!.tiles[6 * back!.w + 6]!.terrain, 'void', '关掉收容包读档：验收地形读成虚空');
+  assert.ok(warns.some((w) => w.includes('淤泥探针')), '警告要提这个地形名');
+});
+
 test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {
   /*
    * 2026-12-20（R1 / E 步）：地形定义带了 `hooks` 槽（onEnter / onTurnStart / onLeave），

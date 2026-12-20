@@ -24,6 +24,7 @@ import { mergeHooks } from './common/merge-hooks.ts';
 import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
 import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
+import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -208,4 +209,11 @@ export const CONTAINMENT: Expansion = {
    * 全写在 `./manual-unlocks.ts` 里——核心规则只认识"条件不满足就涂黑"。
    */
   manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
+  /*
+   * 验收地形（2026-12-20 R1 / F 步）：`silt-probe`「淤泥探针（测试地形）」。
+   * 只为验证「扩展包带自己的地形、核心不动」整条链路（A~E）—— 不是真内容。
+   * 把它挂进 `terrainDefs` 之后：收容包一开它就在地形表里（能走/能站/能画/规则书能列），
+   * 关包读档就读成 void + 警告。
+   */
+  terrainDefs: [CONTAINMENT_PROVING_TERRAIN],
 };
