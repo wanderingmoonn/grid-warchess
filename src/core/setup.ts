@@ -860,7 +860,15 @@ export function createMatch(
       // 统一按注册顺序排好：钩子叠加是有顺序的，顺序漂移会破坏可复现性。
       // 前置没满足的整条剔掉——配置里留着它也没用，反而会让"这局开了什么"
       // 在存档里显示成一句谎话。
-      expansionIds: EXPANSIONS.filter((e) => liveExpansions.has(e.id)).map((e) => e.id),
+      /*
+       * 2026-12-20 R2 / A 步：子条目 id（`Expansion.subRules` 里的）也要留下来——
+       * 以前这里只留「在 EXPANSIONS 里能查到的包 id」，子条目 id 会被整个过滤掉。
+       * 现在：包 id（按注册顺序）+ 子条目 id（按包内顺序）都算「实际进场」。
+       */
+      expansionIds: [
+        ...EXPANSIONS.filter((e) => liveExpansions.has(e.id)).map((e) => e.id),
+        ...EXPANSIONS.flatMap((e) => (e.subRules ?? []).filter((r) => liveExpansions.has(r.id)).map((r) => r.id)),
+      ],
       enabledUnits: [...pool],
       // 肉鸽：完全无收入。默认不写 = undefined = 老行为（白名单必须逐个抄）
       ...(config.noIncome === true ? { noIncome: true } : {}),

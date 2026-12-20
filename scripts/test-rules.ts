@@ -88,6 +88,10 @@ import {
   eraCeilingFor,
   eraCeilingOf,
   expansionById,
+  normalizeExpansionIds,
+  ruleKindOf,
+  subRulesOf,
+  subRuleOwnerOf,
   turnOrderBonusFor,
 } from '../src/core/expansions.ts';
 import { CITY_MIN_GAP, MAP_STYLES, generateLayout, generateMultiLayout, mapStylesFor, terrainFromChar, twoCityMinSize } from '../src/core/mapgen.ts';
@@ -16920,6 +16924,59 @@ test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算
   }
   assert.deepEqual(bad, [], `表里有的地形都该原样通过：${bad.join('；')}`);
   assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
+});
+
+test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
+  /*
+   * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
+   * ① 只写子条目 id → 只有那一条生效；
+   * ② 写包 id → 包内所有子条目都算开；
+   * ③ 同写包 id 与子条目 id → 子条目被包 id 吞掉（不并存）；
+   * ④ 不认识的 id 丢掉（和以前一样）。
+   */
+  const subA = { id: 'test-sub-a', name: '子条目甲', summary: '甲', hooks: {} } as Expansion;
+  const subB = { id: 'test-sub-b', name: '子条目乙', summary: '乙', hooks: {} } as Expansion;
+  const pack = { id: 'test-sub-pack', name: '测试子条目包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
+  EXPANSIONS.push(pack);
+  try {
+    // 工具
+    assert.equal(subRuleOwnerOf('test-sub-a')?.id, 'test-sub-pack', '子条目反查所属包');
+    assert.equal(subRuleOwnerOf('test-sub-pack'), null, '包 id 不是子条目');
+    assert.equal(subRulesOf('test-sub-pack').length, 2, '包带两条子条目');
+    assert.equal(ruleKindOf('test-sub-pack'), 'pack');
+    assert.equal(ruleKindOf('test-sub-a'), 'sub');
+
+    // ① 只写子条目 id → 只有那一条生效
+    const s1 = fresh({ expansionIds: ['test-sub-a'] });
+    const a1 = activeExpansions(s1).map((e) => e.id);
+    assert.deepEqual(a1, ['test-sub-a'], '只开子条目甲：activeExpansions 里只有它');
+    assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-a'), true);
+    assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-b'), false, '子条目乙没开');
+
+    // ② 写包 id → 全开：包本身 + 两条子条目都在 activeExpansions 里
+    const s2 = fresh({ expansionIds: ['test-sub-pack'] });
+    const a2 = activeExpansions(s2).map((e) => e.id);
+    assert.ok(a2.includes('test-sub-pack'), '包 id 本身在');
+    assert.ok(a2.includes('test-sub-a'), '包 id 开场 → 子条目甲也在（钩子跟着参与）');
+    assert.ok(a2.includes('test-sub-b'), '包 id 开场 → 子条目乙也在');
+    const on2 = enabledExpansionIds(['test-sub-pack']);
+    assert.equal(on2.has('test-sub-pack'), true);
+
+    // ③ 同写包 id 与子条目 id → 子条目被吞掉
+    assert.deepEqual(
+      normalizeExpansionIds(['test-sub-pack', 'test-sub-a']),
+      ['test-sub-pack'],
+      '包 id 与子条目 id 不并存：子条目被吞',
+    );
+    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'test-sub-pack']), ['test-sub-pack'], '顺序无关，都是包赢');
+
+    // ④ 认不出来的 id：normalize 原样留着（这是它一直以来的行为），但不会被当成生效的包
+    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'no-such-rule']), ['test-sub-a', 'no-such-rule']);
+    assert.equal(enabledExpansionIds(['test-sub-a', 'no-such-rule']).has('no-such-rule'), false, '未知 id 不生效');
+  } finally {
+    const i = EXPANSIONS.indexOf(pack);
+    if (i >= 0) EXPANSIONS.splice(i, 1);
+  }
 });
 
 test('地形自己回答「谁能过」：每条地形定义都写明 passage', () => {

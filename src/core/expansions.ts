@@ -1757,6 +1757,18 @@ export interface Expansion {
    * 它的规则书就跟以前一样全部可见。空数组 = 永远锁着。
    */
   manualUnlocks?: ManualUnlocks;
+  /**
+   * 这个扩展包带的**子条目**（世界规则等；2026-12-20 R2 / A 步）。
+   *
+   * 子条目与包**同形状**（`Expansion`），只是**不许再嵌 `subRules`**（不许套娃）、
+   * 不带 `scale`；它的 `id` 直接用原来的扩展 id（如 `war-economy`）。
+   *
+   * 开关：子条目 id 可以单独写进 `state.config.expansionIds`（只开这一条）；
+   * 写包 id（如 `tactics`）＝包内所有子条目都算开；两者不并存——包 id 在时，
+   * 子条目 id 被吞掉。`activeExpansions(state)` 会把「开着的子条目」也当成一条
+   * `Expansion` 放进返回数组（按包内顺序），调用方零改动就能 `e.hooks.xxx(...)`。
+   */
+  subRules?: readonly Expansion[];
 }
 
 function nameOf(state: GameState, typeId: string): string {
@@ -2285,7 +2297,15 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
     if (!next) continue; // 并进引擎、没有去处（如 height-terrain）：静默丢掉
     if (!out.includes(next)) out.push(next);
   }
-  return out;
+  /*
+   * 包 id 与它自己的子条目 id 不并存（用户 2026-12-20 定）：包 id 在时，子条目被吞掉。
+   */
+  const packIds = new Set(out.filter((id) => expansionById(id)));
+  return out.filter((id) => {
+    if (packIds.has(id)) return true;
+    const owner = subRuleOwnerOf(id);
+    return !owner || !packIds.has(owner.id);
+  });
 }
 
 /** 旧对局允许单独开启装甲时代，读取时补上新前置。 */
@@ -2303,6 +2323,34 @@ export function isLegacyExpansionId(id: string): boolean {
 export function expansionById(id: string): Expansion | undefined {
   const canon = MERGED_INTO[id] ?? id;
   return EXPANSIONS.find((e) => e.id === canon);
+}
+
+/**
+ * 子条目查询（2026-12-20 R2 / A 步）：一个 `Expansion.subRules` 里的条目和包**同形状**，
+ * 它的 `id` 可以直接写进 `state.config.expansionIds`（只开这一条）。
+ *
+ * `subRuleOwnerOf(id)`：这个 id 是哪个包的子条目（不是子条目返回 `null`）。
+ * `subRulesOf(id)`：这个包（id 或包对象）带的子条目；没有/不是子条目返回空数组。
+ */
+export function subRuleOwnerOf(id: string): Expansion | null {
+  const canon = MERGED_INTO[id] ?? id;
+  for (const e of EXPANSIONS) {
+    if (e.subRules?.some((r) => r.id === canon)) return e;
+  }
+  return null;
+}
+
+/** 这个包带的子条目（传包 id 或包对象；没有返回空数组） */
+export function subRulesOf(idOrPack: string | Expansion): readonly Expansion[] {
+  const e = typeof idOrPack === 'string' ? expansionById(idOrPack) : idOrPack;
+  return e?.subRules ?? [];
+}
+
+/** 这个 id 是包 id 还是子条目 id（都不是返回 null） */
+export function ruleKindOf(id: string): 'pack' | 'sub' | null {
+  if (expansionById(id)) return 'pack';
+  if (subRuleOwnerOf(id)) return 'sub';
+  return null;
 }
 
 /**
@@ -2407,7 +2455,19 @@ export function activeExpansions(state: GameState): Expansion[] {
   for (const id of ids) {
     if (!on.has(id)) continue;
     const e = expansionById(id);
-    if (e) out.push(e);
+    if (e) {
+      /*
+       * 包 id 出现＝包内所有子条目都算开（用户 2026-12-20 定）：包本身先推，
+       * 再把它的每条子条目按包内顺序推上来——调用方对 `activeExpansions` 循环
+       * `e.hooks.xxx` 时，子条目的钩子天然跟着参与，零改动。
+       */
+      out.push(e);
+      if (e.subRules) for (const r of e.subRules) out.push(r);
+      continue;
+    }
+    /* 子条目（2026-12-20 R2 / A 步）：它和包同形状，直接当一条规则进数组 */
+    const sub = subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id);
+    if (sub) out.push(sub);
   }
   lastIdsKey = key;
   lastActive = out;
@@ -2431,7 +2491,7 @@ export function activeExpansions(state: GameState): Expansion[] {
 export function enabledExpansionIds(ids: readonly string[]): Set<string> {
   // 同样是先迁移再判前置：`requires` 里写的都是新 id，
   // 老配置带着旧 id 进来时若不迁移，"前置没满足"会把整个包剔掉
-  const order = normalizeExpansionIds(ids).filter((id) => !!expansionById(id));
+  const order = normalizeExpansionIds(ids).filter((id) => !!expansionById(id) || !!subRuleOwnerOf(id));
   const pos = new Map(order.map((id, i) => [id, i]));
   const on = new Set(order);
   for (;;) {
@@ -2513,12 +2573,25 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
 export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
   const live = enabledExpansionIds(expansionIds);
   const out: Record<string, UnitTypeDef> = {};
-  for (const id of expansionIds) {
-    if (!live.has(id)) continue;
-    for (const u of expansionById(id)?.units ?? []) {
+  /*
+   * 一个「已开启」的 id 可能是一个包（带 `units`）也可能是一个子条目（同样带 `units`）——
+   * 2026-12-20 R2 / A 步：包 id 在时子条目算开、子条目 id 单独在时它自己算开，两边都要收。
+   */
+  const addUnits = (e: Expansion | undefined): void => {
+    for (const u of e?.units ?? []) {
       if (u.requiresPack && !live.has(u.requiresPack)) continue;
       out[u.id] = { ...u };
     }
+  };
+  for (const id of expansionIds) {
+    if (!live.has(id)) continue;
+    const p = expansionById(id);
+    if (p) {
+      addUnits(p);
+      for (const r of p.subRules ?? []) addUnits(r);
+      continue;
+    }
+    addUnits(subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id));
   }
   return out;
 }
