@@ -2712,20 +2712,21 @@ export function paintBronzeSkirmisher(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.9, 2.0);
-    p.legs(ctx, front ? 0.95 : 0.8);
+    p.legs(ctx, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 0.46);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.32 : 0.18, shoulder: -0.15, sash: true, belt: true });
     p.head(ctx, pal, { lean: front ? 0.32 : 0.18, wear: front ? 'cap' : 'headband' });
 
     // 右手持青铜短刺矛（低平前指，突出「盾为主、短矛为辅」）
-    if (j) hand(ctx, j, 3.4, -12, front ? 0.11 : 1.24, 0.24, 3.7);
+    if (j) hand(ctx, j, front ? 4.4 : 3.6, front ? -12 : -11.6, front ? 0.11 : 1.24, 0.24, 3.1,
+      (x, y) => p.armTo(ctx, front ? 2.2 : 2, -13.6, x, y));
     if (front) {
       p.spear(ctx, -1.6, -11.4, 9.6, -12.6, 0.95, 3.0);
-      p.armTo(ctx, 2.2, -13.6, 4.4, -12.0);
+      if (!j) p.armTo(ctx, 2.2, -13.6, 4.4, -12.0);
       p.grip(ctx, 4.4, -12.0, 1.0, 0.1);
     } else {
       p.spear(ctx, 1.0, -4.2, 6.2, -19.2, 0.9, 2.8);
-      p.armTo(ctx, 2.0, -13.6, 3.6, -11.6);
+      if (!j) p.armTo(ctx, 2.0, -13.6, 3.6, -11.6);
       p.grip(ctx, 3.6, -11.6, 0.95, -0.2);
     }
     if (j) ctx.restore();

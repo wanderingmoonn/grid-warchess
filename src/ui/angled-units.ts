@@ -562,12 +562,16 @@ function drawLevySoldier(
     [hx - 2.1, hy - 1.1], [hx - 3.7, hy - 0.1], [hx - 3.3, hy + 0.6], [hx - 1.9, hy - 0.4],
   ], pal.shade);
 
-  if (j) hand(ctx, j, 1, -13.5, variant === 0 ? 0.54 : 0.9, 0.18, 3.3);
   // 7. 朴素长木矛（削尖原木长杆 + 麻绳扎原始小铜镞，无旗穗、无华饰）
   const sx0 = variant === 0 ? -7.2 : -5.6;
   const sy0 = variant === 0 ? -8.6 : -7.2;
   const sx1 = variant === 0 ? 9.8 : 7.6;
   const sy1 = variant === 0 ? -18.8 : -23.8;
+  const gripX = sx0 + (sx1 - sx0) * 0.55;
+  const gripY = sy0 + (sy1 - sy0) * 0.55;
+  if (j) hand(ctx, j, gripX, gripY, Math.atan2(sy0 - sy1, sx1 - sx0), 0.18, 3.3, (x, y) => {
+    poly(ctx, [[1.2 + lean, -14.6], [2.4 + lean, -14.2], [x + 0.8, y + 0.6], [x - 0.7, y - 0.5]], skinShade, edge, 0.55);
+  });
 
   ctx.lineCap = 'round';
   // 微细暗边 + 原木杆身 + 上缘受光线
@@ -616,12 +620,10 @@ function drawLevySoldier(
   ctx.stroke();
 
   // 8. 前臂与前手（双手稳握木矛）
-  const gripX = sx0 + dx * 0.55;
-  const gripY = sy0 + dy * 0.55;
-  poly(ctx, [
+  if (!j) poly(ctx, [
     [1.2 + lean, -14.6], [2.4 + lean, -14.2], [gripX + 0.8, gripY + 0.6], [gripX - 0.7, gripY - 0.5],
   ], skinShade, edge, 0.55);
-  poly(ctx, [
+  if (!j) poly(ctx, [
     [1.2 + lean, -14.5], [1.9 + lean, -14.3], [gripX + 0.1, gripY + 0.1], [gripX - 0.5, gripY - 0.4],
   ], skinLit);
   // 前后握矛手掌

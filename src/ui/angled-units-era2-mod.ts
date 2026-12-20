@@ -48,11 +48,10 @@ function armedHand(
   ctx: CanvasRenderingContext2D, m: IronModMat, j: LimbPose,
   sx: number, sy: number, color: string, x: number, y: number, base: number, wind: number, push: number,
 ) {
-  const gripX = x + push * j.strike - j.load;
-  const gripY = y - 0.6 * j.load;
-  iseg(ctx, sx, sy, gripX, gripY, m.edge, 2.12);
-  iseg(ctx, sx, sy, gripX, gripY, color, 1.55);
-  hand(ctx, j, x, y, base, wind, push);
+  hand(ctx, j, x, y, base, wind, push, (gripX, gripY) => {
+    iseg(ctx, sx, sy, gripX, gripY, m.edge, 2.12);
+    iseg(ctx, sx, sy, gripX, gripY, color, 1.55);
+  });
 }
 
 function paintIronManAtArms(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -121,7 +120,7 @@ function drawOneLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ipoly(ctx, [[-2.0, hy - 0.6], [-1.8, hy - 2.6], [0.4, hy - 3.0], [2.2, hy - 1.6], [2.2, hy - 0.6]], m.steelLit, m.edge, 0.46);
   ipoly(ctx, [[-2.4, hy - 2.4], [0.2, hy - 5.2], [2.4, hy - 2.4]], pal.lit, m.edge, 0.4);
 
-  if (j) armedHand(ctx, m, j, 2.4, -14.4, m.skinLit, 5, -12.2, front ? 0.08 : 1.45, 0.22, front ? 3.1 : 1.8);
+  if (j) armedHand(ctx, m, j, 2.4, -14.4, m.skinLit, 5, -12.2, front ? 0.08 : Math.atan2(18.2, 1.2), 0.22, front ? 3.1 : 1.8);
   // 右手短剑/投枪
   if (!j) ipoly(ctx, [[2.0, -14.8], [3.4, -14.6], [5.8, -12.6], [4.6, -11.6]], m.skinLit, m.edge, 0.4);
   if (front) {
@@ -170,7 +169,7 @@ function paintIronLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
    ========================================================================= */
 function drawOnePikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose): void {
   ishadow(ctx, 1.2, 0.6, 4.6, 1.8);
-  drawIronLegs(ctx, m, front ? 1.05 : 0.85, false);
+  drawIronLegs(ctx, m, (front ? 1.05 : 0.85) + (j?.strike ?? 0) * 1.35, false);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   ipoly(ctx, [[-3.0, -10.2], [2.8, -10.0], [3.4, -6.2], [-3.4, -6.4]], pal.mid, m.edge, 0.44);
@@ -185,12 +184,12 @@ function drawOnePikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m:
   // 宽檐铁盔（Kettle Hat / Sallet）
   ipoly(ctx, [[-2.8, hy - 0.6], [3.0, hy - 0.6], [2.0, hy - 2.6], [-1.8, hy - 2.6]], m.steelLit, m.edge, 0.48);
 
-  if (j) hand(ctx, j, 2.1, -13.3, front ? 0.58 : 0.85, 0.18, 2.9);
   // 超长瑞士精钢长枪（Pike，极长斜伸是核心剪影！）
   const x0 = front ? -6.4 : -5.6;
   const y0 = front ? -7.8 : -6.2;
   const x1 = front ? 17.8 : 13.4;
   const y1 = front ? -23.6 : -27.8;
+  if (j) armedHand(ctx, m, j, 2, -14.7, m.skinLit, 2.1, -13.3, Math.atan2(y0 - y1, x1 - x0), 0.18, 3.4);
   iseg(ctx, x0, y0, x1, y1, m.edge, 1.9);
   iseg(ctx, x0, y0, x1, y1, m.woodLit, 1.05);
   // 菱形钢枪尖
@@ -306,8 +305,8 @@ function paintIronDoppelsoldner(ctx: CanvasRenderingContext2D, pal: TeamClothPal
    ========================================================================= */
 function drawOneHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose): void {
   ishadow(ctx, 1.4, 0.6, 4.8, 1.9);
-  drawIronLegs(ctx, m, front ? 0.95 : 0.8, true);
-  if (j) hinge(ctx, 0, -7, j.lean * 0.82, 0, 0);
+  drawIronLegs(ctx, m, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 1.1, true);
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
 
   ipoly(ctx, [[-3.0, -10.2], [3.0, -10.0], [3.4, -6.4], [-3.4, -6.6]], pal.mid, m.edge, 0.44);
   ipoly(ctx, [[-3.0, -16.4], [3.0, -16.2], [2.8, -9.8], [-2.8, -10.0]], m.bronzeMid, m.edge, 0.52);
@@ -330,9 +329,9 @@ function drawOneHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m:
   iseg(ctx, -0.2, hy - 0.6, 1.6, hy - 0.6, m.edge, 0.65);
   iseg(ctx, 0.7, hy - 0.6, 0.7, hy + 1.2, m.edge, 0.65);
 
-  if (j) armedHand(ctx, m, j, 1.4, -15.1, m.skinLit, 2.5, -16.6, 0.25, 0.17, 3.5);
   // 上手长矛（Dory，高举平刺）
   const sy = front ? -16.6 : -17.8;
+  if (j) armedHand(ctx, m, j, 1.4, -15.1, m.skinLit, 2.5, sy - 0.1, Math.atan2(2.8, 21), 0.17, 3.5);
   iseg(ctx, -7.2, sy + 1.2, 13.8, sy - 1.6, m.edge, 1.85);
   iseg(ctx, -7.2, sy + 1.2, 13.8, sy - 1.6, m.woodLit, 1.0);
   ipoly(ctx, [[13.2, sy - 2.4], [17.2, sy - 2.0], [13.4, sy - 0.6]], m.steelLit, m.edge, 0.38);

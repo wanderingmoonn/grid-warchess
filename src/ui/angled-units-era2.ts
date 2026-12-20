@@ -155,7 +155,7 @@ function drawFace(ctx: CanvasRenderingContext2D, m: Era2Mat, hx: number, hy: num
    ========================================================================= */
 function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
   drawShadow(ctx, 2.0, 0.6, 4.9, 2.0);
-  drawLegs(ctx, m, true, variant === 0 ? 0.95 : 0.75);
+  drawLegs(ctx, m, true, (variant === 0 ? 0.95 : 0.75) + (j?.strike ?? 0) * 1.25);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   const lean = variant === 0 ? 0.45 : 0.15;
@@ -183,12 +183,15 @@ function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 护鼻铁条
   strokeSeg(ctx, hx + 0.4, hy - 1.2, hx + 0.5, hy + 0.9, m.steelLit, 0.85);
 
-  if (j) hand(ctx, j, 1.5, -13.3, variant === 0 ? 0.72 : 1.02, 0.17, 3.1);
   // 超长钢矛（比民兵木矛更长、更直、配冷钢菱形长枪头）
   const sx0 = variant === 0 ? -5.8 : -4.4;
   const sy0 = variant === 0 ? -7.2 : -6.2;
   const sx1 = variant === 0 ? 11.2 : 8.6;
   const sy1 = variant === 0 ? -22.2 : -27.2;
+  if (j) hand(ctx, j, 1.5, -13.3, Math.atan2(sy0 - sy1, sx1 - sx0), 0.17, 3.1, (x, y) => {
+    strokeSeg(ctx, 2, -14.5, x, y, m.edge, 2.2);
+    strokeSeg(ctx, 2, -14.5, x, y, m.steelLit, 1.55);
+  });
   strokeSeg(ctx, sx0, sy0, sx1, sy1, m.edge, 2.1);
   strokeSeg(ctx, sx0, sy0, sx1, sy1, m.woodDark, 1.2);
   strokeSeg(ctx, sx0 + 0.25, sy0 - 0.25, sx1 - 0.3, sy1 - 0.25, m.woodLit, 0.45);

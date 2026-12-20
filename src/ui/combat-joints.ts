@@ -40,6 +40,7 @@ export interface LimbPose {
   load: number;
   strike: number;
   lean: number;
+  thrust?: { level: number; pitch: number; projection: number };
   aim: number;
   release: number;
   empty: boolean;
@@ -67,29 +68,54 @@ export function jointAction(m: JointMove, t: number, tx: number, ty: number) {
   const water = id === 'boat' || id === 'anc_trireme' || id === 'tower_ship' || id === 'med_cog';
   const cart = id === 'anc_chariot' || id === 'anc_standard' || id === 'med_siegetower' || id === 'med_wagon';
   const heavy = cart || water || id === 'anc_ram' || id === 'anc_elephant';
+  // 长兵先撤手架平，再沿固定枪轴送出。军团前排用剑，仅后排持投枪。
+  const spear =
+    id === 'spearman' || id === 'med_pikeman' || id === 'anc_hoplite' || id === 'militia' || id === 'anc_skirmisher';
+  const height = id === 'anc_hoplite' ? 15 : 12;
+  // 目标在画面正上/下方时先侧移让出身位，沿纵深的枪杆在屏幕上投影变短。
+  const depth = spear ? 1 - ease(tx / (reach + 3)) : 0;
+  const projection = 1 - 0.26 * depth;
+  const limit = 0.16 + 0.29 * depth;
+  const pitch = Math.max(-limit, Math.min(limit, Math.atan2(ty + height, Math.max(13, tx))));
   const distance = Math.hypot(tx, ty + 11);
   const step = reach ? Math.max(0.15, Math.min(0.78, 1 - reach / Math.max(distance, 1))) : 0;
-  const advance = ease((t / hit - (heavy ? 0.14 : 0.37)) / (heavy ? 0.86 : 0.61));
+  const advance = spear
+    ? ease((t / hit - 0.56) / 0.44)
+    : ease((t / hit - (heavy ? 0.14 : 0.37)) / (heavy ? 0.86 : 0.61));
   const retreat = ease((t - hit - 0.1) / (end - hit - 0.19));
   const windup = ease(t / (hit * 0.32)) * (1 - advance);
   const travel = step * (advance - retreat);
+  // 斜向位移交给跨步，枪尖保持平刺。近身时缩短步幅，避免枪头穿过目标。
+  const span = (reach + 4) * projection;
+  const forward = tx - Math.cos(pitch) * span;
+  const plant = ease(t / (hit * 0.53)) * (1 - ease((t - hit - 0.17) / (end - hit - 0.22)));
+  const lunge = Math.min(0, forward) * plant + Math.max(0, forward) * (advance - retreat);
+  const rise = ty + height - Math.sin(pitch) * span;
   const x =
-    tx * travel -
+    (spear ? lunge : tx * travel) -
     (reach ? (heavy ? 3.2 : 1.65) * windup : 0) +
     (id === 'med_horsearcher' ? 3.6 : id === 'med_wagon' ? 2.6 : 0) * (advance - retreat);
-  const y = (ty + 11) * travel;
+  const y = spear ? rise * (0.66 * depth * plant + (1 - 0.66 * depth) * (advance - retreat)) : (ty + 11) * travel;
   const aim = Math.max(-1.12, Math.min(1.1, Math.atan2(ty - y + 12, Math.max(6, tx - x - 3))));
-  const arm = (delay: number): LimbPose => {
+  const arm = (delay: number, rear = false): LimbPose => {
     const f = t - delay;
     const p = f / fire;
-    const load = ease(p / 0.5) * (1 - ease((p - 0.51) / 0.43));
-    const strike =
-      ease((p - (heavy ? 0.43 : 0.58)) / (heavy ? 0.56 : 0.41)) * (1 - ease((f - fire - 0.09) / (end - fire - 0.23)));
+    const stabbing = spear || (rear && id === 'anc_legionary');
+    const recovery = (t - hit) / (end - hit);
+    const level = stabbing ? ease(t / hit / (rear ? 0.48 : 0.4)) * (1 - ease((recovery - 0.58) / 0.4)) : 0;
+    const extension = stabbing
+      ? ease((t / hit - (rear ? 0.72 : 0.63)) / 0.29) * (1 - ease((recovery - (rear ? 0.17 : 0.09)) / 0.38))
+      : 0;
+    const load = stabbing ? level * (1 - extension) : ease(p / 0.5) * (1 - ease((p - 0.51) / 0.43));
+    const strike = stabbing
+      ? extension
+      : ease((p - (heavy ? 0.43 : 0.58)) / (heavy ? 0.56 : 0.41)) * (1 - ease((f - fire - 0.09) / (end - fire - 0.23)));
     const release = ease((f - fire + 0.08) / 0.08) * (1 - ease((f - fire - 0.2) / (end - fire - 0.35)));
     return {
       load,
       strike,
-      lean: (id === 'anc_slinger' ? 0.14 : 0.27) * strike - 0.21 * load,
+      thrust: stabbing ? { level, pitch, projection } : undefined,
+      lean: stabbing ? 0.19 * strike - 0.11 * load : (id === 'anc_slinger' ? 0.14 : 0.27) * strike - 0.21 * load,
       aim,
       release,
       empty: f >= fire && f < end - (id === 'med_trebuchet' ? 0.15 : 0.38),
@@ -105,7 +131,7 @@ export function jointAction(m: JointMove, t: number, tx: number, ty: number) {
   const swing = Math.sin(2 * Math.PI * stride) * pulse;
   const pose: JointPose = {
     front: arm(m.interval),
-    back: arm(m.interval ? 0 : 0.11),
+    back: arm(m.interval ? 0 : 0.11, true),
     stride,
     pulse,
     swing,
@@ -130,6 +156,30 @@ export function hand(
   base: number,
   wind: number,
   push: number,
+  connect?: (x: number, y: number) => void,
 ) {
-  hinge(ctx, x, y, (base + j.aim * 0.87 - 0.22) * j.strike - wind * j.load, push * j.strike - j.load, -0.6 * j.load);
+  let dx = push * j.strike - j.load;
+  let dy = -0.6 * j.load;
+  let turn = (base + j.aim * 0.87 - 0.22) * j.strike - wind * j.load;
+  if (j.thrust) {
+    // 握点在棋子坐标中沿枪轴滑动，逆转腰部绕 (0, -7) 的前倾，避免出刺时带动枪尖下砸。
+    const { level, pitch } = j.thrust;
+    const slide = (push + 1.2) * j.strike * j.thrust.projection - 2.8 * j.load;
+    const gx = x + Math.cos(pitch) * slide;
+    const gy = y + 7 + Math.sin(pitch) * slide;
+    const c = Math.cos(j.lean),
+      s = Math.sin(j.lean);
+    dx = c * gx + s * gy - x;
+    dy = c * gy - s * gx - y - 7;
+    turn = (base + pitch) * level - j.lean;
+  }
+  connect?.(x + dx, y + dy);
+  hinge(ctx, x, y, turn, dx, dy);
+  if (j.thrust && j.thrust.projection < 1) {
+    ctx.translate(x, y);
+    ctx.rotate(-base);
+    ctx.scale(1 - (1 - j.thrust.projection) * j.thrust.level, 1);
+    ctx.rotate(base);
+    ctx.translate(-x, -y);
+  }
 }
