@@ -236,7 +236,7 @@ import { createReplayPlayback } from './ui/replay-playback.ts';
 import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
-import { manualBooks, openManualChooser } from './ui/books.ts';
+import { openEncyclopedia } from './ui/encyclopedia.ts';
 import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
@@ -8570,15 +8570,13 @@ function importMatchFlow(): void {
  * 首页和顶栏的「规则书」共用这一条。
  */
 function openManualFlow(): void {
-  const books = manualBooks(state.config.expansionIds);
-  /* 开发者模式（2026-12-19）：打开不涂黑的开发版册子 */
   const dev = loadManualDev(window);
-  if (books.length === 1) {
-    const b = books[0]!;
-    window.open(`./${dev && b.devFile ? b.devFile : b.file}`, '_blank', 'noopener');
-    return;
-  }
-  openManualChooser(books, document.body, dev);
+  openEncyclopedia({
+    enabledExpansions: state.config.expansionIds,
+    activeUnits: state.unitTypes,
+    dev,
+    host: document.body,
+  });
 }
 
 // ---------- 指挥官模式 ----------
@@ -10787,6 +10785,13 @@ boardWrapEl.addEventListener('mouseleave', () => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'F1') {
+    event.preventDefault();
+    const existing = document.querySelector('.wiki-mask');
+    if (existing) existing.remove();
+    else openManualFlow();
+    return;
+  }
   if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
     if (document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) return;
     const t = event.target as HTMLElement | null;
