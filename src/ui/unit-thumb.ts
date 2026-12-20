@@ -12,7 +12,6 @@
  *   · 美术没注册（模块没加载、这个兵种没有画师）也返回 null → 依旧汉字卡片；
  *   · 雕像美术一律灰度（和棋盘一致，见 `angled-board` 的 `mono`）。
  */
-import { combatModel } from './combat-art.ts';
 import type { PlayerId, UnitTypeDef } from '../core/types.ts';
 import { hasAngledUnitArt, paintAngledUnit, unitArtIdOf } from './angled-units.ts';
 
@@ -69,8 +68,7 @@ export function unitThumbDataUrl(opts: UnitThumbOpts): string | null {
    * 量不出（环境读不了像素）就退回原样整张贴（脚底 88%）。
    */
   const tmpSize = Math.max(px, 96);
-  // 长枪、弓梢和炮口可能超出常规棋子的宽度，留足边距再测非透明包围盒。
-  const scale = (tmpSize / (combatModel(artId) ? 52 : 38)) * (opts.scale ?? 1) * (opts.def?.artScale ?? 1);
+  const scale = (tmpSize / 38) * (opts.scale ?? 1) * (opts.def?.artScale ?? 1);
   const tmp = doc.createElement('canvas');
   tmp.width = tmpSize;
   tmp.height = tmpSize;

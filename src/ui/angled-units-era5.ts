@@ -352,6 +352,16 @@ function paintTank(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   strokeSeg(ctx, -10.2, -4.6, -6.2, -6.8, m.gunDark, 0.85);
   strokeSeg(ctx, -8.4, -4.4, -4.4, -6.6, m.gunDark, 0.85);
 
+  // 炮塔座固定在车体上，连同指挥塔和识别带一起转向。
+  const { kick = 0, turn = 0 } = opts.pose ?? {};
+  // 炮塔的竖直厚度不随俯视方向翻倒，顶面绕座圈转，炮盾和炮管沿瞄准线。
+  const yaw = 0.47 * Math.sin(turn);
+  if (opts.pose) {
+    ctx.save();
+    ctx.translate(0, -9);
+    ctx.rotate(yaw);
+    ctx.translate(-0.6 * kick, 9);
+  }
   // 标志性「铸造旋转炮塔」（立体切面 + 车长指挥塔 + 细长无线电鞭状天线 + 阵营炮塔环带）
   poly(ctx, [[-6.2, -6.8], [-5.2, -13.0], [3.6, -13.2], [5.8, -8.6], [3.4, -5.6], [-5.2, -5.0]], m.oliveMid, m.edge, 0.72);
   poly(ctx, [[-5.0, -12.8], [3.4, -13.0], [4.6, -10.4], [-3.8, -10.0]], m.oliveLit);
@@ -362,16 +372,30 @@ function paintTank(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   poly(ctx, [[-5.4, -9.7], [0.4, -9.9], [0.2, -8.1], [-5.3, -7.9]], pal.lit);
   // 车长指挥塔与细长鞭状天线
   poly(ctx, [[-3.6, -13.0], [-3.2, -15.0], [0.8, -15.0], [1.2, -13.0]], m.oliveLit, m.edge, 0.55);
+  if (opts.pose) {
+    ctx.translate(-4.4, -12.6);
+    ctx.rotate(-yaw - 0.05 * kick);
+    ctx.translate(4.4, 12.6);
+  }
   strokeSeg(ctx, -4.4, -12.6, -7.2, -23.4, m.gunDark, 0.75);
+  if (opts.pose) {
+    ctx.restore();
+    ctx.save();
+    ctx.translate(0, -9);
+    ctx.rotate(turn);
+    ctx.translate(-0.6 * kick, 9);
+  }
 
   // 威武「长管坦克主炮 + 炮盾 + 炮口制退器」
   poly(ctx, [[3.8, -11.4], [6.6, -11.6], [6.8, -8.6], [4.0, -8.4]], m.oliveShade, m.edge, 0.55);
+  if (kick) ctx.translate(-2.1 * kick, 0.5 * kick);
   strokeSeg(ctx, 5.8, -10.2, 18.2, -13.2, m.edge, 3.3);
   strokeSeg(ctx, 5.8, -10.2, 18.2, -13.2, m.oliveMid, 2.2);
   strokeSeg(ctx, 6.2, -10.7, 17.6, -13.5, m.oliveLit, 0.75);
   // 标志性炮口制退器（T 形粗炮口）
   poly(ctx, [[16.8, -14.2], [19.4, -14.8], [19.8, -12.6], [17.2, -12.0]], m.gunDark, m.edge, 0.5);
 
+  if (opts.pose) ctx.restore();
   ctx.restore();
 }
 

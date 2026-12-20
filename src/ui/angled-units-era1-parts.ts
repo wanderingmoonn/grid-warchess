@@ -2532,7 +2532,12 @@ export function paintBronzeSwordsman(
 
   p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
   // 站姿：步子收得小，重心正 —— 举盾的人的站法
-  p.legs(ctx, 0.9);
+  const { brace = 0, drive = 0, turn = 0, step = 0 } = opts.pose ?? {};
+  p.legs(ctx, 0.9 + step * 0.52);
+  ctx.save();
+  ctx.translate(0, -7 + 0.8 * brace);
+  ctx.rotate(0.24 * drive - 0.15 * brace);
+  ctx.translate(0, 7);
   p.torso(ctx, pal, { lean: 0.26, shoulder: -0.2, sash: false, belt: true });
   // 青铜兜鍪（有甲的身份标记，和斧手的布头巾拉开）
   p.head(ctx, pal, { lean: 0.2, wear: 'cap' });
@@ -2548,10 +2553,21 @@ export function paintBronzeSwordsman(
    * 剑：斜举在身体右前方，**细长直条**，剑尖朝上前方。
    * 举得比斧低很多（剑是"刺"不是"劈"），这一高一低就是最好的区分。
    */
-  const hx = 3.4;
-  const hy = -12.2;
+  const hx = 3.4 + 4.5 * drive - 1.6 * brace;
+  const hy = -12.2 - 2.1 * drive - 0.8 * brace;
   p.armTo(ctx, 2.4, -13.6, hx, hy);
-  p.sword(ctx, hx, hy, -1.25, 13.0);
+  p.sword(ctx, hx, hy, -1.25 + turn, 13.0);
+  if (opts.pose?.glint) {
+    // 剑身在棋盘缩放下只有一像素，突刺时沿剑刃扫过一线反光。
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(-1.25 + turn);
+    ctx.globalAlpha *= opts.pose.glint;
+    poly(ctx, [[1, 0.15], [13, -0.2], [12.3, -1.3], [7, -0.48]], '#fff6c4');
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(1.8 * brace - 1.1 * drive, -1.5 * brace);
   // 另一手把小圆盾举在胸前
   p.armTo(ctx, -2.4, -13.8, -1.0, -10.4, true);
 
@@ -2566,8 +2582,10 @@ export function paintBronzeSwordsman(
   ctx.lineWidth = 0.45;
   ctx.stroke();
 
+  ctx.restore();
   // 胸甲护片（有甲的另一个标记）
   p.armor(ctx, 'pauldron', 1.2, -12.0, 3.2);
+  ctx.restore();
   p.armor(ctx, 'greaves', 0.6, -4.6, 2.8);
   p.armor(ctx, 'greaves', -1.6, -4.4, 2.6);
 

@@ -466,14 +466,54 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   // 战马落地投影
   drawShadow(ctx, 1.2, 1.0, 10.8, 3.8);
 
+  const gait = opts.pose?.horse;
+  const drive = opts.pose?.drive ?? 0;
+  const lean = 0.38 * drive - (opts.pose?.brace ?? 0) * 0.18;
+  const bob = gait?.bob ?? 0;
+  const pitch = gait?.pitch ?? 0;
+  // 从髋、肩到落蹄点分两节，腕和跗向相反方向折叠。远腿在躯干之后绘制。
+  function drawLeg(i: number) {
+    if (!gait) return;
+    const near = i % 2;
+    const front = i >= 2;
+    const x = (front ? 4.8 : -7.2) + 1.6 * near;
+    const y = -7.5 + bob + x * pitch;
+    const foot = gait.feet[i];
+    const kneeX = (x + foot.x) / 2 + (front ? 1 : -1) * (0.5 + foot.lift * 0.8);
+    const kneeY = (y + foot.y) / 2;
+    for (const outline of [true, false]) {
+      const color = outline ? m.edge : near ? m.horseLit : m.horseShade;
+      const extra = outline ? 0.9 : 0;
+      strokeSeg(ctx, x, y, kneeX, kneeY, color, 1.9 + extra);
+      strokeSeg(ctx, kneeX, kneeY, foot.x, foot.y, color, 1.25 + extra);
+    }
+    strokeSeg(ctx, foot.x - 0.3, foot.y, foot.x + 0.6, foot.y + 0.15, m.hairDark, 1.45);
+  }
+  function beginBody() {
+    ctx.save();
+    ctx.translate(0, -10 + bob);
+    ctx.rotate(pitch);
+    ctx.translate(0, 10);
+  }
+  beginBody();
+  ctx.translate(-9.2, -11.4);
+  ctx.rotate(0.82 * drive + 0.08 * bob);
+  ctx.translate(9.2, 11.4);
   // 自然栗色马尾
   poly(ctx, [[-9.2, -11.4], [-13.2, -9.2], [-13.6, -5.8], [-11.5, -6.6], [-9.8, -9.4]], m.hairDark, m.edge, 0.55);
+  ctx.restore();
 
-  // 后侧双腿（暗影）
-  poly(ctx, [[-8.2, -6.6], [-6.2, -6.6], [-7.8, -1.2], [-9.3, -1.4]], m.horseShade, m.edge, 0.55);
-  poly(ctx, [[-9.3, -1.4], [-7.8, -1.2], [-7.6, 0.4], [-9.4, 0.4]], m.hairDark);
-  poly(ctx, [[3.6, -6.6], [5.8, -6.6], [8.6, -2.6], [7.0, -1.8]], m.horseShade, m.edge, 0.55);
+  if (gait && gait.run > 0) {
+    drawLeg(0);
+    drawLeg(2);
+  } else {
+    // 后侧双腿（暗影）
+    poly(ctx, [[-8.2, -6.6], [-6.2, -6.6], [-7.8, -1.2], [-9.3, -1.4]], m.horseShade, m.edge, 0.55);
+    poly(ctx, [[-9.3, -1.4], [-7.8, -1.2], [-7.6, 0.4], [-9.4, 0.4]], m.hairDark);
+    poly(ctx, [[3.6, -6.6], [5.8, -6.6], [8.6, -2.6], [7.0, -1.8]], m.horseShade, m.edge, 0.55);
+  }
 
+  beginBody();
   // 裸背自然战马躯干（无重马衣，完整露出健康栗棕马身受光/暗影块面）
   poly(ctx, [
     [-9.6, -12.6], [-3.0, -13.4], [5.4, -13.0], [8.4, -10.6],
@@ -492,11 +532,22 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   // 肚带
   strokeSeg(ctx, 0.4, -11.2, 0.2, -6.4, m.leatherDark, 0.9);
 
-  // 前侧双腿（奔跑抬蹄 + 稳踏后蹄）
-  poly(ctx, [[-6.4, -6.2], [-4.2, -6.2], [-4.6, 0.8], [-6.6, 0.8]], m.horseLit, m.edge, 0.58);
-  poly(ctx, [[-6.7, 0.4], [-4.5, 0.4], [-4.4, 1.6], [-6.7, 1.6]], m.hairDark);
-  poly(ctx, [[4.6, -6.4], [6.8, -6.6], [9.6, -3.6], [8.0, -2.2], [6.4, 0.6], [4.9, 0.4], [6.2, -3.0]], m.horseLit, m.edge, 0.58);
+  ctx.restore();
+  if (gait && gait.run > 0) {
+    drawLeg(1);
+    drawLeg(3);
+  } else {
+    // 前侧双腿（奔跑抬蹄 + 稳踏后蹄）
+    poly(ctx, [[-6.4, -6.2], [-4.2, -6.2], [-4.6, 0.8], [-6.6, 0.8]], m.horseLit, m.edge, 0.58);
+    poly(ctx, [[-6.7, 0.4], [-4.5, 0.4], [-4.4, 1.6], [-6.7, 1.6]], m.hairDark);
+    poly(ctx, [[4.6, -6.4], [6.8, -6.6], [9.6, -3.6], [8.0, -2.2], [6.4, 0.6], [4.9, 0.4], [6.2, -3.0]], m.horseLit, m.edge, 0.58);
+  }
 
+  beginBody();
+  ctx.save();
+  ctx.translate(6, -12);
+  ctx.rotate(0.23 * drive - 0.06 * bob);
+  ctx.translate(-6, 12);
   // 自然马颈与马头（无钢马面甲，仅系简洁皮缰绳）
   poly(ctx, [[4.0, -12.6], [7.4, -19.0], [11.0, -18.2], [9.4, -11.4]], m.horseLit, m.edge, 0.65);
   poly(ctx, [[4.0, -12.6], [7.2, -18.8], [8.6, -18.4], [6.4, -12.2]], m.hairDark);
@@ -507,9 +558,13 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   strokeSeg(ctx, 9.6, -15.2, 12.2, -16.2, m.leatherDark, 0.75);
   strokeSeg(ctx, 10.8, -15.4, 2.2, -15.2, m.leatherDark, 0.7);
 
+  ctx.restore();
   // 骑手（链甲+简洁阵营短罩衣+露脸尖顶铁盔，无披风、无大羽缨、无全覆板甲）
   poly(ctx, [[-1.6, -12.8], [1.4, -12.8], [2.0, -7.2], [-0.4, -7.2]], m.leatherMid, m.edge, 0.55);
   poly(ctx, [[-0.4, -7.6], [2.0, -7.6], [2.2, -5.8], [-0.2, -5.8]], m.leatherDark);
+  ctx.translate(0, -12.8);
+  ctx.rotate(lean);
+  ctx.translate(0, 12.8);
   // 链甲躯干 + 简洁阵营短罩衣
   poly(ctx, [[-2.8, -19.6], [2.4, -19.2], [2.2, -12.6], [-2.6, -12.6]], pal.mid, m.edge, 0.65);
   poly(ctx, [[-2.6, -19.4], [0.4, -19.3], [0.2, -12.8], [-2.4, -12.8]], pal.lit);
@@ -527,6 +582,10 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   strokeSeg(ctx, 0.7, -22.8, 0.8, -21.0, m.steelLit, 0.75);
 
   // 简洁铁头直骑矛（无夸张大圆锥护手与大燕尾旗，干练轻快）
+  ctx.save();
+  ctx.translate(2.4 * drive, -17.2);
+  ctx.rotate((opts.pose?.turn ?? 0) - lean - pitch);
+  ctx.translate(0, 17.2);
   const lx0 = -6.2;
   const ly0 = -14.2;
   const lx1 = 13.0;
@@ -535,6 +594,7 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   strokeSeg(ctx, lx0, ly0, lx1, ly1, m.woodLit, 1.15);
   poly(ctx, [[lx1 - 0.5, ly1 - 0.4], [lx1 + 3.6, ly1 - 1.9], [lx1 + 0.5, ly1 + 0.8]], m.steelLit, m.edge, 0.48);
 
+  ctx.restore();
   // 骑手身侧简洁小圆骑盾
   ctx.beginPath();
   ctx.ellipse(1.2, -14.6, 2.6, 3.1, 0.12, 0, Math.PI * 2);
@@ -548,6 +608,7 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.fillStyle = m.steelLit;
   ctx.fill();
 
+  ctx.restore();
   ctx.restore();
 }
 

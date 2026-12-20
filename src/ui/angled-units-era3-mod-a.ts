@@ -242,9 +242,21 @@ export function paintGpSiegeCannon(ctx: CanvasRenderingContext2D, pal: TeamCloth
 
   gshadow(ctx, 1.0, 1.5, 13.4, 4.2);
 
+  const { kick = 0, turn = 0, brace = 0 } = opts.pose ?? {};
+  if (opts.pose) {
+    ctx.save();
+    ctx.translate(-10.6, 0);
+    ctx.rotate(0.12 * brace - 0.25 * kick);
+    ctx.translate(10.6, 0);
+  }
   // 炮手站于炮尾左后方
   drawGunnerCrew(ctx, pal, m, -10.6, 0.0);
 
+  if (opts.pose) {
+    ctx.restore();
+    ctx.save();
+    ctx.translate(-1.7 * kick, 0);
+  }
   // 远侧重型木轮
   drawArtilleryWheel(ctx, m, -2.0, -4.4, 5.0);
 
@@ -253,6 +265,12 @@ export function paintGpSiegeCannon(ctx: CanvasRenderingContext2D, pal: TeamCloth
   gpoly(ctx, [[-8.6, -1.8], [-4.2, -8.8], [5.8, -8.8], [6.0, -5.8], [-6.2, -2.2]], m.woodLit);
   gpoly(ctx, [[-4.0, -7.8], [3.6, -7.8], [3.8, -4.6], [-4.2, -4.6]], pal.mid, m.brassLit, 0.45);
 
+  if (opts.pose) {
+    ctx.save();
+    ctx.translate(-2, -10);
+    ctx.rotate(turn);
+    ctx.translate(2 - 1.2 * kick, 10);
+  }
   // 粗壮厚重的攻城铸铁大炮管（口粗壁厚，与细长管炮形成鲜明对比！）
   gpoly(ctx, [
     [-4.8, -11.8], [10.4, -14.4], [11.0, -14.8], [11.8, -9.6], [10.8, -9.8], [-4.6, -7.2],
@@ -267,8 +285,10 @@ export function paintGpSiegeCannon(ctx: CanvasRenderingContext2D, pal: TeamCloth
     gseg(ctx, bx, -12.8 - bx * 0.14, bx + 0.6, -8.2 - bx * 0.14, m.brassLit, 1.15);
   }
 
+  if (opts.pose) ctx.restore();
   // 近侧重型铁箍木轮 + 脚边三枚铸铁大炮弹
   drawArtilleryWheel(ctx, m, 1.6, -3.6, 5.4);
+  if (opts.pose) ctx.restore();
   for (const [cx, cy] of [[9.4, 0.2], [11.8, 0.2], [10.6, -1.8]] as const) {
     ctx.beginPath();
     ctx.arc(cx, cy, 1.35, 0, Math.PI * 2);

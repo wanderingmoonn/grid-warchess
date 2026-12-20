@@ -321,12 +321,13 @@ function paintGe(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
 /* =========================================================================
    2. 弓手（archer · 35 金 · 射程 3）：背负羽箭箙 + 拉满弦大反曲木弓 + 猎装短褐
    ========================================================================= */
-function drawArcherSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era1Mat, variant: 0 | 1): void {
+function drawArcherSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era1Mat, variant: 0 | 1, bow?: { pull: number; release: number; empty: boolean }): void {
   drawGroundShadow(ctx, 1.8, 0.6, 4.5, 1.9);
   drawHumanLegs(ctx, m, variant === 0 ? 0.95 : 0.72, variant === 0);
 
   const yDrop = variant === 0 ? 1.8 : 0;
-  const lean = variant === 0 ? 0.8 : 0.3;
+  const { pull = 0, release = 0 } = bow ?? {};
+  const lean = (variant === 0 ? 0.8 : 0.3) - pull * 1.05;
 
   ctx.save();
   ctx.translate(0, yDrop);
@@ -361,21 +362,32 @@ function drawArcherSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
 
   // 前伸托弓臂 + 拉弦后臂
   const aimUp = variant === 1 ? -1.8 : 0.0;
-  const handX = 6.2;
-  const handY = -13.6 + aimUp;
+  const handX = 6.2 + 2.6 * pull;
+  const handY = -13.6 + aimUp - 1.55 * pull;
+  const cheekX = 1.8 - 3.4 * pull;
+  const drawX = cheekX + 9.5 * release;
+  const drawY = -13.8 + aimUp * 0.5 - 1.5 * pull;
   poly(ctx, [[1.3 + lean, -14.2], [2.5 + lean, -13.5], [handX, handY + 0.7], [handX - 0.4, handY - 0.7]], m.skinLit, m.edge, 0.5);
   // 拉弦手靠在颊侧
-  poly(ctx, [[-1.6 + lean, -14.0], [-0.4 + lean, -14.6], [2.6, -13.8 + aimUp * 0.4], [1.6, -12.8 + aimUp * 0.4]], m.skinShade, m.edge, 0.48);
+  if (pull > 0) {
+    const elbowX = -1.6 + lean - 4.6 * pull;
+    const elbowY = -14 - 1.5 * pull;
+    const hand = cheekX - 1.5 * release;
+    strokeSeg(ctx, -1 + lean, -14, elbowX, elbowY, m.edge, 2.2);
+    strokeSeg(ctx, -1 + lean, -14, elbowX, elbowY, m.cloakLit, 1.55);
+    strokeSeg(ctx, elbowX, elbowY, hand, drawY, m.edge, 1.95);
+    strokeSeg(ctx, elbowX, elbowY, hand, drawY, m.skinLit, 1.25);
+  } else {
+    poly(ctx, [[-1.6 + lean, -14.0], [-0.4 + lean, -14.6], [2.6, -13.8 + aimUp * 0.4], [1.6, -12.8 + aimUp * 0.4]], m.skinShade, m.edge, 0.48);
+  }
 
   // 标志性大反曲木弓（拉满弓弦 + 搭箭上弦，弧形轮廓远景极易识别）
-  const bowTopX = 5.4;
+  const bowTopX = 5.4 - 0.6 * pull + 2.8 * release;
   const bowTopY = -22.2 + aimUp;
-  const bowBotX = 4.6;
-  const bowBotY = -6.0 + aimUp;
-  const bowMidX = 8.4;
-  const bowMidY = -14.0 + aimUp;
-  const drawX = 1.8;
-  const drawY = -13.8 + aimUp * 0.5;
+  const bowBotX = 4.6 - 0.6 * pull + 2.8 * release;
+  const bowBotY = -6.0 + aimUp - 2.9 * pull;
+  const bowMidX = 8.4 + 2.6 * pull;
+  const bowMidY = -14.0 + aimUp - 1.55 * pull;
 
   // 弓弦（细白紧绷折线）
   ctx.beginPath();
@@ -412,12 +424,14 @@ function drawArcherSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.stroke();
 
   // 搭在弦上的羽箭（木杆 + 铜镞 + 白羽）
-  const arrEndX = 11.8;
-  const arrEndY = -14.2 + aimUp * 1.4;
-  strokeSeg(ctx, drawX, drawY, arrEndX, arrEndY, m.woodDark, 1.0);
-  poly(ctx, [[arrEndX - 1.2, arrEndY - 0.8], [arrEndX + 1.6, arrEndY - 0.1], [arrEndX - 1.0, arrEndY + 0.9]], m.bronzeLit, m.edge, 0.4);
-  strokeSeg(ctx, drawX - 0.6, drawY - 0.7, drawX + 0.9, drawY - 0.1, m.woolLit, 0.85);
-  strokeSeg(ctx, drawX - 0.6, drawY + 0.7, drawX + 0.9, drawY + 0.1, m.woolLit, 0.85);
+  if (!bow?.empty) {
+    const arrEndX = 11.8 - 0.65 * pull + 9.5 * release;
+    const arrEndY = -14.2 + aimUp * 1.4 - 1.8 * pull;
+    strokeSeg(ctx, drawX, drawY, arrEndX, arrEndY, m.woodDark, 1.0);
+    poly(ctx, [[arrEndX - 1.2, arrEndY - 0.8], [arrEndX + 1.6, arrEndY - 0.1], [arrEndX - 1.0, arrEndY + 0.9]], m.bronzeLit, m.edge, 0.4);
+    strokeSeg(ctx, drawX - 0.6, drawY - 0.7, drawX + 0.9, drawY - 0.1, m.woolLit, 0.85);
+    strokeSeg(ctx, drawX - 0.6, drawY + 0.7, drawX + 0.9, drawY + 0.1, m.woolLit, 0.85);
+  }
 
   ctx.restore();
 }
@@ -430,13 +444,13 @@ function paintArcher(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.save();
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
-  drawArcherSoldier(ctx, pal, m, 1);
+  drawArcherSoldier(ctx, pal, m, 1, opts.pose?.bows?.[0]);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(1.0, 1.0);
-  drawArcherSoldier(ctx, pal, m, 0);
+  drawArcherSoldier(ctx, pal, m, 0, opts.pose?.bows?.[1]);
   ctx.restore();
 
   ctx.restore();
