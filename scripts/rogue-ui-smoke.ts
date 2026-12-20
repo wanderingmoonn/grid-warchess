@@ -63,7 +63,8 @@ const cards = root.querySelectorAll('.rg-strategy');
 check(cards.length >= 3, '方略卡片都在', `${cards.length} 个`);
 check(root.querySelectorAll('.rg-strat-tag').length >= 2, '试验型方略有角标');
 // 扩展接入：可选规则包 / 联动包 + 不接的包（每条都有理由）
-check(root.querySelectorAll('.rg-pack').length >= 10, '开局面板列出可选扩展', `${root.querySelectorAll('.rg-pack').length} 个`);
+// 2026-12-20 R2 / B 步：12 个规则小包合成 tactics 一包（一张卡），可选卡少了，下限也跟着改
+check(root.querySelectorAll('.rg-pack').length >= 3, '开局面板列出可选扩展', `${root.querySelectorAll('.rg-pack').length} 个`);
 check(root.querySelectorAll('.rg-dlc-offrow').length >= 8, '不接的扩展也列出来并写明理由', `${root.querySelectorAll('.rg-dlc-offrow').length} 条`);
 check(root.querySelectorAll('.rg-dlc-fixed .rg-pack-chip').length >= 4, '剧情包与固定包单列');
 const onBefore = root.querySelectorAll('.rg-pack.on').length;

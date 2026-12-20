@@ -57,6 +57,10 @@ export const EXPEDITION_PACKS: Record<string, ExpeditionPackPlan> = {
   },
 
   /* ---------------- 纯规则扩展（一期开放） ---------------- */
+  tactics: {
+    kind: 'rule',
+    reason: '一包 12 条战术小规则：赏金、老兵、堑壕、闪电战、血战、行动点……（可按子条目单开）',
+  },
   'war-economy': {
     kind: 'rule',
     reason: '击杀敌人当场拿赏金，撤离时随战果带回',
@@ -291,7 +295,16 @@ export function normalizeExpeditionPacks(ids?: readonly string[] | null): string
     }
   }
   const active = enabledExpansionIds(withDeps);
-  return EXPANSIONS.filter(e => active.has(e.id)).map(e => e.id);
+  /*
+   * 2026-12-20 R2 / B 步：子条目 id（`Expansion.subRules` 里的，如 war-economy）也要能留下来——
+   * 它们不在 EXPANSIONS 顶层，以前被这一句过滤掉。顺序按「包 + 其子条目」的注册顺序。
+   */
+  const ordered: string[] = [];
+  for (const e of EXPANSIONS) {
+    if (active.has(e.id)) ordered.push(e.id);
+    for (const r of e.subRules ?? []) if (active.has(r.id)) ordered.push(r.id);
+  }
+  return ordered;
 }
 
 /** 切换某个扩展开关：开启时自动补全前置依赖，关闭时级联关闭依赖它的包。 */

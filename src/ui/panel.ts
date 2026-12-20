@@ -65,7 +65,7 @@ import {
   unitDraw,
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
-import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
 import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
@@ -938,8 +938,9 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
          }</div>
        </div>`;
 
+  /* 2026-12-20 R2 / B 步：expansionIds 里可能有子条目 id（如 bloodbath），名字走 expansionNameOf */
   const activeNames = s.config.expansionIds
-    .map((id) => expansionById(id)?.name)
+    .map((id) => expansionNameOf(id) || undefined)
     .filter((n): n is string => !!n);
   const expansionText = activeNames.length > 0 ? activeNames.join(' · ') : '无';
 

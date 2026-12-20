@@ -1901,8 +1901,7 @@ export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   return def.domain !== 'water';
 }
 
-export const EXPANSIONS: Expansion[] = [
-  {
+const WAR_ECONOMY: Expansion = {
     id: 'war-economy',
     name: '战争经济',
     blurb: '击杀敌人当场拿赏金。',
@@ -1913,8 +1912,9 @@ export const EXPANSIONS: Expansion[] = [
         log(state, killerOwner, `战争经济：歼灭 ${nameOf(state, victim.type)}，获得 15 金币`);
       },
     },
-  },
-  {
+};
+
+const VETERANS: Expansion = {
     id: 'veterans',
     name: '老兵不死',
     blurb: '老兵越打越强，回城能补血。',
@@ -1970,8 +1970,9 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
-  {
+};
+
+const TRENCH: Expansion = {
     id: 'trench',
     name: '堑壕战',
     blurb: '森林与丘陵上防守更硬。',
@@ -1985,8 +1986,9 @@ export const EXPANSIONS: Expansion[] = [
         return armor;
       },
     },
-  },
-  {
+};
+
+const BLITZ: Expansion = {
     id: 'blitz',
     name: '闪电战',
     blurb: '陆地快速单位跑得更快，但更贵。',
@@ -2002,8 +2004,9 @@ export const EXPANSIONS: Expansion[] = [
       modifyCost: ({ unitType, cost }) =>
         isGroundUnitType(unitType) && unitType.move >= 3 ? cost + Math.round(cost * 0.1) : cost,
     },
-  },
-  {
+};
+
+const CONSCRIPTION: Expansion = {
     id: 'conscription',
     name: '大征兵',
     blurb: '兵更便宜，起始金更少。',
@@ -2017,18 +2020,73 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
-  {
-    id: 'night-raid',
-    name: '大雾来了',
-    blurb: '全场视野 −1，撞上才知道是谁。',
-    summary: '大雾一起，所有单位视野 −1。撞上了才知道对面是谁。',
+};
+
+const FORTRESS: Expansion = {
+    id: 'fortress',
+    name: '固若金汤',
+    blurb: '城市更耐打、更硬。',
+    summary: '所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。',
     hooks: {
-      modifyVision: ({ base }) => Math.max(1, base - 1),
+      onMatchStart: ({ state }) => {
+        for (const city of state.cities) {
+          city.armor += 1;
+          increaseCityMaxHp(city, 20);
+        }
+      },
     },
-  },
-  BLACKOUT,
-  {
+};
+
+const BLOODBATH: Expansion = {
+    id: 'bloodbath',
+    name: '血战',
+    blurb: '第 50 回合起全面提速。',
+    summary: `第 ${BLOOD_TURN} 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
+    hooks: {
+      // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
+      // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
+      // 血战给它们一个到期日：前 50 轮照常磨，之后全线提速，逼出一个结果。
+      //
+      // 2026-12-18：门槛从 `state.turn`（行动次数）改成 `state.round`（轮）。
+      // 旧的 `bloodTurnOf` 是拿「人数/2」去放大 50 凑出来的，现在 2/3/4 人都读同一个 round。
+      modifyCityRegen: ({ state, regen }) => ((state.round ?? 0) >= bloodRoundOf() ? 0 : regen),
+      modifyUpgradeCost: ({ state, cost, nextEra }) => {
+        if (cost === null) return null;
+        return (state.round ?? 0) >= bloodRoundOf() ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
+      },
+      // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
+      modifyMove: ({ state, move }) => ((state.round ?? 0) >= bloodRoundOf() && move >= 2 ? move + 1 : move),
+      modifyVision: ({ state, base }) => ((state.round ?? 0) >= bloodRoundOf() ? base + 1 : base),
+      onTurnStart: ({ state, player }) => {
+        const mark = bloodRoundOf();
+        if ((state.round ?? 0) !== mark) return;
+        const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
+        const seats = seatsOf(state);
+        if (seats.length <= 2) {
+          // 两人局的老路：这一条只写给 A（照原样，别顺手改了行动方的语义）
+          if (player === 'A') log(state, 'A', note);
+          return;
+        }
+        // 三家四家局里这条消息对每个人都要紧，而战报是按席位过滤的——
+        // 只写一份的话，除了那一个席位，别人永远看不到"血战开了"
+        for (const p of seats) log(state, p, note);
+      },
+    },
+};
+
+const TURN_ORDER_COMP: Expansion = {
+    id: 'turn-order-comp',
+    name: '先后手补偿',
+    blurb: '后手多拿一笔起始金。',
+    summary:
+      '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
+    hooks: {
+      // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
+      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
+    },
+};
+
+const SCORCHED_EARTH: Expansion = {
     id: 'scorched-earth',
     name: '死亡枕藉',
     blurb: '单位阵亡时波及周围。',
@@ -2110,72 +2168,62 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
+};
+
+/*
+ * 「战术与规则机制」：把原来分散在 12 个独立扩展里的规则合成一个包（2026-12-20 R2 / B 步）。
+ *
+ * 12 条规则（`war-economy` 战争经济 / `veterans` 老兵不死 / `trench` 堑壕战 / `blitz` 闪电战 /
+ * `conscription` 大征兵 / `fortress` 固若金汤 / `bloodbath` 血战 / `turn-order-comp` 先后手补偿 /
+ * `last-stand` 哀兵必胜 / `scorched-earth` 死亡枕藉 / `action-points` 行动点 / `high-mobility` 高机动性）
+ * 现在都是这个包的**子条目**（`subRules`），id 沿用原包 id（`war-economy` 等）——
+ * 老存档、关卡 `require`/`forbid`、测试里那些 id 原样可用。
+ *
+ * 开法：写包 id `tactics` ＝ 12 条全开；写子条目 id（如 `war-economy`）＝ 只开那一条。
+ */
+export const TACTICS: Expansion = {
+  id: 'tactics',
+  name: '战术与规则机制',
+  blurb: '一包小规则：赏金、老兵、堑壕、闪电战、血战、行动点……',
+  summary:
+    '原来 12 个单独的小扩展合成的一包：战争经济、老兵不死、堑壕战、闪电战、大征兵、固若金汤、血战、' +
+    '先后手补偿、哀兵必胜、死亡枕藉、行动点、高机动性。每条都能单独开（勾下面的小勾）——' +
+    '全开等于原来 12 个全勾。',
+  scale: 'small',
+  // 包本身不带钩子：12 条规则都在 subRules 里
+  hooks: {},
+  subRules: [
+    WAR_ECONOMY,
+    VETERANS,
+    TRENCH,
+    BLITZ,
+    CONSCRIPTION,
+    FORTRESS,
+    BLOODBATH,
+    TURN_ORDER_COMP,
+    SCORCHED_EARTH,
+    LAST_STAND,
+    ACTION_POINTS,
+    HIGH_MOBILITY,
+  ],
+};
+
+
+export const EXPANSIONS: Expansion[] = [
+  TACTICS,
   {
-    id: 'fortress',
-    name: '固若金汤',
-    blurb: '城市更耐打、更硬。',
-    summary: '所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。',
+    id: 'night-raid',
+    name: '大雾来了',
+    blurb: '全场视野 −1，撞上才知道是谁。',
+    summary: '大雾一起，所有单位视野 −1。撞上了才知道对面是谁。',
     hooks: {
-      onMatchStart: ({ state }) => {
-        for (const city of state.cities) {
-          city.armor += 1;
-          increaseCityMaxHp(city, 20);
-        }
-      },
+      modifyVision: ({ base }) => Math.max(1, base - 1),
     },
   },
+  BLACKOUT,
   // 「奇想」：法则 + 骑士团 + 荒兽 + 秘法 + 英雄，一个包（2026-11-04 合并）。
   // 兵种数据在 fantasy-packs.ts 里——七十多个单位摆在这里会把钩子表淹掉。
   FANTASY,
-  {
-    id: 'bloodbath',
-    name: '血战',
-    blurb: '第 50 回合起全面提速。',
-    summary: `第 ${BLOOD_TURN} 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
-    hooks: {
-      // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
-      // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
-      // 血战给它们一个到期日：前 50 轮照常磨，之后全线提速，逼出一个结果。
-      //
-      // 2026-12-18：门槛从 `state.turn`（行动次数）改成 `state.round`（轮）。
-      // 旧的 `bloodTurnOf` 是拿「人数/2」去放大 50 凑出来的，现在 2/3/4 人都读同一个 round。
-      modifyCityRegen: ({ state, regen }) => ((state.round ?? 0) >= bloodRoundOf() ? 0 : regen),
-      modifyUpgradeCost: ({ state, cost, nextEra }) => {
-        if (cost === null) return null;
-        return (state.round ?? 0) >= bloodRoundOf() ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
-      },
-      // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
-      modifyMove: ({ state, move }) => ((state.round ?? 0) >= bloodRoundOf() && move >= 2 ? move + 1 : move),
-      modifyVision: ({ state, base }) => ((state.round ?? 0) >= bloodRoundOf() ? base + 1 : base),
-      onTurnStart: ({ state, player }) => {
-        const mark = bloodRoundOf();
-        if ((state.round ?? 0) !== mark) return;
-        const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
-        const seats = seatsOf(state);
-        if (seats.length <= 2) {
-          // 两人局的老路：这一条只写给 A（照原样，别顺手改了行动方的语义）
-          if (player === 'A') log(state, 'A', note);
-          return;
-        }
-        // 三家四家局里这条消息对每个人都要紧，而战报是按席位过滤的——
-        // 只写一份的话，除了那一个席位，别人永远看不到"血战开了"
-        for (const p of seats) log(state, p, note);
-      },
-    },
-  },
-  {
-    id: 'turn-order-comp',
-    name: '先后手补偿',
-    blurb: '后手多拿一笔起始金。',
-    summary:
-      '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
-    hooks: {
-      // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
-      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
-    },
-  },
-  LAST_STAND,
   /*
    * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
    *
@@ -2213,10 +2261,8 @@ export const EXPANSIONS: Expansion[] = [
   // 行动点：一整条"行动经济"规则，排在最后——
   // 它的 modifyMove / modifyAttacks 只做"取更小的那个"，不关心别人先给了多少，
   // 所以放在钩子链末尾既不影响老扩展，也不会被它们绕过去。
-  ACTION_POINTS,
   // 高机动性：只在既有的 move / range / vision 三个钩子上把数值放大，
   // 没有判定顺序可言，放哪都一样。
-  HIGH_MOBILITY,
   // 「黑暗动乱」：剧情扩展，依赖修真包。排在最后——它的钩子只碰自己的兵种
   // （按 id 判断），不和任何别人的规则抢道。
   DARK_TURMOIL,
@@ -2351,6 +2397,28 @@ export function ruleKindOf(id: string): 'pack' | 'sub' | null {
   if (expansionById(id)) return 'pack';
   if (subRuleOwnerOf(id)) return 'sub';
   return null;
+}
+
+/**
+ * 这条规则现在开没开（2026-12-20 R2 / B 步）：`id` 可以是包 id 或子条目 id。
+ * 包 id 开 → 它的所有子条目都算开；子条目 id 写进 `expansionIds` → 也只算它开。
+ * 给「按扩展 id 做判断」的代码用（如 RL 特征、UI）。
+ */
+export function ruleOn(state: GameState, id: string): boolean {
+  const canon = MERGED_INTO[id] ?? id;
+  return activeExpansions(state).some((e) => e.id === canon);
+}
+
+/**
+ * 名字查询（包 id 或子条目 id 都行）：`expansionById` 只认包 id，
+ * 子条目（如 `war-economy`）要用这个才拿得到中文名。查不到原样返回 id。
+ */
+export function expansionNameOf(id: string): string {
+  const e = expansionById(id);
+  if (e) return e.name;
+  const canon = MERGED_INTO[id] ?? id;
+  const sub = subRuleOwnerOf(canon)?.subRules?.find((r) => r.id === canon);
+  return sub?.name ?? id;
 }
 
 /**

@@ -2877,7 +2877,8 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该弹出设置面板');
   click('[data-tab="expansions"]');
-  const listed = [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-exp]')].map(el => el.dataset.exp);
+  // 2026-12-20 R2 / B 步：子条目勾选框也带 data-exp（又有 data-subrule 标着归属包），这里只数包卡
+  const listed = [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-exp]:not([data-subrule])')].map(el => el.dataset.exp);
   assert.deepEqual(listed.sort(), availableExpansions().map(e => e.id).sort());
   click('[data-act="packs-done"]');
   assert.ok(doc.querySelectorAll('[data-size]').length >= 3, '应该能选棋盘大小');

@@ -143,6 +143,12 @@ export const PACK_PLANS: Record<string, PackPlan> = {
   },
 
   /* ---------------- 纯规则包（可勾） ---------------- */
+  tactics: {
+    kind: 'rule',
+    choosable: true,
+    defaultOn: false,
+    reason: '一包 12 条战术小规则（赏金、老兵、堑壕、闪电战、血战、行动点……）；各子条目另有定性',
+  },
   'war-economy': {
     kind: 'rule',
     choosable: true,

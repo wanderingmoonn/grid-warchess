@@ -57,6 +57,7 @@ import {
   utype,
 } from '../../src/core/rules.ts';
 import { RESOURCES, resOf } from '../../src/core/resources.ts';
+import { ruleOn } from '../../src/core/expansions.ts';
 import { unitValue } from '../../src/core/ai-tactics.ts';
 import type { Action, City, GameState, PlayerId, ResourceId, Terrain, Unit, UnitTypeDef } from '../../src/core/types.ts';
 import { ENV_DIM, describeEnv, heightLookup } from './env-desc.ts';
@@ -504,15 +505,15 @@ export function encodeGlobal(
 
   // ── 机制开关 ──────────────────────────────────────────────────────────
   f[44] = s.fog ? 1 : 0;
-  f[45] = s.config.expansionIds.includes('bloodbath') ? 1 : 0;
-  f[46] = s.config.expansionIds.includes('action-points') ? 1 : 0;
+  f[45] = ruleOn(s, 'bloodbath') ? 1 : 0;
+  f[46] = ruleOn(s, 'action-points') ? 1 : 0;
   {
     let withH = 0;
     const hOf = heightLookup(s);
     for (const t of earthTiles(s)) if (hOf(t.terrain) > 0) withH += 1;
     f[47] = earthTiles(s).length > 0 ? clip(withH / earthTiles(s).length) : 0;
   }
-  f[48] = s.config.expansionIds.includes('turn-order-comp') ? 1 : 0;
+  f[48] = ruleOn(s, 'turn-order-comp') ? 1 : 0;
   f[49] = 0; // 预留
 
   return f;

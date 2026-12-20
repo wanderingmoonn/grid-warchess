@@ -19,7 +19,7 @@
 |---|---|---|---|
 | 0. 方案定稿 | 讨论定下 §2 的几条：子条目就是 `Expansion` 形状、`subRules` 字段、子条目 id 用原包 id、开关混在 `expansionIds`、12 个小包合成一个包、动态开关走正式 Action、新增 `onRuleEnabled` 钩子 | 用户确认本方案 | **完成**（2026-12-20，见 §2） |
 | **A. `Expansion.subRules` 字段 + 判定认子条目** | ① `Expansion` 加 `subRules?: readonly Expansion[]`（子条目同 `Expansion` 形状，禁止再嵌 `subRules`）；② `normalizeExpansionIds` / `enabledExpansionIds` / `activeExpansions` 认「包 id **或** 子条目 id」；③ 包 id 出现＝包内所有子条目都算开（**两者不能同时出现**）；④ 子条目 id 生效＝它的全部字段（hooks + `adjustDisplayedAttack` 等）当一条扩展规则参与，顺序按包内顺序；⑤ 工具 `subRuleOwnerOf` / `subRulesOf` / `ruleKindOf`；⑥ `setup.ts` 重写 `state.config.expansionIds` 时也保留子条目 id；`expansionUnitsFor` 也收子条目的兵 | `test:rules`：加一个假子条目 → 只写子条目 id 时它生效、只写包 id 时全开、两者同写时子条目 id 被包 id 吞掉；tsc 绿 | ✅ **完成**（2026-12-20；`expansions.ts` 加 `subRules` 字段 + 三个工具；`normalizeExpansionIds` 包 id 吞子条目、`enabledExpansionIds`/`activeExpansions` 认子条目并带出包内子条目（按包内顺序）、`expansionUnitsFor` 收子条目 units；`setup.ts` 重写 `state.config.expansionIds` 保留子条目 id；新增 `test:rules`「扩展包的子条目可以单独开」1 条（`test:rules` **1616**）。实测：只写假子条目 id → 它的 `modifyVision` 钩子生效（视野 +100）；写包 id → 包 + 子条目都进 `activeExpansions`。tsc 绿、`test:ui` 488+10+12 绿） |
-| **B. 12 个小包合成一个「战术与规则机制」包** | ① 把 `war-economy` / `veterans` / `trench` / `blitz` / `conscription` / `fortress` / `bloodbath` / `turn-order-comp` / `last-stand` / `scorched-earth` / `action-points` / `high-mobility` 这 12 个 `Expansion` 对象搬进新包 `tactics` 的 `subRules`（新文件 `src/core/tactics.ts`，照 `action-points.ts` / `mobility.ts` / `last-stand.ts` 的做法，钩子实现留在原文件也行）；② **子条目 id 沿用原包 id**（老存档 / 老回放 / 关卡 `require`/`forbid` / `DEFAULT_CONFIG` / 测试里的这些 id 全部原样可用，不用 `MERGED_INTO`）；③ 子条目不带 `scale`；④ 开局面板：`tactics` 一张父卡 + 下面挂 12 个子勾选框；⑤ 规则书：`tactics` 进小型册，目录里列 12 行 | `test:rules` 全绿且 12 条原有规则行为不变；开局面板勾/取消父卡 → 子条目同步；`test:ui` 绿 | **未完成** |
+| **B. 12 个小包合成一个「战术与规则机制」包** | ① 12 个 `Expansion` 对象合成 `tactics` 包的 `subRules`（新 `TACTICS` 常量在 `expansions.ts`，9 个内嵌对象改为命名常量 + `LAST_STAND`/`ACTION_POINTS`/`HIGH_MOBILITY` 引用进来）；② 子条目 id 沿用原包 id；③ 子条目不带 `scale`，包本身 `scale:'small'`；④ 开局面板：`tactics` 一张父卡 + 12 个子勾选框（`data-subrule`）、父卡勾=全亮/全灭、子勾选写子条目 id、关卡 require/forbid/warn 认子条目；⑤ 规则书：`tactics` 进小型册、目录里列 12 行、子条目各带 `summary`（+ `SMALL_NOTES`）；⑥ `docs/ROADMAP` / `EXP_CATS` / 书籍清单 / 远征包表 / 肉鸽包表 `PACK_PLANS` 同步 | `test:rules` 全绿且 12 条原有规则行为不变；开局面板勾/取消父卡 → 子条目同步；`test:ui` 绿 | ✅ **完成**（2026-12-20；`expansions.ts` `TACTICS` 包 + 12 子条目、`expansionNameOf`/`ruleOn` 查询；`setup-panel` 子条目卡 + 勾选事件 + `packOn`；`modals.css` 子条目样式；`build-manual` 印刷子条目 + 目录 12 行 + CSS、`public/*.html` 重生；`books.ts` 认子条目；`panel.ts` 用 `expansionNameOf`；`level.ts` clean 认子条目；`rl/features`、`rl/env-desc` 用 `ruleOn`；`roguelike/packs`（`EXPEDITION_PACKS`+`PACK_PLANS` 加 `tactics`）、`normalizeExpeditionPacks` 认子条目；`smoke-dom`/`rogue-ui-smoke` 断言同步；新增 `test:rules`「「战术与规则机制」合成一个包」1 条。tsc 绿、`test:rules` **1617**+38、`test:ui` 488+10+12、`test:rogue` 全绿、`test:css`/`test:contrast` 绿；截图 `.tmp/shots/02c-expansions-legacy.png` 看过：父卡+12 子勾选、已选 1、血战/先后手补偿亮） |
 | **C. 默认配置 + 别名/引用清理** | ① `DEFAULT_CONFIG.expansionIds` 从 `['bloodbath','turn-order-comp']` 改成「`tactics` + 只勾这两条」的写法（用户定 **(b)**）；② `rl/features.ts` 里写死的 `expansionIds.includes('bloodbath'/'action-points'/'turn-order-comp')` 改成查「这条规则开没开」；③ 关卡 `normalizeExpansions` 的 `clean`（`level.ts:3120`）认子条目 id；④ `availableExpansions()` / `unitSourceIdOf` 等归属查询能反查「子条目 id → 所属包」 | `DEFAULT_CONFIG` 起来的那一局行为与改前一致（血战 + 先后手补偿两条生效，其余 10 条不生效）；关卡 require 子条目 id 不再报错 | **未完成** |
 | **D. 正式 Action：开关任意扩展/子条目** | ① `types.ts` 加 `Action` 类型 `{ type: 'TOGGLE_RULE'; ruleId: string; on: boolean }`（名字待定）；② `applyAction` 的 `switch` 加分支：改 `state.config.expansionIds`（开/关包 id 或子条目 id 都行；关包＝去掉它、开包＝加回并按「包内顺序」排）；③ 关后**不动 `state.unitTypes`、不回滚已落地的数值**（`fortress` 加过的城甲、`conscription` 改过的起始金都留着），只是该包的钩子退出；④ 开包时补 `state.unitTypes`（该包带兵时）与 `RESOURCES`（该包带资源时），**不补跑 `onMatchStart`**；⑤ `AbilityApi` 加一个方法让能力/收容物钩子能发这个 Action（要有权限位，不能让普通单位乱开关） | `test:rules`：中途关掉 `trench`（森林丘陵 +2 甲）→ 之后站森林不再加甲，但改前已计算的数值不变；中途开 `war-economy` → 之后击杀才开始拿钱；回放能重演（动作在序列里）；联机服务端一致（同一 `applyAction`） | **未完成** |
 | **E. 新钩子 `onRuleEnabled`（「在规则生效时」）** | ① `ExpansionHooks` 加一个可选钩子 `onRuleEnabled?`（名字待定，签名带 `state`）；② 在「规则生效」的那一刻调——两种情况：**开局正常开局**（与 `onMatchStart` 同拍或紧随其后）与**中途开包**（`TOGGLE_RULE` 的 `on: true` 分支里）；③ 现在**没人用**这个钩子——只是先把口子留上；④ 写进文档/规则书注释 | `test:rules`：给一个假包/假子条目挂 `onRuleEnabled` → 开局时调到一次、中途开包时也调到一次；中途关包不调它 | **未完成** |
@@ -145,21 +145,26 @@
   调用方零改动就能 `e.hooks.xxx(...)`。缓存（`lastActive / lastCanon / lastIdsKey`）跟着认子条目 id。
 - 写个小工具：`subRuleOwnerOf(id): Expansion | null`（子条目 id → 所属包）、`subRulesOf(id): readonly Expansion[]`（包 id → 子条目）。
 
-### B. 12 个小包合成一个「战术与规则机制」包
+### B. 12 个小包合成一个「战术与规则机制」包（已做，2026-12-20）
 
-- 新建 `src/core/tactics.ts`（照 `src/core/action-points.ts` / `mobility.ts` / `last-stand.ts` 的写法），
-  导出 `export const TACTICS: Expansion = { id: 'tactics', name: '战术与规则机制', blurb: '…', summary: '…',
-  scale: 'small', subRules: [ <12 个原 Expansion 对象> ] }`。
-- 12 个原对象的实现搬进这个包（`war-economy` / `veterans` / `trench` / `blitz` / `conscription` / `fortress` /
-  `bloodbath` / `turn-order-comp` / `scorched-earth` 原本在 `expansions.ts` 的 `EXPANSIONS` 数组里，
-  `last-stand` / `action-points` / `high-mobility` 在各自文件）——**id、name、blurb、summary、hooks 一字不改**。
-- 子条目**不带 `scale`**；`TACTICS` 包本身 `scale: 'small'`。
-- `EXPANSIONS` 数组：删掉这 12 个条目，换成 `TACTICS` 一项（位置在 `EXPANSIONS` 里原来它们排的地方或数组末尾都行——
-  钩子叠加顺序按原顺序保留；**注意：原来 12 个分散在数组里，合并后按 `subRules` 顺序参与**）。
-- 开局面板（`setup-panel.ts` 的 `EXP_CATS`「战术与规则机制」那组）：`tactics` 一张父卡 + 下面挂 12 个子勾选框；
-  勾/取消父卡 → 12 个子条目同步；子条目单独勾 → 父卡显示「部分」。
-- 规则书（`build-manual.ts`）：`tactics` 进小型册的 `smallSection`；目录里列 12 行（子条目名）。
-- **旧 id 原样可用**，不需要 `MERGED_INTO`。
+- `src/core/expansions.ts`：9 个内嵌包对象改成命名常量（`WAR_ECONOMY` / `VETERANS` / `TRENCH` / `BLITZ` /
+  `CONSCRIPTION` / `FORTRESS` / `BLOODBATH` / `TURN_ORDER_COMP` / `SCORCHED_EARTH`），连同 `LAST_STAND` /
+  `ACTION_POINTS` / `HIGH_MOBILITY` 一起挂进 `export const TACTICS: Expansion` 的 `subRules`（12 条按原顺序）；
+  `TACTICS` 插在 `EXPANSIONS` 数组最前（原来 12 项的位置）；`TACTICS` 自身 `scale: 'small'`、钩子空 `{}`。
+- 子条目 id 沿用原包 id；子条目不带 `scale`。
+- 开局面板（`src/ui/setup-panel.ts`）：`EXP_CATS`「战术与规则机制」改成 `ids: new Set(['tactics'])`；
+  `renderExpCard` 在带 `subRules` 的卡片下渲染 `.expansion-sublist`（每条一个 `.expansion-subitem` 勾选框，
+  `data-exp=子条目 id` + `data-subrule=包 id`，带 关卡 require/forbid/warn 标签）；勾选事件：勾子条目 → 写子条目 id（包 id 不出现）；
+  取消全部 → 父卡灭；父卡勾 → 写包 id（`activeExpansions` 带出全部子条目）；`packOn` 把「任一子条目开着」算作该包装开。
+- 规则书（`scripts/build-manual.ts`）：`smallSection` 对带 `subRules` 的包印 `.subrule` 小节（h3 + summary + 该子条目的 `SMALL_NOTES`）；
+  小册目录在 tactics 行下列 12 行（`a.subrule-link`）；`MANUAL_CSS` 加对应样式；`npm run manual` 重生 `public/*.html`。
+- 查询：`expansionNameOf(id)`（包或子条目都拿中文名）、`ruleOn(state, id)`（开没开，包整开也算）。
+- 同步：`books.ts`（开了某子条目 → 该包的册子出现）、`panel.ts`（侧栏扩展名用 `expansionNameOf`）、
+  `level.ts`（关卡 `require/forbid/warn` 认子条目 id）、`rl/features.ts` + `rl/env-desc.ts`（用 `ruleOn`）、
+  `core/roguelike/packs.ts`（`EXPEDITION_PACKS` 加 `tactics: rule`、`normalizeExpeditionPacks` 保留子条目 id）、
+  `src/roguelike/packs.ts`（`PACK_PLANS` 加 `tactics: rule`）。
+- 测试：`test-rules` 新增「「战术与规则机制」合成一个包」；`smoke-dom` 的扩展列表断言排除 `data-subrule`；
+  `rogue-ui-smoke` 可选卡下限从 10 改 3（12 卡合成 1 卡）。
 
 ### C. 默认配置 + 引用清理
 

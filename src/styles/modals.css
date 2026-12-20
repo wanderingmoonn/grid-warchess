@@ -747,6 +747,20 @@
   border-color: var(--line);
 }
 
+.expansion-item {
+  /* 2026-12-20 R2 / B 步：卡片现在可能包着子条目（sublist）→ 让内层主行横排 */
+  flex-direction: column;
+}
+
+.expansion-main {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  cursor: pointer;
+}
+
 .expansion-item input {
   margin-top: 3px;
   accent-color: var(--a);
@@ -770,6 +784,46 @@
 }
 
 /* 前置依赖：单独一行、单独颜色，别混在说明里被读漏 */
+/*
+ * 2026-12-20 R2 / B 步：扩展包带的子条目（如 tactics 包的 12 条小规则）。
+ * 排在父卡下方、缩进一点，读起来像"这个包里的几项"。
+ */
+.expansion-sublist {
+  margin: 4px 0 2px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.expansion-subitem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.expansion-subitem:hover {
+  background: var(--panel-2);
+}
+
+.expansion-subitem.on {
+  color: var(--text);
+}
+
+.expansion-subitem input {
+  margin-top: 2px;
+  accent-color: var(--a);
+}
+
+.expansion-subitem .expansion-subnote {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
 .expansion-body .expansion-req {
   display: inline-block;
   margin-top: 3px;

@@ -1225,15 +1225,23 @@ export function openSetupPanel(
         },
         {
           title: '战术与规则机制',
-          ids: new Set([
-            'war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress',
-            'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility',
-          ]),
+          /* 2026-12-20 R2 / B 步：12 个小包合成一个 tactics 包（子条目在它下面） */
+          ids: new Set(['tactics']),
         },
       ];
+      /**
+       * 包带子条目（`Expansion.subRules`，2026-12-20 R2 / B 步）：一张父卡 + 下面一串子勾选框。
+       * 父卡没勾时子条目是灭的；勾上父卡＝子条目全亮（包 id 在 `expansionIds` 里）；
+       * 只勾部分子条目时，`expansionIds` 里写的是这些子条目的 id（包 id 不出现）。
+       */
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
-        const on = lock === 'on' || (lock === '' && config.expansionIds.includes(e.id));
+        const subs = e.subRules ?? [];
+        const subOn = (rid: string): boolean =>
+          config.expansionIds.includes(rid) || config.expansionIds.includes(e.id);
+        const allSubsOn = subs.length > 0 && subs.every((r) => subOn(r.id));
+        const someSubOn = subs.some((r) => subOn(r.id));
+        const on = lock === 'on' || (lock === '' && (config.expansionIds.includes(e.id) || allSubsOn || someSubOn));
         const tag =
           lock === 'on'
             ? '<span class="expansion-req">这一关必须开</span>'
@@ -1242,16 +1250,38 @@ export function openSetupPanel(
               : warned.has(e.id)
                 ? '<span class="expansion-req is-warn">这一关会变难</span>'
                 : '';
+        const subsHtml = subs.length === 0 ? '' : `
+          <div class="expansion-sublist">
+            ${subs.map((r) => {
+              const rRequire = lockedRequire.has(r.id);
+              const rForbid = lockedForbid.has(r.id);
+              const rOn = rRequire || (lock === 'on') || subOn(r.id);
+              const rLocked = lock !== '' || rRequire || rForbid;
+              const rTag = rRequire
+                ? '<span class="expansion-req">这一关必须开</span>'
+                : rForbid
+                  ? '<span class="expansion-req is-clash">这一关禁用</span>'
+                  : warned.has(r.id)
+                    ? '<span class="expansion-req is-warn">这一关会变难</span>'
+                    : '';
+              return `<label class="expansion-subitem ${rOn ? 'on' : ''} ${rLocked ? 'is-locked' : ''}">
+                <input type="checkbox" data-exp="${r.id}" data-subrule="${e.id}" ${rOn ? 'checked' : ''} ${rLocked ? 'disabled' : ''} />
+                <span><b>${r.name}</b> <span class="expansion-subnote">${r.blurb ?? r.summary ?? ''}</span>${rTag}</span>
+              </label>`;
+            }).join('')}
+          </div>`;
         return `
-        <label class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
-          <input type="checkbox" data-exp="${e.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''} />
-          <span class="expansion-body">
-            <b>${e.name}</b>
-            <span>${e.blurb ?? e.summary}</span>
-            ${relChips(e.id)}
-            ${tag}
-          </span>
-        </label>`;
+        <div class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
+          <label class="expansion-main">
+            <input type="checkbox" data-exp="${e.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''} />
+            <span class="expansion-body">
+              <b>${e.name}</b>
+              <span>${e.blurb ?? e.summary}</span>
+              ${relChips(e.id)}
+              ${tag}
+            </span>
+          </label>${subsHtml}
+        </div>`;
       };
       /*
        * 2026-11-24：地形高差并进本体。
@@ -1259,12 +1289,15 @@ export function openSetupPanel(
        * 这里不再需要过滤（留着会让人以为它还是个包）。
        */
       const allExps = availableExpansions();
+      /* 2026-12-20 R2 / B 步：带子条目的包，任一子条目开着也算这一项开着（部分开） */
+      const packOn = (e: ReturnType<typeof availableExpansions>[number]): boolean =>
+        config.expansionIds.includes(e.id) || (e.subRules ?? []).some((r) => config.expansionIds.includes(r.id));
       const groupedIds = new Set<string>();
       const expGroupBlocks = EXP_CATS.map((cat) => {
         const list = allExps.filter((e) => cat.ids.has(e.id));
         for (const e of list) groupedIds.add(e.id);
         if (list.length === 0) return '';
-        const onCount = list.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && config.expansionIds.includes(e.id))).length;
+        const onCount = list.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && packOn(e))).length;
         return `<div class="exp-group">
           <div class="exp-group-head"><span>${cat.title}</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}</em>` : ''}</div>
           <div class="expansion-list expansion-grid">${list.map(renderExpCard).join('')}</div>
@@ -1272,14 +1305,14 @@ export function openSetupPanel(
       }).filter(Boolean);
       const otherExps = allExps.filter((e) => !groupedIds.has(e.id));
       if (otherExps.length > 0) {
-        const onCount = otherExps.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && config.expansionIds.includes(e.id))).length;
+        const onCount = otherExps.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && packOn(e))).length;
         expGroupBlocks.push(`<div class="exp-group">
           <div class="exp-group-head"><span>奇幻与主题扩展</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}</em>` : ''}</div>
           <div class="expansion-list expansion-grid">${otherExps.map(renderExpCard).join('')}</div>
         </div>`);
       }
       const enabledCount = allExps.filter(e => lockedRequire.has(e.id) ||
-        (!lockedForbid.has(e.id) && config.expansionIds.includes(e.id))).length;
+        (!lockedForbid.has(e.id) && packOn(e))).length;
       const standardPacks = packScope === 'standard';
       const packView = tab === 'expansions' ? `
         <div class="modal-body setup-packs">
@@ -3615,7 +3648,11 @@ export function openSetupPanel(
         // 前置补齐再排序。勾选时已经补过一次，这里再补一次是因为
         // 配置也可能从别处进来（存档、分享的链接），不能假设它自洽。
         const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
-        const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
+        /* 2026-12-20 R2 / B 步：排序时也要把子条目 id（tactics 的 12 条等）留下来 */
+        const ordered = [
+          ...EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id),
+          ...EXPANSIONS.flatMap((e) => (e.subRules ?? []).filter((r) => ids.has(r.id)).map((r) => r.id)),
+        ];
         close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
       }
       /*
@@ -3821,6 +3858,33 @@ export function openSetupPanel(
       }
       const id = input.dataset.exp;
       if (!id) return;
+      /*
+       * 2026-12-20 R2 / B 步：子条目勾选框（`data-subrule` = 所属包 id）。
+       * 勾上一条子条目 → `expansionIds` 里写这条子条目的 id（只开它）；
+       * 包 id 在时（= 整包全开），点掉某一条 → 把包 id 换成「其余子条目」的 id（包 id 消失）。
+       * 取消全部子条目 → 什么都不剩（父卡灭）。
+       */
+      const subOwner = input.dataset.subrule;
+      if (subOwner) {
+        const owner = expansionById(subOwner);
+        const subs = owner?.subRules ?? [];
+        const onNow = new Set<string>(
+          (config.expansionIds.includes(subOwner) ? subs.map((r) => r.id) : config.expansionIds).filter(
+            (x) => x === subOwner || subs.some((r) => r.id === x),
+          ),
+        );
+        if (input.checked) onNow.add(id);
+        else onNow.delete(id);
+        onNow.delete(subOwner); // 子条目模式：包 id 不出现
+        // 保留其它包/子条目，只重写这个包的那一段
+        const others = config.expansionIds.filter(
+          (x) => x !== subOwner && !subs.some((r) => r.id === x),
+        );
+        config.expansionIds = [...others, ...subs.filter((r) => onNow.has(r.id)).map((r) => r.id)];
+        expNote = '';
+        paint();
+        return;
+      }
       /*
        * 关卡锁定的包：点不动。
        *

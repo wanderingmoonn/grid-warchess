@@ -6451,7 +6451,9 @@ test('每个内置扩展都被注册且带说明', () => {
       (e.statuses?.length ?? 0) > 0 ||
       (e.unitAi?.length ?? 0) > 0 ||
       (e.marks?.length ?? 0) > 0 ||
-      (e.abilities?.length ?? 0) > 0;
+      (e.abilities?.length ?? 0) > 0 ||
+      /* 2026-12-20 R2 / B 步：包自己没钩子、但带了子条目（如 tactics 带 12 条规则）也算「干了事」 */
+      (e.subRules?.length ?? 0) > 0;
     // 纯表现层扩展（比如"浓雾"把地形也遮掉）没有钩子是正常的，
     // 但它必须自己声明过 presentationOnly，否则就是"注册了个什么都不干的包"
     assert.ok(
@@ -16926,6 +16928,27 @@ test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算
   assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
 });
 
+test('「战术与规则机制」合成一个包：12 条规则都是它的子条目，能整包开也能只开一条', () => {
+  /*
+   * 2026-12-20（R2 / B 步）：12 个战术/规则小包合成 strategies 包（`tactics`），
+   * 每条都是它的 `subRules`，id 沿用原包 id（老存档、关卡、测试原样可用）。
+   */
+  const tactics = EXPANSIONS.find((e) => e.id === 'tactics');
+  assert.ok(tactics, 'tactics 包在 EXPANSIONS 里');
+  const ids = (tactics!.subRules ?? []).map((r) => r.id);
+  for (const id of ['war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress', 'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility']) {
+    assert.ok(ids.includes(id), `子条目 ${id} 在 tactics 里`);
+  }
+  // 整包开 → 12 条全生效
+  const allOn = fresh({ expansionIds: ['tactics'] });
+  const active = activeExpansions(allOn).map((e) => e.id);
+  for (const id of ids) assert.ok(active.includes(id), `整包开时 ${id} 生效`);
+  // 只开一条 → 只有它生效
+  const one = fresh({ expansionIds: ['trench'] });
+  const only = activeExpansions(one).map((e) => e.id);
+  assert.deepEqual(only, ['trench'], '只写子条目 id：只有那一条生效');
+});
+
 test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
   /*
    * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
@@ -19012,7 +19035,8 @@ test('行动点：建筑不参与，刚上场的单位按满池且不被拦', ()
   const tower = built.state.units.find((u) => u.type === 'tower')!;
   const L = apLedger(built.state, tower);
   assert.equal(L.active, false, '城墙不会"走"也不会"驻扎"');
-  const lines = expansionById('action-points')!.hooks.getUnitPanelLines!({
+  // 2026-12-20 R2 / B 步：action-points 现在是 tactics 包的子条目，用 subRuleOwnerOf 查
+  const lines = subRulesOf('tactics').find((r) => r.id === 'action-points')!.hooks.getUnitPanelLines!({
     state: built.state,
     unit: tower,
   });

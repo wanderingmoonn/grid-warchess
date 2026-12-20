@@ -27,7 +27,7 @@
  */
 
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
-import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
+import { expansionById, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
@@ -3117,7 +3117,11 @@ function normalizeExpansions(raw: unknown, errors: string[]): LevelExpansionRule
     const out: string[] = [];
     for (const item of Array.isArray(list) ? list : []) {
       const id = String(item);
-      if (!expansionById(id)) {
+      /*
+       * 2026-12-20 R2 / B 步：关卡可以点名**子条目 id**（如 tactics 的 `high-mobility`）——
+       * 它属于某个包，也算已知。
+       */
+      if (!expansionById(id) && !subRuleOwnerOf(id)) {
         errors.push(`${label}里的「${id}」不是一个已知的扩展`);
         continue;
       }

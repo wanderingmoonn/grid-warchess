@@ -1257,6 +1257,14 @@ const MANUAL_CSS = `
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
   .pack-diagram {
     margin: 10px 0 18px; padding: 10px 6px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -2942,11 +2950,25 @@ const SMALL_NOTES: Record<string, string> = {
 };
 
 function smallSection(e: Exp, num: number): string {
+  /*
+   * 2026-12-20 R2 / B 步：包带子条目（`Expansion.subRules`，如 tactics 的 12 条）时，
+   * 在包这一节里把每条子条目按顺序印出来（一个 h3 + summary + 自己的 SMALL_NOTES）。
+   */
+  const subsHtml = (e.subRules ?? [])
+    .map(
+      (r) => `
+      <div class="subrule" id="exp-${esc(r.id)}">
+        <h3>${esc(r.name)}</h3>
+        <p>${rich(r.summary)}</p>
+${SMALL_NOTES[r.id] ? '        ' + SMALL_NOTES[r.id] : ''}
+      </div>`,
+    )
+    .join('');
   return `
     <section id="exp-${esc(e.id)}">
       <h2><span class="sec-num">${String(num).padStart(2, '0')}</span>${esc(e.name)}</h2>
       <p>${rich(e.summary)}</p>
-${SMALL_NOTES[e.id] ? '      ' + SMALL_NOTES[e.id] : ''}
+${SMALL_NOTES[e.id] ? '      ' + SMALL_NOTES[e.id] : ''}${subsHtml}
     </section>`;
 }
 
@@ -4461,7 +4483,7 @@ const books: Book[] = [
     subtitle: '只改规则、不带兵种的小型扩展，合成一册。',
     nav: `
     <a href="#small-intro">1. 扩展怎么用</a>
-    ${SMALL_EXPANSIONS.map((e, i) => `<a href="#exp-${esc(e.id)}">${i + 2}. ${esc(e.name)}</a>`).join('\n    ')}
+    ${SMALL_EXPANSIONS.map((e, i) => `<a href="#exp-${esc(e.id)}">${i + 2}. ${esc(e.name)}</a>` + (e.subRules ?? []).map((r) => `\n      <a class="subrule-link" href="#exp-${esc(r.id)}">${esc(r.name)}</a>`).join('')).join('\n    ')}
   `,
     body: SMALL_BODY,
   },

@@ -2150,6 +2150,25 @@ await sleep(900);
 await shot(`02-setup-${tag}`);
 
 /*
+ * 扩展面板（2026-12-20 R2 / B 步）：`expansions` 参数单独拍一张开局面板的「扩展」页签，
+ * 看 tactics 包那张父卡和下面 12 个子勾选框的样子。
+ */
+if (ARGS.includes('expansions')) {
+  const tab = '[data-tab="expansions"]';
+  await click(tab);
+  await sleep(300);
+  await evaluate(`(() => {
+    const card = document.querySelector('[data-exp="tactics"]')?.closest('.expansion-item');
+    card?.scrollIntoView({ block: 'center' });
+  })()`);
+  await sleep(200);
+  await shot(`02c-expansions-${tag}`);
+  proc.kill();
+  staticServer.close();
+  process.exit(0);
+}
+
+/*
  * 关卡页（2026-12-05）：按章分组的路线图。
  *
  * 单独一个场景而不是并进默认流程：默认流程拍的是"开局面板"，

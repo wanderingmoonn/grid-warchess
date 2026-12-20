@@ -30,6 +30,7 @@ import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { RESOURCES } from '../../src/core/resources.ts';
 import { heightOfTerrain, utype } from '../../src/core/rules.ts';
 import type { GameState } from '../../src/core/types.ts';
+import { ruleOn } from '../../src/core/expansions.ts';
 
 export const ENV_DIM = 27;
 
@@ -156,7 +157,8 @@ export function describeEnv(s: GameState, out?: Float32Array): Float32Array {
 
   // ── 机制开关 ──────────────────────────────────────────────────────────
   f[17] = s.fog ? 1 : 0;
-  for (const [id, at] of ID_FLAGS) f[at] = s.config.expansionIds.includes(id) ? 1 : 0;
+  // 2026-12-20 R2 / B 步：这些 id 现在是 tactics 的子条目，判断走 ruleOn（包整开也算）
+  for (const [id, at] of ID_FLAGS) f[at] = ruleOn(s, id) ? 1 : 0;
   // [20] 站得比地面高的地块占比：「地形高差」扩展的结构信号。
   // 高度是**地形类型**的属性（`TERRAIN_HEIGHT`），不是每格的字段，所以要走 heightOfTerrain；
   // 扩展没开时它对所有地形都是 0，这一格自然就是 0，不需要认扩展 id。
