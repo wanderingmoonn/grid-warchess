@@ -29,7 +29,7 @@ const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
   name: '凝视',
   summary:
-    '被任何敌方（非城市、非雕像）单位的视野罩住时，这回合不能移动、不能攻击。',
+    '被任何敌方单位的视野罩住时，这回合不能行动。',
   group: 'move',
   hooks: {
     /*
@@ -68,8 +68,8 @@ const STATUE_DUST_ABILITY_DEF: AbilityDef = {
   id: STATUE_DUST_ABILITY,
   name: '粉末雨',
   summary:
-    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离）散落粉末：站在粉末格上的单位（不分敌我，**雕像除外**）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）；` +
-    `3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片（不叠加），但前一只的复活照旧。`,
+    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格散落粉末：站在粉末格上的非雕像单位在每个回合开始时受 ${STATUE_DUST_DAMAGE} 点物理伤害；` +
+    `3 个回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片，但前一只的复活照旧。`,
   group: 'defense',
 };
 
@@ -85,7 +85,7 @@ const STATUE_DUST_ABILITY_DEF: AbilityDef = {
 const STATUE_STATUS_RESIST_ABILITY: AbilityDef = {
   id: STATUE_STATUS_RESIST,
   name: '状态抗性',
-  summary: '抵抗一切状态施加：不分正面负面、不分敌我，所有状态都贴不上来。',
+  summary: '抵抗一切状态施加。',
   group: 'defense',
   infoDepth: STATUE_STATUS_RESIST_DEPTH,
   hooks: {

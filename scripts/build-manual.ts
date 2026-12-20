@@ -298,9 +298,9 @@ const GENERIC_TERMS: Term[] = [
       对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。`,
   },
   {
-    key: 'immobile',
-    name: '不可移动',
-    brief: '移动力 0：能开火、能产出，但永远不换位置。',
+    key: 'building',
+    name: '建筑',
+    brief: '移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。',
   },
   {
     key: 'carry',
@@ -900,7 +900,9 @@ function traitsOf(u: UnitTypeDef): string {
     parts.push(ref('produce', extra.length > 0 ? `产兵（${extra.join(' · ')}）` : '产兵'));
   }
   if (u.autoAttack) parts.push(ref('auto'));
-  if (u.move === 0) parts.push(ref('immobile'));
+  // 移动力 0 不单列「不可移动」词条（2026-12-20 作者：那不是能力也不是特性）：
+  // 建筑本来就是移动力 0（表里「移」那格显示 —），这格只给「建筑」挂一条通用解释。
+  if (u.category === 'building') parts.push(ref('building', '建筑'));
   return parts.length > 0 ? parts.join(' · ') : '—';
 }
 
@@ -3369,7 +3371,6 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
 
     <section id="pack-terms">
       <h2><span class="sec-num">${armorMods ? '04' : '03'}</span>机制词条</h2>
-      <p>表里带虚线下划线的词，鼠标停上去会浮一句说明；点一下停在这里。</p>
       ${termTable(takeTerms())}
     </section>
   `;

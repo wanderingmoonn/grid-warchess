@@ -160,8 +160,8 @@ export const CONTAINMENT: Expansion = {
          * 鸡人那一席（同席 = 同队、不互打）。默认按兵种 id 开会变成 `@chicken-egg`，
          * 把卵和鸡人拆成两席 → 自家互打，所以这里指定席位 key。
          */
-        // 席位名用正式名「否决，人类」：席位的名字只在第一次开席时定，卵可能比鸡人先生出来
-        c.api.adoptContainmentSeat(c.state, u, '否决，人类', '@chicken-human');
+        // 席位名用正式名「否决人类」：席位的名字只在第一次开席时定，卵可能比鸡人先生出来
+        c.api.adoptContainmentSeat(c.state, u, '否决人类', '@chicken-human');
       }
     },
   },

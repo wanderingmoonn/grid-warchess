@@ -24,7 +24,8 @@ export const SLENDER_GAZE = 'slender-gaze';         // 被看到 → 记仇
 export const SLENDER_STRIDE = 'slender-stride';     // 距离加速 + 穿地形 + 打直线挡路
 export const SLENDER_IMMORTAL = 'slender-immortal'; // 锁血（信息深度 1000）
 export const SLENDER_ESCALATE = 'slender-escalate'; // 对同一目标，每次基础攻击力翻倍；换目标回到基础
-export const SLENDER_IGNORE = 'slender-ignore';     // 打很久也不掉血的 → 列入「无视」名单，不再追杀
+// 「无视」已并入「记恨」（2026-12-20 作者定）：不再单独是一条能力，常量只留着做名字索引
+export const SLENDER_IGNORE = 'slender-ignore';
 
 /** 锁血的信息深度（作者 2026-12-19：1000 —— 常规穿甲伤害也直接无效） */
 export const SLENDER_IMMORTAL_DEPTH = 1000;
@@ -51,5 +52,5 @@ export const SLENDER_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'slender-stalk',
-  abilities: [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE, SLENDER_IGNORE],
+  abilities: [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE],
 };

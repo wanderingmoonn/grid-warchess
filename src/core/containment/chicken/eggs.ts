@@ -6,7 +6,7 @@
  *     与有没有卵、卵在不在无关，每 3 回合必产；
  *   · **孵化**：每枚卵每 **3 个自己方回合**，孵出一只满血鸡人（新鸡人从 0 计）；
  *   · **亡语**：鸡人死亡时立刻原地（被占则最近空格）产下一枚卵；
- *   · **卵壳回血**：卵与**否决，人类本体**每自己方回合各回 10 血（不超上限；2026-12-19 晚加本体）。
+ *   · **卵壳回血**：卵与**否决人类本体**每自己方回合各回 10 血（不超上限；2026-12-19 晚加本体）。
  *
  * 计数存在 `unit.custom['chicken:eggTimer']` / `['chicken:hatchTimer']`（数字，自己方回合数）。
  * 只在本方回合开始计（`onTurnStart` 时 `player === unit.owner`）；每只各自计数。
@@ -106,7 +106,7 @@ export function settleChickenEggs(c: TurnStartCtx): void {
     const spot = adjacentFreeSpot(state, u, CHICKEN_EGG, api);
     if (!spot) continue; // 四邻全占：这次没产出来，计数已归 0
     api.spawn(state, u.owner, CHICKEN_EGG, spot.x, spot.y, boardIdOf(u));
-    api.pushLog(state, u.owner, '否决，人类产下了一枚卵。');
+    api.pushLog(state, u.owner, '否决人类产下了一枚卵。');
   }
 
   // 2) 卵：回血 + 孵化
@@ -132,7 +132,7 @@ export function settleChickenEggs(c: TurnStartCtx): void {
     // 移除这枚卵（孵化 = 卵变成鸡人）
     state.units = state.units.filter((x) => x.id !== u.id);
     api.spawn(state, owner, CHICKEN, spot.x, spot.y, board);
-    api.pushLog(state, owner, '卵破开了——一只否决，人类爬了出来。');
+    api.pushLog(state, owner, '卵破开了——一只否决人类爬了出来。');
   }
 }
 
@@ -149,6 +149,6 @@ export function leaveEggOnDeath(c: { state: GameState; victim: Unit; api: TurnSt
     : nearestFreeSpot(state, victim, CHICKEN_EGG, api);
   if (!spot) return false;
   api.spawn(state, victim.owner, CHICKEN_EGG, spot.x, spot.y, board);
-  api.pushLog(state, victim.owner, '否决，人类倒下了——原地留下一枚卵。');
+  api.pushLog(state, victim.owner, '否决人类倒下了——原地留下一枚卵。');
   return true;
 }

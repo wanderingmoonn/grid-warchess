@@ -1,5 +1,5 @@
 /**
- * 第五只收容物「否决，人类」（鸡人）的总出口（2026-12-19）。
+ * 第五只收容物「否决人类」（鸡人）的总出口（2026-12-19）。
  * 兵种数据 + 能力 + 行为文件（`eggs.ts` 产卵/孵化/回血/亡语 · `hooks.ts` · `ai.ts`）。
  */
 import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
@@ -19,8 +19,6 @@ export {
   CHICKEN_LEAVE_EGG,
   CHICKEN_EGG_SHELL,
   CHICKEN_EGG_REGEN,
-  CHICKEN_GUARD,
-  CHICKEN_SPREAD,
   CHICKEN_DEF,
   CHICKEN_EGG_DEF,
 } from './data.ts';

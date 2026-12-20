@@ -101,14 +101,18 @@ export function run() {
     assert.equal(attacksPerTurn(s, sl), 4, '攻击次数 4');
   });
 
-  test('S1 能力：四个能力都在（记恨 / 步影随形 / 不死之身 / 愈杀愈强 / 无视），锁血深度 1000；「踱步」只是 AI 行为不是词条', () => {
+  test('S1 能力：四个能力都在（记恨 / 步影随形 / 不死之身 / 愈杀愈强），锁血深度 1000；「踱步」「无视」不是单独词条', () => {
     const s = flat();
     const d = s.unitTypes[SLENDER];
-    for (const id of [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE, SLENDER_IGNORE]) {
+    for (const id of [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE]) {
       assert.ok(d.abilities.includes(id), `能力 ${id} 应在兵种上`);
     }
     assert.equal(d.abilities.includes('slender-pace'), false, '踱步不该挂成兵种能力（不是词条）');
     assert.equal(CONTAINMENT.abilities.some((a) => a.id === 'slender-pace'), false, '词条表里不该有「踱步」');
+    assert.equal(d.abilities.includes(SLENDER_IGNORE), false, '「无视」并进了「记恨」，不该单独占特性');
+    assert.equal(CONTAINMENT.abilities.some((a) => a.id === SLENDER_IGNORE), false, '词条表里不该有单独的「无视」');
+    const gaze = CONTAINMENT.abilities.find((a) => a.id === SLENDER_GAZE);
+    assert.ok(gaze && gaze.summary.includes('无视'), '「无视」的效果写在「记恨」里');
     assert.equal(SLENDER_IMMORTAL_DEPTH, 1000, '锁血信息深度 1000');
     const ab = CONTAINMENT.abilities.find((a) => a.id === SLENDER_IMMORTAL);
     assert.equal(ab.infoDepth, 1000, '能力定义的 infoDepth 也是 1000');

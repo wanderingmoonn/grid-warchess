@@ -1,6 +1,6 @@
 // @ts-nocheck
 /**
- * 「收容」第五只收容物「否决，人类」（鸡人，chicken-human）与「卵」（chicken-egg）的用例。
+ * 「收容」第五只收容物「否决人类」（鸡人，chicken-human）与「卵」（chicken-egg）的用例。
  * 设计：`docs/DESIGN-CONTAINMENT-5TH-2026-12-19.md`。
  *
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/chicken.test.ts`
@@ -35,7 +35,7 @@ function flat() {
 /** 真流程里 spawn 后 onUnitSpawned 会把鸡人/卵认领进 `@chicken-human` 席（同队）。测试里手动把席位开好并改 owner。 */
 function toChickenSeat(s, ...units) {
   if (!s.players['@chicken-human']) {
-    addSeat(s, { id: '@chicken-human', controller: { kind: 'ai' }, priority: -1, team: '@chicken-human', name: '否决，人类' });
+    addSeat(s, { id: '@chicken-human', controller: { kind: 'ai' }, priority: -1, team: '@chicken-human', name: '否决人类' });
   }
   for (const u of units) {
     u.owner = '@chicken-human';
@@ -63,7 +63,7 @@ function askChicken(s, chicken) {
 }
 
 export function run() {
-  console.log('\n否决，人类（鸡人）与卵');
+  console.log('\n否决人类（鸡人）与卵');
 
   test('C0 数值：鸡人 75/5/20×4/射1/移5/视6；卵 血100甲40、0 攻 0 移、不是建筑', () => {
     const s = flat();
@@ -164,23 +164,23 @@ export function run() {
     assert.equal(abilityApi.putStatus(s, ch, 'slow', 2), true, '鸡人本体照常被减速');
   });
 
-  test('C5b 卵先出生（场上还没有否决，人类）：认领的席位名是正式名「否决，人类」，不是「卵」', () => {
+  test('C5b 卵先出生（场上还没有否决人类）：认领的席位名是正式名「否决人类」，不是「卵」', () => {
     const s = flat();
     const egg = place2(s, 'A', 'chicken-egg', 5, 5);
     CONTAINMENT.hooks.onUnitSpawned?.({ state: s, unit: egg, api: abilityApi });
     assert.equal(egg.owner, '@chicken-human', '卵并进 @chicken-human 席');
-    assert.equal(s.players['@chicken-human']?.name, '否决，人类', '席位名是正式名（不是「卵」也不是「鸡人」）');
+    assert.equal(s.players['@chicken-human']?.name, '否决人类', '席位名是正式名（不是「卵」也不是「鸡人」）');
     // 后来鸡人生出来也进同一席、不另开
     const ch = place2(s, 'A', 'chicken-human', 6, 5);
     CONTAINMENT.hooks.onUnitSpawned?.({ state: s, unit: ch, api: abilityApi });
     assert.equal(ch.owner, '@chicken-human', '鸡人也进同一席');
-    assert.equal(s.players['@chicken-human']?.name, '否决，人类', '席位名不变');
+    assert.equal(s.players['@chicken-human']?.name, '否决人类', '席位名不变');
   });
 
   test('C5c 正式名称/说明里不出现口语简称「鸡人」', () => {
     const s = flat();
     const def = s.unitTypes['chicken-human'];
-    assert.equal(def.name, '否决，人类');
+    assert.equal(def.name, '否决人类');
     assert.equal(def.short.includes('鸡'), false, '棋盘单字不用「鸡」');
     assert.equal((def.name ?? '').includes('鸡人'), false);
     for (const ab of CONTAINMENT.abilities ?? []) {
@@ -201,7 +201,7 @@ export function run() {
     assert.equal(egg.hp, 100, '不超过上限');
   });
 
-  test('C6b 否决，人类本体也有「卵壳回血」：每个自己方回合回 10（不超上限）', () => {
+  test('C6b 否决人类本体也有「卵壳回血」：每个自己方回合回 10（不超上限）', () => {
     const s = flat();
     const ch = place2(s, 'A', 'chicken-human', 5, 5);
     assert.ok((s.unitTypes['chicken-human'].abilities ?? []).includes('chicken-egg-regen'), '本体挂着回血能力');

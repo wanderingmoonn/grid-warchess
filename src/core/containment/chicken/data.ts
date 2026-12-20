@@ -1,5 +1,5 @@
 /**
- * 第五只收容物「否决，人类」（俗称**鸡人**）的兵种数据与 id 常量（2026-12-19 作者定）。
+ * 第五只收容物「否决人类」（俗称**鸡人**）的兵种数据与 id 常量（2026-12-19 作者定）。
  *
  * 鸡人：生命 75（2026-12-19 晚从 53 上调）/ 护甲 5 / 攻击 20 × 4 段 / 射程 1（近战）/ 移动 5 / 视野 6 / 无溅射。
  *   —— 对标本体时代 5 的突击队（49/5/53/移3/射4/视5），但跑得更快、近战多段。
@@ -22,14 +22,13 @@ export const CHICKEN_LAY = 'chicken-lay';         // 产卵：每 3 自己方回
 export const CHICKEN_HATCH = 'chicken-hatch';     // 孵化：卵每 3 自己方回合孵出一只鸡人
 export const CHICKEN_LEAVE_EGG = 'chicken-leave-egg'; // 亡语：鸡人死亡立刻原地留下一枚卵
 export const CHICKEN_EGG_SHELL = 'chicken-egg-shell'; // 卵：免疫负面状态
-export const CHICKEN_EGG_REGEN = 'chicken-egg-regen'; // 每自己方回合回血 10（卵和否决，人类本体都有）
-export const CHICKEN_GUARD = 'chicken-guard';     // 警戒/护巢（能力词条；逻辑在单兵 AI）
-export const CHICKEN_SPREAD = 'chicken-spread';   // 离巢扩散（能力词条；逻辑在单兵 AI）
+export const CHICKEN_EGG_REGEN = 'chicken-egg-regen'; // 每自己方回合回血 10（卵和否决人类本体都有）
+// 「警戒 / 护巢」「离巢扩散」是单兵 AI 的行为（见 ai.ts），不是能力词条，也不进规则书特性列。
 
 /** 鸡人的兵种定义 */
 export const CHICKEN_DEF: UnitTypeDef = {
   id: CHICKEN,
-  name: '否决，人类',
+  name: '否决人类',
   short: '否',
   era: 1,
   category: 'combat',
@@ -45,7 +44,7 @@ export const CHICKEN_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'chicken-stalk',
-  abilities: [CHICKEN_LAY, CHICKEN_LEAVE_EGG, CHICKEN_EGG_REGEN, CHICKEN_GUARD, CHICKEN_SPREAD],
+  abilities: [CHICKEN_LAY, CHICKEN_LEAVE_EGG, CHICKEN_EGG_REGEN],
 };
 
 /** 卵的兵种定义 */

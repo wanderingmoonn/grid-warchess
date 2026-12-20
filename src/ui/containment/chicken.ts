@@ -1,5 +1,5 @@
 /**
- * 收容扩展 · 第五只「否决，人类」（鸡人）与「卵」（chicken-egg）的美术（2026-12-19）。
+ * 收容扩展 · 第五只「否决人类」（鸡人）与「卵」（chicken-egg）的美术（2026-12-19）。
  *
  * 本轮**只画卵**（作者：鸡人比较难画，先浏览标准人形画法，先不画）。
  *
@@ -150,7 +150,7 @@ export function paintChickenEgg(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 export const CHICKEN_EGG_PAINT = paintChickenEgg;
 
 /* =========================================================================
-   否决，人类（chicken-human）—— 一个"人形的、苍白无毛的"东西（原型照片参照）
+   否决人类（chicken-human）—— 一个"人形的、苍白无毛的"东西（原型照片参照）
    ------------------------------------------------------------------------
    2026-12-19 作者给了原型图后改画（上一版把鸡冠、鸡喙、肉垂、尾羽都画出来
    →「太像鸡了」）。原型图：
@@ -374,7 +374,7 @@ function chickenArm(ctx: CanvasRenderingContext2D, sx: number, sy: number, tx: n
 }
 
 /**
- * 否决，人类 —— 苍白、无毛、双足直立的人形（头能转到背后）。
+ * 否决人类 —— 苍白、无毛、双足直立的人形（头能转到背后）。
  * 原点 = 脚底中心，1 倍大小；朝右画。
  */
 export function paintChickenHuman(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {

@@ -4328,8 +4328,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     /*
      * 2026-12-20 作者：**兜底字牌按占地边长等比放大**（3×3 的海鳗字牌应是 3 倍大，
      * 不是和 1×1 民兵一样大）。在「已有坐标 × pScale」之上再乘一个 fp：
-     * 卡片以占地中心为缩放中心——左上角在 (x - fp/2, y)，宽高 × fp。
-     * 放大的是**整张牌**（框、顶部色条、汉字、血条、角标、命中框一起），
+     * 整张牌（框、顶部色条、汉字、血条、角标、命中框）一起放大。
+     *
+     * ⚠️ 缩放中心必须放在**牌面自己的中心** (x, y-16)，不能放锚点 (x, y)：
+     * 第一次写错成以锚点为中心，缩放后牌心被抬到 y - 16·fp，汉字跟着跑出卡框、
+     * 在牌上方一截（用户截图：汉字和卡片错位）。2026-12-20 二次修正。
      * 1×1 时 fp=1 与原样逐像素一致。
      */
     const fp = Math.max(1, def.footprint ?? 1);
@@ -4339,27 +4342,32 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.translate(-x, -y);
     if (dim) ctx.globalAlpha = 0.72;
 
-    // 落地投影（空军投影偏下以体现悬空感）
-    ctx.fillStyle = airborne ? '#2d271e42' : '#352e2460';
-    ctx.beginPath();
-    ctx.ellipse(x, y + (airborne ? 6 : 1) * fp, airborne ? 9 : 11 * fp, airborne ? 3.2 : 4 * fp, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 卡片坐标系：以占地中心为缩放中心；单位 = 原字牌坐标系（≈ 1 格），整块按 fp 放大。
-    // 原字牌的几何：中心在锚点上方 16 处（卡框 top=-28..-3，字 y=-14，血条 y=-7）；
-    // 卡心仍钉在 (x, y-16——原锚点处的卡心位置)，于是 3×3 的牌以它为中心向四周扩出去，
-    // 牌面正好盖住 3×3 的块，不会因为 fp 变大而把牌心往上推。
+    /*
+     * 缩放中心：牌面的几何中心 (x, y-16)（原字牌卡框 top=-28..-3 的中点）。
+     * 以它为中心把整张牌按 fp 放大——框、汉字、顶部色条、血条、角标全部
+     * 各就各位；若错以锚点 (x, y) 为中心放大，牌心会被抬到 y-16·fp，
+     * 汉字跑出卡框、在牌上方一截（2026-12-20 用户截图：汉字和卡片错位）。
+     */
     const cx0 = x;
     const cy0 = y - 16;
     ctx.save();
     ctx.translate(cx0, cy0);
     ctx.scale(fp, fp);
     ctx.translate(-cx0, -cy0);
+
+    // 落地投影（空军投影偏下以体现悬空感）；画在缩放框外，不受 fp 影响
+    ctx.fillStyle = airborne ? '#2d271e42' : '#352e2460';
+    ctx.beginPath();
+    ctx.ellipse(x, y + (airborne ? 6 : 1) * fp, airborne ? 9 : 11 * fp, airborne ? 3.2 : 4 * fp, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 卡片几何（以锚点为原点）：卡框 top=-28..-3，字 y=-14，血条 y=-7；
+    // 上面的 fp 缩放已把整张牌以牌心 (x, y-16) 为中心放大，3×3 的牌向四周扩出去。
     const bx = x;
     const by = y;
     // 卡片主体
     ctx.beginPath();
-    ctx.roundRect(bx + UNIT_CARD.left, by + (UNIT_CARD.top + 16), UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
+    ctx.roundRect(bx + UNIT_CARD.left, by + UNIT_CARD.top, UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
     ctx.fillStyle = selected ? '#dceff6' : target ? '#fae8df' : dim ? '#ebe5d3' : '#f9f3df';
     ctx.fill();
     ctx.strokeStyle = selected ? '#23678d' : target ? '#b93831' : teams[unit.owner];

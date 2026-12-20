@@ -6,8 +6,10 @@
  *   · 「步影随形」（slender-stride）——移动力按离目标距离加成（`hooks.ts` 的 modifyMove）；
  *     穿所有地形（含海洋/深水）+ 穿敌军（`passThrough` + `terrainPhase` + `moveCost`）；
  *   · 「不死之身」（slender-immortal）——锁血：永远一直锁、任何掉血都免掉；信息深度 1000；
- *   · 「愈杀愈强」（slender-escalate）——对同一目标每次基础攻击力翻倍，换目标清零（`hooks.ts` 的 modifyStatAtk）；
- *   · 「无视」（slender-ignore）——打了很久不掉血的目标进「无视」名单（`targets.ts` 的 `custom['slender:ignore']`）。
+ *   · 「愈杀愈强」（slender-escalate）——对同一目标每次基础攻击力翻倍，换目标清零（`hooks.ts` 的 modifyStatAtk）。
+ *
+ * 「无视」（slender-ignore）原本是单独一条词条，2026-12-20 按作者要求并入「记恨」
+ * （它是记恨的结果之一，不再单独占特性列）。`SLENDER_IGNORE` 常量留着，只做索引。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import {
@@ -15,7 +17,6 @@ import {
   SLENDER_STRIDE,
   SLENDER_IMMORTAL,
   SLENDER_ESCALATE,
-  SLENDER_IGNORE,
   SLENDER_IMMORTAL_DEPTH,
 } from './data.ts';
 import type { MoveCostCtx } from '../../ability-hooks.ts';
@@ -32,7 +33,7 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
   {
     id: SLENDER_GAZE,
     name: '记恨',
-    summary: '任何敌对单位的视野罩住它时，它会记住那个单位，并按被看到的顺序一个个追杀过去。',
+    summary: '任何敌对单位的视野罩住它时，它会记住那个单位，并按被看到的顺序一个个追杀过去；对一个目标打了很久它还是不掉血，就把它列入「无视」名单，就算它活着也不再追杀。',
     group: 'attack',
   },
   {
@@ -78,11 +79,5 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
         },
       ],
     },
-  },
-  {
-    id: SLENDER_IGNORE,
-    name: '无视',
-    summary: '对一个目标打了很久它还是不掉血，就把它列入「无视」名单，就算它活着也不再追杀。',
-    group: 'defense',
   },
 ];

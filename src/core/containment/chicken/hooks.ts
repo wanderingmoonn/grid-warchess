@@ -1,5 +1,5 @@
 /**
- * 鸡人（否决，人类）· 钩子汇总（2026-12-19）。
+ * 鸡人（否决人类）· 钩子汇总（2026-12-19）。
  *
  *   · onTurnStart → `settleChickenEggs`：产卵 / 孵化 / 卵回血（每个自己方回合开始计）；
  *   · onUnitKilled → `leaveEggOnDeath`：鸡人死亡立刻原地产一枚卵（亡语·留卵）；
