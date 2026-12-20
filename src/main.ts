@@ -1088,10 +1088,12 @@ function replaceMatchState(next: GameState): void {
  * 只活一次：render() 把它交给棋盘、随即清空。留着不清的话，下一次重绘
  * （比如点了个按钮）会拿旧路线再演一遍，看起来像棋子又走了一次。
  */
+let moveBudgetMs: number | undefined;
 let pendingMovePath: Map<string, Array<{ x: number; y: number }>> | null = null;
 
 /** 记一条"这个单位这一步是从哪走到哪"，供动画用 */
-function recordMovePath(action: Action, path: Array<{ x: number; y: number }> | undefined): void {
+function recordMovePath(action: Action, path: Array<{ x: number; y: number }> | undefined, budgetMs?: number): void {
+  moveBudgetMs = budgetMs;
   pendingMovePath = actionMovePath(action, path) ?? null;
 }
 
@@ -1884,6 +1886,7 @@ function render(): void {
      */
     momentum: momentumView,
     movePath: pendingMovePath ?? undefined,
+    moveBudgetMs: pendingMovePath ? moveBudgetMs : undefined,
     incomeHints: reach.length && tactics ? tactics.incomeHints() : undefined,
     impacts,
     hpDrops,
@@ -6521,8 +6524,10 @@ async function runAiTurn(
       await sleep(0);
       continue;
     }
-    recordMovePath(action, result.movePath);
     const walked = result.movePath?.length ?? 0;
+    // 移动沿用 AI 原有的动作间隔，不给每个单位另加等待时间。
+    const routeDelay = delay > 0 && walked > 2 ? Math.min(560, 70 * (walked - 1)) : 0;
+    recordMovePath(action, result.movePath, routeDelay + delay);
     rejected.clear();
     applied += 1;
 
@@ -6574,8 +6579,8 @@ async function runAiTurn(
       render();
       // 走了两格以上就把这条路线"播完"再走下一步：
       // 否则动画刚起头就被下一个动作的重绘打断，观众只看到棋子闪了一下。
-      if (delay > 0 && walked > 2) {
-        await sleep(Math.min(560, 70 * (walked - 1)));
+      if (routeDelay) {
+        await sleep(routeDelay);
         if (!alive()) return;
       }
     }

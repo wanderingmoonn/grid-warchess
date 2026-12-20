@@ -5,6 +5,7 @@
  * 本文件包含 8 个步兵/掘城兵/石砌工事画法，并合入 `angled-units-era2-mod-a.ts` 的 7 个大型/器械/水军单位。
  */
 
+import { walkingLegs, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { drawPort } from './combat-iron.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
@@ -24,9 +25,10 @@ import {
 } from './angled-units-era2-mod-a.ts';
 import type { IronModMat } from './angled-units-era2-mod-a.ts';
 
-function drawIronLegs(ctx: CanvasRenderingContext2D, m: IronModMat, stride = 0.9, armored = true): void {
+function drawIronLegs(ctx: CanvasRenderingContext2D, m: IronModMat, stride = 0.9, armored = true, walk?: Step): void {
   const cBack = armored ? m.steelShade : m.leatherDark;
   const cFront = armored ? m.steelLit : m.leatherMid;
+  if (walk) return walkingLegs(ctx, walk, m.edge, cFront, cBack, m.leatherDark, 9);
   ipoly(ctx, [[-2.6, -9.8], [-0.4, -9.8], [-1.8 - stride, -0.2], [-3.8 - stride, -0.4]], cBack, m.edge, 0.5);
   ipoly(ctx, [[0.4, -9.8], [2.6, -9.6], [3.6 + stride, 0.0], [1.4 + stride, 0.0]], cFront, m.edge, 0.5);
 }
@@ -61,7 +63,7 @@ function paintIronManAtArms(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   const j = opts.pose?.joints?.front;
 
   ishadow(ctx, 1.4, 0.8, 5.8, 2.2);
-  drawIronLegs(ctx, m, 0.9, true);
+  drawIronLegs(ctx, m, 0.9, true, opts.march?.front);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 铁板胸铠 + 阵营罩袍裙摆
@@ -103,9 +105,9 @@ function paintIronManAtArms(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
    2-5b. 军团兵（anc_legionary · 50 金 · 3甲 / 盾墙 / 号令）
    罗马双人方阵军团兵：铁条甲 + 横冠罗马盔 + 标志性巨型弧面方盾（Scutum）+ 短剑标枪
    ========================================================================= */
-function drawOneLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose): void {
+function drawOneLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose, walk?: Step): void {
   ishadow(ctx, 1.4, 0.6, 4.8, 1.9);
-  drawIronLegs(ctx, m, front ? 0.9 : 0.75, false);
+  drawIronLegs(ctx, m, front ? 0.9 : 0.75, false, walk);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 阵营军袍 + 罗马分段铁条甲（Lorica Segmentata）
@@ -153,12 +155,12 @@ function paintIronLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
-  drawOneLegionary(ctx, pal, m, false, opts.pose?.joints?.back);
+  drawOneLegionary(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
-  drawOneLegionary(ctx, pal, m, true, opts.pose?.joints?.front);
+  drawOneLegionary(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -167,9 +169,9 @@ function paintIronLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
    2-6a. 瑞士长矛兵（med_pikeman · 74 金 · 4甲 / 盾墙）
    双人瑞士超长枪方阵：铁胸甲 + 阵营彩条灯笼袖 + 极长斜指前上方精钢长枪
    ========================================================================= */
-function drawOnePikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose): void {
+function drawOnePikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose, walk?: Step): void {
   ishadow(ctx, 1.2, 0.6, 4.6, 1.8);
-  drawIronLegs(ctx, m, (front ? 1.05 : 0.85) + (j?.strike ?? 0) * 1.35, false);
+  drawIronLegs(ctx, m, (front ? 1.05 : 0.85) + (j?.strike ?? 0) * 1.35, false, walk);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   ipoly(ctx, [[-3.0, -10.2], [2.8, -10.0], [3.4, -6.2], [-3.4, -6.4]], pal.mid, m.edge, 0.44);
@@ -217,12 +219,12 @@ function paintIronPikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
-  drawOnePikeman(ctx, pal, m, false, opts.pose?.joints?.back);
+  drawOnePikeman(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.2, 1.4);
   ctx.scale(0.98, 0.98);
-  drawOnePikeman(ctx, pal, m, true, opts.pose?.joints?.front);
+  drawOnePikeman(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -238,7 +240,7 @@ function paintIronDoppelsoldner(ctx: CanvasRenderingContext2D, pal: TeamClothPal
   const j = opts.pose?.joints?.front;
 
   ishadow(ctx, 1.4, 0.8, 5.8, 2.2);
-  drawIronLegs(ctx, m, 1.15, false);
+  drawIronLegs(ctx, m, 1.15, false, opts.march?.front);
   // 德意志彩条紧身裤护腿
   ipoly(ctx, [[0.8, -8.8], [2.6, -8.6], [3.6, -3.2], [1.8, -3.2]], pal.lit);
 
@@ -303,9 +305,9 @@ function paintIronDoppelsoldner(ctx: CanvasRenderingContext2D, pal: TeamClothPal
    2-8a. 重装步兵（anc_hoplite · 65 金 · 5甲 / 盾墙）
    希腊古典双人重装方阵：科林斯高冠头盔 + 肌肉胸甲 + 巨型圆阿斯庇斯盾（Aspis）+ 长矛
    ========================================================================= */
-function drawOneHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose): void {
+function drawOneHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: IronModMat, front: boolean, j?: LimbPose, walk?: Step): void {
   ishadow(ctx, 1.4, 0.6, 4.8, 1.9);
-  drawIronLegs(ctx, m, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 1.1, true);
+  drawIronLegs(ctx, m, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 1.1, true, walk);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
 
   ipoly(ctx, [[-3.0, -10.2], [3.0, -10.0], [3.4, -6.4], [-3.4, -6.6]], pal.mid, m.edge, 0.44);
@@ -365,12 +367,12 @@ function paintIronHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
-  drawOneHoplite(ctx, pal, m, false, opts.pose?.joints?.back);
+  drawOneHoplite(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
-  drawOneHoplite(ctx, pal, m, true, opts.pose?.joints?.front);
+  drawOneHoplite(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -394,7 +396,7 @@ function paintIronSapper(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ipoly(ctx, [[4.8, -4.4], [7.8, -4.4], [8.2, 0.2], [4.4, 0.2]], m.ironDark, m.edge, 0.48);
   ipoly(ctx, [[5.4, -3.6], [7.2, -3.6], [7.2, -0.8], [5.4, -0.8]], opts.dim ? '#d8cfad' : '#ffe270');
 
-  drawIronLegs(ctx, m, 0.95, false);
+  drawIronLegs(ctx, m, 0.95, false, opts.march?.front);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   ipoly(ctx, [[-3.2, -16.4], [3.0, -16.2], [3.4, -9.2], [-3.4, -9.4]], m.leatherMid, m.edge, 0.54);
   ipoly(ctx, [[-3.0, -16.2], [0.2, -16.1], [0.0, -9.4], [-3.2, -9.5]], m.leatherLit);

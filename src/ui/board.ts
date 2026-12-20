@@ -106,6 +106,8 @@ export interface BoardUi {
    * 绕着河走、绕过友军的时候，观众看得出来它是怎么绕的——观战能不能看懂，
    * 差的就是这一口气。
    */
+  /** AI 快进时把步态压缩到原有动作间隔，零延迟直接落位。 */
+  moveBudgetMs?: number;
   movePath?: Map<string, Array<{ x: number; y: number }>>;
   /**
    * 经济单位的移动产出预览：格索引 → 站上那格后的**完整产出表**。

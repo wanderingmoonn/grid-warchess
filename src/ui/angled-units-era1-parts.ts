@@ -47,6 +47,7 @@
  * 将来如果原版要改，两边一起改；在那之前，两边各自独立、互不影响。
  */
 
+import { legPoints, type Step } from './march.ts';
 import { hand, hinge, type JointPose } from './combat-joints.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import {
@@ -102,8 +103,9 @@ function legs(
   m: ReturnType<typeof bronzeMat>,
   stride: number,
   kneel = false,
+  step?: Step,
 ): void {
-  drawHumanLegs(ctx, m, stride, kneel);
+  drawHumanLegs(ctx, m, stride, kneel, step);
 }
 
 /* ================================================================== */
@@ -674,7 +676,7 @@ export function bronzeParts(m: ReturnType<typeof bronzeMat>) {
   return {
     mat: m,
     shadow: (ctx: CanvasRenderingContext2D, cx = 2.0, cy = 0.6, rx = 4.7, ry = 2.0) => shadow(ctx, cx, cy, rx, ry),
-    legs: (ctx: CanvasRenderingContext2D, stride = 0.9, kneel = false) => legs(ctx, m, stride, kneel),
+    legs: (ctx: CanvasRenderingContext2D, stride = 0.9, kneel = false, step?: Step) => legs(ctx, m, stride, kneel, step),
     torso: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeTorsoOpts = {}) => torso(ctx, pal, m, o),
     head: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeHeadOpts = {}) => head(ctx, pal, m, o),
     armTo: (ctx: CanvasRenderingContext2D, sx: number, sy: number, tx: number, ty: number, shade = false) => armTo(ctx, m, sx, sy, tx, ty, shade),
@@ -2358,7 +2360,7 @@ export function paintBronzeSlinger(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
-    p.legs(ctx, front ? 1.05 : 0.85);
+    p.legs(ctx, front ? 1.05 : 0.85, false, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.5 : 0.28, shoulder: front ? 0.3 : -0.1 });
     p.head(ctx, pal, { lean: front ? 0.5 : 0.28, wear: front ? 'headband' : 'bare' });
@@ -2463,7 +2465,7 @@ export function paintBronzeJavelineer(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
-    p.legs(ctx, front ? 1.1 : 0.85);
+    p.legs(ctx, front ? 1.1 : 0.85, false, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.45 : 0.22, shoulder: front ? -0.35 : 0.15 });
     p.head(ctx, pal, { lean: front ? 0.45 : 0.22, wear: front ? 'headband' : 'cap' });
@@ -2533,6 +2535,14 @@ export function paintBronzeJavelineer(
  *   斧 = **上宽下窄的扇形刃 + 长柄**，横向展开；站姿大开大合（两腿分开、上身侧转）；
  *   剑 = **细长直条**，斜举在前；站姿收得很紧（盾在前、剑在后）。
  */
+function legArmor(ctx: CanvasRenderingContext2D, p: ReturnType<typeof bronzeParts>, step: Step | undefined, x: number, y: number, w: number) {
+  if (!step) return p.armor(ctx, 'greaves', x, y, w);
+  const leg = legPoints(step, Math.sign(x));
+  hinge(ctx, leg.kneeX, leg.kneeY, Math.atan2(leg.kneeX - leg.x, leg.y - leg.kneeY));
+  p.armor(ctx, 'greaves', leg.kneeX, leg.kneeY + 1.85, w);
+  ctx.restore();
+}
+
 export function paintBronzeAxeman(
   ctx: CanvasRenderingContext2D,
   pal: TeamClothPalette,
@@ -2547,7 +2557,7 @@ export function paintBronzeAxeman(
   const j = opts.pose?.joints?.front;
   p.shadow(ctx, 1.8, 0.8, 5.4, 2.1);
   // 宽步重心低、双手蓄力前劈的悍勇战姿（彻底告别斧柄挡脸竖成棒棒糖！）
-  p.legs(ctx, 1.22);
+  p.legs(ctx, 1.22, false, opts.march?.front);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   p.torso(ctx, pal, { lean: 0.52, shoulder: 0.32, sash: true, belt: true });
   p.head(ctx, pal, { lean: 0.42, wear: 'headband' });
@@ -2558,8 +2568,8 @@ export function paintBronzeAxeman(
   poly(ctx, [
     [-2.8, -13.6], [2.6, -14.8], [3.0, -13.2], [-2.4, -12.0],
   ], m.leatherDark, m.edge, 0.48);
-  p.armor(ctx, 'greaves', 0.8, -4.4, 2.8);
-  p.armor(ctx, 'greaves', -1.8, -4.2, 2.6);
+  legArmor(ctx, p, opts.march?.front, 0.8, -4.4, 2.8);
+  legArmor(ctx, p, opts.march?.front, -1.8, -4.2, 2.6);
 
   if (j) hand(ctx, j, 1.3, -13.3, 1.04, 0.73, 2.1);
   // ① 先画双手长柄宽月牙青铜战斧（斜举于身前右侧，完全让开头面，2.1× 下宽斧刃清晰凌厉！）
@@ -2633,7 +2643,7 @@ export function paintBronzeSwordsman(
   p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
   // 站姿：步子收得小，重心正 —— 举盾的人的站法
   const { brace = 0, drive = 0, turn = 0, step = 0 } = opts.pose ?? {};
-  p.legs(ctx, 0.9 + step * 0.52);
+  p.legs(ctx, 0.9 + step * 0.52, false, opts.march?.front);
   ctx.save();
   ctx.translate(0, -7 + 0.8 * brace);
   ctx.rotate(0.24 * drive - 0.15 * brace);
@@ -2686,8 +2696,8 @@ export function paintBronzeSwordsman(
   // 胸甲护片（有甲的另一个标记）
   p.armor(ctx, 'pauldron', 1.2, -12.0, 3.2);
   ctx.restore();
-  p.armor(ctx, 'greaves', 0.6, -4.6, 2.8);
-  p.armor(ctx, 'greaves', -1.6, -4.4, 2.6);
+  legArmor(ctx, p, opts.march?.front, 0.6, -4.6, 2.8);
+  legArmor(ctx, p, opts.march?.front, -1.6, -4.4, 2.6);
 
   ctx.restore();
 }
@@ -2712,7 +2722,7 @@ export function paintBronzeSkirmisher(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.9, 2.0);
-    p.legs(ctx, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 0.46);
+    p.legs(ctx, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 0.46, false, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.32 : 0.18, shoulder: -0.15, sash: true, belt: true });
     p.head(ctx, pal, { lean: front ? 0.32 : 0.18, wear: front ? 'cap' : 'headband' });
@@ -2745,7 +2755,7 @@ export function paintBronzeSkirmisher(
 
     if (j) ctx.restore();
     if (j) ctx.restore();
-    p.armor(ctx, 'greaves', 0.5, -4.4, 2.6);
+    legArmor(ctx, p, front ? opts.march?.front : opts.march?.back, 0.5, -4.4, 2.6);
   });
 }
 
@@ -2766,7 +2776,7 @@ export function paintBronzeNubianArcher(
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
     // 前排半跪潜伏射击（呼应 stealth 隐匿与射程 4 狙击！）
-    p.legs(ctx, front ? 1.0 : 0.85, front);
+    p.legs(ctx, front ? 1.0 : 0.85, front, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, -0.13 * j.load + 0.06 * j.release, 0, 0);
     p.quiver(ctx, front ? 0.52 : 0.28, 1.05);
     p.torso(ctx, pal, {
@@ -2843,7 +2853,7 @@ export function paintBronzeEngineer(
   poly(ctx, [[-6.8, -3.4], [-5.0, -3.4], [-5.0, 0.2], [-6.8, 0.2]], pal.mid);
 
   // 工匠本体
-  p.legs(ctx, 0.85);
+  p.legs(ctx, 0.85, false, opts.march?.front);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   p.torso(ctx, pal, {
     lean: 0.22,

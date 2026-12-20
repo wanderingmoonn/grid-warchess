@@ -19,6 +19,7 @@ import {
   type AngledUnitPaintOpts,
 } from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
+import { paintTrail, marchFrame, planMarch, type March, type MarchFrame } from './march.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -4202,6 +4203,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     me?: string,
     trackHit = true,
     attack?: AngledUnitPaintOpts['combat'],
+    march?: MarchFrame,
   ): void {
     const def = state.unitTypes[unit.type]!;
     const center = (def.footprint ?? 1) / 2;
@@ -4209,9 +4211,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const airborne = layer === 'air';
     const submerged = layer === 'underwater';
     const offset = submerged && unitInLayerOn(state, boardIdOf(unit), unit.x, unit.y);
-    const lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
-    const [cx, cy] = project(unit.x + center, unit.y + center, lift);
-    const pScale = cam.topDown ? 0.88 : perspAt(unit.x + center, unit.y + center, lift);
+    // 规则位置始终是终点，只对画面中的脚点插值。每帧按当前相机重新投影。
+    let u = unit.x + center, v = unit.y + center;
+    let lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
+    let facing: 1 | -1 = unit.owner === 'B' || unit.owner === 'D' ? -1 : 1;
+    let heading = 0;
+    if (march) {
+      const { from, to, fraction } = march;
+      u = from.x + center + (to.x - from.x) * fraction;
+      v = from.y + center + (to.y - from.y) * fraction;
+      const low = heightAt(state, from.x, from.y), high = heightAt(state, to.x, to.y);
+      lift = low + (high - low) * fraction;
+      const a = project(from.x + center, from.y + center, low);
+      const b = project(to.x + center, to.y + center, high);
+      if (Math.abs(b[0] - a[0]) > 0.01) facing = b[0] > a[0] ? 1 : -1;
+      heading = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    }
+    const [cx, cy] = project(u, v, lift);
+    const pScale = cam.topDown ? 0.88 : perspAt(u, v, lift);
     // 绘制、轮廓与点击多边形共用偏移后的锚点。
     const x = cx - (offset ? 9 * pScale : 0);
     const groundY = cy + (offset ? 12 * pScale : 0);
@@ -4270,9 +4287,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             : 1)))
         : 1;
       const artScale = (def.artScale ?? 1) * rebirthScale;
+      if (march) {
+        ctx.save();
+        ctx.translate(x, groundY);
+        ctx.rotate(heading);
+        ctx.scale(pScale, pScale);
+        paintTrail(ctx, march);
+        ctx.restore();
+      }
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
         combat: attack,
+        march,
+        pose: march?.pose,
         bare: attack?.defeated && attack.elapsed >= attack.motion.impactMs,
         owner: unit.owner,
         hp: unit.hp,
@@ -4296,7 +4323,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         fitToCell: cam.topDown ? BASE_SCALE * artScale : undefined,
         x,
         y: groundY,
-        facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
+        facing,
         modules: unit.modules,
         offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
@@ -4566,7 +4593,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       canvas.width, canvas.height,
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests, state.mineSites,
-      garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
+      garrison.map((unit) => [unit, state.unitTypes[unit.type], inMotion(unit.id)]),
       ui?.boardView ? [...ui.boardView] : null,
       ui?.boardGlyph ? [...ui.boardGlyph] : null,
       // 方向层也要进签名：箭头是"相机转了该重画"的东西，漏了它会留在旧角度上
@@ -4578,9 +4605,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
   const effectDuration = 620;
   let combat: BoardUi['combat'];
+  let marching: March | undefined;
 
-  function inCombat(id: string): boolean {
-    return !!combat && (combat.attacker.id === id || combat.target?.id === id);
+  function inMotion(id: string): boolean {
+    return marching?.id === id || (!!combat && (combat.attacker.id === id || combat.target?.id === id));
   }
 
   function paintCombat(now: number): void {
@@ -4620,7 +4648,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   function hasMotionEffects(now: number): boolean {
-    return (!!combat || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
+    return (!!marching || !!combat || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
   }
 
   /**
@@ -4648,6 +4676,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
     if (view === effectView) return;
+    marching = staticCtx && ui?.movePath && !ui.combat && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
+      ? planMarch(effectView, view, ui.movePath, ui.me, ui.moveBudgetMs)
+      : undefined;
     effectView = view;
     effectStart = performance.now();
     combat = staticCtx && ui?.combat?.board === view.board && uiMotionAllowed(canvas) ? ui.combat : undefined;
@@ -4668,7 +4699,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.setLineDash([3, 2]);
-    for (const path of motionEffects.movePath?.values() ?? []) {
+    for (const [id, path] of motionEffects.movePath ?? []) {
+      if (marching?.id === id) continue;
       for (let i = 1; i < path.length; i++) {
         const from = path[i - 1]!;
         const to = path[i]!;
@@ -4856,7 +4888,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
       if (!paintedState) return;
       // 战斗两端暂时不烘进底图。结束后只重建一次，恢复正常遮挡、血条和选中层。
-      if (combat && latest && (now - effectStart >= combat.durationMs || !uiMotionAllowed(canvas))) {
+      const duration = combat?.durationMs ?? marching?.durationMs;
+      if (duration !== undefined && latest && (now - effectStart >= duration || !uiMotionAllowed(canvas))) {
+        marching = undefined;
         combat = undefined;
         motionEffects = undefined;
         sceneCache = undefined;
@@ -4867,7 +4901,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
       const living = hasAnimatedUnits();
       const animating = water || living || hasMotionEffects(now);
-      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat ? 15 : 32))) {
+      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching ? 15 : 32))) {
         frameRequested = false;
         lastFrameAt = now;
         /*
@@ -5164,7 +5198,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const targets = new Set(ui.targets);
     for (const id of new Set([...targets, ...(ui.selectedId ? [ui.selectedId] : [])])) {
       const symbol = unitSymbols.get(id);
-      if (symbol && !inCombat(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
+      if (symbol && !inMotion(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
     }
     const sieges = new Set(ui.siegeTargets);
     const cityHighlights = new Set([ui.selectedCityId, ui.tutorialCityId, ui.tutorialOwnCityId]);
@@ -5185,6 +5219,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintInteractionFrame(ctx: CanvasRenderingContext2D): void {
     for (const { paint } of overlays) paint(ctx);
     paintHoverOverlay(ctx);
+    if (marching && paintedState) {
+      const unit = paintedState.units.find(u => u.id === marching?.id);
+      if (unit) {
+        const frame = marchFrame(marching, performance.now() - effectStart);
+        paintUnit(ctx, unit, paintedState, latest?.ui?.selectedId === unit.id, false, latest?.ui?.me, false, undefined, frame);
+      }
+    }
     if (combat) paintCombat(performance.now());
     paintMotionEffects(ctx);
   }
@@ -5238,7 +5279,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         for (const unit of paintedState.units) {
           const def = paintedState.unitTypes[unit.type];
           if (!def) continue;
-          if (!inCombat(unit.id) && isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
+          if (!inMotion(unit.id) && isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
         }
       }
       // 命中层立即更新，画布合成等到同一浏览器帧统一执行。
@@ -5504,7 +5545,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        *   会变（缩放/位移）→ 必须不落笔，否则一定留残影
        *   只是颜色/亮度变 → 落笔也没事，但统一处理更省心
        */
-      if (inCombat(unit.id)) {
+      if (inMotion(unit.id)) {
         // 空裁剪保留原画笔生成的透明轮廓和命中顺序，避免把攻击者画成两份。
         targetCtx.save();
         targetCtx.beginPath();
@@ -6091,6 +6132,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       latest = undefined;
       pendingDraw = undefined;
       effectView = undefined;
+      marching = undefined;
       motionEffects = undefined;
       combat = undefined;
       sceneCache = undefined;

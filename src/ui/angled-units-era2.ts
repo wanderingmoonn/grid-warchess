@@ -7,6 +7,7 @@
  * - 水军由单舟舢板升级为重檐双层战楼与多桨划水的重型楼船。
  */
 
+import { walkingLegs, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { drawPort } from './combat-iron.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
@@ -124,10 +125,11 @@ function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: n
   ctx.fill();
 }
 
-function drawLegs(ctx: CanvasRenderingContext2D, m: Era2Mat, armored: boolean, stride = 0.9, kneel = false): void {
+function drawLegs(ctx: CanvasRenderingContext2D, m: Era2Mat, armored: boolean, stride = 0.9, kneel = false, walk?: Step): void {
   const colFront = armored ? m.steelMid : m.leatherMid;
   const colBack = armored ? m.steelShade : m.leatherDark;
   const boot = armored ? m.ironDark : m.woodDark;
+  if (walk) return walkingLegs(ctx, walk, m.edge, colFront, colBack, boot);
   if (kneel) {
     poly(ctx, [[-2.2, -5.8], [-0.4, -5.8], [-2.0, -1.8], [-3.8, -2.0]], colBack, m.edge, 0.52);
     poly(ctx, [[-3.8, -2.0], [-2.0, -1.8], [-1.3, 0.4], [-3.2, 0.3]], boot);
@@ -153,9 +155,9 @@ function drawFace(ctx: CanvasRenderingContext2D, m: Era2Mat, hx: number, hy: num
 /* =========================================================================
    1. 长枪兵（spearman · 65 金 · 盾墙）：冷钢圆锥铁盔 + 铁札甲 + 醒目大阵营盾 + 超长钢矛
    ========================================================================= */
-function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
+function drawSpearmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose, walk?: Step): void {
   drawShadow(ctx, 2.0, 0.6, 4.9, 2.0);
-  drawLegs(ctx, m, true, (variant === 0 ? 0.95 : 0.75) + (j?.strike ?? 0) * 1.25);
+  drawLegs(ctx, m, true, (variant === 0 ? 0.95 : 0.75) + (j?.strike ?? 0) * 1.25, undefined, walk);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   const lean = variant === 0 ? 0.45 : 0.15;
@@ -253,13 +255,13 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawSpearmanSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
+  drawSpearmanSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
-  drawSpearmanSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
+  drawSpearmanSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
   ctx.restore();
@@ -268,11 +270,11 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 /* =========================================================================
    2. 弩兵（crossbow · 82 金 · 破甲 · 射程 3）：宽檐铁笠盔 + 横置 T 形钢臂强弩
    ========================================================================= */
-function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
+function drawCrossbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose, walk?: Step): void {
   drawShadow(ctx, 1.8, 0.6, 4.6, 1.9);
-  drawLegs(ctx, m, false, variant === 0 ? 0.9 : 0.72, variant === 0);
+  drawLegs(ctx, m, false, variant === 0 ? 0.9 : 0.72, variant === 0, walk);
 
-  const yDrop = variant === 0 ? 1.8 : 0;
+  const yDrop = variant === 0 ? 1.8 * (1 - (walk?.weight ?? 0)) : 0;
   const lean = variant === 0 ? 1.0 : 0.45;
   ctx.save();
   ctx.translate(0, yDrop);
@@ -350,13 +352,13 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawCrossbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
+  drawCrossbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.1, 1.5);
   ctx.scale(1.0, 1.0);
-  drawCrossbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
+  drawCrossbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
   ctx.restore();
@@ -365,9 +367,9 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 /* =========================================================================
    3. 长弓手（longbow · 90 金 · 射程 4）：铁额帽 + 阵营长战袍 + 高过头顶紫杉巨长弓 + 拒马木桩
    ========================================================================= */
-function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose): void {
+function drawLongbowSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, variant: 0 | 1, j?: LimbPose, walk?: Step): void {
   drawShadow(ctx, 1.8, 0.6, 4.5, 1.9);
-  drawLegs(ctx, m, false, variant === 0 ? 0.9 : 0.72);
+  drawLegs(ctx, m, false, variant === 0 ? 0.9 : 0.72, undefined, walk);
 
   if (j) hinge(ctx, 0, -7, -0.1 * (j.pull - j.slack) + 0.07 * j.kick, 0, 0);
   const lean = variant === 0 ? 0.45 : 0.2;
@@ -460,13 +462,13 @@ function paintLongbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(-3.7, -2.7);
   ctx.scale(0.95, 0.95);
-  drawLongbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
+  drawLongbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(2.8, 1.5);
   ctx.scale(1.0, 1.0);
-  drawLongbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
+  drawLongbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
   // 前阵两根斜插地面的尖削拒马木桩（长弓阵地标志细节）
@@ -640,9 +642,9 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 /* =========================================================================
    5. 伐木工（lumberjack · 70 金 · 林间经济）：厚皮坎肩 + 宽刃亮钢伐木斧 + 树桩与叠放原木堆
    ========================================================================= */
-function drawLumberjackPerson(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, swinging: boolean, j?: LimbPose): void {
+function drawLumberjackPerson(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era2Mat, swinging: boolean, j?: LimbPose, walk?: Step): void {
   drawShadow(ctx, 1.8, 0.6, 4.5, 1.9);
-  drawLegs(ctx, m, false, swinging ? 0.95 : 0.78);
+  drawLegs(ctx, m, false, swinging ? 0.95 : 0.78, undefined, walk);
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   const lean = swinging ? 0.65 : 0.3;
@@ -736,7 +738,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(-3.6, -2.5);
   ctx.scale(0.94, 0.94);
-  drawLumberjackPerson(ctx, pal, m, false);
+  drawLumberjackPerson(ctx, pal, m, false, undefined, opts.march?.back);
   ctx.restore();
 
   // 脚边一叠刚锯好的三根圆木堆（带亮色横切年轮，强森林采集辨识度！）
@@ -758,7 +760,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.0, 1.0);
-  drawLumberjackPerson(ctx, pal, m, true, opts.pose?.joints?.front);
+  drawLumberjackPerson(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
   ctx.restore();
@@ -778,7 +780,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-4.4, -2.6);
   ctx.scale(0.95, 0.95);
   drawShadow(ctx, 1.6, 0.6, 4.4, 1.8);
-  drawLegs(ctx, m, false, 0.82);
+  drawLegs(ctx, m, false, 0.82, undefined, opts.march?.back);
   poly(ctx, [[-2.6, -15.2], [2.4, -15.0], [2.7, -6.5], [-2.7, -6.7]], m.clothMid, m.edge, 0.62);
   poly(ctx, [[-2.4, -15.0], [0.3, -14.9], [0.1, -6.7], [-2.5, -6.8]], m.clothLit);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
@@ -809,7 +811,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.save();
   ctx.translate(-1.0, 1.4);
   drawShadow(ctx, 1.6, 0.6, 4.2, 1.8);
-  drawLegs(ctx, m, false, 0.95);
+  drawLegs(ctx, m, false, 0.95, undefined, opts.march?.front);
   if (j) hinge(ctx, 0, -7, j.lean * 1.2, 0, 0);
   poly(ctx, [[-2.0, -14.8], [2.8, -14.2], [2.5, -6.6], [-2.5, -6.8]], m.clothMid, m.edge, 0.62);
   poly(ctx, [[-1.8, -14.6], [0.6, -14.4], [0.3, -6.8], [-2.3, -6.9]], m.clothLit);

@@ -586,8 +586,8 @@ export function paintIronBallista(ctx: CanvasRenderingContext2D, pal: TeamClothP
 
   if (j) ctx.restore();
   // 三角木支架与双小木轮
-  drawIronWheel(ctx, m, -2.8, -2.6, 3.4);
-  drawIronWheel(ctx, m, 5.4, -2.6, 3.4);
+  drawIronWheel(ctx, m, -2.8, -2.6, 3.4, (opts.march?.travel ?? 0) / 3.4);
+  drawIronWheel(ctx, m, 5.4, -2.6, 3.4, (opts.march?.travel ?? 0) / 3.4);
   ipoly(ctx, [[-6.2, -5.6], [7.8, -5.6], [7.8, -3.6], [-6.2, -3.6]], m.woodDark, m.edge, 0.55);
   iseg(ctx, 1.4, -4.6, 1.4, -12.6, m.woodMid, 2.4);
 
