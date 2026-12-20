@@ -41,6 +41,17 @@ export function itemDropFrom(id: string): string {
   return ITEM_DROP_PREFIX + id;
 }
 
+/**
+ * 物品的「用一下」按钮上写什么字。
+ *
+ * 2026-12-20 用户：「激活」这个词放在丹药上很奇怪（丹药叫「服用」、卷轴叫「使用」）。
+ * 这里按物品的**本质**给词：消耗品（`consume`）一律「使用」（丹药、卷轴、一次性道具）；
+ * 非消耗品（装上去一直生效的东西）叫「启用 / 关闭」。
+ */
+export function useVerbOf(def: { consume?: boolean }): { on: string; off: string } {
+  return def.consume ? { on: '使用', off: '关闭' } : { on: '启用', off: '关闭' };
+}
+
 /** 玩家能点的动作 id：`use:<uid>` / `drop:<uid>`（uid 是物品实例号，不是物品 id） */
 export function useItemActionId(uid: string): string {
   return `use:${uid}`;

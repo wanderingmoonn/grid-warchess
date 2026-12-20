@@ -37,6 +37,28 @@ export const DEFAULT_GEAR_SLOTS = 3;
 /** 槽位类型（自由字符串；内置这些是拿给查的常量） */
 export const CORE_SLOTS = ['gear', 'pill', 'sea', 'book'] as const;
 
+/**
+ * 给玩家看的槽位名（面板上的小标题用；没登记的槽位就原样显示英文 id）。
+ *
+ * 2026-12-20 用户：面板上印着「pill 0/7」「gear」——那是给程序看的 id，不是给玩家看的。
+ */
+export const SLOT_NAMES: Record<string, string> = {
+  gear: '装备',
+  pill: '丹药',
+  sea: '识海',
+  book: '藏书',
+  main: '主武器',
+  sub: '副武器',
+  plate: '装甲板',
+  system: '系统',
+  device: '设备',
+};
+
+/** 槽位的中文名（没登记的返回原 id） */
+export function slotNameOf(slot: string): string {
+  return SLOT_NAMES[slot] ?? slot;
+}
+
 // ── 注册表（全量） ────────────────────────────────────────────────
 
 const defs = new Map<string, ItemDef>();
