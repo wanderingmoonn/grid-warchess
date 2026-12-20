@@ -152,7 +152,7 @@
 
 ---
 
-## 9. 核心改动清单（开工前要做的两处）
+## 9. 核心改动清单（已做，2026-12-20 开工）
 
 ### 9.1 席位的 `custom` 沙盒（作者 2026-12-20）
 - `Seat` 加 `custom?: Record<string, unknown>`（照 `Unit.custom` 的约定：键带自己的命名空间，核心只存不读）。
@@ -160,8 +160,8 @@
 - 记忆修改光环按**席位自己报的标记**跳过收容物阵营（不再硬编码"哪些阵营是收容物"）。
 - 存档：`Seat` 是 `s.seats` 的一部分，老存档没有 `custom` → 读时可选即可（不需要版本号变化）。
 
-### 9.2 3×3 占地与 n×n 步耗（作者 2026-12-20）
-- `types.ts`：`footprint?: 1 | 2 | 3`；`query.ts` `footprintOf` 放宽到 3；把 `=== 2` 写死处改成按 `n` 判（`armor.ts` / `expansions.ts` / `naval-packs.ts`）。
+### 9.2 n×n 占地与步耗（作者 2026-12-20 放宽：占地边长**任意正整数**，不再限 1|2）
+- `types.ts`：`footprint?: number`（任意正整数）；`query.ts` `footprintOf` 读任意正整数（`custom['footprint']` 与兵种表都是）；把 `=== 2` 写死处改成按 `n` 判（`armor.ts` / `expansions.ts` / `naval-packs.ts` / `campaign-mines.ts` / `info.ts` / UI 面板与标题预览）。
 - `searchMovement` 的 `stepCostInto`：现在只看**锚点**那一格。改成对 n×n 单位：算它这一步「进入」的所有格子（新的 n×n 覆盖格）各自的地形步耗 → **平均向上取整** `ceil(sum/n²)`。
   - 1×1 不变（和以前一样 = 那一格的步耗 + 爬坡等）。
   - 水/深水是水军 1；陆地按地形价（丘陵 2、林 1……）。

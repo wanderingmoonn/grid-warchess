@@ -16,6 +16,7 @@ import { ELDER_MODULE } from './elder/index.ts';
 import { LIZARD_MODULE } from './lizard/index.ts';
 import { CHICKEN_MODULE } from './chicken/index.ts';
 import { SLENDER_MODULE } from './slender/index.ts';
+import { EEL_MODULE } from './eel/index.ts';
 import { DECAY_STATUS_DEF } from './elder/decay.ts';
 import { settlePocketDecay, POCKET_BOARD, pocketPulseOf } from './elder/pocket.ts';
 import { WAX_PROLIFERATE_TURNS } from './wax/proliferate.ts';
@@ -31,6 +32,7 @@ export * from './elder/index.ts';
 export * from './lizard/index.ts';
 export * from './chicken/index.ts';
 export * from './slender/index.ts';
+export * from './eel/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -45,7 +47,7 @@ export {
  * 以后加第二只收容物 = 在这里的数组里加一项。
  */
 /** 收容物兵种集合（生成时给它们各开一个独立席位，2026-12-18 第 3 步） */
-const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man']);
+const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel']);
 
 export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
@@ -71,7 +73,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -85,6 +87,7 @@ export const CONTAINMENT: Expansion = {
       LIZARD_MODULE.hooks.onTurnStart?.(c);
       CHICKEN_MODULE.hooks.onTurnStart?.(c);
       SLENDER_MODULE.hooks.onTurnStart?.(c);
+      EEL_MODULE.hooks.onTurnStart?.(c);
       settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       pocketPulseOf(c.state);
@@ -117,6 +120,7 @@ export const CONTAINMENT: Expansion = {
       ELDER_MODULE.hooks.onUnitKilled?.(c);
       LIZARD_MODULE.hooks.onUnitKilled?.(c);
       CHICKEN_MODULE.hooks.onUnitKilled?.(c);
+      EEL_MODULE.hooks.onUnitKilled?.(c);
     },
     /*
      * ⚠️ onUnitDamaged：蜡像（同化）与不灭孽蜥（无限适应触发）共用 → 串起来。
@@ -126,6 +130,7 @@ export const CONTAINMENT: Expansion = {
       LIZARD_MODULE.hooks.onUnitDamaged?.(c);
       CHICKEN_MODULE.hooks.onUnitDamaged?.(c);
       SLENDER_MODULE.hooks.onUnitDamaged?.(c);
+      EEL_MODULE.hooks.onUnitDamaged?.(c);
     },
     /*
      * 单位出场（2026-12-17）：上帝模式摆兵 / 关卡摆的雕像、蜡像没有经过 P5/增殖/同化 ——
@@ -148,6 +153,7 @@ export const CONTAINMENT: Expansion = {
        */
       if (CONTAINMENT_TEAMS.has(u.type)) {
         c.api.adoptContainmentSeat(c.state, u, u.type === 'statue' ? '雕像' : undefined);
+        if (u.type === 'giant-eel') EEL_MODULE.hooks.onUnitSpawned?.(c);
       } else if (u.type === 'chicken-egg') {
         /*
          * 卵和鸡人是**同一席**（`@chicken-human`，2026-12-19）：卵不另开一席，而是并进
@@ -159,7 +165,7 @@ export const CONTAINMENT: Expansion = {
       }
     },
   },
-  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks, ...CHICKEN_MODULE.marks, ...SLENDER_MODULE.marks],
+  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks, ...CHICKEN_MODULE.marks, ...SLENDER_MODULE.marks, ...EEL_MODULE.marks],
   /*
    * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
    * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
@@ -189,10 +195,14 @@ export const CONTAINMENT: Expansion = {
     '**回归**：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。 <!-- unlock: -->',
     '## 不灭孽蜥 <!-- unlock: -->',
     '**适应**：死亡后**血量翻倍**原地复活，并变得更加强大。 <!-- unlock: -->',
+    '## 巨型海鳗 <!-- unlock: -->',
+    '**记忆修改光环**：半径 3 格。巨型海鳗每个回合开始时，光环内非收容物单位的阵营随机变成现存的另一个非收容物阵营、或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。 <!-- unlock: -->',
+    '**恐惧光环**：半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。 <!-- unlock: -->',
+    '**超速恢复**：每个自己方回合开始时回满血；死亡时原地满血复活。 <!-- unlock: -->',
   ],
-  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, ...CHICKEN_MODULE.abilities, ...SLENDER_MODULE.abilities, SUPER_SENSE_ABILITY],
-  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units, ...CHICKEN_MODULE.units, ...SLENDER_MODULE.units],
-  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi, ...CHICKEN_MODULE.unitAi, ...SLENDER_MODULE.unitAi],
+  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, ...CHICKEN_MODULE.abilities, ...SLENDER_MODULE.abilities, ...EEL_MODULE.abilities, SUPER_SENSE_ABILITY],
+  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units, ...CHICKEN_MODULE.units, ...SLENDER_MODULE.units, ...EEL_MODULE.units],
+  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi, ...CHICKEN_MODULE.unitAi, ...SLENDER_MODULE.unitAi, ...EEL_MODULE.unitAi],
   /*
    * 规则书「涂黑」的解锁表（2026-12-19）：哪条规则、哪个词条要通关哪一关才显示。
    * 全写在 `./manual-unlocks.ts` 里——核心规则只认识"条件不满足就涂黑"。

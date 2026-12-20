@@ -659,7 +659,10 @@ export function fireUnitSpawnedForNew(s: GameState): void {
  */
 export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string, seatKey?: string): PlayerId | null {
   const c = (unit.custom ??= {});
-  if (typeof c['containment:seat'] === 'string') return c['containment:seat'] as PlayerId;
+  if (typeof c['containment:seat'] === 'string') {
+    markContainmentSeat(s, c['containment:seat'] as PlayerId);
+    return c['containment:seat'] as PlayerId;
+  }
   const seatId = seatKey ?? `@${unit.type}`;
   let seat = seatsOf(s).find((p) => p === seatId);
   if (!seat) {
@@ -676,9 +679,19 @@ export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string, se
       return null;
     }
   }
+  markContainmentSeat(s, seat);
   unit.owner = seat;
   c['containment:seat'] = seat;
   return seat;
+}
+
+/** 给收容物席位打标记（2026-12-20 用户定）：`seat.custom['containment:seat'] = true`。
+ *  记忆修改光环按席位自己报的标记跳过收容物阵营（不再硬编码"哪些阵营是收容物"）。 */
+function markContainmentSeat(s: GameState, seatId: PlayerId): void {
+  const seat = s.seats?.find((x) => x.id === seatId);
+  if (!seat) return;
+  if (seat.custom?.['containment:seat'] === true) return;
+  seat.custom = { ...(seat.custom ?? {}), 'containment:seat': true };
 }
 
 function nameOfUnitType(s: GameState, type: string): string {
@@ -1330,6 +1343,7 @@ export function addSeat(s: GameState, init: SeatInit = {}): { seat: PlayerId; st
   seats.push({
     id, controller, priority, team: init.team ?? id, color: init.color,
     ...(init.state && init.state !== 'active' ? { state: init.state } : {}),
+    ...(init.custom ? { custom: { ...init.custom } } : {}),
   });
   s.seats = seats;
 
@@ -3851,6 +3865,34 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
     return out;
   };
 
+  /*
+   * 走进 (nx,ny) 这一步的基础步耗（2026-12-20 用户定，放宽到任意 n×n）：
+   *   · 1×1 不变：只看落脚那一格（stepCostInto 原样）；
+   *   · n×n（n>1）：这一步**进入**的 n² 格各自地形步耗的**平均值，向上取整**。
+   *     "进入的格子" = 新的 n×n 覆盖格（同层地形），不再只看锚点。
+   *     水军 / 飞行 / 空中 / 穿墙这类本来就每格 1 步的，平均后还是 1；
+   *     地面单位经过丘陵、爬坡时按覆盖格平均。
+   *     陆地步耗用 stepCostBetween（没有来处的静态价），避免"锚点那一格"的坡被算 n² 遍。
+   *     moveCost / moveCostMul 钩子仍作用在平均后的这一步上（调用方照旧）。
+   */
+  const stepBaseCost = (curIdx: number, nx: number, ny: number): { cost: number; terrain: Terrain } => {
+    const anchorTile = tileAtOn(s0, board, nx, ny) ?? s0.tiles[0]!;
+    const anchorTerrain = waterUnit ? anchorTile.terrain : surfaceTerrain(anchorTile);
+    if (n === 1) {
+      return { cost: stepCostInto(s, unit, curIdx, idxOn(s0, board, nx, ny), { waterUnit, flyer: flyer || air }), terrain: anchorTerrain };
+    }
+    if (waterUnit || flyer || air) return { cost: 1, terrain: anchorTerrain };
+    let sum = 0;
+    let count = 0;
+    for (const c of cellsAt(nx, ny)) {
+      const ft = tileAtOn(s0, board, c.x, c.y);
+      sum += stepCostBetween(s, null, waterUnit ? ft?.terrain ?? anchorTerrain : surfaceTerrain(ft ?? anchorTile));
+      count += 1;
+    }
+    if (count === 0) return { cost: 99, terrain: anchorTerrain };
+    return { cost: Math.ceil(sum / count), terrain: anchorTerrain };
+  };
+
   /**
    * 地形与城市：四格全部合规才算过。
    *
@@ -3937,13 +3979,14 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
       // （重甲难行 ×2）。三步走而不是一步算出来，是因为穿林和重甲难行都挂在
       // 同一格上时，先减半再翻倍才是玩家预期的那个数。
       //
-      // 多格单位按**锚点那一格**付账：四格取最大或取和，都会让"贴着岸横挪一格"
-      // 在玩家眼里突然贵一倍，而界面上高亮的正是锚点格。口径跟肉眼一致优先。
+      // 多格单位（n×n）：基础步耗取**新进入的 n² 格**地形价的平均、向上取整
+      // （见上面 stepBaseCost）；1×1 仍是原来那一格。界面上高亮的还是锚点格。
       // 空中层一律 1 步：它连高山都过得去（见 terrainOk），没理由在那上面
       // 按地形的 99 点收费。写成 `flyer || air` 而不是只写 flyer，是因为
       // 这两件事本来就该分家：一只鹰能掠水但爬不了山，飞机两样都能。
-      let stepCost = stepCostInto(s, unit, cur.i, idxOn(s0, board, nx, ny), { waterUnit, flyer: flyer || air });
-      const moveCtx = { state: s, unit, def, terrain: waterUnit ? tile.terrain : surfaceTerrain(tile), cost: stepCost };
+      const baseStep = stepBaseCost(cur.i, nx, ny);
+      let stepCost = baseStep.cost;
+      const moveCtx = { state: s, unit, def, terrain: baseStep.terrain, cost: stepCost };
       for (const h of hooks) {
         if (!h.moveCost) continue;
         const over = h.moveCost(moveCtx);
@@ -4103,6 +4146,14 @@ export function threatTiles(
  * 消耗动作——想真的断掉这条路，还是得把部队压到桥边。
  */
 export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
+  /*
+   * 被恐惧光环吓到的单位这回合不能攻击（含反击，2026-12-20 巨型海鳗）。
+   * 追击（主动）那头另有 canAttackTarget 钩子拦；反击不走那里，所以在这里兜一道。
+   */
+  for (const h of hooksOfUnit(s, attacker)) {
+    const why = h.canAttackTarget?.({ state: s, unit: attacker, target });
+    if (why) return false;
+  }
   /*
    * 不同图上的两个单位，哪怕坐标在纸上"挨着"，也是隔着一个天空的。
    *
@@ -7564,6 +7615,7 @@ function doAttack(
     !noCounter &&
     defender.hp > 0 &&
     defender.countersLeft > 0 &&
+    !hooksOfUnit(s, defender).some((h) => h.canAttackTarget?.({ state: s, unit: defender, target: attacker })) &&
     !underConstruction(defender) &&
     // 看不见的东西没法还手。挨了远程冷枪、连人影都没看见，不该凭空反击；
     // 潜行/潜航/隐身那一发之所以能白打，靠的正是这条。

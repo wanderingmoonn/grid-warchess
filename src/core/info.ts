@@ -329,7 +329,7 @@ export function describeUnit(
     );
   }
   if ((def.footprint ?? 1) > 1) {
-    lines.push('占地 2×2 ，锚点在左上角。');
+    lines.push(`占地 ${def.footprint}×${def.footprint}，锚点在左上角。`);
   }
   if (def.garrison) {
     lines.push(

@@ -2041,7 +2041,7 @@ export const EXPANSIONS: Expansion[] = [
           [0, -1],
         ];
         const w = earthW(state);
-        const spanOf = (type: string): number => (state.unitTypes[type]?.footprint === 2 ? 2 : 1);
+        const spanOf = (type: string): number => { const fp = state.unitTypes[type]?.footprint; return typeof fp === 'number' && fp >= 1 ? fp : 1; };
 
         /*
          * 谁是"四周相邻"，要按**这个单位实际占的那几格**算，不能按它的锚点算。

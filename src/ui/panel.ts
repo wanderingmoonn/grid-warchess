@@ -1971,7 +1971,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                    ? `建造 ${need} 点 · 当回合完工`
                    : `建造 ${need} 点 · 施工 ${Math.ceil(need / power)} 回合`,
                );
-               if ((b.footprint ?? 1) > 1) mods.push('占 2×2');
+               if ((b.footprint ?? 1) > 1) mods.push(`占 ${b.footprint}×${b.footprint}`);
                if (b.garrison) mods.push('可驻军');
                const tagLine = (mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag)
                  + (costMult > 1.001 ? ` · 本局涨价 ×${costMult.toFixed(2).replace(/\.?0+$/, '')}` : '');

@@ -507,6 +507,7 @@ import { run as runElder } from './tests/packs/elder.test.ts';
 import { run as runLizard } from './tests/packs/lizard.test.ts';
 import { run as runChicken } from './tests/packs/chicken.test.ts';
 import { run as runSlender } from './tests/packs/slender.test.ts';
+import { run as runEel } from './tests/packs/eel.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
@@ -27461,6 +27462,7 @@ runElder();
 runLizard();
 runChicken();
 runSlender();
+runEel();
 runContainmentManual();
   runRoguelike();
 
