@@ -250,6 +250,112 @@
   height: 16px;
 }
 
+/* 左侧主按钮列里的「继续上一局」：醒目暖金描边 + 回合角标 */
+.title-resume {
+  order: -1;
+  height: 50px;
+  border-color: color-mix(in srgb, var(--ok) 58%, var(--line));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 12%, var(--panel)), var(--panel));
+}
+.title-resume:hover:not(:disabled) {
+  border-color: var(--ok);
+  color: var(--ok-deep);
+}
+.title-resume-meta {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok-deep);
+}
+
+/* ============================================================
+ * 深色主题（[data-ui='modern']）首页精修
+ * 压暗柔化 3D 沙盘、消除亮色 --counter-face / 刺眼白边，融合夜战沙盘氛围
+ * ============================================================ */
+[data-ui='modern'] .title-world-canvas {
+  filter: brightness(0.62) contrast(1.10) saturate(0.84);
+}
+[data-ui='modern'] .title-scrim {
+  background:
+    linear-gradient(
+      100deg,
+      #0e1218 0%,
+      rgba(14, 18, 24, 0.96) 24%,
+      rgba(14, 18, 24, 0.80) 39%,
+      rgba(14, 18, 24, 0.34) 58%,
+      rgba(14, 18, 24, 0.14) 100%
+    ),
+    radial-gradient(
+      ellipse 90% 84% at 62% 50%,
+      transparent 52%,
+      rgba(6, 9, 14, 0.65) 100%
+    );
+}
+[data-ui='modern'] .title-name {
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.72);
+}
+[data-ui='modern'] .title-seal {
+  border-color: var(--team-a);
+  background: rgba(224, 106, 97, 0.14);
+}
+[data-ui='modern'] .title-btn {
+  border-color: var(--line-strong);
+  background: rgba(25, 31, 40, 0.88);
+  color: var(--text);
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+[data-ui='modern'] .title-btn:hover:not(:disabled) {
+  border-color: var(--brand-ink);
+  background: rgba(34, 42, 54, 0.96);
+  color: var(--brand-ink);
+}
+[data-ui='modern'] .title-btn.primary {
+  border-color: color-mix(in srgb, var(--a) 65%, #000);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--a-fill) 95%, #fff), var(--a-fill));
+  color: #fff;
+  box-shadow: 0 10px 26px -8px rgba(47, 110, 168, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+[data-ui='modern'] .title-btn.primary:hover:not(:disabled) {
+  color: #fff;
+  border-color: var(--a);
+}
+[data-ui='modern'] .title-expedition {
+  border-color: color-mix(in srgb, var(--brand-ink) 48%, var(--line));
+  background: linear-gradient(90deg, rgba(213, 183, 138, 0.14), rgba(25, 31, 40, 0.90));
+}
+[data-ui='modern'] .title-resume {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  background: linear-gradient(90deg, rgba(85, 181, 150, 0.16), rgba(25, 31, 40, 0.90));
+}
+[data-ui='modern'] .title-resume:hover:not(:disabled) {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+[data-ui='modern'] .title-resume-meta {
+  background: rgba(85, 181, 150, 0.18);
+  color: var(--ok);
+}
+[data-ui='modern'] .title-bgm-toggle {
+  border-color: var(--line-strong);
+  background: rgba(25, 31, 40, 0.82);
+  color: var(--text-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+[data-ui='modern'] .title-bgm-toggle:hover {
+  border-color: var(--brand-ink);
+  color: var(--text);
+  background: rgba(34, 42, 54, 0.95);
+}
+[data-ui='modern'] .title-tools-menu {
+  border-color: var(--line-strong);
+  background: rgba(25, 31, 40, 0.96);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.58);
+}
+
 /* 低打扰辅助文字链 */
 .title-links {
   margin-top: 26px;
@@ -314,51 +420,6 @@
   background: var(--surface-hl);
   color: var(--a);
   border-bottom: 0;
-}
-
-/* 有存档时：右下角悬浮精致的「继续上一局」战局卡 */
-.title-resume-dock {
-  align-self: flex-end;
-  margin-bottom: 44px;
-  width: 280px;
-}
-.title-visual {
-  padding: 14px 16px;
-  border: 1px solid var(--counter-edge);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 16px 36px -14px rgba(36, 33, 28, 0.28);
-  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
-}
-.title-resume {
-  width: 100%;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.title-resume:hover {
-  border-color: var(--a);
-  transform: translateY(-2px);
-  box-shadow: 0 22px 42px -14px rgba(36, 33, 28, 0.34);
-}
-.title-visual-head,
-.title-visual-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-}
-.title-resume .title-visual-head strong {
-  color: var(--a);
-  font-size: var(--fs-md);
-}
-.title-resume .title-sandtable-match {
-  margin: 10px auto;
-  transform: none;
 }
 
 /* 左下角极简版本水印 */
