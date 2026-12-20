@@ -21,6 +21,8 @@ import { seatsOf } from './types.ts';
 import type { ManualUnlocks } from './manual-lock.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
+import { setTerrainOwnerLabel } from './terrain-defs.ts';
+import { registerTerrainDefs } from './terrain-defs.ts';
 import type { PlanetSpec } from './types.ts';
 import type { 
   ResourceCost,
@@ -2224,6 +2226,17 @@ export const EXPANSIONS: Expansion[] = [
   CONTAINMENT,
 ];
 
+/*
+ * 扩展地形定义统一登记（2026-12-20，R1 / A 步）：以前只有 `space-age.ts`
+ * 在模块顶层自己调一次 `registerTerrainDefs`（其它包没调，于是深水/阴影乱流
+ * 只能写死在核心）。现在在注册表这里扫一遍，所有扩展的 `terrainDefs`
+ * 都登记进来——谁写了 `terrainDefs`，谁的地形就自动被工具、界面、规则书按
+ * 全表认识（真正影响对局的仍是 `terrainTableFor(expansionIds)`）。
+ */
+for (const e of EXPANSIONS) {
+  if (e.terrainDefs && e.terrainDefs.length > 0) registerTerrainDefs(e.terrainDefs);
+}
+
 /**
  * 合并过的旧扩展 id → 现在那个包的 id。
  *
@@ -2565,3 +2578,10 @@ export function unitSourceIdOf(id: string): string | null {
 for (const e of EXPANSIONS) {
   for (const r of e.resources ?? []) registerResourceName(r);
 }
+
+/*
+ * 地形归属标签（2026-12-20，R1 / A 步）：`resolveTerrainId` 的警告要说出
+ * 「这个地形属于哪个包」，以前在 `terrain-defs.ts` 里写死「太空 / 海战 / 修真」
+ * 三目。现在由这里把查询注入进去：扩展 id → 中文包名（`space-age` → 太空时代）。
+ */
+setTerrainOwnerLabel((owner) => expansionById(owner)?.name ?? owner);

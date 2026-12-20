@@ -16860,7 +16860,7 @@ test('地形定义：每种地形一条记录，没有"填不出来只能填 0"�
   assert.equal(core.length, 13, `核心地形应该是 13 种，实际 ${core.length}`);
   assert.equal(TERRAIN_DEFS.void.owner, 'core', '虚空归核心（兜底值）');
   for (const t of ['regolith', 'crater', 'deck', 'wreck']) {
-    assert.equal(TERRAIN_DEFS[t].owner, 'space', `${t} 该归太空包`);
+    assert.equal(TERRAIN_DEFS[t].owner, 'space-age', `${t} 该归太空包`);
   }
   assert.equal(TERRAIN_DEFS.deep.owner, 'naval');
   assert.equal(TERRAIN_DEFS.shadow.owner, 'cultivation');

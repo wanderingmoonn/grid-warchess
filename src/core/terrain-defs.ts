@@ -50,8 +50,38 @@ import type { Terrain } from './types.ts';
  */
 export type BoardTag = 'earth' | 'moon' | 'station' | 'shadow' | 'sea';
 
-/** 这种地形归谁：`core` = 本体；其余是扩展/星球的 id */
-export type TerrainOwner = 'core' | 'space' | 'naval' | 'cultivation';
+/**
+ * 这种地形归谁：`core` = 本体；其余是**扩展 id 字符串**（`'space-age'`、`'naval'`、
+ * `'cultivation'`、`'containment'`…）。
+ *
+ * 2026-12-20（R1 / A 步）从「`'core' | 'space' | 'naval' | 'cultivation'` 枚举」
+ * 放开成字符串：新增一个带地形的扩展不用改核心类型。`terrainTableFor` 按
+ * `expansionIds` 过滤时也只认这个字符串，不再写死 `owner === 'space'`。
+ */
+export type TerrainOwner = string;
+
+/**
+ * 这个「归谁」的名字，给人看的。
+ *
+ * `'core'` → 本体；其余是扩展 id——查 `expansionById(owner)?.name` 拿中文包名，
+ * 查不到就原样返回 id。2026-12-20（R1 / A 步）起不再写「owner === 'space' ? 太空 : …」
+ * 那串三目（加第四个包就得回来补一条）。
+ *
+ * 用动态 import 的方式拿 `expansionById` 会成环，所以这里只做一个最小回答：
+ * 需要包名的地方（`resolveTerrainId` 的警告）由 `terrain-defs.ts` 调用方不依赖
+ * 扩展表——这里直接写一个查表函数，由 `expansions.ts` 在模块底部注入
+ * （`setOwnerLabel`）。见文件底部「归属标签」一节。
+ */
+let ownerLabel: (owner: string) => string = (owner) => owner;
+
+/** 让 `expansions.ts` 在加载后调用：注入「扩展 id → 中文包名」的查询 */
+export function setTerrainOwnerLabel(fn: (owner: string) => string): void {
+  ownerLabel = fn;
+}
+
+function ownerLabelOf(owner: TerrainOwner): string {
+  return owner === 'core' ? '本体' : ownerLabel(owner);
+}
 
 export interface TerrainDef {
   /** 地形 id（就是 `Terrain` 里的那个字符串） */
@@ -280,50 +310,19 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
 ];
 
 /**
- * 扩展/星球名下的地形（这一批只是登记，数值仍在原地）。
+ * 扩展地形定义**全部归各自的扩展包**（2026-12-20，收容物多样化重构 R1 / A 步）：
+ *   · `deep` 深水   → 海军包 `NAVAL.terrainDefs`（`naval-packs.ts`）
+ *   · `shadow` 阴影乱流 → 修真包 `CULTIVATION_PACK.terrainDefs`（`cultivation-packs.ts`）
+ *   · 太空包四种      → `SPACE_AGE.terrainDefs`（`space/space-age.ts`）
  *
- * 步 7 会把它们连同数值一起搬进各自的包（`space/moon.ts`、`space/station.ts`、
- * 海战包、修真包）。现在写在这里是为了让**归属**有唯一一份答案——
- * 归属清单在 `docs/PLAN-TERRAIN-STEPS.md`，这里是可以被代码读的那一份。
+ * 以前这里还留着一张 `FOREIGN_TERRAIN_DEFS`（把 deep / shadow 写死在核心）——
+ * 已删。核心只认 `CORE_TERRAIN_DEFS`（13 种），扩展地形由扩展在模块加载时
+ * 通过 `registerTerrainDefs` 送进来，或者由 `terrainTableFor(expansionIds)`
+ * 按「这一局开的扩展」并表（同样走 `registerTerrainDefs` 的登记）。
+ *
+ * 归属靠 `TerrainDef.owner` 字符串：`'core'` 或扩展 id（如 `'space-age'`、`'naval'`）。
  */
-export const FOREIGN_TERRAIN_DEFS: readonly TerrainDef[] = [
-  {
-    id: 'deep',
-    name: '深水',
-    cost: 99,
-    def: 0,
-    height: 0,
-    vision: 0,
-    char: 'D',
-    note: '外海，难以架桥。',
-    boards: ['earth', 'sea'],
-    owner: 'naval',
-    surface: true,
-  },
-  {
-    id: 'shadow',
-    name: '阴影乱流',
-    cost: 2,
-    def: 0,
-    height: 0,
-    vision: 0,
-    /*
-     * 字符是 `?`：`s` 已经被浅流占了。
-     *
-     * 2026-12-03 收表时发现阴影乱流和浅流**共用 `s`**——原来的字符表里
-     * shadow 排第一，于是"字符 → 地形"那张反查表最后被浅流覆盖，
-     * 阴影乱流的字符等于失效（导出一张阴面图会变成一片浅滩）。
-     * 阴面整张图都是同一种地形、也从不导出，所以一直没暴露。
-     */
-    char: '?',
-    note: '世界阴面唯一的地貌：站上去每回合被撕掉一段血。',
-    boards: ['shadow'],
-    owner: 'cultivation',
-    surface: true,
-  },
-];
 
-/** 全部地形的定义，按 id 索引 */
 /**
  * 扩展贡献的地形定义登记处。
  *
@@ -352,7 +351,7 @@ export function registerTerrainDefs(defs: readonly TerrainDef[]): void {
 
 function buildTerrainDefs(): Readonly<Record<Terrain, TerrainDef>> {
   const out = {} as Record<Terrain, TerrainDef>;
-  for (const d of [...CORE_TERRAIN_DEFS, ...FOREIGN_TERRAIN_DEFS]) out[d.id] = d;
+  for (const d of CORE_TERRAIN_DEFS) out[d.id] = d;
   for (const d of EXTENSION_TERRAIN_DEFS.values()) out[d.id] = d;
   return out;
 }
@@ -423,29 +422,22 @@ export function terrainDefView<K extends 'height' | 'vision'>(
 export type TerrainTable = Readonly<Record<string, TerrainDef>>;
 
 /**
- * 拼出这一局的地形表。
+ * 拼出这一局的地形表：**核心 13 种 + 这一局开的扩展带来的**。
  *
- * 现在**基础包就是全部**（19 种都在 `TERRAIN_DEFS` 里）——这一批还没搬包，
- * 所以"来源"这一层暂时是空的。等步 7 把月壤搬进太空包，这里就会变成
- * "核心 13 种 + 开了太空包才有月壤"，调用点不用改。
+ * 2026-12-20（R1 / A 步）：过滤条件从「`owner === 'space'` 且 id 以 space 开头」
+ * 改成「`TerrainDef.owner` 等于这个扩展 id」。`terrainDefs` 由各扩展在模块
+ * 加载时通过 `registerTerrainDefs` 登记（见 `Expansion.terrainDefs`）。
  *
- * 结构先立起来的理由：**加星球的时候，这一点必须已经成立**——火星的地形
- * 只该在火星图上有，不该因为读者开了什么包而变化。
+ * 这里刻意**不 import expansions.ts**（会成环）。调用方把 `expansionIds`
+ * 交进来，谁的 id 在 `expansionIds` 里、且登记过定义，就并进来。
+ * 归属靠 `owner` 字符串（核心 = `'core'`，扩展 = 扩展 id）。
  */
 export function terrainTableFor(expansionIds: readonly string[] = []): TerrainTable {
   const out: Record<string, TerrainDef> = {};
-  for (const d of [...CORE_TERRAIN_DEFS, ...FOREIGN_TERRAIN_DEFS]) out[d.id] = d;
-  /*
-   * 扩展带来的：问注册表，不是问"谁 import 过"。
-   *
-   * 这里刻意**不 import expansions.ts**（会成环）：调用方把 `expansionIds`
-   * 交进来，扩展的定义已经通过 `registerTerrainDefs` 登记在这个文件里了。
-   * 谁的 id 在 `expansionIds` 里、并且登记过定义，就并进来。
-   */
-  for (const id of expansionIds) {
-    for (const d of EXTENSION_TERRAIN_DEFS.values()) {
-      if (d.owner === 'space' && id.startsWith('space')) out[d.id] = d;
-    }
+  for (const d of CORE_TERRAIN_DEFS) out[d.id] = d;
+  const on = new Set(expansionIds);
+  for (const d of EXTENSION_TERRAIN_DEFS.values()) {
+    if (on.has(d.owner)) out[d.id] = d;
   }
   return out;
 }
@@ -469,7 +461,7 @@ export function resolveTerrainId(
   if (table[id]) return id as Terrain;
   const known = (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[id];
   const msg = known
-    ? `地形「${known.name}」属于 ${known.owner === 'space' ? '太空' : known.owner === 'naval' ? '海战' : '修真'}，这一局没带它——按「虚空」处理（不可通行）`
+    ? `地形「${known.name}」属于「${ownerLabelOf(known.owner)}」，这一局没带它——按「虚空」处理（不可通行）`
     : `不认识的地形名「${id}」——按「虚空」处理（不可通行）`;
   onWarn?.(msg);
   return 'void';

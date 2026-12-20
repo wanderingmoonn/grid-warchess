@@ -109,6 +109,28 @@ export const CULTIVATION_PACK: Expansion = {
   aiGoals: CULTIVATION_AI_GOALS,
   // 法术留下的场（火海、刀山）。引擎负责可见性与次数，见 cultivation/spell-marks.ts
   marks: CULTIVATION_MARK_KINDS,
+  /*
+   * 阴影乱流的定义归修真包（2026-12-20，R1 / A 步：以前写死在核心的
+   * `FOREIGN_TERRAIN_DEFS`）。`owner` 用扩展 id `'cultivation'`。
+   *
+   * 字符是 `?`：`s` 已经被浅流占了（2026-12-03 收表时发现的冲突，见
+   * 原 `FOREIGN_TERRAIN_DEFS` 注释）。
+   */
+  terrainDefs: [
+    {
+      id: 'shadow',
+      name: '阴影乱流',
+      cost: 2,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: '?',
+      note: '世界阴面唯一的地貌：站上去每回合被撕掉一段血。',
+      boards: ['shadow'],
+      owner: 'cultivation',
+      surface: true,
+    },
+  ],
   units: [
     CULTIVATOR, 
     SWORD_CULTIVATOR, 

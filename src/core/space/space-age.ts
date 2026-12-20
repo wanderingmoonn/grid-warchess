@@ -83,7 +83,6 @@ import {
   tickStationTravel,
 } from './station.ts';
 import type { Expansion, UnitActionOption } from '../expansions.ts';
-import { registerTerrainDefs } from '../terrain-defs.ts';
 import { MOON_BOARD, MOON_PLANET, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
 import { boardIdOf } from '../board.ts';
 import {
@@ -256,7 +255,7 @@ export const SPACE_AGE: Expansion = {
       char: 'r',
       note: '月球表面最常见的地形，开阔、没有掩护。',
       boards: ['moon'],
-      owner: 'space',
+      owner: 'space-age',
       surface: true,
     },
     {
@@ -269,7 +268,7 @@ export const SPACE_AGE: Expansion = {
       char: 'c',
       note: '坑缘的碎石坡，能挡一点，但要爬上去。',
       boards: ['moon'],
-      owner: 'space',
+      owner: 'space-age',
       surface: true,
     },
     {
@@ -282,7 +281,7 @@ export const SPACE_AGE: Expansion = {
       char: '_',
       note: '空间站铺好的地板。舱段和人都站在这里。',
       boards: ['station'],
-      owner: 'space',
+      owner: 'space-age',
       surface: false,
     },
     {
@@ -295,7 +294,7 @@ export const SPACE_AGE: Expansion = {
       char: '%',
       note: '被机械臂剪烂的甲板。还能走人、还能从旁边接着铺，但站不住建筑；修复要走「扩建甲板」。',
       boards: ['station'],
-      owner: 'space',
+      owner: 'space-age',
       surface: false,
     },
   ],
@@ -1049,14 +1048,10 @@ export const SPACE_AGE: Expansion = {
 };
 
 /*
- * 2026-12-03 步 7：把这个包的地形定义交给核心。
- *
- * 放在模块顶层**立即执行**，而不是等"开包时再登记"：这样只要这个模块被加载过，
- * 全表（`TERRAIN_DEFS`）里就有这四种，工具、规则书、界面都能按全表工作；
- * 而**真正影响对局的**是 `terrainTableFor(expansionIds)`——它只把
- * "这一局真开了太空包"的那几条并进去。
+ * 这个包的地形定义交给核心（2026-12-03 步 7 本来在这里手动调
+ * `registerTerrainDefs`；2026-12-20 R1 / A 步起改由 `expansions.ts` 的
+ * 注册表统一扫 `EXPANSIONS` 的 `terrainDefs`，这里不再手动登记）。
  *
  * `void` 不在这里：它是核心地形（"查不到归属"的兜底值）。
  */
-registerTerrainDefs(SPACE_AGE.terrainDefs ?? []);
 

@@ -1763,6 +1763,30 @@ export const NAVAL: Expansion = {
     })),
   ],
   terrains: ['deep'],
+  /*
+   * 深水的定义归海军包（2026-12-20，R1 / A 步：以前写死在核心的
+   * `FOREIGN_TERRAIN_DEFS`，现在搬回这里——核心不再认识 deep）。
+   *
+   * 注意 `owner` 用的是**扩展 id** `'naval'`（`NAVAL.id`）：`terrainTableFor`
+   * 按这个字符串把「这一局开了海军包」的深水并进本局地形表；没开海军包的
+   * 对局读到深水会按 `void` 兜底 + 警告。`registerTerrainDefs` 的登记在
+   * `expansions.ts` 统一做（见 §C 步）。
+   */
+  terrainDefs: [
+    {
+      id: 'deep',
+      name: '深水',
+      cost: 99,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: 'D',
+      note: '外海，难以架桥。',
+      boards: ['earth', 'sea'],
+      owner: 'naval',
+      surface: true,
+    },
+  ],
   afterTerrain: deepenWater,
   hooks: {
     /** 开局：会架桥的工程兵多会一样东西——修造船设施（两代的船台一起给） */
