@@ -25,7 +25,8 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 skills/sky-step.ts 顶部）。
  * 需要宗门/藏经阁的 id 时从 `identity.ts` 取。
  */
-import type { GameState, PlayerId, Unit } from '../types.ts';
+import type { GameState, ItemDef, PlayerId, Unit } from '../types.ts';
+import { itemsOf } from '../items.ts';
 import type { SkillDef } from '../types.ts';
 import { distBetweenUnits } from '../query.ts';
 import { resOf } from '../resources.ts';
@@ -515,6 +516,106 @@ export function knownSpells(u: Unit): SkillDef[] {
   return (u.extraSkills ?? []).filter((sk) => !!spellOf(sk.id));
 }
 
+// ── 藏书（R3 物品层 · F 步，2026-12-20）──────────────────────────────
+//
+// 用户口径：研发成功 = 产出一件「藏书」放进贴着宗门的藏经阁的背包（`book` 槽，
+// 书架容量 `LIBRARY_BOOK_SLOTS`）；不再记在阵营账上（`state.researched` 停用）。
+// 修士「学法术」= 走到**有这本书的藏经阁贴着的宗门大殿旁边**，站在那贴着的
+// 那圈格子上（读藏的宗门大殿相邻或重合）——书在藏经阁里也在宗门大殿旁边
+// （藏经阁必须贴宗门才生效，所以殿旁边就是阁旁边）。
+// 也可以把书从藏经阁「取」进自己背包（随身带着也算会）；放下来/丢地上就没用，
+// 别人能捡。法术位：书在藏经阁/地上的不算，在自己背包里的算（`book` 槽上限
+// = `spellSlotsOf`）。
+
+/** 藏书物品的 id：`book:<法术 skill id>` */
+export function bookItemId(skillId: string): string {
+  return `book:${skillId}`;
+}
+
+/** 从藏书物品 id 拆回法术 skill id（不是藏书 → null） */
+export function spellIdOfBook(itemId: string): string | null {
+  if (!itemId.startsWith('book:')) return null;
+  const id = itemId.slice('book:'.length);
+  return spellOf(id) ? id : null;
+}
+
+/** 这一门法术的「藏书物品」定义（由法术派生：`slot:'book'`、`passive`、带上就学会） */
+export function bookItemDef(sp: SpellDef): ItemDef {
+  return {
+    id: bookItemId(sp.skill.id),
+    name: `《${sp.skill.name}》`,
+    summary: `藏书记载法术「${sp.skill.name}」：带在身上即可学会；放在藏经阁里供修士研读。`,
+    owner: 'cultivation',
+    slot: 'book',
+    activate: 'passive',
+    visible: 'always',
+    onDropOnDeath: true,
+  };
+}
+
+/** 全部藏书物品定义（挂在修真扩展的 `Expansion.items` 里） */
+export const BOOK_ITEMS: ItemDef[] = SPELLS.map(bookItemDef);
+
+/** 某一方**所有**的藏书（己方藏经阁书架上 + 己方修士/单位背包里的）——研发过没有 = 有没有这本书 */
+export function booksOf(s: GameState, owner: PlayerId): string[] {
+  const out: string[] = [];
+  for (const u of s.units) {
+    if (u.owner !== owner) continue;
+    for (const it of itemsOf(u)) {
+      if (it.slot === 'book') out.push(it.id);
+    }
+  }
+  return out;
+}
+
+/** 这一方研发过这门法术没有：舰队范围内（己方任何单位背包/藏经阁）有这本书 */
+export function isResearched(s: GameState, owner: PlayerId, spellId: string): boolean {
+  return booksOf(s, owner).includes(bookItemId(spellId));
+}
+
+/** 这一方已研发的法术（按本方所有藏书物品，重名只记一次） */
+export function researchedOf(s: GameState, owner: PlayerId): string[] {
+  const ids: string[] = [];
+  for (const book of booksOf(s, owner)) {
+    const sp = spellIdOfBook(book);
+    if (sp && !ids.includes(sp)) ids.push(sp);
+  }
+  return ids;
+}
+
+/** 某一方的书架：生效中的藏经阁（`book` 槽容量 = `LIBRARY_BOOK_SLOTS`） */
+export function libraryBookShelf(s: GameState, lib: Unit): { used: number; cap: number } {
+  const cap = s.unitTypes[lib.type]?.slots?.book ?? 0;
+  const used = itemsOf(lib).filter((it) => it.slot === 'book').length;
+  return { used, cap };
+}
+
+/**
+ * 这一方的某本藏书此刻在哪：
+ *   · `'library'`：在己方藏经阁书架上；
+ *   · `'held'`：在某个人（修士/其他单位）背包里；
+ *   · `null`：没了（被丢地上/被拿走…… 地上掉落的不算"在某人手里"）。
+ */
+export function bookLocation(s: GameState, owner: PlayerId, spellId: string): 'library' | 'held' | null {
+  const id = bookItemId(spellId);
+  for (const u of s.units) {
+    if (u.owner !== owner) continue;
+    if (!itemsOf(u).some((it) => it.id === id)) continue;
+    if (s.unitTypes[u.type]?.id === UNIT_IDS.SCRIPTURE_PAVILION) return 'library';
+    return 'held';
+  }
+  return null;
+}
+
+/** 这一方的某一座生效中的藏经阁里有没有这本书 */
+export function libraryHoldingBook(s: GameState, owner: PlayerId, spellId: string): Unit | null {
+  const id = bookItemId(spellId);
+  for (const lib of activeLibrariesOf(s, owner)) {
+    if (itemsOf(lib).some((it) => it.id === id)) return lib;
+  }
+  return null;
+}
+
 /**
  * 这座"配楼"（藏经阁 / 静心阁）现在算不算生效：必须贴着**自家**宗门。
  *
@@ -582,20 +683,6 @@ export function spellSlotsOf(u: Unit): number {
 }
 
 /**
- * 这一方**已研发**的法术（阵营级）。
- *
- * 存在 `state.researched[玩家]` 里：研发是阵营能力，本方所有藏经阁通用，
- * 换一座宗门不该从零开始。
- */
-export function researchedOf(s: GameState, owner: PlayerId): string[] {
-  return (s.researched ?? {})[owner] ?? [];
-}
-
-export function isResearched(s: GameState, owner: PlayerId, spellId: string): boolean {
-  return researchedOf(s, owner).includes(spellId);
-}
-
-/**
  * 这一方能研发几门法术：`0 + 2 × 生效中的藏经阁`。
  *
  * 藏经阁必须贴着自家宗门才算生效（见 `libraryIsActive`），
@@ -619,7 +706,9 @@ export function researchCostOf(spell: SpellDef): number {
 export function researchProblem(s: GameState, owner: PlayerId, spell: SpellDef): string | null {
   if (isResearched(s, owner, spell.skill.id)) return `已经研发过「${spell.skill.name}」`;
   const cap = researchCapOf(s, owner);
-  const used = researchedOf(s, owner).length;
+  /* 占用 = 这一方手里的藏书总数（书架 + 随身），和原来"研发额度"的口径一致 */
+  const used = booksOf(s, owner).length;
+  if (cap <= 0) return '缺少藏经阁';
   if (used >= cap) {
     /*
      * 理由要短（2026-11-20 实机反馈）。
@@ -629,8 +718,15 @@ export function researchProblem(s: GameState, owner: PlayerId, spell: SpellDef):
      * 怎么办其实面板上写得更清楚（「本方研发 0 / 0（藏经阁 0 × 2）」），
      * 这里只需要回答"为什么按不了"。
      */
-    return cap <= 0 ? '缺少藏经阁' : `额度已满 ${used}/${cap}`;
+    return `额度已满 ${used}/${cap}`;
   }
+  /* 还要有地方放：生效中的藏经阁里得有一个空书架格（研发出来的书直接进书架） */
+  const shelves = activeLibrariesOf(s, owner);
+  const free = shelves.some((lib) => {
+    const sh = libraryBookShelf(s, lib);
+    return sh.used < sh.cap;
+  });
+  if (!free) return '藏经阁的书架满了';
   const cost = researchCostOf(spell);
   const stones = resOf(s.players[owner], SPIRIT_STONE);
   if (stones < cost) {
@@ -642,6 +738,7 @@ export function researchProblem(s: GameState, owner: PlayerId, spell: SpellDef):
 /** 这一门能不能遗弃：只有研发过的才谈得上遗弃 */
 export function abandonProblem(s: GameState, owner: PlayerId, spell: SpellDef): string | null {
   if (!isResearched(s, owner, spell.skill.id)) return `还没研发过「${spell.skill.name}」`;
+  if (bookLocation(s, owner, spell.skill.id) !== 'library') return `「${spell.skill.name}」不在藏经阁里（被人带在身上或丢了）`;
   return null;
 }
 
@@ -661,6 +758,34 @@ export function spellLearnProblem(s: GameState, u: Unit, spell: SpellDef): strin
   }
   if (!isResearched(s, u.owner, spell.skill.id)) {
     return '本方还没研发';
+  }
+  /* 藏书在谁手里：在己方藏经阁里 → 要站在贴着该藏经阁的宗门大殿旁边；
+   * 在某个单位背包里 → 只要那件东西在附近（带着那本书的人就在旁边）才能学？ 口径：
+   * 用户说"随身也可用"——带着书的人自己就会了；别人要学，得书在藏经阁里且站在宗门大殿旁。 */
+  const loc = bookLocation(s, u.owner, spell.skill.id);
+  if (loc === 'library') {
+    const lib = libraryHoldingBook(s, u.owner, spell.skill.id);
+    if (!lib) return '藏书不在藏经阁里';
+    /* 必须站在**贴着这座藏经阁的宗门大殿**旁边（宗门大殿 2×2，贴住殿外一圈）：
+     * 阁贴殿是藏书阁生效的前提（`pavilionIsActive`），所以"贴着阁又贴着殿"的格子
+     * 就是"阁旁边 ∩ 殿旁边"——用户口径：到藏经阁相邻的宗门大殿的相邻格子上学习。 */
+    const sect = s.units.find(
+      (b) => b.type === UNIT_IDS.SECT && b.owner === u.owner && b.hp > 0 && distBetweenUnits(s, b, lib) <= 1,
+    );
+    if (!sect) return '藏书阁不贴着宗门大殿';
+    if (distBetweenUnits(s, sect, u) > 1) return '要站在宗门大殿旁边研读';
+  } else if (loc === 'held') {
+    /*
+     * 书在某个单位背包里（用户口径：随身也可用）。带着那本书的人自己 = 本来就是"会"；
+     * 别的修士要学：书在谁那儿就站到谁旁边（贴身 ≤1），带着书的人就是"活的书架"。
+     */
+    const holder = s.units.find(
+      (h) => h.owner === u.owner && h.id !== u.id && itemsOf(h).some((it) => it.id === bookItemId(spell.skill.id)),
+    );
+    if (!holder) return '藏书不在藏经阁里';
+    if (distBetweenUnits(s, holder, u) > 1) return '要站在带着这本书的人旁边';
+  } else {
+    return '藏书不在藏经阁里';
   }
   /*
    * 大道三千：参过这一门的人，学法术时**不受流派限制**。

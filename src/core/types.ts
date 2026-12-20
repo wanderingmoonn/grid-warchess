@@ -621,7 +621,12 @@ export interface ItemDef {
   /** 对手视图：一直可见 / 永不可见 / 激活时可见 */
   visible: 'always' | 'never' | 'whenActive';
   /**
-   * 双形态（可选，现在只有法器填）：放出来是什么单位、放出来是当个单位还是掉地上。
+   * 双形态（可选，现在只有法器填）：这一件在地上/单位上其实是哪个兵种单位。
+   *
+   * `onRelease` 的口径（2026-12-20 用户）：`'drop'` = 放出来就掉在脚边一个单位（法器）；
+   * 以后有"能自己动的"再填 `'unit'`。核心把**在场上的单位当作地上的一件物品**看待：
+   * 修士走到它旁边/贴上就能「拾取」（`floorItemsAt` 会把它列出来），捡起来 = 删掉单位、
+   * 在背包里变成 `ItemDef`；放出来 = 在修士旁边生成那个单位。
    */
   unitForm?: { type: string; onRelease: 'unit' | 'drop' };
   /** 带上就有的能力 id（效果走能力，不写函数） */
@@ -910,7 +915,8 @@ export interface UnitTypeDef {
   /** 这是一台装甲素体（模块只能装在它身上） */
   armorFrame?: boolean;
   /** 插槽容量，按类型计数；没写的类型 = 0 个 */
-  slots?: { main?: number; sub?: number; plate?: number; system?: number; device?: number };
+  /** 插槽容量，按类型计数；没写的类型 = 0 个。除装甲 5 槽外，其它类型（如藏经阁的 `book` 书架）也能写 */
+  slots?: { main?: number; sub?: number; plate?: number; system?: number; device?: number; [k: string]: number | undefined };
   /** 素体自身的基础耗能（不含模块） */
   draw?: number;
   /** 底盘：只影响装配白名单与显示；`hover` 的素体另外带 layer:'air' */

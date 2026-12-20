@@ -21,10 +21,12 @@ import {
   canPickUp,
   isItemActive,
   itemDefIn,
+  itemDefOfUnitType,
   itemUidOf,
   itemsOf,
   removeItem,
 } from './items.ts';
+import { distBetweenUnits } from './query.ts';
 
 /** 地上一条「具体物品」的掉落：`state.drops[].fromType = 'item:<ItemDef.id>'` */
 export const ITEM_DROP_PREFIX = 'item:';
@@ -67,10 +69,32 @@ export function dropItemActionId(uid: string): string {
  * 物品实例的 uid 是 `items.ts` 发的 `i1、i2…`；所以这里只认 `use:i<数字>` / `drop:i<数字>`，
  * 其余 `use:` 一律返回 null 让扩展自己接（否则会把修真的 `use:` 吞掉，2026-12-20 踩过）。
  */
-export function parseItemActionId(actionId: string): { kind: 'use' | 'drop'; uid: string } | null {
-  const m = /^(use|drop):(i\d+)$/.exec(actionId);
-  if (!m) return null;
-  return { kind: m[1] as 'use' | 'drop', uid: m[2]! };
+export function parseItemActionId(
+  actionId: string,
+): { kind: 'use' | 'drop' | 'release'; uid: string } | { kind: 'pickup-unit'; unitId: string } | null {
+  const m = /^(use|drop|release):(i\d+)$/.exec(actionId);
+  if (m) return { kind: m[1] as 'use' | 'drop' | 'release', uid: m[2]! };
+  /* 拾取贴着己方的双形态单位（法器）：`unit-pickup:<单位 id>`（点击「脚下物品」列表里的拾取） */
+  const p = /^unit-pickup:(.+)$/.exec(actionId);
+  if (p) return { kind: 'pickup-unit', unitId: p[1]! };
+  return null;
+}
+
+/** 拾取一件指定的双形态单位（`unit-pickup:<单位 id>`）。成功 null，失败返回原因 */
+export function pickUpUnitFormById(s: GameState, unit: Unit, targetId: string): string | null {
+  const target = s.units.find((u) => u.id === targetId);
+  if (!target) return '这里没有这个单位了';
+  if (target.owner !== unit.owner) return '不是自己人';
+  if (target.id === unit.id) return '不能捡自己';
+  const def = itemDefOfUnitType(s, target.type);
+  if (!def || !def.unitForm) return '这个单位不是能收起来的物品';
+  if (distBetweenUnits(s, unit, target) > 1) return '离得太远';
+  const why = canPickUp(s, unit, def);
+  if (why) return why;
+  const added = addItem(s, unit, def.id);
+  if (typeof added === 'string') return added;
+  s.units = s.units.filter((u) => u.id !== target.id);
+  return null;
 }
 
 // ── 拾取 ──────────────────────────────────────────────────────────
@@ -135,8 +159,8 @@ export function floorItemsAt(
   unit: Unit,
   x: number,
   y: number,
-): Array<{ index: number; id: string; name: string; canPick: boolean; reason?: string }> {
-  const out: Array<{ index: number; id: string; name: string; canPick: boolean; reason?: string }> = [];
+): Array<{ index: number; id: string; name: string; canPick: boolean; reason?: string; unitId?: string }> {
+  const out: Array<{ index: number; id: string; name: string; canPick: boolean; reason?: string; unitId?: string }> = [];
   (s.drops ?? []).forEach((d, index) => {
     if (d.x !== x || d.y !== y || !isItemDrop(d.fromType)) return;
     const id = itemDropId(d.fromType);
@@ -144,7 +168,127 @@ export function floorItemsAt(
     const why = def ? canPickUp(s, unit, def) : '不认识的物品';
     out.push({ index, id, name: def?.name ?? id, canPick: !why, ...(why ? { reason: why } : {}) });
   });
+  /* R3 F 步：贴着己方的双形态单位（法器）也列在这里（同一个「脚下物品」列表） */
+  for (const target of s.units) {
+    if (target.id === unit.id || target.owner !== unit.owner || target.hp <= 0) continue;
+    const def = itemDefOfUnitType(s, target.type);
+    if (!def || !def.unitForm) continue;
+    if (distBetweenUnits(s, unit, target) > 1) continue;
+    const why = canPickUp(s, unit, def);
+    out.push({
+      index: -1,
+      id: def.id,
+      name: def.name,
+      canPick: !why,
+      ...(why ? { reason: why } : {}),
+      unitId: target.id,
+    });
+  }
   return out;
+}
+
+/**
+ * 「双形态单位」（法器）的拾取（R3 物品层 F 步，2026-12-20）。
+ *
+ * 用户口径：法器相邻或者重合的时候也可以「拾取」，用同一个按钮和列表。
+ * 这里找**贴着 `unit`（距离 ≤ 1、同阵营）**、且兵种对应某件 `unitForm` 物品（`slot:'sea'` …）
+ * 的在场单位，逐件试 `canPickUp`；拼得进就把那个单位从 `s.units` 里删掉、物品进背包
+ * （hp 记进 `on` 之外的 `hp` 字段？——ItemInstance 没有 hp 字段；放出来时回满血：
+ * 用户口径「收进去是 item、放出来是单位」，没要求保留血量。见下面 `releaseItem` 注释）。
+ */
+export function pickUpUnitForm(s: GameState, unit: Unit): PickUpResult {
+  const out: PickUpResult = { picked: [], left: [] };
+  for (const target of [...s.units]) {
+    if (target.id === unit.id || target.owner !== unit.owner || target.hp <= 0) continue;
+    const def = itemDefOfUnitType(s, target.type);
+    if (!def || !def.unitForm) continue;
+    if (distBetweenUnits(s, unit, target) > 1) continue;
+    const why = canPickUp(s, unit, def);
+    if (why) {
+      out.left.push({ fromType: `unit:${target.id}`, reason: why });
+      continue;
+    }
+    const added = addItem(s, unit, def.id);
+    if (typeof added === 'string') {
+      out.left.push({ fromType: `unit:${target.id}`, reason: added });
+      continue;
+    }
+    s.units = s.units.filter((u) => u.id !== target.id);
+    out.picked.push(added);
+  }
+  return out;
+}
+
+/**
+ * 把背包里一件「双形态」物品放出来（`release:<uid>`）：在 `unit` 旁边找一个空格生成那个单位。
+ *
+ * 生成规则：先找紧贴的四邻空格（同层、可站），找不到再找更外一圈；**必须**有空格才放。
+ * 生成出来的单位是原来那个兵种（数值全新、满血），和"造出来的法器"一模一样。
+ * 返回 null = 成功；字符串 = 不能放的原因。
+ */
+export function releaseItemAction(s: GameState, unit: Unit, uid: string): string | null {
+  const inst = itemUidOf(unit, uid);
+  if (!inst) return '背包里没有这件物品';
+  const def = itemDefIn(s, inst.id);
+  if (!def) return `不认识的物品「${inst.id}」`;
+  if (!def.unitForm) return `「${def.name}」不是双形态物品，放不出来`;
+  const type = def.unitForm.type;
+  if (!s.unitTypes[type]) return `没有「${def.name}」对应的兵种`;
+  const fp = s.unitTypes[unit.type]?.footprint ?? 1;
+  const spots: Array<{ x: number; y: number }> = [];
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const x = unit.x + (dx > 0 ? fp : dx);
+    const y = unit.y + (dy > 0 ? fp : dy);
+    spots.push({ x, y });
+  }
+  let spot: { x: number; y: number } | undefined;
+  for (const p of spots) {
+    if (p.x < 0 || p.y < 0 || p.x >= s.w || p.y >= s.h) continue;
+    if (s.units.some((u) => u.hp > 0 && u.x === p.x && u.y === p.y)) continue;
+    if (!canStandAtLite(s, p.x, p.y, type)) continue;
+    spot = p;
+    break;
+  }
+  if (!spot) return '旁边没有空位';
+  removeItem(unit, inst.uid);
+  const def2 = s.unitTypes[type]!;
+  const fresh: Unit = {
+    id: nextUnitId(s),
+    type,
+    owner: unit.owner,
+    x: spot.x,
+    y: spot.y,
+    hp: def2.maxHp,
+    moved: false,
+    acted: false,
+    kills: 0,
+    bornTurn: s.turn,
+  };
+  s.units.push(fresh);
+  return null;
+}
+
+/** 轻量的"能不能站"：只查格子地形（水/山等）和占位；规则层的 canStandAt 在 rules.ts（会成环） */
+function canStandAtLite(s: GameState, x: number, y: number, type: string): boolean {
+  const t = s.tiles[y * s.w + x];
+  if (!t) return false;
+  const def = s.unitTypes[type];
+  if (!def) return false;
+  if (def.domain === 'water') return t.terrain === 'water' || t.terrain === 'shallow' || t.terrain === 'bridge';
+  if (t.terrain === 'water' || t.terrain === 'city') return false;
+  return true;
+}
+
+function nextUnitId(s: GameState): string {
+  let n = Math.max(1, s.nextUnitSeq ?? 1);
+  for (;;) {
+    const id = `u${n}`;
+    n += 1;
+    if (!s.units.some((u) => u.id === id)) {
+      s.nextUnitSeq = n;
+      return id;
+    }
+  }
 }
 
 // ── 使用 ──────────────────────────────────────────────────────────

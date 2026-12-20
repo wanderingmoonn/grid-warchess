@@ -3828,7 +3828,9 @@ const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲
  * 不知道还能不能再装，只能一件件点过去试，被拒了才知道满了。
  */
 function slotLine(def: UnitTypeDef, u: Unit): string {
-  const caps: Record<string, number> = def.slots ?? {};
+  /* `slots` 现在还能写别的槽（藏经阁的书架 `book`），装甲那条线只认 5 槽，过滤成数字 */
+  const caps: Record<string, number> = {};
+  for (const [k, n] of Object.entries(def.slots ?? {})) if (typeof n === 'number') caps[k] = n;
   const used: Record<string, number> = {};
   for (const id of modulesOf(u)) {
     const slot = MODULES[id]?.slot;

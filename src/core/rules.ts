@@ -140,7 +140,7 @@ import {
   type WeaponProfile,
 } from './armor.ts';
 import { itemTableFor } from './items.ts';
-import { pickUpItemDrops, useItemAction, dropItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop } from './item-actions.ts';
+import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop } from './item-actions.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
@@ -9813,7 +9813,14 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
    */
   const itemOp = parseItemActionId(actionId);
   if (itemOp) {
-    const reason = itemOp.kind === 'use' ? useItemAction(s, u, itemOp.uid) : dropItemAction(s, u, itemOp.uid);
+    const reason =
+      itemOp.kind === 'use'
+        ? useItemAction(s, u, itemOp.uid)
+        : itemOp.kind === 'release'
+          ? releaseItemAction(s, u, itemOp.uid)
+          : itemOp.kind === 'pickup-unit'
+            ? pickUpUnitFormById(s, u, itemOp.unitId)
+            : dropItemAction(s, u, itemOp.uid);
     if (reason) return { ok: false, reason };
     return { ok: true, state: s };
   }
@@ -11116,6 +11123,8 @@ function pickUpAt(s: GameState, unit: Unit): void {
   s.drops = left;
   /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层——槽满了留原地 */
   pickUpItemDrops(s, unit);
+  /* R3 F 步：贴着己方的双形态单位（法器）也自动收进背包（同一个拾取口径） */
+  pickUpUnitForm(s, unit);
 }
 
 /*

@@ -29,7 +29,7 @@
  * 只算**己方**修士：灵气滋养那条是"灵气不认人"，温养不是——别人家的修士
  * 没理由替你养剑。灵体算修士（见 identity.ts），师傅化灵了剑还认他。
  */
-import type { GameState, Unit, UnitTypeDef } from '../types.ts';
+import type { GameState, ItemDef, Unit, UnitTypeDef } from '../types.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { AbilityHooks } from '../ability-hooks.ts';
 import { TURN_START } from '../ability-hooks.ts';
@@ -169,3 +169,44 @@ export const WARM_NOURISH: AbilityDef = {
 
 /** 所有法器都该带的两条能力（守卫测试按它核对） */
 export const ARTIFACT_COMMON_ABILITIES = [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID] as const;
+
+
+// ── 法器作为物品（R3 物品层 · F 步，2026-12-20）────────────────────────────
+//
+// 用户口径：法器"放出来是单位、收进去是 item"——在地上/场上它是那个兵种单位；
+// 贴近修士时可像拾取物品一样捡进修士的「识海」（`sea` 槽）。物品形态本身
+// 不生效（`activate:'passive'` 但无 grantsAbility？ 不：识海里也是带在身上的
+// 器物，不占格、不能行动）。收进识海后原单位删掉；放出来在修士旁边生成。
+export interface ArtifactItemDef extends ItemDef {
+  unitForm: { type: string; onRelease: 'unit' | 'drop' };
+}
+
+const ARTIFACT_ITEM_SPECS: Array<{ unitType: string; name: string; summary: string }> = [
+  { unitType: 'cultivation-artifact-wood', name: '青木剑', summary: '飞剑：跑得快、打得远，血薄甲薄。收进识海可随身携带。' },
+  { unitType: 'cultivation-artifact-stone', name: '玄石印', summary: '印：站得住、打得近，一下能扫到旁边的人。收进识海可随身携带。' },
+  { unitType: 'cultivation-artifact-water', name: '寒水镜', summary: '镜：远程控制，冻慢一片。收进识海可随身携带。' },
+  { unitType: 'cultivation-artifact-fire', name: '赤炎珠', summary: '珠：远程溅射 + 熔甲。收进识海可随身携带。' },
+];
+
+/** 法器物品 id 前缀（`artifact:<兵种后缀>` 简化：固定四条） */
+export const ARTIFACT_ITEMS: ArtifactItemDef[] = ARTIFACT_ITEM_SPECS.map((sp, i) => ({
+  id: `artifact-${['wood', 'stone', 'water', 'fire'][i]}`,
+  name: sp.name,
+  summary: sp.summary,
+  owner: 'cultivation',
+  slot: 'sea',
+  activate: 'passive',
+  visible: 'always',
+  onDropOnDeath: false,
+  unitForm: { type: sp.unitType, onRelease: 'drop' },
+}));
+
+/** 这个物品 id 是不是法器物品 */
+export function isArtifactItemId(id: string): boolean {
+  return ARTIFACT_ITEMS.some((d) => d.id === id);
+}
+
+/** 按兵种找法器物品定义 */
+export function artifactItemDefOfType(type: string): ArtifactItemDef | undefined {
+  return ARTIFACT_ITEMS.find((d) => d.unitForm.type === type);
+}

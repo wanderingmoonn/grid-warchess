@@ -6,6 +6,7 @@ import type { UnitTypeDef } from '../types.ts';
 import { BLOOD_RITE_SKILL, SPIRIT_REBIRTH_SKILL, SPRING_SURGE_SKILL, SWORD_SWEEP_SKILL, TOWER_CHARGE_SKILL, TELEPORT_SKILL } from './skills/index.ts';
 import { SPIRIT_STONE } from './resources.ts';
 import { UNIT_IDS } from './identity.ts';
+import { LIBRARY_BOOK_SLOTS } from '../items.ts';
 import { ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID } from './artifacts.ts';
 import { FIRE_QI_ID, STONE_WARD_ID, SWORD_QI_ID } from './abilities/artifact-auras.ts';
 import { CHILL_HIT_ID, SUNDER_HIT_ID } from './abilities/artifact-effects.ts';
@@ -398,6 +399,8 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   short: '经',
   era: 3,
   category: 'building',
+  /* R3 物品层 F 步（2026-12-20）：书架 2 格（藏书物品 `book` 槽） */
+  slots: { book: LIBRARY_BOOK_SLOTS },
   cost: 120,
   costRes: { 'spirit-stone': 10 },
   // 执事每回合 18 点 → 两回合立起来。藏书楼不该比宗门还难盖

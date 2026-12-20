@@ -54,6 +54,9 @@ export const SLOT_NAMES: Record<string, string> = {
   device: '设备',
 };
 
+/** 藏书槽的容量下限（藏经阁的「书架」写死 2） */
+export const LIBRARY_BOOK_SLOTS = 2;
+
 /** 槽位的中文名（没登记的返回原 id） */
 export function slotNameOf(slot: string): string {
   return SLOT_NAMES[slot] ?? slot;
@@ -174,11 +177,14 @@ export function slotCapsOf(s: GameState, u: Unit): Array<{ slot: string; cap: nu
     }
   }
 
-  // 2) 扩展声明的槽位（按包）
+  // 2) 扩展声明的槽位（按包）：这一局开着的包都会给槽位（按 `cap(u, s)` 现算）
   const on = enabledExpansionIds(s.config.expansionIds ?? []);
   const seen = new Set<string>();
   for (const e of EXPANSIONS) {
-    const list = [...(e.slots ?? []), ...(e.subRules ?? []).flatMap((r) => (on.has(r.id) ? (r.slots ?? []) : []))];
+    const list = [
+      ...(on.has(e.id) ? (e.slots ?? []) : []),
+      ...(e.subRules ?? []).flatMap((r) => (on.has(r.id) ? (r.slots ?? []) : [])),
+    ];
     for (const sd of list) {
       const key = e.id + ':' + sd.slot;
       if (seen.has(key)) continue;
@@ -186,6 +192,19 @@ export function slotCapsOf(s: GameState, u: Unit): Array<{ slot: string; cap: nu
       addSlotCap(caps, s, u, sd);
     }
   }
+  /*
+   * 3) 有些槽位是**跟着单位自己走的**，不属于任何扩展的 `Expansion.slots`：
+   *   · 修士的 `book`（法术位）= ⌊境界 ÷ 2⌋ —— 法宝/法术书按法术位算。
+   *     这里不 import 修真（会成环），只认**定义表里属于 `cultivation` 的 book 物品**的
+   *     持有者给槽位：谁的 `unitTypes` 里带 `slots.book` 用兵种的，否则不给（藏经阁书架
+   *     写在兵种 `slots` 上）。
+   * 实现上：看单位是否「修士」——借 `s.unitTypes[u.type]?.slots?.book`；修士的 book 槽
+   * 由 `cultivation` 扩展的 `slots` 声明里用 `cap: (u) => 0` 不行（要读境界）……
+   * 所以这里只补一条：`unitTypes[u.type]?.slots?.book` 在兵种上**写了的**已经由第 1 步
+   * 算过；修士的 book 槽由 `Expansion.slots` 的 `book` 声明给（见 `cultivation-packs.ts`，
+   * 里面用 `getRank` 算 `⌊境界/2⌋`，但只给带 `qi` 系（有 mana）的单位）。
+   */
+
 
   // 3) 默认 gear 3
   if (!caps.has('gear')) caps.set('gear', DEFAULT_GEAR_SLOTS);
@@ -233,10 +252,12 @@ export function itemUidOf(u: Unit, uid: string): ItemInstance | undefined {
 export function canAddItem(s: GameState, u: Unit, def: ItemDef): string | null {
   if (s.itemTable && !Object.hasOwn(s.itemTable, def.id)) return `本局没有「${def.name}」（扩展没开）`;
   const cap = slotCapOf(s, u, def.slot);
-  if (cap <= 0) return `${s.unitTypes[u.type]?.name ?? u.type}没有「${def.slot}」这类槽`;
-  /* 上帝模式塞物品（`godFreeItem`）：槽位类型仍要认（cap>0 已经过了），但**不算上限** */
-  if (!godFreeItem(s) && slotUsedOf(u, def.slot) >= cap) {
-    return `「${def.slot}」槽满了（${slotUsedOf(u, def.slot)} / ${cap}）`;
+  if (cap <= 0) return `${s.unitTypes[u.type]?.name ?? u.type}没有「${slotNameOf(def.slot)}」这类槽`;
+  if (slotUsedOf(u, def.slot) >= cap) {
+    /* 上帝模式塞物品（`godFreeItem`）：**不算槽位上限**（槽位类型仍要认，见上） */
+    if (!godFreeItem(s)) {
+      return `「${slotNameOf(def.slot)}」槽满了（${slotUsedOf(u, def.slot)} / ${cap}）`;
+    }
   }
   return null;
 }
@@ -324,4 +345,88 @@ export function activeItemsOf(s: GameState, u: Unit): ItemInstance[] {
     const def = itemDefIn(s, it.id);
     return !!def && isItemActive(def, it);
   });
+}
+
+
+// ── 「带上就有的能力」（`ItemDef.grantsAbility`）─────────────────────
+
+/**
+ * 这个单位背包里**生效中**的物品带来了哪些能力 id（`ItemDef.grantsAbility`）。
+ *
+ * 读到 `ItemDef` 的定义表有两个来源：本局表 `s.itemTable` 和 `defs` 注册表；
+ * 两边都没有定义时当作"没写 grantsAbility"。**不改任何东西**，只是回答"有没有"。
+ */
+export function grantedAbilitiesOf(s: GameState | { itemTable?: Record<string, ItemDef> }, u: Unit): string[] {
+  const out: string[] = [];
+  for (const it of itemsOf(u)) {
+    const def = (s.itemTable && Object.hasOwn(s.itemTable, it.id) ? s.itemTable[it.id] : undefined) ?? defs.get(it.id) ?? resolveDef(it.id);
+    if (!def || !def.grantsAbility || def.grantsAbility.length === 0) continue;
+    if (!isItemActive(def, it)) continue;
+    for (const a of def.grantsAbility) out.push(a);
+  }
+  return out;
+}
+
+
+// ── 地上的物品：`item:<物品 id>` 掉落 与「双形态单位」（法器）─────────────────
+
+/**
+ * 地上"能捡的东西"的统一清单（R3 F 步 2026-12-20）。
+ *
+ * 两来源：
+ *   1. `state.drops` 里的 `item:<id>` 掉落——每件一个条目；
+ *   2. **在场的双形态单位**（`ItemDef.unitForm` 指向它的兵种，比如法器）：它
+ *      和掉落物一样是"地上的一件物品"，走过去/贴上去就能「拾取」（用户口径：
+ *      和拾取地面物品一样，法器相邻或者重合也可以拾取，同一个按钮和列表）。
+ *
+ * 只认**己方**的单位（别人的法器不能捡）——所以调用方必须传 `who`（通常是捡的人）。
+ */
+export interface GroundItem {
+  kind: 'drop' | 'unit';
+  /** 物品定义 id（`itemDefIn` 查得到） */
+  id: string;
+  /** 在 `state.drops` 里的下标（`kind:'drop'` 时有） */
+  dropIndex?: number;
+  /** 在场单位的 id（`kind:'unit'` 时有） */
+  unitId?: string;
+  /** 单位还剩多少血（`kind:'unit'` 时有；捡进背包后保留在实例上） */
+  hp?: number;
+  /** 单位最大血量（显示用） */
+  maxHp?: number;
+}
+
+/** 某个兵种对应的物品定义（`unitForm.type === 兵种 id` 的那件东西）。找不到返回 undefined */
+export function itemDefOfUnitType(s: GameState, type: string): ItemDef | undefined {
+  const pool = s.itemTable && Object.keys(s.itemTable).length > 0 ? Object.values(s.itemTable) : allItemDefs();
+  return pool.find((d) => d.unitForm?.type === type);
+}
+
+/**
+ * 捡的人 `picker` 脚下/贴着能看见的地上物品清单（掉落 + 可收的双形态单位）。
+ *
+ * 距离口径用 `distBetweenUnits`（贴住 = 距离 ≤ 1，和「相邻或者重合」一致）；
+ * 单位那一档只看**同阵营**的（己方单位是"我自己的东西"）。
+ */
+export function groundItemsAt(s: GameState, picker: Unit, distBetweenUnits: (s: GameState, a: Unit, b: Unit) => number): GroundItem[] {
+  const out: GroundItem[] = [];
+  /* 掉落物是 1 格（x,y）：和单位占的方块（左上 x/y、边长 footprint）最近距离 ≤ 1 算"贴着" */
+  const fp = s.unitTypes[picker.type]?.footprint ?? 1;
+  const px2 = picker.x + fp - 1;
+  const py2 = picker.y + fp - 1;
+  for (let i = 0; i < (s.drops ?? []).length; i += 1) {
+    const d = s.drops![i]!;
+    if (!d.fromType.startsWith('item:')) continue;
+    const dx = Math.max(0, Math.max(d.x - px2, picker.x - d.x));
+    const dy = Math.max(0, Math.max(d.y - py2, picker.y - d.y));
+    if (dx + dy > 1) continue;
+    out.push({ kind: 'drop', id: d.fromType.slice('item:'.length), dropIndex: i });
+  }
+  for (const u of s.units) {
+    if (u.id === picker.id || u.owner !== picker.owner) continue;
+    const def = itemDefOfUnitType(s, u.type);
+    if (!def || !def.unitForm) continue;
+    if (distBetweenUnits(s, picker, u) > 1) continue;
+    out.push({ kind: 'unit', id: def.id, unitId: u.id, hp: u.hp });
+  }
+  return out;
 }

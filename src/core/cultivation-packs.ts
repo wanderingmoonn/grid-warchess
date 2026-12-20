@@ -56,6 +56,11 @@ import { cultivationRank, setCultivationExp } from './cultivation/progression.ts
 import { SPIRIT_STONE_DEF } from './cultivation/resources.ts';
 import { CULTIVATION_HOOKS } from './cultivation/hooks.ts';
 import { PILL_ITEMS, pillCarryCap } from './cultivation/pills.ts';
+import { BOOK_ITEMS } from './cultivation/spells.ts';
+import { ARTIFACT_ITEMS } from './cultivation/artifacts.ts';
+import { isCultivatorDef } from './cultivation/identity.ts';
+import { spellSlotsOf } from './cultivation/spells.ts';
+import type { UnitTypeDef } from './types.ts';
 import { SHADOW_DAMAGE } from './cultivation/shadow-world.ts';
 import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
@@ -95,8 +100,17 @@ export const CULTIVATION_PACK: Expansion = {
    * 定义放 `PILL_ITEMS`（`PillDef` 加 `onUse` 钩子 = 原来的 `apply`），
    * 槽位上限按境界算（`3 + ⌊境界/2⌋`）。
    */
-  items: PILL_ITEMS,
-  slots: [{ slot: 'pill', cap: (u) => pillCarryCap(u) }],
+  items: [...PILL_ITEMS, ...BOOK_ITEMS, ...ARTIFACT_ITEMS],
+  slots: [
+    { slot: 'pill', cap: (u) => pillCarryCap(u) },
+    /*
+     * R3 物品层 F 步（2026-12-20）：藏书 `book` 槽 = 法术位 `⌊境界 ÷ 2⌋`，只给**修士**
+     * （法器和宗门大殿/藏经阁不带这个槽；藏经阁书架写在兵种 `slots` 上，这里只给修士）。
+     */
+    { slot: 'book', cap: (u) => (isCultivatorDef({ id: u.type } as UnitTypeDef) ? spellSlotsOf(u) : 0) },
+    /* 识海 `sea`：修士的背包（放法器），不设上限（给个大数） */
+    { slot: 'sea', cap: (u) => (isCultivatorDef({ id: u.type } as UnitTypeDef) ? 99 : 0) },
+  ],
   /*
    * 兵种的「扩展属性」声明（2026-12-14）。
    *
