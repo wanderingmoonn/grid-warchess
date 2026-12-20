@@ -604,6 +604,15 @@ function archer(t, run, step) {
   ln('#e5b46a', 1.6, elbowX + 3, elbowY - 3, elbowX + 5, elbowY + 1);
 }
 // 踏地、腾空、前蹄接地、收腿由同一段冲刺距离驱动，镜头不预先追赶。
+// 侧视横向疾驰。落点依次为远后、近后、远前、近前，最后四蹄腾空。
+const gallopPath = { range: 3.67, scale: 0.92, reach: 137, cycles: 1.94, start: -0.24 };
+const strideLength = ((2 * gallopPath.range * 46) / gallopPath.scale - gallopPath.reach) / gallopPath.cycles;
+const horseLegs = [
+  { front: -1, side: 0, land: 0, plant: -15, catchAt: 0.095, reset: [0.18, 0.35] },
+  { front: -1, side: 1, land: 0.17, plant: -9, catchAt: 0.16, reset: [0.365, 0.58] },
+  { front: 1, side: 0, land: 0.4, plant: 44, reset: [0, 0.41] },
+  { front: 1, side: 1, land: 0.57, plant: 52, reset: [0.11, 0.65] },
+];
 function charge(t) {
   const hit = units[1][4],
     u = ramp(0.27, hit, t),
@@ -612,69 +621,117 @@ function charge(t) {
     rise = bell(hit + 0.08, hit + 0.58, t);
   return {
     travel: p,
-    drift: -11 * bell(0, 0.44, t) + 12 * brace - 34 * s(hit + 0.18, hit + 0.65, t),
-    phase: p * 2.34 + 0.18,
-    run: fade(0.23, 0.47, hit - 0.025, hit + 0.18, t),
+    drift: -7 * bell(0, 0.44, t) + 12 * brace - 34 * s(hit + 0.18, hit + 0.65, t),
+    phase: p * gallopPath.cycles + gallopPath.start,
+    run: fade(0.23, 0.45, hit, hit + 0.18, t),
     crouch: bell(0.01, 0.42, t),
     brace,
     rise,
     thrust: fade(0.18, 0.77, hit + 0.11, hit + 0.74, t),
   };
 }
-// 反解每轮前、后蹄落地的时刻。蹄声和扬尘共用同一组时标。
+// 相位随实际位移推进。支撑期抵消马身位移，离地后依次后蹬、折腿、前探。
+function hoofPose(leg, t, m) {
+  const { front, side, land, plant, reset } = leg;
+  const v = m.phase - land,
+    u = v - floor(v),
+    rest = front * 29 + (side ? 4 : -4);
+  const fore = front > 0,
+    stance = 0.22;
+  let x = plant - strideLength * min(u, stance),
+    lift = 0;
+  if (u > stance) {
+    const swing = ramp(stance, 1, u),
+      back = fore ? -3 : -56,
+      reach = plant + (fore ? 11 : 8);
+    const tuck = fore ? 0.37 : 0.41;
+    if (u < tuck) {
+      const f = ramp(stance, tuck, u);
+      x = mix(x, back, ease(f)) - strideLength * (tuck - stance) * f * (1 - f) ** 2;
+    } else if (u < 0.85) {
+      x = mix(back, reach, s(tuck, 0.85, u));
+    } else {
+      const f = ramp(0.85, 1, u);
+      x = mix(reach, plant, ease(f)) + strideLength * 0.15 * f * f * (1 - f);
+    }
+    lift = (fore ? 18 : 15) * sin(PI * swing);
+  }
+  const age = t - units[1][4];
+  if (age <= 0) {
+    const blend = fore ? s(0.19 + 0.045 * side, 0.4 + 0.04 * side, t) : s(side ? 0.34 : 0.285, 0.45, t);
+    const grounded = rest - m.drift - strideLength * gallopPath.cycles * m.travel;
+    return { x: mix(grounded, x, blend), lift: lift * blend };
+  }
+  // 撞盾后后蹄先接住重量，前蹄依次抬起、退步站定。
+  const step = ramp(reset[0], reset[1], age);
+  if (!fore) {
+    const catchUp = s(0, leg.catchAt, age);
+    x = mix(x, rest + 2, catchUp);
+    lift *= 1 - catchUp;
+  }
+  return {
+    x: mix(x, rest - 34, ease(step)) - m.drift,
+    lift: lift * (1 - step) + (fore ? 17 : 9) * sin(PI * step),
+  };
+}
+// 从同一份落蹄表反算触地时间和位置，供音效和尘土使用。
 let strikes;
-function hoofTimes() {
+function hoofContacts() {
   if (strikes) return strikes;
   strikes = [];
-  for (const target of [0.45, 0.545, 1, 1.095, 1.45, 1.545, 2, 2.095, 2.45]) {
-    let lo = 0.27,
-      hi = units[1][4];
-    for (let n = 0; n < 15; n++) {
-      const mid = (lo + hi) / 2;
-      if (charge(mid).phase < target) lo = mid;
-      else hi = mid;
+  const hit = units[1][4];
+  for (let lap = 0; lap < charge(hit).phase; lap++)
+    for (const leg of horseLegs) {
+      const target = lap + leg.land;
+      if (target > charge(hit).phase) break;
+      let lo = 0.27,
+        hi = hit;
+      for (let n = 0; n < 24; n++) {
+        const mid = (lo + hi) / 2;
+        if (charge(mid).phase < target) lo = mid;
+        else hi = mid;
+      }
+      strikes.push({ time: hi, x: leg.plant });
     }
-    strikes.push(hi);
-  }
   return strikes;
 }
 function horse(t) {
-  const { phase, run, crouch, brace, rise, thrust } = charge(t);
+  const motion = charge(t);
+  const { phase, run, crouch, brace, rise, thrust } = motion;
   const hit = units[1][4];
   const hair = '#3d2d2b',
     coat = '#a95633',
     lit = '#d48b4e',
     stride = TAU * phase;
-  const bob = 5 * crouch + run * (4 * cos(stride - 0.4) - 1.5) + 4 * brace - 4 * rise + 0.65 * sin(5 * t);
-  const pitch = 0.09 * crouch + run * 0.115 * sin(stride) - 0.195 * rise + 0.095 * brace;
+  const bob = 5 * crouch + run * (4 * cos(stride - TAU * 0.38) - 2) + 4 * brace - 4 * rise + 0.65 * sin(5 * t);
+  const pitch = 0.09 * crouch - run * 0.11 * cos(stride - TAU * 0.06) - 0.195 * rise + 0.095 * brace;
   function mount() {
     save(0, bob - 39, pitch);
     g.translate(0, 39);
   }
   function pair(side) {
-    for (const front of [-1, 1]) {
-      // 一侧两蹄先后着地，支撑相反向扫过，抬蹄时经膝、跗关节向前收回。
-      const offset = (front > 0 ? 0.45 : 0) + (side ? 0.095 : 0),
-        cycle = (phase + offset) % 1;
-      const stance = cycle < 0.34,
-        swing = ramp(0.34, 1, cycle);
-      const sweep = stance ? 1 - (2 * cycle) / 0.34 : -1 + 2 * ease(swing);
+    for (const leg of horseLegs) {
+      if (leg.side !== side) continue;
+      const { front } = leg,
+        { x: foot, lift } = hoofPose(leg, t, motion);
       const x = front * 26 * cos(pitch),
-        y = -37 + bob + front * 26 * sin(pitch);
-      const lift = sin(PI * swing);
-      const retreat = ramp(hit + 0.15, hit + 0.71, t);
-      const hoofStep = s(0.06 + 0.24 * side, 0.67 + 0.24 * side, retreat);
-      const reset = front < 0 ? 34 * (s(hit + 0.18, hit + 0.65, t) - hoofStep) : 0;
-      const foot =
-        front * 29 + (side ? 4 : -4) + run * (18 * sweep + front * 3) + front * (brace * 9 + 5 * rise) + reset;
-      const fy = -5 - run * lift * (front > 0 ? 19 : 15) - (front > 0 ? 13 * rise : 8 * sin(hoofStep * PI));
-      const c = side ? coat : '#6a3524',
-        toe = run * lift * (front > 0 ? -5 : 5);
-      const [jx, jy] = joint(x, y, foot + toe, fy - 7, 18, 16, -front);
-      limb(x, y, jx, jy, front > 0 ? 7 : 9, c, side ? lit : coat);
-      limb(jx, jy, foot + toe, fy - 7, 4.6, hair, c);
-      limb(foot + toe, fy - 7, foot, fy + 1, 3.8, hair, '#e1ad6e');
-      save(foot, fy, -toe * 0.1);
+        y = -39 + bob + front * 26 * sin(pitch);
+      const fy = -5 - lift,
+        fold = lift / 18,
+        dx = foot - x;
+      const c = side ? coat : '#61352a',
+        h = side ? lit : '#975236';
+      // 肘和膝反向折叠，前腕向前收，后腿跗关节向后打开。
+      const ex = x - front * 7 + 0.3 * dx,
+        ey = y + 11 - 3 * fold;
+      const ankle = foot - front * fold * 4 - 1;
+      const jx = mix(ex, ankle, 0.49) + front * (4 + 9 * fold);
+      const jy = mix(ey, fy - 6, 0.48) - fold * 5;
+      limb(x, y, ex, ey, front > 0 ? 8 : 10, c, h);
+      limb(ex, ey, jx, jy, 5.9, c, h);
+      limb(jx, jy, ankle, fy - 6, 4.1, hair, c);
+      limb(ankle, fy - 6, foot, fy + 1, 3.5, hair, side ? '#e1ad6e' : '#ad7451');
+      save(foot, fy, fold * (front > 0 ? 0.48 : 0.74));
       poly(hair, [-3, 0, 2, 0, 6, 5, -3, 5], ink, 1.1);
       end();
     }
@@ -1159,7 +1216,7 @@ function scene(id, t) {
     big = id >= 3;
   const X = W * 0.5,
     Y = oy,
-    range = half * (id === 0 ? 2.52 : id === 1 ? 3.67 : 4.12);
+    range = half * (id === 0 ? 2.52 : id === 1 ? gallopPath.range : 4.12);
   const tx = X + range,
     ty = Y;
 
@@ -1167,8 +1224,8 @@ function scene(id, t) {
   const approach = id === 0 ? s(0.48, 1.24, t) : s(0.04, 0.77, t);
   const back = s(hit + 0.2, hit + 1.04, t);
   const A = X - range,
-    z1 = z * (id === 1 ? 0.92 : 1);
-  const advance = melee ? range * 2 - z1 * (id === 1 ? 137 : 75) : half * 1.08;
+    z1 = z * (id === 1 ? gallopPath.scale : 1);
+  const advance = melee ? range * 2 - z1 * (id === 1 ? gallopPath.reach : 75) : half * 1.08;
   const riderX = (when) => {
     const m = charge(when);
     return A + advance * m.travel + z1 * m.drift;
@@ -1227,11 +1284,10 @@ function scene(id, t) {
     end();
   }
   if (detail && gallop) {
-    for (const tt of hoofTimes()) {
+    for (const { time: tt, x } of hoofContacts()) {
       const q = t - tt;
-      if (q >= 0 && q < 0.68) dust(riderX(tt) - 24 * z, ay, q * 1.42, 8, 0.84 * z, round(tt * 100));
+      if (q >= 0 && q < 0.68) dust(riderX(tt) + x * z1, ay, q * 1.42, 6, 0.6 * z, round(tt * 100));
     }
-    if (age > 0) dust(tx - 100 * z, ay, age, 17, z);
   }
   if (detail && !gallop)
     for (let j = 0; j < 11; j++) {
@@ -1388,10 +1444,12 @@ function soundtrack(id, full = true) {
   if (full) {
     if (id === 0) for (let i = 0; i < 4; i++) thud(0.23 + i * 0.23, 0.57 + i * 0.046);
     if (id === 1) {
-      hoofTimes().forEach((time, i) => thud(time, 0.6 + i * 0.06));
+      hoofContacts().forEach(({ time }, i) => thud(time, 0.6 + i * 0.06));
       synth(0.41, 0.65, 270, 71, 0.32, 0.93, 0.23, 1.4, 0.49);
-      thud(M + 0.29, 0.61);
-      thud(M + 0.49, 0.48);
+      for (const leg of horseLegs) {
+        if (leg.catchAt) thud(M + leg.catchAt, 0.34);
+        thud(M + leg.reset[1], leg.front > 0 ? 0.48 : 0.29);
+      }
     }
     if (id === 2) {
       synth(0.3, 0.97, 124, 380, 0.14, 0.6, 0.08, 0.83, 0.48);
