@@ -786,6 +786,17 @@ export interface ExpansionHooks {
   /** 有副作用：开局时改初始状态 */
   onMatchStart?: (c: MatchStartCtx) => void;
   /**
+   * 有副作用：**这条规则「开始生效」的那一刻**（2026-12-20 R2 / E 步）。
+   *
+   * 两个时点会调：① 开局时（紧跟 `onMatchStart` 之后，同一批扩展）；② 对局中途
+   * `TOGGLE_RULE` 把这条规则（包或子条目）打开时。**关掉时不调**。
+   *
+   * 和 `onMatchStart` 的分工：`onMatchStart` 只属于「开局」——中途开包**不补跑**它
+   * （半价、+20 耐久这种开局一次性的事补跑会重复施加）；想「一旦开就是开着的状态」
+   * 的初始化，挂这里。现在没人用，先把口子留着。
+   */
+  onRuleEnabled?: (c: MatchStartCtx) => void;
+  /**
    * 纯函数：后手开局额外金币的**比例**（0.05 = 多拿 5% 起始金）。
    *
    * 只返回比例、不动手：真正加钱和写战报由 setup.ts 统一做，

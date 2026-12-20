@@ -12,6 +12,7 @@
 |---|---|---|
 | `../containment-packs.ts` | **根入口薄壳**：re-export `CONTAINMENT` 和旧常量 | 只有两行 export，**不加逻辑**。`expansions.ts` / 测试只认它 |
 | `index.ts` | **装配车间**：把各收容物的 `*_MODULE` 拼成 `CONTAINMENT`（`Expansion` 对象） | 加第二只收容物 = 在数组里加一项 |
+| `proving-terrain.ts` / `proving-rule.ts` | **验收用测试内容**：`silt-probe` 验收地形、`probe-rule` 验收子条目 | 只验证「扩展包能带地形/子条目」链路，**不是真内容**（R1/R2 验收物） |
 | `constants.ts` | 包 id、占位状态、跨收容物共用的 custom 键（`containment:uncontrolled`） | 纯常量 + `registerStatus` |
 | `common/` | **包内共用**（不属于某一个收容物） | 见下 |
 | `common/abilities/` | 包内**共用能力**（目前只有「超感知」） | 多数收容物能力不共用，只有少数（超感知）放这。新收容物独有（凝视、粉末雨）不放这 |

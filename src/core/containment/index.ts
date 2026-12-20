@@ -25,6 +25,7 @@ import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
 import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
 import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
+import { CONTAINMENT_SUB_RULES } from './proving-rule.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -216,4 +217,10 @@ export const CONTAINMENT: Expansion = {
    * 关包读档就读成 void + 警告。
    */
   terrainDefs: [CONTAINMENT_PROVING_TERRAIN],
+  /*
+   * 验收子条目（2026-12-20 R2 / F 步）：`subRules` 里挂了一条 `probe-rule`
+   * 「验收探针（测试规则）」——不为真内容，只为验证「只开这一条子条目能进对局、
+   * 不带动 7 只收容物」。见 `./proving-rule.ts`。
+   */
+  subRules: CONTAINMENT_SUB_RULES,
 };

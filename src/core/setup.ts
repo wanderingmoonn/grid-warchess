@@ -1243,6 +1243,14 @@ export function createMatch(
   for (const e of activeExpansions(state)) {
     e.hooks.onMatchStart?.({ state });
   }
+  /*
+   * 「规则生效时」钩子（2026-12-20 R2 / E 步）：开局这里调一次，对局中途 `TOGGLE_RULE`
+   * 打开某条规则时也调一次（在 `doToggleRule` 里）——**关掉时不调**。紧跟 `onMatchStart`
+   * 之后、同一批扩展，顺序一致；中途开包**不补跑** `onMatchStart`，只调这个。
+   */
+  for (const e of activeExpansions(state)) {
+    e.hooks.onRuleEnabled?.({ state });
+  }
 
   if (state.config.campaignEconomy === 'mines' || state.config.mineContest) {
     const sites = placeCampaignMines(state);

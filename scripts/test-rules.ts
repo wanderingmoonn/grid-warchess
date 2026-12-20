@@ -516,6 +516,7 @@ import { run as runSlender } from './tests/packs/slender.test.ts';
 import { run as runEel } from './tests/packs/eel.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
+import { CONTAINMENT } from '../src/core/containment-packs.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -16826,6 +16827,66 @@ test('扩展包能带自己的地形（收容包验收地形 silt-probe）：开
   assert.ok(warns.some((w) => w.includes('淤泥探针')), '警告要提这个地形名');
 });
 
+test('收容包验收子条目 probe-rule：只开这一条进对局 → 它生效、7 只收容物不进场', () => {
+  /*
+   * 2026-12-20（R2 / F 步，R2 的验收物）：收容包 `CONTAINMENT.subRules` 里挂了一条
+   * 只用于测试的子条目 `probe-rule`「验收探针（测试规则）」。它证明「包内子条目能单独开」
+   * 整条链路通了（A~E），而收容物内容一行没动：
+   *   · 只写 `probe-rule` 进 expansionIds：这条子条目生效，它的 `onRuleEnabled` 开局调到；
+   *   · **7 只收容物不进场**：activeExpansions 里没有 `containment` 包、unitTypes 里没带进
+   *     任何收容物兵种、席位仍只有 A/B（不是 7 席）；
+   *   · 用 `TOGGLE_RULE` 中途开它 → `onRuleEnabled` 调到一次；关掉 → 不调。
+   */
+  const probe = CONTAINMENT.subRules?.find((r) => r.id === 'probe-rule');
+  assert.ok(probe, '收容包的 subRules 里挂着验收子条目 probe-rule');
+  const subIds = (CONTAINMENT.subRules ?? []).map((r) => r.id);
+  assert.deepEqual(subIds, ['probe-rule'], '收容包子条目目前只有这一条验收探针');
+
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
+  assert.deepEqual(s.config.expansionIds, ['probe-rule'], '只写子条目 id：config 里只有它');
+  assert.ok(activeExpansions(s).some((e) => e.id === 'probe-rule'), '子条目 probe-rule 生效');
+  assert.ok(!activeExpansions(s).some((e) => e.id === 'containment'), '收容包本身不算开');
+  // 7 只收容物的兵种：一个都不能被带进 unitTypes
+  const containmentUnits = ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel'];
+  for (const id of containmentUnits) {
+    assert.equal(s.unitTypes[id], undefined, `只开验收子条目：${id} 不进场（不在 unitTypes）`);
+  }
+  assert.deepEqual(seatsOf(s), ['A', 'B'], '席位仍只有两个玩家：没有收容物独立席');
+  assert.equal(s.units.some((u) => containmentUnits.includes(u.type)), false, '场上没有收容物单位');
+  // 对比：开了收容包整包，收容物兵种才在 unitTypes 里
+  const whole = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['containment'] }, 31);
+  assert.ok(whole.unitTypes['statue'], '开收容包整包：收容物兵种才在 unitTypes 里');
+});
+
+test('收容包验收子条目 probe-rule 的 onRuleEnabled：只开子条目开局调到、中途 TOGGLE_RULE 开调到、关不调', () => {
+  const calls: string[] = [];
+  const probe = CONTAINMENT.subRules!.find((r) => r.id === 'probe-rule')!;
+  const orig = probe.hooks.onRuleEnabled;
+  (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = () => calls.push('probe');
+  try {
+    // 开局只开子条目：onRuleEnabled 调到一次
+    calls.length = 0;
+    const s1 = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
+    assert.equal(calls.length, 1, '开局只开这一条子条目：它的 onRuleEnabled 调到一次');
+    // 开局没开：不调
+    calls.length = 0;
+    const s2 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
+    assert.equal(calls.length, 0, '开局没开：不调');
+    // 中途 TOGGLE_RULE 开它：调到一次
+    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: true });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    assert.equal(calls.length, 1, '中途 TOGGLE_RULE 开子条目：onRuleEnabled 调到一次');
+    // 中途关它：不调
+    calls.length = 0;
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: false });
+    assert.ok(r2.ok);
+    assert.equal(calls.length, 0, '关掉不调 onRuleEnabled');
+    void s1;
+  } finally {
+    (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = orig;
+  }
+});
+
 test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {
   /*
    * 2026-12-20（R1 / E 步）：地形定义带了 `hooks` 槽（onEnter / onTurnStart / onLeave），
@@ -17169,6 +17230,50 @@ test('AbilityApi.setRuleOn：能力/收容物钩子能开关规则，和 TOGGLE_
   assert.equal(abilityApi.setRuleOn(s, 'trench', false, 'A'), false, '本来就没开：再关返回 false');
   // 不认识的规则：返回 false，不抛
   assert.equal(abilityApi.setRuleOn(s, 'nope', true, 'A'), false, '不认识的规则返回 false');
+});
+
+test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/开子条目一次），关掉时不调', () => {
+  /*
+   * 2026-12-20（R2 / E 步）：`ExpansionHooks.onRuleEnabled` = 「这条规则开始生效时」。
+   * 两个时点调：① 开局（紧跟 onMatchStart 之后）；② 对局中途 `TOGGLE_RULE ... on: true`
+   * （开整包或开子条目）。关掉时不调。现在没人用——留口子。
+   */
+  const calls: string[] = [];
+  const subA = { id: 'test-rule-a', name: '探针子条目甲', summary: '甲', hooks: { onRuleEnabled: () => calls.push('a') } } as Expansion;
+  const subB = { id: 'test-rule-b', name: '探针子条目乙', summary: '乙', hooks: {} } as Expansion;
+  const pack = { id: 'test-rule-pack', name: '探针包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
+  EXPANSIONS.push(pack);
+  try {
+    // ① 开局：开包 → 包内每条子条目的 onRuleEnabled 各调一次
+    calls.length = 0;
+    const s1 = fresh({ expansionIds: ['test-rule-pack'] });
+    assert.equal(calls.length, 1, '开局开整包：包内带的子条目各调一次（这里就甲挂了钩子）');
+    // ② 开局没开 → 不调
+    calls.length = 0;
+    const s2 = fresh({ expansionIds: [] });
+    assert.equal(calls.length, 0, '开局没开的规则：onRuleEnabled 不调');
+    // ③ 中途开整包 → 调一次
+    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'test-rule-pack', on: true });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    assert.equal(calls.length, 1, '中途开整包：onRuleEnabled 调到一次');
+    // ④ 中途关子条目 → 不调
+    calls.length = 0;
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
+    // ⑤ 只开一条子条目 → 那条子条目调一次（包本身不算「开」）
+    calls.length = 0;
+    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+    assert.equal(calls.length, 1, '中途开回那条子条目：调到一次');
+    // ⑥ 幂等（本来就开着再开）→ 不算「开始生效」，不调
+    calls.length = 0;
+    const r4 = applyAction(r3.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    assert.ok(r4.ok);
+    assert.equal(calls.length, 0, '本来就开着：不重复调 onRuleEnabled');
+  } finally {
+    EXPANSIONS.pop();
+  }
 });
 
 test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {

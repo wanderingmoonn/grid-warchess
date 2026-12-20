@@ -110,6 +110,7 @@ import {
   expansionNameOf,
   expansionUnitsFor,
   lockedEraPacks,
+  subRuleOwnerOf,
 } from './expansions.ts';
 import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
@@ -9531,6 +9532,20 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
   const name = expansionNameOf(ruleId);
   const text = on ? `${name} 开始生效` : `${name} 失效`;
   pushLog(s, who, text, true);
+  /*
+   * 「规则生效时」钩子（2026-12-20 R2 / E 步）：只在**开**的那一下调，按 `plan.opened`
+   * （真正从关变开的规则 id，子条目粒度）——开包时包本身 + 包内每条子条目都会被调到；
+   * 只开某一条子条目时，包本身不算「开」、不会调它；**关掉时不调**。
+   * `activeExpansions(s)` 此时已经是新集合（`config.expansionIds` 上面刚改过）。
+   * 这里 `plan.opened` 的 id 可能是整包 id、也可能是子条目 id，两种都要能查到那个 Expansion。
+   */
+  if (on) {
+    const active = activeExpansions(s);
+    for (const id of plan.opened) {
+      const e = active.find((x) => x.id === id) ?? subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id);
+      e?.hooks.onRuleEnabled?.({ state: s });
+    }
+  }
   return { ok: true, state: s };
 }
 
