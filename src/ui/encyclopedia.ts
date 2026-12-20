@@ -35,6 +35,33 @@ interface UnitEntry {
   inMatch: boolean;
 }
 
+interface AbilityEntry {
+  id: string;
+  name: string;
+  summary: string;
+  sourceId: string;
+  sourceName: string;
+  inMatch: boolean;
+}
+
+interface TerrainEntry {
+  id: Terrain;
+  info: (typeof TERRAIN_INFO)[Terrain];
+  sourceId: string;
+  sourceName: string;
+  inMatch: boolean;
+}
+
+/** 扩展专属地貌归属表（其余均为本体地貌） */
+const TERRAIN_PACK: Partial<Record<Terrain, { id: string; name: string }>> = {
+  shadow: { id: 'dark-turmoil', name: '黑暗动乱' },
+  void: { id: 'space-age', name: '太空时代' },
+  regolith: { id: 'space-age', name: '太空时代' },
+  crater: { id: 'space-age', name: '太空时代' },
+  deck: { id: 'space-age', name: '太空时代' },
+  wreck: { id: 'space-age', name: '太空时代' },
+};
+
 const TERRAIN_SWATCH: Partial<Record<Terrain, string>> = {
   plain: 'var(--plain)',
   forest: 'var(--forest)',
@@ -94,6 +121,65 @@ function collectAllUnits(enabledIds: string[], activeUnits?: Record<string, Unit
   return [...map.values()].sort((a, b) => a.def.era - b.def.era || a.def.cost - b.def.cost || a.def.name.localeCompare(b.def.name, 'zh'));
 }
 
+function collectAllAbilities(enabledIds: string[], activeUnits?: Record<string, UnitTypeDef>): AbilityEntry[] {
+  const normEnabled = new Set(normalizeExpansionIds(enabledIds));
+  const usedInActive = new Set<string>();
+  if (activeUnits) {
+    for (const def of Object.values(activeUnits)) {
+      for (const abId of def.abilities ?? []) usedInActive.add(abId);
+    }
+  }
+  const ownerMap = new Map<string, { sourceId: string; sourceName: string; enabled: boolean }>();
+  for (const exp of EXPANSIONS) {
+    if (!exp.abilities?.length) continue;
+    const enabled = normEnabled.has(exp.id);
+    for (const ab of exp.abilities) {
+      if (!ownerMap.has(ab.id)) {
+        ownerMap.set(ab.id, { sourceId: exp.id, sourceName: exp.name, enabled });
+      }
+    }
+  }
+
+  return allAbilities()
+    .map((a): AbilityEntry => {
+      const own = ownerMap.get(a.id);
+      if (own) {
+        return {
+          id: a.id,
+          name: a.name,
+          summary: a.summary || '',
+          sourceId: own.sourceId,
+          sourceName: own.sourceName,
+          inMatch: own.enabled || usedInActive.has(a.id),
+        };
+      }
+      return {
+        id: a.id,
+        name: a.name,
+        summary: a.summary || '',
+        sourceId: 'core',
+        sourceName: '本体',
+        inMatch: true,
+      };
+    })
+    .sort((a, b) => {
+      if (a.sourceId === 'core' && b.sourceId !== 'core') return -1;
+      if (b.sourceId === 'core' && a.sourceId !== 'core') return 1;
+      return a.sourceName.localeCompare(b.sourceName, 'zh') || a.name.localeCompare(b.name, 'zh');
+    });
+}
+
+function collectAllTerrains(enabledIds: string[]): TerrainEntry[] {
+  const normEnabled = new Set(normalizeExpansionIds(enabledIds));
+  return (Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>).map(([id, info]) => {
+    const pack = TERRAIN_PACK[id];
+    if (pack) {
+      return { id, info, sourceId: pack.id, sourceName: pack.name, inMatch: normEnabled.has(pack.id) };
+    }
+    return { id, info, sourceId: 'core', sourceName: '本体', inMatch: true };
+  });
+}
+
 function eraNameOf(era: number): string {
   return eraDef(era)?.name ?? `时代 ${era}`;
 }
@@ -114,15 +200,16 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
   if (existing) existing.remove();
 
   const allUnits = collectAllUnits(opts.enabledExpansions, opts.activeUnits);
-  const abilities = allAbilities().slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-  const terrains = Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>;
+  const abilities = collectAllAbilities(opts.enabledExpansions, opts.activeUnits);
+  const terrains = collectAllTerrains(opts.enabledExpansions);
   const books = manualBooks(opts.enabledExpansions);
 
   let tab: 'units' | 'abilities' | 'terrain' | 'books' = opts.initialTab ?? 'units';
   let query = (opts.initialQuery ?? '').trim();
   let eraFilter = 0; // 0 = 全部
+  let abilityPackFilter = 'all';
   let scope: 'match' | 'all' = 'match';
-  let selectedUnitId: string | null = allUnits[0]?.def.id ?? null;
+  let selectedUnitId: string | null = allUnits.find((u) => u.inMatch)?.def.id ?? allUnits[0]?.def.id ?? null;
   const compareIds: string[] = [];
 
   const mask = doc.createElement('div');
@@ -245,7 +332,21 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     `;
   }
 
+  function syncTabCounts(): void {
+    const unitCount = scope === 'match' ? allUnits.filter((u) => u.inMatch).length : allUnits.length;
+    const abCount = scope === 'match' ? abilities.filter((a) => a.inMatch).length : abilities.length;
+    const terCount = scope === 'match' ? terrains.filter((t) => t.inMatch).length : terrains.length;
+    const setCount = (key: string, n: number) => {
+      const el = mask.querySelector<HTMLElement>(`[data-count="${key}"]`);
+      if (el) el.textContent = String(n);
+    };
+    setCount('units', unitCount);
+    setCount('abilities', abCount);
+    setCount('terrain', terCount);
+  }
+
   function renderBody(): void {
+    syncTabCounts();
     for (const btn of mask.querySelectorAll<HTMLButtonElement>('[data-wiki-tab]')) {
       const active = btn.dataset.wikiTab === tab;
       btn.classList.toggle('is-active', active);
@@ -302,17 +403,66 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     }
 
     if (tab === 'abilities') {
-      const filtered = abilities.filter((a) => !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || (a.summary ?? '').toLowerCase().includes(q));
+      const scoped = abilities.filter((a) => scope === 'all' || a.inMatch);
+      const packOrder: Array<{ id: string; name: string; count: number }> = [];
+      for (const a of scoped) {
+        let g = packOrder.find((p) => p.id === a.sourceId);
+        if (!g) {
+          g = { id: a.sourceId, name: a.sourceName, count: 0 };
+          packOrder.push(g);
+        }
+        g.count += 1;
+      }
+      if (abilityPackFilter !== 'all' && !packOrder.some((p) => p.id === abilityPackFilter)) {
+        abilityPackFilter = 'all';
+      }
+
+      const filtered = scoped.filter((a) => {
+        if (abilityPackFilter !== 'all' && a.sourceId !== abilityPackFilter) return false;
+        if (!q) return true;
+        return a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.sourceName.toLowerCase().includes(q) || a.summary.toLowerCase().includes(q);
+      });
+
+      const grouped = new Map<string, { name: string; items: AbilityEntry[] }>();
+      for (const a of filtered) {
+        let bucket = grouped.get(a.sourceId);
+        if (!bucket) {
+          bucket = { name: a.sourceName, items: [] };
+          grouped.set(a.sourceId, bucket);
+        }
+        bucket.items.push(a);
+      }
+
       bodyEl.innerHTML = `
-        <div class="wiki-list-grid">
-          ${filtered.length === 0 ? '<div class="wiki-empty">没有匹配的词条</div>' : filtered.map((a) => `
-            <div class="wiki-term-card">
-              <div class="wiki-term-head">
-                <b>${esc(a.name)}</b>
-                <button type="button" class="wiki-link-btn" data-wiki-find-ab="${esc(a.name)}">查相关兵种 →</button>
+        <div class="wiki-filters">
+          <div class="wiki-filter-group">
+            <button type="button" class="wiki-chip ${scope === 'match' ? 'is-on' : ''}" data-wiki-scope="match">本局可用</button>
+            <button type="button" class="wiki-chip ${scope === 'all' ? 'is-on' : ''}" data-wiki-scope="all">全图鉴</button>
+          </div>
+          <div class="wiki-filter-group">
+            <button type="button" class="wiki-chip ${abilityPackFilter === 'all' ? 'is-on' : ''}" data-wiki-ab-pack="all">全部分组</button>
+            ${packOrder.map((p) => `<button type="button" class="wiki-chip ${abilityPackFilter === p.id ? 'is-on' : ''}" data-wiki-ab-pack="${esc(p.id)}">${esc(p.name)} (${p.count})</button>`).join('')}
+          </div>
+        </div>
+        <div class="wiki-scroll">
+          ${filtered.length === 0 ? '<div class="wiki-empty">没有匹配的词条</div>' : [...grouped.values()].map((g) => `
+            <section class="wiki-group">
+              <header class="wiki-group-head">
+                <h4>${esc(g.name)}</h4>
+                <span>${g.items.length} 条</span>
+              </header>
+              <div class="wiki-group-grid">
+                ${g.items.map((a) => `
+                  <div class="wiki-term-card">
+                    <div class="wiki-term-head">
+                      <b>${esc(a.name)}</b>
+                      <button type="button" class="wiki-link-btn" data-wiki-find-ab="${esc(a.name)}">查相关兵种 →</button>
+                    </div>
+                    <p>${esc(a.summary || '暂无详细说明')}</p>
+                  </div>
+                `).join('')}
               </div>
-              <p>${esc(a.summary || '暂无详细说明')}</p>
-            </div>
+            </section>
           `).join('')}
         </div>
       `;
@@ -320,18 +470,46 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     }
 
     if (tab === 'terrain') {
-      const filtered = terrains.filter(([, t]) => !q || t.name.toLowerCase().includes(q) || t.note.toLowerCase().includes(q) || t.cost.toLowerCase().includes(q) || t.defense.toLowerCase().includes(q));
+      const scoped = terrains.filter((t) => scope === 'all' || t.inMatch);
+      const filtered = scoped.filter(({ info: t, sourceName }) => !q || t.name.toLowerCase().includes(q) || sourceName.toLowerCase().includes(q) || t.note.toLowerCase().includes(q) || t.cost.toLowerCase().includes(q) || t.defense.toLowerCase().includes(q));
+
+      const grouped = new Map<string, { name: string; items: TerrainEntry[] }>();
+      for (const item of filtered) {
+        let bucket = grouped.get(item.sourceId);
+        if (!bucket) {
+          bucket = { name: item.sourceName, items: [] };
+          grouped.set(item.sourceId, bucket);
+        }
+        bucket.items.push(item);
+      }
+
       bodyEl.innerHTML = `
-        <div class="wiki-list-grid">
-          ${filtered.length === 0 ? '<div class="wiki-empty">没有匹配的地形</div>' : filtered.map(([id, t]) => `
-            <div class="wiki-term-card wiki-terrain-card">
-              <div class="wiki-terrain-head">
-                <i class="wiki-swatch" style="background:${TERRAIN_SWATCH[id] ?? 'var(--plain)'}"></i>
-                <b>${esc(t.name)}</b>
-                <span class="wiki-terrain-badges"><em>${esc(t.cost)}</em><em>${esc(t.defense)}</em></span>
+        <div class="wiki-filters">
+          <div class="wiki-filter-group">
+            <button type="button" class="wiki-chip ${scope === 'match' ? 'is-on' : ''}" data-wiki-scope="match">本局可用</button>
+            <button type="button" class="wiki-chip ${scope === 'all' ? 'is-on' : ''}" data-wiki-scope="all">全图鉴</button>
+          </div>
+        </div>
+        <div class="wiki-scroll">
+          ${filtered.length === 0 ? '<div class="wiki-empty">没有匹配的地形</div>' : [...grouped.values()].map((g) => `
+            <section class="wiki-group">
+              <header class="wiki-group-head">
+                <h4>${esc(g.name)}地貌</h4>
+                <span>${g.items.length} 种</span>
+              </header>
+              <div class="wiki-group-grid">
+                ${g.items.map(({ id, info: t }) => `
+                  <div class="wiki-term-card wiki-terrain-card">
+                    <div class="wiki-terrain-head">
+                      <i class="wiki-swatch" style="background:${TERRAIN_SWATCH[id] ?? 'var(--plain)'}"></i>
+                      <b>${esc(t.name)}</b>
+                      <span class="wiki-terrain-badges"><em>${esc(t.cost)}</em><em>${esc(t.defense)}</em></span>
+                    </div>
+                    <p>${esc(t.note)}</p>
+                  </div>
+                `).join('')}
               </div>
-              <p>${esc(t.note)}</p>
-            </div>
+            </section>
           `).join('')}
         </div>
       `;
@@ -375,6 +553,21 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     renderBody();
   });
 
+  function updateDetailPaneInPlace(): void {
+    const detailPane = bodyEl.querySelector<HTMLElement>('.wiki-detail-pane');
+    if (!detailPane) {
+      renderBody();
+      return;
+    }
+    const entry = allUnits.find((u) => u.def.id === selectedUnitId);
+    detailPane.innerHTML = `${renderUnitDetail(entry)}${renderCompareBar()}`;
+    for (const card of bodyEl.querySelectorAll<HTMLElement>('[data-wiki-unit]')) {
+      const id = card.dataset.wikiUnit ?? '';
+      card.classList.toggle('is-selected', id === selectedUnitId);
+      card.classList.toggle('is-compared', compareIds.includes(id));
+    }
+  }
+
   mask.addEventListener('click', (e) => {
     if (e.target === mask) {
       close();
@@ -405,9 +598,14 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
       renderBody();
       return;
     }
+    if (target.dataset.wikiAbPack) {
+      abilityPackFilter = target.dataset.wikiAbPack;
+      renderBody();
+      return;
+    }
     if (target.dataset.wikiUnit) {
       selectedUnitId = target.dataset.wikiUnit;
-      renderBody();
+      updateDetailPaneInPlace();
       return;
     }
     if (target.dataset.wikiCmp) {
@@ -418,12 +616,12 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
         if (compareIds.length >= 2) compareIds.shift();
         compareIds.push(id);
       }
-      renderBody();
+      updateDetailPaneInPlace();
       return;
     }
     if (target.hasAttribute('data-wiki-cmp-clear')) {
       compareIds.length = 0;
-      renderBody();
+      updateDetailPaneInPlace();
       return;
     }
     if (target.dataset.wikiFindAb) {

@@ -1333,3 +1333,39 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 百科按扩展分组容器 */
+.wiki-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-right: 4px;
+}
+.wiki-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.wiki-group-head h4 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 800;
+  color: var(--brand-ink);
+  letter-spacing: 0.04em;
+}
+.wiki-group-head span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.wiki-group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
