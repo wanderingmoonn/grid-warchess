@@ -6,7 +6,6 @@ import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './br
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
-import { createCombatPainter } from './combat-art.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
@@ -4203,6 +4202,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     target: boolean,
     me?: string,
     trackHit = true,
+    attack?: AngledUnitPaintOpts['combat'],
   ): void {
     const def = state.unitTypes[unit.type]!;
     const center = (def.footprint ?? 1) / 2;
@@ -4243,7 +4243,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     };
     const isMine = me !== undefined && unit.owner === me;
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
-    const dim = isMine && spent && !selected && !target;
+    const dim = !attack && isMine && spent && !selected && !target;
 
     /*
      * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
@@ -4273,6 +4273,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const artScale = (def.artScale ?? 1) * rebirthScale;
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
+        combat: attack,
+        bare: attack?.defeated && attack.elapsed >= attack.motion.impactMs,
         owner: unit.owner,
         hp: unit.hp,
         /*
@@ -4544,7 +4546,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let effectStart = 0;
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
   const effectDuration = 620;
-  const paintAttack = createCombatPainter(ctx);
   let combat: BoardUi['combat'];
 
   function inCombat(id: string): boolean {
@@ -4566,9 +4567,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const source = anchor(a.x, a.y, terrain.unitTypes[a.type]?.footprint ?? 1, a);
     const dest = anchor(m.x, m.y, m.size, m.target);
     const age = (elapsed - m.impactMs) / m.msPerSecond;
-    const owner = a.owner;
-    const colors = [teamTints[owner] ?? '#b5b3ac', teams[owner] ?? '#77746e',
-      owner === 'A' ? '#832d28' : owner === 'B' ? '#254c7c' : '#393b3c', '#261d29'];
     // 保留真正的目标和原有血条，击杀只显示到冲击帧。这里绝不登记额外点击面。
     const previous = m.target;
     if (previous) {
@@ -4582,18 +4580,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
     const attacker = terrain.units.find(u => u.id === a.id);
-    paintAttack(m, elapsed, source, dest, colors, !attacker);
-    const shown = age < 0 ? a : attacker;
-    if (shown && terrain.unitTypes[shown.type]) {
-      const fraction = Math.max(0, Math.min(1, shown.hp / maxHpOf(terrain, shown)));
-      ctx.save();
-      ctx.translate(source.x, source.y);
-      ctx.scale(source.scale, source.scale);
-      ctx.fillStyle = '#302b27';
-      ctx.fillRect(-9, 4, 18, 3);
-      ctx.fillStyle = fraction > .5 ? '#5ba96d' : fraction > .25 ? '#d7a24d' : '#c95b4a';
-      ctx.fillRect(-8.5, 4.5, 17 * fraction, 2);
-      ctx.restore();
+    // 攻击中也走原棋子的绘制流程，保留脚底锚点、视角适配、阵营环、护盾和生命条。
+    const shown = age < 0 || !attacker ? a : attacker;
+    if (terrain.unitTypes[shown.type]) {
+      paintUnit(ctx, shown, terrain, latest?.ui?.selectedId === a.id, false, latest?.ui?.me, false,
+        { motion: m, elapsed, target: dest, defeated: !attacker });
     }
   }
 

@@ -5,16 +5,9 @@ import { combatTargetOf, footprintOf, isCityUnit } from '../core/query.ts';
 import type { BoardId, CombatAction, CombatDefeats, Unit } from '../core/types.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 
-// 画笔只决定出手的样子。命中次数、伤害和反击全部取自已结算的动作。
-const attacks = [
-  { types: ['swordsman', 'anc_bronzesword', 'med_doppelsoldner'], hit: 1.3, end: 2.34 },
-  { types: ['knight', 'hussar', 'elite-cavalry', 'royal-cavalry'], hit: 1.04, end: 1.96 },
-  { types: ['archer', 'longbow'], hit: 1.79, end: 2.68 },
-  { types: ['mortar', 'gp_siegecannon', 'gp_culverin', 'ind_howitzer', 'artillery'], hit: 2.13, end: 3.44 },
-  { types: ['tank', 'cnt_mbt'], hit: 1.66, end: 2.97 },
-  { types: ['cnt_mlrs', 'cnt_sam'], hit: 2.51, end: 4.15 },
-];
-export const attackTimes = attacks.map((row) => row.hit);
+import { unitArtIdOf } from './angled-units.ts';
+import { combatModel } from './combat-art.ts';
+
 export interface CombatMotion {
   kind: number;
   board: BoardId;
@@ -40,9 +33,12 @@ export function combatMotion(
   const s = before.state;
   const attacker = s.units.find((u) => u.id === action.unitId);
   if (!attacker || boardIdOf(attacker) !== board || aiDelay === 0) return;
-  const type = baseUnitType(attacker.type);
-  const kind = attacks.findIndex((row) => row.types.includes(type));
-  if (kind < 0) return;
+  // 只给有对应动作的本体播放，雕像等借用外形的单位不借用攻击。
+  if (!combatModel(baseUnitType(attacker.type))) return;
+  const art = unitArtIdOf(attacker.type, s.unitTypes[attacker.type]?.artId, attacker.custom);
+  const model = combatModel(art);
+  if (!model) return;
+  const { kind, hit, end } = model;
   const target = combatTargetOf(s, action) ?? bridgeCombatTarget(s, attacker, action)?.target;
   if (!target || boardIdOf(target) !== board) return;
   const city = isCityUnit(target);
@@ -57,7 +53,6 @@ export function combatMotion(
     if (!visible?.includes(attacker.y * w + attacker.x) || !visible.includes(y * w + x)) return;
   }
   const msPerSecond = aiDelay === undefined ? (kind === 1 ? 650 : 485) : aiDelay >= 150 ? 235 : 150;
-  const { hit, end } = attacks[kind];
   return {
     kind,
     board,

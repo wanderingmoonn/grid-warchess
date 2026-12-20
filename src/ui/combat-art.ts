@@ -1,11 +1,50 @@
-// 从六兵种演武场移植的分段画笔。每块棋盘各持有一份绘制上下文。
-import { attackTimes, type CombatMotion } from './combat-motion.ts';
-interface Anchor {
-  x: number;
-  y: number;
-  scale: number;
+// 一套造型共用静止姿态、出手、回位、头像和轮廓采样。类型导入避免反向初始化棋盘。
+import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
+import type { CombatMotion } from './combat-motion.ts';
+
+const models = [
+  { types: ['swordsman', 'anc_bronzesword', 'med_doppelsoldner'], hit: 1.3, end: 2.34, scale: 0.3, top: 30 },
+  { types: ['knight', 'hussar', 'elite-cavalry', 'royal-cavalry'], hit: 1.04, end: 1.96, scale: 0.218, top: 31 },
+  { types: ['archer', 'longbow'], hit: 1.79, end: 2.68, scale: 0.29, top: 26 },
+  {
+    types: ['mortar', 'gp_siegecannon', 'gp_culverin', 'ind_howitzer', 'artillery'],
+    hit: 2.13,
+    end: 3.44,
+    scale: 0.31,
+    top: 22,
+  },
+  { types: ['tank', 'cnt_mbt'], hit: 1.66, end: 2.97, scale: 0.238, top: 24 },
+  { types: ['cnt_mlrs', 'cnt_sam'], hit: 2.51, end: 4.15, scale: 0.239, top: 19 },
+].map((model, kind) => ({ ...model, kind }));
+const byArt = new Map(models.flatMap((model) => model.types.map((id) => [id, model] as const)));
+export const combatModel = (id: string) => byArt.get(id);
+const attackTimes = models.map((model) => model.hit);
+
+export interface CombatFrame {
+  motion: CombatMotion;
+  elapsed: number;
+  target: { x: number; y: number; scale: number };
+  defeated: boolean;
 }
-export function createCombatPainter(g: CanvasRenderingContext2D) {
+
+// 主画布、静态层、头像和轮廓各自复用画笔。只在攻击者身上推进动作时钟。
+const brushes = new WeakMap<CanvasRenderingContext2D, ReturnType<typeof createCombatPainter>>();
+export function paintCombatModel(
+  ctx: CanvasRenderingContext2D,
+  opts: AngledUnitPaintOpts,
+  pal: TeamClothPalette,
+  kind: number,
+) {
+  let paint = brushes.get(ctx);
+  if (!paint) {
+    paint = createCombatPainter(ctx);
+    brushes.set(ctx, paint);
+  }
+  paint(opts, pal, kind);
+}
+
+function createCombatPainter(g: CanvasRenderingContext2D) {
+  let artId = '';
   let red: string[] = [],
     idx = 0,
     aimAngle = 0;
@@ -203,8 +242,8 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     ln(ink, 5, -13, 0, 5, 0);
     ln('#7a422e', 2.5, -13, 0, 5, 0);
     circ(-13, 0, 3, gold, ink);
-    poly('#e9eee4', [3, -4, 40, -3, 52, 0, 40, 3, 3, 4], ink, 1.5);
-    poly('#879caa', [5, 0, 51, 0, 37, 3, 5, 4]);
+    poly(artId === 'anc_bronzesword' ? '#e4b86a' : '#e9eee4', [3, -4, 40, -3, 52, 0, 40, 3, 3, 4], ink, 1.5);
+    poly(artId === 'anc_bronzesword' ? '#995f31' : '#879caa', [5, 0, 51, 0, 37, 3, 5, 4]);
     ln('#fffde9', 1.5, 5, -3, 42, -2, 49, 0);
     ln(ink, 5, 2, -9, 5, -6, 5, 6, 2, 9);
     ln(gold, 3, 2, -9, 5, -6, 5, 6, 2, 9);
@@ -253,7 +292,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     const lift = fade(0.1, 0.71, release + 0.35, 2.42, t);
     const snap = s(release, release + 0.052, t);
     const spring = dt > 0 ? Math.exp(-17 * dt) * sin(86 * dt) : 0;
-    const a = 0.57 - 0.95 * lift + 0.12 * bell(release, release + 0.31, t);
+    const a = 0.28 - 0.66 * lift + 0.12 * bell(release, release + 0.31, t);
     const x = 18 + 8 * lift + 8 * open + 1.6 * bell(release, release + 0.22, t),
       y = -36 - 22 * lift - 16.5 * open;
     const draw = load * (1 - snap),
@@ -308,7 +347,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     save(x, y, a);
     // 满弓时弓梢后掠，上下弓臂受力弯曲，松弦恢复原有弧度。
     const wing = 10 + 9 * draw + 1.3 * spring,
-      h = 39 - 5 * draw;
+      h = (artId === 'longbow' ? 46 : 39) - 5 * draw;
     for (const dir of [-1, 1]) {
       const path = [0, 0, 1, dir * 10, -2 - 3 * draw, dir * 20, -wing - 1, dir * (h - 4), -wing, dir * h];
       ln(ink, 5, ...path);
@@ -324,7 +363,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
       ln('#543d2c', 1.9, X, Y, ...nock);
       ln('#fff5ce', 0.9, X, Y, ...nock);
     }
-    if (t < fireTime(2) || t > 3.08) arrow(tip[0], tip[1], a, 1);
+    if (t < fireTime(2) || t > 2.53) arrow(tip[0], tip[1], a, 1);
     hand(x, y);
     const rearX = sway - 7,
       rearY = -50 + dy;
@@ -442,8 +481,15 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     const motion = charge(t);
     const { phase, run, crouch, brace, rise, thrust } = motion;
     const hair = '#3d2d2b',
-      coat = '#a95633',
-      lit = '#d48b4e',
+      coat =
+        artId === 'hussar'
+          ? '#c0b5a3'
+          : artId === 'royal-cavalry'
+            ? '#4a4341'
+            : artId === 'elite-cavalry'
+              ? '#78432d'
+              : '#a95633',
+      lit = artId === 'hussar' ? '#fff1ce' : artId === 'royal-cavalry' ? '#8d8076' : '#d48b4e',
       stride = TAU * phase;
     const bob = 5 * crouch + run * (4 * cos(stride - TAU * 0.38) - 2) + 4 * brace - 4 * rise + 0.65 * sin(5 * t);
     const pitch = 0.09 * crouch - run * 0.11 * cos(stride - TAU * 0.06) - 0.195 * rise + 0.095 * brace;
@@ -604,7 +650,8 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
   function bearing(t: number) {
     const slew = s(0.24, 1.14, t),
       settle = 0.034 * bell(1.04, 1.25, t);
-    return -1.18 + (1.18 + aimAngle) * slew + settle - 0.2 * s(2.56, 3.48, t);
+    const rest = -0.49;
+    return mix(rest, aimAngle, slew * (1 - s(2.04, 2.95, t))) + settle;
   }
   function turret(t: number, kick: number) {
     const yaw = bearing(t);
@@ -678,6 +725,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     }
     save(-kick * 6, kick * 3);
     hull(-51, -32, 92, 13);
+    if (artId === 'cnt_mbt') for (let i = 0; i < 5; i++) box(-49 + i * 18, -34, 16, 9, '#b0a889', 1, ink);
     poly('#83916e', [41, -32, 49, -39, 61, -28, 50, -19], ink, 1.7);
     for (let k = 0; k < 5; k++) box(-50 + 18 * k, -28, 17, 12, k % 2 ? olive : '#74805f', 1, ink, 1);
     for (let k = 0; k < 4; k++) ln(ink, 1.4, -43 + k * 4, -29, -42 + k * 4, -23);
@@ -696,7 +744,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
   function rack(t: number) {
-    return -0.14 - 0.83 * s(0.32, 1.12, t) + 0.77 * s(2.94, 4.1, t);
+    return -0.14 - 0.83 * s(0.32, 1.12, t) + 0.83 * s(2.94, 4.1, t);
   }
   function launcher(t: number, kick: number, roll: number) {
     hull(-66, -24, 120, 13, oliveDk);
@@ -708,6 +756,10 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     ln('#647d7f', 3, 32, -43, 27, -36);
     ln(oliveLt, 3, 36, -47, 36, -34);
     hull(42, -32, 17, 14);
+    if (artId === 'cnt_sam') {
+      ln(ink, 4, 34, -49, 34, -62);
+      oval(34, -64, 14, 5, oliveLt, ink, 2);
+    }
     stripe(22, -31, 15, 6);
     box(55, -27, 7, 4, '#ffe590');
     box(-43, -35, 37, 13, olive, 2, ink);
@@ -715,7 +767,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     save(-33, -32, rack(t));
     for (let j = 0; j < 2; j++) {
       save(j ? -4 : 3, j ? 1 : -14);
-      if (t < 1.18 + j * 0.32) missile(66, 0, 0, 1.3);
+      if (t < 1.18 + j * 0.32 || t > 3.6) missile(t < 3.6 ? 66 : 47 + 19 * s(3.6, 4.1, t), 0, 0, 1.3);
       box(-16, -7, 65, 14, grad(0, -7, 0, 7, '#acb891', '#657863', '#3d5148'), 2, ink, 1.7);
       for (const x of [-12, 4, 26, 41]) box(x, -7, 3, 14, '#283938');
       stripe(13, -6, 9, 12);
@@ -931,26 +983,31 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
 
   // 局部坐标始终朝右。以真实棋盘投影计算炮塔偏角、出手距离和终点，
   // 弹道及命中只读时钟，不向对局写回任何数值。
-  return function paint(
-    m: CombatMotion,
-    elapsed: number,
-    source: Anchor,
-    target: Anchor,
-    colors: string[],
-    defeated: boolean,
-  ) {
-    idx = m.kind;
-    red = colors;
+  return function paint(opts: AngledUnitPaintOpts, pal: TeamClothPalette, kind: number) {
+    artId = opts.typeId;
+    idx = kind;
+    red = [pal.lit, pal.mid, pal.shade, ink];
+    const frame = opts.combat;
+    const { scale, hit } = models[idx];
+    g.lineJoin = g.lineCap = 'round';
+    if (!frame) {
+      // 与攻击第 0 帧使用完全相同的骨架、配色和缩放，不启动动画循环。
+      aimAngle = chargeX = chargeY = 0;
+      strideLength = gallopPath.windup / gallopPath.cycles;
+      g.scale(opts.facing * scale, scale);
+      actor(idx, 0, 0, 0, 0);
+      return;
+    }
+    const { motion: m, elapsed, target, defeated } = frame;
     const t = elapsed / m.msPerSecond,
-      hit = attackTimes[idx],
       fire = fireTime(idx);
     const melee = idx < 2,
       big = idx >= 3,
       horseman = idx === 1;
-    const dir = target.x < source.x ? -1 : 1;
-    const z = source.scale * [0.3, 0.235, 0.3, 0.31, 0.247, 0.239][idx];
-    const tx = abs(target.x - source.x) / z,
-      ty = (target.y - source.y - 11 * target.scale) / z;
+    const dir = abs(target.x - opts.x) < 0.01 ? opts.facing : target.x < opts.x ? -1 : 1;
+    const z = opts.scale * scale;
+    const tx = abs(target.x - opts.x) / z,
+      ty = (target.y - opts.y - 11 * target.scale) / z;
     const d = hypot(tx, ty + 43);
     const reach = melee ? clamp(1 - (horseman ? 99 : 59) / max(1, d), 0.18, 0.68) : 0;
     chargeX = tx * reach;
@@ -968,8 +1025,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
     for (const mark of marks(idx)) {
       kick += fade(0, 0.046, 0.064, 0.38, t - fire - (mark - hit));
     }
-    save(source.x, source.y, 0, dir * z, z);
-    g.lineJoin = g.lineCap = 'round';
+    save(0, 0, 0, dir * scale, scale);
     if (horseman)
       for (const { time, x } of hoofContacts()) {
         const q = t - time;
@@ -979,7 +1035,7 @@ export function createCombatPainter(g: CanvasRenderingContext2D) {
       }
     if (!defeated || t < hit) {
       save(ax, ay);
-      shadow(0, 0, horseman ? 52 : big ? 50 : 26);
+      if (melee && walk > 0) shadow(0, 0, horseman ? 52 : 26);
       actor(idx, t, walk, t * 17, kick);
       if (idx === 0) arc(7, -43, t);
       if (horseman && walk > 0.1) {

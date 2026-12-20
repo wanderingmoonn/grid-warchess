@@ -9,6 +9,7 @@
  *   为后续戈兵、重步兵、骑士等装备齐全的精锐兵种留出清晰阶梯与剪影辨识空间。
  */
 
+import { combatModel, paintCombatModel, type CombatFrame } from './combat-art.ts';
 import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
 import { ERA1_MOD_UNIT_SPECS } from './angled-units-era1-mod.ts';
@@ -52,6 +53,7 @@ export interface AngledUnitPaintOpts {
    * 核心不认识它的含义，只负责透传——和 `unit` 那个字段是同一个原则。
    */
   time?: number;
+  combat?: CombatFrame;
   /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
   fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
@@ -647,7 +649,8 @@ export function paintAngledUnit(
   opts: AngledUnitPaintOpts,
 ): AngledUnitHitQuad {
   const spec = BUILTIN_UNIT_SPECS[opts.typeId] ?? customSpecs.get(opts.typeId);
-  const hitTop = spec?.hitTop ?? 27;
+  const model = combatModel(opts.typeId);
+  const hitTop = model?.top ?? spec?.hitTop ?? 27;
   /*
    * ── 血条：**相对主体固定，跟着主体一起抬高**（用户 2026-12-13 第二版）──
    *
@@ -747,7 +750,9 @@ export function paintAngledUnit(
   } else {
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  if (spec) {
+  if (model) {
+    paintCombatModel(ctx, opts, pal, model.kind);
+  } else if (spec) {
     spec.paint(ctx, pal, opts);
   } else {
     ctx.scale(facing, 1);
