@@ -237,6 +237,7 @@ import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { openEncyclopedia } from './ui/encyclopedia.ts';
+import { maybeShowContextTip } from './ui/context-tips.ts';
 import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
@@ -1712,11 +1713,21 @@ function actionableOwnUnits(): Unit[] {
 
 function syncIdleUnitBadge(): void {
   const btn = appEl.querySelector<HTMLButtonElement>('[data-ref="next-idle"]');
-  if (!btn) return;
   const list = actionableOwnUnits();
-  btn.hidden = list.length === 0;
-  const label = btn.querySelector<HTMLElement>('[data-label]');
-  if (label) label.textContent = `待命 ${list.length}`;
+  if (btn) {
+    btn.hidden = list.length === 0;
+    const label = btn.querySelector<HTMLElement>('[data-label]');
+    if (label) label.textContent = `待命 ${list.length}`;
+  }
+  if (!replay && !watching()) {
+    maybeShowContextTip({
+      state,
+      me: me(),
+      idleCount: list.length,
+      host: boardWrapEl,
+      onOpenWiki: (initialTab, initialQuery) => openManualFlow({ initialTab, initialQuery }),
+    });
+  }
 }
 
 function focusNextIdleUnit(): void {
@@ -4957,6 +4968,11 @@ function handleAction(act: string, el: HTMLElement): void {
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
     replayPlayback.handleReplayAction(act, el);
+    return;
+  }
+  if (act === 'wiki-term') {
+    const term = el.dataset.term ?? '';
+    openManualFlow({ initialTab: 'abilities', initialQuery: term });
     return;
   }
   if (act === 'next-idle') {
@@ -8569,13 +8585,14 @@ function importMatchFlow(): void {
  * 只有核心那一本时直接开，别为形式多问一次；开了扩展才可能出现"看哪本"。
  * 首页和顶栏的「规则书」共用这一条。
  */
-function openManualFlow(): void {
+function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain' | 'books'; initialQuery?: string }): void {
   const dev = loadManualDev(window);
   openEncyclopedia({
     enabledExpansions: state.config.expansionIds,
     activeUnits: state.unitTypes,
     dev,
     host: document.body,
+    ...extra,
   });
 }
 

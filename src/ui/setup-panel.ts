@@ -231,6 +231,34 @@ const LEVELS_SCROLL_KEY = 'warchess.setup.levels-scroll:v1';
  * 按 CHAPTERS 的顺序存。收起一章仍留着它的位置，避免别的章接管那条滚动条。
  * 存成 JSON 数组，读坏了就当空（全部回到最左），不因为一份数据打不开关卡页。
  */
+const USER_PRESETS_KEY = 'warchess.setup.user-presets:v1';
+interface UserSavedPreset {
+  id: string;
+  name: string;
+  startEra: number;
+  size: number;
+  aiOpponent: boolean;
+  aiLevel: 'basic' | 'tactic' | 'advanced';
+  expansionIds: string[];
+}
+function loadUserPresets(): UserSavedPreset[] {
+  try {
+    const raw = localStorage.getItem(USER_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as UserSavedPreset[]).slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+function saveUserPresets(list: UserSavedPreset[]): void {
+  try {
+    localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch {
+    // 隐私模式忽略
+  }
+}
+
 const CHAPTER_SCROLL_KEY = 'warchess.setup.chapter-scroll:v1';
 
 export function loadChapterScroll(): number[] {
@@ -1400,7 +1428,7 @@ export function openSetupPanel(
 
       const battleViewFull = `
             ${!levelOn ? `<section class="setup-presets" aria-label="推荐开局">
-              <div class="setup-section-head"><b>推荐开局</b></div>
+              <div class="setup-section-head"><b>推荐开局</b><button type="button" class="btn btn-sm" data-act="save-user-preset" title="保存当前时代、尺寸、AI与扩展组合">+ 存为我的预设</button></div>
               <div class="setup-preset-grid">
                 ${presetCard('learn', '入门人机', '青铜 · 12×12<br>初级 AI')}
                 ${presetCard('standard', '标准人机', '铁器 · 16×16<br>中级 AI')}
@@ -1410,6 +1438,16 @@ export function openSetupPanel(
                 ${presetCard('steel-tide', '钢铁洪流', '机械化 · 18×18<br>信息化 + 装甲 + 空军')}
                 ${presetCard('xianxia', '修真奇想', '青铜 · 16×16<br>修真 + 奇想 · 中级 AI')}
                 ${presetCard('space-frontier', '群星纪元', '信息化 · 16×16<br>太空时代 · 高级 AI')}
+                ${loadUserPresets()
+                  .map(
+                    (up) =>
+                      `<div class="setup-user-preset-wrap"><button type="button" class="setup-preset" data-user-preset="${esc(up.id)}"${
+                        activePreset === `user:${up.id}` ? ' aria-current="true"' : ''
+                      }><b>${esc(up.name)}</b><span>${esc(eraDef(up.startEra).short)} · ${up.size}×${up.size}<br>${
+                        up.aiOpponent ? `${up.aiLevel === 'basic' ? '初级' : up.aiLevel === 'tactic' ? '中级' : '高级'} AI` : '本地双人'
+                      } · ${up.expansionIds.length} 扩展</span></button><button type="button" class="setup-user-preset-del" data-del-user-preset="${esc(up.id)}" title="删除预设" aria-label="删除预设">×</button></div>`,
+                  )
+                  .join('')}
               </div>
             </section>` : ''}
             <section class="field" aria-label="地图">
@@ -3058,6 +3096,60 @@ export function openSetupPanel(
 
     mask.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+      const delUserPreset = target.closest<HTMLElement>('[data-del-user-preset]')?.dataset.delUserPreset;
+      if (delUserPreset) {
+        e.stopPropagation();
+        saveUserPresets(loadUserPresets().filter((p) => p.id !== delUserPreset));
+        toast('已删除自定义预设');
+        paint();
+        return;
+      }
+      const userPresetId = target.closest<HTMLElement>('[data-user-preset]')?.dataset.userPreset;
+      if (userPresetId) {
+        const found = loadUserPresets().find((p) => p.id === userPresetId);
+        if (found) {
+          const recordDetail = config.recordDetail;
+          for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
+          Object.assign(config, DEFAULT_CONFIG, {
+            enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
+            expansionIds: [...found.expansionIds],
+            disabledUnits: [],
+            playerCount: 2,
+            startEra: found.startEra,
+            size: found.size,
+            aiOpponent: found.aiOpponent,
+            aiAlly: false,
+            aiLevel: found.aiLevel,
+            aiBrain: 'script',
+            firstSide: 'A',
+            recordDetail,
+          });
+          appliedPreset = { id: `user:${found.id}`, settings: presetSettings() };
+          expNote = '';
+          paint();
+          return;
+        }
+      }
+      if (target.closest<HTMLElement>('[data-act="save-user-preset"]')) {
+        const list = loadUserPresets();
+        const defName = `${eraDef(config.startEra).short} ${config.size}×${config.size} #${list.length + 1}`;
+        const rawName = (typeof window.prompt === 'function' ? window.prompt('给这套自定义预设起个名字：', defName) : defName)?.trim();
+        if (!rawName) return;
+        const nextItem: UserSavedPreset = {
+          id: `${Date.now().toString(36)}`,
+          name: rawName.slice(0, 16),
+          startEra: config.startEra,
+          size: config.size,
+          aiOpponent: Boolean(config.aiOpponent),
+          aiLevel: config.aiLevel === 'basic' || config.aiLevel === 'tactic' ? config.aiLevel : 'advanced',
+          expansionIds: [...config.expansionIds],
+        };
+        saveUserPresets([nextItem, ...list].slice(0, 6));
+        appliedPreset = { id: `user:${nextItem.id}`, settings: presetSettings() };
+        toast(`已保存预设「${nextItem.name}」`);
+        paint();
+        return;
+      }
       const preset = target.closest<HTMLElement>('[data-preset]')?.dataset.preset;
       if (
         preset === 'learn' ||

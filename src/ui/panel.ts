@@ -69,7 +69,7 @@ import {
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
-import { applyBaseStatModifiers } from '../core/ability-registry.ts';
+import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -1894,12 +1894,22 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
      * 玩家点开一个兵，先要知道"它这一局有什么特别"，再才是通用规矩。
      * 反过来的话，黑暗动乱那 5 条关键信息会被十几条通用说明挤到折叠区下面。
      */
+    const abChips = (def.abilities ?? [])
+      .map((id) => abilityById(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .map(
+        (a) =>
+          `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(a.summary || a.name)}（点击查百科）">${escapeHtml(a.name)}</button>`,
+      )
+      .join('');
+    const abChipsBlock = abChips ? `<div class="unit-ab-chips">${abChips}</div>` : '';
     const noteLines = notes.map((n) => `<div>· ${n}</div>`).join('');
     const extLines = customLines.map((l) => `<div>· ${escapeHtml(l)}</div>`).join('');
     const notesFoldOpen = (input.openFolds ?? NO_FOLDS).has('unit:notes');
     const totalNoteLines = notes.length + customLines.length;
     const notesBlock =
-      totalNoteLines === 0
+      abChipsBlock +
+      (totalNoteLines === 0
         ? ''
         : totalNoteLines > UNIT_NOTES_FOLD_AT
           ? `<details class="card-fold unit-notes-fold" data-fold="unit:notes"${notesFoldOpen ? ' open' : ''}>
@@ -1913,7 +1923,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
              </details>`
           : `${
               customLines.length > 0 ? `<div class="unit-notes ext">${extLines}</div>` : ''
-            }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`;
+            }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`);
     /**
      * 遣散：指挥官模式下也留着。
      *
