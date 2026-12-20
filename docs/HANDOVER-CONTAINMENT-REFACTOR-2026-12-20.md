@@ -93,7 +93,7 @@
 
 ## 4. 验收与规矩
 
-- **重构期额外规矩**（`AGENTS.md` 二·五）：一次只做一个模块（R1→R2→R3→R4），每步跑 `npx tsc --noEmit` + `npm run test:ui` + `npm run test:rules` 全绿才 commit；**重构期间不 push、不在 main 上做**；改了 `src/core/` 要停下交人实机看。
+- **重构期额外规矩**（`AGENTS.md` 二·五）：一次只做一个模块（R1→R2→R3→R4），每步跑 `npx tsc --noEmit` + `npm run test:ui` + `npm run test:rules` 全绿才 commit；**重构期间不 push 到 main、不在 main 上做（自己的分支照常 push）**；改了 `src/core/` 要停下交人实机看。
 - **测规则不钉数值/文案**（`AGENTS.md` 二·二）：新测试的标题读成一句规则（例："开了包的扩展地形能站、关包的存档读成不认识"）。
 - **收容包红线**：包内不 import `rules.ts` / `unit-ai.ts`（会成环）；只能用 `AbilityApi` / `Expansion.unitAi` 表 / 纯查询函数。
 - **白名单坑**：`validateLevel`、`createMatch` 的 `state.config` 拷贝、`MapConfig` → 新字段必须同步加白名单，否则被静默吞掉。

@@ -218,7 +218,7 @@
 ## 五、验收总闸（AGENTS.md 二·五）
 
 - 每步：`npx tsc --noEmit` + `npm run test:rules` + `npm run test:ui` 全绿才 commit。
-- 重构期**不 push、不在 main 上做**（用 `liuks-branch`）；一次只做一个模块，做完停下等人实机看。
+- 重构期**不 push 到 main、不在 main 上做**（用 `liuks-branch`）；**自己的分支照常 push**；一次只做一个模块，做完停下等人实机看。
 - 改了 `src/core/` 要停下交人实机验证。
 - 测试标题读成一句规则（测趋势/关系，不钉数值和整句文案）。
 
