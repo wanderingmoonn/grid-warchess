@@ -309,7 +309,6 @@ export const SPACE_AGE: Expansion = {
    * 加第二颗星球就往这个数组里再放一条，**核心一行不用改**。
    */
   planets: [MOON_PLANET],
-  terrains: ['regolith', 'crater', 'deck', 'void', 'wreck'],
   manualNotes: [
     `月球尺寸 = max(${MOON_MIN_SIZE}, round(地球边长 × ${MOON_SIZE_RATIO}))，`
       + '例如 12×12 的地球对应 9×9 的月球、16×16 对应 12×12。',

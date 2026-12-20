@@ -469,6 +469,10 @@ export const PAINT_TERRAINS: readonly Terrain[] = [
   'marsh',
   'dune',
   'shallow',
+  // 2026-12-20（R1 / C 步）：虚空是核心地形（兜底值），以前它靠太空包的 `terrains`
+  // 清单进画笔名单；现在 `terrains` 删了、名字清单从 `terrainDefs` 派生（太空包里没有
+  // void 的定义），所以把它直接列进本体画笔名单——上帝模式越自由越好（用户 2026-12-03）。
+  'void',
 ];
 
 /**
@@ -481,7 +485,11 @@ export const PAINT_TERRAINS: readonly Terrain[] = [
 export function paintTerrainsFor(s: GameState): readonly Terrain[] {
   const out: Terrain[] = [...PAINT_TERRAINS];
   for (const e of activeExpansions(s)) {
-    for (const t of e.terrains ?? []) if (!out.includes(t)) out.push(t);
+    /* 2026-12-20（R1 / C 步）：名字清单从地形定义派生（`Expansion.terrains` 已删） */
+    for (const d of e.terrainDefs ?? []) {
+      const t = d.id;
+      if (!out.includes(t)) out.push(t);
+    }
   }
   return out;
 }

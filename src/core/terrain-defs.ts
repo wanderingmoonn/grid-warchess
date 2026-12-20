@@ -380,7 +380,11 @@ export function registerTerrainDefs(defs: readonly TerrainDef[]): void {
       changed = true;
     }
   }
-  if (changed) rebuildTerrainDefs();
+  if (changed) {
+    rebuildTerrainDefs();
+    /* 新登记的地形要进「这一局地形表」的缓存；不清的话旧缓存会一直缺它 */
+    terrainTableKey = null;
+  }
 }
 
 function buildTerrainDefs(): Readonly<Record<Terrain, TerrainDef>> {
@@ -466,15 +470,25 @@ export type TerrainTable = Readonly<Record<string, TerrainDef>>;
  * 交进来，谁的 id 在 `expansionIds` 里、且登记过定义，就并进来。
  * 归属靠 `owner` 字符串（核心 = `'core'`，扩展 = 扩展 id）。
  */
+/* 上一次按 expansionIds 拼出来的表（缓存，见 terrainTableFor） */
+let terrainTableKey: string | null = null;
+let terrainTableCache: TerrainTable = {};
+
 export function terrainTableFor(expansionIds: readonly string[] = []): TerrainTable {
+  /* 2026-12-20（R1 / C 步）：按 expansionIds 内容记住上一次（调用方传的是同一组时复用，不重建） */
+  const key = expansionIds.join('\u0001');
+  if (terrainTableKey === key) return terrainTableCache;
   const out: Record<string, TerrainDef> = {};
   for (const d of CORE_TERRAIN_DEFS) out[d.id] = d;
   const on = new Set(expansionIds);
   for (const d of EXTENSION_TERRAIN_DEFS.values()) {
     if (on.has(d.owner)) out[d.id] = d;
   }
+  terrainTableKey = key;
+  terrainTableCache = out;
   return out;
 }
+
 
 /**
  * 把一个地形名解析成这一局认识的地形。

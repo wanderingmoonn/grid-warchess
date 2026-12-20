@@ -484,7 +484,7 @@ import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
 import { buildAllDeclared, ensureBoardBuilt, ensureStarmap } from '../src/core/space/planets.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
-import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainNavigable, terrainPassable } from '../src/core/terrain-defs.ts';
+import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainNavigable, terrainPassable, terrainTableFor } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
@@ -16751,19 +16751,33 @@ test('太空地形真的搬进了太空包：核心目录里一个名字都不�
   }
   assert.deepEqual(hits, [], `核心目录里还提到太空地形：\n${hits.join('\n')}`);
 
-  // 反过来：太空包的 terrains 清单和 terrainDefs 必须一一对应
+  // 反过来：太空包的地形定义都在 terrainDefs 里（2026-12-20 C 步：`terrains` 名字清单已删，
+  // 定义就是唯一入口；这里只守「每个扩���带来的地形都写了完整定义」这一件）
   const space = EXPANSIONS.find((e) => e.id === 'space-age');
   assert.ok(space, '太空包应该在注册表里');
-  const names = new Set(space!.terrains ?? []);
   const defs = new Set((space!.terrainDefs ?? []).map((d) => d.id));
-  for (const n of names) {
-    // void 归核心（兜底值），不在太空包的定义里，这是有意的
-    if (n === 'void') continue;
-    assert.ok(defs.has(n), `太空包声明了 ${n}，却没给它定义`);
+  for (const n of ['regolith', 'crater', 'deck', 'wreck']) {
+    assert.ok(defs.has(n), `太空包没给 ${n} 定义`);
   }
-  for (const d of defs) {
-    assert.ok(names.has(d), `太空包给了 ${d} 的定义，却没写进 terrains 清单`);
-  }
+});
+
+test('地形表按这一局开了哪些包拼：核心永远在，扩展地形跟着包走', () => {
+  /*
+   * 2026-12-20（R1 / C 步）：`terrainTableFor(expansionIds)` = 核心 13 种 + 开了的包带来的；
+   * 不开包时扩展地形认不出来（读档转 void + 警告）；开了才在表里。
+   * 这条守的是「地形表不是全量表」——没开太空包时月壤不在表里。
+   */
+  const core = terrainTableFor([]);
+  assert.equal(core['regolith'], undefined, '没开太空包，月壤不该在表里');
+  assert.equal(core['deep'], undefined, '没开海军包，深水不该在表里');
+  assert.ok(core['plain'], '核心地形永远在表里');
+  const space = terrainTableFor(['space-age']);
+  assert.ok(space['regolith'], '开了太空包，月壤在表里');
+  assert.equal(space['deep'], undefined, '没开海军包，深水仍不在');
+  const naval = terrainTableFor(['naval']);
+  assert.ok(naval['deep'], '开了海军包，深水在表里');
+  const cult = terrainTableFor(['cultivation']);
+  assert.ok(cult['shadow'], '开了修真包，阴影乱流在表里');
 });
 
 test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算认不出来', () => {
