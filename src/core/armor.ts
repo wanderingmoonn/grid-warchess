@@ -1323,7 +1323,7 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
     if (other.id === mover.id || other.hp <= 0) continue;
     const od = s.unitTypes[other.type];
     if (boardIdOf(other) !== boardIdOf(mover) || deviceLayer(s, other) !== layer) continue; // 不同层不互相挡
-    const n = od?.footprint === 2 ? 2 : 1;
+    const n = typeof od?.footprint === 'number' && od.footprint >= 1 ? od.footprint : 1;
     if (x >= other.x && x < other.x + n && y >= other.y && y < other.y + n) return false;
   }
   return true;

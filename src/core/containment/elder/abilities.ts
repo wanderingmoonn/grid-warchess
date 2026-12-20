@@ -1,13 +1,13 @@
 /**
- * 恐怖老人的能力定义（T0，2026-12-17）。
+ * 恐怖老人的能力定义（2026-12-17）。
  *
  * 超感知来自 `../common/abilities/super-sense.ts`（包内共用），不在这里定义。
  * 这里只放恐怖老人专属的五个能力；行为分别挂在：
- *   · 穿墙 `elder-phase`：能力 hooks（passThrough + moveCost）——T1
- *   · 衰朽 `elder-decay`：onStrike 能力钩子——T2
- *   · 捕猎 `elder-hunt`：AI / 主动——T3
- *   · 复苏 `elder-revive`：onDeath 能力钩子——T5
- *   · 回归 `elder-return`：AI——T5
+ *   · 穿墙 `elder-phase`：能力 hooks（passThrough + moveCost）
+ *   · 衰朽 `elder-decay`：onStrike 能力钩子
+ *   · 捕猎 `elder-hunt`：AI / 主动
+ *   · 复苏 `elder-revive`：onUnitKilled 钩子（复苏/回归都在 elder/index.ts 的 ELDER_HOOKS）
+ *   · 回归 `elder-return`：AI / onTurnStart
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { ELDER, ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, ELDER_AURA } from './data.ts';
@@ -15,6 +15,7 @@ import { addDecayTurns } from './decay.ts';
 import { STRIKE_STAGE, TURN_START } from '../../ability-hooks.ts';
 import { elderPhaseMoveCost } from './phase.ts';
 import { applyDecay } from './decay.ts';
+import { distBetweenUnits } from '../../query.ts';
 
 export const ELDER_ABILITIES: AbilityDef[] = [
   {
@@ -22,6 +23,8 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '穿墙',
     summary: '可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。',
     group: 'move',
+    /* 信息深度 100（2026-12-19 用户）：可能和强力护盾/阻挡类规则冲突，先给上 */
+    infoDepth: 100,
     hooks: {
       passThrough: true,
       terrainPhase: true,
@@ -33,6 +36,8 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '衰朽',
     summary: '被攻击到的目标获得「衰朽」：持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合。',
     group: 'attack',
+    /* 信息深度 90（2026-12-19 用户）：比雕像「状态抗性」(100) 浅 → 衰朽贴不上雕像 */
+    infoDepth: 90,
     hooks: {
       onStrike: [
         {
@@ -40,7 +45,7 @@ export const ELDER_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             if (c.self.type !== 'horror-elder') return;
             if (!c.target || c.target.hp <= 0) return;
-            applyDecay(c.state, c.target);
+            applyDecay(c.state, c.target, c.self, ELDER_DECAY);
           },
         },
       ],
@@ -51,12 +56,16 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '捕猎',
     summary: '主动技能（半径 2、残血阈值 50%、不分敌我、冷却 3 回合）：把附近残血单位拖进口袋次元。',
     group: 'support',
+    /* 信息深度 100（2026-12-19 用户）：强制位移，和「不能被移动」类规则冲突 */
+    infoDepth: 100,
   },
   {
     id: ELDER_REVIVE,
     name: '复苏',
     summary: '被杀死时，在口袋次元里满血复活。',
     group: 'defense',
+    /* 信息深度 200（2026-12-19 用户）：和「击杀即消失 / 锁血」类规则冲突时优先 */
+    infoDepth: 200,
   },
   {
     id: ELDER_RETURN,
@@ -75,6 +84,8 @@ export const ELDER_ABILITIES: AbilityDef[] = [
     name: '衰朽光环',
     summary: '半径 2 内的**所有**单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。',
     group: 'support',
+    /* 信息深度 90（同「衰朽」，2026-12-19）：光环也是给目标贴衰朽 */
+    infoDepth: 90,
     hooks: {
       onTurnStart: [
         {
@@ -86,9 +97,11 @@ export const ELDER_ABILITIES: AbilityDef[] = [
             for (const u of c.state.units) {
               if (u.id === me.id || u.hp <= 0) continue;
               if ((u.board ?? 'earth') !== myBoard) continue;
-              const d = Math.abs(u.x - me.x) + Math.abs(u.y - me.y);
+              // 2026-12-20：距离按**矩形最近边**算（distBetweenUnits）——n×n 单位（3×3 的老人类/海鳗）
+              // 的光环从整个身体外缘起算，不再只看左上角锚点
+              const d = distBetweenUnits(c.state, u, me);
               if (d > 2) continue;
-              addDecayTurns(u, 2);
+              addDecayTurns(u, 2, c.state, me, ELDER_AURA);
             }
           },
         },

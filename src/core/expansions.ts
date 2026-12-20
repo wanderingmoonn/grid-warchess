@@ -18,6 +18,7 @@ import { earthW, earthH, earthTiles } from './query.ts';
 import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
+import type { ManualUnlocks } from './manual-lock.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
 import type { PlanetSpec } from './types.ts';
@@ -1758,6 +1759,15 @@ export interface Expansion {
    * 约定：用内联 SVG，不要引用外部图片——规则书要能单文件分发、能打印。
    */
   manualDiagram?: string;
+
+  /**
+   * 规则书「涂黑」的解锁表（2026-12-19）：哪些内容要通关哪些关卡才显示。
+   *
+   * 核心只认识"条件没满足就不显示内容"；**哪只收容物的哪句话要哪一关**由扩展自己
+   * 填在这里（见 `docs/` 与 `src/core/manual-lock.ts` 的文件头）。扩展不写这一项，
+   * 它的规则书就跟以前一样全部可见。空数组 = 永远锁着。
+   */
+  manualUnlocks?: ManualUnlocks;
 }
 
 function nameOf(state: GameState, typeId: string): string {
@@ -2031,7 +2041,7 @@ export const EXPANSIONS: Expansion[] = [
           [0, -1],
         ];
         const w = earthW(state);
-        const spanOf = (type: string): number => (state.unitTypes[type]?.footprint === 2 ? 2 : 1);
+        const spanOf = (type: string): number => { const fp = state.unitTypes[type]?.footprint; return typeof fp === 'number' && fp >= 1 ? fp : 1; };
 
         /*
          * 谁是"四周相邻"，要按**这个单位实际占的那几格**算，不能按它的锚点算。

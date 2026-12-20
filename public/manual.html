@@ -21,6 +21,42 @@
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -149,15 +185,15 @@
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -181,11 +217,11 @@
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -265,7 +301,7 @@
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -302,8 +338,8 @@
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -364,6 +400,23 @@
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -374,6 +427,20 @@
     a { color: inherit; text-decoration: none; }
   }
 </style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
 </head>
 <body>
 <div class="layout">
@@ -407,7 +474,7 @@
   <main>
     <header class="page-head">
       <h1>时代与回旋镖 · 规则书</h1>
-      <p>本文件由 npm run manual 从配置自动生成，数值与代码一致。扩展的规则在各自分册里。</p>
+      <p>基础规则</p>
     </header>
 
     <section id="goal">
@@ -641,34 +708,23 @@
         <span class="c">条件：目标存活 且 攻击者在其射程内 且 攻击方没有<a class="ref" href="#t-ab-first-strike">先手</a>能力</span>
       </div>
       <p>所以远程站在射程外输出可以完全不吃反击；近战互殴时双方都掉血。</p>
-      <h3>溅射与攻击次数</h3>
-      <p>两种"打得不只一下"的机制，一个是横着铺开，一个是竖着连打：</p>
+      <h3>溅射</h3>
       <ul>
         <li><b>溅射（splash）</b>：主目标周围 <b>N 格内</b>（曼哈顿距离，不含斜角）的敌人各吃 <b>默认 50%</b> 伤害。
           半径按兵种不同：臼炮 / 炮台是 1 格（主目标上下左右四格），火炮是 2 格。战报里会写"溅射了谁"。
-          <b>只打敌人，不打自己人</b>——打的是阵型，不是一个人。</li>
+          <b>只打敌人，不打自己人</b>——打的是阵型，不是一个人。
+          溅射范围盖到的<b>敌方城市</b>也一样吃半伤：城墙掉耐久（同比例），和打单位同一份格子表。</li>
         <li><b>半径和比例都不是写死的</b>：扩展可以改半径（修真按境界，境界不够就是 0 格，
           四舍五入到"每 4 级多一格"），单位自己带 <code>custom.splashRatio</code> 时按它自己的比例结算。
           所以选中单位时侧栏显示的那一行才是准的，别拿兵种表里的数字去推算。</li>
-        <li><b><a class="ref" href="#t-burst">攻击次数</a>（burst）</b>：一回合能发起 <b>N 次独立攻击</b>。次数不是固定的：
-          装甲车 2 次、机枪队 3 次、重机枪组 4 次。每次都是完整的一击（护甲各减一次），
-          <b>可以打不同的人</b>，攻击之间也能看到新的局面再决定下一发打谁。
-          次数没用完之前，这个单位<b>不算行动结束</b>。选中单位时侧栏那行「攻击次数」写的就是
-          "还剩几次 / 共几次"，不用再记兵种表上的数字。</li>
-        <li><b>攻击次数也影响反击</b>：反击次数等于攻方的攻击次数。三个单位围攻一个能打三次的兵，
-          它能还手三次；但同一个单位连打它三次，它也只还手三次——围攻比单挑更有效，
-          这是这一版刻意的改动。</li>
-        <li>表格里攻击列写成 <code>18×3</code> 表示"一击 18 点，一回合能打 3 次"。特性列只标
-          「溅射 N 格」这类额外属性，次数看攻击列就够了。</li>
+        <li>兵种表里「溅射」是一列基础属性（和攻、甲、移、射并排）：写的是溅射半径，没有就是「—」；
+          溅射比例按上面的默认值算。</li>
         <li><a class="ref" href="#t-ab-siege-master">破城</a>（攻城伤害 ×1.5）现在给到了整条炮线：臼炮、火炮、坦克、战列舰。高时代的城又厚又能回血，
           没有破城的攻城单位在城墙下只是刮痧。海上的攻城活归「浅水重炮舰」（岸轰），铁甲舰只管正面。</li>
-        <li>反击永远是一次正常攻击：不打折、不溅射、也不因为对方攻击次数多而变弱。</li>
+        <li>反击永远是一次正常攻击：不打折、不溅射。</li>
       </ul>
       <div class="callout">
-        攻击次数和溅射的软肋正好相反：次数多的兵一次只打一个人，<b>堆护甲</b>能减掉每一发；
         溅射是一次打一片，<b>散开阵型</b>才划算。
-        次数多的兵还有个自己的麻烦——第一次攻击之后它就<b>走不动了</b>（攻击会把移动一并作废），
-        所以剩下的几次只能站在原地打完，位置没选好就等于站着挨围攻。
       </div>
 
       <h3>为什么允许 0 伤害</h3>
@@ -904,28 +960,28 @@
         <table>
           <thead><tr><th>能力</th><th>效果</th><th>本体里谁有</th></tr></thead>
           <tbody>
-            <tr id="t-ab-first-strike"><td class="name">先手</td><td>攻击后不会被反击。</td><td class="traits">—</td></tr><tr id="t-ab-armor-pierce"><td class="name">破甲</td><td>无视目标一半护甲。</td><td class="traits">戈兵、弩兵、火枪兵、步枪兵、炮艇、铁甲舰</td></tr><tr id="t-ab-siege-master"><td class="name">破城</td><td>攻城伤害 ×2。</td><td class="traits">臼炮、坦克、火箭炮</td></tr><tr id="t-ab-kamikaze"><td class="name">自爆</td><td>阵亡时对四周相邻的地面单位各造成自身攻击一半的伤害——打不到空中的东西。</td><td class="traits">—</td></tr><tr id="t-ab-versatile"><td class="name">长短皆可</td><td>射程 3，但隔着一格以上打时伤害只有六成。近身是本职，远程是技能。</td><td class="traits">—</td></tr><tr id="t-ab-charge"><td class="name">冲锋</td><td>本回合移动过时，攻击 +5。</td><td class="traits">—</td></tr><tr id="t-ab-lifesteal"><td class="name">吸血</td><td>造成伤害的 40% 转成自己的生命，上限不超过生命上限。</td><td class="traits">—</td></tr><tr id="t-ab-berserk"><td class="name">狂暴</td><td>生命降到一半以下时攻击 +50%。半血之前它只是个普通兵，半血之后才是麻烦。</td><td class="traits">—</td></tr><tr id="t-ab-tracker"><td class="name">追猎</td><td>和目标每拉开 1 格攻击 +2（最多 +6）。它擅长的是追杀，不是站桩对捅。</td><td class="traits">—</td></tr><tr id="t-ab-maul"><td class="name">撕咬</td><td>对生命已不足一半的目标攻击 +8。它追的是掉队的残兵，不是排好的方阵。</td><td class="traits">—</td></tr><tr id="t-ab-herd"><td class="name">群势</td><td>每个相邻友军 +2 攻击（最多 +6）。落单的牛头人只是个大个子。</td><td class="traits">—</td></tr><tr id="t-ab-kite"><td class="name">游骑</td><td>远程射击时，身边没有敌人 +3 攻击；被贴住 −3。它要的是距离，不是对捅。</td><td class="traits">—</td></tr><tr id="t-ab-elf-shot"><td class="name">穿隙</td><td>攻击无视目标脚下的地形加成（森林、丘陵、城头都不顶用）。它不是破甲，重甲照旧是重甲。</td><td class="traits">—</td></tr><tr id="t-ab-knockback"><td class="name">击退</td><td>攻击后把目标推开 1 格（后方可站且没人时）。推不动就只是普通一击。</td><td class="traits">—</td></tr><tr id="t-ab-drag-to-sea"><td class="name">拖入深海</td><td>攻击后把目标朝自己拉两格；地面单位被拉进水里会淹死。</td><td class="traits">—</td></tr><tr id="t-ab-poison-hit"><td class="name">淬毒</td><td>打中活人就让其中毒 3 回合，每回合掉 6% 生命上限。打不死人，但会让它不敢站着。</td><td class="traits">—</td></tr><tr id="t-ab-burn-hit"><td class="name">燃焰</td><td>打中就让其点燃 1 层：每层每回合掉 4 点生命（最多 3 层）——怕火的兵翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-slow-hit"><td class="name">霜缚</td><td>打中就让其减速 2 回合，移动力 −1（最少 1）。</td><td class="traits">—</td></tr><tr id="t-ab-curse-hit"><td class="name">咒缚</td><td>打中就让其被咒缚 3 回合，护甲 −4。和普通诅咒不叠加，取强的那一个。</td><td class="traits">—</td></tr><tr id="t-ab-steal-gold"><td class="name">窃掠</td><td>攻城时额外偷走&quot;伤害 × 2&quot;的金币（不超过对方金库）。砸墙还能顺手捞一笔。</td><td class="traits">—</td></tr><tr id="t-ab-element-mastery"><td class="name">属性精研</td><td>攻击按<b>当前属性</b>附带效果：火再点一层、水挂霜缚（移动 −1）、自然攻击时回自己 10% 生命、暗让魔法段 ×1.5。</td><td class="traits">—</td></tr><tr id="t-ab-armor-pierce-2"><td class="name">破甲Ⅱ</td><td>无视目标全部护甲。</td><td class="traits">—</td></tr><tr id="t-ab-anti-air-2"><td class="name">防空</td><td>打飞行单位时伤害 ×2（先翻倍再减护甲，结算顺序同破城）；打地面目标没有加成。</td><td class="traits">—</td></tr><tr id="t-ab-anti-air"><td class="name">对空</td><td>打飞行单位（直升机、无人机、飞行兵种）时攻击 ×1.6（护甲照常扣）；打地面目标没有加成。</td><td class="traits">—</td></tr><tr id="t-ab-missile"><td class="name">导弹类</td><td>一回合里动过手，回合末自毁；或者活过它的寿命也自毁。自毁时对脚下那一格造成攻击力一半的伤害，不分敌我。<b>但开过火那一回合自毁的不炸</b>——那是它收场，不是被击落。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-chill"><td class="name">寒霜</td><td>命中让目标「迟缓」2 回合：移动力减半，至少留 1 格。被溅射波及的敌人同样生效。</td><td class="traits">—</td></tr><tr id="t-ab-formation-seal"><td class="name">封印</td><td>半径 3 内敌军移动力减半（向下取整），再由守阵修士的境界扣掉同样多的格数；被压到 0 的单位这一回合完全无法行动。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-sunder"><td class="name">熔甲</td><td>命中让目标「熔甲」2 回合：护甲减半（按<b>当前</b>护甲算，含光环与地形）。被溅射波及的敌人同样生效。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-sword-qi"><td class="name">剑气环</td><td>半径 2 格内的友军攻击力 +15%（多条同类光环取最强的一条，不叠乘）。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-fire-qi"><td class="name">真火</td><td>半径 2 格内的友军真元 +10%（不足 1 点按 1 点算；真元只有修士有，所以受益的也是修士）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-shore-bombard"><td class="name">岸轰</td><td>攻城伤害 ×1.25。舰炮支援登陆，和「破城」可以叠。</td><td class="traits">—</td></tr><tr id="t-ab-nv-asw"><td class="name">反潜</td><td>潜航单位在两格内就会现形；对潜航单位攻击伤害 ×2。</td><td class="traits">—</td></tr><tr id="t-ab-af-superiority"><td class="name">制空</td><td>对空中层目标造成 +12 伤害。战斗机的本职。</td><td class="traits">—</td></tr><tr id="t-ab-af-ground-strike"><td class="name">对地攻击</td><td>对地面层目标造成 +14 伤害。强击机与攻击机的本职。</td><td class="traits">—</td></tr><tr id="t-ab-af-anti-ship"><td class="name">反舰</td><td>对水面单位造成 +12 伤害。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-possess"><td class="name">暗影侵蚀</td><td>击杀单位时，在被击杀的位置生成一个蚀影。</td><td class="traits">—</td></tr><tr id="t-ab-blood-clot"><td class="name">化血</td><td>造成的伤害累计成「血」：每 80 点就在旁边长出一滩淤血（一回合最多两滩）。</td><td class="traits">—</td></tr><tr id="t-ab-blood-siphon"><td class="name">汲取</td><td>按造成的伤害等量回复自己的生命，上限不超过生命上限。</td><td class="traits">—</td></tr><tr id="t-ab-blood-infect"><td class="name">侵染</td><td>击杀单位时，在被击杀的位置生成一团血肉。</td><td class="traits">—</td></tr><tr id="t-ab-bone-transmute"><td class="name">点化</td><td>击杀单位时，在被击杀处生成一个骸骨、一滩淤血、一团暗影（放不下就落在相邻格）。</td><td class="traits">—</td></tr><tr id="t-ab-leave-food"><td class="name">留食</td><td>视野内的敌方经济单位不多于 2 个时，不会攻击经济单位——那是留给仙帝的食物。</td><td class="traits">—</td></tr><tr id="t-ab-weaken-cry"><td class="name">衰鸣</td><td>被它打中的敌人陷入「虚弱」：移动与攻击各降 30%，持续到对方下一个回合结束。</td><td class="traits">—</td></tr><tr id="t-ab-knowledge-pollution"><td class="name">知识污染</td><td>走近到&quot;<b>它自己的</b>视野一半&quot;以内、又扛不住碑文的敌人，会变成 1 不详 + 2 黑蝗。看得越远的人越先读到它——够不着碑的反而不受影响。</td><td class="traits">—</td></tr><tr id="t-ab-wax-assimilate"><td class="name">同化</td><td>被造成伤害并破防（实际扣了血）的非建筑单位，立刻变成一只新的增殖蜡像。</td><td class="traits">—</td></tr><tr id="t-ab-wax-melt-armor"><td class="name">熔甲</td><td>被攻击到的单位不论是否破防都获得 1 层「蜡化」：护甲减半，持续 3 回合；再次命中叠层并重置时长（多层叠乘：护甲 × 0.5^n）。</td><td class="traits">—</td></tr><tr id="t-ab-elder-decay"><td class="name">衰朽</td><td>被攻击到的目标获得「衰朽」：持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合。</td><td class="traits">—</td></tr>
+            <tr id="t-ab-first-strike"><td class="name">先手</td><td>攻击后不会被反击。</td><td class="traits">—</td></tr><tr id="t-ab-armor-pierce"><td class="name">破甲</td><td>无视目标一半护甲。</td><td class="traits">戈兵、弩兵、火枪兵、步枪兵、炮艇、铁甲舰</td></tr><tr id="t-ab-siege-master"><td class="name">破城</td><td>攻城伤害 ×2。</td><td class="traits">臼炮、坦克、火箭炮</td></tr><tr id="t-ab-kamikaze"><td class="name">自爆</td><td>阵亡时对四周相邻的地面单位各造成自身攻击一半的伤害——打不到空中的东西。</td><td class="traits">—</td></tr><tr id="t-ab-versatile"><td class="name">长短皆可</td><td>射程 3，但隔着一格以上打时伤害只有六成。近身是本职，远程是技能。</td><td class="traits">—</td></tr><tr id="t-ab-charge"><td class="name">冲锋</td><td>本回合移动过时，攻击 +5。</td><td class="traits">—</td></tr><tr id="t-ab-lifesteal"><td class="name">吸血</td><td>造成伤害的 40% 转成自己的生命，上限不超过生命上限。</td><td class="traits">—</td></tr><tr id="t-ab-berserk"><td class="name">狂暴</td><td>生命降到一半以下时攻击 +50%。半血之前它只是个普通兵，半血之后才是麻烦。</td><td class="traits">—</td></tr><tr id="t-ab-tracker"><td class="name">追猎</td><td>和目标每拉开 1 格攻击 +2（最多 +6）。它擅长的是追杀，不是站桩对捅。</td><td class="traits">—</td></tr><tr id="t-ab-maul"><td class="name">撕咬</td><td>对生命已不足一半的目标攻击 +8。它追的是掉队的残兵，不是排好的方阵。</td><td class="traits">—</td></tr><tr id="t-ab-herd"><td class="name">群势</td><td>每个相邻友军 +2 攻击（最多 +6）。落单的牛头人只是个大个子。</td><td class="traits">—</td></tr><tr id="t-ab-kite"><td class="name">游骑</td><td>远程射击时，身边没有敌人 +3 攻击；被贴住 −3。它要的是距离，不是对捅。</td><td class="traits">—</td></tr><tr id="t-ab-elf-shot"><td class="name">穿隙</td><td>攻击无视目标脚下的地形加成（森林、丘陵、城头都不顶用）。它不是破甲，重甲照旧是重甲。</td><td class="traits">—</td></tr><tr id="t-ab-knockback"><td class="name">击退</td><td>攻击后把目标推开 1 格（后方可站且没人时）。推不动就只是普通一击。</td><td class="traits">—</td></tr><tr id="t-ab-drag-to-sea"><td class="name">拖入深海</td><td>攻击后把目标朝自己拉两格；地面单位被拉进水里会淹死。</td><td class="traits">—</td></tr><tr id="t-ab-poison-hit"><td class="name">淬毒</td><td>打中活人就让其中毒 3 回合，每回合掉 6% 生命上限。打不死人，但会让它不敢站着。</td><td class="traits">—</td></tr><tr id="t-ab-burn-hit"><td class="name">燃焰</td><td>打中就让其点燃 1 层：每层每回合掉 4 点生命（最多 3 层）——怕火的兵翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-slow-hit"><td class="name">霜缚</td><td>打中就让其减速 2 回合，移动力 −1（最少 1）。</td><td class="traits">—</td></tr><tr id="t-ab-curse-hit"><td class="name">咒缚</td><td>打中就让其被咒缚 3 回合，护甲 −4。和普通诅咒不叠加，取强的那一个。</td><td class="traits">—</td></tr><tr id="t-ab-steal-gold"><td class="name">窃掠</td><td>攻城时额外偷走&quot;伤害 × 2&quot;的金币（不超过对方金库）。砸墙还能顺手捞一笔。</td><td class="traits">—</td></tr><tr id="t-ab-element-mastery"><td class="name">属性精研</td><td>攻击按<b>当前属性</b>附带效果：火再点一层、水挂霜缚（移动 −1）、自然攻击时回自己 10% 生命、暗让魔法段 ×1.5。</td><td class="traits">—</td></tr><tr id="t-ab-armor-pierce-2"><td class="name">破甲Ⅱ</td><td>无视目标全部护甲。</td><td class="traits">—</td></tr><tr id="t-ab-anti-air-2"><td class="name">防空</td><td>打飞行单位时伤害 ×2（先翻倍再减护甲，结算顺序同破城）；打地面目标没有加成。</td><td class="traits">—</td></tr><tr id="t-ab-anti-air"><td class="name">对空</td><td>打飞行单位（直升机、无人机、飞行兵种）时攻击 ×1.6（护甲照常扣）；打地面目标没有加成。</td><td class="traits">—</td></tr><tr id="t-ab-missile"><td class="name">导弹类</td><td>一回合里动过手，回合末自毁；或者活过它的寿命也自毁。自毁时对脚下那一格造成攻击力一半的伤害，不分敌我。<b>但开过火那一回合自毁的不炸</b>——那是它收场，不是被击落。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-chill"><td class="name">寒霜</td><td>命中让目标「迟缓」2 回合：移动力减半，至少留 1 格。被溅射波及的敌人同样生效。</td><td class="traits">—</td></tr><tr id="t-ab-formation-seal"><td class="name">封印</td><td>半径 3 内敌军移动力减半（向下取整），再由守阵修士的境界扣掉同样多的格数；被压到 0 的单位这一回合完全无法行动。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-sunder"><td class="name">熔甲</td><td>命中让目标「熔甲」2 回合：护甲减半（按<b>当前</b>护甲算，含光环与地形）。被溅射波及的敌人同样生效。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-sword-qi"><td class="name">剑气环</td><td>半径 2 格内的友军攻击力 +15%（多条同类光环取最强的一条，不叠乘）。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-fire-qi"><td class="name">真火</td><td>半径 2 格内的友军真元 +10%（不足 1 点按 1 点算；真元只有修士有，所以受益的也是修士）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-shore-bombard"><td class="name">岸轰</td><td>攻城伤害 ×1.25。舰炮支援登陆，和「破城」可以叠。</td><td class="traits">—</td></tr><tr id="t-ab-nv-asw"><td class="name">反潜</td><td>潜航单位在两格内就会现形；对潜航单位攻击伤害 ×2。</td><td class="traits">—</td></tr><tr id="t-ab-af-superiority"><td class="name">制空</td><td>对空中层目标造成 +12 伤害。战斗机的本职。</td><td class="traits">—</td></tr><tr id="t-ab-af-ground-strike"><td class="name">对地攻击</td><td>对地面层目标造成 +14 伤害。强击机与攻击机的本职。</td><td class="traits">—</td></tr><tr id="t-ab-af-anti-ship"><td class="name">反舰</td><td>对水面单位造成 +12 伤害。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-possess"><td class="name">暗影侵蚀</td><td>击杀单位时，在被击杀的位置生成一个蚀影。</td><td class="traits">—</td></tr><tr id="t-ab-blood-clot"><td class="name">化血</td><td>造成的伤害累计成「血」：每 80 点就在旁边长出一滩淤血（一回合最多两滩）。</td><td class="traits">—</td></tr><tr id="t-ab-blood-siphon"><td class="name">汲取</td><td>按造成的伤害等量回复自己的生命，上限不超过生命上限。</td><td class="traits">—</td></tr><tr id="t-ab-blood-infect"><td class="name">侵染</td><td>击杀单位时，在被击杀的位置生成一团血肉。</td><td class="traits">—</td></tr><tr id="t-ab-bone-transmute"><td class="name">点化</td><td>击杀单位时，在被击杀处生成一个骸骨、一滩淤血、一团暗影（放不下就落在相邻格）。</td><td class="traits">—</td></tr><tr id="t-ab-leave-food"><td class="name">留食</td><td>视野内的敌方经济单位不多于 2 个时，不会攻击经济单位——那是留给仙帝的食物。</td><td class="traits">—</td></tr><tr id="t-ab-weaken-cry"><td class="name">衰鸣</td><td>被它打中的敌人陷入「虚弱」：移动与攻击各降 30%，持续到对方下一个回合结束。</td><td class="traits">—</td></tr><tr id="t-ab-knowledge-pollution"><td class="name">知识污染</td><td>走近到&quot;<b>它自己的</b>视野一半&quot;以内、又扛不住碑文的敌人，会变成 1 不详 + 2 黑蝗。看得越远的人越先读到它——够不着碑的反而不受影响。</td><td class="traits">—</td></tr><tr id="t-ab-wax-assimilate"><td class="name">同化</td><td>被造成伤害并破防（实际扣了血）的非建筑单位，立刻变成一只新的增殖蜡像。</td><td class="traits">—</td></tr><tr id="t-ab-wax-melt-armor"><td class="name">熔甲</td><td>被攻击到的单位不论是否破防都获得 1 层「蜡化」：护甲减半，持续 3 回合；再次命中叠层并重置时长（多层叠乘：护甲 × 0.5^n）。</td><td class="traits">—</td></tr><tr id="t-ab-elder-decay"><td class="name">衰朽</td><td>被攻击到的目标获得「衰朽」：持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合。</td><td class="traits">—</td></tr><tr id="t-ab-slender-gaze"><td class="name">记恨</td><td>任何敌对单位的视野罩住它时，它会记住那个单位，并按被看到的顺序一个个追杀过去；对一个目标打了很久它还是不掉血，就把它列入「无视」名单，就算它活着也不再追杀。</td><td class="traits">—</td></tr><tr id="t-ab-slender-escalate"><td class="name">愈杀愈强</td><td>对同一个目标每攻击一次，下一次对它的基础攻击力翻倍；换目标就回到基础攻击力。</td><td class="traits">—</td></tr>
           </tbody>
         </table>
         <h4>防御</h4>
         <table>
           <thead><tr><th>能力</th><th>效果</th><th>本体里谁有</th></tr></thead>
           <tbody>
-            <tr id="t-ab-shield-wall"><td class="name">盾墙</td><td>本回合没有移动过时，受到的伤害 −2。站住才硬。</td><td class="traits">坦克</td></tr><tr id="t-ab-element-ward"><td class="name">同源护壁</td><td>受到与自身<b>当前属性</b>相同的伤害减半。火打火、水打水都只吃一半——但换个属性打它就照常疼。</td><td class="traits">—</td></tr><tr id="t-ab-regenerate"><td class="name">再生</td><td>每回合开始恢复 10% 生命上限，不需要站桩——代价是这种兵通常很慢。</td><td class="traits">—</td></tr><tr id="t-ab-stone-skin"><td class="name">石化</td><td>生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。血越少越硬，也越走不动。</td><td class="traits">—</td></tr><tr id="t-ab-woodland"><td class="name">林地之主</td><td>站在森林或丘陵上时护甲 +3。把它赶出林子，它就没那么难打了。</td><td class="traits">—</td></tr><tr id="t-ab-bloodlust"><td class="name">嗜血</td><td>回合开始时如果生命低于一半，恢复 15% 生命上限；否则什么也不发生。</td><td class="traits">—</td></tr><tr id="t-ab-regenerate-plus"><td class="name">强再生</td><td>再生翻倍：每回合开始恢复 20% 生命上限。</td><td class="traits">—</td></tr><tr id="t-ab-aoe-immune"><td class="name">阵列</td><td>免疫溅射伤害：炮火、法术溅射、亡语爆炸都伤不到它。但主目标那一下照吃。</td><td class="traits">—</td></tr><tr id="t-ab-debuff-immune-1"><td class="name">圣洁免疫</td><td>免疫<b>一级负面状态</b>（中毒、灼烧、减速、诅咒、沉默）；咒缚、迟缓、熔甲、麻痹等二级及以上负面状态照常生效。<br><b>只挡「负面」。</b>增益（术法加持、护体丹）和中立状态（仙帝凝视、张冠李戴）挡不住——它们不是负面，谈不上&quot;免疫&quot;。中立状态没有等级，所以任何「免疫负面」都挡不住它。</td><td class="traits">—</td></tr><tr id="t-ab-machine"><td class="name">机械</td><td>无法被治疗：休整、再生、治疗光环、净化对它的生命值都不生效。它只能靠修。</td><td class="traits">—</td></tr><tr id="t-ab-rebirth"><td class="name">重生</td><td>阵亡时不立刻倒下，而是留下一枚蛋，由玩家在自己回合选一格孵化（一半生命）。每局一次。</td><td class="traits">—</td></tr><tr id="t-ab-split"><td class="name">分裂</td><td>阵亡时分裂成两只小史莱姆（有空地才分裂）。所以&quot;打死它&quot;不等于&quot;解决它&quot;。</td><td class="traits">—</td></tr><tr id="t-ab-body-ward"><td class="name">金刚不坏</td><td>物理伤害减免 30%，血量越低减免越高（剩四分之一血时 50%）。真实伤害与持续伤害不受影响——硬抗刀枪，挡不住法术。</td><td class="traits">—</td></tr><tr id="t-ab-formation-guardian"><td class="name">守御</td><td>半径 2 内的友军（含建筑）受到伤害时，改由本阵承受；阵受损后自动吸取相邻修士的生命：每 1 点修士生命回 1 × 境界 点，每回合最多吸「境界」点，且不会把修士吸死。移走修士即可弃守。</td><td class="traits">—</td></tr><tr id="t-ab-spirit-ascension"><td class="name">灵体道果</td><td>境界达到 元婴期（4 级）时，肉身死亡会化作灵体，可主动重生。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-stone-ward"><td class="name">磐石</td><td>半径 2 格内的友军护甲 +10%（不足 1 点按 1 点算；多条同类光环取最强的一条）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-aa-cover"><td class="name">区域防空</td><td>对空中层目标造成 +12 伤害。空军扩展上线后是舰队的伞。</td><td class="traits">—</td></tr><tr id="t-ab-bone-assemble"><td class="name">拼装</td><td>死亡时在原地留下一个半血的骸骨，并在周围长出两滩淤血。</td><td class="traits">—</td></tr><tr id="t-ab-bone-dissolve"><td class="name">解离</td><td>被击杀时散成两滩淤血、一个骸骨、一团暗影。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-drive"><td class="name">暗影驱动</td><td>倒下后留下傀儡残躯；残躯 3 格内有暗影时，会吸干它并在原地半血复活。</td><td class="traits">—</td></tr><tr id="t-ab-decay-3"><td class="name">衰败 3</td><td>回合结束时失去 1 点生命；第 3 回合之后，每回合损失翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-decay-4"><td class="name">衰败 4</td><td>回合结束时失去 1 点生命；第 4 回合之后，每回合损失翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-decay-5"><td class="name">衰败 5</td><td>回合结束时失去 1 点生命；第 5 回合之后，每回合损失翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-swift-aging"><td class="name">加速衰老</td><td>在沉眠地附近每回合老 1 岁，离开沉眠地加倍。年龄超过寿元就会死。</td><td class="traits">—</td></tr><tr id="t-ab-statue-dust"><td class="name">粉末雨</td><td>雕像被打碎时，会在周围 3 格（曼哈顿距离）散落粉末：站在粉末格上的单位（不分敌我，<b>雕像除外</b>）在每个自己方回合开始时受 150 点伤害（走护甲）；3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片（不叠加），但前一只的复活照旧。</td><td class="traits">—</td></tr><tr id="t-ab-elder-revive"><td class="name">复苏</td><td>被杀死时，在口袋次元里满血复活。</td><td class="traits">—</td></tr><tr id="t-ab-lizard-adapt"><td class="name">无限适应</td><td>死亡后血量翻倍原地复活；被打/一次攻击造成的伤害不超过对方护甲时会逐条永久成长（护甲/攻击/移动/射程/视野/攻击次数/溅射半径/对某兵种伤害抗性），成长无上限；每回合开始时，若射程大于视野，视野提升到比射程大 1。</td><td class="traits">—</td></tr>
+            <tr id="t-ab-shield-wall"><td class="name">盾墙</td><td>本回合没有移动过时，受到的伤害 −2。站住才硬。</td><td class="traits">坦克</td></tr><tr id="t-ab-element-ward"><td class="name">同源护壁</td><td>受到与自身<b>当前属性</b>相同的伤害减半。火打火、水打水都只吃一半——但换个属性打它就照常疼。</td><td class="traits">—</td></tr><tr id="t-ab-regenerate"><td class="name">再生</td><td>每回合开始恢复 10% 生命上限，不需要站桩——代价是这种兵通常很慢。</td><td class="traits">—</td></tr><tr id="t-ab-stone-skin"><td class="name">石化</td><td>生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。血越少越硬，也越走不动。</td><td class="traits">—</td></tr><tr id="t-ab-woodland"><td class="name">林地之主</td><td>站在森林或丘陵上时护甲 +3。把它赶出林子，它就没那么难打了。</td><td class="traits">—</td></tr><tr id="t-ab-bloodlust"><td class="name">嗜血</td><td>回合开始时如果生命低于一半，恢复 15% 生命上限；否则什么也不发生。</td><td class="traits">—</td></tr><tr id="t-ab-regenerate-plus"><td class="name">强再生</td><td>再生翻倍：每回合开始恢复 20% 生命上限。</td><td class="traits">—</td></tr><tr id="t-ab-aoe-immune"><td class="name">阵列</td><td>免疫溅射伤害：炮火、法术溅射、亡语爆炸都伤不到它。但主目标那一下照吃。</td><td class="traits">—</td></tr><tr id="t-ab-debuff-immune-1"><td class="name">圣洁免疫</td><td>免疫<b>一级负面状态</b>（中毒、灼烧、减速、诅咒、沉默）；咒缚、迟缓、熔甲、麻痹等二级及以上负面状态照常生效。<br><b>只挡「负面」。</b>增益（术法加持、护体丹）和中立状态（仙帝凝视、张冠李戴）挡不住——它们不是负面，谈不上&quot;免疫&quot;。中立状态没有等级，所以任何「免疫负面」都挡不住它。</td><td class="traits">—</td></tr><tr id="t-ab-machine"><td class="name">机械</td><td>无法被治疗：休整、再生、治疗光环、净化对它的生命值都不生效。它只能靠修。</td><td class="traits">—</td></tr><tr id="t-ab-rebirth"><td class="name">重生</td><td>阵亡时不立刻倒下，而是留下一枚蛋，由玩家在自己回合选一格孵化（一半生命）。每局一次。</td><td class="traits">—</td></tr><tr id="t-ab-split"><td class="name">分裂</td><td>阵亡时分裂成两只小史莱姆（有空地才分裂）。所以&quot;打死它&quot;不等于&quot;解决它&quot;。</td><td class="traits">—</td></tr><tr id="t-ab-body-ward"><td class="name">金刚不坏</td><td>物理伤害减免 30%，血量越低减免越高（剩四分之一血时 50%）。真实伤害与持续伤害不受影响——硬抗刀枪，挡不住法术。</td><td class="traits">—</td></tr><tr id="t-ab-formation-guardian"><td class="name">守御</td><td>半径 2 内的友军（含建筑）受到伤害时，改由本阵承受；阵受损后自动吸取相邻修士的生命：每 1 点修士生命回 1 × 境界 点，每回合最多吸「境界」点，且不会把修士吸死。移走修士即可弃守。</td><td class="traits">—</td></tr><tr id="t-ab-spirit-ascension"><td class="name">灵体道果</td><td>境界达到 元婴期（4 级）时，肉身死亡会化作灵体，可主动重生。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-stone-ward"><td class="name">磐石</td><td>半径 2 格内的友军护甲 +10%（不足 1 点按 1 点算；多条同类光环取最强的一条）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-aa-cover"><td class="name">区域防空</td><td>对空中层目标造成 +12 伤害。空军扩展上线后是舰队的伞。</td><td class="traits">—</td></tr><tr id="t-ab-bone-assemble"><td class="name">拼装</td><td>死亡时在原地留下一个半血的骸骨，并在周围长出两滩淤血。</td><td class="traits">—</td></tr><tr id="t-ab-bone-dissolve"><td class="name">解离</td><td>被击杀时散成两滩淤血、一个骸骨、一团暗影。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-drive"><td class="name">暗影驱动</td><td>倒下后留下傀儡残躯；残躯 3 格内有暗影时，会吸干它并在原地半血复活。</td><td class="traits">—</td></tr><tr id="t-ab-decay-3"><td class="name">衰败 3</td><td>回合结束时失去 1 点生命；第 3 回合之后，每回合损失翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-decay-4"><td class="name">衰败 4</td><td>回合结束时失去 1 点生命；第 4 回合之后，每回合损失翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-decay-5"><td class="name">衰败 5</td><td>回合结束时失去 1 点生命；第 5 回合之后，每回合损失翻倍。</td><td class="traits">—</td></tr><tr id="t-ab-swift-aging"><td class="name">加速衰老</td><td>在沉眠地附近每回合老 1 岁，离开沉眠地加倍。年龄超过寿元就会死。</td><td class="traits">—</td></tr><tr id="t-ab-statue-dust"><td class="name">粉末雨</td><td>雕像被打碎时，会在周围 3 格散落粉末：站在粉末格上的非雕像单位在每个回合开始时受 150 点物理伤害；3 个回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片，但前一只的复活照旧。</td><td class="traits">—</td></tr><tr id="t-ab-statue-status-resist"><td class="name">状态抗性</td><td>抵抗一切状态施加。</td><td class="traits">—</td></tr><tr id="t-ab-elder-revive"><td class="name">复苏</td><td>被杀死时，在口袋次元里满血复活。</td><td class="traits">—</td></tr><tr id="t-ab-lizard-adapt"><td class="name">无限适应</td><td>死亡后血量翻倍原地复活；被打/一次攻击造成的伤害不超过对方护甲时会逐条永久成长（护甲/攻击/移动/射程/视野/攻击次数/溅射半径/对某兵种伤害抗性），成长无上限；每回合开始时，若射程大于视野，视野提升到比射程大 1。</td><td class="traits">—</td></tr><tr id="t-ab-lizard-counter-debuff"><td class="name">负面状态抗性</td><td>被施加负面状态时自身长出的抗性：深度 1 起步，每次没挡住都会翻倍，封顶 10000。</td><td class="traits">—</td></tr><tr id="t-ab-lizard-counter-displace"><td class="name">空间抗性</td><td>被别人强行挪动（拖进口袋 / 甩回地球…）时自身长出的抗性：深度 1 起步，每次没挡住都会翻倍，封顶 10000。</td><td class="traits">—</td></tr><tr id="t-ab-chicken-leave-egg"><td class="name">留卵</td><td>否决人类死亡时，立刻原地留下一枚卵。</td><td class="traits">—</td></tr><tr id="t-ab-chicken-egg-shell"><td class="name">卵壳</td><td>卵免疫一切负面状态。</td><td class="traits">—</td></tr><tr id="t-ab-chicken-egg-regen"><td class="name">卵壳回血</td><td>卵和否决人类在每个自己方回合开始时回复 10 点生命。</td><td class="traits">—</td></tr><tr id="t-ab-slender-immortal"><td class="name">不死之身</td><td>锁血：永远不会掉血。</td><td class="traits">—</td></tr><tr id="t-ab-eel-regenerate"><td class="name">超速恢复</td><td>每个自己方回合开始时回满血；死亡时原地满血复活。</td><td class="traits">—</td></tr>
           </tbody>
         </table>
         <h4>机动</h4>
         <table>
           <thead><tr><th>能力</th><th>效果</th><th>本体里谁有</th></tr></thead>
           <tbody>
-            <tr id="t-ab-stealth"><td class="name">潜行</td><td>站在森林或丘陵上、且这回合还没出过手时，敌人要贴到相邻格才发现它。一出手就现形，开阔地上无效。</td><td class="traits">斥候、突击队</td></tr><tr id="t-ab-fly"><td class="name">掠空</td><td>掠过水面：可以飞越水面并停在水上，森林和丘陵按 1 步算，河防对它不成立；但爬不了高山。</td><td class="traits">—</td></tr><tr id="t-ab-fly-over"><td class="name">飞行</td><td>真正飞在天上：可以和地面单位站在同一格（它在你头顶，不在你身边），地形一概不挡，只被敌方城市拦住——水面、深水、高山都能停。</td><td class="traits">—</td></tr><tr id="t-ab-forest-walk"><td class="name">穿林</td><td>森林和丘陵的移动消耗按 1 算。</td><td class="traits">伐木工</td></tr><tr id="t-ab-kill-rush"><td class="name">收割</td><td>亲手斩杀一个单位后，立刻恢复本回合的移动力（攻击次数不恢复）。杀完能走，但走完还是要等下回合才能再出手。</td><td class="traits">—</td></tr><tr id="t-ab-leap"><td class="name">跳跃</td><td>一跃过水：水面、森林、丘陵都按 1 步算，河防对它不成立。</td><td class="traits">—</td></tr><tr id="t-ab-vanish"><td class="name">隐匿</td><td>不挑地形：只要这一回合还没动过、没出过手，敌人就得贴到相邻格才看得见它。一出手就现形。</td><td class="traits">—</td></tr><tr id="t-ab-phase"><td class="name">穿行</td><td>可以穿过敌军（但不能停在敌军身上）。堵枪眼对它没用，它本来就是穿过去的。</td><td class="traits">—</td></tr><tr id="t-ab-slow-offroad"><td class="name">重甲难行</td><td>森林、丘陵、城市的进入消耗翻倍。铁罐头在平地上是墙，在树林里是靶子。</td><td class="traits">—</td></tr><tr id="t-ab-void-walk"><td class="name">太空步</td><td>能走进虚空格，每格消耗 1 点移动力。虚空没有掩体（防御加成 0）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-submerge"><td class="name">潜航</td><td>水下层：可与水面舰船、空中单位同格叠放，互不阻挡航线。迷雾中同格或相邻的敌人能发现它，反潜单位可在 2 格内发现它；攻击不会引来反击。一出手就现形，换回合才重新潜下去。</td><td class="traits">—</td></tr><tr id="t-ab-af-stealth"><td class="name">隐身</td><td>迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。</td><td class="traits">—</td></tr><tr id="t-ab-bone-airborne"><td class="name">腾空</td><td>本回合攻击过就升到空中层；没攻击过则尝试降落，落点被占则再等一回合。</td><td class="traits">—</td></tr><tr id="t-ab-unnamable-formless"><td class="name">无形</td><td>看不见，也无法被相邻发现；出手后现形。只有被它打过的敌人才打得中它。</td><td class="traits">—</td></tr><tr id="t-ab-dull-wit"><td class="name">痴愚</td><td>不明白城市是什么：不会进驻废墟、也不会占领城市。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-stalk"><td class="name">暗影潜行</td><td>在暗影领域内藏形：只有在出手之后、或者被贴到相邻时才会暴露。</td><td class="traits">—</td></tr><tr id="t-ab-heir-withdraw"><td class="name">避城</td><td>看到时代 ≤ 3 的敌方城市就撤离 10 个回合，退回沉眠地附近或暗影深处。</td><td class="traits">—</td></tr><tr id="t-ab-scorn-city"><td class="name">不据城</td><td>不屑于占据人类的城市废墟：不会进驻废墟、也不会占领城市。</td><td class="traits">—</td></tr><tr id="t-ab-statue-gaze"><td class="name">凝视</td><td>被任何敌方（非城市、非雕像）单位的视野罩住时，移动力归 0；不被罩住就能动。</td><td class="traits">—</td></tr><tr id="t-ab-elder-phase"><td class="name">穿墙</td><td>可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。</td><td class="traits">—</td></tr><tr id="t-ab-elder-return"><td class="name">回归</td><td>在口袋次元里没有敌人的时候，回归地球上的任意一个陆地格子。</td><td class="traits">—</td></tr><tr id="t-ab-super-sense"><td class="name">超感知</td><td>视野不被遮挡：丘陵、台地、挡视线的单位都挡不住它的视线。</td><td class="traits">—</td></tr>
+            <tr id="t-ab-stealth"><td class="name">潜行</td><td>站在森林或丘陵上、且这回合还没出过手时，敌人要贴到相邻格才发现它。一出手就现形，开阔地上无效。</td><td class="traits">斥候、突击队</td></tr><tr id="t-ab-fly"><td class="name">掠空</td><td>掠过水面：可以飞越水面并停在水上，森林和丘陵按 1 步算，河防对它不成立；但爬不了高山。</td><td class="traits">—</td></tr><tr id="t-ab-fly-over"><td class="name">飞行</td><td>真正飞在天上：可以和地面单位站在同一格（它在你头顶，不在你身边），地形一概不挡，只被敌方城市拦住——水面、深水、高山都能停。</td><td class="traits">—</td></tr><tr id="t-ab-forest-walk"><td class="name">穿林</td><td>森林和丘陵的移动消耗按 1 算。</td><td class="traits">伐木工</td></tr><tr id="t-ab-kill-rush"><td class="name">收割</td><td>亲手斩杀一个单位后，立刻恢复本回合的移动力（攻击次数不恢复）。杀完能走，但走完还是要等下回合才能再出手。</td><td class="traits">—</td></tr><tr id="t-ab-leap"><td class="name">跳跃</td><td>一跃过水：水面、森林、丘陵都按 1 步算，河防对它不成立。</td><td class="traits">—</td></tr><tr id="t-ab-vanish"><td class="name">隐匿</td><td>不挑地形：只要这一回合还没动过、没出过手，敌人就得贴到相邻格才看得见它。一出手就现形。</td><td class="traits">—</td></tr><tr id="t-ab-phase"><td class="name">穿行</td><td>可以穿过敌军（但不能停在敌军身上）。堵枪眼对它没用，它本来就是穿过去的。</td><td class="traits">—</td></tr><tr id="t-ab-slow-offroad"><td class="name">重甲难行</td><td>森林、丘陵、城市的进入消耗翻倍。铁罐头在平地上是墙，在树林里是靶子。</td><td class="traits">—</td></tr><tr id="t-ab-void-walk"><td class="name">太空步</td><td>能走进虚空格，每格消耗 1 点移动力。虚空没有掩体（防御加成 0）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-submerge"><td class="name">潜航</td><td>水下层：可与水面舰船、空中单位同格叠放，互不阻挡航线。迷雾中同格或相邻的敌人能发现它，反潜单位可在 2 格内发现它；攻击不会引来反击。一出手就现形，换回合才重新潜下去。</td><td class="traits">—</td></tr><tr id="t-ab-af-stealth"><td class="name">隐身</td><td>迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。</td><td class="traits">—</td></tr><tr id="t-ab-bone-airborne"><td class="name">腾空</td><td>本回合攻击过就升到空中层；没攻击过则尝试降落，落点被占则再等一回合。</td><td class="traits">—</td></tr><tr id="t-ab-unnamable-formless"><td class="name">无形</td><td>看不见，也无法被相邻发现；出手后现形。只有被它打过的敌人才打得中它。</td><td class="traits">—</td></tr><tr id="t-ab-dull-wit"><td class="name">痴愚</td><td>不明白城市是什么：不会进驻废墟、也不会占领城市。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-stalk"><td class="name">暗影潜行</td><td>在暗影领域内藏形：只有在出手之后、或者被贴到相邻时才会暴露。</td><td class="traits">—</td></tr><tr id="t-ab-heir-withdraw"><td class="name">避城</td><td>看到时代 ≤ 3 的敌方城市就撤离 10 个回合，退回沉眠地附近或暗影深处。</td><td class="traits">—</td></tr><tr id="t-ab-scorn-city"><td class="name">不据城</td><td>不屑于占据人类的城市废墟：不会进驻废墟、也不会占领城市。</td><td class="traits">—</td></tr><tr id="t-ab-statue-gaze"><td class="name">凝视</td><td>被任何敌方单位的视野罩住时，这回合不能行动。</td><td class="traits">—</td></tr><tr id="t-ab-elder-phase"><td class="name">穿墙</td><td>可以穿过敌军，也能通过所有陆地地形（山、河照走，移动消耗都是 1）。</td><td class="traits">—</td></tr><tr id="t-ab-elder-return"><td class="name">回归</td><td>在口袋次元里没有敌人的时候，回归地球上的任意一个陆地格子。</td><td class="traits">—</td></tr><tr id="t-ab-slender-stride"><td class="name">步影随形</td><td>移动力按与目标的距离加成（每离 3 格 +1）；能通过所有地形；与目标直线连线上挡路的都会被顺手打掉。</td><td class="traits">—</td></tr><tr id="t-ab-eel-amphibious"><td class="name">两栖</td><td>水陆都能去：全身在水/深水时潜入水下层，沾到浅水或陆地就回到普通层。</td><td class="traits">—</td></tr><tr id="t-ab-super-sense"><td class="name">超感知</td><td>视野不被遮挡。</td><td class="traits">—</td></tr>
           </tbody>
         </table>
         <h4>支援</h4>
         <table>
           <thead><tr><th>能力</th><th>效果</th><th>本体里谁有</th></tr></thead>
           <tbody>
-            <tr id="t-ab-heal"><td class="name">休整</td><td>上回合没有移动也没有攻击时，回合开始恢复 15% 生命上限。想回血就得让出这一拍。</td><td class="traits">—</td></tr><tr id="t-ab-aura-command"><td class="name">指挥光环</td><td>2 格内的友军攻击 +4。</td><td class="traits">—</td></tr><tr id="t-ab-aura-armor"><td class="name">守护光环</td><td>2 格内的友军护甲 +2。</td><td class="traits">—</td></tr><tr id="t-ab-royal-decree"><td class="name">王命</td><td>回合开始时，半径 2 内所有「精英骑兵」晋升为「皇家骑兵」（按血量比例换装，上限不超过新兵种的生命）。每名骑兵只会晋升一次。</td><td class="traits">—</td></tr><tr id="t-ab-fear"><td class="name">威吓</td><td>相邻的敌军攻击 −2，最多叠两层。破解办法是拉开距离，或者先把它射掉。</td><td class="traits">—</td></tr><tr id="t-ab-hex-weak"><td class="name">虚咒</td><td>3 格内的敌军攻击力 −25%（多道虚咒取最强的一条，不叠乘）。</td><td class="traits">—</td></tr><tr id="t-ab-aura-speed"><td class="name">疾行光环</td><td>相邻友军移动力 +1。</td><td class="traits">—</td></tr><tr id="t-ab-curse-aura"><td class="name">咒域</td><td>相邻敌军护甲 −2。和威吓是同一类：贴上去让对面变弱，破解办法都是拉开。</td><td class="traits">—</td></tr><tr id="t-ab-heal-aura"><td class="name">治疗光环</td><td>回合开始时，自己和相邻友军各恢复 10% 生命上限（机械单位除外）。</td><td class="traits">—</td></tr><tr id="t-ab-purge"><td class="name">净化</td><td>回合开始时，自己和相邻友军清掉身上所有<b>一级</b>负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上照旧。</td><td class="traits">—</td></tr><tr id="t-ab-purge-greater"><td class="name">大净化</td><td>回合开始时，半径 2 内友军的负面状态<b>全部</b>清空（小净化只清一级，它连二级一起清）；增益不受影响。</td><td class="traits">—</td></tr><tr id="t-ab-repair"><td class="name">修缮</td><td>回合开始时，修复相邻的己方城市 10 点耐久。城下挨打的时候它是第二根血条。</td><td class="traits">—</td></tr><tr id="t-ab-build-wall"><td class="name">筑墙</td><td>回合开始时，在相邻空格立一道土墙（耐久 20，四回合后自己塌）。用来堵路，或者挡一下冲锋。</td><td class="traits">—</td></tr><tr id="t-ab-trap"><td class="name">布雷</td><td>自己回合开始时，在相邻一圈的陆地上埋一枚哥布林陷阱（全场最多 6 枚，只炸敌人）。</td><td class="traits">—</td></tr><tr id="t-ab-summoner"><td class="name">召唤</td><td>每隔几个自己的回合，在相邻空格召唤一个随从（有数量上限）。</td><td class="traits">—</td></tr><tr id="t-ab-lay-mines"><td class="name">布雷</td><td>自己回合开始时，在两格以内埋一枚雷（全场最多 6 枚，只炸敌人）。</td><td class="traits">—</td></tr><tr id="t-ab-clear-mines"><td class="name">扫雷</td><td>自己回合开始时清掉相邻的敌方地雷；自己踩雷只受一半伤害。</td><td class="traits">—</td></tr><tr id="t-ab-lay-at-mines"><td class="name">布反装甲雷</td><td>自己回合开始时，在两格以内埋一枚反装甲雷（全场最多 4 枚，只炸敌人）。</td><td class="traits">—</td></tr><tr id="t-ab-spacesuit"><td class="name">宇航服</td><td>免疫「恶劣外空环境」：在月球与空间站上，护甲不被除以 5、移动也不减半。</td><td class="traits">—</td></tr><tr id="t-ab-crew-station"><td class="name">随军技师</td><td>站在空间站舱段旁边（上下左右一格内），那座舱就算有人在管，才会产金、加甲、放技能。</td><td class="traits">—</td></tr><tr id="t-ab-hull-repair"><td class="name">舱段维修</td><td>每回合开始时，半径 2 内的友方建筑各恢复 10% 生命上限。只修建筑，不治人。</td><td class="traits">—</td></tr><tr id="t-ab-anomaly"><td class="name">异象</td><td>突破境界时天象外泄：下一个敌方回合，突破时所在格会被点亮，敌人能看见那一格（你还在原地的话，连人带位置一起暴露）。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-spirit"><td class="name">器灵</td><td>离开己方修士的神识范围，移动力减半（至少留 1 格）；在神识范围内，护甲 + 范围内护甲最高的那位修士的护甲 ÷ 2。</td><td class="traits">—</td></tr><tr id="t-ab-formation-kill"><td class="name">杀伐</td><td>半径 2 内友军攻击 ×1.10；有修士相邻时改为半径 4，加成随守阵修士的境界提高。</td><td class="traits">—</td></tr><tr id="t-ab-spirit-aura"><td class="name">灵气滋养</td><td>回合开始时，半径 1 格内的修士获得 1 点修为经验（不分阵营，可叠加）。</td><td class="traits">—</td></tr><tr id="t-ab-warm-nourish"><td class="name">温养</td><td>回合开始时，若半径 2 格内有己方修士，恢复 1 + ⌊最高境界 ÷ 2⌋ 点生命（多个修士只按最高的那位算）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-fleet-repair"><td class="name">海上补给</td><td>每回合开始时，相邻的友方水面单位回复 3 点生命。</td><td class="traits">—</td></tr><tr id="t-ab-nv-sub-tender"><td class="name">潜母</td><td>每回合开始时，相邻的友方潜艇回复 6 点生命（只对潜艇有效）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-lay-mines"><td class="name">布雷</td><td>自己回合开始时，在两格以内的水面上布一枚水雷（全场最多 6 枚，只炸敌舰）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-sweep"><td class="name">扫雷</td><td>自己回合开始时，清掉相邻的敌方水雷；自己踩到水雷只受 4 点。</td><td class="traits">—</td></tr><tr id="t-ab-nv-fleet-command"><td class="name">旗舰</td><td>相邻的友军 +2 攻击、+2 护甲。航母在空军接入前靠它站住脚。</td><td class="traits">—</td></tr><tr id="t-ab-nv-fleet-oiler"><td class="name">远洋补给</td><td>相邻的友方水面单位 +1 移动力。</td><td class="traits">—</td></tr><tr id="t-ab-af-command"><td class="name">空中指挥</td><td>相邻的友军 +2 攻击。预警机的价值不在自己开火。</td><td class="traits">—</td></tr><tr id="t-ab-af-jam"><td class="name">电子压制</td><td>相邻的敌军 −2 攻击。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-spawn"><td class="name">化影</td><td>每 4 个自己的回合分裂出<b>两团</b>暗影；这一回合攻击过的话，来得更快。</td><td class="traits">—</td></tr><tr id="t-ab-blood-grow"><td class="name">增生</td><td>每回合回复 12 点生命；生命已满时累计 1 层，攒够 3 层剥出一团血肉。</td><td class="traits">—</td></tr><tr id="t-ab-bone-seek-body"><td class="name">寻躯</td><td>回合结束若相邻有血肉，吞掉它；下一个回合原地不动，就会变成尸骸。</td><td class="traits">—</td></tr><tr id="t-ab-bone-revive"><td class="name">复苏</td><td>回合结束若相邻有暗影，吞掉它；下一个回合原地不动，就会变成不详。</td><td class="traits">—</td></tr><tr id="t-ab-locust-breed"><td class="name">繁殖</td><td>回合结束时，若相邻某格的周围恰有 2 只黑蝗、且那一带全在暗影里，就在那里再生一只。</td><td class="traits">—</td></tr><tr id="t-ab-locust-cocoon"><td class="name">结茧</td><td>回合结束时，若四周都是黑蝗且脚下没有地面单位，吞掉四周的黑蝗，自己结成黑茧。</td><td class="traits">—</td></tr><tr id="t-ab-cocoon-ascend"><td class="name">升华</td><td>回合结束时，若两格内有暗影或血肉，自己消散，把它催成影主或血核（它要原地停一回合）。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-breath"><td class="name">暗影呼吸</td><td>每回合开始回复 6 点生命。</td><td class="traits">—</td></tr><tr id="t-ab-break-lineage"><td class="name">断传承</td><td>把一座城的耐久打到 0（它变成废墟）时，那座城的时代等级下降 1 级（最低 1 级）。</td><td class="traits">—</td></tr><tr id="t-ab-wreck-revive"><td class="name">重启</td><td>3 格内有暗影时，吸干它并原地半血复活成原来的机关。</td><td class="traits">—</td></tr><tr id="t-ab-puppet-craft"><td class="name">傀儡制造</td><td>每 3 个自己的回合造一个傀儡（青铜卫 → 暗影卫 → 号卫，每种最多 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-soul-hook"><td class="name">勾魂</td><td>6 格内，任何单位在自己回合结束时若还没移动过，会被拉向暗影最深处。</td><td class="traits">—</td></tr><tr id="t-ab-blood-aura"><td class="name">增生光环</td><td>3 格内不分敌我治疗&quot;已失去血量的一半&quot;（一次最多 12 点），并在被治疗者身上积累等量「影蚀之血」。</td><td class="traits">—</td></tr><tr id="t-ab-kindred-convert"><td class="name">归附</td><td>在场上待够回合后变成一名<b>仆系</b>单位（场上仆系越多等得越久；变成三种里最少的那种）。</td><td class="traits">—</td></tr><tr id="t-ab-heir-summon-descendant"><td class="name">传裔</td><td>每 3 个自己的回合生出一个眷属（上限 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-heir-summon-offspring"><td class="name">衍嗣</td><td>每 2 个自己的回合生出一个后裔（上限 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-transcend"><td class="name">超脱</td><td>尸骸仙帝倒下时，在罐边以 0 岁、寿元减半、生命上限减半的状态复活；上限跌破底线后不再复活。</td><td class="traits">—</td></tr><tr id="t-ab-dark-source"><td class="name">黑暗之源</td><td>每 3 个自己的回合爬出一只黑蝗和一个诡异（每种上限 3）。</td><td class="traits">—</td></tr><tr id="t-ab-lineage-well"><td class="name">衍脉</td><td>每个自己的回合生出一个子嗣（上限 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-emperor-cycle"><td class="name">出山</td><td>寿元剩 40 才出山；补到 100 就回沉眠地，或者在外待满 20 个回合且寿元还在 75 以上也会回去。</td><td class="traits">—</td></tr><tr id="t-ab-wax-proliferate"><td class="name">增殖</td><td>每 3 个自己方回合，在相邻的一个空格复制一只满血的增殖蜡像（新蜡像从 0 开始计）。</td><td class="traits">—</td></tr><tr id="t-ab-elder-hunt"><td class="name">捕猎</td><td>主动技能（半径 2、残血阈值 50%、不分敌我、冷却 3 回合）：把附近残血单位拖进口袋次元。</td><td class="traits">—</td></tr><tr id="t-ab-elder-aura"><td class="name">衰朽光环</td><td>半径 2 内的<b>所有</b>单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。</td><td class="traits">—</td></tr>
+            <tr id="t-ab-heal"><td class="name">休整</td><td>上回合没有移动也没有攻击时，回合开始恢复 15% 生命上限。想回血就得让出这一拍。</td><td class="traits">—</td></tr><tr id="t-ab-aura-command"><td class="name">指挥光环</td><td>2 格内的友军攻击 +4。</td><td class="traits">—</td></tr><tr id="t-ab-aura-armor"><td class="name">守护光环</td><td>2 格内的友军护甲 +2。</td><td class="traits">—</td></tr><tr id="t-ab-royal-decree"><td class="name">王命</td><td>回合开始时，半径 2 内所有「精英骑兵」晋升为「皇家骑兵」（按血量比例换装，上限不超过新兵种的生命）。每名骑兵只会晋升一次。</td><td class="traits">—</td></tr><tr id="t-ab-fear"><td class="name">威吓</td><td>相邻的敌军攻击 −2，最多叠两层。破解办法是拉开距离，或者先把它射掉。</td><td class="traits">—</td></tr><tr id="t-ab-hex-weak"><td class="name">虚咒</td><td>3 格内的敌军攻击力 −25%（多道虚咒取最强的一条，不叠乘）。</td><td class="traits">—</td></tr><tr id="t-ab-aura-speed"><td class="name">疾行光环</td><td>相邻友军移动力 +1。</td><td class="traits">—</td></tr><tr id="t-ab-curse-aura"><td class="name">咒域</td><td>相邻敌军护甲 −2。和威吓是同一类：贴上去让对面变弱，破解办法都是拉开。</td><td class="traits">—</td></tr><tr id="t-ab-heal-aura"><td class="name">治疗光环</td><td>回合开始时，自己和相邻友军各恢复 10% 生命上限（机械单位除外）。</td><td class="traits">—</td></tr><tr id="t-ab-purge"><td class="name">净化</td><td>回合开始时，自己和相邻友军清掉身上所有<b>一级</b>负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上照旧。</td><td class="traits">—</td></tr><tr id="t-ab-purge-greater"><td class="name">大净化</td><td>回合开始时，半径 2 内友军的负面状态<b>全部</b>清空（小净化只清一级，它连二级一起清）；增益不受影响。</td><td class="traits">—</td></tr><tr id="t-ab-repair"><td class="name">修缮</td><td>回合开始时，修复相邻的己方城市 10 点耐久。城下挨打的时候它是第二根血条。</td><td class="traits">—</td></tr><tr id="t-ab-build-wall"><td class="name">筑墙</td><td>回合开始时，在相邻空格立一道土墙（耐久 20，四回合后自己塌）。用来堵路，或者挡一下冲锋。</td><td class="traits">—</td></tr><tr id="t-ab-trap"><td class="name">布雷</td><td>自己回合开始时，在相邻一圈的陆地上埋一枚哥布林陷阱（全场最多 6 枚，只炸敌人）。</td><td class="traits">—</td></tr><tr id="t-ab-summoner"><td class="name">召唤</td><td>每隔几个自己的回合，在相邻空格召唤一个随从（有数量上限）。</td><td class="traits">—</td></tr><tr id="t-ab-lay-mines"><td class="name">布雷</td><td>自己回合开始时，在两格以内埋一枚雷（全场最多 6 枚，只炸敌人）。</td><td class="traits">—</td></tr><tr id="t-ab-clear-mines"><td class="name">扫雷</td><td>自己回合开始时清掉相邻的敌方地雷；自己踩雷只受一半伤害。</td><td class="traits">—</td></tr><tr id="t-ab-lay-at-mines"><td class="name">布反装甲雷</td><td>自己回合开始时，在两格以内埋一枚反装甲雷（全场最多 4 枚，只炸敌人）。</td><td class="traits">—</td></tr><tr id="t-ab-spacesuit"><td class="name">宇航服</td><td>免疫「恶劣外空环境」：在月球与空间站上，护甲不被除以 5、移动也不减半。</td><td class="traits">—</td></tr><tr id="t-ab-crew-station"><td class="name">随军技师</td><td>站在空间站舱段旁边（上下左右一格内），那座舱就算有人在管，才会产金、加甲、放技能。</td><td class="traits">—</td></tr><tr id="t-ab-hull-repair"><td class="name">舱段维修</td><td>每回合开始时，半径 2 内的友方建筑各恢复 10% 生命上限。只修建筑，不治人。</td><td class="traits">—</td></tr><tr id="t-ab-anomaly"><td class="name">异象</td><td>突破境界时天象外泄：下一个敌方回合，突破时所在格会被点亮，敌人能看见那一格（你还在原地的话，连人带位置一起暴露）。</td><td class="traits">—</td></tr><tr id="t-ab-artifact-spirit"><td class="name">器灵</td><td>离开己方修士的神识范围，移动力减半（至少留 1 格）；在神识范围内，护甲 + 范围内护甲最高的那位修士的护甲 ÷ 2。</td><td class="traits">—</td></tr><tr id="t-ab-formation-kill"><td class="name">杀伐</td><td>半径 2 内友军攻击 ×1.10；有修士相邻时改为半径 4，加成随守阵修士的境界提高。</td><td class="traits">—</td></tr><tr id="t-ab-spirit-aura"><td class="name">灵气滋养</td><td>回合开始时，半径 1 格内的修士获得 1 点修为经验（不分阵营，可叠加）。</td><td class="traits">—</td></tr><tr id="t-ab-warm-nourish"><td class="name">温养</td><td>回合开始时，若半径 2 格内有己方修士，恢复 1 + ⌊最高境界 ÷ 2⌋ 点生命（多个修士只按最高的那位算）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-fleet-repair"><td class="name">海上补给</td><td>每回合开始时，相邻的友方水面单位回复 3 点生命。</td><td class="traits">—</td></tr><tr id="t-ab-nv-sub-tender"><td class="name">潜母</td><td>每回合开始时，相邻的友方潜艇回复 6 点生命（只对潜艇有效）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-lay-mines"><td class="name">布雷</td><td>自己回合开始时，在两格以内的水面上布一枚水雷（全场最多 6 枚，只炸敌舰）。</td><td class="traits">—</td></tr><tr id="t-ab-nv-sweep"><td class="name">扫雷</td><td>自己回合开始时，清掉相邻的敌方水雷；自己踩到水雷只受 4 点。</td><td class="traits">—</td></tr><tr id="t-ab-nv-fleet-command"><td class="name">旗舰</td><td>相邻的友军 +2 攻击、+2 护甲。航母在空军接入前靠它站住脚。</td><td class="traits">—</td></tr><tr id="t-ab-nv-fleet-oiler"><td class="name">远洋补给</td><td>相邻的友方水面单位 +1 移动力。</td><td class="traits">—</td></tr><tr id="t-ab-af-command"><td class="name">空中指挥</td><td>相邻的友军 +2 攻击。预警机的价值不在自己开火。</td><td class="traits">—</td></tr><tr id="t-ab-af-jam"><td class="name">电子压制</td><td>相邻的敌军 −2 攻击。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-spawn"><td class="name">化影</td><td>每 4 个自己的回合分裂出<b>两团</b>暗影；这一回合攻击过的话，来得更快。</td><td class="traits">—</td></tr><tr id="t-ab-blood-grow"><td class="name">增生</td><td>每回合回复 12 点生命；生命已满时累计 1 层，攒够 3 层剥出一团血肉。</td><td class="traits">—</td></tr><tr id="t-ab-bone-seek-body"><td class="name">寻躯</td><td>回合结束若相邻有血肉，吞掉它；下一个回合原地不动，就会变成尸骸。</td><td class="traits">—</td></tr><tr id="t-ab-bone-revive"><td class="name">复苏</td><td>回合结束若相邻有暗影，吞掉它；下一个回合原地不动，就会变成不详。</td><td class="traits">—</td></tr><tr id="t-ab-locust-breed"><td class="name">繁殖</td><td>回合结束时，若相邻某格的周围恰有 2 只黑蝗、且那一带全在暗影里，就在那里再生一只。</td><td class="traits">—</td></tr><tr id="t-ab-locust-cocoon"><td class="name">结茧</td><td>回合结束时，若四周都是黑蝗且脚下没有地面单位，吞掉四周的黑蝗，自己结成黑茧。</td><td class="traits">—</td></tr><tr id="t-ab-cocoon-ascend"><td class="name">升华</td><td>回合结束时，若两格内有暗影或血肉，自己消散，把它催成影主或血核（它要原地停一回合）。</td><td class="traits">—</td></tr><tr id="t-ab-shadow-breath"><td class="name">暗影呼吸</td><td>每回合开始回复 6 点生命。</td><td class="traits">—</td></tr><tr id="t-ab-break-lineage"><td class="name">断传承</td><td>把一座城的耐久打到 0（它变成废墟）时，那座城的时代等级下降 1 级（最低 1 级）。</td><td class="traits">—</td></tr><tr id="t-ab-wreck-revive"><td class="name">重启</td><td>3 格内有暗影时，吸干它并原地半血复活成原来的机关。</td><td class="traits">—</td></tr><tr id="t-ab-puppet-craft"><td class="name">傀儡制造</td><td>每 3 个自己的回合造一个傀儡（青铜卫 → 暗影卫 → 号卫，每种最多 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-soul-hook"><td class="name">勾魂</td><td>6 格内，任何单位在自己回合结束时若还没移动过，会被拉向暗影最深处。</td><td class="traits">—</td></tr><tr id="t-ab-blood-aura"><td class="name">增生光环</td><td>3 格内不分敌我治疗&quot;已失去血量的一半&quot;（一次最多 12 点），并在被治疗者身上积累等量「影蚀之血」。</td><td class="traits">—</td></tr><tr id="t-ab-kindred-convert"><td class="name">归附</td><td>在场上待够回合后变成一名<b>仆系</b>单位（场上仆系越多等得越久；变成三种里最少的那种）。</td><td class="traits">—</td></tr><tr id="t-ab-heir-summon-descendant"><td class="name">传裔</td><td>每 3 个自己的回合生出一个眷属（上限 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-heir-summon-offspring"><td class="name">衍嗣</td><td>每 2 个自己的回合生出一个后裔（上限 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-transcend"><td class="name">超脱</td><td>尸骸仙帝倒下时，在罐边以 0 岁、寿元减半、生命上限减半的状态复活；上限跌破底线后不再复活。</td><td class="traits">—</td></tr><tr id="t-ab-dark-source"><td class="name">黑暗之源</td><td>每 3 个自己的回合爬出一只黑蝗和一个诡异（每种上限 3）。</td><td class="traits">—</td></tr><tr id="t-ab-lineage-well"><td class="name">衍脉</td><td>每个自己的回合生出一个子嗣（上限 2 个）。</td><td class="traits">—</td></tr><tr id="t-ab-emperor-cycle"><td class="name">出山</td><td>寿元剩 40 才出山；补到 100 就回沉眠地，或者在外待满 20 个回合且寿元还在 75 以上也会回去。</td><td class="traits">—</td></tr><tr id="t-ab-wax-proliferate"><td class="name">增殖</td><td>每 3 个自己方回合，在相邻的一个空格复制一只满血的增殖蜡像（新蜡像从 0 开始计）。</td><td class="traits">—</td></tr><tr id="t-ab-elder-hunt"><td class="name">捕猎</td><td>主动技能（半径 2、残血阈值 50%、不分敌我、冷却 3 回合）：把附近残血单位拖进口袋次元。</td><td class="traits">—</td></tr><tr id="t-ab-elder-aura"><td class="name">衰朽光环</td><td>半径 2 内的<b>所有</b>单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。</td><td class="traits">—</td></tr><tr id="t-ab-chicken-lay"><td class="name">产卵</td><td>每 3 个回合，在相邻的一个空格产下一枚卵。</td><td class="traits">—</td></tr><tr id="t-ab-chicken-hatch"><td class="name">孵化</td><td>每 3 个回合，卵孵化成一只满血的否决人类。</td><td class="traits">—</td></tr><tr id="t-ab-eel-memory-aura"><td class="name">记忆修改光环</td><td>光环半径 3 格。巨型海鳗每个回合开始时，把光环内非收容物单位的阵营随机改成现存的另一个非收容物阵营，或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。</td><td class="traits">—</td></tr><tr id="t-ab-eel-fear-aura"><td class="name">恐惧光环</td><td>光环半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。</td><td class="traits">—</td></tr>
           </tbody>
         </table>
       <p>可以在兵种编辑器里给自定义兵种勾选任意组合。加一个新能力只需要两步：在能力的主人那里加一条定义（本体兵种写在 <code>abilities.ts</code>，扩展兵种写在扩展自己的文件里），再让兵种写上它的 id。<code>rules.ts</code> 不用改——它只负责在正确的时机问一句。</p>
@@ -951,178 +1007,191 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="militia">
         <td class="name">民兵</td>
         <td class="glyph">兵</td>
         <td class="num">25</td>
-        <td class="num">13</td>
-        <td class="num">2</td>
         <td class="num">28</td>
         <td class="num">2</td>
+        <td class="num">13</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="archer">
         <td class="name">弓手</td>
         <td class="glyph">弓</td>
         <td class="num">35</td>
-        <td class="num">11</td>
-        <td class="num">1</td>
         <td class="num">22</td>
+        <td class="num">1</td>
+        <td class="num">11</td>
+        <td class="num">3</td>
+        <td class="num">3</td>
         <td class="num">2</td>
-        <td class="num">3</td>
-        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="scout">
         <td class="name">斥候</td>
         <td class="glyph">斥</td>
         <td class="num">50</td>
-        <td class="num">14</td>
-        <td class="num">2</td>
         <td class="num">26</td>
-        <td class="num">4</td>
+        <td class="num">2</td>
+        <td class="num">14</td>
         <td class="num">1</td>
         <td class="num">4</td>
+        <td class="num">4</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-stealth">潜行</a></td>
       </tr>
       <tr data-unit="ge">
         <td class="name">戈兵</td>
         <td class="glyph">戈</td>
         <td class="num">30</td>
+        <td class="num">30</td>
+        <td class="num">1</td>
         <td class="num">12</td>
         <td class="num">1</td>
-        <td class="num">30</td>
         <td class="num">2</td>
-        <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
       <tr data-unit="boat">
         <td class="name">舢板</td>
         <td class="glyph">舟</td>
         <td class="num">45</td>
+        <td class="num">34</td>
+        <td class="num">1</td>
         <td class="num">11</td>
         <td class="num">1</td>
-        <td class="num">34</td>
         <td class="num">3</td>
-        <td class="num">1</td>
         <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="ferry">
         <td class="name">渡船</td>
         <td class="glyph">渡</td>
         <td class="num">60</td>
-        <td class="num">0</td>
-        <td class="num">1</td>
         <td class="num">26</td>
-        <td class="num">3</td>
+        <td class="num">1</td>
+        <td class="num">0</td>
         <td class="num">0</td>
         <td class="num">3</td>
+        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-carry">装载 2</a></td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="farmer">
         <td class="name">农民</td>
         <td class="glyph">农</td>
         <td class="num">45</td>
+        <td class="num">16</td>
+        <td class="num">1</td>
         <td class="num">3</td>
         <td class="num">1</td>
-        <td class="num">16</td>
         <td class="num">2</td>
-        <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +9</a></td>
       </tr>
       <tr data-unit="herder">
         <td class="name">牧民</td>
         <td class="glyph">牧</td>
         <td class="num">45</td>
-        <td class="num">3</td>
-        <td class="num">1</td>
         <td class="num">18</td>
+        <td class="num">1</td>
         <td class="num">3</td>
         <td class="num">1</td>
         <td class="num">3</td>
+        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-income">产出 台地 +10</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="laborer">
         <td class="name">奴隶</td>
         <td class="glyph">奴</td>
         <td class="num">50</td>
-        <td class="num">5</td>
-        <td class="num">2</td>
         <td class="num">20</td>
         <td class="num">2</td>
+        <td class="num">5</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-builds-laborer">可建 7 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="tower">
         <td class="name">箭塔</td>
         <td class="glyph">塔</td>
         <td class="num">55</td>
-        <td class="num">10</td>
-        <td class="num">5</td>
         <td class="num">30</td>
+        <td class="num">5</td>
+        <td class="num">10</td>
+        <td class="num">3</td>
+        <td class="num">3</td>
         <td class="num">—</td>
-        <td class="num">3</td>
-        <td class="num">3</td>
-        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="mill">
         <td class="name">磨坊</td>
         <td class="glyph">磨</td>
         <td class="num">65</td>
-        <td class="num">2</td>
-        <td class="num">3</td>
         <td class="num">24</td>
-        <td class="num">—</td>
+        <td class="num">3</td>
+        <td class="num">2</td>
         <td class="num">1</td>
         <td class="num">2</td>
-        <td class="traits"><a class="ref" href="#t-income">产出 谷地 +9</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-income">产出 谷地 +9</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="bridge">
         <td class="name">木桥</td>
         <td class="glyph">桥</td>
         <td class="num">45</td>
-        <td class="num">0</td>
-        <td class="num">0</td>
         <td class="num">40</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
         <td class="num">—</td>
-        <td class="num">0</td>
-        <td class="num">0</td>
-        <td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="camp">
         <td class="name">军营</td>
         <td class="glyph">营</td>
         <td class="num">90</td>
-        <td class="num">6</td>
-        <td class="num">4</td>
         <td class="num">34</td>
-        <td class="num">—</td>
+        <td class="num">4</td>
+        <td class="num">6</td>
         <td class="num">1</td>
         <td class="num">3</td>
-        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr></tbody>
     </table>
       </div>
@@ -1136,142 +1205,152 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="spearman">
         <td class="name">长枪兵</td>
         <td class="glyph">枪</td>
         <td class="num">55</td>
-        <td class="num">15</td>
-        <td class="num">3</td>
         <td class="num">35</td>
-        <td class="num">2</td>
+        <td class="num">3</td>
+        <td class="num">15</td>
         <td class="num">2</td>
         <td class="num">3</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="longbow">
         <td class="name">长弓手</td>
         <td class="glyph">长</td>
         <td class="num">60</td>
-        <td class="num">11</td>
-        <td class="num">1</td>
         <td class="num">20</td>
-        <td class="num">2</td>
+        <td class="num">1</td>
+        <td class="num">11</td>
         <td class="num">4</td>
         <td class="num">3</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="knight">
         <td class="name">骑士</td>
         <td class="glyph">骑</td>
         <td class="num">95</td>
-        <td class="num">17</td>
-        <td class="num">4</td>
         <td class="num">40</td>
-        <td class="num">3</td>
+        <td class="num">4</td>
+        <td class="num">17</td>
         <td class="num">1</td>
         <td class="num">3</td>
+        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="crossbow">
         <td class="name">弩兵</td>
         <td class="glyph">弩</td>
         <td class="num">80</td>
-        <td class="num">19</td>
-        <td class="num">1</td>
         <td class="num">24</td>
+        <td class="num">1</td>
+        <td class="num">19</td>
+        <td class="num">3</td>
+        <td class="num">3</td>
         <td class="num">2</td>
-        <td class="num">3</td>
-        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
       <tr data-unit="tower_ship">
         <td class="name">楼船</td>
         <td class="glyph">楼</td>
         <td class="num">130</td>
-        <td class="num">15</td>
-        <td class="num">3</td>
         <td class="num">85</td>
         <td class="num">3</td>
+        <td class="num">15</td>
         <td class="num">2</td>
         <td class="num">3</td>
+        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="lumberjack">
         <td class="name">伐木工</td>
         <td class="glyph">伐</td>
         <td class="num">70</td>
-        <td class="num">4</td>
-        <td class="num">2</td>
         <td class="num">20</td>
         <td class="num">2</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-forest-walk">穿林</a> · <a class="ref" href="#t-income">产出 森林 +12</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="miller">
         <td class="name">民夫</td>
         <td class="glyph">夫</td>
         <td class="num">85</td>
-        <td class="num">4</td>
-        <td class="num">2</td>
         <td class="num">22</td>
         <td class="num">2</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-builds-miller">可建 12 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="keep">
         <td class="name">石堡</td>
         <td class="glyph">堡</td>
         <td class="num">100</td>
-        <td class="num">13</td>
-        <td class="num">7</td>
         <td class="num">42</td>
+        <td class="num">7</td>
+        <td class="num">13</td>
+        <td class="num">3</td>
+        <td class="num">3</td>
         <td class="num">—</td>
-        <td class="num">3</td>
-        <td class="num">3</td>
-        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="watermill">
         <td class="name">水车</td>
         <td class="glyph">水</td>
         <td class="num">110</td>
-        <td class="num">2</td>
-        <td class="num">3</td>
         <td class="num">28</td>
-        <td class="num">—</td>
+        <td class="num">3</td>
+        <td class="num">2</td>
         <td class="num">1</td>
         <td class="num">2</td>
-        <td class="traits"><a class="ref" href="#t-income">产出 谷地 +14</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-income">产出 谷地 +14</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="camp2">
         <td class="name">寨垒</td>
         <td class="glyph">寨</td>
         <td class="num">130</td>
-        <td class="num">8</td>
-        <td class="num">5</td>
         <td class="num">42</td>
-        <td class="num">—</td>
+        <td class="num">5</td>
+        <td class="num">8</td>
         <td class="num">1</td>
         <td class="num">3</td>
-        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr></tbody>
     </table>
       </div>
@@ -1285,154 +1364,165 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="musketeer">
         <td class="name">火枪兵</td>
         <td class="glyph">铳</td>
         <td class="num">130</td>
-        <td class="num">25</td>
-        <td class="num">3</td>
         <td class="num">36</td>
+        <td class="num">3</td>
+        <td class="num">25</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">2</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
       <tr data-unit="mortar">
         <td class="name">臼炮</td>
         <td class="glyph">臼</td>
         <td class="num">140</td>
-        <td class="num">30</td>
-        <td class="num">2</td>
         <td class="num">28</td>
         <td class="num">2</td>
+        <td class="num">30</td>
         <td class="num">4</td>
         <td class="num">3</td>
-        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a> · <a class="ref" href="#t-splash">溅射 1</a></td>
+        <td class="num">2</td>
+        <td class="num">1</td>
+        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a></td>
       </tr>
       <tr data-unit="halberdier">
         <td class="name">戟兵</td>
         <td class="glyph">戟</td>
         <td class="num">90</td>
-        <td class="num">21</td>
-        <td class="num">5</td>
         <td class="num">46</td>
+        <td class="num">5</td>
+        <td class="num">21</td>
         <td class="num">2</td>
         <td class="num">2</td>
         <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="hussar">
         <td class="name">骠骑兵</td>
         <td class="glyph">骠</td>
         <td class="num">150</td>
-        <td class="num">26</td>
-        <td class="num">4</td>
         <td class="num">38</td>
         <td class="num">4</td>
+        <td class="num">26</td>
         <td class="num">1</td>
         <td class="num">6</td>
+        <td class="num">4</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="gunboat">
         <td class="name">炮艇</td>
         <td class="glyph">艇</td>
         <td class="num">130</td>
-        <td class="num">25</td>
-        <td class="num">4</td>
         <td class="num">46</td>
         <td class="num">4</td>
+        <td class="num">25</td>
         <td class="num">4</td>
         <td class="num">4</td>
+        <td class="num">4</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="planter">
         <td class="name">种植园主</td>
         <td class="glyph">园</td>
         <td class="num">120</td>
-        <td class="num">4</td>
-        <td class="num">2</td>
         <td class="num">24</td>
         <td class="num">2</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +24</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="engineer">
         <td class="name">劳工</td>
         <td class="glyph">劳</td>
         <td class="num">130</td>
-        <td class="num">5</td>
-        <td class="num">3</td>
         <td class="num">24</td>
-        <td class="num">2</td>
+        <td class="num">3</td>
+        <td class="num">5</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-builds-engineer">可建 19 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="battery">
         <td class="name">炮台</td>
         <td class="glyph">炮</td>
         <td class="num">150</td>
-        <td class="num">22</td>
-        <td class="num">8</td>
         <td class="num">50</td>
+        <td class="num">8</td>
+        <td class="num">22</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">—</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
-        <td class="traits"><a class="ref" href="#t-splash">溅射 1</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">1</td>
+        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="factory">
         <td class="name">工厂</td>
         <td class="glyph">厂</td>
         <td class="num">180</td>
-        <td class="num">4</td>
-        <td class="num">5</td>
         <td class="num">40</td>
-        <td class="num">—</td>
+        <td class="num">5</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">2</td>
-        <td class="traits"><a class="ref" href="#t-income">产出 城市 +30</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-income">产出 城市 +30</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="bridge2">
         <td class="name">石桥</td>
         <td class="glyph">石</td>
         <td class="num">85</td>
-        <td class="num">0</td>
-        <td class="num">3</td>
         <td class="num">60</td>
+        <td class="num">3</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
         <td class="num">—</td>
-        <td class="num">0</td>
-        <td class="num">0</td>
-        <td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="camp3">
         <td class="name">堡寨</td>
         <td class="glyph">堡</td>
         <td class="num">180</td>
-        <td class="num">11</td>
-        <td class="num">6</td>
         <td class="num">52</td>
-        <td class="num">—</td>
+        <td class="num">6</td>
+        <td class="num">11</td>
         <td class="num">1</td>
         <td class="num">4</td>
-        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr></tbody>
     </table>
       </div>
@@ -1446,130 +1536,139 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="rifleman">
         <td class="name">步枪兵</td>
         <td class="glyph">枪</td>
         <td class="num">200</td>
-        <td class="num">36</td>
-        <td class="num">3</td>
         <td class="num">38</td>
-        <td class="num">2</td>
+        <td class="num">3</td>
+        <td class="num">36</td>
         <td class="num">5</td>
         <td class="num">4</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr>
       <tr data-unit="mg">
         <td class="name">机枪队</td>
         <td class="glyph">机</td>
         <td class="num">175</td>
-        <td class="num">20×3</td>
-        <td class="num">3</td>
         <td class="num">32</td>
-        <td class="num">2</td>
+        <td class="num">3</td>
+        <td class="num">20×3</td>
         <td class="num">5</td>
         <td class="num">3</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="armoredcar">
         <td class="name">装甲车</td>
         <td class="glyph">甲</td>
         <td class="num">270</td>
-        <td class="num">22×2</td>
-        <td class="num">7</td>
         <td class="num">54</td>
-        <td class="num">5</td>
+        <td class="num">7</td>
+        <td class="num">22×2</td>
         <td class="num">4</td>
         <td class="num">5</td>
+        <td class="num">5</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="ironclad">
         <td class="name">铁甲舰</td>
         <td class="glyph">舰</td>
         <td class="num">300</td>
-        <td class="num">40</td>
-        <td class="num">10</td>
         <td class="num">82</td>
+        <td class="num">10</td>
+        <td class="num">40</td>
+        <td class="num">5</td>
+        <td class="num">5</td>
         <td class="num">4</td>
-        <td class="num">5</td>
-        <td class="num">5</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-armor-pierce">破甲</a></td>
       </tr></tbody>
     </table>
     <h4>经济单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="agribusiness">
         <td class="name">农业公司</td>
         <td class="glyph">司</td>
         <td class="num">260</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
         <td class="num">30</td>
-        <td class="num">2</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">3</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-income">产出 谷地 +56</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="foreman">
         <td class="name">工程师</td>
         <td class="glyph">师</td>
         <td class="num">190</td>
-        <td class="num">4</td>
-        <td class="num">3</td>
         <td class="num">26</td>
-        <td class="num">2</td>
+        <td class="num">3</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-builds-foreman">可建 26 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="fortress">
         <td class="name">要塞</td>
         <td class="glyph">塞</td>
         <td class="num">230</td>
-        <td class="num">29</td>
-        <td class="num">11</td>
         <td class="num">66</td>
+        <td class="num">11</td>
+        <td class="num">29</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">—</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
-        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="arsenal">
         <td class="name">兵工厂</td>
         <td class="glyph">兵</td>
         <td class="num">260</td>
-        <td class="num">5</td>
-        <td class="num">7</td>
         <td class="num">50</td>
-        <td class="num">—</td>
+        <td class="num">7</td>
+        <td class="num">5</td>
         <td class="num">1</td>
         <td class="num">2</td>
-        <td class="traits"><a class="ref" href="#t-income">产出 城市 +40</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-income">产出 城市 +40</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="camp4">
         <td class="name">兵站</td>
         <td class="glyph">站</td>
         <td class="num">240</td>
-        <td class="num">14</td>
-        <td class="num">7</td>
         <td class="num">64</td>
-        <td class="num">—</td>
+        <td class="num">7</td>
+        <td class="num">14</td>
         <td class="num">1</td>
         <td class="num">4</td>
-        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr></tbody>
     </table>
       </div>
@@ -1583,125 +1682,134 @@
         
     <h4>战斗单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="hmg">
         <td class="name">重机枪组</td>
         <td class="glyph">重</td>
         <td class="num">237</td>
-        <td class="num">20×4</td>
-        <td class="num">4</td>
         <td class="num">37</td>
-        <td class="num">2</td>
+        <td class="num">4</td>
+        <td class="num">20×4</td>
         <td class="num">5</td>
         <td class="num">3</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits">—</td>
       </tr>
       <tr data-unit="commando">
         <td class="name">突击队</td>
         <td class="glyph">击</td>
         <td class="num">341</td>
-        <td class="num">49</td>
-        <td class="num">5</td>
         <td class="num">53</td>
-        <td class="num">3</td>
+        <td class="num">5</td>
+        <td class="num">49</td>
         <td class="num">4</td>
         <td class="num">5</td>
+        <td class="num">3</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-stealth">潜行</a></td>
       </tr>
       <tr data-unit="tank">
         <td class="name">坦克</td>
         <td class="glyph">坦</td>
         <td class="num">440</td>
-        <td class="num">65</td>
-        <td class="num">13</td>
         <td class="num">102</td>
+        <td class="num">13</td>
+        <td class="num">65</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">3</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-ab-shield-wall">盾墙</a> · <a class="ref" href="#t-ab-siege-master">破城</a></td>
       </tr>
       <tr data-unit="artillery">
         <td class="name">火箭炮</td>
         <td class="glyph">炮</td>
         <td class="num">418</td>
-        <td class="num">55</td>
-        <td class="num">6</td>
         <td class="num">63</td>
-        <td class="num">2</td>
+        <td class="num">6</td>
+        <td class="num">55</td>
         <td class="num">7</td>
         <td class="num">5</td>
-        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a> · <a class="ref" href="#t-splash">溅射 2</a></td>
+        <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="traits"><a class="ref" href="#t-ab-siege-master">破城</a></td>
       </tr></tbody>
     </table>
     <h4>建造单位</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="crew">
         <td class="name">建筑队</td>
         <td class="glyph">建</td>
         <td class="num">280</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
         <td class="num">30</td>
-        <td class="num">2</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">1</td>
         <td class="num">2</td>
+        <td class="num">2</td>
+        <td class="num">—</td>
         <td class="traits"><a class="ref" href="#t-builds-crew">可建 33 种建筑</a></td>
       </tr></tbody>
     </table>
     <h4>建筑</h4>
     <table>
-      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
+      <thead><tr><th>名称</th><th>图标</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
       <tbody>
       <tr data-unit="bunker">
         <td class="name">碉堡</td>
         <td class="glyph">碉</td>
         <td class="num">350</td>
-        <td class="num">36</td>
-        <td class="num">13</td>
         <td class="num">86</td>
+        <td class="num">13</td>
+        <td class="num">36</td>
+        <td class="num">4</td>
+        <td class="num">4</td>
         <td class="num">—</td>
-        <td class="num">4</td>
-        <td class="num">4</td>
-        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="industrialpark">
         <td class="name">工业园</td>
         <td class="glyph">园</td>
         <td class="num">390</td>
-        <td class="num">5</td>
-        <td class="num">9</td>
         <td class="num">60</td>
-        <td class="num">—</td>
+        <td class="num">9</td>
+        <td class="num">5</td>
         <td class="num">1</td>
         <td class="num">2</td>
-        <td class="traits"><a class="ref" href="#t-income">产出 平原 +34</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-income">产出 平原 +34</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="bridge3">
         <td class="name">钢桥</td>
         <td class="glyph">钢</td>
         <td class="num">140</td>
-        <td class="num">0</td>
-        <td class="num">6</td>
         <td class="num">120</td>
+        <td class="num">6</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
         <td class="num">—</td>
-        <td class="num">0</td>
-        <td class="num">0</td>
-        <td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-building">建筑</a></td>
       </tr>
       <tr data-unit="camp5">
         <td class="name">前进基地</td>
         <td class="glyph">基</td>
         <td class="num">300</td>
-        <td class="num">17</td>
-        <td class="num">8</td>
         <td class="num">78</td>
-        <td class="num">—</td>
+        <td class="num">8</td>
+        <td class="num">17</td>
         <td class="num">1</td>
         <td class="num">5</td>
-        <td class="traits"><a class="ref" href="#t-produce">产兵（造价 90%）</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-immobile">不可移动</a></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="traits"><a class="ref" href="#t-produce">产兵（造价 90%）</a> · <a class="ref" href="#t-auto">反应射击</a> · <a class="ref" href="#t-building">建筑</a></td>
       </tr></tbody>
     </table>
       </div>
@@ -2193,9 +2301,9 @@
       <h2><span class="sec-num">21</span>机制词条</h2>
       <p>正文与兵种表里带<b>虚线下划线</b>的词，鼠标停上去会浮一句说明，点一下跳到这里。
         只收能力之外的机制；能力在第 13 章那张表里，每条都是一个可跳转的锚点。</p>
-      <dl class="terms"><dt id="t-burst">攻击次数</dt><dd>一回合能发起 N 次独立攻击，每次都是完整的一击，可以换目标。 <span class="more">次数用完才算行动结束；它挨打时的反击次数也等于这个 N，所以围攻比单挑划算。</span></dd><dt id="t-builds">建造</dt><dd>能盖哪几类建筑；建造会占掉这个单位整个回合。 <span class="more">建造距离 2 格；沿已铺好的桥面可以再往外递两节。</span></dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-builds-laborer">可建造 · 奴隶</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔（共 7 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-auto">反应射击</dt><dd>敌人踏进射程那一刻就打，用掉的是这一回合的攻击次数。 <span class="more">和手动开火<b>共用同一份次数</b>：一回合总共还是那么几发，变的只是时机——
+      <dl class="terms"><dt id="t-builds">建造</dt><dd>能盖哪几类建筑；建造会占掉这个单位整个回合。 <span class="more">建造距离 2 格；沿已铺好的桥面可以再往外递两节。</span></dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-builds-laborer">可建造 · 奴隶</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔（共 7 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-auto">反应射击</dt><dd>敌人踏进射程那一刻就打，用掉的是这一回合的攻击次数。 <span class="more">和手动开火<b>共用同一份次数</b>：一回合总共还是那么几发，变的只是时机——
       从&quot;挨完打才还手&quot;变成&quot;进门就打&quot;。先打刚踏进射程的那个，它倒了还有余弹就按最近、血最少转火。
-      对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。</span></dd><dt id="t-immobile">不可移动</dt><dd>移动力 0：能开火、能产出，但永远不换位置。</dd><dt id="t-produce">产兵</dt><dd>这是一座产兵点：兵从营门四邻的空地出来，按它自己的档位决定能造哪些。 <span class="more">括号里是这座营和&quot;默认产能&quot;不一样的地方：几回合一批（默认当回合成型）、造价打几折（默认原价）、自己占几格编制（默认不占）。这三条都写在兵种数据的 `produce` 上，所以两座营可以完全不同——比如前进基地在它这儿产兵便宜一成。它不靠后方城市供货：城全丢了也照样出兵，但档位也不会跟着城市涨。</span></dd><dt id="t-builds-miller">可建造 · 民夫</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼（共 12 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-splash">溅射</dt><dd>打中目标时，周围若干格内的敌人各吃一份按比例折算的伤害。 <span class="more">默认比例 50%，只打敌人——友军站在炸点上不会掉血。半径和比例都能被扩展改（修真按境界撑大），单位自己带了比例就按自己的算，界面上显示的是当前值。</span></dd><dt id="t-builds-engineer">可建造 · 劳工</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙（共 19 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-foreman">可建造 · 工程师</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂（共 26 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-crew">可建造 · 建筑队</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂、碉堡、工业园、钢桥、前进基地、混凝土掩体墙、反坦克拒马、重机枪地堡（共 33 种）。建造占掉整个回合，范围 2 格。</dd></dl>
+      对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。</span></dd><dt id="t-building">建筑</dt><dd>移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。</dd><dt id="t-produce">产兵</dt><dd>这是一座产兵点：兵从营门四邻的空地出来，按它自己的档位决定能造哪些。 <span class="more">括号里是这座营和&quot;默认产能&quot;不一样的地方：几回合一批（默认当回合成型）、造价打几折（默认原价）、自己占几格编制（默认不占）。这三条都写在兵种数据的 `produce` 上，所以两座营可以完全不同——比如前进基地在它这儿产兵便宜一成。它不靠后方城市供货：城全丢了也照样出兵，但档位也不会跟着城市涨。</span></dd><dt id="t-builds-miller">可建造 · 民夫</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼（共 12 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-engineer">可建造 · 劳工</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙（共 19 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-foreman">可建造 · 工程师</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂（共 26 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-builds-crew">可建造 · 建筑队</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔、石堡、水车、寨垒、城墙、主楼、炮台、工厂、石桥、堡寨、棱堡、防马桩、土垒胸墙、要塞、兵工厂、兵站、铁丝网、混凝土胸墙、机枪碉堡、钢厂、碉堡、工业园、钢桥、前进基地、混凝土掩体墙、反坦克拒马、重机枪地堡（共 33 种）。建造占掉整个回合，范围 2 格。</dd></dl>
     </section>
 
 

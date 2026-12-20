@@ -4,7 +4,7 @@
  * 机制（作者 2026-12-16/17 定）：
  *   · 雕像被打碎 → 在它倒下的那一格周围 3 格（曼哈顿距离，菱形 25 格）铺 `statue-dust` 留痕（可见）；
  *   · 单位**站在粉末格上**（只看它自己所站的那一格，不分敌我）→ 在粉末主人的回合开始受 150 点伤害（走护甲）；
- *   · 被粉末打死的**普通兵**会原地化作一只不受玩家控制的雕像（归原兵的主人）；被粉末打碎的雕像不会再变出新雕像；
+ *   · 被粉末打死的**普通兵**会原地化作一只雕像（归原兵的主人，出场钩子随后把它认到 `@statue` 席）；被粉末打碎的雕像不会再变出新雕像；
  *   · 3 个自己方回合后，粉末在**原雕像死亡的那一格**（被占 → 最近能站的格子）复活一只满血雕像，并清掉整批留痕。
  *
  * 留痕只当「可见标记 + 计数」；副作用（伤害 / spawn / 战报）在 `CONTAINMENT.hooks.onTurnStart`
@@ -17,7 +17,6 @@ import type { MarkKindDef } from '../../marks.ts';
 import { addMark, marksOf, removeMark } from '../../marks.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard } from '../../board.ts';
 import { STATUE } from './data.ts';
-import { markUnitUncontrolled } from '../common/uncontrolled.ts';
 import { assignStatueArt } from './art.ts';
 import { nearestStandable, tileKey } from '../common/marks.ts';
 
@@ -121,10 +120,10 @@ export function settleStatueDust(c: TurnStartCtx): void {
     for (const m of marks) m.data = { ...(m.data ?? {}), ticks: (m.data?.ticks ?? 0) + 1 };
 
     /*
-     * P5：粉末雨打死的人 → 原地生成一只雕像（不受玩家控制）。
+     * P5：粉末雨打死的人 → 原地生成一只雕像。
      * 判定「因这一下死掉」：打前 before 里活着（hp>0）、打后 hp <= 0（hurtPhysical 只扣
      * hp 不删单位；清场由稍后的 sweepDead 做）。
-     * 归属 = **死掉那个兵的主人**；新雕像带单位级 `containment:uncontrolled`。
+     * 归属 = **死掉那个兵的主人**（出场钩子随后把它改认到独立席位 `@statue`）。
      */
     for (const [id, _was] of before) {
       const now = state.units.find((u) => u.id === id);
@@ -136,14 +135,13 @@ export function settleStatueDust(c: TurnStartCtx): void {
       api.spawn(state, victim.owner, STATUE, victim.x, victim.y, victim.board ?? undefined);
       const spawned = state.units[state.units.length - 1];
       if (spawned) {
-        markUnitUncontrolled(spawned);
         // 雕像美术：粉末击杀 → 沿用死者美术；死者没美术 → 随机（2026-12-17）
         assignStatueArt(state, spawned, victim);
       }
       api.pushLog(
         state,
         victim.owner,
-        `${utypeName(state, victim.type)} 在粉末中倒下——原地化作一尊雕像（不受控制）。`,
+        `${utypeName(state, victim.type)} 在粉末中倒下——原地化作一尊雕像。`,
         true,
       );
     }
@@ -168,7 +166,6 @@ export function settleStatueDust(c: TurnStartCtx): void {
         api.spawn(state, markOwnerOf(marks), STATUE, d.x, d.y, board);
         const born = state.units[state.units.length - 1];
         if (born) {
-          markUnitUncontrolled(born);
           // 每次复活重抽美术（2026-12-17）
           assignStatueArt(state, born);
         }
@@ -204,7 +201,6 @@ export function settleStatueDust(c: TurnStartCtx): void {
             api.spawn(state, cb.owner, STATUE, d2.x, d2.y, board);
             const born2 = state.units[state.units.length - 1];
             if (born2) {
-              markUnitUncontrolled(born2);
               // 每次复活重抽美术（2026-12-17）
               assignStatueArt(state, born2);
             }

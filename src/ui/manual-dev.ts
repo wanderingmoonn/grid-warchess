@@ -1,0 +1,40 @@
+/**
+ * 「开发者模式」规则书（2026-12-19，用户要求）。
+ *
+ * 用户原话：「还可以做一个"开发者模式"，我从这个模式进入之后看到的就是正常的
+ * 规则书，我就能调整里面写的内容。」
+ *
+ * 规则书里带涂黑内容的册子，`npm run manual` 会多生成一份不涂黑的开发版：
+ * `manual-pack-containment.html` → `manual-dev-pack-containment.html`。
+ * 设置里开「开发者模式」之后，规则书入口打开的就是开发版。
+ *
+ * 只是一条本机偏好（存 localStorage），不跟着存档走——它跟"这个玩家坐在哪里看图"
+ * 一样，不是游戏规则。
+ */
+
+const MANUAL_DEV_KEY = 'warchess:manual-dev';
+
+export function loadManualDev(win: Window): boolean {
+  try {
+    return win.localStorage.getItem(MANUAL_DEV_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveManualDev(win: Window, on: boolean): void {
+  try {
+    win.localStorage.setItem(MANUAL_DEV_KEY, on ? '1' : '0');
+  } catch {
+    // 存不了就只生效这一次会话
+  }
+}
+
+/**
+ * 开发者模式下该打开哪个文件：`a/b/manual-pack-x.html` → `a/b/manual-dev-pack-x.html`。
+ * 没有开发版的册子（本来就不涂黑）原样返回。
+ */
+export function manualDevFile(file: string): string {
+  if (file.includes('/manual-dev-')) return file;
+  return file.replace(/manual-/, 'manual-dev-');
+}

@@ -14,7 +14,7 @@ import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 import { levelById } from '../../../src/core/level.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, isUnitUncontrolled, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat, fireUnitSpawnedForNew } from '../../../src/core/rules.ts';
 import { seatsOf } from '../../../src/core/types.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
@@ -30,6 +30,8 @@ import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
 import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import { waxingStacksOf } from '../../../src/core/containment/wax/waxing.ts';
 import { paintAngledUnit } from '../../../src/ui/angled-units.ts';
 import { registerContainmentArt } from '../../../src/ui/containment/index.ts';
 
@@ -98,46 +100,51 @@ export function run() {
     assert.equal(d.summonedOnly, true, '雕像不能造，只能关卡摆');
     assert.equal(d.aiAutonomy, 1, '单兵 AI 全权接管');
     assert.equal(d.aiProfile, 'statue-stalk');
-    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust'], '凝视 + 超感知 + 粉末雨');
-    assert.equal(d.canHitAllies, true, '友伤：雕像可以攻击自己人（P2）');
-    assert.notEqual(d.uncontrolled, true, '雕像本身不受玩家控制？不——新炸出来的才标记为不受控制');
+    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust', 'statue-status-resist'], '凝视 + 超感知 + 粉末雨 + 状态抗性');
+    // 2026-12-19：雕像有独立席位（@statue），不再需要「友伤 / 不受玩家控制」两个补丁字段
+    assert.equal((d as { canHitAllies?: boolean }).canHitAllies, undefined, '没有 canHitAllies 补丁字段');
+    assert.equal((d as { uncontrolled?: boolean }).uncontrolled, undefined, '没有 uncontrolled 补丁字段');
     assert.ok(expansionById('containment').unitAi.some((p) => p.id === 'statue-stalk'), 'AI profile 要注册');
     // 不能在城里造出来
     const city = fresh({ expansionIds: ['containment'] }).cities.find((c) => c.owner === 'A' && !c.ruined);
     assert.ok(city);
   });
 
-  test('凝视：被敌人的视野罩住 → 移动力归 0；不被罩住 → 8（看的是敌人的视野，不是雕像的）', () => {
+  test('凝视：被敌人的视野罩住 → 这回合 moved/acted 被置真（不动也不打）；不被罩住 → 正常（看的是敌人的视野，不是雕像的）', () => {
+    // 2026-12-19：凝视改成"雕像自己回合开始时，被非雕像的敌人看着 → moved/acted=true"，
+    // 不再把移动力、攻击次数归零。下面走「A 结束回合 → 轮到雕像所在席位」来触发。
     // ① 敌人民兵（视野 2）贴着雕像 → 被注视
     let s = flat();
     let st = place2(s, 'B', 'statue', 5, 5);
     place2(s, 'A', 'militia', 5, 4); // 距离 1 ≤ 民兵视野 2
     assert.equal(statueIsWatched(s, st), true, '敌人视野罩得住 = 被注视');
-    assert.equal(movePower(s, st), 0, '被注视 → 移动力 0');
-    s.current = 'B';
-    const r = applyAction(s, { type: 'MOVE', unitId: st.id, x: 5, y: 4 });
-    assert.equal(r.ok, false, '被注视时走不动');
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    const st1 = r.state.units.find((u) => u.id === st.id);
+    assert.equal(st1.moved, true, '被注视 → 这回合已移动过');
+    assert.equal(st1.acted, true, '被注视 → 这回合已攻击过');
+    const mv1 = applyAction(r.state, { type: 'MOVE', unitId: st1.id, x: 5, y: 6 });
+    assert.equal(mv1.ok, false, '被注视时走不动');
     // ② 敌人民兵在 3 格外（超过民兵视野 2）→ 不被注视（虽然还在雕像的视野 9 里）
     s = flat();
     st = place2(s, 'B', 'statue', 5, 5);
     place2(s, 'A', 'militia', 5, 2); // 距离 3 > 民兵视野 2
     assert.equal(statueIsWatched(s, st), false, '敌人看不见它 = 没被注视');
-    assert.equal(movePower(s, st), 8, '没被注视 → 移动力 8');
-    s.current = 'B';
-    const r2 = applyAction(s, { type: 'MOVE', unitId: st.id, x: 5, y: 4 });
-    assert.equal(r2.ok, true, '没被注视时可以走');
+    s.current = 'A';
+    const r2 = applyAction(s, { type: 'END_TURN' });
+    const st2 = r2.state.units.find((u) => u.id === st.id);
+    assert.equal(st2.moved, false, '没被注视 → 这回合没被锁');
+    assert.equal(st2.acted, false);
     // ③ 换成弓手（视野 3）：距离 3 正好被罩住
     s = flat();
     st = place2(s, 'B', 'statue', 5, 5);
     place2(s, 'A', 'archer', 5, 2); // 距离 3 ≤ 弓手视野 3
-    assert.equal(statueIsWatched(s, st), true);
-    assert.equal(movePower(s, st), 0);
+    assert.equal(statueIsWatched(s, st), true, '弓手视野 3 罩得住');
     // ④ 同阵营不算
     s = flat();
     st = place2(s, 'B', 'statue', 5, 5);
     place2(s, 'B', 'militia', 5, 3);
     assert.equal(statueIsWatched(s, st), false, '自己人盯着不算');
-    assert.equal(movePower(s, st), 8);
   });
 
   test('超感知：雕像的视野不被丘陵挡住（对照：没这能力的 scout 会被挡）', () => {
@@ -160,7 +167,8 @@ export function run() {
     place2(s, 'A', 'archer', 5, 1);
     refreshMemory(s);
     assert.equal(statueIsWatched(s, st), true, '没有遮挡：敌弓手看得见雕像');
-    assert.equal(movePower(s, st), 0);
+    s.current = 'A';
+    assert.equal(applyAction(s, { type: 'END_TURN' }).state.units.find((u) => u.id === st.id).moved, true, '被注视 → 锁');
     // 中间 (5,3) 立一座丘陵 → 弓手的视线被挡，看不到雕像 → 不被注视
     s = flat();
     st = place2(s, 'B', 'statue', 5, 4);
@@ -168,7 +176,8 @@ export function run() {
     s.tiles[3 * s.w + 5].terrain = 'hill';
     refreshMemory(s);
     assert.equal(statueIsWatched(s, st), false, '丘陵挡住敌弓手的视线 → 雕像不被注视');
-    assert.equal(movePower(s, st), 8);
+    s.current = 'A';
+    assert.equal(applyAction(s, { type: 'END_TURN' }).state.units.find((u) => u.id === st.id).moved, false, '不被注视 → 不锁');
   });
 
   test('凝视：按观察者的**实际视野**算（站高地看得更远 → 雕像照样被注视）', () => {
@@ -178,13 +187,13 @@ export function run() {
     place2(s, 'A', 'archer', 5, 1);
     refreshMemory(s);
     assert.equal(statueIsWatched(s, st), false, '平地：弓手视野 3，距离 4 看不到 → 不被注视');
-    assert.equal(movePower(s, st), 8);
     // 弓手站上高原（地形给视野加成）→ 实际视野 > 3 → 看得见雕像 → 被注视
     s.tiles[1 * s.w + 5].terrain = 'plateau';
     refreshMemory(s);
     assert.ok(visionOf(s, s.units.find((u) => u.type === 'archer')) > 3, '高原上的弓手实际视野比兵种表大');
     assert.equal(statueIsWatched(s, st), true, '实际视野罩得住 → 被注视');
-    assert.equal(movePower(s, st), 0, '被注视 → 移动力 0（不再因为只看兵种视野而放跑）');
+    s.current = 'A';
+    assert.equal(applyAction(s, { type: 'END_TURN' }).state.units.find((u) => u.id === st.id).moved, true, '被注视 → 这回合被锁（不再因为只看兵种视野而放跑）');
   });
 
   test('凝视：城市 / 雕像不算盯它的眼睛', () => {
@@ -364,25 +373,31 @@ export function runP7() {
     assert.equal(r2.state.units.filter((u) => u.type === 'statue').length, 1, '民兵照旧变雕像');
   });
 
-  test('P7 凝视也把攻击次数降为 0 → 被凝视的雕像不反击', () => {
+  test('P7 凝视：被凝视时雕像自己回合的 moved/acted 被置真（不能动、不能打、也不能反击）', () => {
+    // 2026-12-19：凝视改成雕像自己回合开始时把 moved / acted 置真（不能主动走、
+    // 不能主动打）；「不能攻击」也包括不能反击 → countersLeft 清 0。
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
     const statue = place2(s, 'B', 'statue', 5, 5);
-    // 把雕像护甲清 0 让民兵能打动（否则 13 攻打不穿 100 甲，看不出反击）
-    const prevArmor = s.unitTypes['statue'].armor;
-    s.unitTypes['statue'].armor = 0;
     const atk = place2(s, 'A', 'militia', 5, 4); // 民兵视野 2 → 雕像被凝视
     s.current = 'A';
     assert.equal(statueIsWatched(s, statue), true, '雕像被凝视（A 的民兵盯着它）');
-    assert.equal(attacksPerTurn(s, statue), 0, '凝视：攻击次数 = 0');
-    const r = applyAction(s, { type: 'ATTACK', unitId: atk.id, targetId: statue.id });
-    s.unitTypes['statue'].armor = prevArmor;
-    assert.equal(r.ok, true);
-    const st = r.state;
-    assert.ok(st.units.find((u) => u.id === atk.id), '被凝视的雕像不反击 → 民兵没被打死');
-    assert.ok((st.units.find((u) => u.id === statue.id)?.hp ?? 100) < 100, '雕像确实挨了打（掉了血）');
+    const r = applyAction(s, { type: 'END_TURN' }); // → 轮到 B（雕像所在席）的回合开始
+    const st = r.state.units.find((u) => u.id === statue.id);
+    assert.equal(st.moved, true, '被凝视 → 这回合不能动');
+    assert.equal(st.acted, true, '被凝视 → 这回合不能主动攻击');
+    // 不能反击：清 0 反击次数 → 挨打不还手
+    assert.equal(st.countersLeft, 0, '被凝视 → 本回合不能反击');
+    const s2 = r.state;
+    s2.current = 'A';
+    const prevArmor = s2.unitTypes['statue'].armor;
+    s2.unitTypes['statue'].armor = 0; // 让民兵能打穿
+    const hit = applyAction(s2, { type: 'ATTACK', unitId: atk.id, targetId: statue.id });
+    s2.unitTypes['statue'].armor = prevArmor;
+    assert.equal(hit.ok, true);
+    assert.ok(hit.state.units.find((u) => u.id === atk.id), '被凝视的雕像不反击 → 民兵没被打死');
   });
 }
 
@@ -528,29 +543,28 @@ export function runP5() {
     assert.equal(st.units.find((u) => u.id === a.id), undefined, 'A 民兵没了');
     assert.equal(st.units.find((u) => u.id === b.id), undefined, 'B 民兵没了');
     assert.ok(st.units.find((u) => u.id === far.id), '范围外的没事');
-    // 新雕像不受控制（单位级）
-    assert.equal(isUnitUncontrolled(aStatue, st.unitTypes['statue']), true, '新雕像标了不受控制');
-    assert.equal(isUnitUncontrolled(bStatue, st.unitTypes['statue']), true);
-    // 玩家（A）命令不了它
+    // 新雕像有自己的独立席位（@statue）：玩家（A）不是它那一席，命令不了它
+    assert.ok(seatsOf(st).includes('@statue'), '新雕像在 @statue 席');
     const cmd = applyAction(st, { type: 'MOVE', unitId: aStatue.id, x: 5, y: 3 });
-    assert.equal(cmd.ok, false);
-    assert.ok(/不受控制/.test(cmd.ok ? '' : cmd.reason), `要「不受控制」：${cmd.ok ? '' : cmd.reason}`);
+    assert.equal(cmd.ok, false, '玩家命令不了雕像');
+    assert.ok(/不是你的单位/.test(cmd.ok ? '' : cmd.reason), `不应因「不受控制」被拒（那是删掉的旧机制）：${cmd.ok ? '' : cmd.reason}`);
     // 立刻激活：有 aiProfile
     const binding = unitAiOf(st, aStatue);
     assert.ok(binding, '新雕像立刻有单兵 AI');
     assert.equal(binding.profile.id, 'statue-stalk');
   });
 
-  test('P5 普通（没被粉末转化的）雕像仍然能被玩家控制（单位级不算它）', () => {
+  test('普通雕像同样有自己的独立席位：玩家不能指挥它（走它的单兵 AI）', () => {
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
     const statue = place2(s, 'A', 'statue', 5, 5);
+    fireUnitSpawnedForNew(s);   // 出场钩子：认领 @statue 席
     s.current = 'A';
     const r = applyAction(s, { type: 'MOVE', unitId: statue.id, x: 5, y: 4 });
-    assert.equal(r.ok, true, `普通雕像玩家能操作：${r.ok ? '' : r.reason}`);
-    assert.equal(isUnitUncontrolled(statue, s.unitTypes['statue']), false, '普通雕像不在 uncontrolled');
+    assert.equal(r.ok, false, '玩家不能指挥雕像');
+    assert.equal(s.units.find((u) => u.id === statue.id)!.owner, '@statue', '雕像归它自己的独立席位');
   });
 }
 
@@ -678,19 +692,22 @@ export function runP3() {
 }
 
 export function runTiming() {
-  test('canHitAllies 的副作用：友军也能把带 canHitAllies 的单位选为攻击目标', () => {
+  test('雕像认领独立席位后：对它来说 A 的兵是敌人、能打；A 的普通友军之间仍不能互打', () => {
+    // 2026-12-19：canHitAllies（友伤）删掉后，靠独立席位（@statue）分辨敌我。
     const s = flat();
-    const statue = place2(s, 'B', 'statue', 5, 5);
-    const ally = place2(s, 'B', 'militia', 5, 4); // 自己方民兵
-    s.current = 'B';
+    const statue = place2(s, 'A', 'statue', 5, 5);
+    fireUnitSpawnedForNew(s);   // 出场钩子 → 认领 @statue 席
+    const st = s.units.find((u) => u.id === statue.id);
+    assert.equal(st.owner, '@statue', '雕像归 @statue 席，不再是 A 的');
+    const ally = place2(s, 'A', 'militia', 5, 4);
+    s.current = 'A';
     assert.equal(
       attackableTargets(s, ally).some((u) => u.id === statue.id),
       true,
-      '友军能把「带 canHitAllies 的雕像」列为攻击目标（否则玩家没法处理自己单位变出来的雕像）',
+      'A 的民兵能把 @statue 席的雕像列为攻击目标（不同队 → 天然是敌人）',
     );
-    // 规则层放行
     const r = applyAction(s, { type: 'ATTACK', unitId: ally.id, targetId: statue.id });
-    assert.equal(r.ok, true, `友军可以攻击带 canHitAllies 的单位：${r.ok ? '' : r.reason}`);
+    assert.equal(r.ok, true, `A 的民兵能打雕像：${r.ok ? '' : r.reason}`);
     // 普通友军之间仍不能互打
     const s2 = flat();
     const m1 = place2(s2, 'A', 'militia', 5, 5);
@@ -700,60 +717,36 @@ export function runTiming() {
     assert.equal(applyAction(s2, { type: 'ATTACK', unitId: m1.id, targetId: m2.id }).ok, false, '普通友军不能互打');
   });
 
-  test('不受控制的单位在玩家回合开始时就自动执行（玩家操作之前）', () => {
-    const s = fresh({ expansionIds: ['containment'] });
+  test('雕像的独立席位是 AI 席位：轮到 @statue 时它自己（按单兵 AI）行动，玩家命令不了它', () => {
+    // 2026-12-19：`uncontrolled` 删掉后，雕像靠自己席位的 controller=ai 走 AI 引擎；
+    // 这里验证：认领席位后 statue 属于 @statue 席，玩家用牌命令被拒（不是你的单位）。
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
-    // B 方（玩家席位）有雕像，uncontrolled；A 方有兵在 9 格外（不被凝视 → 雕像能动）
     const statue = place2(s, 'B', 'statue', 5, 5);
     place2(s, 'A', 'militia', 5, 10);
-    s.unitTypes['statue'].uncontrolled = true;
+    fireUnitSpawnedForNew(s);   // 认领 @statue
+    assert.equal(s.units.find((x) => x.id === statue.id).owner, '@statue', '雕像归 @statue 席');
     s.current = 'A';
-    const r = applyAction(s, { type: 'END_TURN' }); // A 结束 → 轮到 B
-    assert.equal(r.ok, true);
-    const st = r.state;
-    assert.equal(st.current, 'B', '回合到 B');
-    const u = st.units.find((x) => x.id === statue.id);
-    assert.ok(u, '雕像还在');
-    assert.equal(u.moved, true, '雕像在玩家回合开始时自己走过了（玩家还没操作）');
-  });
-
-  test('不受控制的单位：被凝视（走不动）时自动执行不动；玩家命令仍被拒', () => {
-    const s = fresh({ expansionIds: ['containment'] });
-    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
-    s.units = [];
-    refreshMemory(s);
-    const statue = place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'A', 'militia', 5, 3); // 在雕像视野内 → 被凝视（移动力 0）
-    s.unitTypes['statue'].uncontrolled = true;
-    s.current = 'A';
-    const r = applyAction(s, { type: 'END_TURN' });
-    const st = r.state;
-    assert.equal(st.current, 'B');
-    const u = st.units.find((x) => x.id === statue.id);
-    assert.equal(u.moved, false, '被凝视走不动 → 原地');
-    // 玩家仍命令不了它
-    const cmd = applyAction(st, { type: 'MOVE', unitId: statue.id, x: 5, y: 4 });
-    assert.equal(cmd.ok, false);
-    assert.ok(/不受控制/.test(cmd.ok ? '' : cmd.reason));
+    const cmd = applyAction(s, { type: 'MOVE', unitId: statue.id, x: 5, y: 4 });
+    assert.equal(cmd.ok, false, '玩家命令不了雕像');
+    assert.ok(/不是你的单位/.test(cmd.ok ? '' : cmd.reason), `不应因「不受控制」被拒：${cmd.ok ? '' : cmd.reason}`);
   });
 }
 
 export function runP2() {
-  test('P2 雕像 AI 打自己人：自己方民兵贴脸 → 雕像直接攻击它', () => {
+  test('P2 雕像 AI 打最近的敌对单位：贴脸 → 直接攻击它', () => {
+    // 2026-12-19：雕像认领独立席位 @statue 后，"自己方民兵"不存在了——B 的民兵是 B 的，
+    // 雕像属 @statue 席（不同队 → 天然是敌人）。这里以 @statue 席的视角问雕像 AI。
     const s = flat();
     const statue = place2(s, 'B', 'statue', 5, 5);
-    const ally = place2(s, 'B', 'militia', 5, 4); // 自己人贴脸
-    s.current = 'B';
+    fireUnitSpawnedForNew(s);   // 认领 @statue 席
+    const ally = place2(s, 'B', 'militia', 5, 4); // 贴脸
+    s.current = '@statue';
     const claim = askStatue(s);
     assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸直接打');
-    assert.equal(claim.actions[0]?.targetId, ally.id, '打的是自己方民兵');
-    // 规则层也真的打得中（canHitAllies 放行）
-    assert.ok(canSeeTile(s, 'B', 5, 4, EARTH));
-    const r = applyAction(s, { type: 'ATTACK', unitId: statue.id, targetId: ally.id });
-    assert.equal(r.ok, true, `雕像能攻击自己人：${r.ok ? '' : r.reason}`);
-    assert.ok((r.state ?? s).units.find((u) => u.id === statue.id));
+    assert.equal(claim.actions[0]?.targetId, ally.id, '打的是最近的对方单位');
   });
 
   test('P2 雕像 AI 不打雕像、不打建筑、只打「非雕像非城市」的单位', () => {
@@ -769,55 +762,35 @@ export function runP2() {
     place2(s, 'A', 'tower', 5, 4);
     s.current = 'B';
     assert.deepEqual(askStatue(s).actions, [], '不把建筑当目标');
-    // 自己方和敌方都有兵 → 打最近的（不分敌我）
+    // 两个敌人：打最近的
     s = flat();
-    place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'B', 'militia', 5, 4); // 自己人贴脸（最近）
-    place2(s, 'A', 'archer', 4, 5); // 敌人 1 格
-    s.current = 'B';
+    const st = place2(s, 'B', 'statue', 5, 5);
+    fireUnitSpawnedForNew(s);   // 认领 @statue 席
+    const near = place2(s, 'B', 'militia', 5, 4); // 1 格
+    place2(s, 'A', 'archer', 4, 5); // 也 1 格
+    s.current = '@statue';
     const claim = askStatue(s);
     assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸那一手打最近的');
-    assert.equal(claim.actions[0]?.targetId, s.units.find((u) => u.owner === 'B' && u.type === 'militia').id, '不分敌我 → 最近的自己人先挨打');
+    assert.ok(near.id === claim.actions[0]?.targetId || s.units.some((u) => u.type === 'archer' && u.id === claim.actions[0]?.targetId), '打的是视野内的敌对单位');
   });
 }
 
 export function runFields() {
-  test('P0 不受控制：兵种开了 uncontrolled → 玩家对它下 MOVE / ATTACK 被拒（「不受控制」）', () => {
+  test('「不受玩家控制」与「友伤」两个补丁字段已经从收容兵种上删掉（改靠独立席位）', () => {
     const s = flat();
-    const u = place2(s, 'A', 'militia', 5, 5);
-    place2(s, 'B', 'militia', 5, 4);
-    s.unitTypes['militia'].uncontrolled = true;
-    s.current = 'A';
-    const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: 5, y: 4 });
-    assert.equal(r.ok, false, '不受控制的单位走不动（玩家命令被拒）');
-    assert.ok(/不受控制/.test(r.ok ? '' : r.reason), `拒因要说「不受控制」：${r.ok ? '' : r.reason}`);
-    // 把它关回去 → 玩家又能操作
-    s.unitTypes['militia'].uncontrolled = false;
-    const r2 = applyAction(s, { type: 'MOVE', unitId: u.id, x: 6, y: 5 });
-    assert.equal(r2.ok, true, '默认（没写 uncontrolled）照常能走');
+    for (const id of ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard'] as const) {
+      const d = s.unitTypes[id] as { uncontrolled?: boolean; canHitAllies?: boolean };
+      assert.equal(d.uncontrolled, undefined, `${id} 不应再有 uncontrolled 字段`);
+      assert.equal(d.canHitAllies, undefined, `${id} 不应再有 canHitAllies 字段`);
+    }
   });
 
-  test('P1 友伤：兵种开了 canHitAllies → 能把自己人列进攻击目标、打得到', () => {
+  test('放回：默认（没写任何补丁）仍然不能攻击友军，自己也不能打自己', () => {
     const s = flat();
     const a = place2(s, 'A', 'militia', 5, 5);
     const ally = place2(s, 'A', 'militia', 5, 4);
     s.current = 'A';
-    // 默认：自己人不在攻击目标里
-    assert.equal(attackableTargets(s, a).some((u) => u.id === ally.id), false, '默认抽不到自己人');
-    // 开了友伤
-    s.unitTypes['militia'].canHitAllies = true;
-    assert.equal(attackableTargets(s, a).some((u) => u.id === ally.id), true, '开了友伤：自己人在目标列表里');
-    const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: ally.id });
-    assert.equal(r.ok, true, `开了友伤可以打自己人：${r.ok ? '' : r.reason}`);
-    // 自己不能打自己
     assert.equal(attackableTargets(s, a).some((u) => u.id === a.id), false, '自己永远不在目标列表里');
-  });
-
-  test('P1 友伤：默认（没写 canHitAllies）仍然不能攻击友军', () => {
-    const s = flat();
-    const a = place2(s, 'A', 'militia', 5, 5);
-    const ally = place2(s, 'A', 'militia', 5, 4);
-    s.current = 'A';
     const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: ally.id });
     assert.equal(r.ok, false);
     assert.ok(/友军/.test(r.ok ? '' : r.reason), '拒因还是「不能攻击友军」');
@@ -962,7 +935,7 @@ export function runPocketPulse() {
 export function runContainmentArtPlacement() {
   console.log('\n收容美术落点（2026-12-17）');
   registerContainmentArt();
-  const ids = ['horror-elder', 'immortal-lizard'];
+  const ids = ['horror-elder', 'immortal-lizard', 'chicken-egg', 'chicken-human'];
 
   // 记账假 ctx：每次 fill 记下当时的变换（tx/ty/sx/sy）和填充色。
   // 底下的阵营环是核心画的（半透明 rgba，也在单位坐标上）；画笔本体画的才是收容美术——
@@ -982,7 +955,7 @@ export function runContainmentArtPlacement() {
         if (k === 'restore') return () => { const p = stack.pop(); if (p) [tx, ty, sx, sy] = p; };
         if (k === 'translate') return (dx, dy) => { tx += dx * sx; ty += dy * sy; };
         if (k === 'scale') return (a, b) => { sx *= a; sy *= b; };
-        if (k === 'beginPath' || k === 'moveTo' || k === 'lineTo' || k === 'closePath' || k === 'quadraticCurveTo' || k === 'arc' || k === 'ellipse' || k === 'roundRect' || k === 'fillRect' || k === 'strokeRect' || k === 'setLineDash' || k === 'clearRect' || k === 'setTransform' || k === 'arcTo' || k === 'rect') return noop;
+        if (k === 'beginPath' || k === 'moveTo' || k === 'lineTo' || k === 'closePath' || k === 'quadraticCurveTo' || k === 'bezierCurveTo' || k === 'clip' || k === 'arc' || k === 'ellipse' || k === 'roundRect' || k === 'fillRect' || k === 'strokeRect' || k === 'setLineDash' || k === 'clearRect' || k === 'setTransform' || k === 'arcTo' || k === 'rect') return noop;
         if (k === 'measureText') return () => ({ width: 10 });
         if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop: noop });
         if (k === 'getTransform') return () => ({ a: sx, d: sy, e: tx, f: ty });
@@ -1153,5 +1126,57 @@ export function runSeatHosting() {
     // 新席位的 team 是自己（自成一队），和 A/B 不同队
     assert.equal(sameTeam(s, st.owner, 'A'), false, '新席位和 A 不同队');
     assert.equal(sameTeam(s, st.owner, st.owner), true, '自己和自己同队');
+  });
+
+  /*
+   * ═══ 2026-12-19：信息深度（收容物之间的规则冲突）═══
+   *
+   * 雕像的「状态抗性」抵抗一切状态、深度 100；蜡像「熔甲」深度 200。
+   * 深度大者优先：熔甲能压过抗性给雕像贴蜡化；把熔甲深度调到比抗性浅就贴不上。
+   * 核心只给「状态施加前」时机，比较全在收容包（common/info-depth.ts）。
+   */
+  test('信息深度：雕像「状态抗性」抵抗一切状态（不分负面/正面、自己/别人）', () => {
+    const s = flat();
+    const st = place2(s, 'B', 'statue', 5, 5);
+    // 没来源的普通状态（深度 0）→ 被抗性挡掉
+    assert.equal(abilityApi.putStatus(s, st, 'slow', 2), false, '普通状态贴不上雕像');
+    // 自己给自己贴也不行（不分敌我）
+    assert.equal(abilityApi.putStatus(s, st, 'slow', 2, st), false, '雕像自己给自己贴也被挡');
+    assert.equal((st.status ?? {}).slow, undefined, '身上没有任何状态');
+  });
+
+  test('信息深度：熔甲（200）压过雕像状态抗性（100）→ 蜡化能贴上雕像', () => {
+    const s = flat();
+    const st = place2(s, 'B', 'statue', 5, 5);
+    const wx = place2(s, 'A', 'wax-effigy', 5, 4);
+    const ab = abilityById('wax-melt-armor');
+    assert.ok(ab?.hooks?.onStrike?.length, '熔甲有 onStrike 钩子');
+    ab.hooks.onStrike[0].apply({ state: s, self: wx, target: st, damage: 1, api: abilityApi });
+    assert.ok((st.status?.waxing ?? 0) > 0, '更深的能力（熔甲 200）压过抗性（100）：蜡化贴上了');
+    assert.equal(waxingStacksOf(st) > 0, true, '蜡化层数也在');
+  });
+
+  test('信息深度：把熔甲调得比抗性浅就贴不上（改深度 → 结果翻转，守的是"深者优先"这条规则）', () => {
+    const ab = abilityById('wax-melt-armor');
+    const orig = ab.infoDepth;
+    ab.infoDepth = 50;
+    try {
+      const s = flat();
+      const st = place2(s, 'B', 'statue', 5, 5);
+      const wx = place2(s, 'A', 'wax-effigy', 5, 4);
+      ab.hooks.onStrike[0].apply({ state: s, self: wx, target: st, damage: 1, api: abilityApi });
+      assert.equal(st.status?.waxing, undefined, '更浅的施加方（50 < 100）被抗性挡掉，蜡化贴不上');
+    } finally {
+      ab.infoDepth = orig;
+    }
+  });
+
+  test('信息深度：普通单位（无抗性）不受深度影响——熔甲照常贴', () => {
+    const s = flat();
+    const m = place2(s, 'B', 'militia', 5, 5);
+    const wx = place2(s, 'A', 'wax-effigy', 5, 4);
+    const ab = abilityById('wax-melt-armor');
+    ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: 1, api: abilityApi });
+    assert.ok((m.status?.waxing ?? 0) > 0, '普通兵身上没有抗性 → 熔甲照常贴蜡化');
   });
 }

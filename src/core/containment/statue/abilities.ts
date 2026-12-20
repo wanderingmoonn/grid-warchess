@@ -1,26 +1,59 @@
 /**
  * 雕像的能力定义（给规则书/兵种面板看的名字 + 说明）。
  *
- *   · 「凝视」（`statue-gaze`）——效果在 `gaze.ts` 的 `statueIsWatched` + hooks 里；
+ *   · 「凝视」（`statue-gaze`）——效果在 `gaze.ts` 的 `statueIsWatched`；本文件
+ *     的 `onTurnStart` 在雕像自己回合开始时若被非雕像的敌人看着，就把
+ *     `moved` / `acted` 直接置真（= 这一回合已经动过、已经打过）；
  *   · 「粉末雨」（`statue-dust`）——效果在 `dust.ts` 的留痕 + hooks 里；
+ *   · 「状态抗性」（`statue-status-resist`）——抵抗一切状态施加（深度 100）；挂在
+ *     `diffStatusEffect` 钩子上，和别的收容物能力冲突时按信息深度比大小
+ *     （比较逻辑在 `../common/info-depth.ts`）；
  *   · 「超感知」（`super-sense`）——**包内共用能力**，定义在 `../common/abilities/super-sense.ts`。
- *
- * 能力本身不挂钩子（引擎按 id 认）——和「超感知」同一个做法。
  */
 import type { AbilityDef } from '../../abilities.ts';
-import { STATUE_GAZE, STATUE_DUST_ABILITY } from './data.ts';
-import { STATUE_DUST_DAMAGE, STATUE_DUST_RADIUS, STATUE_DUST_TURNS } from './dust.ts';
+import { TURN_START } from '../../ability-hooks.ts';
+import { STATUE_GAZE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST } from './data.ts';
+import { statueIsWatched } from './gaze.ts';
+import { STATUE_DUST_DAMAGE, STATUE_DUST_RADIUS } from './dust.ts';
+import { depthGate } from '../common/info-depth.ts';
+
+/**
+ * 「状态抗性」的信息深度（2026-12-19 用户定：雕像的抗性 100）。
+ *
+ * 比它浅的施加方（比如普通能力深度 0）都会被挡掉；比它深的（比如熔甲 200）能压过去。
+ * 平手（也是 100）不特殊处理——引擎自己给结果。
+ */
+export const STATUE_STATUS_RESIST_DEPTH = 100;
 
 const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
   name: '凝视',
   summary:
-    '被任何敌方（非城市、非雕像）单位的视野罩住时，移动力归 0；不被罩住就能动。',
+    '被任何敌方单位的视野罩住时，这回合不能行动。',
   group: 'move',
   hooks: {
-    // 移动力归 0 的唯一入口：能力的 baseStats.finalMove
-    //（只拿得到 def/unit/value，拿不到 state → 所以真正的判定写在
-    //  规则的 `modifyMove` 扩展钩子 + AI 里，见 CONTAINMENT.hooks.modifyMove）
+    /*
+     * 2026-12-19 用户：不用把移动力/攻击次数归零，直接把它这一回合的
+     * `moved` / `acted` 置真就行（= 这回合已经动过、已经打过）。
+     * 放在自己回合开始（`TURN_START.self`）：此时 `resetUnitsFor` 刚把
+     * `moved/acted` 清回 false，正好按「现在有没有被看着」重新判一次。
+     * 被看着 → 这回合整个废掉；下一回合若凝视解除，重置后自然能动。
+     */
+    onTurnStart: [
+      {
+        stage: TURN_START.self,
+        apply: (c) => {
+          if (c.self.type !== 'statue') return;
+          if (!statueIsWatched(c.state, c.self)) return;
+          c.self.moved = true;
+          c.self.acted = true;
+          // 「不能攻击」也包括不能反击（2026-12-19 用户）：把本回合的反击次数清 0
+          // ——挨打时 `canCounter` 读 defender.countersLeft，0 就不还手；
+          // `resetUnitsFor` 下回合会把它删掉，届时若凝视解除自然恢复。
+          c.self.countersLeft = 0;
+        },
+      },
+    ],
   },
 };
 
@@ -35,11 +68,34 @@ const STATUE_DUST_ABILITY_DEF: AbilityDef = {
   id: STATUE_DUST_ABILITY,
   name: '粉末雨',
   summary:
-    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格（曼哈顿距离）散落粉末：站在粉末格上的单位（不分敌我，**雕像除外**）在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点伤害（走护甲）；` +
-    `3 个自己方回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片（不叠加），但前一只的复活照旧。`,
+    `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格散落粉末：站在粉末格上的非雕像单位在每个回合开始时受 ${STATUE_DUST_DAMAGE} 点物理伤害；` +
+    `3 个回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片，但前一只的复活照旧。`,
   group: 'defense',
-  valueLabel: () => `${STATUE_DUST_RADIUS} 格 / ${STATUE_DUST_DAMAGE} 伤 / ${STATUE_DUST_TURNS} 回合复活`,
 };
 
-/** 雕像专属的能力定义（凝视 + 粉末雨）。 */
-export const STATUE_ABILITIES: AbilityDef[] = [STATUE_GAZE_ABILITY, STATUE_DUST_ABILITY_DEF];
+/**
+ * 「状态抗性」（2026-12-19 用户）：抵抗一切状态施加——不分负面/正面、不分别人/自己，
+ * 全部挡掉。和别的收容物的能力打架时靠**信息深度**（100）比大小：比 100 浅的
+ * （本体/别的扩展 = 0、或者别的收容物更浅的能力）挡掉；比 100 深的（比如熔甲 200）
+ * 压过去，状态照贴；平手不特殊处理。
+ *
+ * 实现：核心在「状态施加前」问目标的 `diffStatusEffect` 钩子，比较逻辑在
+ * `../common/info-depth.ts` 的 `depthGate`——核心只给时机，比较全在收容包。
+ */
+const STATUE_STATUS_RESIST_ABILITY: AbilityDef = {
+  id: STATUE_STATUS_RESIST,
+  name: '状态抗性',
+  summary: '抵抗一切状态施加。',
+  group: 'defense',
+  infoDepth: STATUE_STATUS_RESIST_DEPTH,
+  hooks: {
+    diffStatusEffect: (c) => depthGate(c, STATUE_STATUS_RESIST_DEPTH),
+  },
+};
+
+/** 雕像专属的能力定义（凝视 + 粉末雨 + 状态抗性）。 */
+export const STATUE_ABILITIES: AbilityDef[] = [
+  STATUE_GAZE_ABILITY,
+  STATUE_DUST_ABILITY_DEF,
+  STATUE_STATUS_RESIST_ABILITY,
+];

@@ -170,7 +170,14 @@ export interface AbilityApi {
    *
    * 返回是否真的贴上了（已有同等或更多的回合数时返回 false，战报就不要报了）。
    */
-  putStatus(s: GameState, target: Unit, key: string, turns: number): boolean;
+  putStatus(
+    s: GameState,
+    target: Unit,
+    key: string,
+    turns: number,
+    source?: Unit,
+    sourceAbility?: string,
+  ): boolean;
   /** 点燃一层；返回当前层数，到顶就返回 0 */
   addBurnLayer(target: Unit): number;
   /**
@@ -293,7 +300,14 @@ export interface AbilityApi {
    * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
    * 幂等；已有结果记在 `custom['containment:seat']`。
    */
-  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string): PlayerId | null;
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string): PlayerId | null;
+  /**
+   * 把一个席位从这一局**拿掉**（2026-12-20，给海鳗记忆修改光环清理空的新阵营用）。
+   *
+   * 和 rules 的 `removeSeat` 同一条规则：只从 `s.seats` 里删 + 刷新记忆，
+   * 不动单位/城（调用方要先确认它们都没了）。开局的 A/B… 和收容物席位不该被清。
+   */
+  removeSeat(s: GameState, id: PlayerId): void;
 }
 
 /**
@@ -753,6 +767,122 @@ export interface DetectCtx {
 }
 
 /**
+ * 「状态要不要施加上」的判定上下文（2026-12-19 用户定）。
+ *
+ * 给「信息深度」这类跨规则裁决用的：核心在 `putStatusOn` 里、真正写状态之前，
+ * 问一遍挂了这个钩子的能力（一般是目标身上的「状态抗性」）：
+ * 「这次状态施加，你让不让它生效？」
+ *
+ * 钩子返回：
+ *   · `null`（或 undefined）→ 不表态，核心按它原来的规则（兵种等级免疫 / 诸邪辟邪）走；
+ *   · `true`  → **否决**这次施加（状态不贴上去）；
+ *   · `false` → 放行（硬放行：把目标身上的一般免疫也压掉，这是「更深的能力」要的效果）。
+ *
+ * 为什么是「钩子返回结论、核心照办」：深度比较属于收容物扩展的规则（每条能力各自
+ * 填自己的深度），核心只负责「在施加前问一句、按答案执行」，不认识「信息深度」
+ * 这个字段。没开收容物包时不会挂这个钩子，核心行为和以前完全一样。
+ *
+ * `source` 是「谁在施加」：能拿到就传（比如攻击者、施法者）；拿不到（状态自己
+ * 回合叠的、来源不明的）时为 `undefined`，比较时按信息深度 0 兜底。
+ */
+export interface StatusApplyGateCtx {
+  state: GameState;
+  /** 要被贴状态的那个单位 */
+  target: Unit;
+  /** 哪条状态（已注册的状态 id） */
+  status: string;
+  /** 要贴的回合数（层数） */
+  turns: number;
+  /** 谁在施加（没有来源时为 undefined → 深度按 0） */
+  source?: Unit;
+  /** 施加方那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「状态施加前」的裁决钩子（2026-12-19 新增，用户定）。
+ *
+ * 挂在**能力**上（`AbilityHooks.diffStatusEffect`），不是挂在 `ExpansionHooks`
+ * 上——这样「哪条能力说了算」才带得上它自己的信息深度。核心在状态真正写进
+ * `unit.status` 之前按顺序问一遍目标身上挂着这个钩子的能力，任何一个返回
+ * `true` 就否决、返回 `false` 就硬放行（见 `StatusApplyGateCtx` 的说明）。
+ *
+ * 目前只有收容物扩展用它（信息深度比较）。本体和别的扩展都不挂，所以它们
+ * 的行为不受影响。
+ */
+export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
+
+/**
+ * 「强制位移前」的裁决上下文（2026-12-19 新增，给孽蜥「空间抗性」这类对策用）。
+ *
+ * 核心要把一个单位**强行搬走**之前（不是它自己走：捕猎把人拖进口袋、口袋脉冲把人
+ * 甩回地球、回归被挤走之类），会先问目标身上挂着 `diffDisplace` 钩子的能力。
+ * 和「状态施加前」是同一套形状：核心只给时机，**该不该被挡由能力自己按信息深度算**。
+ */
+export interface DisplaceGateCtx {
+  state: GameState;
+  /** 要被搬走的那个单位 */
+  target: Unit;
+  /** 谁在搬（没有明确来源时为 undefined → 深度按 0） */
+  source?: Unit;
+  /** 来源那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+  /** 往哪去（目标图 / 坐标；可能还没定，给个大概） */
+  to?: { board?: BoardId; x?: number; y?: number };
+}
+
+/**
+ * 「强制位移前」的裁决钩子。
+ *
+ * 挂在**能力**上（`AbilityHooks.diffDisplace`）。核心在把单位挪走之前问一遍目标
+ * 身上挂着这个钩子的能力：
+ *   · `true`  → **否决**这次位移（单位留在原地）；
+ *   · `false` → 放行（硬放行）；
+ *   · `undefined/null` → 不表态（平手 / 没有这类能力），交回核心自己的逻辑。
+ *
+ * 返回值语义与 `DiffStatusEffectFn` 一致。
+ */
+export type DiffDisplaceFn = (c: DisplaceGateCtx) => boolean | null | undefined;
+
+/**
+ * 「状态成功贴上之后」的钩子上下文（2026-12-19，给孽蜥「负面状态抗性」翻倍用）。
+ *
+ * 和 `StatusApplyGateCtx` 是同一个时机的前后两步：那个在「贴之前」裁决能不能贴，
+ * 这个在「真的贴上去了」之后通知一声。所以它**只会**在状态真的写进 `target.status`
+ * 时被调；被挡下、被免疫掉的不来。
+ */
+export interface StatusAppliedCtx {
+  state: GameState;
+  /** 状态贴到谁身上了 */
+  target: Unit;
+  /** 哪条状态 */
+  status: string;
+  /** 谁在施加（没有来源时为 undefined） */
+  source?: Unit;
+  /** 施加方那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「状态成功贴上之后」的能力钩子。挂在能力上（`AbilityHooks.onStatusApplied`）。
+ * 允许写副作用（比如把一条对策的深度翻倍）。
+ */
+export type StatusAppliedFn = (c: StatusAppliedCtx) => void;
+
+/**
+ * 「强制位移真的发生了」之后的钩子上下文（2026-12-19，给孽蜥「空间抗性」翻倍用）。
+ * 和 `DisplaceGateCtx` 同一形状：那个在搬之前裁决、这个在搬完之后通知（只会
+ * 在被真的搬走时来；被挡下的不会来）。
+ */
+export type DisplacedCtx = DisplaceGateCtx;
+
+/**
+ * 「强制位移之后」的能力钩子（挂在能力上，`AbilityHooks.onDisplaced`）。
+ * 允许写副作用（比如把一条对策的深度翻倍）。
+ */
+export type DisplacedFn = (c: DisplacedCtx) => void;
+
+/**
  * 光环：只写数据，不写代码。
  *
  * 光环的效果就是"贴着我的友军/敌军加减几点"，没有第二种形态，
@@ -984,6 +1114,12 @@ export interface AbilityHooks {
   passThrough?: boolean;
   /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
   terrainPhase?: boolean;
+  /**
+   * 两栖：水陆都能待（2026-12-20 巨型海鳗）。
+   * `terrainWalkable` 放行**全部地形**（水/深水/浅水/陆地/桥/城）：海鳗全身水→水下层、
+   * 沾到浅水或陆地→普通层，两种地形都站得住；步耗按规则层口径（每步进入的 n² 格平均）。
+   */
+  amphibious?: boolean;
   /** 能不能掠水（飞行、跳跃） */
   crossesWater?: boolean;
   /** 在不在空中层（能和地面单位同格）。目前只有「飞行」 */
@@ -1000,6 +1136,18 @@ export interface AbilityHooks {
   detect?: (c: DetectCtx) => number;
   /** 免疫溅射 */
   immuneSplash?: boolean;
+  /**
+   * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
+   * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
+   * null = 不表态。核心只负责问，不比深度。
+   */
+  diffStatusEffect?: DiffStatusEffectFn;
+  /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
+  diffDisplace?: DiffDisplaceFn;
+  /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
+  onStatusApplied?: StatusAppliedFn;
+  /** 「强制位移之后」（2026-12-19，给对策翻倍用）：见 `DisplacedFn` */
+  onDisplaced?: DisplacedFn;
   /**
    * 免疫不超过此等级的负面状态（1 = 免疫一级 debuff：中毒 / 灼烧 / 减速 / 诅咒；
    * 咒缚 / 迟缓 / 熔甲等二级及以上负面状态照常生效）。

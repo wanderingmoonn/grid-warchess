@@ -1679,18 +1679,43 @@ html[data-ui-layout='refined'] .board.fog {
   place-content: center;
   color: var(--on-light);
   pointer-events: none;
+  /* 占地边长（1×1=1、2×2=2、3×3=3…）：由 board-fallback.ts 写在节点上。
+     汉字卡片和边框按它等比放大，大单位才看得出它占了几格（2026-12-20 用户：汉字卡片不随占地变，容易看错位置）。 */
+  --fp: 1;
 }
 
 .board-fallback .unit-glyph {
-  padding: 1px 4px;
-  border: 2px solid var(--unit-team, #655f51);
-  border-radius: 4px;
+  padding: calc(1px * var(--fp)) calc(4px * var(--fp));
+  border: calc(2px * var(--fp)) solid var(--unit-team, #655f51);
+  border-radius: calc(4px * var(--fp));
   background: #fbf4df;
   color: var(--on-light);
   font-weight: 700;
+  /* 字号：一格大小的字 × 占地边长。1×1 保持原样（1em），3×3 就是 3 倍大。 */
+  font-size: calc(1em * var(--fp));
+  line-height: 1;
 }
 
 .board-fallback .unit.owner-A { --unit-team: #82362a; }
 .board-fallback .unit.owner-B { --unit-team: #285e89; }
 .board-fallback .unit.selected .unit-glyph { background: #c6e6f5; color: var(--on-light); }
 .board-fallback .unit.targeted .unit-glyph { background: #f9c5bb; color: var(--on-light); }
+
+/* 待命单位轮切徽章（zoom-bar 内） */
+.idle-unit-btn {
+  border-color: color-mix(in srgb, var(--brand-ink) 55%, var(--line-strong));
+  background: color-mix(in srgb, var(--surface-warm) 92%, var(--panel));
+  color: var(--brand-ink);
+  font-weight: 700;
+}
+.idle-unit-btn:hover {
+  border-color: var(--a);
+  color: var(--a);
+}
+.idle-unit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn-deep);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 30%, transparent);
+}

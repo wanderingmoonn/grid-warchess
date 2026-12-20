@@ -69,7 +69,7 @@ import {
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
-import { applyBaseStatModifiers } from '../core/ability-registry.ts';
+import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -822,7 +822,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
     const readyCount = myTurnNow
       ? unitsOf(s, me).filter((u) => {
           const def = s.unitTypes[u.type];
-          if (!def || def.category === 'building' || def.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
+          if (!def || def.category === 'building' || underConstruction(u)) return false;
           return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
         }).length
       : 0;
@@ -1117,7 +1117,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
               const readyLeft = myTurn && !spectator && !s.winner
                 ? unitsOf(s, me).filter((u) => {
                     const d = s.unitTypes[u.type];
-                    if (!d || d.category === 'building' || d.uncontrolled === true || (u.custom && (u.custom['containment:uncontrolled'] === true || u.custom.uncontrolled === true)) || underConstruction(u)) return false;
+                    if (!d || d.category === 'building' || underConstruction(u)) return false;
                     return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
                   }).length
                 : 0;
@@ -1894,12 +1894,22 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
      * 玩家点开一个兵，先要知道"它这一局有什么特别"，再才是通用规矩。
      * 反过来的话，黑暗动乱那 5 条关键信息会被十几条通用说明挤到折叠区下面。
      */
+    const abChips = (def.abilities ?? [])
+      .map((id) => abilityById(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .map(
+        (a) =>
+          `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(a.summary || a.name)}（点击查百科）">${escapeHtml(a.name)}</button>`,
+      )
+      .join('');
+    const abChipsBlock = abChips ? `<div class="unit-ab-chips">${abChips}</div>` : '';
     const noteLines = notes.map((n) => `<div>· ${n}</div>`).join('');
     const extLines = customLines.map((l) => `<div>· ${escapeHtml(l)}</div>`).join('');
     const notesFoldOpen = (input.openFolds ?? NO_FOLDS).has('unit:notes');
     const totalNoteLines = notes.length + customLines.length;
     const notesBlock =
-      totalNoteLines === 0
+      abChipsBlock +
+      (totalNoteLines === 0
         ? ''
         : totalNoteLines > UNIT_NOTES_FOLD_AT
           ? `<details class="card-fold unit-notes-fold" data-fold="unit:notes"${notesFoldOpen ? ' open' : ''}>
@@ -1913,7 +1923,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
              </details>`
           : `${
               customLines.length > 0 ? `<div class="unit-notes ext">${extLines}</div>` : ''
-            }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`;
+            }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`);
     /**
      * 遣散：指挥官模式下也留着。
      *
@@ -1972,7 +1982,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                    ? `建造 ${need} 点 · 当回合完工`
                    : `建造 ${need} 点 · 施工 ${Math.ceil(need / power)} 回合`,
                );
-               if ((b.footprint ?? 1) > 1) mods.push('占 2×2');
+               if ((b.footprint ?? 1) > 1) mods.push(`占 ${b.footprint}×${b.footprint}`);
                if (b.garrison) mods.push('可驻军');
                const tagLine = (mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag)
                  + (costMult > 1.001 ? ` · 本局涨价 ×${costMult.toFixed(2).replace(/\.?0+$/, '')}` : '');
@@ -3418,6 +3428,12 @@ export interface TopbarState {
   fog: boolean;
   /** 勾了「浓雾蔽野」：迷雾锁定开启，顶栏那个开关要禁用 */
   blackout: boolean;
+  /**
+   * 顶栏「第 N 回合」显示的数：传**回合数** `state.round`（走完一圈才算一轮，
+   * 2026-12-18 席位重构后的口径）——不是 `state.turn`（那是行动序号，多方局里
+   * 一个「回合」能跳好几下）。没传就退回 `turn`（老调用方/测试兼容）。
+   */
+  round?: number;
   turn: number;
   current: PlayerId;
   currentName: string;
@@ -3555,6 +3571,7 @@ function challengeChip(c: ChallengeEvalResult): string {
 
 export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const sig = [
+    s.round ?? s.turn,
     s.turn,
     s.current,
     s.currentName,
@@ -3586,7 +3603,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const ref = (name: string) => root.querySelector<HTMLElement>(`[data-ref="${name}"]`);
 
   const turn = ref('turn');
-  if (turn) turn.textContent = `第 ${s.turn} 回合`;
+  if (turn) turn.textContent = `第 ${s.round ?? s.turn} 回合`;
 
   const dot = ref('dot');
   if (dot) dot.className = `side-dot ${s.current.toLowerCase()}`;

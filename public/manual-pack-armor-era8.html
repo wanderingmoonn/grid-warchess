@@ -21,6 +21,42 @@
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -149,15 +185,15 @@
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -181,11 +217,11 @@
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -265,7 +301,7 @@
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -302,8 +338,8 @@
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -364,6 +400,23 @@
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -374,13 +427,27 @@
     a { color: inherit; text-decoration: none; }
   }
 </style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
 </head>
 <body>
 <div class="layout">
   <nav>
     <div class="nav-title">目录</div>
     
-    <a href="#pack-intro">1. 这个包是什么</a>
+    <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
     <a href="#pack-mods">3. 装备表</a>
     <a href="#pack-terms">4. 机制词条</a>
@@ -390,12 +457,12 @@
   <main>
     <header class="page-head">
       <h1>时代与回旋镖 · 聚变时代</h1>
-      <p>扩展分册 · 9 个兵种 · 本文件由 npm run manual 从配置自动生成</p>
+      <p>扩展分册 · 9 个兵种</p>
     </header>
 
 
     <section id="pack-intro">
-      <h2><span class="sec-num">01</span>这个包是什么</h2>
+      <h2><span class="sec-num">01</span>简介</h2>
       <p>第八时代「聚变时代」：三台更极端的素体（塔 / 蜂群母体 / 猎手）与 24 件新模块。「超载协议」是唯一允许耗能超过供电的东西——它自己发 40 点额度。三条光环（集群协议 / 反导穹顶 / 战区指挥车坞）复用现成的 AuraSpec。「反重力悬浮」把地面素体改成空中单位，代价是拿不到地形护甲。</p>
       <dl class="kv">
         <dt>兵种数量</dt><dd>9 个</dd>
@@ -403,11 +470,7 @@
         <dt>前置</dt><dd>需要先开「装甲时代」</dd>
         
         
-        <dt>怎么启用</dt><dd>新对局面板里勾选；规则以 id 记进存档，换机器打开不变</dd>
       </dl>
-      <p>这个包的兵在<b>生产面板里带徽标</b>（名字旁的小圆标写着它来自哪个包），
-        搜索框里敲包名也能过滤。产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，
-        和原版兵是同一把尺子。</p>
       
     </section>
 
@@ -416,8 +479,8 @@
       
     <div class="scroll-x">
       <table class="wide">
-        <thead><tr><th>名称</th><th>图标</th><th>时代</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
-        <tbody><tr class="grp" id="p-armor-era8"><td colspan="11">聚变时代 · 9 个</td></tr><tr data-unit="armor_drone2"><td class="name">重装无人机</td><td class="glyph">重</td><td class="num">8</td><td class="num">110</td><td class="num">18</td><td class="num">3</td><td class="num">34</td><td class="num">6</td><td class="num">4</td><td class="num">6</td><td class="traits">—</td></tr><tr data-unit="armor_food8"><td class="name">合成食品局</td><td class="glyph">食</td><td class="num">8</td><td class="num">500</td><td class="num">4</td><td class="num">4</td><td class="num">32</td><td class="num">2</td><td class="num">1</td><td class="num">3</td><td class="traits"><a class="ref" href="#t-income">产出 平原 +116</a></td></tr><tr data-unit="armor_forge8"><td class="name">元素铸造局</td><td class="glyph">铸</td><td class="num">8</td><td class="num">520</td><td class="num">4</td><td class="num">6</td><td class="num">36</td><td class="num">2</td><td class="num">1</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +120</a></td></tr><tr data-unit="armor_cmd"><td class="name">战区指挥车坞</td><td class="glyph">指</td><td class="num">8</td><td class="num">620</td><td class="num">0</td><td class="num">8</td><td class="num">56</td><td class="num">—</td><td class="num">0</td><td class="num">4</td><td class="traits"><a class="ref" href="#t-power">供电 +60</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr><tr data-unit="armor_swarm"><td class="name">「蜂群母体」</td><td class="glyph">群</td><td class="num">8</td><td class="num">720</td><td class="num">29</td><td class="num">21</td><td class="num">312</td><td class="num">4</td><td class="num">1</td><td class="num">5</td><td class="traits"><a class="ref" href="#t-slots">插槽 副1 统1 设3</a> · <a class="ref" href="#t-power">耗电 30</a></td></tr><tr data-unit="armor_hunter"><td class="name">「猎手」高速</td><td class="glyph">猎</td><td class="num">8</td><td class="num">760</td><td class="num">34</td><td class="num">18</td><td class="num">273</td><td class="num">6</td><td class="num">1</td><td class="num">6</td><td class="traits"><a class="ref" href="#t-slots">插槽 主1 副2 统1 设2</a> · <a class="ref" href="#t-power">耗电 26</a></td></tr><tr data-unit="armor_tower"><td class="name">「塔」重型</td><td class="glyph">塔</td><td class="num">8</td><td class="num">820</td><td class="num">44</td><td class="num">31</td><td class="num">429</td><td class="num">3</td><td class="num">1</td><td class="num">4</td><td class="traits"><a class="ref" href="#t-slots">插槽 主2 副1 甲2 统2 设1</a> · <a class="ref" href="#t-power">耗电 36</a></td></tr><tr data-unit="armor_yard"><td class="name">装配总厂</td><td class="glyph">厂</td><td class="num">8</td><td class="num">980</td><td class="num">0</td><td class="num">10</td><td class="num">78</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-immobile">不可移动</a></td></tr><tr data-unit="armor_fusion"><td class="name">聚变堆</td><td class="glyph">堆</td><td class="num">8</td><td class="num">1400</td><td class="num">0</td><td class="num">9</td><td class="num">58</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-power">供电 +280</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr></tbody>
+        <thead><tr><th>名称</th><th>图标</th><th>时代</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
+        <tbody><tr class="grp" id="p-armor-era8"><td colspan="12">聚变时代 · 9 个</td></tr><tr data-unit="armor_drone2"><td class="name">重装无人机</td><td class="glyph">重</td><td class="num">8</td><td class="num">110</td><td class="num">34</td><td class="num">3</td><td class="num">18</td><td class="num">4</td><td class="num">6</td><td class="num">6</td><td class="num">—</td><td class="traits">—</td></tr><tr data-unit="armor_food8"><td class="name">合成食品局</td><td class="glyph">食</td><td class="num">8</td><td class="num">500</td><td class="num">32</td><td class="num">4</td><td class="num">4</td><td class="num">1</td><td class="num">3</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 平原 +116</a></td></tr><tr data-unit="armor_forge8"><td class="name">元素铸造局</td><td class="glyph">铸</td><td class="num">8</td><td class="num">520</td><td class="num">36</td><td class="num">6</td><td class="num">4</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +120</a></td></tr><tr data-unit="armor_cmd"><td class="name">战区指挥车坞</td><td class="glyph">指</td><td class="num">8</td><td class="num">620</td><td class="num">56</td><td class="num">8</td><td class="num">0</td><td class="num">0</td><td class="num">4</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-power">供电 +60</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="armor_swarm"><td class="name">「蜂群母体」</td><td class="glyph">群</td><td class="num">8</td><td class="num">720</td><td class="num">312</td><td class="num">21</td><td class="num">29</td><td class="num">1</td><td class="num">5</td><td class="num">4</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-slots">插槽 副1 统1 设3</a> · <a class="ref" href="#t-power">耗电 30</a></td></tr><tr data-unit="armor_hunter"><td class="name">「猎手」高速</td><td class="glyph">猎</td><td class="num">8</td><td class="num">760</td><td class="num">273</td><td class="num">18</td><td class="num">34</td><td class="num">1</td><td class="num">6</td><td class="num">6</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-slots">插槽 主1 副2 统1 设2</a> · <a class="ref" href="#t-power">耗电 26</a></td></tr><tr data-unit="armor_tower"><td class="name">「塔」重型</td><td class="glyph">塔</td><td class="num">8</td><td class="num">820</td><td class="num">429</td><td class="num">31</td><td class="num">44</td><td class="num">1</td><td class="num">4</td><td class="num">3</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-slots">插槽 主2 副1 甲2 统2 设1</a> · <a class="ref" href="#t-power">耗电 36</a></td></tr><tr data-unit="armor_yard"><td class="name">装配总厂</td><td class="glyph">厂</td><td class="num">8</td><td class="num">980</td><td class="num">78</td><td class="num">10</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="armor_fusion"><td class="name">聚变堆</td><td class="glyph">堆</td><td class="num">8</td><td class="num">1400</td><td class="num">58</td><td class="num">9</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-power">供电 +280</a> · <a class="ref" href="#t-building">建筑</a></td></tr></tbody>
       </table>
     </div>
     </section>
@@ -768,10 +831,9 @@
 
     <section id="pack-terms">
       <h2><span class="sec-num">04</span>机制词条</h2>
-      <p>表里带虚线下划线的词，鼠标停上去会浮一句说明；点一下停在这里。</p>
       <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-power">供电</dt><dd>电站给己方装甲提供的电能额度；每台素体和每件模块都在吃它。 <span class="more">电不存库存，&quot;产能 − 需求&quot;每回合现算；需求超过产能时，从<b>最后装上去的那件</b>开始断电，
       被断的那件当场失效（面板上标&quot;断电&quot;）。所以别在过载边缘追求&quot;再多装一件&quot;——
-      侧栏顶部的电力条会先变红，它只在你有电站时才出现。</span></dd><dt id="t-immobile">不可移动</dt><dd>移动力 0：能开火、能产出，但永远不换位置。</dd><dt id="t-slots">插槽</dt><dd>装甲素体身上能装模块的位置，按类型分别计数：主 / 副 / 甲 / 统 / 设。 <span class="more">每一类各数各的：主槽只吃主武器，装甲板只能进甲槽，装满了这一类就再塞不进去。
+      侧栏顶部的电力条会先变红，它只在你有电站时才出现。</span></dd><dt id="t-building">建筑</dt><dd>移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。</dd><dt id="t-slots">插槽</dt><dd>装甲素体身上能装模块的位置，按类型分别计数：主 / 副 / 甲 / 统 / 设。 <span class="more">每一类各数各的：主槽只吃主武器，装甲板只能进甲槽，装满了这一类就再塞不进去。
       素体的攻/血/甲是<b>空壳</b>的底子，真正打仗的数字全看装了什么——所以看一台装甲先看插槽，再看其它列。
       想装满一台要先盖装配坞（贴身穿好才能装配），每装一件这台当回合就不能再动了。</span></dd></dl>
     </section>

@@ -7,7 +7,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, isUnitUncontrolled, attacksPerTurn, effectiveStats, canStandAt, reachableTiles, applyAction, abilityApi, visibleTilesOn, attackableTargets } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, effectiveStats, canStandAt, reachableTiles, applyAction, abilityApi, visibleTilesOn, attackableTargets, fireUnitSpawnedForNew } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { applyDecay } from '../../../src/core/containment/elder/decay.ts';
 import { hasPocket } from '../../../src/core/containment/elder/pocket.ts';
@@ -44,14 +44,12 @@ export function run() {
     const s = flat();
     const d = s.unitTypes['horror-elder'];
     assert.equal(d.summonedOnly, true);
-    assert.equal(d.canHitAllies, true, '有友伤');
     assert.deepEqual(
       [...d.abilities].sort(),
       ['elder-aura', 'elder-decay', 'elder-hunt', 'elder-phase', 'elder-return', 'elder-revive', 'super-sense'].sort(),
       '穿墙/衰朽/捕猎/复苏/回归/衰朽光环 + 超感知',
     );
     const e = place2(s, 'B', 'horror-elder', 5, 5);
-    assert.equal(isUnitUncontrolled(e, d), true, '不受玩家控制');
     assert.equal(attacksPerTurn(s, e), 2, '攻击次数 2（作者 2026-12-17）');
   });
 
@@ -251,23 +249,54 @@ export function run() {
     assert.equal(visA.size, 0, 'A 没老人在里面 → 看不见');
   });
 
-  test('自己视野外的不受控单位在 playerView 里不显示（少给额外信息）；正常兵照旧显示', () => {
+  test('老人认领独立席位 @horror-elder 后：不再属于 B 席（B 的 playerView 里看不到它，B 的视野也不含它周围）', () => {
+    // 2026-12-19：uncontrolled 删掉后靠独立席位区分——老人是 @horror-elder 席的单位，
+    // 不是 B 的兵。B 的 playerView 按 B 自己单位的视野裁（@horror-elder 的视野不归 B）。
     const s = flat();
     const e = place2(s, 'B', 'horror-elder', 5, 5);
+    fireUnitSpawnedForNew(s);
     place2(s, 'B', 'militia', 12, 12); // 正常兵（对比）
     refreshMemory(s);
+    assert.equal(s.units.find((u) => u.id === e.id).owner, '@horror-elder', '老人归 @horror-elder 席');
     const pv = playerView(s, 'B', false, true);
-    assert.equal(pv.state.units.some((u) => u.type === 'horror-elder'), false, '视野外 · 自己的不受控单位不显示');
-    assert.ok(pv.state.units.some((u) => u.type === 'militia'), '自己正常的兵照旧显示');
+    assert.equal(pv.state.units.some((u) => u.type === 'horror-elder'), false, '视野外 · @horror-elder 席的老人不显示给 B');
+    assert.ok(pv.state.units.some((u) => u.type === 'militia'), 'B 自己的兵照旧显示');
   });
 
-  test('不受控单位不给玩家提供视野；但它自己（用自己的视野）仍能打视野内的目标', () => {
+  test('衰朽走统一入口：普通单位照常叠；雕像有「状态抗性」（深度 100）→ 衰朽（深度 0）被挡', () => {
+    const s = flat();
+    const e = place2(s, 'B', 'horror-elder', 12, 12);
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const st = place2(s, 'A', 'statue', 6, 5);
+    const ab = abilityById('elder-decay');
+    ab.hooks.onStrike[0].apply({ state: s, self: e, target: m, damage: 1, api: abilityApi });
+    ab.hooks.onStrike[0].apply({ state: s, self: e, target: st, damage: 1, api: abilityApi });
+    assert.ok((m.status?.decay ?? 0) > 0, '普通兵照常叠衰朽');
+    assert.equal(st.status?.decay, undefined, '雕像状态抗性挡住衰朽（深度 0 < 100）');
+  });
+
+  test('捕猎与单兵 AI 不把同席的另一只恐怖老人当目标/猎物（同类同席不互打）', () => {
+    const s = flat();
+    const e1 = place2(s, '@horror-elder', 'horror-elder', 5, 5);
+    const e2 = place2(s, '@horror-elder', 'horror-elder', 6, 5);
+    e2.hp = 10;
+    refreshMemory(s);
+    assert.equal(huntPreyOf(s, e1).length, 0, '同席的残血恐怖老人不是猎物');
+    const m = place2(s, 'A', 'militia', 5, 6);
+    m.hp = 10;
+    refreshMemory(s);
+    assert.equal(huntPreyOf(s, e1).length, 1, '别的席位的残血单位照常是猎物');
+  });
+
+  test('老人的视野属于它自己的 @horror-elder 席（独立席位共享视野），老人自己也能打视野内的目标', () => {
     const s = flat();
     const e = place2(s, 'B', 'horror-elder', 5, 5);
+    fireUnitSpawnedForNew(s);
     place2(s, 'A', 'militia', 5, 6);
     refreshMemory(s);
-    assert.equal(visibleTilesOn(s, 'B').has(6 * s.w + 5), false, '不受控单位不再给 B 提供视野');
-    assert.equal(attackableTargets(s, e).length > 0, true, '但不受控单位自己仍按自己的视野能打目标');
+    assert.equal(visibleTilesOn(s, 'B').has(6 * s.w + 5), false, '老人的视野不归 B（B 看不到那一格）');
+    assert.equal(visibleTilesOn(s, '@horror-elder').has(6 * s.w + 5), true, '老人的视野归它自己的席位（@horror-elder 看得到）');
+    assert.equal(attackableTargets(s, e).length > 0, true, '老人自己能打视野内的目标');
   });
 }
 

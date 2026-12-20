@@ -79,6 +79,11 @@ export interface Seat {
    * `'passive'` 就是原来的 `passive: true`，另外预留了一个 `'dormant'`（被打醒）。
    */
   state?: SeatState;
+  /**
+   * 席位的扩展沙盒（2026-12-20）：键带自己的命名空间，核心只存不读。
+   * 收容物认领席位时写 `containment:seat = true`（记忆修改光环靠它跳过收容物阵营）。
+   */
+  custom?: Record<string, unknown>;
 }
 
 /**
@@ -129,6 +134,8 @@ export interface SeatInit {
   units?: Array<{ type: string; x: number; y: number; built?: boolean }>;
   /** 可选：席位状态（不写 = `'active'`；`'passive'` = 不占回合，肉鸽 2.0 的中立） */
   state?: SeatState;
+  /** 可选：席位扩展沙盒（同 Seat.custom） */
+  custom?: Record<string, unknown>;
 }
 
 /**
@@ -670,22 +677,6 @@ export interface UnitTypeDef {
    * 视线遮挡怎么算见 `src/core/sight.ts`。
    */
   blocksVision?: boolean;
-  /**
-   * 不受玩家控制（2026-12-16，粉末雨 P0）：为真 = 玩家不能操作这个单位。
-   *
-   * 不写 = 玩家可以照常操作。为真的单位：玩家对它的 MOVE / ATTACK / SIEGE /
-   * BUILD / UNIT_ACTION 一律被规则层拒掉（「不受控制」）——它只听自己的
-   * 单兵 AI（`aiProfile`）的。给收容物（如粉末雨里炸出来的新雕像）用。
-   */
-  uncontrolled?: boolean;
-  /**
-   * 友伤（2026-12-16，粉末雨 P1）：为真 = 这个单位**可以攻击自己人**。
-   *
-   * 不写 = 默认不能打自己人（同队/同盟都挡）。为真时「不能攻击友军」这条判据
-   * 对它放行：可攻击目标列表里有自己人、攻击/溅射能打到自己人。
-   * 给收容物（如雕像）和以后需要攻击自己人的兵用。
-   */
-  canHitAllies?: boolean;
   /** 固定每回合收入 */
   income?: number;
   /**
@@ -849,17 +840,13 @@ export interface UnitTypeDef {
   /** 供电：这座建筑给己方装甲提供多少点额度（派生指标，不存库存） */
   armorPower?: number;
   /**
-   * 占地边长（格）。缺省 1 = 一格。
+   * 占地边长（格）。缺省 1 = 一格；**任意正整数**（2026-12-20 用户定：原只允许 1|2）。
    *
-   * 2 的单位以**左上角为锚点**，占 2×2 四格：四格一起挡路、一起挨打、
-   * 一起没有（拆掉只删一条记录）。城市已经是这个模型的特例
-   * （City 自带 size），这里把它推广到单位/建筑上：兵营、工厂这类
-   * "本来就不该只有一间房"的建筑终于能画成它应有的体量。
-   *
-   * 只允许 1 或 2：3×3 的单位在 16×16 的盘上会变成地标，
-   * 而且"围住它要八个人"这种数值关系没人算得清。
+   * 大于 1 的单位以**左上角为锚点**，占 n×n 格：n² 格一起挡路、一起挨打、
+   * 一起没有（拆掉只删一条记录）；移动时 n×n 整体挪，步耗取新覆盖 n² 格
+   * 各自地形步耗的平均值向上取整（见 rules.ts 的 searchMovement）。
    */
-  footprint?: 1 | 2;
+  footprint?: number;
 
   /**
    * 可驻军：友军站在这一格上时额外获得护甲与视野（见 CONFIG.garrisonArmor）。

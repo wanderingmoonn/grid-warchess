@@ -262,6 +262,26 @@ export function nodeOfLevel(
 }
 
 /**
+ * 已经通关的关卡 id 集合（2026-12-19）。
+ *
+ * 进度里存的是**节点 id**；有些东西（规则书的解锁条件）按**关卡 id** 说话——
+ * 关卡 id 稳定，节点 id 是路线图上的位置。这里做一次换算，把两边对上。
+ * 只认 `cleared: true` 的记录，和路线图判"已通关"是同一把尺子。
+ */
+export function clearedLevelIds(
+  chapters: readonly Chapter[],
+  cleared: ReadonlySet<string>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const chapter of chapters) {
+    for (const node of chapter.nodes) {
+      if (cleared.has(node.id)) out.add(node.levelId);
+    }
+  }
+  return out;
+}
+
+/**
  * 把章的节点按"能不能点"分一下，顺便算出这一章第一个能打的节点。
  *
  * 界面和"从首页跳进来落在哪"两处都要用它，所以放在这里。

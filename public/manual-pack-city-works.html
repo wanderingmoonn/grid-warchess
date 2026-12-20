@@ -21,6 +21,42 @@
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -149,15 +185,15 @@
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -181,11 +217,11 @@
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -265,7 +301,7 @@
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -302,8 +338,8 @@
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -364,6 +400,23 @@
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -374,13 +427,27 @@
     a { color: inherit; text-decoration: none; }
   }
 </style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
 </head>
 <body>
 <div class="layout">
   <nav>
     <div class="nav-title">目录</div>
     
-    <a href="#pack-intro">1. 这个包是什么</a>
+    <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
     
     <a href="#pack-terms">3. 机制词条</a>
@@ -390,12 +457,12 @@
   <main>
     <header class="page-head">
       <h1>时代与回旋镖 · 城郭与物料</h1>
-      <p>扩展分册 · 9 个兵种 · 本文件由 npm run manual 从配置自动生成</p>
+      <p>扩展分册 · 9 个兵种</p>
     </header>
 
 
     <section id="pack-intro">
-      <h2><span class="sec-num">01</span>这个包是什么</h2>
+      <h2><span class="sec-num">01</span>简介</h2>
       <p>主城扩成 3×3；兵要吃粮、楼要耗材（金币只占零头）。经济单位按<b>脚下地形</b>定产什么：平原与水域全出粮、城市里全出金、森林丘陵等全出材；牧民粮食与材料各一半。<b>税官</b>（1 时代可造，最多与当前时代同数）把全场粮材的一成折成金币，专门解决&quot;粮材堆成山、金币见底造不出兵&quot;。建材产线一路排到现代（采石工→矿队→建材公司，砖窑→水泥厂→建材基地）；箭塔改成两回合施工、可驻军、视野更远但打不疼；高山画得更扎眼。</p>
       <dl class="kv">
         <dt>兵种数量</dt><dd>9 个</dd>
@@ -403,11 +470,7 @@
         
         <dt>冲突</dt><dd>不能和「修真」同时开：两套规则会互相拆台</dd>
         
-        <dt>怎么启用</dt><dd>新对局面板里勾选；规则以 id 记进存档，换机器打开不变</dd>
       </dl>
-      <p>这个包的兵在<b>生产面板里带徽标</b>（名字旁的小圆标写着它来自哪个包），
-        搜索框里敲包名也能过滤。产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，
-        和原版兵是同一把尺子。</p>
       <p>这个包动的是<b>骨架</b>，六条要记住：</p>
         <ul class="bullets">
           <li><b>主城 3×3</b>：城市占九格，耐久 +50%。城墙更厚，攻城就成了苦差事。</li>
@@ -442,8 +505,8 @@
       
     <div class="scroll-x">
       <table class="wide">
-        <thead><tr><th>名称</th><th>图标</th><th>时代</th><th>造价</th><th>攻</th><th>甲</th><th>血</th><th>移</th><th>射</th><th>视</th><th>特性</th></tr></thead>
-        <tbody><tr class="grp" id="p-city-works"><td colspan="11">城郭与物料 · 9 个</td></tr><tr data-unit="granary"><td class="name">粮仓</td><td class="glyph">仓</td><td class="num">1</td><td class="num">55</td><td class="num">0</td><td class="num">4</td><td class="num">40</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 +10 粮</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr><tr data-unit="tax_collector"><td class="name">税官</td><td class="glyph">税</td><td class="num">1</td><td class="num">85</td><td class="num">2</td><td class="num">1</td><td class="num">16</td><td class="num">2</td><td class="num">1</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 城市 +0</a></td></tr><tr data-unit="quarry"><td class="name">采石场</td><td class="glyph">石</td><td class="num">2</td><td class="num">90</td><td class="num">0</td><td class="num">5</td><td class="num">46</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 +13 材</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr><tr data-unit="quarrier"><td class="name">采石工</td><td class="glyph">凿</td><td class="num">3</td><td class="num">140</td><td class="num">4</td><td class="num">2</td><td class="num">24</td><td class="num">2</td><td class="num">1</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +26</a></td></tr><tr data-unit="brickworks"><td class="name">砖窑</td><td class="glyph">砖</td><td class="num">3</td><td class="num">150</td><td class="num">0</td><td class="num">4</td><td class="num">38</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 +24 材</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr><tr data-unit="minecrew"><td class="name">矿队</td><td class="glyph">矿</td><td class="num">4</td><td class="num">200</td><td class="num">4</td><td class="num">3</td><td class="num">26</td><td class="num">2</td><td class="num">1</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +40</a></td></tr><tr data-unit="cementworks"><td class="name">水泥厂</td><td class="glyph">泥</td><td class="num">4</td><td class="num">240</td><td class="num">0</td><td class="num">5</td><td class="num">44</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 +40 材</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr><tr data-unit="materials"><td class="name">建材公司</td><td class="glyph">材</td><td class="num">5</td><td class="num">290</td><td class="num">4</td><td class="num">4</td><td class="num">30</td><td class="num">2</td><td class="num">1</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +58</a></td></tr><tr data-unit="materialbase"><td class="name">建材基地</td><td class="glyph">基</td><td class="num">5</td><td class="num">360</td><td class="num">0</td><td class="num">6</td><td class="num">52</td><td class="num">—</td><td class="num">0</td><td class="num">2</td><td class="traits"><a class="ref" href="#t-income">产出 +58 材</a> · <a class="ref" href="#t-immobile">不可移动</a></td></tr></tbody>
+        <thead><tr><th>名称</th><th>图标</th><th>时代</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
+        <tbody><tr class="grp" id="p-city-works"><td colspan="12">城郭与物料 · 9 个</td></tr><tr data-unit="granary"><td class="name">粮仓</td><td class="glyph">仓</td><td class="num">1</td><td class="num">55</td><td class="num">40</td><td class="num">4</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 +10 粮</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="tax_collector"><td class="name">税官</td><td class="glyph">税</td><td class="num">1</td><td class="num">85</td><td class="num">16</td><td class="num">1</td><td class="num">2</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 城市 +0</a></td></tr><tr data-unit="quarry"><td class="name">采石场</td><td class="glyph">石</td><td class="num">2</td><td class="num">90</td><td class="num">46</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 +13 材</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="quarrier"><td class="name">采石工</td><td class="glyph">凿</td><td class="num">3</td><td class="num">140</td><td class="num">24</td><td class="num">2</td><td class="num">4</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +26</a></td></tr><tr data-unit="brickworks"><td class="name">砖窑</td><td class="glyph">砖</td><td class="num">3</td><td class="num">150</td><td class="num">38</td><td class="num">4</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 +24 材</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="minecrew"><td class="name">矿队</td><td class="glyph">矿</td><td class="num">4</td><td class="num">200</td><td class="num">26</td><td class="num">3</td><td class="num">4</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +40</a></td></tr><tr data-unit="cementworks"><td class="name">水泥厂</td><td class="glyph">泥</td><td class="num">4</td><td class="num">240</td><td class="num">44</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 +40 材</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="materials"><td class="name">建材公司</td><td class="glyph">材</td><td class="num">5</td><td class="num">290</td><td class="num">30</td><td class="num">4</td><td class="num">4</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 丘陵 +58</a></td></tr><tr data-unit="materialbase"><td class="name">建材基地</td><td class="glyph">基</td><td class="num">5</td><td class="num">360</td><td class="num">52</td><td class="num">6</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-income">产出 +58 材</a> · <a class="ref" href="#t-building">建筑</a></td></tr></tbody>
       </table>
     </div>
     </section>
@@ -452,8 +515,7 @@
 
     <section id="pack-terms">
       <h2><span class="sec-num">03</span>机制词条</h2>
-      <p>表里带虚线下划线的词，鼠标停上去会浮一句说明；点一下停在这里。</p>
-      <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-immobile">不可移动</dt><dd>移动力 0：能开火、能产出，但永远不换位置。</dd></dl>
+      <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-building">建筑</dt><dd>移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。</dd></dl>
     </section>
   
     <footer>
