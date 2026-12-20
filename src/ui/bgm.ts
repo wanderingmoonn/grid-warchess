@@ -26,10 +26,12 @@ const ERA_TRACKS: Readonly<Record<number, string>> = {
   6: '/audio/bgm/era6_modern.mp3',
 };
 const MUSOU_FINAL_WAVE_TRACK = '/audio/bgm/musou_final_wave.mp3';
+const TITLE_THEME_TRACK = '/audio/bgm/title_theme.mp3';
 
-export type BgmTrackId = `era:${number}` | 'musou:final';
+export type BgmTrackId = `era:${number}` | 'musou:final' | 'title';
 
 function trackUrl(id: BgmTrackId): string | undefined {
+  if (id === 'title') return TITLE_THEME_TRACK;
   if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
   const era = Number(id.slice(4));
   return ERA_TRACKS[clampEra(era)];
@@ -275,6 +277,11 @@ function syncBgmTrack(trackId: BgmTrackId): void {
 /** 同步当前对局时代对应的背景音乐（若时代未变则零开销直接返回） */
 export function syncBgmEra(era: number): void {
   syncBgmTrack(`era:${clampEra(era)}`);
+}
+
+/** 切换为首页主题配乐（圆号独奏主题曲，进入对局后由 syncBgmForState 平滑交叉淡化切走） */
+export function syncBgmTitle(): void {
+  syncBgmTrack('title');
 }
 
 /** 同步当前对局状态对应的背景音乐（无双模式最后一波自动切为决战曲，其余按时代切曲） */

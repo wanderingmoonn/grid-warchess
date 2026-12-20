@@ -16,7 +16,7 @@ import { earthTiles } from '../core/query.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
 import { loadTerrainRelief } from './terrain-relief.ts';
-import { getBgmVolume, setBgmVolume } from './bgm.ts';
+import { getBgmVolume, setBgmVolume, syncBgmTitle } from './bgm.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -312,6 +312,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   });
 
   host.appendChild(layer);
+  syncBgmTitle();
   layer.querySelector<HTMLButtonElement>('.title-btn.primary')?.focus();
   return close;
 }
