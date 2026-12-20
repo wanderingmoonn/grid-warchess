@@ -27,7 +27,7 @@
  */
 
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
-import { expansionById, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
+import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
@@ -3141,9 +3141,28 @@ function normalizeExpansions(raw: unknown, errors: string[]): LevelExpansionRule
   const warn = clean(obj.warn, '会变难的扩展').filter(
     (id) => !require.includes(id) && !forbid.includes(id),
   );
+  /*
+   * 2026-12-20 R2 / C 步：包 id 与它的子条目 id 互斥（同写时子条目被包 id 吞掉）。
+   * 关卡里同一侧同时写 tactics 和它的某条子条目是作者写岔了，报错让他改。
+   */
+  const samePackBoth = (list: string[]): string[] => {
+    const packs = new Set(list.filter((id) => expansionById(id)));
+    const out: string[] = [];
+    for (const id of list) {
+      const owner = subRuleOwnerOf(id);
+      if (owner && packs.has(owner.id) && !out.includes(owner.id)) out.push(owner.id);
+    }
+    return out;
+  };
+  for (const [label, list] of [['必须开的扩展', require], ['禁用的扩展', forbid]] as const) {
+    const clash = samePackBoth(list);
+    if (clash.length > 0) {
+      errors.push(`${label}里同时写了包和它的子条目：${clash.map((id) => expansionNameOf(id)).join('、')}（只能写整包或某几条子条目）`);
+    }
+  }
   const both = require.filter((id) => forbid.includes(id));
   if (both.length > 0) {
-    errors.push(`「${both.map((id) => expansionById(id)?.name ?? id).join('、')}」被同时要求开启和禁用`);
+    errors.push(`「${both.map((id) => expansionNameOf(id)).join('、')}」被同时要求开启和禁用`);
   }
   if (require.length === 0 && forbid.length === 0 && warn.length === 0) return undefined;
   return {

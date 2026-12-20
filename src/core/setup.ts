@@ -15,10 +15,12 @@ import {
   EXPANSIONS,
   activeExpansions,
   enabledExpansionIds,
+  enabledSubRuleIds,
   eraCeilingFor,
   expansionById,
   expansionUnitsFor,
-  normalizeExpansionIds,
+  aliasExpansionIds,
+  resolveExpansionSelection,
 } from './expansions.ts';
 import { createDraft } from './draft.ts';
 import { initDeclaredBoards } from './space/planets.ts';
@@ -131,7 +133,12 @@ export const DEFAULT_CONFIG: MatchConfig = {
    * 读到就丢），所以这里**不再列它**——高度、爬坡、俯射、六种等高线地貌
    * 全部无条件生效。
    */
-  expansionIds: ['bloodbath', 'turn-order-comp'],
+  /*
+   * 2026-12-20 R2 / C 步（用户定 (b)）：默认 = 「战术与规则机制」整包 + 只勾血战、先后手补偿两条。
+   * 这是「包 id + 同包部分子条目 id」的写法，`resolveExpansionSelection` 认：
+   * = 整包里只开这几条（同包其余 10 条不算），开局实际生效的仍是这两条。
+   */
+  expansionIds: ['tactics', 'bloodbath', 'turn-order-comp'],
   enabledUnits: Object.keys(UNIT_TYPES),
 };
 
@@ -260,7 +267,13 @@ export function createMatch(
     }
     return kept;
   })();
-  const expansionIds = normalizeExpansionIds(wantExpansions);
+  /*
+   * 2026-12-20 R2 / C 步：`wantExpansions` 是玩家/关卡勾的**原文写法**（可能带子条目 id）；
+   * `expansionIds` 是 `resolveExpansionSelection` 解出的「这一局实际要开的 id」——
+   * 后面兵种表、城边、资源、地图都吃这份「实际要开的 id」；
+   * 但写进 state.config 的要保留 `wantExpansions` 的语义（见下面那段）。
+   */
+  const expansionIds = resolveExpansionSelection(wantExpansions);
 
   const extraUnits: Record<string, UnitTypeDef> = {
     ...customUnits,
@@ -275,6 +288,8 @@ export function createMatch(
   };
   // 城市边长那边还要按包查一次，所以这份集合留着
   const liveExpansions = enabledExpansionIds(expansionIds);
+  /* 2026-12-20 R2 / C 步：子条目（部分勾选时）也算「启用的规则」——查资源/城边时要带上 */
+  const liveSubRules = enabledSubRuleIds(expansionIds);
   const catalog: Record<string, UnitTypeDef> = { ...UNIT_TYPES, ...extraUnits };
 
   // 城市边长：扩展可以要求更大的主城（「城郭与物料」要 3×3）。
@@ -284,6 +299,11 @@ export function createMatch(
     ...expansionIds
       .filter((id) => liveExpansions.has(id))
       .map((id) => expansionById(id)?.citySize ?? 0),
+    ...EXPANSIONS.flatMap((e) =>
+      (e.subRules ?? [])
+        .filter((r) => liveSubRules.has(r.id))
+        .map((r) => (r as { citySize?: number }).citySize ?? 0),
+    ),
   );
   const citySize = Math.max(CITY.size, Math.round(config.citySize ?? declaredCitySize));
 
@@ -294,6 +314,12 @@ export function createMatch(
   for (const id of config.expansionIds) {
     if (!liveExpansions.has(id)) continue;
     for (const r of expansionById(id)?.resources ?? []) registerResource(r);
+  }
+  /* 子条目也可能带资源：包 + 只勾部分子条目时，包里没被勾的条目的资源不该注册 */
+  for (const e of EXPANSIONS) {
+    for (const r of e.subRules ?? []) {
+      if (liveSubRules.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+    }
   }
 
   /**
@@ -861,14 +887,50 @@ export function createMatch(
       // 前置没满足的整条剔掉——配置里留着它也没用，反而会让"这局开了什么"
       // 在存档里显示成一句谎话。
       /*
-       * 2026-12-20 R2 / A 步：子条目 id（`Expansion.subRules` 里的）也要留下来——
-       * 以前这里只留「在 EXPANSIONS 里能查到的包 id」，子条目 id 会被整个过滤掉。
-       * 现在：包 id（按注册顺序）+ 子条目 id（按包内顺序）都算「实际进场」。
+       * 2026-12-20 R2 / A 步 + C 步：state.config.expansionIds 要留住**写法本身**——
+       * 默认配置是「tactics + 只勾血战、先后手补偿」：包 id 和那两条子条目都在，
+       * 读回来走 resolveExpansionSelection 才知道是「整包只勾这两条」而不是整包全开。
+       * 规则：按注册顺序排（钩子顺序要稳定）；前置没满足的剔掉；
+       *   包整开且同包没有要留的子条目 → 写包 id；
+       *   包 + 同包只勾了几条 → 写包 id + 那几条（子条目在前置里被剔掉了就只留包 → 整包）。
        */
-      expansionIds: [
-        ...EXPANSIONS.filter((e) => liveExpansions.has(e.id)).map((e) => e.id),
-        ...EXPANSIONS.flatMap((e) => (e.subRules ?? []).filter((r) => liveExpansions.has(r.id)).map((r) => r.id)),
-      ],
+      expansionIds: (() => {
+        /*
+         * 2026-12-20 R2 / A 步 + C 步：子条目 id（`Expansion.subRules` 里的）要留下来，
+         * 默认配置那种「包 + 同包只勾了几条」的写法也要原样保留（不能压成 `['tactics']`）。
+         * 三种写法：
+         *   · 整包（包 id 在原文、同包没写子条目；或同包子条目写全了）→ `[包 id]`；
+         *   · 包 + 同包部分子条目 → `[包 id, ...活着的那几条]`；
+         *   · 只写子条目 → 活着的那几条。
+         * 不认识的 id / 前置冲突被剔掉的一律丢掉（和改前一样）。
+         */
+        const picked = enabledExpansionIds(wantExpansions);
+        /* 旧别名（fantasy-heroes → fantasy）要先过表；不能用 normalizeExpansionIds——
+         * 它会把「tactics + 子条目」压成 `['tactics']`，这里要的正是原文写法 */
+        const listed = new Set(aliasExpansionIds(wantExpansions));
+        const out: string[] = [];
+        for (const e of EXPANSIONS) {
+          const subs = e.subRules ?? [];
+          const subIds = subs.map((r) => r.id);
+          const rawSubs = subIds.filter((id) => listed.has(id));
+          const partialRaw = listed.has(e.id) && rawSubs.length > 0 && rawSubs.length < subs.length;
+          if (picked.has(e.id)) {
+            // 整包生效（含「包 + 写全子条目」被归一成包）
+            if (partialRaw) out.push(e.id, ...subs.filter((r) => picked.has(r.id)).map((r) => r.id));
+            else out.push(e.id);
+            continue;
+          }
+          const liveSubs = subIds.filter((id) => rawSubs.includes(id) && picked.has(id));
+          if (partialRaw) {
+            // 包 + 同包只勾几条：picked 里只有子条目、包本身不在；包活着（至少一条子条目活着）就原样保留写法
+            if (liveSubs.length > 0) out.push(e.id, ...liveSubs);
+            continue;
+          }
+          // 只写子条目：活着的那几条
+          out.push(...liveSubs);
+        }
+        return out;
+      })(),
       enabledUnits: [...pool],
       // 肉鸽：完全无收入。默认不写 = undefined = 老行为（白名单必须逐个抄）
       ...(config.noIncome === true ? { noIncome: true } : {}),

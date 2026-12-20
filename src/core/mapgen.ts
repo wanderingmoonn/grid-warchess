@@ -16,7 +16,7 @@
  */
 
 
-import { EXPANSIONS, expansionById } from './expansions.ts';
+import { EXPANSIONS, enabledSubRuleIds, expansionById, subRuleOwnerOf, type Expansion } from './expansions.ts';
 import { clampTerrainsForBoard, coreTerrainView, terrainPassable } from './terrain-defs.ts';
 // 等高线地貌、地形配方、补山脚：2026-12-03 从「地形高差」扩展并进本体
 import {
@@ -174,11 +174,28 @@ export function mapStylesFor(expansionIds: readonly string[] = []): MapStyleOpti
     ...MAP_STYLES,
     ...MAP_STYLES_CONTOUR.map((st) => ({ ...st, id: st.id as MapStyle })),
   ];
-  for (const id of expansionIds) {
-    for (const st of expansionById(id)?.mapStyles ?? []) {
-      if (out.some((o) => o.id === st.id)) continue;
-      out.push({ id: st.id as MapStyle, name: st.name, note: st.note, build: st.build });
+  /*
+   * 2026-12-20 R2 / C 步：子条目（`Expansion.subRules`）也可以带地貌——
+   * 包 id 整开时把子条目也算上；「包 + 部分子条目」只算勾了的那几条。
+   */
+  const seen = new Set<string>();
+  const pushStyles = (e: Expansion | undefined): void => {
+    if (!e) return;
+    for (const st of e.mapStyles ?? []) {
+      if (seen.has(st.id) || out.some((o) => o.id === st.id)) continue;
+      seen.add(st.id);
+      out.push({ id: st.id as MapStyle, name: st.name, note: st.note, build: st.build as never });
     }
+  };
+  const subs = enabledSubRuleIds(expansionIds);
+  for (const id of expansionIds) {
+    const pack = expansionById(id);
+    if (pack) {
+      pushStyles(pack);
+      for (const r of pack.subRules ?? []) if (subs.has(r.id)) pushStyles(r);
+      continue;
+    }
+    for (const r of subRuleOwnerOf(id)?.subRules ?? []) if (r.id === id && subs.has(id)) pushStyles(r);
   }
   return out;
 }

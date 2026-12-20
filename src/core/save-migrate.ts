@@ -56,7 +56,7 @@ import { migrateRuins } from './city.ts';
 import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
-import { normalizeExpansionIds } from './expansions.ts';
+import { aliasExpansionIds } from './expansions.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
 import { seatsOf, type AiFocus, type GameState, type PlayerId } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
@@ -529,7 +529,13 @@ export function finishDecode(s: GameState): GameState {
     }
   }
   if (Array.isArray(s.config?.expansionIds)) {
-    s.config.expansionIds = normalizeExpansionIds(s.config.expansionIds);
+    /*
+     * 2026-12-20 R2 / C 步：读档时**不能**用 `normalizeExpansionIds`——它会把
+     * 「tactics + 只勾两条子条目」压成 `['tactics']`（= 12 条全开）。
+     * 这里只过别名表 + 去重（保留原文写法；包 id 在时子条目是否算开由
+     * `resolveExpansionSelection` 判，不在这里丢信息）。
+     */
+    s.config.expansionIds = aliasExpansionIds(s.config.expansionIds);
   }
   pruneLegacyDraftPool(s);
   pruneUnknownUnitEntries(s);

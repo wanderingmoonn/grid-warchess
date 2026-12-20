@@ -88,8 +88,11 @@ import {
   eraCeilingFor,
   eraCeilingOf,
   expansionById,
+  isKnownRuleId,
   normalizeExpansionIds,
+  resolveExpansionSelection,
   ruleKindOf,
+  ruleOn,
   subRulesOf,
   subRuleOwnerOf,
   turnOrderBonusFor,
@@ -10840,14 +10843,26 @@ test('新对局默认开着血战，也可以手动关掉', () => {
   // 血战从"实验性扩展"升级成默认规则：不特别标注就按开着算。
   // 这条断言同时是给平衡模拟的锚——那边默认 --expansions bloodbath，跟这里必须一致，
   // 否则"测出来的平衡"和"玩家实际开的默认规则"就是两回事。
+  /*
+   * 2026-12-20 R2 / C 步（用户定 (b)）：默认配置写成「tactics 整包 + 只勾血战、先后手补偿」——
+   * 同包其余 10 条不生效（合并前默认真的只开这两条，改后行为必须一致）。
+   */
   assert.deepEqual(
     DEFAULT_CONFIG.expansionIds,
-    ['bloodbath', 'turn-order-comp'],
-    '血战、先后手补偿是默认扩展（地形高差 2026-12-03 已并进本体，不再是扩展）',
+    ['tactics', 'bloodbath', 'turn-order-comp'],
+    '默认 = 战术包 + 只勾血战、先后手补偿两条',
   );
 
   const on = createMatch({ ...DEFAULT_CONFIG }, 31);
-  assert.deepEqual(on.config.expansionIds, ['bloodbath', 'turn-order-comp'], '开局状态要带上这两个规则');
+  assert.deepEqual(
+    on.config.expansionIds,
+    ['tactics', 'bloodbath', 'turn-order-comp'],
+    '开局状态要带上默认配置的写法',
+  );
+  const active = activeExpansions(on).map((e) => e.id);
+  assert.deepEqual(active, ['bloodbath', 'turn-order-comp'], '只有这两条规则生效，tactics 其余 10 条不开');
+  assert.equal(ruleOn(on, 'tactics'), false, '整包本身不算开（只勾了其中两条）');
+  assert.equal(ruleOn(on, 'last-stand'), false, '同包没勾的规则不生效');
 
   const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
   assert.equal(off.config.expansionIds.length, 0, '取消勾选之后一个扩展都不该开');
@@ -16949,6 +16964,33 @@ test('「战术与规则机制」合成一个包：12 条规则都是它的子�
   assert.deepEqual(only, ['trench'], '只写子条目 id：只有那一条生效');
 });
 
+test('关卡可以点名子条目：require/forbid 认子条目 id，同包与子条目不能同写一侧', () => {
+  /*
+   * 2026-12-20（R2 / C 步）：关卡原本只认包 id，B 步把「高机动性」等 12 条并进 tactics 后，
+   * 关卡仍写 `high-mobility` 这类子条目 id——它属于 tactics 包，也算已知。
+   * 同一侧（require 或 forbid）同时写包 id 和它的子条目 id 是写岔了，报错。
+   */
+  const base = levelById('level:probe-flat')!;
+  const withReq = (require: string[], forbid: string[] = []) =>
+    ({ ...base, expansions: { require, ...(forbid.length ? { forbid } : {}) } });
+
+  // 点名子条目 id：认得，不报错
+  const sub = validateLevel(withReq(['high-mobility']));
+  assert.equal(sub.ok, true, sub.ok ? '' : sub.errors.join('；'));
+  const subForbid = validateLevel(withReq([], ['blitz']));
+  assert.equal(subForbid.ok, true, subForbid.ok ? '' : subForbid.errors.join('；'));
+
+  // 同包 + 子条目写在同一侧：报错（两者互斥）
+  const clash = validateLevel(withReq(['tactics', 'high-mobility']));
+  assert.equal(clash.ok, false, '同写 tactics 与 high-mobility 应当报错');
+  assert.ok(!clash.ok && clash.errors.some((m) => m.includes('战术与规则机制')), `报错要说清是哪个包，实际：${!clash.ok ? clash.errors.join('；') : ''}`);
+
+  // 真开一局：关卡只要 high-mobility → 只有它生效
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: withReq(['high-mobility']) }, 41);
+  const active = activeExpansions(s).map((e) => e.id);
+  assert.deepEqual(active, ['high-mobility'], '关卡点名子条目：只有那一条生效');
+});
+
 test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
   /*
    * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
@@ -16985,7 +17027,7 @@ test('扩展包的子条目可以单独开：只写子条目 id 只开那一条�
     const on2 = enabledExpansionIds(['test-sub-pack']);
     assert.equal(on2.has('test-sub-pack'), true);
 
-    // ③ 同写包 id 与子条目 id → 子条目被吞掉
+    // ③ 包 id 在时子条目被包 id 吞掉（normalize 的规矩）
     assert.deepEqual(
       normalizeExpansionIds(['test-sub-pack', 'test-sub-a']),
       ['test-sub-pack'],
@@ -16993,9 +17035,28 @@ test('扩展包的子条目可以单独开：只写子条目 id 只开那一条�
     );
     assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'test-sub-pack']), ['test-sub-pack'], '顺序无关，都是包赢');
 
+    // ③b 2026-12-20 R2 / C 步：「包 + 同包只勾几条」= 只开这几条（默认配置的写法）
+    const s3 = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a'] });
+    const a3 = activeExpansions(s3).map((e) => e.id);
+    assert.deepEqual(a3, ['test-sub-a'], '包 + 只勾甲：只开甲，包本身和乙都不算');
+    assert.deepEqual(
+      resolveExpansionSelection(['test-sub-pack', 'test-sub-a']),
+      ['test-sub-a'],
+      '解析结果只含被勾的那条',
+    );
+    const s3full = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a', 'test-sub-b'] });
+    assert.deepEqual(
+      activeExpansions(s3full).map((e) => e.id),
+      ['test-sub-pack', 'test-sub-a', 'test-sub-b'],
+      '包 + 写全两条 = 整包',
+    );
+
     // ④ 认不出来的 id：normalize 原样留着（这是它一直以来的行为），但不会被当成生效的包
     assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'no-such-rule']), ['test-sub-a', 'no-such-rule']);
     assert.equal(enabledExpansionIds(['test-sub-a', 'no-such-rule']).has('no-such-rule'), false, '未知 id 不生效');
+    assert.equal(isKnownRuleId('test-sub-a'), true, '子条目 id 是认得的规则');
+    assert.equal(isKnownRuleId('test-sub-pack'), true, '包 id 是认得的规则');
+    assert.equal(isKnownRuleId('no-such-rule'), false, '不认识的 id 不算规则');
   } finally {
     const i = EXPANSIONS.indexOf(pack);
     if (i >= 0) EXPANSIONS.splice(i, 1);

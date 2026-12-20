@@ -2335,6 +2335,12 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
  *
  * 去重是必须的：老配置里可能同时有 naval-fleet 和 naval-modern，两个都会变成 naval，
  * 不去重就会在数组里出现两次，进而让"按注册顺序排好"的那份 config 出现重复项。
+ *
+ * 子条目写法（2026-12-20 R2 / C 步）：包 id 在时子条目被吞掉（本文档的规矩）——
+ *   · `['tactics']` → 整包；
+ *   · `['tactics', 'bloodbath', 'turn-order-comp']` → 归一成 `['tactics']`；
+ *   · `['bloodbath']` → 只开那一条。
+ * 「包 + 同包只勾几条」的含义由 `resolveExpansionSelection` 还原（它不过这里）。
  */
 export function normalizeExpansionIds(ids: readonly string[]): string[] {
   const out: string[] = [];
@@ -2344,7 +2350,10 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
     if (!out.includes(next)) out.push(next);
   }
   /*
-   * 包 id 与它自己的子条目 id 不并存（用户 2026-12-20 定）：包 id 在时，子条目被吞掉。
+   * 包 id 与它的子条目 id 的写法（用户 2026-12-20 定）：包 id 在时，子条目被包 id 吞掉。
+   * 只写包 id → 整包全开；只写子条目 id → 只开那几条。
+   * （「包 + 同包只勾几条」的写法存在 `state.config.expansionIds` 里，由
+   *  `resolveExpansionSelection` 按「包 + 写出来的子条目」还原，不走这里。）
    */
   const packIds = new Set(out.filter((id) => expansionById(id)));
   return out.filter((id) => {
@@ -2352,6 +2361,89 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
     const owner = subRuleOwnerOf(id);
     return !owner || !packIds.has(owner.id);
   });
+}
+
+/**
+ * 只过别名表 + 去空 + 去重（**不**做「包 id 吞子条目」）。
+ * 用途：要保留「包 + 同包只勾几条」原文写法的地方（如 setup 写 state.config）拿它做集合判断。
+ */
+export function aliasExpansionIds(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const id of ids) {
+    const next = MERGED_INTO[id] ?? id;
+    if (!next) continue;
+    if (!out.includes(next)) out.push(next);
+  }
+  return out;
+}
+
+/**
+ * 把 `config.expansionIds` 的写法解成「这一局实际要开的 id」（2026-12-20 R2 / C 步）。
+ *
+ * 归一化（`normalizeExpansionIds`）的规矩是「包 id 在就吞掉同包子条目」；
+ * 但默认配置是用户定的 (b)：`['tactics', 'bloodbath', 'turn-order-comp']` =
+ * 「整包里只勾血战和先后手补偿这两条」。同一个包 id 既可能表示整包、也可能表示
+ * 「包里只勾了几条」，只能靠**同包子条目有没有被写出来**区分：
+ *   · 包 id 在、同包**一条子条目都没写** → 整包全部子条目；
+ *   · 包 id 在、同包写了几条、没写全 → 只有写出来的那几条（包本身不生效）；
+ *   · 包 id 在、同包写全了 → 包本身（归一化会把子条目收掉）；
+ *   · 只写子条目 id → 只那几条。
+ * **顺序按输入顺序**（同包勾出来的子条目按包内顺序）：`enabledExpansionIds` 判冲突
+ * 时是「先勾的赢」，丢顺序就判错了；钩子顺序由调用方（setup / 面板）负责排。
+ * 未知 id 原样留在末尾。
+ */
+export function resolveExpansionSelection(ids: readonly string[]): string[] {
+  /*
+   * 这里**不能**先过 `normalizeExpansionIds`——它会把「包 id + 同包子条目」里
+   * 的子条目全吞掉，就分不清「整包」和「包里只勾了几条」了。所以先自己过别名表。
+   */
+  const raw: string[] = [];
+  for (const id of ids) {
+    const next = MERGED_INTO[id] ?? id;
+    if (!next) continue;
+    if (!raw.includes(next)) raw.push(next);
+  }
+  const packIds = new Set(raw);
+  const partial = new Map<string, string[]>();
+  for (const id of raw) {
+    const owner = subRuleOwnerOf(id);
+    if (!owner || !packIds.has(owner.id)) continue;
+    const list = partial.get(owner.id) ?? [];
+    list.push(id);
+    partial.set(owner.id, list);
+  }
+  const out: string[] = [];
+  /* 部分勾选时，同包子条目已经在包那一遍按包内顺序推过了；循环遇到它们不能再推第二遍 */
+  const emittedSub = new Set<string>();
+  for (const id of raw) {
+    const pack = expansionById(id);
+    if (pack) {
+      const picked = partial.get(pack.id);
+      const subs = pack.subRules ?? [];
+      if (picked && picked.length > 0 && picked.length < subs.length) {
+        /* 同包写出来的子条目按包内顺序放（同一个包内钩子顺序不该随勾选先后漂） */
+        const pickedSet = new Set(picked);
+        for (const r of subs) {
+          if (pickedSet.has(r.id)) {
+            out.push(r.id);
+            emittedSub.add(r.id);
+          }
+        }
+      } else {
+        out.push(pack.id);
+        /* 「包 + 写全子条目」= 整包：同包子条目在包那一遍已经全开了，原文里再出现也不能重复 */
+        for (const r of subs) emittedSub.add(r.id);
+      }
+      continue;
+    }
+    if (subRuleOwnerOf(id)) {
+      if (emittedSub.has(id)) continue;
+      out.push(id); // 子条目单独开：就在它原来的位置
+      continue;
+    }
+    if (!out.includes(id)) out.push(id); // 未知 id 原样留在末尾
+  }
+  return out;
 }
 
 /** 旧对局允许单独开启装甲时代，读取时补上新前置。 */
@@ -2399,6 +2491,11 @@ export function ruleKindOf(id: string): 'pack' | 'sub' | null {
   return null;
 }
 
+/** 这个 id 认不认识（包 id 或包的子条目 id；旧别名过表后再认）。 */
+export function isKnownRuleId(id: string): boolean {
+  return ruleKindOf(id) !== null;
+}
+
 /**
  * 这条规则现在开没开（2026-12-20 R2 / B 步）：`id` 可以是包 id 或子条目 id。
  * 包 id 开 → 它的所有子条目都算开；子条目 id 写进 `expansionIds` → 也只算它开。
@@ -2407,6 +2504,17 @@ export function ruleKindOf(id: string): 'pack' | 'sub' | null {
 export function ruleOn(state: GameState, id: string): boolean {
   const canon = MERGED_INTO[id] ?? id;
   return activeExpansions(state).some((e) => e.id === canon);
+}
+
+/**
+ * 同上的「纯 id 数组」版（没有 GameState 的场景：规则书、脚本、面板）。
+ * 口径与 `ruleOn(state, id)` 一致：包整开 → 它的子条目也算开；「包 + 只勾几条」→ 只算那几条。
+ */
+export function ruleOnIds(ids: readonly string[], id: string): boolean {
+  const canon = MERGED_INTO[id] ?? id;
+  if (enabledExpansionIds(ids).has(canon)) return true;
+  /* 让上面的规则展开成子条目（与 activeExpansions 同一套口径）：整包开时子条目也算开 */
+  return enabledSubRuleIds(ids).has(canon);
 }
 
 /**
@@ -2454,7 +2562,8 @@ export function conflictIdsOf(id: string): string[] {
 
 /** 已经选中的这些包里，有哪些和 `id` 冲突（面板拒绝勾选时要指名道姓） */
 export function conflictsWith(ids: readonly string[], id: string): string[] {
-  return normalizeExpansionIds(ids).filter((x) => expansionsClash(x, id));
+  /* 2026-12-20 R2 / C 步：先解出这一局实际开了哪些（「包 + 只勾几条」时包本身不生效）再判冲突 */
+  return resolveExpansionSelection(ids).filter((x) => expansionsClash(x, id));
 }
 
 /**
@@ -2482,16 +2591,17 @@ export function availableExpansions(): Expansion[] {
 let lastIdsKey: string | null = null;
 let lastActive: Expansion[] = [];
 /**
- * 上一次命中时的那份**规范 id**（已过别名表）。
+ * 上一次命中时的那份**配置原文**（过别名表，**没**过 `resolveExpansionSelection`）。
  *
- * 上面那条"按内容记"的缓存已经存在，但它每次都要先 `normalizeExpansionIds`
- * （建一个数组）再 `join('|')`（建一个字符串）才能比对——命中率 100% 的路径上，
- * 两笔分配照样要付。实测 32×32、一百个兵的一次 AI 决策里这个函数被调几万次，
- * 光这两笔临时分配就占掉决策耗时的六分之一。
+ * 上面那条"按内容记"的缓存已经存在，但它每次都要先建一个数组再 `join('|')`
+ * 才能比对——命中率 100% 的路径上，两笔分配照样要付。实测 32×32、一百个兵的一次
+ * AI 决策里这个函数被调几万次，光这两笔临时分配就占掉决策耗时的六分之一。
  *
  * 所以先做一次**逐位比对**：没变就直接返回，一个对象都不建。
  * 不能只比数组引用——扩展列表是允许原地 push 的（开局面板、测试里都这么干），
  * 只认引用会把"刚 push 进来的那个包"永远关在门外。
+ * 2026-12-20 R2 / C 步：比对的是 `raw`（配置原文）而不是解析后的 `selected`——
+ * 否则「tactics + 2 条子条目」解析成 2 条子条目后，长度和原文对不上，逐位比对永远不中。
  */
 let lastCanon: string[] = [];
 
@@ -2511,16 +2621,20 @@ export function activeExpansions(state: GameState): Expansion[] {
   }
   // 先过别名表：老存档里写的是合并前的 id，不迁移的话这里会一个包都取不到，
   // 表现就是"读档之后所有扩展规则突然都不生效了"
-  const ids = normalizeExpansionIds(raw);
-  const key = ids.join('|');
+  /*
+   * 2026-12-20 R2 / C 步：`resolveExpansionSelection` 先分清「整包」和
+   * 「包 + 同包只勾了几条」（默认配置就是后者），再走 enabledExpansionIds 判前置/冲突。
+   */
+  const selected = resolveExpansionSelection(raw);
+  const key = selected.join('|');
+  lastCanon = raw.map((id) => MERGED_INTO[id] ?? id);
   if (key === lastIdsKey) {
-    lastCanon = ids;
     return lastActive;
   }
-  lastCanon = ids;
+  // 命中 false：selected 变了，下面重建 lastActive（lastCanon 已经指向新的原文写法）
   const out: Expansion[] = [];
-  const on = enabledExpansionIds(ids);
-  for (const id of ids) {
+  const on = enabledExpansionIds(selected);
+  for (const id of selected) {
     if (!on.has(id)) continue;
     const e = expansionById(id);
     if (e) {
@@ -2559,13 +2673,20 @@ export function activeExpansions(state: GameState): Expansion[] {
 export function enabledExpansionIds(ids: readonly string[]): Set<string> {
   // 同样是先迁移再判前置：`requires` 里写的都是新 id，
   // 老配置带着旧 id 进来时若不迁移，"前置没满足"会把整个包剔掉
-  const order = normalizeExpansionIds(ids).filter((id) => !!expansionById(id) || !!subRuleOwnerOf(id));
+  /*
+   * 2026-12-20 R2 / C 步：先经 `resolveExpansionSelection` 分清「整包」和
+   * 「包 + 同包只勾了几条」——后者只把那几条子条目算开（包本身不算，否则
+   * 面板/UI 会以为 12 条都开）。
+   */
+  const order = resolveExpansionSelection(ids).filter((id) => !!expansionById(id) || !!subRuleOwnerOf(id));
+  /* 不认识的 id 不算生效（和改前一致：面板/存档里可能带着本机没有的规则，规则层不认） */
   const pos = new Map(order.map((id, i) => [id, i]));
   const on = new Set(order);
   for (;;) {
     let changed = false;
     for (const id of Array.from(on)) {
-      const need = expansionById(id)?.requires ?? [];
+      /* 子条目的前置看它所属的包（子条目自己一般不带 requires） */
+      const need = expansionById(id)?.requires ?? subRuleOwnerOf(id)?.requires ?? [];
       if (need.every((r) => on.has(r))) continue;
       on.delete(id);
       changed = true;
@@ -2591,6 +2712,28 @@ export function enabledExpansionIds(ids: readonly string[]): Set<string> {
     }
     if (!changed) return on;
   }
+}
+
+/**
+ * 只取「子条目」的开关集合（2026-12-20 R2 / C 步）：这份扩展 id 里，
+ * 哪些**子条目**算开。
+ *
+ * - 包 id 在、同包没有子条目写出来 → 整包，全部子条目算开；
+ * - 包 id + 同包部分子条目 id → 只把那几条写成子条目（包本身不算开）；
+ * - 子条目 id 单独写 → 只算它。
+ * 给「包带子条目的资源/地貌/时代」这类查询用（以前只认包 id 的 `expansionById` 看不到部分子条目）。
+ */
+export function enabledSubRuleIds(ids: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const id of enabledExpansionIds(ids)) {
+    const pack = expansionById(id);
+    if (pack) {
+      for (const r of pack.subRules ?? []) out.add(r.id);
+      continue;
+    }
+    if (subRuleOwnerOf(id)) out.add(id);
+  }
+  return out;
 }
 
 /**
@@ -2639,19 +2782,20 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
 
 /** 建局、开局面板和关卡卡片共用。包级前置与单个兵种的 requiresPack 都要满足。 */
 export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
-  const live = enabledExpansionIds(expansionIds);
-  const out: Record<string, UnitTypeDef> = {};
   /*
-   * 一个「已开启」的 id 可能是一个包（带 `units`）也可能是一个子条目（同样带 `units`）——
-   * 2026-12-20 R2 / A 步：包 id 在时子条目算开、子条目 id 单独在时它自己算开，两边都要收。
+   * 2026-12-20 R2 / C 步：先解出「这一局实际开哪些」（包整开 / 包+只勾几条 / 子条目单独开），
+   * 再按 enabledExpansionIds 判前置。包整开时子条目的兵也收，部分勾选时只收勾了的那几条。
    */
+  const selected = resolveExpansionSelection(expansionIds);
+  const live = enabledExpansionIds(selected);
+  const out: Record<string, UnitTypeDef> = {};
   const addUnits = (e: Expansion | undefined): void => {
     for (const u of e?.units ?? []) {
       if (u.requiresPack && !live.has(u.requiresPack)) continue;
       out[u.id] = { ...u };
     }
   };
-  for (const id of expansionIds) {
+  for (const id of selected) {
     if (!live.has(id)) continue;
     const p = expansionById(id);
     if (p) {
@@ -2674,6 +2818,10 @@ export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTy
 export function unitSourceOf(id: string): string | null {
   for (const e of EXPANSIONS) {
     if (e.units?.some((u) => u.id === id)) return e.name;
+    /* 2026-12-20 R2 / C 步：子条目（`Expansion.subRules`）也可能带兵种 */
+    for (const r of e.subRules ?? []) {
+      if (r.units?.some((u) => u.id === id)) return r.name;
+    }
   }
   return null;
 }
@@ -2688,6 +2836,10 @@ export function unitSourceOf(id: string): string | null {
 export function unitSourceIdOf(id: string): string | null {
   for (const e of EXPANSIONS) {
     if (e.units?.some((u) => u.id === id)) return e.id;
+    /* 2026-12-20 R2 / C 步：子条目带的兵属于它所属的包（反查到包 id） */
+    for (const r of e.subRules ?? []) {
+      if (r.units?.some((u) => u.id === id)) return e.id;
+    }
   }
   return null;
 }

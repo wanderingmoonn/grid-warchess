@@ -24,7 +24,7 @@ import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
-import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
+import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf, ruleOnIds } from '../src/core/expansions.ts';
 import { type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
 import { nodeOfLevel } from '../src/core/chapter.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
@@ -1104,6 +1104,11 @@ function abilityTable(): string {
     .join('');
 }
 
+/** 默认配置下这条规则开没开（包整开或子条目被勾都算开，与 `ruleOn` 同口径） */
+function ruleOnDefault(id: string): boolean {
+  return ruleOnIds(DEFAULT_CONFIG.expansionIds, id);
+}
+
 /** 只列小型扩展的汇总表。大型（带兵种的）各有各的分册，这里一行都不放 */
 function expansionTable(): string {
   // 隐藏的扩展不印：玩家在开局面板里看不到它，手册里也就不该出现
@@ -1135,7 +1140,9 @@ function expansionTable(): string {
             ].filter(Boolean);
             const reqNote = req.length ? ` <span class="c">（${req.join('；')}）</span>` : '';
             // 默认开着的那条要标出来：新对局不特别选就是它
-            const tag = DEFAULT_CONFIG.expansionIds.includes(e.id) ? '<span class="c">（默认开）</span>' : '';
+            // 2026-12-20 R2 / C 步：默认配置写的是「tactics + 只勾血战、先后手补偿」——
+            // 整包标默认开，子条目只标真正被勾的那几条（判断走 `ruleOn`，包整开时全部子条目也算开）。
+            const tag = ruleOnDefault(e.id) ? '<span class="c">（默认开）</span>' : '';
             return `<tr><td class="name">${esc(e.name)}${tag}${reqNote}</td><td>${rich(e.summary)}</td><td class="traits">—</td></tr>`;
           })
           .join('')}

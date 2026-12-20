@@ -22,7 +22,7 @@ import { holdOf } from './core/carry.ts';
 import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
-import { activeExpansions, expansionById } from './core/expansions.ts';
+import { activeExpansions, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
 import {
@@ -8503,7 +8503,8 @@ function importMatchFlow(): void {
 
   // 存档里只有扩展 id，本机没注册的规则会静默失效——必须先告诉用户，
   // 否则两边算出来的结果会不一样，谁都不知道为什么。
-  const missing = imported.config.expansionIds.filter((id) => !expansionById(id));
+  // 2026-12-20 R2 / C 步：子条目 id（如 bloodbath）也是认得的规则
+  const missing = imported.config.expansionIds.filter((id) => !isKnownRuleId(id));
   if (missing.length > 0) {
     toast(`注意：这局用了本机没有的规则（${missing.join('、')}），它们不会生效`);
   }
