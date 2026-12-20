@@ -23,18 +23,18 @@
 | **B. 旧档迁移 v16** | ① `save-migrate` 加 `v15 → v16` 一步：把旧档 `Unit` 上的 7 个字段搬进 `custom`；`#g:` 兵种 id → `Unit.items`（按 `gearSig` 拆出物品 id、`slot:'gear'`）；`custom.pills` → `Unit.items`（`slot:'pill'`）；② `MIGRATED_FIELDS` 加这 7 个字段（核心不许再 `?? 兜底`）；③ 迁移幂等（重复跑不变） | `test:rules`：造一份 v15 旧档（带 `modules`、`#g:` 兵种、`custom.pills`）→ `migrateToLatest` 后三种东西都在该在的位置、旧字段被删；再跑一遍结果不变 | ✅ **完成**（2026-12-20 晚；`CURRENT_VERSION` 15→16，`MIGRATIONS` 加 `from:15`：`moveUnitRuntimeToCustom` 把 `modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn → custom.armor.*`、`ammoLeft → custom.ammoPlus.left`，新写法优先、旧字段删、幂等；**坑**：存档文件的 `pieces` 形状在 decode 里先被解构、迁移看不到它，所以 `finishDecode` 里再调一次 `moveUnitRuntimeToCustom(s)`；`MIGRATED_FIELDS` 加 7 个字段；`docs/SAVE-COMPAT.md` 版本链补到 v16。`armor-state.test.ts` 加 3 条（v15 迁移、新写法优先、老 JSON 走 `decodeGameState`）。tsc 绿、`test:rules` 1632+8、`test:ui` 488+10+12、`test:rogue` 38 |
 | **C. 物品定义 + 注册 + 槽位表** | ① `Expansion.items?: ItemDef[]`（`ItemDef`：`id/name/summary/owner/slot/activate/visible/unitForm?/grantsAbility?/effects?`）；② 全量注册表 + 按扩展过滤（"能不能拿到"看本局启用的扩展；定义全量可查，存档/迁移靠它）；③ 槽位表 `Expansion.slots?: SlotDef[]` + `UnitTypeDef.slots` + 默认 `gear: 3`；④ 纯函数：`itemsOf(u)`、`slotsOf(u, def)`、`hasFreeSlot(u, itemDef)`、`canPickUp(u, item)`、`addItem`/`removeItem`；⑤ 物品实例 `ItemInstance { id, uid, slot, left?, on? }`，uid 由 `state.nextItemSeq` 发（和 `Mark` 一个套路） | `test:rules`：一个假包声明一件物品 → 开包能拿到、关包拿不到（定义还在注册表里）；槽位满 `hasFreeSlot` 为 false；tsc 绿 | ✅ **完成**（2026-12-20 晚；`types.ts` 加 `ItemDef/ItemInstance/SlotDef`、`Unit.items`、`GameState.itemTable/nextItemSeq`；`Expansion.items/slots`；新文件 `src/core/items.ts`（注册表/`itemTableFor` 按启用扩展拼/`slotCapsOf`（兵种 slots ∪ Expansion.slots ∪ 默认 gear 3）/`canAddItem/canPickUp/addItem/removeItem/bagOf/activeItemsOf/isItemActive`）；`createMatch`、`TOGGLE_RULE`、`finishDecode` 建 `state.itemTable`。新增 `scripts/tests/items.test.ts` 7 条。tsc 绿、`test:rules` 1640+8、`test:ui` 488+10+12、`test:rogue` 38、`lint:boards` 绿） |
 | **D. 物品动作：拾取 / 放下 / 使用 + 满槽拦截** | ① `pickUpAt` 改走 `canPickUp`：走上去自动捡（满了**原地不动**，不再溢出掉地上）；② 面板「脚下物品」按钮（点击拾取，灰着写原因）；③ `UNIT_ACTION` 新增 `use:<物品id>`（`activate:'active'` 才需要点；占一次非移动动作）与 `drop:<物品id>`（不占行动，掉到脚下 `state.drops`）；④ `state.drops` 支持 `item:<id>`（具体是哪件）；⑤ 死亡掉落 `onDropOnDeath`；⑥ 动作全部原子（要么全成要么不动） | `test:rules`：走到一件 `gear` 物品上自动捡进 `Unit.items`；背包满时捡不起来、物品还在原地；点击拾取走同一个函数；`use:` 一次后 `left` 减一；`drop:` 后 `Unit.items` 少一件、`drops` 多一件 | ✅ **完成**（2026-12-20 晚；新文件 `src/core/item-actions.ts`（`item:<id>` 掉落串 / `pickUpItemDrops`（原子、满了留原地）/ `floorItemsAt` / `useItemAction` / `dropItemAction` / `dropItemsOnDeath` / `parseItemActionId` 只认 `use:i<数字>`/`drop:i<数字>`）；`rules.ts`：`pickUpAt` 里 `item:` 掉落留给物品层、`doUnitAction` 先分流物品动作、`killUnit` 掉 `dropItemsOnDeath`；`LootDrop.left?`；面板 `itemPackBlock`（背包按类型分组：装备槽照远征 3 格、非装备照修真列表）+ 「脚下物品」照远征一行 + 拾取按钮（`main.ts` `item-pickup`）。新增 `scripts/tests/item-actions.test.ts` 7 条。tsc 绿、`test:rules` 1647+8、`test:ui` 488+10+12、`test:rogue` 38、`lint:boards` 绿） |
-| **E. 丹药并表** | ① `PillDef` 去函数化：`apply` 拆成钩子/能力（回春丹、聚灵丹 = `use` 钩子；护体丹贴状态不变）；② 丹药 `ItemDef`（`slot:'pill'`、`activate:'active'`）；③ 携带上限从 `pillCountOf` 改成 `pill` 槽位（`Expansion.slots`：`3 + ⌊境界/2⌋`）；④ `custom.pills` 读写点改成 `Unit.items`；⑤ 对手视图 `redactUnit` 从抹 `custom.pills` 改成按物品 `visible` 裁 | 修真包测试全绿（丹药行为不变）；`test:rules`：修士 5 颗丹药上限制生效、吃一颗少一颗；对手视图里看不到别人的丹药 | ⬜ 未完成 |
+| **E. 丹药并表** | ① `PillDef` 去函数化：`apply` 拆成钩子/能力（回春丹、聚灵丹 = `use` 钩子；护体丹贴状态不变）；② 丹药 `ItemDef`（`slot:'pill'`、`activate:'active'`）；③ 携带上限从 `pillCountOf` 改成 `pill` 槽位（`Expansion.slots`：`3 + ⌊境界/2⌋`）；④ `custom.pills` 读写点改成 `Unit.items`；⑤ 对手视图 `redactUnit` 从抹 `custom.pills` 改成按物品 `visible` 裁 | 修真包测试全绿（丹药行为不变）；`test:rules`：修士 5 颗丹药上限制生效、吃一颗少一颗；对手视图里看不到别人的丹药；⑥ **上帝模式塞物品**（与 E 一起做：用户实机测丹药需要先能往单位身上放丹药）：`sandbox.ts` 新增 `placeItem(s, unitId, itemId, { free })`——免费、不看费用，**槽位类型仍要认**（放得下才放），复用 `items.addItem`；上帝模式侧栏（`god-panel.ts`）给选中的单位一个「塞物品」小面板：列出本局表 `state.itemTable` 里所有物品 + 「塞一件」按钮（走 `data-act="god-item"`，`main.ts` 调 `placeItem`）；`GodAbilities` 复用 `freeMount` 或加 `item` 开关（默认开） | ⬜ 未完成 |
 | **F. 藏品与法器** | ① **藏书**改造成物品：`research` 产出一件「藏书物品」（`activate:'passive'`），带上就 `grantsAbility`，不再是"躺在一个数组里"；② 4 件法器（青木剑 / 玄石印 / 寒水镜 / 赤炎珠）加 `ItemDef`（`slot:'sea'` 识海、`unitForm:{type, onRelease}`）；③ 收/放动作：修士把一个己方法器单位收进识海（删单位 → 变成 `Unit.items` 里的物品）、从识海放出来（按 `unitForm` 生成单位或掉地上），剩余 HP / 冷却跟着走；④ 单位形态行为不变（占位、能打、有 AI、离神识移速减半） | 修真包测试全绿；`test:rules`：法器收进去 → 场上没有这个单位、修士 `items` 里多一件；放出来 → 场上又是那个单位、血量没回满 | ⬜ 未完成 |
 | **G. 装甲模块并表** | ① 模块 = 物品：`slot` 是 5 槽位之一、`activate:'passive'`、`visible:'always'`；② 槽位 / 素体限制 / 耗电 / 装配 / 整备留在 `armor.ts` 的玩法层；③ `Unit.modules` 不再单独存：`modulesOf(u)` 读 `Unit.items` 里 `slot` 属装甲的；④ `custom.armor.charges / weaponUse / extraHp / …` 跟着"物品实例"走（`ItemInstance.left` 等）；⑤ `MOUNT` / `UNMOUNT` / `USE_DEVICE` / `RECHARGE` 四个旧动作先保留（行为不变） | 装甲相关测试全绿；`test:rules`：装一件模块 → 它进了 `Unit.items`；卸下 → 出来了；设备次数用完不改其他模块 | ⬜ 未完成（依赖 B 已做：`custom.armor`） |
 | **H. 远征 3 格并表** | ① `RosterUnit.gear` → 进战斗时写进 `Unit.items`（`slot:'gear'`、远征装备是 `passive`、`always` 可见）；② **删掉 `#g:` 派生兵种**：`gearTypeId/parseGearType/stripGear/registerGearVariant/gearSig/gearBonus` 及其调用点（`unit-variant.ts` 的 `#g:` 分支、`baseUnitType`、`runner.ts` 的 `syncGear`、UI 的 `parseGearType(u.type)`、`smoke-dom`/`test-rules` 里的 `#g:` 断言）；③ 装备数值（`atk/atkPct/armor/…`）改成物品字段 + 钩子；④ 局外「穿戴/卸下/出售」保留（`stash.ts`），只改存哪；⑤ 许可 / 押运封条 = `gear` 物品（可丢可卖）；钥匙仍是跨关计数、不是物品 | `test:rogue` 全绿；`test:rules` 里 `#g:` 相关断言改成守规则（"装备进了 `Unit.items`、单位还是原兵种"）；远征战斗里兵种 id 不再带 `#g:` | ⬜ 未完成 |
 | **I. 界面** | ① 装备类（远征装备/装甲模块/法器）：照远征 3 格 UI（带品质色、效果字）；② 非装备（丹药）：照修真丹药列表 UI（名字、剩余数、`use` 按钮、不可用原因）；③ 面板读 `Unit.items` 与槽位表（不再 `parseGearType(u.type)`）；④ 棋子上的小标先不做（`AngledUnitPaintOpts` 只认 `modules` 那条路以后统一） | `test:ui` 绿（通过数不低于基线）；面板能显示"已生效/未生效 · 点击激活"；`ui-shot` 看一局带装备的棋盘（可选） | ⬜ 未完成 |
-| **J. 上帝模式 + 规则书 + 联机裁剪** | ① 上帝模式：沙盒能给单位塞任意物品、免费、不看槽位和费用（`godFreeMount` 那种开关）；② 规则书：`build-manual.ts` 照"装甲模块表"的写法从 `Expansion.items` 派生物品表；`npm run manual` 产物同一次提交；③ 联机对手视图：`fog.ts` 的 `redactUnit` 改成逐件按 `visible`（`always` 可见 / `never` 不可见 / `whenActive` 只在 `on` 时可见）；④ 服务端 `ACTION_FIELDS` 同步（`UNIT_ACTION` 已认，不需要新字段）；⑤ 新关卡 `DeployUnit.items?` 加进 `normUnits` 与 `validateLevel` 返回对象 | `npm run manual` 后 `public/*.html` 有物品表且 git diff 为 0（提交后）；`test:rules`：上帝模式给普通兵塞一件物品成功；对手视图看得到生效中的、看不到 `never` 的 | ⬜ 未完成 |
+| **J. 规则书 + 联机裁剪 + 关卡白名单** | ① 规则书：`build-manual.ts` 照"装甲模块表"的写法从 `Expansion.items` 派生物品表；`npm run manual` 产物同一次提交；② 联机对手视图：`fog.ts` 的 `redactUnit` 改成逐件按 `visible`（`always` 可见 / `never` 不可见 / `whenActive` 只在 `on` 时可见）；③ 服务端 `ACTION_FIELDS` 同步（`UNIT_ACTION` 已认，不需要新字段）；④ 新关卡 `DeployUnit.items?` 加进 `normUnits` 与 `validateLevel` 返回对象 | `npm run manual` 后 `public/*.html` 有物品表且 git diff 为 0（提交后）；`test:rules`：上帝模式给普通兵塞一件物品成功；对手视图看得到生效中的、看不到 `never` 的 | ⬜ 未完成 |
 | **K. 收容包验收物品 + 全量 `ci`** | ① 收容包里挂一件**只用于测试**的验收物品（照 R1 `silt-probe` / R2 `probe-rule` 的写法）：开包能走「拾取 → 持有 → 使用一次 → 移除」整条线；② `npm run manual` 产物稳定；③ `npm run ci` 一轮退出码 0 | 收容包验收物品的单测走通全链路（A~J 的插座都能被扩展用到）；`npm run ci` 退出码 0 | ⬜ 未完成 |
 
 > 注：**R3 的正式内容**（收容物真的带一件物品）和 **R4**（无兵种收容物骨架）等本文件全部完成后，回到
 > `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` 的 §5 再做。
 
-> 步骤说明：A→B→C 是"地基"（**先搬旧字段 → 再迁移 → 最后上物品层**——2026-12-20 晚 A 步试过一次，上物品层顺带删 `Unit` 上 7 个旧字段会连累 `src/ui` 与测试，故把清污染/迁移提前），D 是"动作"，E→F→G→H 是"四处并表"（按风险从小到大：丹药 → 藏品+法器 → 装甲 → 远征），I→J 是"界面+外围"，K 收口。
+> 步骤说明：A→B→C 是"地基"（**先搬旧字段 → 再迁移 → 最后上物品层**——2026-12-20 晚 A 步试过一次，上物品层顺带删 `Unit` 上 7 个旧字段会连累 `src/ui` 与测试，故把清污染/迁移提前），D 是"动作"，E→F→G→H 是"四处并表"（按风险从小到大：丹药 → 藏品+法器 → 装甲 → 远征），E 顺带做了「上帝模式塞物品」（用户实机测丹药要先用它往单位身上放东西），I→J 是"界面+外围"，K 收口。
 
 ---
 
@@ -207,7 +207,8 @@ export interface SlotDef {
 2. `pillCarryCap` → `Expansion.slots` 的 `pill` 槽 `cap: (u) => 3 + ⌊境界/2⌋`；
 3. `pillsOf/addPill/takePill` 改成走 `itemsOf` / `addItem` / `removeItem`（对外保留函数名和签名，内部换实现，调用方不用动）；
 4. `redactUnit` 删掉 `custom.pills` 那段（D 步已改通用裁剪）；
-5. **验收**：`cultivation.test` 全绿；新增"丹药上限生效、吃一颗少一颗、对手看不到"。
+5. **上帝模式塞物品**（与 E 同步）：`sandbox.ts` 加 `placeItem(s, unitId, itemId)`（`godFreeMount(s)` 时免费、不看费用；槽位类型仍照 `canAddItem` 判，放不下就返回原因）；`god-panel.ts` 给当前选中的单位加「塞物品」区（按钮 `data-act="god-item"`，列出 `state.itemTable` 的全部物品）；`main.ts` 接这个点击；
+6. **验收**：`cultivation.test` 全绿；新增"丹药上限生效、吃一颗少一颗、对手看不到"；上帝模式里给单位塞一颗丹药 → 它的 `Unit.items` 里出现这件物品、面板背包里看得到、能点「激活」。
 
 ### F. 藏书 + 法器
 
@@ -240,9 +241,9 @@ export interface SlotDef {
 - 装备类照远征的 `rogue-slot` 样式（品质色 + 名字 + 效果字）；非装备照修真丹药列表（名字 + 剩余 + 按钮 + 不可用原因）；
 - 面板数据来源：`bagOf(s, u)`。
 
-### J. 上帝模式 + 规则书 + 联机
+### J. 规则书 + 联机裁剪 + 关卡白名单
 
-- 上帝模式：`godFreeMount` 之外的"塞物品"走沙盒函数（`sandbox.ts` 新增 `placeItem`）；
+（上帝模式塞物品已并入 E 步）
 - 规则书：`build-manual.ts` 仿 §"装甲模块表"（`:3253` 附近）从 `EXPANSIONS[].items` 生成表格；
 - 联机：`fog.ts:192` 的 `redactUnit` 循环后加"逐件按 visible 裁 `Unit.items`"；
 - `DeployUnit.items?`：`level.ts` 的 `normUnits` + `validateLevel` 返回对象；`level-deployment.ts` 的 `makeDeployedUnit` 写进 `Unit.items`。
