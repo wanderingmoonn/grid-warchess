@@ -90,7 +90,7 @@ export function placeUnit(
     // 玩家摆完点「交给 AI」就是要立刻看到它参战。
     moved: false,
     acted: false,
-    ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+    ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
   };
   next.units.push(unit);
   layUnitBridge(next, unit);
@@ -369,7 +369,7 @@ export function fillUnitsInRect(
         moved: true,
         acted: true,
         bornTurn: next.turn,
-        ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+        ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
       });
       placed += 1;
     }

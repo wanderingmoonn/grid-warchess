@@ -133,6 +133,10 @@ import {
   noteWeaponFired,
   resolveArmorWeapon,
   shotsLeftThisTurn,
+  modulesOf,
+  extraHpOf,
+  setExtraHp,
+  patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
@@ -915,9 +919,9 @@ function hurtUnit(
     }
   }
 
-  if (victim.extraHp && victim.extraHp > 0) {
-    const absorb = Math.min(victim.extraHp, toHp);
-    victim.extraHp -= absorb;
+  if (extraHpOf(victim) > 0) {
+    const absorb = Math.min(extraHpOf(victim), toHp);
+    setExtraHp(victim, extraHpOf(victim) - absorb);
     toHp -= absorb;
   }
   debitHealth(victim, toHp);
@@ -2113,7 +2117,7 @@ export function underwaterLayer(def: UnitTypeDef): boolean {
 
 export function unitLayer(s: GameState, u: Unit): UnitLayer {
   if (u.layer) return u.layer;
-  if (u.modules?.length && hasHoverModule(s, u)) return 'air';
+  if (modulesOf(u).length > 0 && hasHoverModule(s, u)) return 'air';
   return defLayer(utype(s, u.type));
 }
 
@@ -2151,11 +2155,36 @@ export function elementOf(s: GameState, u: Unit): Element | undefined {
   return elementOfUnitIn(u) ?? elementOfDef(utype(s, u.type));
 }
 
+/**
+ * 弹药（R3 物品层 · A 步清污染，2026-12-20）：原来是 `Unit.ammoLeft`。
+ *
+ * 只有奇想包的炼金术士用（兵种字段 `ammo` = 上限）；键存在 `custom.ammoPlus.left`，
+ * 读写只走下面两个函数（和 `firedTurn` 同一个套路）。
+ */
+export const AMMO_KEY = 'ammoPlus';
+
+/** 这个单位还剩几发弹药（没写过 = 满的；没写 ammo 的兵种 = 0） */
+export function ammoLeftOf(s: GameState, u: Unit): number {
+  const def = utype(s, u.type);
+  const max = typeof def.ammo === 'number' ? def.ammo : 0;
+  const v = (u.custom?.[AMMO_KEY] as { left?: number } | undefined)?.left;
+  return typeof v === 'number' ? Math.max(0, v) : max;
+}
+
+/** 改弹药余量（≥ 0；没写 ammo 的兵种无操作） */
+export function setAmmoLeft(s: GameState, u: Unit, n: number): void {
+  const def = utype(s, u.type);
+  if (typeof def.ammo !== 'number') return;
+  const c = { ...(u.custom ?? {}) };
+  c[AMMO_KEY] = { left: Math.max(0, Math.round(n)) };
+  u.custom = c;
+}
+
 /** 弹药打光了吗：没写 ammo 的兵种永远 false */
 export function outOfAmmo(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
   if (typeof def.ammo !== 'number') return false;
-  return (u.ammoLeft ?? def.ammo) <= 0;
+  return ammoLeftOf(s, u) <= 0;
 }
 
 /**
@@ -2655,7 +2684,7 @@ function makeUnit(
     // 出生回合：技能那条路（activeSkillsOf / castSkill）拿它挡"刚上场就放大招"。
     // 走位和攻击靠上面两个 true 就够了，技能不查它们，所以得单独记。
     bornTurn: s.turn,
-    ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+    ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
     // 卵一落地就开始倒计时：写在这里而不是"第一次回合开始"，
     // 否则每颗卵都会比自己写的 `turns` 多待一个回合。
     ...(def.hatch ? { hatchLeft: def.hatch.turns } : {}),
@@ -3734,7 +3763,7 @@ export function blockedFor(
    * 悬浮没有理由比飞行更自由。
    */
   const hover =
-    !unit.layer && !!unit.modules?.length && hasHoverModule(s, unit as Unit);
+    !unit.layer && modulesOf(unit as Unit).length > 0 && hasHoverModule(s, unit as Unit);
   if (hover) {
     if (tile.terrain === 'mountain') return true;
   } else if (!terrainWalkableOn(def, tile, footprintOf(s, unit))) {
@@ -7492,7 +7521,7 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
   const def = utype(s, attacker.type);
   const name = def.name;
   if (typeof def.ammo === 'number') {
-    attacker.ammoLeft = Math.max(0, (attacker.ammoLeft ?? def.ammo) - 1);
+    setAmmoLeft(s, attacker, ammoLeftOf(s, attacker) - 1);
   }
   if (attacker.freeShotNextAttack) {
     attacker.freeShotNextAttack = undefined;
@@ -8759,13 +8788,16 @@ export function musouEvolutionRestriction(s: GameState, u: Unit, toType: string)
   }
   if (deckOf(u).length > (deckSpecOf(def)?.capacity ?? 0)) return '甲板容量不足，请先放飞舰载机';
   const moving = { ...u, type: toType };
-  if (u.modules?.length) {
-    moving.modules = [];
-    for (const id of u.modules) {
+  const mods = modulesOf(u);
+  if (mods.length > 0) {
+    /* 换型后的机体要能装得下现有的模块：先拷一份新机体的模块表，逐个验兼容 */
+    const kept: string[] = [];
+    for (const id of mods) {
       const module = moduleById(id);
       if (!module || !fitsFrame(moving, def, module)) return '新机体不兼容现有模块，请先拆卸';
-      moving.modules.push(id);
+      kept.push(id);
     }
+    patchArmorState(moving, { modules: kept });
   }
   if (!canStandAt(s, u.x, u.y, toType, { moving })) {
     if (footprintOf(s, moving) > 1) return '请移到能容纳 2×2 占地的空位';
@@ -9251,7 +9283,7 @@ function doRecruit(
     // 出生回合：技能那条路靠它挡"刚造出来就放大招"
     // （走位和攻击看上面两个 true，技能不查它们，所以得单独记）
     bornTurn: s.turn,
-    ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+    ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
   });
 
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。

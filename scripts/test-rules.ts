@@ -299,9 +299,16 @@ import {
   doUnmount,
   energyReport,
   extraHpCap,
+  extraHpOf,
+  setExtraHp,
+  setCharge,
+  modulesOf,
+  setModulesOf,
+  weaponUseOf,
   offlineModules,
   rechargeQuote,
 } from '../src/core/armor.ts';
+import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
 import {
   grantTempAbility,
   applyAction,
@@ -507,6 +514,7 @@ import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
+import { run as runArmorState } from './tests/armor-state.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runWax } from './tests/packs/wax.test.ts';
 import { run as runElder } from './tests/packs/elder.test.ts';
@@ -1956,7 +1964,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   delete gun.buildNeed;
   delete gun.buildDone;
   s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
-  gun.ammoLeft = 1;
+  setAmmoLeft(s, gun, 1);
   // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
   gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
   startDamageLedger();
@@ -1964,7 +1972,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   const ledger = drainDamageLedger();
   assert.ok(fired.ok, fired.ok ? '' : fired.reason);
   const after = fired.state.units.find((u) => u.id === gun.id);
-  assert.equal(after.ammoLeft, 0);
+  assert.equal(ammoLeftOf(fired.state, after), 0);
   assert.equal(after.status?.['hero-vanish'], undefined, '开火现形，隐匿状态被摘掉');
   const lost = city.hp - cityById(fired.state, city.id).hp;
   assert.ok(lost > 0);
@@ -1981,13 +1989,13 @@ test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', ()
   city.hp = city.maxHp = 200;
   city.armor = 4;
   const anvil = place(s, 'A', 'armor_anvil', city.x + city.size + 3, city.y);
-  anvil.modules = ['grenade'];
+  setModulesOf(anvil, ['grenade']);
   place(s, 'A', 'armor_coal', anvil.x, anvil.y + 2);
   const scout = place(s, 'B', 'militia', city.x + city.size, city.y);
   const r = applyAction(s, { type: 'SIEGE', unitId: anvil.id, cityId: city.id, weapon: 'grenade' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   assert.equal(cityById(r.state, city.id).hp, 94); // round(73 × 1.5 − 4)
-  assert.equal(r.state.units.find((u) => u.id === anvil.id).weaponUse.grenade.shots, 1);
+  assert.equal(weaponUseOf(r.state.units.find((u) => u.id === anvil.id)!).grenade.shots, 1);
   assert.ok((r.state.units.find((u) => u.id === scout.id)?.hp ?? 0) < scout.hp);
 });
 
@@ -5626,7 +5634,7 @@ test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', 
   s.tiles[idx(s, 5, 4)].terrain = 'plain';
   const al = place2(s, 'A', 'alchemist', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
-  al.ammoLeft = 1;
+  setAmmoLeft(s, al, 1);
   assert.equal(effectiveRange(s, al), 4);
   const magicBefore = magicDamageOf(s, al, tgt);
   assert.ok(magicBefore > 0);
@@ -5634,7 +5642,7 @@ test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', 
   const r = applyAction(s, { type: 'ATTACK', unitId: al.id, targetId: tgt.id });
   assert.ok(r.ok);
   const empty = r.state.units.find((u) => u.id === al.id)!;
-  assert.equal(empty.ammoLeft, 0);
+  assert.equal(ammoLeftOf(r.state, empty), 0);
   assert.equal(effectiveRange(r.state, empty), 1, '打光了只能贴身');
   assert.equal(magicDamageOf(r.state, empty, tgt), 0, '没有弹药就没有魔法段');
 });
@@ -26825,7 +26833,7 @@ test('装甲：供电是派生指标，超预算按装配顺序倒序断电', ()
   assert.ok(energyReport(s, 'A').headroom < 0, '没电站就一定是赤字');
 
   // 后装的先停：装配顺序是 [速射炮, 突进推进器]，所以要停推进器
-  anvil.modules = ['autocannon', 'booster'];
+  setModulesOf(anvil, ['autocannon', 'booster']);
   const off = offlineModules(s, anvil);
   assert.ok(off.has('booster'), '后装的先停');
   assert.ok(off.has('autocannon'), '不停不够，还得继续停到不超预算');
@@ -26857,7 +26865,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
   assert.ok(r.ok, `有坞有电有钱就该能装，实际被拦：${r.reason}`);
 
   // ④ 槽位：砧只有 1 个主槽
-  anvil.modules = ['autocannon'];
+  setModulesOf(anvil, ['autocannon']);
   r = canMount(s, anvil, 'chainsaw');
   assert.ok(!r.ok && /装不上|槽/.test(r.reason ?? ''), '第二个主武器该被槽位拦住');
 
@@ -26869,7 +26877,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
   assert.ok(!r2.ok, '榴弹发射器在「隼」的白名单之外');
 
   // ⑥ 钱：把金币压到不够
-  anvil.modules = [];
+  setModulesOf(anvil, []);
   s.players.A.gold = 10;
   r = canMount(s, anvil, 'autocannon');
   assert.ok(!r.ok && /金币/.test(r.reason ?? ''), '钱不够要说钱不够');
@@ -26889,7 +26897,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
   const r1 = doMount(s, anvil.id, 'autocannon');
   assert.ok(r1.ok, `应该装得上：${!r1.ok ? r1.reason : ''}`);
   assert.equal(s.players.A.gold, before - MODULES.autocannon!.cost, '按模块造价扣钱');
-  assert.deepEqual(anvil.modules, ['autocannon']);
+  assert.deepEqual(modulesOf(anvil), ['autocannon']);
   assert.equal(anvil.acted, true, '装配消耗这台一回合');
   assert.equal(anvil.moved, true, '移动也一起用掉');
   assert.equal(dock.custom?.dockUses ?? 0, 0, '装配不再占用坞的名额（名额只剩整备）');
@@ -26901,7 +26909,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
    */
   const r2 = doMount(s, anvil.id, 'coax');
   assert.ok(r2.ok, `同回合第二件也该成功：${!r2.ok ? r2.reason : ''}`);
-  assert.deepEqual(anvil.modules, ['autocannon', 'coax'], '两件都装上了');
+  assert.deepEqual(modulesOf(anvil), ['autocannon', 'coax'], '两件都装上了');
 
   /* 距离按曼哈顿算：斜角不算"旁边"，所以放在坞的正下方 */
   const forge = spawn(s, 'armor_forge', 'A', 6, 6);
@@ -26913,7 +26921,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
   const r3 = doUnmount(s, anvil.id, 'autocannon');
   assert.ok(r3.ok, '拆卸不该被拦');
   assert.equal(s.players.A.gold, gold + Math.floor(MODULES.autocannon!.cost / 2), '退 50% 金币');
-  assert.deepEqual(anvil.modules, ['coax'], '只拿掉那一件');
+  assert.deepEqual(modulesOf(anvil), ['coax'], '只拿掉那一件');
 });
 
 test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', () => {
@@ -26924,11 +26932,11 @@ test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', ()
   s.players.A.gold = 2000;
 
   assert.ok(doMount(s, forge.id, 'shieldgen').ok);
-  assert.equal(forge.extraHp, MODULES.shieldgen!.extraHp, '装上就该拿到这件模块给的额外生命');
+  assert.equal(extraHpOf(forge), MODULES.shieldgen!.extraHp, '装上就该拿到这件模块给的额外生命');
   assert.equal(extraHpCap(s, forge), MODULES.shieldgen!.extraHp);
   assert.ok(doUnmount(s, forge.id, 'shieldgen').ok);
   assert.equal(extraHpCap(s, forge), 0, '额度归零');
-  assert.equal(forge.extraHp, 0, '当前值必须跟着截断，否则"装上补满、卸下带走"就是无限血包');
+  assert.equal(extraHpOf(forge), 0, '当前值必须跟着截断，否则"装上补满、卸下带走"就是无限血包');
 });
 
 test('装甲武器：速射炮一回合开两次，打完就哑', () => {
@@ -26936,7 +26944,7 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
   s0.current = 'A';
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
   spawn(s0, 'armor_coal', 'A', 4, 5); // 没电站模块全断电
-  atk.modules = ['autocannon'];
+  setModulesOf(atk, ['autocannon']);
   const foe0 = spawn(s0, 'armor_anvil', 'B', 5, 7);
   const hpOf = (st, id) => st.units.find((u) => u.id === id)!.hp;
 
@@ -26965,7 +26973,7 @@ test('装甲武器：破甲是护甲减半，不是减 N 点', () => {
   s.current = 'A';
   const atk = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
-  atk.modules = ['antitank'];
+  setModulesOf(atk, ['antitank']);
   const foe = spawn(s, 'armor_anvil', 'B', 5, 6);
   const w = MODULES.antitank!.weapon!;
   const withPierce = computeDamage(s, atk, foe, false, w);
@@ -26981,7 +26989,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const a1 = spawn(s0, 'armor_anvil', 'A', 5, 5);
-  a1.modules = ['chainsaw'];
+  setModulesOf(a1, ['chainsaw']);
   a1.moved = true;
   const f1 = spawn(s0, 'armor_anvil', 'B', 5, 6);
   const hpOf = (st, id) => st.units.find((u) => u.id === id)!.hp;
@@ -26992,7 +27000,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
 
   // 同样移动过 + 装了稳定器：应该正好多打出 moved / 0.7 那一份
   let st = r.state;
-  const a2 = { id: 'a2', type: 'armor_anvil', owner: 'A', x: 5, y: 4, hp: 175, kills: 0, moved: true, acted: false, modules: ['chainsaw', 'gyro'] };
+  const a2 = { id: 'a2', type: 'armor_anvil', owner: 'A', x: 5, y: 4, hp: 175, kills: 0, moved: true, acted: false, custom: { armor: { modules: ['chainsaw', 'gyro'] } } };
   st.units.push(a2);
   const f2 = spawn(st, 'armor_anvil', 'B', 5, 3);
   const before2 = f2.hp;
@@ -27036,22 +27044,22 @@ test('装甲：额外生命先承伤，血掉得比伤害少', () => {
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
-  atk.modules = ['autocannon'];
+  setModulesOf(atk, ['autocannon']);
   const foe = spawn(s0, 'armor_anvil', 'B', 5, 6);
-  foe.extraHp = 60; // 相当于装了护盾发生器
+  setExtraHp(foe, 60); // 相当于装了护盾发生器
 
   const r = applyAction(s0, { type: 'ATTACK', unitId: atk.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(r.ok);
   const after = r.state.units.find((u) => u.id === foe.id)!;
   assert.ok(after.hp === foe.hp, '这一下应该全被额外生命吃掉，血一点不掉');
-  assert.ok((after.extraHp ?? 0) < 60, '额外生命要掉');
+  assert.ok(extraHpOf(after) < 60, '额外生命要掉');
 });
 test('设备：用一次扣一次，且和开火互斥', () => {
   const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const rig = spawn(s0, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   const foe = spawn(s0, 'armor_anvil', 'B', 5, 6);
 
   // ① 没有 charges 记录 = 满的（和「没 weaponUse 记录 = 没打过」同一个约定）
@@ -27068,7 +27076,7 @@ test('设备：用一次扣一次，且和开火互斥', () => {
   s1.current = 'A';
   spawn(s1, 'armor_coal', 'A', 4, 5);
   const rig2 = spawn(s1, 'armor_forge', 'A', 5, 5);
-  rig2.modules = ['smoke'];
+  setModulesOf(rig2, ['smoke']);
   const foe2 = spawn(s1, 'armor_anvil', 'B', 5, 6);
   r = applyAction(s1, { type: 'USE_DEVICE', unitId: rig2.id, deviceId: 'smoke' });
   assert.ok(r.ok, `用烟幕该成功：${!r.ok ? r.reason : ''}`);
@@ -27096,7 +27104,7 @@ test('设备：断电了就用不了', () => {
   s.current = 'A';
   // 没有电站：炉的 24 点需求直接让所有 draw>0 的模块断电
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   const chk = canUseDevice(s, rig, 'smoke');
   assert.ok(!chk.ok, '断电的设备不能用');
   assert.ok(/断电/.test(chk.reason ?? ''), `理由要说断电：${chk.reason}`);
@@ -27107,7 +27115,7 @@ test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () 
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const u = spawn(s, 'armor_anvil', 'A', 5, 5);
-  u.modules = ['grapnel'];
+  setModulesOf(u, ['grapnel']);
   // 落点地形得先铺成能站的：`fresh` 的地图是随机的，不铺就可能落在水里
   putTerrain(s, 8, 5, 'plain');
   putTerrain(s, 9, 5, 'plain');
@@ -27129,7 +27137,7 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['miner'];
+  setModulesOf(rig, ['miner']);
 
   let r = applyAction(s, { type: 'USE_DEVICE', unitId: rig.id, deviceId: 'miner' });
   assert.ok(r.ok, `布雷该成功：${!r.ok ? r.reason : ''}`);
@@ -27167,10 +27175,10 @@ test('烟幕：远程 −30%，贴脸不减，且只保护布设者那一方', (
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   // 射手用装反装甲炮的素体：炉的护甲 12，普通弓箭手打上去是 0，量不出差别
   const shooter = spawn(s, 'armor_anvil', 'B', 8, 5);
-  shooter.modules = ['antitank'];
+  setModulesOf(shooter, ['antitank']);
 
   const base = computeDamage(s, shooter, rig, false);
   assert.ok(base > 0, '先得打得动');
@@ -27207,9 +27215,9 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   spawn(s, 'armor_coal', 'A', 7, 7);
   const dock = spawn(s, 'armor_dock', 'A', 5, 6);
   const u = spawn(s, 'armor_forge', 'A', 5, 5);
-  u.modules = ['smoke', 'shieldgen'];
-  u.charges = { smoke: 0 };
-  u.extraHp = 20;
+  setModulesOf(u, ['smoke', 'shieldgen']);
+  setCharge(u, 'smoke', 0);
+  setExtraHp(u, 20);
 
   const q = rechargeQuote(s, u);
   assert.equal(q.devices, 1, '只有烟幕缺次数');
@@ -27223,7 +27231,7 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   assert.ok(r.ok, `整备该成功：${!r.ok ? r.reason : ''}`);
   const u2 = r.state.units.find((x) => x.id === u.id)!;
   assert.equal(chargesLeft(u2, 'smoke'), 2, '次数补满');
-  assert.equal(u2.extraHp, extraHpCap(r.state, u2), '额外生命补满');
+  assert.equal(extraHpOf(u2), extraHpCap(r.state, u2), '额外生命补满');
   assert.equal(gold0 - r.state.players.A.gold, q.total, '按报价扣钱');
 
   // 同一座坞本回合已经用过了
@@ -27252,7 +27260,7 @@ test('超载协议：自己是供电源，一条模块就换来 40 点额度', (
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   const before = energyReport(s, 'A');
-  tower.modules = ['overload'];
+  setModulesOf(tower, ['overload']);
   const after = energyReport(s, 'A');
   assert.equal(after.supply - before.supply, 40, '超载协议自己发 40 点');
   assert.equal(after.demand - before.demand, MODULES.overload!.draw, '它自己也要吃电');
@@ -27263,7 +27271,7 @@ test('反重力悬浮：装上就在空中，断电就落地', () => {
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   assert.equal(isAirborne(s, anvil), false, '素体默认在地面');
-  anvil.modules = ['antigrav'];
+  setModulesOf(anvil, ['antigrav']);
   assert.equal(isAirborne(s, anvil), true, '装上悬浮该变成空中单位');
   // 电站没了 → 全断电 → 悬浮失效 → 掉回地面
   s.units = s.units.filter((u) => u.type !== 'armor_coal');
@@ -27275,13 +27283,13 @@ test('瞄准阵列：射程 +1，原本差一格打不到的现在打得到', ()
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
-  anvil.modules = ['autocannon']; // 射程 7
+  setModulesOf(anvil, ['autocannon']); // 射程 7
   const foe = spawn(s, 'armor_anvil', 'B', 5, 13); // 距离 8
 
   let r = applyAction(s, { type: 'ATTACK', unitId: anvil.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(!r.ok, '8 格打不到 7 格射程');
 
-  anvil.modules = ['autocannon', 'targeting'];
+  setModulesOf(anvil, ['autocannon', 'targeting']);
   r = applyAction(s, { type: 'ATTACK', unitId: anvil.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(r.ok, `装了瞄准阵列该够得着：${!r.ok ? r.reason : ''}`);
 });
@@ -27290,18 +27298,18 @@ test('近防激光：挨远程打少掉 8 点，贴脸打不减', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   spawn(s, 'armor_coal', 'A', 4, 7);
   const target = spawn(s, 'armor_anvil', 'A', 5, 5);
-  target.modules = ['structlayer', 'phasearmor']; // 先把甲垫起来，保证有伤害可削
+  setModulesOf(target, ['structlayer', 'phasearmor']); // 先把甲垫起来，保证有伤害可削
   const shooter = spawn(s, 'armor_anvil', 'B', 5, 9);
-  shooter.modules = ['antitank'];
+  setModulesOf(shooter, ['antitank']);
 
   const plain = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
-  target.modules = ['structlayer', 'phasearmor', 'ciws'];
+  setModulesOf(target, ['structlayer', 'phasearmor', 'ciws']);
   const withCiws = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
   assert.equal(plain - withCiws, MODULES.ciws!.ciws!, '远程这一下该少掉近防的额度');
 
   shooter.y = 6; // 贴脸
   const close = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
-  target.modules = ['structlayer', 'phasearmor'];
+  setModulesOf(target, ['structlayer', 'phasearmor']);
   const closePlain = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
   assert.equal(close, closePlain, '贴脸打不吃近防激光');
 });
@@ -27326,7 +27334,7 @@ test('装配坞：一座坞一回合能接任意多单（名额只剩整备在�
 test('重装母舱：每两回合放一架重装无人机，场上最多 2 架', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const swarm = spawn(s, 'armor_swarm', 'A', 5, 5);
-  swarm.modules = ['heavybay'];
+  setModulesOf(swarm, ['heavybay']);
   // 钩子挂在 7 代那份上（8 代 requires 7 代，故意不带钩子——见 armor-expansion.ts 五）
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const count = () => s.units.filter((u) => u.type === 'armor_drone2').length;
@@ -27348,7 +27356,7 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   s.current = 'A';
   const coal = spawn(s, 'armor_coal', 'A', 9, 9);
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
-  tower.modules = ['lance'];
+  setModulesOf(tower, ['lance']);
   const foe = spawn(s, 'armor_anvil', 'B', 6, 5); // 3×3 里
   const far = spawn(s, 'armor_anvil', 'B', 9, 5); // 外面
 
@@ -27500,7 +27508,7 @@ test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   spawn(s, 'armor_fusion', 'A', 4, 4); // 有电，别让"断电"混进来
-  tower.modules = ['overload', 'laserarray'];
+  setModulesOf(tower, ['overload', 'laserarray']);
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const beat = (turn: number) => {
     s.turn = turn;
@@ -27519,7 +27527,7 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
   const fusion = spawn(s, 'armor_fusion', 'A', 6, 6);
   fusion.hp = 5; // 一炮就塌
   const foe = spawn(s, 'armor_anvil', 'B', 5, 6);
-  foe.modules = ['plasmaedge'];
+  setModulesOf(foe, ['plasmaedge']);
   spawn(s, 'armor_fusion', 'B', 1, 1); // 攻方也得有电，否则武器全断电
   const own = spawn(s, 'militia', 'A', 6, 5); // 自家的兵也得吃
   const far = spawn(s, 'militia', 'A', 9, 9); // 半径外不吃
@@ -28043,6 +28051,8 @@ runWholeSave();
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
 runUnitAiCore();
+// R3 物品层 A 步：清污染（装甲/弹药状态住 Unit.custom）
+runArmorState();
 // 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
 runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）

@@ -41,6 +41,7 @@ import { applyUiLayout } from '../src/ui/layout.ts';
 import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
 import { inviteLink } from '../src/net/invite.ts';
 import { drainDamageLedger, startDamageLedger } from '../src/core/rules.ts';
+import { extraHpOf, setExtraHp, setModulesOf } from '../src/core/armor.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import {
   applyAction,
@@ -1612,7 +1613,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
    * 主武器和装甲板分不出来。现在已装是只读行（角标是槽位），
    * 拆卸是另一组按钮（角标才是"拆"，文字写"槽位 · 名称"）。
    */
-  frame.modules = ['autocannon'];
+  setModulesOf(frame, ['autocannon']);
   const host4 = doc.createElement('div');
   renderPanel(host4, {
     view: playerView(st, 'A'),
@@ -1641,7 +1642,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     '拆卸与装配必须分成两组，不能混在一条列表里',
   );
   host4.remove();
-  frame.modules = [];
+  setModulesOf(frame, []);
 
   host.remove();
 
@@ -15536,7 +15537,7 @@ check('交锋预览：正确计算额外生命吸收，不消耗真实的多次�
   const st = combatFixture();
   st.unitTypes['forecast-frame'] = { ...st.unitTypes.militia!, id: 'forecast-frame', armorFrame: true };
   st.units[1]!.type = 'forecast-frame';
-  st.units[1]!.extraHp = 20;
+  setExtraHp(st.units[1]!, 20);
   st.units[0]!.attacksLeft = 2;
   st.unitTypes.militia = { ...st.unitTypes.militia!, burst: 2 };
   const action = { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' } as const;
@@ -15547,7 +15548,7 @@ check('交锋预览：正确计算额外生命吸收，不消耗真实的多次�
   assert.equal(st.units[0]!.attacksLeft, 2);
   const actual = applyAction(st, action);
   assert.ok(actual.ok);
-  assert.equal(actual.state.units.find((unit) => unit.id === 'forecast-foe')!.extraHp, forecast.target.extraAfter);
+  assert.equal(extraHpOf(actual.state.units.find((unit) => unit.id === 'forecast-foe')!), forecast.target.extraAfter);
   assert.equal(actual.state.units.find((unit) => unit.id === 'forecast-own')!.attacksLeft, 1);
 });
 

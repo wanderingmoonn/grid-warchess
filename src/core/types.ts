@@ -1240,41 +1240,12 @@ export interface Unit extends BoardPiece {
    */
   stranded?: boolean;
   /* ── 「装甲时代」的单位字段（全可选，见 core/armor.ts） ───────────────── */
-  /** 已装模块 id，**按装配顺序**（断电时后装的先停，武器也按这个顺序显示） */
-  modules?: string[];
-  /** 设备剩余充能：key = 模块 id */
-  charges?: Record<string, number>;
-  /**
-   * 每件武器各自的账：key = 模块 id。
-   *
-   * 为什么不是"一个每回合清空的数组"：`shots` 一回合能打几次、`reload` 要冷却
-   * 几回合，两件事必须分开记，否则"两回合 1 发"的重炮会在换回合时被当成满了。
+  /*
+   * 装甲运行时字段（modules / charges / weaponUse / extraHp / extraHpBonus /
+   * overheatTurn）已从 Unit 上删掉（R3 物品层 · A 步清污染，2026-12-20）：
+   * 它们是只有装甲包用的东西，现在存在 `Unit.custom.armor` 里，
+   * 读写只走 `core/armor.ts` 的 `modulesOf / extraHpOf / …` 小工具。
    */
-  weaponUse?: Record<string, { turn: number; shots: number; readyTurn?: number }>;
-  /**
-   * 额外生命：模块给的一层"先掉的血"。
-   *
-   * 它**不是血量上限**：上限永远是模块的额度（`extraHpCap`），这个字段是当前值，
-   * 卸下模块要跟着截断。设计上不做任何回血，只有「整备」能补。
-   */
-  extraHp?: number;
-  /**
-   * 别人给的、不属于任何模块的额外生命额度（整备臂「+40」这类）。
-   *
-   * 为什么单开一个数，而不是往 `modules` 里塞一个假模块：
-   * `extraHpCap` 是按**自己装的模块**算上限的，别人的模块不该记在我头上
-   * （否则我卸不掉它、面板还会显示一件我没装的装备）。
-   *
-   * 它是**一次性授予**：给了就涨上限、涨当前值，打光不会自己回来。
-   */
-  extraHpBonus?: number;
-  /**
-   * 「超载协议」的停机回合：等于当前回合号时，这台装甲**整台停机**（所有模块离线）。
-   *
-   * 存在实例上而不是按"装了超载就一定停"现算：停机是**周期性**的，
-   * 要记走到第几个自己的回合了；纯函数算不出来（没有起点）。
-   */
-  overheatTurn?: number;
   /** 本回合移动力已耗尽 */
   moved: boolean;
   /** 本回合已攻击 */
@@ -1331,8 +1302,8 @@ export interface Unit extends BoardPiece {
    * 存在 `custom['fantasy-core:elementNow']`，读 `elementOfUnitIn(u)`，
    * 写 `setUnitElementNow(u, el)`（`magic-fields.ts`）。
    */
-  /** 剩余弹药；没写 ammo 的兵种不读这个字段 */
-  ammoLeft?: number;
+  /* 弹药余量（原 `ammoLeft`）已搬到 `Unit.custom.ammoPlus.left`（2026-12-20 A 步）：
+   * 读写走 `core/rules.ts` 的 `ammoLeftOf / setAmmoLeft`。 */
 
   /**
    * 身上的状态。

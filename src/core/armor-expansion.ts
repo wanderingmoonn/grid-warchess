@@ -20,6 +20,7 @@ import {
   hasAllTerrain,
   modulesOf,
   offlineModules,
+  setOverheatTurn,
 } from './armor.ts';
 import { marksAt } from './marks.ts';
 
@@ -456,13 +457,13 @@ const ARMOR_LANCE: MarkKindDef = {
  */
 function moduleSum(
   s: GameState,
-  u: { modules?: string[] } | undefined,
+  u: Unit | undefined,
   key: 'armor' | 'move' | 'vision',
 ): number {
   if (!u) return 0;
-  const off = offlineModules(s, u as Unit);
+  const off = offlineModules(s, u);
   let n = 0;
-  for (const id of modulesOf(u as Unit)) {
+  for (const id of modulesOf(u)) {
     if (off.has(id)) continue;
     n += MODULES[id]?.[key] ?? 0;
   }
@@ -587,13 +588,13 @@ export const ARMOR_ERA7: Expansion = {
          * 超载协议：每 `OVERLOAD_PERIOD` 个自己的回合停一次机。
          *
          * 计数落在 `custom` 上（不是武器账、也不是断电账）：它是"用了多久"的回数，
-         * 断电/拆卸都不该清零。停机那一回合靠 `u.overheatTurn === state.turn`
+         * 断电/拆卸都不该清零。停机那一回合靠 `overheatTurnOf(u) === state.turn`
          * 让 `offlineModules` 把整台打下来，下一个回合自然恢复。
          */
         if (modulesOf(u).includes('overload')) {
           const tick = Number(u.custom?.overloadTick ?? 0) + 1;
           u.custom = { ...(u.custom ?? {}), overloadTick: tick };
-          if (tick % OVERLOAD_PERIOD === 0) u.overheatTurn = state.turn;
+          if (tick % OVERLOAD_PERIOD === 0) setOverheatTurn(u, state.turn);
         }
         const bay = modulesOf(u).find((id) => MODULES[id]?.summon);
         if (!bay) continue;

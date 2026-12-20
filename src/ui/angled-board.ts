@@ -6,7 +6,7 @@ import { bridgeAt } from '../core/bridges.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
-import { offlineModules } from '../core/armor.ts';
+import { extraHpOf, modulesOf, offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
@@ -4287,7 +4287,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
          * 而右侧属性卡（走 `maxHpOf`）是对的 —— 两边对不上（2026-12-14 修）。
          */
         maxHp: maxHpOf(state, unit),
-        extraHp: unit.extraHp,
+        extraHp: extraHpOf(unit),
         selected,
         target,
         dim,
@@ -4300,8 +4300,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         x,
         y: groundY,
         facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
-        modules: unit.modules,
-        offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
+        modules: modulesOf(unit),
+        offlineModules: modulesOf(unit).length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
         // 扩展画笔要读自己的数据（修真读境界），核心不解释——只把对象递过去
         unit,
@@ -4416,9 +4416,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.fillRect(bx - 9, by - 7, 18, 2.2);
     ctx.fillStyle = unit.hp * 2 > hpMax ? '#55906a' : '#ba623f';
     ctx.fillRect(bx - 9, by - 7, 18 * Math.max(0, Math.min(1, unit.hp / Math.max(1, hpMax))), 2.2);
-    if (unit.extraHp && unit.extraHp > 0) {
+    if (extraHpOf(unit) > 0) {
       ctx.fillStyle = '#43a8d8';
-      ctx.fillRect(bx - 9, by - 9.4, Math.min(18, 18 * (unit.extraHp / Math.max(1, hpMax))), 1.6);
+      ctx.fillRect(bx - 9, by - 9.4, Math.min(18, 18 * (extraHpOf(unit) / Math.max(1, hpMax))), 1.6);
     }
 
     // 可攻击目标角标准星
