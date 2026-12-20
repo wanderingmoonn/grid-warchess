@@ -46,6 +46,7 @@ import {
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew, outcomeOfConfig } from './rules.ts';
 import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
+import { itemTableFor } from './items.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
 import { engineForAi } from './ai-meta.ts';
@@ -1052,6 +1053,8 @@ export function createMatch(
   };
 
   migrateBridges(state);
+  // R3 物品层（C 步）：本局能查到的物品定义表，按启用的扩展现拼（TOGGLE_RULE 时重建）
+  state.itemTable = itemTableFor(state.config.expansionIds);
   /*
    * ── 关卡目标"盯住哪座城"在建局时定死（2026-12-09）────────────────
    *

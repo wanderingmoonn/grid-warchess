@@ -57,6 +57,7 @@ import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { aliasExpansionIds } from './expansions.ts';
+import { itemTableFor } from './items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
 import { seatsOf, type AiFocus, type GameState, type PlayerId, type Unit } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
@@ -610,6 +611,8 @@ export function finishDecode(s: GameState): GameState {
   /* R3 物品层 · A 步清污染：存档文件是 `pieces` 形状时，迁移看不到 pieces（decode 先拆再迁移），
    * 所以拆完、单位落到 `s.units` 之后在这里再搬一次（幂等：新档没旧字段 → 什么都不做）。 */
   moveUnitRuntimeToCustom(s);
+  /* R3 物品层（C 步）：读档时按这一局的扩展开关把物品定义表重拼一遍（老档没有它） */
+  s.itemTable = itemTableFor(s.config.expansionIds ?? []);
   return migrateBridges(s);
 }
 

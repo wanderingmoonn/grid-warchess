@@ -139,6 +139,7 @@ import {
   patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
+import { itemTableFor } from './items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
@@ -9537,6 +9538,8 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     return { ok: true, state: s };
   }
   s.config.expansionIds = plan.ids;
+  // R3 物品层（C 步）：包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
+  s.itemTable = itemTableFor(plan.ids);
   if (on) {
     /*
      * 打开：把新开规则带的兵种补进 `state.unitTypes`。

@@ -15,7 +15,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
-import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, City, GameState, ItemDef, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { ManualUnlocks } from './manual-lock.ts';
@@ -1780,6 +1780,20 @@ export interface Expansion {
    * `Expansion` 放进返回数组（按包内顺序），调用方零改动就能 `e.hooks.xxx(...)`。
    */
   subRules?: readonly Expansion[];
+  /**
+   * 这个扩展带来的**物品**（R3 物品层，2026-12-20；`ItemDef` 见 `types.ts`，实现见 `core/items.ts`）。
+   *
+   * 注册跟着扩展走：定义全量登记（存档/迁移查得到），"这一局能不能拿到"看本局启用。
+   * 核心本体（`owner: 'core'`）的东西不在这里放；这里只放扩展自己的。
+   */
+  items?: ItemDef[];
+  /**
+   * 这个扩展带来的**槽位类型**（`SlotDef`：槽位名 + 上限）。
+   *
+   * 给"按单位算上限"的槽位用（修真 `pill`：3 + ⌊境界 ÷ 2⌋；`sea` 识海无上限）。
+   * 装甲的 5 类槽位写在兵种自己的 `UnitTypeDef.slots` 上，不放这里。
+   */
+  slots?: SlotDef[];
 }
 
 function nameOf(state: GameState, typeId: string): string {

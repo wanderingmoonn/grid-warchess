@@ -515,6 +515,7 @@ import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
 import { run as runArmorState } from './tests/armor-state.test.ts';
+import { run as runItems } from './tests/items.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runWax } from './tests/packs/wax.test.ts';
 import { run as runElder } from './tests/packs/elder.test.ts';
@@ -28053,6 +28054,8 @@ runStoryCard();
 runUnitAiCore();
 // R3 物品层 A 步：清污染（装甲/弹药状态住 Unit.custom）
 runArmorState();
+// R3 物品层 C 步：定义 + 注册 + 槽位表 + 实例
+runItems();
 // 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
 runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）

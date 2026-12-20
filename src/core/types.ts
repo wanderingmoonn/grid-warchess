@@ -595,6 +595,74 @@ export interface NearSpec {
   count?: number;
 }
 
+/**
+ * 一种物品的定义（R3 物品层，2026-12-20 起，见 `core/items.ts` 文件头）。
+ *
+ * **定义跟着扩展走**：`Expansion.items` 里声明（核心本体的写 `owner: 'core'`）。
+ * 注册表是全量的（存档、旧档迁移要能查到），"这一局能不能拿到"才看启用了哪些扩展。
+ *
+ * 口径（用户 2026-12-20 拍板）：
+ *   · `activate`：`'passive'` = 进背包就生效；`'active'` = 要点一下才生效；
+ *   · `visible`：`'always'` = 一直可见；`'never'` = 永不可见；`'whenActive'` = 激活时可见；
+ *   · 效果不写函数：要带能力就写 `grantsAbility`，要改规则写钩子（后续步骤接）；
+ *   · 双形态（现在只有法器用）：`unitForm`——放出来是单位（`'unit'`）还是掉地上（`'drop'`）。
+ */
+export interface ItemDef {
+  id: string;
+  name: string;
+  /** 一句话说明（面板、规则书共用） */
+  summary: string;
+  /** 哪个扩展的（`'core'` 或扩展 id） */
+  owner: string;
+  /** 占哪种槽（槽位按类型，不是物理格子）。见 `SlotDef` 与 `UnitTypeDef.slots`。 */
+  slot: string;
+  /** 进背包就生效，还是要点一下才生效 */
+  activate: 'passive' | 'active';
+  /** 对手视图：一直可见 / 永不可见 / 激活时可见 */
+  visible: 'always' | 'never' | 'whenActive';
+  /**
+   * 双形态（可选，现在只有法器填）：放出来是什么单位、放出来是当个单位还是掉地上。
+   */
+  unitForm?: { type: string; onRelease: 'unit' | 'drop' };
+  /** 带上就有的能力 id（效果走能力，不写函数） */
+  grantsAbility?: string[];
+  /** 用一次后消失（`left` 用完 = 移出背包） */
+  consume?: boolean;
+  /** 死了掉地上吗（不写 = 掉） */
+  onDropOnDeath?: boolean;
+}
+
+/**
+ * 单位背包里的一件物品（`Unit.items` 的一项）。
+ *
+ * 只记"是哪件、占哪种槽、还剩几次、是否生效中"——**派生出来的数值不存**。
+ */
+export interface ItemInstance {
+  /** ItemDef.id */
+  id: string;
+  /** 这一件的唯一号（`state.nextItemSeq` 发，和 marks 一个套路） */
+  uid: string;
+  /** 占哪种槽（放进去那一刻由 ItemDef.slot 定） */
+  slot: string;
+  /** 还剩几次（消耗品用；不填 = 不限） */
+  left?: number;
+  /** 是否"生效中"（`active` 物品点了才 true；`passive` 恒视为生效） */
+  on?: boolean;
+}
+
+/**
+ * 一种槽位类型对某个单位的上限（`Expansion.slots` 的一项）。
+ *
+ * 装甲的 5 类槽位写在兵种自己的 `UnitTypeDef.slots` 上，不在这里声明；
+ * 这里给"按单位算"的槽位用（比如修真的丹药上限 = 3 + ⌊境界 ÷ 2⌋）。
+ */
+export interface SlotDef {
+  /** 槽位类型名（`'pill'`、`'sea'`、`'book'`…） */
+  slot: string;
+  /** 上限：数字或按单位现算的函数（0 = 没有这种槽） */
+  cap: number | ((u: Unit, s: GameState) => number);
+}
+
 export interface UnitTypeDef {
   id: string;
   /** 复用另一兵种的棋盘模型，战斗数值仍以本兵种为准。 */
@@ -1239,6 +1307,11 @@ export interface Unit extends BoardPiece {
    * 凭空消失不是。而且删掉之后地形变回水，船也不会回来了。
    */
   stranded?: boolean;
+  /**
+   * 单位背包（R3 物品层，2026-12-20 起）。每件只记「是哪件、占哪种槽、还剩几次、是否生效中」。
+   * 读写统一走 `core/items.ts` 的 `itemsOf / addItem / removeItem / bagOf`。
+   */
+  items?: ItemInstance[];
   /* ── 「装甲时代」的单位字段（全可选，见 core/armor.ts） ───────────────── */
   /*
    * 装甲运行时字段（modules / charges / weaponUse / extraHp / extraHpBonus /
@@ -3614,6 +3687,16 @@ export interface GameState {
   marks?: Mark[];
   /** 下一个 Mark 的序号。和 nextUnitSeq 一样是"可复现"的一部分 */
   nextMarkSeq?: number;
+  /**
+   * 本局能查到的物品定义表（R3 物品层，2026-12-20 C 步）。
+   *
+   * 按 `config.expansionIds` 从 `EXPANSIONS[].items` 拼出来；`TOGGLE_RULE` 开/关包时重建。
+   * 旧存档没有它：查询统一走 `items.ts` 的 `itemDefIn(s, id)`（先查本局表、再退回全量注册表）。
+   * 放 state 里是为了联机/回放能对上（同一张表，不靠全局注册表的时序）。
+   */
+  itemTable?: Record<string, ItemDef>;
+  /** 下一个物品实例的序号（`i1`、`i2`…）。和 nextMarkSeq 一个套路 */
+  nextItemSeq?: number;
 }
 
 /** 一条"谁在什么时候倒下了"。只记复活需要的字段，不存整个单位对象。 */
