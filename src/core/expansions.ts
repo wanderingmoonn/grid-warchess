@@ -1052,6 +1052,13 @@ export interface ExpansionHooks {
    *
    * 观战（`reveal`）不裁：复盘和双 AI 观战要看全。
    */
+  /**
+   * 视图裁剪：**别人**单位背包（`Unit.items`）里，哪些物品对对手不可见。
+   *
+   * 核心已按 `ItemDef.visible` 裁过一遍（`always` 留、`never` 抹、`whenActive` 只在 `on` 时留）；
+   * 这里是**追加**的裁剪钩子（目前没人用，留给扩展）。返回 true = 抹掉这一件。
+   */
+  redactItem?: (c: { state: GameState; unit: Unit; viewer: PlayerId; item: { id: string; slot: string; uid: string } }) => boolean;
   redactUnit?: (c: { state: GameState; unit: Unit; viewer: PlayerId }) => void;
 
   /**
@@ -1794,6 +1801,7 @@ export interface Expansion {
    * 装甲的 5 类槽位写在兵种自己的 `UnitTypeDef.slots` 上，不放这里。
    */
   slots?: SlotDef[];
+  /** 槽位上限：`cap` 可以是数字或 `(u, s) => number`（修真 `pill` = 3 + ⌊境界/2⌋）*/
 }
 
 function nameOf(state: GameState, typeId: string): string {

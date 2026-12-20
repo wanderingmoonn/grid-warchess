@@ -151,14 +151,22 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
   if (!def) return `不认识的物品「${inst.id}」`;
   if (def.activate !== 'active') return `「${def.name}」是被动生效的，不用点`;
   if (inst.left !== undefined && inst.left <= 0) return `「${def.name}」已经用完了`;
+  /* 物品自带的「用一下」钩子：返回 null = 这一下不该用（满血/满灵力…），不扣次数；返回字符串 = 战报 */
+  let log: string | null = null;
+  if (def.onUse) {
+    log = def.onUse(s, unit, inst);
+    if (log === null) return `「${def.name}」现在用不上`;
+  }
   /* 记账：生效 + 扣一次 */
   inst.on = true;
   if (inst.left !== undefined) inst.left -= 1;
-  if (def.consume && inst.left !== undefined && inst.left <= 0) {
+  if (def.consume && (inst.left === undefined || inst.left <= 0)) {
+    /* 消耗品：`left` 不写 = 这一件只能用一次（丹药每颗一个实例，`left` 是 undefined）；有 `left` 就看它归零没有 */
     removeItem(unit, inst.uid);
   }
   /* active 的那一下占一次非移动动作（和 USE_DEVICE 同口径） */
   unit.acted = true;
+  void log;
   return null;
 }
 

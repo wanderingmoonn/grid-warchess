@@ -205,9 +205,10 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
 	 * 携带丹药：**只给本人看**。
 	 *
 	 * 这是设计的一部分，不是漏了：对手能看见 buff（药力藏不住），
-	 * 但数不出你兜里还有几颗。视图层（fog.ts 的 redactUnit）已经把敌方的
-	 * `custom.pills` 抹掉了，这里再判一次 viewer，是为了不让"敌方卡片上
-	 * 印一行 0 / 4"这种更糟的误导出现——看不到就该整行不出现。
+	 * 但数不出你兜里还有几颗。视图层（fog.ts 的 `redactItems`）已经把敌方
+	 * 背包里 `visible:'never'` 的丹药（`Unit.items` 里 `slot:'pill'`）整件抹掉了，
+	 * 这里再判一次 viewer，是为了不让"敌方卡片上印一行 0 / 4"这种更糟的误导
+	 * 出现——看不到就该整行不出现。
 	 *
 	 * 0 颗时也印：新系统得先让人知道"这里能装东西"，才会去炉子旁边试。
 	 */

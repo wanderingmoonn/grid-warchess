@@ -29,7 +29,8 @@ function withProbe(fn: (id: string) => void): void {
     hooks: {},
     items: [
       { id: 'd-passive', name: '验收·被动', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always' },
-      { id: 'd-active', name: '验收·手动', summary: '', owner: id, slot: 'gear', activate: 'active', visible: 'whenActive', consume: true },
+      /* 不写 consume：这条测的是"点了才生效"，不是"用完就消失"（consume 的语义见丹药那条） */
+      { id: 'd-active', name: '验收·手动', summary: '', owner: id, slot: 'gear', activate: 'active', visible: 'whenActive' },
       { id: 'd-keep', name: '验收·不掉落', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always', onDropOnDeath: false },
     ],
   });

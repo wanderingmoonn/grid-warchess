@@ -55,6 +55,7 @@ import { CULTIVATION_ABILITIES } from './cultivation/abilities/index.ts';
 import { cultivationRank, setCultivationExp } from './cultivation/progression.ts';
 import { SPIRIT_STONE_DEF } from './cultivation/resources.ts';
 import { CULTIVATION_HOOKS } from './cultivation/hooks.ts';
+import { PILL_ITEMS, pillCarryCap } from './cultivation/pills.ts';
 import { SHADOW_DAMAGE } from './cultivation/shadow-world.ts';
 import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
@@ -89,6 +90,13 @@ export const CULTIVATION_PACK: Expansion = {
   summary: '带来了会修炼成长的各种修士。',
   scale: 'large',
   hooks: CULTIVATION_HOOKS,
+  /*
+   * R3 物品层 E 步（2026-12-20）：丹药 = 物品（`Unit.items` 里 `slot:'pill'`）。
+   * 定义放 `PILL_ITEMS`（`PillDef` 加 `onUse` 钩子 = 原来的 `apply`），
+   * 槽位上限按境界算（`3 + ⌊境界/2⌋`）。
+   */
+  items: PILL_ITEMS,
+  slots: [{ slot: 'pill', cap: (u) => pillCarryCap(u) }],
   /*
    * 兵种的「扩展属性」声明（2026-12-14）。
    *

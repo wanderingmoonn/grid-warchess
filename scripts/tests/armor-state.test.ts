@@ -86,7 +86,7 @@ export function run(): void {
     s.version = 15;
     const r = migrateToLatest(s);
     assert.ok(r, 'v15 旧档应该能迁到当前版本');
-    assert.equal(r.state.version, 16, '迁完是 v16');
+    assert.equal(r.state.version, 17, '迁完是当前版本（v16 之后又升了 v17 丹药搬 items）');
     const got = r.state.units.find((x) => x.id === u.id)!;
     assert.deepEqual(modulesOf(got), ['autocannon'], '模块搬进 custom.armor');
     assert.equal(chargesLeft(got, 'smoke'), 2, '设备次数搬进 custom.armor');

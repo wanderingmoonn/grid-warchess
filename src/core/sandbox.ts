@@ -23,11 +23,28 @@ import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
 import { marksOf, removeMark } from './marks.ts';
-import type { BoardId, GameState, PlayerId, Terrain, Unit } from './types.ts';
+import type { BoardId, GameState, ItemInstance, PlayerId, Terrain, Unit } from './types.ts';
+import { godFreeItem } from './types.ts';
+import { addItem, canAddItem, itemDefIn, itemTableFor } from './items.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
-const clone = (s: GameState): GameState => structuredClone(s);
+/**
+ * 克隆一份局面再改。
+ *
+ * R3 物品层 E 步（2026-12-20）：`state.itemTable` 里是带 `onUse` 函数的物品定义（缓存，不是
+ * 存档数据）——`structuredClone` 遇到函数会抛，所以先摘掉、克隆后再按扩展拼回来。
+ */
+const clone = (s: GameState): GameState => {
+  let src = s;
+  if ('itemTable' in s) {
+    const { itemTable: _drop, ...rest } = s as GameState & { itemTable?: unknown };
+    src = rest as GameState;
+  }
+  const next = structuredClone(src);
+  if ('itemTable' in s) next.itemTable = itemTableFor(next.config.expansionIds);
+  return next;
+};
 
 /** 摆一个单位。金币、产线、编制、城市等级一概不看，只看"这格站不站得住"。 */
 export function placeUnit(
@@ -151,6 +168,44 @@ export function sandboxCityProblem(s: GameState, left: number, top: number): str
  * 城会把这四格地形改成 city，被压在底下的东西既不会被"顶出来"，
  * 也不会被"收进城"，只会变成一个谁都解释不清的局面。
  */
+/**
+ * R3 物品层 · E 步（2026-12-20）：上帝模式给单位塞一件物品。
+ *
+ * 口径（用户 2026-12-20 拍板）：**免费、不看费用**；上帝模式默认（`godFreeItem`）连
+ * **槽位上限也不看**（`freeItem !== false`）——用户实机测丹药要先能往单位身上塞；
+ * 槽位**类型**仍要认（不写那种槽的兵种塞不进去）。
+ *
+ * 走 `items.addItem` 同一套（`Unit.items`、`uid` 发号、本局表检查），所以和正常拾取
+ * 得到的是**同一种实例**，面板/激活/放下都认。
+ */
+export function placeItem(
+  s: GameState,
+  unitId: string,
+  itemId: string,
+  opts: { free?: boolean } = {},
+): SandboxResult {
+  const def = itemDefIn(s, itemId);
+  if (!def) return { ok: false, reason: '这一局没有这种物品' };
+  const target = s.units.find((u) => u.id === unitId);
+  if (!target) return { ok: false, reason: '没有选中单位' };
+  if (opts.free !== false && !godFreeItem(s)) {
+    /* 不是上帝模式（没有 config.god）：照普通规则判槽位上限 */
+    const why = canAddItem(s, target, def);
+    if (why) return { ok: false, reason: why };
+  }
+  const next = clone(s);
+  const unit = next.units.find((u) => u.id === unitId)!;
+  const r = addItem(next, unit, itemId);
+  if (typeof r === 'string') return { ok: false, reason: r };
+  return { ok: true, state: next };
+}
+
+/** 塞物品之后的实例（给界面提示用）——`placeItem` 成功时最后一个 items 就是新放的那件 */
+export function lastPlacedItem(u: Unit): ItemInstance | undefined {
+  const list = u.items;
+  return Array.isArray(list) && list.length > 0 ? list[list.length - 1] : undefined;
+}
+
 export function placeCity(
   s: GameState,
   owner: PlayerId,

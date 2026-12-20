@@ -630,6 +630,18 @@ export interface ItemDef {
   consume?: boolean;
   /** 死了掉地上吗（不写 = 掉） */
   onDropOnDeath?: boolean;
+  /**
+   * 用一下会发生什么（`activate: 'active'` 的物品被点「激活」时调用）。
+   *
+   * 返回一句战报（提示语）；返回 `null` = **这一下不该用**（满血、满灵力…），
+   * 调用方不扣次数、不移出背包。返回值原样进战报，不写也行。
+   *
+   * 定义跟着扩展走（`Expansion.items`），函数不会进存档——存档里只存 `ItemInstance`
+   * （id/uid/slot/left/on），读档后从定义表找回这个函数。和 `SlotDef.cap` 同一个写法。
+   *
+   * ⚠️ 钩子只应改「这一件的效果」，别在这里扣/删物品本身（那是规则层的活）。
+   */
+  onUse?: (s: GameState, u: Unit, inst: ItemInstance) => string | null;
 }
 
 /**
@@ -1667,6 +1679,8 @@ export interface GodAbilities {
   fogView?: 'off' | PlayerId;
   /** 改纬度/手数/换种子（测试旋钮） */
   knob?: boolean;
+  /** 上帝模式给单位塞物品：不算槽位上限（默认开，槽位类型仍要认） */
+  freeItem?: boolean;
 }
 
 /*
@@ -1689,6 +1703,15 @@ export interface GodAbilities {
  */
 export function godFreeMount(s: { config: { god?: GodAbilities } }): boolean {
   return s.config.god?.freeMount === true;
+}
+/**
+ * 上帝模式塞物品：免费、不算槽位上限（`freeItem` 缺省按开——上帝模式就是拿来试的）。
+ * 槽位**类型**仍然要认（不写槽的兵种塞不进去）。
+ */
+export function godFreeItem(s: { config: { god?: GodAbilities } }): boolean {
+  const g = s.config.god;
+  if (!g) return false;
+  return g.freeItem !== false;
 }
 /** 上帝模式关雾看全图（`fogView: 'off'`）。 */
 export function godFogOff(s: { config: { god?: GodAbilities } }): boolean {

@@ -128,6 +128,11 @@ export interface GodUi {
    * `getRank`）。由 main 算好传进来，面板只负责画。
    */
   pickedRank: number | null;
+  /**
+   * R3 物品层 · E 步（2026-12-20）：当前选中的**那一支部队**（`null` = 没选中）。
+   * 上帝模式「塞物品」那一行靠它：列出本局 `state.itemTable` 的物品，点一件塞给它。
+   */
+  pickedUnit?: { id: string; name: string } | null;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -276,6 +281,27 @@ export function godBarHtml(ui: GodUi): string {
            </div>
          </div>`;
 
+  /*
+   * 「塞物品」（R3 物品层 E 步，2026-12-20）：选中一个单位时出现，列出本局
+   * `state.itemTable` 里的全部物品（只读快照），每件一颗「塞」按钮 → `data-act="god-item"`。
+   * 免费、不算槽位上限（`sandbox.placeItem`）；上帝模式侧栏是"选中谁就作用于谁"的口径，
+   * 和「修士境界」那一行一样跟着选中走。
+   */
+  const itemRow =
+    !ui.pickedUnit || !s.itemTable || Object.keys(s.itemTable).length === 0
+      ? ''
+      : `<div class="god-group">
+           <span class="god-label">塞物品<span class="hint">（给「${ui.pickedUnit.name}」）</span></span>
+           <div class="chip-row">
+             ${Object.values(s.itemTable)
+               .map(
+                 (d) =>
+                   `<button class="chip" data-act="god-item" data-item="${d.id}" title="${d.summary}">＋${d.name}</button>`,
+               )
+               .join('')}
+           </div>
+         </div>`;
+
   return `
     <div class="cmd-head">
       <b>上帝模式</b>
@@ -300,6 +326,7 @@ export function godBarHtml(ui: GodUi): string {
       </div>
     </div>
     ${rankRow}
+    ${itemRow}
     ${aiActionsRow}
     ${speedRow(ui)}
     ${(() => {

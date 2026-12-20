@@ -23,6 +23,7 @@ import {
   applySpellState,
 } from './spell-statuses.ts';
 import { marksOf, marksAt } from '../marks.ts';
+import { dropItemAction, parseItemActionId, useItemAction } from '../item-actions.ts';
 import { shieldOf, breakShield, SHIELD_STATUS } from './skills/shield.ts';
 import { reviveMarkOf } from './skills/revive.ts';
 import { TI_JIE_LING_SHEN_BIND_RADIUS, HUN_DENG_RATIO } from './skills/summon.ts';
@@ -46,7 +47,7 @@ import {
 import { exchangeMana, qiAt, qiOverlayCells, qiSourceLabel, QI_MAX, stepQiField } from './qi-field.ts';
 import {
   PILLS,
-  addPill,
+  addPillIn,
   furnaceNextTo,
   payForPill,
   pillBrewProblem,
@@ -959,6 +960,11 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				note: problem ?? `还有 ${n} 颗`,
 			});
 		}
+		/*
+		 * R3 物品层 E 步：修真面板的「服用」是老路子（按丹药定义 id：`use:healing-pill`）；
+		 * 物品层自己的「激活」按钮是通用的 `use:i<uid>`（来自 `itemPackBlock`），同一颗药
+		 * 在两处都能点、效果同一个（`useItemAction` → `onUse` → `PILL_ITEMS.onUse` → `apply`）。
+		 */
 
 		// 炼丹：站在炉子旁边才列。三颗都列出来（钱不够就灰着写原因），
 		// 和炼器炉"看得见目标"同一口径。
@@ -978,6 +984,16 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return out;
 	},
 	onUnitAction: ({ state, unit, actionId }) => {
+		/*
+		 * R3 物品层 E 步：`use:i<数字>` / `drop:i<数字>` 是**核心的通用物品动作**，
+		 * 修文的 `UNIT_ACTION` 由核心在扩展之前分流到这里；这里再接一次是为了
+		 * 走 `CULTIVATION_HOOKS.onUnitAction` 直接调用的测试（单元测试不过规则层）。
+		 */
+		const coreItem = parseItemActionId(actionId);
+		if (coreItem) {
+			const err = coreItem.kind === 'use' ? useItemAction(state, unit, coreItem.uid) : dropItemAction(state, unit, coreItem.uid);
+			return err;
+		}
 		const m = /^(learn|research|abandon|forget|use|brew):(.+)$/.exec(actionId);
 		if (!m) return `认不出这个操作：${actionId}`;
 		const kind = m[1]!;
@@ -1007,7 +1023,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			const problem = pillBrewProblem(state, unit.owner, unit, pill);
 			if (problem) return problem;
 			payForPill(state, unit.owner, pill);
-			addPill(unit, pill.id);
+			addPillIn(state, unit, pill.id);
 			push(
 				state,
 				unit.owner,
@@ -1060,18 +1076,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	/*
 	 * 隐藏信息：丹药是"藏起来的实力"，敌方数不出你兜里还有几颗。
 	 *
-	 * **只抹 `custom.pills`**，别的一概不动：境界、灵力这些本来就该看得见
-	 * （面板要显示"3 期剑修"，不然连该怕谁都不知道）。buff 也不抹——
+	 * R3 物品层 E 步起丹药住在 `Unit.items`（`visible:'never'`），对手视图的
+	 * `fog.ts → redactItems` 已经逐件按 `visible` 整件抹掉——这里不再碰 `custom`。
+	 * 境界、灵力本来就该看得见（面板要显示"3 期剑修"）；buff 也不抹——
 	 * 药力是**结果**，藏不住，这正是"看得见吃了药、看不见还有几颗"的分界。
 	 *
-	 * 只对非本人调用（fog.ts 保证），所以这里不用再判 viewer。
+	 * 留这条注释而不是删字段：老存档读进来时 `custom.pills` 会被迁移搬走（v16），
+	 * 万一还有漏网的，这条钩子（不在了）也不会把别的东西动掉。
 	 */
-	redactUnit: ({ unit }) => {
-		if (!unit.custom || !('pills' in unit.custom)) return;
-		const next = { ...unit.custom };
-		delete next.pills;
-		unit.custom = next;
-	},
 	// ── 回合开始：寿元判定 + 打坐 ──────────────────
 	onTurnStart: ({ state, player, api }) => {
 		/*

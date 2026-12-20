@@ -57,7 +57,7 @@ import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { aliasExpansionIds } from './expansions.ts';
-import { itemTableFor } from './items.ts';
+import { addItem, itemTableFor } from './items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
 import { seatsOf, type AiFocus, type GameState, type PlayerId, type Unit } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
@@ -69,7 +69,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 16;
+export const CURRENT_VERSION = 17;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -241,7 +241,59 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 16,
+    what: '丹药搬进 Unit.items：custom.pills（种类 → 颗数）→ slot:"pill" 的实例（每颗一条）',
+    run: (s) => {
+      movePillsToItems(s);
+      return s;
+    },
+  },
 ];
+
+/**
+ * R3 物品层 · E 步（2026-12-20）：旧档的 `Unit.custom.pills` → `Unit.items` 里 `slot:'pill'` 的实例。
+ *
+ * 老的袋子是 `{ [pillId]: 颗数 }`（一种一颗数），新的背包是**每颗一条** `ItemInstance`：
+ * 三颗回春丹 = 三条 `{ id:'healing-pill', uid:'i1'…, slot:'pill' }`。uid 由 `state.nextItemSeq`
+ * 发（没有就从 1 起）；`state.itemTable` 先按扩展拼好，`itemDefIn` 才认得出丹药的
+ * `activate/consume`。新值优先：单位已经有 `items` 的（新档）不动，只搬 `custom.pills`。
+ * 幂等：搬完把 `custom.pills` 删掉，再跑一遍什么都不做。
+ *
+ * 和 `moveUnitRuntimeToCustom` 一样：存档文件是 `pieces` 形状时迁移看不到单位，
+ * 所以 `finishDecode` 里也调一次（`units` 已经拆出来）。
+ */
+function movePillsToItems(s: GameState): void {
+  const raw = s as unknown as { units?: unknown; pieces?: unknown };
+  const list: unknown[] = [
+    ...(Array.isArray(raw.units) ? raw.units : []),
+    ...(Array.isArray(raw.pieces) ? raw.pieces : []),
+  ];
+  const hasAny = list.some((it) => it && typeof it === 'object' && (it as Record<string, unknown>).custom
+    && typeof ((it as Record<string, unknown>).custom as Record<string, unknown>).pills === 'object');
+  if (!hasAny) return;
+  /* 先按这一局的扩展开关把物品定义表拼好（`canAddItem`/`addItem` 要看本局表里有这件） */
+  s.itemTable = itemTableFor(s.config.expansionIds ?? []);
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const u = item as Unit & Record<string, unknown>;
+    const custom = u.custom as Record<string, unknown> | undefined;
+    if (!custom || !('pills' in custom)) continue;
+    const bag = custom.pills;
+    const nextCustom = { ...custom };
+    delete nextCustom.pills;
+    u.custom = Object.keys(nextCustom).length > 0 ? nextCustom : undefined;
+    if (u.custom === undefined) delete (u as Record<string, unknown>).custom;
+    if (!bag || typeof bag !== 'object') continue;
+    for (const [id, n] of Object.entries(bag as Record<string, unknown>)) {
+      if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) continue;
+      for (let i = 0; i < Math.floor(n); i += 1) {
+        const r = addItem(s, u, id, { slot: 'pill' });
+        void r; /* 放不进（槽满/不认识）就跳过：老档的丹药数量比现在上限多也照搬不下 */
+      }
+    }
+  }
+}
 
 /**
  * R3 物品层 · A 步清污染（2026-12-20）：把旧档 `Unit` 上的 7 个具名字段搬进 `custom`。
@@ -613,6 +665,8 @@ export function finishDecode(s: GameState): GameState {
   moveUnitRuntimeToCustom(s);
   /* R3 物品层（C 步）：读档时按这一局的扩展开关把物品定义表重拼一遍（老档没有它） */
   s.itemTable = itemTableFor(s.config.expansionIds ?? []);
+  /* R3 物品层 · E 步：老档 `custom.pills` → `Unit.items`（同样要等 pieces 拆完） */
+  movePillsToItems(s);
   return migrateBridges(s);
 }
 

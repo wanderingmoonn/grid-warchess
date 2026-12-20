@@ -2052,14 +2052,28 @@ export function supplyEraAt(
   return own.reduce((a, b) => (distToCity(at, a) <= distToCity(at, b) ? a : b)).era;
 }
 
+/**
+ * 克隆状态时的预处理：`state.itemTable` 里是带 `onUse` 函数的物品定义（缓存，不是存档数据）；
+ * `structuredClone` 遇到函数会抛（R3 物品层 E 步）。克隆前摘掉，克隆后重新按扩展拼回来——
+ * 否则 `next` 上的物品动作会找不到定义。
+ */
+function withoutItemTable(s: GameState): GameState {
+  if (!('itemTable' in s)) return s;
+  const { itemTable: _drop, ...rest } = s as GameState & { itemTable?: unknown };
+  return rest as GameState;
+}
+
 export function cloneState(s: GameState): GameState {
-  return structuredClone(s);
+  const next = structuredClone(withoutItemTable(s));
+  if ('itemTable' in s) next.itemTable = itemTableFor(next.config.expansionIds);
+  return next;
 }
 
 /** 单步结算复制可写字段。兵种定义归这一局共享，地形在实际改格子时复制。 */
 function cloneActionState(s: GameState): GameState {
   const { tiles, unitTypes, boards, ...mutable } = s;
-  const next: GameState = { ...structuredClone(mutable), tiles: shareBoardTiles(tiles), unitTypes };
+  const next: GameState = { ...structuredClone(withoutItemTable(mutable as GameState)), tiles: shareBoardTiles(tiles), unitTypes };
+  if ('itemTable' in s) next.itemTable = itemTableFor(next.config.expansionIds);
   if (boards) {
     next.boards = Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...grid }]) =>
       [id, { ...structuredClone(grid), tiles: shareBoardTiles(tiles) }]));

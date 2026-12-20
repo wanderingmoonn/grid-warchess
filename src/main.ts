@@ -139,6 +139,7 @@ import {
   paintRect,
   paintTerrain,
   placeCity,
+  placeItem,
   placeUnit,
   rectH,
   rectOf,
@@ -6114,6 +6115,20 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
 
+    case 'god-item': {
+      /* R3 物品层 E 步：上帝模式「塞物品」——给当前选中单位塞一件（免费、不算槽位上限） */
+      const u = selectedUnit(state);
+      const itemId = el.dataset.item;
+      if (!u || !itemId) return;
+      const r = placeItem(state, u.id, itemId);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      godApply(r);
+      return;
+    }
+
     case 'god-clear': {
       godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
       return;
@@ -9620,6 +9635,12 @@ function godUi() {
     // 没有理由默认成另一个时代
     cityEra: godCityEra || state.config.startEra,
     pickedRank: pickedCultivatorRank(),
+    // R3 物品层 E 步：上帝模式「塞物品」给当前选中的那个单位
+    pickedUnit: (() => {
+      const u = selectedUnit(state);
+      if (!u) return null;
+      return { id: u.id, name: state.unitTypes[u.type]?.name ?? u.type };
+    })(),
     running: godRunning,
     round: godRound,
     result: godResult,

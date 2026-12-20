@@ -9,23 +9,25 @@
  *    所以服用永远作用于**自己**——这条让 `UNIT_ACTION` 不用带坐标，
  *    核心的动作通路一个字都不用改。
  * 2. **丹药是隐藏信息。** 对手看得见你身上的 buff（药力藏不住），
- *    但数不出你兜里还有几颗（那是底牌）。数量存在 `custom.pills`，
- *    由实现在 `hooks.ts` 里的 `redactUnit` 在视图层抹掉（见 fog.ts）。
+ *    但数不出你兜里还有几颗（那是底牌）。R3 物品层（2026-12-20 E 步）起
+ *    数量存在 `Unit.items`（`slot:'pill'`、`visible:'never'`），对手视图里
+ *    整件抹掉（`fog.ts` 的 `redactUnit` → `redactItems` 按 `visible` 裁）。
  * 3. **携带是消耗品，不是能力。** 所以它比法术位宽松、也更容易失去：
  *    人死了药就没了（`custom` 跟着单位对象走，零代码），
  *    想补货就得回炼丹炉旁边站着炼。
  *
- * ── 为什么存 `custom.pills` 而不新开字段 ─────────────────────
+ * ── 存哪（R3 物品层 E 步）──────────────────────────────────────
  *
- * `Unit.custom` 就是为这种"扩展自己的沙盒数据"准备的，`custom.exp / rank /
- * mana / manaMax` 已经是四个先例。存档是整体 `JSON.stringify`，老存档读出来
- * 就是 `undefined`，语义正好是"身上没药"——零迁移。
+ * 丹药 = `Unit.items` 里 `slot:'pill'` 的实例（`ItemDef` 在 `PILL_ITEMS`，
+ * 带 `onUse` 钩子）。`pillsOf/addPill/takePill` 保留函数名与签名，内部走物品层，
+ * 调用方一个字不用动。老存档里的 `custom.pills` 由 `save-migrate` v16 搬进 `Unit.items`。
  *
  * ⚠️ 红线：本文件不许 import `../rules.ts` / `../auras.ts`（初始化链会成环，
  * 原因见 skills/sky-step.ts 顶部）。血量上限用 progression 的 `getMaxHp`，
  * 它和规则层的 `maxHpOf` 是同一个式子。
  */
-import type { GameState, PlayerId, Unit } from '../types.ts';
+import type { GameState, ItemDef, PlayerId, Unit } from '../types.ts';
+import { addItem, itemsOf, removeItem } from '../items.ts';
 import { distBetweenUnits } from '../query.ts';
 import { GOLD, addRes, resOf } from '../resources.ts';
 import { getMaxHp, getRank } from './progression.ts';
@@ -67,6 +69,9 @@ export interface PillDef {
    * 实际效果。返回一句战报；返回 `null` 表示"这一颗不该吃"
    * （满血、满灵力）——调用方已经用 `pillUseProblem` 拦过一次，
    * 走到这里还返回 null 只可能是状态在两次判定之间变了。
+   *
+   * R3 物品层 E 步：同一个函数就是 `ItemDef.onUse` 钩子（`PILL_ITEMS` 里引用），
+   * 不用再写第二份。**不写函数字段进存档**——定义跟着扩展走。
    */
   apply: (s: GameState, u: Unit) => string | null;
 }
@@ -137,44 +142,104 @@ export function pillCarryCap(u: Unit): number {
   return PILL_CARRY_BASE + Math.floor(Math.max(0, getRank(u)) / 2);
 }
 
-/** 身上的袋子。永远返回一份新对象，随便改不影响真实数据 */
+/** 背包里 `slot:'pill'` 的实例（R3 物品层 E 步起丹药住在 `Unit.items`） */
+function pillInstancesOf(u: Unit) {
+  return itemsOf(u).filter((it) => it.slot === 'pill');
+}
+
+/** 身上的袋子（种类 → 颗数）。永远返回一份新对象，随便改不影响真实数据 */
 export function pillsOf(u: Unit): Record<string, number> {
-  const raw = u.custom?.pills;
-  if (!raw || typeof raw !== 'object') return {};
   const out: Record<string, number> = {};
-  for (const [id, n] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof n === 'number' && Number.isFinite(n) && n > 0) out[id] = Math.floor(n);
-  }
+  for (const it of pillInstancesOf(u)) out[it.id] = (out[it.id] ?? 0) + 1;
   return out;
 }
 
 /** 一共背了几颗（上限按"颗数"算，不按种类） */
 export function pillCountOf(u: Unit): number {
-  return Object.values(pillsOf(u)).reduce((n, x) => n + x, 0);
+  return pillInstancesOf(u).length;
 }
 
-function writePills(u: Unit, bag: Record<string, number>): void {
-  const next: Record<string, number> = {};
-  for (const [id, n] of Object.entries(bag)) if (n > 0) next[id] = n;
-  u.custom = { ...(u.custom ?? {}), pills: next };
-}
-
-/** 往身上装一颗。背包满了返回 false */
+/**
+ * 往身上装一颗。背包满了返回 false。
+ *
+ * R3 物品层 E 步：走 `items.addItem`（槽位 `pill`，上限由 `Expansion.slots` 的
+ * `pill` 槽 = `pillCarryCap` 给）。定义要能在本局表里查到（`s.itemTable`）；
+ * 直接调要传 `s`，老签名只有 `u` 的调用方改成传 `s`——见下方重载。
+ */
 export function addPill(u: Unit, id: string): boolean {
-  if (pillCountOf(u) >= pillCarryCap(u)) return false;
-  const bag = pillsOf(u);
-  bag[id] = (bag[id] ?? 0) + 1;
-  writePills(u, bag);
+  return addPillIn(undefined, u, id);
+}
+
+/**
+ * 带 `s` 的版本：走 `items.addItem` 的正规路径（会看 `s.itemTable`：扩展没开就不让放）。
+ *
+ * 规则层（`hooks.ts` 炼丹）用这个；老调用方（测试里 `addPill(qi, id)`）没有 `s`
+ * 仍然是放得进的——只要总数没超过 `pillCarryCap`。
+ */
+export function addPillIn(s: GameState | undefined, u: Unit, id: string): boolean {
+  const cap = pillCarryCap(u);
+  if (s) {
+    /*
+     * 正规路径（炼丹）：先判"颗数上限"（和原来一个口径：按颗数，不按种类），
+     * 再走 `items.addItem`（槽位 `pill`、uid 发号、本局表都在那边）。
+     * 不直接用 `canAddItem` 判上限：它按 `slot:'pill'` 的**实例数**算，是一个口径的近似；
+     * 丹药的规则是 `pillCarryCap`（`3 + ⌊境界/2⌋`），这里以它为准。
+     */
+    if (pillCountOf(u) >= cap) return false;
+    const r = addItem(s, u, id, { slot: 'pill' });
+    return typeof r !== 'string';
+  }
+  if (pillCountOf(u) >= cap) return false;
+  /* 没有 s（老调用方：测试里 `addPill(qi, id)`）：uid 走物品层同一个发号器。
+   * 假状态要带够 `addItem` 会读的字段（`unitTypes`：查槽位类型；`config.expansionIds`）——
+   * 上限前面自己判过了，这里只让它别抛。 */
+  const fake = {
+    nextItemSeq: (u as unknown as { __pillSeq?: number }).__pillSeq ?? 1,
+    unitTypes: { [u.type]: { id: u.type, slots: { pill: cap } } },
+    config: { expansionIds: [] as string[] },
+  } as unknown as GameState;
+  const r = addItem(fake, u, id, { slot: 'pill' });
+  if (typeof r === 'string') return false;
+  (u as unknown as { __pillSeq?: number }).__pillSeq = fake.nextItemSeq;
   return true;
 }
 
 /** 从身上拿掉一颗。没有返回 false */
 export function takePill(u: Unit, id: string): boolean {
-  const bag = pillsOf(u);
-  if ((bag[id] ?? 0) <= 0) return false;
-  bag[id] -= 1;
-  writePills(u, bag);
-  return true;
+  const inst = pillInstancesOf(u).find((it) => it.id === id);
+  if (!inst) return false;
+  return removeItem(u, inst.uid);
+}
+
+/**
+ * 丹药的 `ItemDef`（R3 物品层 E 步；挂到修真扩展的 `Expansion.items`）。
+ *
+ * 同一种丹药在背包里是**每颗一个实例**（`left` 不写、`on` 不写）：能背三颗回春丹
+ * 就是三条 `i1/i2/i3`。`activate:'active'` 表示要点一下才生效（吃），
+ * `visible:'never'` 表示对手视图里整件抹掉（原来的 `custom.pills` 隐藏）。
+ * 效果走 `onUse` 钩子（= 原来的 `apply`），不写进存档。
+ */
+function pillItem(p: PillDef): ItemDef {
+  return {
+    id: p.id,
+    name: p.name,
+    summary: p.summary,
+    owner: 'cultivation',
+    slot: 'pill',
+    activate: 'active',
+    visible: 'never',
+    consume: true,
+    onDropOnDeath: false,
+    onUse: (s, u) => p.apply(s, u),
+  };
+}
+
+/** 丹药的物品定义（`Expansion.items` 引用它们） */
+export const PILL_ITEMS: ItemDef[] = PILLS.map(pillItem);
+
+/** 按 id 查丹药的物品定义（`PILL_ITEMS` 按列表查太慢/易错；`s.itemTable` 里可能是克隆过的副本） */
+export function pillItemDefOf(id: string): ItemDef | undefined {
+  return PILL_ITEMS.find((d) => d.id === id);
 }
 
 // ── 炼丹炉 ────────────────────────────────────────

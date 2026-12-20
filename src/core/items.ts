@@ -28,6 +28,7 @@
  * 类型只 `import type`，和 `marks.ts` 同一个写法。
  */
 import type { GameState, ItemDef, ItemInstance, SlotDef, Unit } from './types.ts';
+import { godFreeItem } from './types.ts';
 import { enabledExpansionIds, EXPANSIONS } from './expansions.ts';
 
 /** 默认槽位：每个单位都有 3 格通用的「装备/携带」格（远征 3 格的来源） */
@@ -43,10 +44,21 @@ const defs = new Map<string, ItemDef>();
 /** 登记一种物品。同 id 重复登记：后来的覆盖（测试里临时挂假物品用得上） */
 export function registerItem(def: ItemDef): void {
   defs.set(def.id, def);
+  /* 放进某个扩展的 `Expansion.items` 里也登记一次（定义表全量可查；本局表仍按启用来） */
+  for (const e of EXPANSIONS) {
+    if (!Array.isArray(e.items)) continue;
+    for (const d of e.items) if (d.id === def.id) defs.set(def.id, d);
+    for (const r of e.subRules ?? []) for (const d of r.items ?? []) if (d.id === def.id) defs.set(def.id, d);
+  }
 }
 
 export function itemDefOf(id: string): ItemDef | undefined {
-  return defs.get(id);
+  const reg = defs.get(id);
+  if (reg) return reg;
+  for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])]) {
+    for (const d of e.items ?? []) if (d.id === id) return d;
+  }
+  return undefined;
 }
 
 export function allItemDefs(): ItemDef[] {
@@ -200,7 +212,8 @@ export function canAddItem(s: GameState, u: Unit, def: ItemDef): string | null {
   if (s.itemTable && !Object.hasOwn(s.itemTable, def.id)) return `本局没有「${def.name}」（扩展没开）`;
   const cap = slotCapOf(s, u, def.slot);
   if (cap <= 0) return `${s.unitTypes[u.type]?.name ?? u.type}没有「${def.slot}」这类槽`;
-  if (slotUsedOf(u, def.slot) >= cap) {
+  /* 上帝模式塞物品（`godFreeItem`）：槽位类型仍要认（cap>0 已经过了），但**不算上限** */
+  if (!godFreeItem(s) && slotUsedOf(u, def.slot) >= cap) {
     return `「${def.slot}」槽满了（${slotUsedOf(u, def.slot)} / ${cap}）`;
   }
   return null;
@@ -247,7 +260,9 @@ export function addItem(
     ...(extra.on !== undefined ? { on: extra.on } : {}),
   };
   u.items = [...itemsOf(u), item];
-  return item;
+  /* 返回**背包里那一条**的引用（不是上面这个临时对象）：数组被整体替换/克隆之后，
+   * 调用方拿旧对象去改（`inst.left -= 1`）就白改了——D 步的 `useItemAction` 踩过（2026-12-20 E 步）。 */
+  return u.items[u.items.length - 1]!;
 }
 
 /** 从单位背包里拿掉一件。拿不到返回 false */
