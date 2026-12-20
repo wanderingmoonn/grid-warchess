@@ -167,3 +167,6 @@
 - 2026-12-20 补：**溅射伤城**（作者拍板「所有单位的溅射都伤城」）：`splashVictims` 把覆盖到的敌方活跃城市也当溅射对象（半伤比例同单位）；`doAttack` / 反应射击 / `doSiege` 的溅射循环里城市走 `hurtCity`（城墙扣耐久），不走 `hurtUnit`/`killUnit`；攻城本身排除被攻那座城（`excludeIds: [city.id]`）。规则书「溅射」节同步加了一句。
 - 2026-12-20 补：**光环适配 n×n**：核心数值光环（`auras.ts` 全部）本来就用 `distBetweenUnits`（矩形最近边）→ 3×3 从整个身体外缘起算；恐怖老人「衰朽光环」和「捕猎」原来自写 `|dx|+|dy|`（按锚点），已改成 `distBetweenUnits`。海鳗自己的两个光环用 `distBetweenUnits`。
 - 2026-12-20 补：**海鳗 AI 先走再打**（`approachAndAttack`）：引擎里攻击同时置 `moved`（只能先走再打），所以 AI 给出 `[MOVE, ATTACK]` 序列：先站到「打完能栖息的水域」或「能打到的最近落点」再打；`query.canStrikeOf`（rules 注入 `canStrike`）判「真能打到」。
+- 2026-12-20 晚 ①：**栖息优先走位**（AI 平时）：这一回合能走到「3×3 全在水里」的落点就直接选它（`inHabitatWaterAt`），不再只给「离目标锚点最近的一步」而被废墟/城格吸引。测试 E16。
+- 2026-12-20 晚 ②：**栖息休息不主动攻击**（作者）：栖息时谁靠近都不攻击（只有引擎自带反击）；觅食计时改为**按轮 `s.round`**（`eel:forageRound` = 到期轮，随机 10~20 轮才开一次觅食；旧字段 `eel:forageLeft` 的语义从「自己几个回合」改成「到期轮」）。测试 E15。
+- 2026-12-20 晚 ③：**记忆修改光环新建的阵营**打 `seat.custom['eel:newSeat'] = true`（`EEL_NEW_SEAT_KEY`）；`pruneMemorySeats` 把「带这个标记 + 没存活单位」的席位清掉（`onUnitKilled` 里和 `settleEelAuras` 各调一次；走 `api.removeSeat` → rules.removeSeat）。测试 E14；接管层挡住主 AI 的测试 E17。

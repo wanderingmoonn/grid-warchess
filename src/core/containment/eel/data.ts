@@ -31,7 +31,11 @@ export const EEL_AURA_RADIUS = 3;
 /** custom 键：恐惧光环封住攻击（值 = 当前行动序号） */
 export const EEL_FEAR_SEAL_KEY = 'eel:fearSealedTurn';
 
-/** 觅食间隔（作者定：10~20 回合随机一次） */
+/**
+ * 觅食间隔（作者 2026-12-20 明确：**按轮 `s.round` 算、不是行动序号 `s.turn`**）：
+ * 每 10~20 轮（一圈 = 所有席位各走一次）才随机觅食一次；平时在栖息地里休息、
+ * 谁靠近都不主动攻击。
+ */
 export const EEL_FORAGE_MIN = 10;
 export const EEL_FORAGE_MAX = 20;
 /** 每次觅食要击杀的单位数（作者定：3） */

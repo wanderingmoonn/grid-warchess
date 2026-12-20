@@ -32,6 +32,9 @@ export {
   settleFearAura,
   isContainmentSeat,
   EEL_ORIGIN_KEY,
+  EEL_NEW_SEAT_KEY,
+  isEelMemorySeat,
+  pruneMemorySeats,
 } from './auras.ts';
 export { eelFullySubmerged, refreshEelLayer } from './stratum.ts';
 export {

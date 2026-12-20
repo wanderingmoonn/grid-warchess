@@ -16,13 +16,18 @@ import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
 import { nextRandom } from '../../rng.ts';
 import { EEL, EEL_AMPHIBIOUS, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN, EEL_FEAR_SEAL_KEY } from './data.ts';
-import { settleEelAuras } from './auras.ts';
+import { settleEelAuras, pruneMemorySeats } from './auras.ts';
 import { refreshEelLayer, refreshDynamicLayers } from './stratum.ts';
 import { injectDynamicLayerRefresh } from '../common/stratum-hook.ts';
 
-/** custom 键：下一次觅食还剩几个「海鳗自己的回合」 */
-export const EEL_FORAGE_KEY = 'eel:forageLeft';
-/** custom 键：剩余还要觅食击杀几个 */
+/**
+ * custom 键：下一次觅食的**轮**（`s.round`，走完一圈才 +1）——2026-12-20 作者：
+ * 「休息时间应该很长（随机 10~20 回合，这里的回合是 round 不是 turn）」。
+ * 存「到期轮」而不是倒计时：轮只在海鳗自己的回合前后才会变，两席位交替时
+ * 存到期轮天然按圈算，不会被行动次数（turn）快一倍。
+ */
+export const EEL_FORAGE_KEY = 'eel:forageRound';
+/** custom 键：剩余还要觅食击杀几个（> 0 = 正在觅食，AI 才会主动猎杀） */
 export const EEL_FORAGE_LEFT_KEY = 'eel:forageQuota';
 
 /**
@@ -72,7 +77,7 @@ function spotForEel(s: GameState, victim: Unit, canStand: (s: GameState, board: 
 export function settleEelTurnStart(c: {
   state: GameState;
   player: PlayerId;
-  api: Pick<import('../../ability-hooks.ts').AbilityApi, 'convert' | 'addSeat' | 'pushLog'>;
+  api: Pick<import('../../ability-hooks.ts').AbilityApi, 'convert' | 'addSeat' | 'removeSeat' | 'pushLog'>;
   canStand?: (s: GameState, board: string, x: number, y: number, type: string) => boolean;
 }): void {
   const { state, player, api } = c;
@@ -91,22 +96,21 @@ export function settleEelTurnStart(c: {
       delete rest[EEL_FEAR_SEAL_KEY];
       u.custom = rest;
     }
-    // 5) 觅食计时
-    const left = u.custom?.[EEL_FORAGE_KEY];
-    if (typeof left !== 'number') {
-      u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: randomInt(state, EEL_FORAGE_MIN, EEL_FORAGE_MAX) };
-    } else {
-      const next = left - 1;
-      if (next <= 0) {
-        u.custom = {
-          ...(u.custom ?? {}),
-          [EEL_FORAGE_KEY]: randomInt(state, EEL_FORAGE_MIN, EEL_FORAGE_MAX),
-          [EEL_FORAGE_LEFT_KEY]: EEL_FEEDING_KILLS,
-        };
-        api.pushLog(state, player, '巨型海鳗开始觅食。', true);
-      } else {
-        u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: next };
-      }
+    // 5) 觅食计时（**按轮 s.round 算**，不是行动序号 s.turn —— 作者 2026-12-20）
+    //    `eel:forageRound` 记「下一次觅食的轮」；到这一轮（round >= 到期轮）就开一次觅食。
+    const roundNow = state.round ?? 1;
+    const due = u.custom?.[EEL_FORAGE_KEY];
+    const quotaLeft = Number(u.custom?.[EEL_FORAGE_LEFT_KEY] ?? 0);
+    if (typeof due !== 'number') {
+      // 刚出场 / 老存档：排一次未来的觅食（10~20 轮后）
+      u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: roundNow + randomInt(state, EEL_FORAGE_MIN, EEL_FORAGE_MAX) };
+    } else if (roundNow >= due && quotaLeft <= 0) {
+      u.custom = {
+        ...(u.custom ?? {}),
+        [EEL_FORAGE_KEY]: roundNow + randomInt(state, EEL_FORAGE_MIN, EEL_FORAGE_MAX),
+        [EEL_FORAGE_LEFT_KEY]: EEL_FEEDING_KILLS,
+      };
+      api.pushLog(state, player, '巨型海鳗开始觅食。', true);
     }
   }
   // 4) 光环（记忆修改 + 恐惧）
@@ -116,6 +120,7 @@ export function settleEelTurnStart(c: {
     api: {
       convert: api.convert,
       addSeat: (s, init) => api.addSeat(s, init),
+      removeSeat: (s, id) => api.removeSeat(s, id),
       pushLog: api.pushLog,
     },
   });
@@ -180,7 +185,8 @@ export const EEL_HOOKS: ExpansionHooks = {
     const u = c.unit;
     if (u.type !== EEL) return;
     if (typeof u.custom?.[EEL_FORAGE_KEY] !== 'number') {
-      u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: randomInt(c.state, EEL_FORAGE_MIN, EEL_FORAGE_MAX) };
+      const roundNow = c.state.round ?? 1;
+      u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: roundNow + randomInt(c.state, EEL_FORAGE_MIN, EEL_FORAGE_MAX) };
     }
     // 出场就按落点切层（上帝模式/关卡摆在水里 → 立刻是水下层，不用等回合开始）
     refreshEelLayer(c.state, u);
@@ -195,6 +201,8 @@ export const EEL_HOOKS: ExpansionHooks = {
   },
   onUnitKilled: (c) => {
     reviveEel({ state: c.state, victim: c.victim, api: c.api });
+    // 2026-12-20 作者：记忆修改光环新建的阵营里单位死光 → 把空阵营清掉
+    pruneMemorySeats(c.state, (s, id) => c.api.removeSeat(s, id));
   },
   canCommand: ({ unit }) => fearSealReason(unit),
 };

@@ -25,6 +25,33 @@ import { EEL, EEL_AURA_RADIUS, EEL_FEAR_SEAL_KEY } from './data.ts';
 /** custom 键：被改过阵营的单位记下「原本来自哪个阵营」 */
 export const EEL_ORIGIN_KEY = 'eel:originOwner';
 
+/**
+ * 席位 custom 键（2026-12-20 作者）：记忆修改光环**新建**的阵营打上
+ * `seat.custom['eel:newSeat'] = true` —— 这种阵营存在只是为了收容被改记忆的单位，
+ * 里面的单位死光后就把这个空阵营从 `s.seats` 里清掉（`pruneMemorySeats`）。
+ */
+export const EEL_NEW_SEAT_KEY = 'eel:newSeat';
+
+/** 这个席位是不是记忆修改光环新建出来的阵营 */
+export function isEelMemorySeat(s: GameState, seat: PlayerId): boolean {
+  return s.seats?.find((x) => x.id === seat)?.custom?.[EEL_NEW_SEAT_KEY] === true;
+}
+
+/**
+ * 清理记忆修改光环新建、但**已无任何存活单位**的空阵营（2026-12-20 作者）。
+ * 只清带 `eel:newSeat` 标记的席位；开局的 A/B…、收容物席位、别人中途加的席位都不动。
+ * 返回被清掉的席位 id 列表。
+ */
+export function pruneMemorySeats(s: GameState, removeSeat: (s: GameState, id: PlayerId) => void): PlayerId[] {
+  const held = new Set<PlayerId>();
+  for (const u of s.units) if (u.hp > 0 && u.owner) held.add(u.owner);
+  const dead = (s.seats ?? [])
+    .filter((st) => st.custom?.[EEL_NEW_SEAT_KEY] === true && !held.has(st.id))
+    .map((st) => st.id);
+  for (const id of dead) removeSeat(s, id);
+  return dead;
+}
+
 /** 从 s.seed 派生一个 [0,1) 随机数，并把新种子写回 s.seed */
 function roll(s: GameState): number {
   const r = nextRandom(s.seed >>> 0);
@@ -94,7 +121,7 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
       const id = freshSeatId(s);
       if (id) {
         try {
-          api.addSeat(s, { id, controller: { kind: 'ai' }, team: id, name: `新阵营${id}` });
+          api.addSeat(s, { id, controller: { kind: 'ai' }, team: id, name: `新阵营${id}`, custom: { [EEL_NEW_SEAT_KEY]: true } });
           nextOwner = id;
         } catch {
           nextOwner = null;
@@ -169,12 +196,15 @@ export function settleEelAuras(c: {
   api: {
     convert: (s: GameState, u: Unit, owner: PlayerId, text?: string) => void;
     addSeat: (s: GameState, init: import('../../types.ts').SeatInit) => { seat: PlayerId };
+    removeSeat: (s: GameState, id: PlayerId) => void;
     pushLog: (s: GameState, p: PlayerId, text: string, open?: boolean) => void;
   };
 }): { changed: number; fled: number } {
   const { state, player, api } = c;
   let changed = 0;
   let fled = 0;
+  // 清理上一轮之后空掉的新阵营（记忆修改光环新建的那批）
+  pruneMemorySeats(state, (s, id) => api.removeSeat(s, id));
   const eels = state.units.filter((u) => u.type === EEL && u.hp > 0 && u.owner === player);
   for (const eel of eels) {
     changed += settleMemoryAura(state, eel, api);

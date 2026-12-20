@@ -301,6 +301,13 @@ export interface AbilityApi {
    * 幂等；已有结果记在 `custom['containment:seat']`。
    */
   adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string): PlayerId | null;
+  /**
+   * 把一个席位从这一局**拿掉**（2026-12-20，给海鳗记忆修改光环清理空的新阵营用）。
+   *
+   * 和 rules 的 `removeSeat` 同一条规则：只从 `s.seats` 里删 + 刷新记忆，
+   * 不动单位/城（调用方要先确认它们都没了）。开局的 A/B… 和收容物席位不该被清。
+   */
+  removeSeat(s: GameState, id: PlayerId): void;
 }
 
 /**

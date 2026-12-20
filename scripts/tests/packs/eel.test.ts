@@ -10,6 +10,8 @@ import { refreshMemory, attacksPerTurn, applyAction, abilityApi, addSeat, movePo
 import { footprintOf, tilesOfUnit, coversTile, distBetweenUnits } from '../../../src/core/query.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { aiNextAction } from '../../../src/core/ai.ts';
+import { primeUnitClaims, claimedIdleIds } from '../../../src/core/unit-ai-turn.ts';
 import { placeUnit } from '../../../src/core/sandbox.ts';
 import {
   EEL,
@@ -18,6 +20,7 @@ import {
   EEL_ORIGIN_KEY,
   EEL_FEAR_SEAL_KEY,
   EEL_FORAGE_LEFT_KEY,
+  EEL_FORAGE_KEY,
   EEL_AURA_RADIUS,
   EEL_ABILITIES,
   settleEelTurnStart,
@@ -29,6 +32,9 @@ import {
   bestEelWater,
   reviveEel,
   rememberEelState,
+  EEL_NEW_SEAT_KEY,
+  isEelMemorySeat,
+  pruneMemorySeats,
 } from '../../../src/core/containment/eel/index.ts';
 
 function flat(extra = {}) {
@@ -407,6 +413,130 @@ function run() {
     const r = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: guard.id });
     assert.equal(r.ok, true, r.ok ? '' : r.reason);
     assert.ok(r.ok && r.state.cities[0].hp < 500, `溅射盖到的城应掉墙耐久（现 hp=${r.ok ? r.state.cities[0].hp : '?'}）`);
+  });
+
+  test('E14 记忆修改光环新建的阵营打 custom 标记；里面单位死光后空阵营被清掉', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 10, 10);
+    toEelSeat(s, eel);
+    // 光环里放 1 个兵（A 的）；多试几个种子，直到抽中「新建阵营」那一份
+    let newSeat: string | null = null;
+    let unitId = '';
+    for (let seed = 1; seed <= 200 && !newSeat; seed += 1) {
+      const s2 = structuredClone(s);
+      s2.units = s2.units.filter((u) => u.type === EEL);
+      const fresh = place2(s2, 'A', 'militia', 9, 9);
+      s2.seed = seed * 104729;
+      const eel2 = s2.units.find((u) => u.type === EEL)!;
+      settleMemoryAura(s2, eel2, { convert: abilityApi.convert, addSeat: abilityApi.addSeat });
+      const moved = s2.units.find((u) => u.id === fresh.id)!;
+      if (moved.owner !== 'A') {
+        newSeat = moved.owner;
+        unitId = moved.id;
+        // 新阵营的席位带 `eel:newSeat` 标记
+        assert.equal(isEelMemorySeat(s2, moved.owner), true, '新建的阵营打上 eel:newSeat 标记');
+        const st = s2.seats?.find((x) => x.id === moved.owner);
+        assert.equal(st?.custom?.[EEL_NEW_SEAT_KEY], true, '席位 custom 里带着标记');
+        // 开局的 A/B 不打这个标记
+        assert.equal(isEelMemorySeat(s2, 'A'), false, '开局的 A 不是新阵营');
+        // 清空这个新阵营的单位 → 空阵营被清掉
+        s2.units = s2.units.filter((u) => u.id !== unitId);
+        const gone = pruneMemorySeats(s2, (st, id) => abilityApi.removeSeat(st, id));
+        assert.ok(gone.includes(newSeat), '死光的空阵营被列进清理名单');
+        assert.equal(s2.seats?.some((x) => x.id === newSeat), false, '空阵营已从席位表里拿掉');
+        assert.ok(s2.seats?.some((x) => x.id === 'A'), '开局的 A 席还在');
+      }
+    }
+    assert.ok(newSeat, '多组种子下能抽中「新建阵营」');
+  });
+
+  test('E15 栖息休息：在水里栖息时谁靠近都不主动攻击（有敌人贴近也不动）；觅食计时按轮（round）10~20 轮', () => {
+    const s = flat();
+    fillWater(s, 2, 2, 6, 6, 'water');
+    const eel = place2(s, '@giant-eel', EEL, 3, 3);
+    toEelSeat(s, eel);
+    // 敌人贴身站着（在光环里、在射程里）
+    const foe = place2(s, 'A', 'militia', 7, 4);
+    rememberEelState(s);
+    const claim = unitAiClaimsOf({
+      view: s, unit: eel, def: s.unitTypes[EEL], api: abilityApi, own: [], rejected: new Set(),
+      foes: [foe], allies: [], visible: new Set(),
+    });
+    assert.ok(claim, '有 claim');
+    assert.equal(claim.actions.length, 0, '栖息时谁靠近都不主动攻击（不追不打）');
+    // 觅食计时记的是「到期轮」，按 s.round 算，不是按行动序号 s.turn
+    const s2 = flat();
+    const e2 = place2(s2, '@giant-eel', EEL, 8, 8);
+    toEelSeat(s2, e2);
+    s2.round = 3; s2.turn = 30;
+    settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
+    const due = e2.custom?.[EEL_FORAGE_KEY];
+    assert.equal(typeof due, 'number', '记下到期轮');
+    assert.ok(due >= 3 + 10 && due <= 3 + 20, `到期轮在 10~20 轮后（现 ${due}，开局 round=3）`);
+    // 过了 10 轮（round 13）也不算早于 10 轮就觅食：before due 不触发
+    s2.round = due - 1;
+    settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
+    assert.equal(e2.custom?.[EEL_FORAGE_LEFT_KEY], undefined, '还没到到期轮不开始觅食');
+    // 到/过到期轮才开觅食
+    s2.round = due;
+    settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
+    assert.equal(e2.custom?.[EEL_FORAGE_LEFT_KEY], 3, '到期轮开始觅食（配额 3）');
+  });
+
+  test('E16 栖息走位：沿岸/废墟旁的海鳗这一回合能走进水里时，选水里的落点而不是废墟/城格', () => {
+    const s = flat();
+    // 一片 5×5 水在 (8,8)..(12,12)
+    fillWater(s, 8, 8, 5, 5, 'water');
+    // 水边一块废墟（城格 + ruined 城）：废墟格不属于水
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) s.tiles[(8 + dy) * s.w + (8 + dx)].terrain = 'city';
+    s.cities.push({ id: 'r1', owner: null, x: 8, y: 8, size: 2, hp: 0, maxHp: 200, armor: 2, era: 1, ruined: true } as never);
+    // 海鳗在废墟左边（锚点 5,8 → 3×3 占 x∈[5,7] y∈[8,10]，紧贴废墟）
+    const eel = place2(s, '@giant-eel', EEL, 5, 8);
+    toEelSeat(s, eel);
+    rememberEelState(s);
+    const claim = unitAiClaimsOf({
+      view: s, unit: eel, def: s.unitTypes[EEL], api: abilityApi, own: [], rejected: new Set(),
+      foes: [], allies: [], visible: new Set(),
+    });
+    assert.ok(claim, '有 claim');
+    // 这一回合能不能走进水里？能的话动作必须是 MOVE 到「3×3 全在水里」的落点
+    const reach = searchMovement(s, eel);
+    let canEnterWater = false;
+    for (const i of reach.keys()) {
+      const x = i % s.w, y = Math.floor(i / s.w);
+      let all = true;
+      for (let dy = 0; dy < 3 && all; dy += 1) for (let dx = 0; dx < 3; dx += 1) {
+        const t = s.tiles[(y + dy) * s.w + (x + dx)];
+        if (!t || (t.terrain !== 'water' && t.terrain !== 'deep')) { all = false; break; }
+      }
+      if (all) { canEnterWater = true; break; }
+    }
+    const move = claim.actions.find((a) => a.type === 'MOVE');
+    assert.ok(move, `能进水时应当给出移动到水域的动作（现 ${JSON.stringify(claim.actions)}）`);
+    assert.equal(canEnterWater, true, '这一回合确实能走进水里');
+    // 落点 3×3 必须全是水（不能是废墟格）
+    for (let dy = 0; dy < 3; dy += 1) for (let dx = 0; dx < 3; dx += 1) {
+      const t = s.tiles[(move.y + dy) * s.w + (move.x + dx)];
+      assert.ok(t && (t.terrain === 'water' || t.terrain === 'deep'), `落点 (${move.x},${move.y}) 的 3×3 应全在水里，实际 (${move.x + dx},${move.y + dy})=${t?.terrain}`);
+    }
+  });
+
+  test('E17 主 AI 也管不到海鳗：接管层把它从总指挥候选里剔掉（海鳗席位跑 AI 时只走自己的单兵 AI）', () => {
+    const s = flat();
+    fillWater(s, 2, 2, 6, 6, 'water');
+    const eel = place2(s, '@giant-eel', EEL, 8, 12);
+    toEelSeat(s, eel);
+    s.current = eel.owner;
+    rememberEelState(s);
+    primeUnitClaims(s);
+    const idle = claimedIdleIds(s);
+    assert.equal(idle.has(eel.id), true, '海鳗被单兵 AI 接管');
+    // 总指挥（v1）给这一席的第一个动作只能是接管层的动作，不是它自己派的
+    const act = aiNextAction(s, new Set());
+    if (act) {
+      assert.equal((act as { unitId?: string }).unitId, eel.id, '只可能动海鳗');
+      assert.equal(act.type, 'MOVE', '朝向水域的一步');
+    }
   });
 
   test('E9 海鳗数据在收容包：能力定义齐全（三个海鳗能力 + 超感知）', () => {

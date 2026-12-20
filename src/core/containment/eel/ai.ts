@@ -242,6 +242,15 @@ function atWater(eel: Unit, water: EelWater): boolean {
   return eel.x === water.x && eel.y === water.y;
 }
 
+/**
+ * (x,y) 锚点处 3×3 是否落在「能装下 3×3 的水域」里（= 9 格全是水/深水）。
+ * 这正是 `bestEelWater` 选栖息地的条件；海鳗在岸上/废墟上走位时用它判「会不会
+ * 一脚踏进水里栖息」——栖息时**不攻城、不踩废墟**（废墟格不是水，进了就是丢栖息）。
+ */
+function inHabitatWaterAt(s: import('../../types.ts').GameState, eel: Unit, x: number, y: number): boolean {
+  return alreadyInWaterAt(s, eel, x, y);
+}
+
 /** 锚点在 (ax,ay) 时 3×3 是否全在水/深水里 */
 function alreadyInWaterAt(s: import('../../types.ts').GameState, eel: Unit, ax: number, ay: number): boolean {
   const board = boardIdOf(eel);
@@ -309,7 +318,11 @@ export const EEL_AI: UnitAiProfile = {
       return approachAndAttack(c, nearest, real, realMe, null, `巨型海鳗：狂暴，杀视野内的 ${nearest.type}`);
     }
 
-    // 1）觅食：击杀视野内最近的 3 个非建筑单位（配额 > 0）
+    /*
+     * 1）觅食：只在**觅食期**（配额 > 0，每 10~20 轮才开一次，见 hooks）主动猎杀视野内
+     *    最近的 3 个非建筑单位。2026-12-20 作者：**平时栖息休息时谁靠近都不主动攻击**
+     *    （挨打只有引擎自带的反击，不是这里主动去杀）。
+     */
     const quota = Number(realMe.custom?.[EEL_FORAGE_LEFT_KEY] ?? 0);
     if (quota > 0) {
       const targets = visibleUnits(real, realMe, vis).filter((u) => u.owner !== realMe.owner);
@@ -319,17 +332,35 @@ export const EEL_AI: UnitAiProfile = {
       }
     }
 
-    // 2）平时：已经在能装下 3×3 的水域里 → 栖息（不动、不主动攻击）
+    // 2）平时：已经在能装下 3×3 的水域里 → 栖息（**谁靠近都不动、不主动攻击**）
     if (alreadyInWater(real, realMe)) {
       return { claim: { actions: [], reason: '巨型海鳗：在水域栖息' } };
     }
 
-    // 3）走向最大水域；路上有挡路的先打
+    // 3）走向最大水域；路上有挡路的先打（能打到就顺手打掉）
     const blocker = blockerOnPath(real, realMe, water);
     if (blocker && canHit(real, realMe, blocker)) {
       return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: blocker.id } as Action], reason: `巨型海鳗：清掉挡路的 ${blocker.type}` } };
     }
     if (atWater(realMe, water)) return { claim: { actions: [], reason: '巨型海鳗：已到水域' } };
+
+    /*
+     * 2026-12-20 作者：**直接把这一回合能走到的「水里的落点」排进来**，别只给一个
+     * 「朝某格挪一步」的坐标——
+     *   · 原来的 `moveToward` 只挑「离目标锚点最近的一步」，不看落点是不是水；
+     *     它走到水边时会一脚踩进「离水域更近的废墟/城/岸」，看起来像"喜欢往废墟上走"；
+     *   · 现在优先选「这一步能到、且 3×3 全在水里」的落点（就是栖息地），到此为止；
+     *   · 没有这样的落点，才退到"离水域更近"的普通一步（且绝不挑废墟/城格）。
+     */
+    const spots = spotsOf(real, realMe);
+    const habitatSpots = spots
+      .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
+      .filter((sp) => inHabitatWaterAt(real, realMe, sp.x, sp.y))
+      .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x);
+    if (habitatSpots.length > 0) {
+      const h = habitatSpots[0]!;
+      return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: h.x, y: h.y } as Action], reason: '巨型海鳗：游到水里栖息' } };
+    }
     return moveToward(c, { x: water.x, y: water.y }, '巨型海鳗：朝最大水域游去');
   },
 };

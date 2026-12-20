@@ -600,6 +600,8 @@ export const abilityApi: AbilityApi = {
    * 没有就 addSeat 开一个，然后把它的 owner 改成这个席位。幂等（custom 里记着）。
    */
   adoptContainmentSeat: (s, unit, name, seatKey) => adoptContainmentSeat(s, unit, name, seatKey),
+  /* 拿掉一个席位（2026-12-20）：海鳗记忆修改光环新建的空阵营靠它清理 */
+  removeSeat: (s, id) => removeSeat(s, id),
 };
 
 /**
