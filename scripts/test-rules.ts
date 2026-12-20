@@ -16773,6 +16773,47 @@ test('关卡能改的地形跟着地形定义走，不能改城/虚空/桥', () 
   assert.ok(!LEVEL_TERRAINS.includes('bridge' as never), '桥面不能由事件改');
 });
 
+test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {
+  /*
+   * 2026-12-20（R1 / E 步）：地形定义带了 `hooks` 槽（onEnter / onTurnStart / onLeave），
+   * 引擎在对应时机调。这里给「平原」临时挂两个探针验证 onEnter/onLeave 真被调到；
+   * onTurnStart 已由修真包「世界阴面：每回合被撕一次」那条覆盖（阴影乱流的地形钩子）。
+   * 测完把平原的 hooks 恢复原样。
+   */
+  const plain = TERRAIN_DEFS['plain'];
+  const orig = plain.hooks;
+  const seen: string[] = [];
+  (plain as any).hooks = {
+    onEnter: () => { seen.push('enter'); },
+    onLeave: () => { seen.push('leave'); },
+  };
+  try {
+    const s = fresh({ expansionIds: [] });
+    // 找两个相邻的平原（不带城）放一个民兵，然后走过去
+    const w = s.w;
+    let from = -1, to = -1;
+    for (let i = 0; i < s.tiles.length && from < 0; i += 1) {
+      const x = i % w, y = Math.floor(i / w);
+      if (s.tiles[i]!.terrain !== 'plain' || s.tiles[i]!.cityId) continue;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= w || ny >= s.h) continue;
+        const j = ny * w + nx;
+        if (s.tiles[j]!.terrain === 'plain' && !s.tiles[j]!.cityId) { from = i; to = j; break; }
+      }
+    }
+    assert.ok(from >= 0 && to >= 0, '地图上总该有两个相邻的平原');
+    const u = place(s, 'A', 'militia', from % w, Math.floor(from / w));
+    u.moved = false;
+    const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: to % w, y: Math.floor(to / w) });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(seen.includes('leave'), '走出平原该调到 onLeave');
+    assert.ok(seen.includes('enter'), '走进平原该调到 onEnter');
+  } finally {
+    (plain as any).hooks = orig;
+  }
+});
+
 test('地形表按这一局开了哪些包拼：核心永远在，扩展地形跟着包走', () => {
   /*
    * 2026-12-20（R1 / C 步）：`terrainTableFor(expansionIds)` = 核心 13 种 + 开了的包带来的；

@@ -55,6 +55,7 @@ import { CULTIVATION_ABILITIES } from './cultivation/abilities/index.ts';
 import { cultivationRank, setCultivationExp } from './cultivation/progression.ts';
 import { SPIRIT_STONE_DEF } from './cultivation/resources.ts';
 import { CULTIVATION_HOOKS } from './cultivation/hooks.ts';
+import { SHADOW_DAMAGE } from './cultivation/shadow-world.ts';
 import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
 
@@ -130,6 +131,22 @@ export const CULTIVATION_PACK: Expansion = {
       owner: 'cultivation',
       surface: true,
       passage: 'ground',
+      /*
+       * 阴影乱流的副作用（2026-12-20 R1 / E 步）：站上去的单位，在每个自己的
+       * 回合开始被撕掉 SHADOW_DAMAGE 点血（真伤、不吃护甲）——原来写在
+       * `cultivation/hooks.ts` 的 onTurnStart 里手扫单位，现在归地形定义自己。
+       * 引擎在「当前玩家的回合开始」扫脚下地形有 `hooks.onTurnStart` 的单位，
+       * 所以每个单位每轮挨一次（跟 round 走，不是行动序号 turn）。
+       */
+      hooks: {
+        onTurnStart: ({ state, unit, api }) => {
+          const name = api.utype(state, unit.type)?.name ?? unit.type;
+          api.hurt(state, unit, SHADOW_DAMAGE, {
+            attrition: true,
+            logText: `阴影乱流撕扯：${name} 受到 ${SHADOW_DAMAGE} 点伤害`,
+          });
+        },
+      },
     },
   ],
   units: [

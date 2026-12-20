@@ -37,7 +37,8 @@
  * 现在写下来的用处是让人一眼看出一格月壤是不是该出现在地球上。
  */
 
-import type { Terrain } from './types.ts';
+import type { Terrain, GameState, Unit, PlayerId } from './types.ts';
+import type { AbilityApi } from './ability-hooks.ts';
 
 /**
  * 地形能出现在哪类图上。
@@ -81,6 +82,34 @@ export function setTerrainOwnerLabel(fn: (owner: string) => string): void {
 
 function ownerLabelOf(owner: TerrainOwner): string {
   return owner === 'core' ? '本体' : ownerLabel(owner);
+}
+
+/**
+ * 地形钩子的上下文（2026-12-20 R1 / E 步）。
+ *
+ * 照「能力」那套给地形一个 `hooks` 槽：想塞什么钩子就塞什么钩子。
+ * 先给三个位置明确的时机（地形效果天然和"站在哪一格"绑定）：
+ *   · `onEnter`     —— 有单位**踩进**这一格（落脚后）；
+ *   · `onTurnStart` —— 站在这一格上的单位**回合开始**（自己的回合）；
+ *   · `onLeave`     —— 有单位**走出**这一格（离开前）。
+ */
+export interface TerrainHookCtx {
+  state: GameState;
+  /** 钩子所属的地形（这条钩子挂在哪一种地形上） */
+  terrain: Terrain;
+  /** 触发它的单位 */
+  unit: Unit;
+  /** 当前玩家（`onTurnStart` 时才有） */
+  player?: PlayerId;
+  /** 跟扩展钩子同一套能力接口（伤害、日志、查表都在里面） */
+  api: AbilityApi;
+}
+
+/** 地形自己带的钩子（`TerrainDef.hooks`）；先给三个时机，见 `TerrainHookCtx` */
+export interface TerrainHooks {
+  onEnter?(c: TerrainHookCtx): void;
+  onTurnStart?(c: TerrainHookCtx): void;
+  onLeave?(c: TerrainHookCtx): void;
 }
 
 export interface TerrainDef {
@@ -141,6 +170,15 @@ export interface TerrainDef {
    * —— 扩展带来的新地形想有自己的颜色，写在这条定义里就行，不用改界面。
    */
   color?: string;
+  /**
+   * 地形自己的**副作用钩子**（2026-12-20 R1 / E 步，可选）。
+   *
+   * 地形效果不一定只是改几个数字（`cost`/`def`/`height`/`vision`）——
+   * 有的要"每回合掉血""踩上去触发点什么"。这种效果写在 `hooks` 里，
+   * 引擎在对应时机调（见 `TerrainHookCtx` 的三个时机）。
+   * 第一个用户：修真包的「阴影乱流」每回合掉血。
+   */
+  hooks?: TerrainHooks;
 }
 
 /** 一部分地形的定义（核心自己那 12 种） */

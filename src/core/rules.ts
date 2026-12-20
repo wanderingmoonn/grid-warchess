@@ -58,7 +58,7 @@ import {
   musouKillReward,
   usesEvolutionTree,
 } from './musou/rules.ts';
-import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
+import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainPassable, terrainNavigable, terrainRecordOf } from './terrain-defs.ts';
 import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
@@ -7323,9 +7323,30 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
     }
   }
 
+  /*
+   * 地形离开钩子（2026-12-20 R1 / E 步）：走出旧那一格之前，问旧格地形有没有
+   * `hooks.onLeave`——调了再说（坐标还没改，钩子拿到的是"离开时的站位"）。
+   */
+  {
+    const fromTile = tileAtOn(s, boardIdOf(unit), unit.x, unit.y);
+    const leave = fromTile ? terrainRecordOf(fromTile.terrain).hooks?.onLeave : undefined;
+    if (leave && fromTile) {
+      leave({ state: s, terrain: fromTile.terrain, unit, api: abilityApi });
+    }
+  }
+
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+
+  /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` */
+  {
+    const toTile = tileAtOn(s, boardIdOf(unit), x, y);
+    const enter = toTile ? terrainRecordOf(toTile.terrain).hooks?.onEnter : undefined;
+    if (enter && toTile) {
+      enter({ state: s, terrain: toTile.terrain, unit, api: abilityApi });
+    }
+  }
 
   /*
    * 落脚就把地上的东西捡起来（2026-11-29）。
@@ -10397,6 +10418,22 @@ function doEndTurn(s: GameState): ActionResult {
 
   for (const e of activeExpansions(s)) {
     e.hooks.onTurnStart?.({ state: s, player: nextPlayer, api: abilityApi });
+  }
+
+  /*
+   * 地形自己的回合开始钩子（2026-12-20 R1 / E 步）：扫**当前玩家**的单位，
+   * 脚下那一格的地形定义里带 `hooks.onTurnStart` 的就调一次——和修真包原来
+   * 手扫「世界阴面每回合撕一次」同一拍（每个单位每轮在自己回合开始挨一次）。
+   * 先调扩展钩子、再调地形钩子：扩展先改局面（如涨潮改地形），地形再按最终
+   * 站位算——和上面 marks 的先后顺序同一个理由。
+   */
+  for (const u of [...s.units]) {
+    if (u.hp <= 0 || u.owner !== nextPlayer) continue;
+    const tile = tileAtOn(s, boardIdOf(u), u.x, u.y);
+    if (!tile) continue;
+    const th = terrainRecordOf(tile.terrain).hooks?.onTurnStart;
+    if (!th) continue;
+    th({ state: s, terrain: tile.terrain, unit: u, player: nextPlayer, api: abilityApi });
   }
 
   // 地上的东西也在"回合开始"这一刻结算（火场、毒雾、自爆引信……）。

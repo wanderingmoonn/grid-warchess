@@ -4663,6 +4663,42 @@ export function run() {
     assert.ok(back.hp < 500, '阴面的伤不会白挨');
   });
 
+  test('世界阴面：阴影乱流每轮（round）掉一次，不是每次行动（turn）', () => {
+    /*
+     * 2026-12-20 R1 / E 步：阴影乱流的掉血是 `shadow` 地形自己的 `hooks.onTurnStart`。
+     * 引擎在「当前玩家的回合开始」扫脚下地形有钩子的单位——每个单位每轮（round，
+     * 走完一席到下一席的一圈）只挨一次，不是按行动序号 turn 每只手都挨。
+     * 两人局各放一个兵在阴面，一轮（2 次 END_TURN）后每人各掉 6（不是 12）。
+     */
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6));
+    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+    const ally = place2(s, 'A', 'body-cultivator', 5, 5);
+    ally.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL', unitId: mage.id, skillId: 'xu-kong-fang-zhu', targetX: 6, targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    // 把 A 自己的兵也放到阴面（先确保阴面图建出来了）
+    const cur0 = r.state;
+    const a = byId(cur0, ally.id);
+    a.board = 'shadow-world';
+    a.x = 2; a.y = 2;
+
+    // 两人局：一轮 = 2 次 END_TURN
+    let cur = applyAction(cur0, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const foe1 = byId(cur, foe.id);
+    const a1 = byId(cur, ally.id);
+    assert.equal(foe1.hp, 500 - 6, 'B 的兵这一轮只掉 6（每 round 一次）');
+    assert.equal(a1.hp, 500 - 6, 'A 的兵这一轮也只掉 6（每 round 一次）');
+  });
+
   // ── 冥天大梦（2026-11-14）────────────────────────
 
   test('冥天大梦：被困的人走不出圈，外面的人可以进来', () => {

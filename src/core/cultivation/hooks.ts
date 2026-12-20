@@ -34,7 +34,7 @@ import { restoreFromTianyan } from './skills/tianyan.ts';
 import { SILENCE_STATUS } from './legacy-status.ts';
 import { daiTargetOf } from './transfer.ts';
 import { BEETLE_STATUS } from './skills/sequence.ts';
-import { SHADOW_BOARD, SHADOW_DAMAGE, BANISH_KEY, type BanishMark } from './shadow-world.ts';
+import { BANISH_KEY, type BanishMark } from './shadow-world.ts';
 import {
 	giantStuckOf,
 	refreshGiantStuck,
@@ -1246,13 +1246,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		for (const u of [...state.units]) {
 			if (u.hp <= 0 || u.owner !== player) continue;
 
-			if ((u.board ?? 'earth') === SHADOW_BOARD) {
-				api.hurt(state, u, SHADOW_DAMAGE, {
-					attrition: true,
-					logText: `阴影乱流撕扯：${unitNameOf(state, u)} 受到 ${SHADOW_DAMAGE} 点伤害`,
-				});
-				if (u.hp <= 0) continue;
-			}
+			/*
+			 * 2026-12-20 R1 / E 步：阴影乱流的「每回合掉血」从这段手扫挪到了
+			 * `shadow` 地形自己的 `hooks.onTurnStart`（见 cultivation-packs.ts）——
+			 * 地形效果归地形定义管，这里不再点名 SHADOW_BOARD。
+			 * 「放逐到期自己爬回来」仍在这里（那是放逐状态的事、不是地形的事）。
+			 */
 
 			const ban = u.custom?.[BANISH_KEY] as BanishMark | undefined;
 			if (ban) {
