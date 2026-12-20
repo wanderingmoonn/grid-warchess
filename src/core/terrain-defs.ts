@@ -124,6 +124,23 @@ export interface TerrainDef {
    * 不写在这里。
    */
   passage: 'ground' | 'water' | 'both' | 'none';
+  /**
+   * 说明卡（`info.ts` 的 `TERRAIN_INFO`）的特例文案（2026-12-20 R1 / D 步，可选）。
+   *
+   * 以前这些是 `info.ts` 里一个 `switch (d.id)` 点名几种地形写死的——加新地形只能
+   * 落到 `default`。现在搬到地形自己身上：写了就覆盖默认推导的文案。
+   *   · `cost`    —— 进入消耗一栏的措辞（比方说「不可通行」「2 移动力（陆军可涉水）」）
+   *   · `defense` —— 防御加成一栏
+   *   · `note`    —— 说明一句（比方说水域要带「相邻经济 +3 金」）
+   */
+  info?: { cost?: string; defense?: string; note?: string };
+  /**
+   * 斜俯视棋盘上这块地形的底色（2026-12-20 R1 / D 步，可选）。
+   *
+   * 没写的话界面用自带的配色表（`angled-board.ts` 的 `colors`）；写了就覆盖它
+   * —— 扩展带来的新地形想有自己的颜色，写在这条定义里就行，不用改界面。
+   */
+  color?: string;
 }
 
 /** 一部分地形的定义（核心自己那 12 种） */
@@ -141,6 +158,8 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
+    info: { note: '农民收益最高（+7）。开阔地，无掩护。' },
+
   },
   {
     id: 'forest',
@@ -155,6 +174,8 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
+    info: { note: '伐木工收益最高（+12）。守方多 2 点护甲。' },
+
   },
   {
     id: 'hill',
@@ -169,6 +190,8 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
+    info: { note: '牧民收益最高（+8）。全图最好的防守地形。' },
+
   },
   {
     id: 'water',
@@ -183,6 +206,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'water',
+    info: { cost: '不可通行', defense: '无加成', note: '只有水军能走，一格一步。相邻经济单位额外 +3 金。' },
   },
   {
     id: 'mountain',
@@ -212,6 +236,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'none',
+    info: { cost: '不可通行', defense: '—', note: '连成脉的天险，只能绕或走隘口。' },
   },
   {
     id: 'bridge',
@@ -226,6 +251,8 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'both',
+    info: { note: '架在水面上的建筑，双向通行（双方都能穿过），船从桥下过，打掉变回水面。' },
+
   },
   {
     id: 'city',
@@ -240,6 +267,8 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
+    info: { note: '可产兵、可升级。耐久打空变废墟，派兵入驻并付费才易主。' },
+
   },
   {
     id: 'plateau',
@@ -254,6 +283,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
+    info: { cost: '2 移动力（爬坡另计）' },
   },
   {
     id: 'valley',
@@ -282,6 +312,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
+    info: { cost: '2 移动力（走出去 +1）', defense: '无加成' },
   },
   {
     id: 'dune',
@@ -310,6 +341,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'both',
+    info: { cost: '2 移动力（陆军可涉水）' },
   },
   {
     id: 'void',
@@ -340,6 +372,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
      * 写成 `'none'` 会把太空突击队也一并挡在门外（测试`太空步`会红）。
      */
     passage: 'ground',
+    info: { cost: '不可通行', defense: '—' },
   },
 ];
 

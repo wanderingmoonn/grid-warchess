@@ -14,7 +14,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
-import { terrainNameOf } from './terrain-defs.ts';
+import { TERRAIN_DEFS, terrainNameOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
 
@@ -456,24 +456,15 @@ export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
  * 扩展新引入的地形**不在这里**：它们跟着扩展开关走，见 paintTerrainsFor。
  * （地形高差那 5 种 2026-12-03 并进本体，已经算本体地形了。）
  */
-export const PAINT_TERRAINS: readonly Terrain[] = [
-  'plain',
-  'forest',
-  'hill',
-  'water',
-  'mountain',
-  'bridge',
-  // 2026-12-03：「地形高差」并进本体，这 5 种从"扩展地形"升级成本体地形
-  'plateau',
-  'valley',
-  'marsh',
-  'dune',
-  'shallow',
-  // 2026-12-20（R1 / C 步）：虚空是核心地形（兜底值），以前它靠太空包的 `terrains`
-  // 清单进画笔名单；现在 `terrains` 删了、名字清单从 `terrainDefs` 派生（太空包里没有
-  // void 的定义），所以把它直接列进本体画笔名单——上帝模式越自由越好（用户 2026-12-03）。
-  'void',
-];
+/*
+ * 2026-12-20（R1 / D 步）：原先这里是手写的 12 种；现在从 `TERRAIN_DEFS` 派生——
+ * 归核心的地形（`owner === 'core'`）全都能刷。扩展带来的地形不在这里，它们跟着
+ * 这一局开了哪些包走（见 `paintTerrainsFor`）。以前虚空靠太空包的 `terrains`
+ * 清单进画笔名单，现在直接靠「核心地形」这一条进来（上帝模式越自由越好）。
+ */
+export const PAINT_TERRAINS: readonly Terrain[] = (
+  Object.values(TERRAIN_DEFS) as Array<{ id: Terrain; owner: string }>
+).filter((d) => d.owner === 'core' && d.id !== 'city').map((d) => d.id);
 
 /**
  * 这一局上帝模式能刷的地形：本体清单 + 已启用扩展新引入的地形。

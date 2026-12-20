@@ -426,7 +426,7 @@ import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
-import { levelById, sideLevels, validateLevel } from '../src/core/level.ts';
+import { LEVEL_TERRAINS, levelById, sideLevels, validateLevel } from '../src/core/level.ts';
 import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges } from '../src/core/level-challenges.ts';
 import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
@@ -16759,6 +16759,18 @@ test('太空地形真的搬进了太空包：核心目录里一个名字都不�
   for (const n of ['regolith', 'crater', 'deck', 'wreck']) {
     assert.ok(defs.has(n), `太空包没给 ${n} 定义`);
   }
+});
+
+test('关卡能改的地形跟着地形定义走，不能改城/虚空/桥', () => {
+  /*
+   * 2026-12-20（R1 / D 步）：`LEVEL_TERRAINS` 从写死的 11 种改成从 `TERRAIN_DEFS` 派生
+   * （去掉 city/void/bridge）——谁的包带来新地形，谁就自动进关卡事件的可选地形。
+   */
+  assert.ok(LEVEL_TERRAINS.includes('plain'), '平原能改');
+  assert.ok(LEVEL_TERRAINS.includes('regolith'), '开了包的地形（月壤）也能进关卡事件');
+  assert.ok(!LEVEL_TERRAINS.includes('city' as never), '城不能由事件改');
+  assert.ok(!LEVEL_TERRAINS.includes('void' as never), '虚空不能由事件改');
+  assert.ok(!LEVEL_TERRAINS.includes('bridge' as never), '桥面不能由事件改');
 });
 
 test('地形表按这一局开了哪些包拼：核心永远在，扩展地形跟着包走', () => {

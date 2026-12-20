@@ -65,49 +65,17 @@ function defenseOrDash(d: TerrainDef): string {
 
 function terrainInfoOf(d: TerrainDef): TerrainInfo {
   /*
-   * 少数几种的措辞要看具体规则，不是"消耗 + 防御"两句话能说完的。
-   * 这些特例都留在这里，数据表（`terrain-defs.ts`）只放"这种地形是什么"。
+   * 2026-12-20（R1 / D 步）：原来的 `switch (d.id)` 点名了 deep/mountain/void/water/
+   * marsh/shallow/plateau 几种地形写特例文案——加新地形只能落到 default。现在特例
+   * 文案搬到地形定义自己身上（`TerrainDef.info?: { cost?, defense?, note? }`），
+   * 这里只剩「默认怎么把人话推出来」。
    */
-  switch (d.id) {
-    case 'deep':
-      return { name: d.name, cost: '船 1 移动力 / 陆军不可通行', defense: '无加成', note: d.note };
-    case 'mountain':
-    case 'void':
-      return { name: d.name, cost: '不可通行', defense: '—', note: d.note };
-    case 'water':
-      return {
-        name: d.name,
-        cost: '不可通行',
-        defense: '无加成',
-        note: `相邻的经济单位或经济建筑会额外产出 ${CONFIG.riverTradeBonus} 金。`,
-      };
-    case 'marsh':
-      return {
-        name: d.name,
-        cost: '2 移动力（走出去 +1）',
-        defense: '无加成',
-        note: d.note,
-      };
-    case 'shallow':
-      return { name: d.name, cost: '2 移动力（陆军可涉水）', defense: defenseText(d), note: d.note };
-    case 'plateau':
-      return { name: d.name, cost: '2 移动力（爬坡另计）', defense: defenseText(d), note: d.note };
-    default:
-      /*
-       * 空间站内部的地面（`surface: false`，甲板和破损舱段）：
-       * 没遮没挡，措辞用"无掩护"而不是"无加成"——它们连"地面"都不是，
-       * 说"无加成"会让人以为像平原那样只是没掩护。
-       *
-       * 用 `surface` 判、而不是点名 `deck`/`wreck`：2026-12-03 步 7 之后
-       * 核心不认识那两种地形的名字（定义在太空包里）。
-       */
-      return {
-        name: d.name,
-        cost: costText(d),
-        defense: d.surface ? defenseOrDash(d) : '无掩护',
-        note: d.note,
-      };
-  }
+  return {
+    name: d.name,
+    cost: d.info?.cost ?? costText(d),
+    defense: d.info?.defense ?? (d.surface ? defenseOrDash(d) : '无掩护'),
+    note: d.info?.note ?? d.note,
+  };
 }
 
 /**

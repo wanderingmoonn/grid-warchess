@@ -1,4 +1,5 @@
 import { boardIdOf, boardOf } from '../core/board.ts';
+import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
@@ -320,6 +321,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     plateau: '#ddd9c4', valley: '#bfcca4', marsh: '#9aa884', dune: '#e8d9a8',
     shadow: '#2b2140',
     void: '#262824', regolith: '#d8d4ca', crater: '#b6b1a7', deck: '#7c8592', wreck: '#4b413a',
+  };
+  /* 2026-12-20（R1 / D 步）：地形定义上写了 `color` 的，以它为准（扩展新地形想有自己的颜色） */
+  const colorOf = (t: Terrain): string => {
+    const c = terrainRecordOf(t).color;
+    return c ?? colors[t] ?? colors.plain!;
   };
 
   type WaterBodyKind = 'river' | 'lake' | 'sea';
@@ -3930,7 +3936,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     } else {
       // 没登记画法的地形：一块色块（给"以后加星球"留的活口，不崩）
-      paintTerrainTop(ctx, x, y, elevation, colors[terrain] ?? colors.plain!, '#34422a27', surface);
+      paintTerrainTop(ctx, x, y, elevation, colorOf(terrain), '#34422a27', surface);
       if (dark) polygon(ctx, surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
     }
   }

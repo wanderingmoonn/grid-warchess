@@ -29,6 +29,7 @@
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
 import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
+import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 import { containment01Evac } from '../levels/containment-01-evac.ts';
@@ -526,22 +527,19 @@ export interface LevelSetup {
  */
 export type LevelTerrain = Exclude<Terrain, 'city' | 'void' | 'bridge'>;
 
-/** 运行时白名单，和上面的类型一一对应（类型在运行期查不了，所以留一份） */
-export const LEVEL_TERRAINS: readonly LevelTerrain[] = [
-  'plain',
-  'forest',
-  'hill',
-  'water',
-  'shallow',
-  'deep',
-  'mountain',
-  'plateau',
-  'valley',
-  'marsh',
-  'dune',
-  // 2026-12-03 步 7：月壤/环形山搬进太空包，不属于"关卡能改的本体地形"。
-  // 关卡要改月球地面的话，得让关卡也带上太空包——那是以后的事。
-];
+/**
+ * 运行时白名单，和上面的类型一一对应（类型在运行期查不了，所以留一份）。
+ *
+ * 2026-12-20（R1 / D 步）：从**写死的 11 种**改成从 `TERRAIN_DEFS` 派生——
+ * 全部已登记的地形去掉三种不能改的（`city` / `void` / `bridge`）。
+ * 谁的包带了新地形（`Expansion.terrainDefs`），它就自动进这张表，核心一行不用改。
+ * 注意：`LEVEL_TERRAINS` 是**模块加载时**算好的快照（依赖扩展已登记）；
+ * 关卡校验走它，是"所有注册过的地形"口径，不是"这一局开了哪些包"口径
+ * （「关卡地形 = 这一关必须开的包带的」是后续的事，见计划文档第四节）。
+ */
+export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
+  Object.keys(TERRAIN_DEFS) as Terrain[]
+).filter((t) => t !== 'city' && t !== 'void' && t !== 'bridge');
 
 /**
  * 这一关怎么算赢。

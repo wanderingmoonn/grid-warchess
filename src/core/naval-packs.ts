@@ -1784,6 +1784,8 @@ export const NAVAL: Expansion = {
       owner: 'naval',
       surface: true,
       passage: 'water',
+      /* 说明卡特例（2026-12-20 R1 / D 步：从 info.ts 的 switch 搬过来） */
+      info: { cost: '船 1 移动力 / 陆军不可通行', defense: '无加成' },
     },
   ],
   afterTerrain: deepenWater,

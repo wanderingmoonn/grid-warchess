@@ -12,6 +12,7 @@
 
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { terrainNameOf } from '../src/core/terrain-defs.ts';
+import { TERRAIN_INFO } from '../src/core/info.ts';
 import { join } from 'node:path';
 
 import { ABILITY_GROUP_NAME } from '../src/core/abilities.ts';
@@ -215,15 +216,18 @@ import type { Element, Terrain, UnitCategory, UnitTypeDef } from '../src/core/ty
 
 const ERA1_HP = ERAS[0]?.cityMaxHp ?? 30;
 
-const TERRAIN_TABLE: Array<{ id: string; name: string; cost: string; def: string; note: string }> = [
-  { id: 'plain', name: '平原', cost: '1', def: '—', note: '农民收益最高（+7）。开阔地，无掩护。' },
-  { id: 'forest', name: '森林', cost: '2', def: '+2', note: '伐木工收益最高（+12）。守方多 2 点护甲。' },
-  { id: 'hill', name: '丘陵', cost: '2', def: '+3', note: '牧民收益最高（+8）。全图最好的防守地形。' },
-  { id: 'water', name: '水域', cost: '陆军不可通行', def: '—', note: '只有水军能走，一格一步。相邻经济单位额外 +3 金。' },
-  { id: 'mountain', name: '高山', cost: '不可通行', def: '—', note: '连成脉的天险，只能绕或走隘口。' },
-  { id: 'bridge', name: '桥', cost: '1', def: '—', note: '架在水面上的建筑，双向通行（双方都能穿过），船从桥下过，打掉变回水面。' },
-  { id: 'city', name: '城市', cost: '1', def: '+3', note: '可产兵、可升级。耐久打空变废墟，派兵入驻并付费才易主。' },
-];
+/*
+ * 规则书地形表（2026-12-20 R1 / D 步）：以前是这里手写的一份，和 `terrain-defs.ts` /
+ * `info.ts` 不同源（改定义不会跟着变）。现在**从 `TERRAIN_INFO` 派生**——名字/消耗/防御/
+ * 说明都取自地形定义；那张表里的经济收益备注已经搬进各地形的 `info.note`。
+ * 范围仍是核心 7 种（`TERRAIN_TABLE_IDS`）——扩展地形在各自的包册里讲。
+ */
+const TERRAIN_TABLE_IDS = ['plain', 'forest', 'hill', 'water', 'mountain', 'bridge', 'city'] as const;
+const TERRAIN_TABLE: Array<{ id: string; name: string; cost: string; def: string; note: string }> =
+  TERRAIN_TABLE_IDS.map((id) => {
+    const info = TERRAIN_INFO[id];
+    return { id, name: info.name, cost: info.cost, def: info.defense, note: info.note };
+  });
 
 function esc(t: string): string {
   return t
