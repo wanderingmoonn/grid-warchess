@@ -4,8 +4,8 @@
 本轮收工的收容线现状（7 只收容物、2 关、巨型海鳗等）→ `docs/DESIGN-CONTAINMENT-*.md`。
 
 > **R1、R2 已做完**（2026-12-20，`liuks-branch`，两份 `PLAN-*` 进度表 A 起全绿、`npm run ci` 过）。
-> **下一步是 R3（物品层）+ R4（无兵种收容物）**，由作者在新窗口做——先把 §2.5 的
-> 「现有物品/装备实现清点」看完再拍板：物品这件事已经在三处各做过一遍了，R3 不是白纸。
+> **R3（物品层）方案已定稿并扩成整仓物品层重构 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`**（A~K 步，进度看它）；
+> 做完后回到本文 §5 做 R4（无兵种收容物）。§2.5 是三处现有实现的清点，当时拿来拍板的。
 
 ---
 
@@ -142,7 +142,9 @@
 | R1 地形 | ✅ A~G 全绿 | `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；验收地形 `silt-probe`（`containment/proving-terrain.ts`） |
 | R2 世界规则 | ✅ A~F 全绿，`npm run ci` exit 0，等实机验收 | `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；验收子条目 `probe-rule`（`containment/proving-rule.ts`） |
 
-**接下来（新窗口做 R3 → R4）**：
+**接下来（R3 → R4）**：
+
+0. **R3 物品层**：方案已定稿 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`（A~K 步）。下面 1、2 条是当时拍的背景，最终口径以新 PLAN 的 §2 为准。
 
 1. **先拍板 R3 的路线**：看 §2.5 的三处现有实现（远征 3 格装备 / 修真丹药+法器 / 装甲模块与槽位）——要「并表抽一个共用的物品形状」还是「先给收容包做一个小的通用 `ItemDef`」，以及原计划的 `Mark` 扩展还是新 `ItemDef` 二选一。**这步不要跳过，也不要在拍板前写代码**。
 2. **R3 的活样本**（§2.5 已列）：`items.ts` / `pills.ts` / `armor.ts` 三处各抄一遍形状；`unit-variant.ts` 的派生兵种 id 和 `Unit.modules` / `Unit.custom` 两条"挂载路"二选一；先看清楚 **局内"地上有东西 → 捡 → 用 → 没"** 这条线哪处都没有现成的，最可能要新建。
