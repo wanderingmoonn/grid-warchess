@@ -2071,3 +2071,123 @@ a.btn {
 .link-btn:hover {
   color: var(--accent-strong, #4f8ef7);
 }
+
+/* 战中单位卡可点击词条徽章（直跳百科） */
+.unit-ab-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.unit-ab-chip {
+  padding: 2px 8px;
+  border: 1px dashed color-mix(in srgb, var(--brand-ink) 55%, var(--line));
+  border-radius: 999px;
+  background: var(--surface-warm);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.unit-ab-chip:hover {
+  border-style: solid;
+  border-color: var(--a);
+  background: var(--surface-hl);
+  color: var(--a);
+}
+
+/* 首次遭遇机制轻量上下文微提示 */
+.context-tip {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 45;
+  width: min(296px, calc(100% - 28px));
+  padding: 12px 14px;
+  border: 1px solid var(--counter-edge);
+  border-left: 3px solid var(--brand-ink);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 95%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 12px 28px -10px rgba(36, 33, 28, 0.28);
+  color: var(--text);
+}
+.context-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: var(--fs-sm);
+}
+.context-tip-head b {
+  color: var(--brand-ink);
+}
+.context-tip-close {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.context-tip p {
+  margin: 0 0 10px;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.context-tip-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.context-tip-wiki,
+.context-tip-ok {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.context-tip-wiki {
+  border: 1px solid var(--a);
+  background: var(--surface-hl);
+  color: var(--a);
+}
+.context-tip-ok {
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+/* 开局面板个人自定义预设卡片删除钮 */
+.setup-user-preset-wrap {
+  position: relative;
+}
+.setup-user-preset-wrap .setup-preset {
+  width: 100%;
+  height: 100%;
+}
+.setup-user-preset-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.setup-user-preset-del:hover {
+  background: var(--b-soft);
+  color: var(--b);
+}

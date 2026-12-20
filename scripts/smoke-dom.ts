@@ -7797,9 +7797,7 @@ check('书单跟着已开的扩展走，核心规则书永远在', () => {
   ]);
 });
 
-check('点「规则书」：一本就直开，多本先问看哪本', () => {
-  // 顶栏那个按钮原来是个写死 manual.html 的 <a>。拆册之后"开哪本"取决于
-  // 本局开了什么扩展，所以它必须是动作而不是死链接。
+check('点「规则书」：打开游戏内原生百科，离线分册可直达对应静态册', () => {
   const opener = window.open;
   const opened: string[] = [];
   (window as unknown as { open: (u: string) => unknown }).open = (u: string) => {
@@ -7807,19 +7805,22 @@ check('点「规则书」：一本就直开，多本先问看哪本', () => {
     return null;
   };
   try {
-    // 当前对局是默认配置：核心册 + 小型合订本 = 两本，应该弹书单
-    // 2026-11-11 起这条入口收在「设置」里，先开门再点书
     click('[data-act="settings"]');
     click('[data-act="manual"]');
-    const rows = Array.from(doc.querySelectorAll<HTMLElement>('.book-row'));
-    assert.equal(rows.length, 2, `默认配置应该有两本书可选，实际 ${rows.length}`);
+    const wiki = doc.querySelector<HTMLElement>('.wiki-mask');
+    assert.ok(wiki, '点规则书应弹出游戏内原生百科弹窗');
+    wiki!.querySelector<HTMLElement>('[data-wiki-tab="books"]')!.click();
+    const rows = Array.from(wiki!.querySelectorAll<HTMLElement>('.wiki-book-card'));
+    assert.equal(rows.length, 2, `默认配置应该有两本离线分册可选，实际 ${rows.length}`);
     assert.ok((rows[0]!.textContent ?? '').includes('核心规则书'));
     assert.ok((rows[1]!.textContent ?? '').includes('小型'), '第二本应该是小型扩展合订本');
 
     rows[1]!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    assert.deepEqual(opened, ['./manual-small.html'], '点书名应该打开对应分册');
-    assert.equal(doc.querySelector('.book-row'), null, '选完书单要收起来');
+    assert.deepEqual(opened, ['./manual-small.html'], '点分册应该打开对应静态文件');
+    wiki!.querySelector<HTMLElement>('[data-wiki-close]')!.click();
+    assert.equal(doc.querySelector('.wiki-mask'), null, '点关闭后百科弹窗应移除');
   } finally {
+    doc.querySelector('.wiki-mask')?.remove();
     window.open = opener;
   }
 });

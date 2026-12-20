@@ -227,7 +227,7 @@ import {
 import { godBarHtml, godFieldHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
-import { eraForBgm, syncBgmEra } from './ui/bgm.ts';
+import { syncBgmForState } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
@@ -236,7 +236,8 @@ import { createReplayPlayback } from './ui/replay-playback.ts';
 import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
-import { manualBooks, openManualChooser } from './ui/books.ts';
+import { openEncyclopedia } from './ui/encyclopedia.ts';
+import { maybeShowContextTip } from './ui/context-tips.ts';
 import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
@@ -363,6 +364,7 @@ appEl.innerHTML = `
           </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
+          <button class="zoom-btn idle-unit-btn" data-act="next-idle" data-ref="next-idle" title="定位下一个待命单位（快捷键 Tab）" hidden><span class="idle-unit-dot" aria-hidden="true"></span><span data-label>待命 0</span></button>
           ${boardAngleControlsHtml()}
           <button class="zoom-btn" data-act="zoom-fit" data-ref="zoom-fit" title="让整张图回到屏幕里">${uiIcon('fit')}<span data-label>适应</span></button>
           <button class="zoom-btn zoom-btn-icon" data-act="zoom-out" title="缩小" aria-label="缩小">${uiIcon('minus')}</button>
@@ -1695,8 +1697,54 @@ function queueTerrainPaint(): void {
   });
 }
 
+function actionableOwnUnits(): Unit[] {
+  const mine = me();
+  if (!mine || !myTurn() || watching() || replay || state.winner || godMode()) return [];
+  const out: Unit[] = [];
+  for (const u of state.units) {
+    if (u.owner !== mine || u.hp <= 0) continue;
+    if (boardIdOf(u) !== activeBoardId) continue;
+    const def = state.unitTypes[u.type];
+    if (!def || def.category === 'building') continue;
+    if (!u.moved || canAttack(u)) out.push(u);
+  }
+  return out;
+}
+
+function syncIdleUnitBadge(): void {
+  const btn = appEl.querySelector<HTMLButtonElement>('[data-ref="next-idle"]');
+  const list = actionableOwnUnits();
+  if (btn) {
+    btn.hidden = list.length === 0;
+    const label = btn.querySelector<HTMLElement>('[data-label]');
+    if (label) label.textContent = `待命 ${list.length}`;
+  }
+  if (!replay && !watching()) {
+    maybeShowContextTip({
+      state,
+      me: me(),
+      idleCount: list.length,
+      host: boardWrapEl,
+      onOpenWiki: (initialTab, initialQuery) => openManualFlow({ initialTab, initialQuery }),
+    });
+  }
+}
+
+function focusNextIdleUnit(): void {
+  const list = actionableOwnUnits();
+  if (list.length === 0) return;
+  const curId = selectedUnitId();
+  const curIdx = curId ? list.findIndex((u) => u.id === curId) : -1;
+  const next = list[(curIdx + 1) % list.length]!;
+  selectUnit(next);
+  const b = boardOf(state, activeBoardId);
+  const marker = angledBoardMarker(boardEl, next.x, next.y);
+  centerBoardCamera(marker ? { x: marker[0], y: marker[1] } : { x: (next.x + 0.5) / b.w, y: (next.y + 0.5) / b.h });
+}
+
 function render(): void {
-  syncBgmEra(eraForBgm(state, me()));
+  syncBgmForState(state, me());
+  syncIdleUnitBadge();
   if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
     boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
     !myTurn() || watching() || replay || starOpen || boardOperation.buildPlan || boardOperation.pendingSkill || boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan)) {
@@ -4920,6 +4968,15 @@ function handleAction(act: string, el: HTMLElement): void {
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
     replayPlayback.handleReplayAction(act, el);
+    return;
+  }
+  if (act === 'wiki-term') {
+    const term = el.dataset.term ?? '';
+    openManualFlow({ initialTab: 'abilities', initialQuery: term });
+    return;
+  }
+  if (act === 'next-idle') {
+    focusNextIdleUnit();
     return;
   }
   // 星图是只读视图，不走对局那道闸（复盘里也要能开）
@@ -8529,16 +8586,15 @@ function importMatchFlow(): void {
  * 只有核心那一本时直接开，别为形式多问一次；开了扩展才可能出现"看哪本"。
  * 首页和顶栏的「规则书」共用这一条。
  */
-function openManualFlow(): void {
-  const books = manualBooks(state.config.expansionIds);
-  /* 开发者模式（2026-12-19）：打开不涂黑的开发版册子 */
+function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain' | 'books'; initialQuery?: string }): void {
   const dev = loadManualDev(window);
-  if (books.length === 1) {
-    const b = books[0]!;
-    window.open(`./${dev && b.devFile ? b.devFile : b.file}`, '_blank', 'noopener');
-    return;
-  }
-  openManualChooser(books, document.body, dev);
+  openEncyclopedia({
+    enabledExpansions: state.config.expansionIds,
+    activeUnits: state.unitTypes,
+    dev,
+    host: document.body,
+    ...extra,
+  });
 }
 
 // ---------- 指挥官模式 ----------
@@ -10747,6 +10803,23 @@ boardWrapEl.addEventListener('mouseleave', () => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'F1') {
+    event.preventDefault();
+    const existing = document.querySelector('.wiki-mask');
+    if (existing) existing.remove();
+    else openManualFlow();
+    return;
+  }
+  if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) return;
+    const t = event.target as HTMLElement | null;
+    if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable)) return;
+    const list = actionableOwnUnits();
+    if (list.length === 0) return;
+    event.preventDefault();
+    focusNextIdleUnit();
+    return;
+  }
   if (event.key !== 'Escape' || document.querySelector('.modal-mask, .title-screen')) return;
   if (!boardOperation.combatAim && !boardOperation.combatInspectMode) return;
   clearCombatPreview();

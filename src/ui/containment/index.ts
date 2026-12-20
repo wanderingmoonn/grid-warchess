@@ -11,6 +11,8 @@ import { registerAngledUnitArt } from '../angled-units.ts';
 import { paintHorrorElder } from './elder.ts';
 import { paintImmortalLizard } from './lizard.ts';
 import { paintChickenEgg, paintChickenHuman } from './chicken.ts';
+import { paintSlenderMan } from './slender.ts';
+import { paintGiantEel } from './eel.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -19,13 +21,14 @@ interface Spec {
   hitTop: number;
 }
 
-/** 恐怖老人：佝偻、高大（hitTop 26），单人格（ringRx 10.6） */
+/** 收容扩展兵种美术登记表（按 SCP 原作形象绘制） */
 const ELDER_SPECS: Readonly<Record<string, Spec>> = {
   'horror-elder': { paint: paintHorrorElder as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
-  'immortal-lizard': { paint: paintImmortalLizard as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
-  /* 第五只鸡人：本轮只画卵（白色的蛋）；鸡人本体还没画，等看过标准人形再定 */
+  'immortal-lizard': { paint: paintImmortalLizard as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.8, hitTop: 24 },
   'chicken-egg': { paint: paintChickenEgg as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
   'chicken-human': { paint: paintChickenHuman as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.4, hitTop: 27 },
+  'slender-man': { paint: paintSlenderMan as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.4, hitTop: 28 },
+  'giant-eel': { paint: paintGiantEel as unknown as AngledUnitPainter, ringRx: 26.0, ringRy: 11.0, hitTop: 44 },
 };
 
 /**
