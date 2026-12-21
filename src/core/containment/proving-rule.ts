@@ -21,7 +21,7 @@ export const CONTAINMENT_PROVING_RULE: Expansion = {
   name: '验收探针（测试规则）',
   blurb: '收容包的验收用测试子条目：不算正式内容，只在验收里出现。',
   summary: '收容包的验收用测试子条目：不算正式内容，只在验收里出现。',
-  /* 2026-12-21 用户：探针不该泄漏到扩展配置 UI 上（它在开局面板「收容」卡下面挂了颗勾选框） */
+  /* 探针不该泄漏到扩展配置 UI 上（它在开局面板「收容」卡下面挂了颗勾选框） */
   hidden: true,
   // 注意：故意不写 `owner`——owner 是包级字段，子条目挂在 `CONTAINMENT.subRules` 上就够归属了
   hooks: {},

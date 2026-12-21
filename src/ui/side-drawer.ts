@@ -50,8 +50,8 @@ export function createSideDrawer(deps: {
   /** 桌面 Canvas-First 模式下，玩家通过右下角快捷入口主动展开右侧概况/战报/说明面板 */
   let desktopDockOpen = false;
   /**
-   * 右上角「叉」= 把右侧面板整个收起来（2026-12-21 用户：以前只取消选中，
-   * 点完又弹回「战场概览」）。收起后侧栏 `data-context='closed'`，桌面端 CSS 整块隐藏；
+   * 右上角「叉」= 把右侧面板整个收起来（取消选中之外，侧栏也收起）。
+   * 收起后侧栏 `data-context='closed'`，桌面端 CSS 整块隐藏；
    * 再点棋盘上任何东西 / 右下角快捷入口 / 重新选中，都会重新展开。
    */
   let panelClosed = false;
@@ -254,10 +254,7 @@ export function createSideDrawer(deps: {
     render();
   }
 
-  /**
-   * 右上角「叉」（2026-12-21 用户）：取消选中**并且**把右侧面板整个收起来。
-   * 以前只取消选中，下一秒 context 回到 idle（战场概览）又弹回来了。
-   */
+  /** 右上角「叉」：取消选中**并且**把右侧面板整个收起来。 */
   function clearSelectionAndDrawer(): void {
     clearSelection();
     opsOpen = false;

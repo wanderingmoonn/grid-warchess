@@ -448,12 +448,11 @@ export function groundItemsAt(s: GameState, picker: Unit, distBetweenUnits: (s: 
 
 // ── 物品的数值修正─────────────────────
 //
-// 远征装备（37 件）以前用"派生兵种 id"改数值（`militia#g:sword+leather`），
-// 现在不派生兵种了：装备 = `Unit.items` 里 `slot:'gear'` 的实例，`ItemDef.mods`
-// 写它加什么。规则层（`rules.ts` 的若干函数）读下面的 `itemModsOf(s, u)` 把数值叠到
+// 装备 = `Unit.items` 里 `slot:'gear'` 的实例，`ItemDef.mods` 写它加什么；
+// 不派生兵种。规则层（`rules.ts` 的若干函数）读下面的 `itemModsOf(s, u)` 把数值叠到
 // 面板与实际结算上——两处读同一个函数，就不会出现"面板写 +14%、打出来 +0"。
 //
-// 口径（用户 2026-12-21 定）：**同类只生效一件**——`group` 相同的被动生效物品里，
+// 口径：**同类只生效一件**——`group` 相同的被动生效物品里，
 // 只取「最强」的那一件（按 `rank` 排序，同 rank 按 id 稳定排序），其余忽略。
 
 /** 一件物品给携带者加的数值（数字口径，全是指"加多少"） */

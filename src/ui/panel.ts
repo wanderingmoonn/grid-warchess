@@ -185,7 +185,7 @@ export interface PanelInput {
   /** 点空地时选中的地形，用来显示地形说明 */
   selectedTile: { x: number; y: number } | null;
   /**
-   * 选中的是单位时，**它站的那一格**（2026-12-21 用户：点有物品的格子被单位占了，也要能看到地上的物品）。
+   * 选中的是单位时，**它站的那一格**（点有物品的格子被单位占了，也要能看到地上的物品）。
    * 不传 = 退回 selectedTile（空地时用）。`selectedTile` 仍然是"空地时选的那格地形"。
    */
   selectedUnitTile?: { x: number; y: number } | null;
@@ -363,7 +363,7 @@ export interface PanelInput {
    */
   godTab?: 'panel' | 'shelf' | 'world' | 'items';
   /**
-   * 上帝模式第一级页签（2026-12-21 用户：两级页签）：
+   * 上帝模式第一级页签（两级页签）：
    *   · `'normal'`（缺省）= 普通面板 —— 里面是「详情｜背包 / 装备」，也就是非上帝模式看到的东西；
    *   · `'god'` = 上帝面板 —— 里面是「世界修改｜兵种货架｜物品增删」这些上帝权能。
    *
@@ -390,11 +390,11 @@ export interface PanelInput {
    */
   godWorld?: string;
   /**
-   * 「物品增删」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用（2026-12-21 用户）。
+   * 「物品增删」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用。
    */
   godItems?: string;
   /**
-   * 单位侧栏的标签页（2026-12-21 用户：模仿上帝模式的页签，把背包/装备单开一页）：
+   * 单位侧栏的标签页（模仿上帝模式的页签，把背包/装备单开一页）：
    *   · `'base'`（缺省）= 基础信息（抬头 / 行动徽章 / 血条 / 状态行 / 属性网格）；
    *   · `'action'` = 动作（攻击预览 / 技能 / 单位动作 / 进阶 / 单位管理 / 说明等基础信息以外的一切）；
    *   · `'pack'` = 背包 / 装备（装备格、丹药列表、装甲装配、脚下物品）。
@@ -945,7 +945,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
        </span>`;
 
   /*
-   * 单位侧栏页签（2026-12-21 用户）：选中单位时 = 「基础信息」｜「动作」｜「背包 / 装备」三页；
+   * 单位侧栏页签：选中单位时 = 「基础信息」｜「动作」｜「背包 / 装备」三页；
    * 没选中单位（城市/军营/地形/空白）照旧，没有页签。
    */
   const unitTab = input.selectedUnit && input.unitTab === 'pack' ? 'pack' : input.selectedUnit && input.unitTab === 'action' ? 'action' : 'base';
@@ -1197,7 +1197,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     `),
   ];
   /*
-   * 上帝模式（2026-12-14 G4，2026-12-21 用户改成两级页签）：
+   * 上帝模式（2026-12-14 G4，两级页签）：
    *
    *   第一级：普通面板｜上帝面板
    *   普通面板 → 详情｜背包 / 装备（就是非上帝模式看到的单位页签）
@@ -1681,7 +1681,7 @@ function extPanelHtml(
 
 
 /**
- * 「背包 / 装备」页（2026-12-21 用户：照上帝模式那样把背包单开一个页签）。
+ * 「背包 / 装备」页（照上帝模式那样把背包单开一个页签）。
  *
  * 一页装齐所有"物品"相关的东西：
  *   · 抬头：远征兵的「编号 · Lv · 携带 x/3」（原来远征条那一行）；
@@ -1707,7 +1707,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
     }
   }
 
-  /* 背包：按槽位类型分组，**每件一行「列表行」**（2026-12-21 用户：像装甲装配那组那样）。
+  /* 背包：按槽位类型分组，**每件一行「列表行」**（像装甲装配那组那样）。
    * 一行 = [槽位角标] [名字 + 效果小字] [右边：品质徽标] + 下面一行[操作按钮]。
    * 不再用「装备格」的格子排法——格子只有名字和两个按钮，玩家看不出这件东西干什么用。 */
   const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
@@ -1732,7 +1732,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
           ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}"${why ? ' disabled' : ''} title="${escapeHtml(why ?? '')}">${active ? verb.off : verb.on}</button>`
           : '';
         const destroy = !!def && dropModeOf(def) === 'destroy';
-        /* 2026-12-21 用户：模块销毁会退一半金币——数字补在按钮上，别让人猜 */
+        /* 模块销毁会退一半金币——数字补在按钮上，别让人猜 */
         const destroyRefund = destroy && mod ? Math.floor(mod.cost / 2) : 0;
         const dropLabel = destroy ? (destroyRefund > 0 ? `销毁 +${destroyRefund} 金` : '销毁') : g.slot === 'gear' ? '丢弃' : '放下';
         const dropTitle = destroy
@@ -1791,7 +1791,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
 }
 
 /**
- * 单位「基础信息」页（2026-12-21 用户）：抬头、可移动 / 可攻击徽章、血条、状态行、
+ * 单位「基础信息」页：抬头、可移动 / 可攻击徽章、血条、状态行、
  * 属性网格；后来又把攻击预览、当前属性、驻守金矿、扩展块、可建造、说明、
  * 进阶操作、单位管理挪了回来。「动作」页只剩技能、单位动作、搭载、货舱。
  */
@@ -2156,7 +2156,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
 }
 
 /**
- * 单位「动作」页（2026-12-21 用户）：放技能、单位动作、搭载、货舱——
+ * 单位「动作」页：放技能、单位动作、搭载、货舱——
  * （攻击预览、当前属性、驻守金矿、扩展块、可建造、说明、进阶操作、单位管理已在基础信息页）
  */
 function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit): string {
@@ -2215,7 +2215,7 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
 }
 
 /**
- * 单位侧栏页签分发（2026-12-21 用户）：
+ * 单位侧栏页签分发：
  *   · `pack` → 背包 / 装备；
  *   · `action` → 动作（技能 / 单位动作 / 搭载 / 货舱）；
  *   · 缺省 `base` → 基础信息（其余全部）。
@@ -2228,7 +2228,7 @@ function renderUnitTab(selectedUnit: Unit, input: PanelInput, tab: 'base' | 'act
 }
 
 /**
- * 点空地时在右侧普通面板里显示「地上的物品」（2026-12-21 用户）。
+ * 点空地时在右侧普通面板里显示「地上的物品」。
  *
  * 棋盘上只画黄圈数字（兜底美术）；点开这一格才看到具体是什么、能不能捡。
  * 能捡的给「拾取」按钮：点它 → `item-pickup-at`（main 会把物品塞进**玩家自己**的
@@ -2237,7 +2237,7 @@ function renderUnitTab(selectedUnit: Unit, input: PanelInput, tab: 'base' | 'act
  */
 /** 这一方有没有单位能装下这件东西；能装返回 null，装不了返回原因（给「拾取」按钮旁边那行小字）。 */
 function pickUpWhyOfAnyUnit(s: GameState, me: PlayerId, board: BoardId, x: number, y: number, def: ItemDef): string | null {
-  /* 2026-12-21 用户：必须有一个己方单位**站在这一格上**才能拾取（和 pickUpFloorItemAt 同口径） */
+  /* 必须有一个己方单位**站在这一格上**才能拾取（和 pickUpFloorItemAt 同口径） */
   const standing = s.units.filter(
     (u) =>
       u.owner === me &&
@@ -3922,7 +3922,7 @@ function powerBlock(s: GameState, owner: PlayerId): string {
 
 function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
   /*
-   * 2026-12-21 用户：上帝模式里这块「装配」面板清掉了（单位面板不渲染它）——
+   * 上帝模式里这块「装配」面板清掉了（单位面板不渲染它）——
    * 上帝模式装模块统一走侧栏「塞物品」那一行（`god-item`）。这里只服务**普通对局**的装配坞。
    */
   const def = s.unitTypes[u.type];

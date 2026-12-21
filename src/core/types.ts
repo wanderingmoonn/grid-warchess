@@ -634,7 +634,7 @@ export interface ItemDef {
   /** 用一次后消失（`left` 用完 = 移出背包） */
   consume?: boolean;
   /**
-   * 携带者被杀死时这件东西怎么处理（2026-12-21 用户改为三档）：
+   * 携带者被杀死时这件东西怎么处理：
    *   · `'drop'`（缺省）= 掉在死者格子，变成地上的掉落物（`state.drops` 里 `item:<id>`）；
    *   · `'destroy'`     = 直接销毁（什么都不留）；
    *   · `'unit'`        = 变成可移动单位站在死者格子/旁边（用 `unitForm.type` 那个兵种）。
@@ -642,7 +642,7 @@ export interface ItemDef {
    */
   onDropOnDeath?: boolean | 'drop' | 'destroy' | 'unit';
   /**
-   * 玩家主动「放下」这件东西时怎么处理（2026-12-21 用户加的一档）：
+   * 玩家主动「放下」这件东西时怎么处理：
    *   · 不写 / `'drop'`（缺省）= 掉到脚下 `state.drops`（`item:<id>`），之后还能捡回来；
    *   · `'destroy'`             = **直接销毁、什么都不留**——按钮写「销毁」。
    *
@@ -652,7 +652,7 @@ export interface ItemDef {
    */
   onDrop?: 'drop' | 'destroy';
   /**
-   * **验收探针 / 测试物品**（2026-12-21 用户：探针不该泄漏到上帝模式「物品增删」面板）。
+   * **验收探针 / 测试物品**（探针不该泄漏到上帝模式「物品增删」面板）。
    * 只是链路验收用、不是真内容——规则照常认它（`itemTableFor` 查得到），
    * 但界面（上帝模式物品增删等）不列它。和 `Expansion.hidden` / 验收子条目同一个写法。
    */

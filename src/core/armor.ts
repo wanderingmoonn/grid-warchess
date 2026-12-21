@@ -821,7 +821,7 @@ export function moduleItemDef(m: ModuleDef): ItemDef {
     activate: 'passive',
     visible: 'always',
     onDropOnDeath: 'destroy',
-    /* 2026-12-21 用户：模块「放下」= 销毁（不再掉到地上）——拆模块退 50% 金，
+    /* 模块「放下」= 销毁（不再掉到地上）——拆模块退 50% 金，
        要是还能捡回来重装，就是「装—拆—放—捡—装」的印钞机。 */
     onDrop: 'destroy',
     consume: false,

@@ -503,7 +503,7 @@ export const ARMOR_ERA7: Expansion = {
   items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era7'),
   hooks: {
     /*
-     * 2026-12-21 用户：「动作」页里不再列「装配 / 拆卸」——背包 / 装备页已经有了
+     * 「动作」页里不再列「装配 / 拆卸」——背包 / 装备页已经有了
      * （装配块 + 模块行的「销毁」退一半金），同一件事两处入口重复又容易看串。
      * `mount:<模块>` / `unmount:<模块>` 的 `onUnitAction` 保留（老存档 / 回放 / 旧测试还发）。
      */

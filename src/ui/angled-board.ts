@@ -5802,7 +5802,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
 
         /*
-         * 地上的东西（2026-12-21 用户：**普通对局也要画**——玩家光看地面看不出有物品）。
+         * 地上的东西（**普通对局也要画**——玩家光看地面看不出有物品）。
          *   · 兜底美术 = 黄圈 + 里面一个数字（和远征一直是同一套）；
          *   · 以后升级美术走 `floorDropArtOf(fromType)` 这个接口（见 ui/floor-drop-art.ts）：
          *     有专属美术就按它画，没有就画兜底黄圈。

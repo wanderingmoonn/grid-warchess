@@ -521,7 +521,7 @@ const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
 
 /*
- * 2026-12-21 用户：上帝模式「物品增删」按来源分组的开合状态。
+ * 上帝模式「物品增删」按来源分组的开合状态。
  * `<details>` 的 toggle 不冒泡，只能用捕获阶段挂在 #side 上；面板每次重建按集合回填 open。
  */
 sideEl.addEventListener('toggle', (e) => {
@@ -1709,7 +1709,7 @@ function panelInput(known?: PlayerView): PanelInput {
       : {}),
     ...(state.config.godMode === true && replay === null
       ? {
-          // 2026-12-21 用户：上帝模式侧栏改两级页签
+          // 上帝模式侧栏改两级页签
           //   · 第一级「普通面板 / 上帝面板」；
           //   · 普通面板下：详情｜背包 / 装备（即单位页签，只有选中单位时出现）；
           //   · 上帝面板下：世界修改 / 兵种货架 / 物品增删。
@@ -7043,10 +7043,10 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     firstVisit: !hasRealSave && !tutorialSeen(),
     version: BUILD_VERSION,
     saveVersion: CURRENT_VERSION,
-    // 2026-12-21 用户：存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
+    // 存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
     saveSlots: () => { openSaveSlots(); },
     onNew: newGameFlow,
-    // 2026-12-21 用户：首页「远征搜掠」按钮 = 打开「开始对局」并把左侧页签切到「远征」（不是旧的独立面板）
+    // 首页「远征搜掠」按钮 = 打开「开始对局」并把左侧页签切到「远征」（不是旧的独立面板）
     onRogue: () => newGameFlow('expedition'),
     onTutorial: showTutorialPicker,
     onContinue: () => {
@@ -8853,7 +8853,7 @@ function kickAiIfNeeded(): void {
 /**
  * 导入对局：把对方发来的一串文本变成当前这局。
  *
- * 2026-12-21 用户：首页「更多」里的「导入对局」已去掉——导入统一走存档槽弹窗里
+ * 首页「更多」里的「导入对局」已去掉——导入统一走存档槽弹窗里
  * 每一槽的「导入…」（粘贴文本或选文件），这个函数留作存档槽导入的实现。
  * 换局要重置哪些东西的清单仍只此一份。
  */
@@ -8945,7 +8945,7 @@ function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain'
     activeUnits: state.unitTypes,
     dev,
     host: document.body,
-    /* 2026-12-21 用户：百科也要涂黑（按通关记录，和规则书同一把尺子） */
+    /* 百科也要涂黑（按通关记录，和规则书同一把尺子） */
     clearedLevels: clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage))),
     ...extra,
   });
@@ -9762,12 +9762,12 @@ let godPlay: 'me' | 'both' | null = 'both';
  */
 let godTab: 'panel' | 'shelf' | 'world' | 'items' = 'panel';
 /**
- * 上帝模式第一级页签（2026-12-21 用户）：'normal' = 普通面板（详情｜背包·装备），
+ * 上帝模式第一级页签：'normal' = 普通面板（详情｜背包·装备），
  * 'god' = 上帝面板（世界修改｜兵种货架｜物品增删）。纯界面状态，不进存档。
  */
 let godTop: 'normal' | 'god' = 'normal';
 /**
- * 单位侧栏页签（2026-12-21 用户）：选中单位时的「详情 / 背包」。默认「详情」；
+ * 单位侧栏页签：选中单位时的「详情 / 背包」。默认「详情」；
  * 切换选中单位（或取消选择）时复位回「基础信息」。纯界面状态，不进存档。
  */
 let unitTab: 'base' | 'action' | 'pack' = 'base';
@@ -9785,7 +9785,7 @@ let godPassing = false;
 let godPack = '';
 /**
  * 上帝模式「物品增删」页里被收起来的来源组（键 = 物品 `owner` / 'core'）。
- * 2026-12-21 用户：按物品来源分类、可展开可收起，节约找东西的时间。
+ * 按物品来源分类、可展开可收起，节约找东西的时间。
  * 面板每帧重建，所以开合状态记在这里（和 sideDrawer 的 openFolds 一个道理）。
  */
 const godItemGroupsClosed = new Set<string>();

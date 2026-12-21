@@ -143,7 +143,7 @@ export interface GodUi {
    */
   /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
   /**
-   * 「物品增删」页里被收起来的来源组（2026-12-21 用户：按物品来源分类、可展开可收起）。
+   * 「物品增删」页里被收起来的来源组（按物品来源分类、可展开可收起）。
    * 键 = 物品的 `owner`（或 `'core'`）。空/不传 = 全展开。
    */
   itemGroupsClosed?: ReadonlySet<string>;
@@ -611,7 +611,7 @@ export function godWorldHtml(ui: GodUi): string {
 
 
 /**
- * 「物品增删」页签（2026-12-21 用户）：上帝模式塞物品的功能从工具栏搬到这儿。
+ * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
  *
  * 三段：
  *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
@@ -621,7 +621,7 @@ export function godWorldHtml(ui: GodUi): string {
  * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
  */
 /**
- * 「物品增删」页签（2026-12-21 用户）：上帝模式塞物品的功能从工具栏搬到这儿。
+ * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
  *
  * 三段：
  *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
@@ -635,7 +635,7 @@ export function godWorldHtml(ui: GodUi): string {
  */
 export function godItemsHtml(ui: GodUi): string {
   const s = ui.state;
-  /* 2026-12-21 用户：验收探针（hidden 物品）不该出现在上帝模式「物品增删」面板里 */
+  /* 验收探针（hidden 物品）不该出现在上帝模式「物品增删」面板里 */
   const items = Object.values(s.itemTable ?? {}).filter((d) => d.hidden !== true);
   if (items.length === 0) {
     return `<div class="card">

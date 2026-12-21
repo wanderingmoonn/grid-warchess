@@ -30,7 +30,7 @@ export interface EncyclopediaOptions {
   initialTab?: 'units' | 'abilities' | 'terrain' | 'books';
   host?: HTMLElement;
   /**
-   * 已通关的关卡 id 集合（2026-12-21 用户：百科也要涂黑，设计原意不能被百科泄题）。
+   * 已通关的关卡 id 集合（百科也要涂黑，设计原意不能被百科泄题）。
    * 不传 = 当作一关都没通：带解锁条件的词条/数值一律按涂黑处理。
    * main 调用时传 `clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage)))`。
    */
@@ -197,7 +197,7 @@ function eraNameOf(era: number): string {
 
 /**
  * 逐字涂黑（照规则书 `maskText`：每个字一块黑格、标点保留，看得出这一条有多长却读不出是什么）。
- * 2026-12-21 用户：百科里收容物原本该涂黑的词条全展出来了，要收口成一个来源。
+ * 百科里收容物原本该涂黑的词条全展出来了，要收口成一个来源。
  */
 function maskText(text: string): string {
   let out = '';
@@ -241,7 +241,7 @@ function unitGatesOf(defId: string): Record<string, ManualGate> | undefined {
 }
 
 function thumbOf(def: UnitTypeDef): string {
-  /* 2026-12-21 用户：雕像 / 增殖蜡像的图标是现场生成的（随机美术池），百科这里没有单位可借，
+  /* 雕像 / 增殖蜡像的图标是现场生成的（随机美术池），百科这里没有单位可借，
      直接借用「民兵」的美术资源来画对应图标（雕像保持灰度，和棋盘一致） */
   let html = unitThumbHtml({ type: def.artId ?? def.id, owner: 'A', size: 42 }, def.name);
   if (!html && (def.id === 'statue' || def.id === 'wax-effigy')) {
@@ -260,7 +260,7 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
   const existing = host.querySelector('.wiki-mask');
   if (existing) existing.remove();
 
-  /* 2026-12-21 用户：开发者模式（规则书不涂黑）= 百科也不涂黑；平时按通关记录来（不传 = 一关没通） */
+  /* 开发者模式（规则书不涂黑）= 百科也不涂黑；平时按通关记录来（不传 = 一关没通） */
   const cleared: ReadonlySet<string> = opts.dev ? new Set(['*']) : (opts.clearedLevels ?? new Set());
   const allUnits = collectAllUnits(opts.enabledExpansions, opts.activeUnits);
   const abilities = collectAllAbilities(opts.enabledExpansions, opts.activeUnits);
@@ -317,7 +317,7 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     const inCmp = compareIds.includes(d.id);
     const gates = unitGatesOf(d.id);
     const g = (col: string): ManualGate | undefined => gates?.[col];
-    /* 2026-12-21 用户：百科也要涂黑（按扩展的 manualUnlocks 表，和规则书同一套条件） */
+    /* 百科也要涂黑（按扩展的 manualUnlocks 表，和规则书同一套条件） */
     const colName = lockHtml(g('名称'), esc(d.name), cleared);
     const colIcon = lockHtml(g('图标'), thumbOf(d), cleared);
     const abs = (d.abilities ?? []).map((id) => abilityById(id)).filter((a): a is NonNullable<typeof a> => Boolean(a));

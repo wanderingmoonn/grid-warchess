@@ -1279,7 +1279,7 @@ export function openSetupPanel(
        */
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
-        /* 2026-12-21 用户：探针/测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
+        /* 探针/测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
         const subs = (e.subRules ?? []).filter((r) => r.hidden !== true);
         /*
          * 2026-12-20 R2 / C 步：「包 id + 同包只勾了几条子条目」= 整包里只开这几条（默认配置就是这样）。

@@ -45,7 +45,7 @@ export function itemDropFrom(id: string): string {
 }
 
 /**
- * 这一局是不是「远征/搜打撤」（2026-12-21 用户：远征机制别泄漏到普通对局）。
+ * 这一局是不是「远征/搜打撤」（远征机制别泄漏到普通对局）。
  *
  * 判据就是 `state.lootOwner` —— 只有远征开局（main.ts 的 startRogueStage）会设它，
  * 普通对局 / 关卡 / 上帝模式都是 undefined。
@@ -171,13 +171,13 @@ function dropLeftOf(d: { fromType: string } & { left?: number }): number | undef
 
 /** 地上这一格有哪些具体物品（点击拾取按钮列表用；带上能不能捡的原因） */
 /**
- * 点格子面板里「拾取」按钮（2026-12-21 用户：点格子就能捡起地上的物品）。
+ * 点格子面板里「拾取」按钮（点格子就能捡起地上的物品）。
  *
  * 和走上去自动捡（`pickUpItemDrops`）同一套判定（`canPickUp` → `addItem`）；
- * 区别是**没有指定单位**：从这一方里挑第一个能装下它的单位（按 id 顺序，结果可复现）。
+ * 只能由**站在这一格上**的己方单位捡（按 id 顺序取第一个能装下的，结果可复现）。
  * 返回：
  *   · `ok: true` → 捡起来了（`unitId` = 装进谁了）；
- *   · `ok: false, reason` → 这一方谁都装不下（槽满 / 不认识的物品）。
+ *   · `ok: false, reason` → 这一格没有你的单位 / 槽满 / 不认识的物品。
  */
 export function pickUpFloorItemAt(
   s: GameState,
@@ -197,9 +197,8 @@ export function pickUpFloorItemAt(
   const def = itemDefIn(s, itemId);
   if (!def) return { ok: false, reason: `不认识的物品「${itemId}」` };
   /*
-   * 2026-12-21 用户：**必须有一个单位站在这一格上**才能点「拾取」——
-   * 以前是"这一方谁走到哪儿都行"，于是空格子也能捡、捡完还找不到东西去哪了（随便塞进了一个兵）。
-   * 现在只认站在这一格（含跨格占地）上的己方单位；没有单位站在这儿就拒绝。
+   * **必须有一个己方单位站在这一格上**（含跨格占地）才能点「拾取」；
+   * 没有单位站在这儿就拒绝。
    */
   const standing = s.units.filter(
     (u) =>
@@ -407,7 +406,7 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
 // ── 放下 ──────────────────────────────────────────────────────────
 
 /**
- * 这件东西被主动「放下」时怎么处理（2026-12-21 用户）：`'destroy'` = 直接销毁，
+ * 这件东西被主动「放下」时怎么处理：`'destroy'` = 直接销毁，
  * 别的（不写 / `'drop'`）= 掉到脚下 `state.drops`，之后还能捡回来。
  */
 export function dropModeOf(def: ItemDef): 'drop' | 'destroy' {
@@ -427,7 +426,7 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   if (!def) return `不认识的物品「${inst.id}」`;
   removeItem(unit, inst.uid);
   if (dropModeOf(def) === 'destroy') return null;
-  /* 2026-12-21 用户：普通对局里「扔下/放下」也要真的落在地上，别人（和本人）能捡起来——
+  /* 普通对局里「扔下/放下」也要真的落在地上，别人（和本人）能捡起来——
      所以这里**不**看 raidLootOn（那个只管「阵亡掉落」和「画不画地上标记」）。 */
   /* 放到脚下那一格（方块左上角；和现有 drops 的坐标同一写法） */
   s.drops = s.drops ?? [];
@@ -473,13 +472,13 @@ export function unitFormOnDeathItemsOf(s: GameState, unit: Unit): ItemInstance[]
 /**
  * 单位死亡时的物品处理（`killUnit` 里调）。
  *
- * 2026-12-21 用户：**身上所有物品都过一遍「放下物品」那个逻辑**——
+ * **身上所有物品都过一遍「放下物品」那个逻辑**——
  *   · 该变成地面物品的 → 掉在死者格子 `state.drops`（`item:<id>`）；
  *   · 该销毁的 → 什么都不留；
  *   · 该变成单位的 → 在死者格子（被占就找紧邻空格）生成 `unitForm.type` 那个单位。
  *
  * 「该不该掉地上」看 `deathDropModeOf`（`onDropOnDeath` 三档）。`drop` 档的东西
- * **普通对局也真的落到地上**（2026-12-21 用户：死亡时所有物品都过一遍放下逻辑；
+ * **普通对局也真的落到地上**（死亡时所有物品都过一遍放下逻辑；
  * 地上物品本身不是远征专属，远征独有的只有阵亡兵种标记那一条）。`unit` 档不受
  * `raidLootOn` 限制——死了变单位是物品本身的双形态，和远征无关。
  */
