@@ -11,6 +11,7 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { getRank } from '../core/cultivation/progression.ts';
 
 const BGM_VOLUME_KEY = 'warchess:bgm:v1';
 const DEFAULT_BGM_VOLUME = 0.45;
@@ -41,10 +42,16 @@ const CITY_FALL_TRACK = '/audio/bgm/city_fall.mp3';
 const EXPEDITION_DORIAN_TRACK = '/audio/bgm/expedition_dorian.mp3';
 const CHRONICLE_MEDIEVAL_TRACK = '/audio/bgm/chronicle_medieval.mp3';
 const GRAND_STRATEGY_TRACK = '/audio/bgm/grand_strategy.mp3';
+const CULTIVATION_MORTAL_TRACK = '/audio/bgm/cultivation_mortal.mp3';
+const CULTIVATION_ASCEND_TRACK = '/audio/bgm/cultivation_ascend.mp3';
+const FANTASY_ARCANE_TRACK = '/audio/bgm/fantasy_arcane.mp3';
 
 export type BgmTrackId =
   | `era:${number}`
   | `iron-dawn:${number}`
+  | 'cultivation:1'
+  | 'cultivation:2'
+  | 'fantasy:1'
   | 'musou:final'
   | 'title'
   | 'hero:debut'
@@ -53,7 +60,7 @@ export type BgmTrackId =
   | 'expedition'
   | 'archive:chronicle';
 
-export type BgmCategory = '序曲' | '远征' | '时代战歌' | '特殊事件' | '典藏';
+export type BgmCategory = '序曲' | '远征' | '时代战歌' | '扩展变奏' | '特殊事件' | '典藏';
 
 export interface BgmTrackMeta {
   readonly id: BgmTrackId;
@@ -194,6 +201,33 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     durationSec: 75,
   },
   {
+    id: 'cultivation:1',
+    title: '余烬之冠 · 问仙篇',
+    subtitle: 'Crown of Ash — Path of Qi',
+    category: '扩展变奏',
+    scene: '修真扩展 · 筑基至元婴低中阶轮换变奏',
+    url: CULTIVATION_MORTAL_TRACK,
+    durationSec: 75,
+  },
+  {
+    id: 'cultivation:2',
+    title: '余烬之冠 · 登仙篇',
+    subtitle: 'Crown of Ash — Heavenly Tribulation',
+    category: '扩展变奏',
+    scene: '修真扩展 · 化神至大乘高阶轮换变奏',
+    url: CULTIVATION_ASCEND_TRACK,
+    durationSec: 75,
+  },
+  {
+    id: 'fantasy:1',
+    title: '余烬之冠 · 秘境篇',
+    subtitle: 'Crown of Ash — Arcane Fable',
+    category: '扩展变奏',
+    scene: '奇想扩展 · 奇幻秘境轮换变奏',
+    url: FANTASY_ARCANE_TRACK,
+    durationSec: 75,
+  },
+  {
     id: 'hero:debut',
     title: '孤胆破阵',
     subtitle: 'Banner of the First Hero',
@@ -256,6 +290,9 @@ export function getBgmTrackMeta(id: BgmTrackId | null): BgmTrackMeta | undefined
 function trackUrl(id: BgmTrackId): string | undefined {
   if (id === 'title') return TITLE_THEME_TRACK;
   if (id === 'expedition') return EXPEDITION_DORIAN_TRACK;
+  if (id === 'cultivation:1') return CULTIVATION_MORTAL_TRACK;
+  if (id === 'cultivation:2') return CULTIVATION_ASCEND_TRACK;
+  if (id === 'fantasy:1') return FANTASY_ARCANE_TRACK;
   if (id === 'hero:debut') return HERO_DEBUT_TRACK;
   if (id === 'city:fall') return CITY_FALL_TRACK;
   if (id === 'victory') return GRAND_STRATEGY_TRACK;
@@ -273,8 +310,10 @@ function isOneShotTrack(id: BgmTrackId): boolean {
   return id === 'hero:debut' || id === 'city:fall' || id === 'victory';
 }
 
-function isEraTrack(id: BgmTrackId | null): boolean {
-  return Boolean(id && id.startsWith('era:'));
+function isCrownOfAshTrack(id: BgmTrackId | null): boolean {
+  return Boolean(
+    id && (id.startsWith('era:') || id.startsWith('cultivation:') || id.startsWith('fantasy:')),
+  );
 }
 
 function isIronDawnTrack(id: BgmTrackId | null): boolean {
@@ -382,17 +421,50 @@ export function expeditionEraForBgm(state: GameState, owner?: PlayerId | null): 
   return eraForBgm(state, owner);
 }
 
+/** 判断当前对局是否启用了修真扩展，并按场上最高修士境界或时代决定问仙（1）/登仙（2） */
+function cultivationTierForState(state: GameState, era: number): 1 | 2 | 0 {
+  const exps = state.config.expansionIds ?? [];
+  if (!exps.some((id) => id === 'cultivation' || id.startsWith('cultivation-'))) return 0;
+  let maxRank = 0;
+  for (const u of state.units) {
+    if (u.hp <= 0) continue;
+    const r = getRank(u);
+    if (r > maxRank) maxRank = r;
+  }
+  return maxRank >= 5 || era >= 5 ? 2 : 1;
+}
+
+function hasFantasyExpansion(state: GameState): boolean {
+  const exps = state.config.expansionIds ?? [];
+  return exps.some((id) => id === 'fantasy' || id.startsWith('fantasy-'));
+}
+
+/** 构造当前对局的水平轮换曲池（未开修真/奇想时为单曲循环；开启扩展时按 32 小节周期平滑轮换变奏） */
+export function bgmRotationForState(
+  state: GameState,
+  owner?: PlayerId | null,
+  opts?: { expedition?: boolean },
+): BgmTrackId[] {
+  if (isMusouFinalWave(state)) return ['musou:final'];
+  if (opts?.expedition || isExpeditionBattle(state)) {
+    return [`iron-dawn:${expeditionEraForBgm(state, owner)}`];
+  }
+  const era = eraForBgm(state, owner);
+  const pool: BgmTrackId[] = [`era:${era}`];
+  const cultTier = cultivationTierForState(state, era);
+  if (cultTier === 1) pool.push('cultivation:1');
+  else if (cultTier === 2) pool.push('cultivation:2');
+  if (hasFantasyExpansion(state)) pool.push('fantasy:1');
+  return pool;
+}
+
 /** 根据当前对局状态选择应播放的 BGM 曲目 ID（无双末波优先，远征战场播《铁晓》，其余按时代播《余烬之冠》）。 */
 export function bgmTrackForState(
   state: GameState,
   owner?: PlayerId | null,
   opts?: { expedition?: boolean },
 ): BgmTrackId {
-  if (isMusouFinalWave(state)) return 'musou:final';
-  if (opts?.expedition || isExpeditionBattle(state)) {
-    return `iron-dawn:${expeditionEraForBgm(state, owner)}`;
-  }
-  return `era:${eraForBgm(state, owner)}`;
+  return bgmRotationForState(state, owner, opts)[0]!;
 }
 
 function canPlayAudio(): boolean {
@@ -424,6 +496,8 @@ let heroLastTurn = -1;
 let manualTrack: BgmTrackId | null = null;
 let manualMode: 'loop' | 'list' = 'loop';
 let lastAutoTrack: BgmTrackId | null = null;
+let autoRotation: BgmTrackId[] = [];
+let autoRotationIdx = 0;
 const bgmSubscribers = new Set<() => void>();
 
 function notifyBgm(): void {
@@ -464,6 +538,19 @@ function advanceManualList(audio?: HTMLAudioElement): void {
   manualTrack = next.id;
   targetTrack = next.id;
   startTrack(next.id, { forceRestart: true });
+  notifyBgm();
+}
+
+function advanceAutoRotation(audio?: HTMLAudioElement): void {
+  if (manualTrack || oneShotActive || autoRotation.length <= 1) return;
+  if (audio && activeAudio !== audio) return;
+  autoRotationIdx = (autoRotationIdx + 1) % autoRotation.length;
+  const next = autoRotation[autoRotationIdx]!;
+  lastAutoTrack = next;
+  targetTrack = next;
+  if (bgmVolume > 0.001 && !userPaused) {
+    startTrack(next, { forceRestart: true, syncPhase: false });
+  }
   notifyBgm();
 }
 
@@ -525,14 +612,16 @@ function onUserGesture(): void {
   }
 }
 
-function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): void {
+function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPhase?: boolean }): void {
   if (!canPlayAudio()) return;
   const url = trackUrl(trackId);
   if (!url) return;
 
+  const isRotating = !manualTrack && !isOneShotTrack(trackId) && autoRotation.length > 1 && autoRotation.includes(trackId);
+
   if (!opts?.forceRestart && activeTrack === trackId && activeAudio && !activeAudio.error) {
     clearPending();
-    activeAudio.loop = manualTrack ? manualMode === 'loop' : !isOneShotTrack(trackId);
+    activeAudio.loop = manualTrack ? manualMode === 'loop' : !isOneShotTrack(trackId) && !isRotating;
     if (bgmVolume > 0.001 && !userPaused) {
       if (fadeTimer === null) activeAudio.volume = bgmVolume;
       if (activeAudio.paused) {
@@ -561,7 +650,7 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
 
   const next = new Audio(url);
   const oneShot = !manualTrack && isOneShotTrack(trackId);
-  next.loop = manualTrack ? manualMode === 'loop' : !oneShot;
+  next.loop = manualTrack ? manualMode === 'loop' : !oneShot && !isRotating;
   next.preload = 'auto';
   next.volume = activeAudio && !activeAudio.paused ? 0 : bgmVolume;
 
@@ -580,13 +669,27 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
     next.addEventListener('timeupdate', onTimeUpdate);
     next.addEventListener('ended', () => finishOneShot(next), { once: true });
     next.addEventListener('error', () => finishOneShot(next), { once: true });
+  } else if (isRotating) {
+    const onRotateTimeUpdate = (): void => {
+      if (activeAudio !== next || manualTrack || oneShotActive || autoRotation.length <= 1) return;
+      if (
+        Number.isFinite(next.duration) &&
+        next.duration > 3 &&
+        next.currentTime >= next.duration - CROSSFADE_MS / 1000
+      ) {
+        next.removeEventListener('timeupdate', onRotateTimeUpdate);
+        advanceAutoRotation(next);
+      }
+    };
+    next.addEventListener('timeupdate', onRotateTimeUpdate);
+    next.addEventListener('ended', () => advanceAutoRotation(next), { once: true });
   } else {
     next.addEventListener('ended', () => advanceManualList(next));
   }
 
-  const sameEraSuite = isEraTrack(activeTrack) && isEraTrack(trackId);
+  const sameEraSuite = isCrownOfAshTrack(activeTrack) && isCrownOfAshTrack(trackId);
   const sameIronDawnSuite = isIronDawnTrack(activeTrack) && isIronDawnTrack(trackId);
-  const shouldSyncPhase = !manualTrack && (sameEraSuite || sameIronDawnSuite);
+  const shouldSyncPhase = opts?.syncPhase !== false && !manualTrack && (sameEraSuite || sameIronDawnSuite);
   const defaultLoopDur = sameIronDawnSuite ? IRON_DAWN_LOOP_SEC : LOOP_DURATION_SEC;
   const syncFromAudio = activeAudio;
   const syncFromTime =
@@ -695,6 +798,8 @@ export function syncBgmEra(era: number): void {
 
 /** 切换为首页主题配乐（圆号独奏主题曲，进入对局后由 syncBgmForState 平滑交叉淡化切走） */
 export function syncBgmTitle(): void {
+  autoRotation = [];
+  autoRotationIdx = 0;
   lastAutoTrack = 'title';
   oneShotActive = false;
   returnTrack = null;
@@ -704,6 +809,8 @@ export function syncBgmTitle(): void {
 
 /** 切换为远征营地与行军整备配乐（D 多利亚古调式无缝循环） */
 export function syncBgmExpedition(): void {
+  autoRotation = [];
+  autoRotationIdx = 0;
   lastAutoTrack = 'expedition';
   oneShotActive = false;
   returnTrack = null;
@@ -714,7 +821,8 @@ export function syncBgmExpedition(): void {
 /**
  * 同步当前对局状态对应的背景音乐：
  * - 无双模式最后一波自动切为决战曲（最高优先级）；
- * - 本局首次破城或首个英雄单位首次登场时，一次性播放对应事件战歌，播完后平滑交叉淡化切回当前时代配乐；
+ * - 对局胜利、本局首次破城或首个英雄单位首次登场时，一次性播放对应事件战歌，播完后平滑交叉淡化切回；
+ * - 开启修真/奇想扩展时，按 32 小节周期在当前时代曲与扩展变奏曲之间水平轮换（同为 102 BPM · C 小调）；
  * - 其余按时代同拍变奏切曲。
  */
 export function syncBgmForState(
@@ -722,8 +830,7 @@ export function syncBgmForState(
   owner?: PlayerId | null,
   opts?: { expedition?: boolean },
 ): void {
-  const baseTrack = bgmTrackForState(state, owner, opts);
-  lastAutoTrack = baseTrack;
+  const pool = bgmRotationForState(state, owner, opts);
   const matchKey = `${state.seed}:${state.config.level?.id ?? ''}:${state.config.startEra ?? 1}`;
   const hasHero = hasHeroUnit(state);
   const fallenNow = fallenCityCount(state);
@@ -735,12 +842,22 @@ export function syncBgmForState(
     prevFallenCities = fallenNow;
     cityFallPlayed = state.turn > 1 && fallenNow > 0;
     victoryPlayed = Boolean(state.winner);
+    autoRotationIdx = 0;
     if (oneShotActive) {
       oneShotActive = false;
       returnTrack = null;
     }
   }
   heroLastTurn = state.turn;
+
+  autoRotation = pool.length > 1 ? pool : [];
+  if (autoRotation.length > 1) {
+    autoRotationIdx = autoRotationIdx % autoRotation.length;
+  } else {
+    autoRotationIdx = 0;
+  }
+  const baseTrack = autoRotation.length > 1 ? autoRotation[autoRotationIdx]! : pool[0]!;
+  lastAutoTrack = baseTrack;
 
   const isVictory = Boolean(state.winner && (!owner || state.winner === owner));
   if (!victoryPlayed && isVictory) {

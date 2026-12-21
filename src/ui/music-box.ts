@@ -21,7 +21,7 @@ import {
 
 type FilterKind = '全部' | BgmCategory;
 
-const FILTERS: readonly FilterKind[] = ['全部', '序曲', '远征', '时代战歌', '特殊事件', '典藏'];
+const FILTERS: readonly FilterKind[] = ['全部', '序曲', '远征', '时代战歌', '扩展变奏', '特殊事件', '典藏'];
 
 function fmtTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
