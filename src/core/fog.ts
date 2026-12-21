@@ -214,6 +214,31 @@ export function playerView(
   const cloned = migrateRuins(migrateBridges(structuredClone(cloneSrc)));
 
   /*
+   * 「反侦察」地形伪装（2026-12-22 R4 / B 步）：扩展的 `hideTerrain` 钩子可以让某一格在
+   * **这个视角下看起来是另一种地形**（真身 `tile.terrain` 不动，规则/移动/可见性照旧）。
+   *   · 只在 `reveal === false`（玩家 / AI 视角）时问——上帝关雾的全图视角（reveal=true）
+   *     看到的是真身；
+   *   · 装问的是 `cloned`（下发的那一份），不是原 state；所以只影响"看到的"。
+   * 第一个用户：螺旋路（玩家看是平原）。
+   */
+  if (!reveal) {
+    const hideExps = activeExpansions(s);
+    for (const id of boardIds(s)) {
+      const cb = boardOf(cloned, id);
+      for (let i = 0; i < cb.tiles.length; i++) {
+        const tile = cb.tiles[i];
+        if (!tile) continue;
+        for (const e of hideExps) {
+          const h = e.hooks.hideTerrain;
+          if (!h) continue;
+          const seen = h({ state: s, board: id, x: i % cb.w, y: Math.floor(i / cb.w), terrain: tile.terrain, viewer: p });
+          if (seen && seen !== tile.terrain) tile.terrain = seen;
+        }
+      }
+    }
+  }
+
+  /*
    * 隐藏信息：有些"底牌"和视野无关，是设计上就不给对面看的。
    *
    * 修真包的丹药是第一个用户——对手能看见你身上的 buff（药力藏不住），

@@ -54,7 +54,20 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
     const g = boardOf(s, b);
     for (const t of g.tiles) boardSet.add(t.terrain);
   }
-  const unitTypes = new Set<string>(s.units.map((u) => u.type));
+  /*
+   * 「同一只收容物的不同形态」算同一只（2026-12-22）：兵种定义用
+   * `traits['containment:anomaly']` 写自己属于哪一只——否决人类和卵都写 `chicken-human`。
+   * 场上出现了任意一种形态 → 这一只收容物就算在场（不会被再放一次）。
+   */
+  const anomalyOf = (typeId: string): string => {
+    const v = s.unitTypes[typeId]?.traits?.['containment:anomaly'];
+    return typeof v === 'string' && v.length > 0 ? v : typeId;
+  };
+  const unitTypes = new Set<string>();
+  for (const u of s.units) {
+    unitTypes.add(u.type);
+    unitTypes.add(anomalyOf(u.type));
+  }
   const itemIds = new Set<string>();
   for (const d of s.drops ?? []) {
     const id = d.fromType?.startsWith('item:') ? d.fromType.slice(5) : d.fromType;
@@ -65,7 +78,10 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
   }
   const abilities = new Set<string>();
   for (const u of s.units) for (const a of u.extraAbilities ?? []) abilities.add(a);
-  for (const t of unitTypes) for (const a of s.unitTypes[t]?.abilities ?? []) abilities.add(a);
+  for (const t of unitTypes) {
+    for (const a of s.unitTypes[t]?.abilities ?? []) abilities.add(a);
+    // 兵种定义本身也可能带 traits 标识（只对真在役的兵种类型查一次）
+  }
   const rulesOn = new Set<string>(s.config.expansionIds ?? []);
 
   const present = (c: UnfieldedCandidate): boolean => {

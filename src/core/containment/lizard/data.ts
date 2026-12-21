@@ -34,5 +34,7 @@ export const LIZARD_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'lizard-stalk',
   seat: {},
+  /* 收容物标识（2026-12-22 R4 / B 步）：同一只收容物的不同形态写同一个 id（扫描/放出处认这个） */
+  traits: { 'containment:anomaly': 'immortal-lizard' },
   abilities: [LIZARD_ADAPT],
 };

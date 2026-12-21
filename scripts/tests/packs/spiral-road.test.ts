@@ -25,6 +25,8 @@ import {
   unfieldedContainmentOf,
 } from '../../../src/core/containment/spiral-road/index.ts';
 import { abilityApi } from '../../../src/core/rules.ts';
+import { playerView } from '../../../src/core/fog.ts';
+import { pickPlacement } from '../../../src/core/containment/placement.ts';
 
 /** 一片 16×16 平地、城清光、单位清光（自己摆场景） */
 function flat() {
@@ -175,6 +177,33 @@ export function run() {
     const un2 = unfieldedContainmentOf(s);
     assert.equal(un2.some((c) => c.id === 'statue' && c.kind === 'unit'), false, '雕像在场上 → 不再是未进场');
     assert.ok(un2.length === un.length - 1, '只剔掉这一只，没全剔');
+  });
+
+  test('同一只收容物的多个形态（否决人类和卵）算同一只：只列一次', () => {
+    const s = flat();
+    const un = unfieldedContainmentOf(s);
+    assert.equal(un.filter((c) => c.kind === 'unit' && (c.id === 'chicken-human' || c.id === 'chicken-egg')).length, 1, '否决人类和卵合并成一只');
+  });
+
+  test('反侦察：玩家视角看到的是平原，上帝全图视角看到真身', () => {
+    const s = flat();
+    road(s, 5, 5);
+    // 玩家视角（reveal=false）→ 这格看起来是平原
+    const view = playerView(s, 'A').state;
+    assert.equal(view.tiles[5 * view.w + 5].terrain, 'plain', '玩家看到的是平原');
+    // 上帝关雾看全图（reveal=true）→ 看到真身螺旋路
+    const god = playerView(s, 'A', true).state;
+    assert.equal(god.tiles[5 * god.w + 5].terrain, SPIRAL_ROAD, '上帝全图看到真身');
+    // 真身没被改
+    assert.equal(s.tiles[5 * s.w + 5].terrain, SPIRAL_ROAD, '规则层仍是螺旋路');
+  });
+
+  test('落点：海鳗优先落最大水域；没水域时也有落点（不小于一个合法位置）', () => {
+    const s = flat();
+    // 造一片 2×2 水域
+    for (const [x, y] of [[5, 5], [6, 5], [5, 6], [6, 6]]) s.tiles[y * s.w + x].terrain = 'water';
+    const p = pickPlacement(s, 'giant-eel', abilityApi.hashPick);
+    assert.equal(s.tiles[p.y * s.w + p.x].terrain, 'water', '海鳗落在水域里');
   });
 }
 

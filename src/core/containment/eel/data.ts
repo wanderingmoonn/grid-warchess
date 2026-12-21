@@ -63,5 +63,7 @@ export const EEL_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'eel-stalk',
   seat: {},
+  /* 收容物标识（2026-12-22 R4 / B 步）：同一只收容物的不同形态写同一个 id（扫描/放出处认这个） */
+  traits: { 'containment:anomaly': 'giant-eel' },
   abilities: [SUPER_SENSE, EEL_AMPHIBIOUS, EEL_MEMORY_AURA, EEL_FEAR_AURA, EEL_REGENERATE],
 };

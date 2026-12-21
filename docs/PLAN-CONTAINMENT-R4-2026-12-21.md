@@ -217,3 +217,24 @@
   只是真实地形（河床）从 `'water'` 变成 `'spiral-road'`。陆军走桥照旧；桥塌了
   `removeUnitBridge` 之后会露出螺旋路而不是水。**照样改。**
 - 改法是直接写 `tile.terrain`（不走 `patchTerrain`，它会跳过城/桥且到期还原）。
+
+
+### 7.8 从外部进场时的落点（2026-12-22）
+
+收容物自己声明落点（`containment/placement.ts` + `placement-hooks.ts` 挂的 `onUnitEnteredFromOutside`）：
+
+| 收容物 | 落点 |
+|---|---|
+| 巨型海鳗 | 最大的水域（连通分片取最大）；没水域 → 随机空地；都没 → 统一兜底 |
+| 瘦长鬼影 / 雕像 / 蜡像 / 否决人类 | 一块没被任何一方视野覆盖到的陆地（随机） |
+| 老人 / 蜥蜴 | 城市附近（城周 2 格）→ 没城市看建筑物（`category === 'building'` 单位周）→ 都没看非收容物单位周 |
+| 所有保底 | **随机一个位置**（不管是不是空地、有没有单位）——作者 2026-12-22 |
+
+「同一只收容物的多种形态」用兵种定义上的 `traits['containment:anomaly']` 标识（否决人类和卵都写 `chicken-human`）：
+候选按它去重，扫描时任一形态在场 = 这一只收容物在场。
+
+### 7.9 螺旋路「反侦察」（2026-12-22）
+
+- 玩家 / AI 看到螺旋路 = **平原**（任何一方视角都不例外）；只有上帝关雾全图视角（`reveal === true`）才看到真身。
+- 实现：核心加一个 `ExpansionHooks.hideTerrain`（返回 `Terrain | undefined`，`playerView` 在 `reveal === false` 时对每个格问一遍；`mergeHooks` 登记为「先到先得」）；**记忆地形**（浓雾蔽野 `mem.tilesByBoard`）也走同一个钩子，记录成平原。
+- 真身 `tile.terrain` 不动：规则 / 移动 / 可见性 / AI 都照旧按螺旋路算；只是"看到的地形"改了。

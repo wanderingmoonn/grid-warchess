@@ -1152,6 +1152,25 @@ export interface ExpansionHooks {
     unit: Pick<Unit, 'type' | 'x' | 'y'> & { board?: Unit['board'] };
     viewer: PlayerId;
   }) => boolean;
+
+  /**
+   * 视图伪装：**这一格在某个视角下"看起来是什么地形"**（2026-12-22 R4 / B 步）。
+   *
+   * 返回一个 `Terrain` = 用这个地形**替换**下发的格子（真身不变，规则照旧按真身算）；
+   * 返回 `undefined`（或不挂这个钩子）= 照原样下发。
+   *
+   * 第一个用户：螺旋路的「反侦察」——玩家 / AI 看到的是平原，只有**上帝关雾的全图视角**
+   * （`reveal === true`）才看到真身。`playerView` 在 `reveal === false` 时问它。
+   * **只改"看到的地形"**，不改 `tile.terrain`：AI/移动/可见性读的仍是真地形。
+   */
+  hideTerrain?: (c: {
+    state: GameState;
+    board: BoardId;
+    x: number;
+    y: number;
+    terrain: Terrain;
+    viewer: PlayerId;
+  }) => Terrain | undefined;
 }
 
 /** `unitActions` 返回的按钮。文案由扩展给，样式由界面统一。 */

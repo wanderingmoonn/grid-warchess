@@ -33,6 +33,14 @@ const VOID_HOOKS = new Set<string>([
 /** 返回布尔（AND）的钩子名 */
 const BOOL_HOOKS = new Set<string>(['canEnterTile', 'hideUnit']);
 
+/**
+ * 「返回什么就用什么、谁先说了算」的钩子（2026-12-22 R4 / B 步）。
+ *
+ * `hideTerrain`：某个视角下这格"看起来是什么地形"——第一个返回了（非 undefined）的就用它的，
+ * 后面的不再覆盖（多个收容物都想伪装同一格时，按模块顺序先到先得）。
+ */
+const FIRST_ANSWER_HOOKS = new Set<string>(['hideTerrain']);
+
 /** 值钩子 → 入参里那个“值”的字段名（串联时写回这个字段） */
 const VALUE_FIELD: Record<string, string> = {
   modifyArmor: 'armor',
@@ -85,6 +93,14 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
     if (VOID_HOOKS.has(name)) {
       out[name] = (c: unknown) => {
         for (const f of fns) f(c);
+      };
+    } else if (FIRST_ANSWER_HOOKS.has(name)) {
+      out[name] = (c: unknown) => {
+        for (const f of fns) {
+          const r = f(c);
+          if (r !== undefined && r !== null && r !== false) return r;
+        }
+        return undefined;
       };
     } else if (BOOL_HOOKS.has(name)) {
       out[name] = (c: unknown) => {

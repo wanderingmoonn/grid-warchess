@@ -213,6 +213,7 @@ import type {
 import { defaultSeats, godFogOff, godFreeMount, normalizeController, PLAYER_ORDER, seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
+import { installContainmentPlacement } from './containment/placement.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
@@ -11200,7 +11201,17 @@ export function refreshMemory(s: GameState): void {
       const store = (mem.tilesByBoard[id] ??= {});
       for (const i of vis) {
         const tile = board.tiles[i];
-        if (tile) store[i] = tile.terrain;
+        if (!tile) continue;
+        // 反侦察（2026-12-22）：记忆里也记"这个视角看到的地形"（螺旋路记成平原），
+        // 否则走过一圈回来仍然记得它是螺旋路，反侦察就漏了。
+        let seenTerrain = tile.terrain;
+        for (const e of activeExpansions(s)) {
+          const h = e.hooks.hideTerrain;
+          if (!h) continue;
+          const seen = h({ state: s, board: id, x: i % board.w, y: Math.floor(i / board.w), terrain: tile.terrain, viewer: p });
+          if (seen && seen !== seenTerrain) seenTerrain = seen;
+        }
+        store[i] = seenTerrain;
       }
       /*
        * ── 黑暗动乱 × 浓雾蔽野：暗影把记忆抹掉（2026-12-01，作者纠正）──
@@ -11394,6 +11405,8 @@ function pickUpAt(s: GameState, unit: Unit): void {
  */
 installOrbitalDrop({ visibleTilesOn });
 installReturnToOrbit();
+/* 收容物落点（2026-12-22）：把「这格某方看不看得见」注入给收容包的 `placement.ts`（避免它反向 import 本文件成环） */
+installContainmentPlacement({ visibleTo: (s, p, x, y, board) => tileVisibleTo(s, p, x, y, board as never) });
 
 /*
  * 技能声明对账（2026-12-04，C-5 末一步）。

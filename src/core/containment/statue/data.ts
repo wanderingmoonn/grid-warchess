@@ -44,5 +44,7 @@ export const STATUE_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'statue-stalk',
   seat: { name: '雕像' },
+  /* 收容物标识（2026-12-22 R4 / B 步）：同一只收容物的不同形态写同一个 id（扫描/放出处认这个） */
+  traits: { 'containment:anomaly': 'statue' },
   abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST],
 };

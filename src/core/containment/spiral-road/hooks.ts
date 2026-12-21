@@ -138,4 +138,10 @@ export function spiralUnitStep(c: {
 export const SPIRAL_ROAD_HOOKS: ExpansionHooks = {
   unitHeightAdjust: ({ unit }) => spiralHeightDeltaOf(unit),
   onUnitStep: (c) => spiralUnitStep(c),
+  /*
+   * 反侦察（2026-12-22 作者）：玩家 / AI 看到螺旋路只是平原——任何一方的视角都不例外。
+   * 只有上帝关雾的全图视角（`reveal = true`，`playerView` 不调这个钩子）才看到真身。
+   * 玩家只能从"异常现象"（高度变化、触发、地形慢慢长过来）推断这里有螺旋路。
+   */
+  hideTerrain: ({ terrain }) => (terrain === SPIRAL_ROAD ? 'plain' : undefined),
 };

@@ -30,6 +30,7 @@ import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
 import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
 import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
+import { CONTAINMENT_PLACEMENT_HOOKS } from './placement-hooks.ts';
 import { CONTAINMENT_SUB_RULES } from './proving-rule.ts';
 import { CONTAINMENT_PROVING_ITEMS } from './proving-item.ts';
 import {
@@ -143,7 +144,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, CONTAINMENT_PLACEMENT_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -300,13 +301,24 @@ export const CONTAINMENT: Expansion = {
 /*
  * 「未进场的收容物」候选清单（2026-12-21 R4 / B 步）：螺旋路触发时用来随机挑一只"没进场的"。
  * 清单 = 本包全部收容物：各模块的兵种 / 物品 / 地形 + 子条目（世界规则）；哪个「在场」由
- * `spiral-road/release.ts` 查本局的表判定（单位表 / 物品表 / 地形表 / 已启用规则）。
+ * `spiral-road/release.ts` 扫描全场判定（地图/单位/掉落/背包/能力/已启用规则）。
  * 探针（`hidden: true`）不算正式收容物，不进清单。
+ *
+ * 同一只收容物可能有多种形态（2026-12-22）：兵种定义用 `traits['containment:anomaly']`
+ * 写下它属于哪一只收容物（否决人类和卵都写 `chicken-human`）——候选按它**去重**，只列一只。
  */
 setUnfieldedCandidateSource((_s) => {
   const out: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string; name: string }> = [];
+  const seenAnomaly = new Set<string>();
   for (const m of CONTAINMENT_MODULES) {
-    for (const u of m.units ?? []) out.push({ kind: 'unit', id: u.id, name: u.name });
+    for (const u of m.units ?? []) {
+      const anomaly = typeof u.traits?.['containment:anomaly'] === 'string'
+        ? (u.traits['containment:anomaly'] as string)
+        : u.id;
+      if (seenAnomaly.has(anomaly)) continue;
+      seenAnomaly.add(anomaly);
+      out.push({ kind: 'unit', id: anomaly, name: u.name });
+    }
     for (const t of m.terrainDefs ?? []) if (!t.hidden) out.push({ kind: 'terrain', id: t.id, name: t.name });
     for (const it of m.items ?? []) if (!it.hidden) out.push({ kind: 'item', id: it.id, name: it.name });
   }
