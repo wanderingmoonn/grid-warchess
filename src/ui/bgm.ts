@@ -27,14 +27,20 @@ const ERA_TRACKS: Readonly<Record<number, string>> = {
 };
 const MUSOU_FINAL_WAVE_TRACK = '/audio/bgm/musou_final_wave.mp3';
 const TITLE_THEME_TRACK = '/audio/bgm/title_theme.mp3';
+const HERO_DEBUT_TRACK = '/audio/bgm/hero_debut.mp3';
 
-export type BgmTrackId = `era:${number}` | 'musou:final' | 'title';
+export type BgmTrackId = `era:${number}` | 'musou:final' | 'title' | 'hero:debut';
 
 function trackUrl(id: BgmTrackId): string | undefined {
   if (id === 'title') return TITLE_THEME_TRACK;
+  if (id === 'hero:debut') return HERO_DEBUT_TRACK;
   if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
   const era = Number(id.slice(4));
   return ERA_TRACKS[clampEra(era)];
+}
+
+function isOneShotTrack(id: BgmTrackId): boolean {
+  return id === 'hero:debut';
 }
 
 function isEraTrack(id: BgmTrackId | null): boolean {
@@ -107,6 +113,14 @@ export function isMusouFinalWave(state: GameState): boolean {
   return Boolean(state.levelState?.fired?.includes(lastWaveId));
 }
 
+/** 判断当前场上是否存在存活的英雄单位 */
+export function hasHeroUnit(state: GameState): boolean {
+  for (const u of state.units) {
+    if (u.hp > 0 && state.unitTypes[u.type]?.hero) return true;
+  }
+  return false;
+}
+
 /** 根据当前对局状态选择应播放的 BGM 曲目 ID（无双末波优先，其余按时代选曲）。 */
 export function bgmTrackForState(state: GameState, owner?: PlayerId | null): BgmTrackId {
   if (isMusouFinalWave(state)) return 'musou:final';
@@ -127,6 +141,24 @@ let fadingOutAudio: HTMLAudioElement | null = null;
 let fadeTimer: number | null = null;
 let unlocked = false;
 let listenersAttached = false;
+let oneShotActive = false;
+let returnTrack: BgmTrackId | null = null;
+let heroMatchKey: string | null = null;
+let heroHadBefore = false;
+let heroDebutPlayed = false;
+let heroLastTurn = -1;
+
+function finishOneShot(audio?: HTMLAudioElement): void {
+  if (!oneShotActive) return;
+  if (audio && activeAudio !== audio) return;
+  oneShotActive = false;
+  const resume = returnTrack;
+  returnTrack = null;
+  if (resume) {
+    targetTrack = resume;
+    if (bgmVolume > 0) startTrack(resume);
+  }
+}
 
 function stopFade(): void {
   if (fadeTimer !== null) {
@@ -195,9 +227,27 @@ function startTrack(trackId: BgmTrackId): void {
   const shouldSyncPhase = isEraTrack(prevTrack) && isEraTrack(trackId);
 
   const next = new Audio(url);
-  next.loop = true;
+  const oneShot = isOneShotTrack(trackId);
+  next.loop = !oneShot;
   next.preload = 'auto';
   next.volume = prev ? 0 : bgmVolume;
+
+  if (oneShot) {
+    const onTimeUpdate = (): void => {
+      if (activeAudio !== next || !oneShotActive) return;
+      if (
+        Number.isFinite(next.duration) &&
+        next.duration > 3 &&
+        next.currentTime >= next.duration - CROSSFADE_MS / 1000
+      ) {
+        next.removeEventListener('timeupdate', onTimeUpdate);
+        finishOneShot(next);
+      }
+    };
+    next.addEventListener('timeupdate', onTimeUpdate);
+    next.addEventListener('ended', () => finishOneShot(next), { once: true });
+    next.addEventListener('error', () => finishOneShot(next), { once: true });
+  }
 
   if (shouldSyncPhase) {
     const syncPhase = (): void => {
@@ -281,12 +331,58 @@ export function syncBgmEra(era: number): void {
 
 /** 切换为首页主题配乐（圆号独奏主题曲，进入对局后由 syncBgmForState 平滑交叉淡化切走） */
 export function syncBgmTitle(): void {
+  oneShotActive = false;
+  returnTrack = null;
   syncBgmTrack('title');
 }
 
-/** 同步当前对局状态对应的背景音乐（无双模式最后一波自动切为决战曲，其余按时代切曲） */
+/**
+ * 同步当前对局状态对应的背景音乐：
+ * - 无双模式最后一波自动切为决战曲（最高优先级）；
+ * - 本局首个英雄单位首次登场时，一次性播放英雄登场主题曲，播完后平滑交叉淡化切回当前时代配乐；
+ * - 其余按时代同拍变奏切曲。
+ */
 export function syncBgmForState(state: GameState, owner?: PlayerId | null): void {
-  syncBgmTrack(bgmTrackForState(state, owner));
+  const baseTrack = bgmTrackForState(state, owner);
+  const matchKey = `${state.seed}:${state.config.level?.id ?? ''}:${state.config.startEra ?? 1}`;
+  const hasHero = hasHeroUnit(state);
+  const isNewMatch = heroMatchKey !== matchKey || (state.turn < heroLastTurn && !hasHero);
+  if (isNewMatch) {
+    heroMatchKey = matchKey;
+    heroHadBefore = hasHero;
+    heroDebutPlayed = hasHero;
+    if (oneShotActive) {
+      oneShotActive = false;
+      returnTrack = null;
+    }
+  }
+  heroLastTurn = state.turn;
+
+  if (!heroDebutPlayed && !heroHadBefore && hasHero) {
+    heroDebutPlayed = true;
+    heroHadBefore = true;
+    if (baseTrack !== 'musou:final') {
+      oneShotActive = true;
+      returnTrack = baseTrack;
+      syncBgmTrack('hero:debut');
+      return;
+    }
+  } else if (hasHero) {
+    heroHadBefore = true;
+  }
+
+  if (oneShotActive) {
+    if (baseTrack === 'musou:final') {
+      oneShotActive = false;
+      returnTrack = null;
+      syncBgmTrack(baseTrack);
+    } else {
+      returnTrack = baseTrack;
+    }
+    return;
+  }
+
+  syncBgmTrack(baseTrack);
 }
 
 /** 实时调整背景音乐音量（0 = 静音暂停，>0 = 立即恢复并生效） */
@@ -298,6 +394,10 @@ export function setBgmVolume(volume: number): void {
   if (bgmVolume <= 0.001) {
     stopFade();
     if (activeAudio) activeAudio.pause();
+    return;
+  }
+  if (activeAudio && oneShotActive && activeAudio.ended) {
+    finishOneShot(activeAudio);
     return;
   }
   if (activeAudio && activeTrack === (targetTrack ?? activeTrack)) {
