@@ -1213,7 +1213,8 @@
 }
 .wiki-cmp-btn.is-on {
   background: var(--brand-ink);
-  color: #fff;
+  /* 深色主题的 --brand-ink 是浅金 (#d5b78a)，白字压上去只有 1.91:1；用深色底的主文字色 */
+  color: var(--bg);
 }
 
 .wiki-stat-grid {
