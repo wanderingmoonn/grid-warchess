@@ -69,6 +69,8 @@ export interface SlotRecord {
   /** 保存时间（毫秒时间戳） */
   savedAt: number;
   room: SlotRoomInfo | null;
+  /** 玩家给这个槽起的名字（2026-12-21：默认空，空着时界面显示自动摘要） */
+  name: string;
 }
 
 interface SlotsMeta {
@@ -77,10 +79,20 @@ interface SlotsMeta {
   current: number;
   savedAt: Record<string, number>;
   room: Record<string, SlotRoomInfo>;
+  /** 槽号 → 玩家起的名字（2026-12-21） */
+  names: Record<string, string>;
 }
 
 function emptyMeta(): SlotsMeta {
-  return { v: 1, current: SLOT_AUTO, savedAt: {}, room: {} };
+  return { v: 1, current: SLOT_AUTO, savedAt: {}, room: {}, names: {} };
+}
+
+/** 名字最多这么长（界面输入框 maxlength 也按它来） */
+export const SLOT_NAME_MAX = 20;
+
+/** 收拾玩家输入的名字：去首尾空白、压掉换行，超长截断；返回空串表示没起名 */
+export function cleanSlotName(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, SLOT_NAME_MAX);
 }
 
 function normalSlot(n: number): number | null {
@@ -105,7 +117,7 @@ function readMeta(storage: Storage): SlotsMeta {
       : SLOT_AUTO;
     const object = (v: unknown): Record<string, never> =>
       (v && typeof v === 'object' ? v : {}) as Record<string, never>;
-    return { v: 1, current, savedAt: object(parsed?.savedAt), room: object(parsed?.room) };
+    return { v: 1, current, savedAt: object(parsed?.savedAt), room: object(parsed?.room), names: object(parsed?.names) };
   } catch {
     return emptyMeta();
   }
@@ -206,17 +218,36 @@ export function readSlot(storage: Storage, n: number): GameState | null {
 
 export function slotInfo(storage: Storage, n: number): SlotRecord {
   const slot = normalSlot(n) ?? SLOT_AUTO;
-  const raw = readRaw(storage, slotStorageKey(slot));
-  if (raw === null) return { n: slot, present: false, summary: null, savedAt: 0, room: null };
-  const state = readSlot(storage, slot);
   const meta = readMeta(storage);
+  const name = typeof meta.names[String(slot)] === 'string' ? meta.names[String(slot)] : '';
+  const raw = readRaw(storage, slotStorageKey(slot));
+  if (raw === null) return { n: slot, present: false, summary: null, savedAt: 0, room: null, name };
+  const state = readSlot(storage, slot);
   return {
     n: slot,
     present: true,
     summary: state ? summarize(state) : null,
     savedAt: typeof meta.savedAt[String(slot)] === 'number' ? meta.savedAt[String(slot)]! : 0,
     room: sanitizeRoom(meta.room[String(slot)]) ?? roomFromText(raw),
+    name,
   };
+}
+
+/** 给某槽起名 / 改名；传空串等于清掉名字（回到自动摘要） */
+export function setSlotName(storage: Storage, n: number, raw: string): boolean {
+  const slot = normalSlot(n);
+  if (slot === null) return false;
+  const name = cleanSlotName(raw);
+  const meta = readMeta(storage);
+  if (name) meta.names[String(slot)] = name;
+  else delete meta.names[String(slot)];
+  writeMeta(storage, meta);
+  return true;
+}
+
+export function slotNameOf(storage: Storage, n: number): string {
+  const meta = readMeta(storage);
+  return typeof meta.names[String(n)] === 'string' ? meta.names[String(n)] : '';
 }
 
 export function listSlots(storage: Storage): SlotRecord[] {
@@ -255,6 +286,7 @@ export function clearSlot(storage: Storage, n: number): boolean {
   const meta = readMeta(storage);
   delete meta.savedAt[String(slot)];
   delete meta.room[String(slot)];
+  delete meta.names[String(slot)];
   writeMeta(storage, meta);
   return true;
 }

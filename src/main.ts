@@ -288,6 +288,7 @@ import {
   readSlot,
   rememberSlotRoom,
   setCurrentSlot as rememberCurrentSlot,
+  setSlotName,
   slotInfo,
   writeSlotText,
   type SlotRecord,
@@ -6953,6 +6954,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   closeTitle = openTitle(host, {
     onClose: () => {
       closeTitle = null;
+      titleSlotsHandle = null;
       syncMatchGuide();
       setBoardCanvasPaused(boardEl, false);
       syncBgmForState(state, me());
@@ -6964,12 +6966,14 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     firstVisit: !hasRealSave && !tutorialSeen(),
     version: BUILD_VERSION,
     saveVersion: CURRENT_VERSION,
+    // 2026-12-21 用户：存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
+    saveSlots: (host) => { mountTitleSlots(host); },
     onNew: newGameFlow,
     onRogue: openRoguelike,
     onTutorial: showTutorialPicker,
-    // 2026-12-21 用户：「继续上一局」点开的是存档槽列表（0 号自动存档 + 1~6 号手动槽）。
     onContinue: () => {
-      continueFromTitle();
+      // 首页已经嵌了槽列表（没有「继续上一局」按钮了）；万一有旧入口走到这里，就打开弹窗版
+      openSaveSlots();
     },
     onOnline: () => {
       const btn = document.querySelector<HTMLButtonElement>('[data-act="online"]');
@@ -11435,57 +11439,60 @@ if (new URLSearchParams(location.search).has('admin')) {
  * 为什么自己建节点而不进 render()：面板每帧重建，而弹窗是**短暂**的、带输入
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
-/** 存档槽面板（2026-12-21）：首页「继续上一局」点开就是它 */
-let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 /**
- * 打开存档槽面板。
- *   · 从「继续上一局」（当前槽有本机局）进来时：面板挂出来、同时把那局直接接上，
- *     随后面板自己收起（用户点的是「继续」，不是「看列表」）。
- *   · 从设置「存档槽」进来、或当前没有可直接接回的局时：面板就停在那里让人选。
+ * 存档槽（2026-12-21）：
+ *   · 首页直接把 0 号自动存档 + 1~6 号手动槽铺在主按钮列下面（`mountTitleSlots`），
+ *     不再有单独的「继续上一局」按钮——想继续哪一槽就直接点那一槽的「继续」；
+ *   · 设置里的「存档槽」还能以弹窗方式打开同一张列表（`openSaveSlots`），非首页时用。
+ *
+ * 两个挂载点共用一套事件与数据（`slotPanelOptions`），只是宿主不同。
  */
-function openSaveSlots(autoSlot: number | null = null): void {
-  if (saveSlotsDialog) return;
-  // 先写完排队那一局，再读槽：刚下的那一步也要能看到
-  flushMatchSave();
-  const buildViews = (): SlotView[] =>
-    listSlots(localStorage).map((r) => {
-      const sm = r.summary;
-      const when = r.savedAt
-        ? new Date(r.savedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-        : '';
-      const bits: string[] = [];
-      if (sm) {
-        bits.push(sm.levelName ? `关卡「${sm.levelName}」` : '普通对局');
-        bits.push(`第 ${sm.turn} 回合`);
-        bits.push(`${sm.w}×${sm.h}`);
-        bits.push(`${sm.seats} 家`);
-        if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
-      }
-      if (r.room?.code) bits.push(r.room.spectator ? '观战' : `你执 ${r.room.seat}`);
-      if (when) bits.push(when);
-      return {
-        n: r.n,
-        present: r.present,
-        line: r.present
-          ? sm
-            ? (r.room?.code ? `联机${r.room.spectator ? '观战' : ''}` : '') +
-              `${sm.levelName ? (r.room?.code ? ' · ' : '') + `关卡「${sm.levelName}」` : r.room?.code ? '' : '普通对局'}` +
-              (sm.winner ? ' · 已打完' : '')
-            : '读不出来'
-          : '空',
-        meta: bits.join(' · '),
-        roomCode: r.room && r.present ? r.room.code : null,
-        current: r.n === saveSlotNo && hasRealSave && r.present,
-      };
-    });
-  const refresh = (): void => {
-    saveSlotsDialog?.update(buildViews());
-  };
-  saveSlotsDialog = openSaveSlotsPanel(document.body, {
-    slots: buildViews(),
+let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
+/** 首页里嵌着的那份槽面板 */
+let titleSlotsHandle: ReturnType<typeof openSaveSlotsPanel> | null = null;
+
+/** 槽列表的数据摘要（弹窗与首页嵌版共用） */
+function buildSlotViews(): SlotView[] {
+  return listSlots(localStorage).map((r) => {
+    const sm = r.summary;
+    const when = r.savedAt
+      ? new Date(r.savedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '';
+    const bits: string[] = [];
+    if (sm) {
+      bits.push(sm.levelName ? `关卡「${sm.levelName}」` : '普通对局');
+      bits.push(`第 ${sm.turn} 回合`);
+      bits.push(`${sm.w}×${sm.h}`);
+      bits.push(`${sm.seats} 家`);
+      if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
+    }
+    if (r.room?.code) bits.push(r.room.spectator ? '观战' : `你执 ${r.room.seat}`);
+    if (when) bits.push(when);
+    return {
+      n: r.n,
+      present: r.present,
+      line: r.present
+        ? sm
+          ? (r.room?.code ? `联机${r.room.spectator ? '观战' : ''}` : '') +
+            `${sm.levelName ? (r.room?.code ? ' · ' : '') + `关卡「${sm.levelName}」` : r.room?.code ? '' : '普通对局'}` +
+            (sm.winner ? ' · 已打完' : '')
+          : '读不出来'
+        : '空',
+      meta: bits.join(' · '),
+      roomCode: r.room && r.present ? r.room.code : null,
+      current: r.n === saveSlotNo && hasRealSave && r.present,
+      name: r.name ?? '',
+    };
+  });
+}
+
+/** 弹窗版与首页嵌版共用的面板参数（数据刷新回调由各自的 refresh 传入） */
+function slotPanelOptions(refresh: () => void) {
+  return {
+    slots: buildSlotViews(),
     canSaveCurrent: replay === null && hasRealSave && !watching(),
-    exportText: (n) => exportTextOfSlot(localStorage, n),
-    importText: (n, text) => {
+    exportText: (n: number) => exportTextOfSlot(localStorage, n),
+    importText: (n: number, text: string) => {
       // 从「导出对局」或快照文本导入：不带房间（粘来的只是局面本身）
       if (!writeSlotText(localStorage, n, text)) {
         return { ok: false, reason: '这段文本不是有效的对局存档（或来自旧版本）' };
@@ -11493,12 +11500,13 @@ function openSaveSlots(autoSlot: number | null = null): void {
       refresh();
       return { ok: true };
     },
-    saveCurrent: (n) => {
+    /** 存当前这一局进槽：成功时把新槽重算显示（名字/摘要） */
+    saveCurrent: (n: number) => {
       const ok = saveCurrentToSlot(n);
       if (ok) refresh();
       return ok;
     },
-    clearSlot: (n) => {
+    clearSlot: (n: number) => {
       clearSlot(localStorage, n);
       if (n === saveSlotNo) {
         // 当前这一局的槽被删了：自动存档切回 0 号（当前内存里这局还在，下一次落盘会进 0 号）
@@ -11507,33 +11515,49 @@ function openSaveSlots(autoSlot: number | null = null): void {
       }
       refresh();
     },
-    continueSlot: (n) => continueSlot(n),
+    renameSlot: (n: number, name: string) => {
+      const ok = setSlotName(localStorage, n, name);
+      if (ok) refresh();
+      return ok;
+    },
+    /** 给面板一个「重读槽列表」的回调：存当前 / 改名成功后用它把新列表刷出来 */
+    refreshSlots: () => buildSlotViews(),
+    continueSlot: (n: number) => continueSlot(n),
+  };
+}
+
+/** 首页嵌版：把槽列表面板挂进主按钮列下面的容器（2026-12-21：取代「继续上一局」） */
+function mountTitleSlots(host: HTMLElement): void {
+  if (titleSlotsHandle) titleSlotsHandle.mask.remove();
+  // 先写完排队的那一局，再读槽：刚下的那一步也要能看到
+  flushMatchSave();
+  const handle = openSaveSlotsPanel(
+    host,
+    {
+      ...slotPanelOptions(() => handle.update(buildSlotViews())),
+      onClose: () => { titleSlotsHandle = null; },
+    },
+    { embedded: true },
+  );
+  titleSlotsHandle = handle;
+}
+
+/** 弹窗版：设置里的「存档槽」（不在首页时也能开同一张列表） */
+function openSaveSlots(): void {
+  if (saveSlotsDialog) return;
+  // 先写完排队那一局，再读槽
+  flushMatchSave();
+  const handle = openSaveSlotsPanel(document.body, {
+    ...slotPanelOptions(() => handle.update(buildSlotViews())),
     onChanged: () => {
-      // 槽列表里可能看过/导入过东西：首页的「继续上一局」预览要跟着刷新
+      // 槽列表里可能看过/导入过东西：首页预览要跟着刷新
       if (document.querySelector('.title-screen') && !document.querySelector('.slots-mask')) refreshTitlePreview();
     },
     onClose: () => {
       saveSlotsDialog = null;
     },
   });
-  // 首页「继续上一局」：面板作为槽列表挂出来之后，顺手把这个槽接上去（接完面板自己收起）
-  if (autoSlot !== null) saveSlotsDialog?.continueSlot(autoSlot);
-}
-
-/**
- * 首页「继续上一局」：打开存档槽列表。
- *
- * 两件事并存：
- *   · 用户要的是「点这里进去看槽、选一局」→ 面板打开；
- *   · 之前的体验是「点继续直接回到刚才那一局」→ 如果**当前槽就是最近在打的**
- *     且它不是联机房（联机进去要联网对账，慢），面板打开的同时先把它接上了。
- *     下一帧面板还在（`[data-auto]`）：玩家可以在里面改选别的槽；点任何一个槽
- *     `continueSlot` 会换过去。面板若被关掉（Esc/关闭），当前局已经是接上的那局。
- */
-function continueFromTitle(): void {
-  // 启动时只有「有存档」按钮才亮；能走到这里说明当前槽里有本机对局（或联机房）。
-  // 本机局直接接回；联机槽要先联网对账，走面板里点「继续」那条路。
-  openSaveSlots(room ? null : saveSlotNo);
+  saveSlotsDialog = handle;
 }
 
 /** 重建首页（槽面板改过东西之后刷新「继续上一局」的回合数与预览） */
@@ -11542,6 +11566,8 @@ function refreshTitlePreview(): void {
   const layer = host.querySelector<HTMLElement>('.title-screen');
   if (!layer) return;
   if (document.querySelector('.slots-mask')) return;
+  // 首页里藏着那份槽面板（嵌版）：重建标题层时清掉它的引用
+  titleSlotsHandle = null;
   layer.remove();
   closeTitle = null;
   showTitle();

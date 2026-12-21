@@ -22,6 +22,12 @@ import { openMusicBox } from './music-box.ts';
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
   hasSave: boolean;
+  /**
+   * 存档槽（2026-12-21 用户）：直接嵌在首页左侧主按钮列里，取代「继续上一局」按钮。
+   * 由 main 传进来的渲染函数：它在 host（这块空容器）里挂出 0 号自动存档 + 1~6 号手动槽，
+   * 返回一个「重绘」回调给首页需要时调用（如关掉别的面板之后）。
+   */
+  saveSlots?: (host: HTMLElement) => void;
   preview?: TitleMatchPreview;
   /** 构建版本，底部署名 */
   version: string;
@@ -130,9 +136,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const layer = doc.createElement('div');
   layer.className = 'title-screen';
   const bgmOn = getBgmVolume() > 0.001;
-  const resumeTurn = opts.hasSave && opts.preview ? opts.preview.view.state.turn : 0;
-  const resumeAria = resumeTurn > 0 ? `继续上一局 · 第 ${resumeTurn} 回合` : '继续上一局';
-
   layer.innerHTML = `
     <div class="title-world" aria-hidden="true">
       ${titleSandtable()}
@@ -160,18 +163,18 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
         <nav class="title-actions" aria-label="主菜单">
           ${(() => {
-            const cont = `<button type="button" class="title-btn title-resume" data-title="continue" aria-label="${resumeAria}" ${opts.hasSave ? '' : 'disabled hidden'}><span>继续上一局</span>${resumeTurn > 0 ? `<em class="title-resume-meta">第 ${resumeTurn} 回合</em>` : ''}${uiIcon('chevron')}</button>`;
             const tut = `<button class="title-btn" data-title="tutorial"><span>新手教程</span>${uiIcon('chevron')}</button>`;
             const neu = `<button class="title-btn" data-title="new"><span>开始对局</span>${uiIcon('chevron')}</button>`;
             const mainPair = opts.firstVisit
               ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu
               : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut;
-            return mainPair + cont;
+            return mainPair;
           })()}
           <button class="title-btn title-expedition" data-title="rogue">
             <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>远征搜掠</span>${uiIcon('chevron')}
           </button>
         </nav>
+        <div class="title-slots" data-title-slots aria-label="存档槽"></div>
 
         <div class="title-links">
           <button data-title="rogue2" title="if 线：房间图 / 事件 / 商店">肉鸽 2.0</button>
@@ -202,6 +205,13 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
   const latest = layer.querySelector('.title-latest');
   if (latest) latest.textContent = opts.latest ?? '';
+
+  // 2026-12-21 用户：存档槽直接放在首页——把槽列表嵌进「主按钮列」下方，不再需要「继续上一局」按钮
+  const slotsHost = layer.querySelector<HTMLElement>('[data-title-slots]');
+  if (slotsHost) {
+    if (opts.saveSlots) opts.saveSlots(slotsHost);
+    else slotsHost.hidden = true;
+  }
 
   // 原声音乐盒入口 + 配乐一键开关
   const jukeboxBtn = layer.querySelector<HTMLButtonElement>('[data-title-jukebox]');

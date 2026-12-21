@@ -1,9 +1,10 @@
 /**
- * 存档槽面板（2026-12-21 用户）：首页「继续上一局」点开就是这张列表。
+ * 存档槽面板（2026-12-21 用户）：**直接铺在首页主按钮列下方**（embed），
+ * 设置里的「存档槽」是同一张列表的弹窗版。旧的「继续上一局」按钮已撤。
  *
  * 0 号 = 自动存档（新对局会覆盖它，想留就先手动存进 1~6）；1~6 号手动槽。
  * 每一槽能做的事：继续（联机槽会先回房，以服务器为准）、存入当前这一局、
- * 覆盖/删除、导出到剪贴板、从粘贴文本 / .json 文件导入到这一槽。
+ * 起名/改名、覆盖/删除、导出到剪贴板、从粘贴文本 / .json 文件导入到这一槽。
  *
  * 导出剪贴板**只在这里**：复制走 `copyText`（标准剪贴板 → 兼容拷贝 → 手动复制框），
  * 结束旧的「HTTP 页面点了导出没反应」。
@@ -26,6 +27,8 @@ export interface SlotView {
   roomCode: string | null;
   /** 当前对局就在这一槽 */
   current: boolean;
+  /** 玩家给这个槽起的名字（空串 = 没起名，读屏与标题退回「槽 N + 自动摘要」） */
+  name?: string;
 }
 
 export interface SaveSlotsOptions {
@@ -42,6 +45,10 @@ export interface SaveSlotsOptions {
   saveCurrent: (n: number) => boolean;
   /** 删除某槽 */
   clearSlot: (n: number) => void;
+  /** 给某槽起名 / 改名；传空串 = 清掉名字。返回是否成功 */
+  renameSlot: (n: number, name: string) => boolean;
+  /** 存当前 / 改名 / 清空之后：重算一遍槽列表视图，返回新的列表给面板重绘用 */
+  refreshSlots?: () => SlotView[];
   /** 继续某槽（可异步：联机槽要先回房） */
   continueSlot: (n: number) => void | Promise<void>;
   /** 面板关掉之后要不要刷新首页预览（用户改了槽） */
@@ -51,6 +58,7 @@ export interface SaveSlotsOptions {
 }
 
 export interface SaveSlotsHandle {
+  /** 面板根节点（弹窗模式是遮罩；嵌入式是嵌进首页列的那块） */
   mask: HTMLElement;
   close: () => void;
   update: (slots: SlotView[]) => void;
@@ -58,21 +66,35 @@ export interface SaveSlotsHandle {
   continueSlot: (n: number) => void;
 }
 
-export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): SaveSlotsHandle {
+export interface SaveSlotsMountOptions {
+  /** 以首页内嵌列的形式渲染（2026-12-21 用户：存档槽直接放在首页，不再走弹窗/继续上一局按钮） */
+  embedded?: boolean;
+}
+
+export function openSaveSlotsPanel(
+  host: HTMLElement,
+  opts: SaveSlotsOptions,
+  mount: SaveSlotsMountOptions = {},
+): SaveSlotsHandle {
   const doc = host.ownerDocument;
+  const embedded = mount.embedded === true;
   let slotViews = opts.slots;
   const mask = doc.createElement('div');
-  mask.className = 'modal-mask slots-mask';
+  mask.className = embedded ? 'slots-embed' : 'modal-mask slots-mask';
   const modal = doc.createElement('div');
-  modal.className = 'modal slots-modal';
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', '存档槽');
+  modal.className = embedded ? 'slots-inline' : 'modal slots-modal';
+  if (!embedded) {
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', '存档槽');
+  }
   mask.appendChild(modal);
 
   /** 正在粘贴/导入的槽（null = 没有） */
   let importing: number | null = null;
   let importText = '';
+  /** 正在改名的槽（null = 没有） */
+  let renaming: number | null = null;
   /** 刚导出成功的槽（在按钮上写一句「已复制」，2 秒后恢复） */
   let copiedSlot: number | null = null;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -97,7 +119,7 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
   };
 
   const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape' && !embedded) close();
   };
 
   const paint = (): void => {
@@ -107,7 +129,11 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
         const label = s.n === 0 ? '自动存档' : `槽 ${s.n}`;
         const num = s.n === 0 ? '自动' : String(s.n);
         const isImporting = importing === s.n;
-        const title = s.present ? `${label}<span class="slot-line">${escapeHtml(s.line)}</span>` : `${label}<span class="slot-line slot-empty">空</span>`;
+        const isRenaming = renaming === s.n;
+        const shown = s.name && s.name.trim() ? `<span class="slot-name">${escapeHtml(s.name)}</span>` : '';
+        const title = s.present
+          ? `${label}${shown}<span class="slot-line">${escapeHtml(s.line)}</span>`
+          : `${label}${shown}<span class="slot-line slot-empty">空</span>`;
         const isCopied = copiedSlot === s.n && !isImporting;
         const badges = [
           s.current ? '<span class="slot-badge slot-badge-cur">正在打</span>' : '',
@@ -119,6 +145,18 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
             <div class="slot-main">
               <div class="slot-title">${title}${badges}</div>
               ${s.present ? `<div class="slot-meta">${escapeHtml(s.meta)}</div>` : ''}
+              ${
+                isRenaming
+                  ? `<div class="slot-rename">
+                      <input class="slot-rename-input" data-slot-rename-input="${s.n}" maxlength="20"
+                        value="${escapeHtml(s.name ?? '')}" placeholder="给这一槽起个名（留空 = 用自动摘要）" aria-label="槽 ${s.n} 的名字" spellcheck="false"/>
+                      <div class="slot-actions">
+                        <button class="btn btn-sm btn-primary" data-act="slot-rename-ok" data-slot="${s.n}">保存名字</button>
+                        <button class="btn btn-sm" data-act="slot-rename-cancel">取消</button>
+                      </div>
+                    </div>`
+                  : ''
+              }
               ${
                 isImporting
                   ? `<div class="slot-import">
@@ -132,11 +170,12 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
                     </div>`
                   : ''
               }
-              ${!isImporting ? `<div class="slot-actions">
-                ${s.present && !s.current ? `<button class="btn btn-sm btn-primary" data-act="slot-continue" data-slot="${s.n}" ${busy ? 'disabled' : ''}>继续</button>` : ''}
+              ${!isImporting && !isRenaming ? `<div class="slot-actions">
+                ${s.present ? `<button class="btn btn-sm btn-primary" data-act="slot-continue" data-slot="${s.n}" ${busy ? 'disabled' : ''}>继续</button>` : ''}
                 ${opts.canSaveCurrent && !s.current ? `<button class="btn btn-sm" data-act="slot-save-current" data-slot="${s.n}" title="${s.present ? '把现在正在打的这一局存到这个槽（覆盖这个槽，之后新对局不会动它）' : '把现在正在打的这一局存到这个空槽（之后新对局不会覆盖它）'}">${s.present ? '存入当前' : '存到这里'}</button>` : ''}
                 ${s.present ? `<button class="btn btn-sm" data-act="slot-export" data-slot="${s.n}" title="把这一槽的对局导出成文本，复制给对方">${isCopied ? '已复制 ✓' : '导出到剪贴板'}</button>` : ''}
                 <button class="btn btn-sm" data-act="slot-import-open" data-slot="${s.n}">导入…</button>
+                ${s.present || s.name ? `<button class="btn btn-sm" data-act="slot-rename-open" data-slot="${s.n}">${s.name ? '改名' : '起名'}</button>` : ''}
                 ${s.present ? `<button class="btn btn-sm btn-danger" data-act="slot-clear" data-slot="${s.n}">删除</button>` : ''}
               </div>` : ''}
             </div>
@@ -144,25 +183,29 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
       })
       .join('');
 
-    modal.innerHTML = `
+    modal.innerHTML = embedded
+      ? `<div class="slots-body slots-body-inline">
+          ${message ? `<div class="slot-message" role="status">${escapeHtml(message)}</div>` : ''}
+          ${rows}
+        </div>`
+      : `
       <div class="modal-head">
         <h2 class="modal-title-ico">${uiIcon('flag')}<span>存档槽</span></h2>
-        <p>0 号是自动存档：现在打的每一局都会自动存进去，<b>新对局会覆盖它</b>——想留着就先「存入当前」放进 1~6 号手动槽。联机对局存槽时带着房间号，点「继续」会用原来的席位回房。</p>
       </div>
       <div class="modal-body slots-body">
         ${message ? `<div class="slot-message" role="status">${escapeHtml(message)}</div>` : ''}
         ${rows}
       </div>
       <div class="modal-foot">
-        <span class="slot-foot-hint">${
-          opts.canSaveCurrent
-            ? '现在这一局如果在 0 号自动存档里，想留着就先「存入当前」放到某号手动槽。'
-            : ''
-        }</span>
         <button class="btn btn-sm" data-act="slot-close">关闭</button>
       </div>`;
     // 最近一条「空」也可能在前头（0 号空着）；把用户正在粘贴的框自动聚焦
     if (importing !== null) modal.querySelector<HTMLTextAreaElement>(`[data-slot-import-text="${importing}"]`)?.focus();
+    if (renaming !== null) {
+      const box = modal.querySelector<HTMLInputElement>(`[data-slot-rename-input="${renaming}"]`);
+      box?.focus();
+      box?.select();
+    }
   };
 
   const doExport = (n: number): void => {
@@ -219,7 +262,7 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
   mask.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
     if (target === mask) {
-      close();
+      if (!embedded) close();
       return;
     }
     const btn = target.closest<HTMLElement>('[data-act]');
@@ -234,14 +277,18 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
         if (!Number.isFinite(slot)) return;
         void doContinue(slot);
         return;
-      case 'slot-save-current':
+      case 'slot-save-current': {
         if (!Number.isFinite(slot)) return;
         if (opts.saveCurrent(slot)) {
           changed = true;
           message = `已存进槽 ${slot}`;
+          // 存档成功：让面板自己重读一遍槽列表（不依赖宿主在回调里同步重绘）
+          if (opts.refreshSlots) slotViews = opts.refreshSlots();
+          copiedSlot = null;
         }
         paint();
         return;
+      }
       case 'slot-export':
         if (!Number.isFinite(slot)) return;
         doExport(slot);
@@ -252,6 +299,30 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
         opts.clearSlot(slot);
         changed = true;
         message = `已删掉槽 ${slot}`;
+        paint();
+        return;
+      }
+      case 'slot-rename-open':
+        if (!Number.isFinite(slot)) return;
+        renaming = slot;
+        importing = null;
+        paint();
+        return;
+      case 'slot-rename-cancel':
+        renaming = null;
+        paint();
+        return;
+      case 'slot-rename-ok': {
+        if (!Number.isFinite(slot)) return;
+        const input = modal.querySelector<HTMLInputElement>(`[data-slot-rename-input="${slot}"]`);
+        const typed = input?.value ?? '';
+        const ok = opts.renameSlot(slot, typed);
+        renaming = null;
+        if (ok) {
+          changed = true;
+          message = typed.trim() ? `槽 ${slot} 改名为「${typed.trim().slice(0, 20)}」` : `槽 ${slot} 的名字已清掉`;
+          if (opts.refreshSlots) slotViews = opts.refreshSlots();
+        }
         paint();
         return;
       }
@@ -289,6 +360,15 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
     if (el && el.dataset.slotImportText) importText = el.value;
   });
 
+  mask.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    const el = event.target as HTMLElement | null;
+    if (!el || el.dataset.slotRenameInput === undefined) return;
+    if (!(el instanceof HTMLInputElement)) return;
+    event.preventDefault();
+    modal.querySelector<HTMLButtonElement>(`[data-act="slot-rename-ok"][data-slot="${el.dataset.slotRenameInput}"]`)?.click();
+  });
+
   mask.addEventListener('change', (event) => {
     const el = event.target as HTMLInputElement | null;
     if (!el || !el.dataset.slotFile) return;
@@ -311,10 +391,10 @@ export function openSaveSlotsPanel(host: HTMLElement, opts: SaveSlotsOptions): S
     });
   });
 
-  doc.addEventListener('keydown', onKey);
+  if (!embedded) doc.addEventListener('keydown', onKey);
   paint();
   host.appendChild(mask);
-  modal.querySelector<HTMLElement>('[data-act="slot-close"]')?.focus({ preventScroll: true });
+  if (!embedded) modal.querySelector<HTMLElement>('[data-act="slot-close"]')?.focus({ preventScroll: true });
   return {
     mask,
     close,

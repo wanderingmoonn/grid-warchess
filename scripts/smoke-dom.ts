@@ -2854,13 +2854,17 @@ check('按「看全图」后双方单位全部出现（迷雾规则不变）', (
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '看全图后不该再有暗格');
 });
 
-check('第一次来：首页隐藏「继续上一局」（启动占位局不算打过）', () => {
+check('第一次来：首页没有「继续上一局」按钮，存档槽直接铺在首页（启动占位局不算打过）', () => {
   const home = doc.querySelector('.title-screen');
   assert.ok(home, '启动就应该出首页');
-  const cont = home!.querySelector<HTMLButtonElement>('[data-title="continue"]');
-  assert.ok(cont, '首页要有「继续上一局」');
-  assert.equal(cont!.disabled, true, '第一次来没有可接着打的一局');
-  assert.equal(cont!.hidden, true);
+  // 2026-12-21 用户：存档槽直接在首页上，不再有「继续上一局」按钮
+  assert.equal(home!.querySelector('[data-title="continue"]'), null, '首页不该再有「继续上一局」按钮');
+  const slots = home!.querySelector('.title-slots');
+  assert.ok(slots, '首页要有存档槽区域');
+  const rows = slots!.querySelectorAll('.slot-row');
+  assert.equal(rows.length, 7, '存档槽应有 0 号自动存档 + 1~6 号手动槽');
+  assert.ok(slots!.querySelector('[data-slot="0"]'), '有 0 号自动存档');
+  assert.equal(slots!.querySelector('.slot-row.is-current'), null, '第一次来没有任何一个「正在打」的槽');
 });
 
 console.log('\n开局设置');
@@ -3469,8 +3473,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   const box = host.querySelector('.title-screen');
   assert.ok(box, '首页应该挂上来');
   assert.ok((host.textContent ?? '').includes('时代与回旋镖'), '要有游戏名');
-  const cont = host.querySelector<HTMLButtonElement>('[data-title="continue"]')!;
-  assert.equal(cont.disabled, true, '没有存档时「继续上一局」不该能点');
+  assert.equal(host.querySelector('[data-title="continue"]'), null, '没有「继续上一局」按钮：存档槽就在首页上');
 
   const start = host.querySelector<HTMLButtonElement>('[data-title="new"]')!;
   assert.equal(doc.activeElement, start, '焦点应在主按钮上（键盘两下开局）');
@@ -3915,20 +3918,26 @@ check('升级后城市更硬，产兵列表也多出二级兵', () => {
   assert.ok(!unlockList.includes('长枪兵'), '长枪兵应该已经从锁定名单里消失');
 });
 
-await checkAsync('打过一局之后回首页，「继续上一局」就亮了并且点一下直接接回当前那一局', async () => {
+await checkAsync('打过一局之后回首页，存档槽里当前那一槽亮着，点那一槽的「继续」直接接回当前那一局', async () => {
   // 上面已经开过好几局，所以这里应该能接着打——与"第一次来"那条正好成对
   goHome();
   const home = doc.querySelector('.title-screen');
   assert.ok(home, '先回首页');
-  const cont = home!.querySelector<HTMLButtonElement>('[data-title="continue"]');
-  assert.equal(cont!.disabled, false, '打过一局之后应该能接着打');
+  // 2026-12-21：首页直接铺槽列表，正在打的那一槽有「正在打」徽章，且有「继续」可以点回来
+  const slots = home!.querySelector<HTMLElement>('.title-slots')!;
+  assert.ok(slots, '首页要有存档槽区域');
+  const curRow = [...slots.querySelectorAll<HTMLElement>('.slot-row')].find((r) => r.classList.contains('is-current'));
+  assert.ok(curRow, '当前那一局所在的槽应标成「正在打」');
+  const cont = curRow!.querySelector<HTMLButtonElement>('[data-act="slot-continue"]');
+  assert.ok(cont, '正在打的那一槽也要能「继续」回来');
+  assert.equal(cont!.disabled, false);
 
-  // 点「继续」= 打开存档槽列表，同时把当前那一槽接回去（不用再点一次槽）；异步要等一拍
+  // 点「继续」= 原地撤层回到棋盘，不弹开局面板、不换局
   const tiles = doc.querySelectorAll('.tile').length;
   cont!.click();
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(doc.querySelector('.title-screen'), null, '继续之后首页应该收起');
-  assert.equal(doc.querySelector('.slots-mask'), null, '接回当前那一局后槽面板收起');
+  assert.equal(doc.querySelector('.slots-mask'), null, '继续不该弹槽面板');
   assert.equal(doc.querySelector('.start-panel'), null, '继续不该弹开局面板');
   assert.equal(doc.querySelectorAll('.tile').length, tiles, '继续应该回到原来那一局，而不是新开一张图');
 });
@@ -13118,7 +13127,10 @@ check('无双引导：击杀与进化点亮清单，回首页清理入口', () =
     const d = w.document;
     const debug = (w as unknown as { __rogueTest: { state(): GameState; act(a: unknown): boolean } }).__rogueTest;
     assert.equal(d.querySelector('#mode-guide-card'), null);
-    d.querySelector<HTMLElement>('[data-title="continue"]')!.click();
+    // 2026-12-21 用户：首页不再有「继续上一局」按钮——点首页槽列表里「正在打」那一槽的「继续」
+    const home = d.querySelector<HTMLElement>('.title-screen')!;
+    const curRow = [...home.querySelectorAll<HTMLElement>('.title-slots .slot-row')].find((r) => r.classList.contains('is-current'))!;
+    curRow.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
     const card = d.querySelector('#mode-guide-card')!;
     assert.match(card.textContent!, /第 1\/5 波/);
     assert.equal(card.querySelectorAll('.is-done').length, 0);
@@ -15826,23 +15838,24 @@ check('首页沙盘：没有对局时显示示意，启动占位局不落盘', (
   }
 });
 
-await checkAsync('首页续局：有存档时「继续上一局」直接位于左侧主按钮列，点击回到同一局', async () => {
+await checkAsync('首页续局：存档槽直接铺在首页主按钮列下面，点槽 0 的「继续」回到同一局', async () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261121, {});
   st.tiles[0]!.terrain = 'mountain';
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
-    const card = home.querySelector<HTMLButtonElement>('.title-actions button.title-resume')!;
-    assert.ok(card, '「继续上一局」按钮应在左侧主按钮列内');
-    assert.match(card.getAttribute('aria-label') ?? '', /继续上一局.*回合/);
-    assert.deepEqual([...home.querySelectorAll('[data-title="continue"]')], [card]);
+    // 2026-12-21 用户：首页不再有「继续上一局」按钮，存档槽直接放在主按钮列下方
+    assert.equal(home.querySelector('[data-title="continue"]'), null, '首页不该再有「继续上一局」按钮');
     assert.equal(home.querySelector('[data-title="ui-layout"]'), null);
-    // 2026-12-21 存档槽：测试把局面放进 0 号自动存档并标成当前槽；点「继续上一局」直接接回它（异步要等一拍）
     assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), JSON.stringify(st));
-    card.click();
+    const slots = home.querySelector<HTMLElement>('.title-slots')!;
+    assert.ok(slots, '首页主按钮列下方应有存档槽');
+    assert.equal(slots.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
+    const cont = slots.querySelector<HTMLButtonElement>('[data-slot="0"] [data-act="slot-continue"]')!;
+    assert.ok(cont, '有对局的槽要能点「继续」');
+    cont.click();
     await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(fresh.document.querySelector('.slots-mask'), null, '接回当前那一局后槽面板收起');
-    assert.equal(fresh.document.querySelector('.title-screen'), null);
+    assert.equal(fresh.document.querySelector('.title-screen'), null, '继续之后首页收起');
     assert.ok(fresh.document.querySelector('.tile.t-mountain[data-x="0"][data-y="0"]'));
   } finally {
     fresh.close();
@@ -15864,38 +15877,69 @@ await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前�
       for (let i = 0; i < 40 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
       assert.ok(fn(), '等待条件超时');
     };
-    // 从设置弹窗「存档槽」进去（不经过「继续上一局」）
+    // 从设置弹窗「存档槽」进去（此时首页还挂着嵌版槽列表，弹窗是另一份——断言都限定在 .slots-mask 里）
     click('[data-act="settings"]');
     click('[data-act="save-slots"]');
     const panel = () => d.querySelector<HTMLElement>('.slots-mask');
     assert.ok(panel(), '设置里的「存档槽」应打开槽面板');
     assert.equal(panel()!.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
     assert.ok(panel()!.querySelector('[data-slot="0"].is-current'), '当前那一局在 0 号自动存档里');
+    // 首页也嵌着同一份槽列表（2026-12-21 用户：存档槽直接放首页）
+    assert.ok(d.querySelector('.title-slots .slot-row[data-slot="0"]'), '首页槽列表也有 0 号自动存档');
 
-    // 把当前这一局存进槽 2：面板里立刻变成「已存」，localStorage 多出槽 2
-    click('[data-slot="2"] [data-act="slot-save-current"]');
-    assert.ok(d.querySelector('[data-slot="2"] [data-act="slot-export"]'), '存完槽 2 立刻出现导出入口');
+    // 把当前这一局存进槽 2：localStorage 多出槽 2，弹窗里立刻变成「已存」（出现导出入口）
+    const dialog = panel()!;
+    dialog.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-save-current"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
     assert.ok(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), '槽 2 应已写入');
     assert.ok(readMatchRecord(fresh.localStorage, `${MATCH_KEY}:slot:2`), '槽 2 能读回来');
     assert.ok(panel()!.querySelector('[data-slot="2"] [data-act="slot-export"]'), '槽 2 现在有导出入口');
 
+    // 给槽 2 起个名：起名后槽那一行显示这个名字，并且存进清单里
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-open"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    const nameInput = panel()!.querySelector<HTMLInputElement>('[data-slot-rename-input="2"]')!;
+    assert.ok(nameInput, '点「起名」应出现输入框');
+    nameInput.value = '周五的联机局';
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-ok"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(panel()!.querySelector('[data-slot="2"] .slot-name')?.textContent, '周五的联机局', '起名后那一行应显示名字');
+    assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).names['2'], '周五的联机局', '名字存进清单');
+    // 清空名字（留空保存）= 回到自动摘要
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-open"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    panel()!.querySelector<HTMLInputElement>('[data-slot-rename-input="2"]')!.value = '';
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-ok"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(panel()!.querySelector('[data-slot="2"] .slot-name'), null, '清掉名字后不显示');
+    assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).names['2'], undefined, '清单里名字被清掉');
+
     // 删掉槽 2
     fresh.confirm = () => true;
-    click('[data-slot="2"] [data-act="slot-clear"]');
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-clear"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
     assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), null, '删槽后键应被清掉');
 
-    // 再从槽列表里点「继续」切到另一个槽：先把局面改个地形存进槽 3，再切回 0 号
+    // 再从槽列表里点「继续」切到另一个槽：先把局面改个地形存进槽 3，再关掉弹窗
     const other = structuredClone(st);
     other.tiles[0]!.terrain = 'hill';
     fresh.localStorage.setItem(`${MATCH_KEY}:slot:3`, JSON.stringify(other));
-    fresh.document.querySelector<HTMLElement>('[data-act="slot-close"]')?.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
-    fresh.localStorage.setItem(`${MATCH_KEY}:slot:3`, JSON.stringify(other));
-    // 面板已关，重新从设置打开并点槽 3 的「继续」
+    fresh.document.querySelector<HTMLElement>('.slots-mask [data-act="slot-close"]')?.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    // 弹窗已关，但槽 3 是测试直接写进 localStorage 的（不是通过面板存的）：嵌版槽列表不会自己知道。
+    // 重建一次首页（重新挂槽列表）再点槽 3 的「继续」——这同时验证了「切槽走首页入口」这条路。
     click('[data-act="settings"]');
-    click('[data-act="save-slots"]');
-    await waitFor(() => !!panel()?.querySelector('[data-slot="3"] [data-act="slot-continue"]'));
-    click('[data-slot="3"] [data-act="slot-continue"]');
-    await waitFor(() => !d.querySelector('.slots-mask'));
+    click('[data-act="new-game"]');
+    await waitFor(() => !!d.querySelector('.title-slots [data-slot="3"] [data-act="slot-continue"]'));
+    d.querySelector<HTMLElement>('.title-slots [data-slot="3"] [data-act="slot-continue"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    await waitFor(() => !d.querySelector('.title-screen'));
     assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '切到槽 3 之后棋盘应是槽 3 那局');
     assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).current, 3, '当前槽跟着切到 3');
   } finally {
@@ -15918,7 +15962,10 @@ await checkAsync('旧存档迁移：旧单槽（warchess:match:v1）挪到槽 1 
     assert.equal(readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:1`)?.seed, st.seed, '旧存档坐进槽 1');
     assert.equal(JSON.parse(w.localStorage.getItem('warchess:slots:v1')!).current, 1, '当前槽指向槽 1');
     assert.ok(d.querySelector('.title-screen'), '有存档时先停在首页');
-    d.querySelector<HTMLButtonElement>('.title-actions button.title-resume')!.click();
+    // 首页槽列表里槽 1 标着「正在打」，点它的「继续」接回那一局
+    const row1 = d.querySelector<HTMLElement>('.title-slots [data-slot="1"]')!;
+    assert.ok(row1?.classList.contains('is-current'), '槽 1 应是当前槽');
+    row1.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
     await new Promise((r) => setTimeout(r, 30));
     assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '点继续接回槽 1 那一局');
   } finally {
@@ -15943,7 +15990,7 @@ await checkAsync('续局视角：同一存档还原档位和地图中心，首�
     Object.defineProperties(board, { offsetWidth: { value: 800 }, offsetHeight: { value: 800 } });
     fresh.dispatchEvent(new fresh.Event('pagehide'));
     assert.equal(fresh.localStorage.getItem(key), JSON.stringify(savedCamera));
-    document.querySelector<HTMLButtonElement>('.title-resume')!.click();
+    document.querySelector<HTMLButtonElement>('.title-slots [data-slot="0"] [data-act="slot-continue"]')!.click();
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(document.querySelector('[data-ref="zoom-fit"]')?.textContent, '2×');
     assert.ok(Math.abs(scroll.scrollLeft - 296) < 1);
@@ -15966,7 +16013,7 @@ check('续局视角：旧对局或已移除棋盘的记录不会影响续局', (
       fresh.localStorage.setItem(`${MATCH_KEY}:slot:0:camera`, JSON.stringify({
         ...camera, w: st.w, h: st.h, zoom: 3, x: 0.7, y: 0.8,
       }));
-      fresh.document.querySelector<HTMLButtonElement>('.title-resume')!.click();
+      fresh.document.querySelector<HTMLButtonElement>('.title-slots [data-slot="0"] [data-act="slot-continue"]')!.click();
       assert.ok(fresh.document.querySelector('#board:not(.zoomed)'));
       assert.equal(fresh.document.querySelectorAll('.tile').length, 12 * 12);
     } finally {
@@ -15987,7 +16034,8 @@ check('首页续局：大地图浓雾存档不渲染独立概览卡，直接由�
   try {
     const home = fresh.document.querySelector('.title-screen')!;
     assert.equal(home.querySelector('.title-resume-dock'), null);
-    const btn = home.querySelector<HTMLButtonElement>('.title-actions button.title-resume')!;
+    // 2026-12-21：首页直接是槽列表，点槽 0 的「继续」
+    const btn = home.querySelector<HTMLButtonElement>('.title-slots [data-slot="0"] [data-act="slot-continue"]')!;
     assert.ok(btn && !btn.hidden && !btn.disabled);
     btn.click();
     assert.equal(fresh.document.querySelector('.title-screen'), null);
