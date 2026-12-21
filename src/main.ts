@@ -47,7 +47,7 @@ import {
   type RunState,
 } from './core/roguelike/run-state.ts';
 import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
-import { pickUpItemDrops } from './core/item-actions.ts';
+import { pickUpItemDrops, isItemDrop } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
@@ -1421,13 +1421,23 @@ function selectedCity(s: GameState): City | undefined {
  * `panelInput()`，无限递归）。属性卡现在归普通面板（`panelContent` 的 detail），
  * `godUi()` 里不需要任何 panelInput 的东西。
  */
+/** 选中单位 `slot:'gear'` 的装备（远征面板用；`Unit.items` 是唯一真相） */
+function liveGearOf(u: Unit): (string | null)[] | undefined {
+  const items = (u.items ?? []).filter((it) => it.slot === 'gear');
+  if (items.length === 0) return undefined;
+  const out: (string | null)[] = items.map((it) => it.id);
+  while (out.length < 3) out.push(null);
+  return out;
+}
+
 function panelInput(known?: PlayerView): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
   const picked = selectedUnit(view.state) ?? null;
   const raid = picked?.owner === me() ? activeRogueStage()?.run.activeRaid : undefined;
-  const live = picked && raid?.unitGear?.[picked.id];
+  /* 远征兵的装备 = `Unit.items` 里 `slot:'gear'` 的实例（R3 物品层 H 步：不再派生 #g: 兵种） */
+  const live = picked && raid ? liveGearOf(picked) : undefined;
   return {
     view,
     me: me(),
@@ -5109,17 +5119,31 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!u || !Number.isFinite(idx)) return;
       const d = state.drops?.[idx];
       if (!d || d.x !== u.x || d.y !== u.y) return;
-      const res = pickUpItemDrops(state, u);
-      if (res.picked.length > 0) {
+      /* 远征里 `drop:<物品>` 掉出来的也可能是"还没换成具体物品"的旧式掉落（`permit:` / `chest:`）——
+       * 走 `pickupFloorDrop` 统一处理（它在 `item:` 时走 addItem，在箱子/许可时走 collect）。 */
+      const stage = activeRogueStage();
+      let picked = false;
+      if (stage && isItemDrop(d.fromType)) {
+        const res = pickUpItemDrops(state, u);
+        picked = res.picked.length > 0;
+        if (!picked && res.left.length > 0) toast(res.left[0].reason);
+      } else if (stage) {
+        const r = pickupFloorDrop(state, rogueCtx(), u.id, idx);
+        picked = !!r.itemId;
+      } else {
+        const res = pickUpItemDrops(state, u);
+        picked = res.picked.length > 0;
+        if (!picked && res.left.length > 0) toast(res.left[0].reason);
+      }
+      if (picked) {
         refreshMemory(state);
         cachedView = null;
         refreshSelection();
         boardViewport.markBoardDirty();
         invalidatePanel(sideEl);
         persistMatch();
+        syncRogueHud();
         render();
-      } else if (res.left.length > 0) {
-        toast(res.left[0].reason);
       }
       return;
     }
@@ -7538,7 +7562,7 @@ function startRogueStage(): void {
         kills: 0,
         moved: false,
         acted: false,
-      }, r);
+      }, r, state);
       state.unitTypes = bound.types;
       state.units.push(bound.unit);
     }
@@ -8006,6 +8030,7 @@ function syncMatchGuide(): void {
     state, me: me() ?? state.current, mode: expedition ? 'expedition' : musou ? 'musou' : null,
     evolved: musouEvolvedInMatch,
     evacReady: expedition ? evacReadiness(state, rogueCtx().playerSeat).ok : false,
+    looted: expedition ? (activeRogueStage()?.run.activeRaid?.lootLog?.length ?? 0) > 0 : false,
     onOpenGuide: openModeGuide,
   });
 }
@@ -8058,7 +8083,9 @@ function syncRogueHud(): void {
   const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
   const info = document.createElement('span');
   info.className = 'rogue-info';
-  info.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
+  /* 战利品件数：箱子不再记 `state.picked` 账（R3 物品层 H 步），改数我方差旅背包里的装备件数 */
+  const lootCount = state.units.filter((u) => u.owner === 'A').reduce((n, u) => n + (u.items ?? []).filter((it) => it.slot === 'gear').length, 0);
+  info.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? lootCount} 件 · 委托 ${progress || '无'}`;
   el.replaceChildren(info);
   if (zone) {
     const { biome, mutator, theme } = zoneScenario(zone, rogue.run.seed, rogue.run.expansions);

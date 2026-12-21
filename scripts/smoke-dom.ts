@@ -16606,24 +16606,32 @@ check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重�
 });
 
 check('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', () => {
-  const { w, click, act, saved, debug } = extractWindow();
+  const { w, click, act, debug } = extractWindow();
   try {
     act('zone-start');
     const state = debug.state();
     const u = state.units.find(v => v.rosterUid)!;
+    /* 刚进战区时装备写在 `Unit.items`（`slot:'gear'`） */
+    const gearOf = (id: string) => (debug.state().units.find(v => v.id === id)!.items ?? [])
+      .filter((it: { slot: string }) => it.slot === 'gear').map((it: { id: string }) => it.id);
     const x = u.x - 1, y = u.y;
     state.chests = [{ x, y, tier: 1 }];
+    const startCount = gearOf(u.id).length;
+    assert.ok(startCount < 3, '起步装备留一格给战利品');
     assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x, y }));
-    const item = saved().run!.activeRaid!.unitGear![u.id][0];
-    assert.ok(item);
-    if (!w.document.querySelector('[data-act="rogue-drop-slot"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
-    click('[data-act="rogue-drop-slot"]');
-    assert.equal(saved().run!.activeRaid!.unitGear![u.id][0], null);
-    assert.match(w.document.querySelector('.rb-floor')!.textContent!, /拾取/);
-    click('[data-act="rogue-pickup-drop"]');
-    assert.equal(saved().run!.activeRaid!.unitGear![u.id][0], item);
-    assert.equal(w.document.querySelector('.rb-floor'), null);
-    assert.ok(w.document.querySelector('[data-act="rogue-drop-slot"]'));
+    const before = gearOf(u.id);
+    assert.equal(before.length, startCount + 1, '开箱得到一件战利品进背包');
+    if (!w.document.querySelector('.rb-pack [data-act="rogue-drop-slot"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
+    click('.rb-pack [data-act="rogue-drop-slot"]');
+    assert.equal(gearOf(u.id).length, startCount, '丢一件后少一件');
+    /* 面板「脚下物品」统一在物品层背包区：按钮 `item-pickup` */
+    const pbtn = w.document.querySelector('.rb-pack [data-act="item-pickup"]') as HTMLButtonElement | null;
+    assert.ok(pbtn, '脚下物品有可点的拾取按钮');
+    pbtn.click();
+    const after = gearOf(u.id);
+    assert.equal(after.length, startCount + 1, '捡回来又多一件');
+    assert.equal(w.document.querySelector('.rb-pack .rb-floor'), null, '捡走后脚下物品那一行消失');
+    assert.ok(w.document.querySelector('.rb-pack [data-act="rogue-drop-slot"]'));
   } finally { w.close(); }
 });
 
@@ -16834,8 +16842,9 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.tier, 2);
     const live = first.saved().run!.activeRaid!.unitGear![u.id];
     assert.ok(live[0] && !live[0].startsWith('chest:'));
-    assert.equal(first.debug.state().picked?.[0].fromType, live[0]);
-    assert.ok(first.saved().profile.discoveredItems?.includes(live[0]));
+    /* R3 物品层 H 步起：箱子当场开成物品进 `Unit.items`，不再记 `state.picked` */
+    const liveUnit = first.debug.state().units.find(v => v.id === u.id)!;
+    assert.ok(liveUnit.items?.some((it: { id: string; slot: string }) => it.slot === 'gear' && it.id === live[0]));
     assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.deep, false);
     raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
   } finally { first.w.close(); }
@@ -16843,10 +16852,10 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
   const { w, debug, saved, act, click, tab } = extractWindow(emptyProfile(), raw);
   try {
     const s = debug.state();
-    assert.equal(s.picked?.length, 1);
+    assert.equal(s.picked, undefined, '箱子不再记 picked 账');
     assert.equal(s.lootKeys, 1 + zoneScenario(EXTRACT_ZONES[4], saved().run!.seed).mutator.bonusKeys);
     assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*战区侦察/);
-    const unit = s.units.find(u => u.id === s.picked![0].unitId)!;
+    const unit = s.units.find(u => (u.items ?? []).some((it: { slot: string }) => it.slot === 'gear') && u.rosterUid)!;
     unit.x++;
     s.turn = 4;
     debug.clearFoes();
@@ -16969,7 +16978,12 @@ check('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，�
     act('zone-start');
     assert.equal(saved().run?.roster[0].gear?.[2], 'cargo:seal');
     const u = debug.state().units.find(u => u.rosterUid === veteran.uid)!;
-    assert.match(u.type, /~R1#g:/);
+    /* 装备不再派生兵种：军衔仍是 ~R1，装备住在 `Unit.items` 里 */
+    assert.match(u.type, /~R1$/);
+    assert.ok(!u.type.includes('#g:'));
+    const gearIds = (u.items ?? []).filter((it: { slot: string }) => it.slot === 'gear').map((it: { id: string }) => it.id);
+    assert.equal(gearIds.length, 3, '三格装备进了 Unit.items ' + JSON.stringify(gearIds) + ' type=' + u.type);
+    assert.ok(gearIds.includes('cargo:seal') && gearIds.includes('sword') && gearIds.includes('leather'));
     click(`.tile[data-x="${u.x}"][data-y="${u.y}"]`);
     assert.match(w.document.querySelector('.rb-pack')!.textContent!, /R-0007.*Lv\.1.*3\/3.*押运封条/s);
     assert.match(w.document.querySelector('.rb-pack')!.textContent!, /铁剑（攻\+3）.*皮甲（甲\+2 · 血\+4）.*押运物资.*装备加成：攻\+3 · 甲\+2 · 血\+4/s);
@@ -16989,7 +17003,9 @@ check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', (
     const to = { x: carrier.x === x ? x + 1 : x, y };
     debug.state().drops = [{ ...to, fromType: 'permit:knight' }];
     assert.ok(debug.act({ type: 'MOVE', unitId: carrier.id, ...to }));
-    assert.ok(saved().run?.activeRaid?.unitGear?.[carrier.id].includes('permit:knight'));
+    const movedCarrier = debug.state().units.find(v => v.id === carrier.id)!;
+    assert.ok((movedCarrier.items ?? []).some((it: { id: string; slot: string }) => it.slot === 'gear' && it.id === 'permit:knight'),
+      '走进许可格自动捡进 Unit.items）；实际 ' + JSON.stringify(movedCarrier.items) + ' items=' + JSON.stringify(debug.state().drops));
     click('[data-rogue-evac]');
     assert.match(w.document.querySelector('.rogue-bill .rb-loot-tag[data-rarity="3"]')!.textContent!, /稀有 .*解锁许可/);
     assert.equal(w.document.querySelector('[data-surplus] .rb-loot-tag[data-rarity="1"] .rb-rarity')?.textContent, '普通');

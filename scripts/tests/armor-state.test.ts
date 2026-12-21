@@ -26,7 +26,7 @@ import {
 } from '../../src/core/armor.ts';
 import { itemDefOf } from '../../src/core/items.ts';
 import { ammoLeftOf, setAmmoLeft } from '../../src/core/rules.ts';
-import { migrateToLatest } from '../../src/core/save-migrate.ts';
+import { CURRENT_VERSION, migrateToLatest } from '../../src/core/save-migrate.ts';
 import { decodeGameState, encodeGameState } from '../../src/core/state-file.ts';
 
 export function run(): void {
@@ -155,7 +155,7 @@ export function run(): void {
     s.version = 15;
     const r = migrateToLatest(s);
     assert.ok(r, 'v15 旧档应该能迁到当前版本');
-    assert.equal(r.state.version, 17, '迁完是当前版本（v16 之后又升了 v17 丹药搬 items）');
+    assert.equal(r.state.version, CURRENT_VERSION, '迁完是当前版本（v16 清污染、v17 丹药、v18 装备搬 items）');
     const got = r.state.units.find((x) => x.id === u.id)!;
     assert.deepEqual(modulesOf(got), ['autocannon'], '模块搬进 custom.armor');
     assert.equal(chargesLeft(got, 'smoke'), 2, '设备次数搬进 custom.armor');
@@ -203,6 +203,26 @@ export function run(): void {
     assert.deepEqual(modulesOf(got), ['coax'], 'pieces 里的旧字段也要搬（不是只有 units 形状）');
     assert.equal(extraHpOf(got), 12);
     assert.equal('extraHp' in (got as any), false);
+  });
+
+  test('旧档 v17 迁移：`#g:` 派生兵种拆回基础兵种 + 装备进 Unit.items（幂等）', () => {
+    const s = fresh();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    /* 造一份 v17 形状的老单位：兵种 id 带装备尾巴（老写法的派生兵种） */
+    const old = { ...u, type: 'militia~R1#g:sword+leather' } as any;
+    s.units = s.units.map((x) => (x.id === u.id ? old : x));
+    /* 老存档里派生兵种自己是登记的（`#g:` 或 `~R1`），这里补上 `~R1` 那一档，让拆完的 id 在表里查得到 */
+    s.unitTypes['militia~R1'] = { ...s.unitTypes.militia!, id: 'militia~R1' };
+    s.version = 17;
+    const r = migrateToLatest(s)!;
+    const got = r.state.units.find((x) => x.id === u.id)!;
+    assert.equal(got.type, 'militia~R1', '基础兵种 + 军衔后缀保住，装备尾巴没了');
+    const gear = (got.items ?? []).filter((it) => it.slot === 'gear').map((it) => it.id);
+    assert.deepEqual(gear.sort(), ['leather', 'sword'], '装备搬进 Unit.items（slot:gear）');
+    /* 幂等：再跑一遍不重复加 */
+    const again = migrateToLatest({ ...r.state, version: 17 } as any)!;
+    const againUnit = again.state.units.find((x) => x.id === u.id)!;
+    assert.equal((againUnit.items ?? []).filter((it) => it.slot === 'gear').length, 2, '重复迁移不重复加装备');
   });
 
 }

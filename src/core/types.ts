@@ -642,6 +642,23 @@ export interface ItemDef {
    */
   onDropOnDeath?: boolean | 'drop' | 'destroy' | 'unit';
   /**
+   * 数值修正（R3 物品层 · H 步，2026-12-21）：带着就加这些（装备 / 装甲 / 法器用）。
+   *
+   * 全是指"加多少"：`atk/atkPct/armor/armorPct/maxHp/maxHpPct/range/vision`。
+   * 规则层按 `itemModsOf(s, u)` 把它叠到面板与实际结算上（两边同一个函数）。
+   */
+  mods?: {
+    atk?: number; atkPct?: number; armor?: number; armorPct?: number;
+    maxHp?: number; maxHpPct?: number; range?: number; vision?: number;
+  };
+  /**
+   * 同类分组（缺省 = `slot`）：**同类只生效一件**——`group` 相同的物品里，
+   * 只取 `rank` 最高的那一件生效（远征武器的 group 也等于 `gear`，区分靠它）。
+   */
+  group?: string;
+  /** 同类里谁更强（大者胜；缺省 0） */
+  rank?: number;
+  /**
    * 用一下会发生什么（`activate: 'active'` 的物品被点「激活」时调用）。
    *
    * 返回一句战报（提示语）；返回 `null` = **这一下不该用**（满血、满灵力…），

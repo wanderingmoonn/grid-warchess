@@ -130,13 +130,26 @@ export function itemTableFor(expansionIds: readonly string[]): ItemTable {
     if (!on.has(e.id)) continue;
     for (const d of e.items ?? []) if (!Object.hasOwn(out, d.id)) out[d.id] = d;
   }
+  /* 核心本体（`owner:'core'`，比如远征那批装备）属于任何一局，总是在本局表里 */
+  for (const d of defs.values()) {
+    if (d.owner === 'core') out[d.id] = d;
+  }
   return out;
 }
 
 /** 本局这一局里能查到的物品定义（先查本局表，查不到退回全量） */
 export function itemDefIn(s: GameState, id: string): ItemDef | undefined {
   if (s.itemTable && Object.hasOwn(s.itemTable, id)) return s.itemTable[id];
-  return resolveDef(id);
+  const hit = resolveDef(id);
+  if (hit) return hit;
+  /* 远征许可（`permit:<兵种>`）是按兵种现造的：不在本局表里，查注册表也没有——按 id 认 */
+  if (id.startsWith('permit:')) {
+    return {
+      id, name: id.slice(7), summary: '占1格 · 回基地解锁兵种',
+      owner: 'core', slot: 'gear', activate: 'passive', visible: 'always',
+    };
+  }
+  return undefined;
 }
 
 /** 找定义：本局表 → 全量注册表 → 扩展声明（没开/没登记时兜底认人） */
@@ -250,7 +263,9 @@ export function itemUidOf(u: Unit, uid: string): ItemInstance | undefined {
  * 返回 null = 可以；返回字符串 = 不能的原因（面板直接印）。
  */
 export function canAddItem(s: GameState, u: Unit, def: ItemDef): string | null {
-  if (s.itemTable && !Object.hasOwn(s.itemTable, def.id)) return `本局没有「${def.name}」（扩展没开）`;
+  /* 远征许可（`permit:<兵种>`）是按兵种现造的定义、不在本局表里：它属于核心本体，永远可拿 */
+  const corePermit = def.id.startsWith('permit:') && def.owner === 'core';
+  if (s.itemTable && !corePermit && !Object.hasOwn(s.itemTable, def.id)) return `本局没有「${def.name}」（扩展没开）`;
   const cap = slotCapOf(s, u, def.slot);
   if (cap <= 0) return `${s.unitTypes[u.type]?.name ?? u.type}没有「${slotNameOf(def.slot)}」这类槽`;
   if (slotUsedOf(u, def.slot) >= cap) {
@@ -291,7 +306,7 @@ export function addItem(
   id: string,
   extra: Partial<Pick<ItemInstance, 'left' | 'on' | 'slot'>> = {},
 ): ItemInstance | string {
-  const def = resolveDef(id);
+  const def = itemDefIn(s, id);
   if (!def) return `没有「${id}」这种物品`;
   const why = canAddItem(s, u, def);
   if (why) return why;
@@ -427,6 +442,111 @@ export function groundItemsAt(s: GameState, picker: Unit, distBetweenUnits: (s: 
     if (!def || !def.unitForm) continue;
     if (distBetweenUnits(s, picker, u) > 1) continue;
     out.push({ kind: 'unit', id: def.id, unitId: u.id, hp: u.hp });
+  }
+  return out;
+}
+
+// ── 物品的数值修正（R3 物品层 · H 步，2026-12-21）─────────────────────
+//
+// 远征装备（37 件）以前用"派生兵种 id"改数值（`militia#g:sword+leather`），
+// 现在不派生兵种了：装备 = `Unit.items` 里 `slot:'gear'` 的实例，`ItemDef.mods`
+// 写它加什么。规则层（`rules.ts` 的若干函数）读下面的 `itemModsOf(s, u)` 把数值叠到
+// 面板与实际结算上——两处读同一个函数，就不会出现"面板写 +14%、打出来 +0"。
+//
+// 口径（用户 2026-12-21 定）：**同类只生效一件**——`group` 相同的被动生效物品里，
+// 只取「最强」的那一件（按 `rank` 排序，同 rank 按 id 稳定排序），其余忽略。
+
+/** 一件物品给携带者加的数值（数字口径，全是指"加多少"） */
+export interface ItemMods {
+  atk?: number;
+  /** 攻击百分比（整数，25 = +25%） */
+  atkPct?: number;
+  armor?: number;
+  armorPct?: number;
+  maxHp?: number;
+  maxHpPct?: number;
+  range?: number;
+  vision?: number;
+}
+
+/** 算出来的加成合计（8 项，没有就是 0） */
+export type ModTotals = Required<ItemMods>;
+
+/** `itemModsOf` 的返回值：哪件给了多少（面板列明细用） */
+export interface ItemModEntry {
+  id: string;
+  def: ItemDef;
+  mods: ModTotals;
+}
+
+const EMPTY_MODS: ModTotals = { atk: 0, atkPct: 0, armor: 0, armorPct: 0, maxHp: 0, maxHpPct: 0, range: 0, vision: 0 };
+
+/** 某个单位**生效中**的物品给的数值明细（被动=true 或 active 且 on）。`group` 相同的只留最强的一件 */
+export function itemModEntriesOf(
+  s: Pick<GameState, 'itemTable'> | undefined,
+  u: Unit,
+  items?: ReadonlyArray<{ def: ItemDef }>,
+): ItemModEntry[] {
+  const best = new Map<string, { def: ItemDef; mods: ModTotals }>();
+  const src = items ?? itemsOf(u).map((it) => ({ def: (s?.itemTable && Object.hasOwn(s.itemTable, it.id) ? s.itemTable[it.id] : undefined) ?? resolveDef(it.id) })).filter((x): x is { def: ItemDef } => !!x.def);
+  for (const x of src) {
+    const def = x.def;
+    if (!def || def.activate !== 'passive') continue;
+    const m = def.mods;
+    if (!m) continue;
+    const group = groupKeyOf(def);
+    const cur = best.get(group);
+    if (!cur || betterRank(def, cur.def)) {
+      best.set(group, {
+        def,
+        mods: {
+          atk: m.atk ?? 0, atkPct: m.atkPct ?? 0, armor: m.armor ?? 0, armorPct: m.armorPct ?? 0,
+          maxHp: m.maxHp ?? 0, maxHpPct: m.maxHpPct ?? 0, range: m.range ?? 0, vision: m.vision ?? 0,
+        },
+      });
+    }
+  }
+  return [...best.values()].map((v) => ({ id: v.def.id, def: v.def, mods: v.mods }));
+}
+
+/** 同类判定的键：`ItemDef.group` → 没有就用 `slot`（同一种槽算一类） */
+export function groupKeyOf(def: ItemDef): string {
+  return def.group ?? def.slot;
+}
+
+/** 两件同类谁更强：`rank` 大者胜；同 rank 按 id 升序（和旧 `gearBonus` 的稳定排序一致） */
+function betterRank(a: ItemDef, b: ItemDef): boolean {
+  const ra = a.rank ?? 0;
+  const rb = b.rank ?? 0;
+  if (ra !== rb) return ra > rb;
+  return a.id < b.id;
+}
+
+/** 这个单位背包里生效中的物品给的数值合计（没有物品 = 全 0） */
+export function itemModsOf(s: Pick<GameState, 'itemTable'> | undefined, u: Unit): ModTotals {
+  const out: ModTotals = { ...EMPTY_MODS };
+  for (const e of itemModEntriesOf(s, u)) {
+    for (const k of Object.keys(EMPTY_MODS) as Array<keyof ModTotals>) out[k] += e.mods[k];
+  }
+  return out;
+}
+
+/** 这个单位背包里生效中的物品给的数值合计（按 `ItemDef` 列表算，远征局外/面板用：`itemById` 口径） */
+export function itemModsOfDefs(defs: readonly (ItemDef | undefined)[]): ModTotals {
+  const out: ModTotals = { ...EMPTY_MODS };
+  const best = new Map<string, ItemDef>();
+  for (const def of defs) {
+    if (!def?.mods || def.activate !== 'passive') continue;
+    const g = groupKeyOf(def);
+    const cur = best.get(g);
+    if (!cur || betterRank(def, cur)) best.set(g, def);
+  }
+  for (const def of best.values()) {
+    const m = def.mods!;
+    out.atk += m.atk ?? 0; out.atkPct += m.atkPct ?? 0;
+    out.armor += m.armor ?? 0; out.armorPct += m.armorPct ?? 0;
+    out.maxHp += m.maxHp ?? 0; out.maxHpPct += m.maxHpPct ?? 0;
+    out.range += m.range ?? 0; out.vision += m.vision ?? 0;
   }
   return out;
 }

@@ -44,7 +44,7 @@
 现在的链：
 
 ```
-v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10]→ v10 ─[M11]→ v11 ─[M12]→ v12 ─[M13]→ v13 ─[M14]→ v14 ─[M15]→ v15 ─[M16]→ v16 ─[M17]→ v17（CURRENT_VERSION）
+v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10]→ v10 ─[M11]→ v11 ─[M12]→ v12 ─[M13]→ v13 ─[M14]→ v14 ─[M15]→ v15 ─[M16]→ v16 ─[M17]→ v17 ─[M18]→ v18（CURRENT_VERSION）
 ```
 
 | 级 | 干什么 |
@@ -59,6 +59,7 @@ v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10
 | **M16** | 装甲/弹药的运行时字段搬进 `custom`：`modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn → custom.armor.*`、`ammoLeft → custom.ammoPlus.left`（2026-12-20，R3 物品层 A 步清污染；`pieces` 形状的存档在 `finishDecode` 里搬） |
 | **M18** | 修真藏书改为物品（F 步）：老存档 `state.researched` 变为只读兼容（不再写；`isResearched` 看本阵营藏书物品），无需迁移；法器在场上仍是单位（无形状变化）（2026-12-20） |
 | **M17** | 丹药搬进 `Unit.items`：`custom.pills`（种类→颗数）→ `slot:'pill'` 的一件一颗实例（uid 由 `nextItemSeq` 发）；`pieces` 形状在 `finishDecode` 里搬（2026-12-20，R3 物品层 E 步） |
+| **M18** | 装备搬进 `Unit.items`：`#g:` 派生兵种 id（`militia~R1#g:sword+leather`）拆回基础兵种（保留 `~R1`/`~L2` 前缀）+ `slot:'gear'` 的物品实例；`pieces` 形状在 `finishDecode` 里搬（2026-12-21，R3 物品层 H 步） |
 
 - `MIN_READABLE_VERSION = 4`：比它老的直接拒绝。定在 4 而不是 1，是因为 v4 之前
   连 `pieces` 这个形状都没有，**没有真档能验证**，硬猜一个迁移等于埋一个静默错。

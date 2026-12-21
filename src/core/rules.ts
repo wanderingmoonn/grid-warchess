@@ -139,8 +139,9 @@ import {
   patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
-import { itemTableFor } from './items.ts';
-import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop } from './item-actions.ts';
+import { itemTableFor, itemModsOf, itemDefIn } from './items.ts';
+import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem } from './item-actions.ts';
+import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
@@ -2211,9 +2212,10 @@ export function outOfAmmo(s: GameState, u: Unit): boolean {
  */
 export function effectiveRange(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
+  // 物品（远征装备等）：`ItemDef.mods.range`（R3 物品层 H 步；放在状态/扩展之前，和 effectiveStats 同一处）
+  // 和 `def.range` 一起进：弹药打光退回近战时射程本来就是 1（不叠加）。
+  let range = def.range + itemModsOf(s, u).range;
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
-  // 投斧：这一回合把射程拉长到技能给的值（矮人王 1 → 3）
-  let range = def.range;
   // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
   //
   // 放在扩展之前：和面板 `effectiveStats()` 的顺序保持一致，
@@ -2256,7 +2258,11 @@ export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): nu
 /** 单位自身的护甲，地形和光环等修正另算。 */
 function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
-  const base = def.armor + (u.armorBonus ?? 0);
+  // 物品（远征装备等）：`ItemDef.mods.armor` / `armorPct`（R3 物品层 H 步）
+  const im = itemModsOf(s, u);
+  let base = def.armor + (u.armorBonus ?? 0) + im.armor;
+  if (im.armorPct) base += Math.max(1, Math.round(base * (im.armorPct / 100)));
+  if (items && (im.armor || im.armorPct)) items.push({ label: '装备', delta: base - (def.armor + (u.armorBonus ?? 0)) });
   return applyBaseStatModifiers(def, u, 'ownArmor', base, items);
 }
 
@@ -2283,6 +2289,12 @@ function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
 export function attackPowerNow(s: GameState, attacker: Unit): number {
   // 圣剑勇者这类"永久变强"的加成记在单位身上，不进兵种表（见 types 的 atkBonus）
   let atkNow = utype(s, attacker.type).atk + (attacker.atkBonus ?? 0) + auraBonusOf(s, attacker).atk;
+  // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct`（R3 物品层 H 步；和面板 effectiveStats 同一处）
+  {
+    const im = itemModsOf(s, attacker);
+    atkNow += im.atk;
+    if (im.atkPct) atkNow = Math.round(atkNow * (1 + im.atkPct / 100));
+  }
   /*
    * 百分比光环（杀伐阵）：加在"基础 + 加法光环"之后、状态之前。
    *
@@ -2710,7 +2722,10 @@ function makeUnit(
 
 export function maxHpOf(s: GameState, u: Unit): number {
   const base = utype(s, u.type).maxHp;
-  return base + (u.maxHpBonus ?? 0);
+  // 物品（远征装备等）：`ItemDef.mods.maxHp` / `maxHpPct`（R3 物品层 H 步）
+  const im = itemModsOf(s, u);
+  const withItems = im.maxHpPct ? base + Math.round(base * (im.maxHpPct / 100)) : base;
+  return withItems + im.maxHp + (u.maxHpBonus ?? 0);
 }
 
 /**
@@ -3121,7 +3136,8 @@ export function visionOf(s: GameState, unit: Unit): number {
 
 function visionOfNow(s: GameState, unit: Unit): number {
   const selfDef = utype(s, unit.type);
-  let r = selfDef.vision;
+  // 物品（远征装备等）：`ItemDef.mods.vision`（R3 物品层 H 步）
+  let r = selfDef.vision + itemModsOf(s, unit).vision;
   // 驻军：塔上的哨位看得比平地远——这是"兵进驻"最直接的收益
   const host = unitLayer(s, unit) === 'ground' ? buildingAt(s, unit.x, unit.y) : undefined;
   if (host && host.id !== unit.id && host.owner === unit.owner) {
@@ -3211,6 +3227,14 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const atkItems: StatItem[] = [];
   let atk = atkBase;
   if (u.atkBonus) atkItems.push({ label: '圣剑觉醒', delta: u.atkBonus });
+  // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct` —— 和 attackPowerNow 同一处（基础之后、光环之前）
+  {
+    const im = itemModsOf(s, u);
+    const before = atk;
+    atk += im.atk;
+    if (im.atkPct) atk = Math.round(atk * (1 + im.atkPct / 100));
+    if (atk !== before) atkItems.push({ label: '装备', delta: atk - before });
+  }
   for (const src of auraSourcesOf(s, u, 'allyAtk')) {
     atk += src.value;
     atkItems.push({ label: src.label, delta: src.value });
@@ -3507,6 +3531,13 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const visionBase = def.vision;
   const visionItems: StatItem[] = [];
   let visionNow = visionBase;
+  {
+    const iv = itemModsOf(s, u).vision;
+    if (iv) {
+      visionNow += iv;
+      visionItems.push({ label: '装备', delta: iv });
+    }
+  }
   const host = unitLayer(s, u) === 'ground' ? buildingAt(s, u.x, u.y) : undefined;
   if (host && host.id !== u.id && host.owner === u.owner) {
     const hostDef = utype(s, host.type);
@@ -3528,8 +3559,15 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const rangeBase = def.range;
   const rangeItems: StatItem[] = [];
   let rangeNow = rangeBase;
+  {
+    const ir = itemModsOf(s, u).range;
+    if (ir) {
+      rangeNow += ir;
+      rangeItems.push({ label: '装备', delta: ir });
+    }
+  }
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) {
-    rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeBase });
+    rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeNow });
     rangeNow = 1;
   } else {
     // 状态改射程：顺序与 `effectiveRange()` 一致（状态 → 扩展）
@@ -11060,6 +11098,32 @@ export function playerHasActions(s: GameState): boolean {
 /** 一档箱爆钥匙的概率（2026-11-29 定：三成半，够用又不至于满地是钥匙） */
 const KEY_DROP_CHANCE = 0.35;
 
+/**
+ * 箱子/守卫箱掉落（`chest:1/2/3`）开出来是什么物品。
+ *
+ * R3 物品层 H 步（2026-12-21）：箱子不再记进 `state.picked` 账，而是在 `pickUpAt`
+ * 里**当场开出来**（同一套确定性算法：按位置、回合、兵种哈希）→ 一件具体物品（`item:<id>`）
+ * 塞进 `Unit.items`。非箱子掉落（`permit:` 等不是箱子的）返回 null，退回老路。
+ */
+function rollLootFromDrop(s: GameState, fromType: string, unit: Unit): string | null {
+  if (fromType !== 'chest:1' && fromType !== 'chest:2' && fromType !== 'chest:3') return null;
+  const tier = Number(fromType.slice(6)) || 1;
+  const h = lootHash(`${s.seed ?? 0}:${s.turn}:${unit.id}:${fromType}:${s.lootKeys ?? 0}:${unit.x},${unit.y}`);
+  const roll = (h % 1000) / 1000;
+  const era = Math.min(6, tier * 2);
+  return lootForEra(era, roll, s.config.expansionIds ?? []);
+}
+
+/** 32 位字符串哈希（FNV-1a；只用来把局面变成稳定的骰子） */
+function lootHash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 function pickUpAt(s: GameState, unit: Unit): void {
   /*
    * 只有"能结算的人"才开箱/拾取（2026-11-29）。
@@ -11107,7 +11171,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
       left.push(d);
       continue;
     }
-    /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层——槽满了留原地，不进 `picked` 账 */
+    /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层（下面的 `pickUpItemDrops`）——不进 `picked` 账 */
     if (isItemDrop(d.fromType)) {
       left.push(d);
       continue;
@@ -11115,6 +11179,17 @@ function pickUpAt(s: GameState, unit: Unit): void {
     if (d.fromType === 'key') {
       // 钥匙直接进计数，不占 3 格、也不进拾取账
       s.lootKeys = (s.lootKeys ?? 0) + 1;
+      continue;
+    }
+    /*
+     * R3 物品层 H 步（2026-12-21）：**落地即入包**——箱子（`chest:N`）当场开出具体物品，
+     * 许可（`permit:`）/押运封条（`cargo:seal`）等本身也是物品定义，统统经 `pickUpLootItem`
+     * 进 `Unit.items`（`slot:'gear'`）；槽满或不认识的，留在原地（`left.push`）或记旧账。
+     */
+    const rolled = rollLootFromDrop(s, d.fromType, unit) ?? (itemDefIn(s, d.fromType) || isPermitItem(d.fromType) ? d.fromType : null);
+    if (rolled) {
+      const leftOver = pickUpLootItem(s, unit, rolled);
+      if (leftOver) left.push(d);
       continue;
     }
     s.picked = s.picked ?? [];

@@ -34,19 +34,17 @@ import {
 import {
   GEAR_SLOTS,
   gearBonus,
-  gearTypeId,
   healCost,
   padGear,
-  parseGearType,
-  registerGearVariant,
   starterKit,
   lootFrom,
   lootForEra,
   keepBest,
   itemPrice,
   gearTags,
-  stripGear,
+  gearItemDefOf,
 } from '../src/core/roguelike/items.ts';
+import { itemModsOf, itemModsOfDefs, addItem } from '../src/core/items.ts';
 import { healRoster, sellGearAt } from '../src/core/roguelike/roster.ts';
 import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
 import { depositRun, emptyProfile, parseProfile, serializeProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
@@ -22203,13 +22201,12 @@ test('关卡刷兵按原顺序找空位，失败不耗编号，成品桥只选�
   assert.ok(after.log.some((line) => line.text.includes('附近两格也没有空位')));
 });
 
-test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', () => {
+test('兵种变体只有一份实现：lv / rg 两种 id 各守原格式（装备不再派生 #g:）', () => {
   /*
    * 2026-12-09 把三处"克隆兵种加数值"统一到 `core/unit-variant.ts`：
    *   关卡困难要求（lv:）、肉鸽我军加成（rg:）、装备（#g:）。
-   *
-   * 统一的前提是**不改各自的 id 格式**——rg: 和 #g: 会被存档、回放、撤离结算
-   * 引用。这条用例把它们钉死：以后谁再动这份实现，格式变了会当场红。
+   * 2026-12-21 R3 物品层 H 步起装备改住 `Unit.items`（数值走 `ItemDef.mods`），
+   * `#g:` 派生兵种已删；这里仍钉住 lv / rg 两种 id 格式不变。
    */
   const s = fresh();
   const types = { ...s.unitTypes };
@@ -22225,10 +22222,12 @@ test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', 
   const rg = unitStatVariant(types, 'militia', { atk: 2, move: 1 }, { id: 'rg:militia@2@1@0@0' });
   assert.equal(rg, 'rg:militia@2@1@0@0', '肉鸽的 id 格式必须原样');
 
-  // 装备这一侧：id 是 兵种#g:装备，名字带装备
-  const gear = registerGearVariant(types, 'militia', ['sword']);
-  assert.equal(gear, 'militia#g:sword', '装备的派生 id 必须原样');
-  assert.ok(types[gear]!.name.includes('剑'), '名字要带上装备，面板才看得出来');
+  // 装备这一侧：不再派生兵种 id；数值走 Unit.items 的 ItemDef.mods（同类只生效一件）
+  const u0 = s.units.find((u) => u.owner === 'A')!;
+  const baseAtk = (s.unitTypes[u0.type]!).atk;
+  u0.items = [{ id: 'sword', uid: 'i1', slot: 'gear' }];
+  assert.equal(s.unitTypes[u0.type]!.atk, baseAtk, '兵种表不动（敌人也吃这张表）');
+  assert.equal(itemModsOf(s, u0).atk, 3, '铁剑 +3 攻读 Unit.items');
 });
 
 test('变体兵种不能让斩首目标"开局就赢"（百步穿杨踩过的坑）', () => {
@@ -28091,24 +28090,26 @@ test('装备：不同类各算一件，3 格是上限', () => {
   assert.equal(padGear(['sword']).length, GEAR_SLOTS, '不足 3 格要补齐');
 });
 
-test('装备：派生 type 能往返，剥掉尾巴拿回原兵种', () => {
-  const id = gearTypeId('militia~L2', ['sword', 'leather']);
-  assert.ok(id.startsWith('militia~L2#g:'), id);
-  assert.equal(stripGear(id), 'militia~L2', '卡等级后缀要保住');
-  const parsed = parseGearType(id);
-  assert.deepEqual(parsed?.gear, ['leather', 'sword'], '签名按 id 排序，稳定');
-  assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '没装备就不派生');
-});
-
-test('装备：变体只加面板，不改原表', () => {
-  const types: Record<string, any> = {
-    militia: { id: 'militia', atk: 13, armor: 2, maxHp: 28, range: 1, vision: 2, move: 2 },
-  };
-  const id = registerGearVariant(types, 'militia', ['sword', 'leather']);
-  assert.equal(types[id].atk, 16, '铁剑 +3 攻');
-  assert.equal(types[id].armor, 4, '皮甲 +2 甲');
-  assert.equal(types[id].maxHp, 32, '皮甲 +4 血');
-  assert.equal(types.militia.atk, 13, '原表不能被改（敌人也用这张表）');
+test('装备：数值走 Unit.items 的 ItemDef.mods，同类只生效一件、不改兵种表', () => {
+  const s = fresh();
+  const u = s.units.find((x) => x.owner === 'A')!;
+  const def0 = s.unitTypes[u.type]!;
+  const before = { atk: effectiveStats(s, u).atk, armor: effectiveStats(s, u).armor, maxHp: maxHpOf(s, u) };
+  u.items = [
+    { id: 'sword', uid: 'i1', slot: 'gear' },
+    { id: 'leather', uid: 'i2', slot: 'gear' },
+  ];
+  const es = effectiveStats(s, u);
+  assert.equal(es.atk, before.atk + 3, '铁剑 +3 攻（面板）');
+  assert.equal(es.armor, before.armor + 2, '皮甲 +2 甲（面板）');
+  assert.equal(maxHpOf(s, u), before.maxHp + 4, '皮甲 +4 血（上限）');
+  assert.equal(s.unitTypes[u.type]!.atk, def0.atk, '原表不能被改（敌人也用这张表）');
+  /* 同类只生效一件：再塞一把更强的长矛，算的是长矛不是两把相加 */
+  u.items.push({ id: 'spear', uid: 'i3', slot: 'gear' });
+  const m = itemModsOf(s, u);
+  assert.equal(m.atk + (0), 5, '两把武器里只取品质更高的长矛');
+  assert.equal(m.atkPct, 14);
+  assert.equal(itemModsOfDefs(['sword', 'spear'].map(gearItemDefOf)).atk, 5, '局外口径一致');
 });
 
 test('治疗费：缺多少补多少，最多 25% 单价', () => {
@@ -28149,7 +28150,6 @@ test('制式装备：和《撤离才发》配套——裸装的兵打赢了才�
   // 这只验证「空装备 = 没加成」，发放在 main.ts 的结算里
   const bare = gearBonus([null, null, null]);
   assert.equal(bare.atk + bare.armor + bare.maxHp, 0);
-  assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '空装备不派生新类型');
 });
 
 
@@ -28249,7 +28249,10 @@ test('箱子：走上去就开，箱里的东西同一步捡起来', () => {
   assert.ok(mv.ok, mv.ok ? '' : mv.reason);
   assert.equal(mv.state.chests?.length, 0, '开过就没了');
   assert.equal(mv.state.drops?.length, 0, '一步之内就捡走了，地上不留');
-  assert.equal(mv.state.picked?.[0]?.fromType, 'chest:2', '记的是箱子档位');
+  /* R3 物品层 H 步起：箱子当场开成具体物品进 Unit.items（`slot:'gear'`），不再记 picked 账 */
+  const got = mv.state.units.find((u) => u.id === a.id)!;
+  assert.ok(got.items?.some((it) => it.slot === 'gear'), '箱里的东西进背包');
+  assert.equal(mv.state.picked, undefined, '不再记箱子档位');
 });
 
 test('箱子：档位越高，抽到的东西越好', () => {
@@ -28309,7 +28312,8 @@ test('上锁箱：有钥匙就开，并扣掉一把', () => {
   assert.ok(mv.ok, mv.ok ? '' : mv.reason);
   assert.equal(mv.state.chests?.length, 0, '开了就没了');
   assert.equal(mv.state.lootKeys, 0, '钥匙被消耗');
-  assert.equal(mv.state.picked?.[0]?.fromType, 'chest:2');
+  const got = mv.state.units.find((u) => u.id === a.id)!;
+  assert.ok(got.items?.some((it) => it.slot === 'gear'), '箱里的东西进背包');
 });
 
 test('钥匙：一档箱有概率爆，概率落在设定区间里', () => {

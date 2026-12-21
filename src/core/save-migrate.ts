@@ -57,7 +57,7 @@ import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { aliasExpansionIds } from './expansions.ts';
-import { addItem, itemTableFor } from './items.ts';
+import { addItem, itemTableFor, itemDefIn } from './items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
 import { seatsOf, type AiFocus, type GameState, type PlayerId, type Unit } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
@@ -69,7 +69,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 17;
+export const CURRENT_VERSION = 18;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -249,7 +249,55 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 17,
+    what: '装备搬进 Unit.items：`#g:` 派生兵种 id（militia~R1#g:sword+leather）拆回基础兵种 + slot:"gear" 的物品实例',
+    run: (s) => {
+      splitGearTypeToItems(s);
+      return s;
+    },
+  },
 ];
+
+/** `militia#g:sword+leather` 的分隔符（R3 物品层 H 步已删派生，老存档里只有这里还认它） */
+const LEGACY_GEAR_MARK = '#g:';
+
+/**
+ * R3 物品层 · H 步（2026-12-21）：旧档里带装备的兵种 id（`militia#g:sword+leather` /
+ * `militia~R1#g:sword+leather`）拆回基础兵种 + `Unit.items`。
+ *
+ * 拆法：`type` 去掉 `#g:...` 尾巴（保留 `~R1`/`~L2` 前缀）；尾巴按 `+` 拆出的每个 id
+ * 走 `addItem(s, u, id, { slot: 'gear' })` 加进背包（装备 / 许可 / 押运封条都是
+ * `owner:'core'` 的物品）。幂等：拆完 `type` 里就没有 `#g:` 了，item 只在有 `#g:` 时才加。
+ *
+ * 和 `moveUnitRuntimeToCustom` 一样：`pieces` 形状的存档要等 `finishDecode` 拆完再调。
+ */
+function splitGearTypeToItems(s: GameState): void {
+  const raw = s as unknown as { units?: unknown; pieces?: unknown };
+  const list: unknown[] = [
+    ...(Array.isArray(raw.units) ? raw.units : []),
+    ...(Array.isArray(raw.pieces) ? raw.pieces : []),
+  ];
+  const hasAny = list.some((it) => it && typeof it === 'object' && typeof (it as { type?: unknown }).type === 'string'
+    && ((it as { type: string }).type.includes(LEGACY_GEAR_MARK)));
+  if (!hasAny) return;
+  if (!s.itemTable || Object.keys(s.itemTable).length === 0) s.itemTable = itemTableFor(s.config?.expansionIds ?? []);
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const u = item as Unit & Record<string, unknown>;
+    if (typeof u.type !== 'string') continue;
+    const at = u.type.indexOf(LEGACY_GEAR_MARK);
+    if (at <= 0) continue;
+    const base = u.type.slice(0, at);
+    const gear = u.type.slice(at + LEGACY_GEAR_MARK.length).split('+').filter(Boolean);
+    u.type = base;
+    for (const id of gear) {
+      /* 老派生 id 只记"有效的那几件"（见旧 gearSig）；被挤掉的同类装备当年就不生效，不补 */
+      if (!itemDefIn(s, id)) continue;
+      addItem(s, u, id, { slot: 'gear' });
+    }
+  }
+}
 
 /**
  * R3 物品层 · E 步（2026-12-20）：旧档的 `Unit.custom.pills` → `Unit.items` 里 `slot:'pill'` 的实例。
@@ -667,6 +715,8 @@ export function finishDecode(s: GameState): GameState {
   s.itemTable = itemTableFor(s.config.expansionIds ?? []);
   /* R3 物品层 · E 步：老档 `custom.pills` → `Unit.items`（同样要等 pieces 拆完） */
   movePillsToItems(s);
+  /* R3 物品层 · H 步：老档 `#g:` 派生兵种 id → 基础兵种 + `Unit.items`（同样要等 pieces 拆完） */
+  splitGearTypeToItems(s);
   return migrateBridges(s);
 }
 

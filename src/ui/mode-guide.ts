@@ -121,12 +121,19 @@ interface CoachContext {
   mode: Mode | null;
   evolved?: boolean;
   evacReady?: boolean;
+  /** 远征：这一关踩过箱子（`activeRaid.lootLog` 非空） */
+  looted?: boolean;
   onOpenGuide: (mode: Mode) => void;
 }
 
-function checklist({ mode, state, me, evolved, evacReady }: CoachContext) {
+function checklist(ctx: CoachContext) {
+  const { mode, state, me, evolved, evacReady } = ctx;
   if (mode === 'expedition') {
-    const picked = (state.picked?.length ?? 0) > 0;
+    /*
+     * R3 物品层 H 步起：箱子当场开成物品进 `Unit.items`（`slot:'gear'`），不再记 `state.picked` 账。
+     * 判据：开箱日志 `ctx.looted`（远征 `activeRaid.lootLog` 有条目 = 踩过箱子）或旧账 `state.picked`。
+     */
+    const picked = (state.picked?.length ?? 0) > 0 || ctx.looted === true;
     return [
       { done: picked, text: '移动部队踩上宝箱，自动开箱拾取' },
       { done: picked && state.turn >= 2, text: '留意顶部地貌与局势，避开敌军巡逻并预留背囊空格' },

@@ -439,3 +439,16 @@ export function itemUsableNow(def: ItemDef, inst: ItemInstance): boolean {
 export function itemActiveNow(def: ItemDef, inst: ItemInstance): boolean {
   return isItemActive(def, inst);
 }
+
+/**
+ * 把一件「已经开出是什么」的战利品（物品 id）塞进 `unit` 的背包（`slot:'gear'`）。
+ * 返回 null = 成功；返回字符串 = 放不进（槽满了）。规则层 `pickUpAt` 开箱子用。
+ */
+export function pickUpLootItem(s: GameState, unit: Unit, itemId: string): string | null {
+  const def = itemDefIn(s, itemId);
+  if (!def) return `不认识的物品「${itemId}」`;
+  const why = canPickUp(s, unit, def);
+  if (why) return why;
+  const r = addItem(s, unit, itemId, { slot: 'gear' });
+  return typeof r === 'string' ? r : null;
+}

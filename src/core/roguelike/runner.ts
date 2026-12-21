@@ -12,17 +12,30 @@ import { cityTiles } from '../rules.ts';
 import { isCultivatorDef, isCultivatorUnit } from '../cultivation/identity.ts';
 import { getExp, totalHpBonusForRank } from '../cultivation/progression.ts';
 import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
-import { registerRankGearVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
+import { registerRankVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
 import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
-import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, chestGoldRate, expeditionGear, itemRarity, lootFrom, padGear, parseGearType } from './items.ts';
+import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, chestGoldRate, expeditionGear, itemRarity, lootFrom, padGear } from './items.ts';
+import { addItem, canAddItem, itemDefIn, itemsOf, removeItem, slotCapOf, slotUsedOf } from '../items.ts';
+import { itemDropFrom, isItemDrop, ITEM_DROP_PREFIX } from '../item-actions.ts';
 import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
-/** 铺兵时绑定永久身份，返回新的兵种表供下一名队员继续派生。 */
-export function bindRosterUnit(types: Record<string, UnitTypeDef>, unit: Unit, roster: RosterUnit) {
+/**
+ * 铺兵时绑定永久身份，返回新的兵种表供下一名队员继续派生。
+ *
+ * 装备（R3 物品层 · H 步，2026-12-21）：**不再派生 `#g:` 兵种**，`roster.gear` 里的每件
+ * 写进 `unit.items`（`slot:'gear'`，`addItem` 发 uid）；数值走 `ItemDef.mods`，由规则层
+ * 读 `Unit.items` 叠上去。军衔仍是 `~R<等级>` 派生兵种（不受影响）。
+ */
+export function bindRosterUnit(
+  types: Record<string, UnitTypeDef>,
+  unit: Unit,
+  roster: RosterUnit,
+  state?: GameState,
+) {
   const rank = rankFromExp(roster.exp ?? 0);
-  const variant = registerRankGearVariant(types, roster.type, rank, roster.gear);
+  const variant = registerRankVariant(types, roster.type, rank);
   const isCult = isCultivatorDef(types[roster.type]);
   const hpBonus = isCult ? totalHpBonusForRank(rank) : 0;
   const maxHp = variant.types[variant.id].maxHp + hpBonus;
@@ -37,7 +50,30 @@ export function bindRosterUnit(types: Record<string, UnitTypeDef>, unit: Unit, r
       custom: { ...(unit.custom ?? {}), rank, exp: roster.exp ?? 0 },
     } : {}),
   };
+  /* 装备写进背包（`slot:'gear'`）；有 `state` 就用它发 uid（`addItem`），没有就临时发号器 */
+  bindGearItems(state, bound, roster.gear);
   return { types: variant.types, unit: bound };
+}
+
+/** 把一串装备 id（`RosterUnit.gear`，3 格、可含 null）写进 `Unit.items`（`slot:'gear'`） */
+function bindGearItems(state: GameState | undefined, u: Unit, gear: readonly (string | null)[] | undefined): void {
+  const ids = (gear ?? []).filter((g): g is string => typeof g === 'string' && g.length > 0);
+  if (ids.length === 0) return;
+  if (state) {
+    for (const id of ids) {
+      if (!itemDefIn(state, id)) continue;
+      addItem(state, u, id, { slot: 'gear' });
+    }
+    return;
+  }
+  /* 没有 state（老单测只传 types/unit/roster）：直接往 items 里补实例，uid 用 `gear-` 前缀避免撞号 */
+  const cur = itemsOf(u).slice();
+  let seq = cur.length;
+  for (const id of ids) {
+    seq += 1;
+    cur.push({ id, uid: `gear-${seq}`, slot: 'gear' });
+  }
+  u.items = cur;
 }
 
 export type Phase = 'battle' | 'evac' | 'done';
@@ -234,23 +270,48 @@ function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slo
   return expeditionGear(legendary, quality, roll, packs);
 }
 
-function startingGear(ctx: RunnerCtx, u: Unit) {
-  return padGear(ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid)?.gear ?? parseGearType(u.type)?.gear);
+/**
+ * 这个兵旁边还挂着的**旧派生装备**（R3 物品层 H 步前的老存档 / 老单测）：
+ * 兵种 id 带 `#g:` 尾巴时把尾巴拆成 gear 列表；没有就是 undefined。
+ */
+function legacyGearOfType(type: string, gear?: readonly (string | null)[] | undefined): (string | null)[] | undefined {
+  if (gear) return padGear(gear);
+  const at = type.indexOf('#g:');
+  if (at <= 0) return undefined;
+  return padGear(type.slice(at + 3).split('+').filter(Boolean));
 }
 
-function syncGear(state: GameState, ctx: RunnerCtx, u: Unit, gear: (string | null)[]) {
-  const roster = ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid);
-  const base = parseGearType(u.type)?.base ?? u.type;
-  const rank = roster ? rankFromExp(roster.exp ?? 0) : Number(/~R(\d+)$/.exec(base)?.[1] ?? 0);
-  const variant = registerRankGearVariant(state.unitTypes, roster?.type ?? base.replace(/~R\d+$/, ''), rank, gear);
-  state.unitTypes = variant.types;
-  u.type = variant.id;
-  u.hp = Math.min(u.hp, state.unitTypes[u.type].maxHp + (u.maxHpBonus ?? 0));
+/** 这个兵身上**装备槽**里现在装着几件（`Unit.items` 里 `slot:'gear'` 的实例） */
+function gearItemsOf(u: Unit) {
+  return itemsOf(u).filter((it) => it.slot === 'gear');
 }
 
+/** `raid.unitGear` 的兼容入口：从 `Unit.items` 读出该兵 `slot:'gear'` 的 id 列表（空位补 null 到 3 格） */
+function liveGearOf(u: Unit): (string | null)[] {
+  const items = gearItemsOf(u);
+  const out: (string | null)[] = items.map((it) => it.id);
+  while (out.length < 3) out.push(null);
+  return out;
+}
+
+/** 这个兵还能不能再装一件装备（`slot:'gear'` 的槽位上限；`Unit.items` 是唯一真相） */
+function hasFreeGearSlot(state: GameState, u: Unit): boolean {
+  return slotUsedOf(u, 'gear') < slotCapOf(state, u, 'gear');
+}
+
+function startingGear(ctx: RunnerCtx, u: Unit): (string | null)[] {
+  const fromRoster = ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid)?.gear;
+  return padGear(fromRoster ?? legacyGearOfType(u.type));
+}
+
+/**
+ * 捡到一件东西（`source`：`chest:N` 箱子 / `item:<id>` 物品掉落 / 直接给物品 id）：
+ * 走物品层 `addItem` 塞进 `Unit.items`（`slot:'gear'`），满了就掉在脚下（`item:<id>` 掉落）。
+ *
+ * 返回值给界面/结算看：`itemId` 是最终那件物品的 id。
+ */
 function collect(state: GameState, ctx: RunnerCtx, raid: ActiveRaid, u: Unit, source: string, history?: RaidLootEntry[]): RaidLootEvent {
-  const gear = raid.unitGear![u.id];
-  const slot = gear.indexOf(null);
+  const slot = gearItemsOf(u).length;
   const tier = chestTier(source);
   const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
   const city = state.cities.find(c => c.owner === ctx.playerSeat && !c.ruined);
@@ -260,42 +321,66 @@ function collect(state: GameState, ctx: RunnerCtx, raid: ActiveRaid, u: Unit, so
   if (tier) raid.lootLog.push({ unitId: u.id, tier, deep });
   const count = raid.lootLog.filter(e => e.unitId === u.id).length;
   const itemId = rollItem(state, ctx, u, source, slot, count, deep);
-  if (slot < 0) {
-    (state.drops ??= []).push({ x: u.x, y: u.y, fromType: itemId });
+  const def = itemDefIn(state, itemId);
+  const why = def ? canAddItem(state, u, def) : `不认识的物品「${itemId}」`;
+  if (why) {
+    (state.drops ??= []).push({ x: u.x, y: u.y, fromType: itemDropFrom(itemId) });
     raid.overflowCount = (raid.overflowCount ?? 0) + 1;
-  } else {
-    gear[slot] = itemId;
-    (state.picked ??= []).push({ unitId: u.id, fromType: itemId });
-    if (itemById(itemId) && !(raid.discoveredInRaid ??= []).includes(itemId)) raid.discoveredInRaid.push(itemId);
-    syncGear(state, ctx, u, gear);
+    return { unitId: u.id, itemId, tier, deep, placed: false };
   }
-  return { unitId: u.id, itemId, tier, deep, placed: slot >= 0 };
+  const added = addItem(state, u, itemId, { slot: 'gear' });
+  if (typeof added === 'string') {
+    (state.drops ??= []).push({ x: u.x, y: u.y, fromType: itemDropFrom(itemId) });
+    raid.overflowCount = (raid.overflowCount ?? 0) + 1;
+    return { unitId: u.id, itemId, tier, deep, placed: false };
+  }
+  if (itemById(itemId) && !(raid.discoveredInRaid ??= []).includes(itemId)) raid.discoveredInRaid.push(itemId);
+  return { unitId: u.id, itemId, tier, deep, placed: true };
 }
 
+/** 把第 `slot` 格（`Unit.items` 里 `slot:'gear'` 的第几个）的装备丢到脚下（`rogue-drop-slot` 按钮） */
 export function discardUnitGearSlot(state: GameState, ctx: RunnerCtx, unitId: string, slot: number) {
   const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
-  const gear = ctx.run.activeRaid?.unitGear?.[unitId];
-  if (!u || !gear || !Number.isInteger(slot) || slot < 0 || slot >= 3 || !gear[slot]) return { ok: false };
-  const dropped = gear[slot];
-  gear[slot] = null;
-  (state.drops ??= []).push({ x: u.x, y: u.y, fromType: dropped });
-  const i = state.picked?.findIndex(p => p.unitId === unitId && p.fromType === dropped) ?? -1;
-  if (i >= 0) state.picked!.splice(i, 1);
-  syncGear(state, ctx, u, gear);
+  if (!u || !Number.isInteger(slot) || slot < 0) return { ok: false };
+  const items = gearItemsOf(u);
+  const inst = items[slot];
+  if (!inst) return { ok: false };
+  const dropped = inst.id;
+  removeItem(u, inst.uid);
+  (state.drops ??= []).push({ x: u.x, y: u.y, fromType: itemDropFrom(dropped) });
   return { ok: true, dropped };
 }
 
+/**
+ * 捡起脚下的掉落（`rogue-pickup-drop`）：**具体物品**（`item:<id>`）走物品层 `addItem`
+ * 塞进 `Unit.items`（和自动捡 `pickUpItemDrops` 同一个口径），箱子/许可等走 `collect` 开出。
+ */
 export function pickupFloorDrop(state: GameState, ctx: RunnerCtx, unitId: string, dropIndex: number) {
   const raid = ctx.run.activeRaid;
   const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
   const d = state.drops?.[dropIndex];
-  if (!u || !d || d.x !== u.x || d.y !== u.y || d.fromType === 'key' ||
-    !raid?.unitGear?.[unitId]?.includes(null)) return { ok: false };
+  if (!u || !d || d.x !== u.x || d.y !== u.y || d.fromType === 'key' || !raid || !hasFreeGearSlot(state, u)) return { ok: false };
+  if (isItemDrop(d.fromType)) {
+    const id = d.fromType.slice(ITEM_DROP_PREFIX.length);
+    const def = itemDefIn(state, id);
+    if (!def) return { ok: false };
+    const left = (d as { left?: number }).left;
+    const added = addItem(state, u, id, { slot: 'gear', ...(typeof left === 'number' ? { left } : {}) });
+    if (typeof added === 'string') return { ok: false };
+    state.drops!.splice(dropIndex, 1);
+    return { ok: true, itemId: id };
+  }
   state.drops!.splice(dropIndex, 1);
   const event = collect(state, ctx, raid, u, d.fromType);
   return { ok: true, itemId: event.itemId };
 }
 
+/**
+ * 每次走一步后同步活跃远征：
+ *   · 进场的我方兵第一次出现 → 把花名册里的装备写进 `Unit.items`（`bindRosterUnit` 已经做过就跳过）；
+ *   · 把 `state.picked` 里的账（老写法的箱子/战利品）逐条 `collect` 成物品；
+ *   · `raid.unitGear` 只做**兼容快照**（给老代码/界面读一下），不是真相。
+ */
 export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerSnapshot, ctx: RunnerCtx,
   events: RaidLootEvent[] = []): ActiveRaid {
   const previous = ctx.run.activeRaid;
@@ -309,25 +394,68 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
   if (!zone) return raid;
   raid.alertLevel ??= 0;
   raid.nextWaveTurn ??= firstWaveTurn(zone);
-  raid.unitGear = { ...previous?.unitGear };
   raid.discoveredInRaid = [...previous?.discoveredInRaid ?? []];
   for (const u of next.units) {
-    if (u.owner === ctx.playerSeat) raid.unitGear[u.id] ??= startingGear(ctx, u);
+    if (u.owner === ctx.playerSeat && gearItemsOf(u).length === 0) {
+      /* 老存档 / 直接放到场上的花名册兵：补写装备进背包（有 roster 才补，避免给临时兵乱发） */
+      const roster = u.rosterUid ? ctx.run.roster.find(r => r.uid === u.rosterUid) : undefined;
+      if (roster?.gear?.some(Boolean)) bindGearItems(next, u, roster.gear);
+      else {
+        /* 老存档里 `#g:` 派生兵种 id：拆回基础兵种 + 装备进背包 */
+        const at = u.type.indexOf('#g:');
+        if (at > 0) {
+          const legacy = padGear(u.type.slice(at + 3).split('+').filter(Boolean));
+          u.type = u.type.slice(0, at);
+          bindGearItems(next, u, legacy);
+        }
+      }
+    }
   }
-  // 老存档尚未结算的拾取记录只重放一次，保留开箱时的深度。
-  const backfill = !previous?.unitGear;
-  const oldCount = prev.picked?.length ?? 0;
-  const history = backfill && oldCount ? raid.lootLog.splice(0) : [];
-  const picks = next.picked?.splice(backfill ? 0 : oldCount) ?? [];
-  picks.forEach((p, i) => {
-    const u = next.units.find(v => v.id === p.unitId && v.owner === ctx.playerSeat);
-    if (!u) return;
-    raid.unitGear![u.id] = [...raid.unitGear![u.id]];
-    const old = backfill && i < oldCount;
-    const event = collect(next, ctx, raid, u, p.fromType, old ? history : undefined);
-    if (!old) events.push(event);
-  });
-  raid.lootLog.push(...history);
+  /*
+   * R3 物品层 H 步（2026-12-21）：`state.picked` 这条旧账的处理——
+   *   · 真实对局里 `pickUpAt` 已经把箱子/许可当场塞进 `Unit.items`，不会再有新 `picked`；
+   *   · 但老存档 / 老单测 / 直接从 `picked` 塞进来的账（`chest:N`、`permit:`、`cargo:seal`）
+   *     在这里逐条 `collect`：`item:<id>` / 许可 / 封条 → `addItem`；`chest:N` → 开出物品
+   *     （同时补 `lootLog` 的箱子档位）；槽满的留回 `picked`（结算按老办法算）。
+   *   · 对局里真开箱（`Unit.items` 比上一拍多出的 gear 物品）：按"这一拍开掉的箱子"补 `lootLog`。
+   */
+  {
+    const prevById = new Map(prev.units.map(u => [u.id, u]));
+    for (const u of next.units) {
+      if (u.owner !== ctx.playerSeat) continue;
+      const before = gearItemsOf(prevById.get(u.id) ?? u);
+      const added = gearItemsOf(u).slice(before.length);
+      if (added.length === 0) continue;
+      const nowChests = next.chests ?? [];
+      const opened = (prev.chests ?? []).filter(c => !nowChests.some(v => v.x === c.x && v.y === c.y) && c.x === u.x && c.y === u.y);
+      for (const c of opened) {
+        const tier = c.tier;
+        if (!tier) continue;
+        const city = next.cities.find(ci => ci.owner === ctx.playerSeat && !ci.ruined);
+        const deep = !!city && Math.abs(u.x - city.x) + Math.abs(u.y - city.y) >= zone.deepRadius;
+        raid.lootLog.push({ unitId: u.id, tier, deep });
+      }
+    }
+    const remaining: NonNullable<GameState['picked']> = [];
+    for (const p of next.picked ?? []) {
+      const u = next.units.find(v => v.id === p.unitId && v.owner === ctx.playerSeat);
+      if (u) {
+        const event = collect(next, ctx, raid, u, p.fromType);
+        if (event.placed) {
+          events.push(event);
+          continue;
+        }
+        /* 槽满：留回 `picked`（结算时按老路算） */
+      }
+      remaining.push(p);
+    }
+    if ((next.picked?.length ?? 0) !== remaining.length) next.picked = remaining.length ? remaining : undefined;
+  }
+  /* 兼容快照：`unitGear` 记一份当前装备（老界面/老存档读它；结算/掉落一律读 `Unit.items`） */
+  raid.unitGear = { ...previous?.unitGear };
+  for (const u of next.units) {
+    if (u.owner === ctx.playerSeat) raid.unitGear[u.id] = liveGearOf(u);
+  }
   return raid;
 }
 
@@ -391,10 +519,24 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
   const toRoster = (u: typeof mine[number]): RosterUnit => {
     const original = u.rosterUid ? originals.get(u.rosterUid) : undefined;
     if (original) originals.delete(original.uid);
-    const parsed = parseGearType(u.type);
-    const type = original?.type ?? (parsed?.base ?? u.type).replace(/~R\d+$/, '');
-    const live = ctx.run.activeRaid?.unitGear?.[u.id];
-    const gear = padGear(live ?? original?.gear ?? parsed?.gear);
+    /* 兵种 id：去掉 `#g:`（老存档 / 老单测还会留）和 `~R<军衔>`，取花名册里的原兵种 */
+    const at = u.type.indexOf('#g:');
+    const baseType = at > 0 ? u.type.slice(0, at) : u.type;
+    const type = original?.type ?? baseType.replace(/~R\d+$/, '');
+    /*
+     * 装备（R3 物品层 H 步）：**读 `Unit.items` 里 `slot:'gear'` 的实例**（唯一真相）。
+     * 老单测 / 老存档没走 `updateActiveRaid`（没有 `activeRaid`、单位身上也没物品）时——
+     * 看 `u.type` 里有没有 `#g:` 尾巴（老写法）或 `original.gear`（没进场的新兵）。
+     */
+    const items = gearItemsOf(u);
+    const rawGear = items.length > 0 ? items.map(it => it.id) : null;
+    const legacy = rawGear ?? legacyGearOfType(u.type) ?? original?.gear;
+    const gear = padGear(legacy);
+    /*
+     * `activeRaid` 在 = 这一关正在/刚刚跑过 `updateActiveRaid`（背包就是真相，账已逐条 collect 过）；
+     * 不在了（老单测直接调 `settleStage` 没调 `updateActiveRaid`），退回"拿 `state.picked` 逐条开箱"。
+     */
+    const live = (rawGear !== null || legacyGearOfType(u.type) !== undefined) && ctx.run.activeRaid !== undefined;
     const entries: RaidLootEntry[] = live ? logs.get(u.id) ?? [] : [];
     const tiers: number[] = entries.map(e => e.tier);
     let value = 0;
@@ -418,7 +560,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
       gear[slot] = item;
       value += itemPrice(item);
     }
-    const maxHp = (state.unitTypes[u.type]?.maxHp ?? 0) + (u.maxHpBonus ?? 0);
+    const maxHp = (state.unitTypes[baseType]?.maxHp ?? state.unitTypes[u.type]?.maxHp ?? 0) + (u.maxHpBonus ?? 0);
     const cultExp = isCultivatorUnit(state, u) ? getExp(u) : 0;
     const record = original?.record;
     const result: RosterUnit = {

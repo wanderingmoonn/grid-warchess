@@ -182,6 +182,9 @@ export function run(): void {
     /* 用仓库里现成的一个带 items 的扩展？目前还没有真物品——这里验"本局表由 config 拼出来"这条机制本身 */
     const s = fresh({ expansionIds: [] });
     assert.ok(s.itemTable && typeof s.itemTable === 'object', '建局就有 itemTable');
-    assert.equal(Object.keys(s.itemTable).length, 0, '默认没开带物品的包 → 空表');
+    /* 没开带物品的包：只剩核心本体（owner:'core' 的远征装备 + 押运封条）在表里，扩展专属的一件都没有 */
+    const defs = Object.values(s.itemTable!);
+    assert.ok(defs.every((d) => d.owner === 'core'), '没开带物品的包 → 只有核心物品');
+    assert.ok(defs.some((d) => d.id === 'sword'), '核心装备总在表里');
   });
 }

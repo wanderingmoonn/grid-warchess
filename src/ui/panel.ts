@@ -1,7 +1,7 @@
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
-import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear, parseGearType } from '../core/roguelike/items.ts';
+import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
@@ -1645,10 +1645,9 @@ function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): s
   }
   const { rogueUnit: roster, rogueLiveGear: live } = input;
   const manage = myTurn && u.owner === input.me && input.rogueCanManagePack;
-  const parsed = parseGearType(u.type);
-  if (!live && !u.rosterUid && !parsed) return '';
+  if (!live && !u.rosterUid) return '';
   const rank = roster?.rank ?? Number(/~R(\d+)/.exec(u.type)?.[1] ?? 0);
-  const gear = padGear(live ?? roster?.gear ?? parsed?.gear);
+  const gear = padGear(live ?? roster?.gear);
   const bonus = gearBonusText(gearBonus(gear));
   const slots = gear.map(id => id && itemWithEffect(id) || null);
   if (!live) for (const pick of s.picked ?? []) {
@@ -1660,13 +1659,10 @@ function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): s
       'chest:1': '散落箱', 'chest:2': '上锁箱', 'chest:3': '守卫箱',
     } as Record<string, string>)[pick.fromType] || '战利品';
   }
-  const free = gear.includes(null);
-  const floor = manage && input.rogueFloorDrops?.length ? `<div class="rb-floor"><b>脚下物品</b>
-    ${input.rogueFloorDrops.map(({ itemId, index }) => `<div class="rb-floor-item">
-      <span><span class="rb-rarity" data-rarity="${itemRarity(itemId)}">${rarityLabel(itemId)}</span>
-      ${escapeHtml(itemWithEffect(itemId) || '战利品')}</span>
-      <button class="btn btn-xs" data-act="rogue-pickup-drop" data-unit-id="${escapeHtml(u.id)}"
-        data-drop-index="${index}" ${free ? '' : 'disabled'}>${free ? '拾取' : '腾格后拾取'}</button></div>`).join('')}</div>` : '';
+  /*
+   * 「脚下物品」统一由物品层的背包区 `itemPackBlock` 画（R3 物品层 D 步起的唯一入口，
+   * 按钮 `data-act="item-pickup"`）；这里不再重复一份。
+   */
   const serial = roster?.serial ?? u.rosterUid?.replace(/^u_/, 'R-') ?? '临时兵';
   return `<div class="rb-pack">${escapeHtml(String(serial))} · Lv.${rank} · 携带 ${slots.filter(Boolean).length}/3
     <div class="rb-slots">${slots.map((t, i) => {
@@ -1674,7 +1670,7 @@ function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): s
       return `<span data-rarity="${r}">${t ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(t)}` : '空'}
         ${manage && t ? `<button class="btn btn-xs" data-act="rogue-drop-slot" data-unit-id="${escapeHtml(u.id)}" data-slot="${i}">丢弃</button>` : ''}</span>`;
     }).join('')}</div>
-    ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}${floor}</div>`;
+    ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}</div>`;
 }
 
 /**

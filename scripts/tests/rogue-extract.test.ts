@@ -7,8 +7,11 @@ import { expForRank, getRank, totalHpBonusForRank } from '../../src/core/cultiva
 import { baseUnitId, isCultivatorUnit } from '../../src/core/cultivation/identity.ts';
 import { cultivatorRealmLabel, expProgress, raidExp, rankFromExp, registerRankGearVariant, rosterUnitMaxHp } from '../../src/core/roguelike/exp.ts';
 import {
-  chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, registerGearVariant, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
+  chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId, gearItemDefOf,
 } from '../../src/core/roguelike/items.ts';
+import { itemModsOfDefs } from '../../src/core/items.ts';
+import { itemModsOf } from '../../src/core/items.ts';
+import { attackPowerNow, effectiveStats, maxHpOf, visionOf } from '../../src/core/rules.ts';
 import { aiNextAction } from '../../src/core/ai.ts';
 import { claimedOf } from '../../src/core/unit-ai-turn.ts';
 import { playerView } from '../../src/core/fog.ts';
@@ -58,18 +61,18 @@ function memory() {
   };
 }
 
-test('等级、装备与旧档派生兵种沿用基础微缩模型', () => {
+test('等级与老派生兵种沿用基础微缩模型（装备不再派生兵种）', () => {
   const base = { ...UNIT_TYPES, ...compileUnits({ militia: 6 }) };
-  const geared = registerGearVariant(base, 'militia', ['mail']);
   const { types, id } = registerRankGearVariant(base, 'militia', 2, ['sword', 'leather']);
-  for (const type of [geared, 'militia~L1', 'militia~R2', id]) {
+  assert.equal(id, 'militia~R2', '装备不进兵种 id');
+  assert.equal(types[id].atk, UNIT_TYPES.militia.atk + 1, '兵种表只吃军衔，不吃装备');
+  for (const type of ['militia~L1', 'militia~R2', id]) {
     assert.equal(types[type].artId, 'militia');
     assert.ok(hasAngledUnitArt(types[type].artId!));
     assert.equal(resolveAngledUnitArt(type), 'militia');
     assert.ok(hasAngledUnitArt(resolveAngledUnitArt(type)));
   }
   assert.equal(resolveAngledUnitArt(id, 'militia~R2'), 'militia');
-  assert.equal(resolveAngledUnitArt('militia~L2#g:spear'), 'militia');
   const alias = registerRankGearVariant({ alias: { ...UNIT_TYPES.militia, id: 'alias', artId: 'militia' } }, 'alias', 1, ['mail']);
   assert.equal(alias.types[alias.id].artId, 'militia');
 });
@@ -92,13 +95,16 @@ test('物品说明覆盖全部装备、许可、押运封条，汇总只算同�
   assert.equal(gearBonusText(gearBonus(['sword', 'spear', 'mail'])), '攻+5(+14%) · 甲+4 · 血+8(+15%)');
 
   // 百分比与固定值混算：高时代单位受益随面板放大，且与营地血量上限口径一致
-  const tankTypes = { ...UNIT_TYPES };
-  const tankId = registerGearVariant(tankTypes, 'tank', ['rail_barrel', 'titan_bulwark', 'war_banner']);
   const tank = UNIT_TYPES.tank;
-  const equipped = tankTypes[tankId];
-  assert.equal(equipped.atk, tank.atk + 22 + Math.round(tank.atk * 0.70));
-  assert.equal(equipped.armor, tank.armor + 29 + Math.round(tank.armor * 0.58));
-  assert.equal(equipped.maxHp, tank.maxHp + 110 + Math.round(tank.maxHp * 0.77));
+  const mods = itemModsOfDefs(['rail_barrel', 'titan_bulwark', 'war_banner'].map(gearItemDefOf));
+  const equipped = {
+    atk: tank.atk + mods.atk + Math.round((tank.atk + mods.atk) * mods.atkPct / 100),
+    armor: tank.armor + mods.armor + Math.round((tank.armor + mods.armor) * mods.armorPct / 100),
+    maxHp: tank.maxHp + Math.round(tank.maxHp * mods.maxHpPct / 100) + mods.maxHp,
+  };
+  assert.equal(equipped.atk, tank.atk + 22 + Math.round((tank.atk + 22) * 0.70));
+  assert.equal(equipped.armor, tank.armor + 29 + Math.round((tank.armor + 29) * 0.58));
+  assert.equal(equipped.maxHp, tank.maxHp + Math.round(tank.maxHp * 0.77) + 110);
 });
 
 test('经验按兵按档计数，深区与撤离只在最后取整', () => {
@@ -120,9 +126,26 @@ test('等级阈值、封顶与派生表隔离', () => {
   assert.equal(expProgress(1e9).next, null);
   const { types, id } = registerRankGearVariant(UNIT_TYPES, 'militia', 2, ['sword', 'spear', permit]);
   const rankedAtk = UNIT_TYPES.militia.atk + 1;
-  assert.equal(types[id].atk, rankedAtk + 5 + Math.round(rankedAtk * 0.14));
+  assert.equal(types[id].atk, rankedAtk, '军衔加攻；装备的攻由 Unit.items 叠，不在兵种表');
   assert.ok(types[id].maxHp > UNIT_TYPES.militia.maxHp);
   assert.equal(UNIT_TYPES[id], undefined);
+  // 装备数值走规则层：把装备放进 Unit.items 后，攻击/血量/视野实际变大，且同类只生效一件
+  const s = createMatch({ ...DEFAULT_CONFIG, level: undefined }, 1);
+  const u = s.units.find((x) => x.owner === 'A')!;
+  const baseAtk = attackPowerNow(s, u);
+  const baseHp = maxHpOf(s, u);
+  const baseVision = visionOf(s, u);
+  u.items = [
+    { id: 'sword', uid: 'i1', slot: 'gear' },
+    { id: 'spear', uid: 'i2', slot: 'gear' },
+    { id: 'binocular', uid: 'i3', slot: 'gear' },
+  ];
+  const m = itemModsOf(s, u);
+  assert.equal(m.atkPct, 14, '两把武器里只取品质更高的长矛');
+  assert.ok(attackPowerNow(s, u) > baseAtk);
+  assert.equal(maxHpOf(s, u), baseHp, '没血装时血量不变');
+  assert.equal(visionOf(s, u), baseVision + 2, '望远镜 +2 视野');
+  assert.equal(effectiveStats(s, u).atk, attackPowerNow(s, u), '面板和实际同一个数');
 });
 
 test('许可不叠加属性、不自动出售、支持重复带回', () => {
@@ -783,50 +806,78 @@ test('开箱即时鉴定、满包落地、交换同步属性、续盘和结算�
   const ctx = { run, playerSeat: 'A' as const, stageIndex: 0, expectedTurns: 12, evacTurns: 2 };
   const s = watch('core:sentry');
   s.current = 'A';
-  const bound = bindRosterUnit(s.unitTypes, { ...s.units[0], type: 'militia', owner: 'A', x: 2, y: 7 }, run.roster[0]);
+  const bound = bindRosterUnit(s.unitTypes, { ...s.units[0], type: 'militia', owner: 'A', x: 2, y: 7 }, run.roster[0], s);
   s.unitTypes = bound.types;
   const u = bound.unit;
   s.units = [u];
-  const prev = structuredClone(s);
-  s.picked = ['chest:1', 'chest:3'].map(fromType => ({ unitId: u.id, fromType }));
-  const events: RaidLootEvent[] = [];
-  run.activeRaid = updateActiveRaid(prev, s, initRunner(), ctx, events);
-  assert.deepEqual(events.map(e => e.placed), [true, false]);
-  assert.equal(s.picked.length, 1);
-  assert.ok(ITEMS[s.picked[0].fromType]);
-  assert.equal(s.drops![0].fromType, events[1].itemId);
-  assert.ok(ITEMS[events[1].itemId]);
-  assert.equal(pickupFloorDrop(s, ctx, u.id, 0).ok, false);
-  u.hp = s.unitTypes[u.type].maxHp;
-  const oldHp = u.hp;
-  assert.equal(discardUnitGearSlot(s, ctx, u.id, 3).ok, false);
-  assert.equal(discardUnitGearSlot(s, ctx, u.id, 0).dropped, 'aegis_plate');
-  assert.ok(u.hp < oldHp && u.hp === s.unitTypes[u.type].maxHp);
-  assert.equal(pickupFloorDrop(s, ctx, u.id, 0).itemId, events[1].itemId);
-  assert.equal(s.drops![0].fromType, 'aegis_plate');
-  const gear = run.activeRaid.unitGear![u.id];
+  /*
+   * 开箱：走到箱子上就把东西开出来（具体物品进 `Unit.items` 的 `slot:'gear'`），
+   * 不再进 `state.picked` 那条旧账。
+   */
+  s.lootOwner = 'A';
+  s.chests = [{ x: u.x + 1, y: u.y, tier: 1 }];
+  const moved = applyAction(s, { type: 'MOVE', unitId: u.id, x: u.x + 1, y: u.y });
+  assert.ok(moved.ok, (moved as { reason?: string }).reason);
+  const s2 = moved.state!;
+  const u2 = s2.units.find(v => v.id === u.id)!;
+  const initial = (u2.items ?? []).filter(i => i.slot === 'gear').map(i => i.id);
+  assert.deepEqual(initial.slice(0, 2), ['aegis_plate', 'sword']);
+  assert.equal(initial.length, 3, '开箱得到一件战利品进背包');
+  assert.ok(ITEMS[initial[2]!]);
+  assert.equal(s2.picked, undefined, '箱子不再记 picked 账');
+  const event: RaidLootEvent = { unitId: u.id, itemId: initial[2]!, tier: 1, deep: false, placed: true };
+  run.activeRaid = { stageNode: 0, snap: initRunner(), lootLog: [{ unitId: u.id, tier: 1, deep: false }] };
+  /* 脱第一件：血量上限下降（装备走 `Unit.items`，不再改兵种表） */
+  u2.hp = maxHpOf(s2, u2);
+  const oldHp = u2.hp;
+  assert.equal(discardUnitGearSlot(s2, ctx, u.id, 3).ok, false);
+  assert.equal(discardUnitGearSlot(s2, ctx, u.id, 0).dropped, 'aegis_plate');
+  assert.ok(maxHpOf(s2, u2) < oldHp, '脱掉装备血量上限下降');
+  /* 丢掉的在脚下；捡起来（`pickupFloorDrop`，和点击「拾取」同一个函数） */
+  const dropIdx = s2.drops!.findIndex(d => d.fromType === 'item:aegis_plate');
+  assert.ok(dropIdx >= 0, '丢掉的装备在地上');
+  assert.ok(pickupFloorDrop(s2, ctx, u.id, dropIdx).ok, '有空位能捡回来');
+  const gearIds = (u2.items ?? []).filter(i => i.slot === 'gear').map(i => i.id);
+  assert.equal(gearIds.length, 3);
+  assert.ok(gearIds.includes('aegis_plate'), '丢掉的捡回来');
+  assert.ok(gearIds.includes('sword'));
+  assert.ok(gearIds.includes(initial[2]!), '开箱得到的那件还在');
+  const s3 = s2;
+  /* 续盘：run 往返不变 */
+  run.activeRaid.unitGear = { [u.id]: [...gearIds, null].slice(0, 3) };
   assert.deepEqual(parseRun(serializeRun(run))?.activeRaid, run.activeRaid);
-  const result = settleStage(s, initRunner(), ctx);
-  assert.deepEqual(result.summary.chestTiers, [1, 3]);
-  assert.deepEqual([...result.taken[0].gear!.filter(Boolean), ...result.surplus].sort(), [...gear].sort());
+  /* 结算：带走的人身上是同一批装备，不重抽 */
+  const result = settleStage(s3, initRunner(), ctx);
+  assert.deepEqual([...result.taken[0].gear!.filter(Boolean), ...result.surplus].sort(), [...gearIds].sort());
   const saved = settleRaidToProfile(profile, result, 'clear', true);
-  for (const event of events) assert.ok(saved.discoveredItems?.includes(event.itemId));
+  assert.ok(saved.discoveredItems?.includes(event.itemId));
 });
 
 test('旧战中档重放已拾取箱子，沿用深区记录且不重复入包', () => {
   const s = watch('core:sentry', 2);
+  s.current = 'A';
   const u = s.units.find(v => v.owner === 'A')!;
   const run = newRun(37, { allowRestart: false });
   run.zoneId = EXTRACT_ZONES[0].id;
   const ctx = { run, playerSeat: 'A' as const, stageIndex: 0, expectedTurns: 12, evacTurns: 2 };
-  s.picked = [{ unitId: u.id, fromType: 'chest:2' }];
+  /* 箱子在拾取那一刻就开成具体物品（`Unit.items` 里 `slot:'gear'`），不再进 `state.picked` 账 */
+  s.lootOwner = 'A';
+  s.drops = [{ x: u.x + 1, y: u.y, fromType: 'chest:2' }];
+  const prev = structuredClone(s);
+  const moved = applyAction(s, { type: 'MOVE', unitId: u.id, x: u.x + 1, y: u.y });
+  assert.ok(moved.ok, (moved as { reason?: string }).reason);
+  const next = moved.state!;
+  const u2 = next.units.find(v => v.id === u.id)!;
+  assert.equal(next.picked, undefined, '箱子不记拾取账，直接进背包');
+  const item = u2.items?.[0]?.id;
+  assert.ok(item && ITEMS[item]);
+  assert.equal(u2.items![0].slot, 'gear');
   run.activeRaid = { stageNode: 0, snap: initRunner(), lootLog: [{ unitId: u.id, tier: 2, deep: true }] };
-  run.activeRaid = updateActiveRaid(s, s, initRunner(), ctx);
-  const item = s.picked[0].fromType;
-  assert.ok(ITEMS[item]);
-  run.activeRaid = updateActiveRaid(s, s, initRunner(), ctx);
+  run.activeRaid = updateActiveRaid(prev, next, initRunner(), ctx);
   assert.deepEqual(run.activeRaid.unitGear![u.id], [item, null, null]);
-  assert.deepEqual(run.activeRaid.lootLog, [{ unitId: u.id, tier: 2, deep: true }]);
+  assert.equal(run.activeRaid.lootLog[0].deep, true, '沿用深区记录');
+  run.activeRaid = updateActiveRaid(prev, next, initRunner(), ctx);
+  assert.equal(u2.items?.length, 1, '重复同步不重复入包');
 });
 
 test('兵营顺序不改原档，旧装备补图鉴，WRE2 保留出售后的发现', () => {

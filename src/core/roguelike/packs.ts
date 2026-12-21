@@ -171,7 +171,7 @@ export interface GarrisonTheme {
   heroes: string[];
 }
 
-/** 剥离远征派生后缀（~L1 / ~R3 / #gear...），还原基础兵种 ID。 */
+/** 剥离远征派生后缀（~L1 / ~R3；老存档的 `#g:` 也剥），还原基础兵种 ID。 */
 export function stripUnitVariant(type: string): string {
   return type.split('#')[0]!.replace(/~[LR]\d+$/g, '');
 }
