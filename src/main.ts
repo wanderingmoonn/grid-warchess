@@ -1694,7 +1694,14 @@ function panelInput(known?: PlayerView): PanelInput {
       : {}),
     ...(state.config.godMode === true && replay === null
       ? {
+          // 2026-12-21 用户：上帝模式侧栏改两级页签
+          //   · 第一级「普通面板 / 上帝面板」；
+          //   · 普通面板下：详情｜背包 / 装备（即单位页签，只有选中单位时出现）；
+          //   · 上帝面板下：世界修改 / 兵种货架 / 物品增删。
+          // 老变量 godTab 仍是「当前上帝页」（panel/shelf/world/items）；这里把它翻译成
+          // 第一级的「普通面板」= panel，其余 = 上帝的某个页。
           godTab,
+          godTop,
           godShelf: godShelfHtml(godUi()),
           godField: godFieldHtml(godUi()),
           godWorld: godWorldHtml(godUi()),
@@ -5108,7 +5115,7 @@ function handleStarAction(act: string, el: HTMLElement): void {
        * 上帝模式默认停在货架页，星图又盖在棋盘上——不切到「战场概览」
        * 就找不到星图那张卡（以前星图一开会特判 renderPanel，现在没有那个分支了）。
        */
-      if (godMode()) godTab = 'panel';
+      if (godMode()) { godTab = 'panel'; godTop = 'normal'; }
       render();
       return;
     case 'star-close':
@@ -5231,7 +5238,7 @@ function handleAction(act: string, el: HTMLElement): void {
        * 三颗按钮要打开的东西（对局与阵营 / 战报 / 操作说明）都是普通面板里的卡，
        * 停在货架页时点它们什么也看不到。
        */
-      if (godMode()) godTab = 'panel';
+      if (godMode()) { godTab = 'panel'; godTop = 'normal'; }
       sideDrawer.openDesktopDock(el);
       return;
     case 'focus-ready': {
@@ -6219,11 +6226,24 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'god-top': {
+      const top = el.dataset.top === 'god' ? 'god' : 'normal';
+      if (godTop === top) return;
+      godTop = top;
+      // 切到上帝面板时把二级页签落到一个有效页（默认世界修改 = godTab 'world'）；切回普通面板保持 godTab='panel'
+      if (top === 'god' && godTab === 'panel') godTab = 'world';
+      if (top === 'normal') godTab = 'panel';
+      render();
+      return;
+    }
+
     case 'god-tab': {
       const tab =
         el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : el.dataset.tab === 'items' ? 'items' : 'shelf';
-      if (godTab === tab) return;
+      if (godTab === tab && (tab === 'panel' || godTop === 'god')) return;
       godTab = tab;
+      // 二级页签被点 = 一定在第一级「上帝面板」这一档
+      if (tab !== 'panel') godTop = 'god';
       render();
       return;
     }
@@ -9683,6 +9703,11 @@ let godPlay: 'me' | 'both' | null = 'both';
  * 纯界面状态，不进存档。
  */
 let godTab: 'panel' | 'shelf' | 'world' | 'items' = 'panel';
+/**
+ * 上帝模式第一级页签（2026-12-21 用户）：'normal' = 普通面板（详情｜背包·装备），
+ * 'god' = 上帝面板（世界修改｜兵种货架｜物品增删）。纯界面状态，不进存档。
+ */
+let godTop: 'normal' | 'god' = 'normal';
 /**
  * 单位侧栏页签（2026-12-21 用户）：选中单位时的「详情 / 背包」。默认「详情」；
  * 切换选中单位（或取消选择）时复位回「详情」。纯界面状态，不进存档。

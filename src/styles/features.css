@@ -3096,3 +3096,27 @@
   width: 100%;
   text-align: center;
 }
+
+/*
+ * 上帝模式两级页签（2026-12-21 用户）：
+ *   第一级：普通面板 ｜ 上帝面板
+ *   第二级：普通面板下 = 单位页签（.unit-tabs，详情 / 背包·装备）；上帝面板下 = .god-tabs（世界修改 / 兵种货架 / 物品增删）
+ * 第一级那行加个分隔感，第二级沿用原样。
+ */
+.god-top-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+
+.god-top-tabs .chip {
+  width: 100%;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* 上帝面板下二级页签改三列（世界修改 / 兵种货架 / 物品增删） */
+.god-tabs {
+  grid-template-columns: repeat(3, 1fr);
+}

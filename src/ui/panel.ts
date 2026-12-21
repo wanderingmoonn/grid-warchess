@@ -358,6 +358,14 @@ export interface PanelInput {
    */
   godTab?: 'panel' | 'shelf' | 'world' | 'items';
   /**
+   * 上帝模式第一级页签（2026-12-21 用户：两级页签）：
+   *   · `'normal'`（缺省）= 普通面板 —— 里面是「详情｜背包 / 装备」，也就是非上帝模式看到的东西；
+   *   · `'god'` = 上帝面板 —— 里面是「世界修改｜兵种货架｜物品增删」这些上帝权能。
+   *
+   * 只在上帝模式（`godTab !== undefined`）有意义。
+   */
+  godTop?: 'normal' | 'god';
+  /**
    * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
    *
    * 只在 `godTab === 'shelf'` 时用。传字符串而不是在这里 import 上帝模式的
@@ -1180,63 +1188,63 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     `),
   ];
   /*
-   * 上帝模式（2026-12-14 G4）：侧栏 = 标签页（战场概览 / 兵种货架 / 世界修改）+ 当前页的内容。
+   * 上帝模式（2026-12-14 G4，2026-12-21 用户改成两级页签）：
    *
-   *   · `godTab === 'shelf'` → 只画货架那一张卡（`godShelf` 是 main 传进来的
-   *     完整片段；外面包一层 `<div class="god-shelf-tab">` 是因为货架片段有多个
-   *     顶层元素，而 `renderPanel` 认"一张卡一个根节点"）；
-   *   · `godTab === 'world'` → 「世界修改」页（`godWorld`：地形笔刷 + 纬度/手数，
-   *     2026-12-14 22:54 用户从顶部工具栏收进来的）；
-   *   · 否则（`'panel'`/未传）→ 就是上面那批普通卡片（战场概览）。
+   *   第一级：普通面板｜上帝面板
+   *   普通面板 → 详情｜背包 / 装备（就是非上帝模式看到的单位页签）
+   *   上帝面板 → 世界修改｜兵种货架｜物品增删
    *
-   * 标签页头永远在最上面。**footer 卡（结束回合 / dock 三按钮）各页都要**：
-   * renderPanel 会把它摘到 `#footer-main` 单独画，所以它在 `cards` 里必须保留——
-   * 下面返回的是 `[tabRow, ...其余]`，footer 仍混在其中。
+   * 老字段 `godTab` 的取值不变（`'panel'` = 当前在「普通面板」；其余 = 上帝面板里的某一页）。
+   * 下面把两级页签的按钮都拼在顶部（第一级一行，第二级第二行）。
    */
   if (input.godTab === undefined) return cards;
-  const tab = (key: 'panel' | 'shelf' | 'world' | 'items', label: string) =>
-    `<button type="button" role="tab" class="chip${input.godTab === key ? ' active' : ''}" aria-selected="${input.godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
-  const tabRow: PanelCard = {
-    key: 'god-tabs',
-    html: `<div class="card god-tabs" role="tablist" aria-label="上帝模式侧栏">
-      ${tab('panel', '战场概览')}${tab('shelf', '兵种货架')}${tab('world', '世界修改')}${tab('items', '物品增删')}
+  const godTab = input.godTab;
+  const godTop: 'normal' | 'god' = input.godTop ?? (godTab === 'panel' ? 'normal' : 'god');
+  const topBtn = (key: 'normal' | 'god', label: string) =>
+    `<button type="button" role="tab" class="chip god-top-btn${godTop === key ? ' active' : ''}" aria-selected="${godTop === key}" data-act="god-top" data-top="${key}">${label}</button>`;
+  const subTop: PanelCard = {
+    key: 'god-top',
+    html: `<div class="card god-top-tabs" role="tablist" aria-label="上帝模式一级页签">
+      ${topBtn('normal', '普通面板')}${topBtn('god', '上帝面板')}
     </div>`,
   };
-  if (input.godTab === 'shelf') {
-    const footer = cards.find((c) => c.key === 'footer');
+
+  // 普通面板：就是非上帝模式看到的侧栏（战场概览卡片 + 单位页签「详情｜背包 / 装备」），
+  // 另外保留上帝专有的「场上」卡（兵数/撤走部队），原来它只在上帝侧栏有。
+  if (godTop === 'normal') {
+    const godField = input.godField
+      ? [{ key: 'god-field', html: `<div class="god-field-tab">${input.godField}</div>` }]
+      : [];
+    const detailIdx = cards.findIndex((c) => c.key === 'detail');
     return [
-      tabRow,
-      { key: 'god-shelf', html: `<div class="god-shelf-tab">${input.godShelf ?? ''}</div>` },
-      ...(footer ? [footer] : []),
+      subTop,
+      ...(detailIdx > 0
+        ? [...cards.slice(0, detailIdx), ...godField, ...cards.slice(detailIdx)]
+        : [...cards, ...godField]),
     ];
   }
-  if (input.godTab === 'world') {
-    const footer = cards.find((c) => c.key === 'footer');
-    return [
-      tabRow,
-      { key: 'god-world', html: `<div class="god-world-tab">${input.godWorld ?? ''}</div>` },
-      ...(footer ? [footer] : []),
-    ];
+
+  // 上帝面板：二级页签 = 世界修改 / 兵种货架 / 物品增删
+  const tab = (key: 'shelf' | 'world' | 'items', label: string) =>
+    `<button type="button" role="tab" class="chip${godTab === key ? ' active' : ''}" aria-selected="${godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
+  const tabRow: PanelCard = {
+    key: 'god-tabs',
+    html: `<div class="card god-tabs" role="tablist" aria-label="上帝面板页签">
+      ${tab('world', '世界修改')}${tab('shelf', '兵种货架')}${tab('items', '物品增删')}
+    </div>`,
+  };
+  const footer = cards.find((c) => c.key === 'footer');
+  if (godTab === 'shelf') {
+    return [subTop, tabRow, { key: 'god-shelf', html: `<div class="god-shelf-tab">${input.godShelf ?? ''}</div>` }, ...(footer ? [footer] : [])];
   }
-  if (input.godTab === 'items') {
-    const footer = cards.find((c) => c.key === 'footer');
-    return [
-      tabRow,
-      { key: 'god-items', html: `<div class="god-items-tab">${input.godItems ?? ''}</div>` },
-      ...(footer ? [footer] : []),
-    ];
+  if (godTab === 'world') {
+    return [subTop, tabRow, { key: 'god-world', html: `<div class="god-world-tab">${input.godWorld ?? ''}</div>` }, ...(footer ? [footer] : [])];
   }
-  // 战场概览：普通面板 + 一张 god 专属的「场上」卡（兵数 / 撤走部队），放在详情卡前面
-  const godField = input.godField
-    ? [{ key: 'god-field', html: `<div class="god-field-tab">${input.godField}</div>` }]
-    : [];
-  const detailIdx = cards.findIndex((c) => c.key === 'detail');
-  return [
-    tabRow,
-    ...(detailIdx > 0
-      ? [...cards.slice(0, detailIdx), ...godField, ...cards.slice(detailIdx)]
-      : [...cards, ...godField]),
-  ];
+  if (godTab === 'items') {
+    return [subTop, tabRow, { key: 'god-items', html: `<div class="god-items-tab">${input.godItems ?? ''}</div>` }, ...(footer ? [footer] : [])];
+  }
+  // 掉回第一页：世界修改
+  return [subTop, tabRow, { key: 'god-world', html: `<div class="god-world-tab">${input.godWorld ?? ''}</div>` }, ...(footer ? [footer] : [])];
 }
 
 /**
