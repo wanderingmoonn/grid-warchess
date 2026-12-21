@@ -383,6 +383,17 @@ function godPanel(hostDoc: Document = doc): void {
 }
 
 /**
+ * 2026-12-21 单位页签拆成「基础信息｜动作｜背包 / 装备」三颗后：
+ * 攻击预览、技能、进阶操作、单位管理、拆除这些都在「动作」页。
+ * 旧用例里的 `click('[data-act="force-move"]')` 这类动作页按钮，先切过去再点。
+ */
+function unitTab(tab: 'base' | 'action' | 'pack', hostDoc: Document = doc): void {
+  const btn = hostDoc.querySelector<HTMLElement>(`[data-act="unit-tab"][data-tab="${tab}"]`);
+  assert.ok(btn, `找不到单位页签 ${tab}`);
+  if (!btn!.classList.contains('active')) btn!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+}
+
+/**
  * 回首页。
  *
  * 2026-11-11 起「回首页」不再单独挂在顶栏上，而是收进「设置」弹窗
@@ -1715,6 +1726,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action',
   });
   const t3 = (host3.textContent ?? '').replace(/\s+/g, ' ');
   assert.ok(!t3.includes('产能'), '没电站时不该画电力块');
@@ -1871,6 +1883,7 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
     // 关键：产兵建筑被点开时就是这个字段被设上
     selectedCampId: sect.id,
     selectedTile: null,
+    unitTab: 'action',
   });
 
   const html = host.innerHTML;
@@ -2066,9 +2079,12 @@ check('选中农民会显示产出与临水加成', () => {
   const farmer = units.find((u) => (u.textContent ?? '').trim().startsWith('农'));
   assert.ok(farmer, '开局应该有农民');
   farmer.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // 2026-12-21：「每回合收入」在基础信息页（属性网格）；「基础产出 / 相邻水域」说明在动作页
+  const baseHtml = doc.querySelector('.side')?.innerHTML ?? '';
+  assert.ok(baseHtml.includes('每回合收入'), '当前实测产出要走属性卡那行');
+  unitTab('action');
   const html = doc.querySelector('.side')?.innerHTML ?? '';
   assert.ok(html.includes('基础产出'), '应该显示产出说明（基础值）');
-  assert.ok(html.includes('每回合收入'), '当前实测产出要走属性卡那行');
   assert.ok(html.includes('相邻水域'), '应该显示临水加成');
 });
 
@@ -2285,6 +2301,7 @@ check('炼器炉面板：条件不满足的法器灰着列出来，并写清缺�
       selectedCityId: null,
       selectedCampId: forge.id,
       selectedTile: null,
+      unitTab: 'action',
     });
   };
 
@@ -2353,6 +2370,7 @@ check('军营面板不列法器：campOnly 的东西不该出现在普通产兵�
     selectedCityId: null,
     selectedCampId: camp.id,
     selectedTile: null,
+    unitTab: 'action',
   });
   assert.equal(
     host.querySelector('[data-type="cultivation-artifact-wood"]'),
@@ -2407,6 +2425,7 @@ check('建造列表按档位过滤：高过工兵时代的建筑不列出来', (
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action',
   });
   assert.ok(host.querySelector('[data-act="build"][data-type="camp"]'), '一代军营该列出来');
   assert.equal(
@@ -2563,6 +2582,7 @@ check('建造面板按用途分组：防御 / 营地 / 经济 / 桥', () => {
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action',
   });
 
   const titles = [...host.querySelectorAll('.recruit-group-title')].map((el) => el.textContent ?? '');
@@ -2733,6 +2753,8 @@ check('选中建造单位后能看到它可建造什么', () => {
   const laborer = units.find((u) => (u.textContent ?? '').trim().startsWith('奴'));
   assert.ok(laborer, '场上应该出现奴隶');
   laborer.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // 2026-12-21：可建造清单在「动作」页
+  unitTab('action');
 
   const html = doc.querySelector('.side')?.innerHTML ?? '';
   assert.ok(html.includes('可建造'), '应该有可建造列表');
@@ -2780,6 +2802,7 @@ check('选卡：建造单位的按钮和悬停都不列没选到的建筑', () =
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action',
   });
   assert.equal(
     usHost.querySelector('[data-act="build"][data-type="tower"]'),
@@ -4093,6 +4116,7 @@ check('军营面板列出兵种，并写清自己是哪一档', () => {
     selectedCityId: null,
     selectedCampId: camp.id,
     selectedTile: null,
+    unitTab: 'action',
   });
 
   const html = host.innerHTML;
@@ -4146,6 +4170,7 @@ check('敌军军营不给你产兵，并提示打掉它', () => {
     selectedCityId: null,
     selectedCampId: camp.id,
     selectedTile: null,
+    unitTab: 'action',
   });
 
   assert.equal(host.querySelectorAll('.recruit-btn').length, 0, '敌方军营不该给产兵按钮');
@@ -4215,6 +4240,7 @@ check('渡船面板有货舱、装载和卸载', () => {
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action',
   });
 
   const html = host.innerHTML;
@@ -4636,6 +4662,8 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   assert.ok(text.includes(name), `点自己的部队应该弹属性卡，实际面板：${text.slice(0, 60)}`);
   assert.ok(text.includes('可遣散'), '应该标明走位归 AI、但可以遣散');
 
+  // 2026-12-21：遣散按钮在「动作」页
+  unitTab('action', d as unknown as Document);
   // 遣散是经济决定，不该被"只看"一刀切掉
   const btn = side!.querySelector<HTMLElement>('[data-act="disband"]');
   assert.ok(btn, '指挥官模式下应该有遣散按钮');
@@ -5229,6 +5257,7 @@ check('技能：面板列出技能，冷却中的置灰', () => {
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action',
     });
 
   paint();
@@ -5327,6 +5356,7 @@ check('英雄面板：隐匿显示剩余发数，至尊法师显示当前属性'
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action',
     });
 
   // ① 隐匿：3 发，用掉一发要少一发，打空之后按钮灰掉并写清多久回一发
@@ -5395,6 +5425,7 @@ check('行动点面板：还剩多少 E、这一回合花在哪、单价为什�
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action',
     });
   const text = (): string => host.textContent ?? '';
 
@@ -5465,6 +5496,7 @@ check('新英雄的技能按钮挂上了对应技能', () => {
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action',
     });
     const btn = host.querySelector<HTMLElement>('[data-act="hero-skill"]');
     assert.ok(btn, `${c.type} 应该有技能按钮`);
@@ -7259,6 +7291,8 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   assert.equal(d.querySelector('[data-act="hero-skill"]'), null, '没选中时不该有技能按钮');
 
   click('.unit[data-id="h1"]');
+  // 2026-12-21：技能按钮在「动作」页
+  unitTab('action', d as unknown as Document);
 
   const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
   assert.ok(btn, '选中英雄，侧栏就该出现技能按钮');
@@ -7330,6 +7364,7 @@ check('上帝模式：只有轮到的那一方能操作（A 回合点不了 B �
     d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
       new w.MouseEvent('click', { bubbles: true }),
     );
+    unitTab('action', d as unknown as Document);
     assert.equal(
       d.querySelector('[data-act="hero-skill"]'),
       null,
@@ -7344,6 +7379,7 @@ check('上帝模式：只有轮到的那一方能操作（A 回合点不了 B �
     d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
       new w.MouseEvent('click', { bubbles: true }),
     );
+    unitTab('action', d as unknown as Document);
     const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
     assert.ok(btn, '轮到 B 的回合，B 方英雄该有技能按钮');
     assert.equal(btn!.disabled, false, '轮到 B 的回合，技能按钮不该是灰的');
@@ -8066,6 +8102,7 @@ check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action',
   });
   const html = host.innerHTML;
 
@@ -8829,6 +8866,7 @@ check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不�
   const heading = () => d.querySelector<HTMLElement>('#force-flag')!;
 
   clickUnit(me.id);
+  unitTab('action', d as unknown as Document); // 2026-12-21：强制移动按钮在「动作」页
   pressForce();
   assert.ok(armed(), '点一下按钮就该扣住');
   assert.equal(heading().hidden, false, '模式开着的时候棋盘上要一直挂着横幅');
@@ -8903,6 +8941,7 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
     );
 
   clickUnit(me.id);
+  unitTab('action', d as unknown as Document); // 2026-12-21：强制移动按钮在「动作」页
   d.querySelector<HTMLElement>('[data-act="force-move"]')!.dispatchEvent(
     new w.MouseEvent('click', { bubbles: true }),
   );
@@ -8995,6 +9034,7 @@ check('完工桥梁可通行，键鼠和触屏强制攻击直接扣耐久', () =
     verifyHit();
 
     clickUnit(me.id);
+    unitTab('action', d as unknown as Document); // 2026-12-21：强制攻击按钮在「动作」页
     d.querySelector<HTMLButtonElement>('[data-act="force-attack"]')!.click();
     const down = new w.MouseEvent('pointerdown', { bubbles: true, button: 0 });
     Object.defineProperty(down, 'pointerType', { value: 'touch' });
@@ -9031,6 +9071,7 @@ check('入驻废墟后可单独重建，撤回恢复城址与金币', () => {
   try {
     const d = w.document;
     d.querySelector<HTMLElement>(`.unit[data-id="${unit.id}"]`)!.click();
+    unitTab('action', d as unknown as Document); // 2026-12-21：重建按钮在「动作」页
     const build = d.querySelector<HTMLButtonElement>('[data-act="rebuild-city"]')!;
     assert.equal(build.disabled, false);
     build.click();
@@ -9087,6 +9128,7 @@ check('天气标识：选中单位时显示脚下天气和逐条效果', () => {
   d.querySelector<HTMLElement>(`.unit[data-id="${me.id}"]`)!.dispatchEvent(
     new w.MouseEvent('click', { bubbles: true }),
   );
+  unitTab('action', d as unknown as Document); // 2026-12-21：天气块/扩展块在「动作」页
   const side = d.querySelector('.side')!.innerHTML;
 
   assert.ok(side.includes('weather-badge'), '侧栏要有天气徽标');
@@ -9102,6 +9144,7 @@ check('天气标识：换季之后徽标和效果一起更新', () => {
   w1.document
     .querySelector<HTMLElement>(`.unit[data-id="${summer.me.id}"]`)!
     .dispatchEvent(new w1.MouseEvent('click', { bubbles: true }));
+  unitTab('action', w1.document); // 2026-12-21：天气块在「动作」页
   const summerHtml = w1.document.querySelector('.side')!.innerHTML;
   assert.ok(summerHtml.includes('酷暑'), '夏天该是酷暑');
 
@@ -9110,6 +9153,7 @@ check('天气标识：换季之后徽标和效果一起更新', () => {
   w2.document
     .querySelector<HTMLElement>(`.unit[data-id="${winter.me.id}"]`)!
     .dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+  unitTab('action', w2.document); // 2026-12-21：天气块在「动作」页
   const winterHtml = w2.document.querySelector('.side')!.innerHTML;
   assert.ok(winterHtml.includes('寒冷'), '冬天该是寒冷');
   assert.ok(!winterHtml.includes('酷暑'), '换季之后不该还留着上一个季节的天气');
@@ -9139,6 +9183,7 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   d.querySelector<HTMLElement>(`.unit[data-id="${me.id}"]`)!.dispatchEvent(
     new w.MouseEvent('click', { bubbles: true }),
   );
+  unitTab('action', d as unknown as Document); // 2026-12-21：天气块在「动作」页
   const side = d.querySelector('.side')!.innerHTML;
   assert.ok(side.includes('weather-badge'), '要有天气徽标');
   assert.ok(side.includes('脚下的天气'), '单位卡上的标题：按格算，不是我身上的状态');
@@ -12462,6 +12507,7 @@ check('火箭发射井：属性卡写着燃料与货舱，加注/发射按钮都
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action',
     });
     const text = host.textContent ?? '';
     // 2026-12-02：加注删了，卡片上改成报"本回合还能发几次"
@@ -13323,7 +13369,7 @@ check('龙蛋显示免费孵化倒计时，破壳后展示三条独立的魔龙�
   const egg = s.units.find((u) => u.type === 'dragon-egg')!;
   for (const left of [2, 1, 0]) {
     const selectedUnit = s.units.find((u) => u.id === egg.id)!;
-    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null, unitTab: 'action' });
     const block = host.querySelector('.evolve-block')!;
     const choices = block.querySelectorAll<HTMLButtonElement>('[data-act="evolve"]');
     if (left === 0) {
@@ -13351,7 +13397,7 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   updateBattleStatus(status, st, 'A', false);
   assert.equal(status.querySelector('[data-ref="battle-income"]')?.textContent, '0 金');
   assert.match(status.querySelector('[data-ref="battle-income-stat"]')?.getAttribute('title') ?? '', /城市不产金/);
-  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null };
+  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
   renderPanel(host, { ...input, selectedUnit: null, selectedCityId: st.cities[0]!.id });
   assert.ok(host.textContent?.includes('城市不产金'));
   assert.ok(host.textContent?.includes('城市免费跟进'));
@@ -13375,17 +13421,17 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   assert.match(host.querySelector('[data-act="recruit"][data-type="scout"]')?.textContent ?? '', /斥候.*100 金/);
   renderPanel(host, { ...input, view: playerView(empty, 'A'), commander: true, selectedUnit: null, selectedCityId: st.cities[0]!.id });
   assert.equal(host.querySelector('[data-revive][data-act="order-add"]')?.getAttribute('data-site'), st.cities[0]!.id);
-  renderPanel(host, { ...input, selectedUnit: scout, selectedCityId: null });
+  renderPanel(host, { ...input, selectedUnit: scout, selectedCityId: null, unitTab: 'action' });
   assert.match(host.querySelector('[data-act="evolve"][data-to="knight"]')?.textContent ?? '', /45 金.*城市免费升至铁器/);
   const foe = st.units.find((u) => u.owner === 'B')!;
-  renderPanel(host, { ...input, selectedUnit: foe, selectedCityId: null });
+  renderPanel(host, { ...input, selectedUnit: foe, selectedCityId: null }); // 击杀赏金写在基础信息的抬头
   assert.ok(host.textContent?.includes('击杀 +25 金'));
   assert.ok(!host.querySelector('[data-act="evolve"]'));
 
   const legacy = { ...st.config.level!, challenges: undefined };
   const locked = { ...st, config: { ...st.config, level: legacy, levelChallenges: ['def-iron-foe'] } };
   const view = playerView(locked, 'A');
-  renderPanel(host, { ...input, view, selectedUnit: scout, selectedCityId: null });
+  renderPanel(host, { ...input, view, selectedUnit: scout, selectedCityId: null, unitTab: 'action' });
   assert.ok(host.querySelector('[data-act="evolve"]'));
   assert.ok(!host.textContent?.includes('城市免费'));
   renderPanel(host, { ...input, view, selectedUnit: null, selectedCityId: st.cities[0]!.id });
@@ -13401,7 +13447,7 @@ check('自制无双面板显示本局终点、扩展专长和暂时不能进化�
     const selectedUnit = s.units.find((u) => u.owner === 'A')!;
     selectedUnit.type = type;
     s.players.A.gold = 1000;
-    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null, unitTab: 'action' });
   };
   const button = (t: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${t}"]`);
   draw('militia');
@@ -13427,7 +13473,7 @@ check('无双面板在花钱前列出完整进化树，选择后只显示剩余�
   const unitId = s.units.find((u) => u.owner === 'A')!.id;
   function draw(): void {
     const selectedUnit = s.units.find((u) => u.id === unitId)!;
-    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null, unitTab: 'action' });
   }
   const button = (to: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${to}"]`);
   const advance = (toType: string) => {
@@ -15449,13 +15495,18 @@ check('信息层级：单位与对局管理默认收起，重绘保留展开状�
   const unit = st.units.find((candidate) => candidate.owner === 'A' && st.unitTypes[candidate.type]?.category === 'combat')!;
   const paint = (forceMode?: 'move') => renderPanel(host, {
     view: playerView(st, 'A'), me: 'A', selectedUnit: unit,
-    selectedCityId: null, selectedCampId: null, selectedTile: null, forceMode,
+    selectedCityId: null, selectedCampId: null, selectedTile: null, forceMode, unitTab: 'action',
   });
   st.players.A.res = { materials: 17 };
-  paint();
+  // 「可移动」徽章在基础信息页；「单位管理 / 进阶操作」折叠在动作页——分开验
+  renderPanel(host, {
+    view: playerView(st, 'A'), me: 'A', selectedUnit: unit,
+    selectedCityId: null, selectedCampId: null, selectedTile: null, unitTab: 'base',
+  });
   assert.ok(host.querySelector('.battle-resources')?.textContent?.includes(String(st.players.A.gold)));
   assert.ok(host.querySelector('.battle-extra-resources')?.textContent?.includes('17'));
   assert.ok(host.querySelector('.unit-readiness')?.textContent?.includes('可移动'));
+  paint(); // 切回动作页看「单位管理 / 进阶操作」折叠
   const management = host.querySelector<HTMLDetailsElement>(`[data-panel-fold="manage-${unit.id}"]`)!;
   const advanced = host.querySelector<HTMLDetailsElement>(`[data-panel-fold="advanced-${unit.id}"]`)!;
   assert.equal(management.open, false);
@@ -15704,7 +15755,7 @@ check('主棋盘点中城体：近侧城墙在射程内时可直接或强制攻�
         return saved.cities.find((entry) => entry.id === city.id)!.hp;
       };
       tap(`.unit[data-id="${attacker.id}"]`);
-      if (force) tap('[data-act="force-attack"]');
+      if (force) { unitTab('action', fresh.document); tap('[data-act="force-attack"]'); } // 2026-12-21：强制攻击在「动作」页
       tap(`.tile[data-x="${city.x}"][data-y="${city.y}"]`);
       assert.equal(hp(), city.hp, '点超出射程的城格不扣血');
       tap(`.city-block[data-city-id="${city.id}"]`);
@@ -16543,6 +16594,7 @@ check('修士改境界后，属性卡的内容跟着变', () => {
     openFolds: new Set<string>(),
     canUndo: true,
     canEndTurn: true,
+    unitTab: 'action', // 2026-12-21：「合体」这类扩展属性格在「动作」页
   }) as never;
 
   const before = detailCardHtml(input(), true);
@@ -16895,17 +16947,17 @@ await checkAsync('单位侧栏页签：详情 ↔ 背包/装备（默认详情�
     const [u1, u2] = squad;
     click(`.tile[data-x="${u1.x}"][data-y="${u1.y}"]`);
     /* 选中单位：页签出现，默认停在「详情」 */
-    assert.equal(d.querySelectorAll('.unit-tabs [data-act="unit-tab"]').length, 2, '有 详情 / 背包 两颗页签');
-    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="detail"].active'), '默认详情页');
-    assert.ok(!d.querySelector('.card-detail .rb-pack'), '详情页不画背包块');
+    assert.equal(d.querySelectorAll('.unit-tabs [data-act="unit-tab"]').length, 3, '有 基础信息 / 动作 / 背包 三颗页签');
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="base"].active'), '默认基础信息页');
+    assert.ok(!d.querySelector('.card-detail .rb-pack'), '基础信息页不画背包块');
     /* 切到背包页：页签高亮、背包块出现、有装备格 */
     click('[data-act="unit-tab"][data-tab="pack"]');
     assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="pack"].active'), '背包页签已选中');
     assert.ok(d.querySelector('.card-detail .rb-pack'), '背包页有背包块');
-    /* 切到另一个单位：页签复位回「详情」 */
+    /* 切到另一个单位：页签复位回「基础信息」 */
     click(`.tile[data-x="${u2.x}"][data-y="${u2.y}"]`);
-    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="detail"].active'), '切单位回到详情页');
-    assert.ok(!d.querySelector('.card-detail .rb-pack'), '换了单位后详情页也没有背包块');
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="base"].active'), '切单位回到基础信息页');
+    assert.ok(!d.querySelector('.card-detail .rb-pack'), '换了单位后基础信息页也没有背包块');
     /* 没选中单位（点空地）：没有页签 */
     const empty = d.querySelector('.tile:not([data-unit])') as HTMLElement | null;
     if (empty) {

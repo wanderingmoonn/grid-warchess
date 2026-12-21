@@ -1690,7 +1690,7 @@ function panelInput(known?: PlayerView): PanelInput {
      */
     /* 单位侧栏页签（2026-12-21）：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
     ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
-      ? { unitTab: unitTabFor === picked.id ? unitTab : 'detail' }
+      ? { unitTab: unitTabFor === picked.id ? unitTab : 'base' }
       : {}),
     ...(state.config.godMode === true && replay === null
       ? {
@@ -6217,7 +6217,7 @@ function handleAction(act: string, el: HTMLElement): void {
      */
     case 'unit-tab': {
       /* 单位侧栏页签（2026-12-21）：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
-      const tab = el.dataset.tab === 'pack' ? 'pack' : 'detail';
+      const tab = el.dataset.tab === 'pack' ? 'pack' : el.dataset.tab === 'action' ? 'action' : 'base';
       const curId = selectedUnitId();
       if (unitTab === tab && unitTabFor === curId) return;
       unitTab = tab;
@@ -9710,10 +9710,10 @@ let godTab: 'panel' | 'shelf' | 'world' | 'items' = 'panel';
 let godTop: 'normal' | 'god' = 'normal';
 /**
  * 单位侧栏页签（2026-12-21 用户）：选中单位时的「详情 / 背包」。默认「详情」；
- * 切换选中单位（或取消选择）时复位回「详情」。纯界面状态，不进存档。
+ * 切换选中单位（或取消选择）时复位回「基础信息」。纯界面状态，不进存档。
  */
-let unitTab: 'detail' | 'pack' = 'detail';
-/** 上次选中的单位 id：`unitTab` 跟着它复位（切单位 → 回「详情」） */
+let unitTab: 'base' | 'action' | 'pack' = 'base';
+/** 上次选中的单位 id：`unitTab` 跟着它复位（切单位 → 回「基础信息」） */
 let unitTabFor: string | null = null;
 /**
  * AI 正在替对面走那一个回合。
