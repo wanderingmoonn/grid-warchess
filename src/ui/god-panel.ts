@@ -133,6 +133,15 @@ export interface GodUi {
    * 上帝模式「塞物品」那一行靠它：列出本局 `state.itemTable` 的物品，点一件塞给它。
    */
   pickedUnit?: { id: string; name: string } | null;
+  /**
+   * R3 物品层（2026-12-21 用户）：当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
+   * 没有选中/没有物品 → 空数组。
+   */
+  pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number }>;
+  /**
+   * 删一条物品：`data-act="god-item-del"`（`data-uid`）。由 main 调 `removeItem`。
+   */
+  /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -281,27 +290,6 @@ export function godBarHtml(ui: GodUi): string {
            </div>
          </div>`;
 
-  /*
-   * 「塞物品」（R3 物品层 E 步，2026-12-20）：选中一个单位时出现，列出本局
-   * `state.itemTable` 里的全部物品（只读快照），每件一颗「塞」按钮 → `data-act="god-item"`。
-   * 免费、不算槽位上限（`sandbox.placeItem`）；上帝模式侧栏是"选中谁就作用于谁"的口径，
-   * 和「修士境界」那一行一样跟着选中走。
-   */
-  const itemRow =
-    !ui.pickedUnit || !s.itemTable || Object.keys(s.itemTable).length === 0
-      ? ''
-      : `<div class="god-group">
-           <span class="god-label">塞物品<span class="hint">（给「${ui.pickedUnit.name}」）</span></span>
-           <div class="chip-row">
-             ${Object.values(s.itemTable)
-               .map(
-                 (d) =>
-                   `<button class="chip" data-act="god-item" data-item="${d.id}" title="${d.summary}">＋${d.name}</button>`,
-               )
-               .join('')}
-           </div>
-         </div>`;
-
   return `
     <div class="cmd-head">
       <b>上帝模式</b>
@@ -326,7 +314,6 @@ export function godBarHtml(ui: GodUi): string {
       </div>
     </div>
     ${rankRow}
-    ${itemRow}
     ${aiActionsRow}
     ${speedRow(ui)}
     ${(() => {
@@ -613,6 +600,64 @@ export function godWorldHtml(ui: GodUi): string {
         <button class="btn btn-sm" data-act="god-turn-set" data-turn="-1" title="往回拨 1 手">−1</button>
         <button class="btn btn-sm" data-act="god-turn-set" data-turn="1" title="往前拨 1 手">+1</button>
         <button class="btn btn-sm" data-act="god-turn-set" data-turn="10" title="往前拨 10 手">+10</button>
+      </div>
+    </div>`;
+}
+
+
+/**
+ * 「物品增删」页签（2026-12-21 用户）：上帝模式塞物品的功能从工具栏搬到这儿。
+ *
+ * 三段：
+ *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
+ *   2. 本局 `state.itemTable` 的全部物品（按槽位分组，每件「＋塞入」按钮 → `god-item`）；
+ *   3. 没选中时提示"先在棋盘上选中一个单位"。
+ *
+ * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
+ */
+export function godItemsHtml(ui: GodUi): string {
+  const s = ui.state;
+  const items = Object.values(s.itemTable ?? {});
+  if (items.length === 0) {
+    return `<div class="card">
+      <div class="card-title">物品增删</div>
+      <div class="hint">这一局启用的扩展没有物品。</div>
+    </div>`;
+  }
+  const picked = ui.pickedUnit ?? null;
+  const mine = ui.pickedItems ?? [];
+  const head = picked
+    ? `<div class="god-group">
+         <span class="god-label">当前单位<span class="hint">（${escapeHtml(picked.name)}）</span></span>
+         ${
+           mine.length === 0
+             ? `<div class="hint">背包是空的。</div>`
+             : `<div class="chip-row">${mine
+                 .map(
+                   (it) =>
+                     `<span class="chip god-item-chip" title="${escapeHtml(it.slot)}">${escapeHtml(it.name)}${
+                       it.left !== undefined ? ` ×${it.left}` : ''
+                     }<button class="btn btn-xs" data-act="god-item-del" data-uid="${escapeHtml(it.uid)}" title="从背包移除">移除</button></span>`,
+                 )
+                 .join('')}</div>`
+         }
+       </div>`
+    : `<div class="hint">先在棋盘上点选一个单位，再给它塞物品。</div>`;
+  return `<div class="card">
+      <div class="card-title">物品增删</div>
+      ${head}
+      <div class="god-group">
+        <span class="god-label">塞物品<span class="hint">（免费、不算槽位上限）</span></span>
+        <div class="chip-row">
+          ${items
+            .map(
+              (d) =>
+                `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
+                  picked ? '' : ' disabled'
+                }>＋${escapeHtml(d.name)}</button>`,
+            )
+            .join('')}
+        </div>
       </div>
     </div>`;
 }

@@ -150,6 +150,7 @@ import {
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
+import { removeItem } from './core/items.ts';
 /*
  * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
  * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
@@ -226,7 +227,7 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godFieldHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import { godBarHtml, godFieldHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { syncBgmForState } from './ui/bgm.ts';
@@ -1521,6 +1522,7 @@ function panelInput(known?: PlayerView): PanelInput {
           godShelf: godShelfHtml(godUi()),
           godField: godFieldHtml(godUi()),
           godWorld: godWorldHtml(godUi()),
+          godItems: godItemsHtml(godUi()),
         }
       : {}),
   };
@@ -5990,7 +5992,8 @@ function handleAction(act: string, el: HTMLElement): void {
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
     case 'god-tab': {
-      const tab = el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : 'shelf';
+      const tab =
+        el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : el.dataset.tab === 'items' ? 'items' : 'shelf';
       if (godTab === tab) return;
       godTab = tab;
       render();
@@ -6126,6 +6129,18 @@ function handleAction(act: string, el: HTMLElement): void {
         return;
       }
       godApply(r);
+      return;
+    }
+
+    case 'god-item-del': {
+      /* 物品增删页签：从当前选中单位的背包里移除一件（上帝模式免费操作） */
+      const u = selectedUnit(state);
+      const uid = el.dataset.uid;
+      if (!u || !uid) return;
+      const next = structuredClone(state);
+      const target = next.units.find((x) => x.id === u.id);
+      if (!target || !removeItem(target, uid)) return;
+      godApply({ ok: true, state: next });
       return;
     }
 
@@ -9445,7 +9460,7 @@ let godPlay: 'me' | 'both' | null = 'both';
  * 进去先看到的是正常的面板（属性卡 / 战报 / 席位）；要摆兵就点「兵种货架」页签。
  * 纯界面状态，不进存档。
  */
-let godTab: 'panel' | 'shelf' | 'world' = 'panel';
+let godTab: 'panel' | 'shelf' | 'world' | 'items' = 'panel';
 /**
  * AI 正在替对面走那一个回合。
  *
@@ -9640,6 +9655,15 @@ function godUi() {
       const u = selectedUnit(state);
       if (!u) return null;
       return { id: u.id, name: state.unitTypes[u.type]?.name ?? u.type };
+    })(),
+    /* 物品增删页签：选中单位当前的背包（物品名 + uid + 次数） */
+    pickedItems: (() => {
+      const u = selectedUnit(state);
+      if (!u) return [];
+      return (Array.isArray(u.items) ? u.items : []).map((it) => {
+        const def = state.itemTable?.[it.id];
+        return { uid: it.uid, id: it.id, name: def?.name ?? it.id, slot: it.slot, ...(it.left !== undefined ? { left: it.left } : {}) };
+      });
     })(),
     running: godRunning,
     round: godRound,

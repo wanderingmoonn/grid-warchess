@@ -6989,7 +6989,7 @@ check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）�
 
   // ① 上帝模式 UI 都在：工具栏、标签页、视野三选、全图（fogView 'off'）
   assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('上帝模式'), '老档读进来仍是上帝模式（工具栏）');
-  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 3, '侧栏标签页（战场概览 / 兵种货架 / 世界修改）仍在');
+  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 4, '侧栏标签页（战场概览 / 兵种货架 / 世界修改 / 物品增删）仍在');
   assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '视野三选在（G7）');
   assert.equal(d.querySelectorAll('.tile.out').length, 0, "fogView 默认 'off' → 全图，没有视野外的格子");
 
@@ -7341,11 +7341,11 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
     '上帝模式的侧栏要标 data-god=true（宽度不随选中物跳）',
   );
 
-  // ① 标签页头在侧栏顶部，三个页签都在；**默认停在「战场概览」**（普通面板）
+  // ① 标签页头在侧栏顶部，四个页签都在；**默认停在「战场概览」**（普通面板）
   const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
-  assert.equal(tabs.length, 3, '侧栏顶部该有三颗标签页按钮（战场概览 / 兵种货架 / 世界修改）');
+  assert.equal(tabs.length, 4, '侧栏顶部该有四颗标签页按钮（战场概览 / 兵种货架 / 世界修改 / 物品增删）');
   const labels = Array.from(tabs).map((t) => (t.textContent ?? '').trim());
-  assert.deepEqual(labels, ['战场概览', '兵种货架', '世界修改'], '三个标签页的名字');
+  assert.deepEqual(labels, ['战场概览', '兵种货架', '世界修改', '物品增删'], '四个标签页的名字');
   assert.equal(d.querySelector('#side .god-shelf'), null, '默认是战场概览，不是货架');
   assert.ok(d.querySelector('#side .card-seats'), '战场概览要画出普通面板的卡片（card-seats）');
   assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
@@ -7362,6 +7362,12 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.ok(!d.querySelector('#side .card-log'), '货架页不该再带一份战报卡（它在战场概览）');
   assert.ok(!d.querySelector('#side [data-act="god-clear"]'), '货架页不该再有「场上 / 撤走部队」');
   assert.equal(d.querySelector('#side .card-detail, #side [data-act="hero-skill"]'), null, '货架页不该再带属性卡');
+
+  // ②b 切到「物品增删」：只有物品页（无扩展的空局里写“没有物品”；塞物品按钮不再占工具栏）
+  click('[data-act="god-tab"][data-tab="items"]');
+  assert.ok(d.querySelector('#side .god-items-tab'), '切到物品增删页');
+  assert.equal(d.querySelector('#side .god-shelf, #side .card-seats'), null, '物品增删页不画货架和普通卡片');
+  assert.ok(!(d.querySelector('#commander')?.textContent ?? '').includes('塞物品'), '工具栏上的「塞物品」行已搬走');
 
   // ③ 切回「战场概览」：普通面板的卡片回来
   click('[data-act="god-tab"][data-tab="panel"]');
@@ -7510,12 +7516,12 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
 
-  // ① 三个标签页：战场概览 / 兵种货架 / 世界修改
+  // ① 四个标签页：战场概览 / 兵种货架 / 世界修改 / 物品增删
   const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
   assert.deepEqual(
     Array.from(tabs).map((t) => (t.textContent ?? '').trim()),
-    ['战场概览', '兵种货架', '世界修改'],
-    '三颗标签页',
+    ['战场概览', '兵种货架', '世界修改', '物品增删'],
+    '四颗标签页',
   );
 
   // ② 工具栏里已经没有了（地形菜单按钮 / 旋钮）

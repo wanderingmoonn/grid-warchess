@@ -1141,7 +1141,7 @@
  */
 .god-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   padding: 6px;
 }
@@ -1159,6 +1159,11 @@
 
 /* 「世界修改」页外面包的壳（panelContent 的 god-world 卡）——同 .god-shelf-tab */
 .god-world-tab {
+  display: contents;
+}
+
+/* 「物品增删」页外面包的壳——同 .god-world-tab */
+.god-items-tab {
   display: contents;
 }
 
@@ -3066,4 +3071,12 @@
   .start-nav-item { padding: 9px 2px; }
   .start-nav-item > b > svg { display: none; }
   .start-nav-item > b { font-size: clamp(11px, 3.4vw, 14px); white-space: nowrap; }
+}
+
+
+/* 「物品增删」页：当前单位背包里的每件物品 = 一个 chip + 移除按钮 */
+.god-item-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }

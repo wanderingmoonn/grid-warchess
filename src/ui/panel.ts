@@ -359,7 +359,7 @@ export interface PanelInput {
    *   · `'shelf'` = 兵种货架；
    *   · `'world'` = 世界修改（地形笔刷 + 纬度/手数，2026-12-14 22:54 用户加的第三页）。
    */
-  godTab?: 'panel' | 'shelf' | 'world';
+  godTab?: 'panel' | 'shelf' | 'world' | 'items';
   /**
    * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
    *
@@ -379,6 +379,10 @@ export interface PanelInput {
    * 2026-12-14 22:54 用户：地形笔刷 / 纬度手数从顶部工具栏收进这里。
    */
   godWorld?: string;
+  /**
+   * 「物品增删」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用（2026-12-21 用户）。
+   */
+  godItems?: string;
 }
 
 export interface PanelReport {
@@ -1169,12 +1173,12 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    * 下面返回的是 `[tabRow, ...其余]`，footer 仍混在其中。
    */
   if (input.godTab === undefined) return cards;
-  const tab = (key: 'panel' | 'shelf' | 'world', label: string) =>
+  const tab = (key: 'panel' | 'shelf' | 'world' | 'items', label: string) =>
     `<button type="button" role="tab" class="chip${input.godTab === key ? ' active' : ''}" aria-selected="${input.godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
   const tabRow: PanelCard = {
     key: 'god-tabs',
     html: `<div class="card god-tabs" role="tablist" aria-label="上帝模式侧栏">
-      ${tab('panel', '战场概览')}${tab('shelf', '兵种货架')}${tab('world', '世界修改')}
+      ${tab('panel', '战场概览')}${tab('shelf', '兵种货架')}${tab('world', '世界修改')}${tab('items', '物品增删')}
     </div>`,
   };
   if (input.godTab === 'shelf') {
@@ -1190,6 +1194,14 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     return [
       tabRow,
       { key: 'god-world', html: `<div class="god-world-tab">${input.godWorld ?? ''}</div>` },
+      ...(footer ? [footer] : []),
+    ];
+  }
+  if (input.godTab === 'items') {
+    const footer = cards.find((c) => c.key === 'footer');
+    return [
+      tabRow,
+      { key: 'god-items', html: `<div class="god-items-tab">${input.godItems ?? ''}</div>` },
       ...(footer ? [footer] : []),
     ];
   }
