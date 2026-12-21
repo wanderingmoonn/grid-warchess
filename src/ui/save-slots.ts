@@ -113,6 +113,8 @@ export function openSaveSlotsPanel(
     closed = true;
     if (copiedTimer !== undefined) clearTimeout(copiedTimer);
     doc.removeEventListener('keydown', onKey);
+    // 先通知宿主（onClose）再摘掉遮罩：宿主里那句「是否还在首页」的判断要看遮罩已不在
+    // （2026-12-21：以前先 mask.remove 后 onChanged，导致 onChanged 误判「面板还开着」不刷新首页）
     mask.remove();
     if (changed) opts.onChanged?.();
     opts.onClose?.();

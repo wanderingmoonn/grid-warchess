@@ -179,9 +179,10 @@ export function writeSlotText(storage: Storage, n: number, text: string, room: S
     // 先删旧增量：旧增量属于上一份对局，留着会把旧一步写回新局面
     storage.removeItem(`${key}:delta`);
     forgetMatchCheckpoint(key);
-    // 存 canonical 形状（与 warchess-match 同一个 {kind,version,state}，state 用 encodeGameState）：
-    // 导入进来的可能是快照（kind:'snapshot'）或带多余字段，统一成一种好读的格式
-    storage.setItem(key, JSON.stringify({ kind: 'warchess-match', version: 2, state: encodeGameState(state) }));
+    // 存成与自动存档同一个「平铺」形状（encodeGameState 的字段 + saveId）：
+    // readMatchRecord 只认这个形状——槽里所有读档（继续 / 摘要 / 列表）都走它。
+    // 2026-12-21：以前这里存的是 { kind, version, state } 包装，读回来是 null，点继续会报「存档读不出来」。
+    writeMatchRecord(storage, key, state);
   } catch {
     return false;
   }

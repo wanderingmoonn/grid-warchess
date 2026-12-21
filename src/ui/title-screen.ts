@@ -37,6 +37,8 @@ export interface TitleOptions {
   onNew: () => void;
   /** 打开新手教程选关 */
   onTutorial: () => void;
+  /** 远征搜掠入口（2026-12-21 用户：点它 = 打开「开始对局」并把左侧页签切到「远征」，不是旧的独立面板） */
+  onRogue?: () => void;
   /** 第一次来（没打过一局、也没看过教程） */
   firstVisit?: boolean;
   onContinue: () => void;
@@ -44,7 +46,6 @@ export interface TitleOptions {
   onOnline: () => void;
   onManual: () => void;
   onEditor: () => void;
-  onImport: () => void;
   onReplay: () => void;
   onExportSave?: () => void;
   onImportSave?: () => void;
@@ -168,6 +169,9 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
               : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut;
             return mainPair + slotsBtn;
           })()}
+          <button class="title-btn title-expedition" data-title="rogue">
+            <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>远征搜掠</span>${uiIcon('chevron')}
+          </button>
         </nav>
 
         <div class="title-links">
@@ -181,7 +185,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
             <summary>更多</summary>
             <div class="title-tools-menu">
               <button data-title="editor">兵种编辑器</button>
-              <button data-title="import">导入对局</button>
               <button data-title="replay" title="选一份对局数据（.json）逐帧回看">复盘</button>
               <button data-title="export-save" title="把整份存档导出成一个码">导出存档</button>
               <button data-title="import-save" title="粘贴整份存档码并合并">导入存档</button>
@@ -292,6 +295,10 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
       case 'slots':
         opts.saveSlots?.();
         break;
+      case 'rogue':
+        close();
+        opts.onRogue?.();
+        break;
       case 'rogue2':
         close();
         void import('../roguelike/mount.ts').then((m) => m.openRogue2());
@@ -305,10 +312,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         break;
       case 'editor':
         opts.onEditor();
-        break;
-      case 'import':
-        close();
-        opts.onImport();
         break;
       case 'replay':
         close();

@@ -6970,6 +6970,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     // 2026-12-21 用户：存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
     saveSlots: () => { openSaveSlots(); },
     onNew: newGameFlow,
+    // 2026-12-21 用户：首页「远征搜掠」按钮 = 打开「开始对局」并把左侧页签切到「远征」（不是旧的独立面板）
+    onRogue: () => newGameFlow('expedition'),
     onTutorial: showTutorialPicker,
     onContinue: () => {
       // 首页已经嵌了槽列表（没有「继续上一局」按钮了）；万一有旧入口走到这里，就打开弹窗版
@@ -6982,7 +6984,6 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     },
     onManual: openManualFlow,
     onEditor: openUnitEditorFlow,
-    onImport: importMatchFlow,
     onReplay: pickReplayFile,
     onExportSave: exportWholeSaveFlow,
     onImportSave: importWholeSaveFlow,
@@ -7031,7 +7032,7 @@ function openUnitEditorFlow(): void {
  * @param tab 打开时停在哪一页。不传＝战役页（原来就是这样）。
  *   「回路线图」传 `'levels'` 直接落到关卡页。
  */
-function newGameFlow(tab?: 'battle' | 'levels' | 'editor', chapter?: string): void {
+function newGameFlow(tab?: 'battle' | 'levels' | 'editor' | 'expedition', chapter?: string): void {
   if (openingSetupPanel) return;
   if (setupPanel) {
     startSetupPanel(setupPanel, tab, chapter);
@@ -8776,9 +8777,9 @@ function kickAiIfNeeded(): void {
 /**
  * 导入对局：把对方发来的一串文本变成当前这局。
  *
- * 从 `handleAction` 的 case 里抽出来的，因为首页也要用（2026-11-04 起
- * 「导入对局」只在首页出现）。抽出来之后那段"换局要重置哪些东西"的清单
- * 只有一份，不会在两侧走岔。
+ * 2026-12-21 用户：首页「更多」里的「导入对局」已去掉——导入统一走存档槽弹窗里
+ * 每一槽的「导入…」（粘贴文本或选文件），这个函数留作存档槽导入的实现。
+ * 换局要重置哪些东西的清单仍只此一份。
  */
 /**
  * 整份存档导出（2026-12-16）：把本机章节进度 + 远征搜掠打包成一个 WSA1 码，
@@ -11544,6 +11545,7 @@ function refreshTitlePreview(): void {
   const layer = host.querySelector<HTMLElement>('.title-screen');
   if (!layer) return;
   if (document.querySelector('.slots-mask')) return;
+  // 先把旧层从 DOM 和 closeTitle 上真正摘掉（不然 openTitle 会以为首页还开着，新首页挂不上）
   layer.remove();
   closeTitle = null;
   showTitle();

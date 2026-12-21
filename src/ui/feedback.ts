@@ -76,7 +76,7 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
       <div class="modal feedback-modal">
         <div class="modal-head">
           <h2>报告问题</h2>
-          <p>把这一盘棋的现场拍下来。带上完整局面，收到的人用「导入对局」就能还原到同一手。</p>
+          <p>把这一盘棋的现场拍下来。带上完整局面，收到的人把文本粘进存档槽的「导入…」就能还原到同一手。</p>
         </div>
 
         <div class="modal-body">

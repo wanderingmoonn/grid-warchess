@@ -2862,6 +2862,7 @@ check('第一次来：首页没有「继续上一局」按钮，主菜单有「�
   assert.equal(home!.querySelector('.title-slots'), null, '存档槽不该直接占用首页区域');
   const btn = home!.querySelector<HTMLButtonElement>('[data-title="slots"]')!;
   assert.ok(btn, '首页主菜单要有「存档槽」按钮');
+  assert.ok(home!.querySelector('[data-title="rogue"]'), '首页主菜单要有「远征搜掠」按钮');
   btn.click();
   const panel = doc.querySelector<HTMLElement>('.slots-mask')!;
   assert.ok(panel, '点「存档槽」按钮应打开槽弹窗');
@@ -3456,7 +3457,6 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   let started = false;
-  let imported = false;
   let edited = false;
   let replayed = false;
   const close = openTitle(host, {
@@ -3469,7 +3469,6 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
     onOnline: () => {},
     onManual: () => {},
     onEditor: () => { edited = true; },
-    onImport: () => { imported = true; },
     onReplay: () => { replayed = true; },
   });
 
@@ -3482,8 +3481,9 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   const start = host.querySelector<HTMLButtonElement>('[data-title="new"]')!;
   assert.equal(doc.activeElement, start, '焦点应在主按钮上（键盘两下开局）');
 
-  // 「兵种编辑器」和「导入对局」搬到了这一行（2026-11-04）。编辑兵种不撤层：
-  // 改完还要接着改，或者直接开局；导入则和开始/继续同级，等于进入某一局。
+  // 「兵种编辑器」搬到了这一行（2026-11-04）。编辑兵种不撤层：改完还要接着改，或者直接开局。
+  // 2026-12-21：「导入对局」已从首页去掉（存档槽里已有导入）
+  assert.equal(host.querySelector('[data-title="import"]'), null, '首页「更多」里不再有「导入对局」');
   host.querySelector<HTMLElement>('[data-title="editor"]')!.click();
   assert.equal(edited, true, '首页的「兵种编辑器」要交回控制权');
   assert.ok(host.querySelector('.title-screen'), '开编辑器不该把首页撤掉');
@@ -3492,7 +3492,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   assert.equal(started, true, '点「开始对局」要交回控制权');
   assert.ok(!host.querySelector('.title-screen'), '点完要把这一层撤掉');
 
-  // 重新挂一层来试导入：它是会撤层的
+  // 复盘：同级的入口，会撤层（选完文件要看见棋盘）
   const close2 = openTitle(host, {
     hasSave: true,
       saveVersion: 10,
@@ -3503,25 +3503,6 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
     onOnline: () => {},
     onManual: () => {},
     onEditor: () => {},
-    onImport: () => { imported = true; },
-    onReplay: () => { replayed = true; },
-  });
-  host.querySelector<HTMLElement>('[data-title="import"]')!.click();
-  assert.equal(imported, true, '首页的「导入对局」要交回控制权');
-  assert.ok(!host.querySelector('.title-screen'), '导入是进入某一局，这层要撤掉');
-
-  // 复盘：同级的第三个入口，也是会撤层的那种（选完文件要看见棋盘）
-  openTitle(host, {
-    hasSave: true,
-      saveVersion: 10,
-    version: '0.0.0-test',
-    onNew: () => {},
-    onTutorial: () => {},
-    onContinue: () => {},
-    onOnline: () => {},
-    onManual: () => {},
-    onEditor: () => {},
-    onImport: () => {},
     onReplay: () => { replayed = true; },
   });
   host.querySelector<HTMLElement>('[data-title="replay"]')!.click();
@@ -3954,7 +3935,8 @@ await checkAsync('兵种编辑器在首页，顶栏不再有这颗按钮', async
   goHome();
   assert.ok(doc.querySelector('.title-screen'), '先回首页');
   assert.ok(doc.querySelector('[data-title="editor"]'), '首页应该有兵种编辑器入口');
-  assert.ok(doc.querySelector('[data-title="import"]'), '首页应该有导入对局入口');
+  // 2026-12-21：首页「更多」里的「导入对局」已去掉（用存档槽里的导入）
+  assert.equal(doc.querySelector('[data-title="import"]'), null, '首页不该再有导入对局入口');
 
   click('[data-title="editor"]');
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -9249,8 +9231,20 @@ await checkAsync('结算卡：上一局上传返回后，当前对局仍可独�
     assert.ok(await until(() => requests.length === 1));
     query('[data-act="settings"]').click();
     query('.modal-mask [data-act="new-game"]').click();
-    query('[data-title="import"]').click();
-    assert.equal(upload().disabled, false);
+    // 2026-12-21：首页「导入对局」已去掉（用存档槽的「导入…」）——这里直接用存档槽面板把那局导入进空槽
+    query('[data-title="slots"]').click();
+    const slotImport = w.document.querySelector<HTMLElement>('.slots-mask [data-slot="1"] [data-act="slot-import-open"]')!;
+    slotImport.click();
+    const box = w.document.querySelector<HTMLTextAreaElement>('[data-slot-import-text="1"]')!;
+    box.value = JSON.stringify({ kind: 'warchess-match', version: 2, state: current });
+    box.dispatchEvent(new w.Event('input', { bubbles: true }));
+    w.document.querySelector<HTMLElement>('.slots-mask [data-slot="1"] [data-act="slot-import-ok"]')!.click();
+    // 等槽 1 真写进去再点继续
+    assert.ok(await until(() => w.localStorage.getItem(`${MATCH_KEY}:slot:1`) !== null));
+    w.document.querySelector<HTMLElement>('.slots-mask [data-slot="1"] [data-act="slot-continue"]')!.click();
+    // 等局面真的换成 current（seed 620073）
+    assert.ok(await until(() => (w.document.querySelector('.debug-hud')?.textContent ?? '').includes('620073') || w.localStorage.getItem(`${MATCH_KEY}:slot:1`)!.includes('620073')));
+    assert.equal(query('[data-act="report-upload"]').disabled, false);
     requests[0]!.finish();
     assert.ok(await until(() => w.localStorage.getItem('warchess.report.sent')?.includes('620072:') === true));
     assert.equal(upload().disabled, false);
@@ -10694,7 +10688,6 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
     onOnline: () => {},
     onManual: () => {},
     onEditor: () => {},
-    onImport: () => {},
     onReplay: () => {},
   };
 
@@ -15830,13 +15823,13 @@ check('详情抽屉：选中更新摘要，展开与收起保留按钮焦点且�
   }
 });
 
-check('首页更多：编辑器保留首页，导入与复盘入口仍能到达', () => {
-  for (const action of ['editor', 'import', 'replay'] as const) {
+check('首页更多：编辑器保留首页，复盘入口仍能到达（导入对局已去掉）', () => {
+  for (const action of ['editor', 'replay'] as const) {
     const host = doc.createElement('div');
     let invoked = '';
     const close = openTitle(host, {
       hasSave: true, version: 'test', saveVersion: 10, onNew() {}, onContinue() {}, onTutorial() {}, onOnline() {}, onManual() {},
-      onEditor() { invoked = 'editor'; }, onImport() { invoked = 'import'; }, onReplay() { invoked = 'replay'; },
+      onEditor() { invoked = 'editor'; }, onReplay() { invoked = 'replay'; },
     });
     try {
       const more = host.querySelector<HTMLDetailsElement>('.title-tools')!;
@@ -16603,7 +16596,8 @@ async function openEmbeddedBase(raw?: string) {
     el.click();
   };
   try {
-    assert.equal(w.document.querySelector('.title-actions [data-title="rogue"]'), null, '首页不再有远征入口');
+    // 2026-12-21：首页「远征搜掠」按钮恢复了，但它只是打开「开始对局」并切到远征页签
+    assert.ok(w.document.querySelector('.title-actions [data-title="rogue"]'), '首页应有远征入口按钮');
     click('[data-title="new"]');
     await wait(40);
     click('.start-panel [data-tab="expedition"]');
@@ -16611,6 +16605,22 @@ async function openEmbeddedBase(raw?: string) {
     return { w, click, saved: () => loadRogueProgress(w.localStorage) };
   } catch (err) { w.close(); throw err; }
 }
+
+await checkAsync('首页「远征搜掠」按钮：打开开始对局并切到左侧「远征」页签（不是旧的独立营地）', async () => {
+  const w = bootWith(undefined, '?home=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder });
+    win.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run: null }));
+  });
+  try {
+    const d = w.document;
+    d.querySelector<HTMLElement>('.title-actions [data-title="rogue"]')!.click();
+    await wait(60);
+    assert.ok(d.querySelector('.start-panel'), '应打开「开始对局」面板');
+    assert.ok(d.querySelector('.start-panel [data-tab="expedition"].active'), '左侧页签应停在「远征」');
+    assert.ok(d.querySelector('.start-panel .rogue-embed'), '远征营地嵌在开局面板里');
+    assert.equal(d.querySelector('.rogue-panel'), null, '不再走旧的独立营地弹窗');
+  } finally { w.close(); }
+});
 
 await checkAsync('开始对局的远征页能连续操作，切回后按最后选择的战区出勤，首页不遮挡战场', async () => {
   const { w, click, saved } = await openEmbeddedBase();
