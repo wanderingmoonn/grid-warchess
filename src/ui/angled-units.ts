@@ -1,3 +1,4 @@
+import { breathe, type IdlePose } from './idle.ts';
 import { hasGroundProjection, paintReaction, reactRank, type Reaction } from './combat-reaction.ts';
 /**
  * 斜俯视（侧俯视）3D 微缩沙盘兵种美术绘制模块。
@@ -61,6 +62,7 @@ export interface AngledUnitPaintOpts {
   pose?: CombatPose;
   march?: Pick<MarchFrame, 'front' | 'back' | 'bob' | 'tilt' | 'travel'>;
   reaction?: Reaction;
+  idle?: IdlePose;
   /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
   fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
@@ -661,6 +663,7 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawLevySoldier(ctx, pal, dim, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -669,6 +672,7 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.translate(3.4, 1.5);
   ctx.scale(1.02, 1.02);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawLevySoldier(ctx, pal, dim, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -797,6 +801,10 @@ export function paintAngledUnit(
   const drawBody: typeof paint = opts.reaction ? (c, p, o) => paintReaction(c, p, o, paint) : paint;
   if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
   else {
+    if (opts.idle?.afloat) {
+      ctx.translate(0, .62 * opts.idle.breath);
+      ctx.rotate(.033 * opts.idle.sway);
+    }
     if (opts.march) {
       ctx.translate(0, opts.march.bob);
       ctx.rotate(opts.facing * opts.march.tilt);

@@ -1,3 +1,4 @@
+import { breathe, flutter } from './idle.ts';
 import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 /**
  * 时代 1（青铜时代）全兵种与野外建筑的斜俯视 3D 微缩沙盘绘制模块。
@@ -316,6 +317,7 @@ function paintGe(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawGeSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -323,6 +325,7 @@ function paintGe(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawGeSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -456,6 +459,7 @@ function paintArcher(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawArcherSoldier(ctx, pal, m, 1, opts.pose?.bows?.[0], opts.march?.back);
   ctx.restore();
 
@@ -463,6 +467,7 @@ function paintArcher(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(3.0, 1.4);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawArcherSoldier(ctx, pal, m, 0, opts.pose?.bows?.[1], opts.march?.front);
   ctx.restore();
 
@@ -550,6 +555,7 @@ function paintScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.translate(-3.8, -2.5);
   ctx.scale(0.94, 0.94);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawScoutSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -557,6 +563,7 @@ function paintScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.translate(3.4, 1.8);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawScoutSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -645,6 +652,7 @@ function paintFarmer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-3.8, -2.4);
   ctx.scale(0.94, 0.94);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawFarmerPerson(ctx, pal, m, false, undefined, opts.march?.back);
   ctx.restore();
 
@@ -664,6 +672,7 @@ function paintFarmer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(3.2, 1.5);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawFarmerPerson(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -716,6 +725,7 @@ function paintHerder(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-3.4, -0.8);
   drawGroundShadow(ctx, 1.8, 0.6, 4.5, 1.9);
   drawHumanLegs(ctx, m, 0.75, undefined, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean, j.strike * 1.5, 0);
   // 粗麻下摆 + 暖羊毛坎肩
   poly(ctx, [[-2.5, -9.8], [2.4, -9.8], [2.9, -6.5], [-2.8, -6.8]], m.hempMid, m.edge, 0.6);
@@ -823,6 +833,7 @@ function paintLaborer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.translate(-3.4, -2.5);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawLaborerPerson(ctx, pal, m, true, undefined, opts.march?.back);
   ctx.restore();
 
@@ -836,6 +847,7 @@ function paintLaborer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.translate(3.4, 1.5);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawLaborerPerson(ctx, pal, m, false, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -1063,8 +1075,8 @@ function paintTower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   // 塔顶旗杆 + 阵营尖旗
   strokeSeg(ctx, 0.0, -28.4, 0.0, -34.2, m.edge, 1.4);
   strokeSeg(ctx, 0.0, -28.4, 0.0, -34.2, m.woodLit, 0.8);
-  poly(ctx, [[0.2, -34.0], [6.4, -32.4], [0.2, -30.6]], pal.mid, m.edge, 0.48);
-  poly(ctx, [[0.2, -33.8], [4.2, -32.8], [0.2, -32.0]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[0.2, -34.0], [6.4, -32.4], [0.2, -30.6]]), pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[0.2, -33.8], [4.2, -32.8], [0.2, -32.0]]), pal.lit);
   if (j) ctx.restore();
 }
 
@@ -1092,7 +1104,7 @@ function paintMill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   poly(ctx, [[2.4, -21.8], [10.7, -11.5], [0.4, -8.6]], m.thatchShade);
   // 屋脊阵营布旗
   strokeSeg(ctx, 0.0, -24.6, 0.0, -29.8, m.woodDark, 1.1);
-  poly(ctx, [[0.2, -29.6], [5.8, -28.0], [0.2, -26.4]], pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[0.2, -29.6], [5.8, -28.0], [0.2, -26.4]]), pal.mid, m.edge, 0.48);
   poly(ctx, [[0.2, -29.4], [3.8, -28.4], [0.2, -27.6]], pal.lit);
 
   // 标志性外挂大木磨轮 / 水车轮（右侧立面斜椭圆木辐轮，1× 一眼认出磨坊！）
@@ -1110,7 +1122,7 @@ function paintMill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.stroke();
   // 八辐木轮条
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 4 + (opts.pose?.joints?.front.spin ?? 0) * 0.38;
+    const a = (i * Math.PI) / 4 + (opts.idle?.wheel ?? (opts.pose?.joints?.front.spin ?? 0) * 0.38);
     const dx = Math.cos(a) * 4.0;
     const dy = Math.sin(a) * 5.8;
     strokeSeg(ctx, -dx, -dy, dx, dy, m.woodDark, 1.0);
@@ -1186,8 +1198,8 @@ function paintCamp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   // 营门高耸阵营战旗（远景一眼分辨军营与民居/磨坊）
   strokeSeg(ctx, -7.8, 1.2, -7.8, -22.4, m.edge, 1.8);
   strokeSeg(ctx, -7.8, 1.2, -7.8, -22.4, m.woodLit, 1.0);
-  poly(ctx, [[-7.6, -22.2], [1.8, -20.6], [0.4, -18.2], [2.0, -15.8], [-7.6, -16.8]], pal.mid, m.edge, 0.55);
-  poly(ctx, [[-7.6, -22.0], [-1.8, -21.0], [-2.2, -17.2], [-7.6, -17.6]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-7.6, -22.2], [1.8, -20.6], [0.4, -18.2], [2.0, -15.8], [-7.6, -16.8]]), pal.mid, m.edge, 0.55);
+  poly(ctx, flutter(opts.idle, [[-7.6, -22.0], [-1.8, -21.0], [-2.2, -17.2], [-7.6, -17.6]]), pal.lit);
   // 旗杆铜顶
   poly(ctx, [[-8.4, -22.4], [-7.8, -24.4], [-7.2, -22.4]], m.bronzeLit, m.edge, 0.4);
 }

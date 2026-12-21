@@ -1,3 +1,4 @@
+import { breathe, flutter } from './idle.ts';
 import { reactRank } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· **时代 2（铁器 / 中世纪）**全 15 个补充兵种与工事的贴图注册表。
@@ -66,6 +67,7 @@ function paintIronManAtArms(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   ishadow(ctx, 1.4, 0.8, 5.8, 2.2);
   drawIronLegs(ctx, m, 0.9, true, opts.march?.front);
 
+breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 铁板胸铠 + 阵营罩袍裙摆
   ipoly(ctx, [[-3.6, -10.4], [3.4, -10.2], [4.0, -5.2], [-4.0, -5.4]], pal.mid, m.edge, 0.52);
@@ -157,12 +159,14 @@ function paintIronLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawOneLegionary(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawOneLegionary(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -223,12 +227,14 @@ function paintIronPikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawOnePikeman(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.2, 1.4);
   ctx.scale(0.98, 0.98);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawOnePikeman(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -249,6 +255,7 @@ function paintIronDoppelsoldner(ctx: CanvasRenderingContext2D, pal: TeamClothPal
   // 德意志彩条紧身裤护腿
   ipoly(ctx, [[0.8, -8.8], [2.6, -8.6], [3.6, -3.2], [1.8, -3.2]], pal.lit);
 
+breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, 1.16 * j.lean, 0, 0);
   // 华丽阵营紧身衣 + 半身亮钢胸甲
   ipoly(ctx, [[-3.6, -10.4], [3.4, -10.2], [4.2, -5.8], [-4.2, -6.0]], pal.mid, m.edge, 0.48);
@@ -373,12 +380,14 @@ function paintIronHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawOneHoplite(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawOneHoplite(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -404,6 +413,7 @@ function paintIronSapper(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ipoly(ctx, [[5.4, -3.6], [7.2, -3.6], [7.2, -0.8], [5.4, -0.8]], opts.dim ? '#d8cfad' : '#ffe270');
 
   drawIronLegs(ctx, m, 0.95, false, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   ipoly(ctx, [[-3.2, -16.4], [3.0, -16.2], [3.4, -9.2], [-3.4, -9.4]], m.leatherMid, m.edge, 0.54);
   ipoly(ctx, [[-3.0, -16.2], [0.2, -16.1], [0.0, -9.4], [-3.2, -9.5]], m.leatherLit);
@@ -482,7 +492,7 @@ function paintIronDonjon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   // 塔顶阵营大旗 + 正面纹章挂旗
   iseg(ctx, 0.0, -33.8, 0.0, -40.2, m.ironDark, 1.3);
   if (j) hinge(ctx, 0, -38, 0.24 * j.pull - 0.41 * j.kick, 0, 0);
-  ipoly(ctx, [[0.4, -39.8], [7.8, -38.4], [6.2, -36.4], [7.8, -34.8], [0.4, -35.4]], pal.lit, m.edge, 0.44);
+  ipoly(ctx, flutter(opts.idle, [[0.4, -39.8], [7.8, -38.4], [6.2, -36.4], [7.8, -34.8], [0.4, -35.4]]), pal.lit, m.edge, 0.44);
   if (j) ctx.restore();
   ipoly(ctx, [[-2.6, -23.2], [2.4, -23.2], [2.4, -14.8], [-0.1, -16.6], [-2.6, -14.8]], pal.mid, m.bronzeLit, 0.48);
 
@@ -530,8 +540,8 @@ function paintIronWall(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 
   // 中央铁横杆 + 阵营长垂旗
   iseg(ctx, -3.6, -15.8, 3.2, -15.8, m.steelLit, 1.4);
-  ipoly(ctx, [[-2.8, -15.4], [2.4, -15.4], [2.4, -4.0], [-0.2, -6.2], [-2.8, -4.0]], pal.mid, m.edge, 0.5);
-  ipoly(ctx, [[-2.5, -15.2], [-0.2, -15.2], [-0.2, -6.0], [-2.5, -4.4]], pal.lit);
+  ipoly(ctx, flutter(opts.idle, [[-2.8, -15.4], [2.4, -15.4], [2.4, -4.0], [-0.2, -6.2], [-2.8, -4.0]], true), pal.mid, m.edge, 0.5);
+  ipoly(ctx, flutter(opts.idle, [[-2.5, -15.2], [-0.2, -15.2], [-0.2, -6.0], [-2.5, -4.4]], true), pal.lit);
 
   ctx.restore();
 }

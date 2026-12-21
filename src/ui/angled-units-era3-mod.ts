@@ -1,3 +1,4 @@
+import { breathe, flutter } from './idle.ts';
 import { reactRank } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· **时代 3（火器时代）**全 15 个补充兵种与工事的贴图注册表。
@@ -99,12 +100,14 @@ function paintGpLineInfantry(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawOneLineInfantry(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawOneLineInfantry(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -189,12 +192,14 @@ function paintGpGrenadier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawOneGrenadier(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawOneGrenadier(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -241,12 +246,14 @@ function paintGpSharpshooter(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawOneSharpshooter(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawOneSharpshooter(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -271,6 +278,7 @@ function paintGpSapper(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   const j = opts.pose?.joints?.front;
   drawGpLegs(ctx, m, 0.9, false, false, opts.march?.front);
   gpoly(ctx, [[-3.2, -16.6], [3.2, -16.4], [2.8, -9.6], [-3.0, -9.8]], pal.mid, m.edge, 0.52);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean);
   // 长及膝盖的标志性白色/浅革工兵围裙！
   gpoly(ctx, [[-2.6, -15.4], [2.6, -15.4], [3.0, -5.4], [-2.8, -5.4]], m.clothLit, m.edge, 0.48);
@@ -314,6 +322,7 @@ function paintGpCombatEngineer(ctx: CanvasRenderingContext2D, pal: TeamClothPale
   gshadow(ctx, 1.2, 0.8, 6.2, 2.3);
   const j = opts.pose?.joints?.front;
   drawGpLegs(ctx, m, 1.0, false, false, opts.march?.front);
+  breathe(ctx, opts.idle);
 if (j) hinge(ctx, 0, -7, j.lean);
 
   gpoly(ctx, [[-3.2, -16.4], [3.2, -16.2], [2.8, -9.6], [-3.0, -9.8]], pal.mid, m.edge, 0.52);
@@ -378,7 +387,7 @@ function paintGpQuartermaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   gseg(ctx, -11.4, -14.8, -6.4, -9.8, m.woodDark, 0.55);
   gpoly(ctx, [[-6.2, -15.6], [-2.0, -15.6], [-1.8, -9.8], [-6.4, -9.8]], m.clothLit, m.edge, 0.48);
   // 车侧阵营补给帆布旗
-  gpoly(ctx, [[-9.8, -9.2], [-3.8, -9.2], [-4.2, -5.2], [-9.4, -5.2]], pal.mid, m.brassLit, 0.45);
+  gpoly(ctx, flutter(opts.idle, [[-9.8, -9.2], [-3.8, -9.2], [-4.2, -5.2], [-9.4, -5.2]], true), pal.mid, m.brassLit, 0.45);
   if (p) hinge(ctx, -5.8, -2.6, p.travel / 4.2);
   drawArtilleryWheel(ctx, m, -5.8, -2.6, 4.2);
   if (p) ctx.restore();
@@ -388,6 +397,7 @@ function paintGpQuartermaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   ctx.translate(6.6, 0.6);
   ctx.scale(0.92, 0.92);
   drawGpLegs(ctx, m, 0.75, true, false, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean);
   gpoly(ctx, [[-3.2, -16.4], [3.0, -16.2], [3.6, -6.2], [-3.6, -6.4]], pal.mid, m.brassLit, 0.52);
   gpoly(ctx, [[-2.8, -16.2], [0.2, -16.1], [0.0, -6.4], [-3.2, -6.5]], pal.lit);
@@ -445,7 +455,7 @@ function paintGpChevaux(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   // 中央警示阵营小旗
   gseg(ctx, 0.0, -9.8, 0.0, -21.2, m.ironDark, 1.25);
-  gpoly(ctx, [[0.3, -20.8], [6.4, -19.6], [5.0, -17.8], [6.4, -16.4], [0.3, -17.0]], pal.lit, m.edge, 0.42);
+  gpoly(ctx, flutter(opts.idle, [[0.3, -20.8], [6.4, -19.6], [5.0, -17.8], [6.4, -16.4], [0.3, -17.0]]), pal.lit, m.edge, 0.42);
 
   ctx.restore();
 }
@@ -481,8 +491,8 @@ function paintGpEarthwork(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
 
   // 3. 坡面阵营防炮垂旗与旗杆
   gseg(ctx, 0.0, -18.2, 0.0, -25.4, m.ironDark, 1.3);
-  gpoly(ctx, [[0.3, -25.0], [7.2, -23.6], [5.6, -21.8], [7.2, -20.2], [0.3, -20.8]], pal.lit, m.edge, 0.44);
-  gpoly(ctx, [[-3.0, -11.6], [3.0, -11.6], [2.8, -3.2], [0.0, -4.8], [-2.8, -3.2]], pal.mid, m.brassLit, 0.46);
+  gpoly(ctx, flutter(opts.idle, [[0.3, -25.0], [7.2, -23.6], [5.6, -21.8], [7.2, -20.2], [0.3, -20.8]]), pal.lit, m.edge, 0.44);
+  gpoly(ctx, flutter(opts.idle, [[-3.0, -11.6], [3.0, -11.6], [2.8, -3.2], [0.0, -4.8], [-2.8, -3.2]], true), pal.mid, m.brassLit, 0.46);
 
   ctx.restore();
 }

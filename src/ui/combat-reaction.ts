@@ -25,6 +25,8 @@ const works = new Set([
   'gp_chevaux',
   'gp_earthwork',
 ]);
+export const isEarlyStructure = (type: string) => works.has(type);
+
 type Body = Travel | 'structure';
 export interface Injury {
   kind: Body;

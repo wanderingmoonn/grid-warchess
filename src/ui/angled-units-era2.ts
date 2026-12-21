@@ -1,3 +1,4 @@
+import { breathe, flutter } from './idle.ts';
 import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 /**
  * 时代 2（铁器时代）原版全 10 个兵种与建筑的斜俯视 3D 微缩沙盘绘制模块。
@@ -258,6 +259,7 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawSpearmanSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -265,6 +267,7 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawSpearmanSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -357,6 +360,7 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawCrossbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -364,6 +368,7 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(3.1, 1.5);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawCrossbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -469,6 +474,7 @@ function paintLongbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.translate(-3.7, -2.7);
   ctx.scale(0.95, 0.95);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawLongbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -476,6 +482,7 @@ function paintLongbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.translate(2.8, 1.5);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawLongbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -504,7 +511,7 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   const gait = opts.pose?.horse;
   const drive = opts.pose?.drive ?? 0;
   const fold = opts.pose?.joints?.collapse ?? 0;
-  const lean = 0.38 * drive - (opts.pose?.brace ?? 0) * 0.18 - 1.54 * fold;
+  const lean = 0.38 * drive - (opts.pose?.brace ?? 0) * 0.18 - 1.54 * fold + 0.048 * (opts.idle?.breath ?? 0);
   const bob = gait?.bob ?? 0;
   const pitch = gait?.pitch ?? 0;
   // 从髋、肩到落蹄点分两节，腕和跗向相反方向折叠。远腿在躯干之后绘制。
@@ -582,7 +589,7 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   beginBody();
   ctx.save();
   ctx.translate(6, -12);
-  ctx.rotate(0.23 * drive - 0.06 * bob + 1.04 * fold);
+  ctx.rotate(0.23 * drive - 0.06 * bob + 1.04 * fold + 0.22 * (opts.idle?.nod ?? 0));
   ctx.translate(-6, 12);
   // 自然马颈与马头（无钢马面甲，仅系简洁皮缰绳）
   poly(ctx, [[4.0, -12.6], [7.4, -19.0], [11.0, -18.2], [9.4, -11.4]], m.horseLit, m.edge, 0.65);
@@ -748,6 +755,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.translate(-3.6, -2.5);
   ctx.scale(0.94, 0.94);
   reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   drawLumberjackPerson(ctx, pal, m, false, undefined, opts.march?.back);
   ctx.restore();
 
@@ -771,6 +779,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.translate(3.4, 1.5);
   ctx.scale(1.0, 1.0);
   reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   drawLumberjackPerson(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -792,6 +801,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.scale(0.95, 0.95);
   drawShadow(ctx, 1.6, 0.6, 4.4, 1.8);
   drawLegs(ctx, m, false, 0.82, undefined, opts.march?.back);
+  breathe(ctx, opts.idle, true);
   poly(ctx, [[-2.6, -15.2], [2.4, -15.0], [2.7, -6.5], [-2.7, -6.7]], m.clothMid, m.edge, 0.62);
   poly(ctx, [[-2.4, -15.0], [0.3, -14.9], [0.1, -6.7], [-2.5, -6.8]], m.clothLit);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
@@ -823,6 +833,7 @@ function paintMiller(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-1.0, 1.4);
   drawShadow(ctx, 1.6, 0.6, 4.2, 1.8);
   drawLegs(ctx, m, false, 0.95, undefined, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean * 1.2, 0, 0);
   poly(ctx, [[-2.0, -14.8], [2.8, -14.2], [2.5, -6.6], [-2.5, -6.8]], m.clothMid, m.edge, 0.62);
   poly(ctx, [[-1.8, -14.6], [0.6, -14.4], [0.3, -6.8], [-2.3, -6.9]], m.clothLit);
@@ -1009,8 +1020,8 @@ function paintKeep(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   strokeSeg(ctx, 0.0, -28.4, 0.0, -34.2, m.edge, 1.4);
   strokeSeg(ctx, 0.0, -28.4, 0.0, -34.2, m.steelLit, 0.8);
   if (j) hinge(ctx, 0, -33, 0.22 * j.pull - 0.35 * j.kick, 0, 0);
-  poly(ctx, [[0.2, -34.0], [6.6, -32.4], [0.2, -30.6]], pal.mid, m.edge, 0.48);
-  poly(ctx, [[0.2, -33.8], [4.2, -32.8], [0.2, -32.0]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[0.2, -34.0], [6.6, -32.4], [0.2, -30.6]]), pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[0.2, -33.8], [4.2, -32.8], [0.2, -32.0]]), pal.lit);
   if (j) ctx.restore();
 }
 
@@ -1046,7 +1057,7 @@ function paintWatermill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   // 屋脊小阵营风向旗
   strokeSeg(ctx, -4.4, -20.8, -4.4, -26.4, m.woodDark, 1.1);
-  poly(ctx, [[-4.2, -26.2], [1.4, -24.8], [-4.2, -23.2]], pal.mid, m.edge, 0.45);
+  poly(ctx, flutter(opts.idle, [[-4.2, -26.2], [1.4, -24.8], [-4.2, -23.2]]), pal.mid, m.edge, 0.45);
   poly(ctx, [[-4.2, -26.0], [-0.8, -25.1], [-4.2, -24.4]], pal.lit);
 
   // 标志性「巨型木叶水车轮」（高大醒目，浸在蓝水渠中激起白浪！）
@@ -1064,7 +1075,7 @@ function paintWatermill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.stroke();
   // 八片外探水叶板与木辐条
   for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4 + (opts.pose?.joints?.front.spin ?? 0) * 0.5;
+    const a = (i * Math.PI) / 4 + (opts.idle?.wheel ?? (opts.pose?.joints?.front.spin ?? 0) * 0.5);
     const ix = Math.cos(a) * 4.6;
     const iy = Math.sin(a) * 6.8;
     const ox = Math.cos(a) * 6.2;
@@ -1136,8 +1147,8 @@ function paintCamp2(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   strokeSeg(ctx, -8.2, -8.8, -8.2, -24.4, m.edge, 1.8);
   strokeSeg(ctx, -8.2, -8.8, -8.2, -24.4, m.steelLit, 0.95);
   if (j) hinge(ctx, -8, -21, 0.23 * j.pull - 0.32 * j.kick, 0, 0);
-  poly(ctx, [[-8.0, -24.2], [2.4, -22.6], [0.8, -20.0], [2.6, -17.4], [-8.0, -18.4]], pal.mid, m.edge, 0.55);
-  poly(ctx, [[-8.0, -24.0], [-1.6, -23.0], [-2.2, -18.8], [-8.0, -19.2]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-8.0, -24.2], [2.4, -22.6], [0.8, -20.0], [2.6, -17.4], [-8.0, -18.4]]), pal.mid, m.edge, 0.55);
+  poly(ctx, flutter(opts.idle, [[-8.0, -24.0], [-1.6, -23.0], [-2.2, -18.8], [-8.0, -19.2]]), pal.lit);
   if (j) ctx.restore();
   poly(ctx, [[-8.8, -24.4], [-8.2, -26.8], [-7.6, -24.4]], m.steelLit, m.edge, 0.45);
 }
