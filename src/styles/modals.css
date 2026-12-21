@@ -1561,77 +1561,11 @@
 /* 提示条要盖在弹窗（z-index 100）上面，别让「已复制」被刚关掉的弹窗压住 */
 .toast { z-index: 130; }
 
-/* ---------- 存档槽 · 首页嵌版（2026-12-21 用户） ----------
- * 存档槽直接铺在首页主按钮列下方（取代「继续上一局」按钮）：
- *   · 去掉序号方块和大弹窗内边距，紧凑成一张小列表；
- *   · 首页宽度有限（主按钮列 268px），操作按钮换行排列，行高自适应；
- *   · 深色主题沿用弹窗版那套底色，不够的话再按需覆盖。
- */
-.title-slots {
-  margin-top: 14px;
-  width: 100%;
-  max-width: 268px;
-  /* 槽多起来时首页也不会被顶出屏幕：槽列表自己滚 */
-  max-height: min(46vh, 380px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.slots-embed {
-  width: 100%;
-}
-
-.slots-body-inline {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* 嵌版里槽行更紧凑：数字方块缩成小圆牌，内边距收紧 */
-.slots-embed .slot-row {
-  gap: 8px;
-  padding: 7px 8px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--panel) 82%, transparent);
-  backdrop-filter: blur(6px);
-}
-
-.slots-embed .slot-num {
-  width: 26px;
-  height: 26px;
+/* ---------- 存档槽弹窗（2026-12-21 用户：首页用一颗「存档槽」按钮打开，不占首页区域） ---------- */
+.slot-name-title {
   font-size: var(--fs-xs);
-  border-radius: 7px;
-  margin-top: 1px;
-}
-
-.slots-embed .slot-title {
-  gap: 2px 6px;
-  font-size: var(--fs-sm);
-}
-
-.slots-embed .slot-meta {
-  font-size: var(--fs-xs);
-}
-
-.slots-embed .slot-actions {
-  gap: 4px;
-  margin-top: 5px;
-}
-
-.slots-embed .slot-actions .btn {
-  padding: 3px 6px;
-  font-size: var(--fs-xs);
-  border-radius: 6px;
-}
-
-[data-ui='modern'] .slots-embed .slot-row {
-  background: rgba(25, 31, 40, 0.82);
-}
-
-.slots-embed .slot-message {
-  padding: 5px 8px;
-  font-size: var(--fs-xs);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
 }
 
 /* 槽名（起名之后显示，空着不显示） */

@@ -23,11 +23,10 @@ export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
   hasSave: boolean;
   /**
-   * 存档槽（2026-12-21 用户）：直接嵌在首页左侧主按钮列里，取代「继续上一局」按钮。
-   * 由 main 传进来的渲染函数：它在 host（这块空容器）里挂出 0 号自动存档 + 1~6 号手动槽，
-   * 返回一个「重绘」回调给首页需要时调用（如关掉别的面板之后）。
+   * 存档槽（2026-12-21 用户）：首页主菜单里是一颗「存档槽」按钮，点它打开存档槽弹窗
+   * （0 号自动存档 + 1~6 号手动槽）。不再直接占用首页区域。
    */
-  saveSlots?: (host: HTMLElement) => void;
+  saveSlots?: () => void;
   preview?: TitleMatchPreview;
   /** 构建版本，底部署名 */
   version: string;
@@ -36,8 +35,6 @@ export interface TitleOptions {
   /** 最近一版的一句话（可省） */
   latest?: string;
   onNew: () => void;
-  /** 远征搜掠入口 */
-  onRogue: () => void;
   /** 打开新手教程选关 */
   onTutorial: () => void;
   /** 第一次来（没打过一局、也没看过教程） */
@@ -165,16 +162,13 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
           ${(() => {
             const tut = `<button class="title-btn" data-title="tutorial"><span>新手教程</span>${uiIcon('chevron')}</button>`;
             const neu = `<button class="title-btn" data-title="new"><span>开始对局</span>${uiIcon('chevron')}</button>`;
+            const slotsBtn = `<button class="title-btn title-slots-btn" data-title="slots"><span>存档槽</span>${uiIcon('chevron')}</button>`;
             const mainPair = opts.firstVisit
               ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu
               : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut;
-            return mainPair;
+            return mainPair + slotsBtn;
           })()}
-          <button class="title-btn title-expedition" data-title="rogue">
-            <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>远征搜掠</span>${uiIcon('chevron')}
-          </button>
         </nav>
-        <div class="title-slots" data-title-slots aria-label="存档槽"></div>
 
         <div class="title-links">
           <button data-title="rogue2" title="if 线：房间图 / 事件 / 商店">肉鸽 2.0</button>
@@ -206,12 +200,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const latest = layer.querySelector('.title-latest');
   if (latest) latest.textContent = opts.latest ?? '';
 
-  // 2026-12-21 用户：存档槽直接放在首页——把槽列表嵌进「主按钮列」下方，不再需要「继续上一局」按钮
-  const slotsHost = layer.querySelector<HTMLElement>('[data-title-slots]');
-  if (slotsHost) {
-    if (opts.saveSlots) opts.saveSlots(slotsHost);
-    else slotsHost.hidden = true;
-  }
 
   // 原声音乐盒入口 + 配乐一键开关
   const jukeboxBtn = layer.querySelector<HTMLButtonElement>('[data-title-jukebox]');
@@ -301,9 +289,8 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         close();
         opts.onContinue();
         break;
-      case 'rogue':
-        close();
-        opts.onRogue();
+      case 'slots':
+        opts.saveSlots?.();
         break;
       case 'rogue2':
         close();

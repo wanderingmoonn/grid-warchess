@@ -2854,17 +2854,21 @@ check('按「看全图」后双方单位全部出现（迷雾规则不变）', (
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '看全图后不该再有暗格');
 });
 
-check('第一次来：首页没有「继续上一局」按钮，存档槽直接铺在首页（启动占位局不算打过）', () => {
+check('第一次来：首页没有「继续上一局」按钮，主菜单有「存档槽」按钮，点开是 7 个槽', () => {
   const home = doc.querySelector('.title-screen');
   assert.ok(home, '启动就应该出首页');
-  // 2026-12-21 用户：存档槽直接在首页上，不再有「继续上一局」按钮
+  // 2026-12-21 用户：首页不直接铺存档槽，而是一颗「存档槽」按钮打开弹窗
   assert.equal(home!.querySelector('[data-title="continue"]'), null, '首页不该再有「继续上一局」按钮');
-  const slots = home!.querySelector('.title-slots');
-  assert.ok(slots, '首页要有存档槽区域');
-  const rows = slots!.querySelectorAll('.slot-row');
-  assert.equal(rows.length, 7, '存档槽应有 0 号自动存档 + 1~6 号手动槽');
-  assert.ok(slots!.querySelector('[data-slot="0"]'), '有 0 号自动存档');
-  assert.equal(slots!.querySelector('.slot-row.is-current'), null, '第一次来没有任何一个「正在打」的槽');
+  assert.equal(home!.querySelector('.title-slots'), null, '存档槽不该直接占用首页区域');
+  const btn = home!.querySelector<HTMLButtonElement>('[data-title="slots"]')!;
+  assert.ok(btn, '首页主菜单要有「存档槽」按钮');
+  btn.click();
+  const panel = doc.querySelector<HTMLElement>('.slots-mask')!;
+  assert.ok(panel, '点「存档槽」按钮应打开槽弹窗');
+  assert.equal(panel.querySelectorAll('.slot-row').length, 7, '存档槽应有 0 号自动存档 + 1~6 号手动槽');
+  assert.ok(panel.querySelector('[data-slot="0"]'), '有 0 号自动存档');
+  assert.equal(panel.querySelector('.slot-row.is-current'), null, '第一次来没有任何一个「正在打」的槽');
+  panel.querySelector<HTMLElement>('[data-act="slot-close"]')!.click();
 });
 
 console.log('\n开局设置');
@@ -3460,7 +3464,6 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
       saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => { started = true; },
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
@@ -3473,7 +3476,8 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   const box = host.querySelector('.title-screen');
   assert.ok(box, '首页应该挂上来');
   assert.ok((host.textContent ?? '').includes('时代与回旋镖'), '要有游戏名');
-  assert.equal(host.querySelector('[data-title="continue"]'), null, '没有「继续上一局」按钮：存档槽就在首页上');
+  assert.equal(host.querySelector('[data-title="continue"]'), null, '没有「继续上一局」按钮：主菜单里是一颗「存档槽」按钮');
+  assert.ok(host.querySelector('[data-title="slots"]'), '主菜单里要有「存档槽」按钮');
 
   const start = host.querySelector<HTMLButtonElement>('[data-title="new"]')!;
   assert.equal(doc.activeElement, start, '焦点应在主按钮上（键盘两下开局）');
@@ -3494,7 +3498,6 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
       saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
@@ -3513,7 +3516,6 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
       saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
@@ -3918,26 +3920,27 @@ check('升级后城市更硬，产兵列表也多出二级兵', () => {
   assert.ok(!unlockList.includes('长枪兵'), '长枪兵应该已经从锁定名单里消失');
 });
 
-await checkAsync('打过一局之后回首页，存档槽里当前那一槽亮着，点那一槽的「继续」直接接回当前那一局', async () => {
+await checkAsync('打过一局之后回首页，点「存档槽」按钮打开列表，正在打的那一槽亮着且能「继续」回来', async () => {
   // 上面已经开过好几局，所以这里应该能接着打——与"第一次来"那条正好成对
   goHome();
   const home = doc.querySelector('.title-screen');
   assert.ok(home, '先回首页');
-  // 2026-12-21：首页直接铺槽列表，正在打的那一槽有「正在打」徽章，且有「继续」可以点回来
-  const slots = home!.querySelector<HTMLElement>('.title-slots')!;
-  assert.ok(slots, '首页要有存档槽区域');
+  // 2026-12-21：首页不直接铺槽列表，点主菜单的「存档槽」按钮打开弹窗
+  home!.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+  const slots = doc.querySelector<HTMLElement>('.slots-mask')!;
+  assert.ok(slots, '点「存档槽」应打开槽弹窗');
   const curRow = [...slots.querySelectorAll<HTMLElement>('.slot-row')].find((r) => r.classList.contains('is-current'));
   assert.ok(curRow, '当前那一局所在的槽应标成「正在打」');
   const cont = curRow!.querySelector<HTMLButtonElement>('[data-act="slot-continue"]');
   assert.ok(cont, '正在打的那一槽也要能「继续」回来');
   assert.equal(cont!.disabled, false);
 
-  // 点「继续」= 原地撤层回到棋盘，不弹开局面板、不换局
+  // 点「继续」= 收起弹窗和首页回到棋盘，不弹开局面板、不换局
   const tiles = doc.querySelectorAll('.tile').length;
   cont!.click();
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(doc.querySelector('.title-screen'), null, '继续之后首页应该收起');
-  assert.equal(doc.querySelector('.slots-mask'), null, '继续不该弹槽面板');
+  assert.equal(doc.querySelector('.slots-mask'), null, '继续之后槽弹窗收起');
   assert.equal(doc.querySelector('.start-panel'), null, '继续不该弹开局面板');
   assert.equal(doc.querySelectorAll('.tile').length, tiles, '继续应该回到原来那一局，而不是新开一张图');
 });
@@ -8132,7 +8135,7 @@ check('动效设置：默认随系统变化，手动选择正常或减少后以�
   }
 });
 
-check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写入失败可重试', () => {
+await checkAsync('肉鸽：倒数第二关只推进进度，最后一关结算一次，写入失败可重试', async () => {
   const first = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {
     const run = newRun(84, { allowRestart: true });
     run.node = SLICE_STAGES.length - 2;
@@ -8140,9 +8143,13 @@ check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写�
     localStorage.setItem(RUN_KEY, JSON.stringify(run));
     localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...emptyProfile(), runs: 1 }));
   });
-  const startAndEvacuate = (w: typeof first) => {
-    w.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
-    w.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="start"]')!.click();
+  const startAndEvacuate = async (w: typeof first) => {
+    // 2026-12-21：首页不再有「远征搜掠」按钮——统一从「开始对局」进入选择模式里的远征页签
+    w.document.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="start"], .rogue-panel [data-act="start"]')!.click();
     const debug = (w as unknown as {
       __rogueTest: {
         state(): GameState;
@@ -8169,7 +8176,7 @@ check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写�
 
   let nextSave: string;
   try {
-    startAndEvacuate(first);
+    await startAndEvacuate(first);
     const between = loadRogueProgress(first.localStorage);
     assert.equal(between.run?.node, SLICE_STAGES.length - 1);
     assert.equal(between.run?.keys, 2);
@@ -8190,11 +8197,11 @@ check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写�
       if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');
       originalSetItem.call(this, key, value);
     };
-    const debug = startAndEvacuate(last);
+    const debug = await startAndEvacuate(last);
     const finalGold = debug.run().run.gold;
     assert.equal(last.localStorage.getItem(ROGUE_PROGRESS_KEY), nextSave, '保存失败时仓库和存档一起保留');
     last.Storage.prototype.setItem = originalSetItem;
-    last.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="next"]')!.click();
+    last.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="next"], .rogue-panel [data-act="next"]')!.click();
 
     const complete = loadRogueProgress(last.localStorage);
     assert.equal(complete.run, null);
@@ -8203,8 +8210,14 @@ check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写�
     assert.equal(complete.profile.clears, 1);
     assert.equal(complete.profile.bestStage, SLICE_STAGES.length);
 
-    last.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
-    assert.equal(last.document.querySelector('.rogue-panel [data-act="new"]'), null);
+    // 结算后重新看远征面板（首页已无远征入口：从「开始对局」→「远征」进）
+    if (!last.document.querySelector('.start-panel')) {
+      last.document.querySelector<HTMLElement>('[data-title="new"]')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    last.document.querySelector<HTMLButtonElement>('.start-panel [data-tab="expedition"]')?.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(last.document.querySelector('[data-act="new"]'), null);
     const taken = withdrawProfile(complete.profile);
     assert.equal(taken.gold, complete.profile.gold);
     assert.equal(taken.keys, complete.profile.keys);
@@ -8222,7 +8235,7 @@ check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写�
   }
 });
 
-check('肉鸽：已提前入库的旧档结束时保留原仓库余额', () => {
+await checkAsync('肉鸽：已提前入库的旧档结束时保留原仓库余额', async () => {
   const profile = { ...emptyProfile(), gold: 150, keys: 2, clears: 1, runs: 1 };
   const w = bootWith(undefined, '?home=1', ({ localStorage }) => {
     const run = { ...newRun(86, { allowRestart: true }), gold: 300, keys: 2, archived: true };
@@ -8230,15 +8243,19 @@ check('肉鸽：已提前入库的旧档结束时保留原仓库余额', () => {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   });
   try {
-    w.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
-    w.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="abandon"]')!.click();
+    // 2026-12-21：首页没有远征按钮了——从「开始对局」→「远征」页签进
+    w.document.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="abandon"], .rogue-panel [data-act="abandon"]')!.click();
     assert.deepEqual(loadRogueProgress(w.localStorage), { profile, run: null });
   } finally {
     w.close();
   }
 });
 
-check('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉鸽', () => {
+await checkAsync('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉鸽', async () => {
   const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, firstSide: 'A' }, 46);
   const run = { ...newRun(85, { allowRestart: true }), gold: 250, keys: 3 };
   const profile = { ...emptyProfile(), runs: 1 };
@@ -8247,8 +8264,14 @@ check('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉�
     localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   });
   try {
-    w.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
-    w.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="close"]')!.click();
+    // 2026-12-21：首页没有远征按钮了——从「开始对局」→「远征」页签进
+    w.document.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    // 嵌入模式下「关闭」是「取消」（cancel-expedition），关掉开局面板再走
+    w.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="cancel-expedition"], .rogue-panel [data-act="close"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
     const debug = (w as unknown as {
       __rogueTest: { state(): GameState; act(action: { type: 'SURRENDER' }): boolean };
     }).__rogueTest;
@@ -10666,7 +10689,6 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
       saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
@@ -13127,9 +13149,11 @@ check('无双引导：击杀与进化点亮清单，回首页清理入口', () =
     const d = w.document;
     const debug = (w as unknown as { __rogueTest: { state(): GameState; act(a: unknown): boolean } }).__rogueTest;
     assert.equal(d.querySelector('#mode-guide-card'), null);
-    // 2026-12-21 用户：首页不再有「继续上一局」按钮——点首页槽列表里「正在打」那一槽的「继续」
+    // 2026-12-21 用户：点首页「存档槽」按钮打开弹窗，点「正在打」那一槽的「继续」
     const home = d.querySelector<HTMLElement>('.title-screen')!;
-    const curRow = [...home.querySelectorAll<HTMLElement>('.title-slots .slot-row')].find((r) => r.classList.contains('is-current'))!;
+    home.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+    const slotsPanel = d.querySelector<HTMLElement>('.slots-mask')!;
+    const curRow = [...slotsPanel.querySelectorAll<HTMLElement>('.slot-row')].find((r) => r.classList.contains('is-current'))!;
     curRow.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
     const card = d.querySelector('#mode-guide-card')!;
     assert.match(card.textContent!, /第 1\/5 波/);
@@ -15811,7 +15835,7 @@ check('首页更多：编辑器保留首页，导入与复盘入口仍能到达'
     const host = doc.createElement('div');
     let invoked = '';
     const close = openTitle(host, {
-      hasSave: true, version: 'test', saveVersion: 10, onNew() {}, onContinue() {}, onRogue() {}, onTutorial() {}, onOnline() {}, onManual() {},
+      hasSave: true, version: 'test', saveVersion: 10, onNew() {}, onContinue() {}, onTutorial() {}, onOnline() {}, onManual() {},
       onEditor() { invoked = 'editor'; }, onImport() { invoked = 'import'; }, onReplay() { invoked = 'replay'; },
     });
     try {
@@ -15844,12 +15868,14 @@ await checkAsync('首页续局：存档槽直接铺在首页主按钮列下面�
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
-    // 2026-12-21 用户：首页不再有「继续上一局」按钮，存档槽直接放在主按钮列下方
+    // 2026-12-21 用户：首页不直接铺槽列表，主菜单有「存档槽」按钮，点开弹窗
     assert.equal(home.querySelector('[data-title="continue"]'), null, '首页不该再有「继续上一局」按钮');
     assert.equal(home.querySelector('[data-title="ui-layout"]'), null);
     assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), JSON.stringify(st));
-    const slots = home.querySelector<HTMLElement>('.title-slots')!;
-    assert.ok(slots, '首页主按钮列下方应有存档槽');
+    assert.equal(home.querySelector('.title-slots'), null, '存档槽不占首页区域');
+    home.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+    const slots = fresh.document.querySelector<HTMLElement>('.slots-mask')!;
+    assert.ok(slots, '点「存档槽」按钮应打开槽弹窗');
     assert.equal(slots.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
     const cont = slots.querySelector<HTMLButtonElement>('[data-slot="0"] [data-act="slot-continue"]')!;
     assert.ok(cont, '有对局的槽要能点「继续」');
@@ -15877,15 +15903,13 @@ await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前�
       for (let i = 0; i < 40 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
       assert.ok(fn(), '等待条件超时');
     };
-    // 从设置弹窗「存档槽」进去（此时首页还挂着嵌版槽列表，弹窗是另一份——断言都限定在 .slots-mask 里）
-    click('[data-act="settings"]');
-    click('[data-act="save-slots"]');
+    // 从首页「存档槽」按钮进去（2026-12-21：入口是首页的按钮，点开是弹窗，不占首页）
+    assert.equal(d.querySelector('.title-slots'), null);
+    click('[data-title="slots"]');
     const panel = () => d.querySelector<HTMLElement>('.slots-mask');
-    assert.ok(panel(), '设置里的「存档槽」应打开槽面板');
+    assert.ok(panel(), '首页「存档槽」按钮应打开槽弹窗');
     assert.equal(panel()!.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
     assert.ok(panel()!.querySelector('[data-slot="0"].is-current'), '当前那一局在 0 号自动存档里');
-    // 首页也嵌着同一份槽列表（2026-12-21 用户：存档槽直接放首页）
-    assert.ok(d.querySelector('.title-slots .slot-row[data-slot="0"]'), '首页槽列表也有 0 号自动存档');
 
     // 把当前这一局存进槽 2：localStorage 多出槽 2，弹窗里立刻变成「已存」（出现导出入口）
     const dialog = panel()!;
@@ -15931,12 +15955,11 @@ await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前�
     other.tiles[0]!.terrain = 'hill';
     fresh.localStorage.setItem(`${MATCH_KEY}:slot:3`, JSON.stringify(other));
     fresh.document.querySelector<HTMLElement>('.slots-mask [data-act="slot-close"]')?.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
-    // 弹窗已关，但槽 3 是测试直接写进 localStorage 的（不是通过面板存的）：嵌版槽列表不会自己知道。
-    // 重建一次首页（重新挂槽列表）再点槽 3 的「继续」——这同时验证了「切槽走首页入口」这条路。
-    click('[data-act="settings"]');
-    click('[data-act="new-game"]');
-    await waitFor(() => !!d.querySelector('.title-slots [data-slot="3"] [data-act="slot-continue"]'));
-    d.querySelector<HTMLElement>('.title-slots [data-slot="3"] [data-act="slot-continue"]')!.dispatchEvent(
+    // 弹窗已关；槽 3 是测试直接写进 localStorage 的（不是通过面板存的）：再点首页「存档槽」按钮打开弹窗，
+    // 弹窗每次打开都重新读槽列表，能看到槽 3
+    click('[data-title="slots"]');
+    await waitFor(() => !!d.querySelector('.slots-mask [data-slot="3"] [data-act="slot-continue"]'));
+    d.querySelector<HTMLElement>('.slots-mask [data-slot="3"] [data-act="slot-continue"]')!.dispatchEvent(
       new fresh.MouseEvent('click', { bubbles: true }),
     );
     await waitFor(() => !d.querySelector('.title-screen'));
@@ -15962,8 +15985,9 @@ await checkAsync('旧存档迁移：旧单槽（warchess:match:v1）挪到槽 1 
     assert.equal(readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:1`)?.seed, st.seed, '旧存档坐进槽 1');
     assert.equal(JSON.parse(w.localStorage.getItem('warchess:slots:v1')!).current, 1, '当前槽指向槽 1');
     assert.ok(d.querySelector('.title-screen'), '有存档时先停在首页');
-    // 首页槽列表里槽 1 标着「正在打」，点它的「继续」接回那一局
-    const row1 = d.querySelector<HTMLElement>('.title-slots [data-slot="1"]')!;
+    // 点首页「存档槽」按钮，槽 1 标着「正在打」，点它的「继续」接回那一局
+    d.querySelector<HTMLElement>('.title-screen [data-title="slots"]')!.click();
+    const row1 = d.querySelector<HTMLElement>('.slots-mask [data-slot="1"]')!;
     assert.ok(row1?.classList.contains('is-current'), '槽 1 应是当前槽');
     row1.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
     await new Promise((r) => setTimeout(r, 30));
@@ -15990,7 +16014,8 @@ await checkAsync('续局视角：同一存档还原档位和地图中心，首�
     Object.defineProperties(board, { offsetWidth: { value: 800 }, offsetHeight: { value: 800 } });
     fresh.dispatchEvent(new fresh.Event('pagehide'));
     assert.equal(fresh.localStorage.getItem(key), JSON.stringify(savedCamera));
-    document.querySelector<HTMLButtonElement>('.title-slots [data-slot="0"] [data-act="slot-continue"]')!.click();
+    document.querySelector<HTMLButtonElement>('.title-screen [data-title="slots"]')!.click();
+    document.querySelector<HTMLButtonElement>('.slots-mask [data-slot="0"] [data-act="slot-continue"]')!.click();
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(document.querySelector('[data-ref="zoom-fit"]')?.textContent, '2×');
     assert.ok(Math.abs(scroll.scrollLeft - 296) < 1);
@@ -16013,7 +16038,8 @@ check('续局视角：旧对局或已移除棋盘的记录不会影响续局', (
       fresh.localStorage.setItem(`${MATCH_KEY}:slot:0:camera`, JSON.stringify({
         ...camera, w: st.w, h: st.h, zoom: 3, x: 0.7, y: 0.8,
       }));
-      fresh.document.querySelector<HTMLButtonElement>('.title-slots [data-slot="0"] [data-act="slot-continue"]')!.click();
+      fresh.document.querySelector<HTMLButtonElement>('.title-screen [data-title="slots"]')!.click();
+      fresh.document.querySelector<HTMLButtonElement>('.slots-mask [data-slot="0"] [data-act="slot-continue"]')!.click();
       assert.ok(fresh.document.querySelector('#board:not(.zoomed)'));
       assert.equal(fresh.document.querySelectorAll('.tile').length, 12 * 12);
     } finally {
@@ -16034,8 +16060,9 @@ check('首页续局：大地图浓雾存档不渲染独立概览卡，直接由�
   try {
     const home = fresh.document.querySelector('.title-screen')!;
     assert.equal(home.querySelector('.title-resume-dock'), null);
-    // 2026-12-21：首页直接是槽列表，点槽 0 的「继续」
-    const btn = home.querySelector<HTMLButtonElement>('.title-slots [data-slot="0"] [data-act="slot-continue"]')!;
+    // 2026-12-21：首页「存档槽」按钮打开弹窗，点槽 0 的「继续」
+    home.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+    const btn = fresh.document.querySelector<HTMLButtonElement>('.slots-mask [data-slot="0"] [data-act="slot-continue"]')!;
     assert.ok(btn && !btn.hidden && !btn.disabled);
     btn.click();
     assert.equal(fresh.document.querySelector('.title-screen'), null);
@@ -16092,7 +16119,7 @@ check('布局工具：已统一收敛至 refined 现代布局，保留深浅色�
   }
 });
 
-check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', () => {
+await checkAsync('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', async () => {
   /*
    * 2026-11-21 新增。这件事在规则层测不出来——按钮是 main.ts 现挂的 DOM，
    * 所以只能把整页跑起来点一遍：
@@ -16105,18 +16132,22 @@ check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', (
     d.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     d.querySelector<HTMLElement>('[data-act="new-game"]')!.click();
   };
-  const intoStage = (w: ReturnType<typeof bootWith>, hard: boolean): Document => {
+  const intoStage = async (w: ReturnType<typeof bootWith>, hard: boolean): Promise<Document> => {
     const d = w.document;
     openTitle(d);
     w.localStorage.setItem(RUN_KEY, JSON.stringify(newRun(87, { allowRestart: !hard })));
-    d.querySelector<HTMLElement>('[data-title="rogue"]')!.click();
+    // 2026-12-21：首页没有远征入口了——从「开始对局」→「远征」页签进
+    d.querySelector<HTMLElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    d.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
     d.querySelector<HTMLElement>('[data-act="start"]')!.click();
     return d;
   };
 
   const w = bootWith(undefined);
   try {
-    const d = intoStage(w, false);
+    const d = await intoStage(w, false);
     const restart = (): HTMLElement | null => d.querySelector('[data-rogue-restart]');
     assert.ok(d.querySelector('#rogue-hud'), '肉鸽常驻入口应该在');
     assert.ok(restart(), '进了关卡就该有「重开本关」');
@@ -16135,7 +16166,7 @@ check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', (
   // 硬核局：开局选「不允许重开」，这颗按钮根本不该出现
   const hard = bootWith(undefined);
   try {
-    const d = intoStage(hard, true);
+    const d = await intoStage(hard, true);
     assert.ok(d.querySelector('#rogue-hud'), '硬核局照样能进关卡');
     assert.equal(d.querySelector('[data-rogue-restart]'), null, '不允许重开就没有这颗按钮');
   } finally {
@@ -16542,15 +16573,23 @@ function extractWindow(profile = emptyProfile(), raw?: string) {
     assert.ok(el, selector);
     el.click();
   };
-  const act = (name: string) => click(`.rogue-panel [data-act="${name}"]`);
+  // 2026-12-21：开始对局里的远征是嵌在开局面板里的（.rogue-embed，不是弹窗 .rogue-panel）
+  const act = (name: string) => click(`.rogue-panel [data-act="${name}"], .rogue-embed [data-act="${name}"]`);
   const tab = (id: string) => click(`[data-rogue-tab="${id}"]`);
   const saved = () => loadRogueProgress(w.localStorage);
   const debug = (w as unknown as { __rogueTest: {
     state(): GameState; run(): unknown; clearFoes(): number; act(action: unknown): boolean;
   } }).__rogueTest;
-  assert.equal(w.document.querySelector('[data-title="rogue"] span')?.textContent, '远征搜掠');
-  click('[data-title="rogue"]');
-  return { w, click, act, tab, saved, debug };
+  // 点「开始对局」再切远征页签（首页没有远征入口了，2026-12-21）
+  const rawClick = click;
+  const start = async () => {
+    rawClick('[data-title="new"]');
+    await new Promise((r) => setTimeout(r, 30));
+    rawClick('.start-panel [data-tab="expedition"]');
+    await new Promise((r) => setTimeout(r, 30));
+  };
+  // 兼容：默认「第一次点击」自动先走 start()（原始 click 的元素查询仍然可用）
+  return { w, click, act, tab, saved, debug, start };
 }
 
 async function openEmbeddedBase(raw?: string) {
@@ -16564,7 +16603,7 @@ async function openEmbeddedBase(raw?: string) {
     el.click();
   };
   try {
-    assert.ok(w.document.querySelector('.title-actions [data-title="rogue"]'));
+    assert.equal(w.document.querySelector('.title-actions [data-title="rogue"]'), null, '首页不再有远征入口');
     click('[data-title="new"]');
     await wait(40);
     click('.start-panel [data-tab="expedition"]');
@@ -16647,8 +16686,9 @@ await checkAsync('嵌入的远征营地拒绝覆盖其他页面的进度，取�
   } finally { w.close(); }
 });
 
-check('远征引导：营地首访提示仅在出勤页显示，关闭后仍可翻阅四步说明', () => {
-  const { w, click, act, tab } = extractWindow();
+await checkAsync('远征引导：营地首访提示仅在出勤页显示，关闭后仍可翻阅四步说明', async () => {
+  const { w, click, act, tab , start } = extractWindow();
+  await start();
   try {
     const d = w.document;
     assert.equal(d.querySelectorAll('.mode-guide-banner li').length, 4);
@@ -16677,8 +16717,9 @@ check('远征引导：营地首访提示仅在出勤页显示，关闭后仍可�
   } finally { w.close(); }
 });
 
-check('远征引导：踩箱与撤离实时更新，收起时保留按钮，关闭后可从顶栏重看', () => {
-  const { w, click, act, debug } = extractWindow();
+await checkAsync('远征引导：踩箱与撤离实时更新，收起时保留按钮，关闭后可从顶栏重看', async () => {
+  const { w, click, act, debug , start } = extractWindow();
+  await start();
   try {
     act('zone-start');
     const d = w.document;
@@ -16713,9 +16754,10 @@ check('远征引导：踩箱与撤离实时更新，收起时保留按钮，关�
   } finally { w.close(); }
 });
 
-check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重开，清除残局后可再次出勤', () => {
+await checkAsync('搜打撤：基地、档案、编队、顶栏均可二次确认完全重开，清除残局后可再次出勤', async () => {
   for (const entry of ['base', 'archive', 'playing', 'hud']) {
-    const { w, click, tab, act, saved, debug } = extractWindow({ ...emptyProfile(), gold: 800, stash: ['mail'] });
+    const { w, click, tab, act, saved, debug , start } = extractWindow({ ...emptyProfile(), gold: 800, stash: ['mail'] });
+    await start();
     try {
       w.confirm = () => { throw new Error('完全重开不能依赖 confirm'); };
       if (entry === 'archive') tab('archive');
@@ -16726,7 +16768,7 @@ check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重�
       }
       const before = saved();
       const button = w.document.querySelector<HTMLButtonElement>(entry === 'hud' ? '#rogue-strip [data-act="hard-reset"]' :
-        entry === 'archive' ? '[data-act="reset-profile"]' : '.rogue-panel [data-act="hard-reset"]')!;
+        entry === 'archive' ? '[data-act="reset-profile"]' : '.rogue-embed [data-act="hard-reset"], .rogue-panel [data-act="hard-reset"]')!;
       if (entry === 'base') {
         const original = w.setTimeout;
         let expire: (() => void) | undefined;
@@ -16750,7 +16792,7 @@ check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重�
       assert.equal(debug.run(), null);
       assert.equal(debug.state().config.extractZoneId, undefined);
       assert.equal(w.document.querySelector('#rogue-strip'), null);
-      assert.equal(w.document.querySelectorAll('.rogue-panel').length, 1);
+      assert.equal(w.document.querySelectorAll('.rogue-panel, .rogue-embed').length, 1);
       assert.match(w.document.querySelector('.rogue-base')!.textContent!, /免费起步小队/);
       if (entry === 'playing' || entry === 'hud') assert.equal(w.localStorage.getItem(MATCH_KEY), null);
       act('zone-start');
@@ -16759,8 +16801,9 @@ check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重�
   }
 });
 
-check('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', () => {
-  const { w, click, act, debug } = extractWindow();
+await checkAsync('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', async () => {
+  const { w, click, act, debug , start } = extractWindow();
+  await start();
   try {
     act('zone-start');
     const state = debug.state();
@@ -16795,8 +16838,9 @@ check('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', (
   } finally { w.close(); }
 });
 
-check('单位侧栏页签：详情 ↔ 背包/装备（默认详情；切单位复位；选中才有页签）', () => {
-  const { w, click, act, debug } = extractWindow();
+await checkAsync('单位侧栏页签：详情 ↔ 背包/装备（默认详情；切单位复位；选中才有页签）', async () => {
+  const { w, click, act, debug , start } = extractWindow();
+  await start();
   try {
     act('zone-start');
     const d = w.document;
@@ -16825,8 +16869,9 @@ check('单位侧栏页签：详情 ↔ 背包/装备（默认详情；切单位�
   } finally { w.close(); }
 });
 
-check('远征营地：图鉴双筛、已收录属性和兵营首位排序', () => {
-  const { w, click, tab, saved, act } = extractWindow({ ...emptyProfile(), gold: 2000, stash: ['sword'] });
+await checkAsync('远征营地：图鉴双筛、已收录属性和兵营首位排序', async () => {
+  const { w, click, tab, saved, act , start } = extractWindow({ ...emptyProfile(), gold: 2000, stash: ['sword'] });
+  await start();
   try {
     const d = w.document;
     tab('codex');
@@ -16853,42 +16898,59 @@ check('远征营地：图鉴双筛、已收录属性和兵营首位排序', () =
   } finally { w.close(); }
 });
 
-check('远征营地：扩展开关、E6战区解锁、英雄一次性招募与方案B关包锁定', () => {
-  const { w, click, tab, act, saved, debug } = extractWindow({
+await checkAsync('远征营地：扩展开关、E6战区解锁、英雄一次性招募与方案B关包锁定', async () => {
+  const { w, click, tab, act, saved, debug , start } = extractWindow({
     ...emptyProfile(), gold: 3000, permits: ['permit:phoenix'],
   });
+  await start();
   try {
     const d = w.document;
+    // 嵌入模式下没有 packs 页签：扩展在开局面板的「扩展配置」页（tab('packs') 会找不到按钮）
+    const openPacks = async () => {
+      if (d.querySelector('[data-rogue-tab="packs"]')) { tab('packs'); return; }
+      // open-packs 按钮在出勤页（deploy）里：不在就切回去
+      if (!d.querySelector('.rogue-embed [data-act="open-packs"]')) tab('deploy');
+      click('.rogue-embed [data-act="open-packs"]');
+      await new Promise((r) => setTimeout(r, 30));
+      click('[data-pack-scope="expedition"]');
+    };
+    const backToDeploy = async () => {
+      if (d.querySelector('.start-panel [data-tab="expedition"]')) {
+        click('.start-panel [data-tab="expedition"]');
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      tab('deploy');
+    };
     assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
-    tab('packs');
+    await openPacks();
     click('[data-act="toggle-pack"][data-id="fantasy"]');
     click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
     assert.deepEqual(saved().profile.expansions, ['fantasy', 'pack-contemporary']);
-    tab('deploy');
+    await backToDeploy();
     assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
     click('[data-zone-id="zone-e6"]');
     assert.equal(saved().profile.selectedZoneId, 'zone-e6');
     tab('stash');
-    assert.match(d.querySelector('.rogue-panel')!.textContent!, /消耗许可招募英雄/);
+    assert.match(d.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /消耗许可招募英雄/);
     act('unlock');
     assert.equal(saved().profile.barracks.length, 1);
     assert.equal(saved().profile.barracks[0].type, 'phoenix');
     assert.equal(saved().profile.unlockedUnits.includes('phoenix'), false);
     // 方案 B：关闭奇想与信息化后保留英雄并锁定出勤，E6 回退 E5
-    tab('packs');
+    await openPacks();
     click('[data-act="toggle-pack"][data-id="fantasy"]');
     click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
     assert.deepEqual(saved().profile.expansions, []);
     assert.equal(saved().profile.selectedZoneId, 'zone-e5');
-    tab('deploy');
+    await backToDeploy();
     assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
     assert.match(d.querySelector('.rb-lock-note')!.textContent!, /需重新启用【奇想】/);
     assert.ok(d.querySelector('[data-deploy]:disabled'));
     assert.ok(d.querySelector('[data-act="zone-start"]:disabled'));
     // 重新启用奇想后可正常带英雄出勤，对局生效 fantasy 扩展
-    tab('packs');
+    await openPacks();
     click('[data-act="toggle-pack"][data-id="fantasy"]');
-    tab('deploy');
+    await backToDeploy();
     click('[data-deploy]');
     act('zone-start');
     assert.deepEqual([...(debug.state().config.expansionIds ?? [])], ['fantasy']);
@@ -16896,12 +16958,13 @@ check('远征营地：扩展开关、E6战区解锁、英雄一次性招募与�
   } finally { w.close(); }
 });
 
-check('远征营地：二期修真境界展示、聚变前置级联解锁E8与专属图鉴扩容', () => {
-  const { w, click, tab, saved } = extractWindow({
+await checkAsync('远征营地：二期修真境界展示、聚变前置级联解锁E8与专属图鉴扩容', async () => {
+  const { w, click, tab, saved , start } = extractWindow({
     ...emptyProfile(), gold: 3000,
     expansions: ['cultivation'],
     unlockedUnits: ['militia', 'archer', 'ge', 'scout', 'sword-cultivator'],
   });
+  await start();
   try {
     const d = w.document;
     tab('codex');
@@ -16910,9 +16973,12 @@ check('远征营地：二期修真境界展示、聚变前置级联解锁E8与�
     click('[data-act="recruit"][data-id="sword-cultivator"]');
     tab('deploy');
     assert.match(d.querySelector('.rb-squad')!.textContent!, /剑修.*凡人/s);
-    tab('packs');
+    // 嵌入模式下扩展在开局面板「扩展配置」页（没有 packs 页签）
+    if (d.querySelector('[data-rogue-tab="packs"]')) tab('packs');
+    else { click('.rogue-embed [data-act="open-packs"]'); await new Promise((r) => setTimeout(r, 30)); click('[data-pack-scope="expedition"]'); }
     click('[data-act="toggle-pack"][data-id="armor-era8"]');
     assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']);
+    if (d.querySelector('.start-panel [data-tab="expedition"]')) { click('.start-panel [data-tab="expedition"]'); await new Promise((r) => setTimeout(r, 30)); }
     tab('deploy');
     assert.equal(d.querySelectorAll('[data-zone-id]').length, 8);
     click('[data-zone-id="zone-e8"]');
@@ -16922,15 +16988,19 @@ check('远征营地：二期修真境界展示、聚变前置级联解锁E8与�
   } finally { w.close(); }
 });
 
-check('搜打撤：五页签原位切换、选区、解锁、招募与双向配装', () => {
-  const { w, click, tab, act, saved } = extractWindow({
+await checkAsync('搜打撤：五页签原位切换、选区、解锁、招募与双向配装', async () => {
+  const { w, click, tab, act, saved , start } = extractWindow({
     ...emptyProfile(), gold: 2000, permits: ['permit:knight'], stash: ['sword', 'leather'],
   });
+  await start();
   try {
-    const panel = w.document.querySelector('.rogue-panel');
+    // 弹窗版 .rogue-panel、嵌入版 .rogue-embed-inner（都带 aria-label="远征营地"）
+    const panel = w.document.querySelector('.rogue-panel, .rogue-embed-inner');
     assert.equal(panel?.getAttribute('aria-label'), '远征营地');
-    assert.match(panel!.querySelector('h2')!.textContent!, /远征营地/);
-    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 6);
+    // 嵌入版把「远征营地」标题去掉（顶栏已有「远征搜掠」），只有弹窗版才有 h2
+    if (panel!.classList.contains('rogue-panel')) assert.match(panel!.querySelector('h2')!.textContent!, /远征营地/);
+    // 弹窗版 6 个页签（含「扩展配置」）；嵌入版把扩展配置挪进开局面板的「扩展配置」页，只剩 5 个页签
+    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 5);
     assert.doesNotMatch(panel!.textContent!, /经典九关|新开一局/);
     assert.equal(panel?.querySelectorAll('[data-zone-id]').length, 5);
     click('[data-zone-id="zone-e5"]');
@@ -16978,16 +17048,17 @@ check('搜打撤：五页签原位切换、选区、解锁、招募与双向配�
     assert.notEqual(saved().profile.contracts[0].id, beforeId);
     assert.ok(!saved().profile.contracts[0].accepted);
     tab('archive');
-    assert.equal(panel, w.document.querySelector('.rogue-panel'));
+    assert.equal(panel, w.document.querySelector('.rogue-panel, .rogue-embed-inner'));
   } finally { w.close(); }
 });
 
-check('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', () => {
-  const { w, tab, act, saved, click } = extractWindow({ ...emptyProfile(), gold: 600 });
+await checkAsync('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', async () => {
+  const { w, tab, act, saved, click , start } = extractWindow({ ...emptyProfile(), gold: 600 });
+  await start();
   try {
     tab('archive');
     act('export');
-    const box = w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!;
+    const box = w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea, .rogue-embed textarea')!;
     const code = box.value;
     assert.match(code, /^WRE2:/);
     box.value = code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
@@ -16996,7 +17067,7 @@ check('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', ()
     tab('deploy');
     click('[data-zone-id="zone-e3"]');
     tab('archive');
-    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!.value = code;
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea, .rogue-embed textarea')!.value = code;
     act('import');
     assert.equal(saved().profile.selectedZoneId, 'zone-e1');
     tab('archive');
@@ -17005,8 +17076,9 @@ check('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', ()
   } finally { w.close(); }
 });
 
-check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤离回基地', () => {
+await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤离回基地', async () => {
   const first = extractWindow({ ...emptyProfile(), keys: 2 });
+  await first.start();
   let raw: string;
   try {
     first.tab('contracts');
@@ -17039,7 +17111,8 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
   } finally { first.w.close(); }
 
-  const { w, debug, saved, act, click, tab } = extractWindow(emptyProfile(), raw);
+  const { w, debug, saved, act, click, tab , start } = extractWindow(emptyProfile(), raw);
+  await start();
   try {
     const s = debug.state();
     assert.equal(s.picked, undefined, '箱子不再记 picked 账');
@@ -17055,7 +17128,7 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     assert.equal(saved().run, null);
     assert.equal(saved().profile.barracks.length, 3);
     assert.equal(saved().profile.extracts, 1);
-    assert.match(w.document.querySelector('.rogue-panel')!.textContent!, /本趟经验 \+12.*Lv\.0 → Lv\.1/s);
+    assert.match(w.document.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /本趟经验 \+12.*Lv\.0 → Lv\.1/s);
     act('next');
     assert.ok(w.document.querySelector('[data-act="zone-start"]'));
     assert.equal(w.document.querySelector('[data-rogue-evac]'), null);
@@ -17068,8 +17141,9 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
 });
 
 
-check('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重开', () => {
+await checkAsync('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重开', async () => {
   const source = extractWindow();
+  await source.start();
   let code: string;
   let seed: number;
   try {
@@ -17077,10 +17151,11 @@ check('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重�
     seed = source.debug.state().seed;
     code = exportRogueCode(source.saved());
   } finally { source.w.close(); }
-  const { w, act, tab, click, debug } = extractWindow();
+  const { w, act, tab, click, debug , start } = extractWindow();
+  await start();
   try {
     tab('archive');
-    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!.value = code;
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea, .rogue-embed textarea')!.value = code;
     act('import');
     const board = debug.state();
     assert.equal(board.seed, seed);
@@ -17092,13 +17167,14 @@ check('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重�
   } finally { w.close(); }
 });
 
-check('远征调序后留守者原位保留，战中刷新、撤离回营与再次加载均保序', () => {
+await checkAsync('远征调序后留守者原位保留，战中刷新、撤离回营与再次加载均保序', async () => {
   const first = extractWindow({ ...emptyProfile(), barracks: ['militia', 'militia', 'archer'].map((t, i) => createBarracksUnit(t, i + 1)) });
+  await first.start();
   let raw: string;
   try {
     first.tab('contracts');
     assert.equal(first.w.document.querySelectorAll('[data-act="refresh-contract"]:disabled').length, 3);
-    assert.match(first.w.document.querySelector('.rogue-panel')!.textContent!, /金币不足/);
+    assert.match(first.w.document.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /金币不足/);
     first.tab('deploy');
     first.act('move-down');
     first.click('[data-deploy="u_0001"]');
@@ -17107,6 +17183,7 @@ check('远征调序后留守者原位保留，战中刷新、撤离回营与再�
     raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
   } finally { first.w.close(); }
   const second = extractWindow(emptyProfile(), raw);
+  await second.start();
   try {
     second.debug.state().turn = 4;
     second.debug.clearFoes();
@@ -17117,14 +17194,16 @@ check('远征调序后留守者原位保留，战中刷新、撤离回营与再�
     raw = second.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
   } finally { second.w.close(); }
   const third = extractWindow(emptyProfile(), raw);
+  await third.start();
   try {
     assert.match(third.w.document.querySelector('.rb-squad')!.textContent!, /R-0002.*R-0001.*R-0003/s);
   } finally { third.w.close(); }
 });
 
-check('搜打撤：全员治疗扣款并保留未出勤个体', () => {
+await checkAsync('搜打撤：全员治疗扣款并保留未出勤个体', async () => {
   const profile = { ...emptyProfile(), gold: 200, barracks: [1, 2].map(n => ({ ...createBarracksUnit('militia', n), hp: 1 })) };
-  const { w, act, click, saved } = extractWindow(profile);
+  const { w, act, click, saved , start } = extractWindow(profile);
+  await start();
   try {
     act('heal-all');
     assert.ok(saved().profile.gold < profile.gold);
@@ -17136,10 +17215,11 @@ check('搜打撤：全员治疗扣款并保留未出勤个体', () => {
   } finally { w.close(); }
 });
 
-check('搜打撤：仓库按类别筛选保留原物品索引，重复许可可出售', () => {
-  const { w, tab, click, act, saved } = extractWindow({
+await checkAsync('搜打撤：仓库按类别筛选保留原物品索引，重复许可可出售', async () => {
+  const { w, tab, click, act, saved , start } = extractWindow({
     ...emptyProfile(), stash: ['sword', 'leather', 'ration', 'war_banner'], permits: ['permit:militia'],
   });
+  await start();
   try {
     tab('stash');
     const best = w.document.querySelector('.rb-grid .rb-card')!;
@@ -17156,11 +17236,12 @@ check('搜打撤：仓库按类别筛选保留原物品索引，重复许可可�
   } finally { w.close(); }
 });
 
-check('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，单位卡显示三格', () => {
+await checkAsync('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，单位卡显示三格', async () => {
   const contracts = generateInitialContracts(3);
   contracts[0].accepted = true;
   const veteran = { ...createBarracksUnit('militia', 7), exp: 12, gear: ['sword', 'leather', 'ration'] };
-  const { w, click, act, saved, debug } = extractWindow({ ...emptyProfile(), contracts, barracks: [veteran] });
+  const { w, click, act, saved, debug , start } = extractWindow({ ...emptyProfile(), contracts, barracks: [veteran] });
+  await start();
   try {
     assert.ok(w.document.querySelector('[data-act="zone-start"]:disabled'));
     click('[data-slot="2"]');
@@ -17188,9 +17269,10 @@ check('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，�
   } finally { w.close(); }
 });
 
-check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', () => {
+await checkAsync('搜打撤：撤离入库多余装备，卖出一次后不重复记账', async () => {
   const unit = { ...createBarracksUnit('archer', 4), gear: ['sword', 'spear', null] };
-  const { w, act, saved, click, debug } = extractWindow({ ...emptyProfile(), barracks: [unit] });
+  const { w, act, saved, click, debug , start } = extractWindow({ ...emptyProfile(), barracks: [unit] });
+  await start();
   try {
     act('zone-start');
     debug.state().turn = 5;
@@ -17217,8 +17299,9 @@ check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', (
   } finally { w.close(); }
 });
 
-check('搜打撤：战败不带回装备和经验，阵亡编号留在纪念墙', () => {
-  const { w, act, tab, saved, debug } = extractWindow();
+await checkAsync('搜打撤：战败不带回装备和经验，阵亡编号留在纪念墙', async () => {
+  const { w, act, tab, saved, debug , start } = extractWindow();
+  await start();
   try {
     act('zone-start');
     assert.ok(debug.act({ type: 'SURRENDER' }));
@@ -17227,12 +17310,13 @@ check('搜打撤：战败不带回装备和经验，阵亡编号留在纪念墙'
     assert.equal(saved().profile.gold, 0);
     act('next');
     tab('archive');
-    assert.match(w.document.querySelector('.rogue-panel')!.textContent!, /纪念墙.*R-0001/s);
+    assert.match(w.document.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /纪念墙.*R-0001/s);
   } finally { w.close(); }
 });
 
-check('搜打撤：战后写入失败保留原档，继续重试只结算一次', () => {
-  const { w, act, saved, click, debug } = extractWindow();
+await checkAsync('搜打撤：战后写入失败保留原档，继续重试只结算一次', async () => {
+  const { w, act, saved, click, debug , start } = extractWindow();
+  await start();
   try {
     act('zone-start');
     debug.state().turn = 4;
@@ -17255,8 +17339,9 @@ check('搜打撤：战后写入失败保留原档，继续重试只结算一次'
   } finally { w.close(); }
 });
 
-check('搜打撤：另一页开局后旧基地不能覆盖新进度', () => {
-  const { w, click, saved } = extractWindow();
+await checkAsync('搜打撤：另一页开局后旧基地不能覆盖新进度', async () => {
+  const { w, click, saved , start } = extractWindow();
+  await start();
   try {
     const run = newRun(753, { allowRestart: true });
     w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));

@@ -6899,6 +6899,8 @@ async function runAiTurn(
  * "开局"这件事有两个门：一个有选项、一个没有。现在它只负责回门口。
  */
 let closeTitle: (() => void) | null = null;
+/** 存档槽弹窗句柄（2026-12-21）：声明放在前面，避免靠后的 `let` 撞上启动时的暂时性死区 */
+let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
   removeModeCoach();
@@ -6954,7 +6956,6 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   closeTitle = openTitle(host, {
     onClose: () => {
       closeTitle = null;
-      titleSlotsHandle = null;
       syncMatchGuide();
       setBoardCanvasPaused(boardEl, false);
       syncBgmForState(state, me());
@@ -6967,9 +6968,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     version: BUILD_VERSION,
     saveVersion: CURRENT_VERSION,
     // 2026-12-21 用户：存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
-    saveSlots: (host) => { mountTitleSlots(host); },
+    saveSlots: () => { openSaveSlots(); },
     onNew: newGameFlow,
-    onRogue: openRoguelike,
     onTutorial: showTutorialPicker,
     onContinue: () => {
       // 首页已经嵌了槽列表（没有「继续上一局」按钮了）；万一有旧入口走到这里，就打开弹窗版
@@ -11441,15 +11441,11 @@ if (new URLSearchParams(location.search).has('admin')) {
  */
 /**
  * 存档槽（2026-12-21）：
- *   · 首页直接把 0 号自动存档 + 1~6 号手动槽铺在主按钮列下面（`mountTitleSlots`），
- *     不再有单独的「继续上一局」按钮——想继续哪一槽就直接点那一槽的「继续」；
- *   · 设置里的「存档槽」还能以弹窗方式打开同一张列表（`openSaveSlots`），非首页时用。
+ *   · 首页主菜单里有一颗「存档槽」按钮（`data-title="slots"`），点它打开槽弹窗；
+ *   · 设置里的「存档槽」也打开同一张弹窗（`openSaveSlots`）。
  *
- * 两个挂载点共用一套事件与数据（`slotPanelOptions`），只是宿主不同。
+ * 0 号自动存档 + 1~6 号手动槽，数据与事件共用 `slotPanelOptions`。
  */
-let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
-/** 首页里嵌着的那份槽面板 */
-let titleSlotsHandle: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 /** 槽列表的数据摘要（弹窗与首页嵌版共用） */
 function buildSlotViews(): SlotView[] {
@@ -11526,22 +11522,6 @@ function slotPanelOptions(refresh: () => void) {
   };
 }
 
-/** 首页嵌版：把槽列表面板挂进主按钮列下面的容器（2026-12-21：取代「继续上一局」） */
-function mountTitleSlots(host: HTMLElement): void {
-  if (titleSlotsHandle) titleSlotsHandle.mask.remove();
-  // 先写完排队的那一局，再读槽：刚下的那一步也要能看到
-  flushMatchSave();
-  const handle = openSaveSlotsPanel(
-    host,
-    {
-      ...slotPanelOptions(() => handle.update(buildSlotViews())),
-      onClose: () => { titleSlotsHandle = null; },
-    },
-    { embedded: true },
-  );
-  titleSlotsHandle = handle;
-}
-
 /** 弹窗版：设置里的「存档槽」（不在首页时也能开同一张列表） */
 function openSaveSlots(): void {
   if (saveSlotsDialog) return;
@@ -11549,12 +11529,10 @@ function openSaveSlots(): void {
   flushMatchSave();
   const handle = openSaveSlotsPanel(document.body, {
     ...slotPanelOptions(() => handle.update(buildSlotViews())),
-    onChanged: () => {
-      // 槽列表里可能看过/导入过东西：首页预览要跟着刷新
-      if (document.querySelector('.title-screen') && !document.querySelector('.slots-mask')) refreshTitlePreview();
-    },
     onClose: () => {
       saveSlotsDialog = null;
+      // 关掉存档槽弹窗后，首页的预览信息跟着更新
+      if (document.querySelector('.title-screen')) refreshTitlePreview();
     },
   });
   saveSlotsDialog = handle;
@@ -11566,8 +11544,6 @@ function refreshTitlePreview(): void {
   const layer = host.querySelector<HTMLElement>('.title-screen');
   if (!layer) return;
   if (document.querySelector('.slots-mask')) return;
-  // 首页里藏着那份槽面板（嵌版）：重建标题层时清掉它的引用
-  titleSlotsHandle = null;
   layer.remove();
   closeTitle = null;
   showTitle();
