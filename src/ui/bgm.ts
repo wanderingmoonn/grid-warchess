@@ -28,11 +28,20 @@ const ERA_TRACKS: Readonly<Record<number, string>> = {
 const MUSOU_FINAL_WAVE_TRACK = '/audio/bgm/musou_final_wave.mp3';
 const TITLE_THEME_TRACK = '/audio/bgm/title_theme.mp3';
 const HERO_DEBUT_TRACK = '/audio/bgm/hero_debut.mp3';
+const CITY_FALL_TRACK = '/audio/bgm/city_fall.mp3';
 const EXPEDITION_DORIAN_TRACK = '/audio/bgm/expedition_dorian.mp3';
+const CHRONICLE_MEDIEVAL_TRACK = '/audio/bgm/chronicle_medieval.mp3';
 
-export type BgmTrackId = `era:${number}` | 'musou:final' | 'title' | 'hero:debut' | 'expedition';
+export type BgmTrackId =
+  | `era:${number}`
+  | 'musou:final'
+  | 'title'
+  | 'hero:debut'
+  | 'city:fall'
+  | 'expedition'
+  | 'archive:chronicle';
 
-export type BgmCategory = '序曲' | '远征' | '时代战歌' | '特殊事件';
+export type BgmCategory = '序曲' | '远征' | '时代战歌' | '特殊事件' | '典藏';
 
 export interface BgmTrackMeta {
   readonly id: BgmTrackId;
@@ -129,6 +138,16 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     oneShot: true,
   },
   {
+    id: 'city:fall',
+    title: '破城铁律',
+    subtitle: 'Iron March of the Breach',
+    category: '特殊事件',
+    scene: '首次破城 · 一次性战歌',
+    url: CITY_FALL_TRACK,
+    durationSec: 61,
+    oneShot: true,
+  },
+  {
     id: 'musou:final',
     title: '背水终章',
     subtitle: 'Last Stand of the Horde',
@@ -136,6 +155,15 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     scene: '无双模式末波决战 · 终局死守',
     url: MUSOU_FINAL_WAVE_TRACK,
     durationSec: 120,
+  },
+  {
+    id: 'archive:chronicle',
+    title: '铁壁棋局',
+    subtitle: 'Chronicle of the Keep',
+    category: '典藏',
+    scene: '原声集收录 · 中世纪战棋变奏',
+    url: CHRONICLE_MEDIEVAL_TRACK,
+    durationSec: 116,
   },
 ];
 
@@ -153,13 +181,15 @@ function trackUrl(id: BgmTrackId): string | undefined {
   if (id === 'title') return TITLE_THEME_TRACK;
   if (id === 'expedition') return EXPEDITION_DORIAN_TRACK;
   if (id === 'hero:debut') return HERO_DEBUT_TRACK;
+  if (id === 'city:fall') return CITY_FALL_TRACK;
   if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
+  if (id === 'archive:chronicle') return CHRONICLE_MEDIEVAL_TRACK;
   const era = Number(id.slice(4));
   return ERA_TRACKS[clampEra(era)];
 }
 
 function isOneShotTrack(id: BgmTrackId): boolean {
-  return id === 'hero:debut';
+  return id === 'hero:debut' || id === 'city:fall';
 }
 
 function isEraTrack(id: BgmTrackId | null): boolean {
@@ -240,6 +270,17 @@ export function hasHeroUnit(state: GameState): boolean {
   return false;
 }
 
+/** 统计当前局面已陷落的城池数量（废墟、曾被攻占，或归属偏离建局原主） */
+export function fallenCityCount(state: GameState): number {
+  let n = 0;
+  for (const c of state.cities) {
+    if (c.ruined || c.capturedTurn !== undefined || (c.originOwner !== undefined && c.owner !== c.originOwner)) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
 /** 根据当前对局状态选择应播放的 BGM 曲目 ID（无双末波优先，其余按时代选曲）。 */
 export function bgmTrackForState(state: GameState, owner?: PlayerId | null): BgmTrackId {
   if (isMusouFinalWave(state)) return 'musou:final';
@@ -265,6 +306,8 @@ let returnTrack: BgmTrackId | null = null;
 let heroMatchKey: string | null = null;
 let heroHadBefore = false;
 let heroDebutPlayed = false;
+let prevFallenCities = 0;
+let cityFallPlayed = false;
 let heroLastTurn = -1;
 let manualTrack: BgmTrackId | null = null;
 let manualMode: 'loop' | 'list' = 'loop';
@@ -513,7 +556,7 @@ export function syncBgmExpedition(): void {
 /**
  * 同步当前对局状态对应的背景音乐：
  * - 无双模式最后一波自动切为决战曲（最高优先级）；
- * - 本局首个英雄单位首次登场时，一次性播放英雄登场主题曲，播完后平滑交叉淡化切回当前时代配乐；
+ * - 本局首次破城或首个英雄单位首次登场时，一次性播放对应事件战歌，播完后平滑交叉淡化切回当前时代配乐；
  * - 其余按时代同拍变奏切曲。
  */
 export function syncBgmForState(state: GameState, owner?: PlayerId | null): void {
@@ -521,11 +564,14 @@ export function syncBgmForState(state: GameState, owner?: PlayerId | null): void
   lastAutoTrack = baseTrack;
   const matchKey = `${state.seed}:${state.config.level?.id ?? ''}:${state.config.startEra ?? 1}`;
   const hasHero = hasHeroUnit(state);
-  const isNewMatch = heroMatchKey !== matchKey || (state.turn < heroLastTurn && !hasHero);
+  const fallenNow = fallenCityCount(state);
+  const isNewMatch = heroMatchKey !== matchKey || (state.turn < heroLastTurn && !hasHero && fallenNow === 0);
   if (isNewMatch) {
     heroMatchKey = matchKey;
     heroHadBefore = hasHero;
     heroDebutPlayed = hasHero;
+    prevFallenCities = fallenNow;
+    cityFallPlayed = state.turn > 1 && fallenNow > 0;
     if (oneShotActive) {
       oneShotActive = false;
       returnTrack = null;
@@ -533,17 +579,29 @@ export function syncBgmForState(state: GameState, owner?: PlayerId | null): void
   }
   heroLastTurn = state.turn;
 
+  let triggeredOneShot: BgmTrackId | null = null;
+
+  if (!cityFallPlayed && fallenNow > prevFallenCities) {
+    cityFallPlayed = true;
+    prevFallenCities = fallenNow;
+    triggeredOneShot = 'city:fall';
+  } else if (fallenNow > prevFallenCities) {
+    prevFallenCities = fallenNow;
+  }
+
   if (!heroDebutPlayed && !heroHadBefore && hasHero) {
     heroDebutPlayed = true;
     heroHadBefore = true;
-    if (baseTrack !== 'musou:final' && !manualTrack) {
-      oneShotActive = true;
-      returnTrack = baseTrack;
-      syncBgmTrack('hero:debut');
-      return;
-    }
+    if (!triggeredOneShot) triggeredOneShot = 'hero:debut';
   } else if (hasHero) {
     heroHadBefore = true;
+  }
+
+  if (triggeredOneShot && baseTrack !== 'musou:final' && !manualTrack) {
+    oneShotActive = true;
+    returnTrack = baseTrack;
+    syncBgmTrack(triggeredOneShot);
+    return;
   }
 
   if (manualTrack) return;
