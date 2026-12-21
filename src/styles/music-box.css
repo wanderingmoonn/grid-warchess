@@ -9,8 +9,16 @@
 }
 
 .mbox-head {
-  align-items: flex-start;
+  /* 2026-12-21 用户：标题在左、叉在右上角，不许换行挤到下面去 */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding-bottom: 12px;
+}
+
+.mbox-close {
+  flex: 0 0 auto;
 }
 
 .mbox-title {

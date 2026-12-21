@@ -1779,9 +1779,9 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
 }
 
 /**
- * 单位「基础信息」页（2026-12-21 用户）：只留截图里那些——
- *   头像抬头、可移动 / 可攻击徽章、血条、状态行、属性网格。
- * 其余（攻击预览、技能、动作、进阶操作、单位管理、说明……）全在「动作」页。
+ * 单位「基础信息」页（2026-12-21 用户）：抬头、可移动 / 可攻击徽章、血条、状态行、
+ * 属性网格；后来又把攻击预览、当前属性、驻守金矿、扩展块、可建造、说明、
+ * 进阶操作、单位管理挪了回来。「动作」页只剩技能、单位动作、搭载、货舱。
  */
 function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit): string {
   const { view, me: meRaw } = input;
@@ -1794,208 +1794,6 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const mine = !readOnly && selectedUnit.owner === me;
   const bounty = spectator ? 0 : musouBountyFor(s, me, selectedUnit);
   const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
-  const readyToAttack = canAttack(selectedUnit) && isArmed(s, selectedUnit) && !underConstruction(selectedUnit);
-  const status: string[] = [];
-  if (spectator) {
-    status.push('观战中 · 仅查看');
-  } else if (mine) {
-    if (!myTurn) status.push('等待本方回合');
-    else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
-    else {
-      status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
-      status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
-    }
-  } else {
-    if (selectedUnit.owner !== me) {
-      const profile = selectedUnit.custom?.unitAiProfile ?? def.aiProfile;
-      if (profile === 'core:sentry') status.push('守点警戒');
-      if (profile === 'core:patrol') status.push('区域巡逻');
-    }
-    status.push(
-      input.commander === true && selectedUnit.owner === me
-        ? '指挥官模式 · 走位归 AI，可遣散'
-        : `${s.players[selectedUnit.owner].name}单位 · 仅查看`,
-    );
-  }
-  const eff = effectiveStats(s, selectedUnit);
-  const yields = unitYield(s, selectedUnit);
-  const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
-  const stats = effectiveStats(s, selectedUnit);
-  const statTip = (title: string, lines: string[], rows: Array<{ label: string; value: string }>): string => {
-    const head = rows.length > 0
-      ? rows.map((r) => `<span class="tip-row">${escapeHtml(r.label)}：<b>${escapeHtml(r.value)}</b></span>`).join('')
-      : '';
-    const det = lines.length > 0
-      ? lines.map((l) => `<span class="tip-row tip-abil">${escapeHtml(l)}</span>`).join('')
-      : '';
-    return `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(title)}</b></span>${head}${det}</span>`;
-  };
-  const itemLines = (scope: string, items: Array<{ label: string; delta: number }>): string[] =>
-    items.map((it) => `${scope} · ${it.label} ${signed(it.delta)}`);
-  const rateOf = attacksPerTurn(s, selectedUnit);
-  const leftAttacks = attacksLeftOf(s, selectedUnit);
-  const statCell = (label: string, iconHtml: string, value: string, tip: string): string =>
-    `<div class="info-row stat-chip" data-hover-tip><span class="stat-lbl">${iconHtml}${label}</span><b>${value}</b>${tip}</div>`;
-  const atkTip = statTip(
-    '攻击 / 护甲',
-    [
-      ...itemLines('攻', eff.atkItems),
-      ...itemLines('甲', eff.armorItems),
-    ],
-    [
-      { label: '当前', value: `${eff.atk} / ${eff.armor}` },
-      { label: '基础', value: `${eff.atkBase} / ${eff.armorBase}` },
-    ],
-  );
-  const atkCell = statCell(
-    '攻击 / 护甲',
-    uiIcon('atk', 'stat-ico stat-ico-atk'),
-    `${eff.atk} / ${eff.armor}`,
-    atkTip,
-  );
-  const chipArt = unitThumbHtml(
-    {
-      type: selectedUnit.type,
-      def,
-      owner: selectedUnit.owner,
-      hp: selectedUnit.hp,
-      custom: (selectedUnit.custom ?? null) as Record<string, unknown> | null,
-      size: 34,
-      mono: selectedUnit.type === 'statue',
-      unit: selectedUnit,
-    },
-    def.name,
-  );
-  return `
-      <div class="unit-head">
-        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
-        <div>
-          <div class="unit-title">${def.name}</div>
-          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
-          ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
-        </div>
-      </div>
-      <div class="unit-readiness" aria-label="单位行动状态">${status
-        .map((label) => {
-          const ready = label.startsWith('可移动') || label.startsWith('可攻击');
-          return `<span${ready ? ' class="is-ready"' : ''}>${label}</span>`;
-        })
-        .join('')}</div>
-      <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
-      ${statusRow(selectedUnit)}
-      ${stealthRow(s, selectedUnit, me)}
-      <div class="stat-grid">
-        ${statCell(
-          '生命',
-          uiIcon('hp', 'stat-ico stat-ico-hp'),
-          `${selectedUnit.hp} / ${maxHpOf(s, selectedUnit)}`,
-          statTip('生命', [], [
-            { label: '当前', value: `${selectedUnit.hp} / ${maxHpOf(s, selectedUnit)}` },
-            { label: '基础', value: String(def.maxHp) },
-          ]),
-        )}
-        ${statCell(
-          '移动力',
-          uiIcon('move', 'stat-ico stat-ico-move'),
-          String(eff.move),
-          statTip('移动力', itemLines('移', eff.moveItems), [
-            { label: '当前', value: String(eff.move) },
-            { label: '基础', value: String(eff.moveBase) },
-          ]),
-        )}
-        ${atkCell}
-        ${statCell(
-          '射程 / 视野',
-          uiIcon('range', 'stat-ico stat-ico-range'),
-          `${effectiveRange(s, selectedUnit)} / ${stats.vision}`,
-          statTip('射程 / 视野', [...itemLines('程', eff.rangeItems), ...itemLines('视', eff.visionItems)], [
-            { label: '当前', value: `${effectiveRange(s, selectedUnit)} / ${stats.vision}` },
-            { label: '基础', value: `${eff.rangeBase} / ${eff.visionBase}` },
-          ]),
-        )}
-        ${extStatCells(s, selectedUnit)}
-        ${
-          // 多动：一回合能打几次、现在还剩几次。剩的次数少于总数时才看得出
-          // "这个单位这回合还没打完"——所以永远显示"剩 / 共"，别只显示总数。
-          // 2026-12-18：也只写当前（还剩）值，总数与基础放进悬停浮层。
-          rateOf > 1
-            ? statCell('攻击次数', '', `还剩 ${leftAttacks} 次`, statTip('攻击次数', [], [
-                { label: '本回合上限', value: `${rateOf} 次` },
-                { label: '本回合剩余', value: `${leftAttacks} 次` },
-                { label: '兵种基础', value: `${def.burst ?? 1} 次` },
-              ]))
-            : ''
-        }
-        ${
-          /*
-           * 反应射击用掉的是同一份次数，所以"敌人还没来，但我这一轮已经打完了"
-           * 这件事必须能看见。否则玩家会以为塔坏了——它上一次开火是在**对面的
-           * 回合**里发生的，自己回合从头到尾没点过任何按钮。
-           */
-          utype(s, selectedUnit.type).autoAttack &&
-          attacksLeftOf(s, selectedUnit) < attacksPerTurn(s, selectedUnit)
-            ? `<div class="info-row"><span>反应射击</span><b>本回合还剩 ${attacksLeftOf(
-                s,
-                selectedUnit,
-              )} / ${attacksPerTurn(s, selectedUnit)} 发</b></div>`
-            : ''
-        }
-        ${
-          // 装甲素体：插槽与耗电必须写在属性卡上。
-          // "这台还能装几件""它吃了多少电"是装配前最先要判断的两件事，
-          // 以前只能点进装配坞里数按钮。
-          //
-          // "本方余量"只在**有电站**时才附上：一座电站都没有的时候那是个负数，
-          // 写了只会让人以为哪里坏了（真正的原因写在装配按钮的 title 里）。
-          def.armorFrame
-            ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)}</b></div>` +
-              /* 上帝模式没有「耗电/余量」这回事（配装走塞物品，不看供电）——不印，免得误导 */
-              (s.config.godMode === true
-                ? ''
-                : `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
-                    energyBreakdown(s, selectedUnit.owner).plants > 0
-                      ? ` <small style="opacity:.65">（本方余量 ${
-                          energyBreakdown(s, selectedUnit.owner).headroom
-                        }）</small>`
-                      : ''
-                  }</b></div>`)
-            : ''
-        }
-        ${
-          // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
-          // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
-          Object.keys(yields).length > 0
-            ? `<div class="info-row"><span>每回合收入</span><b>${costLabel(yields)}</b></div>`
-            : ''
-        }
-        ${
-          // 半径和比例都按"现在这个单位"算，不读兵种表：修真的境界、单位自带的
-          // custom.splashRatio 都会改这两项，界面必须和结算走同一个函数
-          splashRadiusOf(s, selectedUnit) > 0
-            ? `<div class="info-row"><span>溅射</span><b> ${splashRadiusOf(
-                s,
-                selectedUnit,
-              )} 格 · ${Math.round(splashRatioOf(selectedUnit) * 100)}%</b></div>`
-            : ''
-        }
-      </div>
-    `;
-}
-
-/**
- * 单位「动作」页（2026-12-21 用户）：基础信息以外的都在这里——
- * 攻击预览、重铸、进化、脚下军营、当前属性、驻守金矿、扩展块、技能、搭载、
- * 单位动作、货舱、可建造、说明、进阶操作、单位管理。
- */
-function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit): string {
-  const { view, me: meRaw } = input;
-  const s = view.state;
-  const me: PlayerId = meRaw ?? s.current;
-  const def = utype(s, selectedUnit.type);
-  const actionOpts = actionOptsOf(input);
-  const spectator = input.spectator === true;
-  const readOnly = spectator || input.commander === true;
-  const mine = !readOnly && selectedUnit.owner === me;
   const readyToAttack = canAttack(selectedUnit) && isArmed(s, selectedUnit) && !underConstruction(selectedUnit);
   const refund = disbandRefundOf(s, selectedUnit);
   const canDisband = !spectator && selectedUnit.owner === me && myTurn;
@@ -2103,6 +1901,260 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
            )
            .join('')}
          <div class="hint" style="margin-top:8px">建造占用整回合 · 选址 ${CONFIG.buildRange} 格</div>`;
+
+  const status: string[] = [];
+  if (spectator) {
+    status.push('观战中 · 仅查看');
+  } else if (mine) {
+    if (!myTurn) status.push('等待本方回合');
+    else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
+    else {
+      status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
+      status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
+    }
+  } else {
+    if (selectedUnit.owner !== me) {
+      const profile = selectedUnit.custom?.unitAiProfile ?? def.aiProfile;
+      if (profile === 'core:sentry') status.push('守点警戒');
+      if (profile === 'core:patrol') status.push('区域巡逻');
+    }
+    status.push(
+      input.commander === true && selectedUnit.owner === me
+        ? '指挥官模式 · 走位归 AI，可遣散'
+        : `${s.players[selectedUnit.owner].name}单位 · 仅查看`,
+    );
+  }
+  const eff = effectiveStats(s, selectedUnit);
+  const yields = unitYield(s, selectedUnit);
+  const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
+  const stats = effectiveStats(s, selectedUnit);
+  const statTip = (title: string, lines: string[], rows: Array<{ label: string; value: string }>): string => {
+    const head = rows.length > 0
+      ? rows.map((r) => `<span class="tip-row">${escapeHtml(r.label)}：<b>${escapeHtml(r.value)}</b></span>`).join('')
+      : '';
+    const det = lines.length > 0
+      ? lines.map((l) => `<span class="tip-row tip-abil">${escapeHtml(l)}</span>`).join('')
+      : '';
+    return `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(title)}</b></span>${head}${det}</span>`;
+  };
+  const itemLines = (scope: string, items: Array<{ label: string; delta: number }>): string[] =>
+    items.map((it) => `${scope} · ${it.label} ${signed(it.delta)}`);
+  const rateOf = attacksPerTurn(s, selectedUnit);
+  const leftAttacks = attacksLeftOf(s, selectedUnit);
+  const statCell = (label: string, iconHtml: string, value: string, tip: string): string =>
+    `<div class="info-row stat-chip" data-hover-tip><span class="stat-lbl">${iconHtml}${label}</span><b>${value}</b>${tip}</div>`;
+  const atkTip = statTip(
+    '攻击 / 护甲',
+    [
+      ...itemLines('攻', eff.atkItems),
+      ...itemLines('甲', eff.armorItems),
+    ],
+    [
+      { label: '当前', value: `${eff.atk} / ${eff.armor}` },
+      { label: '基础', value: `${eff.atkBase} / ${eff.armorBase}` },
+    ],
+  );
+  const atkCell = statCell(
+    '攻击 / 护甲',
+    uiIcon('atk', 'stat-ico stat-ico-atk'),
+    `${eff.atk} / ${eff.armor}`,
+    atkTip,
+  );
+  const chipArt = unitThumbHtml(
+    {
+      type: selectedUnit.type,
+      def,
+      owner: selectedUnit.owner,
+      hp: selectedUnit.hp,
+      custom: (selectedUnit.custom ?? null) as Record<string, unknown> | null,
+      size: 34,
+      mono: selectedUnit.type === 'statue',
+      unit: selectedUnit,
+    },
+    def.name,
+  );
+  return `
+      <div class="unit-head">
+        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
+        <div>
+          <div class="unit-title">${def.name}</div>
+          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
+          ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
+        </div>
+      </div>
+      <div class="unit-readiness" aria-label="单位行动状态">${status
+        .map((label) => {
+          const ready = label.startsWith('可移动') || label.startsWith('可攻击');
+          return `<span${ready ? ' class="is-ready"' : ''}>${label}</span>`;
+        })
+        .join('')}</div>
+      <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
+      ${statusRow(selectedUnit)}
+      ${stealthRow(s, selectedUnit, me)}
+      ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
+      ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
+      ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
+      ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
+        aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
+        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
+      ${
+        underCamp
+          ? `<button class="btn btn-sm btn-block" data-act="open-camp" data-id="${underCamp.id}" style="margin-top:10px">
+              打开脚下的军营（${underCampDef?.name}）
+             </button>`
+          : ''
+      }
+      ${
+        // 当前属性：至尊法师每回合自己切一次，而属性决定"打出去带什么状态、
+        // 暗形态下魔法段还 ×1.5"。不显示就是在让人猜——那个词会变成一枚纯装饰的徽标。
+        elNow
+          ? `<div class="info-row"><span>当前属性</span><b>${ELEMENT_NAME[elNow]}${
+              canShift ? '（可切）' : ''
+            }</b></div>${
+              hasMastery && ELEMENT_EFFECT[elNow]
+                ? `<div class="hint">${ELEMENT_EFFECT[elNow]}${
+                    canShift ? ' · 点「转属性」切下一种' : ''
+                  }</div>`
+                : ''
+            }`
+          : ''
+      }
+      ${s.mineSites?.some(site => mineOccupant(s, site)?.id === selectedUnit.id)
+        ? `<div class="hint"><b>驻守金矿 · 每回合 +${mineGold(s.config)} 金</b>　离开即停产。</div>` : ''}
+      ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
+      <div class="stat-grid">
+        ${statCell(
+          '生命',
+          uiIcon('hp', 'stat-ico stat-ico-hp'),
+          `${selectedUnit.hp} / ${maxHpOf(s, selectedUnit)}`,
+          statTip('生命', [], [
+            { label: '当前', value: `${selectedUnit.hp} / ${maxHpOf(s, selectedUnit)}` },
+            { label: '基础', value: String(def.maxHp) },
+          ]),
+        )}
+        ${statCell(
+          '移动力',
+          uiIcon('move', 'stat-ico stat-ico-move'),
+          String(eff.move),
+          statTip('移动力', itemLines('移', eff.moveItems), [
+            { label: '当前', value: String(eff.move) },
+            { label: '基础', value: String(eff.moveBase) },
+          ]),
+        )}
+        ${atkCell}
+        ${statCell(
+          '射程 / 视野',
+          uiIcon('range', 'stat-ico stat-ico-range'),
+          `${effectiveRange(s, selectedUnit)} / ${stats.vision}`,
+          statTip('射程 / 视野', [...itemLines('程', eff.rangeItems), ...itemLines('视', eff.visionItems)], [
+            { label: '当前', value: `${effectiveRange(s, selectedUnit)} / ${stats.vision}` },
+            { label: '基础', value: `${eff.rangeBase} / ${eff.visionBase}` },
+          ]),
+        )}
+        ${extStatCells(s, selectedUnit)}
+        ${
+          // 多动：一回合能打几次、现在还剩几次。剩的次数少于总数时才看得出
+          // "这个单位这回合还没打完"——所以永远显示"剩 / 共"，别只显示总数。
+          // 2026-12-18：也只写当前（还剩）值，总数与基础放进悬停浮层。
+          rateOf > 1
+            ? statCell('攻击次数', '', `还剩 ${leftAttacks} 次`, statTip('攻击次数', [], [
+                { label: '本回合上限', value: `${rateOf} 次` },
+                { label: '本回合剩余', value: `${leftAttacks} 次` },
+                { label: '兵种基础', value: `${def.burst ?? 1} 次` },
+              ]))
+            : ''
+        }
+        ${
+          /*
+           * 反应射击用掉的是同一份次数，所以"敌人还没来，但我这一轮已经打完了"
+           * 这件事必须能看见。否则玩家会以为塔坏了——它上一次开火是在**对面的
+           * 回合**里发生的，自己回合从头到尾没点过任何按钮。
+           */
+          utype(s, selectedUnit.type).autoAttack &&
+          attacksLeftOf(s, selectedUnit) < attacksPerTurn(s, selectedUnit)
+            ? `<div class="info-row"><span>反应射击</span><b>本回合还剩 ${attacksLeftOf(
+                s,
+                selectedUnit,
+              )} / ${attacksPerTurn(s, selectedUnit)} 发</b></div>`
+            : ''
+        }
+        ${
+          // 装甲素体：插槽与耗电必须写在属性卡上。
+          // "这台还能装几件""它吃了多少电"是装配前最先要判断的两件事，
+          // 以前只能点进装配坞里数按钮。
+          //
+          // "本方余量"只在**有电站**时才附上：一座电站都没有的时候那是个负数，
+          // 写了只会让人以为哪里坏了（真正的原因写在装配按钮的 title 里）。
+          def.armorFrame
+            ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)}</b></div>` +
+              /* 上帝模式没有「耗电/余量」这回事（配装走塞物品，不看供电）——不印，免得误导 */
+              (s.config.godMode === true
+                ? ''
+                : `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
+                    energyBreakdown(s, selectedUnit.owner).plants > 0
+                      ? ` <small style="opacity:.65">（本方余量 ${
+                          energyBreakdown(s, selectedUnit.owner).headroom
+                        }）</small>`
+                      : ''
+                  }</b></div>`)
+            : ''
+        }
+        ${
+          // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
+          // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
+          Object.keys(yields).length > 0
+            ? `<div class="info-row"><span>每回合收入</span><b>${costLabel(yields)}</b></div>`
+            : ''
+        }
+        ${
+          // 半径和比例都按"现在这个单位"算，不读兵种表：修真的境界、单位自带的
+          // custom.splashRatio 都会改这两项，界面必须和结算走同一个函数
+          splashRadiusOf(s, selectedUnit) > 0
+            ? `<div class="info-row"><span>溅射</span><b> ${splashRadiusOf(
+                s,
+                selectedUnit,
+              )} 格 · ${Math.round(splashRatioOf(selectedUnit) * 100)}%</b></div>`
+            : ''
+        }
+      </div>
+      ${buildBlock}
+      ${notesBlock}
+      ${
+        mine && myTurn
+          ? panelFold(`advanced-${selectedUnit.id}`, '进阶操作', `<div class="force-row">
+               <button class="force-btn${input.forceMode === 'move' ? ' armed' : ''}" data-act="force-move">
+                 强制移动 <kbd>Alt</kbd>
+               </button>
+               <button class="force-btn${input.forceMode === 'attack' ? ' armed' : ''}" data-act="force-attack">
+                 强制攻击 <kbd>Shift</kbd>
+               </button>
+             </div>
+             <div class="hint">连点切换同格目标；再点按钮退出模式。</div>`, !!input.forceMode)
+          : ''
+      }
+      ${
+        canDisband
+          ? panelFold(`manage-${selectedUnit.id}`, '单位管理', `<button class="btn btn-sm btn-block btn-quiet-danger" data-act="disband">
+               ${refund > 0 ? `拆除（回收 ${refund} 金）` : '拆除（残兵不回收金币）'}
+             </button>`)
+          : ''
+      }
+    `;
+}
+
+/**
+ * 单位「动作」页（2026-12-21 用户）：放技能、单位动作、搭载、货舱——
+ * （攻击预览、当前属性、驻守金矿、扩展块、可建造、说明、进阶操作、单位管理已在基础信息页）
+ */
+function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit): string {
+  const { view, me: meRaw } = input;
+  const s = view.state;
+  const me: PlayerId = meRaw ?? s.current;
+  const def = utype(s, selectedUnit.type);
+  const actionOpts = actionOptsOf(input);
+  const spectator = input.spectator === true;
+  const readOnly = spectator || input.commander === true;
+  const mine = !readOnly && selectedUnit.owner === me;
   const cargo = selectedUnit.cargo ?? [];
   const hold = holdOf(def);
   const cap = hold?.max ?? 0;
@@ -2142,72 +2194,18 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
          }
        </div>`;
   return `
-      ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
-      ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
-      ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
-      ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
-        aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
-        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
-      ${
-        underCamp
-          ? `<button class="btn btn-sm btn-block" data-act="open-camp" data-id="${underCamp.id}" style="margin-top:10px">
-              打开脚下的军营（${underCampDef?.name}）
-             </button>`
-          : ''
-      }
-      ${
-        // 当前属性：至尊法师每回合自己切一次，而属性决定"打出去带什么状态、
-        // 暗形态下魔法段还 ×1.5"。不显示就是在让人猜——那个词会变成一枚纯装饰的徽标。
-        elNow
-          ? `<div class="info-row"><span>当前属性</span><b>${ELEMENT_NAME[elNow]}${
-              canShift ? '（可切）' : ''
-            }</b></div>${
-              hasMastery && ELEMENT_EFFECT[elNow]
-                ? `<div class="hint">${ELEMENT_EFFECT[elNow]}${
-                    canShift ? ' · 点「转属性」切下一种' : ''
-                  }</div>`
-                : ''
-            }`
-          : ''
-      }
-      ${s.mineSites?.some(site => mineOccupant(s, site)?.id === selectedUnit.id)
-        ? `<div class="hint"><b>驻守金矿 · 每回合 +${mineGold(s.config)} 金</b>　离开即停产。</div>` : ''}
-      ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
-
       ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
       ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
       ${cargoBlock}
-      ${buildBlock}
-      ${notesBlock}
-      ${
-        mine && myTurn
-          ? panelFold(`advanced-${selectedUnit.id}`, '进阶操作', `<div class="force-row">
-               <button class="force-btn${input.forceMode === 'move' ? ' armed' : ''}" data-act="force-move">
-                 强制移动 <kbd>Alt</kbd>
-               </button>
-               <button class="force-btn${input.forceMode === 'attack' ? ' armed' : ''}" data-act="force-attack">
-                 强制攻击 <kbd>Shift</kbd>
-               </button>
-             </div>
-             <div class="hint">连点切换同格目标；再点按钮退出模式。</div>`, !!input.forceMode)
-          : ''
-      }
-      ${
-        canDisband
-          ? panelFold(`manage-${selectedUnit.id}`, '单位管理', `<button class="btn btn-sm btn-block btn-quiet-danger" data-act="disband">
-               ${refund > 0 ? `拆除（回收 ${refund} 金）` : '拆除（残兵不回收金币）'}
-             </button>`)
-          : ''
-      }
     `;
 }
 
 /**
  * 单位侧栏页签分发（2026-12-21 用户）：
  *   · `pack` → 背包 / 装备；
- *   · `action` → 动作（基础信息以外的全部）；
- *   · 缺省 `base` → 基础信息（截图里那些）。
+ *   · `action` → 动作（技能 / 单位动作 / 搭载 / 货舱）；
+ *   · 缺省 `base` → 基础信息（其余全部）。
  */
 function renderUnitTab(selectedUnit: Unit, input: PanelInput, tab: 'base' | 'action' | 'pack', myTurn: boolean): string {
   const s = input.view.state;

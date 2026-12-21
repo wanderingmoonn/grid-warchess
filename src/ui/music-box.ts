@@ -18,6 +18,7 @@ import {
   type BgmCategory,
   type BgmTrackId,
 } from './bgm.ts';
+import { uiIcon } from './icons.ts';
 
 type FilterKind = '全部' | BgmCategory;
 
@@ -57,7 +58,7 @@ export function openMusicBox(): () => void {
           <h2 class="mbox-title">原声音乐盒</h2>
           <p class="mbox-sub">《时代与回旋镖》收录原声 · 共 ${catalog.length} 首</p>
         </div>
-        <button type="button" class="icon-btn" data-act="cancel" aria-label="关闭">✕</button>
+        <button type="button" class="wiki-close mbox-close" data-act="cancel" aria-label="关闭">${uiIcon('close')}</button>
       </div>
 
       <div class="mbox-now">
