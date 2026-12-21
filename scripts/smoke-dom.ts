@@ -92,7 +92,7 @@ import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tuto
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
-import { godBarHtml, godShelfHtml, godWorldHtml } from '../src/ui/god-panel.ts';
+import { godBarHtml, godShelfHtml, godWorldHtml, godItemsHtml } from '../src/ui/god-panel.ts';
 import { setCultivationRank } from '../src/core/cultivation/progression.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
@@ -12534,6 +12534,9 @@ check('扩展配置与各个模式并列，关卡无需经过战役就能开启�
   click('[data-tab="levels"]');
   click('[data-find-pack="containment"]');
   assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  /* 2026-12-21 用户：探针（验收子条目）不该泄漏到扩展配置 UI 上 */
+  assert.equal(doc.querySelector('.setup-packs [data-subrule="containment"]'), null, '收容包下面不出现探针子条目');
+  assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('验收探针'), '扩展配置里不该有「验收探针」字样');
   click('[data-exp="containment"]');
   click('[data-act="packs-done"]');
   assert.ok(doc.querySelector('[data-tab="levels"].active'));
@@ -16498,6 +16501,31 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
  *   ② 选中修士时出现 10 个按钮，且**当前等级那颗是高亮的**；
  *   ③ 属性卡的内容会随境界变——这是用户报的"面板没更新"那条。
  */
+check('上帝模式：物品增删页的物品按来源分组，每组可展开可收起', () => {
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['cultivation', 'armor-era7', 'pack-contemporary'] },
+    93,
+    {},
+  );
+  const base = {
+    state: st, side: 'A' as const, brush: { kind: 'none' as const }, pack: '', era: 0, cityEra: 1,
+    pickedRank: null as number | null, selection: null, running: false, round: 1, result: '',
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off' as const,
+    query: '', latitude: 0,
+  };
+  const html = godItemsHtml({ ...base, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [] });
+  const groups = [...html.matchAll(/data-item-group="([^"]+)"/g)].map((m) => m[1]!);
+  assert.ok(groups.includes('core'), '有「核心」组（远征装备）');
+  assert.ok(groups.includes('cultivation'), '有「修真」来源组');
+  assert.ok(groups.includes('armor-era7'), '有「装甲时代」来源组');
+  /* 每组是 <details>，默认展开（有 open） */
+  assert.match(html, /<details class="god-item-group" data-item-group="core" open>/, '组默认展开');
+  /* 收起的组：按 itemGroupsClosed 回填（不写 open） */
+  const collapsed = godItemsHtml({ ...base, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [], itemGroupsClosed: new Set(['cultivation']) });
+  assert.match(collapsed, /<details class="god-item-group" data-item-group="cultivation">/, '给进 collapsed 的组不带 open（收起）');
+  assert.match(collapsed, /<details class="god-item-group" data-item-group="core" open>/, '没给 collapsed 的组照旧展开');
+});
+
 check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {
   const st = createMatch(
     {

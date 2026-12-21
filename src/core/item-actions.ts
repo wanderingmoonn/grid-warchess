@@ -45,11 +45,14 @@ export function itemDropFrom(id: string): string {
 }
 
 /**
- * 这一局开没开「地上的战利品」（2026-12-21 用户：远征机制别泄漏到普通对局）。
+ * 这一局是不是「远征/搜打撤」（2026-12-21 用户：远征机制别泄漏到普通对局）。
  *
  * 判据就是 `state.lootOwner` —— 只有远征开局（main.ts 的 startRogueStage）会设它，
- * 普通对局 / 关卡 / 上帝模式都是 undefined。规则层 `killUnit` 的阵亡掉落、
- * `pickUpAt` 的箱子/拾取、画布上的金色掉落标记，全部只认这个。
+ * 普通对局 / 关卡 / 上帝模式都是 undefined。
+ *
+ * 只用来守**远征专属**的几样：兵种阵亡标记（地上的黄圈「1」）、画布上的金色标记、
+ * 箱子 / 钥匙 / `picked` 账。**不是**「地上能不能有物品」的总开关——
+ * 普通对局里玩家放下物品、身上物品随死亡掉落（`drop` 档）照样会落到 `state.drops`。
  */
 export function raidLootOn(s: GameState): boolean {
   return s.lootOwner !== undefined;
@@ -365,9 +368,8 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   if (!def) return `不认识的物品「${inst.id}」`;
   removeItem(unit, inst.uid);
   if (dropModeOf(def) === 'destroy') return null;
-  /* 2026-12-21：只有远征局才有「地上的东西」；普通对局放下 = 直接没了，不建 `drops` 数组
-     （否则 `killUnit` 看到 `s.drops` 是数组就会掉出黄圈「1」） */
-  if (!raidLootOn(s)) return null;
+  /* 2026-12-21 用户：普通对局里「扔下/放下」也要真的落在地上，别人（和本人）能捡起来——
+     所以这里**不**看 raidLootOn（那个只管「阵亡掉落」和「画不画地上标记」）。 */
   /* 放到脚下那一格（方块左上角；和现有 drops 的坐标同一写法） */
   s.drops = s.drops ?? [];
   s.drops.push({
@@ -409,56 +411,62 @@ export function unitFormOnDeathItemsOf(s: GameState, unit: Unit): ItemInstance[]
 }
 
 /**
- * 单位死亡时的物品处理（`killUnit` 里调）：
- *   · `'drop'`    → 摊到 `state.drops`（`item:<id>`，老行为）；
- *   · `'destroy'` → 什么都不留；
- *   · `'unit'`    → 在死者格子（被占就找紧邻空格）生成 `unitForm.type` 那个单位。
+ * 单位死亡时的物品处理（`killUnit` 里调）。
+ *
+ * 2026-12-21 用户：**身上所有物品都过一遍「放下物品」那个逻辑**——
+ *   · 该变成地面物品的 → 掉在死者格子 `state.drops`（`item:<id>`）；
+ *   · 该销毁的 → 什么都不留；
+ *   · 该变成单位的 → 在死者格子（被占就找紧邻空格）生成 `unitForm.type` 那个单位。
+ *
+ * 「该不该掉地上」看 `deathDropModeOf`（`onDropOnDeath` 三档）。`drop` 档的东西
+ * **普通对局也真的落到地上**（2026-12-21 用户：死亡时所有物品都过一遍放下逻辑；
+ * 地上物品本身不是远征专属，远征独有的只有阵亡兵种标记那一条）。`unit` 档不受
+ * `raidLootOn` 限制——死了变单位是物品本身的双形态，和远征无关。
  */
 export function dropItemsOnDeath(s: GameState, unit: Unit): void {
   const all = itemsOf(unit);
   if (all.length === 0) return;
-  const drops = all.filter((it) => {
-    const def = itemDefIn(s, it.id);
-    return !!def && deathDropModeOf(def) === 'drop';
-  });
-  if (drops.length > 0 && raidLootOn(s)) {
-    s.drops = s.drops ?? [];
-    for (const it of drops) {
-      s.drops.push({
-        x: unit.x,
-        y: unit.y,
-        fromType: itemDropFrom(it.id),
-        ...(it.left !== undefined ? ({ left: it.left } as { left: number }) : {}),
-      });
-    }
-  }
   for (const it of all) {
     const def = itemDefIn(s, it.id);
-    if (!def || deathDropModeOf(def) !== 'unit') continue;
-    const type = def.unitForm?.type;
-    if (!type || !s.unitTypes[type]) continue;
-    /* 站在死者格子；被占就找紧邻一圈的空格 */
-    const spots: Array<{ x: number; y: number }> = [{ x: unit.x, y: unit.y }];
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) spots.push({ x: unit.x + dx, y: unit.y + dy });
-    const deathBoard = boardIdOf(unit);
-    const spot = spots.find(
-      (p) =>
-        inBoundsOn(s, deathBoard, p.x, p.y) &&
-        !s.units.some((u) => u.hp > 0 && u.x === p.x && u.y === p.y),
-    );
-    if (!spot) continue;
-    const td = s.unitTypes[type]!;
-    s.units.push({
-      id: nextUnitId(s),
-      type,
-      owner: unit.owner,
-      x: spot.x,
-      y: spot.y,
-      hp: td.maxHp,
-      moved: false,
-      acted: false,
-      kills: 0,
-      bornTurn: s.turn,
+    if (!def) continue;
+    const mode = deathDropModeOf(def);
+    if (mode === 'destroy') continue;
+    if (mode === 'unit') {
+      const type = def.unitForm?.type;
+      if (!type || !s.unitTypes[type]) continue;
+      /* 站在死者格子；被占就找紧邻一圈的空格 */
+      const spots: Array<{ x: number; y: number }> = [{ x: unit.x, y: unit.y }];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) spots.push({ x: unit.x + dx, y: unit.y + dy });
+      const deathBoard = boardIdOf(unit);
+      const spot = spots.find(
+        (p) =>
+          inBoundsOn(s, deathBoard, p.x, p.y) &&
+          !s.units.some((u) => u.hp > 0 && u.x === p.x && u.y === p.y),
+      );
+      if (!spot) continue;
+      const td = s.unitTypes[type]!;
+      s.units.push({
+        id: nextUnitId(s),
+        type,
+        owner: unit.owner,
+        x: spot.x,
+        y: spot.y,
+        hp: td.maxHp,
+        moved: false,
+        acted: false,
+        kills: 0,
+        bornTurn: s.turn,
+      });
+      continue;
+    }
+    /* mode === 'drop'：和玩家「放下」同一档——真的落到地上（普通对局也落，
+       不再看 raidLootOn；那个只管「兵种标记」和「画不画金色标记」） */
+    s.drops = s.drops ?? [];
+    s.drops.push({
+      x: unit.x,
+      y: unit.y,
+      fromType: itemDropFrom(it.id),
+      ...(it.left !== undefined ? ({ left: it.left } as { left: number }) : {}),
     });
   }
 }

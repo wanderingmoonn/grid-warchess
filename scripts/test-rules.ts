@@ -28288,6 +28288,37 @@ test('真拾取：普通对局（没开 drops）不产生任何地面物品', ()
   assert.equal(r.state.picked, undefined);
 });
 
+test('2026-12-21：普通对局里把修真丹药放下 → 落在地上，别的单位走上去能自动捡起来', () => {
+  /* 用户实机：丹药扔地上后找不到了。以前物品层「放下」在非远征局直接吞掉，不放地上。 */
+  const s = fresh({ expansionIds: ['cultivation'], startEra: 4 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  s.drops = undefined;
+  const a = place2(s, 'A', 'qi-cultivator', 5, 5);
+  const b = place2(s, 'B', 'qi-cultivator', 4, 5);
+  s.current = 'A';
+  s.lootOwner = undefined;
+  const put = addItem(s, a, 'healing-pill', { slot: 'pill' });
+  assert.ok(typeof put !== 'string', '塞一颗回春丹进 A 的背包');
+  const inst = itemsOf(a).find((it) => it.id === 'healing-pill')!;
+  const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: `drop:${inst.uid}` });
+  assert.ok(drop.ok, drop.ok ? '' : drop.reason);
+  assert.equal(drop.state.drops?.length, 1, '普通对局里放下丹药：真的落在地上（drops 多一条）');
+  assert.equal(drop.state.drops![0]!.fromType, `item:healing-pill`);
+  /* 别的单位（敌人）走到那一格：能捡起来（先把 A 挪走，免得占格） */
+  const st = drop.state;
+  const aa = st.units.find((u) => u.id === a.id)!;
+  aa.x = 8; aa.y = 8;
+  const bb = st.units.find((u) => u.id === b.id)!;
+  bb.x = 4; bb.y = 5; bb.moved = false; bb.acted = false;
+  st.current = 'B';
+  const mv = applyAction(st, { type: 'MOVE', unitId: bb.id, x: 5, y: 5 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  const picked = mv.state.units.find((u) => u.id === bb.id)!;
+  assert.ok((picked.items ?? []).some((it) => it.id === 'healing-pill'), '走上去自动捡起丹药（进背包）');
+  assert.equal(mv.state.drops?.some((d) => d.fromType === 'item:healing-pill'), false, '捡走就不在地上');
+});
+
 test('2026-12-21：普通对局里放下一件物品（该掉地上的那种）再击杀，不会在地上掉出「阵亡掉落」', () => {
   /* 之前：物品层「放下」会把 drops 建出来，于是 killUnit 的 `if (s.drops) push(...)` 跟着生效，
      普通对局也会冒出一个黄圈「1」。现在只有远征局（开了 lootOwner）才有地上这一层。 */
@@ -28305,17 +28336,19 @@ test('2026-12-21：普通对局里放下一件物品（该掉地上的那种）�
   const put = addItem(s, b, 'autocannon', { slot: 'main' });
   assert.ok(typeof put !== 'string', '塞一件模块进 b 的背包');
   const inst = itemsOf(b).find((it) => it.id === 'autocannon')!;
-  /* b 在自己回合放下（autocannon 是 onDrop:'destroy' 模块——不出 drops），再换 a 把它打死 */
+  /* b 在自己回合放下（autocannon 是 onDrop:'destroy' 模块——直接销毁），再换 a 把它打死 */
   b.owner = 'A';
   const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: b.id, actionId: `drop:${inst.uid}` });
   b.owner = 'B';
   assert.ok(drop.ok, drop.ok ? '' : drop.reason);
-  assert.equal(s.drops, undefined, '普通对局放下不建 drops 数组');
+  assert.equal(s.drops, undefined, '模块销毁后地上没有东西');
   a.x = 5; a.y = 5; b.x = 6; b.y = 5; b.hp = 1; a.moved = false; a.acted = false;
   s.current = 'A';
   const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(r.state.drops, undefined, '普通对局击杀后仍然没有地上的东西（不会画黄圈）');
+  /* 普通对局击杀：不产生「阵亡掉落」那条兵种标记（那是远征的，会画成黄圈「1」）；
+     b 身上已经没有物品（模块销毁了），所以 drops 也不该冒出来 */
+  assert.equal(r.state.drops, undefined, '普通对局击杀后不产生兵种标记掉落');
 });
 
 

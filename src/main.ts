@@ -519,6 +519,19 @@ const starMapEl = pick<HTMLElement>(appEl, '#star-map');
  */
 const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
+
+/*
+ * 2026-12-21 用户：上帝模式「物品增删」按来源分组的开合状态。
+ * `<details>` 的 toggle 不冒泡，只能用捕获阶段挂在 #side 上；面板每次重建按集合回填 open。
+ */
+sideEl.addEventListener('toggle', (e) => {
+  const el = e.target as HTMLElement | null;
+  if (!el || el.tagName !== 'DETAILS') return;
+  const key = el.dataset.itemGroup;
+  if (key === undefined) return;
+  if ((el as HTMLDetailsElement).open) godItemGroupsClosed.delete(key);
+  else godItemGroupsClosed.add(key);
+}, { capture: true });
 /** 「结束回合」那一块的独立挂载点（在侧栏外面，见上面那段 Safari 的注释） */
 const footerEl = pick<HTMLElement>(appEl, '#footer-main');
 const drawerEl = pick<HTMLElement>(appEl, '#side-drawer');
@@ -9725,6 +9738,12 @@ let unitTabFor: string | null = null;
 let godPassing = false;
 /** 货架按扩展包筛选（'' = 全部）。和侧栏那个分开存：两边看的东西不一样 */
 let godPack = '';
+/**
+ * 上帝模式「物品增删」页里被收起来的来源组（键 = 物品 `owner` / 'core'）。
+ * 2026-12-21 用户：按物品来源分类、可展开可收起，节约找东西的时间。
+ * 面板每帧重建，所以开合状态记在这里（和 sideDrawer 的 openFolds 一个道理）。
+ */
+const godItemGroupsClosed = new Set<string>();
 /** 货架按时代筛选（0 = 全部）。理由同上：沙盒里想看的是"这一代有什么" */
 let godEra = 0;
 /**
@@ -9899,6 +9918,7 @@ function godUi() {
     brush: godBrush,
     selection: godSelectionForUi(),
     pack: godPack,
+    itemGroupsClosed: godItemGroupsClosed,
     era: godEra,
     // 没挑过时代就按这一局的起始时代：从青铜开局的人摆出来的城，
     // 没有理由默认成另一个时代

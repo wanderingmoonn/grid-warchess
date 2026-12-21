@@ -1279,7 +1279,8 @@ export function openSetupPanel(
        */
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
-        const subs = e.subRules ?? [];
+        /* 2026-12-21 用户：探针/测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
+        const subs = (e.subRules ?? []).filter((r) => r.hidden !== true);
         /*
          * 2026-12-20 R2 / C 步：「包 id + 同包只勾了几条子条目」= 整包里只开这几条（默认配置就是这样）。
          * 此时父卡要亮（有规则开），但子勾选框只亮确实勾了的那几条——不能因为包 id 在就全亮，
@@ -4020,7 +4021,8 @@ export function openSetupPanel(
       const subOwner = input.dataset.subrule;
       if (subOwner) {
         const owner = expansionById(subOwner);
-        const subs = owner?.subRules ?? [];
+        /* 2026-12-21：隐藏的探针子条目不在 UI 上，勾选重算也不能把「整包全开」算成包含它 */
+        const subs = (owner?.subRules ?? []).filter((r) => r.hidden !== true);
         const packOpen = config.expansionIds.includes(subOwner);
         const listed = subs.filter((r) => config.expansionIds.includes(r.id));
         // 包 id 在、又没写子条目 = 整包全开；否则就是写出来的那些

@@ -17,7 +17,7 @@
 
 import { ERAS } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
-import { eraCeilingOf } from '../core/expansions.ts';
+import { eraCeilingOf, expansionNameOf } from '../core/expansions.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
 
@@ -142,6 +142,11 @@ export interface GodUi {
    * 删一条物品：`data-act="god-item-del"`（`data-uid`）。由 main 调 `removeItem`。
    */
   /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
+  /**
+   * 「物品增删」页里被收起来的来源组（2026-12-21 用户：按物品来源分类、可展开可收起）。
+   * 键 = 物品的 `owner`（或 `'core'`）。空/不传 = 全展开。
+   */
+  itemGroupsClosed?: ReadonlySet<string>;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -615,6 +620,19 @@ export function godWorldHtml(ui: GodUi): string {
  *
  * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
  */
+/**
+ * 「物品增删」页签（2026-12-21 用户）：上帝模式塞物品的功能从工具栏搬到这儿。
+ *
+ * 三段：
+ *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
+ *   2. 本局 `state.itemTable` 的全部物品，**按物品来源（`ItemDef.owner`）分类**——
+ *      核心（远征装备）、各扩展（修真 / 装甲时代 / 聚变时代 / 收容 …）各一个可展开可收起的组；
+ *      每组每件「＋塞入」按钮 → `god-item`；
+ *   3. 没选中时提示"先在棋盘上选中一个单位"。
+ *
+ * 折叠状态放在 `GodUi.itemGroupsClosed`（main 记着，面板每帧重建也不丢）。
+ * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
+ */
 export function godItemsHtml(ui: GodUi): string {
   const s = ui.state;
   const items = Object.values(s.itemTable ?? {});
@@ -626,6 +644,21 @@ export function godItemsHtml(ui: GodUi): string {
   }
   const picked = ui.pickedUnit ?? null;
   const mine = ui.pickedItems ?? [];
+  const closed = ui.itemGroupsClosed ?? new Set<string>();
+  /* 按来源（owner）分组：core 排最前，其余按扩展名排序 */
+  const srcLabel = (owner: string): string => (owner === 'core' ? '核心（远征装备）' : expansionNameOf(owner) || owner);
+  const groups = new Map<string, typeof items>();
+  for (const d of items) {
+    const key = d.owner || 'core';
+    const list = groups.get(key);
+    if (list) list.push(d);
+    else groups.set(key, [d]);
+  }
+  const ordered = [...groups.keys()].sort((a, b) => {
+    if (a === 'core') return -1;
+    if (b === 'core') return 1;
+    return srcLabel(a).localeCompare(srcLabel(b), 'zh');
+  });
   const head = picked
     ? `<div class="god-group">
          <span class="god-label">当前单位<span class="hint">（${escapeHtml(picked.name)}）</span></span>
@@ -643,21 +676,30 @@ export function godItemsHtml(ui: GodUi): string {
          }
        </div>`
     : `<div class="hint">先在棋盘上点选一个单位，再给它塞物品。</div>`;
+  const groupHtml = ordered.map((key) => {
+    const list = groups.get(key)!;
+    const isClosed = closed.has(key);
+    return `<details class="god-item-group" data-item-group="${escapeHtml(key)}"${isClosed ? '' : ' open'}>
+      <summary class="god-item-group-head"><b>${escapeHtml(srcLabel(key))}</b><span class="hint">${list.length} 件</span></summary>
+      <div class="chip-row god-item-group-body">
+        ${list
+          .map(
+            (d) =>
+              `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
+                picked ? '' : ' disabled'
+              }>＋${escapeHtml(d.name)}</button>`,
+          )
+          .join('')}
+      </div>
+    </details>`;
+  }).join('');
   return `<div class="card">
       <div class="card-title">物品增删</div>
       ${head}
       <div class="god-group">
-        <span class="god-label">塞物品<span class="hint">（免费、不算槽位上限）</span></span>
-        <div class="chip-row">
-          ${items
-            .map(
-              (d) =>
-                `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
-                  picked ? '' : ' disabled'
-                }>＋${escapeHtml(d.name)}</button>`,
-            )
-            .join('')}
-        </div>
+        <span class="god-label">塞物品<span class="hint">（免费、不算槽位上限 · 按来源分组，点标题收起/展开）</span></span>
+        ${groupHtml}
       </div>
     </div>`;
 }
+

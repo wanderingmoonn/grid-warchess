@@ -185,6 +185,24 @@ export function run(): void {
     });
   });
 
+  test('2026-12-21：普通对局（无 lootOwner）死亡也把身上物品过一遍放下逻辑 → drop 档落地上', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.lootOwner = undefined; // 普通对局
+      s.drops = [
+        { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-keep') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-unit') },
+      ];
+      pickUpItemDrops(s, u);
+      assert.equal(itemsOf(u).length, 3);
+      dropItemsOnDeath(s, u);
+      assert.equal(s.drops.some((d) => d.fromType === itemDropFrom('d-passive')), true, 'drop 档的落到地上（普通对局也一样）');
+      assert.equal(s.drops.some((d) => d.fromType === itemDropFrom('d-keep')), false, 'destroy 档的销毁');
+      assert.ok(s.units.some((x) => x !== u && x.type === 'militia'), 'unit 档的变成单位');
+    });
+  });
+
   test('装甲模块设成死后销毁：素体死掉，背上的模块一件都不掉', () => {
     const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], godMode: true });
     s.units = [];

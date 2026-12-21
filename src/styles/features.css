@@ -3081,6 +3081,44 @@
   gap: 4px;
 }
 
+/* 「物品增删」页：塞物品按来源分组（2026-12-21 用户），每组可展开可收起 */
+.god-item-group {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.god-item-group > summary.god-item-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.god-item-group > summary.god-item-group-head::-webkit-details-marker {
+  display: none;
+}
+.god-item-group > summary.god-item-group-head b {
+  font-weight: 600;
+  color: var(--text);
+}
+.god-item-group > summary.god-item-group-head b::before {
+  content: '▸ ';
+  color: var(--text-3);
+}
+.god-item-group[open] > summary.god-item-group-head b::before {
+  content: '▾ ';
+}
+.god-item-group-head .hint {
+  flex: 0 0 auto;
+}
+.god-item-group-body {
+  padding: 2px 8px 8px;
+}
+
 /*
  * 单位侧栏页签（2026-12-21）：模仿 .god-tabs，两格横排（详情 / 背包·装备）。
  * 选中单位时才出现；按钮沿用 .chip，选中的那颗 .active。

@@ -5038,16 +5038,16 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
    * 阵亡掉落（2026-11-29）：肉鸽里死掉的兵会在地上留一件战利品。
    * 只记"从哪个兵种掉的"，具体物品由上层折算——规则层不认装备表。
    *
-   * 2026-12-21 用户：**只有远征局才掉**（`raidLootOn` = 开了 `lootOwner`）。
-   * 以前只判 `if (s.drops)`——可物品层「放下」会把 `s.drops` 建出来，
-   * 于是普通对局也会出现阵亡掉落（地上那个黄圈「1」），是远征机制漏出来了。
+   * 2026-12-21 用户（两条要求一起看）：
+   *   · 普通对局不要冒出「黄圈 1」这种远征标记 → 那条兵种掉落只给远征（`raidLootOn`）；
+   *   · 身上物品死亡时**都过一遍放下逻辑**：该变单位的变单位、该掉地上的掉地上、
+   *     该销毁的销毁 → `dropItemsOnDeath` 对两种对局都跑（它自己判断有没有地上这一层）。
    */
   if (raidLootOn(s)) {
     s.drops = s.drops ?? [];
     s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
-    /* 死者背包里可掉落的物品摊到地上（`onDropOnDeath` 不写 = 掉） */
-    dropItemsOnDeath(s, victim);
   }
+  dropItemsOnDeath(s, victim);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
   if (utype(s, victim.type).category !== 'building') {
@@ -11132,10 +11132,19 @@ function lootHash(s: string): number {
 
 function pickUpAt(s: GameState, unit: Unit): void {
   /*
-   * 只有"能结算的人"才开箱/拾取（2026-11-29）。
+   * 只有"能结算的人"才开箱/捡箱子类掉落（2026-11-29）。
    * 不然敌人一路走过把箱子吃干净，玩家到那儿只剩空气。
+   *
+   * 2026-12-21 用户：具体物品（`item:<id>`，比如扔在地上的丹药）不受这个限制——
+   * 普通对局里谁走到那一格都能捡（自己的、别人的都行，按 `canPickUp` 判槽位）。
+   * 下面这段「开箱 + 老式 picked 账」仍然只给远征（有 lootOwner）的人走。
    */
-  if (s.lootOwner !== unit.owner) return;
+  const lootOwner = s.lootOwner === unit.owner;
+  if (!lootOwner) {
+    pickUpItemDrops(s, unit);
+    pickUpUnitForm(s, unit);
+    return;
+  }
   /*
    * 先开箱（2026-11-29）：脚下的箱子把里面的东西摊到地上，
    * 然后走正常的拾取流程——**"开"和"捡"是同一步**，玩家不用多点一次。
