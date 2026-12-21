@@ -44,7 +44,8 @@ import {
   gearTags,
   gearItemDefOf,
 } from '../src/core/roguelike/items.ts';
-import { itemModsOf, itemModsOfDefs, addItem } from '../src/core/items.ts';
+import { itemModsOf, itemModsOfDefs, addItem, itemTableFor, itemDefOf, isItemActive, activeItemsOf, itemsOf, removeItem, DEFAULT_GEAR_SLOTS } from '../src/core/items.ts';
+import { useItemAction } from '../src/core/item-actions.ts';
 import { healRoster, sellGearAt } from '../src/core/roguelike/roster.ts';
 import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
 import { depositRun, emptyProfile, parseProfile, serializeProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
@@ -16893,6 +16894,74 @@ test('收容包验收子条目 probe-rule 的 onRuleEnabled：只开子条目开
   } finally {
     (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = orig;
   }
+});
+
+test('收容包验收物品 probe-item：放进单位 → 生效判定 → 对手看不见 → 用一次就没了', () => {
+  /*
+   * 2026-12-21（R3 物品层 · K 步）：收容包 `CONTAINMENT.items` 里挂了一件只用于测试的物品
+   * `probe-item`「验收探针（测试物品）」。它和验收地形 `silt-probe`、验收子条目 `probe-rule`
+   * 是同一类：证明「扩展包能带自己的物品、核心不动」整条链路通了：
+   *   · 开收容包：本局物品表查得到它；关收容包：查不到；
+   *   · 放进单位（`addItem`）→ 占用 gear 槽，槽满就拦；
+   *   · 生效判定：`activate:'active'` 没点前「未生效」，点了才算；
+   *   · 对手视图可见性：`visible:'never'`，敌方视图整件抹掉、本人视图看得到；
+   *   · 用一次（`consume:true`）→ 实例从背包拿掉，背包恢复。
+   */
+  const item = CONTAINMENT.items?.find((d) => d.id === 'probe-item');
+  assert.ok(item, '收容包的 items 里挂着验收物品 probe-item');
+  assert.equal(item.slot, 'gear', '占装备槽');
+  assert.equal(item.activate, 'active', '手动生效（点了才算）');
+  assert.equal(item.visible, 'never', '对手看不到');
+
+  /* 开包拿得到、关包拿不到 */
+  const open = itemTableFor(['containment']);
+  const closed = itemTableFor([]);
+  assert.ok(Object.hasOwn(open, 'probe-item'), '开收容包 → 本局物品表有它');
+  assert.equal(Object.hasOwn(closed, 'probe-item'), false, '关收容包 → 本局物品表没有');
+
+  /* 放进单位 */
+  const s = fresh({ expansionIds: ['containment'] });
+  const u = place2(s, 'A', 'militia', 5, 5);
+  const before = itemsOf(u).length;
+  const inst = addItem(s, u, 'probe-item');
+  assert.ok(typeof inst === 'object', '槽位没满 → 放进去了');
+  assert.equal(itemsOf(u).length, before + 1, '背包多了一件');
+  assert.equal(inst.slot, 'gear', '实例的槽位取物品定义');
+  assert.ok(itemDefOf('probe-item'), '全量注册表里也查得到');
+
+  /* 生效判定：active 没点之前不算生效 */
+  assert.equal(isItemActive(open['probe-item'], inst), false, 'active 没点 = 未生效');
+  assert.equal(activeItemsOf(s, u).some((it) => it.id === 'probe-item'), false, '没点之前不算生效中');
+
+  /* 对手视图：visible:'never' → 敌人看不到，本人看得到 */
+  const mine = playerView(s, 'A').state.units.find((x) => x.id === u.id)!;
+  const foe = playerView(s, 'B').state.units.find((x) => x.id === u.id)!;
+  assert.ok((mine.items ?? []).some((it) => it.id === 'probe-item'), '本人视图看得到');
+  assert.ok(!(foe.items ?? []).some((it) => it.id === 'probe-item'), '对手视图里整件被抹掉');
+
+  /* 用一次：点了才算生效；consume → 用完从背包拿掉 */
+  const r = useItemAction(s, u, inst.uid);
+  assert.equal(r, null, `用一次应成功：${r}`);
+  assert.equal(itemsOf(u).some((it) => it.uid === inst.uid), false, 'consume 用一次就从背包拿掉');
+  assert.equal(itemsOf(u).length, before, '背包恢复原样');
+
+  /* 移除：再放一件、手动 removeItem 也能拿掉 */
+  const inst2 = addItem(s, u, 'probe-item');
+  assert.ok(typeof inst2 === 'object', '再放一件');
+  assert.equal(removeItem(u, inst2.uid), true, 'removeItem 拿掉');
+  assert.equal(itemsOf(u).some((it) => it.id === 'probe-item'), false, '拿掉后背包里没有了');
+});
+
+test('收容包验收物品 probe-item：槽满了就拦下，说清原因', () => {
+  const s = fresh({ expansionIds: ['containment'] });
+  const u = place2(s, 'A', 'militia', 5, 5);
+  for (let i = 0; i < DEFAULT_GEAR_SLOTS; i += 1) {
+    const r = addItem(s, u, 'probe-item');
+    assert.ok(typeof r === 'object', `第 ${i + 1} 件放得进`);
+  }
+  const why = addItem(s, u, 'probe-item');
+  assert.ok(typeof why === 'string' && why.includes('满了'), `满了要拦并说原因：${why}`);
+  assert.equal(itemsOf(u).length, DEFAULT_GEAR_SLOTS, '被拦下后背包不多东西');
 });
 
 test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {

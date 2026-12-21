@@ -26,6 +26,7 @@ import { assignWaxArt } from './wax/art.ts';
 import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
 import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
 import { CONTAINMENT_SUB_RULES } from './proving-rule.ts';
+import { CONTAINMENT_PROVING_ITEMS } from './proving-item.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -223,4 +224,10 @@ export const CONTAINMENT: Expansion = {
    * 不带动 7 只收容物」。见 `./proving-rule.ts`。
    */
   subRules: CONTAINMENT_SUB_RULES,
+  /*
+   * 验收物品（2026-12-21 R3 物品层 K 步）：`probe-item`「验收探针（测试物品）」——
+   * 只为验证「扩展包能带自己的物品、核心不动」整条链路（放进单位 → 生效判定 →
+   * 对手视图可见性 → 用一次 → 移除）。见 `./proving-item.ts`。
+   */
+  items: [...CONTAINMENT_PROVING_ITEMS],
 };
