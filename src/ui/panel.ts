@@ -2341,14 +2341,17 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           // "本方余量"只在**有电站**时才附上：一座电站都没有的时候那是个负数，
           // 写了只会让人以为哪里坏了（真正的原因写在装配按钮的 title 里）。
           def.armorFrame
-            ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)}</b></div>
-             <div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
-               energyBreakdown(s, selectedUnit.owner).plants > 0
-                 ? ` <small style="opacity:.65">（本方余量 ${
-                     energyBreakdown(s, selectedUnit.owner).headroom
-                   }）</small>`
-                 : ''
-             }</b></div>`
+            ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)}</b></div>` +
+              /* 上帝模式没有「耗电/余量」这回事（配装走塞物品，不看供电）——不印，免得误导 */
+              (s.config.godMode === true
+                ? ''
+                : `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
+                    energyBreakdown(s, selectedUnit.owner).plants > 0
+                      ? ` <small style="opacity:.65">（本方余量 ${
+                          energyBreakdown(s, selectedUnit.owner).headroom
+                        }）</small>`
+                      : ''
+                  }</b></div>`)
             : ''
         }
         ${
@@ -2374,7 +2377,10 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
 
       ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}
-      ${armorBlock(s, selectedUnit, mine && myTurn)}
+      ${/*
+        * 2026-12-21 用户：上帝模式里这块自己的「装配（插槽 / 护盾投影器…）」面板清掉了——
+        * 上帝模式装模块统一走侧栏「塞物品」那一行，功能重复了。普通对局照旧显示。
+        */ s.config.godMode === true ? '' : armorBlock(s, selectedUnit, mine && myTurn)}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
       ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
       ${itemPackBlock(s, selectedUnit, me, myTurn)}
@@ -3873,13 +3879,9 @@ function powerBlock(s: GameState, owner: PlayerId): string {
 
 function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
   /*
-   * 上帝模式（2026-11-14）：点开一台装甲就能直接配装。
-   *
-   * 沙盒里没有金币和电的概念，所以按钮不再按"钱够不够/有没有贴坞/吃不吃的下电"
-   * 去禁用；只保留"这个素体装不装得上这件"（`canMount(..., { free: true })`）。
-   * 也不看 `canAct`（这回合动过没有）——试配置不该被回合锁住。
+   * 2026-12-21 用户：上帝模式里这块「装配」面板清掉了（单位面板不渲染它）——
+   * 上帝模式装模块统一走侧栏「塞物品」那一行（`god-item`）。这里只服务**普通对局**的装配坞。
    */
-  const god = s.config.godMode === true;
   const def = s.unitTypes[u.type];
   if (!def?.armorFrame) return '';
   const off = offlineModules(s, u);
@@ -3915,14 +3917,12 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
   const unmountRows = mine.map((id) => {
     const m = MODULES[id];
     if (!m) return '';
-    const refund = god ? 0 : Math.floor(m.cost / 2);
-    return `<button class="recruit-btn" data-act="unmount" data-mod="${id}" ${canAct || god ? '' : 'disabled'}
-      title="拆下来${god ? '（上帝模式不退钱）' : `，退 ${refund} 金`}；不消耗本回合">
+    const refund = Math.floor(m.cost / 2);
+    return `<button class="recruit-btn" data-act="unmount" data-mod="${id}" ${canAct ? '' : 'disabled'}
+      title="拆下来，退 ${refund} 金；不消耗本回合">
       <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">拆</span>
-      <span class="meta"><b>${SLOT_CHAR[m.slot] ?? '?'} · ${m.name}</b><span>${
-        god ? '上帝模式 · 直接拆' : `拆下退还 ${refund} 金 · 不花回合`
-      }</span></span>
-      <span class="price">${god ? '—' : `+${refund}`}</span>
+      <span class="meta"><b>${SLOT_CHAR[m.slot] ?? '?'} · ${m.name}</b><span>拆下退还 ${refund} 金 · 不花回合</span></span>
+      <span class="price">+${refund}</span>
     </button>`;
   });
 
@@ -3930,14 +3930,14 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
     .filter((m) => !mine.includes(m.id))
     .filter((m) => fitsFrame(u, def, m))
     .map((m) => {
-      const chk = canMount(s, u, m.id, { free: god });
+      const chk = canMount(s, u, m.id);
       const why = chk.ok ? '' : (chk.reason ?? '');
-      return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && (canAct || god) ? '' : 'disabled'} title="${escapeHtml(why)}">
+      return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && canAct ? '' : 'disabled'} title="${escapeHtml(why)}">
         <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
         <span class="meta"><b>${m.name}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}${
           why ? ` · <b style="color:#b4463c">${escapeHtml(why)}</b>` : ''
         }</span></span>
-        <span class="price">${god ? '免费' : m.cost}</span>
+        <span class="price">${m.cost}</span>
       </button>`;
     });
 
@@ -4000,11 +4000,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
    */
   return `<div class="card-title" style="margin-top:14px">装配</div>
   <div class="info-row"><span>插槽</span><b>${slotLine(def, u)}</b></div>
-  <div class="hint">${
-    god
-      ? '<b>上帝模式</b>：点下面的按钮直接换装——不收金币、不看供电、不用贴着装配坞，也不消耗回合。拆卸不收也不退钱。'
-      : `这台耗电 ${unitDraw(s, u)}（素体 ${def.draw ?? 0} + 模块 ${unitDraw(s, u) - (def.draw ?? 0)}）。装配要贴着装配坞；<b>装一件这台本回合就不能再行动</b>，但同回合可以接着装（钱和电够就行）。拆卸不花回合、退一半金币。`
-  }</div>
+  <div class="hint">这台耗电 ${unitDraw(s, u)}（素体 ${def.draw ?? 0} + 模块 ${unitDraw(s, u) - (def.draw ?? 0)}）。装配要贴着装配坞；<b>装一件这台本回合就不能再行动</b>，但同回合可以接着装（钱和电够就行）。拆卸不花回合、退一半金币。</div>
   ${
     installed.length > 0
       ? `<div class="recruit-list" style="margin-top:8px">${installed.join('')}</div>`
