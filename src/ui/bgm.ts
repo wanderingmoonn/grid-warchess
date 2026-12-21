@@ -14,7 +14,8 @@ import type { GameState, PlayerId } from '../core/types.ts';
 
 const BGM_VOLUME_KEY = 'warchess:bgm:v1';
 const DEFAULT_BGM_VOLUME = 0.45;
-const LOOP_DURATION_SEC = (32 * 4 * 60) / 102; // 75.2941s
+const LOOP_DURATION_SEC = (32 * 4 * 60) / 102; // 75.2941s（《余烬之冠》102 BPM · 32 小节）
+const IRON_DAWN_LOOP_SEC = (28 * 4 * 60) / 98; // 68.5714s（《铁晓》98 BPM · 28 小节）
 const CROSSFADE_MS = 1400;
 
 const ERA_TRACKS: Readonly<Record<number, string>> = {
@@ -25,6 +26,14 @@ const ERA_TRACKS: Readonly<Record<number, string>> = {
   5: '/audio/bgm/era5_mechanized.mp3',
   6: '/audio/bgm/era6_modern.mp3',
 };
+const IRON_DAWN_TRACKS: Readonly<Record<number, string>> = {
+  1: '/audio/bgm/iron_dawn_bronze.mp3',
+  2: '/audio/bgm/iron_dawn_iron.mp3',
+  3: '/audio/bgm/iron_dawn_medieval.mp3',
+  4: '/audio/bgm/iron_dawn_industrial.mp3',
+  5: '/audio/bgm/iron_dawn_mechanized.mp3',
+  6: '/audio/bgm/iron_dawn_modern.mp3',
+};
 const MUSOU_FINAL_WAVE_TRACK = '/audio/bgm/musou_final_wave.mp3';
 const TITLE_THEME_TRACK = '/audio/bgm/title_theme.mp3';
 const HERO_DEBUT_TRACK = '/audio/bgm/hero_debut.mp3';
@@ -32,20 +41,17 @@ const CITY_FALL_TRACK = '/audio/bgm/city_fall.mp3';
 const EXPEDITION_DORIAN_TRACK = '/audio/bgm/expedition_dorian.mp3';
 const CHRONICLE_MEDIEVAL_TRACK = '/audio/bgm/chronicle_medieval.mp3';
 const GRAND_STRATEGY_TRACK = '/audio/bgm/grand_strategy.mp3';
-const IRON_DAWN_BRONZE_TRACK = '/audio/bgm/iron_dawn_bronze.mp3';
-const IRON_DAWN_IRON_TRACK = '/audio/bgm/iron_dawn_iron.mp3';
 
 export type BgmTrackId =
   | `era:${number}`
+  | `iron-dawn:${number}`
   | 'musou:final'
   | 'title'
   | 'hero:debut'
   | 'city:fall'
+  | 'victory'
   | 'expedition'
-  | 'archive:chronicle'
-  | 'archive:grand'
-  | 'archive:iron-dawn-bronze'
-  | 'archive:iron-dawn-iron';
+  | 'archive:chronicle';
 
 export type BgmCategory = '序曲' | '远征' | '时代战歌' | '特殊事件' | '典藏';
 
@@ -78,6 +84,60 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     scene: '远征营地与行军整备 · 古调式行旅',
     url: EXPEDITION_DORIAN_TRACK,
     durationSec: 113,
+  },
+  {
+    id: 'iron-dawn:1',
+    title: '铁晓 · 青铜初曦',
+    subtitle: 'Iron Dawn — Bronze',
+    category: '远征',
+    scene: '远征 E1 战区 · 青铜时代战场',
+    url: IRON_DAWN_TRACKS[1]!,
+    durationSec: 69,
+  },
+  {
+    id: 'iron-dawn:2',
+    title: '铁晓 · 砺刃纪',
+    subtitle: 'Iron Dawn — Iron Age',
+    category: '远征',
+    scene: '远征 E2 战区 · 铁器时代战场',
+    url: IRON_DAWN_TRACKS[2]!,
+    durationSec: 69,
+  },
+  {
+    id: 'iron-dawn:3',
+    title: '铁晓 · 烽烟纪',
+    subtitle: 'Iron Dawn — Medieval',
+    category: '远征',
+    scene: '远征 E3 战区 · 封建时代战场',
+    url: IRON_DAWN_TRACKS[3]!,
+    durationSec: 69,
+  },
+  {
+    id: 'iron-dawn:4',
+    title: '铁晓 · 蒸汽纪',
+    subtitle: 'Iron Dawn — Industrial',
+    category: '远征',
+    scene: '远征 E4 战区 · 工业时代战场',
+    url: IRON_DAWN_TRACKS[4]!,
+    durationSec: 69,
+  },
+  {
+    id: 'iron-dawn:5',
+    title: '铁晓 · 装甲纪',
+    subtitle: 'Iron Dawn — Mechanized',
+    category: '远征',
+    scene: '远征 E5 战区 · 机械化时代战场',
+    url: IRON_DAWN_TRACKS[5]!,
+    durationSec: 69,
+  },
+  {
+    id: 'iron-dawn:6',
+    title: '铁晓 · 霓虹纪',
+    subtitle: 'Iron Dawn — Modern',
+    category: '远征',
+    scene: '远征 E6+ 战区 · 现代/终局战场',
+    url: IRON_DAWN_TRACKS[6]!,
+    durationSec: 69,
   },
   {
     id: 'era:1',
@@ -163,6 +223,16 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     durationSec: 120,
   },
   {
+    id: 'victory',
+    title: '大略经纬',
+    subtitle: 'Grand Strategy Horizon',
+    category: '特殊事件',
+    scene: '对局胜利 · 一次性凯旋曲',
+    url: GRAND_STRATEGY_TRACK,
+    durationSec: 108,
+    oneShot: true,
+  },
+  {
     id: 'archive:chronicle',
     title: '铁壁棋局',
     subtitle: 'Chronicle of the Keep',
@@ -170,33 +240,6 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     scene: '原声集收录 · 中世纪战棋变奏',
     url: CHRONICLE_MEDIEVAL_TRACK,
     durationSec: 116,
-  },
-  {
-    id: 'archive:grand',
-    title: '大略经纬',
-    subtitle: 'Grand Strategy Horizon',
-    category: '典藏',
-    scene: '原声集收录 · 宏大战略战棋变奏',
-    url: GRAND_STRATEGY_TRACK,
-    durationSec: 108,
-  },
-  {
-    id: 'archive:iron-dawn-bronze',
-    title: '铁晓 · 青铜初曦',
-    subtitle: 'Iron Dawn — Bronze',
-    category: '典藏',
-    scene: '原声集收录 · 铁晓主题青铜变奏',
-    url: IRON_DAWN_BRONZE_TRACK,
-    durationSec: 69,
-  },
-  {
-    id: 'archive:iron-dawn-iron',
-    title: '铁晓 · 砺刃纪',
-    subtitle: 'Iron Dawn — Iron Age',
-    category: '典藏',
-    scene: '原声集收录 · 铁晓主题铁器变奏',
-    url: IRON_DAWN_IRON_TRACK,
-    durationSec: 69,
   },
 ];
 
@@ -215,21 +258,27 @@ function trackUrl(id: BgmTrackId): string | undefined {
   if (id === 'expedition') return EXPEDITION_DORIAN_TRACK;
   if (id === 'hero:debut') return HERO_DEBUT_TRACK;
   if (id === 'city:fall') return CITY_FALL_TRACK;
+  if (id === 'victory') return GRAND_STRATEGY_TRACK;
   if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
   if (id === 'archive:chronicle') return CHRONICLE_MEDIEVAL_TRACK;
-  if (id === 'archive:grand') return GRAND_STRATEGY_TRACK;
-  if (id === 'archive:iron-dawn-bronze') return IRON_DAWN_BRONZE_TRACK;
-  if (id === 'archive:iron-dawn-iron') return IRON_DAWN_IRON_TRACK;
+  if (id.startsWith('iron-dawn:')) {
+    const era = Number(id.slice(10));
+    return IRON_DAWN_TRACKS[clampEra(era)];
+  }
   const era = Number(id.slice(4));
   return ERA_TRACKS[clampEra(era)];
 }
 
 function isOneShotTrack(id: BgmTrackId): boolean {
-  return id === 'hero:debut' || id === 'city:fall';
+  return id === 'hero:debut' || id === 'city:fall' || id === 'victory';
 }
 
 function isEraTrack(id: BgmTrackId | null): boolean {
   return Boolean(id && id.startsWith('era:'));
+}
+
+function isIronDawnTrack(id: BgmTrackId | null): boolean {
+  return Boolean(id && id.startsWith('iron-dawn:'));
 }
 
 function clampEra(era: number): number {
@@ -317,9 +366,32 @@ export function fallenCityCount(state: GameState): number {
   return n;
 }
 
-/** 根据当前对局状态选择应播放的 BGM 曲目 ID（无双末波优先，其余按时代选曲）。 */
-export function bgmTrackForState(state: GameState, owner?: PlayerId | null): BgmTrackId {
+/** 判断当前对局是否属于远征模式战场（搜打撤战区或远征掉落局） */
+export function isExpeditionBattle(state: GameState): boolean {
+  return Boolean(state.config.extractZoneId || state.lootOwner);
+}
+
+/** 推导远征战场的配乐时代（1~6）：优先取战区编号（zone-e1~e8），其次 startEra，再回退城池时代 */
+export function expeditionEraForBgm(state: GameState, owner?: PlayerId | null): number {
+  const zid = state.config.extractZoneId;
+  if (zid) {
+    const m = /^zone-e(\d+)$/i.exec(zid);
+    if (m) return clampEra(Number(m[1]));
+  }
+  if (state.config.startEra) return clampEra(state.config.startEra);
+  return eraForBgm(state, owner);
+}
+
+/** 根据当前对局状态选择应播放的 BGM 曲目 ID（无双末波优先，远征战场播《铁晓》，其余按时代播《余烬之冠》）。 */
+export function bgmTrackForState(
+  state: GameState,
+  owner?: PlayerId | null,
+  opts?: { expedition?: boolean },
+): BgmTrackId {
   if (isMusouFinalWave(state)) return 'musou:final';
+  if (opts?.expedition || isExpeditionBattle(state)) {
+    return `iron-dawn:${expeditionEraForBgm(state, owner)}`;
+  }
   return `era:${eraForBgm(state, owner)}`;
 }
 
@@ -347,6 +419,7 @@ let heroHadBefore = false;
 let heroDebutPlayed = false;
 let prevFallenCities = 0;
 let cityFallPlayed = false;
+let victoryPlayed = false;
 let heroLastTurn = -1;
 let manualTrack: BgmTrackId | null = null;
 let manualMode: 'loop' | 'list' = 'loop';
@@ -511,7 +584,10 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
     next.addEventListener('ended', () => advanceManualList(next));
   }
 
-  const shouldSyncPhase = !manualTrack && isEraTrack(activeTrack) && isEraTrack(trackId);
+  const sameEraSuite = isEraTrack(activeTrack) && isEraTrack(trackId);
+  const sameIronDawnSuite = isIronDawnTrack(activeTrack) && isIronDawnTrack(trackId);
+  const shouldSyncPhase = !manualTrack && (sameEraSuite || sameIronDawnSuite);
+  const defaultLoopDur = sameIronDawnSuite ? IRON_DAWN_LOOP_SEC : LOOP_DURATION_SEC;
   const syncFromAudio = activeAudio;
   const syncFromTime =
     syncFromAudio && Number.isFinite(syncFromAudio.currentTime) ? syncFromAudio.currentTime : 0;
@@ -519,7 +595,7 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
     const syncPhase = (): void => {
       if (seq !== switchSeq) return;
       try {
-        const dur = Number.isFinite(next.duration) && next.duration > 1 ? next.duration : LOOP_DURATION_SEC;
+        const dur = Number.isFinite(next.duration) && next.duration > 1 ? next.duration : defaultLoopDur;
         next.currentTime = syncFromTime % dur;
       } catch {
         // ignore seek before ready
@@ -641,8 +717,12 @@ export function syncBgmExpedition(): void {
  * - 本局首次破城或首个英雄单位首次登场时，一次性播放对应事件战歌，播完后平滑交叉淡化切回当前时代配乐；
  * - 其余按时代同拍变奏切曲。
  */
-export function syncBgmForState(state: GameState, owner?: PlayerId | null): void {
-  const baseTrack = bgmTrackForState(state, owner);
+export function syncBgmForState(
+  state: GameState,
+  owner?: PlayerId | null,
+  opts?: { expedition?: boolean },
+): void {
+  const baseTrack = bgmTrackForState(state, owner, opts);
   lastAutoTrack = baseTrack;
   const matchKey = `${state.seed}:${state.config.level?.id ?? ''}:${state.config.startEra ?? 1}`;
   const hasHero = hasHeroUnit(state);
@@ -654,12 +734,24 @@ export function syncBgmForState(state: GameState, owner?: PlayerId | null): void
     heroDebutPlayed = hasHero;
     prevFallenCities = fallenNow;
     cityFallPlayed = state.turn > 1 && fallenNow > 0;
+    victoryPlayed = Boolean(state.winner);
     if (oneShotActive) {
       oneShotActive = false;
       returnTrack = null;
     }
   }
   heroLastTurn = state.turn;
+
+  const isVictory = Boolean(state.winner && (!owner || state.winner === owner));
+  if (!victoryPlayed && isVictory) {
+    victoryPlayed = true;
+    if (!manualTrack) {
+      oneShotActive = true;
+      returnTrack = baseTrack;
+      syncBgmTrack('victory');
+      return;
+    }
+  }
 
   let triggeredOneShot: BgmTrackId | null = null;
 
@@ -689,7 +781,7 @@ export function syncBgmForState(state: GameState, owner?: PlayerId | null): void
   if (manualTrack) return;
 
   if (oneShotActive) {
-    if (baseTrack === 'musou:final') {
+    if (baseTrack === 'musou:final' && targetTrack !== 'victory') {
       oneShotActive = false;
       returnTrack = null;
       syncBgmTrack(baseTrack);

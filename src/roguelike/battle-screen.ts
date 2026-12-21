@@ -506,7 +506,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     effects?: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'>,
   ): void {
     if (disposed) return;
-    syncBgmForState(state, 'A');
+    syncBgmForState(state, 'A', { expedition: true });
     refreshSelection();
     view ??= playerView(state, 'A');
     const ui: BoardUi = {
