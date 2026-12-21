@@ -20,7 +20,12 @@ export const SPIRAL_STEPS_KEY = 'spiral:steps';
 /** custom 键：上一次判的方向（+1 逆时针 / -1 顺时针 / 0 无）——跨中心那一步沿用它 */
 export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
 
-/** 螺旋路的地形定义：数值照平原；`owner` 用本包 id（`terrainTableFor` 按包并表）。 */
+/**
+ * 螺旋路的地形定义：**数值、美术、通行、板块全部照平原**（cost 1 / def 0 / height 0 /
+ * vision 0 / `passage: 'ground'` / `boards: ['earth']` / 不写 `color`、不写 `info`）。
+ * 除了名字和单字（`S`）外，和 `plain` 一模一样——异常效应由 `hooks.ts` 的 `onUnitStep` 做。
+ * `owner` 用本包 id（`terrainTableFor` 按包并表）。
+ */
 export const SPIRAL_ROAD_DEF: TerrainDef = {
   id: SPIRAL_ROAD,
   name: '螺旋路',
@@ -29,10 +34,9 @@ export const SPIRAL_ROAD_DEF: TerrainDef = {
   height: 0,
   vision: 0,
   char: 'S',
-  note: '数值与平原相同；逆时针走使高度上升、顺时针走使高度下降，每走满 10 格放出未进场的收容物。',
+  note: '与平原相同；逆时针走使高度上升、顺时针走使高度下降，每走满 10 格放出未进场的收容物。',
   boards: ['earth'],
   owner: CONTAINMENT_ID,
   surface: true,
   passage: 'ground',
-  color: '#5d6b5a',
 };

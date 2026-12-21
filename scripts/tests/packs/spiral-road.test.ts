@@ -163,13 +163,18 @@ export function run() {
     assert.equal(f.custom?.[SPIRAL_STEPS_KEY], undefined, '飞行单位不计数');
   });
 
-  test('未进场检索：本局启用的收容物（在场）不算未进场；没启用的才算', () => {
+  test('未进场检索：扫描全场——地图上找不到的才在清单里，有一个放上去就把它剔掉', () => {
     const s = flat();
-    // 开了收容包：雕像（兵种）在场 → 不在未进场清单里；收容包没启用的世界规则？都在场的看实况
+    // 开了收容包但场上一只都没有：兵种/物品/地形/规则都「没进场」
     const un = unfieldedContainmentOf(s);
-    assert.equal(un.some((c) => c.id === 'statue' && c.kind === 'unit'), false, '雕像本局启用（在兵种表里）→ 不算未进场');
-    // 找一只本局没有进场的收容物：如果清单为空就说明"所有收容物都在场"（可能），只要不炸
-    assert.ok(Array.isArray(un), '未进场清单是数组');
+    assert.ok(un.some((c) => c.id === 'statue' && c.kind === 'unit'), '场上没有雕像 → 雕像在未进场清单里');
+    assert.ok(un.some((c) => c.id === SPIRAL_ROAD && c.kind === 'terrain'), '场上没有螺旋路 → 螺旋路在未进场清单里');
+    // 放一只雕像到场上：扫描得到 → 从清单里剔掉
+    const u = place2(s, 'A', 'statue', 5, 5);
+    assert.ok(u, '摆了一只雕像');
+    const un2 = unfieldedContainmentOf(s);
+    assert.equal(un2.some((c) => c.id === 'statue' && c.kind === 'unit'), false, '雕像在场上 → 不再是未进场');
+    assert.ok(un2.length === un.length - 1, '只剔掉这一只，没全剔');
   });
 }
 

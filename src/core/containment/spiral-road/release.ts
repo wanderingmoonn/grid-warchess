@@ -1,23 +1,26 @@
 /**
  * 螺旋路 · 放出「未进场的收容物」（2026-12-21 R4 / B 步）。
  *
- * 口径（作者 2026-12-21）：**未进场 = 检索全部地图和世界规则，找不到它**。
- * 不维护"已放出"标记：放出来它就在地图/规则里了，下次检索就找不到；死了/被清理掉了
- * 又会检索不到，就再放。
+ * 口径（作者 2026-12-21 晚定，两轮修正）：
+ *   **未进场 = 扫描全场（所有棋盘的地块 + 单位 + 地上和背包里的物品 + 已生效的世界规则）
+ *   找不到它**。不维护"已放出"标记：放出来它就出现在场上了，下次扫描就能找到；
+ *   死了/被清理掉又扫描不到，就再放。
  *
- * 怎么算"在场"（都查本局现成的表，不另存状态）：
- *   · 单位型：`state.unitTypes[id]` 存在（本局启用了它 / 已放出过）；
- *   · 物品型：`state.itemTable[id]` 或本局物品表有它；
- *   · 地形型：`terrainTableFor(state.config.expansionIds)[id]` 存在；
- *   · 世界规则：`activeExpansions(state)` 里有它。
+ * "在场"按**地图上看得见的东西**判（不是"包开没开"——包一开所有定义表都填满了，
+ * 那不叫进场，叫"引擎里有"）：
+ *   · 单位型：`state.units` 里有这个兵种；或某块地形/城市的记录里记着它（单位 id）
+ *   · 物品型：`state.drops` 里有它；或某个单位的背包（`unit.items`）里有它
+ *   · 地形型：任意棋盘上有一格 `tile.terrain === 它的 id`
+ *   · 能力型：某个单位的 `extraAbilities` 里带着它；或某个在场兵种的 `abilities` 里有它
+ *   · 世界规则：`state.config.expansionIds` 里有它（已启用 = 生效中）
+ *
+ * 每次触发：把候选里未进场的筛出来 → 随机挑**一只**放出来（作者：不要全放出来）。
  *
  * 候选清单（收容包全部的收容物）由 `containment/index.ts` 在模块加载后注入，
  * 避免 `spiral-road` 反向 import 装配车间造成循环依赖。
  */
 import type { GameState } from '../../types.ts';
-import { activeExpansions } from '../../expansions.ts';
-import { terrainTableFor } from '../../terrain-defs.ts';
-import { itemTableFor } from '../../items.ts';
+import { boardIds, boardOf } from '../../board.ts';
 
 export interface ReleaseApi {
   hashPick: (s: GameState, salt: number, n: number) => number;
@@ -42,23 +45,41 @@ export function setUnfieldedCandidateSource(fn: (s: GameState) => UnfieldedCandi
   candidateSource = fn;
 }
 
-/** 本局里**未进场**的收容物（检索地图 / 规则表，找不到 = 未进场） */
+/** 本局里**未进场**的收容物（扫描全场，找不到 = 未进场） */
 export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
   if (!candidateSource) return [];
-  const items = itemTableFor(s.config.expansionIds);
-  const terrains = terrainTableFor(s.config.expansionIds);
-  const active = activeExpansions(s);
+  // 扫一遍场上的东西，缓存成几个集合（一次触发只扫一遍，不每只收容物各扫一遍）
+  const boardSet = new Set<string>();
+  for (const b of boardIds(s)) {
+    const g = boardOf(s, b);
+    for (const t of g.tiles) boardSet.add(t.terrain);
+  }
+  const unitTypes = new Set<string>(s.units.map((u) => u.type));
+  const itemIds = new Set<string>();
+  for (const d of s.drops ?? []) {
+    const id = d.fromType?.startsWith('item:') ? d.fromType.slice(5) : d.fromType;
+    if (id) itemIds.add(id);
+  }
+  for (const u of s.units) {
+    for (const it of u.items ?? []) if (it?.id) itemIds.add(it.id);
+  }
+  const abilities = new Set<string>();
+  for (const u of s.units) for (const a of u.extraAbilities ?? []) abilities.add(a);
+  for (const t of unitTypes) for (const a of s.unitTypes[t]?.abilities ?? []) abilities.add(a);
+  const rulesOn = new Set<string>(s.config.expansionIds ?? []);
+
   const present = (c: UnfieldedCandidate): boolean => {
     switch (c.kind) {
       case 'unit':
-        return Object.hasOwn(s.unitTypes, c.id);
+        return unitTypes.has(c.id);
       case 'item':
-        return Object.hasOwn(items, c.id) || Object.hasOwn(s.itemTable ?? {}, c.id);
+        return itemIds.has(c.id);
       case 'terrain':
-        return Object.hasOwn(terrains, c.id);
-      case 'rule':
+        return boardSet.has(c.id);
       case 'ability':
-        return active.some((e) => e.id === c.id);
+        return abilities.has(c.id);
+      case 'rule':
+        return rulesOn.has(c.id);
     }
   };
   return candidateSource(s).filter((c) => !present(c));

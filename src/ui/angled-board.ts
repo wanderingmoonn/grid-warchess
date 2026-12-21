@@ -3857,6 +3857,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   const TERRAIN_ART: Partial<Record<Terrain, TerrainArt>> = {
     plain: { paint: (c) => paintPlainArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    /* 螺旋路（2026-12-21 R4 / B 步）：美术照抄平原（作者口径：除了异常效应全部和 "plain" 一样） */
+    'spiral-road': { paint: (c) => paintPlainArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
     hill: { paint: (c) => paintHillArt(c.ctx, c.x, c.y, c.elevation, c.state, c.mesh, c.surface), after: paintFogShade },
     plateau: { paint: (c) => paintPlateauArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
     valley: { paint: (c) => paintValleyArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
