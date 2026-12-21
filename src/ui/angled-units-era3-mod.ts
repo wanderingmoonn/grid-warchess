@@ -1,3 +1,4 @@
+import { reactRank } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· **时代 3（火器时代）**全 15 个补充兵种与工事的贴图注册表。
  *
@@ -97,11 +98,13 @@ function paintGpLineInfantry(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
+  reactRank(ctx, opts, true);
   drawOneLineInfantry(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
+  reactRank(ctx, opts, false);
   drawOneLineInfantry(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -185,11 +188,13 @@ function paintGpGrenadier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
+  reactRank(ctx, opts, true);
   drawOneGrenadier(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
+  reactRank(ctx, opts, false);
   drawOneGrenadier(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -235,11 +240,13 @@ function paintGpSharpshooter(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
+  reactRank(ctx, opts, true);
   drawOneSharpshooter(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
+  reactRank(ctx, opts, false);
   drawOneSharpshooter(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();

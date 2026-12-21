@@ -1,3 +1,4 @@
+import { hasGroundProjection } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· 时代 3（火器时代）前半部分（7 个舰炮/火箭/棱堡/骑兵单位）：
  * 风帆战列舰、攻城加农炮、长管炮、康格里夫火箭、星形棱堡、胸甲骑兵、法国龙骑兵。
@@ -122,6 +123,7 @@ export function gseg(
 }
 
 export function gshadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, alpha = 0.34): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = `rgba(24, 24, 22, ${alpha})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.1, 0, Math.PI * 2);
@@ -495,7 +497,7 @@ function drawGpHorse(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Gu
   if (p) horseLeg(ctx, p, 3);
   gpoly(ctx, [[5.0, -5.8], [7.0, -5.8], [10.4, -2.2], [8.8, -0.8], [7.2, 0.8], [5.6, 0.6], [6.8, -2.2]], m.horseLit, m.edge, 0.5);
   if (p) ctx.restore();
-  if (p) hinge(ctx, 5, -11, -0.16 * p.swing + 0.1 * p.front.kick);
+  if (p) hinge(ctx, 5, -11, -0.16 * p.swing + 0.1 * p.front.kick + (p.collapse ?? 0));
   gpoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
   gpoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
   if (p) ctx.restore();
@@ -511,7 +513,7 @@ export function paintGpCuirassier(ctx: CanvasRenderingContext2D, pal: TeamClothP
   const j = p?.front;
   drawGpHorse(ctx, pal, m, p);
 
-  if (j) hinge(ctx, 0, -11, 0.23 * j.strike - 0.18 * j.load);
+  if (j) hinge(ctx, 0, -11, 0.23 * j.strike - 0.18 * j.load - 1.52 * (p?.collapse ?? 0));
   if (p) mount(ctx, p);
   // 白马裤骑靴 + 醒目闪亮整块镜钢胸甲（Cuirass，与龙骑兵最大区分！）
   gpoly(ctx, [[-2.0, -12.4], [1.2, -12.2], [1.6, -6.6], [-1.0, -6.6]], m.clothLit, m.edge, 0.45);
@@ -556,7 +558,7 @@ export function paintGpDragoon(ctx: CanvasRenderingContext2D, pal: TeamClothPale
   const j = p?.front;
   drawGpHorse(ctx, pal, m, p);
 
-  if (j) hinge(ctx, 0, -11, 0.11 * j.pull - 0.15 * j.kick);
+  if (j) hinge(ctx, 0, -11, 0.11 * j.pull - 0.15 * j.kick - 1.52 * (p?.collapse ?? 0));
   if (p) mount(ctx, p);
   // 法国龙骑兵经典深绿礼服上衣 + 白斜十字背带 + 阵营翻领（无钢甲，一眼区分胸甲骑兵！）
   gpoly(ctx, [[-2.0, -12.4], [1.2, -12.2], [1.6, -6.6], [-1.0, -6.6]], m.clothMid, m.edge, 0.45);

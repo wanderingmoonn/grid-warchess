@@ -1,3 +1,4 @@
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 /**
  * 时代 1（青铜时代）全兵种与野外建筑的斜俯视 3D 微缩沙盘绘制模块。
  *
@@ -142,6 +143,7 @@ export function strokeSeg(
 }
 
 export function drawGroundShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = 'rgba(28, 23, 17, 0.34)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
@@ -313,12 +315,14 @@ function paintGe(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawGeSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
+  reactRank(ctx, opts, false);
   drawGeSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -451,12 +455,14 @@ function paintArcher(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.save();
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawArcherSoldier(ctx, pal, m, 1, opts.pose?.bows?.[0], opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawArcherSoldier(ctx, pal, m, 0, opts.pose?.bows?.[1], opts.march?.front);
   ctx.restore();
 
@@ -543,12 +549,14 @@ function paintScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.save();
   ctx.translate(-3.8, -2.5);
   ctx.scale(0.94, 0.94);
+  reactRank(ctx, opts, true);
   drawScoutSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.4, 1.8);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawScoutSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -636,6 +644,7 @@ function paintFarmer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.save();
   ctx.translate(-3.8, -2.4);
   ctx.scale(0.94, 0.94);
+  reactRank(ctx, opts, true);
   drawFarmerPerson(ctx, pal, m, false, undefined, opts.march?.back);
   ctx.restore();
 
@@ -654,6 +663,7 @@ function paintFarmer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.save();
   ctx.translate(3.2, 1.5);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawFarmerPerson(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -812,6 +822,7 @@ function paintLaborer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(-3.4, -2.5);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawLaborerPerson(ctx, pal, m, true, undefined, opts.march?.back);
   ctx.restore();
 
@@ -824,6 +835,7 @@ function paintLaborer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawLaborerPerson(ctx, pal, m, false, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 

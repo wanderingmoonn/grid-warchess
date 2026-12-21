@@ -1,3 +1,4 @@
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 /**
  * 时代 3（火器时代）原版全 11 个兵种与建筑的斜俯视 3D 微缩沙盘绘制模块。
  *
@@ -121,6 +122,7 @@ function strokeSeg(
 }
 
 function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = 'rgba(24, 22, 18, 0.34)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
@@ -261,12 +263,14 @@ function paintHalberdier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawHalberdierSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
+  reactRank(ctx, opts, false);
   drawHalberdierSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -351,12 +355,14 @@ function paintMusketeer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawMusketeerSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.0, 1.5);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawMusketeerSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -502,7 +508,7 @@ function paintHussar(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   if (p) ctx.restore();
 
   // 昂首马颈与马头
-  if (p) hinge(ctx, 5, -10, -0.14 * p.swing);
+  if (p) hinge(ctx, 5, -10, -0.14 * p.swing + (p.collapse ?? 0));
   poly(ctx, [[4.2, -12.6], [7.8, -19.2], [11.2, -18.4], [9.6, -11.4]], m.horseLit, m.edge, 0.65);
   poly(ctx, [[4.2, -12.6], [7.6, -19.0], [8.8, -18.6], [6.4, -12.2]], m.hairDark);
   poly(ctx, [[7.8, -19.2], [11.2, -18.6], [13.4, -15.2], [11.8, -14.2], [8.8, -15.8]], m.horseMid, m.edge, 0.6);
@@ -510,7 +516,7 @@ function paintHussar(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   strokeSeg(ctx, 11.2, -15.4, 2.2, -15.2, m.leatherDark, 0.7);
 
 if (p) ctx.restore();
-  if (j) hinge(ctx, -1, -11, 0.32 * j.strike - 0.16 * j.load);
+  if (j) hinge(ctx, -1, -11, 0.32 * j.strike - 0.16 * j.load - 1.54 * (p?.collapse ?? 0));
   // 飘扬的挂肩短毛边斗篷（Pelisse，骠骑兵最拉风的剪影标识！）
   if (p) hinge(ctx, -2, -18, p.swing * 0.2);
   poly(ctx, [[-2.0, -19.4], [-9.6, -16.8], [-8.4, -12.4], [-1.4, -14.6]], pal.shade, m.edge, 0.58);

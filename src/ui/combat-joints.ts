@@ -62,6 +62,8 @@ export interface LimbPose {
   follow: number;
 }
 export interface JointPose {
+  /** 致命受击时坐骑屈腿、低头，骑手随鞍落下。 */
+  collapse?: number;
   front: LimbPose;
   back: LimbPose;
   stride: number;

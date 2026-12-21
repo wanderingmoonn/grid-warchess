@@ -1,3 +1,4 @@
+import { hasGroundProjection, paintReaction, reactRank, type Reaction } from './combat-reaction.ts';
 /**
  * 斜俯视（侧俯视）3D 微缩沙盘兵种美术绘制模块。
  *
@@ -58,7 +59,8 @@ export interface AngledUnitPaintOpts {
   combat?: CombatFrame;
   /** 仅攻击主体绘制期间传递的局部关节姿势。 */
   pose?: CombatPose;
-  march?: MarchFrame;
+  march?: Pick<MarchFrame, 'front' | 'back' | 'bob' | 'tilt' | 'travel'>;
+  reaction?: Reaction;
   /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
   fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
@@ -436,10 +438,12 @@ function drawLevySoldier(
   const tipShade = dim ? '#7e786c' : '#8c723a';
 
   // 1. 东南向微缩长投影（与松树、城池严格一致的西北受光投影方向）
-  ctx.fillStyle = 'rgba(28, 23, 17, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(2.0, 0.6, 4.6, 2.0, 0.14, 0, Math.PI * 2);
-  ctx.fill();
+  if (!hasGroundProjection(ctx)) {
+    ctx.fillStyle = 'rgba(28, 23, 17, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(2.0, 0.6, 4.6, 2.0, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   if (step) walkingLegs(ctx, step, edge, pantsMid, pantsShade, woodDark);
   else {
@@ -656,6 +660,7 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.save();
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawLevySoldier(ctx, pal, dim, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
@@ -663,6 +668,7 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.02, 1.02);
+  reactRank(ctx, opts, false);
   drawLevySoldier(ctx, pal, dim, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -787,7 +793,8 @@ export function paintAngledUnit(
   } else {
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  const drawBody = spec?.paint ?? paintLevy;
+  const paint = spec?.paint ?? paintLevy;
+  const drawBody: typeof paint = opts.reaction ? (c, p, o) => paintReaction(c, p, o, paint) : paint;
   if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
   else {
     if (opts.march) {

@@ -5,7 +5,7 @@ import type { CombatPose } from './combat-art.ts';
 import type { LimbPose } from './combat-joints.ts';
 
 type Cell = { x: number; y: number };
-type Travel = 'foot' | 'ride' | 'cart' | 'ship' | 'elephant';
+export type Travel = 'foot' | 'ride' | 'cart' | 'ship' | 'elephant';
 // 仅为有原画动作的兵种播放。用兵种本体判定，借用棋子外观的雕像不继承步态。
 const groups: Record<Travel, string[]> = {
   foot: [
@@ -65,6 +65,7 @@ const groups: Record<Travel, string[]> = {
 const styles = new Map(
   (Object.keys(groups) as Travel[]).flatMap((kind) => groups[kind].map((id) => [id, kind] as const)),
 );
+export const travelKind = (type: string) => styles.get(type);
 export interface March {
   id: string;
   type: string;
@@ -75,6 +76,7 @@ export interface March {
 export interface Step {
   phase: number;
   weight: number;
+  fold?: number;
 }
 export interface MarchFrame {
   from: Cell;
@@ -111,7 +113,7 @@ export function planMarch(
   )
     return;
   const type = baseUnitType(u.type),
-    kind = styles.get(type);
+    kind = travelKind(type);
   const end = path.at(-1);
   if (!kind || path.length < 2 || old.x !== path[0].x || old.y !== path[0].y || end?.x !== u.x || end.y !== u.y) return;
   const { w, h } = boardOf(view.state, view.board);
@@ -196,8 +198,9 @@ export function legPoints(step: Step, side: number, hip = 7.5) {
   const hx = side * 1.2,
     hy = -hip;
   const x = side * (2.65 - 2.05 * step.weight) - 3.65 * Math.cos(a) * step.weight;
-  const y = side * 0.32 - 0.35 - 2.4 * lift;
-  const kneeX = (hx + x) * 0.5 + 0.45 + 2.25 * lift,
+  const fold = step.fold ?? 0;
+  const y = side * 0.32 - 0.35 - 2.4 * lift - 3.4 * fold;
+  const kneeX = (hx + x) * 0.5 + 0.45 + 2.25 * lift + 2.1 * fold,
     kneeY = (hy + y) * 0.5;
   return { hx, hy, x, y, lift, kneeX, kneeY };
 }

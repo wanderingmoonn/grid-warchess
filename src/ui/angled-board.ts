@@ -1,3 +1,4 @@
+import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
@@ -4204,6 +4205,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     trackHit = true,
     attack?: AngledUnitPaintOpts['combat'],
     march?: MarchFrame,
+    reaction?: Reaction,
   ): void {
     const def = state.unitTypes[unit.type]!;
     const center = (def.footprint ?? 1) / 2;
@@ -4259,7 +4261,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     };
     const isMine = me !== undefined && unit.owner === me;
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
-    const dim = !attack && isMine && spent && !selected && !target;
+    const dim = !attack && !reaction && isMine && spent && !selected && !target;
 
     /*
      * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
@@ -4300,7 +4302,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         combat: attack,
         march,
         pose: march?.pose,
-        bare: attack?.defeated && attack.elapsed >= attack.motion.impactMs,
+        reaction,
+        bare: reaction?.fatal || (attack?.defeated && !attack.motion.counter && attack.elapsed >= attack.motion.impactMs),
         owner: unit.owner,
         hp: unit.hp,
         /*
@@ -4608,7 +4611,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let marching: March | undefined;
 
   function inMotion(id: string): boolean {
-    return marching?.id === id || (!!combat && (combat.attacker.id === id || combat.target?.id === id));
+    return marching?.id === id || (!!combat && ((combat.kind >= 0 && combat.attacker.id === id) || combat.target?.id === id || combat.splash.has(id)));
   }
 
   function paintCombat(now: number): void {
@@ -4626,24 +4629,36 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const source = anchor(a.x, a.y, terrain.unitTypes[a.type]?.footprint ?? 1, a);
     const dest = anchor(m.x, m.y, m.size, m.target);
     const age = (elapsed - m.impactMs) / m.msPerSecond;
-    // 保留真正的目标和原有血条，击杀只显示到冲击帧。这里绝不登记额外点击面。
+    // 死亡单位只画上一帧的可见快照，不登记点击面，也不写回规则状态。
     const previous = m.target;
     if (previous) {
-      const target = age < 0 ? previous : terrain.units.find(u => u.id === previous.id);
+      const target = age < 0 || m.wound?.fatal ? previous : terrain.units.find(u => u.id === previous.id);
       if (target && terrain.unitTypes[target.type]) {
-        const recoil = age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
+        const dir = Math.sign(dest.x - source.x) || (previous.owner === 'B' || previous.owner === 'D' ? 1 : -1);
+        const reaction = reactionAt(m.wound, elapsed, dir);
+        const recoil = !m.wound && age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
         ctx.save();
-        ctx.translate(recoil * Math.sign(dest.x - source.x), -recoil * .5);
-        paintUnit(ctx, target, terrain, latest?.ui?.selectedId === target.id, false, latest?.ui?.me, false);
+        ctx.translate(recoil * dir, -recoil * .5);
+        paintUnit(ctx, target, terrain, latest?.ui?.selectedId === target.id, false, latest?.ui?.me, false,
+          undefined, undefined, reaction);
         ctx.restore();
       }
     }
+    for (const { unit, injury } of m.splash.values()) {
+      const victim = age < 0 || injury.fatal ? unit : terrain.units.find(u => u.id === unit.id);
+      if (!victim || !terrain.unitTypes[victim.type]) continue;
+      const at = anchor(unit.x, unit.y, terrain.unitTypes[victim.type].footprint ?? 1, unit);
+      const dir = Math.sign(at.x - dest.x) || Math.sign(at.x - source.x) || 1;
+      paintUnit(ctx, victim, terrain, latest?.ui?.selectedId === unit.id, false, latest?.ui?.me, false,
+        undefined, undefined, reactionAt(injury, elapsed, dir));
+    }
+    if (m.kind < 0) return;
     const attacker = terrain.units.find(u => u.id === a.id);
-    // 攻击中也走原棋子的绘制流程，保留脚底锚点、视角适配、阵营环、护盾和生命条。
-    const shown = age < 0 || !attacker ? a : attacker;
+    const shown = elapsed < (m.counter?.start ?? m.impactMs) || !attacker ? a : attacker;
     if (terrain.unitTypes[shown.type]) {
+      // 攻击画笔中的局部正向指向目标，反击的冲量向后。
       paintUnit(ctx, shown, terrain, latest?.ui?.selectedId === a.id, false, latest?.ui?.me, false,
-        { motion: m, elapsed, target: dest, defeated: !attacker });
+        { motion: m, elapsed, target: dest, defeated: !attacker }, undefined, reactionAt(m.counter, elapsed, -1));
     }
   }
 
@@ -4711,6 +4726,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     ctx.setLineDash([]);
     for (const [id, strength] of motionEffects.impacts ?? []) {
+      if (combat?.attacker.id === id && combat.counter && now - effectStart < combat.counter.start) continue;
       const unit = paintedState.units.find((u) => u.id === id);
       if (!unit || !visible(unit.x, unit.y)) continue;
       const [x, y] = ground(unit.x, unit.y);

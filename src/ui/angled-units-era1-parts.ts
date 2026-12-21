@@ -1,3 +1,4 @@
+import { reactRank } from './combat-reaction.ts';
 /**
  * 时代 1（青铜）**共用部件基准**——给"时代军备"扩展包里的青铜新兵种用。
  *
@@ -1149,8 +1150,12 @@ export function unitPair(
 ): void {
   ctx.save();
   ctx.scale(opts.facing, 1);
-  unitPosture(ctx, 'back', draw);
-  unitPosture(ctx, 'front', draw);
+  for (const rank of ['back', 'front'] as const) {
+    unitPosture(ctx, rank, posture => {
+      reactRank(ctx, opts, rank === 'back');
+      draw(posture);
+    });
+  }
   ctx.restore();
 }
 

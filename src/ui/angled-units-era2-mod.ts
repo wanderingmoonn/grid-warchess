@@ -1,3 +1,4 @@
+import { reactRank } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· **时代 2（铁器 / 中世纪）**全 15 个补充兵种与工事的贴图注册表。
  *
@@ -155,11 +156,13 @@ function paintIronLegionary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
+  reactRank(ctx, opts, true);
   drawOneLegionary(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
+  reactRank(ctx, opts, false);
   drawOneLegionary(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -219,11 +222,13 @@ function paintIronPikeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
+  reactRank(ctx, opts, true);
   drawOnePikeman(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.2, 1.4);
   ctx.scale(0.98, 0.98);
+  reactRank(ctx, opts, false);
   drawOnePikeman(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
@@ -367,11 +372,13 @@ function paintIronHoplite(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
+  reactRank(ctx, opts, true);
   drawOneHoplite(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
+  reactRank(ctx, opts, false);
   drawOneHoplite(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();

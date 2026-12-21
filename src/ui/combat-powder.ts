@@ -69,7 +69,9 @@ export function horseLeg(ctx: CanvasRenderingContext2D, p: JointPose, index: num
   const hip = front ? 5.5 : -6;
   ctx.save();
   ctx.translate(hip, -6);
-  ctx.rotate(0.56 * Math.cos(a) * p.pulse + (front ? 0.28 : -0.29) * lift);
+  const fold = p.collapse ?? 0;
+  const stride = 0.56 * Math.cos(a) * p.pulse + (front ? 0.28 : -0.29) * lift;
+  ctx.rotate(stride * (1 - fold) + (front ? 1.72 : -1.76) * fold);
   ctx.scale(1, 1 - 0.29 * lift);
   ctx.translate(-hip, 6);
 }

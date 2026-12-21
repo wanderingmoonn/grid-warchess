@@ -1,3 +1,4 @@
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 /**
  * 时代 2（铁器时代）原版全 10 个兵种与建筑的斜俯视 3D 微缩沙盘绘制模块。
  *
@@ -119,6 +120,7 @@ function strokeSeg(
 }
 
 function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = 'rgba(26, 22, 16, 0.34)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
@@ -255,12 +257,14 @@ function paintSpearman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawSpearmanSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
+  reactRank(ctx, opts, false);
   drawSpearmanSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -352,12 +356,14 @@ function paintCrossbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawCrossbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.1, 1.5);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawCrossbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -462,12 +468,14 @@ function paintLongbow(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(-3.7, -2.7);
   ctx.scale(0.95, 0.95);
+  reactRank(ctx, opts, true);
   drawLongbowSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(2.8, 1.5);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawLongbowSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
@@ -495,7 +503,8 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 
   const gait = opts.pose?.horse;
   const drive = opts.pose?.drive ?? 0;
-  const lean = 0.38 * drive - (opts.pose?.brace ?? 0) * 0.18;
+  const fold = opts.pose?.joints?.collapse ?? 0;
+  const lean = 0.38 * drive - (opts.pose?.brace ?? 0) * 0.18 - 1.54 * fold;
   const bob = gait?.bob ?? 0;
   const pitch = gait?.pitch ?? 0;
   // 从髋、肩到落蹄点分两节，腕和跗向相反方向折叠。远腿在躯干之后绘制。
@@ -573,7 +582,7 @@ function paintKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   beginBody();
   ctx.save();
   ctx.translate(6, -12);
-  ctx.rotate(0.23 * drive - 0.06 * bob);
+  ctx.rotate(0.23 * drive - 0.06 * bob + 1.04 * fold);
   ctx.translate(-6, 12);
   // 自然马颈与马头（无钢马面甲，仅系简洁皮缰绳）
   poly(ctx, [[4.0, -12.6], [7.4, -19.0], [11.0, -18.2], [9.4, -11.4]], m.horseLit, m.edge, 0.65);
@@ -738,6 +747,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(-3.6, -2.5);
   ctx.scale(0.94, 0.94);
+  reactRank(ctx, opts, true);
   drawLumberjackPerson(ctx, pal, m, false, undefined, opts.march?.back);
   ctx.restore();
 
@@ -760,6 +770,7 @@ function paintLumberjack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.0, 1.0);
+  reactRank(ctx, opts, false);
   drawLumberjackPerson(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 

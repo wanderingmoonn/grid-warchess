@@ -1,3 +1,4 @@
+import { hasGroundProjection } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· 时代 2（铁器 / 中世纪）前半部分（7 个大型/器械/骑兵/水面单位）：
  * 投石机、战象、攻城塔、齿轮帆船、骑射手、弩炮、战车堡。
@@ -115,6 +116,7 @@ export function iseg(
 }
 
 export function ishadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, alpha = 0.34): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = `rgba(26, 22, 16, ${alpha})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.1, 0, Math.PI * 2);
@@ -496,10 +498,10 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   if (motion) ctx.restore();
 
   // 远侧前后飞驰马腿
-  if (j) hinge(ctx, -7, -6, 0.33 * gait(0), 0, -1.6 * Math.max(0, gait(0 + 1.57)));
+  if (j) hinge(ctx, -7, -6, 0.33 * gait(0) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(0 + 1.57)));
   ipoly(ctx, [[-8.0, -6.0], [-6.2, -6.0], [-8.8, -0.6], [-10.0, -1.0]], m.horseShade, m.edge, 0.48);
   if (j) ctx.restore();
-  if (j) hinge(ctx, 5, -6, 0.33 * gait(2.5), 0, -1.6 * Math.max(0, gait(2.5 + 1.57)));
+  if (j) hinge(ctx, 5, -6, 0.33 * gait(2.5) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(2.5 + 1.57)));
   ipoly(ctx, [[4.2, -6.0], [6.0, -6.0], [9.4, -1.8], [7.8, -0.8]], m.horseShade, m.edge, 0.48);
   if (j) ctx.restore();
 
@@ -510,14 +512,14 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   ipoly(ctx, [[-5.0, -12.0], [-0.6, -11.9], [-0.8, -7.4], [-5.4, -7.5]], pal.lit);
 
   // 近侧飞驰马腿
-  if (j) hinge(ctx, -5.4, -6, 0.33 * gait(1.07), 0, -1.6 * Math.max(0, gait(1.07 + 1.57)));
+  if (j) hinge(ctx, -5.4, -6, 0.33 * gait(1.07) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(1.07 + 1.57)));
   ipoly(ctx, [[-6.4, -5.6], [-4.4, -5.6], [-5.2, 0.8], [-7.0, 0.8]], m.horseLit, m.edge, 0.5);
   if (j) ctx.restore();
-  if (j) hinge(ctx, 6, -6, 0.33 * gait(3.58), 0, -1.6 * Math.max(0, gait(3.58 + 1.57)));
+  if (j) hinge(ctx, 6, -6, 0.33 * gait(3.58) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(3.58 + 1.57)));
   ipoly(ctx, [[5.0, -5.8], [7.0, -5.8], [10.4, -2.2], [8.8, -0.8], [7.2, 0.8], [5.6, 0.6], [6.8, -2.2]], m.horseLit, m.edge, 0.5);
   if (j) ctx.restore();
 
-  if (motion) hinge(ctx, 6, -11, 0.15 * motion.swing + 0.1 * motion.pulse, 0, 0);
+  if (motion) hinge(ctx, 6, -11, 0.15 * motion.swing + 0.1 * motion.pulse + (motion.collapse ?? 0), 0, 0);
   // 高昂马颈与马首
   ipoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
   ipoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
@@ -525,7 +527,7 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   if (motion) ctx.restore();
   // 骑手：铁扎甲骑射衣 + 尖顶铁盔 + 腰间箭壶 + 满拉复合反曲弓！
   ipoly(ctx, [[-2.4, -12.4], [0.8, -12.2], [1.4, -6.8], [-1.0, -6.8]], m.leatherMid, m.edge, 0.45);
-  if (j) hinge(ctx, 0, -12, -j.pull * 0.16 + j.kick * 0.19, 0, -0.4 * gait(0));
+  if (j) hinge(ctx, 0, -12, -j.pull * 0.16 + j.kick * 0.19 - 1.48 * (motion?.collapse ?? 0), 0, -0.4 * gait(0));
   ipoly(ctx, [[-3.0, -19.2], [2.4, -18.8], [2.0, -11.8], [-2.8, -12.0]], m.steelShade, m.edge, 0.54);
   ipoly(ctx, [[-1.2, -18.8], [1.2, -18.6], [1.0, -12.0], [-1.2, -12.2]], pal.lit);
   // 尖顶铁锥盔（Spangenhelm）与护耳
