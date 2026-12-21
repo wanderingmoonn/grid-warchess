@@ -11139,6 +11139,8 @@ function pickUpAt(s: GameState, unit: Unit): void {
    * 普通对局里谁走到那一格都能捡（自己的、别人的都行，按 `canPickUp` 判槽位）。
    * 下面这段「开箱 + 老式 picked 账」仍然只给远征（有 lootOwner）的人走。
    */
+  // 召唤物属于战时临时单位，不代开宝箱、不拾取战利品，避免白白吞掉掉落物
+  if (unit.summoned || s.unitTypes[unit.type]?.summonedOnly) return;
   const lootOwner = s.lootOwner === unit.owner;
   if (!lootOwner) {
     pickUpItemDrops(s, unit);

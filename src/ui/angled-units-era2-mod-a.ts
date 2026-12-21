@@ -1,3 +1,5 @@
+import { settle, flutter } from './idle.ts';
+import { hasGroundProjection } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· 时代 2（铁器 / 中世纪）前半部分（7 个大型/器械/骑兵/水面单位）：
  * 投石机、战象、攻城塔、齿轮帆船、骑射手、弩炮、战车堡。
@@ -115,6 +117,7 @@ export function iseg(
 }
 
 export function ishadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, alpha = 0.34): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = `rgba(26, 22, 16, ${alpha})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.1, 0, Math.PI * 2);
@@ -172,7 +175,7 @@ export function paintIronTrebuchet(ctx: CanvasRenderingContext2D, pal: TeamCloth
     const endY = stoneY + (sling.y - stoneY + 16) * fall;
     ctx.quadraticCurveTo((sling.x + endX) / 2 - 5.7 * (1 - j.strike),
       (sling.y + endY) / 2 + 0.5 + 3 * fall, endX, endY);
-  } else ctx.quadraticCurveTo(-17.8, -16.2, -10.8, -5.2);
+  } else ctx.quadraticCurveTo(-17.8 + 1.6 * (opts.idle?.sway ?? 0), -16.2, -10.8, -5.2);
   ctx.strokeStyle = m.leatherDark;
   ctx.lineWidth = 0.95;
   ctx.stroke();
@@ -219,8 +222,8 @@ export function paintIronTrebuchet(ctx: CanvasRenderingContext2D, pal: TeamCloth
   ctx.strokeStyle = m.edge;
   ctx.lineWidth = 0.55;
   ctx.stroke();
-  ipoly(ctx, [[-3.8, -8.6], [4.6, -8.6], [4.0, -2.4], [0.4, -4.2], [-3.4, -2.4]], pal.mid, m.edge, 0.45);
-  ipoly(ctx, [[-3.5, -8.4], [0.4, -8.4], [0.4, -4.0], [-3.2, -2.7]], pal.lit);
+  ipoly(ctx, flutter(opts.idle, [[-3.8, -8.6], [4.6, -8.6], [4.0, -2.4], [0.4, -4.2], [-3.4, -2.4]], true), pal.mid, m.edge, 0.45);
+  ipoly(ctx, flutter(opts.idle, [[-3.5, -8.4], [0.4, -8.4], [0.4, -4.0], [-3.2, -2.7]], true), pal.lit);
 
   ctx.restore();
 }
@@ -305,7 +308,10 @@ export function paintIronElephant(ctx: CanvasRenderingContext2D, pal: TeamClothP
   // 象额青铜护甲
   ipoly(ctx, [[10.6, -17.6], [13.8, -17.2], [15.2, -13.2], [12.4, -13.4]], m.bronzeMid, m.edge, 0.48);
   // 宽大象耳
+  if (opts.idle) { ctx.save(); settle(ctx, 10, -16, opts.idle.wind * 0.16); }
   ipoly(ctx, [[6.4, -16.8], [10.4, -16.4], [10.0, -10.4], [5.8, -11.4]], eleMid, m.edge, 0.52);
+  if (opts.idle) ctx.restore();
+  if (opts.idle) { ctx.save(); settle(ctx, 14, -12.6, opts.idle.sway * 0.22); }
   if (j) hinge(ctx, 14, -12.6, -0.75 * j.strike + 0.34 * j.load, 0, 0);
   // 高扬弯曲象鼻
   ctx.beginPath();
@@ -320,6 +326,7 @@ export function paintIronElephant(ctx: CanvasRenderingContext2D, pal: TeamClothP
   ctx.lineWidth = 2.0;
   ctx.stroke();
   if (j) ctx.restore();
+  if (opts.idle) ctx.restore();
   // 锋利上弯象牙
   ctx.beginPath();
   ctx.moveTo(13.2, -10.2);
@@ -389,8 +396,8 @@ export function paintIronSiegeTower(ctx: CanvasRenderingContext2D, pal: TeamClot
 
   if (j) hinge(ctx, 0, -24, 0.07 * j.load - 0.16 * j.strike, 0, 0);
   // 塔身正面阵营大垂旗
-  ipoly(ctx, [[-3.8, -22.2], [2.4, -22.2], [2.4, -10.2], [-0.7, -12.4], [-3.8, -10.2]], pal.mid, m.edge, 0.48);
-  ipoly(ctx, [[-3.5, -22.0], [-0.7, -22.0], [-0.7, -12.2], [-3.5, -10.5]], pal.lit);
+  ipoly(ctx, flutter(opts.idle, [[-3.8, -22.2], [2.4, -22.2], [2.4, -10.2], [-0.7, -12.4], [-3.8, -10.2]], true), pal.mid, m.edge, 0.48);
+  ipoly(ctx, flutter(opts.idle, [[-3.5, -22.0], [-0.7, -22.0], [-0.7, -12.2], [-3.5, -10.5]], true), pal.lit);
 
   if (j) ctx.restore();
   // 近侧双大木轮
@@ -496,10 +503,10 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   if (motion) ctx.restore();
 
   // 远侧前后飞驰马腿
-  if (j) hinge(ctx, -7, -6, 0.33 * gait(0), 0, -1.6 * Math.max(0, gait(0 + 1.57)));
+  if (j) hinge(ctx, -7, -6, 0.33 * gait(0) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(0 + 1.57)));
   ipoly(ctx, [[-8.0, -6.0], [-6.2, -6.0], [-8.8, -0.6], [-10.0, -1.0]], m.horseShade, m.edge, 0.48);
   if (j) ctx.restore();
-  if (j) hinge(ctx, 5, -6, 0.33 * gait(2.5), 0, -1.6 * Math.max(0, gait(2.5 + 1.57)));
+  if (j) hinge(ctx, 5, -6, 0.33 * gait(2.5) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(2.5 + 1.57)));
   ipoly(ctx, [[4.2, -6.0], [6.0, -6.0], [9.4, -1.8], [7.8, -0.8]], m.horseShade, m.edge, 0.48);
   if (j) ctx.restore();
 
@@ -510,22 +517,25 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   ipoly(ctx, [[-5.0, -12.0], [-0.6, -11.9], [-0.8, -7.4], [-5.4, -7.5]], pal.lit);
 
   // 近侧飞驰马腿
-  if (j) hinge(ctx, -5.4, -6, 0.33 * gait(1.07), 0, -1.6 * Math.max(0, gait(1.07 + 1.57)));
+  if (j) hinge(ctx, -5.4, -6, 0.33 * gait(1.07) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(1.07 + 1.57)));
   ipoly(ctx, [[-6.4, -5.6], [-4.4, -5.6], [-5.2, 0.8], [-7.0, 0.8]], m.horseLit, m.edge, 0.5);
   if (j) ctx.restore();
-  if (j) hinge(ctx, 6, -6, 0.33 * gait(3.58), 0, -1.6 * Math.max(0, gait(3.58 + 1.57)));
+  if (j) hinge(ctx, 6, -6, 0.33 * gait(3.58) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(3.58 + 1.57)));
   ipoly(ctx, [[5.0, -5.8], [7.0, -5.8], [10.4, -2.2], [8.8, -0.8], [7.2, 0.8], [5.6, 0.6], [6.8, -2.2]], m.horseLit, m.edge, 0.5);
   if (j) ctx.restore();
 
-  if (motion) hinge(ctx, 6, -11, 0.15 * motion.swing + 0.1 * motion.pulse, 0, 0);
+  if (opts.idle) { ctx.save(); settle(ctx, 6, -11, opts.idle.nod * 0.21); }
+  if (motion) hinge(ctx, 6, -11, 0.15 * motion.swing + 0.1 * motion.pulse + (motion.collapse ?? 0), 0, 0);
   // 高昂马颈与马首
   ipoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
   ipoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
 
   if (motion) ctx.restore();
+  if (opts.idle) ctx.restore();
   // 骑手：铁扎甲骑射衣 + 尖顶铁盔 + 腰间箭壶 + 满拉复合反曲弓！
+  if (opts.idle) settle(ctx, 0, -12, 0.05 * opts.idle.breath);
   ipoly(ctx, [[-2.4, -12.4], [0.8, -12.2], [1.4, -6.8], [-1.0, -6.8]], m.leatherMid, m.edge, 0.45);
-  if (j) hinge(ctx, 0, -12, -j.pull * 0.16 + j.kick * 0.19, 0, -0.4 * gait(0));
+  if (j) hinge(ctx, 0, -12, -j.pull * 0.16 + j.kick * 0.19 - 1.48 * (motion?.collapse ?? 0), 0, -0.4 * gait(0));
   ipoly(ctx, [[-3.0, -19.2], [2.4, -18.8], [2.0, -11.8], [-2.8, -12.0]], m.steelShade, m.edge, 0.54);
   ipoly(ctx, [[-1.2, -18.8], [1.2, -18.6], [1.0, -12.0], [-1.2, -12.2]], pal.lit);
   // 尖顶铁锥盔（Spangenhelm）与护耳
@@ -580,14 +590,16 @@ export function paintIronBallista(ctx: CanvasRenderingContext2D, pal: TeamClothP
   // 炮手（站于弩架左后方操绞盘）
   ipoly(ctx, [[-11.2, -6.2], [-9.2, -6.2], [-9.6, -0.4], [-11.4, -0.4]], m.leatherDark, m.edge, 0.44);
   ipoly(ctx, [[-8.6, -6.2], [-6.8, -6.2], [-6.6, -0.4], [-8.4, -0.4]], m.leatherMid, m.edge, 0.44);
+  if (opts.idle) { ctx.save(); settle(ctx, -9, -6, opts.idle.sway * 0.068); }
   ipoly(ctx, [[-11.4, -13.0], [-6.6, -12.8], [-6.8, -6.0], [-11.2, -6.2]], pal.mid, m.edge, 0.48);
   ipoly(ctx, [[-10.2, -15.4], [-7.8, -15.4], [-7.8, -13.0], [-10.2, -13.0]], m.skinLit, m.edge, 0.42);
   ipoly(ctx, [[-10.6, -15.4], [-9.0, -17.4], [-7.4, -15.4]], m.steelLit, m.edge, 0.44);
+  if (opts.idle) ctx.restore();
 
   if (j) ctx.restore();
   // 三角木支架与双小木轮
-  drawIronWheel(ctx, m, -2.8, -2.6, 3.4);
-  drawIronWheel(ctx, m, 5.4, -2.6, 3.4);
+  drawIronWheel(ctx, m, -2.8, -2.6, 3.4, (opts.march?.travel ?? 0) / 3.4);
+  drawIronWheel(ctx, m, 5.4, -2.6, 3.4, (opts.march?.travel ?? 0) / 3.4);
   ipoly(ctx, [[-6.2, -5.6], [7.8, -5.6], [7.8, -3.6], [-6.2, -3.6]], m.woodDark, m.edge, 0.55);
   iseg(ctx, 1.4, -4.6, 1.4, -12.6, m.woodMid, 2.4);
 
@@ -653,8 +665,8 @@ export function paintIronWarWagon(ctx: CanvasRenderingContext2D, pal: TeamClothP
   // 车厢旗杆与阵营战旗
   iseg(ctx, -2.0, -16.6, -2.0, -28.6, m.edge, 1.8);
   iseg(ctx, -2.0, -16.6, -2.0, -28.6, m.steelLit, 0.95);
-  ipoly(ctx, [[-1.6, -28.2], [6.6, -26.8], [4.8, -24.6], [6.8, -22.8], [-1.6, -23.4]], pal.mid, m.edge, 0.45);
-  ipoly(ctx, [[-1.3, -27.8], [4.2, -26.8], [3.6, -23.6], [-1.3, -23.6]], pal.lit);
+  ipoly(ctx, flutter(opts.idle, [[-1.6, -28.2], [6.6, -26.8], [4.8, -24.6], [6.8, -22.8], [-1.6, -23.4]]), pal.mid, m.edge, 0.45);
+  ipoly(ctx, flutter(opts.idle, [[-1.3, -27.8], [4.2, -26.8], [3.6, -23.6], [-1.3, -23.6]]), pal.lit);
 
   if (j) ctx.restore();
   // 厚重包铁斜置木护墙（胡斯战车堡核心剪影！）

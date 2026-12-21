@@ -1,9 +1,12 @@
+import { breathe, flutter } from './idle.ts';
+import { reactRank } from './combat-reaction.ts';
 /**
  * 时代军备（`era-arms`）· **时代 3（火器时代）**全 15 个补充兵种与工事的贴图注册表。
  *
  * 严格独立于原版 `ERA3_UNIT_SPECS`（不改动 `angled-units-era3.ts` 一行），
  * 本文件包含 8 个步兵/非战斗/小工事画法，并合入 `angled-units-era3-mod-a.ts` 的 7 个舰炮/火箭/棱堡/骑兵单位。
  */
+import { walkingLegs, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { shoulder } from './combat-powder.ts';
 
@@ -25,9 +28,10 @@ import {
 } from './angled-units-era3-mod-a.ts';
 import type { GunpowderModMat } from './angled-units-era3-mod-a.ts';
 
-function drawGpLegs(ctx: CanvasRenderingContext2D, m: GunpowderModMat, stride = 0.9, whiteGaiters = true, kneel = false): void {
+function drawGpLegs(ctx: CanvasRenderingContext2D, m: GunpowderModMat, stride = 0.9, whiteGaiters = true, kneel = false, walk?: Step): void {
   const cBack = whiteGaiters ? m.clothMid : m.leatherDark;
   const cFront = whiteGaiters ? m.clothLit : m.leatherMid;
+  if (walk) return walkingLegs(ctx, walk, m.edge, cFront, cBack, m.ironDark, 8.5);
   if (kneel) {
     gpoly(ctx, [[-2.6, -8.2], [-0.4, -8.2], [-3.8, -0.2], [-5.4, -0.8]], cBack, m.edge, 0.46);
     gpoly(ctx, [[0.2, -8.2], [2.6, -8.0], [4.2, -4.4], [3.6, 0.0], [1.6, 0.0], [2.0, -4.2], [0.0, -5.8]], cFront, m.edge, 0.46);
@@ -52,9 +56,9 @@ function drawGpFace(ctx: CanvasRenderingContext2D, m: GunpowderModMat, hx: numbe
    3-5a. 线列步兵（gp_lineinfantry · 150 金 · 3甲 / 射程 4 / 破甲 / 盾墙）
    双人拿破仑线列齐射阵：高筒军帽（Shako）+ 阵营燕尾军服与白斜十字背带 + 平端刺刀燧发长枪
    ========================================================================= */
-function drawOneLineInfantry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, front: boolean, j?: LimbPose): void {
+function drawOneLineInfantry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, front: boolean, j?: LimbPose, walk?: Step): void {
   gshadow(ctx, 1.2, 0.6, 4.6, 1.8);
-  drawGpLegs(ctx, m, front ? 1.0 : 0.85, true, false);
+  drawGpLegs(ctx, m, front ? 1.0 : 0.85, true, false, walk);
 
   if (j) hinge(ctx, 0, -7, 0.08 * j.pull - 0.07 * j.kick);
   // 燕尾军服下摆与阵营军礼服 + 标志性白色斜十字背带！
@@ -95,12 +99,16 @@ function paintGpLineInfantry(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
-  drawOneLineInfantry(ctx, pal, m, false, opts.pose?.joints?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  drawOneLineInfantry(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
-  drawOneLineInfantry(ctx, pal, m, true, opts.pose?.joints?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  drawOneLineInfantry(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -109,9 +117,9 @@ function paintGpLineInfantry(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
    3-5b. 掷弹兵（gp_grenadier · 165 金 · 4甲 / 26攻 / 射程 3）
    标志性高耸黑毛熊皮大帽（一眼认出掷弹兵！）+ 阵营肩穗白十字背带 + 高抛点火黑铁手榴弹
    ========================================================================= */
-function drawOneGrenadier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, front: boolean, j?: LimbPose): void {
+function drawOneGrenadier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, front: boolean, j?: LimbPose, walk?: Step): void {
   gshadow(ctx, 1.2, 0.6, 4.8, 1.9);
-  drawGpLegs(ctx, m, front ? 1.05 : 0.85, true, false);
+  drawGpLegs(ctx, m, front ? 1.05 : 0.85, true, false, walk);
 if (j) hinge(ctx, 0, -7, front ? 0.34 * j.strike - 0.32 * j.load : -0.12 * j.load);
 
   gpoly(ctx, [[-3.4, -10.2], [3.2, -10.0], [3.8, -6.2], [-3.8, -6.4]], pal.shade, m.edge, 0.44);
@@ -183,12 +191,16 @@ function paintGpGrenadier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
-  drawOneGrenadier(ctx, pal, m, false, opts.pose?.joints?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  drawOneGrenadier(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
-  drawOneGrenadier(ctx, pal, m, true, opts.pose?.joints?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  drawOneGrenadier(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -197,11 +209,11 @@ function paintGpGrenadier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
    3-6. 猎兵（gp_sharpshooter · 140 金 · 1甲 / 射程 4 / stealth）
    森绿散兵猎装（显著区别红/蓝线列军服！）+ 宽檐羽帽 + 前排单膝半跪精确瞄准短线膛枪
    ========================================================================= */
-function drawOneSharpshooter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, front: boolean, j?: LimbPose): void {
+function drawOneSharpshooter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, front: boolean, j?: LimbPose, walk?: Step): void {
   gshadow(ctx, 1.0, 0.6, 4.6, 1.8);
-  drawGpLegs(ctx, m, front ? 1.0 : 0.85, false, front);
+  drawGpLegs(ctx, m, front ? 1.0 : 0.85, false, front, walk);
 
-  const yOff = front ? 1.4 : 0.0;
+  const yOff = front ? 1.4 * (1 - (walk?.weight ?? 0)) : 0;
   if (j) hinge(ctx, 0, -7, 0.08 * j.pull - 0.07 * j.kick);
   // 深森绿猎兵短夹克 + 阵营翻领肩带
   gpoly(ctx, [[-3.0, -16.2 + yOff], [2.8, -16.0 + yOff], [2.6, -9.4 + yOff], [-2.8, -9.6 + yOff]], m.greenMid, m.edge, 0.5);
@@ -233,12 +245,16 @@ function paintGpSharpshooter(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.translate(-3.4, -2.6);
   ctx.scale(0.92, 0.92);
-  drawOneSharpshooter(ctx, pal, m, false, opts.pose?.joints?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  drawOneSharpshooter(ctx, pal, m, false, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.0, 1.4);
   ctx.scale(0.98, 0.98);
-  drawOneSharpshooter(ctx, pal, m, true, opts.pose?.joints?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  drawOneSharpshooter(ctx, pal, m, true, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -260,8 +276,9 @@ function paintGpSapper(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   gpoly(ctx, [[-8.4, -6.2], [-4.2, -6.2], [-4.8, -5.4], [-7.8, -5.4]], m.earthLit);
 
   const j = opts.pose?.joints?.front;
-  drawGpLegs(ctx, m, 0.9, false, false);
+  drawGpLegs(ctx, m, 0.9, false, false, opts.march?.front);
   gpoly(ctx, [[-3.2, -16.6], [3.2, -16.4], [2.8, -9.6], [-3.0, -9.8]], pal.mid, m.edge, 0.52);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean);
   // 长及膝盖的标志性白色/浅革工兵围裙！
   gpoly(ctx, [[-2.6, -15.4], [2.6, -15.4], [3.0, -5.4], [-2.8, -5.4]], m.clothLit, m.edge, 0.48);
@@ -304,7 +321,8 @@ function paintGpCombatEngineer(ctx: CanvasRenderingContext2D, pal: TeamClothPale
 
   gshadow(ctx, 1.2, 0.8, 6.2, 2.3);
   const j = opts.pose?.joints?.front;
-  drawGpLegs(ctx, m, 1.0, false, false);
+  drawGpLegs(ctx, m, 1.0, false, false, opts.march?.front);
+  breathe(ctx, opts.idle);
 if (j) hinge(ctx, 0, -7, j.lean);
 
   gpoly(ctx, [[-3.2, -16.4], [3.2, -16.2], [2.8, -9.6], [-3.0, -9.8]], pal.mid, m.edge, 0.52);
@@ -369,7 +387,7 @@ function paintGpQuartermaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   gseg(ctx, -11.4, -14.8, -6.4, -9.8, m.woodDark, 0.55);
   gpoly(ctx, [[-6.2, -15.6], [-2.0, -15.6], [-1.8, -9.8], [-6.4, -9.8]], m.clothLit, m.edge, 0.48);
   // 车侧阵营补给帆布旗
-  gpoly(ctx, [[-9.8, -9.2], [-3.8, -9.2], [-4.2, -5.2], [-9.4, -5.2]], pal.mid, m.brassLit, 0.45);
+  gpoly(ctx, flutter(opts.idle, [[-9.8, -9.2], [-3.8, -9.2], [-4.2, -5.2], [-9.4, -5.2]], true), pal.mid, m.brassLit, 0.45);
   if (p) hinge(ctx, -5.8, -2.6, p.travel / 4.2);
   drawArtilleryWheel(ctx, m, -5.8, -2.6, 4.2);
   if (p) ctx.restore();
@@ -378,7 +396,8 @@ function paintGpQuartermaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   ctx.save();
   ctx.translate(6.6, 0.6);
   ctx.scale(0.92, 0.92);
-  drawGpLegs(ctx, m, 0.75, true, false);
+  drawGpLegs(ctx, m, 0.75, true, false, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean);
   gpoly(ctx, [[-3.2, -16.4], [3.0, -16.2], [3.6, -6.2], [-3.6, -6.4]], pal.mid, m.brassLit, 0.52);
   gpoly(ctx, [[-2.8, -16.2], [0.2, -16.1], [0.0, -6.4], [-3.2, -6.5]], pal.lit);
@@ -436,7 +455,7 @@ function paintGpChevaux(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   // 中央警示阵营小旗
   gseg(ctx, 0.0, -9.8, 0.0, -21.2, m.ironDark, 1.25);
-  gpoly(ctx, [[0.3, -20.8], [6.4, -19.6], [5.0, -17.8], [6.4, -16.4], [0.3, -17.0]], pal.lit, m.edge, 0.42);
+  gpoly(ctx, flutter(opts.idle, [[0.3, -20.8], [6.4, -19.6], [5.0, -17.8], [6.4, -16.4], [0.3, -17.0]]), pal.lit, m.edge, 0.42);
 
   ctx.restore();
 }
@@ -472,8 +491,8 @@ function paintGpEarthwork(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
 
   // 3. 坡面阵营防炮垂旗与旗杆
   gseg(ctx, 0.0, -18.2, 0.0, -25.4, m.ironDark, 1.3);
-  gpoly(ctx, [[0.3, -25.0], [7.2, -23.6], [5.6, -21.8], [7.2, -20.2], [0.3, -20.8]], pal.lit, m.edge, 0.44);
-  gpoly(ctx, [[-3.0, -11.6], [3.0, -11.6], [2.8, -3.2], [0.0, -4.8], [-2.8, -3.2]], pal.mid, m.brassLit, 0.46);
+  gpoly(ctx, flutter(opts.idle, [[0.3, -25.0], [7.2, -23.6], [5.6, -21.8], [7.2, -20.2], [0.3, -20.8]]), pal.lit, m.edge, 0.44);
+  gpoly(ctx, flutter(opts.idle, [[-3.0, -11.6], [3.0, -11.6], [2.8, -3.2], [0.0, -4.8], [-2.8, -3.2]], true), pal.mid, m.brassLit, 0.46);
 
   ctx.restore();
 }

@@ -1,3 +1,5 @@
+import { breathe, type IdlePose } from './idle.ts';
+import { hasGroundProjection, paintReaction, reactRank, type Reaction } from './combat-reaction.ts';
 /**
  * 斜俯视（侧俯视）3D 微缩沙盘兵种美术绘制模块。
  *
@@ -9,6 +11,7 @@
  *   为后续戈兵、重步兵、骑士等装备齐全的精锐兵种留出清晰阶梯与剪影辨识空间。
  */
 
+import { walkingLegs, type MarchFrame, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
 import type { PlayerId } from '../core/types.ts';
@@ -57,6 +60,9 @@ export interface AngledUnitPaintOpts {
   combat?: CombatFrame;
   /** 仅攻击主体绘制期间传递的局部关节姿势。 */
   pose?: CombatPose;
+  march?: Pick<MarchFrame, 'front' | 'back' | 'bob' | 'tilt' | 'travel'>;
+  reaction?: Reaction;
+  idle?: IdlePose;
   /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
   fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
@@ -416,6 +422,7 @@ function drawLevySoldier(
   dim: boolean,
   variant: 0 | 1,
   j?: LimbPose,
+  step?: Step,
 ): void {
   // 低饱和写实粗麻、暖肤、深棕发、原木、暗铜色板（与沙盘地形同源）
   const edge = dim ? 'rgba(42, 39, 35, 0.65)' : 'rgba(38, 32, 24, 0.72)';
@@ -436,36 +443,41 @@ function drawLevySoldier(
   const tipShade = dim ? '#7e786c' : '#8c723a';
 
   // 1. 东南向微缩长投影（与松树、城池严格一致的西北受光投影方向）
-  ctx.fillStyle = 'rgba(28, 23, 17, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(2.0, 0.6, 4.6, 2.0, 0.14, 0, Math.PI * 2);
-  ctx.fill();
+  if (!hasGroundProjection(ctx)) {
+    ctx.fillStyle = 'rgba(28, 23, 17, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(2.0, 0.6, 4.6, 2.0, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // 2. 双腿与麻布绑腿、草鞋（细长写实比例，稳健前后跨步）
-  const stride = (variant === 0 ? 1.0 : 0.75) + (j?.strike ?? 0) * 0.36;
-  // 后腿（深影侧）
-  poly(ctx, [
-    [-2.1, -7.8], [-0.4, -7.8], [-1.3 * stride - 1.1, -2.5], [-2.7 * stride - 0.9, -2.7],
-  ], pantsShade, edge, 0.55);
-  // 后小腿绑腿与脚
-  poly(ctx, [
-    [-2.7 * stride - 0.9, -2.9], [-1.3 * stride - 1.1, -2.7], [-1.5 * stride - 1.2, -0.2], [-2.9 * stride - 1.1, -0.4],
-  ], wrapCol, edge, 0.55);
-  poly(ctx, [
-    [-3.1 * stride - 1.1, -0.6], [-1.0 * stride - 0.9, -0.5], [-0.8 * stride - 0.8, 0.4], [-3.2 * stride - 1.1, 0.3],
-  ], woodDark);
+  if (step) walkingLegs(ctx, step, edge, pantsMid, pantsShade, woodDark);
+  else {
+    // 2. 双腿与麻布绑腿、草鞋（细长写实比例，稳健前后跨步）
+    const stride = (variant === 0 ? 1.0 : 0.75) + (j?.strike ?? 0) * 0.36;
+    // 后腿（深影侧）
+    poly(ctx, [
+      [-2.1, -7.8], [-0.4, -7.8], [-1.3 * stride - 1.1, -2.5], [-2.7 * stride - 0.9, -2.7],
+    ], pantsShade, edge, 0.55);
+    // 后小腿绑腿与脚
+    poly(ctx, [
+      [-2.7 * stride - 0.9, -2.9], [-1.3 * stride - 1.1, -2.7], [-1.5 * stride - 1.2, -0.2], [-2.9 * stride - 1.1, -0.4],
+    ], wrapCol, edge, 0.55);
+    poly(ctx, [
+      [-3.1 * stride - 1.1, -0.6], [-1.0 * stride - 0.9, -0.5], [-0.8 * stride - 0.8, 0.4], [-3.2 * stride - 1.1, 0.3],
+    ], woodDark);
 
-  // 前腿（受光微亮）
-  poly(ctx, [
-    [0.0, -7.6], [1.9, -7.6], [2.2 * stride + 0.5, -2.2], [0.5 * stride + 0.4, -2.4],
-  ], pantsMid, edge, 0.55);
-  // 前小腿绑腿与草鞋
-  poly(ctx, [
-    [0.5 * stride + 0.4, -2.5], [2.1 * stride + 0.5, -2.3], [2.4 * stride + 0.4, 0.2], [0.7 * stride + 0.4, 0.2],
-  ], hempMid, edge, 0.55);
-  poly(ctx, [
-    [0.6 * stride + 0.4, -0.2], [3.0 * stride + 0.6, -0.1], [3.2 * stride + 0.6, 0.8], [0.6 * stride + 0.4, 0.8],
-  ], woodDark);
+    // 前腿（受光微亮）
+    poly(ctx, [
+      [0.0, -7.6], [1.9, -7.6], [2.2 * stride + 0.5, -2.2], [0.5 * stride + 0.4, -2.4],
+    ], pantsMid, edge, 0.55);
+    // 前小腿绑腿与草鞋
+    poly(ctx, [
+      [0.5 * stride + 0.4, -2.5], [2.1 * stride + 0.5, -2.3], [2.4 * stride + 0.4, 0.2], [0.7 * stride + 0.4, 0.2],
+    ], hempMid, edge, 0.55);
+    poly(ctx, [
+      [0.6 * stride + 0.4, -0.2], [3.0 * stride + 0.6, -0.1], [3.2 * stride + 0.6, 0.8], [0.6 * stride + 0.4, 0.8],
+    ], woodDark);
+  }
 
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 3. 粗麻短褐躯干（微前倾，自然窄肩收腰，绝非胖方盒）
@@ -653,14 +665,18 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.save();
   ctx.translate(-3.6, -2.8);
   ctx.scale(0.95, 0.95);
-  drawLevySoldier(ctx, pal, dim, 1, opts.pose?.joints?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  drawLevySoldier(ctx, pal, dim, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   // 前排民兵（略靠前下方，前倾平举短矛护阵）
   ctx.save();
   ctx.translate(3.4, 1.5);
   ctx.scale(1.02, 1.02);
-  drawLevySoldier(ctx, pal, dim, 0, opts.pose?.joints?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  drawLevySoldier(ctx, pal, dim, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -784,9 +800,20 @@ export function paintAngledUnit(
   } else {
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  const drawBody = spec?.paint ?? paintLevy;
+  const paint = spec?.paint ?? paintLevy;
+  const drawBody: typeof paint = opts.reaction ? (c, p, o) => paintReaction(c, p, o, paint) : paint;
   if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
-  else drawBody(ctx, pal, opts);
+  else {
+    if (opts.idle?.afloat) {
+      ctx.translate(0, .62 * opts.idle.breath);
+      ctx.rotate(.033 * opts.idle.sway);
+    }
+    if (opts.march) {
+      ctx.translate(0, opts.march.bob);
+      ctx.rotate(opts.facing * opts.march.tilt);
+    }
+    drawBody(ctx, pal, opts);
+  }
   ctx.restore();
   }
 

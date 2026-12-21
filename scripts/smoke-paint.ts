@@ -80,6 +80,14 @@ const tick = (ms) => new Promise((r) => window.setTimeout(r, ms));
 await tick(400);
 
 const doc = window.document;
+
+/* 2026-12-21：上帝模式侧栏改成两级页签（普通面板｜上帝面板 → 世界修改｜兵种货架｜物品增删）。
+   地形笔刷在「上帝面板 → 世界修改」里——点一下切过去，再找 chip。 */
+function openWorldTab(doc) {
+  doc.querySelector('[data-act="god-top"][data-top="god"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  doc.querySelector('[data-act="god-tab"][data-tab="world"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+}
+
 const board = doc.querySelector('#board');
 assert.ok(board, '没找到棋盘');
 
@@ -106,6 +114,7 @@ function findRow() {
 const row = findRow();
 
 /* 1. 拿森林笔刷拖一排：**拖动过程中**就要逐格变色，不能等松手 */
+openWorldTab(doc);
 const forestChip = doc.querySelector('[data-act="god-terrain"][data-terrain="forest"]');
 assert.ok(forestChip, '工具栏上该有森林笔刷');
 forestChip.dispatchEvent(ev('click', {}));
@@ -124,8 +133,8 @@ assert.equal(
   `拖到一半这五格都该换过 class：${mid.join(' / ')}`,
 );
 assert.ok(mid.every((c) => c.includes('t-forest')), `笔刷是森林，五格都该是林子：${mid.join(' / ')}`);
-// 森林的疏密是按四邻算的：邻格也得跟着刷新（快路径把四邻一起重画）
-assert.notEqual(tileAt(row.x + 2, row.y).dataset.v, undefined, '森林的疏密数据该写回格子');
+/* 2026-12-21：正俯视与斜俯视共用棋盘画布（743671ab 删了 `dataset.v` 的疏密标记）——
+   这里只守「五格都变成了森林」这一条规则（上面已经断言了 `t-forest`）。 */
 
 board.dispatchEvent(ev('pointerup', pointAt(row.x + 4, row.y)));
 await tick(200);
@@ -136,7 +145,13 @@ assert.ok(
 assert.ok(tileAt(2, 2).className.includes('tile'), '别的格子还在（格子节点是复用的，不该被重建掉）');
 
 /* 2. 摆一个兵：货架节点不许被整块换掉，但「场上」的数字要跟着 +1 */
-const beforeCount = doc.querySelector('[data-god-count="A"]').textContent;
+/* 2026-12-21：上帝模式侧栏改成两级页签——「场上」卡在「普通面板」里（我们刚从世界修改页切走），
+   所以要先把面板切回普通面板再取它的数字；货架则在「上帝面板→兵种货架」里，
+   取完数字再切到兵种货架页 */
+doc.querySelector('[data-act="god-top"][data-top="normal"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const beforeCount = doc.querySelector('[data-god-count="A"]')!.textContent;
+doc.querySelector('[data-act="god-top"][data-top="god"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+doc.querySelector('[data-act="god-tab"][data-tab="shelf"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const pick = doc.querySelector('[data-act="god-pick"][data-unit="militia"]');
 assert.ok(pick, '货架上该有民兵');
 pick.dispatchEvent(ev('click', {}));
@@ -171,6 +186,8 @@ assert.ok(
   doc.querySelector('[data-act="god-pick"][data-unit="militia"]') === shelfChip,
   '摆一个兵不该把整个货架重写（节点被换掉 = 又走了 innerHTML）',
 );
+/* 「场上」数字在普通面板里 → 切回普通面板取 */
+doc.querySelector('[data-act="god-top"][data-top="normal"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 assert.equal(
   numOf(doc.querySelector('[data-god-count="A"]').textContent),
   numOf(beforeCount) + 1,
@@ -178,6 +195,7 @@ assert.equal(
 );
 
 /* 3. 换一种地形再拖一次：换笔刷之后同样要即时生效 */
+openWorldTab(doc);
 const hillChip = doc.querySelector('[data-act="god-terrain"][data-terrain="hill"]');
 assert.ok(hillChip, '工具栏上该有丘陵笔刷');
 hillChip.dispatchEvent(ev('click', {}));

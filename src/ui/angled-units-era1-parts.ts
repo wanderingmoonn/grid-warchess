@@ -1,3 +1,5 @@
+import { breathe, settle, flutter } from './idle.ts';
+import { reactRank } from './combat-reaction.ts';
 /**
  * 时代 1（青铜）**共用部件基准**——给"时代军备"扩展包里的青铜新兵种用。
  *
@@ -47,6 +49,7 @@
  * 将来如果原版要改，两边一起改；在那之前，两边各自独立、互不影响。
  */
 
+import { legPoints, type Step } from './march.ts';
 import { hand, hinge, type JointPose } from './combat-joints.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import {
@@ -102,8 +105,9 @@ function legs(
   m: ReturnType<typeof bronzeMat>,
   stride: number,
   kneel = false,
+  step?: Step,
 ): void {
-  drawHumanLegs(ctx, m, stride, kneel);
+  drawHumanLegs(ctx, m, stride, kneel, step);
 }
 
 /* ================================================================== */
@@ -674,7 +678,7 @@ export function bronzeParts(m: ReturnType<typeof bronzeMat>) {
   return {
     mat: m,
     shadow: (ctx: CanvasRenderingContext2D, cx = 2.0, cy = 0.6, rx = 4.7, ry = 2.0) => shadow(ctx, cx, cy, rx, ry),
-    legs: (ctx: CanvasRenderingContext2D, stride = 0.9, kneel = false) => legs(ctx, m, stride, kneel),
+    legs: (ctx: CanvasRenderingContext2D, stride = 0.9, kneel = false, step?: Step) => legs(ctx, m, stride, kneel, step),
     torso: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeTorsoOpts = {}) => torso(ctx, pal, m, o),
     head: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeHeadOpts = {}) => head(ctx, pal, m, o),
     armTo: (ctx: CanvasRenderingContext2D, sx: number, sy: number, tx: number, ty: number, shade = false) => armTo(ctx, m, sx, sy, tx, ty, shade),
@@ -824,6 +828,7 @@ export function bronzeHorseColors(dim: boolean, coat: 'bay' | 'chestnut' | 'grey
 }
 
 export interface BronzeHorseOpts {
+nod?: number;
   /** 整体缩放（车旁的马比骑乘马略小） */
   scale?: number;
   /** 毛色 */
@@ -939,6 +944,7 @@ function horse(
     poly(ctx, [[5.4 - legSpread, 0.0], [7.4 - legSpread, -0.4], [7.6 - legSpread, 0.9], [5.5 - legSpread, 1.2]], h.mane);
   }
 
+  if (o.nod) { ctx.save(); settle(ctx, 6, -12, o.nod); }
   if (run) hinge(ctx, 6, -12, 0.2 * run.front.strike + 0.1 * run.swing, 0, 0);
   // ---- 脖子与头（马颈前倾，头朝右下） ----
   poly(ctx, [[3.4, -13.0], [6.6, -19.2], [10.0, -18.4], [8.6, -11.8]], h.lit, m.edge, 0.6);
@@ -960,6 +966,7 @@ function horse(
   const harness = o.harness ?? m.leatherDark;
   strokeSeg(ctx, 8.6, -16.2, 11.2, -15.4, harness, 0.7);
   if (run) ctx.restore();
+  if (o.nod) ctx.restore();
   if (!o.saddle) {
     // 拉车的胸带与背带
     strokeSeg(ctx, 5.8, -12.4, 6.6, -8.4, harness, 1.0);
@@ -1147,8 +1154,13 @@ export function unitPair(
 ): void {
   ctx.save();
   ctx.scale(opts.facing, 1);
-  unitPosture(ctx, 'back', draw);
-  unitPosture(ctx, 'front', draw);
+  for (const rank of ['back', 'front'] as const) {
+    unitPosture(ctx, rank, posture => {
+      reactRank(ctx, opts, rank === 'back');
+      breathe(ctx, opts.idle, rank === 'back');
+      draw(posture);
+    });
+  }
   ctx.restore();
 }
 
@@ -1346,10 +1358,10 @@ export function paintBronzeChariot(
   ctx.fill();
 
   // ---- 1. 远侧马（小一圈、偏左上、毛色压暗） ----
-  bronzeHorse(ctx, m, pal, 7.0, -5.0, { motion: opts.pose?.joints, offset: 0.12, coat: 'bay', gait: 'gallop', scale: 0.80, shadeBoost: 0.5, dim: opts.dim === true });
+  bronzeHorse(ctx, m, pal, 7.0, -5.0, { nod: opts.idle && 0.11 * opts.idle.back, motion: opts.pose?.joints, offset: 0.12, coat: 'bay', gait: 'gallop', scale: 0.80, shadeBoost: 0.5, dim: opts.dim === true });
 
   // ---- 2. 近侧马（完整大小，脚落地） ----
-  bronzeHorse(ctx, m, pal, 12.8, 0.4, { motion: opts.pose?.joints, offset: 0, coat: 'chestnut', gait: 'gallop', scale: 1.00, dim: opts.dim === true });
+  bronzeHorse(ctx, m, pal, 12.8, 0.4, { nod: opts.idle && 0.19 * opts.idle.nod, motion: opts.pose?.joints, offset: 0, coat: 'chestnut', gait: 'gallop', scale: 1.00, dim: opts.dim === true });
 
   // ---- 3. 车辕（两根木杆从车厢伸到马轭，压在马的肩前） ----
   bronzeDraftPole(ctx, m, -1.0, -11.4, 17.6, -12.6, 1.3);
@@ -1387,6 +1399,7 @@ export function paintBronzeChariot(
     ctx.translate(-1.4, BODY_Y);
     ctx.scale(0.84, 0.84);
     p.legs(ctx, 0.5);
+    breathe(ctx, opts.idle);
     if (j) hinge(ctx, 0, -12, j.lean + (opts.pose?.joints?.swing ?? 0) * 0.1, 0, 0);
     p.torso(ctx, pal, { lean: 0.26, shoulder: -0.2 });
     p.head(ctx, pal, { lean: 0.26, wear: 'headband', y: -17.2 });
@@ -1430,7 +1443,9 @@ export function paintBronzeChariot(
   // ---- 7. 旗 ----
   if (config.standard) {
     if (j) hinge(ctx, -9.4, -11.4, -0.34 * j.strike + 0.17 * (opts.pose?.joints?.swing ?? 0), 0, 0);
+    if (opts.idle) { ctx.save(); settle(ctx, -9.4, -11.4, 0.046 * opts.idle.wind); }
     bronzeStandard(ctx, m, pal, -9.4, -11.4, -11.4 - config.standard, 7.4, 5.6);
+    if (opts.idle) ctx.restore();
     if (j) ctx.restore();
   }
 
@@ -2097,7 +2112,7 @@ export function paintBronzeRam(
   const ramTip = 12.2;
   const ramY = -9.4;
 
-  const swing = j ? 4.6 * j.strike - 4.2 * j.load : 0;
+  const swing = j ? 4.6 * j.strike - 4.2 * j.load : (opts.idle?.sway ?? 0) * 0.86;
   const lift = 5 - Math.sqrt(25 - swing * swing);
   // 两根紧绷悬吊皮绳（自顶梁垂挂至撞木）
   for (const rx of [-5.0, 4.4]) {
@@ -2325,9 +2340,9 @@ export function paintBronzeWatchtower(
   poly(ctx, [[-0.7, fireY + 2.2], [0.0, fireY - 0.4], [0.7, fireY + 2.2]], '#f6d27a');
 
   // ============ ⑥ 阵营旗（挂在塔身中段，远处速判归属） ============
-  poly(ctx, [[-4.4, -13.4], [-0.8, -12.0], [-0.8, -7.4], [-4.4, -8.8]], pal.mid, m.edge, 0.5);
-  poly(ctx, [[-4.2, -13.2], [-2.2, -12.4], [-2.2, -8.0], [-4.2, -8.8]], pal.lit);
-  poly(ctx, [[0.8, -12.0], [4.4, -13.4], [4.4, -8.8], [0.8, -7.4]], pal.shade, m.edge, 0.5);
+  poly(ctx, flutter(opts.idle, [[-4.4, -13.4], [-0.8, -12.0], [-0.8, -7.4], [-4.4, -8.8]], true), pal.mid, m.edge, 0.5);
+  poly(ctx, flutter(opts.idle, [[-4.2, -13.2], [-2.2, -12.4], [-2.2, -8.0], [-4.2, -8.8]], true), pal.lit);
+  poly(ctx, flutter(opts.idle, [[0.8, -12.0], [4.4, -13.4], [4.4, -8.8], [0.8, -7.4]], true), pal.shade, m.edge, 0.5);
 
   // ============ ⑦ 塔身底部的石砌护墙 ============
   poly(ctx, [[-5.4, -2.0], [0.0, -0.2], [0.0, -3.6], [-5.4, -5.4]], m.stoneMid, m.edge, 0.6);
@@ -2358,7 +2373,7 @@ export function paintBronzeSlinger(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
-    p.legs(ctx, front ? 1.05 : 0.85);
+    p.legs(ctx, front ? 1.05 : 0.85, false, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.5 : 0.28, shoulder: front ? 0.3 : -0.1 });
     p.head(ctx, pal, { lean: front ? 0.5 : 0.28, wear: front ? 'headband' : 'bare' });
@@ -2463,7 +2478,7 @@ export function paintBronzeJavelineer(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
-    p.legs(ctx, front ? 1.1 : 0.85);
+    p.legs(ctx, front ? 1.1 : 0.85, false, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.45 : 0.22, shoulder: front ? -0.35 : 0.15 });
     p.head(ctx, pal, { lean: front ? 0.45 : 0.22, wear: front ? 'headband' : 'cap' });
@@ -2533,6 +2548,14 @@ export function paintBronzeJavelineer(
  *   斧 = **上宽下窄的扇形刃 + 长柄**，横向展开；站姿大开大合（两腿分开、上身侧转）；
  *   剑 = **细长直条**，斜举在前；站姿收得很紧（盾在前、剑在后）。
  */
+function legArmor(ctx: CanvasRenderingContext2D, p: ReturnType<typeof bronzeParts>, step: Step | undefined, x: number, y: number, w: number) {
+  if (!step) return p.armor(ctx, 'greaves', x, y, w);
+  const leg = legPoints(step, Math.sign(x));
+  hinge(ctx, leg.kneeX, leg.kneeY, Math.atan2(leg.kneeX - leg.x, leg.y - leg.kneeY));
+  p.armor(ctx, 'greaves', leg.kneeX, leg.kneeY + 1.85, w);
+  ctx.restore();
+}
+
 export function paintBronzeAxeman(
   ctx: CanvasRenderingContext2D,
   pal: TeamClothPalette,
@@ -2547,7 +2570,8 @@ export function paintBronzeAxeman(
   const j = opts.pose?.joints?.front;
   p.shadow(ctx, 1.8, 0.8, 5.4, 2.1);
   // 宽步重心低、双手蓄力前劈的悍勇战姿（彻底告别斧柄挡脸竖成棒棒糖！）
-  p.legs(ctx, 1.22);
+  p.legs(ctx, 1.22, false, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   p.torso(ctx, pal, { lean: 0.52, shoulder: 0.32, sash: true, belt: true });
   p.head(ctx, pal, { lean: 0.42, wear: 'headband' });
@@ -2558,8 +2582,8 @@ export function paintBronzeAxeman(
   poly(ctx, [
     [-2.8, -13.6], [2.6, -14.8], [3.0, -13.2], [-2.4, -12.0],
   ], m.leatherDark, m.edge, 0.48);
-  p.armor(ctx, 'greaves', 0.8, -4.4, 2.8);
-  p.armor(ctx, 'greaves', -1.8, -4.2, 2.6);
+  legArmor(ctx, p, opts.march?.front, 0.8, -4.4, 2.8);
+  legArmor(ctx, p, opts.march?.front, -1.8, -4.2, 2.6);
 
   if (j) hand(ctx, j, 1.3, -13.3, 1.04, 0.73, 2.1);
   // ① 先画双手长柄宽月牙青铜战斧（斜举于身前右侧，完全让开头面，2.1× 下宽斧刃清晰凌厉！）
@@ -2633,8 +2657,9 @@ export function paintBronzeSwordsman(
   p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
   // 站姿：步子收得小，重心正 —— 举盾的人的站法
   const { brace = 0, drive = 0, turn = 0, step = 0 } = opts.pose ?? {};
-  p.legs(ctx, 0.9 + step * 0.52);
+  p.legs(ctx, 0.9 + step * 0.52, false, opts.march?.front);
   ctx.save();
+  breathe(ctx, opts.idle);
   ctx.translate(0, -7 + 0.8 * brace);
   ctx.rotate(0.24 * drive - 0.15 * brace);
   ctx.translate(0, 7);
@@ -2686,8 +2711,8 @@ export function paintBronzeSwordsman(
   // 胸甲护片（有甲的另一个标记）
   p.armor(ctx, 'pauldron', 1.2, -12.0, 3.2);
   ctx.restore();
-  p.armor(ctx, 'greaves', 0.6, -4.6, 2.8);
-  p.armor(ctx, 'greaves', -1.6, -4.4, 2.6);
+  legArmor(ctx, p, opts.march?.front, 0.6, -4.6, 2.8);
+  legArmor(ctx, p, opts.march?.front, -1.6, -4.4, 2.6);
 
   ctx.restore();
 }
@@ -2712,7 +2737,7 @@ export function paintBronzeSkirmisher(
     const front = posture.rank === 'front';
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.9, 2.0);
-    p.legs(ctx, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 0.46);
+    p.legs(ctx, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 0.46, false, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.32 : 0.18, shoulder: -0.15, sash: true, belt: true });
     p.head(ctx, pal, { lean: front ? 0.32 : 0.18, wear: front ? 'cap' : 'headband' });
@@ -2745,7 +2770,7 @@ export function paintBronzeSkirmisher(
 
     if (j) ctx.restore();
     if (j) ctx.restore();
-    p.armor(ctx, 'greaves', 0.5, -4.4, 2.6);
+    legArmor(ctx, p, front ? opts.march?.front : opts.march?.back, 0.5, -4.4, 2.6);
   });
 }
 
@@ -2766,7 +2791,7 @@ export function paintBronzeNubianArcher(
     const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
     // 前排半跪潜伏射击（呼应 stealth 隐匿与射程 4 狙击！）
-    p.legs(ctx, front ? 1.0 : 0.85, front);
+    p.legs(ctx, front ? 1.0 : 0.85, front, front ? opts.march?.front : opts.march?.back);
     if (j) hinge(ctx, 0, -7, -0.13 * j.load + 0.06 * j.release, 0, 0);
     p.quiver(ctx, front ? 0.52 : 0.28, 1.05);
     p.torso(ctx, pal, {
@@ -2843,7 +2868,8 @@ export function paintBronzeEngineer(
   poly(ctx, [[-6.8, -3.4], [-5.0, -3.4], [-5.0, 0.2], [-6.8, 0.2]], pal.mid);
 
   // 工匠本体
-  p.legs(ctx, 0.85);
+  p.legs(ctx, 0.85, false, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   p.torso(ctx, pal, {
     lean: 0.22,
@@ -2944,8 +2970,8 @@ export function paintBronzePalisade(
   // 中央主桩挂阵营战旗（速判归属）
   strokeSeg(ctx, 0.0, -18.0, 0.0, -24.4, m.edge, 1.6);
   strokeSeg(ctx, 0.0, -18.0, 0.0, -24.4, m.bronzeLit, 0.85);
-  poly(ctx, [[0.4, -24.0], [6.8, -22.6], [5.4, -20.8], [7.0, -19.2], [0.4, -19.8]], pal.mid, m.edge, 0.45);
-  poly(ctx, [[0.6, -23.7], [4.6, -22.7], [4.0, -20.0], [0.6, -20.0]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[0.4, -24.0], [6.8, -22.6], [5.4, -20.8], [7.0, -19.2], [0.4, -19.8]]), pal.mid, m.edge, 0.45);
+  poly(ctx, flutter(opts.idle, [[0.6, -23.7], [4.6, -22.7], [4.0, -20.0], [0.6, -20.0]]), pal.lit);
 
   ctx.restore();
 }
@@ -2999,8 +3025,8 @@ export function paintBronzeRammedWall(
 
   // 4. 墙面中央垂挂大型阵营战旗（青铜横杆 + 双尾锦旗）
   strokeSeg(ctx, -3.4, -14.8, 3.0, -14.8, m.bronzeLit, 1.35);
-  poly(ctx, [[-2.8, -14.4], [2.4, -14.4], [2.4, -4.4], [-0.2, -6.2], [-2.8, -4.4]], pal.mid, m.edge, 0.48);
-  poly(ctx, [[-2.5, -14.2], [-0.2, -14.2], [-0.2, -6.0], [-2.5, -4.8]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-2.8, -14.4], [2.4, -14.4], [2.4, -4.4], [-0.2, -6.2], [-2.8, -4.4]], true), pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[-2.5, -14.2], [-0.2, -14.2], [-0.2, -6.0], [-2.5, -4.8]], true), pal.lit);
 
   ctx.restore();
 }

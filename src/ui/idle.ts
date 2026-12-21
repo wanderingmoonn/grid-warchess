@@ -1,0 +1,128 @@
+import { baseUnitType } from '../core/unit-variant.ts';
+import type { Unit } from '../core/types.ts';
+import { travelKind } from './march.ts';
+import { isEarlyStructure } from './combat-reaction.ts';
+
+export interface IdlePose {
+  breath: number;
+  back: number;
+  sway: number;
+  nod: number;
+  wind: number;
+  wheel: number;
+  smoke: number;
+  afloat: boolean;
+}
+
+// 单位 id 决定相位。缩放、切视角或换回合都不把全军的呼吸重置到同一拍。
+export function idleCycle(unit: Unit, art: string) {
+  const type = baseUnitType(unit.type);
+  const kind = travelKind(type);
+  if (type !== art || (!kind && !isEarlyStructure(type))) return;
+  let seed = 17;
+  for (const c of unit.id) seed = (Math.imul(seed, 31) + c.charCodeAt(0)) >>> 0;
+  const offset = ((seed * 0.618033989) % 1) * Math.PI * 2;
+  const rate = 1.64 + 0.51 * ((seed * 0.41421356) % 1);
+  return (seconds: number): IdlePose => {
+    const phase = seconds * rate + offset;
+    // 偶尔垂首、换重心；动作间留有静止段。
+    const look = Math.max(0, Math.sin(phase * 0.42)) ** 6;
+    return {
+      breath: Math.sin(phase),
+      back: Math.sin(phase * 0.92 + 1.92),
+      sway: Math.sin(phase * 0.59) + 0.28 * Math.sin(phase * 1.17),
+      nod: look + 0.16 * Math.sin(phase),
+      wind: Math.sin(seconds * 3.15 + offset) * 0.72 + Math.sin(seconds * 5.4 + offset * 0.5) * 0.28,
+      wheel: seconds * 0.88 + offset,
+      smoke: seconds * 0.69 + offset,
+      afloat: kind === 'ship',
+    };
+  };
+}
+
+// 在已有的局部坐标中绕关节转动。调用点由原画笔的 save/restore 界定。
+export function settle(c: CanvasRenderingContext2D, x: number, y: number, a: number, lift = 0) {
+  c.translate(x, y + lift);
+  c.rotate(a);
+  c.translate(-x, -y);
+}
+
+export function breathe(c: CanvasRenderingContext2D, idle: IdlePose | undefined, back = false) {
+  if (!idle) return;
+  const wave = back ? idle.back : idle.breath;
+  settle(c, 0, -7, 0.022 * wave + (back ? -0.019 : 0.019) * idle.sway, -0.39 * wave);
+}
+
+// 固定旗杆一侧（垂旗固定上沿），越靠近自由边，布料的位移越明显。
+export function flutter(idle: IdlePose | undefined, points: [number, number][], hanging = false): [number, number][] {
+  if (!idle) return points;
+  const [ax, ay] = points[0];
+  return points.map(([x, y]) => {
+    const arm = hanging ? Math.max(0, y - ay) : x - ax;
+    const wave = idle.wind * 0.156 + 0.042 * Math.sin(idle.wheel * 4 - arm * 0.35);
+    return hanging
+      ? [x + arm * wave * 0.67, y - Math.abs(arm * wave) * 0.16]
+      : [x - arm * Math.abs(wave) * 0.33, y + arm * wave];
+  });
+}
+
+export function chimney(c: CanvasRenderingContext2D, idle: IdlePose) {
+  c.save();
+  for (let i = 0; i < 4; i++) {
+    const p = (idle.smoke + i * 0.25) % 1;
+    c.fillStyle = 'rgba(230,234,231,' + 0.72 * (1 - p * p) + ')';
+    c.beginPath();
+    c.arc(7.4 + 6 * p * p + 0.7 * idle.wind * p, -30 - 9 * p, 1.35 + 1.65 * p, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.restore();
+}
+
+// 每枚棋子仅暂存当前姿态。水波或攻击以更高帧率刷新时，复用同一帧，
+// 队伍较大时错开各单位更新，降低一帧内重走全部矢量画笔的开销。
+type Brush = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, pose?: IdlePose) => void;
+export function idlePainter(
+  cycle: (seconds: number) => IdlePose,
+  paint: Brush,
+  box: { l: number; t: number; r: number; b: number },
+  order: number,
+) {
+  let layer: CanvasRenderingContext2D | null = null;
+  let last = -1,
+    marks = -1,
+    sx = 0,
+    sy = 0,
+    x = 0,
+    y = 0;
+  return (c: CanvasRenderingContext2D, selected: boolean, target: boolean, time: number | undefined, count: number) => {
+    if (time === undefined) return paint(c, selected, target);
+    if (count < 15) return paint(c, selected, target, cycle(time));
+    const rate = count > 80 ? 7 : count > 42 ? 10 : 14;
+    const tick = Math.floor(time * rate + ((order * 0.618) % 1));
+    const flags = Number(selected) + 2 * Number(target);
+    const matrix = c.getTransform();
+    if (!layer || sx !== matrix.a || sy !== matrix.d) {
+      sx = matrix.a;
+      sy = matrix.d;
+      if (!(sx > 0 && sy > 0)) return paint(c, selected, target, cycle(time));
+      const pad = Math.max(14, (box.b - box.t) * 0.59);
+      x = Math.floor((box.l - pad) * sx);
+      y = Math.floor((box.t - pad) * sy);
+      const tile = c.canvas.ownerDocument.createElement('canvas');
+      tile.width = Math.ceil((box.r + pad) * sx) - x;
+      tile.height = Math.ceil((box.b + pad) * sy) - y;
+      layer = tile.getContext('2d');
+      if (!layer) return paint(c, selected, target, cycle(time));
+      last = -1;
+    }
+    if (tick !== last || marks !== flags) {
+      layer.setTransform(1, 0, 0, 1, 0, 0);
+      layer.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+      layer.setTransform(sx, 0, 0, sy, -x, -y);
+      paint(layer, selected, target, cycle(time));
+      last = tick;
+      marks = flags;
+    }
+    c.drawImage(layer.canvas, x / sx, y / sy, layer.canvas.width / sx, layer.canvas.height / sy);
+  };
+}

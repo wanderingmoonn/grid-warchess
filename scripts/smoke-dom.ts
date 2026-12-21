@@ -8979,21 +8979,22 @@ check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不�
   );
   assert.equal(posIn(w, me.id).x, spot.x, '点友军那一下不该把人挪走');
 
-  // 再点可达格：按"走上去"解释，而且模式不卸下
+  // 再点同一个按钮 → 手动退出，然后再扣上继续测走子
+  pressForce();
+  assert.equal(armed(), false, '再点一次按钮要退出强制模式');
+  assert.equal(heading().hidden, true, '退出之后横幅要收起来');
+  pressForce();
+  assert.ok(armed(), '再次点按钮要能重新扣住');
+
+  // 再点可达格：按"走上去"解释；若走完后已无法继续移动，自动解锁强制模式
   const target = { x: spot.x, y: spot.y + 1 };
   assert.equal(st.tiles[target.y * st.w + target.x]!.terrain, 'plain');
   clickTile(target.x, target.y);
   const after = posIn(w, me.id);
   assert.equal(after.x, target.x, '强制移动下点可达格要直接走过去');
   assert.equal(after.y, target.y);
-  assert.ok(armed(), '走完一步模式仍然扣着，要再点一次按钮才退出');
-
-  // 再点同一个按钮 → 退出
-  d.querySelector<HTMLElement>('[data-act="force-move"]')!.dispatchEvent(
-    new w.MouseEvent('click', { bubbles: true }),
-  );
-  assert.equal(armed(), false, '再点一次按钮要退出强制模式');
-  assert.equal(heading().hidden, true, '退出之后横幅要收起来');
+  assert.equal(armed(), false, '移动后已处于无法继续移动状态时，应自动退出强制移动');
+  assert.equal(heading().hidden, true, '自动退出之后横幅要收起来');
 });
 
 check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中也不是开火', () => {
@@ -9059,9 +9060,10 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
     units: { id: string; hp: number }[];
   }).units.find((u) => u.id === foe.id)!;
   assert.equal(hurt.hp, foeHp, '强制移动期间点敌人是"飞过去"，不是开火');
-  assert.ok(
-    d.querySelector<HTMLElement>('.force-btn.armed[data-act="force-move"]'),
-    '走完之后模式仍然扣着',
+  assert.equal(
+    Boolean(d.querySelector<HTMLElement>('.force-btn.armed[data-act="force-move"]')),
+    false,
+    '飞行单位走完已无法继续移动时，应自动退出强制移动',
   );
 });
 

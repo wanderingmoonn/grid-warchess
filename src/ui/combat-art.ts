@@ -514,7 +514,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     band = pal.mid;
     const { hit, fire, interval, scale: z, end: finish } = models[idx];
     const t = elapsed / motion.msPerSecond;
-    if (t >= finish) {
+    if (t >= finish && !opts.reaction) {
       if (!defeated) draw(g, pal, opts);
       return;
     }
@@ -621,7 +621,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         pose.turn = angle * fade(0.1, 1.1, 2.9, 4.05, t);
       }
     }
-    if (!defeated || t < hit) {
+    if (!defeated || t < hit || motion.counter) {
       save(ax, ay);
       // 固定建筑保持原来的朝向，只有抛射物跟随目标。
       if (move && fixedStructures.has(move.id)) {

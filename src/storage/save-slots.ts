@@ -20,6 +20,7 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { earthW, earthH } from '../core/query.ts';
 import { decodeGameState, encodeGameState } from '../core/state-file.ts';
 import { MATCH_KEY, clearMatchRecord, forgetMatchCheckpoint, readMatchRecord, writeMatchRecord } from './match-record.ts';
 
@@ -156,8 +157,8 @@ function summarize(state: GameState): SlotSummary {
   for (const c of state.cities ?? []) if (c.owner) seats.add(c.owner);
   return {
     turn: state.turn,
-    w: state.w,
-    h: state.h,
+    w: earthW(state),
+    h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),
     winner: state.winner ?? null,
     seats: seats.size || 2,

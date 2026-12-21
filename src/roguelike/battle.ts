@@ -1226,8 +1226,8 @@ export function survivorsOf(s: GameState): ArmyEntry[] {
   const map = new Map<string, number>();
   for (const u of s.units) {
     if (u.owner !== 'A' || u.hp <= 0) continue;
-    // 工事不是"兵"，不跟着队伍跨层；下一关要用会重新发
-    if (s.unitTypes[u.type]?.category === 'building') continue;
+    // 工事与召唤物不跟着队伍跨层；下一关要用会重新发/重新召
+    if (s.unitTypes[u.type]?.category === 'building' || u.summoned || s.unitTypes[u.type]?.summonedOnly) continue;
     const base = baseTypeOf(u.type);
     map.set(base, (map.get(base) ?? 0) + 1);
   }
@@ -1243,7 +1243,7 @@ export function survivorsOf(s: GameState): ArmyEntry[] {
  * 这两样都在这里算，因为这里才拿得到逐单位的 hp / exp。
  */
 export function resultOf(s: GameState, win: boolean): BattleResult {
-  const mine = s.units.filter((u) => u.owner === 'A' && u.hp > 0);
+  const mine = s.units.filter((u) => u.owner === 'A' && u.hp > 0 && !u.summoned && !s.unitTypes[u.type]?.summonedOnly);
   const wounds: Record<string, number> = {};
   const cultivation: Record<string, number> = {};
   const agg = new Map<string, { hp: number; max: number }>();

@@ -1,3 +1,5 @@
+import { idleCycle, idlePainter, type IdlePose } from './idle.ts';
+import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
@@ -21,6 +23,7 @@ import {
   type AngledUnitPaintOpts,
 } from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
+import { paintTrail, marchFrame, planMarch, type March, type MarchFrame } from './march.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -4014,11 +4017,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const fogTop = rhombus(x, y, width, stage === 3 ? 6 : Math.min(26, city.era * 3 + 6));
         polygon(ctx, convexHull([...basePoly, ...fogTop]), FOG_CITY_SHADE);
       }
-      // 扩大命中面覆盖 3D 建筑轮廓，点击建筑顶部也能直接选中城市（全 360° 有效）
-      const pickTop = rhombus(x, y, width, (stage === 3 ? 6 : 16) * hScale);
+      // 命中与遮挡范围严格贴合城池地基轮廓，避免 3D 高空透明框遮蔽后方红色可攻击格与兵种
       if (trackHit) faces.push({
         cell: hitCell,
-        points: convexHull([...basePoly, ...pickTop]),
+        points: basePoly,
       });
       return;
     }
@@ -4209,6 +4211,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     me?: string,
     trackHit = true,
     attack?: AngledUnitPaintOpts['combat'],
+    march?: MarchFrame,
+    reaction?: Reaction,
+    idle?: IdlePose,
   ): void {
     const def = state.unitTypes[unit.type]!;
     const center = (def.footprint ?? 1) / 2;
@@ -4216,9 +4221,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const airborne = layer === 'air';
     const submerged = layer === 'underwater';
     const offset = submerged && unitInLayerOn(state, boardIdOf(unit), unit.x, unit.y);
-    const lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
-    const [cx, cy] = project(unit.x + center, unit.y + center, lift);
-    const pScale = cam.topDown ? 0.88 : perspAt(unit.x + center, unit.y + center, lift);
+    // 规则位置始终是终点，只对画面中的脚点插值。每帧按当前相机重新投影。
+    let u = unit.x + center, v = unit.y + center;
+    let lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
+    let facing: 1 | -1 = unit.owner === 'B' || unit.owner === 'D' ? -1 : 1;
+    let heading = 0;
+    if (march) {
+      const { from, to, fraction } = march;
+      u = from.x + center + (to.x - from.x) * fraction;
+      v = from.y + center + (to.y - from.y) * fraction;
+      const low = heightAt(state, from.x, from.y), high = heightAt(state, to.x, to.y);
+      lift = low + (high - low) * fraction;
+      const a = project(from.x + center, from.y + center, low);
+      const b = project(to.x + center, to.y + center, high);
+      if (Math.abs(b[0] - a[0]) > 0.01) facing = b[0] > a[0] ? 1 : -1;
+      heading = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    }
+    const [cx, cy] = project(u, v, lift);
+    const pScale = cam.topDown ? 0.88 : perspAt(u, v, lift);
     // 绘制、轮廓与点击多边形共用偏移后的锚点。
     const x = cx - (offset ? 9 * pScale : 0);
     const groundY = cy + (offset ? 12 * pScale : 0);
@@ -4249,7 +4269,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     };
     const isMine = me !== undefined && unit.owner === me;
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
-    const dim = !attack && isMine && spent && !selected && !target;
+    const dim = !attack && !reaction && isMine && spent && !selected && !target;
 
     /*
      * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
@@ -4277,10 +4297,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             : 1)))
         : 1;
       const artScale = (def.artScale ?? 1) * rebirthScale;
+      if (march) {
+        ctx.save();
+        ctx.translate(x, groundY);
+        ctx.rotate(heading);
+        ctx.scale(pScale, pScale);
+        paintTrail(ctx, march);
+        ctx.restore();
+      }
       const opts: AngledUnitPaintOpts = {
         typeId: artId,
         combat: attack,
-        bare: attack?.defeated && attack.elapsed >= attack.motion.impactMs,
+        march,
+        pose: march?.pose,
+        reaction,
+        idle,
+        bare: reaction?.fatal || (attack?.defeated && !attack.motion.counter && attack.elapsed >= attack.motion.impactMs),
         owner: unit.owner,
         hp: unit.hp,
         /*
@@ -4303,7 +4335,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         fitToCell: cam.topDown ? BASE_SCALE * artScale : undefined,
         x,
         y: groundY,
-        facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
+        facing,
         modules: modulesOf(unit),
         offlineModules: modulesOf(unit).length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
@@ -4485,7 +4517,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const staticCtx = staticCanvas.getContext('2d');
   let waterCells: AnimatedWaterCell[] = [];
   let cachedBottom: Point[] = [];
-  let sceneCache: { view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
+  let sceneCache: { idle: boolean; view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
   /** 城 4 格全被占时的命中兜底表（2026-12-16）：见 paintCity 处 `cityHitCells` 的注释 */
   let cityHitCache: Map<string, Cell> = new Map();
   let stillWater = false;
@@ -4500,7 +4532,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   type DrawOverlay = (ctx: CanvasRenderingContext2D) => void;
   let cellSurfaces = new Map<number, Surface>();
   let cityWalkSurfaces = new Map<number, Surface>();
-  let unitSymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let idleCount = 0;
+  let idleTime: number | undefined;
+  let unitSymbols = new Map<string, { idle?: boolean; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   let citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
   let faceBoxes: FaceBounds[] = [];
@@ -4571,9 +4605,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        * 尺寸放进签名之后，缩放就会触发重建，不需要转。
        */
       canvas.width, canvas.height,
-      grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
+      grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, sceneCache?.idle, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests, state.mineSites,
-      garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
+      garrison.map((unit) => [unit, state.unitTypes[unit.type], inMotion(unit.id)]),
       ui?.boardView ? [...ui.boardView] : null,
       ui?.boardGlyph ? [...ui.boardGlyph] : null,
       // 方向层也要进签名：箭头是"相机转了该重画"的东西，漏了它会留在旧角度上
@@ -4585,9 +4619,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
   const effectDuration = 620;
   let combat: BoardUi['combat'];
+  let marching: March | undefined;
 
-  function inCombat(id: string): boolean {
-    return !!combat && (combat.attacker.id === id || combat.target?.id === id);
+  function inMotion(id: string): boolean {
+    return marching?.id === id || (!!combat && ((combat.kind >= 0 && combat.attacker.id === id) || combat.target?.id === id || combat.splash.has(id)));
   }
 
   function paintCombat(now: number): void {
@@ -4605,29 +4640,41 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const source = anchor(a.x, a.y, terrain.unitTypes[a.type]?.footprint ?? 1, a);
     const dest = anchor(m.x, m.y, m.size, m.target);
     const age = (elapsed - m.impactMs) / m.msPerSecond;
-    // 保留真正的目标和原有血条，击杀只显示到冲击帧。这里绝不登记额外点击面。
+    // 死亡单位只画上一帧的可见快照，不登记点击面，也不写回规则状态。
     const previous = m.target;
     if (previous) {
-      const target = age < 0 ? previous : terrain.units.find(u => u.id === previous.id);
+      const target = age < 0 || m.wound?.fatal ? previous : terrain.units.find(u => u.id === previous.id);
       if (target && terrain.unitTypes[target.type]) {
-        const recoil = age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
+        const dir = Math.sign(dest.x - source.x) || (previous.owner === 'B' || previous.owner === 'D' ? 1 : -1);
+        const reaction = reactionAt(m.wound, elapsed, dir);
+        const recoil = !m.wound && age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
         ctx.save();
-        ctx.translate(recoil * Math.sign(dest.x - source.x), -recoil * .5);
-        paintUnit(ctx, target, terrain, latest?.ui?.selectedId === target.id, false, latest?.ui?.me, false);
+        ctx.translate(recoil * dir, -recoil * .5);
+        paintUnit(ctx, target, terrain, latest?.ui?.selectedId === target.id, false, latest?.ui?.me, false,
+          undefined, undefined, reaction);
         ctx.restore();
       }
     }
+    for (const { unit, injury } of m.splash.values()) {
+      const victim = age < 0 || injury.fatal ? unit : terrain.units.find(u => u.id === unit.id);
+      if (!victim || !terrain.unitTypes[victim.type]) continue;
+      const at = anchor(unit.x, unit.y, terrain.unitTypes[victim.type].footprint ?? 1, unit);
+      const dir = Math.sign(at.x - dest.x) || Math.sign(at.x - source.x) || 1;
+      paintUnit(ctx, victim, terrain, latest?.ui?.selectedId === unit.id, false, latest?.ui?.me, false,
+        undefined, undefined, reactionAt(injury, elapsed, dir));
+    }
+    if (m.kind < 0) return;
     const attacker = terrain.units.find(u => u.id === a.id);
-    // 攻击中也走原棋子的绘制流程，保留脚底锚点、视角适配、阵营环、护盾和生命条。
-    const shown = age < 0 || !attacker ? a : attacker;
+    const shown = elapsed < (m.counter?.start ?? m.impactMs) || !attacker ? a : attacker;
     if (terrain.unitTypes[shown.type]) {
+      // 攻击画笔中的局部正向指向目标，反击的冲量向后。
       paintUnit(ctx, shown, terrain, latest?.ui?.selectedId === a.id, false, latest?.ui?.me, false,
-        { motion: m, elapsed, target: dest, defeated: !attacker });
+        { motion: m, elapsed, target: dest, defeated: !attacker }, undefined, reactionAt(m.counter, elapsed, -1));
     }
   }
 
   function hasMotionEffects(now: number): boolean {
-    return (!!combat || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
+    return (!!marching || !!combat || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
   }
 
   /**
@@ -4655,6 +4702,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
     if (view === effectView) return;
+    marching = staticCtx && ui?.movePath && !ui.combat && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
+      ? planMarch(effectView, view, ui.movePath, ui.me, ui.moveBudgetMs)
+      : undefined;
     effectView = view;
     effectStart = performance.now();
     combat = staticCtx && ui?.combat?.board === view.board && uiMotionAllowed(canvas) ? ui.combat : undefined;
@@ -4675,7 +4725,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.setLineDash([3, 2]);
-    for (const path of motionEffects.movePath?.values() ?? []) {
+    for (const [id, path] of motionEffects.movePath ?? []) {
+      if (marching?.id === id) continue;
       for (let i = 1; i < path.length; i++) {
         const from = path[i - 1]!;
         const to = path[i]!;
@@ -4686,6 +4737,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     ctx.setLineDash([]);
     for (const [id, strength] of motionEffects.impacts ?? []) {
+      if (combat?.attacker.id === id && combat.counter && now - effectStart < combat.counter.start) continue;
       const unit = paintedState.units.find((u) => u.id === id);
       if (!unit || !visible(unit.x, unit.y)) continue;
       const [x, y] = ground(unit.x, unit.y);
@@ -4784,6 +4836,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (!paintedState || !staticCtx) return;
     // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
     frameTimeSec = timeSec;
+    idleTime = idleCount && uiMotionAllowed(canvas) ? timeSec : undefined;
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
@@ -4863,7 +4916,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
       if (!paintedState) return;
       // 战斗两端暂时不烘进底图。结束后只重建一次，恢复正常遮挡、血条和选中层。
-      if (combat && latest && (now - effectStart >= combat.durationMs || !uiMotionAllowed(canvas))) {
+      const duration = combat?.durationMs ?? marching?.durationMs;
+      if (duration !== undefined && latest && (now - effectStart >= duration || !uiMotionAllowed(canvas))) {
+        marching = undefined;
         combat = undefined;
         motionEffects = undefined;
         sceneCache = undefined;
@@ -4873,8 +4928,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const water = canAnimateWater(paintedState);
       // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
       const living = hasAnimatedUnits();
-      const animating = water || living || hasMotionEffects(now);
-      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat ? 15 : 32))) {
+      const active = water || living || hasMotionEffects(now);
+      const animating = active || (idleCount > 0 && uiMotionAllowed(canvas));
+      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching ? 15 : active ? 32 : 60))) {
         frameRequested = false;
         lastFrameAt = now;
         /*
@@ -4906,7 +4962,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function refreshMotion(): void {
     if (paused || !latest || !staticCtx || !paintedState || canvas.hidden || !canvas.isConnected) return;
     const nextStillWater = !canAnimateWater(paintedState);
-    if (stillWater !== nextStillWater) draw(latest.view, latest.ui);
+    if (stillWater !== nextStillWater || sceneCache?.idle !== (!!latest.ui && uiMotionAllowed(canvas))) draw(latest.view, latest.ui);
     else queueCanvasFrame();
   }
 
@@ -5054,22 +5110,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 这和"逐个 clip 求交"等价，但只调一次 `clip`。
      */
     let clipPath: Path2D | undefined;
-    if (blockers.length > 0) {
-      clipPath = new Path2D();
-      clipPath.rect(l, t, r - l, b - t);
-      for (const i of blockers) {
-        const { points, sprite } = faces[i]!;
-        const part = new Path2D();
-        if (sprite) {
-          const { outline, x, y, scale } = sprite;
-          part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
-        } else {
-          part.moveTo(...points[0]!);
-          for (let j = 1; j < points.length; j++) part.lineTo(...points[j]!);
-          part.closePath();
-        }
-        clipPath.addPath(part);
+    for (const i of blockers) {
+      const { points, sprite, cityBadge, unitId } = faces[i]!;
+      // 城市时代铭牌不参与范围裁剪；战斗/移动动画中的占位轮廓也不应提前遮挡目标格红框
+      if (cityBadge) continue;
+      if (unitId && inMotion(unitId)) continue;
+      if (!clipPath) {
+        clipPath = new Path2D();
+        clipPath.rect(l, t, r - l, b - t);
       }
+      const part = new Path2D();
+      if (sprite) {
+        const { outline, x, y, scale } = sprite;
+        part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
+      } else {
+        part.moveTo(...points[0]!);
+        for (let j = 1; j < points.length; j++) part.lineTo(...points[j]!);
+        part.closePath();
+      }
+      clipPath.addPath(part);
     }
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
@@ -5089,6 +5148,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function prepareInteractions(ui?: BoardUi): void {
     overlays.length = 0;
+    idleCount = 0;
     extraHits.clear();
     if (!ui) return;
     const moves = new Set(ui.reach);
@@ -5169,9 +5229,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
     const targets = new Set(ui.targets);
-    for (const id of new Set([...targets, ...(ui.selectedId ? [ui.selectedId] : [])])) {
+    // 待机棋子与选中、红框共用一次绘制，仍按原有前后遮挡顺序裁剪。
+    const ids = new Set([...targets, ...(ui.selectedId ? [ui.selectedId] : [])]);
+    for (const [id, symbol] of unitSymbols) if (symbol.idle) {
+      idleCount++;
+      ids.add(id);
+    }
+    for (const id of ids) {
       const symbol = unitSymbols.get(id);
-      if (symbol && !inCombat(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
+      if (symbol && !inMotion(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
     }
     const sieges = new Set(ui.siegeTargets);
     const cityHighlights = new Set([ui.selectedCityId, ui.tutorialCityId, ui.tutorialOwnCityId]);
@@ -5192,6 +5258,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintInteractionFrame(ctx: CanvasRenderingContext2D): void {
     for (const { paint } of overlays) paint(ctx);
     paintHoverOverlay(ctx);
+    if (marching && paintedState) {
+      const unit = paintedState.units.find(u => u.id === marching?.id);
+      if (unit) {
+        const frame = marchFrame(marching, performance.now() - effectStart);
+        paintUnit(ctx, unit, paintedState, latest?.ui?.selectedId === unit.id, false, latest?.ui?.me, false, undefined, frame);
+      }
+    }
     if (combat) paintCombat(performance.now());
     paintMotionEffects(ctx);
   }
@@ -5218,8 +5291,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     latest = { view, ui };
     captureMotionEffects(view, ui);
     const nowSec = typeof performance !== 'undefined' ? (performance.now() - animOrigin) / 1000 : 0;
+    const idle = !!ui && uiMotionAllowed(canvas);
     if (staticCtx && sceneCache?.view === view && sceneCache.camera.yaw === cam.yaw &&
-        sceneCache.camera.tilt === cam.tilt && sceneCache.camera.topDown === cam.topDown && sceneCache.ui?.me === ui?.me &&
+        sceneCache.camera.tilt === cam.tilt && sceneCache.camera.topDown === cam.topDown && sceneCache.idle === idle && sceneCache.ui?.me === ui?.me &&
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
         sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph) &&
@@ -5245,7 +5319,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         for (const unit of paintedState.units) {
           const def = paintedState.unitTypes[unit.type];
           if (!def) continue;
-          if (!inCombat(unit.id) && isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
+          if (!inMotion(unit.id) && isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
         }
       }
       // 命中层立即更新，画布合成等到同一浏览器帧统一执行。
@@ -5254,7 +5328,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return;
     }
     frameRequested = false;
-    sceneCache = { view, camera: { ...cam }, ui };
+    sceneCache = { idle, view, camera: { ...cam }, ui };
     stillWater = false;
     cellSurfaces = new Map();
     cityWalkSurfaces = new Map();
@@ -5511,13 +5585,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        *   会变（缩放/位移）→ 必须不落笔，否则一定留残影
        *   只是颜色/亮度变 → 落笔也没事，但统一处理更省心
        */
-      if (inCombat(unit.id)) {
+      const cycle = staticCtx && idle && !inMotion(unit.id)
+        ? idleCycle(unit, unitArtIdOf(unit.type, state.unitTypes[unit.type]?.artId, unit.custom))
+        : undefined;
+      if (cycle || inMotion(unit.id)) {
         // 空裁剪保留原画笔生成的透明轮廓和命中顺序，避免把攻击者画成两份。
         targetCtx.save();
         targetCtx.beginPath();
         targetCtx.clip();
         paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
         targetCtx.restore();
+        if (cycle) {
+          const at = site();
+          const brush = idlePainter(cycle, (c, selected, target, pose) =>
+            paintUnit(c, unit, terrain, selected, target, ui?.me, false, undefined, undefined, undefined, pose),
+            bounds(at.points), at.order);
+          unitSymbols.set(unit.id, { idle: true, at, paint: (c, selected, target) =>
+            brush(c, selected, target, idleTime, idleCount) });
+        }
         return;
       }
       if (isUnitAnimating(artId, unit)) {
@@ -5936,6 +6021,79 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
 
+    // 城市时代铭牌层：画在所有地形、树林与建筑之后，但在城外兵种之前，避免时代标识遮拦邻近兵种
+    for (const city of cities.values()) {
+      if (city.ruined || city.era < 1 || city.era > 8) continue;
+      const cTiles = cityTiles(city);
+      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
+      if (visTiles.length === 0) continue;
+      const team = city.owner ? teams[city.owner] : '#6e6a60';
+      const citySides = sidesAt(city.x, city.y, city.size);
+      let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
+      let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;
+      // 若城市仅部分露在浓雾边缘、默认铭牌落点位于未知浓雾下，改挂到离镜头最近的可见城格，避免铭牌悬空浮在暗幕高墙上
+      const checkBx = Math.max(0, Math.min(grid.w - 1, Math.floor(badgeU)));
+      const checkBy = Math.max(0, Math.min(grid.h - 1, Math.floor(badgeV)));
+      if (state.fog && !visible.has(checkBy * grid.w + checkBx)) {
+        let bestTile = visTiles[0]!;
+        let bestDist = Infinity;
+        for (const vt of visTiles) {
+          const d = camDistSq(vt.x + 0.5, vt.y + 0.5);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTile = vt;
+          }
+        }
+        badgeU = bestTile.x + 0.5;
+        badgeV = bestTile.y + 0.5;
+      }
+      const [bx, by] = project(badgeU, badgeV, 0.2);
+      const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
+      const pillH = 11;
+      const badgeFace = (pillW: number): Face => {
+        return {
+          cell: { x: hitCell.x, y: hitCell.y, cityId: city.id },
+          cityBadge: true,
+          points: [
+            [bx - pillW / 2, by - pillH / 2],
+            [bx + pillW / 2, by - pillH / 2],
+            [bx + pillW / 2, by + pillH / 2],
+            [bx - pillW / 2, by + pillH / 2],
+          ],
+        };
+      };
+      const paintBadge = (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean): Face => {
+        const damaged = city.maxHp > 0 && city.hp < city.maxHp;
+        const showBar = damaged || target || selected;
+        const pillW = showBar ? 38 : 20;
+        ctx.fillStyle = 'rgba(250,247,238,0.9)';
+        ctx.strokeStyle = target ? '#b93831' : selected ? '#174d76' : team;
+        ctx.lineWidth = target || selected ? 1.5 : 1.0;
+        ctx.beginPath();
+        ctx.roundRect(bx - pillW / 2, by - pillH / 2, pillW, pillH, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#2a2a24';
+        ctx.font = 'bold 8.5px system-ui, sans-serif';
+        ctx.textAlign = showBar ? 'left' : 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`E${city.era}`, showBar ? bx - pillW / 2 + 3 : bx, by + 0.5);
+        if (showBar && city.maxHp > 0) {
+          const barX = bx - pillW / 2 + 16;
+          const barW = pillW - 19;
+          const ratio = Math.max(0, Math.min(1, city.hp / city.maxHp));
+          ctx.fillStyle = '#d7cdb8';
+          ctx.fillRect(barX, by - 1.5, barW, 3);
+          ctx.fillStyle = ratio > 0.5 ? '#55906a' : ratio > 0.25 ? '#cc8838' : '#b93831';
+          ctx.fillRect(barX, by - 1.5, barW * ratio, 3);
+        }
+        return badgeFace(pillW);
+      };
+      const initFace = paintBadge(targetCtx, false, false);
+      faces.push(initFace);
+      cityBadges.set(city.id, { at: site(), hit: initFace, paint: paintBadge });
+    }
+
     const pendingUnits: Array<{ unit: Unit; key: number }> = [];
     for (const { x, y, distSq } of orderedCells) {
       const index = y * grid.w + x;
@@ -5964,78 +6122,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       targetCtx.font = 'bold 14px system-ui, sans-serif';
       targetCtx.fillText(def.short + '⋯', x, y);
       targetCtx.restore();
-    }
-
-    // 前景城市信息铭牌层：统一画在所有地块、树林与建筑之后，避免被前景地格或松树截断
-    for (const city of cities.values()) {
-      if (city.ruined || city.era < 1 || city.era > 8) continue;
-      const cTiles = cityTiles(city);
-      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
-      if (visTiles.length === 0) continue;
-      const team = city.owner ? teams[city.owner] : '#6e6a60';
-      const citySides = sidesAt(city.x, city.y, city.size);
-      let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
-      let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;
-      // 若城市仅部分露在浓雾边缘、默认铭牌落点位于未知浓雾下，改挂到离镜头最近的可见城格，避免铭牌悬空浮在暗幕高墙上
-      const checkBx = Math.max(0, Math.min(grid.w - 1, Math.floor(badgeU)));
-      const checkBy = Math.max(0, Math.min(grid.h - 1, Math.floor(badgeV)));
-      if (state.fog && !visible.has(checkBy * grid.w + checkBx)) {
-        let bestTile = visTiles[0]!;
-        let bestDist = Infinity;
-        for (const vt of visTiles) {
-          const d = camDistSq(vt.x + 0.5, vt.y + 0.5);
-          if (d < bestDist) {
-            bestDist = d;
-            bestTile = vt;
-          }
-        }
-        badgeU = bestTile.x + 0.5;
-        badgeV = bestTile.y + 0.5;
-      }
-      const [bx, by] = project(badgeU, badgeV, 0.5);
-      const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
-      const pillH = 11;
-      const badgeFace = (pillW: number): Face => {
-        return {
-          cell: { x: hitCell.x, y: hitCell.y, cityId: city.id },
-          cityBadge: true,
-          points: [
-            [bx - pillW / 2 - 3, by - pillH / 2 - 3],
-            [bx + pillW / 2 + 3, by - pillH / 2 - 3],
-            [bx + pillW / 2 + 3, by + pillH / 2 + 3],
-            [bx - pillW / 2 - 3, by + pillH / 2 + 3],
-          ],
-        };
-      };
-      const paintBadge = (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean): Face => {
-        const damaged = city.maxHp > 0 && city.hp < city.maxHp;
-        const showBar = damaged || target || selected;
-        const pillW = showBar ? 38 : 20;
-        ctx.fillStyle = 'rgba(250,247,238,0.92)';
-        ctx.strokeStyle = target ? '#b93831' : selected ? '#174d76' : team;
-        ctx.lineWidth = target || selected ? 1.5 : 1.0;
-        ctx.beginPath();
-        ctx.roundRect(bx - pillW / 2, by - pillH / 2, pillW, pillH, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#2a2a24';
-        ctx.font = 'bold 8.5px system-ui, sans-serif';
-        ctx.textAlign = showBar ? 'left' : 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`E${city.era}`, showBar ? bx - pillW / 2 + 3 : bx, by + 0.5);
-        if (showBar && city.maxHp > 0) {
-          const barX = bx - pillW / 2 + 16;
-          const barW = pillW - 19;
-          const ratio = Math.max(0, Math.min(1, city.hp / city.maxHp));
-          ctx.fillStyle = '#d7cdb8';
-          ctx.fillRect(barX, by - 1.5, barW, 3);
-          ctx.fillStyle = ratio > 0.5 ? '#55906a' : ratio > 0.25 ? '#cc8838' : '#b93831';
-          ctx.fillRect(barX, by - 1.5, barW * ratio, 3);
-        }
-        return badgeFace(pillW);
-      };
-      faces.push(paintBadge(targetCtx, false, false));
-      cityBadges.set(city.id, { at: site(), hit: badgeFace(38), paint: paintBadge });
     }
 
     faceBoxes = faces.map(({ points, sprite }) => {
@@ -6074,7 +6160,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         staticCtx.drawImage(canvas, 0, 0);
         stillWater = true;
         paintInteractionFrame(ctx);
-        if (hasMotionEffects(performance.now()) || hasAnimatedUnits()) scheduleCanvasTick();
+        if (hasMotionEffects(performance.now()) || hasAnimatedUnits() || (idleCount && uiMotionAllowed(canvas))) scheduleCanvasTick();
       }
     } else {
       paintInteractionFrame(targetCtx);
@@ -6111,6 +6197,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       latest = undefined;
       pendingDraw = undefined;
       effectView = undefined;
+      marching = undefined;
       motionEffects = undefined;
       combat = undefined;
       sceneCache = undefined;
@@ -6224,7 +6311,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (frontUnit) return frontUnit;
         if (inkUnit) return inkUnit;
         if (gapUnit) return gapUnit;
-        if (badgeHit && !face.cell.cityId) return badgeHit;
+        if (badgeHit && !preferred && !face.cell.cityId) return badgeHit;
         /*
          * 2026-12-16 用户：城 4 格全占时「多次点同一个格子循环点到城市」。
          * 这一面是城内某一格（带 x,y、没 cityId）；若这座城的 `cityHitCache`

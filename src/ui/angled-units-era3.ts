@@ -1,3 +1,5 @@
+import { breathe, settle, flutter, chimney } from './idle.ts';
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 /**
  * 时代 3（火器时代）原版全 11 个兵种与建筑的斜俯视 3D 微缩沙盘绘制模块。
  *
@@ -6,6 +8,7 @@
  * - 陆战进入火枪、臼炮、长戟方阵与弯刀骠骑兵时代（宽檐军帽、斜十字白背带、火绳枪、仰角臼炮、挂肩披风马刀）；
  * - 水军升级为木壳白帆加农炮艇（将全钢炮塔与烟囱铁甲舰留给时代 4）。
  */
+import { walkingLegs, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { horseLeg, mount, pivotGun, shoulder, vessel } from './combat-powder.ts';
 
@@ -120,13 +123,15 @@ function strokeSeg(
 }
 
 function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = 'rgba(24, 22, 18, 0.34)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function drawLegs(ctx: CanvasRenderingContext2D, m: Era3Mat, colFront: string, colBack: string, stride = 0.88, kneel = false): void {
+function drawLegs(ctx: CanvasRenderingContext2D, m: Era3Mat, colFront: string, colBack: string, stride = 0.88, kneel = false, walk?: Step): void {
+  if (walk) return walkingLegs(ctx, walk, m.edge, colFront, colBack, m.ironDark);
   if (kneel) {
     poly(ctx, [[-2.2, -5.8], [-0.4, -5.8], [-2.0, -1.8], [-3.8, -2.0]], colBack, m.edge, 0.52);
     poly(ctx, [[-3.8, -2.0], [-2.0, -1.8], [-1.3, 0.4], [-3.2, 0.3]], m.ironDark);
@@ -171,9 +176,9 @@ function drawWaterWake(ctx: CanvasRenderingContext2D, rx: number, ry: number, pa
    1. 戟兵（halberdier · 100 金 · 甲 5 · 射程 2）：
    文艺复兴/火器时代重甲长戟兵——船形翘沿铁盔（Morion）+ 亮钢半身胸甲 + 双手三刃长战戟（无盾）
    ========================================================================= */
-function drawHalberdierSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era3Mat, variant: 0 | 1, j?: LimbPose): void {
+function drawHalberdierSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era3Mat, variant: 0 | 1, j?: LimbPose, walk?: Step): void {
   drawShadow(ctx, 1.9, 0.6, 4.8, 2.0);
-  drawLegs(ctx, m, m.clothMid, m.clothShade, (variant === 0 ? 0.96 : 0.76) + (j?.strike ?? 0) * 0.84);
+  drawLegs(ctx, m, m.clothMid, m.clothShade, (variant === 0 ? 0.96 : 0.76) + (j?.strike ?? 0) * 0.84, undefined, walk);
 
   const lean = variant === 0 ? 0.45 : 0.15;
   if (j) hinge(ctx, 0, -7, j.lean);
@@ -259,13 +264,17 @@ function paintHalberdier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawHalberdierSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  drawHalberdierSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.3, 1.5);
   ctx.scale(1.02, 1.02);
-  drawHalberdierSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  drawHalberdierSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
   ctx.restore();
@@ -275,11 +284,11 @@ function paintHalberdier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
    2. 火枪兵（musketeer · 130 金 · 破甲 · 射程 4）：
    宽檐三角毛毡帽 + 阵营长军大衣 + 标志性白色十字胸带 + 长管黑铁火枪（前蹲后立排队枪毙）
    ========================================================================= */
-function drawMusketeerSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era3Mat, variant: 0 | 1, j?: LimbPose): void {
+function drawMusketeerSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era3Mat, variant: 0 | 1, j?: LimbPose, walk?: Step): void {
   drawShadow(ctx, 1.8, 0.6, 4.6, 1.9);
-  drawLegs(ctx, m, m.clothLit, m.clothMid, variant === 0 ? 0.92 : 0.74, variant === 0);
+  drawLegs(ctx, m, m.clothLit, m.clothMid, variant === 0 ? 0.92 : 0.74, variant === 0, walk);
 
-  const yDrop = variant === 0 ? 1.8 : 0;
+  const yDrop = variant === 0 ? 1.8 * (1 - (walk?.weight ?? 0)) : 0;
   const lean = variant === 0 ? 0.85 : 0.35;
   ctx.save();
   ctx.translate(0, yDrop);
@@ -349,13 +358,17 @@ function paintMusketeer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawMusketeerSoldier(ctx, pal, m, 1, opts.pose?.joints?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  drawMusketeerSoldier(ctx, pal, m, 1, opts.pose?.joints?.back, opts.march?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.0, 1.5);
   ctx.scale(1.0, 1.0);
-  drawMusketeerSoldier(ctx, pal, m, 0, opts.pose?.joints?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  drawMusketeerSoldier(ctx, pal, m, 0, opts.pose?.joints?.front, opts.march?.front);
   ctx.restore();
 
   ctx.restore();
@@ -377,7 +390,8 @@ function paintMortar(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.translate(-5.8, -1.6);
   ctx.scale(0.92, 0.92);
   drawShadow(ctx, 1.6, 0.6, 4.2, 1.8);
-  drawLegs(ctx, m, m.clothMid, m.clothShade, 0.78);
+  drawLegs(ctx, m, m.clothMid, m.clothShade, 0.78, undefined, opts.march?.back);
+  breathe(ctx, opts.idle, true);
   if (j) hinge(ctx, 0, -7, 0.23 * j.pull - 0.24 * j.kick);
   poly(ctx, [[-2.6, -15.2], [2.4, -15.0], [2.8, -6.2], [-2.8, -6.4]], pal.mid, m.edge, 0.6);
   poly(ctx, [[-2.4, -15.0], [0.3, -14.9], [0.1, -6.4], [-2.6, -6.5]], pal.lit);
@@ -499,8 +513,9 @@ function paintHussar(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   poly(ctx, [[4.8, -6.4], [7.0, -6.6], [11.2, -3.0], [9.4, -1.4], [7.4, 0.8], [5.8, 0.6], [7.6, -2.6]], m.horseLit, m.edge, 0.55);
   if (p) ctx.restore();
 
+  if (opts.idle) { ctx.save(); settle(ctx, 5, -10, opts.idle.nod * 0.21); }
   // 昂首马颈与马头
-  if (p) hinge(ctx, 5, -10, -0.14 * p.swing);
+  if (p) hinge(ctx, 5, -10, -0.14 * p.swing + (p.collapse ?? 0));
   poly(ctx, [[4.2, -12.6], [7.8, -19.2], [11.2, -18.4], [9.6, -11.4]], m.horseLit, m.edge, 0.65);
   poly(ctx, [[4.2, -12.6], [7.6, -19.0], [8.8, -18.6], [6.4, -12.2]], m.hairDark);
   poly(ctx, [[7.8, -19.2], [11.2, -18.6], [13.4, -15.2], [11.8, -14.2], [8.8, -15.8]], m.horseMid, m.edge, 0.6);
@@ -508,7 +523,9 @@ function paintHussar(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   strokeSeg(ctx, 11.2, -15.4, 2.2, -15.2, m.leatherDark, 0.7);
 
 if (p) ctx.restore();
-  if (j) hinge(ctx, -1, -11, 0.32 * j.strike - 0.16 * j.load);
+  if (opts.idle) ctx.restore();
+  if (opts.idle) settle(ctx, -1, -11, 0.05 * opts.idle.breath);
+  if (j) hinge(ctx, -1, -11, 0.32 * j.strike - 0.16 * j.load - 1.54 * (p?.collapse ?? 0));
   // 飘扬的挂肩短毛边斗篷（Pelisse，骠骑兵最拉风的剪影标识！）
   if (p) hinge(ctx, -2, -18, p.swing * 0.2);
   poly(ctx, [[-2.0, -19.4], [-9.6, -16.8], [-8.4, -12.4], [-1.4, -14.6]], pal.shade, m.edge, 0.58);
@@ -571,7 +588,8 @@ function paintPlanter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.translate(-4.0, -2.5);
   ctx.scale(0.92, 0.92);
   drawShadow(ctx, 1.6, 0.6, 4.2, 1.8);
-  drawLegs(ctx, m, m.leatherMid, m.leatherDark, 0.78);
+  drawLegs(ctx, m, m.leatherMid, m.leatherDark, 0.78, undefined, opts.march?.back);
+  breathe(ctx, opts.idle, true);
   if (j) hinge(ctx, 0, -7, -0.21 * j.strike + 0.11 * j.load);
   poly(ctx, [[-2.5, -15.0], [2.3, -14.8], [2.6, -6.5], [-2.6, -6.7]], m.clothMid, m.edge, 0.6);
   poly(ctx, [[-2.5, -10.5], [2.4, -10.3], [2.4, -9.2], [-2.5, -9.4]], pal.mid);
@@ -599,7 +617,8 @@ function paintPlanter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(3.4, 1.4);
   drawShadow(ctx, 1.8, 0.6, 4.6, 1.9);
-  drawLegs(ctx, m, m.clothShade, m.ironDark, 0.72);
+  drawLegs(ctx, m, m.clothShade, m.ironDark, 0.72, undefined, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean);
   // 浅米长风衣下摆 + 阵营马甲前襟
   poly(ctx, [[-2.8, -9.8], [2.6, -9.8], [3.2, -5.6], [-3.0, -5.8]], m.clothLit, m.edge, 0.62);
@@ -648,7 +667,8 @@ function paintEngineer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(-4.4, -2.6);
   ctx.scale(0.95, 0.95);
   drawShadow(ctx, 1.6, 0.6, 4.4, 1.8);
-  drawLegs(ctx, m, m.slateMid, m.slateShade, 0.84);
+  drawLegs(ctx, m, m.slateMid, m.slateShade, 0.84, undefined, opts.march?.back);
+  breathe(ctx, opts.idle, true);
   poly(ctx, [[-2.6, -15.2], [2.4, -15.0], [2.6, -6.5], [-2.6, -6.7]], m.clothLit, m.edge, 0.6);
   if (j) hinge(ctx, 0, -7, j.lean);
   // 阵营工装背心
@@ -670,7 +690,8 @@ function paintEngineer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-1.2, 1.4);
   drawShadow(ctx, 1.6, 0.6, 4.2, 1.8);
-  drawLegs(ctx, m, m.slateMid, m.slateShade, 0.95);
+  drawLegs(ctx, m, m.slateMid, m.slateShade, 0.95, undefined, opts.march?.front);
+  breathe(ctx, opts.idle);
   if (j) hinge(ctx, 0, -7, j.lean);
   poly(ctx, [[-2.0, -14.8], [2.8, -14.2], [2.5, -6.6], [-2.5, -6.8]], m.clothLit, m.edge, 0.6);
   poly(ctx, [[-1.9, -14.7], [2.6, -14.2], [2.4, -9.6], [-2.2, -9.8]], pal.mid, m.edge, 0.52);
@@ -836,8 +857,8 @@ function paintBattery(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   // 堡顶高旗
   strokeSeg(ctx, -6.8, -11.4, -6.8, -25.8, m.edge, 1.5);
   strokeSeg(ctx, -6.8, -11.4, -6.8, -25.8, m.steelLit, 0.85);
-  poly(ctx, [[-6.6, -25.6], [0.4, -24.2], [-6.6, -22.2]], pal.mid, m.edge, 0.48);
-  poly(ctx, [[-6.6, -25.4], [-2.2, -24.5], [-6.6, -23.6]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-6.6, -25.6], [0.4, -24.2], [-6.6, -22.2]]), pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[-6.6, -25.4], [-2.2, -24.5], [-6.6, -23.6]]), pal.lit);
 }
 
 /* =========================================================================
@@ -856,12 +877,15 @@ function paintFactory(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   const j = opts.pose?.joints?.front;
   // 烟囱口袅袅白灰轻烟
   if (j) hinge(ctx, 7, -31, 0.24 * j.kick, 0, -1.6 * j.kick);
-  ctx.fillStyle = 'rgba(232, 237, 240, 0.68)';
-  ctx.beginPath();
-  ctx.arc(7.4, -31.2, 2.0, 0, Math.PI * 2);
-  ctx.arc(9.8, -33.2, 2.5, 0, Math.PI * 2);
-  ctx.arc(12.6, -34.6, 1.8, 0, Math.PI * 2);
-  ctx.fill();
+  if (opts.idle) chimney(ctx, opts.idle);
+  else {
+    ctx.fillStyle = 'rgba(232, 237, 240, 0.68)';
+    ctx.beginPath();
+    ctx.arc(7.4, -31.2, 2.0, 0, Math.PI * 2);
+    ctx.arc(9.8, -33.2, 2.5, 0, Math.PI * 2);
+    ctx.arc(12.6, -34.6, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    }
 
 if (j) ctx.restore();
   // 主体冷灰花岗岩石砌大厂房（左受光、右背光）
@@ -939,8 +963,8 @@ function paintCamp3(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   // 黄铜矛头高耸军团大旗
   strokeSeg(ctx, -8.4, -6.4, -8.4, -24.8, m.edge, 1.8);
   strokeSeg(ctx, -8.4, -6.4, -8.4, -24.8, m.brassLit, 0.95);
-  poly(ctx, [[-8.2, -24.6], [2.6, -23.0], [1.0, -20.2], [2.8, -17.6], [-8.2, -18.6]], pal.mid, m.edge, 0.55);
-  poly(ctx, [[-8.2, -24.4], [-1.6, -23.4], [-2.2, -19.0], [-8.2, -19.4]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-8.2, -24.6], [2.6, -23.0], [1.0, -20.2], [2.8, -17.6], [-8.2, -18.6]]), pal.mid, m.edge, 0.55);
+  poly(ctx, flutter(opts.idle, [[-8.2, -24.4], [-1.6, -23.4], [-2.2, -19.0], [-8.2, -19.4]]), pal.lit);
   poly(ctx, [[-9.0, -24.8], [-8.4, -27.2], [-7.8, -24.8]], m.brassLit, m.edge, 0.45);
 }
 
