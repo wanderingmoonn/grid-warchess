@@ -457,8 +457,8 @@
     
     <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
-    <a href="#pack-mods">3. 装备表</a>
-    <a href="#pack-terms">4. 机制词条</a>
+    <a href="#pack-mods">3. 装备表</a><a href="#pack-items">4. 物品表</a>
+    <a href="#pack-terms">5. 机制词条</a>
   
   </nav>
 
@@ -836,9 +836,89 @@
       <p class="era-meta">设备（9 件）要用掉装配坞当回合的
         "整备"名额，效果走地图上的落点选择，不在装配的那一刻结算。</p>
     </section>
+    <section id="pack-items">
+      <h2><span class="sec-num">04</span>物品表</h2>
+      <p>这个扩展带来的物品（定义写在 `Expansion.items` 里，和面板同源）。</p>
+      
+      <h4>装备类（14 件）</h4>
+      <table class="item-table">
+        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <tbody><tr data-item="reactorveil">
+      <td class="name">反应堆护罩</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（plate）· 耗能 8 · 280 金</td>
+    </tr><tr data-item="overload">
+      <td class="name">超载协议</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 6 · 320 金</td>
+    </tr><tr data-item="swarmprotocol">
+      <td class="name">集群协议</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 8 · 340 金</td>
+    </tr><tr data-item="targeting">
+      <td class="name">瞄准阵列</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 4 · 240 金</td>
+    </tr><tr data-item="aegisdome">
+      <td class="name">反导穹顶</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 10 · 380 金</td>
+    </tr><tr data-item="antigrav">
+      <td class="name">反重力悬浮</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装上的地面素体会变成空中单位（近战得多走一格才够得着，但也不再吃地形护甲）</td>
+    </tr><tr data-item="vector">
+      <td class="name">矢量喷口</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 6 · 300 金</td>
+    </tr><tr data-item="sprint">
+      <td class="name">战术冲刺</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">移动 +3；本回合开过火就没有这 +3</td>
+    </tr><tr data-item="heavybay">
+      <td class="name">重装母舱</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 10 · 420 金</td>
+    </tr><tr data-item="lance">
+      <td class="name">轨道引导</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">标记 3×3，下一个回合开始时其中的单位各受 120 伤害</td>
+    </tr><tr data-item="phasestep">
+      <td class="name">相位穿越</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">瞬移到 6 格内的空地</td>
+    </tr><tr data-item="swarmheavy">
+      <td class="name">无人机蜂群</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">一次放出 2 架重装无人机（全场上限 2 架）</td>
+    </tr><tr data-item="shieldproj">
+      <td class="name">护盾投影器</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">周围 1 格的友军各 +30 额外生命</td>
+    </tr><tr data-item="fusion_core">
+      <td class="name">微型聚变核心</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+15(+36%) · 甲+9(+28%) · 血+60(+42%) · 射+1 · 视+2 · 攻+15(+36%) · 甲+9(+28%) · 血+60(+42%) · 射+1 · 视+2</td>
+    </tr></tbody>
+      </table>
+    </section>
 
     <section id="pack-terms">
-      <h2><span class="sec-num">04</span>机制词条</h2>
+      <h2><span class="sec-num">05</span>机制词条</h2>
       <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-power">供电</dt><dd>电站给己方装甲提供的电能额度；每台素体和每件模块都在吃它。 <span class="more">电不存库存，&quot;产能 − 需求&quot;每回合现算；需求超过产能时，从<b>最后装上去的那件</b>开始断电，
       被断的那件当场失效（面板上标&quot;断电&quot;）。所以别在过载边缘追求&quot;再多装一件&quot;——
       侧栏顶部的电力条会先变红，它只在你有电站时才出现。</span></dd><dt id="t-building">建筑</dt><dd>移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。</dd><dt id="t-slots">插槽</dt><dd>装甲素体身上能装模块的位置，按类型分别计数：主 / 副 / 甲 / 统 / 设。 <span class="more">每一类各数各的：主槽只吃主武器，装甲板只能进甲槽，装满了这一类就再塞不进去。

@@ -7,6 +7,7 @@
  */
 import { test, assert, fresh, place2, stats } from './support.ts';
 import { EXPANSIONS } from '../../src/core/expansions.ts';
+import { playerView } from '../../src/core/fog.ts';
 import {
   registerItem,
   itemDefOf,
@@ -186,5 +187,40 @@ export function run(): void {
     const defs = Object.values(s.itemTable!);
     assert.ok(defs.every((d) => d.owner === 'core'), '没开带物品的包 → 只有核心物品');
     assert.ok(defs.some((d) => d.id === 'sword'), '核心装备总在表里');
+  });
+
+  test('对手视图逐件按 visible 裁：always 看得到 / whenActive 只看 on / never 抹掉', () => {
+    /* 假扩展再加一件 never 的底牌物品（对照 always / whenActive 两件） */
+    const id = 'item-probe-vis';
+    EXPANSIONS.push({
+      id, name: '物品可见性探针', summary: '测试用', hooks: {},
+      items: [
+        { id: 'v-always', name: '一直可见', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always' },
+        { id: 'v-when', name: '激活时可见', summary: '', owner: id, slot: 'gear', activate: 'active', visible: 'whenActive' },
+        { id: 'v-never', name: '永不可见', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'never' },
+      ],
+    });
+    try {
+      const s = fresh({ expansionIds: [id] });
+      const u = place2(s, 'A', 'militia', 5, 5);
+      addItem(s, u, 'v-always');
+      const w = addItem(s, u, 'v-when');
+      addItem(s, u, 'v-never');
+      const foe = playerView(s, 'B').state.units.find((x) => x.id === u.id)!;
+      const ids = (foe.items ?? []).map((it) => it.id).sort();
+      assert.deepEqual(ids, ['v-always'], '对手只看到 always 的；never 抹掉、whenActive 未激活也看不到');
+      w.on = true;
+      const foe2 = playerView(s, u.owner === 'A' ? s : s, 'B').state.units.find((x) => x.id === u.id)!;
+      void foe2;
+      /* 激活后 whenActive 的要对对手可见（用 after 激活的状态重新裁） */
+      const s2 = structuredClone(s);
+      const u2 = s2.units.find((x) => x.id === u.id)!;
+      (u2.items ?? []).forEach((it) => { if (it.id === 'v-when') it.on = true; });
+      const foe3 = playerView(s2, 'B').state.units.find((x) => x.id === u.id)!;
+      assert.deepEqual((foe3.items ?? []).map((it) => it.id).sort(), ['v-always', 'v-when'], 'whenActive 激活后对手看得到');
+    } finally {
+      const at = EXPANSIONS.findIndex((e) => e.id === id);
+      if (at >= 0) EXPANSIONS.splice(at, 1);
+    }
   });
 }

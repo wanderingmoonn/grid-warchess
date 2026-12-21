@@ -29399,5 +29399,27 @@ test('保护目标 keepTarget：seat 的该兵种死光 → seat 输；多人局
   }
 });
 
+test('关卡部署 items：白名单抄进 DeployUnit，建局落成 Unit.items；不认识的物品 id 报错', () => {
+  const mk = (items: string[]) => ({
+    id: 'level:probe-items', version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1, items }], B: [{ type: 'militia', x: 10, y: 11 }] },
+  } as never);
+  /* 认识的一串：校验过，建局后单位带着这几件（slot 按物品定义、uid 由 nextItemSeq 发） */
+  const ok = validateLevel(mk(['sword', 'leather']));
+  assert.equal(ok.ok, true, ok.ok ? '' : JSON.stringify(ok.errors));
+  const s = createMatch({ ...DEFAULT_CONFIG, level: mk(['sword', 'leather']) }, 1);
+  const u = s.units.find((x) => x.owner === 'A')!;
+  assert.deepEqual((u.items ?? []).map((it) => it.id), ['sword', 'leather'], '部署的 items 落成 Unit.items');
+  assert.ok((u.items ?? []).every((it) => it.slot === 'gear'), 'slot 取物品定义的槽位');
+  assert.ok((u.items ?? []).every((it) => typeof it.uid === 'string' && it.uid.startsWith('i')), 'uid 由 nextItemSeq 发');
+  /* 不认识的物品 id：校验报错，不会静默丢 */
+  const bad = validateLevel(mk(['no-such-item']));
+  assert.equal(bad.ok, false, '写了不认识的物品要拦');
+  assert.ok(bad.ok ? false : bad.errors.some((e) => e.includes('no-such-item')), '错误里要说出哪个 id');
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

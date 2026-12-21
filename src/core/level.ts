@@ -28,6 +28,7 @@
 
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
 import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
+import { itemDefOf } from './items.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
@@ -111,6 +112,12 @@ export interface DeployUnit {
    * 校验会拦这种写法。
    */
   aiAutonomy?: number;
+  /**
+   * 这个兵开局就带着的物品（R3 物品层 · J 步，2026-12-21）：一串物品 id（`ItemDef.id`），
+   * 例如 `['sword', 'leather']`——落到单位时写进 `Unit.items`（`slot` 取物品定义的 slot、
+   * `uid` 由 `nextItemSeq` 发）。校验用 `itemDefOf` 查：查不到的 id 报错（不会静默丢）。
+   */
+  items?: string[];
   /**
    * **开局就当作"已经建好了"**（2026-12-07）。
    *
@@ -3278,6 +3285,29 @@ function normUnits(
      * 以后往 `DeployUnit` 加字段，除了改 interface，**必须回来改这里**。
      */
     if (u.built === true) unit.built = true;
+    /*
+     * 开局带物品（R3 物品层 · J 步）：**白名单**——写了就抄进返回对象，不认识的在最后跟着
+     * `validateLevel` 之后会静默没了。这里对 id 逐一校验：`itemDefOf` 查不到就报错。
+     */
+    if (u.items !== undefined) {
+      if (!Array.isArray(u.items)) {
+        errors.push(`${label}里的「${type}」(@${x},${y}) 的 items 必须是一串物品 id`);
+        continue;
+      }
+      const ids: string[] = [];
+      let bad = false;
+      for (const rawId of u.items) {
+        const id = typeof rawId === 'string' ? rawId.trim() : '';
+        if (!id || !itemDefOf(id)) {
+          errors.push(`${label}里的「${type}」(@${x},${y}) 写了一个不认识的物品「${String(rawId)}」`);
+          bad = true;
+          continue;
+        }
+        ids.push(id);
+      }
+      if (bad) continue;
+      if (ids.length > 0) unit.items = ids;
+    }
     if (u.aiProfile !== undefined) {
       const prof = typeof u.aiProfile === 'string' ? u.aiProfile.trim() : '';
       if (!prof) {

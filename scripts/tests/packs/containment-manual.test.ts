@@ -159,7 +159,9 @@ export function run() {
     // 以生成好的 public/manual.html 为准（基础册）：任一张兵种表都要按这个顺序
     const html = readFileSync(new URL('../../../public/manual.html', import.meta.url), 'utf8');
     const d = new JSDOM(html).window.document;
-    const tables = [...d.querySelectorAll('table')].filter((t) => t.querySelector('thead th')?.textContent === '名称');
+    /* 兵种表：表头首格是「名称」且不是物品表（物品表有自己的 class="item-table" 和「槽位」列） */
+    const tables = [...d.querySelectorAll('table')].filter((t) =>
+      t.querySelector('thead th')?.textContent === '名称' && !t.classList.contains('item-table'));
     assert.ok(tables.length > 0, '基础册里至少有兵种表');
     const want = ['名称', '图标', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
     for (const t of tables) {
