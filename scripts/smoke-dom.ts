@@ -41,7 +41,7 @@ import { applyUiLayout } from '../src/ui/layout.ts';
 import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
 import { inviteLink } from '../src/net/invite.ts';
 import { drainDamageLedger, startDamageLedger } from '../src/core/rules.ts';
-import { extraHpOf, setExtraHp, setModulesOf } from '../src/core/armor.ts';
+import { extraHpOf, setExtraHp, setModulesOf, MODULES } from '../src/core/armor.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import {
   applyAction,
@@ -1671,6 +1671,12 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   assert.ok(st1.includes('主'), `只读行的角标要保留槽位：${st1}`);
   assert.ok(st1.includes('速射炮'), '只读行要写明装的是什么');
   assert.ok(!st1.includes('拆'), '只读行不该出现"拆"');
+  /* 2026-12-21 用户：模块在「装备」组里是「销毁 +N 金」（拆下退一半），按钮上要写清退多少 */
+  const destroyBtn = [...host4.querySelectorAll('[data-act="unit-action"][data-slot-id="main"]')]
+    .find((b) => (b.textContent ?? '').includes('销毁')) as HTMLElement | undefined;
+  assert.ok(destroyBtn, '已装模块在「装备」组里有一颗「销毁」按钮');
+  const half = Math.floor(MODULES.autocannon!.cost / 2);
+  assert.ok((destroyBtn!.textContent ?? '').includes(String(half)), `销毁按钮要写出退还金币（${half} 金）：${destroyBtn!.textContent}`);
   const un = host4.querySelector('[data-act="unmount"]');
   assert.ok(un, '拆卸要单独一颗按钮');
   const ut = (un!.textContent ?? '').replace(/\s+/g, ' ');

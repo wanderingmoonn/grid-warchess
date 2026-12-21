@@ -1727,10 +1727,14 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
           ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}"${why ? ' disabled' : ''} title="${escapeHtml(why ?? '')}">${active ? verb.off : verb.on}</button>`
           : '';
         const destroy = !!def && dropModeOf(def) === 'destroy';
-        const dropLabel = destroy ? '销毁' : g.slot === 'gear' ? '丢弃' : '放下';
-        const dropTitle = destroy ? '销毁后这件物品会直接消失，不会掉在地上，也不能再捡回来' : '';
+        /* 2026-12-21 用户：模块销毁会退一半金币——数字补在按钮上，别让人猜 */
+        const destroyRefund = destroy && mod ? Math.floor(mod.cost / 2) : 0;
+        const dropLabel = destroy ? (destroyRefund > 0 ? `销毁 +${destroyRefund} 金` : '销毁') : g.slot === 'gear' ? '丢弃' : '放下';
+        const dropTitle = destroy
+          ? `销毁后这件物品会直接消失，不会掉在地上，也不能再捡回来${destroyRefund > 0 ? `（退还 ${destroyRefund} 金）` : ''}`
+          : '';
         const dropBtn = mine
-          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}" data-slot="${g.items.indexOf(inst)}" data-slot-id="${escapeHtml(g.slot)}"${destroy ? ` data-confirm="${escapeHtml(dropTitle)}" title="${escapeHtml(dropTitle)}"` : ''}>${dropLabel}</button>`
+          ? `<button class="btn btn-xs${destroy ? ' pack-item-destroy' : ''}" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}" data-slot="${g.items.indexOf(inst)}" data-slot-id="${escapeHtml(g.slot)}"${destroy ? ` data-confirm="${escapeHtml(dropTitle)}" title="${escapeHtml(dropTitle)}"` : ''}>${dropLabel}</button>`
           : '';
         const meta = [
           inst.left !== undefined ? `×${inst.left}` : '',

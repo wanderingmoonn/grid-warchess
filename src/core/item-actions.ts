@@ -45,6 +45,17 @@ export function itemDropFrom(id: string): string {
 }
 
 /**
+ * 这一局开没开「地上的战利品」（2026-12-21 用户：远征机制别泄漏到普通对局）。
+ *
+ * 判据就是 `state.lootOwner` —— 只有远征开局（main.ts 的 startRogueStage）会设它，
+ * 普通对局 / 关卡 / 上帝模式都是 undefined。规则层 `killUnit` 的阵亡掉落、
+ * `pickUpAt` 的箱子/拾取、画布上的金色掉落标记，全部只认这个。
+ */
+export function raidLootOn(s: GameState): boolean {
+  return s.lootOwner !== undefined;
+}
+
+/**
  * 物品的「用一下」按钮上写什么字。
  *
  * 2026-12-20 用户：「激活」这个词放在丹药上很奇怪（丹药叫「服用」、卷轴叫「使用」）。
@@ -354,6 +365,9 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   if (!def) return `不认识的物品「${inst.id}」`;
   removeItem(unit, inst.uid);
   if (dropModeOf(def) === 'destroy') return null;
+  /* 2026-12-21：只有远征局才有「地上的东西」；普通对局放下 = 直接没了，不建 `drops` 数组
+     （否则 `killUnit` 看到 `s.drops` 是数组就会掉出黄圈「1」） */
+  if (!raidLootOn(s)) return null;
   /* 放到脚下那一格（方块左上角；和现有 drops 的坐标同一写法） */
   s.drops = s.drops ?? [];
   s.drops.push({
@@ -407,7 +421,7 @@ export function dropItemsOnDeath(s: GameState, unit: Unit): void {
     const def = itemDefIn(s, it.id);
     return !!def && deathDropModeOf(def) === 'drop';
   });
-  if (drops.length > 0) {
+  if (drops.length > 0 && raidLootOn(s)) {
     s.drops = s.drops ?? [];
     for (const it of drops) {
       s.drops.push({

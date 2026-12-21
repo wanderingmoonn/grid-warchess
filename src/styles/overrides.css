@@ -3846,6 +3846,7 @@ button.chapter-node.is-done.active {
 .pack-item-side .rb-rarity { flex: 0 0 auto; }
 .pack-item-acts { display: flex; gap: 5px; }
 .pack-item-acts .btn { padding: 4px 9px; min-height: 28px; font-size: var(--fs-sm); }
+.pack-item-destroy { color: var(--price); font-weight: 600; white-space: nowrap; }
 
 .rb-codex, .rb-floor { display: grid; gap: 10px; min-width: 0; }
 .rb-codex progress { width: 100%; accent-color: var(--a); }

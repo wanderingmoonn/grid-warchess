@@ -5804,7 +5804,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
          * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
          * 视图已按视野裁剪，绘制时再跳过暗格。
          */
-        if (!dark && state.drops && state.drops.length > 0) {
+        /* 2026-12-21：只有远征局（开了 lootOwner）才画地上的战利品标记——普通对局不画 */
+        if (!dark && state.lootOwner !== undefined && state.drops && state.drops.length > 0) {
           const onTile = state.drops.filter((d) => d.x === x && d.y === y);
           const hasKey = onTile.some((d) => d.fromType === 'key');
           const here = onTile.filter((d) => d.fromType !== 'key').length;

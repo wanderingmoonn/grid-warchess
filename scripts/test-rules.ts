@@ -28288,6 +28288,36 @@ test('真拾取：普通对局（没开 drops）不产生任何地面物品', ()
   assert.equal(r.state.picked, undefined);
 });
 
+test('2026-12-21：普通对局里放下一件物品（该掉地上的那种）再击杀，不会在地上掉出「阵亡掉落」', () => {
+  /* 之前：物品层「放下」会把 drops 建出来，于是 killUnit 的 `if (s.drops) push(...)` 跟着生效，
+     普通对局也会冒出一个黄圈「1」。现在只有远征局（开了 lootOwner）才有地上这一层。 */
+  const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], startEra: 7 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  s.drops = undefined;
+  const a = place2(s, 'A', 'militia', 5, 5);
+  const b = place2(s, 'B', 'militia', 6, 5);
+  s.current = 'A';
+  s.lootOwner = undefined;
+  /* 给素体装一个主武器槽再塞（普通民兵没有 main 槽，加装不进） */
+  b.type = 'armor_anvil';
+  b.hp = s.unitTypes[b.type]!.maxHp;
+  const put = addItem(s, b, 'autocannon', { slot: 'main' });
+  assert.ok(typeof put !== 'string', '塞一件模块进 b 的背包');
+  const inst = itemsOf(b).find((it) => it.id === 'autocannon')!;
+  /* b 在自己回合放下（autocannon 是 onDrop:'destroy' 模块——不出 drops），再换 a 把它打死 */
+  b.owner = 'A';
+  const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: b.id, actionId: `drop:${inst.uid}` });
+  b.owner = 'B';
+  assert.ok(drop.ok, drop.ok ? '' : drop.reason);
+  assert.equal(s.drops, undefined, '普通对局放下不建 drops 数组');
+  a.x = 5; a.y = 5; b.x = 6; b.y = 5; b.hp = 1; a.moved = false; a.acted = false;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.drops, undefined, '普通对局击杀后仍然没有地上的东西（不会画黄圈）');
+});
+
 
 test('箱子：只撒在平地、避开城边，数量按传入值', () => {
   const s = fresh();

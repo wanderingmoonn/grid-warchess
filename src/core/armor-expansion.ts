@@ -22,7 +22,6 @@ import {
   offlineModules,
   setOverheatTurn,
   MODULE_ITEM_DEFS,
-  armorUnitActions,
   doMount,
   doUnmount,
 } from './armor.ts';
@@ -504,10 +503,11 @@ export const ARMOR_ERA7: Expansion = {
   items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era7'),
   hooks: {
     /*
-     * 装甲单位的「装配 / 拆卸」按钮走通用 `UNIT_ACTION`
-     * （`armorUnitActions` 列出；`mount:<模块>` / `unmount:<模块>` 由核心的 `doMount/doUnmount` 执行）。
+     * 2026-12-21 用户：「动作」页里不再列「装配 / 拆卸」——背包 / 装备页已经有了
+     * （装配块 + 模块行的「销毁」退一半金），同一件事两处入口重复又容易看串。
+     * `mount:<模块>` / `unmount:<模块>` 的 `onUnitAction` 保留（老存档 / 回放 / 旧测试还发）。
      */
-    unitActions: ({ state, unit, viewer }) => (unit.owner === viewer ? armorUnitActions(state, unit) : []),
+    unitActions: () => [],
     onUnitAction: ({ state, unit, actionId }) => {
       const m = /^(mount|unmount):(.+)$/.exec(actionId);
       if (!m) return `认不出这个操作：${actionId}`;

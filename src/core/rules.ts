@@ -140,7 +140,7 @@ import {
   type WeaponProfile,
 } from './armor.ts';
 import { itemTableFor, itemModsOf, itemDefIn } from './items.ts';
-import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem } from './item-actions.ts';
+import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
 import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
@@ -5037,11 +5037,17 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   /*
    * 阵亡掉落（2026-11-29）：肉鸽里死掉的兵会在地上留一件战利品。
    * 只记"从哪个兵种掉的"，具体物品由上层折算——规则层不认装备表。
-   * 普通对局不开肉鸽，`drops` 一直是 undefined，这一段不产生任何状态。
+   *
+   * 2026-12-21 用户：**只有远征局才掉**（`raidLootOn` = 开了 `lootOwner`）。
+   * 以前只判 `if (s.drops)`——可物品层「放下」会把 `s.drops` 建出来，
+   * 于是普通对局也会出现阵亡掉落（地上那个黄圈「1」），是远征机制漏出来了。
    */
-  if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
-  /* 死者背包里可掉落的物品摊到地上（`onDropOnDeath` 不写 = 掉） */
-  dropItemsOnDeath(s, victim);
+  if (raidLootOn(s)) {
+    s.drops = s.drops ?? [];
+    s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
+    /* 死者背包里可掉落的物品摊到地上（`onDropOnDeath` 不写 = 掉） */
+    dropItemsOnDeath(s, victim);
+  }
 
   s.units = s.units.filter((u) => u.id !== victim.id);
   if (utype(s, victim.type).category !== 'building') {
