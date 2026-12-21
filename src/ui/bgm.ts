@@ -31,6 +31,9 @@ const HERO_DEBUT_TRACK = '/audio/bgm/hero_debut.mp3';
 const CITY_FALL_TRACK = '/audio/bgm/city_fall.mp3';
 const EXPEDITION_DORIAN_TRACK = '/audio/bgm/expedition_dorian.mp3';
 const CHRONICLE_MEDIEVAL_TRACK = '/audio/bgm/chronicle_medieval.mp3';
+const GRAND_STRATEGY_TRACK = '/audio/bgm/grand_strategy.mp3';
+const IRON_DAWN_BRONZE_TRACK = '/audio/bgm/iron_dawn_bronze.mp3';
+const IRON_DAWN_IRON_TRACK = '/audio/bgm/iron_dawn_iron.mp3';
 
 export type BgmTrackId =
   | `era:${number}`
@@ -39,7 +42,10 @@ export type BgmTrackId =
   | 'hero:debut'
   | 'city:fall'
   | 'expedition'
-  | 'archive:chronicle';
+  | 'archive:chronicle'
+  | 'archive:grand'
+  | 'archive:iron-dawn-bronze'
+  | 'archive:iron-dawn-iron';
 
 export type BgmCategory = '序曲' | '远征' | '时代战歌' | '特殊事件' | '典藏';
 
@@ -165,6 +171,33 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     url: CHRONICLE_MEDIEVAL_TRACK,
     durationSec: 116,
   },
+  {
+    id: 'archive:grand',
+    title: '大略经纬',
+    subtitle: 'Grand Strategy Horizon',
+    category: '典藏',
+    scene: '原声集收录 · 宏大战略战棋变奏',
+    url: GRAND_STRATEGY_TRACK,
+    durationSec: 108,
+  },
+  {
+    id: 'archive:iron-dawn-bronze',
+    title: '铁晓 · 青铜初曦',
+    subtitle: 'Iron Dawn — Bronze',
+    category: '典藏',
+    scene: '原声集收录 · 铁晓主题青铜变奏',
+    url: IRON_DAWN_BRONZE_TRACK,
+    durationSec: 69,
+  },
+  {
+    id: 'archive:iron-dawn-iron',
+    title: '铁晓 · 砺刃纪',
+    subtitle: 'Iron Dawn — Iron Age',
+    category: '典藏',
+    scene: '原声集收录 · 铁晓主题铁器变奏',
+    url: IRON_DAWN_IRON_TRACK,
+    durationSec: 69,
+  },
 ];
 
 const BGM_BY_ID: ReadonlyMap<BgmTrackId, BgmTrackMeta> = new Map(BGM_CATALOG.map((t) => [t.id, t]));
@@ -184,6 +217,9 @@ function trackUrl(id: BgmTrackId): string | undefined {
   if (id === 'city:fall') return CITY_FALL_TRACK;
   if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
   if (id === 'archive:chronicle') return CHRONICLE_MEDIEVAL_TRACK;
+  if (id === 'archive:grand') return GRAND_STRATEGY_TRACK;
+  if (id === 'archive:iron-dawn-bronze') return IRON_DAWN_BRONZE_TRACK;
+  if (id === 'archive:iron-dawn-iron') return IRON_DAWN_IRON_TRACK;
   const era = Number(id.slice(4));
   return ERA_TRACKS[clampEra(era)];
 }
