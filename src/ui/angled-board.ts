@@ -293,10 +293,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const BLACKOUT_FRONT2_Z = 27;
   const BLACKOUT_FRONT_Z = 15.5;
   /** 深度分档：决定水体底床可视度、边缘剖面水层厚度与深浅过渡坡 */
-  const bedDepth: Partial<Record<Terrain, number>> = { shallow: 1, water: 4, deep: 9 };
-  const isWaterTerrain = (t: Terrain | undefined): boolean => t === 'water' || t === 'shallow' || t === 'deep';
+  const bedDepth: Partial<Record<Terrain, number>> = { shallow: 1, water: 4, deep: 9, 'sacrifice-pool': 1 };
+  const isWaterTerrain = (t: Terrain | undefined): boolean => t === 'water' || t === 'shallow' || t === 'deep' || t === 'sacrifice-pool';
+  /**
+   * 「浅流家族」：浅流 + 献祭池（2026-12-22 作者：献祭池用浅流的画法，但**血红色**）。
+   * 水体绘制里凡是判断 `=== 'shallow'` 的地方改成 `isShallowLike(t)`，再按 `t === 'sacrifice-pool'` 换血红配色。
+   */
+  const isShallowLike = (t: Terrain | undefined): boolean => t === 'shallow' || t === 'sacrifice-pool';
   const heights: Partial<Record<Terrain, number>> = {
-    deep: WATER_SURFACE, water: WATER_SURFACE, shallow: WATER_SURFACE,
+    deep: WATER_SURFACE, water: WATER_SURFACE, shallow: WATER_SURFACE, 'sacrifice-pool': WATER_SURFACE,
     valley: -3, marsh: -2.2, bridge: 2, hill: 8, plateau: 15, mountain: 25,
     /*
      * ── 月球 / 空间站（2026-12-02 加）──────────────────────────────
@@ -322,6 +327,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const colors: Partial<Record<Terrain, string>> = {
     plain: '#dce4c7', forest: '#a8bd86', hill: '#d6c08f', mountain: '#8694a3',
     water: '#8cb9d0', shallow: '#abd3c8', deep: '#4f7fa1', bridge: '#ba9a6d', city: '#c5cbb1',
+    'sacrifice-pool': '#a83a3d',
     plateau: '#ddd9c4', valley: '#bfcca4', marsh: '#9aa884', dune: '#e8d9a8',
     shadow: '#2b2140',
     void: '#262824', regolith: '#d8d4ca', crater: '#b6b1a7', deck: '#7c8592', wreck: '#4b413a',
@@ -423,7 +429,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (isWaterTerrain(t)) {
           isWater[i] = 1;
           isConn[i] = 1;
-          sig += t === 'shallow' ? 's' : t === 'deep' ? 'D' : 'w';
+          sig += t === 'shallow' ? 's' : t === 'deep' ? 'D' : t === 'sacrifice-pool' ? 'R' : 'w';
         } else if (t === 'bridge' && isWaterTerrain(bedAt(i))) {
           isConn[i] = 1;
           sig += '=';
@@ -1369,6 +1375,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const FACE_COLORS_DEFAULT: readonly [string, string, string] = ['#a28357', '#b49a69', '#7b643d'];
   const FACE_COLORS_NONE: readonly [string, string, string] = ['#695c4d', '#81745e', '#534638'];
   const FACE_COLORS_SHALLOW: readonly [string, string, string] = ['#749cab', '#86abb4', '#658999'];
+  /* 献祭池（血红浅流）的侧壁剖面色：深红 → 中红 → 暗红 */
+  const FACE_COLORS_POOL_RED: readonly [string, string, string] = ['#a84a4e', '#c25a5e', '#7a3236'];
 
   const BRIDGE_FACE_COLORS: Record<BridgeVisualKind, readonly [string, string, string]> = {
     map: ['#827762', '#9c9079', '#5a5243'],
@@ -1380,7 +1388,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function faceColors(terrain: Terrain, neighbor: Terrain | undefined, bridgeKind?: BridgeVisualKind): readonly [string, string, string] {
     if (!neighbor) return FACE_COLORS_NONE;
     if (terrain === 'bridge' && bridgeKind) return BRIDGE_FACE_COLORS[bridgeKind];
-    if (terrain === 'shallow' && neighbor === 'water') return FACE_COLORS_SHALLOW;
+    if (isShallowLike(terrain) && neighbor === 'water') return terrain === 'sacrifice-pool' ? FACE_COLORS_POOL_RED : FACE_COLORS_SHALLOW;
     if ((terrain === 'plain' || terrain === 'forest') && isWaterTerrain(neighbor)) {
       return FACE_COLORS_WATER;
     }
@@ -3071,19 +3079,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const rockFill = coolSide ? '#635648' : '#7b6e59';
     polygon(ctx, points, rockFill);
 
-    // 2. 上方水体纵剖层（浅流薄而清、水域适中、深水厚重湛蓝）
-    const waterThick = terrain === 'shallow' ? 2.6 : terrain === 'deep' ? 7.6 : 5.1;
+    // 2. 上方水体纵剖层（浅流薄而清、水域适中、深水厚重湛蓝；献祭池=血红浅流）
+    const poolRed = terrain === 'sacrifice-pool';
+    const waterThick = isShallowLike(terrain) ? 2.6 : terrain === 'deep' ? 7.6 : 5.1;
     const waterBotZ = Math.max(botZ + 1.2, topZ - Math.min(drop - 1.2, waterThick));
-    const waterFill = terrain === 'shallow'
-      ? (coolSide ? '#79b5ae' : '#90cbc3')
-      : terrain === 'deep'
-        ? (coolSide ? '#325d7d' : '#407094')
-        : (coolSide ? '#5890ae' : '#6ca5c3');
-    const waterDeepFill = terrain === 'shallow'
-      ? (coolSide ? '#659e98' : '#78b3ac')
-      : terrain === 'deep'
-        ? (coolSide ? '#254863' : '#305978')
-        : (coolSide ? '#457894' : '#568ca8');
+    const waterFill = poolRed
+      ? (coolSide ? '#8f3a3e' : '#b04a4e')
+      : isShallowLike(terrain)
+        ? (coolSide ? '#79b5ae' : '#90cbc3')
+        : terrain === 'deep'
+          ? (coolSide ? '#325d7d' : '#407094')
+          : (coolSide ? '#5890ae' : '#6ca5c3');
+    const waterDeepFill = poolRed
+      ? (coolSide ? '#6e2c30' : '#8a3a3e')
+      : isShallowLike(terrain)
+        ? (coolSide ? '#659e98' : '#78b3ac')
+        : terrain === 'deep'
+          ? (coolSide ? '#254863' : '#305978')
+          : (coolSide ? '#457894' : '#568ca8');
 
     const midZ = (topZ + waterBotZ) * 0.5;
     polygon(ctx, [
@@ -3101,11 +3114,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     // 湿润河床/海床交界带
     const siltZ = Math.max(botZ, waterBotZ - 1.3);
-    const siltColor = terrain === 'shallow'
-      ? (side === 'east' ? '#98906f' : '#aea683')
-      : terrain === 'deep'
-        ? (side === 'east' ? '#464a49' : '#575c5a')
-        : (side === 'east' ? '#686b5c' : '#7e816f');
+    const siltColor = poolRed
+      ? (side === 'east' ? '#6d2a2c' : '#843436')
+      : isShallowLike(terrain)
+        ? (side === 'east' ? '#98906f' : '#aea683')
+        : terrain === 'deep'
+          ? (side === 'east' ? '#464a49' : '#575c5a')
+          : (side === 'east' ? '#686b5c' : '#7e816f');
     polygon(ctx, [
       project(x0, y0, waterBotZ),
       project(x1, y1, waterBotZ),
@@ -3404,13 +3419,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
     const top = rhombus(x, y, 1, elevation);
 
-    // 1. 三档水体柔和跨格底色
+    // 1. 三档水体柔和跨格底色（献祭池 = 血红浅流）
+    const poolRed = terrain === 'sacrifice-pool';
     const wWave = Math.sin(x * 0.55 + y * 0.48) + Math.cos(x * 0.36 - y * 0.52);
-    const baseFill = terrain === 'shallow'
-      ? (wWave > 0.55 ? '#afd6cb' : wWave < -0.55 ? '#a6cfc4' : '#abd3c8')
-      : terrain === 'deep'
-        ? (wWave > 0.55 ? '#5383a5' : wWave < -0.55 ? '#4b7b9d' : '#4f7fa1')
-        : (wWave > 0.55 ? '#90bdd3' : wWave < -0.55 ? '#88b5cd' : '#8cb9d0');
+    const baseFill = poolRed
+      ? (wWave > 0.55 ? '#b54a4e' : wWave < -0.55 ? '#a34044' : '#aa4448')
+      : terrain === 'shallow'
+        ? (wWave > 0.55 ? '#afd6cb' : wWave < -0.55 ? '#a6cfc4' : '#abd3c8')
+        : terrain === 'deep'
+          ? (wWave > 0.55 ? '#5383a5' : wWave < -0.55 ? '#4b7b9d' : '#4f7fa1')
+          : (wWave > 0.55 ? '#90bdd3' : wWave < -0.55 ? '#88b5cd' : '#8cb9d0');
     polygon(ctx, top, baseFill);
 
     ctx.save();
@@ -3423,15 +3441,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.clip();
 
     const seams = boardSeams[y * grid.w + x];
-    if (terrain === 'shallow' && seams) {
-      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.20, '#58694a43', true);
-      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.09, '#a7af763a', true);
+    if (isShallowLike(terrain) && seams) {
+      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.20, poolRed ? '#5a2a2c43' : '#58694a43', true);
+      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.09, poolRed ? '#8f3a3e3a' : '#a7af763a', true);
     }
 
     // 2. 深浅水体之间的三层羽化过渡坡带（浅流 ↔ 水域 ↔ 深水）
     const myDepth = bedDepth[terrain] ?? 4;
     const slopeRgb = (t: Terrain): string =>
-      t === 'shallow' ? '171,211,200' : t === 'deep' ? '79,127,161' : '140,185,208';
+      t === 'sacrifice-pool' ? '170,68,72' : t === 'shallow' ? '171,211,200' : t === 'deep' ? '79,127,161' : '140,185,208';
     const paintDepthSlope = (side: 'n' | 'e' | 's' | 'w', neighbor: Terrain | undefined): void => {
       if (!isWaterTerrain(neighbor) || (bedDepth[neighbor!] ?? 4) === myDepth) return;
       const rgb = slopeRgb(neighbor!);
@@ -3454,8 +3472,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     paintDepthSlope('s', at(state, x, y + 1));
     paintDepthSlope('w', at(state, x - 1, y));
 
-    // 3. 浅流专属水下沙洲与隐约鹅卵石（柔和低反差，自然传达可涉水浅滩）
-    if (terrain === 'shallow') {
+    // 3. 浅流专属水下沙洲与隐约鹅卵石（柔和低反差，自然传达可涉水浅滩）；献祭池用暗红/血色
+    if (isShallowLike(terrain)) {
       if ((h % 7) < 4) {
         const su = 0.28 + ((h >>> 3) % 34) * 0.01;
         const sv = 0.28 + ((h >>> 8) % 34) * 0.01;
@@ -3465,14 +3483,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           pt(su, sv - sr * 0.85),
           pt(su + sr, sv),
           pt(su, sv + sr * 0.85),
-        ], '#d4e4ca38');
+        ], poolRed ? '#e8b0b038' : '#d4e4ca38');
       }
       if ((h % 6) < 2) {
         const pu = 0.28 + ((h >>> 5) % 42) * 0.01;
         const pv = 0.28 + ((h >>> 10) % 40) * 0.01;
         const [px, py] = pt(pu, pv);
-        polygon(ctx, [[px - 2.4, py + 0.4], [px - 0.5, py - 1.0], [px + 1.6, py - 0.4], [px + 0.7, py + 1.1]], '#7da79d4e');
-        polygon(ctx, [[px - 1.6, py - 0.2], [px - 0.4, py - 0.9], [px + 0.7, py - 0.3], [px - 0.2, py + 0.2]], '#cde3d944');
+        polygon(ctx, [[px - 2.4, py + 0.4], [px - 0.5, py - 1.0], [px + 1.6, py - 0.4], [px + 0.7, py + 1.1]], poolRed ? '#7a3a3c4e' : '#7da79d4e');
+        polygon(ctx, [[px - 1.6, py - 0.2], [px - 0.4, py - 0.9], [px + 0.7, py - 0.3], [px - 0.2, py + 0.2]], poolRed ? '#e0a8a844' : '#cde3d944');
       }
     }
 
@@ -3563,9 +3581,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
       ctx.setLineDash([]);
 
-      // 浅滩处极柔和的水底焦散微光斑（仅少量格、极软径向渐变）
+      // 浅滩处极柔和的水底焦散微光斑（仅少量格、极软径向渐变）；献祭池用血色微光
       for (const c of body.cells) {
-        if (c.terrain !== 'shallow') continue;
+        if (!isShallowLike(c.terrain)) continue;
         const h = tileHash(c.x, c.y, 97);
         if ((h % 4) !== 0) continue;
         const pulse = 0.5 + 0.5 * Math.sin(timeSec * 1.6 + (h % 29) * 0.5);
@@ -3576,8 +3594,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         );
         const r = 8.5 + pulse * 3.0;
         const grad = ctx.createRadialGradient(gx, gy, 0.5, gx, gy, r);
-        grad.addColorStop(0, `rgba(242,253,251,${(0.11 + pulse * 0.08).toFixed(3)})`);
-        grad.addColorStop(1, 'rgba(242,253,251,0)');
+        const glintRgb = c.terrain === 'sacrifice-pool' ? '255,205,205' : '242,253,251';
+        grad.addColorStop(0, `rgba(${glintRgb},${(0.11 + pulse * 0.08).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${glintRgb},0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.ellipse(gx, gy, r, r * 0.58, 0, 0, Math.PI * 2);
