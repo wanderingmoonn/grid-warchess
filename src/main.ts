@@ -182,9 +182,9 @@ import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
-import { earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
+import { clearedSet, earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
 import { describeIncoming, exportWholeSaveCode, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
-import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
+import { nodeOfLevel, type Chapter, type ChapterNode, clearedLevelIds } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
@@ -8902,6 +8902,8 @@ function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain'
     activeUnits: state.unitTypes,
     dev,
     host: document.body,
+    /* 2026-12-21 用户：百科也要涂黑（按通关记录，和规则书同一把尺子） */
+    clearedLevels: clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage))),
     ...extra,
   });
 }

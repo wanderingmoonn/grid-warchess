@@ -1134,6 +1134,20 @@
   font-size: 18px;
   color: var(--brand-ink);
 }
+/* 2026-12-21 用户：百科也要涂黑（收容物的锁定词条/数值），黑块照规则书那一套 */
+.wiki-locked { display: inline-flex; vertical-align: middle; }
+.m-black {
+  display: inline-block;
+  width: 0.92em;
+  height: 0.92em;
+  margin: 0 0.04em;
+  vertical-align: -0.12em;
+  background: #141414;
+  border-radius: 2px;
+}
+@media (prefers-color-scheme: dark) {
+  .m-black { background: #c9c9c9; }
+}
 .wiki-unit-info {
   min-width: 0;
   display: flex;

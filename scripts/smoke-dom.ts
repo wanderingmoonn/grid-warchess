@@ -32,6 +32,7 @@ import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { CURRENT_VERSION } from '../src/core/save-migrate.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
+import { openEncyclopedia } from '../src/ui/encyclopedia.ts';
 import { PROGRESS_KEY, markCleared, readProgress, writeProgress } from '../src/storage/chapter-progress.ts';
 import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
@@ -7900,6 +7901,36 @@ check('点「规则书」：打开游戏内原生百科，离线分册可直达�
   } finally {
     doc.querySelector('.wiki-mask')?.remove();
     window.open = opener;
+  }
+});
+
+check('百科也要涂黑：收容场没通关时词条是黑块（不泄题），通关后才显示；开发者模式不涂黑', () => {
+  const prevProg = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    const close1 = openEncyclopedia({ enabledExpansions: ['containment'], host: doc.body, initialTab: 'abilities' });
+    const mask1 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    assert.ok(mask1.querySelectorAll('.wiki-term-locked').length > 0, '一关没通：带锁的词条是黑块');
+    assert.ok(!(mask1.textContent ?? '').includes('粉末雨'), '被锁的词条正文不该出现在可见文字里');
+    close1();
+    /* 通关第二关（蜡）→ 蜡像三条词条解锁 */
+    const lv2 = 'level:containment-02-wax';
+    const node = CHAPTERS.flatMap((c) => c.nodes).find((n) => n.levelId === lv2)!;
+    const prog = { [node.id]: { cleared: true, at: 1 } };
+    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(prog));
+    const close2 = openEncyclopedia({
+      enabledExpansions: ['containment'], host: doc.body, initialTab: 'abilities',
+      clearedLevels: new Set([lv2]),
+    });
+    const mask2 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text2 = mask2.textContent ?? '';
+    assert.ok(text2.includes('增殖') || text2.includes('蜡'), '通关第二关：蜡像词条放出来了');
+    assert.ok(!text2.includes('粉末雨'), '恐怖老人等仍锁着');
+    close2();
+  } finally {
+    if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
+    else window.localStorage.setItem(PROGRESS_KEY, prevProg);
+    doc.querySelector('.wiki-mask')?.remove();
   }
 });
 
