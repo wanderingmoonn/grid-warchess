@@ -68,7 +68,7 @@ import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
-import { useItemActionId, dropItemActionId, useVerbOf } from '../core/item-actions.ts';
+import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf } from '../core/item-actions.ts';
 import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
@@ -1702,52 +1702,55 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
     }
   }
 
-  /* 背包：按槽位类型分组 */
+  /* 背包：按槽位类型分组，**每件一行「列表行」**（2026-12-21 用户：像装甲装配那组那样）。
+   * 一行 = [槽位角标] [名字 + 效果小字] [右边：品质徽标] + 下面一行[操作按钮]。
+   * 不再用「装备格」的格子排法——格子只有名字和两个按钮，玩家看不出这件东西干什么用。 */
   const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
-  const EQUIP = new Set(['gear', 'main', 'sub', 'plate', 'system', 'device']);
+  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', system: '统', device: '设' };
   if (groups.length > 0) {
     for (const g of groups) {
       const title = escapeHtml(slotNameOf(g.slot));
-      if (EQUIP.has(g.slot)) {
-        const cells: string[] = [];
-        for (let i = 0; i < g.cap; i += 1) {
-          const inst = g.items[i];
-          if (!inst) {
-            cells.push('<span class="rb-slot is-empty">空</span>');
-            continue;
-          }
-          const def = itemDefOf(inst.id);
-          const name = def?.name ?? inst.id;
-          const active = def ? isItemActive(def, inst) : false;
-          const r = itemRarity(inst.id);
-          const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
-          const eqBtn = mine && def && def.activate === 'active'
-            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}">${active ? verb.off : verb.on}</button>`
-            : '';
-          const dropBtn = mine
-            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}" data-slot="${i}" data-slot-id="${escapeHtml(g.slot)}">${g.slot === 'gear' ? '丢弃' : '放下'}</button>`
-            : '';
-          cells.push(`<span class="rb-slot${active ? ' is-active' : ''}" data-rarity="${r}" title="${escapeHtml(def?.summary ?? '')}"><span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${eqBtn}${dropBtn}</span>`);
-        }
-        parts.push(`<div class="rb-pack-item"><b>${title}</b> <span class="rb-slots">${cells.join('')}</span></div>`);
-      } else {
-        const rows = g.items.map((inst) => {
-          const def = itemDefOf(inst.id);
-          const name = def?.name ?? inst.id;
-          const active = def ? isItemActive(def, inst) : false;
-          const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
-          /* 物品自己说「现在用不了」（丹药满血/满灵力…）：按钮灰着并在旁边写原因 */
-          const why = mine && def?.activate === 'active' ? def.useProblem?.(s, u, inst) ?? null : null;
-          const btn = mine && def && def.activate === 'active'
-            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}"${why ? ' disabled' : ''} title="${escapeHtml(why ?? '')}">${active ? verb.off : verb.on}</button>`
-            : '';
-          const drop = mine
-            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}">放下</button>`
-            : '';
-          return `<div class="rb-floor-item"><span>${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${active ? ' · 生效中' : ''}${why ? ` <span class="hint">${escapeHtml(why)}</span>` : ''}</span>${btn}${drop}</div>`;
-        }).join('');
-        parts.push(`<div class="rb-pack-item"><b>${title}</b> ${g.items.length}/${g.cap}${rows ? `<div class="rb-floor">${rows}</div>` : ''}</div>`);
+      const chipChar = SLOT_CHIP[g.slot] ?? '?';
+      const rows: string[] = [];
+      for (const inst of g.items) {
+        const def = itemDefOf(inst.id);
+        const name = def?.name ?? inst.id;
+        const active = def ? isItemActive(def, inst) : false;
+        const r = itemRarity(inst.id);
+        const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
+        const mod = MODULES[inst.id];
+        const effect = (mod ? moduleSpecText(mod) : def?.summary ?? '').replace(/\s+/g, ' ');
+        const effectHtml = effect ? `<span>${escapeHtml(effect)}</span>` : '';
+        /* 用不了的原因写出来（丹药满血/满灵力…）：按钮灰着 + 旁边一句 */
+        const why = mine && def?.activate === 'active' ? def.useProblem?.(s, u, inst) ?? null : null;
+        const eqBtn = mine && def && def.activate === 'active'
+          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}"${why ? ' disabled' : ''} title="${escapeHtml(why ?? '')}">${active ? verb.off : verb.on}</button>`
+          : '';
+        const destroy = !!def && dropModeOf(def) === 'destroy';
+        const dropLabel = destroy ? '销毁' : g.slot === 'gear' ? '丢弃' : '放下';
+        const dropTitle = destroy ? '销毁后这件物品会直接消失，不会掉在地上，也不能再捡回来' : '';
+        const dropBtn = mine
+          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}" data-slot="${g.items.indexOf(inst)}" data-slot-id="${escapeHtml(g.slot)}"${destroy ? ` data-confirm="${escapeHtml(dropTitle)}" title="${escapeHtml(dropTitle)}"` : ''}>${dropLabel}</button>`
+          : '';
+        const meta = [
+          inst.left !== undefined ? `×${inst.left}` : '',
+          active ? '生效中' : '',
+          why ? why : '',
+        ].filter(Boolean).join(' · ');
+        rows.push(`<div class="pack-item${active ? ' is-active' : ''}" data-rarity="${r}" title="${escapeHtml(def?.summary ?? '')}">
+          <span class="unit-chip ${u.owner.toLowerCase()} pack-item-chip">${chipChar}</span>
+          <span class="meta">
+            <b>${escapeHtml(name)}${meta ? ` <small>${escapeHtml(meta)}</small>` : ''}</b>
+            ${effectHtml}
+          </span>
+          <span class="pack-item-side">
+            <span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span>
+            ${eqBtn || dropBtn ? `<span class="pack-item-acts">${eqBtn}${dropBtn}</span>` : ''}
+          </span>
+        </div>`);
       }
+      parts.push(`<div class="pack-group"><div class="pack-group-head"><b>${title}</b><span class="hint">${g.items.length} / ${g.cap}</span></div>
+        <div class="pack-list">${rows.join('')}</div></div>`);
     }
   } else if (u.rosterUid || input.rogueUnit) {
     parts.push('<div class="hint">背包是空的。</div>');

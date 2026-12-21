@@ -8,7 +8,7 @@
 import { test, assert, fresh, place2, stats } from './support.ts';
 import { EXPANSIONS } from '../../src/core/expansions.ts';
 import { applyAction, refreshMemory } from '../../src/core/rules.ts';
-import { itemsOf } from '../../src/core/items.ts';
+import { itemsOf, addItem } from '../../src/core/items.ts';
 import { doMount } from '../../src/core/armor.ts';
 import {
   itemDropFrom,
@@ -196,6 +196,34 @@ export function run(): void {
     s.drops = [];
     dropItemsOnDeath(s, anvil);
     assert.equal(s.drops.length, 0, '模块掉不下来（onDropOnDeath: destroy）');
+  });
+
+  test('放下即销毁（onDrop: destroy）：不掉到地上，捡不回来，背包少一件', () => {
+    withProbe((id) => {
+      /* 再加一件「放下即销毁」的探针物品（和装甲模块同一档） */
+      EXPANSIONS.push({
+        id: `${id}-destroy`, name: '放下即销毁验收探针', summary: '', hooks: {},
+        items: [{ id: 'd-drop-destroy', name: '验收·放下即销毁', summary: '', owner: `${id}-destroy`, slot: 'gear', activate: 'passive', visible: 'always', onDrop: 'destroy' }],
+      });
+      try {
+        const { s, u } = scene(`${id}-destroy`);
+        /* 直接把一件 onDrop:destroy 物品塞进背包 */
+        const put = addItem(s, u, 'd-drop-destroy', { slot: 'gear' });
+        assert.ok(typeof put !== 'string', '塞得进背包');
+        const inst = itemsOf(u).find((it) => it.id === 'd-drop-destroy')!;
+        const r = applyAction(s, { type: 'UNIT_ACTION', unitId: u.id, actionId: dropItemActionId(inst.uid) });
+        assert.ok(r.ok, r.ok ? '' : r.reason);
+        const after = r.state.units.find((x) => x.id === u.id)!;
+        assert.equal(itemsOf(after).some((it) => it.id === 'd-drop-destroy'), false, '背包里那件没了');
+        assert.equal(r.state.drops.some((d) => d.fromType === itemDropFrom('d-drop-destroy')), false, '不掉到地上（销毁）');
+        /* 真的捡不回来了：脚下再拾取也捡不到 */
+        const back = pickUpItemDrops(r.state, after);
+        assert.equal(back.picked.length, 0, '销毁后捡不回来');
+      } finally {
+        const at = EXPANSIONS.findIndex((e) => e.id === `${id}-destroy`);
+        if (at >= 0) EXPANSIONS.splice(at, 1);
+      }
+    });
   });
 
   test('放下后再捡回来：drop → pickUp 回到背包（往返不丢）', () => {

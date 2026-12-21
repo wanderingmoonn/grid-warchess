@@ -642,6 +642,16 @@ export interface ItemDef {
    */
   onDropOnDeath?: boolean | 'drop' | 'destroy' | 'unit';
   /**
+   * 玩家主动「放下」这件东西时怎么处理（2026-12-21 用户加的一档）：
+   *   · 不写 / `'drop'`（缺省）= 掉到脚下 `state.drops`（`item:<id>`），之后还能捡回来；
+   *   · `'destroy'`             = **直接销毁、什么都不留**——按钮写「销毁」。
+   *
+   * 为什么要这一档：装甲模块拆下来退 50% 金币，如果「放下」还能掉到地上再捡回来
+   * 装上去，就是「装—拆—放—捡—装」的印钞机。模块物品因此定为「放下即销毁」：
+   * 钱是退的，东西没了，循环断了。
+   */
+  onDrop?: 'drop' | 'destroy';
+  /**
    * 数值修正：带着就加这些（装备 / 装甲 / 法器用）。
    *
    * 全是指"加多少"：`atk/atkPct/armor/armorPct/maxHp/maxHpPct/range/vision`。

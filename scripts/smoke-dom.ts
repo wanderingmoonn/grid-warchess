@@ -17354,7 +17354,10 @@ await checkAsync('搜打撤：满包押运禁止出发，腾格后封条随老�
     assert.match(packText, /铁剑/);
     assert.match(packText, /皮甲/);
     assert.equal(w.document.querySelector('.rb-pack [data-rarity="4"] .rb-rarity')?.textContent, '史诗');
-    assert.equal(w.document.querySelectorAll('.rb-pack .rb-slots > [data-rarity]').length, 3);
+    assert.equal(w.document.querySelectorAll('.rb-pack .pack-list > .pack-item[data-rarity]').length, 3, '装备组三件各一行列表行');
+    /* 2026-12-21 用户：「玩家不知道有什么用处」——每行要有一行效果小字，不再只有悬停才有 */
+    const firstRow = w.document.querySelector('.rb-pack .pack-item .meta')?.textContent ?? '';
+    assert.match(firstRow, /\+/, `背包每行要写出效果（实际：${firstRow.slice(0, 40)}）`);
   } finally { w.close(); }
 });
 

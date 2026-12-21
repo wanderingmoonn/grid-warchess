@@ -9,7 +9,7 @@
  *     点完 `on = true`；`left` 减一，归零且 `consume` 就移出背包；**占一次非移动动作**
  *     （`acted = true`，和 `USE_DEVICE` 同口径）。`passive` 的物品不能 `use:`。
  *   · 放下：`UNIT_ACTION` 的 `drop:<物品 uid>`，掉到脚下 `state.drops`（`item:<itemId>`），
- *     不占行动。
+ *     不占行动；`ItemDef.onDrop === 'destroy'` 的物品（装甲模块）放下即销毁、不掉地上。
  *   · 死亡掉落：`onDropOnDeath` 不写 = 掉，掉到死者格子。
  *   · 动作原子：一件要么完整进背包、要么完全不动。
  *
@@ -333,12 +333,27 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
 
 // ── 放下 ──────────────────────────────────────────────────────────
 
-/** 把背包里的一件物品放到脚下（`UNIT_ACTION` 的 `drop:<uid>`）。成功返回 null */
+/**
+ * 这件东西被主动「放下」时怎么处理（2026-12-21 用户）：`'destroy'` = 直接销毁，
+ * 别的（不写 / `'drop'`）= 掉到脚下 `state.drops`，之后还能捡回来。
+ */
+export function dropModeOf(def: ItemDef): 'drop' | 'destroy' {
+  return def.onDrop === 'destroy' ? 'destroy' : 'drop';
+}
+
+/**
+ * 把背包里的一件物品放到脚下（`UNIT_ACTION` 的 `drop:<uid>`）。成功返回 null。
+ *
+ * `onDrop: 'destroy'` 的物品（装甲模块）**放下即销毁**：只从背包里移掉，不生成
+ * 地上掉落物。不然拆模块退 50% 金 → 放下 → 捡回来再装，就是无限刷钱。
+ */
 export function dropItemAction(s: GameState, unit: Unit, uid: string): string | null {
   const inst = itemUidOf(unit, uid);
   if (!inst) return '背包里没有这件物品';
   const def = itemDefIn(s, inst.id);
   if (!def) return `不认识的物品「${inst.id}」`;
+  removeItem(unit, inst.uid);
+  if (dropModeOf(def) === 'destroy') return null;
   /* 放到脚下那一格（方块左上角；和现有 drops 的坐标同一写法） */
   s.drops = s.drops ?? [];
   s.drops.push({
@@ -347,7 +362,6 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
     fromType: itemDropFrom(inst.id),
     ...(inst.left !== undefined ? ({ left: inst.left } as { left: number }) : {}),
   });
-  removeItem(unit, inst.uid);
   return null;
 }
 
