@@ -1,7 +1,7 @@
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
-import { gearBonus, gearBonusText, itemRarity, rarityLabel, itemWithEffect, padGear } from '../core/roguelike/items.ts';
+import { itemRarity, rarityLabel } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
@@ -67,7 +67,7 @@ import {
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
-import { bagOf, isItemActive, itemDefOf, slotNameOf } from '../core/items.ts';
+import { bagOf, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
 import { useItemActionId, dropItemActionId, useVerbOf } from '../core/item-actions.ts';
 import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
@@ -168,9 +168,6 @@ export interface StarPanelInfo {
 
 export interface PanelInput {
   rogueUnit?: RosterUnit;
-  rogueLiveGear?: (string | null)[];
-  rogueFloorDrops?: Array<{ index: number; itemId: string }>;
-  rogueCanManagePack?: boolean;
   view: PlayerView;
   /**
    * "我"是哪一方的席位。
@@ -383,6 +380,13 @@ export interface PanelInput {
    * 「物品增删」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用（2026-12-21 用户）。
    */
   godItems?: string;
+  /**
+   * 单位侧栏的标签页（2026-12-21 用户：模仿上帝模式的页签，把背包/装备单开一页）：
+   *   · `'detail'`（缺省）= 单位详情（属性卡 / 技能 / 动作 / 进阶）；
+   *   · `'pack'` = 背包 / 装备（装备格、丹药列表、装甲装配、脚下物品）。
+   * 只在选中单位时有意义；选中城市/军营/地形时不传。
+   */
+  unitTab?: 'detail' | 'pack';
 }
 
 export interface PanelReport {
@@ -926,7 +930,23 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
          ${s.current === me ? '轮到你行动' : `等待 ${s.players[s.current].name}`}
        </span>`;
 
-  const detail = renderDetail(input, myTurn);
+  /*
+   * 单位侧栏页签（2026-12-21 用户）：选中单位时 = 「详情」｜「背包 / 装备」两页；
+   * 没选中单位（城市/军营/地形/空白）照旧，没有页签。
+   */
+  const unitTab = input.selectedUnit && input.unitTab === 'pack' ? 'pack' : 'detail';
+  const unitTabRow: PanelCard | null = input.selectedUnit
+    ? {
+        key: 'unit-tabs',
+        html: `<div class="card unit-tabs" role="tablist" aria-label="单位侧栏">
+      <button type="button" role="tab" class="chip${unitTab === 'detail' ? ' active' : ''}" aria-selected="${unitTab === 'detail'}" data-act="unit-tab" data-tab="detail">详情</button>
+      <button type="button" role="tab" class="chip${unitTab === 'pack' ? ' active' : ''}" aria-selected="${unitTab === 'pack'}" data-act="unit-tab" data-tab="pack">背包 / 装备</button>
+    </div>`,
+      }
+    : null;
+  const detail = unitTab === 'pack'
+    ? unitPackTabHtml(s, input.selectedUnit!, input, myTurn)
+    : renderDetail(input, myTurn);
   const logHtml = renderLog(input);
 
   // 蛋等着落位：这条提示必须显眼。它是"你的回合被暂停了"的状态，
@@ -1051,6 +1071,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
          </div>`
       : '' },
     { key: 'report', html: renderReport(s, input.report) },
+    ...(unitTabRow ? [unitTabRow] : []),
     { key: 'detail', html: `<div class="card card-detail${
       input.selectedUnit || input.selectedCityId || input.selectedCampId || input.selectedTile
         ? ' card-detail-live'
@@ -1636,115 +1657,108 @@ function extPanelHtml(
   return parts.join('');
 }
 
-function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): string {
-  if (u.owner !== input.me) {
-    const ai = u.custom?.unitAiProfile;
-    const label = u.custom?.raidWave ? '警戒追兵 · 主动猎杀'
-      : ai === 'core:hunter' || ai === 'core:chaser' || ai === 'core:kiter-sniper' ? '主动追击' : '';
-    if (label) return `<span class="rogue-chip">${label}</span>`;
-  }
-  const { rogueUnit: roster, rogueLiveGear: live } = input;
-  const manage = myTurn && u.owner === input.me && input.rogueCanManagePack;
-  if (!live && !u.rosterUid) return '';
-  const rank = roster?.rank ?? Number(/~R(\d+)/.exec(u.type)?.[1] ?? 0);
-  const gear = padGear(live ?? roster?.gear);
-  const bonus = gearBonusText(gearBonus(gear));
-  const slots = gear.map(id => id && itemWithEffect(id) || null);
-  if (!live) for (const pick of s.picked ?? []) {
-    if (pick.unitId !== u.id) continue;
-    const slot = slots.indexOf(null);
-    if (slot < 0) break;
-    gear[slot] = pick.fromType;
-    slots[slot] = itemWithEffect(pick.fromType) || ({
-      'chest:1': '散落箱', 'chest:2': '上锁箱', 'chest:3': '守卫箱',
-    } as Record<string, string>)[pick.fromType] || '战利品';
-  }
-  /*
-   * 「脚下物品」统一由物品层的背包区 `itemPackBlock` 画（R3 物品层 D 步起的唯一入口，
-   * 按钮 `data-act="item-pickup"`）；这里不再重复一份。
-   */
-  const serial = roster?.serial ?? u.rosterUid?.replace(/^u_/, 'R-') ?? '临时兵';
-  return `<div class="rb-pack">${escapeHtml(String(serial))} · Lv.${rank} · 携带 ${slots.filter(Boolean).length}/3
-    <div class="rb-slots">${slots.map((t, i) => {
-      const r = itemRarity(gear[i]);
-      return `<span data-rarity="${r}">${t ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(t)}` : '空'}
-        ${manage && t ? `<button class="btn btn-xs" data-act="rogue-drop-slot" data-unit-id="${escapeHtml(u.id)}" data-slot="${i}">丢弃</button>` : ''}</span>`;
-    }).join('')}</div>
-    ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}</div>`;
-}
 
 /**
- * 物品区（R3 物品层 · D 步，2026-12-20）：背包按槽位类型分组 + 单位脚下能捡的「脚下物品」。
+ * 「背包 / 装备」页（2026-12-21 用户：照上帝模式那样把背包单开一个页签）。
  *
- * 显示口径（用户定）：装备类槽（gear / main / sub / plate / system / device）照远征 3 格 UI 的样子；
- * 其余非装备槽（pill / sea / book…）照修真的丹药列表 UI（名字、剩余、按钮）。脚下物品照远征的
- * 「脚下物品」一行 + 拾取按钮。
- * 只画自己的单位、自己回合才出按钮（`mine && myTurn` 由调用方保证）。
+ * 一页装齐所有"物品"相关的东西：
+ *   · 抬头：远征兵的「编号 · Lv · 携带 x/3」（原来远征条那一行）；
+ *   · **装备槽**（gear / 装甲 5 类）：远征 3 格的样子——品质色 + 名字 + 效果字 + 动作按钮；
+ *   · **非装备槽**（丹药 / 识海 / 藏书）：修真丹药列表的样子——名字 + 剩余 + 使用 + 放下；
+ *   · **装甲装配**（原来 `armorBlock` 的整块：插槽 / 已装 / 可装 / 拆卸 / 设备 / 整备）；
+ *   · **脚下物品**：能捡的一行「拾取」按钮（走 `item-pickup`）。
+ * 只画自己的单位；有操作权才出按钮。
  */
-function itemPackBlock(s: GameState, u: Unit, _me: PlayerId, myTurn: boolean): string {
-  const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
-  if (groups.length === 0) return '';
-  const EQUIP = new Set(['gear', 'main', 'sub', 'plate', 'system', 'device']);
+function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): string {
+  const me = input.me ?? s.current;
+  const mine = u.owner === me && myTurn;
   const parts: string[] = [];
-  for (const g of groups) {
-    const title = escapeHtml(slotNameOf(g.slot));
-    if (EQUIP.has(g.slot)) {
-      /* 装备类：远征 3 格的格子样式（空位也画） */
-      const cells: string[] = [];
-      for (let i = 0; i < g.cap; i += 1) {
-        const inst = g.items[i];
-        if (!inst) {
-          cells.push('<span class="rb-slot is-empty">空</span>');
-          continue;
-        }
-        const def = itemDefOf(inst.id);
-        const name = def?.name ?? inst.id;
-        const active = def ? isItemActive(def, inst) : false;
-        const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
-        const btn = myTurn && def && def.activate === 'active'
-          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}">${active ? verb.off : verb.on}</button>`
-          : '';
-        cells.push(`<span class="rb-slot${active ? ' is-active' : ''}" title="${escapeHtml(def?.summary ?? '')}">${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${btn}</span>`);
-      }
-      parts.push(`<div class="rb-pack-item"><b>${title}</b> <span class="rb-slots">${cells.join('')}</span></div>`);
-    } else {
-      /* 非装备：修真丹药列表的样子（一行一种：名字 + 剩余 + 用） */
-      const rows = g.items.map((inst) => {
-        const def = itemDefOf(inst.id);
-        const name = def?.name ?? inst.id;
-        const active = def ? isItemActive(def, inst) : false;
-        const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
-        const btn = myTurn && def && def.activate === 'active'
-          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}">${active ? verb.off : verb.on}</button>`
-          : '';
-        const drop = myTurn
-          ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}">放下</button>`
-          : '';
-        return `<div class="rb-floor-item"><span>${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${active ? ' · 生效中' : ''}</span>${btn}${drop}</div>`;
-      }).join('');
-      parts.push(`<div class="rb-pack-item"><b>${title}</b> ${g.items.length}/${g.cap}${rows ? `<div class="rb-floor">${rows}</div>` : ''}</div>`);
+
+  /* 抬头（远征兵的编号 · Lv · 携带 x/3）——原来在远征条 `raidSlots` 上 */
+  {
+    const roster = input.rogueUnit;
+    const serial = roster?.serial ?? u.rosterUid?.replace(/^u_/, 'R-') ?? '';
+    if (roster || u.rosterUid) {
+      const rank = roster?.rank ?? Number(/~R(\d+)/.exec(u.type)?.[1] ?? 0);
+      const gearCount = itemsOf(u).filter((it) => it.slot === 'gear').length;
+      parts.push(`<div class="rb-pack">${escapeHtml(String(serial))} · Lv.${rank} · 携带 ${gearCount}/3</div>`);
     }
   }
-  /* 脚下物品（照远征的「脚下物品」：名字 + 拾取按钮；满了按钮灰着并写原因） */
+
+  /* 背包：按槽位类型分组 */
+  const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
+  const EQUIP = new Set(['gear', 'main', 'sub', 'plate', 'system', 'device']);
+  if (groups.length > 0) {
+    for (const g of groups) {
+      const title = escapeHtml(slotNameOf(g.slot));
+      if (EQUIP.has(g.slot)) {
+        const cells: string[] = [];
+        for (let i = 0; i < g.cap; i += 1) {
+          const inst = g.items[i];
+          if (!inst) {
+            cells.push('<span class="rb-slot is-empty">空</span>');
+            continue;
+          }
+          const def = itemDefOf(inst.id);
+          const name = def?.name ?? inst.id;
+          const active = def ? isItemActive(def, inst) : false;
+          const r = itemRarity(inst.id);
+          const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
+          const eqBtn = mine && def && def.activate === 'active'
+            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}">${active ? verb.off : verb.on}</button>`
+            : '';
+          const dropBtn = mine
+            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}" data-slot="${i}" data-slot-id="${escapeHtml(g.slot)}">${g.slot === 'gear' ? '丢弃' : '放下'}</button>`
+            : '';
+          cells.push(`<span class="rb-slot${active ? ' is-active' : ''}" data-rarity="${r}" title="${escapeHtml(def?.summary ?? '')}"><span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${eqBtn}${dropBtn}</span>`);
+        }
+        parts.push(`<div class="rb-pack-item"><b>${title}</b> <span class="rb-slots">${cells.join('')}</span></div>`);
+      } else {
+        const rows = g.items.map((inst) => {
+          const def = itemDefOf(inst.id);
+          const name = def?.name ?? inst.id;
+          const active = def ? isItemActive(def, inst) : false;
+          const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
+          /* 物品自己说「现在用不了」（丹药满血/满灵力…）：按钮灰着并在旁边写原因 */
+          const why = mine && def?.activate === 'active' ? def.useProblem?.(s, u, inst) ?? null : null;
+          const btn = mine && def && def.activate === 'active'
+            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(useItemActionId(inst.uid))}"${why ? ' disabled' : ''} title="${escapeHtml(why ?? '')}">${active ? verb.off : verb.on}</button>`
+            : '';
+          const drop = mine
+            ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(u.id)}" data-action="${escapeHtml(dropItemActionId(inst.uid))}">放下</button>`
+            : '';
+          return `<div class="rb-floor-item"><span>${escapeHtml(name)}${inst.left !== undefined ? ` ×${inst.left}` : ''}${active ? ' · 生效中' : ''}${why ? ` <span class="hint">${escapeHtml(why)}</span>` : ''}</span>${btn}${drop}</div>`;
+        }).join('');
+        parts.push(`<div class="rb-pack-item"><b>${title}</b> ${g.items.length}/${g.cap}${rows ? `<div class="rb-floor">${rows}</div>` : ''}</div>`);
+      }
+    }
+  } else if (u.rosterUid || input.rogueUnit) {
+    parts.push('<div class="hint">背包是空的。</div>');
+  }
+
+  /* 装甲装配（原来 `armorBlock` 那一整块；上帝模式不显示——装模块走「物品增删」页） */
+  if (s.config.godMode !== true) {
+    const armor = armorBlock(s, u, mine);
+    if (armor) parts.push(`<div class="pack-armor">${armor}</div>`);
+  }
+
+  /* 脚下物品：能捡的（`item:<id>` 掉落；按钮 `item-pickup`） */
   const dropsHere = (s.drops ?? []).flatMap((d, index) =>
     d.x === u.x && d.y === u.y && d.fromType.startsWith('item:')
       ? [{ index, id: d.fromType.slice(5) }]
       : [],
   );
-  const floor = dropsHere.length > 0
-    ? `<div class="rb-floor"><b>脚下物品</b>${dropsHere.map(({ index, id }) => {
-        const def = itemDefOf(id);
-        return `<div class="rb-floor-item"><span>${escapeHtml(def?.name ?? id)}</span><button class="btn btn-xs" data-act="item-pickup" data-id="${escapeHtml(u.id)}" data-drop-index="${index}">拾取</button></div>`;
-      }).join('')}</div>`
-    : '';
-  /*
-   * 2026-12-20 用户：背包做成**可展开收起**的（学「进阶操作 / 单位管理」那种 `panelFold`）。
-   * 有东西（物品或脚下可捡）就默认展开，空背包默认收起；展开状态由面板的 `data-panel-fold`
-   * 记忆按单位 id 记着，点一下不收起来是玩家自己的选择。
-   */
-  const hasContent = groups.some((g) => g.items.length > 0) || dropsHere.length > 0;
-  const body = `<div class="rb-pack">${parts.join('')}${floor}</div>`;
-  return panelFold(`pack-${u.id}`, '背包', body, hasContent);
+  if (dropsHere.length > 0) {
+    parts.push(`<div class="rb-floor"><b>脚下物品</b>${dropsHere.map(({ index, id }) => {
+      const def = itemDefOf(id);
+      return `<div class="rb-floor-item"><span>${escapeHtml(def?.name ?? id)}</span><button class="btn btn-xs" data-act="item-pickup" data-id="${escapeHtml(u.id)}" data-drop-index="${index}">拾取</button></div>`;
+    }).join('')}</div>`);
+  }
+
+  const body = parts.length > 0
+    ? `<div class="rb-pack">${parts.join('')}</div>`
+    : '<div class="hint">这个单位没有背包，也没有可装的物品。</div>';
+  return body;
 }
 
 function renderDetail(input: PanelInput, myTurn: boolean): string {
@@ -2228,7 +2242,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
-      ${raidSlots(s, selectedUnit, input, myTurn)}
       <div class="unit-readiness" aria-label="单位行动状态">${status
         .map((label) => {
           const ready = label.startsWith('可移动') || label.startsWith('可攻击');
@@ -2385,13 +2398,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
 
       ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}
-      ${/*
-        * 2026-12-21 用户：上帝模式里这块自己的「装配（插槽 / 护盾投影器…）」面板清掉了——
-        * 上帝模式装模块统一走侧栏「塞物品」那一行，功能重复了。普通对局照旧显示。
-        */ s.config.godMode === true ? '' : armorBlock(s, selectedUnit, mine && myTurn)}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
       ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
-      ${itemPackBlock(s, selectedUnit, me, myTurn)}
       ${cargoBlock}
       ${buildBlock}
       ${notesBlock}

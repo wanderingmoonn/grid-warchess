@@ -3080,3 +3080,19 @@
   align-items: center;
   gap: 4px;
 }
+
+/*
+ * 单位侧栏页签（2026-12-21）：模仿 .god-tabs，两格横排（详情 / 背包·装备）。
+ * 选中单位时才出现；按钮沿用 .chip，选中的那颗 .active。
+ */
+.unit-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+
+.unit-tabs .chip {
+  width: 100%;
+  text-align: center;
+}

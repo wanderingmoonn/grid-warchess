@@ -659,6 +659,13 @@ export interface ItemDef {
   /** 同类里谁更强（大者胜；缺省 0） */
   rank?: number;
   /**
+   * 现在能不能用（可选；返回字符串 = 不能，字符串是给玩家看的理由）。
+   *
+   * 2026-12-21 物品层 I 步加：丹药的「满血 / 满灵力」这类"现在用不上"的判定走它，
+   * 面板置灰和规则拒绝共用同一份（原来在修真包的 `pillUseProblem`）。
+   */
+  useProblem?: (s: GameState, u: Unit, inst: ItemInstance) => string | null;
+  /**
    * 用一下会发生什么（`activate: 'active'` 的物品被点「激活」时调用）。
    *
    * 返回一句战报（提示语）；返回 `null` = **这一下不该用**（满血、满灵力…），

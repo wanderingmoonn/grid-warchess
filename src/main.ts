@@ -1421,23 +1421,11 @@ function selectedCity(s: GameState): City | undefined {
  * `panelInput()`，无限递归）。属性卡现在归普通面板（`panelContent` 的 detail），
  * `godUi()` 里不需要任何 panelInput 的东西。
  */
-/** 选中单位 `slot:'gear'` 的装备（远征面板用；`Unit.items` 是唯一真相） */
-function liveGearOf(u: Unit): (string | null)[] | undefined {
-  const items = (u.items ?? []).filter((it) => it.slot === 'gear');
-  if (items.length === 0) return undefined;
-  const out: (string | null)[] = items.map((it) => it.id);
-  while (out.length < 3) out.push(null);
-  return out;
-}
-
 function panelInput(known?: PlayerView): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
   const picked = selectedUnit(view.state) ?? null;
-  const raid = picked?.owner === me() ? activeRogueStage()?.run.activeRaid : undefined;
-  /* 远征兵的装备 = `Unit.items` 里 `slot:'gear'` 的实例（R3 物品层 H 步：不再派生 #g: 兵种） */
-  const live = picked && raid ? liveGearOf(picked) : undefined;
   return {
     view,
     me: me(),
@@ -1449,10 +1437,6 @@ function panelInput(known?: PlayerView): PanelInput {
      * 一起摆出来时，玩家会在"星球卡"上面看到刚才点的那块平原——像是没刷新。
      * 选中本身不清（关掉星图还要用），只是这一帧不显示。
      */
-    rogueLiveGear: live ?? undefined,
-    rogueCanManagePack: !!live && myTurn(),
-    rogueFloorDrops: live && picked ? state.drops?.flatMap((d, index) =>
-      d.x === picked.x && d.y === picked.y && d.fromType !== 'key' ? [{ index, itemId: d.fromType }] : []) : undefined,
     rogueUnit: picked?.rosterUid ? activeRogueStage()?.run.roster.find(r => r.uid === picked.rosterUid) : undefined,
     selectedUnit: starOpen ? null : picked,
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
@@ -1526,6 +1510,10 @@ function panelInput(known?: PlayerView): PanelInput {
      * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
      * 同时省的也是这两段。
      */
+    /* 单位侧栏页签（2026-12-21）：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
+    ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
+      ? { unitTab: unitTabFor === picked.id ? unitTab : 'detail' }
+      : {}),
     ...(state.config.godMode === true && replay === null
       ? {
           godTab,
@@ -6015,6 +6003,17 @@ function handleAction(act: string, el: HTMLElement): void {
      * 侧栏标签页（2026-12-14 G4）：战场概览 ↔ 兵种货架。
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
+    case 'unit-tab': {
+      /* 单位侧栏页签（2026-12-21）：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
+      const tab = el.dataset.tab === 'pack' ? 'pack' : 'detail';
+      const curId = selectedUnitId();
+      if (unitTab === tab && unitTabFor === curId) return;
+      unitTab = tab;
+      unitTabFor = curId;
+      render();
+      return;
+    }
+
     case 'god-tab': {
       const tab =
         el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : el.dataset.tab === 'items' ? 'items' : 'shelf';
@@ -9488,6 +9487,13 @@ let godPlay: 'me' | 'both' | null = 'both';
  * 纯界面状态，不进存档。
  */
 let godTab: 'panel' | 'shelf' | 'world' | 'items' = 'panel';
+/**
+ * 单位侧栏页签（2026-12-21 用户）：选中单位时的「详情 / 背包」。默认「详情」；
+ * 切换选中单位（或取消选择）时复位回「详情」。纯界面状态，不进存档。
+ */
+let unitTab: 'detail' | 'pack' = 'detail';
+/** 上次选中的单位 id：`unitTab` 跟着它复位（切单位 → 回「详情」） */
+let unitTabFor: string | null = null;
 /**
  * AI 正在替对面走那一个回合。
  *

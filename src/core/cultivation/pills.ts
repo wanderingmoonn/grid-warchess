@@ -230,6 +230,7 @@ function pillItem(p: PillDef): ItemDef {
     visible: 'never',
     consume: true,
     onDropOnDeath: 'destroy',
+    useProblem: (s, u) => p.unusable?.(s, u) ?? null,
     onUse: (s, u) => p.apply(s, u),
   };
 }

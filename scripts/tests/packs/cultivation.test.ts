@@ -5483,7 +5483,9 @@ export function run() {
     addPill(qi2, HEAL_PILL.id);
     qi2.hp = Math.floor(maxHpOf(s2, qi2) / 2);
     const before = qi2.hp;
-    const r = doAct(s2, qi2.id, `use:${HEAL_PILL.id}`);
+    /* 2026-12-21：服用按钮收进背包页，走通用激活 `use:<uid>`（`useItemAction` → `onUse`） */
+    const healUid = (qi2.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
+    const r = doAct(s2, qi2.id, `use:${healUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi2.id)!;
     assert.equal(after.hp > before, true, '吃一颗回血');
@@ -5524,7 +5526,9 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, WARD_PILL.id);
     addPill(qi, HEAL_PILL.id);
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    /* 2026-12-21：服用收进背包页，走通用激活 `use:<uid>` */
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const foe = playerView(r.state, 'B').state.units.find((u) => u.id === qi.id)!;
     assert.deepEqual(pillsOf(foe), {}, '对手数不出几颗');
@@ -5601,13 +5605,15 @@ export function run() {
     const max = maxHpOf(s, qi);
 
     assert.ok((pillUseProblem(s, qi, HEAL_PILL) ?? '').includes('满'), '满血时按钮该灰');
-    const full = doAct(s, qi.id, `use:${HEAL_PILL.id}`);
+    /* 2026-12-21 物品层 I 步：服用按钮收进背包页，走通用激活 `use:<uid>` */
+    const healUid = (qi.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
+    const full = doAct(s, qi.id, `use:${healUid}`);
     assert.equal(full.ok, false);
     assert.equal(pillCountOf(s.units.find((u) => u.id === qi.id)!), 1, '被拒时不该扣药');
 
     qi.hp = Math.floor(max / 2);
     const before = qi.hp;
-    const r = doAct(s, qi.id, `use:${HEAL_PILL.id}`);
+    const r = doAct(s, qi.id, `use:${healUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
     // 名义回 12%，但不能超过上限：修士 0 期只有一条薄血，按一半血起跳会顶到天花板
@@ -5621,7 +5627,8 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, SPIRIT_PILL.id);
     setMana(qi, 0);
-    const r = doAct(s, qi.id, `use:${SPIRIT_PILL.id}`);
+    const spiritUid = (qi.items ?? []).find((x) => x.id === SPIRIT_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${spiritUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     assert.equal(manaOf(r.state.units.find((u) => u.id === qi.id)!), 40, '回 40 点');
 
@@ -5635,8 +5642,9 @@ export function run() {
     setCultivationExp(qi, expForRank(5)); // 6 期，护甲够高才看得出百分比
     addPill(qi, WARD_PILL.id);
     const armorBefore = effectiveStats(s, qi).armor;
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
 
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
     assert.equal(after.statusData?.['ward-pill']?.armorPct, 0.25, '要给 ward-pill 状态');
@@ -5651,7 +5659,8 @@ export function run() {
 
     // 覆盖而不是叠加：再吃一颗，还是 25%
     addPill(after, WARD_PILL.id);
-    const r2 = doAct(r.state, qi.id, `use:${WARD_PILL.id}`);
+    const wardUid2 = (after.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r2 = doAct(r.state, qi.id, `use:${wardUid2}`);
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
     assert.equal(
       r2.state.units.find((u) => u.id === qi.id)!.statusData?.['ward-pill']?.armorPct,
@@ -5683,35 +5692,30 @@ export function run() {
     assert.equal(pillsOf(replay)[HEAL_PILL.id], 1, '观战不裁');
   });
 
-  test('面板：只有本人看得到「携带丹药」，敌方那张卡整行不出现', () => {
+  test('面板：丹药列在 Unit.items 里，只在本人视图里看得到（对手视图整件抹掉）', () => {
     const { s, qi } = alchemyScene();
     addPill(qi, HEAL_PILL.id);
     addPill(qi, HEAL_PILL.id);
-    const mine = getCultivationPanelLines(s, qi, 'A');
-    const line = mine.find((l) => l.includes('携带丹药'));
-    assert.ok(line, '自己要有这一行');
-    assert.ok(line!.includes(HEAL_PILL.name) && line!.includes('×2'), `要写清种类与数量：${line}`);
-
-    const foe = getCultivationPanelLines(s, qi, 'B');
-    assert.ok(!foe.some((l) => l.includes('携带丹药')), '敌方不该看到这一行（连 0 都不该印）');
+    /* 2026-12-21 物品层 I 步：丹药列表收进侧栏「背包 / 装备」页（从 `Unit.items` 读），
+     * 详情说明区不再印「携带丹药」这一行；这里验那条隐藏口径本身没变。 */
+    assert.ok(!getCultivationPanelLines(s, qi, 'A').some((l) => l.includes('携带丹药')), '详情说明不再印携带丹药（搬到背包页）');
+    const mine = playerView(s, qi.owner).state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(mine)[HEAL_PILL.id], 2, '本人视图里两颗都在');
+    const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id)!;
+    assert.deepEqual(pillsOf(foe), {}, '敌方视图里丹药整件抹掉（visible:never）');
   });
 
   test('按钮：站炉子旁列「炼丹」，身上有丹列「服用」，敌方一个都没有', () => {
     const { s, qi } = alchemyScene();
     const brew = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
     assert.equal(brew.filter((b) => b.group === '炼丹').length, PILLS.length, '三颗都列出来');
-    assert.equal(brew.filter((b) => b.group === '服用').length, 0, '没药就别列服用');
+    /* 2026-12-21 物品层 I 步：服用按钮收进背包页（`use:i<uid>`），unitActions 不再列「服用」组 */
+    assert.equal(brew.filter((b) => b.group === '服用').length, 0, '服用不在单位操作里列了');
 
     addPill(qi, HEAL_PILL.id);
     addPill(qi, WARD_PILL.id);
     const withPills = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
-    const use = withPills.filter((b) => b.group === '服用');
-    assert.equal(use.length, 2, '有什么列什么');
-    // 能点的那些右侧写"还剩几颗"；还不能点的（比如满血时的回春丹）写的是原因
-    assert.ok(
-      use.filter((b) => !b.disabled).every((b) => b.note?.includes('颗')),
-      `能吃的要写清还剩几颗：${JSON.stringify(use.map((b) => b.note))}`,
-    );
+    assert.equal(withPills.filter((b) => b.group === '服用').length, 0, '有药也不在单位操作里列「服用」');
 
     // 敌方：连"炼丹"都不该看到（炉子是自己的，更别说袋子）
     assert.equal(CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'B' }).length, 0);
@@ -5729,7 +5733,8 @@ export function run() {
     setCultivationExp(qi, expForRank(5));
     addPill(qi, WARD_PILL.id);
     const armorBefore = effectiveStats(s, qi).armor;
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const st = r.state;
     const unit = st.units.find((u) => u.id === qi.id)!;

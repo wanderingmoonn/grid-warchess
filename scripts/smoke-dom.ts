@@ -1576,6 +1576,8 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    /* 2026-12-21 单位侧栏页签：装配在「背包 / 装备」页 */
+    unitTab: 'pack',
   });
   const text = (host.textContent ?? '').replace(/\s+/g, ' ');
 
@@ -1622,6 +1624,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'pack',
   });
   const staticRow = host4.querySelector('.recruit-btn.is-static');
   assert.ok(staticRow, '已装模块要有一条只读行');
@@ -16621,17 +16624,53 @@ check('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', (
     assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x, y }));
     const before = gearOf(u.id);
     assert.equal(before.length, startCount + 1, '开箱得到一件战利品进背包');
-    if (!w.document.querySelector('.rb-pack [data-act="rogue-drop-slot"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
-    click('.rb-pack [data-act="rogue-drop-slot"]');
+    /* 2026-12-21 单位侧栏页签：选中单位后默认「详情」；背包在「背包 / 装备」页 */
+    if (!w.document.querySelector('[data-act="unit-tab"][data-tab="pack"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
+    click('[data-act="unit-tab"][data-tab="pack"]');
+    assert.ok(w.document.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="pack"].active'), '背包页签已选中');
+    /* 装备格里的「丢弃」按钮（gear 槽） */
+    const dropBtns = [...w.document.querySelectorAll('.rb-pack [data-act="unit-action"][data-slot-id="gear"]')];
+    assert.ok(dropBtns.length > 0, '装备格里有丢弃按钮');
+    (dropBtns[0] as HTMLElement).click();
     assert.equal(gearOf(u.id).length, startCount, '丢一件后少一件');
-    /* 面板「脚下物品」统一在物品层背包区：按钮 `item-pickup` */
-    const pbtn = w.document.querySelector('.rb-pack [data-act="item-pickup"]') as HTMLButtonElement | null;
+    /* 面板「脚下物品」：按钮 `item-pickup` */
+    const pbtn = w.document.querySelector('.rb-pack [data-act="item-pickup"]:not([disabled])') as HTMLButtonElement | null;
     assert.ok(pbtn, '脚下物品有可点的拾取按钮');
     pbtn.click();
     const after = gearOf(u.id);
     assert.equal(after.length, startCount + 1, '捡回来又多一件');
     assert.equal(w.document.querySelector('.rb-pack .rb-floor'), null, '捡走后脚下物品那一行消失');
-    assert.ok(w.document.querySelector('.rb-pack [data-act="rogue-drop-slot"]'));
+    assert.ok(w.document.querySelector('.rb-pack [data-act="unit-action"][data-slot-id="gear"]'), '背包页还留着装备格');
+  } finally { w.close(); }
+});
+
+check('单位侧栏页签：详情 ↔ 背包/装备（默认详情；切单位复位；选中才有页签）', () => {
+  const { w, click, act, debug } = extractWindow();
+  try {
+    act('zone-start');
+    const d = w.document;
+    const squad = debug.state().units.filter((v: { rosterUid?: string }) => v.rosterUid);
+    assert.ok(squad.length >= 2, '起步小队至少 2 人');
+    const [u1, u2] = squad;
+    click(`.tile[data-x="${u1.x}"][data-y="${u1.y}"]`);
+    /* 选中单位：页签出现，默认停在「详情」 */
+    assert.equal(d.querySelectorAll('.unit-tabs [data-act="unit-tab"]').length, 2, '有 详情 / 背包 两颗页签');
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="detail"].active'), '默认详情页');
+    assert.ok(!d.querySelector('.card-detail .rb-pack'), '详情页不画背包块');
+    /* 切到背包页：页签高亮、背包块出现、有装备格 */
+    click('[data-act="unit-tab"][data-tab="pack"]');
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="pack"].active'), '背包页签已选中');
+    assert.ok(d.querySelector('.card-detail .rb-pack'), '背包页有背包块');
+    /* 切到另一个单位：页签复位回「详情」 */
+    click(`.tile[data-x="${u2.x}"][data-y="${u2.y}"]`);
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="detail"].active'), '切单位回到详情页');
+    assert.ok(!d.querySelector('.card-detail .rb-pack'), '换了单位后详情页也没有背包块');
+    /* 没选中单位（点空地）：没有页签 */
+    const empty = d.querySelector('.tile:not([data-unit])') as HTMLElement | null;
+    if (empty) {
+      empty.click();
+      assert.equal(d.querySelector('.unit-tabs'), null, '没选单位就没有页签');
+    }
   } finally { w.close(); }
 });
 
@@ -16985,8 +17024,14 @@ check('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，�
     assert.equal(gearIds.length, 3, '三格装备进了 Unit.items ' + JSON.stringify(gearIds) + ' type=' + u.type);
     assert.ok(gearIds.includes('cargo:seal') && gearIds.includes('sword') && gearIds.includes('leather'));
     click(`.tile[data-x="${u.x}"][data-y="${u.y}"]`);
-    assert.match(w.document.querySelector('.rb-pack')!.textContent!, /R-0007.*Lv\.1.*3\/3.*押运封条/s);
-    assert.match(w.document.querySelector('.rb-pack')!.textContent!, /铁剑（攻\+3）.*皮甲（甲\+2 · 血\+4）.*押运物资.*装备加成：攻\+3 · 甲\+2 · 血\+4/s);
+    /* 2026-12-21 单位侧栏页签：选中单位后默认「详情」；背包在「背包 / 装备」页 */
+    assert.ok(!w.document.querySelector('.card-detail .rb-pack'), '详情页不再有背包块');
+    click('[data-act="unit-tab"][data-tab="pack"]');
+    const packText = w.document.querySelector('.card-detail .rb-pack')!.textContent!.replace(/\s+/g, ' ');
+    assert.match(packText, /R-0007 · Lv\.1 · 携带 3\/3/, '背包页抬头：编号 · Lv · 携带 3/3');
+    assert.match(packText, /押运封条/);
+    assert.match(packText, /铁剑/);
+    assert.match(packText, /皮甲/);
     assert.equal(w.document.querySelector('.rb-pack [data-rarity="4"] .rb-rarity')?.textContent, '史诗');
     assert.equal(w.document.querySelectorAll('.rb-pack .rb-slots > [data-rarity]').length, 3);
   } finally { w.close(); }

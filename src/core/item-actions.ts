@@ -15,7 +15,7 @@
  *
  * 红线：纯函数 + `items.ts` / `types.ts`；**不 import rules.ts**（rules 反过来会调它）。
  */
-import type { GameState, ItemDef, ItemInstance, Unit } from './types.ts';
+import type { BoardId, GameState, ItemDef, ItemInstance, Unit } from './types.ts';
 import {
   addItem,
   canPickUp,
@@ -26,7 +26,8 @@ import {
   itemsOf,
   removeItem,
 } from './items.ts';
-import { distBetweenUnits } from './query.ts';
+import { distBetweenUnits, tileAtOn, inBoundsOn } from './query.ts';
+import { boardIdOf } from './board.ts';
 
 /** 地上一条「具体物品」的掉落：`state.drops[].fromType = 'item:<ItemDef.id>'` */
 export const ITEM_DROP_PREFIX = 'item:';
@@ -241,11 +242,13 @@ export function releaseItemAction(s: GameState, unit: Unit, uid: string): string
     const y = unit.y + (dy > 0 ? fp : dy);
     spots.push({ x, y });
   }
+  /* 按**这个单位所在的图**判越界 / 地形（多图下地球坐标会静默出错） */
+  const board = boardIdOf(unit);
   let spot: { x: number; y: number } | undefined;
   for (const p of spots) {
-    if (p.x < 0 || p.y < 0 || p.x >= s.w || p.y >= s.h) continue;
+    if (!inBoundsOn(s, board, p.x, p.y)) continue;
     if (s.units.some((u) => u.hp > 0 && u.x === p.x && u.y === p.y)) continue;
-    if (!canStandAtLite(s, p.x, p.y, type)) continue;
+    if (!canStandAtLite(s, board, p.x, p.y, type)) continue;
     spot = p;
     break;
   }
@@ -269,8 +272,8 @@ export function releaseItemAction(s: GameState, unit: Unit, uid: string): string
 }
 
 /** 轻量的"能不能站"：只查格子地形（水/山等）和占位；规则层的 canStandAt 在 rules.ts（会成环） */
-function canStandAtLite(s: GameState, x: number, y: number, type: string): boolean {
-  const t = s.tiles[y * s.w + x];
+function canStandAtLite(s: GameState, board: BoardId, x: number, y: number, type: string): boolean {
+  const t = tileAtOn(s, board, x, y);
   if (!t) return false;
   const def = s.unitTypes[type];
   if (!def) return false;
@@ -306,6 +309,9 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
   if (!def) return `不认识的物品「${inst.id}」`;
   if (def.activate !== 'active') return `「${def.name}」是被动生效的，不用点`;
   if (inst.left !== undefined && inst.left <= 0) return `「${def.name}」已经用完了`;
+  /* 物品自己说"现在用不了"（丹药满血/满灵力…）：`ItemDef.useProblem`（可选钩子） */
+  const problem = def.useProblem?.(s, unit, inst);
+  if (problem) return problem;
   /* 物品自带的「用一下」钩子：返回 null = 这一下不该用（满血/满灵力…），不扣次数；返回字符串 = 战报 */
   let log: string | null = null;
   if (def.onUse) {
@@ -406,9 +412,10 @@ export function dropItemsOnDeath(s: GameState, unit: Unit): void {
     /* 站在死者格子；被占就找紧邻一圈的空格 */
     const spots: Array<{ x: number; y: number }> = [{ x: unit.x, y: unit.y }];
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) spots.push({ x: unit.x + dx, y: unit.y + dy });
+    const deathBoard = boardIdOf(unit);
     const spot = spots.find(
       (p) =>
-        p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h &&
+        inBoundsOn(s, deathBoard, p.x, p.y) &&
         !s.units.some((u) => u.hp > 0 && u.x === p.x && u.y === p.y),
     );
     if (!spot) continue;

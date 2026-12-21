@@ -989,24 +989,13 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 也正因为这样，敌方看不到这一组按钮——`unitActions` 只对本人调用，
 		 * 而数量在视图层已经被 `redactUnit` 抹掉了。
 		 */
-		const bag = pillsOf(unit);
-		for (const pill of PILLS) {
-			const n = bag[pill.id] ?? 0;
-			if (n <= 0) continue;
-			const problem = pillUseProblem(state, unit, pill);
-			out.push({
-				id: `use:${pill.id}`,
-				group: '服用',
-				label: `服下「${pill.name}」`,
-				detail: pill.summary,
-				disabled: !!problem,
-				note: problem ?? `还有 ${n} 颗`,
-			});
-		}
 		/*
-		 * R3 物品层 E 步：修真面板的「服用」是老路子（按丹药定义 id：`use:healing-pill`）；
-		 * 物品层自己的「激活」按钮是通用的 `use:i<uid>`（来自 `itemPackBlock`），同一颗药
-		 * 在两处都能点、效果同一个（`useItemAction` → `onUse` → `PILL_ITEMS.onUse` → `apply`）。
+		 * R3 物品层 I 步（2026-12-21）：**「服用」不再在这里列**——
+		 * 「两个专用面板（修真丹药列表、装甲块）也收进背包页」（用户拍板）：丹药已经住在
+		 * `Unit.items` 里，由侧栏「背包 / 装备」页的 `use:i<uid>` 按钮吃（`useItemAction`
+		 * → `ItemDef.onUse` → `apply`），可用性原因由 `ItemDef.useProblem` 给。
+		 * 这里只留「炼丹」等非物品动作。
+		 * （老的 `use:<丹药id>` 动作仍由 `onUnitAction` 认——老存档 / 回放兼容。）
 		 */
 
 		// 炼丹：站在炉子旁边才列。三颗都列出来（钱不够就灰着写原因），
@@ -1046,6 +1035,10 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		/*
 		 * 丹药先分流：`use:` / `brew:` 后面是 **PillDef 的 id**，不是法术 id。
 		 * 混在下面那句 `spellOf` 里会被当成"没有这门法术"全拦掉。
+		 *
+		 * R3 物品层 I 步（2026-12-21）：`use:<丹药id>` 已不在 `unitActions` 里列按钮了
+		 * （服用按钮收进背包页的 `use:i<uid>`）；但老存档 / 回放 / 老测试还发这个动作，
+		 * 下面 `onUnitAction` 仍认它，保持兼容。
 		 */
 		if (kind === 'take-book' || kind === 'put-book') {
 			const sp = spellOf(m[2]!);
