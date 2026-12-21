@@ -524,6 +524,7 @@ import { run as runChicken } from './tests/packs/chicken.test.ts';
 import { run as runSlender } from './tests/packs/slender.test.ts';
 import { run as runEel } from './tests/packs/eel.test.ts';
 import { run as runSpiralRoad } from './tests/packs/spiral-road.test.ts';
+import { run as runSacrificePool } from './tests/packs/sacrifice-pool.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
 import { CONTAINMENT } from '../src/core/containment-packs.ts';
@@ -28139,6 +28140,7 @@ runChicken();
 runSlender();
 runEel();
 runSpiralRoad();
+runSacrificePool();
 runContainmentManual();
   runRoguelike();
 

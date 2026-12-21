@@ -162,6 +162,7 @@ export const CULTIVATION_PACK: Expansion = {
        */
       hooks: {
         onTurnStart: ({ state, unit, api }) => {
+          if (!unit) return;
           const name = api.utype(state, unit.type)?.name ?? unit.type;
           api.hurt(state, unit, SHADOW_DAMAGE, {
             attrition: true,

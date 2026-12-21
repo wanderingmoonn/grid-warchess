@@ -24,6 +24,8 @@
 | **0. 方案定稿** | 讨论定下四件事：① 只有**世界规则**这一类走 `subRules` 子条目，物品/能力/地形走收容物模块（`units: []`）；② "能力型收容物"= 收容物进场时把能力挂到场上某个单位身上，**挂给谁由能力自己定义**；③ 不做假收容物，依次做 4 个真的；④ 三个验收探针（`silt-probe` / `probe-rule` / `probe-item`）等四条路都跑通后**清理掉、不占着** | 用户确认 §2 的拍板 | ✅ **完成**（2026-12-21，见 §2） |
 | **A. 骨架：模块允许没有兵种** | ① 收容物模块允许 `units: []`（以及空的 `abilities` / `unitAi` / `marks` / `hooks`）——纯物品/纯地形/纯能力的收容物都是一个模块；② `containment/index.ts` 的 `CONTAINMENT_TEAMS`（兵种 id 手写名单）改成**兵种自己声明席位**（`UnitTypeDef` 加可选 `seat?: { key?: string; name?: string }`，`onUnitSpawned` 只读它开席，不再比对兵种 id 字符串）；③ `CONTAINMENT` 汇总补上 `items` 与 `terrainDefs` 从各模块合并（现在只有验收物） | `test:rules`：一只 `units: []` 的假收容物模块（临时挂、测规则用）能被 `CONTAINMENT` 收下；7 只旧收容物的席位行为不变 | ✅ **完成**（2026-12-21；`ContainmentModule` 形状 + `assembleContainment()` 统一拼 units/abilities/unitAi/marks/terrainDefs/items；`CONTAINMENT_MODULES` 成为收容物模块唯一清单；`UnitTypeDef.seat` 替换 `CONTAINMENT_TEAMS`，8 个收容物兵种各自声明（鸡人+卵同席 `@chicken-human`）；`containment/README.md` 补 4.1 无兵种写法。新增 3 条规则用例（`containment.test.ts` 58 项）。tsc 绿、`test:rules` 1672+38、`test:ui` 496+10+12、`npm run manual` 无 diff） |
 | **B. 地形型收容物（第 8 只）· 螺旋路** | **内容**：地形 `spiral-road`「螺旋路」——**数值照平原**（cost 1 / def 0 / height 0 / vision 0），只出 `terrainDefs` + `hooks`（`units: []`）。**异常效应**：地面单位在螺旋路上**逆时针走 1 格 → 单位高度 +1、顺时针走 1 格 → −1**；每在螺旋路上走满 **10 格**（各自计数，触发后清 0 重新数）→ 放出一只**未进场**的收容物（检索全部地图/规则里找不到的）+ 把**相邻随机一格**改成螺旋路（只排除越界与已是螺旋路，城/桥也照改）；路径上（含落脚格）出现非螺旋路 → 高度异常与计数清零。飞行单位不受影响。**设计细节看 §七** | tsc 绿、`test:rules` 绿、`test:ui` 绿、`npm run manual` 有 diff 且已提交；新用例：螺旋路能站/能走；逆时针走高度升、顺时针降（爬坡/射程/视线跟着变）；走满 10 格放出收容物 + 相邻改一格；离开清零；飞行单位不触发；核心无扩展时行为不变 | ✅ **完成**（2026-12-21 晚；核心 4 处：`unitHeightAdjust`/`unitHeightOf`（步耗爬坡+射程高差+视线三处读单位高度）、`onUnitStep`（`doMove` 的 `movePath` 逐格通知）、`onUnitEnteredFromOutside` 等 5 个外部纳入钩子 + `api.releaseIntoMatch`、`api.spawn(..., source?)`（缺省 internal）；收容包新增 `containment/spiral-road/`（`data.ts` / `geometry.ts` / `hooks.ts` / `release.ts` / `index.ts`），挂进 `CONTAINMENT_MODULES`；`mergeHooks` 补 `onUnitStep`（VOID）与 `unitHeightAdjust`（VALUE_FIELD）；`manualNotes` 补「## 螺旋路」；新 `scripts/tests/packs/spiral-road.test.ts` 7 项；`test:rules` 1679+38、`test:ui` 496+10+12、`lint:boards` 绿、`npm run manual` 已重生（收容册多螺旋路一条）。**注意**：开了收容包的局里"未进场清单"为空（所有收容物都在场 → 只剩"改相邻格"生效）——规则口径如此，要放东西需另有未进场的收容物候选） |
+| **B2. 地形型收容物（第二只）· 献祭池** | **内容**：地形 `sacrifice-pool`「献祭池」——地面单位与水上单位都能通行（`passage: 'both'`），只有**地面单位**踩上/路过即死；一片连续献祭池连续 3 回合没杀死单位 → 随机外扩 1 格；连续 9 回合没杀死单位 → 在池上生成「收割者」（数值对标邪龙王：move 2 / atk 40 / armor 8 / maxHp 190 / range 4 / vision 11）；收割者走过的地形变献祭池。另：**能力挂地形（路 2）**——`AbilityDef.mount:'terrain'` + `AbilityDef.terrainHooks` + `TerrainDef.abilities` + `terrain-ability.ts` 调用器；核心加地形级 `TerrainHooks.onRoundStart`（走完一圈调一次）。 | tsc 绿、`test:rules` 绿（+8 条献祭池用例）、`test:ui` 绿、`npm run manual` 已重生；新用例：踩池即死 / 飞行不受影响 / 路过也死 / 3 回合扩散 / 9 回合出收割者 / 收割者改地形且自己不死 / 死在池上清零 / 地形能力被调用 | ✅ **完成**（2026-12-22；核心：`AbilityDef.mount`+`terrainHooks`、`TerrainDef.abilities`、`TerrainHooks.onRoundStart`（+`TerrainHookCtx.unit` 可空）、`terrain-ability.ts`、`rules.ts` 在 doEndTurn 的 `wrapped` 处调地形能力；`containment/sacrifice-pool/`（data/abilities/hooks/ai/index）挂进 `CONTAINMENT_MODULES`；`manualNotes` 加「## 献祭池」；`test:rules` 1690+38、`test:ui` 496+10+12、`lint:boards` 绿、manual 已重生） |
+
 | **C. 物品型收容物（第 9 只）** | **内容**：（待作者整理）——只出 `items`（没有兵种）。物品 `owner` 写 `'containment'`；槽位/是否被动/可见性/掉落方式（`ItemDef` 现有字段）按设计填 | 开了收容包：在关卡里拿得到、进背包、能用/能放；对手视图按 `visible` 裁；规则书物品表自动列出；存档往返；有一条守规则的用例 | ⬜ **未完成** |
 | **D. 世界规则型收容物（第 10 只）** | **内容**：（待作者整理）——**只有这一类**进 `CONTAINMENT.subRules` 子条目（`id` 正式名，不带兵种）。配套补规则书两处空白：① 规则书渲染子条目的 `manualNotes`（`## 标题` + `<!-- unlock: -->` 同一套语法）；② `allManualTermGates` / `allManualUnitGates` 也要汇总子条目的 `manualUnlocks`（百科涂黑）；③ 开局面板"收容"卡按 R2 的父子勾选自动多出这颗子勾选 | 只开这一条子条目能进对局、整包开时它也在；`npm run manual` 能进册；百科能按解锁表涂黑；有一条守规则的用例 | ⬜ **未完成** |
 | **E. 能力型收容物（第 11 只）** | **内容**：（待作者整理）——只出 `abilities` + 钩子（没有兵种）。**挂给谁由这只能力自己定**（在它的 `hooks` 里挑目标，例如 `onMatchStart` / `onRuleEnabled` 时挂到某单位）；挂上去用现成的 `unit.extraAbilities`（后天能力，规则层各处查询都会合并；先例：不灭孽蜥"适应"、修真） | 开了收容包：某个单位被挂上这条能力，它因此有了这项超能力；关包/不开时不挂；对手视图按设计处理（第一只先当公开信息）；有一条守规则的用例 | ⬜ **未完成** |
@@ -238,3 +240,36 @@
 - 玩家 / AI 看到螺旋路 = **平原**（任何一方视角都不例外）；只有上帝关雾全图视角（`reveal === true`）才看到真身。
 - 实现：核心加一个 `ExpansionHooks.hideTerrain`（返回 `Terrain | undefined`，`playerView` 在 `reveal === false` 时对每个格问一遍；`mergeHooks` 登记为「先到先得」）；**记忆地形**（浓雾蔽野 `mem.tilesByBoard`）也走同一个钩子，记录成平原。
 - 真身 `tile.terrain` 不动：规则 / 移动 / 可见性 / AI 都照旧按螺旋路算；只是"看到的地形"改了。
+
+---
+
+## 八、B2 步 · 献祭池（第二只地形型收容物）+ 能力挂地形（2026-12-22）
+
+### 8.1 规则（作者 2026-12-22 定）
+
+1. 地形 `sacrifice-pool`「献祭池」：`passage: 'both'`（地面单位 + 水上单位都能通行）；其余照平原；
+   **只有地面单位**踩上/路过立刻死（水上、空中不受影响）；「路过」= 路径中间格也算（用 `onUnitStep` 逐格判）。
+2. 一片连续献祭池连续 3 回合没杀死单位 → 随机往 1 格扩散；连续 9 回合没杀死单位 → 在随机 1 格献祭池上
+   生成「收割者」；合并成一片时计数取较大者；**死在献祭池格上**（谁杀的都算）→ 这一片计数清零。
+3. 收割者走过的地形都变成献祭池。收割者自己免疫献祭池（否则它走一步就死，这条永远走不了第二步）。
+4. 收割者数值对标邪龙王基础值（`fantasy/packs.ts` 的 `evil-dragon-king`）：move 2 / atk 40 / armor 8 /
+   maxHp 190 / range 4 / vision 11；不要魔攻/魔抗/元素/技能。它是地面单位（不是飞行）。
+5. 地形效果的「每回合拍一次」用**地形级钩子** `TerrainHooks.onRoundStart`（作者走 A）：
+   每种正在用的地形调一次，**走完一圈（`s.round` 刚 +1）时调**，`unit` 传 `null`。
+
+### 8.2 能力挂地形（路 2，作者 2026-12-22 定）
+
+- `AbilityDef` 加 `mount?: 'unit' | 'terrain' | 'both'`（缺省 `'unit'`，旧能力一个不改）；
+- `AbilityDef` 加 `terrainHooks?: TerrainAbilityHooks`（`onEnter` / `onRoundStart` / `onUnitKilled`）——
+  `hooks` 是单位向的，不收地形钩子，所以另起一个字段；
+- `TerrainDef` 加 `abilities?: string[]`（写能力 id，和兵种 `abilities` 一个写法）；
+- `src/core/terrain-ability.ts`：地形调用器（只调 `mount` 是 `terrain`/`both` 的能力；
+  `onEnter` 在落脚处调、`onRoundStart` 在圈末调、`onUnitKilled` 接到 `onUnitKilled` 扩展钩子旁边）；
+- 献祭池的能力 `sacrifice-pool-harvest` 就挂在 `SACRIFICE_POOL_DEF.abilities` 上，
+  它用 `terrainHooks.onEnter` 杀人、`onRoundStart` 计数/扩散/出收割者、`onUnitKilled` 清零。
+- 收割者「走过改地形」没走能力钩子（能力钩子管不了改地形），走 `hooks.ts` 的 `onUnitStep`。
+
+### 8.3 验收
+
+`scripts/tests/packs/sacrifice-pool.test.ts` 8 条：踩池即死 / 飞行不受影响 / 路过也死 / 3 回合扩散 /
+9 回合出收割者 / 收割者改地形且自己不死 / 死在池上清零 / 地形能力被调用。

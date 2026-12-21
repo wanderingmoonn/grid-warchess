@@ -59,6 +59,7 @@ import {
   usesEvolutionTree,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainPassable, terrainNavigable, terrainRecordOf } from './terrain-defs.ts';
+import { runTerrainAbilityKilled, runTerrainEnter, runTerrainRoundStart } from './terrain-ability.ts';
 import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
@@ -5276,16 +5277,31 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
   //
   // 先告诉世界"谁死了、死时是什么"，再处理"死后变成了什么"。
   // 亡语属于后者——它是死亡之后发生的事，不该污染死亡这件事本身。
+  const killCtx: import('./expansions.ts').KillCtx = {
+    state: s,
+    victim,
+    killer,
+    killerOwner,
+    api: abilityApi,
+    // 清场入口：扩展在钩子里打死人之后必须调它（见 KillCtx.sweepDead）
+    sweepDead: () => sweepDead(s),
+  };
   for (const e of activeExpansions(s)) {
-    e.hooks.onUnitKilled?.({
-      state: s,
-      victim,
-      killer,
-      killerOwner,
-      api: abilityApi,
-      // 清场入口：扩展在钩子里打死人之后必须调它（见 KillCtx.sweepDead）
-      sweepDead: () => sweepDead(s),
-    });
+    e.hooks.onUnitKilled?.(killCtx);
+  }
+  /* 地形能力（2026-12-22）：有单位死了，扫一遍场上出现过、挂了能力的 terrains（少见的钩子，全扫可接受） */
+  {
+    const withAbilities = new Set<string>();
+    for (const b of boardIds(s)) {
+      const g = boardOf(s, b);
+      for (const t of g.tiles) {
+        if (!t) continue;
+        if ((terrainRecordOf(t.terrain).abilities ?? []).length > 0) withAbilities.add(t.terrain);
+      }
+    }
+    if (withAbilities.size > 0) {
+      runTerrainAbilityKilled(killCtx, withAbilities, (t) => terrainRecordOf(t).abilities ?? []);
+    }
   }
 
   // 3) 再执行亡语/转化（自爆、重生、分裂、灵体化）。
@@ -7605,12 +7621,16 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
     }
   }
 
-  /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` */
+  /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` + 它挂的地形能力（2026-12-22） */
   {
     const toTile = tileAtOn(s, boardIdOf(unit), x, y);
-    const enter = toTile ? terrainRecordOf(toTile.terrain).hooks?.onEnter : undefined;
-    if (enter && toTile) {
-      enter({ state: s, terrain: toTile.terrain, unit, api: abilityApi });
+    if (toTile) {
+      runTerrainEnter(
+        toTile.terrain,
+        { state: s, terrain: toTile.terrain, unit, api: abilityApi },
+        (t) => terrainRecordOf(t).abilities ?? [],
+        (t) => terrainRecordOf(t).hooks,
+      );
     }
   }
 
@@ -10640,6 +10660,7 @@ function doEndTurn(s: GameState): ActionResult {
   const prevIdx = order.indexOf(prevPlayer);
   const nextIdx = order.indexOf(nextPlayer);
   const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx;
+  const roundAdvanced = wrapped;
   s.round = (s.round ?? 0) + (wrapped ? 1 : 0);
   /*
    * 困难词条「产能过热」：**只在自己的回合开始时**降一次温（2026-12-15 晚改）。
@@ -10790,6 +10811,28 @@ function doEndTurn(s: GameState): ActionResult {
     const th = terrainRecordOf(tile.terrain).hooks?.onTurnStart;
     if (!th) continue;
     th({ state: s, terrain: tile.terrain, unit: u, player: nextPlayer, api: abilityApi });
+  }
+
+  /*
+   * 地形级的「回合开始」（2026-12-22 献祭池）：**每种正在用的地形调一次** `hooks.onRoundStart`，
+   * 不管有没有单位站上去，而且**只在走完一圈（`s.round` 才刚 +1）时调**——
+   * "连续 3 回合没杀人"按整圈算，不是每个玩家的回合都算（一回合 = 所有席位各走一次）。
+   * 走完一圈的那一刻在 `doEndTurn` 里有 `roundChanged` 传进来（见它的调用）。
+   */
+  if (roundAdvanced) {
+    const seenTerrains = new Set<string>();
+    for (const b of boardIds(s)) {
+      const g = boardOf(s, b);
+      for (const t of g.tiles) if (t) seenTerrains.add(t.terrain);
+    }
+    runTerrainRoundStart(
+      s,
+      seenTerrains,
+      nextPlayer,
+      abilityApi,
+      (t) => terrainRecordOf(t).abilities ?? [],
+      (t) => terrainRecordOf(t).hooks,
+    );
   }
 
   // 地上的东西也在"回合开始"这一刻结算（火场、毒雾、自爆引信……）。

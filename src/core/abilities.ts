@@ -29,6 +29,7 @@
 
 import { ARMOR_STAGE, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityHooks } from './ability-hooks.ts';
+import type { TerrainAbilityHooks } from './terrain-ability.ts';
 import type { UnitTypeDef } from './types.ts';
 
 export type AbilityGroup = 'attack' | 'defense' | 'move' | 'support';
@@ -42,6 +43,29 @@ export interface AbilityDef {
   aiValue?: { bonus: number; tempoTilt?: number };
   /** 引擎在哪些时机问它。没有钩子的能力只是个标签（留给将来的机制用） */
   hooks?: AbilityHooks;
+  /**
+   * **地形钩子**（2026-12-22 R4 / B 步：能力挂地形，路 2）。
+   *
+   * `hooks` 是单位向的（入参 `HookCtx{self, foe…}`）——地形的效果不是"某个单位的技能"，
+   * 所以另起一个字段，由地形调用器（`terrain-ability.ts`）在地形时机调：
+   * `onEnter` / `onRoundStart` / `onUnitKilled`（入参是 `TerrainHookCtx` / `KillCtx`）。
+   *
+   * 只有 `mount: 'terrain' | 'both'` 的能力才会被地形调用器调；缺省 `'unit'` 的不调。
+   * 旧能力一个不写，行为不变。
+   */
+  terrainHooks?: TerrainAbilityHooks;
+  /**
+   * 这条能力挂在**谁**身上（2026-12-22 R4 / B 步：能力挂地形）。
+   *
+   *   · `'unit'`（缺省，不写就是它）—— 走兵种的 `abilities` 数组，钩子入参是单位；
+   *   · `'terrain'` —— 不走兵种，走 `TerrainDef.abilities`；由地形调用器
+   *     （`terrain-ability.ts`）把「地形上下文」喂给能力，只认地形能理解的钩子子集
+   *     （`onEnter` / `onRoundStart` / `onUnitKilled`）——别的单位向钩子不会对它调；
+   *   · `'both'` —— 两边都能挂。
+   *
+   * 旧能力全都不写这个字段，语义 = `'unit'`，行为一个字节不变。
+   */
+  mount?: 'unit' | 'terrain' | 'both';
   /**
    * 「信息深度」（2026-12-19 用户定的概念）：越深，在世界观里越靠近根源——两条能力
    * 对同一件事给出相反结论时，深度大的那条优先。**本体和其它扩展不填 = 默认 0**；

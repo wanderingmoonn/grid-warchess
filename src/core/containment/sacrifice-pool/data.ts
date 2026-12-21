@@ -1,0 +1,83 @@
+/**
+ * 第 9 只收容物「献祭池」的常量与地形定义（2026-12-22 R4 / B 步）。
+ *
+ * 地形型收容物（`units: []`）：一块地形 + 一条异常效应 + 一个地形能力（`sacrifice-pool:harvest`）
+ * 挂在地形上（2026-12-22 路 2「能力挂地形」）。
+ *
+ * 规则（作者 2026-12-22）：
+ *   · 地面单位和水下/水上单位都能通行（`passage: 'both'`）；只有**地面单位**踩到/路过死亡，
+ *     水上、空中不受影响；
+ *   · 一片连续献祭池连续 3 回合没杀死单位 → 随机往外扩散 1 格；
+ *   · 连续 9 回合没杀死单位 → 在随机 1 格献祭池上生成「收割者」；
+ *   · 收割者走过的地形变成献祭池。
+ */
+import type { TerrainDef } from '../../terrain-defs.ts';
+import type { UnitTypeDef } from '../../types.ts';
+import { CONTAINMENT_ID } from '../constants.ts';
+
+/** 地形 id */
+export const SACRIFICE_POOL = 'sacrifice-pool';
+
+/** 地形能力 id：挂在献祭池地形上的「献祭」能力（走过即死 / 数回合扩散 / 出收割者） */
+export const SACRIFICE_POOL_ABILITY = 'sacrifice-pool-harvest';
+
+/** 「收割者」兵种 id */
+export const REAPER = 'reaper';
+/** 「收割者」走过的地形：能力 id（挂在兵种 abilities 上，经单位钩子改地形）——见 hooks.ts 的说明 */
+export const REAPER_TRAIL_ABILITY = 'reaper-trail';
+
+/** 连续多少回合没杀人 → 扩散 1 格 */
+export const SACRIFICE_EXPAND_AFTER = 3;
+/** 连续多少回合没杀人 → 生成收割者 */
+export const SACRIFICE_REAPER_AFTER = 9;
+
+/** 格子沙盒：这一片献祭池连续几回合没杀人（存在片的代表格上，见 hooks.ts） */
+export const SACRIFICE_IDLE_KEY = 'sacrifice:idle';
+
+/** 献祭池的地形定义：能走（地面+水上都能站），其余数值照平原（作者没说就照平原） */
+export const SACRIFICE_POOL_DEF: TerrainDef = {
+  id: SACRIFICE_POOL,
+  name: '献祭池',
+  cost: 1,
+  def: 0,
+  height: 0,
+  vision: 0,
+  char: 'Z',
+  note: '地面单位踩上/路过即死；连续几回合没杀死单位会扩散，并最终诞生「收割者」。',
+  boards: ['earth'],
+  owner: CONTAINMENT_ID,
+  surface: true,
+  passage: 'both',
+  /* 行为写在挂上来的地形能力里（路 2：`AbilityDef` 写 mount:'terrain' + `TerrainDef.abilities`） */
+  abilities: [SACRIFICE_POOL_ABILITY],
+};
+
+/**
+ * 「收割者」的兵种定义：**纯数值怪**（对标奇想包邪龙王的基础数值；魔攻/魔抗/元素这些核心引擎
+ * 没有的属性和技能不要），只多一条「走过的地形变成献祭池」的能力（`REAPER_TRAIL_ABILITY`，
+ * 见 hooks.ts 的 `onUnitStep` —— 不走能力钩子，因为它是"改地形"不是"改数值"）。
+ *
+ * 邪龙王基础数值（`src/core/fantasy/packs.ts`）：cost 700 / move 2 / atk 40 / armor 8 /
+ * maxHp 190 / range 4 / vision 11。收割者**不是**飞行单位（它要走地面把走过的地方变池子）。
+ */
+export const REAPER_DEF: UnitTypeDef = {
+  id: REAPER,
+  name: '收割者',
+  short: '割',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: 2,
+  atk: 40,
+  armor: 8,
+  maxHp: 190,
+  range: 4,
+  burst: 1,
+  splash: 0,
+  vision: 11,
+  summonedOnly: true,
+  aiAutonomy: 1,
+  aiProfile: 'reaper-stalk',
+  seat: {},
+  traits: { 'containment:anomaly': 'sacrifice-pool' },
+};

@@ -97,9 +97,9 @@ export interface TerrainHookCtx {
   state: GameState;
   /** 钩子所属的地形（这条钩子挂在哪一种地形上） */
   terrain: Terrain;
-  /** 触发它的单位 */
-  unit: Unit;
-  /** 当前玩家（`onTurnStart` 时才有） */
+  /** 触发它的单位（`onRoundStart` 没有触发单位，留 `null`） */
+  unit: Unit | null;
+  /** 当前玩家（`onTurnStart` / `onRoundStart` 时才有） */
   player?: PlayerId;
   /** 跟扩展钩子同一套能力接口（伤害、日志、查表都在里面） */
   api: AbilityApi;
@@ -110,6 +110,16 @@ export interface TerrainHooks {
   onEnter?(c: TerrainHookCtx): void;
   onTurnStart?(c: TerrainHookCtx): void;
   onLeave?(c: TerrainHookCtx): void;
+  /**
+   * 地形级的「回合开始」（2026-12-22 献祭池）：**每回合轮到下一个玩家时调一次**，
+   * 不管有没有单位站在上面——和 `onTurnStart`（站在这格上的那个单位自己的回合）不同。
+   *
+   * 用在地形要"自己按回合拍一次"的地方（献祭池：连续几回合没杀人就扩散 / 出收割者）。
+   * 调的时候 `unit` 为 `null`。**每种正在用的地形调一次**（不是每格一次）——
+   * 钩子自己扫全图算账（地形效果是"一片一片"的，不是"一格一格"的）。
+   * 和 `onTurnStart` 同一拍：在扩展的 `onTurnStart` 之后、留痕结算之前。
+   */
+  onRoundStart?(c: TerrainHookCtx): void;
 }
 
 export interface TerrainDef {
@@ -185,6 +195,15 @@ export interface TerrainDef {
    * 第一个用户：修真包的「阴影乱流」每回合掉血。
    */
   hooks?: TerrainHooks;
+  /**
+   * **挂在这块地形上的能力 id**（2026-12-22 R4 / B 步：能力也能挂地形）。
+   *
+   * 和兵种的 `abilities` 一个写法：写能力 id，由 `terrain-ability.ts` 的调用器
+   * 在对应时机把「地形上下文」喂给能力（只认能力里地形能理解的钩子：
+   * `onEnter` / `onRoundStart` / `onUnitKilled`）。
+   * 能力定义里要写 `mount: 'terrain'`（或 `'both'`）——只写 `'unit'` 的能力不会跑。
+   */
+  abilities?: string[];
 }
 
 /** 一部分地形的定义（核心自己那 12 种） */
