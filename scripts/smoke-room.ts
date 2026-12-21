@@ -216,6 +216,12 @@ try {
   const distant = { ...front, id: 'c-distant', x: 13, y: 1 };
   townMatch.cities = [home, front, distant];
   townMatch.units = [{ ...a, id: 'attacker', type: 'militia', x: 6, y: 7, moved: false, acted: false }];
+  /*
+   * 2026-12-21：默认胜负现在看「敌对方有没有兵 + 城」。这局 fixture 里 B 原本没有兵，
+   * 打一下城就会当场判 A 胜 → 这一击变成「分胜负的那一手」，`canUndo` 仍是可逆判断，
+   * 但为免这条联机撤回用例被胜负规则误伤，给 B 补一个原地不动的兵（不影响视野/撤回断言）。
+   */
+  townMatch.units.push({ ...b, id: 'c-bystander', type: 'militia', x: 13, y: 3, moved: true, acted: true });
   townMatch.tiles = townMatch.tiles.map(() => ({ terrain: 'plain', cityId: null }));
   for (const place of townMatch.cities) {
     for (let dy = 0; dy < place.size; dy++) {
@@ -251,6 +257,12 @@ try {
     token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: front.id, x: 7, y: 7 },
   });
   assert.ok((siegeResult.state.cities.find((c) => c.id === front.id)?.hp ?? 100) < 100);
+  /*
+   * 2026-12-21：这局 fixture 里 B 只有三座城且被拆得只剩两座，按新胜负规则，
+   * 一击打破「B 还有运营中的城」就可能当场判 A 胜；但这一击本身仍是可逆的
+   * （没结束本回合、动作不是不可逆），`canUndo` 只看可逆性、不看有没有分胜负——
+   * 所以这里仍应为 true，撤回一步照样回到打之前。
+   */
   assert.equal(siegeResult.canUndo, true);
   const savedTown = JSON.parse(readFileSync(townFile, 'utf8')) as { state: StoredGameState; undo: StoredGameState };
   assert.ok((savedTown.state.pieces.find((piece) => piece.id === front.id)?.hp ?? 100) < 100);
@@ -339,6 +351,25 @@ try {
   const undone = await post<RoomSnapshot>(openRoom + '/undo', { token: tokenA, revision: moved.revision });
   assert.deepEqual(undone.state.units.find((unit) => unit.id === mover.id), mover);
   assert.equal(undone.canUndo, false);
+
+  // 2026-12-21 用户：**带雾房间走一步（新看见格子）之后也能撤回**——
+  // 不能再用“视野有没有变化”来禁止撤回（曾用 hasNewSight，已删，别加回来）。
+  // 找一个在雾里的兵，走一步让它进入之前黑的格子。
+  const fogRoom = await post<Opened>('/rooms', { mode: 'standard', token: tokenA });
+  const fogRoute = '/rooms/' + fogRoom.snapshot.code;
+  await post(fogRoute + '/claim', { seat: 'B', token: tokenB });
+  const fogNow = (await post<RoomSnapshot>(fogRoute + '/snapshot', { token: tokenA })).state;
+  assert.equal(fogNow.fog, true, '标准联机局默认带雾');
+  const fogMover = fogNow.units.find((unit) => unit.owner === 'A' && reachableTiles(fogNow, unit).size > 0)!;
+  assert.ok(fogMover, 'A 应有一个能走的兵');
+  const fogTarget = [...reachableTiles(fogNow, fogMover).keys()][0]!;
+  const fogMove = await post<RoomSnapshot>(fogRoute + '/action', {
+    token: tokenA, revision: fogRoom.snapshot.revision,
+    action: { type: 'MOVE', unitId: fogMover.id, x: fogTarget % fogNow.w, y: Math.floor(fogTarget / fogNow.w) },
+  });
+  assert.equal(fogMove.canUndo, true, '带雾局走一步后仍应能撤回（不因视野变化变灰）');
+  const fogUndo = await post<RoomSnapshot>(fogRoute + '/undo', { token: tokenA, revision: fogMove.revision });
+  assert.deepEqual(fogUndo.state.units.find((unit) => unit.id === fogMover.id), fogMover, '撤回回到原位');
 
   const botFixture = createMatch({
     ...DEFAULT_CONFIG, size: 12, aiOpponent: true, aiAlly: false, aiSeats: ['B'], aiLevel: 'basic',

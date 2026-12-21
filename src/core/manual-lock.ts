@@ -40,6 +40,8 @@
  * 那段解析在 `build-manual.ts` 的 `takeMark`。这里 `notes` 字段保留兼容但已不使用。
  */
 
+import { EXPANSIONS } from './expansions.ts';
+
 /** 一条内容的解锁条件：通关其中**全部**关卡后才显示。空数组 = 永远锁着。 */
 export type ManualGate = readonly string[];
 
@@ -84,6 +86,30 @@ export interface ManualUnlocks {
    * 词条键就是正文里 `ref()` 用的那个键（`ab-statue-gaze` / `splash` …）。
    */
   terms?: Readonly<Record<string, ManualGate>>;
+}
+
+/**
+ * 全套解锁表里「词条」这一类的汇总（2026-12-21：百科也要按同一张表涂黑）。
+ * 词条键就是 `ab-<能力 id>`（见 CONTAINMENT_TERM_GATES 的注释）。
+ * 哪个包有锁就并进来——核心只认「键 → 条件」，不认识收容物。
+ */
+export function allManualTermGates(): Readonly<Record<string, ManualGate>> {
+  const out: Record<string, ManualGate> = {};
+  for (const e of EXPANSIONS) {
+    const t = e.manualUnlocks?.terms;
+    if (t) Object.assign(out, t);
+  }
+  return out;
+}
+
+/** 兵种 id → 列的解锁表（汇总，规则书用自己册子的那份，百科用这份）。 */
+export function allManualUnitGates(): Readonly<Record<string, Readonly<Record<string, ManualGate>>>> {
+  const out: Record<string, Readonly<Record<string, ManualGate>>> = {};
+  for (const e of EXPANSIONS) {
+    const u = e.manualUnlocks?.units;
+    if (u) Object.assign(out, u);
+  }
+  return out;
 }
 
 /** 黑块占位的 HTML（页面里按空进度出）。文字只用作屏幕阅读器的说明，不泄密。 */

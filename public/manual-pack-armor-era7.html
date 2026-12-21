@@ -97,6 +97,14 @@
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
   .pack-diagram {
     margin: 10px 0 18px; padding: 10px 6px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -449,8 +457,8 @@
     
     <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
-    <a href="#pack-mods">3. 装备表</a>
-    <a href="#pack-terms">4. 机制词条</a>
+    <a href="#pack-mods">3. 装备表</a><a href="#pack-items">4. 物品表</a>
+    <a href="#pack-terms">5. 机制词条</a>
   
   </nav>
 
@@ -828,9 +836,209 @@
       <p class="era-meta">设备（9 件）要用掉装配坞当回合的
         "整备"名额，效果走地图上的落点选择，不在装配的那一刻结算。</p>
     </section>
+    <section id="pack-items">
+      <h2><span class="sec-num">04</span>物品表</h2>
+      <p>这个扩展带来的物品（定义写在 `Expansion.items` 里，和面板同源）。</p>
+      
+      <h4>装备类（38 件）</h4>
+      <table class="item-table">
+        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <tbody><tr data-item="autocannon">
+      <td class="name">速射炮</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 10 · 190 金</td>
+    </tr><tr data-item="antitank">
+      <td class="name">反装甲炮</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 14 · 240 金</td>
+    </tr><tr data-item="flamer">
+      <td class="name">火焰喷射器</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 12 · 170 金</td>
+    </tr><tr data-item="twin">
+      <td class="name">双联装炮塔</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 14 · 280 金</td>
+    </tr><tr data-item="chainsaw">
+      <td class="name">链锯臂</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 6 · 140 金</td>
+    </tr><tr data-item="coax">
+      <td class="name">同轴机枪</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 4 · 90 金</td>
+    </tr><tr data-item="grenade">
+      <td class="name">榴弹发射器</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 6 · 170 金</td>
+    </tr><tr data-item="flak">
+      <td class="name">防空炮</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 8 · 200 金</td>
+    </tr><tr data-item="dozer">
+      <td class="name">破障铲</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 4 · 80 金</td>
+    </tr><tr data-item="maghammer">
+      <td class="name">磁力锤</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 8 · 160 金</td>
+    </tr><tr data-item="composite">
+      <td class="name">复合装甲板</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（plate）· 耗能 0 · 160 金</td>
+    </tr><tr data-item="reactive">
+      <td class="name">反应装甲</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">受到的远程伤害 −15</td>
+    </tr><tr data-item="lightframe">
+      <td class="name">轻量化骨架</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（plate）· 耗能 0 · 140 金</td>
+    </tr><tr data-item="skirts">
+      <td class="name">防爆裙板</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">免疫溅射</td>
+    </tr><tr data-item="tracks">
+      <td class="name">全地形履带</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（plate）· 耗能 4 · 200 金</td>
+    </tr><tr data-item="radar">
+      <td class="name">战场雷达</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 4 · 120 金</td>
+    </tr><tr data-item="shieldgen">
+      <td class="name">护盾发生器</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 8 · 280 金</td>
+    </tr><tr data-item="jammer">
+      <td class="name">电子压制</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">相邻敌军叠 1 层减速</td>
+    </tr><tr data-item="gyro">
+      <td class="name">陀螺稳定器</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 6 · 260 金</td>
+    </tr><tr data-item="booster">
+      <td class="name">突进推进器</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 6 · 220 金</td>
+    </tr><tr data-item="dronebay">
+      <td class="name">无人机母舱</td>
+      <td>系统</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（system）· 耗能 8 · 320 金</td>
+    </tr><tr data-item="smoke">
+      <td class="name">烟幕发生器</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">身下周及相邻格布烟幕，站里面的己方单位受远程伤害 −30%，两个自己回合后散去</td>
+    </tr><tr data-item="servicerig">
+      <td class="name">整备臂</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">给相邻友军 +40 额外生命（一次性，打光不回来）</td>
+    </tr><tr data-item="miner">
+      <td class="name">布雷器</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">在相邻空格布 2 枚地雷（敌方踩上炸 40，自己人不炸）</td>
+    </tr><tr data-item="grapnel">
+      <td class="name">弹射钩索</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">瞬移到 3 格内的空地，当回合不能再移动</td>
+    </tr><tr data-item="swarmpod">
+      <td class="name">蜂群弹射器</td>
+      <td>设备</td>
+      <td>被动生效</td>
+      <td class="traits">一次放出 2 架蜂群无人机（全场上限 2 架）</td>
+    </tr><tr data-item="railgun">
+      <td class="name">轨道炮</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 20 · 420 金</td>
+    </tr><tr data-item="plasmacannon">
+      <td class="name">等离子加农</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 16 · 380 金</td>
+    </tr><tr data-item="laserarray">
+      <td class="name">激光阵列</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 14 · 340 金</td>
+    </tr><tr data-item="empcannon">
+      <td class="name">电磁脉冲炮</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 12 · 300 金</td>
+    </tr><tr data-item="plasmaedge">
+      <td class="name">等离子刃</td>
+      <td>主武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（main）· 耗能 18 · 380 金</td>
+    </tr><tr data-item="micromissile">
+      <td class="name">微型导弹巢</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 8 · 260 金</td>
+    </tr><tr data-item="ciws">
+      <td class="name">近防激光</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 6 · 200 金</td>
+    </tr><tr data-item="slowmissile">
+      <td class="name">缓速弹发射器</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 6 · 220 金</td>
+    </tr><tr data-item="gravityhammer">
+      <td class="name">重力锤</td>
+      <td>副武器</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（sub）· 耗能 12 · 280 金</td>
+    </tr><tr data-item="structlayer">
+      <td class="name">结构强化层</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（plate）· 耗能 6 · 300 金</td>
+    </tr><tr data-item="phasearmor">
+      <td class="name">相位装甲</td>
+      <td>装甲板</td>
+      <td>被动生效</td>
+      <td class="traits">装甲模块（plate）· 耗能 10 · 360 金</td>
+    </tr><tr data-item="reactive_frame">
+      <td class="name">外骨骼反应框架</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+20(+40%) · 血+70(+45%) · 甲+20(+40%) · 血+70(+45%)</td>
+    </tr></tbody>
+      </table>
+    </section>
 
     <section id="pack-terms">
-      <h2><span class="sec-num">04</span>机制词条</h2>
+      <h2><span class="sec-num">05</span>机制词条</h2>
       <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-builds-armor-engineer">可建造 · 工程机组</dt><dd>可建造：装配坞、燃煤电站（共 2 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-slots">插槽</dt><dd>装甲素体身上能装模块的位置，按类型分别计数：主 / 副 / 甲 / 统 / 设。 <span class="more">每一类各数各的：主槽只吃主武器，装甲板只能进甲槽，装满了这一类就再塞不进去。
       素体的攻/血/甲是<b>空壳</b>的底子，真正打仗的数字全看装了什么——所以看一台装甲先看插槽，再看其它列。
       想装满一台要先盖装配坞（贴身穿好才能装配），每装一件这台当回合就不能再动了。</span></dd><dt id="t-power">供电</dt><dd>电站给己方装甲提供的电能额度；每台素体和每件模块都在吃它。 <span class="more">电不存库存，&quot;产能 − 需求&quot;每回合现算；需求超过产能时，从<b>最后装上去的那件</b>开始断电，

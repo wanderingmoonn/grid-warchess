@@ -188,8 +188,8 @@ export function settingsHtml(o: SettingsOptions): string {
         <div class="set-actions">
           ${
             o.replay
-              ? '<span class="set-hint">退出复盘后可导出对局。</span>'
-              : '<button class="btn btn-sm" data-act="export">导出对局</button>'
+              ? '<span class="set-hint">退出复盘后可打开存档槽。</span>'
+              : '<button class="btn btn-sm" data-act="save-slots" title="0 号自动存档 + 1~6 号手动槽：继续、存入、导出到剪贴板、导入">存档槽</button>'
           }
           ${o.exam && !o.replay ? '<button class="btn btn-sm" data-act="export-actions">导出动作</button>' : ''}
           <button class="btn btn-sm" data-act="new-match">新对局</button>

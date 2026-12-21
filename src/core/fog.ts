@@ -22,6 +22,7 @@ import { cityTiles, isHiddenFrom, visibleTilesOn, visionOf } from './rules.ts';
 import { isAirborneUnit } from './height-terrain.ts';
 import { terrainBlocksSight } from './sight.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain, Unit } from './types.ts';
+import { itemDefIn } from './items.ts';
 
 export interface PlayerView {
   /** 可以直接喂给界面的状态：敌方单位已经被裁掉 */
@@ -101,6 +102,34 @@ function allTilesOn(s: GameState, id: BoardId): Set<number> {
  * @param reveal 全图视角：双 AI 观战、复盘、调试平衡时用。
  *               它只影响"给谁看"，不影响任何规则计算。
  */
+/**
+ * **别人**单位背包里的物品，逐件按 `ItemDef.visible` 裁。
+ *   · `always`  → 留（对手看得见这件装备）
+ *   · `never`   → 抹（丹药这种"底牌"）
+ *   · `whenActive` → 只在 `on === true` 时留
+ * 再问扩展的 `redactItem`（目前没人用，留给扩展追加）。
+ */
+function redactItems(
+  s: GameState,
+  u: Unit,
+  viewer: PlayerId,
+  exps: { hooks: { redactItem?: (c: { state: GameState; unit: Unit; viewer: PlayerId; item: { id: string; slot: string; uid: string } }) => boolean } }[],
+): void {
+  if (!Array.isArray(u.items) || u.items.length === 0) return;
+  const kept = u.items.filter((it) => {
+    const def = itemDefIn(s, it.id);
+    if (!def) return false;
+    if (def.visible === 'never') return false;
+    if (def.visible === 'whenActive' && it.on !== true) return false;
+    for (const e of exps) {
+      if (e.hooks.redactItem?.({ state: s, unit: u, viewer, item: { id: it.id, slot: it.slot, uid: it.uid } })) return false;
+    }
+    return true;
+  });
+  if (kept.length === 0) delete u.items;
+  else u.items = kept;
+}
+
 export function playerView(
   s: GameState,
   p: PlayerId,
@@ -178,7 +207,10 @@ export function playerView(
   const visible = visibleByBoard[EARTH] ?? [];
   const earthSet = visibleSets[EARTH] ?? new Set<number>();
 
-  const cloned = migrateRuins(migrateBridges(structuredClone(s)));
+  /* `state.itemTable` 里是带 `onUse` 函数的定义（不是存档数据，是缓存）；
+   * `structuredClone` 遇到函数会抛 —— 克隆前把它摘掉（物品实例本身还在 `Unit.items`，不受影响）。 */
+  const cloneSrc = 'itemTable' in s ? (({ itemTable: _drop, ...rest }) => rest as GameState)(s) : s;
+  const cloned = migrateRuins(migrateBridges(structuredClone(cloneSrc)));
 
   /*
    * 隐藏信息：有些"底牌"和视野无关，是设计上就不给对面看的。
@@ -194,6 +226,9 @@ export function playerView(
     for (const u of cloned.units) {
       if (u.owner === p) continue;
       for (const e of exps) e.hooks.redactUnit?.({ state: s, unit: u, viewer: p });
+      /* `Unit.items` 逐件按 `ItemDef.visible` 裁（always 留 / never 抹 / whenActive 只看 on）；
+       * 再问一遍扩展的 `redactItem`（追加）。修真丹药是 `visible:'never'` → 整件抹掉。 */
+      redactItems(s, u, p, exps);
     }
   }
 

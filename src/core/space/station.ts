@@ -17,6 +17,7 @@
  *    于是"多盖井"和"多建站"是同一条投资曲线上的两段，而不是两个独立系统。
  */
 
+import { terrainPassable } from '../terrain-defs.ts';
 import type {
   Board,
   BoardId,
@@ -33,7 +34,7 @@ import type {
 import { boardIdOf, boardOf, boardName, EARTH, idxOn, setBoardTile } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { footprintOf } from '../query.ts';
-import { passable } from '../config.ts';
+
 import { addSkillPart } from '../skill-decl.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
@@ -2056,7 +2057,7 @@ function freeDeckBeside(s: GameState, port: Unit): { x: number; y: number } | nu
     if (!tile) continue;
     if (tile.terrain !== 'deck') {
       // 不是甲板：那就在星球上，按"能站"判（城格可以进，那是走进去）
-      if (!passable(tile.terrain) || tile.terrain === 'void') continue;
+      if (!terrainPassable(tile.terrain) || tile.terrain === 'void') continue;
     }
     if (unitOnCell(s, board, x, y)) continue;
     return { x, y };
@@ -2865,7 +2866,7 @@ export function spilloverCells(
     if (!tile) return false;
     const t = tile.terrain;
     if (t === 'city' || tile.cityId) return false;
-    if (!passable(t) || t === 'void') return false;
+    if (!terrainPassable(t) || t === 'void') return false;
     return !coveredOn(s, board, x, y);
   };
 

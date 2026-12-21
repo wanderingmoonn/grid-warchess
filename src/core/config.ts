@@ -164,29 +164,13 @@ export const CITY = {  /** 边长：占 size × size 个格子 */
   fortifiedRebuildHpRatio: 0.5,
 };
 
-/**
- * 不可通行的地形：水、高山、火山。
- * 不能进入、不能建造、不能驻军；高山和火山是纯粹的"天险"，水还额外提供临水收益。
- * 熔岩不在其中——它是"能过，但一步顶三步"，用来给机动判死刑而不是直接堵死。
+/*
+ * 2026-12-20（R1 / B 步）：`passable()` / `navigable()` 两个函数**已删**——
+ * 它们写死地形名（`t !== 'water' && t !== 'deep' && t !== 'mountain'`），
+ * 加一种地形就得回来改核心。现在「谁能过」由**地形自己回答**：
+ * 见 `terrain-defs.ts` 的 `terrainPassable(t)` / `terrainNavigable(t)`（读 `TerrainDef.passage`）。
+ * 兵种的例外（飞行掠水、穿墙、两栖、走虚空）仍在 `rules.ts` 的 `terrainWalkable` 那层判。
  */
-export function passable(t: Terrain): boolean {
-  return t !== 'water' && t !== 'deep' && t !== 'mountain';
-}
-
-/**
- * 船能不能待在这一格。
- *
- * 四种水面：水域（water）、深水（deep）、桥面（bridge）、浅滩（shallow）。
- * 浅滩是**双方共用**的口子——陆军涉水、水军也能贴着它滑过去，
- * 它存在的意义之一就是给水军一条抄近路：不用绕整片海，直接从浅滩挤过去。
- * （所以"船搁底进不了浅流"是错的，别再把浅流当成只有陆军能走的地形。）
- *
- * 浅滩只有在开了「地形高差」的对局里才会出现在地图上，
- * 所以这条判断对本体对局没有任何影响。
- */
-export function navigable(t: Terrain): boolean {
-  return t === 'water' || t === 'deep' || t === 'bridge' || t === 'shallow';
-}
 
 export interface EraDef {
   level: number;

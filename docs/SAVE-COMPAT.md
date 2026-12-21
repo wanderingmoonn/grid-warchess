@@ -44,7 +44,7 @@
 现在的链：
 
 ```
-v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10]→ v10 ─[M11]→ v11 ─[M12]→ v12 ─[M13]→ v13 ─[M14]→ v14（CURRENT_VERSION）
+v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10]→ v10 ─[M11]→ v11 ─[M12]→ v12 ─[M13]→ v13 ─[M14]→ v14 ─[M15]→ v15 ─[M16]→ v16 ─[M17]→ v17 ─[M18]→ v18（CURRENT_VERSION）
 ```
 
 | 级 | 干什么 |
@@ -55,6 +55,10 @@ v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10
 | M12 | 单位身上的魔法运行时字段搬进 `custom`（`magicAtkBonus`/`magicResBonus`/`element`，2026-12-05） |
 | **M13** | 上帝模式能力拆进 `config.god`：老档 `godMode:true` → 补默认能力组（2026-12-14，G2） |
 | **M14** | 困难词条「产能爬坡/产能过热」的累计表：老存档 `levelState.challengeCost` 缺 → 补空表（2026-12-15） |
+| **M15** | 回合计数：补 `round`（第几轮）与 `seatTurn`（每个席位自己的第几手）（2026-12-18，席位与回合流转重构） |
+| **M16** | 装甲/弹药的运行时字段搬进 `custom`：`modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn → custom.armor.*`、`ammoLeft → custom.ammoPlus.left`（2026-12-20，R3 物品层 A 步清污染；`pieces` 形状的存档在 `finishDecode` 里搬） |
+| **M17** | 丹药搬进 `Unit.items`：`custom.pills`（种类→颗数）→ `slot:'pill'` 的一件一颗实例（uid 由 `nextItemSeq` 发）；`pieces` 形状在 `finishDecode` 里搬（2026-12-20，R3 物品层 E 步） |
+| **M18** | 装备搬进 `Unit.items`：`#g:` 派生兵种 id（`militia~R1#g:sword+leather`）拆回基础兵种（保留 `~R1`/`~L2` 前缀）+ `slot:'gear'` 的物品实例；`pieces` 形状在 `finishDecode` 里搬（2026-12-21，R3 物品层 H 步） |
 
 - `MIN_READABLE_VERSION = 4`：比它老的直接拒绝。定在 4 而不是 1，是因为 v4 之前
   连 `pieces` 这个形状都没有，**没有真档能验证**，硬猜一个迁移等于埋一个静默错。
@@ -84,6 +88,12 @@ v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10
 ---
 
 ## 三、四个入口，一个收口
+
+> **2026-12-21 存档槽**：对局本身还是 `GameState`（形状没变，`version` 仍是 18），
+> 只是存放位置从一条 `warchess:match:v1` 变成 0 号自动存档 + 1~6 号手动槽
+> （`warchess:match:v1:slot:N`，见 `storage/save-slots.ts`）。旧单槽在启动时由
+> `migrateLegacySlots` 整份搬进槽 1（增量、相机一起搬，旧键清掉），读档仍走
+> `readMatchRecord` → `decodeGameState`，不在 `save-migrate.ts` 的版本链里。
 
 ```
 本地存档   storage/match-record.ts:readMatchRecord   ┐

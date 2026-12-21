@@ -37,6 +37,13 @@ import { activeExpansions } from '../expansions.ts';
 import type { TrueDamageAddCtx } from '../expansions.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
 
+/** 弹药余量（`Unit.custom.ammoPlus.left`；没写过 = 满的）。从 `Unit.ammoLeft` 搬来 */
+function ammoLeftIn(u: { custom?: Record<string, unknown> }, max: number): number {
+  const v = (u.custom?.['ammoPlus'] as { left?: number } | undefined)?.left;
+  return typeof v === 'number' ? Math.max(0, v) : max;
+}
+
+
 /** 这个文件需要的最小上下文：和一个伤害钩子拿到的差不多 */
 export interface MagicCalcCtx {
   state: GameState;
@@ -92,7 +99,7 @@ export function magicResOfUnit(s: GameState, u: Unit, utype: (s: GameState, id: 
 export function magicSegmentOf(c: MagicCalcCtx): number {
   const def = c.api.utype(c.state, c.attacker.type);
   // 弹药打光就没有魔法了（和核心 `magicSegment` 第一条一致）
-  if (typeof def.ammo === 'number' && (c.attacker.ammoLeft ?? def.ammo) <= 0) return 0;
+  if (typeof def.ammo === 'number' && ammoLeftIn(c.attacker, def.ammo) <= 0) return 0;
 
   const magic = magicAtkOfUnit(c.state, c.attacker, c.api.utype);
   if (magic <= 0) return 0;
@@ -367,7 +374,7 @@ export function magicOf(
 
   /* 弹药打光就没有魔法了 */
   const atkDef = api.utype(s, attacker.type);
-  if (typeof atkDef.ammo === 'number' && (attacker.ammoLeft ?? atkDef.ammo) <= 0) return 0;
+  if (typeof atkDef.ammo === 'number' && ammoLeftIn(attacker, atkDef.ammo) <= 0) return 0;
 
   const magicAtk = magicAtkOfUnit(s, attacker, api.utype);
   if (magicAtk <= 0) return 0;

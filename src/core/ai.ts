@@ -1,5 +1,5 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
-import { terrainDefOf } from './terrain-defs.ts';
+import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
@@ -23,7 +23,7 @@ import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 
 import { hasAbility } from './abilities.ts';
 import { enterMemoScope, exitMemoScope, memoByState, memoTable } from './memo.ts';
-import { CONFIG, ORDER_IDLE, ORDER_UPGRADE, navigable, passable } from './config.ts';
+import {CONFIG, ORDER_IDLE, ORDER_UPGRADE} from './config.ts';
 import { hasHold, holdOf, holdRoom } from './carry.ts';
 import { isProducer, produceUsableCount } from './produce.ts';
 import { cityGap } from './geo.ts';
@@ -1016,14 +1016,14 @@ function escapeRoutes(
     const tile = boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx];
     if (!tile) continue;
     /*
-     * 判据不能再写 `passable()`：那是"陆军能不能走"。
+     * 判据不能再写 `terrainPassable()`：那是"陆军能不能走"。
      *
-     * 这一句以前是 `!passable(surfaceTerrain(tile)) → 跳过`，于是水军的四邻全是水时
+     * 这一句以前是 `!terrainPassable(surfaceTerrain(tile)) → 跳过`，于是水军的四邻全是水时
      * 它被判成"出不了城门"——一条船在开阔水面上没有一格"出口"，
      * 而这整段判断跟它能不能动毫无关系。飞行兵同理。
      */
     if (def && !terrainWalkableOn(def, tile)) continue;
-    if (!def && !passable(surfaceTerrain(tile))) continue;
+    if (!def && !terrainPassable(surfaceTerrain(tile))) continue;
     if (excludeCityId && tile.cityId === excludeCityId) continue;
     // 别的地方可能站着人，但那是暂时的；地形才是永久性的墙。
     // 出城要按"从城里往外走"的真实价算：往高处走还要加爬坡费。
@@ -1391,11 +1391,11 @@ export function fieldFromSeeds(
       } else if (mode === 'water') {
         // 水军的图只走水面：深水、桥面、浅滩都算
         // （浅滩是水军抄近路的地方，不是只有陆军能过）
-        if (!navigable(tile.terrain)) continue;
+        if (!terrainNavigable(tile.terrain)) continue;
       } else if (mode === 'land') {
         // 严格旱路：水面和高山一样是墙
-        if (!passable(surfaceTerrain(tile))) continue;
-      } else if (!passable(surfaceTerrain(tile)) && surfaceTerrain(tile) !== 'water') {
+        if (!terrainPassable(surfaceTerrain(tile))) continue;
+      } else if (!terrainPassable(surfaceTerrain(tile)) && surfaceTerrain(tile) !== 'water') {
         // 涉水估算：过不去的地形（山、火山）仍然是墙，水给"很贵但有限"的价
         continue;
       }
@@ -1756,7 +1756,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
       const j = ny * boardOf(s, EARTH).w + nx;
       if (seen.has(j)) continue;
       const t = boardOf(s, EARTH).tiles[j];
-      if (!t || !passable(surfaceTerrain(t))) continue;
+      if (!t || !terrainPassable(surfaceTerrain(t))) continue;
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
         const c = cityById(s, t.cityId);
@@ -1840,7 +1840,7 @@ function bridgeGap(
     // 身后得是陆地或已经架好的桥，否则这桥不通向任何地方
     if (!inBoundsOn(s, EARTH, x - dx, y - dy)) continue;
     const back = boardOf(s, EARTH).tiles[(y - dy) * boardOf(s, EARTH).w + (x - dx)];
-    if (!back || !passable(surfaceTerrain(back))) continue;
+    if (!back || !terrainPassable(surfaceTerrain(back))) continue;
 
     let steps = 0;
     let cx = x;
@@ -1850,7 +1850,7 @@ function bridgeGap(
       if (!inBoundsOn(s, EARTH, cx, cy)) break;
       const t = boardOf(s, EARTH).tiles[cy * boardOf(s, EARTH).w + cx];
       if (!t) break;
-      if (passable(surfaceTerrain(t))) {
+      if (terrainPassable(surfaceTerrain(t))) {
         far = { x: cx, y: cy };
         break;
       }
@@ -2021,7 +2021,7 @@ function nearestEnemyPort(
         const inside = dx >= 0 && dx < c.size && dy >= 0 && dy < c.size;
         if (inside) continue;
         const t = boardOf(s, EARTH).tiles[(c.y + dy) * boardOf(s, EARTH).w + (c.x + dx)];
-        if (t && navigable(t.terrain)) hasPort = true;
+        if (t && terrainNavigable(t.terrain)) hasPort = true;
       }
     }
     if (!hasPort) continue;
@@ -2093,7 +2093,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   let open = 0;
   for (const [dx, dy] of DIRS) {
     const t = tileAtOn(s, EARTH, unit.x + dx, unit.y + dy);
-    if (t && passable(surfaceTerrain(t))) open += 1;
+    if (t && terrainPassable(surfaceTerrain(t))) open += 1;
   }
   const choke = open <= 2 ? 1.7 : open <= 3 ? 1.25 : 0.7;
   const adjacent = foe.some((e) => distance(e, unit) <= 1);
@@ -3936,7 +3936,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
       if (!inBoundsOn(s, EARTH, x, y)) continue;
       if (unitInLayerOn(s, EARTH, x, y)) continue;
       const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
-      if (!tile || !passable(surfaceTerrain(tile))) continue;
+      if (!tile || !terrainPassable(surfaceTerrain(tile))) continue;
       const side = enemySideScore(s, me, x, y);
       if (side <= 0) continue;
       for (const c of cargo) {
@@ -5426,7 +5426,7 @@ function recruitCandidate(
    * 这个产兵点能往哪些格子出兵（跟 rules 里的 doRecruit 保持一致）。
    *
    * 判据按**兵种**问（`terrainWalkable`），不按"陆军能不能走"。
-   * 以前这里只有 water / 非 water 两档，非 water 一律 `passable()`：
+   * 以前这里只有 water / 非 water 两档，非 water 一律 `terrainPassable()`：
    * 一圈是水的军营里，飞行兵被算成"无出兵格"，AI 于是压根不会考虑它。
    */
   const slotCache = new Map<string, Array<{ x: number; y: number }>>();
@@ -6146,7 +6146,7 @@ function ghostSpot(s: GameState): { x: number; y: number } {
   for (let y = 0; y < boardOf(s, EARTH).h; y++) {
     for (let x = 0; x < boardOf(s, EARTH).w; x++) {
       const t = tileAtOn(s, EARTH, x, y);
-      if (!t || !passable(surfaceTerrain(t))) continue;
+      if (!t || !terrainPassable(surfaceTerrain(t))) continue;
       if (blocked.has(`${x},${y}`)) continue;
       if (unitInLayerOn(s, EARTH, x, y)) continue;
       return { x, y };

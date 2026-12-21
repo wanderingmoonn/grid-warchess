@@ -1,5 +1,6 @@
 // 受击只读取已经结算的伤害。保留原画笔的色板、装备和阵营，地圈与血条不随身体倾斜。
 import { baseUnitType } from '../core/unit-variant.ts';
+import { extraHpOf } from '../core/armor.ts';
 import type { Unit } from '../core/types.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import { travelKind, type Travel } from './march.ts';
@@ -54,7 +55,7 @@ export function injury(
   // 失去视野、转化、换阵营都不是阵亡。只有规则确认阵亡时才允许重画已移除的棋子。
   if (current ? current.type !== old.type || current.owner !== old.owner : !defeated) return;
   const fatal = !current;
-  const loss = old.hp + (old.extraHp ?? 0) - (current?.hp ?? 0) - (current?.extraHp ?? 0);
+  const loss = old.hp + extraHpOf(old) - (current?.hp ?? 0) - (current ? extraHpOf(current) : 0);
   if (!fatal && loss <= 0) return;
   const power = fatal ? 1 : Math.min(1, 0.46 + loss / 30);
   const length = fatal ? (kind === 'ship' ? 1.72 : kind === 'structure' ? 1.53 : 1.42) : 0.84;

@@ -244,6 +244,13 @@
   border-color: color-mix(in srgb, var(--brand-ink) 52%, var(--line));
   background: linear-gradient(90deg, color-mix(in srgb, var(--brand-ink) 12%, var(--counter-face)), color-mix(in srgb, var(--panel) 90%, transparent));
 }
+/* 2026-12-21：「存档槽」按钮——和普通侧键同高同宽，颜色低调一点（点开是槽弹窗，不占首页） */
+.title-slots-btn {
+  border-color: color-mix(in srgb, var(--brand-ink) 34%, var(--line));
+}
+.title-slots-btn .title-exp-ico {
+  display: none;
+}
 .title-exp-ico {
   display: inline-flex;
   color: var(--brand-ink);
@@ -253,7 +260,7 @@
   height: 16px;
 }
 
-/* 左侧主按钮列里的「继续上一局」：醒目暖金描边 + 回合角标 */
+/* 旧「继续上一局」按钮样式（2026-12-21 起首页改为直接铺存档槽，按钮已撤；保留类名防回归样式串） */
 .title-resume {
   order: -1;
   height: 50px;

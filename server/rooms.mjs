@@ -28,7 +28,7 @@ const ACTION_FIELDS = {
   RECHARGE: ['unitId'], LAUNCH: ['unitId'], RECOVER: ['unitId','planeId'], LOAD: ['unitId','cargoId'],
   UNLOAD: ['unitId','cargoId','x','y'], UPGRADE: ['cityId'], SET_ORDERS: ['queue','sites'],
   SET_DIRECTIVE: ['directive'], DISBAND: ['unitId'], HERO_SKILL: ['unitId','skillId','targetX','targetY','input'],
-  UNIT_ACTION: ['unitId','actionId'], PLACE_EGG: ['x','y'], SURRENDER: [], END_TURN: [],
+  UNIT_ACTION: ['unitId','actionId'], PLACE_EGG: ['x','y'], SURRENDER: [], TOGGLE_RULE: ['ruleId','on'], END_TURN: [],
   DRAFT_START: [], DRAFT_SKIP: [], DRAFT_BAN: ['unitId'], DRAFT_PICK: ['unitId'], DRAFT_TIMEOUT: [],
 };
 
@@ -176,6 +176,8 @@ function actionFrom(raw) {
       }
     } else if (field === 'directive') {
       if (!object(value) || JSON.stringify(value).length > 1024) fail(400, '作战指令无效');
+    } else if (field === 'on') {
+      if (typeof value !== 'boolean') fail(400, '开关参数无效');
     } else if (typeof value !== 'string' || value.length > 128) {
       fail(400, '动作参数无效');
     }
@@ -235,9 +237,17 @@ function applyRoomAction(room, seat, raw) {
     fail(400, '动作参数无效');
   }
   if (!result.ok) fail(422, state.fog && !draft ? '当前局面不允许执行这一步' : result.reason);
+  /*
+   * 2026-12-21 用户：**撤回不限制“这一步有没有多看见东西”**。
+   *
+   * 以前这里还有一条 `!hasNewSight(state, result.state, seat)`：只要这一步让玩家
+   * 多看见格子或多看见敌方单位，就不存撤回快照、撤回按钮就变灰。实际效果是
+   * 迷雾局（比如帝骸渡联机）几乎每一步都视野在变 → 整个撤回键都点不动。
+   * 玩家要求撤掉，并明确：**以后不许再把“视野变化/新看到东西”当成禁止撤回的条件**。
+   * 撤回是否可用只看：没被结束回合、没分胜负、不是不可逆动作。
+   */
   const reversible = !result.irreversible && !draft && action.type !== 'SURRENDER' &&
-    result.state.turn === state.turn && result.state.current === seat && !result.state.winner &&
-    !hasNewSight(state, result.state, seat);
+    result.state.turn === state.turn && result.state.current === seat && !result.state.winner;
   const response = commit(room, seat, result.state, reversible ? state : undefined);
   // 这里只回传本次交锋双方的阵亡标记。目标已按行动席的视野校验。
   if (result.combatDefeats) response.combatDefeats = result.combatDefeats;
@@ -260,18 +270,6 @@ function applyRoomAction(room, seat, raw) {
     if (!state.fog || visible) response.movePath = result.movePath;
   }
   return response;
-}
-
-function hasNewSight(before, after, seat) {
-  if (!before.fog) return false;
-  const previous = playerView(before, seat, false, true);
-  const next = playerView(after, seat, false, true);
-  for (const [id, cells] of Object.entries(next.visibleByBoard)) {
-    const earlier = new Set(previous.visibleByBoard[id] ?? []);
-    if (cells.some((cell) => !earlier.has(cell))) return true;
-  }
-  const earlierUnits = new Set(previous.state.units.map((unit) => unit.id));
-  return next.state.units.some((unit) => unit.owner !== seat && !earlierUnits.has(unit.id));
 }
 
 async function autoTurn(room, seat, expected, commander) {

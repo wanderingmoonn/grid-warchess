@@ -10,10 +10,11 @@
  * 用法：
  *   node --experimental-strip-types scripts/diag-replay.ts results/replays/x.json --every 40
  */
+import { terrainPassable } from '../src/core/terrain-defs.ts';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { applyAction, distToCity, cityTiles } from '../src/core/rules.ts';
-import { passable } from '../src/core/config.ts';
+import {} from '../src/core/config.ts';
 
 const file = process.argv[2]!;
 const EVERY = Number((() => { const i = process.argv.indexOf('--every'); return i > 0 ? process.argv[i+1] : '40'; })());
@@ -45,7 +46,7 @@ function reachInfo(): { minSteps: number | null; blockedByCap: boolean } {
       const nx=x+dx, ny=y+dy;
       if (nx<0||ny<0||nx>=s.w||ny>=s.h) continue;
       const j=ny*s.w+nx; if (dist.has(j)) continue;
-      const t=s.tiles[j]; if (!t || !passable(t.terrain)) continue;
+      const t=s.tiles[j]; if (!t || !terrainPassable(t.terrain)) continue;
       if (t.cityId) { const c=s.cities.find((z:any)=>z.id===t.cityId); if (c && c.owner!==ME) continue; }
       dist.set(j,d+1); q.push(j);
     }

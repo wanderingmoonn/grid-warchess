@@ -18,7 +18,7 @@ export function createSideDrawer(deps: {
     moveAvailable: boolean;
     attackAvailable: boolean;
     /** 上帝模式的侧栏标签页（G4，2026-12-14）：非上帝模式是 undefined */
-    godTab?: 'panel' | 'shelf' | 'world';
+    godTab?: 'panel' | 'shelf' | 'world' | 'items';
   };
   selectedUnit: (state: GameState) => Unit | undefined;
   selectedCity: (state: GameState) => City | undefined;
@@ -49,6 +49,12 @@ export function createSideDrawer(deps: {
   let logOpen = false;
   /** 桌面 Canvas-First 模式下，玩家通过右下角快捷入口主动展开右侧概况/战报/说明面板 */
   let desktopDockOpen = false;
+  /**
+   * 右上角「叉」= 把右侧面板整个收起来（取消选中之外，侧栏也收起）。
+   * 收起后侧栏 `data-context='closed'`，桌面端 CSS 整块隐藏；
+   * 再点棋盘上任何东西 / 右下角快捷入口 / 重新选中，都会重新展开。
+   */
+  let panelClosed = false;
 
   /**
    * 长列表里哪几个「还有 N 种」被点开了。
@@ -164,7 +170,8 @@ export function createSideDrawer(deps: {
     const city = selectedCity(view.state);
     const godShelf = godMode() && godTab === 'shelf';
     const godWorld = godMode() && godTab === 'world';
-    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : godWorld ? '世界修改' : '战场概览';
+    const godItems = godMode() && godTab === 'items';
+    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : godWorld ? '世界修改' : godItems ? '物品增删' : '战场概览';
     /*
      * 2026-12-14 G4：`godMode()` 不再**无条件**短路成 'god'。
      *
@@ -174,7 +181,14 @@ export function createSideDrawer(deps: {
      * 现在 godMode 只当**兜底**（什么都没选、没开 dock 时的展开态）——
      * 选中单位 → 'unit'、点 dock → 'dock' 都按普通对局的规则来。
      */
-    const context = state.winner
+    // 2026-12-21：收起态在"又选了什么 / 星图 / 结算 / 主动开了快捷入口"时自动重新展开。
+    // 上帝模式不自动展开（不然收起后又弹回来）——要看得点棋盘或右下角。
+    if (panelClosed && (unit || city || selectedKind === 'tile' || starOpen || state.winner || desktopDockOpen)) {
+      panelClosed = false;
+    }
+    const context = panelClosed
+      ? 'closed'
+      : state.winner
       ? 'winner'
       : starOpen
         ? 'star'
@@ -240,13 +254,17 @@ export function createSideDrawer(deps: {
     render();
   }
 
+  /** 右上角「叉」：取消选中**并且**把右侧面板整个收起来。 */
   function clearSelectionAndDrawer(): void {
     clearSelection();
     opsOpen = false;
     logOpen = false;
-    drawerExpanded = false;
+    desktopDockOpen = false;
+    panelClosed = true;
     render();
   }
+
+
 
   function openDesktopDock(el: HTMLElement): void {
     const tab = el.dataset.dock ?? 'match';

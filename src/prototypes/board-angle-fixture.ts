@@ -579,7 +579,7 @@ export function boardAngleFixture(size: 16 | 32, scene: BoardAngleScene = 'all')
         if (index === 1) u.moved = true;
         if (index === 2) { u.moved = true; u.acted = true; }
         if (index === 7) u.hp = Math.round(maxHp * 0.48);
-        if (index === 8) { u.hp = Math.round(maxHp * 0.24); u.extraHp = Math.round(maxHp * 0.45); }
+        if (index === 8) { u.hp = Math.round(maxHp * 0.24); u.custom = { ...(u.custom ?? {}), armor: { extraHp: Math.round(maxHp * 0.45) } }; }
       }
       return u;
     });

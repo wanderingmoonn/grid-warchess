@@ -8,7 +8,6 @@ import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
 import { LIBRARY_SPELL_SLOTS, activeLibrariesOf, knownSpells, researchCapOf, researchedOf, spellSlotsOf } from './spells.ts';
-import { PILLS, pillCarryCap, pillCountOf, pillsOf } from './pills.ts';
 import { attTimesModifier, realmAtkBase, realmArmorBase, realmRangeBase, realmVisionBase } from './stats.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts';
 
@@ -138,7 +137,7 @@ export function cultivationStatCells(
   return [{ label: '真元', value: String(actual) }];
 }
 
-export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: PlayerId): string[] {
+export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?: PlayerId): string[] {
   if (!isCultivatorUnit(state, unit)) return [];
 	const rank = getRank(unit);
 	const exp = getExp(unit);
@@ -202,28 +201,12 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
 	}
 
 	/*
-	 * 携带丹药：**只给本人看**。
-	 *
-	 * 这是设计的一部分，不是漏了：对手能看见 buff（药力藏不住），
-	 * 但数不出你兜里还有几颗。视图层（fog.ts 的 redactUnit）已经把敌方的
-	 * `custom.pills` 抹掉了，这里再判一次 viewer，是为了不让"敌方卡片上
-	 * 印一行 0 / 4"这种更糟的误导出现——看不到就该整行不出现。
-	 *
-	 * 0 颗时也印：新系统得先让人知道"这里能装东西"，才会去炉子旁边试。
+	 * **「携带丹药」这一行不在详情说明里印**——
+	 * 用户拍板「修真丹药列表收进背包页」：丹药现在住 `Unit.items`（slot:'pill'），
+	 * 由侧栏「背包 / 装备」页统一列出（名字 / 剩余 / 使用 / 不可用原因），
+	 * 不再在详情页、扩展说明区各印一份。
+	 * 隐藏口径不变：`fog.ts redactItems` 把对手视图里 `visible:'never'` 的丹药整件抹掉。
 	 */
-	if (viewer === unit.owner) {
-		const bag = pillsOf(unit);
-		const total = pillCountOf(unit);
-		const cap = pillCarryCap(unit);
-		if (total === 0) {
-			lines.push(`携带丹药：空（0 / ${cap}）`);
-		} else {
-			const names = PILLS.filter((p) => (bag[p.id] ?? 0) > 0)
-				.map((p) => `${p.name}×${bag[p.id]}`)
-				.join('、');
-			lines.push(`携带丹药：${names}（${total} / ${cap}）`);
-		}
-	}
 
 	if (rank > 0) {
 	// 这一行印的是"修到这一层本身给了多少"：**不乘流派系数、不扣衰老**。

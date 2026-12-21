@@ -1,7 +1,7 @@
 import { expForRank, REALMS, totalHpBonusForRank } from '../cultivation/progression.ts';
 import { isCultivatorDef } from '../cultivation/identity.ts';
 import type { Chest, UnitTypeDef } from '../types.ts';
-import { applyGearMaxHp, keepBest, registerGearVariant } from './items.ts';
+import { applyGearMaxHp } from './items.ts';
 import { resolveUnitDef } from './packs.ts';
 import type { RosterUnit } from './run-state.ts';
 
@@ -60,8 +60,15 @@ export function rosterUnitMaxHp(u: Pick<RosterUnit, 'type' | 'hp' | 'rank' | 'ex
   return applyGearMaxHp(Math.round(baseHp * (1 + rankStatBonus(rank).maxHpPct)), u.gear);
 }
 
-export function registerRankGearVariant(
-  base: Record<string, UnitTypeDef>, type: string, rank: number, gear?: readonly (string | null)[],
+/**
+ * 军衔（~R）派生兵种（2026-12-21 **不再带装备**）。
+ *
+ * 装备已经搬进 `Unit.items`（数值走 `ItemDef.mods`），这里只剩「军衔加攻加血」这一件事；
+ * 签名保留 `gear` 参数只是为了不改调用方（`bindRosterUnit` / 老测试），它不再起作用。
+ */
+export function registerRankVariant(
+  base: Record<string, UnitTypeDef>, type: string, rank: number,
+  _gear?: readonly (string | null)[] | null,
 ) {
   const types = { ...base };
   const def = types[type];
@@ -75,5 +82,8 @@ export function registerRankGearVariant(
       atk: def.atk + bonus.atk, maxHp: Math.round(def.maxHp * (1 + bonus.maxHpPct)),
     };
   }
-  return { types, id: registerGearVariant(types, ranked, keepBest(gear).keep) };
+  return { types, id: ranked };
 }
+
+/** 旧名保留（`rogue-extract.test.ts` 等还在 import）；等价于 `registerRankVariant`，`gear` 参数不再起作用 */
+export { registerRankVariant as registerRankGearVariant };

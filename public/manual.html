@@ -97,6 +97,14 @@
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
   .pack-diagram {
     margin: 10px 0 18px; padding: 10px 6px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -467,7 +475,8 @@
     <a href="#online">18. 联机与云存档</a>
     <a href="#ops">19. 认输 · 撤回 · 拆除 · 提示音</a>
     <a href="#god">20. 上帝模式（沙盒）</a>
-    <a href="#terms">21. 机制词条</a>
+    <a href="#items">21. 物品表</a>
+    <a href="#terms">22. 机制词条</a>
   
   </nav>
 
@@ -513,7 +522,7 @@
     <table>
       <thead><tr><th>地形</th><th>进入消耗</th><th>防御加成</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td class="name">平原</td><td class="num">1</td><td class="num">—</td><td>农民收益最高（+7）。开阔地，无掩护。</td></tr><tr><td class="name">森林</td><td class="num">2</td><td class="num">+2</td><td>伐木工收益最高（+12）。守方多 2 点护甲。</td></tr><tr><td class="name">丘陵</td><td class="num">2</td><td class="num">+3</td><td>牧民收益最高（+8）。全图最好的防守地形。</td></tr><tr><td class="name">水域</td><td class="num">陆军不可通行</td><td class="num">—</td><td>只有水军能走，一格一步。相邻经济单位额外 +3 金。</td></tr><tr><td class="name">高山</td><td class="num">不可通行</td><td class="num">—</td><td>连成脉的天险，只能绕或走隘口。</td></tr><tr><td class="name">桥</td><td class="num">1</td><td class="num">—</td><td>架在水面上的建筑，双向通行（双方都能穿过），船从桥下过，打掉变回水面。</td></tr><tr><td class="name">城市</td><td class="num">1</td><td class="num">+3</td><td>可产兵、可升级。耐久打空变废墟，派兵入驻并付费才易主。</td></tr>
+        <tr><td class="name">平原</td><td class="num">1 移动力</td><td class="num">无加成</td><td>农民收益最高（+7）。开阔地，无掩护。</td></tr><tr><td class="name">森林</td><td class="num">2 移动力</td><td class="num">护甲 +2</td><td>伐木工收益最高（+12）。守方多 2 点护甲。</td></tr><tr><td class="name">丘陵</td><td class="num">2 移动力</td><td class="num">护甲 +3</td><td>牧民收益最高（+8）。全图最好的防守地形。</td></tr><tr><td class="name">水域</td><td class="num">不可通行</td><td class="num">无加成</td><td>只有水军能走，一格一步。相邻经济单位额外 +3 金。</td></tr><tr><td class="name">高山</td><td class="num">不可通行</td><td class="num">—</td><td>连成脉的天险，只能绕或走隘口。</td></tr><tr><td class="name">桥</td><td class="num">1 移动力</td><td class="num">无加成</td><td>架在水面上的建筑，双向通行（双方都能穿过），船从桥下过，打掉变回水面。</td></tr><tr><td class="name">城市</td><td class="num">1 移动力</td><td class="num">护甲 +3</td><td>可产兵、可升级。耐久打空变废墟，派兵入驻并付费才易主。</td></tr>
       </tbody>
     </table>
       <p>点击棋盘上任何一块空地，右侧面板会显示这块地的消耗、防御加成，以及"适合布置哪些单位"（从兵种表里现查）。</p>
@@ -2297,8 +2306,188 @@
       </p>
     </section>
 
-    <section id="terms">
-      <h2><span class="sec-num">21</span>机制词条</h2>
+
+    <section id="items">
+      <h2><span class="sec-num">21</span>物品表</h2>
+      <p>单位背包（`Unit.items`）里的装备类物品：走到格子上会自动捡、点一下用、可放下。同类只生效一件（武器 / 护甲 / 杂项各自取最强的一件）。远征搜掠里，这 3 格既穿在身上也装战利品，满格就捡不起来。</p>
+      
+      <h4>装备类（34 件）</h4>
+      <table class="item-table">
+        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <tbody><tr data-item="sword">
+      <td class="name">铁剑</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+3 · 攻+3</td>
+    </tr><tr data-item="hand_axe">
+      <td class="name">手斧</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+3(+12%) · 攻+3(+12%)</td>
+    </tr><tr data-item="sling">
+      <td class="name">投石索</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+2(+8%) · 视+1 · 攻+2(+8%) · 视+1</td>
+    </tr><tr data-item="spear">
+      <td class="name">长矛</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+5(+14%) · 攻+5(+14%)</td>
+    </tr><tr data-item="war_bow">
+      <td class="name">战弓</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+4(+12%) · 射+1 · 攻+4(+12%) · 射+1</td>
+    </tr><tr data-item="halberd">
+      <td class="name">钩镰戟</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+6(+15%) · 甲+2 · 攻+6(+15%) · 甲+2</td>
+    </tr><tr data-item="musket">
+      <td class="name">线膛枪</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+9(+20%) · 射+1 · 攻+9(+20%) · 射+1</td>
+    </tr><tr data-item="carbine">
+      <td class="name">连发卡宾</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+14(+28%) · 射+1 · 视+1 · 攻+14(+28%) · 射+1 · 视+1</td>
+    </tr><tr data-item="howitzer_sight">
+      <td class="name">榴弹炮栓</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+18(+36%) · 甲+3 · 攻+18(+36%) · 甲+3</td>
+    </tr><tr data-item="rail_barrel">
+      <td class="name">精工主炮管</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+22(+40%) · 甲+5 · 射+1 · 攻+22(+40%) · 甲+5 · 射+1</td>
+    </tr><tr data-item="sovereign_blade">
+      <td class="name">帝王战戟</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+26(+48%) · 甲+6 · 血+45 · 攻+26(+48%) · 甲+6 · 血+45</td>
+    </tr><tr data-item="leather">
+      <td class="name">皮甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+2 · 血+4 · 甲+2 · 血+4</td>
+    </tr><tr data-item="buckler">
+      <td class="name">圆木盾</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+3(+10%) · 甲+3(+10%)</td>
+    </tr><tr data-item="padded_coat">
+      <td class="name">棉甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+2 · 血+8(+12%) · 甲+2 · 血+8(+12%)</td>
+    </tr><tr data-item="mail">
+      <td class="name">锁甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+4 · 血+8(+15%) · 甲+4 · 血+8(+15%)</td>
+    </tr><tr data-item="tower_shield">
+      <td class="name">塔盾</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+5(+15%) · 血+12 · 甲+5(+15%) · 血+12</td>
+    </tr><tr data-item="plate">
+      <td class="name">板甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+7 · 血+14(+24%) · 甲+7 · 血+14(+24%)</td>
+    </tr><tr data-item="brigandine">
+      <td class="name">镶铁轻甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+5 · 血+14(+20%) · 视+1 · 甲+5 · 血+14(+20%) · 视+1</td>
+    </tr><tr data-item="cuirass">
+      <td class="name">胸甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+14% · 甲+6(+15%) · 血+18 · 攻+14% · 甲+6(+15%) · 血+18</td>
+    </tr><tr data-item="reactive_plate">
+      <td class="name">反应装甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+20% · 甲+11(+25%) · 血+28(+22%) · 攻+20% · 甲+11(+25%) · 血+28(+22%)</td>
+    </tr><tr data-item="aegis_plate">
+      <td class="name">统帅圣盾甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+14(+30%) · 血+50(+38%) · 视+1 · 甲+14(+30%) · 血+50(+38%) · 视+1</td>
+    </tr><tr data-item="titan_bulwark">
+      <td class="name">泰坦壁垒甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+18(+38%) · 血+65(+45%) · 甲+18(+38%) · 血+65(+45%)</td>
+    </tr><tr data-item="ration">
+      <td class="name">干粮</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">血+6(+10%) · 视+1 · 血+6(+10%) · 视+1</td>
+    </tr><tr data-item="binocular">
+      <td class="name">望远镜</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">视+2 · 视+2</td>
+    </tr><tr data-item="whetstone">
+      <td class="name">磨刀石</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+2(+10%) · 血+4 · 攻+2(+10%) · 血+4</td>
+    </tr><tr data-item="medkit">
+      <td class="name">急救包</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">血+14(+20%) · 血+14(+20%)</td>
+    </tr><tr data-item="scope">
+      <td class="name">瞄准镜</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+10% · 射+1 · 视+1 · 攻+10% · 射+1 · 视+1</td>
+    </tr><tr data-item="compass">
+      <td class="name">战地罗盘</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+14% · 血+14(+16%) · 视+2 · 攻+14% · 血+14(+16%) · 视+2</td>
+    </tr><tr data-item="ammo_pouch">
+      <td class="name">穿甲弹匣</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+6(+20%) · 射+1 · 攻+6(+20%) · 射+1</td>
+    </tr><tr data-item="field_radio">
+      <td class="name">战术电台</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+6(+22%) · 射+1 · 视+2 · 攻+6(+22%) · 射+1 · 视+2</td>
+    </tr><tr data-item="trauma_kit">
+      <td class="name">战地手术箱</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">甲+4 · 血+35(+35%) · 甲+4 · 血+35(+35%)</td>
+    </tr><tr data-item="laser_rangefinder">
+      <td class="name">测距仪</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+25% · 射+1 · 视+3 · 攻+25% · 射+1 · 视+3</td>
+    </tr><tr data-item="war_banner">
+      <td class="name">远征战旗</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+30% · 甲+6(+20%) · 血+45(+32%) · 视+2 · 攻+30% · 甲+6(+20%) · 血+45(+32%) · 视+2</td>
+    </tr><tr data-item="command_seal">
+      <td class="name">战区统帅令</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+12(+32%) · 甲+8(+25%) · 血+50(+35%) · 射+1 · 视+2 · 攻+12(+32%) · 甲+8(+25%) · 血+50(+35%) · 射+1 · 视+2</td>
+    </tr></tbody>
+      </table>
+    </section>    <section id="terms">
+      <h2><span class="sec-num">22</span>机制词条</h2>
       <p>正文与兵种表里带<b>虚线下划线</b>的词，鼠标停上去会浮一句说明，点一下跳到这里。
         只收能力之外的机制；能力在第 13 章那张表里，每条都是一个可跳转的锚点。</p>
       <dl class="terms"><dt id="t-builds">建造</dt><dd>能盖哪几类建筑；建造会占掉这个单位整个回合。 <span class="more">建造距离 2 格；沿已铺好的桥面可以再往外递两节。</span></dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-builds-laborer">可建造 · 奴隶</dt><dd>可建造：箭塔、磨坊、木桥、军营、栅栏、夯土城墙、瞭望塔（共 7 种）。建造占掉整个回合，范围 2 格。</dd><dt id="t-auto">反应射击</dt><dd>敌人踏进射程那一刻就打，用掉的是这一回合的攻击次数。 <span class="more">和手动开火<b>共用同一份次数</b>：一回合总共还是那么几发，变的只是时机——

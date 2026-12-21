@@ -16,11 +16,9 @@
  *
  * ── 为什么不给海军加新地形 ────────────────────────────────────────────
  *
- * "浅水 / 深水"听起来是海军该有的东西，但它会渗进三处核心：`navigable()`、
- * 寻路、以及城市生成。扩展虽然能登记新地形（`Expansion.terrains`），
- * 却没法告诉 `navigable()` "这一格也算水面"——那就只能改引擎。
- * 所以这一版**不加地形**，改用两条不需要新地形的规则表达"海权"：
- * 封锁（船贴着城，城不回血）和港口抢修（船贴着自家城，每回合修）。
+ * "浅水 / 深水"听起来是海军该有的东西。2026-12-20（R1 重构）之后，扩展可以带
+ * 自己的地形了：`NAVAL.terrainDefs` 里的 `deep` 就是海军包自己的地形（`passage: 'water'`、
+ * `owner: 'naval'`），核心不再写死深水。海权的另外两条规则（封锁 / 港口抢修）照旧。
  *
  * ── 数值口径 ─────────────────────────────────────────────────────────
  *
@@ -36,6 +34,7 @@
  * E4 0.50~0.54、E5 0.38~0.52、E6 0.24~0.37。
  */
 
+import { terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
@@ -43,7 +42,7 @@ import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
-import { navigable } from './config.ts';
+
 import { boardIdOf } from './board.ts';
 import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
@@ -1476,7 +1475,7 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
   const far = new Int16Array(w * h).fill(-1);
   const queue: number[] = [];
   for (let i = 0; i < g.length; i++) {
-    if (navigable(g[i]!)) continue;
+    if (terrainNavigable(g[i]!)) continue;
     far[i] = 0;
     queue.push(i);
   }
@@ -1489,7 +1488,7 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const k = ny * w + nx;
-      if (!navigable(g[k]!)) continue;
+      if (!terrainNavigable(g[k]!)) continue;
       if (far[k] !== -1) continue;
       far[k] = far[i]! + 1;
       queue.push(k);
@@ -1762,7 +1761,33 @@ export const NAVAL: Expansion = {
       requiresPack: 'pack-contemporary',
     })),
   ],
-  terrains: ['deep'],
+  /*
+   * 深水的定义归海军包（2026-12-20，R1 / A 步：以前写死在核心的
+   * `FOREIGN_TERRAIN_DEFS`，现在搬回这里——核心不再认识 deep）。
+   *
+   * 注意 `owner` 用的是**扩展 id** `'naval'`（`NAVAL.id`）：`terrainTableFor`
+   * 按这个字符串把「这一局开了海军包」的深水并进本局地形表；没开海军包的
+   * 对局读到深水会按 `void` 兜底 + 警告。`registerTerrainDefs` 的登记在
+   * `expansions.ts` 统一做（见 §C 步）。
+   */
+  terrainDefs: [
+    {
+      id: 'deep',
+      name: '深水',
+      cost: 99,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: 'D',
+      note: '外海，难以架桥。',
+      boards: ['earth', 'sea'],
+      owner: 'naval',
+      surface: true,
+      passage: 'water',
+      /* 说明卡特例（2026-12-20 R1 / D 步：从 info.ts 的 switch 搬过来） */
+      info: { cost: '船 1 移动力 / 陆军不可通行', defense: '无加成' },
+    },
+  ],
   afterTerrain: deepenWater,
   hooks: {
     /** 开局：会架桥的工程兵多会一样东西——修造船设施（两代的船台一起给） */

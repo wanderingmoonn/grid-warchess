@@ -1,3 +1,4 @@
+import { terrainPassable } from '../src/core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * 探针：地图到底有没有被水**分割**，桥到底有没有起**联通**作用。
@@ -18,7 +19,7 @@ import { bridgeAt, surfaceTerrain } from '../src/core/bridges.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
-import { passable } from '../src/core/config.ts';
+import {} from '../src/core/config.ts';
 import type { GameState, PlayerId, Terrain } from '../src/core/types.ts';
 
 const argOf = (name: string, fallback = ''): string => {
@@ -66,7 +67,7 @@ function components(bridgeAsWall: boolean): { comp: Int16Array; count: number } 
   for (let start = 0; start < s.w * s.h; start++) {
     if (comp[start] !== -1) continue;
     const t = ground(start);
-    if (!passable(t)) continue;
+    if (!terrainPassable(t)) continue;
     const id = count++;
     const queue = [start];
     comp[start] = id;
@@ -86,7 +87,7 @@ function components(bridgeAsWall: boolean): { comp: Int16Array; count: number } 
         const nk = ny * s.w + nx;
         if (comp[nk] !== -1) continue;
         const nt = ground(nk);
-        if (!passable(nt)) continue;
+        if (!terrainPassable(nt)) continue;
         comp[nk] = id;
         queue.push(nk);
       }

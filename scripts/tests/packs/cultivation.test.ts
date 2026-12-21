@@ -23,6 +23,9 @@ import { playerView } from '../../../src/core/fog.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL, SPIRIT_AURA_EXP } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
+import { addItem, itemDefOf, itemsOf, groundItemsAt } from '../../../src/core/items.ts';
+import { placeItem } from '../../../src/core/sandbox.ts';
+import { migrateToLatest } from '../../../src/core/save-migrate.ts';
 import {
   DRILL_PER_DAMAGE,
   DRILL_DIGEST_BASE,
@@ -1764,6 +1767,72 @@ export function run() {
     }
   });
 
+  // ── R3 物品层 · F 步（2026-12-20）：藏书物品 + 法器收放进识海 ──────────
+
+  test('法器：贴着修士可以拾取进识海（sea 槽），放出来又变回单位', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    s.current = 'A';
+    for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const sword = place2(s, 'A', 'cultivation-artifact-wood', 5, 6);
+    /* 同一个「脚下物品」清单里能看到这件法器 */
+    assert.ok(
+      groundItemsAt(s, qi, distBetweenUnits).some((g) => g.kind === 'unit' && g.unitId === sword.id),
+      '贴着修士的法器出现在地上物品清单里',
+    );
+    const pick = applyAction(s, { type: 'UNIT_ACTION', unitId: qi.id, actionId: `unit-pickup:${sword.id}` });
+    assert.ok(pick.ok, pick.ok ? '' : pick.reason);
+    const q1 = pick.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pick.state.units.some((u) => u.id === sword.id), false, '收进去：场上那个单位没了');
+    const inst = (q1.items ?? []).find((it) => it.id === 'artifact-wood');
+    assert.ok(inst && inst.slot === 'sea', '青木剑以物品形式住进识海（sea 槽）');
+
+    /* 放出来：旁边多出那个单位、背包里没了 */
+    const rel = applyAction(pick.state, { type: 'UNIT_ACTION', unitId: qi.id, actionId: `release:${inst!.uid}` });
+    assert.ok(rel.ok, rel.ok ? '' : rel.reason);
+    assert.equal(itemsOf(rel.state.units.find((u) => u.id === qi.id)!).length, 0, '背包里少了这件');
+    const back = rel.state.units.find((u) => u.type === 'cultivation-artifact-wood');
+    assert.ok(back, '放出来：场上又有青木剑了');
+    assert.ok(Math.abs(back!.x - qi.x) + Math.abs(back!.y - qi.y) <= 1, '放出来的单位贴着修士');
+  });
+
+  test('藏书是物品：研发产出放进藏经阁书架（book 槽），书带在身上/地上不算会', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    s.current = 'A';
+    for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+    s.players.A.res = { [SPIRIT_STONE]: 500 };
+    const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
+    const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 6, 4);
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: sect.id, actionId: 'research:palm-thunder' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const libNow = r.state.units.find((u) => u.id === lib.id)!;
+    assert.ok(itemsOf(libNow).some((it) => it.id === 'book:palm-thunder' && it.slot === 'book'), '研发出了《掌心雷》放进书架');
+    assert.equal(r.state.researched, undefined, '不再记阵营账 state.researched');
+    assert.equal(isResearched(r.state, 'A', 'palm-thunder'), true, 'isResearched 改看藏书在哪');
+  });
+
+  test('学法术：站在贴藏经阁的宗门大殿旁边才行，挪远了学不了', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    s.current = 'A';
+    for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+    s.players.A.res = { [SPIRIT_STONE]: 500 };
+    const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
+    const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 6, 4);
+    // 藏经阁挪到 (5,6) 贴着宗门大殿 (4,4 起 2×2)，修士站 (4,6)：同时贴着阁和殿
+    lib.x = 5; lib.y = 6;
+    const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
+    setCultivationExp(qi, expForRank(3));
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: sect.id, actionId: 'research:palm-thunder' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const learn = applyAction(r.state, { type: 'UNIT_ACTION', unitId: qi.id, actionId: 'learn:palm-thunder' });
+    assert.ok(learn.ok, learn.ok ? '' : learn.reason);
+    assert.equal(knownSpells(learn.state.units.find((u) => u.id === qi.id)!).length, 1, '学会了');
+    assert.ok(lib, '藏经阁还在');
+  });
+
   test('器灵：出了修士神识移动力减半，修士死了也不算', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
@@ -2798,10 +2867,14 @@ export function run() {
     const again = doAction(r.state, sect.id, 'research:palm-thunder');
     assert.equal(again.ok, false, '不能研发第二遍');
 
-    // 额度满：塞两条假 id 把 2 个额度占满
-    const full = { ...r.state, researched: { A: ['fake-a', 'fake-b'] } };
-    assert.ok((researchProblem(full, 'A', spell) ?? '').includes('额度'), '额度满了要说额度');
-
+    // 额度满（F 步：藏书物品）——把藏经阁书架塞满两本书
+    const full = { ...r.state, units: r.state.units.map((u) => ({ ...u, items: u.items ? u.items.slice() : undefined })) };
+    const libNow = full.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    /* 用一门「还没研发过」的法术来测额度（spell 本身已经研发过，会被先拦在"已经研发过"） */
+    assert.equal(addItem(full, libNow, 'book:mie-shen-qiang', { slot: 'book' }) instanceof Object, true);
+    assert.ok((researchProblem(full, 'A', spellOf('gang-wind')!) ?? '').includes('额度'), '额度满了要说额度');
+    /* 注意：藏经阁书架只有 2 格——再加一本会被槽位上限拒（addItem 返回原因），
+     * 所以「额度满」这一条只塞到 2 本（含研发出来的那本）就够触发。 */
     // 没有藏经阁（= 没有额度）：理由指向藏经阁
     // 注意要用"还没研发过"的那份状态，否则会先被"已经研发过"拦下来
     const noLib = { ...s, units: s.units.filter((u) => u.type !== 'cultivation-scripture-pavilion') };
@@ -4071,8 +4144,9 @@ export function run() {
     const body = place2(s, 'A', 'body-cultivator', 6, 5);
     setCultivationExp(body, expForRank(4)); // 5 期，灵力 90
     teachSpell(body, spellOf('dao-san-qian')!);
-    // 假装这门已经研发过，好让闸走到"流派"那一道
-    s.researched = { ...(s.researched ?? {}), A: ['palm-thunder'] };
+    // 假装这门已经研发过（F 步：往藏经阁书架放那本书），好让闸走到"流派"那一道
+    const lib = s.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    addItem(s, lib, 'book:palm-thunder', { slot: 'book' });
     const swordOnly = { ...spellOf('palm-thunder')!, schools: ['sword-cultivator'] };
 
     const before = spellLearnProblem(s, body, swordOnly) ?? '';
@@ -4663,6 +4737,42 @@ export function run() {
     assert.ok(back.hp < 500, '阴面的伤不会白挨');
   });
 
+  test('世界阴面：阴影乱流每轮（round）掉一次，不是每次行动（turn）', () => {
+    /*
+     * 2026-12-20 R1 / E 步：阴影乱流的掉血是 `shadow` 地形自己的 `hooks.onTurnStart`。
+     * 引擎在「当前玩家的回合开始」扫脚下地形有钩子的单位——每个单位每轮（round，
+     * 走完一席到下一席的一圈）只挨一次，不是按行动序号 turn 每只手都挨。
+     * 两人局各放一个兵在阴面，一轮（2 次 END_TURN）后每人各掉 6（不是 12）。
+     */
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6));
+    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+    const ally = place2(s, 'A', 'body-cultivator', 5, 5);
+    ally.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL', unitId: mage.id, skillId: 'xu-kong-fang-zhu', targetX: 6, targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    // 把 A 自己的兵也放到阴面（先确保阴面图建出来了）
+    const cur0 = r.state;
+    const a = byId(cur0, ally.id);
+    a.board = 'shadow-world';
+    a.x = 2; a.y = 2;
+
+    // 两人局：一轮 = 2 次 END_TURN
+    let cur = applyAction(cur0, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const foe1 = byId(cur, foe.id);
+    const a1 = byId(cur, ally.id);
+    assert.equal(foe1.hp, 500 - 6, 'B 的兵这一轮只掉 6（每 round 一次）');
+    assert.equal(a1.hp, 500 - 6, 'A 的兵这一轮也只掉 6（每 round 一次）');
+  });
+
   // ── 冥天大梦（2026-11-14）────────────────────────
 
   test('冥天大梦：被困的人走不出圈，外面的人可以进来', () => {
@@ -5147,8 +5257,11 @@ export function run() {
     assert.equal(early.ok, false, '3 期不该学得会');
     assert.ok(early.ok ? '' : /境界/.test(early.reason), `理由要说境界：${early.ok ? '' : early.reason}`);
 
-    // 藏经阁在 (6,4)，所以 4 期那位要站在它旁边（(7,4)）——否则会先被"站远"拦下
-    const mid = place2(r.state, 'A', 'qi-cultivator', 7, 4);
+    // F 步：读藏书要站在贴着藏经阁的宗门大殿旁边（宗门 2×2 在 (4,4)，殿外一圈）
+    // 先把这座藏经阁挪到贴宗门的位置 (5,6)，再站到贴着它又贴着殿的 (6,6)
+    const libNow = r.state.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    libNow.x = 5; libNow.y = 6;
+    const mid = place2(r.state, 'A', 'qi-cultivator', 4, 6);
     setCultivationExp(mid, expForRank(3)); // 4 期
     const ok = doAction(r.state, mid.id, 'learn:gang-wind');
     assert.ok(ok.ok, ok.ok ? '' : ok.reason);
@@ -5325,6 +5438,105 @@ export function run() {
   const doAct = (s: GameState, unitId: string, actionId: string) =>
     applyAction(s, { type: 'UNIT_ACTION', unitId, actionId });
 
+  // ── R3 物品层 · E 步：丹药 = 物品（Unit.items，slot:'pill'）──────────────
+
+  test('旧档 v16 迁移：custom.pills（种类→颗数）搬成 Unit.items 里一件一颗的 pillar 实例', () => {
+    const { s, qi } = alchemyScene();
+    qi.custom = { ...(qi.custom ?? {}), pills: { [HEAL_PILL.id]: 2, [WARD_PILL.id]: 1 } };
+    s.version = 16;
+    const r = migrateToLatest(s);
+    assert.ok(r, 'v16 旧档能迁到当前版本');
+    const got = r!.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(got.custom?.pills, undefined, '老字段删掉');
+    assert.equal(pillsOf(got)[HEAL_PILL.id], 2, '两颗回春丹 → 两条实例');
+    assert.equal(pillsOf(got)[WARD_PILL.id], 1, '一颗护体丹');
+    assert.equal((got.items ?? []).filter((x) => x.slot === 'pill').length, 3, '共三条 pill 实例');
+    /* 幂等：再跑一遍不会多出来 */
+    const again = migrateToLatest({ ...r!.state, version: 16 });
+    assert.equal(pillsOf(again!.state.units.find((u) => u.id === qi.id)!)[HEAL_PILL.id], 2, '再跑一遍不变');
+  });
+
+  test('丹药住在 Unit.items 里（slot:pill、visible:never），上限按境界算', () => {
+    const { s, qi } = alchemyScene();
+    addPill(qi, HEAL_PILL.id);
+    const it = (qi.items ?? []).find((x) => x.id === HEAL_PILL.id);
+    assert.ok(it, '丹药要在 Unit.items 里');
+    assert.equal(it!.slot, 'pill', '占 pill 槽');
+    assert.equal(it!.uid.startsWith('i'), true, '实例有物品层发的 uid');
+    assert.equal(pillsOf(qi)[HEAL_PILL.id], 1, 'pillsOf 读出同一颗');
+    assert.equal(qi.custom?.pills, undefined, '老字段 custom.pills 不再写');
+    assert.equal(itemDefOf(HEAL_PILL.id)?.visible, 'never', '丹药对手不可见');
+    assert.equal(itemDefOf(HEAL_PILL.id)?.activate, 'active', '要点一下才生效');
+  });
+
+  test('炼丹走物品层：上限满了炼不了；炼出来的也是 Unit.items 实例', () => {
+    const { s, qi } = alchemyScene();
+    while (addPill(qi, HEAL_PILL.id)) {
+      /* 装满 */
+    }
+    assert.equal(pillCountOf(qi), pillCarryCap(qi));
+    assert.ok((pillBrewProblem(s, 'A', qi, HEAL_PILL) ?? '').includes('装不下'), '满了要说装不下');
+    const full = doAct(s, qi.id, `brew:${HEAL_PILL.id}`);
+    assert.equal(full.ok, false, '满了炼不了');
+
+    const { s: s2, qi: qi2 } = alchemyScene();
+    addPill(qi2, HEAL_PILL.id);
+    qi2.hp = Math.floor(maxHpOf(s2, qi2) / 2);
+    const before = qi2.hp;
+    /* 2026-12-21：服用按钮收进背包页，走通用激活 `use:<uid>`（`useItemAction` → `onUse`） */
+    const healUid = (qi2.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
+    const r = doAct(s2, qi2.id, `use:${healUid}`);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.find((u) => u.id === qi2.id)!;
+    assert.equal(after.hp > before, true, '吃一颗回血');
+    assert.equal(after.items?.filter((x) => x.slot === 'pill').length ?? 0, 0, '吃完背包里就没这颗了');
+  });
+
+  test('上帝模式塞物品：placeItem 把丹药放进 Unit.items，上限也不算', () => {
+    const { s, qi } = alchemyScene();
+    const r = placeItem(s, qi.id, HEAL_PILL.id);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(after)[HEAL_PILL.id], 1, '塞进去一颗');
+    /* 上限也不算：塞超过 pillCarryCap 颗也放得进（上帝模式就是拿来试的） */
+    let st = r.state;
+    for (let i = 0; i < pillCarryCap(qi) + 2; i += 1) {
+      const rr = placeItem(st, qi.id, HEAL_PILL.id);
+      if (!rr.ok) break;
+      st = rr.state;
+    }
+    const u2 = st.units.find((x) => x.id === qi.id)!;
+    assert.ok(pillCountOf(u2) > pillCarryCap(qi), '上帝模式塞丹药不受携带上限限制');
+  });
+
+  test('物品层的通用激活（use:i<uid>）和修真「服用」是同一颗药（onUse 钩子）', () => {
+    const { s, qi } = alchemyScene();
+    qi.hp = Math.floor(maxHpOf(s, qi) / 2);
+    const before = qi.hp;
+    const inst = addItem(s, qi, HEAL_PILL.id);
+    assert.equal(typeof inst, 'object', '走通用 addItem 也能放丹药（slot:pill）');
+    const r = doAct(s, qi.id, `use:${(inst as { uid: string }).uid}`);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(after.hp > before, true, '激活回春丹回到血');
+    assert.equal(pillsOf(after)[HEAL_PILL.id], undefined, 'consume 的丹药用一次就没了');
+  });
+
+  test('对手视图看不到丹药（visible:never 整件抹掉），buff 仍可见', () => {
+    const { s, qi } = alchemyScene();
+    addPill(qi, WARD_PILL.id);
+    addPill(qi, HEAL_PILL.id);
+    /* 2026-12-21：服用收进背包页，走通用激活 `use:<uid>` */
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${wardUid}`);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const foe = playerView(r.state, 'B').state.units.find((u) => u.id === qi.id)!;
+    assert.deepEqual(pillsOf(foe), {}, '对手数不出几颗');
+    assert.equal(foe.status?.['ward-pill'], 2, '吃药的痕迹藏不住');
+    const mine = playerView(r.state, 'A').state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(mine)[HEAL_PILL.id], 1, '自己看得见自己的丹药');
+  });
+
   test('炼丹炉：1×1、时代 3、执事与管事会盖', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     const def = s.unitTypes['cultivation-alchemy-furnace'];
@@ -5393,13 +5605,15 @@ export function run() {
     const max = maxHpOf(s, qi);
 
     assert.ok((pillUseProblem(s, qi, HEAL_PILL) ?? '').includes('满'), '满血时按钮该灰');
-    const full = doAct(s, qi.id, `use:${HEAL_PILL.id}`);
+    /* 2026-12-21 物品层 I 步：服用按钮收进背包页，走通用激活 `use:<uid>` */
+    const healUid = (qi.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
+    const full = doAct(s, qi.id, `use:${healUid}`);
     assert.equal(full.ok, false);
     assert.equal(pillCountOf(s.units.find((u) => u.id === qi.id)!), 1, '被拒时不该扣药');
 
     qi.hp = Math.floor(max / 2);
     const before = qi.hp;
-    const r = doAct(s, qi.id, `use:${HEAL_PILL.id}`);
+    const r = doAct(s, qi.id, `use:${healUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
     // 名义回 12%，但不能超过上限：修士 0 期只有一条薄血，按一半血起跳会顶到天花板
@@ -5413,7 +5627,8 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, SPIRIT_PILL.id);
     setMana(qi, 0);
-    const r = doAct(s, qi.id, `use:${SPIRIT_PILL.id}`);
+    const spiritUid = (qi.items ?? []).find((x) => x.id === SPIRIT_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${spiritUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     assert.equal(manaOf(r.state.units.find((u) => u.id === qi.id)!), 40, '回 40 点');
 
@@ -5427,8 +5642,9 @@ export function run() {
     setCultivationExp(qi, expForRank(5)); // 6 期，护甲够高才看得出百分比
     addPill(qi, WARD_PILL.id);
     const armorBefore = effectiveStats(s, qi).armor;
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
 
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
     assert.equal(after.statusData?.['ward-pill']?.armorPct, 0.25, '要给 ward-pill 状态');
@@ -5443,7 +5659,8 @@ export function run() {
 
     // 覆盖而不是叠加：再吃一颗，还是 25%
     addPill(after, WARD_PILL.id);
-    const r2 = doAct(r.state, qi.id, `use:${WARD_PILL.id}`);
+    const wardUid2 = (after.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r2 = doAct(r.state, qi.id, `use:${wardUid2}`);
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
     assert.equal(
       r2.state.units.find((u) => u.id === qi.id)!.statusData?.['ward-pill']?.armorPct,
@@ -5463,10 +5680,11 @@ export function run() {
     const mine = playerView(s, 'A').state.units.find((u) => u.id === qi.id)!;
     assert.equal(pillsOf(mine)[HEAL_PILL.id], 1, '自己看得见自己的袋子');
 
-    // 对手：抹掉 pills，但 buff 留着（"看得见吃了药，看不见还有几颗"）
+    // 对手：抹掉 items 里的丹药（visible:'never'），但 buff 留着（"看得见吃了药，看不见还有几颗"）
     const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id);
     assert.ok(foe, '无雾模式下对手看得见这个单位');
-    assert.deepEqual(foe!.custom?.pills, undefined, '对手数不出几颗');
+    assert.deepEqual(pillsOf(foe!), {}, '对手数不出几颗（Unit.items 里的丹药整件抹掉）');
+    assert.equal(foe!.custom?.pills, undefined, '老字段 custom.pills 已经没人写（丹药在 Unit.items）');
     assert.equal(foe!.status?.['ward-pill'], 2, '吃药的痕迹藏不住');
 
     // 观战：不裁（复盘要看全）
@@ -5474,35 +5692,30 @@ export function run() {
     assert.equal(pillsOf(replay)[HEAL_PILL.id], 1, '观战不裁');
   });
 
-  test('面板：只有本人看得到「携带丹药」，敌方那张卡整行不出现', () => {
+  test('面板：丹药列在 Unit.items 里，只在本人视图里看得到（对手视图整件抹掉）', () => {
     const { s, qi } = alchemyScene();
     addPill(qi, HEAL_PILL.id);
     addPill(qi, HEAL_PILL.id);
-    const mine = getCultivationPanelLines(s, qi, 'A');
-    const line = mine.find((l) => l.includes('携带丹药'));
-    assert.ok(line, '自己要有这一行');
-    assert.ok(line!.includes(HEAL_PILL.name) && line!.includes('×2'), `要写清种类与数量：${line}`);
-
-    const foe = getCultivationPanelLines(s, qi, 'B');
-    assert.ok(!foe.some((l) => l.includes('携带丹药')), '敌方不该看到这一行（连 0 都不该印）');
+    /* 2026-12-21 物品层 I 步：丹药列表收进侧栏「背包 / 装备」页（从 `Unit.items` 读），
+     * 详情说明区不再印「携带丹药」这一行；这里验那条隐藏口径本身没变。 */
+    assert.ok(!getCultivationPanelLines(s, qi, 'A').some((l) => l.includes('携带丹药')), '详情说明不再印携带丹药（搬到背包页）');
+    const mine = playerView(s, qi.owner).state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(mine)[HEAL_PILL.id], 2, '本人视图里两颗都在');
+    const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id)!;
+    assert.deepEqual(pillsOf(foe), {}, '敌方视图里丹药整件抹掉（visible:never）');
   });
 
   test('按钮：站炉子旁列「炼丹」，身上有丹列「服用」，敌方一个都没有', () => {
     const { s, qi } = alchemyScene();
     const brew = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
     assert.equal(brew.filter((b) => b.group === '炼丹').length, PILLS.length, '三颗都列出来');
-    assert.equal(brew.filter((b) => b.group === '服用').length, 0, '没药就别列服用');
+    /* 2026-12-21 物品层 I 步：服用按钮收进背包页（`use:i<uid>`），unitActions 不再列「服用」组 */
+    assert.equal(brew.filter((b) => b.group === '服用').length, 0, '服用不在单位操作里列了');
 
     addPill(qi, HEAL_PILL.id);
     addPill(qi, WARD_PILL.id);
     const withPills = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
-    const use = withPills.filter((b) => b.group === '服用');
-    assert.equal(use.length, 2, '有什么列什么');
-    // 能点的那些右侧写"还剩几颗"；还不能点的（比如满血时的回春丹）写的是原因
-    assert.ok(
-      use.filter((b) => !b.disabled).every((b) => b.note?.includes('颗')),
-      `能吃的要写清还剩几颗：${JSON.stringify(use.map((b) => b.note))}`,
-    );
+    assert.equal(withPills.filter((b) => b.group === '服用').length, 0, '有药也不在单位操作里列「服用」');
 
     // 敌方：连"炼丹"都不该看到（炉子是自己的，更别说袋子）
     assert.equal(CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'B' }).length, 0);
@@ -5520,7 +5733,8 @@ export function run() {
     setCultivationExp(qi, expForRank(5));
     addPill(qi, WARD_PILL.id);
     const armorBefore = effectiveStats(s, qi).armor;
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const st = r.state;
     const unit = st.units.find((u) => u.id === qi.id)!;

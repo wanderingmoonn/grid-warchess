@@ -192,7 +192,7 @@ for (const p of ['A', 'B'] as PlayerId[]) {
  *
  * `ruined: true` 用来摆"已经被打塌、还没被接管"的局面——这是 S-003 那种
  * 「打塌之后要不要派人进去」的题的唯一可行做法。**关卡格式表达不了废墟**
- * （只能摆一座满血城），所以这类局面只能走快照 + 「导入对局」。
+ * （只能摆一座满血城），所以这类局面只能走快照 + 存档槽的「导入…」（旧入口「导入对局」已去掉）。
  */
 for (const c of scene.cities ?? []) {
   const target = s.cities.find((x) => x.x === c.x && x.y === c.y && x.owner === c.owner);

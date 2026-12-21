@@ -58,7 +58,7 @@ import {
   musouKillReward,
   usesEvolutionTree,
 } from './musou/rules.ts';
-import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
+import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainPassable, terrainNavigable, terrainRecordOf } from './terrain-defs.ts';
 import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
@@ -99,10 +99,20 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  navigable,
-  passable,
 } from './config.ts';
-import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import {
+  EXPANSIONS,
+  activeExpansions,
+  enabledExpansionIds,
+  enabledSubRuleIds,
+  eraCeilingOf,
+  expansionById,
+  expansionNameOf,
+  expansionUnitsFor,
+  lockedEraPacks,
+  subRuleOwnerOf,
+} from './expansions.ts';
+import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
@@ -123,8 +133,15 @@ import {
   noteWeaponFired,
   resolveArmorWeapon,
   shotsLeftThisTurn,
+  modulesOf,
+  extraHpOf,
+  setExtraHp,
+  patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
+import { itemTableFor, itemModsOf, itemDefIn } from './items.ts';
+import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
+import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
@@ -162,6 +179,7 @@ import {
   costLabel,
   missingLabel,
   payRes,
+  registerResource,
   type ResourceCost,
   incomeLabel
 } from './resources.ts';
@@ -603,6 +621,16 @@ export const abilityApi: AbilityApi = {
   adoptContainmentSeat: (s, unit, name, seatKey) => adoptContainmentSeat(s, unit, name, seatKey),
   /* 拿掉一个席位（2026-12-20）：海鳗记忆修改光环新建的空阵营靠它清理 */
   removeSeat: (s, id) => removeSeat(s, id),
+  /*
+   * 对局中途开关世界规则（2026-12-20 R2 / D 步）：和 `applyAction(TOGGLE_RULE)` 同一条规则。
+   * 只有能力/收容物钩子拿得到这个 api（普通单位没有路径），开关权威在规则层。
+   * 返回是否真的改了（幂等 no-op 返回 false）。
+   */
+  setRuleOn: (s, ruleId, on, by) => {
+    const plan = planToggleRule(s.config.expansionIds, ruleId, on);
+    if (!plan.ok || !plan.changed) return false;
+    return doToggleRule(s, ruleId, on, by).ok;
+  },
 };
 
 /**
@@ -894,9 +922,9 @@ function hurtUnit(
     }
   }
 
-  if (victim.extraHp && victim.extraHp > 0) {
-    const absorb = Math.min(victim.extraHp, toHp);
-    victim.extraHp -= absorb;
+  if (extraHpOf(victim) > 0) {
+    const absorb = Math.min(extraHpOf(victim), toHp);
+    setExtraHp(victim, extraHpOf(victim) - absorb);
     toHp -= absorb;
   }
   debitHealth(victim, toHp);
@@ -2025,14 +2053,28 @@ export function supplyEraAt(
   return own.reduce((a, b) => (distToCity(at, a) <= distToCity(at, b) ? a : b)).era;
 }
 
+/**
+ * 克隆状态时的预处理：`state.itemTable` 里是带 `onUse` 函数的物品定义（缓存，不是存档数据）；
+ * `structuredClone` 遇到函数会抛。克隆前摘掉，克隆后重新按扩展拼回来——
+ * 否则 `next` 上的物品动作会找不到定义。
+ */
+function withoutItemTable(s: GameState): GameState {
+  if (!('itemTable' in s)) return s;
+  const { itemTable: _drop, ...rest } = s as GameState & { itemTable?: unknown };
+  return rest as GameState;
+}
+
 export function cloneState(s: GameState): GameState {
-  return structuredClone(s);
+  const next = structuredClone(withoutItemTable(s));
+  if ('itemTable' in s) next.itemTable = itemTableFor(next.config.expansionIds);
+  return next;
 }
 
 /** 单步结算复制可写字段。兵种定义归这一局共享，地形在实际改格子时复制。 */
 function cloneActionState(s: GameState): GameState {
   const { tiles, unitTypes, boards, ...mutable } = s;
-  const next: GameState = { ...structuredClone(mutable), tiles: shareBoardTiles(tiles), unitTypes };
+  const next: GameState = { ...structuredClone(withoutItemTable(mutable as GameState)), tiles: shareBoardTiles(tiles), unitTypes };
+  if ('itemTable' in s) next.itemTable = itemTableFor(next.config.expansionIds);
   if (boards) {
     next.boards = Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...grid }]) =>
       [id, { ...structuredClone(grid), tiles: shareBoardTiles(tiles) }]));
@@ -2092,7 +2134,7 @@ export function underwaterLayer(def: UnitTypeDef): boolean {
 
 export function unitLayer(s: GameState, u: Unit): UnitLayer {
   if (u.layer) return u.layer;
-  if (u.modules?.length && hasHoverModule(s, u)) return 'air';
+  if (modulesOf(u).length > 0 && hasHoverModule(s, u)) return 'air';
   return defLayer(utype(s, u.type));
 }
 
@@ -2130,11 +2172,36 @@ export function elementOf(s: GameState, u: Unit): Element | undefined {
   return elementOfUnitIn(u) ?? elementOfDef(utype(s, u.type));
 }
 
+/**
+ * 弹药：原来是 `Unit.ammoLeft`。
+ *
+ * 只有奇想包的炼金术士用（兵种字段 `ammo` = 上限）；键存在 `custom.ammoPlus.left`，
+ * 读写只走下面两个函数（和 `firedTurn` 同一个套路）。
+ */
+export const AMMO_KEY = 'ammoPlus';
+
+/** 这个单位还剩几发弹药（没写过 = 满的；没写 ammo 的兵种 = 0） */
+export function ammoLeftOf(s: GameState, u: Unit): number {
+  const def = utype(s, u.type);
+  const max = typeof def.ammo === 'number' ? def.ammo : 0;
+  const v = (u.custom?.[AMMO_KEY] as { left?: number } | undefined)?.left;
+  return typeof v === 'number' ? Math.max(0, v) : max;
+}
+
+/** 改弹药余量（≥ 0；没写 ammo 的兵种无操作） */
+export function setAmmoLeft(s: GameState, u: Unit, n: number): void {
+  const def = utype(s, u.type);
+  if (typeof def.ammo !== 'number') return;
+  const c = { ...(u.custom ?? {}) };
+  c[AMMO_KEY] = { left: Math.max(0, Math.round(n)) };
+  u.custom = c;
+}
+
 /** 弹药打光了吗：没写 ammo 的兵种永远 false */
 export function outOfAmmo(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
   if (typeof def.ammo !== 'number') return false;
-  return (u.ammoLeft ?? def.ammo) <= 0;
+  return ammoLeftOf(s, u) <= 0;
 }
 
 /**
@@ -2145,9 +2212,10 @@ export function outOfAmmo(s: GameState, u: Unit): boolean {
  */
 export function effectiveRange(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
+  // 物品（远征装备等）：`ItemDef.mods.range`
+  // 和 `def.range` 一起进：弹药打光退回近战时射程本来就是 1（不叠加）。
+  let range = def.range + itemModsOf(s, u).range;
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
-  // 投斧：这一回合把射程拉长到技能给的值（矮人王 1 → 3）
-  let range = def.range;
   // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
   //
   // 放在扩展之前：和面板 `effectiveStats()` 的顺序保持一致，
@@ -2190,7 +2258,11 @@ export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): nu
 /** 单位自身的护甲，地形和光环等修正另算。 */
 function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
-  const base = def.armor + (u.armorBonus ?? 0);
+  // 物品（远征装备等）：`ItemDef.mods.armor` / `armorPct`
+  const im = itemModsOf(s, u);
+  let base = def.armor + (u.armorBonus ?? 0) + im.armor;
+  if (im.armorPct) base += Math.max(1, Math.round(base * (im.armorPct / 100)));
+  if (items && (im.armor || im.armorPct)) items.push({ label: '装备', delta: base - (def.armor + (u.armorBonus ?? 0)) });
   return applyBaseStatModifiers(def, u, 'ownArmor', base, items);
 }
 
@@ -2217,6 +2289,12 @@ function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
 export function attackPowerNow(s: GameState, attacker: Unit): number {
   // 圣剑勇者这类"永久变强"的加成记在单位身上，不进兵种表（见 types 的 atkBonus）
   let atkNow = utype(s, attacker.type).atk + (attacker.atkBonus ?? 0) + auraBonusOf(s, attacker).atk;
+  // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct`
+  {
+    const im = itemModsOf(s, attacker);
+    atkNow += im.atk;
+    if (im.atkPct) atkNow = Math.round(atkNow * (1 + im.atkPct / 100));
+  }
   /*
    * 百分比光环（杀伐阵）：加在"基础 + 加法光环"之后、状态之前。
    *
@@ -2634,7 +2712,7 @@ function makeUnit(
     // 出生回合：技能那条路（activeSkillsOf / castSkill）拿它挡"刚上场就放大招"。
     // 走位和攻击靠上面两个 true 就够了，技能不查它们，所以得单独记。
     bornTurn: s.turn,
-    ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+    ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
     // 卵一落地就开始倒计时：写在这里而不是"第一次回合开始"，
     // 否则每颗卵都会比自己写的 `turns` 多待一个回合。
     ...(def.hatch ? { hatchLeft: def.hatch.turns } : {}),
@@ -2644,7 +2722,10 @@ function makeUnit(
 
 export function maxHpOf(s: GameState, u: Unit): number {
   const base = utype(s, u.type).maxHp;
-  return base + (u.maxHpBonus ?? 0);
+  // 物品（远征装备等）：`ItemDef.mods.maxHp` / `maxHpPct`
+  const im = itemModsOf(s, u);
+  const withItems = im.maxHpPct ? base + Math.round(base * (im.maxHpPct / 100)) : base;
+  return withItems + im.maxHp + (u.maxHpBonus ?? 0);
 }
 
 /**
@@ -2684,7 +2765,7 @@ export function crossesWater(def: UnitTypeDef): boolean {
  * 这个兵种能不能**走进**这一格——只看地形，不看占位与城市归属。
  *
  * 存在的理由：外面（AI 的出城判定、各种"走不走得过去"的估算）到处在写
- * `passable(tile.terrain)`，而 `passable` 说的是"**陆军**能不能走"：
+ * `terrainPassable(tile.terrain)`，而 `passable` 说的是"**陆军**能不能走"：
  * 对它来说水永远是墙。于是水军（本来就活在水上）和掠水/飞行的兵
  * 在每个这样写的地方都会被判成"过不去"。
  *
@@ -2692,8 +2773,8 @@ export function crossesWater(def: UnitTypeDef): boolean {
  * 只出现在**旁路判断**上：能走，但 AI 和预览都说不能走。
  */
 export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
-  if (def.domain === 'water') return navigable(terrain);
-  if (passable(terrain)) return true;
+  if (def.domain === 'water') return terrainNavigable(terrain);
+  if (terrainPassable(terrain)) return true;
   // 两栖（2026-12-20 巨型海鳗）：水/深水/浅水/陆地/桥/城全都能待
   if (hasFlag(def, 'amphibious')) return true;
   // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
@@ -3055,7 +3136,8 @@ export function visionOf(s: GameState, unit: Unit): number {
 
 function visionOfNow(s: GameState, unit: Unit): number {
   const selfDef = utype(s, unit.type);
-  let r = selfDef.vision;
+  // 物品（远征装备等）：`ItemDef.mods.vision`
+  let r = selfDef.vision + itemModsOf(s, unit).vision;
   // 驻军：塔上的哨位看得比平地远——这是"兵进驻"最直接的收益
   const host = unitLayer(s, unit) === 'ground' ? buildingAt(s, unit.x, unit.y) : undefined;
   if (host && host.id !== unit.id && host.owner === unit.owner) {
@@ -3145,6 +3227,14 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const atkItems: StatItem[] = [];
   let atk = atkBase;
   if (u.atkBonus) atkItems.push({ label: '圣剑觉醒', delta: u.atkBonus });
+  // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct` —— 和 attackPowerNow 同一处（基础之后、光环之前）
+  {
+    const im = itemModsOf(s, u);
+    const before = atk;
+    atk += im.atk;
+    if (im.atkPct) atk = Math.round(atk * (1 + im.atkPct / 100));
+    if (atk !== before) atkItems.push({ label: '装备', delta: atk - before });
+  }
   for (const src of auraSourcesOf(s, u, 'allyAtk')) {
     atk += src.value;
     atkItems.push({ label: src.label, delta: src.value });
@@ -3441,6 +3531,13 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const visionBase = def.vision;
   const visionItems: StatItem[] = [];
   let visionNow = visionBase;
+  {
+    const iv = itemModsOf(s, u).vision;
+    if (iv) {
+      visionNow += iv;
+      visionItems.push({ label: '装备', delta: iv });
+    }
+  }
   const host = unitLayer(s, u) === 'ground' ? buildingAt(s, u.x, u.y) : undefined;
   if (host && host.id !== u.id && host.owner === u.owner) {
     const hostDef = utype(s, host.type);
@@ -3462,8 +3559,15 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const rangeBase = def.range;
   const rangeItems: StatItem[] = [];
   let rangeNow = rangeBase;
+  {
+    const ir = itemModsOf(s, u).range;
+    if (ir) {
+      rangeNow += ir;
+      rangeItems.push({ label: '装备', delta: ir });
+    }
+  }
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) {
-    rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeBase });
+    rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeNow });
     rangeNow = 1;
   } else {
     // 状态改射程：顺序与 `effectiveRange()` 一致（状态 → 扩展）
@@ -3713,7 +3817,7 @@ export function blockedFor(
    * 悬浮没有理由比飞行更自由。
    */
   const hover =
-    !unit.layer && !!unit.modules?.length && hasHoverModule(s, unit as Unit);
+    !unit.layer && modulesOf(unit as Unit).length > 0 && hasHoverModule(s, unit as Unit);
   if (hover) {
     if (tile.terrain === 'mountain') return true;
   } else if (!terrainWalkableOn(def, tile, footprintOf(s, unit))) {
@@ -4933,9 +5037,17 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   /*
    * 阵亡掉落（2026-11-29）：肉鸽里死掉的兵会在地上留一件战利品。
    * 只记"从哪个兵种掉的"，具体物品由上层折算——规则层不认装备表。
-   * 普通对局不开肉鸽，`drops` 一直是 undefined，这一段不产生任何状态。
+   *
+   * （两条要求一起看）：
+   *   · 普通对局不要冒出「黄圈 1」这种远征标记 → 那条兵种掉落只给远征（`raidLootOn`）；
+   *   · 身上物品死亡时**都过一遍放下逻辑**：该变单位的变单位、该掉地上的掉地上、
+   *     该销毁的销毁 → `dropItemsOnDeath` 对两种对局都跑（它自己判断有没有地上这一层）。
    */
-  if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
+  if (raidLootOn(s)) {
+    s.drops = s.drops ?? [];
+    s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
+  }
+  dropItemsOnDeath(s, victim);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
   if (utype(s, victim.type).category !== 'building') {
@@ -7180,6 +7292,8 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
         return doPlaceEgg(next, action.x, action.y);
       case 'SURRENDER':
         return doSurrender(next);
+      case 'TOGGLE_RULE':
+        return doToggleRule(next, action.ruleId, action.on, by);
       case 'END_TURN':
         return doEndTurn(next);
     }
@@ -7325,9 +7439,30 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
     }
   }
 
+  /*
+   * 地形离开钩子（2026-12-20 R1 / E 步）：走出旧那一格之前，问旧格地形有没有
+   * `hooks.onLeave`——调了再说（坐标还没改，钩子拿到的是"离开时的站位"）。
+   */
+  {
+    const fromTile = tileAtOn(s, boardIdOf(unit), unit.x, unit.y);
+    const leave = fromTile ? terrainRecordOf(fromTile.terrain).hooks?.onLeave : undefined;
+    if (leave && fromTile) {
+      leave({ state: s, terrain: fromTile.terrain, unit, api: abilityApi });
+    }
+  }
+
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+
+  /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` */
+  {
+    const toTile = tileAtOn(s, boardIdOf(unit), x, y);
+    const enter = toTile ? terrainRecordOf(toTile.terrain).hooks?.onEnter : undefined;
+    if (enter && toTile) {
+      enter({ state: s, terrain: toTile.terrain, unit, api: abilityApi });
+    }
+  }
 
   /*
    * 落脚就把地上的东西捡起来（2026-11-29）。
@@ -7448,7 +7583,7 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
   const def = utype(s, attacker.type);
   const name = def.name;
   if (typeof def.ammo === 'number') {
-    attacker.ammoLeft = Math.max(0, (attacker.ammoLeft ?? def.ammo) - 1);
+    setAmmoLeft(s, attacker, ammoLeftOf(s, attacker) - 1);
   }
   if (attacker.freeShotNextAttack) {
     attacker.freeShotNextAttack = undefined;
@@ -8437,7 +8572,7 @@ export function buildSiteError(
           const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
           return `${def.name} 只能建在${names}上`;
         }
-      } else if (!passable(tile.terrain)) {
+      } else if (!terrainPassable(tile.terrain)) {
         return '水面和高山上不能建造';
       }
       if (bridgeAt(tile)) {
@@ -8450,7 +8585,7 @@ export function buildSiteError(
     // 桥只能跨"一窄条水"：要有一侧是陆地，否则是一片汪洋，架不起来
     const touchesLand = DIRS.some(([dx, dy]) => {
       const nb = tileAtOn(s, boardIdOf(builder), x + dx, y + dy);
-      return !!nb && passable(surfaceTerrain(nb));
+      return !!nb && terrainPassable(surfaceTerrain(nb));
     });
     if (!touchesLand) return '这里四面都是水，架不了桥';
   }
@@ -8715,13 +8850,16 @@ export function musouEvolutionRestriction(s: GameState, u: Unit, toType: string)
   }
   if (deckOf(u).length > (deckSpecOf(def)?.capacity ?? 0)) return '甲板容量不足，请先放飞舰载机';
   const moving = { ...u, type: toType };
-  if (u.modules?.length) {
-    moving.modules = [];
-    for (const id of u.modules) {
+  const mods = modulesOf(u);
+  if (mods.length > 0) {
+    /* 换型后的机体要能装得下现有的模块：先拷一份新机体的模块表，逐个验兼容 */
+    const kept: string[] = [];
+    for (const id of mods) {
       const module = moduleById(id);
       if (!module || !fitsFrame(moving, def, module)) return '新机体不兼容现有模块，请先拆卸';
-      moving.modules.push(id);
+      kept.push(id);
     }
+    patchArmorState(moving, { modules: kept });
   }
   if (!canStandAt(s, u.x, u.y, toType, { moving })) {
     if (footprintOf(s, moving) > 1) return '请移到能容纳 2×2 占地的空位';
@@ -8870,7 +9008,7 @@ export function recruitSpawnCells(
         const t = tileAtOn(s, campBoard, x, y);
         if (!t) continue;
         // 判据必须是**这个兵种**的，不是"陆军能不能走"。
-        // 这里以前写 `passable()`，于是军营一圈全是水时，飞行兵也算"没地方出兵"——
+        // 这里以前写 `terrainPassable()`，于是军营一圈全是水时，飞行兵也算"没地方出兵"——
         // 而它明明能停在水面上（canStandAt 放行）。规则层自己把兵卡在了产线上。
         if (!terrainWalkableOn(def, t)) continue;
         if (!canStandAt(s, x, y, unitTypeId, {}, campBoard)) continue;
@@ -9207,7 +9345,7 @@ function doRecruit(
     // 出生回合：技能那条路靠它挡"刚造出来就放大招"
     // （走位和攻击看上面两个 true，技能不查它们，所以得单独记）
     bornTurn: s.turn,
-    ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+    ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
   });
 
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。
@@ -9440,6 +9578,74 @@ function doPlanEnd(s: GameState): ActionResult {
 }
 
 /**
+ * 对局中途开关一条世界规则（2026-12-20 R2 / D 步）。
+ *
+ * 这是 **`TOGGLE_RULE` 动作**的本体（`applyAction` 的 switch 里直接调它）；
+ * 扩展/收容物钩子想开关规则也走 `AbilityApi.setRuleOn`，它调的是同一个内部函数。
+ *
+ * 语义见 `docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md` §2 的拍板记录：
+ *   · 改 `config.expansionIds`（包 id 或子条目 id 都行）；
+ *   · **关**：只是该规则的钩子退出（`activeExpansions` 不再包含它）——不删 `state.unitTypes`、
+ *     不回滚已落地的数值（城的耐久/护甲、起始金币……都留着）；
+ *   · **开**：补 `state.unitTypes`（该规则带兵时）与 `RESOURCES`（该规则带资源时）、
+ *     把前置一起打开；**不补跑 `onMatchStart`**（那是在开局才该做的事）；
+ *   · 写一条战报，随动作进回放。
+ */
+function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId): ActionResult {
+  const plan = planToggleRule(s.config.expansionIds, ruleId, on);
+  if (!plan.ok) return { ok: false, reason: plan.reason };
+  if (!plan.changed) {
+    /* 已经就是这个状态：幂等成功，不写战报、不动任何东西 */
+    return { ok: true, state: s };
+  }
+  s.config.expansionIds = plan.ids;
+  // ：包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
+  s.itemTable = itemTableFor(plan.ids);
+  if (on) {
+    /*
+     * 打开：把新开规则带的兵种补进 `state.unitTypes`。
+     * 用 `expansionUnitsFor`（它自己会按前置/requiresPack 过滤），已有的不覆盖——
+     * 局内的兵种表可能被关卡/自定义改过，别冲掉。
+     */
+    const units = expansionUnitsFor(plan.ids);
+    for (const [id, def] of Object.entries(units)) {
+      if (!s.unitTypes[id]) s.unitTypes[id] = { ...def };
+    }
+    /* 新开规则带的资源：登记进本局流通表（`registerResource` 幂等） */
+    const livePacks = enabledExpansionIds(plan.ids);
+    const liveSubs = enabledSubRuleIds(plan.ids);
+    for (const id of livePacks) {
+      for (const r of expansionById(id)?.resources ?? []) registerResource(r);
+    }
+    for (const e of EXPANSIONS) {
+      for (const r of e.subRules ?? []) {
+        if (liveSubs.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+      }
+    }
+  }
+  /* 战报：说清楚「哪条规则生效 / 失效了」——随动作进回放 */
+  const who = by ?? s.current;
+  const name = expansionNameOf(ruleId);
+  const text = on ? `${name} 开始生效` : `${name} 失效`;
+  pushLog(s, who, text, true);
+  /*
+   * 「规则生效时」钩子（2026-12-20 R2 / E 步）：只在**开**的那一下调，按 `plan.opened`
+   * （真正从关变开的规则 id，子条目粒度）——开包时包本身 + 包内每条子条目都会被调到；
+   * 只开某一条子条目时，包本身不算「开」、不会调它；**关掉时不调**。
+   * `activeExpansions(s)` 此时已经是新集合（`config.expansionIds` 上面刚改过）。
+   * 这里 `plan.opened` 的 id 可能是整包 id、也可能是子条目 id，两种都要能查到那个 Expansion。
+   */
+  if (on) {
+    const active = activeExpansions(s);
+    for (const id of plan.opened) {
+      const e = active.find((x) => x.id === id) ?? subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id);
+      e?.hooks.onRuleEnabled?.({ state: s });
+    }
+  }
+  return { ok: true, state: s };
+}
+
+/**
  * 该交的都交了没有（界面据此决定"还差谁"还是"可以开推"）。
  *
  * 不再写死 A/B：三人四家局里每一席都要排自己那份。被淘汰的席位不算
@@ -9643,6 +9849,25 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有这个单位了' };
   if (u.owner !== s.current) return { ok: false, reason: '只能给自己人下命令' };
+
+  /*
+   * `use:<物品 uid>` / `drop:<物品 uid>` 是**核心自己认**的
+   * 两种物品操作，不归任何扩展——所以先于扩展的 `onUnitAction` 分流。
+   * （物品 id 也是 uid 形式 `i1、i2…`，和修真的 `use:<丹药 id>` 不会撞。）
+   */
+  const itemOp = parseItemActionId(actionId);
+  if (itemOp) {
+    const reason =
+      itemOp.kind === 'use'
+        ? useItemAction(s, u, itemOp.uid)
+        : itemOp.kind === 'release'
+          ? releaseItemAction(s, u, itemOp.uid)
+          : itemOp.kind === 'pickup-unit'
+            ? pickUpUnitFormById(s, u, itemOp.unitId)
+            : dropItemAction(s, u, itemOp.uid);
+    if (reason) return { ok: false, reason };
+    return { ok: true, state: s };
+  }
 
   /*
    * **谁列出了这个按钮，就由谁执行**。
@@ -10401,6 +10626,22 @@ function doEndTurn(s: GameState): ActionResult {
     e.hooks.onTurnStart?.({ state: s, player: nextPlayer, api: abilityApi });
   }
 
+  /*
+   * 地形自己的回合开始钩子（2026-12-20 R1 / E 步）：扫**当前玩家**的单位，
+   * 脚下那一格的地形定义里带 `hooks.onTurnStart` 的就调一次——和修真包原来
+   * 手扫「世界阴面每回合撕一次」同一拍（每个单位每轮在自己回合开始挨一次）。
+   * 先调扩展钩子、再调地形钩子：扩展先改局面（如涨潮改地形），地形再按最终
+   * 站位算——和上面 marks 的先后顺序同一个理由。
+   */
+  for (const u of [...s.units]) {
+    if (u.hp <= 0 || u.owner !== nextPlayer) continue;
+    const tile = tileAtOn(s, boardIdOf(u), u.x, u.y);
+    if (!tile) continue;
+    const th = terrainRecordOf(tile.terrain).hooks?.onTurnStart;
+    if (!th) continue;
+    th({ state: s, terrain: tile.terrain, unit: u, player: nextPlayer, api: abilityApi });
+  }
+
   // 地上的东西也在"回合开始"这一刻结算（火场、毒雾、自爆引信……）。
   // 放在扩展钩子之后：扩展先把局面改完（比如涨潮把浅滩变成水），
   // 再由留痕按最终地形判断，省得同一步里两种效果各算一次地形。
@@ -10863,14 +11104,49 @@ export function playerHasActions(s: GameState): boolean {
 /** 一档箱爆钥匙的概率（2026-11-29 定：三成半，够用又不至于满地是钥匙） */
 const KEY_DROP_CHANCE = 0.35;
 
+/**
+ * 箱子/守卫箱掉落（`chest:1/2/3`）开出来是什么物品。
+ *
+ * 箱子不再记进 `state.picked` 账，而是在 `pickUpAt`
+ * 里**当场开出来**（同一套确定性算法：按位置、回合、兵种哈希）→ 一件具体物品（`item:<id>`）
+ * 塞进 `Unit.items`。非箱子掉落（`permit:` 等不是箱子的）返回 null，退回老路。
+ */
+function rollLootFromDrop(s: GameState, fromType: string, unit: Unit): string | null {
+  if (fromType !== 'chest:1' && fromType !== 'chest:2' && fromType !== 'chest:3') return null;
+  const tier = Number(fromType.slice(6)) || 1;
+  const h = lootHash(`${s.seed ?? 0}:${s.turn}:${unit.id}:${fromType}:${s.lootKeys ?? 0}:${unit.x},${unit.y}`);
+  const roll = (h % 1000) / 1000;
+  const era = Math.min(6, tier * 2);
+  return lootForEra(era, roll, s.config.expansionIds ?? []);
+}
+
+/** 32 位字符串哈希（FNV-1a；只用来把局面变成稳定的骰子） */
+function lootHash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 function pickUpAt(s: GameState, unit: Unit): void {
   /*
-   * 只有"能结算的人"才开箱/拾取（2026-11-29）。
+   * 只有"能结算的人"才开箱/捡箱子类掉落（2026-11-29）。
    * 不然敌人一路走过把箱子吃干净，玩家到那儿只剩空气。
+   *
+   * 具体物品（`item:<id>`，比如扔在地上的丹药）不受这个限制——
+   * 普通对局里谁走到那一格都能捡（自己的、别人的都行，按 `canPickUp` 判槽位）。
+   * 下面这段「开箱 + 老式 picked 账」仍然只给远征（有 lootOwner）的人走。
    */
-  if (s.lootOwner !== unit.owner) return;
   // 召唤物属于战时临时单位，不代开宝箱、不拾取战利品，避免白白吞掉掉落物
   if (unit.summoned || s.unitTypes[unit.type]?.summonedOnly) return;
+  const lootOwner = s.lootOwner === unit.owner;
+  if (!lootOwner) {
+    pickUpItemDrops(s, unit);
+    pickUpUnitForm(s, unit);
+    return;
+  }
   /*
    * 先开箱（2026-11-29）：脚下的箱子把里面的东西摊到地上，
    * 然后走正常的拾取流程——**"开"和"捡"是同一步**，玩家不用多点一次。
@@ -10906,9 +11182,14 @@ function pickUpAt(s: GameState, unit: Unit): void {
     }
   }
   if (!s.drops || s.drops.length === 0) return;
-  const left: { x: number; y: number; fromType: string }[] = [];
+  const left: { x: number; y: number; board?: string; fromType: string }[] = [];
   for (const d of s.drops) {
-    if (d.x !== unit.x || d.y !== unit.y) {
+    if ((d.board ?? 'earth') !== boardIdOf(unit) || d.x !== unit.x || d.y !== unit.y) {
+      left.push(d);
+      continue;
+    }
+    /* 具体物品（`item:<id>`）走物品层（下面的 `pickUpItemDrops`）——不进 `picked` 账 */
+    if (isItemDrop(d.fromType)) {
       left.push(d);
       continue;
     }
@@ -10917,10 +11198,25 @@ function pickUpAt(s: GameState, unit: Unit): void {
       s.lootKeys = (s.lootKeys ?? 0) + 1;
       continue;
     }
+    /*
+     * **落地即入包**——箱子（`chest:N`）当场开出具体物品，
+     * 许可（`permit:`）/押运封条（`cargo:seal`）等本身也是物品定义，统统经 `pickUpLootItem`
+     * 进 `Unit.items`（`slot:'gear'`）；槽满或不认识的，留在原地（`left.push`）或记旧账。
+     */
+    const rolled = rollLootFromDrop(s, d.fromType, unit) ?? (itemDefIn(s, d.fromType) || isPermitItem(d.fromType) ? d.fromType : null);
+    if (rolled) {
+      const leftOver = pickUpLootItem(s, unit, rolled);
+      if (leftOver) left.push(d);
+      continue;
+    }
     s.picked = s.picked ?? [];
     s.picked.push({ unitId: unit.id, fromType: d.fromType });
   }
   s.drops = left;
+  /* 具体物品（`item:<id>`）走物品层——槽满了留原地 */
+  pickUpItemDrops(s, unit);
+  /* R3 F 步：贴着己方的双形态单位（法器）也自动收进背包（同一个拾取口径） */
+  pickUpUnitForm(s, unit);
 }
 
 /*

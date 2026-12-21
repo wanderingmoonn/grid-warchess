@@ -63,7 +63,8 @@ const cards = root.querySelectorAll('.rg-strategy');
 check(cards.length >= 3, '方略卡片都在', `${cards.length} 个`);
 check(root.querySelectorAll('.rg-strat-tag').length >= 2, '试验型方略有角标');
 // 扩展接入：可选规则包 / 联动包 + 不接的包（每条都有理由）
-check(root.querySelectorAll('.rg-pack').length >= 10, '开局面板列出可选扩展', `${root.querySelectorAll('.rg-pack').length} 个`);
+// 2026-12-20 R2 / B 步：12 个规则小包合成 tactics 一包（一张卡），可选卡少了，下限也跟着改
+check(root.querySelectorAll('.rg-pack').length >= 3, '开局面板列出可选扩展', `${root.querySelectorAll('.rg-pack').length} 个`);
 check(root.querySelectorAll('.rg-dlc-offrow').length >= 8, '不接的扩展也列出来并写明理由', `${root.querySelectorAll('.rg-dlc-offrow').length} 条`);
 check(root.querySelectorAll('.rg-dlc-fixed .rg-pack-chip').length >= 4, '剧情包与固定包单列');
 const onBefore = root.querySelectorAll('.rg-pack.on').length;
@@ -286,6 +287,9 @@ console.log('\n[5] 战斗屏的技能栏');
   const heroRow = host.querySelector<HTMLElement>('[data-pick-unit][title*="精灵女王"]');
   check(!!heroRow, '我军清单里有英雄');
   click(heroRow ?? null);
+  await wait(10);
+  /* 2026-12-21：单位侧栏改成「基础信息｜动作｜背包」三页后，技能在「动作」页 */
+  click(host.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]'));
   await wait(10);
   const btns = [...host.querySelectorAll<HTMLButtonElement>('[data-act="hero-skill"]')];
   check(btns.length > 0, '选中英雄后列出技能', `${btns.length} 个`);
@@ -545,6 +549,8 @@ console.log('\n[6d] 不可撤回技能清空已保存的行动');
     click(tile(destination % battle.w, Math.floor(destination / battle.w)));
     check(!undo.disabled && stones() === '20', '施法前普通移动可以撤回');
     click(host.querySelector(`.unit[data-id="${formation.id}"]`));
+    /* 2026-12-21：单位侧栏改成三页签后，技能按钮在「动作」页 */
+    click(host.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]'));
     click(host.querySelector('[data-skill="teleport-swap"]'));
     click(tile(formation.x, 0));
     check(stones() === '10' && undo.disabled, '传送阵扣款并清空之前的撤回记录');

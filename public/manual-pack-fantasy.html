@@ -97,6 +97,14 @@
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
   .pack-diagram {
     margin: 10px 0 18px; padding: 10px 6px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -452,8 +460,10 @@
     <a class="sub" href="#p-fantasy">奇想</a>
     <a href="#g-notes">3. 各包要点</a>
     <details class="nav-group">
-      <summary><a href="#g-rules">4. 特殊规则</a><i>1</i></summary>
+      <summary><a href="#g-rules">4. 特殊规则</a><i>3</i></summary>
       <a class="sub" href="#r-1">奇想系列带来的新规则</a>
+      <a class="sub" href="#g-items">物品表</a>
+      <a class="sub2" href="#r-2">装备类（2 件）</a>
     </details>
     <a href="#g-terms">5. 机制词条</a>
   
@@ -524,7 +534,24 @@
       </ul>
       <div class="callout">
         小提示：飞行怕射程、魔法怕魔抗、狂暴怕风筝、召唤怕清场。
-      </div>
+      </div><h3 id="g-items">物品表</h3>
+      <p>这一册各包带来的物品（定义写在 <code>Expansion.items</code> 里，和面板同源）。</p>
+      
+      <h4 id="r-2">装备类（2 件）</h4>
+      <table class="item-table">
+        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <tbody><tr data-item="arcane_focus">
+      <td class="name">秘法水晶核</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+17(+34%) · 射+1 · 视+1 · 攻+17(+34%) · 射+1 · 视+1</td>
+    </tr><tr data-item="dragon_scale">
+      <td class="name">古龙鳞甲</td>
+      <td>装备</td>
+      <td>被动生效</td>
+      <td class="traits">攻+18% · 甲+16(+34%) · 血+58(+40%) · 攻+18% · 甲+16(+34%) · 血+58(+40%)</td>
+    </tr></tbody>
+      </table>
     </section>
 
     <section id="g-terms">

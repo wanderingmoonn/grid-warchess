@@ -10,8 +10,8 @@
  * **能确定才报错**——虚报一个错，作者会去改一个本来就对的地方，比不报更糟。
  */
 
-import { UNIT_TYPES, navigable, passable } from './config.ts';
-import { terrainNameOf as terrainName } from './terrain-defs.ts';
+import {UNIT_TYPES} from './config.ts';
+import { terrainNameOf as terrainName, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { EXPANSIONS, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { airLayer } from './rules.ts';
 import { canLayBridgeDeck } from './bridges.ts';
@@ -56,8 +56,8 @@ export function standState(def: UnitTypeDef | undefined, t: Terrain, built = fal
   if (!def) return 'ok'; // 未知兵种另有一条警告，别在这儿重复说
   if (built && def.bridges) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
   if (airLayer(def)) return 'ok';
-  if (def.domain === 'water') return navigable(t) ? 'ok' : 'bad';
-  if (!passable(t)) return t === 'mountain' ? 'bad' : 'warn';
+  if (def.domain === 'water') return terrainNavigable(t) ? 'ok' : 'bad';
+  if (!terrainPassable(t)) return t === 'mountain' ? 'bad' : 'warn';
   return 'ok';
 }
 

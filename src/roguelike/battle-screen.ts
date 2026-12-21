@@ -568,15 +568,24 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
    * 传进去的只有"肉鸽真的有的东西"：单位、城、地形、强制模式、撤回栈。
    * 城市生产/联机/回放那些字段根本不传，面板自己就不会画。
    */
+  /**
+   * 单位侧栏页签（2026-12-21）：战役那边有「基础信息｜动作｜背包」三页，肉鸽战斗屏也共用同一份 panel ——
+   * 这一份是它自己的页签状态（技能/单位动作在「动作」页，和战役一致）。
+   */
+  let unitTab: 'base' | 'action' | 'pack' = 'base';
+  let unitTabFor: string | null = null;
+
   function renderCampaignPanel(view: ReturnType<typeof playerView>): void {
     const cityId = selectedCityId && state.cities.some((c) => c.id === selectedCityId) ? selectedCityId : null;
     const selKey = `${inspectedId ?? ''}|${cityId ?? ''}|${selectedTile?.x ?? ''},${selectedTile?.y ?? ''}`;
     const selChanged = selKey !== lastSelKey;
     lastSelKey = selKey;
+    const shownUnit = inspected() ?? selected() ?? null;
     renderPanel(sideEl!, {
       view,
       me: 'A',
-      selectedUnit: inspected() ?? selected() ?? null,
+      selectedUnit: shownUnit,
+      ...(shownUnit ? { unitTab: unitTabFor === shownUnit.id ? unitTab : 'base' } : {}),
       selectedCityId: cityId,
       selectedCampId: null,
       selectedTile,
@@ -1300,6 +1309,16 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const actName = target?.closest<HTMLElement>('[data-act]')?.dataset.act;
     if (actName === 'settings') {
       openBattleSettings();
+      return;
+    }
+    if (actName === 'unit-tab') {
+      const el = target?.closest<HTMLElement>('[data-act="unit-tab"]');
+      const tab = el?.dataset.tab === 'pack' ? 'pack' : el?.dataset.tab === 'action' ? 'action' : 'base';
+      const curId = (inspected() ?? selected() ?? null)?.id ?? null;
+      if (unitTab === tab && unitTabFor === curId) return;
+      unitTab = tab;
+      unitTabFor = curId;
+      render();
       return;
     }
     if (actName === 'end-turn') {

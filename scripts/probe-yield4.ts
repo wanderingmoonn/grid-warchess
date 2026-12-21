@@ -1,3 +1,4 @@
+import { terrainPassable } from '../src/core/terrain-defs.ts';
 import { surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * **批 0：让位账（只读）**——`docs/PLAN-V4-PHASE4-2026-11-26.md` §4.23 的第一批。
@@ -27,7 +28,7 @@ import { surfaceTerrain } from '../src/core/bridges.ts';
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { passable } from '../src/core/config.ts';
+import {} from '../src/core/config.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { applyAction, attackableTargets, siegeTargets, utype } from '../src/core/rules.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
@@ -267,7 +268,7 @@ function legacyKeepClear(
         const y = city.y + dy;
         if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
         const t = s.tiles[y * s.w + x]?.terrain;
-        if (!t || !passable(t)) continue;
+        if (!t || !terrainPassable(t)) continue;
         out.push(y * s.w + x);
       }
     }

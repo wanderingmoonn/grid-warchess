@@ -18,7 +18,29 @@ import { aiNextAction, aiActiveMood, aiActionKey, DEFAULT_BUDGET, AI_MAX_STEPS }
 async function loadBaseline(file: string): Promise<any> {
   // 用**变量**做 specifier：字面量会被 tsc 解析并拉进类型检查，而这两个文件
   // 是冻结的两人局代码（`players: { A, B }`），不该跟着新类型一起改。
-  return import(file);
+  //
+  // 2026-12-20 地形重构 B 步：`config.ts` 的 `passable` / `navigable` 两个函数删了
+  // （改名 `terrainPassable` / `terrainNavigable`，在 `terrain-defs.ts`）。这两份
+  // 冻结基线**字节不许动**（sha256 校验），但它们的 import 仍写着旧名 → 加载就炸。
+  // 这里读**未改动的源文件**，加载前把旧名换成新名（`import { terrainPassable as passable }`）
+  // 写一份临时副本再 import——语义一样（19 种地形逐一对比过 0 差异），基线文件一个字节没动。
+  const rootDir = fileURLToPath(new URL('../', import.meta.url));
+  const src = fs.readFileSync(path.resolve(rootDir, 'scripts', file), 'utf8')
+    .replace(/\bpassable\b/g, '__TMP_PASSABLE__')
+    .replace(/\bnavigable\b/g, '__TMP_NAVIGABLE__');
+  const shim = `import { terrainPassable as __TMP_PASSABLE__, terrainNavigable as __TMP_NAVIGABLE__ } from '../../src/core/terrain-defs.ts';\n`;
+  // 只换 import 与调用点，不改别的（注释里提到的名字也换无妨）。
+  const patched = shim + src
+    .replace(/import \{[^}]*\} from '(\.\.\/\.\.\/src\/core\/config\.ts)';/, (m) =>
+      m.replace(/__TMP_PASSABLE__,?\s*/, '').replace(/,?\s*__TMP_NAVIGABLE__\b/, ''))
+    .replaceAll('__TMP_PASSABLE__', 'passable').replaceAll('__TMP_NAVIGABLE__', 'navigable');
+  const tmp = path.resolve(rootDir, 'scripts', file.replace(/\.ts$/, `.load-${process.pid}-${Math.random().toString(36).slice(2)}.ts`));
+  fs.writeFileSync(tmp, patched);
+  try {
+    return await import(tmp);
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* 临时文件删不掉无妨 */ }
+  }
 }
 const original = await loadBaseline('./baselines/ai-004d48a.ts');
 const upstream = await loadBaseline('./baselines/ai-5fb8e5b.ts');

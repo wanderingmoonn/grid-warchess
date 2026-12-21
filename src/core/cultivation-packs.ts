@@ -55,6 +55,13 @@ import { CULTIVATION_ABILITIES } from './cultivation/abilities/index.ts';
 import { cultivationRank, setCultivationExp } from './cultivation/progression.ts';
 import { SPIRIT_STONE_DEF } from './cultivation/resources.ts';
 import { CULTIVATION_HOOKS } from './cultivation/hooks.ts';
+import { PILL_ITEMS, pillCarryCap } from './cultivation/pills.ts';
+import { BOOK_ITEMS } from './cultivation/spells.ts';
+import { ARTIFACT_ITEMS } from './cultivation/artifacts.ts';
+import { isCultivatorDef } from './cultivation/identity.ts';
+import { spellSlotsOf } from './cultivation/spells.ts';
+import type { UnitTypeDef } from './types.ts';
+import { SHADOW_DAMAGE } from './cultivation/shadow-world.ts';
 import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
 
@@ -89,6 +96,22 @@ export const CULTIVATION_PACK: Expansion = {
   scale: 'large',
   hooks: CULTIVATION_HOOKS,
   /*
+   * 丹药 = 物品（`Unit.items` 里 `slot:'pill'`）。
+   * 定义放 `PILL_ITEMS`（`PillDef` 加 `onUse` 钩子 = 原来的 `apply`），
+   * 槽位上限按境界算（`3 + ⌊境界/2⌋`）。
+   */
+  items: [...PILL_ITEMS, ...BOOK_ITEMS, ...ARTIFACT_ITEMS],
+  slots: [
+    { slot: 'pill', cap: (u) => pillCarryCap(u) },
+    /*
+     * 藏书 `book` 槽 = 法术位 `⌊境界 ÷ 2⌋`，只给**修士**
+     * （法器和宗门大殿/藏经阁不带这个槽；藏经阁书架写在兵种 `slots` 上，这里只给修士）。
+     */
+    { slot: 'book', cap: (u) => (isCultivatorDef({ id: u.type } as UnitTypeDef) ? spellSlotsOf(u) : 0) },
+    /* 识海 `sea`：修士的背包（放法器），不设上限（给个大数） */
+    { slot: 'sea', cap: (u) => (isCultivatorDef({ id: u.type } as UnitTypeDef) ? 99 : 0) },
+  ],
+  /*
    * 兵种的「扩展属性」声明（2026-12-14）。
    *
    * 真元从"能力"改回了"属性"——它本来就是：境界提升给的全是属性，
@@ -109,6 +132,45 @@ export const CULTIVATION_PACK: Expansion = {
   aiGoals: CULTIVATION_AI_GOALS,
   // 法术留下的场（火海、刀山）。引擎负责可见性与次数，见 cultivation/spell-marks.ts
   marks: CULTIVATION_MARK_KINDS,
+  /*
+   * 阴影乱流的定义归修真包（2026-12-20，R1 / A 步：以前写死在核心的
+   * `FOREIGN_TERRAIN_DEFS`）。`owner` 用扩展 id `'cultivation'`。
+   *
+   * 字符是 `?`：`s` 已经被浅流占了（2026-12-03 收表时发现的冲突，见
+   * 原 `FOREIGN_TERRAIN_DEFS` 注释）。
+   */
+  terrainDefs: [
+    {
+      id: 'shadow',
+      name: '阴影乱流',
+      cost: 2,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: '?',
+      note: '世界阴面唯一的地貌：站上去每回合被撕掉一段血。',
+      boards: ['shadow'],
+      owner: 'cultivation',
+      surface: true,
+      passage: 'ground',
+      /*
+       * 阴影乱流的副作用（2026-12-20 R1 / E 步）：站上去的单位，在每个自己的
+       * 回合开始被撕掉 SHADOW_DAMAGE 点血（真伤、不吃护甲）——原来写在
+       * `cultivation/hooks.ts` 的 onTurnStart 里手扫单位，现在归地形定义自己。
+       * 引擎在「当前玩家的回合开始」扫脚下地形有 `hooks.onTurnStart` 的单位，
+       * 所以每个单位每轮挨一次（跟 round 走，不是行动序号 turn）。
+       */
+      hooks: {
+        onTurnStart: ({ state, unit, api }) => {
+          const name = api.utype(state, unit.type)?.name ?? unit.type;
+          api.hurt(state, unit, SHADOW_DAMAGE, {
+            attrition: true,
+            logText: `阴影乱流撕扯：${name} 受到 ${SHADOW_DAMAGE} 点伤害`,
+          });
+        },
+      },
+    },
+  ],
   units: [
     CULTIVATOR, 
     SWORD_CULTIVATOR, 

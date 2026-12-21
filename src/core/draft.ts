@@ -35,7 +35,7 @@ import { earthTiles } from './query.ts';
 import { isProducer } from './produce.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
-import { EXPANSIONS, unitSourceIdOf } from './expansions.ts';
+import { EXPANSIONS, resolveExpansionSelection, unitSourceIdOf } from './expansions.ts';
 import { nextRandom } from './rng.ts';
 import { seatsOf } from './types.ts';
 import type { Action, ActionResult, DraftState, GameState, PlayerId, UnitTypeDef } from './types.ts';
@@ -123,8 +123,11 @@ export interface DraftBonus {
 }
 
 export function draftBonus(expansionIds: readonly string[]): DraftBonus {
+  /* 2026-12-20 R2 / C 步：扩展可以写成「包 + 同包部分子条目」或只写子条目 id；
+   * 用 resolveExpansionSelection 解出「实际开了哪些」，包整开时它的子条目也算开 */
+  const live = new Set(resolveExpansionSelection(expansionIds));
   const groups = new Set(EXPANSIONS
-    .filter((e) => expansionIds.includes(e.id))
+    .filter((e) => live.has(e.id) || (e.subRules ?? []).some((r) => live.has(r.id)))
     .map((e) => e.draftGroup));
   const naval = groups.has('naval');
   const air = groups.has('air');

@@ -1656,6 +1656,11 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   }
 }
 
+/* 2026-12-21 用户：右上角「叉」收起右侧面板——移动端（侧栏 = 底抽屉）同样整块隐藏 */
+.side-drawer[data-context='closed'] {
+  display: none;
+}
+
 /* ==========================================================================
    Canvas-First 桌面战场布局（≥ 921px）
    ==========================================================================
@@ -1766,6 +1771,11 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     pointer-events: none;
+  }
+
+  /* 2026-12-21 用户：右上角「叉」= 把右侧面板整个收起来（不再只是取消选中） */
+  .side-drawer[data-context='closed'] {
+    display: none;
   }
 
   .side-drawer[data-context='idle'] {
@@ -3795,6 +3805,49 @@ button.chapter-node.is-done.active {
   .mode-guide-card { padding: 6px; }
   .mg-actions { gap: 4px; }
 }
+/* ── 单位侧栏「背包 / 装备」页的列表行（2026-12-21 用户）──────────────────
+ * 照「装甲装配」那组 recruit-btn 的观感：一行一件，左角标 + 名字/效果小字，
+ * 右侧一列放品质徽标 + 操作按钮。以前是「装备格」的格子排法，玩家看不出物品用处。
+ */
+.pack-group { display: flex; flex-direction: column; gap: 6px; }
+.pack-group + .pack-group { margin-top: 10px; }
+.pack-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pack-group-head b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.pack-list { display: flex; flex-direction: column; gap: 6px; }
+.pack-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.pack-item[data-rarity] { border-left-color: var(--rar); }
+.pack-item.is-active { border-color: var(--a); background: var(--a-soft); }
+.pack-item-chip { width: 24px; height: 24px; font-size: var(--fs-sm); flex: 0 0 auto; }
+.pack-item .meta {
+  flex: 1 1 8em;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pack-item .meta b { font-weight: 500; font-size: var(--fs-body); overflow-wrap: anywhere; }
+.pack-item .meta b small { font-weight: 400; font-size: var(--fs-xs); color: var(--text-3); }
+.pack-item .meta span { font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
+.pack-item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
+.pack-item-side .rb-rarity { flex: 0 0 auto; }
+.pack-item-acts { display: flex; gap: 5px; }
+.pack-item-acts .btn { padding: 4px 9px; min-height: 28px; font-size: var(--fs-sm); }
+.pack-item-destroy { color: var(--price); font-weight: 600; white-space: nowrap; }
+
 .rb-codex, .rb-floor { display: grid; gap: 10px; min-width: 0; }
 .rb-codex progress { width: 100%; accent-color: var(--a); }
 .rb-codex .rb-card.is-locked { color: var(--text-2); background: var(--panel); border-color: var(--line); }

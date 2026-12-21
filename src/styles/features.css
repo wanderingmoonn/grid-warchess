@@ -1141,7 +1141,7 @@
  */
 .god-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   padding: 6px;
 }
@@ -1159,6 +1159,11 @@
 
 /* 「世界修改」页外面包的壳（panelContent 的 god-world 卡）——同 .god-shelf-tab */
 .god-world-tab {
+  display: contents;
+}
+
+/* 「物品增删」页外面包的壳——同 .god-world-tab */
+.god-items-tab {
   display: contents;
 }
 
@@ -3066,4 +3071,90 @@
   .start-nav-item { padding: 9px 2px; }
   .start-nav-item > b > svg { display: none; }
   .start-nav-item > b { font-size: clamp(11px, 3.4vw, 14px); white-space: nowrap; }
+}
+
+
+/* 「物品增删」页：当前单位背包里的每件物品 = 一个 chip + 移除按钮 */
+.god-item-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 「物品增删」页：塞物品按来源分组（2026-12-21 用户），每组可展开可收起 */
+.god-item-group {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.god-item-group > summary.god-item-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.god-item-group > summary.god-item-group-head::-webkit-details-marker {
+  display: none;
+}
+.god-item-group > summary.god-item-group-head b {
+  font-weight: 600;
+  color: var(--text);
+}
+.god-item-group > summary.god-item-group-head b::before {
+  content: '▸ ';
+  color: var(--text-3);
+}
+.god-item-group[open] > summary.god-item-group-head b::before {
+  content: '▾ ';
+}
+.god-item-group-head .hint {
+  flex: 0 0 auto;
+}
+.god-item-group-body {
+  padding: 2px 8px 8px;
+}
+
+/*
+ * 单位侧栏页签（2026-12-21）：模仿 .god-tabs，两格横排（详情 / 背包·装备）。
+ * 选中单位时才出现；按钮沿用 .chip，选中的那颗 .active。
+ */
+.unit-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+
+.unit-tabs .chip {
+  width: 100%;
+  text-align: center;
+}
+
+/*
+ * 上帝模式两级页签（2026-12-21 用户）：
+ *   第一级：普通面板 ｜ 上帝面板
+ *   第二级：普通面板下 = 单位页签（.unit-tabs，基础信息 / 动作 / 背包·装备）；上帝面板下 = .god-tabs（世界修改 / 兵种货架 / 物品增删）
+ * 第一级那行加个分隔感，第二级沿用原样。
+ */
+.god-top-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+
+.god-top-tabs .chip {
+  width: 100%;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* 上帝面板下二级页签改三列（世界修改 / 兵种货架 / 物品增删） */
+.god-tabs {
+  grid-template-columns: repeat(3, 1fr);
 }

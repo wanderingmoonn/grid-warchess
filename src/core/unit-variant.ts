@@ -11,11 +11,11 @@
  *
  * ② 是这个项目一直在用的做法，之前分散在三个地方各写了一遍：
  *   · `roguelike/battle.ts` 的 `variantOf`（我军攻/移/甲/血，id 前缀 `rg:`）；
- *   · `core/roguelike/items.ts` 的 `registerGearVariant`（装备，id 后缀 `#g:`）；
  *   · 关卡困难要求的 `enemyTypeStats`（敌军射程/视野，id 前缀 `lv:`）。
  *
  * 2026-12-09 统一到这里：**只保留一份克隆逻辑**，各调用方通过 `id` / `name`
  * 保留自己原来的写法——**id 格式一个字都不改**，旧存档和回放还能解析。
+ * （2026-12-21 起装备不再走变体：改住 `Unit.items`，`#g:` 已删。）
  *
  * ── 为什么必须登记进兵种表 ──────────────────────────────────────
  *
@@ -42,9 +42,8 @@ export interface UnitStatVariantOptions {
   /**
    * 显式指定变体 id。
    *
-   * 给调用方保留**自己原来的 id 格式**用的：肉鸽的 `rg:…@…@…@…`、
-   * 装备的 `militia#g:mail+sword` 都是会被存档和回放引用的，
-   * 统一实现不该顺手把它们改掉。
+   * 给调用方保留**自己原来的 id 格式**用的：肉鸽的 `rg:…@…@…@…` 会被存档和回放引用，
+   * 统一实现不该顺手把它改掉。
    */
   id?: string;
   artId?: string;
@@ -58,7 +57,6 @@ export interface UnitStatVariantOptions {
  * 变体 id 有三种来源，全都以原兵种 id 为前缀/主体：
  *   · 关卡困难要求：`lv:archer@1@1@0@0@0@0`
  *   · 肉鸽我军加成：`rg:militia@2@1@0@0`（还会套娃：`rg:rg:…`）
- *   · 装备：`militia#g:sword+mail`
  *
  * **凡是要拿"兵种"和作者写的 id 比对的地方，都必须先过这一层。**
  * 3-3 的斩首目标就栽在这：开启「百步穿杨」之后敌方弓手变成了 `lv:archer@…`，
@@ -75,11 +73,7 @@ export function baseUnitType(type: string): string {
       t = t.slice(3).split('@')[0]!;
       continue;
     }
-    const gearAt = t.indexOf('#g:');
-    if (gearAt > 0) {
-      t = t.slice(0, gearAt);
-      continue;
-    }
+    /* 2026-12-21 装备不再派生 `#g:` 兵种 id（老存档由 save-migrate 拆） */
     return t;
   }
 }

@@ -12,10 +12,15 @@
 
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { terrainNameOf } from '../src/core/terrain-defs.ts';
+import { TERRAIN_INFO } from '../src/core/info.ts';
 import { join } from 'node:path';
 
 import { ABILITY_GROUP_NAME } from '../src/core/abilities.ts';
 import { MODULES, moduleSpecText } from '../src/core/armor.ts';
+import { allItemDefs } from '../src/core/items.ts';
+import type { ItemDef } from '../src/core/types.ts';
+import '../src/core/roguelike/items.ts';
+import { ITEMS } from '../src/core/roguelike/items.ts';
 // 能力表是"核心 + 各扩展贡献"合并出来的：规则书要印全，不能只印本体的那几条。
 import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
@@ -23,7 +28,7 @@ import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
-import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
+import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf, ruleOnIds } from '../src/core/expansions.ts';
 import { type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
 import { nodeOfLevel } from '../src/core/chapter.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
@@ -215,15 +220,24 @@ import type { Element, Terrain, UnitCategory, UnitTypeDef } from '../src/core/ty
 
 const ERA1_HP = ERAS[0]?.cityMaxHp ?? 30;
 
-const TERRAIN_TABLE: Array<{ id: string; name: string; cost: string; def: string; note: string }> = [
-  { id: 'plain', name: '平原', cost: '1', def: '—', note: '农民收益最高（+7）。开阔地，无掩护。' },
-  { id: 'forest', name: '森林', cost: '2', def: '+2', note: '伐木工收益最高（+12）。守方多 2 点护甲。' },
-  { id: 'hill', name: '丘陵', cost: '2', def: '+3', note: '牧民收益最高（+8）。全图最好的防守地形。' },
-  { id: 'water', name: '水域', cost: '陆军不可通行', def: '—', note: '只有水军能走，一格一步。相邻经济单位额外 +3 金。' },
-  { id: 'mountain', name: '高山', cost: '不可通行', def: '—', note: '连成脉的天险，只能绕或走隘口。' },
-  { id: 'bridge', name: '桥', cost: '1', def: '—', note: '架在水面上的建筑，双向通行（双方都能穿过），船从桥下过，打掉变回水面。' },
-  { id: 'city', name: '城市', cost: '1', def: '+3', note: '可产兵、可升级。耐久打空变废墟，派兵入驻并付费才易主。' },
-];
+/*
+ * 规则书地形表（2026-12-20 R1 / D 步）：以前是这里手写的一份，和 `terrain-defs.ts` /
+ * `info.ts` 不同源（改定义不会跟着变）。现在**从 `TERRAIN_INFO` 派生**——名字/消耗/防御/
+ * 说明都取自地形定义；那张表里的经济收益备注已经搬进各地形的 `info.note`。
+ * 范围仍是核心 7 种（`TERRAIN_TABLE_IDS`）——扩展地形在各自的包册里讲。
+ */
+const TERRAIN_TABLE_IDS = ['plain', 'forest', 'hill', 'water', 'mountain', 'bridge', 'city'] as const;
+const TERRAIN_TABLE: Array<{ id: string; name: string; cost: string; def: string; note: string }> =
+  TERRAIN_TABLE_IDS.map((id) => {
+    const info = TERRAIN_INFO[id];
+    return { id, name: info.name, cost: info.cost, def: info.defense, note: info.note };
+  });
+
+/** 槽位中文名（规则书物品表用；和面板 `slotNameOf` 同口径，这里不 import UI 侧） */
+const MANUAL_SLOT_NAMES: Record<string, string> = {
+  gear: '装备', pill: '丹药', sea: '识海', book: '藏书',
+  main: '主武器', sub: '副武器', plate: '装甲板', system: '系统', device: '设备',
+};
 
 function esc(t: string): string {
   return t
@@ -1100,6 +1114,11 @@ function abilityTable(): string {
     .join('');
 }
 
+/** 默认配置下这条规则开没开（包整开或子条目被勾都算开，与 `ruleOn` 同口径） */
+function ruleOnDefault(id: string): boolean {
+  return ruleOnIds(DEFAULT_CONFIG.expansionIds, id);
+}
+
 /** 只列小型扩展的汇总表。大型（带兵种的）各有各的分册，这里一行都不放 */
 function expansionTable(): string {
   // 隐藏的扩展不印：玩家在开局面板里看不到它，手册里也就不该出现
@@ -1131,7 +1150,9 @@ function expansionTable(): string {
             ].filter(Boolean);
             const reqNote = req.length ? ` <span class="c">（${req.join('；')}）</span>` : '';
             // 默认开着的那条要标出来：新对局不特别选就是它
-            const tag = DEFAULT_CONFIG.expansionIds.includes(e.id) ? '<span class="c">（默认开）</span>' : '';
+            // 2026-12-20 R2 / C 步：默认配置写的是「tactics + 只勾血战、先后手补偿」——
+            // 整包标默认开，子条目只标真正被勾的那几条（判断走 `ruleOn`，包整开时全部子条目也算开）。
+            const tag = ruleOnDefault(e.id) ? '<span class="c">（默认开）</span>' : '';
             return `<tr><td class="name">${esc(e.name)}${tag}${reqNote}</td><td>${rich(e.summary)}</td><td class="traits">—</td></tr>`;
           })
           .join('')}
@@ -1253,6 +1274,14 @@ const MANUAL_CSS = `
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
   .pack-diagram {
     margin: 10px 0 18px; padding: 10px 6px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -1880,7 +1909,8 @@ const CORE_NAV = `
     <a href="#online">18. 联机与云存档</a>
     <a href="#ops">19. 认输 · 撤回 · 拆除 · 提示音</a>
     <a href="#god">20. 上帝模式（沙盒）</a>
-    <a href="#terms">21. 机制词条</a>
+    <a href="#items">21. 物品表</a>
+    <a href="#terms">22. 机制词条</a>
   `;
 
 const CORE_BODY_MAIN = `    <section id="goal">
@@ -2878,10 +2908,20 @@ const CORE_BODY_MAIN = `    <section id="goal">
  * 词条表只有放在最后才符合"先遇到、后查"的顺序；悬停让他在原地就能看到，
  * 只有想细读时才需要翻到这里。
  */
+const CORE_ITEMS_SECTION = itemsSection(coreItems(), {
+  id: 'items',
+  num: '21',
+  title: '物品表',
+  intro: '单位背包（`Unit.items`）里的装备类物品：走到格子上会自动捡、点一下用、可放下。' +
+    '同类只生效一件（武器 / 护甲 / 杂项各自取最强的一件）。远征搜掠里，这 3 格既穿在身上也装战利品，' +
+    '满格就捡不起来。',
+});
+
 const CORE_BODY =
   CORE_BODY_MAIN +
+  CORE_ITEMS_SECTION +
   `    <section id="terms">
-      <h2><span class="sec-num">21</span>机制词条</h2>
+      <h2><span class="sec-num">22</span>机制词条</h2>
       <p>正文与兵种表里带<b>虚线下划线</b>的词，鼠标停上去会浮一句说明，点一下跳到这里。
         只收能力之外的机制；能力在第 13 章那张表里，每条都是一个可跳转的锚点。</p>
       ${termTable(takeTerms(), { abilities: false })}
@@ -2938,11 +2978,25 @@ const SMALL_NOTES: Record<string, string> = {
 };
 
 function smallSection(e: Exp, num: number): string {
+  /*
+   * 2026-12-20 R2 / B 步：包带子条目（`Expansion.subRules`，如 tactics 的 12 条）时，
+   * 在包这一节里把每条子条目按顺序印出来（一个 h3 + summary + 自己的 SMALL_NOTES）。
+   */
+  const subsHtml = (e.subRules ?? [])
+    .map(
+      (r) => `
+      <div class="subrule" id="exp-${esc(r.id)}">
+        <h3>${esc(r.name)}</h3>
+        <p>${rich(r.summary)}</p>
+${SMALL_NOTES[r.id] ? '        ' + SMALL_NOTES[r.id] : ''}
+      </div>`,
+    )
+    .join('');
   return `
     <section id="exp-${esc(e.id)}">
       <h2><span class="sec-num">${String(num).padStart(2, '0')}</span>${esc(e.name)}</h2>
       <p>${rich(e.summary)}</p>
-${SMALL_NOTES[e.id] ? '      ' + SMALL_NOTES[e.id] : ''}
+${SMALL_NOTES[e.id] ? '      ' + SMALL_NOTES[e.id] : ''}${subsHtml}
     </section>`;
 }
 
@@ -3277,6 +3331,112 @@ function armorModuleSection(): string {
     </section>`;
 }
 
+/** 槽位中文名（规则书物品表用；和面板 `slotNameOf` 同口径，这里不 import UI 侧） */
+/** 物品数值的文字（和 `gearBonusText` / 面板同一种写法） */
+function itemModsText(d: ItemDef): string {
+  const m = d.mods;
+  if (!m) return '';
+  const fmt = (label: string, flat?: number, pct?: number): string => {
+    if (flat && pct) return `${label}+${flat}(+${pct}%)`;
+    if (flat) return `${label}+${flat}`;
+    if (pct) return `${label}+${pct}%`;
+    return '';
+  };
+  return [
+    fmt('攻', m.atk, m.atkPct), fmt('甲', m.armor, m.armorPct), fmt('血', m.maxHp, m.maxHpPct),
+    m.range && `射+${m.range}`, m.vision && `视+${m.vision}`,
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * **物品表**（R3 物品层 · J 步，2026-12-21）：照"装甲模块表"的写法，从
+ * `Expansion.items` / `ItemDef` 派生（不手打）。按槽位分组：装备类（gear / 装甲槽）
+ * 一张、非装备（丹药 / 识海藏书）一张。
+ *
+ * `only` 传 `'core'` 时只列核心本体物品（远征那批装备，进核心册）；
+ * 传扩展 id 时只列那个扩展自己的物品（修真包：丹药 + 藏书 + 法器）。
+ * `sectionId` 用来给 `<section>` 起锚点，`num` 是章节序号。
+ */
+function itemsSection(items: readonly ItemDef[], opts: { id: string; num: string; title: string; intro: string }): string {
+  if (items.length === 0) return '';
+  return `
+    <section id="${esc(opts.id)}">
+      <h2><span class="sec-num">${opts.num}</span>${esc(opts.title)}</h2>
+      <p>${opts.intro}</p>
+      ${itemsTableOnly(items)}
+    </section>`;
+}
+
+/** 物品表的"表格部分"（不带 section/h2 外壳；给 groupBook 这种已经有节的地方用） */
+function itemsTableOnly(items: readonly ItemDef[]): string {
+  const EQUIP = new Set(['gear', 'main', 'sub', 'plate', 'system', 'device']);
+  const equip = items.filter((d) => EQUIP.has(d.slot));
+  const rest = items.filter((d) => !EQUIP.has(d.slot));
+  const row = (d: ItemDef): string => {
+    const mods = itemModsText(d);
+    const note = [d.useProblem ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
+      .filter(Boolean).join(' · ');
+    return `<tr data-item="${esc(d.id)}">
+      <td class="name">${esc(d.name)}</td>
+      <td>${esc(MANUAL_SLOT_NAMES[d.slot] ?? d.slot)}</td>
+      <td>${d.activate === 'active' ? '点一下生效' : '被动生效'}</td>
+      <td class="traits">${esc([mods, d.summary].filter(Boolean).join(' · '))}${note ? `（${esc(note)}）` : ''}</td>
+    </tr>`;
+  };
+  const table = (title: string, list: ItemDef[]): string => (list.length === 0 ? '' : `
+      <h4>${title}（${list.length} 件）</h4>
+      <table class="item-table">
+        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <tbody>${list.map(row).join('')}</tbody>
+      </table>`);
+  return `${table('装备类', equip)}${table('丹药 / 藏书 / 法器', rest)}`;
+}
+
+/** 核心本体的物品（远征装备；`owner:'core'`，**不含扩展专属**——那是 `packId` 标了扩展的） */
+function coreItems(): ItemDef[] {
+  const seen = new Set<string>();
+  const out: ItemDef[] = [];
+  for (const d of allItemDefs()) {
+    if (d.owner !== 'core' || d.id === 'cargo:seal' || seen.has(d.id)) continue;
+    /* 扩展专属的核心装备（有 packId）归对应扩展册：这里不列 */
+    const it = ITEMS[d.id];
+    if (it && 'packId' in it && it.packId) continue;
+    seen.add(d.id);
+    out.push(d);
+  }
+  return out;
+}
+
+/**
+ * 某扩展（含子条目）声明的物品：**直接读 `Expansion.items`**（注册表 `defs` 只收
+ * 显式 `registerItem` 过的；扩展声明的物品靠 `Expansion.items` 存在，不能只看注册表）。
+ */
+function itemsForExpansion(expansionId: string): ItemDef[] {
+  const seen = new Set<string>();
+  const out: ItemDef[] = [];
+  for (const e of EXPANSIONS) {
+    const own = e.id === expansionId ? (e.items ?? []) : [];
+    const subs = (e.subRules ?? []).filter((r) => r.id === expansionId).flatMap((r) => r.items ?? []);
+    for (const d of [...own, ...subs]) {
+      /* 2026-12-21：验收探针物品（hidden）不进规则书物品表 */
+      if (d.hidden === true) continue;
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      out.push(d);
+    }
+  }
+  /* 远征装备里标了 `packId` 属于这个扩展的（核心本体物品）：算这个扩展的 */
+  for (const d of allItemDefs()) {
+    if (d.owner !== 'core' || seen.has(d.id)) continue;
+    const it = ITEMS[d.id];
+    if (it && 'packId' in it && it.packId === expansionId) {
+      seen.add(d.id);
+      out.push(d);
+    }
+  }
+  return out;
+}
+
 /**
  * 生成单个大包的正文。`dev` 是"开发版"（不涂黑）：开发版交给
  * `manual-dev-pack-<id>.html`——作者从开发者模式进去看到的就是完整的规则书。
@@ -3336,11 +3496,25 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
+  /*
+   * R3 物品层 J 步（2026-12-21）：本扩展的**物品表**（`Expansion.items` + 标了 packId 的远征装备）。
+   * 装甲两包除了上面的模块表，还有一件"核心装备"（外骨骼反应框架 / 微型聚变核心）；修真/奇幻在
+   * 合册里由 groupBook 统一出。这里只出这一个扩展自己的。
+   */
+  const packItems = itemsForExpansion(e.id);
+  const packItemsHtml = packItems.length > 0
+    ? itemsSection(packItems, {
+        id: 'pack-items',
+        num: armorMods ? '04' : '03',
+        title: '物品表',
+        intro: '这个扩展带来的物品（定义写在 `Expansion.items` 里，和面板同源）。',
+      })
+    : '';
   const nav = `
     <a href="#pack-intro">1. 简介</a>
     <a href="#pack-units">2. 兵种表</a>
-    ${armorMods ? '<a href="#pack-mods">3. 装备表</a>' : ''}
-    <a href="#pack-terms">${armorMods ? '4' : '3'}. 机制词条</a>
+    ${armorMods ? '<a href="#pack-mods">3. 装备表</a>' : ''}${packItemsHtml ? `<a href="#pack-items">${armorMods ? '4' : '3'}. 物品表</a>` : ''}
+    <a href="#pack-terms">${armorMods ? (packItemsHtml ? '5' : '4') : (packItemsHtml ? '4' : '3')}. 机制词条</a>
   `;
 
   /*
@@ -3367,10 +3541,10 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
       ${units.length ? mergedTable([e], 'era', false) : '<p class="era-meta">这个包不带兵种，只改规则——表就不用列了。</p>'}
     </section>
 
-    ${armorMods}
+    ${armorMods}${packItemsHtml}
 
     <section id="pack-terms">
-      <h2><span class="sec-num">${armorMods ? '04' : '03'}</span>机制词条</h2>
+      <h2><span class="sec-num">${armorMods ? (packItemsHtml ? '05' : '04') : (packItemsHtml ? '04' : '03')}</span>机制词条</h2>
       ${termTable(takeTerms())}
     </section>
   `;
@@ -4062,6 +4236,7 @@ function cultivationRules(): string {
         灵体生命上限 = <b>1 + (原境界生命加成 × ${pct(SPIRIT_HP_BONUS_KEEP)}%)</b>（向下取整）<br />
         重生后修为经验 = <b>(降至那一境升回原等级所需的总修为) ÷ ${SPIRIT_REBIRTH_EXP_DIV}</b>（向下取整）
       </div>
+
     `;
 }
 
@@ -4339,9 +4514,19 @@ function groupBook(g: BookGroup, packs: readonly Exp[], dev = false): Book {
     return { html: out, toc };
   };
 
+  /*
+   * 本册各扩展的物品表（R3 物品层 J 步）：只要这一册的包声明了物品（或标了 packId 的远征装备），
+   * 就在「特殊规则」末尾出一节。用 `<h3 id="g-items">`（`tagHeadings` 会补锚点并收进目录）。
+   */
+  const groupItems = packs.flatMap((p) => itemsForExpansion(p.id));
+  const groupItemsHtml = groupItems.length > 0
+    ? `<h3 id="g-items">物品表</h3>
+      <p>这一册各包带来的物品（定义写在 <code>Expansion.items</code> 里，和面板同源）。</p>
+      ${itemsTableOnly(groupItems)}`
+    : '';
   const rulesRaw = `${
     typeof g.rulesHtml === 'function' ? g.rulesHtml() : (g.rulesHtml ?? '')
-  }${notesFromPacks}`;
+  }${notesFromPacks}${groupItemsHtml}`;
   const rules = tagHeadings(rulesRaw);
 
   const nav = `
@@ -4457,7 +4642,7 @@ const books: Book[] = [
     subtitle: '只改规则、不带兵种的小型扩展，合成一册。',
     nav: `
     <a href="#small-intro">1. 扩展怎么用</a>
-    ${SMALL_EXPANSIONS.map((e, i) => `<a href="#exp-${esc(e.id)}">${i + 2}. ${esc(e.name)}</a>`).join('\n    ')}
+    ${SMALL_EXPANSIONS.map((e, i) => `<a href="#exp-${esc(e.id)}">${i + 2}. ${esc(e.name)}</a>` + (e.subRules ?? []).map((r) => `\n      <a class="subrule-link" href="#exp-${esc(r.id)}">${esc(r.name)}</a>`).join('')).join('\n    ')}
   `,
     body: SMALL_BODY,
   },

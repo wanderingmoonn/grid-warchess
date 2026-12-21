@@ -3,6 +3,7 @@ import type { Action, ActionResult, BoardUnit, City, CombatAction, CombatDefeats
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
 import { canSiegeAt, cityName, cityTiles, simulateCombat, utype } from '../core/rules.ts';
+import { extraHpOf } from '../core/armor.ts';
 
 import { combatTargetOf, distToUnit, footprintOf, isCityUnit } from '../core/query.ts';
 
@@ -145,8 +146,8 @@ function health(s: GameState, before: Unit, after?: Unit): CombatHealth {
     before: before.hp,
     after: Math.max(0, after?.hp ?? 0),
     removed: !after,
-    extraBefore: before.extraHp ?? 0,
-    extraAfter: after?.extraHp ?? 0,
+    extraBefore: extraHpOf(before),
+    extraAfter: after ? extraHpOf(after) : 0,
   };
 }
 
@@ -250,8 +251,8 @@ export function actionFeedback(before: PlayerView, after: PlayerView, action: Ac
     const current = remaining ? Math.max(0, remaining.hp) : defeated ? 0 : '当前不可见';
     const self = unit ? after.state.units.find((entry) => entry.id === unit.id) : undefined;
     const selfLoss = unit ? Math.max(0, unit.hp - (self?.hp ?? 0)) : 0;
-    const extraBefore = city ? 0 : target.extraHp ?? 0;
-    const extraAfter = remaining && !isCityUnit(remaining) ? remaining.extraHp ?? 0 : defeated ? 0 : extraBefore;
+    const extraBefore = city ? 0 : extraHpOf(target);
+    const extraAfter = remaining && !isCityUnit(remaining) ? extraHpOf(remaining) : defeated ? 0 : extraBefore;
     const status = defeated ? '；已击杀' : !remaining ? '；目标已离开当前视图'
       : isCityUnit(remaining) && remaining.ruined ? '；城墙已破，派兵接管' : '';
     return `${name} → ${targetName}：${target.hp} → ${current}${extraBefore !== extraAfter ? `；额外生命 ${extraBefore} → ${extraAfter}` : ''}${selfLoss > 0 ? `；本方损失 ${selfLoss} 生命` : ''}${status}`;

@@ -29,24 +29,23 @@ import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
 import {
-  clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveScope, suspendSaves,
+  clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveSlot, suspendSaves,
 } from '../src/storage/save.ts';
 import {
   GEAR_SLOTS,
   gearBonus,
-  gearTypeId,
   healCost,
   padGear,
-  parseGearType,
-  registerGearVariant,
   starterKit,
   lootFrom,
   lootForEra,
   keepBest,
   itemPrice,
   gearTags,
-  stripGear,
+  gearItemDefOf,
 } from '../src/core/roguelike/items.ts';
+import { itemModsOf, itemModsOfDefs, addItem, itemTableFor, itemDefOf, isItemActive, activeItemsOf, itemsOf, removeItem, DEFAULT_GEAR_SLOTS } from '../src/core/items.ts';
+import { useItemAction } from '../src/core/item-actions.ts';
 import { healRoster, sellGearAt } from '../src/core/roguelike/roster.ts';
 import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
 import { depositRun, emptyProfile, parseProfile, serializeProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
@@ -63,9 +62,7 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  navigable,
   nextUpgradeCost,
-  passable,
 } from '../src/core/config.ts';
 import {
   LINEAR_ERA_ROUTE,
@@ -90,6 +87,13 @@ import {
   eraCeilingFor,
   eraCeilingOf,
   expansionById,
+  isKnownRuleId,
+  normalizeExpansionIds,
+  resolveExpansionSelection,
+  ruleKindOf,
+  ruleOn,
+  subRulesOf,
+  subRuleOwnerOf,
   turnOrderBonusFor,
 } from '../src/core/expansions.ts';
 import { CITY_MIN_GAP, MAP_STYLES, generateLayout, generateMultiLayout, mapStylesFor, terrainFromChar, twoCityMinSize } from '../src/core/mapgen.ts';
@@ -294,9 +298,16 @@ import {
   doUnmount,
   energyReport,
   extraHpCap,
+  extraHpOf,
+  setExtraHp,
+  setCharge,
+  modulesOf,
+  setModulesOf,
+  weaponUseOf,
   offlineModules,
   rechargeQuote,
 } from '../src/core/armor.ts';
+import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
 import {
   grantTempAbility,
   applyAction,
@@ -428,7 +439,7 @@ import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
-import { levelById, sideLevels, validateLevel } from '../src/core/level.ts';
+import { LEVEL_TERRAINS, levelById, sideLevels, validateLevel } from '../src/core/level.ts';
 import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges } from '../src/core/level-challenges.ts';
 import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
@@ -486,7 +497,7 @@ import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
 import { buildAllDeclared, ensureBoardBuilt, ensureStarmap } from '../src/core/space/planets.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
-import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
+import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainNavigable, terrainPassable, terrainTableFor } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
@@ -502,6 +513,9 @@ import { run as runWholeSave } from './tests/whole-save.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
+import { run as runArmorState } from './tests/armor-state.test.ts';
+import { run as runItems } from './tests/items.test.ts';
+import { run as runItemActions } from './tests/item-actions.test.ts';
 import { run as runContainment } from './tests/packs/containment.test.ts';
 import { run as runWax } from './tests/packs/wax.test.ts';
 import { run as runElder } from './tests/packs/elder.test.ts';
@@ -511,6 +525,7 @@ import { run as runSlender } from './tests/packs/slender.test.ts';
 import { run as runEel } from './tests/packs/eel.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
+import { CONTAINMENT } from '../src/core/containment-packs.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -1950,7 +1965,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   delete gun.buildNeed;
   delete gun.buildDone;
   s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
-  gun.ammoLeft = 1;
+  setAmmoLeft(s, gun, 1);
   // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
   gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
   startDamageLedger();
@@ -1958,7 +1973,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   const ledger = drainDamageLedger();
   assert.ok(fired.ok, fired.ok ? '' : fired.reason);
   const after = fired.state.units.find((u) => u.id === gun.id);
-  assert.equal(after.ammoLeft, 0);
+  assert.equal(ammoLeftOf(fired.state, after), 0);
   assert.equal(after.status?.['hero-vanish'], undefined, '开火现形，隐匿状态被摘掉');
   const lost = city.hp - cityById(fired.state, city.id).hp;
   assert.ok(lost > 0);
@@ -1975,13 +1990,13 @@ test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', ()
   city.hp = city.maxHp = 200;
   city.armor = 4;
   const anvil = place(s, 'A', 'armor_anvil', city.x + city.size + 3, city.y);
-  anvil.modules = ['grenade'];
+  setModulesOf(anvil, ['grenade']);
   place(s, 'A', 'armor_coal', anvil.x, anvil.y + 2);
   const scout = place(s, 'B', 'militia', city.x + city.size, city.y);
   const r = applyAction(s, { type: 'SIEGE', unitId: anvil.id, cityId: city.id, weapon: 'grenade' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   assert.equal(cityById(r.state, city.id).hp, 94); // round(73 × 1.5 − 4)
-  assert.equal(r.state.units.find((u) => u.id === anvil.id).weaponUse.grenade.shots, 1);
+  assert.equal(weaponUseOf(r.state.units.find((u) => u.id === anvil.id)!).grenade.shots, 1);
   assert.ok((r.state.units.find((u) => u.id === scout.id)?.hp ?? 0) < scout.hp);
 });
 
@@ -5620,7 +5635,7 @@ test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', 
   s.tiles[idx(s, 5, 4)].terrain = 'plain';
   const al = place2(s, 'A', 'alchemist', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
-  al.ammoLeft = 1;
+  setAmmoLeft(s, al, 1);
   assert.equal(effectiveRange(s, al), 4);
   const magicBefore = magicDamageOf(s, al, tgt);
   assert.ok(magicBefore > 0);
@@ -5628,7 +5643,7 @@ test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', 
   const r = applyAction(s, { type: 'ATTACK', unitId: al.id, targetId: tgt.id });
   assert.ok(r.ok);
   const empty = r.state.units.find((u) => u.id === al.id)!;
-  assert.equal(empty.ammoLeft, 0);
+  assert.equal(ammoLeftOf(r.state, empty), 0);
   assert.equal(effectiveRange(r.state, empty), 1, '打光了只能贴身');
   assert.equal(magicDamageOf(r.state, empty, tgt), 0, '没有弹药就没有魔法段');
 });
@@ -6449,7 +6464,9 @@ test('每个内置扩展都被注册且带说明', () => {
       (e.statuses?.length ?? 0) > 0 ||
       (e.unitAi?.length ?? 0) > 0 ||
       (e.marks?.length ?? 0) > 0 ||
-      (e.abilities?.length ?? 0) > 0;
+      (e.abilities?.length ?? 0) > 0 ||
+      /* 2026-12-20 R2 / B 步：包自己没钩子、但带了子条目（如 tactics 带 12 条规则）也算「干了事」 */
+      (e.subRules?.length ?? 0) > 0;
     // 纯表现层扩展（比如"浓雾"把地形也遮掉）没有钩子是正常的，
     // 但它必须自己声明过 presentationOnly，否则就是"注册了个什么都不干的包"
     assert.ok(
@@ -7384,7 +7401,7 @@ function waterWithBank(
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const t = s.tiles[idx(s, nx, ny)];
-        // 浅滩不算"岸"：船能开上去（`navigable()`），拿它当陆地会误判
+        // 浅滩不算"岸"：船能开上去（`terrainNavigable()`），拿它当陆地会误判
         if (
           t.terrain === 'water' ||
           t.terrain === 'shallow' ||
@@ -7535,7 +7552,7 @@ test('水军只能在水上走，而且真的走得动', () => {
   const reach = reachableTiles(s, boat);
   assert.ok(reach.size > 0, '船必须能动（水面代价别按陆军的 99 算）');
   for (const i of reach.keys()) {
-    // 浅滩也算水面（`navigable()` 包含它）：渡口本来就是"陆军能涉、船能过"的口子
+    // 浅滩也算水面（`terrainNavigable()` 包含它）：渡口本来就是"陆军能涉、船能过"的口子
     const t = s.tiles[i]?.terrain;
     assert.ok(t === 'water' || t === 'shallow', `船的落点只能是水面，实际 ${t}`);
   }
@@ -7573,7 +7590,7 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   // 工兵站在旁边
   const near = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const)
     .map(([dx, dy]) => ({ x: mx + dx, y: my + dy }))
-    .find((p) => p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h && passable(s.tiles[p.y * s.w + p.x]!.terrain));
+    .find((p) => p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h && terrainPassable(s.tiles[p.y * s.w + p.x]!.terrain));
   assert.ok(near, '沼泽旁边总得有一格能站人的地方');
   const laborer = place(s, 'A', 'laborer', near!.x, near!.y);
 
@@ -10461,7 +10478,7 @@ function armyOf(s: GameState, owner: 'A' | 'B', ids: string[], at: { x: number; 
     for (let ring = 1; ring < 8; ring++) {
       const spot = { x: at.x + ring, y: at.y };
       const tile = s.tiles[idx(s, spot.x, spot.y)];
-      if (!tile || !passable(tile.terrain) || unitAt(s, spot.x, spot.y)) continue;
+      if (!tile || !terrainPassable(tile.terrain) || unitAt(s, spot.x, spot.y)) continue;
       s.units.push({
         id: `tz${k++}_${ring}`,
         type: id,
@@ -10529,7 +10546,7 @@ test('战术：正面打不穿、对面一屋子农民，就该转骚扰', () =>
         const x = foeCity.x + dx;
         const y = foeCity.y + dy;
         const tile = s.tiles[idx(s, x, y)];
-        if (!tile || !passable(tile.terrain) || unitAt(s, x, y)) continue;
+        if (!tile || !terrainPassable(tile.terrain) || unitAt(s, x, y)) continue;
         const def = s.unitTypes[farmer];
         s.units.push({ id: `tf${n}`, type: farmer, owner: 'B', x, y, hp: def.maxHp, kills: 0, moved: false, acted: false });
         n += 1;
@@ -10836,14 +10853,26 @@ test('新对局默认开着血战，也可以手动关掉', () => {
   // 血战从"实验性扩展"升级成默认规则：不特别标注就按开着算。
   // 这条断言同时是给平衡模拟的锚——那边默认 --expansions bloodbath，跟这里必须一致，
   // 否则"测出来的平衡"和"玩家实际开的默认规则"就是两回事。
+  /*
+   * 2026-12-20 R2 / C 步（用户定 (b)）：默认配置写成「tactics 整包 + 只勾血战、先后手补偿」——
+   * 同包其余 10 条不生效（合并前默认真的只开这两条，改后行为必须一致）。
+   */
   assert.deepEqual(
     DEFAULT_CONFIG.expansionIds,
-    ['bloodbath', 'turn-order-comp'],
-    '血战、先后手补偿是默认扩展（地形高差 2026-12-03 已并进本体，不再是扩展）',
+    ['tactics', 'bloodbath', 'turn-order-comp'],
+    '默认 = 战术包 + 只勾血战、先后手补偿两条',
   );
 
   const on = createMatch({ ...DEFAULT_CONFIG }, 31);
-  assert.deepEqual(on.config.expansionIds, ['bloodbath', 'turn-order-comp'], '开局状态要带上这两个规则');
+  assert.deepEqual(
+    on.config.expansionIds,
+    ['tactics', 'bloodbath', 'turn-order-comp'],
+    '开局状态要带上默认配置的写法',
+  );
+  const active = activeExpansions(on).map((e) => e.id);
+  assert.deepEqual(active, ['bloodbath', 'turn-order-comp'], '只有这两条规则生效，tactics 其余 10 条不开');
+  assert.equal(ruleOn(on, 'tactics'), false, '整包本身不算开（只勾了其中两条）');
+  assert.equal(ruleOn(on, 'last-stand'), false, '同包没勾的规则不生效');
 
   const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
   assert.equal(off.config.expansionIds.length, 0, '取消勾选之后一个扩展都不该开');
@@ -12973,7 +13002,7 @@ test('刷地形：能改能连着刷；城格和站着人的格也能刷（上�
   // 山：真的挡路
   const rock = paintTerrain(s, spot.x, spot.y, 'mountain');
   assert.ok(rock.ok, rock.ok ? '' : rock.reason);
-  assert.ok(!passable('mountain'), '高山不可通行');
+  assert.ok(!terrainPassable('mountain'), '高山不可通行');
 
   /*
    * 2026-12-02 用户："沙盒模式就不要考虑什么规则意义了，越自由越好。"
@@ -15360,12 +15389,12 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   //   water   —— 深水，只有船能走
   //   shallow —— 浅滩，陆军涉水、水军也过（水军的抄近路）
   //   bridge  —— 桥面，两边都能过
-  assert.equal(passable('water'), false, '深水陆军不该走得过去');
-  assert.equal(passable('shallow'), true, '浅流陆军该能涉过去');
-  assert.equal(navigable('water'), true);
-  assert.equal(navigable('bridge'), true);
-  assert.equal(navigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
-  assert.equal(navigable('plain'), false, '船不该能开上平原');
+  assert.equal(terrainPassable('water'), false, '深水陆军不该走得过去');
+  assert.equal(terrainPassable('shallow'), true, '浅流陆军该能涉过去');
+  assert.equal(terrainNavigable('water'), true);
+  assert.equal(terrainNavigable('bridge'), true);
+  assert.equal(terrainNavigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
+  assert.equal(terrainNavigable('plain'), false, '船不该能开上平原');
   assert.equal(terrainCostOf('shallow'), 2, '踩水走一格该顶两格');
   assert.equal(terrainDefOf('shallow'), -1, '站在水里没处躲，防御该是负的');
 
@@ -15621,7 +15650,7 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
           const ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
           const j = ny * s.w + nx;
-          if (seen.has(j) || !passable(at(nx, ny))) continue;
+          if (seen.has(j) || !terrainPassable(at(nx, ny))) continue;
           seen.add(j);
           q.push(j);
         }
@@ -16753,19 +16782,246 @@ test('太空地形真的搬进了太空包：核心目录里一个名字都不�
   }
   assert.deepEqual(hits, [], `核心目录里还提到太空地形：\n${hits.join('\n')}`);
 
-  // 反过来：太空包的 terrains 清单和 terrainDefs 必须一一对应
+  // 反过来：太空包的地形定义都在 terrainDefs 里（2026-12-20 C 步：`terrains` 名字清单已删，
+  // 定义就是唯一入口；这里只守「每个扩���带来的地形都写了完整定义」这一件）
   const space = EXPANSIONS.find((e) => e.id === 'space-age');
   assert.ok(space, '太空包应该在注册表里');
-  const names = new Set(space!.terrains ?? []);
   const defs = new Set((space!.terrainDefs ?? []).map((d) => d.id));
-  for (const n of names) {
-    // void 归核心（兜底值），不在太空包的定义里，这是有意的
-    if (n === 'void') continue;
-    assert.ok(defs.has(n), `太空包声明了 ${n}，却没给它定义`);
+  for (const n of ['regolith', 'crater', 'deck', 'wreck']) {
+    assert.ok(defs.has(n), `太空包没给 ${n} 定义`);
   }
-  for (const d of defs) {
-    assert.ok(names.has(d), `太空包给了 ${d} 的定义，却没写进 terrains 清单`);
+});
+
+test('关卡能改的地形跟着地形定义走，不能改城/虚空/桥', () => {
+  /*
+   * 2026-12-20（R1 / D 步）：`LEVEL_TERRAINS` 从写死的 11 种改成从 `TERRAIN_DEFS` 派生
+   * （去掉 city/void/bridge）——谁的包带来新地形，谁就自动进关卡事件的可选地形。
+   */
+  assert.ok(LEVEL_TERRAINS.includes('plain'), '平原能改');
+  assert.ok(LEVEL_TERRAINS.includes('regolith'), '开了包的地形（月壤）也能进关卡事件');
+  assert.ok(!LEVEL_TERRAINS.includes('city' as never), '城不能由事件改');
+  assert.ok(!LEVEL_TERRAINS.includes('void' as never), '虚空不能由事件改');
+  assert.ok(!LEVEL_TERRAINS.includes('bridge' as never), '桥面不能由事件改');
+});
+
+test('扩展包能带自己的地形（收容包验收地形 silt-probe）：开包能走能站有防御，关包读档变虚空', () => {
+  /*
+   * 2026-12-20（R1 / F 步，R1 的验收物）：收容包 `CONTAINMENT.terrainDefs` 带了一个
+   * 只用于测试的验收地形 `silt-probe`。它证明整条链路都通了（A~E），而核心一行没改：
+   *   · 开了收容包：它在这一局的地形表里、能走（passage）、能站、有防御；
+   *   · 没开收容包：读档读成 `void` + 警告（不是平原）。
+   */
+  const t = 'silt-probe' as Terrain;
+  assert.ok(TERRAIN_DEFS[t], '验收地形应该在全局地形表里（收容包加载时登记）');
+  const on = terrainTableFor(['containment']);
+  assert.ok(on[t], '开了收容包，验收地形在那一局的地形表里');
+  assert.equal(terrainTableFor([])[t], undefined, '没开收容包，它不在表里');
+  assert.ok(terrainPassable(t), '验收地形能走');
+  assert.ok(terrainDefOf(t) > 0, '验收地形有防御加成');
+  const s = fresh({ expansionIds: ['containment'] });
+  putTerrain(s, 6, 6, t);
+  assert.ok(canStandAt(s, 6, 6, 'militia'), '陆军能站上验收地形');
+  // 关包读档 → void + 警告
+  const closed = fresh({ expansionIds: [] });
+  putTerrain(closed, 6, 6, t);
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => warns.push(a.join(' '));
+  let back;
+  try {
+    back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(closed))));
+  } finally { console.warn = origWarn; }
+  assert.ok(back, '存档读得回来');
+  assert.equal(back!.tiles[6 * back!.w + 6]!.terrain, 'void', '关掉收容包读档：验收地形读成虚空');
+  assert.ok(warns.some((w) => w.includes('淤泥探针')), '警告要提这个地形名');
+});
+
+test('收容包验收子条目 probe-rule：只开这一条进对局 → 它生效、7 只收容物不进场', () => {
+  /*
+   * 2026-12-20（R2 / F 步，R2 的验收物）：收容包 `CONTAINMENT.subRules` 里挂了一条
+   * 只用于测试的子条目 `probe-rule`「验收探针（测试规则）」。它证明「包内子条目能单独开」
+   * 整条链路通了（A~E），而收容物内容一行没动：
+   *   · 只写 `probe-rule` 进 expansionIds：这条子条目生效，它的 `onRuleEnabled` 开局调到；
+   *   · **7 只收容物不进场**：activeExpansions 里没有 `containment` 包、unitTypes 里没带进
+   *     任何收容物兵种、席位仍只有 A/B（不是 7 席）；
+   *   · 用 `TOGGLE_RULE` 中途开它 → `onRuleEnabled` 调到一次；关掉 → 不调。
+   */
+  const probe = CONTAINMENT.subRules?.find((r) => r.id === 'probe-rule');
+  assert.ok(probe, '收容包的 subRules 里挂着验收子条目 probe-rule');
+  const subIds = (CONTAINMENT.subRules ?? []).map((r) => r.id);
+  assert.deepEqual(subIds, ['probe-rule'], '收容包子条目目前只有这一条验收探针');
+
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
+  assert.deepEqual(s.config.expansionIds, ['probe-rule'], '只写子条目 id：config 里只有它');
+  assert.ok(activeExpansions(s).some((e) => e.id === 'probe-rule'), '子条目 probe-rule 生效');
+  assert.ok(!activeExpansions(s).some((e) => e.id === 'containment'), '收容包本身不算开');
+  // 7 只收容物的兵种：一个都不能被带进 unitTypes
+  const containmentUnits = ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel'];
+  for (const id of containmentUnits) {
+    assert.equal(s.unitTypes[id], undefined, `只开验收子条目：${id} 不进场（不在 unitTypes）`);
   }
+  assert.deepEqual(seatsOf(s), ['A', 'B'], '席位仍只有两个玩家：没有收容物独立席');
+  assert.equal(s.units.some((u) => containmentUnits.includes(u.type)), false, '场上没有收容物单位');
+  // 对比：开了收容包整包，收容物兵种才在 unitTypes 里
+  const whole = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['containment'] }, 31);
+  assert.ok(whole.unitTypes['statue'], '开收容包整包：收容物兵种才在 unitTypes 里');
+});
+
+test('收容包验收子条目 probe-rule 的 onRuleEnabled：只开子条目开局调到、中途 TOGGLE_RULE 开调到、关不调', () => {
+  const calls: string[] = [];
+  const probe = CONTAINMENT.subRules!.find((r) => r.id === 'probe-rule')!;
+  const orig = probe.hooks.onRuleEnabled;
+  (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = () => calls.push('probe');
+  try {
+    // 开局只开子条目：onRuleEnabled 调到一次
+    calls.length = 0;
+    const s1 = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
+    assert.equal(calls.length, 1, '开局只开这一条子条目：它的 onRuleEnabled 调到一次');
+    // 开局没开：不调
+    calls.length = 0;
+    const s2 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
+    assert.equal(calls.length, 0, '开局没开：不调');
+    // 中途 TOGGLE_RULE 开它：调到一次
+    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: true });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    assert.equal(calls.length, 1, '中途 TOGGLE_RULE 开子条目：onRuleEnabled 调到一次');
+    // 中途关它：不调
+    calls.length = 0;
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: false });
+    assert.ok(r2.ok);
+    assert.equal(calls.length, 0, '关掉不调 onRuleEnabled');
+    void s1;
+  } finally {
+    (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = orig;
+  }
+});
+
+test('收容包验收物品 probe-item：放进单位 → 生效判定 → 对手看不见 → 用一次就没了', () => {
+  /*
+   * 2026-12-21（R3 物品层 · K 步）：收容包 `CONTAINMENT.items` 里挂了一件只用于测试的物品
+   * `probe-item`「验收探针（测试物品）」。它和验收地形 `silt-probe`、验收子条目 `probe-rule`
+   * 是同一类：证明「扩展包能带自己的物品、核心不动」整条链路通了：
+   *   · 开收容包：本局物品表查得到它；关收容包：查不到；
+   *   · 放进单位（`addItem`）→ 占用 gear 槽，槽满就拦；
+   *   · 生效判定：`activate:'active'` 没点前「未生效」，点了才算；
+   *   · 对手视图可见性：`visible:'never'`，敌方视图整件抹掉、本人视图看得到；
+   *   · 用一次（`consume:true`）→ 实例从背包拿掉，背包恢复。
+   */
+  const item = CONTAINMENT.items?.find((d) => d.id === 'probe-item');
+  assert.ok(item, '收容包的 items 里挂着验收物品 probe-item');
+  assert.equal(item.slot, 'gear', '占装备槽');
+  assert.equal(item.activate, 'active', '手动生效（点了才算）');
+  assert.equal(item.visible, 'never', '对手看不到');
+
+  /* 开包拿得到、关包拿不到 */
+  const open = itemTableFor(['containment']);
+  const closed = itemTableFor([]);
+  assert.ok(Object.hasOwn(open, 'probe-item'), '开收容包 → 本局物品表有它');
+  assert.equal(Object.hasOwn(closed, 'probe-item'), false, '关收容包 → 本局物品表没有');
+
+  /* 放进单位 */
+  const s = fresh({ expansionIds: ['containment'] });
+  const u = place2(s, 'A', 'militia', 5, 5);
+  const before = itemsOf(u).length;
+  const inst = addItem(s, u, 'probe-item');
+  assert.ok(typeof inst === 'object', '槽位没满 → 放进去了');
+  assert.equal(itemsOf(u).length, before + 1, '背包多了一件');
+  assert.equal(inst.slot, 'gear', '实例的槽位取物品定义');
+  assert.ok(itemDefOf('probe-item'), '全量注册表里也查得到');
+
+  /* 生效判定：active 没点之前不算生效 */
+  assert.equal(isItemActive(open['probe-item'], inst), false, 'active 没点 = 未生效');
+  assert.equal(activeItemsOf(s, u).some((it) => it.id === 'probe-item'), false, '没点之前不算生效中');
+
+  /* 对手视图：visible:'never' → 敌人看不到，本人看得到 */
+  const mine = playerView(s, 'A').state.units.find((x) => x.id === u.id)!;
+  const foe = playerView(s, 'B').state.units.find((x) => x.id === u.id)!;
+  assert.ok((mine.items ?? []).some((it) => it.id === 'probe-item'), '本人视图看得到');
+  assert.ok(!(foe.items ?? []).some((it) => it.id === 'probe-item'), '对手视图里整件被抹掉');
+
+  /* 用一次：点了才算生效；consume → 用完从背包拿掉 */
+  const r = useItemAction(s, u, inst.uid);
+  assert.equal(r, null, `用一次应成功：${r}`);
+  assert.equal(itemsOf(u).some((it) => it.uid === inst.uid), false, 'consume 用一次就从背包拿掉');
+  assert.equal(itemsOf(u).length, before, '背包恢复原样');
+
+  /* 移除：再放一件、手动 removeItem 也能拿掉 */
+  const inst2 = addItem(s, u, 'probe-item');
+  assert.ok(typeof inst2 === 'object', '再放一件');
+  assert.equal(removeItem(u, inst2.uid), true, 'removeItem 拿掉');
+  assert.equal(itemsOf(u).some((it) => it.id === 'probe-item'), false, '拿掉后背包里没有了');
+});
+
+test('收容包验收物品 probe-item：槽满了就拦下，说清原因', () => {
+  const s = fresh({ expansionIds: ['containment'] });
+  const u = place2(s, 'A', 'militia', 5, 5);
+  for (let i = 0; i < DEFAULT_GEAR_SLOTS; i += 1) {
+    const r = addItem(s, u, 'probe-item');
+    assert.ok(typeof r === 'object', `第 ${i + 1} 件放得进`);
+  }
+  const why = addItem(s, u, 'probe-item');
+  assert.ok(typeof why === 'string' && why.includes('满了'), `满了要拦并说原因：${why}`);
+  assert.equal(itemsOf(u).length, DEFAULT_GEAR_SLOTS, '被拦下后背包不多东西');
+});
+
+test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {
+  /*
+   * 2026-12-20（R1 / E 步）：地形定义带了 `hooks` 槽（onEnter / onTurnStart / onLeave），
+   * 引擎在对应时机调。这里给「平原」临时挂两个探针验证 onEnter/onLeave 真被调到；
+   * onTurnStart 已由修真包「世界阴面：每回合被撕一次」那条覆盖（阴影乱流的地形钩子）。
+   * 测完把平原的 hooks 恢复原样。
+   */
+  const plain = TERRAIN_DEFS['plain'];
+  const orig = plain.hooks;
+  const seen: string[] = [];
+  (plain as any).hooks = {
+    onEnter: () => { seen.push('enter'); },
+    onLeave: () => { seen.push('leave'); },
+  };
+  try {
+    const s = fresh({ expansionIds: [] });
+    // 找两个相邻的平原（不带城）放一个民兵，然后走过去
+    const w = s.w;
+    let from = -1, to = -1;
+    for (let i = 0; i < s.tiles.length && from < 0; i += 1) {
+      const x = i % w, y = Math.floor(i / w);
+      if (s.tiles[i]!.terrain !== 'plain' || s.tiles[i]!.cityId) continue;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= w || ny >= s.h) continue;
+        const j = ny * w + nx;
+        if (s.tiles[j]!.terrain === 'plain' && !s.tiles[j]!.cityId) { from = i; to = j; break; }
+      }
+    }
+    assert.ok(from >= 0 && to >= 0, '地图上总该有两个相邻的平原');
+    const u = place(s, 'A', 'militia', from % w, Math.floor(from / w));
+    u.moved = false;
+    const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: to % w, y: Math.floor(to / w) });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(seen.includes('leave'), '走出平原该调到 onLeave');
+    assert.ok(seen.includes('enter'), '走进平原该调到 onEnter');
+  } finally {
+    (plain as any).hooks = orig;
+  }
+});
+
+test('地形表按这一局开了哪些包拼：核心永远在，扩展地形跟着包走', () => {
+  /*
+   * 2026-12-20（R1 / C 步）：`terrainTableFor(expansionIds)` = 核心 13 种 + 开了的包带来的；
+   * 不开包时扩展地形认不出来（读档转 void + 警告）；开了才在表里。
+   * 这条守的是「地形表不是全量表」——没开太空包时月壤不在表里。
+   */
+  const core = terrainTableFor([]);
+  assert.equal(core['regolith'], undefined, '没开太空包，月壤不该在表里');
+  assert.equal(core['deep'], undefined, '没开海军包，深水不该在表里');
+  assert.ok(core['plain'], '核心地形永远在表里');
+  const space = terrainTableFor(['space-age']);
+  assert.ok(space['regolith'], '开了太空包，月壤在表里');
+  assert.equal(space['deep'], undefined, '没开海军包，深水仍不在');
+  const naval = terrainTableFor(['naval']);
+  assert.ok(naval['deep'], '开了海军包，深水在表里');
+  const cult = terrainTableFor(['cultivation']);
+  assert.ok(cult['shadow'], '开了修真包，阴影乱流在表里');
 });
 
 test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算认不出来', () => {
@@ -16825,6 +17081,379 @@ test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算
   assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
 });
 
+test('「战术与规则机制」合成一个包：12 条规则都是它的子条目，能整包开也能只开一条', () => {
+  /*
+   * 2026-12-20（R2 / B 步）：12 个战术/规则小包合成 strategies 包（`tactics`），
+   * 每条都是它的 `subRules`，id 沿用原包 id（老存档、关卡、测试原样可用）。
+   */
+  const tactics = EXPANSIONS.find((e) => e.id === 'tactics');
+  assert.ok(tactics, 'tactics 包在 EXPANSIONS 里');
+  const ids = (tactics!.subRules ?? []).map((r) => r.id);
+  for (const id of ['war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress', 'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility']) {
+    assert.ok(ids.includes(id), `子条目 ${id} 在 tactics 里`);
+  }
+  // 整包开 → 12 条全生效
+  const allOn = fresh({ expansionIds: ['tactics'] });
+  const active = activeExpansions(allOn).map((e) => e.id);
+  for (const id of ids) assert.ok(active.includes(id), `整包开时 ${id} 生效`);
+  // 只开一条 → 只有它生效
+  const one = fresh({ expansionIds: ['trench'] });
+  const only = activeExpansions(one).map((e) => e.id);
+  assert.deepEqual(only, ['trench'], '只写子条目 id：只有那一条生效');
+});
+
+test('关卡可以点名子条目：require/forbid 认子条目 id，同包与子条目不能同写一侧', () => {
+  /*
+   * 2026-12-20（R2 / C 步）：关卡原本只认包 id，B 步把「高机动性」等 12 条并进 tactics 后，
+   * 关卡仍写 `high-mobility` 这类子条目 id——它属于 tactics 包，也算已知。
+   * 同一侧（require 或 forbid）同时写包 id 和它的子条目 id 是写岔了，报错。
+   */
+  const base = levelById('level:probe-flat')!;
+  const withReq = (require: string[], forbid: string[] = []) =>
+    ({ ...base, expansions: { require, ...(forbid.length ? { forbid } : {}) } });
+
+  // 点名子条目 id：认得，不报错
+  const sub = validateLevel(withReq(['high-mobility']));
+  assert.equal(sub.ok, true, sub.ok ? '' : sub.errors.join('；'));
+  const subForbid = validateLevel(withReq([], ['blitz']));
+  assert.equal(subForbid.ok, true, subForbid.ok ? '' : subForbid.errors.join('；'));
+
+  // 同包 + 子条目写在同一侧：报错（两者互斥）
+  const clash = validateLevel(withReq(['tactics', 'high-mobility']));
+  assert.equal(clash.ok, false, '同写 tactics 与 high-mobility 应当报错');
+  assert.ok(!clash.ok && clash.errors.some((m) => m.includes('战术与规则机制')), `报错要说清是哪个包，实际：${!clash.ok ? clash.errors.join('；') : ''}`);
+
+  // 真开一局：关卡只要 high-mobility → 只有它生效
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: withReq(['high-mobility']) }, 41);
+  const active = activeExpansions(s).map((e) => e.id);
+  assert.deepEqual(active, ['high-mobility'], '关卡点名子条目：只有那一条生效');
+});
+
+test('TOGGLE_RULE：对局中途开关规则——关 trench 不加甲、开 war-economy 后击杀才拿钱', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：正式 Action `TOGGLE_RULE{ruleId,on}` 改 `config.expansionIds`。
+   *  · 关掉 `trench`（森林/丘陵 +2 甲）→ 之后站森林不再加甲（钩子退出），改前已算的数值不回滚；
+   *  · 中途开 `war-economy` → 之后击杀才开始拿钱（开之前杀拿不到）；
+   *  · 不消耗回合（turn/current 不变），写一条战报。
+   */
+  // ① 关 trench：站森林的单位护甲少 2
+  const s1 = fresh({ expansionIds: ['trench'] });
+  const u1 = findUnit(s1, 'A', 'militia');
+  u1.x = 5;
+  u1.y = 5;
+  const tile1 = s1.tiles[u1.y * s1.w + u1.x]!;
+  tile1.terrain = 'forest';
+  const armorOn = effectiveStats(s1, u1).armor;
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'trench', on: false });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  assert.equal(r1.state.turn, s1.turn, '开关规则不推进回合');
+  assert.equal(r1.state.current, s1.current, '开关规则不换行动方');
+  const u1b = r1.state.units.find((u) => u.id === u1.id)!;
+  assert.ok(effectiveStats(r1.state, u1b).armor < armorOn, '关掉 trench 后站森林不再加甲');
+  const sOff = fresh({ expansionIds: [] });
+  const uOff = findUnit(sOff, 'A', 'militia');
+  uOff.x = 5;
+  uOff.y = 5;
+  sOff.tiles[uOff.y * sOff.w + uOff.x]!.terrain = 'forest';
+  assert.equal(
+    effectiveStats(r1.state, u1b).armor,
+    effectiveStats(sOff, uOff).armor,
+    '关掉 trench 后站森林的甲和从没开过 trench 的同一格一样',
+  );
+  assert.equal(armorOn - effectiveStats(r1.state, u1b).armor, 2, '差值正是 trench 的 +2 甲');
+  assert.ok(r1.state.log.some((l) => l.text.includes('堑壕战') && l.text.includes('失效')), '战报要写清哪条规则失效了');
+
+  // ② 中途开 war-economy：开之前击杀不拿赏金、开之后拿
+  const s2 = fresh({ expansionIds: [] });
+  const { a: killer, b: victim } = duel(s2);
+  victim.hp = 3;
+  const goldBefore = s2.players.A.gold;
+  const kill0 = applyAction(s2, { type: 'ATTACK', unitId: killer.id, targetId: victim.id });
+  assert.ok(kill0.ok, '先打一下确认能打');
+  assert.equal(kill0.state.players.A.gold, goldBefore, '没开战争经济：击杀不拿赏金');
+
+  const s3 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 12345);
+  const s3open = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'war-economy', on: true });
+  assert.ok(s3open.ok, s3open.ok ? '' : s3open.reason);
+  assert.ok(activeExpansions(s3open.state).some((e) => e.id === 'war-economy'), '开了之后 war-economy 生效');
+  const { a: k4, b: v4 } = duel(s3open.state);
+  v4.hp = 3;
+  const gold4 = s3open.state.players.A.gold;
+  const kill4 = applyAction(s3open.state, { type: 'ATTACK', unitId: k4.id, targetId: v4.id });
+  assert.ok(kill4.ok, '开了战争经济之后击杀合法');
+  assert.ok(kill4.state.players.A.gold > gold4, '开了战争经济：击杀立刻拿赏金');
+
+  // ③ 认不出的规则：拒绝
+  const bad = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'nope-no-such', on: true });
+  assert.equal(bad.ok, false, '不认识的规则 id 要拒绝');
+});
+
+test('TOGGLE_RULE：关包不回滚已落地数值、不动 unitTypes；开包补兵种但不补跑 onMatchStart', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：用户定的「关包＝屏蔽特殊能力、数值不回滚」。
+   *  · 关 `fortress`：城的 +20 耐久 / +1 甲留在那，只是它的钩子退出；
+   *  · 关包不动 `state.unitTypes`；
+   *  · 开一个带兵的包（`war-economy` 没兵；换 `naval` / 用假包）→ 补兵种、不补跑 onMatchStart。
+   */
+  // ① 关 fortress：城的 +20/+1 留着
+  const s1 = fresh({ expansionIds: ['fortress'] });
+  const city1 = s1.cities[0]!;
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'fortress', on: false });
+  assert.ok(r1.ok);
+  const city1b = r1.state.cities.find((c) => c.id === city1.id)!;
+  assert.equal(city1b.armor, city1.armor, '城甲不回滚');
+  assert.equal(city1b.maxHp, city1.maxHp, '城耐久上限不回滚');
+  assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'fortress'), 'fortress 的钩子退出');
+
+  // ② 关包不动 unitTypes
+  const s2 = fresh({ expansionIds: ['naval'] });
+  const typesBefore = Object.keys(s2.unitTypes).sort().join(',');
+  const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'naval', on: false });
+  assert.ok(r2.ok);
+  assert.equal(Object.keys(r2.state.unitTypes).sort().join(','), typesBefore, '关包不删兵种表');
+
+  // ③ 中途开一个带兵的包：兵种补进来，但不补跑 onMatchStart
+  const s3 = fresh({ expansionIds: [] });
+  assert.ok(!s3.unitTypes.nv_galley, '开局没开海军：没有桨帆船');
+  const r3 = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'naval', on: true });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  assert.ok(r3.state.unitTypes.nv_galley, '中途开海军：桨帆船的兵种补进来了');
+
+  // ④ 不补跑 onMatchStart：`conscription` 开局减半起始金，中途开不扣钱
+  const s4 = fresh({ expansionIds: [] });
+  const goldA = s4.players.A.gold;
+  const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'conscription', on: true });
+  assert.ok(r4.ok);
+  assert.equal(r4.state.players.A.gold, goldA, '中途开 conscription 不补跑 onMatchStart（不扣起始金）');
+
+  // ⑤ 幂等：已经开着再开一次、已经关着再关一次都是 ok 且无变化
+  const r5 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'conscription', on: true });
+  assert.ok(r5.ok);
+  assert.deepEqual(r5.state.config.expansionIds, r4.state.config.expansionIds, '重复开同一个规则：写法不变');
+  const r6 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'war-economy', on: false });
+  assert.ok(r6.ok);
+  assert.deepEqual(r6.state.config.expansionIds, s4.config.expansionIds, '关一个本来就没开的规则：不改变配置');
+});
+
+test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 依赖拒绝）', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：粒度到「包」和「子条目」都行。
+   *  · 默认配置 `['tactics','bloodbath','turn-order-comp']` 再开一条子条目 `trench` 能生效；
+   *  · 整包开着时关掉其中一条子条目 → 变成「包 + 其余子条目」（包本身不再算整开）；
+   *  · 开有前置的包（`armor-era7` 要 `pack-contemporary`）→ 前置一起开；
+   *  · 开冲突的包（`cultivation` ↔ `city-works`）→ 拒绝；
+   *  · 关还有别的包依赖的前置 → 拒绝。
+   */
+  // ① 默认配置下再开一条子条目
+  const s1 = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 31);
+  assert.ok(activeExpansions(s1).some((e) => e.id === 'bloodbath'));
+  assert.ok(!activeExpansions(s1).some((e) => e.id === 'trench'));
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'trench', on: true });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  assert.ok(activeExpansions(r1.state).some((e) => e.id === 'trench'), '子条目 trench 开后生效');
+  assert.ok(activeExpansions(r1.state).some((e) => e.id === 'bloodbath'), '原来开着的子条目还在');
+  assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'last-stand'), '同包没开的不受牵连');
+
+  // ② 整包开 → 关一条子条目 → 变成「包 + 其余」
+  const s2 = fresh({ expansionIds: ['tactics'] });
+  assert.ok(activeExpansions(s2).some((e) => e.id === 'last-stand'));
+  const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: false });
+  assert.ok(r2.ok);
+  assert.ok(!activeExpansions(r2.state).some((e) => e.id === 'last-stand'), '关掉的子条目不再生效');
+  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'war-economy'), '同包其它子条目还在');
+  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在（包 + 其余子条目写法）');
+
+  // ③ 开有前置的包 → 前置一起开
+  const s3 = fresh({ expansionIds: [] });
+  const r3 = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'armor-era7', on: true });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  assert.ok(activeExpansions(r3.state).some((e) => e.id === 'armor-era7'), '目标包生效');
+  assert.ok(activeExpansions(r3.state).some((e) => e.id === 'pack-contemporary'), '前置也一起开了');
+
+  // ④ 冲突拒绝
+  const s4 = fresh({ expansionIds: ['city-works'] });
+  const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'cultivation', on: true });
+  assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
+  assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
+
+  // ⑤ 关还有依赖的前置 → 拒绝
+  const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });
+  const r5 = applyAction(s5, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
+  assert.equal(r5.ok, false, '还有装甲时代依赖它：要拒绝');
+  assert.ok(!r5.ok && r5.reason.includes('装甲时代'), `拒绝要指名依赖者，实际：${!r5.ok ? r5.reason : ''}`);
+
+  // ⑥ 回放能重演：动作序列里有 TOGGLE_RULE
+  const s6 = fresh({ expansionIds: ['trench'] });
+  const act: Action = { type: 'TOGGLE_RULE', ruleId: 'trench', on: false };
+  const after6 = applyAction(s6, act);
+  assert.ok(after6.ok);
+  const replay = buildReplay({ seed: s6.seed, config: s6.config, initial: s6, actions: [act] });
+  assert.ok(replay.ok, '回放要能重演');
+  assert.deepEqual(replay.session.finalState.config.expansionIds, after6.state.config.expansionIds, '重演后的规则开关一致');
+});
+
+test('AbilityApi.setRuleOn：能力/收容物钩子能开关规则，和 TOGGLE_RULE 同一套规则', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：`AbilityApi.setRuleOn(s, ruleId, on, by)` 是给能力/收容物钩子
+   * 用的入口——和 `applyAction(TOGGLE_RULE)` 走同一个 `planToggleRule`。
+   * 普通单位没有拿到 AbilityApi 的路径（只有能力/收容物钩子拿得到 c.api），所以玩家只能走 Action。
+   */
+  const s = fresh({ expansionIds: ['trench'] });
+  const ok = abilityApi.setRuleOn(s, 'trench', false, 'A');
+  assert.equal(ok, true, 'setRuleOn 关掉 trench 返回成功');
+  assert.ok(!activeExpansions(s).some((e) => e.id === 'trench'), '关掉后 trench 不再生效');
+  assert.ok(s.log.some((l) => l.text.includes('堑壕战') && l.text.includes('失效')), '写了一条战报');
+  // 幂等：再关一次返回 false（没有变化）
+  assert.equal(abilityApi.setRuleOn(s, 'trench', false, 'A'), false, '本来就没开：再关返回 false');
+  // 不认识的规则：返回 false，不抛
+  assert.equal(abilityApi.setRuleOn(s, 'nope', true, 'A'), false, '不认识的规则返回 false');
+});
+
+test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/开子条目一次），关掉时不调', () => {
+  /*
+   * 2026-12-20（R2 / E 步）：`ExpansionHooks.onRuleEnabled` = 「这条规则开始生效时」。
+   * 两个时点调：① 开局（紧跟 onMatchStart 之后）；② 对局中途 `TOGGLE_RULE ... on: true`
+   * （开整包或开子条目）。关掉时不调。现在没人用——留口子。
+   */
+  const calls: string[] = [];
+  const subA = { id: 'test-rule-a', name: '探针子条目甲', summary: '甲', hooks: { onRuleEnabled: () => calls.push('a') } } as Expansion;
+  const subB = { id: 'test-rule-b', name: '探针子条目乙', summary: '乙', hooks: {} } as Expansion;
+  const pack = { id: 'test-rule-pack', name: '探针包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
+  EXPANSIONS.push(pack);
+  try {
+    // ① 开局：开包 → 包内每条子条目的 onRuleEnabled 各调一次
+    calls.length = 0;
+    const s1 = fresh({ expansionIds: ['test-rule-pack'] });
+    assert.equal(calls.length, 1, '开局开整包：包内带的子条目各调一次（这里就甲挂了钩子）');
+    // ② 开局没开 → 不调
+    calls.length = 0;
+    const s2 = fresh({ expansionIds: [] });
+    assert.equal(calls.length, 0, '开局没开的规则：onRuleEnabled 不调');
+    // ③ 中途开整包 → 调一次
+    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'test-rule-pack', on: true });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    assert.equal(calls.length, 1, '中途开整包：onRuleEnabled 调到一次');
+    // ④ 中途关子条目 → 不调
+    calls.length = 0;
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
+    // ⑤ 只开一条子条目 → 那条子条目调一次（包本身不算「开」）
+    calls.length = 0;
+    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+    assert.equal(calls.length, 1, '中途开回那条子条目：调到一次');
+    // ⑥ 幂等（本来就开着再开）→ 不算「开始生效」，不调
+    calls.length = 0;
+    const r4 = applyAction(r3.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    assert.ok(r4.ok);
+    assert.equal(calls.length, 0, '本来就开着：不重复调 onRuleEnabled');
+  } finally {
+    EXPANSIONS.pop();
+  }
+});
+
+test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
+  /*
+   * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
+   * ① 只写子条目 id → 只有那一条生效；
+   * ② 写包 id → 包内所有子条目都算开；
+   * ③ 同写包 id 与子条目 id → 子条目被包 id 吞掉（不并存）；
+   * ④ 不认识的 id 丢掉（和以前一样）。
+   */
+  const subA = { id: 'test-sub-a', name: '子条目甲', summary: '甲', hooks: {} } as Expansion;
+  const subB = { id: 'test-sub-b', name: '子条目乙', summary: '乙', hooks: {} } as Expansion;
+  const pack = { id: 'test-sub-pack', name: '测试子条目包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
+  EXPANSIONS.push(pack);
+  try {
+    // 工具
+    assert.equal(subRuleOwnerOf('test-sub-a')?.id, 'test-sub-pack', '子条目反查所属包');
+    assert.equal(subRuleOwnerOf('test-sub-pack'), null, '包 id 不是子条目');
+    assert.equal(subRulesOf('test-sub-pack').length, 2, '包带两条子条目');
+    assert.equal(ruleKindOf('test-sub-pack'), 'pack');
+    assert.equal(ruleKindOf('test-sub-a'), 'sub');
+
+    // ① 只写子条目 id → 只有那一条生效
+    const s1 = fresh({ expansionIds: ['test-sub-a'] });
+    const a1 = activeExpansions(s1).map((e) => e.id);
+    assert.deepEqual(a1, ['test-sub-a'], '只开子条目甲：activeExpansions 里只有它');
+    assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-a'), true);
+    assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-b'), false, '子条目乙没开');
+
+    // ② 写包 id → 全开：包本身 + 两条子条目都在 activeExpansions 里
+    const s2 = fresh({ expansionIds: ['test-sub-pack'] });
+    const a2 = activeExpansions(s2).map((e) => e.id);
+    assert.ok(a2.includes('test-sub-pack'), '包 id 本身在');
+    assert.ok(a2.includes('test-sub-a'), '包 id 开场 → 子条目甲也在（钩子跟着参与）');
+    assert.ok(a2.includes('test-sub-b'), '包 id 开场 → 子条目乙也在');
+    const on2 = enabledExpansionIds(['test-sub-pack']);
+    assert.equal(on2.has('test-sub-pack'), true);
+
+    // ③ 包 id 在时子条目被包 id 吞掉（normalize 的规矩）
+    assert.deepEqual(
+      normalizeExpansionIds(['test-sub-pack', 'test-sub-a']),
+      ['test-sub-pack'],
+      '包 id 与子条目 id 不并存：子条目被吞',
+    );
+    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'test-sub-pack']), ['test-sub-pack'], '顺序无关，都是包赢');
+
+    // ③b 2026-12-20 R2 / C 步：「包 + 同包只勾几条」= 只开这几条（默认配置的写法）
+    const s3 = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a'] });
+    const a3 = activeExpansions(s3).map((e) => e.id);
+    assert.deepEqual(a3, ['test-sub-a'], '包 + 只勾甲：只开甲，包本身和乙都不算');
+    assert.deepEqual(
+      resolveExpansionSelection(['test-sub-pack', 'test-sub-a']),
+      ['test-sub-a'],
+      '解析结果只含被勾的那条',
+    );
+    const s3full = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a', 'test-sub-b'] });
+    assert.deepEqual(
+      activeExpansions(s3full).map((e) => e.id),
+      ['test-sub-pack', 'test-sub-a', 'test-sub-b'],
+      '包 + 写全两条 = 整包',
+    );
+
+    // ④ 认不出来的 id：normalize 原样留着（这是它一直以来的行为），但不会被当成生效的包
+    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'no-such-rule']), ['test-sub-a', 'no-such-rule']);
+    assert.equal(enabledExpansionIds(['test-sub-a', 'no-such-rule']).has('no-such-rule'), false, '未知 id 不生效');
+    assert.equal(isKnownRuleId('test-sub-a'), true, '子条目 id 是认得的规则');
+    assert.equal(isKnownRuleId('test-sub-pack'), true, '包 id 是认得的规则');
+    assert.equal(isKnownRuleId('no-such-rule'), false, '不认识的 id 不算规则');
+  } finally {
+    const i = EXPANSIONS.indexOf(pack);
+    if (i >= 0) EXPANSIONS.splice(i, 1);
+  }
+});
+
+test('地形自己回答「谁能过」：每条地形定义都写明 passage', () => {
+  /*
+   * 2026-12-20（R1 / B 步）：原来 `config.ts` 的 `passable()` / `navigable()` 写死地形名
+   * （`t !== 'water' && t !== 'deep' && t !== 'mountain'`），加一种地形就得回来改核心。
+   * 现在「谁能过」是地形自己的事：每条定义带 `passage`，查询走 `terrainPassable` / `terrainNavigable`。
+   * 这条守两件事：每种地形都得有 passage；两个查询只是 passage 的读法（不会各说各话）。
+   */
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  for (const t of all) {
+    const p = TERRAIN_DEFS[t].passage;
+    assert.ok(
+      p === 'ground' || p === 'water' || p === 'both' || p === 'none',
+      `${t} 的 passage 不是合法取值（${String(p)}）`,
+    );
+    const canLand = p === 'ground' || p === 'both';
+    const canNav = p === 'water' || p === 'both';
+    assert.equal(terrainPassable(t), canLand, `${t}: terrainPassable 和 passage 对不上`);
+    assert.equal(terrainNavigable(t), canNav, `${t}: terrainNavigable 和 passage 对不上`);
+  }
+  // 认不出来的地形：不放行（宁可过不去，不静默放行坏数据）
+  assert.equal(terrainPassable('no-such-terrain'), false);
+  assert.equal(terrainNavigable('no-such-terrain'), false);
+  // 边界：高山谁都不能过；水只有船能停
+  assert.equal(terrainPassable('mountain'), false);
+  assert.equal(terrainNavigable('mountain'), false);
+  assert.equal(terrainPassable('water'), false);
+  assert.equal(terrainNavigable('water'), true);
+});
+
 test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
   /*
    * 2026-12-03 步 2：地形从"九张手写全量表"收成"一条记录"。
@@ -16860,7 +17489,7 @@ test('地形定义：每种地形一条记录，没有"填不出来只能填 0"�
   assert.equal(core.length, 13, `核心地形应该是 13 种，实际 ${core.length}`);
   assert.equal(TERRAIN_DEFS.void.owner, 'core', '虚空归核心（兜底值）');
   for (const t of ['regolith', 'crater', 'deck', 'wreck']) {
-    assert.equal(TERRAIN_DEFS[t].owner, 'space', `${t} 该归太空包`);
+    assert.equal(TERRAIN_DEFS[t].owner, 'space-age', `${t} 该归太空包`);
   }
   assert.equal(TERRAIN_DEFS.deep.owner, 'naval');
   assert.equal(TERRAIN_DEFS.shadow.owner, 'cultivation');
@@ -18829,7 +19458,8 @@ test('行动点：建筑不参与，刚上场的单位按满池且不被拦', ()
   const tower = built.state.units.find((u) => u.type === 'tower')!;
   const L = apLedger(built.state, tower);
   assert.equal(L.active, false, '城墙不会"走"也不会"驻扎"');
-  const lines = expansionById('action-points')!.hooks.getUnitPanelLines!({
+  // 2026-12-20 R2 / B 步：action-points 现在是 tactics 包的子条目，用 subRuleOwnerOf 查
+  const lines = subRulesOf('tactics').find((r) => r.id === 'action-points')!.hooks.getUnitPanelLines!({
     state: built.state,
     unit: tower,
   });
@@ -19704,10 +20334,10 @@ test('深水：离岸两格起、而且要成片，浅流原地不动', () => {
   assert.equal(deepCount, 9, `5×5 的水面该留下 3×3 的深水，实际 ${deepCount}`);
 
   // 通行判定：船进得去，陆军进不去
-  assert.equal(navigable('deep'), true, '船应该能进深水');
-  assert.equal(passable('deep'), false, '陆军不该能进深水');
-  assert.equal(navigable('shallow'), true, '浅流仍然双方都能过');
-  assert.equal(passable('shallow'), true);
+  assert.equal(terrainNavigable('deep'), true, '船应该能进深水');
+  assert.equal(terrainPassable('deep'), false, '陆军不该能进深水');
+  assert.equal(terrainNavigable('shallow'), true, '浅流仍然双方都能过');
+  assert.equal(terrainPassable('shallow'), true);
 });
 
 test('吃水：浅流能让小船过，2×2 的大舰进不去', () => {
@@ -20137,7 +20767,7 @@ test('掠水：飞机能停在深水上，陆军进不去', () => {
 });
 
 test('四面环水的军营：飞行兵出得来，陆军出不来（出兵位按兵种判）', () => {
-  // 这条守的是"旁路判断拿 passable() 当通用地形判据"这一类 bug：
+  // 这条守的是"旁路判断拿 terrainPassable() 当通用地形判据"这一类 bug：
   // recruitSpawnCells 的军营分支原来写的是 `def.domain === 'water' ? navigable : passable`，
   // 非水军一律按陆军判，于是营门四邻全是水时，**飞行兵也被算成"无出兵格"**——
   // 规则层自己把这个兵种从产线上掐掉了，AI 的候选表跟着一起少一行。
@@ -21640,13 +22270,12 @@ test('关卡刷兵按原顺序找空位，失败不耗编号，成品桥只选�
   assert.ok(after.log.some((line) => line.text.includes('附近两格也没有空位')));
 });
 
-test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', () => {
+test('兵种变体只有一份实现：lv / rg 两种 id 各守原格式（装备不再派生 #g:）', () => {
   /*
    * 2026-12-09 把三处"克隆兵种加数值"统一到 `core/unit-variant.ts`：
    *   关卡困难要求（lv:）、肉鸽我军加成（rg:）、装备（#g:）。
-   *
-   * 统一的前提是**不改各自的 id 格式**——rg: 和 #g: 会被存档、回放、撤离结算
-   * 引用。这条用例把它们钉死：以后谁再动这份实现，格式变了会当场红。
+   * 2026-12-21 R3 物品层 H 步起装备改住 `Unit.items`（数值走 `ItemDef.mods`），
+   * `#g:` 派生兵种已删；这里仍钉住 lv / rg 两种 id 格式不变。
    */
   const s = fresh();
   const types = { ...s.unitTypes };
@@ -21662,10 +22291,12 @@ test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', 
   const rg = unitStatVariant(types, 'militia', { atk: 2, move: 1 }, { id: 'rg:militia@2@1@0@0' });
   assert.equal(rg, 'rg:militia@2@1@0@0', '肉鸽的 id 格式必须原样');
 
-  // 装备这一侧：id 是 兵种#g:装备，名字带装备
-  const gear = registerGearVariant(types, 'militia', ['sword']);
-  assert.equal(gear, 'militia#g:sword', '装备的派生 id 必须原样');
-  assert.ok(types[gear]!.name.includes('剑'), '名字要带上装备，面板才看得出来');
+  // 装备这一侧：不再派生兵种 id；数值走 Unit.items 的 ItemDef.mods（同类只生效一件）
+  const u0 = s.units.find((u) => u.owner === 'A')!;
+  const baseAtk = (s.unitTypes[u0.type]!).atk;
+  u0.items = [{ id: 'sword', uid: 'i1', slot: 'gear' }];
+  assert.equal(s.unitTypes[u0.type]!.atk, baseAtk, '兵种表不动（敌人也吃这张表）');
+  assert.equal(itemModsOf(s, u0).atk, 3, '铁剑 +3 攻读 Unit.items');
 });
 
 test('变体兵种不能让斩首目标"开局就赢"（百步穿杨踩过的坑）', () => {
@@ -24705,7 +25336,7 @@ function landReach(
   const ok = (x: number, y: number) =>
     mode === 'noRock'
       ? terrainFromChar(L.rows[y]![x]!) !== 'mountain'
-      : passable(terrainFromChar(L.rows[y]![x]!));
+      : terrainPassable(terrainFromChar(L.rows[y]![x]!));
   const seen = new Set<number>([from.y * w + from.x]);
   const stack = [from];
   while (stack.length > 0) {
@@ -26272,7 +26903,7 @@ test('装甲：供电是派生指标，超预算按装配顺序倒序断电', ()
   assert.ok(energyReport(s, 'A').headroom < 0, '没电站就一定是赤字');
 
   // 后装的先停：装配顺序是 [速射炮, 突进推进器]，所以要停推进器
-  anvil.modules = ['autocannon', 'booster'];
+  setModulesOf(anvil, ['autocannon', 'booster']);
   const off = offlineModules(s, anvil);
   assert.ok(off.has('booster'), '后装的先停');
   assert.ok(off.has('autocannon'), '不停不够，还得继续停到不超预算');
@@ -26304,7 +26935,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
   assert.ok(r.ok, `有坞有电有钱就该能装，实际被拦：${r.reason}`);
 
   // ④ 槽位：砧只有 1 个主槽
-  anvil.modules = ['autocannon'];
+  setModulesOf(anvil, ['autocannon']);
   r = canMount(s, anvil, 'chainsaw');
   assert.ok(!r.ok && /装不上|槽/.test(r.reason ?? ''), '第二个主武器该被槽位拦住');
 
@@ -26316,7 +26947,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
   assert.ok(!r2.ok, '榴弹发射器在「隼」的白名单之外');
 
   // ⑥ 钱：把金币压到不够
-  anvil.modules = [];
+  setModulesOf(anvil, []);
   s.players.A.gold = 10;
   r = canMount(s, anvil, 'autocannon');
   assert.ok(!r.ok && /金币/.test(r.reason ?? ''), '钱不够要说钱不够');
@@ -26336,7 +26967,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
   const r1 = doMount(s, anvil.id, 'autocannon');
   assert.ok(r1.ok, `应该装得上：${!r1.ok ? r1.reason : ''}`);
   assert.equal(s.players.A.gold, before - MODULES.autocannon!.cost, '按模块造价扣钱');
-  assert.deepEqual(anvil.modules, ['autocannon']);
+  assert.deepEqual(modulesOf(anvil), ['autocannon']);
   assert.equal(anvil.acted, true, '装配消耗这台一回合');
   assert.equal(anvil.moved, true, '移动也一起用掉');
   assert.equal(dock.custom?.dockUses ?? 0, 0, '装配不再占用坞的名额（名额只剩整备）');
@@ -26348,7 +26979,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
    */
   const r2 = doMount(s, anvil.id, 'coax');
   assert.ok(r2.ok, `同回合第二件也该成功：${!r2.ok ? r2.reason : ''}`);
-  assert.deepEqual(anvil.modules, ['autocannon', 'coax'], '两件都装上了');
+  assert.deepEqual(modulesOf(anvil), ['autocannon', 'coax'], '两件都装上了');
 
   /* 距离按曼哈顿算：斜角不算"旁边"，所以放在坞的正下方 */
   const forge = spawn(s, 'armor_forge', 'A', 6, 6);
@@ -26360,7 +26991,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
   const r3 = doUnmount(s, anvil.id, 'autocannon');
   assert.ok(r3.ok, '拆卸不该被拦');
   assert.equal(s.players.A.gold, gold + Math.floor(MODULES.autocannon!.cost / 2), '退 50% 金币');
-  assert.deepEqual(anvil.modules, ['coax'], '只拿掉那一件');
+  assert.deepEqual(modulesOf(anvil), ['coax'], '只拿掉那一件');
 });
 
 test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', () => {
@@ -26371,11 +27002,11 @@ test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', ()
   s.players.A.gold = 2000;
 
   assert.ok(doMount(s, forge.id, 'shieldgen').ok);
-  assert.equal(forge.extraHp, MODULES.shieldgen!.extraHp, '装上就该拿到这件模块给的额外生命');
+  assert.equal(extraHpOf(forge), MODULES.shieldgen!.extraHp, '装上就该拿到这件模块给的额外生命');
   assert.equal(extraHpCap(s, forge), MODULES.shieldgen!.extraHp);
   assert.ok(doUnmount(s, forge.id, 'shieldgen').ok);
   assert.equal(extraHpCap(s, forge), 0, '额度归零');
-  assert.equal(forge.extraHp, 0, '当前值必须跟着截断，否则"装上补满、卸下带走"就是无限血包');
+  assert.equal(extraHpOf(forge), 0, '当前值必须跟着截断，否则"装上补满、卸下带走"就是无限血包');
 });
 
 test('装甲武器：速射炮一回合开两次，打完就哑', () => {
@@ -26383,7 +27014,7 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
   s0.current = 'A';
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
   spawn(s0, 'armor_coal', 'A', 4, 5); // 没电站模块全断电
-  atk.modules = ['autocannon'];
+  setModulesOf(atk, ['autocannon']);
   const foe0 = spawn(s0, 'armor_anvil', 'B', 5, 7);
   const hpOf = (st, id) => st.units.find((u) => u.id === id)!.hp;
 
@@ -26412,7 +27043,7 @@ test('装甲武器：破甲是护甲减半，不是减 N 点', () => {
   s.current = 'A';
   const atk = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
-  atk.modules = ['antitank'];
+  setModulesOf(atk, ['antitank']);
   const foe = spawn(s, 'armor_anvil', 'B', 5, 6);
   const w = MODULES.antitank!.weapon!;
   const withPierce = computeDamage(s, atk, foe, false, w);
@@ -26428,7 +27059,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const a1 = spawn(s0, 'armor_anvil', 'A', 5, 5);
-  a1.modules = ['chainsaw'];
+  setModulesOf(a1, ['chainsaw']);
   a1.moved = true;
   const f1 = spawn(s0, 'armor_anvil', 'B', 5, 6);
   const hpOf = (st, id) => st.units.find((u) => u.id === id)!.hp;
@@ -26439,7 +27070,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
 
   // 同样移动过 + 装了稳定器：应该正好多打出 moved / 0.7 那一份
   let st = r.state;
-  const a2 = { id: 'a2', type: 'armor_anvil', owner: 'A', x: 5, y: 4, hp: 175, kills: 0, moved: true, acted: false, modules: ['chainsaw', 'gyro'] };
+  const a2 = { id: 'a2', type: 'armor_anvil', owner: 'A', x: 5, y: 4, hp: 175, kills: 0, moved: true, acted: false, custom: { armor: { modules: ['chainsaw', 'gyro'] } } };
   st.units.push(a2);
   const f2 = spawn(st, 'armor_anvil', 'B', 5, 3);
   const before2 = f2.hp;
@@ -26483,22 +27114,22 @@ test('装甲：额外生命先承伤，血掉得比伤害少', () => {
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
-  atk.modules = ['autocannon'];
+  setModulesOf(atk, ['autocannon']);
   const foe = spawn(s0, 'armor_anvil', 'B', 5, 6);
-  foe.extraHp = 60; // 相当于装了护盾发生器
+  setExtraHp(foe, 60); // 相当于装了护盾发生器
 
   const r = applyAction(s0, { type: 'ATTACK', unitId: atk.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(r.ok);
   const after = r.state.units.find((u) => u.id === foe.id)!;
   assert.ok(after.hp === foe.hp, '这一下应该全被额外生命吃掉，血一点不掉');
-  assert.ok((after.extraHp ?? 0) < 60, '额外生命要掉');
+  assert.ok(extraHpOf(after) < 60, '额外生命要掉');
 });
 test('设备：用一次扣一次，且和开火互斥', () => {
   const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const rig = spawn(s0, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   const foe = spawn(s0, 'armor_anvil', 'B', 5, 6);
 
   // ① 没有 charges 记录 = 满的（和「没 weaponUse 记录 = 没打过」同一个约定）
@@ -26515,7 +27146,7 @@ test('设备：用一次扣一次，且和开火互斥', () => {
   s1.current = 'A';
   spawn(s1, 'armor_coal', 'A', 4, 5);
   const rig2 = spawn(s1, 'armor_forge', 'A', 5, 5);
-  rig2.modules = ['smoke'];
+  setModulesOf(rig2, ['smoke']);
   const foe2 = spawn(s1, 'armor_anvil', 'B', 5, 6);
   r = applyAction(s1, { type: 'USE_DEVICE', unitId: rig2.id, deviceId: 'smoke' });
   assert.ok(r.ok, `用烟幕该成功：${!r.ok ? r.reason : ''}`);
@@ -26543,7 +27174,7 @@ test('设备：断电了就用不了', () => {
   s.current = 'A';
   // 没有电站：炉的 24 点需求直接让所有 draw>0 的模块断电
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   const chk = canUseDevice(s, rig, 'smoke');
   assert.ok(!chk.ok, '断电的设备不能用');
   assert.ok(/断电/.test(chk.reason ?? ''), `理由要说断电：${chk.reason}`);
@@ -26554,7 +27185,7 @@ test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () 
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const u = spawn(s, 'armor_anvil', 'A', 5, 5);
-  u.modules = ['grapnel'];
+  setModulesOf(u, ['grapnel']);
   // 落点地形得先铺成能站的：`fresh` 的地图是随机的，不铺就可能落在水里
   putTerrain(s, 8, 5, 'plain');
   putTerrain(s, 9, 5, 'plain');
@@ -26576,7 +27207,7 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['miner'];
+  setModulesOf(rig, ['miner']);
 
   let r = applyAction(s, { type: 'USE_DEVICE', unitId: rig.id, deviceId: 'miner' });
   assert.ok(r.ok, `布雷该成功：${!r.ok ? r.reason : ''}`);
@@ -26614,10 +27245,10 @@ test('烟幕：远程 −30%，贴脸不减，且只保护布设者那一方', (
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   // 射手用装反装甲炮的素体：炉的护甲 12，普通弓箭手打上去是 0，量不出差别
   const shooter = spawn(s, 'armor_anvil', 'B', 8, 5);
-  shooter.modules = ['antitank'];
+  setModulesOf(shooter, ['antitank']);
 
   const base = computeDamage(s, shooter, rig, false);
   assert.ok(base > 0, '先得打得动');
@@ -26654,9 +27285,9 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   spawn(s, 'armor_coal', 'A', 7, 7);
   const dock = spawn(s, 'armor_dock', 'A', 5, 6);
   const u = spawn(s, 'armor_forge', 'A', 5, 5);
-  u.modules = ['smoke', 'shieldgen'];
-  u.charges = { smoke: 0 };
-  u.extraHp = 20;
+  setModulesOf(u, ['smoke', 'shieldgen']);
+  setCharge(u, 'smoke', 0);
+  setExtraHp(u, 20);
 
   const q = rechargeQuote(s, u);
   assert.equal(q.devices, 1, '只有烟幕缺次数');
@@ -26670,7 +27301,7 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   assert.ok(r.ok, `整备该成功：${!r.ok ? r.reason : ''}`);
   const u2 = r.state.units.find((x) => x.id === u.id)!;
   assert.equal(chargesLeft(u2, 'smoke'), 2, '次数补满');
-  assert.equal(u2.extraHp, extraHpCap(r.state, u2), '额外生命补满');
+  assert.equal(extraHpOf(u2), extraHpCap(r.state, u2), '额外生命补满');
   assert.equal(gold0 - r.state.players.A.gold, q.total, '按报价扣钱');
 
   // 同一座坞本回合已经用过了
@@ -26699,7 +27330,7 @@ test('超载协议：自己是供电源，一条模块就换来 40 点额度', (
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   const before = energyReport(s, 'A');
-  tower.modules = ['overload'];
+  setModulesOf(tower, ['overload']);
   const after = energyReport(s, 'A');
   assert.equal(after.supply - before.supply, 40, '超载协议自己发 40 点');
   assert.equal(after.demand - before.demand, MODULES.overload!.draw, '它自己也要吃电');
@@ -26710,7 +27341,7 @@ test('反重力悬浮：装上就在空中，断电就落地', () => {
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   assert.equal(isAirborne(s, anvil), false, '素体默认在地面');
-  anvil.modules = ['antigrav'];
+  setModulesOf(anvil, ['antigrav']);
   assert.equal(isAirborne(s, anvil), true, '装上悬浮该变成空中单位');
   // 电站没了 → 全断电 → 悬浮失效 → 掉回地面
   s.units = s.units.filter((u) => u.type !== 'armor_coal');
@@ -26722,13 +27353,13 @@ test('瞄准阵列：射程 +1，原本差一格打不到的现在打得到', ()
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
-  anvil.modules = ['autocannon']; // 射程 7
+  setModulesOf(anvil, ['autocannon']); // 射程 7
   const foe = spawn(s, 'armor_anvil', 'B', 5, 13); // 距离 8
 
   let r = applyAction(s, { type: 'ATTACK', unitId: anvil.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(!r.ok, '8 格打不到 7 格射程');
 
-  anvil.modules = ['autocannon', 'targeting'];
+  setModulesOf(anvil, ['autocannon', 'targeting']);
   r = applyAction(s, { type: 'ATTACK', unitId: anvil.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(r.ok, `装了瞄准阵列该够得着：${!r.ok ? r.reason : ''}`);
 });
@@ -26737,18 +27368,18 @@ test('近防激光：挨远程打少掉 8 点，贴脸打不减', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   spawn(s, 'armor_coal', 'A', 4, 7);
   const target = spawn(s, 'armor_anvil', 'A', 5, 5);
-  target.modules = ['structlayer', 'phasearmor']; // 先把甲垫起来，保证有伤害可削
+  setModulesOf(target, ['structlayer', 'phasearmor']); // 先把甲垫起来，保证有伤害可削
   const shooter = spawn(s, 'armor_anvil', 'B', 5, 9);
-  shooter.modules = ['antitank'];
+  setModulesOf(shooter, ['antitank']);
 
   const plain = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
-  target.modules = ['structlayer', 'phasearmor', 'ciws'];
+  setModulesOf(target, ['structlayer', 'phasearmor', 'ciws']);
   const withCiws = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
   assert.equal(plain - withCiws, MODULES.ciws!.ciws!, '远程这一下该少掉近防的额度');
 
   shooter.y = 6; // 贴脸
   const close = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
-  target.modules = ['structlayer', 'phasearmor'];
+  setModulesOf(target, ['structlayer', 'phasearmor']);
   const closePlain = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
   assert.equal(close, closePlain, '贴脸打不吃近防激光');
 });
@@ -26773,7 +27404,7 @@ test('装配坞：一座坞一回合能接任意多单（名额只剩整备在�
 test('重装母舱：每两回合放一架重装无人机，场上最多 2 架', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const swarm = spawn(s, 'armor_swarm', 'A', 5, 5);
-  swarm.modules = ['heavybay'];
+  setModulesOf(swarm, ['heavybay']);
   // 钩子挂在 7 代那份上（8 代 requires 7 代，故意不带钩子——见 armor-expansion.ts 五）
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const count = () => s.units.filter((u) => u.type === 'armor_drone2').length;
@@ -26795,7 +27426,7 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   s.current = 'A';
   const coal = spawn(s, 'armor_coal', 'A', 9, 9);
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
-  tower.modules = ['lance'];
+  setModulesOf(tower, ['lance']);
   const foe = spawn(s, 'armor_anvil', 'B', 6, 5); // 3×3 里
   const far = spawn(s, 'armor_anvil', 'B', 9, 5); // 外面
 
@@ -26947,7 +27578,7 @@ test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   spawn(s, 'armor_fusion', 'A', 4, 4); // 有电，别让"断电"混进来
-  tower.modules = ['overload', 'laserarray'];
+  setModulesOf(tower, ['overload', 'laserarray']);
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const beat = (turn: number) => {
     s.turn = turn;
@@ -26966,7 +27597,7 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
   const fusion = spawn(s, 'armor_fusion', 'A', 6, 6);
   fusion.hp = 5; // 一炮就塌
   const foe = spawn(s, 'armor_anvil', 'B', 5, 6);
-  foe.modules = ['plasmaedge'];
+  setModulesOf(foe, ['plasmaedge']);
   spawn(s, 'armor_fusion', 'B', 1, 1); // 攻方也得有电，否则武器全断电
   const own = spawn(s, 'militia', 'A', 6, 5); // 自家的兵也得吃
   const far = spawn(s, 'militia', 'A', 9, 9); // 半径外不吃
@@ -27490,6 +28121,12 @@ runWholeSave();
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
 runUnitAiCore();
+// R3 物品层 A 步：清污染（装甲/弹药状态住 Unit.custom）
+runArmorState();
+// R3 物品层 C 步：定义 + 注册 + 槽位表 + 实例
+runItems();
+// R3 物品层 D 步：物品动作（拾取/使用/放下）+ 死亡掉落
+runItemActions();
 // 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
 runVisionLos();
 // 「收容」扩展包（2026-12-16 立项，空包骨架）
@@ -27522,24 +28159,26 @@ test('装备：不同类各算一件，3 格是上限', () => {
   assert.equal(padGear(['sword']).length, GEAR_SLOTS, '不足 3 格要补齐');
 });
 
-test('装备：派生 type 能往返，剥掉尾巴拿回原兵种', () => {
-  const id = gearTypeId('militia~L2', ['sword', 'leather']);
-  assert.ok(id.startsWith('militia~L2#g:'), id);
-  assert.equal(stripGear(id), 'militia~L2', '卡等级后缀要保住');
-  const parsed = parseGearType(id);
-  assert.deepEqual(parsed?.gear, ['leather', 'sword'], '签名按 id 排序，稳定');
-  assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '没装备就不派生');
-});
-
-test('装备：变体只加面板，不改原表', () => {
-  const types: Record<string, any> = {
-    militia: { id: 'militia', atk: 13, armor: 2, maxHp: 28, range: 1, vision: 2, move: 2 },
-  };
-  const id = registerGearVariant(types, 'militia', ['sword', 'leather']);
-  assert.equal(types[id].atk, 16, '铁剑 +3 攻');
-  assert.equal(types[id].armor, 4, '皮甲 +2 甲');
-  assert.equal(types[id].maxHp, 32, '皮甲 +4 血');
-  assert.equal(types.militia.atk, 13, '原表不能被改（敌人也用这张表）');
+test('装备：数值走 Unit.items 的 ItemDef.mods，同类只生效一件、不改兵种表', () => {
+  const s = fresh();
+  const u = s.units.find((x) => x.owner === 'A')!;
+  const def0 = s.unitTypes[u.type]!;
+  const before = { atk: effectiveStats(s, u).atk, armor: effectiveStats(s, u).armor, maxHp: maxHpOf(s, u) };
+  u.items = [
+    { id: 'sword', uid: 'i1', slot: 'gear' },
+    { id: 'leather', uid: 'i2', slot: 'gear' },
+  ];
+  const es = effectiveStats(s, u);
+  assert.equal(es.atk, before.atk + 3, '铁剑 +3 攻（面板）');
+  assert.equal(es.armor, before.armor + 2, '皮甲 +2 甲（面板）');
+  assert.equal(maxHpOf(s, u), before.maxHp + 4, '皮甲 +4 血（上限）');
+  assert.equal(s.unitTypes[u.type]!.atk, def0.atk, '原表不能被改（敌人也用这张表）');
+  /* 同类只生效一件：再塞一把更强的长矛，算的是长矛不是两把相加 */
+  u.items.push({ id: 'spear', uid: 'i3', slot: 'gear' });
+  const m = itemModsOf(s, u);
+  assert.equal(m.atk + (0), 5, '两把武器里只取品质更高的长矛');
+  assert.equal(m.atkPct, 14);
+  assert.equal(itemModsOfDefs(['sword', 'spear'].map(gearItemDefOf)).atk, 5, '局外口径一致');
 });
 
 test('治疗费：缺多少补多少，最多 25% 单价', () => {
@@ -27580,7 +28219,6 @@ test('制式装备：和《撤离才发》配套——裸装的兵打赢了才�
   // 这只验证「空装备 = 没加成」，发放在 main.ts 的结算里
   const bare = gearBonus([null, null, null]);
   assert.equal(bare.atk + bare.armor + bare.maxHp, 0);
-  assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '空装备不派生新类型');
 });
 
 
@@ -27650,6 +28288,69 @@ test('真拾取：普通对局（没开 drops）不产生任何地面物品', ()
   assert.equal(r.state.picked, undefined);
 });
 
+test('2026-12-21：普通对局里把修真丹药放下 → 落在地上，别的单位走上去能自动捡起来', () => {
+  /* 用户实机：丹药扔地上后找不到了。以前物品层「放下」在非远征局直接吞掉，不放地上。 */
+  const s = fresh({ expansionIds: ['cultivation'], startEra: 4 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  s.drops = undefined;
+  const a = place2(s, 'A', 'qi-cultivator', 5, 5);
+  const b = place2(s, 'B', 'qi-cultivator', 4, 5);
+  s.current = 'A';
+  s.lootOwner = undefined;
+  const put = addItem(s, a, 'healing-pill', { slot: 'pill' });
+  assert.ok(typeof put !== 'string', '塞一颗回春丹进 A 的背包');
+  const inst = itemsOf(a).find((it) => it.id === 'healing-pill')!;
+  const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: `drop:${inst.uid}` });
+  assert.ok(drop.ok, drop.ok ? '' : drop.reason);
+  assert.equal(drop.state.drops?.length, 1, '普通对局里放下丹药：真的落在地上（drops 多一条）');
+  assert.equal(drop.state.drops![0]!.fromType, `item:healing-pill`);
+  /* 别的单位（敌人）走到那一格：能捡起来（先把 A 挪走，免得占格） */
+  const st = drop.state;
+  const aa = st.units.find((u) => u.id === a.id)!;
+  aa.x = 8; aa.y = 8;
+  const bb = st.units.find((u) => u.id === b.id)!;
+  bb.x = 4; bb.y = 5; bb.moved = false; bb.acted = false;
+  st.current = 'B';
+  const mv = applyAction(st, { type: 'MOVE', unitId: bb.id, x: 5, y: 5 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  const picked = mv.state.units.find((u) => u.id === bb.id)!;
+  assert.ok((picked.items ?? []).some((it) => it.id === 'healing-pill'), '走上去自动捡起丹药（进背包）');
+  assert.equal(mv.state.drops?.some((d) => d.fromType === 'item:healing-pill'), false, '捡走就不在地上');
+});
+
+test('2026-12-21：普通对局里放下一件物品（该掉地上的那种）再击杀，不会在地上掉出「阵亡掉落」', () => {
+  /* 之前：物品层「放下」会把 drops 建出来，于是 killUnit 的 `if (s.drops) push(...)` 跟着生效，
+     普通对局也会冒出一个黄圈「1」。现在只有远征局（开了 lootOwner）才有地上这一层。 */
+  const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], startEra: 7 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  s.drops = undefined;
+  const a = place2(s, 'A', 'militia', 5, 5);
+  const b = place2(s, 'B', 'militia', 6, 5);
+  s.current = 'A';
+  s.lootOwner = undefined;
+  /* 给素体装一个主武器槽再塞（普通民兵没有 main 槽，加装不进） */
+  b.type = 'armor_anvil';
+  b.hp = s.unitTypes[b.type]!.maxHp;
+  const put = addItem(s, b, 'autocannon', { slot: 'main' });
+  assert.ok(typeof put !== 'string', '塞一件模块进 b 的背包');
+  const inst = itemsOf(b).find((it) => it.id === 'autocannon')!;
+  /* b 在自己回合放下（autocannon 是 onDrop:'destroy' 模块——直接销毁），再换 a 把它打死 */
+  b.owner = 'A';
+  const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: b.id, actionId: `drop:${inst.uid}` });
+  b.owner = 'B';
+  assert.ok(drop.ok, drop.ok ? '' : drop.reason);
+  assert.equal(s.drops, undefined, '模块销毁后地上没有东西');
+  a.x = 5; a.y = 5; b.x = 6; b.y = 5; b.hp = 1; a.moved = false; a.acted = false;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  /* 普通对局击杀：不产生「阵亡掉落」那条兵种标记（那是远征的，会画成黄圈「1」）；
+     b 身上已经没有物品（模块销毁了），所以 drops 也不该冒出来 */
+  assert.equal(r.state.drops, undefined, '普通对局击杀后不产生兵种标记掉落');
+});
+
 
 test('箱子：只撒在平地、避开城边，数量按传入值', () => {
   const s = fresh();
@@ -27680,7 +28381,10 @@ test('箱子：走上去就开，箱里的东西同一步捡起来', () => {
   assert.ok(mv.ok, mv.ok ? '' : mv.reason);
   assert.equal(mv.state.chests?.length, 0, '开过就没了');
   assert.equal(mv.state.drops?.length, 0, '一步之内就捡走了，地上不留');
-  assert.equal(mv.state.picked?.[0]?.fromType, 'chest:2', '记的是箱子档位');
+  /* R3 物品层 H 步起：箱子当场开成具体物品进 Unit.items（`slot:'gear'`），不再记 picked 账 */
+  const got = mv.state.units.find((u) => u.id === a.id)!;
+  assert.ok(got.items?.some((it) => it.slot === 'gear'), '箱里的东西进背包');
+  assert.equal(mv.state.picked, undefined, '不再记箱子档位');
 });
 
 test('箱子：档位越高，抽到的东西越好', () => {
@@ -27740,7 +28444,8 @@ test('上锁箱：有钥匙就开，并扣掉一把', () => {
   assert.ok(mv.ok, mv.ok ? '' : mv.reason);
   assert.equal(mv.state.chests?.length, 0, '开了就没了');
   assert.equal(mv.state.lootKeys, 0, '钥匙被消耗');
-  assert.equal(mv.state.picked?.[0]?.fromType, 'chest:2');
+  const got = mv.state.units.find((u) => u.id === a.id)!;
+  assert.ok(got.items?.some((it) => it.slot === 'gear'), '箱里的东西进背包');
 });
 
 test('钥匙：一档箱有概率爆，概率落在设定区间里', () => {
@@ -28476,7 +29181,8 @@ test('旧存档修改器：太老的存档读不开时，留备份而不是静�
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
   try {
-    const main = 'warchess:match:v1';
+    // 2026-12-21 存档槽：当前槽是 0 号自动存档（warchess:match:v1:slot:0）
+    const main = 'warchess:match:v1:slot:0';
     const good = createMatch(DEFAULT_CONFIG, 777);
     const stored = { saveId: 's-old', ...encodeGameState(good) };
     // 把版本改成老到读不出来的那种
@@ -28498,9 +29204,10 @@ test('旧存档修改器：太老的存档读不开时，留备份而不是静�
   }
 });
 
-test('自动存档合并连续动作，按房间和复盘边界保存最新局面', () => {
-  const main = 'warchess:match:v1';
-  const room = main + ':room:AB12CD';
+test('自动存档合并连续动作，按槽位和复盘边界保存最新局面（2026-12-21 存档槽）', () => {
+  // 当前对局写进「当前槽」：槽 0 = warchess:match:v1:slot:0；换槽（setSaveSlot）后写进新槽
+  const main = 'warchess:match:v1:slot:0';
+  const room = 'warchess:match:v1:slot:2';
   const entries = new Map();
   const writes = [];
   const storage = {
@@ -28537,7 +29244,7 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     assert.equal(savedTurn(main), 1, '切局时遗留的增量无法覆盖新检查点');
 
     queueMatchSave(at(14));
-    setSaveScope('AB12CD');
+    setSaveSlot(2, { code: '12CD', seat: 'A' });
     assert.equal(savedTurn(main), 14);
     queueMatchSave(at(90));
     suspendSaves(true);
@@ -28559,10 +29266,15 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     const delta = JSON.parse(entries.get(room + ':delta'));
     assert.deepEqual(delta.cells, [[cell, snapshot.tiles[cell]]], '联机快照只保存真正变化的地格');
     assert.deepEqual(readMatchRecord(storage, room)?.tiles, snapshot.tiles);
-    setSaveScope('AB12CD');
-    saveMatch(snapshot);
-    assert.equal(entries.has(room + ':delta'), false, '同房重新进入时重建检查点');
-    assert.equal(savedTurn(room), 95);
+    // 换检查点的条件：兵种/地形尺寸变了（联机房重新进入时拿到不同视图的情形）
+    setSaveSlot(2, { code: '12CD', seat: 'A' });
+    const snapshot2 = JSON.parse(JSON.stringify(at(96))) as GameState;
+    snapshot2.tiles = snapshot2.tiles.slice();
+    snapshot2.tiles[cell] = { terrain: 'forest', cityId: null, custom: { qi: 12 } };
+    writes.length = 0;
+    saveMatch(snapshot2);
+    assert.ok(writes.some((k) => k.startsWith(room)), '换槽/重进同一槽后写回该槽');
+    assert.equal(savedTurn(room), 96);
     const changedTypes = JSON.parse(JSON.stringify(snapshot)) as GameState;
     changedTypes.unitTypes.militia!.maxHp += 1;
     saveMatch(changedTypes);
@@ -28572,12 +29284,12 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     clearMatch();
     flushMatchSave();
     assert.equal(entries.has(room), false, '清档后旧定时器不会重建存档');
-    setSaveScope(null);
+    setSaveSlot(0, null);
     assert.equal(savedTurn(main), 14);
   } finally {
     suspendSaves(false);
     clearMatch();
-    setSaveScope(null);
+    setSaveSlot(0, null);
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else delete globalThis.localStorage;
   }
@@ -28824,6 +29536,28 @@ test('保护目标 keepTarget：seat 的该兵种死光 → seat 输；多人局
     assert.ok((st.out ?? []).includes('A'), 'A 被记成出局（退出这一局）');
     assert.ok(!(st.out ?? []).includes('B') && !(st.out ?? []).includes('C'), 'B/C 没出局');
   }
+});
+
+test('关卡部署 items：白名单抄进 DeployUnit，建局落成 Unit.items；不认识的物品 id 报错', () => {
+  const mk = (items: string[]) => ({
+    id: 'level:probe-items', version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1, items }], B: [{ type: 'militia', x: 10, y: 11 }] },
+  } as never);
+  /* 认识的一串：校验过，建局后单位带着这几件（slot 按物品定义、uid 由 nextItemSeq 发） */
+  const ok = validateLevel(mk(['sword', 'leather']));
+  assert.equal(ok.ok, true, ok.ok ? '' : JSON.stringify(ok.errors));
+  const s = createMatch({ ...DEFAULT_CONFIG, level: mk(['sword', 'leather']) }, 1);
+  const u = s.units.find((x) => x.owner === 'A')!;
+  assert.deepEqual((u.items ?? []).map((it) => it.id), ['sword', 'leather'], '部署的 items 落成 Unit.items');
+  assert.ok((u.items ?? []).every((it) => it.slot === 'gear'), 'slot 取物品定义的槽位');
+  assert.ok((u.items ?? []).every((it) => typeof it.uid === 'string' && it.uid.startsWith('i')), 'uid 由 nextItemSeq 发');
+  /* 不认识的物品 id：校验报错，不会静默丢 */
+  const bad = validateLevel(mk(['no-such-item']));
+  assert.equal(bad.ok, false, '写了不认识的物品要拦');
+  assert.ok(bad.ok ? false : bad.errors.some((e) => e.includes('no-such-item')), '错误里要说出哪个 id');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

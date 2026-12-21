@@ -233,7 +233,8 @@ check('普通兵：说明短，原样铺着（给两行字加一次点击是添�
 
 console.log('宗门大殿的法术清单');
 
-const sectHost = mountDefault(cult, { selectedUnit: sect });
+/* 2026-12-21：单位侧栏改成三页签（基础信息｜动作｜背包）后，宗门大殿的「法术清单」（单位动作块）在「动作」页 */
+const sectHost = mountDefault(cult, { selectedUnit: sect, unitTab: 'action' });
 const acts = () => sectHost.querySelectorAll('[data-act="unit-action"]').length;
 
 check('法术多到一定程度就出现搜索框', () => {
@@ -261,7 +262,7 @@ check('按一档筛：只剩这一档，chip 变高亮', () => {
   const one = chips[1]!;
   const value = one.getAttribute('data-value')!;
   const before = acts();
-  const h = mountDefault(cult, { selectedUnit: sect, actionFilter: value });
+  const h = mountDefault(cult, { selectedUnit: sect, actionFilter: value, unitTab: 'action' });
   const after = h.querySelectorAll('[data-act="unit-action"]').length;
   assert.ok(after > 0 && after < before, `筛「${value}」之后是 ${after} / 筛前 ${before}`);
   const active = h.querySelector(`[data-act="action-filter"][data-value="${value}"].active`);
@@ -282,7 +283,7 @@ check('按不了的理由要短（长句会把法术说明挤成竖排）', () =
 });
 
 check('搜不到时给一颗「清掉筛选」，而不是只剩一句空话', () => {
-  const h = mountDefault(cult, { selectedUnit: sect, actionQuery: '绝不可能存在的法术名' });
+  const h = mountDefault(cult, { selectedUnit: sect, actionQuery: '绝不可能存在的法术名', unitTab: 'action' });
   assert.equal(h.querySelectorAll('[data-act="unit-action"]').length, 0);
   assert.ok(h.querySelector('[data-act="action-clear"]'), '空结果里没有清筛选的入口');
 });
@@ -338,7 +339,8 @@ check('没标 mustCast 的技能不在待放页（选中那个兵才看得到）
 check('选中那个兵之后，没标 mustCast 的技能照样在（只是不占默认页）', () => {
   const s = setupHeroes(1);
   const king = s.units.find((u) => u.type === 'dwarf-king')!;
-  const names = skillNames(mountDefault(s, { selectedUnit: king }));
+  /* 2026-12-21：选中单位时技能在「动作」页 */
+  const names = skillNames(mountDefault(s, { selectedUnit: king, unitTab: 'action' }));
   assert.ok(
     names.some((t) => t.includes('投斧')),
     `选中兵之后投斧也不见了，列出来的是：${names.join(' / ') || '（空）'}`,

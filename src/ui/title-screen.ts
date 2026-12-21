@@ -22,6 +22,11 @@ import { openMusicBox } from './music-box.ts';
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
   hasSave: boolean;
+  /**
+   * 存档槽：首页主菜单里是一颗「存档槽」按钮，点它打开存档槽弹窗
+   * （0 号自动存档 + 1~6 号手动槽）。不再直接占用首页区域。
+   */
+  saveSlots?: () => void;
   preview?: TitleMatchPreview;
   /** 构建版本，底部署名 */
   version: string;
@@ -30,10 +35,10 @@ export interface TitleOptions {
   /** 最近一版的一句话（可省） */
   latest?: string;
   onNew: () => void;
-  /** 远征搜掠入口 */
-  onRogue: () => void;
   /** 打开新手教程选关 */
   onTutorial: () => void;
+  /** 远征搜掠入口（点它 = 打开「开始对局」并把左侧页签切到「远征」，不是旧的独立面板） */
+  onRogue?: () => void;
   /** 第一次来（没打过一局、也没看过教程） */
   firstVisit?: boolean;
   onContinue: () => void;
@@ -41,7 +46,6 @@ export interface TitleOptions {
   onOnline: () => void;
   onManual: () => void;
   onEditor: () => void;
-  onImport: () => void;
   onReplay: () => void;
   onExportSave?: () => void;
   onImportSave?: () => void;
@@ -130,9 +134,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const layer = doc.createElement('div');
   layer.className = 'title-screen';
   const bgmOn = getBgmVolume() > 0.001;
-  const resumeTurn = opts.hasSave && opts.preview ? opts.preview.view.state.turn : 0;
-  const resumeAria = resumeTurn > 0 ? `继续上一局 · 第 ${resumeTurn} 回合` : '继续上一局';
-
   layer.innerHTML = `
     <div class="title-world" aria-hidden="true">
       ${titleSandtable()}
@@ -160,13 +161,13 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
         <nav class="title-actions" aria-label="主菜单">
           ${(() => {
-            const cont = `<button type="button" class="title-btn title-resume" data-title="continue" aria-label="${resumeAria}" ${opts.hasSave ? '' : 'disabled hidden'}><span>继续上一局</span>${resumeTurn > 0 ? `<em class="title-resume-meta">第 ${resumeTurn} 回合</em>` : ''}${uiIcon('chevron')}</button>`;
             const tut = `<button class="title-btn" data-title="tutorial"><span>新手教程</span>${uiIcon('chevron')}</button>`;
             const neu = `<button class="title-btn" data-title="new"><span>开始对局</span>${uiIcon('chevron')}</button>`;
+            const slotsBtn = `<button class="title-btn title-slots-btn" data-title="slots"><span>存档槽</span>${uiIcon('chevron')}</button>`;
             const mainPair = opts.firstVisit
               ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu
               : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut;
-            return mainPair + cont;
+            return mainPair + slotsBtn;
           })()}
           <button class="title-btn title-expedition" data-title="rogue">
             <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>远征搜掠</span>${uiIcon('chevron')}
@@ -184,7 +185,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
             <summary>更多</summary>
             <div class="title-tools-menu">
               <button data-title="editor">兵种编辑器</button>
-              <button data-title="import">导入对局</button>
               <button data-title="replay" title="选一份对局数据（.json）逐帧回看">复盘</button>
               <button data-title="export-save" title="把整份存档导出成一个码">导出存档</button>
               <button data-title="import-save" title="粘贴整份存档码并合并">导入存档</button>
@@ -202,6 +202,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
   const latest = layer.querySelector('.title-latest');
   if (latest) latest.textContent = opts.latest ?? '';
+
 
   // 原声音乐盒入口 + 配乐一键开关
   const jukeboxBtn = layer.querySelector<HTMLButtonElement>('[data-title-jukebox]');
@@ -291,9 +292,12 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         close();
         opts.onContinue();
         break;
+      case 'slots':
+        opts.saveSlots?.();
+        break;
       case 'rogue':
         close();
-        opts.onRogue();
+        opts.onRogue?.();
         break;
       case 'rogue2':
         close();
@@ -308,10 +312,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         break;
       case 'editor':
         opts.onEditor();
-        break;
-      case 'import':
-        close();
-        opts.onImport();
         break;
       case 'replay':
         close();

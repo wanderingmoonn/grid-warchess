@@ -398,6 +398,9 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   short: '经',
   era: 3,
   category: 'building',
+  /* 书架 2 格（藏书物品 `book` 槽） */
+  /* 书架 2 格（`LIBRARY_BOOK_SLOTS`，与 items.ts 同值；这里写字面量避免 units.ts ↔ items.ts 循环导入） */
+  slots: { book: 2 },
   cost: 120,
   costRes: { 'spirit-stone': 10 },
   // 执事每回合 18 点 → 两回合立起来。藏书楼不该比宗门还难盖

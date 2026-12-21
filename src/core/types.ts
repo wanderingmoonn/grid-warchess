@@ -595,6 +595,137 @@ export interface NearSpec {
   count?: number;
 }
 
+/**
+ * 一种物品的定义（起，见 `core/items.ts` 文件头）。
+ *
+ * **定义跟着扩展走**：`Expansion.items` 里声明（核心本体的写 `owner: 'core'`）。
+ * 注册表是全量的（存档、旧档迁移要能查到），"这一局能不能拿到"才看启用了哪些扩展。
+ *
+ * 口径（用户 2026-12-20 拍板）：
+ *   · `activate`：`'passive'` = 进背包就生效；`'active'` = 要点一下才生效；
+ *   · `visible`：`'always'` = 一直可见；`'never'` = 永不可见；`'whenActive'` = 激活时可见；
+ *   · 效果不写函数：要带能力就写 `grantsAbility`，要改规则写钩子（后续步骤接）；
+ *   · 双形态（现在只有法器用）：`unitForm`——放出来是单位（`'unit'`）还是掉地上（`'drop'`）。
+ */
+export interface ItemDef {
+  id: string;
+  name: string;
+  /** 一句话说明（面板、规则书共用） */
+  summary: string;
+  /** 哪个扩展的（`'core'` 或扩展 id） */
+  owner: string;
+  /** 占哪种槽（槽位按类型，不是物理格子）。见 `SlotDef` 与 `UnitTypeDef.slots`。 */
+  slot: string;
+  /** 进背包就生效，还是要点一下才生效 */
+  activate: 'passive' | 'active';
+  /** 对手视图：一直可见 / 永不可见 / 激活时可见 */
+  visible: 'always' | 'never' | 'whenActive';
+  /**
+   * 双形态（可选，现在只有法器填）：这一件在地上/单位上其实是哪个兵种单位。
+   *
+   * `onRelease` 的口径（2026-12-20 用户）：`'drop'` = 放出来就掉在脚边一个单位（法器）；
+   * 以后有"能自己动的"再填 `'unit'`。核心把**在场上的单位当作地上的一件物品**看待：
+   * 修士走到它旁边/贴上就能「拾取」（`floorItemsAt` 会把它列出来），捡起来 = 删掉单位、
+   * 在背包里变成 `ItemDef`；放出来 = 在修士旁边生成那个单位。
+   */
+  unitForm?: { type: string; onRelease: 'unit' | 'drop' };
+  /** 带上就有的能力 id（效果走能力，不写函数） */
+  grantsAbility?: string[];
+  /** 用一次后消失（`left` 用完 = 移出背包） */
+  consume?: boolean;
+  /**
+   * 携带者被杀死时这件东西怎么处理：
+   *   · `'drop'`（缺省）= 掉在死者格子，变成地上的掉落物（`state.drops` 里 `item:<id>`）；
+   *   · `'destroy'`     = 直接销毁（什么都不留）；
+   *   · `'unit'`        = 变成可移动单位站在死者格子/旁边（用 `unitForm.type` 那个兵种）。
+   * 老写法 `boolean` 仍兼容：`false` = `'destroy'`，`true` = `'drop'`。
+   */
+  onDropOnDeath?: boolean | 'drop' | 'destroy' | 'unit';
+  /**
+   * 玩家主动「放下」这件东西时怎么处理：
+   *   · 不写 / `'drop'`（缺省）= 掉到脚下 `state.drops`（`item:<id>`），之后还能捡回来；
+   *   · `'destroy'`             = **直接销毁、什么都不留**——按钮写「销毁」。
+   *
+   * 为什么要这一档：装甲模块拆下来退 50% 金币，如果「放下」还能掉到地上再捡回来
+   * 装上去，就是「装—拆—放—捡—装」的印钞机。模块物品因此定为「放下即销毁」：
+   * 钱是退的，东西没了，循环断了。
+   */
+  onDrop?: 'drop' | 'destroy';
+  /**
+   * **验收探针 / 测试物品**（探针不该泄漏到上帝模式「物品增删」面板）。
+   * 只是链路验收用、不是真内容——规则照常认它（`itemTableFor` 查得到），
+   * 但界面（上帝模式物品增删等）不列它。和 `Expansion.hidden` / 验收子条目同一个写法。
+   */
+  hidden?: boolean;
+  /**
+   * 数值修正：带着就加这些（装备 / 装甲 / 法器用）。
+   *
+   * 全是指"加多少"：`atk/atkPct/armor/armorPct/maxHp/maxHpPct/range/vision`。
+   * 规则层按 `itemModsOf(s, u)` 把它叠到面板与实际结算上（两边同一个函数）。
+   */
+  mods?: {
+    atk?: number; atkPct?: number; armor?: number; armorPct?: number;
+    maxHp?: number; maxHpPct?: number; range?: number; vision?: number;
+  };
+  /**
+   * 同类分组（缺省 = `slot`）：**同类只生效一件**——`group` 相同的物品里，
+   * 只取 `rank` 最高的那一件生效（远征武器的 group 也等于 `gear`，区分靠它）。
+   */
+  group?: string;
+  /** 同类里谁更强（大者胜；缺省 0） */
+  rank?: number;
+  /**
+   * 现在能不能用（可选；返回字符串 = 不能，字符串是给玩家看的理由）。
+   *
+   * 丹药的「满血 / 满灵力」这类"现在用不上"的判定走它，
+   * 面板置灰和规则拒绝共用同一份（原来在修真包的 `pillUseProblem`）。
+   */
+  useProblem?: (s: GameState, u: Unit, inst: ItemInstance) => string | null;
+  /**
+   * 用一下会发生什么（`activate: 'active'` 的物品被点「激活」时调用）。
+   *
+   * 返回一句战报（提示语）；返回 `null` = **这一下不该用**（满血、满灵力…），
+   * 调用方不扣次数、不移出背包。返回值原样进战报，不写也行。
+   *
+   * 定义跟着扩展走（`Expansion.items`），函数不会进存档——存档里只存 `ItemInstance`
+   * （id/uid/slot/left/on），读档后从定义表找回这个函数。和 `SlotDef.cap` 同一个写法。
+   *
+   * ⚠️ 钩子只应改「这一件的效果」，别在这里扣/删物品本身（那是规则层的活）。
+   */
+  onUse?: (s: GameState, u: Unit, inst: ItemInstance) => string | null;
+}
+
+/**
+ * 单位背包里的一件物品（`Unit.items` 的一项）。
+ *
+ * 只记"是哪件、占哪种槽、还剩几次、是否生效中"——**派生出来的数值不存**。
+ */
+export interface ItemInstance {
+  /** ItemDef.id */
+  id: string;
+  /** 这一件的唯一号（`state.nextItemSeq` 发，和 marks 一个套路） */
+  uid: string;
+  /** 占哪种槽（放进去那一刻由 ItemDef.slot 定） */
+  slot: string;
+  /** 还剩几次（消耗品用；不填 = 不限） */
+  left?: number;
+  /** 是否"生效中"（`active` 物品点了才 true；`passive` 恒视为生效） */
+  on?: boolean;
+}
+
+/**
+ * 一种槽位类型对某个单位的上限（`Expansion.slots` 的一项）。
+ *
+ * 装甲的 5 类槽位写在兵种自己的 `UnitTypeDef.slots` 上，不在这里声明；
+ * 这里给"按单位算"的槽位用（比如修真的丹药上限 = 3 + ⌊境界 ÷ 2⌋）。
+ */
+export interface SlotDef {
+  /** 槽位类型名（`'pill'`、`'sea'`、`'book'`…） */
+  slot: string;
+  /** 上限：数字或按单位现算的函数（0 = 没有这种槽） */
+  cap: number | ((u: Unit, s: GameState) => number);
+}
+
 export interface UnitTypeDef {
   id: string;
   /** 复用另一兵种的棋盘模型，战斗数值仍以本兵种为准。 */
@@ -830,7 +961,8 @@ export interface UnitTypeDef {
   /** 这是一台装甲素体（模块只能装在它身上） */
   armorFrame?: boolean;
   /** 插槽容量，按类型计数；没写的类型 = 0 个 */
-  slots?: { main?: number; sub?: number; plate?: number; system?: number; device?: number };
+  /** 插槽容量，按类型计数；没写的类型 = 0 个。除装甲 5 槽外，其它类型（如藏经阁的 `book` 书架）也能写 */
+  slots?: { main?: number; sub?: number; plate?: number; system?: number; device?: number; [k: string]: number | undefined };
   /** 素体自身的基础耗能（不含模块） */
   draw?: number;
   /** 底盘：只影响装配白名单与显示；`hover` 的素体另外带 layer:'air' */
@@ -1239,42 +1371,18 @@ export interface Unit extends BoardPiece {
    * 凭空消失不是。而且删掉之后地形变回水，船也不会回来了。
    */
   stranded?: boolean;
+  /**
+   * 单位背包（起）。每件只记「是哪件、占哪种槽、还剩几次、是否生效中」。
+   * 读写统一走 `core/items.ts` 的 `itemsOf / addItem / removeItem / bagOf`。
+   */
+  items?: ItemInstance[];
   /* ── 「装甲时代」的单位字段（全可选，见 core/armor.ts） ───────────────── */
-  /** 已装模块 id，**按装配顺序**（断电时后装的先停，武器也按这个顺序显示） */
-  modules?: string[];
-  /** 设备剩余充能：key = 模块 id */
-  charges?: Record<string, number>;
-  /**
-   * 每件武器各自的账：key = 模块 id。
-   *
-   * 为什么不是"一个每回合清空的数组"：`shots` 一回合能打几次、`reload` 要冷却
-   * 几回合，两件事必须分开记，否则"两回合 1 发"的重炮会在换回合时被当成满了。
+  /*
+   * 装甲运行时字段（modules / charges / weaponUse / extraHp / extraHpBonus /
+   * overheatTurn）已从 Unit 上删掉：
+   * 它们是只有装甲包用的东西，现在存在 `Unit.custom.armor` 里，
+   * 读写只走 `core/armor.ts` 的 `modulesOf / extraHpOf / …` 小工具。
    */
-  weaponUse?: Record<string, { turn: number; shots: number; readyTurn?: number }>;
-  /**
-   * 额外生命：模块给的一层"先掉的血"。
-   *
-   * 它**不是血量上限**：上限永远是模块的额度（`extraHpCap`），这个字段是当前值，
-   * 卸下模块要跟着截断。设计上不做任何回血，只有「整备」能补。
-   */
-  extraHp?: number;
-  /**
-   * 别人给的、不属于任何模块的额外生命额度（整备臂「+40」这类）。
-   *
-   * 为什么单开一个数，而不是往 `modules` 里塞一个假模块：
-   * `extraHpCap` 是按**自己装的模块**算上限的，别人的模块不该记在我头上
-   * （否则我卸不掉它、面板还会显示一件我没装的装备）。
-   *
-   * 它是**一次性授予**：给了就涨上限、涨当前值，打光不会自己回来。
-   */
-  extraHpBonus?: number;
-  /**
-   * 「超载协议」的停机回合：等于当前回合号时，这台装甲**整台停机**（所有模块离线）。
-   *
-   * 存在实例上而不是按"装了超载就一定停"现算：停机是**周期性**的，
-   * 要记走到第几个自己的回合了；纯函数算不出来（没有起点）。
-   */
-  overheatTurn?: number;
   /** 本回合移动力已耗尽 */
   moved: boolean;
   /** 本回合已攻击 */
@@ -1331,8 +1439,8 @@ export interface Unit extends BoardPiece {
    * 存在 `custom['fantasy-core:elementNow']`，读 `elementOfUnitIn(u)`，
    * 写 `setUnitElementNow(u, el)`（`magic-fields.ts`）。
    */
-  /** 剩余弹药；没写 ammo 的兵种不读这个字段 */
-  ammoLeft?: number;
+  /* 弹药余量（原 `ammoLeft`）已搬到 `Unit.custom.ammoPlus.left`（2026-12-20 A 步）：
+   * 读写走 `core/rules.ts` 的 `ammoLeftOf / setAmmoLeft`。 */
 
   /**
    * 身上的状态。
@@ -1623,6 +1731,8 @@ export interface GodAbilities {
   fogView?: 'off' | PlayerId;
   /** 改纬度/手数/换种子（测试旋钮） */
   knob?: boolean;
+  /** 上帝模式给单位塞物品：不算槽位上限（默认开，槽位类型仍要认） */
+  freeItem?: boolean;
 }
 
 /*
@@ -1645,6 +1755,15 @@ export interface GodAbilities {
  */
 export function godFreeMount(s: { config: { god?: GodAbilities } }): boolean {
   return s.config.god?.freeMount === true;
+}
+/**
+ * 上帝模式塞物品：免费、不算槽位上限（`freeItem` 缺省按开——上帝模式就是拿来试的）。
+ * 槽位**类型**仍然要认（不写槽的兵种塞不进去）。
+ */
+export function godFreeItem(s: { config: { god?: GodAbilities } }): boolean {
+  const g = s.config.god;
+  if (!g) return false;
+  return g.freeItem !== false;
 }
 /** 上帝模式关雾看全图（`fogView: 'off'`）。 */
 export function godFogOff(s: { config: { god?: GodAbilities } }): boolean {
@@ -3040,8 +3159,18 @@ export interface RevealMark {
 export interface LootDrop {
   x: number;
   y: number;
-  /** 掉落的来源兵种 id（结算时折算成物品） */
+  /** 掉在哪张图（2026-12-21：普通对局的物品掉落要按图区分；不写 = 地球，老存档兼容） */
+  board?: BoardId;
+  /**
+   * 掉落的来源兵种 id（结算时折算成物品）。
+   *
+   * 多一种写法：`item:<ItemDef.id>` = **具体的一件物品**
+   * （走上去由 `pickUpItemDrops` 捡进 `Unit.items`，槽满了留原地）。
+   * 其余（兵种 id、`chest:N`、`key`）仍是远征"从什么身上掉的"的老写法。
+   */
   fromType: string;
+  /** 具体物品还剩几次（只有 `item:<id>` 掉落用得上；不写 = 物品默认） */
+  left?: number;
 }
 /**
  * 地图上的箱子（2026-11-29，肉鸽"搜"的正主）。
@@ -3643,6 +3772,16 @@ export interface GameState {
   marks?: Mark[];
   /** 下一个 Mark 的序号。和 nextUnitSeq 一样是"可复现"的一部分 */
   nextMarkSeq?: number;
+  /**
+   * 本局能查到的物品定义表（C 步）。
+   *
+   * 按 `config.expansionIds` 从 `EXPANSIONS[].items` 拼出来；`TOGGLE_RULE` 开/关包时重建。
+   * 旧存档没有它：查询统一走 `items.ts` 的 `itemDefIn(s, id)`（先查本局表、再退回全量注册表）。
+   * 放 state 里是为了联机/回放能对上（同一张表，不靠全局注册表的时序）。
+   */
+  itemTable?: Record<string, ItemDef>;
+  /** 下一个物品实例的序号（`i1`、`i2`…）。和 nextMarkSeq 一个套路 */
+  nextItemSeq?: number;
 }
 
 /** 一条"谁在什么时候倒下了"。只记复活需要的字段，不存整个单位对象。 */
@@ -3874,6 +4013,15 @@ type ActionBase =
    * "已提交"抹掉，界面立刻又能点提交，排队条和实际节奏就错位了。
    */
   | { type: 'PLAN_END' }
+  /**
+   * 对局中途开关一条世界规则（2026-12-20 R2 / D 步）。
+   *
+   * `ruleId` 可以是**扩展包 id**（整包开/关）也可以是**包的子条目 id**（只开/关那一条）。
+   * 开关的结果写进 `state.config.expansionIds`；关掉只是该规则的钩子退出——
+   * 已经落地的数值（城的耐久/护甲、起始金币…）不回滚，`state.unitTypes` 也不动。
+   * 开包时补 `state.unitTypes` 与资源表，但**不补跑 `onMatchStart`**。
+   */
+  | { type: 'TOGGLE_RULE'; ruleId: string; on: boolean }
   | { type: 'END_TURN' };
 
 /**

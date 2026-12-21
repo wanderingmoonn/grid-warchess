@@ -33,6 +33,7 @@
  * **不是 `w+h`**：有障碍绕路时可以更长——实测蛇形 3×7 的最短路是 14，
  * 而 `w+h = 10`。用 `w+h` 会把"还有路"误判成"到不了"，而且不报错。
  */
+import { terrainPassable, terrainNavigable } from '../terrain-defs.ts';
 import type { GameState, PlayerId, UnitTypeDef } from '../types.ts';
 
 /** 一张可通行节点图的规模（格子总数） */
@@ -121,7 +122,7 @@ export interface Field {
  * 建图
  * ══════════════════════════════════════════════════════════════ */
 
-import { passable, navigable } from '../config.ts';
+
 import { surfaceTerrain, bridgeSupportedBy } from '../bridges.ts';
 import { boardOf, EARTH } from '../board.ts';
 import { airLayer, defLayer, unitInLayerOn, searchMovement, terrainWalkable } from '../rules.ts';
@@ -176,10 +177,10 @@ export function graph(s: GameState, opts: GraphOpts = {}): Reach {
       const ok = opts.unit
         ? terrainWalkable(opts.unit, t)
         : walk === 'water'
-          ? navigable(t)
+          ? terrainNavigable(t)
           : walk === 'all'
             ? true
-            : passable(t);
+            : terrainPassable(t);
       if (!ok) return null;
     }
     /* 单位占位（`through` 见 `GraphOpts` 的注释） */
@@ -419,7 +420,7 @@ function turnGraph(s: GameState, opts: GraphOpts, move: number): Reach {
       return terrainWalkable(unitDef, t);
     }
     const walk = opts.walk ?? 'land';
-    return walk === 'all' ? true : walk === 'water' ? navigable(t) : passable(t);
+    return walk === 'all' ? true : walk === 'water' ? terrainNavigable(t) : terrainPassable(t);
   };
 
   /**

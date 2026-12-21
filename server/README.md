@@ -12,7 +12,7 @@
 | `/api/rooms/:code/snapshot` | 按凭证读取该席位的可见棋局 |
 | `/api/rooms/:code/action` | 提交单个动作，由服务端运行规则 |
 | `/api/rooms/:code/auto` | 由服务端执行电脑回合或本席位的指挥官计划 |
-| `/api/rooms/:code/undo` | 撤回本席位未交回合、未获得新视野的最近一次可逆行动 |
+| `/api/rooms/:code/undo` | 撤回本席位未交回合的最近一次可逆行动 |
 | `/api/rooms/:code/chat` | 按房间授权读取或追加聊天，发言身份由服务端确定 |
 | `/api/rooms/:code/presence` | 观战心跳和人数 |
 

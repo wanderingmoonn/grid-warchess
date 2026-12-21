@@ -24,6 +24,9 @@ import { mergeHooks } from './common/merge-hooks.ts';
 import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
 import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
+import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
+import { CONTAINMENT_SUB_RULES } from './proving-rule.ts';
+import { CONTAINMENT_PROVING_ITEMS } from './proving-item.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -208,4 +211,23 @@ export const CONTAINMENT: Expansion = {
    * 全写在 `./manual-unlocks.ts` 里——核心规则只认识"条件不满足就涂黑"。
    */
   manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
+  /*
+   * 验收地形（2026-12-20 R1 / F 步）：`silt-probe`「淤泥探针（测试地形）」。
+   * 只为验证「扩展包带自己的地形、核心不动」整条链路（A~E）—— 不是真内容。
+   * 把它挂进 `terrainDefs` 之后：收容包一开它就在地形表里（能走/能站/能画/规则书能列），
+   * 关包读档就读成 void + 警告。
+   */
+  terrainDefs: [CONTAINMENT_PROVING_TERRAIN],
+  /*
+   * 验收子条目（2026-12-20 R2 / F 步）：`subRules` 里挂了一条 `probe-rule`
+   * 「验收探针（测试规则）」——不为真内容，只为验证「只开这一条子条目能进对局、
+   * 不带动 7 只收容物」。见 `./proving-rule.ts`。
+   */
+  subRules: CONTAINMENT_SUB_RULES,
+  /*
+   * 验收物品（2026-12-21）：`probe-item`「验收探针（测试物品）」——
+   * 只为验证「扩展包能带自己的物品、核心不动」整条链路（放进单位 → 生效判定 →
+   * 对手视图可见性 → 用一次 → 移除）。见 `./proving-item.ts`。
+   */
+  items: [...CONTAINMENT_PROVING_ITEMS],
 };

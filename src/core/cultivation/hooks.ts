@@ -23,6 +23,7 @@ import {
   applySpellState,
 } from './spell-statuses.ts';
 import { marksOf, marksAt } from '../marks.ts';
+import { dropItemAction, parseItemActionId, pickUpUnitFormById, releaseItemAction, useItemAction } from '../item-actions.ts';
 import { shieldOf, breakShield, SHIELD_STATUS } from './skills/shield.ts';
 import { reviveMarkOf } from './skills/revive.ts';
 import { TI_JIE_LING_SHEN_BIND_RADIUS, HUN_DENG_RATIO } from './skills/summon.ts';
@@ -34,7 +35,7 @@ import { restoreFromTianyan } from './skills/tianyan.ts';
 import { SILENCE_STATUS } from './legacy-status.ts';
 import { daiTargetOf } from './transfer.ts';
 import { BEETLE_STATUS } from './skills/sequence.ts';
-import { SHADOW_BOARD, SHADOW_DAMAGE, BANISH_KEY, type BanishMark } from './shadow-world.ts';
+import { BANISH_KEY, type BanishMark } from './shadow-world.ts';
 import {
 	giantStuckOf,
 	refreshGiantStuck,
@@ -46,7 +47,7 @@ import {
 import { exchangeMana, qiAt, qiOverlayCells, qiSourceLabel, QI_MAX, stepQiField } from './qi-field.ts';
 import {
   PILLS,
-  addPill,
+  addPillIn,
   furnaceNextTo,
   payForPill,
   pillBrewProblem,
@@ -60,20 +61,26 @@ import {
   SPELLS,
   type SpellDef,
   abandonProblem,
+  activeLibrariesOf,
+  bookItemDef,
+  bookItemId,
   forgetProblem,
   forgetSpell,
   isResearched,
   knownSpells,
+  libraryBookShelf,
+  libraryHoldingBook,
   libraryNextTo,
   researchCostOf,
   researchProblem,
-  researchedOf,
   silentPavilionNextTo,
+  spellIdOfBook,
   spellLearnProblem,
   spellOf,
   spellSlotsOf,
   teachSpell,
 } from './spells.ts';
+import { addItem, canAddItem, itemsOf, removeItem } from '../items.ts';
 import {
   ARTIFACT_MOVE_MUL,
   artifactArmorBonus,
@@ -900,6 +907,11 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		const slots = spellSlotsOf(unit);
 		const known = knownSpells(unit);
 
+		/*
+		 * 研读要站在**贴着藏经阁的宗门大殿**旁边（用户口径：
+		 * 到藏经阁相邻的宗门大殿的相邻格子上学习）。原来只看"贴藏经阁"，现在多了一道
+		 * 位置闸；`spellLearnProblem` 里也判同一份（按钮灰不灰 / 放不放行一个口径）。
+		 */
 		if (libraryNextTo(state, unit)) {
 			for (const sp of SPELLS) {
 				if (known.some((sk) => sk.id === sp.skill.id)) continue;
@@ -916,7 +928,39 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				});
 			}
 		}
+		/* 书在藏经阁里但修士只贴阁不贴殿：也要能让玩家看到「研读」按钮（灰着写原因 "要站在宗门大殿旁边研读"）。
+		 * 现在只在对的站位列出去——先按原来的列（贴着阁），上面那条已经做了。 */
 
+		/* 藏书取放：贴藏经阁可以取书进背包，背包有书时可以放回书架 */
+		const libNear = libraryNextTo(state, unit);
+		if (libNear) {
+			for (const it of itemsOf(libNear)) {
+				if (it.slot !== 'book') continue;
+				const sp = spellOf(spellIdOfBook(it.id) ?? '');
+				if (!sp) continue;
+				if (known.some((sk) => sk.id === sp.skill.id)) continue;
+				out.push({
+					id: `take-book:${sp.skill.id}`,
+					group: '藏书',
+					label: `取阅《${sp.skill.name}》`,
+					detail: '把这本书从藏经阁带进自己背包（占一个藏书位，离开藏经阁也带着）',
+					note: `法术位 ${known.length} / ${slots}`,
+				});
+			}
+		}
+		for (const it of itemsOf(unit)) {
+			if (it.slot !== 'book') continue;
+			const sp = spellOf(spellIdOfBook(it.id) ?? '');
+			if (!sp) continue;
+			out.push({
+				id: `put-book:${sp.skill.id}`,
+				group: '藏书',
+				label: `归还《${sp.skill.name}》`,
+				detail: '把这本书放回贴着的藏经阁书架',
+				disabled: !libNear,
+				note: libNear ? `法术位 ${known.length} / ${slots}` : '要站在藏经阁旁边',
+			});
+		}
 		if (silentPavilionNextTo(state, unit)) {
 			for (const sk of known) {
 				const sp = spellOf(sk.id);
@@ -945,20 +989,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 也正因为这样，敌方看不到这一组按钮——`unitActions` 只对本人调用，
 		 * 而数量在视图层已经被 `redactUnit` 抹掉了。
 		 */
-		const bag = pillsOf(unit);
-		for (const pill of PILLS) {
-			const n = bag[pill.id] ?? 0;
-			if (n <= 0) continue;
-			const problem = pillUseProblem(state, unit, pill);
-			out.push({
-				id: `use:${pill.id}`,
-				group: '服用',
-				label: `服下「${pill.name}」`,
-				detail: pill.summary,
-				disabled: !!problem,
-				note: problem ?? `还有 ${n} 颗`,
-			});
-		}
+		/*
+		 * **「服用」不再在这里列**——
+		 * 「两个专用面板（修真丹药列表、装甲块）也收进背包页」（用户拍板）：丹药已经住在
+		 * `Unit.items` 里，由侧栏「背包 / 装备」页的 `use:i<uid>` 按钮吃（`useItemAction`
+		 * → `ItemDef.onUse` → `apply`），可用性原因由 `ItemDef.useProblem` 给。
+		 * 这里只留「炼丹」等非物品动作。
+		 * （老的 `use:<丹药id>` 动作仍由 `onUnitAction` 认——老存档 / 回放兼容。）
+		 */
 
 		// 炼丹：站在炉子旁边才列。三颗都列出来（钱不够就灰着写原因），
 		// 和炼器炉"看得见目标"同一口径。
@@ -978,14 +1016,58 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return out;
 	},
 	onUnitAction: ({ state, unit, actionId }) => {
-		const m = /^(learn|research|abandon|forget|use|brew):(.+)$/.exec(actionId);
+		/*
+		 * `use:i<数字>` / `drop:i<数字>` 是**核心的通用物品动作**，
+		 * 修文的 `UNIT_ACTION` 由核心在扩展之前分流到这里；这里再接一次是为了
+		 * 走 `CULTIVATION_HOOKS.onUnitAction` 直接调用的测试（单元测试不过规则层）。
+		 */
+		const coreItem = parseItemActionId(actionId);
+		if (coreItem) {
+			if (coreItem.kind === 'use') return useItemAction(state, unit, coreItem.uid);
+			if (coreItem.kind === 'release') return releaseItemAction(state, unit, coreItem.uid);
+			if (coreItem.kind === 'pickup-unit') return pickUpUnitFormById(state, unit, coreItem.unitId);
+			return dropItemAction(state, unit, coreItem.uid);
+		}
+		const m = /^(learn|research|abandon|forget|take-book|put-book|use|brew):(.+)$/.exec(actionId);
 		if (!m) return `认不出这个操作：${actionId}`;
 		const kind = m[1]!;
 
 		/*
 		 * 丹药先分流：`use:` / `brew:` 后面是 **PillDef 的 id**，不是法术 id。
 		 * 混在下面那句 `spellOf` 里会被当成"没有这门法术"全拦掉。
+		 *
+		 * `use:<丹药id>` 已不在 `unitActions` 里列按钮了
+		 * （服用按钮收进背包页的 `use:i<uid>`）；但老存档 / 回放 / 老测试还发这个动作，
+		 * 下面 `onUnitAction` 仍认它，保持兼容。
 		 */
+		if (kind === 'take-book' || kind === 'put-book') {
+			const sp = spellOf(m[2]!);
+			if (!sp) return '没有这门法术';
+			if (kind === 'take-book') {
+				const lib = libraryNextTo(state, unit);
+				if (!lib) return '要站在藏经阁旁边才能取书';
+				const inst = itemsOf(lib).find((it) => it.id === bookItemId(sp.skill.id));
+				if (!inst) return `藏经阁里没有《${sp.skill.name}》`;
+				const room = canAddItem(state, unit, bookItemDef(sp));
+				if (room) return room;
+				removeItem(lib, inst.uid);
+				const r = addItem(state, unit, bookItemId(sp.skill.id), { slot: 'book' });
+				if (typeof r === 'string') return r;
+				push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}从藏经阁取走《${sp.skill.name}》`);
+				return null;
+			}
+			const inst = itemsOf(unit).find((it) => it.id === bookItemId(sp.skill.id));
+			if (!inst) return `背包里没有《${sp.skill.name}》`;
+			const lib = libraryNextTo(state, unit);
+			if (!lib) return '要站在藏经阁旁边才能放回书架（可以用「放下」丢在脚下）';
+			const room = canAddItem(state, lib, bookItemDef(sp));
+			if (room) return room;
+			removeItem(unit, inst.uid);
+			const r = addItem(state, lib, bookItemId(sp.skill.id), { slot: 'book' });
+			if (typeof r === 'string') return r;
+			push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}把《${sp.skill.name}》放回藏经阁`);
+			return null;
+		}
 		if (kind === 'use' || kind === 'brew') {
 			const pill = pillOf(m[2]!);
 			if (!pill) return '没有这种丹药';
@@ -1007,7 +1089,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			const problem = pillBrewProblem(state, unit.owner, unit, pill);
 			if (problem) return problem;
 			payForPill(state, unit.owner, pill);
-			addPill(unit, pill.id);
+			addPillIn(state, unit, pill.id);
 			push(
 				state,
 				unit.owner,
@@ -1044,34 +1126,42 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (problem) return problem;
 			const cost = researchCostOf(spell);
 			addRes(state.players[unit.owner], SPIRIT_STONE, -cost);
-			const list = ((state.researched ??= {})[unit.owner] ??= []);
-			list.push(spell.skill.id);
-			push(state, unit.owner, `宗门大殿研发出法术「${spell.skill.name}」（耗 ${cost} 灵石）`);
+			/* 研发成功 = 产出一件「藏书」放进贴宗门的藏经阁书架（`book` 槽） */
+			const shelves = activeLibrariesOf(state, unit.owner);
+			const lib = shelves.find((b) => libraryBookShelf(state, b).used < libraryBookShelf(state, b).cap);
+			if (!lib) {
+				addRes(state.players[unit.owner], SPIRIT_STONE, cost);
+				return '藏经阁的书架满了';
+			}
+			const item = addItem(state, lib, bookItemId(spell.skill.id), { slot: 'book' });
+			if (typeof item === 'string') {
+				addRes(state.players[unit.owner], SPIRIT_STONE, cost);
+				return item;
+			}
+			push(state, unit.owner, `宗门大殿研发出法术「${spell.skill.name}」，藏书已放入藏经阁（耗 ${cost} 灵石）`);
 			return null;
 		}
 
 		const problem = abandonProblem(state, unit.owner, spell);
 		if (problem) return problem;
-		const list = researchedOf(state, unit.owner).filter((id) => id !== spell.skill.id);
-		(state.researched ??= {})[unit.owner] = list;
-		push(state, unit.owner, `宗门大殿遗弃了法术「${spell.skill.name}」，研发额度已腾出`);
+		const lib = libraryHoldingBook(state, unit.owner, spell.skill.id);
+		const inst = lib ? itemsOf(lib).find((it) => it.id === bookItemId(spell.skill.id)) : undefined;
+		if (!lib || !inst) return `「${spell.skill.name}」的藏书不在藏经阁里`;
+		removeItem(lib, inst.uid);
+		push(state, unit.owner, `宗门大殿遗弃了法术「${spell.skill.name}」，藏书已下架，研发额度已腾出`);
 		return null;
 	},
 	/*
 	 * 隐藏信息：丹药是"藏起来的实力"，敌方数不出你兜里还有几颗。
 	 *
-	 * **只抹 `custom.pills`**，别的一概不动：境界、灵力这些本来就该看得见
-	 * （面板要显示"3 期剑修"，不然连该怕谁都不知道）。buff 也不抹——
+	 * 起丹药住在 `Unit.items`（`visible:'never'`），对手视图的
+	 * `fog.ts → redactItems` 已经逐件按 `visible` 整件抹掉——这里不再碰 `custom`。
+	 * 境界、灵力本来就该看得见（面板要显示"3 期剑修"）；buff 也不抹——
 	 * 药力是**结果**，藏不住，这正是"看得见吃了药、看不见还有几颗"的分界。
 	 *
-	 * 只对非本人调用（fog.ts 保证），所以这里不用再判 viewer。
+	 * 留这条注释而不是删字段：老存档读进来时 `custom.pills` 会被迁移搬走（v16），
+	 * 万一还有漏网的，这条钩子（不在了）也不会把别的东西动掉。
 	 */
-	redactUnit: ({ unit }) => {
-		if (!unit.custom || !('pills' in unit.custom)) return;
-		const next = { ...unit.custom };
-		delete next.pills;
-		unit.custom = next;
-	},
 	// ── 回合开始：寿元判定 + 打坐 ──────────────────
 	onTurnStart: ({ state, player, api }) => {
 		/*
@@ -1246,13 +1336,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		for (const u of [...state.units]) {
 			if (u.hp <= 0 || u.owner !== player) continue;
 
-			if ((u.board ?? 'earth') === SHADOW_BOARD) {
-				api.hurt(state, u, SHADOW_DAMAGE, {
-					attrition: true,
-					logText: `阴影乱流撕扯：${unitNameOf(state, u)} 受到 ${SHADOW_DAMAGE} 点伤害`,
-				});
-				if (u.hp <= 0) continue;
-			}
+			/*
+			 * 2026-12-20 R1 / E 步：阴影乱流的「每回合掉血」从这段手扫挪到了
+			 * `shadow` 地形自己的 `hooks.onTurnStart`（见 cultivation-packs.ts）——
+			 * 地形效果归地形定义管，这里不再点名 SHADOW_BOARD。
+			 * 「放逐到期自己爬回来」仍在这里（那是放逐状态的事、不是地形的事）。
+			 */
 
 			const ban = u.custom?.[BANISH_KEY] as BanishMark | undefined;
 			if (ban) {

@@ -15,12 +15,14 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
-import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, City, GameState, ItemDef, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { ManualUnlocks } from './manual-lock.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
+import { setTerrainOwnerLabel } from './terrain-defs.ts';
+import { registerTerrainDefs } from './terrain-defs.ts';
 import type { PlanetSpec } from './types.ts';
 import type { 
   ResourceCost,
@@ -784,6 +786,17 @@ export interface ExpansionHooks {
   /** 有副作用：开局时改初始状态 */
   onMatchStart?: (c: MatchStartCtx) => void;
   /**
+   * 有副作用：**这条规则「开始生效」的那一刻**（2026-12-20 R2 / E 步）。
+   *
+   * 两个时点会调：① 开局时（紧跟 `onMatchStart` 之后，同一批扩展）；② 对局中途
+   * `TOGGLE_RULE` 把这条规则（包或子条目）打开时。**关掉时不调**。
+   *
+   * 和 `onMatchStart` 的分工：`onMatchStart` 只属于「开局」——中途开包**不补跑**它
+   * （半价、+20 耐久这种开局一次性的事补跑会重复施加）；想「一旦开就是开着的状态」
+   * 的初始化，挂这里。现在没人用，先把口子留着。
+   */
+  onRuleEnabled?: (c: MatchStartCtx) => void;
+  /**
    * 纯函数：后手开局额外金币的**比例**（0.05 = 多拿 5% 起始金）。
    *
    * 只返回比例、不动手：真正加钱和写战报由 setup.ts 统一做，
@@ -1039,6 +1052,13 @@ export interface ExpansionHooks {
    *
    * 观战（`reveal`）不裁：复盘和双 AI 观战要看全。
    */
+  /**
+   * 视图裁剪：**别人**单位背包（`Unit.items`）里，哪些物品对对手不可见。
+   *
+   * 核心已按 `ItemDef.visible` 裁过一遍（`always` 留、`never` 抹、`whenActive` 只在 `on` 时留）；
+   * 这里是**追加**的裁剪钩子（目前没人用，留给扩展）。返回 true = 抹掉这一件。
+   */
+  redactItem?: (c: { state: GameState; unit: Unit; viewer: PlayerId; item: { id: string; slot: string; uid: string } }) => boolean;
   redactUnit?: (c: { state: GameState; unit: Unit; viewer: PlayerId }) => void;
 
   /**
@@ -1643,28 +1663,15 @@ export interface Expansion {
    */
   citySize?: number;
   /**
-   * 这个扩展**新引入**的地形。
+   * 这个扩展带来的地形的**完整定义**（2026-12-03 步 7；2026-12-20 C 步合并入口）。
    *
-   * 本体只认平原/林/丘/水/山/桥/城这几样。扩展想加新地形（台地、熔岩……），
-   * 就在这里登记：地图生成器只在勾了这个扩展时才敢往图上画它们，
-   * 上帝模式的画笔也照着这张表出按钮。不登记的话，地图里会冒出
-   * "规则书没写、玩家不认识、关掉扩展也还在"的格子。
+   * **只留这一个字段**：写了 `terrainDefs`，名字清单（`ids`）就从它的 `id` 派生；
+   * 以前那个单独的 `terrains?: Terrain[]`（只写名字、不写定义）已删——
+   * 两个字段并存必然有人漏写一个（深水、阴影乱流就漏过）。
    *
-   * 反过来说，**没勾这个扩展时这些地形一格格都不会出现**，
-   * 所以老存档、老对局不会被新地形污染。
-   */
-  terrains?: readonly Terrain[];
-  /**
-   * 这个扩展带来的地形的**完整定义**（2026-12-03 步 7）。
-   *
-   * `terrains` 原来只写一个名字，定义（通行、防御、高度、视野、字符、说明）
-   * 却躺在核心的 `terrain-defs.ts` 里——"扩展引入的地形"和"核心认识的地形"
-   * 是同一件事，那正是扩展污染核心。现在定义跟着扩展走：
    *   · 勾了它，`terrainTableFor()` 把这几条并进这一局的地形表；
-   *   · 没勾，核心连这几个名字都不认识（读存档时按虚空兜底 + 警告）。
-   *
-   * 两个字段并存：`terrains` 仍然是"名字清单"（画笔、地图生成器读它），
-   * `terrainDefs` 是"定义"。只写名字不写定义会被测试拦下来。
+   *   · 没勾，核心连这几个名字都不认识（读存档时按虚空兜底 + 警告）；
+   *   · 上帝模式画笔、地图生成器、规则书都从 `terrainDefs` 的 `id` 取名字。
    */
   terrainDefs?: readonly TerrainDef[];
   /**
@@ -1768,6 +1775,33 @@ export interface Expansion {
    * 它的规则书就跟以前一样全部可见。空数组 = 永远锁着。
    */
   manualUnlocks?: ManualUnlocks;
+  /**
+   * 这个扩展包带的**子条目**（世界规则等；2026-12-20 R2 / A 步）。
+   *
+   * 子条目与包**同形状**（`Expansion`），只是**不许再嵌 `subRules`**（不许套娃）、
+   * 不带 `scale`；它的 `id` 直接用原来的扩展 id（如 `war-economy`）。
+   *
+   * 开关：子条目 id 可以单独写进 `state.config.expansionIds`（只开这一条）；
+   * 写包 id（如 `tactics`）＝包内所有子条目都算开；两者不并存——包 id 在时，
+   * 子条目 id 被吞掉。`activeExpansions(state)` 会把「开着的子条目」也当成一条
+   * `Expansion` 放进返回数组（按包内顺序），调用方零改动就能 `e.hooks.xxx(...)`。
+   */
+  subRules?: readonly Expansion[];
+  /**
+   * 这个扩展带来的**物品**（`ItemDef` 见 `types.ts`，实现见 `core/items.ts`）。
+   *
+   * 注册跟着扩展走：定义全量登记（存档/迁移查得到），"这一局能不能拿到"看本局启用。
+   * 核心本体（`owner: 'core'`）的东西不在这里放；这里只放扩展自己的。
+   */
+  items?: ItemDef[];
+  /**
+   * 这个扩展带来的**槽位类型**（`SlotDef`：槽位名 + 上限）。
+   *
+   * 给"按单位算上限"的槽位用（修真 `pill`：3 + ⌊境界 ÷ 2⌋；`sea` 识海无上限）。
+   * 装甲的 5 类槽位写在兵种自己的 `UnitTypeDef.slots` 上，不放这里。
+   */
+  slots?: SlotDef[];
+  /** 槽位上限：`cap` 可以是数字或 `(u, s) => number`（修真 `pill` = 3 + ⌊境界/2⌋）*/
 }
 
 function nameOf(state: GameState, typeId: string): string {
@@ -1900,8 +1934,7 @@ export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   return def.domain !== 'water';
 }
 
-export const EXPANSIONS: Expansion[] = [
-  {
+const WAR_ECONOMY: Expansion = {
     id: 'war-economy',
     name: '战争经济',
     blurb: '击杀敌人当场拿赏金。',
@@ -1912,8 +1945,9 @@ export const EXPANSIONS: Expansion[] = [
         log(state, killerOwner, `战争经济：歼灭 ${nameOf(state, victim.type)}，获得 15 金币`);
       },
     },
-  },
-  {
+};
+
+const VETERANS: Expansion = {
     id: 'veterans',
     name: '老兵不死',
     blurb: '老兵越打越强，回城能补血。',
@@ -1969,8 +2003,9 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
-  {
+};
+
+const TRENCH: Expansion = {
     id: 'trench',
     name: '堑壕战',
     blurb: '森林与丘陵上防守更硬。',
@@ -1984,8 +2019,9 @@ export const EXPANSIONS: Expansion[] = [
         return armor;
       },
     },
-  },
-  {
+};
+
+const BLITZ: Expansion = {
     id: 'blitz',
     name: '闪电战',
     blurb: '陆地快速单位跑得更快，但更贵。',
@@ -2001,8 +2037,9 @@ export const EXPANSIONS: Expansion[] = [
       modifyCost: ({ unitType, cost }) =>
         isGroundUnitType(unitType) && unitType.move >= 3 ? cost + Math.round(cost * 0.1) : cost,
     },
-  },
-  {
+};
+
+const CONSCRIPTION: Expansion = {
     id: 'conscription',
     name: '大征兵',
     blurb: '兵更便宜，起始金更少。',
@@ -2016,18 +2053,73 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
-  {
-    id: 'night-raid',
-    name: '大雾来了',
-    blurb: '全场视野 −1，撞上才知道是谁。',
-    summary: '大雾一起，所有单位视野 −1。撞上了才知道对面是谁。',
+};
+
+const FORTRESS: Expansion = {
+    id: 'fortress',
+    name: '固若金汤',
+    blurb: '城市更耐打、更硬。',
+    summary: '所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。',
     hooks: {
-      modifyVision: ({ base }) => Math.max(1, base - 1),
+      onMatchStart: ({ state }) => {
+        for (const city of state.cities) {
+          city.armor += 1;
+          increaseCityMaxHp(city, 20);
+        }
+      },
     },
-  },
-  BLACKOUT,
-  {
+};
+
+const BLOODBATH: Expansion = {
+    id: 'bloodbath',
+    name: '血战',
+    blurb: '第 50 回合起全面提速。',
+    summary: `第 ${BLOOD_TURN} 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
+    hooks: {
+      // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
+      // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
+      // 血战给它们一个到期日：前 50 轮照常磨，之后全线提速，逼出一个结果。
+      //
+      // 2026-12-18：门槛从 `state.turn`（行动次数）改成 `state.round`（轮）。
+      // 旧的 `bloodTurnOf` 是拿「人数/2」去放大 50 凑出来的，现在 2/3/4 人都读同一个 round。
+      modifyCityRegen: ({ state, regen }) => ((state.round ?? 0) >= bloodRoundOf() ? 0 : regen),
+      modifyUpgradeCost: ({ state, cost, nextEra }) => {
+        if (cost === null) return null;
+        return (state.round ?? 0) >= bloodRoundOf() ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
+      },
+      // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
+      modifyMove: ({ state, move }) => ((state.round ?? 0) >= bloodRoundOf() && move >= 2 ? move + 1 : move),
+      modifyVision: ({ state, base }) => ((state.round ?? 0) >= bloodRoundOf() ? base + 1 : base),
+      onTurnStart: ({ state, player }) => {
+        const mark = bloodRoundOf();
+        if ((state.round ?? 0) !== mark) return;
+        const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
+        const seats = seatsOf(state);
+        if (seats.length <= 2) {
+          // 两人局的老路：这一条只写给 A（照原样，别顺手改了行动方的语义）
+          if (player === 'A') log(state, 'A', note);
+          return;
+        }
+        // 三家四家局里这条消息对每个人都要紧，而战报是按席位过滤的——
+        // 只写一份的话，除了那一个席位，别人永远看不到"血战开了"
+        for (const p of seats) log(state, p, note);
+      },
+    },
+};
+
+const TURN_ORDER_COMP: Expansion = {
+    id: 'turn-order-comp',
+    name: '先后手补偿',
+    blurb: '后手多拿一笔起始金。',
+    summary:
+      '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
+    hooks: {
+      // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
+      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
+    },
+};
+
+const SCORCHED_EARTH: Expansion = {
     id: 'scorched-earth',
     name: '死亡枕藉',
     blurb: '单位阵亡时波及周围。',
@@ -2109,72 +2201,62 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
+};
+
+/*
+ * 「战术与规则机制」：把原来分散在 12 个独立扩展里的规则合成一个包（2026-12-20 R2 / B 步）。
+ *
+ * 12 条规则（`war-economy` 战争经济 / `veterans` 老兵不死 / `trench` 堑壕战 / `blitz` 闪电战 /
+ * `conscription` 大征兵 / `fortress` 固若金汤 / `bloodbath` 血战 / `turn-order-comp` 先后手补偿 /
+ * `last-stand` 哀兵必胜 / `scorched-earth` 死亡枕藉 / `action-points` 行动点 / `high-mobility` 高机动性）
+ * 现在都是这个包的**子条目**（`subRules`），id 沿用原包 id（`war-economy` 等）——
+ * 老存档、关卡 `require`/`forbid`、测试里那些 id 原样可用。
+ *
+ * 开法：写包 id `tactics` ＝ 12 条全开；写子条目 id（如 `war-economy`）＝ 只开那一条。
+ */
+export const TACTICS: Expansion = {
+  id: 'tactics',
+  name: '战术与规则机制',
+  blurb: '一包小规则：赏金、老兵、堑壕、闪电战、血战、行动点……',
+  summary:
+    '原来 12 个单独的小扩展合成的一包：战争经济、老兵不死、堑壕战、闪电战、大征兵、固若金汤、血战、' +
+    '先后手补偿、哀兵必胜、死亡枕藉、行动点、高机动性。每条都能单独开（勾下面的小勾）——' +
+    '全开等于原来 12 个全勾。',
+  scale: 'small',
+  // 包本身不带钩子：12 条规则都在 subRules 里
+  hooks: {},
+  subRules: [
+    WAR_ECONOMY,
+    VETERANS,
+    TRENCH,
+    BLITZ,
+    CONSCRIPTION,
+    FORTRESS,
+    BLOODBATH,
+    TURN_ORDER_COMP,
+    SCORCHED_EARTH,
+    LAST_STAND,
+    ACTION_POINTS,
+    HIGH_MOBILITY,
+  ],
+};
+
+
+export const EXPANSIONS: Expansion[] = [
+  TACTICS,
   {
-    id: 'fortress',
-    name: '固若金汤',
-    blurb: '城市更耐打、更硬。',
-    summary: '所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。',
+    id: 'night-raid',
+    name: '大雾来了',
+    blurb: '全场视野 −1，撞上才知道是谁。',
+    summary: '大雾一起，所有单位视野 −1。撞上了才知道对面是谁。',
     hooks: {
-      onMatchStart: ({ state }) => {
-        for (const city of state.cities) {
-          city.armor += 1;
-          increaseCityMaxHp(city, 20);
-        }
-      },
+      modifyVision: ({ base }) => Math.max(1, base - 1),
     },
   },
+  BLACKOUT,
   // 「奇想」：法则 + 骑士团 + 荒兽 + 秘法 + 英雄，一个包（2026-11-04 合并）。
   // 兵种数据在 fantasy-packs.ts 里——七十多个单位摆在这里会把钩子表淹掉。
   FANTASY,
-  {
-    id: 'bloodbath',
-    name: '血战',
-    blurb: '第 50 回合起全面提速。',
-    summary: `第 ${BLOOD_TURN} 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
-    hooks: {
-      // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
-      // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
-      // 血战给它们一个到期日：前 50 轮照常磨，之后全线提速，逼出一个结果。
-      //
-      // 2026-12-18：门槛从 `state.turn`（行动次数）改成 `state.round`（轮）。
-      // 旧的 `bloodTurnOf` 是拿「人数/2」去放大 50 凑出来的，现在 2/3/4 人都读同一个 round。
-      modifyCityRegen: ({ state, regen }) => ((state.round ?? 0) >= bloodRoundOf() ? 0 : regen),
-      modifyUpgradeCost: ({ state, cost, nextEra }) => {
-        if (cost === null) return null;
-        return (state.round ?? 0) >= bloodRoundOf() ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
-      },
-      // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
-      modifyMove: ({ state, move }) => ((state.round ?? 0) >= bloodRoundOf() && move >= 2 ? move + 1 : move),
-      modifyVision: ({ state, base }) => ((state.round ?? 0) >= bloodRoundOf() ? base + 1 : base),
-      onTurnStart: ({ state, player }) => {
-        const mark = bloodRoundOf();
-        if ((state.round ?? 0) !== mark) return;
-        const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
-        const seats = seatsOf(state);
-        if (seats.length <= 2) {
-          // 两人局的老路：这一条只写给 A（照原样，别顺手改了行动方的语义）
-          if (player === 'A') log(state, 'A', note);
-          return;
-        }
-        // 三家四家局里这条消息对每个人都要紧，而战报是按席位过滤的——
-        // 只写一份的话，除了那一个席位，别人永远看不到"血战开了"
-        for (const p of seats) log(state, p, note);
-      },
-    },
-  },
-  {
-    id: 'turn-order-comp',
-    name: '先后手补偿',
-    blurb: '后手多拿一笔起始金。',
-    summary:
-      '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
-    hooks: {
-      // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
-      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
-    },
-  },
-  LAST_STAND,
   /*
    * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
    *
@@ -2212,10 +2294,8 @@ export const EXPANSIONS: Expansion[] = [
   // 行动点：一整条"行动经济"规则，排在最后——
   // 它的 modifyMove / modifyAttacks 只做"取更小的那个"，不关心别人先给了多少，
   // 所以放在钩子链末尾既不影响老扩展，也不会被它们绕过去。
-  ACTION_POINTS,
   // 高机动性：只在既有的 move / range / vision 三个钩子上把数值放大，
   // 没有判定顺序可言，放哪都一样。
-  HIGH_MOBILITY,
   // 「黑暗动乱」：剧情扩展，依赖修真包。排在最后——它的钩子只碰自己的兵种
   // （按 id 判断），不和任何别人的规则抢道。
   DARK_TURMOIL,
@@ -2223,6 +2303,17 @@ export const EXPANSIONS: Expansion[] = [
   // 排在最后：骨架期没有兵也没有钩子，不会和任何别人的规则抢道。
   CONTAINMENT,
 ];
+
+/*
+ * 扩展地形定义统一登记（2026-12-20，R1 / A 步）：以前只有 `space-age.ts`
+ * 在模块顶层自己调一次 `registerTerrainDefs`（其它包没调，于是深水/阴影乱流
+ * 只能写死在核心）。现在在注册表这里扫一遍，所有扩展的 `terrainDefs`
+ * 都登记进来——谁写了 `terrainDefs`，谁的地形就自动被工具、界面、规则书按
+ * 全表认识（真正影响对局的仍是 `terrainTableFor(expansionIds)`）。
+ */
+for (const e of EXPANSIONS) {
+  if (e.terrainDefs && e.terrainDefs.length > 0) registerTerrainDefs(e.terrainDefs);
+}
 
 /**
  * 合并过的旧扩展 id → 现在那个包的 id。
@@ -2277,6 +2368,12 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
  *
  * 去重是必须的：老配置里可能同时有 naval-fleet 和 naval-modern，两个都会变成 naval，
  * 不去重就会在数组里出现两次，进而让"按注册顺序排好"的那份 config 出现重复项。
+ *
+ * 子条目写法（2026-12-20 R2 / C 步）：包 id 在时子条目被吞掉（本文档的规矩）——
+ *   · `['tactics']` → 整包；
+ *   · `['tactics', 'bloodbath', 'turn-order-comp']` → 归一成 `['tactics']`；
+ *   · `['bloodbath']` → 只开那一条。
+ * 「包 + 同包只勾几条」的含义由 `resolveExpansionSelection` 还原（它不过这里）。
  */
 export function normalizeExpansionIds(ids: readonly string[]): string[] {
   const out: string[] = [];
@@ -2284,6 +2381,100 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
     const next = MERGED_INTO[id] ?? id;
     if (!next) continue; // 并进引擎、没有去处（如 height-terrain）：静默丢掉
     if (!out.includes(next)) out.push(next);
+  }
+  /*
+   * 包 id 与它的子条目 id 的写法（用户 2026-12-20 定）：包 id 在时，子条目被包 id 吞掉。
+   * 只写包 id → 整包全开；只写子条目 id → 只开那几条。
+   * （「包 + 同包只勾几条」的写法存在 `state.config.expansionIds` 里，由
+   *  `resolveExpansionSelection` 按「包 + 写出来的子条目」还原，不走这里。）
+   */
+  const packIds = new Set(out.filter((id) => expansionById(id)));
+  return out.filter((id) => {
+    if (packIds.has(id)) return true;
+    const owner = subRuleOwnerOf(id);
+    return !owner || !packIds.has(owner.id);
+  });
+}
+
+/**
+ * 只过别名表 + 去空 + 去重（**不**做「包 id 吞子条目」）。
+ * 用途：要保留「包 + 同包只勾几条」原文写法的地方（如 setup 写 state.config）拿它做集合判断。
+ */
+export function aliasExpansionIds(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const id of ids) {
+    const next = MERGED_INTO[id] ?? id;
+    if (!next) continue;
+    if (!out.includes(next)) out.push(next);
+  }
+  return out;
+}
+
+/**
+ * 把 `config.expansionIds` 的写法解成「这一局实际要开的 id」（2026-12-20 R2 / C 步）。
+ *
+ * 归一化（`normalizeExpansionIds`）的规矩是「包 id 在就吞掉同包子条目」；
+ * 但默认配置是用户定的 (b)：`['tactics', 'bloodbath', 'turn-order-comp']` =
+ * 「整包里只勾血战和先后手补偿这两条」。同一个包 id 既可能表示整包、也可能表示
+ * 「包里只勾了几条」，只能靠**同包子条目有没有被写出来**区分：
+ *   · 包 id 在、同包**一条子条目都没写** → 整包全部子条目；
+ *   · 包 id 在、同包写了几条、没写全 → 只有写出来的那几条（包本身不生效）；
+ *   · 包 id 在、同包写全了 → 包本身（归一化会把子条目收掉）；
+ *   · 只写子条目 id → 只那几条。
+ * **顺序按输入顺序**（同包勾出来的子条目按包内顺序）：`enabledExpansionIds` 判冲突
+ * 时是「先勾的赢」，丢顺序就判错了；钩子顺序由调用方（setup / 面板）负责排。
+ * 未知 id 原样留在末尾。
+ */
+export function resolveExpansionSelection(ids: readonly string[]): string[] {
+  /*
+   * 这里**不能**先过 `normalizeExpansionIds`——它会把「包 id + 同包子条目」里
+   * 的子条目全吞掉，就分不清「整包」和「包里只勾了几条」了。所以先自己过别名表。
+   */
+  const raw: string[] = [];
+  for (const id of ids) {
+    const next = MERGED_INTO[id] ?? id;
+    if (!next) continue;
+    if (!raw.includes(next)) raw.push(next);
+  }
+  const packIds = new Set(raw);
+  const partial = new Map<string, string[]>();
+  for (const id of raw) {
+    const owner = subRuleOwnerOf(id);
+    if (!owner || !packIds.has(owner.id)) continue;
+    const list = partial.get(owner.id) ?? [];
+    list.push(id);
+    partial.set(owner.id, list);
+  }
+  const out: string[] = [];
+  /* 部分勾选时，同包子条目已经在包那一遍按包内顺序推过了；循环遇到它们不能再推第二遍 */
+  const emittedSub = new Set<string>();
+  for (const id of raw) {
+    const pack = expansionById(id);
+    if (pack) {
+      const picked = partial.get(pack.id);
+      const subs = pack.subRules ?? [];
+      if (picked && picked.length > 0 && picked.length < subs.length) {
+        /* 同包写出来的子条目按包内顺序放（同一个包内钩子顺序不该随勾选先后漂） */
+        const pickedSet = new Set(picked);
+        for (const r of subs) {
+          if (pickedSet.has(r.id)) {
+            out.push(r.id);
+            emittedSub.add(r.id);
+          }
+        }
+      } else {
+        out.push(pack.id);
+        /* 「包 + 写全子条目」= 整包：同包子条目在包那一遍已经全开了，原文里再出现也不能重复 */
+        for (const r of subs) emittedSub.add(r.id);
+      }
+      continue;
+    }
+    if (subRuleOwnerOf(id)) {
+      if (emittedSub.has(id)) continue;
+      out.push(id); // 子条目单独开：就在它原来的位置
+      continue;
+    }
+    if (!out.includes(id)) out.push(id); // 未知 id 原样留在末尾
   }
   return out;
 }
@@ -2303,6 +2494,72 @@ export function isLegacyExpansionId(id: string): boolean {
 export function expansionById(id: string): Expansion | undefined {
   const canon = MERGED_INTO[id] ?? id;
   return EXPANSIONS.find((e) => e.id === canon);
+}
+
+/**
+ * 子条目查询（2026-12-20 R2 / A 步）：一个 `Expansion.subRules` 里的条目和包**同形状**，
+ * 它的 `id` 可以直接写进 `state.config.expansionIds`（只开这一条）。
+ *
+ * `subRuleOwnerOf(id)`：这个 id 是哪个包的子条目（不是子条目返回 `null`）。
+ * `subRulesOf(id)`：这个包（id 或包对象）带的子条目；没有/不是子条目返回空数组。
+ */
+export function subRuleOwnerOf(id: string): Expansion | null {
+  const canon = MERGED_INTO[id] ?? id;
+  for (const e of EXPANSIONS) {
+    if (e.subRules?.some((r) => r.id === canon)) return e;
+  }
+  return null;
+}
+
+/** 这个包带的子条目（传包 id 或包对象；没有返回空数组） */
+export function subRulesOf(idOrPack: string | Expansion): readonly Expansion[] {
+  const e = typeof idOrPack === 'string' ? expansionById(idOrPack) : idOrPack;
+  return e?.subRules ?? [];
+}
+
+/** 这个 id 是包 id 还是子条目 id（都不是返回 null） */
+export function ruleKindOf(id: string): 'pack' | 'sub' | null {
+  if (expansionById(id)) return 'pack';
+  if (subRuleOwnerOf(id)) return 'sub';
+  return null;
+}
+
+/** 这个 id 认不认识（包 id 或包的子条目 id；旧别名过表后再认）。 */
+export function isKnownRuleId(id: string): boolean {
+  return ruleKindOf(id) !== null;
+}
+
+/**
+ * 这条规则现在开没开（2026-12-20 R2 / B 步）：`id` 可以是包 id 或子条目 id。
+ * 包 id 开 → 它的所有子条目都算开；子条目 id 写进 `expansionIds` → 也只算它开。
+ * 给「按扩展 id 做判断」的代码用（如 RL 特征、UI）。
+ */
+export function ruleOn(state: GameState, id: string): boolean {
+  const canon = MERGED_INTO[id] ?? id;
+  return activeExpansions(state).some((e) => e.id === canon);
+}
+
+/**
+ * 同上的「纯 id 数组」版（没有 GameState 的场景：规则书、脚本、面板）。
+ * 口径与 `ruleOn(state, id)` 一致：包整开 → 它的子条目也算开；「包 + 只勾几条」→ 只算那几条。
+ */
+export function ruleOnIds(ids: readonly string[], id: string): boolean {
+  const canon = MERGED_INTO[id] ?? id;
+  if (enabledExpansionIds(ids).has(canon)) return true;
+  /* 让上面的规则展开成子条目（与 activeExpansions 同一套口径）：整包开时子条目也算开 */
+  return enabledSubRuleIds(ids).has(canon);
+}
+
+/**
+ * 名字查询（包 id 或子条目 id 都行）：`expansionById` 只认包 id，
+ * 子条目（如 `war-economy`）要用这个才拿得到中文名。查不到原样返回 id。
+ */
+export function expansionNameOf(id: string): string {
+  const e = expansionById(id);
+  if (e) return e.name;
+  const canon = MERGED_INTO[id] ?? id;
+  const sub = subRuleOwnerOf(canon)?.subRules?.find((r) => r.id === canon);
+  return sub?.name ?? id;
 }
 
 /**
@@ -2338,7 +2595,8 @@ export function conflictIdsOf(id: string): string[] {
 
 /** 已经选中的这些包里，有哪些和 `id` 冲突（面板拒绝勾选时要指名道姓） */
 export function conflictsWith(ids: readonly string[], id: string): string[] {
-  return normalizeExpansionIds(ids).filter((x) => expansionsClash(x, id));
+  /* 2026-12-20 R2 / C 步：先解出这一局实际开了哪些（「包 + 只勾几条」时包本身不生效）再判冲突 */
+  return resolveExpansionSelection(ids).filter((x) => expansionsClash(x, id));
 }
 
 /**
@@ -2366,16 +2624,17 @@ export function availableExpansions(): Expansion[] {
 let lastIdsKey: string | null = null;
 let lastActive: Expansion[] = [];
 /**
- * 上一次命中时的那份**规范 id**（已过别名表）。
+ * 上一次命中时的那份**配置原文**（过别名表，**没**过 `resolveExpansionSelection`）。
  *
- * 上面那条"按内容记"的缓存已经存在，但它每次都要先 `normalizeExpansionIds`
- * （建一个数组）再 `join('|')`（建一个字符串）才能比对——命中率 100% 的路径上，
- * 两笔分配照样要付。实测 32×32、一百个兵的一次 AI 决策里这个函数被调几万次，
- * 光这两笔临时分配就占掉决策耗时的六分之一。
+ * 上面那条"按内容记"的缓存已经存在，但它每次都要先建一个数组再 `join('|')`
+ * 才能比对——命中率 100% 的路径上，两笔分配照样要付。实测 32×32、一百个兵的一次
+ * AI 决策里这个函数被调几万次，光这两笔临时分配就占掉决策耗时的六分之一。
  *
  * 所以先做一次**逐位比对**：没变就直接返回，一个对象都不建。
  * 不能只比数组引用——扩展列表是允许原地 push 的（开局面板、测试里都这么干），
  * 只认引用会把"刚 push 进来的那个包"永远关在门外。
+ * 2026-12-20 R2 / C 步：比对的是 `raw`（配置原文）而不是解析后的 `selected`——
+ * 否则「tactics + 2 条子条目」解析成 2 条子条目后，长度和原文对不上，逐位比对永远不中。
  */
 let lastCanon: string[] = [];
 
@@ -2395,19 +2654,35 @@ export function activeExpansions(state: GameState): Expansion[] {
   }
   // 先过别名表：老存档里写的是合并前的 id，不迁移的话这里会一个包都取不到，
   // 表现就是"读档之后所有扩展规则突然都不生效了"
-  const ids = normalizeExpansionIds(raw);
-  const key = ids.join('|');
+  /*
+   * 2026-12-20 R2 / C 步：`resolveExpansionSelection` 先分清「整包」和
+   * 「包 + 同包只勾了几条」（默认配置就是后者），再走 enabledExpansionIds 判前置/冲突。
+   */
+  const selected = resolveExpansionSelection(raw);
+  const key = selected.join('|');
+  lastCanon = raw.map((id) => MERGED_INTO[id] ?? id);
   if (key === lastIdsKey) {
-    lastCanon = ids;
     return lastActive;
   }
-  lastCanon = ids;
+  // 命中 false：selected 变了，下面重建 lastActive（lastCanon 已经指向新的原文写法）
   const out: Expansion[] = [];
-  const on = enabledExpansionIds(ids);
-  for (const id of ids) {
+  const on = enabledExpansionIds(selected);
+  for (const id of selected) {
     if (!on.has(id)) continue;
     const e = expansionById(id);
-    if (e) out.push(e);
+    if (e) {
+      /*
+       * 包 id 出现＝包内所有子条目都算开（用户 2026-12-20 定）：包本身先推，
+       * 再把它的每条子条目按包内顺序推上来——调用方对 `activeExpansions` 循环
+       * `e.hooks.xxx` 时，子条目的钩子天然跟着参与，零改动。
+       */
+      out.push(e);
+      if (e.subRules) for (const r of e.subRules) out.push(r);
+      continue;
+    }
+    /* 子条目（2026-12-20 R2 / A 步）：它和包同形状，直接当一条规则进数组 */
+    const sub = subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id);
+    if (sub) out.push(sub);
   }
   lastIdsKey = key;
   lastActive = out;
@@ -2431,13 +2706,20 @@ export function activeExpansions(state: GameState): Expansion[] {
 export function enabledExpansionIds(ids: readonly string[]): Set<string> {
   // 同样是先迁移再判前置：`requires` 里写的都是新 id，
   // 老配置带着旧 id 进来时若不迁移，"前置没满足"会把整个包剔掉
-  const order = normalizeExpansionIds(ids).filter((id) => !!expansionById(id));
+  /*
+   * 2026-12-20 R2 / C 步：先经 `resolveExpansionSelection` 分清「整包」和
+   * 「包 + 同包只勾了几条」——后者只把那几条子条目算开（包本身不算，否则
+   * 面板/UI 会以为 12 条都开）。
+   */
+  const order = resolveExpansionSelection(ids).filter((id) => !!expansionById(id) || !!subRuleOwnerOf(id));
+  /* 不认识的 id 不算生效（和改前一致：面板/存档里可能带着本机没有的规则，规则层不认） */
   const pos = new Map(order.map((id, i) => [id, i]));
   const on = new Set(order);
   for (;;) {
     let changed = false;
     for (const id of Array.from(on)) {
-      const need = expansionById(id)?.requires ?? [];
+      /* 子条目的前置看它所属的包（子条目自己一般不带 requires） */
+      const need = expansionById(id)?.requires ?? subRuleOwnerOf(id)?.requires ?? [];
       if (need.every((r) => on.has(r))) continue;
       on.delete(id);
       changed = true;
@@ -2463,6 +2745,28 @@ export function enabledExpansionIds(ids: readonly string[]): Set<string> {
     }
     if (!changed) return on;
   }
+}
+
+/**
+ * 只取「子条目」的开关集合（2026-12-20 R2 / C 步）：这份扩展 id 里，
+ * 哪些**子条目**算开。
+ *
+ * - 包 id 在、同包没有子条目写出来 → 整包，全部子条目算开；
+ * - 包 id + 同包部分子条目 id → 只把那几条写成子条目（包本身不算开）；
+ * - 子条目 id 单独写 → 只算它。
+ * 给「包带子条目的资源/地貌/时代」这类查询用（以前只认包 id 的 `expansionById` 看不到部分子条目）。
+ */
+export function enabledSubRuleIds(ids: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const id of enabledExpansionIds(ids)) {
+    const pack = expansionById(id);
+    if (pack) {
+      for (const r of pack.subRules ?? []) out.add(r.id);
+      continue;
+    }
+    if (subRuleOwnerOf(id)) out.add(id);
+  }
+  return out;
 }
 
 /**
@@ -2511,14 +2815,28 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
 
 /** 建局、开局面板和关卡卡片共用。包级前置与单个兵种的 requiresPack 都要满足。 */
 export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
-  const live = enabledExpansionIds(expansionIds);
+  /*
+   * 2026-12-20 R2 / C 步：先解出「这一局实际开哪些」（包整开 / 包+只勾几条 / 子条目单独开），
+   * 再按 enabledExpansionIds 判前置。包整开时子条目的兵也收，部分勾选时只收勾了的那几条。
+   */
+  const selected = resolveExpansionSelection(expansionIds);
+  const live = enabledExpansionIds(selected);
   const out: Record<string, UnitTypeDef> = {};
-  for (const id of expansionIds) {
-    if (!live.has(id)) continue;
-    for (const u of expansionById(id)?.units ?? []) {
+  const addUnits = (e: Expansion | undefined): void => {
+    for (const u of e?.units ?? []) {
       if (u.requiresPack && !live.has(u.requiresPack)) continue;
       out[u.id] = { ...u };
     }
+  };
+  for (const id of selected) {
+    if (!live.has(id)) continue;
+    const p = expansionById(id);
+    if (p) {
+      addUnits(p);
+      for (const r of p.subRules ?? []) addUnits(r);
+      continue;
+    }
+    addUnits(subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id));
   }
   return out;
 }
@@ -2533,6 +2851,10 @@ export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTy
 export function unitSourceOf(id: string): string | null {
   for (const e of EXPANSIONS) {
     if (e.units?.some((u) => u.id === id)) return e.name;
+    /* 2026-12-20 R2 / C 步：子条目（`Expansion.subRules`）也可能带兵种 */
+    for (const r of e.subRules ?? []) {
+      if (r.units?.some((u) => u.id === id)) return r.name;
+    }
   }
   return null;
 }
@@ -2547,6 +2869,10 @@ export function unitSourceOf(id: string): string | null {
 export function unitSourceIdOf(id: string): string | null {
   for (const e of EXPANSIONS) {
     if (e.units?.some((u) => u.id === id)) return e.id;
+    /* 2026-12-20 R2 / C 步：子条目带的兵属于它所属的包（反查到包 id） */
+    for (const r of e.subRules ?? []) {
+      if (r.units?.some((u) => u.id === id)) return e.id;
+    }
   }
   return null;
 }
@@ -2565,3 +2891,10 @@ export function unitSourceIdOf(id: string): string | null {
 for (const e of EXPANSIONS) {
   for (const r of e.resources ?? []) registerResourceName(r);
 }
+
+/*
+ * 地形归属标签（2026-12-20，R1 / A 步）：`resolveTerrainId` 的警告要说出
+ * 「这个地形属于哪个包」，以前在 `terrain-defs.ts` 里写死「太空 / 海战 / 修真」
+ * 三目。现在由这里把查询注入进去：扩展 id → 中文包名（`space-age` → 太空时代）。
+ */
+setTerrainOwnerLabel((owner) => expansionById(owner)?.name ?? owner);

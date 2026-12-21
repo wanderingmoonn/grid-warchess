@@ -1,6 +1,5 @@
 import { DEFAULT_PLAYER_NAMES } from '../core/setup.ts';
 import type { Action } from '../core/types.ts';
-import { setSaveScope } from '../storage/save.ts';
 import {
   connectRoom, loadSeat, roomConflict, roomGone, submitRoomAction,
   type RoomRequestGate, type RoomRequestTicket, type RoomSeat, type RoomSnapshot,
@@ -47,18 +46,19 @@ export function createRoomSession(deps: {
   /** 会话级标记：这一趟会话是不是在这个房间里（关标签页即失效） */
   const IN_ROOM_KEY = 'warchess:in-room';
 
+  /**
+   * 2026-12-21 存档槽之后：进房间不再单独记「当前房间」——
+   * 房间号与席位挂在**当前存档槽**上，刷新/重开浏览器都由 `resumeRoom()` 从槽里读到，
+   * 关标签页也能第二天接着打（以前只看 sessionStorage，关掉标签页就找不回去了）。
+   * 这两个旧键还偶尔会被测试或老页面写入，这里只负责照旧清掉，避免与新机制打架。
+   */
   function rememberRoom(code: string | null): void {
     try {
-      if (code) {
-        localStorage.setItem(ROOM_KEY, code);
-        // 这一趟会话里是在房间中：刷新可以回房，重新打开不会
-        sessionStorage.setItem(IN_ROOM_KEY, code);
-      } else {
-        localStorage.removeItem(ROOM_KEY);
-        sessionStorage.removeItem(IN_ROOM_KEY);
-      }
+      void code;
+      localStorage.removeItem(ROOM_KEY);
+      sessionStorage.removeItem(IN_ROOM_KEY);
     } catch {
-      // 隐私模式无所谓，顶多刷新之后要重新输一次代码
+      // 隐私模式无所谓
     }
   }
 
@@ -71,21 +71,24 @@ export function createRoomSession(deps: {
   function resumeRoom(): boolean {
     if (new URLSearchParams(location.search).get('home') === '1') return false;
     try {
-      const code = localStorage.getItem(ROOM_KEY);
+      // 2026-12-21 存档槽：当前槽挂着的房间（清单 warchess:slots:v1 的 current → room）优先；
+      // 旧键 warchess:room-current 作为「同一标签页刷新」的老语义仍然认
+      let code = '';
+      try {
+        const meta = JSON.parse(localStorage.getItem('warchess:slots:v1') ?? 'null') as
+          { current?: number; room?: Record<string, { code?: string }> } | null;
+        const cur = typeof meta?.current === 'number' ? meta.current : 0;
+        code = meta?.room?.[String(cur)]?.code ?? '';
+      } catch {
+        code = '';
+      }
+      if (!code) code = localStorage.getItem(ROOM_KEY) ?? '';
       if (!code) return false;
-      /*
-       * **只有"同一标签页里刷新"才自动回房**（2026-11-19）。
-       *
-       * 原来只看 localStorage，于是关掉浏览器、第二天打开，人还被塞回
-       * 上次那个房间和那张旧图里，看着像"一进联机就锁死在这张图"。
-       * sessionStorage 在关标签页时自动清空，正好表达"这一趟会话"。
-       */
-      if (sessionStorage.getItem(IN_ROOM_KEY) !== code) return false;
       const seat = loadSeat(code);
       if (!seat) return false;
       setRoom(seat);
       roomRequests.invalidate();
-      setSaveScope(code);
+      // 启动时槽位由 main 在调这里之前切好（见 main 的启动流程）
       resetRoomRevision();
       startRoomPolling();
       return true;
@@ -102,7 +105,7 @@ export function createRoomSession(deps: {
     clearRoom();
     roomWriting = null;
     rememberRoom(null);
-    setSaveScope(null);
+    // 槽不变：只断开房间。槽里的房间信息由调用方按需清掉。
   }
 
   async function writeOnline(

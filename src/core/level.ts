@@ -27,8 +27,10 @@
  */
 
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
-import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
+import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
+import { itemDefOf } from './items.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
+import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 import { containment01Evac } from '../levels/containment-01-evac.ts';
@@ -110,6 +112,12 @@ export interface DeployUnit {
    * 校验会拦这种写法。
    */
   aiAutonomy?: number;
+  /**
+   * 这个兵开局就带着的物品：一串物品 id（`ItemDef.id`），
+   * 例如 `['sword', 'leather']`——落到单位时写进 `Unit.items`（`slot` 取物品定义的 slot、
+   * `uid` 由 `nextItemSeq` 发）。校验用 `itemDefOf` 查：查不到的 id 报错（不会静默丢）。
+   */
+  items?: string[];
   /**
    * **开局就当作"已经建好了"**（2026-12-07）。
    *
@@ -526,22 +534,21 @@ export interface LevelSetup {
  */
 export type LevelTerrain = Exclude<Terrain, 'city' | 'void' | 'bridge'>;
 
-/** 运行时白名单，和上面的类型一一对应（类型在运行期查不了，所以留一份） */
-export const LEVEL_TERRAINS: readonly LevelTerrain[] = [
-  'plain',
-  'forest',
-  'hill',
-  'water',
-  'shallow',
-  'deep',
-  'mountain',
-  'plateau',
-  'valley',
-  'marsh',
-  'dune',
-  // 2026-12-03 步 7：月壤/环形山搬进太空包，不属于"关卡能改的本体地形"。
-  // 关卡要改月球地面的话，得让关卡也带上太空包——那是以后的事。
-];
+/**
+ * 运行时白名单，和上面的类型一一对应（类型在运行期查不了，所以留一份）。
+ *
+ * 2026-12-20（R1 / D 步）：从**写死的 11 种**改成从 `TERRAIN_DEFS` 派生——
+ * 全部已登记的地形去掉三种不能改的（`city` / `void` / `bridge`）。
+ * 谁的包带了新地形（`Expansion.terrainDefs`），它就自动进这张表，核心一行不用改。
+ * 注意：`LEVEL_TERRAINS` 是**模块加载时**算好的快照（依赖扩展已登记）；
+ * 关卡校验走它，是"所有注册过的地形"口径，不是"这一局开了哪些包"口径
+ * （「关卡地形 = 这一关必须开的包带的」是后续的事，见计划文档第四节）。
+ */
+export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
+  Object.values(TERRAIN_DEFS)
+    .filter((d) => d.hidden !== true) /* 2026-12-21：验收探针地形（hidden）不进关卡编辑器的地形下拉 */
+    .map((d) => d.id)
+).filter((t) => t !== 'city' && t !== 'void' && t !== 'bridge');
 
 /**
  * 这一关怎么算赢。
@@ -3119,7 +3126,11 @@ function normalizeExpansions(raw: unknown, errors: string[]): LevelExpansionRule
     const out: string[] = [];
     for (const item of Array.isArray(list) ? list : []) {
       const id = String(item);
-      if (!expansionById(id)) {
+      /*
+       * 2026-12-20 R2 / B 步：关卡可以点名**子条目 id**（如 tactics 的 `high-mobility`）——
+       * 它属于某个包，也算已知。
+       */
+      if (!expansionById(id) && !subRuleOwnerOf(id)) {
         errors.push(`${label}里的「${id}」不是一个已知的扩展`);
         continue;
       }
@@ -3139,9 +3150,28 @@ function normalizeExpansions(raw: unknown, errors: string[]): LevelExpansionRule
   const warn = clean(obj.warn, '会变难的扩展').filter(
     (id) => !require.includes(id) && !forbid.includes(id),
   );
+  /*
+   * 2026-12-20 R2 / C 步：包 id 与它的子条目 id 互斥（同写时子条目被包 id 吞掉）。
+   * 关卡里同一侧同时写 tactics 和它的某条子条目是作者写岔了，报错让他改。
+   */
+  const samePackBoth = (list: string[]): string[] => {
+    const packs = new Set(list.filter((id) => expansionById(id)));
+    const out: string[] = [];
+    for (const id of list) {
+      const owner = subRuleOwnerOf(id);
+      if (owner && packs.has(owner.id) && !out.includes(owner.id)) out.push(owner.id);
+    }
+    return out;
+  };
+  for (const [label, list] of [['必须开的扩展', require], ['禁用的扩展', forbid]] as const) {
+    const clash = samePackBoth(list);
+    if (clash.length > 0) {
+      errors.push(`${label}里同时写了包和它的子条目：${clash.map((id) => expansionNameOf(id)).join('、')}（只能写整包或某几条子条目）`);
+    }
+  }
   const both = require.filter((id) => forbid.includes(id));
   if (both.length > 0) {
-    errors.push(`「${both.map((id) => expansionById(id)?.name ?? id).join('、')}」被同时要求开启和禁用`);
+    errors.push(`「${both.map((id) => expansionNameOf(id)).join('、')}」被同时要求开启和禁用`);
   }
   if (require.length === 0 && forbid.length === 0 && warn.length === 0) return undefined;
   return {
@@ -3257,6 +3287,29 @@ function normUnits(
      * 以后往 `DeployUnit` 加字段，除了改 interface，**必须回来改这里**。
      */
     if (u.built === true) unit.built = true;
+    /*
+     * 开局带物品：**白名单**——写了就抄进返回对象，不认识的在最后跟着
+     * `validateLevel` 之后会静默没了。这里对 id 逐一校验：`itemDefOf` 查不到就报错。
+     */
+    if (u.items !== undefined) {
+      if (!Array.isArray(u.items)) {
+        errors.push(`${label}里的「${type}」(@${x},${y}) 的 items 必须是一串物品 id`);
+        continue;
+      }
+      const ids: string[] = [];
+      let bad = false;
+      for (const rawId of u.items) {
+        const id = typeof rawId === 'string' ? rawId.trim() : '';
+        if (!id || !itemDefOf(id)) {
+          errors.push(`${label}里的「${type}」(@${x},${y}) 写了一个不认识的物品「${String(rawId)}」`);
+          bad = true;
+          continue;
+        }
+        ids.push(id);
+      }
+      if (bad) continue;
+      if (ids.length > 0) unit.items = ids;
+    }
     if (u.aiProfile !== undefined) {
       const prof = typeof u.aiProfile === 'string' ? u.aiProfile.trim() : '';
       if (!prof) {

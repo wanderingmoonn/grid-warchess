@@ -80,7 +80,7 @@ function buildBoardState(): GameState {
       kills: 0,
       moved: teamMode === 'DIM',
       acted: teamMode === 'DIM',
-      modules: [],
+      custom: { armor: { modules: [] } },
     },
     {
       id: 'swarm-b',
@@ -92,7 +92,7 @@ function buildBoardState(): GameState {
       kills: 0,
       moved: false,
       acted: false,
-      modules: [],
+      custom: { armor: { modules: [] } },
     },
   ];
   match.units = units;

@@ -1,5 +1,6 @@
+import { terrainPassable } from './terrain-defs.ts';
 import { EARTH, boardIdOf, boardOf } from './board.ts';
-import { passable } from './config.ts';
+
 import type { City, GameState, MatchConfig } from './types.ts';
 
 export interface MineSite { x: number; y: number }
@@ -33,7 +34,7 @@ export function placeCampaignMines(s: GameState): MineSite[] {
     }
     function visit(i: number, next: number) {
       const t = tiles[i];
-      if (!t || d[i] !== -1 || t.cityId || !passable(t.terrain)) return;
+      if (!t || d[i] !== -1 || t.cityId || !terrainPassable(t.terrain)) return;
       d[i] = next;
       queue.push(i);
     }

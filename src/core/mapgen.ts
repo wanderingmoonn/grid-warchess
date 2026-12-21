@@ -15,9 +15,9 @@
  * 全程只用从 seed 派生的线性同余随机，同 seed 永远同一张图。
  */
 
-import { passable } from './config.ts';
-import { EXPANSIONS, expansionById } from './expansions.ts';
-import { clampTerrainsForBoard, coreTerrainView } from './terrain-defs.ts';
+
+import { EXPANSIONS, enabledSubRuleIds, expansionById, subRuleOwnerOf, type Expansion } from './expansions.ts';
+import { clampTerrainsForBoard, coreTerrainView, terrainPassable } from './terrain-defs.ts';
 // 等高线地貌、地形配方、补山脚：2026-12-03 从「地形高差」扩展并进本体
 import {
   HEIGHT_MAP_TERRAIN,
@@ -174,11 +174,28 @@ export function mapStylesFor(expansionIds: readonly string[] = []): MapStyleOpti
     ...MAP_STYLES,
     ...MAP_STYLES_CONTOUR.map((st) => ({ ...st, id: st.id as MapStyle })),
   ];
-  for (const id of expansionIds) {
-    for (const st of expansionById(id)?.mapStyles ?? []) {
-      if (out.some((o) => o.id === st.id)) continue;
-      out.push({ id: st.id as MapStyle, name: st.name, note: st.note, build: st.build });
+  /*
+   * 2026-12-20 R2 / C 步：子条目（`Expansion.subRules`）也可以带地貌——
+   * 包 id 整开时把子条目也算上；「包 + 部分子条目」只算勾了的那几条。
+   */
+  const seen = new Set<string>();
+  const pushStyles = (e: Expansion | undefined): void => {
+    if (!e) return;
+    for (const st of e.mapStyles ?? []) {
+      if (seen.has(st.id) || out.some((o) => o.id === st.id)) continue;
+      seen.add(st.id);
+      out.push({ id: st.id as MapStyle, name: st.name, note: st.note, build: st.build as never });
     }
+  };
+  const subs = enabledSubRuleIds(expansionIds);
+  for (const id of expansionIds) {
+    const pack = expansionById(id);
+    if (pack) {
+      pushStyles(pack);
+      for (const r of pack.subRules ?? []) if (subs.has(r.id)) pushStyles(r);
+      continue;
+    }
+    for (const r of subRuleOwnerOf(id)?.subRules ?? []) if (r.id === id && subs.has(id)) pushStyles(r);
   }
   return out;
 }
@@ -787,7 +804,7 @@ function paintRiver(
        * 为什么不能"留一条窄水道"兼顾两边：陆军过河是**垂直**穿河宽方向，
        * 河宽里剩任何一格水，那一列就过不去；而船要求每一列至少一格水且正交相连。
        * 同一格不可能既挡陆军又放船——除非它同时"能走又能开船"，那就是浅滩
-       * （`config.navigable()` 含 shallow，陆军移动力 2）。
+       * （`config.terrainNavigable()` 含 shallow，陆军移动力 2）。
        * 所以渡口只能是浅滩：河从头到尾都是水面，船能开到底，陆军照样徒涉。
        */
       const w = widthAt(t);
@@ -1756,13 +1773,13 @@ function spawnsAround(
         const x = city.x + Math.floor(c.citySize / 2) + dx;
         const y = city.y + Math.floor(c.citySize / 2) + dy;
         const t = at(c, x, y);
-        if (t === undefined || !passable(t) || t === 'city') continue;
+        if (t === undefined || !terrainPassable(t) || t === 'city') continue;
         const i = y * c.w + x;
         if (used.has(i)) continue;
         // 别把人扔进一格孤岛：至少得有一边能走出去
         const canStepOut = DIRS.some(([ox, oy]) => {
           const nb = at(c, x + ox, y + oy);
-          return nb !== undefined && passable(nb);
+          return nb !== undefined && terrainPassable(nb);
         });
         if (!canStepOut) continue;
         used.add(i);
@@ -1924,7 +1941,7 @@ function tinyLayout(
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const t = at(c, x, y);
-        if (t === undefined || !passable(t) || t === 'city') continue;
+        if (t === undefined || !terrainPassable(t) || t === 'city') continue;
         if (used.has(y * w + x)) continue;
         cand.push({ x, y, d: Math.abs(x - cx) + Math.abs(y - cy) });
       }
@@ -2324,7 +2341,7 @@ function consolidateMountains(
    * "临水城市"这件事从地图上抹掉。
    *
    * 现在只在陆地真的不够站人时才动手，而且填的是**浅滩**不是平原：
-   * 陆军能踩、船能停，水面一格不少（`navigable()` 含 shallow）。
+   * 陆军能踩、船能停，水面一格不少（`terrainNavigable()` 含 shallow）。
    * 三格是 `spawnsAround` 的最低要求——开局一个兵都摆不下才是真的坏图。
    */
   const STANDABLE_MIN = 3;

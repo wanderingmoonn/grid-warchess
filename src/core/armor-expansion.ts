@@ -20,6 +20,10 @@ import {
   hasAllTerrain,
   modulesOf,
   offlineModules,
+  setOverheatTurn,
+  MODULE_ITEM_DEFS,
+  doMount,
+  doUnmount,
 } from './armor.ts';
 import { marksAt } from './marks.ts';
 
@@ -456,13 +460,13 @@ const ARMOR_LANCE: MarkKindDef = {
  */
 function moduleSum(
   s: GameState,
-  u: { modules?: string[] } | undefined,
+  u: Unit | undefined,
   key: 'armor' | 'move' | 'vision',
 ): number {
   if (!u) return 0;
-  const off = offlineModules(s, u as Unit);
+  const off = offlineModules(s, u);
   let n = 0;
-  for (const id of modulesOf(u as Unit)) {
+  for (const id of modulesOf(u)) {
     if (off.has(id)) continue;
     n += MODULES[id]?.[key] ?? 0;
   }
@@ -495,7 +499,21 @@ export const ARMOR_ERA7: Expansion = {
   requires: ['pack-contemporary'],
   units: ARMOR_UNITS,
   marks: [ARMOR_MINE, ARMOR_SMOKE, ARMOR_LANCE],
+  /* 模块 = 物品（由 MODULES 自动派生） */
+  items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era7'),
   hooks: {
+    /*
+     * 「动作」页里不再列「装配 / 拆卸」——背包 / 装备页已经有了
+     * （装配块 + 模块行的「销毁」退一半金），同一件事两处入口重复又容易看串。
+     * `mount:<模块>` / `unmount:<模块>` 的 `onUnitAction` 保留（老存档 / 回放 / 旧测试还发）。
+     */
+    unitActions: () => [],
+    onUnitAction: ({ state, unit, actionId }) => {
+      const m = /^(mount|unmount):(.+)$/.exec(actionId);
+      if (!m) return `认不出这个操作：${actionId}`;
+      const res = m[1] === 'mount' ? doMount(state, unit.id, m[2]!) : doUnmount(state, unit.id, m[2]!);
+      return res.ok ? null : (res.reason ?? '装不上');
+    },
     /**
      * 烟幕：站在烟里的己方单位挨**远程**打时少掉 30%。
      *
@@ -587,13 +605,13 @@ export const ARMOR_ERA7: Expansion = {
          * 超载协议：每 `OVERLOAD_PERIOD` 个自己的回合停一次机。
          *
          * 计数落在 `custom` 上（不是武器账、也不是断电账）：它是"用了多久"的回数，
-         * 断电/拆卸都不该清零。停机那一回合靠 `u.overheatTurn === state.turn`
+         * 断电/拆卸都不该清零。停机那一回合靠 `overheatTurnOf(u) === state.turn`
          * 让 `offlineModules` 把整台打下来，下一个回合自然恢复。
          */
         if (modulesOf(u).includes('overload')) {
           const tick = Number(u.custom?.overloadTick ?? 0) + 1;
           u.custom = { ...(u.custom ?? {}), overloadTick: tick };
-          if (tick % OVERLOAD_PERIOD === 0) u.overheatTurn = state.turn;
+          if (tick % OVERLOAD_PERIOD === 0) setOverheatTurn(u, state.turn);
         }
         const bay = modulesOf(u).find((id) => MODULES[id]?.summon);
         if (!bay) continue;
@@ -705,5 +723,6 @@ export const ARMOR_ERA8: Expansion = {
   units: ARMOR8_UNITS,
   // 空对象，不是"忘了写"：留痕种类按 id 注册进全局表（7 代那份已经在了），
   // 钩子也全走 7 代。这里再填一份就会跑两遍（见本节开头）。
+  items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era8'),
   hooks: {},
 };

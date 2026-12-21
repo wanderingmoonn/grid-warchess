@@ -10,10 +10,12 @@ import { eraDef, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
 import { EXPANSIONS, normalizeExpansionIds } from '../core/expansions.ts';
 import { allAbilities, abilityById } from '../core/ability-registry.ts';
 import { TERRAIN_INFO } from '../core/info.ts';
+import { TERRAIN_DEFS } from '../core/terrain-defs.ts';
 import type { Terrain, UnitTypeDef } from '../core/types.ts';
 import { manualBooks } from './books.ts';
 import { unitThumbHtml } from './unit-thumb.ts';
 import { uiIcon } from './icons.ts';
+import { manualGateOpen, allManualTermGates, allManualUnitGates, type ManualGate } from '../core/manual-lock.ts';
 
 export interface EncyclopediaOptions {
   /** 当前对局已启用的扩展包 ID 列表 */
@@ -27,6 +29,12 @@ export interface EncyclopediaOptions {
   /** 初始页签 */
   initialTab?: 'units' | 'abilities' | 'terrain' | 'books';
   host?: HTMLElement;
+  /**
+   * 已通关的关卡 id 集合（百科也要涂黑，设计原意不能被百科泄题）。
+   * 不传 = 当作一关都没通：带解锁条件的词条/数值一律按涂黑处理。
+   * main 调用时传 `clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage)))`。
+   */
+  clearedLevels?: ReadonlySet<string>;
 }
 
 interface UnitEntry {
@@ -171,7 +179,10 @@ function collectAllAbilities(enabledIds: string[], activeUnits?: Record<string, 
 
 function collectAllTerrains(enabledIds: string[]): TerrainEntry[] {
   const normEnabled = new Set(normalizeExpansionIds(enabledIds));
-  return (Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>).map(([id, info]) => {
+  return (Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>)
+    /* 2026-12-21：验收探针地形（hidden）不在百科地形页列出来 */
+    .filter(([id]) => (TERRAIN_DEFS[id] as { hidden?: boolean } | undefined)?.hidden !== true)
+    .map(([id, info]) => {
     const pack = TERRAIN_PACK[id];
     if (pack) {
       return { id, info, sourceId: pack.id, sourceName: pack.name, inMatch: normEnabled.has(pack.id) };
@@ -184,8 +195,58 @@ function eraNameOf(era: number): string {
   return eraDef(era)?.name ?? `时代 ${era}`;
 }
 
+/**
+ * 逐字涂黑（照规则书 `maskText`：每个字一块黑格、标点保留，看得出这一条有多长却读不出是什么）。
+ * 百科里收容物原本该涂黑的词条全展出来了，要收口成一个来源。
+ */
+function maskText(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    if (/\s/.test(ch)) out += ' ';
+    else if (/[\p{L}\p{N}]/u.test(ch)) out += '<span class="m-black"></span>';
+    else out += esc(ch);
+  }
+  return out;
+}
+
+/**
+ * 一块被锁住的内容：外面是涂黑块 `<span class="m-black">`，原文放 `<template>` 里（和规则书同一套）。
+ * 判定同出自 `manualGateOpen`：条件没满足就只给黑块，原文放 `<template>` 里——
+ * 普通看页面的玩家看不见、悬停拿不到、搜索也不搜它。
+ */
+function lockHtml(gate: ManualGate | undefined, raw: string, cleared: ReadonlySet<string>): string {
+  if (!gate) return raw;
+  if (cleared.has('*') || manualGateOpen(gate, cleared)) return raw;
+  return `<span class="wiki-locked" title="通关后解锁"><span class="m-black" aria-label="未解锁"></span><template>${raw}</template></span>`;
+}
+
+/**
+ * 被锁住的一段内容：涂黑 + 原文放 `<template>`（2026-12-21）。`state` 决定怎么显示：
+ *   · 'open'   = 解锁了（或压根没锁）→ 原文 
+ *   · 'locked' = 没解锁 → 只有一块黑
+ */
+function termLocked(termKey: string, cleared: ReadonlySet<string>): boolean {
+  if (cleared.has('*')) return false;
+  const gate = allManualTermGates()[termKey];
+  return !!gate && !manualGateOpen(gate, cleared);
+}
+
+/**
+ * 这个兵种在该扩展的解锁表里被锁住的列（2026-12-21）：
+ * 规则书的兵种表按列锁（名称/攻/甲/血/移/射/视/图标/特性），百科的详情卡/列表也要照同一张表涂黑。
+ * 只认**自己来源包**的 manualUnlocks（雕像/蜡像/老人/孽蜥都在收容包名下）。
+ */
+function unitGatesOf(defId: string): Record<string, ManualGate> | undefined {
+  return allManualUnitGates()[defId] as Record<string, ManualGate> | undefined;
+}
+
 function thumbOf(def: UnitTypeDef): string {
-  const html = unitThumbHtml({ type: def.artId ?? def.id, owner: 'A', size: 42 }, def.name);
+  /* 雕像 / 增殖蜡像的图标是现场生成的（随机美术池），百科这里没有单位可借，
+     直接借用「民兵」的美术资源来画对应图标（雕像保持灰度，和棋盘一致） */
+  let html = unitThumbHtml({ type: def.artId ?? def.id, owner: 'A', size: 42 }, def.name);
+  if (!html && (def.id === 'statue' || def.id === 'wax-effigy')) {
+    html = unitThumbHtml({ type: 'militia', owner: 'A', size: 42, mono: def.id === 'statue' }, def.name);
+  }
   if (html) return html;
   return `<span class="wiki-glyph">${esc(def.short || def.name.slice(0, 1))}</span>`;
 }
@@ -199,6 +260,8 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
   const existing = host.querySelector('.wiki-mask');
   if (existing) existing.remove();
 
+  /* 开发者模式（规则书不涂黑）= 百科也不涂黑；平时按通关记录来（不传 = 一关没通） */
+  const cleared: ReadonlySet<string> = opts.dev ? new Set(['*']) : (opts.clearedLevels ?? new Set());
   const allUnits = collectAllUnits(opts.enabledExpansions, opts.activeUnits);
   const abilities = collectAllAbilities(opts.enabledExpansions, opts.activeUnits);
   const terrains = collectAllTerrains(opts.enabledExpansions);
@@ -252,13 +315,35 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     if (!entry) return '<div class="wiki-empty">点击左侧任意兵种查看详情</div>';
     const d = entry.def;
     const inCmp = compareIds.includes(d.id);
+    const gates = unitGatesOf(d.id);
+    const g = (col: string): ManualGate | undefined => gates?.[col];
+    /* 百科也要涂黑（按扩展的 manualUnlocks 表，和规则书同一套条件） */
+    const colName = lockHtml(g('名称'), esc(d.name), cleared);
+    const colIcon = lockHtml(g('图标'), thumbOf(d), cleared);
     const abs = (d.abilities ?? []).map((id) => abilityById(id)).filter((a): a is NonNullable<typeof a> => Boolean(a));
+    const absHtml = abs.length > 0
+      ? `
+          <div class="wiki-ability-list">
+            <h4>特性词条</h4>
+            ${abs.map((a) => {
+              /* 词条被锁（2026-12-21）：整条只出一块黑，原文放 template 里 */
+              if (termLocked(`ab-${a.id}`, cleared)) {
+                return `<div class="wiki-ab-item" data-term-locked="1"><b>${maskText(a.name)}</b><p>${maskText(a.summary || '')}</p><template><b>${esc(a.name)}</b><p>${esc(a.summary || '')}</p></template></div>`;
+              }
+              return `<div class="wiki-ab-item"><b>${esc(a.name)}</b><p>${esc(a.summary || '')}</p></div>`;
+            }).join('')}
+          </div>
+        `
+      : (g('特性') && !manualGateOpen(g('特性'), cleared)
+        ? '<p class="wiki-muted"><span class="wiki-locked" title="通关后解锁"><span class="m-black" aria-label="未解锁"></span></p>'
+        : '<p class="wiki-muted">该单位无额外特殊词条。</p>');
+    const stat = (col: string, raw: string): string => lockHtml(g(col), raw, cleared);
     return `
       <div class="wiki-detail-card">
         <div class="wiki-detail-head">
-          <div class="wiki-detail-thumb">${thumbOf(d)}</div>
+          <div class="wiki-detail-thumb">${colIcon}</div>
           <div class="wiki-detail-meta">
-            <h3>${esc(d.name)}</h3>
+            <h3>${colName}</h3>
             <div class="wiki-tags">
               <span>${esc(eraNameOf(d.era))}</span>
               <span>${esc(entry.source)}</span>
@@ -272,21 +357,16 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
 
         <div class="wiki-stat-grid">
           <div><small>造价</small><b>${d.cost > 0 ? `${d.cost} 金` : '—'}</b></div>
-          <div><small>生命</small><b>${d.maxHp}</b></div>
-          <div><small>护甲</small><b>${d.armor}</b></div>
-          <div><small>攻击</small><b>${d.atk}${d.burst && d.burst > 1 ? ` ×${d.burst}` : ''}</b></div>
-          <div><small>射程</small><b>${d.range}</b></div>
-          <div><small>移动</small><b>${d.move}</b></div>
-          <div><small>视野</small><b>${d.vision}</b></div>
+          <div><small>生命</small><b>${stat('血', String(d.maxHp))}</b></div>
+          <div><small>护甲</small><b>${stat('甲', String(d.armor))}</b></div>
+          <div><small>攻击</small><b>${stat('攻', `${d.atk}${d.burst && d.burst > 1 ? ` ×${d.burst}` : ''}`)}</b></div>
+          <div><small>射程</small><b>${stat('射', String(d.range))}</b></div>
+          <div><small>移动</small><b>${stat('移', String(d.move))}</b></div>
+          <div><small>视野</small><b>${stat('视', String(d.vision))}</b></div>
           <div><small>溅射</small><b>${d.splash ? `${d.splash} 格` : '—'}</b></div>
         </div>
 
-        ${abs.length > 0 ? `
-          <div class="wiki-ability-list">
-            <h4>特性词条</h4>
-            ${abs.map((a) => `<div class="wiki-ab-item"><b>${esc(a.name)}</b><p>${esc(a.summary || '')}</p></div>`).join('')}
-          </div>
-        ` : '<p class="wiki-muted">该单位无额外特殊词条。</p>'}
+        ${absHtml}
       </div>
     `;
   }
@@ -301,9 +381,17 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
       const aWin = lowerBetter ? va < vb : va > vb;
       return [aWin ? 'is-win' : 'is-lose', aWin ? 'is-lose' : 'is-win'];
     };
+    const colKey: Record<string, string> = { 生命: '血', 护甲: '甲', 攻击: '攻', 射程: '射', 移动: '移' };
     const row = (label: string, va: number, vb: number, lowerBetter = false) => {
       const [ca, cb] = diff(va, vb, lowerBetter);
-      return `<div class="wiki-cmp-row"><span class="${ca}">${va}</span><small>${label}</small><span class="${cb}">${vb}</span></div>`;
+      const key = colKey[label];
+      const ga = key ? unitGatesOf(a!.def.id)?.[key] : undefined;
+      const gb = key ? unitGatesOf(b!.def.id)?.[key] : undefined;
+      const sa = ga && !manualGateOpen(ga, cleared) ? maskText(String(va)) : String(va);
+      const sb = gb && !manualGateOpen(gb, cleared) ? maskText(String(vb)) : String(vb);
+      const caFinal = sa === String(va) ? ca : '';
+      const cbFinal = sb === String(vb) ? cb : '';
+      return `<div class="wiki-cmp-row"><span class="${caFinal}">${sa}</span><small>${label}</small><span class="${cbFinal}">${sb}</span></div>`;
     };
     return `
       <div class="wiki-cmp-drawer">
@@ -363,7 +451,10 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
         if (u.def.name.toLowerCase().includes(q) || u.def.id.toLowerCase().includes(q) || u.source.toLowerCase().includes(q)) return true;
         return (u.def.abilities ?? []).some((id) => {
           const ab = abilityById(id);
-          return ab && (ab.name.toLowerCase().includes(q) || (ab.summary ?? '').toLowerCase().includes(q));
+          if (!ab) return false;
+          /* 被锁的词条不参与搜索（否则搜「凝视」能从兵种卡片反推出来） */
+          if (termLocked(`ab-${id}`, cleared)) return false;
+          return ab.name.toLowerCase().includes(q) || (ab.summary ?? '').toLowerCase().includes(q);
         });
       });
 
@@ -383,15 +474,18 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
         </div>
         <div class="wiki-split">
           <div class="wiki-unit-grid">
-            ${filtered.length === 0 ? '<div class="wiki-empty">没有找到匹配的兵种</div>' : filtered.map((u) => `
+            ${filtered.length === 0 ? '<div class="wiki-empty">没有找到匹配的兵种</div>' : filtered.map((u) => {
+              const ug = unitGatesOf(u.def.id);
+              const lg = (k: string, raw: string): string => lockHtml(ug?.[k], raw, cleared);
+              return `
               <button type="button" class="wiki-unit-card ${u.def.id === selectedUnitId ? 'is-selected' : ''} ${compareIds.includes(u.def.id) ? 'is-compared' : ''}" data-wiki-unit="${esc(u.def.id)}">
-                <div class="wiki-unit-thumb">${thumbOf(u.def)}</div>
+                <div class="wiki-unit-thumb">${lg('图标', thumbOf(u.def))}</div>
                 <div class="wiki-unit-info">
-                  <b>${esc(u.def.name)}</b>
-                  <small>E${u.def.era} · ${u.def.cost > 0 ? `${u.def.cost}金` : '特殊'} · 攻${u.def.atk} 血${u.def.maxHp}</small>
+                  <b>${lg('名称', esc(u.def.name))}</b>
+                  <small>E${u.def.era} · ${u.def.cost > 0 ? `${u.def.cost}金` : '特殊'} · 攻${lg('攻', String(u.def.atk))} 血${lg('血', String(u.def.maxHp))}</small>
                 </div>
-              </button>
-            `).join('')}
+              </button>`;
+            }).join('')}
           </div>
           <aside class="wiki-detail-pane">
             ${renderUnitDetail(activeEntry)}
@@ -420,6 +514,10 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
       const filtered = scoped.filter((a) => {
         if (abilityPackFilter !== 'all' && a.sourceId !== abilityPackFilter) return false;
         if (!q) return true;
+        if (termLocked(`ab-${a.id}`, cleared)) {
+          /* 被锁的词条：搜索只能靠来源名/包名匹配，不能靠被涂黑的名字或正文 */
+          return a.sourceName.toLowerCase().includes(q);
+        }
         return a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.sourceName.toLowerCase().includes(q) || a.summary.toLowerCase().includes(q);
       });
 
@@ -452,15 +550,25 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
                 <span>${g.items.length} 条</span>
               </header>
               <div class="wiki-group-grid">
-                ${g.items.map((a) => `
+                ${g.items.map((a) => {
+                  const locked = termLocked(`ab-${a.id}`, cleared);
+                  const body = `<b>${esc(a.name)}</b><p>${esc(a.summary || '暂无详细说明')}</p>`;
+                  if (locked) {
+                    return `<div class="wiki-term-card wiki-term-locked" data-term-locked="1">
+                      <div class="wiki-term-head"><b>${maskText(a.name)}</b></div>
+                      <p>${maskText(a.summary || '暂无详细说明')}</p>
+                      <template>${body}</template>
+                    </div>`;
+                  }
+                  return `
                   <div class="wiki-term-card">
                     <div class="wiki-term-head">
                       <b>${esc(a.name)}</b>
                       <button type="button" class="wiki-link-btn" data-wiki-find-ab="${esc(a.name)}">查相关兵种 →</button>
                     </div>
                     <p>${esc(a.summary || '暂无详细说明')}</p>
-                  </div>
-                `).join('')}
+                  </div>`;
+                }).join('')}
               </div>
             </section>
           `).join('')}

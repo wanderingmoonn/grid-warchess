@@ -1163,7 +1163,7 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
       moved: false,
       acted: false,
       bornTurn: s.turn,
-      ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+      ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
       ...(def.hatch ? { hatchLeft: def.hatch.turns } : {}),
     };
     s.units.push(u);

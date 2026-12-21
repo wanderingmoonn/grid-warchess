@@ -747,6 +747,20 @@
   border-color: var(--line);
 }
 
+.expansion-item {
+  /* 2026-12-20 R2 / B 步：卡片现在可能包着子条目（sublist）→ 让内层主行横排 */
+  flex-direction: column;
+}
+
+.expansion-main {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  cursor: pointer;
+}
+
 .expansion-item input {
   margin-top: 3px;
   accent-color: var(--a);
@@ -770,6 +784,46 @@
 }
 
 /* 前置依赖：单独一行、单独颜色，别混在说明里被读漏 */
+/*
+ * 2026-12-20 R2 / B 步：扩展包带的子条目（如 tactics 包的 12 条小规则）。
+ * 排在父卡下方、缩进一点，读起来像"这个包里的几项"。
+ */
+.expansion-sublist {
+  margin: 4px 0 2px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.expansion-subitem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.expansion-subitem:hover {
+  background: var(--panel-2);
+}
+
+.expansion-subitem.on {
+  color: var(--text);
+}
+
+.expansion-subitem input {
+  margin-top: 2px;
+  accent-color: var(--a);
+}
+
+.expansion-subitem .expansion-subnote {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
 .expansion-body .expansion-req {
   display: inline-block;
   margin-top: 3px;
@@ -1080,6 +1134,20 @@
   font-size: 18px;
   color: var(--brand-ink);
 }
+/* 2026-12-21 用户：百科也要涂黑（收容物的锁定词条/数值），黑块照规则书那一套 */
+.wiki-locked { display: inline-flex; vertical-align: middle; }
+.m-black {
+  display: inline-block;
+  width: 0.92em;
+  height: 0.92em;
+  margin: 0 0.04em;
+  vertical-align: -0.12em;
+  background: #141414;
+  border-radius: 2px;
+}
+@media (prefers-color-scheme: dark) {
+  .m-black { background: #c9c9c9; }
+}
 .wiki-unit-info {
   min-width: 0;
   display: flex;
@@ -1159,7 +1227,8 @@
 }
 .wiki-cmp-btn.is-on {
   background: var(--brand-ink);
-  color: #fff;
+  /* 深色主题的 --brand-ink 是浅金 (#d5b78a)，白字压上去只有 1.91:1；用深色底的主文字色 */
+  color: var(--bg);
 }
 
 .wiki-stat-grid {
@@ -1368,4 +1437,183 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 10px;
+}
+
+/* ---------- 存档槽面板（2026-12-21） ----------
+ * 「继续上一局」打开的就是这张列表：0 号自动存档 + 1~6 号手动槽。
+ * 每槽一行：左边序号，右边标题 + 摘要 + 操作按钮；正在打的那一槽描绿边。
+ */
+.slots-mask { z-index: 105; }
+
+.slots-modal { width: min(620px, 100%); }
+
+.slots-body { gap: 10px; }
+
+.slot-message {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.slot-row {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+}
+
+.slot-row.is-current {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 9%, var(--panel)), var(--panel));
+}
+
+.slot-row.is-empty { opacity: 0.82; }
+
+.slot-num {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.slot-row.is-current .slot-num {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  color: var(--ok-deep);
+}
+
+.slot-main { flex: 1 1 auto; min-width: 0; }
+
+.slot-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.slot-line { color: var(--text-2); }
+
+.slot-line.slot-empty { color: var(--text-3); }
+
+.slot-badge {
+  font-size: var(--fs-xs);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-style: normal;
+}
+
+.slot-badge-cur {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-deep);
+}
+
+.slot-badge-room {
+  border-color: color-mix(in srgb, var(--brand-ink) 55%, var(--line));
+  background: color-mix(in srgb, var(--brand-ink) 12%, transparent);
+  color: var(--brand-ink);
+}
+
+.slot-meta {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.slot-import { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+
+.slot-import-box {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 64px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+[data-ui='modern'] .slot-row {
+  background: rgba(25, 31, 40, 0.9);
+  border-color: var(--line-strong);
+}
+
+[data-ui='modern'] .slot-row.is-current {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line-strong));
+  background: linear-gradient(90deg, rgba(85, 181, 150, 0.14), rgba(25, 31, 40, 0.9));
+}
+
+[data-ui='modern'] .slot-num {
+  background: rgba(16, 21, 28, 0.9);
+  border-color: var(--line-strong);
+}
+
+/* 提示条要盖在弹窗（z-index 100）上面，别让「已复制」被刚关掉的弹窗压住 */
+.toast { z-index: 130; }
+
+/* ---------- 存档槽弹窗（2026-12-21 用户：首页用一颗「存档槽」按钮打开，不占首页区域） ---------- */
+.slot-name-title {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+
+/* 槽名（起名之后显示，空着不显示） */
+.slot-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.slots-embed .slot-name {
+  font-size: var(--fs-sm);
+}
+
+/* 改名输入框 */
+.slot-rename {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.slot-rename-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.slot-rename-input:focus {
+  outline: 2px solid var(--brand-ink);
+  outline-offset: 1px;
 }

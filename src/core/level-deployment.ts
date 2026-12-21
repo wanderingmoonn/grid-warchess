@@ -1,7 +1,8 @@
 import { layUnitBridge, stampBuiltDeck } from './bridges.ts';
 import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit, LevelDef } from './level.ts';
-import { seatsOf, type GameState, type PlayerId, type Unit, type UnitTypeDef } from './types.ts';
+import { seatsOf, type GameState, type ItemInstance, type PlayerId, type Unit, type UnitTypeDef } from './types.ts';
+import { itemDefOf } from './items.ts';
 
 /** 编辑器和校验器都按实际对局的席位顺序解释人数。 */
 export function levelSeats(level: LevelDef): PlayerId[] {
@@ -37,15 +38,21 @@ export function deployedCityEra(
   return Math.max(1, Math.min(ceiling, point.era ?? seatEra ?? startEra));
 }
 
-/** 生成开局兵时还没有完整局面，只需同一套编号。部署的兵当回合可行动。 */
+/**
+ * 生成开局兵时还没有完整局面，只需同一套编号。部署的兵当回合可行动。
+ *
+ * `items`：`DeployUnit.items` 写到的物品 id 在这里变成
+ * `Unit.items` 实例（`slot` 取物品定义的 slot、`uid` 用 `nextItemSeq` 发——`addItem`
+ * 那套发号）。没写 `items` 就跟老样子不带东西。
+ */
 export function makeDeployedUnit(
-  ids: Pick<GameState, 'nextUnitSeq'>,
+  ids: Pick<GameState, 'nextUnitSeq' | 'nextItemSeq'>,
   owner: PlayerId,
   def: UnitTypeDef,
   deployment: Omit<DeployUnit, 'type'> & Pick<Unit, 'custom'>,
 ): Unit {
   const { x, y, aiProfile, aiAutonomy } = deployment;
-  return {
+  const unit: Unit = {
     id: `u${ids.nextUnitSeq++}`,
     type: def.id,
     owner,
@@ -60,6 +67,21 @@ export function makeDeployedUnit(
       ? { custom: { ...deployment.custom, unitAiProfile: aiProfile, unitAiAutonomy: aiAutonomy } }
       : {}),
   };
+  const list = deployment.items;
+  if (list && list.length > 0) {
+    const items: ItemInstance[] = [];
+    let seq = Math.max(1, ids.nextItemSeq ?? 1);
+    for (const id of list) {
+      const defItem = itemDefOf(id);
+      if (!defItem) continue;
+      items.push({ id, uid: `i${seq++}`, slot: defItem.slot });
+    }
+    if (items.length > 0) {
+      unit.items = items;
+      ids.nextItemSeq = seq;
+    }
+  }
+  return unit;
 }
 
 /** 成品桥保留归属和可选中的单位，同时给桥面写入耐久。普通完工结算会移除单位。 */

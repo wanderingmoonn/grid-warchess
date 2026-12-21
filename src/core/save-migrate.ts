@@ -56,9 +56,10 @@ import { migrateRuins } from './city.ts';
 import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
-import { normalizeExpansionIds } from './expansions.ts';
+import { aliasExpansionIds } from './expansions.ts';
+import { addItem, itemTableFor, itemDefIn } from './items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
-import { seatsOf, type AiFocus, type GameState, type PlayerId } from './types.ts';
+import { seatsOf, type AiFocus, type GameState, type PlayerId, type Unit } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
 import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
@@ -68,7 +69,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 15;
+export const CURRENT_VERSION = 18;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -232,7 +233,167 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 15,
+    what: '装甲/弹药的运行时字段搬进 custom：modules/charges/weaponUse/extraHp/extraHpBonus/overheatTurn → custom.armor.*，ammoLeft → custom.ammoPlus.left',
+    run: (s) => {
+      moveUnitRuntimeToCustom(s);
+      return s;
+    },
+  },
+  {
+    from: 16,
+    what: '丹药搬进 Unit.items：custom.pills（种类 → 颗数）→ slot:"pill" 的实例（每颗一条）',
+    run: (s) => {
+      movePillsToItems(s);
+      return s;
+    },
+  },
+  {
+    from: 17,
+    what: '装备搬进 Unit.items：`#g:` 派生兵种 id（militia~R1#g:sword+leather）拆回基础兵种 + slot:"gear" 的物品实例',
+    run: (s) => {
+      splitGearTypeToItems(s);
+      return s;
+    },
+  },
 ];
+
+/** `militia#g:sword+leather` 的分隔符 */
+const LEGACY_GEAR_MARK = '#g:';
+
+/**
+ * 旧档里带装备的兵种 id（`militia#g:sword+leather` /
+ * `militia~R1#g:sword+leather`）拆回基础兵种 + `Unit.items`。
+ *
+ * 拆法：`type` 去掉 `#g:...` 尾巴（保留 `~R1`/`~L2` 前缀）；尾巴按 `+` 拆出的每个 id
+ * 走 `addItem(s, u, id, { slot: 'gear' })` 加进背包（装备 / 许可 / 押运封条都是
+ * `owner:'core'` 的物品）。幂等：拆完 `type` 里就没有 `#g:` 了，item 只在有 `#g:` 时才加。
+ *
+ * 和 `moveUnitRuntimeToCustom` 一样：`pieces` 形状的存档要等 `finishDecode` 拆完再调。
+ */
+function splitGearTypeToItems(s: GameState): void {
+  const raw = s as unknown as { units?: unknown; pieces?: unknown };
+  const list: unknown[] = [
+    ...(Array.isArray(raw.units) ? raw.units : []),
+    ...(Array.isArray(raw.pieces) ? raw.pieces : []),
+  ];
+  const hasAny = list.some((it) => it && typeof it === 'object' && typeof (it as { type?: unknown }).type === 'string'
+    && ((it as { type: string }).type.includes(LEGACY_GEAR_MARK)));
+  if (!hasAny) return;
+  if (!s.itemTable || Object.keys(s.itemTable).length === 0) s.itemTable = itemTableFor(s.config?.expansionIds ?? []);
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const u = item as Unit & Record<string, unknown>;
+    if (typeof u.type !== 'string') continue;
+    const at = u.type.indexOf(LEGACY_GEAR_MARK);
+    if (at <= 0) continue;
+    const base = u.type.slice(0, at);
+    const gear = u.type.slice(at + LEGACY_GEAR_MARK.length).split('+').filter(Boolean);
+    u.type = base;
+    for (const id of gear) {
+      /* 老派生 id 只记"有效的那几件"（见旧 gearSig）；被挤掉的同类装备当年就不生效，不补 */
+      if (!itemDefIn(s, id)) continue;
+      addItem(s, u, id, { slot: 'gear' });
+    }
+  }
+}
+
+/**
+ * 旧档的 `Unit.custom.pills` → `Unit.items` 里 `slot:'pill'` 的实例。
+ *
+ * 老的袋子是 `{ [pillId]: 颗数 }`（一种一颗数），新的背包是**每颗一条** `ItemInstance`：
+ * 三颗回春丹 = 三条 `{ id:'healing-pill', uid:'i1'…, slot:'pill' }`。uid 由 `state.nextItemSeq`
+ * 发（没有就从 1 起）；`state.itemTable` 先按扩展拼好，`itemDefIn` 才认得出丹药的
+ * `activate/consume`。新值优先：单位已经有 `items` 的（新档）不动，只搬 `custom.pills`。
+ * 幂等：搬完把 `custom.pills` 删掉，再跑一遍什么都不做。
+ *
+ * 和 `moveUnitRuntimeToCustom` 一样：存档文件是 `pieces` 形状时迁移看不到单位，
+ * 所以 `finishDecode` 里也调一次（`units` 已经拆出来）。
+ */
+function movePillsToItems(s: GameState): void {
+  const raw = s as unknown as { units?: unknown; pieces?: unknown };
+  const list: unknown[] = [
+    ...(Array.isArray(raw.units) ? raw.units : []),
+    ...(Array.isArray(raw.pieces) ? raw.pieces : []),
+  ];
+  const hasAny = list.some((it) => it && typeof it === 'object' && (it as Record<string, unknown>).custom
+    && typeof ((it as Record<string, unknown>).custom as Record<string, unknown>).pills === 'object');
+  if (!hasAny) return;
+  /* 先按这一局的扩展开关把物品定义表拼好（`canAddItem`/`addItem` 要看本局表里有这件） */
+  s.itemTable = itemTableFor(s.config.expansionIds ?? []);
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const u = item as Unit & Record<string, unknown>;
+    const custom = u.custom as Record<string, unknown> | undefined;
+    if (!custom || !('pills' in custom)) continue;
+    const bag = custom.pills;
+    const nextCustom = { ...custom };
+    delete nextCustom.pills;
+    u.custom = Object.keys(nextCustom).length > 0 ? nextCustom : undefined;
+    if (u.custom === undefined) delete (u as Record<string, unknown>).custom;
+    if (!bag || typeof bag !== 'object') continue;
+    for (const [id, n] of Object.entries(bag as Record<string, unknown>)) {
+      if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) continue;
+      for (let i = 0; i < Math.floor(n); i += 1) {
+        const r = addItem(s, u, id, { slot: 'pill' });
+        void r; /* 放不进（槽满/不认识）就跳过：老档的丹药数量比现在上限多也照搬不下 */
+      }
+    }
+  }
+}
+
+/**
+ * 清污染（2026-12-20）：把旧档 `Unit` 上的 7 个具名字段搬进 `custom`。
+ *
+ * 原来长在 `Unit` 上的：`modules / charges / weaponUse / extraHp / extraHpBonus /
+ * overheatTurn`（只有装甲包用）和 `ammoLeft`（只有奇想包用）。A 步把它们从类型上删掉了，
+ * 新代码只读 `Unit.custom.armor.*` 与 `Unit.custom.ammoPlus.left`——老档不搬的话，
+ * 读进来就是"模块全没装、弹药满发"（静默丢数值）。
+ *
+ * 规则：**新的 `custom` 写法优先**——`custom.armor` 里已经有值的不覆盖，只补缺的；
+ * 旧字段一律删。幂等（跑第二遍什么都不改）。
+ */
+function moveUnitRuntimeToCustom(s: GameState): void {
+  /*
+   * ⚠️ 存档文件的长相是 `pieces`（单位 + 城混在一个数组里，见 state-file.ts），
+   * 而 `decodeGameState` 先把 `pieces` 解构出来、只把**其余字段**（`rest`）交给
+   * `migrateToLatest`——所以迁移这一步看不到 `pieces`，单位上的旧字段得等拆完再搬。
+   * 两个入口都挂在 `finishDecode`：那里 `s.units` 才是最终的单位列表。
+   */
+  const raw = s as unknown as { units?: unknown; pieces?: unknown };
+  const list: unknown[] = [
+    ...(Array.isArray(raw.units) ? raw.units : []),
+    ...(Array.isArray(raw.pieces) ? raw.pieces : []),
+  ];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const u = item as Unit & Record<string, unknown>;
+    const hasAny = ['modules', 'charges', 'weaponUse', 'extraHp', 'extraHpBonus', 'overheatTurn', 'ammoLeft']
+      .some((k) => u[k] !== undefined);
+    if (!hasAny) continue;
+    const custom: Record<string, unknown> = { ...(u.custom ?? {}) };
+    const prevArmor = custom.armor && typeof custom.armor === 'object'
+      ? { ...(custom.armor as Record<string, unknown>) }
+      : {};
+    const armor: Record<string, unknown> = { ...prevArmor };
+    for (const k of ['modules', 'charges', 'weaponUse', 'extraHp', 'extraHpBonus', 'overheatTurn'] as const) {
+      if (armor[k] === undefined && u[k] !== undefined) armor[k] = u[k];
+    }
+    if (Object.keys(armor).length > 0) custom.armor = armor;
+    if (u.ammoLeft !== undefined) {
+      const prevAmmo = custom.ammoPlus && typeof custom.ammoPlus === 'object'
+        ? { ...(custom.ammoPlus as Record<string, unknown>) }
+        : {};
+      if (prevAmmo.left === undefined) prevAmmo.left = u.ammoLeft;
+      custom.ammoPlus = prevAmmo;
+    }
+    u.custom = custom;
+    for (const k of ['modules', 'charges', 'weaponUse', 'extraHp', 'extraHpBonus', 'overheatTurn', 'ammoLeft']) {
+      delete u[k];
+    }
+  }
+}
 
 /**
  * 补「回合」的两个新计数（2026-12-18 · 席位与回合流转重构 第 0 步）。
@@ -458,6 +619,14 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'aiIntent',
   'aiCommit',
   'writtenBy',
+  /* 清污染（2026-12-20）：从 Unit 上搬进 custom 的 7 个旧字段 */
+  'modules',
+  'charges',
+  'weaponUse',
+  'extraHp',
+  'extraHpBonus',
+  'overheatTurn',
+  'ammoLeft',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */
@@ -529,10 +698,25 @@ export function finishDecode(s: GameState): GameState {
     }
   }
   if (Array.isArray(s.config?.expansionIds)) {
-    s.config.expansionIds = normalizeExpansionIds(s.config.expansionIds);
+    /*
+     * 2026-12-20 R2 / C 步：读档时**不能**用 `normalizeExpansionIds`——它会把
+     * 「tactics + 只勾两条子条目」压成 `['tactics']`（= 12 条全开）。
+     * 这里只过别名表 + 去重（保留原文写法；包 id 在时子条目是否算开由
+     * `resolveExpansionSelection` 判，不在这里丢信息）。
+     */
+    s.config.expansionIds = aliasExpansionIds(s.config.expansionIds);
   }
   pruneLegacyDraftPool(s);
   pruneUnknownUnitEntries(s);
+  /* 清污染：存档文件是 `pieces` 形状时，迁移看不到 pieces（decode 先拆再迁移），
+   * 所以拆完、单位落到 `s.units` 之后在这里再搬一次（幂等：新档没旧字段 → 什么都不做）。 */
+  moveUnitRuntimeToCustom(s);
+  /* ：读档时按这一局的扩展开关把物品定义表重拼一遍（老档没有它） */
+  s.itemTable = itemTableFor(s.config.expansionIds ?? []);
+  /* 老档 `custom.pills` → `Unit.items`（同样要等 pieces 拆完） */
+  movePillsToItems(s);
+  /* 老档 `#g:` 派生兵种 id → 基础兵种 + `Unit.items`（同样要等 pieces 拆完） */
+  splitGearTypeToItems(s);
   return migrateBridges(s);
 }
 

@@ -1,13 +1,15 @@
 import { idleCycle, idlePainter, type IdlePose } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
+import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
+import { floorDropArtOf } from './floor-drop-art.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
-import { offlineModules } from '../core/armor.ts';
+import { extraHpOf, modulesOf, offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
@@ -323,6 +325,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     plateau: '#ddd9c4', valley: '#bfcca4', marsh: '#9aa884', dune: '#e8d9a8',
     shadow: '#2b2140',
     void: '#262824', regolith: '#d8d4ca', crater: '#b6b1a7', deck: '#7c8592', wreck: '#4b413a',
+  };
+  /* 2026-12-20（R1 / D 步）：地形定义上写了 `color` 的，以它为准（扩展新地形想有自己的颜色） */
+  const colorOf = (t: Terrain): string => {
+    const c = terrainRecordOf(t).color;
+    return c ?? colors[t] ?? colors.plain!;
   };
 
   type WaterBodyKind = 'river' | 'lake' | 'sea';
@@ -3933,7 +3940,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     } else {
       // 没登记画法的地形：一块色块（给"以后加星球"留的活口，不崩）
-      paintTerrainTop(ctx, x, y, elevation, colors[terrain] ?? colors.plain!, '#34422a27', surface);
+      paintTerrainTop(ctx, x, y, elevation, colorOf(terrain), '#34422a27', surface);
       if (dark) polygon(ctx, surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
     }
   }
@@ -4316,7 +4323,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
          * 而右侧属性卡（走 `maxHpOf`）是对的 —— 两边对不上（2026-12-14 修）。
          */
         maxHp: maxHpOf(state, unit),
-        extraHp: unit.extraHp,
+        extraHp: extraHpOf(unit),
         selected,
         target,
         dim,
@@ -4329,8 +4336,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         x,
         y: groundY,
         facing,
-        modules: unit.modules,
-        offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
+        modules: modulesOf(unit),
+        offlineModules: modulesOf(unit).length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
         // 扩展画笔要读自己的数据（修真读境界），核心不解释——只把对象递过去
         unit,
@@ -4445,9 +4452,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.fillRect(bx - 9, by - 7, 18, 2.2);
     ctx.fillStyle = unit.hp * 2 > hpMax ? '#55906a' : '#ba623f';
     ctx.fillRect(bx - 9, by - 7, 18 * Math.max(0, Math.min(1, unit.hp / Math.max(1, hpMax))), 2.2);
-    if (unit.extraHp && unit.extraHp > 0) {
+    if (extraHpOf(unit) > 0) {
       ctx.fillStyle = '#43a8d8';
-      ctx.fillRect(bx - 9, by - 9.4, Math.min(18, 18 * (unit.extraHp / Math.max(1, hpMax))), 1.6);
+      ctx.fillRect(bx - 9, by - 9.4, Math.min(18, 18 * (extraHpOf(unit) / Math.max(1, hpMax))), 1.6);
     }
 
     // 可攻击目标角标准星
@@ -5880,31 +5887,44 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
 
         /*
-         * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
+         * 地上的东西（**普通对局也要画**——玩家光看地面看不出有物品）。
+         *   · 兜底美术 = 黄圈 + 里面一个数字（和远征一直是同一套）；
+         *   · 以后升级美术走 `floorDropArtOf(fromType)` 这个接口（见 ui/floor-drop-art.ts）：
+         *     有专属美术就按它画，没有就画兜底黄圈。
          * 视图已按视野裁剪，绘制时再跳过暗格。
+         * 只有**兵种阵亡标记**（`fromType` 不是 `item:` / `key` 的远征老写法）才只给远征局——
+         * 普通对局杀兵不该冒黄圈「1」。具体物品（`item:<id>`）所有对局都画。
          */
         if (!dark && state.drops && state.drops.length > 0) {
-          const onTile = state.drops.filter((d) => d.x === x && d.y === y);
-          const hasKey = onTile.some((d) => d.fromType === 'key');
-          const here = onTile.filter((d) => d.fromType !== 'key').length;
+          const onTile = state.drops.filter((d) => d.x === x && d.y === y && (d.board ?? 'earth') === view.board);
+          const lootOn = state.lootOwner !== undefined;
+          const hasKey = lootOn && onTile.some((d) => d.fromType === 'key');
+          const here = onTile.filter((d) => d.fromType.startsWith('item:') || (lootOn && d.fromType !== 'key')).length;
           if (here > 0 || hasKey) {
             const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
+            /* 2026-12-21 美术接口：这一格有没有专属美术（以后升级用；现在都没注册 = 走兜底） */
+            const art = onTile.map((d) => floorDropArtOf(d.fromType)).find(Boolean);
             targetCtx.save();
-            targetCtx.beginPath();
-            targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
-            targetCtx.fillStyle = '#e0b04acc';
-            targetCtx.fill();
-            targetCtx.fillStyle = '#7a5410';
-            targetCtx.font = 'bold 7px system-ui, sans-serif';
-            targetCtx.textAlign = 'center';
-            targetCtx.textBaseline = 'middle';
-            if (hasKey) {
+            if (art?.paint && art.paint(targetCtx, lx, ly, { count: here, hasKey, ...art })) {
+              /* 专属美术已画完 */
+            } else {
               targetCtx.beginPath();
-              targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
-              targetCtx.fillStyle = '#c9a227';
+              targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
+              targetCtx.fillStyle = (art?.color ?? '#e0b04a') + 'cc';
               targetCtx.fill();
+              targetCtx.fillStyle = '#7a5410';
+              targetCtx.font = 'bold 7px system-ui, sans-serif';
+              targetCtx.textAlign = 'center';
+              targetCtx.textBaseline = 'middle';
+              if (hasKey) {
+                targetCtx.beginPath();
+                targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
+                targetCtx.fillStyle = '#c9a227';
+                targetCtx.fill();
+              }
+              const label = art?.glyph ?? (here > 0 ? String(here) : '');
+              if (label) targetCtx.fillText(label, lx, ly + 0.2);
             }
-            if (here > 0) targetCtx.fillText(String(here), lx, ly + 0.2);
             targetCtx.restore();
           }
         }

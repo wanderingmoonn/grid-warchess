@@ -1,4 +1,4 @@
-import { type ArmorSlot, MODULES, type ModuleDef } from '../core/armor.ts';
+import { type ArmorSlot, MODULES, type ModuleDef, modulesOf } from '../core/armor.ts';
 import type { FixedMap } from '../core/fixed-maps.ts';
 import { playerView } from '../core/fog.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
@@ -476,7 +476,7 @@ function redraw(): void {
     const u = currentState.units.find((x) => x.id === selectedUnitId);
     if (u) {
       const def = currentState.unitTypes[u.type]!;
-      const modNames = (u.modules ?? []).map((id) => MODULES[id]?.name ?? id);
+      const modNames = modulesOf(u).map((id) => MODULES[id]?.name ?? id);
       const modStr = def.armorFrame
         ? ` · 模块：${modNames.length > 0 ? modNames.join(' / ') : '裸素体（无模块）'}${simulateOffline ? ' [模拟断电]' : ''}`
         : '';

@@ -1,3 +1,4 @@
+import { terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthTiles, inBoundsOn } from './query.ts';
 import { boardIdOf, EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
@@ -16,11 +17,184 @@ import { surfaceTerrain } from "./bridges.ts";
  *      30/70 折算；模块不走造价钩子，纯金币。
  */
 
-import type { GameState, PlayerId, Unit, UnitLayer, UnitTypeDef } from './types.ts';
+import type { GameState, ItemDef, ItemInstance, PlayerId, Unit, UnitLayer, UnitTypeDef } from './types.ts';
+import type { UnitActionOption } from './expansions.ts';
 import { godFreeMount } from './types.ts';
 import type { AuraSpec } from './ability-hooks.ts';
-import { navigable, passable } from './config.ts';
+
 import { addMark, marksAt } from './marks.ts';
+import { addItem } from './items.ts';
+
+/* ===========================================================================
+ * 0. 装甲的运行时状态
+ *
+ * 这些本来是 `Unit` 上的具名字段（modules / charges / weaponUse / extraHp /
+ * extraHpBonus / overheatTurn）——只有装甲包用，却长在核心类型上（`angled-units.ts`
+ * 的注释原话："`Unit.modules` 现在明晃晃躺在核心类型里"）。现在全搬进
+ * `Unit.custom.armor`，`Unit` 上不再有这些名字。
+ *
+ * 读写**只走下面这几个小函数**（`armorStateOf` 等），别处不许直接摸 `custom.armor`——
+ * 和 `firedTurn`（ability-hooks.ts）同一个套路。键名带命名空间，避免和别的扩展撞。
+ * ======================================================================== */
+
+/** `Unit.custom` 里装甲的键名 */
+export const ARMOR_KEY = 'armor';
+
+export interface ArmorRuntime {
+  /** 已装模块 id，按装配顺序（断电时后装的先停，武器也按这个顺序显示） */
+  modules?: string[];
+  /** 设备剩余充能：key = 模块 id */
+  charges?: Record<string, number>;
+  /** 每件武器各自的账：key = 模块 id */
+  weaponUse?: Record<string, { turn: number; shots: number; readyTurn?: number }>;
+  /** 额外生命：模块给的一层"先掉的血"（当前值；上限由 `extraHpCap` 现算） */
+  extraHp?: number;
+  /** 别人给的、不属于任何模块的额外生命额度（整备臂「+40」这类） */
+  extraHpBonus?: number;
+  /** 「超载协议」的停机回合：等于当前回合号时整台停机 */
+  overheatTurn?: number;
+}
+
+/** 读这台单位的装甲运行时状态（拿不到就是空对象，**别改返回的对象**） */
+export function armorStateOf(u: Unit): ArmorRuntime {
+  const v = u.custom?.[ARMOR_KEY];
+  return v && typeof v === 'object' ? (v as ArmorRuntime) : {};
+}
+
+function writeArmorState(u: Unit, next: ArmorRuntime): void {
+  const c = { ...(u.custom ?? {}) };
+  const clean: ArmorRuntime = {};
+  for (const k of ['modules', 'charges', 'weaponUse', 'extraHp', 'extraHpBonus', 'overheatTurn'] as const) {
+    if (next[k] !== undefined) (clean as Record<string, unknown>)[k] = next[k];
+  }
+  if (Object.keys(clean).length === 0) delete c[ARMOR_KEY];
+  else c[ARMOR_KEY] = clean;
+  if (Object.keys(c).length === 0) delete u.custom;
+  else u.custom = c;
+}
+
+/** 改装甲状态：patcher 拿到一份副本，返回要改的字段（`undefined` = 删掉） */
+export function patchArmorState(u: Unit, patch: Partial<ArmorRuntime>): void {
+  const cur = { ...armorStateOf(u) };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete (cur as Record<string, unknown>)[k];
+    else (cur as Record<string, unknown>)[k] = v;
+  }
+  writeArmorState(u, cur);
+}
+
+// ── 各字段的读写小工具（原来 `unit.xxx` 的替身） ──────────────────────
+
+/*
+ * **装甲模块 = 物品**（`Unit.items` 里 `slot` 属于 5 个
+ * 装甲槽之一的那些）。`modulesOf` 现在读 `Unit.items`（按装配顺序 = 数组里出现的顺序）；
+ * `setModulesOf` 把这次传进来的 id 列表**同步进** `Unit.items`（保留原实例的 uid/次数，
+ * 掉不在名单里的移除、缺的补上）。`custom.armor.modules` 不再作为"真相"写（只读兜底留给
+ * 老存档 — v17 迁移把旧 modules 搬进 items，见 `save-migrate`）。
+ *
+ * 这样 `Unit.items` 是唯一真相：面板背包、`bagOf`、`pickUp`、`drop`、`visible` 裁剪
+ * 自动认得装甲模块，不用任何地方再抄一份。
+ */
+
+/** 5 个装甲槽（与 `ArmorSlot` 同）；`Unit.items` 里 `slot` 是这 5 种之一 = 装甲模块 */
+const ARMOR_SLOTS_ARR = ['main', 'sub', 'plate', 'system', 'device'] as const;
+export const ARMOR_SLOT_NAMES = ARMOR_SLOTS_ARR;
+export function isArmorSlot(slot: string): boolean {
+  return (ARMOR_SLOTS_ARR as readonly string[]).includes(slot);
+}
+
+/** 这一台装着的模块 id 列表（按装配顺序）——**读 `Unit.items`**（没有 items 才退回旧 `custom.armor.modules` 兜底） */
+export function modulesOf(u: Unit): string[] {
+  const items = Array.isArray(u.items) ? u.items : [];
+  const fromItems = items.filter((it) => isArmorSlot(it.slot)).map((it) => it.id);
+  if (fromItems.length > 0) return fromItems;
+  /* 老存档兜底：还没被 v17 迁进 items 的（`custom.armor.modules`） */
+  const legacy = armorStateOf(u).modules;
+  return Array.isArray(legacy) ? legacy : [];
+}
+
+/** 按列表同步 `Unit.items` 里的装甲件：顺序 = 列表顺序；不在名单里的移走；缺的补（uid 由 `addItem` 发） */
+function syncArmorItems(u: Unit, baseState: GameState | undefined, ids: string[]): void {
+  const cur = Array.isArray(u.items) ? u.items.slice() : [];
+  const armor = cur.filter((it) => isArmorSlot(it.slot));
+  const rest = cur.filter((it) => !isArmorSlot(it.slot));
+  const want = ids.slice();
+  const kept: ItemInstance[] = [];
+  const pool = armor.slice();
+  for (const id of want) {
+    const i = pool.findIndex((it) => it.id === id);
+    if (i >= 0) kept.push(pool.splice(i, 1)[0]!);
+    else {
+      /* 没有实例：补一个（尽量沿用 `baseState` 的 nextItemSeq；没有就不发号用临时 uid） */
+      const slot = MODULES[id]?.slot ?? 'main';
+      let uid: string | undefined;
+      if (baseState) {
+        const r = addItem(baseState, u, id, { slot });
+        if (typeof r === 'object') uid = r.uid;
+      }
+      kept.push({ id, uid: uid ?? `a${kept.length + 1}_${id}`, slot });
+    }
+  }
+  const next = [...rest, ...kept];
+  if (next.length === 0) delete u.items;
+  else u.items = next;
+}
+
+/** 写回模块列表：同步 `Unit.items`（`Unit.items` 是唯一真相）。
+ *  `baseState` 可选：有它就用来发 uid（`addItem`），没有就用临时 uid（老单测只传 Unit）。 */
+export function setModulesOf(u: Unit, ids: string[], baseState?: GameState): void {
+  syncArmorItems(u, baseState, ids);
+}
+
+/** 额外生命当前值（0 = 没有） */
+export function extraHpOf(u: Unit): number {
+  return armorStateOf(u).extraHp ?? 0;
+}
+export function setExtraHp(u: Unit, n: number): void {
+  patchArmorState(u, { extraHp: n > 0 ? Math.round(n) : undefined });
+}
+/** 别人给的额外生命额度 */
+export function extraHpBonusOf(u: Unit): number {
+  return armorStateOf(u).extraHpBonus ?? 0;
+}
+export function setExtraHpBonus(u: Unit, n: number): void {
+  patchArmorState(u, { extraHpBonus: n > 0 ? Math.round(n) : undefined });
+}
+
+/** 超载停机回合（没停过 = undefined） */
+export function overheatTurnOf(u: Unit): number | undefined {
+  return armorStateOf(u).overheatTurn;
+}
+export function setOverheatTurn(u: Unit, turn: number | undefined): void {
+  patchArmorState(u, { overheatTurn: turn });
+}
+
+/**
+ * 设备剩余次数读/写。
+ * 没有实例（老存档 / 单测只设了 custom）就退回 `custom.armor.charges` 兜底。
+ */
+export function setCharge(u: Unit, id: string, left: number | undefined): void {
+  const inst = (u.items ?? []).find((it) => it.id === id && isArmorSlot(it.slot));
+  if (inst) {
+    if (left === undefined) delete inst.left;
+    else inst.left = Math.max(0, Math.round(left));
+  }
+  const cur = { ...(armorStateOf(u).charges ?? {}) };
+  if (left === undefined) delete cur[id];
+  else cur[id] = Math.max(0, Math.round(left));
+  patchArmorState(u, { charges: Object.keys(cur).length > 0 ? cur : undefined });
+}
+
+/** 武器开火记录读/写 */
+export function setWeaponUse(u: Unit, id: string, rec: { turn: number; shots: number; readyTurn?: number } | undefined): void {
+  const cur = { ...(armorStateOf(u).weaponUse ?? {}) };
+  if (rec === undefined) delete cur[id];
+  else cur[id] = rec;
+  patchArmorState(u, { weaponUse: Object.keys(cur).length > 0 ? cur : undefined });
+}
+export function weaponUseOf(u: Unit): Record<string, { turn: number; shots: number; readyTurn?: number }> {
+  return armorStateOf(u).weaponUse ?? {};
+}
 
 /* ===========================================================================
  * 一、模块表
@@ -627,6 +801,38 @@ export const MODULES: Record<string, ModuleDef> = {
 };
 
 /* ===========================================================================
+ * 1.5 模块的「物品定义」
+ *
+ * 用户口径：模块 = 物品（`Unit.items` 里 `slot` 为 5 个装甲槽之一、`passive`、`always` 可见）。
+ * 定义由 `MODULES` **自动派生**，不重写 50 条：`ItemDef.id` 就用模块 id（冲突检查：装甲槽里
+ * 没有别的物品用同一 id）；名字/说明从模块来；数值（cost/draw/weapon/...）仍在 `MODULES` 里
+ * （玩法层：槽位限制、素体限制、耗电、装配、整备都留在 `armor.ts`）。
+ * ======================================================================== */
+
+/** 把一条 `ModuleDef` 派生成 `ItemDef`（owner 由时代/来源决定：默认 `'armor-era7'`） */
+export function moduleItemDef(m: ModuleDef): ItemDef {
+  const era8 = ['reactorveil', 'overload', 'swarmprotocol', 'targeting', 'aegisdome', 'antigrav', 'vector', 'sprint', 'heavybay', 'lance', 'phasestep', 'swarmheavy', 'shieldproj'];
+  return {
+    id: m.id,
+    name: m.name,
+    summary: m.note ?? `装甲模块（${m.slot}）· 耗能 ${m.draw} · ${m.cost} 金`,
+    owner: era8.includes(m.id) ? 'armor-era8' : 'armor-era7',
+    slot: m.slot,
+    activate: 'passive',
+    visible: 'always',
+    onDropOnDeath: 'destroy',
+    /* 模块「放下」= 销毁（不再掉到地上）——拆模块退 50% 金，
+       要是还能捡回来重装，就是「装—拆—放—捡—装」的印钞机。 */
+    onDrop: 'destroy',
+    consume: false,
+  };
+}
+
+/** 全部模块物品定义（挂在 `ARMOR_ERA7.items` / `ARMOR_ERA8.items` 上） */
+export const MODULE_ITEM_DEFS: ItemDef[] = Object.values(MODULES).map(moduleItemDef);
+
+
+/* ===========================================================================
  * 二、素体工具
  * ======================================================================== */
 
@@ -639,11 +845,6 @@ export function moduleById(id: string): ModuleDef | undefined {
 /** 这台是不是装甲素体 */
 export function isArmorFrame(def: UnitTypeDef | undefined): boolean {
   return !!def?.armorFrame;
-}
-
-/** 已装模块的 id 列表（存档里可能没有这个字段） */
-export function modulesOf(u: Unit): string[] {
-  return u.modules ?? [];
 }
 
 /** 模块装在这台素体上合不合法（只看槽位与黑白名单，不看电与钱） */
@@ -854,7 +1055,7 @@ export function offlineModules(s: GameState, u: Unit): Set<string> {
    * 只停武器不停护甲的话，玩家会发现"停机那回合反而最硬"，这个代价就成了笑话。
    * 所以这里是**整台**的：所有模块一起下线（素体本身仍然不停机，和断电同一条口径）。
    */
-  if (u.overheatTurn === s.turn) {
+  if (overheatTurnOf(u) === s.turn) {
     for (const id of modulesOf(u)) out.add(id);
     return out;
   }
@@ -878,7 +1079,7 @@ export function readyWeapons(s: GameState, u: Unit, turn: number): string[] {
   const out: string[] = [];
   for (const { id, w } of weaponsOf(u)) {
     if (off.has(id)) continue;
-    const used = u.weaponUse?.[id];
+    const used = weaponUseOf(u)[id];
     if (!used) {
       out.push(id);
       continue;
@@ -1005,11 +1206,9 @@ export function doMount(
   const m = MODULES[moduleId]!;
 
   if (!opts.free) s.players[u.owner].gold -= m.cost;
-  u.modules = [...modulesOf(u), moduleId];
-  if (m.charges) {
-    u.charges = { ...(u.charges ?? {}), [moduleId]: m.charges };
-  }
-  if (m.extraHp) u.extraHp = Math.min(extraHpCap(s, u), (u.extraHp ?? 0) + m.extraHp);
+  setModulesOf(u, [...modulesOf(u), moduleId], s);
+  if (m.charges) setCharge(u, moduleId, m.charges);
+  if (m.extraHp) setExtraHp(u, Math.min(extraHpCap(s, u), extraHpOf(u) + m.extraHp));
   /*
    * 装配消耗这台单位一回合。
    *
@@ -1041,10 +1240,10 @@ export function doUnmount(
   const list = modulesOf(u);
   if (!list.includes(moduleId)) return { ok: false, reason: '没装这个模块' };
   const m = MODULES[moduleId]!;
-  u.modules = list.filter((id) => id !== moduleId);
-  if (u.charges) delete u.charges[moduleId];
-  if (u.weaponUse) delete u.weaponUse[moduleId];
-  if (m.extraHp) u.extraHp = Math.max(0, Math.min(u.extraHp ?? 0, extraHpCap(s, u)));
+  setModulesOf(u, list.filter((id) => id !== moduleId), s);
+  setCharge(u, moduleId, undefined);
+  setWeaponUse(u, moduleId, undefined);
+  if (m.extraHp) setExtraHp(u, Math.max(0, Math.min(extraHpOf(u), extraHpCap(s, u))));
   // 上帝模式不收钱也不退钱：否则"装—拆"循环就是印钞机
   if (!opts.free) s.players[u.owner].gold += Math.floor(m.cost / 2);
   return { ok: true };
@@ -1053,7 +1252,7 @@ export function doUnmount(
 /** 额外生命上限 = 已装模块给的额度 + 别人给的授予（断电的模块不算） */
 export function extraHpCap(s: GameState, u: Unit): number {
   const off = offlineModules(s, u);
-  let n = u.extraHpBonus ?? 0;
+  let n = extraHpBonusOf(u);
   for (const id of modulesOf(u)) {
     if (off.has(id)) continue;
     n += MODULES[id]?.extraHp ?? 0;
@@ -1067,13 +1266,13 @@ export function ramAtkOf(s: GameState, u: Unit): number {
 }
 
 /** 这台装了「陀螺稳定器」吗：移动后开火不再吃 ×0.7 */
-export function hasGyro(u: { modules?: string[] }): boolean {
-  return modulesOf(u as Unit).some((id) => MODULES[id]?.steady);
+export function hasGyro(u: Unit): boolean {
+  return modulesOf(u).some((id) => MODULES[id]?.steady);
 }
 
 /** 这台装了「全地形履带」吗：森林 / 丘陵 / 沼泽按 1 步 */
-export function hasAllTerrain(u: { modules?: string[] }): boolean {
-  return modulesOf(u as Unit).some((id) => MODULES[id]?.stepAsOne);
+export function hasAllTerrain(u: Unit): boolean {
+  return modulesOf(u).some((id) => MODULES[id]?.stepAsOne);
 }
 
 /**
@@ -1163,7 +1362,7 @@ export function resolveArmorWeapon(
 
 /** 这件武器这一回合还能不能再打一次 */
 function shotReady(u: Unit, id: string, w: WeaponProfile, turn: number): boolean {
-  const rec = u.weaponUse?.[id];
+  const rec = weaponUseOf(u)[id];
   if (!rec) return true;
   if (rec.readyTurn !== undefined && turn < rec.readyTurn) return false;
   if (rec.turn !== turn) return true; // 新回合，次数重置
@@ -1172,12 +1371,11 @@ function shotReady(u: Unit, id: string, w: WeaponProfile, turn: number): boolean
 
 /** 打完一发之后记账：本回合次数 +1；要冷却的写 readyTurn */
 export function noteWeaponFired(u: Unit, id: string, w: WeaponProfile, turn: number): void {
-  const book = { ...(u.weaponUse ?? {}) };
+  const book = { ...weaponUseOf(u) };
   const rec = book[id];
   const shots = rec && rec.turn === turn ? (rec.shots ?? 0) + 1 : 1;
   const readyTurn = w.reload ? turn + w.reload + 1 : undefined;
-  book[id] = { turn, shots, ...(readyTurn !== undefined ? { readyTurn } : {}) };
-  u.weaponUse = book;
+  setWeaponUse(u, id, { turn, shots, ...(readyTurn !== undefined ? { readyTurn } : {}) });
 }
 
 /** 这一回合这台装甲总共还能开几枪（给 `modifyAttacks` 用） */
@@ -1186,7 +1384,7 @@ export function shotsLeftThisTurn(s: GameState, u: Unit, turn: number): number {
   let n = 0;
   for (const x of weaponsOf(u)) {
     if (off.has(x.id)) continue;
-    const rec = u.weaponUse?.[x.id];
+    const rec = weaponUseOf(u)[x.id];
     const used = rec && rec.turn === turn ? (rec.shots ?? 0) : 0;
     if (rec?.readyTurn !== undefined && turn < rec.readyTurn) continue;
     n += Math.max(0, (x.w.shots ?? 1) - used);
@@ -1247,7 +1445,10 @@ export function devicesOf(u: Unit): { id: string; m: ModuleDef }[] {
  * 表现出来是"刚装上的设备一次都用不了"。
  */
 export function chargesLeft(u: Unit, id: string): number {
-  const rec = u.charges?.[id];
+  /* G 步：先看 `Unit.items` 里那件模块实例的 `left`（唯一真相），再退回旧 custom.armor.charges */
+  const inst = (u.items ?? []).find((it) => it.id === id && isArmorSlot(it.slot));
+  if (inst && typeof inst.left === 'number') return Math.max(0, inst.left);
+  const rec = armorStateOf(u).charges?.[id];
   if (typeof rec === 'number') return Math.max(0, rec);
   return Math.max(0, MODULES[id]?.charges ?? 0);
 }
@@ -1316,8 +1517,8 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   const air = layer === 'air';
   if (!air) {
     if (def?.domain === 'water') {
-      if (!navigable(tile.terrain)) return false;
-    } else if (!passable(surfaceTerrain(tile))) return false;
+      if (!terrainNavigable(tile.terrain)) return false;
+    } else if (!terrainPassable(surfaceTerrain(tile))) return false;
   }
   for (const other of s.units) {
     if (other.id === mover.id || other.hp <= 0) continue;
@@ -1420,8 +1621,8 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
       if (Math.abs(t.x - u.x) + Math.abs(t.y - u.y) > 1) {
         return { ok: false, reason: '整备臂只够得着相邻的单位' };
       }
-      t.extraHpBonus = (t.extraHpBonus ?? 0) + SERVICE_BONUS_HP;
-      t.extraHp = Math.min(extraHpCap(s, t), (t.extraHp ?? 0) + SERVICE_BONUS_HP);
+      setExtraHpBonus(t, extraHpBonusOf(t) + SERVICE_BONUS_HP);
+      setExtraHp(t, Math.min(extraHpCap(s, t), extraHpOf(t) + SERVICE_BONUS_HP));
       break;
     }
 
@@ -1432,7 +1633,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
         if (n >= 2) break;
         if (!standableFor(s, u, sp.x, sp.y)) continue;
         const tile = earthTiles(s)[sp.y * earthW(s) + sp.x];
-        if (!tile || !passable(surfaceTerrain(tile))) continue;
+        if (!tile || !terrainPassable(surfaceTerrain(tile))) continue;
         if (marksAt(s, sp.x, sp.y).some((k) => k.kind === MINE_KIND)) continue;
         addMark(s, { kind: MINE_KIND, owner: u.owner, x: sp.x, y: sp.y, charges: 1 });
         n += 1;
@@ -1472,8 +1673,8 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
       for (const t of s.units) {
         if (t.owner !== u.owner || t.hp <= 0) continue;
         if (Math.abs(t.x - u.x) + Math.abs(t.y - u.y) > 1) continue;
-        t.extraHpBonus = (t.extraHpBonus ?? 0) + SHIELD_PROJ_HP;
-        t.extraHp = Math.min(extraHpCap(s, t), (t.extraHp ?? 0) + SHIELD_PROJ_HP);
+        setExtraHpBonus(t, extraHpBonusOf(t) + SHIELD_PROJ_HP);
+        setExtraHp(t, Math.min(extraHpCap(s, t), extraHpOf(t) + SHIELD_PROJ_HP));
         n += 1;
       }
       if (n === 0) return { ok: false, reason: '附近没有友军' };
@@ -1492,7 +1693,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
     default:
       return { ok: false, reason: '这件设备没有效果' };
   }
-  u.charges = { ...(u.charges ?? {}), [deviceId]: chargesLeft(u, deviceId) - 1 };
+  setCharge(u, deviceId, chargesLeft(u, deviceId) - 1);
   // 吃掉本回合的"非移动动作"：`acted` 一置位，`doAttack` 就会拒。
   u.acted = true;
   u.attacksLeft = 0;
@@ -1535,7 +1736,7 @@ export function rechargeQuote(s: GameState, u: Unit): RechargeQuote {
     devices += 1;
     chargeCost += Math.ceil(m.cost * CHARGE_REFILL_RATE * rate);
   }
-  const hpGap = Math.max(0, extraHpCap(s, u) - (u.extraHp ?? 0));
+  const hpGap = Math.max(0, extraHpCap(s, u) - extraHpOf(u));
   const hpCost = Math.ceil((hpGap / EXTRA_HP_PER_GOLD) * rate);
   return { devices, chargeCost, hpGap, hpCost, total: chargeCost + hpCost };
 }
@@ -1575,9 +1776,52 @@ export function doRecharge(s: GameState, unitId: string): MountResult {
   for (const { id, m } of devicesOf(u)) {
     const cap = m.charges ?? 0;
     if (cap <= 0) continue;
-    u.charges = { ...(u.charges ?? {}), [id]: cap };
+    setCharge(u, id, cap);
   }
-  u.extraHp = extraHpCap(s, u);
+  setExtraHp(u, extraHpCap(s, u));
   spendDock(dock, s.turn);
   return { ok: true };
+}
+
+
+// ── 装配/拆卸的按钮──────────────────────────
+//
+// 装甲单位在面板上要能**通过通用 unitActions 按钮**装模块、卸模块（之前可能靠旧面板：
+// MOUNT/UNMOUNT 是独立 Action，但面板需要按钮列表）。这里给一份 `armorUnitActions(s, u)`：
+//   · `mount:<模块id>`：装得上（`canMount` 通过）或点了会写原因（灰色）；
+//   · `unmount:<模块id>`：已装的每一件都列（卸下不花回合、退一半钱）。
+// 复用 `UnitActionOption` 的形状，走 `UNIT_ACTION` 的 `onUnitAction`（armor-expansion 接）。
+
+/** 装甲单位的「装配 / 拆卸」按钮（装甲扩展的 unitActions 用；不是装甲素体返回空） */
+export function armorUnitActions(s: GameState, u: Unit): UnitActionOption[] {
+  const def = s.unitTypes[u.type];
+  if (!def?.armorFrame) return [];
+  const out: UnitActionOption[] = [];
+  const mine = modulesOf(u);
+  /* 已装的：可拆卸 */
+  for (const id of mine) {
+    const m = MODULES[id];
+    if (!m) continue;
+    out.push({
+      id: `unmount:${id}`,
+      group: '拆卸',
+      label: `卸下「${m.name}」`,
+      detail: moduleSpecText(m),
+      note: `退 ${Math.floor(m.cost / 2)} 金`,
+    });
+  }
+  /* 可装的：按 canMount 判（装不上也列，灰着写原因） */
+  for (const m of Object.values(MODULES)) {
+    if (mine.includes(m.id)) continue;
+    const chk = canMount(s, u, m.id);
+    out.push({
+      id: `mount:${m.id}`,
+      group: '装配',
+      label: `装上「${m.name}」`,
+      detail: moduleSpecText(m),
+      disabled: !chk.ok,
+      note: chk.ok ? `${m.cost} 金 · 耗能 ${m.draw}` : (chk.reason ?? ''),
+    });
+  }
+  return out;
 }

@@ -22,7 +22,7 @@ import { holdOf } from './core/carry.ts';
 import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
-import { activeExpansions, expansionById } from './core/expansions.ts';
+import { activeExpansions, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
 import {
@@ -47,6 +47,7 @@ import {
   type RunState,
 } from './core/roguelike/run-state.ts';
 import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { pickUpItemDrops, pickUpFloorItemAt, isItemDrop } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
@@ -138,6 +139,7 @@ import {
   paintRect,
   paintTerrain,
   placeCity,
+  placeItem,
   placeUnit,
   rectH,
   rectOf,
@@ -148,6 +150,7 @@ import {
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
+import { itemTableFor, removeItem } from './core/items.ts';
 /*
  * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
  * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
@@ -179,9 +182,9 @@ import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
-import { earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
+import { clearedSet, earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
 import { describeIncoming, exportWholeSaveCode, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
-import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
+import { nodeOfLevel, type Chapter, type ChapterNode, clearedLevelIds } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
@@ -225,7 +228,7 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godFieldHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import { godBarHtml, godFieldHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
@@ -243,6 +246,8 @@ import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
+  connectRoom,
+  loadSeat,
   normalizeCode,
   originMismatch,
   saveSeat,
@@ -256,21 +261,39 @@ import { createRoomPolling } from './net/room-polling.ts';
 import { createRoomSession } from './net/room-session.ts';
 import { inviteLink as inviteLinkOf } from './net/invite.ts';
 import {
+  activeSlot,
   backupMatch,
   clearMatch,
   clearMatchCamera,
   exportMatch,
   flushMatchSave,
   importMatch,
-  isSaveScope,
   loadMatch,
   loadMatchCamera,
   queueMatchSave,
   saveMatch,
   saveMatchCamera,
-  setSaveScope,
+  saveToSlot,
+  setSaveSlot,
+  setSlotRoom,
   suspendSaves,
 } from './storage/save.ts';
+import {
+  SLOT_AUTO,
+  clearSlot,
+  currentSlot as storageCurrentSlot,
+  exportTextOfSlot,
+  listSlots,
+  migrateLegacySlots,
+  readSlot,
+  rememberSlotRoom,
+  setCurrentSlot as rememberCurrentSlot,
+  setSlotName,
+  slotInfo,
+  writeSlotText,
+  type SlotRecord,
+  type SlotRoomInfo,
+} from './storage/save-slots.ts';
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
@@ -278,6 +301,7 @@ import { applyUiTheme, currentUiMotionPreference, installUiConsole, uiMotionAllo
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { openSettingsDialog } from './ui/settings.ts';
+import { openSaveSlotsPanel, type SlotView } from './ui/save-slots.ts';
 import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
@@ -495,6 +519,19 @@ const starMapEl = pick<HTMLElement>(appEl, '#star-map');
  */
 const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
+
+/*
+ * 上帝模式「物品增删」按来源分组的开合状态。
+ * `<details>` 的 toggle 不冒泡，只能用捕获阶段挂在 #side 上；面板每次重建按集合回填 open。
+ */
+sideEl.addEventListener('toggle', (e) => {
+  const el = e.target as HTMLElement | null;
+  if (!el || el.tagName !== 'DETAILS') return;
+  const key = el.dataset.itemGroup;
+  if (key === undefined) return;
+  if ((el as HTMLDetailsElement).open) godItemGroupsClosed.delete(key);
+  else godItemGroupsClosed.add(key);
+}, { capture: true });
 /** 「结束回合」那一块的独立挂载点（在侧栏外面，见上面那段 Safari 的注释） */
 const footerEl = pick<HTMLElement>(appEl, '#footer-main');
 const drawerEl = pick<HTMLElement>(appEl, '#side-drawer');
@@ -577,8 +614,24 @@ if (new URLSearchParams(location.search).has('fresh')) {
  * 「继续上一局」时才装进来。在点之前**挂起自动存档**，
  * 否则这局占位会立刻覆盖掉真正的存档（那才是灾难）。
  */
+/*
+ * 存档槽（2026-12-21）：第一次启动先把旧单槽（warchess:match:v1）和旧房间草稿
+ * 搬进 1 号槽，再把「当前槽」对齐到上一次用的那个（清单里记着）。
+ */
+try {
+  migrateLegacySlots(localStorage);
+} catch {
+  // 存储不可用：照样按 0 号槽当纯内存对局跑
+}
+// 当前槽 + 它挂着的房间（刷新/重开页面之后，房间和槽一起恢复）
+{
+  const cur = storageCurrentSlot(localStorage);
+  setSaveSlot(cur, slotInfo(localStorage, cur).room);
+}
 const bootSave = loadMatch();
 let hasRealSave = bootSave !== null;
+/** 当前对局所在的槽（0 自动 / 1~6 手动）；自动存档就写进这里 */
+let saveSlotNo = activeSlot();
 /*
  * `?loadSave=1`：**开机就装存档**。
  *
@@ -1115,7 +1168,7 @@ function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat
   } else if (room || watching()) {
     return;
   }
-  if (!isSaveScope(seat?.code ?? null)) return;
+  /* 存档槽 (2026-12-21)：槽键永远有效，房间信息随槽一起记（见 storage/save.ts 的 flushMatchSave） */
   if (state.config.extractZoneId && !activeRogueStage()) return;
   const stage = activeRogueStage();
   if (stage?.run.activeRaid) {
@@ -1163,6 +1216,145 @@ function spectating(s = state): boolean {
  */
 function noSeat(): boolean {
   return godMode() || spectating();
+}
+
+// ---------- 存档槽 ----------
+
+/** 切到某个槽并同步「当前槽」清单：写自动存档就写到这个槽里了 */
+function switchSaveSlot(n: number, roomInfo: SlotRoomInfo | null = null): void {
+  saveSlotNo = n;
+  setSaveSlot(n, roomInfo);
+  rememberCurrentSlot(localStorage, n);
+}
+
+/**
+ * 继续某个槽：本机局直接装进棋盘；带房间号的槽先用原席位去「认领」房间。
+ *
+ *   ① 认领成功（`connectRoom` 拿到服务器最新快照）→ 进房，以服务器为准；
+ *   ② 房间没了 / 认领不上（过期、被删、席位令牌失效）→ 提示一句，按槽里
+ *      存的那份当本机对局继续，并把房间标记清掉（不然下次还去撞）。
+ *
+ * 切槽一律「先写完排队那一局、再换」——`switchSaveSlot` 会做。
+ */
+async function continueSlot(n: number): Promise<void> {
+  if (n === saveSlotNo && room) {
+    // 已经在联机房间里了：先把首页收起来，回到棋盘
+    closeTitle?.();
+    return;
+  }
+  if (n === saveSlotNo && hasRealSave) {
+    // 当前槽就是现在这局（从首页点「继续」进来）：把棋盘交回给玩家
+    closeTitle?.();
+    const saved = loadMatch();
+    if (saved) {
+      if (state.seed !== saved.seed || earthW(state) !== saved.w || earthH(state) !== saved.h || !hasBoard(saved, activeBoardId)) {
+        resetZoom();
+      }
+      replaceMatchState(saved);
+      if (saved.lootOwner === 'A') {
+        const progress = readRogueProgress();
+        if (progress?.run && matchesRaid(saved, progress.run)) resumeRaid(progress, false);
+      }
+    }
+    refreshMemory(state);
+    cachedView = null;
+    clearSelection();
+    suspendSaves(false);
+    persistMatch('immediate', room);
+    renderWithCamera(saved ? loadMatchCamera(saved) : null);
+    kickAiIfNeeded();
+    return;
+  }
+  if (n === saveSlotNo && !hasRealSave && room === null) {
+    // 当前槽是空的（例如刚开过一局又没落盘）：没什么可继续的
+    toast(`槽 ${n} 是空的`);
+    return;
+  }
+  const info = slotInfo(localStorage, n);
+  if (!info.present) {
+    toast(`槽 ${n} 是空的`);
+    return;
+  }
+  const stored = readSlot(localStorage, n);
+  if (!stored) {
+    toast(`槽 ${n} 的存档读不出来（可能来自旧版本或已损坏）`);
+    return;
+  }
+  if (room) detachRoom();
+  if (replay) exitReplay();
+  const roomInfo = info.room;
+  if (roomInfo && roomInfo.code) {
+    const saved = loadSeat(roomInfo.code);
+    const seatHint =
+      saved && (saved.spectator === true) === (roomInfo.spectator === true) && saved.seat === roomInfo.seat
+        ? saved
+        : roomInfo.spectator
+          ? { code: roomInfo.code, seat: 'A' as const, token: '', spectator: true }
+          : null;
+    try {
+      const joined = await connectRoom(roomInfo.code, roomInfo.spectator === true, seatHint);
+      if (joined) {
+        switchSaveSlot(n, { code: joined.seat.code, seat: joined.seat.seat, ...(joined.seat.spectator ? { spectator: true } : {}) });
+        closeTitle?.();
+        applyRoom(joined.seat, joined.snapshot);
+        toast(joined.seat.spectator ? `已回到房间 ${joined.seat.code} 观战` : `已回到房间 ${joined.seat.code}`);
+        return;
+      }
+      toast(`房间 ${roomInfo.code} 没了，按本机存档继续`);
+    } catch {
+      toast(`连不上房间 ${roomInfo.code}，按本机存档继续`);
+    }
+    // 房间回不去了：清掉槽上的房间标记，以下按本机对局继续
+    rememberSlotRoom(localStorage, n, null);
+  }
+  switchSaveSlot(n, null);
+  closeTitle?.();
+  replaceMatchState(stored);
+  resetRecorder();
+  resetZoom();
+  clearSelection();
+  suspendSaves(false);
+  persistMatch('immediate');
+  hasRealSave = true;
+  renderWithCamera(loadMatchCamera(state));
+  kickAiIfNeeded();
+  toast(roomInfo?.code ? `房间没了，已把槽 ${n} 当本机对局继续` : `已继续槽 ${n}`);
+}
+
+/** 把现在这一局（含房间号）写进手动槽 1~6；覆盖前先问一句 */
+function saveCurrentToSlot(n: number, confirmOverwrite = true): boolean {
+  if (replay) {
+    toast('复盘里不能存槽：先退出复盘');
+    return false;
+  }
+  if (n === saveSlotNo) {
+    // 已经在这一槽里：自动存档一直在写，直接提示即可
+    toast(`当前这一局就在槽 ${n}，会自动保存`);
+    return false;
+  }
+  const existing = slotInfo(localStorage, n);
+  if (confirmOverwrite && existing.present) {
+    const desc = describeSlotRecord(existing);
+    if (!window.confirm(`用当前这一局覆盖槽 ${n}（${desc}）？`)) return false;
+  }
+  if (!saveToSlot(n, state, room ? { code: room.code, seat: room.seat, ...(room.spectator ? { spectator: true } : {}) } : null)) {
+    toast('写不进浏览器存储（隐私模式？），这一槽没存上');
+    return false;
+  }
+  toast(`已存进槽 ${n}（以后关掉页面也能从这里接着打）`);
+  return true;
+}
+
+/** 槽列表里用的一句话 */
+function describeSlotRecord(rec: SlotRecord): string {
+  if (!rec.present) return '空';
+  const sm = rec.summary;
+  if (!sm) return '读不出来';
+  const parts: string[] = [];
+  if (rec.room?.code) parts.push(rec.room.spectator ? `房间 ${rec.room.code} 观战` : `房间 ${rec.room.code} · 你执 ${rec.room.seat}`);
+  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : `第 ${sm.turn} 回合`);
+  if (sm.winner) parts.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
+  return parts.join(' · ');
 }
 
 // ---------- 联机 ----------
@@ -1427,8 +1619,6 @@ function panelInput(known?: PlayerView): PanelInput {
 
   const view = known ?? viewNow();
   const picked = selectedUnit(view.state) ?? null;
-  const raid = picked?.owner === me() ? activeRogueStage()?.run.activeRaid : undefined;
-  const live = picked && raid?.unitGear?.[picked.id];
   return {
     view,
     me: me(),
@@ -1440,15 +1630,13 @@ function panelInput(known?: PlayerView): PanelInput {
      * 一起摆出来时，玩家会在"星球卡"上面看到刚才点的那块平原——像是没刷新。
      * 选中本身不清（关掉星图还要用），只是这一帧不显示。
      */
-    rogueLiveGear: live ?? undefined,
-    rogueCanManagePack: !!live && myTurn(),
-    rogueFloorDrops: live && picked ? state.drops?.flatMap((d, index) =>
-      d.x === picked.x && d.y === picked.y && d.fromType !== 'key' ? [{ index, itemId: d.fromType }] : []) : undefined,
     rogueUnit: picked?.rosterUid ? activeRogueStage()?.run.roster.find(r => r.uid === picked.rosterUid) : undefined,
     selectedUnit: starOpen ? null : picked,
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
     selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
+    /* 2026-12-21：选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
+    selectedUnitTile: !starOpen && selection.kind === 'unit' ? { x: picked?.x ?? 0, y: picked?.y ?? 0 } : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
     opsOpen: sideDrawer.opsOpen,
@@ -1517,12 +1705,24 @@ function panelInput(known?: PlayerView): PanelInput {
      * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
      * 同时省的也是这两段。
      */
+    /* 单位侧栏页签（2026-12-21）：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
+    ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
+      ? { unitTab: unitTabFor === picked.id ? unitTab : 'base' }
+      : {}),
     ...(state.config.godMode === true && replay === null
       ? {
+          // 上帝模式侧栏改两级页签
+          //   · 第一级「普通面板 / 上帝面板」；
+          //   · 普通面板下：详情｜背包 / 装备（即单位页签，只有选中单位时出现）；
+          //   · 上帝面板下：世界修改 / 兵种货架 / 物品增删。
+          // 老变量 godTab 仍是「当前上帝页」（panel/shelf/world/items）；这里把它翻译成
+          // 第一级的「普通面板」= panel，其余 = 上帝的某个页。
           godTab,
+          godTop,
           godShelf: godShelfHtml(godUi()),
           godField: godFieldHtml(godUi()),
           godWorld: godWorldHtml(godUi()),
+          godItems: godItemsHtml(godUi()),
         }
       : {}),
   };
@@ -4944,7 +5144,7 @@ function handleStarAction(act: string, el: HTMLElement): void {
        * 上帝模式默认停在货架页，星图又盖在棋盘上——不切到「战场概览」
        * 就找不到星图那张卡（以前星图一开会特判 renderPanel，现在没有那个分支了）。
        */
-      if (godMode()) godTab = 'panel';
+      if (godMode()) { godTab = 'panel'; godTop = 'normal'; }
       render();
       return;
     case 'star-close':
@@ -5067,7 +5267,7 @@ function handleAction(act: string, el: HTMLElement): void {
        * 三颗按钮要打开的东西（对局与阵营 / 战报 / 操作说明）都是普通面板里的卡，
        * 停在货架页时点它们什么也看不到。
        */
-      if (godMode()) godTab = 'panel';
+      if (godMode()) { godTab = 'panel'; godTop = 'normal'; }
       sideDrawer.openDesktopDock(el);
       return;
     case 'focus-ready': {
@@ -5147,6 +5347,74 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'item-pickup': {
+      /* 面板「脚下物品」的「拾取」按钮（新手拾取，走同一套 canPickUp 判定） */
+      const id = el.dataset.id ?? '';
+      if (!id || !myTurn() || state.winner) return;
+      const u = state.units.find((x) => x.id === id);
+      const idx = Number(el.dataset.dropIndex);
+      if (!u || !Number.isFinite(idx)) return;
+      const d = state.drops?.[idx];
+      if (!d || d.x !== u.x || d.y !== u.y) return;
+      /* 远征里 `drop:<物品>` 掉出来的也可能是"还没换成具体物品"的旧式掉落（`permit:` / `chest:`）——
+       * 走 `pickupFloorDrop` 统一处理（它在 `item:` 时走 addItem，在箱子/许可时走 collect）。 */
+      const stage = activeRogueStage();
+      let picked = false;
+      if (stage && isItemDrop(d.fromType)) {
+        const res = pickUpItemDrops(state, u);
+        picked = res.picked.length > 0;
+        if (!picked && res.left.length > 0) toast(res.left[0].reason);
+      } else if (stage) {
+        const r = pickupFloorDrop(state, rogueCtx(), u.id, idx);
+        picked = !!r.itemId;
+      } else {
+        const res = pickUpItemDrops(state, u);
+        picked = res.picked.length > 0;
+        if (!picked && res.left.length > 0) toast(res.left[0].reason);
+      }
+      if (picked) {
+        refreshMemory(state);
+        cachedView = null;
+        refreshSelection();
+        boardViewport.markBoardDirty();
+        invalidatePanel(sideEl);
+        persistMatch();
+        syncRogueHud();
+        render();
+      }
+      return;
+    }
+    case 'item-pickup-at': {
+      /* 2026-12-21：点格子面板里的「拾取」——这一格地上的物品塞进我方第一个能装的单位 */
+      if (!myTurn() || state.winner) return;
+      const idx = Number(el.dataset.dropIndex);
+      if (!Number.isFinite(idx)) return;
+      /* 2026-12-21：选中单位时面板里也有这颗按钮（单位卡的「地上的物品」）→ 格子取**单位站的那一格** */
+      let gx: number;
+      let gy: number;
+      if (selection.kind === 'tile') {
+        gx = selection.x;
+        gy = selection.y;
+      } else if (selection.kind === 'unit') {
+        const sid = selection.id;
+        const u = state.units.find((x) => x.id === sid);
+        if (!u) return;
+        gx = u.x;
+        gy = u.y;
+      } else return;
+      const r = pickUpFloorItemAt(state, me() ?? state.current, activeBoardId, gx, gy, idx);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      refreshMemory(state);
+      cachedView = null;
+      boardViewport.markBoardDirty();
+      invalidatePanel(sideEl);
+      persistMatch();
+      render();
+      return;
+    }
     case 'rogue-drop-slot':
     case 'rogue-pickup-drop': {
       if (!unitId || unitId !== el.dataset.unitId || !activeRogueStage() || !myTurn() || state.winner) return;
@@ -5725,6 +5993,13 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'save-slots': {
+      /* 2026-12-21 存档槽：设置里的入口打开同一张槽列表（导出对局挪到槽列表里） */
+      closeSettings();
+      openSaveSlots();
+      return;
+    }
+
     case 'export': {
       /*
        * 复盘期间不许导出。
@@ -5739,10 +6014,11 @@ function handleAction(act: string, el: HTMLElement): void {
         return;
       }
       const text = exportMatch(state);
-      void navigator.clipboard
-        ?.writeText(text)
-        .then(() => toast('对局已复制到剪贴板，可以直接发给对方'))
-        .catch(() => window.prompt('复制下面的内容发给对方：', text));
+      // 2026-12-21：旧的 `navigator.clipboard?.writeText` 在 HTTP 页面上静默失败，统一走 copyText
+      void copyText(text).then((result) => {
+        if (result === 'ok') toast('对局已复制到剪贴板，可以直接发给对方');
+        else showManualCopy(text, '对局');
+      });
       return;
     }
 
@@ -6015,10 +6291,35 @@ function handleAction(act: string, el: HTMLElement): void {
      * 侧栏标签页（2026-12-14 G4）：战场概览 ↔ 兵种货架。
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
+    case 'unit-tab': {
+      /* 单位侧栏页签（2026-12-21）：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
+      const tab = el.dataset.tab === 'pack' ? 'pack' : el.dataset.tab === 'action' ? 'action' : 'base';
+      const curId = selectedUnitId();
+      if (unitTab === tab && unitTabFor === curId) return;
+      unitTab = tab;
+      unitTabFor = curId;
+      render();
+      return;
+    }
+
+    case 'god-top': {
+      const top = el.dataset.top === 'god' ? 'god' : 'normal';
+      if (godTop === top) return;
+      godTop = top;
+      // 切到上帝面板时把二级页签落到一个有效页（默认世界修改 = godTab 'world'）；切回普通面板保持 godTab='panel'
+      if (top === 'god' && godTab === 'panel') godTab = 'world';
+      if (top === 'normal') godTab = 'panel';
+      render();
+      return;
+    }
+
     case 'god-tab': {
-      const tab = el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : 'shelf';
-      if (godTab === tab) return;
+      const tab =
+        el.dataset.tab === 'panel' ? 'panel' : el.dataset.tab === 'world' ? 'world' : el.dataset.tab === 'items' ? 'items' : 'shelf';
+      if (godTab === tab && (tab === 'panel' || godTop === 'god')) return;
       godTab = tab;
+      // 二级页签被点 = 一定在第一级「上帝面板」这一档
+      if (tab !== 'panel') godTop = 'god';
       render();
       return;
     }
@@ -6140,6 +6441,42 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+
+    case 'god-item': {
+      /* 上帝模式「塞物品」——给当前选中单位塞一件（免费、不算槽位上限） */
+      const u = selectedUnit(state);
+      const itemId = el.dataset.item;
+      if (!u || !itemId) return;
+      const r = placeItem(state, u.id, itemId);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      godApply(r);
+      return;
+    }
+
+    case 'god-item-del': {
+      /* 物品增删页签：从当前选中单位的背包里移除一件（上帝模式免费操作）。
+         state.itemTable 里是带函数的物品定义，structuredClone 会抛
+         「The object can not be cloned」→ 必须先摘表再拼回（同 sandbox 的 clone）。 */
+      const u = selectedUnit(state);
+      const uid = el.dataset.uid;
+      if (!u || !uid) return;
+      let next: GameState;
+      try {
+        const { itemTable: _drop, ...rest } = state as GameState & { itemTable?: unknown };
+        next = structuredClone(rest as GameState);
+        if ('itemTable' in state) next.itemTable = itemTableFor(next.config.expansionIds);
+      } catch {
+        toast('移除失败：这一局的状态没法复制');
+        return;
+      }
+      const target = next.units.find((x) => x.id === u.id);
+      if (!target || !removeItem(target, uid)) return;
+      godApply({ ok: true, state: next });
+      return;
+    }
 
     case 'god-clear': {
       godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
@@ -6670,6 +7007,8 @@ async function runAiTurn(
  * "开局"这件事有两个门：一个有选项、一个没有。现在它只负责回门口。
  */
 let closeTitle: (() => void) | null = null;
+/** 存档槽弹窗句柄（2026-12-21）：声明放在前面，避免靠后的 `let` 撞上启动时的暂时性死区 */
+let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
   removeModeCoach();
@@ -6702,8 +7041,15 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     aiPaused = true;
   }
 
-  // 启动时 state 可能是占位局；首页预览和「继续」读同一个存档槽。
-  const saved = hasRealSave || room ? loadMatch() : null;
+  // 启动时 state 可能是占位局；首页预览读当前槽。当前槽还没有对局时，看 0 号自动存档
+  // （旧存档刚搬进槽 1 时当前槽已经切到 1；这里只是兜底）。
+  const saved = (() => {
+    if (!hasRealSave && !room) return null;
+    const cur = loadMatch();
+    if (cur) return cur;
+    const zero = listSlots(localStorage).find((r) => r.n === SLOT_AUTO);
+    return zero && zero.present && zero.summary && !zero.summary.winner ? readSlot(localStorage, SLOT_AUTO) : null;
+  })();
   let preview: TitleOptions['preview'];
   if (saved) {
     try {
@@ -6729,36 +7075,15 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     firstVisit: !hasRealSave && !tutorialSeen(),
     version: BUILD_VERSION,
     saveVersion: CURRENT_VERSION,
+    // 存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
+    saveSlots: () => { openSaveSlots(); },
     onNew: newGameFlow,
-    onRogue: openRoguelike,
+    // 首页「远征搜掠」按钮 = 打开「开始对局」并把左侧页签切到「远征」（不是旧的独立面板）
+    onRogue: () => newGameFlow('expedition'),
     onTutorial: showTutorialPicker,
     onContinue: () => {
-      // 存档在开机时被挂起了，这里才真正装进来（见 bootSave 那段注释）
-      const saved = loadMatch();
-      if (saved) {
-        if (state.seed !== saved.seed || earthW(state) !== saved.w || earthH(state) !== saved.h || !hasBoard(saved, activeBoardId)) {
-          resetZoom();
-        }
-        replaceMatchState(saved);
-        if (saved.lootOwner === 'A') {
-          const progress = readRogueProgress();
-          if (progress?.run && matchesRaid(saved, progress.run)) resumeRaid(progress, false);
-        }
-      }
-      suspendSaves(false);
-      /*
-       * 读进来之后**立刻写回一份**（2026-11-20）。
-       *
-       * `loadMatch` 会把兵种表里没有的棋子摘掉，但那只是内存里的那份；
-       * 不写回的话，本机存的还是脏存档——下次继续上一局又得清理一遍，
-       * 而且"脏的东西一直躺在存档里"这件事本身就说不通。
-       */
-      if (saved) persistMatch('immediate', room);
-      refreshMemory(state);
-      cachedView = null;
-      clearSelection();
-      renderWithCamera(saved ? loadMatchCamera(saved) : null);
-      kickAiIfNeeded();
+      // 首页已经嵌了槽列表（没有「继续上一局」按钮了）；万一有旧入口走到这里，就打开弹窗版
+      openSaveSlots();
     },
     onOnline: () => {
       const btn = document.querySelector<HTMLButtonElement>('[data-act="online"]');
@@ -6767,7 +7092,6 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     },
     onManual: openManualFlow,
     onEditor: openUnitEditorFlow,
-    onImport: importMatchFlow,
     onReplay: pickReplayFile,
     onExportSave: exportWholeSaveFlow,
     onImportSave: importWholeSaveFlow,
@@ -6816,7 +7140,7 @@ function openUnitEditorFlow(): void {
  * @param tab 打开时停在哪一页。不传＝战役页（原来就是这样）。
  *   「回路线图」传 `'levels'` 直接落到关卡页。
  */
-function newGameFlow(tab?: 'battle' | 'levels' | 'editor', chapter?: string): void {
+function newGameFlow(tab?: 'battle' | 'levels' | 'editor' | 'expedition', chapter?: string): void {
   if (openingSetupPanel) return;
   if (setupPanel) {
     startSetupPanel(setupPanel, tab, chapter);
@@ -7232,7 +7556,7 @@ function hardResetRogue(): boolean {
   rogue = null;
   syncRogueHud();
   // 同一存档槽也可能是普通对局，只有搜打撤棋盘需要退出。
-  if (!room && !replay && isSaveScope(null)) {
+  if (!room && !replay) {
     const match = loadMatch();
     if (match?.lootOwner === 'A') {
       clearMatch();
@@ -7540,7 +7864,7 @@ function startRogueStage(): void {
         kills: 0,
         moved: false,
         acted: false,
-      }, r);
+      }, r, state);
       state.unitTypes = bound.types;
       state.units.push(bound.unit);
     }
@@ -8008,6 +8332,7 @@ function syncMatchGuide(): void {
     state, me: me() ?? state.current, mode: expedition ? 'expedition' : musou ? 'musou' : null,
     evolved: musouEvolvedInMatch,
     evacReady: expedition ? evacReadiness(state, rogueCtx().playerSeat).ok : false,
+    looted: expedition ? (activeRogueStage()?.run.activeRaid?.lootLog?.length ?? 0) > 0 : false,
     onOpenGuide: openModeGuide,
   });
 }
@@ -8060,7 +8385,9 @@ function syncRogueHud(): void {
   const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
   const info = document.createElement('span');
   info.className = 'rogue-info';
-  info.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? 0} 件 · 委托 ${progress || '无'}`;
+  /* 战利品件数：箱子不再记 `state.picked` 账，改数我方差旅背包里的装备件数 */
+  const lootCount = state.units.filter((u) => u.owner === 'A').reduce((n, u) => n + (u.items ?? []).filter((it) => it.slot === 'gear').length, 0);
+  info.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? lootCount} 件 · 委托 ${progress || '无'}`;
   el.replaceChildren(info);
   if (zone) {
     const { biome, mutator, theme } = zoneScenario(zone, rogue.run.seed, rogue.run.expansions);
@@ -8558,9 +8885,9 @@ function kickAiIfNeeded(): void {
 /**
  * 导入对局：把对方发来的一串文本变成当前这局。
  *
- * 从 `handleAction` 的 case 里抽出来的，因为首页也要用（2026-11-04 起
- * 「导入对局」只在首页出现）。抽出来之后那段"换局要重置哪些东西"的清单
- * 只有一份，不会在两侧走岔。
+ * 首页「更多」里的「导入对局」已去掉——导入统一走存档槽弹窗里
+ * 每一槽的「导入…」（粘贴文本或选文件），这个函数留作存档槽导入的实现。
+ * 换局要重置哪些东西的清单仍只此一份。
  */
 /**
  * 整份存档导出（2026-12-16）：把本机章节进度 + 远征搜掠打包成一个 WSA1 码，
@@ -8570,10 +8897,11 @@ function exportWholeSaveFlow(): void {
   const data = readWholeSave(localStorage);
   const code = exportWholeSaveCode(data);
   const summary = describeIncoming(data);
-  void navigator.clipboard
-    ?.writeText(code)
-    .then(() => toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入整份存档」粘贴即可`))
-    .catch(() => window.prompt(`复制下面的存档码到另一台设备「导入整份存档」：\n（${summary}）`, code));
+  // 2026-12-21：同上，改走 copyText，失败亮手动复制框
+  void copyText(code).then((result) => {
+    if (result === 'ok') toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入存档」粘贴即可`);
+    else showManualCopy(code, '整份存档码');
+  });
 }
 
 /**
@@ -8616,7 +8944,8 @@ function importMatchFlow(): void {
 
   // 存档里只有扩展 id，本机没注册的规则会静默失效——必须先告诉用户，
   // 否则两边算出来的结果会不一样，谁都不知道为什么。
-  const missing = imported.config.expansionIds.filter((id) => !expansionById(id));
+  // 2026-12-20 R2 / C 步：子条目 id（如 bloodbath）也是认得的规则
+  const missing = imported.config.expansionIds.filter((id) => !isKnownRuleId(id));
   if (missing.length > 0) {
     toast(`注意：这局用了本机没有的规则（${missing.join('、')}），它们不会生效`);
   }
@@ -8648,6 +8977,8 @@ function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain'
     activeUnits: state.unitTypes,
     dev,
     host: document.body,
+    /* 百科也要涂黑（按通关记录，和规则书同一把尺子） */
+    clearedLevels: clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage))),
     ...extra,
   });
 }
@@ -9461,7 +9792,19 @@ let godPlay: 'me' | 'both' | null = 'both';
  * 进去先看到的是正常的面板（属性卡 / 战报 / 席位）；要摆兵就点「兵种货架」页签。
  * 纯界面状态，不进存档。
  */
-let godTab: 'panel' | 'shelf' | 'world' = 'panel';
+let godTab: 'panel' | 'shelf' | 'world' | 'items' = 'panel';
+/**
+ * 上帝模式第一级页签：'normal' = 普通面板（详情｜背包·装备），
+ * 'god' = 上帝面板（世界修改｜兵种货架｜物品增删）。纯界面状态，不进存档。
+ */
+let godTop: 'normal' | 'god' = 'normal';
+/**
+ * 单位侧栏页签：选中单位时的「详情 / 背包」。默认「详情」；
+ * 切换选中单位（或取消选择）时复位回「基础信息」。纯界面状态，不进存档。
+ */
+let unitTab: 'base' | 'action' | 'pack' = 'base';
+/** 上次选中的单位 id：`unitTab` 跟着它复位（切单位 → 回「基础信息」） */
+let unitTabFor: string | null = null;
 /**
  * AI 正在替对面走那一个回合。
  *
@@ -9472,6 +9815,12 @@ let godTab: 'panel' | 'shelf' | 'world' = 'panel';
 let godPassing = false;
 /** 货架按扩展包筛选（'' = 全部）。和侧栏那个分开存：两边看的东西不一样 */
 let godPack = '';
+/**
+ * 上帝模式「物品增删」页里被收起来的来源组（键 = 物品 `owner` / 'core'）。
+ * 按物品来源分类、可展开可收起，节约找东西的时间。
+ * 面板每帧重建，所以开合状态记在这里（和 sideDrawer 的 openFolds 一个道理）。
+ */
+const godItemGroupsClosed = new Set<string>();
 /** 货架按时代筛选（0 = 全部）。理由同上：沙盒里想看的是"这一代有什么" */
 let godEra = 0;
 /**
@@ -9646,11 +9995,27 @@ function godUi() {
     brush: godBrush,
     selection: godSelectionForUi(),
     pack: godPack,
+    itemGroupsClosed: godItemGroupsClosed,
     era: godEra,
     // 没挑过时代就按这一局的起始时代：从青铜开局的人摆出来的城，
     // 没有理由默认成另一个时代
     cityEra: godCityEra || state.config.startEra,
     pickedRank: pickedCultivatorRank(),
+    // 上帝模式「塞物品」给当前选中的那个单位
+    pickedUnit: (() => {
+      const u = selectedUnit(state);
+      if (!u) return null;
+      return { id: u.id, name: state.unitTypes[u.type]?.name ?? u.type };
+    })(),
+    /* 物品增删页签：选中单位当前的背包（物品名 + uid + 次数） */
+    pickedItems: (() => {
+      const u = selectedUnit(state);
+      if (!u) return [];
+      return (Array.isArray(u.items) ? u.items : []).map((it) => {
+        const def = state.itemTable?.[it.id];
+        return { uid: it.uid, id: it.id, name: def?.name ?? it.id, slot: it.slot, ...(it.left !== undefined ? { left: it.left } : {}) };
+      });
+    })(),
     running: godRunning,
     round: godRound,
     result: godResult,
@@ -10239,7 +10604,8 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   peerSeated = seat.spectator === true ? true : peersAllSeated(snapshot, seat.seat);
   saveSeat(seat);
   rememberRoom(seat.code);
-  setSaveScope(seat.code);
+  // 房间信息挂在当前槽上（存档槽 2026-12-21）：自动存档时房间名与席位一起记进槽
+  setSlotRoom({ code: seat.code, seat: seat.seat, ...(seat.spectator ? { spectator: true } : {}) });
   dropHeatFlash();
   replaceMatchState(snapshot.state);
   /*
@@ -10288,9 +10654,11 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
 function leaveRoom(): void {
   const wasWatching = watching();
   rememberMatchCamera();
+  // 退出房间 = 只是断开在线连接；槽里的对局和房间号都留着，之后在存档槽点「继续」就能回房
   detachRoom();
+  setSlotRoom(null);
   dropHeatFlash();
-  // 回到本机那局：进房间时没动过它，原样还在
+  // 设进这一槽的「最近一局」后面再开新对局会直接被覆盖
   replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   resetRecorder();
   resetZoom();
@@ -11194,6 +11562,117 @@ if (new URLSearchParams(location.search).has('admin')) {
  * 为什么自己建节点而不进 render()：面板每帧重建，而弹窗是**短暂**的、带输入
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
+/**
+ * 存档槽（2026-12-21）：
+ *   · 首页主菜单里有一颗「存档槽」按钮（`data-title="slots"`），点它打开槽弹窗；
+ *   · 设置里的「存档槽」也打开同一张弹窗（`openSaveSlots`）。
+ *
+ * 0 号自动存档 + 1~6 号手动槽，数据与事件共用 `slotPanelOptions`。
+ */
+
+/** 槽列表的数据摘要（弹窗与首页嵌版共用） */
+function buildSlotViews(): SlotView[] {
+  return listSlots(localStorage).map((r) => {
+    const sm = r.summary;
+    const when = r.savedAt
+      ? new Date(r.savedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '';
+    const bits: string[] = [];
+    if (sm) {
+      bits.push(sm.levelName ? `关卡「${sm.levelName}」` : '普通对局');
+      bits.push(`第 ${sm.turn} 回合`);
+      bits.push(`${sm.w}×${sm.h}`);
+      bits.push(`${sm.seats} 家`);
+      if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
+    }
+    if (r.room?.code) bits.push(r.room.spectator ? '观战' : `你执 ${r.room.seat}`);
+    if (when) bits.push(when);
+    return {
+      n: r.n,
+      present: r.present,
+      line: r.present
+        ? sm
+          ? (r.room?.code ? `联机${r.room.spectator ? '观战' : ''}` : '') +
+            `${sm.levelName ? (r.room?.code ? ' · ' : '') + `关卡「${sm.levelName}」` : r.room?.code ? '' : '普通对局'}` +
+            (sm.winner ? ' · 已打完' : '')
+          : '读不出来'
+        : '空',
+      meta: bits.join(' · '),
+      roomCode: r.room && r.present ? r.room.code : null,
+      current: r.n === saveSlotNo && hasRealSave && r.present,
+      name: r.name ?? '',
+    };
+  });
+}
+
+/** 弹窗版与首页嵌版共用的面板参数（数据刷新回调由各自的 refresh 传入） */
+function slotPanelOptions(refresh: () => void) {
+  return {
+    slots: buildSlotViews(),
+    canSaveCurrent: replay === null && hasRealSave && !watching(),
+    exportText: (n: number) => exportTextOfSlot(localStorage, n),
+    importText: (n: number, text: string) => {
+      // 从「导出对局」或快照文本导入：不带房间（粘来的只是局面本身）
+      if (!writeSlotText(localStorage, n, text)) {
+        return { ok: false, reason: '这段文本不是有效的对局存档（或来自旧版本）' };
+      }
+      refresh();
+      return { ok: true };
+    },
+    /** 存当前这一局进槽：成功时把新槽重算显示（名字/摘要） */
+    saveCurrent: (n: number) => {
+      const ok = saveCurrentToSlot(n);
+      if (ok) refresh();
+      return ok;
+    },
+    clearSlot: (n: number) => {
+      clearSlot(localStorage, n);
+      if (n === saveSlotNo) {
+        // 当前这一局的槽被删了：自动存档切回 0 号（当前内存里这局还在，下一次落盘会进 0 号）
+        switchSaveSlot(SLOT_AUTO, null);
+        setSlotRoom(null);
+      }
+      refresh();
+    },
+    renameSlot: (n: number, name: string) => {
+      const ok = setSlotName(localStorage, n, name);
+      if (ok) refresh();
+      return ok;
+    },
+    /** 给面板一个「重读槽列表」的回调：存当前 / 改名成功后用它把新列表刷出来 */
+    refreshSlots: () => buildSlotViews(),
+    continueSlot: (n: number) => continueSlot(n),
+  };
+}
+
+/** 弹窗版：设置里的「存档槽」（不在首页时也能开同一张列表） */
+function openSaveSlots(): void {
+  if (saveSlotsDialog) return;
+  // 先写完排队那一局，再读槽
+  flushMatchSave();
+  const handle = openSaveSlotsPanel(document.body, {
+    ...slotPanelOptions(() => handle.update(buildSlotViews())),
+    onClose: () => {
+      saveSlotsDialog = null;
+      // 关掉存档槽弹窗后，首页的预览信息跟着更新
+      if (document.querySelector('.title-screen')) refreshTitlePreview();
+    },
+  });
+  saveSlotsDialog = handle;
+}
+
+/** 重建首页（槽面板改过东西之后刷新「继续上一局」的回合数与预览） */
+function refreshTitlePreview(): void {
+  const host = document.body;
+  const layer = host.querySelector<HTMLElement>('.title-screen');
+  if (!layer) return;
+  if (document.querySelector('.slots-mask')) return;
+  // 先把旧层从 DOM 和 closeTitle 上真正摘掉（不然 openTitle 会以为首页还开着，新首页挂不上）
+  layer.remove();
+  closeTitle = null;
+  showTitle();
+}
+
 let settingsDialog: ReturnType<typeof openSettingsDialog> | null = null;
 
 function closeSettings(): void {

@@ -91,7 +91,13 @@ export function manualBooks(enabled: string[]): ManualBook[] {
   // 先过别名表再比对——老存档里写的是合并前的 id（fantasy-core / naval-fleet……），
   // 不迁移的话书单会少掉整册，而玩家不会知道"规则书去哪了"。
   const live = normalizeExpansionIds(enabled);
-  const active = EXPANSIONS.filter((e) => live.includes(e.id));
+  /*
+   * 2026-12-20 R2 / B 步：`live` 里可能有子条目 id（`Expansion.subRules` 里的）——
+   * 开了某包的子条目，那个包的册子（小型册）就该出现。
+   */
+  const active = EXPANSIONS.filter(
+    (e) => live.includes(e.id) || (e.subRules ?? []).some((r) => live.includes(r.id)),
+  );
 
   const small = active.filter((e) => e.scale !== 'large');
   if (small.length > 0) {

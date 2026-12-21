@@ -6,16 +6,18 @@
  *   · **同类只生效一件**（两件甲取最好的那件，不叠加）；
  *   · 装备**只加面板**（攻/甲/血/射程/视野），改规则一律留给藏品 `relics`。
  *
- * 为什么装备要用"派生兵种 id"而不是给 Unit 加字段：
- * 引擎里攻/甲/射程都读 `state.unitTypes[type]`，没有实例级覆盖字段
- * （只有 `maxHpBonus` 这一项例外）。所以这里照搬 `compile.ts` 的老办法——
- * 给一套装备生成一个派生 type，`militia` → `militia#g:sword+leather`，
- * 规则内核一个字都不用改，面板读的也是同一张表。
+ * 存储：装备**不再派生兵种**（旧 `militia#g:sword+leather`
+ * 已删）。局外仍用 `RosterUnit.gear`（3 个 id 的数组）当花名册/仓库数据；进战斗时写进
+ * `Unit.items`（`slot:'gear'`、被动生效、一直可见），数值走 `ItemDef.mods`，
+ * 由规则层 `itemModsOf(s, u)` 叠上去（同类只生效一件 = 相同 `group` 取 rank 最高）。
+ *
+ * 本文件里的 `ITEMS` 仍是这批装备的**数据来源**（掉落/售价/图鉴/局外结算都读它）；
+ * 进入本局物品表的是下面派生出来的 `ItemDef`（`GEAR_ITEM_DEFS`，`owner:'core'`）。
  */
 
 /** 每个兵几个格 */
-import type { Chest, UnitTypeDef } from '../types.ts';
-import { unitStatVariant } from '../unit-variant.ts';
+import type { Chest, ItemDef as CoreItemDef, UnitTypeDef } from '../types.ts';
+import { registerItem } from '../items.ts';
 import { isKnownExpeditionUnit, normalizeExpeditionPacks, packName, resolveUnitDef } from './packs.ts';
 
 export const GEAR_SLOTS = 3;
@@ -126,6 +128,79 @@ export const ITEMS: Record<string, ItemDef> = {
   fusion_core: { id: 'fusion_core', name: '微型聚变核心', kind: 'misc', quality: 5, atk: 15, atkPct: 36, armor: 9, armorPct: 28, maxHp: 60, maxHpPct: 42, range: 1, vision: 2, packId: 'armor-era8' },
 };
 
+/**
+ * 把远征的 37 件装备（+ 许可 / 押运封条）**转成通用物品定义**。
+ *
+ * 口径（用户在 H 步拍板）：`slot:'gear'`、`activate:'passive'`、`visible:'always'`、
+ * `owner:'core'`（核心本体物品，每局都在 `state.itemTable` 里）；数值写 `mods`；
+ * `group`=装备的 kind（同类只生效一件）、`rank`=品质（同 kind 里品质最高的那件生效）。
+ * 许可与押运封条也是 `gear` 物品（占 1 格、能丢能卖），效果不在数值上（结算/解锁照旧按 id 认）。
+ */
+export function registerGearItems(): CoreItemDef[] {
+  const out: CoreItemDef[] = [];
+  for (const it of Object.values(ITEMS)) {
+    const def: CoreItemDef = {
+      id: it.id,
+      name: it.name,
+      summary: gearBonusText(it),
+      owner: 'core',
+      slot: 'gear',
+      activate: 'passive',
+      visible: 'always',
+      group: it.kind,
+      rank: it.quality,
+      mods: {
+        atk: it.atk, atkPct: it.atkPct, armor: it.armor, armorPct: it.armorPct,
+        maxHp: it.maxHp, maxHpPct: it.maxHpPct, range: it.range, vision: it.vision,
+      },
+    };
+    registerItem(def);
+    out.push(def);
+  }
+  const seal: CoreItemDef = {
+    id: ESCORT_SEAL, name: '押运封条', summary: '押运物资 · 占1格，带回完成押运委托',
+    owner: 'core', slot: 'gear', activate: 'passive', visible: 'always',
+  };
+  registerItem(seal);
+  out.push(seal);
+  return out;
+}
+
+/** 许可物品定义（`permit:<兵种>`；效果是回基地解锁/招募，不是数值） */
+function permitItemDef(id: string): CoreItemDef | null {
+  const type = permitUnitId(id);
+  if (!type) return null;
+  return {
+    id, name: permitDisplayName(id), summary: itemEffectText(id),
+    owner: 'core', slot: 'gear', activate: 'passive', visible: 'always',
+  };
+}
+
+/**
+ * 某件远征装备/许可/封条的**通用物品定义**（找不到就按 id 现造许可定义）。
+ * 它在 `items.registerItem` 里登记过，所以 `itemDefOf` 查得到；`itemTableFor` 里
+ * `owner:'core'` 的都会进本局表。
+ */
+export function gearItemDefOf(id: string | null | undefined): CoreItemDef | undefined {
+  if (!id) return undefined;
+  const d = itemById(id);
+  if (d) {
+    return {
+      id: d.id, name: d.name, summary: gearBonusText(d), owner: 'core', slot: 'gear',
+      activate: 'passive', visible: 'always', group: d.kind, rank: d.quality,
+      mods: {
+        atk: d.atk, atkPct: d.atkPct, armor: d.armor, armorPct: d.armorPct,
+        maxHp: d.maxHp, maxHpPct: d.maxHpPct, range: d.range, vision: d.vision,
+      },
+    };
+  }
+  if (id === ESCORT_SEAL) {
+    return { id: ESCORT_SEAL, name: '押运封条', summary: '押运物资 · 占1格，带回完成押运委托', owner: 'core', slot: 'gear', activate: 'passive', visible: 'always' };
+  }
+  return permitItemDef(id) ?? undefined;
+}
+
+
 /** 装备的"身价"：卖店价与结算估值共用一把尺子 */
 export const ITEM_PRICE: Record<string, number> = {
   // 武器
@@ -231,6 +306,7 @@ export function gearBonus(gear: readonly (string | null)[] | undefined): GearBon
 
 export const ESCORT_SEAL = 'cargo:seal';
 
+
 function fmtStat(label: string, flat?: number, pct?: number): string {
   if (flat && pct) return `${label}+${flat}(+${pct}%)`;
   if (flat) return `${label}+${flat}`;
@@ -264,44 +340,11 @@ export function gearIsEmpty(gear: readonly (string | null)[] | undefined): boole
   return !(gear ?? []).some(id => !!itemById(id) || isPermitItem(id));
 }
 
-/** 一组装备的签名（只取有效的、排过序的 id），用于生成派生 type */
-export function gearSig(gear: readonly (string | null)[] | undefined): string {
-  const ids = (gear ?? []).filter((g): g is string => !!itemById(g));
-  const kinds = new Set<string>();
-  const kept: string[] = [];
-  for (const id of ids) {
-    const def = ITEMS[id]!;
-    if (kinds.has(def.kind)) continue;
-    kinds.add(def.kind);
-    kept.push(id);
-  }
-  return kept.sort().join('+');
-}
-
-/** 派生兵种 id 的分隔符：`rifleman#g:mail+sword` */
-const GEAR_MARK = '#g:';
-
-export function gearTypeId(baseType: string, gear: readonly (string | null)[] | undefined): string {
-  const sig = gearSig(gear);
-  return sig ? `${baseType}${GEAR_MARK}${sig}` : baseType;
-}
-
-export function parseGearType(type: string): { base: string; gear: string[] } | null {
-  const at = type.indexOf(GEAR_MARK);
-  if (at <= 0) return null;
-  const base = type.slice(0, at);
-  const gear = type
-    .slice(at + GEAR_MARK.length)
-    .split('+')
-    .filter(Boolean);
-  return { base, gear };
-}
-
-/** 去掉装备尾巴，拿回基础兵种 id（含卡等级后缀 `~L2`） */
-export function stripGear(type: string): string {
-  const parsed = parseGearType(type);
-  return parsed ? parsed.base : type;
-}
+/*
+ * 2026-12-21 `gearSig / gearTypeId / parseGearType / stripGear / registerGearVariant`
+ * 已删——装备不再派生 `militia#g:sword+leather` 这种兵种 id，而是 `Unit.items`（slot:'gear'）。
+ * 老存档里还躺着 `#g:` 兵种 id 的，由 `save-migrate` v18 拆回基础兵种 + 物品。
+ */
 
 /**
  * 治疗费：按"缺多少血补多少"折算，最多 **25% 单价**（2026-11-29 用户定：按兵种单价百分比）。
@@ -323,42 +366,6 @@ export function padGear(gear: readonly (string | null)[] | undefined): (string |
   const out: (string | null)[] = [];
   for (let i = 0; i < GEAR_SLOTS; i += 1) out.push(gear?.[i] ?? null);
   return out;
-}
-
-/**
- * 注册带装备的兵种变体，返回类型 id。
- *
- * 和 `compile.ts` 的卡等级一个套路：**派生 type 而不是改原表**——原表是双方共用的，
- * 改它等于给敌人也发装备。派生出来的 type 只挂在玩家这一侧的兵身上。
- */
-export function registerGearVariant(
-  types: Record<string, UnitTypeDef>,
-  baseType: string,
-  gear: readonly (string | null)[] | undefined,
-): string {
-  const id = gearTypeId(baseType, gear);
-  if (id === baseType) return baseType;
-  if (types[id]) return id;
-  const def = types[baseType];
-  if (!def) return baseType;
-  const b = gearBonus(gear);
-  const atk = b.atk + Math.round((def.atk ?? 0) * (b.atkPct / 100));
-  const armor = b.armor + Math.round((def.armor ?? 0) * (b.armorPct / 100));
-  const hp = b.maxHp + Math.round((def.maxHp ?? 0) * (b.maxHpPct / 100));
-  /*
-   * 克隆逻辑统一在 `core/unit-variant.ts`（2026-12-09）。
-   * id（`兵种#g:装备`）和名字（"民兵·剑甲"）由这里给，保持原样——
-   * 装备的派生 id 会被撤离结算和存档引用。
-   *
-   * 名字带上装备，玩家在面板上才看得见"这个兵穿了什么"——
-   * 只写"· 装备"等于什么都没说。取每件名字的最后一个字（铁剑→剑、皮甲→甲）。
-   */
-  return unitStatVariant(
-    types,
-    baseType,
-    { atk, armor, hp, range: b.range, vision: b.vision },
-    { id, artId: def.artId ?? def.id, name: `${def.name}·${gearTags(gear)}` },
-  );
 }
 
 /** 结合固定值与百分比装备加成后的生命上限（治疗、营地血条与战局变体共用同一公式） */
@@ -510,3 +517,6 @@ export function lootFrom(fromType: string, def: UnitTypeDef | undefined, roll: n
   }
   return lootForType(def, roll, enabledPacks);
 }
+
+// 模块加载时就把这批核心装备登记进物品注册表（`itemTableFor` 会把 owner:'core' 的放进每一局）
+registerGearItems();

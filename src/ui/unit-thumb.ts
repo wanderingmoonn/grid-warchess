@@ -16,7 +16,7 @@ import type { PlayerId, UnitTypeDef } from '../core/types.ts';
 import { hasAngledUnitArt, paintAngledUnit, unitArtIdOf } from './angled-units.ts';
 
 export interface UnitThumbOpts {
-  /** 单位类型 id（变体也行：`rg:`/`lv:`/`#g:` 由 `unitArtIdOf` 剥回原兵种） */
+  /** 单位类型 id（变体也行：`rg:`/`lv:` 由 `unitArtIdOf` 剥回原兵种；旧档 `#g:` 也认） */
   type: string;
   def?: Pick<UnitTypeDef, 'artId' | 'maxHp' | 'artScale'> | null;
   owner: PlayerId;
