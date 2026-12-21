@@ -333,10 +333,13 @@ let bgmVolume = loadBgmVolume();
 let targetTrack: BgmTrackId | null = null;
 let activeTrack: BgmTrackId | null = null;
 let activeAudio: HTMLAudioElement | null = null;
+let pendingTrack: BgmTrackId | null = null;
+let pendingAudio: HTMLAudioElement | null = null;
 let fadingOutAudio: HTMLAudioElement | null = null;
 let fadeTimer: number | null = null;
-let unlocked = false;
-let listenersAttached = false;
+let switchSeq = 0;
+let gestureListening = false;
+let userPaused = false;
 let oneShotActive = false;
 let returnTrack: BgmTrackId | null = null;
 let heroMatchKey: string | null = null;
@@ -391,49 +394,62 @@ function advanceManualList(audio?: HTMLAudioElement): void {
   notifyBgm();
 }
 
+function disposeAudio(el: HTMLAudioElement | null): void {
+  if (!el) return;
+  try {
+    el.pause();
+    el.src = '';
+  } catch {
+    // ignore
+  }
+}
+
+function clearPending(): void {
+  if (pendingAudio) {
+    disposeAudio(pendingAudio);
+    pendingAudio = null;
+  }
+  pendingTrack = null;
+}
+
 function stopFade(): void {
   if (fadeTimer !== null) {
     window.clearInterval(fadeTimer);
     fadeTimer = null;
   }
   if (fadingOutAudio) {
-    try {
-      fadingOutAudio.pause();
-      fadingOutAudio.src = '';
-    } catch {
-      // ignore
-    }
+    disposeAudio(fadingOutAudio);
     fadingOutAudio = null;
   }
 }
 
-function attachGlobalListeners(): void {
-  if (listenersAttached || !canPlayAudio()) return;
-  listenersAttached = true;
+function removeGestureUnlock(): void {
+  if (!gestureListening || typeof window === 'undefined') return;
+  gestureListening = false;
+  window.removeEventListener('pointerdown', onUserGesture, true);
+  window.removeEventListener('keydown', onUserGesture, true);
+}
 
-  const onUserGesture = (): void => {
-    if (unlocked) return;
-    unlocked = true;
-    window.removeEventListener('pointerdown', onUserGesture, true);
-    window.removeEventListener('keydown', onUserGesture, true);
-    if (bgmVolume > 0 && targetTrack) {
-      if (activeAudio && activeTrack === targetTrack) {
-        activeAudio.volume = bgmVolume;
-        void activeAudio.play().catch(() => {});
-      } else {
-        startTrack(targetTrack);
-      }
-    }
-  };
+function ensureGestureUnlock(): void {
+  if (gestureListening || !canPlayAudio()) return;
+  gestureListening = true;
   window.addEventListener('pointerdown', onUserGesture, true);
   window.addEventListener('keydown', onUserGesture, true);
+}
 
-  /*
-   * 2026-12-19 用户：以前这里监听 visibilitychange、切后台就 pause，玩家去看规则书
-   * 音乐戛然而止。现在**不再因失焦/隐藏而暂停**——浏览器本身不会因为切窗口停 mp3
-   * （只有自动播放策略会影响首次出声），这里什么都不做就行。
-   * 音量设为 0 时仍由 setBgmVolume 暂停（那是玩家自己的选择）。
-   */
+function onUserGesture(): void {
+  removeGestureUnlock();
+  if (bgmVolume <= 0.001 || userPaused || !targetTrack) return;
+  if (activeAudio && activeTrack === targetTrack && !activeAudio.error) {
+    if (activeAudio.paused || activeAudio.volume <= 0.001) {
+      activeAudio.volume = bgmVolume;
+      void activeAudio.play()
+        .then(() => notifyBgm())
+        .catch(() => ensureGestureUnlock());
+    }
+  } else {
+    startTrack(targetTrack);
+  }
 }
 
 function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): void {
@@ -441,29 +457,40 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
   const url = trackUrl(trackId);
   if (!url) return;
 
-  if (!opts?.forceRestart && activeTrack === trackId && activeAudio) {
+  if (!opts?.forceRestart && activeTrack === trackId && activeAudio && !activeAudio.error) {
+    clearPending();
     activeAudio.loop = manualTrack ? manualMode === 'loop' : !isOneShotTrack(trackId);
-    activeAudio.volume = bgmVolume;
-    if (bgmVolume > 0 && activeAudio.paused) {
-      void activeAudio.play().catch(() => {
-        unlocked = false;
-      });
+    if (bgmVolume > 0.001 && !userPaused) {
+      if (fadeTimer === null) activeAudio.volume = bgmVolume;
+      if (activeAudio.paused) {
+        void activeAudio.play()
+          .then(() => {
+            if (activeAudio && fadeTimer === null) activeAudio.volume = bgmVolume;
+            notifyBgm();
+          })
+          .catch(() => ensureGestureUnlock());
+      }
     }
     notifyBgm();
     return;
   }
 
-  stopFade();
-  const prev = activeAudio;
-  const prevTrack = activeTrack;
-  const prevTime = prev && Number.isFinite(prev.currentTime) ? prev.currentTime : 0;
-  const shouldSyncPhase = !manualTrack && isEraTrack(prevTrack) && isEraTrack(trackId);
+  if (!opts?.forceRestart && pendingTrack === trackId && pendingAudio) {
+    return;
+  }
+
+  const seq = ++switchSeq;
+  clearPending();
+
+  if (bgmVolume <= 0.001 || userPaused) {
+    return;
+  }
 
   const next = new Audio(url);
   const oneShot = !manualTrack && isOneShotTrack(trackId);
   next.loop = manualTrack ? manualMode === 'loop' : !oneShot;
   next.preload = 'auto';
-  next.volume = prev ? 0 : bgmVolume;
+  next.volume = activeAudio && !activeAudio.paused ? 0 : bgmVolume;
 
   if (oneShot) {
     const onTimeUpdate = (): void => {
@@ -484,44 +511,55 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
     next.addEventListener('ended', () => advanceManualList(next));
   }
 
-  if (shouldSyncPhase) {
+  const shouldSyncPhase = !manualTrack && isEraTrack(activeTrack) && isEraTrack(trackId);
+  const syncFromAudio = activeAudio;
+  const syncFromTime =
+    syncFromAudio && Number.isFinite(syncFromAudio.currentTime) ? syncFromAudio.currentTime : 0;
+  if (shouldSyncPhase && syncFromTime > 0.05) {
     const syncPhase = (): void => {
-      if (prev && prevTime > 0.05) {
-        try {
-          const dur = Number.isFinite(next.duration) && next.duration > 1 ? next.duration : LOOP_DURATION_SEC;
-          next.currentTime = prevTime % dur;
-        } catch {
-          // ignore seek before ready
-        }
+      if (seq !== switchSeq) return;
+      try {
+        const dur = Number.isFinite(next.duration) && next.duration > 1 ? next.duration : LOOP_DURATION_SEC;
+        next.currentTime = syncFromTime % dur;
+      } catch {
+        // ignore seek before ready
       }
     };
     next.addEventListener('loadedmetadata', syncPhase, { once: true });
   }
 
-  activeAudio = next;
-  activeTrack = trackId;
-
-  if (bgmVolume <= 0) {
-    if (prev) {
-      try {
-        prev.pause();
-        prev.src = '';
-      } catch {
-        // ignore
-      }
-    }
-    return;
-  }
+  pendingAudio = next;
+  pendingTrack = trackId;
 
   const playPromise = next.play();
   if (playPromise && typeof playPromise.then === 'function') {
     playPromise
       .then(() => {
-        unlocked = true;
-        if (!prev) {
-          next.volume = bgmVolume;
+        // 若缓冲期间已经切到更新的曲目或已静音/暂停，直接丢弃过期音轨
+        if (seq !== switchSeq || bgmVolume <= 0.001 || userPaused) {
+          disposeAudio(next);
+          if (pendingAudio === next) {
+            pendingAudio = null;
+            pendingTrack = null;
+          }
           return;
         }
+        pendingAudio = null;
+        pendingTrack = null;
+        removeGestureUnlock();
+        stopFade();
+
+        const prev = activeAudio;
+        activeAudio = next;
+        activeTrack = trackId;
+
+        if (!prev || prev === next || prev.paused || prev.volume <= 0.001) {
+          if (prev && prev !== next) disposeAudio(prev);
+          next.volume = bgmVolume;
+          notifyBgm();
+          return;
+        }
+
         // 1.4 秒等功率交叉淡化，实现平滑切歌
         fadingOutAudio = prev;
         const startVolume = prev.volume;
@@ -534,17 +572,17 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
           if (fadingOutAudio === prev) prev.volume = Math.min(1, Math.max(0, startVolume * fadeOut));
           if (p >= 1) stopFade();
         }, 40);
+        notifyBgm();
       })
       .catch(() => {
-        // 浏览器自动播放限制：等待首次点击/按键后由 onUserGesture 续播
-        unlocked = false;
-        if (prev) {
-          try {
-            prev.pause();
-            prev.src = '';
-          } catch {
-            // ignore
-          }
+        // 自动播放策略拦截或加载瞬断：丢弃失败的新音轨但保留正在响的旧音轨，并重挂手势解锁监听
+        if (pendingAudio === next) {
+          pendingAudio = null;
+          pendingTrack = null;
+        }
+        disposeAudio(next);
+        if (seq === switchSeq && bgmVolume > 0.001 && !userPaused) {
+          ensureGestureUnlock();
         }
       });
   }
@@ -552,13 +590,21 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean }): voi
 
 function syncBgmTrack(trackId: BgmTrackId): void {
   if (!canPlayAudio()) return;
-  attachGlobalListeners();
   targetTrack = trackId;
-  if (bgmVolume <= 0) {
+  if (bgmVolume <= 0.001 || userPaused) {
     notifyBgm();
     return;
   }
-  if (activeTrack === trackId && activeAudio) return;
+  if (activeTrack === trackId && activeAudio && !activeAudio.error) {
+    if (activeAudio.paused) {
+      activeAudio.volume = bgmVolume;
+      void activeAudio.play()
+        .then(() => notifyBgm())
+        .catch(() => ensureGestureUnlock());
+    }
+    return;
+  }
+  if (pendingTrack === trackId && pendingAudio) return;
   startTrack(trackId);
   notifyBgm();
 }
@@ -660,6 +706,7 @@ export function syncBgmForState(state: GameState, owner?: PlayerId | null): void
 export function playBgmManual(trackId: BgmTrackId): void {
   oneShotActive = false;
   returnTrack = null;
+  userPaused = false;
   manualTrack = trackId;
   targetTrack = trackId;
   if (bgmVolume <= 0.001) {
@@ -670,7 +717,6 @@ export function playBgmManual(trackId: BgmTrackId): void {
     notifyBgm();
     return;
   }
-  attachGlobalListeners();
   startTrack(trackId, { forceRestart: activeTrack !== trackId });
   notifyBgm();
 }
@@ -679,6 +725,7 @@ export function playBgmManual(trackId: BgmTrackId): void {
 export function resumeAutoBgm(): void {
   if (!manualTrack) return;
   manualTrack = null;
+  userPaused = false;
   const fallback = lastAutoTrack ?? 'title';
   targetTrack = fallback;
   if (canPlayAudio() && bgmVolume > 0.001) {
@@ -691,10 +738,12 @@ export function resumeAutoBgm(): void {
 export function toggleBgmPause(): boolean {
   if (!canPlayAudio()) return false;
   if (bgmVolume <= 0.001) {
+    userPaused = false;
     setBgmVolume(DEFAULT_BGM_VOLUME);
     return true;
   }
   if (!activeAudio) {
+    userPaused = false;
     const id = manualTrack ?? targetTrack ?? lastAutoTrack ?? 'title';
     targetTrack = id;
     startTrack(id);
@@ -702,13 +751,17 @@ export function toggleBgmPause(): boolean {
     return true;
   }
   if (activeAudio.paused) {
+    userPaused = false;
     activeAudio.volume = bgmVolume;
-    void activeAudio.play().catch(() => {
-      unlocked = false;
-    });
+    void activeAudio.play()
+      .then(() => notifyBgm())
+      .catch(() => ensureGestureUnlock());
     notifyBgm();
     return true;
   }
+  userPaused = true;
+  clearPending();
+  stopFade();
   activeAudio.pause();
   notifyBgm();
   return false;
@@ -778,21 +831,24 @@ export function setBgmVolume(volume: number): void {
     notifyBgm();
     return;
   }
-  attachGlobalListeners();
   if (bgmVolume <= 0.001) {
+    clearPending();
     stopFade();
     if (activeAudio) activeAudio.pause();
     notifyBgm();
     return;
   }
+  userPaused = false;
   if (activeAudio && oneShotActive && activeAudio.ended) {
     finishOneShot(activeAudio);
     return;
   }
-  if (activeAudio && activeTrack === (targetTrack ?? activeTrack)) {
+  if (activeAudio && activeTrack === (targetTrack ?? activeTrack) && !activeAudio.error) {
     activeAudio.volume = bgmVolume;
     if (activeAudio.paused) {
-      void activeAudio.play().catch(() => {});
+      void activeAudio.play()
+        .then(() => notifyBgm())
+        .catch(() => ensureGestureUnlock());
     }
   } else if (targetTrack) {
     startTrack(targetTrack);
