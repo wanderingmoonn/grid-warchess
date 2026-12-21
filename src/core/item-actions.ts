@@ -26,7 +26,7 @@ import {
   itemsOf,
   removeItem,
 } from './items.ts';
-import { distBetweenUnits, tileAtOn, inBoundsOn } from './query.ts';
+import { distBetweenUnits, tileAtOn, inBoundsOn, coversTile } from './query.ts';
 import { boardIdOf } from './board.ts';
 
 /** 地上一条「具体物品」的掉落：`state.drops[].fromType = 'item:<ItemDef.id>'` */
@@ -196,8 +196,21 @@ export function pickUpFloorItemAt(
   const itemId = itemDropId(d.fromType);
   const def = itemDefIn(s, itemId);
   if (!def) return { ok: false, reason: `不认识的物品「${itemId}」` };
-  const candidates = s.units.filter((u) => u.owner === owner && u.hp > 0 && boardIdOf(u) === (board ?? 'earth'));
-  let lastReason = '没有能捡的单位';
+  /*
+   * 2026-12-21 用户：**必须有一个单位站在这一格上**才能点「拾取」——
+   * 以前是"这一方谁走到哪儿都行"，于是空格子也能捡、捡完还找不到东西去哪了（随便塞进了一个兵）。
+   * 现在只认站在这一格（含跨格占地）上的己方单位；没有单位站在这儿就拒绝。
+   */
+  const standing = s.units.filter(
+    (u) =>
+      u.owner === owner &&
+      u.hp > 0 &&
+      boardIdOf(u) === (board ?? 'earth') &&
+      coversTile(s, u, x, y),
+  );
+  if (standing.length === 0) return { ok: false, reason: '这一格没有你的单位' };
+  const candidates = standing;
+  let lastReason = '这一格没有能捡的单位';
   for (const u of candidates) {
     const why = canPickUp(s, u, def);
     if (why) {

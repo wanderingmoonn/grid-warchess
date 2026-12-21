@@ -4704,12 +4704,13 @@ function clickOwnCity(side: string): void {
   tile!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 }
 
-check('普通对局点格子：面板里显示地上的物品，能捡的给「拾取」按钮（走上去也能自动捡）', () => {
-  /* 2026-12-21 用户：地上有物品玩家看不出来，点格子也看不到——改成格子里显示 + 拾取按钮 */
+check('普通对局点格子：面板里显示地上的物品；只有单位站在这格上才能点「拾取」', () => {
+  /* 2026-12-21 用户：地上有物品玩家看不出来，点格子也看不到——改成格子里显示 + 拾取按钮；
+     后来又发现空格子也能点拾取、捡完找不到东西去哪了 → 必须有一个己方单位站在这一格上才让捡 */
   const st = godArena(8401);
   godPut(st, 'p1', 'A', 'militia', 3, 3);
   godPut(st, 'e1', 'B', 'militia', 8, 8);
-  /* 在 (5,5) 地上放一袋「投石索」（远征装备，槽 gear 能装） */
+  /* 在 (5,5) 地上放一袋「投石索」（远征装备，槽 gear 能装）；先没人站那一格 */
   st.drops = [{ x: 5, y: 5, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
   st.lootOwner = undefined; // 普通对局
   const w = bootWith(st);
@@ -4722,15 +4723,33 @@ check('普通对局点格子：面板里显示地上的物品，能捡的给「�
     const txt = side.textContent ?? '';
     assert.ok(txt.includes('地上的物品'), `点有物品的格子，面板该显示「地上的物品」，实际：${txt.slice(0, 80)}`);
     assert.ok(txt.includes('投石索'), '该显示物品名字');
-    const pick = side.querySelector<HTMLElement>('[data-act="item-pickup-at"]');
-    assert.ok(pick, '能捡的给「拾取」按钮');
-    pick!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-    const savedSt = JSON.parse(durableMatchText(w)!) as { drops?: unknown[]; units: Array<{ id: string; items?: Array<{ id: string }> }> };
-    assert.equal(savedSt.drops?.length ?? 0, 0, '点「拾取」后地上那件没了');
-    const got = savedSt.units.some((u) => (u.items ?? []).some((it) => it.id === 'sling'));
-    assert.ok(got, '物品进到了我方某个单位背包里');
-  } finally {
+    assert.equal(side.querySelector('[data-act="item-pickup-at"]'), null, '这一格没有己方单位 → 不给「拾取」按钮');
+    assert.ok(txt.includes('没有你的单位'), '写清为什么不能捡');
+
     w.close();
+  } catch (e) {
+    w.close();
+    throw e;
+  }
+  /* 第二个局面：单位就站在 (5,5) 这一格上 → 点格子给「拾取」按钮，点了进它的背包 */
+  const st2 = godArena(8402);
+  godPut(st2, 'p1', 'A', 'militia', 5, 5);
+  st2.drops = [{ x: 5, y: 5, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
+  st2.lootOwner = undefined;
+  const w2 = bootWith(st2);
+  const d2 = w2.document;
+  try {
+    d2.querySelector<HTMLElement>('.tile[data-x="5"][data-y="5"]')!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+    /* 有单位站着的格子点下去可能是"选中单位"而不是地形卡：直接看面板里有没有按钮即可 */
+    const pick = d2.querySelector<HTMLElement>('#side [data-act="item-pickup-at"]');
+    assert.ok(pick, '有己方单位站在这一格上 → 给「拾取」按钮');
+    pick!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+    const savedSt = JSON.parse(durableMatchText(w2)!) as { drops?: unknown[]; units: Array<{ id: string; items?: Array<{ id: string }> }> };
+    const got = savedSt.units.some((u) => (u.items ?? []).some((it) => it.id === 'sling'));
+    assert.ok(got, '物品进到了站在这一格的单位背包里');
+    assert.equal(savedSt.drops?.length ?? 0, 0, '点「拾取」后地上那件没了');
+  } finally {
+    w2.close();
   }
 });
 
@@ -6466,6 +6485,9 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
   const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
   assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
+  /* 2026-12-21 用户：验收探针地形（hidden）不该出现在上帝模式地形笔刷里 */
+  assert.equal(worldHtml.includes('测试地形'), false, '上帝模式地形笔刷里不该有验收探针地形');
+  assert.equal(worldHtml.includes('silt-probe'), false, '地形笔刷里不该有 silt-probe');
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({

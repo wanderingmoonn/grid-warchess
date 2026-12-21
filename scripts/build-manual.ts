@@ -3418,6 +3418,8 @@ function itemsForExpansion(expansionId: string): ItemDef[] {
     const own = e.id === expansionId ? (e.items ?? []) : [];
     const subs = (e.subRules ?? []).filter((r) => r.id === expansionId).flatMap((r) => r.items ?? []);
     for (const d of [...own, ...subs]) {
+      /* 2026-12-21：验收探针物品（hidden）不进规则书物品表 */
+      if (d.hidden === true) continue;
       if (seen.has(d.id)) continue;
       seen.add(d.id);
       out.push(d);

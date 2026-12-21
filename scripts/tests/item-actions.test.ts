@@ -256,6 +256,11 @@ export function run(): void {
       assert.ok(r.ok, r.ok ? '' : r.reason);
       assert.equal(itemsOf(s.units.find((x) => x.id === u.id)!).some((it) => it.id === 'd-passive'), true, '物品进到了能装的单位');
       assert.equal(s.drops!.length, 1, '只拿掉这一格的；别格的还在');
+      /* 2026-12-21 用户：必须有一个己方单位**站在这一格上**才让捡——空格子不能捡 */
+      const away = s.drops![0]!;
+      const r2 = pickUpFloorItemAt(s, 'A', 'earth', away.x, away.y, 0);
+      assert.equal(r2.ok, false, '那一格没有己方单位 → 不能捡');
+      assert.equal(s.drops!.length, 1, '没捡起来，东西还在原地');
     });
   });
 

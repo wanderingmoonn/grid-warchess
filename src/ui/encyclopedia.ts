@@ -10,6 +10,7 @@ import { eraDef, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
 import { EXPANSIONS, normalizeExpansionIds } from '../core/expansions.ts';
 import { allAbilities, abilityById } from '../core/ability-registry.ts';
 import { TERRAIN_INFO } from '../core/info.ts';
+import { TERRAIN_DEFS } from '../core/terrain-defs.ts';
 import type { Terrain, UnitTypeDef } from '../core/types.ts';
 import { manualBooks } from './books.ts';
 import { unitThumbHtml } from './unit-thumb.ts';
@@ -178,7 +179,10 @@ function collectAllAbilities(enabledIds: string[], activeUnits?: Record<string, 
 
 function collectAllTerrains(enabledIds: string[]): TerrainEntry[] {
   const normEnabled = new Set(normalizeExpansionIds(enabledIds));
-  return (Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>).map(([id, info]) => {
+  return (Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>)
+    /* 2026-12-21：验收探针地形（hidden）不在百科地形页列出来 */
+    .filter(([id]) => (TERRAIN_DEFS[id] as { hidden?: boolean } | undefined)?.hidden !== true)
+    .map(([id, info]) => {
     const pack = TERRAIN_PACK[id];
     if (pack) {
       return { id, info, sourceId: pack.id, sourceName: pack.name, inMatch: normEnabled.has(pack.id) };

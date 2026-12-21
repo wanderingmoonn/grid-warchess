@@ -518,8 +518,8 @@ export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
  * 清单进画笔名单，现在直接靠「核心地形」这一条进来（上帝模式越自由越好）。
  */
 export const PAINT_TERRAINS: readonly Terrain[] = (
-  Object.values(TERRAIN_DEFS) as Array<{ id: Terrain; owner: string }>
-).filter((d) => d.owner === 'core' && d.id !== 'city').map((d) => d.id);
+  Object.values(TERRAIN_DEFS) as Array<{ id: Terrain; owner: string; hidden?: boolean }>
+).filter((d) => d.owner === 'core' && d.id !== 'city' && d.hidden !== true).map((d) => d.id);
 
 /**
  * 这一局上帝模式能刷的地形：本体清单 + 已启用扩展新引入的地形。
@@ -533,6 +533,8 @@ export function paintTerrainsFor(s: GameState): readonly Terrain[] {
   for (const e of activeExpansions(s)) {
     /* 2026-12-20（R1 / C 步）：名字清单从地形定义派生（`Expansion.terrains` 已删） */
     for (const d of e.terrainDefs ?? []) {
+      /* 2026-12-21：验收探针地形（hidden）不进上帝模式笔刷 */
+      if (d.hidden === true) continue;
       const t = d.id;
       if (!out.includes(t)) out.push(t);
     }

@@ -1633,6 +1633,8 @@ function panelInput(known?: PlayerView): PanelInput {
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
     selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
+    /* 2026-12-21：选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
+    selectedUnitTile: !starOpen && selection.kind === 'unit' ? { x: picked?.x ?? 0, y: picked?.y ?? 0 } : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
     opsOpen: sideDrawer.opsOpen,
@@ -5357,8 +5359,20 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!myTurn() || state.winner) return;
       const idx = Number(el.dataset.dropIndex);
       if (!Number.isFinite(idx)) return;
-      if (selection.kind !== 'tile') return;
-      const r = pickUpFloorItemAt(state, me() ?? state.current, activeBoardId, selection.x, selection.y, idx);
+      /* 2026-12-21：选中单位时面板里也有这颗按钮（单位卡的「地上的物品」）→ 格子取**单位站的那一格** */
+      let gx: number;
+      let gy: number;
+      if (selection.kind === 'tile') {
+        gx = selection.x;
+        gy = selection.y;
+      } else if (selection.kind === 'unit') {
+        const sid = selection.id;
+        const u = state.units.find((x) => x.id === sid);
+        if (!u) return;
+        gx = u.x;
+        gy = u.y;
+      } else return;
+      const r = pickUpFloorItemAt(state, me() ?? state.current, activeBoardId, gx, gy, idx);
       if (!r.ok) {
         toast(r.reason);
         return;

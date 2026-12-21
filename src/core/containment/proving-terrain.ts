@@ -25,6 +25,8 @@ export const CONTAINMENT_PROVING_TERRAIN: TerrainDef = {
   note: '收容包的验收用测试地形：不算正式内容，只在验收里出现。',
   boards: ['earth'],
   owner: CONTAINMENT_ID,
+  /* 2026-12-21 用户：探针不该泄漏到上帝模式地形笔刷 / 百科 / 任何界面 */
+  hidden: true,
   surface: true,
   passage: 'ground',
   color: '#7a6a4f',

@@ -7,7 +7,7 @@ import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
 import { campaignEconomyGold } from '../core/campaign-economy.ts';
 import { mineGold } from '../core/campaign-mines.ts';
-import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { earthW, earthH, earthTiles, coversTile } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 import { bridgeDisplayName } from './bridge-style.ts';
@@ -184,6 +184,11 @@ export interface PanelInput {
   selectedCampId: string | null;
   /** 点空地时选中的地形，用来显示地形说明 */
   selectedTile: { x: number; y: number } | null;
+  /**
+   * 选中的是单位时，**它站的那一格**（2026-12-21 用户：点有物品的格子被单位占了，也要能看到地上的物品）。
+   * 不传 = 退回 selectedTile（空地时用）。`selectedTile` 仍然是"空地时选的那格地形"。
+   */
+  selectedUnitTile?: { x: number; y: number } | null;
   /** 星图上选中的节点/航线（null = 没开星图，或者星图上什么都没选） */
   star?: StarPanelInfo | null;
   /**
@@ -1998,6 +2003,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
       ${statusRow(selectedUnit)}
       ${stealthRow(s, selectedUnit, me)}
+      ${floorDropsHtml(s, input.activeBoard ?? 'earth', (input.selectedUnitTile ?? selectedUnit).x, (input.selectedUnitTile ?? selectedUnit).y, me, input, true)}
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
       ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
       ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
@@ -2230,11 +2236,18 @@ function renderUnitTab(selectedUnit: Unit, input: PanelInput, tab: 'base' | 'act
  * 看不见的格子（雾里）不列。
  */
 /** 这一方有没有单位能装下这件东西；能装返回 null，装不了返回原因（给「拾取」按钮旁边那行小字）。 */
-function pickUpWhyOfAnyUnit(s: GameState, me: PlayerId, board: BoardId, def: ItemDef): string | null {
-  const candidates = s.units.filter((u) => u.owner === me && u.hp > 0 && (u.board ?? 'earth') === board);
-  if (candidates.length === 0) return '没有能捡的单位';
-  let last = '没有能捡的单位';
-  for (const u of candidates) {
+function pickUpWhyOfAnyUnit(s: GameState, me: PlayerId, board: BoardId, x: number, y: number, def: ItemDef): string | null {
+  /* 2026-12-21 用户：必须有一个己方单位**站在这一格上**才能拾取（和 pickUpFloorItemAt 同口径） */
+  const standing = s.units.filter(
+    (u) =>
+      u.owner === me &&
+      u.hp > 0 &&
+      (u.board ?? 'earth') === board &&
+      coversTile(s, u, x, y),
+  );
+  if (standing.length === 0) return '这一格没有你的单位';
+  let last = '这一格没有能捡的单位';
+  for (const u of standing) {
     const why = canPickUp(s, u, def);
     if (!why) return null;
     last = why;
@@ -2262,7 +2275,7 @@ function floorDropsHtml(
     const def = itemDefOf(id);
     const name = def?.name ?? id;
     const leftTxt = typeof d.left === 'number' ? ` ×${d.left}` : '';
-    const why = def ? pickUpWhyOfAnyUnit(s, me, board, def) : '不认识的物品';
+    const why = def ? pickUpWhyOfAnyUnit(s, me, board, x, y, def) : '不认识的物品';
     const btn = readOnly || !def
       ? ''
       : why
@@ -3843,7 +3856,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
 
 /** 地形中文名表（给需要整张表的界面用）：仍然从 `terrain-defs.ts` 派生 */
 export const TERRAIN_NAMES: Record<string, string> = Object.fromEntries(
-  Object.values(TERRAIN_DEFS).map((d) => [d.id, d.name]),
+  Object.values(TERRAIN_DEFS).filter((d) => d.hidden !== true).map((d) => [d.id, d.name]),
 );
 
 

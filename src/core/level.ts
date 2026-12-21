@@ -545,7 +545,9 @@ export type LevelTerrain = Exclude<Terrain, 'city' | 'void' | 'bridge'>;
  * （「关卡地形 = 这一关必须开的包带的」是后续的事，见计划文档第四节）。
  */
 export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
-  Object.keys(TERRAIN_DEFS) as Terrain[]
+  Object.values(TERRAIN_DEFS)
+    .filter((d) => d.hidden !== true) /* 2026-12-21：验收探针地形（hidden）不进关卡编辑器的地形下拉 */
+    .map((d) => d.id)
 ).filter((t) => t !== 'city' && t !== 'void' && t !== 'bridge');
 
 /**

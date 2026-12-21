@@ -134,6 +134,12 @@ export interface TerrainDef {
   /** 归谁 */
   owner: TerrainOwner;
   /**
+   * **验收探针 / 测试地形**（2026-12-21）：不算真内容——规则照常认它（`terrainDefs` /
+   * `TERRAIN_DEFS` 里有它），但界面不列出来（上帝模式地形笔刷、百科地形页、地形名表……）。
+   * 和 `ItemDef.hidden` / `Expansion.hidden` 同一个写法。谁加新探针，就加这一行。
+   */
+  hidden?: boolean;
+  /**
    * 是不是"地表层"的地形（相对"空间站内部"）。
    *
    * 空间站里铺的是甲板、没铺的是虚空；这两者在地表图上永远不会出现。
