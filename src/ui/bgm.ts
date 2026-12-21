@@ -212,9 +212,9 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
   {
     id: 'cultivation:2',
     title: '余烬之冠 · 登仙篇',
-    subtitle: 'Crown of Ash — Heavenly Tribulation',
+    subtitle: 'Crown of Ash — Heavenly Bianzhong',
     category: '扩展变奏',
-    scene: '修真扩展 · 化神至大乘高阶轮换变奏',
+    scene: '修真扩展 · 化神至大乘五音编钟变奏',
     url: CULTIVATION_ASCEND_TRACK,
     durationSec: 75,
   },
