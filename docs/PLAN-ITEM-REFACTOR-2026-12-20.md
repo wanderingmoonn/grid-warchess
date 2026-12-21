@@ -1,5 +1,6 @@
 # 物品层重构（R3，2026-12-20 立）— 单位级别的物品与装备，全仓一套形状
 
+> **状态：2026-12-21 收尾——0、A~K 全部完成，`npm run ci` 退出码 0。** 后续的 UI 调整与 bug 修复不在本文范围。
 > **进度只看第一节的进度表**；每做完一步就改它。
 > 这份文档写"要做什么、怎么验收"，为什么这么做见 §2 的几条拍板。
 > 相关：`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`（R3 的出处；§2.5 是三处现有实现清点）、
@@ -257,8 +258,8 @@ export interface SlotDef {
 
 ### K. 收容包验收物品 + `ci`
 
-- `src/core/containment/proving-item.ts`：「验收探针物品（测试用）」（`slot:'gear'`、`active`、`left: 1`），挂 `CONTAINMENT.items`；
-- 一条单测走完 `. items.ts` 全链路：放进单位 → 生效判定 → 对手视图可见性 → 用一次 → 移除。
+- `src/core/containment/proving-item.ts`：「验收探针（测试物品）」（`slot:'gear'`、`active`、`visible:'never'`、`consume:true`），挂 `CONTAINMENT.items`；
+- `test-rules.ts` 两条用例走全链路：放进单位 → 生效判定 → 对手视图可见性 → 用一次 → 移除；槽满拦下。
 
 ---
 
@@ -270,13 +271,23 @@ export interface SlotDef {
 - 最后 `npm run ci` 一轮退出码 0；
 - 自己的分支照常 push，**不 push 到 main、不在 main 上做**。
 
-## 七、未定项（在对应步之前要再拍一次）
+## 七、未定项（都已按括号里的选择落地）
 
-1. **藏书放哪种槽**：给一个 `book`（藏书）槽，还是用 `sea`（识海）？（F 步动手前定；我倾向 `book`，识海留给法器）
-2. **法器进出识海时"状态"存哪**：`ItemInstance.state?: Record<string, number>`（hp、冷却），还是单开字段？
-3. **`ItemDef.mods` 的读法**：远征装备的加成走"规则层统一读 `mods`"，还是 `Expansion.hooks`？（H 步前定；建议前者，核心只读数据字段）
-4. **许可 / 押运封条**在 H 步统一成普通 `gear` 物品（占格、可丢、可卖），钥匙保持计数——已按此写，动手前再看一眼。
+1. **藏书放哪种槽** → `book`（藏书）槽；识海 `sea` 留给法器。
+2. **法器进出识海时"状态"存哪** → 落成单位放出来/收回去（场上是单位、放出来按 `unitForm` 生成，血量/冷却跟着走），没有另开 `ItemInstance.state`。
+3. **`ItemDef.mods` 的读法** → 规则层统一读 `mods`（`itemModsOf(s, u)`，面板与结算同一函数），不走 `Expansion.hooks`。
+4. **许可 / 押运封条** → 已是普通 `gear` 物品（`owner:'core'`，`itemDefIn` 认 `permit:`）；钥匙保持计数、不是物品。
 5. **旧回放**：`#g:` 兵种在旧回放里会变成原兵种——按仓库规矩"老回放不修"，只在 `save-migrate` 里迁移存档。
+
+## 七·五、收尾时留下的坑（以后改这块先看）
+
+- **`itemTable` 里带函数**（`onUse` / `useProblem`），`structuredClone(state)` 会抛 → 克隆前摘表、克隆后 `itemTableFor(...)` 重拼（`fog.playerView` / `rules.cloneState` / `cloneActionState` / `sandbox.clone` 已处理，新增克隆点别忘了）。
+- **装备不再派生 `#g:` 兵种**；老存档里 `#g:` 由 `save-migrate` v18 拆成基础兵种 + `Unit.items`。`unit-variant.ts` / `angled-units.ts` 里还留着认 `#g:` 的兼容（给旧回放读，别删）。
+- **同类只生效一件**（`ItemDef.group` + `rank`）；改装备数值请改物品定义的 `mods`，别再往兵种表上写。
+- **`Expansion.items` 一非空，规则书那册就多一节 `pack-items`**（`build-manual.ts` 自动）；加完记得 `npm run manual` 一起提交。
+- **远征 `state.picked` 是旧账**：`Unit.items` 是唯一真相，`updateActiveRaid` 只把遗留账逐条 collect 兼容；新代码别往 `picked` 里写。
+- **修真「服用」按钮收进背包页**（`use:i<uid>`）；老 `use:<丹药id>` 动作仍被 `onUnitAction` 认（旧存档/回放兼容），但 `unitActions` 不再列「服用」组。
+- **验收物三家**（`probe-item` / `silt-probe` / `probe-rule`）都挂在收容包里，测试在 `test-rules.ts` 的验收区，别挪到别处。
 
 ## 八、不做的（本轮别碰）
 

@@ -2055,7 +2055,7 @@ export function supplyEraAt(
 
 /**
  * 克隆状态时的预处理：`state.itemTable` 里是带 `onUse` 函数的物品定义（缓存，不是存档数据）；
- * `structuredClone` 遇到函数会抛（R3 物品层 E 步）。克隆前摘掉，克隆后重新按扩展拼回来——
+ * `structuredClone` 遇到函数会抛。克隆前摘掉，克隆后重新按扩展拼回来——
  * 否则 `next` 上的物品动作会找不到定义。
  */
 function withoutItemTable(s: GameState): GameState {
@@ -2173,7 +2173,7 @@ export function elementOf(s: GameState, u: Unit): Element | undefined {
 }
 
 /**
- * 弹药（R3 物品层 · A 步清污染，2026-12-20）：原来是 `Unit.ammoLeft`。
+ * 弹药：原来是 `Unit.ammoLeft`。
  *
  * 只有奇想包的炼金术士用（兵种字段 `ammo` = 上限）；键存在 `custom.ammoPlus.left`，
  * 读写只走下面两个函数（和 `firedTurn` 同一个套路）。
@@ -2212,7 +2212,7 @@ export function outOfAmmo(s: GameState, u: Unit): boolean {
  */
 export function effectiveRange(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
-  // 物品（远征装备等）：`ItemDef.mods.range`（R3 物品层 H 步；放在状态/扩展之前，和 effectiveStats 同一处）
+  // 物品（远征装备等）：`ItemDef.mods.range`
   // 和 `def.range` 一起进：弹药打光退回近战时射程本来就是 1（不叠加）。
   let range = def.range + itemModsOf(s, u).range;
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
@@ -2258,7 +2258,7 @@ export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): nu
 /** 单位自身的护甲，地形和光环等修正另算。 */
 function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
-  // 物品（远征装备等）：`ItemDef.mods.armor` / `armorPct`（R3 物品层 H 步）
+  // 物品（远征装备等）：`ItemDef.mods.armor` / `armorPct`
   const im = itemModsOf(s, u);
   let base = def.armor + (u.armorBonus ?? 0) + im.armor;
   if (im.armorPct) base += Math.max(1, Math.round(base * (im.armorPct / 100)));
@@ -2289,7 +2289,7 @@ function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
 export function attackPowerNow(s: GameState, attacker: Unit): number {
   // 圣剑勇者这类"永久变强"的加成记在单位身上，不进兵种表（见 types 的 atkBonus）
   let atkNow = utype(s, attacker.type).atk + (attacker.atkBonus ?? 0) + auraBonusOf(s, attacker).atk;
-  // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct`（R3 物品层 H 步；和面板 effectiveStats 同一处）
+  // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct`
   {
     const im = itemModsOf(s, attacker);
     atkNow += im.atk;
@@ -2722,7 +2722,7 @@ function makeUnit(
 
 export function maxHpOf(s: GameState, u: Unit): number {
   const base = utype(s, u.type).maxHp;
-  // 物品（远征装备等）：`ItemDef.mods.maxHp` / `maxHpPct`（R3 物品层 H 步）
+  // 物品（远征装备等）：`ItemDef.mods.maxHp` / `maxHpPct`
   const im = itemModsOf(s, u);
   const withItems = im.maxHpPct ? base + Math.round(base * (im.maxHpPct / 100)) : base;
   return withItems + im.maxHp + (u.maxHpBonus ?? 0);
@@ -3136,7 +3136,7 @@ export function visionOf(s: GameState, unit: Unit): number {
 
 function visionOfNow(s: GameState, unit: Unit): number {
   const selfDef = utype(s, unit.type);
-  // 物品（远征装备等）：`ItemDef.mods.vision`（R3 物品层 H 步）
+  // 物品（远征装备等）：`ItemDef.mods.vision`
   let r = selfDef.vision + itemModsOf(s, unit).vision;
   // 驻军：塔上的哨位看得比平地远——这是"兵进驻"最直接的收益
   const host = unitLayer(s, unit) === 'ground' ? buildingAt(s, unit.x, unit.y) : undefined;
@@ -5040,7 +5040,7 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
    * 普通对局不开肉鸽，`drops` 一直是 undefined，这一段不产生任何状态。
    */
   if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
-  /* R3 物品层 D 步：死者背包里可掉落的物品摊到地上（`onDropOnDeath` 不写 = 掉） */
+  /* 死者背包里可掉落的物品摊到地上（`onDropOnDeath` 不写 = 掉） */
   dropItemsOnDeath(s, victim);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
@@ -9593,7 +9593,7 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     return { ok: true, state: s };
   }
   s.config.expansionIds = plan.ids;
-  // R3 物品层（C 步）：包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
+  // ：包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
   s.itemTable = itemTableFor(plan.ids);
   if (on) {
     /*
@@ -9845,7 +9845,7 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
   if (u.owner !== s.current) return { ok: false, reason: '只能给自己人下命令' };
 
   /*
-   * R3 物品层（D 步，2026-12-20）：`use:<物品 uid>` / `drop:<物品 uid>` 是**核心自己认**的
+   * `use:<物品 uid>` / `drop:<物品 uid>` 是**核心自己认**的
    * 两种物品操作，不归任何扩展——所以先于扩展的 `onUnitAction` 分流。
    * （物品 id 也是 uid 形式 `i1、i2…`，和修真的 `use:<丹药 id>` 不会撞。）
    */
@@ -11101,7 +11101,7 @@ const KEY_DROP_CHANCE = 0.35;
 /**
  * 箱子/守卫箱掉落（`chest:1/2/3`）开出来是什么物品。
  *
- * R3 物品层 H 步（2026-12-21）：箱子不再记进 `state.picked` 账，而是在 `pickUpAt`
+ * 箱子不再记进 `state.picked` 账，而是在 `pickUpAt`
  * 里**当场开出来**（同一套确定性算法：按位置、回合、兵种哈希）→ 一件具体物品（`item:<id>`）
  * 塞进 `Unit.items`。非箱子掉落（`permit:` 等不是箱子的）返回 null，退回老路。
  */
@@ -11171,7 +11171,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
       left.push(d);
       continue;
     }
-    /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层（下面的 `pickUpItemDrops`）——不进 `picked` 账 */
+    /* 具体物品（`item:<id>`）走物品层（下面的 `pickUpItemDrops`）——不进 `picked` 账 */
     if (isItemDrop(d.fromType)) {
       left.push(d);
       continue;
@@ -11182,7 +11182,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
       continue;
     }
     /*
-     * R3 物品层 H 步（2026-12-21）：**落地即入包**——箱子（`chest:N`）当场开出具体物品，
+     * **落地即入包**——箱子（`chest:N`）当场开出具体物品，
      * 许可（`permit:`）/押运封条（`cargo:seal`）等本身也是物品定义，统统经 `pickUpLootItem`
      * 进 `Unit.items`（`slot:'gear'`）；槽满或不认识的，留在原地（`left.push`）或记旧账。
      */
@@ -11196,7 +11196,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
     s.picked.push({ unitId: unit.id, fromType: d.fromType });
   }
   s.drops = left;
-  /* R3 物品层 D 步：具体物品（`item:<id>`）走物品层——槽满了留原地 */
+  /* 具体物品（`item:<id>`）走物品层——槽满了留原地 */
   pickUpItemDrops(s, unit);
   /* R3 F 步：贴着己方的双形态单位（法器）也自动收进背包（同一个拾取口径） */
   pickUpUnitForm(s, unit);

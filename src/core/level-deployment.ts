@@ -41,7 +41,7 @@ export function deployedCityEra(
 /**
  * 生成开局兵时还没有完整局面，只需同一套编号。部署的兵当回合可行动。
  *
- * `items`（R3 物品层 · J 步，2026-12-21）：`DeployUnit.items` 写到的物品 id 在这里变成
+ * `items`：`DeployUnit.items` 写到的物品 id 在这里变成
  * `Unit.items` 实例（`slot` 取物品定义的 slot、`uid` 用 `nextItemSeq` 发——`addItem`
  * 那套发号）。没写 `items` 就跟老样子不带东西。
  */

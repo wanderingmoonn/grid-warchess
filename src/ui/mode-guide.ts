@@ -130,7 +130,7 @@ function checklist(ctx: CoachContext) {
   const { mode, state, me, evolved, evacReady } = ctx;
   if (mode === 'expedition') {
     /*
-     * R3 物品层 H 步起：箱子当场开成物品进 `Unit.items`（`slot:'gear'`），不再记 `state.picked` 账。
+     * 起：箱子当场开成物品进 `Unit.items`（`slot:'gear'`），不再记 `state.picked` 账。
      * 判据：开箱日志 `ctx.looted`（远征 `activeRaid.lootLog` 有条目 = 踩过箱子）或旧账 `state.picked`。
      */
     const picked = (state.picked?.length ?? 0) > 0 || ctx.looted === true;

@@ -103,7 +103,7 @@ function allTilesOn(s: GameState, id: BoardId): Set<number> {
  *               它只影响"给谁看"，不影响任何规则计算。
  */
 /**
- * R3 物品层 E 步（2026-12-20）：**别人**单位背包里的物品，逐件按 `ItemDef.visible` 裁。
+ * **别人**单位背包里的物品，逐件按 `ItemDef.visible` 裁。
  *   · `always`  → 留（对手看得见这件装备）
  *   · `never`   → 抹（丹药这种"底牌"）
  *   · `whenActive` → 只在 `on === true` 时留
@@ -207,7 +207,7 @@ export function playerView(
   const visible = visibleByBoard[EARTH] ?? [];
   const earthSet = visibleSets[EARTH] ?? new Set<number>();
 
-  /* R3 物品层 E 步：`state.itemTable` 里是带 `onUse` 函数的定义（不是存档数据，是缓存）；
+  /* `state.itemTable` 里是带 `onUse` 函数的定义（不是存档数据，是缓存）；
    * `structuredClone` 遇到函数会抛 —— 克隆前把它摘掉（物品实例本身还在 `Unit.items`，不受影响）。 */
   const cloneSrc = 'itemTable' in s ? (({ itemTable: _drop, ...rest }) => rest as GameState)(s) : s;
   const cloned = migrateRuins(migrateBridges(structuredClone(cloneSrc)));
@@ -226,7 +226,7 @@ export function playerView(
     for (const u of cloned.units) {
       if (u.owner === p) continue;
       for (const e of exps) e.hooks.redactUnit?.({ state: s, unit: u, viewer: p });
-      /* R3 物品层 E 步：`Unit.items` 逐件按 `ItemDef.visible` 裁（always 留 / never 抹 / whenActive 只看 on）；
+      /* `Unit.items` 逐件按 `ItemDef.visible` 裁（always 留 / never 抹 / whenActive 只看 on）；
        * 再问一遍扩展的 `redactItem`（追加）。修真丹药是 `visible:'never'` → 整件抹掉。 */
       redactItems(s, u, p, exps);
     }

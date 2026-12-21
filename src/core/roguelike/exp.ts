@@ -61,7 +61,7 @@ export function rosterUnitMaxHp(u: Pick<RosterUnit, 'type' | 'hp' | 'rank' | 'ex
 }
 
 /**
- * 军衔（~R）派生兵种（2026-12-21 R3 物品层 H 步：**不再带装备**）。
+ * 军衔（~R）派生兵种（2026-12-21 **不再带装备**）。
  *
  * 装备已经搬进 `Unit.items`（数值走 `ItemDef.mods`），这里只剩「军衔加攻加血」这一件事；
  * 签名保留 `gear` 参数只是为了不改调用方（`bindRosterUnit` / 老测试），它不再起作用。

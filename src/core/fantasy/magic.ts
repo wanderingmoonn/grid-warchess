@@ -37,7 +37,7 @@ import { activeExpansions } from '../expansions.ts';
 import type { TrueDamageAddCtx } from '../expansions.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
 
-/** 弹药余量（`Unit.custom.ammoPlus.left`；没写过 = 满的）。R3 物品层 A 步从 `Unit.ammoLeft` 搬来 */
+/** 弹药余量（`Unit.custom.ammoPlus.left`；没写过 = 满的）。从 `Unit.ammoLeft` 搬来 */
 function ammoLeftIn(u: { custom?: Record<string, unknown> }, max: number): number {
   const v = (u.custom?.['ammoPlus'] as { left?: number } | undefined)?.left;
   return typeof v === 'number' ? Math.max(0, v) : max;

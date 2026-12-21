@@ -9,14 +9,14 @@
  *    所以服用永远作用于**自己**——这条让 `UNIT_ACTION` 不用带坐标，
  *    核心的动作通路一个字都不用改。
  * 2. **丹药是隐藏信息。** 对手看得见你身上的 buff（药力藏不住），
- *    但数不出你兜里还有几颗（那是底牌）。R3 物品层（2026-12-20 E 步）起
+ *    但数不出你兜里还有几颗（那是底牌）。
  *    数量存在 `Unit.items`（`slot:'pill'`、`visible:'never'`），对手视图里
  *    整件抹掉（`fog.ts` 的 `redactUnit` → `redactItems` 按 `visible` 裁）。
  * 3. **携带是消耗品，不是能力。** 所以它比法术位宽松、也更容易失去：
  *    人死了药就没了（`custom` 跟着单位对象走，零代码），
  *    想补货就得回炼丹炉旁边站着炼。
  *
- * ── 存哪（R3 物品层 E 步）──────────────────────────────────────
+ * ── 存哪──────────────────────────────────────
  *
  * 丹药 = `Unit.items` 里 `slot:'pill'` 的实例（`ItemDef` 在 `PILL_ITEMS`，
  * 带 `onUse` 钩子）。`pillsOf/addPill/takePill` 保留函数名与签名，内部走物品层，
@@ -70,7 +70,7 @@ export interface PillDef {
    * （满血、满灵力）——调用方已经用 `pillUseProblem` 拦过一次，
    * 走到这里还返回 null 只可能是状态在两次判定之间变了。
    *
-   * R3 物品层 E 步：同一个函数就是 `ItemDef.onUse` 钩子（`PILL_ITEMS` 里引用），
+   * 同一个函数就是 `ItemDef.onUse` 钩子（`PILL_ITEMS` 里引用），
    * 不用再写第二份。**不写函数字段进存档**——定义跟着扩展走。
    */
   apply: (s: GameState, u: Unit) => string | null;
@@ -142,7 +142,7 @@ export function pillCarryCap(u: Unit): number {
   return PILL_CARRY_BASE + Math.floor(Math.max(0, getRank(u)) / 2);
 }
 
-/** 背包里 `slot:'pill'` 的实例（R3 物品层 E 步起丹药住在 `Unit.items`） */
+/** 背包里 `slot:'pill'` 的实例 */
 function pillInstancesOf(u: Unit) {
   return itemsOf(u).filter((it) => it.slot === 'pill');
 }
@@ -162,7 +162,7 @@ export function pillCountOf(u: Unit): number {
 /**
  * 往身上装一颗。背包满了返回 false。
  *
- * R3 物品层 E 步：走 `items.addItem`（槽位 `pill`，上限由 `Expansion.slots` 的
+ * 走 `items.addItem`（槽位 `pill`，上限由 `Expansion.slots` 的
  * `pill` 槽 = `pillCarryCap` 给）。定义要能在本局表里查到（`s.itemTable`）；
  * 直接调要传 `s`，老签名只有 `u` 的调用方改成传 `s`——见下方重载。
  */
@@ -212,7 +212,7 @@ export function takePill(u: Unit, id: string): boolean {
 }
 
 /**
- * 丹药的 `ItemDef`（R3 物品层 E 步；挂到修真扩展的 `Expansion.items`）。
+ * 丹药的 `ItemDef`。
  *
  * 同一种丹药在背包里是**每颗一个实例**（`left` 不写、`on` 不写）：能背三颗回春丹
  * 就是三条 `i1/i2/i3`。`activate:'active'` 表示要点一下才生效（吃），

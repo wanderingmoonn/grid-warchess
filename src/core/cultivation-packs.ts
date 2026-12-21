@@ -96,7 +96,7 @@ export const CULTIVATION_PACK: Expansion = {
   scale: 'large',
   hooks: CULTIVATION_HOOKS,
   /*
-   * R3 物品层 E 步（2026-12-20）：丹药 = 物品（`Unit.items` 里 `slot:'pill'`）。
+   * 丹药 = 物品（`Unit.items` 里 `slot:'pill'`）。
    * 定义放 `PILL_ITEMS`（`PillDef` 加 `onUse` 钩子 = 原来的 `apply`），
    * 槽位上限按境界算（`3 + ⌊境界/2⌋`）。
    */
@@ -104,7 +104,7 @@ export const CULTIVATION_PACK: Expansion = {
   slots: [
     { slot: 'pill', cap: (u) => pillCarryCap(u) },
     /*
-     * R3 物品层 F 步（2026-12-20）：藏书 `book` 槽 = 法术位 `⌊境界 ÷ 2⌋`，只给**修士**
+     * 藏书 `book` 槽 = 法术位 `⌊境界 ÷ 2⌋`，只给**修士**
      * （法器和宗门大殿/藏经阁不带这个槽；藏经阁书架写在兵种 `slots` 上，这里只给修士）。
      */
     { slot: 'book', cap: (u) => (isCultivatorDef({ id: u.type } as UnitTypeDef) ? spellSlotsOf(u) : 0) },

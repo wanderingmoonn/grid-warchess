@@ -5120,7 +5120,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'item-pickup': {
-      /* R3 物品层 D 步：面板「脚下物品」的「拾取」按钮（新手拾取，走同一套 canPickUp 判定） */
+      /* 面板「脚下物品」的「拾取」按钮（新手拾取，走同一套 canPickUp 判定） */
       const id = el.dataset.id ?? '';
       if (!id || !myTurn() || state.winner) return;
       const u = state.units.find((x) => x.id === id);
@@ -6163,7 +6163,7 @@ function handleAction(act: string, el: HTMLElement): void {
 
 
     case 'god-item': {
-      /* R3 物品层 E 步：上帝模式「塞物品」——给当前选中单位塞一件（免费、不算槽位上限） */
+      /* 上帝模式「塞物品」——给当前选中单位塞一件（免费、不算槽位上限） */
       const u = selectedUnit(state);
       const itemId = el.dataset.item;
       if (!u || !itemId) return;
@@ -8106,7 +8106,7 @@ function syncRogueHud(): void {
   const progress = pending.map(c => `${c.title} ${c.progress}/${c.target}`).join(' · ');
   const info = document.createElement('span');
   info.className = 'rogue-info';
-  /* 战利品件数：箱子不再记 `state.picked` 账（R3 物品层 H 步），改数我方差旅背包里的装备件数 */
+  /* 战利品件数：箱子不再记 `state.picked` 账，改数我方差旅背包里的装备件数 */
   const lootCount = state.units.filter((u) => u.owner === 'A').reduce((n, u) => n + (u.items ?? []).filter((it) => it.slot === 'gear').length, 0);
   info.textContent = `${name} · 钥匙 ${state.lootKeys ?? 0} · 战利品 ${state.picked?.length ?? lootCount} 件 · 委托 ${progress || '无'}`;
   el.replaceChildren(info);
@@ -9707,7 +9707,7 @@ function godUi() {
     // 没有理由默认成另一个时代
     cityEra: godCityEra || state.config.startEra,
     pickedRank: pickedCultivatorRank(),
-    // R3 物品层 E 步：上帝模式「塞物品」给当前选中的那个单位
+    // 上帝模式「塞物品」给当前选中的那个单位
     pickedUnit: (() => {
       const u = selectedUnit(state);
       if (!u) return null;

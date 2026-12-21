@@ -1053,7 +1053,7 @@ export function createMatch(
   };
 
   migrateBridges(state);
-  // R3 物品层（C 步）：本局能查到的物品定义表，按启用的扩展现拼（TOGGLE_RULE 时重建）
+  // ：本局能查到的物品定义表，按启用的扩展现拼（TOGGLE_RULE 时重建）
   state.itemTable = itemTableFor(state.config.expansionIds);
   /*
    * ── 关卡目标"盯住哪座城"在建局时定死（2026-12-09）────────────────

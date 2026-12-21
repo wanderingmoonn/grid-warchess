@@ -13,17 +13,18 @@
 - **重构期不 push、不在 main 上做**（AGENTS.md 二·五）；一次只做一个模块，做完停下等人验收。
 - **测试只盯规则，不钉数值和文案**（AGENTS.md 二·二）：标题要能读成一句规则；钉具体数字/整句文案的测试是错的。
 
-## 分支现状（2026-12-20 晚更新）
+## 分支现状（2026-12-21 更新）
 
-- **当前操作分支 `liuks-branch`**（= origin/liuks-branch）：已合入 main v0.9.202（UI 产品化 P0/P1/P2 + 收容 6 单位 SCP 美术 + 无双 BGM）+ 地形重构 R1（A~G）+ 世界规则重构 R2（A~F，`subRules`/`tactics`/`TOGGLE_RULE`/`onRuleEnabled`/`probe-rule`）+ 席位/回合线 + 主线第 4 章；`npm run ci` 过。
-- 旧 `feat/containment`（本地+远端）、两个 `backup/*` 分支已删——提交都在 main 里，要找回按 hash；`Containment` 分支仍在 origin。
-- `Space-Age`、`The-Age-of-Cultivation` 已全部包含在 `liuks-branch`。
-- **下一步（新窗口）= 收容扩展 R3 物品层 + R4 无兵种收容物** → `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` §2.5（现有物品/装备清点：远征 3 格装备 / 修真丹药+法器 / 装甲模块与槽位）先看再拍板。
+- **当前操作分支 `liuks-branch`**（= origin/liuks-branch）：已合入 main v0.9.210（含 BGM/动画/主线）+ 地形重构 R1 + 世界规则重构 R2 + **R3 物品层（0 + A~K 全完成，`npm run ci` exit 0）**；`docs/ROADMAP.md` 的 R3 行已删（做完的线不留）。
+- `Space-Age`、`The-Age-of-Cultivation`、`Feat/containment` 等均已包含在 `liuks-branch`；旧分支已删，找回按 hash。
+- **下一步（新窗口）= ① UI 调整 + 修积攒的 bug（用户自己排）；② 收容扩展 R4 无兵种收容物** → `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` §5。R4 的活样本：R2 的 `subRules`+`probe-rule`、R3 的 `probe-item`/`silt-probe`。
+- 物品层细节：`docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §三~§五 做法、**§七·五 收尾坑清单**（克隆要摘 `itemTable`、`#g:` 兼容别删、同类只生效一件、加 `Expansion.items` 要重生成手册、`picked` 是旧账别再写、服用按钮在背包页、三家验收物位置）。
 
 ## 当前状态（2026-12-18 核对）
 
 - **席位与回合线**：`docs/PLAN-SEAT-TURN-2026-12-18.md`——排法 A 的 0/1/1b/2/3.2/3.3/3.5 + 第八节都做完（`round`/`seatTurn`、7 席、收容物认领独立席位、默认胜负改「或」、C6 窗口模型）；**下一步第 4 步「动态席位」**。交接看该文档第十一节。
-- 存档 **v15**（v14→v15 给 `round`/`seatTurn` 兜底迁移）；旧存档兼容只许写在 `src/core/save-migrate.ts`（规矩见 `docs/SAVE-COMPAT.md`、AGENTS.md 五·五）。
+- 存档 **v18**（v15→v16 清污染、v17 丹药→items、v18 `#g:` 兵种→基础兵种+items）；旧存档兼容只许写在 `src/core/save-migrate.ts`（规矩见 `docs/SAVE-COMPAT.md`、AGENTS.md 五·五）。
+- **物品层 R3（2026-12-21 收尾，A~K 全绿）**：`Unit.items` + `Expansion.items`（`ItemDef`：`slot/activate/visible/mods/group/rank/onUse/useProblem/unitForm/onDropOnDeath/consume/left`）；远征 3 格 / 修真丹药·藏书·法器 / 装甲模块全部并表，`#g:` 派生兵种已删；上帝模式有「物品增删」页签；单位侧栏改页签「详情｜背包 / 装备」；规则书有物品表；`DeployUnit.items?` 白名单。收尾坑 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §七·五。
 - 主线：第 1~4 章已做完（第 4 章 `10f535bf` 现已在本机各分支）。故事和玩法是用户自己定的，**下一章先问用户，别自己编**。
 - 扩展包：修真 35/35 美术画完（`docs/ART-AUDIT-CULTIVATION-2026-12-12.md`，第三节=16 条通用美术规则，动手画前先读）；黑暗动乱 0/27（`docs/ART-AUDIT-DARK-TURMOIL-2026-12-13.md`）；**收容 6 单位 SCP 原作形象美术**（main v0.9.198，2026-12-20 合入）。
 - **地形重构 R1（2026-12-20 完成）**：`docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md` A~G；定义归扩展（`TerrainDef.owner` 扩展 id）、`passage` 四值代替 `passable`/`navigable`（已删）、`TerrainDef.hooks`（onEnter/onTurnStart/onLeave）、兜底 void、验收地形 `silt-probe`。
@@ -74,3 +75,6 @@ node --experimental-strip-types scripts/ui-shot.ts angled   # 斜俯视棋盘截
 - 别碰 `_publish/`（发布产物）；`npm run manual` 产物要一起提交。
 - 老回放永远修不好（按今天规则重跑），别许诺。
 - 新规则先量触发率（< 1 次/局无效，当场删）；连续两次中性就换层。
+- **批量改注释要先确认是"只删标记"**：2026-12-21 用正则清 `R3 物品层 · X 步` 标签时，差点把不含这个标签的 `（2026-12-17）：` 括号也吃了；正则只锚定要删的标签，改完 `git diff` 抽三行看，再跑 `tsc`。
+- **`Expansion.items` 一非空，规则书那册就多一节 `pack-items`**：加物品后 `npm run manual` 必须一起提交（ci 的 diff 闸会红）。
+- **`state.itemTable` 里的物品定义带函数**（`onUse`/`useProblem`）：任何 `structuredClone(state)` 前要摘表、克隆后 `itemTableFor` 重拼；新代码往 `state` 上加新克隆点别忘了。

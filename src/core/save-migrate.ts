@@ -259,11 +259,11 @@ export const MIGRATIONS: readonly Migration[] = [
   },
 ];
 
-/** `militia#g:sword+leather` 的分隔符（R3 物品层 H 步已删派生，老存档里只有这里还认它） */
+/** `militia#g:sword+leather` 的分隔符 */
 const LEGACY_GEAR_MARK = '#g:';
 
 /**
- * R3 物品层 · H 步（2026-12-21）：旧档里带装备的兵种 id（`militia#g:sword+leather` /
+ * 旧档里带装备的兵种 id（`militia#g:sword+leather` /
  * `militia~R1#g:sword+leather`）拆回基础兵种 + `Unit.items`。
  *
  * 拆法：`type` 去掉 `#g:...` 尾巴（保留 `~R1`/`~L2` 前缀）；尾巴按 `+` 拆出的每个 id
@@ -300,7 +300,7 @@ function splitGearTypeToItems(s: GameState): void {
 }
 
 /**
- * R3 物品层 · E 步（2026-12-20）：旧档的 `Unit.custom.pills` → `Unit.items` 里 `slot:'pill'` 的实例。
+ * 旧档的 `Unit.custom.pills` → `Unit.items` 里 `slot:'pill'` 的实例。
  *
  * 老的袋子是 `{ [pillId]: 颗数 }`（一种一颗数），新的背包是**每颗一条** `ItemInstance`：
  * 三颗回春丹 = 三条 `{ id:'healing-pill', uid:'i1'…, slot:'pill' }`。uid 由 `state.nextItemSeq`
@@ -344,7 +344,7 @@ function movePillsToItems(s: GameState): void {
 }
 
 /**
- * R3 物品层 · A 步清污染（2026-12-20）：把旧档 `Unit` 上的 7 个具名字段搬进 `custom`。
+ * 清污染（2026-12-20）：把旧档 `Unit` 上的 7 个具名字段搬进 `custom`。
  *
  * 原来长在 `Unit` 上的：`modules / charges / weaponUse / extraHp / extraHpBonus /
  * overheatTurn`（只有装甲包用）和 `ammoLeft`（只有奇想包用）。A 步把它们从类型上删掉了，
@@ -619,7 +619,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'aiIntent',
   'aiCommit',
   'writtenBy',
-  /* R3 物品层 · A 步清污染（2026-12-20）：从 Unit 上搬进 custom 的 7 个旧字段 */
+  /* 清污染（2026-12-20）：从 Unit 上搬进 custom 的 7 个旧字段 */
   'modules',
   'charges',
   'weaponUse',
@@ -708,14 +708,14 @@ export function finishDecode(s: GameState): GameState {
   }
   pruneLegacyDraftPool(s);
   pruneUnknownUnitEntries(s);
-  /* R3 物品层 · A 步清污染：存档文件是 `pieces` 形状时，迁移看不到 pieces（decode 先拆再迁移），
+  /* 清污染：存档文件是 `pieces` 形状时，迁移看不到 pieces（decode 先拆再迁移），
    * 所以拆完、单位落到 `s.units` 之后在这里再搬一次（幂等：新档没旧字段 → 什么都不做）。 */
   moveUnitRuntimeToCustom(s);
-  /* R3 物品层（C 步）：读档时按这一局的扩展开关把物品定义表重拼一遍（老档没有它） */
+  /* ：读档时按这一局的扩展开关把物品定义表重拼一遍（老档没有它） */
   s.itemTable = itemTableFor(s.config.expansionIds ?? []);
-  /* R3 物品层 · E 步：老档 `custom.pills` → `Unit.items`（同样要等 pieces 拆完） */
+  /* 老档 `custom.pills` → `Unit.items`（同样要等 pieces 拆完） */
   movePillsToItems(s);
-  /* R3 物品层 · H 步：老档 `#g:` 派生兵种 id → 基础兵种 + `Unit.items`（同样要等 pieces 拆完） */
+  /* 老档 `#g:` 派生兵种 id → 基础兵种 + `Unit.items`（同样要等 pieces 拆完） */
   splitGearTypeToItems(s);
   return migrateBridges(s);
 }

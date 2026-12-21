@@ -3,9 +3,9 @@
 给接手「下一步做更丰富的收容物」的人。**本文只写"要做什么、现状、怎么验收"**，进度只写 `docs/ROADMAP.md`。
 本轮收工的收容线现状（7 只收容物、2 关、巨型海鳗等）→ `docs/DESIGN-CONTAINMENT-*.md`。
 
-> **R1、R2 已做完**（2026-12-20，`liuks-branch`，两份 `PLAN-*` 进度表 A 起全绿、`npm run ci` 过）。
-> **R3（物品层）方案已定稿并扩成整仓物品层重构 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`**（A~K 步，进度看它）；
-> 做完后回到本文 §5 做 R4（无兵种收容物）。§2.5 是三处现有实现的清点，当时拿来拍板的。
+> **R1、R2、R3 都已做完**（2026-12-20/21，`liuks-branch`，三份 `PLAN-*` 进度表全绿、`npm run ci` 过）。
+> R3（物品层）已扩成整仓物品层重构并收尾 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`（A~K 完成）。
+> 下一步回到本文 §5 做 R4（无兵种收容物）。§2.5 是三处现有实现的清点，当时拿来拍板的。
 
 ---
 
@@ -47,14 +47,14 @@
 
 **挂不上 / 很别扭（这就是重构要补的坑）**：
 
-> **状态（2026-12-20 晚）**：下面前两行（地形、世界规则）**R1 / R2 已做完**——留在表里只当"当时为什么做"的背景；
-> 还没解的是**物品**和**特殊能力**两行。
+> **状态（2026-12-21）**：地形（R1）、世界规则（R2）、物品（R3）都已做完——留在表里只当"当时为什么做"的背景；
+> 还没解的是**特殊能力**一行和 **R4 无兵种收容物骨架**。
 
 | 想做的 | 现在卡在哪 | 证据 |
 |---|---|---|
 | **"一个地形"** ✅ R1 已解 | ~~`terrainDefs` 只在 **太空包** 生效：`terrainTableFor()` 里写死 `if (d.owner === 'space' && id.startsWith('space'))`；`owner` 也写死 `'space'` 这一种。~~ **现已改**：`owner` 放开成扩展 id、`terrainTableFor` 按启用扩展并表、`TerrainDef.passage` 四值代替 `passable`/`navigable`、`TerrainDef.hooks`（onEnter / onTurnStart / onLeave） | 做之前：`terrain-defs.ts:435-450`、`config.ts:172-190`、`info.ts:70-100`、`angled-board.ts:291-319`（R1 后见 §3 架构地图） |
 | **"一个世界规则"** ✅ R2 已解 | ~~能写成 `Expansion.hooks`，但**收容包是一个整包**：开了收容包就带上了 7 只收容物。想"只开这一条世界规则"没有切口。~~ **现已改**：`Expansion.subRules` 子条目可单独开；`TOGGLE_RULE` 中途开关；`onRuleEnabled` 钩子；收容包验收子条目 `probe-rule` | 做之前：`containment/index.ts` 是单一 `CONTAINMENT` 对象；`expand` 的粒度 = 包 |
-| **"一个物品"** ❌ 未做（R3） | 没有"物品"这一层。最接近的是 `Mark`（格子上的一件东西，有 `charges`、`data`、`onEnter`），但 `Mark` **只能待在地格上**、**没有持有者概念**（不能"某单位背着一个物品"），也没有"拾取/使用/掉落"这套动作；`MarkKindDef` 只有 `onEnter` / `onTurnStart` 两个钩子 | `src/core/marks.ts`（顶部注释明确写"不占地的格子上的东西"）；**不过别处已有三份现成实现**——见 §2.5：远征 3 格装备 / 修真丹药+法器 / 装甲模块与槽位 |
+| **"一个物品"** ✅ R3 已解 | ~~没有"物品"这一层。最接近的是 `Mark`（格子上的一件东西，有 `charges`、`data`、`onEnter`），但 `Mark` **只能待在地格上**、**没有持有者概念**，也没有"拾取/使用/掉落"这套动作。~~ **现已改**：`Unit.items` + `Expansion.items`（`ItemDef`），槽位按类型、`activate`/`visible` 两字段、拾取/使用/放下/死亡掉落、对手视图裁剪、规则书物品表、上帝模式塞物品、存档 v18；远征 3 格 / 修真丹药·藏书·法器 / 装甲模块全并表，`#g:` 派生兵种已删 | 做之前：三处各写一遍——见 §2.5：远征 3 格装备 / 修真丹药+法器 / 装甲模块与槽位；R3 后见 `docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §七·五 |
 | **"一个特殊能力"** ❌ 未做 | 能力必须挂在 `UnitTypeDef.abilities` 或 `extraAbilities` 上；一个**没有兵种的全局能力**（"世界被动"）只能退化成 `Expansion.hooks` 的一段 if，没有"能力名 + 统一说明 + 规则书词条"这一套 | `AbilityDef` 被 `ability-registry` 收进来，但查能力都是 `hasAbility(def, id)` 从兵种出发 |
 | **新地形进地图** ⏳ 部分 | 地图生成器（`height-mapgen.ts` / `mapgen.ts`）和 `level.ts` 的白名单都按**地形名**写死（`'plateau' \| 'valley' \| 'marsh' \| 'dune'`）；扩展地形只能靠关卡 `terrain` 动作手动刷，或者自己写 `mapStyles.build` 生成器 | `src/core/level.ts:538-541`、`src/core/mapgen.ts:1418`、`src/core/height-terrain.ts:168-171`（R1 改的是地形**定义/通行**，没改地图生成） |
 
@@ -70,16 +70,15 @@
 |---|---|---|---|
 | R1 | **地形归属通用化**：`terrainDefs` 的 `owner` 放开成扩展 id；`terrainTableFor` 按"这一局启用的扩展"并表；`passable`/`navigable` 改为**问地形定义**（`TerrainDef.passage: 'ground' \| 'water' \| 'both' \| 'none'`）；地形副作用走 `TerrainDef.hooks`（onEnter / onTurnStart / onLeave） | 收容包想带新地形，现在唯一能走的就是改核心 | ✅ **完成**（2026-12-20，`docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md` A~G 全绿；验收地形 `silt-probe` 挂在收容包 `terrainDefs`） |
 | R2 | **世界规则可从包里单独取用**：`Expansion.subRules` 子条目（一个世界规则 = 一条带钩子的记录），开关能到"只开这一条"；12 个「战术与规则机制」小包合成 `tactics` 包；正式 Action `TOGGLE_RULE` 中途开关任意扩展/子条目；新钩子 `onRuleEnabled`；收容包验收子条目 `probe-rule` | 现在一条世界规则 = 整个收容包 | ✅ **完成**（2026-12-20，`docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md` A~F 全绿、`npm run ci` 过；等用户实机验收） |
-| R3 | **物品（Item）这一层**：**先看清 §2.5「现有物品/装备实现清点」**——物品这件事已经有三处各做过一遍（远征 3 格装备、修真丹药 + 法器、装甲时代模块/装备栏位），R3 是**并表抽一个共用形状**，不是从零发明。**原计划的 `Mark` 扩展/新 `ItemDef` 二选一仍待作者拍板**；共同要求：不占位、可被单位持有/使用/掉落、对敌人可隐藏、进存档（字段可选，老档兼容走 `save-migrate.ts`） | "物品"现在只能用 Mark 硬凑，且不能挂在单位身上；另外三处实现互不相通 | 一个示例物品（拾取 → 持有 → 使用一次 → 移除）在单测里走通；存档往返；规则书词条 |
+| R3 | **物品（Item）这一层**：`Unit.items` + `Expansion.items`（`ItemDef`），并表抽一个共用形状（远征 3 格装备 / 修真丹药+法器 / 装甲模块）；`activate` 两档、`visible` 三档、槽位按类型、`onDropOnDeath` 三档；老档走 `save-migrate.ts` v18 | 三处实现互不相通 | 一个示例物品（拾取 → 持有 → 使用一次 → 移除）在单测里走通；存档往返；规则书词条 | ✅ **完成**（2026-12-21，`docs/PLAN-ITEM-REFACTOR-2026-12-20.md` A~K 全绿、`npm run ci` 过；验收物品 `probe-item` 挂在收容包 `items`） |
 | R4 | **"无兵种的收容物"骨架**：收容包的 `*_MODULE` 允许 **`units: []`**（一只收容物可以是纯规则/纯物品/纯地形）；`containment/index.ts` 的 `CONTAINMENT_TEAMS` 不再按兵种名硬编码（改成按模块声明）；`manual-unlocks` / 规则书 `manualNotes` 支持"没有兵种表的收容物" | 现在 `CONTAINMENT_TEAMS` 是一个手写 Set（`statue`、`wax-effigy`…），加第 8 只非兵种收容物会处处漏改 | 加一只 `units: []` 的假收容物（只发一条 `onTurnStart` 日志）：`npm run manual` 能进册、`test:rules` 绿、不污染对局。**状态**：R2 的 `subRules` 已让"纯规则收容物"能作为子条目存在（`probe-rule` 是验收样本）；真正"没有兵种的收容物模块"仍是未做 |
 
-> ⚠️ 这四条是建议方向，**先给作者拍板**（每条的取舍、`Mark` 还是新 `ItemDef`、物品层要不要把三处并表、世界规则开关键叫法）再动手；
-> 每一轮重构按 `AGENTS.md` 二·五：一次一个模块、做完停下验收、**自己的分支照常 push，不 push 到 main、不在 main 上做**。
+> R1~R3 已做完，剩下的 **R4**（无兵种收容物骨架）按 `AGENTS.md` 二·五：一次一个模块、做完停下验收、**自己的分支照常 push，不 push 到 main、不在 main 上做**。
 
-### 2.5 现有物品/装备实现清点（给 R3 用，2026-12-20 作者提醒后整理）
+### 2.5 现有物品/装备实现清点（R3 拍板前的底稿，2026-12-20 整理；**R3 已按「并表」做完**，以下只作背景，现状见 `PLAN-ITEM-REFACTOR-2026-12-20.md`）
 
-> 一句话：**物品与装备在各个扩展包 / 各个游戏模式里各实现过一遍，但互不相通、形状也不同**。
-> R3 要先决定是不是要「并表」，还是先只给收容包做一个小的通用形状。下面三处是活样本。
+> 一句话（当时）：**物品与装备在各个扩展包 / 各个游戏模式里各实现过一遍，但互不相通、形状也不同**。
+> R3 最后拍的是「并表抽一个共用形状」：`Unit.items` + `Expansion.items`，三处都改用了这一套。下面三处是当时的活样本。
 
 | 在哪 | 文件 | 物品长什么样 | 怎么挂 / 怎么用 | 口径 / 限制 |
 |---|---|---|---|---|
@@ -142,12 +141,12 @@
 | R1 地形 | ✅ A~G 全绿 | `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；验收地形 `silt-probe`（`containment/proving-terrain.ts`） |
 | R2 世界规则 | ✅ A~F 全绿，`npm run ci` exit 0，等实机验收 | `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；验收子条目 `probe-rule`（`containment/proving-rule.ts`） |
 
-**接下来（R3 → R4）**：
+**接下来（只剩 R4）**：
 
-0. **R3 物品层**：方案已定稿 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`（A~K 步）。下面 1、2 条是当时拍的背景，最终口径以新 PLAN 的 §2 为准。
+| 步 | 做到哪 | 文档 / 代码落点 |
+|---|---|---|
+| R3 物品层 | ✅ A~K 全绿，`npm run ci` exit 0（2026-12-21） | `PLAN-ITEM-REFACTOR-2026-12-20.md`；验收物品 `probe-item`（`containment/proving-item.ts`）；收尾坑清单见该文档 §七·五 |
 
-1. **先拍板 R3 的路线**：看 §2.5 的三处现有实现（远征 3 格装备 / 修真丹药+法器 / 装甲模块与槽位）——要「并表抽一个共用的物品形状」还是「先给收容包做一个小的通用 `ItemDef`」，以及原计划的 `Mark` 扩展还是新 `ItemDef` 二选一。**这步不要跳过，也不要在拍板前写代码**。
-2. **R3 的活样本**（§2.5 已列）：`items.ts` / `pills.ts` / `armor.ts` 三处各抄一遍形状；`unit-variant.ts` 的派生兵种 id 和 `Unit.modules` / `Unit.custom` 两条"挂载路"二选一；先看清楚 **局内"地上有东西 → 捡 → 用 → 没"** 这条线哪处都没有现成的，最可能要新建。
-3. **R4**（无兵种收容物）：`CONTAINMENT_TEAMS` 手写集合改成按模块声明、`*_MODULE` 允许 `units: []`、`manualNotes` 支持无兵种条目——R2 的 `subRules` + `probe-rule` 已证明"纯规则收容物"能作为子条目存在，R4 把"模块化/进规则书"补齐。
-4. 每做完一个模块停下，按 `AGENTS.md` 写进度到 `docs/ROADMAP.md` 并交人实机验证；**自己的分支照常 push，不 push 到 main、不在 main 上做**。
-5. **注意**：main 上刚合进来 UI 产品化 P0/P1/P2（开局面板加了「我的预设收藏」），`src/ui/setup-panel.ts` 里它和 R2 的子条目勾选改动叠在一起——动开局面板时先读这两块。
+1. **R4**（无兵种收容物）：`CONTAINMENT_TEAMS` 手写集合改成按模块声明、`*_MODULE` 允许 `units: []`、`manualNotes` 支持无兵种条目——R2 的 `subRules` + `probe-rule` 已证明"纯规则收容物"能作为子条目存在，R4 把"模块化/进规则书"补齐。
+2. 每做完一个模块停下，按 `AGENTS.md` 写进度到 `docs/ROADMAP.md` 并交人实机验证；**自己的分支照常 push，不 push 到 main、不在 main 上做**。
+3. **注意**：main 上刚合进来 UI 产品化 P0/P1/P2（开局面板加了「我的预设收藏」），`src/ui/setup-panel.ts` 里它和 R2 的子条目勾选改动叠在一起——动开局面板时先读这两块。

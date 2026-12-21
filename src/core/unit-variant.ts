@@ -73,7 +73,7 @@ export function baseUnitType(type: string): string {
       t = t.slice(3).split('@')[0]!;
       continue;
     }
-    /* 2026-12-21 R3 物品层 H 步：装备不再派生 `#g:` 兵种 id（老存档由 save-migrate 拆） */
+    /* 2026-12-21 装备不再派生 `#g:` 兵种 id（老存档由 save-migrate 拆） */
     return t;
   }
 }

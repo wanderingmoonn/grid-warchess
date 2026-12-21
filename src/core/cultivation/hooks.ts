@@ -908,7 +908,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		const known = knownSpells(unit);
 
 		/*
-		 * R3 物品层 F 步（2026-12-20）：研读要站在**贴着藏经阁的宗门大殿**旁边（用户口径：
+		 * 研读要站在**贴着藏经阁的宗门大殿**旁边（用户口径：
 		 * 到藏经阁相邻的宗门大殿的相邻格子上学习）。原来只看"贴藏经阁"，现在多了一道
 		 * 位置闸；`spellLearnProblem` 里也判同一份（按钮灰不灰 / 放不放行一个口径）。
 		 */
@@ -931,7 +931,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		/* 书在藏经阁里但修士只贴阁不贴殿：也要能让玩家看到「研读」按钮（灰着写原因 "要站在宗门大殿旁边研读"）。
 		 * 现在只在对的站位列出去——先按原来的列（贴着阁），上面那条已经做了。 */
 
-		/* 藏书取放（R3 物品层 F 步）：贴藏经阁可以取书进背包，背包有书时可以放回书架 */
+		/* 藏书取放：贴藏经阁可以取书进背包，背包有书时可以放回书架 */
 		const libNear = libraryNextTo(state, unit);
 		if (libNear) {
 			for (const it of itemsOf(libNear)) {
@@ -990,7 +990,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 而数量在视图层已经被 `redactUnit` 抹掉了。
 		 */
 		/*
-		 * R3 物品层 I 步（2026-12-21）：**「服用」不再在这里列**——
+		 * **「服用」不再在这里列**——
 		 * 「两个专用面板（修真丹药列表、装甲块）也收进背包页」（用户拍板）：丹药已经住在
 		 * `Unit.items` 里，由侧栏「背包 / 装备」页的 `use:i<uid>` 按钮吃（`useItemAction`
 		 * → `ItemDef.onUse` → `apply`），可用性原因由 `ItemDef.useProblem` 给。
@@ -1017,7 +1017,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	},
 	onUnitAction: ({ state, unit, actionId }) => {
 		/*
-		 * R3 物品层 E 步：`use:i<数字>` / `drop:i<数字>` 是**核心的通用物品动作**，
+		 * `use:i<数字>` / `drop:i<数字>` 是**核心的通用物品动作**，
 		 * 修文的 `UNIT_ACTION` 由核心在扩展之前分流到这里；这里再接一次是为了
 		 * 走 `CULTIVATION_HOOKS.onUnitAction` 直接调用的测试（单元测试不过规则层）。
 		 */
@@ -1036,7 +1036,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 丹药先分流：`use:` / `brew:` 后面是 **PillDef 的 id**，不是法术 id。
 		 * 混在下面那句 `spellOf` 里会被当成"没有这门法术"全拦掉。
 		 *
-		 * R3 物品层 I 步（2026-12-21）：`use:<丹药id>` 已不在 `unitActions` 里列按钮了
+		 * `use:<丹药id>` 已不在 `unitActions` 里列按钮了
 		 * （服用按钮收进背包页的 `use:i<uid>`）；但老存档 / 回放 / 老测试还发这个动作，
 		 * 下面 `onUnitAction` 仍认它，保持兼容。
 		 */
@@ -1126,7 +1126,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (problem) return problem;
 			const cost = researchCostOf(spell);
 			addRes(state.players[unit.owner], SPIRIT_STONE, -cost);
-			/* R3 物品层 F 步：研发成功 = 产出一件「藏书」放进贴宗门的藏经阁书架（`book` 槽） */
+			/* 研发成功 = 产出一件「藏书」放进贴宗门的藏经阁书架（`book` 槽） */
 			const shelves = activeLibrariesOf(state, unit.owner);
 			const lib = shelves.find((b) => libraryBookShelf(state, b).used < libraryBookShelf(state, b).cap);
 			if (!lib) {
@@ -1154,7 +1154,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	/*
 	 * 隐藏信息：丹药是"藏起来的实力"，敌方数不出你兜里还有几颗。
 	 *
-	 * R3 物品层 E 步起丹药住在 `Unit.items`（`visible:'never'`），对手视图的
+	 * 起丹药住在 `Unit.items`（`visible:'never'`），对手视图的
 	 * `fog.ts → redactItems` 已经逐件按 `visible` 整件抹掉——这里不再碰 `custom`。
 	 * 境界、灵力本来就该看得见（面板要显示"3 期剑修"）；buff 也不抹——
 	 * 药力是**结果**，藏不住，这正是"看得见吃了药、看不见还有几颗"的分界。

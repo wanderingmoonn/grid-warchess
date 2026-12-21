@@ -113,7 +113,7 @@ export interface DeployUnit {
    */
   aiAutonomy?: number;
   /**
-   * 这个兵开局就带着的物品（R3 物品层 · J 步，2026-12-21）：一串物品 id（`ItemDef.id`），
+   * 这个兵开局就带着的物品：一串物品 id（`ItemDef.id`），
    * 例如 `['sword', 'leather']`——落到单位时写进 `Unit.items`（`slot` 取物品定义的 slot、
    * `uid` 由 `nextItemSeq` 发）。校验用 `itemDefOf` 查：查不到的 id 报错（不会静默丢）。
    */
@@ -3286,7 +3286,7 @@ function normUnits(
      */
     if (u.built === true) unit.built = true;
     /*
-     * 开局带物品（R3 物品层 · J 步）：**白名单**——写了就抄进返回对象，不认识的在最后跟着
+     * 开局带物品：**白名单**——写了就抄进返回对象，不认识的在最后跟着
      * `validateLevel` 之后会静默没了。这里对 id 逐一校验：`itemDefOf` 查不到就报错。
      */
     if (u.items !== undefined) {

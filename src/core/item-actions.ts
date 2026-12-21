@@ -1,5 +1,5 @@
 /**
- * 物品动作（R3 物品层 · D 步，2026-12-20）：**拾取 / 使用 / 放下**的纯逻辑。
+ * 物品动作：**拾取 / 使用 / 放下**的纯逻辑。
  *
  * 口径（用户 2026-12-20 拍板，见 docs/PLAN-ITEM-REFACTOR-2026-12-20.md §2）：
  *
@@ -189,7 +189,7 @@ export function floorItemsAt(
 }
 
 /**
- * 「双形态单位」（法器）的拾取（R3 物品层 F 步，2026-12-20）。
+ * 「双形态单位」（法器）的拾取。
  *
  * 用户口径：法器相邻或者重合的时候也可以「拾取」，用同一个按钮和列表。
  * 这里找**贴着 `unit`（距离 ≤ 1、同阵营）**、且兵种对应某件 `unitForm` 物品（`slot:'sea'` …）
@@ -351,7 +351,7 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   return null;
 }
 
-// ── 死亡处理（R3 物品层 2026-12-21 扩成三档）──────────────────────────
+// ── 死亡处理（2026-12-21 扩成三档）──────────────────────────
 
 /** 携带者死后这件东西怎么处理（`onDropOnDeath` 三档；旧布尔兼容） */
 export type DeathDropMode = 'drop' | 'destroy' | 'unit';

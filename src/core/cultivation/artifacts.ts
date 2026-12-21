@@ -171,7 +171,7 @@ export const WARM_NOURISH: AbilityDef = {
 export const ARTIFACT_COMMON_ABILITIES = [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID] as const;
 
 
-// ── 法器作为物品（R3 物品层 · F 步，2026-12-20）────────────────────────────
+// ── 法器作为物品────────────────────────────
 //
 // 用户口径：法器"放出来是单位、收进去是 item"——在地上/场上它是那个兵种单位；
 // 贴近修士时可像拾取物品一样捡进修士的「识海」（`sea` 槽）。物品形态本身

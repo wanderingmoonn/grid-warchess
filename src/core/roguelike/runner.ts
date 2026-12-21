@@ -24,7 +24,7 @@ import { settleGold } from './rewards.ts';
 /**
  * 铺兵时绑定永久身份，返回新的兵种表供下一名队员继续派生。
  *
- * 装备（R3 物品层 · H 步，2026-12-21）：**不再派生 `#g:` 兵种**，`roster.gear` 里的每件
+ * 装备：**不再派生 `#g:` 兵种**，`roster.gear` 里的每件
  * 写进 `unit.items`（`slot:'gear'`，`addItem` 发 uid）；数值走 `ItemDef.mods`，由规则层
  * 读 `Unit.items` 叠上去。军衔仍是 `~R<等级>` 派生兵种（不受影响）。
  */
@@ -271,7 +271,7 @@ function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slo
 }
 
 /**
- * 这个兵旁边还挂着的**旧派生装备**（R3 物品层 H 步前的老存档 / 老单测）：
+ * 这个兵旁边还挂着的**旧派生装备**：
  * 兵种 id 带 `#g:` 尾巴时把尾巴拆成 gear 列表；没有就是 undefined。
  */
 function legacyGearOfType(type: string, gear?: readonly (string | null)[] | undefined): (string | null)[] | undefined {
@@ -338,7 +338,7 @@ function collect(state: GameState, ctx: RunnerCtx, raid: ActiveRaid, u: Unit, so
   return { unitId: u.id, itemId, tier, deep, placed: true };
 }
 
-/** 把第 `slot` 格（`Unit.items` 里 `slot:'gear'` 的第几个）的装备丢到脚下（`rogue-drop-slot` 按钮） */
+/** 把第 `slot` 格（`Unit.items` 里 `slot:'gear'` 的第几个）的装备丢到脚下（`discardUnitGearSlot`；面板走物品层的 `drop:<uid>`） */
 export function discardUnitGearSlot(state: GameState, ctx: RunnerCtx, unitId: string, slot: number) {
   const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
   if (!u || !Number.isInteger(slot) || slot < 0) return { ok: false };
@@ -352,7 +352,7 @@ export function discardUnitGearSlot(state: GameState, ctx: RunnerCtx, unitId: st
 }
 
 /**
- * 捡起脚下的掉落（`rogue-pickup-drop`）：**具体物品**（`item:<id>`）走物品层 `addItem`
+ * 捡起脚下的掉落（`pickupFloorDrop`）：**具体物品**（`item:<id>`）走物品层 `addItem`
  * 塞进 `Unit.items`（和自动捡 `pickUpItemDrops` 同一个口径），箱子/许可等走 `collect` 开出。
  */
 export function pickupFloorDrop(state: GameState, ctx: RunnerCtx, unitId: string, dropIndex: number) {
@@ -412,7 +412,7 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
     }
   }
   /*
-   * R3 物品层 H 步（2026-12-21）：`state.picked` 这条旧账的处理——
+   * `state.picked` 这条旧账的处理——
    *   · 真实对局里 `pickUpAt` 已经把箱子/许可当场塞进 `Unit.items`，不会再有新 `picked`；
    *   · 但老存档 / 老单测 / 直接从 `picked` 塞进来的账（`chest:N`、`permit:`、`cargo:seal`）
    *     在这里逐条 `collect`：`item:<id>` / 许可 / 封条 → `addItem`；`chest:N` → 开出物品
@@ -524,7 +524,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     const baseType = at > 0 ? u.type.slice(0, at) : u.type;
     const type = original?.type ?? baseType.replace(/~R\d+$/, '');
     /*
-     * 装备（R3 物品层 H 步）：**读 `Unit.items` 里 `slot:'gear'` 的实例**（唯一真相）。
+     * 装备：**读 `Unit.items` 里 `slot:'gear'` 的实例**（唯一真相）。
      * 老单测 / 老存档没走 `updateActiveRaid`（没有 `activeRaid`、单位身上也没物品）时——
      * 看 `u.type` 里有没有 `#g:` 尾巴（老写法）或 `original.gear`（没进场的新兵）。
      */

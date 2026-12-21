@@ -15,7 +15,7 @@
 > 上帝模式重构（普通战役 + 能力开关）→ `PLAN-GOD-REFACTOR-2026-12-14.md`；
 > 地形重构（R1，已做完）→ `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；
 > 世界规则重构（R2，已做完）→ `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；
-> 物品层重构（R3，方案已定稿、未开工）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4）→ `HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`。
+> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4，未开工）→ `HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`。
 
 ---
 
@@ -23,7 +23,6 @@
 
 | 线 | 状态 | 一句话 |
 |---|---|---|
-| **物品层重构（R3）** | ⏳ **方案定稿（2026-12-20），未开工** | 单位级别的物品与装备全仓一套：`Unit.items` + `Expansion.items`；远征 3 格 / 修真丹药·藏书·法器 / 装甲模块全部并表，`ammoLeft`/`charges`/`weaponUse` 等污染字段搬进 `Unit.custom`。方案（A~K 步进度表）→ `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`；R4 无兵种收容物 → `HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` |
 | **G. v5 AI** | 🟡 **骨架已立，会造兵了；甲类题写了 3 道**（2026-12-10） | 稀缺判断（线清单）+ 海量判断（每个兵打分 = V 的差分）+ 造兵（**占位版**）。40 题 **11 绿**（v4 是 35）。甲类题 `I-1-01` / 一换 `I-1-02` / `I-1-03` 已写，**但都区分不了 v5**（判据太松）。进度看 `PLAN-V5-2026-12-09.md` |
 | **H. 两个永恒难题**（花钱 / 战力评价） | 🟡 **战力：S1 已完成、S3 完成基础记账，下一步 S3-c** | 战力：**单兵=三数 H/D/A；两兵相遇=逐回合推血线（含反击）；棋盘=两本账（投送/承受）**。方向硬错 0、环 100%。**主文档 `DESIGN-COMBAT-MOMENTUM-2026-12-11.md`，进度看它第一节**。花钱：清单见 `TODO-TWO-ETERNAL-PROBLEMS.md` 第二节 |
 | **I. 经典战役（基础标准对局改造）** | 🟡 **战役2.0 · 临水经济调整**（2026-12-19） | 新局取消矿区，每城恢复正常收入。经济单位基础产金按 75% 向下取整，正产出最低 1 金。经济建筑基础不变，两者临水翻倍且不叠加。保留原主重建 50% 和经典选项。旧存档与战报沿用原规则。见[v0.9.190 矿区版同图记录](DESIGN-CAMPAIGN-V2-2026-12-16.md)和[设计备忘录](DESIGN-CAMPAIGN-2026-12-13.md)。[原改造方案](DESIGN-STANDARD-MATCH-REVAMP-2026-12-13.md)中的时代追赶折扣、越级赏金和维护费仍待评估。 |
@@ -34,8 +33,8 @@
 ## 二、接下来怎么走
 
 ```
-  收容扩展 R3 物品层（方案定稿，未开工；A~K 步）→ docs/PLAN-ITEM-REFACTOR-2026-12-20.md
-      │  之后 R4 无兵种收容物 → docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md
+  （收容扩展 R3 物品层已做完：2026-12-21，A~K 全绿；留档 → docs/PLAN-ITEM-REFACTOR-2026-12-20.md）
+      │  下一步 R4 无兵种收容物 → docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md
       │
       ▼
 第 4 章 5 关普通版 ── 已完成、实机通过（2026-12-15）

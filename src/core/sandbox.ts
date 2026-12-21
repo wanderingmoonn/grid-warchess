@@ -32,7 +32,7 @@ export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason
 /**
  * 克隆一份局面再改。
  *
- * R3 物品层 E 步（2026-12-20）：`state.itemTable` 里是带 `onUse` 函数的物品定义（缓存，不是
+ * `state.itemTable` 里是带 `onUse` 函数的物品定义（缓存，不是
  * 存档数据）——`structuredClone` 遇到函数会抛，所以先摘掉、克隆后再按扩展拼回来。
  */
 const clone = (s: GameState): GameState => {
@@ -169,7 +169,7 @@ export function sandboxCityProblem(s: GameState, left: number, top: number): str
  * 也不会被"收进城"，只会变成一个谁都解释不清的局面。
  */
 /**
- * R3 物品层 · E 步（2026-12-20）：上帝模式给单位塞一件物品。
+ * 上帝模式给单位塞一件物品。
  *
  * 口径（用户 2026-12-20 拍板）：**免费、不看费用**；上帝模式默认（`godFreeItem`）连
  * **槽位上限也不看**（`freeItem !== false`）——用户实机测丹药要先能往单位身上塞；

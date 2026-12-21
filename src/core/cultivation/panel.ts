@@ -201,7 +201,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 	}
 
 	/*
-	 * 2026-12-21 物品层 I 步：**「携带丹药」这一行不再在详情说明里印**——
+	 * **「携带丹药」这一行不在详情说明里印**——
 	 * 用户拍板「修真丹药列表收进背包页」：丹药现在住 `Unit.items`（slot:'pill'），
 	 * 由侧栏「背包 / 装备」页统一列出（名字 / 剩余 / 使用 / 不可用原因），
 	 * 不再在详情页、扩展说明区各印一份。

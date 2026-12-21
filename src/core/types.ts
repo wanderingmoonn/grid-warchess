@@ -596,7 +596,7 @@ export interface NearSpec {
 }
 
 /**
- * 一种物品的定义（R3 物品层，2026-12-20 起，见 `core/items.ts` 文件头）。
+ * 一种物品的定义（起，见 `core/items.ts` 文件头）。
  *
  * **定义跟着扩展走**：`Expansion.items` 里声明（核心本体的写 `owner: 'core'`）。
  * 注册表是全量的（存档、旧档迁移要能查到），"这一局能不能拿到"才看启用了哪些扩展。
@@ -642,7 +642,7 @@ export interface ItemDef {
    */
   onDropOnDeath?: boolean | 'drop' | 'destroy' | 'unit';
   /**
-   * 数值修正（R3 物品层 · H 步，2026-12-21）：带着就加这些（装备 / 装甲 / 法器用）。
+   * 数值修正：带着就加这些（装备 / 装甲 / 法器用）。
    *
    * 全是指"加多少"：`atk/atkPct/armor/armorPct/maxHp/maxHpPct/range/vision`。
    * 规则层按 `itemModsOf(s, u)` 把它叠到面板与实际结算上（两边同一个函数）。
@@ -661,7 +661,7 @@ export interface ItemDef {
   /**
    * 现在能不能用（可选；返回字符串 = 不能，字符串是给玩家看的理由）。
    *
-   * 2026-12-21 物品层 I 步加：丹药的「满血 / 满灵力」这类"现在用不上"的判定走它，
+   * 丹药的「满血 / 满灵力」这类"现在用不上"的判定走它，
    * 面板置灰和规则拒绝共用同一份（原来在修真包的 `pillUseProblem`）。
    */
   useProblem?: (s: GameState, u: Unit, inst: ItemInstance) => string | null;
@@ -1356,14 +1356,14 @@ export interface Unit extends BoardPiece {
    */
   stranded?: boolean;
   /**
-   * 单位背包（R3 物品层，2026-12-20 起）。每件只记「是哪件、占哪种槽、还剩几次、是否生效中」。
+   * 单位背包（起）。每件只记「是哪件、占哪种槽、还剩几次、是否生效中」。
    * 读写统一走 `core/items.ts` 的 `itemsOf / addItem / removeItem / bagOf`。
    */
   items?: ItemInstance[];
   /* ── 「装甲时代」的单位字段（全可选，见 core/armor.ts） ───────────────── */
   /*
    * 装甲运行时字段（modules / charges / weaponUse / extraHp / extraHpBonus /
-   * overheatTurn）已从 Unit 上删掉（R3 物品层 · A 步清污染，2026-12-20）：
+   * overheatTurn）已从 Unit 上删掉：
    * 它们是只有装甲包用的东西，现在存在 `Unit.custom.armor` 里，
    * 读写只走 `core/armor.ts` 的 `modulesOf / extraHpOf / …` 小工具。
    */
@@ -3146,7 +3146,7 @@ export interface LootDrop {
   /**
    * 掉落的来源兵种 id（结算时折算成物品）。
    *
-   * R3 物品层（2026-12-20 D 步）起多一种写法：`item:<ItemDef.id>` = **具体的一件物品**
+   * 多一种写法：`item:<ItemDef.id>` = **具体的一件物品**
    * （走上去由 `pickUpItemDrops` 捡进 `Unit.items`，槽满了留原地）。
    * 其余（兵种 id、`chest:N`、`key`）仍是远征"从什么身上掉的"的老写法。
    */
@@ -3755,7 +3755,7 @@ export interface GameState {
   /** 下一个 Mark 的序号。和 nextUnitSeq 一样是"可复现"的一部分 */
   nextMarkSeq?: number;
   /**
-   * 本局能查到的物品定义表（R3 物品层，2026-12-20 C 步）。
+   * 本局能查到的物品定义表（C 步）。
    *
    * 按 `config.expansionIds` 从 `EXPANSIONS[].items` 拼出来；`TOGGLE_RULE` 开/关包时重建。
    * 旧存档没有它：查询统一走 `items.ts` 的 `itemDefIn(s, id)`（先查本局表、再退回全量注册表）。

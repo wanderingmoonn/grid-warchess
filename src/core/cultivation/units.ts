@@ -399,7 +399,7 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   short: '经',
   era: 3,
   category: 'building',
-  /* R3 物品层 F 步（2026-12-20）：书架 2 格（藏书物品 `book` 槽） */
+  /* 书架 2 格（藏书物品 `book` 槽） */
   slots: { book: LIBRARY_BOOK_SLOTS },
   cost: 120,
   costRes: { 'spirit-stone': 10 },

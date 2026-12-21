@@ -26,7 +26,7 @@ import { addMark, marksAt } from './marks.ts';
 import { addItem } from './items.ts';
 
 /* ===========================================================================
- * 0. 装甲的运行时状态（R3 物品层 · A 步清污染，2026-12-20）
+ * 0. 装甲的运行时状态
  *
  * 这些本来是 `Unit` 上的具名字段（modules / charges / weaponUse / extraHp /
  * extraHpBonus / overheatTurn）——只有装甲包用，却长在核心类型上（`angled-units.ts`
@@ -86,7 +86,7 @@ export function patchArmorState(u: Unit, patch: Partial<ArmorRuntime>): void {
 // ── 各字段的读写小工具（原来 `unit.xxx` 的替身） ──────────────────────
 
 /*
- * R3 物品层 · G 步（2026-12-20）：**装甲模块 = 物品**（`Unit.items` 里 `slot` 属于 5 个
+ * **装甲模块 = 物品**（`Unit.items` 里 `slot` 属于 5 个
  * 装甲槽之一的那些）。`modulesOf` 现在读 `Unit.items`（按装配顺序 = 数组里出现的顺序）；
  * `setModulesOf` 把这次传进来的 id 列表**同步进** `Unit.items`（保留原实例的 uid/次数，
  * 掉不在名单里的移除、缺的补上）。`custom.armor.modules` 不再作为"真相"写（只读兜底留给
@@ -170,7 +170,7 @@ export function setOverheatTurn(u: Unit, turn: number | undefined): void {
 }
 
 /**
- * 设备剩余次数读/写（R3 物品层 G 步 2026-12-20：**存在 `Unit.items` 里那件模块实例的 `left`**）。
+ * 设备剩余次数读/写。
  * 没有实例（老存档 / 单测只设了 custom）就退回 `custom.armor.charges` 兜底。
  */
 export function setCharge(u: Unit, id: string, left: number | undefined): void {
@@ -801,7 +801,7 @@ export const MODULES: Record<string, ModuleDef> = {
 };
 
 /* ===========================================================================
- * 1.5 模块的「物品定义」（R3 物品层 · G 步，2026-12-20）
+ * 1.5 模块的「物品定义」
  *
  * 用户口径：模块 = 物品（`Unit.items` 里 `slot` 为 5 个装甲槽之一、`passive`、`always` 可见）。
  * 定义由 `MODULES` **自动派生**，不重写 50 条：`ItemDef.id` 就用模块 id（冲突检查：装甲槽里
@@ -1781,7 +1781,7 @@ export function doRecharge(s: GameState, unitId: string): MountResult {
 }
 
 
-// ── 装配/拆卸的按钮（R3 物品层 · G 步，2026-12-20）──────────────────────────
+// ── 装配/拆卸的按钮──────────────────────────
 //
 // 装甲单位在面板上要能**通过通用 unitActions 按钮**装模块、卸模块（之前可能靠旧面板：
 // MOUNT/UNMOUNT 是独立 Action，但面板需要按钮列表）。这里给一份 `armorUnitActions(s, u)`：

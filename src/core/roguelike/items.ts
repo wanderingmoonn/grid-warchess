@@ -6,7 +6,7 @@
  *   · **同类只生效一件**（两件甲取最好的那件，不叠加）；
  *   · 装备**只加面板**（攻/甲/血/射程/视野），改规则一律留给藏品 `relics`。
  *
- * 存储（R3 物品层 H 步，2026-12-21 改）：装备**不再派生兵种**（旧 `militia#g:sword+leather`
+ * 存储：装备**不再派生兵种**（旧 `militia#g:sword+leather`
  * 已删）。局外仍用 `RosterUnit.gear`（3 个 id 的数组）当花名册/仓库数据；进战斗时写进
  * `Unit.items`（`slot:'gear'`、被动生效、一直可见），数值走 `ItemDef.mods`，
  * 由规则层 `itemModsOf(s, u)` 叠上去（同类只生效一件 = 相同 `group` 取 rank 最高）。
@@ -129,7 +129,7 @@ export const ITEMS: Record<string, ItemDef> = {
 };
 
 /**
- * 把远征的 37 件装备（+ 许可 / 押运封条）**转成通用物品定义**（R3 物品层 H 步，2026-12-21）。
+ * 把远征的 37 件装备（+ 许可 / 押运封条）**转成通用物品定义**。
  *
  * 口径（用户在 H 步拍板）：`slot:'gear'`、`activate:'passive'`、`visible:'always'`、
  * `owner:'core'`（核心本体物品，每局都在 `state.itemTable` 里）；数值写 `mods`；
@@ -341,7 +341,7 @@ export function gearIsEmpty(gear: readonly (string | null)[] | undefined): boole
 }
 
 /*
- * 2026-12-21 R3 物品层 H 步：`gearSig / gearTypeId / parseGearType / stripGear / registerGearVariant`
+ * 2026-12-21 `gearSig / gearTypeId / parseGearType / stripGear / registerGearVariant`
  * 已删——装备不再派生 `militia#g:sword+leather` 这种兵种 id，而是 `Unit.items`（slot:'gear'）。
  * 老存档里还躺着 `#g:` 兵种 id 的，由 `save-migrate` v18 拆回基础兵种 + 物品。
  */

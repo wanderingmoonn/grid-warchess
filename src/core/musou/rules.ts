@@ -212,7 +212,7 @@ export function doEvolve(state: GameState, unitId: string, toType: string, restr
   if (musouOf(state)?.evolution === 'general-v1') {
     const target = state.unitTypes[toType]!;
     if (typeof target.ammo === 'number') {
-      /* 弹药余量在 `Unit.custom.ammoPlus.left`（R3 物品层 A 步）；这里不引 rules.ts（会成环），直接写 */
+      /* 弹药余量在 `Unit.custom.ammoPlus.left`；这里不引 rules.ts（会成环），直接写 */
       unit!.custom = { ...(unit!.custom ?? {}), ammoPlus: { left: target.ammo } };
     }
     if (state.unitTypes[fromType]?.hatch) delete unit!.hatchLeft;

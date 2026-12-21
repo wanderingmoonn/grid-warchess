@@ -225,7 +225,7 @@ export const CONTAINMENT: Expansion = {
    */
   subRules: CONTAINMENT_SUB_RULES,
   /*
-   * 验收物品（2026-12-21 R3 物品层 K 步）：`probe-item`「验收探针（测试物品）」——
+   * 验收物品（2026-12-21）：`probe-item`「验收探针（测试物品）」——
    * 只为验证「扩展包能带自己的物品、核心不动」整条链路（放进单位 → 生效判定 →
    * 对手视图可见性 → 用一次 → 移除）。见 `./proving-item.ts`。
    */

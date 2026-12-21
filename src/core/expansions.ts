@@ -1788,7 +1788,7 @@ export interface Expansion {
    */
   subRules?: readonly Expansion[];
   /**
-   * 这个扩展带来的**物品**（R3 物品层，2026-12-20；`ItemDef` 见 `types.ts`，实现见 `core/items.ts`）。
+   * 这个扩展带来的**物品**（`ItemDef` 见 `types.ts`，实现见 `core/items.ts`）。
    *
    * 注册跟着扩展走：定义全量登记（存档/迁移查得到），"这一局能不能拿到"看本局启用。
    * 核心本体（`owner: 'core'`）的东西不在这里放；这里只放扩展自己的。

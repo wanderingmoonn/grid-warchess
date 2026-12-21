@@ -129,12 +129,12 @@ export interface GodUi {
    */
   pickedRank: number | null;
   /**
-   * R3 物品层 · E 步（2026-12-20）：当前选中的**那一支部队**（`null` = 没选中）。
+   * 当前选中的**那一支部队**（`null` = 没选中）。
    * 上帝模式「塞物品」那一行靠它：列出本局 `state.itemTable` 的物品，点一件塞给它。
    */
   pickedUnit?: { id: string; name: string } | null;
   /**
-   * R3 物品层（2026-12-21 用户）：当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
+   * 当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
    * 没有选中/没有物品 → 空数组。
    */
   pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number }>;

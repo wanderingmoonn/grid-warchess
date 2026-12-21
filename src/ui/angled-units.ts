@@ -244,7 +244,7 @@ export function hasAngledUnitArt(typeId: string): boolean {
  *   ① 单位级 `*:artId` 键优先（同 `unitArtOf` 的口径）；
  *   ② 否则兵种 `def.artId`（变体/别名复用别的兵种美术）；
  *   ③ 否则变体 id 剥掉壳：`resolveAngledUnitArt(type, def.artId)`——
- *      `rg:militia@…` / `lv:archer@…` / `militia#g:…` 都能剥回 `militia`。
+ *      `rg:militia@…` / `lv:archer@…` 都能剥回 `militia`（老存档的 `#g:` 也兼容）。
  *
  * 渲染层（angled-board）和 ② 的解析要同一份，别各写各的（以前面板只认 `def.short`
  * 兜底汉字卡片，同兵种不同单位在面板上就显示成一模一样的字）。
@@ -259,7 +259,7 @@ export function unitArtIdOf(type: string, defArtId?: string, custom?: Record<str
     }
   }
   /*
-   * 变体 id（`rg:militia@…` / `lv:archer@…` / `militia#g:…`）剥回原兵种后，再看原兵种
+   * 变体 id（`rg:militia@…` / `lv:archer@…`）剥回原兵种后，再看原兵种
    * 自己的 `artId`（有些兵种的 id 和美术 id 不一样，如 `musou_wind_dragon` → `dragon`）。
    * 没剥出原兵种的（普通 id）才直接走 resolve。
    */
@@ -272,7 +272,10 @@ export function unitArtIdOf(type: string, defArtId?: string, custom?: Record<str
   return resolveAngledUnitArt(type, defArtId);
 }
 
-/** 剥掉变体前缀（与 `unit-variant.ts` 的 `baseUnitType` 同口径；UI 侧不能 import core 的那个）。 */
+/**
+ * 剥掉变体前缀（与 `unit-variant.ts` 的 `baseUnitType` 同口径；UI 侧不能 import core 的那个）。
+ * `#g:` 是旧写法（装备曾派生兵种），保留兼容老存档/旧回放。
+ */
 function stripVariantPrefix(type: string): string {
   let t = type;
   for (;;) {

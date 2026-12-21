@@ -500,11 +500,11 @@ export const ARMOR_ERA7: Expansion = {
   requires: ['pack-contemporary'],
   units: ARMOR_UNITS,
   marks: [ARMOR_MINE, ARMOR_SMOKE, ARMOR_LANCE],
-  /* R3 物品层 G 步（2026-12-20）：模块 = 物品（由 MODULES 自动派生） */
+  /* 模块 = 物品（由 MODULES 自动派生） */
   items: MODULE_ITEM_DEFS.filter((d) => d.owner === 'armor-era7'),
   hooks: {
     /*
-     * R3 物品层 G 步（2026-12-20）：装甲单位的「装配 / 拆卸」按钮走通用 `UNIT_ACTION`
+     * 装甲单位的「装配 / 拆卸」按钮走通用 `UNIT_ACTION`
      * （`armorUnitActions` 列出；`mount:<模块>` / `unmount:<模块>` 由核心的 `doMount/doUnmount` 执行）。
      */
     unitActions: ({ state, unit, viewer }) => (unit.owner === viewer ? armorUnitActions(state, unit) : []),

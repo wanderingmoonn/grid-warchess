@@ -516,7 +516,7 @@ export function knownSpells(u: Unit): SkillDef[] {
   return (u.extraSkills ?? []).filter((sk) => !!spellOf(sk.id));
 }
 
-// ── 藏书（R3 物品层 · F 步，2026-12-20）──────────────────────────────
+// ── 藏书──────────────────────────────
 //
 // 用户口径：研发成功 = 产出一件「藏书」放进贴着宗门的藏经阁的背包（`book` 槽，
 // 书架容量 `LIBRARY_BOOK_SLOTS`）；不再记在阵营账上（`state.researched` 停用）。
