@@ -285,11 +285,16 @@ export function discardUnitGearSlot(state: GameState, ctx: RunnerCtx, unitId: st
   return { ok: true, dropped };
 }
 
+/** 召唤物属于战时临时单位，不计入远征撤离人数/遗落、不占装备槽也不带回营地 */
+export function isSummonedUnit(state: GameState, u: Unit): boolean {
+  return Boolean(u.summoned || state.unitTypes[u.type]?.summonedOnly);
+}
+
 export function pickupFloorDrop(state: GameState, ctx: RunnerCtx, unitId: string, dropIndex: number) {
   const raid = ctx.run.activeRaid;
   const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
   const d = state.drops?.[dropIndex];
-  if (!u || !d || d.x !== u.x || d.y !== u.y || d.fromType === 'key' ||
+  if (!u || isSummonedUnit(state, u) || !d || d.x !== u.x || d.y !== u.y || d.fromType === 'key' ||
     !raid?.unitGear?.[unitId]?.includes(null)) return { ok: false };
   state.drops!.splice(dropIndex, 1);
   const event = collect(state, ctx, raid, u, d.fromType);
@@ -312,7 +317,7 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
   raid.unitGear = { ...previous?.unitGear };
   raid.discoveredInRaid = [...previous?.discoveredInRaid ?? []];
   for (const u of next.units) {
-    if (u.owner === ctx.playerSeat) raid.unitGear[u.id] ??= startingGear(ctx, u);
+    if (u.owner === ctx.playerSeat && !isSummonedUnit(next, u)) raid.unitGear[u.id] ??= startingGear(ctx, u);
   }
   // 老存档尚未结算的拾取记录只重放一次，保留开箱时的深度。
   const backfill = !previous?.unitGear;
@@ -321,7 +326,7 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
   const picks = next.picked?.splice(backfill ? 0 : oldCount) ?? [];
   picks.forEach((p, i) => {
     const u = next.units.find(v => v.id === p.unitId && v.owner === ctx.playerSeat);
-    if (!u) return;
+    if (!u || isSummonedUnit(next, u)) return;
     raid.unitGear![u.id] = [...raid.unitGear![u.id]];
     const old = backfill && i < oldCount;
     const event = collect(next, ctx, raid, u, p.fromType, old ? history : undefined);
@@ -370,7 +375,7 @@ function valueOfUnit(state: GameState, type: string): number {
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
   const defeated = !!state.winner && state.winner !== ctx.playerSeat;
   const inside = defeated ? new Set<string>() : insideCitySet(state, ctx.playerSeat);
-  const mine = state.units.filter(u => u.owner === ctx.playerSeat && u.hp > 0);
+  const mine = state.units.filter(u => u.owner === ctx.playerSeat && u.hp > 0 && !isSummonedUnit(state, u));
   const { roster, nextSerial } = ensureRosterIdentity(ctx.run.roster, ctx.run.nextSerial);
   const originals = new Map(roster.map(r => [r.uid, r]));
   const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
@@ -550,7 +555,7 @@ export interface EvacReadiness {
  */
 export function evacReadiness(state: GameState, seat: PlayerId): EvacReadiness {
   const inside = insideCitySet(state, seat);
-  const mine = state.units.filter((u) => u.owner === seat && u.hp > 0);
+  const mine = state.units.filter((u) => u.owner === seat && u.hp > 0 && !isSummonedUnit(state, u));
   const carried = mine.filter((u) => inside.has(`${u.x},${u.y}`)).length;
   const lost = mine.length - carried;
   const out = (ok: boolean, reason: string): EvacReadiness => ({ ok, reason, carried, lost });

@@ -2781,6 +2781,9 @@ function refreshSelection(): void {
     if (unit && commandsSide(unit.owner) && boardIdOf(unit) === activeBoardId && !unit.acted) {
       reach = selectionReach();
     }
+    if ((boardOperation.forceMode === 'move' && reach.length === 0) || boardOperation.forceMode === 'attack') {
+      boardOperation.forceMode = null;
+    }
     return;
   }
 
@@ -2882,6 +2885,7 @@ function refreshSelection(): void {
     reach = [];
     targets = [];
     siege = [];
+    boardOperation.forceMode = null;
     return;
   }
   const unit = selectedUnit(state);
@@ -2890,6 +2894,7 @@ function refreshSelection(): void {
     reach = [];
     targets = [];
     siege = [];
+    boardOperation.forceMode = null;
     return;
   }
   // 观战：只画**当前行动方**这一边的范围。
@@ -2913,11 +2918,17 @@ function refreshSelection(): void {
     reach = [];
     targets = [];
     siege = [];
+    boardOperation.forceMode = null;
     return;
   }
   reach = selectionReach();
   targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
   siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
+  if (boardOperation.forceMode === 'move' && reach.length === 0) {
+    boardOperation.forceMode = null;
+  } else if (boardOperation.forceMode === 'attack' && !canAttack(unit)) {
+    boardOperation.forceMode = null;
+  }
 }
 
 function clearBoardHighlights(): void {
@@ -5099,17 +5110,33 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'force-move':
     case 'force-attack': {
       // 点一下进入、再点同一下退出；点另一个就直接切过去。
-      // 以前这两个按钮只有壳子，data-act 没有对应的分支——点下去什么都不会发生，
-      // 等于把"强制"这件事彻底锁在 Alt/Shift 后面（触屏用户完全没有入口）。
+      // 若当前选中单位已处于无法移动/无法攻击状态，不再允许锁进对应的强制模式。
       const want: 'move' | 'attack' = act === 'force-move' ? 'move' : 'attack';
-      boardOperation.forceMode = boardOperation.forceMode === want ? null : want;
+      if (boardOperation.forceMode === want) {
+        boardOperation.forceMode = null;
+        render();
+        toast('已退出强制模式');
+        return;
+      }
+      const curUnit = selectedUnit(state);
+      if (want === 'move' && reach.length === 0) {
+        boardOperation.forceMode = null;
+        render();
+        toast('该单位当前无法移动');
+        return;
+      }
+      if (want === 'attack' && (!curUnit || !canAttack(curUnit))) {
+        boardOperation.forceMode = null;
+        render();
+        toast('该单位当前无法攻击');
+        return;
+      }
+      boardOperation.forceMode = want;
       render();
       if (boardOperation.forceMode === 'move') {
         toast('强制移动：点可达格就走上去，再点一次按钮退出');
-      } else if (boardOperation.forceMode === 'attack') {
-        toast('强制攻击：点目标就开火，再点一次按钮退出');
       } else {
-        toast('已退出强制模式');
+        toast('强制攻击：点目标就开火，再点一次按钮退出');
       }
       return;
     }

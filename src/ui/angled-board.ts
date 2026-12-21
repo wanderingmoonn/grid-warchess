@@ -4010,11 +4010,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const fogTop = rhombus(x, y, width, stage === 3 ? 6 : Math.min(26, city.era * 3 + 6));
         polygon(ctx, convexHull([...basePoly, ...fogTop]), FOG_CITY_SHADE);
       }
-      // 扩大命中面覆盖 3D 建筑轮廓，点击建筑顶部也能直接选中城市（全 360° 有效）
-      const pickTop = rhombus(x, y, width, (stage === 3 ? 6 : 16) * hScale);
+      // 命中与遮挡范围严格贴合城池地基轮廓，避免 3D 高空透明框遮蔽后方红色可攻击格与兵种
       if (trackHit) faces.push({
         cell: hitCell,
-        points: convexHull([...basePoly, ...pickTop]),
+        points: basePoly,
       });
       return;
     }
@@ -5104,22 +5103,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 这和"逐个 clip 求交"等价，但只调一次 `clip`。
      */
     let clipPath: Path2D | undefined;
-    if (blockers.length > 0) {
-      clipPath = new Path2D();
-      clipPath.rect(l, t, r - l, b - t);
-      for (const i of blockers) {
-        const { points, sprite } = faces[i]!;
-        const part = new Path2D();
-        if (sprite) {
-          const { outline, x, y, scale } = sprite;
-          part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
-        } else {
-          part.moveTo(...points[0]!);
-          for (let j = 1; j < points.length; j++) part.lineTo(...points[j]!);
-          part.closePath();
-        }
-        clipPath.addPath(part);
+    for (const i of blockers) {
+      const { points, sprite, cityBadge, unitId } = faces[i]!;
+      // 城市时代铭牌不参与范围裁剪；战斗/移动动画中的占位轮廓也不应提前遮挡目标格红框
+      if (cityBadge) continue;
+      if (unitId && inMotion(unitId)) continue;
+      if (!clipPath) {
+        clipPath = new Path2D();
+        clipPath.rect(l, t, r - l, b - t);
       }
+      const part = new Path2D();
+      if (sprite) {
+        const { outline, x, y, scale } = sprite;
+        part.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
+      } else {
+        part.moveTo(...points[0]!);
+        for (let j = 1; j < points.length; j++) part.lineTo(...points[j]!);
+        part.closePath();
+      }
+      clipPath.addPath(part);
     }
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
@@ -5999,6 +6001,79 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
 
+    // 城市时代铭牌层：画在所有地形、树林与建筑之后，但在城外兵种之前，避免时代标识遮拦邻近兵种
+    for (const city of cities.values()) {
+      if (city.ruined || city.era < 1 || city.era > 8) continue;
+      const cTiles = cityTiles(city);
+      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
+      if (visTiles.length === 0) continue;
+      const team = city.owner ? teams[city.owner] : '#6e6a60';
+      const citySides = sidesAt(city.x, city.y, city.size);
+      let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
+      let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;
+      // 若城市仅部分露在浓雾边缘、默认铭牌落点位于未知浓雾下，改挂到离镜头最近的可见城格，避免铭牌悬空浮在暗幕高墙上
+      const checkBx = Math.max(0, Math.min(grid.w - 1, Math.floor(badgeU)));
+      const checkBy = Math.max(0, Math.min(grid.h - 1, Math.floor(badgeV)));
+      if (state.fog && !visible.has(checkBy * grid.w + checkBx)) {
+        let bestTile = visTiles[0]!;
+        let bestDist = Infinity;
+        for (const vt of visTiles) {
+          const d = camDistSq(vt.x + 0.5, vt.y + 0.5);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTile = vt;
+          }
+        }
+        badgeU = bestTile.x + 0.5;
+        badgeV = bestTile.y + 0.5;
+      }
+      const [bx, by] = project(badgeU, badgeV, 0.2);
+      const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
+      const pillH = 11;
+      const badgeFace = (pillW: number): Face => {
+        return {
+          cell: { x: hitCell.x, y: hitCell.y, cityId: city.id },
+          cityBadge: true,
+          points: [
+            [bx - pillW / 2, by - pillH / 2],
+            [bx + pillW / 2, by - pillH / 2],
+            [bx + pillW / 2, by + pillH / 2],
+            [bx - pillW / 2, by + pillH / 2],
+          ],
+        };
+      };
+      const paintBadge = (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean): Face => {
+        const damaged = city.maxHp > 0 && city.hp < city.maxHp;
+        const showBar = damaged || target || selected;
+        const pillW = showBar ? 38 : 20;
+        ctx.fillStyle = 'rgba(250,247,238,0.9)';
+        ctx.strokeStyle = target ? '#b93831' : selected ? '#174d76' : team;
+        ctx.lineWidth = target || selected ? 1.5 : 1.0;
+        ctx.beginPath();
+        ctx.roundRect(bx - pillW / 2, by - pillH / 2, pillW, pillH, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#2a2a24';
+        ctx.font = 'bold 8.5px system-ui, sans-serif';
+        ctx.textAlign = showBar ? 'left' : 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`E${city.era}`, showBar ? bx - pillW / 2 + 3 : bx, by + 0.5);
+        if (showBar && city.maxHp > 0) {
+          const barX = bx - pillW / 2 + 16;
+          const barW = pillW - 19;
+          const ratio = Math.max(0, Math.min(1, city.hp / city.maxHp));
+          ctx.fillStyle = '#d7cdb8';
+          ctx.fillRect(barX, by - 1.5, barW, 3);
+          ctx.fillStyle = ratio > 0.5 ? '#55906a' : ratio > 0.25 ? '#cc8838' : '#b93831';
+          ctx.fillRect(barX, by - 1.5, barW * ratio, 3);
+        }
+        return badgeFace(pillW);
+      };
+      const initFace = paintBadge(targetCtx, false, false);
+      faces.push(initFace);
+      cityBadges.set(city.id, { at: site(), hit: initFace, paint: paintBadge });
+    }
+
     const pendingUnits: Array<{ unit: Unit; key: number }> = [];
     for (const { x, y, distSq } of orderedCells) {
       const index = y * grid.w + x;
@@ -6027,78 +6102,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       targetCtx.font = 'bold 14px system-ui, sans-serif';
       targetCtx.fillText(def.short + '⋯', x, y);
       targetCtx.restore();
-    }
-
-    // 前景城市信息铭牌层：统一画在所有地块、树林与建筑之后，避免被前景地格或松树截断
-    for (const city of cities.values()) {
-      if (city.ruined || city.era < 1 || city.era > 8) continue;
-      const cTiles = cityTiles(city);
-      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
-      if (visTiles.length === 0) continue;
-      const team = city.owner ? teams[city.owner] : '#6e6a60';
-      const citySides = sidesAt(city.x, city.y, city.size);
-      let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
-      let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;
-      // 若城市仅部分露在浓雾边缘、默认铭牌落点位于未知浓雾下，改挂到离镜头最近的可见城格，避免铭牌悬空浮在暗幕高墙上
-      const checkBx = Math.max(0, Math.min(grid.w - 1, Math.floor(badgeU)));
-      const checkBy = Math.max(0, Math.min(grid.h - 1, Math.floor(badgeV)));
-      if (state.fog && !visible.has(checkBy * grid.w + checkBx)) {
-        let bestTile = visTiles[0]!;
-        let bestDist = Infinity;
-        for (const vt of visTiles) {
-          const d = camDistSq(vt.x + 0.5, vt.y + 0.5);
-          if (d < bestDist) {
-            bestDist = d;
-            bestTile = vt;
-          }
-        }
-        badgeU = bestTile.x + 0.5;
-        badgeV = bestTile.y + 0.5;
-      }
-      const [bx, by] = project(badgeU, badgeV, 0.5);
-      const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
-      const pillH = 11;
-      const badgeFace = (pillW: number): Face => {
-        return {
-          cell: { x: hitCell.x, y: hitCell.y, cityId: city.id },
-          cityBadge: true,
-          points: [
-            [bx - pillW / 2 - 3, by - pillH / 2 - 3],
-            [bx + pillW / 2 + 3, by - pillH / 2 - 3],
-            [bx + pillW / 2 + 3, by + pillH / 2 + 3],
-            [bx - pillW / 2 - 3, by + pillH / 2 + 3],
-          ],
-        };
-      };
-      const paintBadge = (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean): Face => {
-        const damaged = city.maxHp > 0 && city.hp < city.maxHp;
-        const showBar = damaged || target || selected;
-        const pillW = showBar ? 38 : 20;
-        ctx.fillStyle = 'rgba(250,247,238,0.92)';
-        ctx.strokeStyle = target ? '#b93831' : selected ? '#174d76' : team;
-        ctx.lineWidth = target || selected ? 1.5 : 1.0;
-        ctx.beginPath();
-        ctx.roundRect(bx - pillW / 2, by - pillH / 2, pillW, pillH, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#2a2a24';
-        ctx.font = 'bold 8.5px system-ui, sans-serif';
-        ctx.textAlign = showBar ? 'left' : 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`E${city.era}`, showBar ? bx - pillW / 2 + 3 : bx, by + 0.5);
-        if (showBar && city.maxHp > 0) {
-          const barX = bx - pillW / 2 + 16;
-          const barW = pillW - 19;
-          const ratio = Math.max(0, Math.min(1, city.hp / city.maxHp));
-          ctx.fillStyle = '#d7cdb8';
-          ctx.fillRect(barX, by - 1.5, barW, 3);
-          ctx.fillStyle = ratio > 0.5 ? '#55906a' : ratio > 0.25 ? '#cc8838' : '#b93831';
-          ctx.fillRect(barX, by - 1.5, barW * ratio, 3);
-        }
-        return badgeFace(pillW);
-      };
-      faces.push(paintBadge(targetCtx, false, false));
-      cityBadges.set(city.id, { at: site(), hit: badgeFace(38), paint: paintBadge });
     }
 
     faceBoxes = faces.map(({ points, sprite }) => {
@@ -6288,7 +6291,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (frontUnit) return frontUnit;
         if (inkUnit) return inkUnit;
         if (gapUnit) return gapUnit;
-        if (badgeHit && !face.cell.cityId) return badgeHit;
+        if (badgeHit && !preferred && !face.cell.cityId) return badgeHit;
         /*
          * 2026-12-16 用户：城 4 格全占时「多次点同一个格子循环点到城市」。
          * 这一面是城内某一格（带 x,y、没 cityId）；若这座城的 `cityHitCache`
