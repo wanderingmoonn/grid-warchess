@@ -15,7 +15,7 @@
 > 上帝模式重构（普通战役 + 能力开关）→ `PLAN-GOD-REFACTOR-2026-12-14.md`；
 > 地形重构（R1，已做完）→ `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；
 > 世界规则重构（R2，已做完）→ `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；
-> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4，未开工）→ `HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`。
+> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4，已立方案、未开工）→ `HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` + `PLAN-CONTAINMENT-R4-2026-12-21.md`。
 
 ---
 
@@ -34,7 +34,8 @@
 
 ```
   （收容扩展 R3 物品层已做完：2026-12-21，A~K 全绿；留档 → docs/PLAN-ITEM-REFACTOR-2026-12-20.md）
-      │  下一步 R4 无兵种收容物 → docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md
+      │  下一步 R4 无兵种收容物（2026-12-21 立方案，进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md；
+      │  依次做 4 个真收容物：地形 → 物品 → 世界规则 → 能力；内容待作者整理）
       │
       ▼
 第 4 章 5 关普通版 ── 已完成、实机通过（2026-12-15）
