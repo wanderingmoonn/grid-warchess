@@ -6,6 +6,7 @@
  */
 
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
+import { syncBgmExpedition } from '../bgm.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
 import { chestGoldRate, codexItemsFor, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
@@ -205,6 +206,7 @@ export function mountExpeditionPacks(host: HTMLElement, profile: RogueProfile, c
 }
 
 export function openBase(base: BaseControls): (() => void) | void {
+  syncBgmExpedition();
   let p = base.profile;
   let tab: keyof typeof tabs = 'deploy';
   let filter = 'all';

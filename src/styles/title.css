@@ -52,12 +52,15 @@
     );
 }
 
-/* 右上角极简配乐开关 */
+/* 右上角极简配乐开关与原声集入口 */
 .title-corner-top {
   position: fixed;
   top: 26px;
   right: 32px;
   z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .title-bgm-toggle {
   display: inline-flex;

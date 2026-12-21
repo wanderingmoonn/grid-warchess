@@ -16,7 +16,8 @@ import { earthTiles } from '../core/query.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
 import { loadTerrainRelief } from './terrain-relief.ts';
-import { getBgmVolume, setBgmVolume, syncBgmTitle } from './bgm.ts';
+import { getBgmVolume, setBgmVolume, subscribeBgm, syncBgmTitle } from './bgm.ts';
+import { openMusicBox } from './music-box.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -139,6 +140,10 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     <div class="title-scrim" aria-hidden="true"></div>
 
     <div class="title-corner-top">
+      <button type="button" class="title-bgm-toggle" data-title-jukebox title="打开原声音乐盒">
+        <span aria-hidden="true">♪</span>
+        <span>原声集</span>
+      </button>
       <button type="button" class="title-bgm-toggle" data-title-bgm title="切换背景音乐">
         <span class="title-bgm-dot ${bgmOn ? 'on' : ''}" aria-hidden="true"></span>
         <span data-title-bgm-label>${bgmOn ? '配乐' : '静音'}</span>
@@ -198,11 +203,22 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const latest = layer.querySelector('.title-latest');
   if (latest) latest.textContent = opts.latest ?? '';
 
-  // 配乐一键开关
+  // 原声音乐盒入口 + 配乐一键开关
+  const jukeboxBtn = layer.querySelector<HTMLButtonElement>('[data-title-jukebox]');
+  jukeboxBtn?.addEventListener('click', () => {
+    openMusicBox();
+  });
+
   const bgmBtn = layer.querySelector<HTMLButtonElement>('[data-title-bgm]');
   const bgmLabelEl = layer.querySelector<HTMLElement>('[data-title-bgm-label]');
   const bgmDot = layer.querySelector<HTMLElement>('.title-bgm-dot');
   let lastNonZeroBgm = getBgmVolume() > 0.001 ? getBgmVolume() : 0.45;
+  const syncTitleBgmBtn = (): void => {
+    const nowOn = getBgmVolume() > 0.001;
+    if (bgmLabelEl) bgmLabelEl.textContent = nowOn ? '配乐' : '静音';
+    bgmDot?.classList.toggle('on', nowOn);
+  };
+  const unsubBgm = subscribeBgm(syncTitleBgmBtn);
   bgmBtn?.addEventListener('click', () => {
     const cur = getBgmVolume();
     if (cur > 0.001) {
@@ -211,9 +227,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     } else {
       setBgmVolume(lastNonZeroBgm);
     }
-    const nowOn = getBgmVolume() > 0.001;
-    if (bgmLabelEl) bgmLabelEl.textContent = nowOn ? '配乐' : '静音';
-    bgmDot?.classList.toggle('on', nowOn);
+    syncTitleBgmBtn();
   });
 
   const win = doc.defaultView ?? window;
@@ -251,13 +265,14 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const close = (): void => {
     if (closed) return;
     closed = true;
+    unsubBgm();
     if (dioramaCanvas) dioramaCanvas.hidden = true;
     layer.remove();
     win.removeEventListener('keydown', onKey);
     opts.onClose?.();
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && opts.hasSave) close();
+    if (e.key === 'Escape' && opts.hasSave && !doc.querySelector('.mbox-mask')) close();
   };
   win.addEventListener('keydown', onKey);
 

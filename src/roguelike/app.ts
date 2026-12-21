@@ -45,6 +45,7 @@ import {
 import { makeRng, randomSeed } from './rng.ts';
 import type { Rng } from './rng.ts';
 import type { ArmyEntry, BattleResult, Effect, EventDef, RewardOption, RoomNode, RunState } from './types.ts';
+import { syncBgmExpedition } from '../ui/bgm.ts';
 
 let run: RunState | null = null;
 /**
@@ -161,6 +162,7 @@ function dlcSection(): string {
 }
 
 function showStart(root: HTMLElement): void {
+  syncBgmExpedition();
   root.innerHTML = `
     <div class="rg-start">
       ${exitBtn()}
@@ -313,6 +315,7 @@ function buffRows(r: RunState): string[] {
 }
 
 function showMap(root: HTMLElement): void {
+  syncBgmExpedition();
   if (!run) return;
   cleanup();
   const r = run;
