@@ -549,7 +549,7 @@ export function bookItemDef(sp: SpellDef): ItemDef {
     slot: 'book',
     activate: 'passive',
     visible: 'always',
-    onDropOnDeath: true,
+    onDropOnDeath: 'drop',
   };
 }
 

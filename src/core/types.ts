@@ -633,8 +633,14 @@ export interface ItemDef {
   grantsAbility?: string[];
   /** 用一次后消失（`left` 用完 = 移出背包） */
   consume?: boolean;
-  /** 死了掉地上吗（不写 = 掉） */
-  onDropOnDeath?: boolean;
+  /**
+   * 携带者被杀死时这件东西怎么处理（2026-12-21 用户改为三档）：
+   *   · `'drop'`（缺省）= 掉在死者格子，变成地上的掉落物（`state.drops` 里 `item:<id>`）；
+   *   · `'destroy'`     = 直接销毁（什么都不留）；
+   *   · `'unit'`        = 变成可移动单位站在死者格子/旁边（用 `unitForm.type` 那个兵种）。
+   * 老写法 `boolean` 仍兼容：`false` = `'destroy'`，`true` = `'drop'`。
+   */
+  onDropOnDeath?: boolean | 'drop' | 'destroy' | 'unit';
   /**
    * 用一下会发生什么（`activate: 'active'` 的物品被点「激活」时调用）。
    *

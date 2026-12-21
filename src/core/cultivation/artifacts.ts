@@ -197,7 +197,7 @@ export const ARTIFACT_ITEMS: ArtifactItemDef[] = ARTIFACT_ITEM_SPECS.map((sp, i)
   slot: 'sea',
   activate: 'passive',
   visible: 'always',
-  onDropOnDeath: false,
+  onDropOnDeath: 'destroy',
   unitForm: { type: sp.unitType, onRelease: 'drop' },
 }));
 

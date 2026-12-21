@@ -820,7 +820,7 @@ export function moduleItemDef(m: ModuleDef): ItemDef {
     slot: m.slot,
     activate: 'passive',
     visible: 'always',
-    onDropOnDeath: false,
+    onDropOnDeath: 'destroy',
     consume: false,
   };
 }

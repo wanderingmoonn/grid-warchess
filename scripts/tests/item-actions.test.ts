@@ -9,6 +9,7 @@ import { test, assert, fresh, place2, stats } from './support.ts';
 import { EXPANSIONS } from '../../src/core/expansions.ts';
 import { applyAction, refreshMemory } from '../../src/core/rules.ts';
 import { itemsOf } from '../../src/core/items.ts';
+import { doMount } from '../../src/core/armor.ts';
 import {
   itemDropFrom,
   pickUpItemDrops,
@@ -31,7 +32,8 @@ function withProbe(fn: (id: string) => void): void {
       { id: 'd-passive', name: '验收·被动', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always' },
       /* 不写 consume：这条测的是"点了才生效"，不是"用完就消失"（consume 的语义见丹药那条） */
       { id: 'd-active', name: '验收·手动', summary: '', owner: id, slot: 'gear', activate: 'active', visible: 'whenActive' },
-      { id: 'd-keep', name: '验收·不掉落', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always', onDropOnDeath: false },
+      { id: 'd-keep', name: '验收·销毁', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always', onDropOnDeath: 'destroy' },
+      { id: 'd-unit', name: '验收·死后变单位', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always', onDropOnDeath: 'unit', unitForm: { type: 'militia', onRelease: 'drop' } },
     ],
   });
   try {
@@ -157,21 +159,43 @@ export function run(): void {
     });
   });
 
-  test('死亡掉落：默认掉到死者格子；onDropOnDeath:false 的不掉', () => {
+  test('死亡处理三档：drop 掉地上、destroy 销毁、unit 变单位', () => {
     withProbe((id) => {
       const { s, u } = scene(id);
       s.drops = [
         { x: 5, y: 5, fromType: itemDropFrom('d-passive') },
         { x: 5, y: 5, fromType: itemDropFrom('d-keep') },
+        { x: 5, y: 5, fromType: itemDropFrom('d-unit') },
       ];
       pickUpItemDrops(s, u);
-      assert.equal(itemsOf(u).length, 2);
+      assert.equal(itemsOf(u).length, 3);
+      const unitsBefore = s.units.length;
       dropItemsOnDeath(s, u);
-      assert.equal(s.drops.length, 1, '只掉默认的；onDropOnDeath:false 的不掉');
+      /* drop 的东西掉在死者格子 */
+      assert.equal(s.drops.length, 1, '只掉 drop 那一件；destroy 的没了、unit 的变成单位');
       assert.equal(s.drops[0].fromType, itemDropFrom('d-passive'));
       assert.equal(s.drops[0].x, 5);
       assert.equal(s.drops[0].y, 5);
+      /* unit 的那件变成单位站在死者格子/紧邻 */
+      assert.equal(s.units.length, unitsBefore + 1, '多出来一个单位');
+      const born = s.units.find((x) => x.owner === u.owner && x.id !== u.id && x.type === 'militia' && x.hp > 0);
+      assert.ok(born, '变成单位了（unitForm.type 的兵种）');
+      /* destroy 的哪里都找不到 */
+      assert.equal(s.drops.some((d) => d.fromType === itemDropFrom('d-keep')), false, 'destroy 的不掉地上');
     });
+  });
+
+  test('装甲模块设成死后销毁：素体死掉，背上的模块一件都不掉', () => {
+    const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], godMode: true });
+    s.units = [];
+    const anvil = place2(s, 'A', 'armor_anvil', 5, 5);
+    place2(s, 'A', 'armor_dock', 6, 5);
+    place2(s, 'A', 'armor_coal', 4, 5);
+    s.players.A.gold = 2000;
+    assert.ok(doMount(s, anvil.id, 'autocannon').ok);
+    s.drops = [];
+    dropItemsOnDeath(s, anvil);
+    assert.equal(s.drops.length, 0, '模块掉不下来（onDropOnDeath: destroy）');
   });
 
   test('放下后再捡回来：drop → pickUp 回到背包（往返不丢）', () => {

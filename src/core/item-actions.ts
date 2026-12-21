@@ -345,27 +345,85 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   return null;
 }
 
-// ── 死亡掉落 ──────────────────────────────────────────────────────
+// ── 死亡处理（R3 物品层 2026-12-21 扩成三档）──────────────────────────
 
-/** 这个单位死了之后，背包里哪些东西会掉到地上（`onDropOnDeath` 不写 = 掉） */
+/** 携带者死后这件东西怎么处理（`onDropOnDeath` 三档；旧布尔兼容） */
+export type DeathDropMode = 'drop' | 'destroy' | 'unit';
+
+/** 读一件物品的死亡处理方式：不写 = `'drop'`；`false` = `'destroy'`；`true` = `'drop'` */
+export function deathDropModeOf(def: ItemDef): DeathDropMode {
+  const v = def.onDropOnDeath;
+  if (v === false || v === 'destroy') return 'destroy';
+  if (v === 'unit') return 'unit';
+  return 'drop';
+}
+
+/** 这个单位死了之后，背包里哪些东西会掉到地上（`deathDropModeOf === 'drop'`） */
 export function droppableItemsOf(s: GameState, unit: Unit): ItemInstance[] {
   return itemsOf(unit).filter((it) => {
     const def = itemDefIn(s, it.id);
-    return !!def && def.onDropOnDeath !== false;
+    return !!def && deathDropModeOf(def) === 'drop';
   });
 }
 
-/** 单位死亡时把可掉落的物品摊到 `state.drops`（`killUnit` 里调） */
+/** 死了会「变成单位」的东西（`deathDropModeOf === 'unit'`） */
+export function unitFormOnDeathItemsOf(s: GameState, unit: Unit): ItemInstance[] {
+  return itemsOf(unit).filter((it) => {
+    const def = itemDefIn(s, it.id);
+    return !!def && deathDropModeOf(def) === 'unit';
+  });
+}
+
+/**
+ * 单位死亡时的物品处理（`killUnit` 里调）：
+ *   · `'drop'`    → 摊到 `state.drops`（`item:<id>`，老行为）；
+ *   · `'destroy'` → 什么都不留；
+ *   · `'unit'`    → 在死者格子（被占就找紧邻空格）生成 `unitForm.type` 那个单位。
+ */
 export function dropItemsOnDeath(s: GameState, unit: Unit): void {
-  const list = droppableItemsOf(s, unit);
-  if (list.length === 0) return;
-  s.drops = s.drops ?? [];
-  for (const it of list) {
-    s.drops.push({
-      x: unit.x,
-      y: unit.y,
-      fromType: itemDropFrom(it.id),
-      ...(it.left !== undefined ? ({ left: it.left } as { left: number }) : {}),
+  const all = itemsOf(unit);
+  if (all.length === 0) return;
+  const drops = all.filter((it) => {
+    const def = itemDefIn(s, it.id);
+    return !!def && deathDropModeOf(def) === 'drop';
+  });
+  if (drops.length > 0) {
+    s.drops = s.drops ?? [];
+    for (const it of drops) {
+      s.drops.push({
+        x: unit.x,
+        y: unit.y,
+        fromType: itemDropFrom(it.id),
+        ...(it.left !== undefined ? ({ left: it.left } as { left: number }) : {}),
+      });
+    }
+  }
+  for (const it of all) {
+    const def = itemDefIn(s, it.id);
+    if (!def || deathDropModeOf(def) !== 'unit') continue;
+    const type = def.unitForm?.type;
+    if (!type || !s.unitTypes[type]) continue;
+    /* 站在死者格子；被占就找紧邻一圈的空格 */
+    const spots: Array<{ x: number; y: number }> = [{ x: unit.x, y: unit.y }];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) spots.push({ x: unit.x + dx, y: unit.y + dy });
+    const spot = spots.find(
+      (p) =>
+        p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h &&
+        !s.units.some((u) => u.hp > 0 && u.x === p.x && u.y === p.y),
+    );
+    if (!spot) continue;
+    const td = s.unitTypes[type]!;
+    s.units.push({
+      id: nextUnitId(s),
+      type,
+      owner: unit.owner,
+      x: spot.x,
+      y: spot.y,
+      hp: td.maxHp,
+      moved: false,
+      acted: false,
+      kills: 0,
+      bornTurn: s.turn,
     });
   }
 }

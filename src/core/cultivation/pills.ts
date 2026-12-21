@@ -229,7 +229,7 @@ function pillItem(p: PillDef): ItemDef {
     activate: 'active',
     visible: 'never',
     consume: true,
-    onDropOnDeath: false,
+    onDropOnDeath: 'destroy',
     onUse: (s, u) => p.apply(s, u),
   };
 }
