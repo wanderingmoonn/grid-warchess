@@ -43,5 +43,6 @@ export const STATUE_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'statue-stalk',
+  seat: { name: '雕像' },
   abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST],
 };

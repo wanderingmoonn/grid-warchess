@@ -35,5 +35,6 @@ export const WAX_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'wax-spread',
+  seat: {},
   abilities: [WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR],
 };

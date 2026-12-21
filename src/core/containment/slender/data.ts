@@ -52,5 +52,6 @@ export const SLENDER_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'slender-stalk',
+  seat: {},
   abilities: [SLENDER_GAZE, SLENDER_STRIDE, SLENDER_IMMORTAL, SLENDER_ESCALATE],
 };

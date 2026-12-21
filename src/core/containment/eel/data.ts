@@ -62,5 +62,6 @@ export const EEL_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'eel-stalk',
+  seat: {},
   abilities: [SUPER_SENSE, EEL_AMPHIBIOUS, EEL_MEMORY_AURA, EEL_FEAR_AURA, EEL_REGENERATE],
 };

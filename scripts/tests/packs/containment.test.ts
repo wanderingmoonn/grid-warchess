@@ -29,7 +29,8 @@ import * as pocketMod from '../../../src/core/containment/elder/pocket.ts';
 import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
-import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
+import { statueIsWatched, STATUE, CONTAINMENT } from '../../../src/core/containment-packs.ts';
+import { assembleContainment } from '../../../src/core/containment/index.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { waxingStacksOf } from '../../../src/core/containment/wax/waxing.ts';
 import { paintAngledUnit } from '../../../src/ui/angled-units.ts';
@@ -1126,6 +1127,52 @@ export function runSeatHosting() {
     // 新席位的 team 是自己（自成一队），和 A/B 不同队
     assert.equal(sameTeam(s, st.owner, 'A'), false, '新席位和 A 不同队');
     assert.equal(sameTeam(s, st.owner, st.owner), true, '自己和自己同队');
+  });
+
+  test('模块可以没有兵种（2026-12-21 R4 / A 步）：units 为空 / 不写的模块照样把地形、物品、能力交出来', () => {
+    const pick = assembleContainment([
+      { units: [], abilities: [], marks: [], hooks: {} },
+      { terrainDefs: [{ id: 'probe-terrain', name: '测试地形' } as never] },
+      { items: [{ id: 'probe-obj', name: '测试物品' } as never] },
+      { abilities: [{ id: 'probe-ability', name: '测试能力', summary: '', hooks: {} } as never] },
+    ]);
+    assert.equal(pick.units.length, 0, '没有兵种的模块不贡献 units');
+    assert.equal(pick.terrainDefs.length, 1, '地形照常并进来');
+    assert.equal(pick.items.length, 1, '物品照常并进来');
+    assert.equal(pick.abilities.length, 1, '能力照常并进来');
+    // 全空模块也不炸
+    const none = assembleContainment([{}]);
+    assert.deepEqual(none.units, [], '空模块：units 空数组');
+    assert.deepEqual(none.items, [], '空模块：items 空数组');
+  });
+
+  test('席位由兵种自己声明（2026-12-21 R4 / A 步）：长着 seat 的兵种开席、没有 seat 的普通兵不开席', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    // 收容物兵种都声明了 seat（雕像起一个自己的席、鸡人 + 卵同席）
+    for (const id of ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'chicken-egg', 'slender-man', 'giant-eel']) {
+      assert.ok(s.unitTypes[id]?.seat, `收容物「${id}」在兵种定义里声明了 seat`);
+    }
+    assert.equal(s.unitTypes['chicken-egg']!.seat!.key, s.unitTypes['chicken-human']!.seat!.key, '鸡人和卵同席（同一个 key）');
+    // 普通兵没有 seat：出场不给自己开席
+    abilityApi.spawn(s, 'A', 'militia', 5, 5);
+    assert.equal(s.units.find((u) => u.type === 'militia')!.owner, 'A', '普通兵不认领席位、仍归 A');
+    assert.equal(seatsOf(s).includes('@militia'), false, '普通兵不开 @militia 席');
+    // 一只收容物（雕像）→ 自己开席
+    abilityApi.spawn(s, 'B', 'statue', 7, 7);
+    assert.equal(seatsOf(s).includes('@statue'), true, '雕像照样开自己的席');
+  });
+
+  test('模块可以没有兵种（2026-12-21 R4 / A 步）：units 为空 / 不写时不往收容包里硬塞东西', () => {
+    // 收容包的 7 只收容物全来自模块；模块清单是 CONTAINMENT_MODULES 一份，不靠手写兵种名单
+    // （用「收容包自带的收容物兵种都是 unitTypes 里查得到的定义」来守规则）
+    for (const id of ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel']) {
+      assert.ok(CONTAINMENT.units?.some((u) => u.id === id), `「${id}」在收容包的 units 里`);
+    }
+    // 没有兵种时：units / unitAi 允许是空数组（空模块不会把上一项的东西留下来）
+    const empty = CONTAINMENT.units?.filter((u) => !u.id) ?? [];
+    assert.equal(empty.length, 0, 'units 里没有空壳项');
   });
 
   /*

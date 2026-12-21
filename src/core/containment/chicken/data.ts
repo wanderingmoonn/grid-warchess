@@ -44,6 +44,7 @@ export const CHICKEN_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'chicken-stalk',
+  seat: { key: '@chicken-human', name: '否决人类' },
   abilities: [CHICKEN_LAY, CHICKEN_LEAVE_EGG, CHICKEN_EGG_REGEN],
 };
 
@@ -64,5 +65,9 @@ export const CHICKEN_EGG_DEF: UnitTypeDef = {
   splash: 0,
   vision: 0,
   summonedOnly: true,
+  // 卵和鸡人**同一席**（`@chicken-human`，2026-12-19）：卵不另开一席，而是并进鸡人那一席
+  //（同席 = 同队、不互打）。席位名用正式名「否决人类」：席名的名字只在第一次开席时定，
+  // 卵可能比鸡人先生出来。
+  seat: { key: '@chicken-human', name: '否决人类' },
   abilities: [CHICKEN_HATCH, CHICKEN_EGG_SHELL, CHICKEN_EGG_REGEN],
 };

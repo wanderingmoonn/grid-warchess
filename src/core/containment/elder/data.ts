@@ -38,5 +38,6 @@ export const ELDER_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'elder-stalk',
+  seat: {},
   abilities: [ELDER_PHASE, ELDER_DECAY, ELDER_HUNT, ELDER_REVIVE, ELDER_RETURN, ELDER_AURA, 'super-sense'],
 };

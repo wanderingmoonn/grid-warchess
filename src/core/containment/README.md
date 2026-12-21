@@ -11,8 +11,8 @@
 | 路径 | 职责 | 备注 |
 |---|---|---|
 | `../containment-packs.ts` | **根入口薄壳**：re-export `CONTAINMENT` 和旧常量 | 只有两行 export，**不加逻辑**。`expansions.ts` / 测试只认它 |
-| `index.ts` | **装配车间**：把各收容物的 `*_MODULE` 拼成 `CONTAINMENT`（`Expansion` 对象） | 加第二只收容物 = 在数组里加一项 |
-| `proving-terrain.ts` / `proving-rule.ts` | **验收用测试内容**：`silt-probe` 验收地形、`probe-rule` 验收子条目 | 只验证「扩展包能带地形/子条目」链路，**不是真内容**（R1/R2 验收物） |
+| `index.ts` | **装配车间**：把各收容物的 `*_MODULE` 拼成 `CONTAINMENT`（`Expansion` 对象）；`CONTAINMENT_MODULES` 是收容物模块的唯一清单，`assembleContainment()` 负责拼装 | 加一只收容物 = 在 `CONTAINMENT_MODULES` 里加一项 |
+| `proving-terrain.ts` / `proving-rule.ts` | **验收用测试内容**：`silt-probe` 验收地形、`probe-rule` 验收子条目 | 只验证「扩展包能带地形/子条目」链路，**不是真内容**（R1/R2 验收物）；R4 F 步清理 |
 | `constants.ts` | 包 id、占位状态、跨收容物共用的 custom 键（`containment:uncontrolled`） | 纯常量 + `registerStatus` |
 | `common/` | **包内共用**（不属于某一个收容物） | 见下 |
 | `common/abilities/` | 包内**共用能力**（目前只有「超感知」） | 多数收容物能力不共用，只有少数（超感知）放这。新收容物独有（凝视、粉末雨）不放这 |
@@ -70,9 +70,23 @@ statue/gaze.ts   statue/dust.ts   statue/abilities.ts   statue/ai.ts
 
 1. 新建 `containment/<名字>/`（照 `statue/` 的形状：`data.ts` / `abilities.ts` / `ai.ts` / `index.ts`，需要留痕再加 `dust.ts` 之类的文件）；
 2. 它独有的能力放它自己的 `abilities.ts`；**共用**的都放 `common/abilities/`（先想清楚，多数不共用）；
-3. `containment/index.ts` 里 `import { X_MODULE } from './<名字>/index.ts'`，在 `units / abilities / unitAi / marks` 数组里加，`hooks` 用 `...X_MODULE.hooks` 拼（钩子内部按 `unit.type` 判断，互不干扰）；
+3. `containment/index.ts` 里 `import { X_MODULE } from './<名字>/index.ts'`，把 `X_MODULE` 加进 `CONTAINMENT_MODULES` 清单（`units / abilities / unitAi / marks / terrainDefs / items` 由 `assembleContainment` 统一拼；`hooks` 由 `mergeHooks` 拼，钩子内部按 `unit.type` 判断，互不干扰）；
 4. `manualNotes` 里补一句它的规则；
 5. 测试加到 `scripts/tests/packs/containment.test.ts`（新加 `runXxx()` 段）。
+
+### 4.1 没有兵种的收容物（2026-12-21 R4 / A 步）
+
+一只收容物**可以没有兵种**（`ContainmentModule` 每个零件都可省略）：
+
+| 收容物是什么 | 模块里写什么 | `CONTAINMENT` 怎么收 |
+|---|---|---|
+| **地形** | 只写 `terrainDefs`（`TerrainDef.id` 全局唯一，`owner: 'containment'`） | `CONTAINMENT_MODULES` → `terrainDefs` |
+| **物品** | 只写 `items`（`ItemDef.owner: 'containment'`） | `CONTAINMENT_MODULES` → `items` |
+| **能力** | 写 `abilities` + `hooks`（挂给谁由能力/收容物自己决定，挂上去用 `Unit.extraAbilities`） | `CONTAINMENT_MODULES` → `abilities`，钩子进 `mergeHooks` 并显式串接到 `CONTAINMENT.hooks`（`onTurnStart` 等已有显式串联，新钩子照做） |
+| **世界规则** | **不走模块**——写成 `CONTAINMENT.subRules` 里的一条子条目（见 `proving-rule.ts` 的形状） | `subRules` |
+
+- **收容物单位的独立席位**：兵种自己在 `UnitTypeDef.seat` 里声明（`seat: {}` = `@<兵种 id>` 开席；`seat: { key, name }` 指定同席/席位名）。`onUnitSpawned` 只读这个字段，**不再有**手写的兵种名单。
+- 规则书里新收容物的说明写在 `containment/index.ts` 的 `manualNotes`（`## 标题` + 行尾 `<!-- unlock: 关卡id -->`）；词条锁写 `manual-unlocks.ts`。
 
 ## 5. 拆完后的验收（2026-12-17）
 

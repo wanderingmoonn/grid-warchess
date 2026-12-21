@@ -33,5 +33,6 @@ export const LIZARD_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'lizard-stalk',
+  seat: {},
   abilities: [LIZARD_ADAPT],
 };

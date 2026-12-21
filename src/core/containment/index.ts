@@ -6,6 +6,11 @@
  * 详见 `./README.md`。
  */
 import type { Expansion } from '../expansions.ts';
+import type { AbilityDef } from '../abilities.ts';
+import type { MarkKindDef } from '../marks.ts';
+import type { TerrainDef } from '../terrain-defs.ts';
+import type { ItemDef, UnitTypeDef } from '../types.ts';
+import type { UnitAiProfile } from '../expansions.ts';
 import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
@@ -46,11 +51,65 @@ export {
 /**
  * 整个「收容」包。
  *
- * `units` / `abilities` / `unitAi` / `marks` 都来自各收容物的 `*_MODULE`；
- * 以后加第二只收容物 = 在这里的数组里加一项。
+ * `units` / `abilities` / `unitAi` / `marks` / `terrainDefs` / `items` 都来自各收容物的 `*_MODULE`；
+ * 以后加一只收容物 = 在这里的数组里加一项（2026-12-21 R4 / A 步：收容物所在的名单统一收在一处，
+ * 下面 `CONTAINMENT_MODULES` 就是「本包全部收容物模块」的唯一清单）。
+ *
+ * 一只收容物**可以没有兵种**：`units: []`，只出 `terrainDefs` / `items` / `abilities` + `hooks`
+ *（R4 的四类非兵种收容物都走模块；只有"世界规则型"走下面的 `subRules` 子条目）。
+ * 收容物单位的独立席位也不再是这张文件里的手写兵种名单——兵种自己在 `UnitTypeDef.seat` 里声明，
+ * `onUnitSpawned` 只读这个字段。
  */
-/** 收容物兵种集合（生成时给它们各开一个独立席位，2026-12-18 第 3 步） */
-const CONTAINMENT_TEAMS = new Set(['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel']);
+/**
+ * 一个收容物模块的形状（2026-12-21 R4 / A 步）：**每个零件都可以是空的**。
+ *
+ * 单位型收容物出 `units` / `abilities` / `unitAi` / `marks` / `hooks`；非单位型只出它需要的
+ * 那几样（只有地形 = 只写 `terrainDefs`；只有物品 = 只写 `items`；只有能力 = `abilities` + `hooks`），
+ * 其余字段可以不写（`units: []` 与"不写"同义）。
+ */
+export interface ContainmentModule {
+  units?: UnitTypeDef[];
+  abilities?: AbilityDef[];
+  unitAi?: UnitAiProfile[];
+  marks?: MarkKindDef[];
+  terrainDefs?: TerrainDef[];
+  items?: ItemDef[];
+  hooks?: Expansion['hooks'];
+}
+
+const CONTAINMENT_MODULES: readonly ContainmentModule[] = [
+  STATUE_MODULE,
+  WAX_MODULE,
+  ELDER_MODULE,
+  LIZARD_MODULE,
+  CHICKEN_MODULE,
+  SLENDER_MODULE,
+  EEL_MODULE,
+];
+
+/**
+ * 把几个收容物模块拼成一个 `Expansion`（2026-12-21 R4 / A 步）。
+ *
+ * `assembleContainment` 就是 `CONTAINMENT` 用的那套合并规则，单独拆出来是为了**能被测**：
+ * 一只 `units: []` 的假模块（只带地形 / 物品 / 能力）丢进来应该被正常收下、不把别人顶掉；
+ * 做成纯函数也方便以后复核「每个模块零件的形状对不对」。
+ *
+ * 只拼「每个模块各自独立」的那几样（units / abilities / unitAi / marks / terrainDefs / items）。
+ * `hooks`、`manualNotes`、`manualUnlocks`、`subRules` 仍由下面 `CONTAINMENT` 自己写——
+ * 那几样要按收容物单独决定怎么合（例如同名钩子要 `mergeHooks` 串起来），不适合机械拼。
+ */
+export function assembleContainment(
+  modules: readonly ContainmentModule[],
+): Pick<Expansion, 'units' | 'abilities' | 'unitAi' | 'marks' | 'terrainDefs' | 'items'> {
+  return {
+    units: modules.flatMap((m) => m.units ?? []),
+    abilities: modules.flatMap((m) => m.abilities ?? []),
+    unitAi: modules.flatMap((m) => m.unitAi ?? []),
+    marks: modules.flatMap((m) => m.marks ?? []),
+    terrainDefs: modules.flatMap((m) => m.terrainDefs ?? []),
+    items: modules.flatMap((m) => m.items ?? []),
+  };
+}
 
 export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
@@ -149,26 +208,23 @@ export const CONTAINMENT: Expansion = {
       }
       /*
        * 收容物独立席位（2026-12-18 第 3.3 步）：
-       * 生成时找有没有自己的席位（id = `@<兵种>`），没有就 `addSeat` 开一个，
-       * 然后把 owner 改成这个席位——同种收容物在同一席位 = 同队（不互打），
+       * 生成时找有没有自己的席位（id = `@<兵种>`，或兵种 `seat.key` 指定的），没有就 `addSeat`
+       * 开一个，然后把 owner 改成这个席位——同种收容物在同一席位 = 同队（不互打），
        * 别的席位（玩家、别的收容物）= 不同队（互打）。
        * 席位 id 已开放（第 3.2 步），这里才做得成。
+       *
+       * 2026-12-21 R4 / A 步：哪些兵种要开席不再由本文件的名单说了算，改成兵种自己声明
+       *（`UnitTypeDef.seat`）——加一只收容物、或加一只没有兵种的收容物，都不用回来改这张表。
+       * 本局兵种表里查不到定义的（理论上不该有）就不开席。
        */
-      if (CONTAINMENT_TEAMS.has(u.type)) {
-        c.api.adoptContainmentSeat(c.state, u, u.type === 'statue' ? '雕像' : undefined);
+      const def = c.state.unitTypes[u.type];
+      const seat = def?.seat;
+      if (seat !== undefined) {
+        c.api.adoptContainmentSeat(c.state, u, seat.name, seat.key);
         if (u.type === 'giant-eel') EEL_MODULE.hooks.onUnitSpawned?.(c);
-      } else if (u.type === 'chicken-egg') {
-        /*
-         * 卵和鸡人是**同一席**（`@chicken-human`，2026-12-19）：卵不另开一席，而是并进
-         * 鸡人那一席（同席 = 同队、不互打）。默认按兵种 id 开会变成 `@chicken-egg`，
-         * 把卵和鸡人拆成两席 → 自家互打，所以这里指定席位 key。
-         */
-        // 席位名用正式名「否决人类」：席位的名字只在第一次开席时定，卵可能比鸡人先生出来
-        c.api.adoptContainmentSeat(c.state, u, '否决人类', '@chicken-human');
       }
     },
   },
-  marks: [...STATUE_MODULE.marks, ...WAX_MODULE.marks, ...ELDER_MODULE.marks, ...LIZARD_MODULE.marks, ...CHICKEN_MODULE.marks, ...SLENDER_MODULE.marks, ...EEL_MODULE.marks],
   /*
    * 规则书（`npm run manual`）的补充说明：`## ` 开头是一条小标题，其余是条目
    * （见 build-manual.ts 的 manualNotes 约定）。粉末雨的机制要能在规则书里看到。
@@ -203,31 +259,28 @@ export const CONTAINMENT: Expansion = {
     '**恐惧光环**：半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。 <!-- unlock: -->',
     '**超速恢复**：每个自己方回合开始时回满血；死亡时原地满血复活。 <!-- unlock: -->',
   ],
-  abilities: [...STATUE_MODULE.abilities, ...WAX_MODULE.abilities, ...ELDER_MODULE.abilities, ...LIZARD_MODULE.abilities, ...CHICKEN_MODULE.abilities, ...SLENDER_MODULE.abilities, ...EEL_MODULE.abilities, SUPER_SENSE_ABILITY],
-  units: [...STATUE_MODULE.units, ...WAX_MODULE.units, ...ELDER_MODULE.units, ...LIZARD_MODULE.units, ...CHICKEN_MODULE.units, ...SLENDER_MODULE.units, ...EEL_MODULE.units],
-  unitAi: [...STATUE_MODULE.unitAi, ...WAX_MODULE.unitAi, ...ELDER_MODULE.unitAi, ...LIZARD_MODULE.unitAi, ...CHICKEN_MODULE.unitAi, ...SLENDER_MODULE.unitAi, ...EEL_MODULE.unitAi],
+  /*
+   * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
+   * `SUPER_SENSE_ABILITY`（包内共用能力）不属于任何一只收容物，放在最后补进来；
+   * 两条验收探针（R1 地形 / R3 物品）是临时模块，R4 F 步清理——先挂在最后。
+   */
+  ...(() => {
+    const assembled = assembleContainment([
+      ...CONTAINMENT_MODULES,
+      { terrainDefs: [CONTAINMENT_PROVING_TERRAIN] },
+      { items: [...CONTAINMENT_PROVING_ITEMS] },
+    ]);
+    return { ...assembled, abilities: [...(assembled.abilities ?? []), SUPER_SENSE_ABILITY] };
+  })(),
   /*
    * 规则书「涂黑」的解锁表（2026-12-19）：哪条规则、哪个词条要通关哪一关才显示。
    * 全写在 `./manual-unlocks.ts` 里——核心规则只认识"条件不满足就涂黑"。
    */
   manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
   /*
-   * 验收地形（2026-12-20 R1 / F 步）：`silt-probe`「淤泥探针（测试地形）」。
-   * 只为验证「扩展包带自己的地形、核心不动」整条链路（A~E）—— 不是真内容。
-   * 把它挂进 `terrainDefs` 之后：收容包一开它就在地形表里（能走/能站/能画/规则书能列），
-   * 关包读档就读成 void + 警告。
-   */
-  terrainDefs: [CONTAINMENT_PROVING_TERRAIN],
-  /*
    * 验收子条目（2026-12-20 R2 / F 步）：`subRules` 里挂了一条 `probe-rule`
    * 「验收探针（测试规则）」——不为真内容，只为验证「只开这一条子条目能进对局、
-   * 不带动 7 只收容物」。见 `./proving-rule.ts`。
+   * 不带动 7 只收容物」。见 `./proving-rule.ts`。R4：**只有世界规则型收容物**也走这里。
    */
   subRules: CONTAINMENT_SUB_RULES,
-  /*
-   * 验收物品（2026-12-21）：`probe-item`「验收探针（测试物品）」——
-   * 只为验证「扩展包能带自己的物品、核心不动」整条链路（放进单位 → 生效判定 →
-   * 对手视图可见性 → 用一次 → 移除）。见 `./proving-item.ts`。
-   */
-  items: [...CONTAINMENT_PROVING_ITEMS],
 };
