@@ -15,10 +15,11 @@ import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
-import { bridgeAt, migrateBridges } from './bridges.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, isHiddenFrom, visibleTilesOn, visionOf } from './rules.ts';
+import { cityTiles, isHiddenFrom, unitHeightOf, visibleTilesOn, visionOf } from './rules.ts';
+import { terrainHeightOf } from './terrain-defs.ts';
 import { isAirborneUnit } from './height-terrain.ts';
 import { terrainBlocksSight } from './sight.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain, Unit } from './types.ts';
@@ -423,13 +424,15 @@ export function visibleTilesForUnit(s: GameState, u: Unit): Set<number> {
   const r = visionOf(s, u);
   const unblocked = (s.unitTypes[u.type]?.abilities ?? []).includes('super-sense');
   const airborne = isAirborneUnit(s, u);
+  // 2026-12-21 R4 / B 步：这个单位自己的高度修正（unitHeightOf − 脚下地形高度）
+  const obsDelta = unitHeightOf(s, u) - terrainHeightOf(surfaceTerrain(board.tiles[u.y * board.w + u.x]) ?? 'plain');
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {
       if (Math.abs(dx) + Math.abs(dy) > r) continue; // 曼哈顿圆（和 inVisionRange 同口径？先按曼哈顿）
       const x = u.x + dx;
       const y = u.y + dy;
       if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
-      if (!airborne && !unblocked && terrainBlocksSight(s, id, u.x, u.y, x, y)) continue;
+      if (!airborne && !unblocked && terrainBlocksSight(s, id, u.x, u.y, x, y, obsDelta)) continue;
       out.add(y * board.w + x);
     }
   }

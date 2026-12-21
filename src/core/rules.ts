@@ -513,12 +513,14 @@ export const abilityApi: AbilityApi = {
   //
   // `board`：出生在哪张图上，不传 = 地球。**在别的图上施法时必须传**，
   // 否则会在同样的坐标上凭空多出一个地球单位（月面幽灵）。
-  spawn: (s, owner, type, x, y, board) => {
+  spawn: (s, owner, type, x, y, board, source) => {
     const u = makeUnit(s, owner, type, x, y, board);
     u.summoned = true;
     s.units.push(u);
     // 出场钩子（2026-12-17）：扩展在单位生成的那一刻定美术/打标记
     fireUnitSpawned(s, u);
+    // 2026-12-21 R4 / B 步：只有显式标了 `'external'` 的才是"从外部进来的"（螺旋路放出来的收容物）
+    if (source === 'external') fireExternalEnter(s, 'unit', type, { board: board ?? EARTH, x, y });
   },
   tileOf: (s, u) => tileUnder(s, u),
   /**
@@ -631,7 +633,98 @@ export const abilityApi: AbilityApi = {
     if (!plan.ok || !plan.changed) return false;
     return doToggleRule(s, ruleId, on, by).ok;
   },
+  /*
+   * 把一样"未进场"的收容物从外部带进这一局（2026-12-21 R4 / B 步）：
+   *   · 世界规则 → 走 `setRuleOn` 打开它，再通知 `onRuleEnteredFromOutside`；
+   *   · 其余四类 → 调各扩展的 `on*EnteredFromOutside`（收容物自己决定放哪、归谁），
+   *     没人认领时才按默认落一个（见 `fireExternalEnter`）。
+   */
+  releaseIntoMatch: (s, kind, id, opts) => fireExternalEnter(s, kind, id, opts?.at, opts?.by),
 };
+
+/**
+ * 「外部纳入」统一通知（2026-12-21 R4 / B 步）：把一样收容物从外部带进这一局。
+ *
+ * 做到两件事：① 把对应类的 `on*EnteredFromOutside` 钩子按 `activeExpansions(s)` 顺序调一遍
+ * （收容物自己在钩子里落地）；② 若没有任何扩展认领（没有钩子真落了地），按默认规则落：
+ *   单位 → 在 `at` 或地图中心找空格 `spawn(..., 'external')`；物品 → `state.drops` 一条
+ *   `item:<id>`；地形 → 改 `at` 那格；世界规则 → `setRuleOn`。
+ * 返回是否真的放出去了。
+ */
+export function fireExternalEnter(
+  s: GameState,
+  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
+  id: string,
+  at?: { board?: BoardId; x: number; y: number },
+  by?: PlayerId | null,
+): boolean {
+  const ctx = { state: s, api: abilityApi, kind, id, by: by ?? null, at } as const;
+  let handled = false;
+  // 规则类在调钩子前先打开（setRuleOn 有它自己的规则校验）；其余让钩子自己动手
+  if (kind === 'rule') {
+    const opened = abilityApi.setRuleOn(s, id, true, by ?? s.current);
+    if (!opened) return false;
+  }
+  for (const e of activeExpansions(s)) {
+    const h =
+      kind === 'unit' ? e.hooks.onUnitEnteredFromOutside
+      : kind === 'item' ? e.hooks.onItemEnteredFromOutside
+      : kind === 'terrain' ? e.hooks.onTerrainEnteredFromOutside
+      : kind === 'ability' ? e.hooks.onAbilityEnteredFromOutside
+      : e.hooks.onRuleEnteredFromOutside;
+    if (!h) continue;
+    const res = h({ ...ctx });
+    if (res === true) handled = true;
+  }
+  if (handled) return true;
+  // 默认落地（没人认领时）——兜底保证"放出去的东西真的在场"
+  if (kind === 'rule') return true; // setRuleOn 已经生效
+  const x = at?.x ?? Math.floor(boardOf(s, at?.board ?? EARTH).w / 2);
+  const y = at?.y ?? Math.floor(boardOf(s, at?.board ?? EARTH).h / 2);
+  if (kind === 'unit') {
+    // 放出来 = 进场：兵种表里还没有它（未进场的收容物），先从引擎的定义里补进本局 `unitTypes`，
+    // 否则 `makeUnit → utype` 会抛「本局没有兵种」。找不到定义就放不了。
+    if (!s.unitTypes[id]) {
+      let def: UnitTypeDef | undefined;
+      for (const e of EXPANSIONS) {
+        def = (e.units ?? []).find((u) => u.id === id);
+        if (def) break;
+        for (const r of e.subRules ?? []) {
+          def = (r.units ?? []).find((u) => u.id === id);
+          if (def) break;
+        }
+        if (def) break;
+      }
+      if (!def) return false;
+      s.unitTypes[id] = { ...def };
+    }
+    const u = makeUnit(s, (by ?? s.current) as PlayerId, id, x, y, at?.board ?? EARTH);
+    u.summoned = true;
+    s.units.push(u);
+    fireUnitSpawned(s, u);
+    return true;
+  }
+  if (kind === 'item') {
+    s.drops = s.drops ?? [];
+    s.drops.push({ x, y, ...(at?.board ? { board: at.board } : {}), fromType: `item:${id}` });
+    return true;
+  }
+  if (kind === 'terrain') {
+    const tile = tileAtOn(s, at?.board ?? EARTH, x, y);
+    if (!tile) return false;
+    setBoardTile(boardOf(s, at?.board ?? EARTH), idxOn(s, at?.board ?? EARTH, x, y), { ...tile, terrain: id as Terrain });
+    return true;
+  }
+  if (kind === 'ability') {
+    // 默认：挂到 `at` 那格上的一个地面单位（谁站那格就挂给谁）
+    const tgt = s.units.find((u) => u.hp > 0 && coversTile(s, u, x, y));
+    if (!tgt) return false;
+    const list = tgt.extraAbilities ?? [];
+    if (!list.includes(id)) tgt.extraAbilities = [...list, id];
+    return true;
+  }
+  return false;
+}
 
 /**
  * 单位出场通知（2026-12-17）：`api.spawn` 与上帝模式 `placeUnit` 等处调用。
@@ -1482,6 +1575,24 @@ export function heightOfTerrain(_s: GameState, terrain: Terrain): number {
 }
 
 /**
+ * **某个单位此刻的高度**（相对平原的层数，2026-12-21 R4 / B 步）。
+ *
+ * = 脚下地形的高度 + 扩展给这个单位的修正（`ExpansionHooks.unitHeightAdjust`）。
+ * 步耗爬坡、射程高差、视线遮挡三处都读它——"高度就影响所有和高度有关的东西"。
+ * 没扩展挂这个钩子时，结果与 `terrainHeightOf(脚下地形)` 完全一致。
+ */
+export function unitHeightOf(s: GameState, u: Unit): number {
+  const here = surfaceTerrain(tileUnder(s, u)) ?? 'plain';
+  let h = terrainHeightOf(here);
+  for (const e of activeExpansions(s)) {
+    if (!e.hooks.unitHeightAdjust) continue;
+    const next = e.hooks.unitHeightAdjust({ state: s, unit: u, base: h });
+    if (typeof next === 'number' && Number.isFinite(next)) h = next;
+  }
+  return h;
+}
+
+/**
  * "从某类地形走进某类地形"的步耗：不带具体单位的那一版。
  *
  * AI 的地形距离图需要它（那张图是给全军用的静态图，没有"正在走的单位"）。
@@ -1584,8 +1695,11 @@ export function stepCostInto(
   }
   // lint-boards: ok —— 同 toIdx：格号已经属于某一张图
   const from = fromIdx >= 0 ? (s.tiles[fromIdx] ?? null) : null;
-  // 本体那层先算：丘陵退费 + 爬坡（含"一格最多吃掉全部移动力"的钳位）
-  let cost = stepCostAdjust(s, unit, surfaceTerrain(from) ?? null, surface, base);
+  // 本体那层先算：丘陵退费 + 爬坡（含"一格最多吃掉全部移动力"的钳位）。
+  // 2026-12-21 R4 / B 步：单位的高度修正也进爬坡（unitHeightOf − 脚下地形高度）。
+  const fromSurface = surfaceTerrain(from) ?? null;
+  const heightDelta = unitHeightOf(s, unit) - terrainHeightOf(fromSurface ?? 'plain');
+  let cost = stepCostAdjust(s, unit, fromSurface, surface, base, heightDelta);
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyStepCost) continue;
     const over = e.hooks.modifyStepCost({
@@ -1607,6 +1721,8 @@ export function effectiveRangeAgainst(
   s: GameState,
   attacker: Unit,
   targetTile: Tile | null,
+  /** 可选：目标格坐标（2026-12-21 R4 / B 步）。给了才去查"这一格上的目标单位"自己的高度修正。 */
+  targetAt?: { x: number; y: number },
 ): number {
   let range = effectiveRange(s, attacker);
   const targetTerrain = surfaceTerrain(targetTile) ?? null;
@@ -1617,7 +1733,18 @@ export function effectiveRangeAgainst(
    * 现在轮到调用方判——漏了这一句就是"飞机也在吃俯射加成"，实测射程 4 变 3。 */
   if (unitLayer(s, attacker) === 'ground') {
     const here = surfaceTerrain(tileUnder(s, attacker)) ?? null;
-    range = rangeHeightAdjust(here, targetTerrain, range, s.unitTypes[attacker.type]?.range ?? 1);
+    // 2026-12-21 R4 / B 步：射手 / 目标各自的高度修正（unitHeightOf − 自身地形高度）
+    const attackerDelta = unitHeightOf(s, attacker) - terrainHeightOf(here ?? 'plain');
+    let targetDelta = 0;
+    if (targetAt) {
+      const tb = boardIdOf(attacker);
+      const tgtUnit = s.units.find(
+        (u) =>
+          u.hp > 0 && u !== attacker && boardIdOf(u) === tb && coversTile(s, u, targetAt.x, targetAt.y) && unitLayer(s, u) !== 'air',
+      );
+      if (tgtUnit) targetDelta = unitHeightOf(s, tgtUnit) - terrainHeightOf(targetTerrain ?? 'plain');
+    }
+    range = rangeHeightAdjust(here, targetTerrain, range, s.unitTypes[attacker.type]?.range ?? 1, attackerDelta, targetDelta);
   }
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyRangeAgainst) continue;
@@ -4307,7 +4434,7 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
   }
   // 射程要按"这一发从哪打到哪"算：站丘陵上俯射多一格，往高处仰攻少一格，
   // 站在林子里连平射都被树冠吃掉一格（见 rangeModAgainst）。
-  const range = effectiveRangeAgainst(s, attacker, tileUnder(s, target));
+  const range = effectiveRangeAgainst(s, attacker, tileUnder(s, target), { x: target.x, y: target.y });
   // 地面打空中要多算一格（见 strikeDistance）；同格判定仍然看"真实相对位置"，
   // 否则"空中压着地面"这个免费的第一刀会被 +1 顺手吃掉
   const real = distBetweenUnits(s, attacker, target);
@@ -4365,7 +4492,7 @@ function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType
   if (weapon?.kind === 'reject') return 0;
   if (weapon?.kind === 'ram') return weapon.w.range;
   if (weapon?.kind === 'weapon') return weapon.w.range + armorRangeBonus(attacker);
-  return effectiveRangeAgainst(s, attacker, tileAtOn(s, boardIdOf(city), city.x, city.y));
+  return effectiveRangeAgainst(s, attacker, tileAtOn(s, boardIdOf(city), city.x, city.y), { x: city.x, y: city.y });
 }
 
 /** 射程内可用武器攻击的敌方城市。 */
@@ -7454,6 +7581,28 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+
+  /*
+   * 逐格移动通知（2026-12-21 R4 / B 步）：把这一手 `movePath` 的**每一格**按顺序发给扩展
+   * （`onUnitStep`，`from → to`）。收容物「螺旋路」要按每一步判顺/逆时针、"路径上有没有出现
+   * 非螺旋路"——只给起点终点会漏掉"绕一圈回到原地"这种路径。
+   * `movePath[0]` 是出发时那一格（doMove 开头 `unit.x/y` 还没被改），`movePath[i] → movePath[i+1]` 才是第 i 步。
+   */
+  for (let i = 0; i + 1 < movePath.length; i += 1) {
+    const from = movePath[i]!;
+    const to = movePath[i + 1]!;
+    for (const e of activeExpansions(s)) {
+      e.hooks.onUnitStep?.({
+        state: s,
+        unit,
+        fromX: from.x,
+        fromY: from.y,
+        toX: to.x,
+        toY: to.y,
+        api: abilityApi,
+      });
+    }
+  }
 
   /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` */
   {
@@ -10762,13 +10911,17 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
     const airborne = unit !== undefined && isAirborneUnit(s, unit);
     // 「超感知」：视野不被遮挡（地形高度、挡视线的单位都挡不住）
     const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
+    // 2026-12-21 R4 / B 步：观察者自己的高度修正也进视线遮挡（unitHeightOf − 地形高度）
+    const obsDelta = unit !== undefined
+      ? unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tileAtOn(s, b, cx, cy)) ?? 'plain')
+      : 0;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (!inVisionRange(dx, dy, r)) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
-        if (!airborne && !unblocked && terrainBlocksSight(s, b, cx, cy, x, y)) continue;
+        if (!airborne && !unblocked && terrainBlocksSight(s, b, cx, cy, x, y, obsDelta)) continue;
         out.add(y * board.w + x);
       }
     }
@@ -10865,7 +11018,10 @@ export function tileVisibleTo(
     if (b !== id) return;
     if (!inVisionRange(x - cx, y - cy, r)) return;
     const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
-    if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit), unblocked)) return;
+    const obsDelta = unit !== undefined
+      ? unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tileAtOn(s, b, cx, cy)) ?? 'plain')
+      : 0;
+    if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit), unblocked, obsDelta)) return;
     lit = true;
   });
   if (lit) return true;

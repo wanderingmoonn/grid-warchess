@@ -131,7 +131,13 @@ export interface AbilityApi {
    * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
    */
   patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId): number;
-  /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
+  /**
+   * 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球。
+   *
+   * `source`（2026-12-21 R4 / B 步，可选）：`'external'` = 从**外部**带进这一局
+   * （螺旋路放出来的收容物）→ 会触发各扩展的 `onUnitEnteredFromOutside`；
+   * 缺省 `'internal'` = 这一局**内部**生成（自己增殖、复制、孵化、复活……）→ 不触发。
+   */
   spawn(
     s: GameState,
     owner: PlayerId,
@@ -139,6 +145,7 @@ export interface AbilityApi {
     x: number,
     y: number,
     board?: BoardId,
+    source?: 'internal' | 'external',
   ): void;
   pushLog(s: GameState, player: PlayerId, text: string, open?: boolean): void;
   citiesOf(s: GameState, p: PlayerId): City[];
@@ -326,6 +333,20 @@ export interface AbilityApi {
    * 不占回合、不改 `current`；返回是否真的改了（幂等 no-op 返回 false）。
    */
   setRuleOn(s: GameState, ruleId: string, on: boolean, by: PlayerId): boolean;
+  /**
+   * **把一样"未进场"的收容物从外部带进这一局**（2026-12-21 R4 / B 步）。
+   *
+   * 螺旋路放收容物走这里：`kind` 是什么、`id` 是哪只，由调用方选好；
+   * 核心只做两件事——① 调对应扩展的 `on*EnteredFromOutside` 钩子（收容物自己决定放哪、归谁）；
+   * ② 如果没人认领（没有扩展挂这个钩子），按 `at` 或默认规则落一个（见实现）。
+   * 返回是否真的放出去了。
+   */
+  releaseIntoMatch(
+    s: GameState,
+    kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
+    id: string,
+    opts?: { at?: { board?: BoardId; x: number; y: number }; by?: PlayerId | null },
+  ): boolean;
 }
 
 /**

@@ -187,10 +187,16 @@ export function terrainBlocksSight(
   oy: number,
   tx: number,
   ty: number,
+  /**
+   * 观察者单位的高度修正（2026-12-21 R4 / B 步，可选，缺省 0）：
+   * 观察者真实高度 = 地形高度(脚下) + 这个数（`unitHeightOf − 地形高度` 的口径）。
+   * 缺省 0 = 与今天一致（纯地形高度）。
+   */
+  observerHeightDelta = 0,
 ): boolean {
   const g = boardOf(s, board);
   const oTile = g.tiles[oy * g.w + ox] ?? null;
-  const oh = oTile ? terrainHeightOf(surfaceTerrain(oTile) ?? 'plain') : 0;
+  const oh = (oTile ? terrainHeightOf(surfaceTerrain(oTile) ?? 'plain') : 0) + observerHeightDelta;
   const line = visionLineCells(ox, oy, tx, ty);
   for (let i = 1; i < line.length - 1; i++) {
     const { x, y } = line[i]!;
@@ -222,9 +228,11 @@ export function visionSourceSees(
   y: number,
   airborne = false,
   unblocked = false,
+  /** 观察者单位的高度修正（2026-12-21 R4 / B 步，可选，缺省 0） */
+  observerHeightDelta = 0,
 ): boolean {
   if (airborne || unblocked) return true;
-  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y);
+  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, observerHeightDelta);
 }
 
 /** 这一格（`cx,cy` 半径 `r` 的曼哈顿圆里、图内）看得见的格子（已扣除遮挡） */

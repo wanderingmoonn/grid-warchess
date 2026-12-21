@@ -512,6 +512,32 @@ export interface SplashCtx {
   splash: number;
 }
 
+/**
+ * 「**外部纳入**」的上下文（2026-12-21 R4 / B 步）。
+ *
+ * 和 `onUnitSpawned` / `onRuleEnabled` 这些"本体事件"分开：这组钩子只回答一件事——
+ * **某样收容物（单位 / 物品 / 地形 / 能力 / 世界规则）从"外部"被带进这一局的那一刻**。
+ * 例：收容物「螺旋路」把一只未进场的收容物放出来。
+ *
+ * 口径（作者 2026-12-21）：
+ *   · 每次从**外部**进来都调（不是"这一局第一次"）；单位自己在场上复制/增殖/孵化**不算**——
+ *     那条路径上的生成入口要显式标 `source: 'internal'`（缺省就是 internal，见 `AbilityApi.spawn`）；
+ *   · 放哪、归谁、长什么样，由被纳入的**收容物自己**在这个时机决定；
+ *   · 释放方（如螺旋路）只需调用 `api.releaseIntoMatch(id, …)`。
+ */
+export interface ExternalEnterCtx {
+  state: GameState;
+  api: AbilityApi;
+  /** 被纳入的是哪一类 */
+  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
+  /** 被纳入的 id（兵种 id / 物品 id / 地形 id / 能力 id / 规则 id） */
+  id: string;
+  /** 谁带进来的（一般 = 当前行动方；没有就 null） */
+  by?: PlayerId | null;
+  /** 落点建议（可空）：螺旋路放在自己旁边一格时给的是那一格 */
+  at?: { board?: BoardId; x: number; y: number };
+}
+
 export interface ExpansionHooks {
   /** 纯函数：修正伤害 */
   modifyDamage?: (c: DamageCtx) => number;
@@ -742,6 +768,15 @@ export interface ExpansionHooks {
    * 没注册的扩展等于所有地形一样高。
    */
   terrainHeight?: (terrain: Terrain) => number;
+  /**
+   * 纯函数：**某个单位**的高度修正（2026-12-21 R4 / B 步）。
+   *
+   * 地形高度说的是"这块地多高"；这里说的是"这个单位比脚下地形高（或低）几层"——
+   * 给"单位自身的高度异常"用（如收容物「螺旋路」）。返回值叠在 `terrainHeightOf(脚下地形)` 上，
+   * 成为这个单位的真实高度（`unitHeightOf`）：步耗爬坡、射程高差、视线遮挡三处都读它。
+   * 不挂（或返回 0）= 单位高度 = 脚下地形高度，和今天完全一样。纯函数，面板、AI 试算都会调。
+   */
+  unitHeightAdjust?: (c: { state: GameState; unit: Unit; base: number }) => number;
   /** 纯函数：修正城市每回合回血量 */
   modifyCityRegen?: (c: CityRegenCtx) => number;
   /** 纯函数：修正升级时代的费用（返回 null 表示已封顶） */
@@ -755,6 +790,40 @@ export interface ExpansionHooks {
    * 传的是 `state` 与刚生成的 `unit`（拿得到它的坐标/主人/类型）。
    */
   onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
+  /**
+   * **单位走了一格**（2026-12-21 R4 / B 步）。
+   *
+   * `doMove` 把这一手 `movePath` 里的**每一格**按顺序发给扩展（`from → to` 坐标）：
+   * 不是只给起点和终点——收容物「螺旋路」要按"每一步"判顺时针/逆时针，还要判
+   * "路径（含落脚格）上有没有出现非螺旋路"。给了路径中间的格子，扩展才分得清
+   * "绕一圈回到原地"和"没动"。
+   *
+   * 有副作用（可以改局面，如改单位的高度修正）：放在 `onLeave` 之后、`onEnter` 之前，
+   * 此时 `unit.x/y` 已经改成了这一格的坐标。
+   */
+  onUnitStep?: (c: {
+    state: GameState;
+    unit: Unit;
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    api: AbilityApi;
+  }) => void;
+  /* ── 外部纳入（2026-12-21 R4 / B 步）：某样收容物从"外部"被带进这一局的那一刻 ── */
+  /**
+   * 单位被**从外部**带进来（螺旋路放出来等）。自己增殖/复制/孵化出来的**不调**。
+   * 被纳入的收容物在这里自己决定"放哪、归谁"：自己找位置 `api.spawn(...,{source:'external'})`。
+   */
+  onUnitEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 物品被从外部带进来（掉到地球某一格）：自己挑位置写 `state.drops` 等 */
+  onItemEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 地形被从外部放进这一局（某格被改成它）：自己挑格子改地形 */
+  onTerrainEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 能力被从外部挂到某个单位身上（挑一个单位 `extraAbilities` 加 id） */
+  onAbilityEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 世界规则被从外部放进这一局（一般走 `api.setRuleOn`；这个钩子是"已经生效了"的通知） */
+  onRuleEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /**
    * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
    *

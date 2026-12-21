@@ -32,6 +32,11 @@ import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
 import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
 import { CONTAINMENT_SUB_RULES } from './proving-rule.ts';
 import { CONTAINMENT_PROVING_ITEMS } from './proving-item.ts';
+import {
+  SPIRAL_ROAD_DEF,
+  SPIRAL_ROAD_HOOKS,
+  setUnfieldedCandidateSource,
+} from './spiral-road/index.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -41,6 +46,7 @@ export * from './lizard/index.ts';
 export * from './chicken/index.ts';
 export * from './slender/index.ts';
 export * from './eel/index.ts';
+export * from './spiral-road/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -85,6 +91,8 @@ const CONTAINMENT_MODULES: readonly ContainmentModule[] = [
   CHICKEN_MODULE,
   SLENDER_MODULE,
   EEL_MODULE,
+  /* 第 8 只「螺旋路」（2026-12-21 R4 / B 步）：地形型收容物——没有兵种，只出地形 + 异常效应钩子 */
+  { units: [], terrainDefs: [SPIRAL_ROAD_DEF], hooks: SPIRAL_ROAD_HOOKS },
 ];
 
 /**
@@ -135,7 +143,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -258,6 +266,10 @@ export const CONTAINMENT: Expansion = {
     '**记忆修改光环**：半径 3 格。巨型海鳗每个回合开始时，光环内非收容物单位的阵营随机变成现存的另一个非收容物阵营、或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。新建的阵营会留下自己的标记：里面的单位死光后，这个空阵营就自动清掉。 <!-- unlock: -->',
     '**恐惧光环**：半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。 <!-- unlock: -->',
     '**超速恢复**：每个自己方回合开始时回满血；死亡时原地满血复活。 <!-- unlock: -->',
+    '## 螺旋路 <!-- unlock: -->',
+    '**高度**：地面单位在螺旋路上**逆时针**每走 1 格，自身高度 +1；**顺时针**每走 1 格，自身高度 −1。顺时针 / 逆时针按「这一片连续螺旋路的最小外接正方形中心」来判（跨过中心的那一步沿用此前的方向）。 <!-- unlock: -->',
+    '**召唤**：每在螺旋路上走满 10 格，会把一种未进场的收容物带进这一局，并把相邻随机一格变成螺旋路（计数随后清零重新数）。 <!-- unlock: -->',
+    '**离开**：路径（含落脚格）一旦离开螺旋路，这个单位的高度异常和计数就一起消失。飞行单位不受影响。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
@@ -284,3 +296,20 @@ export const CONTAINMENT: Expansion = {
    */
   subRules: CONTAINMENT_SUB_RULES,
 };
+
+/*
+ * 「未进场的收容物」候选清单（2026-12-21 R4 / B 步）：螺旋路触发时用来随机挑一只"没进场的"。
+ * 清单 = 本包全部收容物：各模块的兵种 / 物品 / 地形 + 子条目（世界规则）；哪个「在场」由
+ * `spiral-road/release.ts` 查本局的表判定（单位表 / 物品表 / 地形表 / 已启用规则）。
+ * 探针（`hidden: true`）不算正式收容物，不进清单。
+ */
+setUnfieldedCandidateSource((_s) => {
+  const out: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string; name: string }> = [];
+  for (const m of CONTAINMENT_MODULES) {
+    for (const u of m.units ?? []) out.push({ kind: 'unit', id: u.id, name: u.name });
+    for (const t of m.terrainDefs ?? []) if (!t.hidden) out.push({ kind: 'terrain', id: t.id, name: t.name });
+    for (const it of m.items ?? []) if (!it.hidden) out.push({ kind: 'item', id: it.id, name: it.name });
+  }
+  for (const r of CONTAINMENT_SUB_RULES) if (!r.hidden) out.push({ kind: 'rule', id: r.id, name: r.name });
+  return out;
+});

@@ -1,0 +1,38 @@
+/**
+ * 第 8 只收容物「螺旋路」的常量与地形定义（2026-12-21 R4 / B 步）。
+ *
+ * 地形型收容物（没有兵种）：一只收容物 = 一块地形 + 一条异常效应。
+ * 数值**照平原**（cost 1 / def 0 / height 0 / vision 0）——除了异常效应以外没有任何不同。
+ */
+import type { TerrainDef } from '../../terrain-defs.ts';
+import { CONTAINMENT_ID } from '../constants.ts';
+
+/** 地形 id（就是 `Terrain` 字符串） */
+export const SPIRAL_ROAD = 'spiral-road';
+
+/** 异常效应：每在螺旋路上走满这么多格触发一次（各自计数，触发后清 0 重数） */
+export const SPIRAL_TRIGGER_STEPS = 10;
+
+/** custom 键：单位的高度修正（步数 × 方向） */
+export const SPIRAL_HEIGHT_KEY = 'spiral:height';
+/** custom 键：在螺旋路上累计走满了几格（到 10 触发、清 0） */
+export const SPIRAL_STEPS_KEY = 'spiral:steps';
+/** custom 键：上一次判的方向（+1 逆时针 / -1 顺时针 / 0 无）——跨中心那一步沿用它 */
+export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
+
+/** 螺旋路的地形定义：数值照平原；`owner` 用本包 id（`terrainTableFor` 按包并表）。 */
+export const SPIRAL_ROAD_DEF: TerrainDef = {
+  id: SPIRAL_ROAD,
+  name: '螺旋路',
+  cost: 1,
+  def: 0,
+  height: 0,
+  vision: 0,
+  char: 'S',
+  note: '数值与平原相同；逆时针走使高度上升、顺时针走使高度下降，每走满 10 格放出未进场的收容物。',
+  boards: ['earth'],
+  owner: CONTAINMENT_ID,
+  surface: true,
+  passage: 'ground',
+  color: '#5d6b5a',
+};

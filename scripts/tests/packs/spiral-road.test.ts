@@ -1,0 +1,184 @@
+// @ts-nocheck
+/**
+ * 第 8 只收容物「螺旋路」（R4 / B 步，2026-12-21）的规则用例。
+ *
+ * 只钉规则、不钉数值和文案：
+ *   · 开了收容包：螺旋路能站、能走，数值与平原一样；
+ *   · 逆时针走高度 +1 / 顺时针 −1（用 `unitHeightOf` 与高差效果验，不钉具体数）；
+ *   · 每走满 10 格触发 → 放出一只未进场的收容物 + 相邻随机一格变成螺旋路 + 计数清 0；
+ *   · 路径（含落脚格）出现非螺旋路 → 高度与计数清零；
+ *   · 飞行单位不受影响。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/packs/spiral-road.test.ts`
+ */
+import { test, assert, stats, fresh, place2 } from '../support.ts';
+import { applyAction, unitHeightOf, isAirborne, visionOf } from '../../../src/core/rules.ts';
+import { turnDirection, minSquareCenter, connectedSpiralRoad } from '../../../src/core/containment/spiral-road/geometry.ts';
+import {
+  SPIRAL_ROAD,
+  SPIRAL_ROAD_DEF,
+  SPIRAL_TRIGGER_STEPS,
+  SPIRAL_HEIGHT_KEY,
+  SPIRAL_STEPS_KEY,
+  spiralUnitStep,
+  spiralHeightDeltaOf,
+  unfieldedContainmentOf,
+} from '../../../src/core/containment/spiral-road/index.ts';
+import { abilityApi } from '../../../src/core/rules.ts';
+
+/** 一片 16×16 平地、城清光、单位清光（自己摆场景） */
+function flat() {
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  return s;
+}
+
+/** 在 (x,y) 放一格螺旋路 */
+function road(s, x, y) {
+  s.tiles[y * s.w + x].terrain = SPIRAL_ROAD;
+}
+
+/** 走一步（正交一格）：`applyAction` 是纯函数，返回新 state；调用方要拿 `r.state` 继续。 */
+function move1(s, u, tx, ty) {
+  s.current = u.owner;
+  const live = s.units.find((k) => k.id === u.id) ?? u;
+  live.moved = false;
+  live.acted = false;
+  live.moveSpent = 0;
+  return applyAction(s, { type: 'MOVE', unitId: u.id, x: tx, y: ty });
+}
+
+/** 摆一只地面单位（民兵） */
+function groundAt(s, owner, x, y) {
+  const u = place2(s, owner, 'militia', x, y);
+  s.current = owner;
+  return u;
+}
+
+export function run() {
+  console.log('\n收容 · 螺旋路（地形型收容物）');
+
+  test('几何：连续螺旋路 → 最小外接正方形中心；顺时针/逆时针按方位角变化（跨中心沿用上次方向）', () => {
+    // 3×3 一片螺旋路的中心在 (1.5, 1.5)（格子坐标 +0.5 的口径 → 取整片 3×3 的中心）
+    const cells = [];
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) cells.push({ x, y });
+    const c = minSquareCenter(cells);
+    assert.ok(c, '有中心');
+    // 绕中心：右(2,1)→上(1,0)→左(0,1)→下(1,2) 是屏幕逆时针
+    assert.equal(turnDirection({ x: 2, y: 1 }, { x: 1, y: 0 }, c, 0), 1, '右→上是逆时针');
+    assert.equal(turnDirection({ x: 1, y: 0 }, { x: 0, y: 1 }, c, 0), 1, '上→左是逆时针');
+    assert.equal(turnDirection({ x: 2, y: 1 }, { x: 1, y: 2 }, c, 0), -1, '右→下是顺时针');
+    // 跨中心（从一侧穿到对侧）：沿用上次方向
+    assert.equal(turnDirection({ x: 0, y: 1 }, { x: 2, y: 1 }, c, 1), 1, '跨中心：上次逆时针 → 仍逆时针');
+    assert.equal(turnDirection({ x: 2, y: 1 }, { x: 0, y: 1 }, c, -1), -1, '跨中心：上次顺时针 → 仍顺时针');
+    // 连续片只取与 start 相连的（孤立格不算同一片）
+    const region = connectedSpiralRoad([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 5, y: 5 }], { x: 0, y: 0 });
+    assert.equal(region.length, 2, '只连成一片的 2 格算同一片，孤立格不算');
+  });
+
+  test('开了收容包：螺旋路能站、能走，数值与平原一样', () => {
+    const s = flat();
+    road(s, 5, 5);
+    assert.equal(SPIRAL_ROAD_DEF.cost, 1, '步耗和平原一样');
+    assert.equal(SPIRAL_ROAD_DEF.def, 0, '防御和平原一样');
+    assert.equal(SPIRAL_ROAD_DEF.height, 0, '高度（地形）和平原一样');
+    assert.equal(api_canStand(s, 5, 5, 'militia'), true, '陆军能站上去');
+  });
+
+  test('逆时针走 1 格 → 高度 +1；顺时针走 1 格 → 高度 −1；真实 MOVE 也走同一条路', () => {
+    const s0 = flat();
+    // 3×3 一圈螺旋路：中心 = (5.5,5.5)（格心坐标）。单位在右边 (6,5)。
+    for (let y = 4; y <= 6; y++) for (let x = 4; x <= 6; x++) road(s0, x, y);
+    const u0 = groundAt(s0, 'A', 6, 5);
+    const h0 = unitHeightOf(s0, u0);
+    // 右(6,5) → 上(6,4)（正交一格）：绕中心从右转到上 = 逆时针（+1）
+    const r = move1(s0, u0, 6, 4);
+    assert.equal(r.ok, true, '这一步走得通');
+    const u1 = r.state.units.find((k) => k.id === u0.id);
+    assert.equal(unitHeightOf(r.state, u1), h0 + 1, '逆时针走 1 格：单位高度 +1');
+    // 上(6,4) → 右(6,5)：顺时针（−1），回到原值
+    const r2 = move1(r.state, u1, 6, 5);
+    assert.equal(r2.ok, true, '回得来');
+    const u2 = r2.state.units.find((k) => k.id === u0.id);
+    assert.equal(unitHeightOf(r2.state, u2), h0, '顺时针走 1 格：单位高度 −1（回到原值）');
+  });
+
+  test('spiralUnitStep：逆时针 +1、顺时针 −1、离开清零', () => {
+    const s = flat();
+    for (let y = 4; y <= 6; y++) for (let x = 4; x <= 6; x++) road(s, x, y);
+    const u = groundAt(s, 'A', 5, 5);
+    // (6,5)→(5,4)：右→上 = 屏幕逆时针（+1）
+    spiralUnitStep({ state: s, unit: u, fromX: 6, fromY: 5, toX: 5, toY: 4, api: abilityApi });
+    assert.equal(spiralHeightDeltaOf(u), 1, '逆时针（右→上）高度 +1');
+    assert.equal(u.custom[SPIRAL_STEPS_KEY], 1, '计数 +1');
+    // (5,4)→(6,5)：上→右 = 顺时针（−1）
+    spiralUnitStep({ state: s, unit: u, fromX: 5, fromY: 4, toX: 6, toY: 5, api: abilityApi });
+    assert.equal(spiralHeightDeltaOf(u), 0, '顺时针走一步高度 −1（回到 0）');
+    assert.equal(u.custom[SPIRAL_STEPS_KEY], 2, '计数 2');
+    // 离开螺旋路（落脚格不是螺旋路）→ 清零
+    s.tiles[3 * s.w + 5].terrain = 'plain'; // (5,3) 平地
+    spiralUnitStep({ state: s, unit: u, fromX: 5, fromY: 4, toX: 5, toY: 3, api: abilityApi });
+    assert.equal(spiralHeightDeltaOf(u), 0, '离开后高度修正清零');
+    assert.equal(u.custom[SPIRAL_STEPS_KEY], undefined, '离开后计数清零');
+  });
+
+  test('走满 10 格：相邻随机一格变成螺旋路 + 计数清 0 重新数（未满时不改）', () => {
+    const s = flat();
+    // 造一条 2 格宽的螺旋路带，从 (5,5) 起；左右来回踩凑满 10 步
+    for (let y = 0; y < 16; y++) { road(s, 5, y); road(s, 6, y); }
+    const u = groundAt(s, 'A', 5, 5);
+    const roadBefore = s.tiles.filter((t) => t.terrain === SPIRAL_ROAD).length;
+    let curX = 5;
+    // 先走 9 步：未满触发，路不该长出来
+    for (let i = 0; i < SPIRAL_TRIGGER_STEPS - 1; i += 1) {
+      const nx = curX === 5 ? 6 : 5;
+      spiralUnitStep({ state: s, unit: u, fromX: curX, fromY: 5, toX: nx, toY: 5, api: abilityApi });
+      curX = nx;
+    }
+    assert.equal(s.tiles.filter((t) => t.terrain === SPIRAL_ROAD).length, roadBefore, '没走满 10 格：不改相邻格');
+    assert.equal(u.custom[SPIRAL_STEPS_KEY], SPIRAL_TRIGGER_STEPS - 1, '第 9 步计数 9');
+    // 第 10 步：触发
+    const nx = curX === 5 ? 6 : 5;
+    spiralUnitStep({ state: s, unit: u, fromX: curX, fromY: 5, toX: nx, toY: 5, api: abilityApi });
+    assert.equal(u.custom[SPIRAL_STEPS_KEY], 0, '第 10 步触发后计数清 0 重新数');
+    assert.ok(
+      s.tiles.filter((t) => t.terrain === SPIRAL_ROAD).length > roadBefore,
+      '触发时相邻随机一格（只排除越界/已是螺旋路）被改成螺旋路',
+    );
+  });
+
+  test('飞行单位不受影响：在螺旋路上走不改高度、不计数', () => {
+    const s = flat();
+    for (let y = 0; y < 16; y++) { road(s, 4, y); road(s, 5, y); road(s, 6, y); road(s, 7, y); }
+    // 找一个飞行兵种（放一个「飞」到 s.unitTypes 里）；没有就跳过——用陆军加飞行标记不现实
+    const flyerId = Object.keys(s.unitTypes).find((id) => (s.unitTypes[id].layer === 'air' || s.unitTypes[id].flight === true));
+    if (!flyerId) return;
+    const f = place2(s, 'A', flyerId, 6, 5);
+    assert.equal(isAirborne(s, f), true, '确认它是飞行单位');
+    spiralUnitStep({ state: s, unit: f, fromX: 6, fromY: 5, toX: 7, toY: 5, api: abilityApi });
+    assert.equal(spiralHeightDeltaOf(f), 0, '飞行单位高度不变');
+    assert.equal(f.custom?.[SPIRAL_STEPS_KEY], undefined, '飞行单位不计数');
+  });
+
+  test('未进场检索：本局启用的收容物（在场）不算未进场；没启用的才算', () => {
+    const s = flat();
+    // 开了收容包：雕像（兵种）在场 → 不在未进场清单里；收容包没启用的世界规则？都在场的看实况
+    const un = unfieldedContainmentOf(s);
+    assert.equal(un.some((c) => c.id === 'statue' && c.kind === 'unit'), false, '雕像本局启用（在兵种表里）→ 不算未进场');
+    // 找一只本局没有进场的收容物：如果清单为空就说明"所有收容物都在场"（可能），只要不炸
+    assert.ok(Array.isArray(un), '未进场清单是数组');
+  });
+}
+
+function api_canStand(s, x, y, type) {
+  return abilityApi.canStandAt(s, 'earth', x, y, type);
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

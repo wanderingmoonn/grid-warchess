@@ -1,0 +1,141 @@
+/**
+ * 螺旋路 · 异常效应（2026-12-21 R4 / B 步）。
+ *
+ * 挂两个钩子：
+ *   · `unitHeightAdjust`：把 `custom['spiral:height']` 叠在脚下地形高度上（单位自身的高度）。
+ *   · `onUnitStep`：单位每走一格（`doMove` 的 `movePath` 逐格通知，`c.api` 是规则层的 AbilityApi）——
+ *       1. 飞行单位（空中层）**不受影响**：跳过，不改高度也不计数；
+ *       2. 这一步的落脚格（to）是螺旋路 → 算方向（最小外接正方形中心 + 方位角；
+ *          跨中心沿用上次方向）→ 逆 +1 / 顺 −1：高度修正 += 方向，计数 += 1；
+ *       3. 计数到 10 → 触发放出未进场收容物 + 相邻随机一格改螺旋路 → 计数清 0 重新数；
+ *       4. 这一步的落脚格**不是**螺旋路 → 高度修正、计数、上次方向一起清零（"中途离开"）。
+ *
+ * 状态都在 `unit.custom`：`spiral:height` / `spiral:steps` / `spiral:lastDir`。
+ */
+import type { GameState, Terrain, Unit } from '../../types.ts';
+import type { ExpansionHooks } from '../../expansions.ts';
+import { boardOf } from '../../board.ts';
+import { tileAtOn } from '../../query.ts';
+import { SPIRAL_HEIGHT_KEY, SPIRAL_LAST_DIR_KEY, SPIRAL_ROAD, SPIRAL_STEPS_KEY, SPIRAL_TRIGGER_STEPS } from './data.ts';
+import { connectedSpiralRoad, minSquareCenter, turnDirection } from './geometry.ts';
+import { releaseUnfieldedContainment } from './release.ts';
+
+type Custom = Record<string, unknown>;
+
+function numOf(u: Unit, key: string): number {
+  const v = (u.custom as Custom | undefined)?.[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+function setC(u: Unit, key: string, v: number): void {
+  u.custom = { ...((u.custom ?? {}) as Custom), [key]: v };
+}
+
+function delC(u: Unit, key: string): void {
+  if (!u.custom || !(key in (u.custom as Custom))) return;
+  const next = { ...(u.custom as Custom) };
+  delete next[key];
+  u.custom = next;
+}
+
+/** 这个单位此刻的高度修正（叠在脚下地形高度上）——给 `unitHeightAdjust` 与查询用 */
+export function spiralHeightDeltaOf(u: Unit): number {
+  return numOf(u, SPIRAL_HEIGHT_KEY);
+}
+
+/** 在地图上找 `at` 所在的那一片**连续**螺旋路（含自己）→ 最小外接正方形中心 */
+function centerAt(s: GameState, board: string, x: number, y: number): { cx: number; cy: number } | null {
+  const g = boardOf(s, board as never);
+  const all: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < g.tiles.length; i += 1) {
+    const t = g.tiles[i];
+    if (!t) continue;
+    if (t.terrain === SPIRAL_ROAD) all.push({ x: i % g.w, y: Math.floor(i / g.w) });
+  }
+  if (all.length === 0) return null;
+  const region = connectedSpiralRoad(all, { x, y });
+  if (region.length === 0) return null;
+  return minSquareCenter(region);
+}
+
+/** 把落脚格旁边**随机一格**改成螺旋路：只排除越界与已是螺旋路（城格/桥照改）；返回可改的格数 */
+function expandAdjacent(
+  s: GameState,
+  board: string,
+  x: number,
+  y: number,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+): number {
+  const g = boardOf(s, board as never);
+  const cand: Array<{ x: number; y: number }> = [];
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+    const t = g.tiles[ny * g.w + nx];
+    if (!t) continue;
+    if (t.terrain === SPIRAL_ROAD) continue;
+    cand.push({ x: nx, y: ny });
+  }
+  if (cand.length === 0) return 0;
+  const pick = cand[hashPick(s, (x * 131 + y) ^ (cand.length << 8), cand.length)]!;
+  const tile = g.tiles[pick.y * g.w + pick.x];
+  if (tile) tile.terrain = SPIRAL_ROAD as Terrain;
+  return cand.length;
+}
+
+/** 单位的 `onUnitStep` 结算（单独拆出来，便于测试直接调） */
+export function spiralUnitStep(c: {
+  state: GameState;
+  unit: Unit;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean) => void };
+}): void {
+  const { state: s, unit } = c;
+  // 飞行单位不受影响（不改高度、不计数）
+  if (c.api.isAirborne(s, unit)) return;
+  const board = (unit.board ?? 'earth') as string;
+  const toTile = tileAtOn(s, board, c.toX, c.toY);
+  if (!toTile) return;
+  const onRoad = toTile.terrain === SPIRAL_ROAD;
+
+  if (!onRoad) {
+    // 中途离开（路径上出现非螺旋路，包括落脚格）→ 高度异常 + 计数 + 上次方向 一起清零
+    delC(unit, SPIRAL_HEIGHT_KEY);
+    delC(unit, SPIRAL_STEPS_KEY);
+    delC(unit, SPIRAL_LAST_DIR_KEY);
+    return;
+  }
+
+  // 在这一格螺旋路上：算方向 → 改高度与计数
+  const center = centerAt(s, board, c.toX, c.toY);
+  const lastDir = numOf(unit, SPIRAL_LAST_DIR_KEY);
+  const dir = center ? turnDirection({ x: c.fromX, y: c.fromY }, { x: c.toX, y: c.toY }, center, lastDir) : 0;
+  if (dir !== 0) setC(unit, SPIRAL_LAST_DIR_KEY, dir);
+  const h = numOf(unit, SPIRAL_HEIGHT_KEY) + dir;
+  const steps = numOf(unit, SPIRAL_STEPS_KEY) + 1;
+
+  if (steps >= SPIRAL_TRIGGER_STEPS) {
+    // 触发：放出一只未进场的收容物 + 旁边随机一格改螺旋路 + 计数清 0 重新数
+    setC(unit, SPIRAL_HEIGHT_KEY, h);
+    setC(unit, SPIRAL_STEPS_KEY, 0);
+    const at = { board, x: c.toX, y: c.toY };
+    const released = releaseUnfieldedContainment(s, c.api, at, unit.owner);
+    if (released) {
+      c.api.pushLog(s, unit.owner, `螺旋路的异常效应触发了：${released} 被卷进了这个世界`);
+    }
+    expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick);
+    return;
+  }
+
+  setC(unit, SPIRAL_HEIGHT_KEY, h);
+  setC(unit, SPIRAL_STEPS_KEY, steps);
+}
+
+export const SPIRAL_ROAD_HOOKS: ExpansionHooks = {
+  unitHeightAdjust: ({ unit }) => spiralHeightDeltaOf(unit),
+  onUnitStep: (c) => spiralUnitStep(c),
+};

@@ -26,6 +26,8 @@ const VOID_HOOKS = new Set<string>([
   'onDealDamage',
   'onMatchStart',
   'onUnitBuilt',
+  /* 2026-12-21 R4 / B 步：单位每走一格（螺旋路等）——按模块顺序逐个调 */
+  'onUnitStep',
 ]);
 
 /** 返回布尔（AND）的钩子名 */
@@ -48,6 +50,8 @@ const VALUE_FIELD: Record<string, string> = {
   modifyStepCost: 'cost',
   modifyRangeAgainst: 'range',
   modifyTrueDamage: 'damage',
+  /* 2026-12-21 R4 / B 步：单位高度修正（入参 base → 返回值）——多个收容物挂时串起来 */
+  unitHeightAdjust: 'base',
   /*
    * 2026-12-19：absorbDamage 是「返回吸收了多少点」的钩子（`hurtUnit` 里
    * `toHp = max(0, toHp - absorbed)`）。蜡像的锁血（ward.ts）与瘦长鬼影的锁血都在它上面；

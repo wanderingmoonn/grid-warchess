@@ -281,13 +281,18 @@ export function stepCostAdjust(
   from: Terrain | null,
   to: Terrain,
   cost: number,
+  /**
+   * 单位高度修正（2026-12-21 R4 / B 步，可选，缺省 0）：单位自身的高度异常。
+   * 把出发高度换成 `地形高度(from) + 修正` 再算爬坡——单位被抬高了，"往高处走"的落差就变小。
+   */
+  unitHeightDelta = 0,
 ): number {
   // 丘陵：把地形表里那 1 点"陡"退回去，陡不陡交给下面的爬坡算。
   // 只在丘陵上退，台地（2）与森林（2）照旧——它们贵在别的理由上。
   const base = to === 'hill' ? Math.max(1, cost - HILL_TERRAIN_CREDIT) : cost;
   if (!from) return base;
 
-  const dh = terrainHeightOf(to) - terrainHeightOf(from);
+  const dh = terrainHeightOf(to) - (terrainHeightOf(from) + unitHeightDelta);
   if (!(dh > 0)) return base;
 
   const out = base + Math.min(CLIMB_CAP, dh) * CLIMB_COST;
@@ -313,10 +318,13 @@ export function rangeHeightAdjust(
   targetTerrain: Terrain | null,
   range: number,
   baseRange: number,
+  /** 射手 / 目标的高度修正（2026-12-21 R4 / B 步，可选，缺省 0） */
+  hereHeightDelta = 0,
+  targetHeightDelta = 0,
 ): number {
   if (baseRange <= 1) return range;
   if (!here || !targetTerrain) return range;
-  const dh = terrainHeightOf(here) - terrainHeightOf(targetTerrain);
+  const dh = terrainHeightOf(here) + hereHeightDelta - (terrainHeightOf(targetTerrain) + targetHeightDelta);
   if (!Number.isFinite(dh)) return range;
   if (dh >= RANGE_HEIGHT_BAND) return range + 1;
   if (dh <= -RANGE_HEIGHT_BAND) return Math.max(1, range - 1);
