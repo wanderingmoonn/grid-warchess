@@ -228,7 +228,7 @@ import {
 import { godBarHtml, godFieldHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
-import { syncBgmForState } from './ui/bgm.ts';
+import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
@@ -1747,7 +1747,8 @@ function focusNextIdleUnit(): void {
 }
 
 function render(): void {
-  syncBgmForState(state, me());
+  if (document.querySelector('.title-screen')) syncBgmTitle();
+  else syncBgmForState(state, me());
   syncIdleUnitBadge();
   if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
     boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
@@ -6692,6 +6693,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       closeTitle = null;
       syncMatchGuide();
       setBoardCanvasPaused(boardEl, false);
+      syncBgmForState(state, me());
     },
     // 「继续上一局」只认真打过的一局，见 hasRealSave 的注释
     hasSave: hasRealSave || saved !== null,
