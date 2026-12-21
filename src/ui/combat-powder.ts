@@ -1,0 +1,78 @@
+// 火器时代沿用各时代的动作时钟。坐标取自原画，双排武器由后排先开火。
+import { close, hinge, ranged, type JointMove, type JointPose, type LimbPose } from './combat-joints.ts';
+
+export const powderMoves: JointMove[] = [
+  close('halberdier', 20, 1.18, 1.08),
+  close('hussar', 17, 0.98, 1.04),
+  close('gp_cuirassier', 20, 1.13, 1.08),
+  close('planter', 17, 1.07, 0.96, 0.19),
+  close('engineer', 12, 1.2, 1.06, 0.21),
+  close('gp_sapper', 16, 1.34, 1.1),
+  close('combat-engineer', 19, 1.25, 1.02),
+  close('gp_quartermaster', 14, 1.06, 1, 0.2),
+  ranged('musketeer', 'round', [8.56, -16.19], 0.95, 0.34, [15.8, -10.9]),
+  ranged('gp_lineinfantry', 'round', [8.19, -17.5], 0.84, 0.32, [15.35, -12.91]),
+  ranged('gp_sharpshooter', 'round', [6.35, -15.85], 1.15, 0.29, [13.39, -12.52]),
+  ranged('gp_dragoon', 'round', [15.6, -17.6], 0.91, 0.32),
+  ranged('gp_grenadier', 'grenade', [13.4, -14.8], 1.06, 0.76),
+  ranged('mortar', 'shell', [7.6, -7], 1.09, 1.05),
+  ranged('gp_culverin', 'ball', [18.5, -15.7], 1.03, 0.58),
+  ranged('gp_rocket', 'rocket', [12.6, -24.4], 0.92, 0.91, [16.2, -21.6]),
+  ranged('gunboat', 'ball', [13.4, -7.2], 0.83, 0.53),
+  ranged('gp_shipofline', 'ball', [8.2, -9.4], 0.95, 0.56, [4.8, -6.4]),
+  ranged('battery', 'ball', [11.4, -13.6], 0.86, 0.53, [7.8, -10.8]),
+  ranged('gp_bastion', 'ball', [11.2, -14.6], 0.94, 0.56),
+  ranged('camp3', 'ball', [12.6, -3.4], 0.76, 0.39),
+  ranged('factory', 'stone', [6.9, -5.2], 0.71, 0.44),
+];
+
+// 枪托抵肩、准星抬起、击发退肩，随后压下枪口装填。骑兵坐姿的支点略高。
+export function shoulder(ctx: CanvasRenderingContext2D, j: LimbPose, y: number) {
+  hinge(
+    ctx,
+    0,
+    y,
+    0.24 * j.load - 0.11 * j.pull - 0.105 * j.kick + 0.36 * j.follow,
+    0.62 * j.pull - 1.12 * j.kick - 0.75 * j.follow,
+    -0.65 * j.pull + 1.3 * j.follow,
+  );
+}
+
+// 架炮时从炮耳转动，开火后只沿炮膛轴向后坐。城防工事只转动炮位。
+export function pivotGun(
+  ctx: CanvasRenderingContext2D,
+  j: LimbPose,
+  x: number,
+  y: number,
+  tilt: number,
+  recoil: number,
+  side = 1,
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(side, 1);
+  ctx.rotate(tilt * j.pull);
+  ctx.translate(-x - recoil * j.kick, -y + recoil * j.kick * 0.22);
+}
+
+export function vessel(ctx: CanvasRenderingContext2D, p: JointPose) {
+  const shock = p.back.kick + p.front.kick;
+  hinge(ctx, 0, -3, 0.034 * p.swing + 0.06 * shock, -0.84 * shock, 0.48 * p.swing);
+}
+
+// 马的远后、远前、近后、近前腿分别绕髋/肩摆动。斜对角同拍，腾空时屈腿收蹄。
+export function horseLeg(ctx: CanvasRenderingContext2D, p: JointPose, index: number) {
+  const front = index % 2 === 1;
+  const near = index >= 2;
+  const a = 2 * Math.PI * p.stride + (front === near ? 0 : Math.PI);
+  const lift = Math.max(0, Math.sin(a)) * p.pulse;
+  const hip = front ? 5.5 : -6;
+  ctx.save();
+  ctx.translate(hip, -6);
+  ctx.rotate(0.56 * Math.cos(a) * p.pulse + (front ? 0.28 : -0.29) * lift);
+  ctx.scale(1, 1 - 0.29 * lift);
+  ctx.translate(-hip, 6);
+}
+export function mount(ctx: CanvasRenderingContext2D, p: JointPose) {
+  hinge(ctx, 0, -8, 0.036 * p.swing - 0.05 * p.front.kick, 0, -0.68 * p.swing * p.swing);
+}

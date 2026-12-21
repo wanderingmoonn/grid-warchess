@@ -8,7 +8,7 @@
  */
 
 import { unitInsignia, type UnitRole } from './unit-insignia.ts';
-import { titleMatchPreview, type TitleMatchPreview } from './title-match-preview.ts';
+import type { TitleMatchPreview } from './title-match-preview.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import { EARTH } from '../core/board.ts';
 import { playerView, viewOnBoard } from '../core/fog.ts';
@@ -16,7 +16,8 @@ import { earthTiles } from '../core/query.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
 import { loadTerrainRelief } from './terrain-relief.ts';
-import { getBgmVolume, setBgmVolume } from './bgm.ts';
+import { getBgmVolume, setBgmVolume, subscribeBgm, syncBgmTitle } from './bgm.ts';
+import { openMusicBox } from './music-box.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -128,16 +129,21 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const doc = host.ownerDocument;
   const layer = doc.createElement('div');
   layer.className = 'title-screen';
-  const preview = opts.hasSave && opts.preview ? titleMatchPreview(opts.preview) : '';
   const bgmOn = getBgmVolume() > 0.001;
+  const resumeTurn = opts.hasSave && opts.preview ? opts.preview.view.state.turn : 0;
+  const resumeAria = resumeTurn > 0 ? `继续上一局 · 第 ${resumeTurn} 回合` : '继续上一局';
 
   layer.innerHTML = `
     <div class="title-world" aria-hidden="true">
-      ${preview ? '' : titleSandtable()}
+      ${titleSandtable()}
     </div>
     <div class="title-scrim" aria-hidden="true"></div>
 
     <div class="title-corner-top">
+      <button type="button" class="title-bgm-toggle" data-title-jukebox title="打开原声音乐盒">
+        <span aria-hidden="true">♪</span>
+        <span>原声集</span>
+      </button>
       <button type="button" class="title-bgm-toggle" data-title-bgm title="切换背景音乐">
         <span class="title-bgm-dot ${bgmOn ? 'on' : ''}" aria-hidden="true"></span>
         <span data-title-bgm-label>${bgmOn ? '配乐' : '静音'}</span>
@@ -154,12 +160,13 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
         <nav class="title-actions" aria-label="主菜单">
           ${(() => {
+            const cont = `<button type="button" class="title-btn title-resume" data-title="continue" aria-label="${resumeAria}" ${opts.hasSave ? '' : 'disabled hidden'}><span>继续上一局</span>${resumeTurn > 0 ? `<em class="title-resume-meta">第 ${resumeTurn} 回合</em>` : ''}${uiIcon('chevron')}</button>`;
             const tut = `<button class="title-btn" data-title="tutorial"><span>新手教程</span>${uiIcon('chevron')}</button>`;
             const neu = `<button class="title-btn" data-title="new"><span>开始对局</span>${uiIcon('chevron')}</button>`;
-            const cont = `<button type="button" class="title-btn title-resume-fallback" ${opts.hasSave ? '' : 'disabled'}><span>继续上一局</span>${uiIcon('chevron')}</button>`;
-            return opts.firstVisit
-              ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu + cont
-              : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut + cont;
+            const mainPair = opts.firstVisit
+              ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu
+              : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut;
+            return mainPair + cont;
           })()}
           <button class="title-btn title-expedition" data-title="rogue">
             <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>远征搜掠</span>${uiIcon('chevron')}
@@ -185,8 +192,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
           </details>
         </div>
       </div>
-
-      ${preview ? `<div class="title-resume-dock">${preview}</div>` : ''}
     </div>
 
     <footer class="title-foot">
@@ -198,11 +203,22 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const latest = layer.querySelector('.title-latest');
   if (latest) latest.textContent = opts.latest ?? '';
 
-  // 配乐一键开关
+  // 原声音乐盒入口 + 配乐一键开关
+  const jukeboxBtn = layer.querySelector<HTMLButtonElement>('[data-title-jukebox]');
+  jukeboxBtn?.addEventListener('click', () => {
+    openMusicBox();
+  });
+
   const bgmBtn = layer.querySelector<HTMLButtonElement>('[data-title-bgm]');
   const bgmLabelEl = layer.querySelector<HTMLElement>('[data-title-bgm-label]');
   const bgmDot = layer.querySelector<HTMLElement>('.title-bgm-dot');
   let lastNonZeroBgm = getBgmVolume() > 0.001 ? getBgmVolume() : 0.45;
+  const syncTitleBgmBtn = (): void => {
+    const nowOn = getBgmVolume() > 0.001;
+    if (bgmLabelEl) bgmLabelEl.textContent = nowOn ? '配乐' : '静音';
+    bgmDot?.classList.toggle('on', nowOn);
+  };
+  const unsubBgm = subscribeBgm(syncTitleBgmBtn);
   bgmBtn?.addEventListener('click', () => {
     const cur = getBgmVolume();
     if (cur > 0.001) {
@@ -211,21 +227,10 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     } else {
       setBgmVolume(lastNonZeroBgm);
     }
-    const nowOn = getBgmVolume() > 0.001;
-    if (bgmLabelEl) bgmLabelEl.textContent = nowOn ? '配乐' : '静音';
-    bgmDot?.classList.toggle('on', nowOn);
+    syncTitleBgmBtn();
   });
 
   const win = doc.defaultView ?? window;
-  const resumeCard = layer.querySelector<HTMLButtonElement>('.title-resume');
-  const resumeFallback = layer.querySelector<HTMLButtonElement>('.title-resume-fallback')!;
-  if (resumeCard) {
-    resumeCard.hidden = false;
-    resumeCard.dataset.title = 'continue';
-  }
-  resumeFallback.hidden = !opts.hasSave || !!resumeCard;
-  if (resumeCard) delete resumeFallback.dataset.title;
-  else resumeFallback.dataset.title = 'continue';
 
   // 真机浏览器：渲染全屏 3D 斜俯视实时沙盘背景（有存档则实景呈现当前战局，无存档则展示 14×14 跨时代大战场）
   let dioramaCanvas: HTMLCanvasElement | null = null;
@@ -260,13 +265,14 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const close = (): void => {
     if (closed) return;
     closed = true;
+    unsubBgm();
     if (dioramaCanvas) dioramaCanvas.hidden = true;
     layer.remove();
     win.removeEventListener('keydown', onKey);
     opts.onClose?.();
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && opts.hasSave) close();
+    if (e.key === 'Escape' && opts.hasSave && !doc.querySelector('.mbox-mask')) close();
   };
   win.addEventListener('keydown', onKey);
 
@@ -321,6 +327,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   });
 
   host.appendChild(layer);
+  syncBgmTitle();
   layer.querySelector<HTMLButtonElement>('.title-btn.primary')?.focus();
   return close;
 }

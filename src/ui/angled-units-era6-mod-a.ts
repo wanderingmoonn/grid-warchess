@@ -527,7 +527,17 @@ export function paintCntMlrs(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
 
   // 液压举升转盘底座
   e6Poly(ctx, [[-9.6, -3.6], [-8.8, -7.4], [0.8, -8.2], [1.6, -4.4]], m.gunMid, m.edge, 0.6);
-  e6Seg(ctx, -1.2, -7.2, 1.4, -13.6, m.steelLit, 1.3);
+  const { turn = 0, kick = 0, fired = 0 } = opts.pose ?? {};
+  if (opts.pose) {
+    const c = Math.cos(turn), s = Math.sin(turn);
+    e6Seg(ctx, -1.2, -7.2, -8 + 9.4 * c + 5.6 * s, -8 + 9.4 * s - 5.6 * c, m.steelLit, 1.3);
+    ctx.save();
+    ctx.translate(-8, -8);
+    ctx.rotate(turn);
+    ctx.translate(8 - 0.45 * kick, 8 + 0.45 * kick);
+  } else {
+    e6Seg(ctx, -1.2, -7.2, 1.4, -13.6, m.steelLit, 1.3);
+  }
 
   // 标志性「倾斜 38° 大型模块化箱式多管火箭发射箱（MLRS Pod）」（1× 瞬间认出远程火箭炮！）
   // 发射箱顶面
@@ -546,11 +556,13 @@ export function paintCntMlrs(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
       const ry = -22.6 + col * 0.42 + row * 2.3;
       ctx.beginPath();
       ctx.arc(rx, ry, 0.68, 0, Math.PI * 2);
-      ctx.fillStyle = row === 0 ? m.redTip : m.amber;
+      const empty = col === 1 && fired > row;
+      ctx.fillStyle = empty ? m.gunMid : row === 0 ? m.redTip : m.amber;
       ctx.fill();
     }
   }
 
+  if (opts.pose) ctx.restore();
   // 近侧四枚 8×8 重型越野胎
   for (let i = 0; i < 4; i++) {
     const t = i / 3;

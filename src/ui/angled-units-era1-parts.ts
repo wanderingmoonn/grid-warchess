@@ -47,6 +47,7 @@
  * 将来如果原版要改，两边一起改；在那之前，两边各自独立、互不影响。
  */
 
+import { hand, hinge, type JointPose } from './combat-joints.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import {
   drawGroundShadow,
@@ -502,6 +503,7 @@ function bow(
   hx: number, hy: number,
   drawX: number, drawY: number,
   scale = 1,
+  empty = false,
 ): void {
   const s = scale;
   const bowTopX = hx - 0.8 * s;
@@ -532,6 +534,7 @@ function bow(
   }
 
   // 搭在弦上的箭
+  if (empty) return;
   strokeSeg(ctx, drawX, drawY, hx + 1.4 * s, hy - 0.2, m.woodMid, 0.8);
   poly(ctx, [[hx + 1.4 * s, hy - 0.2], [hx + 2.6 * s, hy - 0.9], [hx + 2.4 * s, hy + 0.5]], m.bronzeMid, m.edge, 0.35);
 }
@@ -681,7 +684,7 @@ export function bronzeParts(m: ReturnType<typeof bronzeMat>) {
     spearTip: (ctx: CanvasRenderingContext2D, tx: number, ty: number, dx: number, dy: number, len = 4.4) => spearTip(ctx, m, tx, ty, dx, dy, len),
     sword: (ctx: CanvasRenderingContext2D, hx: number, hy: number, angle = -1.15, len = 11) => sword(ctx, m, hx, hy, angle, len),
     axe: (ctx: CanvasRenderingContext2D, hx: number, hy: number, angle = -1.4, len = 13) => axe(ctx, m, hx, hy, angle, len),
-    bow: (ctx: CanvasRenderingContext2D, hx: number, hy: number, drawX: number, drawY: number, scale = 1) => bow(ctx, m, hx, hy, drawX, drawY, scale),
+    bow: (ctx: CanvasRenderingContext2D, hx: number, hy: number, drawX: number, drawY: number, scale = 1, empty = false) => bow(ctx, m, hx, hy, drawX, drawY, scale, empty),
     quiver: (ctx: CanvasRenderingContext2D, lean = 0.3, scale = 1) => quiver(ctx, m, lean, scale),
     shield: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, cx: number, cy: number, r: number, shape: BronzeShieldShape = 'round', crest: 'bar' | 'patch' | 'chevron' = 'bar') => drawBronzeShield(ctx, pal, m, cx, cy, r, shape, crest),
     armor: (ctx: CanvasRenderingContext2D, kind: 'greaves' | 'bracer' | 'pauldron', x: number, y: number, w = 2.4) => drawBronzeArmor(ctx, m, kind, x, y, w),
@@ -838,6 +841,8 @@ export interface BronzeHorseOpts {
   shadeBoost?: number;
   /** 灰化（"本回合已行动"）：换一套低饱和毛色 */
   dim?: boolean;
+  motion?: JointPose;
+  offset?: number;
 }
 
 /**
@@ -864,12 +869,39 @@ function horse(
 
   const legSpread = gait === 'gallop' ? 2.4 : gait === 'trot' ? 1.2 : 0.3;
 
+  // 四个落蹄相位分开。两匹挽马略微错步，侧视时可以辨认各自的前后腿。
+  const run = o.motion;
+  function leg(front: boolean, near: boolean) {
+    if (!run) return;
+    const phase = run.stride + (o.offset ?? 0) - (front ? 0.41 : 0) - (near ? 0.17 : 0);
+    const u = phase - Math.floor(phase);
+    const swing = Math.max(0, (u - 0.24) / 0.76);
+    const lift = 3.6 * Math.sin(Math.PI * swing) * run.pulse;
+    const hip = (front ? 4.2 : -6.4) + (near ? 1.35 : 0);
+    const rest = front ? (near ? 6.2 : 9.1) : (near ? -3.2 : -9.8);
+    const sweep = u < 0.24 ? 4.2 - u * 30 : -3 - 2.1 * Math.sin(swing * 2 * Math.PI) + swing * 7.2;
+    const x = rest + (hip + sweep - rest) * run.pulse;
+    const y = (near ? 0.75 : -0.35) - lift;
+    const k = (x + hip) / 2 + (front ? 1 : -1) * (0.8 + 0.7 * lift);
+    for (const edge of [true, false]) {
+      const color = edge ? m.edge : near ? h.lit : h.shade;
+      strokeSeg(ctx, hip, -7.2, k, -3.4 - lift / 2, color, edge ? 2.8 : 1.9);
+      strokeSeg(ctx, k, -3.4 - lift / 2, x, y, color, edge ? 2.2 : 1.3);
+    }
+    strokeSeg(ctx, x - 0.5, y, x + 0.5, y, h.mane, 1.4);
+  }
   // ---- 远侧两条腿（先画，颜色压暗） ----
-  poly(ctx, [[-7.4, -7.0], [-5.4, -7.0], [-6.8 - legSpread, -1.0], [-8.2 - legSpread, -1.2]], h.shade, m.edge, 0.5);
-  poly(ctx, [[-8.2 - legSpread, -1.2], [-6.8 - legSpread, -1.0], [-6.7 - legSpread, 0.5], [-8.3 - legSpread, 0.5]], h.mane);
-  poly(ctx, [[3.2, -7.2], [5.2, -7.2], [7.4 + legSpread, -1.4], [5.9 + legSpread, -0.6]], h.shade, m.edge, 0.5);
-  poly(ctx, [[5.9 + legSpread, -1.0], [7.5 + legSpread, -1.6], [7.7 + legSpread, -0.2], [6.0 + legSpread, 0.2]], h.mane);
+  if (run && run.pulse > 0.04) {
+    leg(false, false);
+    leg(true, false);
+  } else {
+    poly(ctx, [[-7.4, -7.0], [-5.4, -7.0], [-6.8 - legSpread, -1.0], [-8.2 - legSpread, -1.2]], h.shade, m.edge, 0.5);
+    poly(ctx, [[-8.2 - legSpread, -1.2], [-6.8 - legSpread, -1.0], [-6.7 - legSpread, 0.5], [-8.3 - legSpread, 0.5]], h.mane);
+    poly(ctx, [[3.2, -7.2], [5.2, -7.2], [7.4 + legSpread, -1.4], [5.9 + legSpread, -0.6]], h.shade, m.edge, 0.5);
+    poly(ctx, [[5.9 + legSpread, -1.0], [7.5 + legSpread, -1.6], [7.7 + legSpread, -0.2], [6.0 + legSpread, 0.2]], h.mane);
+  }
 
+  if (run) hinge(ctx, 0, -10, 0.055 * run.swing, 0, 0.7 * run.swing);
   // ---- 尾巴（从臀部后方甩出） ----
   poly(ctx, [
     [-8.6, -12.4], [-11.8, -10.6], [-12.6, -7.0], [-11.0, -6.2], [-10.2, -9.0], [-8.4, -10.4],
@@ -895,12 +927,19 @@ function horse(
     strokeSeg(ctx, 0.4, -11.4, 0.2, -6.6, m.leatherDark, 0.85);
   }
 
+  if (run) ctx.restore();
   // ---- 近侧两条腿（受光） ----
-  poly(ctx, [[-6.0, -6.6], [-3.8, -6.6], [-4.4 + legSpread, 0.6], [-6.4 + legSpread, 0.6]], h.lit, m.edge, 0.55);
-  poly(ctx, [[-6.4 + legSpread, 0.2], [-4.4 + legSpread, 0.2], [-4.3 + legSpread, 1.4], [-6.5 + legSpread, 1.4]], h.mane);
-  poly(ctx, [[4.0, -6.8], [6.2, -7.0], [8.6 - legSpread, -2.8], [7.0 - legSpread, -1.6], [5.6 - legSpread, 0.4], [4.3 - legSpread, 0.2], [5.6 - legSpread, -3.2]], h.lit, m.edge, 0.55);
-  poly(ctx, [[5.4 - legSpread, 0.0], [7.4 - legSpread, -0.4], [7.6 - legSpread, 0.9], [5.5 - legSpread, 1.2]], h.mane);
+  if (run && run.pulse > 0.04) {
+    leg(false, true);
+    leg(true, true);
+  } else {
+    poly(ctx, [[-6.0, -6.6], [-3.8, -6.6], [-4.4 + legSpread, 0.6], [-6.4 + legSpread, 0.6]], h.lit, m.edge, 0.55);
+    poly(ctx, [[-6.4 + legSpread, 0.2], [-4.4 + legSpread, 0.2], [-4.3 + legSpread, 1.4], [-6.5 + legSpread, 1.4]], h.mane);
+    poly(ctx, [[4.0, -6.8], [6.2, -7.0], [8.6 - legSpread, -2.8], [7.0 - legSpread, -1.6], [5.6 - legSpread, 0.4], [4.3 - legSpread, 0.2], [5.6 - legSpread, -3.2]], h.lit, m.edge, 0.55);
+    poly(ctx, [[5.4 - legSpread, 0.0], [7.4 - legSpread, -0.4], [7.6 - legSpread, 0.9], [5.5 - legSpread, 1.2]], h.mane);
+  }
 
+  if (run) hinge(ctx, 6, -12, 0.2 * run.front.strike + 0.1 * run.swing, 0, 0);
   // ---- 脖子与头（马颈前倾，头朝右下） ----
   poly(ctx, [[3.4, -13.0], [6.6, -19.2], [10.0, -18.4], [8.6, -11.8]], h.lit, m.edge, 0.6);
   // 鬃毛（沿颈背一道深色）
@@ -920,6 +959,7 @@ function horse(
   // ---- 挽具 / 缰绳 ----
   const harness = o.harness ?? m.leatherDark;
   strokeSeg(ctx, 8.6, -16.2, 11.2, -15.4, harness, 0.7);
+  if (run) ctx.restore();
   if (!o.saddle) {
     // 拉车的胸带与背带
     strokeSeg(ctx, 5.8, -12.4, 6.6, -8.4, harness, 1.0);
@@ -1131,11 +1171,12 @@ export function bronzeWheel(
   r = 7.4,
   perspective = 0.58,
   dim = false,
+  turn = 0,
 ): void {
   const rx = r * perspective;
   // 轮辐（6 根，从轮心放射）
   for (let i = 0; i < 6; i++) {
-    const a = (i * Math.PI) / 3 + Math.PI / 12;
+    const a = (i * Math.PI) / 3 + Math.PI / 12 + turn;
     strokeSeg(
       ctx,
       cx + Math.cos(a) * rx * 0.18, cy + Math.sin(a) * r * 0.18,
@@ -1297,6 +1338,7 @@ export function paintBronzeChariot(
    *   ③ 近侧马压在前面，车身盖住两匹马之间的接缝。
    */
 
+  const j = opts.pose?.joints?.front;
   // 整体投影（车 + 马）
   ctx.fillStyle = 'rgba(28, 23, 17, 0.30)';
   ctx.beginPath();
@@ -1304,10 +1346,10 @@ export function paintBronzeChariot(
   ctx.fill();
 
   // ---- 1. 远侧马（小一圈、偏左上、毛色压暗） ----
-  bronzeHorse(ctx, m, pal, 7.0, -5.0, { coat: 'bay', gait: 'gallop', scale: 0.80, shadeBoost: 0.5, dim: opts.dim === true });
+  bronzeHorse(ctx, m, pal, 7.0, -5.0, { motion: opts.pose?.joints, offset: 0.12, coat: 'bay', gait: 'gallop', scale: 0.80, shadeBoost: 0.5, dim: opts.dim === true });
 
   // ---- 2. 近侧马（完整大小，脚落地） ----
-  bronzeHorse(ctx, m, pal, 12.8, 0.4, { coat: 'chestnut', gait: 'gallop', scale: 1.00, dim: opts.dim === true });
+  bronzeHorse(ctx, m, pal, 12.8, 0.4, { motion: opts.pose?.joints, offset: 0, coat: 'chestnut', gait: 'gallop', scale: 1.00, dim: opts.dim === true });
 
   // ---- 3. 车辕（两根木杆从车厢伸到马轭，压在马的肩前） ----
   bronzeDraftPole(ctx, m, -1.0, -11.4, 17.6, -12.6, 1.3);
@@ -1318,7 +1360,7 @@ export function paintBronzeChariot(
 
   // ---- 5. 车轮（**画在车厢之后**，压在车身下沿；半径要小于车厢底到地面的距离，
   //         否则会从车厢两侧鼓出来，看起来像"车轮比车还大"） ----
-  bronzeWheel(ctx, m, -6.0, -5.2, 5.4, 0.56, opts.dim === true);
+  bronzeWheel(ctx, m, -6.0, -5.2, 5.4, 0.56, opts.dim === true, (opts.pose?.joints?.travel ?? 0) / 5);
 
   // ---- 6. 车上的人 ----
   /*
@@ -1345,11 +1387,13 @@ export function paintBronzeChariot(
     ctx.translate(-1.4, BODY_Y);
     ctx.scale(0.84, 0.84);
     p.legs(ctx, 0.5);
+    if (j) hinge(ctx, 0, -12, j.lean + (opts.pose?.joints?.swing ?? 0) * 0.1, 0, 0);
     p.torso(ctx, pal, { lean: 0.26, shoulder: -0.2 });
     p.head(ctx, pal, { lean: 0.26, wear: 'headband', y: -17.2 });
     p.armTo(ctx, 2.2, -14.0, 6.4, -13.6);
     p.grip(ctx, 6.4, -13.6, 0.8, 0.05);
     p.armTo(ctx, -2.2, -14.4, -1.4, -11.6, true);
+    if (j) ctx.restore();
     ctx.restore();
 
     if (crew === 'driver-warrior') {
@@ -1358,11 +1402,15 @@ export function paintBronzeChariot(
       ctx.translate(-7.0, BODY_Y + 0.4);
       ctx.scale(0.80, 0.80);
       p.legs(ctx, 0.6);
+      if (j) hinge(ctx, 0, -12, j.lean, 0, 0);
       p.torso(ctx, pal, { lean: 0.12, shoulder: 0.3 });
       p.head(ctx, pal, { lean: 0.12, wear: 'cap', y: -17.4 });
+      if (j) hand(ctx, j, 3.8, -14.6, 1.47, 0.22, 4);
       p.armTo(ctx, 2.3, -14.2, 3.8, -14.6);
       p.spear(ctx, 2.2, -7.0, 4.2, -24.8, 1.05, 3.4, 0.45);
+      if (j) ctx.restore();
       p.armTo(ctx, -2.3, -14.4, -1.6, -11.8, true);
+      if (j) ctx.restore();
       ctx.restore();
     }
 
@@ -1381,7 +1429,9 @@ export function paintBronzeChariot(
 
   // ---- 7. 旗 ----
   if (config.standard) {
+    if (j) hinge(ctx, -9.4, -11.4, -0.34 * j.strike + 0.17 * (opts.pose?.joints?.swing ?? 0), 0, 0);
     bronzeStandard(ctx, m, pal, -9.4, -11.4, -11.4 - config.standard, 7.4, 5.6);
+    if (j) ctx.restore();
   }
 
   ctx.restore();
@@ -1786,6 +1836,7 @@ export function paintBronzeTrireme(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const j = opts.pose?.joints?.front;
   const M = bronzeHullMetrics(15.0, 10.5);
   const { L, railY, waterY } = M;
 
@@ -1845,6 +1896,7 @@ export function paintBronzeTrireme(
      */
     ctx.translate(x, rowerWaistY + 11 * 0.54);
     ctx.scale(0.54, 0.54);
+    if (j) ctx.rotate(0.24 * (opts.pose?.joints?.wave ?? 0));
     p.torso(ctx, pal, { lean: 0.34, shoulder: -0.3, sash: false, belt: false });
     p.head(ctx, pal, { lean: 0.34, wear: i % 2 ? 'bare' : 'headband', y: -17.8 });
     p.armTo(ctx, 2.4, -13.6, 5.6, -11.0);
@@ -1858,8 +1910,10 @@ export function paintBronzeTrireme(
   ctx.scale(0.74, 0.74);
   p.torso(ctx, pal, { lean: 0.16, shoulder: 0.1 });
   p.head(ctx, pal, { lean: 0.16, wear: 'cap', y: -17.4 });
+  if (j) hand(ctx, j, 3.8, -15, 1.36, 0.36, 2.1);
   p.armTo(ctx, 2.3, -14.0, 3.8, -15.0);
   p.spear(ctx, 2.0, -6.4, 4.2, -24.6, 1.05, 3.6, 0.42);
+  if (j) ctx.restore();
   p.armTo(ctx, -2.3, -14.4, -3.0, -11.2, true);
   ctx.restore();
 
@@ -1951,8 +2005,8 @@ export function paintBronzeTrireme(
       // 里端**停在桨门上**，不外伸进船身，这样画面上看不到"桨尾"
       const inX = portX - 0.4;
       const inY = portY - 0.9;
-      const tipX = portX - oarLen;
-      const tipY = portY + oarDrop;
+      const tipX = portX - oarLen + (opts.pose?.joints?.wave ?? 0) * 4.2;
+      const tipY = portY + oarDrop + (opts.pose?.joints?.wave ?? 0) * 1.6;
 
       // 桨杆（先画杆，再画桨门压在上面 —— 这样桨才像"穿过"船侧）
       strokeSeg(ctx, inX, inY, tipX, tipY, m.edge, thick + 0.8);
@@ -2027,12 +2081,13 @@ export function paintBronzeRam(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const j = opts.pose?.joints?.front;
   // 整体投影（车 + 坡顶棚）
   shadow(ctx, 1.2, 1.6, 13.8, 4.4);
 
   // ============ ① 远侧车架柱与远侧后前轮（营造真实立体车厢深度） ============
-  bronzeWheel(ctx, m, -8.8, -4.2, 4.6, 0.56, opts.dim === true);
-  bronzeWheel(ctx, m, 6.2, -4.2, 4.6, 0.56, opts.dim === true);
+  bronzeWheel(ctx, m, -8.8, -4.2, 4.6, 0.56, opts.dim === true, (opts.pose?.joints?.travel ?? 0) / 5);
+  bronzeWheel(ctx, m, 6.2, -4.2, 4.6, 0.56, opts.dim === true, (opts.pose?.joints?.travel ?? 0) / 5);
 
   // 内部暗影木框（让悬吊撞木与吊绳在坡顶棚下清晰可见！）
   poly(ctx, [[-10.4, -14.0], [10.4, -14.0], [10.4, -5.8], [-10.4, -5.8]], '#261d14');
@@ -2042,12 +2097,15 @@ export function paintBronzeRam(
   const ramTip = 12.2;
   const ramY = -9.4;
 
+  const swing = j ? 4.6 * j.strike - 4.2 * j.load : 0;
+  const lift = 5 - Math.sqrt(25 - swing * swing);
   // 两根紧绷悬吊皮绳（自顶梁垂挂至撞木）
   for (const rx of [-5.0, 4.4]) {
-    strokeSeg(ctx, rx, -15.6, rx + 0.4, ramY - 1.8, m.leatherDark, 1.35);
-    strokeSeg(ctx, rx + 0.2, -15.6, rx + 0.6, ramY - 1.8, m.leatherLit, 0.55);
+    strokeSeg(ctx, rx, -15.6, rx + 0.4 + swing, ramY - 1.8 - lift, m.leatherDark, 1.35);
+    strokeSeg(ctx, rx + 0.2, -15.6, rx + 0.6 + swing, ramY - 1.8 - lift, m.leatherLit, 0.55);
   }
 
+  if (j) hinge(ctx, 0, 0, 0, swing, -lift);
   // 粗壮橡木撞木本体
   strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.2, m.edge, 5.4);
   strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.2, m.woodMid, 3.8);
@@ -2080,6 +2138,7 @@ export function paintBronzeRam(
   ctx.strokeStyle = m.bronzeLit;
   ctx.lineWidth = 0.85;
   ctx.stroke();
+  if (j) ctx.restore();
 
   // ============ ③ 前侧木质底盘纵梁与立柱 ============
   poly(ctx, [[-11.2, -6.6], [11.2, -6.6], [11.2, -4.4], [-11.2, -4.4]], m.woodDark, m.edge, 0.65);
@@ -2089,8 +2148,8 @@ export function paintBronzeRam(
     poly(ctx, [[px - 0.8, -14.0], [px, -14.0], [px, -5.6], [px - 0.8, -5.6]], m.woodLit);
   }
   // 近侧双大木轮（稳稳坐落在底盘下）
-  bronzeWheel(ctx, m, -7.2, -3.4, 5.2, 0.60, opts.dim === true);
-  bronzeWheel(ctx, m, 7.6, -3.4, 5.2, 0.60, opts.dim === true);
+  bronzeWheel(ctx, m, -7.2, -3.4, 5.2, 0.60, opts.dim === true, (opts.pose?.joints?.travel ?? 0) / 5);
+  bronzeWheel(ctx, m, 7.6, -3.4, 5.2, 0.60, opts.dim === true, (opts.pose?.joints?.travel ?? 0) / 5);
 
   // ============ ④ 经典人字斜坡顶棚（防火生皮 + 木梁 + 阵营檐布） ============
   // 后坡顶（露出三角形山墙纵深）
@@ -2214,17 +2273,23 @@ export function paintBronzeWatchtower(
   // 窗台横木
   strokeSeg(ctx, -6.0, deckY - 4.0, 6.0, deckY - 4.0, m.woodLit, 1.4);
 
+  const j = opts.pose?.joints?.front;
   // 窗里探出的瞭望兵（只露头和肩，看方向）
   ctx.save();
   ctx.translate(-3.4, deckY - 5.6);
   ctx.scale(0.44, 0.44);
   const p = bronzeParts(m);
+  if (j) hinge(ctx, 0, -11, j.lean, j.strike * 2, 0);
   p.torso(ctx, pal, { lean: 0.5, shoulder: 0, sash: false, belt: false });
   p.head(ctx, pal, { lean: 0.5, wear: 'headband', y: -17.8 });
   // 一只手扶窗台
   p.armTo(ctx, 2.2, -14.0, 5.6, -12.6);
   p.grip(ctx, 5.6, -12.6, 0.9, 0.1);
+  if (j) ctx.restore();
   ctx.restore();
+  if (j && !j.empty) {
+    strokeSeg(ctx, 1.3, deckY - 6.9, 4.2 + j.strike * 3.6, deckY - 6.6, m.woodLit, 0.95);
+  }
 
   // ============ ⑤ 空顶 + 火盆（没有大屋顶，才能看得远） ============
   /*
@@ -2291,8 +2356,10 @@ export function paintBronzeSlinger(
 
   unitPair(ctx, opts, (posture) => {
     const front = posture.rank === 'front';
+    const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
     p.legs(ctx, front ? 1.05 : 0.85);
+    if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.5 : 0.28, shoulder: front ? 0.3 : -0.1 });
     p.head(ctx, pal, { lean: front ? 0.5 : 0.28, wear: front ? 'headband' : 'bare' });
 
@@ -2300,7 +2367,28 @@ export function paintBronzeSlinger(
      * 石索：从手出发 → 头顶上方绕一个半圈 → 末端一个小球。
      * 前排是"正在甩"（索子已经转到最高点），后排是"刚起手"（索子还在腰边）。
      */
-    if (front) {
+    if (j && (j.load || j.strike || j.empty)) {
+      // 皮索先提过肩，再绕腕加速。出手后让空索垂落，石子沿独立弹道飞行。
+      const lift = Math.min(1, j.load * 2 + j.strike);
+      const hx = (front ? 3.4 : 4.2) + 2.3 * j.strike - j.load;
+      const hy = (front ? -17.6 : -10.6) - (front ? 1.2 : 7.5) * lift;
+      p.armTo(ctx, 2.2, -13.8, hx, hy);
+      p.grip(ctx, hx, hy, 1, -0.5);
+      const a = j.spin + (front ? 0.38 : 1.46) - (front ? 1.35 : 2.42) * lift + (j.empty ? j.release * 1.65 : 0);
+      const sx = hx + 6.2 * Math.cos(a);
+      const sy = hy + 6.2 * Math.sin(a);
+      strokeSeg(ctx, hx, hy, sx, sy, m.leatherDark, 0.9);
+      if (!j.empty) {
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 1.8, 1.55, a, 0, Math.PI * 2);
+        ctx.fillStyle = m.stoneMid;
+        ctx.fill();
+        ctx.strokeStyle = m.edge;
+        ctx.lineWidth = 0.48;
+        ctx.stroke();
+        strokeSeg(ctx, sx - 0.8, sy - 0.6, sx, sy - 0.8, m.stoneLit, 0.75);
+      }
+    } else if (front) {
       // 抡起来的手臂
       p.armTo(ctx, 2.2, -13.8, 3.4, -17.6);
       p.grip(ctx, 3.4, -17.6, 1.0, -0.5);
@@ -2354,6 +2442,7 @@ export function paintBronzeSlinger(
     poly(ctx, [
       [1.3, -11.2], [2.4, -11.1], [2.2, -7.6], [1.6, -7.7],
     ], m.leatherLit);
+    if (j) ctx.restore();
   });
 }
 
@@ -2372,8 +2461,10 @@ export function paintBronzeJavelineer(
 
   unitPair(ctx, opts, (posture) => {
     const front = posture.rank === 'front';
+    const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
     p.legs(ctx, front ? 1.1 : 0.85);
+    if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.45 : 0.22, shoulder: front ? -0.35 : 0.15 });
     p.head(ctx, pal, { lean: front ? 0.45 : 0.22, wear: front ? 'headband' : 'cap' });
 
@@ -2398,10 +2489,12 @@ export function paintBronzeJavelineer(
        *   两支平行，只横向错开 1.3。
        *   整支枪都必须在**人的右侧**（x ≥ 0），绝不能跑到身后去。
        */
+      if (j) hinge(ctx, 1.4, -14, -0.68 * j.load + 0.27 * j.strike, 2.35 * j.strike - 2.6 * j.load, -j.load);
       const hx = 2.6;       // 握点：肩前上方
       const hy = -18.2;
       // ① 先画两支标枪（平行、穿过握点、枪尖朝前上方，全部在身体右侧）
       for (let i = 0; i < 2; i++) {
+        if (i === 1 && j?.empty) continue;
         const off = i * 1.3;
         p.spear(ctx, hx - 2.6 + off, hy + 1.0, hx + 8.4 + off, hy - 2.2, 0.95, 2.8);
       }
@@ -2409,6 +2502,7 @@ export function paintBronzeJavelineer(
       //    （反过来先画手会被枪杆盖住，看起来像标枪悬在空中）
       p.armTo(ctx, -1.6, -14.4, hx - 0.8, hy + 0.8, true);
       p.grip(ctx, hx, hy, 1.15, -0.55);
+      if (j) ctx.restore();
       // 前手前伸瞄准（在标枪下方，不要交叉）
       p.armTo(ctx, 1.8, -13.8, 7.4, -11.8);
       p.grip(ctx, 7.4, -11.8, 0.9, 0.3);
@@ -2420,6 +2514,7 @@ export function paintBronzeJavelineer(
       p.spear(ctx, 5.4, 0.8, 5.8, -18.6, 0.9, 2.8);
       p.armTo(ctx, -2.2, -14.2, -2.8, -10.8, true);
     }
+    if (j) ctx.restore();
   });
 }
 
@@ -2449,9 +2544,11 @@ export function paintBronzeAxeman(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const j = opts.pose?.joints?.front;
   p.shadow(ctx, 1.8, 0.8, 5.4, 2.1);
   // 宽步重心低、双手蓄力前劈的悍勇战姿（彻底告别斧柄挡脸竖成棒棒糖！）
   p.legs(ctx, 1.22);
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   p.torso(ctx, pal, { lean: 0.52, shoulder: 0.32, sash: true, belt: true });
   p.head(ctx, pal, { lean: 0.42, wear: 'headband' });
   // 飘扬的脑后阵营头巾尾（增添挥斧动感）
@@ -2464,6 +2561,7 @@ export function paintBronzeAxeman(
   p.armor(ctx, 'greaves', 0.8, -4.4, 2.8);
   p.armor(ctx, 'greaves', -1.8, -4.2, 2.6);
 
+  if (j) hand(ctx, j, 1.3, -13.3, 1.04, 0.73, 2.1);
   // ① 先画双手长柄宽月牙青铜战斧（斜举于身前右侧，完全让开头面，2.1× 下宽斧刃清晰凌厉！）
   const bx0 = -3.4;
   const by0 = -8.6;
@@ -2505,6 +2603,8 @@ export function paintBronzeAxeman(
   p.grip(ctx, 0.6, -11.8, 1.0, -0.75);
   p.armTo(ctx, 2.2, -13.8, 4.6, -15.8);
   p.grip(ctx, 4.6, -15.8, 1.05, -0.75);
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 
   ctx.restore();
 }
@@ -2532,7 +2632,12 @@ export function paintBronzeSwordsman(
 
   p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
   // 站姿：步子收得小，重心正 —— 举盾的人的站法
-  p.legs(ctx, 0.9);
+  const { brace = 0, drive = 0, turn = 0, step = 0 } = opts.pose ?? {};
+  p.legs(ctx, 0.9 + step * 0.52);
+  ctx.save();
+  ctx.translate(0, -7 + 0.8 * brace);
+  ctx.rotate(0.24 * drive - 0.15 * brace);
+  ctx.translate(0, 7);
   p.torso(ctx, pal, { lean: 0.26, shoulder: -0.2, sash: false, belt: true });
   // 青铜兜鍪（有甲的身份标记，和斧手的布头巾拉开）
   p.head(ctx, pal, { lean: 0.2, wear: 'cap' });
@@ -2548,10 +2653,21 @@ export function paintBronzeSwordsman(
    * 剑：斜举在身体右前方，**细长直条**，剑尖朝上前方。
    * 举得比斧低很多（剑是"刺"不是"劈"），这一高一低就是最好的区分。
    */
-  const hx = 3.4;
-  const hy = -12.2;
+  const hx = 3.4 + 4.5 * drive - 1.6 * brace;
+  const hy = -12.2 - 2.1 * drive - 0.8 * brace;
   p.armTo(ctx, 2.4, -13.6, hx, hy);
-  p.sword(ctx, hx, hy, -1.25, 13.0);
+  p.sword(ctx, hx, hy, -1.25 + turn, 13.0);
+  if (opts.pose?.glint) {
+    // 剑身在棋盘缩放下只有一像素，突刺时沿剑刃扫过一线反光。
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(-1.25 + turn);
+    ctx.globalAlpha *= opts.pose.glint;
+    poly(ctx, [[1, 0.15], [13, -0.2], [12.3, -1.3], [7, -0.48]], '#fff6c4');
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(1.8 * brace - 1.1 * drive, -1.5 * brace);
   // 另一手把小圆盾举在胸前
   p.armTo(ctx, -2.4, -13.8, -1.0, -10.4, true);
 
@@ -2566,8 +2682,10 @@ export function paintBronzeSwordsman(
   ctx.lineWidth = 0.45;
   ctx.stroke();
 
+  ctx.restore();
   // 胸甲护片（有甲的另一个标记）
   p.armor(ctx, 'pauldron', 1.2, -12.0, 3.2);
+  ctx.restore();
   p.armor(ctx, 'greaves', 0.6, -4.6, 2.8);
   p.armor(ctx, 'greaves', -1.6, -4.4, 2.6);
 
@@ -2592,23 +2710,29 @@ export function paintBronzeSkirmisher(
 
   unitPair(ctx, opts, (posture) => {
     const front = posture.rank === 'front';
+    const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.9, 2.0);
-    p.legs(ctx, front ? 0.95 : 0.8);
+    p.legs(ctx, (front ? 0.95 : 0.8) + (j?.strike ?? 0) * 0.46);
+    if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
     p.torso(ctx, pal, { lean: front ? 0.32 : 0.18, shoulder: -0.15, sash: true, belt: true });
     p.head(ctx, pal, { lean: front ? 0.32 : 0.18, wear: front ? 'cap' : 'headband' });
 
     // 右手持青铜短刺矛（低平前指，突出「盾为主、短矛为辅」）
+    if (j) hand(ctx, j, front ? 4.4 : 3.6, front ? -12 : -11.6, front ? 0.11 : 1.24, 0.24, 3.1,
+      (x, y) => p.armTo(ctx, front ? 2.2 : 2, -13.6, x, y));
     if (front) {
       p.spear(ctx, -1.6, -11.4, 9.6, -12.6, 0.95, 3.0);
-      p.armTo(ctx, 2.2, -13.6, 4.4, -12.0);
+      if (!j) p.armTo(ctx, 2.2, -13.6, 4.4, -12.0);
       p.grip(ctx, 4.4, -12.0, 1.0, 0.1);
     } else {
       p.spear(ctx, 1.0, -4.2, 6.2, -19.2, 0.9, 2.8);
-      p.armTo(ctx, 2.0, -13.6, 3.6, -11.6);
+      if (!j) p.armTo(ctx, 2.0, -13.6, 3.6, -11.6);
       p.grip(ctx, 3.6, -11.6, 0.95, -0.2);
     }
+    if (j) ctx.restore();
 
     // 左手大圆青铜边盾（高甲 4 的核心视觉辨识！）
+    if (j) hinge(ctx, 0, -10, -j.load * 0.23, j.load * 2.2 - j.strike * 0.8, -1.8 * j.load);
     p.armTo(ctx, -2.2, -13.8, -0.4, -10.8, true);
     p.shield(ctx, pal, front ? 1.8 : 0.6, -10.4, front ? 5.6 : 5.0, 'round', 'chevron');
     ctx.beginPath();
@@ -2619,6 +2743,8 @@ export function paintBronzeSkirmisher(
     ctx.lineWidth = 0.45;
     ctx.stroke();
 
+    if (j) ctx.restore();
+    if (j) ctx.restore();
     p.armor(ctx, 'greaves', 0.5, -4.4, 2.6);
   });
 }
@@ -2637,9 +2763,11 @@ export function paintBronzeNubianArcher(
 
   unitPair(ctx, opts, (posture) => {
     const front = posture.rank === 'front';
+    const j = front ? opts.pose?.joints?.front : opts.pose?.joints?.back;
     p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
     // 前排半跪潜伏射击（呼应 stealth 隐匿与射程 4 狙击！）
     p.legs(ctx, front ? 1.0 : 0.85, front);
+    if (j) hinge(ctx, 0, -7, -0.13 * j.load + 0.06 * j.release, 0, 0);
     p.quiver(ctx, front ? 0.52 : 0.28, 1.05);
     p.torso(ctx, pal, {
       lean: front ? 0.52 : 0.26,
@@ -2656,7 +2784,19 @@ export function paintBronzeNubianArcher(
     strokeSeg(ctx, -0.6, headY - 1.2, -3.4, headY - 4.4, pal.lit, 1.0);
     strokeSeg(ctx, 0.4, headY - 1.4, -1.6, headY - 5.0, m.hempLit, 0.85);
 
-    if (front) {
+    if (j) {
+      const pull = Math.min(1, j.load + j.strike + 0.45 * j.release);
+      const bowX = (front ? 6.2 : 5.2) + 2.75 * pull;
+      const bowY = (front ? -13.2 : -13.4) - 1.75 * pull;
+      const handX = (front ? -0.4 : 2.8) - (front ? 2.6 : 5.8) * pull;
+      const drawX = handX + (bowX - 1.4 - handX) * j.release;
+      const elbow = -2.0 - 4.2 * pull;
+      p.armTo(ctx, -2.0, -13.8, elbow, -14.5, true);
+      p.armTo(ctx, elbow, -14.5, handX - j.release, bowY, true);
+      p.bow(ctx, bowX, bowY, drawX, bowY, front ? 1.18 : 1.12, j.empty);
+      p.armTo(ctx, 2.0, -13.6, bowX, bowY);
+      p.grip(ctx, bowX, bowY, 0.95, 0.0);
+    } else if (front) {
       // 满弓远射（大反曲长弓）
       p.armTo(ctx, -2.0, -13.8, -0.8, -13.2, true);
       p.bow(ctx, 6.2, -13.2, -0.4, -13.2, 1.18);
@@ -2669,6 +2809,7 @@ export function paintBronzeNubianArcher(
       p.grip(ctx, 5.2, -13.4, 0.9, 0.0);
       p.armTo(ctx, -2.0, -14.0, 1.6, -12.2, true);
     }
+    if (j) ctx.restore();
   });
 }
 
@@ -2691,6 +2832,7 @@ export function paintBronzeEngineer(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const j = opts.pose?.joints?.front;
   p.shadow(ctx, 1.4, 0.8, 6.2, 2.3);
 
   // 脚边原木料与青铜工具箱（立刻和战斗兵种拉开剪影！）
@@ -2702,6 +2844,7 @@ export function paintBronzeEngineer(
 
   // 工匠本体
   p.legs(ctx, 0.85);
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   p.torso(ctx, pal, {
     lean: 0.22,
     cloth: m.hempMid,
@@ -2716,6 +2859,7 @@ export function paintBronzeEngineer(
 
   p.head(ctx, pal, { lean: 0.22, wear: 'headband' });
 
+  if (j) hand(ctx, j, 4.6, -13.6, 1.57, 0.7, 1.8);
   // 右手高举大号青铜包头木锤（核心身份道具！）
   const hx = 4.6;
   const hy = -13.6;
@@ -2730,12 +2874,14 @@ export function paintBronzeEngineer(
   ], m.bronzeLit);
   p.armTo(ctx, 2.2, -13.8, hx, hy);
   p.grip(ctx, hx, hy, 1.05, -0.3);
+  if (j) ctx.restore();
 
   // 左手提木工 L 形角尺与青铜凿
   p.armTo(ctx, -2.2, -13.8, -3.6, -10.2, true);
   p.grip(ctx, -3.6, -10.2, 0.95, 0.2);
   strokeSeg(ctx, -3.6, -10.2, -7.8, -10.2, m.bronzeLit, 1.25);
   strokeSeg(ctx, -3.6, -10.2, -3.6, -6.2, m.bronzeLit, 1.25);
+  if (j) ctx.restore();
 
   ctx.restore();
 }

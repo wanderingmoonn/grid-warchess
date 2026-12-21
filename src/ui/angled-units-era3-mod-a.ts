@@ -4,6 +4,8 @@
  *
  * 严格独立于原版 `angled-units-era3.ts`，共享同源冷灰花岗岩 + 铸铁黄铜火炮 + 白色斜十字背带色板。
  */
+import { hinge, type JointPose } from './combat-joints.ts';
+import { horseLeg, mount, pivotGun, shoulder, vessel } from './combat-powder.ts';
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 
@@ -186,7 +188,9 @@ export function paintGpShipOfLine(ctx: CanvasRenderingContext2D, pal: TeamClothP
   ctx.lineWidth = 0.9;
   ctx.stroke();
 
+  const p = opts.pose?.joints;
   // 三根高耸主/前/后桅杆 + 鼓风三层白方帆 + 舰尾斜桁大旗！
+  if (p) vessel(ctx, p);
   const drawMast = (mx: number, topY: number, w1: number, w2: number) => {
     gseg(ctx, mx, -8.8, mx, topY, m.edge, 1.8);
     gseg(ctx, mx, -8.8, mx, topY, m.woodLit, 0.95);
@@ -197,6 +201,7 @@ export function paintGpShipOfLine(ctx: CanvasRenderingContext2D, pal: TeamClothP
     // 上顶帆
     gpoly(ctx, [[mx - w2, topY + 2.2], [mx + w2, topY + 1.8], [mx + w2 + 1.0, yMid - 1.2], [mx - w2 + 0.6, yMid - 1.0]], m.clothLit, m.edge, 0.42);
   };
+  if (p) hinge(ctx, 0, -9, 0.05 * p.swing - 0.034 * (p.front.kick + p.back.kick));
   drawMast(-8.4, -27.2, 3.6, 2.5);
   drawMast(-0.2, -33.4, 4.8, 3.4);
   drawMast(8.0, -29.2, 4.0, 2.8);
@@ -207,6 +212,7 @@ export function paintGpShipOfLine(ctx: CanvasRenderingContext2D, pal: TeamClothP
   // 船首斜桅与三角帆
   gseg(ctx, 13.0, -10.2, 20.6, -15.6, m.woodLit, 1.15);
   gpoly(ctx, [[12.6, -22.2], [19.8, -15.4], [13.2, -13.4]], m.clothMid, m.edge, 0.38);
+  if (p) ctx.restore();
 
   // 宏伟高舷风帆战列舰船体（高船尾金雕画廊 + 清晰三层明黄炮甲板带！）
   gpoly(ctx, [
@@ -223,10 +229,16 @@ export function paintGpShipOfLine(ctx: CanvasRenderingContext2D, pal: TeamClothP
     for (let px = -9.6; px <= 10.8; px += 3.4) {
       ctx.fillStyle = m.ironDark;
       ctx.fillRect(px, py - 0.65, 1.55, 1.25);
+      if (p && py < -5) {
+        const flash = py < -8 ? p.back.kick : p.front.kick;
+        ctx.fillStyle = 'rgba(255,220,122,' + flash + ')';
+        ctx.fillRect(px - 0.45, py - 1, 2.6, 2.1);
+      }
     }
   }
   // 船舷顶阵营色边条
   gpoly(ctx, [[-15.2, -12.4], [-9.2, -11.2], [12.6, -11.0], [12.6, -9.8], [-9.2, -10.0], [-15.2, -11.2]], pal.mid);
+  if (p) ctx.restore();
 
   ctx.restore();
 }
@@ -242,9 +254,21 @@ export function paintGpSiegeCannon(ctx: CanvasRenderingContext2D, pal: TeamCloth
 
   gshadow(ctx, 1.0, 1.5, 13.4, 4.2);
 
+  const { kick = 0, turn = 0, brace = 0 } = opts.pose ?? {};
+  if (opts.pose) {
+    ctx.save();
+    ctx.translate(-10.6, 0);
+    ctx.rotate(0.12 * brace - 0.25 * kick);
+    ctx.translate(10.6, 0);
+  }
   // 炮手站于炮尾左后方
   drawGunnerCrew(ctx, pal, m, -10.6, 0.0);
 
+  if (opts.pose) {
+    ctx.restore();
+    ctx.save();
+    ctx.translate(-1.7 * kick, 0);
+  }
   // 远侧重型木轮
   drawArtilleryWheel(ctx, m, -2.0, -4.4, 5.0);
 
@@ -253,6 +277,12 @@ export function paintGpSiegeCannon(ctx: CanvasRenderingContext2D, pal: TeamCloth
   gpoly(ctx, [[-8.6, -1.8], [-4.2, -8.8], [5.8, -8.8], [6.0, -5.8], [-6.2, -2.2]], m.woodLit);
   gpoly(ctx, [[-4.0, -7.8], [3.6, -7.8], [3.8, -4.6], [-4.2, -4.6]], pal.mid, m.brassLit, 0.45);
 
+  if (opts.pose) {
+    ctx.save();
+    ctx.translate(-2, -10);
+    ctx.rotate(turn);
+    ctx.translate(2 - 1.2 * kick, 10);
+  }
   // 粗壮厚重的攻城铸铁大炮管（口粗壁厚，与细长管炮形成鲜明对比！）
   gpoly(ctx, [
     [-4.8, -11.8], [10.4, -14.4], [11.0, -14.8], [11.8, -9.6], [10.8, -9.8], [-4.6, -7.2],
@@ -267,8 +297,10 @@ export function paintGpSiegeCannon(ctx: CanvasRenderingContext2D, pal: TeamCloth
     gseg(ctx, bx, -12.8 - bx * 0.14, bx + 0.6, -8.2 - bx * 0.14, m.brassLit, 1.15);
   }
 
+  if (opts.pose) ctx.restore();
   // 近侧重型铁箍木轮 + 脚边三枚铸铁大炮弹
   drawArtilleryWheel(ctx, m, 1.6, -3.6, 5.4);
+  if (opts.pose) ctx.restore();
   for (const [cx, cy] of [[9.4, 0.2], [11.8, 0.2], [10.6, -1.8]] as const) {
     ctx.beginPath();
     ctx.arc(cx, cy, 1.35, 0, Math.PI * 2);
@@ -291,17 +323,24 @@ export function paintGpCulverin(ctx: CanvasRenderingContext2D, pal: TeamClothPal
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const j = opts.pose?.joints?.front;
   gshadow(ctx, 1.4, 1.4, 14.2, 4.0);
+  if (j) hinge(ctx, -11.4, -7, 0.16 * j.pull - 0.3 * j.kick);
   drawGunnerCrew(ctx, pal, m, -11.4, 0.0);
+  if (j) ctx.restore();
 
+  if (j) hinge(ctx, 0, -4, -0.045 * j.kick, -2.35 * j.kick);
   // 远侧高大野战炮轮
+  if (j) hinge(ctx, -1.2, -5.2, -0.4 * j.kick);
   drawArtilleryWheel(ctx, m, -1.2, -5.2, 5.8);
+  if (j) ctx.restore();
 
   // 修长野战拖架尾木 + 阵营铭牌
   gpoly(ctx, [[-11.8, 0.4], [-1.2, -9.6], [3.6, -9.4], [-9.2, 1.0]], m.woodMid, m.edge, 0.62);
   gpoly(ctx, [[-6.8, -4.4], [-2.2, -8.2], [-0.4, -6.6], [-5.2, -2.8]], pal.lit, m.edge, 0.42);
 
   // 标志性超长修长黄铜长管炮身（从 -4.4 一直伸到 +18.2，一眼识别射程 6 远程长管炮！）
+  if (j) pivotGun(ctx, j, -3.4, -10, 0.11, 1.4);
   gpoly(ctx, [
     [-4.6, -11.0], [17.4, -16.8], [18.2, -17.2], [18.8, -14.2], [17.8, -14.2], [-4.2, -8.0],
   ], m.brassMid, m.edge, 0.62);
@@ -312,9 +351,13 @@ export function paintGpCulverin(ctx: CanvasRenderingContext2D, pal: TeamClothPal
     const py = -9.5 - t * 6.0;
     gseg(ctx, px - 0.3, py - 1.5, px + 0.4, py + 1.5, m.ironDark, 0.9);
   }
+  if (j) ctx.restore();
 
   // 近侧高大辐条野战炮轮
+  if (j) hinge(ctx, 2.2, -4.4, -0.38 * j.kick);
   drawArtilleryWheel(ctx, m, 2.2, -4.4, 6.2);
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 
   ctx.restore();
 }
@@ -330,9 +373,14 @@ export function paintGpRocket(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const p = opts.pose?.joints;
+  const j = p?.front;
   gshadow(ctx, 0.8, 1.4, 12.6, 4.0);
+  if (j) hinge(ctx, -10.8, -7, 0.12 * j.pull - 0.29 * j.kick);
   drawGunnerCrew(ctx, pal, m, -10.8, 0.0);
+  if (j) ctx.restore();
 
+  if (p) hinge(ctx, -2, -5, -0.045 * (p.front.kick + p.back.kick));
   // 发射架三角支腿（高仰角三脚木架！）
   gseg(ctx, -4.2, 0.8, 3.4, -15.6, m.edge, 2.2);
   gseg(ctx, -4.2, 0.8, 3.4, -15.6, m.woodDark, 1.25);
@@ -345,6 +393,7 @@ export function paintGpRocket(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
 
   // 三枚并排带超长木尾杆的康格里夫火箭（特征剪影！）
   for (let i = 0; i < 3; i++) {
+      if (p && ((i === 0 && p.back.empty) || (i === 2 && p.front.empty))) continue;
     const ox = i * 1.8 - 1.2;
     const oy = i * 1.4 - 1.4;
     // 超长后拖木尾稳定杆
@@ -358,9 +407,12 @@ export function paintGpRocket(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   }
 
   // 顶部主火箭正在喷射的炽热尾焰与白烟！
-  gpoly(ctx, [[3.6, -17.0], [-4.8, -11.2], [-0.4, -12.4], [-3.2, -8.8], [5.0, -15.4]], flame);
-  gpoly(ctx, [[4.0, -16.6], [-0.8, -13.0], [4.6, -15.8]], flameCore);
+  if (!p || p.back.release > 0.55) {
+    gpoly(ctx, [[3.6, -17.0], [-4.8, -11.2], [-0.4, -12.4], [-3.2, -8.8], [5.0, -15.4]], flame);
+    gpoly(ctx, [[4.0, -16.6], [-0.8, -13.0], [4.6, -15.8]], flameCore);
+  }
 
+if (p) ctx.restore();
   ctx.restore();
 }
 
@@ -395,10 +447,15 @@ export function paintGpBastion(ctx: CanvasRenderingContext2D, pal: TeamClothPale
     [0.0, -19.2], [8.8, -12.4], [0.0, -8.4], [-8.8, -12.4],
   ], m.earthMid, m.graniteShade, 0.5);
 
+  const j = opts.pose?.joints?.front;
   // 3. 棱堡双翼伸出的黑铁要塞加农炮（体现 11甲 + 射程 4 火力！）
+  if (j && opts.pose?.side === -1) pivotGun(ctx, j, -4.2, -11.4, 0.14, -1.7);
   gseg(ctx, -4.2, -11.4, -10.8, -14.6, m.ironDark, 2.3);
+  if (j && opts.pose?.side === -1) ctx.restore();
+  if (j && opts.pose?.side === 1) pivotGun(ctx, j, 4.2, -11.4, -0.14, 1.7);
   gseg(ctx, 4.2, -11.4, 11.2, -14.6, m.ironDark, 2.3);
   gseg(ctx, 4.4, -11.8, 10.6, -14.8, m.steelMid, 0.65);
+  if (j && opts.pose?.side === 1) ctx.restore();
 
   // 4. 中央石砌弹药库屋顶 + 高耸阵营大旗
   gpoly(ctx, [[-3.6, -12.4], [0.0, -15.6], [3.6, -12.4], [0.0, -10.4]], pal.mid, m.edge, 0.48);
@@ -412,19 +469,33 @@ export function paintGpBastion(ctx: CanvasRenderingContext2D, pal: TeamClothPale
    3-7a. 胸甲骑兵（gp_cuirassier · 185 金 · 7甲 / 30攻 / 移速 4）
    亮钢重胸甲 + 马鬃高冠黄铜盔 + 挥舞直刃重骑兵宽剑（Pallasch）+ 高大战马
    ========================================================================= */
-function drawGpHorse(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat): void {
+function drawGpHorse(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: GunpowderModMat, p?: JointPose): void {
   gshadow(ctx, 1.0, 1.2, 11.8, 3.8, 0.34);
+  if (p) hinge(ctx, -9, -10, 0.25 * p.swing);
+  if (p) mount(ctx, p);
   gpoly(ctx, [[-9.4, -10.8], [-14.2, -9.2], [-14.8, -5.4], [-11.8, -6.6], [-9.8, -9.0]], m.horseShade, m.edge, 0.46);
+  if (p) ctx.restore();
+  if (p) horseLeg(ctx, p, 0);
   gpoly(ctx, [[-8.0, -6.0], [-6.2, -6.0], [-8.8, -0.6], [-10.0, -1.0]], m.horseShade, m.edge, 0.48);
+  if (p) ctx.restore();
+  if (p) horseLeg(ctx, p, 1);
   gpoly(ctx, [[4.2, -6.0], [6.0, -6.0], [9.6, -1.8], [8.0, -0.8]], m.horseShade, m.edge, 0.48);
+  if (p) ctx.restore();
   gpoly(ctx, [[-9.6, -11.6], [-2.2, -12.4], [5.8, -11.8], [8.8, -9.2], [7.4, -5.4], [-8.2, -5.4], [-10.0, -8.2]], m.horseMid, m.edge, 0.58);
   gpoly(ctx, [[-9.0, -11.2], [-2.0, -12.0], [4.8, -11.4], [6.6, -9.4], [-8.6, -8.6]], m.horseLit);
   gpoly(ctx, [[-5.6, -12.2], [3.6, -12.0], [3.2, -7.2], [-6.0, -7.4]], pal.mid, m.brassLit, 0.52);
   gpoly(ctx, [[-5.2, -12.0], [-0.6, -11.9], [-0.8, -7.4], [-5.6, -7.5]], pal.lit);
+  if (p) horseLeg(ctx, p, 2);
   gpoly(ctx, [[-6.4, -5.6], [-4.4, -5.6], [-5.2, 0.8], [-7.0, 0.8]], m.horseLit, m.edge, 0.5);
+  if (p) ctx.restore();
+  if (p) horseLeg(ctx, p, 3);
   gpoly(ctx, [[5.0, -5.8], [7.0, -5.8], [10.4, -2.2], [8.8, -0.8], [7.2, 0.8], [5.6, 0.6], [6.8, -2.2]], m.horseLit, m.edge, 0.5);
+  if (p) ctx.restore();
+  if (p) hinge(ctx, 5, -11, -0.16 * p.swing + 0.1 * p.front.kick);
   gpoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
   gpoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
+  if (p) ctx.restore();
+  if (p) ctx.restore();
 }
 
 export function paintGpCuirassier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -432,8 +503,12 @@ export function paintGpCuirassier(ctx: CanvasRenderingContext2D, pal: TeamClothP
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGpHorse(ctx, pal, m);
+  const p = opts.pose?.joints;
+  const j = p?.front;
+  drawGpHorse(ctx, pal, m, p);
 
+  if (j) hinge(ctx, 0, -11, 0.23 * j.strike - 0.18 * j.load);
+  if (p) mount(ctx, p);
   // 白马裤骑靴 + 醒目闪亮整块镜钢胸甲（Cuirass，与龙骑兵最大区分！）
   gpoly(ctx, [[-2.0, -12.4], [1.2, -12.2], [1.6, -6.6], [-1.0, -6.6]], m.clothLit, m.edge, 0.45);
   gpoly(ctx, [[-3.2, -19.6], [2.8, -19.2], [2.4, -11.8], [-3.0, -12.0]], m.steelMid, m.edge, 0.58);
@@ -451,10 +526,15 @@ export function paintGpCuirassier(ctx: CanvasRenderingContext2D, pal: TeamClothP
   ctx.fillStyle = m.ironDark;
   ctx.fill();
   // 右手高举冲锋直刃重骑兵长剑
+  if (j) gseg(ctx, 1.8, -17.8, 2 + 2.8 * j.strike, -18 - 1.6 * j.strike, pal.mid, 1.9);
+  if (j) hinge(ctx, 2, -18, -1.06 * j.load + (0.71 + 0.52 * j.aim) * j.strike, 2.8 * j.strike, -1.6 * j.strike);
   gpoly(ctx, [[1.8, -18.2], [3.6, -17.8], [6.0, -15.6], [4.6, -14.4]], pal.mid, m.edge, 0.45);
   gseg(ctx, 5.2, -15.0, 15.8, -24.8, m.edge, 2.0);
   gseg(ctx, 5.2, -15.0, 15.8, -24.8, m.steelLit, 1.15);
   gseg(ctx, 3.8, -16.6, 6.8, -13.8, m.brassLit, 1.1);
+  if (p) ctx.restore();
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 
   ctx.restore();
 }
@@ -468,8 +548,12 @@ export function paintGpDragoon(ctx: CanvasRenderingContext2D, pal: TeamClothPale
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGpHorse(ctx, pal, m);
+  const p = opts.pose?.joints;
+  const j = p?.front;
+  drawGpHorse(ctx, pal, m, p);
 
+  if (j) hinge(ctx, 0, -11, 0.11 * j.pull - 0.15 * j.kick);
+  if (p) mount(ctx, p);
   // 法国龙骑兵经典深绿礼服上衣 + 白斜十字背带 + 阵营翻领（无钢甲，一眼区分胸甲骑兵！）
   gpoly(ctx, [[-2.0, -12.4], [1.2, -12.2], [1.6, -6.6], [-1.0, -6.6]], m.clothMid, m.edge, 0.45);
   gpoly(ctx, [[-3.0, -19.4], [2.6, -19.0], [2.2, -11.8], [-2.8, -12.0]], m.greenMid, m.edge, 0.54);
@@ -481,10 +565,14 @@ export function paintGpDragoon(ctx: CanvasRenderingContext2D, pal: TeamClothPale
   gseg(ctx, -0.4, -23.8, -1.6, -28.0, pal.lit, 1.35);
 
   // 马背平端长筒燧发卡宾枪（呼应射程 3！）
+  if (j) shoulder(ctx, j, -15.4);
   gseg(ctx, 0.6, -15.4, 15.6, -17.6, m.edge, 2.0);
   gseg(ctx, 0.6, -15.4, 7.6, -16.4, m.woodLit, 1.15);
   gseg(ctx, 7.6, -16.4, 15.6, -17.6, m.steelLit, 1.05);
   gpoly(ctx, [[1.6, -17.8], [5.8, -17.0], [5.4, -15.6], [1.2, -16.4]], m.greenLit, m.edge, 0.42);
+  if (p) ctx.restore();
+  if (j) ctx.restore();
+  if (j) ctx.restore();
 
   ctx.restore();
 }

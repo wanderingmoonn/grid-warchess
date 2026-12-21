@@ -15802,21 +15802,19 @@ check('首页沙盘：没有对局时显示示意，启动占位局不落盘', (
   }
 });
 
-check('首页沙盘：普通启动用已有存档画整张小地图，继续时打开同一局', () => {
+check('首页续局：有存档时「继续上一局」直接位于左侧主按钮列，点击回到同一局', () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261121, {});
   st.tiles[0]!.terrain = 'mountain';
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
-    assert.ok(home.querySelector('[aria-label="上一局战场预览"]'));
-    const card = home.querySelector<HTMLButtonElement>('button.title-resume')!;
+    const card = home.querySelector<HTMLButtonElement>('.title-actions button.title-resume')!;
+    assert.ok(card, '「继续上一局」按钮应在左侧主按钮列内');
     assert.match(card.getAttribute('aria-label') ?? '', /继续上一局.*回合/);
     assert.deepEqual([...home.querySelectorAll('[data-title="continue"]')], [card]);
     assert.equal(home.querySelector('[data-title="ui-layout"]'), null);
-    assert.equal(home.querySelectorAll('.hero-match-tile').length, 144);
-    assert.equal(home.querySelector('.hero-match-tile')?.getAttribute('data-terrain'), 'mountain');
     assert.equal(fresh.localStorage.getItem('warchess:match:v1'), JSON.stringify(st));
-    home.querySelector<HTMLElement>('.hero-match-tile')!.click();
+    card.click();
     assert.equal(fresh.document.querySelector('.title-screen'), null);
     assert.ok(fresh.document.querySelector('.tile.t-mountain[data-x="0"][data-y="0"]'));
   } finally {
@@ -15871,7 +15869,7 @@ check('续局视角：旧对局或已移除棋盘的记录不会影响续局', (
   }
 });
 
-check('首页沙盘：大地图只取局部，浓雾里的敌军和地形仍然隐藏', () => {
+check('首页续局：大地图浓雾存档不渲染独立概览卡，直接由左侧「继续上一局」进入', () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 64, expansionIds: ['blackout'] }, 20261121, {});
   st.fog = true;
   st.cities = [];
@@ -15882,12 +15880,11 @@ check('首页沙盘：大地图只取局部，浓雾里的敌军和地形仍然�
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
-    assert.ok(home.querySelector('[aria-label="上一局战场局部预览"]'));
-    assert.equal(home.querySelectorAll('.hero-match-tile').length, 256);
-    assert.ok(home.querySelector('.hero-match-tile[data-terrain="unknown"]'));
-    const units = home.querySelectorAll('.hero-match-unit');
-    assert.equal(units.length, 1);
-    assert.match(units[0]!.getAttribute('style')!, /--team-a/);
+    assert.equal(home.querySelector('.title-resume-dock'), null);
+    const btn = home.querySelector<HTMLButtonElement>('.title-actions button.title-resume')!;
+    assert.ok(btn && !btn.hidden && !btn.disabled);
+    btn.click();
+    assert.equal(fresh.document.querySelector('.title-screen'), null);
   } finally {
     fresh.close();
   }

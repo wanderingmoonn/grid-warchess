@@ -18,7 +18,8 @@ import { uiIcon } from './icons.ts';
 import { setUiMode, setUiMotion, uiMotionAllowed } from './theme.ts';
 import type { UiMotionPreference } from './theme.ts';
 import { chimeLabel, playChime, saveChimeVolume } from './sound.ts';
-import { bgmLabel, getBgmVolume, setBgmVolume } from './bgm.ts';
+import { bgmLabel, getBgmPlaybackState, getBgmVolume, resumeAutoBgm, setBgmVolume, subscribeBgm } from './bgm.ts';
+import { openMusicBox } from './music-box.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface SettingsOptions {
@@ -158,6 +159,15 @@ export function settingsHtml(o: SettingsOptions): string {
               value="${Math.round(getBgmVolume() * 100)}" data-act="bgm-range" aria-label="背景音乐音量" />
             <span class="set-value" data-bgm-value>${bgmLabel(getBgmVolume())}</span>
             <button class="btn btn-sm" data-act="bgm-toggle">${getBgmVolume() <= 0.001 ? '开启' : '静音'}</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-label">原声音乐盒
+            <span class="set-hint" data-bgm-now>收听全部已接入原声配乐</span>
+          </div>
+          <div class="set-control">
+            <button class="btn btn-sm" data-act="bgm-auto" hidden>恢复自动</button>
+            <button class="btn btn-sm" data-act="open-jukebox">打开音乐盒</button>
           </div>
         </div>
         <div class="set-row">
@@ -302,17 +312,30 @@ export function openSettingsDialog(
     if (label) label.textContent = bgmLabel(v);
     const btn = mask.querySelector('[data-act="bgm-toggle"]');
     if (btn) btn.textContent = v <= 0.001 ? '开启' : '静音';
+    const snap = getBgmPlaybackState();
+    const nowEl = mask.querySelector('[data-bgm-now]');
+    if (nowEl) {
+      nowEl.textContent = snap.meta
+        ? `当前：${snap.meta.title}${snap.isManual ? '（手动点播）' : ''}`
+        : '收听全部已接入原声配乐';
+    }
+    const autoBtn = mask.querySelector<HTMLButtonElement>('[data-act="bgm-auto"]');
+    if (autoBtn) autoBtn.hidden = !snap.isManual;
   }
+
+  const unsubBgm = subscribeBgm(() => syncBgmUi(getBgmVolume()));
+  syncBgmUi(getBgmVolume());
 
   function close(): void {
     if (!mask.isConnected) return;
+    unsubBgm();
     doc.removeEventListener('keydown', onKey);
     mask.remove();
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape' && !doc.querySelector('.mbox-mask')) close();
   }
 
   function selectChip(act: string, key: string, value: string): void {
@@ -382,6 +405,11 @@ export function openSettingsDialog(
       if (cur > 0.001) lastNonZeroBgm = cur;
       setBgmVolume(next);
       syncBgmUi(next);
+    } else if (act === 'open-jukebox') {
+      openMusicBox();
+    } else if (act === 'bgm-auto') {
+      resumeAutoBgm();
+      syncBgmUi(getBgmVolume());
     } else if (act && act !== 'chime-range' && act !== 'bgm-range') {
       close();
       handlers.onAction(act);

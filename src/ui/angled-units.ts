@@ -9,6 +9,8 @@
  *   为后续戈兵、重步兵、骑士等装备齐全的精锐兵种留出清晰阶梯与剪影辨识空间。
  */
 
+import { hand, hinge, type LimbPose } from './combat-joints.ts';
+import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
 import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
 import { ERA1_MOD_UNIT_SPECS } from './angled-units-era1-mod.ts';
@@ -52,6 +54,9 @@ export interface AngledUnitPaintOpts {
    * 核心不认识它的含义，只负责透传——和 `unit` 那个字段是同一个原则。
    */
   time?: number;
+  combat?: CombatFrame;
+  /** 仅攻击主体绘制期间传递的局部关节姿势。 */
+  pose?: CombatPose;
   /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
   fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
@@ -407,6 +412,7 @@ function drawLevySoldier(
   pal: TeamClothPalette,
   dim: boolean,
   variant: 0 | 1,
+  j?: LimbPose,
 ): void {
   // 低饱和写实粗麻、暖肤、深棕发、原木、暗铜色板（与沙盘地形同源）
   const edge = dim ? 'rgba(42, 39, 35, 0.65)' : 'rgba(38, 32, 24, 0.72)';
@@ -433,7 +439,7 @@ function drawLevySoldier(
   ctx.fill();
 
   // 2. 双腿与麻布绑腿、草鞋（细长写实比例，稳健前后跨步）
-  const stride = variant === 0 ? 1.0 : 0.75;
+  const stride = (variant === 0 ? 1.0 : 0.75) + (j?.strike ?? 0) * 0.36;
   // 后腿（深影侧）
   poly(ctx, [
     [-2.1, -7.8], [-0.4, -7.8], [-1.3 * stride - 1.1, -2.5], [-2.7 * stride - 0.9, -2.7],
@@ -458,6 +464,7 @@ function drawLevySoldier(
     [0.6 * stride + 0.4, -0.2], [3.0 * stride + 0.6, -0.1], [3.2 * stride + 0.6, 0.8], [0.6 * stride + 0.4, 0.8],
   ], woodDark);
 
+  if (j) hinge(ctx, 0, -7, j.lean, 0, 0);
   // 3. 粗麻短褐躯干（微前倾，自然窄肩收腰，绝非胖方盒）
   const lean = variant === 0 ? 0.6 : 0.1;
   // 下摆开叉布裾
@@ -560,6 +567,11 @@ function drawLevySoldier(
   const sy0 = variant === 0 ? -8.6 : -7.2;
   const sx1 = variant === 0 ? 9.8 : 7.6;
   const sy1 = variant === 0 ? -18.8 : -23.8;
+  const gripX = sx0 + (sx1 - sx0) * 0.55;
+  const gripY = sy0 + (sy1 - sy0) * 0.55;
+  if (j) hand(ctx, j, gripX, gripY, Math.atan2(sy0 - sy1, sx1 - sx0), 0.18, 3.3, (x, y) => {
+    poly(ctx, [[1.2 + lean, -14.6], [2.4 + lean, -14.2], [x + 0.8, y + 0.6], [x - 0.7, y - 0.5]], skinShade, edge, 0.55);
+  });
 
   ctx.lineCap = 'round';
   // 微细暗边 + 原木杆身 + 上缘受光线
@@ -608,12 +620,10 @@ function drawLevySoldier(
   ctx.stroke();
 
   // 8. 前臂与前手（双手稳握木矛）
-  const gripX = sx0 + dx * 0.55;
-  const gripY = sy0 + dy * 0.55;
-  poly(ctx, [
+  if (!j) poly(ctx, [
     [1.2 + lean, -14.6], [2.4 + lean, -14.2], [gripX + 0.8, gripY + 0.6], [gripX - 0.7, gripY - 0.5],
   ], skinShade, edge, 0.55);
-  poly(ctx, [
+  if (!j) poly(ctx, [
     [1.2 + lean, -14.5], [1.9 + lean, -14.3], [gripX + 0.1, gripY + 0.1], [gripX - 0.5, gripY - 0.4],
   ], skinLit);
   // 前后握矛手掌
@@ -627,6 +637,29 @@ function drawLevySoldier(
   ctx.beginPath();
   ctx.arc(rearGripX, rearGripY, 1.0, 0, Math.PI * 2);
   ctx.fill();
+  if (j) ctx.restore();
+  if (j) ctx.restore();
+}
+
+function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts) {
+  const { facing, dim } = opts;
+  ctx.save();
+  ctx.scale(facing, 1);
+
+  // 后排民兵（略靠后上方，高斜持矛）
+  ctx.save();
+  ctx.translate(-3.6, -2.8);
+  ctx.scale(0.95, 0.95);
+  drawLevySoldier(ctx, pal, dim, 1, opts.pose?.joints?.back);
+  ctx.restore();
+
+  // 前排民兵（略靠前下方，前倾平举短矛护阵）
+  ctx.save();
+  ctx.translate(3.4, 1.5);
+  ctx.scale(1.02, 1.02);
+  drawLevySoldier(ctx, pal, dim, 0, opts.pose?.joints?.front);
+  ctx.restore();
+  ctx.restore();
 }
 
 /**
@@ -647,6 +680,7 @@ export function paintAngledUnit(
   opts: AngledUnitPaintOpts,
 ): AngledUnitHitQuad {
   const spec = BUILTIN_UNIT_SPECS[opts.typeId] ?? customSpecs.get(opts.typeId);
+  const model = opts.combat && combatModel(opts.typeId);
   const hitTop = spec?.hitTop ?? 27;
   /*
    * ── 血条：**相对主体固定，跟着主体一起抬高**（用户 2026-12-13 第二版）──
@@ -691,7 +725,7 @@ export function paintAngledUnit(
    */
   const custom = customPainters.get(opts.typeId);
 
-  const { x, y, scale, owner, dim, selected, target, isMine, spent, moved, hp, maxHp, extraHp, facing } = opts;
+  const { x, y, scale, owner, dim, selected, target, isMine, spent, moved, hp, maxHp, extraHp } = opts;
   const pal = getAngledUnitTeamPalette(owner, dim);
 
   ctx.save();
@@ -747,25 +781,9 @@ export function paintAngledUnit(
   } else {
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  if (spec) {
-    spec.paint(ctx, pal, opts);
-  } else {
-    ctx.scale(facing, 1);
-
-    // 后排民兵（略靠后上方，高斜持矛）
-    ctx.save();
-    ctx.translate(-3.6, -2.8);
-    ctx.scale(0.95, 0.95);
-    drawLevySoldier(ctx, pal, dim, 1);
-    ctx.restore();
-
-    // 前排民兵（略靠前下方，前倾平举短矛护阵）
-    ctx.save();
-    ctx.translate(3.4, 1.5);
-    ctx.scale(1.02, 1.02);
-    drawLevySoldier(ctx, pal, dim, 0);
-    ctx.restore();
-  }
+  const drawBody = spec?.paint ?? paintLevy;
+  if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
+  else drawBody(ctx, pal, opts);
   ctx.restore();
   }
 
