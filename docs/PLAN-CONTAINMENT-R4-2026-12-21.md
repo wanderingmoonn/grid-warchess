@@ -23,7 +23,7 @@
 |---|---|---|---|
 | **0. 方案定稿** | 讨论定下四件事：① 只有**世界规则**这一类走 `subRules` 子条目，物品/能力/地形走收容物模块（`units: []`）；② "能力型收容物"= 收容物进场时把能力挂到场上某个单位身上，**挂给谁由能力自己定义**；③ 不做假收容物，依次做 4 个真的；④ 三个验收探针（`silt-probe` / `probe-rule` / `probe-item`）等四条路都跑通后**清理掉、不占着** | 用户确认 §2 的拍板 | ✅ **完成**（2026-12-21，见 §2） |
 | **A. 骨架：模块允许没有兵种** | ① 收容物模块允许 `units: []`（以及空的 `abilities` / `unitAi` / `marks` / `hooks`）——纯物品/纯地形/纯能力的收容物都是一个模块；② `containment/index.ts` 的 `CONTAINMENT_TEAMS`（兵种 id 手写名单）改成**兵种自己声明席位**（`UnitTypeDef` 加可选 `seat?: { key?: string; name?: string }`，`onUnitSpawned` 只读它开席，不再比对兵种 id 字符串）；③ `CONTAINMENT` 汇总补上 `items` 与 `terrainDefs` 从各模块合并（现在只有验收物） | `test:rules`：一只 `units: []` 的假收容物模块（临时挂、测规则用）能被 `CONTAINMENT` 收下；7 只旧收容物的席位行为不变 | ✅ **完成**（2026-12-21；`ContainmentModule` 形状 + `assembleContainment()` 统一拼 units/abilities/unitAi/marks/terrainDefs/items；`CONTAINMENT_MODULES` 成为收容物模块唯一清单；`UnitTypeDef.seat` 替换 `CONTAINMENT_TEAMS`，8 个收容物兵种各自声明（鸡人+卵同席 `@chicken-human`）；`containment/README.md` 补 4.1 无兵种写法。新增 3 条规则用例（`containment.test.ts` 58 项）。tsc 绿、`test:rules` 1672+38、`test:ui` 496+10+12、`npm run manual` 无 diff） |
-| **B. 地形型收容物（第 8 只）** | **内容**：（待作者整理）——只出 `terrainDefs`（没有兵种）。地形 `owner` 写 `'containment'`（按包查表，`terrainTableFor` 已能）；**如需**它成为某张图的"新地貌"再碰生成器 | 开了收容包：这格能走/能站/有防御/斜俯视画得出来；关包读档读成 `void` + 警告；规则书地形表自动列出；有一条守规则的用例 | ⬜ **未完成** |
+| **B. 地形型收容物（第 8 只）· 螺旋路** | **内容**：地形 `spiral-road`「螺旋路」——**数值照平原**（cost 1 / def 0 / height 0 / vision 0），只出 `terrainDefs` + `hooks`（`units: []`）。**异常效应**：地面单位在螺旋路上**逆时针走 1 格 → 单位高度 +1、顺时针走 1 格 → −1**；每在螺旋路上走满 **10 格**（各自计数，触发后清 0 重新数）→ 放出一只**未进场**的收容物（检索全部地图/规则里找不到的）+ 把**相邻随机一格**改成螺旋路（只排除越界与已是螺旋路，城/桥也照改）；路径上（含落脚格）出现非螺旋路 → 高度异常与计数清零。飞行单位不受影响。**设计细节看 §七** | tsc 绿、`test:rules` 绿、`test:ui` 绿、`npm run manual` 有 diff 且已提交；新用例：螺旋路能站/能走；逆时针走高度升、顺时针降（爬坡/射程/视线跟着变）；走满 10 格放出收容物 + 相邻改一格；离开清零；飞行单位不触发；核心无扩展时行为不变 | ⬜ **未完成** |
 | **C. 物品型收容物（第 9 只）** | **内容**：（待作者整理）——只出 `items`（没有兵种）。物品 `owner` 写 `'containment'`；槽位/是否被动/可见性/掉落方式（`ItemDef` 现有字段）按设计填 | 开了收容包：在关卡里拿得到、进背包、能用/能放；对手视图按 `visible` 裁；规则书物品表自动列出；存档往返；有一条守规则的用例 | ⬜ **未完成** |
 | **D. 世界规则型收容物（第 10 只）** | **内容**：（待作者整理）——**只有这一类**进 `CONTAINMENT.subRules` 子条目（`id` 正式名，不带兵种）。配套补规则书两处空白：① 规则书渲染子条目的 `manualNotes`（`## 标题` + `<!-- unlock: -->` 同一套语法）；② `allManualTermGates` / `allManualUnitGates` 也要汇总子条目的 `manualUnlocks`（百科涂黑）；③ 开局面板"收容"卡按 R2 的父子勾选自动多出这颗子勾选 | 只开这一条子条目能进对局、整包开时它也在；`npm run manual` 能进册；百科能按解锁表涂黑；有一条守规则的用例 | ⬜ **未完成** |
 | **E. 能力型收容物（第 11 只）** | **内容**：（待作者整理）——只出 `abilities` + 钩子（没有兵种）。**挂给谁由这只能力自己定**（在它的 `hooks` 里挑目标，例如 `onMatchStart` / `onRuleEnabled` 时挂到某单位）；挂上去用现成的 `unit.extraAbilities`（后天能力，规则层各处查询都会合并；先例：不灭孽蜥"适应"、修真） | 开了收容包：某个单位被挂上这条能力，它因此有了这项超能力；关包/不开时不挂；对手视图按设计处理（第一只先当公开信息）；有一条守规则的用例 | ⬜ **未完成** |
@@ -46,6 +46,18 @@
 5. 单位型收容物已有 7 只，不再重复做；做的是第 8~11 只。
 6. 本线仍按 `AGENTS.md` 二·五：一次一个模块、做完停下等人验收、**不 push 到 main、不在 main 上做（自己的分支照常 push）**。
 7. 这一轮**在 `Containment` 分支上做**（2026-12-21 先把它快进到 `origin/main` 的 `7ec4ac83`）。
+
+### 螺旋路（B 步）拍板追加（2026-12-21 晚）
+
+8. **高度走钩子**：核心加"单位高度"钩子（`unitHeightAdjust` + `unitHeightOf`），不往 `Unit` 加具名字段；值放 `unit.custom['spiral:height']`。
+9. **顺时针/逆时针**：最小外接正方形中心 + 方位角变化；跨中心那一步沿用该单位之前的累计方向。
+10. **10 格计数**：每只单位各自数；触发后**清 0 重新数**。
+11. **中途离开**：路径（含落脚格）出现非螺旋路 → 高度修正 + 计数一起清零。
+12. **未进场 = 检索全部地图和世界规则**：在单位表/物品表/地形表/已启用规则里都找不到它；**不维护"已放出"标记**（死了/被清理掉就再放）。
+13. **"第一次进场"口径**：每次从**外部**进来都调；单位自己在场上复制/增殖/分裂/孵化**不算**。生成入口加 `source?: 'internal'|'external'`，**缺省 = internal**（只有真正外部放的才写 external；关卡增援 = 内部）。
+14. **"改成自己"**：相邻随机一格只排除越界与已是螺旋路；城格、桥照改（后果见 §七）。
+15. **世界规则型收容物放出** = `api.setRuleOn`。
+16. **螺旋路数值 = 平原**（cost 1 / def 0 / height 0 / vision 0），除异常效应外无任何不同。
 
 ---
 
@@ -110,3 +122,98 @@
 | 旧存档迁移（`save-migrate.ts`） | 本轮的字段（`extraAbilities`、模块声明）已有或只在定义层，不进存档 |
 | 兵种编辑器/上帝模式里新形式的入口 | 先跑通关卡里的出现方式；要进编辑器另说 |
 | 给大包拆子条目（季节、海军……） | 仍不做 |
+
+---
+
+## 七、B 步详细设计 · 螺旋路（地形型收容物，第 8 只）
+
+> 这一节是 B 行的展开（2026-12-21 晚，作者口述规则 + 讨论定稿）。
+> 动手前先读这一节；进度只回 §一 B 行看。
+
+### 7.1 规则（作者定）
+
+1. **地形** `spiral-road`「螺旋路」：**和平原完全一样的数值**（cost 1 / def 0 / height 0 / vision 0），
+   只有名字、单字、颜色不同；`passage: 'ground'`、`owner: 'containment'`、`boards: ['earth']`。
+   除了下面的异常效应没有任何不同。
+2. **单位高度**（不是地形高度，是**单位自己**的高度修正）：
+   - 单位站在螺旋路上、**逆时针走 1 格** → 这个单位的高度修正 **+1**；
+   - **顺时针走 1 格** → **−1**；
+   - "高度"影响**所有和高度有关的东西**（步耗爬坡、射程高差、视线遮挡）——不另行筛选。
+3. **顺时针/逆时针**：以"这一片**连续螺旋路**的**最小外接正方形**中心"为圆心，看单位这一步
+   从 A 格到 B 格的方位角变化判顺逆；**跨中心的那一步沿用这个单位之前的累计方向**
+   （之前顺就顺、逆就逆、0 就 0）；第一次走、没有之前方向时算 0。
+4. **10 格计数**：每只单位**各自数**在螺旋路上走了几格；**满 10 格触发**：放出一只**未进场**的收容物
+   + 把**相邻随机一格**改成螺旋路；触发后**计数清 0 重新数**。
+5. **中途离开**：这次移动的**路径上（含落脚格）**出现非螺旋路 → 这个单位的高度修正 + 计数清零。
+6. **只有地面单位触发**；飞行单位（空中层）不受影响。
+7. **"未进场"**：通过检索全部地图和世界规则判定——这只收容物在不在本局的单位表 / 物品表 / 地形表 /
+   已启用规则里；都不在 = 未进场。**不维护"已放出"标记**（放出来就在场了、检索得到；死了/被清理了
+   检索不到就再放）。
+8. **放出时"去哪"由收容物自己定**：核心加一个"**外部纳入**"时机（见 7.3），
+   收容物自己声明"第一次进场时去哪"（单位挑位置、物品决定掉哪、能力挑单位挂、地形改格、世界规则走 `api.setRuleOn`）。
+9. **"改成自己"**：相邻随机一格只排除**越界**与**已是螺旋路**；城格、桥、水、山、有单位的格**都照改**。
+10. **"第一次进场"的口径**：**每次从外部进来都调**；单位自己在场上复制/增殖/分裂/孵化**不算**。
+    （例如蜡像增殖、鸡人产卵、雕像粉末复活、海鳗复活……都是内部；玩家/事件/螺旋路生成的算外部。）
+
+### 7.2 核心改动（4 处，都是"加钩子/加可选参数"，不改既有规则行为）
+
+| # | 改什么 | 为什么 | 没扩展时 |
+|---|---|---|---|
+| ① 单位高度钩子 | `ExpansionHooks` 加 `unitHeightAdjust?({state, unit, base}) → number`（缺省 0）；`rules.ts` 加 `unitHeightOf(s, unit) = 地形高度 + 扩展修正`。把三处读高度的地方改读它：步耗（`stepCostAdjust` 调用点，`rules.ts:1588` 一带，把单位传进去）、射程（`rangeHeightAdjust`，`rules.ts:1620`）、视线（`terrainBlocksSight`，`sight.ts:193`，要传观察者单位） | 让"单位高度"真的存在并影响所有高度相关规则 | 修正 0 = 与今天完全一样 |
+| ② 逐格移动通知 | `ExpansionHooks` 加 `onUnitStep?({state, unit, fromX, fromY, toX, toY})`（或复用现有钩子形状）；`doMove` 的 `movePath`（`rules.ts:7413` 已算出逐格坐标）逐格发给扩展 | 顺/逆时针要逐格判；"中途离开"要判路径上的每一格 | 不挂 = 空操作 |
+| ③ 外部纳入钩子 | `ExpansionHooks` 加一组"从外部纳入"的时机（放在 `onUnitSpawned` / `onRuleEnabled` 旁边）：单位 `onUnitEnteredFromOutside`、物品 `onItemPlacedFromOutside`、地形 `onTerrainPlacedFromOutside`、能力 `onAbilityAttachedFromOutside`、规则 `onRuleEnabledFromOutside`。**收容物模块**上声明"我进来时去哪" | 螺旋路放出收容物时、收容物自己决定去哪 | 不挂 = 空操作 |
+| ④ `source` 可选标记 | 给"生成单位"的入口加可选参数 `source?: 'internal' \| 'external'`，**缺省 = internal**（少改——只有真正从外部放的才显式写 `'external'`，如螺旋路放出；关卡增援沿用缺省 = 内部） | 区分"外部召唤"与"自己增殖" | 缺省 = 今天的行为 |
+
+> ① 存值：`unit.custom['spiral:height']`（`Unit.custom` 是既有扩展沙盒，不给 `Unit` 加具名属性，**不改存档结构**）。
+> ② 计数/方向：`unit.custom['spiral:steps']` / `unit.custom['spiral:lastDir']`——同样在 `custom`。
+
+### 7.3 "外部纳入"钩子的形状（③ 的展开）
+
+- 收容物模块（`ContainmentModule`）新增可选字段 `onFirstEnter?: ...` / 或模块自己挂到 `hooks` 上。
+- 时机：单位/物品/地形/能力/规则**第一次被外部弄进这一局**时调一次；**自己增殖的不调**（④ 的 `source` 区分）。
+- 落地分四种（由收容物自己选）：单位 → 自己挑位置 `api.spawn`；物品 → 自己决定 `state.drops.push({x,y,fromType:'item:<id>'})`；
+  能力 → 自己给某单位 `extraAbilities` 加 id；地形 → 自己改格 `api.patchTerrain`（或直接改 tile）；
+  世界规则 → `api.setRuleOn(s, 规则id, true, by)`。
+- 螺旋路触发时做的事：检索所有未进场收容物 → 随机挑一只 → 调它的"外部纳入"钩子。
+
+### 7.4 收容包内新建（`src/core/containment/spiral-road/`）
+
+| 文件 | 内容 |
+|---|---|
+| `data.ts` | `SPIRAL_ROAD = 'spiral-road'`；`SPIRAL_ROAD_DEF: TerrainDef`（数值照平原） |
+| `geometry.ts` | 纯函数：`spiralRoadCenter(cells)`（连续螺旋路 → 最小外接正方形中心）、`dirOf(from, to, center, lastDir)`（方位角变化 → +1 逆 / −1 顺 / 0，跨中心沿用 lastDir）、`isContinuous` |
+| `hooks.ts` | `onUnitStep`：判方向改 `spiral:height` 与 `count`；到 10 触发「放出 + 改相邻一格 + 清 0」；路径含非螺旋路 → 清三键；飞行单位跳过 |
+| `index.ts` | 模块形状：`SPIRAL_ROAD_MODULE = { units: [], terrainDefs: [SPIRAL_ROAD_DEF], hooks }`，放进 `CONTAINMENT_MODULES`（A 步已支持） |
+| `index.ts`（收容包） | `manualNotes` 补「## 螺旋路」一条（带 `<!-- unlock: … -->`）；`containment/README.md` 增一行 |
+
+**关卡**：在收容关卡里用现有 `terrain` 事件/地图把螺旋路刷进去——`LEVEL_TERRAINS` 从地形定义自动派生（R1 已做），无需改白名单。
+
+**"未进场"检索**（`containment/spiral-road/release.ts`）：查 `state.unitTypes` / `state.itemTable` / `terrainTableFor(...)` / `activeExpansions`
+里的收容物，都不在 = 未进场；单位类 `state.unitTypes[id]`、物品类 `itemTableFor`、地形类 `terrainTableFor`、世界规则 `activeExpansions`。
+
+### 7.5 验收（B 行"如何验收"的展开）
+
+新增 `scripts/tests/packs/spiral-road.test.ts`（守规则、不钉数值）：
+1. 螺旋路能站/能走（`canStandAt` / `stepCostInto` 与平原同价）。
+2. 逆时针走 1 格 → `unitHeightOf` +1；顺时针走 1 格 → −1；两种方向都走对时高度归回。
+3. 高度异常真的影响高差（E 爬坡 / 射程）——用 `unitHeightOf` 与外层结果断言，别钉死具体数值。
+4. 在螺旋路上走满 10 格 → 触发一次：有未进场收容物被放出（检索 → 它的钩子被调）、旁边一格变成螺旋路、计数清 0。
+5. 路径（含落脚格）出现非螺旋路 → 高度修正与计数清 0。
+6. 飞行单位在螺旋路上走 → 高度不变、计数不涨。
+7. 无扩展时的核心行为不变（`unitHeightOf` 无钩子 = 地形高度）。
+
+### 7.6 不做的（B 步）
+
+- 地图生成器认螺旋路（新地貌）——关卡手动刷即可。
+- "已放出"持久标记——按作者口径，不维护（检索不到就是未进场）。
+- 城格/桥的额外保护——**照改**（作者明确要）。
+
+### 7.7 城格/桥照改的后果（作者已拍板，写下来备查）
+
+- **城格**：`cityId` 留在格子上（这座城仍是这座城），但 `terrain` 从 `'city'` 变成 `'spiral-road'`——
+  这一格不再有城格的地形数值、AI 不再把它当城格、`sight.ts` 不再跳过它（城格原本永不挡视线）。
+  等于"这座城的 2×2 占格里被挖了一角"。**照作者口径照改，不改任何保护。**
+- **桥**：`bridge` 字段还在（`bridgeAt(tile)` 仍返回桥），`surfaceTerrain` 仍返回 `'bridge'`；
+  只是真实地形（河床）从 `'water'` 变成 `'spiral-road'`。陆军走桥照旧；桥塌了
+  `removeUnitBridge` 之后会露出螺旋路而不是水。**照样改。**
+- 改法是直接写 `tile.terrain`（不走 `patchTerrain`，它会跳过城/桥且到期还原）。
