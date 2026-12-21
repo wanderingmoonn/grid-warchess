@@ -323,8 +323,19 @@ function durableMatchText(w: JSDOM['window']): string | null {
 }
 
 function storedMatchText(w: JSDOM['window']): string | null {
-  const state = readMatchRecord(w.localStorage);
+  const state = readCurrentSlot(w) ?? readMatchRecord(w.localStorage, 'warchess:match:v1:slot:1');
   return state ? JSON.stringify(state) : null;
+}
+
+/** 读「当前槽」的存档（2026-12-21 存档槽）：读清单里的 current 指向哪个槽 */
+function readCurrentSlot(w: JSDOM['window']): GameState | null {
+  try {
+    const meta = JSON.parse(w.localStorage.getItem('warchess:slots:v1') ?? '{"current":0}') as { current?: number };
+    const n = typeof meta.current === 'number' ? meta.current : 0;
+    return readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:${n}`);
+  } catch {
+    return readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:0`);
+  }
 }
 
 /**
@@ -3904,7 +3915,7 @@ check('升级后城市更硬，产兵列表也多出二级兵', () => {
   assert.ok(!unlockList.includes('长枪兵'), '长枪兵应该已经从锁定名单里消失');
 });
 
-check('打过一局之后回首页，「继续上一局」就亮了', () => {
+await checkAsync('打过一局之后回首页，「继续上一局」就亮了并且点一下直接接回当前那一局', async () => {
   // 上面已经开过好几局，所以这里应该能接着打——与"第一次来"那条正好成对
   goHome();
   const home = doc.querySelector('.title-screen');
@@ -3912,11 +3923,13 @@ check('打过一局之后回首页，「继续上一局」就亮了', () => {
   const cont = home!.querySelector<HTMLButtonElement>('[data-title="continue"]');
   assert.equal(cont!.disabled, false, '打过一局之后应该能接着打');
 
-  // 点「继续」= 原地撤层回到棋盘，不该弹面板、也不该换局
+  // 点「继续」= 打开存档槽列表，同时把当前那一槽接回去（不用再点一次槽）；异步要等一拍
   const tiles = doc.querySelectorAll('.tile').length;
   cont!.click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(doc.querySelector('.title-screen'), null, '继续之后首页应该收起');
-  assert.equal(doc.querySelector('.modal-mask'), null, '继续不该弹开局面板');
+  assert.equal(doc.querySelector('.slots-mask'), null, '接回当前那一局后槽面板收起');
+  assert.equal(doc.querySelector('.start-panel'), null, '继续不该弹开局面板');
   assert.equal(doc.querySelectorAll('.tile').length, tiles, '继续应该回到原来那一局，而不是新开一张图');
 });
 
@@ -4592,7 +4605,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -6131,7 +6144,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
     'set-motion',
     'chime-range',
     'chime-test',
-    'export',
+    'save-slots',
     'new-game',
     'manual',
     'feedback',
@@ -6678,7 +6691,7 @@ await checkAsync('「打到全灭」的终止条件是一方所有单位全死�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -6750,7 +6763,7 @@ await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -7676,7 +7689,7 @@ check('手操选中部队后点相邻敌人，直接开火（2026-11-22 回撤�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -7741,7 +7754,7 @@ check('打不到的敌人还是只弹属性卡，不会凭空开火', () => {
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -7934,7 +7947,7 @@ check('存档里有一条对不上的兵种，页面仍然能起来（不白屏�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
 
   let thrown: unknown = null;
   try {
@@ -7975,7 +7988,7 @@ check('地址栏带 ?fresh=1 能清掉本机存档重开', () => {
   // 20×20 的存档，重开之后应该回到默认的 12×12
   st.w = 20;
   st.h = 20;
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
   assert.equal(
     w.document.querySelectorAll('.tile').length,
@@ -8055,7 +8068,11 @@ function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: JSDOM['window'
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  if (st !== undefined) w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  // 2026-12-21 存档槽：测试传进来的局面放进 0 号自动存档，并把它标成「当前槽」
+  if (st !== undefined) {
+    w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st));
+    w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} }));
+  }
   prep?.(w);
   w.eval(code);
   return w;
@@ -8374,7 +8391,7 @@ await checkAsync('存档：参战和观战的快照写入房间槽，离页时�
   initial.fog = false;
   const next = structuredClone(initial);
   next.players.A.gold += 7;
-  const roomKey = `${MATCH_KEY}:room:${code}`;
+  const slot0 = `${MATCH_KEY}:slot:0`;
 
   for (const spectator of [false, true]) {
     let snapshot: RoomUpdate = {
@@ -8385,9 +8402,14 @@ await checkAsync('存档：参战和观战的快照写入房间槽，离页时�
       state: initial, canUndo: false, messages: [], watchers: 0,
     };
     const w = bootWith(local, '?loadSave=1&debug=1', (win) => {
-      win.localStorage.setItem('warchess:room-current', code);
+      // 2026-12-21 存档槽：房间信息挂在当前槽上（清单 room[N]）+ 本机席位令牌
       win.sessionStorage.setItem('warchess:in-room', code);
       win.localStorage.setItem(seatStorageKey(code), JSON.stringify({ code, seat: 'A', token: 'fixture-seat-token', spectator }));
+      const meta = JSON.parse(win.localStorage.getItem('warchess:slots:v1') ?? '{"v":1,"current":0,"savedAt":{},"room":{}}');
+      meta.room = { 0: { code, seat: 'A', spectator } };
+      win.localStorage.setItem('warchess:slots:v1', JSON.stringify(meta));
+      // 刷新回房（resumeRoom）看两个东西：标签页会话标记 + 清单里「当前槽挂着哪个房间」
+      win.localStorage.setItem('warchess:room-current', code);
       win.fetch = async (input) => String(input).endsWith('/snapshot')
         ? new Response(JSON.stringify({ data: snapshot }))
         : new Response('{}', { status: 404 });
@@ -8403,16 +8425,16 @@ await checkAsync('存档：参战和观战的快照写入房间槽，离页时�
     };
     try {
       await waitForRevision(1);
-      assert.equal(readMatchRecord(w.localStorage, roomKey)?.seed, initial.seed, '入房后的第一份快照应立即写入房间槽');
-      assert.equal(w.localStorage.getItem(MATCH_KEY), JSON.stringify(local));
+      assert.equal(readMatchRecord(w.localStorage, slot0)?.seed, initial.seed, '入房后的第一份快照应立即写入当前槽');
 
       snapshot = { ...snapshot, revision: 2, state: next };
       w.dispatchEvent(new w.Event('focus'));
       await waitForRevision(2);
-      assert.equal(readMatchRecord(w.localStorage, roomKey)?.players.A.gold, initial.players.A.gold, '同回合快照应进入保存队列');
+      assert.equal(readMatchRecord(w.localStorage, slot0)?.players.A.gold, initial.players.A.gold, '同回合快照应进入保存队列');
       w.dispatchEvent(new w.Event('pagehide'));
-      assert.equal(readMatchRecord(w.localStorage, roomKey)?.players.A.gold, next.players.A.gold, '离页应把排队快照写到房间槽');
-      assert.equal(w.localStorage.getItem(MATCH_KEY), JSON.stringify(local));
+      assert.equal(readMatchRecord(w.localStorage, slot0)?.players.A.gold, next.players.A.gold, '离页应把排队快照写到当前槽');
+      // 房间信息随槽保存：这一槽现在记着房间号与席位
+      assert.match(w.localStorage.getItem('warchess:slots:v1') ?? '', new RegExp(`"code":"${code}"`), '槽里应带着房间号');
     } finally {
       w.close();
     }
@@ -8463,7 +8485,8 @@ await checkAsync('联机：拖文件留在房间，切房立即清除上一间�
     assert.equal(fileRead, false);
     assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true);
     allowNextRoom();
-    assert.ok(await until(() => w.localStorage.getItem('warchess:room-current') === nextCode));
+    // 2026-12-21 存档槽：进房不再写 warchess:room-current——房间号与席位挂在当前槽的清单里
+    assert.ok(await until(() => (w.localStorage.getItem('warchess:slots:v1') ?? '').includes(nextCode)), '进新房后当前槽应记下新房间号');
     assert.ok(d.querySelector('.chat-log .chat-empty'), '新房间应显示空聊天状态');
     assert.equal(d.querySelector('.chat-log .chat-line'), null);
     assert.equal(input.value, '');
@@ -9096,16 +9119,17 @@ check('错误恢复：清空本机对局前备份，保留房间草稿和旧备�
     const w = bootWith(st);
     const storage = w.localStorage;
     const oldBackup = `${MATCH_KEY}.broken`;
-    const roomKey = `${MATCH_KEY}:room:FIX001`;
+    const otherSlot = `${MATCH_KEY}:slot:3`;
     try {
       storage.setItem(oldBackup, '旧备份');
-      storage.setItem(roomKey, '房间检查点');
-      storage.setItem(`${roomKey}:delta`, '房间增量');
-      storage.setItem(`${roomKey}:camera`, '房间相机');
+      storage.setItem(otherSlot, '别的槽的检查点');
+      storage.setItem(`${otherSlot}:delta`, '别的槽增量');
+      storage.setItem(`${otherSlot}:camera`, '别的槽相机');
       const setItem = w.Storage.prototype.setItem;
       if (denyBackup) {
+        // 备份键现在是「槽 0 的 .broken」（2026-12-21 存档槽）；模拟存储已满拒写
         w.Storage.prototype.setItem = function (key: string, value: string) {
-          if (key.startsWith(oldBackup)) throw new w.DOMException('测试存储已满', 'QuotaExceededError');
+          if (key.startsWith(`${MATCH_KEY}:slot:0.broken`)) throw new w.DOMException('测试存储已满', 'QuotaExceededError');
           setItem.call(this, key, value);
         };
       }
@@ -9113,19 +9137,18 @@ check('错误恢复：清空本机对局前备份，保留房间草稿和旧备�
       const banner = w.document.getElementById('fatal-banner')!;
       assert.doesNotMatch(banner.textContent ?? '', /旧存档已另存/);
       banner.querySelector<HTMLButtonElement>('button')!.click();
-      assert.equal(storage.getItem(roomKey), '房间检查点');
-      assert.equal(storage.getItem(`${roomKey}:delta`), '房间增量');
-      assert.equal(storage.getItem(`${roomKey}:camera`), '房间相机');
+      assert.equal(storage.getItem(otherSlot), '别的槽的检查点');
+      assert.equal(storage.getItem(`${otherSlot}:delta`), '别的槽增量');
+      assert.equal(storage.getItem(`${otherSlot}:camera`), '别的槽相机');
       assert.equal(storage.getItem(oldBackup), '旧备份');
+      const slot0Key = `${MATCH_KEY}:slot:0`;
       if (denyBackup) {
-        assert.equal(readMatchRecord(storage)?.seed, seed);
+        assert.equal(readMatchRecord(storage, slot0Key)?.seed, seed);
         assert.match(banner.textContent ?? '', /无法完成存档备份/);
       } else {
         w.dispatchEvent(new w.Event('pagehide'));
-        assert.equal(storage.getItem(MATCH_KEY), null);
-        assert.equal(storage.getItem(`${MATCH_KEY}:delta`), null);
-        assert.equal(storage.getItem(`${MATCH_KEY}:camera`), null);
-        assert.equal(readMatchRecord(storage, `${oldBackup}.2`)?.seed, seed);
+        assert.equal(readMatchRecord(storage, slot0Key), null, '清空之后槽 0 没有存档了');
+        assert.equal(readMatchRecord(storage, `${slot0Key}.broken`)?.seed, seed, '原档另存成槽 0 的 .broken 备份');
       }
     } finally {
       w.close();
@@ -10432,8 +10455,8 @@ await checkAsync('复盘：界面按"别人的棋"渲染——能改局的东西
   assert.equal(topBtn('toggle-ai')?.hidden, false, '退出后顶栏要复原');
   topBtn('settings')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   assert.ok(
-    d.querySelector('.modal-mask [data-act="export"]'),
-    '退出复盘后设置里的「导出对局」要回来',
+    d.querySelector('.modal-mask [data-act="save-slots"]'),
+    '退出复盘后设置里的「存档槽」要回来',
   );
   d.querySelector<HTMLElement>('[data-act="settings-close"]')!.dispatchEvent(
     new w.MouseEvent('click', { bubbles: true }),
@@ -10469,7 +10492,7 @@ await checkAsync('AI：新对局会使上一局仍在加载的 AI 失效', async
     tap('[data-act="new-match"]');
     assert.ok(await until(() => !!w.document.querySelector('[data-act="start"]')), '开局面板应已加载');
     tap('[data-act="start"]');
-    const save = () => readMatchRecord(w.localStorage);
+    const save = () => readCurrentSlot(w);
     for (let i = 0; i < 40 && save()?.seed === base.seed; i++) await wait(20);
     const fresh = save();
     assert.ok(fresh && fresh.seed !== base.seed, '新对局应已经落盘');
@@ -10527,7 +10550,7 @@ await checkAsync('指挥官模式：上一局的批次退出时不收尾新一�
     tap('[data-role="commander"]');
     tap('[data-first="A"]');
     tap('[data-act="start"]');
-    assert.ok(await until(() => readMatchRecord(w.localStorage)?.seed !== base.seed), '新对局应已开始');
+    assert.ok(await until(() => readCurrentSlot(w)?.seed !== base.seed), '新对局应已开始');
     assert.ok(w.document.querySelector(run), '新对局应立即允许执行第一批');
 
     holdSteps = true;
@@ -13188,7 +13211,7 @@ await checkAsync('无双胜利战报直接进下一关，最后一关回到无�
       if (target) {
         assert.ok(next);
         next.click();
-        const after = readMatchRecord(w.localStorage)!;
+        const after = readCurrentSlot(w)!;
         assert.equal(after.config.level?.id, target.levelId);
         assert.equal(after.turn, 1);
         assert.equal(after.winner, null);
@@ -15648,14 +15671,15 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
     const down = new fresh.MouseEvent('pointerdown', { bubbles: true, button: 0 });
     Object.defineProperty(down, 'pointerType', { value: 'touch' });
     foe.dispatchEvent(down);
-    const saved = fresh.localStorage.getItem('warchess:match:v1');
+    const slot0Key = `${MATCH_KEY}:slot:0`;
+    const saved = fresh.localStorage.getItem(slot0Key);
     tap('.unit[data-id="forecast-foe"]');
     const preview = fresh.document.querySelector<HTMLElement>('#combat-preview')!;
     assert.equal(preview.hidden, false);
     assert.match(preview.textContent ?? '', /28 → 17/);
     assert.equal(fresh.document.querySelector('#app')?.getAttribute('data-combat-confirm'), 'true');
     assert.match(fresh.document.querySelector('.combat-cues[data-phase="preview"]')?.textContent ?? '', /−11.*本方 −6/);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
+    assert.equal(fresh.localStorage.getItem(slot0Key), saved);
     tap('[data-combat="confirm"]');
     assert.equal(preview.hidden, true);
     const after = JSON.parse(durableMatchText(fresh)!);
@@ -15747,7 +15771,7 @@ check('详情抽屉：选中更新摘要，展开与收起保留按钮焦点且�
     const source = fresh.document.querySelector('.unit[data-id="forecast-own"]')!;
     assert.ok(source.querySelector('.unit-glyph'));
     assert.equal(source.querySelector('.unit-insignia svg')?.getAttribute('aria-hidden'), 'true');
-    const saved = fresh.localStorage.getItem('warchess:match:v1');
+    const saved = fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`);
     button.focus();
     tap('[data-act="drawer-toggle"]');
     assert.equal(drawer.dataset.expanded, 'true');
@@ -15764,7 +15788,7 @@ check('详情抽屉：选中更新摘要，展开与收起保留按钮焦点且�
     tap('[data-act="drawer-toggle"]');
     assert.equal(drawer.dataset.expanded, 'false');
     assert.equal(button.getAttribute('aria-expanded'), 'false');
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), saved);
   } finally {
     fresh.close();
   }
@@ -15796,13 +15820,13 @@ check('首页沙盘：没有对局时显示示意，启动占位局不落盘', (
   try {
     assert.ok(fresh.document.querySelector('.title-sandtable'));
     assert.equal(fresh.document.querySelector('.title-sandtable-match'), null);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), null);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), null);
   } finally {
     fresh.close();
   }
 });
 
-check('首页续局：有存档时「继续上一局」直接位于左侧主按钮列，点击回到同一局', () => {
+await checkAsync('首页续局：有存档时「继续上一局」直接位于左侧主按钮列，点击回到同一局', async () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261121, {});
   st.tiles[0]!.terrain = 'mountain';
   const fresh = bootWith(st, '');
@@ -15813,8 +15837,11 @@ check('首页续局：有存档时「继续上一局」直接位于左侧主按�
     assert.match(card.getAttribute('aria-label') ?? '', /继续上一局.*回合/);
     assert.deepEqual([...home.querySelectorAll('[data-title="continue"]')], [card]);
     assert.equal(home.querySelector('[data-title="ui-layout"]'), null);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), JSON.stringify(st));
+    // 2026-12-21 存档槽：测试把局面放进 0 号自动存档并标成当前槽；点「继续上一局」直接接回它（异步要等一拍）
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), JSON.stringify(st));
     card.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(fresh.document.querySelector('.slots-mask'), null, '接回当前那一局后槽面板收起');
     assert.equal(fresh.document.querySelector('.title-screen'), null);
     assert.ok(fresh.document.querySelector('.tile.t-mountain[data-x="0"][data-y="0"]'));
   } finally {
@@ -15822,12 +15849,90 @@ check('首页续局：有存档时「继续上一局」直接位于左侧主按�
   }
 });
 
-check('续局视角：同一存档还原档位和地图中心，首页隐藏时保留已存视角', () => {
+await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前、继续别的槽、删槽都能用', async () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261221, {});
+  st.tiles[0]!.terrain = 'forest';
+  const fresh = bootWith(st, '');
+  try {
+    const d = fresh.document;
+    const click = (sel: string) => {
+      const el = d.querySelector<HTMLElement>(sel);
+      assert.ok(el, `找不到 ${sel}`);
+      el!.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    };
+    const waitFor = async (fn: () => boolean) => {
+      for (let i = 0; i < 40 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(fn(), '等待条件超时');
+    };
+    // 从设置弹窗「存档槽」进去（不经过「继续上一局」）
+    click('[data-act="settings"]');
+    click('[data-act="save-slots"]');
+    const panel = () => d.querySelector<HTMLElement>('.slots-mask');
+    assert.ok(panel(), '设置里的「存档槽」应打开槽面板');
+    assert.equal(panel()!.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
+    assert.ok(panel()!.querySelector('[data-slot="0"].is-current'), '当前那一局在 0 号自动存档里');
+
+    // 把当前这一局存进槽 2：面板里立刻变成「已存」，localStorage 多出槽 2
+    click('[data-slot="2"] [data-act="slot-save-current"]');
+    assert.ok(d.querySelector('[data-slot="2"] [data-act="slot-export"]'), '存完槽 2 立刻出现导出入口');
+    assert.ok(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), '槽 2 应已写入');
+    assert.ok(readMatchRecord(fresh.localStorage, `${MATCH_KEY}:slot:2`), '槽 2 能读回来');
+    assert.ok(panel()!.querySelector('[data-slot="2"] [data-act="slot-export"]'), '槽 2 现在有导出入口');
+
+    // 删掉槽 2
+    fresh.confirm = () => true;
+    click('[data-slot="2"] [data-act="slot-clear"]');
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), null, '删槽后键应被清掉');
+
+    // 再从槽列表里点「继续」切到另一个槽：先把局面改个地形存进槽 3，再切回 0 号
+    const other = structuredClone(st);
+    other.tiles[0]!.terrain = 'hill';
+    fresh.localStorage.setItem(`${MATCH_KEY}:slot:3`, JSON.stringify(other));
+    fresh.document.querySelector<HTMLElement>('[data-act="slot-close"]')?.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    fresh.localStorage.setItem(`${MATCH_KEY}:slot:3`, JSON.stringify(other));
+    // 面板已关，重新从设置打开并点槽 3 的「继续」
+    click('[data-act="settings"]');
+    click('[data-act="save-slots"]');
+    await waitFor(() => !!panel()?.querySelector('[data-slot="3"] [data-act="slot-continue"]'));
+    click('[data-slot="3"] [data-act="slot-continue"]');
+    await waitFor(() => !d.querySelector('.slots-mask'));
+    assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '切到槽 3 之后棋盘应是槽 3 那局');
+    assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).current, 3, '当前槽跟着切到 3');
+  } finally {
+    fresh.close();
+  }
+});
+
+await checkAsync('旧存档迁移：旧单槽（warchess:match:v1）挪到槽 1 并成为当前槽，旧键清掉', async () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261221, {});
+  st.tiles[0]!.terrain = 'hill';
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  w.eval(code);
+  try {
+    const d = w.document;
+    assert.equal(w.localStorage.getItem('warchess:match:v1'), null, '旧单槽搬走后旧键清掉');
+    assert.equal(readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:1`)?.seed, st.seed, '旧存档坐进槽 1');
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:slots:v1')!).current, 1, '当前槽指向槽 1');
+    assert.ok(d.querySelector('.title-screen'), '有存档时先停在首页');
+    d.querySelector<HTMLButtonElement>('.title-actions button.title-resume')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '点继续接回槽 1 那一局');
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('续局视角：同一存档还原档位和地图中心，首页隐藏时保留已存视角', async () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 32 }, 20261123, {});
   const fresh = bootWith(st, '');
   try {
     const savedCamera = { seed: st.seed, w: st.w, h: st.h, board: 'earth', zoom: 2, x: 0.62, y: 0.72 };
-    const key = 'warchess:match:v1:camera';
+    // 当前槽 = 0 号自动存档（bootWith 放的局面就在这），相机记在槽 0 的相机键上
+    const key = `${MATCH_KEY}:slot:0:camera`;
     fresh.localStorage.setItem(key, JSON.stringify(savedCamera));
     const { document } = fresh;
     const wrap = document.querySelector<HTMLElement>('#board-wrap')!;
@@ -15839,14 +15944,15 @@ check('续局视角：同一存档还原档位和地图中心，首页隐藏时�
     fresh.dispatchEvent(new fresh.Event('pagehide'));
     assert.equal(fresh.localStorage.getItem(key), JSON.stringify(savedCamera));
     document.querySelector<HTMLButtonElement>('.title-resume')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(document.querySelector('[data-ref="zoom-fit"]')?.textContent, '2×');
     assert.ok(Math.abs(scroll.scrollLeft - 296) < 1);
     assert.ok(Math.abs(scroll.scrollTop - 376) < 1);
     scroll.scrollLeft = 280;
-    const savedMatch = fresh.localStorage.getItem('warchess:match:v1');
+    const savedMatch = fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`);
     fresh.dispatchEvent(new fresh.Event('pagehide'));
     assert.equal(JSON.parse(fresh.localStorage.getItem(key)!).x, 0.6);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), savedMatch);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), savedMatch);
   } finally {
     fresh.close();
   }
@@ -15857,7 +15963,7 @@ check('续局视角：旧对局或已移除棋盘的记录不会影响续局', (
   for (const camera of [{ seed: st.seed + 1, board: 'earth' }, { seed: st.seed, board: 'removed' }]) {
     const fresh = bootWith(st, '');
     try {
-      fresh.localStorage.setItem('warchess:match:v1:camera', JSON.stringify({
+      fresh.localStorage.setItem(`${MATCH_KEY}:slot:0:camera`, JSON.stringify({
         ...camera, w: st.w, h: st.h, zoom: 3, x: 0.7, y: 0.8,
       }));
       fresh.document.querySelector<HTMLButtonElement>('.title-resume')!.click();
@@ -15927,12 +16033,12 @@ check('顶栏可动计数：显示可行动兵力并支持一键定位选中', (
 check('布局工具：已统一收敛至 refined 现代布局，保留深浅色设置且不破坏存档', () => {
   const fresh = bootWith(combatFixture());
   try {
-    const saved = fresh.localStorage.getItem('warchess:match:v1');
+    const saved = fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`);
     assert.equal(applyUiLayout(fresh.document.documentElement), 'refined');
     fresh.document.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     fresh.document.querySelector<HTMLElement>('[data-act="set-theme"][data-theme="modern"]')!.click();
     assert.equal(fresh.document.documentElement.dataset.ui, 'modern');
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), saved);
   } finally {
     fresh.close();
   }
@@ -16072,7 +16178,7 @@ await checkAsync('v4 按需加载后能用公共行动预算完成实际回合',
     let after: GameState = st;
     for (let i = 0; i < 70 && after.current === 'B'; i++) {
       await wait(50);
-      after = readMatchRecord(w.localStorage) ?? st;
+      after = readCurrentSlot(w) ?? st;
     }
     assert.equal(after.current, 'A');
     assert.ok(after.turn > st.turn);

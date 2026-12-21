@@ -89,6 +89,12 @@ v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10
 
 ## 三、四个入口，一个收口
 
+> **2026-12-21 存档槽**：对局本身还是 `GameState`（形状没变，`version` 仍是 18），
+> 只是存放位置从一条 `warchess:match:v1` 变成 0 号自动存档 + 1~6 号手动槽
+> （`warchess:match:v1:slot:N`，见 `storage/save-slots.ts`）。旧单槽在启动时由
+> `migrateLegacySlots` 整份搬进槽 1（增量、相机一起搬，旧键清掉），读档仍走
+> `readMatchRecord` → `decodeGameState`，不在 `save-migrate.ts` 的版本链里。
+
 ```
 本地存档   storage/match-record.ts:readMatchRecord   ┐
 回放报告   core/replay-file.ts                       ├─→ core/state-file.ts

@@ -246,6 +246,8 @@ import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
+  connectRoom,
+  loadSeat,
   normalizeCode,
   originMismatch,
   saveSeat,
@@ -259,21 +261,38 @@ import { createRoomPolling } from './net/room-polling.ts';
 import { createRoomSession } from './net/room-session.ts';
 import { inviteLink as inviteLinkOf } from './net/invite.ts';
 import {
+  activeSlot,
   backupMatch,
   clearMatch,
   clearMatchCamera,
   exportMatch,
   flushMatchSave,
   importMatch,
-  isSaveScope,
   loadMatch,
   loadMatchCamera,
   queueMatchSave,
   saveMatch,
   saveMatchCamera,
-  setSaveScope,
+  saveToSlot,
+  setSaveSlot,
+  setSlotRoom,
   suspendSaves,
 } from './storage/save.ts';
+import {
+  SLOT_AUTO,
+  clearSlot,
+  currentSlot as storageCurrentSlot,
+  exportTextOfSlot,
+  listSlots,
+  migrateLegacySlots,
+  readSlot,
+  rememberSlotRoom,
+  setCurrentSlot as rememberCurrentSlot,
+  slotInfo,
+  writeSlotText,
+  type SlotRecord,
+  type SlotRoomInfo,
+} from './storage/save-slots.ts';
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
@@ -281,6 +300,7 @@ import { applyUiTheme, currentUiMotionPreference, installUiConsole, uiMotionAllo
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { openSettingsDialog } from './ui/settings.ts';
+import { openSaveSlotsPanel, type SlotView } from './ui/save-slots.ts';
 import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
@@ -580,8 +600,24 @@ if (new URLSearchParams(location.search).has('fresh')) {
  * 「继续上一局」时才装进来。在点之前**挂起自动存档**，
  * 否则这局占位会立刻覆盖掉真正的存档（那才是灾难）。
  */
+/*
+ * 存档槽（2026-12-21）：第一次启动先把旧单槽（warchess:match:v1）和旧房间草稿
+ * 搬进 1 号槽，再把「当前槽」对齐到上一次用的那个（清单里记着）。
+ */
+try {
+  migrateLegacySlots(localStorage);
+} catch {
+  // 存储不可用：照样按 0 号槽当纯内存对局跑
+}
+// 当前槽 + 它挂着的房间（刷新/重开页面之后，房间和槽一起恢复）
+{
+  const cur = storageCurrentSlot(localStorage);
+  setSaveSlot(cur, slotInfo(localStorage, cur).room);
+}
 const bootSave = loadMatch();
 let hasRealSave = bootSave !== null;
+/** 当前对局所在的槽（0 自动 / 1~6 手动）；自动存档就写进这里 */
+let saveSlotNo = activeSlot();
 /*
  * `?loadSave=1`：**开机就装存档**。
  *
@@ -1116,7 +1152,7 @@ function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat
   } else if (room || watching()) {
     return;
   }
-  if (!isSaveScope(seat?.code ?? null)) return;
+  /* 存档槽 (2026-12-21)：槽键永远有效，房间信息随槽一起记（见 storage/save.ts 的 flushMatchSave） */
   if (state.config.extractZoneId && !activeRogueStage()) return;
   const stage = activeRogueStage();
   if (stage?.run.activeRaid) {
@@ -1164,6 +1200,145 @@ function spectating(s = state): boolean {
  */
 function noSeat(): boolean {
   return godMode() || spectating();
+}
+
+// ---------- 存档槽 ----------
+
+/** 切到某个槽并同步「当前槽」清单：写自动存档就写到这个槽里了 */
+function switchSaveSlot(n: number, roomInfo: SlotRoomInfo | null = null): void {
+  saveSlotNo = n;
+  setSaveSlot(n, roomInfo);
+  rememberCurrentSlot(localStorage, n);
+}
+
+/**
+ * 继续某个槽：本机局直接装进棋盘；带房间号的槽先用原席位去「认领」房间。
+ *
+ *   ① 认领成功（`connectRoom` 拿到服务器最新快照）→ 进房，以服务器为准；
+ *   ② 房间没了 / 认领不上（过期、被删、席位令牌失效）→ 提示一句，按槽里
+ *      存的那份当本机对局继续，并把房间标记清掉（不然下次还去撞）。
+ *
+ * 切槽一律「先写完排队那一局、再换」——`switchSaveSlot` 会做。
+ */
+async function continueSlot(n: number): Promise<void> {
+  if (n === saveSlotNo && room) {
+    // 已经在联机房间里了：先把首页收起来，回到棋盘
+    closeTitle?.();
+    return;
+  }
+  if (n === saveSlotNo && hasRealSave) {
+    // 当前槽就是现在这局（从首页点「继续」进来）：把棋盘交回给玩家
+    closeTitle?.();
+    const saved = loadMatch();
+    if (saved) {
+      if (state.seed !== saved.seed || earthW(state) !== saved.w || earthH(state) !== saved.h || !hasBoard(saved, activeBoardId)) {
+        resetZoom();
+      }
+      replaceMatchState(saved);
+      if (saved.lootOwner === 'A') {
+        const progress = readRogueProgress();
+        if (progress?.run && matchesRaid(saved, progress.run)) resumeRaid(progress, false);
+      }
+    }
+    refreshMemory(state);
+    cachedView = null;
+    clearSelection();
+    suspendSaves(false);
+    persistMatch('immediate', room);
+    renderWithCamera(saved ? loadMatchCamera(saved) : null);
+    kickAiIfNeeded();
+    return;
+  }
+  if (n === saveSlotNo && !hasRealSave && room === null) {
+    // 当前槽是空的（例如刚开过一局又没落盘）：没什么可继续的
+    toast(`槽 ${n} 是空的`);
+    return;
+  }
+  const info = slotInfo(localStorage, n);
+  if (!info.present) {
+    toast(`槽 ${n} 是空的`);
+    return;
+  }
+  const stored = readSlot(localStorage, n);
+  if (!stored) {
+    toast(`槽 ${n} 的存档读不出来（可能来自旧版本或已损坏）`);
+    return;
+  }
+  if (room) detachRoom();
+  if (replay) exitReplay();
+  const roomInfo = info.room;
+  if (roomInfo && roomInfo.code) {
+    const saved = loadSeat(roomInfo.code);
+    const seatHint =
+      saved && (saved.spectator === true) === (roomInfo.spectator === true) && saved.seat === roomInfo.seat
+        ? saved
+        : roomInfo.spectator
+          ? { code: roomInfo.code, seat: 'A' as const, token: '', spectator: true }
+          : null;
+    try {
+      const joined = await connectRoom(roomInfo.code, roomInfo.spectator === true, seatHint);
+      if (joined) {
+        switchSaveSlot(n, { code: joined.seat.code, seat: joined.seat.seat, ...(joined.seat.spectator ? { spectator: true } : {}) });
+        closeTitle?.();
+        applyRoom(joined.seat, joined.snapshot);
+        toast(joined.seat.spectator ? `已回到房间 ${joined.seat.code} 观战` : `已回到房间 ${joined.seat.code}`);
+        return;
+      }
+      toast(`房间 ${roomInfo.code} 没了，按本机存档继续`);
+    } catch {
+      toast(`连不上房间 ${roomInfo.code}，按本机存档继续`);
+    }
+    // 房间回不去了：清掉槽上的房间标记，以下按本机对局继续
+    rememberSlotRoom(localStorage, n, null);
+  }
+  switchSaveSlot(n, null);
+  closeTitle?.();
+  replaceMatchState(stored);
+  resetRecorder();
+  resetZoom();
+  clearSelection();
+  suspendSaves(false);
+  persistMatch('immediate');
+  hasRealSave = true;
+  renderWithCamera(loadMatchCamera(state));
+  kickAiIfNeeded();
+  toast(roomInfo?.code ? `房间没了，已把槽 ${n} 当本机对局继续` : `已继续槽 ${n}`);
+}
+
+/** 把现在这一局（含房间号）写进手动槽 1~6；覆盖前先问一句 */
+function saveCurrentToSlot(n: number, confirmOverwrite = true): boolean {
+  if (replay) {
+    toast('复盘里不能存槽：先退出复盘');
+    return false;
+  }
+  if (n === saveSlotNo) {
+    // 已经在这一槽里：自动存档一直在写，直接提示即可
+    toast(`当前这一局就在槽 ${n}，会自动保存`);
+    return false;
+  }
+  const existing = slotInfo(localStorage, n);
+  if (confirmOverwrite && existing.present) {
+    const desc = describeSlotRecord(existing);
+    if (!window.confirm(`用当前这一局覆盖槽 ${n}（${desc}）？`)) return false;
+  }
+  if (!saveToSlot(n, state, room ? { code: room.code, seat: room.seat, ...(room.spectator ? { spectator: true } : {}) } : null)) {
+    toast('写不进浏览器存储（隐私模式？），这一槽没存上');
+    return false;
+  }
+  toast(`已存进槽 ${n}（以后关掉页面也能从这里接着打）`);
+  return true;
+}
+
+/** 槽列表里用的一句话 */
+function describeSlotRecord(rec: SlotRecord): string {
+  if (!rec.present) return '空';
+  const sm = rec.summary;
+  if (!sm) return '读不出来';
+  const parts: string[] = [];
+  if (rec.room?.code) parts.push(rec.room.spectator ? `房间 ${rec.room.code} 观战` : `房间 ${rec.room.code} · 你执 ${rec.room.seat}`);
+  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : `第 ${sm.turn} 回合`);
+  if (sm.winner) parts.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
+  return parts.join(' · ');
 }
 
 // ---------- 联机 ----------
@@ -5734,6 +5909,13 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'save-slots': {
+      /* 2026-12-21 存档槽：设置里的入口打开同一张槽列表（导出对局挪到槽列表里） */
+      closeSettings();
+      openSaveSlots();
+      return;
+    }
+
     case 'export': {
       /*
        * 复盘期间不许导出。
@@ -5748,10 +5930,11 @@ function handleAction(act: string, el: HTMLElement): void {
         return;
       }
       const text = exportMatch(state);
-      void navigator.clipboard
-        ?.writeText(text)
-        .then(() => toast('对局已复制到剪贴板，可以直接发给对方'))
-        .catch(() => window.prompt('复制下面的内容发给对方：', text));
+      // 2026-12-21：旧的 `navigator.clipboard?.writeText` 在 HTTP 页面上静默失败，统一走 copyText
+      void copyText(text).then((result) => {
+        if (result === 'ok') toast('对局已复制到剪贴板，可以直接发给对方');
+        else showManualCopy(text, '对局');
+      });
       return;
     }
 
@@ -6747,8 +6930,15 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     aiPaused = true;
   }
 
-  // 启动时 state 可能是占位局；首页预览和「继续」读同一个存档槽。
-  const saved = hasRealSave || room ? loadMatch() : null;
+  // 启动时 state 可能是占位局；首页预览读当前槽。当前槽还没有对局时，看 0 号自动存档
+  // （旧存档刚搬进槽 1 时当前槽已经切到 1；这里只是兜底）。
+  const saved = (() => {
+    if (!hasRealSave && !room) return null;
+    const cur = loadMatch();
+    if (cur) return cur;
+    const zero = listSlots(localStorage).find((r) => r.n === SLOT_AUTO);
+    return zero && zero.present && zero.summary && !zero.summary.winner ? readSlot(localStorage, SLOT_AUTO) : null;
+  })();
   let preview: TitleOptions['preview'];
   if (saved) {
     try {
@@ -6777,33 +6967,9 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     onNew: newGameFlow,
     onRogue: openRoguelike,
     onTutorial: showTutorialPicker,
+    // 2026-12-21 用户：「继续上一局」点开的是存档槽列表（0 号自动存档 + 1~6 号手动槽）。
     onContinue: () => {
-      // 存档在开机时被挂起了，这里才真正装进来（见 bootSave 那段注释）
-      const saved = loadMatch();
-      if (saved) {
-        if (state.seed !== saved.seed || earthW(state) !== saved.w || earthH(state) !== saved.h || !hasBoard(saved, activeBoardId)) {
-          resetZoom();
-        }
-        replaceMatchState(saved);
-        if (saved.lootOwner === 'A') {
-          const progress = readRogueProgress();
-          if (progress?.run && matchesRaid(saved, progress.run)) resumeRaid(progress, false);
-        }
-      }
-      suspendSaves(false);
-      /*
-       * 读进来之后**立刻写回一份**（2026-11-20）。
-       *
-       * `loadMatch` 会把兵种表里没有的棋子摘掉，但那只是内存里的那份；
-       * 不写回的话，本机存的还是脏存档——下次继续上一局又得清理一遍，
-       * 而且"脏的东西一直躺在存档里"这件事本身就说不通。
-       */
-      if (saved) persistMatch('immediate', room);
-      refreshMemory(state);
-      cachedView = null;
-      clearSelection();
-      renderWithCamera(saved ? loadMatchCamera(saved) : null);
-      kickAiIfNeeded();
+      continueFromTitle();
     },
     onOnline: () => {
       const btn = document.querySelector<HTMLButtonElement>('[data-act="online"]');
@@ -7277,7 +7443,7 @@ function hardResetRogue(): boolean {
   rogue = null;
   syncRogueHud();
   // 同一存档槽也可能是普通对局，只有搜打撤棋盘需要退出。
-  if (!room && !replay && isSaveScope(null)) {
+  if (!room && !replay) {
     const match = loadMatch();
     if (match?.lootOwner === 'A') {
       clearMatch();
@@ -8618,10 +8784,11 @@ function exportWholeSaveFlow(): void {
   const data = readWholeSave(localStorage);
   const code = exportWholeSaveCode(data);
   const summary = describeIncoming(data);
-  void navigator.clipboard
-    ?.writeText(code)
-    .then(() => toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入整份存档」粘贴即可`))
-    .catch(() => window.prompt(`复制下面的存档码到另一台设备「导入整份存档」：\n（${summary}）`, code));
+  // 2026-12-21：同上，改走 copyText，失败亮手动复制框
+  void copyText(code).then((result) => {
+    if (result === 'ok') toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入存档」粘贴即可`);
+    else showManualCopy(code, '整份存档码');
+  });
 }
 
 /**
@@ -10310,7 +10477,8 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   peerSeated = seat.spectator === true ? true : peersAllSeated(snapshot, seat.seat);
   saveSeat(seat);
   rememberRoom(seat.code);
-  setSaveScope(seat.code);
+  // 房间信息挂在当前槽上（存档槽 2026-12-21）：自动存档时房间名与席位一起记进槽
+  setSlotRoom({ code: seat.code, seat: seat.seat, ...(seat.spectator ? { spectator: true } : {}) });
   dropHeatFlash();
   replaceMatchState(snapshot.state);
   /*
@@ -10359,9 +10527,11 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
 function leaveRoom(): void {
   const wasWatching = watching();
   rememberMatchCamera();
+  // 退出房间 = 只是断开在线连接；槽里的对局和房间号都留着，之后在存档槽点「继续」就能回房
   detachRoom();
+  setSlotRoom(null);
   dropHeatFlash();
-  // 回到本机那局：进房间时没动过它，原样还在
+  // 设进这一槽的「最近一局」后面再开新对局会直接被覆盖
   replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   resetRecorder();
   resetZoom();
@@ -11265,6 +11435,118 @@ if (new URLSearchParams(location.search).has('admin')) {
  * 为什么自己建节点而不进 render()：面板每帧重建，而弹窗是**短暂**的、带输入
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
+/** 存档槽面板（2026-12-21）：首页「继续上一局」点开就是它 */
+let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
+/**
+ * 打开存档槽面板。
+ *   · 从「继续上一局」（当前槽有本机局）进来时：面板挂出来、同时把那局直接接上，
+ *     随后面板自己收起（用户点的是「继续」，不是「看列表」）。
+ *   · 从设置「存档槽」进来、或当前没有可直接接回的局时：面板就停在那里让人选。
+ */
+function openSaveSlots(autoSlot: number | null = null): void {
+  if (saveSlotsDialog) return;
+  // 先写完排队那一局，再读槽：刚下的那一步也要能看到
+  flushMatchSave();
+  const buildViews = (): SlotView[] =>
+    listSlots(localStorage).map((r) => {
+      const sm = r.summary;
+      const when = r.savedAt
+        ? new Date(r.savedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '';
+      const bits: string[] = [];
+      if (sm) {
+        bits.push(sm.levelName ? `关卡「${sm.levelName}」` : '普通对局');
+        bits.push(`第 ${sm.turn} 回合`);
+        bits.push(`${sm.w}×${sm.h}`);
+        bits.push(`${sm.seats} 家`);
+        if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
+      }
+      if (r.room?.code) bits.push(r.room.spectator ? '观战' : `你执 ${r.room.seat}`);
+      if (when) bits.push(when);
+      return {
+        n: r.n,
+        present: r.present,
+        line: r.present
+          ? sm
+            ? (r.room?.code ? `联机${r.room.spectator ? '观战' : ''}` : '') +
+              `${sm.levelName ? (r.room?.code ? ' · ' : '') + `关卡「${sm.levelName}」` : r.room?.code ? '' : '普通对局'}` +
+              (sm.winner ? ' · 已打完' : '')
+            : '读不出来'
+          : '空',
+        meta: bits.join(' · '),
+        roomCode: r.room && r.present ? r.room.code : null,
+        current: r.n === saveSlotNo && hasRealSave && r.present,
+      };
+    });
+  const refresh = (): void => {
+    saveSlotsDialog?.update(buildViews());
+  };
+  saveSlotsDialog = openSaveSlotsPanel(document.body, {
+    slots: buildViews(),
+    canSaveCurrent: replay === null && hasRealSave && !watching(),
+    exportText: (n) => exportTextOfSlot(localStorage, n),
+    importText: (n, text) => {
+      // 从「导出对局」或快照文本导入：不带房间（粘来的只是局面本身）
+      if (!writeSlotText(localStorage, n, text)) {
+        return { ok: false, reason: '这段文本不是有效的对局存档（或来自旧版本）' };
+      }
+      refresh();
+      return { ok: true };
+    },
+    saveCurrent: (n) => {
+      const ok = saveCurrentToSlot(n);
+      if (ok) refresh();
+      return ok;
+    },
+    clearSlot: (n) => {
+      clearSlot(localStorage, n);
+      if (n === saveSlotNo) {
+        // 当前这一局的槽被删了：自动存档切回 0 号（当前内存里这局还在，下一次落盘会进 0 号）
+        switchSaveSlot(SLOT_AUTO, null);
+        setSlotRoom(null);
+      }
+      refresh();
+    },
+    continueSlot: (n) => continueSlot(n),
+    onChanged: () => {
+      // 槽列表里可能看过/导入过东西：首页的「继续上一局」预览要跟着刷新
+      if (document.querySelector('.title-screen') && !document.querySelector('.slots-mask')) refreshTitlePreview();
+    },
+    onClose: () => {
+      saveSlotsDialog = null;
+    },
+  });
+  // 首页「继续上一局」：面板作为槽列表挂出来之后，顺手把这个槽接上去（接完面板自己收起）
+  if (autoSlot !== null) saveSlotsDialog?.continueSlot(autoSlot);
+}
+
+/**
+ * 首页「继续上一局」：打开存档槽列表。
+ *
+ * 两件事并存：
+ *   · 用户要的是「点这里进去看槽、选一局」→ 面板打开；
+ *   · 之前的体验是「点继续直接回到刚才那一局」→ 如果**当前槽就是最近在打的**
+ *     且它不是联机房（联机进去要联网对账，慢），面板打开的同时先把它接上了。
+ *     下一帧面板还在（`[data-auto]`）：玩家可以在里面改选别的槽；点任何一个槽
+ *     `continueSlot` 会换过去。面板若被关掉（Esc/关闭），当前局已经是接上的那局。
+ */
+function continueFromTitle(): void {
+  // 启动时只有「有存档」按钮才亮；能走到这里说明当前槽里有本机对局（或联机房）。
+  // 本机局直接接回；联机槽要先联网对账，走面板里点「继续」那条路。
+  openSaveSlots(room ? null : saveSlotNo);
+}
+
+/** 重建首页（槽面板改过东西之后刷新「继续上一局」的回合数与预览） */
+function refreshTitlePreview(): void {
+  const host = document.body;
+  const layer = host.querySelector<HTMLElement>('.title-screen');
+  if (!layer) return;
+  if (document.querySelector('.slots-mask')) return;
+  layer.remove();
+  closeTitle = null;
+  showTitle();
+}
+
 let settingsDialog: ReturnType<typeof openSettingsDialog> | null = null;
 
 function closeSettings(): void {

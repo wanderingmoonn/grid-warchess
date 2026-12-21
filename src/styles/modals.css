@@ -1423,3 +1423,140 @@
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 10px;
 }
+
+/* ---------- 存档槽面板（2026-12-21） ----------
+ * 「继续上一局」打开的就是这张列表：0 号自动存档 + 1~6 号手动槽。
+ * 每槽一行：左边序号，右边标题 + 摘要 + 操作按钮；正在打的那一槽描绿边。
+ */
+.slots-mask { z-index: 105; }
+
+.slots-modal { width: min(620px, 100%); }
+
+.slots-body { gap: 10px; }
+
+.slot-message {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.slot-row {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+}
+
+.slot-row.is-current {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 9%, var(--panel)), var(--panel));
+}
+
+.slot-row.is-empty { opacity: 0.82; }
+
+.slot-num {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.slot-row.is-current .slot-num {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  color: var(--ok-deep);
+}
+
+.slot-main { flex: 1 1 auto; min-width: 0; }
+
+.slot-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.slot-line { color: var(--text-2); }
+
+.slot-line.slot-empty { color: var(--text-3); }
+
+.slot-badge {
+  font-size: var(--fs-xs);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-style: normal;
+}
+
+.slot-badge-cur {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-deep);
+}
+
+.slot-badge-room {
+  border-color: color-mix(in srgb, var(--brand-ink) 55%, var(--line));
+  background: color-mix(in srgb, var(--brand-ink) 12%, transparent);
+  color: var(--brand-ink);
+}
+
+.slot-meta {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.slot-import { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+
+.slot-import-box {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 64px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+[data-ui='modern'] .slot-row {
+  background: rgba(25, 31, 40, 0.9);
+  border-color: var(--line-strong);
+}
+
+[data-ui='modern'] .slot-row.is-current {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line-strong));
+  background: linear-gradient(90deg, rgba(85, 181, 150, 0.14), rgba(25, 31, 40, 0.9));
+}
+
+[data-ui='modern'] .slot-num {
+  background: rgba(16, 21, 28, 0.9);
+  border-color: var(--line-strong);
+}
+
+/* 提示条要盖在弹窗（z-index 100）上面，别让「已复制」被刚关掉的弹窗压住 */
+.toast { z-index: 130; }

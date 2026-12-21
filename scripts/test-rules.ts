@@ -29,7 +29,7 @@ import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
 import {
-  clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveScope, suspendSaves,
+  clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveSlot, suspendSaves,
 } from '../src/storage/save.ts';
 import {
   GEAR_SLOTS,
@@ -29118,7 +29118,8 @@ test('旧存档修改器：太老的存档读不开时，留备份而不是静�
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
   try {
-    const main = 'warchess:match:v1';
+    // 2026-12-21 存档槽：当前槽是 0 号自动存档（warchess:match:v1:slot:0）
+    const main = 'warchess:match:v1:slot:0';
     const good = createMatch(DEFAULT_CONFIG, 777);
     const stored = { saveId: 's-old', ...encodeGameState(good) };
     // 把版本改成老到读不出来的那种
@@ -29140,9 +29141,10 @@ test('旧存档修改器：太老的存档读不开时，留备份而不是静�
   }
 });
 
-test('自动存档合并连续动作，按房间和复盘边界保存最新局面', () => {
-  const main = 'warchess:match:v1';
-  const room = main + ':room:AB12CD';
+test('自动存档合并连续动作，按槽位和复盘边界保存最新局面（2026-12-21 存档槽）', () => {
+  // 当前对局写进「当前槽」：槽 0 = warchess:match:v1:slot:0；换槽（setSaveSlot）后写进新槽
+  const main = 'warchess:match:v1:slot:0';
+  const room = 'warchess:match:v1:slot:2';
   const entries = new Map();
   const writes = [];
   const storage = {
@@ -29179,7 +29181,7 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     assert.equal(savedTurn(main), 1, '切局时遗留的增量无法覆盖新检查点');
 
     queueMatchSave(at(14));
-    setSaveScope('AB12CD');
+    setSaveSlot(2, { code: '12CD', seat: 'A' });
     assert.equal(savedTurn(main), 14);
     queueMatchSave(at(90));
     suspendSaves(true);
@@ -29201,10 +29203,15 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     const delta = JSON.parse(entries.get(room + ':delta'));
     assert.deepEqual(delta.cells, [[cell, snapshot.tiles[cell]]], '联机快照只保存真正变化的地格');
     assert.deepEqual(readMatchRecord(storage, room)?.tiles, snapshot.tiles);
-    setSaveScope('AB12CD');
-    saveMatch(snapshot);
-    assert.equal(entries.has(room + ':delta'), false, '同房重新进入时重建检查点');
-    assert.equal(savedTurn(room), 95);
+    // 换检查点的条件：兵种/地形尺寸变了（联机房重新进入时拿到不同视图的情形）
+    setSaveSlot(2, { code: '12CD', seat: 'A' });
+    const snapshot2 = JSON.parse(JSON.stringify(at(96))) as GameState;
+    snapshot2.tiles = snapshot2.tiles.slice();
+    snapshot2.tiles[cell] = { terrain: 'forest', cityId: null, custom: { qi: 12 } };
+    writes.length = 0;
+    saveMatch(snapshot2);
+    assert.ok(writes.some((k) => k.startsWith(room)), '换槽/重进同一槽后写回该槽');
+    assert.equal(savedTurn(room), 96);
     const changedTypes = JSON.parse(JSON.stringify(snapshot)) as GameState;
     changedTypes.unitTypes.militia!.maxHp += 1;
     saveMatch(changedTypes);
@@ -29214,12 +29221,12 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     clearMatch();
     flushMatchSave();
     assert.equal(entries.has(room), false, '清档后旧定时器不会重建存档');
-    setSaveScope(null);
+    setSaveSlot(0, null);
     assert.equal(savedTurn(main), 14);
   } finally {
     suspendSaves(false);
     clearMatch();
-    setSaveScope(null);
+    setSaveSlot(0, null);
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else delete globalThis.localStorage;
   }
