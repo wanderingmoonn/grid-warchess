@@ -47,7 +47,7 @@ import {
   type RunState,
 } from './core/roguelike/run-state.ts';
 import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
-import { pickUpItemDrops, isItemDrop } from './core/item-actions.ts';
+import { pickUpItemDrops, pickUpFloorItemAt, isItemDrop } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
@@ -150,7 +150,7 @@ import {
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
-import { removeItem } from './core/items.ts';
+import { itemTableFor, removeItem } from './core/items.ts';
 /*
  * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
  * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
@@ -5352,6 +5352,25 @@ function handleAction(act: string, el: HTMLElement): void {
       }
       return;
     }
+    case 'item-pickup-at': {
+      /* 2026-12-21：点格子面板里的「拾取」——这一格地上的物品塞进我方第一个能装的单位 */
+      if (!myTurn() || state.winner) return;
+      const idx = Number(el.dataset.dropIndex);
+      if (!Number.isFinite(idx)) return;
+      if (selection.kind !== 'tile') return;
+      const r = pickUpFloorItemAt(state, me() ?? state.current, activeBoardId, selection.x, selection.y, idx);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      refreshMemory(state);
+      cachedView = null;
+      boardViewport.markBoardDirty();
+      invalidatePanel(sideEl);
+      persistMatch();
+      render();
+      return;
+    }
     case 'rogue-drop-slot':
     case 'rogue-pickup-drop': {
       if (!unitId || unitId !== el.dataset.unitId || !activeRogueStage() || !myTurn() || state.winner) return;
@@ -6394,11 +6413,21 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'god-item-del': {
-      /* 物品增删页签：从当前选中单位的背包里移除一件（上帝模式免费操作） */
+      /* 物品增删页签：从当前选中单位的背包里移除一件（上帝模式免费操作）。
+         state.itemTable 里是带函数的物品定义，structuredClone 会抛
+         「The object can not be cloned」→ 必须先摘表再拼回（同 sandbox 的 clone）。 */
       const u = selectedUnit(state);
       const uid = el.dataset.uid;
       if (!u || !uid) return;
-      const next = structuredClone(state);
+      let next: GameState;
+      try {
+        const { itemTable: _drop, ...rest } = state as GameState & { itemTable?: unknown };
+        next = structuredClone(rest as GameState);
+        if ('itemTable' in state) next.itemTable = itemTableFor(next.config.expansionIds);
+      } catch {
+        toast('移除失败：这一局的状态没法复制');
+        return;
+      }
       const target = next.units.find((x) => x.id === u.id);
       if (!target || !removeItem(target, uid)) return;
       godApply({ ok: true, state: next });

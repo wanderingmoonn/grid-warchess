@@ -15,7 +15,7 @@
  *
  * 红线：纯函数 + `items.ts` / `types.ts`；**不 import rules.ts**（rules 反过来会调它）。
  */
-import type { BoardId, GameState, ItemDef, ItemInstance, Unit } from './types.ts';
+import type { BoardId, GameState, ItemDef, ItemInstance, PlayerId, Unit } from './types.ts';
 import {
   addItem,
   canPickUp,
@@ -132,7 +132,8 @@ export function pickUpItemDrops(s: GameState, unit: Unit): PickUpResult {
   if (!s.drops || s.drops.length === 0) return out;
   const leftDrops: typeof s.drops = [];
   for (const d of s.drops) {
-    if (d.x !== unit.x || d.y !== unit.y || !isItemDrop(d.fromType)) {
+    /* 2026-12-21：普通对局也有 `item:` 掉落了——只认**这一格**的（按图 + 坐标对） */
+    if ((d.board ?? 'earth') !== boardIdOf(unit) || d.x !== unit.x || d.y !== unit.y || !isItemDrop(d.fromType)) {
       leftDrops.push(d);
       continue;
     }
@@ -169,6 +170,51 @@ function dropLeftOf(d: { fromType: string } & { left?: number }): number | undef
 }
 
 /** 地上这一格有哪些具体物品（点击拾取按钮列表用；带上能不能捡的原因） */
+/**
+ * 点格子面板里「拾取」按钮（2026-12-21 用户：点格子就能捡起地上的物品）。
+ *
+ * 和走上去自动捡（`pickUpItemDrops`）同一套判定（`canPickUp` → `addItem`）；
+ * 区别是**没有指定单位**：从这一方里挑第一个能装下它的单位（按 id 顺序，结果可复现）。
+ * 返回：
+ *   · `ok: true` → 捡起来了（`unitId` = 装进谁了）；
+ *   · `ok: false, reason` → 这一方谁都装不下（槽满 / 不认识的物品）。
+ */
+export function pickUpFloorItemAt(
+  s: GameState,
+  owner: PlayerId,
+  board: BoardId | undefined,
+  x: number,
+  y: number,
+  dropIndex: number,
+): { ok: true; unitId: string; itemId: string } | { ok: false; reason: string } {
+  const d = s.drops?.[dropIndex];
+  if (!d) return { ok: false, reason: '这里没有东西' };
+  if ((d.board ?? 'earth') !== (board ?? 'earth') || d.x !== x || d.y !== y) {
+    return { ok: false, reason: '不在这里' };
+  }
+  if (!isItemDrop(d.fromType)) return { ok: false, reason: '这件东西不能捡' };
+  const itemId = itemDropId(d.fromType);
+  const def = itemDefIn(s, itemId);
+  if (!def) return { ok: false, reason: `不认识的物品「${itemId}」` };
+  const candidates = s.units.filter((u) => u.owner === owner && u.hp > 0 && boardIdOf(u) === (board ?? 'earth'));
+  let lastReason = '没有能捡的单位';
+  for (const u of candidates) {
+    const why = canPickUp(s, u, def);
+    if (why) {
+      lastReason = why;
+      continue;
+    }
+    const added = addItem(s, u, def.id, { left: dropLeftOf(d) });
+    if (typeof added === 'string') {
+      lastReason = added;
+      continue;
+    }
+    s.drops = s.drops!.filter((_, i) => i !== dropIndex);
+    return { ok: true, unitId: u.id, itemId: def.id };
+  }
+  return { ok: false, reason: lastReason };
+}
+
 export function floorItemsAt(
   s: GameState,
   unit: Unit,
@@ -177,7 +223,7 @@ export function floorItemsAt(
 ): Array<{ index: number; id: string; name: string; canPick: boolean; reason?: string; unitId?: string }> {
   const out: Array<{ index: number; id: string; name: string; canPick: boolean; reason?: string; unitId?: string }> = [];
   (s.drops ?? []).forEach((d, index) => {
-    if (d.x !== x || d.y !== y || !isItemDrop(d.fromType)) return;
+    if ((d.board ?? 'earth') !== boardIdOf(unit) || d.x !== x || d.y !== y || !isItemDrop(d.fromType)) return;
     const id = itemDropId(d.fromType);
     const def = itemDefIn(s, id);
     const why = def ? canPickUp(s, unit, def) : '不认识的物品';
@@ -375,6 +421,7 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   s.drops.push({
     x: unit.x,
     y: unit.y,
+    board: boardIdOf(unit),
     fromType: itemDropFrom(inst.id),
     ...(inst.left !== undefined ? ({ left: inst.left } as { left: number }) : {}),
   });
@@ -465,6 +512,7 @@ export function dropItemsOnDeath(s: GameState, unit: Unit): void {
     s.drops.push({
       x: unit.x,
       y: unit.y,
+      board: boardIdOf(unit),
       fromType: itemDropFrom(it.id),
       ...(it.left !== undefined ? ({ left: it.left } as { left: number }) : {}),
     });

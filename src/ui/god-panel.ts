@@ -635,7 +635,8 @@ export function godWorldHtml(ui: GodUi): string {
  */
 export function godItemsHtml(ui: GodUi): string {
   const s = ui.state;
-  const items = Object.values(s.itemTable ?? {});
+  /* 2026-12-21 用户：验收探针（hidden 物品）不该出现在上帝模式「物品增删」面板里 */
+  const items = Object.values(s.itemTable ?? {}).filter((d) => d.hidden !== true);
   if (items.length === 0) {
     return `<div class="card">
       <div class="card-title">物品增删</div>

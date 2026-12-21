@@ -27,6 +27,8 @@ export const CONTAINMENT_PROVING_ITEM: ItemDef = {
   slot: 'gear',
   activate: 'active',
   visible: 'never',
+  /* 2026-12-21 用户：探针不该泄漏到上帝模式「物品增删」面板 */
+  hidden: true,
   consume: true,
   onDropOnDeath: 'destroy',
 };

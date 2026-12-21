@@ -18,6 +18,7 @@ import {
   useItemActionId,
   dropItemActionId,
   floorItemsAt,
+  pickUpFloorItemAt,
 } from '../../src/core/item-actions.ts';
 
 /** 假扩展：两件 gear 物品（被动 / 手动） */
@@ -241,6 +242,20 @@ export function run(): void {
         const at = EXPANSIONS.findIndex((e) => e.id === `${id}-destroy`);
         if (at >= 0) EXPANSIONS.splice(at, 1);
       }
+    });
+  });
+
+  test('点格子拾取（pickUpFloorItemAt）：任一己方单位能装就捡起来；镜头/图不对不捡', () => {
+    withProbe((id) => {
+      const { s, u } = scene(id);
+      s.drops = [
+        { x: u.x, y: u.y, board: 'earth', fromType: itemDropFrom('d-passive') },
+        { x: u.x + 3, y: u.y, board: 'earth', fromType: itemDropFrom('d-passive') }, // 别格的不捡
+      ];
+      const r = pickUpFloorItemAt(s, 'A', 'earth', u.x, u.y, 0);
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      assert.equal(itemsOf(s.units.find((x) => x.id === u.id)!).some((it) => it.id === 'd-passive'), true, '物品进到了能装的单位');
+      assert.equal(s.drops!.length, 1, '只拿掉这一格的；别格的还在');
     });
   });
 

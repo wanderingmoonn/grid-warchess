@@ -4704,6 +4704,36 @@ function clickOwnCity(side: string): void {
   tile!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 }
 
+check('普通对局点格子：面板里显示地上的物品，能捡的给「拾取」按钮（走上去也能自动捡）', () => {
+  /* 2026-12-21 用户：地上有物品玩家看不出来，点格子也看不到——改成格子里显示 + 拾取按钮 */
+  const st = godArena(8401);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 8, 8);
+  /* 在 (5,5) 地上放一袋「投石索」（远征装备，槽 gear 能装） */
+  st.drops = [{ x: 5, y: 5, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
+  st.lootOwner = undefined; // 普通对局
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('.tile[data-x="5"][data-y="5"]');
+    const side = d.querySelector('#side')!;
+    const txt = side.textContent ?? '';
+    assert.ok(txt.includes('地上的物品'), `点有物品的格子，面板该显示「地上的物品」，实际：${txt.slice(0, 80)}`);
+    assert.ok(txt.includes('投石索'), '该显示物品名字');
+    const pick = side.querySelector<HTMLElement>('[data-act="item-pickup-at"]');
+    assert.ok(pick, '能捡的给「拾取」按钮');
+    pick!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const savedSt = JSON.parse(durableMatchText(w)!) as { drops?: unknown[]; units: Array<{ id: string; items?: Array<{ id: string }> }> };
+    assert.equal(savedSt.drops?.length ?? 0, 0, '点「拾取」后地上那件没了');
+    const got = savedSt.units.some((u) => (u.items ?? []).some((it) => it.id === 'sling'));
+    assert.ok(got, '物品进到了我方某个单位背包里');
+  } finally {
+    w.close();
+  }
+});
+
 check('点自己的城 → 右侧点兵种 → 排进顶端队列（和常规模式同一套操作）', () => {
   clickOwnCity('A');
   assert.ok(
@@ -6910,6 +6940,31 @@ check('上帝模式：默认两边我都打，点棋盘是走子不是落子', (
   assert.equal(after.x, 4, '点可达格应该把兵走过去');
   assert.equal(after.y, 3);
   assert.equal(saved().units.length, 1, '这是走子，不该顺手在那一格又落一个兵');
+});
+
+check('上帝模式「物品增删」：点「移除」不再报错（state 带带函数的物品表也能克隆）', () => {
+  /* 2026-12-21 用户：点移除报「The object can not be cloned.」——因为直接 structuredClone(state)
+     撞上了 itemTable 里的函数。先摘表再克隆、克隆完拼回来。 */
+  const st = godArena(8402);
+  st.itemTable = { sling: { id: 'sling', name: '投石索', summary: '', owner: 'core', slot: 'gear', activate: 'passive', visible: 'always' } as never };
+  const u = godPut(st, 'p1', 'A', 'militia', 3, 3);
+  (u as { items?: Array<{ id: string; uid: string; slot: string }> }).items = [{ id: 'sling', uid: 'i1', slot: 'gear' }];
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) => d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('.unit[data-id="p1"]');
+    godTab('items', d);
+    const del = d.querySelector<HTMLElement>('[data-act="god-item-del"]');
+    assert.ok(del, '物品增删页该有「移除」按钮');
+    del!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(d.querySelector('.fatal-banner, [data-fatal]'), null, '点移除不该弹致命错误横幅');
+    const savedSt = JSON.parse(durableMatchText(w)!) as { units: Array<{ id: string; items?: unknown[] }> };
+    const left = savedSt.units.find((x) => x.id === 'p1')!.items ?? [];
+    assert.equal(left.length, 0, '移除后背包里那件没了');
+  } finally {
+    w.close();
+  }
 });
 
 check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹交接遮罩', () => {
@@ -16555,6 +16610,9 @@ check('上帝模式：物品增删页的物品按来源分组，每组可展开�
   const collapsed = godItemsHtml({ ...base, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [], itemGroupsClosed: new Set(['cultivation']) });
   assert.match(collapsed, /<details class="god-item-group" data-item-group="cultivation">/, '给进 collapsed 的组不带 open（收起）');
   assert.match(collapsed, /<details class="god-item-group" data-item-group="core" open>/, '没给 collapsed 的组照旧展开');
+  /* 2026-12-21 用户：验收探针（hidden 物品）不该出现在物品增删面板 */
+  const probe = godItemsHtml({ ...base, state: { ...st, itemTable: { ...(st.itemTable ?? {}), 'probe-item': { id: 'probe-item', name: '验收探针（测试物品）', summary: '', owner: 'containment', slot: 'gear', activate: 'active', visible: 'never', hidden: true } as never } }, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [] });
+  assert.equal(probe.includes('验收探针'), false, '验收探针不该出现在物品增删面板里');
 });
 
 check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {

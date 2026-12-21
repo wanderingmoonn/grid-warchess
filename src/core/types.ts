@@ -652,6 +652,12 @@ export interface ItemDef {
    */
   onDrop?: 'drop' | 'destroy';
   /**
+   * **验收探针 / 测试物品**（2026-12-21 用户：探针不该泄漏到上帝模式「物品增删」面板）。
+   * 只是链路验收用、不是真内容——规则照常认它（`itemTableFor` 查得到），
+   * 但界面（上帝模式物品增删等）不列它。和 `Expansion.hidden` / 验收子条目同一个写法。
+   */
+  hidden?: boolean;
+  /**
    * 数值修正：带着就加这些（装备 / 装甲 / 法器用）。
    *
    * 全是指"加多少"：`atk/atkPct/armor/armorPct/maxHp/maxHpPct/range/vision`。
@@ -3153,6 +3159,8 @@ export interface RevealMark {
 export interface LootDrop {
   x: number;
   y: number;
+  /** 掉在哪张图（2026-12-21：普通对局的物品掉落要按图区分；不写 = 地球，老存档兼容） */
+  board?: BoardId;
   /**
    * 掉落的来源兵种 id（结算时折算成物品）。
    *

@@ -42,7 +42,7 @@ import {
 import { holdOf } from '../core/carry.ts';
 import { attrsOf, boardIdOf, boardOf, EARTH } from '../core/board.ts';
 import { hazardLinesOf, hazardListOf } from '../core/hazard.ts';
-import type { BoardId } from '../core/types.ts';
+import type { BoardId, ItemDef } from '../core/types.ts';
 import { carrierBlock } from './carrier-block.ts';
 import { foldLimit, foldRows } from './list-fold.ts';
 import { draftedCardsHtml } from './draft-panel.ts';
@@ -67,8 +67,8 @@ import {
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
-import { bagOf, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
-import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf } from '../core/item-actions.ts';
+import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
+import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf, isItemDrop } from '../core/item-actions.ts';
 import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
@@ -2221,6 +2221,59 @@ function renderUnitTab(selectedUnit: Unit, input: PanelInput, tab: 'base' | 'act
   return renderUnitBase(input, myTurn, selectedUnit);
 }
 
+/**
+ * 点空地时在右侧普通面板里显示「地上的物品」（2026-12-21 用户）。
+ *
+ * 棋盘上只画黄圈数字（兜底美术）；点开这一格才看到具体是什么、能不能捡。
+ * 能捡的给「拾取」按钮：点它 → `item-pickup-at`（main 会把物品塞进**玩家自己**的
+ * 一个能装的单位里；没有能装的就不给按钮、只给原因）。
+ * 看不见的格子（雾里）不列。
+ */
+/** 这一方有没有单位能装下这件东西；能装返回 null，装不了返回原因（给「拾取」按钮旁边那行小字）。 */
+function pickUpWhyOfAnyUnit(s: GameState, me: PlayerId, board: BoardId, def: ItemDef): string | null {
+  const candidates = s.units.filter((u) => u.owner === me && u.hp > 0 && (u.board ?? 'earth') === board);
+  if (candidates.length === 0) return '没有能捡的单位';
+  let last = '没有能捡的单位';
+  for (const u of candidates) {
+    const why = canPickUp(s, u, def);
+    if (!why) return null;
+    last = why;
+  }
+  return last;
+}
+
+function floorDropsHtml(
+  s: GameState,
+  board: BoardId,
+  x: number,
+  y: number,
+  me: PlayerId,
+  input: PanelInput,
+  seen: boolean,
+): string {
+  if (!seen) return '';
+  const onTile = (s.drops ?? []).filter((d) => (d.board ?? 'earth') === board && d.x === x && d.y === y);
+  if (onTile.length === 0) return '';
+  const readOnly = input.spectator === true || input.commander === true;
+  const rows: string[] = [];
+  for (const d of onTile) {
+    if (!isItemDrop(d.fromType)) continue; /* 兵种阵亡标记 / 钥匙这些远征老写法不在这里列 */
+    const id = d.fromType.slice(5);
+    const def = itemDefOf(id);
+    const name = def?.name ?? id;
+    const leftTxt = typeof d.left === 'number' ? ` ×${d.left}` : '';
+    const why = def ? pickUpWhyOfAnyUnit(s, me, board, def) : '不认识的物品';
+    const btn = readOnly || !def
+      ? ''
+      : why
+        ? `<span class="hint">${escapeHtml(why)}</span>`
+        : `<button class="btn btn-xs" data-act="item-pickup-at" data-drop-index="${s.drops!.indexOf(d)}" data-id="${escapeHtml(me)}">拾取</button>`;
+    rows.push(`<div class="rb-floor-item"><span>${escapeHtml(name)}${leftTxt}</span>${btn}</div>`);
+  }
+  if (rows.length === 0) return '';
+  return `<div class="rb-floor"><b>地上的物品</b>${rows.join('')}</div>`;
+}
+
 function renderDetail(input: PanelInput, myTurn: boolean): string {
   const { view, me: meRaw, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
   /*
@@ -2375,6 +2428,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                 .join('')}</div>`
             : ''
         }
+        ${floorDropsHtml(s, board, selectedTile.x, selectedTile.y, me, input, seen)}
         ${mineInfo}
         ${seen ? extPanelHtml(s, selectedTile.x, selectedTile.y, undefined, me, board) : ''}
         <div class="unit-notes">${lines.map((l) => `<div>· ${l}</div>`).join('')}</div>

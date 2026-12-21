@@ -1375,6 +1375,29 @@
   box-shadow: inset 0 0 0 1px rgba(224, 163, 60, 0.75);
 }
 
+/* 2026-12-21：格子上的地上物品（兜底美术 = 黄圈 + 数字，和斜俯视棋盘一致） */
+.tile-drop {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+  min-width: 1.2em;
+  height: 1.2em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid #b98a24;
+  background: rgba(224, 176, 74, 0.9);
+  color: #553a08;
+  font-size: calc(var(--cell, 40px) * 0.3);
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
 /* 经济单位的移动产出预览：可达格右下角印出"站上来能收几金"。
    暖金底是收入的颜色（和面板里的金币语义一致），半透明底保证
    压在地形色上依然可读；pointer-events 穿透，不挡点格子。 */

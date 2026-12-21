@@ -3,6 +3,7 @@ import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
+import { floorDropArtOf } from './floor-drop-art.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
@@ -5801,32 +5802,44 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
 
         /*
-         * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
+         * 地上的东西（2026-12-21 用户：**普通对局也要画**——玩家光看地面看不出有物品）。
+         *   · 兜底美术 = 黄圈 + 里面一个数字（和远征一直是同一套）；
+         *   · 以后升级美术走 `floorDropArtOf(fromType)` 这个接口（见 ui/floor-drop-art.ts）：
+         *     有专属美术就按它画，没有就画兜底黄圈。
          * 视图已按视野裁剪，绘制时再跳过暗格。
+         * 只有**兵种阵亡标记**（`fromType` 不是 `item:` / `key` 的远征老写法）才只给远征局——
+         * 普通对局杀兵不该冒黄圈「1」。具体物品（`item:<id>`）所有对局都画。
          */
-        /* 2026-12-21：只有远征局（开了 lootOwner）才画地上的战利品标记——普通对局不画 */
-        if (!dark && state.lootOwner !== undefined && state.drops && state.drops.length > 0) {
-          const onTile = state.drops.filter((d) => d.x === x && d.y === y);
-          const hasKey = onTile.some((d) => d.fromType === 'key');
-          const here = onTile.filter((d) => d.fromType !== 'key').length;
+        if (!dark && state.drops && state.drops.length > 0) {
+          const onTile = state.drops.filter((d) => d.x === x && d.y === y && (d.board ?? 'earth') === view.board);
+          const lootOn = state.lootOwner !== undefined;
+          const hasKey = lootOn && onTile.some((d) => d.fromType === 'key');
+          const here = onTile.filter((d) => d.fromType.startsWith('item:') || (lootOn && d.fromType !== 'key')).length;
           if (here > 0 || hasKey) {
             const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
+            /* 2026-12-21 美术接口：这一格有没有专属美术（以后升级用；现在都没注册 = 走兜底） */
+            const art = onTile.map((d) => floorDropArtOf(d.fromType)).find(Boolean);
             targetCtx.save();
-            targetCtx.beginPath();
-            targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
-            targetCtx.fillStyle = '#e0b04acc';
-            targetCtx.fill();
-            targetCtx.fillStyle = '#7a5410';
-            targetCtx.font = 'bold 7px system-ui, sans-serif';
-            targetCtx.textAlign = 'center';
-            targetCtx.textBaseline = 'middle';
-            if (hasKey) {
+            if (art?.paint && art.paint(targetCtx, lx, ly, { count: here, hasKey, ...art })) {
+              /* 专属美术已画完 */
+            } else {
               targetCtx.beginPath();
-              targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
-              targetCtx.fillStyle = '#c9a227';
+              targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
+              targetCtx.fillStyle = (art?.color ?? '#e0b04a') + 'cc';
               targetCtx.fill();
+              targetCtx.fillStyle = '#7a5410';
+              targetCtx.font = 'bold 7px system-ui, sans-serif';
+              targetCtx.textAlign = 'center';
+              targetCtx.textBaseline = 'middle';
+              if (hasKey) {
+                targetCtx.beginPath();
+                targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
+                targetCtx.fillStyle = '#c9a227';
+                targetCtx.fill();
+              }
+              const label = art?.glyph ?? (here > 0 ? String(here) : '');
+              if (label) targetCtx.fillText(label, lx, ly + 0.2);
             }
-            if (here > 0) targetCtx.fillText(String(here), lx, ly + 0.2);
             targetCtx.restore();
           }
         }

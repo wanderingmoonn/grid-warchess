@@ -11180,9 +11180,9 @@ function pickUpAt(s: GameState, unit: Unit): void {
     }
   }
   if (!s.drops || s.drops.length === 0) return;
-  const left: { x: number; y: number; fromType: string }[] = [];
+  const left: { x: number; y: number; board?: string; fromType: string }[] = [];
   for (const d of s.drops) {
-    if (d.x !== unit.x || d.y !== unit.y) {
+    if ((d.board ?? 'earth') !== boardIdOf(unit) || d.x !== unit.x || d.y !== unit.y) {
       left.push(d);
       continue;
     }
