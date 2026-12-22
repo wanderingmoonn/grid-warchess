@@ -493,6 +493,25 @@ function dynamicTerm(key: string, name: string, brief: string, more?: string): s
 }
 
 /**
+ * 技能（`SkillDef`）的词条键：**按技能 id**（`sk-<id>`），不再带兵种名。
+ *
+ * 以前键是 `sk-<兵种 id>-<技能名>`——同一个技能（「暗影跳跃」有 12 个兵、还有「御空」…）
+ * 在每个兵下面各登记一条，机制词条表里就出现十几条一模一样的「暗影跳跃」。
+ * 2026-12-22 用户：「相同词条要去重」。同名同 id 的技能只登记一条。
+ *
+ * 冷却缺省（`undefined`）的（如「吞噬」）不再印 `冷却 undefined 回合`——没写冷却就是没有冷却。
+ */
+function skillTermKey(skill: { id: string }): string {
+  return `sk-${slug(skill.id)}`;
+}
+
+function skillTerm(skill: { id: string; name: string; summary: string; cooldown?: number; multiCast?: boolean }): string {
+  const cd = typeof skill.cooldown === 'number' ? skill.cooldown : 0;
+  const more = `冷却 ${cd} 回合；不占移动与攻击。`;
+  return dynamicTerm(skillTermKey(skill), skill.name, skill.summary, more);
+}
+
+/**
  * 把任意文字压成锚点能用的形状。
  *
  * 技能名里出现空格或引号时，`href="#t-..."` 会被浏览器编码成 %20 之类，
@@ -529,7 +548,23 @@ function ref(key: string, label?: string): string {
   const t = termOf(key);
   if (!t) throw new Error(`规则书引用了不存在的词条：${key}`);
   noteTerm(key);
-  return `<a class="ref" href="#t-${esc(key)}">${esc(label ?? t.name)}</a>`;
+  /*
+   * 「衰败 n」类能力词条合并到「衰败」：正文里的链接直接改指到合并后的那条
+   * （词条表里只印一条，见 termTable）。这里在调用 ref 时就决定，因为正文表格
+   * 先于词条表渲染——等 termTable 登记就晚了。
+   */
+  let target = idRedirect.get(key) ?? key;
+  if (key.startsWith('ab-') && !idRedirect.has(key)) {
+    const merged = t.name.replace(/\s+\d+$/, '');
+    if (merged !== t.name) {
+      // 没有叫「衰败」的基础能力（只有 decay-3/4/5）→ 取同基名的那批里**第一个**（id 序）
+      const same = allAbilities()
+        .filter((a) => a.name.replace(/\s+\d+$/, '') === merged)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      if (same.length > 0) target = `ab-${same[0].id}`;
+    }
+  }
+  return `<a class="ref" href="#t-${esc(target)}">${esc(label ?? t.name)}</a>`;
 }
 
 /* ---------------------------------------------------------------------------
@@ -691,31 +726,73 @@ function headingBody(src: string): string {
  * `abilities: false` 给核心册用：那本书第 13 章已经是一张带锚点的能力总表，
  * 再印一遍等于承认"解释可以重复"，这一册就没资格说别人啰嗦。
  */
+/** 合并进同名词条的那些 key → 实际印出来的词条 key（正文里的 href 改写到这一条） */
+const idRedirect = new Map<string, string>();
+
 function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}): string {
   const withAbilities = opts.abilities !== false;
   const seen = new Set<string>();
   const rows: string[] = [];
+  /*
+   * 2026-12-22 用户：「相同词条要去重，另一方面类似这种『衰败 n』的词条也不需要印这么多条，
+   * 印 n 就行了不需要具体数字。」
+   *
+   *   · 同一 **显示名** 只印一条（以前按 key 去重，技能键带兵种名 → 「暗影跳跃」印 12 遍）；
+   *   · 名字形如「衰败 3 / 衰败 4 / 衰败 5」的（同基名 + 末尾数字）合并成一条「衰败」，
+   *     说明取第一份、名字变基名——具体数字由正文里各自那句「衰败：第 N 回合起加速」交代。
+   *     词条的 id 仍是第一条的，所以正文里其它几条的链接点过去仍能落在表上。
+   */
+  const shownName = new Map<string, string>(); // 显示名 → 已印过的词条 key
   for (const k of keys) {
     if (seen.has(k)) continue;
     seen.add(k);
     if (!withAbilities && k.startsWith('ab-')) continue;
     const t = termOf(k);
     if (!t) continue;
+    // 「基名 数字」→ 基名（如「衰败 3」→「衰败」）——一行一条，不再重复
+    const nameForTable = t.name.replace(/\s+\d+$/, '');
+    /*
+     * 同名去重**只吃同类的**（技能 ↔ 技能、常用词 ↔ 常用词、能力 ↔ 能力）：
+     * 但能力与常用词/技能撞名很常见（能力的「分裂 / 召唤 / 隐匿」与常用词的
+     * 「分裂 / 召唤 / 隐匿」），那两条说的不是一回事，**不能因为同名把其中一条吞掉**
+     * （否则正文里指向它的链接会变成死链，自检会报「指向不存在词条」）。
+     */
+    const kindOf = (key: string): string => {
+      if (key.startsWith('ab-')) return 'ab';
+      if (key.startsWith('sk-')) return 'sk';
+      if (key.startsWith('near')) return 'near';
+      return 'gen';
+    };
+    const slot = `${kindOf(k)}\u0000${nameForTable}`;
+    const dupOf = shownName.get(slot);
+    /*
+     * 同名同类 → 只有「被合并的条目」（名字带数字的衰败 n）才允许指向已存在的词条：
+     * 把它的链接 href 改写成已印那条的 id（`idRedirect`），正文里 `衰败 4` 照样能点。
+     * 其它同名（技能撞技能……）不重定向，按原 key 印——宁可多一条也不吞链接。
+     */
+    if (dupOf) {
+      if (t.name !== nameForTable) idRedirect.set(k, dupOf);
+      continue;
+    }
+    shownName.set(slot, k);
+    // 合并词缀：先把以它开头的条目登记好重定向，正文里的链接在词条表之后才渲染也能用
+    for (const other of keys) {
+      if (other === k) continue;
+      const ot = termOf(other);
+      if (ot && ot.name !== ot.name.replace(/\s+\d+$/, '') && ot.name.replace(/\s+\d+$/, '') === nameForTable && kindOf(other) === kindOf(k)) {
+        idRedirect.set(other, k);
+      }
+    }
     const gate = lockTermGate(k);
     const body = `${rich(t.brief)}${t.more ? ` <span class="more">${rich(t.more)}</span>` : ''}`;
     if (gate) {
-      /*
-       * 锁着的词条：保持 dt/dd 是 dl.terms 的直接子级（有 id 的 dt 是浮层找词条的
-       * 落点，不能多包一层 div）；dt/dd 上挂 data-gate，名字原文放 data-orig、
-       * 说明原文放 dd 自己的 template——解锁时页面脚本按 data-gate 把文字换回原文。
-       */
       const attr = esc(gateAttr(gate));
       rows.push(
-        `<dt id="t-${esc(k)}" class="m-locked" data-gate="${attr}" data-orig="${esc(t.name)}">${maskText(t.name)}</dt>` +
+        `<dt id="t-${esc(k)}" class="m-locked" data-gate="${attr}" data-orig="${esc(nameForTable)}">${maskText(nameForTable)}</dt>` +
           `<dd class="m-locked" data-gate="${attr}">${maskHtml(body)}<template>${body}</template></dd>`,
       );
     } else {
-      rows.push(`<dt id="t-${esc(k)}">${esc(t.name)}</dt><dd>${body}</dd>`);
+      rows.push(`<dt id="t-${esc(k)}">${esc(nameForTable)}</dt><dd>${body}</dd>`);
     }
   }
   if (rows.length === 0) return '<p class="era-meta">这一册没有需要单独解释的机制。</p>';
@@ -801,14 +878,10 @@ function traitsOf(u: UnitTypeDef): string {
   // 自带技能也要印：魔修、剑修、散灵台的本体价值全在这条上，
   // 光看攻/血那一行会以为它们只是"弱一点的兵"。
   for (const k of u.skills ?? []) {
-    // 技能没有全局表：现登记一条，键用"兵种 + 技能名"，稳定可复现
-    const key = dynamicTerm(
-      `sk-${slug(u.id)}-${slug(k.name)}`,
-      k.name,
-      k.summary,
-      `冷却 ${k.cooldown} 回合；不占移动与攻击。`,
-    );
-    parts.push(ref(key, `${k.name} CD${k.cooldown}`));
+    // 技能没有全局表：按技能 id 登记一条（同名同 id 共用一个词条）
+    const key = skillTerm(k);
+    const cd = typeof k.cooldown === 'number' ? k.cooldown : 0;
+    parts.push(ref(key, `${k.name} CD${cd}`));
   }
   /*
    * 装甲素体：**插槽是它最重要的一列**（2026-11-12 补）。
@@ -856,10 +929,12 @@ function traitsOf(u: UnitTypeDef): string {
     const near = specs.map(nearText).filter(Boolean);
     if (near.length > 0) {
       const label = near.join('，或 ');
+      /* 2026-12-22 用户：类似「产地 xx」的合并，不要列这么多条。
+       * 全册共用一条「产地」词条（键 `near`），各法器的具体条件写在这条链接的文字上。 */
       const key = dynamicTerm(
-        `near-${slug(u.id)}`,
-        `产地 ${label}`,
-        `造它的时候，产兵点的占地和四邻里必须有${label}。`,
+        'near',
+        '产地',
+        '造它的时候，产兵点的占地和四邻里必须有对应地形 / 建筑。',
         '它是法器：只能由产兵建筑（炼器炉）造出来，城市产线不供。条件不满足时，产兵面板会把它灰着列出来并写明缺什么。',
       );
       parts.push(ref(key, `产地 ${label}`));
@@ -3612,13 +3687,20 @@ interface BookGroup {
 /** 境界 → 这一级解锁了什么（御空、灵体道果…） */
 function cultivationUnlocksByRank(): Map<number, string[]> {
   const out = new Map<number, string[]>();
-  const put = (rank: number, name: string) => {
+  const put = (rank: number, html: string) => {
     const box = out.get(rank) ?? [];
-    box.push(name);
+    box.push(html);
     out.set(rank, box);
   };
-  for (const { rank, skill } of CULTIVATOR_SKILL_UNLOCKS) put(rank, skill.name);
-  for (const { rank, name } of CULTIVATOR_ABILITY_UNLOCKS) put(rank, name);
+  /*
+   * 2026-12-22 用户：「这里列了会获得的能力和技能，但是能力没有超链接到下面的机制词条」
+   * ——这一列过去是纯文本（技能叫「御空」、能力叫「逆天者」），点了没反应；而逆天者 / 万邪不侵
+   * 当时也没有词条。现在：
+   *   · 能力 → `ref('ab-<id>')`（锚点在下面机制词条表的 t-ab-<id>，由 noteTerm 登记）；
+   *   · 技能 → 动态词条（键 = 技能 id，等同名技能只登记一条，见 dynamicSkillTerm）。
+   */
+  for (const { rank, skill } of CULTIVATOR_SKILL_UNLOCKS) put(rank, ref(skillTerm(skill), skill.name));
+  for (const { rank, abilityId } of CULTIVATOR_ABILITY_UNLOCKS) put(rank, ref(`ab-${abilityId}`));
   return out;
 }
 
