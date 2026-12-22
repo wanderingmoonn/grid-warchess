@@ -189,6 +189,10 @@ function run() {
       }
       const st2 = s2.units.find((x) => x.id === statue.id);
       assert.equal(st2.owner, '@statue', '收容物单位不被改阵营');
+      // 2026-12-22 用户：也不要把普通单位改成收容物阵营
+      for (const u of s2.units.filter((x) => x.type === 'militia')) {
+        assert.notEqual(u.owner, '@statue', '普通单位不会被改成收容物阵营');
+      }
     }
     assert.ok(changedA && changedB, '多组种子下 A/B 都有被改的');
   });
@@ -417,6 +421,18 @@ function run() {
     settleEelFearOnTurnStart(s, 'A');
     assert.equal(u.x, before.x, '被空间抗性挡下 → x 不动');
     assert.equal(u.y, before.y, '被空间抗性挡下 → y 不动');
+  });
+
+  test('E5d 恐惧光环不豁免收容物阵营：其他收容物席的单位在自己回合开始照样被驱赶', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 8, 8);
+    toEelSeat(s, eel);
+    addSeat(s, { id: '@statue', controller: { kind: 'ai' }, priority: -1, team: '@statue', name: '雕像', custom: { 'containment:seat': true } });
+    const st = place2(s, '@statue', 'statue', 8, 10); // 在光环内
+    const before = { x: st.x, y: st.y };
+    s.current = '@statue';
+    settleEelFearOnTurnStart(s, '@statue');
+    assert.ok(st.x !== before.x || st.y !== before.y, '收容物阵营单位照样被恐惧光环驱赶（不豁免）');
   });
 
   test('E13 溅射伤城：溅射范围盖到的敌方城市掉城墙耐久（所有单位的溅射都一样）', () => {

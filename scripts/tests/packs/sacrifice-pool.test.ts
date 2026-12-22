@@ -107,7 +107,7 @@ export function run() {
     assert.equal(countPool(s) > before, true, '3 回合没杀人 → 献祭池扩散了');
   });
 
-  test('连续 9 回合没杀死单位 → 在献祭池上生成「收割者」', () => {
+  test('连续 9 回合没杀死单位 → 在空的献祭池格上生成「收割者」', () => {
     let s = flat();
     pool(s, 5, 5);
     for (let round = 0; round < SACRIFICE_REAPER_AFTER; round++) s = endTurns(s, 2);
@@ -115,7 +115,22 @@ export function run() {
     assert.ok(reaper, '9 回合没杀人 → 出了收割者');
     if (reaper) {
       assert.equal(s.tiles[reaper.y * s.w + reaper.x].terrain, SACRIFICE_POOL, '收割者生成在献祭池上');
+      // 2026-12-22 用户：只挑没被单位站着的池格
+      const occupied = s.units.some((u) => u.id !== reaper.id && u.hp > 0 && u.x === reaper.x && u.y === reaper.y);
+      assert.equal(occupied, false, '收割者生成的格子是空的（没有别的单位站着）');
     }
+  });
+
+  test('收割者是飞行单位（空中层），所以「献祭池吞地面单位」天然管不到它（不再需要收割者豁免）', () => {
+    const s = flat();
+    const def = s.unitTypes[REAPER];
+    assert.equal(def.layer, 'air', '收割者是空中层');
+    assert.equal(def.flight, true, '收割者会飞');
+    const r = place2(s, 'A', REAPER, 5, 5);
+    pool(s, 5, 5);
+    s.current = 'A';
+    const out = applyAction(s, { type: 'END_TURN' });
+    assert.equal(out.state.units.some((u) => u.id === r.id && u.hp > 0), true, '收割者站在献祭池上结束回合也不死（飞行）');
   });
 
   test('收割者走过的地形变成献祭池（且它自己不会被献祭池杀死）', () => {

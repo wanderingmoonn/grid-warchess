@@ -11,7 +11,9 @@
  * 不再是「海鳗回合初把别人瞬移走」——改成：**受影响的单位在它自己的回合开始时
  * 自动远离光环持有者**。具体：
  *   · 「受影响」= 它自己回合开始时，位于某只海鳗（光环持有者）的光环范围内
- *     （半径 3、按 3×3 身体外缘算、除海鳗自己席位外、不分敌我）；
+ *     （半径 3、按 3×3 身体外缘算、除海鳗自己席位外、不分敌我）。
+ *     **2026-12-22 用户：不再豁免收容物阵营**——收容物（其他收容物席的单位）照样会被驱赶；
+ *     只有「记忆修改光环」才豁免收容物阵营（改收容物阵营会出问题）。
  *   · 自动远离 = 用它自己的移动力挑可达格里**离海鳗最远**的那一格，
  *     **沿路逐格走过去**（`forcedWalk`：每格都会触发 `onUnitStep`、每格都过
  *     `askDisplaceGate`；被孽蜥「空间抗性」挡下就原地不动）；
@@ -177,6 +179,8 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
 export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolean {
   if (victim.id === eel.id || victim.hp <= 0) return false;
   if (victim.owner === eel.owner) return false; // 海鳗自己席位不受恐惧光环影响
+  // 2026-12-22 用户：恐惧光环不豁免收容物阵营——其他收容物席的单位照样会被驱赶
+  // （只有「记忆修改光环」豁免收容物阵营）
   // 距离按海鳗 3×3 身体外缘算（distBetweenUnits），超过半径就不在光环里
   if (distBetweenUnits(s, eel, victim) > EEL_AURA_RADIUS) return false;
   const board = victim.board ?? 'earth';

@@ -39,11 +39,10 @@ function isPool(t: { terrain: string } | null | undefined): boolean {
 /**
  * 单位是不是"地面单位"（水上、空中不算）——用 `api.unitLayer` 的同一判据：只有 `'ground'` 算。
  *
- * 例外：**收割者自己免疫献祭池**——不然它造出来的池子会立刻把踩上去的它自己吃掉
- * （它"走过的地形变献祭池"这条就永远走不了第二步）。
+ * 收割者 2026-12-22 改成飞行单位（`layer: 'air'`）→ 这里天然不算地面单位，
+ * 不再需要「收割者豁免」的特判（用户要求把那个豁免去掉）。
  */
 function isGroundUnit(s: GameState, u: Unit, api: AbilityApi): boolean {
-  if (u.type === REAPER) return false;
   return api.unitLayer(s, u) === 'ground';
 }
 
@@ -172,8 +171,11 @@ export function sacrificePoolRound(
     setIdle(s, board, rep, idle);
 
     if (idle >= SACRIFICE_REAPER_AFTER) {
-      // 在随机 1 格献祭池上生成收割者
-      const cell = cells[api.hashPick(s, (saltBase ^ 0x9e37 ^ cells.length) >>> 0, cells.length)]!;
+      // 2026-12-22 用户：在**空的**献祭池格上生成收割者——挑没被任何单位站着的池格，
+      // 免得和已有的单位叠在同一格（收割者是空中层，本可以和地面叠，但设计要求找空池格）。
+      const free = cells.filter((c) => !s.units.some((u) => u.hp > 0 && boardIdOf(u) === board && u.x === c.x && u.y === c.y));
+      const from = free.length > 0 ? free : cells;
+      const cell = from[api.hashPick(s, (saltBase ^ 0x9e37 ^ from.length) >>> 0, from.length)]!;
       api.spawn(s, s.current, REAPER, cell.x, cell.y, board as never, 'internal');
       setIdle(s, board, rep, 0);
       continue;
