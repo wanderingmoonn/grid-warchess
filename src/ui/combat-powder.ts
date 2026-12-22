@@ -1,6 +1,8 @@
 // 火器时代沿用各时代的动作时钟。坐标取自原画，双排武器由后排先开火。
 import { close, hinge, ranged, type JointMove, type JointPose, type LimbPose } from './combat-joints.ts';
 
+// 火枪弹在下一排齐射前到达。命中、受击和反击都用同一个时钟。
+const bulletFlight = 0.14;
 export const powderMoves: JointMove[] = [
   close('halberdier', 20, 1.18, 1.08),
   close('hussar', 17, 0.98, 1.04),
@@ -10,10 +12,11 @@ export const powderMoves: JointMove[] = [
   close('gp_sapper', 16, 1.34, 1.1),
   close('combat-engineer', 19, 1.25, 1.02),
   close('gp_quartermaster', 14, 1.06, 1, 0.2),
-  ranged('musketeer', 'round', [8.56, -16.19], 0.95, 0.34, [15.8, -10.9]),
-  ranged('gp_lineinfantry', 'round', [8.19, -17.5], 0.84, 0.32, [15.35, -12.91]),
-  ranged('gp_sharpshooter', 'round', [6.35, -15.85], 1.15, 0.29, [13.39, -12.52]),
-  ranged('gp_dragoon', 'round', [15.6, -17.6], 0.91, 0.32),
+  // 火枪坐标为抵肩平射时的枪口，计入站位、蹲姿和坐骑的起伏。
+  ranged('musketeer', 'round', [9.72, -15.27], 0.95, bulletFlight, [17.02, -9.94]),
+  ranged('gp_lineinfantry', 'round', [9.54, -16.63], 0.84, bulletFlight, [16.59, -11.98]),
+  ranged('gp_sharpshooter', 'round', [7.48, -15.21], 1.15, bulletFlight, [14.56, -11.83]),
+  ranged('gp_dragoon', 'round', [16.72, -16.92], 0.91, bulletFlight),
   ranged('gp_grenadier', 'grenade', [13.4, -14.8], 1.06, 0.76),
   ranged('mortar', 'shell', [7.6, -7], 1.09, 1.05),
   ranged('gp_culverin', 'ball', [18.5, -15.7], 1.03, 0.58),
@@ -26,13 +29,26 @@ export const powderMoves: JointMove[] = [
   ranged('factory', 'stone', [6.9, -5.2], 0.71, 0.44),
 ];
 
+// 以每排枪托为支点。枪口按击发时的姿态定位，后坐与装填不再拖动已出膛的子弹。
+export function aimMusket(move: JointMove, pose: JointPose, tx: number, ty: number) {
+  const aim = ([x, y]: [number, number], arm: LimbPose, stock: number) => {
+    const angle = Math.atan2(ty - y, Math.max(0, tx - stock));
+    arm.aim = Math.max(-1.18, Math.min(1.18, angle));
+    return { x: stock + (x - stock) * Math.cos(arm.aim), y: y + (x - stock) * Math.sin(arm.aim) };
+  };
+  if (!move.origin) return [];
+  return move.second
+    ? [aim(move.origin, pose.back, -2.4), aim(move.second, pose.front, 4.1)]
+    : [aim(move.origin, pose.front, 1)];
+}
+
 // 枪托抵肩、准星抬起、击发退肩，随后压下枪口装填。骑兵坐姿的支点略高。
 export function shoulder(ctx: CanvasRenderingContext2D, j: LimbPose, y: number) {
   hinge(
     ctx,
     0,
     y,
-    0.24 * j.load - 0.11 * j.pull - 0.105 * j.kick + 0.36 * j.follow,
+    0.24 * j.load + (j.aim + 0.04) * j.pull - 0.105 * j.kick + 0.36 * j.follow,
     0.62 * j.pull - 1.12 * j.kick - 0.75 * j.follow,
     -0.65 * j.pull + 1.3 * j.follow,
   );
