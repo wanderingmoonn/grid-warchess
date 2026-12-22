@@ -50,6 +50,8 @@ export const SACRIFICE_POOL_DEF: TerrainDef = {
   passage: 'both',
   /* 行为写在挂上来的地形能力里（路 2：`AbilityDef` 写 mount:'terrain' + `TerrainDef.abilities`） */
   abilities: [SACRIFICE_POOL_ABILITY],
+  /* 收容物标识（2026-12-22）：和「收割者」兵种写同一个值 → 同一只收容物的多种形态 */
+  traits: { 'containment:anomaly': 'sacrifice-pool' },
 };
 
 /**

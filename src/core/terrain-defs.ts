@@ -204,6 +204,15 @@ export interface TerrainDef {
    * 能力定义里要写 `mount: 'terrain'`（或 `'both'`）——只写 `'unit'` 的能力不会跑。
    */
   abilities?: string[];
+  /**
+   * **地形级的扩展沙盒**（2026-12-22 R4 / B 步）——和 `UnitTypeDef.traits` 同一个约定：
+   * 核心**不读、不写、不解释**，只负责透传；键名必须带命名空间（`'containment:anomaly'`）。
+   *
+   * 第一个用户：收容包的「同一只收容物的多种形态」——地形 `sacrifice-pool` 写
+   * `traits: { 'containment:anomaly': 'sacrifice-pool' }`，和兵种 `reaper`（也写同一个值）
+   * 归成同一只收容物（螺旋路扫描"未进场"时按它判"这只收容物在不在场"）。
+   */
+  traits?: Record<string, unknown>;
 }
 
 /** 一部分地形的定义（核心自己那 12 种） */

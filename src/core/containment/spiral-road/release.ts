@@ -36,6 +36,12 @@ export interface UnfieldedCandidate {
   kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
   id: string;
   name: string;
+  /**
+   * 这只收容物的**全部形态**（2026-12-22 方案 A：每种形态都可写 `traits['containment:anomaly']`）。
+   * 没写时只有它自己那一种；写了会和别的形态归成一只（如 献祭池地形 + 收割者）。
+   * 扫描在场：**任一形态在场 = 整只在场**（不会被再放一次）。
+   */
+  forms?: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
 }
 
 let candidateSource: ((s: GameState) => UnfieldedCandidate[]) | null = null;
@@ -84,19 +90,27 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
   }
   const rulesOn = new Set<string>(s.config.expansionIds ?? []);
 
-  const present = (c: UnfieldedCandidate): boolean => {
-    switch (c.kind) {
+  /** 单个形态在不在场 */
+  const formPresent = (f: { kind: string; id: string }): boolean => {
+    switch (f.kind) {
       case 'unit':
-        return unitTypes.has(c.id);
+        return unitTypes.has(f.id) || boardSet.has(f.id);
       case 'item':
-        return itemIds.has(c.id);
+        return itemIds.has(f.id);
       case 'terrain':
-        return boardSet.has(c.id);
+        return boardSet.has(f.id) || unitTypes.has(f.id);
       case 'ability':
-        return abilities.has(c.id);
+        return abilities.has(f.id);
       case 'rule':
-        return rulesOn.has(c.id);
+        return rulesOn.has(f.id);
+      default:
+        return false;
     }
+  };
+  /** 这只收容物在不在场：任一形态在场即可（2026-12-22 方案 A） */
+  const present = (c: UnfieldedCandidate): boolean => {
+    if (c.forms && c.forms.length > 0) return c.forms.some(formPresent);
+    return formPresent({ kind: c.kind, id: c.id });
   };
   return candidateSource(s).filter((c) => !present(c));
 }
@@ -114,7 +128,9 @@ export function releaseUnfieldedContainment(
   const cand = unfieldedContainmentOf(s);
   if (cand.length === 0) return null;
   const pick = cand[api.hashPick(s, (at.x * 92821 + at.y * 68917 + s.turn * 131) >>> 0, cand.length)]!;
-  const ok = api.releaseIntoMatch(s, pick.kind, pick.id, { at, by });
+  // 优先用主形态放（forms[0]；没有就按 kind/id）
+  const main = pick.forms?.[0] ?? { kind: pick.kind, id: pick.id };
+  const ok = api.releaseIntoMatch(s, main.kind, main.id, { at, by });
   if (!ok) return null;
   return pick.name;
 }

@@ -312,24 +312,37 @@ export const CONTAINMENT: Expansion = {
  * `spiral-road/release.ts` 扫描全场判定（地图/单位/掉落/背包/能力/已启用规则）。
  * 探针（`hidden: true`）不算正式收容物，不进清单。
  *
- * 同一只收容物可能有多种形态（2026-12-22）：兵种定义用 `traits['containment:anomaly']`
- * 写下它属于哪一只收容物（否决人类和卵都写 `chicken-human`）——候选按它**去重**，只列一只。
+ * 同一只收容物可能有多种形态（2026-12-22）：**每种形态**定义上都可用 `traits['containment:anomaly']`
+ * 写下它属于哪一只收容物（兵种 `UnitTypeDef.traits` / 地形 `TerrainDef.traits`；
+ * 否决人类和卵都写 `chicken-human`，献祭池地形和收割者都写 `sacrifice-pool`）——
+ * 候选按 anomaly id **去重**，只列一条（`forms` 里记下它的全部形态，扫描时按这个查）。
  */
 setUnfieldedCandidateSource((_s) => {
-  const out: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string; name: string }> = [];
-  const seenAnomaly = new Set<string>();
-  for (const m of CONTAINMENT_MODULES) {
-    for (const u of m.units ?? []) {
-      const anomaly = typeof u.traits?.['containment:anomaly'] === 'string'
-        ? (u.traits['containment:anomaly'] as string)
-        : u.id;
-      if (seenAnomaly.has(anomaly)) continue;
-      seenAnomaly.add(anomaly);
-      out.push({ kind: 'unit', id: anomaly, name: u.name });
+  const out: Array<{
+    kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
+    id: string;
+    name: string;
+    forms: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
+  }> = [];
+  const byAnomaly = new Map<string, (typeof out)[number]>();
+  const addForm = (kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, name: string, anomaly?: unknown) => {
+    const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;
+    let entry = byAnomaly.get(key);
+    if (!entry) {
+      entry = { kind, id: key, name, forms: [] };
+      byAnomaly.set(key, entry);
+      out.push(entry);
     }
-    for (const t of m.terrainDefs ?? []) if (!t.hidden) out.push({ kind: 'terrain', id: t.id, name: t.name });
-    for (const it of m.items ?? []) if (!it.hidden) out.push({ kind: 'item', id: it.id, name: it.name });
+    if (!entry.forms.some((f) => f.kind === kind && f.id === id)) entry.forms.push({ kind, id });
+  };
+  for (const m of CONTAINMENT_MODULES) {
+    /* 地形先收集：它才是"这只收容物的本体"（`forms[0]` = 主形态，`id`/`name` 取第一形态） */
+    for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly']);
+    for (const u of m.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
+    for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, (it as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
   }
-  for (const r of CONTAINMENT_SUB_RULES) if (!r.hidden) out.push({ kind: 'rule', id: r.id, name: r.name });
+  for (const r of CONTAINMENT_SUB_RULES) {
+    if (!r.hidden) addForm('rule', r.id, r.name, (r as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
+  }
   return out;
 });

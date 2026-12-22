@@ -185,6 +185,24 @@ export function run() {
     assert.equal(un.filter((c) => c.kind === 'unit' && (c.id === 'chicken-human' || c.id === 'chicken-egg')).length, 1, '否决人类和卵合并成一只');
   });
 
+  test('地形与它的衍生物（献祭池 + 收割者）算同一只收容物：只列一条，任一形态在场即整只在场', () => {
+    const s = flat();
+    // 初始都在场外：献祭池只列一条（主形态是地形）
+    const un = unfieldedContainmentOf(s);
+    assert.equal(un.filter((c) => c.id === 'sacrifice-pool').length, 1, '献祭池与收割者合并成一条');
+    assert.equal(un.some((c) => c.id === 'reaper'), false, '收割者不单独算一只收容物');
+
+    // 只放献祭池地形：整只在场 → 不再算未进场
+    const withPool = flat();
+    withPool.tiles[5 * withPool.w + 5].terrain = 'sacrifice-pool';
+    assert.equal(unfieldedContainmentOf(withPool).some((c) => c.id === 'sacrifice-pool'), false, '献祭池地形在场 → 整只在场');
+
+    // 只放收割者：同样整只在场
+    const withReaper = flat();
+    place2(withReaper, 'A', 'reaper', 5, 5);
+    assert.equal(unfieldedContainmentOf(withReaper).some((c) => c.id === 'sacrifice-pool'), false, '收割者（衍生物）在场 → 整只在场');
+  });
+
   test('反侦察：玩家视角看到的是平原，上帝全图视角看到真身', () => {
     const s = flat();
     road(s, 5, 5);
