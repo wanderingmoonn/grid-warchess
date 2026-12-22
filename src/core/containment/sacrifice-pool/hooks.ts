@@ -15,7 +15,7 @@
  *
  * 实现在收容包里，不 import `rules.ts`（会成环）；需要的查询从 `c.api` 拿或就地扫 `state.tiles`。
  */
-import type { GameState, Terrain, Unit } from '../../types.ts';
+import type { GameState, PlayerId, Terrain, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { boardOf, boardIdOf, boardIds } from '../../board.ts';
 import {
@@ -46,7 +46,9 @@ function isGroundUnit(s: GameState, u: Unit, api: AbilityApi): boolean {
 
 /**
  * 「走上去 / 路过就死」：把这一格的献祭池检查一遍。
- * 由 `onUnitStep`（每一格）和地形 `onEnter`（落脚）调。返回是否被杀。
+ *
+ * 2026-12-22 用户改时机：**不再在踩上去/路过时立刻死**——改到「每个阵营的 turn 结束时」
+ * 统一结算（见 `sacrificePoolTurnEnd`）。这个函数保留给测试/手动调用，不再挂到钩子上。
  */
 export function sacrificePoolKillOnTile(s: GameState, unit: Unit, x: number, y: number, api: AbilityApi): boolean {
   if (!isGroundUnit(s, unit, api)) return false;
@@ -54,10 +56,30 @@ export function sacrificePoolKillOnTile(s: GameState, unit: Unit, x: number, y: 
   const tile = g.tiles[y * g.w + x];
   if (!isPool(tile)) return false;
   if (unit.hp <= 0) return false;
-  // 幂等：已经死 / 不在场上的就不管（onUnitStep 与 onEnter 会各来一次）
+  // 幂等：已经死 / 不在场上的就不管
   if (!s.units.some((u) => u.id === unit.id)) return false;
   api.killUnit(s, unit, undefined, `${api.utype(s, unit.type)?.name ?? unit.type} 踏入献祭池，被吞噬了`);
   return true;
+}
+
+/**
+ * **献祭池的「杀死地面单位」结算（2026-12-22 用户：改到每个阵营的 turn 结束时触发）**。
+ *
+ * 该阵营（`player`）的回合结束时，把它**站在献祭池格上**的地面单位（收割者除外）全部吞掉。
+ * 踩上去不会立刻死——要等到自己这一方结束回合才结算（所以「踩上去又走出去了」就不死）。
+ */
+export function sacrificePoolTurnEnd(s: GameState, api: AbilityApi, player: PlayerId): number {
+  let killed = 0;
+  for (const u of [...s.units]) {
+    if (u.owner !== player || u.hp <= 0) continue;
+    if (!isGroundUnit(s, u, api)) continue;
+    const g = boardOf(s, boardIdOf(u));
+    const tile = g.tiles[u.y * g.w + u.x];
+    if (!isPool(tile)) continue;
+    api.killUnit(s, u, undefined, `${api.utype(s, u.type)?.name ?? u.type} 踏入献祭池，被吞噬了`);
+    killed += 1;
+  }
+  return killed;
 }
 
 /** 一片连续献祭池（上下左右连通）：返回每片的格子集合（按图） */
@@ -236,8 +258,8 @@ export const SACRIFICE_POOL_STEP_HOOK = {
     toY: number;
     api: AbilityApi;
   }): void => {
-    // 走进去 / 路过：地面单位踩到献祭池即死
-    sacrificePoolKillOnTile(c.state, c.unit, c.toX, c.toY, c.api);
+    // 2026-12-22 用户：杀死地面单位改到「每个阵营的 turn 结束时」结算（见 SACRIFICE_POOL_MODULE.hooks.onTurnEnd），
+    // 这里不再"踩上/路过立刻死"。onUnitStep 只剩收割者走过改地形。
     // 收割者走过：把走过的格变成献祭池
     reaperTrail(c.state, c.unit, c.toX, c.toY);
   },

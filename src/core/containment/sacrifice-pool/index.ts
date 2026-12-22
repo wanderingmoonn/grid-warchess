@@ -36,15 +36,23 @@ export const SACRIFICE_POOL_ABILITIES: AbilityDef[] = [
   REAPER_TRAIL_ABILITY_DEF,
 ];
 
-/** 本模块的钩子：`onUnitStep`（献祭即死 + 收割者改地）、`onUnitKilled`（死在池上清零） */
+/**
+ * 本模块的钩子：
+ *   · `onUnitStep`：收割者走过改地形（2026-12-22 起不再在这里杀地面单位）；
+ *   · `onTurnEnd`：**每个阵营的 turn 结束时**，把该阵营站在献祭池上的地面单位吞掉；
+ *   · `onUnitKilled`：死在池上 → 这一片计数清零。
+ */
 export const SACRIFICE_POOL_HOOKS: ContainmentModule['hooks'] = {
   ...SACRIFICE_POOL_STEP_HOOK,
+  onTurnEnd: (c) => {
+    sacrificePoolTurnEndLocal(c.state, c.api, c.player);
+  },
   onUnitKilled: (c) => {
     sacrificePoolOnKilledLocal(c.state, c.victim);
   },
 };
 
-import { sacrificePoolOnKilled as sacrificePoolOnKilledLocal } from './hooks.ts';
+import { sacrificePoolOnKilled as sacrificePoolOnKilledLocal, sacrificePoolTurnEnd as sacrificePoolTurnEndLocal } from './hooks.ts';
 
 export const SACRIFICE_POOL_MODULE: ContainmentModule = {
   units: [REAPER_DEF],
