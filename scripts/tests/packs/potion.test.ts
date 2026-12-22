@@ -1,0 +1,120 @@
+// @ts-nocheck
+/**
+ * 第 12 只收容物「万能药瓶」（R4 / C 步，2026-12-22）的规则用例——物品型收容物第一只。
+ *
+ * 只钉规则、不钉数值和文案：
+ *   · 开了收容包：万能药瓶在本局物品表里；不占槽（任何单位都放得进）；
+ *   · 使用：清除所有负面状态 + 生命回满；可以反复使用（不消耗）；
+ *   · 满血且没有负面状态 → 用不上（`useProblem` 拦）；
+ *   · 中性状态不属于负面，不清；
+ *   · 物品身上的 `traits['containment:anomaly']` 就是这只收容物的归并键。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/packs/potion.test.ts`
+ */
+import { test, assert, stats, fresh, place2 } from '../support.ts';
+import { abilityApi } from '../../../src/core/rules.ts';
+import { itemDefIn, addItem, itemsOf } from '../../../src/core/items.ts';
+import { useItemAction } from '../../../src/core/item-actions.ts';
+import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
+import {
+  OMNIPOTENT_POTION,
+  OMNIPOTENT_POTION_ITEM,
+  potionUseProblem,
+} from '../../../src/core/containment/potion/index.ts';
+
+function flat(extraExpansions = []) {
+  const s = fresh({ expansionIds: ['containment', ...extraExpansions], holdWinner: true });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  return s;
+}
+
+function givePotion(s, u) {
+  const r = addItem(s, u, OMNIPOTENT_POTION);
+  assert.ok(typeof r === 'object', '药瓶放得进背包');
+  return r;
+}
+
+function findNeutralStatus() {
+  return Object.entries(STATUS_REGISTRY).find(([, d]) => d?.polarity === 'neutral')?.[0];
+}
+
+export function run() {
+  console.log('\n收容 · 万能药瓶（物品型收容物）');
+
+  test('开了收容包：万能药瓶在本局物品表里；不占槽，任何单位都放得进、还能放好几件', () => {
+    const s = flat();
+    const def = itemDefIn(s, OMNIPOTENT_POTION);
+    assert.ok(def, '本局物品表里查得到万能药瓶');
+    assert.equal(def.owner, 'containment', '属于收容包');
+    const u = place2(s, 'A', 'militia', 5, 5);
+    assert.ok(typeof addItem(s, u, OMNIPOTENT_POTION) === 'object', '第 1 件放得进');
+    assert.ok(typeof addItem(s, u, OMNIPOTENT_POTION) === 'object', '再放一件也放得进（不占槽、不设上限）');
+  });
+
+  test('使用：清除所有负面状态 + 生命回满（可以反复用，不消耗）', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    givePotion(s, u);
+    const max = u.hp;
+    u.hp = Math.max(1, max - 5);
+    abilityApi.putStatus(s, u, 'poison', 3);
+    abilityApi.putStatus(s, u, 'burn', 2);
+    assert.ok((u.status?.poison ?? 0) > 0 && (u.status?.burn ?? 0) > 0, '先贴两条负面，确认在');
+    const r = useItemAction(s, u, itemsOf(u)[0].uid);
+    assert.equal(r, null, '用一下成功');
+    assert.equal(u.status?.poison ?? 0, 0, '中毒被清掉');
+    assert.equal(u.status?.burn ?? 0, 0, '灼烧被清掉');
+    assert.equal(u.hp, max, '生命回满');
+    assert.equal(itemsOf(u).length, 1, '药瓶还在背包里（无限次）');
+  });
+
+  test('重复使用：第一次清完后，再受伤、再中招，再用一次照样清（不消耗）', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    givePotion(s, u);
+    const max = u.hp;
+    u.hp = Math.max(1, max - 3);
+    abilityApi.putStatus(s, u, 'poison', 3);
+    assert.equal(useItemAction(s, u, itemsOf(u)[0].uid), null, '第一次用成功');
+    /* 第二次：又中招、又受伤 */
+    u.hp = Math.max(1, max - 2);
+    abilityApi.putStatus(s, u, 'burn', 2);
+    assert.equal(useItemAction(s, u, itemsOf(u)[0].uid), null, '第二次用成功');
+    assert.equal(u.status?.burn ?? 0, 0, '第二次也清掉了');
+    assert.equal(u.hp, max, '第二次也回满');
+  });
+
+  test('满血且没有负面状态 → 用不上（useProblem 拦，规则也拦）', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    givePotion(s, u);
+    assert.ok(typeof potionUseProblem(s, u) === 'string', '满血无状态 → 用不上（给理由）');
+    assert.ok(typeof useItemAction(s, u, itemsOf(u)[0].uid) === 'string', '规则层也拦');
+  });
+
+  test('中性状态不是负面：不清掉', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    givePotion(s, u);
+    u.hp = Math.max(1, u.hp - 2);
+    const neutral = findNeutralStatus();
+    if (!neutral) return; // 没注册中性状态就跳过
+    abilityApi.putStatus(s, u, neutral, 2);
+    assert.ok((u.status?.[neutral] ?? 0) > 0, '中性状态先贴上');
+    assert.equal(useItemAction(s, u, itemsOf(u)[0].uid), null, '用一下成功');
+    assert.ok((u.status?.[neutral] ?? 0) > 0, '中性状态没被清掉');
+  });
+
+  test('物品定义带 traits：containment:anomaly 标成这只收容物（单形态，归并键 = 物品 id）', () => {
+    assert.equal(OMNIPOTENT_POTION_ITEM.traits?.['containment:anomaly'], OMNIPOTENT_POTION, 'traits 归并键 = 物品 id');
+  });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

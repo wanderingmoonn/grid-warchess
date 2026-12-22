@@ -8,7 +8,7 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, applyAction, abilityApi, cloneState } from '../../../src/core/rules.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
@@ -137,7 +137,7 @@ export function run() {
     const hp1 = r1.state.units.find((u) => u.id === w1.id)?.hp;
     assert.ok(hp1 !== undefined && hp1 < 30, `2 只时能掉血（hp=${hp1}）`);
     // 第 2 只死了（手动设 0 血，不经过伤害）→ 只剩 1 只 → 再打 w1 血不变
-    const st = structuredClone(r1.state);
+    const st = cloneState(r1.state); // state.itemTable 带函数不能 structuredClone
     st.units.find((u) => u.id === w2.id).hp = 0;
     const mm = st.units.find((u) => u.id === archer.id);
     mm.acted = false; mm.moved = false; mm.attacksLeft = undefined;

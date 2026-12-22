@@ -40,6 +40,7 @@ import {
   setUnfieldedCandidateSource,
 } from './spiral-road/index.ts';
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
+import { POTION_MODULE } from './potion/index.ts';
 import { settleEelFearOnTurnStart } from './eel/auras.ts';
 
 export * from './constants.ts';
@@ -104,6 +105,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   { units: [], terrainDefs: [SPIRAL_ROAD_DEF], abilities: SPIRAL_ROAD_ABILITIES, hooks: SPIRAL_ROAD_HOOKS },
   /* 第 9 只「献祭池」（2026-12-22 R4 / B 步）：地形型——出一块地形 + 地形能力 + 收割者（带单位 AI） */
   SACRIFICE_POOL_MODULE,
+  /* 第 12 只「万能药瓶」（2026-12-22 R4 / C 步）：物品型——只有一件物品（不占槽，无限次清负面回满血） */
+  POTION_MODULE,
 ];
 
 /**
@@ -293,6 +296,8 @@ export const CONTAINMENT: Expansion = {
     '**扩散**：一片连续献祭池若连续 3 回合没有杀死单位，就随机向外扩散 1 格；连续 9 回合没有杀死单位，就在随机一格献祭池上诞生「收割者」。 <!-- unlock: -->',
     '**收割者**：强力单位，它走过的地形都会变成献祭池。 <!-- unlock: -->',
     '**异常场**：献祭池不会被别的机制改掉——某条能力要改它，信息深度必须比 100 更深。 <!-- unlock: -->',
+    '## 万能药瓶 <!-- unlock: -->',
+    '**万能药瓶**：可以反复使用（不消耗）。使用后清除身上所有**负面状态**（中性状态不清），并**恢复满血**。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。

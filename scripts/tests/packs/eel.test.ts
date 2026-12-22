@@ -6,7 +6,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/eel.test.ts`
  */
 import { test, assert, fresh, place2, stats } from '../support.ts';
-import { refreshMemory, attacksPerTurn, applyAction, abilityApi, addSeat, movePower, searchMovement, canStrike } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, applyAction, abilityApi, addSeat, movePower, searchMovement, canStrike, cloneState } from '../../../src/core/rules.ts';
 import { footprintOf, tilesOfUnit, coversTile, distBetweenUnits } from '../../../src/core/query.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
@@ -171,7 +171,7 @@ function run() {
     const before = new Set([a1.owner, a2.owner, b1.owner]);
     let changedA = false, changedB = false;
     for (let seed = 1; seed <= 30; seed += 1) {
-      const s2 = structuredClone(s);
+      const s2 = cloneState(s); // state.itemTable 带函数不能 structuredClone
       s2.seed = seed * 7919;
       const eel2 = s2.units.find((u) => u.type === EEL);
       const old = new Map(s2.units.filter((u) => u.type === 'militia').map((u) => [u.id, u.owner]));
@@ -463,7 +463,7 @@ function run() {
     let newSeat: string | null = null;
     let unitId = '';
     for (let seed = 1; seed <= 200 && !newSeat; seed += 1) {
-      const s2 = structuredClone(s);
+      const s2 = cloneState(s); // state.itemTable 带函数不能 structuredClone
       s2.units = s2.units.filter((u) => u.type === EEL);
       const fresh = place2(s2, 'A', 'militia', 9, 9);
       s2.seed = seed * 104729;
