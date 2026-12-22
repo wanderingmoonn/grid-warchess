@@ -10655,20 +10655,11 @@ function doEndTurn(s: GameState): ActionResult {
    */
   s.seatTurn = { ...(s.seatTurn ?? {}) };
   s.seatTurn[nextPlayer] = (s.seatTurn[nextPlayer] ?? 0) + 1;
-  /*
-   * 走完一圈：这一手结束的位置 ≥ 上一手结束的位置（按轮转顺序环比）。
-   *
-   * 2026-12-22 修正：**`nextPlayer === prevPlayer`（`nextSeat` 没换人）不算走完一圈**。
-   * 以前只判 `nextIdx <= prevIdx` → 只剩一个席位能轮转时（比如场上只有收容物席）每次
-   * 都 `nextIdx === prevIdx` → `round` 每手 +1，「走完一圈才 +1」的语义被破坏；
-   * `onRoundStart`（献祭池扩散/出收割者）也跟着每手触发一次。
-   * 没换人 = 这一席自己接着走下一手，当然没"走完一圈"。
-   * 也覆盖了更一般的情形：`nextSeat` 因故返回自己（只有一个能行动的席位）时不该当 wrapped。
-   */
+  /* 走完一圈：这一手结束的位置 ≥ 上一手结束的位置（按轮转顺序环比）。 */
   const order = seatsOf(s);
   const prevIdx = order.indexOf(prevPlayer);
   const nextIdx = order.indexOf(nextPlayer);
-  const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx && nextPlayer !== prevPlayer;
+  const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx;
   const roundAdvanced = wrapped;
   s.round = (s.round ?? 0) + (wrapped ? 1 : 0);
   /*

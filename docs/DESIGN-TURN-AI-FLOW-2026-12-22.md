@@ -50,16 +50,18 @@ AI 行动的三个入口都落到同一个原子：`runAiTurn(token, budget, del
   否则 `seatStillHolds` = 有运营中的城 或有兵）为假也跳过。找不到就返回 `from` 自己。
 - **`round`**：`wrapped = nextIdx <= prevIdx`（上一手在顺序里靠后、下一手靠前或相同 = 走完一圈）
   → `s.round += 1` → `runTerrainRoundStart`（地形级 `onRoundStart`，献祭池扩散/出收割者靠它）。
+  **只剩一个席位能行动时，`nextSeat` 返回自己（`nextIdx === prevIdx`）→ 也算走完一圈 → round 每手 +1。**
+  这是「一圈 = 把轮转顺序从当前位置走回自己」的直接推论，**不是 bug，别修**：
+  一个席位时，它走的每一手本来就等于一整圈。
 - **收容物席**：兵种在 `UnitTypeDef.seat` 声明；`onUnitSpawned` 里 `adoptContainmentSeat` 开席
   （`id = seat.key ?? '@'+兵种id`，`controller: { kind: 'ai' }`，`priority: -1`，`team = 席位id`）。
   同一只收容物的多个兵种要同席就写同一个 `key`（鸡人+卵）。
 
 ### 现在的问题（很多收容物席时会放大）
 
-1. **`wrapped` 把「没换人」也算一圈。** `nextSeat` 只有一个能行动的席位时返回自己 →
-   `nextIdx === prevIdx` → 仍算 `wrapped` → `round` 每手 +1（2026-12-22 实测：只剩 `@statue`
-   一席时，每 END_TURN 一次 round 从 1→2→3…；`onRoundStart` 也跟着每手触发）。
-   「走完一圈」的语义被破坏。
+1. **只剩一席时 round 每手 +1 —— 这不是问题**（2026-12-22 我一度把它当 bug 改成"没换人不算一圈"，
+   用户指出那是现有规则的合理推论、改反而是特例。已退回原样，本行保留作记录）。
+   `onRoundStart` 跟着每手触发也是同一推论的后果，不是要单独堵的洞。
 2. **收容物席在回合流转里会「轮到自己」，但没有"席位级的事"可做。**
    它们 `controller: ai` → `isAiSide` 为真 → 普通对局的 `runAiLoop` 会轮到它们并驱动；
    它们没城没兵招募，能做的只有「单兵接管层」（写了 `aiProfile` 的兵）。
@@ -79,17 +81,14 @@ AI 行动的三个入口都落到同一个原子：`runAiTurn(token, budget, del
 
 ## 三、按「很多收容物席」设想的统一做法（只列原则，逐项落）
 
-### 3.1 走完一圈的判据（已改）
-`wrapped` 只在**换人了**且顺序回到前面时算一圈：
-```ts
-const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx && nextPlayer !== prevPlayer;
-```
-- 只剩一席能行动 → `nextPlayer === prevPlayer` → **不算一圈**（这一席每手都是"自己的第 N 手"，
-  `seatTurn` 涨；`round` 不涨）。
-- 影响：`onRoundStart`（献祭池扩散/出收割者）不再在单席循环时每手触发；
-  `s.round` 不再被收容物席单独一人时撑大。
-- 依赖旧语义（"两席都无城无兵，靠 `endTurns(s,2)` 当一圈"）的测试 fixture 要改成
-  **有能行动的席位**（或按真实局面），不能靠"被跳过后自己接自己"来凑圈。
+### 3.1 走完一圈的判据（**保持原样，不改**）
+`wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx`，**不区分是否换了人**。
+- 只剩一席能行动时 `nextSeat` 返回自己 → `nextIdx === prevIdx` → 算一圈 → `round` 每手 +1。
+  这是「一圈 = 从当前席位按顺序走回自己」的直接推论：只有一个席位时，它的一手就是一整圈。
+  **不要加「`nextPlayer !== prevPlayer` 才算一圈」这类特例**（2026-12-22 试过，是错的）。
+- 推论：`onRoundStart`（献祭池扩散/出收割者）在只剩一席时跟着每手触发，同属这个推论，不单独堵。
+- 收容物席、未来再多的席位，都按同一个判据转，没有例外；要改也只在"轮转顺序"本身改（比如
+  根本不让某类席位占轮转位），不在 wrapped 这个判据上打补丁。
 
 ### 3.2 「谁能驱动 AI」的统一闸门
 - 一个地方判定"现在是不是由 AI 驱动当前这一手"：上帝模式看 `godRunning / godPassing`；
@@ -115,8 +114,8 @@ const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx && nextPlayer
 ## 四、这次动的点（对照）
 | 项 | 文件 | 结果 |
 |---|---|---|
-| `wrapped` 不把没换人当一圈 | `src/core/rules.ts` | 已改 |
-| 献祭池测试 fixture 不靠"空壳自接"凑圈 | `scripts/tests/packs/sacrifice-pool.test.ts` | 已改（给 A/B 各放一只兵） |
+| ~~`wrapped` 不把没换人当一圈~~ | `src/core/rules.ts` | **已撤回**（那是特例，破坏原语义） |
+| 献祭池测试 fixture 恢复原样（`flat()`） | `scripts/tests/packs/sacrifice-pool.test.ts` | 已撤回 |
 | 收割者 `aiProfile` 对上注册 id | `src/core/containment/sacrifice-pool/data.ts` | 已改（`REAPER_AI_PROFILE_ID`） |
 | 收割者 AI：视野内无敌人随机游走 | `src/core/containment/sacrifice-pool/ai.ts` | 已改 |
 | 单兵 AI `aiProfile` 必须有注册（测试） | `scripts/tests/packs/sacrifice-pool.test.ts` / `spiral-road.test.ts` | 新增 |
