@@ -115,6 +115,7 @@ import {
 } from './expansions.ts';
 import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
+import { injectKillGate } from './containment/common/kill-hook.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
@@ -2582,6 +2583,38 @@ function displaceGateInner(
 /* 收容包（恐怖老人等）不能 import rules.ts → 通过零依赖注入口子把它转出去 */
 injectDisplaceGate((c) => displaceGateInner(c.state, c.target, c.source, c.sourceAbility, c.to));
 injectDisplacedNotifier((c) => fireDisplaced(c.state, c.target, c.source, c.sourceAbility, c.to));
+injectKillGate((c) => killGateInner(c.state, c.victim, c.killer, c.killerAbility));
+
+/**
+ * 「死亡前」的裁决（2026-12-22，献祭池「即死」用）。
+ *
+ * 和 `statusApplyGate` / `displaceGateInner` 同形：核心只问目标身上挂着
+ * `diffKill` 钩子的能力，拿回「这次死亡让不让生效」的结论：
+ *   · `true`  → 否决（单位活着留在原地）；
+ *   · `false` → 放行；
+ *   · `undefined` → 不表态。
+ *
+ * 深度比较在能力自己的钩子里算（`containment/common/info-depth.ts` 的
+ * `killGate`）——核心不认识「信息深度」。目前只有收容物挂这个钩子。
+ */
+function killGateInner(
+  s: GameState,
+  victim: Unit,
+  killer?: Unit,
+  killerAbility?: string,
+): boolean | undefined {
+  const ids = abilitiesOf(s, victim);
+  const def = utype(s, victim.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffKill;
+    if (!hook) continue;
+    const verdict = hook({ state: s, victim, killer, killerAbility });
+    if (verdict === true) return true;
+    if (verdict === false) return false;
+  }
+  return undefined;
+}
 
 /** 强制位移真的发生了：通知目标身上挂着 `onDisplaced` 的能力（2026-12-19） */
 function fireDisplaced(

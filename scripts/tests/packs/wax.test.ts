@@ -41,20 +41,20 @@ export function run() {
     assert.ok(!d.splash && (d.splashRadius ?? 0) === 0, '没有溅射半径');
   });
 
-  test('出处：不可造、独立席位（不靠友伤/不受控补丁）、能力=增殖/同化/熔甲', () => {
+  test('出处：不可造、独立席位（不靠友伤/不受控补丁）、能力=增殖/同化/熔甲/锁血', () => {
     const s = flat();
     const d = s.unitTypes['wax-effigy'];
     assert.equal(d.summonedOnly, true, '不可造（只能由关卡生成）');
-    assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor'], '增殖 + 同化 + 熔甲');
+    assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor', 'wax-ward'], '增殖 + 同化 + 熔甲 + 锁血');
     const w = place2(s, 'B', 'wax-effigy', 5, 5);
     assert.equal(attacksPerTurn(s, w), 1, '每回合攻击次数 1');
   });
 
-  test('S0 扩展包登记：三个能力登记在收容包里（规则书/兵种面板能查到）', () => {
+  test('S0 扩展包登记：四个能力登记在收容包里（规则书/兵种面板能查到）', () => {
     const e = expansionById('containment');
     assert.ok(e, '收容包在');
     const ids = (e.abilities ?? []).map((a) => a.id);
-    for (const id of ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor']) {
+    for (const id of ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor', 'wax-ward']) {
       assert.ok(ids.includes(id), `能力 ${id} 要在 CONTAINMENT.abilities 里`);
     }
     assert.ok((e.units ?? []).some((u) => u.id === 'wax-effigy'), '蜡像兵种要在 CONTAINMENT.units 里');

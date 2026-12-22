@@ -105,3 +105,36 @@
 - 恐惧光环（`settleFearAura`）直接 `u.x = best.x`，文件里没有 `askDisplaceGate` 的引用。
 - 全收容包的 `killUnit` 调用点：只有 `sacrifice-pool/hooks.ts`（2 处）、`wax/assimilate.ts`（1 处）。
 - `diffStatusEffect` / `diffDisplace` 的使用点：只有 `statue/abilities.ts`、`lizard/counter.ts`。
+
+---
+
+## 9. 2026-12-22 下午：献祭池即死接上信息深度裁决（已实施）
+
+用户拍板的方案：
+
+- **献祭池的「即死」给 `infoDepth: 1`**：比普通能力（0）优先；比收容物能力（衰朽 90、雕像状态抗性 100、
+  蜡像 200、瘦长锁血 1000）都浅。
+- **在「某个单位死亡前」做一次裁决**（模仿 `diffStatusEffect` / `diffDisplace`）：
+
+  | 角色 | 在哪 | 做什么 |
+  |---|---|---|
+  | 提供时机 | 核心 `rules.ts` 的 `killUnit` | 真正删单位之前，问目标身上挂 `diffKill` 的能力：「这次死亡你让不让它生效？」；`true` = 否决（单位**活着**留在原地），`false`/`undefined` = 照死 |
+  | 提供深度 | `containment/common/info-depth.ts` | 新增 `killGate(c, killDepth)`：按「死亡原因的能力深度 vs 目标身上所有能挡死的能力（逐条 `diffKill` 钩子 / 带 `infoDepth` 的防御能力）的最高深度」比大小 |
+  | 施压方 | 献祭池 `sacrificePoolTurnEnd` | 每个要杀的池上地面单位前，调 `askKillVeto({ state, victim, killerAbility: SACRIFICE_POOL_ABILITY })`；被否决不杀 |
+  | 抵抗方 | `common/abilities/kill-immune.ts`（挂给瘦长鬼影 / 蜡像） | `diffKill: (c) => killGate(c, 自己的能力深度)` |
+
+  - 瘦长鬼影「不死之身」深度 **1000**、蜡像「锁血」深度 **200** → 都比 1 深 → 献祭池吞不掉锁血单位。
+  - 没有反抗能力的普通单位 → 没有 `diffKill` 钩子 → 照常被吞（深度 1 > 0，就是原来的行为）。
+  - 孽蜥「适应」/ 海鳗「超速恢复」/ 恐怖老人「复苏」都是 `onUnitKilled` 阶段的**死后复活**（不是挡死），
+    不在这个裁决里：照旧先被吞、再由它们复活（原来就这样，这次没变）。
+  - 献祭池没有 `diffKill` 钩子：它不保护自己（收割者早就靠 `isGroundUnit` 免疫）。
+
+**连带发现的缺口（只记录，没改）**：
+
+- 孽蜥「适应」走 `onUnitKilled` 复活；献祭池照吞不误——献祭池没有信息深度（之前）；「那死亡前裁决要不要也挡复活类」待定。
+- `sacrificePoolKillOnTile`（测试/手动直调）和 `sacrificePoolTurnEnd` 共用一条检查：只拦「被裁决否决」的。
+- 蜡像「锁血」的条件是"全场同类只剩 1 只"，所以只有全场最后一只蜡像能挡；第二只照吞。这是蜡像自己的口径。
+  - 尾巴：`common/abilities/kill-immune.ts` 的 `diffKill` 不管"现在有没有在锁"，只看「这条能力有多深」。
+    也就是说，哪怕两只蜡像都在（锁血没生效），献祭池也先被深度 200 挡下来。**要以「此刻是否生效」为准得让钩子读状态**——
+    这次按"深度=能力本身的属性"实现，和 `diffKill` 的写法一致（它不认识蜡像）。若用户要"第二只照吞"，
+    把 `diffKill` 挪到蜡像自己的能力里（或钩子里读 `waxWardOn(u)`）即可。

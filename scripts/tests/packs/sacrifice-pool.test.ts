@@ -193,6 +193,46 @@ export function run() {
     const before = poolRegions(s).length;
     assert.ok(before >= 1, '有献祭池片');
   });
+
+  test('死亡前裁决：献祭池的即死比锁血浅 → 瘦长鬼影站在池上结束回合不死', () => {
+    // 2026-12-22 用户：献祭池地面单位即死的深度 = 1；死亡前看谁深谁赢。
+    // 瘦长鬼影「不死之身」深度 1000 > 1 → 挡下即死。
+    const s = flat();
+    pool(s, 5, 5);
+    const slender = place2(s, '@slender-man', 'slender-man', 5, 5);
+    assert.ok(slender, '摆了一只瘦长鬼影');
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.units.some((k) => k.id === slender.id && k.hp > 0), true, '锁血单位扛得住献祭池即死');
+    // 同一局里换个普通单位站上去 → 照样被吞（规则只挡得住有挡死能力的单位）
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const r2 = applyAction(r.state, { type: 'END_TURN' });
+    assert.equal(r2.state.units.some((k) => k.id === m.id && k.hp > 0), false, '普通地面单位照常被献祭池吞掉');
+  });
+
+  test('死亡前裁决：两只蜡像都在场（锁血没生效）→ 献祭池照常吞掉', () => {
+    // 蜡像「锁血」只在全场同类只剩 1 只时生效；有两只时锁血没生效，挡不住深度 1 的即死。
+    const s = flat();
+    pool(s, 5, 5);
+    // 两只蜡像都归当前行动方（不然回合结束只结算当前方站池上的单位）
+    const w1 = place2(s, 'A', 'wax-effigy', 5, 5);
+    const w2 = place2(s, 'A', 'wax-effigy', 8, 8);
+    assert.ok(w1 && w2, '摆了两只蜡像');
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.units.some((k) => k.id === w1.id && k.hp > 0), false, '锁血没生效的那只被吞掉了');
+    assert.equal(r.state.units.some((k) => k.id === w2.id && k.hp > 0), true, '另一只不在池上，照旧活着');
+  });
+
+  test('死亡前裁决：全场只剩 1 只蜡像（锁血生效）→ 献祭池吞不掉', () => {
+    const s = flat();
+    pool(s, 5, 5);
+    const w = place2(s, '@wax-effigy', 'wax-effigy', 5, 5);
+    assert.ok(w, '摆了一只蜡像');
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.units.some((k) => k.id === w.id && k.hp > 0), true, '锁血生效 → 扛得住即死');
+  });
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {

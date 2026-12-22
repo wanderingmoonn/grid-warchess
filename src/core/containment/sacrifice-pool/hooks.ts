@@ -18,11 +18,13 @@
 import type { GameState, PlayerId, Terrain, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { boardOf, boardIdOf, boardIds } from '../../board.ts';
+import { askKillVeto } from '../common/kill-hook.ts';
 import {
   REAPER,
   SACRIFICE_EXPAND_AFTER,
   SACRIFICE_IDLE_KEY,
   SACRIFICE_POOL,
+  SACRIFICE_POOL_ABILITY,
   SACRIFICE_REAPER_AFTER,
 } from './data.ts';
 
@@ -58,6 +60,8 @@ export function sacrificePoolKillOnTile(s: GameState, unit: Unit, x: number, y: 
   if (unit.hp <= 0) return false;
   // 幂等：已经死 / 不在场上的就不管
   if (!s.units.some((u) => u.id === unit.id)) return false;
+  // 死亡前裁决（2026-12-22）：目标身上有比献祭池（深度 1）更深的挡死能力 → 否决，不杀
+  if (askKillVeto({ state: s, victim: unit, killerAbility: SACRIFICE_POOL_ABILITY }) === true) return false;
   api.killUnit(s, unit, undefined, `${api.utype(s, unit.type)?.name ?? unit.type} 踏入献祭池，被吞噬了`);
   return true;
 }
@@ -76,6 +80,8 @@ export function sacrificePoolTurnEnd(s: GameState, api: AbilityApi, player: Play
     const g = boardOf(s, boardIdOf(u));
     const tile = g.tiles[u.y * g.w + u.x];
     if (!isPool(tile)) continue;
+    // 死亡前裁决（2026-12-22）：挡死能力比献祭池深（瘦长鬼影 1000、蜡像 200）→ 不杀
+    if (askKillVeto({ state: s, victim: u, killerAbility: SACRIFICE_POOL_ABILITY }) === true) continue;
     api.killUnit(s, u, undefined, `${api.utype(s, u.type)?.name ?? u.type} 踏入献祭池，被吞噬了`);
     killed += 1;
   }

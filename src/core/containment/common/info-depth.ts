@@ -30,7 +30,7 @@
  *     既不特意放行也不特意否决，结果由引擎自己给出。
  *   · 施加来源缺失（没有 `sourceAbility`，比如状态自己回合叠的）→ 深度按 0 兜底。
  */
-import type { StatusApplyGateCtx } from '../../ability-hooks.ts';
+import type { StatusApplyGateCtx, KillGateCtx } from '../../ability-hooks.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import { lookupAbility } from './ability-lookup-hook.ts';
 
@@ -61,4 +61,24 @@ export function depthGate(c: StatusApplyGateCtx, resistDepth: number): boolean |
   if (attackDepth > resistDepth) return false; // 更深：压过抗性，放行
   if (attackDepth < resistDepth) return true;  // 更浅：抗性生效，否决
   return undefined;                            // 平手：不表态，交回引擎
+}
+
+/**
+ * 「死亡前」裁决的通用比较（2026-12-22，献祭池的「即死」用）：
+ * 把「杀人的那条能力的深度」和「目标身上那条挡死能力的深度」比大小。
+ *
+ * 由挂了 `diffKill` 钩子的能力调用（瘦长鬼影「不死之身」、蜡像「锁血」）：
+ *   `diffKill: (c) => killGate(c, 自己的能力深度)`
+ *
+ * 规则和 `depthGate` 一致：杀人方更深 → 放行（false），更浅 → 挡下（true），
+ * 平手 → 不表态（undefined，照常死）。
+ *
+ * @param c        核心递过来的死亡裁决上下文
+ * @param ownDepth 这条挡死能力自己的信息深度
+ */
+export function killGate(c: KillGateCtx, ownDepth: number): boolean | undefined {
+  const killDepth = c.killerAbility !== undefined ? abilityInfoDepth(c.killerAbility) : 0;
+  if (killDepth > ownDepth) return false; // 更深：压过挡死，放行
+  if (killDepth < ownDepth) return true;  // 更浅：挡死生效，否决
+  return undefined;                       // 平手：不表态，交回引擎
 }

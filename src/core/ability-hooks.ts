@@ -922,6 +922,39 @@ export type DisplacedCtx = DisplaceGateCtx;
 export type DisplacedFn = (c: DisplacedCtx) => void;
 
 /**
+ * 「死亡前」的裁决上下文（2026-12-22 新增，献祭池的「即死」用）。
+ *
+ * 一条「要把某个单位直接杀死」的规则（现在只有献祭池的「即死」）在真正调用
+ * `killUnit` 之前，会先问目标身上挂着 `diffKill` 钩子的能力：「这次死亡你让不让
+ * 它生效？」。和「状态施加前」「强制位移前」是同一套形状与语义：
+ *
+ *   · `true`      → **否决**这次死亡（单位活着留在原地）；
+ *   · `false`     → 放行（没有东西能取消这次死亡）；
+ *   · `undefined`/`null` → 不表态（没有这类能力 / 平手），照常死。
+ *
+ * 注意这是「死亡前」，不是「死后复活」：孽蜥适应、海鳗超速恢复、恐怖老人复苏
+ * 都在 `onUnitKilled` 阶段（已经死了之后），不在这里。
+ */
+export interface KillGateCtx {
+  state: GameState;
+  /** 要被杀死的那个单位 */
+  victim: Unit;
+  /** 谁在杀（没有明确凶手时为 `undefined`） */
+  killer?: Unit;
+  /** 杀它的那条能力的 id（没有来源时为 `undefined` → 深度按 0） */
+  killerAbility?: string;
+}
+
+/**
+ * 「死亡前」的裁决钩子（2026-12-22）。
+ *
+ * 挂在能力上（`AbilityHooks.diffKill`）。核心只负责**问**目标身上所有挂了这个
+ * 钩子的能力；深度比较在收容包自己的钩子里算（`common/info-depth.ts` 的
+ * `killGate`），核心不认识「信息深度」。
+ */
+export type DiffKillFn = (c: KillGateCtx) => boolean | null | undefined;
+
+/**
  * 光环：只写数据，不写代码。
  *
  * 光环的效果就是"贴着我的友军/敌军加减几点"，没有第二种形态，
@@ -1183,6 +1216,8 @@ export interface AbilityHooks {
   diffStatusEffect?: DiffStatusEffectFn;
   /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
   diffDisplace?: DiffDisplaceFn;
+  /** 「死亡前」的裁决（信息深度，2026-12-22，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */
+  diffKill?: DiffKillFn;
   /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
   onStatusApplied?: StatusAppliedFn;
   /** 「强制位移之后」（2026-12-19，给对策翻倍用）：见 `DisplacedFn` */

@@ -21,6 +21,7 @@ import {
 } from './data.ts';
 import type { MoveCostCtx } from '../../ability-hooks.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';
+import { killGate } from '../common/info-depth.ts';
 import { recordStrikeOnSlender } from './targets.ts';
 import { SLENDER } from './data.ts';
 
@@ -54,6 +55,13 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
     group: 'defense',
     /* 信息深度 1000（作者 2026-12-19）：常规穿甲/破甲（深度 0）比它浅 → 直接无效 */
     infoDepth: SLENDER_IMMORTAL_DEPTH,
+    hooks: {
+      /*
+       * 「死亡前」裁决（2026-12-22）：比它浅的「即死」（献祭池深度 1）吞不掉它。
+       * 锁血是「永远一直锁」，所以这里不读状态，只比深度。
+       */
+      diffKill: (c) => killGate(c, SLENDER_IMMORTAL_DEPTH),
+    },
   },
   {
     id: SLENDER_ESCALATE,

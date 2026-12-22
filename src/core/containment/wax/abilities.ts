@@ -10,7 +10,9 @@
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';
-import { WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR } from './data.ts';
+import { killGate } from '../common/info-depth.ts';
+import { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_WARD, WAX_WARD_DEPTH } from './data.ts';
+import { aliveWaxCount } from './ward.ts';
 import { meltArmorOnStrike } from './waxing.ts';
 
 /** 增殖蜡像的能力定义 */
@@ -41,6 +43,25 @@ export const WAX_ABILITIES: AbilityDef[] = [
           apply: (c) => meltArmorOnStrike(c),
         },
       ],
+    },
+  },
+  {
+    id: WAX_WARD,
+    name: '锁血',
+    summary: '全场同类蜡像只剩 1 只时，它进入无敌状态（挨打血量不变）。',
+    group: 'defense',
+    /* 信息深度 200（同熔甲）：比献祭池即死（1）深 → 挡得住即死 */
+    infoDepth: WAX_WARD_DEPTH,
+    hooks: {
+      /*
+       * 「死亡前」裁决（2026-12-22）：只有在**锁血此刻真的生效**时才挡——
+       * 全场同类只剩 1 只。两只蜡像都在场时锁血没生效，献祭池照吞。
+       */
+      diffKill: (c) => {
+        if (c.victim.type !== WAX) return undefined;
+        if (aliveWaxCount(c.state) !== 1) return undefined;
+        return killGate(c, WAX_WARD_DEPTH);
+      },
     },
   },
 ];
