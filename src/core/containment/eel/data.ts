@@ -35,8 +35,8 @@ export const EEL_AURA_RADIUS = 3;
  * 每 10~20 轮（一圈 = 所有席位各走一次）才随机觅食一次；平时在栖息地里休息、
  * 谁靠近都不主动攻击。
  */
-export const EEL_FORAGE_MIN = 10;
-export const EEL_FORAGE_MAX = 20;
+export const EEL_FORAGE_MIN = 20;
+export const EEL_FORAGE_MAX = 40;
 /** 每次觅食要击杀的单位数（作者定：3） */
 export const EEL_FEEDING_KILLS = 3;
 export const EEL_FORAGE_KILLS = EEL_FEEDING_KILLS;

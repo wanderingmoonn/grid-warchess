@@ -25,6 +25,9 @@ export const STATUE_DUST_ABILITY = 'statue-dust';
 /** 「状态抗性」的兵种能力 id（2026-12-19 用户）：抵抗一切状态施加（正面/负面、自己/别人都挡）。 */
 export const STATUE_STATUS_RESIST = 'statue-status-resist';
 
+/** 「掠过」（2026-12-22 用户）：像奇想「跳跃」那样掠过水面/不可通行地形——但只是路过、不能停在上面。 */
+export const STATUE_LEAP = 'statue-leap';
+
 /** 雕像的兵种定义 */
 export const STATUE_DEF: UnitTypeDef = {
   id: STATUE,
@@ -46,5 +49,5 @@ export const STATUE_DEF: UnitTypeDef = {
   seat: { name: '雕像' },
   /* 收容物标识（2026-12-22 R4 / B 步）：同一只收容物的不同形态写同一个 id（扫描/放出处认这个） */
   traits: { 'containment:anomaly': 'statue' },
-  abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST],
+  abilities: [STATUE_GAZE, SUPER_SENSE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST, STATUE_LEAP],
 };

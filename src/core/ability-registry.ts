@@ -168,7 +168,7 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
   def: UnitTypeDef | undefined,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious',
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain',
   extra?: string[],
 ): boolean {
   return hooksFor(def, extra).some((h) => h[flag] === true);

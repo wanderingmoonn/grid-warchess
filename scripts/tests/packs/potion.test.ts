@@ -124,6 +124,20 @@ export function run() {
     assert.equal(u.moved, false, '也不占移动');
   });
 
+  test('法棍从外部进场：落在随机一个陆地格上（不是城市附近专属），不要求空地', () => {
+    /* 2026-12-22 用户：法棍进场=随机一个陆地格。 */
+    const s = flat();
+    s.cities = [{ id: 'c-test', owner: 'A', x: 6, y: 6, size: 2, hp: 100, maxHp: 100, board: 'earth' }] as never;
+    s.current = 'A';
+    const ok = fireExternalEnter(s, 'item', 'sharpest-baguette', { board: 'earth', x: 1, y: 1 }, 'A');
+    assert.equal(ok, true, '放出去了');
+    const drops = (s.drops ?? []).filter((d) => d.fromType === 'item:sharpest-baguette');
+    assert.equal(drops.length, 1, '地上多了一件法棍');
+    const d = drops[0]!;
+    const t = s.tiles[d.y * s.w + d.x]!.terrain;
+    assert.ok(t !== 'water' && t !== 'deep' && t !== 'shallow', `法棍要落在陆地上（实际 ${t}）`);
+  });
+
   test('从外部进场（螺旋路放出物品型）：落在某个城市附近的陆地格上，不要求空地', () => {
     /* 收容包的 onItemEnteredFromOutside 钩子会把万能药瓶放到城市附近；核心 fireExternalEnter
      * 先问钩子——认领了就不走兜底。 */

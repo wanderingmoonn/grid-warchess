@@ -46,6 +46,12 @@
 14. **「状态移除前」的信息深度**（2026-12-22 用户定）：万能药瓶的「清负面」= **10000**；收容物挂给别人的状态自己也带信息深度：**衰朽 `decay` = 27**、**蜡化 `waxing` = 103**（写在 `StatusDef.traits['containment:infoDepth']`）。比的是「移除方能力的深度」对「状态自己的深度」：移除方更深才清得掉。
 15. **瘦长鬼影的锁血 = 1000**（原来就有的常量 `SLENDER_LOCK_DEPTH`）；增殖蜡像的锁血深度 = **0**（没定）。两者都通过 `ExpansionHooks.absorbDamageDepth` 暴露给「攻击不能减小伤害」裁决。
 16. **法棍落地的细节**（2026-12-22 实现时定）：
+17. **蜡像锁血深度 = 100**（2026-12-22 用户）：比法棍 101 浅 → 法棍能破；瘦长鬼影的锁血 1000 照旧压过法棍。`absorbDamageDepth` 改成**按 victim 报深度**的函数（不是包级一个数）：`(c) => c.victim.type === WAX ? 100 : 0`（瘦长同理），`merge-hooks` 合并时取最大（不会出现「瘦长 1000 把蜡像 100 盖掉」）。
+18. **法棍进场落点 = 随机一个陆地格**（2026-12-22 用户）：不像药瓶挑城市附近；`pickItemPlacement` 认 `sharpest-baguette` → 任意非水陆地格 → 兜底 `pickFallback`。
+19. **雕像「掠过」**（2026-12-22 用户）：「只是不能站在这些地方，还是能掠过这些地方的」。新 flag `leapTerrain`（`AbilityHooks` / `FlagName` / `hasFlag` / `StatusDef.grantsFlags` 同步加）：`terrainWalkable` 放行所有地形（能路过），但 `tileStandsOk` 中 `terrainBlockedForStand` 拦掉原本不可通行地形（水面/深水/山…）的**落脚**。雕像能力 `statue-leap`。
+   注意：蜘蛛骑士的「跳跃」= 奇想 `leap`（`crossesWater`）**能过也能停**；`leapTerrain` 是「能过不能停」，给雕像用。
+20. **海鳗**（2026-12-22 用户）：休眠间隔上下限翻倍（20~40 轮，原 10~20）；**苏醒捕猎击杀超过 3 个就回休眠** —— `onUnitKilled` 里凶手是海鳗就扣 `eel:forageQuota`（原代码只读不扣），到 0 就重排 `eel:forageRound`。
+21. **视线遮挡**（2026-12-22 用户再次反馈"全台地视野只有一圈"）：核对后 16×16 全台地 = 61 格、12×12 贴边 = 32 格（等于圆被地图边界裁后的数量），并非遮挡；`visibleTilesOn` / `canSeeTileOn` 都传 obsDelta。
     - 「完全无视所有减伤」= 只认「会让伤害变小的」修正：护甲（`computeDamage` 里 `ctx.damage - ctx.armor`）、`damage` 阶段的减伤（`damageTakenMul` 等）、`absorbDamage` 扣减——这三处只要这一刀被判「不许减」，就保持原值（负数归 0）；
     - 只对**近战**生效：攻击距离 `≤ 1`（**含同格**，用户明确不排除）；
     - 裁决入口 `damageReduceGateInner`（`rules.ts`）：问**攻方**身上 `diffDamageReduce` 钩子，比较「攻方能力深度」对「这条减伤修正的深度」（护甲 = 0）；`absorbDamage` 那条用 `ExpansionHooks.absorbDamageDepth`（合并见 `merge-hooks.ts` 的伴随深度表）；

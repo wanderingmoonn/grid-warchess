@@ -86,7 +86,7 @@ export function run() {
     EXPANSIONS.push({
       id, name: '法棍深度探针', summary: '测试用', hooks: {
         absorbDamage: ({ amount }) => { absorbed = amount; return amount; },
-        absorbDamageDepth: 200,
+        absorbDamageDepth: () => 200,
       },
     });
     try {
@@ -112,7 +112,7 @@ export function run() {
     EXPANSIONS.push({
       id, name: '法棍深度探针（浅）', summary: '测试用', hooks: {
         absorbDamage: ({ amount }) => amount,
-        absorbDamageDepth: 0,
+        absorbDamageDepth: () => 0,
       },
     });
     try {
@@ -130,6 +130,31 @@ export function run() {
       const at = EXPANSIONS.findIndex((e) => e.id === id);
       if (at >= 0) EXPANSIONS.splice(at, 1);
     }
+  });
+
+  test('法棍能破增殖蜡像的锁血（深度 100 < 101），但破不了瘦长鬼影的锁血（1000 > 101）', () => {
+    /* 2026-12-22 用户实机：拿法棍砍「世界上最后一只增殖蜡像」不能造成伤害 → 修了
+     * 合并后的深度（蜡像 100 / 瘦长 1000 各报各的，不是包级一个数）。
+     * 蜡像锁血只在「全场只剩 1 只」时生效；瘦长永远锁。 */
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.cities = []; s.units = [];
+    // 最后一只蜡像
+    const w = place2(s, 'B', 'wax-effigy', 6, 5);
+    const a = place2(s, 'A', 'militia', 5, 5);
+    addItem(s, a, BAGUETTE);
+    const dmgW = computeDamage(s, a, w);
+    const hpW0 = w.hp;
+    abilityApi.hurt(s, w, dmgW, { source: a });
+    assert.equal(w.hp, hpW0 - dmgW, '法棍（101）压过蜡像锁血（100）：伤害照扣');
+    // 瘦长鬼影
+    const sl = place2(s, 'B', 'slender-man', 6, 8);
+    const a2 = place2(s, 'A', 'militia', 5, 8);
+    addItem(s, a2, BAGUETTE);
+    const dmgS = computeDamage(s, a2, sl);
+    const hpS0 = sl.hp;
+    abilityApi.hurt(s, sl, dmgS, { source: a2 });
+    assert.equal(sl.hp, hpS0, '法棍（101）压不过瘦长鬼影锁血（1000）：锁血照常吞掉伤害');
   });
 
   test('法棍的 traits：containment:anomaly 标成这只收容物（单形态，归并键 = 物品 id）', () => {

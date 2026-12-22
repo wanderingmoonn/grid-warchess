@@ -14,7 +14,7 @@ import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 import { levelById } from '../../../src/core/level.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat, fireUnitSpawnedForNew } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat, fireUnitSpawnedForNew, searchMovement, canStandAt } from '../../../src/core/rules.ts';
 import { seatsOf } from '../../../src/core/types.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
@@ -101,7 +101,7 @@ export function run() {
     assert.equal(d.summonedOnly, true, '雕像不能造，只能关卡摆');
     assert.equal(d.aiAutonomy, 1, '单兵 AI 全权接管');
     assert.equal(d.aiProfile, 'statue-stalk');
-    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust', 'statue-status-resist'], '凝视 + 超感知 + 粉末雨 + 状态抗性');
+    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust', 'statue-status-resist', 'statue-leap'], '凝视 + 超感知 + 粉末雨 + 状态抗性 + 掠过');
     // 2026-12-19：雕像有独立席位（@statue），不再需要「友伤 / 不受玩家控制」两个补丁字段
     assert.equal((d as { canHitAllies?: boolean }).canHitAllies, undefined, '没有 canHitAllies 补丁字段');
     assert.equal((d as { uncontrolled?: boolean }).uncontrolled, undefined, '没有 uncontrolled 补丁字段');
@@ -1225,5 +1225,18 @@ export function runSeatHosting() {
     const ab = abilityById('wax-melt-armor');
     ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: 1, api: abilityApi });
     assert.ok((m.status?.waxing ?? 0) > 0, '普通兵身上没有抗性 → 熔甲照常贴蜡化');
+  });
+
+  test('雕像「掠过」：能路过水面，但**不能停**在水面上（能过不能站）', () => {
+    /* 2026-12-22 用户：雕像只是不能站在这些地方，还是能掠过这些地方（像奇想跳跃）。 */
+    const s = flat();
+    // 一排 3 格水：x=7..9（雕像在 (6,10)，水深 1）
+    for (let x = 7; x <= 9; x++) s.tiles[10 * s.w + x].terrain = 'water';
+    const u = place2(s, 'A', 'statue', 6, 10);
+    assert.equal(canStandAt(s, 7, 10, 'statue', { ignoreUnits: true }), false, '雕像不能停在水上');
+    const reach = searchMovement(s, u);
+    const has = (x: number, y: number) => reach.has(y * s.w + x);
+    assert.equal(has(7, 10), false, '水格不是落脚点');
+    assert.equal(has(10, 10), true, '能掠过水面走到对岸（10,10）');
   });
 }

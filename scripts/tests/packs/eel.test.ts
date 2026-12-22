@@ -512,7 +512,7 @@ function run() {
     settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
     const due = e2.custom?.[EEL_FORAGE_KEY];
     assert.equal(typeof due, 'number', '记下到期轮');
-    assert.ok(due >= 3 + 10 && due <= 3 + 20, `到期轮在 10~20 轮后（现 ${due}，开局 round=3）`);
+    assert.ok(due >= 3 + 20 && due <= 3 + 40, `到期轮在 20~40 轮后（现 ${due}，开局 round=3；2026-12-22 起上下限翻倍）`);
     // 过了 10 轮（round 13）也不算早于 10 轮就觅食：before due 不触发
     s2.round = due - 1;
     settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
@@ -521,6 +521,34 @@ function run() {
     s2.round = due;
     settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
     assert.equal(e2.custom?.[EEL_FORAGE_LEFT_KEY], 3, '到期轮开始觅食（配额 3）');
+  });
+
+  test('E18 觅食击杀计数：海鳗苏醒期杀满 3 个就回休眠（配额归零、重新排下次觅食）', () => {
+    /* 2026-12-22 用户：苏醒捕猎时击杀超过 3 个就回到休眠期。 */
+    const s = flat();
+    fillWater(s, 1, 1, 6, 6, 'water');
+    const eel = place2(s, '@giant-eel', EEL, 2, 2);
+    toEelSeat(s, eel);
+    s.round = 5;
+    /* 正在觅食：配额 3 */
+    eel.custom = { [EEL_FORAGE_LEFT_KEY]: 3, [EEL_FORAGE_KEY]: 5 };
+    /* 造 3 个被杀的单位（死掉后会走 onUnitKilled → 海鳗扣配额）。
+     * 先确认 1 个：配额 3 → 2 */
+    const killOne = (id: string) => {
+      const v = place2(s, 'A', 'militia', 12, 12);
+      // 直接调钩子（onUnitKilled 的入口是 EXPANSIONS 的 eel 钩子）
+      const hook = CONTAINMENT.hooks.onUnitKilled!;
+      hook({ state: s, victim: v, killer: eel, killerOwner: eel.owner, api: abilityApi, sweepDead: () => {} } as never);
+      return v;
+    };
+    killOne('k1');
+    assert.equal(eel.custom?.[EEL_FORAGE_LEFT_KEY], 2, '杀 1 个 → 配额 3 → 2');
+    killOne('k2');
+    assert.equal(eel.custom?.[EEL_FORAGE_LEFT_KEY], 1, '杀 2 个 → 配额 1');
+    killOne('k3');
+    assert.equal(eel.custom?.[EEL_FORAGE_LEFT_KEY], 0, '杀满 3 个 → 配额归零（回休眠）');
+    assert.ok(typeof eel.custom?.[EEL_FORAGE_KEY] === 'number' && (eel.custom![EEL_FORAGE_KEY] as number) > 5,
+      '回休眠 → 重新排了下次觅食的轮（> 当前 round）');
   });
 
   test('E16 栖息走位：沿岸/废墟旁的海鳗这一回合能走进水里时，选水里的落点而不是废墟/城格', () => {

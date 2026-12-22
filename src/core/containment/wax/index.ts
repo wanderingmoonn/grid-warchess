@@ -8,17 +8,17 @@ import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
-import { WAX_DEF } from './data.ts';
+import { WAX_DEF, WAX } from './data.ts';
 import { WAX_ABILITIES } from './abilities.ts';
 import { settleWaxProliferate } from './proliferate.ts';
-import { absorbSoleWaxDamage } from './ward.ts';
+import { absorbSoleWaxDamage, WAX_LOCK_DEPTH } from './ward.ts';
 import { assimilateOnWaxDamage } from './assimilate.ts';
 import { WAX_AI } from './ai.ts';
 
 export { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_DEF } from './data.ts';
 export { WAX_ABILITIES } from './abilities.ts';
 export { settleWaxProliferate, WAX_PROLIFERATE_TURNS, WAX_PROLIF_COUNTER } from './proliferate.ts';
-export { absorbSoleWaxDamage, aliveWaxCount } from './ward.ts';
+export { absorbSoleWaxDamage, aliveWaxCount, WAX_LOCK_DEPTH } from './ward.ts';
 export { assimilateOnWaxDamage } from './assimilate.ts';
 export { WAX_AI } from './ai.ts';
 export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnStrike } from './waxing.ts';
@@ -27,8 +27,8 @@ export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnSt
 export const WAX_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => settleWaxProliferate(c),
   absorbDamage: (c) => absorbSoleWaxDamage(c),
-  /* 锁血的信息深度：没定（0）——比瘦长鬼影（1000）浅，会被「攻击不能减小伤害」压过 */
-  absorbDamageDepth: 0,
+  /* 锁血的信息深度 = 100（2026-12-22 用户定）：比法棍 101 浅 → 法棍能压过；比瘦长 1000 浅 */
+  absorbDamageDepth: (c) => (c.victim.type === WAX ? WAX_LOCK_DEPTH : 0),
   onUnitDamaged: (c) => assimilateOnWaxDamage(c),
 };
 

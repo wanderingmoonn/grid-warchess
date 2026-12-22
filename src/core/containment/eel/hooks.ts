@@ -168,6 +168,26 @@ export const EEL_HOOKS: ExpansionHooks = {
   },
   onUnitKilled: (c) => {
     reviveEel({ state: c.state, victim: c.victim, api: c.api });
+    // 2026-12-22 用户：海鳗苏醒捕猎时**击杀超过 3 个就回到休眠期**。
+    // 眠/醒由 eel:forageQuota 表示（>0 = 正在觅食）；凶手是海鳗就把它的配额 -1，
+    // 到 0 立刻回休眠（下一次觅食的轮是 forageRound，已排好）。上限就是 EEL_FEEDING_KILLS = 3。
+    const killer = c.killer;
+    if (killer && killer.type === EEL && killer.hp > 0) {
+      const q = Number(killer.custom?.[EEL_FORAGE_LEFT_KEY] ?? 0);
+      if (q > 0) {
+        const left = q - 1;
+        killer.custom = { ...(killer.custom ?? {}), [EEL_FORAGE_LEFT_KEY]: left };
+        if (left <= 0) {
+          /* 配额用光 → 回到休眠期：下一次觅食的轮按常态随机排 */
+          const roundNow = c.state.round ?? 1;
+          killer.custom = {
+            ...(killer.custom ?? {}),
+            [EEL_FORAGE_KEY]: roundNow + randomInt(c.state, EEL_FORAGE_MIN, EEL_FORAGE_MAX),
+          };
+          c.api.pushLog(c.state, killer.owner, '巨型海鳗吃饱了，回到休眠期。', true);
+        }
+      }
+    }
     // 2026-12-20 作者：记忆修改光环新建的阵营里单位死光 → 把空阵营清掉
     pruneMemorySeats(c.state, (s, id) => c.api.removeSeat(s, id));
   },

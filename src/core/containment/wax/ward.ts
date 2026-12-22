@@ -14,6 +14,9 @@
 import type { GameState, Unit } from '../../types.ts';
 import { WAX } from './data.ts';
 
+/** 增殖蜡像「锁血」的信息深度（2026-12-22 用户定：100）——比法棍 101 浅，所以法棍能压过它。 */
+export const WAX_LOCK_DEPTH = 100;
+
 /** 全场还活着的增殖蜡像数量（不分主人）。 */
 export function aliveWaxCount(state: GameState): number {
   let count = 0;
@@ -27,7 +30,7 @@ export function aliveWaxCount(state: GameState): number {
  * S2 锁血钩子（`CONTAINMENT.hooks.absorbDamage`）：
  * 目标是一只蜡像、且全场同类只剩 1 只 → 把伤害全吃掉（返回 amount）。
  */
-export function absorbSoleWaxDamage(c: { state: GameState; victim: Unit; amount: number }): number {
+export function absorbSoleWaxDamage(c: { state: GameState; victim: Unit; amount: number; depth?: number }): number {
   const { state, victim, amount } = c;
   if (victim.type !== WAX) return 0;
   if (victim.hp <= 0) return 0;

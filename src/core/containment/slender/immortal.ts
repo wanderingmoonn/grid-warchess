@@ -19,7 +19,7 @@ import { SLENDER } from './data.ts';
 export const SLENDER_LOCK_DEPTH = 1000;
 
 /** absorbDamage 钩子：瘦长鬼影的伤害全吞（返回 amount）。 */
-export function absorbSlenderDamage(c: { state: GameState; victim: Unit; amount: number }): number {
+export function absorbSlenderDamage(c: { state: GameState; victim: Unit; amount: number; depth?: number }): number {
   const { victim, amount } = c;
   if (victim.type !== SLENDER) return 0;
   if (victim.hp <= 0) return 0;

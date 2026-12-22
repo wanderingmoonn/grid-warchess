@@ -694,12 +694,13 @@ export interface ExpansionHooks {
     source?: Unit;
   }) => number;
   /**
-   * 这条 `absorbDamage` 钩子自己的**信息深度**（2026-12-22 用户定：锁血这类「吞伤害」
-   * 也是减伤，遇到「攻击不能减小伤害」要按信息深度裁决）。
+   * 这一下「吞伤害」自己的**信息深度**（2026-12-22 用户定：锁血这类「吞伤害」也是减伤，
+   * 遇到「攻击不能减小伤害」要按信息深度裁决）。
    *
-   * 没写 = 0（优先被攻方压过）。例：瘦长鬼影的锁血 1000；增殖蜡像的锁血没写 → 0。
+   * 按 `victim` 报（同一个包里蜡像锁血 100、瘦长锁血 1000，不能共用一个数）。
+   * 不写 = 0（最容易被压过）。
    */
-  absorbDamageDepth?: number;
+  absorbDamageDepth?: (c: { state: GameState; victim: Unit }) => number;
 
   /**
    * 这一次伤害由谁来接。返回 `null` = 不转移（默认）。

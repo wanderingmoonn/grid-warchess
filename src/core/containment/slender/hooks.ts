@@ -81,8 +81,8 @@ export const SLENDER_HOOKS: ExpansionHooks = {
     return mul === 1 ? damage : Math.round(damage * mul);
   },
   absorbDamage: (c) => absorbSlenderDamage(c),
-  /* 锁血的信息深度（2026-12-22 用户定，瘦长鬼影锁血 = 1000） */
-  absorbDamageDepth: SLENDER_LOCK_DEPTH,
+  /* 锁血的信息深度（2026-12-22 用户定，瘦长鬼影锁血 = 1000）；按 victim 报 */
+  absorbDamageDepth: (c) => (c.victim.type === SLENDER ? SLENDER_LOCK_DEPTH : 0),
   onUnitDamaged: (c) => {
     if (c.unit.type !== SLENDER) return;
     restoreSlenderHp(c.unit);

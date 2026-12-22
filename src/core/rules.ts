@@ -529,7 +529,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -1066,9 +1066,12 @@ function hurtUnit(
       if (!e.hooks.absorbDamage) continue;
       /* 2026-12-22「攻击不能减小伤害」（法棍）：攻方（source）是近战打过来的、且
        * 这条 absorb 的深度比攻方能力浅 → 这一下「吞伤害」被否决（伤害照原值扣）。
-       * 护甲/倍率已经在 computeDamage 里处理；这里是最后一段「扣血前吸收」。 */
+       * 深度由扩展在 `absorbDamageDepth` 里按 `victim` 报（不是包级一个数）。 */
+      const absorbDepth = typeof e.hooks.absorbDamageDepth === 'function'
+        ? e.hooks.absorbDamageDepth({ state: s, victim })
+        : 0;
       if (opts.source && strikeDistance(s, opts.source, victim) <= 1
-          && damageReduceGateInner(s, opts.source, victim, 'absorb', e.hooks.absorbDamageDepth ?? 0, toHp, toHp)) {
+          && damageReduceGateInner(s, opts.source, victim, 'absorb', absorbDepth, toHp, toHp)) {
         continue;
       }
       const absorbed = e.hooks.absorbDamage({ state: s, victim, amount: toHp, source: opts.source });
@@ -3165,8 +3168,27 @@ export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   if (hasFlag(def, 'amphibious')) return true;
   // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
   if (hasFlag(def, 'terrainPhase')) return true;
+  // 掠过（2026-12-22 雕像）：能路过任何地形，但**不能停**在上面（停的判定在 tileStandsOk / 终点过滤）
+  if (hasFlag(def, 'leapTerrain')) return true;
   // 掠水/飞行：水面、深水都能过（空中层连山都能过，这里只回答"水"这一档）
   return crossesWater(def) && (terrain === 'water' || terrain === 'deep');
+}
+
+/**
+ * 「掠过」（`leapTerrain`）能不能**停**在这一格。
+ *
+ * 掠过 = 能路过任何地形，但原本不可通行的（水面/深水/山…）不许停。
+ * 判定 = 去掉 leapTerrain 之后这个兵种还能不能走这格（能走 = 本来就能站）。
+ */
+function terrainBlockedForStand(def: UnitTypeDef, tile: Tile): boolean {
+  const terrain = def.domain === 'water' ? tile.terrain : surfaceTerrain(tile);
+  /* 本来就能走的（可通行 / 水军可航行 / 两栖 / 穿墙 / 掠水或飞行）→ 能站。
+     只有「原本不可通行、纯粹靠 leapTerrain 路过」的才不能站。 */
+  if (def.domain === 'water') return false;
+  if (terrainPassable(terrain)) return false;
+  if (hasFlag(def, 'amphibious') || hasFlag(def, 'terrainPhase')) return false;
+  if (crossesWater(def) && (terrain === 'water' || terrain === 'deep')) return false;
+  return true;
 }
 
 /** 陆军走桥面，水军按河床和吃水通行。 */
@@ -3212,6 +3234,9 @@ function tileStandsOk(
     // 事件会搜索附近落点，成品桥只能落在可架桥的河床上。
     if (!canLayBridgeDeck(def, tile)) return false;
   } else if (layer !== 'air' && !terrainWalkableOn(def, tile, footprint)) {
+    return false;
+  } else if (layer !== 'air' && hasFlag(def, 'leapTerrain') && terrainBlockedForStand(def, tile)) {
+    /* 掠过：原本不可通行的地形（水/山/深水…）只能路过、不能停 */
     return false;
   }
   if (tile.cityId) {

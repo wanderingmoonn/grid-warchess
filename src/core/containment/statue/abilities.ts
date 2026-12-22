@@ -12,7 +12,7 @@
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { TURN_START } from '../../ability-hooks.ts';
-import { STATUE_GAZE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST } from './data.ts';
+import { STATUE_GAZE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST, STATUE_LEAP } from './data.ts';
 import { statueIsWatched } from './gaze.ts';
 import { STATUE_DUST_DAMAGE, STATUE_DUST_RADIUS } from './dust.ts';
 import { depthGate } from '../common/info-depth.ts';
@@ -93,9 +93,23 @@ const STATUE_STATUS_RESIST_ABILITY: AbilityDef = {
   },
 };
 
-/** 雕像专属的能力定义（凝视 + 粉末雨 + 状态抗性）。 */
+/**
+ * 「掠过」（2026-12-22 用户）：雕像可以**路过**水面/不可通行地形（像奇想「跳跃」`leap` 那样，
+ * 用 `crossesWater`：水面/深水按 1 步走），但**不能停**在那里（不是 `terrainPhase`——那会连站都放行）。
+ * 「只是不能站在这些地方，还是能掠过这些地方」——原话。
+ */
+const STATUE_LEAP_ABILITY: AbilityDef = {
+  id: STATUE_LEAP,
+  name: '掠过',
+  summary: '可以掠过不可通行的地形（路过按 1 步算），但不能停在上面。',
+  group: 'move',
+  hooks: { leapTerrain: true },
+};
+
+/** 雕像专属的能力定义（凝视 + 粉末雨 + 状态抗性 + 掠过）。 */
 export const STATUE_ABILITIES: AbilityDef[] = [
   STATUE_GAZE_ABILITY,
   STATUE_DUST_ABILITY_DEF,
   STATUE_STATUS_RESIST_ABILITY,
+  STATUE_LEAP_ABILITY,
 ];
