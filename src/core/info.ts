@@ -8,7 +8,6 @@
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
-import { abilityById, abilityNames } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, heightOfTerrain, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
@@ -125,16 +124,13 @@ export function describeUnit(
   const nameOf = (id: string): string => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id;
 
   /*
-   * ── 「特殊能力」总览 + 每条说明 ────────────────────────────────
+   * ── 特殊能力（2026-12-22 用户：这里已经重复了）─────────────────
+   *
+   * 单位面板上方本来就有一排**能点的能力词条**（`unit-ab-chips`，点了查百科），
+   * 这里又列一遍「特殊能力：X、Y、Z」再把每个能力的 summary 抄一行——同一个信息
+   * 出现两次，还把说明区拉得很长。用户说：说明这里用不上写这堆能力了，用上面的
+   * 词条按钮就行。所以这一段整块去掉（和 2026-12-01 技能那段同一种删法）。
    */
-  const names = abilityNames(def);
-  if (names.length > 0) {
-    lines.push(`特殊能力：${names.join('、')}`);
-    for (const id of def.abilities ?? []) {
-      const a = abilityById(id);
-      if (a) lines.push(`　${a.name} — ${a.summary}`);
-    }
-  }
 
   for (const expansion of activeExpansions(s)) {
     const description = expansion.unitDescription?.(s, owner);

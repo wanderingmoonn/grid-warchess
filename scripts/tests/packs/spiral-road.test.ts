@@ -153,6 +153,34 @@ export function run() {
     );
   });
 
+  test('蔓延：从**这一片连续螺旋路**的边界随机挑一格（不是只长在触发时脚下那格旁边）', () => {
+    // 2026-12-22 用户：应该找这一片连续的螺旋路地形的随机一个相邻格子蔓延，
+    // 而不是触发时脚下的那个螺旋路地形。做法：一片 5×5，触发点在角落 (5,5)；
+    // 换不同回合跑一遍，长出来的格子应该落在整片的任意一条边界上，而不是全挤在 (5,5) 旁边。
+    const grown = new Set<string>();
+    for (let turn = 1; turn <= 40; turn += 1) {
+      const s = flat();
+      for (let y = 5; y < 10; y += 1) for (let x = 5; x < 10; x += 1) road(s, x, y);
+      const u = groundAt(s, 'A', 5, 5);
+      u.custom = { ...(u.custom ?? {}), [SPIRAL_STEPS_KEY]: SPIRAL_TRIGGER_STEPS - 1, 'spiral:height': 9 };
+      s.turn = turn;
+      spiralUnitStep({ state: s, unit: u, fromX: 4, fromY: 5, toX: 5, toY: 5, api: abilityApi });
+      for (let y = 0; y < s.h; y += 1) {
+        for (let x = 0; x < s.w; x += 1) {
+          if (s.tiles[y * s.w + x].terrain === SPIRAL_ROAD && !(x >= 5 && x < 10 && y >= 5 && y < 10)) {
+            grown.add(`${x},${y}`);
+          }
+        }
+      }
+    }
+    // 至少要有远处的边界格（离 (5,5) 超过 1 格）：只长在 (5,5) 旁边的话这里只有它四邻
+    const far = [...grown].filter((k) => {
+      const [x, y] = k.split(',').map(Number);
+      return Math.abs(x - 5) + Math.abs(y - 5) > 1;
+    });
+    assert.ok(far.length > 0, `蔓延应能落在整片螺旋路的其他地方（实际全在触发格旁边）：${[...grown].join(' ')}`);
+  });
+
   test('触发时「没有未进场的收容物可放」也要有日志（不静默）', () => {
     // 2026-12-22 用户：走满 10 格后"触发的效果消失了"。除了真触发，还有一种静默情形：
     // 场上已经有全部收容物 → 未进场清单为空 → `releaseUnfieldedContainment` 返回 null →

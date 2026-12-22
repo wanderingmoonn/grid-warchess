@@ -34,7 +34,7 @@ export const ELDER_HOOKS: ExpansionHooks = {
     for (const u of c.state.units) {
       if (u.type !== 'horror-elder' || u.hp <= 0 || u.owner !== c.player) continue;
       if (!canReturnToEarth(c.state, u)) continue;
-      const spot = returnToEarth(c.state, u, (st, x, y, type) => c.api.canStandAt(st, 'earth', x, y, type));
+      const spot = returnToEarth(c.state, u, (st, x, y, type) => c.api.canStandAt(st, 'earth', x, y, type), c.api.hashPick);
       if (!spot) continue;
       const toReturn = { board: 'earth', x: spot.x, y: spot.y };
       if (askDisplaceGate({ state: c.state, target: u, source: u, sourceAbility: ELDER_RETURN, to: toReturn }) === true) continue;

@@ -237,6 +237,25 @@ export function run() {
     const r2 = applyAction(s2, { type: 'END_TURN' });
     assert.equal(r2.state.units.find((x) => x.id === e2.id).board, 'pocket-dim', '口袋里有敌人 → 不回');
   });
+  test('T5 回归落点：是随机的一个能站陆地格（不会每次都从同一角落出现）', () => {
+    // 2026-12-22 用户：以前从 (0,0) 按行扫、返回第一个能站的格 → 每次都从同一个角落出现。
+    const spots = new Set();
+    for (let k = 0; k < 12; k += 1) {
+      const s = flat();
+      s.boards = { 'pocket-dim': { id: 'pocket-dim', kind: 'shadow', name: '口袋次元', w: 8, h: 8, tiles: Array.from({ length: 64 }, () => ({ terrain: 'plain', cityId: null })) } };
+      const e = place2(s, 'B', 'horror-elder', 2, 2);
+      e.board = 'pocket-dim';
+      e.x = 1 + (k % 4); e.y = 1 + ((k >> 1) % 4); // 换单位位置做不同的盐
+      s.seed = (s.seed ?? 1) + k * 7919;
+      refreshMemory(s);
+      s.current = 'A';
+      const r = applyAction(s, { type: 'END_TURN' });
+      const u = r.state.units.find((x) => x.id === e.id);
+      spots.add(`${u.x},${u.y}`);
+    }
+    assert.ok(spots.size > 1, `回归落点应该会变（实际 ${spots.size} 个：${[...spots].join(' ')}）`);
+  });
+
   test('口袋次元全图视野：恐怖老人在口袋次元里 → 该玩家看得见口袋次元的每一个格子', () => {
     const s = flat();
     s.boards = { 'pocket-dim': { id: 'pocket-dim', kind: 'shadow', name: '口袋次元', w: 8, h: 8, tiles: Array.from({ length: 64 }, () => ({ terrain: 'plain', cityId: null })) } };

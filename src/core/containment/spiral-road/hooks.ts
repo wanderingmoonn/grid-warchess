@@ -58,7 +58,39 @@ function centerAt(s: GameState, board: string, x: number, y: number): { cx: numb
   return minSquareCenter(region);
 }
 
-/** 把落脚格旁边**随机一格**改成螺旋路：只排除越界与已是螺旋路（城格/桥照改）；返回可改的格数 */
+/** 在 `x,y` 所在那一片**连续**螺旋路里，找出「四邻有非螺旋路」的边界格 →（去重后的）每一格可蔓延到的外邻格 */
+function frontierOf(s: GameState, board: string, x: number, y: number): Array<{ x: number; y: number }> {
+  const g = boardOf(s, board as never);
+  const all: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < g.tiles.length; i += 1) {
+    const t = g.tiles[i];
+    if (!t) continue;
+    if (t.terrain === SPIRAL_ROAD) all.push({ x: i % g.w, y: Math.floor(i / g.w) });
+  }
+  if (all.length === 0) return [];
+  // 这一片连续螺旋路（含触发者脚下这一格）
+  const region = connectedSpiralRoad(all, { x, y });
+  if (region.length === 0) return [];
+  // 把这一片所有格子四邻里「不是螺旋路」的格子（去重）当候选——这才是「这一片地形的相邻格子」
+  const seen = new Set<string>();
+  const cand: Array<{ x: number; y: number }> = [];
+  for (const c of region) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = c.x + dx;
+      const ny = c.y + dy;
+      if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+      const t = g.tiles[ny * g.w + nx];
+      if (!t || t.terrain === SPIRAL_ROAD) continue;
+      const key = `${nx},${ny}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cand.push({ x: nx, y: ny });
+    }
+  }
+  return cand;
+}
+
+/** 从这一片连续螺旋路的边界上**随机挑一格**改成螺旋路（只排除越界与已是螺旋路；城格/桥照改）；返回候选格数 */
 function expandAdjacent(
   s: GameState,
   board: string,
@@ -66,19 +98,10 @@ function expandAdjacent(
   y: number,
   hashPick: (s: GameState, salt: number, n: number) => number,
 ): number {
-  const g = boardOf(s, board as never);
-  const cand: Array<{ x: number; y: number }> = [];
-  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
-    const t = g.tiles[ny * g.w + nx];
-    if (!t) continue;
-    if (t.terrain === SPIRAL_ROAD) continue;
-    cand.push({ x: nx, y: ny });
-  }
+  const cand = frontierOf(s, board, x, y);
   if (cand.length === 0) return 0;
   const pick = cand[hashPick(s, (x * 131 + y) ^ (cand.length << 8), cand.length)]!;
+  const g = boardOf(s, board as never);
   const tile = g.tiles[pick.y * g.w + pick.x];
   if (tile) tile.terrain = SPIRAL_ROAD as Terrain;
   return cand.length;
@@ -125,7 +148,7 @@ export function spiralUnitStep(c: {
     const at = { board, x: c.toX, y: c.toY };
     const released = releaseUnfieldedContainment(s, c.api, at, unit.owner);
     if (released) {
-      c.api.pushLog(s, unit.owner, `螺旋路的异常效应触发了：${released} 被卷进了这个世界`);
+      c.api.pushLog(s, unit.owner, `螺旋路的异常效应把触 ${released} 卷进了这个世界`);
     } else {
       // 2026-12-22：触发时如果「未进场清单」已经空了（所有收容物都在场），以前是**静默**
       // 什么都不发生——玩家走满 10 格以为"效果消失了"。这里补一句，让人知道触发过。
