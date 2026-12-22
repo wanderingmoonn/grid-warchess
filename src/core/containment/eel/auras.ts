@@ -21,6 +21,7 @@ import { reachableTilesOf, distBetweenUnits } from '../../query.ts';
 import { seatsOf } from '../../types.ts';
 import { nextRandom } from '../../rng.ts';
 import { EEL, EEL_AURA_RADIUS, EEL_FEAR_SEAL_KEY } from './data.ts';
+import { isContainmentSeat } from '../../ai-meta.ts';
 
 /** custom 键：被改过阵营的单位记下「原本来自哪个阵营」 */
 export const EEL_ORIGIN_KEY = 'eel:originOwner';
@@ -59,11 +60,11 @@ function roll(s: GameState): number {
   return r.value;
 }
 
-/** 这一席是不是收容物席位（席位自己报的标记） */
-export function isContainmentSeat(s: GameState, seat: PlayerId): boolean {
-  const st = s.seats?.find((x) => x.id === seat);
-  return st?.custom?.['containment:seat'] === true;
-}
+/*
+ * 这一席是不是收容物席位（席位自己报的标记）——2026-12-22 移到核心 `ai-meta.ts`，
+ * 上帝模式判断"要不要拦结束回合"也用同一个函数；这里转出去保持原导出不变。
+ */
+export { isContainmentSeat } from '../../ai-meta.ts';
 
 /** 光环距离：到海鳗身体（n×n）外缘的曼哈顿距离（和 distToUnit 同口径） */
 function auraDist(s: GameState, eel: Unit, u: Unit): number {

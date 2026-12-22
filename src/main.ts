@@ -34,7 +34,7 @@ import type { BoardView } from './core/expansions.ts';
 import {
 
   DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
-  anyAiSide, engineForAi, isAiSide, viewerSeatOf,
+  anyAiSide, engineForAi, isAiSide, isContainmentSeat, viewerSeatOf,
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
@@ -3994,8 +3994,37 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     toast('先读完这一页，点「继续」再动手');
     return false;
   }
+  /*
+   * 上帝模式里点「结束回合」、而当前方是**收容物阵营**（2026-12-22 用户定）：
+   *
+   * 收容物席的 controller 是 ai → `aiBusy()` 会为真 → 以前被拦一句「这一方正由 AI 行动」，
+   * 点不动。用户口径：**收容物阵营在上帝模式里也可以点结束回合**——点了就是「让这个阵营
+   * 执行自己的单兵 AI，然后结束回合」，语义等价于点工具栏的「交给 AI · 一回合」
+   *（`runGodFight('round')` 就是让 AI 把当前这一方走完再交还）。
+   *
+   * ⚠️ 只拦**收容物阵营**（`isContainmentSeat`：席位自己报的 `custom['containment:seat']`）。
+   * 海鳗「记忆修改光环」造出来的新阵营（`custom['eel:newSeat']`）**不是收容物阵营**——
+   * 它只是个普通的 AI 阵营，上帝模式里点结束回合就该正常翻过去（旧逻辑会把它拦在
+   * 「这一方正由 AI 行动」上，因为它的 controller 也是 ai）。
+   */
+  if (godMode() && state.current && isContainmentSeat(state, state.current) && !(godRunning || godPassing)) {
+    if (action.type === 'END_TURN') {
+      void runGodFight('round');
+      return false;
+    }
+    // 收容物阵营这一手不归你点：除了「结束回合（=交给 AI）」之外，别的点击一律不生效
+    if (aiBusy()) {
+      toast('这一方是收容物阵营：点「结束回合」让它的 AI 走完这一手');
+      return false;
+    }
+  }
+  /*
+   * 上帝模式里**普通 AI 阵营**（海鳗光环造出来的新阵营等）：controller 是 ai 但不算收容物，
+   * 不拦——上帝模式本来就是你自己摆自己看，点结束回合就翻过去。
+   * 下面这条 `aiBusy()` 只对**非上帝模式**生效（2026-12-22）。
+   */
   // AI 正在走这一方：玩家的点击一律不生效，不然会出现两边同时改同一个状态
-  if (aiBusy()) {
+  if (aiBusy() && !godMode()) {
     toast('这一方正由 AI 行动');
     return false;
   }
@@ -4665,7 +4694,10 @@ function onBoardClick(e: Event): void {
   //
   // 对手思考、走子、开火，这一段能持续十几秒；以前整块 return，
   // 玩家在这段时间里点什么都没反应，只能干等。
-  if (aiBusy()) {
+  //
+  // 2026-12-22：上帝模式里**不拦**——那里 `state.current` 是收容物席（controller=ai）时
+  // 你也该能点棋盘看看；真要让收容物走手，点「结束回合」就行（见 dispatch 里那段）。
+  if (aiBusy() && !godMode()) {
     inspectAt(coords);
     return;
   }

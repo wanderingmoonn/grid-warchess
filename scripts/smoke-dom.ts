@@ -6767,6 +6767,57 @@ await checkAsync('上帝模式有 @statue 席时，顶栏的「暂停 AI」「�
   d.querySelector<HTMLElement>('[data-act="god-stop"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 });
 
+await checkAsync('上帝模式：当前方是收容物席时点「结束回合」= 让它的单兵 AI 走完这一手', async () => {
+  /*
+   * 2026-12-22 用户：上帝模式点结束回合被「这一方正由 AI 行动」拦住——只有收容物阵营
+   * 需要这么处理（它们 controller 是 ai），而且上帝模式里也该能点：
+   * 点了就是让收容物阵营执行自己的单兵 AI 然后结束回合（等价「交给 AI · 一回合」）。
+   */
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['containment'] }, 424252, {});
+  for (const t of st.tiles) { t.terrain = 'plain'; t.cityId = null; }
+  st.units = []; st.cities = [];
+  const def = st.unitTypes.statue;
+  assert.ok(def, '收容包应该带雕像兵种');
+  const u = { id: 's1', type: 'statue', owner: '@statue', x: 4, y: 3, hp: def.maxHp, kills: 0, moved: false, acted: false };
+  st.units.push(u as never);
+  st.units.push({ id: 'm1', type: 'militia', owner: 'A', x: 9, y: 9, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: false, acted: false } as never);
+  st.seats = [...(st.seats ?? []), { id: '@statue', controller: { kind: 'ai' }, priority: -1, team: '@statue', custom: { 'containment:seat': true } } as never];
+  st.players['@statue'] = { id: '@statue', name: '雕像', gold: 0 };
+  st.memory['@statue'] = { known: [] };
+  st.current = '@statue';
+  const w = bootWith(st);
+  const d = w.document;
+  d.querySelector<HTMLElement>('[data-act="end-turn"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(800);
+  const toasts = Array.from(d.querySelectorAll('.toast')).map((t) => t.textContent ?? '');
+  assert.equal(toasts.some((t) => t.includes('这一方正由 AI 行动')), false, `收容物席在上帝模式点结束回合不该被拦：${toasts.join(' | ')}`);
+  // 回合真的翻了：顶栏变成第 2 回合
+  assert.ok((d.querySelector('.turn-chip')?.textContent ?? '').includes('第 2 回合'), '回合应该走完（轮到下一方）');
+});
+
+await checkAsync('上帝模式：普通 AI 阵营（海鳗光环造的新阵营）点「结束回合」不拦', async () => {
+  /*
+   * 2026-12-22 用户：海鳗「记忆修改光环」创造的新阵营**不是收容物阵营**，
+   * 只是普通的 AI 阵营（controller 也是 ai，但没有 containment:seat 标记）。
+   * 上帝模式里点结束回合就该直接翻过去，不该被「这一方正由 AI 行动」拦住。
+   */
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['containment'] }, 424253, {});
+  for (const t of st.tiles) { t.terrain = 'plain'; t.cityId = null; }
+  st.units = []; st.cities = [];
+  st.units.push({ id: 'c1', type: 'militia', owner: 'C', x: 4, y: 3, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: false, acted: false } as never);
+  st.seats = [...(st.seats ?? []), { id: 'C', controller: { kind: 'ai' }, priority: -1, team: 'C' } as never];
+  st.players.C = { id: 'C', name: '新阵营C', gold: 0 };
+  st.memory.C = { known: [] };
+  st.current = 'C';
+  const w = bootWith(st);
+  const d = w.document;
+  d.querySelector<HTMLElement>('[data-act="end-turn"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(300);
+  const toasts = Array.from(d.querySelectorAll('.toast')).map((t) => t.textContent ?? '');
+  assert.equal(toasts.some((t) => t.includes('这一方正由 AI 行动')), false, `普通 AI 阵营点结束回合不该被拦：${toasts.join(' | ')}`);
+  assert.ok((d.querySelector('.turn-chip')?.textContent ?? '').includes('第 2 回合'), '回合应该翻过去');
+});
+
 /**
  * 不死鸟在沙盒里必须真的能复活一次。
  *

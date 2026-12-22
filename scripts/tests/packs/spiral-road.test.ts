@@ -285,6 +285,33 @@ export function run() {
     assert.ok(pool >= 0, '场上应当出现献祭池');
     assert.equal(s.tiles[pool + 0].terrain === SACRIFICE_POOL && pool % s.w === 5, true, '献祭池落在河（水格）上');
   });
+
+  test('「自己挑落点」只属于献祭池：螺旋路被外部纳入时仍走默认（就在 at 那格）', () => {
+    // 2026-12-22 用户：这套挑格子是献祭池地形的东西，不要把螺旋路也搞成这个。
+    const s = flat();
+    for (let y = 0; y < s.h; y += 1) s.tiles[y * s.w + 5].terrain = 'water';
+    assert.equal(pickTerrainPlacement(s, SPIRAL_ROAD, abilityApi.hashPick), null, '螺旋路自己不声明落点');
+    fireExternalEnter(s, 'terrain', SPIRAL_ROAD, { board: 'earth', x: 10, y: 10 }, 'A');
+    assert.equal(s.tiles[10 * s.w + 10].terrain, SPIRAL_ROAD, '默认就在 at 那格');
+  });
+
+  test('落点：靠边的城市不会把「接近城」的收容物放到地图外（不灭孽蜥那次的同类问题）', () => {
+    // 2026-12-22 用户：螺旋路召唤不灭孽蜥把它放到地图外了。根因是「城市附近」循环里
+    // 直接用 tiles[y*w+x] 没有判越界 → 绕到了别的行。统一走 fitAt 之后不再出界。
+    const s = flat();
+    const c = s.cities?.[0];
+    if (!c) return; // 这局没城 → 跳过
+    for (const t of s.tiles) t.cityId = null;
+    c.x = 14; c.y = 14;
+    for (let dy = 0; dy < c.size; dy += 1) for (let dx = 0; dx < c.size; dx += 1) {
+      const xx = 14 + dx; const yy = 14 + dy;
+      if (xx < s.w && yy < s.h) { s.tiles[yy * s.w + xx].terrain = 'city'; s.tiles[yy * s.w + xx].cityId = c.id; }
+    }
+    fireExternalEnter(s, 'unit', 'immortal-lizard', { board: 'earth', x: 5, y: 5 }, 'A');
+    const u = s.units.find((x) => x.type === 'immortal-lizard');
+    assert.ok(u, '应当放出来');
+    assert.ok(u.x >= 0 && u.y >= 0 && u.x < s.w && u.y < s.h, `不能落到图外：(${u.x},${u.y})`);
+  });
 }
 
 function api_canStand(s, x, y, type) {

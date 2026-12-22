@@ -267,6 +267,21 @@ export function anyAiSide(s: GameState): boolean {
 }
 
 /**
+ * 这一席是不是**收容物阵营**（2026-12-22 用户）。
+ *
+ * 判据是席位自己报的标记 `seat.custom['containment:seat'] === true`（收容物认领席位时
+ * `adoptContainmentSeat` 打上去的；海鳗的记忆修改光环也按这个标记跳过收容物席）。
+ *
+ * 为什么核心要认识它：上帝模式里点「结束回合」时，只有**收容物阵营**要拦住
+ * （它交给 AI 是「执行单兵 AI 然后结束回合」），**海鳗光环造出来的新阵营不算收容物阵营**——
+ * 它只是个普通的 AI 阵营，上帝模式里点结束回合就该直接翻过去。
+ */
+export function isContainmentSeat(s: GameState, p: PlayerId): boolean {
+  const seat = s.seats?.find((x) => x.id === p);
+  return seat?.custom?.['containment:seat'] === true;
+}
+
+/**
  * **本机玩家的视角席位**——"这块屏幕上我坐哪一席"（2026-12-14）。
  *
  * ── 为什么需要这个函数 ────────────────────────────────────────────

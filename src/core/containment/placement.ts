@@ -34,18 +34,6 @@ function defOf(s: GameState, id: string): UnitTypeDef | null {
   return s.unitTypes[id] ?? null;
 }
 
-/** 这块地形能不能站人（陆军按 `terrainPassable`，水军按 `terrainNavigable`） */
-function standable(s: GameState, typeId: string, board: string, x: number, y: number): boolean {
-  const g = boardOf(s, board as never);
-  const t = g.tiles[y * g.w + x];
-  if (!t) return false;
-  const def = defOf(s, typeId);
-  const domain = def?.domain;
-  if (domain === 'water') return terrainNavigable(t.terrain);
-  if (terrainPassable(t.terrain)) return true;
-  return false;
-}
-
 /** 兵种占地边长（n×n）；没写 = 1×1 */
 function footprintOfType(s: GameState, typeId: string): number {
   const fp = defOf(s, typeId)?.footprint;
@@ -265,14 +253,13 @@ export function pickNearCityOrBuilding(
   const cityNear: Array<{ board: string; x: number; y: number }> = [];
   for (const city of s.cities ?? []) {
     const cb = boardIdOf(city);
-    const g = boardOf(s, cb);
     for (let dy = -city.size - 2; dy <= city.size + 2; dy++) {
       for (let dx = -city.size - 2; dx <= city.size + 2; dx++) {
         const x = city.x + dx;
         const y = city.y + dy;
-        const t = g.tiles[y * g.w + x];
-        if (!t) continue;
-        if (!standable(s, typeId, cb, x, y)) continue;
+        // 2026-12-22：以前只写 `g.tiles[y * g.w + x]` 判 `!t`，**x 越界会绕到上一/下一行**（t 仍在），
+        // 不灭孽蜥就被放到了地图外。统一改走 `fitAt`（含越界 + 占地 + 占位校验）。
+        if (!fitAt(s, typeId, cb, x, y)) continue;
         cityNear.push({ board: cb, x, y });
       }
     }
@@ -285,14 +272,11 @@ export function pickNearCityOrBuilding(
   const buildings = s.units.filter((u) => s.unitTypes[u.type]?.category === 'building');
   for (const u of buildings) {
     const ub = boardIdOf(u);
-    const g = boardOf(s, ub);
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         const x = u.x + dx;
         const y = u.y + dy;
-        const t = g.tiles[y * g.w + x];
-        if (!t) continue;
-        if (!standable(s, typeId, ub, x, y)) continue;
+        if (!fitAt(s, typeId, ub, x, y)) continue;
         buildingNear.push({ board: ub, x, y });
       }
     }
@@ -305,14 +289,11 @@ export function pickNearCityOrBuilding(
   const others = s.units.filter((u) => !isContainmentType(s, u.type));
   for (const u of others) {
     const ub = boardIdOf(u);
-    const g = boardOf(s, ub);
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         const x = u.x + dx;
         const y = u.y + dy;
-        const t = g.tiles[y * g.w + x];
-        if (!t) continue;
-        if (!standable(s, typeId, ub, x, y)) continue;
+        if (!fitAt(s, typeId, ub, x, y)) continue;
         unitNear.push({ board: ub, x, y });
       }
     }
@@ -376,11 +357,12 @@ export function pickPlacement(
 }
 
 /**
- * 地形型收容物「从外部进场时落到哪」（2026-12-22 用户定）：
+ * **献祭池**「从外部进场时落到哪」（2026-12-22 用户定）：
  *   · **相邻陆地的水域**上的一个随机格（水格的上/下/左/右挨着陆地，而且这一格不是陆地本身）；
- *   · 没有这种地方 → **随机一个格子**（`pickFallback` + 地形 id 无关 → 任意格）。
+ *   · 没有这种地方 → **随机一个格子**（`pickFallback`）。
  *
- * 只对已知的「会自己挑地方」的地形生效（献祭池、螺旋路）；别的地形返回 null → 调用方走默认（at 那格）。
+ * 2026-12-22 用户澄清：**「自己挑格子」这套逻辑是献祭池地形的东西，不是所有地形型收容物都走**。
+ * 别的地形（包括螺旋路自己）不声明落点 → 返回 null → 调用方走核心默认（at 那格）。
  */
 export function pickTerrainPlacement(
   s: GameState,
@@ -388,8 +370,8 @@ export function pickTerrainPlacement(
   hashPick: (s: GameState, salt: number, n: number) => number,
   salt = 1,
 ): { board: string; x: number; y: number } | null {
-  // 目前只有「献祭池 / 螺旋路」这类地形型收容物自己声明落点；别的地形不抢（回 null 走默认）
-  if (terrainId !== 'sacrifice-pool' && terrainId !== 'spiral-road') return null;
+  // 只有献祭池自己声明落点；别的地形不抢（回 null 走默认）
+  if (terrainId !== 'sacrifice-pool') return null;
   const byWaterNearLand = pickWaterNextToLand(s, hashPick, salt);
   if (byWaterNearLand) return byWaterNearLand;
   return pickFallback(s, hashPick, salt);
