@@ -1712,7 +1712,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
    * 一行 = [槽位角标] [名字 + 效果小字] [右边：品质徽标] + 下面一行[操作按钮]。
    * 不再用「装备格」的格子排法——格子只有名字和两个按钮，玩家看不出这件东西干什么用。 */
   const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
-  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', system: '统', device: '设' };
+  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', system: '统', device: '设', anomaly: '异' };
   if (groups.length > 0) {
     for (const g of groups) {
       const title = escapeHtml(slotNameOf(g.slot));
@@ -1759,7 +1759,9 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
           </span>
         </div>`);
       }
-      parts.push(`<div class="pack-group"><div class="pack-group-head"><b>${title}</b><span class="hint">${g.items.length} / ${g.cap}</span></div>
+      /* 「不占槽」的槽（收容物物品）没有上限：别印成 「n / Infinity」 */
+      const capHint = Number.isFinite(g.cap) ? `${g.items.length} / ${g.cap}` : `${g.items.length}`;
+      parts.push(`<div class="pack-group"><div class="pack-group-head"><b>${title}</b><span class="hint">${capHint}</span></div>
         <div class="pack-list">${rows.join('')}</div></div>`);
     }
   } else if (u.rosterUid || input.rogueUnit) {

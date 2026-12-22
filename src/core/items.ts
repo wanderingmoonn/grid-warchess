@@ -34,6 +34,19 @@ import { enabledExpansionIds, EXPANSIONS } from './expansions.ts';
 /** 默认槽位：每个单位都有 3 格通用的「装备/携带」格（远征 3 格的来源） */
 export const DEFAULT_GEAR_SLOTS = 3;
 
+/**
+ * 「不占槽」的槽位类型（2026-12-22 R4 / C 步：收容物的物品型收容物用）。
+ *
+ * 口径：**任何单位都没有「这类槽」的上限，也永远不嫌它满**——写这个槽的物品
+ * 放进背包什么都不占（不挤 `gear` 的 3 格），`canAddItem` 放行、`slotUsedOf`
+ * 数它但不拦。它是给「收容物物品」留的那一类（`ItemDef.traits` 多形态归并同批）。
+ *
+ * 为什么不写 `slot: 'gear'`：那样会和远征装备抢 3 格（用户 2026-12-22：收容物
+ * 都不占用槽位）。为什么只用一个固定名而不是让每件自己定：背包按 `slot` 分组，
+ * 一个名字 = 一个「收容物物品」分组，面板/规则书自动归到一起。
+ */
+export const SLOT_ANOMALY = 'anomaly';
+
 /** 槽位类型（自由字符串；内置这些是拿给查的常量） */
 export const CORE_SLOTS = ['gear', 'pill', 'sea', 'book'] as const;
 
@@ -47,6 +60,7 @@ export const SLOT_NAMES: Record<string, string> = {
   pill: '丹药',
   sea: '识海',
   book: '藏书',
+  anomaly: '收容物',
   main: '主武器',
   sub: '副武器',
   plate: '装甲板',
@@ -221,6 +235,9 @@ export function slotCapsOf(s: GameState, u: Unit): Array<{ slot: string; cap: nu
 
   // 3) 默认 gear 3
   if (!caps.has('gear')) caps.set('gear', DEFAULT_GEAR_SLOTS);
+  /* 4) 「不占槽」的槽（收容物物品，2026-12-22）：永远不设上限、任何单位都有——
+   *    背包视图按它单独分一组（`slotNameOf('anomaly')` = 收容物）。 */
+  caps.set(SLOT_ANOMALY, Number.POSITIVE_INFINITY);
   return [...caps.entries()].map(([slot, cap]) => ({ slot, cap }));
 }
 
@@ -268,6 +285,8 @@ export function canAddItem(s: GameState, u: Unit, def: ItemDef): string | null {
   if (s.itemTable && !corePermit && !Object.hasOwn(s.itemTable, def.id)) return `本局没有「${def.name}」（扩展没开）`;
   const cap = slotCapOf(s, u, def.slot);
   if (cap <= 0) return `${s.unitTypes[u.type]?.name ?? u.type}没有「${slotNameOf(def.slot)}」这类槽`;
+  /* 「不占槽」的槽（收容物物品，2026-12-22）：cap 是 Infinity，永远不嫌满——跳过上限检查 */
+  if (cap === Number.POSITIVE_INFINITY) return null;
   if (slotUsedOf(u, def.slot) >= cap) {
     /* 上帝模式塞物品（`godFreeItem`）：**不算槽位上限**（槽位类型仍要认，见上） */
     if (!godFreeItem(s)) {

@@ -652,6 +652,15 @@ export interface ItemDef {
    */
   onDrop?: 'drop' | 'destroy';
   /**
+   * **物品级的扩展沙盒**（2026-12-22 R4 / C 步）——和 `UnitTypeDef.traits` / `TerrainDef.traits`
+   * 同一个约定：核心**不读、不写、不解释**，只负责透传；键名必须带命名空间。
+   *
+   * 第一个用户：收容包的「同一只收容物的多种形态」——物品写
+   * `traits: { 'containment:anomaly': 'xxx' }`，和同属那一只的兵种/地形归成一条
+   * （螺旋路扫描"未进场"时按它判"这只收容物在不在场"）。
+   */
+  traits?: Record<string, unknown>;
+  /**
    * **验收探针 / 测试物品**（探针不该泄漏到上帝模式「物品增删」面板）。
    * 只是链路验收用、不是真内容——规则照常认它（`itemTableFor` 查得到），
    * 但界面（上帝模式物品增删等）不列它。和 `Expansion.hidden` / 验收子条目同一个写法。

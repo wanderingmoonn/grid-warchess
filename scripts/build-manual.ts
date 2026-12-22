@@ -235,7 +235,7 @@ const TERRAIN_TABLE: Array<{ id: string; name: string; cost: string; def: string
 
 /** 槽位中文名（规则书物品表用；和面板 `slotNameOf` 同口径，这里不 import UI 侧） */
 const MANUAL_SLOT_NAMES: Record<string, string> = {
-  gear: '装备', pill: '丹药', sea: '识海', book: '藏书',
+  gear: '装备', pill: '丹药', sea: '识海', book: '藏书', anomaly: '收容物',
   main: '主武器', sub: '副武器', plate: '装甲板', system: '系统', device: '设备',
 };
 

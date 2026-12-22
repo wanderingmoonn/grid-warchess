@@ -143,7 +143,7 @@ import {
   patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
-import { itemTableFor, itemModsOf, itemDefIn } from './items.ts';
+import { itemTableFor, itemModsOf, itemDefIn, grantedAbilitiesOf } from './items.ts';
 import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
 import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
@@ -378,8 +378,11 @@ function ownTurnOf(s: GameState, owner: PlayerId): number {
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
   const now = ownTurnOf(s, u.owner);
   const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
-  if (temps.length === 0) return u.extraAbilities;
-  return [...(u.extraAbilities ?? []), ...temps];
+  /* 2026-12-22 R4 / C 步：背包里「生效中」的物品带来的能力（`ItemDef.grantsAbility`）——
+   * 以前这个函数漏了它，写 grantsAbility 等于白写（A 步补齐）。 */
+  const items = grantedAbilitiesOf(s, u);
+  if (temps.length === 0 && items.length === 0) return u.extraAbilities;
+  return [...(u.extraAbilities ?? []), ...temps, ...items];
 }
 
 /** 给单位一组限时能力（`turns` 个**它自己的回合**后自动失效） */
@@ -607,7 +610,7 @@ export const abilityApi: AbilityApi = {
   cityName,
   hashPick,
   hasAbility: (s, u, id) => hasAbilityOn(s, u, id),
-  canBeHealed: (s, u) => canBeHealed(utype(s, u.type), u.extraAbilities), 
+  canBeHealed: (s, u) => canBeHealed(utype(s, u.type), abilitiesOf(s, u)), 
   /*
    * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：签名补上了 `s`，
    * 于是扩展贴状态也能判兵种的能力等级免疫——以前这里只有"挡负面"那一半。
@@ -1698,8 +1701,8 @@ const TERRAIN_STEP_ONE: Partial<Record<Terrain, string>> = {
 function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
   const def = s.unitTypes[unit.type];
   if (def?.abilities?.includes(id)) return true;
-  if (unit.extraAbilities?.includes(id)) return true;
-  return Boolean(unit.tempAbilities?.some((t) => t.until > (s.seatTurn?.[unit.owner] ?? 0) && t.ids.includes(id)));
+  /* 走 `abilitiesOf`（extraAbilities + 未到期临时能力 + 生效中物品授予的能力，2026-12-22 补齐） */
+  return (abilitiesOf(s, unit) ?? []).includes(id);
 }
 
 
@@ -2539,7 +2542,7 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
   if (def?.polarity !== 'debuff') return false;
   const tier = def.tier;
   if (tier == null || tier <= 0) return false;
-  return immuneDebuffTierOf(utype(s, target.type), target.extraAbilities) >= tier;
+  return immuneDebuffTierOf(utype(s, target.type), abilitiesOf(s, target)) >= tier;
 }
 
 
@@ -3263,7 +3266,7 @@ export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
   if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
-  if (stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0) return true;
+  if (stagedFor<HookCtx>(def, 'damage', abilitiesOf(s, u)).length > 0) return true;
   /*
    * ── 兵种定义上带「扩展属性」的也算有武器（2026-12-14）──────────
    *
@@ -4749,8 +4752,8 @@ export function computeDamage(
   // 护甲阶段的钩子：攻方和守方的都进同一张表，
   // 按 stage 排；每条跑的时候 ctx.self 临时指向它自己的主人。
   const armorHooks = [
-    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'armorPhase', attacker.extraAbilities, !!city),
-    ...bindHooks<HookCtx>(dt, defender, attacker, 'defender', 'armorPhase', defender.extraAbilities),
+    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'armorPhase', abilitiesOf(s, attacker), !!city),
+    ...bindHooks<HookCtx>(dt, defender, attacker, 'defender', 'armorPhase', abilitiesOf(s, defender)),
   ];
 
   // 地形掩护之前，穿隙
@@ -4824,8 +4827,8 @@ export function computeDamage(
 
   // ── 伤害计算 ──
   const damageHooks = [
-    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'damage', attacker.extraAbilities, !!city),
-    ...bindHooks<HookCtx>(dt, defender, attacker, 'defender', 'damage', defender.extraAbilities),
+    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'damage', abilitiesOf(s, attacker), !!city),
+    ...bindHooks<HookCtx>(dt, defender, attacker, 'defender', 'damage', abilitiesOf(s, defender)),
   ];
 
   // ── 物理加成阶段 ──

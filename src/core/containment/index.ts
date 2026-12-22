@@ -88,7 +88,11 @@ export interface ContainmentModule {
   hooks?: Expansion['hooks'];
 }
 
-const CONTAINMENT_MODULES: readonly ContainmentModule[] = [
+/**
+ * 本包全部收容物模块的唯一清单（2026-12-22 R4 / C 步：从 `const` 改成导出的 `let` 数组——
+ * 测试里要临时挂一只假收容物（如验「物品 traits 归并」）时能 push/pop，和 `EXPANSIONS.push` 同一个用法）。
+ */
+export const CONTAINMENT_MODULES: ContainmentModule[] = [
   STATUE_MODULE,
   WAX_MODULE,
   ELDER_MODULE,
@@ -349,7 +353,7 @@ setUnfieldedCandidateSource((_s) => {
     /* 地形先收集：它才是"这只收容物的本体"（`forms[0]` = 主形态，`id`/`name` 取第一形态） */
     for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly']);
     for (const u of m.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
-    for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, (it as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
+    for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, it.traits?.['containment:anomaly']);
   }
   for (const r of CONTAINMENT_SUB_RULES) {
     if (!r.hidden) addForm('rule', r.id, r.name, (r as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
