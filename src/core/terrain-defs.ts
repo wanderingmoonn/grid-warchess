@@ -352,7 +352,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
-    info: { cost: '2 移动力（爬坡另计）' },
+    info: { cost: '2 移动力' },
   },
   {
     id: 'valley',
@@ -391,7 +391,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     height: 1,
     vision: 1,
     char: 'd',
-    note: '比平原高 1 层。沙脊上射程 +1、视野 +1（看得远、也看得清），但几乎没有掩护——沙地上站谁谁明显。',
+    note: '比平原高 1 层。沙脊上射程 +1、视野 +1，但几乎没有掩护。',
     boards: ['earth'],
     owner: 'core',
     surface: true,
@@ -428,7 +428,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
      * 它同时是**查不到归属时的兜底地形**（见 `resolveTerrainId`）：
      * 以前缺失的地形按平原处理，而平原看起来完全正常，坏数据会静默混过去。
      */
-    note: '还没铺出来的空间：不可通行、不可建造。空间站里是待铺的舱位。',
+    note: '太空。',
     boards: ['station'],
     owner: 'core',
     surface: false,

@@ -57,6 +57,7 @@ import {
   unitsOf,
   unitYieldAt,
 } from '../src/core/rules.ts';
+import { addItem } from '../src/core/items.ts';
 import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { openSettingsDialog, settingsHtml } from '../src/ui/settings.ts';
@@ -16918,6 +16919,37 @@ check('修士改境界后，属性卡的内容跟着变', () => {
   const after = detailCardHtml(input(), true);
   assert.ok(before !== after, '改了境界，属性卡 HTML 却一模一样');
   assert.ok(!before.includes('合体') && after.includes('合体'), '改到 7 级后卡上要出现「合体」');
+});
+
+check('背包页：无品质的收容物物品不显示品质徽标（品质是远征专属）', () => {
+  /* 2026-12-22 用户：品质（普通 / 精良 / 稀有 / 史诗 / 传说）只有远征装备才有；
+   * 收容物物品等无品质的东西不能再被兜底成「普通」。 */
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['containment'] }, 424271, {});
+  for (const t of st.tiles) { t.terrain = 'plain'; t.cityId = null; }
+  st.units = []; st.cities = [];
+  st.current = 'A';
+  const ut = st.unitTypes['militia']!;
+  const u = { id: 'ut1', type: 'militia', owner: 'A' as const, x: 5, y: 5, hp: ut.maxHp, kills: 0, moved: false, acted: false };
+  st.units.push(u);
+  assert.ok(typeof addItem(st, u, 'omnipotent-potion') === 'object', '万能药瓶进背包');
+  const html = detailCardHtml({
+    view: { state: st, me: 'A' as const },
+    me: 'A' as const,
+    selectedUnit: u,
+    unitTab: 'pack',
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    activeBoard: 'earth' as const,
+    star: null,
+    opsOpen: false,
+    logOpen: false,
+    openFolds: new Set<string>(),
+    canUndo: true,
+    canEndTurn: true,
+  } as never, true);
+  assert.ok(html.includes('万能药瓶'), '背包页列出万能药瓶');
+  assert.ok(!html.includes('rb-rarity'), `无品质的收容物物品不该显示品质徽标（实际出现了「普通」）：${html.slice(html.indexOf('万能药瓶') - 100, html.indexOf('万能药瓶') + 200)}`);
 });
 
 check('地形卡：地形上有能力（TerrainDef.abilities）时，像单位卡那样显示可点的能力词条', () => {

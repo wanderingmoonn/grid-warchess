@@ -332,6 +332,19 @@ export function registerVisionSources(
 }
 
 /**
+ * 规则层注入：**这个单位自己的高度修正**（`unitHeightOf − 脚下地形高度`）。
+ *
+ * 视线遮挡（`terrainBlocksSight`）拿它算观察者眼睛的绝对高度：只按地形高度时，
+ * 站在台地（高 2 层）看周围同层的台地，会把它们算成「比观察者高」而挡住。
+ * 没注入时按 0（纯地形高度，旧行为）。
+ */
+let visionSourceHeightWalker: ((s: GameState, unit: Unit) => number) | null = null;
+
+export function registerVisionSourceHeight(fn: (s: GameState, unit: Unit) => number): void {
+  visionSourceHeightWalker = fn;
+}
+
+/**
  * 规则层注入：**某个单位此刻的实际视野半径**（含地形/驻军/状态/扩展钩子）。
  *
  * 为什么放这里：`visionOf` 住在 `rules.ts`（它会跑扩展的 `modifyVision` 钩子和状态修正），
@@ -423,7 +436,12 @@ export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: nu
     if (!inVisionRange(x - v.x, y - v.y, v.r)) return;
     // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住；
     // 带「超感知」（能力 super-sense）的单位视野不被遮挡
-    if (visionSourceSees(s, v, x, y, false, sourceHasSuperSense(s, v.unit))) lit = true;
+    /* 2026-12-22：观察者自己的高度修正也要传进来（`unitHeightOf − 脚下地形高度`）——
+     * 否则 `terrainBlocksSight` 只能按**地形高度**算观察者眼睛，站在台地上时
+     * 周围同层的台地也算「比观察者高」→ 视野被自己旁边挡住（用户实机发现）。
+     * 高度查询由 `rules.ts` 注入（query 不 import rules，会成环）。 */
+    const obsDelta = v.unit && visionSourceHeightWalker ? visionSourceHeightWalker(s, v.unit) : 0;
+    if (visionSourceSees(s, v, x, y, false, sourceHasSuperSense(s, v.unit), obsDelta)) lit = true;
   });
   return lit;
 }

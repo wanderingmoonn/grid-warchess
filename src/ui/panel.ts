@@ -1,7 +1,7 @@
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
-import { itemRarity, rarityLabel } from '../core/roguelike/items.ts';
+import { hasRarity, itemRarity, rarityLabel } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
@@ -1722,7 +1722,10 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
         const def = itemDefOf(inst.id);
         const name = def?.name ?? inst.id;
         const active = def ? isItemActive(def, inst) : false;
-        const r = itemRarity(inst.id);
+        /* 品质徽标只在物品真的有品质时才画：品质是远征/搜打撤专属（装备 / 许可 / 封条），
+         * 其它物品（丹药、法器、装甲模块、收容物物品……）是「无品质」——以前 `itemRarity`
+         * 的兜底 `?? 1` 把它们都显示成「普通」（2026-12-22 用户发现）。 */
+        const r = hasRarity(inst.id) ? itemRarity(inst.id) : null;
         const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
         const mod = MODULES[inst.id];
         const effect = (mod ? moduleSpecText(mod) : def?.summary ?? '').replace(/\s+/g, ' ');
@@ -1747,14 +1750,14 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
           active ? '生效中' : '',
           why ? why : '',
         ].filter(Boolean).join(' · ');
-        rows.push(`<div class="pack-item${active ? ' is-active' : ''}" data-rarity="${r}" title="${escapeHtml(def?.summary ?? '')}">
+        rows.push(`<div class="pack-item${active ? ' is-active' : ''}"${r !== null ? ` data-rarity="${r}"` : ''} title="${escapeHtml(def?.summary ?? '')}">
           <span class="unit-chip ${u.owner.toLowerCase()} pack-item-chip">${chipChar}</span>
           <span class="meta">
             <b>${escapeHtml(name)}${meta ? ` <small>${escapeHtml(meta)}</small>` : ''}</b>
             ${effectHtml}
           </span>
           <span class="pack-item-side">
-            <span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span>
+            ${r !== null ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span>` : ''}
             ${eqBtn || dropBtn ? `<span class="pack-item-acts">${eqBtn}${dropBtn}</span>` : ''}
           </span>
         </div>`);

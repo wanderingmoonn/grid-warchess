@@ -75,12 +75,26 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
     unitTypes.add(anomalyOf(u.type));
   }
   const itemIds = new Set<string>();
+  /* 物品也按 `traits['containment:anomaly']` 归（2026-12-22 C 步）：物品和同属那只收容物的
+   * 兵种/地形归成一条时，任一形态在场就把整个 anomaly id 记进「在场」。 */
+  const anomalyOfItem = (itemId: string): string => {
+    const def = s.itemTable?.[itemId];
+    const v = def?.traits?.['containment:anomaly'];
+    return typeof v === 'string' && v.length > 0 ? v : itemId;
+  };
   for (const d of s.drops ?? []) {
     const id = d.fromType?.startsWith('item:') ? d.fromType.slice(5) : d.fromType;
-    if (id) itemIds.add(id);
+    if (id) {
+      itemIds.add(id);
+      itemIds.add(anomalyOfItem(id));
+    }
   }
   for (const u of s.units) {
-    for (const it of u.items ?? []) if (it?.id) itemIds.add(it.id);
+    for (const it of u.items ?? []) {
+      if (!it?.id) continue;
+      itemIds.add(it.id);
+      itemIds.add(anomalyOfItem(it.id));
+    }
   }
   const abilities = new Set<string>();
   for (const u of s.units) for (const a of u.extraAbilities ?? []) abilities.add(a);

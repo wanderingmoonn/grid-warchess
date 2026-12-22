@@ -12,7 +12,7 @@
 import type { ExpansionHooks } from '../expansions.ts';
 import type { GameState, PlayerId, Terrain } from '../types.ts';
 import { boardOf } from '../board.ts';
-import { pickPlacement, pickTerrainPlacement } from './placement.ts';
+import { pickItemPlacement, pickPlacement, pickTerrainPlacement } from './placement.ts';
 
 /** 收容物从外部进场（单位型）：自己挑位置 → 放下 → 认领 */
 export function placeContainmentUnit(
@@ -51,6 +51,24 @@ export function placeContainmentTerrain(
   return true;
 }
 
+/**
+ * 收容物从外部进场（**物品型**，2026-12-22）：自己挑落点 → 往 `state.drops` 写一条 → 认领。
+ *
+ * 拾取/掉落都用 `item:<id>` 这个写法；落点不要求空地（物品只是 drops 里的坐标）。
+ * 只认「自己有落点声明」的物品（见 `pickItemPlacement`）；别的物品不抢，留给核心兜底。
+ */
+export function placeContainmentItem(
+  s: GameState,
+  itemId: string,
+  api: { hashPick: (s: GameState, salt: number, n: number) => number },
+): boolean {
+  const at = pickItemPlacement(s, itemId, api.hashPick);
+  if (!at) return false;
+  s.drops = s.drops ?? [];
+  s.drops.push({ x: at.x, y: at.y, ...(at.board && at.board !== 'earth' ? { board: at.board } : {}), fromType: `item:${itemId}` });
+  return true;
+}
+
 export const CONTAINMENT_PLACEMENT_HOOKS: ExpansionHooks = {
   onUnitEnteredFromOutside: (c) => {
     if (c.kind !== 'unit') return false;
@@ -59,6 +77,10 @@ export const CONTAINMENT_PLACEMENT_HOOKS: ExpansionHooks = {
     const def = c.state.unitTypes[typeId];
     if (typeof def?.traits?.['containment:anomaly'] !== 'string') return false;
     return placeContainmentUnit(c.state, typeId, c.api, c.by);
+  },
+  onItemEnteredFromOutside: (c) => {
+    if (c.kind !== 'item') return false;
+    return placeContainmentItem(c.state, c.id, c.api);
   },
   onTerrainEnteredFromOutside: (c) => {
     if (c.kind !== 'terrain') return false;

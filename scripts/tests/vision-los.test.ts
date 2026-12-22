@@ -119,6 +119,34 @@ export function run() {
     assert.equal(visible(s, 5, 4), true);
   });
 
+  test('站在台地上看四周同层的台地：同高不挡（只有比自己站的地方更高的才挡）', () => {
+    /* 2026-12-22 用户实机：站在台地上时，周围同层的台地也被算成「比观察者高」→ 视野被压得很小。
+     * 根因：视线遮挡只按**地形高度**算观察者眼睛，没算单位自己的高度（高度修正）。
+     * 规则：台地（高 2 层）上的观察者，周围同是台地（高 2）的格子不该挡。 */
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 5).terrain = 'plateau'; // 观察者站台地
+    at(s, 5, 4).terrain = 'plateau'; // 前方也是台地（同层）
+    assert.equal(visible(s, 5, 4), true, '同层台地本身看得见');
+    assert.equal(visible(s, 5, 3), true, '同层台地不挡它后面的格子');
+  });
+
+  test('站在台地上：更高的高山（3 层）才挡住视线', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 5).terrain = 'plateau'; // 2 层
+    at(s, 5, 4).terrain = 'mountain'; // 3 层，比观察者高 1 层
+    assert.equal(visible(s, 5, 4), true, '挡路那格自己看得见');
+    assert.equal(visible(s, 5, 3), false, '高山后面被挡');
+  });
+
+  test('站在平原上：丘陵（1 层）就挡它后面（对照）', () => {
+    const s = flatScene();
+    place2(s, 'A', 'scout', 5, 5);
+    at(s, 5, 4).terrain = 'hill';
+    assert.equal(visible(s, 5, 3), false);
+  });
+
   test('空中单位不被地形挡住视野', () => {
     const s = flatScene();
     const flyer = place2(s, 'A', 'scout', 5, 5);

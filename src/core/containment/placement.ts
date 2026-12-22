@@ -357,6 +357,55 @@ export function pickPlacement(
 }
 
 /**
+ * **物品型收容物**「从外部进场时落到哪」（2026-12-22 用户定）：**某个城市附近的陆地格**，
+ * 不一定是空地（单位和物品可以同格——掉落物只是 `state.drops` 里的坐标）。
+ *
+ * 口径：
+ *   · 在某座城占地的「外扩 1 圈」范围内随机挑一个**陆地**格（能站人的地形，不含水）；
+ *   · 没有城市 → 任意陆地格；都没有 → 统一兜底（随机一格）。
+ * 只有认得出「自己有落点」的物品才抢：这里只认 `omnipotent-potion`（其余物品返回 null，
+ * 走核心的默认落点 `at` 那格）。
+ */
+export function pickItemPlacement(
+  s: GameState,
+  itemId: string,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+  salt = 1,
+): { board: string; x: number; y: number } | null {
+  if (itemId !== 'omnipotent-potion') return null;
+  const nearCity: Array<{ board: string; x: number; y: number }> = [];
+  for (const city of s.cities ?? []) {
+    const cb = boardIdOf(city);
+    const g = boardOf(s, cb);
+    for (let dy = -1; dy <= city.size; dy += 1) {
+      for (let dx = -1; dx <= city.size; dx += 1) {
+        const x = city.x + dx;
+        const y = city.y + dy;
+        if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+        /* 城占的那几格本身也算「城市附近」（物品可以落在城格上） */
+        const t = g.tiles[y * g.w + x];
+        if (!t) continue;
+        if (t.terrain === 'water' || t.terrain === 'shallow') continue;
+        nearCity.push({ board: cb, x, y });
+      }
+    }
+  }
+  if (nearCity.length > 0) {
+    const pick = nearCity[hashPick(s, salt ^ 0x1c17, nearCity.length)]!;
+    return { board: pick.board, x: pick.x, y: pick.y };
+  }
+  /* 没有城市 → 任意陆地格 */
+  const land: Array<{ board: string; x: number; y: number }> = [];
+  eachBoardCell(s, (b, x, y, terrain) => {
+    if (terrain === 'water' || terrain === 'shallow') return;
+    land.push({ board: b, x, y });
+  });
+  if (land.length === 0) return pickFallback(s, hashPick, salt);
+  const pick = land[hashPick(s, salt ^ 0x1a17, land.length)]!;
+  return { board: pick.board, x: pick.x, y: pick.y };
+}
+
+/**
  * **献祭池**「从外部进场时落到哪」（2026-12-22 用户定）：
  *   · **相邻陆地的水域**上的一个随机格（水格的上/下/左/右挨着陆地，而且这一格不是陆地本身）；
  *   · 没有这种地方 → **随机一个格子**（`pickFallback`）。

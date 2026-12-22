@@ -12,7 +12,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/potion.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { abilityApi } from '../../../src/core/rules.ts';
+import { abilityApi, fireExternalEnter } from '../../../src/core/rules.ts';
 import { itemDefIn, addItem, itemsOf } from '../../../src/core/items.ts';
 import { useItemAction } from '../../../src/core/item-actions.ts';
 import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
@@ -110,6 +110,37 @@ export function run() {
 
   test('物品定义带 traits：containment:anomaly 标成这只收容物（单形态，归并键 = 物品 id）', () => {
     assert.equal(OMNIPOTENT_POTION_ITEM.traits?.['containment:anomaly'], OMNIPOTENT_POTION, 'traits 归并键 = 物品 id');
+  });
+
+  test('使用药瓶不占行动（2026-12-22 用户）：用完之后单位还能动、还能打', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    givePotion(s, u);
+    u.hp = Math.max(1, u.hp - 3);
+    u.acted = false;
+    u.moved = false;
+    assert.equal(useItemAction(s, u, itemsOf(u)[0].uid), null, '用一下成功');
+    assert.equal(u.acted, false, '用万能药瓶不占行动');
+    assert.equal(u.moved, false, '也不占移动');
+  });
+
+  test('从外部进场（螺旋路放出物品型）：落在某个城市附近的陆地格上，不要求空地', () => {
+    /* 收容包的 onItemEnteredFromOutside 钩子会把万能药瓶放到城市附近；核心 fireExternalEnter
+     * 先问钩子——认领了就不走兜底。 */
+    const s = flat();
+    /* 摆一座城（A 的），看落点是否在它附近（外扩 1 圈内）*/
+    const city = { id: 'c-test', owner: 'A', x: 6, y: 6, size: 2, hp: 100, maxHp: 100, board: 'earth' };
+    s.cities = [city];
+    s.current = 'A';
+    const ok = fireExternalEnter(s, 'item', OMNIPOTENT_POTION, { board: 'earth', x: 1, y: 1 }, 'A');
+    assert.equal(ok, true, '放出去了');
+    const drops = (s.drops ?? []).filter((d) => d.fromType === `item:${OMNIPOTENT_POTION}`);
+    assert.ok(drops.length === 1, '地上多了一件万能药瓶');
+    const d = drops[0];
+    const inCityNear = d.x >= city.x - 1 && d.x <= city.x + city.size && d.y >= city.y - 1 && d.y <= city.y + city.size;
+    assert.ok(inCityNear, `落点应在城市附近（实际 ${d.x},${d.y}；城在 ${city.x},${city.y}）`);
+    /* 不是按 at 那格拒之门外：at 给的是 (1,1)，落点不是它 */
+    assert.ok(!(d.x === 1 && d.y === 1), '不是核心兜底的 at 那格');
   });
 }
 

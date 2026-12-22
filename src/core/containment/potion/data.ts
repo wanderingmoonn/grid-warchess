@@ -39,6 +39,8 @@ export const OMNIPOTENT_POTION_DEF: ItemDef = {
   slot: SLOT_ANOMALY,
   activate: 'active',
   visible: 'always',
+  /* 2026-12-22 用户：使用药瓶不占行动（用完还能动、还能打） */
+  noActionCost: true,
   /* 不写 consume（不消耗）、不写 onDropOnDeath（死了就掉地上——掉出来还能捡） */
   traits: { 'containment:anomaly': POTION_ANOMALY_ID },
 };

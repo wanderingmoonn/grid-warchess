@@ -397,8 +397,9 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
     /* 消耗品：`left` 不写 = 这一件只能用一次（丹药每颗一个实例，`left` 是 undefined）；有 `left` 就看它归零没有 */
     removeItem(unit, inst.uid);
   }
-  /* active 的那一下占一次非移动动作（和 USE_DEVICE 同口径） */
-  unit.acted = true;
+  /* active 的那一下占一次非移动动作（和 USE_DEVICE 同口径）；
+   * `noActionCost: true` 的物品（万能药瓶，2026-12-22）不占 */
+  if (def.noActionCost !== true) unit.acted = true;
   void log;
   return null;
 }

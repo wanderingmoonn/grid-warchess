@@ -355,14 +355,6 @@ export function describeUnit(
     );
   }
 
-  if (def.range > 1) {
-    lines.push(`远程攻击，射程 ${def.range} 格`);
-  }
-
-  if (def.range === 1) {
-    lines.push('近战：攻击后会遭到对方反击（除非一击必杀）');
-  }
-
   lines.push(`来自「${eraDef(def.era).name}」，造价 ${def.cost}`);
 
   // 扩展包兵种要说清出处：不然玩家在列表里看见"九头蛇"，

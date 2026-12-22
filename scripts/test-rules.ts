@@ -17471,7 +17471,8 @@ test('地形定义：每种地形一条记录，没有"填不出来只能填 0"�
     const d = TERRAIN_DEFS[t];
     assert.equal(d.id, t, `${t} 的记录 id 对不上`);
     assert.ok(d.name && d.name.length > 0, `${t} 没有中文名`);
-    assert.ok(d.note && d.note.length > 4, `${t} 没有像样的说明`);
+    /* 2026-12-22 用户把 `void` 的说明改成「太空。」（3 字）——守「有说明」而不是「至少几个字」 */
+    assert.ok(d.note && d.note.trim().length > 0, `${t} 没有说明`);
     assert.ok(d.char.length === 1, `${t} 的地图字符不是单个字符（${d.char}）`);
     // 防御、高度、视野可以是 0（那是真实取值），但**必须是数字**，不能缺字段
     for (const k of ['cost', 'def', 'height', 'vision'] as const) {

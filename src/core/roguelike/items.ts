@@ -59,6 +59,21 @@ export function rarityLabel(idOrTier: string | ItemRarity): string {
   return RARITY_META[typeof idOrTier === 'number' ? idOrTier : itemRarity(idOrTier)].label;
 }
 
+/**
+ * 这件物品**有没有品质**（2026-12-22 用户）。
+ *
+ * 品质（普通 / 精良 / 稀有 / 史诗 / 传说）是**远征/搜打撤专属**的概念——
+ * 只有远征装备（`ITEMS`）、许可（`permit:<兵种>`）、押运封条有。
+ * 其它物品（丹药、藏书、法器、装甲模块、收容物物品……）是**无品质**的，
+ * 面板不该把它们兜底成「普通」显示——那是 `itemRarity` 的 fallback（`?? 1`）造成的。
+ */
+export function hasRarity(id: string | null | undefined): boolean {
+  if (!id) return false;
+  if (id === ESCORT_SEAL) return true;
+  if (permitUnitId(id)) return true;
+  return itemById(id) !== undefined;
+}
+
 export interface ItemDef {
   id: string;
   name: string;

@@ -226,7 +226,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -11041,6 +11041,11 @@ export function cityName(city: City): string {
 /** `query.ts` 的 `canSeeTileOn` 靠这个拿到"谁看得见"（几何那一层只认圆） */
 registerVisionSources((s, p, fn) => {
   forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit }));
+});
+/* 2026-12-22：视线遮挡也要知道观察者自己的高度修正（`query.ts` 不能 import 本文件，注入） */
+registerVisionSourceHeight((s, unit) => {
+  const tile = tileUnder(s, unit);
+  return unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
 });
 
 /**
