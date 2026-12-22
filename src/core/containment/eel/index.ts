@@ -22,7 +22,6 @@ export {
   EEL_FORAGE_MAX,
   EEL_FORAGE_KILLS,
   EEL_FEEDING_KILLS,
-  EEL_FEAR_SEAL_KEY,
   EEL_DEF,
 } from './data.ts';
 export { EEL_ABILITIES } from './abilities.ts';

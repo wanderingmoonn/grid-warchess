@@ -8,8 +8,8 @@
  *   · 地面单位和水下/水上单位都能通行（`passage: 'both'`）；只有**地面单位**在
  *     自己阵营的回合结束时还站在池上会死（2026-12-22 用户改到 turn 结束时触发），水上、空中不受影响；
  *   · 一片连续献祭池连续 3 回合没杀死单位 → 随机往外扩散 1 格；
- *   · 连续 9 回合没杀死单位 → 在随机 1 格献祭池上生成「收割者」；
- *   · 收割者走过的地形变成献祭池。
+ *   · 连续 9 回合没杀死单位 → 在随机 1 格**空的**献祭池格上生成「收割者」；
+ *   · 收割者走过的地形变成献祭池（收割者是飞行单位，天然不被献祭池吞）。
  */
 import type { TerrainDef } from '../../terrain-defs.ts';
 import type { UnitTypeDef } from '../../types.ts';
@@ -19,7 +19,7 @@ import { REAPER_AI_PROFILE_ID } from './ai.ts';
 /** 地形 id */
 export const SACRIFICE_POOL = 'sacrifice-pool';
 
-/** 地形能力 id：挂在献祭池地形上的「献祭」能力（走过即死 / 数回合扩散 / 出收割者） */
+/** 地形能力 id：挂在献祭池地形上的「献祭」能力（回合结束吞地面单位 / 数回合扩散 / 出收割者） */
 export const SACRIFICE_POOL_ABILITY = 'sacrifice-pool-harvest';
 /** 异常场能力 id（2026-12-22）：献祭池这个地形的「不被别人改掉」——信息深度 100 */
 export const SACRIFICE_POOL_ANOMALY_FIELD = 'sacrifice-pool-anomaly-field';
@@ -65,7 +65,9 @@ export const SACRIFICE_POOL_DEF: TerrainDef = {
  * 见 hooks.ts 的 `onUnitStep` —— 不走能力钩子，因为它是"改地形"不是"改数值"）。
  *
  * 邪龙王基础数值（`src/core/fantasy/packs.ts`）：cost 700 / move 2 / atk 40 / armor 8 /
- * maxHp 190 / range 4 / vision 11。收割者**不是**飞行单位（它要走地面把走过的地方变池子）。
+ * maxHp 190 / range 4 / vision 11。**收割者是飞行单位**（`layer: 'air'` + `flight: true`，
+ * 2026-12-22 用户定）：空中层 → 献祭池吞地面单位管不到它，不需要「收割者豁免」特判；
+ * 它照样会把走过的地形变成献祭池。
  */
 export const REAPER_DEF: UnitTypeDef = {
   id: REAPER,

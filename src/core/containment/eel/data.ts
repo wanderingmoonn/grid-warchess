@@ -29,8 +29,6 @@ export const EEL_AMPHIBIOUS = 'eel-amphibious';     // 两栖：水陆都能待�
 /** 光环半径（作者定：两个都是 3） */
 export const EEL_AURA_RADIUS = 3;
 
-/** custom 键：恐惧光环封住攻击（值 = 当前行动序号） */
-export const EEL_FEAR_SEAL_KEY = 'eel:fearSealedTurn';
 
 /**
  * 觅食间隔（作者 2026-12-20 明确：**按轮 `s.round` 算、不是行动序号 `s.turn`**）：
