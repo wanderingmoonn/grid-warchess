@@ -105,18 +105,36 @@ export const ELDER_AI: UnitAiProfile = {
     const target = fraggest(c.state, targets);
     if (target) {
       const d = dist(target, me);
+      const spots = steps(c).filter((p) => p.d > 0);
+      // 只挑「离目标更近、且走一步能打到」的落点（朝目标方向，不往后退；否则会横跳）
+      const reachSpot = spots
+        .map((sp) => ({ sp, d: dist(target, sp) }))
+        .filter((x) => x.d < d && x.d <= range)
+        .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+      /*
+       * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * —— 当前就在射程里也**先挪一步**到「走一步能打得到」的落点再打；没落点才原地打。
+       */
+      if (reachSpot) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: me.id, x: reachSpot.sp.x, y: reachSpot.sp.y } as Action,
+              { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+            ],
+            reason: `恐怖老人：朝最残的 ${target.type} 走，走到就打`,
+          },
+        };
+      }
       if (d <= range) {
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `恐怖老人：打最残的 ${target.type}` } };
       }
-      const spots = steps(c).filter((p) => p.d > 0);
       if (spots.length > 0) {
         const best = spots
           .map((sp) => ({ sp, d: dist(target, sp) }))
           .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
         if (best.d < d) {
-          const acts: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action];
-          if (best.d <= range) acts.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
-          return { claim: { actions: acts, reason: `恐怖老人：朝最残的 ${target.type} 走` } };
+          return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action], reason: `恐怖老人：朝最残的 ${target.type} 走` } };
         }
       }
     }

@@ -220,23 +220,36 @@ export function run() {
     assert.ok(claim, '看不清了？');
     assert.equal(claim.actions[0]?.type, 'MOVE', '不够得着 → 先走');
     assert.equal(claim.actions[1]?.type, 'ATTACK', '走过去够得着就顺手打');
-    // ② 贴脸（距离 1）：直接打
+    // ② 贴脸（距离 1）：2026-12-22 起先移动再攻击——先挪到离目标更近（同样 1 但朝目标方向）
+    //    的可打落点再打（MOVE 在前、ATTACK 在后）；夹住没更近落点时原地打
     s = flat();
     place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'A', 'militia', 5, 4);
+    const m2 = place2(s, 'A', 'militia', 5, 3); // 距离 2
     s.current = 'B';
     claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK');
-    assert.equal(claim.actions.length, 1);
-    // ③ 两个目标：打最近的那个（archer 比 militia 近）
+    // 先走一步到能打的落点（(5,4)/(4,3)/(6,3) 都离目标更近），再打
+    assert.equal(claim.actions[0]?.type, 'MOVE', '先挪一步再打');
+    assert.equal(claim.actions[1]?.type, 'ATTACK');
+    assert.equal(claim.actions[1]?.targetId, m2.id, '打这个目标');
+    assert.equal(typeof claim.actions[0].x, 'number', 'MOVE 带坐标');
+    // ③ 两个目标：打最近的那个（archer 比 militia 近）；贴脸且没更近落点 → 原地打
     s = flat();
     place2(s, 'B', 'statue', 5, 5);
     place2(s, 'A', 'militia', 2, 5); // 距离 3
-    place2(s, 'A', 'archer', 5, 4); // 距离 1 —— 最近
+    const ar = place2(s, 'A', 'archer', 5, 4); // 距离 1 —— 最近
     s.current = 'B';
     claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK');
-    assert.ok(claim.actions[0]?.targetId, '要打最近的那个');
+    const tgt = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(tgt, '要攻击最近的那个');
+    assert.equal(tgt?.targetId, ar.id, '打最近的那个（archer）');
+    // 贴脸且四周被围 → 直接原地打
+    s = flat();
+    place2(s, 'B', 'statue', 5, 5);
+    const m3 = place2(s, 'A', 'militia', 5, 6);
+    s.current = 'B';
+    claim = askStatue(s);
+    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸（更近没得挪）时原地打');
+    assert.equal(claim.actions[0]?.targetId, m3.id);
     // ④ 视野里没人：不动
     s = flat();
     place2(s, 'B', 'statue', 5, 5);
@@ -746,8 +759,11 @@ export function runP2() {
     const ally = place2(s, 'B', 'militia', 5, 4); // 贴脸
     s.current = '@statue';
     const claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸直接打');
-    assert.equal(claim.actions[0]?.targetId, ally.id, '打的是最近的对方单位');
+    // 2026-12-22：先移动再攻击（MOVE 在前、ATTACK 在后）；没有更近的能打落点时原地打
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(atk, '要打最近的对方单位');
+    assert.equal(atk?.targetId, ally.id, '打的是最近的对方单位');
+    if (claim.actions.length > 1) assert.equal(claim.actions[0]?.type, 'MOVE', '先挪一步再打');
   });
 
   test('P2 雕像 AI 不打雕像、不打建筑、只打「非雕像非城市」的单位', () => {
@@ -771,8 +787,10 @@ export function runP2() {
     place2(s, 'A', 'archer', 4, 5); // 也 1 格
     s.current = '@statue';
     const claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸那一手打最近的');
-    assert.ok(near.id === claim.actions[0]?.targetId || s.units.some((u) => u.type === 'archer' && u.id === claim.actions[0]?.targetId), '打的是视野内的敌对单位');
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(atk, '要打视野内的敌对单位');
+    if (claim.actions.length > 1) assert.equal(claim.actions[0]?.type, 'MOVE', '先挪一步再打');
+    assert.ok(near.id === atk?.targetId || s.units.some((u) => u.type === 'archer' && u.id === atk?.targetId), '打的是视野内的敌对单位');
   });
 }
 

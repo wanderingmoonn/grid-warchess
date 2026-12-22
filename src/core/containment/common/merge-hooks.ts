@@ -59,8 +59,11 @@ const VALUE_FIELD: Record<string, string> = {
   modifyStepCost: 'cost',
   modifyRangeAgainst: 'range',
   modifyTrueDamage: 'damage',
-  /* 2026-12-21 R4 / B 步：单位高度修正（入参 base → 返回值）——多个收容物挂时串起来 */
-  unitHeightAdjust: 'base',
+  /* 注意：unitHeightAdjust 不在这里——它是「在 base 基础上加减一个修正量」，
+   * 多个收容物同时挂时要**相加**（见下面 special 分支）。以前当成「返回新 base」
+   * 串联，结果螺旋路（唯一挂着它的）把地形高度整段顶掉（base 1 → 0）：
+   * 单位站在台地/丘陵上高度反而变成 0 → 视线全被遮挡（2026-12-22 实机报「全台地地图
+   * 射手的视野只有一圈」）。*/
   /*
    * 2026-12-19：absorbDamage 是「返回吸收了多少点」的钩子（`hurtUnit` 里
    * `toHp = max(0, toHp - absorbed)`）。蜡像的锁血（ward.ts）与瘦长鬼影的锁血都在它上面；
@@ -87,7 +90,7 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
   for (const name of names) {
     const fns = list.map((h) => (h as Record<string, unknown> | undefined)?.[name]).filter((f): f is AnyHook => typeof f === 'function');
     if (fns.length === 0) continue;
-    if (fns.length === 1) {
+    if (fns.length === 1 && name !== 'unitHeightAdjust') {
       out[name] = fns[0]!;
       continue;
     }
@@ -124,8 +127,24 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
        * （只保留第一个的结果——一般没这种）。
        */
       const field = VALUE_FIELD[name];
-      if (name === 'absorbDamageDepth') {
-        /* 每个模块的 absorbDamageDepth 是按 victim 报深度（蜡像 100 / 瘦长 1000）→ 取最大 */
+      if (name === 'unitHeightAdjust') {
+        /*
+         * 单位高度修正：每个模块返回「在 base 上加减多少」，**相加**（base + Σdelta）。
+         * 没有一个模块返回（都是 undefined）→ 用 base。
+         */
+        out[name] = (c: unknown) => {
+          const cc = c as { base?: number };
+          const base = Number(cc?.base ?? 0);
+          let delta = 0;
+          let any = false;
+          for (const f of fns) {
+            const v = Number(f(c) ?? 0);
+            if (Number.isFinite(v)) { delta += v; any = true; }
+          }
+          return any ? base + delta : base;
+        };
+      } else if (name === 'absorbDamageDepth' || name === 'onBeforeLoseHpDepth') {
+        /* 按 victim 报深度（absorb：蜡像 100 / 瘦长 1000；onBeforeLoseHp：生物力场 37）→ 取最大 */
         out[name] = (c: unknown) => {
           let max = 0;
           for (const f of fns) {
@@ -133,6 +152,21 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
             if (Number.isFinite(v) && v > max) max = v;
           }
           return max;
+        };
+      } else if (name === 'onBeforeLoseHp') {
+        /* 「即将掉血前」减伤：多个模块各自返回「减掉多少」→ 累加（剩余量递减） */
+        out[name] = (c: unknown) => {
+          let remaining = Number((c as { amount?: number })?.amount ?? 0);
+          let total = 0;
+          for (const f of fns) {
+            if (remaining <= 0) break;
+            const got = Number(f({ ...(c as object), amount: remaining }) ?? 0);
+            if (got > 0) {
+              total += got;
+              remaining = Math.max(0, remaining - got);
+            }
+          }
+          return total;
         };
       } else if (!field) {
         out[name] = fns[0]!;

@@ -132,11 +132,31 @@ export const WAX_AI: UnitAiProfile = {
         (a, b) => dist(a, me) - dist(b, me) || a.y - b.y || a.x - b.x,
       )[0]!;
       const d = dist(target, me);
+      const spots0 = steps(c).filter((p) => p.d > 0);
+      /*
+       * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * —— 能原地打也**先挪一步**到「离目标更近、走一步能打到」的落点再打（朝目标方向，
+       * 不往后退；否则会在两点之间横跳）。没有这样的落点才原地打。
+       */
       if (d <= range) {
+        const nearer = spots0
+          .filter((sp) => dist(target, sp) < d && dist(target, sp) <= range)
+          .sort((a, b) => dist(target, a) - dist(target, b) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
+        if (nearer) {
+          return {
+            claim: {
+              actions: [
+                { type: 'MOVE', unitId: me.id, x: nearer.x, y: nearer.y } as Action,
+                { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+              ],
+              reason: `蜡像：先挪一步再打最近的 ${target.type}`,
+            },
+          };
+        }
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `蜡像：打最近的 ${target.type}` } };
       }
       // 够不着 → 朝它走（挑离目标最近的可走落点），走完能打顺手打
-      const spots = steps(c).filter((p) => p.d > 0);
+      const spots = spots0;
       if (spots.length === 0) return { claim: { actions: [], reason: '蜡像：走不动（四周围满了）' } };
       const best = spots
         .map((sp) => ({ sp, d: dist(target, sp) }))
@@ -160,13 +180,7 @@ export const WAX_AI: UnitAiProfile = {
     // ③ 视野里没有（非蜡像的）单位 → 攻击城市
     const cities = nearbyEnemyCities(c);
     if (cities.length > 0) {
-      // 原地就能砸城 → 砸
-      for (const { city } of cities) {
-        if (canHitCityHere(c, { x: me.x, y: me.y }, city)) {
-          return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: '蜡像：视野里没单位，砸城' } };
-        }
-      }
-      // 走一步能砸城 → 走过去砸
+      // 2026-12-22 先移动再攻击：先找「走一步能砸城」的落点（原地能砸也先挪）；没有才原地砸
       for (const sp of steps(c).filter((p) => p.d > 0)) {
         for (const { city } of cities) {
           if (!canHitCityHere(c, sp, city)) continue;
@@ -179,6 +193,12 @@ export const WAX_AI: UnitAiProfile = {
               reason: '蜡像：走过去砸城',
             },
           };
+        }
+      }
+      // 没有能走到的砸城落点 → 原地能砸就砸
+      for (const { city } of cities) {
+        if (canHitCityHere(c, { x: me.x, y: me.y }, city)) {
+          return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: '蜡像：视野里没单位，砸城' } };
         }
       }
       // 离城远 → 朝最近的城走（顺带散开）

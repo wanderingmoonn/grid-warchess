@@ -158,7 +158,7 @@ export function spiralUnitStep(c: {
       c.api.pushLog(s, unit.owner, `螺旋路的异常效应把触 ${released} 卷进了这个世界`);
     } else {
       // 2026-12-22：触发时如果「未进场清单」已经空了（所有收容物都在场），以前是**静默**
-      // 什么都不发生——玩家走满 10 格以为"效果消失了"。这里补一句，让人知道触发过。
+      // 什么都不发生——玩家走满 7 格以为"效果消失了"。这里补一句，让人知道触发过。
       c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：但场上已经有全部收容物，没有可放进来的');
     }
     const grew = expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick, c.api as never);

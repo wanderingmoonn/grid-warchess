@@ -30,7 +30,7 @@
 import { ARMOR_STAGE, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityHooks } from './ability-hooks.ts';
 import type { TerrainAbilityHooks } from './terrain-ability.ts';
-import type { UnitTypeDef } from './types.ts';
+import type { UnitTypeDef, SkillDef } from './types.ts';
 
 export type AbilityGroup = 'attack' | 'defense' | 'move' | 'support';
 
@@ -91,6 +91,14 @@ export interface AbilityDef {
    * 所有对象字面量的继承成员打架（TS 会报"返回值 Object 不能赋给 string"）。
    */
   valueLabel?: (def: UnitTypeDef) => string | null;
+  /**
+   * 这条能力**带来的技能**（2026-12-22 甜味空气糖：「生物力场」附带「踏空」技能）。
+   *
+   * `skillsOf`（`query.ts`）在兵种天赋 + `extraSkills` 之后并入这些技能（按 id 去重）。
+   * 只写 `SkillDef` 数据；结算实现由 `registerSkill` 注册（见 candy/sky-step.ts）。
+   * 别把修士专属技能放这里——能力授予的技能不要求修士身份。
+   */
+  skills?: SkillDef[];
 }
 
 export const ABILITY_GROUP_NAME: Record<AbilityGroup, string> = {

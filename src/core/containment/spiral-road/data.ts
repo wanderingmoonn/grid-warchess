@@ -10,12 +10,12 @@ import { CONTAINMENT_ID } from '../constants.ts';
 /** 地形 id（就是 `Terrain` 字符串） */
 export const SPIRAL_ROAD = 'spiral-road';
 
-/** 异常效应：每在螺旋路上走满这么多格触发一次（各自计数，触发后清 0 重数） */
-export const SPIRAL_TRIGGER_STEPS = 10;
+/** 异常效应：每在螺旋路上走满这么多格触发一次（各自计数，触发后清 0 重数）——2026-12-22 用户改成 7 */
+export const SPIRAL_TRIGGER_STEPS = 7;
 
 /** custom 键：单位的高度修正（步数 × 方向） */
 export const SPIRAL_HEIGHT_KEY = 'spiral:height';
-/** custom 键：在螺旋路上累计走满了几格（到 10 触发、清 0） */
+/** custom 键：在螺旋路上累计走满了几格（到 SPIRAL_TRIGGER_STEPS 触发、清 0） */
 export const SPIRAL_STEPS_KEY = 'spiral:steps';
 /** custom 键：上一次判的方向（+1 逆时针 / -1 顺时针 / 0 无）——跨中心那一步沿用它 */
 export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
@@ -41,7 +41,7 @@ export const SPIRAL_ROAD_DEF: TerrainDef = {
   height: 0,
   vision: 0,
   char: 'S',
-  note: '逆时针走使高度上升、顺时针走使高度下降，每走满 10 格放出未进场的收容物。',
+  note: `逆时针走使高度上升、顺时针走使高度下降，每走满 ${SPIRAL_TRIGGER_STEPS} 格放出未进场的收容物。`,
   boards: ['earth'],
   owner: CONTAINMENT_ID,
   surface: true,

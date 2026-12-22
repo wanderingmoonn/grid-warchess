@@ -139,10 +139,12 @@ import {
   hiddenFromAllFoes,
   sameTeam,
   teamNameOf,
+  unitAbilityIdsOf,
 } from '../core/rules.ts';
 import { upgradeTargetOf } from '../core/era-routes.ts';
 import { seatsOf } from '../core/types.ts';
-import { skillsOf } from '../core/query.ts';
+import { skillsOf as skillsOfQuery } from '../core/query.ts';
+import { abilityGrantedSkills } from '../core/containment/common/skill-grant-hook.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
@@ -546,6 +548,25 @@ function actionOptsOf(input: PanelInput): {
 }
 
 /** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
+
+/**
+ * 这个单位此刻拥有的技能：兵种天赋 + extraSkills + 生效中能力带来的技能（2026-12-22，
+ * 甜味空气糖「生物力场」→「踏空」）。和 `rules.ts` 的 `skillsOfUnit` 同口径。
+ */
+function skillsOf(s: any, u: any): any[] {
+  const base = skillsOfQuery(s, u);
+  const ids = [...(s.unitTypes[u.type]?.abilities ?? []), ...(u.extraAbilities ?? []), ...(u.tempAbilities ?? []).flatMap((t: any) => t.ids ?? [])];
+  const seen = new Set(base.map((k: any) => k.id));
+  const out = [...base];
+  for (const id of new Set(ids)) {
+    for (const sk of abilityGrantedSkills(id)) {
+      if (seen.has(sk.id)) continue;
+      seen.add(sk.id);
+      out.push(sk);
+    }
+  }
+  return out;
+}
 export function invalidatePanel(el: HTMLElement): void {
   panelCards.delete(el);
 }
@@ -1407,11 +1428,13 @@ function skillBlock(
        * "冒号前面那个词"，是三层里最外面的一层。
        */
       const statusBrief = status.split(/[（(：:]/)[0]!.trim();
+      /* 2026-12-22 用户：技能名字开头不再拼兵种名（「炼气士 · 御空」「炼气士 · 踏空」长得太像，
+       * 只留技能名本身） */
       const inner =
         `<span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>` +
-        `<span class="meta"><b>${def.name} · ${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>` +
+        `<span class="meta"><b>${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>` +
         `<span class="price" title="${escapeHtml(status)}">${escapeHtml(statusBrief)}</span>`;
-      const title = `${def.name} · ${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`;
+      const title = `${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`;
 
       /*
        * 要填一个值的技能（SkillDef.input）：行本身变成**静态卡片**，
@@ -1833,7 +1856,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       customLines.push(...e.hooks.getUnitPanelLines({ state: s, unit: selectedUnit, viewer: me }));
     }
   }
-  const abChips = (def.abilities ?? [])
+  const abChips = unitAbilityIdsOf(s, selectedUnit)
     .map((id) => abilityById(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a))
     .map(

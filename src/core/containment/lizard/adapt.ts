@@ -13,7 +13,8 @@
  *   5 被 射程 ≥ 自己 的单位攻击 → 射程 +1
  *   6 被 视野外 的攻击 → 视野 +1
  *   7 单次攻击没杀死单位 → 下回合攻击次数 +1
- *   8 射程内可攻击单位数 ≥ ceil(射程面积/4)（射程面积 = 射程覆盖格数）→ 溅射半径 +1
+ *   8 视野内可攻击单位数 > n² → 溅射半径 +1（n = 当前溅射半径 + 1，上限 n；
+ *     2026-12-22 用户改口径：原为「射程内可攻击单位数 ≥ ceil(射程面积/4)」）
  *   9 每次被攻击导致坏血 → 对来源兵种伤害抗性 +25%，4 次完全免疫
  *   另（2026-12-18 用户新增，不是成长条目）：每回合初，射程 > 视野时，视野提到射程 + 1
  */
@@ -69,9 +70,19 @@ export function rangeAreaOf(range: number): number {
   return 1 + 2 * r * (r + 1);
 }
 
-/** 第 8 条阈值：射程内可攻击单位数 ≥ ceil(射程面积/4) */
-export function splashThresholdOf(range: number): number {
-  return Math.ceil(rangeAreaOf(range) / 4);
+/**
+ * 第 8 条（2026-12-22 用户改口径）：视野内可攻击目标数量一旦**大于 n²**，就把溅射半径
+ * 增加到 n（n 是目标半径）。
+ *
+ * n 取「当前溅射半径 + 1」——现有溅射是 s 时只往上长到 n = s + 1：
+ *   · 溅射 0（初始）→ 需要视野内可攻击目标 > 1² = 1（即 ≥ 2 个）才长到 1；
+ *   · 溅射 1 → 需要 > 2² = 4（即 ≥ 5 个）才长到 2；
+ *   · 依次类推。
+ * 返回「要长到哪个 n」；没到阈值返回 null。
+ */
+export function splashUpgradeN(splashNow: number, targetCount: number): number | null {
+  const n = Math.max(0, Math.floor(splashNow)) + 1;
+  return targetCount > n * n ? n : null;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -188,14 +199,20 @@ export function pendingAttacksOf(u: Unit): number {
   return isLizard(u) ? pendingOf(u).n : 0;
 }
 
-/** 第 8 条：射程内可攻击单位数 ≥ ceil(射程面积/4) → 溅射半径 +1。 */
-export function onSplashCountReached(u: Unit, inRangeTargets: number, myRange: number): void {
-  if (!isLizard(u)) return;
-  if (inRangeTargets >= splashThresholdOf(myRange)) {
-    const a = adaptOf(u);
-    a.splashPlus += 1;
-    setAdapt(u, a);
-  }
+/**
+ * 第 8 条（2026-12-22 用户改口径）：视野内可攻击目标数 > (溅射半径+1)² → 溅射半径长到那个 n。
+ * `inVisionTargets` = 视野内可攻击目标数（不是射程内）。
+ * 返回值：这次新长到的 n（没到阈值返回 null）。
+ */
+export function onSplashCountReached(u: Unit, inVisionTargets: number): number | null {
+  if (!isLizard(u)) return null;
+  const a = adaptOf(u);
+  const n = splashUpgradeN(a.splashPlus, inVisionTargets);
+  if (n === null) return null;
+  // 溅射半径是「最终半径」：base 溅射 0 + splashPlus，所以 splashPlus = n
+  a.splashPlus = n;
+  setAdapt(u, a);
+  return n;
 }
 
 /** 第 9 条：每次被攻击导致掉血 → 对来源兵种抗性 +1（4 次 = 完全免疫）。 */

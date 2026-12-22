@@ -274,10 +274,13 @@ function run() {
     assert.equal(bestEelWater(s2, eel2), null, '没有能装下它的水域');
     // 产出生觅食配额：视野内最近的 3 个非建筑单位
     const s3 = flat();
-    const eel3 = place2(s3, '@giant-eel', EEL, 8, 8);
+    // 先铺水再放海鳗（海鳗站在水里 → 有栖息水域，走的是「觅食」分支；以前水在它 3×3 之外，
+    // 会被当成没有栖息水域 → 狂暴）
+    fillWater(s3, 1, 1, 6, 6, 'water'); // 有一片水域（3×3 能完全装下）
+    const eel3 = place2(s3, '@giant-eel', EEL, 8, 8); // 3×3 占 8..10
     toEelSeat(s3, eel3);
-    fillWater(s3, 1, 1, 6, 6, 'water'); // 有一片水域（让 water 存在）
-    const prey = place2(s3, 'A', 'militia', 9, 8);
+    // 目标放在北边 9,7（不能压在 3×3 身上）；寻路可达且能打
+    const prey = place2(s3, 'A', 'militia', 9, 7);
     eel3.custom = { ...(eel3.custom ?? {}), [EEL_FORAGE_LEFT_KEY]: 3 };
     // AI 要读「最近一次真局」（雾图投影里看不到远处水域）；这里照真流程先登记
     rememberEelState(s3);
@@ -300,6 +303,27 @@ function run() {
     assert.equal(atk.targetId, prey.id, '目标是最近的那个');
     if (claim.actions.length > 1) assert.equal(claim.actions[0].type, 'MOVE', '先走再打：MOVE 在 ATTACK 前面');
     assert.equal(EEL_AI.id, 'eel-stalk', 'AI profile id');
+  });
+
+  test('E7b 先移动再攻击（2026-12-22）：觅食时目标已在射程内，也先挪一步到「更近且能打」的落点再打', () => {
+    const s = flat();
+    // 目标放在海鳗北面「距离 3、且海鳗能一步挪到更近处再打」的位置：(9,5) 距 3×3 边缘 3。
+    // 海鳗 3×3 铺水（让它有栖息水域，走觅食分支）；目标那一格保持平地（不能在水里？militia 不能站水）。
+    fillWater(s, 7, 6, 5, 5, 'water'); // 7..11 × 6..10，海鳗 8..10 全在水里
+    const eel = place2(s, '@giant-eel', EEL, 8, 8);
+    toEelSeat(s, eel);
+    const prey = place2(s, 'A', 'militia', 9, 5); // 目标在地面（x=9,y=5）
+    eel.custom = { ...(eel.custom ?? {}), [EEL_FORAGE_LEFT_KEY]: 3 };
+    rememberEelState(s);
+    const claim = unitAiClaimsOf({
+      view: s, unit: eel, def: s.unitTypes[EEL], api: abilityApi, own: [], rejected: new Set(),
+      foes: [prey], allies: [], visible: new Set(),
+    });
+    assert.ok(claim, '有动作');
+    assert.equal(claim.actions[0]?.type, 'MOVE', '能原地打也先挪一步（先移动再攻击）');
+    assert.ok(claim.actions.some((a) => a.type === 'ATTACK' && a.targetId === prey.id), '挪完接攻击，目标是这个猎物');
+    // 南侧 (8,9) 不是朝目标方向（gap 不会更小），不该选它
+    if (claim.actions[0]?.type === 'MOVE') assert.notEqual(claim.actions[0].y, 9, '往目标更近的方向挪，不往后退');
   });
 
   test('E8 AI 平时：已在 3×3 水里栖息 → 不动；被打了只反击（不主动索敌）', () => {

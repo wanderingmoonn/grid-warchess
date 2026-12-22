@@ -97,6 +97,28 @@ function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: strin
 function attackTarget(c: UnitAiCtx, target: Unit, label: string): UnitAiResult {
   const me = c.unit;
   const range = c.def.range ?? 1;
+  /*
+   * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+   * —— 能原地打也**先挪一步**到「走一步能打得到」的落点再打；没落点才原地打。
+   */
+  const spots = steps(c);
+  const cur = dist(target, me);
+  // 只挑「离目标更近、且走一步能打到」的落点（朝目标方向，不往后退）
+  const hit = spots
+    .map((sp) => ({ sp, d: dist(target, sp) }))
+    .filter((x) => x.d < cur && x.d <= range)
+    .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+  if (hit) {
+    return {
+      claim: {
+        actions: [
+          { type: 'MOVE', unitId: me.id, x: hit.sp.x, y: hit.sp.y } as Action,
+          { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+        ],
+        reason: `${label}（挪一步再打）`,
+      },
+    };
+  }
   if (dist(target, me) <= range) {
     return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
   }
@@ -137,23 +159,20 @@ function attackBlocker(c: UnitAiCtx, b: LineBlocker, label: string): UnitAiResul
   const me = c.unit;
   if (b.kind === 'city') {
     const city = b.city;
-    if (canSiegeCityNow(c, city)) {
-      return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: label } };
-    }
-    // 这一回合能走到一个「贴上去就能砸」的格子 → 走过去
+    // 2026-12-22：先移动再攻击——原地能砸也先找「走一步能砸」的落点，走过去再砸
     if (!me.moved) {
       const spots = steps(c);
       const best = spots
         .filter((sp) => canSiegeCityAt(c, sp, city))
         .sort((a, b2) => a.d - b2.d || a.y - b2.y || a.x - b2.x)[0];
       if (best) {
-        return {
-          claim: {
-            actions: [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action],
-            reason: `${label}（走到能砸城的位置）`,
-          },
-        };
+        const acts: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action];
+        if (canSiegeCityAt(c, best, city)) acts.push({ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action);
+        return { claim: { actions: acts, reason: `${label}（走到能砸城的位置再砸）` } };
       }
+    }
+    if (canSiegeCityNow(c, city)) {
+      return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: label } };
     }
     // 走不到能砸的位置：朝城的中心走
     return moveToward(c, { x: city.x + (city.size - 1) / 2, y: city.y + (city.size - 1) / 2 }, label);

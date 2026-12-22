@@ -234,11 +234,9 @@ export const LIZARD_AI: UnitAiProfile = {
     /*
      * 一回合只能走一次（引擎 `moved` 标记：攻击也会把 moved 置 true）。还有移动力时
      * 先「向目标移动」再打（2026-12-18 作者：「还是不会先向目标移动再攻击，往往有目标
-     * 就站着不动攻击」）。以前 `pickTarget` 先筛「射程内的人」——只要身边还有一个贴脸
-     * 的（哪怕是最近的/血最少的），它就直接原地开刀，从不先挪到「伤害最多」那个旁边。
-     * 现在：先看有没有「走一步能到、且更优先」的目标；有就走过去，没有才原地打。
+     * 就站着不动攻击」）。2026-12-22 用户再定：能原地打也先挪一步到「离目标更近、
+     * 走一步能打到」的落点再打（approach 里处理）；没有这种落点才原地打。
      */
-    const canMoveNow = !me.moved && left > 0;
 
     /**
      * 一回合内连续攻击（2026-12-17 作者）：`attacksLeft` 还有剩就不停——每次只提一条
@@ -276,21 +274,33 @@ export const LIZARD_AI: UnitAiProfile = {
      */
     const approach = (target: Unit, label: string): UnitAiResult => {
       const d = dist(target, me);
+      /*
+       * 原地已在射程内：2026-12-22 用户「除了收割者都是先移动再攻击」——先挪一步到
+       * 「走一步能打到」的落点再打（返回 MOVE 在前、ATTACK 在后，同一手完成）；
+       * 真没有能挪的落点，才原地打。
+       */
       if (d <= range) {
+        /*
+         * 2026-12-22 用户「除了收割者都是先移动再攻击」：已能原地打也先挪一步到
+         * 「离目标更近、走一步能打到」的落点再打（朝目标方向，不往后退——否则会在两点
+         * 之间横跳）；没有这样的落点才原地打。动作序列 MOVE 在前、ATTACK 在后。
+         */
+        const nearer = steps(c)
+          .filter((p) => p.d > 0 && !(p.x === me.x && p.y === me.y) && dist(p, target) < d && dist(p, target) <= range)
+          .sort((a, b) => dist(a, target) - dist(b, target) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
+        if (nearer) {
+          return {
+            claim: {
+              actions: [
+                { type: 'MOVE', unitId: me.id, x: nearer.x, y: nearer.y } as Action,
+                { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+              ],
+              reason: `${label}：先挪一步再打 ${target.type}`,
+            },
+          };
+        }
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
       }
-      /*
-       * 2026-12-18 绕障（作者：「直线寻路，不会绕开障碍，会被地形卡住」）：
-       *   `reachableTilesOf`（= 引擎 searchMovement：地形代价/占位/绕障/扩展改价，和玩家
-       *   高亮可达格同一把尺子）拿到「这一回合从原地能到的格」（含原地，滤掉）。
-       *   给每个落点打三个分（按优先级）：
-       *     ① 落在上面能**直接够到**目标（曼哈顿 ≤ 射程）——最优，一步到位；
-       *     ② 从落点走到目标的**真实最短路** `walkDistTo` 最小（Dijkstra，绕障后）；
-       *     ③ 步耗小 / 曼哈顿近 / 坐标稳定。
-       *   只要落点比「原地不动」更靠前（够得到，或真实路更短/不更远），就过去；
-       *   否则原地（走不到）。
-       *   ⚠️ 以前是曼哈顿直线贪心：挡路时「直线方向近」的格子到不了，它就卡住/打转。
-       */
       const spots = steps(c).filter((p) => p.d > 0 && !(p.x === me.x && p.y === me.y));
       const scored = spots
         .map((sp) => ({ sp, real: walkDistTo(c, sp, target), man: dist(target, sp), hit: dist(target, sp) <= range }))
@@ -305,6 +315,12 @@ export const LIZARD_AI: UnitAiProfile = {
           a.sp.x - b.sp.x);
         const best = scored[0]!;
         const nowReal = walkDistTo(c, { x: me.x, y: me.y }, target);
+        /*
+         * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+         * —— 最高优先级的目标已在射程内也要**先挪一步**到「走一步能打到」的落点再打
+         * （best.hit 就说明这一步能到能打的落点，不管离目标是否更近）。
+         * 没有这种落点且原地就能打 → 原地打（下面 approach 里已经没有 d<=range 分支）。
+         */
         const closer = best.hit || best.real <= nowReal || best.man < d;
         if (closer) {
           return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action], reason: `${label}：朝 ${target.type} 走` } };
@@ -316,12 +332,17 @@ export const LIZARD_AI: UnitAiProfile = {
     if (targets.length > 0) {
       const target = pickTarget()!;
       const d = dist(target, me);
+      /*
+       * 2026-12-22：先移动再攻击——还走得动（!moved）时**一律先 approach**：
+       *   · 目标在射程内也会先挪一格能打的落点（approach 里处理），没有能挪的落点才原地打；
+       *   · 目标在射程外照旧走过去。
+       * 已经走过（moved）→ 才原地打。
+       */
+      if (!me.moved) return approach(target, '不灭孽蜥');
       if (d <= range) {
         const why = (dmgTakenOf(me)[target.id] ?? 0) > 0 ? '伤害最多' : '最近';
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `不灭孽蜥：打 ${target.type}（${why}）` } };
       }
-      // 最高优先级的目标够不着（或被挡） → 先过去；走到位了下一手会打它
-      if (canMoveNow) return approach(target, '不灭孽蜥');
       // 已经走过/没次数了：退而求其次，打射程内现成的（不再站着浪费）
       const inRange = targets.filter((t) => dist(t, me) <= range);
       if (inRange.length > 0 && left > 0) {
@@ -332,15 +353,31 @@ export const LIZARD_AI: UnitAiProfile = {
       return { claim: { actions: [], reason: '不灭孽蜥：走不到' } };
     }
 
-    // ③ 视野里没人但有城市 → 砸城：原地够得着就砸，走一步能砸就过去砸，否则朝最近的城走
+    // ③ 视野里没人但有城市 → 砸城：先走一步能砸就过去砸（先移动再攻击）；走不到能砸的落点才原地砸
     const cities = citiesInVision(c);
     if (cities.length > 0) {
+      const allSpots = steps(c).filter((p) => p.d > 0);
+      if (!me.moved) {
+        for (const sp of allSpots) {
+          for (const { city } of cities) {
+            if (!canHitCityHere(c, sp, city)) continue;
+            return {
+              claim: {
+                actions: [
+                  { type: 'MOVE', unitId: me.id, x: sp.x, y: sp.y } as Action,
+                  { type: 'SIEGE', unitId: me.id, cityId: city.id } as Action,
+                ],
+                reason: '不灭孽蜥：走到能砸城的位置再砸',
+              },
+            };
+          }
+        }
+      }
       for (const { city } of cities) {
         if (canHitCityHere(c, { x: me.x, y: me.y }, city)) {
           return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: '不灭孽蜥：视野里没单位，砸城' } };
         }
       }
-      const allSpots = steps(c).filter((p) => p.d > 0);
       for (const sp of allSpots) {
         for (const { city } of cities) {
           if (!canHitCityHere(c, sp, city)) continue;

@@ -106,6 +106,9 @@ function visibleUnits(s: import('../../types.ts').GameState, eel: Unit, radius: 
 
 /** 当前能打到的敌方单位（按射程 + 溅射：以射程 3 + 3×3 身体算够得着） */
 function inReach(s: import('../../types.ts').GameState, eel: Unit, u: Unit): boolean {
+  // 移形探针（`{...eel, x, y}` 只挪坐标）：同队判断要按探针仍属原主来算——
+  // 以前写的是 `sameTeam(s, eel.owner, u.owner)`，探针 owner 没变但 eel.owner 是原主，
+  // 只要 eel 与 u 同队就 false，而探针移动后仍应允许打。
   if (sameTeam(s, eel.owner, u.owner)) return false;
   const range = Math.max(1, Math.floor(Number(s.unitTypes[eel.type]?.range ?? 1)));
   return distBetweenUnits(s, eel, u) <= range;
@@ -165,18 +168,47 @@ function approachAndAttack(
       .filter((sp) => alreadyInWaterAt(real, realMe, sp.x, sp.y))
       .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x)[0];
     if (habitat) {
-      if (habitat.x === realMe.x && habitat.y === realMe.y) {
-        return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
+      /*
+       * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * —— 哪怕现在就在栖息水域里（能原地打），也要**先挪一步再打**。
+       * 原地不算「移动」：从其它能打的落点里挑一个（优先也是水域、步耗小的）。
+       */
+      if (habitat.x !== realMe.x || habitat.y !== realMe.y) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: me.id, x: habitat.x, y: habitat.y } as Action,
+              { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+            ],
+            reason: `${label}（先游到水域再打）`,
+          },
+        };
       }
-      return {
-        claim: {
-          actions: [
-            { type: 'MOVE', unitId: me.id, x: habitat.x, y: habitat.y } as Action,
-            { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
-          ],
-          reason: `${label}（先游到水域再打）`,
-        },
-      };
+      // 已经在栖息水域里、但还有能打的其它落点 → 挪过去再打
+      const otherHabitat = hitSpots
+        .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
+        .filter((sp) => alreadyInWaterAt(real, realMe, sp.x, sp.y))
+        .filter((sp) => {
+          const n = footprintOf(real, realMe);
+          const g = (x: number, y: number) => {
+            const gx = Math.max(0, Math.max(target.x - (x + n - 1), x - target.x));
+            const gy = Math.max(0, Math.max(target.y - (y + n - 1), y - target.y));
+            return gx + gy;
+          };
+          return g(sp.x, sp.y) < g(realMe.x, realMe.y);
+        })
+        .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x)[0];
+      if (otherHabitat) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: me.id, x: otherHabitat.x, y: otherHabitat.y } as Action,
+              { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+            ],
+            reason: `${label}（先挪一步再打）`,
+          },
+        };
+      }
     }
   }
   // ② 走一步能打着的落点：离目标最近（同距取步耗小的）
@@ -186,10 +218,15 @@ function approachAndAttack(
     const gy = Math.max(0, Math.max(target.y - (y + n - 1), y - target.y));
     return gx + gy;
   };
+  const curGap = gapOf(realMe.x, realMe.y);
   const moveHit = hitSpots
     .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
     .sort((a, b) => gapOf(a.x, a.y) - gapOf(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
-  if (moveHit && (!canAttackNow || gapOf(moveHit.x, moveHit.y) < gapOf(realMe.x, realMe.y))) {
+  /*
+   * 2026-12-22：能原地打也先挪一步，但只挑「离目标更近（gap 更小）」的能打落点——
+   * 否则会跳到 gap 更大的那侧、下一手又被拉回来 → 横跳。
+   */
+  if (moveHit && gapOf(moveHit.x, moveHit.y) < curGap) {
     return {
       claim: {
         actions: [
@@ -340,7 +377,8 @@ export const EEL_AI: UnitAiProfile = {
     // 3）走向最大水域；路上有挡路的先打（能打到就顺手打掉）
     const blocker = blockerOnPath(real, realMe, water);
     if (blocker && canHit(real, realMe, blocker)) {
-      return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: blocker.id } as Action], reason: `巨型海鳗：清掉挡路的 ${blocker.type}` } };
+      // 2026-12-22：先移动再攻击——走 approachAndAttack（走一步能打到就 MOVE 再 ATTACK）
+      return approachAndAttack(c, blocker, real, realMe, water, `巨型海鳗：清掉挡路的 ${blocker.type}`);
     }
     if (atWater(realMe, water)) return { claim: { actions: [], reason: '巨型海鳗：已到水域' } };
 

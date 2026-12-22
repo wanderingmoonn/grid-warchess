@@ -139,7 +139,29 @@ function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: strin
 function chase(c: UnitAiCtx, target: Unit, label: string): UnitAiResult {
   const me = c.unit;
   const range = c.def.range ?? 1;
-  if (dist(target, me) <= range) {
+  /*
+   * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+   * —— 能原地打也**先挪一步**到「走一步能打到且比现在更靠前（不会横跳）」的落点再打；
+   * 没有这样的落点才原地打。
+   */
+  const d = dist(target, me);
+  if (d <= range) {
+    const spots = steps(c);
+    // 离目标更近的能打落点（朝目标方向）→ 先挪一步再打
+    const nearer = spots
+      .filter((sp) => dist(target, sp) < d && dist(target, sp) <= range)
+      .sort((a, b) => dist(target, a) - dist(target, b) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
+    if (nearer) {
+      return {
+        claim: {
+          actions: [
+            { type: 'MOVE', unitId: me.id, x: nearer.x, y: nearer.y } as Action,
+            { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+          ],
+          reason: `${label}（先挪一步再打）`,
+        },
+      };
+    }
     return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
   }
   return moveToward(c, target, label);

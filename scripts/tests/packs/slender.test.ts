@@ -167,9 +167,36 @@ export function run() {
     const m = place2(s, 'B', 'militia', 6, 5); // 贴脸
     refreshMemory(s);
     pushTargets(sl, [m.id]);
+    // 2026-12-22：先移动再攻击——贴脸时先挑「离目标更近且能打到」的落点挪一步；
+    // 目标贴脸在 (6,5)、瘦长在 (5,5)：东西向能打的落点 (6,4)/(6,6) 都离目标 1（不比原地更近），
+    // 按「不往后退」规则不横挪 → 原地打（不会横跳）。真正能更近的斜角会在下面 S5b 验。
     const claim = askSlender(s, sl);
-    assert.equal(claim.actions[0].type, 'ATTACK', '贴脸就打');
+    assert.equal(claim.actions[0].type, 'ATTACK', '贴脸（没有更近的能打落点）→ 打');
     assert.equal(claim.actions[0].targetId, m.id);
+  });
+
+  test('S5b 先移动再攻击：目标在斜角（射程外 2 格）→ MOVE 贴近再 ATTACK', () => {
+    const s = flat();
+    const sl = place2(s, 'A', SLENDER, 5, 5);
+    toSlenderSeat(s, sl);
+    const m = place2(s, 'B', 'militia', 6, 6); // 斜角距离 2（射程 1 外）
+    refreshMemory(s);
+    pushTargets(sl, [m.id]);
+    const claim = askSlender(s, sl);
+    const mv = claim.actions.find((a) => a.type === 'MOVE');
+    assert.ok(mv && mv.type === 'MOVE', '先移动贴到能打的位置');
+    assert.ok(Math.abs(mv.x - m.x) + Math.abs(mv.y - m.y) <= 1, '走到能打到的落点');
+    // 走完下一手重问出 ATTACK（有的分支同一手会带 ATTACK，有的只有 MOVE）
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    if (atk) assert.equal(atk.targetId, m.id, '同一手顺手打目标');
+    else {
+      sl.x = mv.x; sl.y = mv.y; sl.moved = false; sl.acted = false;
+      refreshMemory(s);
+      const c2 = askSlender(s, sl);
+      const a2 = c2.actions.find((a) => a.type === 'ATTACK');
+      assert.ok(a2, '走完再问就攻击');
+      assert.equal(a2?.targetId, m.id);
+    }
   });
 
   test('S6 追人：够不着就朝目标走', () => {
@@ -246,8 +273,9 @@ export function run() {
     // 贴到塔旁边 → 打它
     sl.x = 6; sl.y = 5; sl.moved = false; sl.acted = false;
     refreshMemory(s);
+    // 2026-12-22：先移动再攻击——贴到塔旁边（6,5→塔在 7,5）时已没有更近的能打落点 → 直接打它
     const claim2 = askSlender(s, sl);
-    assert.equal(claim2.actions[0].type, 'ATTACK', '贴到塔旁边就打它');
+    assert.equal(claim2.actions[0].type, 'ATTACK', '贴到塔旁边 → 打它');
     assert.equal(claim2.actions[0].targetId, wall.id);
   });
 
@@ -354,9 +382,12 @@ export function run2() {
     for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) s.tiles[(5 + dy) * s.w + (7 + dx)].terrain = 'city';
     refreshMemory(s);
     pushTargets(sl, [m.id]);
+    // 2026-12-22：先移动再攻击——贴到城边也先挪到「走一步能砸、且离城更近」的落点再砸
     const claim = askSlender(s, sl);
-    assert.equal(claim.actions[0].type, 'SIEGE', '贴到城边就砸城');
-    assert.equal(claim.actions[0].cityId, 'c1');
+    const siege = claim.actions.find((a) => a.type === 'SIEGE');
+    assert.ok(siege, '要砸城');
+    assert.equal(siege?.cityId, 'c1');
+    if (claim.actions.length > 1) assert.equal(claim.actions[0].type, 'MOVE', '先挪一步再砸');
   });
 
   test('S17 愈杀愈强：对同一目标，下一次基础攻击力翻倍；换目标回到基础', () => {
@@ -590,9 +621,12 @@ export function run5() {
     pushTargets(sl, [m.id]);
     s.current = sl.owner;
     CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
+    // 2026-12-22：先移动再攻击（传送后同回合：先挪一步再打，或在没更近落点时原地打）
     const claim = askSlender(s, sl);
-    assert.equal(claim.actions[0]?.type, 'ATTACK', '传送后就在目标旁边 → 打');
-    assert.equal(claim.actions[0]?.targetId, m.id);
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(atk, '要打目标');
+    assert.equal(atk?.targetId, m.id);
+    if (claim.actions.length > 1) assert.equal(claim.actions[0]?.type, 'MOVE', '传送后先挪一步再打');
   });
 
   test('S29 跨图目标不会被划掉：同图 / 跨图的存活目标都保留在名单里', () => {

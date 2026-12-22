@@ -42,6 +42,7 @@ import {
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
 import { POTION_MODULE } from './potion/index.ts';
 import { BAGUETTE_MODULE } from './baguette/index.ts';
+import { CANDY_MODULE, settleCandyUpkeep } from './candy/index.ts';
 import { settleEelFearOnTurnStart } from './eel/auras.ts';
 
 export * from './constants.ts';
@@ -54,6 +55,7 @@ export * from './slender/index.ts';
 export * from './eel/index.ts';
 export * from './spiral-road/index.ts';
 export * from './sacrifice-pool/index.ts';
+export * from './candy/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -110,6 +112,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   POTION_MODULE,
   /* 第 13 只「世界上最锋利的法棍」（2026-12-22 R4 / C 步）：物品型——近战攻击完全无视所有减伤（深度 101） */
   BAGUETTE_MODULE,
+  /* 第 14 只「甜味空气糖」（2026-12-22 R4 / C 步）：物品型——生物力场（深度 37）、维护费 50 金、踏空技能 */
+  CANDY_MODULE,
 ];
 
 /**
@@ -160,7 +164,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -181,6 +185,8 @@ export const CONTAINMENT: Expansion = {
         if (fled > 0) c.api.pushLog(c.state, c.player, `恐惧光环：${fled} 个单位被巨型海鳗吓跑了。`, true);
       }
       EEL_MODULE.hooks.onTurnStart?.(c);
+      // 甜味空气糖·生物力场维护费（2026-12-22）：每回合开始从所属金库扣 50 金币
+      settleCandyUpkeep(c.state, c.player);
       settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       pocketPulseOf(c.state);
@@ -291,7 +297,7 @@ export const CONTAINMENT: Expansion = {
     '**超速恢复**：每个自己方回合开始时回满血；死亡时原地满血复活。 <!-- unlock: -->',
     '## 螺旋路 <!-- unlock: -->',
     '**高度**：地面单位在螺旋路上**逆时针**每走 1 格，自身高度 +1；**顺时针**每走 1 格，自身高度 −1。顺时针 / 逆时针按「这一片连续螺旋路的最小外接正方形中心」来判（跨过中心的那一步沿用此前的方向）。 <!-- unlock: -->',
-    '**召唤**：每在螺旋路上走满 10 格，会把一种未进场的收容物带进这一局，并把相邻随机一格变成螺旋路（计数随后清零重新数）。 <!-- unlock: -->',
+    '**召唤**：每在螺旋路上走满 7 格，会把一种未进场的收容物带进这一局，并把相邻随机一格变成螺旋路（计数随后清零重新数）。 <!-- unlock: -->',
     '**离开**：路径（含落脚格）一旦离开螺旋路，这个单位的高度异常和计数就一起消失。飞行单位不受影响。 <!-- unlock: -->',
     '**异常场**：螺旋路不会被别的机制改掉——某条能力要改它，信息深度必须比 1000 更深。 <!-- unlock: -->',
     '## 献祭池 <!-- unlock: -->',
@@ -304,6 +310,8 @@ export const CONTAINMENT: Expansion = {
     '## 世界上最锋利的法棍 <!-- unlock: -->',
     '**法棍**：装备上后，持有者的**近战攻击**（相邻格子，含同格）**完全无视所有减伤**——凡是会让伤害变小的修正（护甲、减伤、扣减）都不生效。 <!-- unlock: -->',
     '**信息深度 101**：遇到比 101 更深的减伤，才压得住它。 <!-- unlock: -->',
+    '## 甜味空气糖 <!-- unlock: -->',
+    '**甜味空气糖**：吃下后获得「生物力场」（信息深度 37）：射程、视野、移动力、攻击次数、护甲各**翻倍**；受到的每次伤害**减少 10 点**（扣血前裁决，负数归 0）；附带技能「**踏空**」（低空与地面之间切换，每回合一次）。每回合开始从所属金库扣 **50 金币**维护费，扣不起的这个回合能力失效。吃掉后它会在别的空地再出现一颗。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。

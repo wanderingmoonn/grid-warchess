@@ -2,7 +2,7 @@
  * 第 8 只收容物「螺旋路」的总出口（2026-12-21 R4 / B 步）——**地形型收容物**。
  *
  * 它没有兵种（`units: []`），只出一块地形（`SPIRAL_ROAD_DEF`）+ 一组异常效应钩子
- *（`spiralRoadHooks`，见 `hooks.ts`）：逆时针走高度 +1、顺时针 −1；每走满 10 格放出
+ *（`spiralRoadHooks`，见 `hooks.ts`）：逆时针走高度 +1、顺时针 −1；每走满 7 格放出
  * 一只未进场的收容物并让相邻随机一格变成螺旋路；离开螺旋路清零。
  *
  * 别处要用的入口：`SPIRAL_ROAD`（地形 id）、`SPIRAL_ROAD_HOOKS`（钩子：`unitHeightAdjust` +

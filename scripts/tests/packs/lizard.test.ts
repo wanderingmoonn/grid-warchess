@@ -9,7 +9,7 @@ import { expansionById } from '../../../src/core/expansions.ts';
 import { refreshMemory, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets, adoptContainmentSeat } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
-import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { adaptOf, setAdapt, rangeAreaOf, splashUpgradeN, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
 import { counterDepthOf, setCounterDepth, bumpCounter } from '../../../src/core/containment/lizard/counter.ts';
 import { tryHunt, setHuntCooldown } from '../../../src/core/containment/elder/hunt.ts';
 import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
@@ -158,22 +158,33 @@ export function run() {
       const live = { ...view, units: view.units.map((u) => (u.id === l.id ? real : u)) };
       return unitAiClaimsOf({ view: live, unit: real, def: view.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: view.units.filter((u) => u.owner !== 'B'), allies: [], visible: new Set(pv.visible) });
     };
-    // 无伤害账 → 打最近的 a（同距离按坐标排序，a=(5,6) 的 y 更小？ 5,6 vs 6,5 → 先比 y：b 的 y=5 小 → b 在前?）
+    /*
+     * 2026-12-22 先移动再攻击：贴脸时优先「挪一步（能打到且不会横跳的落点）」再打；
+     * 被左右夹住、两个方向都没有更靠前的能打落点时 → 原地打（不赌原地来回跳）。
+     * 所以这里断言的是「先 MOVE 则必带 ATTACK；不能挪时直接 ATTACK 且仍按伤害账选人」。
+     */
     let c = ask();
-    assert.ok(c.actions.some((x) => x.type === 'ATTACK'), '有攻击动作');
-    const first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(c.actions.length > 0, '有动作');
+    assert.ok(c.actions.every((x) => x.type === 'MOVE' || x.type === 'ATTACK'), '只有移动/攻击');
+    if (c.actions[0].type === 'MOVE') assert.ok(c.actions.some((x) => x.type === 'ATTACK'), '先挪一步就顺手打');
+    let first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(first, '有攻击动作');
     assert.ok(first.targetId === a.id || first.targetId === b.id, '无伤害账打射程内最近的（同距离二选一）');
     // 给 b 记累计伤害 → 改为打 b（伤害最多）
     l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [b.id]: 30 } };
     refreshMemory(s);
     c = ask();
-    assert.ok(c.actions.some((x) => x.type === 'ATTACK' && x.targetId === b.id), '有伤害账 → 打累计伤害最多的 b');
+    assert.ok(c.actions[0].type === 'MOVE' || c.actions[0].type === 'ATTACK', '先移动再攻击或原地打');
+    first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(first && first.targetId === b.id, '有伤害账 → 打累计伤害最多的 b');
   });
 
-  test('L2 射程面积/阈值：R=1 → 5 格 → 阈值 2；射程内 2 个单位 → 溅射 +1', () => {
-    assert.equal(rangeAreaOf(1), 5);
-    assert.equal(rangeAreaOf(2), 13);
-    assert.equal(splashThresholdOf(1), 2);
+  test('L2 第 8 条（2026-12-22 改）：视野内可攻击目标数 > n² → 溅射半径长到 n', () => {
+    // n = 当前溅射半径 + 1：溅射 0 → 阈值 1²=1（要 >1，即 ≥2 个）；溅射 1 → 阈值 2²=4（要 ≥5 个）
+    assert.equal(splashUpgradeN(0, 1), null, '溅射 0、视野内 1 个 → 不够（要 > 1）');
+    assert.equal(splashUpgradeN(0, 2), 1, '溅射 0、视野内 2 个 → 长到 1');
+    assert.equal(splashUpgradeN(1, 4), null, '溅射 1、视野内 4 个 → 不够（要 > 4）');
+    assert.equal(splashUpgradeN(1, 5), 2, '溅射 1、视野内 5 个 → 长到 2');
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     place2(s, 'A', 'militia', 5, 6);
@@ -182,7 +193,38 @@ export function run() {
     s.current = 'A';
     const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始 → onTurnStart 第 8 条
     const u = r.state.units.find((x) => x.id === l.id);
-    assert.equal(adaptOf(u).splashPlus, 1, '射程内 2 单位 → 溅射 +1');
+    assert.equal(adaptOf(u).splashPlus, 1, '视野（2）内 2 个可攻击目标 → 溅射长到 1');
+  });
+  test('L2 第 8 条：阈值看「视野内」不是「射程内」——射程 1 但视野 2，2 格外也算', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    place2(s, 'A', 'militia', 5, 6); // 射程 1 内
+    place2(s, 'A', 'militia', 7, 5); // 射程 1 外、视野 2 内
+    refreshMemory(s);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    const u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 1, '视野内 2 个（虽然射程内只有 1 个）→ 溅射长到 1');
+  });
+  test('L2 第 8 条：溅射 1 时视野内 4 个不够，5 个才长到 2', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    setAdapt(l, { ...adaptOf(l), splashPlus: 1 });
+    place2(s, 'A', 'militia', 5, 6);
+    place2(s, 'A', 'militia', 6, 5);
+    place2(s, 'A', 'militia', 4, 5);
+    place2(s, 'A', 'militia', 5, 4);
+    refreshMemory(s);
+    s.current = 'A';
+    let r = applyAction(s, { type: 'END_TURN' });
+    let u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 1, '视野内 4 个 → 不够（要 > 4），溅射还是 1');
+    place2(r.state, 'A', 'militia', 6, 6); // 第 5 个（视野 2 内：距 2）
+    refreshMemory(r.state);
+    r.state.current = 'B';
+    r = applyAction(r.state, { type: 'END_TURN' }); // A 席回合 → 轮到 B → onTurnStart
+    u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 2, '视野内 5 个 → 溅射长到 2');
   });
   test('L3 修复（2026-12-17）：复活后最大生命也翻倍（用 maxHpBonus，修真同款）——40/40、80/80', () => {
     const s = flat();
@@ -262,7 +304,14 @@ export function run() {
     }
     refreshMemory(s);
     const c = unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [l], visible: new Set() });
-    assert.ok(c.actions.some((x) => x.type === 'SIEGE'), '视野里没单位时也要砸城（有 SIEGE 动作）');
+    // 2026-12-22 先移动再攻击：能走到「砸得到城」的落点就先去（MOVE），走完那手再 SIEGE
+    if (c.actions[0]?.type === 'MOVE') {
+      l.moved = true;
+      const c2 = unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [l], visible: new Set() });
+      assert.ok(c2.actions.some((x) => x.type === 'SIEGE'), '走到能砸城的位置 → 砸城（SIEGE）');
+    } else {
+      assert.ok(c.actions.some((x) => x.type === 'SIEGE'), '视野里没单位时也要砸城（有 SIEGE 动作）');
+    }
   });
 
   test('L3 修复（2026-12-17）：视野里没人也没城 → 随机移动的落点在这一回合不再变（不横跳）', () => {
@@ -291,15 +340,18 @@ export function run() {
     assert.equal(attacksPerTurn(s, l), 3, '攻击次数 3');
     const rejected = new Set<string>();
     let attacks = 0;
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const a = nextClaimedAction(s, rejected);
       if (!a) break;
-      if (a.type !== 'ATTACK') break;
+      // 2026-12-22：先移动再攻击——贴脸也先挪一步（MOVE）再开打；MOVE 执行掉，继续下一手
+      if (a.type !== 'ATTACK' && a.type !== 'MOVE') break;
       const r = applyUnitAiAction(s, a);
       if (!r.ok) { rejected.add(JSON.stringify(a)); continue; }
       Object.assign(s, r.state);
-      attacks += 1;
-      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（孽蜥独立席位，别的席位都是敌人）');
+      if (a.type === 'ATTACK') {
+        attacks += 1;
+        assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（孽蜥独立席位，别的席位都是敌人）');
+      }
     }
     assert.equal(attacks, 3, '一回合把 3 次攻击全部打出去（修复前只打 1 次就停）');
     const cur = s.units.find((u) => u.id === l.id)!;
@@ -343,11 +395,21 @@ export function run() {
     adoptLizard(s, l);
     refreshMemory(s);
     const rejected = new Set<string>();
-    const a = nextClaimedAction(s, rejected);
-    assert.ok(a && a.type === 'ATTACK', '贴脸敌人要打');
-    if (a && a.type === 'ATTACK') {
-      assert.equal(a.targetId, own.id, '目标就是那个邻居');
-      const r = applyUnitAiAction(s, a);
+    // 2026-12-22：先移动再攻击——第一手 MOVE 挪到离目标更近的能打落点（同一手只发 MOVE），
+    // 执行后下一手再 ATTACK；没有更近落点才原地 ATTACK
+    const first = nextClaimedAction(s, rejected);
+    assert.ok(first && (first.type === 'MOVE' || first.type === 'ATTACK'), '有动作');
+    if (first && first.type === 'MOVE') {
+      assert.equal(first.x !== 5 || first.y !== 5, true, '挪到别的落点（不是原地）');
+      const r0 = applyUnitAiAction(s, first);
+      assert.equal(r0.ok, true, `移动要能执行（${r0.ok ? '' : r0.reason}）`);
+      if (r0.ok) Object.assign(s, r0.state);
+    }
+    const atk = nextClaimedAction(s, rejected);
+    assert.ok(atk && atk.type === 'ATTACK', '挪完就打');
+    if (atk && atk.type === 'ATTACK') {
+      assert.equal(atk.targetId, own.id, '目标就是那个邻居');
+      const r = applyUnitAiAction(s, atk);
       assert.equal(r.ok, true, `要能执行（${r.ok ? '' : r.reason}）`);
       if (r.ok) {
         assert.ok((r.state.units.find((u) => u.id === own.id)?.hp ?? 99) < own.hp, '邻居掉血');
@@ -363,9 +425,13 @@ export function run() {
     s.current = 'B';
     refreshMemory(s);
     const rejected = new Set<string>();
-    const a = nextClaimedAction(s, rejected);
-    assert.ok(a && a.type === 'ATTACK', '射程内有人就打，不逃');
-    if (a && a.type === 'ATTACK') assert.ok(a.targetId);
+    const first = nextClaimedAction(s, rejected);
+    // 2026-12-22：先移动再攻击——给出 MOVE 就先挪一步，紧接着必是 ATTACK；夹住不能挪时直接 ATTACK
+    assert.ok(first && (first.type === 'MOVE' || first.type === 'ATTACK'), '有动作');
+    if (first && first.type === 'MOVE') assert.equal(first.x !== 5 || first.y !== 5, true, '挪到别的落点（不是原地）');
+    const atk = first && first.type === 'ATTACK' ? first : nextClaimedAction(s, rejected);
+    assert.ok(atk && atk.type === 'ATTACK', '射程内有人就打，不逃');
+    if (atk && atk.type === 'ATTACK') assert.ok(atk.targetId);
   });
 
   test('L4 修复（2026-12-18）：先向优先目标移动、再攻击（不会因为身边有贴脸小兵就站着打）', () => {
@@ -400,7 +466,7 @@ export function run() {
     const rejected = new Set<string>();
     let moved = false;
     let hit = false;
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 16; i += 1) {
       const cur = s.units.find((u) => u.id === l.id)!;
       cur.moved = false; cur.acted = false; delete (cur as any).attacksLeft; delete (cur as any).moveSpent;
       s.aiUnitClaims = undefined;

@@ -703,6 +703,29 @@ export interface ExpansionHooks {
   absorbDamageDepth?: (c: { state: GameState; victim: Unit }) => number;
 
   /**
+   * **「即将掉血前」的减伤时机**（2026-12-22 用户定：甜味空气糖「生物力场」的「受到伤害时减少 10 点」）。
+   *
+   * 在 `hurtUnit` 里、护盾 / 吸收都跑完之后、真正 `debitHealth` 之前问一次：
+   * 每个扩展返回「这一下**再减掉多少伤害**」（0 = 不减）。所有扩展问完之后按顺序累加，
+   * 但**每条都要先过「攻击不能减小伤害」的信息深度裁决**（见 `damageReduceGateInner`）：
+   * 攻方（`source`）带有「不许减小伤害」的能力（法棍 101）且深度 > 这条减伤的深度时，
+   * 这一条减伤整段不生效（伤害保持原值）。
+   *
+   * 为什么不是 `absorbDamage`：那个钩子语义是「吸收/吞掉」（锁血、护盾），
+   * 和「减 10 点」是两种东西——深度比较时要和「这条减伤」的深度比，
+   * 所以另开一条带深度伴随字段的钩子（`onBeforeLoseHpDepth`）。
+   *
+   * 只对**非损耗**伤害问（中毒、维护费、自损不触发）；返回减掉的点数。
+   */
+  onBeforeLoseHp?: (c: { state: GameState; victim: Unit; amount: number; source?: Unit }) => number;
+  /**
+   * `onBeforeLoseHp` 这条减伤自己的**信息深度**（2026-12-22 用户定：生物力场 = 37）。
+   * 和 `absorbDamageDepth` 同一套：按 `victim` 报（同一个包里不同的被动可以不一样）。
+   * 不写 = 0。
+   */
+  onBeforeLoseHpDepth?: (c: { state: GameState; victim: Unit }) => number;
+
+  /**
    * 这一次伤害由谁来接。返回 `null` = 不转移（默认）。
    *
    * 守御阵用它：半径内的友军挨打时，把伤害接到阵自己身上。

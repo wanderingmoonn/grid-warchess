@@ -20,7 +20,8 @@ import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.
 
 import { holdOf } from './core/carry.ts';
 import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
-import { coversTile, skillsOf } from './core/query.ts';
+import { coversTile, skillsOf as skillsOfQuery } from './core/query.ts';
+import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
@@ -5647,7 +5648,7 @@ function handleAction(act: string, el: HTMLElement): void {
        * 只查兵种表的话，一个 `targeting: 'point'` 的法术会被当成"不需要选点"
        * 直接派发出去——点一下按钮就白放，而且永远点不到目标。
        */
-      const skillDef = unit ? skillsOf(state, unit).find(s => s.id === skillId) : null;
+      const skillDef = unit ? (() => { const base = skillsOfQuery(state, unit); const ids = [...(state.unitTypes[unit.type]?.abilities ?? []), ...(unit.extraAbilities ?? []), ...(unit.tempAbilities ?? []).flatMap((t: any) => t.ids ?? [])]; const seen = new Set(base.map((k: any) => k.id)); const out = [...base]; for (const id of new Set(ids)) for (const sk of abilityGrantedSkills(id)) { if (seen.has(sk.id)) continue; seen.add(sk.id); out.push(sk); } return out; })().find(s => s.id === skillId) : null;
 
       // 如果数据里声明了需要选点/选方向，就进入等待状态
       if (skillDef && (skillDef.targeting === 'point' || skillDef.targeting === 'direction')) {
@@ -10094,7 +10095,7 @@ function godUi() {
       if (!u) return [];
       return (Array.isArray(u.items) ? u.items : []).map((it) => {
         const def = state.itemTable?.[it.id];
-        return { uid: it.uid, id: it.id, name: def?.name ?? it.id, slot: it.slot, ...(it.left !== undefined ? { left: it.left } : {}) };
+        return { uid: it.uid, id: it.id, name: def?.name ?? it.id, slot: it.slot, ...(it.left !== undefined ? { left: it.left } : {}), active: def?.activate === 'active', consumable: def?.consume === true };
       });
     })(),
     running: godRunning,

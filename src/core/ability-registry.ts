@@ -22,6 +22,7 @@ import type {
 import { EXPANSIONS } from './expansions.ts';
 import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
+import { injectAbilitySkillLookup } from './containment/common/skill-grant-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -38,6 +39,8 @@ for (const e of EXPANSIONS) {
  * 2026-12-19：信息深度比较（收容物侧）要按 id 查 `AbilityDef.infoDepth`。
  */
 injectAbilityLookup((id) => byId.get(id));
+/* 2026-12-22：能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
+injectAbilitySkillLookup((id) => byId.get(id)?.skills);
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。

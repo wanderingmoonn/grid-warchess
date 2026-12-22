@@ -139,7 +139,7 @@ export interface GodUi {
    * 当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
    * 没有选中/没有物品 → 空数组。
    */
-  pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number }>;
+  pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number; active?: boolean; consumable?: boolean }>;
   /**
    * 删一条物品：`data-act="god-item-del"`（`data-uid`）。由 main 调 `removeItem`。
    */
@@ -672,7 +672,7 @@ export function godItemsHtml(ui: GodUi): string {
                    (it) =>
                      `<span class="chip god-item-chip" title="${escapeHtml(it.slot)}">${escapeHtml(it.name)}${
                        it.left !== undefined ? ` ×${it.left}` : ''
-                     }<button class="btn btn-xs" data-act="god-item-del" data-uid="${escapeHtml(it.uid)}" title="从背包移除">移除</button></span>`,
+                     }${it.active ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(picked.id)}" data-action="use:${escapeHtml(it.uid)}" title="使用这件物品（和背包页的「使用」同一个动作）">${it.consumable ? '使用' : '启用'}</button>` : ''}<button class="btn btn-xs" data-act="god-item-del" data-uid="${escapeHtml(it.uid)}" title="从背包移除">移除</button></span>`,
                  )
                  .join('')}</div>`
          }

@@ -232,6 +232,7 @@ import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
+import { abilityGrantedSkills } from './containment/common/skill-grant-hook.ts';
 export { isActiveCity, sameTeam } from './query.ts';
 export { cityTiles, seatsOf };
 import { auditSkillDecls, effectHandlerOf, implOf, skillDeclOf } from './skill-decl.ts';
@@ -375,6 +376,16 @@ function ownTurnOf(s: GameState, owner: PlayerId): number {
   return s.seatTurn?.[owner] ?? 0;
 }
 
+/**
+ * 这个单位此刻的全部能力 id（兵种天赋 + `extraAbilities` + 未到期 `tempAbilities` + 生效中物品授予）。
+ * 公开给 UI 用（面板的能力词条要显示「生物力场」这种后天挂上的能力）。
+ */
+export function unitAbilityIdsOf(s: GameState, u: Unit): string[] {
+  const ids = abilitiesOf(s, u);
+  const def = utype(s, u.type);
+  return [...new Set([...(def?.abilities ?? []), ...(ids ?? [])])];
+}
+
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
   const now = ownTurnOf(s, u.owner);
   const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
@@ -383,6 +394,27 @@ function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
   const items = grantedAbilitiesOf(s, u);
   if (temps.length === 0 && items.length === 0) return u.extraAbilities;
   return [...(u.extraAbilities ?? []), ...temps, ...items];
+}
+
+/**
+ * 这个单位此刻拥有的全部技能：兵种天赋 + `extraSkills`（`query.skillsOf`）
+ * + **生效中能力带来的技能**（`AbilityDef.skills`，2026-12-22 甜味空气糖「生物力场」→「踏空」）。
+ * 按 id 去重，天赋/已学的在前。
+ */
+function skillsOfUnit(s: GameState, u: Unit): SkillDef[] {
+  const base = skillsOf(s, u);
+  const ids = abilitiesOf(s, u);
+  const def = utype(s, u.type);
+  const grants: SkillDef[] = [];
+  const seenIds = new Set(base.map((k) => k.id));
+  for (const id of new Set([...(def?.abilities ?? []), ...(ids ?? [])])) {
+    for (const sk of abilityGrantedSkills(id)) {
+      if (seenIds.has(sk.id)) continue;
+      seenIds.add(sk.id);
+      grants.push(sk);
+    }
+  }
+  return grants.length === 0 ? base : [...base, ...grants];
 }
 
 /** 给单位一组限时能力（`turns` 个**它自己的回合**后自动失效） */
@@ -1077,6 +1109,30 @@ function hurtUnit(
       const absorbed = e.hooks.absorbDamage({ state: s, victim, amount: toHp, source: opts.source });
       if (absorbed > 0) {
         toHp = Math.max(0, toHp - absorbed);
+        if (toHp <= 0) break;
+      }
+    }
+  }
+
+  /*
+   * 「即将掉血前」的减伤（2026-12-22 用户定：甜味空气糖「生物力场」的「受到伤害时减少 10 点」）：
+   * 在护盾/吸收之后、真正扣血之前问一次。每条减伤都要先和攻方的「不许减小伤害」
+   * 能力按信息深度比一次（法棍 101 压得过生物力场 37）。
+   * 只对非损耗伤害问（中毒、维护费不触发）。
+   */
+  if (!opts.attrition) {
+    for (const e of activeExpansions(s)) {
+      if (!e.hooks.onBeforeLoseHp) continue;
+      const cutDepth = typeof e.hooks.onBeforeLoseHpDepth === 'function'
+        ? e.hooks.onBeforeLoseHpDepth({ state: s, victim })
+        : 0;
+      if (opts.source && strikeDistance(s, opts.source, victim) <= 1
+          && damageReduceGateInner(s, opts.source, victim, 'damage', cutDepth, toHp, toHp)) {
+        continue;
+      }
+      const cut = e.hooks.onBeforeLoseHp({ state: s, victim, amount: toHp, source: opts.source });
+      if (cut > 0) {
+        toHp = Math.max(0, toHp - cut);
         if (toHp <= 0) break;
       }
     }
@@ -10238,7 +10294,7 @@ export function activeSkillsOf(
   toNext: number;
   notReadyReason?: string; // 返回给 UI 的原因
 }> {
-  return skillsOf(s, u).map((k) => {
+  return skillsOfUnit(s, u).map((k) => {
     const cd = u.skillCd?.[k.id] ?? 0;
     const chargeMax = k.charges ?? 0;
     
@@ -10386,7 +10442,7 @@ function castSkill(
   if (u.owner !== s.current) return { ok: false, reason: '只能给自己人下命令' };
 
   const def = utype(s, u.type);
-  const skill = skillsOf(s, u).find((k) => k.id === skillId);
+  const skill = skillsOfUnit(s, u).find((k) => k.id === skillId);
   if (!skill) return { ok: false, reason: '这个单位没有这个技能' };
 
   // 如果技能不允许连发，且这回合已经放过，就拦住
@@ -10828,7 +10884,7 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
     // 充能型技能：满发时计时归零（攒着不浪费），没满就往前走一格，
     // 走够 regen 回合回一发。按"自己的回合"数，不按全局 turn——
     // 全局回合两边共用，先手方永远只碰到奇数回合，周期 2 就成了永不触发。
-    for (const k of skillsOf(s, u)) {
+    for (const k of skillsOfUnit(s, u)) {
       const max = k.charges ?? 0;
       if (max <= 0) continue;
       const regen = Math.max(1, k.regen ?? 2);

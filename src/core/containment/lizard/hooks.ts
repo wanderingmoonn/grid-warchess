@@ -8,10 +8,11 @@
  *   第 1 条死亡复活在 revive.ts（onUnitKilled）
  */
 import type { ExpansionHooks } from '../../expansions.ts';
+import { sameTeam } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
 import { LIZARD } from './data.ts';
 import { addDmgTaken } from './ai.ts';
-import { splashThresholdOf } from './adapt.ts';
+import { onSplashCountReached } from './adapt.ts';
 import {
   adaptOf,
   flushNextTurnAttacks,
@@ -105,7 +106,8 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
 
   // ── 带副作用：触发成长 ──
   /**
-   * 第 8 条：每回合开始（当前行动方）数“射程里可攻击的单位数” ≥ ceil(射程面积/4) → 溅射 +1。
+   * 第 8 条（2026-12-22 用户改口径）：每回合开始（当前行动方）数「视野内可攻击目标数」，
+   * 一旦 > n²（n = 当前溅射半径 + 1）→ 溅射半径长到 n。
    * （纯函数钩子里不能写状态，所以放 onTurnStart。）
    */
   onTurnStart: ({ state, player, api }) => {
@@ -119,18 +121,16 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
       flushNextTurnAttacks(u, state.seatTurn?.[player] ?? 0);
       // 2026-12-18 用户新增：每回合初，射程大于视野时把视野提到射程 + 1
       ensureVisionBeyondRange(state, u, api);
-      const range = effRange(api, state, u);
+      const vision = effVision(api, state, u);
       const myBoard = u.board ?? 'earth';
-      const inRange = state.units.filter(
+      // 视野内可攻击的目标（不分敌我、不含建筑、不含自己）
+      const inVision = state.units.filter(
         (f) => f.id !== u.id && f.hp > 0 && (f.board ?? 'earth') === myBoard &&
-          Math.abs(f.x - u.x) + Math.abs(f.y - u.y) <= range &&
+          !sameTeam(state, f.owner, u.owner) &&
+          Math.abs(f.x - u.x) + Math.abs(f.y - u.y) <= vision &&
           state.unitTypes[f.type]?.category !== 'building',
       ).length;
-      if (inRange >= splashThresholdOf(range)) {
-        const a = adaptOf(u);
-        a.splashPlus += 1;
-        u.custom = { ...(u.custom ?? {}), 'lizard:adapt': a };
-      }
+      onSplashCountReached(u, inVision);
     }
   },
   onUnitDamaged: ({ state, unit, amount, source, api }) => {
