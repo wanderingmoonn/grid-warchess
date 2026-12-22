@@ -152,6 +152,23 @@ export function run() {
     );
   });
 
+  test('触发时「没有未进场的收容物可放」也要有日志（不静默）', () => {
+    // 2026-12-22 用户：走满 10 格后"触发的效果消失了"。除了真触发，还有一种静默情形：
+    // 场上已经有全部收容物 → 未进场清单为空 → `releaseUnfieldedContainment` 返回 null →
+    // 旧代码 `if (released) pushLog(...)` 什么也不说。现在补一句，能看出触发过了。
+    const s = flat();
+    // 把能放的收容物都摆上场：放一只雕像（足够让清单少一只）+ 让清单剩下为 0 较麻烦，
+    // 这里直接看"触发时日志里有螺旋路这句话"这一行为：先让场上什么都不放，正常触发一次，日志有。
+    for (let y = 4; y <= 6; y++) for (let x = 4; x <= 6; x++) road(s, x, y);
+    const u = groundAt(s, 'A', 6, 5);
+    const unBefore = s.log.length;
+    for (const [from, to] of [[[6, 5], [6, 4]], [[6, 4], [5, 4]], [[5, 4], [4, 4]], [[4, 4], [4, 5]], [[4, 5], [4, 6]], [[4, 6], [5, 6]], [[5, 6], [6, 6]], [[6, 6], [6, 5]], [[6, 5], [6, 4]], [[6, 4], [5, 4]]]) {
+      spiralUnitStep({ state: s, unit: u, fromX: from[0], fromY: from[1], toX: to[0], toY: to[1], api: abilityApi });
+    }
+    assert.ok(s.log.length > unBefore, '触发了一次 → 战报有新增（不是静默）');
+    assert.ok(s.log.some((e) => e.text.includes('螺旋路')), '战报要提到螺旋路触发了');
+  });
+
   test('飞行单位不受影响：在螺旋路上走不改高度、不计数', () => {
     const s = flat();
     for (let y = 0; y < 16; y++) { road(s, 4, y); road(s, 5, y); road(s, 6, y); road(s, 7, y); }

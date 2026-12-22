@@ -126,8 +126,16 @@ export function spiralUnitStep(c: {
     const released = releaseUnfieldedContainment(s, c.api, at, unit.owner);
     if (released) {
       c.api.pushLog(s, unit.owner, `螺旋路的异常效应触发了：${released} 被卷进了这个世界`);
+    } else {
+      // 2026-12-22：触发时如果「未进场清单」已经空了（所有收容物都在场），以前是**静默**
+      // 什么都不发生——玩家走满 10 格以为"效果消失了"。这里补一句，让人知道触发过。
+      c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：但场上已经有全部收容物，没有可放进来的');
     }
-    expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick);
+    const grew = expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick);
+    if (released && grew === 0) {
+      // 相邻全是螺旋路 → 没格可扩；也说明一下（不然只看到"放了谁"却看不到"改格"）
+      c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：四周都已是螺旋路，没能继续蔓延');
+    }
     return;
   }
 

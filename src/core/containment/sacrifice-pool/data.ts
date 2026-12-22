@@ -14,6 +14,7 @@
 import type { TerrainDef } from '../../terrain-defs.ts';
 import type { UnitTypeDef } from '../../types.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
+import { REAPER_AI_PROFILE_ID } from './ai.ts';
 
 /** 地形 id */
 export const SACRIFICE_POOL = 'sacrifice-pool';
@@ -79,7 +80,7 @@ export const REAPER_DEF: UnitTypeDef = {
   vision: 11,
   summonedOnly: true,
   aiAutonomy: 1,
-  aiProfile: 'reaper-stalk',
+  aiProfile: REAPER_AI_PROFILE_ID,
   seat: {},
   traits: { 'containment:anomaly': 'sacrifice-pool' },
 };

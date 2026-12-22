@@ -14,6 +14,8 @@
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { seatsOf } from '../../../src/core/types.ts';
+import { unitAiClaimsOf, unitAiOf, unitAiProfileOf } from '../../../src/core/unit-ai.ts';
 import {
   SACRIFICE_POOL,
   SACRIFICE_EXPAND_AFTER,
@@ -23,13 +25,29 @@ import {
   sacrificePoolKillOnTile,
 } from '../../../src/core/containment/sacrifice-pool/index.ts';
 
-/** 一片平地、城清光、单位清光（自己摆场景） */
+/**
+ * 一片平地、城清光、单位清光（自己摆场景）。
+ *
+ * 注意：清光城和兵后 A/B 会变成"无城无兵"空壳 → `nextSeat` 跳过它们 → 轮到的是自己。
+ * 2026-12-22「回合流转梳理」：`round` 只在**换人**并回到前面时才 +1，所以空壳局面下
+ * `round` 不会涨，`onRoundStart`（扩散/出收割者）也就不会触发。按"回合"推进的用例
+ * 要给每个席位摆一个能行动的兵（`withSeats`），别靠空壳自接来凑圈。
+ */
 function flat(extraExpansions = []) {
   const s = fresh({ expansionIds: ['containment', ...extraExpansions], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.cities = [];
   for (const t of s.tiles) t.cityId = null;
   s.units = [];
+  return s;
+}
+
+/** 给每个在场席位摆一只兵（让轮转真的能换人、`round` 才会按圈涨） */
+function withSeats(s: GameState): GameState {
+  const seats = seatsOf(s);
+  for (let i = 0; i < seats.length; i += 1) {
+    place2(s, seats[i]!, 'militia', 1, i);
+  }
   return s;
 }
 
@@ -84,7 +102,7 @@ export function run() {
   });
 
   test('连续 3 回合没杀死单位 → 向外扩散 1 格', () => {
-    let s = flat();
+    let s = withSeats(flat());
     pool(s, 5, 5);
     const before = countPool(s);
     // 一圈 = 每个玩家各走一次（A、B 各 END_TURN 一次）。没杀过单位 → 计数涨
@@ -93,7 +111,7 @@ export function run() {
   });
 
   test('连续 9 回合没杀死单位 → 在献祭池上生成「收割者」', () => {
-    let s = flat();
+    let s = withSeats(flat());
     pool(s, 5, 5);
     for (let round = 0; round < SACRIFICE_REAPER_AFTER; round++) s = endTurns(s, 2);
     const reaper = s.units.find((u) => u.type === REAPER);
@@ -116,7 +134,7 @@ export function run() {
   });
 
   test('死在献祭池格上 → 这一片「没杀单位」的计数清零', () => {
-    let s = flat();
+    let s = withSeats(flat());
     pool(s, 5, 5);
     // 先攒两回合没杀人（计数 = 2，还没扩散）
     s = endTurns(s, 4);
@@ -129,6 +147,65 @@ export function run() {
     assert.equal(countPool(s), before, '刚清零，1 圈还没到 3 → 没扩散');
     s = endTurns(s, 4);
     assert.equal(countPool(s) > before, true, '清零后重新数满 3 回合 → 才扩散');
+  });
+
+  test('收割者 AI 认得上自己的 profile（aiProfile 名字必须能查到，不然兵不会动）', () => {
+    const s = flat();
+    const def = s.unitTypes[REAPER];
+    assert.ok(def, '这局有收割者兵种');
+    assert.ok(def.aiProfile, '收割者兵种必须写 aiProfile');
+    assert.ok(unitAiProfileOf(def.aiProfile), `aiProfile='${def.aiProfile}' 在注册表里查不到——收割者会被当成"没有自主行为"`);
+    const r = place2(s, 'A', REAPER, 5, 5);
+    assert.ok(unitAiOf(s, r), '收割者应当拿到单兵 AI 绑定');
+  });
+
+  test('收割者 AI：视野内有敌人就打（够得着）/走向它（够不着）', () => {
+    const s = flat();
+    const r = place2(s, 'A', REAPER, 5, 5);
+    // 视野内（11 格内）放一个敌人，贴脸 → 应当打
+    const m = place2(s, 'B', 'militia', 6, 5);
+    const claim = unitAiClaimsOf({ view: s, unit: r, def: s.unitTypes[REAPER], api: abilityApi, own: [], rejected: new Set(), foes: [m], allies: [] });
+    assert.ok(claim, '收割者对敌人应当表态');
+    assert.equal(claim.actions[0]?.type, 'ATTACK', '视野内够得着的敌人 → 打它');
+    // 把贴脸的敌人挪开（别挡路），放一个远的但仍在视野内（距离 > 射程 4）→ 应当走过去
+    s.units = s.units.filter((u) => u.id !== m.id);
+    const far = place2(s, 'B', 'militia', 11, 5); // 距离 6：> 射程 4、≤ 视野 11
+    const claim2 = unitAiClaimsOf({ view: s, unit: r, def: s.unitTypes[REAPER], api: abilityApi, own: [], rejected: new Set(), foes: [far], allies: [] });
+    assert.equal(claim2.actions[0]?.type, 'MOVE', '视野内够不着的敌人 → 走向它');
+  });
+
+  test('收割者 AI：视野内没有敌人 → 随机游走（不是原地不动）', () => {
+    const s = flat();
+    const r = place2(s, 'A', REAPER, 5, 5);
+    const claim = unitAiClaimsOf({ view: s, unit: r, def: s.unitTypes[REAPER], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [] });
+    assert.ok(claim, '没敌人也要表态');
+    assert.equal(claim.actions[0]?.type, 'MOVE', '视野内无敌人 → 随机走一格');
+    assert.ok(claim.actions[0]?.x !== r.x || claim.actions[0]?.y !== r.y, '不能是原地');
+  });
+
+  test('回合流转：只剩一个席位能行动时，round 不按每手 +1（走完一圈才涨）', () => {
+    // 2026-12-22 回合流转梳理：round 只在「换了人并回到顺序前面」时 +1。
+    // 只剩一个席位能行动（nextSeat 返回自己）时它是"自己接着走下一手"，不算走完一圈——
+    // 否则献祭池的"没杀人计数"（按 round 涨）会按手数提前触发，收容物席单独一人时更明显。
+    let s = flat();
+    // 只放一只兵在 A 席（B 无城无兵 → 被跳过；@无收容物）→ 只有 A 能行动
+    place2(s, 'A', 'militia', 1, 1);
+    s.current = 'A';
+    const r0 = s.round ?? 0;
+    for (let i = 0; i < 5; i += 1) s = applyAction(s, { type: 'END_TURN' }).state;
+    assert.equal(s.current, 'A', '只有 A 能行动 → 轮转回到 A 自己');
+    assert.equal(s.round, r0, '没换人 = 没走完一圈 → round 不涨');
+    assert.equal(s.seatTurn?.A ?? 0, 1 + 5, '但 A 自己的手数（seatTurn）在涨');
+  });
+
+  test('回合流转：有多个能行动的席位时，走完一圈 round 才 +1', () => {
+    let s = withSeats(flat());
+    const r0 = s.round ?? 0;
+    // A → B → A = 走完一圈
+    s = applyAction(s, { type: 'END_TURN' }).state; // A→B
+    assert.equal(s.round, r0, '换到 B（还没回到 A）→ round 不涨');
+    s = applyAction(s, { type: 'END_TURN' }).state; // B→A
+    assert.equal(s.round, r0 + 1, 'B 走完回到 A → 走完一圈 → round +1');
   });
 
   test('地形能力（路 2）：献祭池地形挂的 `terrainHooks` 真的会被地形调用器跑', () => {
