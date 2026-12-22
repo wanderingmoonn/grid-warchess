@@ -10748,7 +10748,8 @@ function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: A
 /** 中毒/燃烧每回合结算一次，然后把剩余回合数 −1 */
 function tickStatuses(s: GameState, p: PlayerId): void {
   for (const u of s.units) {
-    if (u.owner !== p || !u.status) continue;
+    if (u.owner !== p) continue;
+    if (!u.status) continue;
 
     // 1. 按固定顺序遍历身上的状态，查表执行效果
     for (const [key, val] of orderedStatuses(u.status)) {
@@ -10780,6 +10781,34 @@ function tickStatuses(s: GameState, p: PlayerId): void {
          * 这条本来也不是秘密。
          */
         if (logText) pushLog(s, p, logText, true);
+      }
+    }
+
+    // 1.5) 到期前钩子（2026-12-22，天人五衰用）：状态从 1 → 0 被删之前问一次
+    //      `onExpire`——返回 'doom' 的单位判死（hp 置 0，交给最后 sweepDead 走死亡流程）。
+    //      判死规则由状态自己声明，核心不认识任何具体状态。
+    const tickCtx = (unit: Unit, val: number) => ({
+      state: s,
+      unit,
+      val,
+      hurt: (amount: number) => hurtUnit(s, unit, amount, { attrition: true }).amount,
+      hurtPhysical: (amount: number) => hurtPhysical(s, unit, amount),
+      maxHpOf: (x: Unit) => maxHpOf(s, x),
+      utypeOf: (typeId: string) => {
+        const d = utype(s, typeId);
+        return { name: d.name, armor: d.armor, weakOf: () => weakOfDef(d) };
+      },
+    });
+    for (const k of Object.keys(u.status)) {
+      const v = u.status[k];
+      if (typeof v !== 'number' || v > 1) continue;
+      const expDef = STATUS_REGISTRY[k];
+      if (!expDef?.onExpire) continue;
+      if (isImmuneToStatus(s, u, k)) continue;
+      const verdict = expDef.onExpire(tickCtx(u, v));
+      if (verdict === 'doom' && u.hp > 0) {
+        u.hp = 0;
+        pushLog(s, p, `${utype(s, u.type).name} 寿元耗尽`, true);
       }
     }
 

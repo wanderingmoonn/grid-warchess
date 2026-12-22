@@ -8,8 +8,9 @@
  */
 import type { GameState, Unit } from '../../types.ts';
 import { getRank, onRankUp } from '../progression.ts';
-import { ANOMALY_ABILITY_ID, SPIRIT_ASCENSION_RANK } from '../identity.ts';
-import { ANOMALY_MIN_RANK, ANOMALY_NAME } from './anomaly.ts';
+import { MAX_RANK } from '../progression.ts';
+import { SPIRIT_ASCENSION_RANK } from '../identity.ts';
+import { DEFIER_ABILITY_ID, DEFIER_MIN_RANK, DEFIER_NAME, WAN_XIE_ABILITY_ID, WAN_XIE_NAME, onDefierGranted } from './defier.ts';
 
 /**
  * 给单位挂上一个能力。已经有的就不动。
@@ -24,9 +25,11 @@ export function grantAbility(u: Unit, abilityId: string): boolean {
 
 /** 境界达到对应等级时自动获得的能力（导出给规则书用） */
 export const CULTIVATOR_ABILITY_UNLOCKS: Array<{ rank: number; abilityId: string; name: string }> = [
-  // 异象：1 级就挂上——它是**负面**能力，越早越好，正是给对手的劫杀理由
-  { rank: ANOMALY_MIN_RANK, abilityId: ANOMALY_ABILITY_ID, name: ANOMALY_NAME },
+  // 逆天者（原「异象」）：1 级就挂上——它是**负面**能力，越早越好，正是给对手的劫杀理由
+  { rank: DEFIER_MIN_RANK, abilityId: DEFIER_ABILITY_ID, name: DEFIER_NAME },
   { rank: SPIRIT_ASCENSION_RANK, abilityId: 'spirit-ascension', name: '灵体道果' },
+  // 万邪不侵：渡劫期（rank 9）获得——清除并抵抗 tier3 及以下负面
+  { rank: MAX_RANK, abilityId: WAN_XIE_ABILITY_ID, name: WAN_XIE_NAME },
 ];
 
 /**
@@ -45,6 +48,9 @@ function checkAbilityUnlocks(u: Unit, s: GameState): void {
       text: `${s.unitTypes[u.type]?.name ?? u.type} 感悟「${name}」`,
       open: true,
     });
+    /* 2026-12-22：逆天者刚挂上 → 立刻贴「天人五衰」初值（层数 = 当前境界寿元）。
+     * 放在这里而不是 defier 的 onRankUp 里：0→1 那次突破两个监听谁先跑取决于 import 顺序。 */
+    if (abilityId === DEFIER_ABILITY_ID) onDefierGranted(u);
   }
 }
 

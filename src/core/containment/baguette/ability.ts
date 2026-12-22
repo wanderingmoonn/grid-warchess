@@ -14,7 +14,7 @@ import { BAGUETTE_ABILITY, BAGUETTE_DEPTH } from './data.ts';
 
 export const BAGUETTE_ABILITY_DEF: AbilityDef = {
   id: BAGUETTE_ABILITY,
-  name: '法棍 · 攻击不能减小伤害',
+  name: '法棍',
   summary: '近战攻击完全无视所有减伤：凡是会让伤害变小的修正（护甲、减伤、扣减）都不生效。',
   group: 'attack',
   infoDepth: BAGUETTE_DEPTH,

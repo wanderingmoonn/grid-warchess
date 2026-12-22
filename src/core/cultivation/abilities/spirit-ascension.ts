@@ -77,8 +77,14 @@ export const SPIRIT_ASCENSION: AbilityDef = {
       victim.hp = 1 + victim.maxHpBonus;
       victim.moved = true;
       victim.acted = true;
+      /* 2026-12-22 用户：灵体特殊处理——化灵只继承「天人五衰」这一个状态，
+       * 复活（灵体重塑）后也要继承到复活的个体上。先记下层数，清完 status 再放回去。 */
+      const keepHeavenlyDecay = (victim.status?.['heavenly-decay'] ?? 0) as number;
       victim.status = {};
       victim.statusData = {};
+      if (typeof keepHeavenlyDecay === 'number' && keepHeavenlyDecay > 0) {
+        victim.status['heavenly-decay'] = keepHeavenlyDecay;
+      }
       // 2026-12-04：`heroBuff` 已删除；它剩的那个字段也一起作废（转生等于重来）
       victim.freeShotNextAttack = undefined;
       delete victim.countersLeft;

@@ -4,7 +4,7 @@ import type { GameState, Unit } from '../types.ts';
 import { ANOMALY_ABILITY_ID, SPIRIT_ASCENSION_RANK, isSwordCultivatorType, isBloodCultivatorType } from './identity.ts';
 
 // --- 升级事件监听机制 ---
-type RankUpListener = (u: Unit, s: GameState) => void;
+type RankUpListener = (u: Unit, s: GameState, oldRank?: number) => void;
 const rankUpListeners: RankUpListener[] = [];
 
 /** 
@@ -280,7 +280,7 @@ export function setCultivationRank(u: Unit, s: GameState, rank: number): void {
    * 这里会自动跟上。
    */
   if (r > old) {
-    fireRankUp(u, s, r);
+    fireRankUp(u, s, r, old);
   } else if (r < old) {
     cleanupAfterRankDrop(u, r);
   }
@@ -377,7 +377,7 @@ export function addExp(u: Unit, s: GameState, amount: number): void {
      * 那一刻 extraAbilities 还没有它，所以战报不公开——和"异象从下一次
      * 突破才点亮"的口径一致（见 anomaly.ts 文件头）。
      */
-    fireRankUp(u, s, newRank);
+    fireRankUp(u, s, newRank, oldRank);
   }
 }
 
@@ -394,8 +394,8 @@ export function addExp(u: Unit, s: GameState, amount: number): void {
  *
  * 所以凡是要产生突破的地方都必须经过这个函数——别再各自抄一遍。
  */
-function fireRankUp(u: Unit, s: GameState, newRank: number): void {
-  const hasAnomaly = (u.extraAbilities ?? []).includes(ANOMALY_ABILITY_ID);
+function fireRankUp(u: Unit, s: GameState, newRank: number, oldRank?: number): void {
+  const hasAnomaly = (u.extraAbilities ?? []).some((id) => id === ANOMALY_ABILITY_ID || id === 'anomaly');
   s.log.push({
     turn: s.turn,
     player: u.owner,
@@ -403,7 +403,7 @@ function fireRankUp(u: Unit, s: GameState, newRank: number): void {
     ...(hasAnomaly ? { open: true } : {}),
   });
   for (const fn of rankUpListeners) {
-    fn(u, s);
+    fn(u, s, oldRank);
   }
 }
 
@@ -482,5 +482,11 @@ export function getAgingYears(u: Unit): number {
 
 /** 超出 AGING_DEATH_AGE 岁就坐化 */
 export function isDoomed(u: Unit): boolean {
-  return getAgingYears(u) >= AGING_DEATH_AGE;
+  /*
+   * 2026-12-22 用户：寿元改成「天人五衰」倒计时状态，超龄惩罚/坐化倒计时那套旧机制删掉。
+   * `isDoomed` 保留（死亡流程还走它），新口径 = 「天人五衰到 0 判过寿尽」标记
+   * （`wasHeavenlyDecayDue`；标记在 `cultivation/abilities/defier.ts` 里写，
+   * 这里只问字段、不 import 那个模块，避免成环）。
+   */
+  return (u.custom as Record<string, unknown> | undefined)?.['cultivation:heavenlyDoomed'] === true;
 }

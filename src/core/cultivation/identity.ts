@@ -137,14 +137,19 @@ export function isSpirit(u: Unit): boolean {
 export const SPIRIT_ASCENSION_RANK = 4;
 
 /**
- * 「异象」的能力 id。
+ * 「逆天者」的能力 id（2026-12-22 由「异象」改名而来；原异象效果保留）。
  *
- * 放在 identity.ts 而不是 abilities/anomaly.ts，是因为 **progression.ts 要用它**：
+ * 放在 identity.ts 而不是 abilities/defier.ts，是因为 **progression.ts 要用它**：
  * 突破战报公开与否，取决于"身上有没有这个标记"。而 progression 比 abilities
  * 更底层，反过来 import 会成环。这里只放一个字符串 id——progression 只问
- * "有没有"，不知道异象是什么、怎么生效。
+ * "有没有"，不知道逆天者是什么、怎么生效。
+ *
+ * 老存档里还带着旧 id `'anomaly'` 的也按逆天者认（见 `abilities/defier.ts` 的
+ * `hasDefier` 与 progression 的战报公开判定）。
  */
-export const ANOMALY_ABILITY_ID = 'anomaly';
+export const ANOMALY_ABILITY_ID = 'defier-of-heaven';
+/** 旧「异象」能力 id（老存档兼容；不要给新修士挂它） */
+export const LEGACY_ANOMALY_ID = 'anomaly';
 
 /**
  * 魂修：化灵之后**不吃灵体削弱**的那一支。

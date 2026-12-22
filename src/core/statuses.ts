@@ -242,6 +242,18 @@ export interface StatusDef {
    */
   onTurnStart?: (c: StatusTickCtx) => string | null;
 
+  /**
+   * 状态从层数 1 **减到 0（被引擎删掉）之前**的钩子（2026-12-22，天人五衰用）。
+   *
+   * 在 `tickStatuses` 的第 2 步（所有状态 −1）**之前**问：这一条马上要归零。
+   * 返回 `'doom'` = 把这个单位判死（`hp` 置 0，写「已寿尽」由状态自己定），
+   * 由核心把 `c.unit.hp = 0` 并写战报、`sweepDead` 走以前的死亡流程。
+   *
+   * 这样核心**不用认识**「天人五衰」这种具体状态（也不用写扩展的键名）：
+   * 判死规则由状态自己声明（修真包的 `heavenly-decay` 返回 `'doom'`）。
+   */
+  onExpire?: (c: StatusTickCtx) => 'doom' | null;
+
   /** 修正移动力 */
   modifyMove?: (s: GameState, u: Unit, val: number, move: number) => number;
 

@@ -35,7 +35,6 @@ import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 // 修真那一册的正文要从这些地方取数字，一个都不许在文案里手打。
 import {
-  AGING_DEATH_AGE,
   EXP_GROWTH_FLAT,
   LOW_RANK_GROWTH,
   LIFESPAN_BASE,
@@ -3697,7 +3696,7 @@ function cultivationRules(): string {
           ${EXP_GROWTH_BLOOD} 点），战斗历练的<b>转化效率也只有 ${DRILL_CONV_BLOOD} 倍</b>
           （同样攒一份原料，只换出别人一半的修为）——所以它主要的成长来自主动技能「血祭」，
           那条路直接给修为、不走历练仓库，代价是每次都要烧掉
-          ${BLOOD_RITE_LIFESPAN_COST} 年寿元，而且境界越高，同样的伤害折出的修为越少。</li>
+          ${BLOOD_RITE_LIFESPAN_COST} 层「天人五衰」（即 −${BLOOD_RITE_LIFESPAN_COST} 年寿元），而且境界越高，同样的伤害折出的修为越少。</li>
       </ul>
 
       <h3>境界与修为</h3>
@@ -3790,17 +3789,26 @@ function cultivationRules(): string {
       <p class="era-meta">注：「次数」写的是总数，已含基础的 1 次。「真元」「溅射」见下方各自的段落。
         0 级（${REALMS[0]}）没有列出：那一行几乎全是 0，只有「次数」是 1。</p>
 
-      <h3>异象</h3>
-      <p>修士突破时天象外泄，藏不住。带「异象」的修士（<b>${ANOMALY_MIN_RANK} 级</b>起自动获得，也就是获得它的下一次突破起）
+      <h3>逆天者与天人五衰</h3>
+      <p>修士突破时天象外泄，藏不住。带「逆天者」的修士（<b>${ANOMALY_MIN_RANK} 级</b>起自动获得，也就是获得它的下一次突破起）
         每突破一次，<b>下一个敌方回合</b>它的位置会在地图上被点亮一格：</p>
       <ul>
         <li><b>点亮的是哪一格</b>：突破时所在的那一格。突破后原地不动，对面就连人带位置一起看见；
-          挪走了，那一格只剩"刚才有人在这儿"的信息——异象是痕迹，不是雷达。</li>
+          挪走了，那一格只剩"刚才有人在这儿"的信息——逆天者是痕迹，不是雷达。</li>
         <li><b>只亮一个敌方回合</b>：轮到对面时亮起，对面回合结束就熄。</li>
-        <li><b>战报也会公开</b>：带异象的修士突破时，「突破至某期」这条战报对面也看得见；
-          不带异象的修士突破，只有自己知道。</li>
+        <li><b>战报也会公开</b>：带逆天者的修士突破时，「突破至某期」这条战报对面也看得见；
+          不带逆天者的修士突破，只有自己知道。</li>
         <li><b>为什么要有这个</b>：修士越打越强，前期必须给对手一个"来劫杀"的理由。
           你每突破一次，就等于向全场报一次坐标。</li>
+      </ul>
+      <h4>天人五衰</h4>
+      <p>逆天者的修士同时背负「<b>天人五衰</b>」——一个 <b>3 级负面状态</b>，层数就是寿元的倒计时：</p>
+      <ul>
+        <li><b>层数 = 当前境界的寿元长度</b>（凡人 ${LIFESPAN_BASE}、炼气 ${LIFESPAN_BASE + LIFESPAN_PER_RANK}……每级 +${LIFESPAN_PER_RANK}；渡劫期寿元 ∞，不再有天人之衰）。</li>
+        <li><b>每回合 −1</b>，层数到 <b>0 立刻寿尽</b>（走正常死亡流程，各种重生/免死仍可拦）。</li>
+        <li><b>晋级拖延倒计时</b>：每次晋级，层数按「寿元增量」增加（一般 +${LIFESPAN_PER_RANK} 层）。</li>
+        <li><b>燃烧寿元</b>（如血祭）就是直接减层数。</li>
+        <li><b>免疫</b>：3 级负面是一般手段处理不了的；但重生/收容物等超常规手段仍能把它清掉或绕过。</li>
       </ul>
 
       <h3>御空</h3>
@@ -3837,8 +3845,8 @@ function cultivationRules(): string {
           ${MAX_RANK} 级只剩 ${Math.round(bloodRiteExpMul(MAX_RANK) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%。友军那部分伤害只按
           ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为不走历练仓库、直接进修为</b>
           （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
-        <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 年寿元。寿元就是这一支的油表：
-          烧完就坐化，而境界提升会把油表加长——所以它总是在"多烧一点"和"活久一点"之间选。</li>
+        <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 层「天人五衰」。寿元就是这一支的油表：
+          烧完就寿尽，而境界提升会把油表加长——所以它总是在"多烧一点"和"活久一点"之间选。</li>
         <li><b>魔修的历练转化效率只有 ${DRILL_CONV_BLOOD} 倍</b>：他照样打、照样攒历练，
           但换出来的修为只有别人的一半。所以想靠"疯狂刷"把魔修堆到 8 级是走不通的——
           8 级得靠血祭。</li>
@@ -4185,18 +4193,17 @@ function cultivationRules(): string {
       <h3>真元（真实伤害）</h3>
       <p>每次攻击额外附带一段<b>无视护甲</b>的真实伤害，数值见上表的「真元」列。它是修士打重甲单位的唯一手段，境界越高越明显。</p>
 
-      <h3>寿元与衰老</h3>
-      <p>凡人只有 ${LIFESPAN_BASE} 年寿元，境界每高一级多 ${LIFESPAN_PER_RANK} 年；到 ${MAX_RANK} 级（${REALMS[MAX_RANK]}）寿元不再是限制。</p>
-      <div class="callout">
-        <b>注意坐化倒计时：</b>年龄超过寿元后，每多活一年<b>攻击力 −2、护甲 −1、神识 −1</b>。
-        超出寿元 <b>${AGING_DEATH_AGE} 年</b>就会血量归零，此时任何风吹草动或者回合结束就会正式死亡。
-      </div>
+      <h3>寿元</h3>
+      <p>修士的寿元由「<b>天人五衰</b>」状态承载（见上文「逆天者与天人五衰」）：层数 = 剩余回合，每回合 −1，到 0 立刻寿尽。
+        境界每高一级寿元 +${LIFESPAN_PER_RANK} 年；到 ${MAX_RANK} 级（${REALMS[MAX_RANK]}）寿元 ∞，不再是限制，并获得「<b>万邪不侵</b>」
+        （清除并抵抗 3 级及以下负面状态）。</p>
 
       <h3>灵体道果与重生</h3>
-      <p>当修士的境界达到 <b>${SPIRIT_ASCENSION_RANK} 级（${REALMS[SPIRIT_ASCENSION_RANK]}期）</b> 时，他们将初步参悟“灵体道果”。此时若他们在战场上被击杀（非寿元耗尽坐化），强大的元神会强行挣脱肉体的束缚，化作<b>灵体</b>存活下来，等待重塑肉身的机会。</p>
+      <p>当修士的境界达到 <b>${SPIRIT_ASCENSION_RANK} 级（${REALMS[SPIRIT_ASCENSION_RANK]}期）</b> 时，他们将初步参悟“灵体道果”。此时若他们在战场上被击杀（非寿元耗尽），强大的元神会强行挣脱肉体的束缚，化作<b>灵体</b>存活下来，等待重塑肉身的机会。</p>
 
       <div class="callout">
-        <b>注意：</b>若是由于寿元耗尽（坐化）而死亡，修士的元神同样会枯竭，无法化作灵体。
+        <b>注意：</b>若是由于寿元耗尽（天人五衰到 0）而死亡，修士的元神同样会枯竭，无法化作灵体。灵体只继承「天人五衰」这一种状态，
+        灵体重塑肉身时也会把它原样带回来。
       </div>
 
       <h4>灵体形态</h4>
@@ -4228,7 +4235,7 @@ function cultivationRules(): string {
       <p>灵体形态下，单位将获得主动技能<b>「重生」</b>，消耗行动机会重塑肉身：</p>
       <ul>
         <li><b>代价</b>：重塑肉身会透支本源，修为按"降至那一境升回来的门槛 ÷ ${SPIRIT_REBIRTH_EXP_DIV}"重算，且<b>强制跌落 ${SPIRIT_REBIRTH_RANK_DROP} 个境界</b>（若因此跌破 ${SPIRIT_ASCENSION_RANK} 级，将彻底失去「灵体道果」）。</li>
-        <li><b>恢复</b>：变回原本的修士形态，并恢复 <b>${pct(SPIRIT_REBIRTH_HP_RATIO)}%</b> 的最大生命值。寿元不会因降级而减少。</li>
+        <li><b>恢复</b>：变回原本的修士形态，并恢复 <b>${pct(SPIRIT_REBIRTH_HP_RATIO)}%</b> 的最大生命值。「天人五衰」层数原样继承（不因降级减少）。</li>
         <li><b>虚弱</b>：重生当回合肉身虚弱，无法移动和攻击。</li>
       </ul>
 

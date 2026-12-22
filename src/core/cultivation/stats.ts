@@ -1,7 +1,7 @@
 // 境界加成属性修正，返回的是增量
 
 import type { GameState, Unit } from '../types.ts';
-import { getRank, getAgingYears } from './progression.ts';
+import { getRank } from './progression.ts';
 import { isSpirit, isSoulMasterSpirit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType } from './identity.ts';
 
 // ── 境界基础加成：公式的单一真相 ──────────────────────────
@@ -99,9 +99,9 @@ function isWeakenedSpirit(u: Unit): boolean {
   return isSpirit(u) && !isSoulMasterSpirit(u);
 }
 
-/** 攻击力修正：境界，衰老 −2/岁 */
+/** 攻击力修正：境界（2026-12-22 用户：超龄惩罚删掉，不再扣衰老） */
 export function atkModifier(u: Unit): number {
-  return realmAtkFor(u) - getAgingYears(u) * 2;
+  return realmAtkFor(u);
 }
 
 /**
@@ -203,11 +203,11 @@ export function HpModifier(u: Unit): number {
   return Math.max(0, Math.floor(realmsModifier));
 }
 
-/** 护甲修正：境界，衰老 −1/岁 */
+/** 护甲修正：境界（2026-12-22 用户：超龄惩罚删掉，不再扣衰老） */
 export function armorModifier(u: Unit): number {
   const rank = getRank(u);
   const scaled = armorRaw(rank) * (isWeakenedSpirit(u) ? SPIRIT_ARMOR_MUL : 1);
-  return Math.ceil(scaled) - getAgingYears(u);
+  return Math.ceil(scaled);
 }
 
 /** 移动修正 */
@@ -234,9 +234,7 @@ export function RangeModifier(u: Unit): number {
 /** 视野修正 */
 export function VisionModifier(u: Unit): number {
   const rank = getRank(u);
-  const aging = getAgingYears(u);
-  const realmsModifier = rank;
-  return Math.floor(realmsModifier-aging);
+  return Math.floor(rank);
 }
 
 // ── 剑修伤害倍率 ──────────────────────────────────

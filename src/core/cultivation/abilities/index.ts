@@ -9,6 +9,7 @@ import { FIRE_QI, STONE_WARD, SWORD_QI } from './artifact-auras.ts';
 import { CHILL_HIT, SUNDER_HIT } from './artifact-effects.ts';
 
 import { ANOMALY } from './anomaly.ts';
+import { DEFIER, WAN_XIE } from './defier.ts';
 import { BODY_WARD } from './body-ward.ts';
 import { FORMATION_GUARDIAN } from './formation-guardian.ts';
 import { FORMATION_KILL } from './formation-kill.ts';
@@ -17,6 +18,7 @@ import { SPIRIT_ASCENSION } from './spirit-ascension.ts';
 import { SPIRIT_AURA } from './spirit-aura.ts';
 
 export * from './anomaly.ts';
+export * from './defier.ts';
 export * from './artifact-auras.ts';
 export * from './artifact-effects.ts';
 export * from './body-ward.ts';
@@ -32,6 +34,8 @@ export { ARTIFACT_SPIRIT, WARM_NOURISH } from '../artifacts.ts';
 
 export const CULTIVATION_ABILITIES: AbilityDef[] = [
   ANOMALY,
+  DEFIER,
+  WAN_XIE,
   ARTIFACT_SPIRIT,
   BODY_WARD,
   CHILL_HIT,

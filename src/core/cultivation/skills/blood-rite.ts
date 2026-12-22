@@ -28,7 +28,8 @@ import type { GameState, Unit, SkillDef } from '../../types.ts';
 import { registerSkill } from '../../skill-decl.ts';
 import { distToUnit, unitsOnBoard } from '../../query.ts';
 import { boardIdOf } from '../../board.ts';
-import { addExp, ensureLifespan, getRank } from '../progression.ts';
+import { addExp, getRank } from '../progression.ts';
+import { burnHeavenlyDecay } from '../abilities/defier.ts';
 
 // ── 数值 ──────────────────────────────────────────
 /** 基础半径（格）。0 级就是四邻一圈 */
@@ -148,15 +149,9 @@ registerSkill({
       if (v.hp <= 0) doomed.push(v);
     }
 
-    // 4. 寿元代价。老存档先落库（ensureLifespan），再减；
-    //    渡劫期（rank 9）寿元是 Infinity、不落库，那就不用减了。
-    const lifespan = ensureLifespan(self);
-    if (Number.isFinite(lifespan)) {
-      self.custom = {
-        ...(self.custom ?? {}),
-        lifespan: Math.max(0, lifespan - BLOOD_RITE_LIFESPAN_COST),
-      };
-    }
+    // 4. 寿元代价（2026-12-22 用户）：燃烧寿元 = 直接把「天人五衰」层数减 1
+    //    （旧的 custom.lifespan 字段不再使用）。没有天人五衰的（渡劫/无逆天者）就减不了。
+    burnHeavenlyDecay(self, BLOOD_RITE_LIFESPAN_COST);
 
     // 5. 修为：敌方全额、友军打折，再按境界衰减。这条**不走**击杀上限。
     const exp = Math.floor(

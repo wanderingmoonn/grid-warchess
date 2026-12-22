@@ -148,42 +148,25 @@ import {
 export function run() {
   console.log('\n修真扩展');
 
-  test('修士：衰老先减益，超龄 3 年进入回光返照', () => {
+  test('修士：超龄不再有惩罚也不老死（2026-12-22 寿元改天人五衰倒计时，旧衰老机制删除）', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
-    
     qi.custom = { exp: 600 }; 
     assert.equal(cultivationRank(qi), 6, 'exp=600应该是 6 级');
-    
-    // 35 岁：无衰老
     qi.age = 35;
     const baseAtk = effectiveStats(s, qi).atk;
     const baseArmor = effectiveStats(s, qi).armor;
-    
-    // 超 1 岁，攻击 -2，护甲 -1
-    qi.age = 65;
-    assert.equal(effectiveStats(s, qi).atk, baseAtk - 2, '超 1 岁攻击减 2');
-    assert.equal(effectiveStats(s, qi).armor, baseArmor - 1, '超 1 岁护甲减 1');
-    
-    // 超 3 岁，生命归 0 等待清场
-    qi.age = 67;
-    assert.equal(getAgingYears(qi), 3, '这里超龄 3 岁');
-    
-    // 模拟回合开始
-    const r = applyAction({ ...s, current: 'A', units: [qi] }, { type: 'END_TURN' });
-    assert.ok(r.ok);
-    const r2 = applyAction(r.state, { type: 'END_TURN' });
+    // 超龄很多：属性和年轻时一样（不再扣衰老），也不会因为超龄死
+    qi.age = 999;
+    assert.equal(effectiveStats(s, qi).atk, baseAtk, '超龄不减攻击');
+    assert.equal(effectiveStats(s, qi).armor, baseArmor, '超龄不减护甲');
+    const r1 = applyAction({ ...s, current: 'A', units: [qi] }, { type: 'END_TURN' });
+    assert.ok(r1.ok);
+    const r2 = applyAction(r1.state, { type: 'END_TURN' });
     assert.ok(r2.ok);
-    
-    const doomed = r2.state.units.find(u => u.id === qi.id);
-    assert.ok(doomed, '回光返照期间，单位还在场上');
-    assert.equal(doomed.hp, 0, '生命值应归 0');
-    assert.ok(r2.state.log.some(l => l.text.includes('油尽灯枯')), '战报应提示油尽灯枯');
-    
-    // 进行任意一次操作（比如结束回合），触发清场
-    const r3 = applyAction(r2.state, { type: 'END_TURN' });
-    assert.ok(r3.ok);
-    assert.ok(!r3.state.units.some(u => u.id === qi.id), '一旦触发清场，应该被移除');
+    const still = r2.state.units.find(u => u.id === qi.id);
+    assert.ok(still, '超龄不会老死（寿元由天人五衰倒计时管）');
+    assert.ok((still.hp ?? 0) > 0, '还活着');
   });
 
   test('修士：满级（9 级）永远不会老死', () => {
@@ -323,7 +306,7 @@ export function run() {
      */
   });
 
-  test('修士：神识（视野）随境界提升，且受衰老枯竭', () => {
+  test('修士：神识（视野）随境界提升（超龄不再减神识，2026-12-22）', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
 
     for (let y = 3; y <= 7; y++) {
@@ -335,26 +318,20 @@ export function run() {
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
 
     // 0 级：基础视野 3
-    qi.custom = { exp: 0, lifespan: 100 };
+    qi.custom = { exp: 0 };
     assert.equal(effectiveStats(s, qi).vision, 3, 'x=0 视野应为 3');
 
     // 9 级：基础 3 + 境界 9 = 12
     setCultivationExp(qi, expForRank(8)); // 8→9 的门槛，也就是刚好 9 级
     assert.equal(effectiveStats(s, qi).vision, 12, 'x=9 神识全开，视野 12');
 
-    // 衰老测试用 8 级，寿元照旧由 custom 钉死，免得跟着曲线漂。
-    // 这里走 expForRank(7) 而不是写死数字：曲线改过一次（6 级以上加了墙），
-    // 写死的 1389 会悄悄从"8 级"掉成"7 级"，用例却还在过。
+    // 8 级
     setCultivationExp(qi, expForRank(7));
-    qi.custom = { ...(qi.custom ?? {}), lifespan: 45 };
-    assert.equal(effectiveStats(s, qi).vision, 11, 'x=8 且年轻，视野 11（3+8）');
+    assert.equal(effectiveStats(s, qi).vision, 11, 'x=8，视野 11（3+8）');
 
-    qi.age = 47; // 超龄 2 岁
-    assert.equal(effectiveStats(s, qi).vision, 9, 'x=8 衰老 2 岁，视野减 2');
-    assert.ok(
-      effectiveStats(s, qi).visionItems.some(it => it.label === '修真' && it.delta === 6),
-      '面板明细里应显示衰老带来的负修正',
-    );
+    // 超龄也不减神识（衰老惩罚已删）
+    qi.age = 999;
+    assert.equal(effectiveStats(s, qi).vision, 11, '超龄 2 岁不减视野');
   });
 
   test('修仙：纯挂机曲线——炼气士靠打坐能撑到几级', () => {
@@ -792,8 +769,9 @@ export function run() {
 
     addExp(qi, s, 10); // 0 → 1
     assert.equal(cultivationRank(qi), 1);
-    assert.ok((qi.extraAbilities ?? []).includes('anomaly'), '1 级应该自动挂上异象');
-    assert.equal(qi.custom?.anomaly, undefined, '刚获得异象的那次突破不该点亮');
+    assert.ok((qi.extraAbilities ?? []).includes('defier-of-heaven'), '1 级应该自动挂上「逆天者」（原异象）');
+    assert.equal(qi.custom?.anomaly, undefined, '刚获得逆天者的那次突破不该点亮');
+    assert.equal(qi.status?.['heavenly-decay'], 19, '同时贴上「天人五衰」初值（1 级寿元 19）');
 
     addExp(qi, s, 20); // 1 → 2
     assert.equal(cultivationRank(qi), 2);
@@ -2524,14 +2502,14 @@ export function run() {
     assert.equal(allyExp, Math.floor(foeExp * BLOOD_RITE_ALLY_EXP_MUL), '友军伤害只算 25%');
   });
 
-  test('血祭：每次扣 1 年寿元', () => {
+  test('血祭：每次扣 1 层「天人五衰」（燃烧寿元 = 直接减层数，2026-12-22）', () => {
     const { s, mage } = mageScene();
     place2(s, 'A', 'militia', 6, 5); // 只打友军，经验不足以升级
-    const before = getLifespan(mage);
+    mage.status = { ...(mage.status ?? {}), 'heavenly-decay': 10 };
     const r = castRite(s, mage);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === mage.id)!;
-    assert.equal(getLifespan(after), before - BLOOD_RITE_LIFESPAN_COST, '寿元 −1');
+    assert.equal(after.status?.['heavenly-decay'], 10 - BLOOD_RITE_LIFESPAN_COST, '天人五衰 −1 层');
   });
 
   /*

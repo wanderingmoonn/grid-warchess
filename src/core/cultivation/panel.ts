@@ -1,7 +1,7 @@
 // 面板
 
 import type { GameState, PlayerId, Unit } from '../types.ts';
-import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, getLifespan, getAgingYears, AGING_DEATH_AGE, expForRank } from './progression.ts';
+import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, expForRank } from './progression.ts';
 import { isCultivatorUnit, isSpirit } from './identity.ts';
 import { drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
@@ -141,9 +141,6 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
   if (!isCultivatorUnit(state, unit)) return [];
 	const rank = getRank(unit);
 	const exp = getExp(unit);
-	const age = unit.age ?? 0;
-	const lifespan = getLifespan(unit);
-	const aging = getAgingYears(unit);
 
 	// 升级所需总经验：走 progression 里那一份，别在这里再抄一遍公式
 	const nextExp = rank < MAX_RANK ? expForRank(rank) : null;
@@ -154,7 +151,8 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 			? `修为经验：${exp} / ${nextExp}`
 			: `修为经验：${exp}（已臻化境）`,
 	drillLineOf(unit),
-	`寿元：${age} / ${Number.isFinite(lifespan) ? lifespan : '∞'}`,
+	/* 2026-12-22 用户：面板的「寿元」与「油尽灯枯」两行不再印——寿元改成「天人五衰」倒计时状态，
+	 * 状态在属性卡第一行，不会被漏过去。 */
 	];
 
 	/*
@@ -247,14 +245,6 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
       `宗门传承：打坐 ×${legacy}（师父比自己高 ${legacy + 1} 层以上）→ 每轮 +${getExpGrowth(unit) * legacy} 修为`,
     );
   }
-
-	if (aging > 0) {
-	lines.push(
-			`油尽灯枯：攻击 -${aging * 2} · 护甲 -${aging} · 神识 -${aging}`,
-	);
-	const remaining = lifespan + AGING_DEATH_AGE - age;
-	if (remaining > 0) lines.push(`坐化倒计时：${remaining} 年`);
-	}
 
 	return lines;
 }

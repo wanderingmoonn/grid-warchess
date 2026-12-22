@@ -87,7 +87,7 @@ import {
   cultivatorsCovering,
   isArtifact,
 } from './artifacts.ts';
-import { addExp, getExpGrowth, ensureLifespan, isDoomed, getRank } from './progression.ts';
+import { addExp, getExpGrowth, getRank } from './progression.ts';
 import { 
   atkModifier, 
   armorModifier, 
@@ -107,6 +107,7 @@ import { getCultivationPanelLines, cultivationStatCells } from './panel.ts';
 import { SPIRIT_STONE } from './resources.ts';
 import { MINE_MOUNTAIN_STONE_BONUS } from './units.ts';
 import { anomalyCellsFor, clearAnomaliesOfOthers } from './abilities/anomaly.ts';
+import { applyHeavenlyDecay, hasDefier, heavenlyDecayOf } from './abilities/defier.ts';
 import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
@@ -1435,31 +1436,13 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 灵气交换：必须等在 regenMana 之后。它补的是"基础恢复完"剩下的缺口——
       // 放在前面，玩家看到的就是"我缺 30、环境补了 8、然后又 +30"这种算不清的账。
       exchangeMana(state, u);
-      const age = u.age ?? 0;
-      // 首次访问（老存档）时把寿元落库，之后降级不会让寿命跟着回退
-      const lifespan = ensureLifespan(u);
-
-      if (isDoomed(u)) {
-        if (u.hp > 0) {
-        u.hp = 0;
-        state.log.push({
-            turn: state.turn,
-            player,
-            text: `${state.unitTypes[u.type].name}寿元耗尽，油尽灯枯，只待最后一丝生机散去。`,
-        });
-        }
-        // 把清场交给核心的 sweepDead。
-        // 玩家可以在清场前打出最后一击或者寻找保命手段。
-        continue;
-      }
-
-      // 刚跨过寿元：写一次警告
-      if (age === lifespan + 1) {
-        state.log.push({
-        turn: state.turn,
-        player,
-        text: `${state.unitTypes[u.type].name}寿元将尽，身体每况愈下。`,
-        });
+      /*
+       * 2026-12-22 用户：寿元改成「天人五衰」倒计时（旧寿元字段/超龄惩罚/坐化倒计时都删掉）。
+       * 回合开始先补齐：逆天者身上没有天人五衰（新兵 / 老存档 / 被清掉）→ 贴初值
+       * （层数 = 当前境界基础寿元）；层数到 0 的寿尽判定在核心 `tickStatuses` 里做。
+       */
+      if (hasDefier(u) && heavenlyDecayOf(u) <= 0 && !u.custom?.['cultivation:heavenlyDoomed']) {
+        applyHeavenlyDecay(u);
       }
 
       // 打坐：老死前照常修炼

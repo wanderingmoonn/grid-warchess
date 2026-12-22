@@ -42,7 +42,7 @@ import { earthW, earthH } from '../../query.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { getRank, onRankUp } from '../progression.ts';
-import { isCultivatorUnit, ANOMALY_ABILITY_ID } from '../identity.ts';
+import { isCultivatorUnit, LEGACY_ANOMALY_ID } from '../identity.ts';
 
 /** 从几级开始挂异象（含本级：1 级就挂上，但 0→1 那次不点亮，见文件头） */
 export const ANOMALY_MIN_RANK = 1;
@@ -107,7 +107,7 @@ export function clearAnomaliesOfOthers(s: GameState, endedPlayer: PlayerId): voi
 }
 
 export const ANOMALY: AbilityDef = {
-  id: ANOMALY_ABILITY_ID,
+  id: LEGACY_ANOMALY_ID,
   name: ANOMALY_NAME,
   summary:
     `突破境界时天象外泄：下一个敌方回合，突破时所在格会被点亮，` +
@@ -116,6 +116,10 @@ export const ANOMALY: AbilityDef = {
   // 不带钩子是有意的：ability 的 onTurnStart 只在**自己回合**触发，
   // 而异象要作用在敌方回合。真正的时机在 hooks.ts 的 extraVision / onTurnEnd。
 };
+
+/* 2026-12-22：能力已改名「逆天者」（defier.ts），能力定义改用 DEFIER/WAN_XIE；
+ * 这里保留旧的隐藏能力定义（id 仍是 'anomaly'）只为老存档里还带着它的人——
+ * 效果（点亮格）一样。新修士不会再拿到它（unlock 表已换成 DEFIER）。 */
 
 /**
  * 突破时记一笔。
