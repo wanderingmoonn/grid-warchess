@@ -33,7 +33,7 @@
  * 换句话说：**翻倍发生在"这条对策没顶住"的时候**——被挡下就不翻倍。
  */
 import type { AbilityDef } from '../../abilities.ts';
-import type { StatusApplyGateCtx, DisplaceGateCtx } from '../../ability-hooks.ts';
+import type { StatusApplyGateCtx, DisplaceGateCtx, MindGateCtx } from '../../ability-hooks.ts';
 import type { Unit } from '../../types.ts';
 import { isDebuffStatus } from '../../statuses.ts';
 import { lookupAbility } from '../common/ability-lookup-hook.ts';
@@ -42,6 +42,8 @@ import { infoDepthOf } from '../common/info-depth.ts';
 /** 对策能力 id */
 export const LIZARD_COUNTER_DEBUFF = 'lizard-counter-debuff';
 export const LIZARD_COUNTER_DISPLACE = 'lizard-counter-displace';
+/** 「心灵坚壁」（2026-12-22）：抵抗心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营） */
+export const LIZARD_COUNTER_MIND = 'lizard-counter-mind';
 
 /** custom 键：`{ [对策 id]: 深度 }` */
 export const COUNTER_KEY = 'lizard:counter';
@@ -131,6 +133,22 @@ export const LIZARD_COUNTER_ABILITIES: AbilityDef[] = [
         const attackDepth = c.sourceAbility !== undefined ? infoDepthOf(lookupAbility(c.sourceAbility)) : 0;
         if (attackDepth > d) return false;   // 施加方更深 → 放行（对策没挡住）
         if (attackDepth < d) return true;    // 对策更深 → 挡下
+        return undefined;                    // 平手：不表态
+      },
+    },
+  },
+  {
+    id: LIZARD_COUNTER_MIND,
+    name: '心灵坚壁',
+    summary: '被心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营…）时自身长出的抗性：深度 1 起步，每次没挡住都会翻倍，封顶 10000。',
+    group: 'defense',
+    hooks: {
+      diffMind: (c: MindGateCtx) => {
+        const d = counterDepthOf(c.target, LIZARD_COUNTER_MIND);
+        if (d <= 0) return undefined;
+        const attackDepth = c.sourceAbility !== undefined ? infoDepthOf(lookupAbility(c.sourceAbility)) : 0;
+        if (attackDepth > d) return false;   // 源头更深 → 放行（坚壁没挡住）
+        if (attackDepth < d) return true;    // 坚壁更深 → 挡下
         return undefined;                    // 平手：不表态
       },
     },

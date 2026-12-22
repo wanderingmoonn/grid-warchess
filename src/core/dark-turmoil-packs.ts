@@ -2887,6 +2887,7 @@ function pullOne(state: GameState, u: Unit, _unused?: number): boolean {
     path,
     sourceAbility: 'soul-hook',
     source: hooker,
+    mind: true,
     canStand: (x, y) => deps.canStand(state, u, x, y),
     api: deps.api,
     onMoved: () => deps.refrLayer(state),

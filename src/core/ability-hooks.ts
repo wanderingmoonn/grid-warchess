@@ -250,7 +250,7 @@ export interface AbilityApi {
    * 别直接改 `unit.owner`：那样会漏掉"本回合不能再动""击杀额度清零""双方战报"，
    * 而且漏了也不报错。理由见 rules 里 `convertUnit` 的注释。
    */
-  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
+  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string; mind?: boolean }): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
   computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
@@ -960,6 +960,36 @@ export interface KillGateCtx {
 export type DiffKillFn = (c: KillGateCtx) => boolean | null | undefined;
 
 /**
+ * 「心智扭曲」的裁决上下文（2026-12-22 用户定）。
+ *
+ * 一次「心智扭曲」= 一个单位的动作被**不是它自己**的源头操控了：
+ * 「受影响的单位」是 `target`，「源头」是 `source` / `sourceAbility`。
+ * 和 `StatusApplyGateCtx` 同形：`true` = 否决（这次心智效果不生效）、
+ * `false` = 放行、`undefined` = 不表态。
+ */
+export interface MindGateCtx {
+  state: GameState;
+  /** 被操控的单位 */
+  target: Unit;
+  /** 源头单位（恐惧光环是海鳗；勾魂是勾魂使） */
+  source?: Unit;
+  /** 源头的能力 id（深度比较用） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「心智扭曲前」的裁决钩子（挂在能力上，`AbilityHooks.diffMind`）。
+ * 核心只问目标身上挂了这个钩子的能力（「心灵坚壁」）；深度比较在能力自己钩子里算。
+ */
+export type DiffMindFn = (c: MindGateCtx) => boolean | null | undefined;
+
+/**
+ * 「心智扭曲真的生效了」之后的通知（2026-12-22，给孽蜥「心灵坚壁」翻倍用）。
+ * 和 `onStatusApplied` / `onDisplaced` 同形：只有真的被心智效果影响到了才会调。
+ */
+export type MindAppliedFn = (c: MindGateCtx) => void;
+
+/**
  * 光环：只写数据，不写代码。
  *
  * 光环的效果就是"贴着我的友军/敌军加减几点"，没有第二种形态，
@@ -1223,6 +1253,10 @@ export interface AbilityHooks {
   diffDisplace?: DiffDisplaceFn;
   /** 「死亡前」的裁决（信息深度，2026-12-22，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */
   diffKill?: DiffKillFn;
+  /** 「心智扭曲前」的裁决（2026-12-22，心灵坚壁用）：见 `DiffMindFn` / `MindGateCtx` */
+  diffMind?: DiffMindFn;
+  /** 「心智扭曲真的生效了」（2026-12-22，心灵坚壁翻倍用）：见 `MindAppliedFn` */
+  onMindApplied?: MindAppliedFn;
   /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
   onStatusApplied?: StatusAppliedFn;
   /** 「强制位移之后」（2026-12-19，给对策翻倍用）：见 `DisplacedFn` */

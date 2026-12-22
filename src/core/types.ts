@@ -3377,6 +3377,24 @@ export interface GameState {
    */
   aiAutoTurns?: Partial<Record<PlayerId, number>>;
   /**
+   * **动作上下文**（2026-12-22 用户定：「动作 = 一次 applyAction / 撤回栈一段」）：
+   * 这一次动作的「发出者」与「源头」。
+   *
+   *   · `actorUnitId`  —— 发出者：这次动作是**哪个单位**发出的（谁自己的回合/谁的动作）；
+   *   · `originUnitId` —— 源头：这次改动真正是**哪个单位**弄的（恐惧光环的源头是海鳗）。
+   *
+   * **比较两者就知道是不是「心智扭曲」**：`originUnitId` 有值且 ≠ `actorUnitId` →
+   * 单位自己的动作被别人的东西操控了（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营）。
+   * 恐怖老人捕猎是「恐怖老人自己」发出的（actor = origin = 恐怖老人）→ 不是心智扭曲。
+   * `applyAction` 进来时清空（缺省 = 发出者与源头都是「这步的单位自己」）。
+   */
+  actCtx?: {
+    actorUnitId?: string;
+    originUnitId?: string;
+    /** 源头的能力 id（深度比较用，比如恐惧光环 `eel-fear-aura`） */
+    originAbility?: string;
+  };
+  /**
    * 指挥官模式的生产序列：每方一份，队首是"这一回合要造的兵种 id"。
    *
    * 为什么放进 GameState 而不是留在界面里：它直接决定规则层的产兵结果，

@@ -116,6 +116,7 @@ import {
 import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { injectKillGate } from './containment/common/kill-hook.ts';
+import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindApplied } from './containment/common/mind-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
@@ -644,7 +645,7 @@ export const abilityApi: AbilityApi = {
     hurtUnit(s, target, amount, opts);
   },
   hurtPhysical: (s, target, amount, opts) => hurtPhysical(s, target, amount, opts),
-  convert: (s, unit, owner, logText) => convertUnit(s, unit, owner, logText),
+  convert: (s, unit, owner, logText, mind) => convertUnit(s, unit, owner, logText, mind),
   maxHpOf: (s, u) => maxHpOf(s, u),
   computeDamage: (s, attacker, defender, isCounter) => computeDamage(s, attacker, defender, isCounter),
   effectiveStats: (s, u) => effectiveStats(s, u),
@@ -2634,6 +2635,61 @@ function displaceGateInner(
 injectDisplaceGate((c) => displaceGateInner(c.state, c.target, c.source, c.sourceAbility, c.to));
 injectDisplacedNotifier((c) => fireDisplaced(c.state, c.target, c.source, c.sourceAbility, c.to));
 injectKillGate((c) => killGateInner(c.state, c.victim, c.killer, c.killerAbility));
+injectMindGate((c) => mindGateInner(c.state, c.target, c.source, c.sourceAbility));
+injectMindAppliedNotifier((c) => fireMindApplied(c.state, c.target, c.source, c.sourceAbility));
+
+/** 心智扭曲真的生效了：通知目标身上挂着 `onMindApplied` 的能力（心灵坚壁翻倍） */
+function fireMindApplied(
+  s: GameState,
+  target: Unit,
+  source?: Unit,
+  sourceAbility?: string,
+): void {
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.onMindApplied;
+    if (hook) hook({ state: s, target, source, sourceAbility });
+  }
+}
+
+/**
+ * 「心智扭曲前」的裁决（2026-12-22，心灵坚壁用）。
+ *
+ * 和 `displaceGateInner` 同形：核心只问目标身上挂着 `diffMind` 钩子的能力。
+ * 深度比较在能力自己的钩子里算（`containment/common/info-depth.ts` 的 `mindGate`）。
+ * 返回 `true` = 否决（这次心智效果不生效）、`false` = 放行、`undefined` = 不表态。
+ */
+function mindGateInner(
+  s: GameState,
+  target: Unit,
+  source?: Unit,
+  sourceAbility?: string,
+): boolean | undefined {
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffMind;
+    if (!hook) continue;
+    const verdict = hook({ state: s, target, source, sourceAbility });
+    if (verdict === true) return true;
+    if (verdict === false) return false;
+  }
+  return undefined;
+}
+
+/**
+ * 这次动作是不是「心智扭曲」：动作上下文里「源头单位」不是「发出者单位」自己。
+ * 见 `GameState.actCtx`（2026-12-22 用户定）。没设过 actCtx → false（正常动作）。
+ */
+export function isMindTwisted(s: GameState, unit: Unit): boolean {
+  const ctx = s.actCtx;
+  if (!ctx || !ctx.originUnitId) return false;
+  if (ctx.originUnitId === unit.id) return false;
+  return true;
+}
 // 逐格走（恐惧光环 / 勾魂使）：拿引擎的寻路、站位判定、动态层刷新
 injectForcedWalkDeps({
   movePath: (s, u, x, y) => movePathOf(s, u, x, y),
@@ -5322,8 +5378,15 @@ export function convertUnit(
   unit: Unit,
   newOwner: PlayerId,
   logText?: string,
+  /** 源头：哪条能力 / 哪个单位在改（「记忆修改光环」等心智类传进来，过「心灵坚壁」裁决） */
+  mind?: { source?: Unit; sourceAbility?: string; mind?: boolean },
 ): void {
   if (unit.owner === newOwner) return;
+  // 2026-12-22「心智扭曲」：改阵营是心智类效果（记忆修改光环）→ 先问目标的「心灵坚壁」
+  if (mind?.mind === true && askMindGate({ state: s, target: unit, source: mind.source, sourceAbility: mind.sourceAbility }) === true) return;
+  if (mind?.mind === true && mind.source && mind.source.id !== unit.id) {
+    s.actCtx = { ...(s.actCtx ?? {}), actorUnitId: unit.id, originUnitId: mind.source.id, originAbility: mind.sourceAbility };
+  }
   const from = unit.owner;
   unit.owner = newOwner;
   unit.moved = true;
@@ -5340,6 +5403,8 @@ export function convertUnit(
     logText ?? `${utype(s, unit.type).name} 转投 ${newOwner} 旗下（原属 ${from}）`,
     true,
   );
+  // 2026-12-22：心智扭曲真的生效了 → 通知目标（心灵坚壁翻倍）
+  if (mind?.mind === true) notifyMindApplied({ state: s, target: unit, source: mind.source, sourceAbility: mind.sourceAbility });
 }
 
 /**
@@ -7397,6 +7462,9 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
   if (by !== s.current) return { ok: false, reason: '还没轮到你行动' };
 
   const next = migrateRuins(migrateBridges(cloneActionState(s)));
+  // 2026-12-22：每次 applyAction = 一个「动作」，动作上下文默认清空（发出者与源头都是这步的单位自己；
+  // 只有当某个入口显式设了 actCtx 才算「源头不是它自己」= 心智扭曲）。见 `GameState.actCtx`。
+  delete next.actCtx;
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 

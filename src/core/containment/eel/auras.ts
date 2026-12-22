@@ -27,7 +27,7 @@ import { boardOf, boardStateOf } from '../../board.ts';
 import { reachableTilesOf, distBetweenUnits } from '../../query.ts';
 import { seatsOf } from '../../types.ts';
 import { nextRandom } from '../../rng.ts';
-import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA } from './data.ts';
+import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_MEMORY_AURA } from './data.ts';
 import { isContainmentSeat } from '../../ai-meta.ts';
 import { forcedWalk } from '../../forced-move.ts';
 import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
@@ -111,7 +111,7 @@ function freshSeatId(s: GameState): string | null {
  * 「现存其它非收容物阵营之一」或「新建阵营」。
  * 返回被改的单位数。
  */
-export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: GameState, u: Unit, owner: PlayerId, text?: string) => void; addSeat: (s: GameState, init: import('../../types.ts').SeatInit) => { seat: PlayerId } }): number {
+export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: GameState, u: Unit, owner: PlayerId, text?: string, mind?: { source?: Unit; sourceAbility?: string; mind?: boolean }) => void; addSeat: (s: GameState, init: import('../../types.ts').SeatInit) => { seat: PlayerId } }): number {
   let changed = 0;
   const targets = inAura(s, eel, EEL_AURA_RADIUS).filter((u) => {
     const def = s.unitTypes[u.type];
@@ -144,8 +144,16 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
     const origin = (u.custom?.[EEL_ORIGIN_KEY] as PlayerId | undefined) ?? u.owner;
     const oldOwner = u.owner;
     if (nextOwner !== oldOwner) {
-      api.convert(s, u, nextOwner, `记忆修改：${s.unitTypes[u.type]?.name ?? u.type} 原本来自 ${oldOwner}，如今认 ${nextOwner} 为同阵营`);
-      changed += 1;
+      // 2026-12-22「心智扭曲」：记忆修改是心智类 → 传源头（海鳗 + 记忆修改光环能力），过「心灵坚壁」裁决
+      const before = s.actCtx;
+      api.convert(s, u, nextOwner, `记忆修改：${s.unitTypes[u.type]?.name ?? u.type} 原本来自 ${oldOwner}，如今认 ${nextOwner} 为同阵营`, {
+        source: eel,
+        sourceAbility: EEL_MEMORY_AURA,
+        mind: true,
+      });
+      // 被心灵坚壁否决 → convert 没改，且没写 actCtx；changed 也不加
+      if (u.owner !== oldOwner) changed += 1;
+      else s.actCtx = before;
     }
     // 永久标记：原本来自哪个阵营（第一次被改时记；之后再被改不覆盖）
     u.custom = { ...(u.custom ?? {}), [EEL_ORIGIN_KEY]: origin };
@@ -208,6 +216,7 @@ export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolea
     path,
     sourceAbility: EEL_FEAR_AURA,
     source: eel,
+    mind: true,
     canStand: (x, y) => deps.canStand(s, victim, x, y),
     api: deps.api,
     onMoved: () => deps.refrLayer(s),

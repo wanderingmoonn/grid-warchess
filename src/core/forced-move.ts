@@ -22,6 +22,7 @@
  */
 import { boardIdOf } from './board.ts';
 import { askDisplaceGate, notifyDisplaced } from './containment/common/displace-hook.ts';
+import { askMindGate, notifyMindApplied } from './containment/common/mind-hook.ts';
 import { activeExpansions } from './expansions.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { GameState, Unit } from './types.ts';
@@ -46,6 +47,12 @@ export interface ForcedWalkCtx {
   api?: AbilityApi;
   /** 走完一格之后的通知（rules 注入：动态层刷新等） */
   onMoved?: () => void;
+  /**
+   * 这是不是「心智扭曲」的一次移动（2026-12-22 用户定）：
+   * 恐惧光环 / 勾魂 是（源头不是单位自己）；其它（比如物理推走）不是。
+   * 为 true 时：开头过 `askMindGate`（心灵坚壁），并在动作上下文里记下源头。
+   */
+  mind?: boolean;
 }
 
 /**
@@ -57,6 +64,12 @@ export interface ForcedWalkCtx {
 export function forcedWalk(ctx: ForcedWalkCtx): number {
   const { state: s, unit, path, sourceAbility, source } = ctx;
   if (path.length <= 1) return 0;
+  // 心智扭曲（2026-12-22）：先问目标的「心灵坚壁」（diffMind）；被否决就不走
+  if (ctx.mind === true && askMindGate({ state: s, target: unit, source, sourceAbility }) === true) return 0;
+  // 动作上下文：源头不是单位自己 → 记下（供 isMindTwisted 与后续钩子查看）
+  if (ctx.mind === true && source && source.id !== unit.id) {
+    s.actCtx = { ...(s.actCtx ?? {}), actorUnitId: unit.id, originUnitId: source.id, originAbility: sourceAbility };
+  }
   let walked = 0;
   let last = path[0]!;
   for (let i = 0; i + 1 < path.length; i += 1) {
@@ -92,6 +105,8 @@ export function forcedWalk(ctx: ForcedWalkCtx): number {
       sourceAbility,
       to: { board: boardIdOf(unit), x: last.x, y: last.y },
     });
+    // 2026-12-22：心智扭曲真的生效了（没被心灵坚壁挡下）→ 通知目标（心灵坚壁翻倍）
+    if (ctx.mind === true) notifyMindApplied({ state: s, target: unit, source, sourceAbility });
   }
   return walked;
 }

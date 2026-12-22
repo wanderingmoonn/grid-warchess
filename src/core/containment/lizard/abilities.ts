@@ -9,6 +9,7 @@ import { adaptOf, ADAPT_KEY, onOwnAttackNoKill } from './adapt.ts';
 import {
   LIZARD_COUNTER_DEBUFF,
   LIZARD_COUNTER_DISPLACE,
+  LIZARD_COUNTER_MIND,
   grantCounter,
   bumpCounter,
   counterDepthOf,
@@ -73,8 +74,14 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
         if (counterDepthOf(c.target, LIZARD_COUNTER_DISPLACE) > 0) bumpCounter(c.target, LIZARD_COUNTER_DISPLACE);
         else grantCounter(c.target, LIZARD_COUNTER_DISPLACE);
       },
+      /* 心智扭曲真的生效了（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营）→ 没长出来就长出「心灵坚壁」，长出来了就翻倍 */
+      onMindApplied: (c) => {
+        if (c.target.type !== LIZARD) return;
+        if (counterDepthOf(c.target, LIZARD_COUNTER_MIND) > 0) bumpCounter(c.target, LIZARD_COUNTER_MIND);
+        else grantCounter(c.target, LIZARD_COUNTER_MIND);
+      },
     },
   },
 ];
-export { LIZARD_COUNTER_ABILITIES, LIZARD_COUNTER_DEBUFF, LIZARD_COUNTER_DISPLACE } from './counter.ts';
+export { LIZARD_COUNTER_ABILITIES, LIZARD_COUNTER_DEBUFF, LIZARD_COUNTER_DISPLACE, LIZARD_COUNTER_MIND } from './counter.ts';
 

@@ -14,6 +14,7 @@ import { counterDepthOf, setCounterDepth, bumpCounter } from '../../../src/core/
 import { tryHunt, setHuntCooldown } from '../../../src/core/containment/elder/hunt.ts';
 import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
+import { settleEelFearOnTurnStart, settleMemoryAura } from '../../../src/core/containment/eel/index.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
@@ -482,6 +483,43 @@ export function run() {
     assert.ok(depth >= 128, '一直没挡住就一直翻倍');
     assert.ok(caughtCount < 12, '深度超过施加方(100)后就再没被拖走');
     assert.equal(l.board, 'earth', '最后留在原地（捕猎被挡住）');
+  });
+
+  test('对策·心灵坚壁（2026-12-22）：被恐惧光环吓跑第一次长出深度 1；之后深度够就挡住；记忆修改光环改阵营也能挡', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', 'giant-eel', 8, 8);
+    if (!s.players['@giant-eel']) {
+      adoptContainmentSeat(s, eel);
+    }
+    eel.owner = '@giant-eel';
+    eel.custom = { ...(eel.custom ?? {}), 'containment:seat': '@giant-eel' };
+    const l = place2(s, 'A', 'immortal-lizard', 8, 10);
+    refreshMemory(s);
+    s.current = 'A';
+    // 第一次被吓跑：还没长心灵坚壁 → 被挪走，长出深度 1
+    const before = { x: l.x, y: l.y };
+    settleEelFearOnTurnStart(s, 'A');
+    assert.ok(l.x !== before.x || l.y !== before.y, '第一次没挡住：被吓跑了');
+    assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 1, '长出「心灵坚壁」深度 1');
+    assert.ok((l.extraAbilities ?? []).includes('lizard-counter-mind'), '心灵坚壁挂进 extraAbilities');
+    // 第二次：心灵坚壁深度 1 vs 恐惧光环深度 0 → 挡住，停在原地
+    const p2 = { x: l.x, y: l.y };
+    settleEelFearOnTurnStart(s, 'A');
+    assert.equal(l.x, p2.x, '被心灵坚壁挡下：x 不动');
+    assert.equal(l.y, p2.y, '被心灵坚壁挡下：y 不动');
+    // 记忆修改光环：给深度 10 的心灵坚壁 → 改不动
+    const s2 = flat();
+    const eel2 = place2(s2, '@giant-eel', 'giant-eel', 8, 8);
+    if (!s2.players['@giant-eel']) adoptContainmentSeat(s2, eel2);
+    eel2.owner = '@giant-eel';
+    const liz2 = place2(s2, 'A', 'immortal-lizard', 8, 10);
+    liz2.extraAbilities = ['lizard-counter-mind'];
+    liz2.custom = { ...(liz2.custom ?? {}), 'lizard:counter': { 'lizard-counter-mind': 10 } };
+    const mil = place2(s2, 'B', 'militia', 8, 9);
+    refreshMemory(s2);
+    const ownerBefore = liz2.owner;
+    settleMemoryAura(s2, eel2, { convert: abilityApi.convert, addSeat: abilityApi.addSeat });
+    assert.equal(liz2.owner, ownerBefore, '记忆修改光环被心灵坚壁挡下：阵营不变');
   });
 
   test('不灭孽蜥能砸任何城（它在 @immortal-lizard 席，谁的城都是敌人）；普通兵仍不能砸自己阵营的城', () => {
