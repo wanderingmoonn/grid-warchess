@@ -6,6 +6,10 @@
  */
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
+import { hasGroundProjection } from './combat-reaction.ts';
+import { walkingLegs } from './march.ts';
+import { breathe, flutter, settle } from './idle.ts';
+import { trainGun, steamCloud, wheelMark } from './combat-steam.ts';
 
 export interface SteamModMat {
   edge: string;
@@ -101,13 +105,14 @@ export function sseg(
 }
 
 export function sshadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, alpha = 0.36): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = `rgba(24, 24, 24, ${alpha})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.1, 0, Math.PI * 2);
   ctx.fill();
 }
 
-export function drawSteelWheel(ctx: CanvasRenderingContext2D, m: SteamModMat, cx: number, cy: number, r: number): void {
+export function drawSteelWheel(ctx: CanvasRenderingContext2D, m: SteamModMat, cx: number, cy: number, r: number, travel = 0): void {
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(35, 38, 42, 0.32)';
@@ -119,7 +124,7 @@ export function drawSteelWheel(ctx: CanvasRenderingContext2D, m: SteamModMat, cx
   ctx.lineWidth = 0.65;
   ctx.stroke();
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 4;
+    const a = (i * Math.PI) / 4 + travel / r;
     sseg(ctx, cx - Math.cos(a) * (r - 0.7), cy - Math.sin(a) * (r - 0.7), cx + Math.cos(a) * (r - 0.7), cy + Math.sin(a) * (r - 0.7), m.steelShade, 0.75);
   }
   ctx.beginPath();
@@ -128,13 +133,19 @@ export function drawSteelWheel(ctx: CanvasRenderingContext2D, m: SteamModMat, cx
   ctx.fill();
 }
 
-function drawTrenchGunner(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: SteamModMat, x: number, y: number, crouch = false): void {
+function drawTrenchGunner(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: SteamModMat, x: number, y: number, opts: AngledUnitPaintOpts, crouch = false): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(0.84, 0.84);
-  const dy = crouch ? 2.6 : 0;
-  spoly(ctx, [[-2.0, -7.6 + dy], [-0.4, -7.6 + dy], [-1.4, -0.2], [-3.0, -0.2]], m.khakiShade, m.edge, 0.44);
-  spoly(ctx, [[0.4, -7.6 + dy], [2.0, -7.6 + dy], [2.8, -0.2], [1.2, -0.2]], m.khakiMid, m.edge, 0.44);
+  const dy = crouch ? 2.6 * (1 - (opts.march?.back.weight ?? 0)) : 0;
+  if (opts.march?.back.weight) walkingLegs(ctx, opts.march.back, m.edge, m.khakiMid, m.khakiShade, m.ironDark);
+  else {
+    spoly(ctx, [[-2.0, -7.6 + dy], [-0.4, -7.6 + dy], [-1.4, -0.2], [-3.0, -0.2]], m.khakiShade, m.edge, 0.44);
+    spoly(ctx, [[0.4, -7.6 + dy], [2.0, -7.6 + dy], [2.8, -0.2], [1.2, -0.2]], m.khakiMid, m.edge, 0.44);
+  }
+  breathe(ctx, opts.idle, true);
+  const brace = opts.pose?.joints?.front;
+  if (brace) settle(ctx, 0, -7, 0.25 * brace.load - 0.21 * brace.kick);
   spoly(ctx, [[-2.8, -14.8 + dy], [2.6, -14.6 + dy], [2.4, -7.4 + dy], [-2.6, -7.6 + dy]], m.khakiMid, m.edge, 0.48);
   spoly(ctx, [[-2.6, -14.6 + dy], [2.6, -14.4 + dy], [2.6, -12.6 + dy], [-2.6, -12.8 + dy]], pal.mid);
   spoly(ctx, [[-1.3, -17.4 + dy], [1.3, -17.4 + dy], [1.3, -14.8 + dy], [-1.3, -14.8 + dy]], m.skinLit, m.edge, 0.42);
@@ -163,6 +174,7 @@ export function paintSteamMarkI(ctx: CanvasRenderingContext2D, pal: TeamClothPal
   spoly(ctx, [[-5.6, -14.4], [7.8, -15.6], [10.6, -12.2], [-3.2, -11.4]], m.steelMid, m.edge, 0.6);
   spoly(ctx, [[-3.4, -17.6], [4.2, -18.0], [4.8, -14.4], [-3.8, -14.0]], m.steelLit, m.edge, 0.56);
   sseg(ctx, -6.2, -14.4, -10.8, -18.0, m.ironDark, 1.5);
+  if (opts.idle || opts.march) steamCloud(ctx, opts, -10.8, -18, -1);
   // 车头高辨识度红/蓝白相间阵营识别条
   spoly(ctx, [[7.6, -15.4], [12.6, -12.6], [10.8, -10.8], [5.8, -13.6]], pal.lit, m.edge, 0.44);
 
@@ -176,19 +188,22 @@ export function paintSteamMarkI(ctx: CanvasRenderingContext2D, pal: TeamClothPal
   ], m.steelShade, m.steelLit, 0.52);
   // 履带节齿刻度（沿菱形外沿）
   for (let i = 0; i < 7; i++) {
-    const tx = -9.6 + i * 3.0;
+    const tx = -9.6 + i * 3.0 - ((opts.march?.travel ?? 0) % 3);
     sseg(ctx, tx, 0.6, tx + 1.2, 0.6, m.steelMid, 0.9);
   }
   for (let i = 0; i < 4; i++) {
-    const tx = -5.4 + i * 3.4;
+    const tx = -5.4 + i * 3.4 + ((opts.march?.travel ?? 0) % 3.4);
     sseg(ctx, tx, -13.2 - i * 0.3, tx + 1.4, -13.4 - i * 0.3, m.steelMid, 0.9);
   }
 
-  // 标志性侧翼凸耳炮座（Sponson）+ 伸出的 6 磅炮管 + 阵营护盾徽！
-  spoly(ctx, [[-1.6, -10.4], [5.2, -10.4], [6.4, -4.4], [-2.2, -4.4]], m.steelLit, m.edge, 0.6);
-  spoly(ctx, [[-0.8, -9.6], [4.4, -9.6], [5.0, -5.4], [-1.2, -5.4]], pal.mid);
-  sseg(ctx, 4.6, -7.6, 14.8, -8.8, m.edge, 2.3);
-  sseg(ctx, 4.6, -7.6, 14.8, -8.8, m.ironMid, 1.25);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 标志性侧翼凸耳炮座（Sponson）+ 伸出的 6 磅炮管 + 阵营护盾徽！
+    spoly(ctx, [[-1.6, -10.4], [5.2, -10.4], [6.4, -4.4], [-2.2, -4.4]], m.steelLit, m.edge, 0.6);
+    spoly(ctx, [[-0.8, -9.6], [4.4, -9.6], [5.0, -5.4], [-1.2, -5.4]], pal.mid);
+    sseg(ctx, 4.6, -7.6, 14.8, -8.8, m.edge, 2.3);
+    sseg(ctx, 4.6, -7.6, 14.8, -8.8, m.ironMid, 1.25);
+  ctx.restore();
 
   ctx.restore();
 }
@@ -204,7 +219,7 @@ export function paintSteamRailwayGun(ctx: CanvasRenderingContext2D, pal: TeamClo
 
   // 1. 底部标志性木枕 + 双闪亮钢轨（一眼看出列车炮！）
   for (let i = 0; i < 8; i++) {
-    const rx = -15.4 + i * 4.4;
+    const rx = -15.4 + i * 4.4 - ((opts.march?.travel ?? 0) % 4.4);
     spoly(ctx, [[rx - 1.2, 0.2], [rx + 0.6, 0.2], [rx + 2.0, 3.2], [rx + 0.2, 3.2]], m.woodDark);
   }
   sseg(ctx, -16.8, 0.8, 17.2, 0.8, m.steelMid, 1.15);
@@ -219,6 +234,7 @@ export function paintSteamRailwayGun(ctx: CanvasRenderingContext2D, pal: TeamClo
     ctx.strokeStyle = m.steelLit;
     ctx.lineWidth = 0.65;
     ctx.stroke();
+    wheelMark(ctx, wx, -1, 2.3, opts.march?.travel ?? 0);
   }
 
   // 3. 重型铆接深灰钢制铁道炮车大梁 + 阵营识别带
@@ -230,13 +246,16 @@ export function paintSteamRailwayGun(ctx: CanvasRenderingContext2D, pal: TeamClo
 
   // 4. 巍峨炮耳架与标志性超长巨口径列车大炮管（高仰伸向右上天空！）
   spoly(ctx, [[-3.4, -14.2], [4.6, -14.2], [6.4, -7.0], [-4.8, -7.0]], m.steelLit, m.edge, 0.62);
-  // 巨型炮管（后粗前细带加强套筒）
-  spoly(ctx, [
-    [-7.8, -13.0], [16.8, -25.4], [18.0, -23.0], [-6.2, -9.4],
-  ], m.ironDark, m.edge, 0.7);
-  spoly(ctx, [[-7.2, -12.6], [16.6, -24.9], [17.1, -23.9], [-6.7, -11.2]], m.steelMid);
-  // 复进机筒
-  sseg(ctx, -3.8, -13.4, 7.6, -19.2, m.steelLit, 1.5);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 巨型炮管（后粗前细带加强套筒）
+    spoly(ctx, [
+      [-7.8, -13.0], [16.8, -25.4], [18.0, -23.0], [-6.2, -9.4],
+    ], m.ironDark, m.edge, 0.7);
+    spoly(ctx, [[-7.2, -12.6], [16.6, -24.9], [17.1, -23.9], [-6.7, -11.2]], m.steelMid);
+    // 复进机筒
+    sseg(ctx, -3.8, -13.4, 7.6, -19.2, m.steelLit, 1.5);
+  ctx.restore();
 
   ctx.restore();
 }
@@ -251,28 +270,31 @@ export function paintSteamHowitzer(ctx: CanvasRenderingContext2D, pal: TeamCloth
   ctx.scale(opts.facing, 1);
 
   sshadow(ctx, 0.8, 1.5, 13.4, 4.0);
-  drawTrenchGunner(ctx, pal, m, -10.8, 0.0, false);
+  drawTrenchGunner(ctx, pal, m, -10.8, 0.0, opts);
 
   // 远侧炮轮
-  drawSteelWheel(ctx, m, -0.6, -4.6, 5.2);
+  drawSteelWheel(ctx, m, -0.6, -4.6, 5.2, opts.march?.travel);
 
   // 重型钢制大架与后部驻锄
   spoly(ctx, [[-11.8, 0.8], [-1.4, -8.8], [3.6, -8.8], [-9.2, 1.2]], m.ironMid, m.edge, 0.6);
   spoly(ctx, [[-12.8, 0.4], [-10.4, 0.4], [-11.4, 2.2], [-13.4, 2.2]], m.ironDark);
 
-  // 粗短高仰角重型榴弹炮管 + 下方液压复进筒（与长管炮细长感区分！）
-  spoly(ctx, [
-    [-4.2, -11.4], [10.4, -20.2], [12.4, -16.8], [-2.0, -7.8],
-  ], m.ironDark, m.edge, 0.68);
-  spoly(ctx, [[-3.8, -11.0], [10.2, -19.6], [11.0, -18.2], [-3.0, -9.6]], m.steelMid);
-  sseg(ctx, -1.6, -11.4, 8.2, -17.4, m.brassLit, 1.35);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 粗短高仰角重型榴弹炮管 + 下方液压复进筒（与长管炮细长感区分！）
+    spoly(ctx, [
+      [-4.2, -11.4], [10.4, -20.2], [12.4, -16.8], [-2.0, -7.8],
+    ], m.ironDark, m.edge, 0.68);
+    spoly(ctx, [[-3.8, -11.0], [10.2, -19.6], [11.0, -18.2], [-3.0, -9.6]], m.steelMid);
+    sseg(ctx, -1.6, -11.4, 8.2, -17.4, m.brassLit, 1.35);
+  ctx.restore();
 
   // 斜置厚钢炮盾 + 阵营色识别带
   spoly(ctx, [[0.8, -14.8], [4.6, -14.8], [5.8, -4.2], [1.6, -4.2]], m.steelLit, m.edge, 0.62);
   spoly(ctx, [[1.4, -12.6], [4.6, -12.6], [5.0, -9.2], [1.6, -9.2]], pal.mid);
 
   // 近侧大铁轮
-  drawSteelWheel(ctx, m, 2.2, -3.8, 5.6);
+  drawSteelWheel(ctx, m, 2.2, -3.8, 5.6, opts.march?.travel);
 
   ctx.restore();
 }
@@ -289,7 +311,7 @@ export function paintSteamTrenchMortar(ctx: CanvasRenderingContext2D, pal: TeamC
   sshadow(ctx, 0.6, 1.4, 11.4, 3.6);
 
   // 左侧半蹲装弹的战壕钢盔炮手
-  drawTrenchGunner(ctx, pal, m, -6.8, 0.4, true);
+  drawTrenchGunner(ctx, pal, m, -6.8, 0.4, opts, true);
   // 右脚边一箱带尾翼的迫击炮弹
   spoly(ctx, [[6.4, -4.8], [11.6, -4.8], [11.8, 0.4], [6.2, 0.4]], m.woodMid, m.edge, 0.5);
   spoly(ctx, [[7.6, -8.2], [8.8, -8.2], [9.0, -4.8], [7.4, -4.8]], m.brassLit, m.edge, 0.36);
@@ -302,12 +324,15 @@ export function paintSteamTrenchMortar(ctx: CanvasRenderingContext2D, pal: TeamC
   sseg(ctx, 4.4, 0.4, 3.6, -12.8, m.steelShade, 1.4);
   sseg(ctx, 1.2, 0.8, 3.6, -12.8, m.steelLit, 1.3);
 
-  // 65° 大仰角粗短迫击炮炮筒 + 阵营护套环
-  spoly(ctx, [
-    [-1.4, -0.6], [5.4, -18.2], [8.8, -17.0], [2.0, 0.6],
-  ], m.ironDark, m.edge, 0.68);
-  spoly(ctx, [[-0.8, -0.8], [5.6, -17.8], [6.8, -17.4], [0.4, -0.4]], m.steelMid);
-  spoly(ctx, [[1.2, -8.8], [4.8, -7.4], [4.0, -5.2], [0.4, -6.6]], pal.lit);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 65° 大仰角粗短迫击炮炮筒 + 阵营护套环
+    spoly(ctx, [
+      [-1.4, -0.6], [5.4, -18.2], [8.8, -17.0], [2.0, 0.6],
+    ], m.ironDark, m.edge, 0.68);
+    spoly(ctx, [[-0.8, -0.8], [5.6, -17.8], [6.8, -17.4], [0.4, -0.4]], m.steelMid);
+    spoly(ctx, [[1.2, -8.8], [4.8, -7.4], [4.0, -5.2], [0.4, -6.6]], pal.lit);
+  ctx.restore();
 
   ctx.restore();
 }
@@ -329,11 +354,14 @@ export function paintSteamSteelworks(ctx: CanvasRenderingContext2D, pal: TeamClo
     spoly(ctx, [[cx - 2.0, -14.0], [cx - 1.4, topY], [cx + 1.4, topY], [cx + 2.0, -14.0]], m.brickMid, m.edge, 0.56);
     spoly(ctx, [[cx - 1.8, -14.0], [cx - 1.2, topY + 0.2], [cx, topY + 0.2], [cx, -14.0]], m.brickLit);
     spoly(ctx, [[cx - 1.8, topY - 0.8], [cx + 1.8, topY - 0.8], [cx + 1.8, topY + 0.8], [cx - 1.8, topY + 0.8]], m.ironDark);
-    ctx.fillStyle = 'rgba(225, 228, 232, 0.65)';
-    ctx.beginPath();
-    ctx.arc(cx + 1.6, topY - 2.6, 2.2, 0, Math.PI * 2);
-    ctx.arc(cx + 4.4, topY - 4.4, 2.8, 0, Math.PI * 2);
-    ctx.fill();
+    if (opts.idle || opts.march) steamCloud(ctx, opts, cx, topY);
+    else {
+      ctx.fillStyle = 'rgba(225, 228, 232, 0.65)';
+      ctx.beginPath();
+      ctx.arc(cx + 1.6, topY - 2.6, 2.2, 0, Math.PI * 2);
+      ctx.arc(cx + 4.4, topY - 4.4, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // 右侧锯齿铁屋顶与厂房暗面
@@ -380,9 +408,13 @@ export function paintSteamPillbox(ctx: CanvasRenderingContext2D, pal: TeamClothP
 
   // 标志性宽阔水平黑影机枪射孔 + 伸出的黄铜水冷套马克沁机枪管！
   spoly(ctx, [[-5.0, -7.8], [5.2, -7.8], [5.2, -4.6], [-5.0, -4.6]], '#16181a', m.ironDark, 0.55);
-  sseg(ctx, 1.6, -6.2, 10.6, -5.6, m.edge, 2.5);
-  sseg(ctx, 1.6, -6.2, 8.2, -5.8, m.brassLit, 1.45);
-  sseg(ctx, 8.2, -5.8, 10.8, -5.6, m.ironDark, 0.9);
+  ctx.save();
+  if (opts.pose?.side) ctx.scale(opts.pose.side * opts.facing, 1);
+  trainGun(ctx, opts);
+    sseg(ctx, 1.6, -6.2, 10.6, -5.6, m.edge, 2.5);
+    sseg(ctx, 1.6, -6.2, 8.2, -5.8, m.brassLit, 1.45);
+    sseg(ctx, 8.2, -5.8, 10.8, -5.6, m.ironDark, 0.9);
+  ctx.restore();
 
   // 碉堡外脚堆叠沙袋与顶部阵营旗
   for (const sx of [-9.4, -5.2, 5.2, 9.4]) {
@@ -390,7 +422,7 @@ export function paintSteamPillbox(ctx: CanvasRenderingContext2D, pal: TeamClothP
   }
   spoly(ctx, [[-5.0, -3.4], [5.0, -3.4], [5.0, -1.2], [-5.0, -1.2]], pal.mid);
   sseg(ctx, -2.4, -14.2, -2.4, -22.6, m.ironDark, 1.3);
-  spoly(ctx, [[-2.0, -22.2], [5.2, -20.8], [3.6, -19.0], [5.2, -17.6], [-2.0, -18.2]], pal.lit, m.edge, 0.44);
+  spoly(ctx, flutter(opts.idle, [[-2.0, -22.2], [5.2, -20.8], [3.6, -19.0], [5.2, -17.6], [-2.0, -18.2]]), pal.lit, m.edge, 0.44);
 
   ctx.restore();
 }

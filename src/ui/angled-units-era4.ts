@@ -11,6 +11,11 @@
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
+import { walkingLegs, type Step } from './march.ts';
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
+import { breathe, flutter, settle } from './idle.ts';
+import { shoulder } from './combat-powder.ts';
+import { steamCloud, trainGun, wheelMark } from './combat-steam.ts';
 
 interface Era4Mat {
   edge: string;
@@ -106,13 +111,15 @@ function strokeSeg(
 }
 
 function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = 'rgba(24, 22, 20, 0.35)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function drawLegs(ctx: CanvasRenderingContext2D, m: Era4Mat, colFront: string, colBack: string, stride = 0.88, kneel = false): void {
+function drawLegs(ctx: CanvasRenderingContext2D, m: Era4Mat, colFront: string, colBack: string, stride = 0.88, kneel = false, step?: Step): void {
+  if (step?.weight) return walkingLegs(ctx, step, m.edge, colFront, colBack, m.ironDark, 6);
   if (kneel) {
     poly(ctx, [[-2.1, -5.6], [-0.4, -5.6], [-2.0, -1.8], [-3.7, -2.0]], colBack, m.edge, 0.5);
     poly(ctx, [[-3.7, -2.0], [-2.0, -1.8], [-1.3, 0.4], [-3.1, 0.3]], m.ironDark);
@@ -166,14 +173,20 @@ function drawWaterWake(ctx: CanvasRenderingContext2D, rx: number, ry: number, pa
    1. 步枪兵（rifleman · 200 金 · 破甲 · 射程 4）：
    双人蒸汽/一战线列步枪兵——硬挺鸭舌军帽（Kepi）+ 卡其灰呢军大衣配阵营领肩 + 亮钢刺刀栓动步枪
    ========================================================================= */
-function drawRiflemanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era4Mat, variant: 0 | 1): void {
+function drawRiflemanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: Era4Mat, variant: 0 | 1, opts: AngledUnitPaintOpts): void {
   drawShadow(ctx, 1.8, 0.6, 4.6, 1.9);
-  drawLegs(ctx, m, m.khakiMid, m.khakiShade, variant === 0 ? 0.92 : 0.76, variant === 0);
+  const back = variant === 1;
+  const step = back ? opts.march?.back : opts.march?.front;
+  const arm = back ? opts.pose?.joints?.back : opts.pose?.joints?.front;
+  drawLegs(ctx, m, m.khakiMid, m.khakiShade, variant === 0 ? 0.92 : 0.76, variant === 0, step);
 
-  const yDrop = variant === 0 ? 1.8 : 0;
+  const yDrop = variant === 0 ? 1.8 * (1 - (step?.weight ?? 0)) : 0;
   const lean = variant === 0 ? 0.9 : 0.38;
   ctx.save();
   ctx.translate(0, yDrop);
+  reactRank(ctx, opts, back);
+  breathe(ctx, opts.idle, back);
+  if (arm) settle(ctx, 0, -7, 0.08 * arm.pull - 0.08 * arm.kick);
 
   // 卡其灰呢长军大衣 + 皮革武装斜带 + 醒目阵营领肩与袖口
   poly(ctx, [[-2.7, -9.8], [2.5, -9.8], [3.1, -5.8], [-3.0, -6.0]], m.khakiMid, m.edge, 0.6);
@@ -191,6 +204,7 @@ function drawRiflemanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   drawFace(ctx, m, hx, hy);
   drawKepiCap(ctx, pal, m, hx, hy);
 
+  if (arm) shoulder(ctx, arm, -12.6);
   // 标志性「栓动长步枪 + 枪口长亮钢刺刀」（一战步枪兵独有银亮刺刀锋芒！）
   const rx0 = -1.0 + lean;
   const ry0 = -12.6;
@@ -204,6 +218,7 @@ function drawRiflemanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   poly(ctx, [[rx1 - 1.0, ry1 + 0.2], [rx1 + 4.6, ry1 - 0.8], [rx1 - 0.8, ry1 + 1.2]], m.steelLit, m.edge, 0.45);
   // 端枪前臂
   poly(ctx, [[1.0 + lean, -13.9], [2.4 + lean, -13.3], [5.6, -12.6], [4.6, -11.5]], m.khakiLit, m.edge, 0.48);
+  if (arm) ctx.restore();
 
   ctx.restore();
 }
@@ -216,13 +231,13 @@ function paintRifleman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-3.6, -2.7);
   ctx.scale(0.95, 0.95);
-  drawRiflemanSoldier(ctx, pal, m, 1);
+  drawRiflemanSoldier(ctx, pal, m, 1, opts);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.0, 1.5);
   ctx.scale(1.0, 1.0);
-  drawRiflemanSoldier(ctx, pal, m, 0);
+  drawRiflemanSoldier(ctx, pal, m, 0, opts);
   ctx.restore();
 
   ctx.restore();
@@ -242,7 +257,10 @@ function paintMg(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.translate(-5.6, -2.4);
   ctx.scale(0.90, 0.90);
   drawShadow(ctx, 1.4, 0.5, 4.0, 1.7);
-  drawLegs(ctx, m, m.khakiMid, m.khakiShade, 0.8);
+  drawLegs(ctx, m, m.khakiMid, m.khakiShade, 0.8, false, opts.march?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
+  settle(ctx, 0, -7, 0.14 * (opts.pose?.joints?.back.pull ?? 0));
   poly(ctx, [[-2.5, -14.8], [2.4, -14.6], [2.6, -6.6], [-2.5, -6.8]], m.khakiMid, m.edge, 0.58);
   poly(ctx, [[-2.4, -14.7], [2.3, -14.5], [2.2, -12.6], [-2.3, -12.8]], pal.mid);
   drawFace(ctx, m, 0.3, -17.4);
@@ -254,7 +272,10 @@ function paintMg(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.translate(-1.8, 1.0);
   ctx.scale(0.94, 0.94);
   drawShadow(ctx, 1.4, 0.5, 4.0, 1.7);
-  drawLegs(ctx, m, m.khakiMid, m.khakiShade, 0.85, true);
+  drawLegs(ctx, m, m.khakiMid, m.khakiShade, 0.85, true, opts.march?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
+  settle(ctx, 0, -6, -0.13 * (opts.pose?.kick ?? 0));
   poly(ctx, [[-2.4, -12.8], [2.4, -12.3], [2.5, -7.6], [-2.4, -7.8]], m.khakiMid, m.edge, 0.6);
   poly(ctx, [[-2.3, -12.7], [2.3, -12.2], [2.1, -10.6], [-2.2, -10.8]], pal.lit);
   drawFace(ctx, m, 0.8, -15.2);
@@ -273,12 +294,15 @@ function paintMg(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.lineWidth = 0.95;
   ctx.stroke();
 
-  // 标志性「马克沁黄铜水冷粗套筒机枪」
-  poly(ctx, [[1.8, -9.8], [6.6, -10.0], [6.6, -6.8], [1.8, -6.8]], m.ironMid, m.edge, 0.58);
-  // 闪亮黄铜粗圆水冷套筒（蒸汽时代机械美学核心！）
-  poly(ctx, [[6.4, -9.8], [13.8, -10.4], [13.8, -7.8], [6.4, -7.4]], m.brassMid, m.edge, 0.6);
-  poly(ctx, [[6.6, -9.7], [13.6, -10.2], [13.6, -9.0], [6.6, -8.5]], m.brassLit);
-  strokeSeg(ctx, 13.6, -9.1, 15.8, -9.3, m.ironDark, 1.4);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 标志性「马克沁黄铜水冷粗套筒机枪」
+    poly(ctx, [[1.8, -9.8], [6.6, -10.0], [6.6, -6.8], [1.8, -6.8]], m.ironMid, m.edge, 0.58);
+    // 闪亮黄铜粗圆水冷套筒（蒸汽时代机械美学核心！）
+    poly(ctx, [[6.4, -9.8], [13.8, -10.4], [13.8, -7.8], [6.4, -7.4]], m.brassMid, m.edge, 0.6);
+    poly(ctx, [[6.6, -9.7], [13.6, -10.2], [13.6, -9.0], [6.6, -8.5]], m.brassLit);
+    strokeSeg(ctx, 13.6, -9.1, 15.8, -9.3, m.ironDark, 1.4);
+  ctx.restore();
 
   // 倾斜矩形防弹钢盾（配阵营涂装）
   poly(ctx, [[4.8, -12.6], [8.8, -12.2], [9.6, -4.4], [5.4, -4.8]], m.steelMid, m.edge, 0.65);
@@ -294,7 +318,7 @@ function paintMg(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: Ang
   ctx.lineWidth = 1.45;
   ctx.stroke();
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 4;
+    const a = (i * Math.PI) / 4 + (opts.march?.travel ?? 0) / 3.8;
     strokeSeg(ctx, 6.6 - Math.cos(a) * 3.4, -0.8 - Math.sin(a) * 3.4, 6.6 + Math.cos(a) * 3.4, -0.8 + Math.sin(a) * 3.4, m.woodLit, 0.8);
   }
   ctx.beginPath();
@@ -364,24 +388,28 @@ function paintArmoredCar(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
     ctx.arc(wx, wy, 0.85, 0, Math.PI * 2);
     ctx.fillStyle = m.brassLit;
     ctx.fill();
+    wheelMark(ctx, wx, wy, 3.8, opts.march?.travel ?? 0);
   };
   drawWheel(-6.6, 0.8);
   drawWheel(7.4, -1.0);
 
-  // 顶部标志性「高耸圆筒形小机枪炮塔」（明显窄高小巧于坦克大炮塔）
-  poly(ctx, [[-5.0, -11.0], [-4.8, -16.8], [2.4, -16.8], [2.6, -11.0]], m.steelMid, m.edge, 0.68);
-  poly(ctx, [[-4.8, -11.2], [-4.6, -16.6], [-1.0, -16.6], [-1.0, -11.2]], m.steelLit);
-  poly(ctx, [[-4.8, -14.8], [2.4, -14.8], [2.4, -13.2], [-4.8, -13.2]], pal.mid);
-  ctx.beginPath();
-  ctx.ellipse(-1.2, -16.8, 3.6, 1.35, 0, 0, Math.PI * 2);
-  ctx.fillStyle = m.steelLit;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.6;
-  ctx.stroke();
-  // 炮塔伸出的细长机枪/速射炮管
-  strokeSeg(ctx, 2.2, -14.2, 11.4, -15.4, m.edge, 2.4);
-  strokeSeg(ctx, 2.2, -14.2, 11.4, -15.4, m.ironDark, 1.35);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 顶部标志性「高耸圆筒形小机枪炮塔」（明显窄高小巧于坦克大炮塔）
+    poly(ctx, [[-5.0, -11.0], [-4.8, -16.8], [2.4, -16.8], [2.6, -11.0]], m.steelMid, m.edge, 0.68);
+    poly(ctx, [[-4.8, -11.2], [-4.6, -16.6], [-1.0, -16.6], [-1.0, -11.2]], m.steelLit);
+    poly(ctx, [[-4.8, -14.8], [2.4, -14.8], [2.4, -13.2], [-4.8, -13.2]], pal.mid);
+    ctx.beginPath();
+    ctx.ellipse(-1.2, -16.8, 3.6, 1.35, 0, 0, Math.PI * 2);
+    ctx.fillStyle = m.steelLit;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+    // 炮塔伸出的细长机枪/速射炮管
+    strokeSeg(ctx, 2.2, -14.2, 11.4, -15.4, m.edge, 2.4);
+    strokeSeg(ctx, 2.2, -14.2, 11.4, -15.4, m.ironDark, 1.35);
+  ctx.restore();
 
   ctx.restore();
 }
@@ -402,12 +430,15 @@ function paintAgribusiness(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   poly(ctx, [[5.4, -11.4], [5.8, -21.8], [8.0, -21.8], [8.4, -11.4]], m.ironDark, m.edge, 0.6);
   poly(ctx, [[5.4, -21.8], [8.4, -21.8], [8.6, -20.6], [5.2, -20.6]], m.brassLit, m.edge, 0.45);
   // 袅袅白蒸汽
-  ctx.fillStyle = 'rgba(244, 248, 250, 0.76)';
-  ctx.beginPath();
-  ctx.arc(6.6, -23.4, 1.8, 0, Math.PI * 2);
-  ctx.arc(4.2, -25.0, 2.2, 0, Math.PI * 2);
-  ctx.arc(1.8, -25.8, 1.5, 0, Math.PI * 2);
-  ctx.fill();
+  if (opts.idle || opts.march) steamCloud(ctx, opts, 6.8, -21.8, -1);
+  else {
+    ctx.fillStyle = 'rgba(244, 248, 250, 0.76)';
+    ctx.beginPath();
+    ctx.arc(6.6, -23.4, 1.8, 0, Math.PI * 2);
+    ctx.arc(4.2, -25.0, 2.2, 0, Math.PI * 2);
+    ctx.arc(1.8, -25.8, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 后置阵营色谷物货厢（堆满金黄谷袋）
   poly(ctx, [[-11.8, -2.4], [-11.8, -9.6], [-2.2, -10.8], [-2.2, -3.4]], pal.mid, m.edge, 0.65);
@@ -447,7 +478,7 @@ function paintAgribusiness(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
     ctx.lineWidth = 1.0;
     ctx.stroke();
     for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 4;
+      const a = (i * Math.PI) / 4 + (opts.march?.travel ?? opts.pose?.joints?.travel ?? 0) / r;
       strokeSeg(ctx, wx - Math.cos(a) * (r - 0.6), wy - Math.sin(a) * (r - 0.6), wx + Math.cos(a) * (r - 0.6), wy + Math.sin(a) * (r - 0.6), pal.mid, 0.9);
     }
     ctx.beginPath();
@@ -475,11 +506,15 @@ function paintForeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.translate(-4.6, -2.6);
   ctx.scale(0.94, 0.94);
   drawShadow(ctx, 1.5, 0.6, 4.2, 1.8);
-  drawLegs(ctx, m, m.ironMid, m.ironDark, 0.82);
+  drawLegs(ctx, m, m.ironMid, m.ironDark, 0.82, false, opts.march?.back);
+  reactRank(ctx, opts, true);
+  breathe(ctx, opts.idle, true);
   poly(ctx, [[-2.5, -15.0], [2.4, -14.8], [2.6, -6.6], [-2.6, -6.8]], m.clothLit, m.edge, 0.6);
   poly(ctx, [[-2.4, -14.9], [2.3, -14.7], [2.4, -9.8], [-2.4, -9.8]], pal.mid, m.edge, 0.5);
   drawFace(ctx, m, 0.2, -17.6);
   poly(ctx, [[-2.2, -18.6], [-1.8, -20.4], [2.2, -20.4], [3.0, -18.6]], m.ironDark, m.edge, 0.52);
+  const arm = opts.pose?.joints?.front;
+  if (arm) settle(ctx, 0, -12, -0.64 * arm.load + (1.1 + arm.aim) * arm.strike);
   // 肩扛标志性大号亮钢开口扳手（机械工程师直觉符号！）
   strokeSeg(ctx, -3.2, -10.8, 5.6, -20.4, m.edge, 2.5);
   strokeSeg(ctx, -3.2, -10.8, 5.6, -20.4, m.steelLit, 1.45);
@@ -490,7 +525,9 @@ function paintForeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.save();
   ctx.translate(0.4, 1.4);
   drawShadow(ctx, 1.6, 0.6, 4.4, 1.9);
-  drawLegs(ctx, m, m.ironMid, m.ironDark, 0.74);
+  drawLegs(ctx, m, m.ironMid, m.ironDark, 0.74, false, opts.march?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
   poly(ctx, [[-2.7, -15.4], [2.5, -15.2], [2.9, -6.0], [-2.8, -6.2]], m.ironMid, m.edge, 0.62);
   poly(ctx, [[-1.0, -15.2], [1.6, -15.1], [1.6, -9.8], [-1.0, -9.8]], pal.lit);
   drawFace(ctx, m, 0.3, -18.0);
@@ -506,6 +543,7 @@ function paintForeman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   strokeSeg(ctx, -2.0, -19.0, 2.4, -19.0, pal.lit, 0.9);
   ctx.restore();
 
+  if (opts.march && !opts.reaction) settle(ctx, 6.8, -13.6, -0.28 * opts.march.front.weight);
   // 右前标志性「黄铜经纬仪测量三脚架」（一眼识别蒸汽时代工程师！）
   strokeSeg(ctx, 6.8, -13.6, 4.0, 1.8, m.woodMid, 1.25);
   strokeSeg(ctx, 6.8, -13.6, 9.8, 1.4, m.woodDark, 1.25);
@@ -549,33 +587,39 @@ function paintIronclad(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   drawFunnel(-5.4, 13.8);
   drawFunnel(-0.6, 15.2);
   // 滚滚蒸汽尾迹
-  ctx.fillStyle = 'rgba(236, 242, 246, 0.72)';
-  ctx.beginPath();
-  ctx.arc(-2.6, -21.2, 2.1, 0, Math.PI * 2);
-  ctx.arc(-6.4, -22.2, 2.5, 0, Math.PI * 2);
-  ctx.arc(-10.4, -23.0, 2.0, 0, Math.PI * 2);
-  ctx.arc(-13.8, -22.4, 1.5, 0, Math.PI * 2);
-  ctx.fill();
+  if (opts.idle || opts.march) steamCloud(ctx, opts, -1, -19.8, -1);
+  else {
+    ctx.fillStyle = 'rgba(236, 242, 246, 0.72)';
+    ctx.beginPath();
+    ctx.arc(-2.6, -21.2, 2.1, 0, Math.PI * 2);
+    ctx.arc(-6.4, -22.2, 2.5, 0, Math.PI * 2);
+    ctx.arc(-10.4, -23.0, 2.0, 0, Math.PI * 2);
+    ctx.arc(-13.8, -22.4, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // 中前部标志性「圆形重装甲钢炮塔 + 双联重型舰炮」（铁甲舰火力核心！）
-  poly(ctx, [[1.8, -4.2], [2.0, -10.8], [9.4, -10.8], [9.6, -4.2]], m.steelShade, m.edge, 0.68);
-  poly(ctx, [[2.0, -4.4], [2.2, -10.6], [5.8, -10.6], [5.6, -4.4]], m.steelLit);
-  ctx.beginPath();
-  ctx.ellipse(5.7, -10.8, 3.7, 1.4, 0, 0, Math.PI * 2);
-  ctx.fillStyle = m.steelLit;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.6;
-  ctx.stroke();
-  // 双联长管重型铁甲舰炮
-  strokeSeg(ctx, 8.6, -8.8, 17.8, -10.8, m.edge, 2.8);
-  strokeSeg(ctx, 8.6, -8.8, 17.8, -10.8, m.ironDark, 1.7);
-  strokeSeg(ctx, 8.8, -6.8, 17.4, -8.6, m.edge, 2.8);
-  strokeSeg(ctx, 8.8, -6.8, 17.4, -8.6, m.ironDark, 1.7);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 中前部标志性「圆形重装甲钢炮塔 + 双联重型舰炮」（铁甲舰火力核心！）
+    poly(ctx, [[1.8, -4.2], [2.0, -10.8], [9.4, -10.8], [9.6, -4.2]], m.steelShade, m.edge, 0.68);
+    poly(ctx, [[2.0, -4.4], [2.2, -10.6], [5.8, -10.6], [5.6, -4.4]], m.steelLit);
+    ctx.beginPath();
+    ctx.ellipse(5.7, -10.8, 3.7, 1.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = m.steelLit;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+    // 双联长管重型铁甲舰炮
+    strokeSeg(ctx, 8.6, -8.8, 17.8, -10.8, m.edge, 2.8);
+    strokeSeg(ctx, 8.6, -8.8, 17.8, -10.8, m.ironDark, 1.7);
+    strokeSeg(ctx, 8.8, -6.8, 17.4, -8.6, m.edge, 2.8);
+    strokeSeg(ctx, 8.8, -6.8, 17.4, -8.6, m.ironDark, 1.7);
+  ctx.restore();
 
   // 舰尾信号桅杆与海军旗
   strokeSeg(ctx, -11.4, -4.2, -12.6, -15.6, m.steelLit, 1.0);
-  poly(ctx, [[-12.5, -15.4], [-18.2, -14.2], [-17.8, -10.8], [-12.1, -12.0]], pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[-12.5, -15.4], [-18.2, -14.2], [-17.8, -10.8], [-12.1, -12.0]]), pal.mid, m.edge, 0.48);
 
   strokeSeg(ctx, -10.6, 2.6, 12.6, 2.4, 'rgba(246, 252, 255, 0.8)', 0.95);
   ctx.restore();
@@ -605,25 +649,28 @@ function paintFortress(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   poly(ctx, [[2.0, -3.6], [4.2, -3.6], [4.2, -0.8], [2.0, -0.8]], m.ironDark);
   poly(ctx, [[-2.2, -6.8], [2.2, -6.8], [2.2, 1.6], [0.0, 3.2], [-2.2, 1.6]], pal.mid, m.edge, 0.48);
 
-  // 标志性「拱顶铆接黑铁旋转炮塔」（一战/蒸汽装甲要塞的经典灵魂！）
-  poly(ctx, [[-5.6, -11.4], [-5.2, -17.2], [5.2, -17.2], [5.6, -11.4]], m.ironMid, m.edge, 0.68);
-  poly(ctx, [[-5.4, -11.6], [-5.0, -17.0], [0.4, -17.0], [0.2, -11.6]], m.steelMid);
-  ctx.beginPath();
-  ctx.ellipse(0, -17.2, 5.2, 2.2, 0, 0, Math.PI * 2);
-  ctx.fillStyle = m.steelLit;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.65;
-  ctx.stroke();
-  // 重型铁甲长炮管
-  strokeSeg(ctx, 3.8, -14.6, 14.4, -16.8, m.edge, 3.8);
-  strokeSeg(ctx, 3.8, -14.6, 14.4, -16.8, m.ironDark, 2.6);
-  strokeSeg(ctx, 4.2, -15.1, 13.8, -17.2, m.steelLit, 0.75);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 标志性「拱顶铆接黑铁旋转炮塔」（一战/蒸汽装甲要塞的经典灵魂！）
+    poly(ctx, [[-5.6, -11.4], [-5.2, -17.2], [5.2, -17.2], [5.6, -11.4]], m.ironMid, m.edge, 0.68);
+    poly(ctx, [[-5.4, -11.6], [-5.0, -17.0], [0.4, -17.0], [0.2, -11.6]], m.steelMid);
+    ctx.beginPath();
+    ctx.ellipse(0, -17.2, 5.2, 2.2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = m.steelLit;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.65;
+    ctx.stroke();
+    // 重型铁甲长炮管
+    strokeSeg(ctx, 3.8, -14.6, 14.4, -16.8, m.edge, 3.8);
+    strokeSeg(ctx, 3.8, -14.6, 14.4, -16.8, m.ironDark, 2.6);
+    strokeSeg(ctx, 4.2, -15.1, 13.8, -17.2, m.steelLit, 0.75);
+  ctx.restore();
 
   // 要塞高旗
   strokeSeg(ctx, -7.2, -11.8, -7.2, -26.4, m.steelLit, 0.95);
-  poly(ctx, [[-7.0, -26.2], [0.2, -24.8], [-7.0, -22.8]], pal.mid, m.edge, 0.48);
-  poly(ctx, [[-7.0, -26.0], [-2.4, -25.1], [-7.0, -24.2]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-7.0, -26.2], [0.2, -24.8], [-7.0, -22.8]]), pal.mid, m.edge, 0.48);
+  poly(ctx, flutter(opts.idle, [[-7.0, -26.0], [-2.4, -25.1], [-7.0, -24.2]]), pal.lit);
 }
 
 /* =========================================================================
@@ -643,11 +690,14 @@ function paintArsenal(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
     poly(ctx, [[cx - 2.0, cy], [cx - 1.3, cy - h], [cx + 1.3, cy - h], [cx + 2.0, cy]], m.brickMid, m.edge, 0.6);
     poly(ctx, [[cx - 1.8, cy], [cx - 1.2, cy - h], [cx + 0.1, cy - h], [cx + 0.1, cy]], m.brickLit);
     poly(ctx, [[cx - 1.5, cy - h + 0.6], [cx + 1.5, cy - h + 0.6], [cx + 1.5, cy - h - 1.0], [cx - 1.5, cy - h - 1.0]], m.ironDark);
-    ctx.fillStyle = 'rgba(242, 245, 247, 0.74)';
-    ctx.beginPath();
-    ctx.arc(cx + 1.2, cy - h - 2.6, 1.8, 0, Math.PI * 2);
-    ctx.arc(cx + 3.8, cy - h - 4.4, 2.2, 0, Math.PI * 2);
-    ctx.fill();
+    if (opts.idle || opts.march) steamCloud(ctx, opts, cx, cy - h);
+    else {
+      ctx.fillStyle = 'rgba(242, 245, 247, 0.74)';
+      ctx.beginPath();
+      ctx.arc(cx + 1.2, cy - h - 2.6, 1.8, 0, Math.PI * 2);
+      ctx.arc(cx + 3.8, cy - h - 4.4, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   };
   drawChimney(2.4, -10.8, 21.0);
   drawChimney(7.6, -8.2, 16.4);
@@ -716,8 +766,8 @@ function paintCamp4(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
 
   // 站前高耸军旗
   strokeSeg(ctx, -9.8, 0.6, -9.8, -22.2, m.steelLit, 1.0);
-  poly(ctx, [[-9.6, -22.0], [-1.0, -20.4], [-2.2, -18.0], [-0.8, -15.6], [-9.6, -16.6]], pal.mid, m.edge, 0.52);
-  poly(ctx, [[-9.6, -21.8], [-4.2, -20.8], [-4.6, -17.0], [-9.6, -17.4]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-9.6, -22.0], [-1.0, -20.4], [-2.2, -18.0], [-0.8, -15.6], [-9.6, -16.6]]), pal.mid, m.edge, 0.52);
+  poly(ctx, flutter(opts.idle, [[-9.6, -21.8], [-4.2, -20.8], [-4.6, -17.0], [-9.6, -17.4]]), pal.lit);
 }
 
 export const ERA4_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {

@@ -25,6 +25,13 @@ const works = new Set([
   'gp_bastion',
   'gp_chevaux',
   'gp_earthwork',
+  'fortress',
+  'arsenal',
+  'camp4',
+  'ind_steelworks',
+  'ind_pillbox',
+  'ind_wire',
+  'ind_concrete',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
