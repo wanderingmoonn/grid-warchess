@@ -178,18 +178,40 @@ export function run() {
     assert.ok(t !== 'water' && t !== 'deep' && t !== 'shallow', `糖要落在陆地上（实际 ${t}）`);
   });
 
-  test('上帝模式（沙盒）吃糖：不扣维护费、力场立刻生效（能力/数值/技能都到位）', () => {
+  test('上帝模式（沙盒）吃糖：照常扣维护费（2026-12-22 改：上帝模式也要扣，方便模拟）', () => {
     const s = flat();
     s.config.godMode = true;
+    const u = place2(s, 'A', 'militia', 5, 5);
+    giveCandy(s, u);
+    eatCandy(s, u);
+    assert.ok((u.extraAbilities ?? []).includes(CANDY_FIELD_ABILITY), '获得生物力场能力');
+    // 吃糖当回合立刻结算一次：初始金 225 → 扣 50 = 175，本回合有效
+    assert.equal(s.players['A'].gold, 175, '上帝模式吃糖当回合就扣了 50 金');
+    assert.equal(isCandyFieldOn(s, u), true, '扣得起 → 本回合有效');
+    assert.ok(activeSkillsOf(s, u).map((k) => k.def.id).includes(AIR_CANDY_SKY_STEP), '技能表里有踏空');
+    // 下回合开始再扣 50
+    nextTurn(s, 'A');
+    assert.equal(s.players['A'].gold, 125, '下一回合开始又扣了 50 金');
+    // 扣不起 → 本回合失效
+    s.players['A'].gold = 10;
+    nextTurn(s, 'A');
+    assert.equal(s.players['A'].gold, 10, '扣不起时不动金库');
+    assert.equal(isCandyFieldOn(s, u), false, '扣不起本回合失效');
+  });
+
+  test('测试开关 candyIgnoreUpkeep：不扣维护费、有生物力场就算生效（只给测试/模拟用）', () => {
+    const s = flat();
+    s.config.candyIgnoreUpkeep = true;
     const u = place2(s, 'A', 'militia', 5, 5);
     const baseVision = visionOf(s, u);
     giveCandy(s, u);
     eatCandy(s, u);
-    assert.ok((u.extraAbilities ?? []).includes(CANDY_FIELD_ABILITY), '获得生物力场能力');
-    assert.equal(isCandyFieldOn(s, u), true, '沙盒里不交维护费也算生效');
+    assert.equal(s.players['A'].gold, 225, '开关打开：不扣维护费（初始金 225 不变）');
+    assert.equal(isCandyFieldOn(s, u), true, '不交维护费也算生效');
     assert.equal(visionOf(s, u), baseVision * 2, '视野翻倍立刻生效');
     assert.ok(activeSkillsOf(s, u).map((k) => k.def.id).includes(AIR_CANDY_SKY_STEP), '技能表里有踏空');
-    assert.equal(s.players['A'].gold, 225, '沙盒里没扣维护费（初始金 225 不变）');
+    nextTurn(s, 'A');
+    assert.equal(s.players['A'].gold, 225, '开关打开：下一回合开始也不扣');
   });
 
   test('信息深度 37：法棍（101）的近战「不许减小伤害」能压过生物力场减 10', () => {

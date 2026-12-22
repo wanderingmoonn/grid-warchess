@@ -55,9 +55,9 @@ function abilitiesOfUnit(s: GameState, u: Unit): string[] {
 export function isCandyFieldOn(s: GameState, u: Unit): boolean {
   if (u.hp <= 0) return false;
   if (!hasFieldAbility(s, u)) return false;
-  /* 上帝模式（沙盒）不扣维护费：有这条能力就直接算生效（用户 2026-12-22 实机：
-   * 「上帝模式让一个修士吃了糖」要能立刻看到能力与数值；沙盒里也没有"金库"的概念） */
-  if (s.config?.godMode === true) return true;
+  /* 测试/模拟开关 `config.candyIgnoreUpkeep`：不扣维护费、有这条能力就直接算生效。
+   * 上帝模式**不豁免**维护费（用户 2026-12-22 定：上帝模式也要扣，方便模拟）。 */
+  if (s.config?.candyIgnoreUpkeep === true) return true;
   const mark = (u.custom as Record<string, unknown> | undefined)?.[CANDY_ACTIVE_TURN_KEY];
   return typeof mark === 'number' && mark === seatTurnOf(s, u.owner);
 }
@@ -78,8 +78,9 @@ export function hasCandyField(s: GameState, u: Unit): boolean {
  * 放在 `onTurnStart`（收容包的 `CONTAINMENT.hooks.onTurnStart` 里会被调用）。
  */
 export function settleCandyUpkeep(s: GameState, player: string): void {
-  /* 上帝模式（沙盒）不收维护费（user 2026-12-22：沙盒里吃糖要立刻可用，金库也不该被扣） */
-  if (s.config?.godMode === true) return;
+  /* 测试/模拟开关 `config.candyIgnoreUpkeep`：只给测试用，跳过扣费（不碰金库、不写标记）。
+   * 上帝模式照常扣（用户 2026-12-22 定）。 */
+  if (s.config?.candyIgnoreUpkeep === true) return;
   const turn = seatTurnOf(s, player);
   for (const u of s.units) {
     if (u.owner !== player) continue;

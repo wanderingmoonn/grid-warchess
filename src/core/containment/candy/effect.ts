@@ -96,7 +96,7 @@ export function useAirCandy(s: GameState, u: Unit, _inst: unknown): string | nul
    * `settleCandyUpkeep` 带 `air-candy:paidTurn` 防重，回合开始再调也不会重复扣。
    */
   settleCandyUpkeep(s, u.owner);
-  const active = s.config?.godMode === true
+  const active = s.config?.candyIgnoreUpkeep === true
     || (u.custom as Record<string, unknown> | undefined)?.['air-candy:activeTurn'] !== undefined;
   s.drops = s.drops ?? [];
   const spot = pickCandyDropSpot(s, u);
