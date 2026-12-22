@@ -2208,7 +2208,12 @@ function render(): void {
     currentName: state.players[state.current].name,
     aiCurrent: isAiSide(state, state.current),
     aiLevelName: aiNameOf(state),
-    aiAny: anyAiSide(state),
+    // 上帝模式不走顶栏那套「暂停 AI / 速度」——它有自己工具栏里的速度与停止。
+    // 收容物席（@statue 等）controller 是 ai，anyAiSide 会为真 → 顶栏那两颗按钮
+    // 冒出来；点「暂停 AI」会 invalidateAiRun 把正在跑的「打到全灭」令牌抢走，
+    // 循环半路退出、工具栏却还停在「正在走」（2026-12-22 用户报的卡住）。
+    // 上帝模式里一律不显示这两颗（aiAny 只用来决定它们的可见性）。
+    aiAny: state.config.godMode === true ? false : anyAiSide(state),
     paused: aiPaused,
     speedName: AI_SPEED_NAME[aiSpeed] ?? '快',
     roomCode: room?.code ?? null,
@@ -5873,6 +5878,11 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'ai-pause': {
+      // 上帝模式有自己工具栏里的速度/停止；顶栏这颗按钮在上帝模式里已经藏掉，
+      // 若还有别的路把它点出来，一律当作"上帝模式不听这颗"——否则 invalidateAiRun
+      // 会把正在跑的「打到全灭」令牌抢走，循环半路退出、工具栏卡在「正在走」
+      // （2026-12-22 用户实机：多雕像 + 粉末雨时卡在「雕像阵营AI正在走第 41 回合」）。
+      if (godMode()) return;
       aiPaused = !aiPaused;
       if (!aiPaused) {
         render();
@@ -5886,6 +5896,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'ai-speed': {
+      if (godMode()) return;
       aiSpeed = (aiSpeed + 1) % AI_SPEED_MS.length;
       render();
       toast(`AI 速度：${AI_SPEED_NAME[aiSpeed]}`);
@@ -8565,6 +8576,17 @@ let aiEmptyReportAt = 0;
 
 function aiWatchdog(): void {
   if (replay || room || spectating() || aiPaused) return;
+  /*
+   * 上帝模式不走普通 AI 循环：它的「交给 AI · 一回合 / 打到全灭」由 `runGodFight`
+   * 自己驱动（godRunning）。这里若放行，收容物席（@statue 等 controller=ai）或
+   * 「看谁的视野」选了某方（spectating() 变 false）时，看门狗会把 `state.current`
+   * 当成"轮到电脑"→ `kickAiIfNeeded` → `runAiLoop` → `invalidateAiRun` 把
+   * runGodFight 的令牌抢走 → 循环半路退出、工具栏卡在「正在走」（2026-12-22 用户）。
+   */
+  if (godMode()) {
+    aiWatchSig = '';
+    return;
+  }
   if (!isAiSide(state, state.current)) {
     aiWatchSig = '';
     return;
@@ -10495,7 +10517,16 @@ async function godAfterTurn(): Promise<void> {
  */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   if (!godMode()) {
-    toast('只有上帝模式能「交给 AI」');
+    /*
+     * 2026-12-22 用户：**非上帝模式点「交给 AI」不要拦**。
+     * 这里什么也不做、也不弹提示——非上帝风格的「交给 AI」走的是顶栏那颗 toggle-ai
+     * （`runAiLoop`），不经过这里；真点出了这两颗按钮就让它们走原来的普通 AI 循环。
+     */
+    if (state.config.commanderMode === true) {
+      void runCommanderBatch();
+      return;
+    }
+    if (isAiSide(state, state.current) && !state.winner) void runAiLoop();
     return;
   }
   if (godRunning) {
@@ -10581,15 +10612,35 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
       render();
     }
   } finally {
-    if (token === aiToken) {
+    /*
+     * 2026-12-22：不管令牌有没有被别处换掉，只要这次是自己开的「正在打」，
+     * 退出时都要把它收干净——以前 `token !== aiToken` 就不清 godRunning，
+     * 别处（如顶栏「暂停 AI」、看门狗）把令牌抢走后循环已退出，工具栏却永远
+     * 停在「xx阵营AI正在走第 N 回合」，直到下一次 render 才"忽然跳出"
+     * （用户实机：多雕像 + 粉末雨时卡在「雕像阵营AI正在走第 41 回合」）。
+     */
+    if (godRunning) {
       godRunning = false;
       godRunningSeat = null;
       godSig = '';
     }
   }
 
-  // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
-  if (token !== aiToken) return;
+  /*
+   * 被「停止」打断（用户按停止）：收尾交给停止那一下，这里不报结论。
+   * 被别处打断（令牌换了但没人点停止——例如看门狗/暂停）：补一句为什么停，
+   * 并且重画一次把工具栏从「正在走」换回来，别让界面卡在"正在走"。
+   */
+  if (token !== aiToken) {
+    // `god-stop` 自己已经写了「已停止」并重画过；别人抢走令牌时它什么都没说 → 这里补一句
+    if (godMode() && godResult === '') {
+      godResult = 'AI 被别处停下了';
+      godSig = '';
+      render();
+      toast(godResult);
+    }
+    return;
+  }
 
   /*
    * 收尾文案（2026-12-19 用户）：只有「剩 ≤1 方有兵」才说打光了——

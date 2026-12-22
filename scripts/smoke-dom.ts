@@ -4039,6 +4039,20 @@ check('点一下就交给 AI，按钮变成收回操作权', () => {
   );
 });
 
+check('非上帝模式点「交给 AI」不会被拦（不弹"只有上帝模式"）', () => {
+  // 2026-12-22 用户：非上帝模式点「交给 AI」不需要拦住。
+  // 守规则：普通对局里交给 AI 后紧跟一个"它接管了"的状态；不会出现「只有上帝模式」的拦截提示。
+  const before = doc.querySelectorAll('.toast').length;
+  click('[data-act="toggle-ai"]');
+  const toasts = Array.from(doc.querySelectorAll('.toast')).slice(before).map((t) => t.textContent ?? '');
+  assert.equal(
+    toasts.some((t) => t.includes('只有上帝模式')),
+    false,
+    `非上帝模式点「交给 AI」不该被拦，实际：${toasts.join(' | ')}`,
+  );
+  click('[data-act="toggle-ai"]');
+});
+
 check('AI 连续行动时顶栏按钮不会被重建', () => {
   // 这条是回归测试：顶栏如果每步 innerHTML 重写，
   // mousedown 和 mouseup 之间按钮就换了节点，click 永远不触发——
@@ -6710,6 +6724,47 @@ check('点「交给 AI」立刻换成一整条"正在打"，按停止能收回',
   click('[data-act="god-stop"]');
   assert.ok(doc.querySelector('[data-act="god-run-round"]'), '停止之后按钮要换回来');
   assert.ok((doc.querySelector('#commander')?.textContent ?? '').includes('已停止'));
+});
+
+await checkAsync('上帝模式有 @statue 席时，顶栏的「暂停 AI」「速度」也不该冒出来', async () => {
+  /*
+   * 2026-12-22 用户实机：多雕像 + 粉末雨时，工具栏卡在「雕像阵营AI正在走第 41 回合」，
+   * 点一下（顶栏）速度就"无提示跳出 AI 行动"。
+   *
+   * 根因：雕像等收容物席 controller 是 ai → anyAiSide 为真 → 顶栏「暂停 AI / 速度」
+   * 在上帝模式里也显示出来；点「暂停 AI」会 invalidateAiRun，把正在跑的 runGodFight
+   * 令牌抢走 → 循环半路退出、godRunning 卡在 true → 工具栏停在「正在走」。
+   * 守卫：上帝模式下这两颗按钮一律隐藏。
+   */
+  // 这局要开收容包才有雕像
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['containment'] }, 424250, {});
+  for (const t of st.tiles) { t.terrain = 'plain'; t.cityId = null; }
+  st.units = []; st.cities = [];
+  godPut(st, 'p1', 'A', 'militia', 2, 2);
+  godPut(st, 'e1', 'B', 'militia', 5, 2);
+  // 一只雕像：认到 @statue 席（controller=ai）
+  const def = st.unitTypes.statue;
+  assert.ok(def, '收容包应该带雕像兵种');
+  const u = { id: 's1', type: 'statue', owner: '@statue', x: 4, y: 3, hp: def.maxHp, kills: 0, moved: false, acted: false };
+  st.units.push(u as never);
+  st.seats = [...(st.seats ?? []), { id: '@statue', controller: { kind: 'ai' }, priority: -1, team: '@statue' } as never];
+  st.players['@statue'] = { id: '@statue', name: '雕像', gold: 0 };
+  st.memory['@statue'] = { known: [] };
+  const w = bootWith(st);
+  const d = w.document;
+  const pause = d.querySelector<HTMLElement>('[data-ref="pause"]');
+  const speed = d.querySelector<HTMLElement>('[data-ref="speed"]');
+  assert.equal(pause?.hidden, true, '上帝模式里顶栏「暂停 AI」要藏起来（不能让它抢走 AI 令牌）');
+  assert.equal(speed?.hidden, true, '上帝模式里顶栏「速度」要藏起来（速度在上帝工具栏里）');
+  // 即使有人把它点出来，也不能把正在跑的「打到全灭」令牌抢走
+  d.querySelector<HTMLElement>('[data-act="god-run-dead"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(150);
+  assert.ok(d.querySelector('[data-act="god-stop"]'), '点了「打到全灭」应该进入正在打');
+  d.querySelector<HTMLElement>('[data-ref="pause"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(80);
+  assert.ok(d.querySelector('[data-act="god-stop"]'), '上帝模式里点顶栏暂停不该打断正在跑的 AI');
+  // 收干净
+  d.querySelector<HTMLElement>('[data-act="god-stop"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 });
 
 /**
