@@ -2073,6 +2073,9 @@ check('点空地会弹出地形说明', () => {
   const html = doc.querySelector('.side')?.innerHTML ?? '';
   assert.ok(html.includes('进入消耗'), '应该显示进入消耗');
   assert.ok(html.includes('防御'), '应该显示防御加成');
+  // 2026-12-22 用户：高度和进入消耗/防御一样做成小卡片，不再放在下面的说明里
+  assert.ok(html.includes('高度'), '高度要做成小卡片显示');
+  assert.ok(html.includes('层'), '高度小卡要写「N 层」');
 });
 
 check('选中农民会显示产出与临水加成', () => {

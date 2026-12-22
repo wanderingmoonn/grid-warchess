@@ -9,7 +9,7 @@
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
-import { adjacentRequirementText, heightOfTerrain, nearSpecText } from './rules.ts';
+import { adjacentRequirementText, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
 import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
@@ -387,15 +387,13 @@ export const ELEMENT_EFFECT: Partial<Record<Element, string>> = {
   dark: '魔法段 ×1.5',
 };
 
-/** 地形说明，直接给面板用。传了 state 才会算高度（高度是扩展给的）。 */
+/** 地形说明，直接给面板用（2026-12-22：高度不再在这里——做成上方小卡片了，见 panel.ts）。 */
 export function describeTerrain(t: Terrain, s?: GameState): string[] {
   const info = TERRAIN_INFO[t];
   const note = t === 'water' && s && riverEconomy(s.config)
     ? '相邻的经济单位和经济建筑产金翻倍。多格水域不叠加。' : info.note;
   const lines = [note];
-
-  if (s) lines.push(`高度：${heightOfTerrain(s, t)} 层`);
-
+  // 2026-12-22 用户：高度不放在地形说明里了——和进入消耗/防御一样做成上面的小卡片（见 panel.ts）
   return lines;
 }
 

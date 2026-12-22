@@ -38,13 +38,15 @@ export function placeContainmentUnit(
 export function placeContainmentTerrain(
   s: GameState,
   terrainId: string,
-  api: { hashPick: (s: GameState, salt: number, n: number) => number },
+  api: { hashPick: (s: GameState, salt: number, n: number) => number; changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean },
 ): boolean {
   const at = pickTerrainPlacement(s, terrainId, api.hashPick);
   if (!at) return false;
   const g = boardOf(s, at.board as never);
   const tile = g.tiles[at.y * g.w + at.x];
   if (!tile) return false;
+  // 2026-12-22「异常场」：落地也过「改地形前裁决」（来源 = NULL：不是哪条能力改的，深度 0）
+  if (api.changeTerrain) return api.changeTerrain(s, at.board as never, at.x, at.y, terrainId as Terrain);
   tile.terrain = terrainId as Terrain;
   return true;
 }

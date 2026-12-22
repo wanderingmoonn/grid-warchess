@@ -21,6 +21,10 @@ export const SACRIFICE_POOL = 'sacrifice-pool';
 
 /** 地形能力 id：挂在献祭池地形上的「献祭」能力（走过即死 / 数回合扩散 / 出收割者） */
 export const SACRIFICE_POOL_ABILITY = 'sacrifice-pool-harvest';
+/** 异常场能力 id（2026-12-22）：献祭池这个地形的「不被别人改掉」——信息深度 100 */
+export const SACRIFICE_POOL_ANOMALY_FIELD = 'sacrifice-pool-anomaly-field';
+/** 异常场的信息深度：100（用户 2026-12-22 定） */
+export const SACRIFICE_POOL_ANOMALY_DEPTH = 100;
 
 /** 「收割者」兵种 id */
 export const REAPER = 'reaper';
@@ -50,7 +54,7 @@ export const SACRIFICE_POOL_DEF: TerrainDef = {
   surface: true,
   passage: 'both',
   /* 行为写在挂上来的地形能力里（路 2：`AbilityDef` 写 mount:'terrain' + `TerrainDef.abilities`） */
-  abilities: [SACRIFICE_POOL_ABILITY],
+  abilities: [SACRIFICE_POOL_ABILITY, SACRIFICE_POOL_ANOMALY_FIELD],
   /* 收容物标识（2026-12-22）：和「收割者」兵种写同一个值 → 同一只收容物的多种形态 */
   traits: { 'containment:anomaly': 'sacrifice-pool' },
 };

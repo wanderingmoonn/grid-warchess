@@ -36,6 +36,7 @@ import { CONTAINMENT_PROVING_ITEMS } from './proving-item.ts';
 import {
   SPIRAL_ROAD_DEF,
   SPIRAL_ROAD_HOOKS,
+  SPIRAL_ROAD_ABILITIES,
   setUnfieldedCandidateSource,
 } from './spiral-road/index.ts';
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
@@ -96,7 +97,7 @@ const CONTAINMENT_MODULES: readonly ContainmentModule[] = [
   SLENDER_MODULE,
   EEL_MODULE,
   /* 第 8 只「螺旋路」（2026-12-21 R4 / B 步）：地形型收容物——没有兵种，只出地形 + 异常效应钩子 */
-  { units: [], terrainDefs: [SPIRAL_ROAD_DEF], hooks: SPIRAL_ROAD_HOOKS },
+  { units: [], terrainDefs: [SPIRAL_ROAD_DEF], abilities: SPIRAL_ROAD_ABILITIES, hooks: SPIRAL_ROAD_HOOKS },
   /* 第 9 只「献祭池」（2026-12-22 R4 / B 步）：地形型——出一块地形 + 地形能力 + 收割者（带单位 AI） */
   SACRIFICE_POOL_MODULE,
 ];
@@ -282,10 +283,12 @@ export const CONTAINMENT: Expansion = {
     '**高度**：地面单位在螺旋路上**逆时针**每走 1 格，自身高度 +1；**顺时针**每走 1 格，自身高度 −1。顺时针 / 逆时针按「这一片连续螺旋路的最小外接正方形中心」来判（跨过中心的那一步沿用此前的方向）。 <!-- unlock: -->',
     '**召唤**：每在螺旋路上走满 10 格，会把一种未进场的收容物带进这一局，并把相邻随机一格变成螺旋路（计数随后清零重新数）。 <!-- unlock: -->',
     '**离开**：路径（含落脚格）一旦离开螺旋路，这个单位的高度异常和计数就一起消失。飞行单位不受影响。 <!-- unlock: -->',
+    '**异常场**：螺旋路不会被别的机制改掉——某条能力要改它，信息深度必须比 1000 更深。 <!-- unlock: -->',
     '## 献祭池 <!-- unlock: -->',
     '**献祭**：任何地面单位踏上或路过献祭池立刻死亡；水上单位与空中单位不受影响。 <!-- unlock: -->',
     '**扩散**：一片连续献祭池若连续 3 回合没有杀死单位，就随机向外扩散 1 格；连续 9 回合没有杀死单位，就在随机一格献祭池上诞生「收割者」。 <!-- unlock: -->',
     '**收割者**：强力单位，它走过的地形都会变成献祭池。 <!-- unlock: -->',
+    '**异常场**：献祭池不会被别的机制改掉——某条能力要改它，信息深度必须比 100 更深。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。

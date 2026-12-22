@@ -21,6 +21,7 @@ import { boardOf, boardIdOf, boardIds } from '../../board.ts';
 import { askKillVeto } from '../common/kill-hook.ts';
 import {
   REAPER,
+  REAPER_TRAIL_ABILITY,
   SACRIFICE_EXPAND_AFTER,
   SACRIFICE_IDLE_KEY,
   SACRIFICE_POOL,
@@ -193,8 +194,14 @@ export function sacrificePoolRound(
       }
       if (cand.length > 0) {
         const pick = cand[api.hashPick(s, (saltBase ^ 0x5bd1 ^ cand.length) >>> 0, cand.length)]!;
-        const t = g.tiles[pick.y * g.w + pick.x];
-        if (t) t.terrain = SACRIFICE_POOL as Terrain;
+        // 2026-12-22「异常场」：扩散也要过「改地形前裁决」（来源 = 献祭池自己的能力）
+        const changed = (api as unknown as { changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean }).changeTerrain
+          ? (api as unknown as { changeTerrain: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean }).changeTerrain(s, board as never, pick.x, pick.y, SACRIFICE_POOL as Terrain, SACRIFICE_POOL_ABILITY)
+          : null;
+        if (changed === null) {
+          const t = g.tiles[pick.y * g.w + pick.x];
+          if (t) t.terrain = SACRIFICE_POOL as Terrain;
+        }
       }
       continue;
     }
@@ -236,11 +243,16 @@ export function sacrificePoolOnKilled(s: GameState, victim: Unit): void {
 }
 
 /** 收割者走过一格：把这一格改成献祭池（`REAPER` 走过的地形都变献祭池） */
-export function reaperTrail(s: GameState, unit: Unit, x: number, y: number): void {
+export function reaperTrail(s: GameState, unit: Unit, x: number, y: number, api?: { changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean }): void {
   if (unit.type !== REAPER) return;
   const g = boardOf(s, boardIdOf(unit));
   const t = g.tiles[y * g.w + x];
   if (!t || t.terrain === SACRIFICE_POOL) return;
+  // 2026-12-22「异常场」：收割者留池也要过「改地形前裁决」（来源 = 收割者自己的足迹能力）
+  if (api?.changeTerrain) {
+    api.changeTerrain(s, boardIdOf(unit) as never, x, y, SACRIFICE_POOL as Terrain, REAPER_TRAIL_ABILITY);
+    return;
+  }
   t.terrain = SACRIFICE_POOL as Terrain;
 }
 
@@ -267,6 +279,6 @@ export const SACRIFICE_POOL_STEP_HOOK = {
     // 2026-12-22 用户：杀死地面单位改到「每个阵营的 turn 结束时」结算（见 SACRIFICE_POOL_MODULE.hooks.onTurnEnd），
     // 这里不再"踩上/路过立刻死"。onUnitStep 只剩收割者走过改地形。
     // 收割者走过：把走过的格变成献祭池
-    reaperTrail(c.state, c.unit, c.toX, c.toY);
+    reaperTrail(c.state, c.unit, c.toX, c.toY, c.api as never);
   },
 };

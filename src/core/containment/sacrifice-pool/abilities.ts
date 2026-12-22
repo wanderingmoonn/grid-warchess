@@ -8,9 +8,12 @@
  *   这个能力只是**给玩家/规则书看的标签**（兵种 abilities 里写它）。
  */
 import type { AbilityDef } from '../../abilities.ts';
+import { anomalyFieldDef } from '../common/abilities/anomaly-field.ts';
 import {
   REAPER_TRAIL_ABILITY,
   SACRIFICE_POOL_ABILITY,
+  SACRIFICE_POOL_ANOMALY_DEPTH,
+  SACRIFICE_POOL_ANOMALY_FIELD,
 } from './data.ts';
 import { sacrificePoolOnKilled, sacrificePoolRound } from './hooks.ts';
 
@@ -40,6 +43,14 @@ export const SACRIFICE_POOL_ABILITY_DEF: AbilityDef = {
     },
   },
 };
+
+/** 异常场：献祭池地形不被别人改掉（深度 100） */
+export const SACRIFICE_POOL_ANOMALY_FIELD_DEF: AbilityDef = anomalyFieldDef(
+  SACRIFICE_POOL_ANOMALY_FIELD,
+  '异常场',
+  '这块地形不会被别的机制改掉：要改它的那条能力，信息深度必须比 100 更深。',
+  SACRIFICE_POOL_ANOMALY_DEPTH,
+);
 
 export const REAPER_TRAIL_ABILITY_DEF: AbilityDef = {
   id: REAPER_TRAIL_ABILITY,

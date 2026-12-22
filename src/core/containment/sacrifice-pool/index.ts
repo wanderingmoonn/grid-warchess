@@ -16,7 +16,7 @@ import {
   SACRIFICE_POOL_DEF,
   REAPER_TRAIL_ABILITY,
 } from './data.ts';
-import { REAPER_TRAIL_ABILITY_DEF, SACRIFICE_POOL_ABILITY_DEF } from './abilities.ts';
+import { REAPER_TRAIL_ABILITY_DEF, SACRIFICE_POOL_ABILITY_DEF, SACRIFICE_POOL_ANOMALY_FIELD_DEF } from './abilities.ts';
 import { SACRIFICE_POOL_STEP_HOOK } from './hooks.ts';
 import { REAPER_AI } from './ai.ts';
 
@@ -34,6 +34,7 @@ export {
 export const SACRIFICE_POOL_ABILITIES: AbilityDef[] = [
   SACRIFICE_POOL_ABILITY_DEF,
   REAPER_TRAIL_ABILITY_DEF,
+  SACRIFICE_POOL_ANOMALY_FIELD_DEF,
 ];
 
 /**

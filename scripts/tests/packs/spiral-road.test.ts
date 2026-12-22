@@ -12,7 +12,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/spiral-road.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, unitHeightOf, isAirborne, visionOf, fireExternalEnter } from '../../../src/core/rules.ts';
+import { applyAction, unitHeightOf, isAirborne, visionOf, fireExternalEnter, terrainChangeVeto, changeTerrain } from '../../../src/core/rules.ts';
 import { turnDirection, minSquareCenter, connectedSpiralRoad } from '../../../src/core/containment/spiral-road/geometry.ts';
 import {
   SPIRAL_ROAD,
@@ -341,6 +341,24 @@ export function run() {
     assert.ok(u.x >= 0 && u.y >= 0 && u.x < s.w && u.y < s.h, `不能落到图外：(${u.x},${u.y})`);
   });
 }
+
+  test('异常场（螺旋路 1000 / 献祭池 100）：别的机制要改这格地形会被挡回，深度没它深就改不动', () => {
+    const s = flat();
+    road(s, 5, 5);
+    s.tiles[5 * s.w + 7].terrain = SACRIFICE_POOL;
+    // 普通能力（深度 0）想改 → 挡
+    assert.equal(terrainChangeVeto(s, 'earth', 5, 5, 'forest'), true, '螺旋路异常场（1000）挡住深浅 0 的改地形');
+    assert.equal(terrainChangeVeto(s, 'earth', 7, 5, 'forest'), true, '献祭池异常场（100）挡住深浅 0 的改地形');
+    // 直接改：改不动
+    assert.equal(changeTerrain(s, 'earth', 5, 5, 'forest'), false, 'changeTerrain 被异常场否决');
+    assert.equal(s.tiles[5 * s.w + 5].terrain, SPIRAL_ROAD, '螺旋路原地不动');
+    // 深度 1000 的能力（瘦长不死之身）改螺旋路：平手 → 不表态（照常改）
+    assert.equal(terrainChangeVeto(s, 'earth', 5, 5, 'forest', 'slender-immortal'), false, '平手不挡（引擎照常改）');
+    // 深度 1000 的能力改献祭池：比它深 → 放行
+    assert.equal(terrainChangeVeto(s, 'earth', 7, 5, 'forest', 'slender-immortal'), false, '深度 1000 压过献祭池异常场 100');
+    // 献祭能力（1）改自己（平手？1 < 100）→ 被挡
+    assert.equal(terrainChangeVeto(s, 'earth', 7, 5, 'forest', 'sacrifice-pool-harvest'), true, '深度 1 改不动献祭池');
+  });
 
 function api_canStand(s, x, y, type) {
   return abilityApi.canStandAt(s, 'earth', x, y, type);

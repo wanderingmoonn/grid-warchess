@@ -25,6 +25,26 @@ export interface TerrainAbilityHooks {
   onEnter?: (c: TerrainHookCtx) => void;
   onRoundStart?: (c: TerrainHookCtx) => void;
   onUnitKilled?: (c: KillCtx) => void;
+  /**
+   * 「要改这块地形了，你让不让？」（2026-12-22「异常场」用）。
+   * 返回 `true` = 否决（这格地形保持原样）、`false` = 放行（压过——没有东西能挡）、
+   * `undefined` = 不表态（照常改）。
+   */
+  terrainChange?: (c: TerrainChangeCtx) => boolean | undefined;
+}
+
+/** 「改地形前裁决」的上下文：谁、想把这格的什么地形改成什么 */
+export interface TerrainChangeCtx {
+  state: GameState;
+  /** 这格现在的地形（也是挂「异常场」能力的那块地形） */
+  terrain: Terrain;
+  board: string;
+  x: number;
+  y: number;
+  /** 想改成什么地形 */
+  to: Terrain;
+  /** 是哪条能力在改（深度比较用；没来源 = 深度 0） */
+  sourceAbility?: string;
 }
 
 /** 能力能不能挂在地形上（写了 mount: 'terrain' / 'both'） */
@@ -103,6 +123,25 @@ export function runTerrainAbilityKilled(
   abilitiesOfTerrain: (terrain: Terrain) => readonly string[],
 ): void {
   for (const terrainId of terrainIds) runTerrainAbilityOnUnitKilled(terrainId, c, abilitiesOfTerrain);
+}
+
+/**
+ * 改地形前问这一格的地形能力（「异常场」）：`true` = 否决；`false` = 放行；
+ * `undefined` = 没人表态（照常改）。
+ *
+ * 只看**当前这格地形**挂了的地形能力，按 id 顺序问，第一个表态的说了算。
+ */
+export function runTerrainAbilityTerrainChange(
+  c: TerrainChangeCtx,
+  abilitiesOfTerrain: (terrain: Terrain) => readonly string[],
+): boolean | undefined {
+  for (const id of abilitiesOfTerrain(c.terrain)) {
+    const fn = hooksOf(id)?.terrainChange;
+    if (!fn) continue;
+    const verdict = fn(c);
+    if (verdict !== undefined) return verdict;
+  }
+  return undefined;
 }
 
 /** 这块地形（定义上）挂了哪些能力 id */

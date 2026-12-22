@@ -134,6 +134,7 @@ import {
   unitsOf,
   utype,
   adjacentRequirementText,
+  heightOfTerrain,
   hidesInFog,
   hiddenFromAllFoes,
   sameTeam,
@@ -2434,6 +2435,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="stat-grid stat-grid-tile">
           <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
+          <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}高度</span><b>${heightOfTerrain(s, terrain)} 层</b></div>
           ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久 · 甲 ${bridge.armor}</b></div>` : ''}
           ${
             attrsLine

@@ -59,7 +59,7 @@ import {
   usesEvolutionTree,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainPassable, terrainNavigable, terrainRecordOf } from './terrain-defs.ts';
-import { runTerrainAbilityKilled, runTerrainEnter, runTerrainRoundStart } from './terrain-ability.ts';
+import { runTerrainAbilityKilled, runTerrainAbilityTerrainChange, runTerrainEnter, runTerrainRoundStart } from './terrain-ability.ts';
 import { terrainBlocksSight, visionSourceSees } from './sight.ts';
 import type {
   AbilityHooks,
@@ -401,6 +401,52 @@ export function grantTempAbility(s: GameState, u: Unit, ids: string[], turns: nu
  * 根因是把"读投影"和"写真身"混用了。修法是**显式收一个 board**：
  * 读、写、记三处都用同一张图。
  */
+/**
+ * 「改地形前裁决」（2026-12-22「异常场」用）：某条机制要把 `(board,x,y)` 这格的地形
+ * 从现在的改成 `to` 之前，先问这一格当前地形挂的地形能力（`TerrainAbilityHooks.terrainChange`）。
+ *
+ * 返回 `true` = **否决**这次改地形（这格保持原样）；`false`/`undefined` = 放行。
+ * 深度比较写在能力自己的钩子里（`containment/common/abilities/anomaly-field.ts`），
+ * 核心只负责问——和「状态施加前」「强制位移前」「死亡前」同一套。
+ *
+ * `sourceAbility`：是哪条能力在改（用来比深度；没来源按 0）。
+ */
+export function terrainChangeVeto(
+  s: GameState,
+  board: BoardId,
+  x: number,
+  y: number,
+  to: Terrain,
+  sourceAbility?: string,
+): boolean {
+  const t = tileAtOn(s, board, x, y);
+  if (!t) return false;
+  const verdict = runTerrainAbilityTerrainChange(
+    { state: s, terrain: t.terrain, board, x, y, to, sourceAbility },
+    (tid) => terrainRecordOf(tid).abilities ?? [],
+  );
+  return verdict === true;
+}
+
+/**
+ * 改一格地形（带上面的「改地形前裁决」）。返回是否真的改了。
+ * 把关卡事件/地形工具/扩展里所有「把某一格改成另一种地形」都收到这里。
+ */
+export function changeTerrain(
+  s: GameState,
+  board: BoardId,
+  x: number,
+  y: number,
+  to: Terrain,
+  sourceAbility?: string,
+): boolean {
+  const tile = tileAtOn(s, board, x, y);
+  if (!tile || tile.terrain === to) return false;
+  if (terrainChangeVeto(s, board, x, y, to, sourceAbility)) return false;
+  setBoardTile(boardOf(s, board), idxOn(s, board, x, y), { ...tile, terrain: to });
+  return true;
+}
+
 export function patchTerrain(
   s: GameState,
   board: BoardId,
@@ -409,6 +455,8 @@ export function patchTerrain(
   turns: number,
   /** 谁的回合数（施法者席位）；不传 = 当前行动方（`s.current`） */
   owner?: PlayerId,
+  /** 是哪条能力在改地形（异常场比深度用；不传按 0） */
+  sourceAbility?: string,
 ): number {
   // 2026-12-18 第 8 节（C2）：「持续 N 回合」按**施放者自己的回合数**（seatTurn）算
   const until = ownTurnOf(s, owner ?? s.current) + Math.max(1, Math.round(turns));
@@ -429,6 +477,8 @@ export function patchTerrain(
      * 所以判据放在这里，而不是让每个扩展各自记得避开。
      */
     if (t.terrain === 'city' || bridgeAt(t)) continue;
+    // 2026-12-22「异常场」：这格地形挂着异常场、且它比施放方更深 → 拒绝改这一格
+    if (terrainChangeVeto(s, board, x, y, terrain, sourceAbility)) continue;
     // board 只在地球以外的图才写进记录：老存档/地球那条路一个字节都不变
     const who = owner ?? s.current;
     patch.push(board === EARTH ? { x, y, from: t.terrain, until, owner: who } : { x, y, board, from: t.terrain, until, owner: who });
@@ -548,7 +598,8 @@ export const abilityApi: AbilityApi = {
     return u.hp > 0;
   },
   grantTempAbility: (s, u, ids, turns) => grantTempAbility(s, u, ids, turns),
-  patchTerrain: (s, board, cells, terrain, turns, owner) => patchTerrain(s, board, cells, terrain, turns, owner),
+  patchTerrain: (s, board, cells, terrain, turns, owner, sourceAbility) => patchTerrain(s, board, cells, terrain, turns, owner, sourceAbility),
+  changeTerrain: (s, board, x, y, to, sourceAbility) => changeTerrain(s, board, x, y, to, sourceAbility),
   pushLog,
   citiesOf,
   distToCity,
@@ -714,10 +765,8 @@ export function fireExternalEnter(
     return true;
   }
   if (kind === 'terrain') {
-    const tile = tileAtOn(s, at?.board ?? EARTH, x, y);
-    if (!tile) return false;
-    setBoardTile(boardOf(s, at?.board ?? EARTH), idxOn(s, at?.board ?? EARTH, x, y), { ...tile, terrain: id as Terrain });
-    return true;
+    // 2026-12-22：外部纳入地形也过「改地形前裁决」（异常场可挡）
+    return changeTerrain(s, at?.board ?? EARTH, x, y, id as Terrain);
   }
   if (kind === 'ability') {
     // 默认：挂到 `at` 那格上的一个地面单位（谁站那格就挂给谁）
@@ -7249,6 +7298,8 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
 
       const i = idxOn(s, EARTH, x, y);
       const bridge = bridgeAt(tile);
+      // 2026-12-22「异常场」：关卡事件改地形也问一句
+      if (terrainChangeVeto(s, EARTH, x, y, act.to)) continue;
       const next: Tile = { ...tile, terrain: act.to };
       if (bridge && act.to === 'deep') {
         if (bridge.source === 'unit') washedOut.add(bridge.unitId);

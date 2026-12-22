@@ -130,7 +130,12 @@ export interface AbilityApi {
    * 月球投影）时，写入落在**地球**那一格——月球没变、地球凭空长树。
    * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
    */
-  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId): number;
+  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId, sourceAbility?: string): number;
+  /**
+   * 把**一格**地形改成另一种（会先过「改地形前裁决」，异常场可挡）。返回是否真的改了。
+   * `sourceAbility` = 是哪条能力在改（用来比信息深度；不传按 0）。
+   */
+  changeTerrain(s: GameState, board: BoardId, x: number, y: number, to: Terrain, sourceAbility?: string): boolean;
   /**
    * 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球。
    *

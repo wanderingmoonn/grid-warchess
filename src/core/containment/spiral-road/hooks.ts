@@ -16,7 +16,7 @@ import type { GameState, Terrain, Unit } from '../../types.ts';
 import type { ExpansionHooks } from '../../expansions.ts';
 import { boardOf } from '../../board.ts';
 import { tileAtOn } from '../../query.ts';
-import { SPIRAL_HEIGHT_KEY, SPIRAL_LAST_DIR_KEY, SPIRAL_ROAD, SPIRAL_STEPS_KEY, SPIRAL_TRIGGER_STEPS } from './data.ts';
+import { SPIRAL_HEIGHT_KEY, SPIRAL_LAST_DIR_KEY, SPIRAL_ROAD, SPIRAL_STEPS_KEY, SPIRAL_TRIGGER_STEPS, SPIRAL_ROAD_ABILITY } from './data.ts';
 import { connectedSpiralRoad, minSquareCenter, turnDirection } from './geometry.ts';
 import { releaseUnfieldedContainment } from './release.ts';
 
@@ -97,13 +97,20 @@ function expandAdjacent(
   x: number,
   y: number,
   hashPick: (s: GameState, salt: number, n: number) => number,
+  api?: { changeTerrain?: (s: GameState, board: never, x: number, y: number, to: Terrain, sourceAbility?: string) => boolean },
 ): number {
   const cand = frontierOf(s, board, x, y);
   if (cand.length === 0) return 0;
   const pick = cand[hashPick(s, (x * 131 + y) ^ (cand.length << 8), cand.length)]!;
   const g = boardOf(s, board as never);
   const tile = g.tiles[pick.y * g.w + pick.x];
-  if (tile) tile.terrain = SPIRAL_ROAD as Terrain;
+  if (!tile) return cand.length;
+  // 2026-12-22「异常场」：蔓延也要过「改地形前裁决」（来源 = 螺旋路自己的能力）
+  if (api?.changeTerrain) {
+    api.changeTerrain(s, board as never, pick.x, pick.y, SPIRAL_ROAD as Terrain, SPIRAL_ROAD_ABILITY);
+  } else {
+    tile.terrain = SPIRAL_ROAD as Terrain;
+  }
   return cand.length;
 }
 
@@ -154,7 +161,7 @@ export function spiralUnitStep(c: {
       // 什么都不发生——玩家走满 10 格以为"效果消失了"。这里补一句，让人知道触发过。
       c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：但场上已经有全部收容物，没有可放进来的');
     }
-    const grew = expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick);
+    const grew = expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick, c.api as never);
     if (released && grew === 0) {
       // 相邻全是螺旋路 → 没格可扩；也说明一下（不然只看到"放了谁"却看不到"改格"）
       c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：四周都已是螺旋路，没能继续蔓延');

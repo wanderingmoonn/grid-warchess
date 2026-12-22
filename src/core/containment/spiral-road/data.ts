@@ -26,6 +26,13 @@ export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
  * 除了名字和单字（`S`）外，和 `plain` 一模一样——异常效应由 `hooks.ts` 的 `onUnitStep` 做。
  * `owner` 用本包 id（`terrainTableFor` 按包并表）。
  */
+/** 异常场能力 id（2026-12-22）：螺旋路这个地形的「不被别人改掉」——信息深度 1000 */
+export const SPIRAL_ROAD_ANOMALY_FIELD = 'spiral-road-anomaly-field';
+/** 异常场的信息深度：1000（用户 2026-12-22 定——比献祭池的 100 深） */
+export const SPIRAL_ROAD_ANOMALY_DEPTH = 1000;
+/** 螺旋路自己的「特殊机制」能力 id（高度/触发/离开都归它，好做信息深度比较） */
+export const SPIRAL_ROAD_ABILITY = 'spiral-road-anomaly';
+
 export const SPIRAL_ROAD_DEF: TerrainDef = {
   id: SPIRAL_ROAD,
   name: '螺旋路',
@@ -39,4 +46,5 @@ export const SPIRAL_ROAD_DEF: TerrainDef = {
   owner: CONTAINMENT_ID,
   surface: true,
   passage: 'ground',
+  abilities: [SPIRAL_ROAD_ABILITY, SPIRAL_ROAD_ANOMALY_FIELD],
 };

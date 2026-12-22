@@ -15,7 +15,11 @@ export {
   SPIRAL_STEPS_KEY,
   SPIRAL_LAST_DIR_KEY,
   SPIRAL_ROAD_DEF,
+  SPIRAL_ROAD_ABILITY,
+  SPIRAL_ROAD_ANOMALY_FIELD,
+  SPIRAL_ROAD_ANOMALY_DEPTH,
 } from './data.ts';
+export { SPIRAL_ROAD_ABILITIES, SPIRAL_ROAD_EFFECT_DEF, SPIRAL_ROAD_ANOMALY_FIELD_DEF } from './abilities.ts';
 export { connectedSpiralRoad, minSquareCenter, turnDirection } from './geometry.ts';
 export { SPIRAL_ROAD_HOOKS, spiralUnitStep, spiralHeightDeltaOf } from './hooks.ts';
 export {
