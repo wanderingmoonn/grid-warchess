@@ -1,0 +1,116 @@
+# 收容物 · 物品型（C 步）方案：四件收容物物品（2026-12-22 定）
+
+> **进度只看第一节的进度表**；每做完一步就改它。
+> 这份写「做什么、为什么、验收什么」；口径依据见 §2 的拍板记录。
+> 上一段：`docs/PLAN-CONTAINMENT-R4-2026-12-21.md`（地形线 A/B/B2 已完成）；
+> 冲突规则：`docs/AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`；
+> 交接：`docs/HANDOVER-CONTAINMENT-2026-12-22.md`。
+
+---
+
+## 一、进度表
+
+**总目标**：让「物品型收容物」这条路跑通——四件真的收容物物品，从易到难
+（万能药瓶 → 法棍 → 甜味空气糖 → 占据面具），同时补齐物品层缺的那些口子。
+
+| 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
+|---|---|---|---|
+| **0. 方案定稿** | 四件物品的规则、信息深度（法棍 101 / 生物力场 37 / 腐烂 7）、不占槽、多形态归并、新裁决时机（「扣血前」）定下来 | 用户确认 §2 的拍板 | ✅ 完成（2026-12-22，见 §2） |
+| **A. 物品层地基** | ① **`ItemDef` 补 `traits` 沙盒**（和 `UnitTypeDef`/`TerrainDef` 同一个写法；`containment/index.ts` 里那句强转读 `traits` 换成正常读）；② **不占槽位**：一个「不计容量」的槽（`slot:'anomaly'` 或等价）——`canAddItem` 认它永远放得进，`SLOT_NAMES` 给中文名，背包/规则书自动分组；③ **「物品授予能力」接通**：`abilitiesOf`（`rules.ts:378`）并入 `grantedAbilitiesOf` —— 生效中的物品 `grantsAbility` 进单位能力表，挂钩子/查询全认得（补之前只有 `extraAbilities`/`tempAbilities` 能被看见） | `test:rules`：物品不占槽放得进背包、槽满也能捡；写 `grantsAbility` 的物品在背包且生效时，单位真的拥有那条能力（`hasAbilityIn`/钩子被调用），拿掉物品就没了；`ItemDef.traits['containment:anomaly']` 能被未进场候选按形态归并；`tsc` 绿 | ⬜ 未完成 |
+| **B. 万能药瓶（第 12 只，最简单）** | 物品 `slot:'anomaly'`、`activate:'active'`、**不写 `consume`**（无限次）、`onUse`：清除全部 `polarity==='debuff'` 状态 + 回满（按 `maxHpOf`）；`useProblem`：没负面状态且已满血时给一句「现在用不上」；`onUse` 返回 `null` 时 `useItemAction` 不扣行动（已由现有约定）；`visible` 由作者定（默认 `always`）；`traits` 可写 anomaly（单形态，不写也归并成自己） | 开了收容包：物品在本局物品表；用一次清掉负面状态并回满血；无限次可用；无状态满血时不能用；规则书列出；存档往返 | ⬜ 未完成 |
+| **C. 法棍（第 13 只，新裁决时机）** | 物品 `slot:'anomaly'`、`passive` + `grantsAbility` 挂一条能力（深度 **101**）。**新时机：「攻击不能减小伤害」**——攻击距离 `≤ 1`（含同格）时，这一击里**所有能让伤害变小的修正都不生效**：护甲（`computeDamage` 里 `ctx.damage - ctx.armor`）、`damage` 阶段的减伤（`damageTakenMul` 等）、`absorbDamage` 扣减。怎么做：攻击开始记一个原始值；任何一处要缩小伤害时，先比「攻击方这条能力的深度」和「该修正来源的深度」（护甲无深度 = 0）——攻击方更深就跳过缩小 | `test:rules`：相邻攻击（含同格）时，目标带护甲/减伤/锁血全吞都打不出减免；距离 > 1 时照常被减免（不生效）；深度比 101 深的减免仍有效；开了收容包才有，关包行为不变 | ⬜ 未完成 |
+| **D. 甜味空气糖（第 14 只，能力 + 开关 + 技能）** | 物品 `slot:'anomaly'`、`consume:true`；`onUse`：给使用者挂「生物力场」能力（深度 **37**）；**消耗时在别的随机空地再放一件**（`state.drops` 加 `item:<id>`，确定性随机挑落点，不放回原处）。**生物力场**：射程翻倍、视野 +2、移动 +1、攻击次数翻倍、护甲翻倍、**「即将掉血前减 10 点」**（新的统一扣血前时机，和法棍/腐烂按深度比；减到 0 为止）、**技能「踏空」**（仿御空 `sky-step.ts`：切换空中/地面，走 `registerSkill`，不要求修士身份）；**维护费**：每回合开始从所属阵营金库扣 50 金币，扣不起 → 本回合能力全部钩子失效（按回合标记） | `test:rules`：使用后获得能力、物品消失；射程/视野/移动/攻击次数/护甲按规则生效；被攻击时掉血量少 10；扣不起维护费的那一回合效果全失效，下回合又能扣时恢复；踏空能在空/地间切换；使用后别处地上出现同一件；信息深度 37 vs 法棍 101 时法棍赢 | ⬜ 未完成 |
+| **E. 占据面具（第 15 只，最复杂）** | 物品 `slot:'anomaly'`。地上时：半径 2 内的单位逐个被**强制靠近**（`forcedWalk` 走现成组件）+ 戴上面具（物品从地上消失、挂到单位身上）→ **`convertUnit` 改成面具的阵营**（面具自己的席位/阵营）。控制期间：`canCommand` 封掉移动/攻击/攻城/技能/建造/用设备（玩家不能指挥）；**单兵 AI 接管**（`Unit.custom.unitAiProfile` 覆盖，不按兵种）：视野翻倍、追视野内血量最少的敌人；**每回合开始挂 1 层「腐烂」**（深度 **7**，固定 10% 最大生命、无视护甲、层数 = 剩余回合数）；**戴面具者死亡 → 面具掉回地上**（`onUnitKilled` → `drops`）并能再次触发（注意防止同回合无限连锁） | `test:rules`：地上时 2 格内单位被拉近并戴上面具、换阵营；戴面具的单位不能下指令、由 AI 驱动追最弱者；每回合开始掉 10% 最大生命（无视护甲）；死亡后物品回到地上并再次生效（不无限连锁）；深度 7 能被比 7 深的减伤挡住 | ⬜ 未完成 |
+| **F. 规则书 + 测试收尾** | 规则书 `manualNotes` 补四件的机制说明（`containment/index.ts`，和 `npm run manual` 一起提交）；测试按「守规则不钉数值」写；更新 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §一 C 行与 `docs/ROADMAP.md` 收容行 | `npm run ci` 一轮 exit 0；`grep` 不到旧探针被这几件替代 | ⬜ 未完成 |
+
+> 步序说明：A 是四件共用的地基；B→E 一件一只做，每件做完停下交作者实机看（`AGENTS.md` 二·五）；F 收尾。
+> 一只收容物 = 一个文件夹 `src/core/containment/<名字>/`，`CONTAINMENT_MODULES` 加一项（`items` 由 `assembleContainment` 拼）。
+
+---
+
+## 二、拍板记录（用户 2026-12-22 定，别再反着改）
+
+1. **多形态归并**：物品也走 `traits['containment:anomaly']`——**给 `ItemDef` 补可选的 `traits` 沙盒**（和兵种/地形同一个写法）。
+2. **不占槽位**：四件收容物物品都**不占用现有槽位（不挤 `gear` 的 3 格）**；走一个「不计容量」的槽（见 §三 A）。
+3. **掉地上就正常能被看见**：不要隐身物品（`visible` 由作者按件定，但掉地上的物品按现有落物规则显示）。
+4. **法棍**：装备（`passive` + `grantsAbility`）后，**近战攻击（攻击距离 ≤ 1，含同格）「完全无视所有减伤」**——含义是**任何伤害修正都不能让伤害变小**，**包括护甲**；深度 **101**。
+5. **空气糖维护费**：**每回合开始**从**它所属阵营的金库**扣 **50 金币**；扣不起 → 这条能力**本回合标记为失效**（下回合重新算）。
+6. **生物力场深度 37**、**腐烂深度 7**、**法棍深度 101**——深度大的否决深度小的（同一套「信息深度」比较）。
+7. **减伤裁决时机**：力场的「受到伤害时减少 10 点」是在**任何一次即将掉血前**检定一次——把这次要扣的血减 10（不足则减到 0，**负数为 0**）；它和法棍的「不能减少」冲突时**按信息深度比较**。
+8. **腐烂**：每回合获得 1 层 = **剩余回合数**；每回合初损失 **10% 最大生命（固定，不随层数增大）**、**无视护甲**。
+9. **法棍的「≤ 1」不排除同格**。
+
+---
+
+## 三、架构：每件落在哪、要补什么
+
+| 件 | 现有可用的 | 要补的 |
+|---|---|---|
+| **A 地基** | `ItemDef`（`types.ts:610`）；`assembleContainment` 已拼 `items`；`itemTableFor` 按启用包过滤；`containment/index.ts:352` 已在读 `it.traits`（强转） | ① `ItemDef.traits?: Record<string, unknown>`；② 无容量槽（`slot:'anomaly'` + `canAddItem` 放行 + `SLOT_NAMES` 中文名）；③ `abilitiesOf` 并入 `grantedAbilitiesOf`（`items.ts:374`） |
+| **B 药瓶** | `useItemAction`：不写 `consume` 且不写 `left` → 不消耗、保留在背包；`onUse` / `useProblem` 钩子；`putStatus` 等状态表；`maxHpOf` | 只写物品定义 + `onUse`/`useProblem` 函数体 |
+| **C 法棍** | `grantsAbility`（A 补完才有用）；`DAMAGE_STAGE`、`ARMOR_STAGE`、`absorbDamage`；`computeDamage` 在 `rules.ts:4720~`；`hitDistance`（攻击距离） | **新时机：攻击不能减小伤害**——`computeDamage` 记原始伤害，任何缩小处（护甲 / `damage` 阶段 / `absorbDamage`）先比深度；「近战」= `距离 ≤ 1`（含同格）；深度 101 |
+| **D 空气糖** | `modifyRange` / `modifyVision` / `modifyMove` / `modifyAttacks` / `modifyArmor` 五个扩展钩子都已存在（`expansions.ts`）；`absorbDamage`；`registerSkill` + `sky-step.ts`（御空）；`state.players[owner].gold`；`state.drops` | ① **新时机：扣血前修正**（即将 `debitHealth` 前问一遍「谁要改这次扣血」——力场减 10 在这里应答，按深度比）；② **能力失效开关**（按回合的标记，钩子先查它）；③ 维护费：`onTurnStart` 扣 50，扣不起置失效；④ **踏空技能**（`registerSkill`，照 `sky-step.ts`，不要求修士身份；技能要出现在能力/面板里）；⑤ 「别处随机空地再放一件」走 `drops` + 确定性 `hashPick` |
+| **E 面具** | `forcedWalk`（`forced-move.ts`）；`convertUnit`；`canCommand`（`expansions.ts:658`，`commandBlockedBy` 唯一调用点）；`unit-ai` 单兵接管（`unitAiOf` 读 `def.aiProfile`，`Unit.custom.unitAiProfile` 可做单兵覆盖）；`registerUnitAiProfile`；`decay.ts`（衰朽 = 腐烂的样板）；`onUnitKilled`；`drops` | ① **物品落地触发**（现在没有「物品被放进 drops 时」的时机；而只会被 `pickUpItemDrops` 自动捡或点拾取）；② 强制靠近 + 戴上面具（删 drop、物品进背包或绑定）；③ 面具自己的阵营/席位；④ 单兵 AI 接管 + 追「视野内血量最少」；⑤ `canCommand` 封指令；⑥ 死亡掉回地上 + 防同回合无限连锁；⑦ 腐烂状态（`rot`，深度 7） |
+
+---
+
+## 四、新裁决时机总结（现在共 5 个 → 加 2 个）
+
+| 时机 | 谁比较 | 用在 |
+|---|---|---|
+| 状态施加前 `diffStatusEffect` | 施压方 `sourceAbility` | 既有 |
+| 强制位移前 `diffDisplace` | 施压方 `sourceAbility` | 既有 |
+| 死亡前 `diffKill` | `killerAbility` | 既有 |
+| 改地形前 `terrainChange` | 施压方 `sourceAbility` | 既有 |
+| 心智扭曲前 `diffMind` | 施压方 `sourceAbility` | 既有 |
+| **攻击不能减小伤害**（新） | 攻击方能力深度 vs 各修正来源深度（护甲按 0） | 法棍 101；被更深的减免压住 |
+| **扣血前修正**（新） | 要扣血事件的能力深度 vs 减伤能力深度 | 力场 37（减 10）对腐烂 7；两处都随时可被更深者否 |
+
+口径（`containment/common/info-depth.ts`）：施压方更深 → 放行；抵抗方更深 → 否决；平手 → 不表态（照常）。
+
+---
+
+## 五、架构地图（动手前先读）
+
+| 文件 | 干什么 |
+|---|---|
+| `src/core/types.ts` `ItemDef`(~610) / `ItemInstance`(~703) | 物品定义/实例；`traits` 建议加在 `ItemDef` 上（可选） |
+| `src/core/items.ts` | `itemTableFor` / `itemDefIn` / `addItem` / `removeItem` / `slotCapsOf` / `slotCapOf` / `slotUsedOf` / `canAddItem`(~265) / `canPickUp` / `grantedAbilitiesOf`(~374) / `itemModEntriesOf` / `itemModsOf` |
+| `src/core/item-actions.ts` | 拾取(`pickUpItemDrops` ~130)、使用(`useItemAction` ~377)、放下(`dropItemAction`)、死亡(`dropItemsOnDeath`)、`useProblem`/`onUse` 调用 |
+| `src/core/rules.ts` | `abilitiesOf`(~378)；`computeDamage`(~4720) 伤害链；`hurtUnit`(~1008) / `hurtPhysical`(~1161) / `debitHealth`；`attacksPerTurn`(~3212)；`commandBlockedBy`(~6677)；`fireExternalEnter`(~710，`onItemEnteredFromOutside` 分派)；`convertUnit`(~5389) |
+| `src/core/items.ts` `ItemDef.grantsAbility` 注释 | 「效果走能力」的承诺——今天没接通，A 步补 |
+| `src/core/expansions.ts` | `ExpansionHooks`：`modifyRange/modifyVision/modifyMove/modifyAttacks/modifyArmor/modifyDamage/absorbDamage`、`canCommand`、`onTurnStart/onTurnEnd/onUnitKilled`、`onItemEnteredFromOutside`、`redactItem/redactUnit`、`hideTerrain` |
+| `src/core/cultivation/skills/sky-step.ts` | 御空样板：`registerSkill` + `layer='air'` 切换 |
+| `src/core/containment/elder/decay.ts` | 衰朽状态样板（每回合 10% 最大生命、层数=剩余回合、`putStatusFromExtension`） |
+| `src/core/containment/wax/ward.ts` / `slender/immortal.ts` | `absorbDamage`「吞掉全部」的样板 |
+| `src/core/forced-move.ts` | `forcedWalk`（逐格、过 `askDisplaceGate`） |
+| `src/core/unit-ai.ts` / `unit-ai-turn.ts` | 单兵 AI 接管：`unitAiOf` 读 `def.aiProfile` / `unit.custom.unitAiProfile`；`nextClaimedAction` |
+| `src/core/containment/sacrifice-pool/ai.ts` | 单兵 AI 写法样板（追最近 / 够得着就打 / 随机游走） |
+| `src/core/containment/placement-hooks.ts` | 收容包外部进场落点：目前只接了单位/地形，**物品没接**（`fireExternalEnter` 物品会兜底掉在 `at`） |
+| `src/core/containment/index.ts` | `CONTAINMENT_MODULES` 加物品模块；`manualNotes` 补说明；`setUnfieldedCandidateSource` 里物品已按 `traits` 归并 |
+| `src/core/fog.ts` `redactItems`(~108) | 对手视图按 `visible` 裁背包物品；地上 `drops` 只按格子视野裁（不看 `visible`） |
+| `scripts/build-manual.ts` `itemsTableOnly`(~3371) | 规则书物品表（按槽位分组，`EQUIP` 之外的归「丹药 / 藏书 / 法器」一组） |
+| `scripts/tests/items.test.ts` / `item-actions.test.ts` | 物品层规则测试样板 |
+| `docs/AGENTS.md` 二·二 | 测试只盯规则、不钉数值/文案 |
+
+---
+
+## 六、验收与规矩
+
+- **重构期规矩**（`AGENTS.md` 二·五）：一次只做一个模块（A→B→C→D→E→F），每步 `npx tsc --noEmit` + `npm run test:ui` + `npm run test:rules` 全绿才 commit；**不 push 到 main、不在 main 上做（自己的分支照常 push）**；改了 `src/core/` 要停下交人实机看。
+- **测规则不钉数值/文案**（`AGENTS.md` 二·二）：新测试标题要能读成一句规则（"带护甲的兵被法棍打到时不吃减免"），断言用关系（`>`/`<`）而不是具体数字。
+- **收容包红线**：包内不 import `rules.ts` / `unit-ai.ts`；能力/钩子只用 `AbilityApi`、`Expansion.unitAi` 表、纯查询函数。
+- **旧存档兼容**：物品不新增存档字段（实例仍只存 id/uid/slot/left/on）；改 `types.ts` 只加可选字段，不动版本号。
+- **规则书**：`npm run manual` 产物与代码同一次提交。
+
+---
+
+## 七、不做的（本轮别碰）
+
+| 不做 | 原因 |
+|---|---|
+| 给收容物物品单独开槽位 | 用户定：都不占槽位 |
+| 修改 `ItemDef` 现有字段语义（`activate`/`visible`/`consume`） | 沿用 R3 口径 |
+| AI 主动买卖/使用物品 | 沿用 R3：先不管 |
+| 旧存档迁移 | 无存档形状变化 |
+| 兵种编辑器/上帝模式新形式的入口 | 先跑通关卡里的出现方式 |
