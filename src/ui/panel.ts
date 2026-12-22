@@ -3556,9 +3556,17 @@ export interface TopbarState {
   /**
    * 顶栏「第 N 回合」显示的数：传**回合数** `state.round`（走完一圈才算一轮，
    * 2026-12-18 席位重构后的口径）——不是 `state.turn`（那是行动序号，多方局里
-   * 一个「回合」能跳好几下）。没传就退回 `turn`（老调用方/测试兼容）。
+   * 一个「回合」能跳好几下）。
+   *
+   * 2026-12-22 用户报"三个阵营的关卡里显示成了 turn"：查下来只有一个来源，
+   * 就是这里。为防止哪个调用方漏传 `round` 时又退化成 turn（那正是"多方局看起来
+   * 涨得飞快"的样子），没传时不再直接拿 `turn` 顶上去：有 `round` 才算回合数，
+   * 没有就按行动序号除以席位数量粗算一个（老调用方/测试兼容，和 save-migrate
+   * 补老档的公式一致）。
    */
   round?: number;
+  /** 这一局几个席位（没传 round 时用行动序号反推回合数用）；不传按 2 算 */
+  seats?: number;
   turn: number;
   current: PlayerId;
   currentName: string;
@@ -3695,8 +3703,16 @@ function challengeChip(c: ChallengeEvalResult): string {
 }
 
 export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
+  /*
+   * 顶栏显示的回合数：有 `round` 就用 `round`；没传时**绝不直接拿 `turn` 顶上**
+   * ——`turn` 是行动序号，三方局里一圈涨三下，看起来就是"回合数变成 turn 了"。
+   * 兜底按 save-migrate 补老档的公式反推：ceil(turn / 席位数)。
+   */
+  const roundNo =
+    s.round ??
+    Math.max(1, Math.ceil(s.turn / Math.max(1, s.seats ?? 2)));
   const sig = [
-    s.round ?? s.turn,
+    roundNo,
     s.turn,
     s.current,
     s.currentName,
@@ -3728,7 +3744,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const ref = (name: string) => root.querySelector<HTMLElement>(`[data-ref="${name}"]`);
 
   const turn = ref('turn');
-  if (turn) turn.textContent = `第 ${s.round ?? s.turn} 回合`;
+  if (turn) turn.textContent = `第 ${roundNo} 回合`;
 
   const dot = ref('dot');
   if (dot) dot.className = `side-dot ${s.current.toLowerCase()}`;

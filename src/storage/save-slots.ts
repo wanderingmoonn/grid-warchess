@@ -49,8 +49,10 @@ export interface SlotRoomInfo {
 
 /** 槽的摘要：画槽列表用（存档文本本身是完整局面） */
 export interface SlotSummary {
-  /** 第几回合 */
+  /** 行动序号（`state.turn`，每结束一次回合 +1） */
   turn: number;
+  /** 第几轮（`state.round`，走完一圈才 +1）——列表上显示的「第 N 回合」用它 */
+  round?: number;
   w: number;
   h: number;
   /** 关卡名（关卡模式）；普通对局 / 战役为 undefined */
@@ -157,6 +159,7 @@ function summarize(state: GameState): SlotSummary {
   for (const c of state.cities ?? []) if (c.owner) seats.add(c.owner);
   return {
     turn: state.turn,
+    round: state.round ?? state.turn,
     w: earthW(state),
     h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),

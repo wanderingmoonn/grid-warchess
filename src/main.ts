@@ -1111,6 +1111,7 @@ let aiToken = 0;
 
 function invalidateAiRun(): number {
   godRunning = false;
+  godRunningSeat = null;
   godPassing = false;
   return ++aiToken;
 }
@@ -1352,7 +1353,7 @@ function describeSlotRecord(rec: SlotRecord): string {
   if (!sm) return '读不出来';
   const parts: string[] = [];
   if (rec.room?.code) parts.push(rec.room.spectator ? `房间 ${rec.room.code} 观战` : `房间 ${rec.room.code} · 你执 ${rec.room.seat}`);
-  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : `第 ${sm.turn} 回合`);
+  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : `第 ${sm.round ?? sm.turn} 回合`);
   if (sm.winner) parts.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
   return parts.join(' · ');
 }
@@ -2199,8 +2200,9 @@ function render(): void {
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
-    // 顶栏「第 N 回合」显示回合数（`round`，走完一圈 +1）；老存档没有 round 时退回 turn
-    round: state.round ?? state.turn,
+    // 顶栏「第 N 回合」显示回合数（`round`，走完一圈 +1）；老存档没有 round 时按席位数反推
+    round: state.round ?? Math.max(1, Math.ceil(state.turn / Math.max(1, seatsOf(state).length))),
+    seats: seatsOf(state).length,
     turn: state.turn,
     current: state.current,
     currentName: state.players[state.current].name,
@@ -6745,6 +6747,26 @@ async function runAiTurn(
   const delay = delayOverride ?? AI_SPEED_MS[aiSpeed] ?? 70;
   const alive = () =>
     token === aiToken && !aiPaused && !state.winner && state.current === player;
+  /*
+   * 2026-12-22 用户（排查「打到全灭」点了没人动、一回合没走就退出来）：
+   * 这个函数里每一处「alive() 不成立就 return」以前都是静默的——玩家只看到
+   * 工具栏一闪回到按钮，不知道是"被停止了""被暂停了""已经分出胜负"还是
+   * "回合已经交给别人"。这里统一记下最后一次为什么退出（只弹一次）。
+   */
+  let quietExitWhy = '';
+  let quietExitShown = false;
+  const noteQuietExit = (): void => {
+    if (quietExitWhy || quietExitShown) return;
+    if (token !== aiToken) quietExitWhy = 'AI 被停止或换了新对局';
+    else if (aiPaused) quietExitWhy = 'AI 被暂停了';
+    else if (state.winner) quietExitWhy = `已经分出胜负（${state.players[state.winner]?.name ?? state.winner} 胜）`;
+    else if (state.current !== player) quietExitWhy = `回合已经交给${state.players[state.current]?.name ?? state.current}`;
+    if (quietExitWhy && godMode() && !godRunning) {
+      // 只弹在上帝模式手动托管（不是正常走棋）里：正常对局玩家点暂停/停止不需要解释
+      quietExitShown = true;
+      toast(`AI 停下了：${quietExitWhy}`);
+    }
+  };
   const rejected = new Set<string>();
   /*
    * 内核选择走 core 的 `engineForAi`（2026-11-22）：
@@ -6768,12 +6790,12 @@ async function runAiTurn(
   if (state.config.aiBrain === 'net' && !state.config.commanderMode) {
     try {
       brain = await netBrain();
-      if (!alive()) return;
+      if (!alive()) { noteQuietExit(); return; }
       netPolicy = await brain.loadNetPolicy();
     } catch (err) {
       if (alive()) aiLog(`net-load: ${String(err)}`);
     }
-    if (!alive()) return;
+    if (!alive()) { noteQuietExit(); return; }
     if (!netPolicy) {
       toast(`测试 AI 没加载起来（${brain?.netLoadError() ?? '无法加载'}），本回合使用手写 AI`);
     }
@@ -6791,7 +6813,7 @@ async function runAiTurn(
       return;
     }
   }
-  if (!alive()) return;
+  if (!alive()) { noteQuietExit(); return; }
 
   /*
    * 这一回合最多走几步：**按规模算**，不是写死的 50。
@@ -6816,7 +6838,10 @@ async function runAiTurn(
    */
   const stall = aiStallGuard();
   for (; stepsRun < stepCap; stepsRun++) {
-    if (!alive()) return;
+    if (!alive()) {
+      noteQuietExit();
+      return;
+    }
     // 打完了就别再摆弄部队：只收手，不 return——这一回合还得正常交割，
     // 否则 state.current 会停在半路，沙盒的"轮到谁"和回合数都对不上。
     if (stopWhen?.()) break;
@@ -6946,7 +6971,7 @@ async function runAiTurn(
       // 否则动画刚起头就被下一个动作的重绘打断，观众只看到棋子闪了一下。
       if (routeDelay) {
         await sleep(routeDelay);
-        if (!alive()) return;
+        if (!alive()) { noteQuietExit(); return; }
       }
     }
 
@@ -6962,7 +6987,7 @@ async function runAiTurn(
    * 现在它至少能在控制台留痕：如果以后有人看到这句，说明式子该重推了
    * （或者有个"成功但没用"的动作在空转，那是卡死检测该管的事）。
    */
-  if (token !== aiToken) return;
+  if (token !== aiToken) { noteQuietExit(); return; }
   aiLog(`turn- p=${player} applied=${applied} cur=${state.current} winner=${state.winner ?? '-'}`);
   if (stepsRun >= stepCap && alive() && !state.winner) {
     const n = state.units.filter((u) => u.owner === player).length;
@@ -6973,7 +6998,7 @@ async function runAiTurn(
     );
   }
 
-  if (!alive()) return;
+  if (!alive()) { noteQuietExit(); return; }
   /*
    * 结束回合也要记一笔（2026-11-04）。
    *
@@ -9859,6 +9884,8 @@ function saveGodQuick(v: boolean): void {
 }
 /** AI 正在同时操控两边 */
 let godRunning = false;
+/** 正在让 AI 走的是哪一方的席位（工具栏那句「xx阵营AI正在走第 N 回合」用） */
+let godRunningSeat: PlayerId | null = null;
 /** 打到第几个回合（工具栏上那个"第 N 回合"）。1 是"正在打第一轮"，不是 0 */
 let godRound = 1;
 /** 上一次打完的一句话结论 */
@@ -10018,6 +10045,7 @@ function godUi() {
     })(),
     running: godRunning,
     round: godRound,
+    runningSeat: godRunningSeat ?? undefined,
     result: godResult,
     speed: godSpeed,
     speedNames: AI_SPEED_NAME,
@@ -10466,7 +10494,14 @@ async function godAfterTurn(): Promise<void> {
  * 远征 `settleStage`）**不合并**（判定标准本来就不同），只在这里登记。
  */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
-  if (!godMode() || godRunning) return;
+  if (!godMode()) {
+    toast('只有上帝模式能「交给 AI」');
+    return;
+  }
+  if (godRunning) {
+    toast('AI 已经在打了，先按「停止」再点');
+    return;
+  }
   /*
    * 2026-12-16 用户：**「交给 AI · 一回合」不要「必须两边都有战斗单位」这道护栏**——
    * 沙盒里想拿它模拟"某一方只有收容物（雕像，summonedOnly 但 category=combat 被
@@ -10480,7 +10515,8 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
 
   const token = invalidateAiRun();
   godRunning = true;
-  godRound = 1;
+  godRunningSeat = state.current;
+  godRound = Math.max(1, state.round ?? 1);
   godResult = '';
   aiPaused = false;
   clearSelection();
@@ -10508,25 +10544,46 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
    * 不是「只要有 1 方没兵就停」——擦掉雕像后 `@statue` 席没兵是常态，不该当成"打完了"。
    */
   const armyGate = () => mode === 'round' || godLiveSeats().length >= 2;
+  // 循环为什么停：记下最后一个中断点，收尾时如果没正常走到"打完了"就把它说出来
+  let stopWhy = '';
+  let turnStartRound = state.round ?? 1;
   try {
     while (token === aiToken && turns < maxTurns) {
-      if (state.winner) break;
+      if (state.winner) { stopWhy = `已经分出胜负（${state.players[state.winner]?.name ?? state.winner} 胜）`; break; }
       // 认「蛋」也是认兵：不死鸟倒下那一刻这一方在盘上是空的，
       // 按 godCombatUnits 判断就会在这里收工，复活永远等不到下一回合。
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
-      if (!armyGate()) break;
+      if (!armyGate()) {
+        stopWhy = `只剩 ${godLiveSeats().length} 方还有单位，没得打了`;
+        break;
+      }
+      godRunningSeat = state.current;
+      turnStartRound = state.round ?? 1;
+      // 这一手开始时把「第几回合」标成当前 round（而不是按行动次数累加）
+      godRound = Math.max(1, turnStartRound);
+      render();
       await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !armyGate());
       if (token !== aiToken) return;
       turns += 1;
-      // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1
-      godRound = turns + 1;
+      // 走完这一手后，下一手开始前显示的是新的 round（走完一圈才 +1）
+      godRound = Math.max(1, state.round ?? 1);
       // 400 轮到了就停（按 round，不按行动次数）
-      if (mode === 'dead' && (state.round ?? 0) - round0 >= GOD_MAX_ROUNDS) break;
+      if (mode === 'dead' && (state.round ?? 0) - round0 >= GOD_MAX_ROUNDS) {
+        stopWhy = `打到 ${GOD_MAX_ROUNDS} 轮上限还没分出胜负`;
+        break;
+      }
+      // 这一手 AI 一个单位都没动 / 甚至没把回合交出去：说清楚，别静默退出
+      const moved = (state.round ?? 1) !== turnStartRound || state.current !== godRunningSeat;
+      if (!moved) {
+        stopWhy = `轮到 ${state.players[godRunningSeat ?? state.current]?.name ?? state.current} 时 AI 没走任何一步，直接交还了`;
+        break;
+      }
       render();
     }
   } finally {
     if (token === aiToken) {
       godRunning = false;
+      godRunningSeat = null;
       godSig = '';
     }
   }
@@ -10560,6 +10617,19 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     // 交还的那一方要点名：只走了一个回合，回合方翻过面了，
     // 不说清楚就得自己盯顶栏才知道现在轮到谁
     godResult = `这一回合走完了，轮到${state.players[state.current].name}`;
+  }
+  /*
+   * 2026-12-22 用户（排查「打到全灭」点了没人动、一回合没走就退出）：
+   * 上面几处 break 以前全是静默的——玩家只看到工具栏一闪回到按钮，
+   * 不知道是"没兵了""AI 没找到动作"还是"400 轮上限"。现在只要是被
+   * 中途打断（stopWhy 非空），并且没走到"打完了/还剩N方"那种正常结论，
+   * 就把中断原因直接拼进结论里弹出来。
+   */
+  const normalEnd = liveSeats.length <= 1 || !!state.pendingEgg || turns > 0;
+  if (stopWhy && !normalEnd) {
+    godResult = stopWhy;
+  } else if (stopWhy) {
+    godResult = `${godResult}（${stopWhy}）`;
   }
   persistMatch();
   render();
@@ -11580,7 +11650,7 @@ function buildSlotViews(): SlotView[] {
     const bits: string[] = [];
     if (sm) {
       bits.push(sm.levelName ? `关卡「${sm.levelName}」` : '普通对局');
-      bits.push(`第 ${sm.turn} 回合`);
+      bits.push(`第 ${sm.round ?? sm.turn} 回合`);
       bits.push(`${sm.w}×${sm.h}`);
       bits.push(`${sm.seats} 家`);
       if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);

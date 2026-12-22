@@ -76,6 +76,8 @@ export interface GodUi {
   running: boolean;
   /** 打到第几回合（running 时有意义） */
   round: number;
+  /** 正在让 AI 走的是哪一方的席位（工具栏那句「xx阵营AI正在走第 N 回合」用） */
+  runningSeat?: PlayerId;
   /** 上一次打完的结论，空串表示还没打过 */
   result: string;
   /** AI 每步之间的停顿档位（索引到 speedNames） */
@@ -174,10 +176,13 @@ export function godBarHtml(ui: GodUi): string {
   const s = ui.state;
 
   if (ui.running) {
+    // 是哪一方的 AI 在走：有席位名就写出来（多阵营局里光说"AI"不知道是谁）
+    const seat = ui.runningSeat ?? s.current;
+    const seatName = s.players[seat]?.name ?? seat;
     return `
       <div class="cmd-head">
         <b>上帝模式</b>
-        <span class="cmd-hint">AI 正在走第 ${ui.round} 回合</span>
+        <span class="cmd-hint">${seatName}阵营AI正在走第 ${ui.round} 回合</span>
       </div>
       <div class="god-group">
         <div class="god-live">

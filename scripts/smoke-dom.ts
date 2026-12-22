@@ -7208,6 +7208,77 @@ await checkAsync('上帝模式：「交给 AI · 一回合」只推一个回合�
   assert.equal(saved().current, 'A', '两边各走一次之后轮回 A');
 });
 
+check('三家局：顶栏显示的是 round（走完一圈才 +1），不是行动序号', () => {
+  // 2026-12-22 用户报：帝骸渡（A/B 玩家 + C 电脑，三家）里顶栏回合数像是显示成了 turn。
+  // 守规则：三家局里顶栏数字只认 `state.round`，不随 `state.turn` 一起涨。
+  const top = doc.createElement('div');
+  top.innerHTML = topbarShell();
+  const status = {
+    fog: false, blackout: false, current: 'A' as const, currentName: '红方', aiCurrent: false,
+    aiLevelName: '', aiAny: false, paused: false, speedName: '', roomCode: null, waitingForPeer: false,
+  };
+  // 三家局里 A 走完变成 B：turn 从 1 涨到 2，但还没走完一圈，始终是第 1 回合
+  updateTopbar(top, { ...status, seats: 3, round: 1, turn: 1 });
+  assert.equal(top.querySelector('[data-ref="turn"]')?.textContent, '第 1 回合');
+  updateTopbar(top, { ...status, seats: 3, round: 1, turn: 2 });
+  assert.equal(top.querySelector('[data-ref="turn"]')?.textContent, '第 1 回合', '三家局走了半圈，回合数不该涨');
+  // 走完一圈（C 也走完、轮回 A）：round 才 +1
+  updateTopbar(top, { ...status, seats: 3, round: 2, turn: 4 });
+  assert.equal(top.querySelector('[data-ref="turn"]')?.textContent, '第 2 回合');
+  // 调用方漏传 round 时兜底也不能直接拿 turn 顶：按席位数反推回合数
+  updateTopbar(top, { ...status, seats: 3, turn: 4 });
+  assert.equal(top.querySelector('[data-ref="turn"]')?.textContent, '第 2 回合', '没传 round 时按席位数反推，不能退化成 turn');
+});
+
+check('上帝工具栏：AI 在走时写清是哪一方的 AI、第几回合', () => {
+  // 2026-12-22 用户：「AI 正在走第 N 回合」要写成「xx阵营AI正在走第round回合」
+  const st = godArena(424248);
+  const html = godBarHtml({
+    state: st,
+    side: 'A',
+    brush: { kind: 'none' },
+    pack: '',
+    era: 0,
+    cityEra: 1,
+    pickedRank: null,
+    selection: null,
+    running: true,
+    round: 3,
+    runningSeat: 'B',
+    result: '',
+    speed: 0,
+    speedNames: ['慢', '快'],
+    log: [],
+    play: null,
+    myTurn: true,
+    passing: false,
+    fogView: 'off',
+    query: '',
+    latitude: 0,
+  });
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(text.includes('蓝方阵营AI正在走第 3 回合'), `要写出是哪一方的 AI：${text.slice(0, 160)}`);
+});
+
+await checkAsync('「打到全灭」中途退出时会说出为什么停，不是静默退出', async () => {
+  // 2026-12-22 用户：点了「打到全灭」谁都不动、一回合没走就退出，什么提示都没有。
+  // 守规则：中途被打断（没兵可打 / 分了胜负 / AI 没走一步）时，结论 toast 要说出原因。
+  const st = godArena(424249);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 只有一方有兵：「打到全灭」的护栏会拦下来并提示
+  click('[data-act="god-run-dead"]');
+  const toasts = Array.from(d.querySelectorAll('.toast')).map((t) => t.textContent ?? '');
+  assert.ok(
+    toasts.some((t) => t.includes('至少得有两方有单位')),
+    `只有一方有兵时该提示拦下原因，实际：${toasts.join(' | ')}`,
+  );
+});
+
 check('上帝模式：货架的按字搜索能筛兵，且框里的字不会被重绘吃掉', () => {
   const st = godArena(424247);
   godPut(st, 'p1', 'A', 'militia', 3, 3);
