@@ -396,11 +396,16 @@ export function angledBoardCamera(board: HTMLElement): AngledCamera | null {
   return angledBoards.get(board)?.getCamera() ?? null;
 }
 
+export function noteBoardScroll(board: HTMLElement): void {
+  angledBoards.get(board)?.noteScroll();
+}
+
 export function setAngledBoardCamera(
   board: HTMLElement,
   camera: Partial<AngledCamera>,
+  preview = false,
 ): AngledCamera | null {
-  const next = angledBoards.get(board)?.setCamera(camera) ?? null;
+  const next = angledBoards.get(board)?.setCamera(camera, preview) ?? null;
   /*
    * ⚠️ **旋转视角不走 `renderActiveBoard`**（2026-12-07 用户报的）。
    *

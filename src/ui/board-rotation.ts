@@ -2,7 +2,7 @@ import type { MatchCamera } from '../storage/save.ts';
 import { DEFAULT_ANGLED_CAMERA, TOP_DOWN_CAMERA, clampAngledCamera, type AngledCamera } from './angled-camera.ts';
 import {
   angledBoardMarker, cellAtPoint, isDefaultAngledCamera, resetAngledBoardCamera,
-  setAngledBoardCamera, setAngledBoardHover,
+  noteBoardScroll, setAngledBoardCamera, setAngledBoardHover,
 } from './board.ts';
 import { uiIcon } from './icons.ts';
 
@@ -243,7 +243,7 @@ export function createBoardRotation(deps: {
     }
   }
 
-  // ---------- 斜俯视 360° 水平旋转（鼠标右键或中键拖拽，按 rAF 合批保证 60fps 丝滑） ----------
+  // ---------- 斜俯视 360° 水平旋转（鼠标右键或中键拖拽，按 rAF 合并连续输入） ----------
   let angleOrbit: {
     id: number;
     button: number;
@@ -254,6 +254,7 @@ export function createBoardRotation(deps: {
 
   /** 由 main.ts 在页面初始化时绑定一次。 */
   function bindAngleOrbit(signal?: AbortSignal): void {
+    boardScrollEl.addEventListener('scroll', () => noteBoardScroll(boardEl), { passive: true, signal });
     let orbitRaf = 0;
     let pendingOrbitYaw: number | null = null;
     let lastMiddleClickAt = 0;
@@ -267,7 +268,7 @@ export function createBoardRotation(deps: {
       const updated = setAngledBoardCamera(boardEl, {
         yaw: targetYaw,
         tilt: DEFAULT_ANGLED_CAMERA.tilt,
-      });
+      }, angleOrbit !== null);
       if (updated) {
         angledCam = updated;
         markBoardDirty();
@@ -322,7 +323,8 @@ export function createBoardRotation(deps: {
     boardScrollEl.addEventListener('pointermove', (e) => {
       if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
       const dx = e.clientX - angleOrbit.x;
-      if (!angleOrbit.moved && Math.abs(dx) >= 3) angleOrbit.moved = true;
+      if (!angleOrbit.moved && Math.abs(dx) < 3) return;
+      angleOrbit.moved = true;
       pendingOrbitYaw = angleOrbit.yaw + dx * 0.0075;
       if (!orbitRaf) {
         orbitRaf = window.requestAnimationFrame(flushOrbitFrame);
@@ -340,6 +342,7 @@ export function createBoardRotation(deps: {
         orbitRaf = 0;
       }
       if (pendingOrbitYaw !== null) flushOrbitFrame();
+      else setAngledBoardCamera(boardEl, angledCam);
       boardScrollEl.classList.remove('orbiting');
       if (boardScrollEl.hasPointerCapture?.(e.pointerId)) {
         boardScrollEl.releasePointerCapture(e.pointerId);
@@ -360,6 +363,7 @@ export function createBoardRotation(deps: {
     };
     boardScrollEl.addEventListener('pointerup', endAngleOrbit, { signal });
     boardScrollEl.addEventListener('pointercancel', endAngleOrbit, { signal });
+    boardScrollEl.addEventListener('lostpointercapture', endAngleOrbit, { signal });
     signal?.addEventListener('abort', () => {
       window.clearTimeout(angleHudTimer);
       angleHudEl.hidden = true;
@@ -367,6 +371,7 @@ export function createBoardRotation(deps: {
       orbitRaf = 0;
       pendingOrbitYaw = null;
       const pointer = angleOrbit?.id;
+      if (angleOrbit) setAngledBoardCamera(boardEl, angledCam);
       angleOrbit = null;
       boardScrollEl.classList.remove('orbiting');
       if (pointer !== undefined && boardScrollEl.hasPointerCapture?.(pointer)) {

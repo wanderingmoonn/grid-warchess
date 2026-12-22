@@ -21,6 +21,10 @@ import {
   paintModHeavyTank,
   paintModSpg,
 } from './angled-units-era5-mod-a.ts';
+import { breathe, flutter, settle } from './idle.ts';
+import { reactRank } from './combat-reaction.ts';
+import { trainGun, wheelMark } from './combat-steam.ts';
+import { headlight } from './combat-modern.ts';
 
 /* =========================================================================
    7. 伞兵（mod_paratrooper · 374 金 · 攻 48 · 射程 4 · 移 4）：
@@ -35,16 +39,31 @@ function paintModParatrooper(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 地面低暗圆影（与悬空双脚拉开间距，一眼读出空降高度！）
   e5Shadow(ctx, 0.4, 2.2, 7.4, 2.5);
 
+  // 伞兵在伞绳下摆动，地面投影留在原处。阵亡时伞绳松弛，伞衣向下收拢。
+  const step = opts.reaction ? undefined : opts.march?.front;
+  const drift = step ? Math.sin(step.phase * 0.38) * step.weight : (opts.idle?.sway ?? 0) * 0.56;
+  const fold = opts.reaction?.fatal ? Math.min(1, opts.reaction.t * 1.48) : 0;
+  const sway = 0.17 * drift;
+  ctx.translate(0, -3.4 * (step?.weight ?? 0) + 0.62 * (opts.idle?.breath ?? 0));
+  const anchor = -15.4;
+
   // 空中悬垂空降兵（位于伞衣正下方，双腿微屈准备触地 + 胸挂冲锋枪）
   ctx.save();
+  settle(ctx, 0, anchor, sway);
   ctx.translate(0.4, -2.0);
   ctx.scale(0.82, 0.82);
 
   // 屈膝伞兵裤与跳伞皮靴
-  e5Poly(ctx, [[-2.0, -6.4], [-0.4, -6.4], [-2.6, -2.6], [-4.0, -3.0]], m.oliveShade, m.edge, 0.5);
-  e5Poly(ctx, [[-4.0, -3.0], [-2.6, -2.6], [-1.6, 0.2], [-3.2, 0.0]], m.gunDark);
-  e5Poly(ctx, [[0.0, -6.2], [1.9, -6.2], [3.2, -2.4], [1.5, -2.8]], m.oliveMid, m.edge, 0.5);
-  e5Poly(ctx, [[1.5, -2.8], [3.2, -2.4], [2.4, 0.6], [0.8, 0.4]], m.gunDark);
+  ctx.save();
+  settle(ctx, -1, -6.4, -0.21 * drift);
+    e5Poly(ctx, [[-2.0, -6.4], [-0.4, -6.4], [-2.6, -2.6], [-4.0, -3.0]], m.oliveShade, m.edge, 0.5);
+    e5Poly(ctx, [[-4.0, -3.0], [-2.6, -2.6], [-1.6, 0.2], [-3.2, 0.0]], m.gunDark);
+  ctx.restore();
+  ctx.save();
+  settle(ctx, 1, -6.4, 0.18 * drift);
+    e5Poly(ctx, [[0.0, -6.2], [1.9, -6.2], [3.2, -2.4], [1.5, -2.8]], m.oliveMid, m.edge, 0.5);
+    e5Poly(ctx, [[1.5, -2.8], [3.2, -2.4], [2.4, 0.6], [0.8, 0.4]], m.gunDark);
+  ctx.restore();
 
   // 伞兵跳伞服上衣 + 白色伞具背带 X 交叉 + 阵营肩块
   e5Poly(ctx, [[-2.7, -12.8], [2.7, -12.6], [2.6, -6.0], [-2.6, -6.2]], m.oliveMid, m.edge, 0.58);
@@ -55,9 +74,13 @@ function paintModParatrooper(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   drawE5Head(ctx, pal, m, 0.3, -15.4);
 
   // 胸前斜端冲锋枪（弯弹匣）+ 上举拉伞带手臂
-  e5Seg(ctx, -1.6, -9.8, 7.6, -11.0, m.edge, 2.1);
-  e5Seg(ctx, -1.6, -9.8, 7.6, -11.0, m.gunMid, 1.15);
-  e5Seg(ctx, 3.6, -10.4, 4.4, -7.8, m.gunDark, 1.2);
+  ctx.save();
+  settle(ctx, 0, -9.8, opts.pose?.turn ?? 0);
+  ctx.translate(-0.8 * (opts.pose?.kick ?? 0), 0);
+    e5Seg(ctx, -1.6, -9.8, 7.6, -11.0, m.edge, 2.1);
+    e5Seg(ctx, -1.6, -9.8, 7.6, -11.0, m.gunMid, 1.15);
+    e5Seg(ctx, 3.6, -10.4, 4.4, -7.8, m.gunDark, 1.2);
+  ctx.restore();
   e5Seg(ctx, -2.4, -12.2, -3.4, -16.8, m.oliveLit, 1.6);
   e5Seg(ctx, 2.4, -12.0, 3.4, -16.6, m.oliveMid, 1.6);
   ctx.restore();
@@ -65,7 +88,10 @@ function paintModParatrooper(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 放射状高张力白色伞绳（从伞兵双肩拉至巨大伞衣边缘，6 根清晰透视）
   const sxL = -2.2;
   const sxR = 2.8;
-  const syShoulder = -15.4;
+  const syShoulder = anchor;
+  const wind = (opts.idle?.wind ?? 0) * 0.48 - 0.95 * drift;
+  const width = 1 - 0.52 * fold;
+  const height = 1 - 0.66 * fold;
   for (const [rx, ry, isRight] of [
     [-11.8, -22.2, false],
     [-7.4, -21.2, false],
@@ -74,9 +100,12 @@ function paintModParatrooper(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     [7.8, -21.2, true],
     [12.2, -22.2, true],
   ] as const) {
-    e5Seg(ctx, isRight ? sxR : sxL, syShoulder, rx, ry, m.canopyShade, 0.72);
+    e5Seg(ctx, (isRight ? sxR : sxL) * Math.cos(sway), syShoulder + (isRight ? sxR : sxL) * Math.sin(sway), rx * width + wind, (ry - anchor) * height + anchor + 3 * fold, m.canopyShade, 0.72);
   }
 
+  ctx.translate(wind, anchor + 3 * fold);
+  ctx.scale(width, height);
+  ctx.translate(0, -anchor);
   // 巨大饱满拱形降落伞主伞衣（剪影主体，1× 棋盘一眼识别空降兵！）
   // 伞内深影腹腔
   ctx.beginPath();
@@ -158,6 +187,11 @@ function paintMinelayerTruck(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 车底钢梁大架
   e5Poly(ctx, [[-11.8, -1.6], [12.0, -4.4], [12.8, -1.0], [-11.2, 2.2]], m.gunDark, m.edge, 0.65);
 
+  const lifting = opts.march || opts.combat;
+  if (lifting) {
+    ctx.save();
+    settle(ctx, -10, -3, 0.82 * (opts.march?.front.weight ?? opts.pose?.joints?.front.strike ?? 0));
+  }
   // 车尾标志性「斜向布雷钢滑槽」+ 刚落地的反坦克圆盘地雷（一秒认出布雷车！）
   e5Poly(ctx, [[-16.4, 2.4], [-11.0, -3.2], [-9.2, -2.2], [-14.2, 3.4]], m.steelMid, m.edge, 0.6);
   e5Seg(ctx, -15.8, 2.6, -10.8, -2.8, m.dozerLit, 0.9);
@@ -173,6 +207,7 @@ function paintMinelayerTruck(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.ellipse(-15.2, 3.0, 0.85, 0.4, 0, 0, Math.PI * 2);
   ctx.fillStyle = m.dozerLit;
   ctx.fill();
+  if (lifting) ctx.restore();
 
   // 敞开式重钢布雷车斗（后半部）+ 满载圆盘反坦克地雷堆！
   e5Poly(ctx, [[-11.4, -2.4], [-11.4, -8.2], [2.4, -9.8], [2.4, -3.8]], m.oliveShade, m.edge, 0.66);
@@ -212,6 +247,7 @@ function paintMinelayerTruck(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.arc(13.8, -6.6, 0.9, 0, Math.PI * 2);
   ctx.fillStyle = m.dozerLit;
   ctx.fill();
+  headlight(ctx, opts, 13.8, -6.6);
 
   // 三枚重型越野轮胎（后双排承重轮 + 前转向轮）
   for (const [wx, wy, r] of [[-8.6, 1.4, 3.0], [-3.0, 0.7, 3.0], [9.6, -0.8, 3.1]] as const) {
@@ -230,6 +266,7 @@ function paintMinelayerTruck(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     ctx.arc(wx, wy, r * 0.2, 0, Math.PI * 2);
     ctx.fillStyle = m.steelLit;
     ctx.fill();
+    wheelMark(ctx, wx, wy, r, opts.march?.travel ?? opts.pose?.joints?.travel ?? 0);
   }
 
   ctx.restore();
@@ -250,6 +287,10 @@ function paintModSupply(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   // 底盘纵梁与三轴车轮底托
   e5Poly(ctx, [[-12.4, -1.6], [12.4, -4.4], [13.2, -1.0], [-11.8, 2.2]], m.gunDark, m.edge, 0.65);
 
+  if (opts.idle) {
+    ctx.save();
+    settle(ctx, -4, -4, 0.022 * opts.idle.sway, 0.23 * opts.idle.breath);
+  }
   // 标志性「高耸圆拱卡其军用帆布货篷（带篷骨肋条！）」（一秒区别于敞斗布雷车！）
   // 后货箱低木栏板
   e5Poly(ctx, [[-12.6, -2.0], [-12.6, -6.2], [2.8, -7.8], [2.8, -3.6]], m.oliveMid, m.edge, 0.65);
@@ -290,6 +331,7 @@ function paintModSupply(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   // 车尾掀开露出的木补给箱与黄铜油桶
   e5Poly(ctx, [[-14.4, -4.4], [-12.4, -4.6], [-12.4, -1.6], [-14.4, -1.4]], m.woodMid, m.edge, 0.5);
   e5Poly(ctx, [[-14.2, -7.6], [-12.4, -7.8], [-12.4, -4.8], [-14.2, -4.6]], m.dozerMid, m.edge, 0.48);
+  if (opts.idle) ctx.restore();
 
   // 前部军绿驾驶室与圆润引擎罩
   e5Poly(ctx, [[3.0, -3.6], [3.0, -13.0], [9.0, -13.4], [10.4, -9.2], [14.2, -8.4], [14.6, -4.0], [3.0, -2.6]], m.oliveMid, m.edge, 0.7);
@@ -303,6 +345,7 @@ function paintModSupply(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.arc(14.2, -6.8, 0.95, 0, Math.PI * 2);
   ctx.fillStyle = m.dozerLit;
   ctx.fill();
+  headlight(ctx, opts, 14.2, -6.8);
 
   // 六驱卡车三枚大轮
   for (const [wx, wy, r] of [[-9.2, 1.4, 3.0], [-3.6, 0.8, 3.0], [10.0, -0.8, 3.1]] as const) {
@@ -321,6 +364,7 @@ function paintModSupply(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     ctx.arc(wx, wy, r * 0.2, 0, Math.PI * 2);
     ctx.fillStyle = m.steelLit;
     ctx.fill();
+    wheelMark(ctx, wx, wy, r, opts.march?.travel ?? opts.pose?.joints?.travel ?? 0);
   }
 
   ctx.restore();
@@ -338,16 +382,20 @@ function paintModPioneer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
 
   e5Shadow(ctx, 1.0, 1.4, 9.6, 3.6);
 
-  // 脚旁后侧卡其防弹沙袋堆
-  e5Poly(ctx, [[-8.6, 0.8], [-7.6, -0.8], [-3.2, -0.8], [-2.2, 0.8], [-3.2, 2.2], [-7.6, 2.2]], m.khakiMid, m.edge, 0.52);
-  e5Poly(ctx, [[-8.2, 0.6], [-7.4, -0.6], [-3.6, -0.6], [-3.8, 0.6]], m.khakiLit);
-  e5Poly(ctx, [[-7.6, -0.8], [-6.6, -2.2], [-2.8, -2.2], [-2.0, -0.8], [-2.8, 0.4], [-6.8, 0.4]], m.khakiMid, m.edge, 0.52);
+  if (!opts.march) {
+    // 脚旁后侧卡其防弹沙袋堆
+    e5Poly(ctx, [[-8.6, 0.8], [-7.6, -0.8], [-3.2, -0.8], [-2.2, 0.8], [-3.2, 2.2], [-7.6, 2.2]], m.khakiMid, m.edge, 0.52);
+    e5Poly(ctx, [[-8.2, 0.6], [-7.4, -0.6], [-3.6, -0.6], [-3.8, 0.6]], m.khakiLit);
+    e5Poly(ctx, [[-7.6, -0.8], [-6.6, -2.2], [-2.8, -2.2], [-2.0, -0.8], [-2.8, 0.4], [-6.8, 0.4]], m.khakiMid, m.edge, 0.52);
+  }
 
   // 突击战斗工兵主体（跨步稳立，肩扛/斜举重型工兵十字镐，背负炸药/钢缆包）
   ctx.save();
   ctx.translate(-0.6, 0.6);
   ctx.scale(1.06, 1.06);
-  drawE5SoldierLegs(ctx, m, 0.92, false);
+  drawE5SoldierLegs(ctx, m, 0.92, false, opts.march?.front);
+  reactRank(ctx, opts, false);
+  breathe(ctx, opts.idle, false);
 
   // 背后鼓胀的卡其工程背囊与捆卷铁丝/导爆索
   e5Poly(ctx, [[-5.2, -14.6], [-2.2, -14.8], [-2.0, -9.4], [-5.0, -9.4]], m.khakiMid, m.edge, 0.55);
@@ -365,6 +413,9 @@ function paintModPioneer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
 
   drawE5Head(ctx, pal, m, 0.4, -17.8);
 
+  const arm = opts.pose?.joints?.front;
+  if (arm) settle(ctx, 1, -14.1, -0.8 * arm.load + (0.96 + arm.aim) * arm.strike);
+  else if (opts.march) settle(ctx, 1, -14.1, 0.17 * Math.sin(opts.march.front.phase) * opts.march.front.weight);
   // 双手高举长柄钢制「战斗工兵十字镐」（强建造剪影！）
   e5Poly(ctx, [[-2.0, -14.0], [-0.4, -14.2], [3.0, -16.8], [2.0, -17.8]], m.oliveShade, m.edge, 0.45);
   e5Poly(ctx, [[1.4, -13.8], [2.8, -13.4], [5.8, -15.2], [4.6, -16.4]], m.oliveLit, m.edge, 0.48);
@@ -385,12 +436,14 @@ function paintModPioneer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.stroke();
   ctx.restore();
 
-  // 右前脚旁「工程黄铁皮工具/爆破箱」+ 斜放短钢梁（瞬间传达建造者定位！）
-  e5Poly(ctx, [[3.8, -2.0], [8.8, -2.8], [10.4, -1.2], [5.4, -0.4]], m.dozerLit, m.edge, 0.55);
-  e5Poly(ctx, [[3.8, -2.0], [5.4, -0.4], [5.4, 2.4], [3.8, 0.8]], m.dozerMid, m.edge, 0.55);
-  e5Poly(ctx, [[5.4, -0.4], [10.4, -1.2], [10.4, 1.6], [5.4, 2.4]], m.dozerShade, m.edge, 0.55);
-  e5Poly(ctx, [[5.8, -1.2], [8.6, -1.6], [8.8, -0.6], [6.0, -0.2]], pal.mid);
-  e5Seg(ctx, 4.6, 2.8, 11.4, 1.6, m.steelMid, 1.5);
+  if (!opts.march) {
+    // 右前脚旁「工程黄铁皮工具/爆破箱」+ 斜放短钢梁（瞬间传达建造者定位！）
+    e5Poly(ctx, [[3.8, -2.0], [8.8, -2.8], [10.4, -1.2], [5.4, -0.4]], m.dozerLit, m.edge, 0.55);
+    e5Poly(ctx, [[3.8, -2.0], [5.4, -0.4], [5.4, 2.4], [3.8, 0.8]], m.dozerMid, m.edge, 0.55);
+    e5Poly(ctx, [[5.4, -0.4], [10.4, -1.2], [10.4, 1.6], [5.4, 2.4]], m.dozerShade, m.edge, 0.55);
+    e5Poly(ctx, [[5.8, -1.2], [8.6, -1.6], [8.8, -0.6], [6.0, -0.2]], pal.mid);
+    e5Seg(ctx, 4.6, 2.8, 11.4, 1.6, m.steelMid, 1.5);
+  }
 
   ctx.restore();
 }
@@ -432,24 +485,27 @@ function paintModMgBunker(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   e5Poly(ctx, [[-13.4, -6.4], [-8.2, -11.4], [8.2, -11.4], [13.4, -6.4], [9.0, -4.4], [-9.0, -4.4]], m.concTop, m.edge, 0.76);
   e5Poly(ctx, [[-13.4, -6.4], [-9.0, -4.4], [9.0, -4.4], [13.4, -6.4], [13.2, -4.8], [9.0, -2.8], [-9.0, -2.8], [-13.2, -4.8]], m.concShade, m.edge, 0.55);
 
-  // 顶置低矮圆弧「托布鲁克铸钢机枪穹塔」+ 潜望镜 + 小阵营铁牌
-  ctx.beginPath();
-  ctx.ellipse(0.0, -9.2, 5.2, 2.6, 0, Math.PI, Math.PI * 2);
-  ctx.lineTo(5.2, -8.2);
-  ctx.ellipse(0.0, -8.2, 5.2, 1.8, 0, 0, Math.PI);
-  ctx.closePath();
-  ctx.fillStyle = m.steelMid;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.65;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(-1.4, -9.6, 2.6, 1.1, -0.1, 0, Math.PI * 2);
-  ctx.fillStyle = m.steelLit;
-  ctx.fill();
-  // 穹顶机枪短管与阵营标识条
-  e5Seg(ctx, 2.6, -9.2, 7.6, -10.8, m.gunDark, 1.5);
-  e5Poly(ctx, [[-4.8, -8.6], [4.8, -8.6], [4.8, -7.4], [-4.8, -7.4]], pal.mid);
+  ctx.save();
+  trainGun(ctx, opts);
+    // 顶置低矮圆弧「托布鲁克铸钢机枪穹塔」+ 潜望镜 + 小阵营铁牌
+    ctx.beginPath();
+    ctx.ellipse(0.0, -9.2, 5.2, 2.6, 0, Math.PI, Math.PI * 2);
+    ctx.lineTo(5.2, -8.2);
+    ctx.ellipse(0.0, -8.2, 5.2, 1.8, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.fillStyle = m.steelMid;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.65;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(-1.4, -9.6, 2.6, 1.1, -0.1, 0, Math.PI * 2);
+    ctx.fillStyle = m.steelLit;
+    ctx.fill();
+    // 穹顶机枪短管与阵营标识条
+    e5Seg(ctx, 2.6, -9.2, 7.6, -10.8, m.gunDark, 1.5);
+    e5Poly(ctx, [[-4.8, -8.6], [4.8, -8.6], [4.8, -7.4], [-4.8, -7.4]], pal.mid);
+  ctx.restore();
 
   // 前缘压阵沙袋小弧
   for (const [sx, sy] of [[-11.2, 2.4], [11.2, 2.4], [-6.8, 4.4], [6.8, 4.4]] as const) {
@@ -493,6 +549,10 @@ function paintModConcreteWall(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   for (const sx of [-7.0, 0.0, 7.0]) {
     e5Poly(ctx, [[sx - 2.0, -8.4], [sx + 2.0, -8.4], [sx + 1.8, -6.4], [sx - 1.8, -6.4]], '#16191c', m.concLit, 0.45);
   }
+  if (opts.idle) {
+    const x = 1.15 * opts.idle.sway;
+    e5Seg(ctx, x - 0.56, -7.4, x + 0.56, -7.4, '#e8cc8b', 0.66);
+  }
 
   // 墙前卡其沙袋与黄黑反光警戒块
   for (const [sx, sy] of [[-5.0, 3.2], [5.0, 3.2], [-11.8, 2.8], [11.8, 2.8]] as const) {
@@ -533,8 +593,8 @@ function paintModDragonsTeeth(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
 
   // 阵营警示小三角旗（插于后排混凝土龙牙旁，1× 清晰分红蓝！）
   e5Seg(ctx, -10.4, 0.2, -10.4, -12.4, m.gunDark, 1.0);
-  e5Poly(ctx, [[-10.2, -12.2], [-3.8, -10.8], [-10.2, -8.8]], pal.mid, m.edge, 0.48);
-  e5Poly(ctx, [[-10.2, -12.0], [-6.2, -11.1], [-10.2, -10.2]], pal.lit);
+  e5Poly(ctx, flutter(opts.idle, [[-10.2, -12.2], [-3.8, -10.8], [-10.2, -8.8]]), pal.mid, m.edge, 0.48);
+  e5Poly(ctx, flutter(opts.idle, [[-10.2, -12.0], [-6.2, -11.1], [-10.2, -10.2]]), pal.lit);
 
   // 前排左侧 2 座矮龙牙 + 右前侧经典「捷克刺猬」三向交叉钢工字梁拒马！
   drawTooth(-5.4, 1.8, 0.92);

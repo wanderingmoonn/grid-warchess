@@ -25,6 +25,19 @@ const works = new Set([
   'gp_bastion',
   'gp_chevaux',
   'gp_earthwork',
+  'fortress',
+  'arsenal',
+  'camp4',
+  'ind_steelworks',
+  'ind_pillbox',
+  'ind_wire',
+  'ind_concrete',
+  'bunker',
+  'industrialpark',
+  'camp5',
+  'mod_mgbunker',
+  'mod_concretewall',
+  'mod_dragonsteeth',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
@@ -144,7 +157,25 @@ function stagger(o: AngledUnitPaintOpts, r: Reaction, recoil: number, down: numb
   return { ...o, pose, march };
 }
 
-function debris(c: CanvasRenderingContext2D, r: Reaction) {
+const motorized = new Set(['tank', 'crew', 'mod_heavytank', 'mod_spg', 'mod_supply', 'minelayer-truck']);
+// 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
+function wreck(c: CanvasRenderingContext2D, t: number) {
+  c.save();
+  const opacity = c.globalAlpha;
+  for (let i = 0; i < 9; i++) {
+    const p = (t - 0.11 - 0.054 * i) / 0.43;
+    if (p <= 0 || p >= 1) continue;
+    const x = 4 * Math.sin(i * 2.3) + p * 5,
+      y = -6 - 19 * p;
+    c.globalAlpha = opacity * Math.sin(Math.PI * p) * 0.8;
+    c.fillStyle = p < 0.21 ? '#ffbe4c' : p < 0.36 ? '#c8612c' : i % 2 ? '#55544d' : '#393934';
+    c.beginPath();
+    c.arc(x, y, 1.8 + 3.8 * p, 0, 2 * Math.PI);
+    c.fill();
+  }
+  c.restore();
+}
+function debris(c: CanvasRenderingContext2D, r: Reaction, steel: boolean) {
   const water = r.kind === 'ship',
     masonry = r.kind === 'structure',
     cart = r.kind === 'cart';
@@ -162,7 +193,11 @@ function debris(c: CanvasRenderingContext2D, r: Reaction) {
     c.globalAlpha *= Math.sin(Math.PI * u) * (water ? 0.96 : breakUp ? 0.95 : 0.46);
     if (breakUp && i % 3 !== 0) {
       c.rotate((u + h) * 7);
-      c.fillStyle = masonry ? ['#7f7166', '#b0997c'][i % 2] : ['#653c26', '#af7338'][i % 2];
+      c.fillStyle = steel
+        ? ['#3f4849', '#a2a6a2'][i % 2]
+        : masonry
+          ? ['#7f7166', '#b0997c'][i % 2]
+          : ['#653c26', '#af7338'][i % 2];
       c.fillRect(-1, -0.7, 1.7 + 1.8 * h, masonry ? 1.9 : 0.85);
     } else {
       c.fillStyle = water ? (i % 2 ? '#e5ffff' : '#85cbd5') : i % 2 ? '#bc9363' : '#e6c590';
@@ -213,6 +248,7 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
   const r = o.reaction;
   if (!r) return draw(c, pal, o);
   const { t, kind, fatal, direction: d } = r;
+  const steel = motorized.has(o.typeId);
   if (t >= 1) return;
   const recoil = r.power * flinch(fatal ? t * 1.95 : t);
   const down = fatal ? fall(t) : 0;
@@ -261,10 +297,10 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
     const foot = kind === 'foot',
       beast = kind === 'elephant',
       cart = kind === 'cart';
-    const tilt = foot ? 1.32 : cart ? 0.45 : beast ? 0.6 : 0.055;
+    const tilt = foot ? 1.32 : steel ? 0.19 : cart ? 0.45 : beast ? 0.6 : 0.055;
     const push = foot ? 2.9 : beast ? 1.3 : 2.2;
     const slide = foot ? 3 : beast ? 2 : 4.2;
-    const drop = foot ? -1.5 : beast ? 2 : cart ? -1 : 5.4;
+    const drop = foot ? -1.5 : beast ? 2 : steel ? 1.3 : cart ? -1 : 5.4;
     c.fillStyle = 'rgba(29, 23, 17, .29)';
     c.beginPath();
     c.ellipse(
@@ -290,6 +326,7 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
     }
   }
   c.restore();
-  debris(c, r);
+  if (steel && fatal) wreck(c, t);
+  debris(c, r, steel);
   spark(c, r);
 }
