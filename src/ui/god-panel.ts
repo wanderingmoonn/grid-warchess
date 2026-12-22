@@ -185,10 +185,6 @@ export function godBarHtml(ui: GodUi): string {
         <span class="cmd-hint">${seatName}阵营AI正在走第 ${ui.round} 回合</span>
       </div>
       <div class="god-group">
-        <div class="god-live">
-          <span class="god-count"><i class="side-dot a"></i>${s.players.A.name} ${countUnits(s, 'A')}</span>
-          <span class="god-count"><i class="side-dot b"></i>${s.players.B.name} ${countUnits(s, 'B')}</span>
-        </div>
         ${ui.speedNames
           .map((n, i) => chip(ui.speed === i, 'god-speed', n, `data-speed="${i}"`))
           .join('')}

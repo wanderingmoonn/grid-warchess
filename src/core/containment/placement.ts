@@ -46,6 +46,49 @@ function standable(s: GameState, typeId: string, board: string, x: number, y: nu
   return false;
 }
 
+/** 兵种占地边长（n×n）；没写 = 1×1 */
+function footprintOfType(s: GameState, typeId: string): number {
+  const fp = defOf(s, typeId)?.footprint;
+  return typeof fp === 'number' && Number.isInteger(fp) && fp >= 1 ? fp : 1;
+}
+
+/**
+ * 锚点 (x,y) 放 `typeId` 站不站得住：**整个 n×n 都要在图内、地形能站、没有被别的单位占着**。
+ *
+ * 2026-12-22 用户实机：3×3 的巨型海鳗被螺旋路召唤时，落点只看了左上角那一格 →
+ * 「一半在地图内、一半在地图外」。现在按占地逐格校验（和引擎的 `canStandAt` 一个口径），
+ * 并且默认排除已被占的格。
+ *
+ * 不依赖 `rules.ts` 的 `canStandAt`（那会成环），这里自己按 `passage` + 占位判定。
+ */
+function fitAt(s: GameState, typeId: string, board: string, x: number, y: number, needFree = true): boolean {
+  const g = boardOf(s, board as never);
+  const n = footprintOfType(s, typeId);
+  const domain = s.unitTypes[typeId]?.domain;
+  const layer: 'ground' | 'water' = domain === 'water' ? 'water' : 'ground';
+  for (let dy = 0; dy < n; dy += 1) {
+    for (let dx = 0; dx < n; dx += 1) {
+      const xx = x + dx;
+      const yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= g.w || yy >= g.h) return false;
+      const t = g.tiles[yy * g.w + xx];
+      if (!t) return false;
+      // 站着的人（同层的）挡住这一格
+      if (needFree) {
+        for (const u of s.units) {
+          if (u.hp <= 0) continue;
+          if ((u.board ?? 'earth') !== board) continue;
+          const un = footprintOfType(s, u.type);
+          if (xx >= u.x && xx < u.x + un && yy >= u.y && yy < u.y + un) return false;
+        }
+      }
+      const ok = layer === 'water' ? terrainNavigable(t.terrain) : terrainPassable(t.terrain);
+      if (!ok) return false;
+    }
+  }
+  return true;
+}
+
 /** 某个兵种是否是收容物（有 `containment:anomaly` 标识） */
 export function isContainmentType(s: GameState, typeId: string): boolean {
   return typeof s.unitTypes[typeId]?.traits?.['containment:anomaly'] === 'string';
@@ -80,7 +123,59 @@ export function pickLargestWater(
   s: GameState,
   hashPick: (s: GameState, salt: number, n: number) => number,
   salt: number,
+  typeId?: string,
 ): { board: string; x: number; y: number } | null {
+  // 2026-12-22：占地大于 1 的（巨型海鳗 3×3）不能只挑一个"水格"当左上角——
+  // 要挑**能整个装下 n×n 的水域**，返回那个锚点；找不到 = 没有水域。
+  const n = typeId ? footprintOfType(s, typeId) : 1;
+  if (n > 1) {
+    const cand: Array<{ board: string; x: number; y: number; area: number }> = [];
+    const seenRegion = new Set<string>();
+    for (const b of boardIds(s)) {
+      const g = boardOf(s, b);
+      for (let y = 0; y <= g.h - n; y += 1) {
+        for (let x = 0; x <= g.w - n; x += 1) {
+          let ok = true;
+          for (let dy = 0; dy < n && ok; dy += 1) {
+            for (let dx = 0; dx < n; dx += 1) {
+              const t = g.tiles[(y + dy) * g.w + (x + dx)];
+              if (!t || !WATER_TERRAINS.includes(t.terrain)) { ok = false; break; }
+            }
+          }
+          if (!ok) continue;
+          // 以这一格的连通水域面积算「最大水域」（同面积都算候选，下面随机挑）
+          const key = `${b}:${x},${y}`;
+          if (seenRegion.has(key)) continue;
+          seenRegion.add(key);
+          let area = 0;
+          const q = [[x, y]];
+          const seen = new Set<string>([key]);
+          while (q.length > 0) {
+            const [cx, cy] = q.shift()!;
+            area += 1;
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+              const nx = cx + dx;
+              const ny = cy + dy;
+              if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+              const nt = g.tiles[ny * g.w + nx];
+              if (!nt || !WATER_TERRAINS.includes(nt.terrain)) continue;
+              const nk = `${b}:${nx},${ny}`;
+              if (seen.has(nk)) continue;
+              seen.add(nk);
+              q.push([nx, ny]);
+            }
+          }
+          cand.push({ board: b, x, y, area });
+        }
+      }
+    }
+    if (cand.length === 0) return null;
+    const maxArea = Math.max(...cand.map((c) => c.area));
+    const top = cand.filter((c) => c.area === maxArea);
+    const pick = top[hashPick(s, salt ^ 0x51d1, top.length)]!;
+    return { board: pick.board, x: pick.x, y: pick.y };
+  }
+
   const all: Array<{ board: string; x: number; y: number }> = [];
   eachBoardCell(s, (b, x, y, terrain) => {
     if (WATER_TERRAINS.includes(terrain)) all.push({ board: b, x, y });
@@ -123,10 +218,8 @@ export function pickRandomOpenLand(
   salt: number,
 ): { board: string; x: number; y: number } | null {
   const cand: Array<{ board: string; x: number; y: number }> = [];
-  const occupied = new Set(s.units.map((u) => `${boardIdOf(u)}:${u.x},${u.y}`));
   eachBoardCell(s, (b, x, y) => {
-    if (!standable(s, typeId, b, x, y)) return;
-    if (occupied.has(`${b}:${x},${y}`)) return;
+    if (!fitAt(s, typeId, b, x, y)) return;
     cand.push({ board: b, x, y });
   });
   if (cand.length === 0) return null;
@@ -142,10 +235,8 @@ export function pickVisibleFreeLand(
   salt: number,
 ): { board: string; x: number; y: number } | null {
   const cand: Array<{ board: string; x: number; y: number }> = [];
-  const occupied = new Set(s.units.map((u) => `${boardIdOf(u)}:${u.x},${u.y}`));
   eachBoardCell(s, (b, x, y) => {
-    if (!standable(s, typeId, b, x, y)) return;
-    if (occupied.has(`${b}:${x},${y}`)) return;
+    if (!fitAt(s, typeId, b, x, y)) return;
     if (anyPlayerSees(s, b, x, y)) return;
     cand.push({ board: b, x, y });
   });
@@ -232,17 +323,25 @@ export function pickNearCityOrBuilding(
 /**
  * 统一兜底（作者 2026-12-22）：**随机一个位置**——不管是不是空地、有没有单位。
  * 用当前棋盘上的任意一格（只要求存在）。
+ *
+ * 2026-12-22：占地 n×n 的兵种必须挑一个**整个 n×n 都在图内**的锚点——
+ * 以前直接随机 `i % w, i / w`，3×3 海鳗会有一半掉到图外（用户实机）。
+ * 传 `typeId` 就按占地挑；不传就任意一格。
  */
 export function pickFallback(
   s: GameState,
   hashPick: (s: GameState, salt: number, n: number) => number,
   salt: number,
+  typeId?: string,
 ): { board: string; x: number; y: number } {
   const ids = boardIds(s);
   const idsPick = ids[hashPick(s, salt ^ 0xfeed, ids.length)]!;
   const g = boardOf(s, idsPick);
-  const i = hashPick(s, salt ^ 0xbeef, g.w * g.h);
-  return { board: idsPick, x: i % g.w, y: Math.floor(i / g.w) };
+  const n = typeId ? footprintOfType(s, typeId) : 1;
+  const cols = Math.max(1, g.w - n + 1);
+  const rows = Math.max(1, g.h - n + 1);
+  const i = hashPick(s, salt ^ 0xbeef, cols * rows);
+  return { board: idsPick, x: i % cols, y: Math.floor(i / cols) };
 }
 
 /** 每个收容物一只的落点规则表（按兵种 id → 选法）。没登记的走统一兜底（随机位置）。 */
@@ -262,16 +361,66 @@ export function pickPlacement(
 
   if (kind === 'eel') {
     return (
-      pickLargestWater(s, hashPick, salt) ??
+      pickLargestWater(s, hashPick, salt, typeId) ??
       pickRandomOpenLand(s, typeId, hashPick, salt) ??
-      pickFallback(s, hashPick, salt)
+      pickFallback(s, hashPick, salt, typeId)
     );
   }
   if (kind === 'land-hidden') {
-    return pickVisibleFreeLand(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt);
+    return pickVisibleFreeLand(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt, typeId);
   }
   if (kind === 'near-city-or-building') {
-    return pickNearCityOrBuilding(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt);
+    return pickNearCityOrBuilding(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt, typeId);
   }
+  return pickFallback(s, hashPick, salt, typeId);
+}
+
+/**
+ * 地形型收容物「从外部进场时落到哪」（2026-12-22 用户定）：
+ *   · **相邻陆地的水域**上的一个随机格（水格的上/下/左/右挨着陆地，而且这一格不是陆地本身）；
+ *   · 没有这种地方 → **随机一个格子**（`pickFallback` + 地形 id 无关 → 任意格）。
+ *
+ * 只对已知的「会自己挑地方」的地形生效（献祭池、螺旋路）；别的地形返回 null → 调用方走默认（at 那格）。
+ */
+export function pickTerrainPlacement(
+  s: GameState,
+  terrainId: string,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+  salt = 1,
+): { board: string; x: number; y: number } | null {
+  // 目前只有「献祭池 / 螺旋路」这类地形型收容物自己声明落点；别的地形不抢（回 null 走默认）
+  if (terrainId !== 'sacrifice-pool' && terrainId !== 'spiral-road') return null;
+  const byWaterNearLand = pickWaterNextToLand(s, hashPick, salt);
+  if (byWaterNearLand) return byWaterNearLand;
   return pickFallback(s, hashPick, salt);
+}
+
+/** 水域（`WATER_TERRAINS`）里、四邻里挨着一块陆地的随机一格；没有 → null */
+export function pickWaterNextToLand(
+  s: GameState,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+  salt: number,
+): { board: string; x: number; y: number } | null {
+  const cand: Array<{ board: string; x: number; y: number }> = [];
+  for (const b of boardIds(s)) {
+    const g = boardOf(s, b);
+    for (let y = 0; y < g.h; y += 1) {
+      for (let x = 0; x < g.w; x += 1) {
+        const t = g.tiles[y * g.w + x];
+        if (!t || !WATER_TERRAINS.includes(t.terrain)) continue;
+        let nearLand = false;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+          const nt = g.tiles[ny * g.w + nx];
+          if (nt && terrainPassable(nt.terrain)) { nearLand = true; break; }
+        }
+        if (nearLand) cand.push({ board: b, x, y });
+      }
+    }
+  }
+  if (cand.length === 0) return null;
+  const pick = cand[hashPick(s, salt ^ 0x77aa, cand.length)]!;
+  return { board: pick.board, x: pick.x, y: pick.y };
 }

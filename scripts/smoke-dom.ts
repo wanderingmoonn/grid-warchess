@@ -7313,6 +7313,8 @@ check('上帝工具栏：AI 在走时写清是哪一方的 AI、第几回合', (
   });
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(text.includes('蓝方阵营AI正在走第 3 回合'), `要写出是哪一方的 AI：${text.slice(0, 160)}`);
+  // 2026-12-22 用户：运行态这里不需要显示「红方 N 蓝方 N」——只留正在走的那一句 + 速度 + 停止
+  assert.equal(html.includes('god-live'), false, '运行态不该再显示红方/蓝方兵力计数');
 });
 
 await checkAsync('「打到全灭」中途退出时会说出为什么停，不是静默退出', async () => {

@@ -10,8 +10,9 @@
  * 返回值：返回 `true` 表示收容包认领了这一只（核心不再走它的默认落点）。
  */
 import type { ExpansionHooks } from '../expansions.ts';
-import type { GameState, PlayerId } from '../types.ts';
-import { pickPlacement } from './placement.ts';
+import type { GameState, PlayerId, Terrain } from '../types.ts';
+import { boardOf } from '../board.ts';
+import { pickPlacement, pickTerrainPlacement } from './placement.ts';
 
 /** 收容物从外部进场（单位型）：自己挑位置 → 放下 → 认领 */
 export function placeContainmentUnit(
@@ -28,6 +29,26 @@ export function placeContainmentUnit(
   return true;
 }
 
+/**
+ * 收容物从外部进场（**地形型**，2026-12-22）：自己挑落点 → 把那一格改成该地形 → 认领。
+ *
+ * 作者口径：放到**相邻陆地的水域**上（水格的四邻有一格是陆地）；没有这种地方 → 随机一格。
+ * 只认「有自己落点声明」的地形（见 `pickTerrainPlacement`）；别的地形不抢，留给核心兜底（at 那格）。
+ */
+export function placeContainmentTerrain(
+  s: GameState,
+  terrainId: string,
+  api: { hashPick: (s: GameState, salt: number, n: number) => number },
+): boolean {
+  const at = pickTerrainPlacement(s, terrainId, api.hashPick);
+  if (!at) return false;
+  const g = boardOf(s, at.board as never);
+  const tile = g.tiles[at.y * g.w + at.x];
+  if (!tile) return false;
+  tile.terrain = terrainId as Terrain;
+  return true;
+}
+
 export const CONTAINMENT_PLACEMENT_HOOKS: ExpansionHooks = {
   onUnitEnteredFromOutside: (c) => {
     if (c.kind !== 'unit') return false;
@@ -36,5 +57,9 @@ export const CONTAINMENT_PLACEMENT_HOOKS: ExpansionHooks = {
     const def = c.state.unitTypes[typeId];
     if (typeof def?.traits?.['containment:anomaly'] !== 'string') return false;
     return placeContainmentUnit(c.state, typeId, c.api, c.by);
+  },
+  onTerrainEnteredFromOutside: (c) => {
+    if (c.kind !== 'terrain') return false;
+    return placeContainmentTerrain(c.state, c.id, c.api);
   },
 };

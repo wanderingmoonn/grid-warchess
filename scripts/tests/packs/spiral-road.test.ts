@@ -12,7 +12,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/spiral-road.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, unitHeightOf, isAirborne, visionOf } from '../../../src/core/rules.ts';
+import { applyAction, unitHeightOf, isAirborne, visionOf, fireExternalEnter } from '../../../src/core/rules.ts';
 import { turnDirection, minSquareCenter, connectedSpiralRoad } from '../../../src/core/containment/spiral-road/geometry.ts';
 import {
   SPIRAL_ROAD,
@@ -26,7 +26,8 @@ import {
 } from '../../../src/core/containment/spiral-road/index.ts';
 import { abilityApi } from '../../../src/core/rules.ts';
 import { playerView } from '../../../src/core/fog.ts';
-import { pickPlacement } from '../../../src/core/containment/placement.ts';
+import { pickPlacement, pickTerrainPlacement } from '../../../src/core/containment/placement.ts';
+import { SACRIFICE_POOL } from '../../../src/core/containment/sacrifice-pool/index.ts';
 
 /** 一片 16×16 平地、城清光、单位清光（自己摆场景） */
 function flat() {
@@ -233,12 +234,56 @@ export function run() {
     assert.equal(s.tiles[5 * s.w + 5].terrain, SPIRAL_ROAD, '规则层仍是螺旋路');
   });
 
-  test('落点：海鳗优先落最大水域；没水域时也有落点（不小于一个合法位置）', () => {
+  test('落点：3×3 海鳗要落在**能完全装下它**的最大水域里（锚点三行三列全是水）', () => {
     const s = flat();
-    // 造一片 2×2 水域
-    for (const [x, y] of [[5, 5], [6, 5], [5, 6], [6, 6]]) s.tiles[y * s.w + x].terrain = 'water';
+    // 8×8 的水域
+    for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) s.tiles[y * s.w + x].terrain = 'water';
     const p = pickPlacement(s, 'giant-eel', abilityApi.hashPick);
     assert.equal(s.tiles[p.y * s.w + p.x].terrain, 'water', '海鳗落在水域里');
+    for (let dy = 0; dy < 3; dy += 1)
+      for (let dx = 0; dx < 3; dx += 1)
+        assert.equal(s.tiles[(p.y + dy) * s.w + (p.x + dx)].terrain, 'water', '3×3 每一格都得是水');
+  });
+
+  test('落点：海鳗整个 3×3 都在地图内（不会一半在图外）', () => {
+    const s = flat();
+    // 贴着右下角放一片刚好够 3×3 的水 → 锚点只能落在图内
+    for (let y = s.h - 3; y < s.h; y++) for (let x = s.w - 3; x < s.w; x++) s.tiles[y * s.w + x].terrain = 'water';
+    const p = pickPlacement(s, 'giant-eel', abilityApi.hashPick);
+    assert.ok(p.x >= 0 && p.y >= 0 && p.x + 2 < s.w && p.y + 2 < s.h, `3×3 不能出图：(${p.x},${p.y})`);
+  });
+
+  test('落点：地形型收容物优先落到**相邻陆地的水域**上', () => {
+    const s = flat();
+    // 一条河：x=5 一列水，左右都是陆地 → 水格四邻有陆地
+    for (let y = 0; y < s.h; y += 1) s.tiles[y * s.w + 5].terrain = 'water';
+    const p = pickTerrainPlacement(s, 'sacrifice-pool', abilityApi.hashPick);
+    assert.ok(p, '应当挑得出落点');
+    assert.equal(s.tiles[p.y * s.w + p.x].terrain, 'water', '落点在水里');
+    // 四邻里得有一格是陆地
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+      const t = s.tiles[(p.y + dy) * s.w + (p.x + dx)];
+      return !!t && (t.terrain === 'plain');
+    });
+    assert.ok(near, '这个水格的四邻挨着陆地');
+  });
+
+  test('落点：没有相邻陆地的水域 → 随机一个格子（不是 null）', () => {
+    const s = flat();
+    const p = pickTerrainPlacement(s, 'sacrifice-pool', abilityApi.hashPick);
+    assert.ok(p, '完全没有水 → 走兜底随机格');
+  });
+
+  test('地形型收容物被「外部纳入」时也会自己挑落点（不是直接落在 at 那格）', () => {
+    // 2026-12-22 用户问：地形进场有落点声明吗？——有，走 onTerrainEnteredFromOutside。
+    const s = flat();
+    for (let y = 0; y < s.h; y += 1) s.tiles[y * s.w + 5].terrain = 'water';
+    const ok = fireExternalEnter(s, 'terrain', 'sacrifice-pool', { board: 'earth', x: 10, y: 10 }, 'A');
+    assert.equal(ok, true, '外部纳入应当成功');
+    assert.equal(s.tiles[10 * s.w + 10].terrain, 'plain', 'at 那格不该被直接改成献祭池');
+    const pool = s.tiles.findIndex((t) => t.terrain === SACRIFICE_POOL);
+    assert.ok(pool >= 0, '场上应当出现献祭池');
+    assert.equal(s.tiles[pool + 0].terrain === SACRIFICE_POOL && pool % s.w === 5, true, '献祭池落在河（水格）上');
   });
 }
 
