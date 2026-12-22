@@ -16,7 +16,8 @@
  * 收容物物品不写 `mods`，这里不需要那一层）。
  */
 import type { GameState, Unit } from '../../types.ts';
-import { isDebuffStatus, purgeDebuffs } from '../../statuses.ts';
+import { isDebuffStatus, purgeDebuffsWith } from '../../statuses.ts';
+import { POTION_CLEANSE_ABILITY } from './data.ts';
 
 /** 万能药瓶使用时的最大生命：兵种 maxHp + 单位的 `maxHpBonus`（和 `rules.maxHpOf` 的基础部分同式） */
 function maxHpOfUnit(s: GameState, u: Unit): number {
@@ -43,7 +44,9 @@ function hasDebuff(u: Unit): boolean {
  * 返回：一句战报（用了）；`null` = 现在用不上（满血且没负面状态）。
  */
 export function usePotion(s: GameState, u: Unit, _inst: unknown): string | null {
-  const cleared = purgeDebuffs(u, Infinity);
+  /* 2026-12-22 用户：药瓶的「清负面」有信息深度 10000 → 走「状态移除前」裁决
+   * （`purgeDebuffsWith`：状态自己深度更深就移不掉） */
+  const cleared = purgeDebuffsWith(u, Infinity, { state: s, removerAbility: POTION_CLEANSE_ABILITY });
   const max = maxHpOfUnit(s, u);
   const healed = max > u.hp;
   if (!healed && cleared === 0) return null;

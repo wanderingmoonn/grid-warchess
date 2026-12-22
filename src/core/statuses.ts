@@ -380,6 +380,15 @@ export interface StatusDef {
    */
   grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer' | 'terrainPhase' | 'amphibious'>;
 
+  /**
+   * **状态级的扩展沙盒**（2026-12-22）——和 `UnitTypeDef.traits` / `TerrainDef.traits` /
+   * `ItemDef.traits` 同一个约定：核心**不读、不写、不解释**，只负责透传；键名必须带命名空间。
+   *
+   * 目前约定：`traits['containment:infoDepth']?: number` —— 这条状态自己的**信息深度**
+   * （收容物给人挂上的状态用；比较在收容包的 `statusRemoveGate`）。
+   */
+  traits?: Record<string, unknown>;
+
 }
 
 /** 全部已注册状态。键就是 `unit.status` 里的那个键 */
@@ -501,6 +510,55 @@ export function isDebuffStatus(id: string): boolean {
  * （读之前一律先查 status），但会一直堆在存档里。
  */
 export function purgeDebuffs(u: Unit, maxTier: number): number {
+  return purgeDebuffsWith(u, maxTier);
+}
+
+/**
+ * 一条状态**能不能被移除**——「状态移除前」裁决的注入口（2026-12-22 用户定）。
+ *
+ * 和 `putStatusImpl` 同一套路：本文件是扩展和核心都合法 import 的一层，
+ * `rules.ts` 加载时把 `statusRemoveGateInner` 塞进来；`purgeDebuffsWith` 在删每条
+ * 状态之前问一次。返回：
+ *   · `true`  → 否决（不许移除，这条状态留着）；
+ *   · `false` → 放行（移除方更深）；
+ *   · `undefined` → 不表态（没人挂钩子 / 平手 → 照常移除）。
+ */
+type StatusRemoveGateImpl = (c: {
+  state: GameState;
+  target: Unit;
+  status: string;
+  removerAbility?: string;
+  removerDepth?: number;
+  stateDepth?: number;
+}) => boolean | undefined;
+let statusRemoveGateImpl: StatusRemoveGateImpl | null = null;
+
+/** 一条状态自己的信息深度（`traits['containment:infoDepth']`；没写 = 0） */
+function statusTraitDepth(def: StatusDef | undefined): number {
+  const v = def?.traits?.['containment:infoDepth'];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/** 由 `rules.ts` 加载时登记「状态移除前」的裁决实现（全仓只有这一处调用点）。 */
+export function registerStatusRemoveGateImpl(impl: StatusRemoveGateImpl): void {
+  statusRemoveGateImpl = impl;
+}
+
+/**
+ * 清掉身上的负面状态（**带移除方信息**的版本，2026-12-22）。
+ *
+ * 每条状态删之前，先过「状态移除前」裁决（`registerStatusRemoveGateImpl` 注入的实现）：
+ * 由 `removerAbility`（如万能药瓶的能力）的**信息深度**对**状态自己**的深度（
+ * `StatusDef.traits['containment:infoDepth']`）比大小——移除方更深才放行。
+ *
+ * 没注入 / 没给 `state` / 没给 `removerAbility` 时，`gate` 恒放行（保持旧行为）：
+ * 只给单位、不带来源的旧调用（如测试里直接 `purgeDebuffs(u, n)`）完全不变。
+ */
+export function purgeDebuffsWith(
+  u: Unit,
+  maxTier: number,
+  opts?: { state?: GameState; removerAbility?: string; removerDepth?: number },
+): number {
   if (!u.status) return 0;
   const ids = Object.keys(u.status)
     .filter((k) => ((u.status?.[k] ?? 0) as number) > 0)
@@ -511,6 +569,14 @@ export function purgeDebuffs(u: Unit, maxTier: number): number {
     if (def?.polarity !== 'debuff') continue;
     const tier = def.tier ?? 999;
     if (tier > maxTier) continue;
+    /* 2026-12-22「状态移除前」裁决：有人否决就不删（如状态自己深度更深）。
+     * 把「状态自己的深度」（`traits['containment:infoDepth']`，没写 = 0）一起递过去；
+     * 能力钩子（diffStatusRemoval）也能做自己的判断（例如把状态揽在自己身上）。 */
+    if (opts?.state && statusRemoveGateImpl) {
+      const stateDepth = statusTraitDepth(def);
+      const veto = statusRemoveGateImpl({ state: opts.state, target: u, status: key, removerAbility: opts.removerAbility, removerDepth: opts.removerDepth, stateDepth });
+      if (veto === true) continue;
+    }
     delete u.status[key];
     dropStatusData(u, key);
     cleared += 1;

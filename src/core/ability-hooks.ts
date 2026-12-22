@@ -857,6 +857,41 @@ export interface StatusApplyGateCtx {
 export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
 
 /**
+ * 「状态移除前」的裁决上下文（2026-12-22 用户定）。
+ *
+ * 一条机制（药瓶「清负面」、净化、驱散……）要**移除单位身上的一条状态**之前，
+ * 会先问目标身上挂着 `diffStatusRemoval` 钩子的能力（当**被移除的状态**那一边）
+ * ：「这条状态你让不让移除？」。和「状态施加前」镜像对称：
+ *
+ *   · `true`      → **否决**移除（这条状态留着）；
+ *   · `false`     → 放行（移除方更深，压过对方）；
+ *   · `undefined` → 不表态（照常移除）。
+ *
+ * 比的是两边的**信息深度**：`removerDepth` = 移除方那条能力的深度（万能药瓶 = 10000）；
+ * 抵抗方是**状态自己**的深度（`StatusDef.traits['containment:infoDepth']`，或挂在
+ * 目标身上针对这条状态的 `diffStatusRemoval` 能力自己的 `infoDepth`）。
+ */
+export interface StatusRemoveGateCtx {
+  state: GameState;
+  /** 身上带着这条状态的那个单位 */
+  target: Unit;
+  /** 哪条状态（已注册的状态 id） */
+  status: string;
+  /** 移除方那条能力的 id（没有来源时为 undefined → 深度按 0） */
+  removerAbility?: string;
+  /** 移除方那条能力的**信息深度**（调用方直接把它的深度递过来；缺省按 removerAbility 查） */
+  removerDepth?: number;
+  /** 被移除那条状态自己的信息深度（`StatusDef.traits['containment:infoDepth']`；没写 = 0） */
+  stateDepth?: number;
+}
+
+/**
+ * 「状态移除前」的裁决钩子（2026-12-22，挂在能力上 `AbilityHooks.diffStatusRemoval`）。
+ * 核心只负责问目标身上挂着这个钩子的能力；深度比较在能力自己的钩子里算。
+ */
+export type DiffStatusRemovalFn = (c: StatusRemoveGateCtx) => boolean | null | undefined;
+
+/**
  * 「强制位移前」的裁决上下文（2026-12-19 新增，给孽蜥「空间抗性」这类对策用）。
  *
  * 核心要把一个单位**强行搬走**之前（不是它自己走：捕猎把人拖进口袋、口袋脉冲把人
@@ -1249,6 +1284,8 @@ export interface AbilityHooks {
    * null = 不表态。核心只负责问，不比深度。
    */
   diffStatusEffect?: DiffStatusEffectFn;
+  /** 「状态移除前」的裁决（信息深度，2026-12-22，药瓶清负面用）：见 `DiffStatusRemovalFn` / `StatusRemoveGateCtx` */
+  diffStatusRemoval?: DiffStatusRemovalFn;
   /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
   diffDisplace?: DiffDisplaceFn;
   /** 「死亡前」的裁决（信息深度，2026-12-22，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */

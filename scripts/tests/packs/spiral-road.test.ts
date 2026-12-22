@@ -26,7 +26,7 @@ import {
 } from '../../../src/core/containment/spiral-road/index.ts';
 import { abilityApi } from '../../../src/core/rules.ts';
 import { playerView } from '../../../src/core/fog.ts';
-import { pickPlacement, pickTerrainPlacement } from '../../../src/core/containment/placement.ts';
+import { pickPlacement, pickTerrainPlacement, pickFallback } from '../../../src/core/containment/placement.ts';
 import { SACRIFICE_POOL } from '../../../src/core/containment/sacrifice-pool/index.ts';
 
 /** 一片 16×16 平地、城清光、单位清光（自己摆场景） */
@@ -260,6 +260,32 @@ export function run() {
     assert.equal(god.tiles[5 * god.w + 5].terrain, SPIRAL_ROAD, '上帝全图看到真身');
     // 真身没被改
     assert.equal(s.tiles[5 * s.w + 5].terrain, SPIRAL_ROAD, '规则层仍是螺旋路');
+  });
+
+  test('落点：只能在陆地走的收容物不能落进水里（兜底 pickFallback 也按地形过滤）', () => {
+    /* 2026-12-22 用户实机：只能在陆地走的收容物被螺旋路召唤到水里了。
+     * 根因：`pickFallback` 原来是"任意一格"不看地形。现在传了兵种 id 就按地形过滤
+     * （`canStandTerrain`，和引擎 terrainWalkable 同口径）。 */
+    const s = flat();
+    /* 一张水多的图：偶数行全抹成水（保证地图里到处是水） */
+    for (let y = 0; y < s.h; y += 2) for (let x = 0; x < s.w; x += 1) s.tiles[y * s.w + x].terrain = 'water';
+    /* 陆兵（不含穿墙/两栖/飞行）不能落进水面或深水；
+     * 瘦长有 terrainPhase（穿所有地形含海洋）、老人也有 terrainPhase——它们能站水，不算落水 */
+    for (const id of ['statue', 'wax-effigy', 'chicken-human', 'immortal-lizard']) {
+      for (let i = 1; i <= 40; i += 1) {
+        const p = pickFallback(s, abilityApi.hashPick, i, id);
+        const t = s.tiles[p.y * s.w + p.x].terrain;
+        assert.ok(t !== 'water' && t !== 'deep', `${id} 落到水里了：(${p.x},${p.y}) ${t}`);
+      }
+    }
+    /* 对照：穿墙 / 两栖能在水里（不限制） */
+    let eelWater = 0;
+    for (let i = 1; i <= 40; i += 1) {
+      const p = pickFallback(s, abilityApi.hashPick, i, 'giant-eel');
+      const t = s.tiles[p.y * s.w + p.x].terrain;
+      if (t === 'water') eelWater += 1;
+    }
+    assert.ok(eelWater > 0, '海鳗能落水里（两栖）');
   });
 
   test('落点：3×3 海鳗要落在**能完全装下它**的最大水域里（锚点三行三列全是水）', () => {

@@ -14,6 +14,7 @@ import type { GameState, PlayerId, Terrain, UnitTypeDef } from '../types.ts';
 import { boardOf, boardIds, boardIdOf } from '../board.ts';
 import { WATER_TERRAINS } from '../config.ts';
 import { terrainPassable, terrainNavigable } from '../terrain-defs.ts';
+import { lookupAbility } from './common/ability-lookup-hook.ts';
 
 /**
  * 「某方此刻看不看得见这一格」——由 `rules.ts` 末尾 `installContainmentPlacement` 注入
@@ -80,6 +81,41 @@ function fitAt(s: GameState, typeId: string, board: string, x: number, y: number
 /** 某个兵种是否是收容物（有 `containment:anomaly` 标识） */
 export function isContainmentType(s: GameState, typeId: string): boolean {
   return typeof s.unitTypes[typeId]?.traits?.['containment:anomaly'] === 'string';
+}
+
+/**
+ * **这一格的地形，这个兵种站不站得住**（不含占位/占地，只看地形——和引擎
+ * `rules.terrainWalkable` 一个口径：`domain` 决定水/陆，能力旗标放行）。
+ *
+ * 2026-12-22 用户：只能在陆地上走的收容物（雕像/蜡像/瘦长/鸡人/蜥蜴/老人…）被螺旋路
+ * 召唤到水里去了——`pickFallback` 原来是"任意一格"，不看地形。这里补上地形过滤：
+ *   · `domain === 'water'`（水军）→ `terrainNavigable`（水面/深水/浅水/桥）；
+ *   · 两栖（`amphibious` 能力：海鳗）→ 全部地形可站；
+ *   · 穿墙（`terrainPhase` 能力：恐怖老人）→ 全部地形可站；
+ *   · 掠水/飞行（`crossesWater` → 飞行/掠空等，空层）→ 水也能过（空层本来就是空中）；
+ *   · 其余（陆兵）→ `terrainPassable`（陆地/桥/城/浅滩 **不含** 水/深水/高山）。
+ *
+ * 能力旗标从 `lookupAbility` 查（收容包不 import `ability-registry.ts`，走注入的小口子）。
+ */
+export function canStandTerrain(s: GameState, typeId: string, terrain: Terrain): boolean {
+  const def = s.unitTypes[typeId];
+  if (!def) return true; // 不认识的兵种：保守放行（别因为查不到定义就挑不出落点）
+  const flags = new Set<string>();
+  for (const id of def.abilities ?? []) {
+    const h = lookupAbility(id)?.hooks;
+    if (!h) continue;
+    if (h.amphibious) flags.add('amphibious');
+    if (h.terrainPhase) flags.add('terrainPhase');
+    if (h.crossesWater) flags.add('crossesWater');
+    if (h.airLayer) flags.add('airLayer');
+  }
+  if (def.layer === 'air' || def.flight === true) flags.add('airLayer');
+  if (def.domain === 'water') return terrainNavigable(terrain);
+  if (terrainPassable(terrain)) return true;
+  if (flags.has('amphibious') || flags.has('terrainPhase')) return true;
+  if (flags.has('airLayer')) return true; // 空层单位哪都能待（和引擎口径一致）
+  if (flags.has('crossesWater')) return terrain === 'water' || terrain === 'deep';
+  return false;
 }
 
 /** 所有棋盘上可选格子的全集（按图分批） */
@@ -308,6 +344,11 @@ export function pickNearCityOrBuilding(
  * 2026-12-22：占地 n×n 的兵种必须挑一个**整个 n×n 都在图内**的锚点——
  * 以前直接随机 `i % w, i / w`，3×3 海鳗会有一半掉到图外（用户实机）。
  * 传 `typeId` 就按占地挑；不传就任意一格。
+ *
+ * 2026-12-22 追加（用户实机）：**只能在陆地走的收容物被召唤到水里了** ——
+ * `pickFallback` 原来纯随机不看地形。现在传了 `typeId` 就先按「这个兵种站不站得住
+ * 这一格的地形」（`canStandTerrain`）过滤候选；过滤空了（地图上压根没它能站的格）
+ * 才退回原来的"任意一格"（宁可有落点，也不返回 null）。
  */
 export function pickFallback(
   s: GameState,
@@ -316,9 +357,33 @@ export function pickFallback(
   typeId?: string,
 ): { board: string; x: number; y: number } {
   const ids = boardIds(s);
+  const n = typeId ? footprintOfType(s, typeId) : 1;
+  /* 2026-12-22：按地形过滤——先把「整个 n×n 都站得住」的锚点挑出来 */
+  if (typeId) {
+    const cand: Array<{ board: string; x: number; y: number }> = [];
+    for (const b of ids) {
+      const g = boardOf(s, b);
+      for (let y = 0; y <= g.h - n; y += 1) {
+        for (let x = 0; x <= g.w - n; x += 1) {
+          let ok = true;
+          for (let dy = 0; dy < n && ok; dy += 1) {
+            for (let dx = 0; dx < n; dx += 1) {
+              const t = g.tiles[(y + dy) * g.w + (x + dx)];
+              if (!t || !canStandTerrain(s, typeId, t.terrain)) { ok = false; break; }
+            }
+          }
+          if (ok) cand.push({ board: b, x, y });
+        }
+      }
+    }
+    if (cand.length > 0) {
+      const pick = cand[hashPick(s, salt ^ 0xbeef, cand.length)]!;
+      return { board: pick.board, x: pick.x, y: pick.y };
+    }
+    /* 没有能站的格（比如整张图是水 + 陆兵）→ 退回原来的任意一格 */
+  }
   const idsPick = ids[hashPick(s, salt ^ 0xfeed, ids.length)]!;
   const g = boardOf(s, idsPick);
-  const n = typeId ? footprintOfType(s, typeId) : 1;
   const cols = Math.max(1, g.w - n + 1);
   const rows = Math.max(1, g.h - n + 1);
   const i = hashPick(s, salt ^ 0xbeef, cols * rows);

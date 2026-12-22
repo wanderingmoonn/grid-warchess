@@ -142,6 +142,29 @@ export function run() {
     /* 不是按 at 那格拒之门外：at 给的是 (1,1)，落点不是它 */
     assert.ok(!(d.x === 1 && d.y === 1), '不是核心兜底的 at 那格');
   });
+
+  test('药瓶清负面有信息深度 10000：比它浅的状态照清，比它深的状态留得住（「状态移除前」裁决）', () => {
+    /* 2026-12-22 用户：药瓶的「清负面」有信息深度 10000；新增时机「在状态移除前」。
+     * 比的是：药瓶能力 10000 对**状态自己**的信息深度（StatusDef.traits['containment:infoDepth']）。 */
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    givePotion(s, u);
+    u.hp = Math.max(1, u.hp - 3);
+    abilityApi.putStatus(s, u, 'poison', 3);
+    abilityApi.putStatus(s, u, 'burn', 2);
+    /* 临时给 poison 配一个比药瓶更深的信息深度（20000）→ 应当留得住；burn 没配（0）→ 照清 */
+    const poisonDef = STATUS_REGISTRY['poison']!;
+    const hadTraits = poisonDef.traits;
+    poisonDef.traits = { ...(hadTraits ?? {}), 'containment:infoDepth': 20000 };
+    try {
+      assert.equal(useItemAction(s, u, itemsOf(u)[0].uid), null, '用一下成功（至少清掉了 burn）');
+      assert.ok((u.status?.poison ?? 0) > 0, '比药瓶更深的状态（20000）留得住');
+      assert.equal(u.status?.burn ?? 0, 0, '比药瓶浅的状态（0）照清');
+    } finally {
+      if (hadTraits === undefined) delete poisonDef.traits;
+      else poisonDef.traits = hadTraits;
+    }
+  });
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {

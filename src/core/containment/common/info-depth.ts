@@ -82,3 +82,25 @@ export function killGate(c: KillGateCtx, ownDepth: number): boolean | undefined 
   if (killDepth < ownDepth) return true;  // 更浅：挡死生效，否决
   return undefined;                       // 平手：不表态，交回引擎
 }
+
+/**
+ * 「状态移除前」裁决的通用比较（2026-12-22 用户定：万能药瓶 10000）。
+ *
+ * 把「移除方那条能力的深度」和「被移除状态/挡住移除那条能力的深度」比大小。
+ * 规则同 `depthGate` / `killGate`：移除方更深 → 放行（false），更浅 → 否决（true），
+ * 平手 → 不表态（undefined，照常移除）。
+ *
+ * @param removerDepth 移除方能力的深度（如万能药瓶 10000）
+ * @param stateDepth   被移除那条状态的深度（`StatusDef.traits['containment:infoDepth']`）
+ */
+export function statusRemoveGate(removerDepth: number, stateDepth: number): boolean | undefined {
+  if (removerDepth > stateDepth) return false; // 更深：压过，放行（清掉）
+  if (removerDepth < stateDepth) return true;  // 更浅：状态生效，否决（留着）
+  return undefined;                            // 平手：不表态，照常清
+}
+
+/** 读一条状态自己的信息深度（`StatusDef.traits['containment:infoDepth']`；没写 = 0） */
+export function statusInfoDepthOf(def: { traits?: Record<string, unknown> } | undefined): number {
+  const v = def?.traits?.['containment:infoDepth'];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}

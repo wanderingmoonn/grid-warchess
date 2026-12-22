@@ -2503,6 +2503,7 @@ import {
   addStatusLayer,
   registerStatus,
   registerPutStatusImpl,
+  registerStatusRemoveGateImpl,
   dropStatusData,
   consumedByFreeShot,
   blocksDebuffsOf,
@@ -2682,6 +2683,52 @@ function mindGateInner(
   }
   return undefined;
 }
+
+/**
+ * 「状态移除前」的裁决（2026-12-22 用户定，药瓶清负面用）。
+ *
+ * 和 `statusApplyGate` 镜像对称：核心只问**目标身上**挂着 `diffStatusRemoval` 钩子的能力
+ * （当「要保住这条状态」的那一边）；深度比较在能力自己的钩子里算。
+ * 返回 `true` = 否决（不许移除这条状态）、`false` = 放行、`undefined` = 不表态（照常移除）。
+ */
+function statusRemoveGateInner(
+  s: GameState,
+  target: Unit,
+  status: string,
+  removerAbility?: string,
+  removerDepth?: number,
+  stateDepth?: number,
+): boolean | undefined {
+  /* ① 先问目标身上的能力钩子（`diffStatusRemoval`，和 `diffStatusEffect` 镜像） */
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const removerD = typeof removerDepth === 'number' ? removerDepth : (removerAbility !== undefined ? abilityInfoDepthOf(removerAbility) : 0);
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffStatusRemoval;
+    if (!hook) continue;
+    const verdict = hook({ state: s, target, status, removerAbility, removerDepth: removerD, stateDepth });
+    if (verdict === true) return true;
+    if (verdict === false) return false;
+  }
+  /* ② 没有能力表态时，用「状态自己的深度」（`traits['containment:infoDepth']`）比：
+   *    移除方更深 → 放行；状态更深 → 否决；平手 → 不表态（照常清）。
+   *    和 `containment/common/info-depth.ts` 的 `statusRemoveGate` 同一口径。 */
+  if (stateDepth !== undefined && stateDepth > 0) {
+    if (removerD > stateDepth) return false;
+    if (removerD < stateDepth) return true;
+    return undefined;
+  }
+  return undefined;
+}
+/** 按能力 id 查它的信息深度（缺省 0）——`rules.ts` 里自带一份，不依赖收容包 */
+function abilityInfoDepthOf(id: string | undefined): number {
+  if (!id) return 0;
+  const d = abilityById(id)?.infoDepth;
+  return typeof d === 'number' && Number.isFinite(d) ? d : 0;
+}
+/* 收容包（药瓶等）要通过 `purgeDebuffsWith` 调这条裁决 → 注入给 `statuses.ts` */
+registerStatusRemoveGateImpl((c) => statusRemoveGateInner(c.state, c.target, c.status, c.removerAbility, c.removerDepth, c.stateDepth));
 
 /**
  * 这次动作是不是「心智扭曲」：动作上下文里「源头单位」不是「发出者单位」自己。
