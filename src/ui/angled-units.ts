@@ -694,12 +694,8 @@ function paintLevy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
  */
 const BAR_OFFSET = 4.6;
 
-export function paintAngledUnit(
-  ctx: CanvasRenderingContext2D,
-  opts: AngledUnitPaintOpts,
-): AngledUnitHitQuad {
+function unitLayout(opts: AngledUnitPaintOpts) {
   const spec = BUILTIN_UNIT_SPECS[opts.typeId] ?? customSpecs.get(opts.typeId);
-  const model = opts.combat && combatModel(opts.typeId);
   const hitTop = spec?.hitTop ?? 27;
   /*
    * ── 血条：**相对主体固定，跟着主体一起抬高**（用户 2026-12-13 第二版）──
@@ -729,6 +725,31 @@ export function paintAngledUnit(
     const scale = Math.min(opts.scale, (opts.fitToCell - 2) / Math.max(width, height));
     opts = { ...opts, scale, y: opts.y + (hitTop - hitBottom) * scale / 2 };
   }
+  return { opts, spec, barY, hitTop, hitBottom };
+}
+
+function hitQuad({ opts: { x, y, scale }, spec, hitTop, hitBottom }: ReturnType<typeof unitLayout>): AngledUnitHitQuad {
+  const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
+  return [
+    [x - hw, y - hitTop * scale],
+    [x + hw, y - hitTop * scale],
+    [x + hw, y + hitBottom * scale],
+    [x - hw, y + hitBottom * scale],
+  ];
+}
+
+// 待机与行军的占位只需几何信息，不再对空裁剪区执行整套画笔。
+export function angledUnitHitQuad(opts: AngledUnitPaintOpts): AngledUnitHitQuad {
+  return hitQuad(unitLayout(opts));
+}
+
+export function paintAngledUnit(
+  ctx: CanvasRenderingContext2D,
+  input: AngledUnitPaintOpts,
+): AngledUnitHitQuad {
+  const layout = unitLayout(input);
+  const { opts, spec, barY, hitTop } = layout;
+  const model = opts.combat && combatModel(opts.typeId);
   /*
    * ⚠️ **自定义画笔只替代"主体"，不替代整条流水线**（2026-12-13 修）。
    *
@@ -819,13 +840,7 @@ export function paintAngledUnit(
 
   if (opts.bare) {
     ctx.restore();
-    const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
-    return [
-      [x - hw, y - hitTop * scale],
-      [x + hw, y - hitTop * scale],
-      [x + hw, y + hitBottom * scale],
-      [x - hw, y + hitBottom * scale],
-    ];
+    return hitQuad(layout);
   }
 
   // 3. 受击目标红色角标准星
@@ -881,13 +896,5 @@ export function paintAngledUnit(
 
   ctx.restore();
 
-  const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
-  const hTop = hitTop * scale;
-  const hBot = hitBottom * scale;
-  return [
-    [x - hw, y - hTop],
-    [x + hw, y - hTop],
-    [x + hw, y + hBot],
-    [x - hw, y + hBot],
-  ];
+  return hitQuad(layout);
 }

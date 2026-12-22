@@ -81,48 +81,62 @@ export function chimney(c: CanvasRenderingContext2D, idle: IdlePose) {
 // 每枚棋子仅暂存当前姿态。水波或攻击以更高帧率刷新时，复用同一帧，
 // 队伍较大时错开各单位更新，降低一帧内重走全部矢量画笔的开销。
 type Brush = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, pose?: IdlePose) => void;
+type Box = { l: number; t: number; r: number; b: number };
+export type UnitStamp = (ctx: CanvasRenderingContext2D, dest: Box) => void;
+
+// 棋子始终正对屏幕。只保存这一张位图及相对脚点的边距，不保留旧场景的画笔。
+export function unitStamp(
+  c: CanvasRenderingContext2D, box: Box, paint: (layer: CanvasRenderingContext2D) => void,
+  reuse?: CanvasRenderingContext2D,
+): UnitStamp | undefined {
+  const { a: sx, d: sy } = c.getTransform();
+  if (!(sx > 0 && sy > 0 && box.r > box.l)) return;
+  const pad = Math.max(14, (box.b - box.t) * 0.59);
+  const x = Math.floor((box.l - pad) * sx), y = Math.floor((box.t - pad) * sy);
+  const width = Math.ceil((box.r + pad) * sx) - x, height = Math.ceil((box.b + pad) * sy) - y;
+  const tile = reuse?.canvas ?? c.canvas.ownerDocument.createElement('canvas');
+  if (tile.width !== width) tile.width = width;
+  if (tile.height !== height) tile.height = height;
+  const layer = reuse ?? tile.getContext('2d');
+  if (!layer) return;
+  layer.setTransform(1, 0, 0, 1, 0, 0);
+  layer.clearRect(0, 0, width, height);
+  layer.setTransform(sx, 0, 0, sy, -x, -y);
+  paint(layer);
+  return (ctx, dest) => {
+    const scale = (dest.r - dest.l) / (box.r - box.l);
+    ctx.drawImage(tile, dest.l + (x / sx - box.l) * scale, dest.t + (y / sy - box.t) * scale,
+      width / sx * scale, height / sy * scale);
+  };
+}
+
 export function idlePainter(
   cycle: (seconds: number) => IdlePose,
   paint: Brush,
-  box: { l: number; t: number; r: number; b: number },
+  box: Box,
   order: number,
+  initial?: UnitStamp,
 ) {
-  let layer: CanvasRenderingContext2D | null = null;
-  let last = -1,
-    marks = -1,
-    sx = 0,
-    sy = 0,
-    x = 0,
-    y = 0;
-  return (c: CanvasRenderingContext2D, selected: boolean, target: boolean, time: number | undefined, count: number) => {
+  let layer: CanvasRenderingContext2D | undefined;
+  let stamp = initial;
+  let last: number | undefined, marks = 0;
+  const draw = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, time: number | undefined, count: number) => {
     if (time === undefined) return paint(c, selected, target);
     if (count < 15) return paint(c, selected, target, cycle(time));
     const rate = count > 80 ? 7 : count > 42 ? 10 : 14;
     const tick = Math.floor(time * rate + ((order * 0.618) % 1));
     const flags = Number(selected) + 2 * Number(target);
-    const matrix = c.getTransform();
-    if (!layer || sx !== matrix.a || sy !== matrix.d) {
-      sx = matrix.a;
-      sy = matrix.d;
-      if (!(sx > 0 && sy > 0)) return paint(c, selected, target, cycle(time));
-      const pad = Math.max(14, (box.b - box.t) * 0.59);
-      x = Math.floor((box.l - pad) * sx);
-      y = Math.floor((box.t - pad) * sy);
-      const tile = c.canvas.ownerDocument.createElement('canvas');
-      tile.width = Math.ceil((box.r + pad) * sx) - x;
-      tile.height = Math.ceil((box.b + pad) * sy) - y;
-      layer = tile.getContext('2d');
-      if (!layer) return paint(c, selected, target, cycle(time));
-      last = -1;
-    }
-    if (tick !== last || marks !== flags) {
-      layer.setTransform(1, 0, 0, 1, 0, 0);
-      layer.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-      layer.setTransform(sx, 0, 0, sy, -x, -y);
-      paint(layer, selected, target, cycle(time));
-      last = tick;
+    // 松手首帧复用拖转前的姿态，随后各自按原来的错峰节奏换新。
+    if (!stamp || (last !== undefined && last !== tick) || marks !== flags) {
+      stamp = unitStamp(c, box, buffer => {
+        layer = buffer;
+        paint(buffer, selected, target, cycle(time));
+      }, layer);
       marks = flags;
     }
-    c.drawImage(layer.canvas, x / sx, y / sy, layer.canvas.width / sx, layer.canvas.height / sy);
+    last = tick;
+    if (stamp) stamp(c, box);
+    else paint(c, selected, target, cycle(time));
   };
+  return { draw, get stamp() { return marks === 0 ? stamp : undefined; } };
 }

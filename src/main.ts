@@ -10829,7 +10829,11 @@ boardScrollEl.addEventListener('pointermove', (e) => {
     panMoved = true;
     // 这一步才算"拖"，此时才抓指针：手指/鼠标滑出视口也还能继续拖。
     // 抓在 pointerup 之前就释放（见 endPan），不会影响那之后派生的 click。
-    boardScrollEl.setPointerCapture?.(e.pointerId);
+    try {
+      boardScrollEl.setPointerCapture?.(e.pointerId);
+    } catch {
+      // 指针已失效时仍可在滚动区内拖动，避免整次平移被异常中断。
+    }
   }
   boardScrollEl.scrollLeft = panFrom.left - dx;
   boardScrollEl.scrollTop = panFrom.top - dy;

@@ -1,4 +1,4 @@
-import { idleCycle, idlePainter, type IdlePose } from './idle.ts';
+import { idleCycle, idlePainter, unitStamp, type IdlePose, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
@@ -20,6 +20,7 @@ import {
   hasAngledUnitArt,
   isUnitAnimating,
   paintAngledUnit,
+  angledUnitHitQuad,
   type AngledUnitPaintOpts,
 } from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
@@ -2084,6 +2085,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const tonePalette = ['#dce4c7', '#d9e2c3', '#dfe7cb'] as const;
     const baseTone = tonePalette[(x * 3 + y * 5 + (h & 1)) % 3]!;
     paintTerrainTop(ctx, x, y, elevation, baseTone, '#34422a22', surface);
+    // 快速转动时省去草斑和边缘细线，地形、坡面、迷雾与命中面仍按真实角度投影。
+    if (orbitSymbols) return;
     const seams = boardSeams[y * grid.w + x];
     if (seams) {
       if (!surface) paintSeamBand(ctx, x, y, elevation, seams, 'slope', 0.20, '#b99a584f');
@@ -2372,6 +2375,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       paintTerrainTop(ctx, x, y, elevation, baseFill, '#6d56321c', surface);
     }
 
+    if (orbitSymbols) return;
     // 2. 高地外缘迎光亮脊线（仅在西北/东北临低地的外沿提亮 1px 棱线，绝不切割台面内部）
     if (!mesh && !surface && heightAt(state, x - 1, y) < elevation) {
       strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#eee1bf', 1.25);
@@ -4209,7 +4213,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     selected: boolean,
     target: boolean,
     me?: string,
-    trackHit = true,
+    trackHit: boolean | 'only' = true,
     attack?: AngledUnitPaintOpts['combat'],
     march?: MarchFrame,
     reaction?: Reaction,
@@ -4351,8 +4355,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        * 把 filter 冲掉。改成：先画到**离屏 canvas**（原样），再用主 ctx 的 filter 把离屏图 drawImage 贴上去
        * —— filter 在 drawImage 这一刻生效。
        */
-      const hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
-      badge();
+      const tiles = trackHit === true && !submerged && !mono && unit.type !== 'wax-effigy' ? orbitSymbols : undefined;
+      let hitPoly: ReturnType<typeof paintAngledUnit>;
+      if (trackHit === 'only' || tiles) {
+        hitPoly = angledUnitHitQuad(opts);
+        if (tiles) {
+          const box = bounds(hitPoly);
+          let stamp = tiles.get(unit.id);
+          // 减少动态效果时没有待机贴图，旋转期间按需暂存普通单格棋子。
+          if (!stamp && tiles.size < 256 && artScale === 1 && center === 0.5 && !unit.custom && state.units.length >= 15) {
+            stamp = unitStamp(ctx, box, c => paintAngledUnit(c, opts));
+            if (stamp) tiles.set(unit.id, stamp);
+          }
+          if (stamp) stamp(ctx, box);
+          else paintAngledUnit(ctx, opts);
+        }
+      } else {
+        hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
+        badge();
+      }
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
         const sprite = outline && { outline, x, y: groundY, scale: pScale * artScale };
@@ -4534,7 +4555,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let cityWalkSurfaces = new Map<number, Surface>();
   let idleCount = 0;
   let idleTime: number | undefined;
-  let unitSymbols = new Map<string, { idle?: boolean; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let unitSymbols = new Map<string, { idle?: ReturnType<typeof idlePainter>; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let orbitSymbols: Map<string, UnitStamp> | undefined;
+  let scrollUntil = 0;
   let citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
   let faceBoxes: FaceBounds[] = [];
@@ -4925,6 +4948,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         draw(latest.view, latest.ui);
         return;
       }
+      // 滚动只移动视口。复用屏幕上的完整帧，战斗、移动和交互仍然优先。
+      if (!frameRequested && now < scrollUntil && !hasMotionEffects(now)) {
+        scheduleCanvasTick();
+        return;
+      }
       const water = canAnimateWater(paintedState);
       // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
       const living = hasAnimatedUnits();
@@ -4950,7 +4978,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   /** 悬停、高亮和动画共用同一个待绘制帧。 */
   function queueCanvasFrame(): void {
-    if (paused || !paintedState || canvas.hidden) return;
+    if (paused || orbitSymbols || !paintedState || canvas.hidden) return;
     if (!canvas.isConnected || typeof canvas.ownerDocument.defaultView?.requestAnimationFrame !== 'function') {
       composeCanvasFrame(canAnimateWater(paintedState) ? (performance.now() - animOrigin) / 1000 : 0);
       return;
@@ -5090,7 +5118,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 路径，只调一次 `ctx.clip(path, 'evenodd')`。每个遮挡面只在自己的矩形框里
    * 画、框外是空的，再叠 evenodd 挖掉它——效果和一个个裁完全一致。
    */
-  function overlay(at: OverlaySite, margin: number, paint: DrawOverlay): void {
+  function overlay(at: OverlaySite, margin: number, paint: DrawOverlay, idle = false): void {
     const box = bounds(at.points);
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
@@ -5114,7 +5142,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const { points, sprite, cityBadge, unitId } = faces[i]!;
       // 城市时代铭牌不参与范围裁剪；战斗/移动动画中的占位轮廓也不应提前遮挡目标格红框
       if (cityBadge) continue;
-      if (unitId && inMotion(unitId)) continue;
+      // 两个待机棋子都按远近顺序绘制，前排会自然覆盖后排，无须再按静态轮廓裁一次。
+      if (unitId && (inMotion(unitId) || (idle && unitSymbols.get(unitId)?.idle))) continue;
       if (!clipPath) {
         clipPath = new Path2D();
         clipPath.rect(l, t, r - l, b - t);
@@ -5237,7 +5266,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     for (const id of ids) {
       const symbol = unitSymbols.get(id);
-      if (symbol && !inMotion(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
+      if (symbol && !inMotion(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)), !!symbol.idle);
     }
     const sieges = new Set(ui.siegeTargets);
     const cityHighlights = new Set([ui.selectedCityId, ui.tutorialCityId, ui.tutorialOwnCityId]);
@@ -5268,13 +5297,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (combat) paintCombat(performance.now());
     paintMotionEffects(ctx);
   }
-  function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera, relief = terrainRelief): void {
+  function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera, relief = terrainRelief, preview = false): void {
     if (paused) {
       pendingDraw = { view, ui, camera, relief };
       captureMotionEffects(view, ui);
       return;
     }
     pendingDraw = undefined;
+    // 只有同一场景的连续旋转可复用旧姿态。换局、换视图、松手都走完整绘制。
+    const resume = !preview && latest?.view === view && latest.ui === ui && !camera ? orbitSymbols : undefined;
+    if (preview && latest?.view === view && !combat && !marching && !hasMotionEffects(performance.now()) && !cam.topDown) {
+      if (!orbitSymbols) {
+        orbitSymbols = new Map();
+        for (const [id, { idle }] of unitSymbols) if (idle?.stamp) orbitSymbols.set(id, idle.stamp);
+      }
+      stopAnimation();
+    } else {
+      orbitSymbols = undefined;
+    }
     // 每次重画都重建会动的兵清单（地形/单位变了都跟着变）
     slowUnits = [];
     if (terrainRelief !== relief) {
@@ -5291,8 +5331,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     latest = { view, ui };
     captureMotionEffects(view, ui);
     const nowSec = typeof performance !== 'undefined' ? (performance.now() - animOrigin) / 1000 : 0;
-    const idle = !!ui && uiMotionAllowed(canvas);
-    if (staticCtx && sceneCache?.view === view && sceneCache.camera.yaw === cam.yaw &&
+    const idle = !orbitSymbols && !!ui && uiMotionAllowed(canvas);
+    if (!orbitSymbols && staticCtx && sceneCache?.view === view && sceneCache.camera.yaw === cam.yaw &&
         sceneCache.camera.tilt === cam.tilt && sceneCache.camera.topDown === cam.topDown && sceneCache.idle === idle && sceneCache.ui?.me === ui?.me &&
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
@@ -5328,7 +5368,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return;
     }
     frameRequested = false;
-    sceneCache = { idle, view, camera: { ...cam }, ui };
+    sceneCache = orbitSymbols ? undefined : { idle, view, camera: { ...cam }, ui };
     stillWater = false;
     cellSurfaces = new Map();
     cityWalkSurfaces = new Map();
@@ -5338,7 +5378,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const state = view.state;
     grid = boardOf(state, view.board);
     syncCameraVectors(grid.w, grid.h);
-    const resolution = Math.min(2, Math.sqrt(8_000_000 / (scene.w * scene.h)));
+    const resolution = orbitSymbols
+      ? Math.min(1.25, Math.sqrt(1_500_000 / (scene.w * scene.h)))
+      : Math.min(2, Math.sqrt(8_000_000 / (scene.w * scene.h)));
     const width = Math.ceil(scene.w * resolution);
     const height = Math.ceil(scene.h * resolution);
     /*
@@ -5360,7 +5402,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       canvas.height = height;
     }
 
-    const useLayerCache = Boolean(staticCtx);
+    const useLayerCache = !orbitSymbols && Boolean(staticCtx);
     const targetCtx = useLayerCache ? staticCtx! : ctx;
     if (useLayerCache) {
       if (staticCanvas.width !== width) staticCanvas.width = width;
@@ -5589,23 +5631,27 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         ? idleCycle(unit, unitArtIdOf(unit.type, state.unitTypes[unit.type]?.artId, unit.custom))
         : undefined;
       if (cycle || inMotion(unit.id)) {
-        // 空裁剪保留原画笔生成的透明轮廓和命中顺序，避免把攻击者画成两份。
-        targetCtx.save();
-        targetCtx.beginPath();
-        targetCtx.clip();
-        paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
-        targetCtx.restore();
+        // 只登记命中面。字牌和潜航标记还有独立命中区域，保留原来的空裁剪路径。
+        const clip = unitLayer(terrain, unit) === 'underwater' ||
+          !hasAngledUnitArt(unitArtIdOf(unit.type, state.unitTypes[unit.type]?.artId, unit.custom));
+        if (clip) {
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.clip();
+        }
+        paintUnit(targetCtx, unit, terrain, false, false, ui?.me, clip ? true : 'only');
+        if (clip) targetCtx.restore();
         if (cycle) {
           const at = site();
           const brush = idlePainter(cycle, (c, selected, target, pose) =>
             paintUnit(c, unit, terrain, selected, target, ui?.me, false, undefined, undefined, undefined, pose),
-            bounds(at.points), at.order);
-          unitSymbols.set(unit.id, { idle: true, at, paint: (c, selected, target) =>
-            brush(c, selected, target, idleTime, idleCount) });
+            bounds(at.points), at.order, resume?.get(unit.id));
+          unitSymbols.set(unit.id, { idle: brush, at, paint: (c, selected, target) =>
+            brush.draw(c, selected, target, idleTime, idleCount) });
         }
         return;
       }
-      if (isUnitAnimating(artId, unit)) {
+      if (!orbitSymbols && isUnitAnimating(artId, unit)) {
         slowUnits.push(unit);
         /* 只登记不落笔——静态层里不能有它，否则会和每帧的补画叠在一起 */
         unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
@@ -5627,7 +5673,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 城内驻军留在原地，它们是"在城墙之后"，不能被这一层带出来。
      */
     const garrisons = state.units.filter((unit) => cityCellIds.has(unit.y * grid.w + unit.x));
-    const signature = cacheGround && staticCtx
+    const signature = cacheGround && useLayerCache
       ? groundSignature(view, terrain, visible, bedAt, garrisons, ui) : undefined;
     const cached = signature !== undefined && groundCache?.key === signature ? groundCache : undefined;
     if (cached && groundBitmap) {
@@ -6132,7 +6178,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     });
     faceIndex = undefined;
     prepareInteractions(ui);
-    if (staticCtx) {
+    if (staticCtx && useLayerCache) {
       // 有水、或者场上有会动的兵（8 级大乘），都要开动画循环
       if (canAnimateWater(terrain) || hasAnimatedUnits()) {
         composeCanvasFrame(nowSec);
@@ -6190,10 +6236,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       else refreshMotion();
     },
     refreshMotion,
+    noteScroll(): void {
+      scrollUntil = performance.now() + 100;
+    },
     suspend(): void {
       stopAnimation();
       clearGroundCache();
       clearWaterBase();
+      orbitSymbols = undefined;
       latest = undefined;
       pendingDraw = undefined;
       effectView = undefined;
@@ -6230,13 +6280,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return yawDiff(cam.yaw, DEFAULT_ANGLED_CAMERA.yaw) < 0.01 &&
         Math.abs(cam.tilt - DEFAULT_ANGLED_CAMERA.tilt) < 0.01;
     },
-    setCamera(next: Partial<AngledCamera>): AngledCamera {
+    setCamera(next: Partial<AngledCamera>, preview = false): AngledCamera {
       const clamped = clampAngledCamera({ yaw: next.yaw ?? cam.yaw, tilt: next.tilt ?? cam.tilt });
-      if (clamped.topDown === cam.topDown && yawDiff(clamped.yaw, cam.yaw) < 0.0005 && Math.abs(clamped.tilt - cam.tilt) < 0.0005) {
+      if (preview === !!orbitSymbols && clamped.topDown === cam.topDown && yawDiff(clamped.yaw, cam.yaw) < 0.0005 && Math.abs(clamped.tilt - cam.tilt) < 0.0005) {
         return { ...cam };
       }
       cam = clamped;
-      if (latest && !canvas.hidden) draw(latest.view, latest.ui);
+      if (latest && !canvas.hidden) draw(latest.view, latest.ui, undefined, terrainRelief, preview);
       return { ...cam };
     },
     resetCamera(): AngledCamera {
