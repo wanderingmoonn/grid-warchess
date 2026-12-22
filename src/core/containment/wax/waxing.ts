@@ -34,6 +34,8 @@ export const WAXING_STATUS_DEF: StatusDef = {
   tier: 2,
   from: 'containment',
   order: 600,
+  /* 信息深度 103（作者 2026-12-22 定） */
+  traits: { 'containment:infoDepth': 103 },
   modifyArmor: (_s, u, val, armor) => {
     if (val <= 0) return armor;
     const stacks = waxingStacksOf(u);

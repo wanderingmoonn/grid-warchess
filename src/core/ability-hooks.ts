@@ -995,6 +995,49 @@ export interface KillGateCtx {
 export type DiffKillFn = (c: KillGateCtx) => boolean | null | undefined;
 
 /**
+ * 「攻击不能减小伤害」的裁决上下文（2026-12-22 用户定）。
+ *
+ * 一次攻击的伤害结算里，每一条会让伤害变小的修正都会先问**攻方**身上挂着
+ * `diffDamageReduce` 钩子的能力：「这一刀，让不让它减？」。
+ *
+ *   · `true`      → **放行**：这一条修正照常让伤害变小；
+ *   · `false`     → **否决**：这一条修正不许生效（伤害保持原值）；
+ *   · `undefined` → 不表态（没有这条能力 / 深度不够）。
+ *
+ * 比的是信息深度：`reduceDepth` 是那条「减伤」的深度（能力 → 它自己的 `infoDepth`；
+ * 护甲 / 地形掩护没有对应能力 → 0），`attackerDepth` 是攻方那条能力自己的深度。
+ */
+export interface DamageReduceGateCtx {
+  state: GameState;
+  /** 出手的一方 */
+  attacker: Unit;
+  /** 挨打的一方（城市也适用） */
+  defender: BoardUnit;
+  /** 攻方那条能力的 id（没有来源时为 undefined） */
+  attackerAbility?: string;
+  /** 攻方那条能力的深度 */
+  attackerDepth?: number;
+  /** 正在被问的那条「让伤害变小」的修正的深度（护甲等无能力来源 → 0） */
+  reduceDepth?: number;
+  /** 这条修正是什么（便于能力区分，如 'armor' / 'damage-taken' / 'absorb'） */
+  kind?: 'armor' | 'damage' | 'absorb';
+  /**
+   * 这一刀「不许任何减伤」时的原值（`reduce` 被否决时，把 `currentDamage` 抬回这个数）。
+   * 由核心算好递进来；钩子是**纯函数**，只读不改 `state`。
+   */
+  originalDamage?: number;
+  /** 当前伤害（被问这一条之前的值） */
+  currentDamage?: number;
+}
+
+/**
+ * 「攻击不能减小伤害」的裁决钩子（2026-12-22，挂在能力上 `AbilityHooks.diffDamageReduce`）。
+ * 核心只负责问攻方身上挂着这个钩子的能力；深度比较在 `common/info-depth.ts` 的
+ * `damageReduceGate` 里做。
+ */
+export type DiffDamageReduceFn = (c: DamageReduceGateCtx) => boolean | null | undefined;
+
+/**
  * 「心智扭曲」的裁决上下文（2026-12-22 用户定）。
  *
  * 一次「心智扭曲」= 一个单位的动作被**不是它自己**的源头操控了：
@@ -1290,6 +1333,14 @@ export interface AbilityHooks {
   diffDisplace?: DiffDisplaceFn;
   /** 「死亡前」的裁决（信息深度，2026-12-22，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */
   diffKill?: DiffKillFn;
+  /**
+   * 「攻击不能减小伤害」（信息深度，2026-12-22，最锋利的法棍用）：见 `DiffDamageReduceFn` / `DamageReduceGateCtx`。
+   *
+   * 这一发攻击算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都不许生效。
+   * 由**攻方**（出手方）的能力回答：`reduce` 是「被这一刀打中的人」身上那条修正的深度
+   * （护甲没有对应能力 → 0）。
+   */
+  diffDamageReduce?: DiffDamageReduceFn;
   /** 「心智扭曲前」的裁决（2026-12-22，心灵坚壁用）：见 `DiffMindFn` / `MindGateCtx` */
   diffMind?: DiffMindFn;
   /** 「心智扭曲真的生效了」（2026-12-22，心灵坚壁翻倍用）：见 `MindAppliedFn` */

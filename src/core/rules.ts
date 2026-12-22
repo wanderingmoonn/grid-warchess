@@ -1064,6 +1064,13 @@ function hurtUnit(
   if (!opts.attrition) {
     for (const e of activeExpansions(s)) {
       if (!e.hooks.absorbDamage) continue;
+      /* 2026-12-22「攻击不能减小伤害」（法棍）：攻方（source）是近战打过来的、且
+       * 这条 absorb 的深度比攻方能力浅 → 这一下「吞伤害」被否决（伤害照原值扣）。
+       * 护甲/倍率已经在 computeDamage 里处理；这里是最后一段「扣血前吸收」。 */
+      if (opts.source && strikeDistance(s, opts.source, victim) <= 1
+          && damageReduceGateInner(s, opts.source, victim, 'absorb', e.hooks.absorbDamageDepth ?? 0, toHp, toHp)) {
+        continue;
+      }
       const absorbed = e.hooks.absorbDamage({ state: s, victim, amount: toHp, source: opts.source });
       if (absorbed > 0) {
         toHp = Math.max(0, toHp - absorbed);
@@ -2729,6 +2736,48 @@ function abilityInfoDepthOf(id: string | undefined): number {
 }
 /* 收容包（药瓶等）要通过 `purgeDebuffsWith` 调这条裁决 → 注入给 `statuses.ts` */
 registerStatusRemoveGateImpl((c) => statusRemoveGateInner(c.state, c.target, c.status, c.removerAbility, c.removerDepth, c.stateDepth));
+
+/**
+ * 「攻击不能减小伤害」裁决（2026-12-22 用户定：最锋利的法棍 101）。
+ *
+ * 一次攻击算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都先来问
+ * **攻方**身上挂着 `diffDamageReduce` 钩子的能力：「这一刀，让不让它减？」
+ *   · 能力返回 `false` → 这条修正被否决（伤害保持原值，不许变小）；
+ *   · 返回 `true` / `undefined` → 照常生效。
+ *
+ * `reduceDepth` 是那条减伤修正自己的深度（能力 → `infoDepth`；护甲/地形掩护 = 0）。
+ * 没有任何能力挂在 `diffDamageReduce` 上时直接返回 false（没有谁要求「不许减」）。
+ */
+function damageReduceGateInner(
+  s: GameState,
+  attacker: Unit,
+  defender: BoardUnit,
+  kind: 'armor' | 'damage' | 'absorb',
+  reduceDepth: number,
+  originalDamage: number,
+  currentDamage: number,
+): boolean {
+  /* 返回 true = 这一条减伤被否决（不许变小）；false = 照常可减 */
+  const at = utype(s, attacker.type);
+  const all = [...(at.abilities ?? []), ...(abilitiesOf(s, attacker) ?? [])];
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffDamageReduce;
+    if (!hook) continue;
+    const attackerDepth = abilityInfoDepthOf(id);
+    const verdict = hook({
+      state: s, attacker, defender, attackerAbility: id, attackerDepth,
+      reduceDepth, kind, originalDamage, currentDamage,
+    });
+    if (verdict === false) return true;  // 攻方说不许减 → 这一条修正被否决
+    if (verdict === true) return false;  // 攻方显式放行
+  }
+  return false; // 没有能力要求「不许减」→ 照常可减
+}
+
+/** 这一刀还有没有「不许任何减伤」的攻方能力在生效（护甲 / 每条修正各问一次） */
+export function damageCanBeReduced(s: GameState, attacker: Unit, defender: BoardUnit, reduceDepth: number, kind: 'armor' | 'damage' | 'absorb' = 'damage'): boolean {
+  return !damageReduceGateInner(s, attacker, defender, kind, reduceDepth, 0, 0);
+}
 
 /**
  * 这次动作是不是「心智扭曲」：动作上下文里「源头单位」不是「发出者单位」自己。
@@ -4872,6 +4921,15 @@ export function computeDamage(
   // 破甲之后
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postPierce });
 
+  // ── 攻击不能减小伤害（2026-12-22 用户定：最锋利的法棍 101）──
+  // 在扣甲之后、所有伤害修正之前：这一刀如果有攻方能力要求「不许减」，
+  // 护甲那一步就整段跳过（伤害保持扣甲前的值 = 原值），后面的减伤类修正
+  // 压下来也一律抬回原值。
+  const forbidReduce = damageReduceGateInner(s, attacker, defender, 'armor', 0, ctx.damage, ctx.damage);
+  /* 只对「近战」（攻击距离 ≤ 1，含同格）生效：法棍原文「对相邻格子的攻击」 */
+  const meleeHit = (hitDistance ?? (city ? distBetweenUnits(s, attacker, city) : strikeDistance(s, attacker, defender))) <= 1;
+  const forbidReduceNow = forbidReduce && meleeHit;
+
   // ── 伤害计算 ──
   const damageHooks = [
     ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'damage', abilitiesOf(s, attacker), !!city),
@@ -4881,6 +4939,9 @@ export function computeDamage(
   // ── 物理加成阶段 ──
   // 冲锋、群势、追猎
   runBound(damageHooks, ctx, { to: DAMAGE_STAGE.rangeMul });
+  /* 攻击不能减小伤害（2026-12-22）：这里只记「加成阶段之前伤害最高到多少」，
+   * 真正的抬回在扣甲那一步（damageFloor）做，避免中间阶段被别的逻辑影响。 */
+  const damageBeforeMods = ctx.damage;
 
   // 威吓
   ctx.damage -= fearPenalty(s, attacker);
@@ -4948,7 +5009,8 @@ export function computeDamage(
   }
 
   // 物理伤害减去护甲，并保底为 0
-  ctx.damage = Math.max(0, ctx.damage - ctx.armor);
+  const damageFloor = Math.max(0, ctx.damage - ctx.armor);
+  ctx.damage = forbidReduceNow ? Math.max(0, damageBeforeMods) : damageFloor;
 
   /*
    * ── 最终减伤（800）：金刚不坏这类。──
@@ -4967,6 +5029,8 @@ export function computeDamage(
    * 现在法师打体修照常疼，炼气士/剑修的真元更是照吃不误。
    */
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.damageTakenMul, to: DAMAGE_STAGE.trueDamage });
+  /* 2026-12-22：最终减伤（金刚不坏这类）压下来的伤害也抬回原值（法棍「不许减」） */
+  if (forbidReduceNow && ctx.damage < damageFloor) ctx.damage = damageFloor;
 
   /*
    * ── 真实伤害层：**只有一个**。──

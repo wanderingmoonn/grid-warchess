@@ -27,6 +27,8 @@ export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnSt
 export const WAX_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => settleWaxProliferate(c),
   absorbDamage: (c) => absorbSoleWaxDamage(c),
+  /* 锁血的信息深度：没定（0）——比瘦长鬼影（1000）浅，会被「攻击不能减小伤害」压过 */
+  absorbDamageDepth: 0,
   onUnitDamaged: (c) => assimilateOnWaxDamage(c),
 };
 

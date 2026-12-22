@@ -19,7 +19,7 @@ import {
   firstWantedTarget,
   rageMulFor,
 } from './targets.ts';
-import { absorbSlenderDamage, restoreSlenderHp, rememberSlenderHp } from './immortal.ts';
+import { absorbSlenderDamage, restoreSlenderHp, rememberSlenderHp, SLENDER_LOCK_DEPTH } from './immortal.ts';
 import { teleportToCrossBoardTarget } from './crossboard.ts';
 
 /** 回合开始：每只瘦长鬼影刷新名单（清死的、追加新看到的） */
@@ -81,6 +81,8 @@ export const SLENDER_HOOKS: ExpansionHooks = {
     return mul === 1 ? damage : Math.round(damage * mul);
   },
   absorbDamage: (c) => absorbSlenderDamage(c),
+  /* 锁血的信息深度（2026-12-22 用户定，瘦长鬼影锁血 = 1000） */
+  absorbDamageDepth: SLENDER_LOCK_DEPTH,
   onUnitDamaged: (c) => {
     if (c.unit.type !== SLENDER) return;
     restoreSlenderHp(c.unit);

@@ -35,6 +35,8 @@ export const DECAY_STATUS_DEF: StatusDef = {
   tier: 2,
   from: 'containment',
   order: 600,
+  /* 信息深度 27（作者 2026-12-22 定）：比「状态移除前」移除方浅就移不掉 */
+  traits: { 'containment:infoDepth': 27 },
   onTurnStart: (c: StatusTickCtx) => {
     const u = c.unit;
     if (u.hp <= 0) return null;

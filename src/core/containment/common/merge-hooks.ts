@@ -34,6 +34,19 @@ const VOID_HOOKS = new Set<string>([
 const BOOL_HOOKS = new Set<string>(['canEnterTile', 'hideUnit']);
 
 /**
+ * **数值型钩子的伴随深度**（2026-12-22，法棍的「攻击不能减小伤害」用）。
+ *
+ * `absorbDamageDepth` 不是函数，是 `absorbDamage` 那条钩子的**信息深度**。
+ * `mergeHooks` 只合并函数（`typeof f === 'function'` 才收），数值字段会被整个丢掉
+ * → 合并后 `CONTAINMENT.hooks.absorbDamageDepth` 是 undefined。这里按名字配对：
+ * 合并完 `absorbDamage` 后，把各模块的 `absorbDamageDepth` 取**最大值**塞进
+ * `extraNumberHooks`（显式数值字段），最后挂到合并结果上。
+ */
+const COMPANION_NUMBER_HOOKS: Array<[fn: string, field: string]> = [
+  ['absorbDamage', 'absorbDamageDepth'],
+];
+
+/**
  * 「返回什么就用什么、谁先说了算」的钩子（2026-12-22 R4 / B 步）。
  *
  * `hideTerrain`：某个视角下这格"看起来是什么地形"——第一个返回了（非 undefined）的就用它的，
@@ -152,6 +165,16 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
         };
       }
     }
+  }
+  /* 2026-12-22：把各模块的 `absorbDamageDepth` 这类「伴随深度」合并成最大的一条 */
+  for (const [fn, field] of COMPANION_NUMBER_HOOKS) {
+    if (!out[fn]) continue;
+    let best = 0;
+    for (const h of list) {
+      const v = (h as Record<string, unknown> | undefined)?.[field];
+      if (typeof v === 'number' && Number.isFinite(v) && v > best) best = v;
+    }
+    (out as Record<string, unknown>)[field] = best;
   }
   return out as unknown as ExpansionHooks;
 }

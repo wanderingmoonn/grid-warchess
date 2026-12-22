@@ -104,3 +104,33 @@ export function statusInfoDepthOf(def: { traits?: Record<string, unknown> } | un
   const v = def?.traits?.['containment:infoDepth'];
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }
+
+/**
+ * 「攻击不能减小伤害」裁决的通用比较（2026-12-22 用户定：最锋利的法棍 101）。
+ *
+ * 把「攻方那条能力的深度」（如法棍 101）和「被这一刀打中的人身上那条减伤修正的深度」
+ * 比大小。规则同 `depthGate` / `killGate` / `statusRemoveGate`：
+ *   · 攻方更深 → 放行（false = 这条减伤不许生效，伤害保持原值）；
+ *   · 攻方更浅 → 否决（true = 照常减）；
+ *   · 平手 → 不表态（undefined，交回核心照常减）。
+ *
+ * @param attackerDepth 攻方能力的深度（如法棍 101）
+ * @param reduceDepth   那条减伤修正的深度（能力自己的 `infoDepth`；护甲等无来源 = 0）
+ */
+export function damageReduceGate(attackerDepth: number, reduceDepth: number): boolean | undefined {
+  if (attackerDepth > reduceDepth) return false; // 攻方更深：这一刀不许减小 → 减伤被否决
+  if (attackerDepth < reduceDepth) return true;  // 攻方更浅：减伤照常生效 → 放行
+  return undefined;                              // 平手：不表态，交回核心
+}
+
+/**
+ * 「攻击不能减小伤害」守则（2026-12-22 用户定）：
+ * 这一刀算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都会先拿
+ * 它的深度和攻方这条能力的深度比一次；攻方更深 → 这一条修正不许生效（伤害保持原值）。
+ *
+ * 是给挂在能力上的 `diffDamageReduce` 用的工厂：只要读 `c.reduceDepth`、和自己比，
+ * 返回 `true`（放行）/ `false`（否决）/ `undefined`（不表态）。
+ */
+export function makeDamageReduceGate(attackerDepth: number): (c: { reduceDepth?: number }) => boolean | undefined {
+  return (c) => damageReduceGate(attackerDepth, c.reduceDepth ?? 0);
+}

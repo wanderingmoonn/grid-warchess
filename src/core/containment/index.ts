@@ -41,6 +41,7 @@ import {
 } from './spiral-road/index.ts';
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
 import { POTION_MODULE } from './potion/index.ts';
+import { BAGUETTE_MODULE } from './baguette/index.ts';
 import { settleEelFearOnTurnStart } from './eel/auras.ts';
 
 export * from './constants.ts';
@@ -107,6 +108,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   SACRIFICE_POOL_MODULE,
   /* 第 12 只「万能药瓶」（2026-12-22 R4 / C 步）：物品型——只有一件物品（不占槽，无限次清负面回满血） */
   POTION_MODULE,
+  /* 第 13 只「世界上最锋利的法棍」（2026-12-22 R4 / C 步）：物品型——近战攻击完全无视所有减伤（深度 101） */
+  BAGUETTE_MODULE,
 ];
 
 /**
@@ -298,6 +301,9 @@ export const CONTAINMENT: Expansion = {
     '**异常场**：献祭池不会被别的机制改掉——某条能力要改它，信息深度必须比 100 更深。 <!-- unlock: -->',
     '## 万能药瓶 <!-- unlock: -->',
     '**万能药瓶**：可以反复使用（不消耗）。使用后清除身上所有**负面状态**（中性状态不清），并**恢复满血**。 <!-- unlock: -->',
+    '## 世界上最锋利的法棍 <!-- unlock: -->',
+    '**法棍**：装备上后，持有者的**近战攻击**（相邻格子，含同格）**完全无视所有减伤**——凡是会让伤害变小的修正（护甲、减伤、扣减）都不生效。 <!-- unlock: -->',
+    '**信息深度 101**：遇到比 101 更深的减伤，才压得住它。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
