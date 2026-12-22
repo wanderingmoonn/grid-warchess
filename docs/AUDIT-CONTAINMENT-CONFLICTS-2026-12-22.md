@@ -108,33 +108,43 @@
 
 ---
 
-## 9. 2026-12-22 下午：献祭池即死接上信息深度裁决（已实施）
+## 9. 献祭池即死接上信息深度裁决（2026-12-22 已实施，commit d7a24a99）
 
-用户拍板的方案：
+用户拍板：**献祭池的「即死」信息深度 = 1**（比普通能力 0 优先，比收容物能力都浅），
+**在单位死亡前做一次裁决，看谁生效**。仿照已有的 `diffStatusEffect` / `diffDisplace`。
 
-- **献祭池的「即死」给 `infoDepth: 1`**：比普通能力（0）优先；比收容物能力（衰朽 90、雕像状态抗性 100、
-  蜡像 200、瘦长锁血 1000）都浅。
-- **在「某个单位死亡前」做一次裁决**（模仿 `diffStatusEffect` / `diffDisplace`）：
+| 角色 | 在哪 | 做什么 |
+|---|---|---|
+| 施压方 | `containment/sacrifice-pool/abilities.ts` | `SACRIFICE_POOL_ABILITY_DEF.infoDepth = 1` |
+| 时机 | 核心 `rules.ts` 的 `killGateInner` + `injectKillGate`；`containment/common/kill-hook.ts` 的 `askKillVeto` | 真正把单位杀掉之前，问目标身上挂 `diffKill` 的能力：「这次死亡让不让生效？」；`true` = 否决（单位活着留在原地） |
+| 比较 | `containment/common/info-depth.ts` 的 `killGate(c, ownDepth)` | 杀人方深度 vs 挡死方深度：更深放行（false）、更浅否决（true）、平手不表态（照死） |
+| 抵抗方（瘦长鬼影） | `containment/slender/abilities.ts` 的「不死之身」勾 `diffKill`，深度 1000 | 永远锁 → 永远挡 |
+| 抵抗方（蜡像） | `containment/wax/abilities.ts` 新增能力 **「锁血」** `wax-ward`（深度 200） | 先看「全场同类是否只剩 1 只」——锁血此刻没生效就不挡；只有全场最后一只蜡像挡得住 |
+| 调用处 | `sacrifice-pool/hooks.ts` 的 `sacrificePoolTurnEnd` / `sacrificePoolKillOnTile` | 杀之前 `askKillVeto(...)`，被否决不杀 |
 
-  | 角色 | 在哪 | 做什么 |
-  |---|---|---|
-  | 提供时机 | 核心 `rules.ts` 的 `killUnit` | 真正删单位之前，问目标身上挂 `diffKill` 的能力：「这次死亡你让不让它生效？」；`true` = 否决（单位**活着**留在原地），`false`/`undefined` = 照死 |
-  | 提供深度 | `containment/common/info-depth.ts` | 新增 `killGate(c, killDepth)`：按「死亡原因的能力深度 vs 目标身上所有能挡死的能力（逐条 `diffKill` 钩子 / 带 `infoDepth` 的防御能力）的最高深度」比大小 |
-  | 施压方 | 献祭池 `sacrificePoolTurnEnd` | 每个要杀的池上地面单位前，调 `askKillVeto({ state, victim, killerAbility: SACRIFICE_POOL_ABILITY })`；被否决不杀 |
-  | 抵抗方 | `common/abilities/kill-immune.ts`（挂给瘦长鬼影 / 蜡像） | `diffKill: (c) => killGate(c, 自己的能力深度)` |
+附带：蜡像「锁血」原来只是 `absorbDamage` 钩子 + 规则书条目、没有能力定义；这次补成正式能力
+`wax-ward`（进 `WAX_DEF.abilities`、进规则书词条），面板/规则书都能查到，已重跑 `npm run manual`。
 
-  - 瘦长鬼影「不死之身」深度 **1000**、蜡像「锁血」深度 **200** → 都比 1 深 → 献祭池吞不掉锁血单位。
-  - 没有反抗能力的普通单位 → 没有 `diffKill` 钩子 → 照常被吞（深度 1 > 0，就是原来的行为）。
-  - 孽蜥「适应」/ 海鳗「超速恢复」/ 恐怖老人「复苏」都是 `onUnitKilled` 阶段的**死后复活**（不是挡死），
-    不在这个裁决里：照旧先被吞、再由它们复活（原来就这样，这次没变）。
-  - 献祭池没有 `diffKill` 钩子：它不保护自己（收割者早就靠 `isGroundUnit` 免疫）。
+**没变的**（只记录）：孽蜥「适应」/ 海鳗「超速恢复」/ 恐怖老人「复苏」都是 `onUnitKilled` 之后的
+**死后复活**，不在「死亡前裁决」里——献祭池照旧先吞、再由它们复活（原行为）。
 
-**连带发现的缺口（只记录，没改）**：
+---
 
-- 孽蜥「适应」走 `onUnitKilled` 复活；献祭池照吞不误——献祭池没有信息深度（之前）；「那死亡前裁决要不要也挡复活类」待定。
-- `sacrificePoolKillOnTile`（测试/手动直调）和 `sacrificePoolTurnEnd` 共用一条检查：只拦「被裁决否决」的。
-- 蜡像「锁血」的条件是"全场同类只剩 1 只"，所以只有全场最后一只蜡像能挡；第二只照吞。这是蜡像自己的口径。
-  - 尾巴：`common/abilities/kill-immune.ts` 的 `diffKill` 不管"现在有没有在锁"，只看「这条能力有多深」。
-    也就是说，哪怕两只蜡像都在（锁血没生效），献祭池也先被深度 200 挡下来。**要以「此刻是否生效」为准得让钩子读状态**——
-    这次按"深度=能力本身的属性"实现，和 `diffKill` 的写法一致（它不认识蜡像）。若用户要"第二只照吞"，
-    把 `diffKill` 挪到蜡像自己的能力里（或钩子里读 `waxWardOn(u)`）即可。
+## 10. 恐惧光环怎么让单位「自己走」不是直接改坐标（2026-12-22 待讨论，未改代码）
+
+现状：`eel/auras.ts` 的 `settleFearAura` 直接 `u.x = best.x; u.y = best.y`——不经过路、
+不触发 `onUnitStep`（螺旋路的高度/计数、收割者走过的地形变池…）、不看「不能动」的状态、
+也不走 `askDisplaceGate`（孽蜥「空间抗性」挡不住）。勾魂使 `pullSouls` 也一样直接改坐标。
+
+待用户拍板的方案（先列出来，**未实施**）：
+
+- **A. 走 `askDisplaceGate`（只补一个开口）**：把直接改坐标认成「强制位移」的另一个入口，加裁决。
+  改动最小，但它仍然是「瞬移」——螺旋路/踩地形类钩子不会触发，和「自己走出去」还是两回事。
+- **B. 让单位真的逐格走**：沿 `reachableTilesOf` 的路（引擎寻路），一格一格挪；每步过 `onUnitStep`、
+  地形代价、占位校验（`canStandAt`），走完才置 `moved/acted` 和恐惧封攻。
+  代价：路过的格子会触发别的规则（螺旋路 +1、献祭池、地雷…），这是「自己走」该有的，但要接受。
+  需要核心给一个「外部驱动单位移动」的可复用入口（目前核心没有，只有玩家的 `MOVE` 动作）。
+- **C. 折中**：走达到最远目标格的路径，但**只结算落点**（不逐格触发 onUnitStep）；
+  同时补 `askDisplaceGate`。代价是「走了一半踩到地雷」这类不会有，但和 B 比更省事。
+- **勾魂使一起改**：`dark-turmoil-packs.ts` 的 `pullSouls` 是同一类直接改坐标，改法要一起对；
+  另外它现在按 `moved` 判「还有余力」、冷却/触发时机也可能要跟 B 的「逐格走」对齐。
