@@ -12,14 +12,14 @@ interface Mount {
   axis: number;
 }
 const mounts = new Map<string, Mount>();
-function mounted(move: JointMove, pivot: Point, recoil: number, limit = 0.93, elevation?: number) {
+export function mounted(move: JointMove, pivot: Point, recoil: number, limit = 0.93, elevation?: number) {
   if (!move.origin) throw new Error('缺少枪炮发射点 ' + move.id);
   const axis = Math.atan2(move.origin[1] - pivot[1], move.origin[0] - pivot[0]);
   mounts.set(move.id, { pivot, recoil, limit, elevation, axis });
   return move;
 }
 // interval 始终是最后一发的偏移，反击等整串打完再起步。
-function burst(id: string, origin: Point, fire: number, count: number) {
+export function burst(id: string, origin: Point, fire: number, count: number) {
   return { ...ranged(id, 'round', origin, fire, 0.115), interval: (count - 1) * 0.135, volley: count };
 }
 export const steamMoves: JointMove[] = [
@@ -59,6 +59,7 @@ export function steamAim(move: JointMove, pose: CombatPose, tx: number, ty: numb
   const clamp = (p: number) => Math.max(0, Math.min(1, p));
   const ease = (p: number) => clamp(p) ** 2 * (3 - 2 * clamp(p));
   const hold = move.missile === 'gas' || move.missile === 'flame' ? move.hit + 0.52 : move.fire + move.interval + 0.15;
+  pose.bore = base + angle;
   pose.turn = angle * ease(t / (move.fire * 0.88)) * (1 - ease((t - hold) / (move.end - hold)));
   pose.kick = 0;
   for (const offset of offsets) {
@@ -80,7 +81,7 @@ export function trainGun(c: CanvasRenderingContext2D, o: AngledUnitPaintOpts) {
   const mount = mounts.get(o.typeId);
   if (!mount) return;
   const [x, y] = mount.pivot;
-  if (o.typeId === 'fortress') c.scale(o.pose?.side ?? 1, 1);
+  if (o.typeId === 'fortress' || o.typeId === 'mod_mgbunker' || o.typeId === 'bunker') c.scale(o.pose?.side ?? 1, 1);
   const turn = o.pose?.turn ?? 0;
   const kick = (o.pose?.kick ?? 0) * mount.recoil;
   c.translate(x, y);

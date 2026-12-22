@@ -8,7 +8,8 @@ import { jointAction, type JointPose, type Missile } from './combat-joints.ts';
 
 import { aimMusket, powderMoves } from './combat-powder.ts';
 import { steamMoves, steamAim, spray } from './combat-steam.ts';
-const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves];
+import { modernMoves, squadAim } from './combat-modern.ts';
+const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
   'mill',
@@ -29,6 +30,10 @@ const fixedStructures = new Set([
   'ind_steelworks',
   'ind_pillbox',
   'ind_wire',
+  'bunker',
+  'mod_mgbunker',
+  'industrialpark',
+  'camp5',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
@@ -68,6 +73,8 @@ export interface CombatFrame {
 export interface CombatPose {
   joints?: JointPose;
   side?: number;
+  bore?: number;
+  rifles?: { turn: number; kick: number }[];
   turn?: number;
   kick?: number;
   fired?: number;
@@ -563,7 +570,8 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     if (move) {
       const action = jointAction(move, t, tx, ty);
       pose.joints = action.pose;
-      muzzles = steamAim(move, pose, tx, ty, t, offsets);
+      muzzles =
+        move.id === 'commando' ? squadAim(pose, tx, ty, t, fire, offsets) : steamAim(move, pose, tx, ty, t, offsets);
       if (!muzzles && move.missile === 'round' && !fixedStructures.has(move.id))
         muzzles = aimMusket(move, action.pose, tx, ty);
       if (move.id === 'ind_trenchraider') {
@@ -699,15 +707,9 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
             if (u < 1.5) shot(mode, a, b, u, z, missile);
             if (mode !== 2 && missile !== 'grenade') {
               const tilt =
-                missile === 'shell'
-                  ? id === 'ind_trenchmortar'
-                    ? -1.29
-                    : id === 'ind_railwaygun'
-                      ? -0.74
-                      : -0.96
-                  : missile === 'rocket'
-                    ? -0.68
-                    : atan2(b.y - a.y, b.x - a.x);
+                missile === 'shell' || missile === 'rocket'
+                  ? (pose.bore ?? (missile === 'rocket' ? -0.68 : -0.96))
+                  : atan2(b.y - a.y, b.x - a.x);
               const size = missile === 'round' ? 0.45 : missile === 'rocket' ? 0.66 : 1;
               flare(a.x, a.y, tilt, dt, z * size * 0.79);
               powderSmoke(a.x, a.y, missile === 'round' ? dt * 1.75 : dt, size, 32 + j * 13);

@@ -95,6 +95,9 @@ export function jointAction(m: JointMove, t: number, tx: number, ty: number) {
     id === 'med_wagon' ||
     id === 'gp_quartermaster' ||
     id === 'agribusiness' ||
+    id === 'crew' ||
+    id === 'mod_supply' ||
+    id === 'minelayer-truck' ||
     id === 'engineer';
   const heavy = cart || water || id === 'anc_ram' || id === 'anc_elephant';
   // 长兵先撤手架平，再沿固定枪轴送出。军团前排用剑，仅后排持投枪。

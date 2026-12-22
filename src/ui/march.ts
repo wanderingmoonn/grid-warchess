@@ -49,6 +49,10 @@ const groups: Record<Travel, string[]> = {
     'ind_gas',
     'mine-sweeper',
     'ind_sapper',
+    'commando',
+    'mod_paratrooper',
+    'mod_pioneer',
+    'hmg',
   ],
   ride: ['knight', 'med_horsearcher', 'hussar', 'gp_cuirassier', 'gp_dragoon'],
   elephant: ['anc_elephant'],
@@ -73,8 +77,28 @@ const groups: Record<Travel, string[]> = {
     'ind_railwaygun',
     'ind_howitzer',
     'ind_trenchmortar',
+    'tank',
+    'artillery',
+    'crew',
+    'mod_heavytank',
+    'mod_atgun',
+    'mod_flak',
+    'mod_spg',
+    'mod_heavy_mortar',
+    'minelayer-truck',
+    'mod_supply',
   ],
-  ship: ['boat', 'ferry', 'anc_trireme', 'tower_ship', 'med_cog', 'gunboat', 'gp_shipofline', 'ironclad'],
+  ship: [
+    'boat',
+    'ferry',
+    'anc_trireme',
+    'tower_ship',
+    'med_cog',
+    'gunboat',
+    'gp_shipofline',
+    'ironclad',
+    'mod_destroyer',
+  ],
 };
 const styles = new Map(
   (Object.keys(groups) as Travel[]).flatMap((kind) => groups[kind].map((id) => [id, kind] as const)),
@@ -103,6 +127,7 @@ export interface MarchFrame {
   tilt: number;
   travel: number;
   pose?: CombatPose;
+  gliding?: boolean;
 }
 
 // 只消费规则返回的路径，不用终点反推路线。敌方刚出雾、掉入陷阱消失、跨图及跳跃都不补画。
@@ -178,6 +203,11 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     tilt: foot ? 0.062 * weight + 0.036 * swing : ship ? 0.034 * swing : 0.018 * swing,
     travel,
   };
+  if (m.type === 'mod_paratrooper') {
+    frame.gliding = true;
+    frame.bob = 0;
+    frame.tilt = 0;
+  }
   if (foot) return frame;
   // 复用原画的车轴、风帆、船桨和坐骑关节。射击和挥砍参数始终为零。
   const idle: LimbPose = {
@@ -255,6 +285,7 @@ export function walkingLegs(
 
 // 水痕和落脚尘留在行进方向后方；使用棋盘坐标，绝不进入点选轮廓。
 export function paintTrail(ctx: CanvasRenderingContext2D, m: MarchFrame) {
+  if (m.gliding) return;
   const { weight, phase } = m.front;
   if (m.kind === 'ship') {
     ctx.lineCap = 'round';
