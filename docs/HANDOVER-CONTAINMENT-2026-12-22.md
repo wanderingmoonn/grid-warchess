@@ -24,8 +24,8 @@
 
 ## 二、物品型（C 步）开工前先知道的
 
-- 物品层已经做好（R3）：`ItemDef`（`slot / activate / visible / grantsAbility / consume /
-  onUse / unitForm / onDropOnDeath / onDrop / left / owner`）、`Unit.items`、`Expansion.items`、
+- 物品层已经做好（R3）：`ItemDef`（核心字段：`id / name / summary / owner / slot / activate / visible /
+  grantsAbility / consume / unitForm / onDropOnDeath / onDrop`）、`Unit.items`、`Expansion.items`、
   拾取/使用/放下/死亡掉落、对手视图按 `visible` 裁、规则书物品表自动列出。
   **文档**：`docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §七·五「收尾坑清单」。
 - 收容物物品要怎么写：`ContainmentModule` 只写 `items`（`units: []`），`ItemDef.owner = 'containment'`。
