@@ -10782,16 +10782,14 @@ function doEndTurn(s: GameState): ActionResult {
     return { ok: true, state: s };
   }
 
-  const income = settleIncome(s, nextPlayer);
+  // 2026-12-22 用户：战报那句「回合开始，获得 X 金（含矿区…）」删掉（右上角已经有），
+  // 但**收入结算本身照旧**——以前连 settleIncome 一起删了，经济规则不生效、9 条收入测试红。
+  settleIncome(s, nextPlayer);
 
   // 回血放在收入之后、扩展钩子之前：先把这一回合的资源算清楚，
   // 再让城市在"自己的回合开始"这一刻修好城墙。
   recoverCities(s, nextPlayer);
-
-  const label = Object.keys(income).length > 0 ? incomeLabel(income) : '没有收入';
-  const mines = mineCount(s, nextPlayer);
-  const note = mines ? `（含 ${mines} 处矿区基础产金 ${mines * mineGold(s.config)}）` : '';
-  pushLog(s, nextPlayer, `回合开始，获得 ${label}${note}`);
+  pushLog(s, nextPlayer, `回合开始`);
 
   for (const e of activeExpansions(s)) {
     e.hooks.onTurnStart?.({ state: s, player: nextPlayer, api: abilityApi });

@@ -18,7 +18,7 @@ import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
 import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
-import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
+import { cycleOfDef, elementOfDef, magicAtkOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -138,26 +138,10 @@ export function describeUnit(
   }
 
   if (def.domain === 'water') {
-    lines.push('只在水上行动：上不了岸，只能在临水的城市下水。能打岸上的目标，也会被岸上打。');
-  }
-  // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────
-  if (def.layer === 'underwater') {
-    lines.push('水下层：可从舰船下方穿行或停留，与水面、空中单位互不占格。');
-  }
-  if (def.layer === 'air' || def.flight === true) {
-    lines.push(
-      '飞行：能掠过水面（也能停在水上），森林和丘陵按 1 步算，和地面单位互不占格；地上打天上距离 +1。河防对它不成立。');
+    lines.push('只在水上行动。');
   }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
-  const mAtk = magicAtkOfDef(def);
-  const mRes = magicResOfDef(def);
   const el = elementOfDef(def);
-  if (mAtk) {
-    lines.push(
-      `魔法攻击 ${mAtk}：这是**第二段伤害**，不吃护甲、不吃地形、也不吃破甲，只被目标的魔法抗性平减。打重甲特别划算。`,
-    );
-  }
-  if (mRes) lines.push(`魔法抗性 ${mRes}：直接减掉对方魔法段，对物理伤害无效。`);
   if (el) {
     lines.push(
       `攻击属性：${ELEMENT_NAME[el]}。属性本身不加伤害，但怕它的兵会多吃——看下面的弱点表。`,
@@ -213,8 +197,6 @@ export function describeUnit(
       `英雄：同方场上只能有一个。第一次招募要额外付 ${def.unlockCost ?? 0} 金解锁，解锁后永久开放。`,
     );
   }
-  if (def.summonedOnly) lines.push('只能被召唤出来，不能从产线生产。');
-  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命，撑不了几回合。`);
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
@@ -244,7 +226,7 @@ export function describeUnit(
      */
     const on = (def.buildOn ?? ['water']).map((t) => TERRAIN_INFO[t].name).join('或');
     lines.push(
-      `架在${on}上：双向通行，谁都能从上面走过，也能停在桥上；船还能从桥下过。耐久归零就塌回${on}。`,
+      `架在${on}上。`,
     );
   }
   if (isProducer(def)) {
@@ -263,9 +245,6 @@ export function describeUnit(
     if ((spec.pop ?? 0) > 0) lines.push(`占编制：这座营本身占 ${spec.pop} 格编制。`);
     const on = (def.buildOn ?? []).map((t) => TERRAIN_INFO[t].name).join('或');
     if (on) lines.push(`只能扎在${on}上`);
-  }
-  if (def.campOnly) {
-    lines.push('只能由产兵建筑制造：城市产线里没有它。');
   }
   if (def.produceNear) {
     // 和选址要求同构：产兵点的每一格连同四邻都算。

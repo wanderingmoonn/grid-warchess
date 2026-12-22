@@ -30,7 +30,7 @@ export const DECAY_HIT_TURNS = 10;
 export const DECAY_STATUS_DEF: StatusDef = {
   id: DECAY_STATUS,
   name: '衰朽',
-  summary: '每回合受到等于最大生命 10% 的物理伤害（走护甲）；被命中再加 10 回合',
+  summary: '每回合受到等于最大生命 10% 的物理伤害',
   polarity: 'debuff',
   tier: 2,
   from: 'containment',

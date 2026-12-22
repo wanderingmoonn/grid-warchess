@@ -50,7 +50,7 @@ export function settleWaxProliferate(c: TurnStartCtx): void {
       const spawned = state.units[state.units.length - 1];
       // 增殖：新蜡像沿用父母的美术贴图（2026-12-17）
       if (spawned) assignWaxArt(state, spawned, { mode: 'clone', parent: w });
-      api.pushLog(state, w.owner, '增殖蜡像裂开一半——旁边多出了一只一模一样的蜡像。');
+      api.pushLog(state, w.owner, '增殖蜡像开始复制。');
     }
     setCounter(w, 0);
   }

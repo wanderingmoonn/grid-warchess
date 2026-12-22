@@ -2359,6 +2359,20 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       const titleName = bridgeLabel && bridgeLabel !== info.name ? `${info.name}（${bridgeLabel}）` : info.name;
       const lines = describeTerrain(terrain, s);
       /*
+       * 2026-12-22 用户：地形也有「能力」了（TerrainDef.abilities，如献祭池的「献祭」）——
+       * 点地形时像单位卡那样显示一排能点的词条（点了查百科）；单位卡是 `unit-ab-chips`，同一个类。
+       * 和单位卡一样不做「看不看得见」的 gating（按 id 列出能力名而已，不是活数据）。
+       */
+      const terrainAbilityChips = (TERRAIN_DEFS[terrain]?.abilities ?? [])
+        .map((id) => abilityById(id))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+        .map(
+          (a) =>
+            `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(a.summary || a.name)}（点击查百科）">${escapeHtml(a.name)}</button>`,
+        )
+        .join('');
+      const terrainAbilityBlock = terrainAbilityChips ? `<div class="unit-ab-chips">${terrainAbilityChips}</div>` : '';
+      /*
        * 这张图的**环境**（外空之类）：和地形无关，整张图都这样。
        * 放在地形卡最上面一条，是因为它比"这格是月壤"重要得多——
        * 玩家点开一格，第一件该知道的事是"这里不能待"。
@@ -2441,6 +2455,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                 .join('')}</div>`
             : ''
         }
+        ${terrainAbilityBlock}
         ${floorDropsHtml(s, board, selectedTile.x, selectedTile.y, me, input, seen)}
         ${mineInfo}
         ${seen ? extPanelHtml(s, selectedTile.x, selectedTile.y, undefined, me, board) : ''}

@@ -16917,6 +16917,33 @@ check('修士改境界后，属性卡的内容跟着变', () => {
   assert.ok(!before.includes('合体') && after.includes('合体'), '改到 7 级后卡上要出现「合体」');
 });
 
+check('地形卡：地形上有能力（TerrainDef.abilities）时，像单位卡那样显示可点的能力词条', () => {
+  // 2026-12-22 用户：点地形时能不能像单位显示能力那样显示一个词条
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['containment'] }, 424260, {});
+  for (const t of st.tiles) { t.terrain = 'plain'; t.cityId = null; }
+  st.units = []; st.cities = [];
+  const x = 5; const y = 5;
+  st.tiles[y * st.w + x].terrain = 'sacrifice-pool';
+  const input = () => ({
+    view: { state: st, me: 'A' as const },
+    me: 'A' as const,
+    selectedUnit: null,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: { x, y },
+    activeBoard: 'earth' as const,
+    star: null,
+    opsOpen: false,
+    logOpen: false,
+    openFolds: new Set<string>(),
+    canUndo: true,
+    canEndTurn: true,
+  }) as never;
+  const html = detailCardHtml(input(), true);
+  assert.ok(html.includes('data-act="wiki-term"'), '地形卡上要有可点的能力词条（和单位卡一样）');
+  assert.ok(html.includes('献祭'), `词条里要有「献祭」：${html.slice(0, 200)}`);
+});
+
 /*
  * 这一段来自 main（新手教学的困难模式/星标检查），和上面两段是**独立的测试**，
  * 合并时被 git 当成了同一处的修改。三段都留着。
