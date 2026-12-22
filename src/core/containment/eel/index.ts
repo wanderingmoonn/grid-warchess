@@ -28,6 +28,8 @@ export {
 export { EEL_ABILITIES } from './abilities.ts';
 export {
   settleEelAuras,
+  settleEelFearOnTurnStart,
+  settleFearAuraFor,
   settleMemoryAura,
   settleFearAura,
   isContainmentSeat,
@@ -40,7 +42,6 @@ export { eelFullySubmerged, refreshEelLayer } from './stratum.ts';
 export {
   settleEelTurnStart,
   reviveEel,
-  isEelFearSealed,
   rememberEelState,
   lastEelRealState,
   EEL_FORAGE_KEY,

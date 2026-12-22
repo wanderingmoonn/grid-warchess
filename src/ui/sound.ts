@@ -40,7 +40,7 @@ export function nextChimeVolume(current: number): number {
 }
 
 export function chimeLabel(volume: number): string {
-  return volume <= 0 ? '铃声 关' : `铃声 ${Math.round(volume * 100)}%`;
+  return volume <= 0 ? '关' : `${Math.round(volume * 100)}%`;
 }
 
 /**

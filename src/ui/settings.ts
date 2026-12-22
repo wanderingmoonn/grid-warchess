@@ -119,9 +119,7 @@ export function settingsHtml(o: SettingsOptions): string {
         ${
           o.canAngle !== false
             ? `<div class="set-row">
-          <div class="set-label">默认视角
-            <span class="set-hint">斜俯视下按住中键拖转</span>
-          </div>
+          <div class="set-label">默认视角</div>
           <div class="chip-row">
             ${chip(o.angledBoard !== false, 'set-board-angle', '斜俯视', 'data-angle="angled"')}
             ${chip(o.angledBoard === false, 'set-board-angle', '正俯视', 'data-angle="flat"')}
@@ -152,7 +150,6 @@ export function settingsHtml(o: SettingsOptions): string {
         <div class="set-title">声音</div>
         <div class="set-row">
           <div class="set-label">背景音乐
-            <span class="set-hint">随时代自动平滑变奏</span>
           </div>
           <div class="set-control">
             <input class="set-range" type="range" min="0" max="100" step="5"

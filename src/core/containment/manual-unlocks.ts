@@ -41,7 +41,7 @@ import type { ManualGate, ManualUnlocks } from '../manual-lock.ts';
 import { STATUE, STATUE_DUST_ABILITY, STATUE_GAZE, STATUE_STATUS_RESIST } from './statue/data.ts';
 import { ELDER, ELDER_AURA, ELDER_DECAY, ELDER_HUNT, ELDER_PHASE, ELDER_RETURN, ELDER_REVIVE } from './elder/data.ts';
 import { LIZARD, LIZARD_ADAPT } from './lizard/data.ts';
-import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE } from './wax/data.ts';
+import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE, WAX_WARD } from './wax/data.ts';
 import { SUPER_SENSE } from './common/abilities/super-sense.ts';
 
 /* 收容关卡的**关卡 id**（关卡数据里的 id；不是路线图上的节点 id，两边由章节表换算）。 */
@@ -129,10 +129,11 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   // 雕像其余能力：粉末雨、超感知 —— 第一关遇不上
   [`ab-${STATUE_DUST_ABILITY}`]: GATE_NEVER,
   [`ab-${SUPER_SENSE}`]: GATE_NEVER,
-  // 增殖蜡像三件套：通关第二关全放
+  // 增殖蜡像：通关第二关全放（含 2026-12-22 补成正式能力的「锁血」）
   [`ab-${WAX_PROLIFERATE}`]: GATE_LV2,
   [`ab-${WAX_ASSIMILATE}`]: GATE_LV2,
   [`ab-${WAX_MELT_ARMOR}`]: GATE_LV2,
+  [`ab-${WAX_WARD}`]: GATE_LV2,
   // 恐怖老人 / 不灭孽蜥：关卡还没写
   [`ab-${ELDER_PHASE}`]: GATE_NEVER,
   [`ab-${ELDER_DECAY}`]: GATE_NEVER,

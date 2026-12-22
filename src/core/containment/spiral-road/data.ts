@@ -34,7 +34,7 @@ export const SPIRAL_ROAD_DEF: TerrainDef = {
   height: 0,
   vision: 0,
   char: 'S',
-  note: '与平原相同；逆时针走使高度上升、顺时针走使高度下降，每走满 10 格放出未进场的收容物。',
+  note: '逆时针走使高度上升、顺时针走使高度下降，每走满 10 格放出未进场的收容物。',
   boards: ['earth'],
   owner: CONTAINMENT_ID,
   surface: true,

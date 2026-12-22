@@ -18,7 +18,6 @@ import {
   EEL_DEF,
   EEL_AI,
   EEL_ORIGIN_KEY,
-  EEL_FEAR_SEAL_KEY,
   EEL_FORAGE_LEFT_KEY,
   EEL_FORAGE_KEY,
   EEL_AURA_RADIUS,
@@ -26,9 +25,9 @@ import {
   settleEelTurnStart,
   settleMemoryAura,
   settleFearAura,
+  settleEelFearOnTurnStart,
   refreshEelLayer,
   eelFullySubmerged,
-  isEelFearSealed,
   bestEelWater,
   reviveEel,
   rememberEelState,
@@ -194,7 +193,7 @@ function run() {
     assert.ok(changedA && changedB, '多组种子下 A/B 都有被改的');
   });
 
-  test('E5 恐惧光环：半径 3 内除自己席位外的单位被赶到可达格里离海鳗最远那格；走完不能动也不能打', () => {
+  test('E5 恐惧光环（2026-12-22 新口径）：受影响的单位在「自己的回合开始」自动远离海鳗；逐格走、不封攻击', () => {
     const s = flat();
     const eel = place2(s, '@giant-eel', EEL, 8, 8);
     toEelSeat(s, eel);
@@ -213,23 +212,15 @@ function run() {
     const inf = place2(s2, 'A', 'militia', 8, 10); // 在光环内
     const far = place2(s2, 'B', 'militia', 18, 1);  // 光环外、远离
     const beforeX = inf.x, beforeY = inf.y;
-    s2.turn = 5;
-    const n = settleFearAura(s2, eel2);
-    assert.ok(n >= 1, '光环里的人被赶走');
-    assert.ok(inf.x !== beforeX || inf.y !== beforeY, '被赶的人位置变了');
-    assert.equal(distBetweenUnits(s2, inf, eel2), wantFar, '赶到了可达格里离海鳗最远的那格');
-    assert.equal(inf.moved, true, '走完本回合已移动');
-    assert.equal(inf.acted, true, '走完本回合不能攻击');
-    assert.equal(isEelFearSealed(inf), true, '恐惧封解记住了');
+    // 只结算「当前行动方 A」的单位（自己的回合开始）
+    s2.current = 'A';
+    const n = settleEelFearOnTurnStart(s2, 'A');
+    assert.ok(n >= 1, '光环里的人被吓跑了');
+    assert.ok(inf.x !== beforeX || inf.y !== beforeY, '被吓的人位置变了');
+    assert.equal(distBetweenUnits(s2, inf, eel2), wantFar, '跑到了走得到、离海鳗最远的那格');
+    // 新口径：不影响攻击和反击（不置 moved/acted）
+    assert.notEqual(inf.acted, true, '不算「这回合已经行动过」');
     assert.equal(far.x, 18, '光环外单位不动');
-    // 不能攻击（含反击）
-    const s3 = flat();
-    const eel3 = place2(s3, '@giant-eel', EEL, 8, 8);
-    toEelSeat(s3, eel3);
-    const a3 = place2(s3, 'A', 'militia', 8, 10);
-    s3.turn = 5;
-    settleFearAura(s3, eel3);
-    assert.equal(canStrike(s3, a3, eel3), false, '被吓到的单位不能攻击（含反击）');
   });
 
   test('E6 超速恢复：每自己方回合初回满血；死亡原地满血复活并保留 custom', () => {
@@ -385,14 +376,47 @@ function run() {
     // 锚点 (4,4) 的 3×3 占 x∈[4,6]；x=9 的 1×1 到身体右缘 = 9-6 = 3（算在光环里）
     // 若只看锚点 (4,4)，距离是 5 → 会被误判在光环外
     const inEdge = place2(s, 'A', 'militia', 9, 5);
-    const outEdge = place2(s, 'A', 'militia', 10, 5);
-    // 用恐惧光环看谁被赶走：x=9 被赶、x=10 不被赶（不被赶的人位置不动）
+    // 光环外单位放另一行（同行 x=10 会挡住 inEdge 往右逃的路，逐格走时需要一条空路）
+    const outEdge = place2(s, 'A', 'militia', 10, 6);
+    // 用恐惧光环看谁被吓跑：x=9 被吓、x=10 不被吓（不被吓的人位置不动）
     const posIn = { x: inEdge.x, y: inEdge.y };
     const posOut = { x: outEdge.x, y: outEdge.y };
-    settleFearAura(s, eel);
+    s.current = 'A';
+    settleEelFearOnTurnStart(s, 'A');
     assert.ok(inEdge.x !== posIn.x || inEdge.y !== posIn.y, '身体右缘 3 格内 → 在光环内被吓跑');
     assert.equal(outEdge.x, posOut.x, '离身体 4 格 → 光环外不动');
     assert.equal(outEdge.y, posOut.y, '离身体 4 格 → 光环外不动');
+  });
+
+  test('E5b 恐惧光环（B 方案）：逐格经过螺旋路会触发 onUnitStep（高度/计数），被孽蜥空间抗性挡得住（逐格过 askDisplaceGate）', () => {
+    // 1) 螺旋路：militia 在螺旋路格上、海鳗光环形里 → 吓跑时路径经过的螺旋路格会加高度/计数
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 4, 4);
+    toEelSeat(s, eel);
+    const u = place2(s, 'A', 'militia', 9, 5);
+    // 给 (10,5)(11,5) 铺螺旋路（往右逃时经过）
+    setTerrain(s, 10, 5, 'spiral-road');
+    setTerrain(s, 11, 5, 'spiral-road');
+    s.current = 'A';
+    const before = { x: u.x, y: u.y };
+    settleEelFearOnTurnStart(s, 'A');
+    assert.ok(u.x !== before.x || u.y !== before.y, '被吓跑了');
+    assert.ok(u.custom && Object.keys(u.custom).length > 0, '逐格走过 → 螺旋路的 onUnitStep 留下了痕迹');
+  });
+
+  test('E5c 恐惧光环（B 方案）：被吓的路径被「位移裁决」否决时（孽蜥空间抗性）留在原地', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 4, 4);
+    toEelSeat(s, eel);
+    const u = place2(s, 'A', 'militia', 9, 5);
+    // 给目标挂一个「空间抗性」对策（深度 1，敌不过零深度的恐惧光环？恐惧光环没有 infoDepth → 深度 0；对策 1 > 0 挡）
+    u.extraAbilities = [...(u.extraAbilities ?? []), 'lizard-counter-displace'];
+    u.custom = { ...(u.custom ?? {}), 'lizard:counter': { 'lizard-counter-displace': 50 } };
+    s.current = 'A';
+    const before = { x: u.x, y: u.y };
+    settleEelFearOnTurnStart(s, 'A');
+    assert.equal(u.x, before.x, '被空间抗性挡下 → x 不动');
+    assert.equal(u.y, before.y, '被空间抗性挡下 → y 不动');
   });
 
   test('E13 溅射伤城：溅射范围盖到的敌方城市掉城墙耐久（所有单位的溅射都一样）', () => {

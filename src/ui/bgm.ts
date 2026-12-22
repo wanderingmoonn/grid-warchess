@@ -345,7 +345,7 @@ export function saveBgmVolume(v: number): void {
 }
 
 export function bgmLabel(volume: number): string {
-  return volume <= 0.001 ? '背景音乐 关' : `背景音乐 ${Math.round(volume * 100)}%`;
+  return volume <= 0.001 ? '关' : `${Math.round(volume * 100)}%`;
 }
 
 /**

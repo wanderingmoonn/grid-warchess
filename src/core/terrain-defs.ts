@@ -230,7 +230,6 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
-    info: { note: '农民收益最高（+7）。开阔地，无掩护。' },
 
   },
   {
@@ -246,7 +245,6 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
-    info: { note: '伐木工收益最高（+12）。守方多 2 点护甲。' },
 
   },
   {
@@ -262,7 +260,6 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'ground',
-    info: { note: '牧民收益最高（+8）。全图最好的防守地形。' },
 
   },
   {
@@ -278,7 +275,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
     passage: 'water',
-    info: { cost: '不可通行', defense: '无加成', note: '只有水军能走，一格一步。相邻经济单位额外 +3 金。' },
+    info: { cost: '不可通行', defense: '无加成'},
   },
   {
     id: 'mountain',
@@ -379,7 +376,7 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     height: -1,
     vision: -1,
     char: 'w',
-    note: '比平原低 1 层（走出去要爬坡）。烂泥拖脚：进去 2 点。芦苇高过人头，视野 -1，也没有任何掩护。',
+    note: '烂泥拖脚：进去 2 点。芦苇高过人头，视野 -1。',
     boards: ['earth'],
     owner: 'core',
     surface: true,

@@ -3,8 +3,8 @@
  *
  *   · 「记忆修改光环」（eel-memory-aura）——海鳗回合初，半径 3 内非收容物单位的阵营
  *     被随机改成现存其它非收容物阵营之一或新建阵营（效果在 `auras.ts`，由 hooks.onTurnStart 调）；
- *   · 「恐惧光环」（eel-fear-aura）——海鳗回合初，半径 3 内除自己席位外所有单位被赶到
- *     可达格里离海鳗最远的格子；被赶完 `moved/acted` 都置真（不能移动也不能攻击，含反击）；
+ *   · 「恐惧光环」（eel-fear-aura）——2026-12-22 新口径：在光环内（半径 3）的单位在它自己的回合
+ *     开始时自动远离海鳗（走到可达格里离海鳗最远的格子）；逐格走、不影响攻击和反击；
  *   · 「超速恢复」（eel-regenerate）——每自己方回合初回满血；死亡立刻原地满血复活（`hooks.ts`）。
  */
 import type { AbilityDef } from '../../abilities.ts';
@@ -47,7 +47,7 @@ export const EEL_ABILITIES: AbilityDef[] = [
   {
     id: EEL_FEAR_AURA,
     name: '恐惧光环',
-    summary: `光环半径 ${EEL_AURA_RADIUS} 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。`,
+    summary: `光环半径 ${EEL_AURA_RADIUS} 格。在光环内的单位，在它自己的回合开始时自动远离巨型海鳗（走到它走得到、离海鳗最远的那一格）；不影响攻击和反击。`,
     group: 'support',
   },
   {

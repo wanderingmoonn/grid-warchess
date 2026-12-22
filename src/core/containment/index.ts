@@ -39,6 +39,7 @@ import {
   setUnfieldedCandidateSource,
 } from './spiral-road/index.ts';
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
+import { settleEelFearOnTurnStart } from './eel/auras.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -162,6 +163,12 @@ export const CONTAINMENT: Expansion = {
       LIZARD_MODULE.hooks.onTurnStart?.(c);
       CHICKEN_MODULE.hooks.onTurnStart?.(c);
       SLENDER_MODULE.hooks.onTurnStart?.(c);
+      // 恐惧光环（2026-12-22 用户新口径）：**行动方自己的单位**在回合开始时
+      // 若站在海鳗光环内，自动远离（逐格走过去；不影响攻击和反击）。
+      {
+        const fled = settleEelFearOnTurnStart(c.state, c.player);
+        if (fled > 0) c.api.pushLog(c.state, c.player, `恐惧光环：${fled} 个单位被巨型海鳗吓跑了。`, true);
+      }
       EEL_MODULE.hooks.onTurnStart?.(c);
       settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
@@ -269,7 +276,7 @@ export const CONTAINMENT: Expansion = {
     '**适应**：死亡后**血量翻倍**原地复活，并变得更加强大。 <!-- unlock: -->',
     '## 巨型海鳗 <!-- unlock: -->',
     '**记忆修改光环**：半径 3 格。巨型海鳗每个回合开始时，光环内非收容物单位的阵营随机变成现存的另一个非收容物阵营、或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。新建的阵营会留下自己的标记：里面的单位死光后，这个空阵营就自动清掉。 <!-- unlock: -->',
-    '**恐惧光环**：半径 3 格。巨型海鳗每个回合开始时，光环内除它自己以外的单位都会逃到这个单位走得到、离海鳗最远的格子；逃走后这回合不能再移动、也不能攻击。 <!-- unlock: -->',
+    '**恐惧光环**：半径 3 格。在光环内的单位，在它自己的回合开始时自动远离巨型海鳗（走到它走得到、离海鳗最远的那一格）；不影响攻击和反击。 <!-- unlock: -->',
     '**超速恢复**：每个自己方回合开始时回满血；死亡时原地满血复活。 <!-- unlock: -->',
     '## 螺旋路 <!-- unlock: -->',
     '**高度**：地面单位在螺旋路上**逆时针**每走 1 格，自身高度 +1；**顺时针**每走 1 格，自身高度 −1。顺时针 / 逆时针按「这一片连续螺旋路的最小外接正方形中心」来判（跨过中心的那一步沿用此前的方向）。 <!-- unlock: -->',

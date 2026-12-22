@@ -1,21 +1,22 @@
 /**
- * 巨型海鳗 · 钩子汇总（2026-12-20）。
+ * 巨型海鳗 · 钩子汇总（2026-12-20；恐惧光环 2026-12-22 按 B 方案改）。
  *
- *   · onUnitSpawned：首次出场记下觅食计时（`custom['eel:forageLeft']`）。
+ *   · onUnitSpawned：首次出场记下觅食计时（`custom['eel:forageRound']`）。
  *   · onTurnStart（真局，当前行动方 = player）：
  *       1. 超速恢复：自己名下每只海鳗回满血；
  *       2. 重算动态层（全身水/深水 → 水下层；否则普通层；见 stratum.ts）；
- *       3. 清掉上一回合被恐惧光环封住的攻击标记（`eel:fearSealedTurn`）；
- *       4. 两个光环：记忆修改光环 + 恐惧光环（见 auras.ts）；
- *       5. 觅食计时：每 10~20 回合安排一次觅食（AI 读 `eel:forageQuota`）。
+ *       3. 记忆修改光环（见 auras.ts `settleEelAuras`）；
+ *       4. 觅食计时：每 10~20 轮安排一次觅食（AI 读 `eel:forageQuota`）。
+ *   · 恐惧光环：**不再是海鳗回合初把别人瞬移**——改成「受影响的单位在它自己的回合
+ *     开始时自动远离海鳗」（`settleEelFearOnTurnStart`，经 CONTAINMENT.hooks.onTurnStart
+ *     末尾统一调；不影响攻击和反击）。
  *   · onUnitKilled：超速恢复——死亡**原地满血复活**（保留 custom）。
- *   · canAttackTarget：被恐惧光环封住的单位这回合不能主动攻击（含反击：反击走 canStrike）。
  */
 import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
 import { nextRandom } from '../../rng.ts';
-import { EEL, EEL_AMPHIBIOUS, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN, EEL_FEAR_SEAL_KEY } from './data.ts';
+import { EEL, EEL_AMPHIBIOUS, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN } from './data.ts';
 import { settleEelAuras, pruneMemorySeats } from './auras.ts';
 import { refreshEelLayer, refreshDynamicLayers } from './stratum.ts';
 import { injectDynamicLayerRefresh } from '../common/stratum-hook.ts';
@@ -40,11 +41,6 @@ export function rememberEelState(s: GameState): void {
 }
 export function lastEelRealState(): GameState | null {
   return lastEelState;
-}
-
-/** 海鳗是不是被恐惧光环封着攻击（本回合） */
-export function isEelFearSealed(u: Unit): boolean {
-  return typeof u.custom?.[EEL_FEAR_SEAL_KEY] === 'number';
 }
 
 /** 取一个 [min,max] 的随机整数，种子写回 */
@@ -90,12 +86,6 @@ export function settleEelTurnStart(c: {
     if (u.hp < cap) u.hp = cap;
     // 2) 动态层
     refreshEelLayer(state, u);
-    // 3) 海鳗自己身上的恐惧封解清掉
-    if (u.custom?.[EEL_FEAR_SEAL_KEY] !== undefined) {
-      const rest = { ...u.custom };
-      delete rest[EEL_FEAR_SEAL_KEY];
-      u.custom = rest;
-    }
     // 5) 觅食计时（**按轮 s.round 算**，不是行动序号 s.turn —— 作者 2026-12-20）
     //    `eel:forageRound` 记「下一次觅食的轮」；到这一轮（round >= 到期轮）就开一次觅食。
     const roundNow = state.round ?? 1;
@@ -113,7 +103,7 @@ export function settleEelTurnStart(c: {
       api.pushLog(state, player, '巨型海鳗开始觅食。', true);
     }
   }
-  // 4) 光环（记忆修改 + 恐惧）
+  // 4) 光环（记忆修改；恐惧光环 2026-12-22 改成各单位自己回合开始被吓跑）
   settleEelAuras({
     state,
     player,
@@ -124,23 +114,6 @@ export function settleEelTurnStart(c: {
       pushLog: api.pushLog,
     },
   });
-  // 上一回合被恐惧封住的攻击标记：过了自己这轮的回合开始就解掉（本回合新封的标在 `state.turn`，这里清的是旧的）
-  for (const u of state.units) {
-    const sealed = u.custom?.[EEL_FEAR_SEAL_KEY];
-    if (typeof sealed === 'number' && sealed !== state.turn) {
-      const rest = { ...u.custom };
-      delete rest[EEL_FEAR_SEAL_KEY];
-      u.custom = rest;
-    }
-    if (typeof sealed === 'number' && sealed === state.turn) {
-      // 本回合新被吓到：把攻击余数清零（由海鳗清，不留给引擎的"每回合开始还攻击次数"）
-      const rest = { ...u.custom, [EEL_FEAR_SEAL_KEY]: state.turn };
-      u.custom = rest;
-      u.moved = true;
-      u.acted = true;
-      if (u.attacksLeft !== undefined) u.attacksLeft = 0;
-    }
-  }
 }
 
 /** 死亡立刻原地满血复活（保留 custom）；返回是否复活成功 */
@@ -158,17 +131,11 @@ export function reviveEel(c: {
   api.spawn(state, victim.owner, EEL, spot.x, spot.y, board);
   if (state.units.length === before) return false;
   const born = state.units[state.units.length - 1]!;
-  const keep: Record<string, unknown> = { ...(victim.custom ?? {}) };
-  delete keep[EEL_FEAR_SEAL_KEY];
-  born.custom = { ...(born.custom ?? {}), ...keep };
+  born.custom = { ...(victim.custom ?? {}), ...(born.custom ?? {}) };
   const cap = state.unitTypes[EEL]?.maxHp ?? born.hp;
   born.hp = cap;
   api.pushLog(state, victim.owner, '巨型海鳗的伤口瞬间愈合——原地满血复活了。', true);
   return true;
-}
-
-function fearSealReason(unit: Unit): string | null {
-  return isEelFearSealed(unit) ? '被恐惧光环吓到，本回合无法攻击' : null;
 }
 
 /**
@@ -204,5 +171,4 @@ export const EEL_HOOKS: ExpansionHooks = {
     // 2026-12-20 作者：记忆修改光环新建的阵营里单位死光 → 把空阵营清掉
     pruneMemorySeats(c.state, (s, id) => c.api.removeSeat(s, id));
   },
-  canCommand: ({ unit }) => fearSealReason(unit),
 };

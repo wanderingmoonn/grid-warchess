@@ -44,7 +44,7 @@ export const SACRIFICE_POOL_DEF: TerrainDef = {
   height: 0,
   vision: 0,
   char: 'Z',
-  note: '在献祭池上的地面单位会在其阵营回合结束时死亡；连续几回合没杀死单位会扩散，并最终诞生「收割者」。',
+  note: '血红之地。',
   boards: ['earth'],
   owner: CONTAINMENT_ID,
   surface: true,

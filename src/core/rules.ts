@@ -116,6 +116,7 @@ import {
 import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { injectKillGate } from './containment/common/kill-hook.ts';
+import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
@@ -2584,6 +2585,25 @@ function displaceGateInner(
 injectDisplaceGate((c) => displaceGateInner(c.state, c.target, c.source, c.sourceAbility, c.to));
 injectDisplacedNotifier((c) => fireDisplaced(c.state, c.target, c.source, c.sourceAbility, c.to));
 injectKillGate((c) => killGateInner(c.state, c.victim, c.killer, c.killerAbility));
+// 逐格走（恐惧光环 / 勾魂使）：拿引擎的寻路、站位判定、动态层刷新
+injectForcedWalkDeps({
+  movePath: (s, u, x, y) => movePathOf(s, u, x, y),
+  canStand: (s, u, x, y) => canStandAt(s, x, y, u.type, { moving: u }),
+  refrLayer: (s) => refreshDynamicLayersAfterMove(s),
+  api: abilityApi,
+});
+
+/** 从单位现在的位置走到 `(x,y)` 的完整路径（含起点）；走不到返回 null。 */
+function movePathOf(s: GameState, u: Unit, x: number, y: number): Array<{ x: number; y: number }> | null {
+  const previous = new Map<number, number>();
+  const dest = idxOn(s, boardIdOf(u), x, y);
+  const cost = searchMovement(s, u, previous).get(dest);
+  if (cost === undefined) return null;
+  const path = [xyOn(s, boardIdOf(u), dest)];
+  for (let i = previous.get(dest); i !== undefined; i = previous.get(i)) path.push(xyOn(s, boardIdOf(u), i));
+  path.reverse();
+  return path;
+}
 
 /**
  * 「死亡前」的裁决（2026-12-22，献祭池「即死」用）。
