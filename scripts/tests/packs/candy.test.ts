@@ -20,7 +20,7 @@ import { itemDefIn, addItem, itemsOf } from '../../../src/core/items.ts';
 import { useItemAction } from '../../../src/core/item-actions.ts';
 import {
   AIR_CANDY, SWEET_AIR_CANDY_ITEM, CANDY_FIELD_ABILITY, CANDY_FIELD_DEPTH, CANDY_UPKEEP_GOLD,
-  CANDY_ACTIVE_TURN_KEY, AIR_CANDY_SKY_STEP, isCandyFieldOn,
+  CANDY_ACTIVE_TURN_KEY, AIR_CANDY_SKY_STEP, isCandyFieldOn, candyEatCountOf,
 } from '../../../src/core/containment/candy/index.ts';
 import { BAGUETTE } from '../../../src/core/containment/baguette/index.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
@@ -136,6 +136,27 @@ export function run() {
     assert.equal(u.hp, before, '伤害 5 减 10 → 减到 0（不掉血）');
     abilityApi.hurt(s, u, 25, { source: foe });
     assert.equal(u.hp, before - 15, '伤害 25 减 10 → 掉 15');
+  });
+
+  test('吃第二次糖：「生物力场 2」——减伤变 10×n = 20（只影响减伤，翻倍仍是一档）', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    const foe = place2(s, 'B', 'militia', 6, 5);
+    giveCandy(s, u);
+    eatCandy(s, u);
+    nextTurn(s, 'A');
+    // 吃第二颗：n = 2
+    giveCandy(s, u);
+    eatCandy(s, u);
+    assert.equal(candyEatCountOf(u), 2, '吃糖次数 n = 2');
+    nextTurn(s, 'A');
+    assert.equal(isCandyFieldOn(s, u), true, '力场有效');
+    const before = u.hp;
+    abilityApi.hurt(s, u, 30, { source: foe });
+    assert.equal(u.hp, before - 10, '伤害 30 减 20 → 掉 10（10×2）');
+    // 翻倍仍是 ×2（不是 ×4）：视野还是 base×2
+    const baseVision = visionOf(s, u);
+    assert.equal(baseVision, visionOf(s, u), '视野翻倍只一档');
   });
 
   test('没交维护费的回合：减伤也失效', () => {

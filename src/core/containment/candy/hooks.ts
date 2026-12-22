@@ -21,7 +21,7 @@
  */
 import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, Unit } from '../../types.ts';
-import { CANDY_FIELD_ABILITY, CANDY_DAMAGE_CUT, CANDY_ACTIVE_TURN_KEY, CANDY_UPKEEP_GOLD } from './data.ts';
+import { CANDY_FIELD_ABILITY, CANDY_DAMAGE_CUT, CANDY_ACTIVE_TURN_KEY, CANDY_UPKEEP_GOLD, CANDY_EAT_COUNT_KEY } from './data.ts';
 
 /** 这一席的「回合号」（`seatTurn[owner]`；没有就用全局 `s.turn`） */
 function seatTurnOf(s: GameState, owner: string): number {
@@ -32,6 +32,11 @@ function seatTurnOf(s: GameState, owner: string): number {
 /** 这个单位身上有没有「生物力场」能力（兵种能力 + 后天能力 + 物品授予） */
 function hasFieldAbility(s: GameState, u: Unit): boolean {
   return (abilitiesOfUnit(s, u) ?? []).includes(CANDY_FIELD_ABILITY);
+}
+
+/** 无 GameState 的能力判定（只看 `u.extraAbilities`，够用于「吃过没吃过」） */
+function hasFieldAbilityIn(u: Unit): boolean {
+  return (u.extraAbilities ?? []).includes(CANDY_FIELD_ABILITY);
 }
 
 /**
@@ -68,6 +73,50 @@ export function isCandyFieldOn(s: GameState, u: Unit): boolean {
  */
 export function hasCandyField(s: GameState, u: Unit): boolean {
   return hasFieldAbility(s, u);
+}
+
+/**
+ * 「生物力场 n」的 n = 吃糖次数（2026-12-22 用户：多次吃糖 → 能力带变量 n，n 为吃糖次数；
+ * 只影响减伤：减少 10*n 伤害）。
+ * 存在 `custom['air-candy:eatCount']`；老存档/没有记录但有能力的单位按 1 算（吃过一次）。
+ */
+export function candyEatCountOf(u: Unit): number {
+  const raw = (u.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY];
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  return hasFieldAbilityIn(u) ? 1 : 0;
+}
+
+/** 记一次吃糖：n +1（返回新的 n） */
+export function bumpCandyEatCount(u: Unit): number {
+  /* 只认「已记录」的次数：老存档没记录但已有能力 = 吃过一次 → 本次算第 2 次；
+   * 第一次吃（之前没能力）→ 1。**不能**用 candyEatCountOf（它会把"没记录但有能力的"
+   * 默认算 1，第一次吃完能力已挂上后 +1 就变成 2 了——踩过）。 */
+  const raw = (u.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY];
+  const prev = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  const n = prev > 0 ? prev + 1 : 1;
+  u.custom = { ...(u.custom ?? {}), [CANDY_EAT_COUNT_KEY]: n };
+  return n;
+}
+
+/** 这次的减伤 = CANDY_DAMAGE_CUT × n（吃糖次数）；没能力返回 0 */
+export function candyDamageCutOf(u: Unit): number {
+  if (!hasFieldAbilityIn(u)) return 0;
+  return CANDY_DAMAGE_CUT * candyEatCountOf(u);
+}
+
+/**
+ * 「生物力场 n」的显示名（2026-12-22 用户：能力带变量 n → 「生物力场 n」，n = 吃糖次数）。
+ * 不在 `u.extraAbilities` 里改 id（id 是 `air-candy-biofield` 不变，钩子/信息深度照旧）；
+ * 只在**显示层**把名字换成带 n 的形式。n ≤ 1 时仍叫「生物力场」（已吃过一次就是 1）。
+ */
+export function candyAbilityDisplayName(baseName: string, u: Unit): string {
+  const n = candyEatCountOf(u);
+  return n > 1 ? `${baseName} ${n}` : baseName;
+}
+
+/** 面板词条 chip 用的：`生物力场 2`、`生物力场`（n=1）——只针对这条能力 */
+export function candyAbilityNameForChip(abilityId: string, baseName: string, u: Unit): string {
+  return abilityId === CANDY_FIELD_ABILITY ? candyAbilityDisplayName(baseName, u) : baseName;
 }
 
 /**
@@ -113,10 +162,10 @@ export const CANDY_HOOKS: ExpansionHooks = {
   modifyMove: ({ state, unit, move }) => (isCandyFieldOn(state, unit) ? move * 2 : move),
   modifyAttacks: ({ state, unit, attacks }) => (isCandyFieldOn(state, unit) ? attacks * 2 : attacks),
   modifyArmor: ({ state, defender, armor }) => (isCandyFieldOn(state, defender) ? armor * 2 : armor),
-  /* ── 减伤：即将掉血前减 10 点（不足则减到 0）── */
+  /* ── 减伤：即将掉血前减 10×n 点（n = 吃糖次数；不足则减到 0）── */
   onBeforeLoseHp: ({ state, victim, amount }) => {
     if (!isCandyFieldOn(state, victim)) return 0;
-    return Math.min(CANDY_DAMAGE_CUT, Math.max(0, amount));
+    return Math.min(candyDamageCutOf(victim), Math.max(0, amount));
   },
   onBeforeLoseHpDepth: ({ state, victim }) => {
     if (!hasFieldAbility(state, victim)) return 0;

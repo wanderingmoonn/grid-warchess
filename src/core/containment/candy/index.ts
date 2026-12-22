@@ -20,7 +20,7 @@ import { CANDY_HOOKS } from './hooks.ts';
 export * from './data.ts';
 export { airCandyUseProblem, useAirCandy, pickCandyDropSpot } from './effect.ts';
 export { CANDY_FIELD_ABILITY_DEF } from './abilities.ts';
-export { CANDY_HOOKS, isCandyFieldOn, hasCandyField, settleCandyUpkeep } from './hooks.ts';
+export { CANDY_HOOKS, isCandyFieldOn, hasCandyField, settleCandyUpkeep, candyEatCountOf, bumpCandyEatCount, candyDamageCutOf, candyAbilityDisplayName } from './hooks.ts';
 export { AIR_CANDY_SKY_STEP_SKILL } from './sky-step.ts';
 
 /** 带上效果函数的完整物品定义（`data.ts` 只有数据，这里挂上 `onUse` / `useProblem`） */

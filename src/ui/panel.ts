@@ -145,6 +145,7 @@ import { upgradeTargetOf } from '../core/era-routes.ts';
 import { seatsOf } from '../core/types.ts';
 import { skillsOf as skillsOfQuery } from '../core/query.ts';
 import { abilityGrantedSkills } from '../core/containment/common/skill-grant-hook.ts';
+import { CANDY_EAT_COUNT_KEY } from '../core/containment/candy/data.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
@@ -1859,10 +1860,16 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const abChips = unitAbilityIdsOf(s, selectedUnit)
     .map((id) => abilityById(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a))
-    .map(
-      (a) =>
-        `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(a.summary || a.name)}（点击查百科）">${escapeHtml(a.name)}</button>`,
-    )
+    .map((a) => {
+      /* 2026-12-22：甜味空气糖可叠吃——「生物力场 n」（n = 吃糖次数，只影响减伤 10×n）。
+       * 能力 id 不变；只在显示层带 n（n=1 仍叫生物力场）。 */
+      const n = Number((selectedUnit.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY] ?? 0);
+      const shownName = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1 ? `${a.name} ${n}` : a.name;
+      const title = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1
+        ? `${a.summary}（当前减伤 ${10 * n}）`
+        : (a.summary || a.name);
+      return `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(title)}（点击查百科）">${escapeHtml(shownName)}</button>`;
+    })
     .join('');
   const abChipsBlock = abChips ? `<div class="unit-ab-chips">${abChips}</div>` : '';
   const noteLines = notes.map((n) => `<div>· ${n}</div>`).join('');

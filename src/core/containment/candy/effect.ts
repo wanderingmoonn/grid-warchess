@@ -17,8 +17,8 @@
 import type { GameState, Unit } from '../../types.ts';
 import { boardOf, boardIdOf } from '../../board.ts';
 import { terrainPassable } from '../../terrain-defs.ts';
-import { CANDY_FIELD_ABILITY, AIR_CANDY, CANDY_UPKEEP_GOLD } from './data.ts';
-import { settleCandyUpkeep } from './hooks.ts';
+import { CANDY_FIELD_ABILITY, AIR_CANDY, CANDY_UPKEEP_GOLD, CANDY_DAMAGE_CUT } from './data.ts';
+import { settleCandyUpkeep, bumpCandyEatCount, candyEatCountOf } from './hooks.ts';
 
 /** 确定性随机（和 `rules.ts` 的 `hashPick` 同一公式、同一口径：规则层不许 Math.random） */
 function hashPick(s: GameState, salt: number, n: number): number {
@@ -90,6 +90,9 @@ export function useAirCandy(s: GameState, u: Unit, _inst: unknown): string | nul
   if (u.hp <= 0) return '已经倒下的单位不能吃';
   const already = (u.extraAbilities ?? []).includes(CANDY_FIELD_ABILITY);
   grantAbility(u, CANDY_FIELD_ABILITY);
+  /* 吃糖次数 n +1（2026-12-22 用户：多次吃糖 → 「生物力场 n」，n=吃糖次数，只影响减伤 10×n） */
+  bumpCandyEatCount(u);
+  const n = candyEatCountOf(u);
   /*
    * 吃糖发生在回合中间：本回合的「回合开始扣费」已经过去了。这里立刻做一次本回合的
    * 维护费结算——扣得起 → 本回合立即生效；扣不起 → 本回合标记为失效（下回合开始再算）。
@@ -105,8 +108,8 @@ export function useAirCandy(s: GameState, u: Unit, _inst: unknown): string | nul
   }
   const tail = active ? '' : `（金库不足 ${CANDY_UPKEEP_GOLD} 金，本回合能力失效）`;
   return already
-    ? `生物力场已经在了${tail}；甜味空气糖在别处又出现了一颗`
-    : `获得「生物力场」${tail}；甜味空气糖在别处又出现了一颗`;
+    ? `生物力场叠到 ${n} 层（减伤 ${CANDY_DAMAGE_CUT * n}）${tail}；甜味空气糖在别处又出现了一颗`
+    : `获得「生物力场 1」（减伤 ${CANDY_DAMAGE_CUT}）${tail}；甜味空气糖在别处又出现了一颗`;
 }
 
 /** `useProblem`：能不能吃（现在没有用不上的情形——只要单位活着就能吃） */

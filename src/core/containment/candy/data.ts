@@ -36,8 +36,11 @@ export const AIR_CANDY_SKY_STEP = 'air-candy-sky-step';
 /** 维护费：每回合开始从所属阵营金库扣多少金币 */
 export const CANDY_UPKEEP_GOLD = 50;
 
-/** 「生物力场」的减伤：受到伤害时少掉多少点 */
+/** 「生物力场」的减伤：每层（每次吃糖）受到伤害时少掉多少点 —— 实际减伤 = 10 × 吃糖次数 n */
 export const CANDY_DAMAGE_CUT = 10;
+
+/** custom 键：吃糖次数 n（生物力场 n：每吃一次 +1；只影响减伤 = 10×n） */
+export const CANDY_EAT_COUNT_KEY = 'air-candy:eatCount';
 
 /** custom 键：这一回合生物力场是否有效（= 已扣过维护费的那个回合号；不对上就是失效） */
 export const CANDY_ACTIVE_TURN_KEY = 'air-candy:activeTurn';
@@ -47,7 +50,7 @@ export const SWEET_AIR_CANDY_DEF: ItemDef = {
   id: AIR_CANDY,
   name: AIR_CANDY_NAME,
   summary:
-    '吃下后获得「生物力场」：射程、视野、移动力、攻击次数、护甲各翻一倍；受到的每次伤害减少 10 点；' +
+    '吃下后获得「生物力场」（可叠加：每吃一次变成「生物力场 n」，n = 吃糖次数）：射程、视野、移动力、攻击次数、护甲各翻一倍；受到的每次伤害减少 10×n 点；' +
     `附带技能「踏空」（低空与地面之间切换）。每回合开始从你的金库扣 ${CANDY_UPKEEP_GOLD} 金币，扣不起的这个回合能力失效。吃掉后它会在别的空地再出现一颗。`,
   owner: CONTAINMENT_ID,
   slot: SLOT_ANOMALY,
