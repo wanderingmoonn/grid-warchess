@@ -100,6 +100,16 @@ export function run() {
     assert.ok(/^#[0-9a-f]{6}$/i.test(String(seat?.color)), '是个合法 hex 颜色');
   });
 
+  test('收容物负面不和「兵种等级免疫」比：渡劫万邪不侵（tier≤3）挡不住烤面包机 26', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const u = place2(s, 'A', 'militia', 6, 6);
+    /* 万邪不侵 = immuneDebuffTier 3 的兵种能力（渡劫期修士） */
+    u.extraAbilities = ['wan-xie-bu-qin'];
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 2, '万邪不侵挡不住收容物负面（信息深度 26 走裁决）');
+  });
+
   test('信息深度 26：能压过普通免疫、但会被更深的抗性挡住', () => {
     /* 深度 26 的施加方：雕像「状态抗性」100 挡得住（26 < 100）；没有抗性的普通兵照贴；
        现实稳定锚 (0,100) 也会把它无效化。 */

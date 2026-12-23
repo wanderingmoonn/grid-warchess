@@ -580,3 +580,33 @@ B 才是核心开门。
    推荐「全吞」，和蜡像锁血（挡死）区分。
 3. 沿用上一版未改的：每回合最多翻倍 3 次 → 速度上限 16；球被打死/被踩的后果；球占不占格；
    球与现实稳定锚互不干扰（锚挡 (0,100)，球的 99 不会被挡）。
+
+
+---
+
+## 十、2026-12-23 20:40 落地记录（按用户拍板开工）
+
+### 1. 收容物负面跳过「兵种等级免疫」（收口到收容包）
+- 核心加 **一个字段** `ExpansionHooks.classTierBypass`（`expansions.ts`），`rules.ts` 的 `putStatusOn` 里
+  `if (gate !== false && !bypassTier && isImmuneToStatus(...))`——核心只给时机，判定规则全在收容包。
+- 收容包 `common/class-tier-bypass.ts`：`sourceAbility` 指向 `infoDepth > 0` 的能力（或状态自身
+  `containment:infoDepth > 0`）→ 返回 true（跳过等级免疫）。挂在 `CONTAINMENT.hooks.classTierBypass`。
+- 效果：万邪不侵（immuneDebuffTier 3）不再挡烤面包机 26 / 蜡像化 99 / 蜡化 103 等收容物负面；
+  普通 tier≤3 的负面照挡；雕像状态抗性 100 仍按 `diffStatusEffect` 深度裁决。
+- 测试：`toaster.test.ts` 补「渡劫万邪不侵挡不住烤面包机 26」。
+
+### 2. 弹力球（第 19 只，物品 / 单位双形态）—— `src/core/containment/bouncy-ball/`
+- 兵种 `bouncy-ball`（独立席位 `@bouncy-ball` + 单兵 AI `bouncy-ball`，移动力 10，HP 40，甲 0）；
+  物品 `bouncy-ball`（`unitForm` → 兵种，被动、能力 `bouncy-ball-holder` 带「扔」技能）。
+- 能力：坚不可摧 102（`absorbDamage` 全吞 → 完全不掉血）、神速 99（`moveCost` 恒 1）、
+  异常弹性 99（撞单位/城市 → 速度² 物理伤害；速度翻倍，每回合最多 3 次；镜面反射 + 扰动）、
+  可拾取（无深度，任何阵营相邻单位可捡）。
+- 钩子：`onUnitStep`（撞上 → `onBouncyBallStep`：球回到出发格、伤害/翻倍/反射）、
+  `onTurnStart`（翻倍计数清零）、`absorbDamage`/`absorbDamageDepth`、`unitActions`/`onUnitAction`（拾取）。
+- 测试：`scripts/tests/packs/bouncy-ball.test.ts` 9 项，接进 `test-rules.ts`。
+- 规则书：`manualNotes` 加「弹力球」一节；`npm run manual` 重生成。
+- **未做/待跟进**：`doMove` 的 `if (unit.moved) return` 没给「神速」放行（球的整回合直线运动目前靠
+  `moveBouncyBall` 逐格 applyAction；「神速：移动力不消耗完 moved 不置 true」这条口径还没接进 doMove）；
+  撞城市（`City`）的伤害目前没写（只处理了 unit）；「扔」技能（`throw.ts`）已注册但还没接进
+  `skillsOf` 的可用路径（能力 `skills` 带出去了）；球被放出来（`unitForm` onRelease）时还没自动
+  `initBall`（方向/速度）——需要 `onUnitSpawned` / 能力 `onEquip` 接一下。

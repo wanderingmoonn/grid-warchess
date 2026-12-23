@@ -771,6 +771,26 @@ export interface ExpansionHooks {
   }) => boolean;
 
   /**
+   * **这次状态施加要不要跳过「兵种等级免疫」**（`isImmuneToStatus`）。
+   *
+   * 核心只给时机：`putStatusOn` 在「状态施加前裁决（`diffStatusEffect`）不表态」之后、
+   * 等级免疫之前问一遍；有扩展返回 `true` → **不调** `isImmuneToStatus`（直接往下贴）。
+   *
+   * 判定规则由扩展自己写（例如收容包：`sourceAbility` 指向一条 `infoDepth > 0` 的能力
+   * —— 收容物负面永远走信息深度裁决，不和 tier 比）。核心不认识「信息深度」。
+   */
+  classTierBypass?: (c: {
+    state: GameState;
+    target: Unit;
+    /** 要贴的状态（已注册 id） */
+    status: string;
+    /** 谁在施加（没有来源时为 undefined） */
+    source?: Unit;
+    /** 施加方那条能力的 id（没有时为 undefined） */
+    sourceAbility?: string;
+  }) => boolean;
+
+  /**
    * `modifyDamage` 那条减伤（孽蜥「xx单位抗性」）的**信息深度**（抗性变成一条能力，
    * 每次在信息深度裁决中被无效化 → 无限适应把这个能力的信息深度翻倍）。
    *

@@ -3038,7 +3038,12 @@ function putStatusOn(
    */
   const gate = statusApplyGate(s, target, key, turns, source, sourceAbility);
   if (gate === true) return false;
-  if (gate !== false && isImmuneToStatus(s, target, key)) return false;
+  /* 扩展可以声明「这次施加跳过兵种等级免疫」（收容包：收容物负面永远走信息深度，不和 tier 比）。
+   * 核心只给时机，判定规则在扩展的 `classTierBypass` 里。 */
+  const bypassTier = gate !== false && activeExpansions(s).some((e) => e.hooks.classTierBypass?.({
+    state: s, target, status: key, source, sourceAbility,
+  }) === true);
+  if (gate !== false && !bypassTier && isImmuneToStatus(s, target, key)) return false;
   const ok = putStatusNoState(target, key, turns);
   /*
    * 2026-12-19：状态「没被挡住、真的走完了施加流程」就通知一次（哪怕值没变——

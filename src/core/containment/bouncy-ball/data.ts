@@ -1,0 +1,118 @@
+/**
+ * 第 19 只收容物「弹力球」的常量、兵种、物品定义（物品 / 单位双形态）。
+ *
+ * 规则（用户定的）：
+ *   · 物品落在地上 → 变成单位（`UnitTypeDef`），独立阵营 `@bouncy-ball` + 单兵 AI；
+ *   · 球每回合朝一个方向直线运动（移动力 10 格；**除高山 / 台地 / 单位 / 城市外，所有地形消耗 1**）；
+ *   · 撞到高山 / 台地 / 单位 / 城市 → **镜面反射 + 随机扰动**；每撞一次「速度」翻倍；
+ *     撞到单位或城市造成 **速度²** 的物理伤害（走护甲）；
+ *   · 每回合最多因为反射导致速度翻倍 3 次；**基础速度 2**；
+ *   · 相邻的任何阵营单位都可以执行「拾取」把它收进背包；
+ *   · 持有它的单位可以朝某个方向把它扔出去。
+ *
+ * 机制全部挂在能力上（方便信息深度比较）：
+ *   · 坚不可摧（深度 102）：完全不掉血；
+ *   · 神速（深度 99）：移动力不消耗完，`moved` 不会变成 true；
+ *   · 异常弹性（深度 99）：每撞一次速度翻倍、撞击伤害、镜面反射；
+ *   · 可拾取（无深度）：可被拾取。
+ */
+import type { ItemDef, UnitTypeDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
+import { CONTAINMENT_ID } from '../constants.ts';
+
+/** 物品 id */
+export const BOUNCY_BALL = 'bouncy-ball';
+/** 物品显示名 */
+export const BOUNCY_BALL_NAME = '弹力球';
+/** 归并键（物品 / 兵种双形态共用的「收容物」标识） */
+export const BOUNCY_BALL_ANOMALY_ID = 'bouncy-ball';
+
+/** 兵种 id（落地上变成的单位） */
+export const BOUNCY_BALL_UNIT = 'bouncy-ball';
+/** 兵种显示名 */
+export const BOUNCY_BALL_UNIT_NAME = '弹力球';
+
+/** 独立席位（单兵 AI 控制） */
+export const BOUNCY_BALL_SEAT_KEY = '@bouncy-ball';
+export const BOUNCY_BALL_SEAT_NAME = '弹力球';
+/** 席位颜色（亮橙 / 塑料球色） */
+export const BOUNCY_BALL_SEAT_COLOR = '#e8752a';
+
+/** 单兵 AI profile id */
+export const BOUNCY_BALL_AI_PROFILE = 'bouncy-ball';
+
+/** 基础移动力（每回合 10 格） */
+export const BOUNCY_BALL_MOVE = 10;
+/** 基础速度（撞击参数；撞击伤害 = 速度²） */
+export const BOUNCY_BALL_BASE_SPEED = 2;
+/** 每回合最多因为反射导致速度翻倍的次数 */
+export const BOUNCY_BALL_MAX_BOUNCE_DOUBLE = 3;
+
+/** 能力 id */
+export const BOUNCY_THROW_ABILITY = 'bouncy-ball-holder';
+export const BOUNCY_INDESTRUCTIBLE_ABILITY = 'bouncy-ball-indestructible';
+export const BOUNCY_INDESTRUCTIBLE_DEPTH = 102;
+export const BOUNCY_SWIFT_ABILITY = 'bouncy-ball-swift';
+export const BOUNCY_SWIFT_DEPTH = 99;
+export const BOUNCY_ELASTIC_ABILITY = 'bouncy-ball-elastic';
+export const BOUNCY_ELASTIC_DEPTH = 99;
+export const BOUNCY_PICKABLE_ABILITY = 'bouncy-ball-pickable';
+
+/** custom 键：速度（当前值） */
+export const BOUNCY_SPEED_KEY = 'bouncy-ball:speed';
+/** custom 键：方向（当前朝哪个方向走） */
+export const BOUNCY_DIR_KEY = 'bouncy-ball:dir';
+/** custom 键：本回合已翻倍次数 */
+export const BOUNCY_DOUBLED_KEY = 'bouncy-ball:doubled';
+/** custom 键：本回合已走过的格数 */
+export const BOUNCY_STEPPED_KEY = 'bouncy-ball:stepped';
+
+/** 弹力球兵种定义（落地上变成的单位） */
+export const BOUNCY_BALL_UNIT_DEF: UnitTypeDef = {
+  id: BOUNCY_BALL_UNIT,
+  name: BOUNCY_BALL_UNIT_NAME,
+  short: '球',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: BOUNCY_BALL_MOVE,
+  atk: 0,
+  armor: 0,
+  maxHp: 40,
+  range: 1,
+  burst: 1,
+  vision: 3,
+  summonedOnly: true,
+  /* 独立阵营 + 单兵 AI（球横冲直撞时由 `@bouncy-ball` 席位 + 单兵 AI 控制） */
+  seat: { key: BOUNCY_BALL_SEAT_KEY, name: BOUNCY_BALL_SEAT_NAME },
+  aiAutonomy: 1,
+  aiProfile: BOUNCY_BALL_AI_PROFILE,
+  traits: { 'containment:anomaly': BOUNCY_BALL_ANOMALY_ID },
+  abilities: [
+    BOUNCY_INDESTRUCTIBLE_ABILITY,
+    BOUNCY_SWIFT_ABILITY,
+    BOUNCY_ELASTIC_ABILITY,
+    BOUNCY_PICKABLE_ABILITY,
+  ],
+};
+
+/**
+ * 弹力球物品定义（双形态：`unitForm` 指向兵种 `bouncy-ball`，放出来是单位）。
+ * 不占槽、被动生效（带上就有「扔」的技能）。
+ */
+export const BOUNCY_BALL_ITEM: ItemDef = {
+  id: BOUNCY_BALL,
+  name: BOUNCY_BALL_NAME,
+  summary:
+    '落在地上会变成一个「弹力球」单位：每回合朝一个方向直线运动（移动力 10 格，除高山 / 台地 / 单位 / 城市外' +
+    '所有地形只消耗 1），撞到东西会镜面反射并让速度翻倍（每回合最多 3 次），撞击单位或城市造成速度²的物理伤害。' +
+    '相邻的任何单位都能把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。',
+  owner: CONTAINMENT_ID,
+  slot: SLOT_ANOMALY,
+  activate: 'passive',
+  visible: 'always',
+  unitForm: { type: BOUNCY_BALL_UNIT, onRelease: 'unit' },
+  traits: { 'containment:anomaly': BOUNCY_BALL_ANOMALY_ID },
+  /* 持有者获得「扔」技能（能力带 skills） */
+  ability: BOUNCY_THROW_ABILITY,
+};

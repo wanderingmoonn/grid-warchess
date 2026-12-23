@@ -56,7 +56,9 @@ import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
 import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_STATUS_DEF } from './toaster/index.ts';
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
+import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS } from './bouncy-ball/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
+import { classTierBypass } from './common/class-tier-bypass.ts';
 
 export * from './constants.ts';
 export * from './statue/index.ts';
@@ -135,6 +137,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   POWER_ARMOR_MODULE,
   /* 第 18 只「现实稳定锚」：建筑（废墟可重建）/ 可移动形态 / 单兵物品；光环深度 100 无效化 (0,100) 机制 */
   REALITY_ANCHOR_MODULE,
+  /* 第 19 只「弹力球」：物品/单位双形态——落地上变单位（独立席位 + 单兵 AI），直线运动/撞击/反射 */
+  BOUNCY_BALL_MODULE,
 ];
 
 /**
@@ -185,7 +189,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -226,6 +230,8 @@ export const CONTAINMENT: Expansion = {
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
      *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
      */
+    /* 收容物负面永远走信息深度：跳过「兵种等级免疫」的判定（避免渡劫万邪不侵 tier3 把收容物负面全挡掉） */
+    classTierBypass: (c) => classTierBypass(c),
     /* 「名字篡改」（烤面包机）：光环内 / 被贴上状态的单位显示成「烤面包机」 */
     unitDisplayName: (c) => toasterDisplayName(c),
     getTilePanelLines: statueDustTileLines,
@@ -366,6 +372,12 @@ export const CONTAINMENT: Expansion = {
     '**可移动现实稳定锚**：原地使用「装车」把现实稳定锚变成可移动形态（移动力 3、陆地单位、光环半径 1）；可移动形态也能原地变回建筑。',
     '**单兵现实稳定锚**：物品，单位携带后获得一个半径 1 的同款光环。',
     '**废墟与重建**：现实稳定锚被打死后变成中立废墟（不删除）；陆军走上去即可重建，变回建筑并归重建者。 <!-- unlock: -->',
+    '## 弹力球 <!-- unlock: -->',
+    '**落地成单位**：物品「弹力球」落在地上会变成一个「弹力球」单位（独立阵营 `@bouncy-ball`，单兵 AI 控制）：每回合朝一个方向直线运动（移动力 10 格，除高山/台地/单位/城市外所有地形只消耗 1）。',
+    '**异常弹性**（信息深度 99）：每撞一次速度翻倍（每回合最多 3 次，基础速度 2）；撞到单位或城市造成速度²的物理伤害（走护甲）；撞击后镜面反射并带随机扰动。',
+    '**坚不可摧**（信息深度 102）：完全不掉血（任何伤害对球无效）。',
+    '**神速**（信息深度 99）：移动力 10 格，全地形消耗 1。',
+    '**可拾取**：相邻的任何阵营单位都可以把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。

@@ -1,0 +1,90 @@
+/**
+ * 「弹力球」的四条能力（机制全部挂在能力上，方便信息深度比较）。
+ *
+ *   · 坚不可摧（`bouncy-ball-indestructible`，深度 102）：
+ *       完全不掉血 —— 任何伤害对球无效（`absorbDamage` 全吞）；
+ *   · 神速（`bouncy-ball-swift`，深度 99）：
+ *       移动力 10 格、全地形基础消耗 1（`moveCost` 恒 1）；移动力没消耗完 `moved` 不会变成 true
+ *       （靠 `moveCost` + 移动力本身；`moved` 的放行要核心/弹力球自己的运动结算做到，见 `motion.ts`）；
+ *   · 异常弹性（`bouncy-ball-elastic`，深度 99）：
+ *       每撞一次速度翻倍（每回合最多 3 次）、撞单位/城市造成速度²的物理伤害、镜面反射 + 随机扰动；
+ *       实际结算在 `motion.ts`（`settleBouncyBallMovement`）；
+ *   · 可拾取（`bouncy-ball-pickable`，无深度）：
+ *       可以被任何阵营的相邻单位拾取（`motion.ts` 的「拾取」按钮 + 任何阵营可捡）。
+ */
+import type { AbilityDef } from '../../abilities.ts';
+import { BOUNCY_THROW_SKILL_DEF } from './throw.ts';
+import {
+  BOUNCY_BALL_UNIT,
+} from './data.ts';
+import {
+  BOUNCY_INDESTRUCTIBLE_ABILITY,
+  BOUNCY_INDESTRUCTIBLE_DEPTH,
+  BOUNCY_SWIFT_ABILITY,
+  BOUNCY_SWIFT_DEPTH,
+  BOUNCY_ELASTIC_ABILITY,
+  BOUNCY_ELASTIC_DEPTH,
+  BOUNCY_PICKABLE_ABILITY,
+} from './data.ts';
+
+/**
+ * 「坚不可摧」：球完全不掉血。
+ *
+ * 走 `absorbDamage`（深度 102）把这一下伤害整块吞掉（返回 amount）；
+ * 深度由 `absorbDamageDepth` 按 victim 报 102 —— 法棍 101 的「攻击不能减小伤害」压不过它。
+ * 只对弹力球有效（`c.victim.type === BOUNCY_BALL_UNIT`）。
+ */
+export const BOUNCY_INDESTRUCTIBLE_ABILITY_DEF: AbilityDef = {
+  id: BOUNCY_INDESTRUCTIBLE_ABILITY,
+  name: '坚不可摧',
+  summary: '完全不掉血：任何伤害对弹力球都无效。信息深度 102。',
+  group: 'defense',
+  infoDepth: BOUNCY_INDESTRUCTIBLE_DEPTH,
+};
+
+/** 「神速」：移动力 10 格、全地形消耗 1（`moveCost` 恒返回 1 —— 除高山/台地/单位/城市会撞）。 */
+export const BOUNCY_SWIFT_ABILITY_DEF: AbilityDef = {
+  id: BOUNCY_SWIFT_ABILITY,
+  name: '神速',
+  summary: '弹力球的移动力 10 格；除高山/台地/单位/城市外，所有地形基础消耗 1 点。信息深度 99。',
+  group: 'support',
+  infoDepth: BOUNCY_SWIFT_DEPTH,
+  hooks: {
+    /* 全地形 1 步：步耗以这个数为准（= 忽略地形差价） */
+    moveCost: (c) => (isBouncyBallUnit(c.unit) ? 1 : undefined),
+  },
+};
+
+/** 「异常弹性」：撞击后翻倍 / 伤害 / 反射（结算在 `motion.ts`）。 */
+export const BOUNCY_ELASTIC_ABILITY_DEF: AbilityDef = {
+  id: BOUNCY_ELASTIC_ABILITY,
+  name: '异常弹性',
+  summary: '每撞一次速度翻倍（每回合最多 3 次）；撞到单位或城市造成速度²的物理伤害；撞击后镜面反射并带随机扰动。信息深度 99。',
+  group: 'attack',
+  infoDepth: BOUNCY_ELASTIC_DEPTH,
+};
+
+/** 「可拾取」：任何阵营的相邻单位都能把它收进背包（无信息深度）。 */
+export const BOUNCY_PICKABLE_ABILITY_DEF: AbilityDef = {
+  id: BOUNCY_PICKABLE_ABILITY,
+  name: '可拾取',
+  summary: '任何阵营的相邻单位都可以把它拾取进背包。',
+  group: 'support',
+};
+
+/** 给 `absorbDamage`/`absorbDamageDepth` 用的辅助：是不是弹力球单位 */
+export function isBouncyBallUnit(u: { type?: string } | undefined): boolean {
+  return u?.type === BOUNCY_BALL_UNIT;
+}
+
+/**
+ * 「弹力球持有者」：物品被某个单位拿着时生效的能力（`ItemDef.ability`）。
+ * 带技能「扔」（`BOUNCY_THROW_SKILL`，direction 型）——只有持有者能朝某个方向把球扔出去。
+ */
+export const BOUNCY_THROW_ABILITY_DEF: AbilityDef = {
+  id: 'bouncy-ball-holder',
+  name: '弹力球持有者',
+  summary: '持有弹力球时可以把它朝某个方向扔出去（技能「扔」）。',
+  group: 'support',
+  skills: [BOUNCY_THROW_SKILL_DEF],
+};
