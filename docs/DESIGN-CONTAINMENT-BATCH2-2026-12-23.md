@@ -513,7 +513,8 @@ B 才是核心开门。
   `statusApplyGate` 是 `undefined` → 落到等级免疫。所以**收容物负面从来没「压过等级免疫」**——只是
   以前没遇到 tier≤3 的免疫；渡劫万邪不侵（`immuneDebuffTier: 3`）来了才露馅（实测：给单位挂
   `wan-xie-bu-qin` 后，烤面包机状态贴不上，`status: undefined`）。
-- **A1 怎么做**（只动收容包）：
+- **结论（推介：核心加一个「跳过等级免疫」的判断点 + 收容包挂判定，逻辑全在收容包）**：
+  下面正文是推演过程；落地方案看最后一条。
   - 让**施加方的能力自己**挂一个 `diffStatusEffect`：`if (c.sourceAbility === 自己的 id && c.target 的
     状态 === 自己贴的那条) return false;`。核心里 `statusApplyGate` 是把**目标身上的能力**都问一遍；
     收容物的施加方能力若挂在**发放者身上**，核心问的是「目标的能力」，问不到发放者的钩子。
@@ -554,3 +555,20 @@ B 才是核心开门。
 - 本轮没提的（沿用上一版）：反射方向=镜面反射+扰动；拾取=任何阵营；球=独立阵营 `@bouncy-ball` + 单兵 AI；
   每回合 10 格=移动力（速度 2 是「基础速度」——`基础速度 2` + `每撞翻倍`，那 10 格去哪了？**要确认**：
   是否「每回合能走的格数 = 速度 × 5」还是「速度 2 开始、每撞翻倍，移动力 10」；见下问号）。
+
+#### C. 落地方案（A 项最终稿）
+- **核心只加一个字段**：`ExpansionHooks.classTierBypass?: (c: { state; target; status; source?; sourceAbility? }) => boolean`；
+  `putStatusOn` 里就一句：`const bypass = activeExpansions(s).some(e => e.hooks.classTierBypass?.(...))`，
+  然后 `if (gate !== false && !bypass && isImmuneToStatus(...)) return false;`。
+- **收容包在 `CONTAINMENT.hooks.classTierBypass` 挂真判定**：
+  `sourceAbility` 指向一条 `infoDepth > 0` 的能力（或状态自身 `containment:infoDepth > 0`）→ 返回 true。
+  这样「收容物负面永远按信息深度走、不和 tier 比」这条规则**整个写在收容包里**，核心一句判断不认识「信息深度」。
+- 效果：万邪不侵（immuneDebuffTier 3）不再挡 26/99/103 的收容物负面；普通 tier≤3 的负面照挡；雕像状态抗性 100
+  仍按 `diffStatusEffect` 裁决（抵抗方）。
+- 顺带把「蜡像化/蜡化/腐烂/衰朽/烤面包机」都验一遍：它们 sourceAbility 都带 infoDepth>0 → 全部不再被等级免疫挡。
+
+#### D. 还要用户确认的一点（速度语义）
+「基础速度 2、每撞翻倍」和「每回合 10 格」怎么合：
+- 读法一：**速度 = 每回合能走的格数**，基础 2 → 撞击翻倍 4/8/16；那样不是 10 格。
+- 读法二：**速度是撞击参数**（伤害 = 速度²），**移动力单独 = 10 格**（兵种 move 10）「基础速度 2」只是
+  异常弹性的初始值。**推荐读法二**（「每回合 10 格 = 移动力」是用户自己定的）。
