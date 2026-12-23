@@ -1740,6 +1740,50 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   assert.ok(!t3.includes('产能'), '没电站时不该画电力块');
   assert.ok(!t3.includes('余量'), '没电站时不该出现"余量"');
   host3.remove();
+
+  /*
+   * 上帝模式的「普通面板」就是非上帝模式看到的东西（用户口径）：
+   * 选中一台机甲时，血条旁的电力条也得看得见——`me()` 在上帝模式是 null，
+   * 电力条按「选中单位的主人（没选就按当前行动方）」兜归属，面板上的「耗电」行也照常印。
+   * （以前上帝模式里 `me === null` → 电力条被 `!spectator && ...` 直接挡掉；
+   *  耗电行又被 `godMode` 分支清掉，用户在普通面板里两条都看不到。）
+   */
+  const godSt = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, godMode: true, expansionIds: ['pack-contemporary', 'armor-era7'] }, 709);
+  const freeGod = godSt.tiles
+    .map((t, i) => ({ t, i }))
+    .filter(({ t }) => t.terrain === 'plain' && !t.cityId)
+    .map(({ i }) => ({ x: i % godSt.w, y: Math.floor(i / godSt.w) }))
+    .filter((p) => !godSt.units.some((u) => u.x === p.x && u.y === p.y));
+  godSt.units.push({
+    id: 'gframe1', type: 'armor_anvil', owner: 'A',
+    x: freeGod[0]!.x, y: freeGod[0]!.y, hp: 228, kills: 0, moved: false, acted: false,
+  });
+  godSt.units.push({
+    id: 'gplant1', type: 'armor_coal', owner: 'A',
+    x: freeGod[1]!.x, y: freeGod[1]!.y, hp: 70, kills: 0, moved: false, acted: false,
+  });
+  const godFrame = godSt.units.find((u) => u.id === 'gframe1')!;
+  const ghost = doc.createElement('div');
+  renderPanel(ghost, {
+    view: playerView(godSt, 'A'),
+    me: null,
+    selectedUnit: godFrame,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    unitTab: 'base',
+    godTab: 'panel',
+    godTop: 'normal',
+    godShelf: '',
+    godWorld: '',
+    godItems: '',
+  });
+  const gt = (ghost.textContent ?? '').replace(/\s+/g, ' ');
+  assert.ok(ghost.querySelector('.card-power .power-line'), '上帝模式普通面板选中机甲时也要有电力条');
+  assert.ok(/产能\s*120/.test(gt), `上帝模式普通面板电力条产能 120：${gt.slice(0, 120)}`);
+  assert.ok(/耗电/.test(gt), '上帝模式普通面板选中机甲时的属性卡里「耗电」行也要在');
+  assert.ok(/余量\s*100/.test(gt), '上帝模式普通面板要显示余量 100');
+  ghost.remove();
 });
 
 check('浓雾蔽野：对面的钱袋是打探不到的情报', () => {

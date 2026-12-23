@@ -1019,8 +1019,17 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    * 没电站时整块不出现：那时产能 0、需求 0，画出来只是一条红杠，
    * 反而让人以为出了问题。观战/复盘也不画——那是别人名下的电。
    */
+  /*
+   * 上帝模式没有「我方」（`me === null`）——但「普通面板」就是非上帝模式看到的那一套
+   * （用户口径）。所以这里给电力条兜一个归属：选中了单位就按那个单位的主人算（选中机甲
+   * 就看它所属阵营的电），没选就按当前行动方 `s.current`。非上帝模式仍按 `me`。
+   * 观战/复盘（spectator）照旧不画——那是别人名下的电。
+   */
+  const powerOwner: PlayerId | null = spectator ? null : me ?? input.selectedUnit?.owner ?? s.current ?? null;
   const powerLine =
-    !spectator && energyBreakdown(s, me).plants > 0 ? `<div class="card card-power">${powerBlock(s, me)}</div>` : '';
+    powerOwner !== null && energyBreakdown(s, powerOwner).plants > 0
+      ? `<div class="card card-power">${powerBlock(s, powerOwner)}</div>`
+      : '';
 
   /*
    * 席位条：两家时是两行，三家四家时就是三行四行。
@@ -2140,16 +2149,15 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
           // 写了只会让人以为哪里坏了（真正的原因写在装配按钮的 title 里）。
           def.armorFrame
             ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)}</b></div>` +
-              /* 上帝模式没有「耗电/余量」这回事（配装走塞物品，不看供电）——不印，免得误导 */
-              (s.config.godMode === true
-                ? ''
-                : `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
-                    energyBreakdown(s, selectedUnit.owner).plants > 0
-                      ? ` <small style="opacity:.65">（本方余量 ${
-                          energyBreakdown(s, selectedUnit.owner).headroom
-                        }）</small>`
-                      : ''
-                  }</b></div>`)
+              /* 耗电/余量行在上帝模式的「普通面板」里也照常印（普通面板 = 非上帝模式看到的东西）；
+               * 配装虽然走「塞物品」，但阵营供电是看得见的（用户口径）。 */
+              `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
+                energyBreakdown(s, selectedUnit.owner).plants > 0
+                  ? ` <small style="opacity:.65">（本方余量 ${
+                      energyBreakdown(s, selectedUnit.owner).headroom
+                    }）</small>`
+                  : ''
+              }</b></div>`
             : ''
         }
         ${
