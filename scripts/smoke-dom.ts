@@ -7703,10 +7703,8 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.equal(d.querySelector('#side .god-shelf'), null, '默认是普通面板，不是货架');
   assert.ok(d.querySelector('#side .card-seats'), '普通面板要画出普通卡片（card-seats）');
   assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
-  // 场上卡（兵数 / 撤走部队）也在战场概览这一页
-  const panelText = d.querySelector('#side')?.textContent ?? '';
-  assert.ok(panelText.includes('场上'), '战场概览里要有「场上」卡');
-  assert.ok(d.querySelector('#side [data-act="god-clear"]'), '「场上」卡里的撤走部队按钮');
+  // 「场上」卡（兵数 / 撤走部队）不再挂在普通面板：挪进「世界修改 → 阵营管理」（用户 2026-12-23）
+  assert.ok(!d.querySelector('#side [data-act="god-clear"]'), '普通面板不该再带上帝的「撤走部队」按钮');
 
   // ② 切到「兵种货架」：货架卡出来，**旧 UI 不再跟着来**（属性卡/战报/场上都不在这页）
   godTab('shelf', d);
@@ -7727,6 +7725,20 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   godPanel(d);
   assert.ok(d.querySelector('#side .card-seats'), '切回战场概览，普通面板的卡片在');
   assert.equal(d.querySelector('#side .god-shelf'), null, '切走之后货架收起');
+
+  // ②c 切到「世界修改」：阵营管理卡（兵数/撤走部队/删除阵营/增加阵营）在这一页
+  godTab('world', d);
+  const worldText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(worldText.includes('阵营管理'), '世界修改页要有「阵营管理」卡');
+  assert.ok(d.querySelector('#side [data-act="god-clear"]'), '阵营管理里的撤走部队按钮');
+  assert.ok(d.querySelector('#side [data-act="god-seat-remove"]'), '阵营管理里的删除阵营按钮');
+  assert.ok(d.querySelector('#side [data-act="god-seat-add"]'), '阵营管理里的增加阵营按钮');
+  // 点「增加阵营」→ 场上多出 C 席位（面板出现 C 的那一行）；再删掉 C
+  click('[data-act="god-seat-add"]');
+  assert.ok(d.querySelector('#side [data-seat-row="C"]'), '点增加阵营之后 C 出现');
+  click('[data-seat-row="C"] [data-act="god-seat-remove"]');
+  assert.equal(d.querySelector('#side [data-seat-row="C"]'), null, '删除阵营之后 C 那行没了');
+  godPanel(d);
 
   // ④ 右下角三颗按钮：停在货架页时点「阵营」→ 自动切回第一级「普通面板」并展开对局与阵营
   godTab('shelf', d);
