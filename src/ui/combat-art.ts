@@ -9,7 +9,8 @@ import { jointAction, type JointPose, type Missile } from './combat-joints.ts';
 import { aimMusket, powderMoves } from './combat-powder.ts';
 import { steamMoves, steamAim, spray } from './combat-steam.ts';
 import { modernMoves, squadAim } from './combat-modern.ts';
-const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves];
+import { infoMoves } from './combat-info.ts';
+const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves, ...infoMoves];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
   'mill',
@@ -34,6 +35,11 @@ const fixedStructures = new Set([
   'mod_mgbunker',
   'industrialpark',
   'camp5',
+  'ct_pillbox',
+  'ct_industrial',
+  'camp6',
+  'cnt_bunker',
+  'cnt_hq',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;

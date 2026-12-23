@@ -53,6 +53,8 @@ const groups: Record<Travel, string[]> = {
     'mod_paratrooper',
     'mod_pioneer',
     'hmg',
+    'cnt_specops',
+    'cnt_atgm',
   ],
   ride: ['knight', 'med_horsearcher', 'hussar', 'gp_cuirassier', 'gp_dragoon'],
   elephant: ['anc_elephant'],
@@ -87,6 +89,21 @@ const groups: Record<Travel, string[]> = {
     'mod_heavy_mortar',
     'minelayer-truck',
     'mod_supply',
+    'ct_infantry',
+    'ct_tank',
+    'ct_howitzer',
+    'ct_recon',
+    'ct_logistics',
+    'ct_sapper',
+    'cnt_heli',
+    'cnt_uav',
+    'cnt_mbt',
+    'cnt_sph',
+    'cnt_mlrs',
+    'cnt_sam',
+    'cnt_mechinf',
+    'cnt_engineer',
+    'cnt_logistics',
   ],
   ship: [
     'boat',
@@ -98,6 +115,7 @@ const groups: Record<Travel, string[]> = {
     'gp_shipofline',
     'ironclad',
     'mod_destroyer',
+    'cnt_destroyer',
   ],
 };
 const styles = new Map(
@@ -203,7 +221,7 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     tilt: foot ? 0.062 * weight + 0.036 * swing : ship ? 0.034 * swing : 0.018 * swing,
     travel,
   };
-  if (m.type === 'mod_paratrooper') {
+  if (m.type === 'mod_paratrooper' || m.type === 'cnt_heli' || m.type === 'cnt_uav') {
     frame.gliding = true;
     frame.bob = 0;
     frame.tilt = 0;

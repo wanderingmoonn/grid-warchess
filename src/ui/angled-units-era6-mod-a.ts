@@ -13,6 +13,11 @@
  */
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
+import { hasGroundProjection } from './combat-reaction.ts';
+import { flutter, settle } from './idle.ts';
+import { trainGun, wheelMark } from './combat-steam.ts';
+import { headlight, tread } from './combat-modern.ts';
+import { beaconPulse, rotorPhase } from './combat-info.ts';
 
 export interface Era6ModMat {
   edge: string;
@@ -120,6 +125,7 @@ export function e6Seg(
 }
 
 export function e6Shadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = 'rgba(20, 25, 30, 0.34)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
@@ -163,9 +169,13 @@ export function paintCntHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
 
   // 地面低暗投影（与高悬机身拉开 10px 悬空感）
   e6Shadow(ctx, 0.4, 2.0, 11.8, 3.6);
+  const spin = rotorPhase(opts, 12);
+  const hover = opts.idle ? Math.sin(opts.idle.wheel * 2.2) * 0.9 : opts.march ? Math.sin(opts.march.travel * 0.28) * 0.65 : 0;
+  const pitch = (opts.pose?.turn ?? 0) * 0.32 + (opts.march ? 0.08 : 0) + (opts.idle ? opts.idle.sway * 0.025 : 0);
 
   ctx.save();
-  ctx.translate(0, -11.4);
+  ctx.translate(-(opts.pose?.kick ?? 0) * 0.7, -11.4 + hover);
+  if (pitch) ctx.rotate(pitch);
 
   // 远侧武器挂架短翼与挂弹
   e6Poly(ctx, [[0.8, -4.6], [6.6, -7.8], [9.4, -7.0], [3.6, -3.4]], m.armorShade, m.edge, 0.55);
@@ -176,13 +186,17 @@ export function paintCntHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 垂直尾翼 + 阵营尾翼条
   e6Poly(ctx, [[-15.6, -5.8], [-17.4, -12.6], [-13.6, -12.2], [-11.8, -5.0]], m.armorMid, m.edge, 0.62);
   e6Poly(ctx, [[-16.4, -11.0], [-13.2, -10.8], [-12.6, -8.8], [-15.8, -9.0]], pal.mid);
-  // 尾桨
+  // 旋转尾桨
   ctx.beginPath();
   ctx.arc(-15.6, -10.6, 2.6, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(220, 232, 240, 0.24)';
   ctx.fill();
-  e6Seg(ctx, -17.6, -12.4, -13.6, -8.8, m.gunDark, 0.95);
-  e6Seg(ctx, -17.4, -8.8, -13.8, -12.4, m.gunDark, 0.95);
+  ctx.save();
+  ctx.translate(-15.6, -10.6);
+  ctx.rotate(spin * 1.4);
+  e6Seg(ctx, -2.0, -1.8, 2.0, 1.8, m.gunDark, 0.95);
+  e6Seg(ctx, -1.8, 1.8, 1.8, -1.8, m.gunDark, 0.95);
+  ctx.restore();
 
   // 武装直升机主机身 + 两侧发动机短舱 + 起落滑橇
   e6Seg(ctx, -3.0, 2.4, 6.2, 2.8, m.gunDark, 1.3);
@@ -215,6 +229,7 @@ export function paintCntHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.arc(13.8, -1.0, 0.75, 0, Math.PI * 2);
   ctx.fillStyle = m.cyanGlow;
   ctx.fill();
+  beaconPulse(ctx, opts, 13.8, -1.0, 1.6, m.cyanGlow, 0.5);
   e6Seg(ctx, 8.2, 1.2, 14.4, 2.2, m.gunDark, 1.35);
 
   // 近侧武器短翼挂架 + 火箭巢 + 两枚反坦克导弹（亮红/白弹头）
@@ -232,11 +247,14 @@ export function paintCntHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.strokeStyle = 'rgba(232, 244, 252, 0.58)';
   ctx.lineWidth = 0.8;
   ctx.stroke();
-  // 四片锐利交叉主旋翼桨叶
-  e6Seg(ctx, -15.4, -10.0, 16.6, -11.6, m.edge, 2.1);
-  e6Seg(ctx, -15.4, -10.0, 16.6, -11.6, m.gunDark, 1.25);
-  e6Seg(ctx, -8.8, -14.8, 10.0, -6.8, m.edge, 2.0);
-  e6Seg(ctx, -8.8, -14.8, 10.0, -6.8, m.gunMid, 1.15);
+  // 四片锐利交叉主旋翼桨叶（按椭圆透视持续旋转）
+  for (let b = 0; b < 2; b++) {
+    const a = spin + b * (Math.PI * 0.5);
+    const dx = Math.cos(a) * 16.0;
+    const dy = Math.sin(a) * 4.2;
+    e6Seg(ctx, 0.6 - dx, -10.8 - dy, 0.6 + dx, -10.8 + dy, m.edge, 2.05);
+    e6Seg(ctx, 0.6 - dx, -10.8 - dy, 0.6 + dx, -10.8 + dy, b === 0 ? m.gunDark : m.gunMid, 1.2);
+  }
   // 顶置长弓扁圆雷达罩
   ctx.beginPath();
   ctx.ellipse(0.6, -12.2, 3.1, 1.4, 0, 0, Math.PI * 2);
@@ -262,9 +280,13 @@ export function paintCntUav(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
 
   // 地面缩小飞行落影
   e6Shadow(ctx, 0.0, 2.0, 10.4, 3.0);
+  const spin = rotorPhase(opts, 15);
+  const glide = opts.idle ? Math.sin(opts.idle.wheel * 1.9) * 0.85 : opts.march ? Math.sin(opts.march.travel * 0.25) * 0.55 : 0;
+  const bank = (opts.pose?.turn ?? 0) * 0.28 + (opts.idle ? opts.idle.sway * 0.032 : 0);
 
   ctx.save();
-  ctx.translate(0, -13.6);
+  ctx.translate(-(opts.pose?.kick ?? 0) * 0.5, -13.6 + glide);
+  if (bank) ctx.rotate(bank);
 
   // 远侧修长大展弦比机翼（向左上斜展）
   e6Poly(ctx, [[-1.6, -2.6], [-8.8, -11.4], [-5.4, -11.8], [3.6, -2.4]], m.whiteLit, m.edge, 0.65);
@@ -274,8 +296,9 @@ export function paintCntUav(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   e6Poly(ctx, [[-13.4, -2.4], [-17.6, -8.6], [-14.4, -8.4], [-10.0, -2.0]], m.whiteMid, m.edge, 0.6);
   e6Poly(ctx, [[-13.2, -1.6], [-16.2, 2.4], [-13.4, 2.4], [-10.0, -1.0]], m.whiteShade, m.edge, 0.6);
   e6Poly(ctx, [[-16.8, -7.6], [-14.4, -7.4], [-13.6, -6.0], [-16.0, -6.2]], pal.lit);
-  // 尾部小推进桨
-  e6Seg(ctx, -14.8, -4.8, -14.8, 0.4, m.gunMid, 1.0);
+  // 尾部高速旋转小推进桨
+  const propLen = 2.6 * Math.abs(Math.cos(spin));
+  e6Seg(ctx, -14.8, -2.2 - propLen, -14.8, -2.2 + propLen, m.gunMid, 1.05);
 
   // 洁净银白细长无人机机身 + 前部鼓起卫星通信天线罩（死神无人机标志性“大额头”！）
   e6Poly(ctx, [
@@ -299,6 +322,7 @@ export function paintCntUav(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   ctx.arc(9.1, 1.8, 0.95, 0, Math.PI * 2);
   ctx.fillStyle = m.cyanGlow;
   ctx.fill();
+  beaconPulse(ctx, opts, 9.1, 1.8, 1.8, m.cyanGlow, 1.2);
 
   // 近侧修长大展弦比机翼（向右下方展开，带翼下精确制导导弹与阵营翼尖！）
   e6Poly(ctx, [[-2.0, -0.4], [3.6, -0.2], [-4.8, 9.6], [-8.8, 9.2]], m.whiteTop, m.edge, 0.68);
@@ -324,6 +348,7 @@ export function paintCntDestroyer(ctx: CanvasRenderingContext2D, pal: TeamClothP
 
   ctx.save();
   ctx.scale(opts.facing, 1);
+  if (opts.idle) settle(ctx, 0, 0, opts.idle.sway * 0.022, opts.idle.breath * 0.45);
 
   // 锐利破浪白沫
   e6Seg(ctx, 14.2, 1.2, 18.8, -1.6, m.foam, 1.45);
@@ -361,6 +386,7 @@ export function paintCntDestroyer(ctx: CanvasRenderingContext2D, pal: TeamClothP
   e6Poly(ctx, [[3.6, -10.8], [7.2, -11.0], [7.6, -9.4], [3.8, -9.2]], m.glassLit, m.gunDark, 0.45);
   // 标志性「八角形盾牌状相控阵雷达阵面（发光青蓝+金边，一秒认出盾舰！）」
   e6Poly(ctx, [[0.0, -8.4], [2.6, -8.6], [2.8, -5.6], [0.2, -5.4]], m.cyanGlow, m.amber, 0.6);
+  beaconPulse(ctx, opts, 1.4, -7.0, 1.7, m.cyanGlow, 0.8);
   e6Poly(ctx, [[4.6, -8.2], [7.2, -8.4], [7.6, -5.6], [5.0, -5.4]], m.glassMid, m.amber, 0.55);
 
   // 一体化金字塔封闭隐身综合桅杆 + 顶部电子战天线 + 阵营海军旗
@@ -371,8 +397,9 @@ export function paintCntDestroyer(ctx: CanvasRenderingContext2D, pal: TeamClothP
   ctx.arc(3.7, -25.6, 0.9, 0, Math.PI * 2);
   ctx.fillStyle = m.cyanGlow;
   ctx.fill();
-  e6Poly(ctx, [[3.6, -24.4], [-3.0, -23.0], [-1.8, -21.4], [-3.2, -20.0], [3.6, -21.0]], pal.mid, m.edge, 0.45);
-  e6Poly(ctx, [[3.6, -24.2], [-0.4, -23.4], [-0.2, -20.6], [3.6, -21.2]], pal.lit);
+  beaconPulse(ctx, opts, 3.7, -25.6, 1.8, m.cyanGlow, 0.2);
+  e6Poly(ctx, flutter(opts.idle, [[3.6, -24.4], [-3.0, -23.0], [-1.8, -21.4], [-3.2, -20.0], [3.6, -21.0]]), pal.mid, m.edge, 0.45);
+  e6Poly(ctx, flutter(opts.idle, [[3.6, -24.2], [-0.4, -23.4], [-0.2, -20.6], [3.6, -21.2]]), pal.lit);
 
   // 标志性「前甲板大型垂发单元（VLS）格栅块 + 正在升起的导弹火光尖端」
   e6Poly(ctx, [[7.6, -3.4], [11.8, -3.8], [12.4, -1.8], [8.2, -1.4]], m.gunMid, m.steelLit, 0.48);
@@ -400,6 +427,7 @@ export function paintCntMbt(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
 
   // 超宽低矮重履带 + 重型复合反应装甲（ERA）模块化厚裙板
   e6Poly(ctx, [[-14.4, -0.6], [12.4, -4.6], [15.2, -1.2], [12.6, 2.6], [-11.8, 5.0], [-15.2, 1.8]], m.gunDark, m.edge, 0.76);
+  tread(ctx, opts, -12.0, 4.2, 24.4, -3.6);
   e6Poly(ctx, [[-14.4, -3.0], [12.4, -6.4], [15.0, -2.6], [12.4, 0.0], [-13.0, 2.2]], m.armorMid, m.edge, 0.72);
   // 厚重爆炸反应装甲块分格（比本体中坦更厚重密集！）
   for (let i = 0; i < 6; i++) {
@@ -416,8 +444,11 @@ export function paintCntMbt(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   e6Poly(ctx, [[-14.0, -3.2], [-6.2, -9.2], [11.6, -9.0], [15.2, -3.4], [11.8, -5.0], [-12.6, -2.6]], m.armorLit, m.edge, 0.68);
   e6Seg(ctx, -14.8, -4.2, -13.2, -8.2, m.steelMid, 1.2);
   e6Seg(ctx, -13.4, -4.0, -11.8, -8.0, m.steelMid, 0.9);
+  headlight(ctx, opts, 13.8, -4.0);
 
   // 标志性「旗舰巨型箭镞楔形炮塔（Arrowhead Composite Turret）」+ 烟幕弹发射器 + 遥控武器站
+  ctx.save();
+  trainGun(ctx, opts);
   e6Poly(ctx, [
     [-9.8, -6.8], [-8.6, -12.6], [2.4, -13.4], [9.6, -10.0],
     [5.8, -5.6], [-8.4, -4.8],
@@ -430,6 +461,7 @@ export function paintCntMbt(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   // 车长独立热成像观瞄 + 遥控机枪站（RWS）
   e6Poly(ctx, [[-5.0, -12.8], [-4.6, -16.0], [-1.0, -16.0], [-0.6, -12.8]], m.whiteLit, m.edge, 0.52);
   e6Poly(ctx, [[-2.6, -15.2], [-0.8, -15.2], [-0.8, -13.8], [-2.6, -13.8]], m.cyanGlow);
+  beaconPulse(ctx, opts, -1.7, -14.5, 1.6, m.cyanGlow, 0.5);
   e6Seg(ctx, -1.0, -15.2, 4.4, -16.8, m.gunDark, 1.15);
   // 双根数字通信长鞭天线
   e6Seg(ctx, -8.0, -12.2, -10.4, -23.0, m.gunDark, 0.72);
@@ -442,6 +474,7 @@ export function paintCntMbt(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   e6Seg(ctx, 13.0, -11.4, 16.6, -12.2, m.edge, 4.7);
   e6Seg(ctx, 13.0, -11.4, 16.6, -12.2, m.whiteMid, 3.4);
   e6Seg(ctx, 22.4, -14.2, 22.4, -15.8, m.cyanGlow, 0.85);
+  ctx.restore();
 
   ctx.restore();
 }
@@ -470,6 +503,7 @@ export function paintCntSph(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   e6Poly(ctx, [[3.6, -11.4], [7.8, -13.2], [12.4, -12.8], [11.6, -11.2]], m.armorLit, m.edge, 0.55);
   e6Poly(ctx, [[6.8, -10.4], [11.4, -10.2], [12.4, -7.2], [6.8, -7.2]], m.glassLit, m.edge, 0.48);
   e6Poly(ctx, [[4.0, -7.0], [10.4, -7.2], [10.4, -5.2], [4.0, -5.0]], pal.mid);
+  headlight(ctx, opts, 13.0, -5.0);
 
   // 中后部弹药储箱与自动装填机械炮座
   e6Poly(ctx, [[-10.6, -2.0], [-10.6, -7.8], [2.8, -9.0], [2.8, -3.2]], m.armorShade, m.edge, 0.66);
@@ -478,14 +512,18 @@ export function paintCntSph(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   e6Poly(ctx, [[-10.0, -6.1], [-4.2, -6.7], [-4.2, -4.4], [-10.0, -3.9]], pal.lit);
 
   // 后置高仰角「52 倍径超长 155mm 自动榴弹炮管」（带自动炮闩架与抽烟筒）
+  ctx.save();
+  trainGun(ctx, opts);
   e6Poly(ctx, [[-11.2, -8.6], [-5.2, -13.0], [-1.4, -11.4], [-7.4, -7.0]], m.whiteLit, m.edge, 0.6);
   e6Seg(ctx, -7.4, -10.6, 15.8, -26.4, m.edge, 4.1);
   e6Seg(ctx, -7.4, -10.6, 15.8, -26.4, m.armorMid, 2.8);
   e6Seg(ctx, -7.0, -11.2, 15.2, -26.8, m.whiteLit, 0.9);
   e6Seg(ctx, 2.2, -17.2, 5.4, -19.4, m.steelMid, 3.8);
   e6Poly(ctx, [[14.4, -26.8], [17.6, -29.0], [18.8, -27.2], [15.6, -25.0]], m.gunDark, m.edge, 0.55);
+  ctx.restore();
 
   // 三枚重型越野轮胎（后双排 + 前大轮）
+  const travel = opts.march?.travel ?? opts.pose?.joints?.travel ?? 0;
   for (const [wx, wy, r] of [[-8.6, 1.4, 2.9], [-2.8, 0.8, 2.9], [9.8, -0.8, 3.0]] as const) {
     ctx.beginPath();
     ctx.arc(wx, wy, r, 0, Math.PI * 2);
@@ -498,6 +536,7 @@ export function paintCntSph(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
     ctx.arc(wx, wy, r * 0.48, 0, Math.PI * 2);
     ctx.fillStyle = m.steelMid;
     ctx.fill();
+    wheelMark(ctx, wx, wy, r, travel);
   }
 
   ctx.restore();
@@ -524,6 +563,7 @@ export function paintCntMlrs(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   e6Poly(ctx, [[4.6, -11.2], [8.4, -12.8], [12.4, -12.4], [11.8, -11.0]], m.armorLit, m.edge, 0.55);
   e6Poly(ctx, [[7.4, -10.2], [11.6, -10.0], [12.6, -7.2], [7.4, -7.2]], m.glassLit, m.edge, 0.48);
   e6Poly(ctx, [[5.0, -6.8], [10.8, -7.0], [10.8, -5.2], [5.0, -5.0]], pal.mid);
+  headlight(ctx, opts, 13.0, -5.0);
 
   // 液压举升转盘底座
   e6Poly(ctx, [[-9.6, -3.6], [-8.8, -7.4], [0.8, -8.2], [1.6, -4.4]], m.gunMid, m.edge, 0.6);
@@ -564,6 +604,7 @@ export function paintCntMlrs(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
 
   if (opts.pose) ctx.restore();
   // 近侧四枚 8×8 重型越野胎
+  const travel = opts.march?.travel ?? opts.pose?.joints?.travel ?? 0;
   for (let i = 0; i < 4; i++) {
     const t = i / 3;
     const wx = -9.4 + t * 19.6;
@@ -579,6 +620,7 @@ export function paintCntMlrs(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     ctx.arc(wx, wy, 1.2, 0, Math.PI * 2);
     ctx.fillStyle = m.steelMid;
     ctx.fill();
+    wheelMark(ctx, wx, wy, 2.75, travel);
   }
 
   ctx.restore();
@@ -604,12 +646,17 @@ export function paintCntSam(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   e6Poly(ctx, [[4.6, -3.4], [4.8, -11.0], [11.8, -10.8], [13.8, -6.4], [13.8, -2.8], [4.6, -2.0]], m.whiteLit, m.edge, 0.7);
   e6Poly(ctx, [[7.4, -10.0], [11.6, -9.8], [12.6, -7.0], [7.4, -7.0]], m.glassLit, m.edge, 0.48);
   e6Poly(ctx, [[5.0, -6.6], [11.0, -6.8], [11.0, -5.0], [5.0, -4.8]], pal.mid);
+  headlight(ctx, opts, 13.2, -5.0);
 
   // 中部标志性「升起旋转相控阵防空火控雷达板」（高辨识青蓝电子阵面！）
   e6Seg(ctx, 0.6, -5.2, 0.6, -15.4, m.steelLit, 1.8);
+  ctx.save();
+  if (opts.idle) settle(ctx, 0.6, -16.8, 0.095 * opts.idle.sway);
   e6Poly(ctx, [[-3.0, -20.2], [4.2, -19.4], [4.2, -13.6], [-3.0, -14.4]], m.whiteTop, m.edge, 0.62);
   e6Poly(ctx, [[-2.2, -19.2], [3.4, -18.6], [3.4, -14.4], [-2.2, -15.0]], m.glassMid, m.amber, 0.52);
   e6Poly(ctx, [[-1.6, -18.6], [2.6, -18.2], [2.6, -16.2], [-1.6, -16.6]], m.cyanGlow);
+  beaconPulse(ctx, opts, 0.5, -17.2, 2.0, m.cyanGlow, 1.0);
+  ctx.restore();
 
   // 后部标志性「陡峭 68° 竖起四联装洁净银白圆柱防空导弹发射筒」（一眼区别于 MLRS 扁方盒！）
   const drawTube = (bx: number, by: number, tx: number, ty: number, lit: boolean) => {
@@ -627,13 +674,17 @@ export function paintCntSam(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
     ctx.lineWidth = 0.45;
     ctx.stroke();
   };
+  ctx.save();
+  trainGun(ctx, opts);
   // 远排 2 筒 -> 近排 2 筒
   drawTube(-10.8, -5.0, -3.4, -27.2, false);
   drawTube(-7.8, -5.4, -0.4, -27.6, false);
   drawTube(-9.4, -3.8, -2.0, -26.0, true);
   drawTube(-6.4, -4.2, 1.0, -26.4, true);
+  ctx.restore();
 
   // 近侧四枚 8×8 重型越野轮
+  const travel = opts.march?.travel ?? opts.pose?.joints?.travel ?? 0;
   for (let i = 0; i < 4; i++) {
     const t = i / 3;
     const wx = -9.4 + t * 19.6;
@@ -649,6 +700,7 @@ export function paintCntSam(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
     ctx.arc(wx, wy, 1.2, 0, Math.PI * 2);
     ctx.fillStyle = m.steelMid;
     ctx.fill();
+    wheelMark(ctx, wx, wy, 2.75, travel);
   }
 
   ctx.restore();

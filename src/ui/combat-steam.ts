@@ -81,7 +81,14 @@ export function trainGun(c: CanvasRenderingContext2D, o: AngledUnitPaintOpts) {
   const mount = mounts.get(o.typeId);
   if (!mount) return;
   const [x, y] = mount.pivot;
-  if (o.typeId === 'fortress' || o.typeId === 'mod_mgbunker' || o.typeId === 'bunker') c.scale(o.pose?.side ?? 1, 1);
+  if (
+    o.typeId === 'fortress' ||
+    o.typeId === 'mod_mgbunker' ||
+    o.typeId === 'bunker' ||
+    o.typeId === 'ct_pillbox' ||
+    o.typeId === 'cnt_bunker'
+  )
+    c.scale(o.pose?.side ?? 1, 1);
   const turn = o.pose?.turn ?? 0;
   const kick = (o.pose?.kick ?? 0) * mount.recoil;
   c.translate(x, y);
