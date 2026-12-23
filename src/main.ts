@@ -1637,7 +1637,7 @@ function panelInput(known?: PlayerView): PanelInput {
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
     selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
-    /* 2026-12-21：选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
+    /* 选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
     selectedUnitTile: !starOpen && selection.kind === 'unit' ? { x: picked?.x ?? 0, y: picked?.y ?? 0 } : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
@@ -4696,7 +4696,7 @@ function onBoardClick(e: Event): void {
   // 对手思考、走子、开火，这一段能持续十几秒；以前整块 return，
   // 玩家在这段时间里点什么都没反应，只能干等。
   //
-  // 2026-12-22：上帝模式里**不拦**——那里 `state.current` 是收容物席（controller=ai）时
+  // 上帝模式里**不拦**——那里 `state.current` 是收容物席（controller=ai）时
   // 你也该能点棋盘看看；真要让收容物走手，点「结束回合」就行（见 dispatch 里那段）。
   if (aiBusy() && !godMode()) {
     inspectAt(coords);
@@ -5425,11 +5425,11 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
     case 'item-pickup-at': {
-      /* 2026-12-21：点格子面板里的「拾取」——这一格地上的物品塞进我方第一个能装的单位 */
+      /* 点格子面板里的「拾取」——这一格地上的物品塞进我方第一个能装的单位 */
       if (!myTurn() || state.winner) return;
       const idx = Number(el.dataset.dropIndex);
       if (!Number.isFinite(idx)) return;
-      /* 2026-12-21：选中单位时面板里也有这颗按钮（单位卡的「地上的物品」）→ 格子取**单位站的那一格** */
+      /* 选中单位时面板里也有这颗按钮（单位卡的「地上的物品」）→ 格子取**单位站的那一格** */
       let gx: number;
       let gy: number;
       if (selection.kind === 'tile') {
@@ -6060,7 +6060,7 @@ function handleAction(act: string, el: HTMLElement): void {
         return;
       }
       const text = exportMatch(state);
-      // 2026-12-21：旧的 `navigator.clipboard?.writeText` 在 HTTP 页面上静默失败，统一走 copyText
+      // 旧的 `navigator.clipboard?.writeText` 在 HTTP 页面上静默失败，统一走 copyText
       void copyText(text).then((result) => {
         if (result === 'ok') toast('对局已复制到剪贴板，可以直接发给对方');
         else showManualCopy(text, '对局');
@@ -6503,7 +6503,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'god-drop-item': {
-      /* 2026-12-23：上帝模式「物品增删」——选中的是**空地**时，点物品 → 塞到这一格地上
+      /* 上帝模式「物品增删」——选中的是**空地**时，点物品 → 塞到这一格地上
          （state.drops 加一条 item:<id>）。免费；不检查槽位（地上没有槽位）。 */
       const itemId = el.dataset.item;
       const x = Number(el.dataset.x);
@@ -6530,7 +6530,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'god-item-remove-drop': {
-      /* 2026-12-23：上帝模式「物品增删」——选中空地时，从这一格地上移除一条 item: 掉落 */
+      /* 上帝模式「物品增删」——选中空地时，从这一格地上移除一条 item: 掉落 */
       const idx = Number(el.dataset.dropIndex);
       if (!Number.isFinite(idx)) return;
       const d = (state.drops ?? [])[idx];
@@ -9024,7 +9024,7 @@ function exportWholeSaveFlow(): void {
   const data = readWholeSave(localStorage);
   const code = exportWholeSaveCode(data);
   const summary = describeIncoming(data);
-  // 2026-12-21：同上，改走 copyText，失败亮手动复制框
+  // 同上，改走 copyText，失败亮手动复制框
   void copyText(code).then((result) => {
     if (result === 'ok') toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入存档」粘贴即可`);
     else showManualCopy(code, '整份存档码');

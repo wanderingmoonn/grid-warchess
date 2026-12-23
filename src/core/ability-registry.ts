@@ -218,7 +218,7 @@ export function stagedFor<C>(def: UnitTypeDef | undefined, key: StagedKey, extra
   const hit = stagedCache.get(ck);
   if (hit) return hit as Staged<C>[];
   const out: Staged<unknown>[] = [];
-  /* 2026-12-22：要连 `extra`（后天/限时能力）一起算——原来这行写成 `hooksFor(def)` 漏了 extra，
+  /* 要连 `extra`（后天/限时能力）一起算——原来这行写成 `hooksFor(def)` 漏了 extra，
    * 于是挂在额外能力上的 onTurnStart（如勾魂）永远取不到。 */
   for (const h of hooksFor(def, extra)) {
     const list = h[key] as Staged<unknown>[] | undefined;

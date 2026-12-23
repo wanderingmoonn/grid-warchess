@@ -1429,7 +1429,7 @@ function skillBlock(
        * "冒号前面那个词"，是三层里最外面的一层。
        */
       const statusBrief = status.split(/[（(：:]/)[0]!.trim();
-      /* 2026-12-22 用户：技能名字开头不再拼兵种名（「炼气士 · 御空」「炼气士 · 踏空」长得太像，
+      /* 技能名字开头不再拼兵种名（「炼气士 · 御空」「炼气士 · 踏空」长得太像，
        * 只留技能名本身） */
       const inner =
         `<span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>` +
@@ -1861,7 +1861,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
     .map((id) => abilityById(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a))
     .map((a) => {
-      /* 2026-12-22：甜味空气糖可叠吃——「生物力场 n」（n = 吃糖次数，只影响减伤 10×n）。
+      /* 甜味空气糖可叠吃——「生物力场 n」（n = 吃糖次数，只影响减伤 10×n）。
        * 能力 id 不变；只在显示层带 n（n=1 仍叫生物力场）。 */
       const n = Number((selectedUnit.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY] ?? 0);
       const shownName = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1 ? `${a.name} ${n}` : a.name;

@@ -149,7 +149,7 @@ export function pickLargestWater(
   salt: number,
   typeId?: string,
 ): { board: string; x: number; y: number } | null {
-  // 2026-12-22：占地大于 1 的（巨型海鳗 3×3）不能只挑一个"水格"当左上角——
+  // 占地大于 1 的（巨型海鳗 3×3）不能只挑一个"水格"当左上角——
   // 要挑**能整个装下 n×n 的水域**，返回那个锚点；找不到 = 没有水域。
   const n = typeId ? footprintOfType(s, typeId) : 1;
   if (n > 1) {
@@ -293,7 +293,7 @@ export function pickNearCityOrBuilding(
       for (let dx = -city.size - 2; dx <= city.size + 2; dx++) {
         const x = city.x + dx;
         const y = city.y + dy;
-        // 2026-12-22：以前只写 `g.tiles[y * g.w + x]` 判 `!t`，**x 越界会绕到上一/下一行**（t 仍在），
+        // 以前只写 `g.tiles[y * g.w + x]` 判 `!t`，**x 越界会绕到上一/下一行**（t 仍在），
         // 不灭孽蜥就被放到了地图外。统一改走 `fitAt`（含越界 + 占地 + 占位校验）。
         if (!fitAt(s, typeId, cb, x, y)) continue;
         cityNear.push({ board: cb, x, y });
@@ -358,7 +358,7 @@ export function pickFallback(
 ): { board: string; x: number; y: number } {
   const ids = boardIds(s);
   const n = typeId ? footprintOfType(s, typeId) : 1;
-  /* 2026-12-22：按地形过滤——先把「整个 n×n 都站得住」的锚点挑出来 */
+  /* 按地形过滤——先把「整个 n×n 都站得住」的锚点挑出来 */
   if (typeId) {
     const cand: Array<{ board: string; x: number; y: number }> = [];
     for (const b of ids) {
@@ -437,7 +437,7 @@ export function pickItemPlacement(
   hashPick: (s: GameState, salt: number, n: number) => number,
   salt = 1,
 ): { board: string; x: number; y: number } | null {
-  /* 2026-12-22 用户：法棍进场=随机一个陆地格（不像药瓶要挑城市附近） */
+  /* 法棍进场=随机一个陆地格（不像药瓶要挑城市附近） */
   if (itemId === 'sharpest-baguette') {
     const land: Array<{ board: string; x: number; y: number }> = [];
     eachBoardCell(s, (b, x, y, terrain) => {
@@ -448,7 +448,7 @@ export function pickItemPlacement(
     const pick = land[hashPick(s, salt ^ 0x1b17, land.length)]!;
     return { board: pick.board, x: pick.x, y: pick.y };
   }
-  /* 2026-12-22 用户：甜味空气糖进场 = 随机一个陆地格（和法棍同口径，不挑城市附近） */
+  /* 甜味空气糖进场 = 随机一个陆地格（和法棍同口径，不挑城市附近） */
   if (itemId === 'sweet-air-candy') {
     const land: Array<{ board: string; x: number; y: number }> = [];
     eachBoardCell(s, (b, x, y, terrain) => {

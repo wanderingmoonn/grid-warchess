@@ -352,7 +352,7 @@ try {
   assert.deepEqual(undone.state.units.find((unit) => unit.id === mover.id), mover);
   assert.equal(undone.canUndo, false);
 
-  // 2026-12-21 用户：**带雾房间走一步（新看见格子）之后也能撤回**——
+  // **带雾房间走一步（新看见格子）之后也能撤回**——
   // 不能再用“视野有没有变化”来禁止撤回（曾用 hasNewSight，已删，别加回来）。
   // 找一个在雾里的兵，走一步让它进入之前黑的格子。
   const fogRoom = await post<Opened>('/rooms', { mode: 'standard', token: tokenA });

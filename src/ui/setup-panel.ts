@@ -4021,7 +4021,7 @@ export function openSetupPanel(
       const subOwner = input.dataset.subrule;
       if (subOwner) {
         const owner = expansionById(subOwner);
-        /* 2026-12-21：隐藏的探针子条目不在 UI 上，勾选重算也不能把「整包全开」算成包含它 */
+        /* 隐藏的探针子条目不在 UI 上，勾选重算也不能把「整包全开」算成包含它 */
         const subs = (owner?.subRules ?? []).filter((r) => r.hidden !== true);
         const packOpen = config.expansionIds.includes(subOwner);
         const listed = subs.filter((r) => config.expansionIds.includes(r.id));

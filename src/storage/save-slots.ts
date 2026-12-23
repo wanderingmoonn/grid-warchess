@@ -185,7 +185,7 @@ export function writeSlotText(storage: Storage, n: number, text: string, room: S
     forgetMatchCheckpoint(key);
     // 存成与自动存档同一个「平铺」形状（encodeGameState 的字段 + saveId）：
     // readMatchRecord 只认这个形状——槽里所有读档（继续 / 摘要 / 列表）都走它。
-    // 2026-12-21：以前这里存的是 { kind, version, state } 包装，读回来是 null，点继续会报「存档读不出来」。
+    // 以前这里存的是 { kind, version, state } 包装，读回来是 null，点继续会报「存档读不出来」。
     writeMatchRecord(storage, key, state);
   } catch {
     return false;

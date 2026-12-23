@@ -804,7 +804,7 @@ export function fireExternalEnter(
     return true;
   }
   if (kind === 'terrain') {
-    // 2026-12-22：外部纳入地形也过「改地形前裁决」（异常场可挡）
+    // 外部纳入地形也过「改地形前裁决」（异常场可挡）
     return changeTerrain(s, at?.board ?? EARTH, x, y, id as Terrain);
   }
   if (kind === 'ability') {
@@ -5157,7 +5157,7 @@ export function computeDamage(
    * 现在法师打体修照常疼，炼气士/剑修的真元更是照吃不误。
    */
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.damageTakenMul, to: DAMAGE_STAGE.trueDamage });
-  /* 2026-12-22：最终减伤（金刚不坏这类）压下来的伤害也抬回原值（法棍「不许减」） */
+  /* 最终减伤（金刚不坏这类）压下来的伤害也抬回原值（法棍「不许减」） */
   if (forbidReduceNow && ctx.damage < damageFloor) ctx.damage = damageFloor;
 
   /*
@@ -7785,7 +7785,7 @@ function applyActionRaw(
   if (by !== s.current) return { ok: false, reason: '还没轮到你行动' };
 
   const next = migrateRuins(migrateBridges(cloneActionState(s)));
-  // 2026-12-22：每次 applyAction = 一个「动作」，动作上下文默认清空（发出者与源头都是这步的单位自己；
+  // 每次 applyAction = 一个「动作」，动作上下文默认清空（发出者与源头都是这步的单位自己；
   // 只有当某个入口显式设了 actCtx 才算「源头不是它自己」= 心智扭曲）。见 `GameState.actCtx`。
   delete next.actCtx;
   /* 心智扭曲入口：源头 ≠ 执行者 —— 把源头记进 actCtx（放到 delete 之后，
@@ -11319,7 +11319,7 @@ function doEndTurn(s: GameState): ActionResult {
     return { ok: true, state: s };
   }
 
-  // 2026-12-22 用户：战报那句「回合开始，获得 X 金（含矿区…）」删掉（右上角已经有），
+  // 战报那句「回合开始，获得 X 金（含矿区…）」删掉（右上角已经有），
   // 但**收入结算本身照旧**——以前连 settleIncome 一起删了，经济规则不生效、9 条收入测试红。
   settleIncome(s, nextPlayer);
 

@@ -159,7 +159,7 @@ function attackBlocker(c: UnitAiCtx, b: LineBlocker, label: string): UnitAiResul
   const me = c.unit;
   if (b.kind === 'city') {
     const city = b.city;
-    // 2026-12-22：先移动再攻击——原地能砸也先找「走一步能砸」的落点，走过去再砸
+    // 先移动再攻击——原地能砸也先找「走一步能砸」的落点，走过去再砸
     if (!me.moved) {
       const spots = steps(c);
       const best = spots

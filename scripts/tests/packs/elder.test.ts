@@ -238,7 +238,7 @@ export function run() {
     assert.equal(r2.state.units.find((x) => x.id === e2.id).board, 'pocket-dim', '口袋里有敌人 → 不回');
   });
   test('T5 回归落点：是随机的一个能站陆地格（不会每次都从同一角落出现）', () => {
-    // 2026-12-22 用户：以前从 (0,0) 按行扫、返回第一个能站的格 → 每次都从同一个角落出现。
+    // 以前从 (0,0) 按行扫、返回第一个能站的格 → 每次都从同一个角落出现。
     const spots = new Set();
     for (let k = 0; k < 12; k += 1) {
       const s = flat();

@@ -182,7 +182,7 @@ export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolea
   /* 心智竞争裁决：同一回合被多股心智动作抢时，深度最大的生效（平手都照常）——
    * 我的深度 45 若不是这一拍该单位被争抢的最大深度之一，就不抢它。 */
   if (!mindPullAllowedFor(s, victim.owner, victim, EEL_FEAR_AURA_DEPTH)) return false;
-  // 2026-12-22 用户：恐惧光环不豁免收容物阵营——其他收容物席的单位照样会被驱赶
+  // 恐惧光环不豁免收容物阵营——其他收容物席的单位照样会被驱赶
   // （只有「记忆修改光环」豁免收容物阵营）
   // 距离按海鳗 3×3 身体外缘算（distBetweenUnits），超过半径就不在光环里
   if (distBetweenUnits(s, eel, victim) > EEL_AURA_RADIUS) return false;

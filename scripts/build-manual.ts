@@ -929,7 +929,7 @@ function traitsOf(u: UnitTypeDef): string {
     const near = specs.map(nearText).filter(Boolean);
     if (near.length > 0) {
       const label = near.join('，或 ');
-      /* 2026-12-22 用户：类似「产地 xx」的合并，不要列这么多条。
+      /* 类似「产地 xx」的合并，不要列这么多条。
        * 全册共用一条「产地」词条（键 `near`），各法器的具体条件写在这条链接的文字上。 */
       const key = dynamicTerm(
         'near',
@@ -3486,7 +3486,7 @@ function itemsForExpansion(expansionId: string): ItemDef[] {
     const own = e.id === expansionId ? (e.items ?? []) : [];
     const subs = (e.subRules ?? []).filter((r) => r.id === expansionId).flatMap((r) => r.items ?? []);
     for (const d of [...own, ...subs]) {
-      /* 2026-12-21：验收探针物品（hidden）不进规则书物品表 */
+      /* 验收探针物品（hidden）不进规则书物品表 */
       if (d.hidden === true) continue;
       if (seen.has(d.id)) continue;
       seen.add(d.id);

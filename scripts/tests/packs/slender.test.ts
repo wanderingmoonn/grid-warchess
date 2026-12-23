@@ -167,7 +167,7 @@ export function run() {
     const m = place2(s, 'B', 'militia', 6, 5); // 贴脸
     refreshMemory(s);
     pushTargets(sl, [m.id]);
-    // 2026-12-22：先移动再攻击——贴脸时先挑「离目标更近且能打到」的落点挪一步；
+    // 先移动再攻击——贴脸时先挑「离目标更近且能打到」的落点挪一步；
     // 目标贴脸在 (6,5)、瘦长在 (5,5)：东西向能打的落点 (6,4)/(6,6) 都离目标 1（不比原地更近），
     // 按「不往后退」规则不横挪 → 原地打（不会横跳）。真正能更近的斜角会在下面 S5b 验。
     const claim = askSlender(s, sl);
@@ -273,7 +273,7 @@ export function run() {
     // 贴到塔旁边 → 打它
     sl.x = 6; sl.y = 5; sl.moved = false; sl.acted = false;
     refreshMemory(s);
-    // 2026-12-22：先移动再攻击——贴到塔旁边（6,5→塔在 7,5）时已没有更近的能打落点 → 直接打它
+    // 先移动再攻击——贴到塔旁边（6,5→塔在 7,5）时已没有更近的能打落点 → 直接打它
     const claim2 = askSlender(s, sl);
     assert.equal(claim2.actions[0].type, 'ATTACK', '贴到塔旁边 → 打它');
     assert.equal(claim2.actions[0].targetId, wall.id);
@@ -382,7 +382,7 @@ export function run2() {
     for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) s.tiles[(5 + dy) * s.w + (7 + dx)].terrain = 'city';
     refreshMemory(s);
     pushTargets(sl, [m.id]);
-    // 2026-12-22：先移动再攻击——贴到城边也先挪到「走一步能砸、且离城更近」的落点再砸
+    // 先移动再攻击——贴到城边也先挪到「走一步能砸、且离城更近」的落点再砸
     const claim = askSlender(s, sl);
     const siege = claim.actions.find((a) => a.type === 'SIEGE');
     assert.ok(siege, '要砸城');
@@ -621,7 +621,7 @@ export function run5() {
     pushTargets(sl, [m.id]);
     s.current = sl.owner;
     CONTAINMENT.hooks.onTurnStart({ state: s, player: sl.owner, api: abilityApi });
-    // 2026-12-22：先移动再攻击（传送后同回合：先挪一步再打，或在没更近落点时原地打）
+    // 先移动再攻击（传送后同回合：先挪一步再打，或在没更近落点时原地打）
     const claim = askSlender(s, sl);
     const atk = claim.actions.find((a) => a.type === 'ATTACK');
     assert.ok(atk, '要打目标');

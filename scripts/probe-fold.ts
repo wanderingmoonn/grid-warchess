@@ -339,7 +339,7 @@ check('没标 mustCast 的技能不在待放页（选中那个兵才看得到）
 check('选中那个兵之后，没标 mustCast 的技能照样在（只是不占默认页）', () => {
   const s = setupHeroes(1);
   const king = s.units.find((u) => u.type === 'dwarf-king')!;
-  /* 2026-12-21：选中单位时技能在「动作」页 */
+  /* 选中单位时技能在「动作」页 */
   const names = skillNames(mountDefault(s, { selectedUnit: king, unitTab: 'action' }));
   assert.ok(
     names.some((t) => t.includes('投斧')),

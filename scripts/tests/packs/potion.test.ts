@@ -125,7 +125,7 @@ export function run() {
   });
 
   test('法棍从外部进场：落在随机一个陆地格上（不是城市附近专属），不要求空地', () => {
-    /* 2026-12-22 用户：法棍进场=随机一个陆地格。 */
+    /* 法棍进场=随机一个陆地格。 */
     const s = flat();
     s.cities = [{ id: 'c-test', owner: 'A', x: 6, y: 6, size: 2, hp: 100, maxHp: 100, board: 'earth' }] as never;
     s.current = 'A';
@@ -158,7 +158,7 @@ export function run() {
   });
 
   test('药瓶清负面有信息深度 10000：比它浅的状态照清，比它深的状态留得住（「状态移除前」裁决）', () => {
-    /* 2026-12-22 用户：药瓶的「清负面」有信息深度 10000；新增时机「在状态移除前」。
+    /* 药瓶的「清负面」有信息深度 10000；新增时机「在状态移除前」。
      * 比的是：药瓶能力 10000 对**状态自己**的信息深度（StatusDef.traits['containment:infoDepth']）。 */
     const s = flat();
     const u = place2(s, 'A', 'militia', 5, 5);

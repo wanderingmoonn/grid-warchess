@@ -174,7 +174,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
     ].filter(Boolean).join(' ');
     const income = ui.incomeHints?.get(i)?.gold ?? 0;
     const mine = state.mineSites?.some(m => m.y * w + m.x === i);
-    /* 2026-12-21：普通对局也要标出格子上的地上物品（兜底 = 黄圈数字，和斜俯视棋盘同一套） */
+    /* 普通对局也要标出格子上的地上物品（兜底 = 黄圈数字，和斜俯视棋盘同一套） */
     const dropCount = out ? 0 : (state.drops ?? []).filter((d) => (d.board ?? 'earth') === view.board && d.x === (i % w) && d.y === Math.floor(i / w) && (d.fromType.startsWith('item:') || state.lootOwner !== undefined)).length;
     if (mine || income > 0) {
       const badge = doc.createElement('span');

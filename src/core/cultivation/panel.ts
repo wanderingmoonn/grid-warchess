@@ -151,7 +151,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 			? `修为经验：${exp} / ${nextExp}`
 			: `修为经验：${exp}（已臻化境）`,
 	drillLineOf(unit),
-	/* 2026-12-22 用户：面板的「寿元」与「油尽灯枯」两行不再印——寿元改成「天人五衰」倒计时状态，
+	/* 面板的「寿元」与「油尽灯枯」两行不再印——寿元改成「天人五衰」倒计时状态，
 	 * 状态在属性卡第一行，不会被漏过去。 */
 	];
 

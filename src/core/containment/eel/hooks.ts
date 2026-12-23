@@ -168,7 +168,7 @@ export const EEL_HOOKS: ExpansionHooks = {
   },
   onUnitKilled: (c) => {
     reviveEel({ state: c.state, victim: c.victim, api: c.api });
-    // 2026-12-22 用户：海鳗苏醒捕猎时**击杀超过 3 个就回到休眠期**。
+    // 海鳗苏醒捕猎时**击杀超过 3 个就回到休眠期**。
     // 眠/醒由 eel:forageQuota 表示（>0 = 正在觅食）；凶手是海鳗就把它的配额 -1，
     // 到 0 立刻回休眠（下一次觅食的轮是 forageRound，已排好）。上限就是 EEL_FEEDING_KILLS = 3。
     const killer = c.killer;

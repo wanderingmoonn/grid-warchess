@@ -48,7 +48,7 @@ function checkAbilityUnlocks(u: Unit, s: GameState): void {
       text: `${s.unitTypes[u.type]?.name ?? u.type} 感悟「${name}」`,
       open: true,
     });
-    /* 2026-12-22：逆天者刚挂上 → 立刻贴「天人五衰」初值（层数 = 当前境界寿元）。
+    /* 逆天者刚挂上 → 立刻贴「天人五衰」初值（层数 = 当前境界寿元）。
      * 放在这里而不是 defier 的 onRankUp 里：0→1 那次突破两个监听谁先跑取决于 import 顺序。 */
     if (abilityId === DEFIER_ABILITY_ID) onDefierGranted(u);
   }

@@ -385,7 +385,7 @@ export function describeTerrain(t: Terrain, s?: GameState): string[] {
   const note = t === 'water' && s && riverEconomy(s.config)
     ? '相邻的经济单位和经济建筑产金翻倍。多格水域不叠加。' : info.note;
   const lines = [note];
-  // 2026-12-22 用户：高度不放在地形说明里了——和进入消耗/防御一样做成上面的小卡片（见 panel.ts）
+  // 高度不放在地形说明里了——和进入消耗/防御一样做成上面的小卡片（见 panel.ts）
   return lines;
 }
 

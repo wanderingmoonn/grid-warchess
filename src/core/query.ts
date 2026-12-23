@@ -436,7 +436,7 @@ export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: nu
     if (!inVisionRange(x - v.x, y - v.y, v.r)) return;
     // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住；
     // 带「超感知」（能力 super-sense）的单位视野不被遮挡
-    /* 2026-12-22：观察者自己的高度修正也要传进来（`unitHeightOf − 脚下地形高度`）——
+    /* 观察者自己的高度修正也要传进来（`unitHeightOf − 脚下地形高度`）——
      * 否则 `terrainBlocksSight` 只能按**地形高度**算观察者眼睛，站在台地上时
      * 周围同层的台地也算「比观察者高」→ 视野被自己旁边挡住（用户实机发现）。
      * 高度查询由 `rules.ts` 注入（query 不 import rules，会成环）。 */

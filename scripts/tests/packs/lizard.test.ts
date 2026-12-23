@@ -345,7 +345,7 @@ export function run() {
     for (let i = 0; i < 12; i += 1) {
       const a = nextClaimedAction(s, rejected);
       if (!a) break;
-      // 2026-12-22：先移动再攻击——贴脸也先挪一步（MOVE）再开打；MOVE 执行掉，继续下一手
+      // 先移动再攻击——贴脸也先挪一步（MOVE）再开打；MOVE 执行掉，继续下一手
       if (a.type !== 'ATTACK' && a.type !== 'MOVE') break;
       const r = applyUnitAiAction(s, a);
       if (!r.ok) { rejected.add(JSON.stringify(a)); continue; }
@@ -397,7 +397,7 @@ export function run() {
     adoptLizard(s, l);
     refreshMemory(s);
     const rejected = new Set<string>();
-    // 2026-12-22：先移动再攻击——第一手 MOVE 挪到离目标更近的能打落点（同一手只发 MOVE），
+    // 先移动再攻击——第一手 MOVE 挪到离目标更近的能打落点（同一手只发 MOVE），
     // 执行后下一手再 ATTACK；没有更近落点才原地 ATTACK
     const first = nextClaimedAction(s, rejected);
     assert.ok(first && (first.type === 'MOVE' || first.type === 'ATTACK'), '有动作');
@@ -428,7 +428,7 @@ export function run() {
     refreshMemory(s);
     const rejected = new Set<string>();
     const first = nextClaimedAction(s, rejected);
-    // 2026-12-22：先移动再攻击——给出 MOVE 就先挪一步，紧接着必是 ATTACK；夹住不能挪时直接 ATTACK
+    // 先移动再攻击——给出 MOVE 就先挪一步，紧接着必是 ATTACK；夹住不能挪时直接 ATTACK
     assert.ok(first && (first.type === 'MOVE' || first.type === 'ATTACK'), '有动作');
     if (first && first.type === 'MOVE') assert.equal(first.x !== 5 || first.y !== 5, true, '挪到别的落点（不是原地）');
     const atk = first && first.type === 'ATTACK' ? first : nextClaimedAction(s, rejected);

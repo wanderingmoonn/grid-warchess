@@ -181,7 +181,7 @@ export function createSideDrawer(deps: {
      * 现在 godMode 只当**兜底**（什么都没选、没开 dock 时的展开态）——
      * 选中单位 → 'unit'、点 dock → 'dock' 都按普通对局的规则来。
      */
-    // 2026-12-21：收起态在"又选了什么 / 星图 / 结算 / 主动开了快捷入口"时自动重新展开。
+    // 收起态在"又选了什么 / 星图 / 结算 / 主动开了快捷入口"时自动重新展开。
     // 上帝模式不自动展开（不然收起后又弹回来）——要看得点棋盘或右下角。
     if (panelClosed && (unit || city || selectedKind === 'tile' || starOpen || state.winner || desktopDockOpen)) {
       panelClosed = false;

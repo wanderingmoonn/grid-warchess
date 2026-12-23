@@ -53,7 +53,7 @@ export function run() {
   console.log('\n收容 · 献祭池（地形型收容物）');
 
   test('地面单位站在献祭池上：到它自己阵营的回合结束时才死（不是踩上去立刻死）', () => {
-    // 2026-12-22 用户：杀死地面单位的效果改成在每个阵营的 turn 结束时触发
+    // 杀死地面单位的效果改成在每个阵营的 turn 结束时触发
     const s = flat();
     pool(s, 5, 5);
     const u = place2(s, 'A', 'militia', 5, 4);
@@ -88,7 +88,7 @@ export function run() {
   });
 
   test('只是路过献祭池（落脚不在池上）不会死', () => {
-    // 2026-12-22 用户：改到「每个阵营的 turn 结束时」结算之后，踩上又走出去就不死
+    // 改到「每个阵营的 turn 结束时」结算之后，踩上又走出去就不死
     const s = flat();
     for (let y = 0; y < s.h; y++) pool(s, 6, y);
     const u = place2(s, 'A', 'militia', 5, 5);
@@ -115,7 +115,7 @@ export function run() {
     assert.ok(reaper, '9 回合没杀人 → 出了收割者');
     if (reaper) {
       assert.equal(s.tiles[reaper.y * s.w + reaper.x].terrain, SACRIFICE_POOL, '收割者生成在献祭池上');
-      // 2026-12-22 用户：只挑没被单位站着的池格
+      // 只挑没被单位站着的池格
       const occupied = s.units.some((u) => u.id !== reaper.id && u.hp > 0 && u.x === reaper.x && u.y === reaper.y);
       assert.equal(occupied, false, '收割者生成的格子是空的（没有别的单位站着）');
     }
@@ -210,7 +210,7 @@ export function run() {
   });
 
   test('死亡前裁决：献祭池的即死比锁血浅 → 瘦长鬼影站在池上结束回合不死', () => {
-    // 2026-12-22 用户：献祭池地面单位即死的深度 = 1；死亡前看谁深谁赢。
+    // 献祭池地面单位即死的深度 = 1；死亡前看谁深谁赢。
     // 瘦长鬼影「不死之身」深度 1000 > 1 → 挡下即死。
     const s = flat();
     pool(s, 5, 5);

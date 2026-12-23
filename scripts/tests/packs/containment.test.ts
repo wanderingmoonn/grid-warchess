@@ -759,7 +759,7 @@ export function runP2() {
     const ally = place2(s, 'B', 'militia', 5, 4); // 贴脸
     s.current = '@statue';
     const claim = askStatue(s);
-    // 2026-12-22：先移动再攻击（MOVE 在前、ATTACK 在后）；没有更近的能打落点时原地打
+    // 先移动再攻击（MOVE 在前、ATTACK 在后）；没有更近的能打落点时原地打
     const atk = claim.actions.find((a) => a.type === 'ATTACK');
     assert.ok(atk, '要打最近的对方单位');
     assert.equal(atk?.targetId, ally.id, '打的是最近的对方单位');
@@ -1253,7 +1253,7 @@ export function runSeatHosting() {
   });
 
   test('雕像「掠过」：能路过水面，但**不能停**在水面上（能过不能站）', () => {
-    /* 2026-12-22 用户：雕像只是不能站在这些地方，还是能掠过这些地方（像奇想跳跃）。 */
+    /* 雕像只是不能站在这些地方，还是能掠过这些地方（像奇想跳跃）。 */
     const s = flat();
     // 一排 3 格水：x=7..9（雕像在 (6,10)，水深 1）
     for (let x = 7; x <= 9; x++) s.tiles[10 * s.w + x].terrain = 'water';

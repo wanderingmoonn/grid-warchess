@@ -189,7 +189,7 @@ function run() {
       }
       const st2 = s2.units.find((x) => x.id === statue.id);
       assert.equal(st2.owner, '@statue', '收容物单位不被改阵营');
-      // 2026-12-22 用户：也不要把普通单位改成收容物阵营
+      // 也不要把普通单位改成收容物阵营
       for (const u of s2.units.filter((x) => x.type === 'militia')) {
         assert.notEqual(u.owner, '@statue', '普通单位不会被改成收容物阵营');
       }
@@ -548,7 +548,7 @@ function run() {
   });
 
   test('E18 觅食击杀计数：海鳗苏醒期杀满 3 个就回休眠（配额归零、重新排下次觅食）', () => {
-    /* 2026-12-22 用户：苏醒捕猎时击杀超过 3 个就回到休眠期。 */
+    /* 苏醒捕猎时击杀超过 3 个就回到休眠期。 */
     const s = flat();
     fillWater(s, 1, 1, 6, 6, 'water');
     const eel = place2(s, '@giant-eel', EEL, 2, 2);

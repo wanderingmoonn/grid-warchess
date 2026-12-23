@@ -136,7 +136,7 @@ export function pickUpItemDrops(s: GameState, unit: Unit): PickUpResult {
   if (!s.drops || s.drops.length === 0) return out;
   const leftDrops: typeof s.drops = [];
   for (const d of s.drops) {
-    /* 2026-12-21：普通对局也有 `item:` 掉落了——只认**这一格**的（按图 + 坐标对） */
+    /* 普通对局也有 `item:` 掉落了——只认**这一格**的（按图 + 坐标对） */
     if ((d.board ?? 'earth') !== boardIdOf(unit) || d.x !== unit.x || d.y !== unit.y || !isItemDrop(d.fromType)) {
       leftDrops.push(d);
       continue;

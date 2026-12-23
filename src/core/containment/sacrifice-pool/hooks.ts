@@ -182,7 +182,7 @@ export function sacrificePoolRound(
     setIdle(s, board, rep, idle);
 
     if (idle >= SACRIFICE_REAPER_AFTER) {
-      // 2026-12-22 用户：在**空的**献祭池格上生成收割者——挑没被任何单位站着的池格，
+      // 在**空的**献祭池格上生成收割者——挑没被任何单位站着的池格，
       // 免得和已有的单位叠在同一格（收割者是空中层，本可以和地面叠，但设计要求找空池格）。
       const free = cells.filter((c) => !s.units.some((u) => u.hp > 0 && boardIdOf(u) === board && u.x === c.x && u.y === c.y));
       const from = free.length > 0 ? free : cells;
@@ -289,7 +289,7 @@ export const SACRIFICE_POOL_STEP_HOOK = {
     toY: number;
     api: AbilityApi;
   }): void => {
-    // 2026-12-22 用户：杀死地面单位改到「每个阵营的 turn 结束时」结算（见 SACRIFICE_POOL_MODULE.hooks.onTurnEnd），
+    // 杀死地面单位改到「每个阵营的 turn 结束时」结算（见 SACRIFICE_POOL_MODULE.hooks.onTurnEnd），
     // 这里不再"踩上/路过立刻死"。onUnitStep 只剩收割者走过改地形。
     // 收割者走过：把走过的格变成献祭池
     reaperTrail(c.state, c.unit, c.toX, c.toY, c.api as never);

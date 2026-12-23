@@ -44,7 +44,7 @@ function hasDebuff(u: Unit): boolean {
  * 返回：一句战报（用了）；`null` = 现在用不上（满血且没负面状态）。
  */
 export function usePotion(s: GameState, u: Unit, _inst: unknown): string | null {
-  /* 2026-12-22 用户：药瓶的「清负面」有信息深度 10000 → 走「状态移除前」裁决
+  /* 药瓶的「清负面」有信息深度 10000 → 走「状态移除前」裁决
    * （`purgeDebuffsWith`：状态自己深度更深就移不掉） */
   const cleared = purgeDebuffsWith(u, Infinity, { state: s, removerAbility: POTION_CLEANSE_ABILITY });
   const max = maxHpOfUnit(s, u);

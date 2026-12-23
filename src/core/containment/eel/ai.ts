@@ -377,7 +377,7 @@ export const EEL_AI: UnitAiProfile = {
     // 3）走向最大水域；路上有挡路的先打（能打到就顺手打掉）
     const blocker = blockerOnPath(real, realMe, water);
     if (blocker && canHit(real, realMe, blocker)) {
-      // 2026-12-22：先移动再攻击——走 approachAndAttack（走一步能打到就 MOVE 再 ATTACK）
+      // 先移动再攻击——走 approachAndAttack（走一步能打到就 MOVE 再 ATTACK）
       return approachAndAttack(c, blocker, real, realMe, water, `巨型海鳗：清掉挡路的 ${blocker.type}`);
     }
     if (atWater(realMe, water)) return { claim: { actions: [], reason: '巨型海鳗：已到水域' } };

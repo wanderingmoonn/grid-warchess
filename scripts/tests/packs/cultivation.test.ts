@@ -5483,7 +5483,7 @@ export function run() {
     addPill(qi2, HEAL_PILL.id);
     qi2.hp = Math.floor(maxHpOf(s2, qi2) / 2);
     const before = qi2.hp;
-    /* 2026-12-21：服用按钮收进背包页，走通用激活 `use:<uid>`（`useItemAction` → `onUse`） */
+    /* 服用按钮收进背包页，走通用激活 `use:<uid>`（`useItemAction` → `onUse`） */
     const healUid = (qi2.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
     const r = doAct(s2, qi2.id, `use:${healUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
@@ -5526,7 +5526,7 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, WARD_PILL.id);
     addPill(qi, HEAL_PILL.id);
-    /* 2026-12-21：服用收进背包页，走通用激活 `use:<uid>` */
+    /* 服用收进背包页，走通用激活 `use:<uid>` */
     const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
     const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
