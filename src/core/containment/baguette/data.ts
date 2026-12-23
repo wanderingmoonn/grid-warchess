@@ -29,6 +29,9 @@ export const BAGUETTE_ABILITY = 'sharpest-baguette-unreduce';
 /** 法棍的信息深度（用户 2026-12-22 定：101） */
 export const BAGUETTE_DEPTH = 101;
 
+/** custom 键：装备法棍时记一笔（`onEquip`/`onUnequip` 用——记着「这一件装备过」） */
+export const BAGUETTE_EQUIPPED_KEY = 'baguette:equipped';
+
 /** 法棍的物品定义：被动生效（带上就有），不占槽 */
 export const SHARPEST_BAGUETTE_DEF: ItemDef = {
   id: BAGUETTE,
@@ -38,7 +41,7 @@ export const SHARPEST_BAGUETTE_DEF: ItemDef = {
   slot: SLOT_ANOMALY,
   activate: 'passive',
   visible: 'always',
-  /* 物品授予的能力：带上 → 单位拥有它 → 它的 diffDamageReduce 钩子在伤害计算里被问 */
-  grantsAbility: [BAGUETTE_ABILITY],
+  /* 物品的机制挂在它自己的能力上（2026-12-23「物品能力化」：grantsAbility 已删） */
+  ability: BAGUETTE_ABILITY,
   traits: { 'containment:anomaly': BAGUETTE_ANOMALY_ID },
 };

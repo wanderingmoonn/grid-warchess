@@ -13,7 +13,7 @@
  *      注册表是**全量**的（像 `marks.ts` / `terrain-defs.ts`）：存档里的物品 id 要能跨局、
  *      跨机器查得到；"这一局能不能拿到"才看启用了哪些扩展（`itemTableFor`）。
  *   2. **实例存在 `Unit.items`**，每件只记「是哪件、占哪种槽、还剩几次、是否生效中」；
- *      效果不写函数——走能力（`grantsAbility`）或钩子。
+ *      效果不写函数——走能力（`ItemDef.ability` 指过去的能力的 hooks）。
  *   3. **槽位按「类型」不是物理格子**：`slot` 就是槽位类型的名字（`gear` / `main` / …）；
  *      "背包" = `bagOf` 这个按类型分组的容量视图。
  *      上限来源：兵种 `UnitTypeDef.slots`（装甲 5 类）∪ 各启用扩展的 `Expansion.slots`
@@ -28,9 +28,12 @@
  * 类型只 `import type`，和 `marks.ts` 同一个写法。
  */
 import type { GameState, ItemDef, ItemInstance, SlotDef, Unit } from './types.ts';
+import type { AbilityHooks, ItemUseCtx } from './ability-hooks.ts';
+import type { AbilityDef } from './abilities.ts';
 import { godFreeItem } from './types.ts';
 import { enabledExpansionIds, EXPANSIONS } from './expansions.ts';
 import { notifyItemAdded } from './containment/common/item-added-hook.ts';
+import { lookupAbility } from './containment/common/ability-lookup-hook.ts';
 
 /** 默认槽位：每个单位都有 3 格通用的「装备/携带」格（远征 3 格的来源） */
 export const DEFAULT_GEAR_SLOTS = 3;
@@ -150,6 +153,31 @@ export function itemTableFor(expansionIds: readonly string[]): ItemTable {
     if (d.owner === 'core') out[d.id] = d;
   }
   return out;
+}
+
+/**
+ * 物品**自己的那条能力**的 id 列表（2026-12-23「物品能力化」）。
+ *
+ * 口径：一件物品挂的能力 = `ItemDef.ability` 指的那条；没有 `ability` 但它的
+ * 名称是能力 id 的（旧写法）——不盲猜，只认 `ability`。
+ * 返回空数组 = 这件物品没挂能力。
+ */
+export function itemAbilityIdsOf(def: ItemDef | undefined): string[] {
+  if (!def?.ability) return [];
+  return [def.ability];
+}
+
+/** 物品挂没挂「带某个物品钩子」的能力（`onEquip` / `onUnequip` / `onUse` / `canUse`）——看定义在不在，不看运行态 */
+export function itemHasHook(def: ItemDef | undefined, hook: 'onEquip' | 'onUnequip' | 'onUse' | 'canUse'): boolean {
+  const id = def?.ability;
+  if (!id) return false;
+  const a = lookupAbility(id);
+  return !!a?.hooks?.[hook];
+}
+
+/** 物品那条能力的能力定义（`ItemDef.ability` → 查表）；没有/查不到返回 undefined */
+export function itemAbilityDefOf(def: ItemDef | undefined): AbilityDef | undefined {
+  return def?.ability ? lookupAbility(def.ability) : undefined;
 }
 
 /** 本局这一局里能查到的物品定义（先查本局表，查不到退回全量） */
@@ -339,23 +367,67 @@ export function addItem(
   };
   u.items = [...itemsOf(u), item];
   const stored = u.items[u.items.length - 1]!;
-  /* 2026-12-23：物品进背包 → 通知收容包（`ExpansionHooks.onItemAdded` 风格；实际走零依赖
-   * 注入口 `containment/common/item-added-hook.ts`，因为 items.ts 不能反向 import 扩展——成环）。
-   * 占据面具「进背包就自动戴上」就在这里接。 */
+  /* 注入口已退役（2026-12-23「物品能力化」：占据面具「进背包就自动戴上」改由能力的 `onEquip` 做）——
+   * 仍保留调用一行、现无注册者（空操作）；等确认没人再用再删。 */
   notifyItemAdded({ state: s, unit: u, item: stored });
+  /* 2026-12-23「物品能力化」：物品**第一次生效**那一刻 → 问物品那条能力的 `onEquip`
+   * （被动物品进背包即生效；主动物品要等 `useItemAction` 把 `on=true` 时另问，见 item-actions.ts）。 */
+  if (isItemActive(def, stored)) fireItemEquip(s, u, def, stored, 'equip');
   /* 返回**背包里那一条**的引用（不是上面这个临时对象）：数组被整体替换/克隆之后，
    * 调用方拿旧对象去改（`inst.left -= 1`）就白改了——D 步的 `useItemAction` 踩过（2026-12-20 E 步）。 */
   return stored;
 }
 
-/** 从单位背包里拿掉一件。拿不到返回 false */
-export function removeItem(u: Unit, uid: string): boolean {
+/**
+ * 从单位背包里拿掉一件。拿不到返回 false。
+ *
+ * `s` 可选：给了 `s` 会在这件物品原本**生效中**时调它的 `onUnequip`（2026-12-23「物品能力化」）。
+ * 老调用（只传 `u`，如修真自带的小工具）不传 `s` → 不触发钩子（行为与以前一致）。
+ */
+export function removeItem(u: Unit, uid: string, s?: GameState): boolean {
   const list = itemsOf(u);
+  const inst = list.find((it) => it.uid === uid);
+  if (!inst) return false;
   const next = list.filter((it) => it.uid !== uid);
-  if (next.length === list.length) return false;
+  const wasActive = s ? (() => { const d = itemDefOfOn(s, u, inst); return !!d && isItemActive(d, inst); })() : false;
   if (next.length === 0) delete u.items;
   else u.items = next;
+  if (wasActive && s) {
+    const d = itemDefOfOn(s, u, inst);
+    if (d) fireItemEquip(s, u, d, inst, 'unequip');
+  }
   return true;
+}
+
+/**
+ * 物品「第一次生效 / 不再生效」那一刻：问物品那条能力的 `onEquip` / `onUnequip`。
+ *
+ * 能力用 `ItemEquipCtx`（state/unit/item/inst）；一条物品只挂一条能力（`ItemDef.ability`）。
+ * 幂等：同一件物品（同一个 uid）不会连续触发两次 `onEquip`——记在 `u.custom['item:equipped']` 里
+ * （记了才触发，`onUnequip` 见这个记号在才触发、触发后清掉）。
+ * 这里**不改 `extraAbilities`** ——「物品授予的能力」由 `abilitiesOf` 并入 `itemActiveAbilityIdsOf` 自动算（不用记账）。
+ */
+export function fireItemEquip(s: GameState, u: Unit, def: ItemDef, inst: ItemInstance, kind: 'equip' | 'unequip'): void {
+  const ab = def.ability;
+  if (!ab) return;
+  const a = lookupAbility(ab);
+  const fn = kind === 'equip' ? a?.hooks?.onEquip : a?.hooks?.onUnequip;
+  if (!fn) return;
+  const key = 'item:equipped';
+  const seen = (u.custom?.[key] as Record<string, unknown> | undefined) ?? {};
+  const marked = seen[inst.uid] === ab;
+  if (kind === 'equip' && marked) return;      // 已经触发过，不再重复
+  if (kind === 'unequip' && !marked) return;   // 没装备过 / 已卸下：空转
+  const next = { ...seen };
+  if (kind === 'equip') next[inst.uid] = ab;
+  else delete next[inst.uid];
+  u.custom = { ...(u.custom ?? {}), [key]: next };
+  if (Object.keys(next).length === 0) {
+    const c = { ...(u.custom ?? {}) } as Record<string, unknown>;
+    delete c[key];
+    u.custom = c;
+  }
+  fn({ state: s, unit: u, item: def, inst });
 }
 
 // ── 背包视图 ──────────────────────────────────────────────────────
@@ -388,25 +460,39 @@ export function activeItemsOf(s: GameState, u: Unit): ItemInstance[] {
 }
 
 
-// ── 「带上就有的能力」（`ItemDef.grantsAbility`）─────────────────────
+// ── 「物品挂的能力」（`ItemDef.ability`，2026-12-23）─────────────────────────
+//
+// 以前这里叫 `grantedAbilitiesOf`：物品写 `grantsAbility: [能力id]`，核心在 `abilitiesOf`
+// 里**自动**把这几条能力算进单位的能力表——隐式规则。
+// 2026-12-23 用户定：**删掉 `grantsAbility`**，物品的机制挂到「物品自己的那条能力」上：
+//   · 物品写 `ability: '能力 id'`；
+//   · 物品**生效中**（`isActive`：被动物品恒真 / 主动物品 `on === true`）时，
+//     核心把这条能力**算进单位的能力表**（`abilitiesOf` 并入 `itemAbilityIdsOf`）；
+//   · 放下 / 拿走 / 用完被消耗 → 不再生效 → 能力自动不在表里；
+//   · 物品那条能力的 `onEquip`（第一次生效）/ `onUnequip`（不再生效）/ `onUse`（被使用）
+//     / `canUse`（能不能用）由核心在对应时机调（见 `item-actions.ts`）。
 
 /**
- * 这个单位背包里**生效中**的物品带来了哪些能力 id（`ItemDef.grantsAbility`）。
+ * 单位背包里**生效中**的物品挂的能力 id（`ItemDef.ability`）——供 `abilitiesOf` 并入。
  *
- * 读到 `ItemDef` 的定义表有两个来源：本局表 `s.itemTable` 和 `defs` 注册表；
- * 两边都没有定义时当作"没写 grantsAbility"。**不改任何东西**，只是回答"有没有"。
+ * 只列物品定义里写了 `ability` 且**此刻生效**的那些（不看能力定义在不在——那是
+ * `abilityById` 的事，调用方自己去查）。
  */
-export function grantedAbilitiesOf(s: GameState | { itemTable?: Record<string, ItemDef> }, u: Unit): string[] {
+export function itemActiveAbilityIdsOf(s: Pick<GameState, 'itemTable'> | undefined, u: Unit): string[] {
   const out: string[] = [];
   for (const it of itemsOf(u)) {
-    const def = (s.itemTable && Object.hasOwn(s.itemTable, it.id) ? s.itemTable[it.id] : undefined) ?? defs.get(it.id) ?? resolveDef(it.id);
-    if (!def || !def.grantsAbility || def.grantsAbility.length === 0) continue;
+    const def = itemDefOfOn(s, u, it);
+    if (!def?.ability) continue;
     if (!isItemActive(def, it)) continue;
-    for (const a of def.grantsAbility) out.push(a);
+    out.push(def.ability);
   }
   return out;
 }
 
+/** 背包里那一件物品的定义：先查本局表（有 state 就优先它），再退回注册表 */
+function itemDefOfOn(s: Pick<GameState, 'itemTable'> | undefined, _u: Unit, it: ItemInstance): ItemDef | undefined {
+  return (s?.itemTable && Object.hasOwn(s.itemTable, it.id) ? s.itemTable[it.id] : undefined) ?? defs.get(it.id) ?? resolveDef(it.id);
+}
 
 // ── 地上的物品：`item:<物品 id>` 掉落 与「双形态单位」（法器）─────────────────
 
@@ -574,3 +660,46 @@ export function itemModsOfDefs(defs: readonly (ItemDef | undefined)[]): ModTotal
   }
   return out;
 }
+
+
+// ── 「物品能力的物品向钩子」（2026-12-23）────────────────────────────────
+
+/**
+ * 问「这件物品现在能不能用」：先问物品那条能力的 `canUse`，再退回 `ItemDef.useProblem`。
+ * 面板置灰（`panel.ts`）与规则拒绝（`useItemAction`）共用这一份。
+ * 返回字符串 = 不能用的理由；`null` = 能用。
+ */
+export function itemUseProblemOf(
+  s: GameState,
+  u: Unit,
+  inst: ItemInstance,
+  def: ItemDef,
+  api: ItemUseCtxApi,
+): string | null {
+  const a = def.ability ? lookupAbility(def.ability) : undefined;
+  const why = a?.hooks?.canUse?.({ state: s, unit: u, item: def, inst, api });
+  if (why) return why;
+  return def.useProblem?.(s, u, inst) ?? null;
+}
+
+/**
+ * 物品被「使用」：先问物品那条能力的 `onUse`，再退回 `ItemDef.onUse`。
+ * 返回 `null` = 这一下不该用（调用方不扣次数）；返回字符串 = 战报；返回 undefined 也当"没用上"。
+ * 两个都没写 = 视为成功（保持旧行为：点了就算用了）。
+ */
+export function itemUseEffectOf(
+  s: GameState,
+  u: Unit,
+  inst: ItemInstance,
+  def: ItemDef,
+  api: ItemUseCtxApi,
+): string | null | undefined {
+  const a = def.ability ? lookupAbility(def.ability) : undefined;
+  const h = a?.hooks?.onUse;
+  if (h) return h({ state: s, unit: u, item: def, inst, api });
+  if (def.onUse) return def.onUse(s, u, inst);
+  return undefined;
+}
+
+/** `itemUseProblemOf` / `itemUseEffectOf` 要的 api 形状（= `ItemUseCtx.api`，即 `AbilityApi`） */
+export type ItemUseCtxApi = NonNullable<NonNullable<NonNullable<AbilityHooks['canUse']>>> extends never ? never : ItemUseCtx['api'];

@@ -14,6 +14,7 @@
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { POTION_CLEANSE_ABILITY, POTION_CLEANSE_DEPTH } from './data.ts';
+import { usePotion, potionUseProblem } from './effect.ts';
 
 export const POTION_CLEANSE_ABILITY_DEF: AbilityDef = {
   id: POTION_CLEANSE_ABILITY,
@@ -21,4 +22,9 @@ export const POTION_CLEANSE_ABILITY_DEF: AbilityDef = {
   summary: '万能药瓶使用时的「清除负面状态」：信息深度 10000。',
   group: 'support',
   infoDepth: POTION_CLEANSE_DEPTH,
+  hooks: {
+    /* 2026-12-23「物品能力化」：药瓶的使用效果搬到能力上（`ItemDef.onUse` 函数不再写） */
+    onUse: (c) => usePotion(c.state, c.unit, c.inst),
+    canUse: (c) => potionUseProblem(c.state, c.unit),
+  },
 };

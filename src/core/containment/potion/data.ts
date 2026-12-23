@@ -48,4 +48,6 @@ export const OMNIPOTENT_POTION_DEF: ItemDef = {
   noActionCost: true,
   /* 不写 consume（不消耗）、不写 onDropOnDeath（死了就掉地上——掉出来还能捡） */
   traits: { 'containment:anomaly': POTION_ANOMALY_ID },
+  /* 2026-12-23「物品能力化」：物品的机制挂在它自己的能力上（onUse / canUse） */
+  ability: POTION_CLEANSE_ABILITY,
 };

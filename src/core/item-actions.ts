@@ -19,13 +19,17 @@ import type { BoardId, GameState, ItemDef, ItemInstance, PlayerId, Unit } from '
 import {
   addItem,
   canPickUp,
+  fireItemEquip,
   isItemActive,
   itemDefIn,
   itemDefOfUnitType,
   itemUidOf,
   itemsOf,
   removeItem,
+  itemUseProblemOf,
+  itemUseEffectOf,
 } from './items.ts';
+import { itemAbilityApi } from './item-ability-bridge.ts';
 import { distBetweenUnits, tileAtOn, inBoundsOn, coversTile } from './query.ts';
 import { boardIdOf } from './board.ts';
 
@@ -325,7 +329,7 @@ export function releaseItemAction(s: GameState, unit: Unit, uid: string): string
     break;
   }
   if (!spot) return '旁边没有空位';
-  removeItem(unit, inst.uid);
+  removeItem(unit, inst.uid, s);
   const def2 = s.unitTypes[type]!;
   const fresh: Unit = {
     id: nextUnitId(s),
@@ -381,22 +385,26 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
   if (!def) return `不认识的物品「${inst.id}」`;
   if (def.activate !== 'active') return `「${def.name}」是被动生效的，不用点`;
   if (inst.left !== undefined && inst.left <= 0) return `「${def.name}」已经用完了`;
-  /* 物品自己说"现在用不了"（丹药满血/满灵力…）：`ItemDef.useProblem`（可选钩子） */
-  const problem = def.useProblem?.(s, unit, inst);
+  /* 物品自己说"现在用不了"（丹药满血/满灵力…）：
+   * 先问物品那条能力的 `canUse`（2026-12-23「物品能力化」），再退回 `ItemDef.useProblem`。 */
+  const api = itemAbilityApi();
+  const problem = itemUseProblemOf(s, unit, inst, def, api as never);
   if (problem) return problem;
-  /* 物品自带的「用一下」钩子：返回 null = 这一下不该用（满血/满灵力…），不扣次数；返回字符串 = 战报 */
-  let log: string | null = null;
-  if (def.onUse) {
-    log = def.onUse(s, unit, inst);
-    if (log === null) return `「${def.name}」现在用不上`;
-  }
+  /* 物品的「用一下」：先问物品那条能力的 `onUse`，再退回 `ItemDef.onUse`。
+   * 返回 null = 这一下不该用（不扣次数、不生效）；返回字符串 = 战报；undefined = 两个都没写 = 视为成功。 */
+  const log = api ? itemUseEffectOf(s, unit, inst, def, api) : (def.onUse ? def.onUse(s, unit, inst) : undefined);
+  if (log === null) return `「${def.name}」现在用不上`;
   /* 记账：生效 + 扣一次 */
+  const wasActive = isItemActive(def, inst);
   inst.on = true;
   if (inst.left !== undefined) inst.left -= 1;
   if (def.consume && (inst.left === undefined || inst.left <= 0)) {
     /* 消耗品：`left` 不写 = 这一件只能用一次（丹药每颗一个实例，`left` 是 undefined）；有 `left` 就看它归零没有 */
-    removeItem(unit, inst.uid);
+    removeItem(unit, inst.uid, s);
   }
+  /* 2026-12-23「物品能力化」：这件物品**第一次**变成生效中（从没生效过 → 现在生效了）→ 问物品那条能力的 `onEquip`。
+   * 注意顺序：先 `on = true`（`isItemActive` 已经是真）再触发，让 `onEquip` 里看到的是「已生效」态。 */
+  if (!wasActive && isItemActive(def, inst)) fireItemEquip(s, unit, def, inst, 'equip');
   /* active 的那一下占一次非移动动作（和 USE_DEVICE 同口径）；
    * `noActionCost: true` 的物品（万能药瓶，2026-12-22）不占 */
   if (def.noActionCost !== true) unit.acted = true;
@@ -425,7 +433,7 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   if (!inst) return '背包里没有这件物品';
   const def = itemDefIn(s, inst.id);
   if (!def) return `不认识的物品「${inst.id}」`;
-  removeItem(unit, inst.uid);
+  removeItem(unit, inst.uid, s);
   if (dropModeOf(def) === 'destroy') return null;
   /* 普通对局里「扔下/放下」也要真的落在地上，别人（和本人）能捡起来——
      所以这里**不**看 raidLootOn（那个只管「阵亡掉落」和「画不画地上标记」）。 */

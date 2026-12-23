@@ -58,4 +58,6 @@ export const SWEET_AIR_CANDY_DEF: ItemDef = {
   visible: 'always',
   consume: true,
   traits: { 'containment:anomaly': CANDY_ANOMALY_ID },
+  /* 2026-12-23「物品能力化」：物品的机制挂在它自己的能力上（onUse / canUse） */
+  ability: CANDY_FIELD_ABILITY,
 };

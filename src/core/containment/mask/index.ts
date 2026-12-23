@@ -6,7 +6,7 @@
  *   · 状态 `possession-mask-rot`「腐烂」（深度 7、不衰减、每回合 10% 最大生命、无视护甲）
  *   · 单兵 AI `possession-mask`（追视野内血量最少的敌人）
  *   · 独立席位 `@possession-mask`；吸引光环（`onTurnStart` 显式串）、戴上面具（心智扭曲换阵营）、
- *     死亡掉回地上（`onUnitKilled`）、进背包自动戴上（`item-added-hook`）
+ *     死亡掉回地上（`onUnitKilled`）、进背包自动戴上（能力的 `onEquip`，2026-12-23 起）
  *
  * 对外导出 `settleMaskOnTurnStart` / `settleMaskAura` / `putOnMask` 等给测试与 `containment/index.ts` 用。
  */
@@ -24,7 +24,6 @@ export { MASK_MASK_AI } from './ai.ts';
 export { MASK_ROT_STATUS_DEF, rotDamageOf, applyRot, hasRot, clearRot, rotDamageAmount, playRotImmediate } from './rot.ts';
 export { settleMaskOnTurnStart, settleMaskAura, maskDropsOn, takeMaskDrop } from './aura.ts';
 export { putOnMask, ensureMaskSeat, isMaskSeat, ensureRotForWearers } from './seat.ts';
-export { onMaskItemAdded } from './auto.ts';
 
 /**
  * 面具的「死亡掉回地上」钩子：戴面具者死了 → 面具掉在死者格子（`state.drops` 加一条

@@ -54,6 +54,7 @@ export const POSSESSION_MASK_ITEM: ItemDef = {
   slot: 'anomaly',
   activate: 'passive',
   visible: 'always',
-  grantsAbility: [POSSESSION_MASK_ABILITY],
+  /* 物品的机制挂在它自己的能力上（2026-12-23「物品能力化」：grantsAbility 已删） */
+  ability: POSSESSION_MASK_ABILITY,
   traits: { 'containment:anomaly': POSSESSION_MASK },
 };

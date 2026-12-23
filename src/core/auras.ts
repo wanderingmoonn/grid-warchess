@@ -8,6 +8,7 @@ import type {
 } from './ability-hooks.ts';
 import { distBetweenUnits } from './query.ts';
 import { aurasOf, hooksFor } from './ability-registry.ts';
+import { itemActiveAbilityIdsOf } from './items.ts';
 import { activeExpansions } from './expansions.ts';
 import { memoByState, memoTable } from './memo.ts';
 
@@ -38,14 +39,17 @@ export function aurasOfUnit(s: GameState, u: Unit): AuraSpec[] {
 
 function aurasOfUnitNow(s: GameState, u: Unit): AuraSpec[] {
   const def = defOf(s, u);
-  const out = aurasOf(def, u.extraAbilities);
+  /* 2026-12-23「物品能力化」：物品**生效中**时它的能力也算进来（`ItemDef.ability`），
+   * 否则物品授予的光环能力永远不生效（以前这里只读 `extraAbilities`，是漏的）。 */
+  const extraIds = [...(u.extraAbilities ?? []), ...itemActiveAbilityIdsOf(s, u)];
+  const out = aurasOf(def, extraIds);
   /*
    * 动态光环：半径/数值按"此刻场上有谁"现算（杀伐阵随相邻修士变半径）。
    *
    * 只在这里合并，所以攻击力面板、AI 威胁圈、实际伤害拿到的都是同一份——
    * 各写一遍必然会出现"面板写着 +10%、打出来是 +0"那种偏差。
    */
-  for (const h of hooksFor(def, u.extraAbilities)) {
+  for (const h of hooksFor(def, extraIds)) {
     if (!h.auraDynamic) continue;
     const extra = h.auraDynamic({ state: s, self: u });
     if (!extra) continue;

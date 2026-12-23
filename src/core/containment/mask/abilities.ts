@@ -1,16 +1,21 @@
 /**
  * 占据面具 · 能力定义（2026-12-23，R4 / C 步 E）。
  *
- * 物品 `possession-mask` 的 `grantsAbility` 指向 `possession-mask-wearer`：
- *   · 物品进背包 → 自动戴上（`items.addItem` 末尾 → `item-added-hook` → `onMaskItemAdded`）；
- *   · 戴上 = 改属「占据面具」独立席位、挂上标记 `custom['possession-mask:taken']`、
- *     贴 1 层腐烂、设单兵 AI（`custom.unitAiProfile`）。
- * 被戴面具的单位身上有这个能力（`grantedAbilitiesOf` 读物品授予），钩子按它/标记生效。
+ * 物品 `possession-mask` 写 `ability: 'possession-mask-wearer'`（2026-12-23「物品能力化」：
+ * 删掉 `grantsAbility` 隐式列表 + 退役 `item-added-hook` 按 id 那套）。
+ *   · 物品生效中 → 这条能力算进单位能力表；
+ *   · 物品**第一次生效**那一刻 → 能力的 `onEquip` 把「戴上」做掉：`putOnMask`
+ *     （改属「占据面具」独立席位、挂上标记 `custom['possession-mask:taken']`、贴 1 层腐烂、
+ *     设单兵 AI `custom.unitAiProfile`）；
+ *   · 被戴面具的单位身上有这个能力，钩子按它/标记生效。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, Unit } from '../../types.ts';
-import { POSSESSION_MASK_ABILITY, MASK_TAKEN_KEY } from './data.ts';
+import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
+import { POSSESSION_MASK_ABILITY, MASK_TAKEN_KEY, POSSESSION_MASK } from './data.ts';
+import { putOnMask } from './seat.ts';
+import type { MaskApi } from './aura.ts';
 
 /** 「戴面具」能力的定义（物品授予；单位身上有它就说明被占据了） */
 export const POSSESSION_MASK_ABILITY_DEF: AbilityDef = {
@@ -18,6 +23,35 @@ export const POSSESSION_MASK_ABILITY_DEF: AbilityDef = {
   name: '占据',
   group: 'support',
   summary: '戴上面具：改属「占据面具」阵营，只听面具的意志（视野翻倍、追视野内血量最少的敌人），每回合被「腐烂」侵蚀。',
+  hooks: {
+    /* 2026-12-23「物品能力化」：物品进背包（第一次生效）→ 自动戴上；退役了 `item-added-hook`。
+     * 收容包不能 import rules → 从 `forcedWalkDeps().api` 取 abilityApi（同 `onMaskItemAdded` 旧写法）。 */
+    onEquip: (c) => {
+      if (c.unit.custom?.[MASK_TAKEN_KEY] !== undefined) return;
+      const deps = forcedWalkDeps();
+      if (!deps) return;
+      const api = deps.api as unknown as MaskApi;
+      putOnMask(c.state, c.unit, api);
+      /* 戴上了 → 把背包里这件面具拿走（它已变成「被占据」，不靠背包那件物品） */
+      if (c.unit.custom?.[MASK_TAKEN_KEY] !== undefined) {
+        const items = c.unit.items;
+        if (Array.isArray(items)) {
+          const i = items.findIndex((it) => it.id === POSSESSION_MASK);
+          if (i >= 0) {
+            const rest = items.filter((_, k) => k !== i);
+            if (rest.length > 0) c.unit.items = rest;
+            else delete c.unit.items;
+          }
+        }
+      }
+    },
+    /* 物品不再生效（放下/拿走）→ 清掉「戴上」的标记（2026-12-23） */
+    onUnequip: (c) => {
+      const cur = { ...(c.unit.custom ?? {}) };
+      delete cur[MASK_TAKEN_KEY];
+      c.unit.custom = cur;
+    },
+  },
 };
 
 /** 单位身上是否有「被面具占据」的标记（`custom['possession-mask:taken']` 有值 = 原 owner） */

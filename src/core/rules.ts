@@ -118,6 +118,7 @@ import { injectDisplaceGate, injectDisplacedNotifier } from './containment/commo
 import { injectKillGate } from './containment/common/kill-hook.ts';
 import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindApplied } from './containment/common/mind-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
+import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
@@ -143,7 +144,7 @@ import {
   patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
-import { itemTableFor, itemModsOf, itemDefIn, grantedAbilitiesOf } from './items.ts';
+import { itemTableFor, itemModsOf, itemDefIn, itemActiveAbilityIdsOf } from './items.ts';
 import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
 import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
@@ -389,9 +390,10 @@ export function unitAbilityIdsOf(s: GameState, u: Unit): string[] {
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
   const now = ownTurnOf(s, u.owner);
   const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
-  /* 2026-12-22 R4 / C 步：背包里「生效中」的物品带来的能力（`ItemDef.grantsAbility`）——
-   * 以前这个函数漏了它，写 grantsAbility 等于白写（A 步补齐）。 */
-  const items = grantedAbilitiesOf(s, u);
+  /* 2026-12-23「物品能力化」：背包里**生效中**的物品（`ItemDef.ability`）→ 它的那条能力
+   * 算进单位的能力表；放下 / 拿走 / 用完 → 不再生效 → 自动不在表里。
+   * （以前是 `grantsAbility` 隐式列表，2026-12-23 删掉换成这条。） */
+  const items = itemActiveAbilityIdsOf(s, u);
   if (temps.length === 0 && items.length === 0) return u.extraAbilities;
   return [...(u.extraAbilities ?? []), ...temps, ...items];
 }
@@ -2858,6 +2860,7 @@ export function isMindTwisted(s: GameState, unit: Unit): boolean {
   return true;
 }
 // 逐格走（恐惧光环 / 勾魂使）：拿引擎的寻路、站位判定、动态层刷新
+injectItemAbilityApi(abilityApi);
 injectForcedWalkDeps({
   movePath: (s, u, x, y) => movePathOf(s, u, x, y),
   canStand: (s, u, x, y) => canStandAt(s, x, y, u.type, { moving: u }),

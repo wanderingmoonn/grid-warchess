@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -1391,6 +1391,50 @@ export interface AbilityHooks {
   auraDynamic?: (c: { state: GameState; self: Unit }) => AuraSpec | AuraSpec[] | null;
   /** 这个能力涉及范围时的默认半径（供效果型光环等使用） */
   radius?: number;
+
+  /* ── 物品向钩子（2026-12-23「物品能力化」）────────────────────────────────
+   *
+   * 物品的**机制**挂在「物品自己的那条能力」上（不再写死在 `ItemDef.onUse` /
+   * `grantsAbility` 上）。物品是挂在某条能力上 / 或者自带能力的，核心不替它们猜：
+   *   · `onEquip`   —— 物品**第一次生效**那一刻（进背包 / 主动物品被点生效）
+   *   · `onUnequip` —— 物品**不再生效**那一刻（拿走、丢弃、卸下、用完被消耗）
+   *   · `onUse`     —— 玩家点「使用」时（替代 `ItemDef.onUse` 函数）
+   *   · `canUse`    —— 现在能不能用（返回理由 = 用不上，面板置灰与规则拒绝共用）
+   *
+   * 物品能力怎么挂到物品上 / 怎么被核心问到 —— 见 `ItemDef.ability` 字段，
+   * 以及 `items.ts` 的 `itemAbilityDefOf`。 */
+
+  /** 物品第一次生效那一刻（进背包 / 主动物品被点 `on = true`）：见 `ItemEquipCtx` */
+  onEquip?: (c: ItemEquipCtx) => void;
+  /** 物品不再生效那一刻（拿走 / 丢弃 / 卸下 / 用完被消耗）：见 `ItemEquipCtx` */
+  onUnequip?: (c: ItemEquipCtx) => void;
+  /** 物品被「使用」时（替代 `ItemDef.onUse`）：见 `ItemUseCtx`。返回战报；`null` = 这一下不该用 */
+  onUse?: (c: ItemUseCtx) => string | null | undefined;
+  /** 这件物品现在能不能用（返回理由 = 不能；null/undefined = 能用）：见 `ItemUseCtx` */
+  canUse?: (c: ItemUseCtx) => string | null | undefined;
+}
+
+/** 「物品第一次生效 / 不再生效」的上下文（`AbilityHooks.onEquip` / `onUnequip` 用） */
+export interface ItemEquipCtx {
+  state: GameState;
+  /** 物品的主人（背包里那位） */
+  unit: Unit;
+  /** 物品定义 */
+  item: ItemDef;
+  /** 这一件实例（uid / left / on） */
+  inst: ItemInstance;
+}
+
+/** 「物品被使用 / 能不能用」的上下文（`AbilityHooks.onUse` / `canUse` 用） */
+export interface ItemUseCtx {
+  state: GameState;
+  /** 使用的人 */
+  unit: Unit;
+  /** 物品定义 */
+  item: ItemDef;
+  /** 这一件实例 */
+  inst: ItemInstance;
+  api: AbilityApi;
 }
 
 /**

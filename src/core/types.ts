@@ -604,7 +604,8 @@ export interface NearSpec {
  * 口径（用户 2026-12-20 拍板）：
  *   · `activate`：`'passive'` = 进背包就生效；`'active'` = 要点一下才生效；
  *   · `visible`：`'always'` = 一直可见；`'never'` = 永不可见；`'whenActive'` = 激活时可见；
- *   · 效果不写函数：要带能力就写 `grantsAbility`，要改规则写钩子（后续步骤接）；
+ *   · 效果不写函数：物品的机制挂在**能力**上（`ItemDef.ability` 指过去的能力的 `hooks`），
+ *     物品定义只留数据（`grantsAbility` 已于 2026-12-23 删除）；
  *   · 双形态（现在只有法器用）：`unitForm`——放出来是单位（`'unit'`）还是掉地上（`'drop'`）。
  */
 export interface ItemDef {
@@ -629,8 +630,23 @@ export interface ItemDef {
    * 在背包里变成 `ItemDef`；放出来 = 在修士旁边生成那个单位。
    */
   unitForm?: { type: string; onRelease: 'unit' | 'drop' };
-  /** 带上就有的能力 id（效果走能力，不写函数） */
-  grantsAbility?: string[];
+  /**
+   * **这件物品是「哪条能力」的载体**（2026-12-23「物品能力化」）。
+   *
+   * 物品的机制挂在**这条能力**上（`AbilityDef.hooks` 的 `onUse` / `canUse` /
+   * `onEquip` / `onUnequip`），物品定义本身不写函数。
+   *
+   * 两种写法：
+   *   · 普通物品（药瓶 / 糖 / 法棍 / 面具）：物品**自己**就是这条能力的「载体」——
+   *     写 `ability: '能力 id'`；**物品生效中时**核心会把这条能力算进单位的
+   *     能力表（`abilitiesOf` 并入，见 `items.ts` 的 `itemAbilityDefOf`）；
+   *   · 特殊物品（比如「法棍」按用户原话的模型）：也可以把物品的**触发能力**写在
+   *     `ability` 上，由它在 `onEquip` 里把「真正生效的能力」赋予单位
+   *     （`unit.extraAbilities`）+ `onUnequip` 去掉。
+   *
+   * 不写 `ability` = 这件物品没挂能力（数值型 / 纯数据物品）。
+   */
+  ability?: string;
   /** 用一次后消失（`left` 用完 = 移出背包） */
   consume?: boolean;
   /**

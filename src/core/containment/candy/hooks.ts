@@ -42,8 +42,8 @@ function hasFieldAbilityIn(u: Unit): boolean {
 /**
  * 读一个单位的全部能力 id（不走 rules.abilitiesOf：收容包不能 import rules）。
  * 合并：兵种 `abilities` + `u.extraAbilities` + 未到期的 `u.tempAbilities`。
- * 物品授予的能力（`ItemDef.grantsAbility`）这里「生物力场」不是物品授予的，
- * 是用 `onUse` 写进 `extraAbilities` 的——所以这里不需要查物品。
+ * 「生物力场」是**吃糖（能力的 onUse）时写进 `extraAbilities`** 的，不是物品自身的
+ * `ItemDef.ability` 给的（2026-12-23「物品能力化」：`grantsAbility` 已删）——所以这里不需要查物品。
  */
 function abilitiesOfUnit(s: GameState, u: Unit): string[] {
   const out: string[] = [...(s.unitTypes[u.type]?.abilities ?? [])];

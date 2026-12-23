@@ -12,7 +12,7 @@
  *   · **腐烂**：深度 7、不衰减（回合数不掉层）、每回合损失 10% 最大生命、无视护甲；
  *     **戴上当回合立刻结算一次**；
  *   · 戴面具者死亡 → 面具掉回地上（死者格子），能再次触发（不防连锁）；
- *   · **进背包就自动戴上面具**（`addItem` → `onItemAdded` 钩子）。
+ *   · **进背包就自动戴上面具**（`addItem` → 能力 `possession-mask-wearer` 的 `onEquip` 钩子；2026-12-23 起）。
  *
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/mask.test.ts`
  */

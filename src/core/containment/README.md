@@ -5,6 +5,11 @@
 >
 > **大原则**：一个收容物一个文件夹（`statue/`）；包内**共用**的放 `common/`；
 > `index.ts` 是装配车间（不含业务逻辑）；根部的 `containment-packs.ts` 只是薄壳。
+>
+> **总原则（2026-12-23 用户定）**：**所有机制都用「能力」来实现**——不要写死在兵种或物品上。
+> 原因：信息深度裁决挂在**能力**上（深度写在 `AbilityDef.infoDepth` / 状态上用
+> `traits['containment:infoDepth']`），机制如果不挂在能力上，就没有「能力」可拿来比深度，
+> 两条规则撞上时就没有裁决的抓手。
 
 ## 1. 目录与职责
 
@@ -12,83 +17,206 @@
 |---|---|---|
 | `../containment-packs.ts` | **根入口薄壳**：re-export `CONTAINMENT` 和旧常量 | 只有两行 export，**不加逻辑**。`expansions.ts` / 测试只认它 |
 | `index.ts` | **装配车间**：把各收容物的 `*_MODULE` 拼成 `CONTAINMENT`（`Expansion` 对象）；`CONTAINMENT_MODULES` 是收容物模块的唯一清单，`assembleContainment()` 负责拼装 | 加一只收容物 = 在 `CONTAINMENT_MODULES` 里加一项 |
-| `proving-terrain.ts` / `proving-rule.ts` | **验收用测试内容**：`silt-probe` 验收地形、`probe-rule` 验收子条目 | 只验证「扩展包能带地形/子条目」链路，**不是真内容**（R1/R2 验收物）；R4 F 步清理 |
+| `proving-terrain.ts` / `proving-rule.ts` / `proving-item.ts` | **验收用测试内容**：`silt-probe` / `probe-rule` / `probe-item` | 只验证「扩展包能带地形/子条目/物品」的链路，**不是真内容**（R4 F 步清理） |
 | `constants.ts` | 包 id、占位状态、跨收容物共用的 custom 键（`containment:uncontrolled`） | 纯常量 + `registerStatus` |
 | `common/` | **包内共用**（不属于某一个收容物） | 见下 |
-| `common/abilities/` | 包内**共用能力**（目前只有「超感知」） | 多数收容物能力不共用，只有少数（超感知）放这。新收容物独有（凝视、粉末雨）不放这 |
-| `common/uncontrolled.ts` | 单位级「不受控制」标记（`markUnitUncontrolled`） | 粉末雨 P5 用；以后别的收容物也可能用 |
-| `common/marks.ts` | 留痕通用小工具：`tileKey`、`nearestStandable` | 纯函数 |
+| `common/info-depth.ts` | **信息深度的全部口径与比较**（`depthGate` / `killGate` / `statusRemoveGate` / `damageReduceGate` / `makeDamageReduceGate`） | 深度比较只住这一处，别在别处再写一份 |
+| `common/merge-hooks.ts` | 多个模块同名钩子的合并（值钩子串联、无值钩子逐个调） | 新钩子名要登记进对应名单，见 §2 |
+| `common/abilities/` | 包内**共用能力**（目前只有「超感知」） | 多数收容物能力不共用，只有少数放这 |
+| `common/*-hook.ts` | **零依赖注入口**（`displace-hook` / `kill-hook` / `mind-hook` / `forced-walk-hook` / `item-added-hook`…） | 收容包不能 import `rules.ts`，核心能力从这里注入 |
 | `statue/` | 第一只收容物「雕像」：**一物一文件夹** | 见下 |
-| `statue/data.ts` | 兵种数据 `STATUE_DEF` + id 常量（`STATUE` / `STATUE_GAZE` / `STATUE_DUST_ABILITY`） | 数值唯一来源 |
-| `statue/gaze.ts` | 「凝视」判定 `statueIsWatched` | 规则层和 AI 共用 |
-| `statue/abilities.ts` | 雕像专属能力定义（凝视 / 粉末雨） | 「超感知」在 `common/abilities/` |
-| `statue/dust.ts` | 粉末雨：留痕定义 + 回合结算 `settleStatueDust` + 铺粉 `scatterStatueDust` | 最大一块，单独文件 |
-| `statue/ai.ts` | 雕像单兵 AI `STATUE_AI` + `statueTargets` + `reachableSpots` | |
-| `statue/index.ts` | 雕像总出口：汇总 `STATUE_MODULE`（units/abilities/unitAi/marks/hooks）+ `STATUE_HOOKS` | 第二只收容物照这个形状建 |
+| `statue/data.ts` | 兵种数据 `STATUE_DEF` + id 常量 | 数值唯一来源 |
+| `statue/abilities.ts` | 雕像专属**能力定义**（凝视 / 粉末雨 / 状态抗性 / 掠过） | **机制写这里**，不写死在 `data.ts` |
+| `statue/gaze.ts` / `dust.ts` / `ai.ts` | 规则实现 / 留痕结算 / 单兵 AI | 规则层和 AI 共用 |
+| `statue/index.ts` | 总出口：汇总 `STATUE_MODULE`（units/abilities/unitAi/marks/hooks） | 下一只照这个形状建 |
 
 ## 2. 依赖方向（红线）
 
 ```
 constants.ts
    ↑
-common/abilities/super-sense.ts ← common/uncontrolled.ts ← common/marks.ts
+common/abilities/* ← common/*-hook.ts（零依赖注入口）
    ↑
-statue/data.ts
+data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
    ↑
-statue/gaze.ts   statue/dust.ts   statue/abilities.ts   statue/ai.ts
-   ↑                ↑                    ↑                 ↑
-   └───────────────┴────────────────────┴─────────────────┘
-                         statue/index.ts
-                              ↑
-                       containment/index.ts
-                              ↑
-                     ../containment-packs.ts（薄壳）
+规则实现（hooks.ts / aura.ts / effect.ts …）   ai.ts
+   ↑                                              ↑
+   └──────────────── index.ts（模块出口）──────────┘
+                         ↑
+                   containment/index.ts（装配车间）
+                         ↑
+                   ../containment-packs.ts（薄壳）
 ```
 
 - **箭头只能向上指，底层永远不 import 上层**（和修真 README 同一条）。
-- **包内文件不许 import `rules.ts` / `unit-ai.ts`**（会成环）——需要的东西走
-  `hooks` 的 `api`（`hurtPhysical` / `spawn` / `pushLog` / `canStandAt`）或
-  `Expansion.unitAi` 表注册（`statue/ai.ts` 被 `statue/index.ts` 放进 `unitAi`，
-  不是在别处 `registerUnitAiProfile`）。
-- `statue/ai.ts` 可以 import `statue/data.ts`（要 `STATUE`），**不** import
-  `statue/dust.ts`（AI 不认识粉末，粉末是回收钩子管的事）。
-- 读规则层的纯查询（`boardIdOf`、`sameTeam`、`distBetweenUnits`、
-  `terrainBlocksSight`、`addMark`/`marksOf`/`removeMark`）可以 import——
-  它们不会反向依赖本文件夹。
+- **包内文件不许 import `rules.ts` / `unit-ai.ts`**（会成环）——核心能力走 `common/*-hook.ts` 的零依赖注入口：
+  `rules.ts` 加载时 `inject*`，收容包 `ask*` / 用 `forcedWalkDeps().api`。照 `displace-hook.ts` / `kill-hook.ts` 的样子。
+- 读规则层的纯查询（`boardIdOf`、`sameTeam`、`distBetweenUnits`、`terrainBlocksSight`、`addMark`/`marksOf`）可以 import——它们不会反向依赖本文件夹。
+- 单兵 AI 走 `Expansion.unitAi` 表（模块的 `unitAi` 里注册），**不要**在别处 `registerUnitAiProfile`。
+- ⚠️ `UnitTypeDef.aiProfile` 字符串必须对到某个注册 id——**对不上会静默变"不动"**（踩过：收割者）。测试里对一下。
 
 ## 3. 不在这里的东西（容易找错）
 
 | 你以为在这 | 实际在哪 | 为什么 |
 |---|---|---|
-| 「超感知」能力 | `common/abilities/super-sense.ts` | 包内共用（别的收容物也可能用） |
+| 「信息深度」的比较 | `common/info-depth.ts` | 只是约定，核心不认识这个数 |
+| 裁决的**时机**（「状态施加前」等钩子） | `src/core/ability-hooks.ts`（类型）+ `src/core/rules.ts`（调用） | 核心提供时机，比较住在收容包 |
 | 单位级 `uncontrolled` 的**判定** | 核心 `rules.ts` 的 `isUnitUncontrolled` | 规则层要读它（命令拦截、自动执行） |
-| 收容目标（关卡 goal） | 核心 `level.ts`（还没做） | 关卡系统，不归扩展包 |
+| 收容目标（关卡 goal） | 核心 `level.ts` | 关卡系统，不归扩展包 |
 | `manualNotes` 的渲染 | `scripts/build-manual.ts` | 构建脚本 |
-| 远征/肉鸽的"关掉这个包" | `src/core/roguelike/packs.ts` + `src/roguelike/packs.ts` | 两道控制台护栏 |
+| 能力挂载的**基础实现** | `src/core/abilities.ts`（`AbilityDef.mount`）、`src/core/terrain-ability.ts`（地形调用器） | 核心能力层，不是收容包 |
 
-## 4. 加一只新收容物（步骤）
+---
 
-1. 新建 `containment/<名字>/`（照 `statue/` 的形状：`data.ts` / `abilities.ts` / `ai.ts` / `index.ts`，需要留痕再加 `dust.ts` 之类的文件）；
-2. 它独有的能力放它自己的 `abilities.ts`；**共用**的都放 `common/abilities/`（先想清楚，多数不共用）；
-3. `containment/index.ts` 里 `import { X_MODULE } from './<名字>/index.ts'`，把 `X_MODULE` 加进 `CONTAINMENT_MODULES` 清单（`units / abilities / unitAi / marks / terrainDefs / items` 由 `assembleContainment` 统一拼；`hooks` 由 `mergeHooks` 拼，钩子内部按 `unit.type` 判断，互不干扰）；
-4. `manualNotes` 里补一句它的规则；
-5. 测试加到 `scripts/tests/packs/containment.test.ts`（新加 `runXxx()` 段）。
+## 4. 加一只收容物（**固定流程**，2026-12-23 起）
 
-### 4.1 没有兵种的收容物（2026-12-21 R4 / A 步）
+> 新收容物 = 走完这张表；**表上每一项都要在提交说明里写「做了 / 不适用 + 为什么」**。
 
-一只收容物**可以没有兵种**（`ContainmentModule` 每个零件都可省略）：
+### 第 0 步：先选形式（四种，可叠加）
 
-| 收容物是什么 | 模块里写什么 | `CONTAINMENT` 怎么收 |
+| 形式 | 模块里写什么 | 谁执行机制 |
 |---|---|---|
-| **地形** | 只写 `terrainDefs`（`TerrainDef.id` 全局唯一，`owner: 'containment'`） | `CONTAINMENT_MODULES` → `terrainDefs` |
-| **物品** | 只写 `items`（`ItemDef.owner: 'containment'`） | `CONTAINMENT_MODULES` → `items` |
-| **能力** | 写 `abilities` + `hooks`（挂给谁由能力/收容物自己决定，挂上去用 `Unit.extraAbilities`） | `CONTAINMENT_MODULES` → `abilities`，钩子进 `mergeHooks` 并显式串接到 `CONTAINMENT.hooks`（`onTurnStart` 等已有显式串联，新钩子照做） |
-| **世界规则** | **不走模块**——写成 `CONTAINMENT.subRules` 里的一条子条目（见 `proving-rule.ts` 的形状） | `subRules` |
+| 单位型 | `units` + `abilities` + `unitAi` + `marks` | 单位身上的**能力**（`AbilityDef.hooks`）或 `hooks` |
+| 地形型 | `terrainDefs`（`owner:'containment'`）+ `abilities` + `hooks` | 地形能力 `mount:'terrain'` + `terrainHooks`；跨格钩子走 `hooks` |
+| 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品 `grantsAbility` 授予的**能力**；主动使用走 `onUse` |
+| 能力型 / 世界规则型 | `abilities` + `hooks` / `subRules` 子条目 | 还没做过（R4 D/E 行）——做之前先看 §5 |
 
-- **收容物单位的独立席位**：兵种自己在 `UnitTypeDef.seat` 里声明（`seat: {}` = `@<兵种 id>` 开席；`seat: { key, name }` 指定同席/席位名）。`onUnitSpawned` 只读这个字段，**不再有**手写的兵种名单。
-- 规则书里新收容物的说明写在 `containment/index.ts` 的 `manualNotes`（`## 标题` + 行尾 `<!-- unlock: 关卡id -->`）；词条锁写 `manual-unlocks.ts`。
+### 第 1 步：建文件夹（一物一文件夹）
 
-## 5. 拆完后的验收（2026-12-17）
+```
+containment/<名字>/
+  data.ts       数值唯一来源：*_DEF、id 常量、anomaly 归并键（traits['containment:anomaly']）
+  abilities.ts  它独有的能力：*_ABILITY_DEF（机制写这里，并填 infoDepth）
+  规则实现         hooks.ts / aura.ts / effect.ts / rot.ts …（纯函数，不 import rules）
+  ai.ts          （单位型）单兵 AI profile
+  index.ts       导出 X_MODULE + 供装配车间用的 settle* 函数
+```
+- **能力 ID 常量放 `data.ts`**（`abilities.ts` 引用）；**共用的能力放 `common/abilities/`**（先想清楚，多数不共用）。
+- 多形态（同一只收容物有兵种 + 地形 / 物品）都用同一个 `traits['containment:anomaly']` 归并键。
+
+### 第 2 步：机制必须挂到「能力」上（**本轮用户新定的硬要求**）
+
+> 原因：信息深度裁决按**能力**查深度。机制写死在兵种/物品上 = 没有能力可查 = 没法和别人比深度。
+
+| 机制落点 | ❌ 不要写死 | ✅ 写成 |
+|---|---|---|
+| 状态免疫、锁血、改伤害 | 兵种字段 / `ExpansionHooks` 里按 `type` 判 | 能力的 `diffStatusEffect` / `diffKill` / `absorbDamage`… 钩子 |
+| 移动限制、穿地形、两栖 | 兵种字段（`passThrough` 等） | 能力的 hooks（`passThrough` / `terrainPhase` / `leapTerrain` / `amphibious` / `moveCost`） |
+| 每回合效果、死亡效果 | `CONTAINMENT.hooks.onTurnStart` 里按 `type` 判 | 能力的 `hooks.onTurnStart` / `onUnitKilled`（或 `terrainHooks`） |
+| 物品效果 | 物品 `onUse` 里直接改状态 | `ItemDef.grantsAbility` 授予的**能力**（见 §5 物品挂能力） |
+| 地形效果 | `hooks.onUnitStep` 里按地形 id 判 | 地形能力 `mount:'terrain'` + `terrainHooks` |
+
+- **每个能力都要写 `infoDepth`**（哪怕 0；0 = 最弱，会被所有正深度压过）。状态自身深度写
+  `StatusDef.traits['containment:infoDepth']`。**没写深度 = 0**——新能力不写深度，它的抵抗会显成 0。
+- `infoDepth` 的数值**必须在文档里能对上**（见 `docs/AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md` §1 的表）。
+
+### 第 3 步：规则里过「三个问题」
+
+1. **它会强改世界的哪一样？**
+   - 状态 / 位移 / 死亡 / 地形 / 心智 / 伤害 → **必须**走下面速查表里的裁决入口，别直接改。
+   - 属性 / 格子状态 / 变身（同化等）→ 目前**没有**走深度；在 `manualNotes` 写一句「这条不走信息深度，因为 X」，
+     并在 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md` 记一笔。
+2. **它的深度是多少？**（`AbilityDef.infoDepth`）——写进深度表。
+3. **别人能不能挡它？**（若改的是状态/位移/死亡/地形/心智之一，目标身上要有一条对应的抵抗能力；没有就是「没人能挡」，要明说）
+
+### 第 4 步：五个裁决入口速查（走哪个用哪个，别新造第二个答案）
+
+| 你要干的事 | 调哪个 | 抵抗方挂什么钩子 |
+|---|---|---|
+| 给目标贴状态 | `putStatusFromExtension(s, t, key, turns, source, 你的能力 id)` | `diffStatusEffect` |
+| 强移 / 强拉目标 | `forcedWalk(...)`（逐格）或 `askDisplaceGate` | `diffDisplace` |
+| 即死目标 | `askKillVeto({ ...killerAbility })` | `diffKill` |
+| 改地形 | `api.changeTerrain(s, board, x, y, to, 你的能力 id)` | 地形能力 `terrainChange`（异常场） |
+| 心智类（吓跑 / 拉走 / 换阵营） | `forcedWalk(..., mind:true)` / `convertUnit(..., {mind:true, sourceAbility})` / `askMindGate` | `diffMind` |
+| 清状态 | `purgeDebuffsWith(u, n, { state, removerAbility })` | 状态自身深度 / `diffStatusRemoval` |
+| 让伤害变小 | 写 `absorbDamage` / `onBeforeLoseHp` 时**同时**写 `...Depth`（**按 victim 报**，不是包级常数） | `diffDamageReduce` |
+
+> ⚠️ **三条纪律**（踩过才写）：
+> - `mergeHooks` 只合函数字段；**带「深度」的伴随字段（`absorbDamageDepth` / `onBeforeLoseHpDepth`）要在
+>   `merge-hooks.ts` 的伴随表里登记、取 max**，否则第二个模块的会被丢掉。
+> - `onBeforeLoseHpDepth` / `absorbDamageDepth` 必须**按 victim 判断**（`if (c.victim.type !== X) return 0`），
+>   不能「场上有能力就报数」（待办 D1 记的是反面例子：生物力场那条现在就是直接 `return 37`）。
+> - `VOID_HOOKS`（`merge-hooks.ts`）里没有的钩子名会被当值钩子、只留第一个——新钩子要登记。
+
+### 第 5 步：接入装配车间（`containment/index.ts`）
+
+- `CONTAINMENT_MODULES` 加一项；
+- 若模块有包级 `onTurnStart` / `onTurnEnd` / `onUnitKilled` / `onUnitDamaged` → 在对应**显式串接**里加一行。
+  **顺序 = 谁先动手，是有意义的**（和「深度大者胜」是两套逻辑，见 §C1）；
+- `manualNotes` 补 `## 名字` + 条目（解锁标记照现有写：`<!-- unlock: level:xxx -->` / `<!-- unlock: -->` = 永远锁）；
+- 新词条进 `manual-unlocks.ts` 的 `CONTAINMENT_TERM_GATES`（**涂黑表**，不给条件 = 永远显示）。
+
+### 第 6 步：测试（`scripts/tests/packs/<名字>.test.ts`）
+
+- 只盯规则、不钉数值/文案：标题要能读成一句规则（`AGENTS.md` 二·二）；
+- 四类必有：① 它生效；② 被更深的挡下；③ 更浅的挡不住；④ 关包 / 没能力时行为不变；
+- 涉及「强改世界」→ 再补一条「深度相等时走引擎默认」；
+- 加了外部进场落点 → 在 `placement-hooks.ts` / `placement.ts` 登记并补用例。
+
+### 第 7 步：闸门与收尾
+
+- `npx tsc --noEmit` 绿；只改 `src/core` → `npm run test:rules`；动 UI → `npm run test:ui`；
+- `npm run manual` 重生成（**必须和代码同一次提交**，ci 有 diff 闸）；
+- 改完 commit → 推 `Containment` 分支；**发布等作者明说**；
+- **新冲突点**（拿不准的）→ 写进 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`。
+
+### 第 8 步：收尾检查单（提交说明里逐条打钩）
+
+- [ ] 机制挂在**能力**上（不写死在兵种/物品字段上）
+- [ ] 能力的 `infoDepth` 写了；深度进了表
+- [ ] 强改世界的地方走了对应裁决入口（或 `manualNotes` 写了「不走，因为 X」）
+- [ ] 抵抗方（若该有）挂上了钩子、标了口径
+- [ ] `onTurnStart` 等的显式串接顺序想过了
+- [ ] `manualNotes` + 涂黑表 + `npm run manual`
+- [ ] 测试四类齐全、`tsc` 绿
+- [ ] 没有 import `rules.ts`（红线）
+- [ ] `traits['containment:anomaly']` 归并键写了（多形态写同一个）
+- [ ] `aiProfile` 字符串对到注册 id（单位型）
+
+---
+
+## 5. 「能力」能挂在谁身上（现状清点：单位 / 地形 / 物品）
+
+| 挂载对象 | 现在支持吗 | 怎么挂 | 说明 |
+|---|---|---|---|
+| **单位** | ✅ | `UnitTypeDef.abilities` / `Unit.extraAbilities` / `tempAbilities` / 物品授予 | `AbilityDef.hooks`（单位向）；`hooksFor(def, extra)` 会读 |
+| **地形** | ✅（`mount:'terrain'` / `'both'`） | `TerrainDef.abilities`；`terrainHooks`（`onEnter`/`onRoundStart`/`onUnitKilled`/`terrainChange`） | `terrain-ability.ts` 调用器；**只**认 `terrainHooks` 那 4 个钩子 |
+| **物品** | ⚠️ **半支持** | `ItemDef.grantsAbility`（被动：进背包就生效、生效中物品授予能力） | 三个坑：① **生效中**才授予（`activate:'passive'` 才行；`active` 要点过）；② `onUse` 是函数（不是能力钩子）；③ 物品本身**没有** `terrainHooks` 那样的「物品钩子」 |
+
+### 物品类机制想「都做成能力」——现状与建议
+
+> 用户 2026-12-23：「物品类的机制我也想搞成能力，虽然现在能力貌似只能挂单位和地形上。」
+
+**现状能做什么（不用改核心）**：
+- **被动型物品**（法棍、占据面具）→ 已经是 `grantsAbility: [能力 id]` + `activate:'passive'`，**完全走能力**（`abilitiesOf` 已并入物品授予）。
+- **一次性消耗品**（甜味空气糖）：`onUse` 里给单位挂能力（`u.extraAbilities.push(能力 id)`）——**能力是结果，onUse 只是管道**。可以这样用。
+- **主动使用型**（万能药瓶）：能力只当**数据载体**（`infoDepth:10000`），真正的清理动作在 `onUse`。`onUse` 是函数不是钩子——这是现状。
+
+**做不到的（要扩核心才能改）**：
+1. 物品的**被动触发**（每回合 / 被攻击 / 死亡）现在只能写 `ExpansionHooks`（按 `type` 判）或 `onUse`——物品没有「能力式的事件钩子」；
+2. 「物品用一次 → 触发某能力」没有统一入口（`onUse` 返回字符串/`null` 的约定是物品层自有的）。
+
+**建议做法（本轮不改，先记着）**：
+- 物品**被动机制**：统一用 `ItemDef.grantsAbility`（天然是能力，深度可比）；**禁止**在 `ExpansionHooks` 里按 `item.id` 写死；
+- 物品**主动使用**：`onUse` 只做两件事——检查（`useProblem`）+ 调用挂在能力上的效果函数（`ability.effect`）；
+  或者以后给 `AbilityDef` 加一个 `onUse` 钩子（**要另开一轮，先列为待办**）。
+
+### 地形类机制怎么挂（现有样板）
+
+- 地形能力写 `mount: 'terrain'` + `terrainHooks`（`onEnter` / `onRoundStart` / `onUnitKilled` / `terrainChange`），挂到 `TerrainDef.abilities`；地形调用器在 `rules.ts` 的 4 个位置调它。
+- **跨格 / 逐格**效果（螺旋路的 `onUnitStep`、`unitHeightAdjust`、`hideTerrain`）不走 `terrainHooks`——地形调用器只认那 4 个钩子，这类目前写在地形模块的 `hooks` 里（`SPIRAL_ROAD_HOOKS`）。**这是现存的「地形型收容物半截没挂能力」**。
+
+---
+
+## 6. 拆完后的验收（2026-12-17）
 
 - `npx tsc --noEmit` 过；`npm run test:rules` 1410；`npm run test:ui` 479；`lint:boards` 12/12；
   收容包测试 30 项**一条不改**全绿；`npm run manual` 后 `public/` 无 diff。
+
+## 7. 2026-12-23 整理时的现状盘点（只记事实，改动在待办里）
+
+- 信息深度裁决时机：**8 个**（状态施加、强制位移、死亡、改地形、心智扭曲、状态移除、攻击不能减小伤害、即将掉血前）——
+  详 `docs/AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md` §1；
+- 冲突待办（未处理）：`docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`（A1~A4 / B1~B5 / C1~C5 / D1~D3）；
+- 兵种定义上**已经没有**写死的机制字段（`passThrough` / `amphibious` / `leapTerrain` 等都挪到能力上了）；
+- 地形型两部（螺旋路 / 献祭池）的能力挂了 `terrainHooks`，但跨格钩子仍在模块级 `hooks`（见 §5）。

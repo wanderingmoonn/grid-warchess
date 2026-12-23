@@ -13,6 +13,7 @@
 import type { AbilityDef } from '../../abilities.ts';
 import { CANDY_FIELD_ABILITY, CANDY_FIELD_DEPTH, CANDY_UPKEEP_GOLD, CANDY_DAMAGE_CUT } from './data.ts';
 import { AIR_CANDY_SKY_STEP_SKILL } from './sky-step.ts';
+import { useAirCandy, airCandyUseProblem } from './effect.ts';
 
 export const CANDY_FIELD_ABILITY_DEF: AbilityDef = {
   id: CANDY_FIELD_ABILITY,
@@ -23,4 +24,9 @@ export const CANDY_FIELD_ABILITY_DEF: AbilityDef = {
   group: 'support',
   infoDepth: CANDY_FIELD_DEPTH,
   skills: [AIR_CANDY_SKY_STEP_SKILL],
+  hooks: {
+    /* 2026-12-23「物品能力化」：吃糖的效果搬到能力上（`ItemDef.onUse` 函数不再写） */
+    onUse: (c) => useAirCandy(c.state, c.unit, c.inst),
+    canUse: (c) => airCandyUseProblem(c.state, c.unit),
+  },
 };

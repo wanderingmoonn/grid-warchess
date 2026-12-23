@@ -865,6 +865,10 @@ export interface ExpansionHooks {
   /**
    * **物品进了一个单位的背包**（2026-12-23，占据面具用：进背包就自动戴上面具）。
    *
+   * ⚠️ 2026-12-23「物品能力化」后**已退役**：占据面具改由能力 `possession-mask-wearer` 的
+   * `onEquip` 钩子做（`items.addItem` 里 `fireItemEquip` → 能力钩子）。这个字段保留着、
+   * 不再有注册者/调用者——新代码请用 `AbilityHooks.onEquip`。
+   *
    * 通知点在 `items.addItem` 末尾：任何把物品塞进 `u.items` 的路（拾取、上帝模式给物品、
    * 开箱、`addItem`）都会走到。实现走零依赖注入口 `containment/common/item-added-hook.ts`
    * （`items.ts` 不能反向 import 扩展——会成环），收容包在 `containment/index.ts` 底部登记。

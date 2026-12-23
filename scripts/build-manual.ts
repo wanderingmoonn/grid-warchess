@@ -3440,7 +3440,9 @@ function itemsTableOnly(items: readonly ItemDef[]): string {
   const rest = items.filter((d) => !EQUIP.has(d.slot));
   const row = (d: ItemDef): string => {
     const mods = itemModsText(d);
-    const note = [d.useProblem ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
+    /* 2026-12-23「物品能力化」：「需条件」不只看 `ItemDef.useProblem`，还要看物品能力的 `canUse` */
+    const needsCond = !!d.useProblem || !!abilityById(d.ability ?? '')?.hooks?.canUse;
+    const note = [needsCond ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
       .filter(Boolean).join(' · ');
     return `<tr data-item="${esc(d.id)}">
       <td class="name">${esc(d.name)}</td>

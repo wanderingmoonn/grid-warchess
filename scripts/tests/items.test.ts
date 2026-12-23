@@ -26,12 +26,15 @@ import {
   removeItem,
   bagOf,
   activeItemsOf,
-  grantedAbilitiesOf,
+  itemActiveAbilityIdsOf,
   SLOT_ANOMALY,
   DEFAULT_GEAR_SLOTS,
 } from '../../src/core/items.ts';
 import { CONTAINMENT_MODULES, assembleContainment } from '../../src/core/containment/index.ts';
 import { unfieldedContainmentOf } from '../../src/core/containment/spiral-road/index.ts';
+import { BAGUETTE } from '../../src/core/containment/baguette/index.ts';
+import { OMNIPOTENT_POTION } from '../../src/core/containment/potion/index.ts';
+import { useItemAction, dropItemAction } from '../../src/core/item-actions.ts';
 
 /** 一个假扩展：声明两件物品（被动 / 手动）和一个按单位算上限的槽 */
 function withFakeExpansion(fn: (id: string) => void): void {
@@ -287,41 +290,42 @@ export function run(): void {
     }
   });
 
-  test('物品授予的能力真的生效：背包里生效中的物品写 grantsAbility，单位就拥有这条能力（拿掉就没了）', () => {
+  test('物品挂的能力（`ItemDef.ability`）：生效中物品的那条能力算进单位能力表；拿掉 / 没生效 → 不在表里', () => {
     const id = 'item-probe-grant';
-    let hookCalls = 0;
+    const ctx = fresh({ expansionIds: [id] });
+    /* 能力注册表在模块加载时就定了（`abilityById` 只认 `EXPANSIONS` 里当时的能力）→ 用真实能力
+     * 「潜行」（stealth）当被挂的那条（不新造能力 id，测试才查得到）。 */
     EXPANSIONS.push({
-      id, name: '物品授予能力探针', summary: '测试用',
-      hooks: { modifyArmor: ({ armor }) => armor },
-      abilities: [{ id: 'grant-probe-ability', name: '授予能力探针', summary: '', group: 'defense' }],
+      id, name: '物品挂能力探针', summary: '测试用',
+      hooks: {},
       items: [
         {
           id: 'grant-item', name: '带能力的物品', summary: '', owner: id, slot: SLOT_ANOMALY,
-          activate: 'passive', visible: 'always', grantsAbility: ['grant-probe-ability'],
+          activate: 'passive', visible: 'always', ability: 'stealth',
         },
         {
           id: 'grant-active-item', name: '点了才给能力的物品', summary: '', owner: id, slot: SLOT_ANOMALY,
-          activate: 'active', visible: 'always', grantsAbility: ['grant-probe-ability'],
+          activate: 'active', visible: 'always', ability: 'stealth',
         },
       ],
     });
     try {
       const s = fresh({ expansionIds: [id] });
       const u = place2(s, 'A', 'militia', 5, 5);
-      assert.equal(abilityApi.hasAbility(s, u, 'grant-probe-ability'), false, '背包里没有 → 没有能力');
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '背包里没有 → 没有能力');
       const inst = addItem(s, u, 'grant-item');
-      assert.equal(abilityApi.hasAbility(s, u, 'grant-probe-ability'), true, '装上（生效中）→ 拥有这条能力');
-      assert.ok(grantedAbilitiesOf(s, u).includes('grant-probe-ability'), '「生效中的物品给了哪些能力」列得出来');
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), true, '装上（生效中）→ 拥有这条能力');
+      assert.ok(itemActiveAbilityIdsOf(s, u).includes('stealth'), '「生效中的物品挂了哪些能力」列得出来');
       /* 主动物品：没点之前不算生效 */
-      removeItem(u, inst.uid);
+      removeItem(u, inst.uid, s);
       const act = addItem(s, u, 'grant-active-item');
-      assert.equal(abilityApi.hasAbility(s, u, 'grant-probe-ability'), false, '主动物品没激活 → 没能力');
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '主动物品没激活 → 没能力');
       act.on = true;
-      assert.equal(abilityApi.hasAbility(s, u, 'grant-probe-ability'), true, '激活后 → 有');
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), true, '激活后 → 有');
       /* 拿掉物品 → 能力跟着没了 */
-      removeItem(u, act.uid);
-      assert.equal(abilityApi.hasAbility(s, u, 'grant-probe-ability'), false, '拿掉物品 → 能力消失');
-      void hookCalls;
+      removeItem(u, act.uid, s);
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '拿掉物品 → 能力消失');
+      void ctx;
     } finally {
       const at = EXPANSIONS.findIndex((e) => e.id === id);
       if (at >= 0) EXPANSIONS.splice(at, 1);
@@ -337,7 +341,7 @@ export function run(): void {
       id, name: '物品授予能力钩子探针', summary: '测试用', hooks: {},
       items: [{
         id: 'grant-hidden-item', name: '带隐匿能力的物品', summary: '', owner: id, slot: SLOT_ANOMALY,
-        activate: 'passive', visible: 'always', grantsAbility: ['stealth'],
+        activate: 'passive', visible: 'always', ability: 'stealth',
       }],
     });
     try {
@@ -357,4 +361,36 @@ export function run(): void {
       if (at >= 0) EXPANSIONS.splice(at, 1);
     }
   });
+
+  /* ── 2026-12-23「物品能力化」：物品能力的 4 个钩子（onEquip / onUnequip / onUse / canUse）── */
+
+  test('物品能力的 onEquip 只在**第一次生效**触发一次（法棍）；onUnequip 在放下 / 拿走时触发、再去掉', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s.cities = []; s.units = []; s.drops = [];
+    const u = place2(s, 'A', 'militia', 5, 5);
+    assert.equal(u.custom?.['baguette:equipped'], undefined, '没装备时没有记号');
+    const inst = addItem(s, u, BAGUETTE);
+    assert.equal(u.custom?.['baguette:equipped'], inst.uid, 'onEquip 在物品第一次生效时触发（记账）');
+    /* 再放一件同种（另一件）也触发；但同一件不再触发（幂等） */
+    const inst2 = addItem(s, u, BAGUETTE);
+    assert.equal(u.custom?.['baguette:equipped'], inst2.uid, '另一件再次装备 → 再触发（记账换成它）');
+    dropItemAction(s, u, inst2.uid);
+    assert.equal(u.custom?.['baguette:equipped'], undefined, '放下（不再生效）→ onUnequip 触发、记号去掉');
+    assert.equal(typeof inst !== 'string' && itemsOf(u).some((it) => it.uid === inst.uid), true, '另一件还在背包里');
+  });
+
+  test('物品能力的 onUse / canUse：药瓶走的是能力的 onUse（清负面+回满）与 canUse（满血无状态拒绝）', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s.cities = []; s.units = []; s.drops = [];
+    const u = place2(s, 'A', 'militia', 5, 5);
+    const inst = addItem(s, u, OMNIPOTENT_POTION);
+    /* 满血且无负面 → canUse 拒绝 */
+    assert.ok(typeof useItemAction(s, u, inst.uid) === 'string', '满血无负面 → canUse 说用不上');
+    /* 有负面 → onUse 清掉 + 回满 */
+    u.hp = 1; u.status = { slow: 2 };
+    assert.equal(useItemAction(s, u, inst.uid), null, '有负面时能用');
+    assert.equal(u.hp >= 5, true, '生命回满');
+    assert.equal(u.status?.slow ?? 0, 0, '负面状态清掉');
+  });
 }
+

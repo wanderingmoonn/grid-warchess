@@ -48,9 +48,7 @@ import {
   MASK_MODULE_HOOKS,
   MASK_ROT_STATUS_DEF,
   settleMaskOnTurnStart,
-  onMaskItemAdded,
 } from './mask/index.ts';
-import { injectItemAddedHandler } from './common/item-added-hook.ts';
 import { settleEelFearOnTurnStart } from './eel/auras.ts';
 
 export * from './constants.ts';
@@ -400,8 +398,5 @@ setUnfieldedCandidateSource((_s) => {
   return out;
 });
 
-/* 2026-12-23：占据面具「进背包就自动戴上」——`items.addItem` 末尾（`notifyItemAdded`）→ 收容包。
- * 零依赖注入口 `common/item-added-hook.ts`；物品层不 import 收容包、收容包不 import rules。 */
-injectItemAddedHandler((c) => {
-  onMaskItemAdded(c);
-});
+/* 2026-12-23「物品能力化」：占据面具「进背包就自动戴上」已改由能力 `possession-mask-wearer`
+ * 的 `onEquip` 钩子做（见 `mask/abilities.ts`）——`item-added-hook` 那套按 id 判的入口退役。 */
