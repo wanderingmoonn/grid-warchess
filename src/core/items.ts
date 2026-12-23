@@ -30,6 +30,7 @@
 import type { GameState, ItemDef, ItemInstance, SlotDef, Unit } from './types.ts';
 import { godFreeItem } from './types.ts';
 import { enabledExpansionIds, EXPANSIONS } from './expansions.ts';
+import { notifyItemAdded } from './containment/common/item-added-hook.ts';
 
 /** 默认槽位：每个单位都有 3 格通用的「装备/携带」格（远征 3 格的来源） */
 export const DEFAULT_GEAR_SLOTS = 3;
@@ -337,9 +338,14 @@ export function addItem(
     ...(extra.on !== undefined ? { on: extra.on } : {}),
   };
   u.items = [...itemsOf(u), item];
+  const stored = u.items[u.items.length - 1]!;
+  /* 2026-12-23：物品进背包 → 通知收容包（`ExpansionHooks.onItemAdded` 风格；实际走零依赖
+   * 注入口 `containment/common/item-added-hook.ts`，因为 items.ts 不能反向 import 扩展——成环）。
+   * 占据面具「进背包就自动戴上」就在这里接。 */
+  notifyItemAdded({ state: s, unit: u, item: stored });
   /* 返回**背包里那一条**的引用（不是上面这个临时对象）：数组被整体替换/克隆之后，
    * 调用方拿旧对象去改（`inst.left -= 1`）就白改了——D 步的 `useItemAction` 踩过（2026-12-20 E 步）。 */
-  return u.items[u.items.length - 1]!;
+  return stored;
 }
 
 /** 从单位背包里拿掉一件。拿不到返回 false */

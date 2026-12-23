@@ -15,7 +15,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
-import type { Action, BoardId, City, GameState, ItemDef, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { ManualUnlocks } from './manual-lock.ts';
@@ -716,8 +716,21 @@ export interface ExpansionHooks {
    * 所以另开一条带深度伴随字段的钩子（`onBeforeLoseHpDepth`）。
    *
    * 只对**非损耗**伤害问（中毒、维护费、自损不触发）；返回减掉的点数。
+   *
+   * 2026-12-23（占据面具「腐烂」）：**内源损耗也会问**了（`attrition: true`）——
+   * 各扩展自己按 `sourceAbility` 的深度 / `attrition` 标志决定要不要拦（比如生物力场
+   * 37 > 腐烂 7 → 力场会去减腐烂的掉血，这是深度规则的预期结果）。
    */
-  onBeforeLoseHp?: (c: { state: GameState; victim: Unit; amount: number; source?: Unit }) => number;
+  onBeforeLoseHp?: (c: {
+    state: GameState;
+    victim: Unit;
+    amount: number;
+    source?: Unit;
+    /** 这一下是不是「内源损耗」（中毒/腐烂/维护费…） */
+    attrition?: boolean;
+    /** 这一下从哪来（如腐烂 = 'possession-mask-rot'，深度比较用） */
+    sourceAbility?: string;
+  }) => number;
   /**
    * `onBeforeLoseHp` 这条减伤自己的**信息深度**（2026-12-22 用户定：生物力场 = 37）。
    * 和 `absorbDamageDepth` 同一套：按 `victim` 报（同一个包里不同的被动可以不一样）。
@@ -849,6 +862,15 @@ export interface ExpansionHooks {
   onUnitEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /** 物品被从外部带进来（掉到地球某一格）：自己挑位置写 `state.drops` 等 */
   onItemEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /**
+   * **物品进了一个单位的背包**（2026-12-23，占据面具用：进背包就自动戴上面具）。
+   *
+   * 通知点在 `items.addItem` 末尾：任何把物品塞进 `u.items` 的路（拾取、上帝模式给物品、
+   * 开箱、`addItem`）都会走到。实现走零依赖注入口 `containment/common/item-added-hook.ts`
+   * （`items.ts` 不能反向 import 扩展——会成环），收容包在 `containment/index.ts` 底部登记。
+   * 注意：`item` 是刚塞进去的那一条（`u.items` 里的引用）。
+   */
+  onItemAdded?: (c: { state: GameState; unit: Unit; item: ItemInstance; api: AbilityApi }) => void;
   /** 地形被从外部放进这一局（某格被改成它）：自己挑格子改地形 */
   onTerrainEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /** 能力被从外部挂到某个单位身上（挑一个单位 `extraAbilities` 加 id） */

@@ -8053,8 +8053,7 @@ export const DARK_TURMOIL: Expansion = {
   manualDiagram: TURMOIL_DIAGRAM,
   blurb: '一位会老死的仙帝，和它为了续命掀起的浩劫。',
   summary:
-    '剧情向扩展：尸骸仙帝（远超九级修士，但**有寿元**）会定期出山清洗天地换取寿元，' +
-    '寿元将尽而周围无物可食时，它会吞下自己人。全部兵种只能由关卡生成，不进货架。',
+    '剧情向扩展：尸骸仙帝会定期出山清洗天地换取寿元。',
   // 它借的是修真那套"境界 / 寿元"的语义，单独开没有意义
   requires: ['cultivation'],
   units: [

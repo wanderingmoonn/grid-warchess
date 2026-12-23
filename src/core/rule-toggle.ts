@@ -205,7 +205,7 @@ export function planToggleRule(ids: readonly string[], ruleId: string, on: boole
           if (clash.length > 0) {
             return {
               ok: false,
-              reason: `「${expansionNameOf(pack.id)}」和「${clash.map((x) => expansionNameOf(x)).join('、')}」不能同开：两套规则会互相拆台`,
+              reason: `「${expansionNameOf(pack.id)}」和「${clash.map((x) => expansionNameOf(x)).join('、')}」冲突：两套规则会互相拆台`,
             };
           }
           openPackAll(p, pack);
@@ -238,7 +238,7 @@ export function planToggleRule(ids: readonly string[], ruleId: string, on: boole
           if (clash.length > 0) {
             return {
               ok: false,
-              reason: `「${expansionNameOf(sub.id)}」和「${clash.map((x) => expansionNameOf(x)).join('、')}」不能同开：两套规则会互相拆台`,
+              reason: `「${expansionNameOf(sub.id)}」和「${clash.map((x) => expansionNameOf(x)).join('、')}」冲突：两套规则会互相拆台`,
             };
           }
           /* 前置先开（子条目跟着它所属的包） */

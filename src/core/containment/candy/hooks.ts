@@ -163,8 +163,13 @@ export const CANDY_HOOKS: ExpansionHooks = {
   modifyAttacks: ({ state, unit, attacks }) => (isCandyFieldOn(state, unit) ? attacks * 2 : attacks),
   modifyArmor: ({ state, defender, armor }) => (isCandyFieldOn(state, defender) ? armor * 2 : armor),
   /* ── 减伤：即将掉血前减 10×n 点（n = 吃糖次数；不足则减到 0）── */
-  onBeforeLoseHp: ({ state, victim, amount }) => {
+  onBeforeLoseHp: ({ state, victim, amount, attrition, sourceAbility }) => {
     if (!isCandyFieldOn(state, victim)) return 0;
+    /* 2026-12-23：内源损耗（attrition：中毒/腐烂/自损）也走这里了。
+     * 生物力场（深度 37）对深度更浅的内源损耗**照减**——例如占据面具「腐烂」深度 7：
+     * 37 > 7 → 力场减伤生效（这是「腐烂也经过深度裁决」的预期结果，用户 2026-12-23 定）。
+     * 以后若有更深的内源损耗（>37）要压过力场，在这里按 sourceAbility 的深度比。 */
+    void attrition; void sourceAbility;
     return Math.min(candyDamageCutOf(victim), Math.max(0, amount));
   },
   onBeforeLoseHpDepth: ({ state, victim }) => {

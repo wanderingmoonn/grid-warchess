@@ -43,6 +43,14 @@ import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/in
 import { POTION_MODULE } from './potion/index.ts';
 import { BAGUETTE_MODULE } from './baguette/index.ts';
 import { CANDY_MODULE, settleCandyUpkeep } from './candy/index.ts';
+import {
+  MASK_MODULE,
+  MASK_MODULE_HOOKS,
+  MASK_ROT_STATUS_DEF,
+  settleMaskOnTurnStart,
+  onMaskItemAdded,
+} from './mask/index.ts';
+import { injectItemAddedHandler } from './common/item-added-hook.ts';
 import { settleEelFearOnTurnStart } from './eel/auras.ts';
 
 export * from './constants.ts';
@@ -114,6 +122,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   BAGUETTE_MODULE,
   /* 第 14 只「甜味空气糖」（2026-12-22 R4 / C 步）：物品型——生物力场（深度 37）、维护费 50 金、踏空技能 */
   CANDY_MODULE,
+  /* 第 15 只「占据面具」（2026-12-23 R4 / C 步 E）：物品型——吸引光环、戴上面具（独立席位）、腐烂（深度 7） */
+  MASK_MODULE,
 ];
 
 /**
@@ -150,7 +160,7 @@ export const CONTAINMENT: Expansion = {
     '收容物只能由关卡生成，不进选卡池。' +
     '它们各有自己的行为，玩家要收容、控制它们。',
   scale: 'large',
-  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF],
+  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF],
   /*
    * 各收容物的钩子合在一起（都是纯函数/或钩子：modifyMove / modifyAttacks /
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
@@ -164,7 +174,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -187,6 +197,9 @@ export const CONTAINMENT: Expansion = {
       EEL_MODULE.hooks.onTurnStart?.(c);
       // 甜味空气糖·生物力场维护费（2026-12-22）：每回合开始从所属金库扣 50 金币
       settleCandyUpkeep(c.state, c.player);
+      // 占据面具·吸引光环（2026-12-23）：每回合开始扫地上的面具，半径 2 内单位被拉近并戴上
+      // （戴上面具 = 心智扭曲：过心灵坚壁；换阵营同样过；戴上当回合立刻结算一次腐烂）
+      settleMaskOnTurnStart(c.state, c.player, c.api);
       settlePocketDecay(c.state, c.player);
       // 口袋次元每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       pocketPulseOf(c.state);
@@ -220,6 +233,8 @@ export const CONTAINMENT: Expansion = {
       LIZARD_MODULE.hooks.onUnitKilled?.(c);
       CHICKEN_MODULE.hooks.onUnitKilled?.(c);
       EEL_MODULE.hooks.onUnitKilled?.(c);
+      // 占据面具：戴面具者死亡 → 面具掉回地上（死者格子；不防连锁）
+      MASK_MODULE_HOOKS.onUnitKilled?.(c);
     },
     /*
      * ⚠️ onUnitDamaged：蜡像（同化）与不灭孽蜥（无限适应触发）共用 → 串起来。
@@ -312,6 +327,11 @@ export const CONTAINMENT: Expansion = {
     '**信息深度 101**：遇到比 101 更深的减伤，才压得住它。 <!-- unlock: -->',
     '## 甜味空气糖 <!-- unlock: -->',
     '**甜味空气糖**：吃下后获得「生物力场」（信息深度 37，可叠吃）：射程、视野、移动力、攻击次数、护甲各**翻倍**；受到的每次伤害**减少 10×n 点**（n = 吃糖次数：吃第二次起能力显示为「生物力场 n」，只影响减伤，扣血前裁决，负数归 0）；附带技能「**踏空**」（低空与地面之间切换，每回合一次）。每回合开始从所属金库扣 **50 金币**维护费，扣不起的这个回合能力失效。吃掉后它会在别的空地再出现一颗。 <!-- unlock: -->',
+    '## 占据面具 <!-- unlock: -->',
+    '**吸引光环**：占据面具掉落（或放下）在地上时，半径 2 格亮一圈。每回合开始时，这一圈内的单位会被拉向面具所在格；被拉过来的人只要站在面具上，就会**戴上面具**。戴面具与换阵营都算**心智扭曲**（会被心灵坚壁这类抵抗拦下——被拦下的人留在原地、下一回合继续被拉，脱不了身）。',
+    '**占据**：被戴上的人改属「占据面具」自己的阵营，不再听任何人指挥，改由面具的单兵 AI 接管：视野翻倍、追着自己视野内**血量最少**的敌人打。物品一旦被捡进背包，也会立刻自动戴上。',
+    '**腐烂**：戴面具的单位每回合开始时被「腐烂」侵蚀，损失等于最大生命 10% 的生命（无视护甲；这个状态不会自己衰减）。信息深度 7：比 7 更深的减伤（如生物力场 37）能把它挡住。',
+    '**死亡**：戴面具者死亡时，面具掉回死者所在的格子，可以再把路过的人拉来戴上。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
@@ -378,4 +398,10 @@ setUnfieldedCandidateSource((_s) => {
     if (!r.hidden) addForm('rule', r.id, r.name, (r as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
   }
   return out;
+});
+
+/* 2026-12-23：占据面具「进背包就自动戴上」——`items.addItem` 末尾（`notifyItemAdded`）→ 收容包。
+ * 零依赖注入口 `common/item-added-hook.ts`；物品层不 import 收容包、收容包不 import rules。 */
+injectItemAddedHandler((c) => {
+  onMaskItemAdded(c);
 });

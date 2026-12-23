@@ -1067,6 +1067,11 @@ function hurtUnit(
      * 以前这几条路各自 `u.hp -=`，代价是战报口径不一、死了不算任何人杀的。
      */
     attrition?: boolean;
+    /**
+     * 这一下从哪条能力来（信息深度比较用：`onBeforeLoseHp` 的减伤挂钩子按它判要不要拦）。
+     * 例：腐烂每回合掉血 = `'possession-mask-rot'`（深度 7）。不写 = 无来源（深度 0）。
+     */
+    sourceAbility?: string;
   } = {},
 ): { victim: Unit; amount: number; redirected: boolean } {
   const dmg = Math.max(0, Math.round(amount));
@@ -1118,23 +1123,27 @@ function hurtUnit(
    * 「即将掉血前」的减伤（2026-12-22 用户定：甜味空气糖「生物力场」的「受到伤害时减少 10 点」）：
    * 在护盾/吸收之后、真正扣血之前问一次。每条减伤都要先和攻方的「不许减小伤害」
    * 能力按信息深度比一次（法棍 101 压得过生物力场 37）。
-   * 只对非损耗伤害问（中毒、维护费不触发）。
+   * 2026-12-23（占据面具「腐烂」）：**内源损耗也问**（原来 `if (!opts.attrition)` 直接跳过）。
+   * 上下文多带 `attrition` 与 `sourceAbility`：哪些减伤拦内源损耗、哪些不拦由扩展自己按
+   * 「这一下是从哪来的（深度）」判（生物力场 37 > 腐烂 7 → 力场去减；法棍 101 只拦对攻方
+   * 的减伤，不拦腐烂）。
    */
-  if (!opts.attrition) {
-    for (const e of activeExpansions(s)) {
-      if (!e.hooks.onBeforeLoseHp) continue;
-      const cutDepth = typeof e.hooks.onBeforeLoseHpDepth === 'function'
-        ? e.hooks.onBeforeLoseHpDepth({ state: s, victim })
-        : 0;
-      if (opts.source && strikeDistance(s, opts.source, victim) <= 1
-          && damageReduceGateInner(s, opts.source, victim, 'damage', cutDepth, toHp, toHp)) {
-        continue;
-      }
-      const cut = e.hooks.onBeforeLoseHp({ state: s, victim, amount: toHp, source: opts.source });
-      if (cut > 0) {
-        toHp = Math.max(0, toHp - cut);
-        if (toHp <= 0) break;
-      }
+  for (const e of activeExpansions(s)) {
+    if (!e.hooks.onBeforeLoseHp) continue;
+    const cutDepth = typeof e.hooks.onBeforeLoseHpDepth === 'function'
+      ? e.hooks.onBeforeLoseHpDepth({ state: s, victim })
+      : 0;
+    if (opts.source && strikeDistance(s, opts.source, victim) <= 1
+        && damageReduceGateInner(s, opts.source, victim, 'damage', cutDepth, toHp, toHp)) {
+      continue;
+    }
+    const cut = e.hooks.onBeforeLoseHp({
+      state: s, victim, amount: toHp, source: opts.source,
+      attrition: opts.attrition === true, sourceAbility: opts.sourceAbility,
+    });
+    if (cut > 0) {
+      toHp = Math.max(0, toHp - cut);
+      if (toHp <= 0) break;
     }
   }
 
@@ -10804,6 +10813,8 @@ function tickStatuses(s: GameState, p: PlayerId): void {
       if (typeof v !== 'number' || v > 1) continue;
       const expDef = STATUS_REGISTRY[k];
       if (!expDef?.onExpire) continue;
+      // 不衰减状态（noDecay，2026-12-23 腐烂用）：永远不会自己到 0，skip 掉到期钩子
+      if (expDef.noDecay) continue;
       if (isImmuneToStatus(s, u, k)) continue;
       const verdict = expDef.onExpire(tickCtx(u, v));
       if (verdict === 'doom' && u.hp > 0) {
@@ -10816,6 +10827,8 @@ function tickStatuses(s: GameState, p: PlayerId): void {
     for (const k of Object.keys(u.status)) {
       const v = u.status[k];
       if (typeof v !== 'number') continue;
+      // 不衰减状态（noDecay，2026-12-23 腐烂用）：跳过递减，永远留在原值
+      if (STATUS_REGISTRY[k]?.noDecay) continue;
       if (v <= 1) {
         delete u.status[k];
         /*

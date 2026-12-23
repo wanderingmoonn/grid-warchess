@@ -215,6 +215,8 @@ export interface AbilityApi {
        * 同一个口子开给技能，免得它们各自 `hp -=` 绕开统一出口。
        */
       attrition?: boolean;
+      /** 这一下从哪条能力来（信息深度比较用，`onBeforeLoseHp` 减伤按它判要不要拦） */
+      sourceAbility?: string;
     },
   ): void;
   /**

@@ -763,7 +763,7 @@ export function openSetupPanel(
     let mapDraft: FixedMap | null = null;
     let mapNote = '';
     let mapBad = false;
-    /** 扩展区的提示（目前只有"这两个包不能同开"） */
+    /** 扩展区的提示（目前只有"这两个包冲突"） */
     let expNote = '';
 
     /*
@@ -4077,7 +4077,7 @@ export function openSetupPanel(
         if (clash.length > 0) {
           expNote = `「${expansionById(id)?.name ?? id}」和「${clash
             .map((x) => expansionById(x)?.name ?? x)
-            .join('、')}」不能同开：两套规则会互相拆台。要选它，先取消上面那个。`;
+            .join('、')}」冲突：两套规则会互相拆台。要选它，先取消上面那个。`;
           paint();
           return;
         }

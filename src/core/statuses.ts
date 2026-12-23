@@ -254,6 +254,15 @@ export interface StatusDef {
    */
   onExpire?: (c: StatusTickCtx) => 'doom' | null;
 
+  /**
+   * **不衰减**（2026-12-23，占据面具「腐烂」用）：引擎回合末的状态 −1 跳过它。
+   *
+   * 这一条专门给「戴上就一直挂着、靠别的手段才消」的状态用（腐烂挂上 1 层后
+   * 永远不会自己到 0）：`tickStatuses` 的递减循环、以及「1 → 0 到期前 `onExpire`」
+   * 都会跳过带这个标志的状态。层数怎么加、怎么删由状态/能力自己管。
+   */
+  noDecay?: boolean;
+
   /** 修正移动力 */
   modifyMove?: (s: GameState, u: Unit, val: number, move: number) => number;
 
