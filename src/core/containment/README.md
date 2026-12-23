@@ -1,12 +1,12 @@
 # 「收容」扩展包 —— 目录说明
 
-> 2026-12-17 从单文件 `containment-packs.ts`（651 行）拆成文件夹。
+> 从单文件 `containment-packs.ts`（651 行）拆成文件夹。
 > 参照 `cultivation/`（修真）、`fantasy/`（奇想）、`seasons/`、`space/` 的组织方式。
 >
 > **大原则**：一个收容物一个文件夹（`statue/`）；包内**共用**的放 `common/`；
 > `index.ts` 是装配车间（不含业务逻辑）；根部的 `containment-packs.ts` 只是薄壳。
 >
-> **总原则（2026-12-23 用户定）**：**所有机制都用「能力」来实现**——不要写死在兵种或物品上。
+> **总原则**：**所有机制都用「能力」来实现**——不要写死在兵种或物品上。
 > 原因：信息深度裁决挂在**能力**上（深度写在 `AbilityDef.infoDepth` / 状态上用
 > `traits['containment:infoDepth']`），机制如果不挂在能力上，就没有「能力」可拿来比深度，
 > 两条规则撞上时就没有裁决的抓手。
@@ -68,7 +68,7 @@ data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
 
 ---
 
-## 4. 加一只收容物（**固定流程**，2026-12-23 起）
+## 4. 加一只收容物（**固定流程**）
 
 > 新收容物 = 走完这张表；**表上每一项都要在提交说明里写「做了 / 不适用 + 为什么」**。
 
@@ -176,15 +176,15 @@ containment/<名字>/
 
 ---
 
-## 5. 「能力」能挂在谁身上（2026-12-23 物品能力化之后：单位 / 地形 / 物品 三处都通）
+## 5. 「能力」能挂在谁身上（物品能力化之后：单位 / 地形 / 物品 三处都通）
 
 | 挂载对象 | 支持 | 怎么挂 | 说明 |
 |---|---|---|---|
 | **单位** | ✅ | `UnitTypeDef.abilities` / `Unit.extraAbilities` / `tempAbilities` | `AbilityDef.hooks`（单位向）；`hooksFor(def, extra)` 会读 |
 | **地形** | ✅（`mount:'terrain'` / `'both'`） | `TerrainDef.abilities`；`terrainHooks`（`onEnter`/`onRoundStart`/`onUnitKilled`/`terrainChange`） | `terrain-ability.ts` 调用器；**只**认 `terrainHooks` 那 4 个钩子 |
-| **物品** | ✅（2026-12-23 起） | `ItemDef.ability`（指到一条能力）+ 能力的 4 个**物品向钩子** | 物品生效中时那条能力算进单位能力表（`itemActiveAbilityIdsOf`）；**不再有 `grantsAbility`** |
+| **物品** | ✅ | `ItemDef.ability`（指到一条能力）+ 能力的 4 个**物品向钩子** | 物品生效中时那条能力算进单位能力表（`itemActiveAbilityIdsOf`）；**不再有 `grantsAbility`** |
 
-### 物品挂能力怎么挂（2026-12-23 用户拍板，照这个写）
+### 物品挂能力怎么挂（照这个写）
 
 物品的机制**挂在它自己的能力上**，物品定义只留数据：
 
@@ -215,7 +215,7 @@ export const SOME_ITEM: ItemDef = {
   `modifyRange/Vision/Move/Attacks/Armor`（糖）。
 - **旧的 `ItemDef.onUse` / `ItemDef.useProblem` 函数还在**（`useItemAction` 在能力和函数都没写时按「用了」算）；
   新代码**别写**——都写能力的 `onUse`/`canUse`（收容包 4 件 + 修真 3 颗丹药已经迁完）。
-- **退役**：`ItemDef.grantsAbility`（2026-12-23 删）、`grantedAbilitiesOf`、`item-added-hook` 的注册者（`onMaskItemAdded` 已删）、
+- **退役**：`ItemDef.grantsAbility`（已删）、`grantedAbilitiesOf`、`item-added-hook` 的注册者（`onMaskItemAdded` 已删）、
   `ExpansionHooks.onItemAdded` 声明（留着但无调用者）。
 
 ### 地形类机制怎么挂（现有样板）
@@ -225,16 +225,17 @@ export const SOME_ITEM: ItemDef = {
 
 ---
 
-## 6. 拆完后的验收（2026-12-17）
+## 6. 拆完后的验收
 
 - `npx tsc --noEmit` 过；`npm run test:rules` 1410；`npm run test:ui` 479；`lint:boards` 12/12；
   收容包测试 30 项**一条不改**全绿；`npm run manual` 后 `public/` 无 diff。
 
-## 7. 2026-12-23 整理时的现状盘点（只记事实，改动在待办里）
+## 7. 现状盘点（只记事实，改动在待办里）
 
 - 信息深度裁决时机：**8 个**（状态施加、强制位移、死亡、改地形、心智扭曲、状态移除、攻击不能减小伤害、即将掉血前）——
   详 `docs/AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md` §1；
-- 冲突待办（未处理）：`docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`（A1~A4 / B1~B5 / C1~C5 / D1~D3）；
+- 冲突待办：`docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`（A/B/C/D 四类均已处理，剩少量待定项）；
 - 兵种定义上**已经没有**写死的机制字段（`passThrough` / `amphibious` / `leapTerrain` 等都挪到能力上了）；
 - 地形型两部（螺旋路 / 献祭池）的能力挂了 `terrainHooks`，但跨格钩子仍在模块级 `hooks`（见 §5）。
-- 物品能力化（2026-12-23）：`ItemDef.ability` + 能力钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`；收容包 4 件 + 修真 3 颗丹药已迁；详见 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`。
+- 物品能力化：`ItemDef.ability` + 能力钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`；收容包 4 件 + 修真 3 颗丹药已迁；详见 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`。
+- **第二批（讨论中，没写代码）**：烤面包机（物品）/ 绝对排斥动力装甲（物品）/ 现实稳定锚（建筑），方案与待拍板 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
