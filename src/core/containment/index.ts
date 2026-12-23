@@ -14,6 +14,7 @@ import type { UnitAiProfile } from '../expansions.ts';
 import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
+import { settleStatueGazeOnTurnStart, statueGazeTargetsOf } from './statue/gaze.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
@@ -183,6 +184,9 @@ export const CONTAINMENT: Expansion = {
      * 以后哪个钩子被多个收容物共用，也照这个方式串起来（别用 `...A.hooks, ...B.hooks`）。
      */
     onTurnStart: (c) => {
+      /* 雕像「被凝视」（心智扭曲，深度 30）：与恐惧/勾魂/面具竞争同一拍——更深的扭曲会
+       * 无效化它。放在最前（`mindPullAllowedFor` 会一次收齐所有来源，顺序不影响裁决）。 */
+      settleStatueGazeOnTurnStart(c.state, c.player);
       STATUE_MODULE.hooks.onTurnStart?.(c);
       WAX_MODULE.hooks.onTurnStart?.(c);
       ELDER_MODULE.hooks.onTurnStart?.(c);
@@ -290,7 +294,7 @@ export const CONTAINMENT: Expansion = {
    */
   manualNotes: [
     '## 雕像',
-    `**凝视**：雕像在被注视时无法行动。 <!-- unlock: level:containment-01-evac -->`,
+    `**被凝视**：雕像被敌方单位的视野罩住时，这回合不能移动、不能攻击、不能反击（心智扭曲，信息深度 30——别的信息深度更高的扭曲可以把它无效化，反过来操纵雕像）。 <!-- unlock: level:containment-01-evac -->`,
     `**亡语**：雕像在被打碎时，会化作粉末撒在周围半径 ${STATUE_DUST_RADIUS} 格。**站在**粉末格上的非雕像单位会因为无法看到雕像的全貌而被雕像攻击，在每个自己方回合开始时受 ${STATUE_DUST_DAMAGE} 点物理伤害。后被打碎的雕像产生的粉末会**覆盖**同一格上之前的粉末。 <!-- unlock: -->`,
     `**复活**：粉末留下 ${STATUE_DUST_TURNS} 个回合，到期时粉末重新聚合复活成一个满血雕像。 <!-- unlock: -->`,
     '**转化**：被粉末打死的单位会原地化作一只雕像（它加入 `@statue` 席、只听自己的单兵 AI，与别的席位互为敌人）；被粉末打碎的雕像则不会变出新雕像。 <!-- unlock: -->',
@@ -319,7 +323,7 @@ export const CONTAINMENT: Expansion = {
     '**离开**：路径（含落脚格）一旦离开螺旋路，这个单位的高度异常和计数就一起消失。飞行单位不受影响。 <!-- unlock: -->',
     '**异常场**：螺旋路不会被别的机制改掉——某条能力要改它，信息深度必须比 1000 更深。 <!-- unlock: -->',
     '## 献祭池 <!-- unlock: -->',
-    '**献祭**：任何地面单位踏上或路过献祭池立刻死亡；水上单位与空中单位不受影响。 <!-- unlock: -->',
+    '**献祭**：任何地面单位在自己的回合结束时站在献祭池上，会受到相当于最大生命 101% 的无视护甲伤害（水上单位与空中单位不受影响；能挡伤害的能力照样能挡住）。 <!-- unlock: -->',
     '**扩散**：一片连续献祭池若连续 3 回合没有杀死单位，就随机向外扩散 1 格；连续 9 回合没有杀死单位，就在随机一格献祭池上诞生「收割者」。 <!-- unlock: -->',
     '**收割者**：强力单位，它走过的地形都会变成献祭池。 <!-- unlock: -->',
     '**异常场**：献祭池不会被别的机制改掉——某条能力要改它，信息深度必须比 100 更深。 <!-- unlock: -->',
@@ -404,8 +408,9 @@ setUnfieldedCandidateSource((_s) => {
   return out;
 });
 
-/* 心智竞争裁决（2026-12-23）：同一单位被多股心智动作（恐惧、勾魂、面具吸引）抢时，
+/* 心智竞争裁决：同一单位被多股心智动作（恐惧、勾魂、面具吸引）抢时，
  * 按信息深度比大小——低深度的全部无效（`mind-pull.ts`）。这里登记收容包自己那两股。 */
+registerMindPullSource({ id: 'statue-gaze', targets: (s, player) => statueGazeTargetsOf(s, player) });
 registerMindPullSource({ id: 'eel-fear-aura', targets: (s, player) => fearAuraTargetsOf(s, player) });
 registerMindPullSource({ id: 'possession-mask-pull', targets: (s, player) => maskAuraTargetsOf(s, player) });
 

@@ -2846,6 +2846,26 @@ function damageReduceGateInner(
   return false; // 没有能力要求「不许减」→ 照常可减
 }
 
+/** 攻方「不许减小伤害」那条能力的深度（没有这样的能力 → 0）。 */
+function forbidReduceDepthOf(s: GameState, attacker: Unit): number {
+  const at = utype(s, attacker.type);
+  const all = [...(at.abilities ?? []), ...(abilitiesOf(s, attacker) ?? [])];
+  for (const id of new Set(all)) {
+    if (abilityById(id)?.hooks?.diffDamageReduce) return abilityInfoDepthOf(id);
+  }
+  return 0;
+}
+
+/** 守方 `modifyDamage` 那条减伤（孽蜥抗性）的信息深度（没有 → 0）。 */
+function defenderResistDepthOf(s: GameState, attacker: Unit, defender: BoardUnit): number {
+  for (const e of activeExpansions(s)) {
+    if (!e.hooks.damageReduceDepth) continue;
+    const d = e.hooks.damageReduceDepth({ state: s, attacker, defender: defender as Unit });
+    if (d > 0) return d;
+  }
+  return 0;
+}
+
 /** 这一刀还有没有「不许任何减伤」的攻方能力在生效（护甲 / 每条修正各问一次） */
 export function damageCanBeReduced(s: GameState, attacker: Unit, defender: BoardUnit, reduceDepth: number, kind: 'armor' | 'damage' | 'absorb' = 'damage'): boolean {
   return !damageReduceGateInner(s, attacker, defender, kind, reduceDepth, 0, 0);
@@ -5023,7 +5043,20 @@ export function computeDamage(
   const forbidReduce = damageReduceGateInner(s, attacker, defender, 'armor', 0, ctx.damage, ctx.damage);
   /* 只对「近战」（攻击距离 ≤ 1，含同格）生效：法棍原文「对相邻格子的攻击」 */
   const meleeHit = (hitDistance ?? (city ? distBetweenUnits(s, attacker, city) : strikeDistance(s, attacker, defender))) <= 1;
-  const forbidReduceNow = forbidReduce && meleeHit;
+  /*
+   * 按深度逐条裁决：攻方「不许减」这条也有深度（法棍 101）——
+   * 守方那条 `modifyDamage` 减伤（孽蜥「xx单位抗性」）有自己的深度；**抗性深度 ≥ 攻方深度时
+   * 抗性照常生效**（法棍压不过它）。只有抗性更浅时才被无效化（并通知守方：翻倍）。
+   */
+  const attackerForbidDepth = forbidReduceDepthOf(s, attacker);
+  const defenderResistDepth = !city ? defenderResistDepthOf(s, attacker, defender) : 0;
+  const forbidReduceNow = forbidReduce && meleeHit && !(defenderResistDepth > 0 && defenderResistDepth >= attackerForbidDepth);
+  /* 这条减伤被无效化了（守方抗性深度比攻方浅）→ 通知守方扩展（孽蜥：深度翻倍） */
+  if (forbidReduce && meleeHit && defenderResistDepth > 0 && !(defenderResistDepth >= attackerForbidDepth)) {
+    for (const e of activeExpansions(s)) {
+      e.hooks.damageReduceDenied?.({ state: s, attacker, defender: defender as Unit });
+    }
+  }
 
   // ── 伤害计算 ──
   const damageHooks = [

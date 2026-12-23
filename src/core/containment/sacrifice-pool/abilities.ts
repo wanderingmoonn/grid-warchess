@@ -20,13 +20,14 @@ import { sacrificePoolOnKilled, sacrificePoolRound } from './hooks.ts';
 export const SACRIFICE_POOL_ABILITY_DEF: AbilityDef = {
   id: SACRIFICE_POOL_ABILITY,
   name: '献祭',
-  summary: '地面单位在自己阵营的回合结束时若还站在献祭池上就会死亡（水上与空中不受影响）；一片连续献祭池连续 3 回合没杀死单位就会扩散 1 格，连续 9 回合没杀死单位会在池中诞生「收割者」。',
+  summary: '地面单位在自己阵营的回合结束时若还站在献祭池上，会受到最大生命 101% 的无视护甲伤害（水上与空中不受影响）；一片连续献祭池连续 3 回合没杀死单位就会扩散 1 格，连续 9 回合没杀死单位会在池中诞生「收割者」。',
   group: 'attack',
   mount: 'terrain',
   /*
    * 信息深度 1（2026-12-22 用户定）：比普通能力（默认 0）优先，但比收容物自己的
    * 能力（衰朽 90、雕像状态抗性 100、蜡像 200、瘦长锁血 1000）都浅。
-   * 它只在「死亡前裁决」（`diffKill`）里用：瘦长/蜡像的挡死能力比它深 → 献祭池吞不掉。
+   * 献祭池的「即死」改成了「最大生命 101% 无视护甲伤害」（`api.hurt`，
+   * `sourceAbility` = 这条能力）——不再是 diffKill 的即死路径。
    */
   infoDepth: 1,
   /* 地形调用器读的是 `terrainHooks`（`hooks` 是单位向的，不收地形钩子） */

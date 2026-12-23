@@ -247,6 +247,27 @@ export function run() {
     s.current = 'A';
     const r = applyAction(s, { type: 'END_TURN' });
     assert.equal(r.state.units.some((k) => k.id === w.id && k.hp > 0), true, '锁血生效 → 扛得住即死');
+
+  test('C4 献祭池即死改成 101% 最大生命无视护甲伤害：血量够也会被一击带走（101% > 100%）', () => {
+    /* 不是「即死」而是伤害：拿一只 maxHp 很大的普通兵（扛得来但要死）试一下——101% 直接死 */
+    const s = flat();
+    pool(s, 5, 5);
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const max = m.hp;
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.units.some((k) => k.id === m.id && k.hp > 0), false, `101% 最大生命（${max}）一击死`);
+  });
+
+  test('C4 献祭池伤害走的是正常伤害出口：能挡伤害的能力照样挡得住（锁血单位照旧不死）', () => {
+    const s = flat();
+    pool(s, 5, 5);
+    const slender = place2(s, '@slender-man', 'slender-man', 5, 5);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.units.some((k) => k.id === slender.id && k.hp > 0), true, '瘦长鬼影「不死之身」吞伤害 → 照样挡得住');
+  });
+
   });
 }
 

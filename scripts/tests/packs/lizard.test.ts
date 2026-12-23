@@ -10,7 +10,9 @@ import { refreshMemory, attacksPerTurn, effectiveStats, applyAction, applyUnitAi
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { adaptOf, setAdapt, rangeAreaOf, splashUpgradeN, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
-import { counterDepthOf, setCounterDepth, bumpCounter } from '../../../src/core/containment/lizard/counter.ts';
+import { counterDepthOf, setCounterDepth, bumpCounter, lizardResistCounterId, grantCounter } from '../../../src/core/containment/lizard/counter.ts';
+import { addItem } from '../../../src/core/items.ts';
+import { BAGUETTE } from '../../../src/core/containment/baguette/index.ts';
 import { tryHunt, setHuntCooldown } from '../../../src/core/containment/elder/hunt.ts';
 import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
@@ -729,6 +731,23 @@ export function run() {
     abilityApi.convert(s2, l2, 'B', '测试换阵营', { sourceAbility: 'possession-mask-convert' });
     assert.equal(l2.owner, 'B', '面具换阵营 234 比心灵坚壁 10 深 → 改得动');
   });
+
+  test('C3 单位抗性：法棍 101 vs 孽蜥抗性——抗性浅（深度1）被无效化并翻倍；深度够高就挡得住', () => {
+    const s = flat();
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const l = place2(s, 'B', 'immortal-lizard', 5, 6);
+    const a = adaptOf(l); a.resist['militia'] = 4; setAdapt(l, a); // 4 层 = 100% 抗性
+    grantCounter(l, lizardResistCounterId('militia')); // 深度 1
+    refreshMemory(s);
+    addItem(s, m, BAGUETTE);
+    const dmg1 = computeDamage(s, m, l, false);
+    assert.ok(dmg1 > 0, '法棍 101 压过深度 1 的抗性 → 照样掉血');
+    assert.equal(counterDepthOf(l, lizardResistCounterId('militia')), 2, '抗性被无效化 → 深度翻倍到 2');
+    /* 深度翻到 200（> 101）→ 抗性生效（法棍压不过它） */
+    setCounterDepth(l, lizardResistCounterId('militia'), 200);
+    assert.equal(computeDamage(s, m, l, false), 0, '抗性深度 200 > 法棍 101 → 抗性照常生效（4 层 = 100% 减伤）');
+  });
+
   });
 }
 

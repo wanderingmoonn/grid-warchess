@@ -20,7 +20,6 @@
 import type { GameState, PlayerId, Terrain, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { boardOf, boardIdOf, boardIds } from '../../board.ts';
-import { askKillVeto } from '../common/kill-hook.ts';
 import {
   REAPER,
   REAPER_TRAIL_ABILITY,
@@ -62,10 +61,21 @@ export function sacrificePoolKillOnTile(s: GameState, unit: Unit, x: number, y: 
   if (unit.hp <= 0) return false;
   // 幂等：已经死 / 不在场上的就不管
   if (!s.units.some((u) => u.id === unit.id)) return false;
-  // 死亡前裁决（2026-12-22）：目标身上有比献祭池（深度 1）更深的挡死能力 → 否决，不杀
-  if (askKillVeto({ state: s, victim: unit, killerAbility: SACRIFICE_POOL_ABILITY }) === true) return false;
-  api.killUnit(s, unit, undefined, `${api.utype(s, unit.type)?.name ?? unit.type} 踏入献祭池，被吞噬了`);
-  return true;
+  return sacrificeHit(s, unit, api);
+}
+
+/**
+ * 献祭池的「吞噬」：**造成最大生命 101% 的无视护甲伤害**（即死收口成一条路）。
+ *
+ * 不再走「即死 + 死亡前裁决」：伤害打出去，死不死由引擎的减伤/死亡流程决定——
+ *   蜡像「锁血」/ 瘦长「不死之身」吞伤害（absorbDamage）照样挡得住；伤害深 = 献祭池能力 1。
+ */
+function sacrificeHit(s: GameState, unit: Unit, api: AbilityApi): boolean {
+  const max = api.maxHpOf(s, unit);
+  const dmg = Math.ceil(max * 101 / 100);
+  const before = unit.hp;
+  api.hurt(s, unit, dmg, { sourceAbility: SACRIFICE_POOL_ABILITY });
+  return unit.hp < before || unit.hp <= 0;
 }
 
 /**
@@ -82,10 +92,9 @@ export function sacrificePoolTurnEnd(s: GameState, api: AbilityApi, player: Play
     const g = boardOf(s, boardIdOf(u));
     const tile = g.tiles[u.y * g.w + u.x];
     if (!isPool(tile)) continue;
-    // 死亡前裁决（2026-12-22）：挡死能力比献祭池深（瘦长鬼影 1000、蜡像 200）→ 不杀
-    if (askKillVeto({ state: s, victim: u, killerAbility: SACRIFICE_POOL_ABILITY }) === true) continue;
-    api.killUnit(s, u, undefined, `${api.utype(s, u.type)?.name ?? u.type} 踏入献祭池，被吞噬了`);
-    killed += 1;
+    /* 即死收口成「最大生命 101% 无视护甲伤害」——死不死由引擎减伤流程判
+     * （蜡像锁血 / 瘦长不死之身 吞伤害照样挡得住；不再有 askKillVeto 这条即死路径）。 */
+    if (sacrificeHit(s, u, api)) killed += 1;
   }
   return killed;
 }

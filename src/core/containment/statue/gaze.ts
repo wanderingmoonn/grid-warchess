@@ -23,6 +23,8 @@ import { sameTeam, visionRadiusOf } from '../../query.ts';
 import { terrainBlocksSight } from '../../sight.ts';
 import { STATUE } from './data.ts';
 import { hasSuperSense } from '../common/abilities/super-sense.ts';
+import { mindPullAllowedFor } from '../common/mind-pull.ts';
+import type { PlayerId } from '../../types.ts';
 
 /**
  * 观察者此刻的**实际视野**：优先用 `rules.visionOf` 注入的那份（地形/驻军/状态/扩展
@@ -44,6 +46,16 @@ function unitHasSuperSense(s: GameState, u: Unit): boolean {
  * 此刻的**实际视野**罩得住它（`visionOf(o)` ≥ 距离），并且视线没被挡住。
  */
 export function statueIsWatched(s: GameState, unit: Unit): boolean {
+  return statueWatcherOf(s, unit) !== undefined;
+}
+
+/**
+ * 看着这尊雕像的那个**观察者单位**（没有就返回 undefined）。
+ *
+ * 「被凝视」是心智扭曲，源头 = 这个观察者（`statue-gaze` 能力 30）。
+ * 如果同时有更深的扭曲（恐惧 45 等）想操纵雕像，那「被凝视」就失效。
+ */
+export function statueWatcherOf(s: GameState, unit: Unit): Unit | undefined {
   const myBoard = boardIdOf(unit);
   for (const o of s.units) {
     if (o.hp <= 0) continue;
@@ -56,13 +68,57 @@ export function statueIsWatched(s: GameState, unit: Unit): boolean {
     if (def.category === 'building') continue; // 城市/建筑不算
     // ⚠️ 用**实际视野**（visionRadiusOf → rules.visionOf：地形/驻军/状态/扩展钩子全算），
     //    不是 def.vision：高地上的兵、塔上的哨位、吃了明目丹的兵视野都比兵种表大，
-    //    镜头里看得见雕像，它就该被注视（2026-12-17 用户）。
+    //    镜头里看得见雕像，它就该被凝视。
     const range = actualVisionOf(s, o);
     if (range <= 0) continue;
     if (Math.abs(unit.x - o.x) + Math.abs(unit.y - o.y) > range) continue;
     // 视线被挡就看不见（除非观察者有「超感知」）
     if (!unitHasSuperSense(s, o) && terrainBlocksSight(s, myBoard, o.x, o.y, unit.x, unit.y)) continue;
-    return true;
+    return o;
   }
-  return false;
+  return undefined;
+}
+
+/** 「被凝视」的信息深度（定：30） */
+export const STATUE_GAZE_DEPTH = 30;
+
+/**
+ * 「被凝视」这一拍想操纵的单位（供心智竞争裁决用）：
+ * 当前行动方里、被敌方单位看着的雕像（深度 30）。
+ */
+export function statueGazeTargetsOf(s: GameState, player: PlayerId): Array<{ unitId: string; depth: number }> {
+  const out: Array<{ unitId: string; depth: number }> = [];
+  for (const u of s.units) {
+    if (u.hp <= 0 || u.owner !== player) continue;
+    if (u.type !== STATUE) continue;
+    if (statueWatcherOf(s, u) === undefined) continue;
+    out.push({ unitId: u.id, depth: STATUE_GAZE_DEPTH });
+  }
+  return out;
+}
+
+/**
+ * 「被凝视」的回合一拍结算（挂 `CONTAINMENT.hooks.onTurnStart`，**与恐惧/勾魂/面具竞争同一拍**）：
+ * 对当前行动方里每一尊**被敌方看着**的雕像：
+ *   · 我（被凝视，深度 30）是这一拍该单位被争抢的最大深度之一 → 生效：
+ *     `moved/acted = true`，`countersLeft = 0`（这回合不能动、不能攻击、不能反击）；
+ *   · 有更深的扭曲（如恐惧光环 45）在抢它 → 被凝视失效（不动它，让更深的去操作）。
+ *
+ * 为什么不在能力 `onTurnStart`（TURN_START.self）里做：那里比 `e.hooks.onTurnStart`
+ * （恐惧光环等）更早跑——得一起进「心智竞争」那一拍才比得了深度。
+ */
+export function settleStatueGazeOnTurnStart(s: GameState, player: PlayerId): number {
+  let watched = 0;
+  for (const u of s.units) {
+    if (u.hp <= 0 || u.owner !== player) continue;
+    if (u.type !== STATUE) continue;
+    if (statueWatcherOf(s, u) === undefined) continue;
+    /* 心智竞争裁决：被凝视（30）若输给更深的扭曲（恐惧 45 等）就失效 */
+    if (!mindPullAllowedFor(s, player, u, STATUE_GAZE_DEPTH)) continue;
+    u.moved = true;
+    u.acted = true;
+    u.countersLeft = 0;
+    watched += 1;
+  }
+  return watched;
 }

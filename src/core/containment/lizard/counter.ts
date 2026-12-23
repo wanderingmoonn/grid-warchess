@@ -45,6 +45,12 @@ export const LIZARD_COUNTER_DISPLACE = 'lizard-counter-displace';
 /** 「心灵坚壁」（2026-12-22）：抵抗心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营） */
 export const LIZARD_COUNTER_MIND = 'lizard-counter-mind';
 
+/** 「xx单位抗性」对策：按攻击者兵种一条，深度在 `lizard:counter` 里 */
+export const LIZARD_COUNTER_RESIST = 'lizard-resist';
+export function lizardResistCounterId(attackerType: string): string {
+  return `${LIZARD_COUNTER_RESIST}:${attackerType}`;
+}
+
 /** custom 键：`{ [对策 id]: 深度 }` */
 export const COUNTER_KEY = 'lizard:counter';
 
@@ -136,6 +142,12 @@ export const LIZARD_COUNTER_ABILITIES: AbilityDef[] = [
         return undefined;                    // 平手：不表态
       },
     },
+  },
+  {
+    id: LIZARD_COUNTER_RESIST,
+    name: '单位抗性',
+    summary: '对某个兵种的伤害抗性（每次被该兵种打出伤害长 25%，最多 100%）；每次在信息深度裁决中被无效化，深度翻倍。',
+    group: 'defense',
   },
   {
     id: LIZARD_COUNTER_MIND,

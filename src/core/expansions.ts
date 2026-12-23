@@ -739,6 +739,23 @@ export interface ExpansionHooks {
   onBeforeLoseHpDepth?: (c: { state: GameState; victim: Unit }) => number;
 
   /**
+   * `modifyDamage` 那条减伤（孽蜥「xx单位抗性」）的**信息深度**（抗性变成一条能力，
+   * 每次在信息深度裁决中被无效化 → 无限适应把这个能力的信息深度翻倍）。
+   *
+   * 按 `（attacker, defender）` 报：只有这一刀「不许减」时才会拿来和攻方深度比。
+   * 不写 = 0（最容易被压过）。
+   */
+  damageReduceDepth?: (c: { state: GameState; attacker: Unit; defender: Unit }) => number;
+
+  /**
+   * 这条减伤被「攻击不能减小伤害」**无效化**了（孽蜥「xx单位抗性」每次在信息深度
+   * 裁决中被无效化 → 无限适应把它的信息深度翻倍）。
+   *
+   * 由核心在 `computeDamage` 里调：攻方「不许减」生效、且守方的 `damageReduceDepth` 比它浅时。
+   */
+  damageReduceDenied?: (c: { state: GameState; attacker: Unit; defender: Unit }) => void;
+
+  /**
    * 这一次伤害由谁来接。返回 `null` = 不转移（默认）。
    *
    * 守御阵用它：半径内的友军挨打时，把伤害接到阵自己身上。

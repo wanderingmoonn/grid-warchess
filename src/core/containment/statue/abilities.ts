@@ -1,9 +1,8 @@
 /**
  * 雕像的能力定义（给规则书/兵种面板看的名字 + 说明）。
  *
- *   · 「凝视」（`statue-gaze`）——效果在 `gaze.ts` 的 `statueIsWatched`；本文件
- *     的 `onTurnStart` 在雕像自己回合开始时若被非雕像的敌人看着，就把
- *     `moved` / `acted` 直接置真（= 这一回合已经动过、已经打过）；
+ *   · 「被凝视」（`statue-gaze`）——效果在 `gaze.ts` 的 `settleStatueGazeOnTurnStart`
+ *     （心智扭曲，深度 30，源头 = 看着它的单位）；
  *   · 「粉末雨」（`statue-dust`）——效果在 `dust.ts` 的留痕 + hooks 里；
  *   · 「状态抗性」（`statue-status-resist`）——抵抗一切状态施加（深度 100）；挂在
  *     `diffStatusEffect` 钩子上，和别的收容物能力冲突时按信息深度比大小
@@ -11,9 +10,7 @@
  *   · 「超感知」（`super-sense`）——**包内共用能力**，定义在 `../common/abilities/super-sense.ts`。
  */
 import type { AbilityDef } from '../../abilities.ts';
-import { TURN_START } from '../../ability-hooks.ts';
 import { STATUE_GAZE, STATUE_DUST_ABILITY, STATUE_STATUS_RESIST, STATUE_LEAP } from './data.ts';
-import { statueIsWatched } from './gaze.ts';
 import { STATUE_DUST_DAMAGE, STATUE_DUST_RADIUS } from './dust.ts';
 import { depthGate } from '../common/info-depth.ts';
 
@@ -25,36 +22,21 @@ import { depthGate } from '../common/info-depth.ts';
  */
 export const STATUE_STATUS_RESIST_DEPTH = 100;
 
+/**
+ * 「被凝视」：被敌方单位看到时，这回合不能移动、不能攻击、不能反击。
+ *
+ * 心智扭曲：源头 = 看着它的那个单位，**深度 30**。
+ * 效果（`statue/gaze.ts` 的 `settleStatueGazeOnTurnStart`，挂在收容包 onTurnStart 的
+ * 心智竞争那一拍）：让雕像在自己单兵 AI 执行之前 `moved/acted = true` 且 `countersLeft = 0`。
+ * 若同时有更深的扭曲（如恐惧光环 45）想操纵雕像 → 「被凝视」失效，让更深的去动它。
+ */
 const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
-  name: '凝视',
+  name: '被凝视',
   summary:
-    '被任何敌方单位的视野罩住时，这回合不能行动。',
+    '被任何敌方单位的视野罩住时，这回合不能移动、不能攻击、不能反击（信息深度 30）。',
   group: 'move',
-  hooks: {
-    /*
-     * 2026-12-19 用户：不用把移动力/攻击次数归零，直接把它这一回合的
-     * `moved` / `acted` 置真就行（= 这回合已经动过、已经打过）。
-     * 放在自己回合开始（`TURN_START.self`）：此时 `resetUnitsFor` 刚把
-     * `moved/acted` 清回 false，正好按「现在有没有被看着」重新判一次。
-     * 被看着 → 这回合整个废掉；下一回合若凝视解除，重置后自然能动。
-     */
-    onTurnStart: [
-      {
-        stage: TURN_START.self,
-        apply: (c) => {
-          if (c.self.type !== 'statue') return;
-          if (!statueIsWatched(c.state, c.self)) return;
-          c.self.moved = true;
-          c.self.acted = true;
-          // 「不能攻击」也包括不能反击（2026-12-19 用户）：把本回合的反击次数清 0
-          // ——挨打时 `canCounter` 读 defender.countersLeft，0 就不还手；
-          // `resetUnitsFor` 下回合会把它删掉，届时若凝视解除自然恢复。
-          c.self.countersLeft = 0;
-        },
-      },
-    ],
-  },
+  infoDepth: 30,
 };
 
 /**

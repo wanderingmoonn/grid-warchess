@@ -1264,4 +1264,35 @@ export function runSeatHosting() {
     assert.equal(has(7, 10), false, '水格不是落脚点');
     assert.equal(has(10, 10), true, '能掠过水面走到对岸（10,10）');
   });
+  test('被凝视（心智扭曲，深度 30）：被更深的恐惧光环 45 无效化 → 反过来操纵雕像移动', () => {
+    const ab = abilityById('statue-gaze');
+    assert.equal(ab?.name, '被凝视', '能力改名「被凝视」');
+    assert.equal(ab?.infoDepth, 30, '被凝视的信息深度 30');
+    /* 场景：雕像（@statue 席、当前行动）被敌方的民兵看着（被凝视）→ 一回合开始 moved/acted=true */
+    const s = flat();
+    const st = place2(s, '@statue', 'statue', 8, 10);
+    adoptContainmentSeat(s, st);
+    const m = place2(s, 'A', 'militia', 8, 6); // 民兵视野 2... 不够 → 改近点
+    m.x = 8; m.y = 8;
+    refreshMemory(s);
+    s.current = st.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: st.owner, api: abilityApi });
+    assert.equal(st.moved, true, '被凝视 → 这回合不能动');
+    assert.equal(st.acted, true, '被凝视 → 这回合不能攻击');
+    assert.equal(st.countersLeft, 0, '被凝视 → 不能反击');
+
+    /* 现在加一只海鳗（恐惧光环 45 比 30 深）在雕像光环内 → 恐惧赢、被凝视失效 */
+    const s2 = flat();
+    const st2 = place2(s2, '@statue', 'statue', 8, 10);
+    adoptContainmentSeat(s2, st2);
+    const m2 = place2(s2, 'A', 'militia', 8, 8);
+    const eel = place2(s2, '@giant-eel', 'giant-eel', 8, 10); // 贴着雕像 → 在恐惧光环内
+    eel.owner = '@giant-eel';
+    adoptContainmentSeat(s2, eel);
+    refreshMemory(s2);
+    s2.current = st2.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s2, player: st2.owner, api: abilityApi });
+    assert.notEqual(st2.moved, true, '恐惧 45 无效化被凝视 → 雕像被恐惧光环操纵（不被凝视锁住）');
+  });
+
 }
