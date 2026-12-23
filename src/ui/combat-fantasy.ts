@@ -1,4 +1,4 @@
-// 奇想扩展（Fantasy）时代 1~4 战斗动作定义与魔法/翅膀/软体辅助。
+// 奇想扩展（Fantasy）全时代（时代 1~6）战斗动作定义与魔法/翅膀/软体辅助。
 import { close, ranged, type JointMove } from './combat-joints.ts';
 import type { AngledUnitPaintOpts } from './angled-units.ts';
 
@@ -86,6 +86,20 @@ export const fantasyMoves: JointMove[] = [
   close('assassin-master', 19, 0.78, 0.8, 0.28),
   close('holy-knight-lord', 20, 1.26, 1.14, 0.32),
   close('dragoon-rider', 25, 1.16, 1.08, 0.34),
+
+  // 奇想时代 5（7 个单位）
+  close('unicorn-knight', 24, 1.12, 1.04, 0.32),
+  close('stone-giant', 22, 1.52, 1.28, 0.36),
+  close('bone-dragon', 24, 1.18, 1.1, 0.34),
+  close('demon', 22, 1.12, 1.04, 0.32),
+  ranged('elf-queen', 'arrow', [12.4, -15.4], 1.02, 0.56),
+  ranged('archmage', 'bolt', [8.6, -24.4], 0.96, 0.52),
+  close('angel', 23, 1.08, 1.02, 0.32),
+
+  // 奇想时代 6（3 个战斗单位；dragon-egg 为孵化中的不动龙卵）
+  close('sword-saint', 22, 1.06, 1.0, 0.34),
+  ranged('evil-dragon-king', 'bolt', [14.8, -22.2], 1.12, 0.62),
+  ranged('magic-dragon', 'bolt', [14.6, -19.6], 1.02, 0.54),
 ];
 
 /** 魔法/草药/圣光/咒雾的呼吸微晕 */

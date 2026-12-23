@@ -106,6 +106,10 @@ const groups: Record<Travel, string[]> = {
     'hydra',
     'assassin-master',
     'holy-knight-lord',
+    'stone-giant',
+    'elf-queen',
+    'archmage',
+    'sword-saint',
   ],
   ride: [
     'knight',
@@ -121,6 +125,7 @@ const groups: Record<Travel, string[]> = {
     'cataphract',
     'cursed-knight',
     'hellhound',
+    'unicorn-knight',
   ],
   elephant: ['anc_elephant'],
   cart: [
@@ -179,6 +184,11 @@ const groups: Record<Travel, string[]> = {
     'vampire',
     'phoenix',
     'dragoon-rider',
+    'bone-dragon',
+    'demon',
+    'angel',
+    'evil-dragon-king',
+    'magic-dragon',
   ],
   ship: [
     'boat',
@@ -313,7 +323,13 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     m.type === 'night-necromancer' ||
     m.type === 'vampire' ||
     m.type === 'phoenix' ||
-    m.type === 'dragoon-rider'
+    m.type === 'dragoon-rider' ||
+    m.type === 'bone-dragon' ||
+    m.type === 'demon' ||
+    m.type === 'archmage' ||
+    m.type === 'angel' ||
+    m.type === 'evil-dragon-king' ||
+    m.type === 'magic-dragon'
   ) {
     frame.gliding = true;
     frame.bob = 0;
