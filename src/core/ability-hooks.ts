@@ -1338,14 +1338,14 @@ export interface AbilityHooks {
    * null = 不表态。核心只负责问，不比深度。
    */
   diffStatusEffect?: DiffStatusEffectFn;
-  /** 「状态移除前」的裁决（信息深度，2026-12-22，药瓶清负面用）：见 `DiffStatusRemovalFn` / `StatusRemoveGateCtx` */
+  /** 「状态移除前」的裁决（信息深度，药瓶清负面用）：见 `DiffStatusRemovalFn` / `StatusRemoveGateCtx` */
   diffStatusRemoval?: DiffStatusRemovalFn;
   /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
   diffDisplace?: DiffDisplaceFn;
-  /** 「死亡前」的裁决（信息深度，2026-12-22，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */
+  /** 「死亡前」的裁决（信息深度，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */
   diffKill?: DiffKillFn;
   /**
-   * 「攻击不能减小伤害」（信息深度，2026-12-22，最锋利的法棍用）：见 `DiffDamageReduceFn` / `DamageReduceGateCtx`。
+   * 「攻击不能减小伤害」（信息深度，最锋利的法棍用）：见 `DiffDamageReduceFn` / `DamageReduceGateCtx`。
    *
    * 这一发攻击算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都不许生效。
    * 由**攻方**（出手方）的能力回答：`reduce` 是「被这一刀打中的人」身上那条修正的深度

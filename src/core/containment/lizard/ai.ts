@@ -316,7 +316,7 @@ export const LIZARD_AI: UnitAiProfile = {
         const best = scored[0]!;
         const nowReal = walkDistTo(c, { x: me.x, y: me.y }, target);
         /*
-         * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+         * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
          * —— 最高优先级的目标已在射程内也要**先挪一步**到「走一步能打到」的落点再打
          * （best.hit 就说明这一步能到能打的落点，不管离目标是否更近）。
          * 没有这种落点且原地就能打 → 原地打（下面 approach 里已经没有 d<=range 分支）。
@@ -333,7 +333,7 @@ export const LIZARD_AI: UnitAiProfile = {
       const target = pickTarget()!;
       const d = dist(target, me);
       /*
-       * 2026-12-22：先移动再攻击——还走得动（!moved）时**一律先 approach**：
+       * 先移动再攻击——还走得动（!moved）时**一律先 approach**：
        *   · 目标在射程内也会先挪一格能打的落点（approach 里处理），没有能挪的落点才原地打；
        *   · 目标在射程外照旧走过去。
        * 已经走过（moved）→ 才原地打。

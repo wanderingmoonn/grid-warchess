@@ -150,7 +150,7 @@ export interface GodUi {
    */
   itemGroupsClosed?: ReadonlySet<string>;
   /**
-   * 当前选中的**空地**（2026-12-23：上帝模式「物品增删」选中空地时改「落地的物品」——
+   * 当前选中的**空地**（上帝模式「物品增删」选中空地时改「落地的物品」——
    * 那一格 `state.drops` 里的 `item:<id>` 条目）。没选单位而有选中格时给。
    * 不传 = 没选中空地。
    */
@@ -676,7 +676,7 @@ export function godItemsHtml(ui: GodUi): string {
     return srcLabel(a).localeCompare(srcLabel(b), 'zh');
   });
   /*
-   * 2026-12-23 用户：物品增删不只看单位背包——**点空地时改的是「落地的物品」**：
+   * 物品增删不只看单位背包——**点空地时改的是「落地的物品」**：
    * 选中空地（没有选中单位）→ 本格 `state.drops` 里的 `item:` 掉落列出来、每件「移除」；
    * 下面「塞物品」的按钮落到这一格（`data-act="god-drop-item"`）。
    * 选中单位 → 还是原来的「背包」；两者都没选 → 提示。

@@ -10613,7 +10613,7 @@ async function godAfterTurn(): Promise<void> {
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   if (!godMode()) {
     /*
-     * 2026-12-22 用户：**非上帝模式点「交给 AI」不要拦**。
+     * **非上帝模式点「交给 AI」不要拦**。
      * 这里什么也不做、也不弹提示——非上帝风格的「交给 AI」走的是顶栏那颗 toggle-ai
      * （`runAiLoop`），不经过这里；真点出了这两颗按钮就让它们走原来的普通 AI 循环。
      */
@@ -10708,7 +10708,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     }
   } finally {
     /*
-     * 2026-12-22：不管令牌有没有被别处换掉，只要这次是自己开的「正在打」，
+     * 不管令牌有没有被别处换掉，只要这次是自己开的「正在打」，
      * 退出时都要把它收干净——以前 `token !== aiToken` 就不清 godRunning，
      * 别处（如顶栏「暂停 AI」、看门狗）把令牌抢走后循环已退出，工具栏却永远
      * 停在「xx阵营AI正在走第 N 回合」，直到下一次 render 才"忽然跳出"

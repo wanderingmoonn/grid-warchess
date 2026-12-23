@@ -89,7 +89,7 @@ export const STATUE_AI: UnitAiProfile = {
 
     const dist = Math.abs(target.x - me.x) + Math.abs(target.y - me.y);
     /*
-     * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+     * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
      * —— 当前就能打（dist ≤ 射程）也**先挪一步**到「走一步能打得到」的落点再打；
      * 实在没有能打的可走落点，才原地打。
      */

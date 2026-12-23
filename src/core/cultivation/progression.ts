@@ -483,7 +483,7 @@ export function getAgingYears(u: Unit): number {
 /** 超出 AGING_DEATH_AGE 岁就坐化 */
 export function isDoomed(u: Unit): boolean {
   /*
-   * 2026-12-22 用户：寿元改成「天人五衰」倒计时状态，超龄惩罚/坐化倒计时那套旧机制删掉。
+   * 寿元改成「天人五衰」倒计时状态，超龄惩罚/坐化倒计时那套旧机制删掉。
    * `isDoomed` 保留（死亡流程还走它），新口径 = 「天人五衰到 0 判过寿尽」标记
    * （`wasHeavenlyDecayDue`；标记在 `cultivation/abilities/defier.ts` 里写，
    * 这里只问字段、不 import 那个模块，避免成环）。

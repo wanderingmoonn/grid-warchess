@@ -77,7 +77,7 @@ export function hasCandyField(s: GameState, u: Unit): boolean {
 }
 
 /**
- * 「生物力场 n」的 n = 吃糖次数（2026-12-22 用户：多次吃糖 → 能力带变量 n，n 为吃糖次数；
+ * 「生物力场 n」的 n = 吃糖次数（多次吃糖 → 能力带变量 n，n 为吃糖次数；
  * 只影响减伤：减少 10*n 伤害）。
  * 存在 `custom['air-candy:eatCount']`；老存档/没有记录但有能力的单位按 1 算（吃过一次）。
  */

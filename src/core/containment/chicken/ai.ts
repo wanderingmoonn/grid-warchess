@@ -140,7 +140,7 @@ function chase(c: UnitAiCtx, target: Unit, label: string): UnitAiResult {
   const me = c.unit;
   const range = c.def.range ?? 1;
   /*
-   * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+   * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
    * —— 能原地打也**先挪一步**到「走一步能打到且比现在更靠前（不会横跳）」的落点再打；
    * 没有这样的落点才原地打。
    */

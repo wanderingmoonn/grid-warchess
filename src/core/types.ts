@@ -721,7 +721,7 @@ export interface ItemDef {
   /**
    * 用一下**不占行动**（缺省 `false` = 占一次非移动动作，和 `USE_DEVICE` 同口径）。
    *
-   * 2026-12-22 用户：万能药瓶做成不占行动——用完还能动、还能打。
+   * 万能药瓶做成不占行动——用完还能动、还能打。
    * 只影响 `useItemAction` 里 `unit.acted = true` 那一行（`consume` 的扣次/移除不变）。
    */
   noActionCost?: boolean;

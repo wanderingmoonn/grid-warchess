@@ -169,7 +169,7 @@ function approachAndAttack(
       .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x)[0];
     if (habitat) {
       /*
-       * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
        * —— 哪怕现在就在栖息水域里（能原地打），也要**先挪一步再打**。
        * 原地不算「移动」：从其它能打的落点里挑一个（优先也是水域、步耗小的）。
        */
@@ -223,7 +223,7 @@ function approachAndAttack(
     .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
     .sort((a, b) => gapOf(a.x, a.y) - gapOf(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
   /*
-   * 2026-12-22：能原地打也先挪一步，但只挑「离目标更近（gap 更小）」的能打落点——
+   * 能原地打也先挪一步，但只挑「离目标更近（gap 更小）」的能打落点——
    * 否则会跳到 gap 更大的那侧、下一手又被拉回来 → 横跳。
    */
   if (moveHit && gapOf(moveHit.x, moveHit.y) < curGap) {

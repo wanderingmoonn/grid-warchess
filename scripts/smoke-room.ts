@@ -217,7 +217,7 @@ try {
   townMatch.cities = [home, front, distant];
   townMatch.units = [{ ...a, id: 'attacker', type: 'militia', x: 6, y: 7, moved: false, acted: false }];
   /*
-   * 2026-12-21：默认胜负现在看「敌对方有没有兵 + 城」。这局 fixture 里 B 原本没有兵，
+   * 默认胜负现在看「敌对方有没有兵 + 城」。这局 fixture 里 B 原本没有兵，
    * 打一下城就会当场判 A 胜 → 这一击变成「分胜负的那一手」，`canUndo` 仍是可逆判断，
    * 但为免这条联机撤回用例被胜负规则误伤，给 B 补一个原地不动的兵（不影响视野/撤回断言）。
    */
@@ -258,7 +258,7 @@ try {
   });
   assert.ok((siegeResult.state.cities.find((c) => c.id === front.id)?.hp ?? 100) < 100);
   /*
-   * 2026-12-21：这局 fixture 里 B 只有三座城且被拆得只剩两座，按新胜负规则，
+   * 这局 fixture 里 B 只有三座城且被拆得只剩两座，按新胜负规则，
    * 一击打破「B 还有运营中的城」就可能当场判 A 胜；但这一击本身仍是可逆的
    * （没结束本回合、动作不是不可逆），`canUndo` 只看可逆性、不看有没有分胜负——
    * 所以这里仍应为 true，撤回一步照样回到打之前。

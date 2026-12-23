@@ -551,8 +551,8 @@ function actionOptsOf(input: PanelInput): {
 /** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
 
 /**
- * 这个单位此刻拥有的技能：兵种天赋 + extraSkills + 生效中能力带来的技能（2026-12-22，
- * 甜味空气糖「生物力场」→「踏空」）。和 `rules.ts` 的 `skillsOfUnit` 同口径。
+ * 这个单位此刻拥有的技能：兵种天赋 + extraSkills + 生效中能力带来的技能
+ * （甜味空气糖「生物力场」→「踏空」）。和 `rules.ts` 的 `skillsOfUnit` 同口径。
  */
 function skillsOf(s: any, u: any): any[] {
   const base = skillsOfQuery(s, u);
@@ -2395,7 +2395,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       const titleName = bridgeLabel && bridgeLabel !== info.name ? `${info.name}（${bridgeLabel}）` : info.name;
       const lines = describeTerrain(terrain, s);
       /*
-       * 2026-12-22 用户：地形也有「能力」了（TerrainDef.abilities，如献祭池的「献祭」）——
+       * 地形也有「能力」了（TerrainDef.abilities，如献祭池的「献祭」）——
        * 点地形时像单位卡那样显示一排能点的词条（点了查百科）；单位卡是 `unit-ab-chips`，同一个类。
        * 和单位卡一样不做「看不看得见」的 gating（按 id 列出能力名而已，不是活数据）。
        */

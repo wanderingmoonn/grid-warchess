@@ -33,7 +33,7 @@ export const SACRIFICE_POOL_ABILITY_DEF: AbilityDef = {
   /* 地形调用器读的是 `terrainHooks`（`hooks` 是单位向的，不收地形钩子） */
   terrainHooks: {
     /*
-     * 2026-12-22 用户：踩上献祭池立刻死的 onEnter 结算撤掉——改到「每个阵营的 turn 结束时」
+     * 踩上献祭池立刻死的 onEnter 结算撤掉——改到「每个阵营的 turn 结束时」
      * 统一结算（hooks.ts `sacrificePoolTurnEnd`，挂 `SACRIFICE_POOL_HOOKS.onTurnEnd`）。
      */
     onRoundStart: (c) => {

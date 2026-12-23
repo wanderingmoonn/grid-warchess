@@ -112,7 +112,7 @@ export const ELDER_AI: UnitAiProfile = {
         .filter((x) => x.d < d && x.d <= range)
         .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
       /*
-       * 2026-12-22 用户：「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
        * —— 当前就在射程里也**先挪一步**到「走一步能打得到」的落点再打；没落点才原地打。
        */
       if (reachSpot) {
