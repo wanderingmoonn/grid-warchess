@@ -393,11 +393,6 @@ export interface PanelInput {
    */
   godItems?: string;
   /**
-   * 选中的单位血条旁边那条小电力条（HTML；没有电站/观战时为空串）。
-   * 由 panelContent 算好传进来，renderUnitBase 直接插在 `.hpbar-row` 里。
-   */
-  unitPowerLine?: string;
-  /**
    * 单位侧栏的标签页（模仿上帝模式的页签，把背包/装备单开一页）：
    *   · `'base'`（缺省）= 基础信息（抬头 / 行动徽章 / 血条 / 状态行 / 属性网格）；
    *   · `'action'` = 动作（攻击预览 / 技能 / 单位动作 / 进阶 / 单位管理 / 说明等基础信息以外的一切）；
@@ -984,14 +979,9 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     : null;
   // 选中单位时，详情卡由 renderUnitTab 按页签分发（基础信息 / 动作 / 背包）；
   // 城市 / 军营 / 地形优先（选了城就不画单位卡，和原来 renderDetail 的分支顺序一致）。
-  const powerOwner: PlayerId | null = spectator ? null : me ?? input.selectedUnit?.owner ?? s.current ?? null;
-  /* 单位血条旁的电力条：给 renderUnitBase 用（有电站才画，见 `powerSideHtml`） */
-  const unitPowerLine =
-    powerOwner !== null && energyBreakdown(s, powerOwner).plants > 0 ? powerSideHtml(s, powerOwner) : '';
-  const inputWithPower: PanelInput = { ...input, unitPowerLine };
   const detail = input.selectedUnit && !input.selectedCityId && !input.selectedCampId && !input.selectedTile
-    ? renderUnitTab(input.selectedUnit, inputWithPower, unitTab, myTurn)
-    : renderDetail(inputWithPower, myTurn);
+    ? renderUnitTab(input.selectedUnit, input, unitTab, myTurn)
+    : renderDetail(input, myTurn);
   const logHtml = renderLog(input);
 
   // 蛋等着落位：这条提示必须显眼。它是"你的回合被暂停了"的状态，
@@ -2032,16 +2022,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
           return `<span${ready ? ' class="is-ready"' : ''}>${label}</span>`;
         })
         .join('')}</div>
-      <div class="hpbar-row">
-        <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
-        ${(() => {
-          /* 电力条放在血条旁边（选中单位时）：阵营有电站在发电就画一条细的电量条 + 读数。
-           * 归属 = 上帝模式（me=null）下按选中单位的主人 / 当前行动方；非上帝按 me。
-           * 观战/复盘不画（那是别人名下的电）。没有电站 → 不画。 */
-          const pl = input.unitPowerLine;
-          return pl ? `<div class="power-side" title="阵营供电">${pl}</div>` : '';
-        })()}
-      </div>
+      <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
       ${statusRow(selectedUnit)}
       ${stealthRow(s, selectedUnit, me)}
       ${floorDropsHtml(s, input.activeBoard ?? 'earth', (input.selectedUnitTile ?? selectedUnit).x, (input.selectedUnitTile ?? selectedUnit).y, me, input, true)}
@@ -2076,6 +2057,17 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       ${s.mineSites?.some(site => mineOccupant(s, site)?.id === selectedUnit.id)
         ? `<div class="hint"><b>驻守金矿 · 每回合 +${mineGold(s.config)} 金</b>　离开即停产。</div>` : ''}
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
+      ${
+        /* 阵营供电条（2026-12-23 用户：照「太空扩展包 → 空间站供电」的布局来）。
+         * 和 `stationPowerHtml` 同一套 `.power-line / .power-bar / .power-nums`（一条横条 + 供/用/余量 +
+         * 一行说明）。归属：上帝模式（me=null）按选中单位的主人 / 当前行动方；非上帝按 me；
+         * 观战/复盘不画（别人名下的电）。没有电站 → 不画。 */
+        (() => {
+          const owner = spectator ? null : me ?? selectedUnit.owner ?? s.current ?? null;
+          if (owner === null || energyBreakdown(s, owner).plants === 0) return '';
+          return `<div class="unit-power">${powerBlockHtml(s, owner)}</div>`;
+        })()
+      }
       <div class="stat-grid">
         ${statCell(
           '生命',
@@ -2262,23 +2254,8 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
  */
 function renderUnitTab(selectedUnit: Unit, input: PanelInput, tab: 'base' | 'action' | 'pack', myTurn: boolean): string {
   const s = input.view.state;
-  if (tab === 'pack') {
-    /* 背包 / 装备页也要能看到血条 + 电力条（电力条在血条旁边，不是单独一张卡） */
-    const ratio = selectedUnit.hp / maxHpOf(s, selectedUnit);
-    const pl = input.unitPowerLine;
-    return `<div class="hpbar-row">
-        <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
-        ${pl ? `<div class="power-side" title="阵营供电">${pl}</div>` : ''}
-      </div>` + unitPackTabHtml(s, selectedUnit, input, myTurn);
-  }
-  if (tab === 'action') {
-    const ratio = selectedUnit.hp / maxHpOf(s, selectedUnit);
-    const pl = input.unitPowerLine;
-    return `<div class="hpbar-row">
-        <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
-        ${pl ? `<div class="power-side" title="阵营供电">${pl}</div>` : ''}
-      </div>` + renderUnitAction(input, myTurn, selectedUnit);
-  }
+  if (tab === 'pack') return unitPackTabHtml(s, selectedUnit, input, myTurn);
+  if (tab === 'action') return renderUnitAction(input, myTurn, selectedUnit);
   return renderUnitBase(input, myTurn, selectedUnit);
 }
 
@@ -3987,20 +3964,25 @@ function slotLine(def: UnitTypeDef, u: Unit): string {
  *
  * 纯文字"供电 42 / 需求 26"玩家得自己减；这里直接把"用掉多少"画出来，
  * 过载时整条变红——装配坞最常见的挫败就是"装上去才发现过载"。
- * 现在它挂在**单位血条旁边**（`.hpbar-row > .power-side`），不是单独一张卡。
+ * 挂在单位属性卡里（`renderUnitBase` 的 `.unit-power`，照空间站供电那套布局）。
  */
-function powerSideHtml(s: GameState, owner: PlayerId): string {
+function powerBlockHtml(s: GameState, owner: PlayerId): string {
   const bk = energyBreakdown(s, owner);
   const over = bk.headroom < 0;
   const pct = bk.supply > 0 ? Math.min(100, Math.round((bk.demand / bk.supply) * 100)) : bk.demand > 0 ? 100 : 0;
+  const gen =
+    bk.modulePower > 0
+      ? `发电厂 ${bk.plantPower} + 装备 ${bk.modulePower}`
+      : `发电厂 ${bk.plantPower}`;
   return `<div class="power-line">
     <div class="power-bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
     <div class="power-nums">
-      <span>产能 <b>${bk.supply}</b></span>
+      <span>供电 <b>${bk.supply}</b> <em>${gen}</em></span>
       <span>已用 <b>${bk.demand}</b></span>
       <span class="${over ? 'over' : ''}">${over ? `过载 <b>${-bk.headroom}</b>` : `余量 <b>${bk.headroom}</b>`}</span>
     </div>
-  </div>`;
+  </div>
+  <div class="hint">${bk.plants} 座电站 · ${bk.frames} 台装甲在吃电${over ? '（<b>过载</b>）' : ''}</div>`;
 }
 
 

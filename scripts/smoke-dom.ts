@@ -1626,14 +1626,31 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   assert.ok(text.includes('插槽'), `属性卡/装配坞该有插槽一行：${text.slice(0, 200)}`);
   assert.ok(text.includes('0/5'), '还没装东西时应该是 0/5');
 
-  // 2) 电力：产能 120（一座燃煤电站）、已用 20（素体自身耗电）、余量 100
-  //    2026-12-23：电力条在**血条旁边**（.hpbar-row > .power-side），不是独立卡。
-  assert.ok(text.includes('产能'), '要写产能');
-  assert.ok(/产能\s*120/.test(text), `产能该是 120：${text.match(/产能[^已]*/)?.[0] ?? ''}`);
-  assert.ok(/已用\s*20/.test(text), '已用该是 20（素体自身）');
-  assert.ok(/余量\s*100/.test(text), '余量该是 100');
-  assert.ok(host.querySelector('.hpbar-row > .power-side .power-line'), '电力条要挂在血条旁边（.hpbar-row > .power-side）');
-  assert.ok(!host.querySelector('.card-power'), '不再有独立的 .card-power 卡');
+  // 2) 电力：照「太空扩展包 → 空间站供电」那套布局（.power-line / .power-bar / .power-nums）：
+  //    一条横条 + 供电 120（一座燃煤电站）/ 已用 20（素体自身）/ 余量 100 + 一行说明。
+  //    这里的 host 停在「背包 / 装备」页（装配坞），供电条挂在「基础信息」页（renderUnitBase）——
+  //    切到基础信息页再看结构。
+  const hostBase = doc.createElement('div');
+  renderPanel(hostBase, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: frame,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    unitTab: 'base',
+  });
+  assert.ok(
+    hostBase.querySelector('.unit-power .power-line .power-bar'),
+    '阵营供电条要挂在单位属性卡（基础信息页）里（照空间站供电：.unit-power .power-line）',
+  );
+  const baseText = (hostBase.textContent ?? '').replace(/\s+/g, ' ');
+  hostBase.remove();
+  assert.ok(baseText.includes('供电'), '要写供电');
+  assert.ok(/供电\s*120/.test(baseText), `供电该是 120：${baseText.match(/供电[^已]*/)?.[0] ?? ''}`);
+  assert.ok(/已用\s*20/.test(baseText), '已用该是 20（素体自身）');
+  assert.ok(/余量\s*100/.test(baseText), '余量该是 100');
+  assert.ok(baseText.includes('1 座电站'), '要写几座电站');
 
   // 3) 每件候选装备都要带"耗电 + 具体数据"
   const rows = [...host.querySelectorAll('[data-act="mount"]')];
@@ -1709,12 +1726,9 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedCampId: null,
     selectedTile: null,
   });
-  const t2 = (host2.textContent ?? '').replace(/\s+/g, ' ');
-  /* 2026-12-23 用户：电力条放在**血条旁边**，不是单独一张卡/插在卡片流里。
-   * 没选单位时没有血条 → 也就没有电力条（之前那个"独立卡"的做法已撤掉）。 */
-  assert.ok(!host2.querySelector('.card-power'), '电力条不再是独立的 .card-power 卡');
-  assert.ok(!host2.querySelector('.power-line'), '没选单位时（没有血条）不画电力条');
-  void t2;
+  /* 2026-12-23：电力条现在挂在单位属性卡里（照空间站供电），没选单位就不画（没有属性卡）。 */
+  assert.ok(!host2.querySelector('.card-power'), '没有独立的 .card-power 卡');
+  assert.ok(!host2.querySelector('.power-line'), '没选单位时不画电力条');
   host2.remove();
 
   /*
@@ -1778,9 +1792,9 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     godItems: '',
   });
   const gt = (ghost.textContent ?? '').replace(/\s+/g, ' ');
-  assert.ok(ghost.querySelector('.hpbar-row > .power-side .power-line'), '上帝模式普通面板选中机甲时也要有血条旁的电力条');
-  assert.ok(!ghost.querySelector('.card-power'), '不再有独立的 .card-power 卡');
-  assert.ok(/产能\s*120/.test(gt), `上帝模式普通面板电力条产能 120：${gt.slice(0, 120)}`);
+  assert.ok(ghost.querySelector('.unit-power .power-line .power-bar'), '上帝模式普通面板选中机甲时要显示阵营供电条（空间站式布局）');
+  assert.ok(!ghost.querySelector('.card-power'), '没有独立的 .card-power 卡');
+  assert.ok(/供电\s*120/.test(gt), `上帝模式普通面板供电条 120：${gt.slice(0, 120)}`);
   assert.ok(/耗电/.test(gt), '上帝模式普通面板选中机甲时的属性卡里「耗电」行也要在');
   assert.ok(/余量\s*100/.test(gt), '上帝模式普通面板要显示余量 100');
   ghost.remove();
