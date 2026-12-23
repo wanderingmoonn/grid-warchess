@@ -2,18 +2,21 @@
  * 弹力球 · 运动、撞击、反射、拾取 的核心实现。
  *
  * 口径（用户定的）：
- *   · 球每回合朝一个方向**直线运动**，移动力 **2 格**（`bouncy-ball-swift` 的 `moveCost` 让全地形只 1 步）；
+ *   · 球每回合朝一个方向**直线运动**，**「速度」就是它的移动力**：基础速度 2 格，撞一次速度 ×2
+ *     （越跑越快，下一回合就能多走几格）；直角每步消耗 1、**斜向一步消耗 2**（与引擎斜向 2 格一致）；
  *   · 方向是 **8 向**（直角 4 向 + 斜向 4 向），斜向走对角线；
  *   · 每走一格看下一格：**高山 / 台地 / 单位 / 城市（非废墟）** → 撞上：
  *       - 撞单位或城市：造成 **速度²** 的伤害（单位 `hurtPhysical` 且忽略护甲，直接扣血；城市 `hurtCity`）；
+ *         （速度 = 移动力，所以越跑越快、撞得也越来越疼）
  *       - **真镜面反射**（斜撞斜弹、正撞正回）+ 一点点随机扰动；
  *       - 速度翻倍（每回合最多 3 次）；然后**沿新方向接着走剩下的移动力**；
  *   · 其它地形（森林、丘陵、水、沼泽…）照走不挡；
  *   · 相邻的**任何阵营**单位都可以「拾取」把它收进背包（`unitActions` 按钮 / `pickPickUp`）。
  *
  * 单位属性（**存在扩展沙盒** `unit.custom['bouncy-ball']` 里，不污染核心 Unit 定义）：
- *   `{ dir: [dx, dy], speed, doubled }` —— 方向（8 向之一）/ 速度（永久，每撞一次 ×2）/
+ *   `{ dir: [dx, dy], speed, doubled }` —— 方向（8 向之一）/ 速度（= 移动力；永久，每撞一次 ×2）/
  *   本回合已翻倍次数（回合开始清零）。同一阵营多颗球各存各的，互不覆盖。
+ *   速度通过「神速」能力的 `modifyMove` 钩子变成这颗球的移动力（`movePower` 会读它）。
  *
  * ⚠️ 运动不走 `applyAction(MOVE)`：`doMove` 要求目标格「能站」、`searchMovement` 会过滤掉
  *   单位占着的格 / 不可通行地形（球撞上去会被判 `目标格不可达`），所以球自己逐格走：
@@ -26,7 +29,6 @@ import {
   BOUNCY_BALL,
   BOUNCY_BALL_UNIT,
   BOUNCY_BALL_BASE_SPEED,
-  BOUNCY_BALL_MOVE,
   BOUNCY_BALL_MAX_BOUNCE_DOUBLE,
   BOUNCY_STATE_KEY,
 } from './data.ts';
@@ -43,6 +45,9 @@ export interface BouncyApi {
   movePower?: (s: GameState, u: Unit) => number;
   spawn?: (s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: never, source?: 'internal' | 'external') => void;
 }
+
+/** 斜向一步的移动力消耗（与引擎「斜向 2 格」口径一致） */
+const DIAGONAL_STEP_COST = 2;
 
 /** 8 向：直角 4 向 + 斜向 4 向 */
 const DIRECTIONS_8: ReadonlyArray<readonly [number, number]> = [
@@ -289,9 +294,10 @@ export function moveBouncyBall(s: GameState, ballId: string, api: BouncyApi): nu
   let steps = 0;
   const startBall = s.units.find((u) => u.id === ballId);
   if (!startBall || startBall.hp <= 0 || !isBouncyBall(startBall)) return 0;
-  const budget = api.movePower ? api.movePower(s, startBall) : BOUNCY_BALL_MOVE;
+  /* 预算 = 这颗球的移动力（**= 速度**；`movePower` 里神速的 modifyMove 钩子把 move 覆盖成 speed） */
+  const budget = api.movePower ? api.movePower(s, startBall) : ballSpeedOf(startBall);
   if (budget <= 0) return 0;
-  for (let guard = 0; guard < 64; guard += 1) {
+  for (let guard = 0; guard < 256; guard += 1) {
     const ball = s.units.find((u) => u.id === ballId);
     if (!ball || ball.hp <= 0 || !isBouncyBall(ball)) break;
     if ((ball.moveSpent ?? 0) >= budget) break;
@@ -315,13 +321,16 @@ export function moveBouncyBall(s: GameState, ballId: string, api: BouncyApi): nu
     }
     if (br) {
       resolveBounce(s, ball, br, api);
-      /* 撞上了：这一下不消耗移动力；沿新方向继续走剩下的移动力（guard 防死循环）。 */
+      /* 撞上了：这一下不消耗移动力；沿新方向继续走剩下的移动力（guard 防死循环）。
+       * 注意：撞击会改 speed（越快），但本回合预算在回合开始就已经按当时的移动力定了。 */
       continue;
     }
-    /* 空格：正常走一格（1 点移动力） */
+    /* 空格：移动力消耗 = 1（直角）/ 2（斜向，与引擎斜向 2 格一致）；预算不够走不完这一步就不走 */
+    const stepCost = d[0] !== 0 && d[1] !== 0 ? DIAGONAL_STEP_COST : 1;
+    if ((ball.moveSpent ?? 0) + stepCost > budget) break;
     ball.x = nx;
     ball.y = ny;
-    ball.moveSpent = (ball.moveSpent ?? 0) + 1;
+    ball.moveSpent = (ball.moveSpent ?? 0) + stepCost;
     steps += 1;
     if ((ball.moveSpent ?? 0) >= budget) {
       ball.moved = true;
@@ -334,13 +343,16 @@ export function moveBouncyBall(s: GameState, ballId: string, api: BouncyApi): nu
 /**
  * 「神速」：移动力没消耗完，`moved` 不置 true（`afterMove` 钩子，核心在 `doMove` 的
  * `unit.moved = true` 之后问一句，返回 false → 改回 false）。
+ *
+ * 预算 = 球的**速度**（= 移动力，经神速的 `baseStats.finalMove` 生效；这里直接读 speed）。
  */
 export function bouncyAfterMove(c: { state: GameState; unit: Unit }): boolean | undefined {
   void c.state;
   const { unit } = c;
   if (!isBouncyBall(unit) || unit.hp <= 0) return undefined;
   const spent = unit.moveSpent ?? 0;
-  if (spent < BOUNCY_BALL_MOVE) return false;
+  const budget = ballSpeedOf(unit);
+  if (spent < budget) return false;
   return undefined;
 }
 
@@ -350,6 +362,7 @@ export function bouncyOnSpawned(c: { state: GameState; unit: Unit; api?: { hashP
   if (!isBouncyBall(unit)) return;
   const d = ballDirOf(unit);
   if (d[0] !== 0 || d[1] !== 0) return;
+  /* 方向：8 向随机（用 hashPick 或坐标+回合种子）；同时初始化 speed = 基础速度 2、doubled = 0 */
   const n = DIRECTIONS_8.length;
   let pick: number;
   if (c.api?.hashPick) pick = Math.abs(c.api.hashPick(state, unit.x * 31 + unit.y * 7 + state.turn * 65599, n)) % n;

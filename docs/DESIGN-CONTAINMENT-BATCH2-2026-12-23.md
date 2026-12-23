@@ -600,9 +600,11 @@ B 才是核心开门。
   物品 `bouncy-ball`（`unitForm` → 兵种，被动、能力 `bouncy-ball-holder` 带「扔」技能）。
 - **单位级属性**：方向 / 速度 / 本回合已翻倍次数存在**扩展沙盒** `unit.custom['bouncy-ball']`
   （`{ dir:[dx,dy], speed, doubled }`）——**不污染核心 Unit 定义**；同一阵营多颗球各存各的，互不覆盖。
-  方向 **8 向**（含斜向，斜向走对角线）；基础速度 2；速度撞一次 ×2（永久），`doubled` 每回合最多 +3（回合开始清零）。
+  方向 **8 向**（含斜向，斜向走对角线）；**速度就是移动力**（`神速` 的 `baseStats.finalMove` 把 move 覆盖成 speed）：
+  基础速度 2，撞一次 ×2（永久，越跑越快），`doubled` 每回合最多 +3（回合开始清零）；
+  **斜向一步消耗 2 移动力**（直角 1），与引擎「斜向 2 格」口径一致。
 - 运动：**`@bouncy-ball` 席位回合开始时** `settleBouncyBallMovementOnTurnStart` 让球自己逐格直线走：
-  每格 1 点 `moveSpent`（预算 = 移动力 2）；撞上（推格 `blockerAt`：**任何单位** / 城市（非废墟）/
+  每步按方向扣 `moveSpent`（直角 1 / 斜向 2；预算 = 移动力 = 速度）；撞上（推格 `blockerAt`：**任何单位** / 城市（非废墟）/
   高山 / 台地(plateau·highland)）→ 停在前一格、造成 **速度² 伤害**（单位 `hurtPhysical` 且
   `ignoreArmor: true` 直接扣血；城市 `hurtCity`）、速度翻倍（≤3 次/回合）、**镜面反射 + 随机扰动**，
   然后沿新方向继续走剩下的移动力；边界 = 掉头（不耗移动力）；其它地形（森林 / 水 / 沼泽…）照走。

@@ -341,13 +341,40 @@ test('moveBouncyBall 直接调用：移动力 2 格，走出 2 格', () => {
   assert.equal(ball.x, 12, 'x = 12');
 });
 
-test('方向 8 向：斜向沿对角线走（每步 1 格）', () => {
+test('方向 8 向：斜向走对角线、每步消耗 2 移动力（速度 2 只够走 1 步斜向）', () => {
   const s = flat();
   const ball = placeBall(s, 10, 10, [1, 1]);
   const moved = runBallTurn(s, ball);
-  assert.equal(moved, 2, '斜向也走 2 格');
-  assert.equal(ball.x, 12, 'x +2');
-  assert.equal(ball.y, 12, 'y +2（对角线）');
+  assert.equal(moved, 1, '速度 2：斜向一步 2 点 → 只走 1 步');
+  assert.equal(ball.moveSpent, 2, '斜向一步消耗 2 移动力');
+  assert.equal(ball.x, 11, 'x +1');
+  assert.equal(ball.y, 11, 'y +1（对角线）');
+  /* 速度 4 时能走 2 步斜向（对角 2 格） */
+  const s2 = flat();
+  const b2 = placeBall(s2, 10, 10, [1, 1]);
+  b2.custom!['bouncy-ball'] = { dir: [1, 1], speed: 4, doubled: 0 };
+  runBallTurn(s2, b2);
+  assert.equal(b2.x, 12, 'x +2');
+  assert.equal(b2.y, 12, 'y +2（对角 2 格 = 斜向 4 移动力）');
+});
+
+test('速度 = 移动力：撞一次速度翻倍后，下一回合就走得更远', () => {
+  const s = flat();
+  const ball = placeBall(s, 10, 10, [1, 0]);
+  /* 撞一次：速度 2 → 4。movePower 是「剩余移动力」，撞完要把本回合的 moveSpent 清掉再看 */
+  place2(s, 'B', 'militia', 11, 10).hp = 99999;
+  moveBouncyBall(s, ball.id, abilityApi as never);
+  assert.equal(ballSpeedOf(ball), 4, '撞一次速度 2→4');
+  ball.moveSpent = 0;
+  assert.equal(movePower(s, ball), 4, '移动力 = 速度 = 4');
+  /* 清掉障碍、把方向摆正东，下一回合（moveSpent 清 0）走直线能走 4 格 */
+  s.units = s.units.filter((u) => u.type !== 'militia');
+  ball.custom!['bouncy-ball'] = { dir: [1, 0], speed: 4, doubled: 0 };
+  ball.x = 5;
+  ball.y = 15;
+  const before = ball.x;
+  runBallTurn(s, ball);
+  assert.equal(ball.x - before, 4, '速度 4 的球这一回合走了 4 格');
 });
 
 test('真镜面反射：正撞（正东撞正西面）→ 原路返回；斜撞（1,1 撞正西面）→ 折成另一条斜向', () => {
