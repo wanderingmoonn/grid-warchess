@@ -512,3 +512,16 @@
 - 加关卡/字段先看 `validateLevel` 白名单（AGENTS 七·加关卡/加字段的坑）。
 - 别碰 `src/core/v4/`。
 - 每次改完跑对应闸门，`test:rules` 是这一块的主闸。
+
+---
+
+## 十二、2026-12-23 落地：上帝模式多阵营（5/6 家随机图 + 阵营管理）
+
+用户：「上帝模式没法以 3 家 4 家甚至更多家开局」「普通面板里那张『场上』却带上帝的撤走部队按钮，也看不到第三家之后的阵营；应该在上帝面板的『世界修改』页签下放阵营管理，可以撤走部队、删除阵营、增加阵营」。
+
+- **5/6 家随机图可开局**：`generateMultiLayout` 的 `players` 收 `3|4|5|6`；5/6 家城位走**内切圆等分**（5 等分 72°、6 等分 60°、半径 0.40）；地貌不走四人图 90° 旋转，用 `paintBlobsForMany()`（每家 Voronoi 区里各撒一团天险 + 一团树林）；`setup.ts` 原先「5/6 家直接抛错」的分支删掉，改走 `generateMultiLayout`；开局面板人数按钮常驻 2/3/4/5/6，>4 时关双城并把棋盘抬到 20。
+- **阵营管理（世界修改页第一张卡 `godSeatManageHtml`）**：按 `seatsOf(s)` 列**全部在场阵营**（名字 + 兵/城数），每行「撤走部队」（`god-clear` 改按 `data-side` 的真实席位 id）与「删除阵营」（`god-seat-remove`）；底部「增加阵营」（`god-seat-add`，`addSeatForGod` 取空座位 id，默认真人）与「改归属」（`god-seat-shift`）。沙盒函数在 `core/sandbox.ts`：`removeSeatWithThings`（清兵清城摘席，至少留两家）、`addSeatForGod`、`transferOwnership`、`rebuildCityFor`。
+- **普通面板不再塞上帝按钮**：`godFieldHtml` 删除，`PanelInput.godField` 删掉；`god-clear` 的 `data-side` 按在场席位认（不再写死 `B/A`）。
+- 开局面板：人数 > 2 时「对手」栏优先显示每席真人/电脑，且不再把「上帝模式」按钮藏掉（原来 `playerCount > 2` 就不摆）。
+- 测试：`test:rules` 1827 全绿（新增 4 条：删除阵营、增加阵营、5/6 家开局、六人随机图能开）；`smoke-dom` 同步更新两处旧断言（人数按钮 3→5 档、三人局也摆上帝模式）；`test:css`、`draggable`(10)、`imperial-cloud`(12) 绿。
+- 第 4 步「动态席位」的一小块（**上帝模式里**加/删阵营）由此落地；通用「战斗中途任意加席」仍留给第 4 步。
