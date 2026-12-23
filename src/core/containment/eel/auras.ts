@@ -29,9 +29,10 @@ import { boardOf, boardStateOf } from '../../board.ts';
 import { reachableTilesOf, distBetweenUnits } from '../../query.ts';
 import { seatsOf } from '../../types.ts';
 import { nextRandom } from '../../rng.ts';
-import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_MEMORY_AURA } from './data.ts';
+import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_FEAR_AURA_DEPTH, EEL_MEMORY_AURA } from './data.ts';
 import { isContainmentSeat } from '../../ai-meta.ts';
 import { forcedWalk } from '../../forced-move.ts';
+import { mindPullAllowedFor } from '../common/mind-pull.ts';
 import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 
 /** custom 键：被改过阵营的单位记下「原本来自哪个阵营」 */
@@ -178,6 +179,9 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
 export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolean {
   if (victim.id === eel.id || victim.hp <= 0) return false;
   if (victim.owner === eel.owner) return false; // 海鳗自己席位不受恐惧光环影响
+  /* 心智竞争裁决：同一回合被多股心智动作抢时，深度最大的生效（平手都照常）——
+   * 我的深度 45 若不是这一拍该单位被争抢的最大深度之一，就不抢它。 */
+  if (!mindPullAllowedFor(s, victim.owner, victim, EEL_FEAR_AURA_DEPTH)) return false;
   // 2026-12-22 用户：恐惧光环不豁免收容物阵营——其他收容物席的单位照样会被驱赶
   // （只有「记忆修改光环」豁免收容物阵营）
   // 距离按海鳗 3×3 身体外缘算（distBetweenUnits），超过半径就不在光环里
@@ -209,6 +213,7 @@ export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolea
     // 没注入（纯函数单测直接调）：退回直接改坐标
     victim.x = best.x;
     victim.y = best.y;
+    victim.moved = true;
     return true;
   }
   const path = deps.movePath(s, victim, best.x, best.y);
@@ -224,6 +229,9 @@ export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolea
     api: deps.api,
     onMoved: () => deps.refrLayer(s),
   });
+  /* 被操纵着走了 → 这回合已经移动过（`moved` 置真）：之后玩家/AI 不能再指挥它移动
+   * 。不影响攻击（`acted` 不置）。 */
+  if (walked > 0) victim.moved = true;
   return walked > 0;
 }
 
@@ -272,6 +280,23 @@ export function settleEelAuras(c: {
  * 只处理**当前行动方**的单位：别人的单位等轮到它自己再说（这才叫「自己的回合开始」）。
  * 返回被吓跑的单位数。
  */
+/** 恐惧光环这一拍想抢的单位（供心智竞争裁决用）：当前行动方、距某只海鳗 ≤ 半径的单位 */
+export function fearAuraTargetsOf(state: GameState, player: PlayerId): Array<{ unitId: string; depth: number }> {
+  const eels = state.units.filter((u) => u.type === EEL && u.hp > 0);
+  if (eels.length === 0) return [];
+  const out: Array<{ unitId: string; depth: number }> = [];
+  for (const u of state.units) {
+    if (u.owner !== player || u.hp <= 0) continue;
+    for (const eel of eels) {
+      if (eel.id === u.id || u.owner === eel.owner) continue;
+      if (distBetweenUnits(state, eel, u) > EEL_AURA_RADIUS) continue;
+      out.push({ unitId: u.id, depth: EEL_FEAR_AURA_DEPTH });
+      break;
+    }
+  }
+  return out;
+}
+
 export function settleEelFearOnTurnStart(state: GameState, player: PlayerId): number {
   const eels = state.units.filter((u) => u.type === EEL && u.hp > 0);
   if (eels.length === 0) return 0;

@@ -22,7 +22,7 @@ export { POSSESSION_MASK_ITEM } from './data.ts';
 export { POSSESSION_MASK_ABILITY_DEF, MASK_CONVERT_ABILITY_DEF, MASK_PULL_ABILITY_DEF, MASK_HOOKS, isMaskWearer, isWearerOf } from './abilities.ts';
 export { MASK_MASK_AI } from './ai.ts';
 export { MASK_ROT_STATUS_DEF, rotDamageOf, applyRot, hasRot, clearRot, rotDamageAmount, playRotImmediate } from './rot.ts';
-export { settleMaskOnTurnStart, settleMaskAura, maskDropsOn, takeMaskDrop } from './aura.ts';
+export { settleMaskOnTurnStart, settleMaskAura, maskDropsOn, takeMaskDrop, maskAuraTargetsOf } from './aura.ts';
 export { putOnMask, ensureMaskSeat, isMaskSeat, ensureRotForWearers } from './seat.ts';
 
 /**

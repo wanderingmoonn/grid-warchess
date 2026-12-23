@@ -26,6 +26,7 @@ import { distBetweenUnits } from '../../query.ts';
 import { forcedWalk } from '../../forced-move.ts';
 import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 import { askMindGate } from '../common/mind-hook.ts';
+import { mindPullAllowedFor } from '../common/mind-pull.ts';
 import { pullConflictWins } from '../common/info-depth.ts';
 import { EEL_AURA_RADIUS, EEL, EEL_FEAR_AURA_DEPTH } from '../eel/data.ts';
 import { distBetweenUnits as distU } from '../../query.ts';
@@ -120,11 +121,27 @@ export function maskPullBeatenByFear(s: GameState, u: Unit): boolean {
   return false;
 }
 
+/** 面具吸引这一拍想抢的单位（供心智竞争裁决用）：当前行动方、距某张地面具 ≤ 半径的单位 */
+export function maskAuraTargetsOf(s: GameState, player: PlayerId): Array<{ unitId: string; depth: number }> {
+  const out: Array<{ unitId: string; depth: number }> = [];
+  const masks = maskDropsOn(s);
+  if (masks.length === 0) return out;
+  for (const u of s.units) {
+    if (u.hp <= 0 || u.owner !== player) continue;
+    if (alreadyTaken(u)) continue;
+    for (const m of masks) {
+      const d = distBetweenUnits(s, u, { size: 1, x: m.x, y: m.y } as unknown as Unit);
+      if (d <= MASK_AURA_RADIUS) { out.push({ unitId: u.id, depth: MASK_PULL_DEPTH }); break; }
+    }
+  }
+  return out;
+}
+
 /**
  * 每个「地上的面具」结算一次吸引光环（每回合开始对全部面具都调）。
  * 返回这一轮真的戴上面具的单位数。
  */
-export function settleMaskAura(s: GameState, api: MaskApi): number {
+export function settleMaskAura(s: GameState, api: MaskApi, player?: PlayerId): number {
   const deps = forcedWalkDeps();
   if (!deps) return 0;
   let worn = 0;
@@ -135,6 +152,8 @@ export function settleMaskAura(s: GameState, api: MaskApi): number {
     const board = mask.board ?? 'earth';
     const inRange = s.units.filter((u) => {
       if (u.hp <= 0) return false;
+      /* 心智动作只对「当前行动方自己的单位」（它的阵营回合开始时）——2026-12-23 */
+      if (player !== undefined && u.owner !== player) return false;
       if (alreadyTaken(u)) return false;
       if (boardIdOf(u) !== board) return false;
       /* 距离：单位占地外缘到面具格（面具 1×1 占地，用 `size` 占位形状避开 type 查表） */
@@ -142,6 +161,9 @@ export function settleMaskAura(s: GameState, api: MaskApi): number {
     });
     for (const u of inRange) {
       if (u.hp <= 0) continue;
+      /* 心智竞争裁决：同一单位被多股心智动作抢时按深度比——
+       * 低深度的全部无效（我的 35 输给更深的，如恐惧 45），平手照常。 */
+      if (!mindPullAllowedFor(s, player ?? (s.current as PlayerId), u, MASK_PULL_DEPTH)) continue;
       /* 方向冲突裁决：恐惧光环（45）比面具吸引（35）深 → 同时作用时恐惧赢，这一回合不拉 */
       if (maskPullBeatenByFear(s, u)) continue;
       /* 心智扭曲：被心灵坚壁挡下 → 留在原地（下回合光环再试，一直拉扯无法脱身） */
@@ -171,6 +193,8 @@ export function settleMaskAura(s: GameState, api: MaskApi): number {
           u.custom = { ...(u.custom ?? {}), [MASK_PULLED_KEY]: true };
           continue;
         }
+        /* 被操纵着走了 → 这回合已经移动过（moved 置真）：之后玩家/AI 不能再指挥它移动 */
+        u.moved = true;
       }
       const onMaskNow = u.x === mask.x && u.y === mask.y;
       /* 站到了面具格 → 戴上面具；只走到格里（面具格被占）→ 标记「被拉扯」 */
@@ -200,5 +224,5 @@ function tryWear(s: GameState, u: Unit, mask: { x: number; y: number; board?: st
  */
 export function settleMaskOnTurnStart(s: GameState, player: PlayerId, api: MaskApi): number {
   if (player === MASK_SEAT_KEY) ensureRotForWearers(s, player);
-  return settleMaskAura(s, api);
+  return settleMaskAura(s, api, player);
 }

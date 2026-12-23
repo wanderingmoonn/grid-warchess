@@ -41,6 +41,7 @@ import { sameTeam } from './query.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 import { forcedWalk } from './forced-move.ts';
 import { forcedWalkDeps } from './containment/common/forced-walk-hook.ts';
+import { mindPullAllowedFor, registerMindPullSource } from './containment/common/mind-pull.ts';
 
 export const EMPEROR = 'corpse-emperor';
 export const SLUMBER = 'slumber-site';
@@ -2749,6 +2750,27 @@ const CRAFT_MAX = 2;
 const CRAFT_ORDER = [BRONZE_GUARD, SHADOW_GUARD, HORN_GUARD];
 /** 「勾魂」的作用半径（"较大"） */
 const SOUL_RADIUS = 6;
+
+/** 勾魂的信息深度：能力没写深度 = 0（比所有别的收容物心智动作浅） */
+const SOUL_HOOK_DEPTH = 0;
+
+/**
+ * 「勾魂」这一拍想抢的单位（供心智竞争裁决用）：
+ * 当前行动方、距某个勾魂使 ≤ 半径（`SOUL_RADIUS`）的单位。
+ */
+export function soulHookTargetsOf(state: GameState, player: PlayerId): Array<{ unitId: string; depth: number }> {
+  const out: Array<{ unitId: string; depth: number }> = [];
+  const hookers = state.units.filter((h) => h.hp > 0 && apiHasSoulHook(state, h));
+  if (hookers.length === 0) return out;
+  for (const u of state.units) {
+    if (u.owner !== player || u.hp <= 0) continue;
+    for (const h of hookers) {
+      if (h.id === u.id) continue;
+      if (Math.abs(h.x - u.x) + Math.abs(h.y - u.y) <= SOUL_RADIUS) { out.push({ unitId: u.id, depth: SOUL_HOOK_DEPTH }); break; }
+    }
+  }
+  return out;
+}
 /** 「增生光环」的作用半径 */
 const AURA_RADIUS = 3;
 /** 一次最多治疗多少（"有数值上限"） */
@@ -2862,6 +2884,9 @@ const SOUL_HOOK: AbilityDef = {
  */
 function pullOne(state: GameState, u: Unit, _unused?: number): boolean {
   if (u.hp <= 0) return false;
+  /* 心智竞争裁决：被多股心智动作抢时，深度最大的生效（平手都照常）。
+   * 勾魂能力没写深度 = 0 → 只要有更深的（恐惧 45 / 面具吸引 35）在同一拍抢它，就不动它。 */
+  if (!mindPullAllowedFor(state, u.owner, u, SOUL_HOOK_DEPTH)) return false;
   const hookers = state.units.filter((h) => h.hp > 0 && h.id !== u.id && apiHasSoulHook(state, h));
   if (hookers.length === 0) return false;
   const near = hookers.filter((h) => Math.abs(h.x - u.x) + Math.abs(h.y - u.y) <= SOUL_RADIUS);
@@ -8569,3 +8594,7 @@ export function refreshShadow(state: GameState): void {
   }
   state.overlays = { ...(state.overlays ?? {}), [SHADOW_KEY]: [...cells].sort((a, b) => a - b) };
 }
+
+/* 心智竞争裁决：勾魂也是一股「心智动作」——把它登记给仲裁模块。
+ * 深度 0（`soul-hook` 能力没写深度），比恐惧光环 45、面具吸引 35 都浅。 */
+registerMindPullSource({ id: 'soul-hook', targets: (s, player) => soulHookTargetsOf(s, player) });

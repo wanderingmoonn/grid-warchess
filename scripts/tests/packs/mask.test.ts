@@ -23,6 +23,7 @@ import {
 import { addItem, itemsOf, itemDefIn } from '../../../src/core/items.ts';
 import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
+import { mindPullAllowedFor, resetMindPullCache } from '../../../src/core/containment/common/mind-pull.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import {
   POSSESSION_MASK, POSSESSION_MASK_ABILITY, MASK_ROT_STATUS, MASK_ROT_DEPTH, MASK_SEAT_KEY,
@@ -296,6 +297,50 @@ export function run() {
     assert.ok(u.x !== before.x || u.y !== before.y, '被恐惧光环赶走（远离海鳗）');
     /* 面具还在地上 */
     assert.equal(s.drops.length, 1, '面具没被戴走');
+  });
+
+  test('面具吸引只拉「当前行动方的单位」：不是这一方回合时，它的单位不被拉（心智动作只在单位的阵营回合开始）', () => {
+    const s = flat();
+    const u = place2(s, 'B', 'militia', 5, 5); // B 的单位
+    maskDrop(s, 5, 6);
+    nextTurn(s, 'A'); // 这是 A 的回合开始，不是 B 的
+    assert.equal(u.owner, 'B', 'B 的单位在 A 的回合不被拉');
+    assert.equal(s.drops.length, 1, '面具还在原地');
+    /* 轮到 B 的回合 → 才被拉 */
+    nextTurn(s, 'B');
+    assert.equal(u.owner, MASK_SEAT_KEY, 'B 的回合开始 → 被拉并戴上');
+  });
+
+  test('心智竞争裁决：同一单位被恐惧光环(45)与面具吸引(35)同时抢 → 深度大的生效，低深度无效（平手照常）', () => {
+    /* 用 mind-pull 仲裁器直接验证：面具吸引对 u 的深度是 35、恐惧光环是 45 → 面具应被拒 */
+    const s = flat();
+    const eel = place2(s, '@giant-eel', 'giant-eel', 5, 8);
+    eel.owner = '@giant-eel';
+    const u = place2(s, 'A', 'militia', 5, 5); // 距海鳗 3（光环内）、距面具 1
+    maskDrop(s, 5, 4);
+    s.current = 'A';
+    refreshMemory(s);
+    /* 仲裁器这一拍的最大深度 = 45（恐惧），面具的 35 < 45 → 不应允许 */
+    const allowed35 = mindPullAllowedFor(s, 'A', u, 35);
+    assert.equal(allowed35, false, '面具吸引 35 输给恐惧 45 → 这一拍无效');
+    const allowed45 = mindPullAllowedFor(s, 'A', u, 45);
+    assert.equal(allowed45, true, '恐惧 45 是最大深度 → 允许');
+    /* 没有海鳗时（只剩面具吸引 35）→ 允许 */
+    const s2 = flat();
+    const u2 = place2(s2, 'A', 'militia', 5, 5);
+    maskDrop(s2, 5, 4);
+    refreshMemory(s2);
+    assert.equal(mindPullAllowedFor(s2, 'A', u2, 35), true, '没有更深的 → 面具吸引照常');
+  });
+
+  test('被操纵着移动后 moved 置真：之后玩家不能再用 MOVE 指挥它移动', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    maskDrop(s, 5, 7); // 距 2（被吸引）
+    s.current = 'A';
+    refreshMemory(s);
+    nextTurn(s, 'A');
+    assert.equal(u.moved, true, '被面具拉着走了 → moved 置真');
   });
 
   });
