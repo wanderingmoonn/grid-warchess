@@ -31,6 +31,7 @@ import {
   onBouncyBallStep,
   bouncyUnitActions,
   bouncyOnUnitAction,
+  settleBouncyBallDropsOnTurnStart,
   ballSpeedOf,
   ballDirOf,
 } from '../../../src/core/containment/bouncy-ball/index.ts';
@@ -150,6 +151,22 @@ test('异常弹性：每回合最多翻倍 3 次；4 次以后不再翻倍', () 
   assert.equal(ballSpeedOf(ball), 2 * (2 ** BOUNCY_BALL_MAX_BOUNCE_DOUBLE), '最多翻倍 3 次：2→4→8→16，第 4 次不翻');
 });
 
+test('异常弹性：撞到城市 → 速度² 伤害城市 + 速度翻倍 + 反射', () => {
+  const s = flat();
+  const city = { id: 'c1', owner: 'B', x: 8, y: 8, size: 2, hp: 50, era: 1, name: '测试城' } as never;
+  s.cities.push(city);
+  for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    const t = tileAtOn(s, 'earth', 8 + dx, 8 + dy)!;
+    t.terrain = 'city';
+    t.cityId = 'c1';
+  }
+  const ball = placeBall(s, 6, 8, [1, 0]);
+  onBouncyBallStep({ state: s, unit: ball, toX: 8, toY: 8, fromX: 6, fromY: 8, api: abilityApi });
+  assert.equal((s.cities[0] as { hp: number }).hp, 46, '城市 50 → 46（速度² = 4）');
+  assert.equal(ballSpeedOf(ball), 4, '速度翻倍 4');
+  assert.ok(!(ballDirOf(ball)[0] === 1 && ballDirOf(ball)[1] === 0), '反射（不再朝原方向）');
+});
+
 test('可拾取：相邻的任何阵营单位都可以拾取（不同阵营也行）', () => {
   const s = flat();
   const ball = placeBall(s, 10, 10);
@@ -186,6 +203,21 @@ test('落地 / 放出来：没指定方向就随机一个（onUnitSpawned 初始
     const d = b2.custom?.[BOUNCY_DIR_KEY];
     assert.ok(Array.isArray(d) && (d[0] !== 0 || d[1] !== 0), '随机出了方向');
   }
+});
+
+test('物品落在地上 → 变成弹力球单位（独立席位 + 随机方向），drop 被消费掉', () => {
+  const s = flat();
+  s.drops = s.drops ?? [];
+  s.drops.push({ x: 8, y: 8, fromType: `item:${BOUNCY_BALL}` });
+  assert.equal(s.units.length, 0, '开始没有单位');
+  const made = settleBouncyBallDropsOnTurnStart(s, abilityApi as never);
+  assert.equal(made, 1, '生成了一颗球单位');
+  assert.equal(s.units.length, 1, '场上多了一颗球');
+  assert.equal(s.units[0]!.type, BOUNCY_BALL_UNIT, '兵种是 bouncy-ball');
+  assert.equal(s.units[0]!.owner, BOUNCY_BALL_SEAT_KEY, '独立席位 @bouncy-ball');
+  assert.equal((s.drops ?? []).length, 0, 'drop 被消费掉');
+  const d = s.units[0]!.custom?.[BOUNCY_DIR_KEY];
+  assert.ok(Array.isArray(d) && (d[0] !== 0 || d[1] !== 0), '随机方向');
 });
 
 test('单兵 AI：只出 MOVE（朝方向走一步），不出 ATTACK', () => {

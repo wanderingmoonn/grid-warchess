@@ -41,6 +41,7 @@ export {
   reflectDir,
   onBouncyBallStep,
   settleBouncyBallOnTurnStart,
+  settleBouncyBallDropsOnTurnStart,
   moveBouncyBall,
   bouncyUnitActions,
   bouncyOnUnitAction,

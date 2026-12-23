@@ -22,6 +22,7 @@ import { boardIdOf } from '../../board.ts';
 import { distBetweenUnits, coversTile, tileAtOn } from '../../query.ts';
 import {
   BOUNCY_BALL,
+  BOUNCY_BALL_UNIT,
   BOUNCY_BALL_BASE_SPEED,
   BOUNCY_BALL_MAX_BOUNCE_DOUBLE,
   BOUNCY_SPEED_KEY,
@@ -34,6 +35,7 @@ import { isBouncyBallUnit } from './abilities.ts';
 /** 收容包用得到的 api 子集（`onTurnStart` 的 `c.api` 传进来） */
 export interface BouncyApi {
   hurtPhysical: (s: GameState, target: Unit, amount: number, opts?: { source?: Unit; logText?: string }) => number;
+  hurtCity?: (s: GameState, city: import('../../types.ts').City, amount: number, source: Unit, kind?: string) => number;
   pushLog: (s: GameState, p: PlayerId, text: string, open?: boolean) => void;
   hashPick: (s: GameState, salt: number, n: number) => number;
 }
@@ -96,7 +98,7 @@ export function blockerAt(
   ball: Unit,
   x: number,
   y: number,
-): { kind: 'terrain' | 'unit' | 'city'; unit?: Unit } | null {
+): { kind: 'terrain' | 'unit' | 'city'; unit?: Unit; city?: import('../../types.ts').City } | null {
   const board = boardIdOf(ball);
   /* 有别的单位（任意阵营，含自己阵营的球以外） */
   for (const u of s.units) {
@@ -107,7 +109,10 @@ export function blockerAt(
   }
   /* 城市格（`tile.cityId` 有值 = 城格） */
   const t = tileAtOn(s, board, x, y);
-  if (t && t.terrain === 'city') return { kind: 'city' };
+  if (t && t.terrain === 'city') {
+    const city = t.cityId ? s.cities.find((c) => c.id === t.cityId) : undefined;
+    return { kind: 'city', city };
+  }
   /* 地形：只把高山 / 台地当撞（其它地形一律照走，每格 1 消耗） */
   const terr = t?.terrain;
   if (terr === 'mountain' || terr === 'plateau' || terr === 'highland') return { kind: 'terrain' };
@@ -190,9 +195,12 @@ export function onBouncyBallStep(c: {
   }
   const doubled = Number((unit.custom as Record<string, unknown> | undefined)?.[BOUNCY_DOUBLED_KEY] ?? 0);
   const speedBefore = ballSpeedOf(unit);
-  /* 撞击伤害 = 速度²（走护甲） */
+  /* 撞击伤害 = 速度²：撞单位 → 物理伤害（走护甲 `hurtPhysical`）；撞城市 → 打城墙（`hurtCity`） */
   if (br.kind === 'unit' && br.unit) {
     api.hurtPhysical(state, br.unit, speedBefore * speedBefore, { source: unit, logText: `弹力球撞上 ${br.unit.type}，造成 ${speedBefore * speedBefore} 点物理伤害` });
+  } else if (br.kind === 'city' && br.city && api.hurtCity) {
+    const dealt = api.hurtCity(state, br.city, speedBefore * speedBefore, unit, 'bouncy-ball');
+    api.pushLog(state, unit.owner, `弹力球撞上城市，城墙损失 ${dealt} 点耐久`, true);
   }
   /* 速度翻倍（每回合最多 3 次） */
   let speedAfter = speedBefore;
@@ -353,4 +361,29 @@ export function bouncyOnSpawned(c: { state: GameState; unit: Unit; api?: { hashP
   if (c.api?.hashPick) pick = Math.abs(c.api.hashPick(state, unit.x * 31 + unit.y * 7 + state.turn * 65599, 4)) % 4;
   else pick = Math.abs((unit.x * 31 + unit.y * 7 + state.turn * 65599) % 4);
   initBall(state, unit, dirs[pick]!);
+}
+
+/**
+ * **「物品落到地上 → 变成弹力球单位」**（挂在 `CONTAINMENT.hooks.onTurnStart` 最前面）：
+ * 扫 `state.drops` 里所有 `item:bouncy-ball` 掉落 → 删掉这条 drop、在原地生成一颗球单位
+ * （兵种 `bouncy-ball`，独立席位 `@bouncy-ball` 由 onUnitSpawned 认领，方向随机）。
+ *
+ * 为什么放在 onTurnStart：drops 的写入路径很多（上帝模式放地上、放下、死亡掉落……），
+ * 不做每一处特判；每回合开始统一把「地上的弹力球物品」转成单位（幂等：删了 drop 就没了）。
+ */
+export function settleBouncyBallDropsOnTurnStart(s: GameState, api: { spawn: (s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: never, source?: 'internal' | 'external') => void }): number {
+  const drops = s.drops ?? [];
+  let made = 0;
+  const keep: typeof drops = [];
+  for (const d of drops) {
+    if (d.fromType !== `item:${BOUNCY_BALL}`) {
+      keep.push(d);
+      continue;
+    }
+    const board = d.board ?? 'earth';
+    api.spawn(s, s.current, BOUNCY_BALL_UNIT, d.x, d.y, board as never, 'internal');
+    made += 1;
+  }
+  if (made > 0) s.drops = keep;
+  return made;
 }

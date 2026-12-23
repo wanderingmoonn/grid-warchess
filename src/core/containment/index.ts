@@ -56,7 +56,7 @@ import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
 import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_STATUS_DEF } from './toaster/index.ts';
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
-import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS } from './bouncy-ball/index.ts';
+import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart } from './bouncy-ball/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -197,6 +197,10 @@ export const CONTAINMENT: Expansion = {
      * 以后哪个钩子被多个收容物共用，也照这个方式串起来（别用 `...A.hooks, ...B.hooks`）。
      */
     onTurnStart: (c) => {
+      /* 弹力球「物品落在地上 → 变成单位」：先把 drops 里的 item:bouncy-ball 转成球单位
+       * （独立席位 @bouncy-ball 由 onUnitSpawned 认领；方向随机）。放在最前：
+       * 这一回合就能看到球单位。 */
+      settleBouncyBallDropsOnTurnStart(c.state, c.api as never);
       /* 烤面包机光环（物品，能力深度 56）：每个「单位的回合初」给光环内单位贴 2 层
        * 「我是一个烤面包机」；层数 >10 → 阵营转变（变「烤面包机」阵营、随机乱走不攻击）。
        * 放在最前：先算这回合的环境影响，被变了阵营的单位这一回合就按新阵营处理。 */
