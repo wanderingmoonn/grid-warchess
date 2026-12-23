@@ -71,7 +71,10 @@ try {
   fixture.players.B.gold = 98765;
   fixture.log.push({ turn: 1, player: 'B', text: 'other-seat-private-log' });
 
+  const ownTile = a.y * fixture.w + a.x;
+  fixture.overlays = { shadow: [ownTile, hidden] };
   const created = await post<Opened>('/rooms', { mode: 'current', state: fixture, token: tokenA });
+  assert.deepEqual(created.snapshot.state.overlays?.shadow, [ownTile], '暗影只传本席看见的格子');
   const room = `/rooms/${created.snapshot.code}`;
   assert.equal(created.seat, 'A');
   assert.equal(created.snapshot.state.tiles[hidden]?.terrain, 'void');
@@ -368,11 +371,28 @@ try {
     action: { type: 'MOVE', unitId: fogMover.id, x: fogTarget % fogNow.w, y: Math.floor(fogTarget / fogNow.w) },
   });
   assert.equal(fogMove.canUndo, true, '带雾局走一步后仍应能撤回（不因视野变化变灰）');
+  const passive = { token: tokenB, sinceRevision: fogRoom.snapshot.revision, turnOnly: true };
+  await post(fogRoute + '/chat', { token: tokenA, message: '还在行动' });
+  const waiting = await post<RoomUpdate>(fogRoute + '/snapshot', { ...passive, chatAfter: 0 });
+  assert.ok(waiting.deferred && !('state' in waiting), '对方同回合移动，等待方不收完整局面');
+  assert.equal(waiting.messages?.[0]?.body, '还在行动', '等候不影响聊天');
+  for (const body of [
+    { ...passive, token: tokenA }, { ...passive, turnOnly: false }, { ...passive, token: undefined },
+  ]) {
+    const full = await post<RoomUpdate>(fogRoute + '/snapshot', body);
+    assert.ok('state' in full, '本席、主动同步和观战都能查看最新局面');
+  }
   const fogUndo = await post<RoomSnapshot>(fogRoute + '/undo', { token: tokenA, revision: fogMove.revision });
   assert.deepEqual(fogUndo.state.units.find((unit) => unit.id === fogMover.id), fogMover, '撤回回到原位');
 
+  const afterUndo = await post<RoomUpdate>(fogRoute + '/snapshot', passive);
+  assert.ok(afterUndo.deferred && !('state' in afterUndo), '对方撤回仍不重绘');
+  await post(fogRoute + '/action', { token: tokenA, revision: fogUndo.revision, action: { type: 'END_TURN' } });
+  const handoff = await post<RoomUpdate>(fogRoute + '/snapshot', passive);
+  assert.ok('state' in handoff && handoff.current === 'B', '交接时直接取最终局面');
   const botFixture = createMatch({
     ...DEFAULT_CONFIG, size: 12, aiOpponent: true, aiAlly: false, aiSeats: ['B'], aiLevel: 'basic',
+    expansionIds: ['blackout', 'cultivation', 'dark-turmoil', 'era-arms'],
   }, 20260103);
   const bot = await post<Opened>('/rooms', { mode: 'current', state: botFixture, token: tokenA });
   const botRoom = '/rooms/' + bot.snapshot.code;
@@ -380,9 +400,24 @@ try {
   const botCurrent = await post<RoomSnapshot>(botRoom + '/action', {
     token: tokenA, revision: 0, action: { type: 'END_TURN' },
   });
+  const job = { token: tokenA, revision: botCurrent.revision, background: true };
+  const startedJobs = await Promise.all([post(botRoom + '/auto', job), post(botRoom + '/auto', job)]);
+  assert.deepEqual(startedJobs, [{ pending: true }, { pending: true }]);
+  assert.ok((await post<RoomInfo>(botRoom + '/info', {})).thinking, '电脑计算时房间可以响应');
+  await post(botRoom + '/chat', { token: tokenA, message: '电脑回合中' });
+  const whilePlaying = await post<RoomUpdate>(botRoom + '/snapshot', {
+    token: tokenA, sinceRevision: botCurrent.revision, chatAfter: 0,
+  });
+  assert.equal(whilePlaying.messages?.[0]?.body, '电脑回合中');
+  assert.ok(whilePlaying.thinking && !('state' in whilePlaying));
   const botPlayed = await post<RoomSnapshot>(botRoom + '/auto', { token: tokenA, revision: botCurrent.revision });
   assert.equal(botPlayed.revision, botCurrent.revision + 1);
   assert.equal(botPlayed.state.current, 'A');
+  const botEnd = await post<RoomUpdate>(botRoom + '/snapshot', {
+    token: tokenA, sinceRevision: botCurrent.revision, turnOnly: true,
+  });
+  assert.ok('state' in botEnd && botEnd.revision === botPlayed.revision && !botEnd.thinking,
+    '新旧客户端同时请求同一个电脑回合也只推进一次');
 
   const draftFixture = createMatch({
     ...DEFAULT_CONFIG, size: 12, draftMode: true, aiOpponent: false, aiAlly: false, aiSeats: [],
@@ -404,6 +439,9 @@ try {
   });
   assert.equal(banned.revision, 2);
   assert.equal(banned.turn, 1);
+  assert.ok('state' in await post<RoomUpdate>(bp + '/snapshot', {
+    token: tokenB, sinceRevision: started.revision, turnOnly: true,
+  }), '选卡不受等候合并影响');
   console.log('联机回归通过：席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡。');
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));

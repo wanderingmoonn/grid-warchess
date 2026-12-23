@@ -86,6 +86,9 @@ export function roomView(full, seat, publicSeed, view) {
     starmap: source.starmap,
     transit: source.transit?.map((trip) => trip.owner === seat ? trip : { ...trip, cargo: [] }),
     recon: source.recon?.filter((mark) => mark.owner === seat),
+    // 只同步本席当前能看见的暗影。不从裁剪后的单位反推，也不泄露雾外的投影范围。
+    overlays: full.overlays?.shadow
+      ? { shadow: full.overlays.shadow.filter((i) => visible[EARTH]?.has(i)) } : undefined,
     revealed: source.revealed,
     pendingEgg: source.pendingEgg?.owner === seat ? source.pendingEgg : undefined,
     fallen: source.fallen?.filter((record) => record.owner === seat),
