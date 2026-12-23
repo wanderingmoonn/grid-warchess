@@ -340,13 +340,15 @@ export function run() {
     assert.equal(s.tiles[pool + 0].terrain === SACRIFICE_POOL && pool % s.w === 5, true, '献祭池落在河（水格）上');
   });
 
-  test('「自己挑落点」只属于献祭池：螺旋路被外部纳入时仍走默认（就在 at 那格）', () => {
-    // 这套挑格子是献祭池地形的东西，不要把螺旋路也搞成这个。
+  test('螺旋路被外部纳入：找一片 5×5 平原整块覆盖（不是只改 at 那格）；没平原就随机 5×5', () => {
+    // 2026-12-23 用户定：螺旋路进场 = 尽可能找一片 5×5 的平原一次性覆盖；
+    // 没有平原 → 随机 5×5；都比 5×5 小 → 覆盖全图。这里造一块全平原地图验证前一条。
     const s = flat();
-    for (let y = 0; y < s.h; y += 1) s.tiles[y * s.w + 5].terrain = 'water';
-    assert.equal(pickTerrainPlacement(s, SPIRAL_ROAD, abilityApi.hashPick), null, '螺旋路自己不声明落点');
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     fireExternalEnter(s, 'terrain', SPIRAL_ROAD, { board: 'earth', x: 10, y: 10 }, 'A');
-    assert.equal(s.tiles[10 * s.w + 10].terrain, SPIRAL_ROAD, '默认就在 at 那格');
+    const roads = s.tiles.filter((t) => t.terrain === SPIRAL_ROAD).length;
+    assert.equal(roads, 25, '整块 5×5 都是螺旋路（25 格）');
+    /* 落点是随机挑的一片 5×5，不保证包含玩家点的 at 那格 —— 这是「找一片平原覆盖」的预期行为 */
   });
 
   test('落点：靠边的城市不会把「接近城」的收容物放到地图外（不灭孽蜥那次的同类问题）', () => {

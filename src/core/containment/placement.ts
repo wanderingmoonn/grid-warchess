@@ -28,7 +28,7 @@ export function installContainmentPlacement(deps: {
   visibleQuery = deps.visibleTo;
 }
 
-export type PlacementKind = 'eel' | 'land-hidden' | 'near-city-or-building';
+export type PlacementKind = 'eel' | 'land-hidden' | 'near-city-or-building' | 'near-city' | 'near-solo-ai' | 'spiral-road';
 
 /** 收容物自己的兵种定义不认识就返回 null（不该发生） */
 function defOf(s: GameState, id: string): UnitTypeDef | null {
@@ -338,6 +338,116 @@ export function pickNearCityOrBuilding(
 }
 
 /**
+ * **城市附近**（现实稳定锚 / 烤面包机 / 弹力球物品 / 资料卷）：城占地外扩 2 格内的可站陆地格。
+ * 没城市 → null（调用方走兜底）。
+ */
+export function pickNearCity(
+  s: GameState,
+  typeId: string,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+  salt: number,
+): { board: string; x: number; y: number } | null {
+  const cand: Array<{ board: string; x: number; y: number }> = [];
+  for (const city of s.cities ?? []) {
+    const cb = boardIdOf(city);
+    for (let dy = -city.size - 2; dy <= city.size + 2; dy++) {
+      for (let dx = -city.size - 2; dx <= city.size + 2; dx++) {
+        const x = city.x + dx;
+        const y = city.y + dy;
+        if (!fitAt(s, typeId, cb, x, y)) continue;
+        cand.push({ board: cb, x, y });
+      }
+    }
+  }
+  if (cand.length === 0) return null;
+  const p = cand[hashPick(s, salt ^ 0x2b2b, cand.length)]!;
+  return { board: p.board, x: p.x, y: p.y };
+}
+
+/**
+ * **没有单兵 AI 的收容物附近**（绝对排斥动力装甲）：找一只在场、兵种没写 `aiProfile`、
+ * 也没有 `seat`（不是独立席位/单兵 AI 操控）的收容物，在它周围 2 格内挑一格能站的；
+ * 没有这种收容物 → null（调用方 → 城市附近 → 兜底）。
+ */
+export function pickNearSoloAi(
+  s: GameState,
+  typeId: string,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+  salt: number,
+): { board: string; x: number; y: number } | null {
+  const cand: Array<{ board: string; x: number; y: number }> = [];
+  for (const u of s.units) {
+    if (u.hp <= 0) continue;
+    const ud = s.unitTypes[u.type];
+    if (!ud || typeof ud.traits?.['containment:anomaly'] !== 'string') continue;
+    /* 排除有单兵 AI 的（aiProfile / seat） */
+    if (ud.aiProfile || ud.seat) continue;
+    const ub = boardIdOf(u);
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const x = u.x + dx;
+        const y = u.y + dy;
+        if (!fitAt(s, typeId, ub, x, y)) continue;
+        cand.push({ board: ub, x, y });
+      }
+    }
+  }
+  if (cand.length === 0) return null;
+  const p = cand[hashPick(s, salt ^ 0x3c3c, cand.length)]!;
+  return { board: p.board, x: p.x, y: p.y };
+}
+
+/**
+ * **螺旋路**（地形型）：找一片**尽可能 5×5 的平原**，一次性把整块 5×5 覆盖成 `spiral-road`。
+ *
+ * 口径（用户 2026-12-23）：
+ *   · 先找 5×5 全是「平原」(plain) 的区域 → 随机挑一块；
+ *   · 没有 → 随机找个 5×5 的地方（不要求全是平原）进场；
+ *   · 地图比 5×5 小 → 直接覆盖全图；
+ *   · 地形进场走正常的地形修改逻辑（`changeTerrain` → 信息深度裁决），
+ *     这里只负责算出「改哪几格」；`placeContainmentTerrain` 逐格调 `api.changeTerrain`。
+ *
+ * 返回要改成螺旋路的格子列表（可能跨多张图？只取 earth 那张图；别的图不碰）。
+ */
+export function pickSpiralRoadCells(
+  s: GameState,
+  hashPick: (s: GameState, salt: number, n: number) => number,
+  salt = 1,
+): Array<{ x: number; y: number }> | null {
+  const b = 'earth';
+  const g = boardOf(s, b as never);
+  if (!g || g.w === 0 || g.h === 0) return null;
+  const SIZE = 5;
+  /* 地图小于 5×5 → 覆盖全图 */
+  if (g.w < SIZE || g.h < SIZE) {
+    const all: Array<{ x: number; y: number }> = [];
+    for (let y = 0; y < g.h; y += 1) for (let x = 0; x < g.w; x += 1) all.push({ x, y });
+    return all;
+  }
+  const plain: Array<{ x: number; y: number }> = [];
+  const any: Array<{ x: number; y: number }> = [];
+  for (let y = 0; y <= g.h - SIZE; y += 1) {
+    for (let x = 0; x <= g.w - SIZE; x += 1) {
+      let ok = true;
+      for (let dy = 0; dy < SIZE && ok; dy += 1) {
+        for (let dx = 0; dx < SIZE; dx += 1) {
+          const t = g.tiles[(y + dy) * g.w + (x + dx)];
+          if (!t || t.terrain !== 'plain') { ok = false; break; }
+        }
+      }
+      if (ok) plain.push({ x, y });
+      any.push({ x, y });
+    }
+  }
+  const pool = plain.length > 0 ? plain : any;
+  if (pool.length === 0) return null;
+  const p = pool[hashPick(s, salt ^ 0x5a5a, pool.length)]!;
+  const cells: Array<{ x: number; y: number }> = [];
+  for (let dy = 0; dy < SIZE; dy += 1) for (let dx = 0; dx < SIZE; dx += 1) cells.push({ x: p.x + dx, y: p.y + dy });
+  return cells;
+}
+
+/**
  * 统一兜底（作者 2026-12-22）：**随机一个位置**——不管是不是空地、有没有单位。
  * 用当前棋盘上的任意一格（只要求存在）。
  *
@@ -403,7 +513,13 @@ export function pickPlacement(
         ? 'land-hidden'
         : typeId === 'horror-elder' || typeId === 'immortal-lizard'
           ? 'near-city-or-building'
-          : null;
+          : typeId === 'reality-anchor' || typeId === 'toaster' || typeId === 'bouncy-ball'
+            ? 'near-city'
+            : typeId === 'absolute-repulse-power-armor'
+              ? 'near-solo-ai'
+              : typeId === 'spiral-road'
+                ? 'spiral-road'
+                : null;
 
   if (kind === 'eel') {
     return (
@@ -417,6 +533,18 @@ export function pickPlacement(
   }
   if (kind === 'near-city-or-building') {
     return pickNearCityOrBuilding(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt, typeId);
+  }
+  if (kind === 'near-city') {
+    return pickNearCity(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt, typeId);
+  }
+  if (kind === 'near-solo-ai') {
+    return pickNearSoloAi(s, typeId, hashPick, salt) ?? pickNearCity(s, typeId, hashPick, salt) ?? pickFallback(s, hashPick, salt, typeId);
+  }
+  /* 地形型（螺旋路）由 `pickTerrainPlacement` 走；这里给个兜底坐标（不放在 5×5 那套上） */
+  if (kind === 'spiral-road') {
+    const cells = pickSpiralRoadCells(s, hashPick, salt);
+    if (cells && cells.length > 0) return { board: 'earth', x: cells[0]!.x, y: cells[0]!.y };
+    return pickFallback(s, hashPick, salt, typeId);
   }
   return pickFallback(s, hashPick, salt, typeId);
 }
@@ -437,6 +565,34 @@ export function pickItemPlacement(
   hashPick: (s: GameState, salt: number, n: number) => number,
   salt = 1,
 ): { board: string; x: number; y: number } | null {
+  /* 资料卷 / 烤面包机 / 弹力球（物品形态）：城市附近（没有城市 → 任意陆地 → 兜底） */
+  if (itemId === 'dossier' || itemId === 'toaster' || itemId === 'bouncy-ball') {
+    const nearCity = pickNearCity(s, itemId, hashPick, salt);
+    if (nearCity) return nearCity;
+    const land: Array<{ board: string; x: number; y: number }> = [];
+    eachBoardCell(s, (b, x, y, terrain) => {
+      if (terrain === 'water' || terrain === 'deep' || terrain === 'shallow') return;
+      land.push({ board: b, x, y });
+    });
+    if (land.length === 0) return pickFallback(s, hashPick, salt);
+    const pick = land[hashPick(s, salt ^ 0x2c2c, land.length)]!;
+    return { board: pick.board, x: pick.x, y: pick.y };
+  }
+  /* 绝对排斥动力装甲：**没有单兵 AI 的收容物附近** → 没有 → 城市附近 → 兜底 */
+  if (itemId === 'absolute-repulse-power-armor') {
+    const nearSolo = pickNearSoloAi(s, itemId, hashPick, salt);
+    if (nearSolo) return nearSolo;
+    const nearCity = pickNearCity(s, itemId, hashPick, salt);
+    if (nearCity) return nearCity;
+    const land: Array<{ board: string; x: number; y: number }> = [];
+    eachBoardCell(s, (b, x, y, terrain) => {
+      if (terrain === 'water' || terrain === 'deep' || terrain === 'shallow') return;
+      land.push({ board: b, x, y });
+    });
+    if (land.length === 0) return pickFallback(s, hashPick, salt);
+    const pick = land[hashPick(s, salt ^ 0x2d2d, land.length)]!;
+    return { board: pick.board, x: pick.x, y: pick.y };
+  }
   /* 法棍进场=随机一个陆地格（不像药瓶要挑城市附近） */
   if (itemId === 'sharpest-baguette') {
     const land: Array<{ board: string; x: number; y: number }> = [];

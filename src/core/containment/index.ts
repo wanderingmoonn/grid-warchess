@@ -437,19 +437,32 @@ export function buildUnfieldedCandidates(): Array<{
   id: string;
   name: string;
   forms: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
+  main: { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string };
 }> {
   const out: Array<{
     kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
     id: string;
     name: string;
     forms: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
+    main: { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string };
   }> = [];
   const byAnomaly = new Map<string, (typeof out)[number]>();
+  /*
+   * 每只收容物的**主体**（进场时真正放出来的那一个形态）：
+   * 变体 / 衍生物（卵、收割者、可移动现实稳定锚、单兵现实稳定锚、弹力球物品……）
+   * 只参与「在场」扫描，**不会被选中进场**。
+   */
+  const ANOMALY_MAIN: Record<string, { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }> = {
+    'chicken-human': { kind: 'unit', id: 'chicken-human' },       // 不是卵
+    'sacrifice-pool': { kind: 'terrain', id: 'sacrifice-pool' },  // 不是收割者
+    'reality-anchor': { kind: 'unit', id: 'reality-anchor' },     // 不是可移动形态 / 单兵物品
+    'bouncy-ball': { kind: 'unit', id: 'bouncy-ball' },           // 不是物品形态
+  };
   const addForm = (kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;
     let entry = byAnomaly.get(key);
     if (!entry) {
-      entry = { kind, id: key, name, forms: [] };
+      entry = { kind, id: key, name, forms: [], main: ANOMALY_MAIN[key] ?? { kind, id } };
       byAnomaly.set(key, entry);
       out.push(entry);
     }
@@ -457,8 +470,7 @@ export function buildUnfieldedCandidates(): Array<{
   };
   for (const m of CONTAINMENT_MODULES) {
     /* 地形先收集：它才是"这只收容物的本体"（`forms[0]` = 主形态，`id`/`name` 取第一形态）。
-     * 螺旋路是地形型收容物，定义上没写 traits，这里按 id 补一个 anomaly 归并键（不然放出它时
-     * 「在场」判定只认地形 id 自己，和别的地形型一样）。 */
+     * 螺旋路是地形型收容物，定义上没写 traits，这里按 id 补一个 anomaly 归并键。 */
     for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly'] ?? t.id);
     for (const u of m.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
     for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, it.traits?.['containment:anomaly']);

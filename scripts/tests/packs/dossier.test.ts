@@ -17,6 +17,8 @@ import {
 } from '../../../src/core/containment/dossier/index.ts';
 import { unfieldedContainmentOf, setUnfieldedCandidateSource } from '../../../src/core/containment/spiral-road/index.ts';
 import { buildUnfieldedCandidates } from '../../../src/core/containment/index.ts';
+import { pickPlacement, pickItemPlacement, pickSpiralRoadCells } from '../../../src/core/containment/placement.ts';
+import { abilityApi } from '../../../src/core/rules.ts';
 import { test, assert, fresh, place2 } from '../support.ts';
 import { addItem } from '../../../src/core/items.ts';
 
@@ -97,5 +99,64 @@ export function run() {
       /* 恢复候选源 */
       setUnfieldedCandidateSource(() => buildUnfieldedCandidates());
     }
+  });
+}
+
+export function runPlacementAudit(): void {
+  console.log('\n收容 · 进场落点（主体 / 变体·衍生物 / 新落点规则）');
+}
+
+/** 收容物「进场主体」与落点回归用例（2026-12-23 用户定） */
+export function runPlacementCases(): void {
+  test('进场主体：否决人类→鸡人（非卵）、献祭池→地形（非收割者）、现实稳定锚→建筑（非可移动/单兵）、弹力球→兵种（非物品）', () => {
+    const cands = buildUnfieldedCandidates();
+    const byName = (n: string) => cands.find((c) => c.name === n);
+    assert.deepEqual(byName('否决人类')!.main, { kind: 'unit', id: 'chicken-human' }, '否决人类主体=鸡人');
+    assert.deepEqual(byName('献祭池')!.main, { kind: 'terrain', id: 'sacrifice-pool' }, '献祭池主体=地形');
+    assert.deepEqual(byName('现实稳定锚')!.main, { kind: 'unit', id: 'reality-anchor' }, '现实稳定锚主体=建筑');
+    assert.deepEqual(byName('弹力球')!.main, { kind: 'unit', id: 'bouncy-ball' }, '弹力球主体=兵种');
+    /* 衍生物仍在 forms 里（扫描「在场」用），但不在 main 里 */
+    assert.ok(byName('否决人类')!.forms.some((f) => f.id === 'chicken-egg'), '卵在 forms');
+    assert.ok(byName('献祭池')!.forms.some((f) => f.id === 'reaper'), '收割者在 forms');
+    assert.ok(byName('现实稳定锚')!.forms.some((f) => f.id === 'reality-anchor-cart'), '可移动锚在 forms');
+  });
+
+  test('落点：城市附近（现实稳定锚 / 烤面包机 / 资料卷 / 弹力球）', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s.current = 'A';
+    s.cities.push({ id: 'c1', owner: 'A', x: 10, y: 10, size: 2, hp: 50, era: 1, name: 'T' } as never);
+    for (const [kind, id] of [['unit', 'reality-anchor'], ['item', 'toaster'], ['item', 'dossier'], ['unit', 'bouncy-ball'], ['item', 'bouncy-ball']] as const) {
+      const at = kind === 'unit' ? pickPlacement(s, id, abilityApi.hashPick) : pickItemPlacement(s, id, abilityApi.hashPick);
+      assert.ok(at, `${id} 有落点`);
+      assert.ok(Math.abs(at!.x - 10) <= 4 && Math.abs(at!.y - 10) <= 4, `${id} 落在城市附近（${at!.x},${at!.y}）`);
+    }
+  });
+
+  test('落点：动力装甲 → 无单兵 AI 的收容物附近（现实稳定锚 @(8,8)）；无它 → 城市附近', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s.current = 'A';
+    s.cities = [];
+    s.units.push({ id: 'u1', type: 'reality-anchor', owner: 'A', x: 8, y: 8, hp: 120, kills: 0, moved: false, acted: false } as never);
+    const at = pickItemPlacement(s, 'absolute-repulse-power-armor', abilityApi.hashPick);
+    assert.ok(at, '有落点');
+    assert.ok(Math.abs(at!.x - 8) <= 2 && Math.abs(at!.y - 8) <= 2, `落在锚附近（${at!.x},${at!.y}）`);
+    const s2 = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s2.current = 'A';
+    s2.cities = [];
+    s2.units.push({ id: 'c1', type: 'tower', owner: 'A', x: 10, y: 10, hp: 50, kills: 0, moved: false, acted: false } as never);
+    /* 只有带单兵 AI 的收容物（雕像）在场时 → 不靠近它，改走城市附近/兜底 */
+    s2.units.push({ id: 's1', type: 'statue', owner: 'A', x: 8, y: 8, hp: 100, kills: 0, moved: false, acted: false } as never);
+    const at2 = pickItemPlacement(s2, 'absolute-repulse-power-armor', abilityApi.hashPick);
+    assert.ok(at2, '仍有落点（没有无 AI 收容物 → 走兜底）');
+  });
+
+  test('落点：螺旋路 → 找 5×5 平原整块覆盖（25 格）', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    const cells = pickSpiralRoadCells(s, abilityApi.hashPick);
+    assert.equal(cells?.length, 25, '5×5 整数格');
+    const xs = new Set(cells!.map((c) => c.x));
+    const ys = new Set(cells!.map((c) => c.y));
+    assert.equal(xs.size, 5, '宽 5');
+    assert.equal(ys.size, 5, '高 5');
   });
 }

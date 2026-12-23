@@ -16,6 +16,10 @@
  *
  * 每次触发：把候选里未进场的筛出来 → 随机挑**一只**放出来（作者：不要全放出来）。
  *
+ * **进场只放「主体」**（`UnfieldedCandidate.main`）：变体/衍生物（卵、收割者、可移动现实稳定锚、
+ * 单兵现实稳定锚、弹力球物品形态……）只参与「在场」扫描，**不会被选中进场**——
+ * 见 `containment/index.ts` 的 `ANOMALY_MAIN` 表。
+ *
  * 候选清单（收容包全部的收容物）由 `containment/index.ts` 在模块加载后注入，
  * 避免 `spiral-road` 反向 import 装配车间造成循环依赖。
  */
@@ -37,11 +41,20 @@ export interface UnfieldedCandidate {
   id: string;
   name: string;
   /**
-   * 这只收容物的**全部形态**。
-   * 没写时只有它自己那一种；写了会和别的形态归成一只（如 献祭池地形 + 收割者）。
+   * 这只收容物的**全部形态**（主体 + 变体/衍生物）。
    * 扫描在场：**任一形态在场 = 整只在场**（不会被再放一次）。
    */
   forms?: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
+  /**
+   * 这只收容物从外部进场时**真正要放出来**的那一个形态（主体）：
+   *   · 否决人类 → 鸡人（不是它的卵）；献祭池 → 献祭池地形（不是收割者）；
+   *     现实稳定锚 → 建筑（不是可移动形态 / 单兵物品）；弹力球 → 兵种（不是物品）。
+   * 不写 = 用 `forms[0]`。
+   *
+   * 每个收容物**必须**写 `main`（测试会卡）：否则后来的人会把「没有 `main` / 走兜底」
+   * 误认为「这只没写进场逻辑」——其实只是没声明主体。
+   */
+  main?: { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string };
 }
 
 let candidateSource: ((s: GameState) => UnfieldedCandidate[]) | null = null;
@@ -142,8 +155,8 @@ export function releaseUnfieldedContainment(
   const cand = unfieldedContainmentOf(s);
   if (cand.length === 0) return null;
   const pick = cand[api.hashPick(s, (at.x * 92821 + at.y * 68917 + s.turn * 131) >>> 0, cand.length)]!;
-  // 优先用主形态放（forms[0]；没有就按 kind/id）
-  const main = pick.forms?.[0] ?? { kind: pick.kind, id: pick.id };
+  // 放出**主体**（`main`；没写就退回 forms[0] / kind·id）——绝不放变体/衍生物
+  const main = pick.main ?? pick.forms?.[0] ?? { kind: pick.kind, id: pick.id };
   const ok = api.releaseIntoMatch(s, main.kind, main.id, { at, by });
   if (!ok) return null;
   return pick.name;

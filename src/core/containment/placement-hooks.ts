@@ -12,7 +12,7 @@
 import type { ExpansionHooks } from '../expansions.ts';
 import type { GameState, PlayerId, Terrain } from '../types.ts';
 import { boardOf } from '../board.ts';
-import { pickItemPlacement, pickPlacement, pickTerrainPlacement } from './placement.ts';
+import { pickItemPlacement, pickPlacement, pickTerrainPlacement, pickSpiralRoadCells } from './placement.ts';
 
 /** 收容物从外部进场（单位型）：自己挑位置 → 放下 → 认领 */
 export function placeContainmentUnit(
@@ -40,6 +40,22 @@ export function placeContainmentTerrain(
   terrainId: string,
   api: { hashPick: (s: GameState, salt: number, n: number) => number; changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean },
 ): boolean {
+  /* 螺旋路：找一片 5×5 平原 → 整块覆盖成螺旋路；每格都走 `api.changeTerrain`（信息深度裁决）。 */
+  if (terrainId === 'spiral-road') {
+    const cells = pickSpiralRoadCells(s, api.hashPick);
+    if (!cells || cells.length === 0) return false;
+    let changed = 0;
+    for (const c of cells) {
+      if (api.changeTerrain) {
+        if (api.changeTerrain(s, 'earth' as never, c.x, c.y, terrainId as Terrain)) changed += 1;
+      } else {
+        const g = boardOf(s, 'earth' as never);
+        const tile = g.tiles[c.y * g.w + c.x];
+        if (tile) { tile.terrain = terrainId as Terrain; changed += 1; }
+      }
+    }
+    return changed > 0;
+  }
   const at = pickTerrainPlacement(s, terrainId, api.hashPick);
   if (!at) return false;
   const g = boardOf(s, at.board as never);
