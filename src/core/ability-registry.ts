@@ -39,7 +39,7 @@ for (const e of EXPANSIONS) {
  * 2026-12-19：信息深度比较（收容物侧）要按 id 查 `AbilityDef.infoDepth`。
  */
 injectAbilityLookup((id) => byId.get(id));
-/* 2026-12-22：能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
+/* 能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
 injectAbilitySkillLookup((id) => byId.get(id)?.skills);
 
 /**

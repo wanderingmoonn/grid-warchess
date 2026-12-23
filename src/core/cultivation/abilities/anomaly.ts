@@ -117,7 +117,7 @@ export const ANOMALY: AbilityDef = {
   // 而异象要作用在敌方回合。真正的时机在 hooks.ts 的 extraVision / onTurnEnd。
 };
 
-/* 2026-12-22：能力已改名「逆天者」（defier.ts），能力定义改用 DEFIER/WAN_XIE；
+/* 能力已改名「逆天者」（defier.ts），能力定义改用 DEFIER/WAN_XIE；
  * 这里保留旧的隐藏能力定义（id 仍是 'anomaly'）只为老存档里还带着它的人——
  * 效果（点亮格）一样。新修士不会再拿到它（unlock 表已换成 DEFIER）。 */
 

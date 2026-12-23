@@ -11404,7 +11404,7 @@ export function cityName(city: City): string {
 registerVisionSources((s, p, fn) => {
   forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit }));
 });
-/* 2026-12-22：视线遮挡也要知道观察者自己的高度修正（`query.ts` 不能 import 本文件，注入） */
+/* 视线遮挡也要知道观察者自己的高度修正（`query.ts` 不能 import 本文件，注入） */
 registerVisionSourceHeight((s, unit) => {
   const tile = tileUnder(s, unit);
   return unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tile) ?? 'plain');

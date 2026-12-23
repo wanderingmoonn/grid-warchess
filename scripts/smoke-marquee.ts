@@ -90,7 +90,7 @@ await tick(400);
 
 const doc = window.document;
 
-/* 2026-12-21：上帝模式侧栏改成两级页签（普通面板｜上帝面板 → 世界修改｜兵种货架｜物品增删）。
+/* 上帝模式侧栏改成两级页签（普通面板｜上帝面板 → 世界修改｜兵种货架｜物品增删）。
    地形笔刷在「上帝面板 → 世界修改」里——点一下切过去，再找 chip。 */
 function openWorldTab(doc) {
   doc.querySelector('[data-act="god-top"][data-top="god"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

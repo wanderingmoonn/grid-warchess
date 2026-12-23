@@ -81,7 +81,7 @@ await tick(400);
 
 const doc = window.document;
 
-/* 2026-12-21：上帝模式侧栏改成两级页签（普通面板｜上帝面板 → 世界修改｜兵种货架｜物品增删）。
+/* 上帝模式侧栏改成两级页签（普通面板｜上帝面板 → 世界修改｜兵种货架｜物品增删）。
    地形笔刷在「上帝面板 → 世界修改」里——点一下切过去，再找 chip。 */
 function openWorldTab(doc) {
   doc.querySelector('[data-act="god-top"][data-top="god"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -133,7 +133,7 @@ assert.equal(
   `拖到一半这五格都该换过 class：${mid.join(' / ')}`,
 );
 assert.ok(mid.every((c) => c.includes('t-forest')), `笔刷是森林，五格都该是林子：${mid.join(' / ')}`);
-/* 2026-12-21：正俯视与斜俯视共用棋盘画布（743671ab 删了 `dataset.v` 的疏密标记）——
+/* 正俯视与斜俯视共用棋盘画布（743671ab 删了 `dataset.v` 的疏密标记）——
    这里只守「五格都变成了森林」这一条规则（上面已经断言了 `t-forest`）。 */
 
 board.dispatchEvent(ev('pointerup', pointAt(row.x + 4, row.y)));
@@ -145,7 +145,7 @@ assert.ok(
 assert.ok(tileAt(2, 2).className.includes('tile'), '别的格子还在（格子节点是复用的，不该被重建掉）');
 
 /* 2. 摆一个兵：货架节点不许被整块换掉，但「场上」的数字要跟着 +1 */
-/* 2026-12-21：上帝模式侧栏改成两级页签——「场上」卡在「普通面板」里（我们刚从世界修改页切走），
+/* 上帝模式侧栏改成两级页签——「场上」卡在「普通面板」里（我们刚从世界修改页切走），
    所以要先把面板切回普通面板再取它的数字；货架则在「上帝面板→兵种货架」里，
    取完数字再切到兵种货架页 */
 doc.querySelector('[data-act="god-top"][data-top="normal"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

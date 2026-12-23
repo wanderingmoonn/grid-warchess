@@ -233,7 +233,7 @@ check('普通兵：说明短，原样铺着（给两行字加一次点击是添�
 
 console.log('宗门大殿的法术清单');
 
-/* 2026-12-21：单位侧栏改成三页签（基础信息｜动作｜背包）后，宗门大殿的「法术清单」（单位动作块）在「动作」页 */
+/* 单位侧栏改成三页签（基础信息｜动作｜背包）后，宗门大殿的「法术清单」（单位动作块）在「动作」页 */
 const sectHost = mountDefault(cult, { selectedUnit: sect, unitTab: 'action' });
 const acts = () => sectHost.querySelectorAll('[data-act="unit-action"]').length;
 

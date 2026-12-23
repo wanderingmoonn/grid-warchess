@@ -89,7 +89,7 @@ function sample(over: Partial<LevelDef> = {}): LevelDef {
 
 /* ── 1. 注册表：装得进去，且不污染内置 ─────────────────────────── */
 line('1. 用户关卡注册表');
-/* 2026-12-21：`allLevels()` 现在 = 内置 LEVELS + 教学关 + 主线 + 额外关（见 level.ts）——
+/* `allLevels()` 现在 = 内置 LEVELS + 教学关 + 主线 + 额外关（见 level.ts）——
    基线要拿「没有用户关卡时的 allLevels()」来量，不能只数 LEVELS */
 const builtinCount = allLevels().length;
 check(allLevels().length === builtinCount, '一开始没有用户关卡（不污染内置表）', `现在 ${allLevels().length} 张`);
