@@ -18,6 +18,11 @@
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
+import { walkingLegs, type Step } from './march.ts';
+import { breathe, flutter, settle } from './idle.ts';
+import type { LimbPose } from './combat-joints.ts';
+import { flapPhase, magicGlow } from './combat-fantasy.ts';
 
 interface FantasyEra1Mat {
   edge: string;
@@ -156,6 +161,7 @@ function strokeSeg(
 }
 
 function drawGroundShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, alpha = 0.32): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = `rgba(26, 22, 16, ${alpha})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.12, 0, Math.PI * 2);
@@ -171,14 +177,25 @@ function drawGoblinGruntBody(
   pal: TeamClothPalette,
   m: FantasyEra1Mat,
   weapon: 'club' | 'knife',
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
 ): void {
   drawGroundShadow(ctx, 1.4, 0.5, 4.0, 1.6);
 
   // 细瘦屈膝双腿（佝偻冲前）
-  poly(ctx, [[-1.8, -5.6], [-0.4, -5.6], [-1.6, -1.6], [-2.7, -1.8]], m.gobShade, m.edge, 0.48);
-  poly(ctx, [[-2.9, -1.8], [-1.3, -1.6], [-1.2, 0.1], [-3.0, 0.0]], m.gobShade);
-  poly(ctx, [[0.2, -5.5], [1.6, -5.5], [2.4, -1.4], [1.0, -1.6]], m.gobMid, m.edge, 0.48);
-  poly(ctx, [[0.8, -1.6], [2.5, -1.4], [2.7, 0.3], [0.8, 0.3]], m.gobLit);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.gobMid, m.gobShade, m.gobShade, 5.6);
+  } else {
+    poly(ctx, [[-1.8, -5.6], [-0.4, -5.6], [-1.6, -1.6], [-2.7, -1.8]], m.gobShade, m.edge, 0.48);
+    poly(ctx, [[-2.9, -1.8], [-1.3, -1.6], [-1.2, 0.1], [-3.0, 0.0]], m.gobShade);
+    poly(ctx, [[0.2, -5.5], [1.6, -5.5], [2.4, -1.4], [1.0, -1.6]], m.gobMid, m.edge, 0.48);
+    poly(ctx, [[0.8, -1.6], [2.5, -1.4], [2.7, 0.3], [0.8, 0.3]], m.gobLit);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, weapon === 'knife');
+  if (j?.lean) settle(ctx, 0, -6.5, j.lean);
 
   // 破烂锯齿粗麻腰布（赤膊露瘦肋，完全无甲）
   poly(ctx, [
@@ -217,6 +234,9 @@ function drawGoblinGruntBody(
 
   // 粗糙原始武器 + 完整双臂（补齐左平衡爪臂，无独臂违和）
   poly(ctx, [[-2.3 + lean, -10.4], [-1.0 + lean, -10.2], [-3.2, -7.8], [-4.2, -8.5]], m.gobShade, m.edge, 0.44);
+  ctx.save();
+  const swing = (j?.strike ?? 0) * 1.12 - (j?.load ?? 0) * 0.62;
+  if (swing) settle(ctx, 1.4 + lean, -10.2, swing);
   if (weapon === 'club') {
     // 粗糙带节木棒（高举前挥）
     poly(ctx, [[0.8 + lean, -10.5], [2.1 + lean, -10.1], [4.4, -12.4], [3.4, -13.2]], m.gobLit, m.edge, 0.46);
@@ -235,6 +255,8 @@ function drawGoblinGruntBody(
     ], m.rustMid, m.edge, 0.44);
     strokeSeg(ctx, 4.1, -7.9, 7.6, -9.0, m.boneMid, 0.36);
   }
+  ctx.restore();
+  ctx.restore();
 }
 
 function paintGoblinGrunt(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -245,15 +267,17 @@ function paintGoblinGrunt(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   // 后排持锈刀哥布林（适度拉开间距，武器与前排零遮挡）
   ctx.save();
   ctx.translate(-4.2, -2.6);
+  reactRank(ctx, opts, true);
   ctx.scale(0.92, 0.92);
-  drawGoblinGruntBody(ctx, pal, m, 'knife');
+  drawGoblinGruntBody(ctx, pal, m, 'knife', opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
 
   // 前排举木棒哥布林
   ctx.save();
   ctx.translate(3.5, 1.6);
+  reactRank(ctx, opts, false);
   ctx.scale(0.98, 0.98);
-  drawGoblinGruntBody(ctx, pal, m, 'club');
+  drawGoblinGruntBody(ctx, pal, m, 'club', opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
 
   ctx.restore();
@@ -268,15 +292,26 @@ function drawGoblinThrowerBody(
   pal: TeamClothPalette,
   m: FantasyEra1Mat,
   throwing: boolean,
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
 ): void {
   drawGroundShadow(ctx, 1.6, 0.5, 4.3, 1.7);
 
   // 弓步低伏双腿（穿林疾奔感）
-  poly(ctx, [[-2.2, -5.8], [-0.6, -5.8], [-2.8, -1.2], [-4.0, -1.5]], m.gobShade, m.edge, 0.48);
-  poly(ctx, [[0.2, -5.8], [1.8, -5.8], [3.2, -1.0], [1.8, -1.2]], m.gobMid, m.edge, 0.48);
-  // 兽皮缠脚绑带
-  poly(ctx, [[-3.8, -1.7], [-2.5, -1.4], [-2.4, 0.2], [-3.9, 0.1]], m.hideDark);
-  poly(ctx, [[1.7, -1.3], [3.2, -1.1], [3.4, 0.4], [1.7, 0.4]], m.hideMid);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.gobMid, m.gobShade, m.hideDark, 5.8);
+  } else {
+    poly(ctx, [[-2.2, -5.8], [-0.6, -5.8], [-2.8, -1.2], [-4.0, -1.5]], m.gobShade, m.edge, 0.48);
+    poly(ctx, [[0.2, -5.8], [1.8, -5.8], [3.2, -1.0], [1.8, -1.2]], m.gobMid, m.edge, 0.48);
+    // 兽皮缠脚绑带
+    poly(ctx, [[-3.8, -1.7], [-2.5, -1.4], [-2.4, 0.2], [-3.9, 0.1]], m.hideDark);
+    poly(ctx, [[1.7, -1.3], [3.2, -1.1], [3.4, 0.4], [1.7, 0.4]], m.hideMid);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, !throwing);
+  if (j?.lean) settle(ctx, 0, -6.5, j.lean);
 
   // 背后柳条标枪筒（插着两根备用标枪，一眼区分普通小兵与投矛手！）
   poly(ctx, [[-4.4, -12.6], [-2.2, -12.2], [-1.0, -7.2], [-3.2, -7.6]], m.hideMid, m.edge, 0.48);
@@ -319,8 +354,6 @@ function drawGoblinThrowerBody(
   const jy0 = throwing ? -16.6 : -14.8;
   const jx1 = throwing ? 9.2 : 7.8;
   const jy1 = throwing ? -19.8 : -20.8;
-  strokeSeg(ctx, jx0, jy0, jx1, jy1, m.edge, 1.28);
-  strokeSeg(ctx, jx0, jy0, jx1, jy1, m.woodLit, 0.68);
   const dx = jx1 - jx0;
   const dy = jy1 - jy0;
   const len = Math.hypot(dx, dy) || 1;
@@ -328,29 +361,41 @@ function drawGoblinThrowerBody(
   const uy = dy / len;
   const nx = -uy;
   const ny = ux;
-  // 细锐骨石尖矛头（修长锋利，避免粗笨铅笔感）
-  poly(ctx, [
-    [jx1 - ux * 0.2, jy1 - uy * 0.2],
-    [jx1 + ux * 0.8 - nx * 0.62, jy1 + uy * 0.8 - ny * 0.62],
-    [jx1 + ux * 3.4, jy1 + uy * 3.4],
-    [jx1 + ux * 0.8 + nx * 0.62, jy1 + uy * 0.8 + ny * 0.62],
-  ], m.boneLit, m.edge, 0.42);
-  // 枪尾小阵营稳定羽饰
-  poly(ctx, [
-    [jx0 + ux * 0.6, jy0 + uy * 0.6],
-    [jx0 - ux * 1.4 - nx * 0.9, jy0 - uy * 1.4 - ny * 0.9],
-    [jx0 - ux * 0.4, jy0 - uy * 0.4],
-    [jx0 - ux * 1.4 + nx * 0.9, jy0 - uy * 1.4 + ny * 0.9],
-  ], pal.lit, m.edgeSoft, 0.34);
-  // 前伸平衡瞄准臂 + 高举握杆投矛臂
-  poly(ctx, [[1.0 + lean, -11.0], [2.2 + lean, -10.6], [4.4, -12.0], [3.6, -12.8]], m.gobMid, m.edge, 0.44);
   const gx = jx0 + dx * 0.34;
   const gy = jy0 + dy * 0.34;
+
+  // 前伸平衡瞄准臂
+  poly(ctx, [[1.0 + lean, -11.0], [2.2 + lean, -10.6], [4.4, -12.0], [3.6, -12.8]], m.gobMid, m.edge, 0.44);
+
+  // 投矛臂 + 标枪（蓄力后拉 -> 挥臂投出 -> 脱手）
+  ctx.save();
+  const cast = (j?.release ?? 0) * 0.85 - (j?.pull ?? 0) * 0.45;
+  if (cast) settle(ctx, -0.8 + lean, -11.0, cast);
+  if (!j?.empty) {
+    strokeSeg(ctx, jx0, jy0, jx1, jy1, m.edge, 1.28);
+    strokeSeg(ctx, jx0, jy0, jx1, jy1, m.woodLit, 0.68);
+    // 细锐骨石尖矛头（修长锋利，避免粗笨铅笔感）
+    poly(ctx, [
+      [jx1 - ux * 0.2, jy1 - uy * 0.2],
+      [jx1 + ux * 0.8 - nx * 0.62, jy1 + uy * 0.8 - ny * 0.62],
+      [jx1 + ux * 3.4, jy1 + uy * 3.4],
+      [jx1 + ux * 0.8 + nx * 0.62, jy1 + uy * 0.8 + ny * 0.62],
+    ], m.boneLit, m.edge, 0.42);
+    // 枪尾小阵营稳定羽饰
+    poly(ctx, [
+      [jx0 + ux * 0.6, jy0 + uy * 0.6],
+      [jx0 - ux * 1.4 - nx * 0.9, jy0 - uy * 1.4 - ny * 0.9],
+      [jx0 - ux * 0.4, jy0 - uy * 0.4],
+      [jx0 - ux * 1.4 + nx * 0.9, jy0 - uy * 1.4 + ny * 0.9],
+    ], pal.lit, m.edgeSoft, 0.34);
+  }
   poly(ctx, [[-1.6 + lean, -11.2], [-0.2 + lean, -11.0], [gx + 0.6, gy + 0.6], [gx - 0.7, gy - 0.2]], m.gobLit, m.edge, 0.46);
   ctx.beginPath();
   ctx.arc(gx, gy, 0.85, 0, Math.PI * 2);
   ctx.fillStyle = m.gobLit;
   ctx.fill();
+  ctx.restore();
+  ctx.restore();
 }
 
 function paintGoblinSpearthrower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -360,14 +405,16 @@ function paintGoblinSpearthrower(ctx: CanvasRenderingContext2D, pal: TeamClothPa
 
   ctx.save();
   ctx.translate(-4.2, -2.8);
+  reactRank(ctx, opts, true);
   ctx.scale(0.92, 0.92);
-  drawGoblinThrowerBody(ctx, pal, m, false);
+  drawGoblinThrowerBody(ctx, pal, m, false, opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.5, 1.6);
+  reactRank(ctx, opts, false);
   ctx.scale(0.98, 0.98);
-  drawGoblinThrowerBody(ctx, pal, m, true);
+  drawGoblinThrowerBody(ctx, pal, m, true, opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
 
   ctx.restore();
@@ -383,10 +430,11 @@ function drawSingleBat(
   pal: TeamClothPalette,
   m: FantasyEra1Mat,
   flap: 'high' | 'mid',
+  wingBeat = 0,
 ): void {
-  // 严格对称的双翼参数（高扬 / 平掠两种同向振翅，绝不出现一高一低）
-  const liftY = flap === 'high' ? -5.8 : -3.2;
-  const tipY = flap === 'high' ? -4.2 : -1.4;
+  // 严格对称的双翼参数（高扬 / 平掠两种同向振翅，动态叠加对称上下扑动）
+  const liftY = (flap === 'high' ? -5.8 : -3.2) + wingBeat * 2.8;
+  const tipY = (flap === 'high' ? -4.2 : -1.4) + wingBeat * 3.8;
 
   // 1. 远侧右翼（3/4 透视略偏右上、色阶略沉）
   ctx.beginPath();
@@ -460,25 +508,34 @@ function paintPoisonBat(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   drawGroundShadow(ctx, 4.4, sy - 0.3, 3.8, 1.4, a);
   drawGroundShadow(ctx, 0.2, sy + 1.2, 4.4, 1.6, a * 1.15);
 
+  const animated = Boolean(opts.idle || opts.march || opts.combat);
+  const p0 = animated ? flapPhase(opts, 9.5, 0) : 0;
+  const p1 = animated ? flapPhase(opts, 9.5, 2.1) : 0;
+  const p2 = animated ? flapPhase(opts, 9.5, 4.2) : 0;
+  const dive = (opts.pose?.joints?.front.strike ?? 0) * 0.28;
+
   // 后左上小蝠
   ctx.save();
-  ctx.translate(-5.4, -18.8);
+  ctx.translate(-5.4, -18.8 + (animated ? Math.sin(p0) * 1.1 : 0));
+  if (dive) ctx.rotate(dive);
   ctx.scale(0.84, 0.84);
-  drawSingleBat(ctx, pal, m, 'high');
+  drawSingleBat(ctx, pal, m, 'high', animated ? Math.sin(p0) : 0);
   ctx.restore();
 
   // 右上僚机蝠
   ctx.save();
-  ctx.translate(4.8, -16.2);
+  ctx.translate(4.8, -16.2 + (animated ? Math.sin(p1) * 1.1 : 0));
+  if (dive) ctx.rotate(dive);
   ctx.scale(0.88, 0.88);
-  drawSingleBat(ctx, pal, m, 'mid');
+  drawSingleBat(ctx, pal, m, 'mid', animated ? Math.sin(p1) : 0);
   ctx.restore();
 
   // 前中领头蝠
   ctx.save();
-  ctx.translate(-0.2, -10.8);
+  ctx.translate(-0.2, -10.8 + (animated ? Math.sin(p2) * 1.2 : 0));
+  if (dive) ctx.rotate(dive);
   ctx.scale(1.02, 1.02);
-  drawSingleBat(ctx, pal, m, 'high');
+  drawSingleBat(ctx, pal, m, 'high', animated ? Math.sin(p2) : 0);
   ctx.restore();
 
   ctx.restore();
@@ -493,14 +550,25 @@ function drawZombieBody(
   pal: TeamClothPalette,
   m: FantasyEra1Mat,
   front: boolean,
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
 ): void {
   drawGroundShadow(ctx, 1.6, 0.6, 4.8, 1.9);
 
   // 沉重僵直双腿
-  poly(ctx, [[-2.4, -7.8], [-0.5, -7.8], [-1.4, -0.4], [-3.0, -0.5]], m.clothShade, m.edge, 0.54);
-  poly(ctx, [[0.1, -7.8], [2.1, -7.6], [2.4, -0.2], [0.6, -0.2]], m.clothMid, m.edge, 0.54);
-  poly(ctx, [[-3.1, -0.6], [-1.1, -0.5], [-1.0, 0.5], [-3.2, 0.5]], m.hideDark);
-  poly(ctx, [[0.5, -0.4], [2.7, -0.3], [2.9, 0.7], [0.5, 0.7]], m.hideDark);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.clothMid, m.clothShade, m.hideDark, 7.6);
+  } else {
+    poly(ctx, [[-2.4, -7.8], [-0.5, -7.8], [-1.4, -0.4], [-3.0, -0.5]], m.clothShade, m.edge, 0.54);
+    poly(ctx, [[0.1, -7.8], [2.1, -7.6], [2.4, -0.2], [0.6, -0.2]], m.clothMid, m.edge, 0.54);
+    poly(ctx, [[-3.1, -0.6], [-1.1, -0.5], [-1.0, 0.5], [-3.2, 0.5]], m.hideDark);
+    poly(ctx, [[0.5, -0.4], [2.7, -0.3], [2.9, 0.7], [0.5, 0.7]], m.hideDark);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, !front);
+  if (j?.lean) settle(ctx, 0, -8.8, j.lean);
 
   // 驼背前倾躯干 + 破损锯齿阵营殓布（显出腐朽与破败感，彻底区别于规整活人步兵）
   const lean = front ? 1.5 : 1.1;
@@ -542,6 +610,9 @@ function drawZombieBody(
   strokeSeg(ctx, hx + 0.4, hy + 0.8, hx + 1.4, hy + 0.6, m.edge, 0.55);
 
   // 经典蹒跚平伸双僵臂（后排僵尸双臂前伸抓挠，一眼认出丧尸剪影！）
+  ctx.save();
+  const slam = (j?.strike ?? 0) * 0.55 - (j?.load ?? 0) * 0.32;
+  if (slam) settle(ctx, 1.4 + lean, -13.6, slam);
   if (!front) {
     // 远侧平伸僵臂
     poly(ctx, [[1.6 + lean, -14.4], [2.6 + lean, -13.9], [6.6, -13.8], [6.3, -12.8], [1.4 + lean, -13.3]], m.zombShade, m.edge, 0.48);
@@ -564,6 +635,8 @@ function drawZombieBody(
     // 盾面残破阵营漆纹
     poly(ctx, [[2.6, -11.7], [4.7, -11.5], [4.5, -9.5], [2.5, -9.7]], pal.mid);
   }
+  ctx.restore();
+  ctx.restore();
 }
 
 function paintZombie(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -573,14 +646,16 @@ function paintZombie(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 
   ctx.save();
   ctx.translate(-3.8, -2.6);
+  reactRank(ctx, opts, true);
   ctx.scale(0.95, 0.95);
-  drawZombieBody(ctx, pal, m, false);
+  drawZombieBody(ctx, pal, m, false, opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
 
   ctx.save();
   ctx.translate(3.0, 1.5);
+  reactRank(ctx, opts, false);
   ctx.scale(1.02, 1.02);
-  drawZombieBody(ctx, pal, m, true);
+  drawZombieBody(ctx, pal, m, true, opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
 
   ctx.restore();
@@ -596,6 +671,8 @@ function paintSerpentMan(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.2, 0.8, 8.8, 3.4);
+  const j = opts.pose?.joints?.front;
+  const slither = opts.march ? Math.sin(opts.march.front.phase) * opts.march.front.weight * 0.08 : 0;
 
   // 1. 粗壮盘绕的厚鳞蛇尾（坚实稳重，呼应 8 甲硬壳）
   const tailGrad = ctx.createLinearGradient(-8.5, -5.0, 6.5, 1.0);
@@ -604,6 +681,8 @@ function paintSerpentMan(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   tailGrad.addColorStop(1, m.serpShade);
 
   // 后盘尾段
+  ctx.save();
+  if (slither) ctx.scale(1 + slither, 1 - slither * 0.5);
   ctx.beginPath();
   ctx.moveTo(-2.0, -8.6);
   ctx.quadraticCurveTo(-8.8, -7.2, -9.2, -2.6);
@@ -633,6 +712,11 @@ function paintSerpentMan(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   strokeSeg(ctx, -1.6, 0.2, -1.4, 1.4, m.serpShade, 0.48);
   strokeSeg(ctx, 1.4, 0.2, 1.6, 1.3, m.serpShade, 0.48);
   strokeSeg(ctx, 4.0, -0.2, 4.3, 0.7, m.serpShade, 0.45);
+  ctx.restore();
+
+  ctx.save();
+  breathe(ctx, opts.idle, false);
+  if (j?.lean) settle(ctx, 0, -9.5, j.lean);
 
   // 蛇尾腰部厚实垂摆与阵营缠腰布
   poly(ctx, [[-3.4, -10.8], [3.0, -10.6], [3.6, -5.8], [-3.2, -6.0]], m.serpMid, m.edge, 0.6);
@@ -683,6 +767,9 @@ function paintSerpentMan(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   strokeSeg(ctx, 3.6, -19.7, 5.1, -19.3, pal.lit, 0.45);
 
   // 4. 远侧手臂与淬毒青铜曲刃镰剑（Khopesh，刃缘微泛翠绿毒液珠）
+  ctx.save();
+  const slash = (j?.strike ?? 0) * 1.15 - (j?.load ?? 0) * 0.62;
+  if (slash) settle(ctx, 3.4, -16.2, slash);
   poly(ctx, [[2.6, -16.8], [4.2, -16.2], [6.4, -13.6], [5.0, -12.6], [2.4, -15.2]], m.serpMid, m.edge, 0.5);
   // 曲刃青铜弯刀
   strokeSeg(ctx, 4.8, -12.2, 6.2, -13.8, m.woodDark, 1.35);
@@ -709,6 +796,8 @@ function paintSerpentMan(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.arc(10.5, -18.2, 0.75, 0, Math.PI * 2);
   ctx.fillStyle = m.venom;
   ctx.fill();
+  magicGlow(ctx, opts, 10.5, -18.2, 1.8, m.herbGlow, 0.9);
+  ctx.restore();
 
   // 5. 近侧厚重青铜圆龟甲盾（强化 8 甲重防剪影）
   poly(ctx, [[-4.0, -16.8], [-2.4, -16.6], [-2.2, -12.4], [-3.8, -12.6]], m.serpLit, m.edge, 0.48);
@@ -732,6 +821,7 @@ function paintSerpentMan(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.fill();
 
   ctx.restore();
+  ctx.restore();
 }
 
 /* =========================================================================
@@ -744,12 +834,22 @@ function paintOrcShaman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.6, 0.7, 7.0, 2.8);
+  const step = opts.march?.front;
+  const j = opts.pose?.joints?.front;
 
   // 1. 粗壮稳健兽人双腿与毛皮裹胫
-  poly(ctx, [[-3.4, -8.2], [-0.8, -8.2], [-1.8, -0.6], [-4.2, -0.8]], m.orcShade, m.edge, 0.56);
-  poly(ctx, [[0.4, -8.2], [3.0, -8.0], [3.6, -0.4], [1.2, -0.4]], m.orcMid, m.edge, 0.56);
-  poly(ctx, [[-4.3, -3.6], [-1.5, -3.4], [-1.6, 0.4], [-4.5, 0.3]], m.hideDark, m.edge, 0.5);
-  poly(ctx, [[1.0, -3.5], [3.6, -3.3], [3.9, 0.6], [1.0, 0.6]], m.hideMid, m.edge, 0.5);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.orcMid, m.orcShade, m.hideDark, 8.0);
+  } else {
+    poly(ctx, [[-3.4, -8.2], [-0.8, -8.2], [-1.8, -0.6], [-4.2, -0.8]], m.orcShade, m.edge, 0.56);
+    poly(ctx, [[0.4, -8.2], [3.0, -8.0], [3.6, -0.4], [1.2, -0.4]], m.orcMid, m.edge, 0.56);
+    poly(ctx, [[-4.3, -3.6], [-1.5, -3.4], [-1.6, 0.4], [-4.5, 0.3]], m.hideDark, m.edge, 0.5);
+    poly(ctx, [[1.0, -3.5], [3.6, -3.3], [3.9, 0.6], [1.0, 0.6]], m.hideMid, m.edge, 0.5);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, false);
+  if (j?.lean) settle(ctx, 0, -9.5, j.lean);
 
   // 2. 部落阵营围裙腰布 + 宽厚兽人躯干
   poly(ctx, [[-4.0, -10.2], [3.8, -10.0], [4.4, -5.2], [-4.2, -5.6]], pal.mid, m.edge, 0.58);
@@ -794,18 +894,22 @@ function paintOrcShaman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   poly(ctx, [[hx + 1.8, hy - 2.4], [hx + 3.6, hy - 4.4], [hx + 1.0, hy - 3.0]], m.boneMid, m.edge, 0.42);
 
   // 4. 原始盘结原木图腾杖（顶端小兽颅骨 + 垂挂阵营布条 + 克制草药治疗微光）
+  ctx.save();
+  const cast = (j?.release ?? 0) * 0.48 - (j?.pull ?? 0) * 0.28;
+  if (cast) settle(ctx, 5.4, -12.4, cast);
   const sx = 6.2;
   strokeSeg(ctx, sx - 0.6, 0.4, sx + 0.4, -22.2, m.edge, 2.35);
   strokeSeg(ctx, sx - 0.6, 0.4, sx + 0.4, -22.2, m.woodMid, 1.4);
   strokeSeg(ctx, sx - 0.4, 0.2, sx + 0.2, -22.0, m.woodLit, 0.5);
   // 杖顶阵营图腾飘带
-  poly(ctx, [[sx + 0.2, -19.8], [sx - 2.2, -16.8], [sx - 1.0, -16.2], [sx + 0.6, -18.8]], pal.mid, m.edgeSoft, 0.38);
-  poly(ctx, [[sx + 0.4, -19.6], [sx + 2.8, -16.4], [sx + 1.8, -15.8], [sx + 0.1, -18.6]], pal.lit, m.edgeSoft, 0.38);
+  poly(ctx, flutter(opts.idle, [[sx + 0.2, -19.8], [sx - 2.2, -16.8], [sx - 1.0, -16.2], [sx + 0.6, -18.8]], true), pal.mid, m.edgeSoft, 0.38);
+  poly(ctx, flutter(opts.idle, [[sx + 0.4, -19.6], [sx + 2.8, -16.4], [sx + 1.8, -15.8], [sx + 0.1, -18.6]], true), pal.lit, m.edgeSoft, 0.38);
   // 极其克制的青绿治疗草药微晕（不抢高阶法师风头）
   ctx.beginPath();
   ctx.arc(sx + 0.4, -22.8, 3.3, 0, Math.PI * 2);
   ctx.fillStyle = m.herbGlow;
   ctx.fill();
+  magicGlow(ctx, opts, sx + 0.4, -22.8, 4.2, m.herbGlow, 0.3);
   // 杖顶雕刻角兽小颅骨
   poly(ctx, [
     [sx - 1.2, -23.8], [sx + 2.0, -23.8], [sx + 1.5, -21.4], [sx - 0.7, -21.4],
@@ -824,6 +928,7 @@ function paintOrcShaman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.arc(6.0, -12.4, 1.2, 0, Math.PI * 2);
   ctx.fillStyle = m.orcLit;
   ctx.fill();
+  ctx.restore();
   poly(ctx, [[-4.4, -15.8], [-2.8, -15.4], [-5.2, -12.0], [-6.8, -12.8]], m.orcMid, m.edge, 0.5);
   ctx.beginPath();
   ctx.arc(-6.0, -12.4, 1.05, 0, Math.PI * 2);
@@ -834,12 +939,14 @@ function paintOrcShaman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.arc(-6.6, -13.6, 2.1, 0, Math.PI * 2);
   ctx.fillStyle = m.herbGlow;
   ctx.fill();
+  magicGlow(ctx, opts, -6.6, -13.6, 2.8, m.herbGlow, 1.9);
   poly(ctx, [[-8.0, -13.2], [-5.2, -13.2], [-5.7, -11.8], [-7.5, -11.8]], m.boneLit, m.edge, 0.42);
   ctx.beginPath();
   ctx.arc(-6.6, -13.4, 0.75, 0, Math.PI * 2);
   ctx.fillStyle = m.venom;
   ctx.fill();
 
+  ctx.restore();
   ctx.restore();
 }
 
@@ -887,12 +994,12 @@ function paintGoblinWarcamp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   strokeSeg(ctx, -6.2, -2.0, -7.6, -24.4, m.woodMid, 1.3);
   strokeSeg(ctx, -9.8, -21.2, -4.8, -22.2, m.woodLit, 1.15);
   // 锯齿状撕裂阵营旗面
-  poly(ctx, [
+  poly(ctx, flutter(opts.idle, [
     [-7.4, -22.0], [1.4, -23.0], [-0.4, -20.2], [1.8, -18.0], [-7.0, -17.0],
-  ], pal.mid, m.edge, 0.52);
-  poly(ctx, [
+  ]), pal.mid, m.edge, 0.52);
+  poly(ctx, flutter(opts.idle, [
     [-7.2, -21.8], [-2.2, -22.3], [-2.8, -17.6], [-6.9, -17.2],
-  ], pal.lit);
+  ]), pal.lit);
   // 旗杆顶兽骨挂饰
   poly(ctx, [[-8.6, -24.6], [-6.6, -24.6], [-7.0, -22.8], [-8.2, -22.8]], m.boneLit, m.edge, 0.42);
   poly(ctx, [[-8.5, -24.4], [-10.0, -25.8], [-7.8, -24.8]], m.boneMid);
@@ -925,13 +1032,15 @@ function paintGoblinWarcamp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   poly(ctx, [[2.0, -6.8], [4.8, -3.4], [3.8, 1.8], [2.6, 1.8]], pal.shade, m.edge, 0.45);
 
   // 5. 营前原始武器矛架（右前）+ 小篝火堆（左前）
-  // 左前小营火与石圈
+  // 左前小营火与石圈（火苗轻曳）
   ctx.beginPath();
   ctx.ellipse(-6.6, 2.4, 2.5, 1.1, 0, 0, Math.PI * 2);
   ctx.fillStyle = m.rustDark;
   ctx.fill();
-  poly(ctx, [[-7.4, 2.2], [-6.6, -1.2], [-5.7, 2.2]], m.fireMid);
-  poly(ctx, [[-7.0, 2.1], [-6.5, 0.0], [-6.1, 2.1]], m.fireLit);
+  const flicker = opts.idle ? Math.sin(opts.idle.wheel * 6.5) * 0.55 : 0;
+  poly(ctx, [[-7.4, 2.2], [-6.6 + flicker * 0.4, -1.2 - flicker], [-5.7, 2.2]], m.fireMid);
+  poly(ctx, [[-7.0, 2.1], [-6.5 - flicker * 0.3, 0.0 - flicker * 0.6], [-6.1, 2.1]], m.fireLit);
+  magicGlow(ctx, opts, -6.6, 0.6, 3.0, 'rgba(244, 185, 75, 0.28)', 0.5);
 
   // 右前斜靠木矛架
   strokeSeg(ctx, 5.8, 2.4, 8.6, -5.8, m.woodLit, 1.0);

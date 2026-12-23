@@ -44,6 +44,8 @@ const works = new Set([
   'cnt_armorwall',
   'cnt_bunker',
   'cnt_hq',
+  'goblin-warcamp',
+  'earth-wall',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 

@@ -55,8 +55,36 @@ const groups: Record<Travel, string[]> = {
     'hmg',
     'cnt_specops',
     'cnt_atgm',
+    'goblin-grunt',
+    'goblin-spearthrower',
+    'zombie',
+    'serpent-man',
+    'orc-shaman',
+    'swordsman',
+    'ranger',
+    'priest',
+    'thief',
+    'bard',
+    'witch',
+    'skeleton',
+    'slimelet',
+    'phantom',
+    'slime',
+    'goblin-trapper',
+    'orc-grunt',
+    'orc-chieftain',
   ],
-  ride: ['knight', 'med_horsearcher', 'hussar', 'gp_cuirassier', 'gp_dragoon'],
+  ride: [
+    'knight',
+    'med_horsearcher',
+    'hussar',
+    'gp_cuirassier',
+    'gp_dragoon',
+    'elite-cavalry',
+    'wolf-rider',
+    'spider-rider',
+    'centaur',
+  ],
   elephant: ['anc_elephant'],
   cart: [
     'anc_chariot',
@@ -104,6 +132,8 @@ const groups: Record<Travel, string[]> = {
     'cnt_mechinf',
     'cnt_engineer',
     'cnt_logistics',
+    'poison-bat',
+    'dwarf-siegecart',
   ],
   ship: [
     'boat',
@@ -116,6 +146,7 @@ const groups: Record<Travel, string[]> = {
     'ironclad',
     'mod_destroyer',
     'cnt_destroyer',
+    'goblin-kayak',
   ],
 };
 const styles = new Map(
@@ -221,7 +252,13 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     tilt: foot ? 0.062 * weight + 0.036 * swing : ship ? 0.034 * swing : 0.018 * swing,
     travel,
   };
-  if (m.type === 'mod_paratrooper' || m.type === 'cnt_heli' || m.type === 'cnt_uav') {
+  if (
+    m.type === 'mod_paratrooper' ||
+    m.type === 'cnt_heli' ||
+    m.type === 'cnt_uav' ||
+    m.type === 'poison-bat' ||
+    m.type === 'phantom'
+  ) {
     frame.gliding = true;
     frame.bob = 0;
     frame.tilt = 0;

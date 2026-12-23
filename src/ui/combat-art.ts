@@ -10,7 +10,8 @@ import { aimMusket, powderMoves } from './combat-powder.ts';
 import { steamMoves, steamAim, spray } from './combat-steam.ts';
 import { modernMoves, squadAim } from './combat-modern.ts';
 import { infoMoves } from './combat-info.ts';
-const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves, ...infoMoves];
+import { fantasyMoves } from './combat-fantasy.ts';
+const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves, ...infoMoves, ...fantasyMoves];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
   'mill',
@@ -40,6 +41,7 @@ const fixedStructures = new Set([
   'camp6',
   'cnt_bunker',
   'cnt_hq',
+  'goblin-warcamp',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
