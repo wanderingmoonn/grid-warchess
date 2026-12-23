@@ -13,6 +13,10 @@
 - ✅ **献祭池杀孽蜥**：走 `killUnit → onUnitKilled → reviveLizard`，会复活（满血翻倍）。不是冲突。
 - ✅ **收割者改飞行单位**：`layer: 'air'` + `flight: true` → 献祭池吞地面单位管不到它；生成只挑**空的**献祭池格。
 - ✅ **恐惧光环不豁免收容物阵营**（收容物照样被驱赶）；只有记忆修改光环豁免（不改收容物阵营，也不把普通单位改成收容物阵营）。
+- ✅ **药瓶清负面 vs 状态自身深度**（R4 / C 步，2026-12-22）：万能药瓶「净化」深度 **10000** 走「状态移除前」裁决（`statusRemoveGate`）——比状态自身深度（衰朽 27、蜡化 103）深才清得掉；状态过深就清不掉（待与实机确认）。
+- ✅ **法棍 101 vs 减伤**：近战（距离 ≤ 1 含同格）时攻方 `diffDamageReduce` 101 压过 `onBeforeLoseHpDepth`（力场 37）/ `absorbDamageDepth`（蜡像 100、瘦长 1000）——比 101 浅的减伤都被跳过（蜡像 100 被破、瘦长 1000 照旧、力场 37 照旧被压）。
+- ✅ **生物力场 37 vs 腐烂 7（2026-12-23）**：`hurtUnit` 的「即将掉血前」段**内源损耗也问**（带 `attrition`/`sourceAbility`）；37 > 7 → 力场把腐烂每回合那 10% 也减 10（用户确认的预期，不是 bug）。
+- ✅ **占据面具的两个心智扭曲**：吸引光环拉人走 `forcedWalk(..., mind:true)` 过心灵坚壁；换阵营走 `convertUnit(..., { mind:true })` 再过一次；被挡 → 原地被拉扯、不戴（「被挡路就一直被拉扯无法脱身」）。
 
 ## 1. 「信息深度」裁决的时机
 
@@ -23,10 +27,27 @@
 | 死亡前 | `diffKill` | `killerAbility` | 瘦长「不死之身」、蜡像「锁血」 |
 | 改地形前 | `terrainChange` | `sourceAbility` | 螺旋路 / 献祭池「异常场」 |
 | 心智扭曲前 | `diffMind` | `sourceAbility` | 孽蜥「心灵坚壁」 |
+| 状态移除前 | `statusRemoveGate` | 移除方能力深度 | 万能药瓶「净化」10000 vs 状态自身深度（27 / 103 …） |
+| 攻击不能减小伤害 | `diffDamageReduce`（挂在攻方能力） | 攻方能力深度 vs 各减伤来源深度 | 法棍 101（护甲/减伤/吞伤） |
+| 即将掉血前 | `onBeforeLoseHp` / `onBeforeLoseHpDepth`（扩展钩子） | 施压深度（`sourceAbility`）vs 减伤深度 | 生物力场 37；腐烂 7（**内源损耗也问**） |
 
 判定口径（`containment/common/info-depth.ts`）：施压方更深 → 放行；抵抗方更深 → 否决；平手 → 不表态（照常）。
 
 ## 2. 还没处理的
+
+**2026-12-23 新窗口要清的点（物品类 4 只做完后加的）**：
+
+| 项 | 现状 | 待定 |
+|---|---|---|
+| 生物力场 37 减「腐烂 7」 | `onBeforeLoseHp` 现在内源损耗也问、力场不看 `attrition` → 力场减腐烂 | 用户已确认是预期；以后若要有更深内源损耗压过力场，钩子里按 `sourceAbility` 深度比 |
+| 药瓶净化 vs 衰朽 27 / 蜡化 103 | `purgeDebuffsWith` 走 `statusRemoveGate`：10000 比它们深 → 能清 | 需实机确认「药瓶能把衰朽/蜡化清掉」是否符合预期 |
+| 占据面具吸引光环改 `onUnitStep` | `forcedWalk` 会触发螺旋路 +1、收割者留池 | 预期副作用（同恐惧光环）；不算冲突 |
+| 占据面具「死亡掉回地上」 vs `pickUpItemDrops` | 面具掉 `drops` 后会被同格单位捡进背包 → 走 `onItemAdded` 自动戴上 | 检查实机上掉回后会不会立刻被捡走并戴上（可能是预期、也可能要挡） |
+| 腐烂 `noDecay` 的 `onExpire` 也被跳过 | `tickStatuses` 两处跳过 noDecay | 无过期判定（腐烂没有到期判死）；确认不要求 |
+| 多个 `onTurnStart` 先后 | `containment/index.ts` 固定串联名单（含 `settleMaskOnTurnStart`、`settleCandyUpkeep`） | 隐式优先级，暂按现状 |
+| 面具单兵 AI 的视野翻倍 | AI handler 里用 `def.vision * 2`（`UnitAiCtx` 没有 vision 工具） | 若将来有其它视野修正（地形等）会不一致，记一笔 |
+
+（更早的待定项，沿用旧表）
 
 | 项 | 现状 | 待定 |
 |---|---|---|

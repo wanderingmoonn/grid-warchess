@@ -745,10 +745,10 @@ export function godItemsHtml(ui: GodUi): string {
     </details>`;
   }).join('');
   const placeHint = picked
-    ? '免费、不算槽位上限 · 按来源分组，点标题收起/展开'
+    ? '免费、不算槽位上限'
     : pickedTile
-      ? '放到这一格地上（state.drops）· 按来源分组，点标题收起/展开'
-      : '免费、不算槽位上限 · 按来源分组，点标题收起/展开';
+      ? '放到这一格上'
+      : '免费、不算槽位上限';
   return `<div class="card">
       <div class="card-title">物品增删</div>
       ${head}

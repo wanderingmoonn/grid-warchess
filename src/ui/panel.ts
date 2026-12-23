@@ -1969,7 +1969,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
     status.push(
       input.commander === true && selectedUnit.owner === me
         ? '指挥官模式 · 走位归 AI，可遣散'
-        : `${s.players[selectedUnit.owner].name}单位 · 仅查看`,
+        : `${s.players[selectedUnit.owner].name} · 仅查看`,
     );
   }
   const eff = effectiveStats(s, selectedUnit);
