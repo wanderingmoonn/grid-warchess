@@ -1,7 +1,7 @@
 /**
- * 第 9 只收容物「献祭池」的总出口（2026-12-22 R4 / B 步）——**地形型收容物**。
+ * 第 9 只收容物「献祭池」的总出口——**地形型收容物**。
  *
- * 它是 `units: []` 的模块（没有兵种），但有两个「能力」挂上来（2026-12-22 路 2）：
+ * 它是 `units: []` 的模块（没有兵种），但有两个「能力」挂上来：
  *   · `SACRIFICE_POOL_ABILITY`（`mount:'terrain'`）→ 挂在 `SACRIFICE_POOL_DEF.abilities` 上；
  *   · `REAPER_TRAIL_ABILITY`（`mount:'unit'`）→ 跟着收割者。
  * 另有一个「收割者」兵种（`REAPER_DEF`）——它是这只收容物的衍生单位（不是收容物本体）。
@@ -39,7 +39,7 @@ export const SACRIFICE_POOL_ABILITIES: AbilityDef[] = [
 
 /**
  * 本模块的钩子：
- *   · `onUnitStep`：收割者走过改地形（2026-12-22 起不再在这里杀地面单位）；
+ *   · `onUnitStep`：收割者走过改地形；
  *   · `onTurnEnd`：**每个阵营的 turn 结束时**，把该阵营站在献祭池上的地面单位吞掉；
  *   · `onUnitKilled`：死在池上 → 这一片计数清零。
  */

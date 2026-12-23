@@ -16,7 +16,7 @@ export const WAX = 'wax-effigy';
 export const WAX_PROLIFERATE = 'wax-proliferate';
 export const WAX_ASSIMILATE = 'wax-assimilate';
 export const WAX_MELT_ARMOR = 'wax-melt-armor';
-/** 「锁血」能力 id（2026-12-22：之前只是 `absorbDamage` 钩子 + 规则书条目，没有能力定义） */
+/** 「锁血」能力 id */
 export const WAX_WARD = 'wax-ward';
 /** 「锁血」的信息深度（比献祭池即死 1 深，所以挡得住；和熔甲 200 同级） */
 export const WAX_WARD_DEPTH = 200;
@@ -46,7 +46,7 @@ export const WAX_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'wax-spread',
   seat: {},
-  /* 收容物标识（2026-12-22 R4 / B 步）：同一只收容物的不同形态写同一个 id（扫描/放出处认这个） */
+  /* 收容物标识：同一只收容物的不同形态写同一个 id（扫描/放出处认这个） */
   traits: { 'containment:anomaly': 'wax-effigy' },
   abilities: [WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_WARD],
 };

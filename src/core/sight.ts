@@ -188,7 +188,7 @@ export function terrainBlocksSight(
   tx: number,
   ty: number,
   /**
-   * 观察者单位的高度修正（2026-12-21 R4 / B 步，可选，缺省 0）：
+   * 观察者单位的高度修正：
    * 观察者真实高度 = 地形高度(脚下) + 这个数（`unitHeightOf − 地形高度` 的口径）。
    * 缺省 0 = 与今天一致（纯地形高度）。
    */
@@ -228,7 +228,7 @@ export function visionSourceSees(
   y: number,
   airborne = false,
   unblocked = false,
-  /** 观察者单位的高度修正（2026-12-21 R4 / B 步，可选，缺省 0） */
+  /** 观察者单位的高度修正 */
   observerHeightDelta = 0,
 ): boolean {
   if (airborne || unblocked) return true;

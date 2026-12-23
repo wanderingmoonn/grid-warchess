@@ -3565,7 +3565,7 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
   /*
-   * R3 物品层 J 步（2026-12-21）：本扩展的**物品表**（`Expansion.items` + 标了 packId 的远征装备）。
+   * R3 物品层 J 步：本扩展的**物品表**（`Expansion.items` + 标了 packId 的远征装备）。
    * 装甲两包除了上面的模块表，还有一件"核心装备"（外骨骼反应框架 / 微型聚变核心）；修真/奇幻在
    * 合册里由 groupBook 统一出。这里只出这一个扩展自己的。
    */

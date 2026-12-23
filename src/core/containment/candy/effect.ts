@@ -1,5 +1,5 @@
 /**
- * 「甜味空气糖」（2026-12-22 R4 / C 步）的使用效果（`ItemDef.onUse`）。
+ * 「甜味空气糖」的使用效果（`ItemDef.onUse`）。
  *
  * 用一颗糖做三件事（用户 2026-12-22）：
  *   1. 给使用者挂上「生物力场」能力（写进 `u.extraAbilities`，永久——直到没交维护费）；
@@ -90,7 +90,7 @@ export function useAirCandy(s: GameState, u: Unit, _inst: unknown): string | nul
   if (u.hp <= 0) return '已经倒下的单位不能吃';
   const already = (u.extraAbilities ?? []).includes(CANDY_FIELD_ABILITY);
   grantAbility(u, CANDY_FIELD_ABILITY);
-  /* 吃糖次数 n +1（2026-12-22 用户：多次吃糖 → 「生物力场 n」，n=吃糖次数，只影响减伤 10×n） */
+  /* 吃糖次数 n +1 */
   bumpCandyEatCount(u);
   const n = candyEatCountOf(u);
   /*

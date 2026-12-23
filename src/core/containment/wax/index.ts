@@ -29,7 +29,7 @@ export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnSt
 export const WAX_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => settleWaxProliferate(c),
   absorbDamage: (c) => absorbSoleWaxDamage(c),
-  /* 锁血的信息深度 = 100（2026-12-22 用户定）：比法棍 101 浅 → 法棍能压过；比瘦长 1000 浅 */
+  /* 锁血的信息深度 = 100：比法棍 101 浅 → 法棍能压过；比瘦长 1000 浅 */
   absorbDamageDepth: (c) => (c.victim.type === WAX ? WAX_LOCK_DEPTH : 0),
   onUnitDamaged: (c) => assimilateOnWaxDamage(c),
   /* 蜡像化到期打死的人 → 原地变一只蜡像（`fireKilled` 里调；看死者身上的标记） */

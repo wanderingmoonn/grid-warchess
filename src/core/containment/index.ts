@@ -77,7 +77,7 @@ export {
  * 整个「收容」包。
  *
  * `units` / `abilities` / `unitAi` / `marks` / `terrainDefs` / `items` 都来自各收容物的 `*_MODULE`；
- * 以后加一只收容物 = 在这里的数组里加一项（2026-12-21 R4 / A 步：收容物所在的名单统一收在一处，
+ * 以后加一只收容物 = 在这里的数组里加一项（收容物所在的名单统一收在一处，
  * 下面 `CONTAINMENT_MODULES` 就是「本包全部收容物模块」的唯一清单）。
  *
  * 一只收容物**可以没有兵种**：`units: []`，只出 `terrainDefs` / `items` / `abilities` + `hooks`
@@ -86,7 +86,7 @@ export {
  * `onUnitSpawned` 只读这个字段。
  */
 /**
- * 一个收容物模块的形状（2026-12-21 R4 / A 步）：**每个零件都可以是空的**。
+ * 一个收容物模块的形状：**每个零件都可以是空的**。
  *
  * 单位型收容物出 `units` / `abilities` / `unitAi` / `marks` / `hooks`；非单位型只出它需要的
  * 那几样（只有地形 = 只写 `terrainDefs`；只有物品 = 只写 `items`；只有能力 = `abilities` + `hooks`），
@@ -103,7 +103,7 @@ export interface ContainmentModule {
 }
 
 /**
- * 本包全部收容物模块的唯一清单（2026-12-22 R4 / C 步：从 `const` 改成导出的 `let` 数组——
+ * 本包全部收容物模块的唯一清单（从 `const` 改成导出的 `let` 数组——
  * 测试里要临时挂一只假收容物（如验「物品 traits 归并」）时能 push/pop，和 `EXPANSIONS.push` 同一个用法）。
  */
 export const CONTAINMENT_MODULES: ContainmentModule[] = [
@@ -114,22 +114,22 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   CHICKEN_MODULE,
   SLENDER_MODULE,
   EEL_MODULE,
-  /* 第 8 只「螺旋路」（2026-12-21 R4 / B 步）：地形型收容物——没有兵种，只出地形 + 异常效应钩子 */
+  /* 第 8 只「螺旋路」：地形型收容物——没有兵种，只出地形 + 异常效应钩子 */
   { units: [], terrainDefs: [SPIRAL_ROAD_DEF], abilities: SPIRAL_ROAD_ABILITIES, hooks: SPIRAL_ROAD_HOOKS },
-  /* 第 9 只「献祭池」（2026-12-22 R4 / B 步）：地形型——出一块地形 + 地形能力 + 收割者（带单位 AI） */
+  /* 第 9 只「献祭池」：地形型——出一块地形 + 地形能力 + 收割者（带单位 AI） */
   SACRIFICE_POOL_MODULE,
-  /* 第 12 只「万能药瓶」（2026-12-22 R4 / C 步）：物品型——只有一件物品（不占槽，无限次清负面回满血） */
+  /* 第 12 只「万能药瓶」：物品型——只有一件物品（不占槽，无限次清负面回满血） */
   POTION_MODULE,
-  /* 第 13 只「世界上最锋利的法棍」（2026-12-22 R4 / C 步）：物品型——近战攻击完全无视所有减伤（深度 101） */
+  /* 第 13 只「世界上最锋利的法棍」：物品型——近战攻击完全无视所有减伤（深度 101） */
   BAGUETTE_MODULE,
-  /* 第 14 只「甜味空气糖」（2026-12-22 R4 / C 步）：物品型——生物力场（深度 37）、维护费 50 金、踏空技能 */
+  /* 第 14 只「甜味空气糖」：物品型——生物力场（深度 37）、维护费 50 金、踏空技能 */
   CANDY_MODULE,
   /* 第 15 只「占据面具」：物品型——吸引光环、戴上面具（独立席位）、腐烂（深度 7） */
   MASK_MODULE,
 ];
 
 /**
- * 把几个收容物模块拼成一个 `Expansion`（2026-12-21 R4 / A 步）。
+ * 把几个收容物模块拼成一个 `Expansion`。
  *
  * `assembleContainment` 就是 `CONTAINMENT` 用的那套合并规则，单独拆出来是为了**能被测**：
  * 一只 `units: []` 的假模块（只带地形 / 物品 / 能力）丢进来应该被正常收下、不把别人顶掉；
@@ -193,14 +193,14 @@ export const CONTAINMENT: Expansion = {
       LIZARD_MODULE.hooks.onTurnStart?.(c);
       CHICKEN_MODULE.hooks.onTurnStart?.(c);
       SLENDER_MODULE.hooks.onTurnStart?.(c);
-      // 恐惧光环（2026-12-22 用户新口径）：**行动方自己的单位**在回合开始时
+      // 恐惧光环：**行动方自己的单位**在回合开始时
       // 若站在海鳗光环内，自动远离（逐格走过去；不影响攻击和反击）。
       {
         const fled = settleEelFearOnTurnStart(c.state, c.player);
         if (fled > 0) c.api.pushLog(c.state, c.player, `恐惧光环：${fled} 个单位被巨型海鳗吓跑了。`, true);
       }
       EEL_MODULE.hooks.onTurnStart?.(c);
-      // 甜味空气糖·生物力场维护费（2026-12-22）：每回合开始从所属金库扣 50 金币
+      // 甜味空气糖·生物力场维护费：每回合开始从所属金库扣 50 金币
       settleCandyUpkeep(c.state, c.player);
       // 占据面具·吸引光环：每回合开始扫地上的面具，半径 2 内单位被拉近并戴上
       // （戴上面具 = 心智扭曲：过心灵坚壁；换阵营同样过；戴上当回合立刻结算一次腐烂）
@@ -271,7 +271,7 @@ export const CONTAINMENT: Expansion = {
        * 别的席位（玩家、别的收容物）= 不同队（互打）。
        * 席位 id 已开放（第 3.2 步），这里才做得成。
        *
-       * 2026-12-21 R4 / A 步：哪些兵种要开席不再由本文件的名单说了算，改成兵种自己声明
+       * 哪些兵种要开席不再由本文件的名单说了算，改成兵种自己声明
        *（`UnitTypeDef.seat`）——加一只收容物、或加一只没有兵种的收容物，都不用回来改这张表。
        * 本局兵种表里查不到定义的（理论上不该有）就不开席。
        */
@@ -368,12 +368,12 @@ export const CONTAINMENT: Expansion = {
 };
 
 /*
- * 「未进场的收容物」候选清单（2026-12-21 R4 / B 步）：螺旋路触发时用来随机挑一只"没进场的"。
+ * 「未进场的收容物」候选清单：螺旋路触发时用来随机挑一只"没进场的"。
  * 清单 = 本包全部收容物：各模块的兵种 / 物品 / 地形 + 子条目（世界规则）；哪个「在场」由
  * `spiral-road/release.ts` 扫描全场判定（地图/单位/掉落/背包/能力/已启用规则）。
  * 探针（`hidden: true`）不算正式收容物，不进清单。
  *
- * 同一只收容物可能有多种形态（2026-12-22）：**每种形态**定义上都可用 `traits['containment:anomaly']`
+ * 同一只收容物可能有多种形态：**每种形态**定义上都可用 `traits['containment:anomaly']`
  * 写下它属于哪一只收容物（兵种 `UnitTypeDef.traits` / 地形 `TerrainDef.traits`；
  * 否决人类和卵都写 `chicken-human`，献祭池地形和收割者都写 `sacrifice-pool`）——
  * 候选按 anomaly id **去重**，只列一条（`forms` 里记下它的全部形态，扫描时按这个查）。

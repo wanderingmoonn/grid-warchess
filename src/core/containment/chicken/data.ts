@@ -45,7 +45,7 @@ export const CHICKEN_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'chicken-stalk',
   seat: { key: '@chicken-human', name: '否决人类' },
-  /* 否决人类与卵是同一只收容物的两种形态（2026-12-22 R4 / B 步）：同一个 anomaly 标识 */
+  /* 否决人类与卵是同一只收容物的两种形态：同一个 anomaly 标识 */
   traits: { 'containment:anomaly': 'chicken-human' },
   abilities: [CHICKEN_LAY, CHICKEN_LEAVE_EGG, CHICKEN_EGG_REGEN],
 };

@@ -139,7 +139,7 @@ export interface AbilityApi {
   /**
    * 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球。
    *
-   * `source`（2026-12-21 R4 / B 步，可选）：`'external'` = 从**外部**带进这一局
+   * `source`：`'external'` = 从**外部**带进这一局
    * （螺旋路放出来的收容物）→ 会触发各扩展的 `onUnitEnteredFromOutside`；
    * 缺省 `'internal'` = 这一局**内部**生成（自己增殖、复制、孵化、复活……）→ 不触发。
    */
@@ -341,7 +341,7 @@ export interface AbilityApi {
    */
   setRuleOn(s: GameState, ruleId: string, on: boolean, by: PlayerId): boolean;
   /**
-   * **把一样"未进场"的收容物从外部带进这一局**（2026-12-21 R4 / B 步）。
+   * **把一样"未进场"的收容物从外部带进这一局**。
    *
    * 螺旋路放收容物走这里：`kind` 是什么、`id` 是哪只，由调用方选好；
    * 核心只做两件事——① 调对应扩展的 `on*EnteredFromOutside` 钩子（收容物自己决定放哪、归谁）；
@@ -859,11 +859,11 @@ export interface StatusApplyGateCtx {
 export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
 
 /**
- * 「状态移除前」的裁决上下文（2026-12-22 用户定）。
+ * 「状态移除前」的裁决上下文。
  *
  * 一条机制（药瓶「清负面」、净化、驱散……）要**移除单位身上的一条状态**之前，
  * 会先问目标身上挂着 `diffStatusRemoval` 钩子的能力（当**被移除的状态**那一边）
- * ：「这条状态你让不让移除？」。和「状态施加前」镜像对称：
+ * 「这条状态你让不让移除？」。和「状态施加前」镜像对称：
  *
  *   · `true`      → **否决**移除（这条状态留着）；
  *   · `false`     → 放行（移除方更深，压过对方）；
@@ -888,7 +888,7 @@ export interface StatusRemoveGateCtx {
 }
 
 /**
- * 「状态移除前」的裁决钩子（2026-12-22，挂在能力上 `AbilityHooks.diffStatusRemoval`）。
+ * 「状态移除前」的裁决钩子。
  * 核心只负责问目标身上挂着这个钩子的能力；深度比较在能力自己的钩子里算。
  */
 export type DiffStatusRemovalFn = (c: StatusRemoveGateCtx) => boolean | null | undefined;
@@ -964,7 +964,7 @@ export type DisplacedCtx = DisplaceGateCtx;
 export type DisplacedFn = (c: DisplacedCtx) => void;
 
 /**
- * 「死亡前」的裁决上下文（2026-12-22 新增，献祭池的「即死」用）。
+ * 「死亡前」的裁决上下文。
  *
  * 一条「要把某个单位直接杀死」的规则（现在只有献祭池的「即死」）在真正调用
  * `killUnit` 之前，会先问目标身上挂着 `diffKill` 钩子的能力：「这次死亡你让不让
@@ -988,7 +988,7 @@ export interface KillGateCtx {
 }
 
 /**
- * 「死亡前」的裁决钩子（2026-12-22）。
+ * 「死亡前」的裁决钩子。
  *
  * 挂在能力上（`AbilityHooks.diffKill`）。核心只负责**问**目标身上所有挂了这个
  * 钩子的能力；深度比较在收容包自己的钩子里算（`common/info-depth.ts` 的
@@ -997,7 +997,7 @@ export interface KillGateCtx {
 export type DiffKillFn = (c: KillGateCtx) => boolean | null | undefined;
 
 /**
- * 「攻击不能减小伤害」的裁决上下文（2026-12-22 用户定）。
+ * 「攻击不能减小伤害」的裁决上下文。
  *
  * 一次攻击的伤害结算里，每一条会让伤害变小的修正都会先问**攻方**身上挂着
  * `diffDamageReduce` 钩子的能力：「这一刀，让不让它减？」。
@@ -1033,14 +1033,14 @@ export interface DamageReduceGateCtx {
 }
 
 /**
- * 「攻击不能减小伤害」的裁决钩子（2026-12-22，挂在能力上 `AbilityHooks.diffDamageReduce`）。
+ * 「攻击不能减小伤害」的裁决钩子。
  * 核心只负责问攻方身上挂着这个钩子的能力；深度比较在 `common/info-depth.ts` 的
  * `damageReduceGate` 里做。
  */
 export type DiffDamageReduceFn = (c: DamageReduceGateCtx) => boolean | null | undefined;
 
 /**
- * 「心智扭曲」的裁决上下文（2026-12-22 用户定）。
+ * 「心智扭曲」的裁决上下文。
  *
  * 一次「心智扭曲」= 一个单位的动作被**不是它自己**的源头操控了：
  * 「受影响的单位」是 `target`，「源头」是 `source` / `sourceAbility`。
@@ -1064,7 +1064,7 @@ export interface MindGateCtx {
 export type DiffMindFn = (c: MindGateCtx) => boolean | null | undefined;
 
 /**
- * 「心智扭曲真的生效了」之后的通知（2026-12-22，给孽蜥「心灵坚壁」翻倍用）。
+ * 「心智扭曲真的生效了」之后的通知。
  * 和 `onStatusApplied` / `onDisplaced` 同形：只有真的被心智效果影响到了才会调。
  */
 export type MindAppliedFn = (c: MindGateCtx) => void;
@@ -1352,9 +1352,9 @@ export interface AbilityHooks {
    * （护甲没有对应能力 → 0）。
    */
   diffDamageReduce?: DiffDamageReduceFn;
-  /** 「心智扭曲前」的裁决（2026-12-22，心灵坚壁用）：见 `DiffMindFn` / `MindGateCtx` */
+  /** 「心智扭曲前」的裁决：见 `DiffMindFn` / `MindGateCtx` */
   diffMind?: DiffMindFn;
-  /** 「心智扭曲真的生效了」（2026-12-22，心灵坚壁翻倍用）：见 `MindAppliedFn` */
+  /** 「心智扭曲真的生效了」：见 `MindAppliedFn` */
   onMindApplied?: MindAppliedFn;
   /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
   onStatusApplied?: StatusAppliedFn;

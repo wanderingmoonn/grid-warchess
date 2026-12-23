@@ -1748,7 +1748,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
         const active = def ? isItemActive(def, inst) : false;
         /* 品质徽标只在物品真的有品质时才画：品质是远征/搜打撤专属（装备 / 许可 / 封条），
          * 其它物品（丹药、法器、装甲模块、收容物物品……）是「无品质」——以前 `itemRarity`
-         * 的兜底 `?? 1` 把它们都显示成「普通」（2026-12-22 用户发现）。 */
+         * 的兜底 `?? 1` 把它们都显示成「普通」。 */
         const r = hasRarity(inst.id) ? itemRarity(inst.id) : null;
         const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
         const mod = MODULES[inst.id];

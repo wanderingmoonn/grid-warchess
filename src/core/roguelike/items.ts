@@ -60,7 +60,7 @@ export function rarityLabel(idOrTier: string | ItemRarity): string {
 }
 
 /**
- * 这件物品**有没有品质**（2026-12-22 用户）。
+ * 这件物品**有没有品质**。
  *
  * 品质（普通 / 精良 / 稀有 / 史诗 / 传说）是**远征/搜打撤专属**的概念——
  * 只有远征装备（`ITEMS`）、许可（`permit:<兵种>`）、押运封条有。

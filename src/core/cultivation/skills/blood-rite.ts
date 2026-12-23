@@ -149,7 +149,7 @@ registerSkill({
       if (v.hp <= 0) doomed.push(v);
     }
 
-    // 4. 寿元代价（2026-12-22 用户）：燃烧寿元 = 直接把「天人五衰」层数减 1
+    // 4. 寿元代价：燃烧寿元 = 直接把「天人五衰」层数减 1
     //    （旧的 custom.lifespan 字段不再使用）。没有天人五衰的（渡劫/无逆天者）就减不了。
     burnHeavenlyDecay(self, BLOOD_RITE_LIFESPAN_COST);
 

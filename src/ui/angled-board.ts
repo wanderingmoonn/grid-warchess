@@ -297,7 +297,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const bedDepth: Partial<Record<Terrain, number>> = { shallow: 1, water: 4, deep: 9, 'sacrifice-pool': 1 };
   const isWaterTerrain = (t: Terrain | undefined): boolean => t === 'water' || t === 'shallow' || t === 'deep' || t === 'sacrifice-pool';
   /**
-   * 「浅流家族」：浅流 + 献祭池（2026-12-22 作者：献祭池用浅流的画法，但**血红色**）。
+   * 「浅流家族」：浅流 + 献祭池。
    * 水体绘制里凡是判断 `=== 'shallow'` 的地方改成 `isShallowLike(t)`，再按 `t === 'sacrifice-pool'` 换血红配色。
    */
   const isShallowLike = (t: Terrain | undefined): boolean => t === 'shallow' || t === 'sacrifice-pool';
@@ -3880,7 +3880,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   const TERRAIN_ART: Partial<Record<Terrain, TerrainArt>> = {
     plain: { paint: (c) => paintPlainArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
-    /* 螺旋路（2026-12-21 R4 / B 步）：美术照抄平原（作者口径：除了异常效应全部和 "plain" 一样） */
+    /* 螺旋路：美术照抄平原（作者口径：除了异常效应全部和 "plain" 一样） */
     'spiral-road': { paint: (c) => paintPlainArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
     hill: { paint: (c) => paintHillArt(c.ctx, c.x, c.y, c.elevation, c.state, c.mesh, c.surface), after: paintFogShade },
     plateau: { paint: (c) => paintPlateauArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },

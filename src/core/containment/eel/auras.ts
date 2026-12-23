@@ -7,7 +7,7 @@
  * 「现存其它非收容物阵营」之一、或者新建一个阵营（等概率，可能抽回原本的阵营）；
  * 永久有效；留标记 `custom['eel:originOwner']`（原本来自哪个阵营）。
  *
- * ── 恐惧光环（2026-12-22 用户新口径 + B 方案）────────────────────
+ * ── 恐惧光环────────────────────
  * 不再是「海鳗回合初把别人瞬移走」——改成：**受影响的单位在它自己的回合开始时
  * 自动远离光环持有者**。具体：
  *   · 「受影响」= 它自己回合开始时，位于某只海鳗（光环持有者）的光环范围内
@@ -163,7 +163,7 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
 }
 
 /**
- * 恐惧光环（2026-12-22 用户新口径 + B 方案）：**让 `victim` 因恐惧自动远离 `eel`**。
+ * 恐惧光环：**让 `victim` 因恐惧自动远离 `eel`**。
  *
  * 由「victim 自己的回合开始」调（`eel/hooks.ts` 的 `settleEelFearOnTurnStart`，
  * 挂在 `CONTAINMENT.hooks.onTurnStart` 末尾，早于这个单位的 `onTurnStart` 能力钩子）：
@@ -261,7 +261,7 @@ export function settleEelAuras(c: {
 }
 
 /**
- * 恐惧光环：**当前行动方（`player`）名下、自己在回合开始被海鳗吓跑的单位**（2026-12-22）。
+ * 恐惧光环：**当前行动方（`player`）名下、自己在回合开始被海鳗吓跑的单位**。
  *
  * 挂 `CONTAINMENT.hooks.onTurnStart`（在 `for (const u of s.units) runTurnStart(...)` 之后）：
  * 这一刻 `grantTurnTo` 已把这方 `moved/acted/attacksLeft` 重置干净，但还没进它自己的

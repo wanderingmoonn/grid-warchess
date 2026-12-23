@@ -1,5 +1,5 @@
 /**
- * 献祭池 · 能力定义（2026-12-22 R4 / B 步「能力挂地形」路 2）。
+ * 献祭池 · 能力定义。
  *
  * - `SACRIFICE_POOL_ABILITY`（`mount: 'terrain'`）：挂在献祭池地形上（`TerrainDef.abilities`）。
  *   地形能力调用器会用地形上下文调它的 `onEnter` / `onRoundStart` / `onUnitKilled`。
@@ -24,7 +24,7 @@ export const SACRIFICE_POOL_ABILITY_DEF: AbilityDef = {
   group: 'attack',
   mount: 'terrain',
   /*
-   * 信息深度 1（2026-12-22 用户定）：比普通能力（默认 0）优先，但比收容物自己的
+   * 信息深度 1：比普通能力（默认 0）优先，但比收容物自己的
    * 能力（衰朽 90、雕像状态抗性 100、蜡像 200、瘦长锁血 1000）都浅。
    * 献祭池的「即死」改成了「最大生命 101% 无视护甲伤害」（`api.hurt`，
    * `sourceAbility` = 这条能力）——不再是 diffKill 的即死路径。

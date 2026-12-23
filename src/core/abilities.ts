@@ -44,7 +44,7 @@ export interface AbilityDef {
   /** 引擎在哪些时机问它。没有钩子的能力只是个标签（留给将来的机制用） */
   hooks?: AbilityHooks;
   /**
-   * **地形钩子**（2026-12-22 R4 / B 步：能力挂地形，路 2）。
+   * **地形钩子**。
    *
    * `hooks` 是单位向的（入参 `HookCtx{self, foe…}`）——地形的效果不是"某个单位的技能"，
    * 所以另起一个字段，由地形调用器（`terrain-ability.ts`）在地形时机调：
@@ -55,7 +55,7 @@ export interface AbilityDef {
    */
   terrainHooks?: TerrainAbilityHooks;
   /**
-   * 这条能力挂在**谁**身上（2026-12-22 R4 / B 步：能力挂地形）。
+   * 这条能力挂在**谁**身上。
    *
    *   · `'unit'`（缺省，不写就是它）—— 走兵种的 `abilities` 数组，钩子入参是单位；
    *   · `'terrain'` —— 不走兵种，走 `TerrainDef.abilities`；由地形调用器
@@ -92,7 +92,7 @@ export interface AbilityDef {
    */
   valueLabel?: (def: UnitTypeDef) => string | null;
   /**
-   * 这条能力**带来的技能**（2026-12-22 甜味空气糖：「生物力场」附带「踏空」技能）。
+   * 这条能力**带来的技能**。
    *
    * `skillsOf`（`query.ts`）在兵种天赋 + `extraSkills` 之后并入这些技能（按 id 去重）。
    * 只写 `SkillDef` 数据；结算实现由 `registerSkill` 注册（见 candy/sky-step.ts）。

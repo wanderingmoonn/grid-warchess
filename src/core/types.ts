@@ -668,7 +668,7 @@ export interface ItemDef {
    */
   onDrop?: 'drop' | 'destroy';
   /**
-   * **物品级的扩展沙盒**（2026-12-22 R4 / C 步）——和 `UnitTypeDef.traits` / `TerrainDef.traits`
+   * **物品级的扩展沙盒**——和 `UnitTypeDef.traits` / `TerrainDef.traits`
    * 同一个约定：核心**不读、不写、不解释**，只负责透传；键名必须带命名空间。
    *
    * 第一个用户：收容包的「同一只收容物的多种形态」——物品写
@@ -1246,7 +1246,7 @@ export interface UnitTypeDef {
   aiProfile?: string;
 
   /**
-   * 收容物的**独立席位声明**（2026-12-21 R4 / A 步）：这个兵种生成时去认领哪个席位。
+   * 收容物的**独立席位声明**：这个兵种生成时去认领哪个席位。
    *
    * 以前是一张手写的兵种 id 名单（收容包的 `CONTAINMENT_TEAMS`），加一只收容物要记得去名单里
    * 补一行；现在改成兵种自己声明：`onUnitSpawned` 只读这个字段，读到就 `adoptContainmentSeat`
@@ -2105,7 +2105,7 @@ export interface MatchConfig {
   /** 上帝模式的能力开关（见 `GodAbilities`）；`godMode` 为真而它缺省时用默认组 */
   god?: GodAbilities;
   /**
-   * **测试/模拟开关**（2026-12-22）：为真时「甜味空气糖」的生物力场不扣维护费
+   * **测试/模拟开关**：为真时「甜味空气糖」的生物力场不扣维护费
    * （有这条能力就直接算本回合有效）。只给测试/模拟用；默认关。
    */
   candyIgnoreUpkeep?: boolean;
@@ -3210,7 +3210,7 @@ export interface RevealMark {
 export interface LootDrop {
   x: number;
   y: number;
-  /** 掉在哪张图（2026-12-21：普通对局的物品掉落要按图区分；不写 = 地球，老存档兼容） */
+  /** 掉在哪张图 */
   board?: BoardId;
   /**
    * 掉落的来源兵种 id（结算时折算成物品）。
@@ -3414,7 +3414,7 @@ export interface GameState {
    */
   aiAutoTurns?: Partial<Record<PlayerId, number>>;
   /**
-   * **动作上下文**（2026-12-22 用户定：「动作 = 一次 applyAction / 撤回栈一段」）：
+   * **动作上下文**：
    * 这一次动作的「发出者」与「源头」。
    *
    *   · `actorUnitId`  —— 发出者：这次动作是**哪个单位**发出的（谁自己的回合/谁的动作）；

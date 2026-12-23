@@ -1,5 +1,5 @@
 /**
- * 「能力带来的技能」（`AbilityDef.skills`）的查询口子（2026-12-22，甜味空气糖「生物力场」附带「踏空」）。
+ * 「能力带来的技能」（`AbilityDef.skills`）的查询口子。
  *
  * 为什么需要注入：`query.ts` 的 `skillsOf` 是纯查询层（不依赖 `ability-registry.ts`，
  * 那个模块顶层遍历 `EXPANSIONS`，会成环）。所以 `rules.ts` 加载时把「按能力 id 拿它授予的技能」

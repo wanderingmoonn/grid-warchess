@@ -1,12 +1,12 @@
 /**
- * 第 9 只收容物「献祭池」的常量与地形定义（2026-12-22 R4 / B 步）。
+ * 第 9 只收容物「献祭池」的常量与地形定义。
  *
  * 地形型收容物（`units: []`）：一块地形 + 一条异常效应 + 一个地形能力（`sacrifice-pool:harvest`）
- * 挂在地形上（2026-12-22 路 2「能力挂地形」）。
+ * 挂在地形上。
  *
  * 规则（作者 2026-12-22）：
  *   · 地面单位和水下/水上单位都能通行（`passage: 'both'`）；只有**地面单位**在
- *     自己阵营的回合结束时还站在池上会死（2026-12-22 用户改到 turn 结束时触发），水上、空中不受影响；
+ *     自己阵营的回合结束时还站在池上会死，水上、空中不受影响；
  *   · 一片连续献祭池连续 3 回合没杀死单位 → 随机往外扩散 1 格；
  *   · 连续 9 回合没杀死单位 → 在随机 1 格**空的**献祭池格上生成「收割者」；
  *   · 收割者走过的地形变成献祭池（收割者是飞行单位，天然不被献祭池吞）。
@@ -21,7 +21,7 @@ export const SACRIFICE_POOL = 'sacrifice-pool';
 
 /** 地形能力 id：挂在献祭池地形上的「献祭」能力（回合结束吞地面单位 / 数回合扩散 / 出收割者） */
 export const SACRIFICE_POOL_ABILITY = 'sacrifice-pool-harvest';
-/** 异常场能力 id（2026-12-22）：献祭池这个地形的「不被别人改掉」——信息深度 100 */
+/** 异常场能力 id：献祭池这个地形的「不被别人改掉」——信息深度 100 */
 export const SACRIFICE_POOL_ANOMALY_FIELD = 'sacrifice-pool-anomaly-field';
 /** 异常场的信息深度：100（用户 2026-12-22 定） */
 export const SACRIFICE_POOL_ANOMALY_DEPTH = 100;
@@ -55,7 +55,7 @@ export const SACRIFICE_POOL_DEF: TerrainDef = {
   passage: 'both',
   /* 行为写在挂上来的地形能力里（路 2：`AbilityDef` 写 mount:'terrain' + `TerrainDef.abilities`） */
   abilities: [SACRIFICE_POOL_ABILITY, SACRIFICE_POOL_ANOMALY_FIELD],
-  /* 收容物标识（2026-12-22）：和「收割者」兵种写同一个值 → 同一只收容物的多种形态 */
+  /* 收容物标识：和「收割者」兵种写同一个值 → 同一只收容物的多种形态 */
   traits: { 'containment:anomaly': 'sacrifice-pool' },
 };
 

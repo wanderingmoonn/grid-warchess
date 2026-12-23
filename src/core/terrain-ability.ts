@@ -1,5 +1,5 @@
 /**
- * 地形能力调用器（2026-12-22 R4 / B 步：「能力」也能挂到地形上）。
+ * 地形能力调用器。
  *
  * 背景：`AbilityDef.hooks` 的钩子是「单位向」的（入参是 `HookCtx{self, foe…}`），
  * 不能直接喂给地形。所以地形这里只认**能力里地形能理解的那几个钩子**：
@@ -26,7 +26,7 @@ export interface TerrainAbilityHooks {
   onRoundStart?: (c: TerrainHookCtx) => void;
   onUnitKilled?: (c: KillCtx) => void;
   /**
-   * 「要改这块地形了，你让不让？」（2026-12-22「异常场」用）。
+   * 「要改这块地形了，你让不让？」。
    * 返回 `true` = 否决（这格地形保持原样）、`false` = 放行（压过——没有东西能挡）、
    * `undefined` = 不表态（照常改）。
    */

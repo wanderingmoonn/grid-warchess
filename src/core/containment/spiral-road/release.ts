@@ -1,5 +1,5 @@
 /**
- * 螺旋路 · 放出「未进场的收容物」（2026-12-21 R4 / B 步）。
+ * 螺旋路 · 放出「未进场的收容物」。
  *
  * 口径（作者 2026-12-21 晚定，两轮修正）：
  *   **未进场 = 扫描全场（所有棋盘的地块 + 单位 + 地上和背包里的物品 + 已生效的世界规则）
@@ -37,7 +37,7 @@ export interface UnfieldedCandidate {
   id: string;
   name: string;
   /**
-   * 这只收容物的**全部形态**（2026-12-22 方案 A：每种形态都可写 `traits['containment:anomaly']`）。
+   * 这只收容物的**全部形态**。
    * 没写时只有它自己那一种；写了会和别的形态归成一只（如 献祭池地形 + 收割者）。
    * 扫描在场：**任一形态在场 = 整只在场**（不会被再放一次）。
    */
@@ -61,7 +61,7 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
     for (const t of g.tiles) boardSet.add(t.terrain);
   }
   /*
-   * 「同一只收容物的不同形态」算同一只（2026-12-22）：兵种定义用
+   * 「同一只收容物的不同形态」算同一只：兵种定义用
    * `traits['containment:anomaly']` 写自己属于哪一只——否决人类和卵都写 `chicken-human`。
    * 场上出现了任意一种形态 → 这一只收容物就算在场（不会被再放一次）。
    */
@@ -75,7 +75,7 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
     unitTypes.add(anomalyOf(u.type));
   }
   const itemIds = new Set<string>();
-  /* 物品也按 `traits['containment:anomaly']` 归（2026-12-22 C 步）：物品和同属那只收容物的
+  /* 物品也按 `traits['containment:anomaly']` 归：物品和同属那只收容物的
    * 兵种/地形归成一条时，任一形态在场就把整个 anomaly id 记进「在场」。 */
   const anomalyOfItem = (itemId: string): string => {
     const def = s.itemTable?.[itemId];
@@ -121,7 +121,7 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
         return false;
     }
   };
-  /** 这只收容物在不在场：任一形态在场即可（2026-12-22 方案 A） */
+  /** 这只收容物在不在场：任一形态在场即可 */
   const present = (c: UnfieldedCandidate): boolean => {
     if (c.forms && c.forms.length > 0) return c.forms.some(formPresent);
     return formPresent({ kind: c.kind, id: c.id });

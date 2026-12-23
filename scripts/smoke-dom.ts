@@ -329,7 +329,7 @@ function storedMatchText(w: JSDOM['window']): string | null {
   return state ? JSON.stringify(state) : null;
 }
 
-/** 读「当前槽」的存档（2026-12-21 存档槽）：读清单里的 current 指向哪个槽 */
+/** 读「当前槽」的存档：读清单里的 current 指向哪个槽 */
 function readCurrentSlot(w: JSDOM['window']): GameState | null {
   try {
     const meta = JSON.parse(w.localStorage.getItem('warchess:slots:v1') ?? '{"current":0}') as { current?: number };
@@ -7690,7 +7690,7 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
     '上帝模式的侧栏要标 data-god=true（宽度不随选中物跳）',
   );
 
-  // ① 两级页签（2026-12-21 用户）：第一级 普通面板｜上帝面板；默认停在「普通面板」（即原来的战场概览）
+  // ① 两级页签：第一级 普通面板｜上帝面板；默认停在「普通面板」（即原来的战场概览）
   const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
   assert.equal(topTabs.length, 2, '第一级页签：普通面板 / 上帝面板');
   assert.deepEqual(
@@ -7869,7 +7869,7 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
 
-  // ① 两级页签（2026-12-21）：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜物品增删
+  // ① 两级页签：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜物品增删
   const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
   assert.deepEqual(
     Array.from(topTabs).map((t) => (t.textContent ?? '').trim()),
@@ -9523,7 +9523,7 @@ check('错误恢复：清空本机对局前备份，保留房间草稿和旧备�
       storage.setItem(`${otherSlot}:camera`, '别的槽相机');
       const setItem = w.Storage.prototype.setItem;
       if (denyBackup) {
-        // 备份键现在是「槽 0 的 .broken」（2026-12-21 存档槽）；模拟存储已满拒写
+        // 备份键现在是「槽 0 的 .broken」；模拟存储已满拒写
         w.Storage.prototype.setItem = function (key: string, value: string) {
           if (key.startsWith(`${MATCH_KEY}:slot:0.broken`)) throw new w.DOMException('测试存储已满', 'QuotaExceededError');
           setItem.call(this, key, value);
@@ -16296,7 +16296,7 @@ await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前�
       for (let i = 0; i < 40 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
       assert.ok(fn(), '等待条件超时');
     };
-    // 从首页「存档槽」按钮进去（2026-12-21：入口是首页的按钮，点开是弹窗，不占首页）
+    // 从首页「存档槽」按钮进去
     assert.equal(d.querySelector('.title-slots'), null);
     click('[data-title="slots"]');
     const panel = () => d.querySelector<HTMLElement>('.slots-mask');

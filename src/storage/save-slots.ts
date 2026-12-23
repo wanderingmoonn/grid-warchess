@@ -72,7 +72,7 @@ export interface SlotRecord {
   /** 保存时间（毫秒时间戳） */
   savedAt: number;
   room: SlotRoomInfo | null;
-  /** 玩家给这个槽起的名字（2026-12-21：默认空，空着时界面显示自动摘要） */
+  /** 玩家给这个槽起的名字 */
   name: string;
 }
 
@@ -82,7 +82,7 @@ interface SlotsMeta {
   current: number;
   savedAt: Record<string, number>;
   room: Record<string, SlotRoomInfo>;
-  /** 槽号 → 玩家起的名字（2026-12-21） */
+  /** 槽号 → 玩家起的名字 */
   names: Record<string, string>;
 }
 

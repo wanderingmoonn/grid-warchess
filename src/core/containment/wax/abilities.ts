@@ -57,7 +57,7 @@ export const WAX_ABILITIES: AbilityDef[] = [
     infoDepth: WAX_WARD_DEPTH,
     hooks: {
       /*
-       * 「死亡前」裁决（2026-12-22）：只有在**锁血此刻真的生效**时才挡——
+       * 「死亡前」裁决：只有在**锁血此刻真的生效**时才挡——
        * 全场同类只剩 1 只。两只蜡像都在场时锁血没生效，献祭池照吞。
        */
       diffKill: (c) => {

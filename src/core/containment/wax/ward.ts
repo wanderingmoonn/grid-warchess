@@ -14,7 +14,7 @@
 import type { GameState, Unit } from '../../types.ts';
 import { WAX } from './data.ts';
 
-/** 增殖蜡像「锁血」的信息深度（2026-12-22 用户定：100）——比法棍 101 浅，所以法棍能压过它。 */
+/** 增殖蜡像「锁血」的信息深度——比法棍 101 浅，所以法棍能压过它。 */
 export const WAX_LOCK_DEPTH = 100;
 
 /** 全场还活着的增殖蜡像数量（不分主人）。 */

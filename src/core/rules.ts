@@ -441,7 +441,7 @@ export function grantTempAbility(s: GameState, u: Unit, ids: string[], turns: nu
  * 读、写、记三处都用同一张图。
  */
 /**
- * 「改地形前裁决」（2026-12-22「异常场」用）：某条机制要把 `(board,x,y)` 这格的地形
+ * 「改地形前裁决」：某条机制要把 `(board,x,y)` 这格的地形
  * 从现在的改成 `to` 之前，先问这一格当前地形挂的地形能力（`TerrainAbilityHooks.terrainChange`）。
  *
  * 返回 `true` = **否决**这次改地形（这格保持原样）；`false`/`undefined` = 放行。
@@ -612,7 +612,7 @@ export const abilityApi: AbilityApi = {
     s.units.push(u);
     // 出场钩子（2026-12-17）：扩展在单位生成的那一刻定美术/打标记
     fireUnitSpawned(s, u);
-    // 2026-12-21 R4 / B 步：只有显式标了 `'external'` 的才是"从外部进来的"（螺旋路放出来的收容物）
+    // 只有显式标了 `'external'` 的才是"从外部进来的"（螺旋路放出来的收容物）
     if (source === 'external') fireExternalEnter(s, 'unit', type, { board: board ?? EARTH, x, y });
   },
   tileOf: (s, u) => tileUnder(s, u),
@@ -728,7 +728,7 @@ export const abilityApi: AbilityApi = {
     return doToggleRule(s, ruleId, on, by).ok;
   },
   /*
-   * 把一样"未进场"的收容物从外部带进这一局（2026-12-21 R4 / B 步）：
+   * 把一样"未进场"的收容物从外部带进这一局：
    *   · 世界规则 → 走 `setRuleOn` 打开它，再通知 `onRuleEnteredFromOutside`；
    *   · 其余四类 → 调各扩展的 `on*EnteredFromOutside`（收容物自己决定放哪、归谁），
    *     没人认领时才按默认落一个（见 `fireExternalEnter`）。
@@ -737,7 +737,7 @@ export const abilityApi: AbilityApi = {
 };
 
 /**
- * 「外部纳入」统一通知（2026-12-21 R4 / B 步）：把一样收容物从外部带进这一局。
+ * 「外部纳入」统一通知：把一样收容物从外部带进这一局。
  *
  * 做到两件事：① 把对应类的 `on*EnteredFromOutside` 钩子按 `activeExpansions(s)` 顺序调一遍
  * （收容物自己在钩子里落地）；② 若没有任何扩展认领（没有钩子真落了地），按默认规则落：
@@ -1123,7 +1123,7 @@ function hurtUnit(
   }
 
   /*
-   * 「即将掉血前」的减伤（2026-12-22 用户定：甜味空气糖「生物力场」的「受到伤害时减少 10 点」）：
+   * 「即将掉血前」的减伤（甜味空气糖「生物力场」的「受到伤害时减少 10 点」）：
    * 在护盾/吸收之后、真正扣血之前问一次。每条减伤都要先和攻方的「不许减小伤害」
    * 能力按信息深度比一次（法棍 101 压得过生物力场 37）。
    * **内源损耗也问**（原来 `if (!opts.attrition)` 直接跳过）。
@@ -1710,7 +1710,7 @@ export function heightOfTerrain(_s: GameState, terrain: Terrain): number {
 }
 
 /**
- * **某个单位此刻的高度**（相对平原的层数，2026-12-21 R4 / B 步）。
+ * **某个单位此刻的高度**（相对平原的层数）。
  *
  * = 脚下地形的高度 + 扩展给这个单位的修正（`ExpansionHooks.unitHeightAdjust`）。
  * 步耗爬坡、射程高差、视线遮挡三处都读它——"高度就影响所有和高度有关的东西"。
@@ -1831,7 +1831,7 @@ export function stepCostInto(
   // lint-boards: ok —— 同 toIdx：格号已经属于某一张图
   const from = fromIdx >= 0 ? (s.tiles[fromIdx] ?? null) : null;
   // 本体那层先算：丘陵退费 + 爬坡（含"一格最多吃掉全部移动力"的钳位）。
-  // 2026-12-21 R4 / B 步：单位的高度修正也进爬坡（unitHeightOf − 脚下地形高度）。
+  // 单位的高度修正也进爬坡（unitHeightOf − 脚下地形高度）。
   const fromSurface = surfaceTerrain(from) ?? null;
   const heightDelta = unitHeightOf(s, unit) - terrainHeightOf(fromSurface ?? 'plain');
   let cost = stepCostAdjust(s, unit, fromSurface, surface, base, heightDelta);
@@ -1856,7 +1856,7 @@ export function effectiveRangeAgainst(
   s: GameState,
   attacker: Unit,
   targetTile: Tile | null,
-  /** 可选：目标格坐标（2026-12-21 R4 / B 步）。给了才去查"这一格上的目标单位"自己的高度修正。 */
+  /** 可选：目标格坐标。给了才去查"这一格上的目标单位"自己的高度修正。 */
   targetAt?: { x: number; y: number },
 ): number {
   let range = effectiveRange(s, attacker);
@@ -1868,7 +1868,7 @@ export function effectiveRangeAgainst(
    * 现在轮到调用方判——漏了这一句就是"飞机也在吃俯射加成"，实测射程 4 变 3。 */
   if (unitLayer(s, attacker) === 'ground') {
     const here = surfaceTerrain(tileUnder(s, attacker)) ?? null;
-    // 2026-12-21 R4 / B 步：射手 / 目标各自的高度修正（unitHeightOf − 自身地形高度）
+    // 射手 / 目标各自的高度修正（unitHeightOf − 自身地形高度）
     const attackerDelta = unitHeightOf(s, attacker) - terrainHeightOf(here ?? 'plain');
     let targetDelta = 0;
     if (targetAt) {
@@ -2738,7 +2738,7 @@ function fireMindApplied(
 }
 
 /**
- * 「心智扭曲前」的裁决（2026-12-22，心灵坚壁用）。
+ * 「心智扭曲前」的裁决。
  *
  * 和 `displaceGateInner` 同形：核心只问目标身上挂着 `diffMind` 钩子的能力。
  * 深度比较在能力自己的钩子里算（`containment/common/info-depth.ts` 的 `mindGate`）。
@@ -2764,7 +2764,7 @@ function mindGateInner(
 }
 
 /**
- * 「状态移除前」的裁决（2026-12-22 用户定，药瓶清负面用）。
+ * 「状态移除前」的裁决。
  *
  * 和 `statusApplyGate` 镜像对称：核心只问**目标身上**挂着 `diffStatusRemoval` 钩子的能力
  * （当「要保住这条状态」的那一边）；深度比较在能力自己的钩子里算。
@@ -2810,7 +2810,7 @@ function abilityInfoDepthOf(id: string | undefined): number {
 registerStatusRemoveGateImpl((c) => statusRemoveGateInner(c.state, c.target, c.status, c.removerAbility, c.removerDepth, c.stateDepth));
 
 /**
- * 「攻击不能减小伤害」裁决（2026-12-22 用户定：最锋利的法棍 101）。
+ * 「攻击不能减小伤害」裁决。
  *
  * 一次攻击算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都先来问
  * **攻方**身上挂着 `diffDamageReduce` 钩子的能力：「这一刀，让不让它减？」
@@ -2873,7 +2873,7 @@ export function damageCanBeReduced(s: GameState, attacker: Unit, defender: Board
 
 /**
  * 这次动作是不是「心智扭曲」：动作上下文里「源头单位」不是「发出者单位」自己。
- * 见 `GameState.actCtx`（2026-12-22 用户定）。没设过 actCtx → false（正常动作）。
+ * 见 `GameState.actCtx`。没设过 actCtx → false（正常动作）。
  */
 export function isMindTwisted(s: GameState, unit: Unit): boolean {
   const ctx = s.actCtx;
@@ -2903,7 +2903,7 @@ function movePathOf(s: GameState, u: Unit, x: number, y: number): Array<{ x: num
 }
 
 /**
- * 「死亡前」的裁决（2026-12-22，献祭池「即死」用）。
+ * 「死亡前」的裁决。
  *
  * 和 `statusApplyGate` / `displaceGateInner` 同形：核心只问目标身上挂着
  * `diffKill` 钩子的能力，拿回「这次死亡让不让生效」的结论：
@@ -3258,7 +3258,7 @@ export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   if (hasFlag(def, 'amphibious')) return true;
   // 穿墙：所有陆地地形都走得过去（山、河、丘陵都算"陆地"—— 2026-12-17）
   if (hasFlag(def, 'terrainPhase')) return true;
-  // 掠过（2026-12-22 雕像）：能路过任何地形，但**不能停**在上面（停的判定在 tileStandsOk / 终点过滤）
+  // 掠过：能路过任何地形，但**不能停**在上面（停的判定在 tileStandsOk / 终点过滤）
   if (hasFlag(def, 'leapTerrain')) return true;
   // 掠水/飞行：水面、深水都能过（空中层连山都能过，这里只回答"水"这一档）
   return crossesWater(def) && (terrain === 'water' || terrain === 'deep');
@@ -5036,7 +5036,7 @@ export function computeDamage(
   // 破甲之后
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postPierce });
 
-  // ── 攻击不能减小伤害（2026-12-22 用户定：最锋利的法棍 101）──
+  // ── 攻击不能减小伤害──
   // 在扣甲之后、所有伤害修正之前：这一刀如果有攻方能力要求「不许减」，
   // 护甲那一步就整段跳过（伤害保持扣甲前的值 = 原值），后面的减伤类修正
   // 压下来也一律抬回原值。
@@ -5067,7 +5067,7 @@ export function computeDamage(
   // ── 物理加成阶段 ──
   // 冲锋、群势、追猎
   runBound(damageHooks, ctx, { to: DAMAGE_STAGE.rangeMul });
-  /* 攻击不能减小伤害（2026-12-22）：这里只记「加成阶段之前伤害最高到多少」，
+  /* 攻击不能减小伤害：这里只记「加成阶段之前伤害最高到多少」，
    * 真正的抬回在扣甲那一步（damageFloor）做，避免中间阶段被别的逻辑影响。 */
   const damageBeforeMods = ctx.damage;
 
@@ -5699,7 +5699,7 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
   for (const e of activeExpansions(s)) {
     e.hooks.onUnitKilled?.(killCtx);
   }
-  /* 地形能力（2026-12-22）：有单位死了，扫一遍场上出现过、挂了能力的 terrains（少见的钩子，全扫可接受） */
+  /* 地形能力：有单位死了，扫一遍场上出现过、挂了能力的 terrains（少见的钩子，全扫可接受） */
   {
     const withAbilities = new Set<string>();
     for (const b of boardIds(s)) {
@@ -8104,7 +8104,7 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   unit.moved = true;
 
   /*
-   * 逐格移动通知（2026-12-21 R4 / B 步）：把这一手 `movePath` 的**每一格**按顺序发给扩展
+   * 逐格移动通知：把这一手 `movePath` 的**每一格**按顺序发给扩展
    * （`onUnitStep`，`from → to`）。收容物「螺旋路」要按每一步判顺/逆时针、"路径上有没有出现
    * 非螺旋路"——只给起点终点会漏掉"绕一圈回到原地"这种路径。
    * `movePath[0]` 是出发时那一格（doMove 开头 `unit.x/y` 还没被改），`movePath[i] → movePath[i+1]` 才是第 i 步。
@@ -8125,7 +8125,7 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
     }
   }
 
-  /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` + 它挂的地形能力（2026-12-22） */
+  /* 地形进入钩子（同上）：落脚之后问新格地形的 `hooks.onEnter` + 它挂的地形能力 */
   {
     const toTile = tileAtOn(s, boardIdOf(unit), x, y);
     if (toTile) {
@@ -8643,10 +8643,10 @@ function strikeBridge(s: GameState, attacker: Unit, target: Unit, bridge: BuiltB
 
 /**
  * 攻破城市：将城市变为废墟，并挤出城内的守军。
- * 
+ *
  * 这个函数是所有攻城行为的唯一真相来源。无论是物理攻城、剑修剑气还是天降陨石，
  * 只要城市耐久归零，都必须走这里。
- * 
+ *
  * 注意：这里只负责“破城”，不负责“接管”。接管依然需要派陆军走进废墟。
  */
 export function destroyCity(
@@ -10273,7 +10273,7 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     return { ok: true, state: s };
   }
   s.config.expansionIds = plan.ids;
-  // ：包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
+  // 包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
   s.itemTable = itemTableFor(plan.ids);
   if (on) {
     /*
@@ -10921,7 +10921,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
       }
     }
 
-    // 1.5) 到期前钩子（2026-12-22，天人五衰用）：状态从 1 → 0 被删之前问一次
+    // 1.5) 到期前钩子：状态从 1 → 0 被删之前问一次
     //      `onExpire`——返回 'doom' 的单位判死（hp 置 0，交给最后 sweepDead 走死亡流程）。
     //      判死规则由状态自己声明，核心不认识任何具体状态。
     const tickCtx = (unit: Unit, val: number) => ({
@@ -11349,7 +11349,7 @@ function doEndTurn(s: GameState): ActionResult {
   }
 
   /*
-   * 地形级的「回合开始」（2026-12-22 献祭池）：**每种正在用的地形调一次** `hooks.onRoundStart`，
+   * 地形级的「回合开始」：**每种正在用的地形调一次** `hooks.onRoundStart`，
    * 不管有没有单位站上去，而且**只在走完一圈（`s.round` 才刚 +1）时调**——
    * "连续 3 回合没杀人"按整圈算，不是每个玩家的回合都算（一回合 = 所有席位各走一次）。
    * 走完一圈的那一刻在 `doEndTurn` 里有 `roundChanged` 传进来（见它的调用）。
@@ -11495,7 +11495,7 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
     const airborne = unit !== undefined && isAirborneUnit(s, unit);
     // 「超感知」：视野不被遮挡（地形高度、挡视线的单位都挡不住）
     const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
-    // 2026-12-21 R4 / B 步：观察者自己的高度修正也进视线遮挡（unitHeightOf − 地形高度）
+    // 观察者自己的高度修正也进视线遮挡（unitHeightOf − 地形高度）
     const obsDelta = unit !== undefined
       ? unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tileAtOn(s, b, cx, cy)) ?? 'plain')
       : 0;
@@ -11785,7 +11785,7 @@ export function refreshMemory(s: GameState): void {
       for (const i of vis) {
         const tile = board.tiles[i];
         if (!tile) continue;
-        // 反侦察（2026-12-22）：记忆里也记"这个视角看到的地形"（螺旋路记成平原），
+        // 反侦察：记忆里也记"这个视角看到的地形"（螺旋路记成平原），
         // 否则走过一圈回来仍然记得它是螺旋路，反侦察就漏了。
         let seenTerrain = tile.terrain;
         for (const e of activeExpansions(s)) {
@@ -11988,7 +11988,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
  */
 installOrbitalDrop({ visibleTilesOn });
 installReturnToOrbit();
-/* 收容物落点（2026-12-22）：把「这格某方看不看得见」注入给收容包的 `placement.ts`（避免它反向 import 本文件成环） */
+/* 收容物落点：把「这格某方看不看得见」注入给收容包的 `placement.ts`（避免它反向 import 本文件成环） */
 installContainmentPlacement({ visibleTo: (s, p, x, y, board) => tileVisibleTo(s, p, x, y, board as never) });
 
 /*

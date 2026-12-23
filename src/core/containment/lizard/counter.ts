@@ -42,7 +42,7 @@ import { infoDepthOf } from '../common/info-depth.ts';
 /** 对策能力 id */
 export const LIZARD_COUNTER_DEBUFF = 'lizard-counter-debuff';
 export const LIZARD_COUNTER_DISPLACE = 'lizard-counter-displace';
-/** 「心灵坚壁」（2026-12-22）：抵抗心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营） */
+/** 「心灵坚壁」：抵抗心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营） */
 export const LIZARD_COUNTER_MIND = 'lizard-counter-mind';
 
 /** 「xx单位抗性」对策：按攻击者兵种一条，深度在 `lizard:counter` 里 */

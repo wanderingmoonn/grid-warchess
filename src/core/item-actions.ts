@@ -449,7 +449,7 @@ export function dropItemAction(s: GameState, unit: Unit, uid: string): string | 
   return null;
 }
 
-// ── 死亡处理（2026-12-21 扩成三档）──────────────────────────
+// ── 死亡处理──────────────────────────
 
 /** 携带者死后这件东西怎么处理（`onDropOnDeath` 三档；旧布尔兼容） */
 export type DeathDropMode = 'drop' | 'destroy' | 'unit';

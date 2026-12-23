@@ -267,7 +267,7 @@ export function anyAiSide(s: GameState): boolean {
 }
 
 /**
- * 这一席是不是**收容物阵营**（2026-12-22 用户）。
+ * 这一席是不是**收容物阵营**。
  *
  * 判据是席位自己报的标记 `seat.custom['containment:seat'] === true`（收容物认领席位时
  * `adoptContainmentSeat` 打上去的；海鳗的记忆修改光环也按这个标记跳过收容物席）。

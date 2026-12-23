@@ -124,7 +124,7 @@ export function describeUnit(
   const nameOf = (id: string): string => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id;
 
   /*
-   * ── 特殊能力（2026-12-22 用户：这里已经重复了）─────────────────
+   * ── 特殊能力─────────────────
    *
    * 单位面板上方本来就有一排**能点的能力词条**（`unit-ab-chips`，点了查百科），
    * 这里又列一遍「特殊能力：X、Y、Z」再把每个能力的 summary 抄一行——同一个信息
@@ -379,7 +379,7 @@ export const ELEMENT_EFFECT: Partial<Record<Element, string>> = {
   dark: '魔法段 ×1.5',
 };
 
-/** 地形说明，直接给面板用（2026-12-22：高度不再在这里——做成上方小卡片了，见 panel.ts）。 */
+/** 地形说明，直接给面板用。 */
 export function describeTerrain(t: Terrain, s?: GameState): string[] {
   const info = TERRAIN_INFO[t];
   const note = t === 'water' && s && riverEconomy(s.config)

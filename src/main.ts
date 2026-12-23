@@ -616,7 +616,7 @@ if (new URLSearchParams(location.search).has('fresh')) {
  * 否则这局占位会立刻覆盖掉真正的存档（那才是灾难）。
  */
 /*
- * 存档槽（2026-12-21）：第一次启动先把旧单槽（warchess:match:v1）和旧房间草稿
+ * 存档槽：第一次启动先把旧单槽（warchess:match:v1）和旧房间草稿
  * 搬进 1 号槽，再把「当前槽」对齐到上一次用的那个（清单里记着）。
  */
 try {
@@ -1707,7 +1707,7 @@ function panelInput(known?: PlayerView): PanelInput {
      * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
      * 同时省的也是这两段。
      */
-    /* 单位侧栏页签（2026-12-21）：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
+    /* 单位侧栏页签：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
     ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
       ? { unitTab: unitTabFor === picked.id ? unitTab : 'base' }
       : {}),
@@ -2212,7 +2212,7 @@ function render(): void {
     // 上帝模式不走顶栏那套「暂停 AI / 速度」——它有自己工具栏里的速度与停止。
     // 收容物席（@statue 等）controller 是 ai，anyAiSide 会为真 → 顶栏那两颗按钮
     // 冒出来；点「暂停 AI」会 invalidateAiRun 把正在跑的「打到全灭」令牌抢走，
-    // 循环半路退出、工具栏却还停在「正在走」（2026-12-22 用户报的卡住）。
+    // 循环半路退出、工具栏却还停在「正在走」。
     // 上帝模式里一律不显示这两颗（aiAny 只用来决定它们的可见性）。
     aiAny: state.config.godMode === true ? false : anyAiSide(state),
     paused: aiPaused,
@@ -3996,7 +3996,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
   /*
-   * 上帝模式里点「结束回合」、而当前方是**收容物阵营**（2026-12-22 用户定）：
+   * 上帝模式里点「结束回合」、而当前方是**收容物阵营**：
    *
    * 收容物席的 controller 是 ai → `aiBusy()` 会为真 → 以前被拦一句「这一方正由 AI 行动」，
    * 点不动。用户口径：**收容物阵营在上帝模式里也可以点结束回合**——点了就是「让这个阵营
@@ -4022,7 +4022,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   /*
    * 上帝模式里**普通 AI 阵营**（海鳗光环造出来的新阵营等）：controller 是 ai 但不算收容物，
    * 不拦——上帝模式本来就是你自己摆自己看，点结束回合就翻过去。
-   * 下面这条 `aiBusy()` 只对**非上帝模式**生效（2026-12-22）。
+   * 下面这条 `aiBusy()` 只对**非上帝模式**生效。
    */
   // AI 正在走这一方：玩家的点击一律不生效，不然会出现两边同时改同一个状态
   if (aiBusy() && !godMode()) {
@@ -5914,7 +5914,7 @@ function handleAction(act: string, el: HTMLElement): void {
       // 上帝模式有自己工具栏里的速度/停止；顶栏这颗按钮在上帝模式里已经藏掉，
       // 若还有别的路把它点出来，一律当作"上帝模式不听这颗"——否则 invalidateAiRun
       // 会把正在跑的「打到全灭」令牌抢走，循环半路退出、工具栏卡在「正在走」
-      // （2026-12-22 用户实机：多雕像 + 粉末雨时卡在「雕像阵营AI正在走第 41 回合」）。
+      // 。
       if (godMode()) return;
       aiPaused = !aiPaused;
       if (!aiPaused) {
@@ -6338,7 +6338,7 @@ function handleAction(act: string, el: HTMLElement): void {
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
     case 'unit-tab': {
-      /* 单位侧栏页签（2026-12-21）：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
+      /* 单位侧栏页签：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
       const tab = el.dataset.tab === 'pack' ? 'pack' : el.dataset.tab === 'action' ? 'action' : 'base';
       const curId = selectedUnitId();
       if (unitTab === tab && unitTabFor === curId) return;
@@ -7123,7 +7123,7 @@ async function runAiTurn(
  * "开局"这件事有两个门：一个有选项、一个没有。现在它只负责回门口。
  */
 let closeTitle: (() => void) | null = null;
-/** 存档槽弹窗句柄（2026-12-21）：声明放在前面，避免靠后的 `let` 撞上启动时的暂时性死区 */
+/** 存档槽弹窗句柄：声明放在前面，避免靠后的 `let` 撞上启动时的暂时性死区 */
 let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
@@ -8661,7 +8661,7 @@ function aiWatchdog(): void {
    * 自己驱动（godRunning）。这里若放行，收容物席（@statue 等 controller=ai）或
    * 「看谁的视野」选了某方（spectating() 变 false）时，看门狗会把 `state.current`
    * 当成"轮到电脑"→ `kickAiIfNeeded` → `runAiLoop` → `invalidateAiRun` 把
-   * runGodFight 的令牌抢走 → 循环半路退出、工具栏卡在「正在走」（2026-12-22 用户）。
+   * runGodFight 的令牌抢走 → 循环半路退出、工具栏卡在「正在走」。
    */
   if (godMode()) {
     aiWatchSig = '';
@@ -10136,7 +10136,7 @@ function godUi() {
       if (!u) return null;
       return { id: u.id, name: state.unitTypes[u.type]?.name ?? u.type };
     })(),
-    /* 物品增删页签（2026-12-23）：点空地时改这一格地上的落地物品（state.drops 里的 item: 条目） */
+    /* 物品增删页签：点空地时改这一格地上的落地物品（state.drops 里的 item: 条目） */
     pickedTile: selection.kind === 'tile' && !selectedUnit(state) ? { x: (selection as { x: number; y: number }).x, y: (selection as { x: number; y: number }).y, board: activeBoardId } : null,
     pickedDrops: (() => {
       if (selection.kind !== 'tile' || selectedUnit(state)) return [];
@@ -11783,7 +11783,7 @@ if (new URLSearchParams(location.search).has('admin')) {
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
 /**
- * 存档槽（2026-12-21）：
+ * 存档槽：
  *   · 首页主菜单里有一颗「存档槽」按钮（`data-title="slots"`），点它打开槽弹窗；
  *   · 设置里的「存档槽」也打开同一张弹窗（`openSaveSlots`）。
  *

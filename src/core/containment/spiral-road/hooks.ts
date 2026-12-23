@@ -1,5 +1,5 @@
 /**
- * 螺旋路 · 异常效应（2026-12-21 R4 / B 步）。
+ * 螺旋路 · 异常效应。
  *
  * 挂两个钩子：
  *   · `unitHeightAdjust`：把 `custom['spiral:height']` 叠在脚下地形高度上（单位自身的高度）。
@@ -177,7 +177,7 @@ export const SPIRAL_ROAD_HOOKS: ExpansionHooks = {
   unitHeightAdjust: ({ unit }) => spiralHeightDeltaOf(unit),
   onUnitStep: (c) => spiralUnitStep(c),
   /*
-   * 反侦察（2026-12-22 作者）：玩家 / AI 看到螺旋路只是平原——任何一方的视角都不例外。
+   * 反侦察：玩家 / AI 看到螺旋路只是平原——任何一方的视角都不例外。
    * 只有上帝关雾的全图视角（`reveal = true`，`playerView` 不调这个钩子）才看到真身。
    * 玩家只能从"异常现象"（高度变化、触发、地形慢慢长过来）推断这里有螺旋路。
    */

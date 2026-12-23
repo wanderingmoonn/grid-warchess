@@ -137,7 +137,7 @@ export function isSpirit(u: Unit): boolean {
 export const SPIRIT_ASCENSION_RANK = 4;
 
 /**
- * 「逆天者」的能力 id（2026-12-22 由「异象」改名而来；原异象效果保留）。
+ * 「逆天者」的能力 id。
  *
  * 放在 identity.ts 而不是 abilities/defier.ts，是因为 **progression.ts 要用它**：
  * 突破战报公开与否，取决于"身上有没有这个标记"。而 progression 比 abilities

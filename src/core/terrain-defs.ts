@@ -111,7 +111,7 @@ export interface TerrainHooks {
   onTurnStart?(c: TerrainHookCtx): void;
   onLeave?(c: TerrainHookCtx): void;
   /**
-   * 地形级的「回合开始」（2026-12-22 献祭池）：**每回合轮到下一个玩家时调一次**，
+   * 地形级的「回合开始」：**每回合轮到下一个玩家时调一次**，
    * 不管有没有单位站在上面——和 `onTurnStart`（站在这格上的那个单位自己的回合）不同。
    *
    * 用在地形要"自己按回合拍一次"的地方（献祭池：连续几回合没杀人就扩散 / 出收割者）。
@@ -144,7 +144,7 @@ export interface TerrainDef {
   /** 归谁 */
   owner: TerrainOwner;
   /**
-   * **验收探针 / 测试地形**（2026-12-21）：不算真内容——规则照常认它（`terrainDefs` /
+   * **验收探针 / 测试地形**：不算真内容——规则照常认它（`terrainDefs` /
    * `TERRAIN_DEFS` 里有它），但界面不列出来（上帝模式地形笔刷、百科地形页、地形名表……）。
    * 和 `ItemDef.hidden` / `Expansion.hidden` 同一个写法。谁加新探针，就加这一行。
    */
@@ -196,7 +196,7 @@ export interface TerrainDef {
    */
   hooks?: TerrainHooks;
   /**
-   * **挂在这块地形上的能力 id**（2026-12-22 R4 / B 步：能力也能挂地形）。
+   * **挂在这块地形上的能力 id**。
    *
    * 和兵种的 `abilities` 一个写法：写能力 id，由 `terrain-ability.ts` 的调用器
    * 在对应时机把「地形上下文」喂给能力（只认能力里地形能理解的钩子：
@@ -205,7 +205,7 @@ export interface TerrainDef {
    */
   abilities?: string[];
   /**
-   * **地形级的扩展沙盒**（2026-12-22 R4 / B 步）——和 `UnitTypeDef.traits` 同一个约定：
+   * **地形级的扩展沙盒**——和 `UnitTypeDef.traits` 同一个约定：
    * 核心**不读、不写、不解释**，只负责透传；键名必须带命名空间（`'containment:anomaly'`）。
    *
    * 第一个用户：收容包的「同一只收容物的多种形态」——地形 `sacrifice-pool` 写

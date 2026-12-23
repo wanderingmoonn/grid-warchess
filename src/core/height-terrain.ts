@@ -282,7 +282,7 @@ export function stepCostAdjust(
   to: Terrain,
   cost: number,
   /**
-   * 单位高度修正（2026-12-21 R4 / B 步，可选，缺省 0）：单位自身的高度异常。
+   * 单位高度修正：单位自身的高度异常。
    * 把出发高度换成 `地形高度(from) + 修正` 再算爬坡——单位被抬高了，"往高处走"的落差就变小。
    */
   unitHeightDelta = 0,
@@ -318,7 +318,7 @@ export function rangeHeightAdjust(
   targetTerrain: Terrain | null,
   range: number,
   baseRange: number,
-  /** 射手 / 目标的高度修正（2026-12-21 R4 / B 步，可选，缺省 0） */
+  /** 射手 / 目标的高度修正 */
   hereHeightDelta = 0,
   targetHeightDelta = 0,
 ): number {

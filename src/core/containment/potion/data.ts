@@ -1,5 +1,5 @@
 /**
- * 第 12 只收容物「万能药瓶」（2026-12-22 R4 / C 步：**物品型收容物**，四件里第一只）。
+ * 第 12 只收容物「万能药瓶」。
  *
  * 规则（作者 2026-12-22）：
  *   · 在背包里可以使用**无限次**（不写 `consume`、不写 `left`）；
@@ -24,7 +24,7 @@ export const OMNIPOTENT_POTION_NAME = '万能药瓶';
 /** `traits['containment:anomaly']`：这只收容物的归并键（单形态，不写也和物品 id 一样） */
 export const POTION_ANOMALY_ID = 'omnipotent-potion';
 
-/** 万能药瓶的能力 id（2026-12-22 用户：药瓶的「清负面」有信息深度 10000） */
+/** 万能药瓶的能力 id */
 export const POTION_CLEANSE_ABILITY = 'omnipotent-potion-cleanse';
 /** 万能药瓶「清负面」的信息深度（用户 2026-12-22 定：10000） */
 export const POTION_CLEANSE_DEPTH = 10000;

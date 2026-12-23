@@ -214,7 +214,7 @@ export function playerView(
   const cloned = migrateRuins(migrateBridges(structuredClone(cloneSrc)));
 
   /*
-   * 「反侦察」地形伪装（2026-12-22 R4 / B 步）：扩展的 `hideTerrain` 钩子可以让某一格在
+   * 「反侦察」地形伪装：扩展的 `hideTerrain` 钩子可以让某一格在
    * **这个视角下看起来是另一种地形**（真身 `tile.terrain` 不动，规则/移动/可见性照旧）。
    *   · 只在 `reveal === false`（玩家 / AI 视角）时问——上帝关雾的全图视角（reveal=true）
    *     看到的是真身；
@@ -449,7 +449,7 @@ export function visibleTilesForUnit(s: GameState, u: Unit): Set<number> {
   const r = visionOf(s, u);
   const unblocked = (s.unitTypes[u.type]?.abilities ?? []).includes('super-sense');
   const airborne = isAirborneUnit(s, u);
-  // 2026-12-21 R4 / B 步：这个单位自己的高度修正（unitHeightOf − 脚下地形高度）
+  // 这个单位自己的高度修正（unitHeightOf − 脚下地形高度）
   const obsDelta = unitHeightOf(s, u) - terrainHeightOf(surfaceTerrain(board.tiles[u.y * board.w + u.x]) ?? 'plain');
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {

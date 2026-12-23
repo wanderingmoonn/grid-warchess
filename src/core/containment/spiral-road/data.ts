@@ -1,5 +1,5 @@
 /**
- * 第 8 只收容物「螺旋路」的常量与地形定义（2026-12-21 R4 / B 步）。
+ * 第 8 只收容物「螺旋路」的常量与地形定义。
  *
  * 地形型收容物（没有兵种）：一只收容物 = 一块地形 + 一条异常效应。
  * 数值**照平原**（cost 1 / def 0 / height 0 / vision 0）——除了异常效应以外没有任何不同。
@@ -26,7 +26,7 @@ export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
  * 除了名字和单字（`S`）外，和 `plain` 一模一样——异常效应由 `hooks.ts` 的 `onUnitStep` 做。
  * `owner` 用本包 id（`terrainTableFor` 按包并表）。
  */
-/** 异常场能力 id（2026-12-22）：螺旋路这个地形的「不被别人改掉」——信息深度 1000 */
+/** 异常场能力 id：螺旋路这个地形的「不被别人改掉」——信息深度 1000 */
 export const SPIRAL_ROAD_ANOMALY_FIELD = 'spiral-road-anomaly-field';
 /** 异常场的信息深度：1000（用户 2026-12-22 定——比献祭池的 100 深） */
 export const SPIRAL_ROAD_ANOMALY_DEPTH = 1000;

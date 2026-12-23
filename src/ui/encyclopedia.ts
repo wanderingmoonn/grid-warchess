@@ -221,7 +221,7 @@ function lockHtml(gate: ManualGate | undefined, raw: string, cleared: ReadonlySe
 }
 
 /**
- * 被锁住的一段内容：涂黑 + 原文放 `<template>`（2026-12-21）。`state` 决定怎么显示：
+ * 被锁住的一段内容：涂黑 + 原文放 `<template>`。`state` 决定怎么显示：
  *   · 'open'   = 解锁了（或压根没锁）→ 原文 
  *   · 'locked' = 没解锁 → 只有一块黑
  */
@@ -232,7 +232,7 @@ function termLocked(termKey: string, cleared: ReadonlySet<string>): boolean {
 }
 
 /**
- * 这个兵种在该扩展的解锁表里被锁住的列（2026-12-21）：
+ * 这个兵种在该扩展的解锁表里被锁住的列：
  * 规则书的兵种表按列锁（名称/攻/甲/血/移/射/视/图标/特性），百科的详情卡/列表也要照同一张表涂黑。
  * 只认**自己来源包**的 manualUnlocks（雕像/蜡像/老人/孽蜥都在收容包名下）。
  */
@@ -326,7 +326,7 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
           <div class="wiki-ability-list">
             <h4>特性词条</h4>
             ${abs.map((a) => {
-              /* 词条被锁（2026-12-21）：整条只出一块黑，原文放 template 里 */
+              /* 词条被锁：整条只出一块黑，原文放 template 里 */
               if (termLocked(`ab-${a.id}`, cleared)) {
                 return `<div class="wiki-ab-item" data-term-locked="1"><b>${maskText(a.name)}</b><p>${maskText(a.summary || '')}</p><template><b>${esc(a.name)}</b><p>${esc(a.summary || '')}</p></template></div>`;
               }

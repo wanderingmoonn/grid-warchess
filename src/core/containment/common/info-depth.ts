@@ -64,7 +64,7 @@ export function depthGate(c: StatusApplyGateCtx, resistDepth: number): boolean |
 }
 
 /**
- * 「死亡前」裁决的通用比较（2026-12-22，献祭池的「即死」用）：
+ * 「死亡前」裁决的通用比较：
  * 把「杀人的那条能力的深度」和「目标身上那条挡死能力的深度」比大小。
  *
  * 由挂了 `diffKill` 钩子的能力调用（瘦长鬼影「不死之身」、蜡像「锁血」）：
@@ -84,7 +84,7 @@ export function killGate(c: KillGateCtx, ownDepth: number): boolean | undefined 
 }
 
 /**
- * 「状态移除前」裁决的通用比较（2026-12-22 用户定：万能药瓶 10000）。
+ * 「状态移除前」裁决的通用比较。
  *
  * 把「移除方那条能力的深度」和「被移除状态/挡住移除那条能力的深度」比大小。
  * 规则同 `depthGate` / `killGate`：移除方更深 → 放行（false），更浅 → 否决（true），
@@ -106,7 +106,7 @@ export function statusInfoDepthOf(def: { traits?: Record<string, unknown> } | un
 }
 
 /**
- * 「攻击不能减小伤害」裁决的通用比较（2026-12-22 用户定：最锋利的法棍 101）。
+ * 「攻击不能减小伤害」裁决的通用比较。
  *
  * 把「攻方那条能力的深度」（如法棍 101）和「被这一刀打中的人身上那条减伤修正的深度」
  * 比大小。规则同 `depthGate` / `killGate` / `statusRemoveGate`：
@@ -124,7 +124,7 @@ export function damageReduceGate(attackerDepth: number, reduceDepth: number): bo
 }
 
 /**
- * 「攻击不能减小伤害」守则（2026-12-22 用户定）：
+ * 「攻击不能减小伤害」守则：
  * 这一刀算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都会先拿
  * 它的深度和攻方这条能力的深度比一次；攻方更深 → 这一条修正不许生效（伤害保持原值）。
  *

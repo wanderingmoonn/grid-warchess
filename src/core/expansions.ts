@@ -513,7 +513,7 @@ export interface SplashCtx {
 }
 
 /**
- * 「**外部纳入**」的上下文（2026-12-21 R4 / B 步）。
+ * 「**外部纳入**」的上下文。
  *
  * 和 `onUnitSpawned` / `onRuleEnabled` 这些"本体事件"分开：这组钩子只回答一件事——
  * **某样收容物（单位 / 物品 / 地形 / 能力 / 世界规则）从"外部"被带进这一局的那一刻**。
@@ -703,7 +703,7 @@ export interface ExpansionHooks {
   absorbDamageDepth?: (c: { state: GameState; victim: Unit }) => number;
 
   /**
-   * **「即将掉血前」的减伤时机**（2026-12-22 用户定：甜味空气糖「生物力场」的「受到伤害时减少 10 点」）。
+   * **「即将掉血前」的减伤时机**。
    *
    * 在 `hurtUnit` 里、护盾 / 吸收都跑完之后、真正 `debitHealth` 之前问一次：
    * 每个扩展返回「这一下**再减掉多少伤害**」（0 = 不减）。所有扩展问完之后按顺序累加，
@@ -732,7 +732,7 @@ export interface ExpansionHooks {
     sourceAbility?: string;
   }) => number;
   /**
-   * `onBeforeLoseHp` 这条减伤自己的**信息深度**（2026-12-22 用户定：生物力场 = 37）。
+   * `onBeforeLoseHp` 这条减伤自己的**信息深度**。
    * 和 `absorbDamageDepth` 同一套：按 `victim` 报（同一个包里不同的被动可以不一样）。
    * 不写 = 0。
    */
@@ -830,7 +830,7 @@ export interface ExpansionHooks {
    */
   terrainHeight?: (terrain: Terrain) => number;
   /**
-   * 纯函数：**某个单位**的高度修正（2026-12-21 R4 / B 步）。
+   * 纯函数：**某个单位**的高度修正。
    *
    * 地形高度说的是"这块地多高"；这里说的是"这个单位比脚下地形高（或低）几层"——
    * 给"单位自身的高度异常"用（如收容物「螺旋路」）。返回值叠在 `terrainHeightOf(脚下地形)` 上，
@@ -852,7 +852,7 @@ export interface ExpansionHooks {
    */
   onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
   /**
-   * **单位走了一格**（2026-12-21 R4 / B 步）。
+   * **单位走了一格**。
    *
    * `doMove` 把这一手 `movePath` 里的**每一格**按顺序发给扩展（`from → to` 坐标）：
    * 不是只给起点和终点——收容物「螺旋路」要按"每一步"判顺时针/逆时针，还要判
@@ -871,7 +871,7 @@ export interface ExpansionHooks {
     toY: number;
     api: AbilityApi;
   }) => void;
-  /* ── 外部纳入（2026-12-21 R4 / B 步）：某样收容物从"外部"被带进这一局的那一刻 ── */
+  /* ── 外部纳入：某样收容物从"外部"被带进这一局的那一刻 ── */
   /**
    * 单位被**从外部**带进来（螺旋路放出来等）。自己增殖/复制/孵化出来的**不调**。
    * 被纳入的收容物在这里自己决定"放哪、归谁"：自己找位置 `api.spawn(...,{source:'external'})`。
@@ -1228,7 +1228,7 @@ export interface ExpansionHooks {
   }) => boolean;
 
   /**
-   * 视图伪装：**这一格在某个视角下"看起来是什么地形"**（2026-12-22 R4 / B 步）。
+   * 视图伪装：**这一格在某个视角下"看起来是什么地形"**。
    *
    * 返回一个 `Terrain` = 用这个地形**替换**下发的格子（真身不变，规则照旧按真身算）；
    * 返回 `undefined`（或不挂这个钩子）= 照原样下发。

@@ -99,7 +99,7 @@ function isWeakenedSpirit(u: Unit): boolean {
   return isSpirit(u) && !isSoulMasterSpirit(u);
 }
 
-/** 攻击力修正：境界（2026-12-22 用户：超龄惩罚删掉，不再扣衰老） */
+/** 攻击力修正：境界 */
 export function atkModifier(u: Unit): number {
   return realmAtkFor(u);
 }
@@ -203,7 +203,7 @@ export function HpModifier(u: Unit): number {
   return Math.max(0, Math.floor(realmsModifier));
 }
 
-/** 护甲修正：境界（2026-12-22 用户：超龄惩罚删掉，不再扣衰老） */
+/** 护甲修正：境界 */
 export function armorModifier(u: Unit): number {
   const rank = getRank(u);
   const scaled = armorRaw(rank) * (isWeakenedSpirit(u) ? SPIRIT_ARMOR_MUL : 1);

@@ -569,7 +569,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
    * 城市生产/联机/回放那些字段根本不传，面板自己就不会画。
    */
   /**
-   * 单位侧栏页签（2026-12-21）：战役那边有「基础信息｜动作｜背包」三页，肉鸽战斗屏也共用同一份 panel ——
+   * 单位侧栏页签：战役那边有「基础信息｜动作｜背包」三页，肉鸽战斗屏也共用同一份 panel ——
    * 这一份是它自己的页签状态（技能/单位动作在「动作」页，和战役一致）。
    */
   let unitTab: 'base' | 'action' | 'pack' = 'base';

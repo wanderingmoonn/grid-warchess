@@ -39,7 +39,7 @@ import { lookupAbility } from './containment/common/ability-lookup-hook.ts';
 export const DEFAULT_GEAR_SLOTS = 3;
 
 /**
- * 「不占槽」的槽位类型（2026-12-22 R4 / C 步：收容物的物品型收容物用）。
+ * 「不占槽」的槽位类型。
  *
  * 口径：**任何单位都没有「这类槽」的上限，也永远不嫌它满**——写这个槽的物品
  * 放进背包什么都不占（不挤 `gear` 的 3 格），`canAddItem` 放行、`slotUsedOf`

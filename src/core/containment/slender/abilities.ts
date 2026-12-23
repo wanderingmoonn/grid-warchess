@@ -57,7 +57,7 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
     infoDepth: SLENDER_IMMORTAL_DEPTH,
     hooks: {
       /*
-       * 「死亡前」裁决（2026-12-22）：比它浅的「即死」（献祭池深度 1）吞不掉它。
+       * 「死亡前」裁决：比它浅的「即死」（献祭池深度 1）吞不掉它。
        * 锁血是「永远一直锁」，所以这里不读状态，只比深度。
        */
       diffKill: (c) => killGate(c, SLENDER_IMMORTAL_DEPTH),

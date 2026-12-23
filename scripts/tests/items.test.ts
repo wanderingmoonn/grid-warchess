@@ -232,7 +232,7 @@ export function run(): void {
     }
   });
 
-  /* ── 2026-12-22 R4 / C 步 · A 步：物品层地基 ───────────────────── */
+  /* ── A 步：物品层地基 ───────────────────── */
 
   test('不占槽的物品（slot: anomaly）：槽满也放得进，不挤 gear 的 3 格，任何单位都有这类槽', () => {
     const id = 'item-probe-anomaly';
