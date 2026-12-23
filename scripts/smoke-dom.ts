@@ -1711,6 +1711,11 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   });
   const t2 = (host2.textContent ?? '').replace(/\s+/g, ' ');
   assert.ok(/产能\s*120/.test(t2), `没选装甲时也该看到电力：${t2.slice(0, 120)}`);
+  /* 2026-12-23：电力条独立成 `.card-power` 一张卡（不再拼在 card-seats 里）——
+   * 桌面布局未选中时侧栏是 data-context='idle'，CSS 会藏掉 card-seats；
+   * 玩家报"看不到阵营供电条"就是因为条子跟着 card-seats 一起被藏了。 */
+  assert.ok(host2.querySelector('.card-power .power-line'), '电力条要单独一张 .card-power 卡（idle 下也显示）');
+  assert.ok(!host2.querySelector('.card-seats .power-line'), '电力条不该再塞在 card-seats 里（idle 会被藏掉）');
   host2.remove();
 
   /*

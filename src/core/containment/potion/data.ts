@@ -1,7 +1,7 @@
 /**
  * 第 12 只收容物「万能药瓶」。
  *
- * 规则（作者 2026-12-22）：
+ * 规则（作者口径）：
  *   · 在背包里可以使用**无限次**（不写 `consume`、不写 `left`）；
  *   · 使用后：**清除所有负面状态** + **恢复满血**；
  *   · 不占槽位（`slot: SLOT_ANOMALY` = 收容物物品专用、不计容量的槽）。
@@ -9,7 +9,7 @@
  * 不写 `consume` 的语义见 `item-actions.ts` 的 `useItemAction`：`consume` 与 `left`
  * 都不写时 = 用一下 `on = true`、物品留在背包里——正是"无限次"。
  *
- * `visible`: 掉地上就正常能被看见（作者 2026-12-22 定），所以写 `'always'`。
+ * `visible`: 掉地上就正常能被看见（作者定），所以写 `'always'`。
  */
 import type { ItemDef } from '../../types.ts';
 import { SLOT_ANOMALY } from '../../items.ts';
@@ -26,7 +26,7 @@ export const POTION_ANOMALY_ID = 'omnipotent-potion';
 
 /** 万能药瓶的能力 id */
 export const POTION_CLEANSE_ABILITY = 'omnipotent-potion-cleanse';
-/** 万能药瓶「清负面」的信息深度（用户 2026-12-22 定：10000） */
+/** 万能药瓶「清负面」的信息深度（用户定：10000） */
 export const POTION_CLEANSE_DEPTH = 10000;
 
 /**

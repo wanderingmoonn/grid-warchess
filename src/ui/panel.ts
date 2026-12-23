@@ -1011,11 +1011,16 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    * 以前它挂在装甲面板里，意味着"想看电，先得选一台装甲"——而玩家最需要
    * 这个读数的时刻恰恰是"还没造装甲，正在犹豫要不要先盖电站"。
    *
+   * 2026-12-23：它以前拼在 `card-seats` 里面；但桌面布局未选中任何东西时侧栏是
+   * `data-context='idle'`，CSS 把 `.card-seats` 整张藏了 → 电力条跟着消失（玩家报
+   * "看不到阵营供电情况"）。现在独立成一张卡（`key: 'power'`），`idle` 下也常驻，
+   * 和"建了电站就默认看得见电量"的原始口径一致。
+   *
    * 没电站时整块不出现：那时产能 0、需求 0，画出来只是一条红杠，
    * 反而让人以为出了问题。观战/复盘也不画——那是别人名下的电。
    */
   const powerLine =
-    !spectator && energyBreakdown(s, me).plants > 0 ? powerBlock(s, me) : '';
+    !spectator && energyBreakdown(s, me).plants > 0 ? `<div class="card card-power">${powerBlock(s, me)}</div>` : '';
 
   /*
    * 席位条：两家时是两行，三家四家时就是三行四行。
@@ -1098,8 +1103,8 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       </div>
       <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${earthW(s)}×${earthH(s)}</div>
       <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
-      ${powerLine}
     </div>` },
+    { key: 'power', html: powerLine },
     { key: 'egg', html: eggBanner },
     { key: 'battle-card', html: input.battleCard
       ? `<div class="card">

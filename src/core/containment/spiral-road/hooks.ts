@@ -105,7 +105,7 @@ function expandAdjacent(
   const g = boardOf(s, board as never);
   const tile = g.tiles[pick.y * g.w + pick.x];
   if (!tile) return cand.length;
-  // 2026-12-22「异常场」：蔓延也要过「改地形前裁决」（来源 = 螺旋路自己的能力）
+  // 「异常场」：蔓延也要过「改地形前裁决」（来源 = 螺旋路自己的能力）
   if (api?.changeTerrain) {
     api.changeTerrain(s, board as never, pick.x, pick.y, SPIRAL_ROAD as Terrain, SPIRAL_ROAD_ABILITY);
   } else {

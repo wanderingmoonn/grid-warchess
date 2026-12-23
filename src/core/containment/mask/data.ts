@@ -12,7 +12,7 @@ export const POSSESSION_MASK_ABILITY = 'possession-mask-wearer';
 /** 吸引光环：半径（曼哈顿距离，按单位占地外缘算） */
 export const MASK_AURA_RADIUS = 2;
 
-/** 腐烂状态 id / 信息深度（用户 2026-12-22 定：腐烂深度 7） */
+/** 腐烂状态 id / 信息深度（用户定：腐烂深度 7） */
 export const MASK_ROT_STATUS = 'possession-mask-rot';
 export const MASK_ROT_DEPTH = 7;
 

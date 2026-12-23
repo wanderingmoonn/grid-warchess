@@ -1,7 +1,7 @@
 /**
  * 第 13 只收容物「世界上最锋利的法棍」。
  *
- * 规则（作者 2026-12-22）：
+ * 规则（作者口径）：
  *   · 装备上（被动生效）后，持有者的**近战攻击**（对相邻格子的攻击，距离 ≤ 1、不排除同格）
  *     **完全无视所有减伤**：凡是会让这一刀伤害变小的修正（护甲、减伤倍率、扣减……）都不生效，
  *     也不会把伤害算成负数（负数归 0）；
@@ -26,7 +26,7 @@ export const BAGUETTE_ANOMALY_ID = 'sharpest-baguette';
 
 /** 「攻击不能减小伤害」的能力 id */
 export const BAGUETTE_ABILITY = 'sharpest-baguette-unreduce';
-/** 法棍的信息深度（用户 2026-12-22 定：101） */
+/** 法棍的信息深度（用户定：101） */
 export const BAGUETTE_DEPTH = 101;
 
 /** custom 键：装备法棍时记一笔（`onEquip`/`onUnequip` 用——记着「这一件装备过」） */

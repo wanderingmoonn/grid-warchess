@@ -1,5 +1,5 @@
 /**
- * 巨型海鳗 · 两个光环的结算（2026-12-20 作者定；恐惧光环 2026-12-22 按 B 方案改）。
+ * 巨型海鳗 · 两个光环的结算（2026-12-20 作者定；恐惧光环 按 B 方案改）。
  *
  * ── 记忆修改光环 ───────────────────────────────────────────────
  * 在**海鳗自己的回合初**（`onTurnStart`，`player` 是当前行动方）结算：
@@ -12,7 +12,7 @@
  * 自动远离光环持有者**。具体：
  *   · 「受影响」= 它自己回合开始时，位于某只海鳗（光环持有者）的光环范围内
  *     （半径 3、按 3×3 身体外缘算、除海鳗自己席位外、不分敌我）。
- *     **2026-12-22 用户：不再豁免收容物阵营**——收容物（其他收容物席的单位）照样会被驱赶；
+ *     **用户：不再豁免收容物阵营**——收容物（其他收容物席的单位）照样会被驱赶；
  *     只有「记忆修改光环」才豁免收容物阵营（改收容物阵营会出问题）。
  *   · 自动远离 = 用它自己的移动力挑可达格里**离海鳗最远**的那一格，然后**走
  *     `applyAction(MOVE)` 的完整流程**（踩雷/反应射击/进废墟/onUnitStep/地形钩子/moved…）——
@@ -72,7 +72,7 @@ function roll(s: GameState): number {
 }
 
 /*
- * 这一席是不是收容物席位（席位自己报的标记）——2026-12-22 移到核心 `ai-meta.ts`，
+ * 这一席是不是收容物席位（席位自己报的标记）——移到核心 `ai-meta.ts`，
  * 上帝模式判断"要不要拦结束回合"也用同一个函数；这里转出去保持原导出不变。
  */
 export { isContainmentSeat } from '../../ai-meta.ts';
@@ -146,7 +146,7 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
     const origin = (u.custom?.[EEL_ORIGIN_KEY] as PlayerId | undefined) ?? u.owner;
     const oldOwner = u.owner;
     if (nextOwner !== oldOwner) {
-      // 2026-12-22「心智扭曲」：记忆修改是心智类 → 传源头（海鳗 + 记忆修改光环能力），过「心灵坚壁」裁决
+      // 「心智扭曲」：记忆修改是心智类 → 传源头（海鳗 + 记忆修改光环能力），过「心灵坚壁」裁决
       const before = s.actCtx;
       api.convert(s, u, nextOwner, `记忆修改：${s.unitTypes[u.type]?.name ?? u.type} 原本来自 ${oldOwner}，如今认 ${nextOwner} 为同阵营`, {
         source: eel,

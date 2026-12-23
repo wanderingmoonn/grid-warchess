@@ -1134,6 +1134,12 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   margin: 6px 0 4px;
 }
 
+/* 2026-12-23：电力条是独立卡 `.card-power`（以前拼在 card-seats 里，idle 态被藏）。
+   宽度跟着侧栏自身，给一点左右内边距；非 idle 时和其它卡一样走 `.side > .card` 的 padding。 */
+.card-power {
+  padding: 8px 12px 6px;
+}
+
 .power-bar {
   height: 8px;
   border-radius: 4px;

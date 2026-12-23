@@ -11,7 +11,7 @@
  *        · 满 3 → 随机往外扩散 1 格；
  *        · 满 9 → 在随机 1 格**空的**献祭池格上生成「收割者」。
  *      计数存在片里**代表格**的 `tile.custom['sacrifice:idle']` 上（格子沙盒，随存档走）。
- *      片合并时取较大者（作者 2026-12-22）。
+ *      片合并时取较大者（作者口径）。
  *   3. **收割者走过的地方变献祭池**：`onUnitStep` 里按兵种 id 判断（`REAPER`）→ 改地形。
  *      收割者是**飞行单位**（`layer: 'air'`）→ 天然不被献祭池吞（不再有「收割者豁免」特判）。
  *
@@ -40,7 +40,7 @@ function isPool(t: { terrain: string } | null | undefined): boolean {
 /**
  * 单位是不是"地面单位"（水上、空中不算）——用 `api.unitLayer` 的同一判据：只有 `'ground'` 算。
  *
- * 收割者 2026-12-22 改成飞行单位（`layer: 'air'`）→ 这里天然不算地面单位，
+ * 收割者 改成飞行单位（`layer: 'air'`）→ 这里天然不算地面单位，
  * 不再需要「收割者豁免」的特判（用户要求把那个豁免去掉）。
  */
 function isGroundUnit(s: GameState, u: Unit, api: AbilityApi): boolean {
@@ -50,7 +50,7 @@ function isGroundUnit(s: GameState, u: Unit, api: AbilityApi): boolean {
 /**
  * 「走上去 / 路过就死」：把这一格的献祭池检查一遍。
  *
- * 2026-12-22 用户改时机：**不再在踩上去/路过时立刻死**——改到「每个阵营的 turn 结束时」
+ * 用户改时机：**不再在踩上去/路过时立刻死**——改到「每个阵营的 turn 结束时」
  * 统一结算（见 `sacrificePoolTurnEnd`）。这个函数保留给测试/手动调用，不再挂到钩子上。
  */
 export function sacrificePoolKillOnTile(s: GameState, unit: Unit, x: number, y: number, api: AbilityApi): boolean {
@@ -207,7 +207,7 @@ export function sacrificePoolRound(
       }
       if (cand.length > 0) {
         const pick = cand[api.hashPick(s, (saltBase ^ 0x5bd1 ^ cand.length) >>> 0, cand.length)]!;
-        // 2026-12-22「异常场」：扩散也要过「改地形前裁决」（来源 = 献祭池自己的能力）
+        // 「异常场」：扩散也要过「改地形前裁决」（来源 = 献祭池自己的能力）
         const changed = (api as unknown as { changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean }).changeTerrain
           ? (api as unknown as { changeTerrain: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean }).changeTerrain(s, board as never, pick.x, pick.y, SACRIFICE_POOL as Terrain, SACRIFICE_POOL_ABILITY)
           : null;
@@ -219,7 +219,7 @@ export function sacrificePoolRound(
       continue;
     }
   }
-  // 合并：多片并成一片时，把计数取较大者放代表格（作者 2026-12-22：一片里取较大者）
+  // 合并：多片并成一片时，把计数取较大者放代表格（一片里取较大者）
   mergeIdleAcrossRegions(s);
 }
 
@@ -261,7 +261,7 @@ export function reaperTrail(s: GameState, unit: Unit, x: number, y: number, api?
   const g = boardOf(s, boardIdOf(unit));
   const t = g.tiles[y * g.w + x];
   if (!t || t.terrain === SACRIFICE_POOL) return;
-  // 2026-12-22「异常场」：收割者留池也要过「改地形前裁决」（来源 = 收割者自己的足迹能力）
+  // 「异常场」：收割者留池也要过「改地形前裁决」（来源 = 收割者自己的足迹能力）
   if (api?.changeTerrain) {
     api.changeTerrain(s, boardIdOf(unit) as never, x, y, SACRIFICE_POOL as Terrain, REAPER_TRAIL_ABILITY);
     return;

@@ -27,7 +27,7 @@ export const SLENDER_ESCALATE = 'slender-escalate'; // 对同一目标，每次�
 // 「无视」已并入「记恨」（2026-12-20 作者定）：不再单独是一条能力，常量只留着做名字索引
 export const SLENDER_IGNORE = 'slender-ignore';
 
-/** 锁血的信息深度（作者 2026-12-19：1000 —— 常规穿甲伤害也直接无效） */
+/** 锁血的信息深度（作者口径） */
 export const SLENDER_IMMORTAL_DEPTH = 1000;
 
 /** 距离加成的步长：每离目标 3 格 +1 移动（作者定） */

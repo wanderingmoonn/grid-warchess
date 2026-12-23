@@ -62,7 +62,7 @@ export function isCandyFieldOn(s: GameState, u: Unit): boolean {
   if (u.hp <= 0) return false;
   if (!hasFieldAbility(s, u)) return false;
   /* 测试/模拟开关 `config.candyIgnoreUpkeep`：不扣维护费、有这条能力就直接算生效。
-   * 上帝模式**不豁免**维护费（用户 2026-12-22 定：上帝模式也要扣，方便模拟）。 */
+   * 上帝模式**不豁免**维护费（用户定：上帝模式也要扣，方便模拟）。 */
   if (s.config?.candyIgnoreUpkeep === true) return true;
   const mark = (u.custom as Record<string, unknown> | undefined)?.[CANDY_ACTIVE_TURN_KEY];
   return typeof mark === 'number' && mark === seatTurnOf(s, u.owner);
@@ -129,7 +129,7 @@ export function candyAbilityNameForChip(abilityId: string, baseName: string, u: 
  */
 export function settleCandyUpkeep(s: GameState, player: string): void {
   /* 测试/模拟开关 `config.candyIgnoreUpkeep`：只给测试用，跳过扣费（不碰金库、不写标记）。
-   * 上帝模式照常扣（用户 2026-12-22 定）。 */
+   * 上帝模式照常扣（用户定）。 */
   if (s.config?.candyIgnoreUpkeep === true) return;
   const turn = seatTurnOf(s, player);
   for (const u of s.units) {

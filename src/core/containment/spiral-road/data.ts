@@ -10,7 +10,7 @@ import { CONTAINMENT_ID } from '../constants.ts';
 /** 地形 id（就是 `Terrain` 字符串） */
 export const SPIRAL_ROAD = 'spiral-road';
 
-/** 异常效应：每在螺旋路上走满这么多格触发一次（各自计数，触发后清 0 重数）——2026-12-22 用户改成 7 */
+/** 异常效应：每在螺旋路上走满这么多格触发一次（各自计数，触发后清 0 重数）——用户改成 7 */
 export const SPIRAL_TRIGGER_STEPS = 7;
 
 /** custom 键：单位的高度修正（步数 × 方向） */
@@ -28,7 +28,7 @@ export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
  */
 /** 异常场能力 id：螺旋路这个地形的「不被别人改掉」——信息深度 1000 */
 export const SPIRAL_ROAD_ANOMALY_FIELD = 'spiral-road-anomaly-field';
-/** 异常场的信息深度：1000（用户 2026-12-22 定——比献祭池的 100 深） */
+/** 异常场的信息深度：1000（用户定——比献祭池的 100 深） */
 export const SPIRAL_ROAD_ANOMALY_DEPTH = 1000;
 /** 螺旋路自己的「特殊机制」能力 id（高度/触发/离开都归它，好做信息深度比较） */
 export const SPIRAL_ROAD_ABILITY = 'spiral-road-anomaly';

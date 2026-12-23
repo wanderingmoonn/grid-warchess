@@ -1,7 +1,7 @@
 /**
  * 第 14 只收容物「甜味空气糖」。
  *
- * 规则（作者 2026-12-22 定）：
+ * 规则（作者定）：
  *   · 物品 `slot: SLOT_ANOMALY`（不占槽位）、`activate: 'active'`、`consume: true`（用一次就没了）；
  *   · 使用后：给使用者挂上「生物力场」能力（信息深度 **37**），同时**在别的随机空地再放一件**
  *     同样的糖（`state.drops` 加 `item:<id>`），所以它可以被下一个人捡到、再吃；
@@ -27,7 +27,7 @@ export const CANDY_ANOMALY_ID = 'sweet-air-candy';
 
 /** 「生物力场」能力 id */
 export const CANDY_FIELD_ABILITY = 'air-candy-biofield';
-/** 「生物力场」的信息深度（用户 2026-12-22 定：37） */
+/** 「生物力场」的信息深度（用户定：37） */
 export const CANDY_FIELD_DEPTH = 37;
 
 /** 「踏空」技能 id（仿御空 sky-step：低空与地面之间切换） */

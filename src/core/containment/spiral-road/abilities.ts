@@ -6,7 +6,7 @@
  *     效果在 `hooks.ts`（`spiralUnitStep`）跑，这里做词条声明（规则书/地形卡能查到）。
  *   · 「异常场」（`spiral-road-anomaly-field`）：**这块地形不会被别的东西改掉**。
  *     某条机制要改这格地形时先问它：改地形那条能力的信息深度比 1000 浅 → 拒绝；
- *     比 1000 深 → 放行。信息深度 **1000**（用户 2026-12-22 定）。
+ *     比 1000 深 → 放行。信息深度 **1000**（用户定）。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { anomalyFieldDef, SPIRAL_ROAD_ANOMALY_FIELD } from '../common/abilities/anomaly-field.ts';

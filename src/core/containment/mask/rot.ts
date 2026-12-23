@@ -1,7 +1,7 @@
 /**
  * 占据面具 ·「腐烂」状态。
  *
- * 口径（用户 2026-12-22 / 23 定）：
+ * 口径（用户口径）：
  *   · 戴上面具的单位每回合开始被「腐烂」侵蚀：**损失 10% 最大生命（固定）、无视护甲**；
  *   · **层数 = 1 不动**（不是「剩余回合」）：状态系统新增 `noDecay` 标志，引擎回合末
  *     不再对这个状态 −1；层数只是「挂着没有」的开关；
@@ -30,7 +30,7 @@ export const MASK_ROT_STATUS_DEF: StatusDef = {
   from: 'containment',
   order: 640,
   noDecay: true,
-  /* 信息深度 7（用户 2026-12-22 定）：比 7 深的减伤能压住它 */
+  /* 信息深度 7（用户定）：比 7 深的减伤能压住它 */
   traits: { 'containment:infoDepth': MASK_ROT_DEPTH },
   onTurnStart: (c: StatusTickCtx) => {
     const u = c.unit;

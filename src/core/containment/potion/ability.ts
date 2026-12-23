@@ -1,7 +1,7 @@
 /**
  * 第 12 只收容物「万能药瓶」的能力定义。
  *
- * 药瓶的「清负面」有**信息深度 10000**（用户 2026-12-22 定）：
+ * 药瓶的「清负面」有**信息深度 10000**（用户定）：
  * 它要移除一条负面状态时，走「在状态移除前」裁决（`statuses.ts` 的
  * `purgeDebuffsWith` → `rules.ts` 的 `statusRemoveGateInner`）：
  *   · 移除方（这条能力）的深度 10000 对**状态自己**的深度（`StatusDef.traits['containment:infoDepth']`）；

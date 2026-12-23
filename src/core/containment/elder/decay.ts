@@ -1,7 +1,7 @@
 /**
  * 恐怖老人 · 「衰朽」状态 + 攻击附带（2026-12-17）。
  *
- * 口径（作者 13:42 / 13:46 定）：
+ * 口径（作者口径）：
  *   · 被恐怖老人**攻击到**的目标获得「衰朽」：持续 **10 回合**、每回合受**最大生命 10% 的物理伤害**；
  *   · **向上取整**；**走护甲**（`hurtPhysical`）；
  *   · **被命中 → +10 回合**（那一下之后剩余回合 += 10）；
@@ -35,14 +35,14 @@ export const DECAY_STATUS_DEF: StatusDef = {
   tier: 2,
   from: 'containment',
   order: 600,
-  /* 信息深度 27（作者 2026-12-22 定）：比「状态移除前」移除方浅就移不掉 */
+  /* 信息深度 27（作者定）：比「状态移除前」移除方浅就移不掉 */
   traits: { 'containment:infoDepth': 27 },
   onTurnStart: (c: StatusTickCtx) => {
     const u = c.unit;
     if (u.hp <= 0) return null;
     const dmg = decayDamageOf(c.maxHpOf(u));
     const name = c.utypeOf?.(u.type)?.name ?? u.type;
-    // 物理伤害、走护甲（作者 13:42）：走 c.hurtPhysical（新增的 StatusTickCtx 入口）
+    // 物理伤害、走护甲（作者口径）：走 c.hurtPhysical（新增的 StatusTickCtx 入口）
     const dealt = c.hurtPhysical(dmg);
     return `${name} 受衰朽侵蚀，损失 ${dealt} 点生命（护甲抵消了 ${Math.max(0, dmg - dealt)}）`;
   },

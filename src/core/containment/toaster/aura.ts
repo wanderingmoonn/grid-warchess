@@ -14,7 +14,7 @@
  * 那一条（在 `settleToasterOnTurnStart` 里若光环被无效化就整轮不贴）。
  *
  * 谁会被贴：光环半径内**所有单位**（不看敌我），但已经是「烤面包机」阵营的不再贴；
- * 收容物阵营（其他收容物席）按作者口径「收容物不是免疫」→ 照样贴（2026-12-22 恐惧光环同口径）。
+ * 收容物阵营（其他收容物席）按作者口径「收容物不是免疫」→ 照样贴（恐惧光环同口径）。
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf } from '../../board.ts';

@@ -1,5 +1,5 @@
 /**
- * 巨型海鳗 · 钩子汇总（2026-12-20；恐惧光环 2026-12-22 按 B 方案改）。
+ * 巨型海鳗 · 钩子汇总（2026-12-20；恐惧光环 按 B 方案改）。
  *
  *   · onUnitSpawned：首次出场记下觅食计时（`custom['eel:forageRound']`）。
  *   · onTurnStart（真局，当前行动方 = player）：
@@ -86,7 +86,7 @@ export function settleEelTurnStart(c: {
     if (u.hp < cap) u.hp = cap;
     // 2) 动态层
     refreshEelLayer(state, u);
-    // 5) 觅食计时（**按轮 s.round 算**，不是行动序号 s.turn —— 作者 2026-12-20）
+    // 5) 觅食计时（**按轮 s.round 算**，不是行动序号 s.turn —— 口径）
     //    `eel:forageRound` 记「下一次觅食的轮」；到这一轮（round >= 到期轮）就开一次觅食。
     const roundNow = state.round ?? 1;
     const due = u.custom?.[EEL_FORAGE_KEY];
@@ -103,7 +103,7 @@ export function settleEelTurnStart(c: {
       api.pushLog(state, player, '巨型海鳗开始觅食。', true);
     }
   }
-  // 4) 光环（记忆修改；恐惧光环 2026-12-22 改成各单位自己回合开始被吓跑）
+  // 4) 光环（记忆修改；恐惧光环 改成各单位自己回合开始被吓跑）
   settleEelAuras({
     state,
     player,

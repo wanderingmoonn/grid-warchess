@@ -1785,6 +1785,16 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     max-height: 120px;
   }
 
+  /*
+   * 2026-12-23：空闲（idle）态也要能看见电力条——"建了电站就默认看得见电量"。
+   * 它以前拼在 card-seats 里，idle 时整张 Seats 被藏 → 电量跟着消失（玩家报的 bug）。
+   * 现在电力条是独立的 `.card-power`，这里给它留位置：idle 高度上限放到 220px，
+   * 并让这张卡在 idle 下照常显示。
+   */
+  .side-drawer[data-context='idle']:has(.card-power) {
+    max-height: 220px;
+  }
+
   .side-drawer[data-context='idle'] > .side {
     padding: 8px;
     gap: 0;
@@ -1797,6 +1807,15 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   .side-drawer[data-context='idle'] .side-footer > .panel-fold,
   .side-drawer[data-context='idle'] .side-footer > .hint {
     display: none;
+  }
+
+  /* 空闲态：电力条（`.card-power`）不在隐藏名单里，照常显示；它要在 idle 的浮条里有点自己的底 */
+  .side-drawer[data-context='idle'] .card-power {
+    display: block;
+    padding: 8px 12px 6px;
+    border-radius: 10px;
+    background: var(--panel);
+    box-shadow: 0 1px 2px rgba(24, 21, 16, 0.04);
   }
 
   .side-drawer[data-context='idle'] .side-footer {

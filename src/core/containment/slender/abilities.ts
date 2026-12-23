@@ -53,7 +53,7 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
     name: '不死之身',
     summary: '锁血：永远不会掉血。',
     group: 'defense',
-    /* 信息深度 1000（作者 2026-12-19）：常规穿甲/破甲（深度 0）比它浅 → 直接无效 */
+    /* 信息深度 1000（作者口径）：常规穿甲/破甲（深度 0）比它浅 → 直接无效 */
     infoDepth: SLENDER_IMMORTAL_DEPTH,
     hooks: {
       /*

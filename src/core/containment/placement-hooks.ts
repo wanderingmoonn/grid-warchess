@@ -3,9 +3,12 @@
  *
  * 核心给我们 5 个「外部纳入」时机（`onUnitEnteredFromOutside` 等）；收容包在这里统一接住：
  *   · 单位型：按兵种 id 查 `placement.pickPlacement`（海鳗找最大水域 / 雕像等找视野外陆地 /
- *     老人蜥蜴找城附近）→ `api.spawn(..., 'internal')` 放下去（用 internal：这次外部纳入本身
- *     已经由钩子代表，避免在钩子里再触发一次外部纳入造成递归）；
- *   · 物品 / 地形 / 能力 / 规则：暂时留给核心的兜底（`at` 那格），等真做了那几类收容物再逐个补。
+ *     老人蜥蜴找城附近 / 现实稳定锚找城市附近 / ……）→ `api.spawn(..., 'internal')` 放下去
+ *     （用 internal：这次外部纳入本身已经由钩子代表，避免在钩子里再触发一次外部纳入造成递归）；
+ *   · 物品型：`placement.pickItemPlacement`（药瓶/法棍/糖/面具/烤面包机/弹力球/资料卷 → 城附近或随机陆地）；
+ *   · 地形型：`placement.pickTerrainPlacement`（献祭池找邻水陆地的水格；螺旋路整块 5×5 平原，
+ *     逐格走 `api.changeTerrain` 过信息深度裁决）；
+ *   · 能力 / 规则：不收容物内容里还没有这两类，留给核心兜底（`at` 那格）。
  *
  * 返回值：返回 `true` 表示收容包认领了这一只（核心不再走它的默认落点）。
  */
@@ -30,7 +33,7 @@ export function placeContainmentUnit(
 }
 
 /**
- * 收容物从外部进场（**地形型**，2026-12-22）：自己挑落点 → 把那一格改成该地形 → 认领。
+ * 收容物从外部进场（**地形型**，）：自己挑落点 → 把那一格改成该地形 → 认领。
  *
  * 作者口径：放到**相邻陆地的水域**上（水格的四邻有一格是陆地）；没有这种地方 → 随机一格。
  * 只认「有自己落点声明」的地形（见 `pickTerrainPlacement`）；别的地形不抢，留给核心兜底（at 那格）。
@@ -61,14 +64,14 @@ export function placeContainmentTerrain(
   const g = boardOf(s, at.board as never);
   const tile = g.tiles[at.y * g.w + at.x];
   if (!tile) return false;
-  // 2026-12-22「异常场」：落地也过「改地形前裁决」（来源 = NULL：不是哪条能力改的，深度 0）
+  // 「异常场」：落地也过「改地形前裁决」（来源 = NULL：不是哪条能力改的，深度 0）
   if (api.changeTerrain) return api.changeTerrain(s, at.board as never, at.x, at.y, terrainId as Terrain);
   tile.terrain = terrainId as Terrain;
   return true;
 }
 
 /**
- * 收容物从外部进场（**物品型**，2026-12-22）：自己挑落点 → 往 `state.drops` 写一条 → 认领。
+ * 收容物从外部进场（**物品型**，）：自己挑落点 → 往 `state.drops` 写一条 → 认领。
  *
  * 拾取/掉落都用 `item:<id>` 这个写法；落点不要求空地（物品只是 drops 里的坐标）。
  * 只认「自己有落点声明」的物品（见 `pickItemPlacement`）；别的物品不抢，留给核心兜底。

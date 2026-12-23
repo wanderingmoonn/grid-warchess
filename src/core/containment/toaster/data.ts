@@ -61,7 +61,7 @@ export const TOASTER_TAKEN_KEY = 'toaster:taken';
 export const TOASTER_RENAMED_KEY = 'toaster:renamed';
 
 /**
- * 「名字篡改」（用户 2026-12-23 两套口径都做）：
+ * 「名字篡改」（用户口径：两套都做）：
  *   ① **光环内显示名**：烤面包机在地上 / 在背包里（半径 3）→ 光环内单位**显示**成「烤面包机」
  *      （只是显示：`unitDisplayName` 钩子按光环算，离开光环就恢复）；
  *   ② **贴了状态后改名**：被贴上「我是一个烤面包机」（层数 > 0）→ 名字**就变成**烤面包机
