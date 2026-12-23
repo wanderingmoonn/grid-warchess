@@ -52,6 +52,11 @@ export const BOUNCY_SWIFT_ABILITY_DEF: AbilityDef = {
   hooks: {
     /* 全地形 1 步：步耗以这个数为准（= 忽略地形差价） */
     moveCost: (c) => (isBouncyBallUnit(c.unit) ? 1 : undefined),
+    /* 「除高山/台地/单位/城市外，所有地形都能走」——水/深水/沼泽等不可通行地形
+     * 也照走（不拦、不撞）：`leapTerrain` 让 blockedFor 放行这些地形（且步耗由上面的
+     * moveCost 压到 1）；球能开到这些格上（拦截判定在 motion.ts 的 blockerAt，只认
+     * 高山/台地/单位/城市）。 */
+    leapTerrain: true,
   },
 };
 

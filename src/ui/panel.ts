@@ -1863,7 +1863,11 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       const title = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1
         ? `${a.summary}（当前减伤 ${10 * n}）`
         : (a.summary || a.name);
-      return `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(title)}（点击查百科）">${escapeHtml(shownName)}</button>`;
+      /* 悬停即出完整说明（hovertip）：`data-hover-tip` 宿主 + 里面藏一份 `.hover-tip` 数据，
+       * 由 main.ts 的通用浮层搬到 body 上显示（不必点开）。点击仍然保留「查百科」。
+       * 宿主用 span 包一层（button 的悬停事件在部分浏览器里不稳定；宿主不能是 disabled）。 */
+      const tip = `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(a.name)}</b></span><span class="tip-row tip-abil">${escapeHtml(title)}</span></span>`;
+      return `<span class="unit-ab-tip-host" data-hover-tip><button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}">${escapeHtml(shownName)}</button>${tip}</span>`;
     })
     .join('');
   const abChipsBlock = abChips ? `<div class="unit-ab-chips">${abChips}</div>` : '';

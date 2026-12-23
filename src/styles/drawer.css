@@ -2098,6 +2098,11 @@ a.btn {
   color: var(--a);
 }
 
+/* 能力胶囊的 hover 宿主（悬停即出说明浮层；按钮保留点击查百科） */
+.unit-ab-tip-host {
+  display: inline-flex;
+}
+
 /* 首次遭遇机制轻量上下文微提示 */
 .context-tip {
   position: absolute;

@@ -167,6 +167,19 @@ test('异常弹性：撞到城市 → 速度² 伤害城市 + 速度翻倍 + 反
   assert.ok(!(ballDirOf(ball)[0] === 1 && ballDirOf(ball)[1] === 0), '反射（不再朝原方向）');
 });
 
+test('水不挡弹力球：能走过水格（不撞、不反弹）', () => {
+  const s = flat();
+  const t = tileAtOn(s, 'earth', 11, 10)!;
+  t.terrain = 'water';
+  const ball = placeBall(s, 10, 10);
+  const r = applyAction(s, { type: 'MOVE', unitId: ball.id, x: 11, y: 10 });
+  assert.ok(r.ok, '能走进水格（不被挡）');
+  if (r.ok) {
+    const b2 = r.state.units.find((x) => x.id === ball.id)!;
+    assert.equal(b2.x, 11, '走到了水格');
+  }
+});
+
 test('可拾取：相邻的任何阵营单位都可以拾取（不同阵营也行）', () => {
   const s = flat();
   const ball = placeBall(s, 10, 10);
