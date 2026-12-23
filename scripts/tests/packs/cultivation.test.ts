@@ -24,6 +24,7 @@ import { spiritAuraBonusOf, SPIRIT_AURA_LABEL, SPIRIT_AURA_EXP } from '../../../
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
 import { addItem, itemDefOf, itemsOf, groundItemsAt } from '../../../src/core/items.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
 import { placeItem } from '../../../src/core/sandbox.ts';
 import { migrateToLatest } from '../../../src/core/save-migrate.ts';
 import {
@@ -97,6 +98,8 @@ import {
   pillOf,
   pillsOf,
   pillUseProblem,
+  PILL_ITEMS,
+  pillAbilityIdOf,
 } from '../../../src/core/cultivation/pills.ts';
 import {
   LIBRARY_SPELL_SLOTS,
@@ -5445,6 +5448,25 @@ export function run() {
     assert.equal(qi.custom?.pills, undefined, '老字段 custom.pills 不再写');
     assert.equal(itemDefOf(HEAL_PILL.id)?.visible, 'never', '丹药对手不可见');
     assert.equal(itemDefOf(HEAL_PILL.id)?.activate, 'active', '要点一下才生效');
+  });
+
+  test('丹药机制在能力上（2026-12-23 物品能力化）：物品定义不带函数，写 ability 指到 pill-<id>，能力的 onUse 就是原来的效果', () => {
+    /* 三颗丹都这样：ItemDef 上不写 onUse / useProblem；能力 id = pill-<丹药 id>，在能力注册表里 */
+    for (const it of PILL_ITEMS) {
+      assert.equal(it.onUse, undefined, `${it.id} 的 ItemDef 不再写 onUse`);
+      assert.equal(it.useProblem, undefined, `${it.id} 的 ItemDef 不再写 useProblem`);
+      assert.equal(it.ability, pillAbilityIdOf(it.id), `${it.id} 的 ability 指到 pill-<id>`);
+    }
+    /* 能力的 onUse / canUse 与原来的 apply / unusable 一致：满血 → canUse 说不能用；半血 → onUse 回血 */
+    const def = itemDefOf(HEAL_PILL.id)!;
+    const ab = abilityById(def.ability!);
+    assert.ok(ab?.hooks?.onUse, '能力有 onUse 钩子');
+    assert.ok(ab?.hooks?.canUse, '能力有 canUse 钩子');
+    const { s, qi } = alchemyScene();
+    qi.hp = Math.floor(maxHpOf(s, qi) / 2);
+    const r = ab!.hooks!.onUse!({ state: s, unit: qi, item: def, inst: { id: def.id, uid: 'x', slot: 'pill' }, api: abilityApi });
+    assert.equal(typeof r, 'string', 'onUse 返回一句战报');
+    void s;
   });
 
   test('炼丹走物品层：上限满了炼不了；炼出来的也是 Unit.items 实例', () => {

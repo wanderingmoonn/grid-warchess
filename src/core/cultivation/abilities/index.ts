@@ -16,6 +16,7 @@ import { FORMATION_KILL } from './formation-kill.ts';
 import { FORMATION_SEAL } from './formation-seal.ts';
 import { SPIRIT_ASCENSION } from './spirit-ascension.ts';
 import { SPIRIT_AURA } from './spirit-aura.ts';
+import { PILL_ABILITIES } from '../pills.ts';
 
 export * from './anomaly.ts';
 export * from './defier.ts';
@@ -44,6 +45,7 @@ export const CULTIVATION_ABILITIES: AbilityDef[] = [
   FORMATION_GUARDIAN,
   SPIRIT_ASCENSION,
   SPIRIT_AURA,
+  ...PILL_ABILITIES,
   STONE_WARD,
   SUNDER_HIT,
   SWORD_QI,

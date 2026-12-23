@@ -61,7 +61,7 @@
 | # | 项 | 现状（代码事实） | 建议 | 状态 |
 |---|---|---|---|---|
 | **D1** | `onBeforeLoseHpDepth` **不按 victim 判** | `candy/hooks.ts:175` 直接 `return 37`——只要场上有带生物力场的单位，**所有** victim 的减伤深度都报 37（以 `victim` 为准的写法应是 `if (!isCandyFieldOn(s, victim)) return 0`） | 照 `absorbDamageDepth` 的样子改成按 victim 判断；目前只有一条钩子，暂不出事 | ⬜ |
-| **D2** | 占据面具「进背包自动戴」路径 | `items.addItem` 末尾 `notifyItemAdded` → `onMaskItemAdded` → `putOnMask` 换阵营（过 `diffMind`）；`useItemAction` 的消耗路径走不到（`activate:'passive'`） | 记一笔「没走使用路径」，不是 bug | ✅ 确认 |
+| **D2** | 占据面具「进背包自动戴」路径 | **2026-12-23 物品能力化后**：`addItem` → `fireItemEquip(equip)` → 能力 `possession-mask-wearer` 的 `onEquip` → `putOnMask` 换阵营（过 `diffMind`）；旧的 `item-added-hook` / `onMaskItemAdded` 已退役；`useItemAction` 的消耗路径走不到（`activate:'passive'`）。**并入 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md` 已处理** | 无需再动 | ✅ 确认（口径已更新） |
 | **D3** | `mergeHooks` 的 `VOID_HOOKS` 缺 `onRuleEnabled` | 若「世界规则型 / 能力型」收容物用 `onRuleEnabled` 且多个模块挂，会被值钩子分支覆盖掉、只剩第一个 | 写世界规则型之前补进 `VOID_HOOKS` | ⬜ |
 
 ---

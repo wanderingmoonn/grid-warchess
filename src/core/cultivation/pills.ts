@@ -19,7 +19,9 @@
  * ── 存哪──────────────────────────────────────
  *
  * 丹药 = `Unit.items` 里 `slot:'pill'` 的实例（`ItemDef` 在 `PILL_ITEMS`，
- * 带 `onUse` 钩子）。`pillsOf/addPill/takePill` 保留函数名与签名，内部走物品层，
+ * 写 `ability` 指到它自己的能力 → 能力的 `onUse`/`canUse` 钩子做效果，
+ * 见 `pillAbilityDef`；物品定义本身不带函数，2026-12-23「物品能力化」）。
+ * `pillsOf/addPill/takePill` 保留函数名与签名，内部走物品层，
  * 调用方一个字不用动。老存档里的 `custom.pills` 由 `save-migrate` v16 搬进 `Unit.items`。
  *
  * ⚠️ 红线：本文件不许 import `../rules.ts` / `../auras.ts`（初始化链会成环，
@@ -27,6 +29,7 @@
  * 它和规则层的 `maxHpOf` 是同一个式子。
  */
 import type { GameState, ItemDef, PlayerId, Unit } from '../types.ts';
+import type { AbilityDef } from '../abilities.ts';
 import { addItem, itemsOf, removeItem } from '../items.ts';
 import { distBetweenUnits } from '../query.ts';
 import { GOLD, addRes, resOf } from '../resources.ts';
@@ -131,6 +134,36 @@ export const WARD_PILL: PillDef = {
 
 export const PILLS: readonly PillDef[] = [HEAL_PILL, SPIRIT_PILL, WARD_PILL];
 
+// ── 丹药的能力（2026-12-23「物品能力化」）────────────────────────
+//
+// 丹药的机制挂在**能力**上：每颗丹一条能力，`ItemDef.ability` 指过去，`ItemDef` 上不再写
+// `onUse`/`useProblem` 函数（和收容包的四件物品同一套写法）。
+//
+// 能力 id = `pill-<丹药 id>`；能力定义由 `pillAbilityDef(p)` 现场拼出来（`CULTIVATION_ABILITIES`
+// 里已经含这三条——不在 `CULTIVATION_ABILITIES` 里的能力 `abilityById` 查不到）。
+
+/** 丹药能力 id 的前缀 */
+export const PILL_ABILITY_PREFIX = 'pill-';
+/** 一颗丹药对应的能力 id */
+export function pillAbilityIdOf(pillId: string): string {
+  return `${PILL_ABILITY_PREFIX}${pillId}`;
+}
+/** 一颗丹药的能力定义（`onUse` / `canUse` 钩子 = 原来的 `apply` / `unusable`） */
+export function pillAbilityDef(p: PillDef): AbilityDef {
+  return {
+    id: pillAbilityIdOf(p.id),
+    name: p.name,
+    summary: p.summary,
+    group: 'support',
+    hooks: {
+      onUse: (c) => p.apply(c.state, c.unit),
+      canUse: (c) => p.unusable?.(c.state, c.unit) ?? null,
+    },
+  };
+}
+/** 三颗丹药的能力（挂进 `CULTIVATION_ABILITIES`） */
+export const PILL_ABILITIES: AbilityDef[] = PILLS.map(pillAbilityDef);
+
 export function pillOf(id: string): PillDef | undefined {
   return PILLS.find((p) => p.id === id);
 }
@@ -230,8 +263,8 @@ function pillItem(p: PillDef): ItemDef {
     visible: 'never',
     consume: true,
     onDropOnDeath: 'destroy',
-    useProblem: (s, u) => p.unusable?.(s, u) ?? null,
-    onUse: (s, u) => p.apply(s, u),
+    /* 2026-12-23「物品能力化」：效果挂在能力 `pill-<id>` 的 onUse / canUse 上，物品定义不带函数 */
+    ability: pillAbilityIdOf(p.id),
   };
 }
 

@@ -78,7 +78,7 @@ data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
 |---|---|---|
 | 单位型 | `units` + `abilities` + `unitAi` + `marks` | 单位身上的**能力**（`AbilityDef.hooks`）或 `hooks` |
 | 地形型 | `terrainDefs`（`owner:'containment'`）+ `abilities` + `hooks` | 地形能力 `mount:'terrain'` + `terrainHooks`；跨格钩子走 `hooks` |
-| 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品 `grantsAbility` 授予的**能力**；主动使用走 `onUse` |
+| 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品写 `ability` 指到自己的**能力**；物品向钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`（见 §5） |
 | 能力型 / 世界规则型 | `abilities` + `hooks` / `subRules` 子条目 | 还没做过（R4 D/E 行）——做之前先看 §5 |
 
 ### 第 1 步：建文件夹（一物一文件夹）
@@ -103,7 +103,7 @@ containment/<名字>/
 | 状态免疫、锁血、改伤害 | 兵种字段 / `ExpansionHooks` 里按 `type` 判 | 能力的 `diffStatusEffect` / `diffKill` / `absorbDamage`… 钩子 |
 | 移动限制、穿地形、两栖 | 兵种字段（`passThrough` 等） | 能力的 hooks（`passThrough` / `terrainPhase` / `leapTerrain` / `amphibious` / `moveCost`） |
 | 每回合效果、死亡效果 | `CONTAINMENT.hooks.onTurnStart` 里按 `type` 判 | 能力的 `hooks.onTurnStart` / `onUnitKilled`（或 `terrainHooks`） |
-| 物品效果 | 物品 `onUse` 里直接改状态 | `ItemDef.grantsAbility` 授予的**能力**（见 §5 物品挂能力） |
+| 物品效果 | 物品 `onUse` 里直接改状态 / `grantsAbility` 列表 | 物品写 `ability` 指到能力；能力的 `onUse`/`canUse`/`onEquip`/`onUnequip` 钩子（见 §5） |
 | 地形效果 | `hooks.onUnitStep` 里按地形 id 判 | 地形能力 `mount:'terrain'` + `terrainHooks` |
 
 - **每个能力都要写 `infoDepth`**（哪怕 0；0 = 最弱，会被所有正深度压过）。状态自身深度写
@@ -175,31 +175,47 @@ containment/<名字>/
 
 ---
 
-## 5. 「能力」能挂在谁身上（现状清点：单位 / 地形 / 物品）
+## 5. 「能力」能挂在谁身上（2026-12-23 物品能力化之后：单位 / 地形 / 物品 三处都通）
 
-| 挂载对象 | 现在支持吗 | 怎么挂 | 说明 |
+| 挂载对象 | 支持 | 怎么挂 | 说明 |
 |---|---|---|---|
-| **单位** | ✅ | `UnitTypeDef.abilities` / `Unit.extraAbilities` / `tempAbilities` / 物品授予 | `AbilityDef.hooks`（单位向）；`hooksFor(def, extra)` 会读 |
+| **单位** | ✅ | `UnitTypeDef.abilities` / `Unit.extraAbilities` / `tempAbilities` | `AbilityDef.hooks`（单位向）；`hooksFor(def, extra)` 会读 |
 | **地形** | ✅（`mount:'terrain'` / `'both'`） | `TerrainDef.abilities`；`terrainHooks`（`onEnter`/`onRoundStart`/`onUnitKilled`/`terrainChange`） | `terrain-ability.ts` 调用器；**只**认 `terrainHooks` 那 4 个钩子 |
-| **物品** | ⚠️ **半支持** | `ItemDef.grantsAbility`（被动：进背包就生效、生效中物品授予能力） | 三个坑：① **生效中**才授予（`activate:'passive'` 才行；`active` 要点过）；② `onUse` 是函数（不是能力钩子）；③ 物品本身**没有** `terrainHooks` 那样的「物品钩子」 |
+| **物品** | ✅（2026-12-23 起） | `ItemDef.ability`（指到一条能力）+ 能力的 4 个**物品向钩子** | 物品生效中时那条能力算进单位能力表（`itemActiveAbilityIdsOf`）；**不再有 `grantsAbility`** |
 
-### 物品类机制想「都做成能力」——现状与建议
+### 物品挂能力怎么挂（2026-12-23 用户拍板，照这个写）
 
-> 用户 2026-12-23：「物品类的机制我也想搞成能力，虽然现在能力貌似只能挂单位和地形上。」
+物品的机制**挂在它自己的能力上**，物品定义只留数据：
 
-**现状能做什么（不用改核心）**：
-- **被动型物品**（法棍、占据面具）→ 已经是 `grantsAbility: [能力 id]` + `activate:'passive'`，**完全走能力**（`abilitiesOf` 已并入物品授予）。
-- **一次性消耗品**（甜味空气糖）：`onUse` 里给单位挂能力（`u.extraAbilities.push(能力 id)`）——**能力是结果，onUse 只是管道**。可以这样用。
-- **主动使用型**（万能药瓶）：能力只当**数据载体**（`infoDepth:10000`），真正的清理动作在 `onUse`。`onUse` 是函数不是钩子——这是现状。
+```ts
+// 物品定义
+export const SOME_ITEM: ItemDef = {
+  ..., slot: 'anomaly', activate: 'passive',
+  ability: 'some-ability',            // ← 物品「是哪条能力的载体」（不写 = 没挂能力）
+};
+// 能力定义
+{ id: 'some-ability', infoDepth: 37,
+  hooks: {
+    onEquip:   (c) => {...},          // 物品第一次生效那一刻（进背包 / 主动物品被点）
+    onUnequip: (c) => {...},          // 物品不再生效那一刻（拿走 / 丢弃 / 卸下 / 用完被消耗）
+    onUse:     (c) => '...',          // 玩家点「使用」时（返回战报；null = 这一下不该用；不写 = 没意见）
+    canUse:    (c) => null,           // 现在能不能用（返回理由 = 不能；面板置灰与规则拒绝共用）
+  } }
+```
 
-**做不到的（要扩核心才能改）**：
-1. 物品的**被动触发**（每回合 / 被攻击 / 死亡）现在只能写 `ExpansionHooks`（按 `type` 判）或 `onUse`——物品没有「能力式的事件钩子」；
-2. 「物品用一次 → 触发某能力」没有统一入口（`onUse` 返回字符串/`null` 的约定是物品层自有的）。
-
-**建议做法（本轮不改，先记着）**：
-- 物品**被动机制**：统一用 `ItemDef.grantsAbility`（天然是能力，深度可比）；**禁止**在 `ExpansionHooks` 里按 `item.id` 写死；
-- 物品**主动使用**：`onUse` 只做两件事——检查（`useProblem`）+ 调用挂在能力上的效果函数（`ability.effect`）；
-  或者以后给 `AbilityDef` 加一个 `onUse` 钩子（**要另开一轮，先列为待办**）。
+- **生效中**：`ItemDef.ability` 那条能力由核心自动算进单位能力表（`abilitiesOf` 并入 `itemActiveAbilityIdsOf`）——
+  放下 / 拿走 / 用完 → 不再生效 → **自动不在表里**（不用记账、不会残留）。
+- **onEquip / onUnequip 只做「那一刻的事」**（例：法棍记一笔 `custom['baguette:equipped']`；面具 `putOnMask` 戴上）。
+  幂等记号在 `custom['item:equipped']`（`items.fireItemEquip` 里管）。
+- **能力放哪**：物品自己的能力通常写在物品同一文件夹的 `abilities.ts`；**能力 id 必须在 `EXPANSIONS` 的 abilities 里注册**（`abilityById` 才查得到）。
+- **谁调**：`items.addItem` 末尾 → `fireItemEquip(equip)`；`items.removeItem(u, uid, s)` 带 `s` → `fireItemEquip(unequip)`；
+  `item-actions.ts` 的 `useItemAction` → 先 `itemUseProblemOf`（canUse）→ `itemUseEffectOf`（onUse）→ 激活后 `onEquip`。
+- **能力常去的钩子**：`diffDamageReduce`（法棍 101）、`modifyVision`/`canCommand`（面具）、`onBeforeLoseHp`（力场 37）、
+  `modifyRange/Vision/Move/Attacks/Armor`（糖）。
+- **旧的 `ItemDef.onUse` / `ItemDef.useProblem` 函数还在**（`useItemAction` 在能力和函数都没写时按「用了」算）；
+  新代码**别写**——都写能力的 `onUse`/`canUse`（收容包 4 件 + 修真 3 颗丹药已经迁完）。
+- **退役**：`ItemDef.grantsAbility`（2026-12-23 删）、`grantedAbilitiesOf`、`item-added-hook` 的注册者（`onMaskItemAdded` 已删）、
+  `ExpansionHooks.onItemAdded` 声明（留着但无调用者）。
 
 ### 地形类机制怎么挂（现有样板）
 
@@ -220,3 +236,4 @@ containment/<名字>/
 - 冲突待办（未处理）：`docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`（A1~A4 / B1~B5 / C1~C5 / D1~D3）；
 - 兵种定义上**已经没有**写死的机制字段（`passThrough` / `amphibious` / `leapTerrain` 等都挪到能力上了）；
 - 地形型两部（螺旋路 / 献祭池）的能力挂了 `terrainHooks`，但跨格钩子仍在模块级 `hooks`（见 §5）。
+- 物品能力化（2026-12-23）：`ItemDef.ability` + 能力钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`；收容包 4 件 + 修真 3 颗丹药已迁；详见 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`。
