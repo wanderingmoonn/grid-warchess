@@ -41,7 +41,7 @@ export const SHARPEST_BAGUETTE_DEF: ItemDef = {
   slot: SLOT_ANOMALY,
   activate: 'passive',
   visible: 'always',
-  /* 物品的机制挂在它自己的能力上（2026-12-23「物品能力化」：grantsAbility 已删） */
+  /* 物品的机制挂在它自己的能力上（grantsAbility 已删） */
   ability: BAGUETTE_ABILITY,
   traits: { 'containment:anomaly': BAGUETTE_ANOMALY_ID },
 };

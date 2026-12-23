@@ -21,6 +21,12 @@ export const WAX_WARD = 'wax-ward';
 /** 「锁血」的信息深度（比献祭池即死 1 深，所以挡得住；和熔甲 200 同级） */
 export const WAX_WARD_DEPTH = 200;
 
+/** 「同化」的信息深度（99——比普通强，但弱于所有其他收容物） */
+export const WAX_ASSIMILATE_DEPTH = 99;
+
+/** 「蜡像化」状态 id（同化贴的负面状态：1 回合后造成最大生命 101% 无视护甲伤害） */
+export const WAX_PETRIFY_STATUS = 'wax-petrify';
+
 /** 增殖蜡像的兵种定义 */
 export const WAX_DEF: UnitTypeDef = {
   id: WAX,

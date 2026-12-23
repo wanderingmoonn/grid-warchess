@@ -1,12 +1,12 @@
 /**
- * 第 15 只收容物「占据面具」（2026-12-23，R4 / C 步 E）的模块出口——**物品型收容物**，四件里最后一只。
+ * 第 15 只收容物「占据面具」的模块出口——**物品型收容物**，四件里最后一只。
  *
  *   · 物品 `possession-mask`（不占槽、被动：进背包就生效——谁捡到谁戴上）
  *   · 能力 `possession-mask-wearer`「占据」（物品授予；钩子 modifyVision ×2、canCommand 兜底）
  *   · 状态 `possession-mask-rot`「腐烂」（深度 7、不衰减、每回合 10% 最大生命、无视护甲）
  *   · 单兵 AI `possession-mask`（追视野内血量最少的敌人）
  *   · 独立席位 `@possession-mask`；吸引光环（`onTurnStart` 显式串）、戴上面具（心智扭曲换阵营）、
- *     死亡掉回地上（`onUnitKilled`）、进背包自动戴上（能力的 `onEquip`，2026-12-23 起）
+ *     死亡掉回地上（`onUnitKilled`）、进背包自动戴上（能力的 `onEquip`）
  *
  * 对外导出 `settleMaskOnTurnStart` / `settleMaskAura` / `putOnMask` 等给测试与 `containment/index.ts` 用。
  */
@@ -14,12 +14,12 @@ import type { ContainmentModule } from '../index.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import type { ExpansionHooks } from '../../expansions.ts';
 import { POSSESSION_MASK_ITEM } from './data.ts';
-import { POSSESSION_MASK_ABILITY_DEF, MASK_HOOKS } from './abilities.ts';
+import { POSSESSION_MASK_ABILITY_DEF, MASK_CONVERT_ABILITY_DEF, MASK_PULL_ABILITY_DEF, MASK_HOOKS } from './abilities.ts';
 import { MASK_MASK_AI } from './ai.ts';
 
 export * from './data.ts';
 export { POSSESSION_MASK_ITEM } from './data.ts';
-export { POSSESSION_MASK_ABILITY_DEF, MASK_HOOKS, isMaskWearer, isWearerOf } from './abilities.ts';
+export { POSSESSION_MASK_ABILITY_DEF, MASK_CONVERT_ABILITY_DEF, MASK_PULL_ABILITY_DEF, MASK_HOOKS, isMaskWearer, isWearerOf } from './abilities.ts';
 export { MASK_MASK_AI } from './ai.ts';
 export { MASK_ROT_STATUS_DEF, rotDamageOf, applyRot, hasRot, clearRot, rotDamageAmount, playRotImmediate } from './rot.ts';
 export { settleMaskOnTurnStart, settleMaskAura, maskDropsOn, takeMaskDrop } from './aura.ts';
@@ -36,7 +36,7 @@ export function maskOnUnitKilled(c: { state: import('../../types.ts').GameState;
   const { state, victim } = c;
   const taken = victim.custom?.['possession-mask:taken'];
   if (taken === undefined) return;
-  /* 掉在死者格子（用户 2026-12-23：直接掉落，不需要管这个格子到底是什么） */
+  /* 掉在死者格子（直接掉落，不需要管这个格子到底是什么） */
   state.drops = state.drops ?? [];
   state.drops.push({
     x: victim.x,
@@ -57,7 +57,7 @@ export const MASK_MODULE_HOOKS: ExpansionHooks = {
 export const MASK_MODULE: ContainmentModule = {
   units: [],
   items: [POSSESSION_MASK_ITEM],
-  abilities: [POSSESSION_MASK_ABILITY_DEF] as AbilityDef[],
+  abilities: [POSSESSION_MASK_ABILITY_DEF, MASK_CONVERT_ABILITY_DEF, MASK_PULL_ABILITY_DEF] as AbilityDef[],
   unitAi: [MASK_MASK_AI],
   hooks: MASK_MODULE_HOOKS,
 };

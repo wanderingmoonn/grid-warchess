@@ -390,9 +390,9 @@ export function unitAbilityIdsOf(s: GameState, u: Unit): string[] {
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
   const now = ownTurnOf(s, u.owner);
   const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
-  /* 2026-12-23「物品能力化」：背包里**生效中**的物品（`ItemDef.ability`）→ 它的那条能力
+  /* 背包里**生效中**的物品（`ItemDef.ability`）→ 它的那条能力
    * 算进单位的能力表；放下 / 拿走 / 用完 → 不再生效 → 自动不在表里。
-   * （以前是 `grantsAbility` 隐式列表，2026-12-23 删掉换成这条。） */
+   * （以前是 `grantsAbility` 隐式列表 删掉换成这条。） */
   const items = itemActiveAbilityIdsOf(s, u);
   if (temps.length === 0 && items.length === 0) return u.extraAbilities;
   return [...(u.extraAbilities ?? []), ...temps, ...items];
@@ -1125,7 +1125,7 @@ function hurtUnit(
    * 「即将掉血前」的减伤（2026-12-22 用户定：甜味空气糖「生物力场」的「受到伤害时减少 10 点」）：
    * 在护盾/吸收之后、真正扣血之前问一次。每条减伤都要先和攻方的「不许减小伤害」
    * 能力按信息深度比一次（法棍 101 压得过生物力场 37）。
-   * 2026-12-23（占据面具「腐烂」）：**内源损耗也问**（原来 `if (!opts.attrition)` 直接跳过）。
+   * **内源损耗也问**（原来 `if (!opts.attrition)` 直接跳过）。
    * 上下文多带 `attrition` 与 `sourceAbility`：哪些减伤拦内源损耗、哪些不拦由扩展自己按
    * 「这一下是从哪来的（深度）」判（生物力场 37 > 腐烂 7 → 力场去减；法棍 101 只拦对攻方
    * 的减伤，不拦腐烂）。
@@ -10816,7 +10816,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
       if (typeof v !== 'number' || v > 1) continue;
       const expDef = STATUS_REGISTRY[k];
       if (!expDef?.onExpire) continue;
-      // 不衰减状态（noDecay，2026-12-23 腐烂用）：永远不会自己到 0，skip 掉到期钩子
+      // 不衰减状态（noDecay 腐烂用）：永远不会自己到 0，skip 掉到期钩子
       if (expDef.noDecay) continue;
       if (isImmuneToStatus(s, u, k)) continue;
       const verdict = expDef.onExpire(tickCtx(u, v));
@@ -10830,7 +10830,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
     for (const k of Object.keys(u.status)) {
       const v = u.status[k];
       if (typeof v !== 'number') continue;
-      // 不衰减状态（noDecay，2026-12-23 腐烂用）：跳过递减，永远留在原值
+      // 不衰减状态（noDecay 腐烂用）：跳过递减，永远留在原值
       if (STATUS_REGISTRY[k]?.noDecay) continue;
       if (v <= 1) {
         delete u.status[k];

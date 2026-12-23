@@ -25,7 +25,7 @@ export const CANDY_FIELD_ABILITY_DEF: AbilityDef = {
   infoDepth: CANDY_FIELD_DEPTH,
   skills: [AIR_CANDY_SKY_STEP_SKILL],
   hooks: {
-    /* 2026-12-23「物品能力化」：吃糖的效果搬到能力上（`ItemDef.onUse` 函数不再写） */
+    /* 吃糖的效果搬到能力上（`ItemDef.onUse` 函数不再写） */
     onUse: (c) => useAirCandy(c.state, c.unit, c.inst),
     canUse: (c) => airCandyUseProblem(c.state, c.unit),
   },

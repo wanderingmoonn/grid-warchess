@@ -901,20 +901,27 @@ export function runElderSpawnHook() {
     registerStatueArtPool(null);
   });
 
-  test('同化走完整死亡流程：被同化单位走 api.killUnit → onUnitKilled/损失统计（死亡钩子会触发）', () => {
+  test('蜡像化到期致死 → 走完整死亡流程（损失统计 +1），并原地变一只新蜡像（用原单位美术）', () => {
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = []; refreshMemory(s);
     const wax = place2(s, 'B', 'wax-effigy', 5, 5);
     const m = place2(s, 'A', 'militia', 5, 6);
     s.current = 'B';
-    // 蜡像打民兵（伤害 > 0 → onUnitDamaged 触发同化 → 应走 killUnit: 损失统计 +1，m 消失，原地变蜡像）
     const { assimilateOnWaxDamage } = waxAssimilateMod;
     const beforeLoss = (s.lossTally ?? {})['A'] ?? 0;
+    /* 同化 → 贴「蜡像化」 */
     assimilateOnWaxDamage({ state: s, unit: m, amount: 8, source: wax, api: abilityApi });
-    assert.equal(s.units.some((u) => u.id === m.id), false, '被同化单位没了');
-    assert.ok((s.lossTally ?? {})['A'] > beforeLoss, '走了死亡流程（损失统计 +1）');
-    const waxes = s.units.filter((u) => u.type === 'wax-effigy' && u.id !== wax.id);
+    assert.equal(m.status?.['wax-petrify'], 1, '贴上蜡像化 1 回合');
+    /* 把蜡像化当作「到期」打下来：直接调状态的 onExpire（走 c.hurt 无视护甲）→ 单位 hp<=0、记标记 */
+    const def = abilityById('wax-assimilate');
+    void def;
+    /* 让 B 结束回合 → A 的回合开始：tickStatuses 结算 A 单位的状态（蜡像化 1 → 0 到期） */
+    let st = applyAction(s, { type: 'END_TURN' }).state;
+    const after = st.units.find((u) => u.id === m.id);
+    assert.equal(after, undefined, '被蜡像化杀死的民兵没了');
+    assert.ok((st.lossTally ?? {})['A'] > beforeLoss, '走了死亡流程（损失统计 +1）');
+    const waxes = st.units.filter((u) => u.type === 'wax-effigy' && u.id !== wax.id);
     assert.equal(waxes.length, 1, '原地变成新蜡像');
     assert.equal(waxes[0].custom['wax:artId'], 'militia', '新蜡像美术 = 被同化单位的（militia）');
   });

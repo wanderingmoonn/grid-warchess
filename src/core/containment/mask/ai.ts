@@ -1,5 +1,5 @@
 /**
- * 占据面具 · 单兵 AI（2026-12-23，R4 / C 步 E）。
+ * 占据面具 · 单兵 AI。
  *
  * 戴上面具的单位由面具的单兵 AI 接管（`custom.unitAiProfile = 'possession-mask'` +
  * `custom.unitAiAutonomy = 1`，覆盖兵种自己的 `aiProfile`）：

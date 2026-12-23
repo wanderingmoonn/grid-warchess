@@ -5450,7 +5450,7 @@ export function run() {
     assert.equal(itemDefOf(HEAL_PILL.id)?.activate, 'active', '要点一下才生效');
   });
 
-  test('丹药机制在能力上（2026-12-23 物品能力化）：物品定义不带函数，写 ability 指到 pill-<id>，能力的 onUse 就是原来的效果', () => {
+  test('丹药机制在能力上：物品定义不带函数，写 ability 指到 pill-<id>，能力的 onUse 就是原来的效果', () => {
     /* 三颗丹都这样：ItemDef 上不写 onUse / useProblem；能力 id = pill-<丹药 id>，在能力注册表里 */
     for (const it of PILL_ITEMS) {
       assert.equal(it.onUse, undefined, `${it.id} 的 ItemDef 不再写 onUse`);

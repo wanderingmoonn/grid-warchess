@@ -134,3 +134,20 @@ export function damageReduceGate(attackerDepth: number, reduceDepth: number): bo
 export function makeDamageReduceGate(attackerDepth: number): (c: { reduceDepth?: number }) => boolean | undefined {
   return (c) => damageReduceGate(attackerDepth, c.reduceDepth ?? 0);
 }
+
+
+/**
+ * 「方向相反的两股心智拉扯」裁决：
+ * 恐惧光环（45，把人往远处赶）vs 面具吸引（35，把人往面具拉）——如果同一个单位
+ * 同时被两边拉，就只能有一个起效。
+ *
+ * 比大小的规则和别处一致：深度大的赢；平手不表态（按「双方各自照常」处理？——
+ * 这里定「平手时谁都不让，交给调用方顺序」——目前两股拉力深度不等，不会走到）。
+ *
+ * @param aDepth 一方能力的深度（如恐惧光环 45）
+ * @param bDepth 另一方能力的深度（如面具吸引 35）
+ * @returns true = a 方赢（a 该起效、b 该跳过）；false = b 方赢
+ */
+export function pullConflictWins(aDepth: number, bDepth: number): boolean {
+  return aDepth >= bDepth;
+}

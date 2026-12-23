@@ -1,8 +1,8 @@
 // @ts-nocheck
 /**
- * 第 15 只收容物「占据面具」（R4 / C 步 E，2026-12-23）的规则用例——物品型收容物最后一只。
+ * 第 15 只收容物「占据面具」（R4 / C 步 E）的规则用例——物品型收容物最后一只。
  *
- * 规则（用户 2026-12-23 定）：
+ * 规则：
  *   · 物品落在地上时，**吸引光环**（每回合开始扫 `state.drops` 里的 `item:possession-mask`，半径 2）
  *     把范围内的单位拉过来戴上；
  *   · **戴上面具 = 心智扭曲**（`forcedWalk` mind）→ 心灵坚壁能挡住（原地不动、被拉扯）；
@@ -12,7 +12,7 @@
  *   · **腐烂**：深度 7、不衰减（回合数不掉层）、每回合损失 10% 最大生命、无视护甲；
  *     **戴上当回合立刻结算一次**；
  *   · 戴面具者死亡 → 面具掉回地上（死者格子），能再次触发（不防连锁）；
- *   · **进背包就自动戴上面具**（`addItem` → 能力 `possession-mask-wearer` 的 `onEquip` 钩子；2026-12-23 起）。
+ *   · **进背包就自动戴上面具**（`addItem` → 能力 `possession-mask-wearer` 的 `onEquip` 钩子；）。
  *
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/mask.test.ts`
  */
@@ -22,6 +22,7 @@ import {
 } from '../../../src/core/rules.ts';
 import { addItem, itemsOf, itemDefIn } from '../../../src/core/items.ts';
 import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import {
   POSSESSION_MASK, POSSESSION_MASK_ABILITY, MASK_ROT_STATUS, MASK_ROT_DEPTH, MASK_SEAT_KEY,
@@ -274,6 +275,29 @@ export function run() {
     /* applyRot 再贴一次：层数还是 1（noDecay 状态不累加） */
     applyRot(s, u);
     assert.equal(u.status?.[MASK_ROT_STATUS], 1);
+  test('心智深度：换阵营 234 / 吸引 35；恐惧光环 45 压过吸引 35（同时拉同一单位时只有一个起效）', () => {
+    assert.equal(abilityById('possession-mask-convert')?.infoDepth, 234, '换阵营深度 234');
+    assert.equal(abilityById('possession-mask-pull')?.infoDepth, 35, '吸引深度 35');
+    assert.equal(abilityById('eel-fear-aura')?.infoDepth, 45, '恐惧光环深度 45');
+    assert.equal(abilityById('eel-memory-aura')?.infoDepth, 117, '记忆修改光环深度 117');
+
+    /* 场景：单位同时被面具吸引（半径 2）和恐惧光环（海鳗半径 3）拉扯 → 恐惧 45 > 吸引 35，只被吓跑，不被拉向面具 */
+    const s = flat();
+    const eel = place2(s, '@giant-eel', 'giant-eel', 5, 8);
+    eel.owner = '@giant-eel';
+    const u = place2(s, 'A', 'militia', 5, 5);
+    maskDrop(s, 5, 4); /* 面具在 u 上方 1 格（吸引半径 2 内） */
+    s.current = 'A';
+    refreshMemory(s);
+    const before = { x: u.x, y: u.y };
+    /* 先跑 A 的回合开始（恐惧光环会赶 A 的单位）；面具吸引也在这时被调，但应跳过 u */
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: 'A', api: abilityApi });
+    assert.equal(u.owner, 'A', '没被拉去戴面具（恐惧 45 赢）');
+    assert.ok(u.x !== before.x || u.y !== before.y, '被恐惧光环赶走（远离海鳗）');
+    /* 面具还在地上 */
+    assert.equal(s.drops.length, 1, '面具没被戴走');
+  });
+
   });
 }
 

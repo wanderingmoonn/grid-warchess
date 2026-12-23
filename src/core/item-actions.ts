@@ -386,7 +386,7 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
   if (def.activate !== 'active') return `「${def.name}」是被动生效的，不用点`;
   if (inst.left !== undefined && inst.left <= 0) return `「${def.name}」已经用完了`;
   /* 物品自己说"现在用不了"（丹药满血/满灵力…）：
-   * 先问物品那条能力的 `canUse`（2026-12-23「物品能力化」），再退回 `ItemDef.useProblem`。 */
+   * 先问物品那条能力的 `canUse`，再退回 `ItemDef.useProblem`。 */
   const api = itemAbilityApi();
   const problem = itemUseProblemOf(s, unit, inst, def, api as never);
   if (problem) return problem;
@@ -402,7 +402,7 @@ export function useItemAction(s: GameState, unit: Unit, uid: string): string | n
     /* 消耗品：`left` 不写 = 这一件只能用一次（丹药每颗一个实例，`left` 是 undefined）；有 `left` 就看它归零没有 */
     removeItem(unit, inst.uid, s);
   }
-  /* 2026-12-23「物品能力化」：这件物品**第一次**变成生效中（从没生效过 → 现在生效了）→ 问物品那条能力的 `onEquip`。
+  /* 这件物品**第一次**变成生效中（从没生效过 → 现在生效了）→ 问物品那条能力的 `onEquip`。
    * 注意顺序：先 `on = true`（`isItemActive` 已经是真）再触发，让 `onEquip` 里看到的是「已生效」态。 */
   if (!wasActive && isItemActive(def, inst)) fireItemEquip(s, unit, def, inst, 'equip');
   /* active 的那一下占一次非移动动作（和 USE_DEVICE 同口径）；

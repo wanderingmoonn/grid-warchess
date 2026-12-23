@@ -39,7 +39,7 @@ export function aurasOfUnit(s: GameState, u: Unit): AuraSpec[] {
 
 function aurasOfUnitNow(s: GameState, u: Unit): AuraSpec[] {
   const def = defOf(s, u);
-  /* 2026-12-23「物品能力化」：物品**生效中**时它的能力也算进来（`ItemDef.ability`），
+  /* 物品**生效中**时它的能力也算进来（`ItemDef.ability`），
    * 否则物品授予的光环能力永远不生效（以前这里只读 `extraAbilities`，是漏的）。 */
   const extraIds = [...(u.extraAbilities ?? []), ...itemActiveAbilityIdsOf(s, u)];
   const out = aurasOf(def, extraIds);

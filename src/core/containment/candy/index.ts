@@ -22,7 +22,7 @@ export { CANDY_FIELD_ABILITY_DEF } from './abilities.ts';
 export { CANDY_HOOKS, isCandyFieldOn, hasCandyField, settleCandyUpkeep, candyEatCountOf, bumpCandyEatCount, candyDamageCutOf, candyAbilityDisplayName } from './hooks.ts';
 export { AIR_CANDY_SKY_STEP_SKILL } from './sky-step.ts';
 
-/** 物品定义：2026-12-23 起**不带函数**——吃糖的效果挂在能力 `air-candy-biofield` 的 `onUse` / `canUse` 上（`ItemDef.ability`）。 */
+/** 物品定义：**不带函数**——吃糖的效果挂在能力 `air-candy-biofield` 的 `onUse` / `canUse` 上（`ItemDef.ability`）。 */
 export const SWEET_AIR_CANDY_ITEM: ItemDef = { ...SWEET_AIR_CANDY_DEF };
 
 /** 本模块的能力（生物力场，附带踏空技能） */

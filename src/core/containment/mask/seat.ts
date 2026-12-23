@@ -1,12 +1,12 @@
 /**
- * 占据面具 · 独立席位 + 「戴上面具」（2026-12-23，R4 / C 步 E）。
+ * 占据面具 · 独立席位 + 「戴上面具」。
  *
- * 口径（用户 2026-12-23 定）：
+ * 口径：
  *   · **独立收容物席位**（和雕像 `@statue` 同一类：`seat.custom['containment:seat']=true`、
  *     `controller: { kind: 'ai' }`、不设城不设兵）；戴面具的单位 `owner` 改成这个席位；
  *   · 戴上面具 = **心智扭曲**：换阵营走 `convertUnit(..., { mind: true, sourceAbility })`
  *     （过 `askMindGate` 心灵坚壁）；被挡 → 不换、留在原阵营（「被挡路就一直被拉扯」的语义在 aura.ts）；
- *   · 戴上面具时**当回合立刻结算一次腐烂**（贴 1 层 + 掉一次血，用户 2026-12-23 定）。
+ *   · 戴上面具时**当回合立刻结算一次腐烂**（贴 1 层 + 掉一次血）。
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { MASK_SEAT_KEY, MASK_SEAT_NAME, MASK_TAKEN_KEY, MASK_CONVERT_ABILITY, MASK_AI_PROFILE } from './data.ts';

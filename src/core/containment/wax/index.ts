@@ -13,6 +13,7 @@ import { WAX_ABILITIES } from './abilities.ts';
 import { settleWaxProliferate } from './proliferate.ts';
 import { absorbSoleWaxDamage, WAX_LOCK_DEPTH } from './ward.ts';
 import { assimilateOnWaxDamage } from './assimilate.ts';
+import { petrifyOnKilled } from './petrify.ts';
 import { WAX_AI } from './ai.ts';
 
 export { WAX, WAX_PROLIFERATE, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_DEF } from './data.ts';
@@ -20,6 +21,7 @@ export { WAX_ABILITIES } from './abilities.ts';
 export { settleWaxProliferate, WAX_PROLIFERATE_TURNS, WAX_PROLIF_COUNTER } from './proliferate.ts';
 export { absorbSoleWaxDamage, aliveWaxCount, WAX_LOCK_DEPTH } from './ward.ts';
 export { assimilateOnWaxDamage } from './assimilate.ts';
+export { WAX_PETRIFY_STATUS_DEF, WAX_PETRIFY_STATUS, applyWaxPetrify, petrifyOnKilled, hasWaxPetrify } from './petrify.ts';
 export { WAX_AI } from './ai.ts';
 export { WAXING_STATUS, WAXING_TURNS, waxingStacksOf, applyWaxing, meltArmorOnStrike } from './waxing.ts';
 
@@ -30,6 +32,8 @@ export const WAX_HOOKS: ExpansionHooks = {
   /* 锁血的信息深度 = 100（2026-12-22 用户定）：比法棍 101 浅 → 法棍能压过；比瘦长 1000 浅 */
   absorbDamageDepth: (c) => (c.victim.type === WAX ? WAX_LOCK_DEPTH : 0),
   onUnitDamaged: (c) => assimilateOnWaxDamage(c),
+  /* 蜡像化到期打死的人 → 原地变一只蜡像（`fireKilled` 里调；看死者身上的标记） */
+  onUnitKilled: (c) => petrifyOnKilled(c),
 };
 
 /** 增殖蜡像这个收容物贡献给整个包的全部零件。 */

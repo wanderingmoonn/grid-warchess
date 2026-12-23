@@ -1,5 +1,5 @@
 /**
- * 第 15 只收容物「占据面具」的常量（2026-12-23，R4 / C 步 E）。
+ * 第 15 只收容物「占据面具」的常量。
  */
 import type { ItemDef } from '../../types.ts';
 
@@ -19,11 +19,13 @@ export const MASK_ROT_DEPTH = 7;
 /** 腐烂的来源能力 id（每回合掉血 `hurtUnit` 的 `sourceAbility`，深度比较用） */
 export const MASK_ROT_SOURCE = 'possession-mask-rot';
 
-/** 戴上面具（换阵营）这一步的心智扭曲来源能力 id（过心灵坚壁用） */
+/** 戴上面具（换阵营）这一步的心智扭曲来源能力 id（过心灵坚壁用）；信息深度 234 */
 export const MASK_CONVERT_ABILITY = 'possession-mask-convert';
+export const MASK_CONVERT_DEPTH = 234;
 
-/** 吸引光环的「拖拽」来源能力 id（`forcedWalk` 的 `sourceAbility`，过位移/心灵裁决用） */
+/** 吸引光环的「拖拽」来源能力 id（`forcedWalk` 的 `sourceAbility`，过位移/心灵裁决用）；信息深度 35 */
 export const MASK_PULL_ABILITY = 'possession-mask-pull';
+export const MASK_PULL_DEPTH = 35;
 
 /** custom 键：带上就被面具占据（单位身上的标记；`unit.custom[MASK_TAKEN_KEY] = 原 owner`） */
 export const MASK_TAKEN_KEY = 'possession-mask:taken';
@@ -54,7 +56,7 @@ export const POSSESSION_MASK_ITEM: ItemDef = {
   slot: 'anomaly',
   activate: 'passive',
   visible: 'always',
-  /* 物品的机制挂在它自己的能力上（2026-12-23「物品能力化」：grantsAbility 已删） */
+  /* 物品的机制挂在它自己的能力上（grantsAbility 已删） */
   ability: POSSESSION_MASK_ABILITY,
   traits: { 'containment:anomaly': POSSESSION_MASK },
 };

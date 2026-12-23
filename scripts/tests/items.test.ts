@@ -362,7 +362,7 @@ export function run(): void {
     }
   });
 
-  /* ── 2026-12-23「物品能力化」：物品能力的 4 个钩子（onEquip / onUnequip / onUse / canUse）── */
+  /* ── 物品能力的 4 个钩子（onEquip / onUnequip / onUse / canUse）── */
 
   test('物品能力的 onEquip 只在**第一次生效**触发一次（法棍）；onUnequip 在放下 / 拿走时触发、再去掉', () => {
     const s = fresh({ expansionIds: ['containment'], holdWinner: true });

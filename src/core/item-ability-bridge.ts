@@ -1,5 +1,5 @@
 /**
- * 物品能力化（2026-12-23）的**零依赖注入口**：把 `abilityApi` 注入给 `items.ts` / `item-actions.ts`。
+ * 物品能力化的**零依赖注入口**：把 `abilityApi` 注入给 `items.ts` / `item-actions.ts`。
  *
  * 为什么需要它：物品的 `onUse` / `canUse` 钩子要一个 `AbilityApi`（和单位能力钩子的 `c.api`
  * 同形）；但 `item-actions.ts` / `items.ts` 不能 import `rules.ts`（会成环——rules 会调它们）。

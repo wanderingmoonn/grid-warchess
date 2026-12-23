@@ -568,11 +568,11 @@ export function run() {
     assert.ok(l.x !== before.x || l.y !== before.y, '第一次没挡住：被吓跑了');
     assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 1, '长出「心灵坚壁」深度 1');
     assert.ok((l.extraAbilities ?? []).includes('lizard-counter-mind'), '心灵坚壁挂进 extraAbilities');
-    // 第二次：心灵坚壁深度 1 vs 恐惧光环深度 0 → 挡住，停在原地
+    // 第二次：心灵坚壁深度 1 vs 恐惧光环深度 45 → 挡不住（45 更深），还会被吓跑、深度翻倍
     const p2 = { x: l.x, y: l.y };
     settleEelFearOnTurnStart(s, 'A');
-    assert.equal(l.x, p2.x, '被心灵坚壁挡下：x 不动');
-    assert.equal(l.y, p2.y, '被心灵坚壁挡下：y 不动');
+    assert.ok(l.x !== p2.x || l.y !== p2.y, '心灵坚壁深度 1 比恐惧光环 45 浅 → 挡不住');
+    assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 2, '没挡住 → 心灵坚壁翻倍到 2');
     // 记忆修改光环：给深度 10 的心灵坚壁 → 改不动
     const s2 = flat();
     const eel2 = place2(s2, '@giant-eel', 'giant-eel', 8, 8);
@@ -583,9 +583,17 @@ export function run() {
     liz2.custom = { ...(liz2.custom ?? {}), 'lizard:counter': { 'lizard-counter-mind': 10 } };
     const mil = place2(s2, 'B', 'militia', 8, 9);
     refreshMemory(s2);
+    /* 记忆修改光环深度 117 vs 心灵坚壁深度 10 → 117 更深：改得动（测试框架：用强个心灵坚壁挡住） */
     const ownerBefore = liz2.owner;
     settleMemoryAura(s2, eel2, { convert: abilityApi.convert, addSeat: abilityApi.addSeat });
-    assert.equal(liz2.owner, ownerBefore, '记忆修改光环被心灵坚壁挡下：阵营不变');
+    assert.notEqual(liz2.owner, ownerBefore, '心灵坚壁 10 比记忆修改光环 117 浅 → 改得动');
+    /* 把心灵坚壁长到比 117 深（128）就挡得住 */
+    const liz3 = place2(s2, 'A', 'immortal-lizard', 9, 10);
+    liz3.extraAbilities = ['lizard-counter-mind'];
+    liz3.custom = { ...(liz3.custom ?? {}), 'lizard:counter': { 'lizard-counter-mind': 128 } };
+    const owner3 = liz3.owner;
+    settleMemoryAura(s2, eel2, { convert: abilityApi.convert, addSeat: abilityApi.addSeat });
+    assert.equal(liz3.owner, owner3, '心灵坚壁 128 > 117 → 挡得住：阵营不变');
   });
 
   test('不灭孽蜥能砸任何城（它在 @immortal-lizard 席，谁的城都是敌人）；普通兵仍不能砸自己阵营的城', () => {

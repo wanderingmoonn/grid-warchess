@@ -56,7 +56,7 @@ export function run() {
   });
 
   test('法棍：能力由物品授予（`ItemDef.ability`），单位真的拥有了它（信息深度 101）', () => {
-    assert.equal(SHARPEST_BAGUETTE_DEF.ability, BAGUETTE_ABILITY, '物品挂的是这条能力（2026-12-23 起不再用 grantsAbility）');
+    assert.equal(SHARPEST_BAGUETTE_DEF.ability, BAGUETTE_ABILITY, '物品挂的是这条能力（不再用 grantsAbility）');
     assert.equal(BAGUETTE_ABILITY_DEF.infoDepth, BAGUETTE_DEPTH, '能力的信息深度 = 101');
     const s = flat();
     const a = place2(s, 'A', 'militia', 5, 5);

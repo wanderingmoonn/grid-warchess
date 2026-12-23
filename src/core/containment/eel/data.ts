@@ -22,7 +22,11 @@ export const EEL_SEAT = '@giant-eel';
 
 /** 能力 id */
 export const EEL_MEMORY_AURA = 'eel-memory-aura';   // 记忆修改光环
+/** 记忆修改光环（换阵营）的信息深度（117） */
+export const EEL_MEMORY_AURA_DEPTH = 117;
 export const EEL_FEAR_AURA = 'eel-fear-aura';       // 恐惧光环
+/** 恐惧光环的信息深度（45） */
+export const EEL_FEAR_AURA_DEPTH = 45;
 export const EEL_REGENERATE = 'eel-regenerate';     // 超速恢复
 export const EEL_AMPHIBIOUS = 'eel-amphibious';     // 两栖：水陆都能待（不是单独的词条，只给引擎放行地形）
 

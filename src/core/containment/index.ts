@@ -17,6 +17,7 @@ import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 import { WAX_MODULE } from './wax/index.ts';
 import { WAXING_STATUS_DEF } from './wax/waxing.ts';
+import { WAX_PETRIFY_STATUS_DEF } from './wax/petrify.ts';
 import { ELDER_MODULE } from './elder/index.ts';
 import { LIZARD_MODULE } from './lizard/index.ts';
 import { CHICKEN_MODULE } from './chicken/index.ts';
@@ -120,7 +121,7 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   BAGUETTE_MODULE,
   /* 第 14 只「甜味空气糖」（2026-12-22 R4 / C 步）：物品型——生物力场（深度 37）、维护费 50 金、踏空技能 */
   CANDY_MODULE,
-  /* 第 15 只「占据面具」（2026-12-23 R4 / C 步 E）：物品型——吸引光环、戴上面具（独立席位）、腐烂（深度 7） */
+  /* 第 15 只「占据面具」：物品型——吸引光环、戴上面具（独立席位）、腐烂（深度 7） */
   MASK_MODULE,
 ];
 
@@ -158,7 +159,7 @@ export const CONTAINMENT: Expansion = {
     '收容物只能由关卡生成，不进选卡池。' +
     '它们各有自己的行为，玩家要收容、控制它们。',
   scale: 'large',
-  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF],
+  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, WAX_PETRIFY_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF],
   /*
    * 各收容物的钩子合在一起（都是纯函数/或钩子：modifyMove / modifyAttacks /
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
@@ -195,7 +196,7 @@ export const CONTAINMENT: Expansion = {
       EEL_MODULE.hooks.onTurnStart?.(c);
       // 甜味空气糖·生物力场维护费（2026-12-22）：每回合开始从所属金库扣 50 金币
       settleCandyUpkeep(c.state, c.player);
-      // 占据面具·吸引光环（2026-12-23）：每回合开始扫地上的面具，半径 2 内单位被拉近并戴上
+      // 占据面具·吸引光环：每回合开始扫地上的面具，半径 2 内单位被拉近并戴上
       // （戴上面具 = 心智扭曲：过心灵坚壁；换阵营同样过；戴上当回合立刻结算一次腐烂）
       settleMaskOnTurnStart(c.state, c.player, c.api);
       settlePocketDecay(c.state, c.player);
@@ -228,6 +229,7 @@ export const CONTAINMENT: Expansion = {
     onUnitKilled: (c) => {
       STATUE_MODULE.hooks.onUnitKilled?.(c);
       ELDER_MODULE.hooks.onUnitKilled?.(c);
+      WAX_MODULE.hooks.onUnitKilled?.(c);
       LIZARD_MODULE.hooks.onUnitKilled?.(c);
       CHICKEN_MODULE.hooks.onUnitKilled?.(c);
       EEL_MODULE.hooks.onUnitKilled?.(c);
@@ -292,7 +294,8 @@ export const CONTAINMENT: Expansion = {
     '**转化**：被粉末打死的单位会原地化作一只雕像（它加入 `@statue` 席、只听自己的单兵 AI，与别的席位互为敌人）；被粉末打碎的雕像则不会变出新雕像。 <!-- unlock: -->',
     '## 增殖蜡像 <!-- unlock: level:containment-02-wax -->',
     `**增殖**：每只蜡像每 ${WAX_PROLIFERATE_TURNS} 个自己方回合，在相邻的空格里复制一只满血的自己。 <!-- unlock: level:containment-02-wax -->`,
-    '**同化**：被蜡像破防的非建筑单位，会立刻原地变成一只新的增殖蜡像。 <!-- unlock: level:containment-02-wax -->',
+    '**同化**：被蜡像破防的非建筑单位获得「蜡像化」——1 回合后受到最大生命 101% 的无视护甲伤害，若因此死亡则原地变成一只新的增殖蜡像。 <!-- unlock: level:containment-02-wax -->',
+    '**蜡像化**：信息深度 99——比普通强，但弱于所有其他收容物。 <!-- unlock: level:containment-02-wax -->',
     '**熔甲**：被蜡像攻击到的单位不论是否破防获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层数并重置时长，n 层护甲 × 0.5^n。 <!-- unlock: level:containment-02-wax -->',
     '**锁血**：全场同类蜡像只剩 1 只时，它进入无敌状态。 <!-- unlock: level:containment-02-wax -->',
     '## 恐怖老人 <!-- unlock: -->',
@@ -398,5 +401,5 @@ setUnfieldedCandidateSource((_s) => {
   return out;
 });
 
-/* 2026-12-23「物品能力化」：占据面具「进背包就自动戴上」已改由能力 `possession-mask-wearer`
+/* 占据面具「进背包就自动戴上」已改由能力 `possession-mask-wearer`
  * 的 `onEquip` 钩子做（见 `mask/abilities.ts`）——`item-added-hook` 那套按 id 判的入口退役。 */

@@ -1,12 +1,12 @@
 /**
- * 占据面具 ·「吸引光环」（2026-12-23，R4 / C 步 E）。
+ * 占据面具 ·「吸引光环」。
  *
  * 恐惧光环的反面：恐惧光环让单位在**自己回合开始时**远离海鳗；吸引光环是
  * **每回合开始**（`CONTAINMENT.hooks.onTurnStart` 显式串）扫一遍 `state.drops` 里的
  * `item:possession-mask`（掉在地上 / 被放下的面具），把**半径 2** 内的单位往面具
  * 所在格拉拢（`forcedWalk` 逐格走，带 `mind: true` 过心灵坚壁），拉到之后**戴上面具**。
  *
- * 口径（用户 2026-12-23 定）：
+ * 口径：
  *   · **戴面具是心智扭曲**：`forcedWalk(..., mind: true)` 先过 `askMindGate`；被挡 →
  *     挪不动（原地被拉扯，下回合光环再试——「被挡路就一直被拉扯无法脱身」）；
  *   · **换阵营也是心智扭曲**：`putOnMask` → `convertUnit(..., { mind: true })`（再过一次
@@ -26,11 +26,15 @@ import { distBetweenUnits } from '../../query.ts';
 import { forcedWalk } from '../../forced-move.ts';
 import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 import { askMindGate } from '../common/mind-hook.ts';
+import { pullConflictWins } from '../common/info-depth.ts';
+import { EEL_AURA_RADIUS, EEL, EEL_FEAR_AURA_DEPTH } from '../eel/data.ts';
+import { distBetweenUnits as distU } from '../../query.ts';
 import {
   POSSESSION_MASK,
   MASK_AURA_RADIUS,
   MASK_TAKEN_KEY,
   MASK_PULL_ABILITY,
+  MASK_PULL_DEPTH,
   MASK_PULLED_KEY,
   MASK_SEAT_KEY,
 } from './data.ts';
@@ -98,6 +102,25 @@ function alreadyTaken(u: Unit): boolean {
 }
 
 /**
+ * 「面具吸引」是否被恐惧光环压过（恐惧 45 > 面具吸引 35）。
+ *
+ * 同一个单位同时被两边拉（在面具吸引半径内 + 在某只海鳗的恐惧光环半径内）时，
+ * 只有一股起作用，更深的赢——恐惧 45 赢 → 面具吸引这一回合跳过这个单位。
+ * 没有恐惧光环，或在光环外 → 返回 false（面具吸引照常起效）。
+ */
+export function maskPullBeatenByFear(s: GameState, u: Unit): boolean {
+  if (!pullConflictWins(MASK_PULL_DEPTH, EEL_FEAR_AURA_DEPTH)) return false;
+  // 恐惧光环 45 > 面具吸引 35 → 有恐惧光环同时作用时，面具吸引跳过
+  const eels = s.units.filter((x) => x.type === EEL && x.hp > 0);
+  for (const eel of eels) {
+    if (eel.owner === u.owner) continue;
+    if (eel.id === u.id) continue;
+    if (distU(s, eel, u) <= EEL_AURA_RADIUS) return true;
+  }
+  return false;
+}
+
+/**
  * 每个「地上的面具」结算一次吸引光环（每回合开始对全部面具都调）。
  * 返回这一轮真的戴上面具的单位数。
  */
@@ -119,6 +142,8 @@ export function settleMaskAura(s: GameState, api: MaskApi): number {
     });
     for (const u of inRange) {
       if (u.hp <= 0) continue;
+      /* 方向冲突裁决：恐惧光环（45）比面具吸引（35）深 → 同时作用时恐惧赢，这一回合不拉 */
+      if (maskPullBeatenByFear(s, u)) continue;
       /* 心智扭曲：被心灵坚壁挡下 → 留在原地（下回合光环再试，一直拉扯无法脱身） */
       const mindBlocked = askMindGate({ state: s, target: u, source: undefined, sourceAbility: MASK_PULL_ABILITY }) === true;
       if (mindBlocked) {

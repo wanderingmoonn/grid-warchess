@@ -605,7 +605,7 @@ export interface NearSpec {
  *   · `activate`：`'passive'` = 进背包就生效；`'active'` = 要点一下才生效；
  *   · `visible`：`'always'` = 一直可见；`'never'` = 永不可见；`'whenActive'` = 激活时可见；
  *   · 效果不写函数：物品的机制挂在**能力**上（`ItemDef.ability` 指过去的能力的 `hooks`），
- *     物品定义只留数据（`grantsAbility` 已于 2026-12-23 删除）；
+ *     物品定义只留数据（`grantsAbility` 已删除）；
  *   · 双形态（现在只有法器用）：`unitForm`——放出来是单位（`'unit'`）还是掉地上（`'drop'`）。
  */
 export interface ItemDef {
@@ -631,7 +631,7 @@ export interface ItemDef {
    */
   unitForm?: { type: string; onRelease: 'unit' | 'drop' };
   /**
-   * **这件物品是「哪条能力」的载体**（2026-12-23「物品能力化」）。
+   * **这件物品是「哪条能力」的载体**。
    *
    * 物品的机制挂在**这条能力**上（`AbilityDef.hooks` 的 `onUse` / `canUse` /
    * `onEquip` / `onUnequip`），物品定义本身不写函数。

@@ -156,7 +156,7 @@ export function itemTableFor(expansionIds: readonly string[]): ItemTable {
 }
 
 /**
- * 物品**自己的那条能力**的 id 列表（2026-12-23「物品能力化」）。
+ * 物品**自己的那条能力**的 id 列表。
  *
  * 口径：一件物品挂的能力 = `ItemDef.ability` 指的那条；没有 `ability` 但它的
  * 名称是能力 id 的（旧写法）——不盲猜，只认 `ability`。
@@ -367,10 +367,10 @@ export function addItem(
   };
   u.items = [...itemsOf(u), item];
   const stored = u.items[u.items.length - 1]!;
-  /* 注入口已退役（2026-12-23「物品能力化」：占据面具「进背包就自动戴上」改由能力的 `onEquip` 做）——
+  /* 注入口已退役（占据面具「进背包就自动戴上」改由能力的 `onEquip` 做）——
    * 仍保留调用一行、现无注册者（空操作）；等确认没人再用再删。 */
   notifyItemAdded({ state: s, unit: u, item: stored });
-  /* 2026-12-23「物品能力化」：物品**第一次生效**那一刻 → 问物品那条能力的 `onEquip`
+  /* 物品**第一次生效**那一刻 → 问物品那条能力的 `onEquip`
    * （被动物品进背包即生效；主动物品要等 `useItemAction` 把 `on=true` 时另问，见 item-actions.ts）。 */
   if (isItemActive(def, stored)) fireItemEquip(s, u, def, stored, 'equip');
   /* 返回**背包里那一条**的引用（不是上面这个临时对象）：数组被整体替换/克隆之后，
@@ -381,7 +381,7 @@ export function addItem(
 /**
  * 从单位背包里拿掉一件。拿不到返回 false。
  *
- * `s` 可选：给了 `s` 会在这件物品原本**生效中**时调它的 `onUnequip`（2026-12-23「物品能力化」）。
+ * `s` 可选：给了 `s` 会在这件物品原本**生效中**时调它的 `onUnequip`。
  * 老调用（只传 `u`，如修真自带的小工具）不传 `s` → 不触发钩子（行为与以前一致）。
  */
 export function removeItem(u: Unit, uid: string, s?: GameState): boolean {
@@ -460,11 +460,11 @@ export function activeItemsOf(s: GameState, u: Unit): ItemInstance[] {
 }
 
 
-// ── 「物品挂的能力」（`ItemDef.ability`，2026-12-23）─────────────────────────
+// ── 「物品挂的能力」（`ItemDef.ability`）─────────────────────────
 //
 // 以前这里叫 `grantedAbilitiesOf`：物品写 `grantsAbility: [能力id]`，核心在 `abilitiesOf`
 // 里**自动**把这几条能力算进单位的能力表——隐式规则。
-// 2026-12-23 用户定：**删掉 `grantsAbility`**，物品的机制挂到「物品自己的那条能力」上：
+// **删掉 `grantsAbility`**，物品的机制挂到「物品自己的那条能力」上：
 //   · 物品写 `ability: '能力 id'`；
 //   · 物品**生效中**（`isActive`：被动物品恒真 / 主动物品 `on === true`）时，
 //     核心把这条能力**算进单位的能力表**（`abilitiesOf` 并入 `itemAbilityIdsOf`）；
@@ -662,7 +662,7 @@ export function itemModsOfDefs(defs: readonly (ItemDef | undefined)[]): ModTotal
 }
 
 
-// ── 「物品能力的物品向钩子」（2026-12-23）────────────────────────────────
+// ── 「物品能力的物品向钩子」────────────────────────────────
 
 /**
  * 问「这件物品现在能不能用」：先问物品那条能力的 `canUse`，再退回 `ItemDef.useProblem`。

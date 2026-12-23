@@ -459,7 +459,7 @@ export function pickItemPlacement(
     const pick = land[hashPick(s, salt ^ 0x1d17, land.length)]!;
     return { board: pick.board, x: pick.x, y: pick.y };
   }
-  /* 2026-12-23 占据面具进场 = 随机一个陆地格（和法棍、糖同口径） */
+  /* 占据面具进场 = 随机一个陆地格（和法棍、糖同口径） */
   if (itemId === 'possession-mask') {
     const land: Array<{ board: string; x: number; y: number }> = [];
     eachBoardCell(s, (b, x, y, terrain) => {

@@ -717,7 +717,7 @@ export interface ExpansionHooks {
    *
    * 只对**非损耗**伤害问（中毒、维护费、自损不触发）；返回减掉的点数。
    *
-   * 2026-12-23（占据面具「腐烂」）：**内源损耗也会问**了（`attrition: true`）——
+   * **内源损耗也会问**了（`attrition: true`）——
    * 各扩展自己按 `sourceAbility` 的深度 / `attrition` 标志决定要不要拦（比如生物力场
    * 37 > 腐烂 7 → 力场会去减腐烂的掉血，这是深度规则的预期结果）。
    */
@@ -863,9 +863,9 @@ export interface ExpansionHooks {
   /** 物品被从外部带进来（掉到地球某一格）：自己挑位置写 `state.drops` 等 */
   onItemEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /**
-   * **物品进了一个单位的背包**（2026-12-23，占据面具用：进背包就自动戴上面具）。
+   * **物品进了一个单位的背包**（进背包就自动戴上面具）。
    *
-   * ⚠️ 2026-12-23「物品能力化」后**已退役**：占据面具改由能力 `possession-mask-wearer` 的
+   * ⚠️ 后**已退役**：占据面具改由能力 `possession-mask-wearer` 的
    * `onEquip` 钩子做（`items.addItem` 里 `fireItemEquip` → 能力钩子）。这个字段保留着、
    * 不再有注册者/调用者——新代码请用 `AbilityHooks.onEquip`。
    *

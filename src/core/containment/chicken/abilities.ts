@@ -15,6 +15,7 @@
  */
 import type { AbilityDef } from '../../abilities.ts';
 import { isDebuffStatus } from '../../statuses.ts';
+import { depthGate } from '../common/info-depth.ts';
 import {
   CHICKEN_LAY,
   CHICKEN_HATCH,
@@ -24,17 +25,24 @@ import {
   CHICKEN_EGG,
 } from './data.ts';
 
-/** 卵的「免疫负面」：直接否决（作者 2026-12-19：卵免疫负面状态）。不在信息深度表里。 */
+/**
+ * 卵的「免疫负面」（卵壳）：深度 1（比普通强，但弱于所有其他收容物）。
+ *
+ * 和别的抵抗方一样走「状态施加前」裁决：施加方深度 > 1 就压过去（如蜡像同化的蜡像化 99）——
+ * 卵不是「绝对免疫」，比它深的负面照样贴得上。
+ */
 export const EGG_SHELL_ABILITY: AbilityDef = {
   id: CHICKEN_EGG_SHELL,
   name: '卵壳',
-  summary: '卵免疫一切负面状态。',
+  summary: '卵免疫一切负面状态（信息深度 1）。',
   group: 'defense',
+  infoDepth: 1,
   hooks: {
     diffStatusEffect: (c) => {
       if (c.target.type !== CHICKEN_EGG) return undefined;
       if (!isDebuffStatus(c.status)) return undefined;
-      return true; // 否决
+      /* 走「比深度」：施加方比 1 深就压过去（如蜡像化 99）；浅的照样挡（0 = 普通能力） */
+      return depthGate(c, 1);
     },
   },
 };

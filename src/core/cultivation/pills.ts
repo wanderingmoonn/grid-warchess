@@ -20,7 +20,7 @@
  *
  * 丹药 = `Unit.items` 里 `slot:'pill'` 的实例（`ItemDef` 在 `PILL_ITEMS`，
  * 写 `ability` 指到它自己的能力 → 能力的 `onUse`/`canUse` 钩子做效果，
- * 见 `pillAbilityDef`；物品定义本身不带函数，2026-12-23「物品能力化」）。
+ * 见 `pillAbilityDef`；物品定义本身不带函数，）。
  * `pillsOf/addPill/takePill` 保留函数名与签名，内部走物品层，
  * 调用方一个字不用动。老存档里的 `custom.pills` 由 `save-migrate` v16 搬进 `Unit.items`。
  *
@@ -134,7 +134,7 @@ export const WARD_PILL: PillDef = {
 
 export const PILLS: readonly PillDef[] = [HEAL_PILL, SPIRIT_PILL, WARD_PILL];
 
-// ── 丹药的能力（2026-12-23「物品能力化」）────────────────────────
+// ── 丹药的能力────────────────────────
 //
 // 丹药的机制挂在**能力**上：每颗丹一条能力，`ItemDef.ability` 指过去，`ItemDef` 上不再写
 // `onUse`/`useProblem` 函数（和收容包的四件物品同一套写法）。
@@ -263,7 +263,7 @@ function pillItem(p: PillDef): ItemDef {
     visible: 'never',
     consume: true,
     onDropOnDeath: 'destroy',
-    /* 2026-12-23「物品能力化」：效果挂在能力 `pill-<id>` 的 onUse / canUse 上，物品定义不带函数 */
+    /* 效果挂在能力 `pill-<id>` 的 onUse / canUse 上，物品定义不带函数 */
     ability: pillAbilityIdOf(p.id),
   };
 }

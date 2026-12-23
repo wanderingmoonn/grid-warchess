@@ -43,12 +43,16 @@ export const EEL_ABILITIES: AbilityDef[] = [
     name: '记忆修改光环',
     summary: `光环半径 ${EEL_AURA_RADIUS} 格。巨型海鳗每个回合开始时，把光环内非收容物单位的阵营随机改成现存的另一个非收容物阵营，或者一个新阵营；改完永久有效，并留下「原本来自哪个阵营」的标记。不会改收容物阵营，也不会把普通单位改成收容物阵营。`,
     group: 'support',
+    /* 信息深度 117：心智扭曲，和别的「换阵营」冲突时比大小 */
+    infoDepth: 117,
   },
   {
     id: EEL_FEAR_AURA,
     name: '恐惧光环',
     summary: `光环半径 ${EEL_AURA_RADIUS} 格。在光环内的单位，在它自己的回合开始时自动远离巨型海鳗（走到它走得到、离海鳗最远的那一格）；不影响攻击和反击。`,
     group: 'support',
+    /* 信息深度 45：和「面具吸引 35」这类方向相反的心智拉扯冲突时，45 赢 */
+    infoDepth: 45,
   },
   {
     id: EEL_REGENERATE,
