@@ -302,6 +302,9 @@ export const CONTAINMENT: Expansion = {
         c.api.adoptContainmentSeat(c.state, u, seat.name, seat.key);
         if (u.type === 'giant-eel') EEL_MODULE.hooks.onUnitSpawned?.(c);
       }
+      /* 各收容物模块自己的 onUnitSpawned（mergeHooks 合出来的那份不在这个显式函数里，
+       * 这里补调——弹力球「没指定方向就随机一个」就挂在它上面） */
+      BOUNCY_BALL_MODULE.hooks?.onUnitSpawned?.(c);
     },
   },
   /*

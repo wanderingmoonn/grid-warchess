@@ -163,6 +163,31 @@ test('可拾取：相邻的任何阵营单位都可以拾取（不同阵营也�
   assert.ok((enemy.items ?? []).some((it) => it.id === BOUNCY_BALL), '物品进了拾取者背包');
 });
 
+test('神速：移动力没消耗完 moved 不置 true（核心 afterMove 钩子）', () => {
+  const s = flat();
+  const ball = placeBall(s, 10, 10);
+  const r = applyAction(s, { type: 'MOVE', unitId: ball.id, x: 11, y: 10 });
+  assert.ok(r.ok, '走了一步');
+  if (r.ok) {
+    const b2 = r.state.units.find((x) => x.id === ball.id)!;
+    assert.equal(b2.moved, false, '还剩移动力 → moved 被改回 false');
+    assert.equal(b2.moveSpent ?? 0, 1, '只花了 1 点移动力');
+  }
+});
+
+test('落地 / 放出来：没指定方向就随机一个（onUnitSpawned 初始化方向）', () => {
+  const s = flat();
+  const ball = place2(s, 'A', BOUNCY_BALL_UNIT, 10, 10);
+  /* 触发一次出场钩子（走一步就会 fireUnitSpawnedForNew） */
+  const r = applyAction(s, { type: 'MOVE', unitId: ball.id, x: 11, y: 10 });
+  assert.ok(r.ok, '走一步');
+  if (r.ok) {
+    const b2 = r.state.units.find((x) => x.id === ball.id)!;
+    const d = b2.custom?.[BOUNCY_DIR_KEY];
+    assert.ok(Array.isArray(d) && (d[0] !== 0 || d[1] !== 0), '随机出了方向');
+  }
+});
+
 test('单兵 AI：只出 MOVE（朝方向走一步），不出 ATTACK', () => {
   const s = flat();
   const ball = placeBall(s, 10, 10, [1, 0]);

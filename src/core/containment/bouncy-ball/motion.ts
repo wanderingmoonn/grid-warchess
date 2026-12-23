@@ -321,3 +321,36 @@ export function moveBouncyBall(s: GameState, ballId: string, api: BouncyMoveApi)
   }
   return steps;
 }
+
+
+/**
+ * 「神速」：移动力没消耗完，`moved` 不置 true（`afterMove` 钩子，核心在 `doMove` 的
+ * `unit.moved = true` 之后问一句，返回 false → 改回 false）。
+ */
+export function bouncyAfterMove(c: {
+  state: GameState;
+  unit: Unit;
+}): boolean | undefined {
+  void c.state;
+  const { unit } = c;
+  if (!isBouncyBall(unit) || unit.hp <= 0) return undefined;
+  /* 剩余移动力 = 移动力(10) − 已用（`moveSpent`）；> 0 → 还能走 → moved 改回 false */
+  const spent = unit.moveSpent ?? 0;
+  if (spent < 10) return false;
+  return undefined;
+}
+
+/** 落地 / 放出来时：没有指定方向就随机一个（`onUnitSpawned` 钩子） */
+export function bouncyOnSpawned(c: { state: GameState; unit: Unit; api?: { hashPick?: (s: GameState, salt: number, n: number) => number } }): void {
+  const { state, unit } = c;
+  if (!isBouncyBall(unit)) return;
+  const d = ballDirOf(unit);
+  if (d[0] !== 0 || d[1] !== 0) return;
+  const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  let pick: number;
+  /* 注意：`onUnitSpawned` 触发时 `containment/onUnitSpawned` 可能还没把 owner 改成 `@bouncy-ball`，
+   * 所以方向随机不能依赖 owner，只用坐标+回合做种子（hashPick 是确定性随机） */
+  if (c.api?.hashPick) pick = Math.abs(c.api.hashPick(state, unit.x * 31 + unit.y * 7 + state.turn * 65599, 4)) % 4;
+  else pick = Math.abs((unit.x * 31 + unit.y * 7 + state.turn * 65599) % 4);
+  initBall(state, unit, dirs[pick]!);
+}

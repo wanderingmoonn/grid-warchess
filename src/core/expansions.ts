@@ -904,6 +904,12 @@ export interface ExpansionHooks {
    */
   onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
   /**
+   * 单位**走完一步之后**的收尾时机（`doMove` 在 `unit.moved = true` 旁边问一句）：
+   * 扩展返回 `false` → 把 `moved` 改回 `false`（这一回合还能再走）。
+   * 例：弹力球「神速」（移动力没消耗完 `moved` 不置 true）。
+   */
+  afterMove?: (c: { state: GameState; unit: Unit; fromX: number; fromY: number; toX: number; toY: number }) => boolean | void;
+  /**
    * **单位走了一格**。
    *
    * `doMove` 把这一手 `movePath` 里的**每一格**按顺序发给扩展（`from → to` 坐标）：

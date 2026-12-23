@@ -8177,6 +8177,16 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+  /* 扩展可改「走完这一步后的 moved」（返回 false → 改回 false，这一回合还能再走）：
+   * 例「神速」——移动力没消耗完 moved 不置 true。 */
+  {
+    const fromX = movePath[0]?.x ?? unit.x;
+    const fromY = movePath[0]?.y ?? unit.y;
+    for (const e of activeExpansions(s)) {
+      const r = e.hooks.afterMove?.({ state: s, unit, fromX, fromY, toX: x, toY: y });
+      if (r === false) unit.moved = false;
+    }
+  }
 
   /*
    * 逐格移动通知：把这一手 `movePath` 的**每一格**按顺序发给扩展

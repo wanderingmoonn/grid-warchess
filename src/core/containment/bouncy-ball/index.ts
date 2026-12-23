@@ -26,6 +26,8 @@ import {
   bouncyUnitActions,
   bouncyOnUnitAction,
   isBouncyBall,
+  bouncyAfterMove,
+  bouncyOnSpawned,
 } from './motion.ts';
 import { BOUNCY_INDESTRUCTIBLE_DEPTH } from './data.ts';
 
@@ -48,6 +50,7 @@ export { BOUNCY_BALL_AI } from './ai.ts';
 /** 坚不可摧：完全不掉血（全吞伤害，深度 102） */
 export function bouncyAbsorbDamage(c: { state: import('../../types.ts').GameState; victim: import('../../types.ts').Unit; amount: number; source?: import('../../types.ts').Unit }): number {
   if (!isBouncyBall(c.victim)) return 0;
+  /* 只吞HP伤害（不是地形/城市那类）——全吞 */
   return c.amount;
 }
 
@@ -63,6 +66,10 @@ export const BOUNCY_BALL_HOOKS: ExpansionHooks = {
   /* 球走了一格：撞上就结算 */
   onUnitStep: (c) => onBouncyBallStep({ state: c.state, unit: c.unit, toX: c.toX, toY: c.toY, fromX: c.fromX, fromY: c.fromY, api: c.api as never }),
   onTurnStart: (c) => settleBouncyBallOnTurnStart(c.state, c.player),
+  /* 神速：移动力没消耗完 moved 不置 true（核心 afterMove 钩子） */
+  afterMove: (c) => bouncyAfterMove({ state: c.state, unit: c.unit }),
+  /* 落地/放出来：没指定方向就随机一个 */
+  onUnitSpawned: (c) => bouncyOnSpawned({ state: c.state, unit: c.unit, api: c.api as never }),
   /* 相邻的任何阵营单位都可以拾取 */
   unitActions: (c) => bouncyUnitActions(c) as never,
   onUnitAction: (c) => bouncyOnUnitAction({ state: c.state, unit: c.unit, actionId: c.actionId, api: { addItem: (s, u, id) => addItem(s, u, id) } }),
