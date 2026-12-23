@@ -748,6 +748,13 @@ export interface ExpansionHooks {
    * 判深度由扩展自己算（如「绝对排斥动力装甲」：深度 < 5000 且不是内生损耗 → 拒收）。
    * 引擎只给时机。不写 = 没有这道闸门（行为不变）。
    */
+  /**
+   * **这个单位此刻显示的名字**（名字篡改类收容物用，如「烤面包机」光环内/被同化的单位）。
+   * 返回非空字符串 = 用它当名字；返回空/不写 = 用兵种名。
+   * 读名字统一走 `rules.unitDisplayName(s, u)`（面板/侧栏/战报都用它）。
+   */
+  unitDisplayName?: (c: { state: GameState; unit: Unit }) => string | undefined;
+
   rejectEffect?: (c: {
     state: GameState;
     /** 要被影响的那个单位 */

@@ -10,7 +10,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/toaster.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { abilityApi, refreshMemory, distBetweenUnits } from '../../../src/core/rules.ts';
+import { abilityApi, refreshMemory, distBetweenUnits, unitDisplayName } from '../../../src/core/rules.ts';
 import { addItem } from '../../../src/core/items.ts';
 import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
 import { unitAiProfileOf } from '../../../src/core/unit-ai.ts';
@@ -112,6 +112,51 @@ export function run() {
     nextTurn(s, 'A');
     assert.equal(toasterStacksOf(u), 6, '4 + 2 = 6');
     assert.equal(u.owner, 'A', '还没到 10，不转变');
+  });
+
+  test('名字篡改 · 落地物品：半径 3 内的单位名字被显示成「烤面包机」', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const near = place2(s, 'A', 'militia', 8, 6); // 距离 2
+    const far = place2(s, 'A', 'militia', 11, 6); // 距离 5
+    assert.equal(unitDisplayName(s, near), '烤面包机', '光环内的单位显示成烤面包机');
+    assert.equal(unitDisplayName(s, far), '民兵', '光环外仍是原名');
+  });
+
+  test('名字篡改 · 背包物品：持有者半径 3 内的单位名字被显示成「烤面包机」', () => {
+    const s = flat();
+    const holder = place2(s, 'A', 'militia', 8, 8);
+    addItem(s, holder, TOASTER);
+    const near = place2(s, 'A', 'militia', 10, 8);
+    assert.equal(unitDisplayName(s, near), '烤面包机', '持有者光环内显示成烤面包机');
+    assert.equal(unitDisplayName(s, holder), '烤面包机', '持有者自己也在光环内（距离 0）');
+    const away = place2(s, 'A', 'militia', 13, 8); // 距持有者 5
+    assert.equal(unitDisplayName(s, away), '民兵', '光环外不变');
+  });
+
+  test('名字篡改 · 贴上负面状态后名字就变成烤面包机；状态掉光恢复原名', () => {
+    const s = flat();
+    /* 不在地面光环内，只被贴状态（模拟：另一处被贴完后走远了） */
+    const u = place2(s, 'A', 'militia', 40, 40);
+    u.status = { [TOASTER_STATUS]: 4 };
+    assert.equal(unitDisplayName(s, u), '烤面包机', '有「我是一个烤面包机」层数 → 显示成烤面包机');
+    u.status = {};
+    assert.equal(unitDisplayName(s, u), '民兵', '状态掉光 → 恢复原兵种名');
+  });
+
+  test('名字篡改 · 因此转换阵营后名字永远是烤面包机（离开光环也不变）', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const u = place2(s, 'A', 'militia', 6, 6);
+    u.status = { [TOASTER_STATUS]: 10 };
+    nextTurn(s, 'A'); // +2 → 12 > 10 → 变阵营
+    assert.equal(u.owner, TOASTER_SEAT_KEY, '变阵营了');
+    /* 搬走 + 清状态 + 拆掉光环：名字仍是烤面包机（永久名写在 custom） */
+    s.drops = [];
+    u.x = 40; u.y = 40;
+    u.status = {};
+    assert.equal(unitDisplayName(s, u), '烤面包机', '永久名：不在光环/状态也没了，仍是烤面包机');
+    assert.equal(u.custom?.['toaster:name'], '烤面包机', '永久名写在 custom');
   });
 
   test('单兵 AI：只出 MOVE（随机乱走），从不出 ATTACK', () => {

@@ -19,7 +19,7 @@ export { TOASTER_ITEM } from './data.ts';
 export { TOASTER_AURA_ABILITY_DEF } from './abilities.ts';
 export { TOASTER_AI } from './ai.ts';
 export { TOASTER_STATUS_DEF, toasterStacksOf, toasterStacksOverLimit } from './status.ts';
-export { settleToasterOnTurnStart, inToasterAura, becomeToaster, isToasterFaction, TOASTER_AURA_INFO_DEPTH } from './aura.ts';
+export { settleToasterOnTurnStart, inToasterAura, becomeToaster, isToasterFaction, toasterDisplayName, TOASTER_AURA_INFO_DEPTH } from './aura.ts';
 
 /** 本模块：一件物品 + 一条能力 + 一个状态 + 单兵 AI */
 export const TOASTER_MODULE: ContainmentModule = {

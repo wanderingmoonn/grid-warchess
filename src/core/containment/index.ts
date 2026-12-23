@@ -53,7 +53,7 @@ import {
   maskAuraTargetsOf,
 } from './mask/index.ts';
 import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
-import { TOASTER_MODULE, settleToasterOnTurnStart, TOASTER_STATUS_DEF } from './toaster/index.ts';
+import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_STATUS_DEF } from './toaster/index.ts';
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
@@ -226,6 +226,8 @@ export const CONTAINMENT: Expansion = {
      * 地形卡（点空地看这一格）里补一行「粉末雨」——玩家点格子能知道这格有什么
      *（2026-12-17 用户问的"点格子能不能看到 mark 是什么"）。
      */
+    /* 「名字篡改」（烤面包机）：光环内 / 被贴上状态的单位显示成「烤面包机」 */
+    unitDisplayName: (c) => toasterDisplayName(c),
     getTilePanelLines: statueDustTileLines,
     /*
      * 恐怖老人在口袋里 → 该玩家看得见口袋次元每一个格子（2026-12-17 用户：给它加个效果）。
@@ -355,6 +357,7 @@ export const CONTAINMENT: Expansion = {
     '**心智扭曲**：同一单位在它自己的回合被多股心智扭曲（恐惧光环、勾魂、面具吸引）争抢时，只让**信息深度最大**的那一股生效——低深度的全部无效；深度相等的都照常（引擎自己决定）。被操纵移动过的单位，这回合不能再被指挥移动。 <!-- unlock: -->',
     '## 烤面包机 <!-- unlock: -->',
     '**烤面包机光环**：物品落在地上或被单位拿着时，带一个半径 3 格的光环（信息深度 56）。每个单位的回合开始时，光环内的单位被贴 2 层负面状态「我是一个烤面包机」（层数 = 剩余回合数）。',
+    '**名字篡改**：烤面包机光环内的单位名字显示成「烤面包机」（落地或在背包里都是半径 3）；被贴上「我是一个烤面包机」的单位名字也变成烤面包机（状态掉光恢复原名）；若因此转变了阵营，这个名字就永远叫烤面包机。',
     '**变成烤面包机**：层数超过 10 时，这个单位改属「烤面包机」阵营——只会随机乱走，不攻击。',
     '## 绝对排斥动力装甲 <!-- unlock: -->',
     '**异常排斥**：装备后不加任何属性；凡是作用到穿戴者身上的影响（普通攻击、法术、状态、位移、心智、即死……）都先做信息深度裁决，比它浅的（信息深度 < 5000，含没有来源的普通影响）全部无效化。中毒、腐烂这类内生损耗不受影响。 <!-- unlock: -->',

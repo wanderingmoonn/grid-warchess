@@ -32,6 +32,7 @@ import {
   TOASTER_AI_PROFILE,
   TOASTER_TAKEN_KEY,
   TOASTER_TURN_LIMIT,
+  TOASTER_NAME_TEXT,
 } from './data.ts';
 import { toasterStacksOf } from './status.ts';
 
@@ -59,6 +60,20 @@ function toasterSourceCells(s: GameState): Array<{ board: string; x: number; y: 
     out.push({ board: boardIdOf(u), x: u.x, y: u.y, source: u });
   }
   return out;
+}
+
+/**
+ * 「名字篡改」的显示名钩子（挂 `CONTAINMENT.hooks.unitDisplayName`；`rules.unitDisplayName` 查它）：
+ *   · 已被贴上「我是一个烤面包机」（层数 > 0）→ 显示成「烤面包机」（状态掉光恢复原兵种名）；
+ *   · 在烤面包机光环内（地上/背包里，半径 3）→ 显示成「烤面包机」；
+ *   · 其它 → undefined（用兵种名；永久名 `custom['toaster:name']` 先于本钩子被 `rules.unitDisplayName` 读）。
+ */
+export function toasterDisplayName(c: { state: GameState; unit: Unit }): string | undefined {
+  const u = c.unit;
+  if (u.hp <= 0) return undefined;
+  if (toasterStacksOf(u) > 0) return TOASTER_NAME_TEXT;
+  if (inToasterAura(c.state, u)) return TOASTER_NAME_TEXT;
+  return undefined;
 }
 
 /** 这个单位是否已在「烤面包机」阵营 */
@@ -123,6 +138,8 @@ export function becomeToaster(s: GameState, target: Unit, api: ToasterApi): bool
     [TOASTER_TAKEN_KEY]: oldOwner,
     unitAiProfile: TOASTER_AI_PROFILE,
     unitAiAutonomy: 1,
+    /* 变成烤面包机阵营 → 名字**永远**改成烤面包机（永久名；`rules.unitDisplayName` 最先读它） */
+    'toaster:name': TOASTER_NAME_TEXT,
   };
   api.pushLog(s, seat, `烤面包机：${s.unitTypes[target.type]?.name ?? target.type} 加入了烤面包机阵营`, true);
   return true;

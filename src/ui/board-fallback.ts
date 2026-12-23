@@ -3,7 +3,7 @@ import { bridgeVisualKind } from './bridge-style.ts';
 import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { unitStatBits } from '../core/info.ts';
-import { unitLayer, canAttack, canMove, cityTiles, footprintOf, isArmed, movePower } from '../core/rules.ts';
+import { unitLayer, canAttack, canMove, cityTiles, footprintOf, isArmed, movePower, unitDisplayName } from '../core/rules.ts';
 import type { BoardUi } from './board.ts';
 import { stackRank, layerName } from './unit-stack.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
@@ -138,7 +138,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
     // 占地边长写到节点上：CSS 靠它把汉字卡片按占地等比放大（3×3 的海鳗卡片就是 3 倍大）
     node.dataset.footprint = String(fp);
     node.style.setProperty('--fp', String(fp));
-    node.title = `${def.name} · ${layerName(state, unit)} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
+    node.title = `${unitDisplayName(state, unit)} · ${layerName(state, unit)} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
     const glyph = doc.createElement('span');
     glyph.className = 'unit-glyph';
     glyph.textContent = def.short;

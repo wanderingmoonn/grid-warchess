@@ -1,4 +1,4 @@
-import { unitLayer, utype } from '../core/rules.ts';
+import { unitDisplayName, unitLayer, utype } from '../core/rules.ts';
 import type { GameState, Unit } from '../core/types.ts';
 
 export function stackRank(s: GameState, u: Unit): number {
@@ -31,7 +31,7 @@ export function chooseStackTarget(s: GameState, options: Unit[], attack: (id: st
     dialog.append(button);
   };
   for (const u of options) {
-    add([layerName(s, u), utype(s, u.type).name, u.hp + ' 生命'].join(' · '), u.id);
+    add([layerName(s, u), unitDisplayName(s, u), u.hp + ' 生命'].join(' · '), u.id);
   }
   add('取消');
   dialog.oncancel = () => dialog.remove();

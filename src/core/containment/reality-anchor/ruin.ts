@@ -27,7 +27,6 @@ import {
   ANCHOR_ACT_UNPACK,
   ANCHOR_AI_PROFILE,
   ANCHOR_RUINED_KEY,
-  ANCHOR_SEAT_KEY,
   REALITY_ANCHOR,
   REALITY_ANCHOR_CART,
 } from './data.ts';
@@ -104,7 +103,7 @@ export const ANCHOR_ABSORB_DEPTH = 100;
  */
 export function tryRebuildAnchorAt(s: GameState, mover: Unit, toX: number, toY: number): boolean {
   if (mover.hp <= 0) return false;
-  if (!mover.owner || mover.owner === ANCHOR_SEAT_KEY) return false;
+  if (!mover.owner) return false;
   const u = s.units.find((x) => x.id !== mover.id && isAnchorBuilding(x) && isAnchorRuined(x)
     && x.x === toX && x.y === toY && (x.board ?? 'earth') === (mover.board ?? 'earth'));
   if (!u) return false;
@@ -163,8 +162,8 @@ export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: 
 }
 
 /**
- * 锚的单兵 AI：**原地不动**（建筑守着；车也不主动跑、不攻击——靠玩家指挥）。
- * 返回 claim.actions = []（接管了但原地不动）。
+ * 锚的单兵 AI：**原地不动**（保留给「如果给锚指定了 aiProfile」的场景）。
+ * 现实稳定锚现在是**玩家操控的单位**——兵种定义不写 `aiProfile`、也不写 `seat`（不认领独立阵营）。
  */
 export const ANCHOR_AI: UnitAiProfile = {
   id: ANCHOR_AI_PROFILE,

@@ -50,6 +50,22 @@ export const TOASTER_AI_PROFILE = 'toaster-wander';
 /** custom 键：已经被变成烤面包机阵营的单位（记原 owner） */
 export const TOASTER_TAKEN_KEY = 'toaster:taken';
 
+/** 状态施加者标记：这个单位因为贴了「我是一个烤面包机」而改名的标记（`custom['toaster:renamed']`） */
+export const TOASTER_RENAMED_KEY = 'toaster:renamed';
+
+/**
+ * 「名字篡改」（用户 2026-12-23 两套口径都做）：
+ *   ① **光环内显示名**：烤面包机在地上 / 在背包里（半径 3）→ 光环内单位**显示**成「烤面包机」
+ *      （只是显示：`unitDisplayName` 钩子按光环算，离开光环就恢复）；
+ *   ② **贴了状态后改名**：被贴上「我是一个烤面包机」（层数 > 0）→ 名字**就变成**烤面包机
+ *      （只要状态在，显示名就是烤面包机；状态掉光就恢复原兵种名）；
+ *   ③ **阵营转变后永远叫烤面包机**：层数 > 10 转阵营 → 写永久名 `custom['toaster:name']`。
+ *
+ * 实现：`unitDisplayName` 钩子（`toaster/aura.ts` 的 `toasterDisplayName`）按 ①/② 实时算；
+ * ③ 写 `custom['toaster:name']`（永久）。
+ */
+export const TOASTER_NAME_TEXT = '烤面包机';
+
 /** 烤面包机物品定义（不占槽、被动：在地上或背包里都带光环；能力挂在它自己身上） */
 export const TOASTER_ITEM: ItemDef = {
   id: TOASTER,

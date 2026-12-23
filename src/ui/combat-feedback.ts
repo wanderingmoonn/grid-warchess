@@ -2,7 +2,7 @@ import type { PlayerView } from '../core/fog.ts';
 import type { Action, ActionResult, BoardUnit, City, CombatAction, CombatDefeats, GameState, PlayerId, Unit } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
-import { canSiegeAt, cityName, cityTiles, simulateCombat, utype } from '../core/rules.ts';
+import { canSiegeAt, cityName, cityTiles, simulateCombat, unitDisplayName, utype } from '../core/rules.ts';
 import { extraHpOf } from '../core/armor.ts';
 
 import { combatTargetOf, distToUnit, footprintOf, isCityUnit } from '../core/query.ts';
@@ -142,7 +142,7 @@ function combatHealth(
 
 function health(s: GameState, before: Unit, after?: Unit): CombatHealth {
   return {
-    name: utype(s, before.type).name,
+    name: unitDisplayName(s, before),
     before: before.hp,
     after: Math.max(0, after?.hp ?? 0),
     removed: !after,
@@ -233,7 +233,7 @@ export function combatForecastHtml(forecast: CombatForecast, pinned: boolean, co
 
 export function actionFeedback(before: PlayerView, after: PlayerView, action: Action, defeats?: CombatDefeats): string | null {
   const unit = 'unitId' in action ? before.state.units.find((entry) => entry.id === action.unitId) : undefined;
-  const name = unit ? utype(before.state, unit.type).name : '单位';
+  const name = unit ? unitDisplayName(before.state, unit) : '单位';
   if (action.type === 'MOVE') return `${name} 已移动到 ${String.fromCharCode(65 + action.x)}${action.y + 1}`;
   if (action.type === 'ATTACK' || action.type === 'SIEGE') {
     const bridge = unit && bridgeCombatTarget(before.state, unit, action);
@@ -247,7 +247,7 @@ export function actionFeedback(before: PlayerView, after: PlayerView, action: Ac
     const remaining = combatTargetOf(after.state, action);
     const city = isCityUnit(target);
     const defeated = !remaining && !city && defeats?.target === true;
-    const targetName = city ? cityName(target) : utype(before.state, target.type).name;
+    const targetName = city ? cityName(target) : unitDisplayName(before.state, target);
     const current = remaining ? Math.max(0, remaining.hp) : defeated ? 0 : '当前不可见';
     const self = unit ? after.state.units.find((entry) => entry.id === unit.id) : undefined;
     const selfLoss = unit ? Math.max(0, unit.hp - (self?.hp ?? 0)) : 0;

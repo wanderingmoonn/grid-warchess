@@ -1175,7 +1175,7 @@ function hurtUnit(
     pushLog(
       s,
       target.owner,
-      `${utype(s, victim.type).name} 替 ${utype(s, target.type).name} 承受了 ${dmg} 点伤害`,
+      `${unitDisplayName(s, victim)} 替 ${unitDisplayName(s, target)} 承受了 ${dmg} 点伤害`,
       true,
     );
   } else if (opts.logText) {
@@ -1216,7 +1216,7 @@ function hurtUnit(
    * 期间还能继续替人挡刀。非转移的情况仍由原调用方判死（各条路径的战报文案不同）。
    */
   if (redirected && victim.hp <= 0) {
-    abilityApi.killUnit(s, victim, opts.source, `${utype(s, victim.type).name} 被击毁`);
+    abilityApi.killUnit(s, victim, opts.source, `${unitDisplayName(s, victim)} 被击毁`);
   }
 
   // 流水放在最后：`victim.hp` 已经被钩子们处理过，`lethal` 才是真的结论
@@ -1264,7 +1264,7 @@ export function hurtPhysical(
      * 不留的话，玩家只会看到"雷没了、人没掉血"，然后怀疑是不是没触发。
      * 这条是**给防守方看的私有战报**（和普攻那条"刀砍不动"同一个口径）。
      */
-    pushLog(s, target.owner, `${utype(s, target.type).name} 扛住了这一下（护甲 ${effective}）`, false);
+    pushLog(s, target.owner, `${unitDisplayName(s, target)} 扛住了这一下（护甲 ${effective}）`, false);
     return 0;
   }
   hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText });
@@ -1288,7 +1288,7 @@ export function hurtPhysical(
 const DROWN_SHALLOW = 50;
 const DROWN_DEEP = 999;
 function drownUnit(s: GameState, u: Unit, deadly: boolean): boolean {
-  const name = utype(s, u.type).name;
+  const name = unitDisplayName(s, u);
   const dmg = deadly ? DROWN_DEEP : DROWN_SHALLOW;
   hurtUnit(s, u, dmg, { attrition: true, logText: `${name}${deadly ? '掉进深水' : '被水冲倒'}` });
   return u.hp > 0;
@@ -1655,6 +1655,28 @@ export function utype(s: GameState, id: string): UnitTypeDef {
   const def = s.unitTypes[id];
   if (!def) throw new Error(`本局没有兵种: ${id}`);
   return def;
+}
+
+/**
+ * **这个单位此刻显示的名字**（收容物「烤面包机」的「名字篡改」入口）。
+ *
+ * 规则：
+ *   · 单位身上有**永久名**（`custom['toaster:name']`）→ 用它（被烤面包机同化后的名字）；
+ *   · 否则看有没有收容包钩子 `unitDisplayName`（由 `CONTAINMENT.hooks.unitDisplayName` 提供）：
+ *     返回非空字符串 → 用它（烤面包机光环内的单位显示成「烤面包机」）；
+ *   · 否则退回兵种名 `utype(s, u.type).name`。
+ *
+ * 所有「读单位名字给人看」的地方都走这里（面板、侧栏、战报、提示），不再直接 `utype(...).name`。
+ */
+export function unitDisplayName(s: GameState, u: Unit): string {
+  const custom = u.custom as Record<string, unknown> | undefined;
+  const forced = custom?.['toaster:name'];
+  if (typeof forced === 'string' && forced.length > 0) return forced;
+  for (const e of activeExpansions(s)) {
+    const name = e.hooks.unitDisplayName?.({ state: s, unit: u });
+    if (typeof name === 'string' && name.length > 0) return name;
+  }
+  return utype(s, u.type).name;
 }
 
 /**
@@ -5540,7 +5562,7 @@ function pushLog(s: GameState, p: PlayerId, text: string, open = false): void {
  */
 function loseCargo(s: GameState, dead: Unit): void {
   if (!dead.cargo || dead.cargo.length === 0) return;
-  const names = dead.cargo.map((u) => utype(s, u.type).name).join('、');
+  const names = dead.cargo.map((u) => unitDisplayName(s, u)).join('、');
   pushLog(s, dead.owner, `所载单位一同损毁：${names}`, true);
 }
 
@@ -5641,7 +5663,7 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
    * 反击同归于尽）就写给它自己——棋盘上血条归零是公开信息，
    * 而且"我的人怎么没的"这条，防守方比谁都该看到。
    */
-  pushLog(s, killer?.owner ?? victim.owner, logText ?? `${utype(s, victim.type).name} 被消灭`, true);
+  pushLog(s, killer?.owner ?? victim.owner, logText ?? `${unitDisplayName(s, victim)} 被消灭`, true);
   loseCargo(s, victim);
   fireKilled(s, victim, killer);
 }
@@ -5691,7 +5713,7 @@ export function convertUnit(
   pushLog(
     s,
     newOwner,
-    logText ?? `${utype(s, unit.type).name} 转投 ${newOwner} 旗下（原属 ${from}）`,
+    logText ?? `${unitDisplayName(s, unit)} 转投 ${newOwner} 旗下（原属 ${from}）`,
     true,
   );
   // 心智扭曲真的生效了 → 通知目标（心灵坚壁翻倍）
@@ -5708,7 +5730,7 @@ function sweepDead(s: GameState): void {
   // 先取快照：亡语可能在清理过程中再生出新的尸体（自爆连锁）
   for (const u of [...s.units]) {
     if (u.hp > 0) continue;
-    killUnit(s, u, undefined, `${utype(s, u.type).name} 倒下了`);
+    killUnit(s, u, undefined, `${unitDisplayName(s, u)} 倒下了`);
   }
 }
 
@@ -6612,7 +6634,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
   const noteVictim = (u: Unit, dmg: number): void => {
     if (sameTeam(s, u.owner, b.owner)) return;
     const box = byVictim.get(u.owner) ?? { names: new Set<string>(), dmg: 0 };
-    box.names.add(utype(s, u.type).name);
+    box.names.add(unitDisplayName(s, u));
     box.dmg += dmg;
     byVictim.set(u.owner, box);
   };
@@ -6663,7 +6685,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
     totalDmg += dmg;
     hits += 1;
     shots -= 1;
-    hitNames.add(utype(s, target.type).name);
+    hitNames.add(unitDisplayName(s, target));
     noteVictim(target, dmg);
 
     /*
@@ -6688,20 +6710,20 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
         continue;
       }
       hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
-      splashNames.add(utype(s, v.unit.type).name);
+      splashNames.add(unitDisplayName(s, v.unit));
       noteVictim(v.unit, v.dmg);
       if (v.unit.hp > 0) runSplashHooks(s, b, v.unit, v.dmg);
     }
 
     if (target.hp <= 0) {
       // 走完整死亡流程：删除 + 战报 + 沉船 + onDeath / onUnitKilled
-      abilityApi.killUnit(s, target, b, `${utype(s, target.type).name} 被击毁`);
+      abilityApi.killUnit(s, target, b, `${unitDisplayName(s, target)} 被击毁`);
     }
     for (const v of splashed) {
       if (isCityUnit(v.unit)) continue; // 城走 hurtCity，killUnit 不认城市
       if (v.unit.hp > 0) continue;
       if (!s.units.some((u) => u.id === v.unit.id)) continue;
-      abilityApi.killUnit(s, v.unit, b, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
+      abilityApi.killUnit(s, v.unit, b, `${unitDisplayName(s, v.unit)} 被炮火波及消灭`);
     }
   }
 
@@ -6854,7 +6876,7 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
         delete u.buildNeed;
         delete u.buildRate;
         finishBuild(s, u);
-        pushLog(s, p, `${utype(s, u.type).name} 建成`);
+        pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
       }
       continue;
     }
@@ -6863,7 +6885,7 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
     if (u.buildLeft <= 0) {
       delete u.buildLeft;
       finishBuild(s, u);
-      pushLog(s, p, `${utype(s, u.type).name} 建成`);
+      pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
     }
   }
 }
@@ -7346,7 +7368,7 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
       if (victims.length === 0 && cities.length === 0) break;
       for (const u of victims) {
         if (u.hp <= 0) continue;
-        const name = utype(s, u.type).name;
+        const name = unitDisplayName(s, u);
         if (act.ignoreArmor) {
           hurtUnit(s, u, act.amount, { logText: `${name} 受到 ${act.amount} 点伤害`, kind: 'event' });
         } else {
@@ -8293,9 +8315,9 @@ function noteStrikeHeat(
 
 function strikeReadiness(s: GameState, attacker: Unit): string | null {
   if (attacker.owner !== s.current) return '这不是你的单位';
-  if (underConstruction(attacker)) return `${utype(s, attacker.type).name} 还在施工，没装好武器`;
+  if (underConstruction(attacker)) return `${unitDisplayName(s, attacker)} 还在施工，没装好武器`;
   if (attacker.acted) return '该单位本回合已经攻击过';
-  if (!isArmed(s, attacker)) return `${utype(s, attacker.type).name} 没有武器，不能攻击`;
+  if (!isArmed(s, attacker)) return `${unitDisplayName(s, attacker)} 没有武器，不能攻击`;
   if (attacker.attacksLeft !== undefined && attacker.attacksLeft <= 0) return '该单位本回合没有剩余攻击次数';
   return null;
 }
@@ -8386,7 +8408,7 @@ function doAttack(
    * 改用 `unitSeesTarget(s, attacker, defender)`：不受控单位按**自己的视野**判（和 attackableTargets 同口径）。
    */
   if (!neutralBridge && !unitSeesTarget(s, attacker, defender)) {
-    return { ok: false, reason: `看不见 ${utype(s, defender.type).name}（在视野外）` };
+    return { ok: false, reason: `看不见 ${unitDisplayName(s, defender)}（在视野外）` };
   }
 
   // 反击判定也要按"还手的那个人"来算距离：地面兵够不着头顶的飞行单位，
@@ -8444,7 +8466,7 @@ function doAttack(
 
   const atkDef = utype(s, attacker.type);
   const atName = atkDef.name;
-  const dfName = utype(s, defender.type).name;
+  const dfName = unitDisplayName(s, defender);
 
   attacker.attacksLeft ??= Math.max(1, attacksPerTurn(s, attacker));
   const dmg = strikeDamage(s, attacker, defender, wpn ?? undefined, undefined, false, !!neutralBridge);
@@ -8507,7 +8529,7 @@ function doAttack(
   if (neutralBridge) {
     for (const v of splashed) {
       if (isCityUnit(v.unit)) continue; // 城走 hurtCity（已在上面处理），不走 killUnit
-      if (v.unit.hp <= 0) killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
+      if (v.unit.hp <= 0) killUnit(s, v.unit, attacker, `${unitDisplayName(s, v.unit)} 被炮火波及消灭`);
     }
     finishStrike(s, attacker, wpn ?? undefined, wpnId);
     strikeBridge(s, attacker, defender, neutralBridge, dmg);
@@ -8581,7 +8603,7 @@ function doAttack(
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.postStatus });
   const pushed = sctx.result.pushed;
   const splashNameOf = (v: { unit: Unit }): string =>
-    isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : utype(s, v.unit.type).name;
+    isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : unitDisplayName(s, v.unit);
   const splashText =
     splashed.length > 0
       ? `，溅射 ${splashed.map(splashNameOf).join('、')}`
@@ -8660,7 +8682,7 @@ function doAttack(
   for (const v of splashed) {
     if (isCityUnit(v.unit)) continue; // 城走 hurtCity，killUnit 不认城市
     if (v.unit.hp > 0) continue;
-    killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
+    killUnit(s, v.unit, attacker, `${unitDisplayName(s, v.unit)} 被炮火波及消灭`);
   }
   if (attacker.hp <= 0) {
     killUnit(s, attacker, counterKiller, `${atName} 在反击中阵亡`);
@@ -8863,7 +8885,7 @@ function doSiege(
   const rect = { x: city.x, y: city.y, n: city.size };
 
   attacker.attacksLeft ??= Math.max(1, attacksPerTurn(s, attacker));
-  const atName = utype(s, attacker.type).name;
+  const atName = unitDisplayName(s, attacker);
   const dmg = debitCityWall(s, city, strikeDamage(s, attacker, city, weapon, distance), attacker, 'siege');
 
   /*
@@ -8910,7 +8932,7 @@ function doSiege(
 
   const splashText =
     splashed.length > 0
-      ? `，溅射 ${splashed.map((v) => (isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : utype(s, v.unit.type).name)).join('、')}`
+      ? `，溅射 ${splashed.map((v) => (isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : unitDisplayName(s, v.unit))).join('、')}`
       : '';
   pushLog(
     s,
@@ -8929,7 +8951,7 @@ function doSiege(
     const byOwner = new Map<PlayerId, string[]>();
     for (const v of splashed) {
       const list = byOwner.get(v.unit.owner) ?? [];
-      list.push(isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : utype(s, v.unit.type).name);
+      list.push(isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : unitDisplayName(s, v.unit));
       byOwner.set(v.unit.owner, list);
     }
     for (const [owner, names] of byOwner) {
@@ -8943,7 +8965,7 @@ function doSiege(
   for (const v of splashed) {
     if (isCityUnit(v.unit)) continue; // 城走 hurtCity，killUnit 不认城市
     if (v.unit.hp > 0) continue;
-    killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
+    killUnit(s, v.unit, attacker, `${unitDisplayName(s, v.unit)} 被炮火波及消灭`);
   }
 
   finishStrike(s, attacker, weapon, aim.moduleId);
@@ -10995,7 +11017,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
       const verdict = expDef.onExpire(tickCtx(u, v));
       if (verdict === 'doom' && u.hp > 0) {
         u.hp = 0;
-        pushLog(s, p, `${utype(s, u.type).name} 寿元耗尽`, true);
+        pushLog(s, p, `${unitDisplayName(s, u)} 寿元耗尽`, true);
       }
     }
 
@@ -11038,7 +11060,7 @@ function decayUnits(s: GameState, p: PlayerId): void {
     if (d <= 0) continue;
     // 自损也是"扣血"，但它不是受伤（没人打它）：走 attrition，不转移、不触发钩子
     hurtUnit(s, u, d, { attrition: true });
-    pushLog(s, p, `${utype(s, u.type).name} 自身损耗 ${d} 点生命`, true);
+    pushLog(s, p, `${unitDisplayName(s, u)} 自身损耗 ${d} 点生命`, true);
   }
   sweepDead(s);
 }

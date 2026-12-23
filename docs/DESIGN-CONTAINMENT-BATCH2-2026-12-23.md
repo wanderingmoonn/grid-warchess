@@ -324,3 +324,25 @@ unitDisplayName(s, u)   // rules.ts 或 query.ts，唯一出处
   `reality-anchor.test.ts`（10），已接进 `scripts/test-rules.ts`。
 - `npx tsc --noEmit` 绿；`npm run test:rules` 1819 项全过（1796 + 23 新增）；`npm run test:ui` 506 项全过；
   `npm run manual` 已重生成（收容册多了三只的说明 + 物品表）。
+
+
+---
+
+## 七、2026-12-23 17:20 追加修正（用户实机反馈）
+
+### 1. 现实稳定锚不是收容物阵营：玩家可操控
+- 用户实机：上帝模式放一个「现实稳定锚」+ 一个可移动形态，各冒出了一个独立阵营。
+- 原因：两个兵种定义里写了 `seat: {}`（照收容物兵的写法）→ `onUnitSpawned` 认领独立席位 `@reality-anchor`。
+- 修正：`reality-anchor/data.ts` 两个兵种**去掉 `seat`、去掉 `aiProfile`/`aiAutonomy`**——
+  归放它的那一方（玩家）指挥，不做收容物独立阵营、不做单兵 AI 接管。
+  测试 `reality-anchor.test.ts` 加一条：兵种没有 `seat`/`aiProfile`，生成后不出现 `@reality-anchor` 席位。
+
+### 2. 烤面包机「名字篡改」
+用户两套口径都做（`toaster/aura.ts` 的 `toasterDisplayName` + 核心 `rules.unitDisplayName`）：
+- **① 光环内显示名**：烤面包机落地 / 在背包里（半径 3）→ 光环内单位**显示**成「烤面包机」（只是显示，离开恢复）；
+- **② 贴了状态后改名**：被贴上「我是一个烤面包机」（层数 > 0）→ 名字就变成烤面包机；状态掉光恢复原名；
+- **③ 变阵营后永远叫烤面包机**：层数 > 10 转阵营 → 写永久名 `custom['toaster:name'] = '烤面包机'`。
+- 核心新增入口 `rules.unitDisplayName(s, u)`：读永久名 → 查扩展钩子 `ExpansionHooks.unitDisplayName` → 兵种名。
+  UI（panel 选中卡 / 侧栏 / unit-stack / board-fallback / combat-feedback）与 `rules.ts` 战报都改走它。
+- 测试 `toaster.test.ts` 补 4 条：落地物品改名、背包物品改名、状态改名/恢复、变阵营后永久名。
+- 规则书补「**名字篡改**」条目并重生成。

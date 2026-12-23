@@ -133,6 +133,7 @@ import {
   unitYield,
   unitsOf,
   utype,
+  unitDisplayName,
   adjacentRequirementText,
   heightOfTerrain,
   hidesInFog,
@@ -2019,13 +2020,13 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       mono: selectedUnit.type === 'statue',
       unit: selectedUnit,
     },
-    def.name,
+    unitDisplayName(s, selectedUnit),
   );
   return `
       <div class="unit-head">
         <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
         <div>
-          <div class="unit-title">${def.name}</div>
+          <div class="unit-title">${escapeHtml(unitDisplayName(s, selectedUnit))}</div>
           <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
@@ -2218,7 +2219,7 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
                : '空的。点「装载」，再点一个贴身的己方单位。'
              : '空的。'
            : mine
-             ? cargo.map((u) => `${utype(s, u.type).name}（${u.hp}）`).join(' · ')
+             ? cargo.map((u) => `${unitDisplayName(s, u)}（${u.hp}）`).join(' · ')
              : `${cargo.length} 个单位（看不清是谁）`
        }</div>
        <div class="recruit-list" style="margin-top:8px">
@@ -2235,7 +2236,7 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
                    (u) =>
                      `<button class="recruit-btn" data-act="unload" data-cargo="${u.id}" ${!mine || selectedUnit.acted ? 'disabled' : ''}>
                   <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
-                  <span class="meta"><b>卸载 ${utype(s, u.type).name}</b><span>点它，再点船边一格空地</span></span>
+                  <span class="meta"><b>卸载 ${unitDisplayName(s, u)}</b><span>点它，再点船边一格空地</span></span>
                   <span class="price">—</span>
                 </button>`,
                  )

@@ -146,6 +146,22 @@ export function run() {
     assert.equal(inRealityAnchorAura(r.state, far2), false, '可移动形态光环半径 1：距离 2 不在内');
   });
 
+  test('现实稳定锚是玩家能操控的东西：兵种不带 seat（不认领独立收容物阵营），也不做 AI 接管', () => {
+    const s = flat();
+    assert.equal(REALITY_ANCHOR_DEF.seat, undefined, '建筑兵种没有 seat');
+    assert.equal(REALITY_ANCHOR_CART_DEF.seat, undefined, '可移动形态兵种没有 seat');
+    assert.equal(REALITY_ANCHOR_DEF.aiProfile, undefined, '建筑不做单兵 AI 接管');
+    assert.equal(REALITY_ANCHOR_CART_DEF.aiProfile, undefined, '可移动形态不做单兵 AI 接管');
+    /* 生成后不会冒出 `@reality-anchor` 席位（onUnitSpawned 只对带 seat 的兵种开席） */
+    const u = place2(s, 'A', REALITY_ANCHOR, 8, 8);
+    u.owner = 'A';
+    /* 走一次 onUnitSpawned 的认领路径：没有 seat 就不认领，owner 保持玩家 */
+    const r = applyAction(s, { type: 'END_TURN' }); // 不崩
+    assert.equal(u.owner, 'A', 'owner 保持玩家席位，不变成 @ 独立席');
+    assert.ok(!s.seats.some((x) => x.id === '@reality-anchor'), '没有开出 @reality-anchor 席位');
+    void r;
+  });
+
   test('可移动形态 → 变回建筑（原地）', () => {
     const s = flat();
     const a = placeAnchor(s, 'A', 8, 8);

@@ -73,9 +73,9 @@ export const REALITY_ANCHOR_DEF: UnitTypeDef = {
   /* 可建造：只要造它的工程队学会了它（`builds` 里出现 id）；收容包不负责「谁学」这个细节，
    * 先用 `summonedOnly: false` + `cost`。具体能不能在常规对局里造由作者的关卡/规则定。 */
   summonedOnly: false,
-  aiAutonomy: 1,
-  aiProfile: ANCHOR_AI_PROFILE,
-  seat: {},
+  /* **不写 `seat`**：现实稳定锚是「玩家可以操控的东西」——不自动认领成收容物的独立阵营
+   * （上帝模式/关卡放一个就归放它的那一方；「装车」出来的可移动形态同样跟玩家走）。
+   * **不写 `aiProfile`**：玩家操控，不做单兵 AI 接管。 */
   abilities: [ANCHOR_AURA_ABILITY],
   traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
 };
@@ -96,9 +96,6 @@ export const REALITY_ANCHOR_CART_DEF: UnitTypeDef = {
   burst: 1,
   vision: 6,
   summonedOnly: true,
-  aiAutonomy: 1,
-  aiProfile: ANCHOR_AI_PROFILE,
-  seat: {},
   abilities: [ANCHOR_CART_AURA_ABILITY],
   traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
 };
