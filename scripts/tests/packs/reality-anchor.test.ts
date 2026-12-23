@@ -1,0 +1,166 @@
+// @ts-nocheck
+/**
+ * 第 18 只收容物「现实稳定锚」（建筑物，2026-12-23 第二批）的规则用例。
+ *
+ * 规则（作者 2026-12-23）：
+ *   · 建筑「现实稳定锚」：被打死 → **废墟**（中立 `owner=null`，走上去可重建）；光环深度 100、半径 2；
+ *   · 能力「现实稳定光环」：光环内所有**信息深度 >0 且 <100** 的机制被**无效化**（深度 0 的普通影响照常）；
+ *   · 物品「单兵现实稳定锚」：携带者获得半径 1 的同款光环；
+ *   · 技能「装车」：原地变「可移动现实稳定锚」单位（移动 3、陆地、光环半径 1）；
+ *     可移动形态也能变回「现实稳定锚」建筑。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/packs/reality-anchor.test.ts`
+ */
+import { test, assert, stats, fresh, place2 } from '../support.ts';
+import { abilityApi, applyAction, refreshMemory, applyUnitAiAction } from '../../../src/core/rules.ts';
+import { addItem } from '../../../src/core/items.ts';
+import { CONTAINMENT } from '../../../src/core/containment/index.ts';
+import {
+  REALITY_ANCHOR, REALITY_ANCHOR_CART, PERSONAL_ANCHOR, ANCHOR_ACT_PACK, ANCHOR_ACT_UNPACK,
+  ANCHOR_RUINED_KEY, ANCHOR_SEAT_KEY, REALITY_ANCHOR_DEF, REALITY_ANCHOR_CART_DEF,
+  isAnchorBuilding, isAnchorCart, isAnchorRuined, inRealityAnchorAura, ANCHOR_AURA_DEPTH,
+} from '../../../src/core/containment/reality-anchor/index.ts';
+import { POWER_ARMOR } from '../../../src/core/containment/power-armor/index.ts';
+import { BAGUETTE } from '../../../src/core/containment/baguette/index.ts';
+
+function flat() {
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  s.drops = [];
+  s.current = 'A';
+  refreshMemory(s);
+  return s;
+}
+
+function placeAnchor(s, owner = ANCHOR_SEAT_KEY, x = 8, y = 8) {
+  const u = place2(s, owner, REALITY_ANCHOR, x, y);
+  u.custom = { ...(u.custom ?? {}), 'containment:seat': owner };
+  return u;
+}
+
+export function run() {
+  console.log('\n收容 · 现实稳定锚（建筑物）');
+
+  test('开包：建筑/可移动/物品三种形态都在；光环深度 100', () => {
+    const s = flat();
+    assert.ok(s.unitTypes[REALITY_ANCHOR], '建筑形态在');
+    assert.ok(s.unitTypes[REALITY_ANCHOR_CART], '可移动形态在');
+    assert.ok(s.itemTable[PERSONAL_ANCHOR], '单兵物品在');
+    assert.equal(ANCHOR_AURA_DEPTH, 100, '光环深度 100');
+    assert.equal(REALITY_ANCHOR_DEF.move, 0, '建筑不会动');
+    assert.equal(REALITY_ANCHOR_CART_DEF.move, 3, '可移动形态移动力 3');
+  });
+
+  test('光环：半径 2 内单位在光环里；半径外不在', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    const near = place2(s, 'A', 'militia', 10, 8); // 距 8,8 为 2
+    const far = place2(s, 'A', 'militia', 11, 8); // 距 3
+    assert.equal(inRealityAnchorAura(s, near), true, '距离 2 在光环内');
+    assert.equal(inRealityAnchorAura(s, far), false, '距离 3 在光环外');
+  });
+
+  test('光环内：深度 (0,100) 的机制被无效化（如腐烂 7 的伤害 → 0 血）', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    const u = place2(s, 'A', 'militia', 9, 8); // 距 1 在光环内
+    const before = u.hp;
+    /* 腐烂 7 的来源能力：用一条深度 7 的能力来模拟（现实里腐烂的 sourceAbility = possession-mask-rot 深度 7） */
+    abilityApi.hurt(s, u, 10, { attrition: false, sourceAbility: 'possession-mask-rot' });
+    assert.equal(u.hp, before, '深度 7 在 (0,100) 内 → 无效化（不掉血）');
+  });
+
+  test('光环内：深度 0 的普通影响照常（普通攻击照常掉血）', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    const u = place2(s, 'A', 'militia', 9, 8);
+    const foe = place2(s, 'B', 'militia', 10, 8);
+    const before = u.hp;
+    abilityApi.hurt(s, u, 10, { source: foe }); // 普通攻击：深度 0
+    assert.equal(u.hp, before - 10, '深度 0 照常掉血');
+  });
+
+  test('光环内：深度 ≥ 100 的机制不无效化（法棍 101 照常生效）', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    const u = place2(s, 'A', 'militia', 9, 8);
+    const foe = place2(s, 'B', 'militia', 10, 8);
+    addItem(s, foe, BAGUETTE);
+    const before = u.hp;
+    abilityApi.hurt(s, u, 25, { source: foe });
+    assert.equal(u.hp, before - 25, '法棍 101 ≥ 100 → 照常掉 25');
+  });
+
+  test('单兵现实稳定锚：携带者获得半径 1 的光环（近的挡、远的不管）', () => {
+    const s = flat();
+    const holder = place2(s, 'A', 'militia', 8, 8);
+    addItem(s, holder, PERSONAL_ANCHOR);
+    const near = place2(s, 'A', 'militia', 8, 9); // 距持有者 1
+    const far = place2(s, 'A', 'militia', 8, 11); // 距 3
+    const b1 = near.hp, b2 = far.hp;
+    abilityApi.hurt(s, near, 10, { sourceAbility: 'possession-mask-rot' });
+    abilityApi.hurt(s, far, 10, { sourceAbility: 'possession-mask-rot' });
+    assert.equal(near.hp, b1, '半径 1 内：深度 7 被无效化');
+    assert.equal(far.hp, b2 - 10, '半径外：照常掉 10');
+  });
+
+  test('被打死 → 废墟（中立 owner=null + hp=0 + 标记），不删除单位', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    /* 致命伤害：打掉它 */
+    abilityApi.hurt(s, a, 9999);
+    const still = s.units.find((u) => u.id === a.id);
+    assert.ok(still, '单位还在（没被删）');
+    assert.equal(isAnchorRuined(still), true, '变成废墟');
+    assert.equal(still.owner, '', '中立：owner = 空串（不是任何席位）');
+    assert.equal(still.hp, 0, '废墟 hp = 0');
+  });
+
+  test('废墟上走上去 → 重建：变回建筑、归重建者', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    abilityApi.hurt(s, a, 9999);
+    const mover = place2(s, 'A', 'militia', 7, 8);
+    const r = applyAction(s, { type: 'MOVE', unitId: mover.id, x: 8, y: 8 });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const back = r.state.units.find((u) => u.id === a.id);
+    assert.equal(isAnchorRuined(back), false, '不再是废墟');
+    assert.equal(back.owner, 'A', '归重建者 A');
+    assert.ok(back.hp > 0, '回满血');
+  });
+
+  test('装车：建筑变「可移动现实稳定锚」（移动 3、陆地、光环半径 1）', () => {
+    const s = flat();
+    const a = placeAnchor(s, 'A', 8, 8);
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: ANCHOR_ACT_PACK });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const cart = r.state.units.find((u) => u.id === a.id);
+    assert.equal(cart.type, REALITY_ANCHOR_CART, '变成可移动形态');
+    assert.equal(cart.x, 8, '原地（x 不变）');
+    assert.equal(cart.y, 8, '原地（y 不变）');
+    /* 光环半径变 1：距离 2 的不再在光环内 */
+    const far2 = place2(r.state, 'A', 'militia', 10, 8);
+    assert.equal(inRealityAnchorAura(r.state, far2), false, '可移动形态光环半径 1：距离 2 不在内');
+  });
+
+  test('可移动形态 → 变回建筑（原地）', () => {
+    const s = flat();
+    const a = placeAnchor(s, 'A', 8, 8);
+    let r = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: ANCHOR_ACT_PACK });
+    assert.ok(r.ok);
+    const cart = r.state.units.find((u) => u.id === a.id);
+    r = applyAction(r.state, { type: 'UNIT_ACTION', unitId: cart.id, actionId: ANCHOR_ACT_UNPACK });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const back = r.state.units.find((u) => u.id === a.id);
+    assert.equal(back.type, REALITY_ANCHOR, '变回建筑');
+  });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

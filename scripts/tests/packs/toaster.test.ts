@@ -1,0 +1,137 @@
+// @ts-nocheck
+/**
+ * 第 16 只收容物「烤面包机」（物品型，2026-12-23 第二批）的规则用例。
+ *
+ * 规则（作者 2026-12-23）：
+ *   · 物品（地上或背包里）带**半径 3 的光环**（能力 `toaster-aura`，信息深度 56）；
+ *   · 每个「单位的回合初」给光环内的单位贴 2 层负面状态「我是一个烤面包机」（层数 = 剩余回合数）；
+ *   · 层数 > 10 → 阵营转变：改属「烤面包机」阵营（`@toaster` 席位），单兵 AI 随机乱走、不攻击。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/packs/toaster.test.ts`
+ */
+import { test, assert, stats, fresh, place2 } from '../support.ts';
+import { abilityApi, refreshMemory, distBetweenUnits } from '../../../src/core/rules.ts';
+import { addItem } from '../../../src/core/items.ts';
+import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
+import { unitAiProfileOf } from '../../../src/core/unit-ai.ts';
+import { CONTAINMENT } from '../../../src/core/containment/index.ts';
+import {
+  TOASTER, TOASTER_AURA_ABILITY, TOASTER_AURA_DEPTH, TOASTER_AURA_RADIUS, TOASTER_STATUS,
+  TOASTER_SEAT_KEY, TOASTER_AI_PROFILE, TOASTER_TAKEN_KEY, toasterStacksOf, settleToasterOnTurnStart,
+  inToasterAura, isToasterFaction,
+} from '../../../src/core/containment/toaster/index.ts';
+
+function flat() {
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  s.drops = [];
+  s.current = 'A';
+  refreshMemory(s);
+  return s;
+}
+
+function nextTurn(s, player) {
+  s.current = player;
+  CONTAINMENT.hooks.onTurnStart({ state: s, player, api: abilityApi });
+}
+
+export function run() {
+  console.log('\n收容 · 烤面包机（物品型收容物）');
+
+  test('开包：物品/能力/状态/单兵 AI 都在，深度 56、半径 3', () => {
+    const s = flat();
+    assert.ok(s.itemTable[TOASTER], '本局物品表里有烤面包机');
+    assert.equal(TOASTER_AURA_DEPTH, 56, '光环信息深度 56');
+    assert.equal(TOASTER_AURA_RADIUS, 3, '光环半径 3');
+    const st = STATUS_REGISTRY[TOASTER_STATUS];
+    assert.ok(st, '状态「我是一个烤面包机」已注册');
+    assert.equal(st.polarity, 'debuff', '是负面状态');
+    assert.ok(unitAiProfileOf(TOASTER_AI_PROFILE), '单兵 AI profile 已注册');
+  });
+
+  test('光环：物品在地上时，半径 3 内的单位回合初被贴 2 层；半径外不贴', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const near = place2(s, 'A', 'militia', 8, 6); // 距离 2
+    const far = place2(s, 'A', 'militia', 11, 6); // 距离 5
+    assert.equal(inToasterAura(s, near), true, '距离 2 在光环内');
+    assert.equal(inToasterAura(s, far), false, '距离 5 在光环外');
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(near), 2, '光环内 +2 层');
+    assert.equal(toasterStacksOf(far), 0, '光环外不贴');
+  });
+
+  test('光环：物品被拿着时，跟着持有者走（持有者半径 3 内）', () => {
+    const s = flat();
+    const holder = place2(s, 'A', 'militia', 8, 8);
+    addItem(s, holder, TOASTER);
+    const near = place2(s, 'A', 'militia', 10, 8); // 距持有者 2
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(near), 2, '持有者光环内 +2 层');
+  });
+
+  test('状态随回合递减（层数 = 剩余回合数）', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const u = place2(s, 'A', 'militia', 6, 6);
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 2, '+2 层');
+    /* 真实回合流转里每个回合末会 tick 状态 -1；这里模拟一手 */
+    s.units[0].status[TOASTER_STATUS] = 1;
+    u.status[TOASTER_STATUS] = 1;
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 3, '1 层 + 2 = 3 层');
+  });
+
+  test('层数 > 10 → 阵营转变：改属烤面包机席位、挂随机乱走 AI、不再被贴', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const u = place2(s, 'A', 'militia', 6, 6);
+    /* 模拟已在光环内待了 5 个回合（层数 10），这一回合 +2 → 12 > 10 → 转变 */
+    u.status = { [TOASTER_STATUS]: 10 };
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 12, '10 + 2 = 12 > 10');
+    assert.equal(u.owner, TOASTER_SEAT_KEY, '改属「烤面包机」独立席位');
+    assert.ok(u.custom?.[TOASTER_TAKEN_KEY] !== undefined, '记了原主');
+    assert.equal(isToasterFaction(s, u), true, '已在烤面包机阵营');
+    assert.equal(u.custom?.unitAiProfile, TOASTER_AI_PROFILE, '挂上烤面包机单兵 AI');
+    assert.equal(u.custom?.unitAiAutonomy, 1, '单兵 AI 全权接管');
+    /* 下一回合不再贴（已是同阵营） */
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 12, '变阵营后不再被贴');
+  });
+
+  test('层数不够（没超过 10）不转变', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const u = place2(s, 'A', 'militia', 6, 6);
+    u.status = { [TOASTER_STATUS]: 4 };
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 6, '4 + 2 = 6');
+    assert.equal(u.owner, 'A', '还没到 10，不转变');
+  });
+
+  test('单兵 AI：只出 MOVE（随机乱走），从不出 ATTACK', () => {
+    const s = flat();
+    const u = place2(s, TOASTER_SEAT_KEY, 'militia', 6, 6);
+    u.status = { [TOASTER_STATUS]: 12 };
+    u.custom = { unitAiProfile: TOASTER_AI_PROFILE, unitAiAutonomy: 1 };
+    const pv = (s as any);
+    const r = unitAiProfileOf(TOASTER_AI_PROFILE).handler({
+      state: pv, unit: u, def: s.unitTypes.militia, api: abilityApi,
+      candidates: [], rejected: new Set(), foes: [], allies: [], visible: new Set(),
+    });
+    const acts = r?.claim?.actions ?? [];
+    assert.ok(acts.length > 0, '有动作');
+    assert.ok(acts.every((a) => a.type === 'MOVE'), '只移动、不攻击');
+  });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

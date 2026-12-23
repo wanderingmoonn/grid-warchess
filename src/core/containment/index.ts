@@ -53,6 +53,9 @@ import {
   maskAuraTargetsOf,
 } from './mask/index.ts';
 import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
+import { TOASTER_MODULE, settleToasterOnTurnStart, TOASTER_STATUS_DEF } from './toaster/index.ts';
+import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
+import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 
 export * from './constants.ts';
@@ -126,6 +129,12 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   CANDY_MODULE,
   /* 第 15 只「占据面具」：物品型——吸引光环、戴上面具（独立席位）、腐烂（深度 7） */
   MASK_MODULE,
+  /* 第 16 只「烤面包机」：物品型——半径 3 光环（深度 56）、贴「我是一个烤面包机」、层数 >10 变阵营 */
+  TOASTER_MODULE,
+  /* 第 17 只「绝对排斥动力装甲」：物品型——深度 5000 的统一闸门（拒收 <5000 的影响；内生损耗除外） */
+  POWER_ARMOR_MODULE,
+  /* 第 18 只「现实稳定锚」：建筑（废墟可重建）/ 可移动形态 / 单兵物品；光环深度 100 无效化 (0,100) 机制 */
+  REALITY_ANCHOR_MODULE,
 ];
 
 /**
@@ -162,7 +171,7 @@ export const CONTAINMENT: Expansion = {
     '收容物只能由关卡生成，不进选卡池。' +
     '它们各有自己的行为，玩家要收容、控制它们。',
   scale: 'large',
-  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, WAX_PETRIFY_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF],
+  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, WAX_PETRIFY_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF, TOASTER_STATUS_DEF],
   /*
    * 各收容物的钩子合在一起（都是纯函数/或钩子：modifyMove / modifyAttacks /
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
@@ -176,7 +185,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -184,6 +193,10 @@ export const CONTAINMENT: Expansion = {
      * 以后哪个钩子被多个收容物共用，也照这个方式串起来（别用 `...A.hooks, ...B.hooks`）。
      */
     onTurnStart: (c) => {
+      /* 烤面包机光环（物品，能力深度 56）：每个「单位的回合初」给光环内单位贴 2 层
+       * 「我是一个烤面包机」；层数 >10 → 阵营转变（变「烤面包机」阵营、随机乱走不攻击）。
+       * 放在最前：先算这回合的环境影响，被变了阵营的单位这一回合就按新阵营处理。 */
+      settleToasterOnTurnStart(c.state, c.player, c.api as never);
       /* 雕像「被凝视」（心智扭曲，深度 30）：与恐惧/勾魂/面具竞争同一拍——更深的扭曲会
        * 无效化它。放在最前（`mindPullAllowedFor` 会一次收齐所有来源，顺序不影响裁决）。 */
       settleStatueGazeOnTurnStart(c.state, c.player);
@@ -340,6 +353,16 @@ export const CONTAINMENT: Expansion = {
     '**腐烂**：戴面具的单位每回合开始时被「腐烂」侵蚀，损失等于最大生命 10% 的生命（无视护甲；这个状态不会自己衰减）。信息深度 7：比 7 更深的减伤（如生物力场 37）能把它挡住。',
     '**死亡**：戴面具者死亡时，面具掉回死者所在的格子，可以再把路过的人拉来戴上。 <!-- unlock: -->',
     '**心智扭曲**：同一单位在它自己的回合被多股心智扭曲（恐惧光环、勾魂、面具吸引）争抢时，只让**信息深度最大**的那一股生效——低深度的全部无效；深度相等的都照常（引擎自己决定）。被操纵移动过的单位，这回合不能再被指挥移动。 <!-- unlock: -->',
+    '## 烤面包机 <!-- unlock: -->',
+    '**烤面包机光环**：物品落在地上或被单位拿着时，带一个半径 3 格的光环（信息深度 56）。每个单位的回合开始时，光环内的单位被贴 2 层负面状态「我是一个烤面包机」（层数 = 剩余回合数）。',
+    '**变成烤面包机**：层数超过 10 时，这个单位改属「烤面包机」阵营——只会随机乱走，不攻击。',
+    '## 绝对排斥动力装甲 <!-- unlock: -->',
+    '**异常排斥**：装备后不加任何属性；凡是作用到穿戴者身上的影响（普通攻击、法术、状态、位移、心智、即死……）都先做信息深度裁决，比它浅的（信息深度 < 5000，含没有来源的普通影响）全部无效化。中毒、腐烂这类内生损耗不受影响。 <!-- unlock: -->',
+    '## 现实稳定锚 <!-- unlock: -->',
+    '**现实稳定光环**（信息深度 100、半径 2）：光环内所有信息深度大于 0 且小于 100 的机制被无效化——深度 0 的普通攻击/普通状态照常，深度 ≥ 100 的（如法棍 101）不受影响。',
+    '**可移动现实稳定锚**：原地使用「装车」把现实稳定锚变成可移动形态（移动力 3、陆地单位、光环半径 1）；可移动形态也能原地变回建筑。',
+    '**单兵现实稳定锚**：物品，单位携带后获得一个半径 1 的同款光环。',
+    '**废墟与重建**：现实稳定锚被打死后变成中立废墟（不删除）；陆军走上去即可重建，变回建筑并归重建者。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。

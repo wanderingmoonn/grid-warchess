@@ -19,6 +19,8 @@ export interface ForcedWalkDeps {
   canStand: (s: GameState, u: Unit, x: number, y: number) => boolean;
   /** 走完一格之后重算动态层（海鳗两栖换层） */
   refrLayer: (s: GameState) => void;
+  /** 换兵种（`transformUnitType`）：现实稳定锚「装车 / 变回建筑」用（原地、按血量比例换算） */
+  transform: (s: GameState, u: Unit, toType: string) => boolean;
   /** `onUnitStep` 钩子用的 api */
   api: AbilityApi;
 }

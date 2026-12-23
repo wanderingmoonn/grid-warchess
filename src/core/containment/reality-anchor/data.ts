@@ -1,0 +1,117 @@
+/**
+ * 第 18 只收容物「现实稳定锚」的常量与数据。
+ *
+ * 三种形态（同一只收容物，`traits['containment:anomaly']` 归并键相同 `'reality-anchor'`）：
+ *   · **建筑 `reality-anchor`**「现实稳定锚」：可建造的建筑；被打死后进入**废墟**（中立：`owner=null`，
+ *     走上去可重建）；带「现实稳定光环」深度 100、半径 2；
+ *   · **可移动形态 `reality-anchor-cart`**「可移动现实稳定锚」：建筑用技能「装车」变过来
+ *     （移动力 3、陆地单位、光环半径 1），也有技能变回建筑；
+ *   · **物品 `personal-reality-anchor`**「单兵现实稳定锚」：单位携带后获得半径 1 的同款光环。
+ *
+ * 光环：信息深度 100；**光环内所有信息深度 >0 且 <100 的机制被无效化**；
+ * 深度 0（普通攻击/普通状态……）照常生效。
+ */
+import type { ItemDef, UnitTypeDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
+import { CONTAINMENT_ID } from '../constants.ts';
+
+/** 归并键（三种形态共用） */
+export const REALITY_ANCHOR_ANOMALY_ID = 'reality-anchor';
+
+/** 建筑兵种 id */
+export const REALITY_ANCHOR = 'reality-anchor';
+/** 可移动形态兵种 id */
+export const REALITY_ANCHOR_CART = 'reality-anchor-cart';
+/** 物品 id */
+export const PERSONAL_ANCHOR = 'personal-reality-anchor';
+
+export const REALITY_ANCHOR_NAME = '现实稳定锚';
+export const REALITY_ANCHOR_CART_NAME = '可移动现实稳定锚';
+export const PERSONAL_ANCHOR_NAME = '单兵现实稳定锚';
+
+/** 光环能力 id（三条各管一种半径，信息深度都是 100） */
+export const ANCHOR_AURA_ABILITY = 'reality-anchor-aura';
+export const ANCHOR_CART_AURA_ABILITY = 'reality-anchor-cart-aura';
+export const PERSONAL_ANCHOR_AURA_ABILITY = 'personal-reality-anchor-aura';
+
+/** 光环信息深度（100） */
+export const ANCHOR_AURA_DEPTH = 100;
+/** 光环半径：建筑 2 / 可移动 1 / 单兵物品 1 */
+export const ANCHOR_AURA_RADIUS = 2;
+export const ANCHOR_CART_AURA_RADIUS = 1;
+export const PERSONAL_ANCHOR_AURA_RADIUS = 1;
+
+/** 独立席位（建筑与可移动形态同一个收容物阵营） */
+export const ANCHOR_SEAT_KEY = '@reality-anchor';
+export const ANCHOR_SEAT_NAME = '现实稳定锚';
+
+/** custom 键：废墟状态（`true` = 已成废墟） */
+export const ANCHOR_RUINED_KEY = 'reality-anchor:ruined';
+
+/** 建筑 / 可移动形态的单兵 AI profile（不主动攻击：建筑原地守着、车不动） */
+export const ANCHOR_AI_PROFILE = 'reality-anchor-hold';
+
+/** 单位动作 id：「装车」与「变成建筑」 */
+export const ANCHOR_ACT_PACK = 'anchor:pack';
+export const ANCHOR_ACT_UNPACK = 'anchor:unpack';
+
+/** 建筑兵种定义：可建造（`builds` 里由工程队学会它）；不会动；光环半径 2 */
+export const REALITY_ANCHOR_DEF: UnitTypeDef = {
+  id: REALITY_ANCHOR,
+  name: REALITY_ANCHOR_NAME,
+  short: '锚',
+  era: 1,
+  category: 'building',
+  cost: 150,
+  move: 0,
+  atk: 0,
+  armor: 6,
+  maxHp: 120,
+  range: 0,
+  burst: 1,
+  vision: 6,
+  /* 可建造：只要造它的工程队学会了它（`builds` 里出现 id）；收容包不负责「谁学」这个细节，
+   * 先用 `summonedOnly: false` + `cost`。具体能不能在常规对局里造由作者的关卡/规则定。 */
+  summonedOnly: false,
+  aiAutonomy: 1,
+  aiProfile: ANCHOR_AI_PROFILE,
+  seat: {},
+  abilities: [ANCHOR_AURA_ABILITY],
+  traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
+};
+
+/** 可移动形态：移动力 3、陆地单位、光环半径 1（「装车」变来、可「变回建筑」） */
+export const REALITY_ANCHOR_CART_DEF: UnitTypeDef = {
+  id: REALITY_ANCHOR_CART,
+  name: REALITY_ANCHOR_CART_NAME,
+  short: '车',
+  era: 1,
+  category: 'combat',
+  cost: 0,
+  move: 3,
+  atk: 0,
+  armor: 4,
+  maxHp: 60,
+  range: 0,
+  burst: 1,
+  vision: 6,
+  summonedOnly: true,
+  aiAutonomy: 1,
+  aiProfile: ANCHOR_AI_PROFILE,
+  seat: {},
+  abilities: [ANCHOR_CART_AURA_ABILITY],
+  traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
+};
+
+/** 单兵现实稳定锚：不占槽、被动；携带者获得半径 1 的同款光环 */
+export const PERSONAL_ANCHOR_ITEM: ItemDef = {
+  id: PERSONAL_ANCHOR,
+  name: PERSONAL_ANCHOR_NAME,
+  summary: '携带后获得一个半径 1 格的光环：光环内所有信息深度大于 0 且小于 100 的机制被无效化。',
+  owner: CONTAINMENT_ID,
+  slot: SLOT_ANOMALY,
+  activate: 'passive',
+  visible: 'always',
+  ability: PERSONAL_ANCHOR_AURA_ABILITY,
+  traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
+};

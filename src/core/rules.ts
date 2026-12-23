@@ -1080,6 +1080,13 @@ function hurtUnit(
   const dmg = Math.max(0, Math.round(amount));
   if (dmg <= 0) return { victim: target, amount: 0, redirected: false };
 
+  /* 统一闸门：这一下伤害作用到 `target` 身上时，有没有谁把它**无效化**（信息深度裁决）。
+   * 例：「绝对排斥动力装甲」深度 5000 → 深度 < 5000 的伤害（含普通攻击 0）直接无效化（掉 0 血）；
+   * 内生损耗（`attrition`：中毒/腐烂/维护费）不走这一闸。 */
+  if (rejectEffectGate(s, target, 'damage', opts.sourceAbility, opts.source, opts.attrition === true)) {
+    return { victim: target, amount: 0, redirected: false };
+  }
+
   const taker = opts.attrition ? null : redirectOf(s, target, dmg, opts.source);
   const victim = taker ?? target;
   const redirected = victim.id !== target.id;
@@ -2671,6 +2678,7 @@ function statusApplyGate(
   source?: Unit,
   sourceAbility?: string,
 ): boolean | undefined {
+  if (rejectEffectGate(s, target, 'status', sourceAbility, source)) return true;
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
   const all = [...(def.abilities ?? []), ...(ids ?? [])];
@@ -2700,6 +2708,7 @@ function displaceGateInner(
   sourceAbility?: string,
   to?: { board?: BoardId; x?: number; y?: number },
 ): boolean | undefined {
+  if (rejectEffectGate(s, target, 'displace', sourceAbility, source)) return true;
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
   const all = [...(def.abilities ?? []), ...(ids ?? [])];
@@ -2711,6 +2720,33 @@ function displaceGateInner(
     if (verdict === false) return false;
   }
   return undefined;
+}
+
+/**
+ * **「这一下影响到这名单位」的统一闸门**（信息深度裁决）。
+ *
+ * 引擎在「对某单位产生影响」的地方（伤害 / 状态 / 位移 / 心智 / 死亡）问一遍扩展：
+ * 有没有谁不允许这个影响落在 `target` 身上。返回 `true` = **无效化**（不产生任何后果）。
+ *
+ * 判深度归扩展（`rejectEffect` 钩子）自己算——例：「绝对排斥动力装甲」深度 5000，
+ * 凡是深度 < 5000 的影响（含普通攻击 0）全部拒收；内生损耗（`attrition`）不拒。
+ * 不挂这个钩子 = 没有闸门（行为与以前完全一样）。
+ */
+function rejectEffectGate(
+  s: GameState,
+  target: Unit,
+  kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill',
+  sourceAbility?: string,
+  source?: Unit,
+  attrition?: boolean,
+): boolean {
+  for (const e of activeExpansions(s)) {
+    const hook = e.hooks.rejectEffect;
+    if (!hook) continue;
+    const sourceDepth = sourceAbility !== undefined ? abilityInfoDepthOf(sourceAbility) : 0;
+    if (hook({ state: s, target, kind, sourceAbility, sourceDepth, source, attrition: attrition === true })) return true;
+  }
+  return false;
 }
 
 /* 收容包（恐怖老人等）不能 import rules.ts → 通过零依赖注入口子把它转出去 */
@@ -2750,6 +2786,7 @@ function mindGateInner(
   source?: Unit,
   sourceAbility?: string,
 ): boolean | undefined {
+  if (rejectEffectGate(s, target, 'mind', sourceAbility, source)) return true;
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
   const all = [...(def.abilities ?? []), ...(ids ?? [])];
@@ -2804,7 +2841,12 @@ function statusRemoveGateInner(
 function abilityInfoDepthOf(id: string | undefined): number {
   if (!id) return 0;
   const d = abilityById(id)?.infoDepth;
-  return typeof d === 'number' && Number.isFinite(d) ? d : 0;
+  if (typeof d === 'number' && Number.isFinite(d)) return d;
+  /* 查不到能力时再看它是不是一条**状态**的 id：有些「来源」传的是状态 id（如腐烂
+   * `possession-mask-rot` 的 sourceAbility = 状态 id，深度写在状态自己的
+   * `traits['containment:infoDepth']` 上 = 7）。 */
+  const st = STATUS_REGISTRY[id]?.traits?.['containment:infoDepth'];
+  return typeof st === 'number' && Number.isFinite(st) ? st : 0;
 }
 /* 收容包（药瓶等）要通过 `purgeDebuffsWith` 调这条裁决 → 注入给 `statuses.ts` */
 registerStatusRemoveGateImpl((c) => statusRemoveGateInner(c.state, c.target, c.status, c.removerAbility, c.removerDepth, c.stateDepth));
@@ -2884,6 +2926,7 @@ export function isMindTwisted(s: GameState, unit: Unit): boolean {
 // 逐格走（恐惧光环 / 勾魂使）：拿引擎的寻路、站位判定、动态层刷新
 injectItemAbilityApi(abilityApi);
 injectForcedWalkDeps({
+  transform: transformUnitType,
   movePath: (s, u, x, y) => movePathOf(s, u, x, y),
   canStand: (s, u, x, y) => canStandAt(s, x, y, u.type, { moving: u }),
   refrLayer: (s) => refreshDynamicLayersAfterMove(s),
@@ -2920,6 +2963,7 @@ function killGateInner(
   killer?: Unit,
   killerAbility?: string,
 ): boolean | undefined {
+  if (rejectEffectGate(s, victim, 'kill', killerAbility, killer)) return true;
   const ids = abilitiesOf(s, victim);
   const def = utype(s, victim.type);
   const all = [...(def.abilities ?? []), ...(ids ?? [])];
@@ -4550,6 +4594,8 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
     for (const c of cellsAt(ax, ay)) {
       const hit = s.units.some((u) => {
         if (boardIdOf(u) !== board || !coversTile(s, u, c.x, c.y)) return false;
+        /* 废墟（现实稳定锚的废墟，`custom['containment:ruined']`）：不挡路 —— 走上去就是重建 */
+        if (u.custom?.['containment:ruined'] === true) return false;
         // 同队不挡路：能穿过去，但停不下来（见 blockedAnchor）
         if (sameTeam(s, u.owner, unit.owner)) return false;
         if (unitLayer(s, u) !== layer) return false;
@@ -4645,6 +4691,8 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
     cellsAt(x, y).some(({ x: cx, y: cy }) => {
       const here = s.units.filter((u) => boardIdOf(u) === board && u.id !== unit.id && coversTile(s, u, cx, cy));
       const blockers = here.filter((u) => {
+        /* 废墟（现实稳定锚的废墟）可以站上去：走进去就是重建（仿城市废墟「进出废墟照常走子」） */
+        if (u.custom?.['containment:ruined'] === true) return false;
         // 不同层不占位：脚底下站着敌人，头上那格照样能停
         if (unitLayer(s, u) !== layer) return false;
         const d = utype(s, u.type);

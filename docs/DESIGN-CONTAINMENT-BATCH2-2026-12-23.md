@@ -1,7 +1,7 @@
 # 收容物 · 第二批（2 物品 + 1 建筑）设计讨论（2026-12-23）
 
-> **状态：只讨论，没写代码。** 先谈清楚再做；谈定后本文件改成「方案 + 进度表」，按
-> `src/core/containment/README.md` 第 0~8 步的固定流程落地。
+> **状态：已实现第一版（2026-12-23 下午，用户拍板后直接做）。**
+> 实现细节见文末 §六；数值全是第一版草稿，等作者实机改。
 > 相关口径：信息深度 → `src/core/containment/common/info-depth.ts`；冲突清点 →
 > `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`（A/B/C/D 已清完）。
 
@@ -270,3 +270,57 @@ unitDisplayName(s, u)   // rules.ts 或 query.ts，唯一出处
 3. 再做**现实稳定锚**（光环 = 给范围内单位挂同款 resist-100；建筑废墟态；装车 ⇄ 可移动锚 两个兵种
    变换）→ 验证「光环 × 裁决」；
 4. 最后做**烤面包机**（核心加 `unitDisplayName` 并替换读取点，工作量大但零规则风险）。
+
+
+---
+
+## 六、第一版实现记录（2026-12-23）
+
+用户拍板后的口径 + 落地位置：
+
+### 烤面包机（`src/core/containment/toaster/`）
+- 物品 `toaster`（不占槽、被动，物品能力化）；能力 `toaster-aura`（信息深度 56）；
+  状态 `toaster-im-a-toaster`「我是一个烤面包机」（debuff、层数=剩余回合数、状态深度 56）；
+  单兵 AI `toaster-wander`（随机乱走、不攻击，hashPick 确定性）；
+  阵营 `@toaster` 独立席位（`custom['toaster:taken']` 记原主）。
+- `settleToasterOnTurnStart` 挂进 `CONTAINMENT.hooks.onTurnStart`（最前）：该阵营的每个单位回合初，
+  光环内（地上 drop 或持有者身上，半径 3）的单位 +2 层；层数 > 10 → `becomeToaster`
+  （`convertUnit` 换阵营，走心智裁决）→ 换席位 + 挂 AI。
+- 实现注记：状态层数「+2」需要自己把当前层数 +2 再 `putStatusFromExtension`（引擎 `putStatusNoState`
+  是取较大值、不累加）。光环来源：`state.drops` 里 `item:toaster` + 背包里有 `toaster` 的单位。
+
+### 绝对排斥动力装甲（`src/core/containment/power-armor/`）
+- 物品 `absolute-repulse-power-armor`（不占槽、被动、**无 mods**）；能力 `power-armor-repulse`
+  「异常排斥」（信息深度 5000）。
+- **核心新口径**：`ExpansionHooks.rejectEffect` —— 引擎在 伤害 / 状态 / 位移 / 心智 / 死亡 五类
+  入口调 `rejectEffectGate` 问一遍「谁不允许这个影响落到目标身上」（返回 true = 无效化）。
+  装甲的钩子：穿着装甲（背包里有该物品）+ 非内生损耗（`attrition`）+ 施压方深度 < 5000 → 拒收。
+- 伤害：`hurtUnit` 开头（`redirectOf` 之前）；状态：`statusApplyGate`；位移：`displaceGateInner`；
+  心智：`mindGateInner`；死亡：`killGateInner`。核心口径：能力/状态 id 查深度（`abilityInfoDepthOf`
+  先查能力、再查状态自身 `traits['containment:infoDepth']`）。
+- `mergeHooks`：`rejectEffect` 走「任一返回 true 即 true」的合并（`ANY_TRUE_HOOKS`）。
+
+### 现实稳定锚（`src/core/containment/reality-anchor/`）
+- 兵种 `reality-anchor`（建筑，`category:'building'`，move 0，HP 120 / 甲 6，光环半径 2）、
+  `reality-anchor-cart`（可移动形态：move 3、陆地、光环半径 1）；物品 `personal-reality-anchor`
+  （光环半径 1）；能力三条 `reality-anchor-aura` / `reality-anchor-cart-aura` /
+  `personal-reality-anchor-aura`（信息深度都是 100）。
+- **光环**：`realityAnchorReject` 挂进核心统一闸门 `rejectEffect`：目标在任一稳定锚光环内 +
+  来源深度落在 (0,100) → 无效化；深度 0 放过（普通攻击/状态照常），深度 ≥ 100 放过（法棍 101）。
+  （`abilityDepth` 查不到能力时按状态自身深度查——腐烂 `possession-mask-rot` 的 sourceAbility
+  传的是状态 id。）
+- **废墟**：`absorbDamage` 拦截——致命伤害时吞掉并 `turnIntoRuin`：不删除单位、`hp=0`、
+  `owner=''`（中立：`Unit.owner` 类型不能是 null，放宽会给全仓 1000+ 处制造编译错）、
+  `custom['containment:ruined']=true`。寻路里 `enemyBlocks` / `blockedAnchor` **对废墟放行**
+  （可走上去）；`onUnitStep` 里 `tryRebuildAnchorAt`：陆军走上去 → 变回建筑、归重建者、回血。
+- **装车 / 变回**：`unitActions` 给按钮（`anchor:pack` / `anchor:unpack`），`onUnitAction` 处理
+  → `transformUnitType`（通过 `forcedWalkDeps().transform` 注入）。
+- 单兵 AI `reality-anchor-hold`：原地不动。
+- 建筑**可建造**：`summonedOnly:false` + `cost:150`（能否被工程队造看 `builds` 表——收容包没往
+  `config.ts` 的 `builds` 里加它，实机想造要先补）。
+
+### 测试与闸门
+- 新测试：`scripts/tests/packs/toaster.test.ts`（7）、`power-armor.test.ts`（6）、
+  `reality-anchor.test.ts`（10），已接进 `scripts/test-rules.ts`。
+- `npx tsc --noEmit` 绿；`npm run test:rules` 1819 项全过（1796 + 23 新增）；`npm run test:ui` 506 项全过；
+  `npm run manual` 已重生成（收容册多了三只的说明 + 物品表）。

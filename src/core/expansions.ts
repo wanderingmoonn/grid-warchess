@@ -739,6 +739,31 @@ export interface ExpansionHooks {
   onBeforeLoseHpDepth?: (c: { state: GameState; victim: Unit }) => number;
 
   /**
+   * **「这一下影响到这名单位」的最终裁决**（信息深度裁决）。
+   *
+   * 和上面那些「某一类效果专用」的钩子不同：这是**统一的一道闸门**——引擎在
+   * 「对某个单位产生影响」的地方（伤害、状态、位移、心智、死亡…）问一遍：谁不允许
+   * 这个影响落在 `target` 身上（返回 `true` = **无效化**这次影响，不产生任何后果）。
+   *
+   * 判深度由扩展自己算（如「绝对排斥动力装甲」：深度 < 5000 且不是内生损耗 → 拒收）。
+   * 引擎只给时机。不写 = 没有这道闸门（行为不变）。
+   */
+  rejectEffect?: (c: {
+    state: GameState;
+    /** 要被影响的那个单位 */
+    target: Unit;
+    /** 哪一类影响：伤害 / 状态 / 位移 / 心智 / 死亡 */
+    kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill';
+    /** 施压方的那条能力（深度比较用；没有 = 深度 0） */
+    sourceAbility?: string;
+    /** 施压方那条能力的信息深度（没有 = 0）——已经替扩展查好，免得每个扩展自己查 */
+    sourceDepth: number;
+    source?: Unit;
+    /** 是不是内源损耗（中毒/腐烂这类：默认不拒收） */
+    attrition?: boolean;
+  }) => boolean;
+
+  /**
    * `modifyDamage` 那条减伤（孽蜥「xx单位抗性」）的**信息深度**（抗性变成一条能力，
    * 每次在信息深度裁决中被无效化 → 无限适应把这个能力的信息深度翻倍）。
    *

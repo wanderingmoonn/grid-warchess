@@ -47,6 +47,9 @@ const VOID_HOOKS = new Set<string>([
 /** 返回布尔（AND）的钩子名 */
 const BOOL_HOOKS = new Set<string>(['canEnterTile', 'hideUnit']);
 
+/** 「任一说否决就算否决」的钩子（OR）：`rejectEffect` —— 多个模块任一返回 true → 无效化 */
+const ANY_TRUE_HOOKS = new Set<string>(['rejectEffect']);
+
 
 /**
  * 「返回什么就用什么、谁先说了算」的钩子。
@@ -88,7 +91,7 @@ const VALUE_FIELD: Record<string, string> = {
 };
 
 /** 返回数组（合并）的钩子名 */
-const ARRAY_HOOKS = new Set<string>(['extraVision', 'extraVisionBoard', 'getTilePanelLines', 'marks', 'redactUnit']);
+const ARRAY_HOOKS = new Set<string>(['extraVision', 'extraVisionBoard', 'getTilePanelLines', 'marks', 'redactUnit', 'unitActions']);
 
 type AnyHook = (c: any) => any;
 
@@ -129,6 +132,14 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
           if (r === false) ok = false;
         }
         return ok;
+      };
+    } else if (ANY_TRUE_HOOKS.has(name)) {
+      out[name] = (c: unknown) => {
+        // 任一返回 true → true（rejectEffect：有谁说要无效化就算无效化）
+        for (const f of fns) {
+          if (f(c) === true) return true;
+        }
+        return false;
       };
     } else if (ARRAY_HOOKS.has(name)) {
       out[name] = (c: unknown) => fns.flatMap((f) => (Array.isArray(f(c)) ? f(c) : []));

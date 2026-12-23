@@ -1,0 +1,104 @@
+/**
+ * 现实稳定锚 · 「现实稳定光环」的规则实现。
+ *
+ * 用户口径：
+ *   · 光环：信息深度 **100**；**光环内所有信息深度 >0 且 <100 的机制被无效化**；
+ *   · 半径：建筑 2 / 可移动形态 1 / 单兵物品 1；
+ *   · 深度 0 的普通影响（普通攻击、普通状态……）照常；深度 ≥ 100 的（法棍 101、蜡像 200、
+ *     瘦长 1000、药瓶 10000、另一位稳定锚 100）**不无效化**。
+ *
+ * 实现：这是「统计光环内所有信息深度裁决」——凡是走引擎裁决入口的机制（状态施加 / 位移 /
+ * 心智 / 死亡 / 伤害 / 即将掉血前…），在裁决时若**目标在某个稳定锚的光环内**，且这次机制
+ * 的来源能力深度落在 (0,100) 区间 → 否决（无效化）。
+ *
+ * 引擎侧给了个统一闸门 `rejectEffect`（信息深度裁决在入口处问一遍）；但稳定锚与装甲不同：
+ * 它只挡 (0,100) 的**有深度**机制（深度 0 的普通攻击要放行）。所以：
+ *   · 用 `rejectEffectDepth`（本次影响来源能力的深度）判：> 0 且 < 100 才拒；
+ *   · 归谁拒：这一下有谁在 `rejectEffect` 里说「我在场、这是我的光环范围」。为让稳定锚能
+ *     拿到「来源能力深度」，核心把 `sourceDepth` 也塞进 `rejectEffect` 的上下文。
+ */
+import type { GameState, PlayerId, Unit } from '../../types.ts';
+import { boardIdOf } from '../../board.ts';
+import { distBetweenUnits } from '../../query.ts';
+import { lookupAbility } from '../common/ability-lookup-hook.ts';
+import { STATUS_REGISTRY } from '../../statuses.ts';
+import {
+  ANCHOR_AURA_ABILITY,
+  ANCHOR_AURA_DEPTH,
+  ANCHOR_AURA_RADIUS,
+  ANCHOR_CART_AURA_ABILITY,
+  ANCHOR_CART_AURA_RADIUS,
+  PERSONAL_ANCHOR_AURA_ABILITY,
+  PERSONAL_ANCHOR,
+  PERSONAL_ANCHOR_AURA_RADIUS,
+  REALITY_ANCHOR,
+  REALITY_ANCHOR_CART,
+} from './data.ts';
+
+/** 某条能力的信息深度（查不到 = 0）。查不到时再看它是不是一条「状态」的 id
+ *  （如腐烂 `possession-mask-rot` 的 sourceAbility 传的是状态 id：深度写在状态自己的
+ *  `traits['containment:infoDepth']` 上 = 7）。 */
+function abilityDepth(id: string | undefined): number {
+  if (id === undefined) return 0;
+  const d = lookupAbility(id)?.infoDepth;
+  if (typeof d === 'number' && Number.isFinite(d)) return d;
+  const st = STATUS_REGISTRY[id]?.traits?.['containment:infoDepth'];
+  return typeof st === 'number' && Number.isFinite(st) ? st : 0;
+}
+
+/** 一个「稳定锚光环源」的半径（建筑 2 / 可移动 1 / 单兵物品 1） */
+function anchorRadiusOf(u: Unit): number {
+  if (u.type === REALITY_ANCHOR) return ANCHOR_AURA_RADIUS;
+  if (u.type === REALITY_ANCHOR_CART) return ANCHOR_CART_AURA_RADIUS;
+  /* 背包里带着「单兵现实稳定锚」（被动物品：进背包即生效） */
+  if ((u.items ?? []).some((it) => it.id === PERSONAL_ANCHOR)) return PERSONAL_ANCHOR_AURA_RADIUS;
+  return 0;
+}
+
+/** 场上所有「带稳定锚光环」的单位（建筑 / 可移动形态 / 带单兵锚物品的单位） */
+function anchorSources(s: GameState): Array<{ u: Unit; radius: number }> {
+  const out: Array<{ u: Unit; radius: number }> = [];
+  for (const u of s.units) {
+    if (u.hp <= 0) continue;
+    const r = anchorRadiusOf(u);
+    if (r > 0) out.push({ u, radius: r });
+  }
+  return out;
+}
+
+/** 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径） */
+export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
+  if (u.hp <= 0) return false;
+  for (const { u: src, radius } of anchorSources(s)) {
+    if (src.id === u.id) continue;
+    if (boardIdOf(src) !== boardIdOf(u)) continue;
+    if (distBetweenUnits(s, u, src) <= radius) return true;
+  }
+  return false;
+}
+
+/**
+ * 统一闸门（`rejectEffect`）里稳定锚的判定：
+ * 目标在光环内 + 这一下的来源能力深度落在 (0,100) → 无效化（返回 `true`）。
+ * 深度 0（普通攻击/普通状态）放过；深度 ≥ 100（法棍 101 等）放过。
+ */
+export function realityAnchorReject(c: {
+  state: GameState;
+  target: Unit;
+  sourceAbility?: string;
+  sourceDepth?: number;
+}): boolean {
+  const d = typeof c.sourceDepth === 'number' ? c.sourceDepth : abilityDepth(c.sourceAbility);
+  if (!(d > 0 && d < ANCHOR_AURA_DEPTH)) return false;
+  return inRealityAnchorAura(c.state, c.target);
+}
+
+/** 测试/调试：这条能力是不是稳定锚的光环能力 */
+export const ANCHOR_AURA_ABILITY_IDS: readonly string[] = [
+  ANCHOR_AURA_ABILITY,
+  ANCHOR_CART_AURA_ABILITY,
+  PERSONAL_ANCHOR_AURA_ABILITY,
+];
+
+export { ANCHOR_AURA_DEPTH };
+export type { PlayerId };
