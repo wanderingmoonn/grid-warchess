@@ -42,6 +42,9 @@ const VOID_HOOKS = new Set<string>([
   'onRuleEnteredFromOutside',
   'onUnitAction',
   'damageReduceDenied',
+  /* 单位走完一步后改 moved（神速）——返回 boolean（false = 改回 false），
+   * 多个模块都挂时要逐个调、任一 false 即 false，不能只留第一个。 */
+  'afterMove',
 ]);
 
 /** 返回布尔（AND）的钩子名 */

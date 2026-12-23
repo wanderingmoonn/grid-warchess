@@ -4,7 +4,7 @@
  *   · 坚不可摧（`bouncy-ball-indestructible`，深度 102）：
  *       完全不掉血 —— 任何伤害对球无效（`absorbDamage` 全吞）；
  *   · 神速（`bouncy-ball-swift`，深度 99）：
- *       移动力 10 格、全地形基础消耗 1（`moveCost` 恒 1）；移动力没消耗完 `moved` 不会变成 true
+ *       移动力 2 格、全地形基础消耗 1（`moveCost` 恒 1）；移动力没消耗完 `moved` 不会变成 true
  *       （靠 `moveCost` + 移动力本身；`moved` 的放行要核心/弹力球自己的运动结算做到，见 `motion.ts`）；
  *   · 异常弹性（`bouncy-ball-elastic`，深度 99）：
  *       每撞一次速度翻倍（每回合最多 3 次）、撞单位/城市造成速度²的物理伤害、镜面反射 + 随机扰动；
@@ -42,11 +42,11 @@ export const BOUNCY_INDESTRUCTIBLE_ABILITY_DEF: AbilityDef = {
   infoDepth: BOUNCY_INDESTRUCTIBLE_DEPTH,
 };
 
-/** 「神速」：移动力 10 格、全地形消耗 1（`moveCost` 恒返回 1 —— 除高山/台地/单位/城市会撞）。 */
+/** 「神速」：移动力 2 格、全地形消耗 1（`moveCost` 恒返回 1 —— 除高山/台地/单位/城市会撞）。 */
 export const BOUNCY_SWIFT_ABILITY_DEF: AbilityDef = {
   id: BOUNCY_SWIFT_ABILITY,
   name: '神速',
-  summary: '弹力球的移动力 10 格；除高山/台地/单位/城市外，所有地形基础消耗 1 点。信息深度 99。',
+  summary: '弹力球的移动力 2 格；除高山/台地/单位/城市外，所有地形基础消耗 1 点。信息深度 99。',
   group: 'support',
   infoDepth: BOUNCY_SWIFT_DEPTH,
   hooks: {
@@ -55,7 +55,10 @@ export const BOUNCY_SWIFT_ABILITY_DEF: AbilityDef = {
     /* 「除高山/台地/单位/城市外，所有地形都能走」——水/深水/沼泽等不可通行地形
      * 也照走（不拦、不撞）：`leapTerrain` 让 blockedFor 放行这些地形（且步耗由上面的
      * moveCost 压到 1）；球能开到这些格上（拦截判定在 motion.ts 的 blockerAt，只认
-     * 高山/台地/单位/城市）。 */
+     * 高山/台地/单位/城市）。
+     * 注意：不再用「掠过不能停」的特殊豁免——`canStandAt` 对 leapTerrain 会判
+     * "原本不可通行的地形不能停"；球的直线运动不走 `applyAction(MOVE)`，直接改坐标，
+     * 不经过那条判据。 */
     leapTerrain: true,
   },
 };

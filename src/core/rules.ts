@@ -684,6 +684,7 @@ export const abilityApi: AbilityApi = {
   },
   hurtPhysical: (s, target, amount, opts) => hurtPhysical(s, target, amount, opts),
   convert: (s, unit, owner, logText, mind) => convertUnit(s, unit, owner, logText, mind),
+  occupiedByOther: (s, u, x, y) => occupiedByOther(s, u, x, y),
   maxHpOf: (s, u) => maxHpOf(s, u),
   computeDamage: (s, attacker, defender, isCounter) => computeDamage(s, attacker, defender, isCounter),
   effectiveStats: (s, u) => effectiveStats(s, u),
@@ -1250,12 +1251,12 @@ export function hurtPhysical(
   s: GameState,
   target: Unit,
   amount: number,
-  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean } = {},
+  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean } = {},
 ): number {
   const raw = Math.max(0, Math.round(amount));
   if (raw <= 0) return 0;
   const armor = ownArmorOf(s, target);
-  const effective = opts.pierce ? Math.floor(armor / 2) : armor;
+  const effective = opts.ignoreArmor ? 0 : opts.pierce ? Math.floor(armor / 2) : armor;
   const dealt = Math.max(0, raw - effective);
   if (dealt <= 0) {
     /*
@@ -3351,6 +3352,7 @@ function terrainBlockedForStand(def: UnitTypeDef, tile: Tile): boolean {
   if (crossesWater(def) && (terrain === 'water' || terrain === 'deep')) return false;
   return true;
 }
+
 
 /** 陆军走桥面，水军按河床和吃水通行。 */
 export function terrainWalkableOn(def: UnitTypeDef, tile: Tile, footprint: number = def.footprint ?? 1): boolean {
@@ -8111,6 +8113,25 @@ function markApi(s: GameState): MarkApi {
   };
 }
 
+/**
+ * 这一格对 `u` 来说是不是被别的单位占着（同图、同层、活着、覆盖这一格）。
+ * `obstacleOnly` 为 true 时只认障碍类（墙/围栏）——那种格子谁都上不去。
+ *
+ * 弹力球撞向单位时要能走进这种格子（`doMove` 里 `searchMovement` 会把它过滤掉），
+ * 核心只提供判据，不认弹力球本身；收容包在 `doMove` 之外用同一条判据挑撞谁。
+ */
+function occupiedByOther(s: GameState, u: Unit, x: number, y: number, obstacleOnly = false): boolean {
+  return s.units.some(
+    (o) =>
+      o.id !== u.id &&
+      o.hp > 0 &&
+      boardIdOf(o) === boardIdOf(u) &&
+      coversTile(s, o, x, y) &&
+      (obstacleOnly || unitLayer(s, o) === unitLayer(s, u)) &&
+      (utype(s, o.type).obstacle === true || !obstacleOnly),
+  );
+}
+
 function doMove(s: GameState, unitId: string, x: number, y: number): ActionResult {
   const unit = unitById(s, unitId);
   if (!unit) return { ok: false, reason: '单位不存在' };
@@ -8129,16 +8150,36 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   if (!inBoundsOn(s, boardIdOf(unit), x, y)) return { ok: false, reason: '目标越界' };
 
   const previous = new Map<number, number>();
+  let movePathOverride: Array<{ x: number; y: number }> | null = null;
   const destination = idxOn(s, boardIdOf(unit), x, y);
   const cost = searchMovement(s, unit, previous).get(destination);
-  if (cost === undefined) return { ok: false, reason: '目标格不可达' };
+  if (cost === undefined) {
+    /*
+     * 弹力球：球「撞向单位」这件事必须能走进 `doMove`（核心之后调 `onUnitStep`，
+     * 由收容包结算撞击 / 反射 / 速度翻倍）。但 `searchMovement` 会把「有别的单位」
+     * 的格过滤掉（敌方单位过不去；友军能穿不能停）——所以这里放行一次：
+     * 目标格有别的单位（同层、同图、不算桥）就按 1 步放行。
+     */
+    if (occupiedByOther(s, unit, x, y) && !occupiedByOther(s, unit, x, y, true)) {
+      /* 障碍类（墙/围栏）照样不能上；只有普通单位占着的格子放行（弹力球撞上去） */
+      unit.moveSpent = (unit.moveSpent ?? 0) + 1;
+      movePathOverride = [{ x: unit.x, y: unit.y }, { x, y }];
+    } else {
+      return { ok: false, reason: '目标格不可达' };
+    }
+  }
 
-  const movePath = [xyOn(s, boardIdOf(unit), destination)];
-  for (let i = previous.get(destination); i !== undefined; i = previous.get(i)) movePath.push(xyOn(s, boardIdOf(unit), i));
-  movePath.reverse();
-
-  // 把到达目标格的真实消耗加进 moveSpent
-  unit.moveSpent = (unit.moveSpent ?? 0) + cost;
+  let movePath: Array<{ x: number; y: number }>;
+  if (movePathOverride) {
+    movePath = movePathOverride;
+    movePathOverride = null;
+  } else {
+    movePath = [xyOn(s, boardIdOf(unit), destination)];
+    for (let i = previous.get(destination); i !== undefined; i = previous.get(i)) movePath.push(xyOn(s, boardIdOf(unit), i));
+    movePath.reverse();
+    // 把到达目标格的真实消耗加进 moveSpent
+    unit.moveSpent = (unit.moveSpent ?? 0) + (cost ?? 0);
+  }
 
   // 走进废墟 = 接管。钱要在动之前就查：走到一半发现掏不起重建费，
   // 会留下一个"已经站在城里但城市还是别人的"的中间态，很难收拾。

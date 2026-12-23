@@ -242,8 +242,13 @@ export interface AbilityApi {
     s: GameState,
     target: Unit,
     amount: number,
-    opts?: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean },
+    opts?: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean },
   ): number;
+  /**
+   * 这一格对这个单位算不算「被别的单位占着」（同图、同层、活着、覆盖这一格）。
+   * 供扩展判断「撞上去」用——核心 `doMove` 对弹力球放行这种格子。
+   */
+  occupiedByOther?(s: GameState, u: Unit, x: number, y: number): boolean;
   /** 这个单位现在的生命上限（已含境界加成、衰老等修正） */
   maxHpOf(s: GameState, u: Unit): number;
   /**

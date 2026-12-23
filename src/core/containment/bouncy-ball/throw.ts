@@ -8,7 +8,7 @@
  */
 import { registerSkill } from '../../skill-decl.ts';
 import { boardOf, boardIdOf } from '../../board.ts';
-import { BOUNCY_BALL, BOUNCY_BALL_BASE_SPEED, BOUNCY_DIR_KEY, BOUNCY_SPEED_KEY, BOUNCY_BALL_UNIT } from './data.ts';
+import { BOUNCY_BALL, BOUNCY_BALL_UNIT } from './data.ts';
 import { initBall } from './motion.ts';
 
 /** 技能 id */
@@ -72,7 +72,6 @@ registerSkill({
     /* 在落点生成球单位（走 makeUnit —— 交给技能引擎，自动编号） */
     const ball = c.api.makeUnit(s, self.owner, BOUNCY_BALL_UNIT, px, py, board);
     initBall(s, ball, dir);
-    ball.custom = { ...(ball.custom ?? {}), [BOUNCY_SPEED_KEY]: BOUNCY_BALL_BASE_SPEED, [BOUNCY_DIR_KEY]: [dir[0], dir[1]] };
     /* 物品从背包移除 */
     (self.items ?? []).splice((self.items ?? []).findIndex((it) => it.uid === inst.uid), 1);
     /* 持有者算做了动作（扔出去） */

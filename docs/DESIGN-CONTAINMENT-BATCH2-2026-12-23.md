@@ -596,17 +596,24 @@ B 才是核心开门。
 - 测试：`toaster.test.ts` 补「渡劫万邪不侵挡不住烤面包机 26」。
 
 ### 2. 弹力球（第 19 只，物品 / 单位双形态）—— `src/core/containment/bouncy-ball/`
-- 兵种 `bouncy-ball`（独立席位 `@bouncy-ball` + 单兵 AI `bouncy-ball`，移动力 10，HP 40，甲 0）；
+- 兵种 `bouncy-ball`（独立席位 `@bouncy-ball` + 单兵 AI `bouncy-ball`，**移动力 2**，HP 40，甲 0）；
   物品 `bouncy-ball`（`unitForm` → 兵种，被动、能力 `bouncy-ball-holder` 带「扔」技能）。
-- 能力：坚不可摧 102（`absorbDamage` 全吞 → 完全不掉血）、神速 99（`moveCost` 恒 1）、
-  异常弹性 99（撞单位/城市 → 速度² 物理伤害；速度翻倍，每回合最多 3 次；镜面反射 + 扰动）、
-  可拾取（无深度，任何阵营相邻单位可捡）。
-- 钩子：`onUnitStep`（撞上 → `onBouncyBallStep`：球回到出发格、伤害/翻倍/反射）、
-  `onTurnStart`（翻倍计数清零）、`absorbDamage`/`absorbDamageDepth`、`unitActions`/`onUnitAction`（拾取）。
-- 测试：`scripts/tests/packs/bouncy-ball.test.ts` 9 项，接进 `test-rules.ts`。
-- 规则书：`manualNotes` 加「弹力球」一节；`npm run manual` 重生成。
-- **未做/待跟进**：`doMove` 的 `if (unit.moved) return` 没给「神速」放行（球的整回合直线运动目前靠
-  `moveBouncyBall` 逐格 applyAction；「神速：移动力不消耗完 moved 不置 true」这条口径还没接进 doMove）；
-  撞城市（`City`）的伤害目前没写（只处理了 unit）；「扔」技能（`throw.ts`）已注册但还没接进
-  `skillsOf` 的可用路径（能力 `skills` 带出去了）；球被放出来（`unitForm` onRelease）时还没自动
-  `initBall`（方向/速度）——需要 `onUnitSpawned` / 能力 `onEquip` 接一下。
+- **单位级属性**：方向 / 速度 / 本回合已翻倍次数存在 **`Unit.bouncyBall = { dir, speed, doubled }`**
+  （核心 `types.ts` 新增字段；不再用 `custom['bouncy-ball:*']`）——同一阵营多颗球各自独立。
+  基础速度 2；速度撞一次 ×2（永久），`doubled` 每回合最多 +3（回合开始清零）。
+- 运动：**`@bouncy-ball` 席位回合开始时** `settleBouncyBallMovementOnTurnStart` 让球自己逐格直线走：
+  每格 1 点 `moveSpent`（预算 = 移动力 2）；撞上（推格 `blockerAt`：**任何单位** / 城市（非废墟）/
+  高山 / 台地(plateau·highland)）→ 停在前一格、造成 **速度² 伤害**（单位 `hurtPhysical` 且
+  `ignoreArmor: true` 直接扣血；城市 `hurtCity`）、速度翻倍（≤3 次/回合）、**镜面反射 + 随机扰动**，
+  然后沿新方向继续走剩下的移动力；边界 = 掉头（不耗移动力）；其它地形（森林 / 水 / 沼泽…）照走。
+  单兵 AI（`ai.ts`）只返回 `{ claim: { actions: [] } }`（接管、不让核心 AI 乱动它）。
+- 能力：坚不可摧 102（`absorbDamage` 全吞 → 完全不掉血）、神速 99（`moveCost` 恒 1，`leapTerrain`）、
+  异常弹性 99、可拾取（无深度，任何阵营相邻单位可捡）。
+- 钩子：`onTurnStart`（清零翻倍计数 + 球自己走完移动力）、`absorbDamage`/`absorbDamageDepth`、
+  `afterMove`（神速：移动力没花完 `moved` 改回 false）、`onUnitSpawned`（出生随机方向）、
+  `unitActions`/`onUnitAction`（拾取）。
+- 核心小改：`Unit.bouncyBall` 字段；`doMove` 当 `searchMovement` 找不到路时，若目标格被
+  **非障碍**单位占着就按 1 步放行（`occupiedByOther`，球撞上去）；`AbilityApi.occupiedByOther` 判据；
+  `hurtPhysical` 新增 `ignoreArmor`；`mergeHooks` 把 `afterMove` 记成 VOID 钩子（多个模块都挂会逐个调）。
+- 测试：`scripts/tests/packs/bouncy-ball.test.ts` 19 项，接进 `test-rules.ts`。
+- 规则书：`manualNotes`「弹力球」一节；`npm run manual` 已重生成。

@@ -56,7 +56,7 @@ import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
 import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_STATUS_DEF } from './toaster/index.ts';
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
-import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart } from './bouncy-ball/index.ts';
+import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart, settleBouncyBallMovementOnTurnStart, settleBouncyBallOnTurnStart } from './bouncy-ball/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -201,6 +201,10 @@ export const CONTAINMENT: Expansion = {
        * （独立席位 @bouncy-ball 由 onUnitSpawned 认领；方向随机）。放在最前：
        * 这一回合就能看到球单位。 */
       settleBouncyBallDropsOnTurnStart(c.state, c.api as never);
+      /* 弹力球运动：`@bouncy-ball` 席位回合 → 清零翻倍计数、球自己沿方向直线走完移动力
+       * （撞上就结算速度²伤害 / 速度翻倍 / 镜面反射，再沿新方向继续走）。 */
+      settleBouncyBallOnTurnStart(c.state, c.player);
+      settleBouncyBallMovementOnTurnStart(c.state, c.player, c.api as never);
       /* 烤面包机光环（物品，能力深度 56）：每个「单位的回合初」给光环内单位贴 2 层
        * 「我是一个烤面包机」；层数 >10 → 阵营转变（变「烤面包机」阵营、随机乱走不攻击）。
        * 放在最前：先算这回合的环境影响，被变了阵营的单位这一回合就按新阵营处理。 */
@@ -380,10 +384,10 @@ export const CONTAINMENT: Expansion = {
     '**单兵现实稳定锚**：物品，单位携带后获得一个半径 1 的同款光环。',
     '**废墟与重建**：现实稳定锚被打死后变成中立废墟（不删除）；陆军走上去即可重建，变回建筑并归重建者。 <!-- unlock: -->',
     '## 弹力球 <!-- unlock: -->',
-    '**落地成单位**：物品「弹力球」落在地上会变成一个「弹力球」单位（独立阵营 `@bouncy-ball`，单兵 AI 控制）：每回合朝一个方向直线运动（移动力 10 格，除高山/台地/单位/城市外所有地形只消耗 1）。',
-    '**异常弹性**（信息深度 99）：每撞一次速度翻倍（每回合最多 3 次，基础速度 2）；撞到单位或城市造成速度²的物理伤害（走护甲）；撞击后镜面反射并带随机扰动。',
+    '**落地成单位**：物品「弹力球」落在地上会变成一个「弹力球」单位（独立阵营 `@bouncy-ball`，单兵 AI 控制）：每回合朝一个方向直线运动（移动力 2 格，除高山/台地/单位/城市外所有地形只消耗 1）。',
+    '**异常弹性**（信息深度 99）：每撞一次速度翻倍（每回合最多 3 次，基础速度 2）；撞到单位或城市造成速度²的伤害；撞击后镜面反射并带随机扰动，再沿新方向继续走完剩余移动力。',
     '**坚不可摧**（信息深度 102）：完全不掉血（任何伤害对球无效）。',
-    '**神速**（信息深度 99）：移动力 10 格，全地形消耗 1。',
+    '**神速**（信息深度 99）：移动力 2 格，全地形消耗 1。',
     '**可拾取**：相邻的任何阵营单位都可以把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。 <!-- unlock: -->',
   ],
   /*
