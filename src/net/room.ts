@@ -18,6 +18,8 @@ export interface RoomInfo {
   playerCount: number;
   aiSeats: Seat[];
   watchable: boolean;
+  deferred?: boolean;
+  thinking?: boolean;
 }
 
 export interface RoomSnapshot extends RoomInfo {
@@ -125,20 +127,29 @@ export const roomConflict = (err: unknown): boolean => err instanceof RoomError 
 export const roomGone = (err: unknown): boolean =>
   err instanceof RoomError && (err.status === 404 || err.status === 410 || err.status === 403);
 
+export const roomInterrupted = (err: unknown): boolean =>
+  err instanceof RoomError && (err.status === 0 || err.status >= 500);
+
 async function request<T>(path: string, body: unknown): Promise<T> {
   if (!useLocalApi()) throw new Error('此站点未连接新版联机服务');
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-    signal: AbortSignal.timeout(25_000),
-  });
-  const payload = await res.json().catch(() => null) as { data?: T; error?: string } | null;
-  if (!res.ok || !payload || payload.data === undefined) {
-    throw new RoomError(res.status, payload?.error ?? '无法连接新版联机服务');
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (res.status >= 500) throw new RoomError(res.status, '联机服务暂时未响应（HTTP ' + res.status + '），请稍后重试');
+    const payload = await res.json() as { data?: T; error?: string } | null;
+    if (!res.ok || !payload || payload.data === undefined) {
+      throw new RoomError(res.status, payload?.error ?? '无法连接新版联机服务');
+    }
+    return payload.data;
+  } catch (err) {
+    if (err instanceof RoomError) throw err;
+    throw new RoomError(0, '联机请求超时或连接中断，请稍后重试');
   }
-  return payload.data;
 }
 
 export function roomApi<T>(code: string, operation: RoomOperation, body: unknown = {}): Promise<T> {
@@ -168,10 +179,16 @@ export function fetchRoomUpdate(
   sinceRevision: number,
   chatAfter?: number,
   presenceId?: string,
+  turnOnly = false,
 ): Promise<RoomUpdate> {
   return roomApi(seat.code, 'snapshot', {
     token: seat.spectator ? undefined : seat.token, sinceRevision, chatAfter, presenceId,
+    ...(turnOnly && !seat.spectator && sinceRevision >= 0 ? { turnOnly: true } : {}),
   });
+}
+
+export function fetchRoomInfo(code: string): Promise<RoomInfo> {
+  return roomApi<RoomInfo>(code, 'info');
 }
 
 export async function connectRoom(code: string, watchOnly = false, saved?: RoomSeat | null): Promise<{
@@ -180,7 +197,7 @@ export async function connectRoom(code: string, watchOnly = false, saved?: RoomS
 } | null> {
   let room: RoomInfo;
   try {
-    room = await roomApi<RoomInfo>(code, 'info');
+    room = await fetchRoomInfo(code);
   } catch (err) {
     if (err instanceof RoomError && err.status === 404) return null;
     throw err;
@@ -210,8 +227,8 @@ export function submitRoomAction(seat: RoomSeat, revision: number, action: Actio
   return roomApi(seat.code, 'action', { token: seat.token, revision, action });
 }
 
-export function autoRoomTurn(seat: RoomSeat, revision: number, commander: boolean): Promise<RoomSnapshot> {
-  return roomApi(seat.code, 'auto', { token: seat.token, revision, commander });
+export function autoRoomTurn(seat: RoomSeat, revision: number, commander: boolean): Promise<RoomSnapshot | { pending: true }> {
+  return roomApi(seat.code, 'auto', { token: seat.token, revision, commander, background: true });
 }
 
 export function undoRoomAction(seat: RoomSeat, revision: number): Promise<RoomSnapshot> {
@@ -342,18 +359,18 @@ export function saveSeat(seat: RoomSeat): void {
  * 自建后端的自检：只问 /api/health，不碰数据库。
  *
  * 三种失败要分开说，否则又回到"网络不通"那句废话：
- *   · 502/504 —— Nginx 起着，但后面的 Node 服务没跑（systemctl 没起来）
+ *   · 502/504 —— 网关没有及时拿到有效响应，不能据此断言进程已退出
  *   · 其它非 2xx —— 服务在，但路由/配置不对
  *   · fetch 抛错 —— 整条链路不通（DNS、防火墙、代理）
  */
 async function probeLocalApi(): Promise<CloudProbe> {
   try {
-    const res = await fetch('/api/health', { cache: 'no-store' });
+    const res = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 502 || res.status === 504) {
       return {
         ok: false,
         kind: 'network',
-        message: '本站的接口服务没起来（HTTP 502）：Nginx 在，但后面的 Node 服务没跑。',
+        message: '云端网关未及时收到有效响应（HTTP ' + res.status + '）。请稍后重试，无需新建房间。',
       };
     }
     if (!res.ok) {
@@ -365,7 +382,7 @@ async function probeLocalApi(): Promise<CloudProbe> {
     }
     return { ok: true };
   } catch {
-    return { ok: false, kind: 'network', message: '连不上本站的 /api（服务没起，或被前面的代理挡住了）。' };
+    return { ok: false, kind: 'network', message: '暂时连不上云端健康检查接口（/api/health），请检查网络或稍后重新自检。' };
   }
 }
 

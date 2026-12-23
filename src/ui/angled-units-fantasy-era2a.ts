@@ -12,6 +12,11 @@
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
+import { hasGroundProjection, reactRank } from './combat-reaction.ts';
+import { walkingLegs, type Step } from './march.ts';
+import { breathe, flutter, settle } from './idle.ts';
+import type { LimbPose } from './combat-joints.ts';
+import { flapPhase, magicGlow, slimeSquash } from './combat-fantasy.ts';
 
 export interface FantasyEra2Mat {
   edge: string;
@@ -160,6 +165,7 @@ export function drawGroundShadow(
   ry: number,
   alpha = 0.33,
 ): void {
+  if (hasGroundProjection(ctx)) return;
   ctx.fillStyle = `rgba(26, 22, 16, ${alpha})`;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.12, 0, Math.PI * 2);
@@ -180,14 +186,30 @@ function drawHumanHead(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, hx: num
    1. 剑士（swordsman · 70 金 · 甲 4 / 盾墙）
    双人严整铁器正规军：链甲短袍 + 护鼻铁盔 + 阵营鸢形盾 + 直刃铁长剑（无全板甲）
    ========================================================================= */
-function drawSwordsmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, front: boolean): void {
+function drawSwordsmanSoldier(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: FantasyEra2Mat,
+  front: boolean,
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
+): void {
   drawGroundShadow(ctx, 1.8, 0.6, 4.7, 1.9);
   const stride = front ? 1.0 : 0.78;
   // 链甲腿裤与皮战靴
-  poly(ctx, [[-2.0, -7.8], [-0.4, -7.8], [-1.3 * stride - 1.1, -0.4], [-2.7 * stride - 0.9, -0.5]], m.steelShade, m.edge, 0.5);
-  poly(ctx, [[0.1, -7.8], [1.9, -7.6], [2.1 * stride + 0.5, -0.2], [0.5 * stride + 0.4, -0.2]], m.steelMid, m.edge, 0.5);
-  poly(ctx, [[-2.9 * stride - 0.9, -0.8], [-1.0 * stride - 0.9, -0.6], [-0.9 * stride - 0.8, 0.5], [-3.0 * stride - 0.9, 0.4]], m.leatherDark);
-  poly(ctx, [[0.5 * stride + 0.4, -0.6], [2.6 * stride + 0.6, -0.4], [2.8 * stride + 0.6, 0.7], [0.5 * stride + 0.4, 0.7]], m.leatherDark);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.steelMid, m.steelShade, m.leatherDark, 7.6);
+  } else {
+    poly(ctx, [[-2.0, -7.8], [-0.4, -7.8], [-1.3 * stride - 1.1, -0.4], [-2.7 * stride - 0.9, -0.5]], m.steelShade, m.edge, 0.5);
+    poly(ctx, [[0.1, -7.8], [1.9, -7.6], [2.1 * stride + 0.5, -0.2], [0.5 * stride + 0.4, -0.2]], m.steelMid, m.edge, 0.5);
+    poly(ctx, [[-2.9 * stride - 0.9, -0.8], [-1.0 * stride - 0.9, -0.6], [-0.9 * stride - 0.8, 0.5], [-3.0 * stride - 0.9, 0.4]], m.leatherDark);
+    poly(ctx, [[0.5 * stride + 0.4, -0.6], [2.6 * stride + 0.6, -0.4], [2.8 * stride + 0.6, 0.7], [0.5 * stride + 0.4, 0.7]], m.leatherDark);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, !front);
+  if (j?.lean) settle(ctx, 0, -9.2, j.lean);
 
   const lean = front ? 0.6 : 0.25;
   // 链甲下摆 + 阵营战袍罩衣
@@ -209,6 +231,9 @@ function drawSwordsmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   strokeSeg(ctx, hx + 0.5, hy - 1.1, hx + 0.6, hy + 0.7, m.steelLit, 0.72);
 
   // 铁直剑（斜前举斩，干练利落）
+  ctx.save();
+  const slash = (j?.strike ?? 0) * 1.15 - (j?.load ?? 0) * 0.65;
+  if (slash) settle(ctx, 2.0 + lean, -14.2, slash);
   poly(ctx, [[1.4 + lean, -14.6], [2.6 + lean, -14.2], [4.6, -11.4], [3.4, -10.8]], m.steelMid, m.edge, 0.48);
   const bx0 = 3.9;
   const by0 = -11.4;
@@ -219,6 +244,7 @@ function drawSwordsmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   poly(ctx, [
     [bx0 - 0.4, by0 - 0.6], [bx1, by1], [bx0 + 0.8, by0 + 0.4],
   ], m.steelLit, m.edge, 0.48);
+  ctx.restore();
 
   // 阵营中号鸢形盾（近侧稳持，体现盾墙防御）
   poly(ctx, [
@@ -229,6 +255,7 @@ function drawSwordsmanSoldier(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   ], pal.lit);
   strokeSeg(ctx, -1.4, -14.2, -1.5, -7.2, m.steelLit, 0.55);
   strokeSeg(ctx, -3.2, -11.8, 0.3, -11.7, m.steelLit, 0.55);
+  ctx.restore();
 }
 
 function paintSwordsman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -237,13 +264,15 @@ function paintSwordsman(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.scale(opts.facing, 1);
   ctx.save();
   ctx.translate(-3.6, -2.6);
+  reactRank(ctx, opts, true);
   ctx.scale(0.94, 0.94);
-  drawSwordsmanSoldier(ctx, pal, m, false);
+  drawSwordsmanSoldier(ctx, pal, m, false, opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.4, 1.5);
+  reactRank(ctx, opts, false);
   ctx.scale(1.01, 1.01);
-  drawSwordsmanSoldier(ctx, pal, m, true);
+  drawSwordsmanSoldier(ctx, pal, m, true, opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -259,13 +288,26 @@ function paintEliteCavalry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.0, 1.2, 11.2, 4.2);
+  const swing = opts.pose?.joints?.swing ?? 0;
+  const j = opts.pose?.joints?.front;
+  const gallop = swing * 0.28;
+
+  ctx.save();
+  if (opts.idle) settle(ctx, 0, -9, opts.idle.sway * 0.018, -opts.idle.breath * 0.3);
+  else if (swing) settle(ctx, 0, -9, swing * 0.06, -Math.abs(swing) * 1.1);
 
   // 马尾
-  poly(ctx, [[-9.4, -11.6], [-13.6, -9.4], [-14.2, -5.8], [-11.8, -6.6], [-10.0, -9.4]], m.hairDark, m.edge, 0.52);
+  poly(ctx, flutter(opts.idle, [[-9.4, -11.6], [-13.6, -9.4], [-14.2, -5.8], [-11.8, -6.6], [-10.0, -9.4]]), m.hairDark, m.edge, 0.52);
 
   // 远侧马腿（奔跑冲锋）
+  ctx.save();
+  if (gallop) settle(ctx, -7.2, -6.6, -gallop);
   poly(ctx, [[-8.2, -6.6], [-6.2, -6.6], [-8.2, -1.0], [-9.7, -1.2]], m.horseShade, m.edge, 0.52);
+  ctx.restore();
+  ctx.save();
+  if (gallop) settle(ctx, 4.9, -6.6, gallop);
   poly(ctx, [[3.8, -6.6], [6.0, -6.6], [9.2, -2.4], [7.4, -1.5]], m.horseShade, m.edge, 0.52);
+  ctx.restore();
 
   // 战马躯干 + 阵营马披衣（与原版裸背骑士拉开明显精锐档次）
   poly(ctx, [
@@ -282,9 +324,15 @@ function paintEliteCavalry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   strokeSeg(ctx, -9.5, -8.7, 8.2, -8.2, m.goldLit, 0.6);
 
   // 近侧马腿（冲锋跃起）
+  ctx.save();
+  if (gallop) settle(ctx, -5.3, -6.2, gallop);
   poly(ctx, [[-6.4, -6.2], [-4.2, -6.2], [-4.6, 0.8], [-6.6, 0.8]], m.horseLit, m.edge, 0.54);
   poly(ctx, [[-6.7, 0.5], [-4.5, 0.5], [-4.4, 1.6], [-6.7, 1.6]], m.hairDark);
+  ctx.restore();
+  ctx.save();
+  if (gallop) settle(ctx, 5.9, -6.4, -gallop);
   poly(ctx, [[4.8, -6.4], [7.0, -6.6], [10.0, -3.4], [8.3, -2.0], [6.6, 0.7], [5.1, 0.5], [6.4, -2.9]], m.horseLit, m.edge, 0.54);
+  ctx.restore();
 
   // 马颈 + 铁马护额面甲（Chamfron，精锐象征）
   poly(ctx, [[4.2, -12.8], [7.6, -19.2], [11.2, -18.4], [9.6, -11.4]], m.horseLit, m.edge, 0.58);
@@ -294,7 +342,7 @@ function paintEliteCavalry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   strokeSeg(ctx, 10.8, -15.4, 2.4, -15.4, m.leatherDark, 0.68);
 
   // 骑手（链甲 + 胸甲片 + 阵营披风小摆 + 短羽铁盔）
-  poly(ctx, [[-2.4, -19.4], [-6.4, -17.2], [-5.8, -14.0], [-2.4, -14.2]], pal.shade, m.edgeSoft, 0.44);
+  poly(ctx, flutter(opts.idle, [[-2.4, -19.4], [-6.4, -17.2], [-5.8, -14.0], [-2.4, -14.2]]), pal.shade, m.edgeSoft, 0.44);
   poly(ctx, [[-1.6, -12.8], [1.4, -12.8], [2.0, -7.2], [-0.4, -7.2]], m.steelShade, m.edge, 0.5);
   poly(ctx, [[-2.8, -19.8], [2.5, -19.4], [2.2, -12.6], [-2.6, -12.6]], m.steelMid, m.edge, 0.6);
   poly(ctx, [[-2.6, -19.6], [0.5, -19.4], [0.3, -12.8], [-2.4, -12.8]], m.steelLit);
@@ -303,24 +351,30 @@ function paintEliteCavalry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
 
   // 实心护颈 + 露鼻铁圆盔 + 阵营短顶翎
   drawHumanHead(ctx, m, 0.4, -21.8);
-  poly(ctx, [[-1.6, -24.4], [-4.8, -23.6], [-3.8, -22.2], [-1.4, -22.8]], pal.lit, m.edgeSoft, 0.38);
+  poly(ctx, flutter(opts.idle, [[-1.6, -24.4], [-4.8, -23.6], [-3.8, -22.2], [-1.4, -22.8]]), pal.lit, m.edgeSoft, 0.38);
   poly(ctx, [[-2.0, -22.2], [-1.9, -24.3], [0.3, -26.0], [2.3, -24.2], [2.2, -22.2]], m.steelMid, m.edge, 0.58);
   poly(ctx, [[-1.8, -24.2], [0.3, -25.8], [0.5, -22.4], [-1.8, -22.4]], m.steelLit);
 
-  // 夹持长骑枪 + 小型三角阵营枪旗
+  // 夹持长骑枪 + 小型三角阵营枪旗（冲锋压枪突刺）
+  ctx.save();
+  const couch = (j?.strike ?? 0) * 0.42 - (j?.load ?? 0) * 0.25;
+  if (couch) settle(ctx, 1.0, -16.8, couch);
+  if (j?.strike) ctx.translate(j.strike * 3.8, 0);
   const lx0 = -6.0;
   const ly0 = -14.8;
   const lx1 = 15.2;
   const ly1 = -22.2;
-  poly(ctx, [[13.2, -21.5], [8.6, -22.2], [10.0, -20.2], [13.0, -20.8]], pal.lit, m.edgeSoft, 0.4);
+  poly(ctx, flutter(opts.idle, [[13.2, -21.5], [8.6, -22.2], [10.0, -20.2], [13.0, -20.8]]), pal.lit, m.edgeSoft, 0.4);
   strokeSeg(ctx, lx0, ly0, lx1, ly1, m.edge, 2.0);
   strokeSeg(ctx, lx0, ly0, lx1, ly1, m.woodLit, 1.12);
   poly(ctx, [[lx1 - 0.5, ly1 - 0.4], [lx1 + 3.8, ly1 - 1.5], [lx1 + 0.5, ly1 + 0.8]], m.steelLit, m.edge, 0.46);
+  ctx.restore();
 
   // 骑士鸢形盾
   poly(ctx, [[0.4, -17.0], [3.6, -16.8], [3.3, -13.4], [1.8, -11.4], [0.2, -13.6]], pal.mid, m.steelLit, 0.8);
   poly(ctx, [[0.6, -16.7], [1.9, -16.7], [1.8, -11.9], [0.4, -13.7]], pal.lit);
 
+  ctx.restore();
   ctx.restore();
 }
 
@@ -328,13 +382,29 @@ function paintEliteCavalry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
    3. 游侠（ranger · 95 金 · 穿林 / 林地之主 · 射程 3）
    双人林间披风猎手：深林绿风帽斗篷 + 轻皮甲 + 阵营围巾 + 反曲猎弓与背箭筒
    ========================================================================= */
-function drawRangerScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, aiming: boolean): void {
+function drawRangerScout(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: FantasyEra2Mat,
+  aiming: boolean,
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
+): void {
   drawGroundShadow(ctx, 1.6, 0.6, 4.4, 1.8);
   // 稳健林地皮裤与皮靴（大腿实心伸入腰胯至 -9.8，彻底消除上下半身断层）
-  poly(ctx, [[-2.2, -9.8], [-0.3, -9.8], [-1.9, -0.4], [-3.3, -0.5]], m.leatherDark, m.edge, 0.48);
-  poly(ctx, [[0.1, -9.8], [2.0, -9.6], [2.7, -0.2], [1.0, -0.2]], m.leatherMid, m.edge, 0.48);
-  poly(ctx, [[-3.4, -2.6], [-1.7, -2.4], [-1.8, 0.4], [-3.5, 0.3]], m.ironDark);
-  poly(ctx, [[0.9, -2.5], [2.7, -2.3], [2.9, 0.6], [0.9, 0.6]], m.ironDark);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.leatherMid, m.leatherDark, m.ironDark, 8.2);
+  } else {
+    poly(ctx, [[-2.2, -9.8], [-0.3, -9.8], [-1.9, -0.4], [-3.3, -0.5]], m.leatherDark, m.edge, 0.48);
+    poly(ctx, [[0.1, -9.8], [2.0, -9.6], [2.7, -0.2], [1.0, -0.2]], m.leatherMid, m.edge, 0.48);
+    poly(ctx, [[-3.4, -2.6], [-1.7, -2.4], [-1.8, 0.4], [-3.5, 0.3]], m.ironDark);
+    poly(ctx, [[0.9, -2.5], [2.7, -2.3], [2.9, 0.6], [0.9, 0.6]], m.ironDark);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, !aiming);
+  if (j?.lean) settle(ctx, 0, -9.0, j.lean);
 
   // 背箭筒
   poly(ctx, [[-4.4, -16.0], [-2.2, -15.6], [-1.2, -10.2], [-3.4, -10.6]], m.leatherDark, m.edge, 0.48);
@@ -342,7 +412,7 @@ function drawRangerScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m
   strokeSeg(ctx, -2.7, -15.6, -3.5, -17.8, pal.lit, 0.7);
 
   // 飘逸林绿游侠斗篷（后摆）
-  poly(ctx, [[-3.4, -15.6], [-5.2, -7.4], [-1.6, -7.0], [1.8, -9.4], [1.6, -15.2]], m.greenShade, m.edge, 0.52);
+  poly(ctx, flutter(opts.idle, [[-3.4, -15.6], [-5.2, -7.4], [-1.6, -7.0], [1.8, -9.4], [1.6, -15.2]], true), m.greenShade, m.edge, 0.52);
 
   const lean = aiming ? 0.8 : 0.35;
   // 林绿猎装下摆（完整包覆腰胯，无缝衔接大腿与胸甲）
@@ -365,12 +435,15 @@ function drawRangerScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m
   ], m.greenMid, m.edge, 0.54);
   poly(ctx, [[hx - 2.3, hy - 2.4], [hx + 0.2, hy - 3.1], [hx + 0.4, hy - 1.4], [hx - 2.0, hy - 0.8]], m.greenLit);
 
-  // 反曲猎弓与搭弦箭矢
+  // 反曲猎弓与搭弦箭矢（拉满放箭）
   const bx = aiming ? 5.6 : 4.6;
   const by = aiming ? -14.6 : -13.8;
+  const pull = (j?.pull ?? 0) * 2.2;
+  ctx.save();
+  if (j?.aim) settle(ctx, 1.4 + lean, -14.2, j.aim * 0.45);
   ctx.beginPath();
   ctx.moveTo(bx - 1.4, by - 5.2);
-  ctx.quadraticCurveTo(bx + 2.8, by, bx - 1.4, by + 5.2);
+  ctx.quadraticCurveTo(bx + 2.8 - pull * 0.35, by, bx - 1.4, by + 5.2);
   ctx.strokeStyle = m.edge;
   ctx.lineWidth = 2.0;
   ctx.stroke();
@@ -378,13 +451,17 @@ function drawRangerScout(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m
   ctx.lineWidth = 1.05;
   ctx.stroke();
   // 弓弦与搭弦箭
-  strokeSeg(ctx, bx - 1.4, by - 5.0, bx - 2.6, by, m.clothLit, 0.45);
-  strokeSeg(ctx, bx - 1.4, by + 5.0, bx - 2.6, by, m.clothLit, 0.45);
-  strokeSeg(ctx, bx - 2.6, by, bx + 4.4, by - 0.6, m.woodLit, 0.78);
-  poly(ctx, [[bx + 4.0, by - 1.1], [bx + 6.0, by - 0.7], [bx + 4.1, by]], m.steelLit);
+  strokeSeg(ctx, bx - 1.4, by - 5.0, bx - 2.6 - pull, by, m.clothLit, 0.45);
+  strokeSeg(ctx, bx - 1.4, by + 5.0, bx - 2.6 - pull, by, m.clothLit, 0.45);
+  if (!j?.empty) {
+    strokeSeg(ctx, bx - 2.6 - pull, by, bx + 4.4 - pull * 0.6, by - 0.6, m.woodLit, 0.78);
+    poly(ctx, [[bx + 4.0 - pull * 0.6, by - 1.1], [bx + 6.0 - pull * 0.6, by - 0.7], [bx + 4.1 - pull * 0.6, by]], m.steelLit);
+  }
   // 拉弓双臂（左拉弦臂 + 右持弓臂）
-  poly(ctx, [[-2.0 + lean, -14.4], [-0.8 + lean, -14.2], [bx - 2.4, by + 0.5], [bx - 3.0, by - 0.6]], m.greenMid, m.edge, 0.44);
+  poly(ctx, [[-2.0 + lean, -14.4], [-0.8 + lean, -14.2], [bx - 2.4 - pull, by + 0.5], [bx - 3.0 - pull, by - 0.6]], m.greenMid, m.edge, 0.44);
   poly(ctx, [[1.0 + lean, -14.4], [2.2 + lean, -14.0], [bx + 0.6, by + 0.5], [bx - 0.4, by - 0.5]], m.greenLit, m.edge, 0.46);
+  ctx.restore();
+  ctx.restore();
 }
 
 function paintRanger(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -393,13 +470,15 @@ function paintRanger(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.scale(opts.facing, 1);
   ctx.save();
   ctx.translate(-3.8, -2.6);
+  reactRank(ctx, opts, true);
   ctx.scale(0.94, 0.94);
-  drawRangerScout(ctx, pal, m, false);
+  drawRangerScout(ctx, pal, m, false, opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.2, 1.5);
+  reactRank(ctx, opts, false);
   ctx.scale(1.0, 1.0);
-  drawRangerScout(ctx, pal, m, true);
+  drawRangerScout(ctx, pal, m, true, opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -414,6 +493,10 @@ function paintPriest(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.4, 0.7, 6.4, 2.5);
+  const j = opts.pose?.joints?.front;
+  ctx.save();
+  breathe(ctx, opts.idle, false);
+  if (j?.lean) settle(ctx, 0, -8.0, j.lean);
 
   // 素白垂地圣职长袍（宽稳端庄）
   poly(ctx, [
@@ -442,6 +525,9 @@ function paintPriest(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   poly(ctx, [[hx - 2.1, hy - 1.4], [hx + 2.0, hy - 1.4], [hx + 2.0, hy - 0.6], [hx - 2.1, hy - 0.6]], m.goldMid);
 
   // 铜木圣光日轮杖（暖金微晕，克制典雅）
+  ctx.save();
+  const cast = (j?.release ?? 0) * 0.46 - (j?.pull ?? 0) * 0.28;
+  if (cast) settle(ctx, 5.0, -12.0, cast);
   const sx = 5.6;
   strokeSeg(ctx, sx - 0.4, 0.2, sx + 0.3, -21.8, m.edge, 2.1);
   strokeSeg(ctx, sx - 0.4, 0.2, sx + 0.3, -21.8, m.woodMid, 1.2);
@@ -449,6 +535,7 @@ function paintPriest(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   ctx.arc(sx + 0.3, -22.6, 3.6, 0, Math.PI * 2);
   ctx.fillStyle = m.lightGlow;
   ctx.fill();
+  magicGlow(ctx, opts, sx + 0.3, -22.6, 4.6, m.lightGlow, 0.4);
   ctx.beginPath();
   ctx.arc(sx + 0.3, -22.6, 2.2, 0, Math.PI * 2);
   ctx.strokeStyle = m.goldLit;
@@ -457,12 +544,15 @@ function paintPriest(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   strokeSeg(ctx, sx + 0.3, -25.4, sx + 0.3, -19.8, m.goldLit, 0.72);
   strokeSeg(ctx, sx - 2.4, -22.6, sx + 3.0, -22.6, m.goldLit, 0.72);
 
-  // 持杖手与捧典左手
+  // 持杖手
   poly(ctx, [[2.6, -14.8], [4.0, -14.4], [5.8, -12.0], [4.6, -11.2], [2.4, -13.4]], m.clothLit, m.edge, 0.48);
+  ctx.restore();
+  // 捧典左手
   poly(ctx, [[-3.8, -14.6], [-2.4, -14.4], [-2.0, -11.4], [-3.6, -11.6]], m.clothLit, m.edge, 0.46);
   // 左手圣典
   poly(ctx, [[-4.0, -12.2], [-1.4, -12.0], [-1.2, -9.6], [-3.8, -9.8]], m.leatherDark, m.goldMid, 0.48);
 
+  ctx.restore();
   ctx.restore();
 }
 
@@ -470,11 +560,27 @@ function paintPriest(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
    5. 盗贼（thief · 85 金 · 隐匿 / 窃掠）
    双人潜行伏击轻装贼：暗皮紧身衣 + 阵营蒙面巾 + 双短匕 + 腰间鼓囊钱袋
    ========================================================================= */
-function drawThiefRogue(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, front: boolean): void {
+function drawThiefRogue(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: FantasyEra2Mat,
+  front: boolean,
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
+): void {
   drawGroundShadow(ctx, 1.5, 0.5, 4.3, 1.7);
   // 低伏疾行步态（实心衔接至腰胯 -8.6，零断层）
-  poly(ctx, [[-2.1, -8.6], [-0.3, -8.6], [-2.4, -0.4], [-3.8, -0.6]], m.ironDark, m.edge, 0.48);
-  poly(ctx, [[0.1, -8.6], [1.9, -8.4], [2.8, -0.2], [1.2, -0.3]], m.leatherDark, m.edge, 0.48);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.leatherDark, m.ironDark, m.ironDark, 7.6);
+  } else {
+    poly(ctx, [[-2.1, -8.6], [-0.3, -8.6], [-2.4, -0.4], [-3.8, -0.6]], m.ironDark, m.edge, 0.48);
+    poly(ctx, [[0.1, -8.6], [1.9, -8.4], [2.8, -0.2], [1.2, -0.3]], m.leatherDark, m.edge, 0.48);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, !front);
+  if (j?.lean) settle(ctx, 0, -8.0, j.lean);
 
   const lean = front ? 1.2 : 0.85;
   // 紧身暗褐皮甲 + 束腰下摆 + 腰间鼓囊金币袋（呼应「窃掠」！）
@@ -501,11 +607,16 @@ function drawThiefRogue(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m:
     [hx - 2.3, hy - 0.5], [hx - 2.0, hy - 2.7], [hx + 0.4, hy - 3.1], [hx + 2.0, hy - 1.7], [hx + 1.7, hy - 0.5],
   ], m.ironDark, m.edge, 0.52);
 
-  // 反握双短匕
+  // 反握双短匕（突刺挥砍）
+  const stab = (j?.strike ?? 0) * 1.05 - (j?.load ?? 0) * 0.55;
+  ctx.save();
+  if (stab) settle(ctx, 1.6 + lean, -12.6, stab);
   poly(ctx, [[1.2 + lean, -13.0], [2.4 + lean, -12.6], [4.6, -10.8], [3.6, -10.0]], m.leatherMid, m.edge, 0.44);
   poly(ctx, [[4.1, -10.5], [7.6, -12.6], [4.8, -9.8]], m.steelLit, m.edge, 0.42);
+  ctx.restore();
   poly(ctx, [[-2.2 + lean, -12.6], [-1.0 + lean, -12.4], [-3.2, -10.0], [-4.2, -10.8]], m.leatherDark, m.edge, 0.44);
   poly(ctx, [[-3.7, -10.5], [-6.8, -9.6], [-3.8, -9.5]], m.steelMid, m.edge, 0.42);
+  ctx.restore();
 }
 
 function paintThief(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -514,13 +625,15 @@ function paintThief(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.scale(opts.facing, 1);
   ctx.save();
   ctx.translate(-3.8, -2.5);
+  reactRank(ctx, opts, true);
   ctx.scale(0.94, 0.94);
-  drawThiefRogue(ctx, pal, m, false);
+  drawThiefRogue(ctx, pal, m, false, opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.4, 1.5);
+  reactRank(ctx, opts, false);
   ctx.scale(1.0, 1.0);
-  drawThiefRogue(ctx, pal, m, true);
+  drawThiefRogue(ctx, pal, m, true, opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -535,16 +648,26 @@ function paintBard(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.4, 0.6, 5.8, 2.3);
+  const step = opts.march?.front;
+  const j = opts.pose?.joints?.front;
 
   // 修长轻快双腿与长靴
-  poly(ctx, [[-2.2, -8.4], [-0.4, -8.4], [-1.4, -0.4], [-3.0, -0.5]], m.clothShade, m.edge, 0.5);
-  poly(ctx, [[0.3, -8.4], [2.1, -8.2], [2.8, -0.2], [1.1, -0.2]], m.clothMid, m.edge, 0.5);
-  poly(ctx, [[-3.1, -3.2], [-1.2, -3.0], [-1.2, 0.5], [-3.2, 0.4]], m.leatherMid, m.edge, 0.46);
-  poly(ctx, [[0.9, -3.1], [2.8, -2.9], [3.0, 0.7], [0.9, 0.7]], m.leatherLit, m.edge, 0.46);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.clothMid, m.clothShade, m.leatherMid, 8.2);
+  } else {
+    poly(ctx, [[-2.2, -8.4], [-0.4, -8.4], [-1.4, -0.4], [-3.0, -0.5]], m.clothShade, m.edge, 0.5);
+    poly(ctx, [[0.3, -8.4], [2.1, -8.2], [2.8, -0.2], [1.1, -0.2]], m.clothMid, m.edge, 0.5);
+    poly(ctx, [[-3.1, -3.2], [-1.2, -3.0], [-1.2, 0.5], [-3.2, 0.4]], m.leatherMid, m.edge, 0.46);
+    poly(ctx, [[0.9, -3.1], [2.8, -2.9], [3.0, 0.7], [0.9, 0.7]], m.leatherLit, m.edge, 0.46);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, false);
+  if (j?.lean) settle(ctx, 0, -8.5, j.lean);
 
   // 飘逸阵营半身披风
-  poly(ctx, [[-2.8, -16.0], [-6.8, -12.0], [-5.2, -6.2], [-1.2, -8.8], [0.8, -15.6]], pal.shade, m.edge, 0.5);
-  poly(ctx, [[-2.6, -15.8], [-5.8, -12.0], [-4.8, -8.2], [-1.8, -10.0]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-2.8, -16.0], [-6.8, -12.0], [-5.2, -6.2], [-1.2, -8.8], [0.8, -15.6]], true), pal.shade, m.edge, 0.5);
+  poly(ctx, flutter(opts.idle, [[-2.6, -15.8], [-5.8, -12.0], [-4.8, -8.2], [-1.8, -10.0]], true), pal.lit);
 
   // 阵营紧身礼服上衣 + 金线滚边
   poly(ctx, [[-2.8, -16.0], [2.8, -15.8], [2.6, -8.4], [-2.8, -8.6]], pal.mid, m.edge, 0.56);
@@ -571,6 +694,9 @@ function paintBard(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.stroke();
 
   // 怀抱梨形原木鲁特琴（一眼认出吟游诗人！）
+  ctx.save();
+  const strum = (j?.release ?? 0) * 0.24 + (opts.idle ? Math.sin(opts.idle.wheel * 3.4) * 0.045 : 0);
+  if (strum) settle(ctx, 0, -12.0, strum);
   ctx.beginPath();
   ctx.ellipse(-0.4, -11.4, 3.0, 2.4, -0.35, 0, Math.PI * 2);
   ctx.fillStyle = m.woodLit;
@@ -589,14 +715,21 @@ function paintBard(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   strokeSeg(ctx, 1.8, -12.4, 6.4, -15.6, m.edge, 1.7);
   strokeSeg(ctx, 1.8, -12.4, 6.4, -15.6, m.woodMid, 0.95);
   strokeSeg(ctx, 6.2, -15.5, 7.2, -14.6, m.woodDark, 1.0);
-  // 克制的金色飞扬音符弧线（提示鼓舞/疾行光环）
+  ctx.restore();
+  // 克制的金色飞扬音符弧线（随待机漂浮）
+  const noteBob = opts.idle ? Math.sin(opts.idle.wheel * 3.2) * 1.2 : 0;
+  ctx.save();
+  ctx.translate(0, noteBob);
   ctx.beginPath();
   ctx.arc(6.6, -19.2, 1.1, 0, Math.PI * 2);
   ctx.fillStyle = m.goldLit;
   ctx.fill();
   strokeSeg(ctx, 7.5, -19.2, 7.5, -22.2, m.goldLit, 0.72);
   strokeSeg(ctx, 7.5, -22.2, 9.2, -21.4, m.goldLit, 0.72);
+  magicGlow(ctx, opts, 7.5, -20.4, 2.8, m.lightGlow, 1.2);
+  ctx.restore();
 
+  ctx.restore();
   ctx.restore();
 }
 
@@ -610,6 +743,10 @@ function paintWitch(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.4, 0.7, 6.4, 2.5);
+  const j = opts.pose?.joints?.front;
+  ctx.save();
+  breathe(ctx, opts.idle, false);
+  if (j?.lean) settle(ctx, 0, -8.0, j.lean);
 
   // 宽摆深紫暗裙袍
   poly(ctx, [[-3.2, -15.4], [3.0, -15.2], [4.8, -0.2], [-4.8, -0.2]], m.purpleMid, m.edge, 0.58);
@@ -639,6 +776,9 @@ function paintWitch(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   poly(ctx, [[hx - 2.4, hy - 1.8], [hx + 2.3, hy - 1.8], [hx + 2.4, hy - 1.0], [hx - 2.4, hy - 1.0]], pal.lit);
 
   // 扭曲黑木咒杖 + 垂挂暗紫魔药瓶（克制淡紫雾晕）
+  ctx.save();
+  const cast = (j?.release ?? 0) * 0.46 - (j?.pull ?? 0) * 0.28;
+  if (cast) settle(ctx, 4.8, -12.0, cast);
   const sx = 5.4;
   ctx.beginPath();
   ctx.moveTo(sx - 0.6, 0.2);
@@ -656,6 +796,7 @@ function paintWitch(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.arc(sx + 1.6, -20.8, 3.0, 0, Math.PI * 2);
   ctx.fillStyle = m.hexGlow;
   ctx.fill();
+  magicGlow(ctx, opts, sx + 1.6, -20.8, 4.0, m.hexGlow, 1.5);
   ctx.beginPath();
   ctx.arc(sx + 1.6, -20.8, 1.3, 0, Math.PI * 2);
   ctx.fillStyle = m.purpleLit;
@@ -666,7 +807,9 @@ function paintWitch(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
 
   // 握杖右臂
   poly(ctx, [[2.4, -14.6], [3.8, -14.2], [5.4, -12.0], [4.2, -11.2], [2.2, -13.2]], m.purpleLit, m.edge, 0.46);
+  ctx.restore();
 
+  ctx.restore();
   ctx.restore();
 }
 
@@ -674,13 +817,29 @@ function paintWitch(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
    8. 骷髅（skeleton · 45 金 · 召唤亡灵）
    双具白骨骷髅兵：清晰肋骨脊柱（实心颈椎，零浮空头）+ 破旧圆铁木盾 + 锯齿锈剑
    ========================================================================= */
-function drawSkeletonWarrior(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, front: boolean): void {
+function drawSkeletonWarrior(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: FantasyEra2Mat,
+  front: boolean,
+  opts: AngledUnitPaintOpts,
+  step?: Step,
+  j?: LimbPose,
+): void {
   drawGroundShadow(ctx, 1.5, 0.5, 4.2, 1.7);
   // 细瘦胫骨与股骨
-  strokeSeg(ctx, -1.3, -7.8, -2.0, -0.2, m.edge, 1.85);
-  strokeSeg(ctx, -1.3, -7.8, -2.0, -0.2, m.boneMid, 1.05);
-  strokeSeg(ctx, 1.2, -7.8, 2.0, -0.1, m.edge, 1.85);
-  strokeSeg(ctx, 1.2, -7.8, 2.0, -0.1, m.boneLit, 1.05);
+  if (step?.weight) {
+    walkingLegs(ctx, step, m.edge, m.boneLit, m.boneMid, m.boneShade, 7.6);
+  } else {
+    strokeSeg(ctx, -1.3, -7.8, -2.0, -0.2, m.edge, 1.85);
+    strokeSeg(ctx, -1.3, -7.8, -2.0, -0.2, m.boneMid, 1.05);
+    strokeSeg(ctx, 1.2, -7.8, 2.0, -0.1, m.edge, 1.85);
+    strokeSeg(ctx, 1.2, -7.8, 2.0, -0.1, m.boneLit, 1.05);
+  }
+
+  ctx.save();
+  breathe(ctx, opts.idle, !front);
+  if (j?.lean) settle(ctx, 0, -8.2, j.lean);
 
   // 骨盆与破烂阵营腰布
   poly(ctx, [[-2.2, -8.6], [2.1, -8.5], [2.4, -5.8], [-2.3, -6.0]], pal.mid, m.edge, 0.48);
@@ -707,10 +866,14 @@ function drawSkeletonWarrior(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.fillRect(hx - 0.9, hy - 0.5, 0.85, 0.75);
   ctx.fillRect(hx + 0.45, hy - 0.5, 0.85, 0.75);
 
-  // 骨臂 + 锯齿锈短剑
+  // 骨臂 + 锯齿锈短剑（挥斩）
+  ctx.save();
+  const slash = (j?.strike ?? 0) * 1.12 - (j?.load ?? 0) * 0.6;
+  if (slash) settle(ctx, 1.6 + lean, -14.2, slash);
   strokeSeg(ctx, 1.6 + lean, -14.2, 4.4, -11.6, m.edge, 1.7);
   strokeSeg(ctx, 1.6 + lean, -14.2, 4.4, -11.6, m.boneLit, 0.95);
   poly(ctx, [[4.1, -11.8], [8.8, -17.6], [5.2, -11.0]], m.steelShade, m.edge, 0.45);
+  ctx.restore();
 
   // 残破小圆盾
   ctx.beginPath();
@@ -724,6 +887,7 @@ function drawSkeletonWarrior(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.arc(-2.6, -12.2, 1.1, 0, Math.PI * 2);
   ctx.fillStyle = pal.mid;
   ctx.fill();
+  ctx.restore();
 }
 
 function paintSkeleton(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -732,13 +896,15 @@ function paintSkeleton(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.scale(opts.facing, 1);
   ctx.save();
   ctx.translate(-3.6, -2.5);
+  reactRank(ctx, opts, true);
   ctx.scale(0.94, 0.94);
-  drawSkeletonWarrior(ctx, pal, m, false);
+  drawSkeletonWarrior(ctx, pal, m, false, opts, opts.march?.back, opts.pose?.joints?.back);
   ctx.restore();
   ctx.save();
   ctx.translate(3.3, 1.5);
+  reactRank(ctx, opts, false);
   ctx.scale(1.0, 1.0);
-  drawSkeletonWarrior(ctx, pal, m, true);
+  drawSkeletonWarrior(ctx, pal, m, true, opts, opts.march?.front, opts.pose?.joints?.front);
   ctx.restore();
   ctx.restore();
 }
@@ -747,8 +913,16 @@ function paintSkeleton(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
    9. 小史莱姆（slimelet · 20 金 · 史莱姆分裂小体）
    两团小巧晶莹胶质果冻滴（体积明显小于大史莱姆，内带气泡与阵营色核）
    ========================================================================= */
-function drawTinySlime(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat): void {
+function drawTinySlime(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: FantasyEra2Mat,
+  opts: AngledUnitPaintOpts,
+  offset: number,
+): void {
   drawGroundShadow(ctx, 0.6, 0.6, 5.4, 2.1, 0.26);
+  ctx.save();
+  slimeSquash(ctx, opts, offset);
   const grad = ctx.createRadialGradient(-1.6, -5.2, 0.8, 0, -3.2, 6.2);
   grad.addColorStop(0, m.slimeLit);
   grad.addColorStop(0.58, m.slimeMid);
@@ -775,6 +949,7 @@ function drawTinySlime(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: 
   ctx.ellipse(-1.8, -5.4, 1.4, 0.75, -0.45, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
   ctx.fill();
+  ctx.restore();
 }
 
 function paintSlimelet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -784,12 +959,12 @@ function paintSlimelet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.save();
   ctx.translate(-4.0, -2.2);
   ctx.scale(0.84, 0.84);
-  drawTinySlime(ctx, pal, m);
+  drawTinySlime(ctx, pal, m, opts, 1.7);
   ctx.restore();
   ctx.save();
   ctx.translate(3.8, 1.6);
   ctx.scale(0.96, 0.96);
-  drawTinySlime(ctx, pal, m);
+  drawTinySlime(ctx, pal, m, opts, 0);
   ctx.restore();
   ctx.restore();
 }
@@ -804,9 +979,14 @@ function paintPhantom(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 0.8, 0.8, 6.2, 2.2, 0.16);
+  const floatY = opts.idle || opts.march ? Math.sin(flapPhase(opts, 2.6, 0.4)) * 1.3 : 0;
+  const shimmer = opts.idle ? 0.78 + 0.12 * Math.sin(opts.idle.wheel * 3.1) : 0.84;
+  const j = opts.pose?.joints?.front;
 
   ctx.save();
-  ctx.globalAlpha *= 0.84;
+  ctx.translate(0, floatY);
+  if (j?.lean) settle(ctx, 0, -10.0, j.lean);
+  ctx.globalAlpha *= shimmer;
 
   // 虚化飘散的幽蓝灵雾斗篷下摆（悬空飘动，无实体双脚）
   const bodyGrad = ctx.createLinearGradient(0, -21, 0, 0);
@@ -842,8 +1022,12 @@ function paintPhantom(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.fillRect(-0.7, -18.8, 0.85, 0.6);
   ctx.fillRect(0.55, -18.8, 0.85, 0.6);
 
-  // 幻光长剑（透明晶刃）
+  // 幻光长剑（透明晶刃挥斩）
+  ctx.save();
+  const slash = (j?.strike ?? 0) * 1.12 - (j?.load ?? 0) * 0.58;
+  if (slash) settle(ctx, 2.8, -13.2, slash);
   poly(ctx, [[2.6, -13.6], [10.6, -21.8], [9.6, -18.4], [3.6, -12.2]], 'rgba(210, 246, 255, 0.86)', m.phantomEdge, 0.55);
+  ctx.restore();
 
   ctx.restore();
   ctx.restore();
@@ -885,11 +1069,11 @@ function paintEarthWall(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   poly(ctx, [[3.6, 2.0], [4.4, -11.6], [8.6, -13.1], [7.2, 1.9]], m.stoneLit);
   poly(ctx, [[8.6, -13.1], [10.4, -9.7], [10.0, 1.5], [7.4, 1.8]], m.stoneShade);
 
-  // 岩壁裂纹与阵营标识布条（标明是谁筑的墙）
+  // 岩壁裂纹与阵营标识布条（微风轻拂）
   strokeSeg(ctx, -2.0, -14.2, -0.4, -9.2, m.earthShade, 0.65);
   strokeSeg(ctx, 2.4, -12.4, 3.2, -6.2, m.edgeSoft, 0.6);
-  poly(ctx, [[-1.6, -12.8], [2.4, -12.6], [2.0, -7.2], [0.4, -5.8], [-1.4, -7.4]], pal.mid, m.edgeSoft, 0.45);
-  poly(ctx, [[-1.4, -12.6], [0.4, -12.6], [0.3, -6.1], [-1.2, -7.4]], pal.lit);
+  poly(ctx, flutter(opts.idle, [[-1.6, -12.8], [2.4, -12.6], [2.0, -7.2], [0.4, -5.8], [-1.4, -7.4]], true), pal.mid, m.edgeSoft, 0.45);
+  poly(ctx, flutter(opts.idle, [[-1.4, -12.6], [0.4, -12.6], [0.3, -6.1], [-1.2, -7.4]], true), pal.lit);
 
   ctx.restore();
 }

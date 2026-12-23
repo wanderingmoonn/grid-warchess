@@ -32,7 +32,9 @@ export function createRoomPolling(deps: {
   } = deps;
 
   let roomTimer = 0;
-  let roomReading: { seat: RoomSeat; ticket: RoomPollTicket; done: Promise<string | null> } | null = null;
+  let thinking = false;
+  let interrupted = false;
+  let roomReading: { turnOnly: boolean; seat: RoomSeat; ticket: RoomPollTicket; done: Promise<string | null> } | null = null;
   /** 诊断用：最近一次拉到云端快照的时刻与它的 updated_at */
   let lastSnapAt = 0;
   let lastSnapUpdated = '';
@@ -50,6 +52,7 @@ export function createRoomPolling(deps: {
 
   function stopRoomPolling(): void {
     clearRoomPollTimer();
+    thinking = interrupted = false;
     roomReading = null;
     watchCount = 0;
     setWatchCount(0);
@@ -57,6 +60,7 @@ export function createRoomPolling(deps: {
 
   function startRoomPolling(): void {
     if (signal?.aborted) return;
+    thinking = interrupted = false;
     roomReading = null;
     lastPresenceAt = 0;
     watchCount = 0;
@@ -67,17 +71,17 @@ export function createRoomPolling(deps: {
   function scheduleRoomPoll(delay?: number): void {
     clearRoomPollTimer();
     if (signal?.aborted || !getRoom() || document.visibilityState !== 'visible') return;
-    const beat = delay ?? (draftInProgress() ? 1500
+    const beat = delay ?? (interrupted ? 3000 : thinking ? 2000 : draftInProgress() ? 1500
       : watching() || getChatMode() === 'open' ? 4000 : getChatMode() === 'muted' ? 12000 : 8000);
     roomTimer = window.setTimeout(() => void pollRoom(), beat);
   }
 
-  async function readOnlineRoom(seat: RoomSeat, ticket: RoomPollTicket): Promise<string | null> {
+  async function readOnlineRoom(seat: RoomSeat, ticket: RoomPollTicket, turnOnly: boolean): Promise<string | null> {
     const canApply = () => !signal?.aborted && getRoom() === seat && roomRequests.canApply(ticket);
     try {
       const afterId = getChatCursor();
       const heartbeat = Date.now() - lastPresenceAt >= PRESENCE_BEAT_MS;
-      const update = await fetchRoomUpdate(seat, getRoomRevision(), afterId, heartbeat ? clientId() : undefined);
+      const update = await fetchRoomUpdate(seat, getRoomRevision(), afterId, heartbeat ? clientId() : undefined, turnOnly);
       if (!canApply()) return null;
 
       // 滚动更新期间，旧服务端会回完整快照，聊天和人数可继续用旧接口。
@@ -87,6 +91,8 @@ export function createRoomPolling(deps: {
       ]);
       if (!canApply()) return null;
 
+      thinking = !!update.thinking;
+      interrupted = false;
       lastSnapAt = Date.now();
       lastSnapUpdated = update.updatedAt;
       lastSnapHead = `code=${update.code} turn=${update.turn} current=${update.current}`;
@@ -100,7 +106,7 @@ export function createRoomPolling(deps: {
       }
       if (update.messages) acceptOnlineChat(update.messages.map(chatLineOf));
       else if (oldChat) acceptOnlineChat(oldChat.lines, oldChat.reason);
-      if (onlineComputerReady()) void runAiLoop();
+      if (!thinking && onlineComputerReady()) void runAiLoop();
       return '';
     } catch (err) {
       if (!canApply()) return null;
@@ -110,6 +116,7 @@ export function createRoomPolling(deps: {
         toast(message);
         return null;
       }
+      interrupted = true;
       return message;
     }
   }
@@ -119,7 +126,8 @@ export function createRoomPolling(deps: {
     let read = roomReading?.seat === seat && roomRequests.isCurrent(roomReading.ticket)
       ? roomReading
       : null;
-    if (read && !roomRequests.canApply(read.ticket)) {
+    // 手动同步不能被正在路上的等待方轻量轮询吞掉。
+    if (read && (!roomRequests.canApply(read.ticket) || (manual && read.turnOnly))) {
       await read.done;
       if (!roomRequests.isCurrent(read.ticket)) return;
       return refreshOnlineRoom(seat, manual);
@@ -127,12 +135,13 @@ export function createRoomPolling(deps: {
     if (!read) {
       clearRoomPollTimer();
       const ticket = roomRequests.beginPoll();
-      const done = readOnlineRoom(seat, ticket).finally(() => {
+      const turnOnly = !manual && !interrupted && !seat.spectator && !draftInProgress() && getRoomRevision() >= 0;
+      const done = readOnlineRoom(seat, ticket, turnOnly).finally(() => {
         if (roomReading?.ticket !== ticket) return;
         roomReading = null;
         if (roomRequests.isCurrent(ticket)) scheduleRoomPoll();
       });
-      read = roomReading = { seat, ticket, done };
+      read = roomReading = { seat, ticket, done, turnOnly };
     }
     const message = await read.done;
     if (manual && !signal?.aborted && getRoom() === seat && roomRequests.isCurrent(read.ticket) && message !== null) {
@@ -153,6 +162,15 @@ export function createRoomPolling(deps: {
   signal?.addEventListener('abort', stopRoomPolling, { once: true });
 
   return {
+    get thinking() { return thinking; },
+    onRoomPending() {
+      thinking = true;
+      scheduleRoomPoll();
+    },
+    onRoomInterrupted() {
+      interrupted = true;
+      scheduleRoomPoll(500);
+    },
     get isReading() { return roomReading !== null; },
     get lastSnapAt() { return lastSnapAt; },
     get lastSnapUpdated() { return lastSnapUpdated; },

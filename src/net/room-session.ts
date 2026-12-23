@@ -1,7 +1,7 @@
 import { DEFAULT_PLAYER_NAMES } from '../core/setup.ts';
 import type { Action } from '../core/types.ts';
 import {
-  connectRoom, loadSeat, roomConflict, roomGone, submitRoomAction,
+  connectRoom, loadSeat, roomConflict, roomGone, roomInterrupted, submitRoomAction,
   type RoomRequestGate, type RoomRequestTicket, type RoomSeat, type RoomSnapshot,
 } from './room.ts';
 
@@ -13,6 +13,8 @@ export function createRoomSession(deps: {
   clearRoom: () => void;
   roomRequests: RoomRequestGate;
   startRoomPolling: () => void;
+  onRoomPending?: () => void;
+  onRoomInterrupted?: () => void;
   stopRoomPolling: () => void;
   refreshOnlineRoom: (seat: RoomSeat) => Promise<void>;
   applyRoom: (seat: RoomSeat, snapshot: RoomSnapshot) => void;
@@ -109,7 +111,7 @@ export function createRoomSession(deps: {
   }
 
   async function writeOnline(
-    submit: (seat: RoomSeat, revision: number) => Promise<RoomSnapshot>,
+    submit: (seat: RoomSeat, revision: number) => Promise<RoomSnapshot | { pending: true }>,
     action?: Action,
   ): Promise<void> {
     const seat = getRoom();
@@ -122,12 +124,22 @@ export function createRoomSession(deps: {
       const snapshot = await withRoomWrite(ticket, () => submit(seat, getRoomRevision()));
       if (!isCurrentRoom()) return;
       roomWriting = null;
+      if ('pending' in snapshot) {
+        deps.onRoomPending?.();
+        return;
+      }
       pushOkCount += 1;
       adoptOnlineSnapshot(snapshot, action);
       applied = true;
     } catch (err) {
       if (!isCurrentRoom()) return;
       roomWriting = null;
+      if (roomInterrupted(err)) {
+        // 连接中断不能证明提交失败。先读回权威版本，绝不重放未知结果的动作。
+        toast('暂未收到确认，正在自动同步原房间，请勿重复操作。');
+        deps.onRoomInterrupted?.();
+        return;
+      }
       toast(err instanceof Error ? err.message : '这一步未确认，请刷新房间状态');
       if (roomConflict(err) || roomGone(err)) await refreshOnlineRoom(seat);
     } finally {

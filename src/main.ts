@@ -1410,6 +1410,8 @@ const roomSession = createRoomSession({
   roomRequests,
   startRoomPolling,
   stopRoomPolling: roomPolling.stopRoomPolling,
+  onRoomPending: roomPolling.onRoomPending,
+  onRoomInterrupted: roomPolling.onRoomInterrupted,
   refreshOnlineRoom,
   applyRoom,
   adoptOnlineSnapshot,
@@ -1489,7 +1491,7 @@ function myTurn(): boolean {
   if (!room) return true;
   // 观战位永远"不是我的回合"：这一个判断同时挡住了走子、产兵、提交、认输
   if (room.spectator) return false;
-  return roomRevision >= 0 && !roomSession.isWriting && state.current === room.seat;
+  return roomRevision >= 0 && !roomSession.isWriting && !roomPolling.thinking && state.current === room.seat;
 }
 
 function showBattleStatus(): boolean {
@@ -10927,7 +10929,7 @@ function leaveRoom(): void {
 
 
 function onlineComputerReady(): boolean {
-  if (!room || room.spectator || roomSession.isWriting || roomRevision < 0 || state.winner) return false;
+  if (!room || room.spectator || roomSession.isWriting || roomPolling.thinking || roomRevision < 0 || state.winner) return false;
   if (!draftInProgress(state)) return isAiSide(state, state.current);
   const draft = draftView(state);
   const actor = draft?.phase === 'ban' ? draft.banTurn : draft?.phase === 'pick' ? draft.toAct : null;
@@ -10936,7 +10938,7 @@ function onlineComputerReady(): boolean {
 
 function adoptOnlineInfo(info: RoomInfo): void {
   const seat = room;
-  if (!seat || info.revision !== roomRevision) return;
+  if (!seat || info.revision < roomRevision || (info.revision !== roomRevision && !info.deferred)) return;
   const seated = seat.spectator === true || peersAllSeated(info, seat.seat);
   if (peerSeated !== seated) {
     peerSeated = seated;

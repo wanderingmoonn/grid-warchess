@@ -1,5 +1,5 @@
 import { DEFAULT_PLAYER_NAMES } from '../core/setup.ts';
-import { seatsOf } from '../core/types.ts';
+import { PLAYER_ORDER } from '../core/types.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 import { uiIcon } from './icons.ts';
 import { copyText, showManualCopy } from './clipboard.ts';
@@ -7,7 +7,8 @@ import { inviteLink } from '../net/invite.ts';
 import {
   connectRoom,
   createRoom,
-  fetchRoom,
+  fetchRoomInfo,
+  type RoomInfo,
   loadSeat,
   normalizeCode,
   probeCloud,
@@ -42,8 +43,9 @@ export function openOnlinePanel(host: OnlineHost): void {
   mask.className = 'modal-mask';
 
   const joined = host.room();
-  /** 房间已加载的快照；null 表示还在拉 */
-  let snapshot: RoomSnapshot | null = null;
+  // 面板只消费席位和回合信息，不与棋盘轮询重复下载局面。
+  let snapshot: RoomInfo | null = null;
+  let reading = false;
   let error = '';
   let busy = false;
   let closed = false;
@@ -175,8 +177,7 @@ export function openOnlinePanel(host: OnlineHost): void {
     const snap = snapshot;
     const isWatcher = room.spectator === true;
     const myTurn = snap && !isWatcher ? snap.current === room.seat : false;
-    // 这张桌子有几个座：房间里的 config 说了算（老房间没有 playerCount = 两人局）
-    const tableSeats: PlayerId[] = snap ? seatsOf(snap.state) : ['A', 'B'];
+    const tableSeats = PLAYER_ORDER.slice(0, snap?.playerCount ?? 2);
     const others = tableSeats.filter((x) => x !== room.seat);
     const emptySeats = snap ? others.filter((x) => !snap.seats[x] && !snap.aiSeats.includes(x)) : [];
     const allSeated = snap !== null && emptySeats.length === 0;
@@ -184,7 +185,10 @@ export function openOnlinePanel(host: OnlineHost): void {
     let status = '正在读取房间状态…';
     let statusKind = '';
     if (snap) {
-      if (isWatcher) {
+      if (snap.thinking) {
+        status = '电脑正在后台行动，可继续聊天或查看棋盘。完成后会自动同步。';
+        statusKind = 'wait';
+      } else if (isWatcher) {
         status = `观战中 —— 现在轮到 ${seatName(snap.current)}（最近一次提交：${agoText(snap.updatedAt)}）`;
         statusKind = 'wait';
       } else if (allSeated) {
@@ -196,7 +200,8 @@ export function openOnlinePanel(host: OnlineHost): void {
         status = `还差 ${emptySeats.length} 位没进来。把房间码发给他们，进来就会自动接上。`;
         statusKind = 'wait';
       }
-    } else if (error) {
+    }
+    if (error) {
       status = error;
       statusKind = 'bad';
     }
@@ -241,7 +246,7 @@ export function openOnlinePanel(host: OnlineHost): void {
           <section class="field">
             <div class="field-label">怎么走</div>
             <ul class="online-notes">
-              <li>每步由服务器确认，刷新后可以继续。点「结束回合」交给下一席。</li>
+              <li>每步由服务器确认。等待方在回合交接时同步棋盘，也可点「刷新状态」查看最新局面。</li>
               <li>不想接着打了可以退出房间，本机原来的对局还在。</li>
             </ul>
           </section>
@@ -257,12 +262,16 @@ export function openOnlinePanel(host: OnlineHost): void {
 
   const refresh = async () => {
     const room = host.room();
-    if (!room) return;
+    if (!room || reading || closed) return;
+    reading = true;
     try {
-      snapshot = await fetchRoom(room.code, room);
-      error = snapshot ? '' : '云端找不到这个房间了';
+      snapshot = await fetchRoomInfo(room.code);
+      error = '';
+      if (probe && !probe.ok) void runProbe();
     } catch (err) {
       error = err instanceof Error ? err.message : '读取失败';
+    } finally {
+      reading = false;
     }
     if (!closed) paint();
   };

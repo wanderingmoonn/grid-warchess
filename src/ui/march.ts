@@ -53,8 +53,80 @@ const groups: Record<Travel, string[]> = {
     'mod_paratrooper',
     'mod_pioneer',
     'hmg',
+    'cnt_specops',
+    'cnt_atgm',
+    'goblin-grunt',
+    'goblin-spearthrower',
+    'zombie',
+    'serpent-man',
+    'orc-shaman',
+    'swordsman',
+    'ranger',
+    'priest',
+    'thief',
+    'bard',
+    'witch',
+    'skeleton',
+    'slimelet',
+    'phantom',
+    'slime',
+    'goblin-trapper',
+    'orc-grunt',
+    'orc-chieftain',
+    'mage',
+    'assassin',
+    'berserker',
+    'paladin',
+    'rune-guardian',
+    'treant',
+    'ogre',
+    'minotaur',
+    'troll',
+    'druid',
+    'necromancer',
+    'witch-doctor',
+    'curser',
+    'illusionist',
+    'ghost',
+    'elf-archer',
+    'fire-elemental',
+    'water-elemental',
+    'earth-elemental',
+    'dwarf-king',
+    'slime-giant',
+    'slime-boss',
+    'night-necromancer',
+    'royal-king',
+    'royal-guard',
+    'alchemist',
+    'werewolf',
+    'two-head-giant',
+    'elementalist',
+    'clockwork-golem',
+    'hydra',
+    'assassin-master',
+    'holy-knight-lord',
+    'stone-giant',
+    'elf-queen',
+    'archmage',
+    'sword-saint',
   ],
-  ride: ['knight', 'med_horsearcher', 'hussar', 'gp_cuirassier', 'gp_dragoon'],
+  ride: [
+    'knight',
+    'med_horsearcher',
+    'hussar',
+    'gp_cuirassier',
+    'gp_dragoon',
+    'elite-cavalry',
+    'wolf-rider',
+    'spider-rider',
+    'centaur',
+    'royal-cavalry',
+    'cataphract',
+    'cursed-knight',
+    'hellhound',
+    'unicorn-knight',
+  ],
   elephant: ['anc_elephant'],
   cart: [
     'anc_chariot',
@@ -87,6 +159,36 @@ const groups: Record<Travel, string[]> = {
     'mod_heavy_mortar',
     'minelayer-truck',
     'mod_supply',
+    'ct_infantry',
+    'ct_tank',
+    'ct_howitzer',
+    'ct_recon',
+    'ct_logistics',
+    'ct_sapper',
+    'cnt_heli',
+    'cnt_uav',
+    'cnt_mbt',
+    'cnt_sph',
+    'cnt_mlrs',
+    'cnt_sam',
+    'cnt_mechinf',
+    'cnt_engineer',
+    'cnt_logistics',
+    'poison-bat',
+    'dwarf-siegecart',
+    'griffin-rider',
+    'gargoyle',
+    'harpy',
+    'imp',
+    'air-elemental',
+    'vampire',
+    'phoenix',
+    'dragoon-rider',
+    'bone-dragon',
+    'demon',
+    'angel',
+    'evil-dragon-king',
+    'magic-dragon',
   ],
   ship: [
     'boat',
@@ -98,6 +200,9 @@ const groups: Record<Travel, string[]> = {
     'gp_shipofline',
     'ironclad',
     'mod_destroyer',
+    'cnt_destroyer',
+    'goblin-kayak',
+    'siren',
   ],
 };
 const styles = new Map(
@@ -203,7 +308,29 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     tilt: foot ? 0.062 * weight + 0.036 * swing : ship ? 0.034 * swing : 0.018 * swing,
     travel,
   };
-  if (m.type === 'mod_paratrooper') {
+  if (
+    m.type === 'mod_paratrooper' ||
+    m.type === 'cnt_heli' ||
+    m.type === 'cnt_uav' ||
+    m.type === 'poison-bat' ||
+    m.type === 'phantom' ||
+    m.type === 'griffin-rider' ||
+    m.type === 'gargoyle' ||
+    m.type === 'harpy' ||
+    m.type === 'ghost' ||
+    m.type === 'imp' ||
+    m.type === 'air-elemental' ||
+    m.type === 'night-necromancer' ||
+    m.type === 'vampire' ||
+    m.type === 'phoenix' ||
+    m.type === 'dragoon-rider' ||
+    m.type === 'bone-dragon' ||
+    m.type === 'demon' ||
+    m.type === 'archmage' ||
+    m.type === 'angel' ||
+    m.type === 'evil-dragon-king' ||
+    m.type === 'magic-dragon'
+  ) {
     frame.gliding = true;
     frame.bob = 0;
     frame.tilt = 0;

@@ -1,12 +1,12 @@
 import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
 import { bridgeCombatTarget, migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
-import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
+import { Worker } from 'node:worker_threads';
+import { isAiSide } from '../src/core/ai-meta.ts';
 import { boardIdOf, boardOf } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
-import { ORDER_IDLE, ORDER_UPGRADE } from '../src/core/config.ts';
 import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core/draft.ts';
-import { applyAction, cityTiles, footprintOf, ordersOf, orderSitesOf, visibleTilesOn } from '../src/core/rules.ts';
+import { applyAction, cityTiles, footprintOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
@@ -86,7 +86,12 @@ function info(room) {
 }
 
 function roomHead(room) {
-  return { protocol: room.protocol, credentials: room.credentials, info: info(room) };
+  return {
+    protocol: room.protocol, credentials: room.credentials, info: info(room),
+    // 仅供服务端比较。旧房间没有边界时先下发完整快照，下一次提交补齐。
+    turnStart: room.turnStart ?? room.revision,
+    live: !room.state.winner && !draftInProgress(room.state),
+  };
 }
 
 function persistRoom(room) {
@@ -187,11 +192,19 @@ function actionFrom(raw) {
   return action;
 }
 
-function commit(room, seat, state, undo) {
+function advance(room, state, undo) {
+  // 选卡、胜负、换手或新回合都必须打破等待，同一方连续行动和撤销才可合并。
+  const sameTurn = room.state.current === state.current && room.state.turn === state.turn &&
+    !state.winner && !draftInProgress(room.state) && !draftInProgress(state);
+  room.turnStart = sameTurn ? room.turnStart ?? room.revision : room.revision + 1;
   room.undo = undo;
   room.state = state;
   room.revision += 1;
   room.updated_at = new Date().toISOString();
+}
+
+function commit(room, seat, state, undo) {
+  advance(room, state, undo);
   const data = snapshot(room, seat);
   persistRoom(room);
   return data;
@@ -272,7 +285,55 @@ function applyRoomAction(room, seat, raw) {
   return response;
 }
 
-async function autoTurn(room, seat, expected, commander) {
+// 一房一任务，最多两局并行。排队只记房号和版本，不持有整张大地图。
+const turns = new Map();
+const queue = [];
+let running = 0;
+function runNext() {
+  if (running >= 2 || !queue.length) return;
+  running++;
+  const { code, revision, commander, resolve, reject } = queue.shift();
+  computeTurn(code, revision, commander).then(resolve, reject).finally(() => {
+    running--;
+    turns.delete(code);
+    runNext();
+  });
+}
+
+async function computeTurn(code, revision, commander) {
+  const current = checkedRoom(readRow(TABLE, code));
+  if (current.revision !== revision) fail(409, '棋局已更新，请同步');
+  // 传磁盘格式，交给工作线程还原扩展。已还原的技能包含函数，无法跨线程复制。
+  const encoded = await new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./room-ai.mjs', import.meta.url), { workerData: { stored: current.state, commander } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', () => reject(new Error('电脑回合未返回结果')));
+  });
+  // 思考期间其他席位可以进房。用最新凭证落盘，只允许同一局面提交一次。
+  const fresh = fromDisk(code);
+  if (fresh.revision !== revision || fresh.publicSeed !== current.publicSeed) fail(409, '棋局已更新，请同步');
+  const next = decodeGameState(JSON.parse(encoded) /* 与房间存档共用还原入口 */);
+  if (!next) fail(422, '电脑回合结果无法读取');
+  advance(fresh, migrateBridges(next));
+  persistRoom(fresh);
+  return fresh;
+}
+
+function queueTurn(code, revision, commander) {
+  const existing = turns.get(code);
+  if (existing) {
+    if (existing.revision !== revision || existing.commander !== commander) fail(409, '上一次电脑回合正在收尾');
+    return existing.done;
+  }
+  const done = new Promise((resolve, reject) => queue.push({ code, revision, commander, resolve, reject }));
+  turns.set(code, { revision, commander, done });
+  done.catch(err => console.error('[room-ai]', err.message));
+  runNext();
+  return done;
+}
+
+async function autoTurn(room, seat, expected, commander, background) {
   const { state } = room;
   const actor = state.current;
   if (state.winner) fail(409, '对局已结束');
@@ -291,44 +352,10 @@ async function autoTurn(room, seat, expected, commander) {
   if (commander ? !(state.config.commanderMode && actor === seat) : !isAiSide(state, actor)) {
     fail(403, '当前没有可执行的电脑回合');
   }
-  const engine = engineForAi({ level: aiLevelOf(state), brain: state.config.aiBrain }) === 'v3'
-    ? await import('../src/core/ai-v3.ts') : await import('../src/core/ai.ts');
-  const fresh = fromDisk(room.code);
-  if (fresh.revision !== expected) fail(409, '棋局已更新，请重试');
-  const budget = { ...DEFAULT_BUDGET };
-  if (commander) {
-    const head = ordersOf(state, actor)[0];
-    const site = orderSitesOf(state, actor)[0] || null;
-    Object.assign(budget, {
-      maxRecruit: head && head !== ORDER_IDLE && head !== ORDER_UPGRADE ? 1 : 0,
-      maxUpgrade: head === ORDER_UPGRADE ? 1 : 0,
-      order: head !== ORDER_IDLE && head !== ORDER_UPGRADE ? head : null, orderSite: site,
-    });
-  }
-  const rejected = new Set();
-  const stall = engine.aiStallGuard();
-  const cap = Math.min(240, aiStepCap(state));
-  let next = state;
-  for (let n = 0; n < cap && !next.winner && next.current === actor; n += 1) {
-    const action = engine.aiNextAction(next, budget, rejected);
-    if (!action || action.type === 'END_TURN') break;
-    const result = applyAction(next, action, actor);
-    const key = engine.aiActionKey(action);
-    if (!result.ok) {
-      rejected.add(key);
-      continue;
-    }
-    next = result.state;
-    if (action.type === 'RECRUIT') budget.recruited += 1;
-    if (action.type === 'UPGRADE') budget.upgraded += 1;
-    if (stall.note(key, engine.aiProgressFingerprint(next))) break;
-  }
-  if (!next.winner && next.current === actor) {
-    const end = applyAction(next, { type: 'END_TURN' }, actor);
-    if (!end.ok) fail(422, '电脑回合暂时无法结束');
-    next = end.state;
-  }
-  return commit(fresh, seat, next);
+  const done = queueTurn(room.code, expected, commander);
+  // 新客户端经原有轮询取结果。旧客户端等同一个任务，每个响应按自己的视野裁剪。
+  if (background) return { pending: true };
+  return snapshot(await done, seat);
 }
 
 function chat(room, seat, body) {
@@ -375,7 +402,8 @@ function readRequest(code, op, body) {
     if (validHead && header.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
     const access = validHead ? header : roomHead(room());
     if (!validHead) remember(access);
-    const head = access.info;
+    const head = turns.get(code)?.revision === access.info.revision
+      ? { ...access.info, thinking: true } : access.info;
     if (op === 'info') return head;
     const seat = authorizedSeat(access, body.token);
     if (body.token && !seat) fail(403, '席位凭证无效');
@@ -386,7 +414,12 @@ function readRequest(code, op, body) {
     }
     if (op === 'presence') return { watchers: countPresence(head.code, seat, body.clientId) };
 
-    const result = body.sinceRevision === head.revision ? { ...head } : snapshot(room(), seat, head);
+    const waiting = body.turnOnly === true && seat && seat !== head.current && access.live &&
+      Number.isSafeInteger(body.sinceRevision) && body.sinceRevision >= access.turnStart &&
+      body.sinceRevision < head.revision;
+    const result = body.sinceRevision === head.revision || waiting ? { ...head } : snapshot(room(), seat, head);
+    // 只更新席位、聊天和观战人数，客户端不能用这个版本号冒充已收到的棋盘。
+    if (waiting) result.deferred = true;
     if (body.chatAfter !== undefined) result.messages = chatAfter(head.code, body.chatAfter);
     if (body.presenceId !== undefined) result.watchers = countPresence(head.code, seat, body.presenceId);
     return result;
@@ -410,6 +443,6 @@ export async function roomRequest(code, op, body) {
     if (!room.undo || seat !== room.state.current || room.state.winner) fail(409, '当前没有可撤回的联机行动');
     return commit(room, seat, room.undo);
   }
-  if (op === 'auto') return autoTurn(room, seat, body.revision, body.commander === true);
+  if (op === 'auto') return autoTurn(room, seat, body.revision, body.commander === true, body.background === true);
   fail(404, '未知房间操作');
 }

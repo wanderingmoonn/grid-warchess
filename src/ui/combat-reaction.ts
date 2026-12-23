@@ -38,6 +38,15 @@ const works = new Set([
   'mod_mgbunker',
   'mod_concretewall',
   'mod_dragonsteeth',
+  'ct_pillbox',
+  'ct_industrial',
+  'camp6',
+  'cnt_armorwall',
+  'cnt_bunker',
+  'cnt_hq',
+  'goblin-warcamp',
+  'earth-wall',
+  'dragon-egg',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
@@ -157,7 +166,30 @@ function stagger(o: AngledUnitPaintOpts, r: Reaction, recoil: number, down: numb
   return { ...o, pose, march };
 }
 
-const motorized = new Set(['tank', 'crew', 'mod_heavytank', 'mod_spg', 'mod_supply', 'minelayer-truck']);
+const motorized = new Set([
+  'tank',
+  'crew',
+  'mod_heavytank',
+  'mod_spg',
+  'mod_supply',
+  'minelayer-truck',
+  'ct_infantry',
+  'ct_tank',
+  'ct_howitzer',
+  'ct_recon',
+  'ct_logistics',
+  'ct_sapper',
+  'cnt_heli',
+  'cnt_uav',
+  'cnt_mbt',
+  'cnt_sph',
+  'cnt_mlrs',
+  'cnt_sam',
+  'cnt_mechinf',
+  'cnt_engineer',
+  'cnt_logistics',
+  'clockwork-golem',
+]);
 // 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
 function wreck(c: CanvasRenderingContext2D, t: number) {
   c.save();
