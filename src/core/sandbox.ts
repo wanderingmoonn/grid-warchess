@@ -20,11 +20,11 @@ import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } fro
 
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
-import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi } from './rules.ts';
+import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi, addSeat, removeSeat, refreshMemory } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
 import { marksOf, removeMark } from './marks.ts';
 import type { BoardId, GameState, ItemInstance, PlayerId, Terrain, Unit } from './types.ts';
-import { godFreeItem } from './types.ts';
+import { godFreeItem, PLAYER_ORDER, seatsOf } from './types.ts';
 import { addItem, canAddItem, itemDefIn, itemTableFor } from './items.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
@@ -498,6 +498,125 @@ export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
   next.units = next.units.filter((u) => u.owner !== owner);
   for (const u of doomed) removeUnitBridge(next, u);
   return { ok: true, state: next };
+}
+
+/**
+ * **把一个阵营（席位）整个删掉**（上帝模式「世界修改 → 阵营管理」的「删除阵营」）。
+ *
+ * 做三件事：清走它的兵、清掉它名下的城（变回平地）、把它从 `s.seats` 摘掉。
+ * 席位是数据（`s.seats` / `seatsOf`），摘掉之后它就不参与轮转、不再出现在面板里。
+ *
+ * 留一条底线：**场上至少留两家**——全删光就没法玩了（`s.current` 指向一个不存在的席位，
+ * 轮转也会停死）。已经只剩两家时拒绝，并给出原因。
+ *
+ * 和其它沙盒动作一样：克隆再改，失败整块丢掉。
+ */
+export function removeSeatWithThings(s: GameState, owner: PlayerId): SandboxResult {
+  const remaining = seatsOf(s).filter((p) => p !== owner);
+  if (remaining.length < 2) {
+    return { ok: false, reason: '场上至少得留两家阵营（再删就没法玩了）' };
+  }
+  const next = clone(s);
+  const doomed = next.units.filter((u) => u.owner === owner);
+  next.units = next.units.filter((u) => u.owner !== owner);
+  for (const u of doomed) removeUnitBridge(next, u);
+  /* 它名下的城：删掉（和橡皮擦城一个效果：城格退回平地） */
+  const gone = new Set(next.cities.filter((c) => c.owner === owner).map((c) => c.id));
+  if (gone.size > 0) {
+    next.cities = next.cities.filter((c) => !gone.has(c.id));
+    for (const grid of [next.tiles, ...Object.values(next.boards ?? {}).map((b) => b.tiles)]) {
+      for (const t of grid) {
+        if (t.cityId && gone.has(t.cityId)) {
+          t.cityId = null;
+          t.terrain = 'plain';
+        }
+      }
+    }
+  }
+  removeSeat(next, owner);
+  /* 当前行动方被删了 → 落到剩下的第一家（不然 s.current 指向一个不存在的席位） */
+  if (next.current === owner) next.current = remaining[0]!;
+  refreshMemory(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * **在场上加一个阵营**（上帝模式「世界修改 → 阵营管理」的「增加阵营」）。
+ *
+ * 直接调规则层的 `addSeat`（和关卡/收容物认领席位同一个函数）：
+ *   · 取一个没用过的座位 id（`PLAYER_ORDER` A→F 里找一个空的；A~F 全被占就报错）；
+ *   · 默认**真人操控**（`controller: human / local`）——上帝模式里玩家自己就能指挥它；
+ *   · 可选给一座城（`city`）与一些钱（`gold`，默认 0）——没有城也没兵的空席
+ *     在标准局里会被判出局，所以这里允许传 `city`。
+ */
+export function addSeatForGod(
+  s: GameState,
+  opts: { id?: PlayerId; name?: string; city?: { x: number; y: number; era?: number }; gold?: number } = {},
+): SandboxResult {
+  const used = new Set(seatsOf(s));
+  const id = opts.id ?? PLAYER_ORDER.find((p) => !used.has(p));
+  if (!id) return { ok: false, reason: 'A~F 六个座位 id 都被占用了' };
+  if (used.has(id)) return { ok: false, reason: `席位 ${id} 已经在场上了` };
+  const next = clone(s);
+  try {
+    addSeat(next, {
+      id,
+      controller: { kind: 'human', playerId: 'local' },
+      ...(opts.name ? { name: opts.name } : {}),
+      ...(opts.city ? { city: opts.city } : {}),
+    });
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : '加不了这个阵营' };
+  }
+  if (typeof opts.gold === 'number' && opts.gold > 0 && next.players[id]) next.players[id].gold = opts.gold;
+  refreshMemory(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * **把一方的全部东西（兵 + 城）改归另一方**（上帝模式「世界修改 → 阵营管理」的「改归属」）。
+ *
+ * 用途：上帝模式里想"把蓝方并入红方"、或者把某家的地盘转给另一家。
+ * 原方还留在场上（只是变成空壳，没有兵也没有城）。
+ */
+export function transferOwnership(s: GameState, from: PlayerId, to: PlayerId): SandboxResult {
+  if (from === to) return { ok: false, reason: '两边是同一家' };
+  if (!seatsOf(s).includes(to)) return { ok: false, reason: '没有这个阵营' };
+  const next = clone(s);
+  let moved = 0;
+  for (const u of next.units) {
+    if (u.owner === from) {
+      u.owner = to;
+      moved += 1;
+    }
+  }
+  for (const c of next.cities) {
+    if (c.owner === from) {
+      c.owner = to;
+      moved += 1;
+    }
+  }
+  if (moved === 0) return { ok: false, reason: '这一方没有兵也没有城' };
+  return { ok: true, state: next };
+}
+
+/**
+ * **重建一座城**（上帝模式「世界修改 → 阵营管理」的「重建城市」）。
+ *
+ * 给一家没有城（或城被打光）的阵营造一座新城里——位置由调用方从棋盘上挑（`{x,y}` 是
+ * 2×2 的左上角；`placeCity` 能查合法位置）。有城之后这家才能造兵、也才不算出局。
+ */
+export function rebuildCityFor(
+  s: GameState,
+  owner: PlayerId,
+  x: number,
+  y: number,
+  era: number,
+): SandboxResult {
+  if (!seatsOf(s).includes(owner)) return { ok: false, reason: '没有这个阵营' };
+  const why = sandboxCityProblem(s, x, y);
+  if (why) return { ok: false, reason: why };
+  return placeCity(s, owner, x, y, era);
 }
 
 /**

@@ -2537,7 +2537,8 @@ export function generateMultiLayout(
   seed: number,
   unitPool: string[] = ['infantry', 'archer'],
   opts: {
-    players: 3 | 4;
+    /** 几家：3~6（不收 2 人，那是 `generateLayout` 的活） */
+    players: 3 | 4 | 5 | 6;
     citySize?: number;
     style?: MapStyle;
     mapGenerationVersion?: MapOptions['mapGenerationVersion'];
@@ -2713,6 +2714,19 @@ export function generateMultiLayout(
     return out;
   };
 
+  /*
+   * 城位（按家数分）：
+   *   · 3 家：内切圆三等分，顶点朝上；
+   *   · 4 家：四角（单城）或田字四区（双城）；
+   *   · 5/6 家（单城）：**内切圆等分**——5 等分 72° 一圈，6 等分 60° 一圈，
+   *     半径取 0.40（比 3 家的 0.34 大一点：5/6 座城挤在同一圈上，往外放才不会贴脸）。
+   *     外圈八点环不够 5/6 家用（那是 4 家双城专用的 8 个固定格点）。
+   */
+  const ringOf = (count: number, radius: number): Pos[] => {
+    const start = -90;
+    const step = 360 / count;
+    return Array.from({ length: count }, (_, i) => fromAngle(start + i * step, radius));
+  };
   const anchors: Pos[] = (() => {
     if (perPlayer === 2 && n === 4) return quadAnchors();
     if (perPlayer === 2) {
@@ -2720,16 +2734,18 @@ export function generateMultiLayout(
       const off = Math.floor(rng() * ring.length);
       return Array.from({ length: totalCities }, (_, i) => ring[(off + i) % ring.length]!);
     }
-    return n === 4
-      ? // 四角：矩形四等分，旋转 90° 之后完全重合
-        [
-          { x: margin, y: margin },
-          { x: w - margin - citySize, y: margin },
-          { x: w - margin - citySize, y: h - margin - citySize },
-          { x: margin, y: h - margin - citySize },
-        ]
-      : // 三家：内切圆三等分，顶点朝上
-        [-90, 30, 150].map((deg) => fromAngle(deg, Math.min(w, h) * 0.34));
+    if (n === 4) {
+      // 四角：矩形四等分，旋转 90° 之后完全重合
+      return [
+        { x: margin, y: margin },
+        { x: w - margin - citySize, y: margin },
+        { x: w - margin - citySize, y: h - margin - citySize },
+        { x: margin, y: h - margin - citySize },
+      ];
+    }
+    if (n >= 5) return ringOf(n, Math.min(w, h) * 0.4);
+    // 三家：内切圆三等分，顶点朝上
+    return ringOf(3, Math.min(w, h) * 0.34);
   })();
 
   /**
@@ -2800,6 +2816,53 @@ export function generateMultiLayout(
     }
   }
 
+  /**
+   * **五家六家的地貌**（不走四家那套 90° 旋转，也没有三家那套配平分支）：
+   * 随机撒「团块」——每家 Voronoi 区域里撒同样多的团块，各自长在 regionOf 判给它的格子上；
+   * 这是「一起玩一局有意思的图」的定位（不是严格公平），不追求逐格镜像。
+   *
+   * 地貌按 `style` 三档：`open` 只撒一点树林，横河撒水（沿一条弧带）+ 树林，
+   * 纵河/横岭/纵岭撒两档（水/山 + 树林）；地形只用本体四种。
+   */
+  const paintBlobsForMany = (): void => {
+    const s0 = style;
+    const isWater = s0 === 'river-h' || s0 === 'river-v' || s0 === 'river';
+    const isRidge = s0 === 'ridge';
+    const hazard: Terrain | null = isWater ? 'water' : isRidge ? 'mountain' : null;
+    /** 在某家的区域里挑一格空地（不是城/城郊/已有地形） */
+    const pickInRegion = (region: number): { x: number; y: number } | null => {
+      for (let k = 0; k < 40; k += 1) {
+        const x = 1 + Math.floor(rng() * (w - 2));
+        const y = 1 + Math.floor(rng() * (h - 2));
+        if (apron.has(y * w + x) || cityCells.has(y * w + x)) continue;
+        if (at(c, x, y) !== 'plain') continue;
+        if (regionOf(x, y) !== region) continue;
+        return { x, y };
+      }
+      return null;
+    };
+    /** 每家：一个天险团 + 一个树林团（`hazard` 为空时只有树林团） */
+    const area = Math.max(6, Math.round((w * h) / (n * 26)));
+    for (let r = 0; r < n; r += 1) {
+      const seedH = hazard ? pickInRegion(r) : null;
+      if (hazard && seedH) {
+        blob(seedH.x, seedH.y, hazard, Math.round(area * 0.9), (x, y) => {
+          if (apron.has(y * w + x) || cityCells.has(y * w + x)) return false;
+          if (regionOf(x, y) !== r) return false;
+          return true;
+        });
+      }
+      const seedF = pickInRegion(r);
+      if (seedF) {
+        blob(seedF.x, seedF.y, 'forest', Math.round(area * 0.6), (x, y) => {
+          if (apron.has(y * w + x) || cityCells.has(y * w + x)) return false;
+          if (regionOf(x, y) !== r) return false;
+          return true;
+        });
+      }
+    }
+  };
+
   /*
    * ---- 扩展地貌（高原 / 峡谷 / 沼泽 / 群岛 / 大川）----
    *
@@ -2835,6 +2898,12 @@ export function generateMultiLayout(
       grow: (x, y, t, area) => growRegion(c, rng, { x, y }, t, area, cityCells),
       pick: (zone) => pickSeed(c, rng, zoneOf2, zone, cityCells),
     });
+  } else if (n > 4) {
+    /*
+     * **五家六家不走四人图那套 90° 旋转**（对 5/6 个城位没有意义），改用「随机团块」：
+     * 只靠 `regionOf` 的 Voronoi 分区做配平，确保每家周围长得差不多一样多，不追求逐格对称。
+     */
+    paintBlobsForMany();
   } else if (n === 4) {
     // 四分之一画好，旋转三次铺满
     const qw = Math.floor(w / 2);
@@ -3355,10 +3424,14 @@ export function generateMultiLayout(
     citiesB: citiesOfPlayer(1),
     citiesC: n >= 3 ? citiesOfPlayer(2) : undefined,
     citiesD: n >= 4 ? citiesOfPlayer(3) : undefined,
+    citiesE: n >= 5 ? citiesOfPlayer(4) : undefined,
+    citiesF: n >= 6 ? citiesOfPlayer(5) : undefined,
     spawnsA: spawnsOfPlayer(0),
     spawnsB: spawnsOfPlayer(1),
     spawnsC: n >= 3 ? spawnsOfPlayer(2) : undefined,
     spawnsD: n >= 4 ? spawnsOfPlayer(3) : undefined,
+    spawnsE: n >= 5 ? spawnsOfPlayer(4) : undefined,
+    spawnsF: n >= 6 ? spawnsOfPlayer(5) : undefined,
     style,
     symmetry: n === 4 ? 'fair' : 'fair',
     layout: 'diagonal',

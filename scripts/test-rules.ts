@@ -104,6 +104,8 @@ import { fullUnitCatalog, unitDigest } from './lib/unit-digest.ts';
 import { CARD_PRIOR, CARD_PRIOR_META } from './lib/card-prior.table.ts';
 import { stateToFixedMap } from '../src/core/map-export.ts';
 import {
+  addSeatForGod,
+  removeSeatWithThings,
   clearUnits,
   deleteUnitsInRect,
   fillUnitsInRect,
@@ -13121,6 +13123,52 @@ test('撤走部队只撤兵，城留着当靶子', () => {
   assert.equal(again.ok, false, '本来就没兵了，要如实说');
 });
 
+test('上帝模式 · 删除阵营：清兵清城并摘掉席位；至少留两家', () => {
+  const s = fresh({ godMode: true, playerCount: 3 }, 4242);
+  const seatsBefore = seatsOf(s).length;
+  const r = removeSeatWithThings(s, 'C');
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.seats?.some((x) => x.id === 'C'), false, 'C 席位被摘掉了');
+  assert.equal(seatsOf(r.state).length, seatsBefore - 1, '在场席位少了一个');
+  assert.equal(r.state.units.filter((u) => u.owner === 'C').length, 0, 'C 的兵清光了');
+  assert.equal(r.state.cities.filter((c) => c.owner === 'C').length, 0, 'C 的城清光了');
+  assert.equal(r.state.seats?.some((x) => x.id === 'A'), true, '别的席位还在');
+  /* 只剩两家时再删 ↓ 要被拒绝 */
+  const s2 = fresh({ godMode: true }, 4242);
+  const blocked = removeSeatWithThings(s2, 'B');
+  assert.equal(blocked.ok, false, '至少留两家：只剩两家时不允许再删');
+  assert.ok(!blocked.ok && blocked.reason.includes('至少'), '原因要说清楚');
+});
+
+test('上帝模式 · 增加阵营：取空座位 id（默认真人），占满 A~F 后拒绝', () => {
+  const s = fresh({ godMode: true }, 4242);
+  const r = addSeatForGod(s);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const added = seatsOf(r.state).find((p) => !seatsOf(s).includes(p));
+  assert.equal(added, 'C', '红蓝之后取的下一个空座位是 C');
+  assert.equal(r.state.seats?.find((x) => x.id === 'C')?.controller.kind, 'human', '默认真人操控');
+  assert.ok(r.state.players['C'], 'players[C] 补了默认资料');
+  /* 一路加点：A~F 六个占满后拒绝 */
+  let cur = r.state;
+  for (const p of ['D', 'E', 'F']) {
+    const x = addSeatForGod(cur);
+    assert.ok(x.ok, x.ok ? '' : x.reason);
+    cur = x.state;
+  }
+  assert.equal(seatsOf(cur).length, 6, '六家都在场');
+  const full = addSeatForGod(cur);
+  assert.equal(full.ok, false, 'A~F 占满后拒绝');
+});
+
+test('上帝模式 · 五家 / 六家随机图能开局（不再要求手绘地图）', () => {
+  const cfg = { size: 24, playerCount: 6 as const, godMode: true };
+  const s = createMatch({ ...BASE, ...cfg, enabledUnits: ['infantry', 'archer'] }, 777);
+  assert.equal(seatsOf(s).length, 6, '六家都在');
+  assert.equal(s.cities.length, 6, '每家一座城');
+  for (const p of seatsOf(s)) assert.equal(citiesOf(s, p).length, 1, `${p} 有一座城`);
+  assert.ok(s.units.length > 0, '出生点也摆了兵');
+});
+
 test('上帝模式不按"没城"判负，正常对局照旧判', () => {
   const s = fresh({ godMode: true });
   const aCities = s.cities.filter((c) => c.owner === 'A');
@@ -24547,12 +24595,12 @@ test('takeCity(capture)：占领后判赢，且"原主"不因 formerOwner 被清
   assert.equal(after.state.winner, 'A', '占领盯住的那座城就该判赢（另一座还在也一样）');
 });
 
-test('六人局没有城位时明确报错，不静默退回四人图', () => {
-  assert.throws(
-    () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
-    /城位|第 5\/6 席/,
-    '随机生成器不摆第 5 家，必须直接说清楚而不是开出一局四家的图',
-  );
+test('六人局随机图现在能开局（不再要求手绘地图）：六家各一座城', () => {
+  /* 旧口径：随机生成器只摆 2~4 家，六人局直接抛「没有城位」。
+   * 现在 `generateMultiLayout` 收下了 5/6 家（内切圆等分一圈城位），随机图也能开六家局。 */
+  const s = createMatch({ ...DEFAULT_CONFIG, playerCount: 6, size: 24 }, 12);
+  assert.equal(seatsOf(s).length, 6, '六家都在场');
+  for (const p of seatsOf(s)) assert.equal(citiesOf(s, p).length, 1, `${p} 有一座城`);
 });
 
 test('行动权按座位环转，出局的座位被跳过', () => {

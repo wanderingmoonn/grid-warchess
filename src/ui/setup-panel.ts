@@ -492,9 +492,11 @@ export function openSetupPanel(
      */
     const clampSeatsToMap = (): void => {
       if (config.level) return;
-      const extra = config.fixedMap?.cities;
-      const max = extra?.F ? 6 : extra?.E ? 5 : 4;
-      if ((config.playerCount ?? 2) > max) config.playerCount = max as SeatCount;
+      /*
+       * 5/6 家随机图现在也支持（`generateMultiLayout` 收下了 5/6）——固定图没有
+       * 第 5/6 席的城位也走随机图，所以这里**不再把人数收回 4**。
+       */
+      if ((config.playerCount ?? 2) > 6) config.playerCount = 6 as SeatCount;
     };
 
     // 上一次的选择（存下来的 config）可能带着"第六时代"，而这一次的扩展勾选
@@ -926,26 +928,17 @@ export function openSetupPanel(
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
-      const mySeat = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount)
+      const mySeat = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, playerCount)
         .find((p) => !(config.aiSeats ?? []).includes(p)) ?? 'A';
       const openingGold = (era: number) => challengeOpeningGold(
         config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), challengePlayerLimits({ config }).goldPct,
       );
       /*
-       * 5/6 席只走"地图自带城位"（2026-12-01）。
-       *
-       * 随机生成器只摆 2~4 家，第六家没有城位可站；所以这两档只有在所选
-       * 手绘地图写了 `cities.E` / `cities.F` 时才出现——按钮本身就是一句
-       * "这张图支持几家"，比开完局再报错清楚。
+       * 5/6 席：随机生成器现在也能摆（`generateMultiLayout` 收下了 5/6 家——城位内切圆
+       * 等分一圈，见 `paintBlobsForMany` / `ringOf`），所以**不再只认手绘地图**。
+       * 固定图若能提供 `cities.E` / `cities.F` 就用它的城位；没有就走随机图。
        */
-      const fixedExtraCities = config.fixedMap?.cities;
-      const canFive = !!fixedExtraCities?.E;
-      const canSix = canFive && !!fixedExtraCities?.F;
-      const seatChoices: SeatCount[] = [
-        2, 3, 4,
-        ...(canFive ? [5 as const] : []),
-        ...(canSix ? [6 as const] : []),
-      ];
+      const seatChoices: SeatCount[] = [2, 3, 4, 5, 6];
       const playerChips = seatChoices
         .map(
           (n) =>
@@ -1398,9 +1391,9 @@ export function openSetupPanel(
        * 会选的；三家四家局的组合太多（八种），列成档位等于让人在菜单里做题，
        * 所以改成**每一席一个开关**，点一下翻转。
        */
-      const seatLabel: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+      const seatLabel: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方', E: '紫方', F: '青方' };
       const aiSeatSet = new Set<string>(config.aiSeats ?? []);
-      const multiSeatChips = ['A', 'B', 'C', 'D']
+      const multiSeatChips = ['A', 'B', 'C', 'D', 'E', 'F']
         .slice(0, playerCount)
         .map(
           (p) =>
@@ -1533,12 +1526,12 @@ export function openSetupPanel(
               ${
                 levelOn
                   ? `<div class="field-hint">${levelAiText}</div>`
+                  : config.godMode && playerCount === 2
+                  ? `<div class="field-hint">纯单人沙盒：自由摆放，点击「交给 AI」演示。</div>`
                   : playerCount > 2
                   ? `<div class="chip-row">${multiSeatChips}</div>
               <div class="field-hint">点击席位切换真人 / 电脑。</div>
               ${config.aiSeats && config.aiSeats.length > 0 ? aiLevelChips : ''}`
-                  : config.godMode
-                  ? `<div class="field-hint">纯单人沙盒：自由摆放，点击「交给 AI」演示。</div>`
                   : `<div class="chip-row">
                 <button class="chip ${!config.aiOpponent && !config.aiAlly ? 'active' : ''}" data-ai="0">双人热座</button>
                 <button class="chip ${config.aiOpponent && !config.aiAlly ? 'active' : ''}" data-ai="1">人机对战</button>
@@ -1585,9 +1578,9 @@ export function openSetupPanel(
                 <button class="chip ${!config.commanderMode && !config.godMode ? 'active' : ''}" data-role="full" ${roleLock ? 'disabled' : ''} title="每个单位都由你自己走、自己打">亲自指挥</button>
                 <button class="chip ${config.commanderMode ? 'active' : ''}${roleLock ? ' is-locked' : ''}" data-role="commander" ${roleLock ? 'disabled' : ''} title="你只排接下来几回合造什么，建造、移动、攻击、升级全部由 AI 执行">指挥官模式</button>
                 ${
-                  playerCount > 2
-                    ? ''
-                    : `<button class="chip ${config.godMode ? 'active' : ''}${roleLock ? ' is-locked' : ''}" data-role="god" ${roleLock ? 'disabled' : ''} title="纯单人沙盒：不要金币、不看回合，随手摆兵摆城，然后让 AI 同时操控两边打给你看">上帝模式</button>`
+                  /* 上帝模式现在支持三家及以上（5/6 家随机图也能开；「阵营管理」可以加/删阵营、
+                     改归属），所以人数 > 2 时也把「上帝模式」摆出来。 */
+                  `<button class="chip ${config.godMode ? 'active' : ''}${roleLock ? ' is-locked' : ''}" data-role="god" ${roleLock ? 'disabled' : ''} title="纯单人沙盒：不要金币、不看回合，随手摆兵摆城，然后让 AI 同时操控两边打给你看">上帝模式</button>`
                 }
               </div>
               ${config.godMode || config.commanderMode ? `<div class="field-hint">${
@@ -2561,7 +2554,7 @@ export function openSetupPanel(
               : config.level?.seats?.cities?.[p as 'C' | 'D']?.length ?? 0;
         return `${seatLabel[p] ?? p}：${troops} 兵 · ${cities} 城`;
       };
-      const others = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
+      const others = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
       const extraPacks = extraPacksOf(config);
       const fixedLine = [
         `${eraDef(config.startEra).name}（开局 ${openingGold(config.startEra)} 金）`,
@@ -3556,6 +3549,14 @@ export function openSetupPanel(
           if (config.twoCities) {
             const need = twoCityMinSize(2, config.playerCount === 4 ? 4 : 3);
             if (config.size < need) config.size = need;
+          }
+          /* 5/6 家：**单城**随机图要求足够大（20 以上才放得开一圈城 + 团块）；
+           * 手绘固定图有自己的尺寸，不动。双城市不适用于 5/6（上面 >4 时已关）。 */
+          if (config.playerCount > 4) {
+            config.twoCities = false;
+            if (config.size < 20 && !config.fixedMap) {
+              config.size = Math.max(config.size, 20);
+            }
           }
         }
         // 回到两人局：双城市开局这个开关不适用（两家本来就两座城），顺手关掉

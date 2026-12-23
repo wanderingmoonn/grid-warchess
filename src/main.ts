@@ -134,6 +134,7 @@ import {
   utype,
 } from './core/rules.ts';
 import {
+  addSeatForGod,
   clearUnits,
   deleteUnitsInRect,
   fillUnitsInRect,
@@ -146,7 +147,9 @@ import {
   rectOf,
   rectW,
   removeAt,
+  removeSeatWithThings,
   sandboxCityProblem,
+  transferOwnership,
   translateUnitsInRect,
   unitsInRect,
 } from './core/sandbox.ts';
@@ -229,7 +232,7 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godFieldHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
@@ -1609,7 +1612,7 @@ function selectedCity(s: GameState): City | undefined {
 /**
  * 面板输入。
  *
- * 上帝模式的两段侧栏片段（`godShelf` 货架、`godField` 场上）在这里拼好。
+ * 上帝模式的侧栏片段（`godShelf` 货架）在这里拼好。
  *
  * ⚠️ 别在 `godUi()` 里调 `panelInput()`：`panelInput` → `godShelfHtml(godUi())` →
  * `godUi()` 是个回路（2026-12-14 G4 踩过：`godUi().detail = godDetailHtml()` →
@@ -1696,16 +1699,15 @@ function panelInput(known?: PlayerView): PanelInput {
      */
     battleCard: state.winner !== null && replay === null,
     /*
-     * 上帝模式（2026-12-14 G4）：侧栏做成「标签页 + 当前页」。
+     * 上帝模式：侧栏做成「标签页 + 当前页」。
      * 三个字段只在上帝模式传；普通对局面板没有标签页（`godTab === undefined`）。
      *
      *   · `godShelf` — 货架页的内容（godShelfHtml）；
-     *   · `godField` — 战场概览页里那张 god 专属的「场上」卡（godFieldHtml：
-     *     两边兵数/城数 + 撤走部队）。
+     *   · `godWorld` — 世界修改页（地形 / 纬度手数 / **阵营管理**：兵数·撤走部队·删除阵营·增加阵营）；
+     *   · `godItems` — 物品增删页（godItemsHtml）。
      *
-     * 两段 HTML 在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
-     * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
-     * 同时省的也是这两段。
+     * HTML 在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
+     * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释）。
      */
     /* 单位侧栏页签：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
     ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
@@ -1722,7 +1724,6 @@ function panelInput(known?: PlayerView): PanelInput {
           godTab,
           godTop,
           godShelf: godShelfHtml(godUi()),
-          godField: godFieldHtml(godUi()),
           godWorld: godWorldHtml(godUi()),
           godItems: godItemsHtml(godUi()),
         }
@@ -6572,7 +6573,48 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'god-clear': {
-      godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
+      /* 席位 id 开放后按「这一局在场席位」认（不再只认红蓝两家）：找不到就当 A */
+      const who = seatsOf(state).find((seat) => seat === el.dataset.side) ?? 'A';
+      godApply(clearUnits(state, who));
+      return;
+    }
+
+    /*
+     * 阵营管理（上帝模式「世界修改」页）：删除阵营 / 增加阵营。
+     * 两个都走 core/sandbox.ts 的纯函数（清兵清城再摘席 / addSeat 取空座位）；失败把原因 toast 出来。
+     */
+    case 'god-seat-remove': {
+      const who = seatsOf(state).find((seat) => seat === el.dataset.side);
+      if (!who) {
+        toast('没有这个阵营');
+        return;
+      }
+      godApply(removeSeatWithThings(state, who));
+      return;
+    }
+
+    case 'god-seat-add': {
+      const r = addSeatForGod(state);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      godApply(r);
+      return;
+    }
+
+    /*
+     * 改归属：把 A 的兵和城改归 B（上帝模式「世界修改 → 阵营管理」里的调试用）。
+     * 面板上目前固定是「第 1 家 → 第 2 家」；想换别家的话先删掉不要的那家（或直接摆兵）。
+     */
+    case 'god-seat-shift': {
+      const from = seatsOf(state).find((seat) => seat === el.dataset.from) ?? seatsOf(state)[0];
+      const to = seatsOf(state).find((seat) => seat === el.dataset.to) ?? seatsOf(state)[1];
+      if (!from || !to) {
+        toast('场上没有可改的阵营');
+        return;
+      }
+      godApply(transferOwnership(state, from, to));
       return;
     }
 

@@ -509,17 +509,7 @@ export function createMatch(
           citySize,
           clampExtraCities(),
         )
-      : playerCount > 4
-        ? (() => {
-            /*
-             * 5/6 席只走"作者指定城位"（关卡或手绘地图）。
-             *
-             * 随机生成器的锚点是四角/三等分，六家挤在同一张随机图上没有意义；
-             * 与其生成一张每席贴脸的图，不如把问题说清楚——少一个城位就是少一个家。
-             */
-            throw new Error(`这一局有 ${playerCount} 家，但地图没有给第 5/6 席留城位：请用关卡或手绘地图`);
-          })()
-        : playerCount > 2
+      : playerCount > 2
         ? generateMultiLayout(
             /*
              * 双城市开局：棋盘**不许小于约束要求**。
@@ -532,11 +522,17 @@ export function createMatch(
             seed,
             spawnPool,
             {
-              players: playerCount === 3 ? 3 : 4,
+              /*
+               * 5/6 家（单城）：内切圆等分（5 等分 72°、6 等分 60°，半径 0.40）——
+               * 以前这里会直接抛「请用关卡或手绘地图」，上帝模式想摆 5/6 家都没法开局；
+               * 城位用等分圆一圈谁都不挤谁，比"每席贴脸"强。双城市开局对 5/6 不适用
+               * （`twoCities` 只在 3/4 家范围里出现，这里传 false 兜底）。
+               */
+              players: playerCount === 3 ? 3 : playerCount === 4 ? 4 : playerCount === 5 ? 5 : 6,
               citySize,
               style: config.mapStyle,
               mapGenerationVersion,
-              twoCities: config.twoCities === true,
+              twoCities: playerCount <= 4 && config.twoCities === true,
               // 和双人同一个口径：只有本局真正启用的扩展才能贡献地貌
               // （高原/峡谷/沼泽/群岛/大川）。扩展关掉，这几种就不该出现。
               expansions: expansionIds.filter((id) => liveExpansions.has(id)),

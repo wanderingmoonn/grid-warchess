@@ -22,7 +22,7 @@ import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
 
 import { paintTerrainsFor } from '../core/sandbox.ts';
-import { seatsOf } from '../core/types.ts';
+import { seatsOf, PLAYER_ORDER } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
@@ -430,7 +430,7 @@ function godSearchBox(q: string, shown: number, total: number): string {
 /**
  * 货架页：**只有兵种货架**（2026-12-14 G4 收尾）。
  *
- * 属性卡 / 战报在「战场概览」那一页；「场上」挪去 `godFieldHtml`。
+ * 属性卡 / 战报在「战场概览」那一页；「场上」挪进「世界修改」页的阵营管理卡。
  */
 export function godShelfHtml(ui: GodUi): string {
   const s = ui.state;
@@ -526,7 +526,7 @@ export function godShelfHtml(ui: GodUi): string {
    * 以前这张卡里还塞着「手上这支兵」（属性卡）、「战报」、「场上」——
    * 那是"侧栏被货架整块替换"时代的旧 UI。现在侧栏有「战场概览」那一页，
    * 属性卡 / 战报都在那边；货架这一页只回答"还能摆什么"。
-   * 「场上」挪去 `godFieldHtml`（画在战场概览里）。
+   * 「场上」挪进世界修改页的阵营管理卡（`godSeatManageHtml`）。
    */
   return ui.running
     ? `<div class="card">
@@ -551,25 +551,54 @@ export function godShelfHtml(ui: GodUi): string {
 }
 
 /**
- * 「场上」卡（2026-12-14 G4 收尾）：两边各几个兵/几座城 + 撤走部队。
+ * **阵营管理卡**（上帝模式「世界修改」页的第一张卡）。
  *
- * 从旧的 `godShelfHtml` 里拆出来——它原来跟着货架一起画，现在货架页只放货架，
- * 这张卡归「战场概览」。
+ * 原来「场上」那张卡（兵数 / 撤走部队）挂在**普通面板**里（只在 `godTop === 'normal'`
+ * 时出现），而且写死只有红蓝两家——三家四家局、上帝模式加出来的
+ * 第三家之后，那两家之外的阵营根本看不到、也点不到「撤走部队」。用户 2026-12-23：
+ * 「或许应该在上帝面板的『世界修改』页签下放阵营管理，可以撤走部队、删除阵营、增加阵营」。
+ *
+ * 这张卡做四件事（都在上帝模式里、都是沙盒直改）：
+ *   1. 列出**当前在场的所有阵营**（`seatsOf(s)`，几家就列几行）：名字 + 兵/城数；
+ *   2. 每行「撤走部队」（`god-clear`，和原来一样：只清兵，城留着）；
+ *   3. 每行「删除阵营」（`god-seat-remove`：清兵 + 清城 + 从 `s.seats` 摘掉，至少留两家）；
+ *   4. 底部「增加阵营」（`god-seat-add`：用 `addSeatForGod` 取一个空座位 id，默认真人）与「改归属」
+ *      （`god-seat-shift`：把第 1 家的兵和城转给第 2 家）。
+ *
+ * 删除阵营/增加阵营都走 `core/sandbox.ts` 的纯函数（`removeSeatWithThings` / `addSeatForGod`），
+ * 界面只负责点按钮。
  */
-export function godFieldHtml(ui: GodUi): string {
+function godSeatManageHtml(ui: GodUi): string {
   const s = ui.state;
-  const side = (p: PlayerId) => `
-    <div class="god-side-row">
+  const seats = seatsOf(s);
+  const canRemove = seats.length > 2;
+  const rows = seats
+    .map(
+      (p) => `
+    <div class="god-side-row god-seat-row" data-seat-row="${p}">
       <span class="vs-dot ${p.toLowerCase()}"></span>
-      <b>${s.players[p].name}</b>
+      <b>${escapeHtml(s.players[p]?.name ?? p)}</b>
       <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
-      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>
-    </div>`;
+      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}" title="只清走这一家的兵，城还留着">撤走部队</button>
+      <button class="btn btn-sm btn-quiet-danger" data-act="god-seat-remove" data-side="${p}"
+        ${canRemove ? '' : 'disabled'} title="${canRemove ? '清走这一家的兵和城，并把它从阵营表里删掉' : '场上至少要留两家阵营'}">删除阵营</button>
+    </div>`,
+    )
+    .join('');
+  const full = seats.length >= PLAYER_ORDER.length;
   return `
-    <div class="card">
-      <div class="card-title">场上</div>
-      ${side('A')}
-      ${side('B')}
+    <div class="card god-seat-manage">
+      <div class="card-title">阵营管理</div>
+      <div class="hint">场上有几家就列几家。删除阵营 = 清走它的兵和城再摘掉这个席位（至少留两家）。</div>
+      <div class="god-seat-list">${rows}</div>
+      <div class="chip-row" style="margin-top:6px">
+        <button class="btn btn-sm" data-act="god-seat-add" data-side="next" ${full ? 'disabled' : ''}
+          title="${full ? 'A~F 六个座位 id 都被占用了' : '给这一局加一家（取一个空座位 id，默认真人操控）'}">增加阵营</button>
+      </div>
+      <div class="chip-row" style="margin-top:6px">
+        <button class="btn btn-sm" data-act="god-seat-shift" data-from="${seats[0] ?? 'A'}" data-to="${seats[1] ?? seats[0] ?? 'A'}"
+          title="把一组席位的兵和城改归另一组（原方变成空壳，席位还在）">改归属</button>
+      </div>
     </div>`;
 }
 
@@ -597,6 +626,8 @@ export function godWorldHtml(ui: GodUi): string {
   const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
 
   return `
+    ${godSeatManageHtml(ui)}
+
     <div class="card">
       <div class="card-title">地形</div>
       <div class="chip-row god-world-terrains">${terrains}</div>

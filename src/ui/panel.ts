@@ -383,12 +383,6 @@ export interface PanelInput {
    */
   godShelf?: string;
   /**
-   * 上帝模式「场上」卡的 HTML（`godFieldHtml(godUi())`）——放进「战场概览」页。
-   *
-   * 2026-12-14 G4 收尾从货架里拆出来的：兵数/城数 + 撤走部队。货架页只放货架。
-   */
-  godField?: string;
-  /**
    * 「世界修改」页的 HTML（`godWorldHtml(godUi())`）——只在 `godTab === 'world'` 时用。
    *
    * 2026-12-14 22:54 用户：地形笔刷 / 纬度手数从顶部工具栏收进这里。
@@ -1242,19 +1236,17 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     </div>`,
   };
 
-  // 普通面板：就是非上帝模式看到的侧栏（战场概览卡片 + 单位页签「详情｜背包 / 装备」），
-  // 另外保留上帝专有的「场上」卡（兵数/撤走部队），原来它只在上帝侧栏有。
+  /*
+   * 普通面板：就是非上帝模式看到的侧栏（战场概览卡片 + 单位页签「详情｜背包 / 装备」）。
+   *
+   * 以前这里还塞了一张上帝专有的「场上」卡（兵数/撤走部队）——用户 2026-12-23：
+   * 「这个东西的位置还是普通面板而不是上帝模式面板，但是却有上帝模式『撤走部队』的按钮，
+   *   或许应该在上帝面板的『世界修改』页签下放阵营管理，可以撤走部队、删除阵营、增加阵营」。
+   * 所以「场上」卡挪进了世界修改页的 **阵营管理**（`godWorldHtml` → `godSeatManageHtml`），
+   * 普通面板不再有上帝按钮。
+   */
   if (godTop === 'normal') {
-    const godField = input.godField
-      ? [{ key: 'god-field', html: `<div class="god-field-tab">${input.godField}</div>` }]
-      : [];
-    const detailIdx = cards.findIndex((c) => c.key === 'detail');
-    return [
-      subTop,
-      ...(detailIdx > 0
-        ? [...cards.slice(0, detailIdx), ...godField, ...cards.slice(detailIdx)]
-        : [...cards, ...godField]),
-    ];
+    return [subTop, ...cards];
   }
 
   // 上帝面板：二级页签 = 世界修改 / 兵种货架 / 物品增删
