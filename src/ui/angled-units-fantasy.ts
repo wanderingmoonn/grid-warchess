@@ -11,7 +11,7 @@
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { hasGroundProjection } from './combat-reaction.ts';
-import { flapPhase, magicGlow } from './combat-fantasy.ts';
+import { applyWingFlap, magicGlow, wingStroke } from './combat-fantasy.ts';
 import { FANTASY_ERA1_UNIT_SPECS } from './angled-units-fantasy-era1.ts';
 import { FANTASY_ERA2A_UNIT_SPECS } from './angled-units-fantasy-era2a.ts';
 import { FANTASY_ERA2B_UNIT_SPECS } from './angled-units-fantasy-era2b.ts';
@@ -954,9 +954,7 @@ function paintDragoonRider(
 ): void {
   const m = getFantasyMat(opts.dim);
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 5.2, 0.3);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.35;
+  const { ph, stroke, lift, pitch } = wingStroke(opts, 2.8, 0.3, 1.05);
   const dive = f ? (f.strike - f.load) * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -965,22 +963,19 @@ function paintDragoonRider(
   drawDragonGroundShadow(ctx, opts.airborne);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, hover);
-  ctx.rotate(dive);
+  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, lift);
+  ctx.rotate(dive + pitch);
 
-  // 2. 远侧高举龙翼（衬托骑手剪影，对称拍打）
+  // 2. 远侧高举龙翼（与近翼同向同步振翅，远近透视振幅微差）
   ctx.save();
-  ctx.translate(-2.0, -14.8);
-  ctx.rotate(wing * 0.22);
-  ctx.scale(1, 1 - wing * 0.08);
-  ctx.translate(2.0, 14.8);
+  applyWingFlap(ctx, -2.0, -14.8, stroke, -1, 0.20);
   drawFarWing(ctx, m);
   ctx.restore();
 
   // 3. 动态 S 形龙尾与尾棘
   ctx.save();
   ctx.translate(-7.5, -10.0);
-  ctx.rotate(Math.sin(ph * 0.65) * 0.09);
+  ctx.rotate(Math.sin(ph - 1.1) * 0.08);
   ctx.translate(7.5, 10.0);
   drawDragonTail(ctx, m);
   ctx.restore();
@@ -995,7 +990,7 @@ function paintDragoonRider(
   // 6. 强健 S 形龙颈 + 护额龙头 + 龙角与缰绳
   ctx.save();
   ctx.translate(7.2, -13.0);
-  ctx.rotate(-wing * 0.04 + dive * 0.45);
+  ctx.rotate(-stroke * 0.035 + dive * 0.45);
   ctx.translate(-7.2, 13.0);
   drawDragonNeckAndHead(ctx, pal, m);
   magicGlow(ctx, opts, 14.2, -18.2, 3.0, m.emberCore, 0.8);
@@ -1010,13 +1005,10 @@ function paintDragoonRider(
   drawDragonKnight(ctx, pal, m);
   ctx.restore();
 
-  // 9. 近侧收拢后爪与近侧对称高扬微折龙翼
+  // 9. 近侧收拢后爪与近侧对称高扬微折龙翼（与远翼同向同步振翅）
   drawDragonLeg(ctx, m, true);
   ctx.save();
-  ctx.translate(-1.2, -13.6);
-  ctx.rotate(-wing * 0.24);
-  ctx.scale(1, 1 + wing * 0.08);
-  ctx.translate(1.2, 13.6);
+  applyWingFlap(ctx, -1.2, -13.6, stroke, -1, 0.24);
   drawNearWing(ctx, m);
   ctx.restore();
 

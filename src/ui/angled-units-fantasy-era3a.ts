@@ -14,7 +14,7 @@ import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { reactRank } from './combat-reaction.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { flapPhase, magicGlow } from './combat-fantasy.ts';
+import { applyWingFlap, magicGlow, wingStroke } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -725,9 +725,7 @@ function drawFeatheredWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, nea
 function paintGriffinRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 6.2, 0.8);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.25;
+  const { stroke, lift, pitch } = wingStroke(opts, 3.6, 0.8, 1.0);
   const thrust = f ? f.strike * 6.4 - f.load * 2.6 : 0;
   const fl = (opts.idle?.wind ?? 0);
   ctx.save();
@@ -738,15 +736,12 @@ function paintGriffinRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   drawGroundShadow(ctx, 1.2, sy, 10.8, 3.6, opts.airborne ? 0.22 : 0.32);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, hover);
-  ctx.rotate(f ? (f.strike - f.load) * 0.12 : 0);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + pitch);
 
-  // 1. 远侧对称高扬白金羽翼
+  // 1. 远侧白金羽翼（与近翼同向同步振翅）
   ctx.save();
-  ctx.translate(0.8, -13.4);
-  ctx.rotate(wing * 0.24);
-  ctx.scale(1, 1 - wing * 0.08);
-  ctx.translate(-0.8, 13.4);
+  applyWingFlap(ctx, 0.8, -13.4, stroke, -1, 0.20);
   drawFeatheredWing(ctx, m, false);
   ctx.restore();
 
@@ -804,12 +799,9 @@ function paintGriffinRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   poly(ctx, [[16.0, -22.1], [19.6, -22.8], [16.6, -21.0]], m.steelLit, m.edge, 0.44);
   ctx.restore();
 
-  // 7. 近侧对称高扬白金羽翼（与远翼同向对称，自然错开骑手）
+  // 7. 近侧高扬白金羽翼（与远翼同向同步振翅）
   ctx.save();
-  ctx.translate(-1.4, -11.6);
-  ctx.rotate(-wing * 0.26);
-  ctx.scale(1, 1 + wing * 0.08);
-  ctx.translate(1.4, 11.6);
+  applyWingFlap(ctx, -1.4, -11.6, stroke, -1, 0.24);
   drawFeatheredWing(ctx, m, true);
   ctx.restore();
 
@@ -1212,9 +1204,7 @@ function drawStoneWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -
 function paintGargoyle(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 6.2, 0.4);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.2;
+  const { stroke, lift, pitch } = wingStroke(opts, 3.6, 0.4, 0.95);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
@@ -1222,20 +1212,16 @@ function paintGargoyle(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   drawGroundShadow(ctx, 1.0, sy, 9.6, 3.4, opts.airborne ? 0.22 : 0.34);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, hover);
-  ctx.rotate(f ? (f.strike - f.load) * 0.14 : 0);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.14 : 0) + pitch * 0.7);
 
-  // 1. 背后左右对称展开的双石质蝠翼（先画后翼、再画躯干，双翼齐平不遮挡身体）
+  // 1. 背后左右对称展开的双石质蝠翼（透视收折 + 翼尖柔韧）
   ctx.save();
-  ctx.translate(2.2, -14.2);
-  ctx.rotate(wing * 0.28);
-  ctx.translate(-2.2, 14.2);
+  applyWingFlap(ctx, 2.2, -14.2, stroke, 1, 0.24);
   drawStoneWing(ctx, m, 1);
   ctx.restore();
   ctx.save();
-  ctx.translate(-2.2, -14.2);
-  ctx.rotate(-wing * 0.28);
-  ctx.translate(2.2, 14.2);
+  applyWingFlap(ctx, -2.2, -14.2, stroke, -1, 0.24);
   drawStoneWing(ctx, m, -1);
   ctx.restore();
 
@@ -1326,9 +1312,7 @@ function paintHarpy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   const hairLit = opts.dim ? '#7a7080' : '#593b6b';
   const windCol = opts.dim ? '#b6ccd4' : '#b8f4ff';
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 7.6, 1.1);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.3;
+  const { stroke, lift, pitch } = wingStroke(opts, 4.2, 1.1, 1.0);
   const cast = f ? f.aim * 0.18 + f.release * 0.24 - f.load * 0.12 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -1337,19 +1321,16 @@ function paintHarpy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   drawGroundShadow(ctx, 0.8, sy, 8.6, 2.9, opts.airborne ? 0.2 : 0.32);
 
   ctx.save();
-  ctx.translate(0, hover);
+  ctx.translate(0, lift);
+  ctx.rotate(pitch * 0.7);
 
-  // 1. 背后左右对称展翼（多羽片优雅猛禽翼）
+  // 1. 背后左右对称展翼（透视收折 + 翼尖柔韧）
   ctx.save();
-  ctx.translate(1.8, -14.8);
-  ctx.rotate(wing * 0.3);
-  ctx.translate(-1.8, 14.8);
+  applyWingFlap(ctx, 1.8, -14.8, stroke, 1, 0.26);
   drawHarpyWing(ctx, pal, m, 1);
   ctx.restore();
   ctx.save();
-  ctx.translate(-1.8, -14.8);
-  ctx.rotate(-wing * 0.3);
-  ctx.translate(1.8, 14.8);
+  applyWingFlap(ctx, -1.8, -14.8, stroke, -1, 0.26);
   drawHarpyWing(ctx, pal, m, -1);
   ctx.restore();
 

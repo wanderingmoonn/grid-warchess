@@ -129,11 +129,52 @@ export function magicGlow(
 }
 
 /** 飞行翼拍打或幽灵漂浮的连续相位 */
-export function flapPhase(o: AngledUnitPaintOpts, speed = 8.5, offset = 0): number {
+export function flapPhase(o: AngledUnitPaintOpts, speed = 4.2, offset = 0): number {
   if (o.idle) return o.idle.wheel * speed + offset;
-  if (o.march) return o.march.travel * 0.42 + offset;
-  if (o.combat) return o.combat.elapsed * 0.016 * speed + offset;
+  if (o.march) return o.march.travel * 0.24 + offset;
+  if (o.combat) return o.combat.elapsed * 0.011 * speed + offset;
   return offset;
+}
+
+/**
+ * 写实非对称振翅曲线：
+ * - stroke ∈ [-1, 1]：正值 = 有力下拍（快速展翼压风），负值 = 柔和回抬（微收折翼减小风阻）
+ * - lift：滞后下拍半拍的机体起伏（下拍压风后托起躯干，告别轻飘飘）
+ */
+export function wingStroke(o: AngledUnitPaintOpts, speed = 3.2, offset = 0, bobAmp = 1.05) {
+  if (!o.idle && !o.march && !o.combat) return { ph: offset, stroke: 0, lift: 0, pitch: 0 };
+  const ph = flapPhase(o, speed, offset);
+  const raw = Math.sin(ph) + 0.28 * Math.sin(2 * ph - 0.65);
+  const stroke = Math.max(-1, Math.min(1, raw * 0.84));
+  const lift = -Math.sin(ph - 0.85) * bobAmp;
+  const pitch = Math.cos(ph - 0.5) * 0.028;
+  return { ph, stroke, lift, pitch };
+}
+
+/**
+ * 对单侧翅膀施加带 3D 透视透缩与羽翼/翼膜柔韧弯曲的振翅变换（告别僵硬铁板摆动）。
+ * @param side -1 表示向左侧（-X）伸展的翼（含所有侧面双翼及正面左翼）；+1 表示向右侧（+X）伸展的正面右翼。
+ */
+export function applyWingFlap(
+  c: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  stroke: number,
+  side: -1 | 1,
+  amp = 0.24,
+): void {
+  const down = Math.max(0, stroke);
+  const up = Math.max(0, -stroke);
+  const angle = side * stroke * amp;
+  // 下拍充分展翼，上抬顺气流微收折翼；极值处带自然透视缩短
+  const sx = 1 + down * 0.055 - up * 0.13 - stroke * stroke * 0.04;
+  const sy = 1 + down * 0.06 - up * 0.09;
+  // 翼梢顺拍打方向微滞弯曲（柔和剪切感）
+  const skewY = side * stroke * 0.09;
+  c.translate(ox, oy);
+  c.rotate(angle);
+  c.transform(sx, skewY, 0, sy, 0, 0);
+  c.translate(-ox, -oy);
 }
 
 /** 史莱姆软体果冻弹性挤压拉伸（保留底部接地） */

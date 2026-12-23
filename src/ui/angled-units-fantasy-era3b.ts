@@ -13,7 +13,7 @@ import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { flapPhase, magicGlow, slimeSquash } from './combat-fantasy.ts';
+import { applyWingFlap, flapPhase, magicGlow, slimeSquash, wingStroke } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -689,9 +689,7 @@ function paintImp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: An
   const impRed = opts.dim ? '#967c78' : '#c24d42';
   const impDark = opts.dim ? '#6e5c59' : '#852e27';
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 9.2, 1.4);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.2;
+  const { stroke, lift, pitch } = wingStroke(opts, 5.4, 1.4, 0.9);
   const cast = f ? f.aim * 0.2 + f.release * 0.28 - f.load * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -700,19 +698,16 @@ function paintImp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: An
   drawGroundShadow(ctx, 0.8, sy, 6.2, 2.2, opts.airborne ? 0.2 : 0.3);
 
   ctx.save();
-  ctx.translate(0, hover);
+  ctx.translate(0, lift);
+  ctx.rotate(pitch * 0.8);
 
-  // 背后左右对称展翼
+  // 背后左右对称展翼（透视收折 + 翼尖柔韧）
   ctx.save();
-  ctx.translate(1.4, -11.4);
-  ctx.rotate(wing * 0.34);
-  ctx.translate(-1.4, 11.4);
+  applyWingFlap(ctx, 1.4, -11.4, stroke, 1, 0.30);
   drawImpWing(ctx, m, 1);
   ctx.restore();
   ctx.save();
-  ctx.translate(-1.4, -11.4);
-  ctx.rotate(-wing * 0.34);
-  ctx.translate(1.4, 11.4);
+  applyWingFlap(ctx, -1.4, -11.4, stroke, -1, 0.30);
   drawImpWing(ctx, m, -1);
   ctx.restore();
   // 桃心尖尾

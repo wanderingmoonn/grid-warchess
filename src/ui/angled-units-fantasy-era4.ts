@@ -25,7 +25,7 @@ import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { flapPhase, magicGlow } from './combat-fantasy.ts';
+import { applyWingFlap, flapPhase, magicGlow, wingStroke } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -799,9 +799,7 @@ function paintVampire(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   const pale = opts.dim ? '#c8c4c2' : '#ebe4e0';
   const blood = opts.dim ? '#a66d6d' : '#e62e42';
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 6.4, 0.9);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.25;
+  const { stroke, lift, pitch } = wingStroke(opts, 3.8, 0.9, 1.0);
   const slash = f ? f.strike * 1.08 - f.load * 0.48 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -810,20 +808,16 @@ function paintVampire(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   drawGroundShadow(ctx, 0.8, sy, 9.4, 3.2, opts.airborne ? 0.22 : 0.34);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, hover);
-  ctx.rotate(f ? (f.strike - f.load) * 0.12 : 0);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + pitch * 0.7);
 
-  // 1. 背后左右严格对称展开的黑红蝠翼
+  // 1. 背后左右严格对称展开的黑红蝠翼（透视收折 + 翼尖柔韧）
   ctx.save();
-  ctx.translate(2.2, -14.8);
-  ctx.rotate(wing * 0.28);
-  ctx.translate(-2.2, 14.8);
+  applyWingFlap(ctx, 2.2, -14.8, stroke, 1, 0.25);
   drawVampireWing(ctx, pal, m, 1);
   ctx.restore();
   ctx.save();
-  ctx.translate(-2.2, -14.8);
-  ctx.rotate(-wing * 0.28);
-  ctx.translate(2.2, 14.8);
+  applyWingFlap(ctx, -2.2, -14.8, stroke, -1, 0.25);
   drawVampireWing(ctx, pal, m, -1);
   ctx.restore();
 
@@ -1343,9 +1337,7 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   const f2 = opts.dim ? '#c29e74' : '#ff8618';
   const f3 = opts.dim ? '#966858' : '#d42412';
   const f = opts.pose?.joints?.front;
-  const ph = flapPhase(opts, 5.8, 0.4);
-  const wing = Math.sin(ph);
-  const hover = Math.cos(ph) * 1.45;
+  const { ph, stroke, lift, pitch } = wingStroke(opts, 3.0, 0.4, 1.15);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
@@ -1360,25 +1352,28 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   }
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, hover);
-  ctx.rotate(f ? (f.strike - f.load) * 0.16 : 0);
+  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.16 : 0) + pitch);
 
-  // 1. 远侧高扬飞翼（与近翼严格同构！向背上方优雅扬起，完全让开前方凤首与冠羽）
+  // 1. 远侧高扬飞翼（与近翼同向同步振翅，远近透视振幅微差）
+  ctx.save();
+  applyWingFlap(ctx, 1.6, -16.8, stroke, -1, 0.21);
   drawSoaringPhoenixWing(ctx, pal, m, {
     ox: 1.6,
     oy: -16.8,
     scaleX: 0.86,
-    scaleY: 0.92 - wing * 0.08,
-    rot: 0.72 + wing * 0.24,
+    scaleY: 0.92,
+    rot: 0.72,
     far: true,
     f0,
     f1,
     f2,
     f3,
   });
+  ctx.restore();
 
   // 2. 飘逸超长 S 形流火凤尾翎（三条修长火缎带自尾根顺风卷舞）
-  const tailWave = Math.sin(ph * 0.8) * 1.2;
+  const tailWave = Math.sin(ph - 1.1) * 1.1;
   const drawTailStreamer = (
     c1x: number,
     c1y: number,
@@ -1516,19 +1511,22 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.fillStyle = f0;
   ctx.fillRect(10.8, -24.6, 0.65, 0.42);
 
-  // 7. 近侧宏大斜掠主飞翼（与远翼严格同构，舒展大弧线 + 5 根流线弯曲飞羽！）
+  // 7. 近侧宏大斜掠主飞翼（与远翼同向同步振翅）
+  ctx.save();
+  applyWingFlap(ctx, -0.2, -15.2, stroke, -1, 0.25);
   drawSoaringPhoenixWing(ctx, pal, m, {
     ox: -0.2,
     oy: -15.2,
     scaleX: 1.05,
-    scaleY: 1.05 + wing * 0.08,
-    rot: 0.08 - wing * 0.26,
+    scaleY: 1.05,
+    rot: 0.08,
     far: false,
     f0,
     f1,
     f2,
     f3,
   });
+  ctx.restore();
 
   // 8. 飞掠轨迹散落的炽金余烬火星
   ctx.fillStyle = f0;

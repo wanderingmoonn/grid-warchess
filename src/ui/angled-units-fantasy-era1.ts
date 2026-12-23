@@ -509,9 +509,9 @@ function paintPoisonBat(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   drawGroundShadow(ctx, 0.2, sy + 1.2, 4.4, 1.6, a * 1.15);
 
   const animated = Boolean(opts.idle || opts.march || opts.combat);
-  const p0 = animated ? flapPhase(opts, 9.5, 0) : 0;
-  const p1 = animated ? flapPhase(opts, 9.5, 2.1) : 0;
-  const p2 = animated ? flapPhase(opts, 9.5, 4.2) : 0;
+  const p0 = animated ? flapPhase(opts, 6.0, 0) : 0;
+  const p1 = animated ? flapPhase(opts, 6.0, 2.1) : 0;
+  const p2 = animated ? flapPhase(opts, 6.0, 4.2) : 0;
   const dive = (opts.pose?.joints?.front.strike ?? 0) * 0.28;
 
   // 后左上小蝠
