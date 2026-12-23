@@ -497,3 +497,60 @@ unitDisplayName(s, u)   // rules.ts 或 query.ts，唯一出处
    城市走 `strikeDamage` + 城血。
 2. **信息深度**：球是物理现象。上一版建议「不走深度裁决」；但球现在是独立 AI 席、要挂 AI 驱动，
    若给运动/碰撞一个深度，现实稳定锚 (0,100) 会把它停住（待定：球撞进锚光环会不会停）。
+
+---
+
+### 9.6 2026-12-23 20:20 用户拍板（仍只讨论，没改代码）
+
+#### A. 「收容物负面不走等级免疫」——收口到收容包，不污染核心
+用户定：**不要污染核心引擎**，把 bug 修成「收容物扩展包自己的跳过等级免疫」。
+两种做法里选：**A1（推荐）收容包给每条「带深度的施加能力」挂一个 `diffStatusEffect` 钩子、返回 `false`（硬放行）**；
+B 才是核心开门。
+
+- 现状（核实）：`putStatusOn` 的顺序是 `statusApplyGate` → 若 `undefined` 再 `isImmuneToStatus`（等级免疫）
+  → `putStatusNoState`。蜡像化 `wax-petrify` 给 `diffStatusEffect` 的不是蜡像自己，而是**目标身上的
+  「状态抗性」(100)**：`depthGate(26, 100)` 返回 `true` 挡下；26 的施加方遇到没抗性的目标时
+  `statusApplyGate` 是 `undefined` → 落到等级免疫。所以**收容物负面从来没「压过等级免疫」**——只是
+  以前没遇到 tier≤3 的免疫；渡劫万邪不侵（`immuneDebuffTier: 3`）来了才露馅（实测：给单位挂
+  `wan-xie-bu-qin` 后，烤面包机状态贴不上，`status: undefined`）。
+- **A1 怎么做**（只动收容包）：
+  - 让**施加方的能力自己**挂一个 `diffStatusEffect`：`if (c.sourceAbility === 自己的 id && c.target 的
+    状态 === 自己贴的那条) return false;`。核心里 `statusApplyGate` 是把**目标身上的能力**都问一遍；
+    收容物的施加方能力若挂在**发放者身上**，核心问的是「目标的能力」，问不到发放者的钩子。
+    所以要么（a）核心 `statusApplyGate` 里也扫 `c.source` 身上的能力（≈一行，但算「核心改一行」），
+    要么（b）**收容包统一用「施加方能力挂在一条收容物公共能力上、并且走 `rejectEffect`」**（见 B）。
+  - **真正的零核改做法**：`rejectEffect` 钩子在 `statusApplyGate` 最前面，**按 target 问**，
+    而且核心把 `sourceDepth` 也塞进上下文（已经加了）→ **收容包在 `rejectEffect` 里**
+    「sourceAbility 是带深度的收容物能力（`infoDepth > 0`）→ 放行（返回 false），不让它再落到
+    `isImmuneToStatus`」。但 `rejectEffect` 返回 true 才否决、false 是「不否决」——「放行」不等于
+    「跳过等级免疫」，除非核心改 `if (gate !== false && isImmuneToStatus(...))` 的判断来源。
+  - → 所以**只剩两条真路**：**① 核心 `statusApplyGate` 加一个「谁声明了这次施加跳过等级免疫」的钩子
+    （在 `ExpansionHooks` 或 `AbilityHooks` 上加一个 `statusApplyBypassTier`），由收容包在
+    `CONTAINMENT.hooks` 里挂一条**统一判定**：「`sourceAbility` 的 infoDepth > 0 → 跳过等级免疫」。
+    这是「开个钩子打洞、扩展包干预」那条路（用户给的第二个选项）。**② `putStatusFromExtension`
+    在收容包侧包一层**：收容包自己调核心前先看「这条施加的来源是不是带深度的能力」，是就走
+    `putStatusFromExtension` 的「强制版本」——但核心的 `putStatusNoState` 内部（`blocksDebuffs` /
+    `isImmune`）绕不开，除非核心把 `putStatusFromExtension` 再分出一个 `force` 参数。
+  - **结论**：两条都要在核心留一个小口子（一行判定 + 一个钩子/参数），**不污染 `statusApplyGate` 的
+    逻辑**——核心只多一个「扩展说这次可以跳过等级免疫」的判断点；判定规则（「infoDepth>0 的施加方
+    跳过等级免疫」）写在收容包里。这和你说的「statusApplyGate 里开个钩子打洞、让扩展包干预」一致。
+  - 补：`wax-petrify` 这类「目标身上的状态抗性」对照保留（那是抵抗方）。
+  - 顺带：**万邪不侵只该挡 tier≤3 的普通负面**（`immuneDebuffTier:3` 是等级免疫），收容物负面
+    一律按 infoDepth 走——这样烤面包机 26、蜡像化 99、蜡化 103 都不再被它挡；普通中毒/灼烧仍挡。
+
+#### B. 弹力球全部机制拆成「能力」（用户拍板）
+| 能力 | 深度 | 机制 | 挂哪/钩子 |
+|---|---|---|---|
+| 坚不可摧 | **102** | 无法掉血（任何伤害对球无效） | 能力挂 `diffKill` 挡死（或 `absorbDamage` 吞掉全部 HP 伤害）——但要和「锁血 101% 伤害」那种区分：这里是「根本不掉血」，走 `absorbDamage` 返回 `amount` 更贴；深度 102 让法棍 101 的「攻击不能减小伤害」压不过它。 |
+| 神速 | **99** | 移动力不消耗完，`moved` 不置 true | 能力挂 `modifyMove`（移动力 10）+ `moveCost`（全地形 1）；`moved` 不置 true 要核心对「有神速能力的单位」放宽 `if (unit.moved) return` ——**注意**这是核心一行（或已有类似钩子？见问号） |
+| 异常弹性 | **99** | 每撞一次速度翻倍；撞单位/城市 → 速度²物理伤害；镜面反射 + 扰动；每回合最多翻倍 3 次 | 能力挂钩子（运动结算里调） |
+| 可拾取 | 无 | 可被拾取（**任何阵营**相邻单位可拾取） | 能力挂 `unitActions` 给按钮 + 允许别人捡（绕开 `pickUpUnitFormById` 的同阵营限制） |
+| 基础速度 | — | **2**（不是 10 了） | 兵种 `move:2` / 常量 |
+| 撞击伤害 | — | 速度²，走护甲（`hurtPhysical`） | 撞单位用 `hurtPhysical`；撞城市走城市伤害 |
+- 两处要核实（核心要动哪）：① `doMove` 的 `if (unit.moved)` 如何被「神速」绕开——要么给 `moved` 判定加一个能力钩子
+  `ignoreMoved`（核心一行），要么核心按某能力标记放行（也是核心一行）。② 撞单位的「物理伤害」在 `hurtPhysical`
+  里走 `onBeforeLoseHpDepth` 的减伤裁决——「坚不可摧」102 是挡死，`hurtPhysical` 是先减甲再扣血，
+  球自己还吃甲吗？（球兵种装甲 0 即可）。
+- 本轮没提的（沿用上一版）：反射方向=镜面反射+扰动；拾取=任何阵营；球=独立阵营 `@bouncy-ball` + 单兵 AI；
+  每回合 10 格=移动力（速度 2 是「基础速度」——`基础速度 2` + `每撞翻倍`，那 10 格去哪了？**要确认**：
+  是否「每回合能走的格数 = 速度 × 5」还是「速度 2 开始、每撞翻倍，移动力 10」；见下问号）。
