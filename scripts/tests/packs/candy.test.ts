@@ -248,6 +248,22 @@ export function run() {
     abilityApi.hurt(s, u, 25, { source: foe });
     assert.equal(u.hp, before - 25, '法棍近战：减 10 被压过 → 掉满 25');
   });
+
+  test('生物力场的深度只报给力场生效的 victim：同一个钩子对「没糖的单位」报 0', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    const other = place2(s, 'A', 'militia', 5, 7);
+    giveCandy(s, u);
+    eatCandy(s, u);
+    nextTurn(s, 'A');
+    assert.equal(isCandyFieldOn(s, u), true, 'u 的力场有效');
+    const depth = CONTAINMENT.hooks.onBeforeLoseHpDepth;
+    assert.equal(depth?.({ state: s, victim: u }), CANDY_FIELD_DEPTH, 'u 有力场 → 报 37');
+    assert.equal(depth?.({ state: s, victim: other }), 0, 'other 没糖 → 报 0（不因场上有糖就误报 37）');
+    /* 力场这回合失效了（没交维护费）→ 也不报深度（没减伤可挡） */
+    u.custom = { ...(u.custom ?? {}), [CANDY_ACTIVE_TURN_KEY]: -1 };
+    assert.equal(depth?.({ state: s, victim: u }), 0, '力场失效 → 报 0');
+  });
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {

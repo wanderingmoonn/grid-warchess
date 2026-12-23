@@ -17,6 +17,7 @@
 - ✅ **法棍 101 vs 减伤**：近战（距离 ≤ 1 含同格）时攻方 `diffDamageReduce` 101 压过 `onBeforeLoseHpDepth`（力场 37）/ `absorbDamageDepth`（蜡像 100、瘦长 1000）——比 101 浅的减伤都被跳过（蜡像 100 被破、瘦长 1000 照旧、力场 37 照旧被压）。
 - ✅ **生物力场 37 vs 腐烂 7（2026-12-23）**：`hurtUnit` 的「即将掉血前」段**内源损耗也问**（带 `attrition`/`sourceAbility`）；37 > 7 → 力场把腐烂每回合那 10% 也减 10（用户确认的预期，不是 bug）。
 - ✅ **占据面具的两个心智扭曲**：吸引光环拉人走 `forcedWalk(..., mind:true)` 过心灵坚壁；换阵营走 `convertUnit(..., { mind:true })` 再过一次；被挡 → 原地被拉扯、不戴（「被挡路就一直被拉扯无法脱身」）。
+- ✅ **D1 / D3 清理（2026-12-23）**：生物力场的 `onBeforeLoseHpDepth` 改成按 victim 判（`isCandyFieldOn` 为真才报 37）；`mergeHooks` 的 `VOID_HOOKS` 补进 `onRuleEnabled` 等一批事件钩子（多个模块都挂也逐个跑，不会被值钩子分支只留第一个）。
 
 ## 1. 「信息深度」裁决的时机
 

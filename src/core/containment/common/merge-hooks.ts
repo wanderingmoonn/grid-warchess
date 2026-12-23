@@ -28,6 +28,20 @@ const VOID_HOOKS = new Set<string>([
   'onUnitBuilt',
   /* 2026-12-21 R4 / B 步：单位每走一格（螺旋路等）——按模块顺序逐个调 */
   'onUnitStep',
+  /* 2026-12-23：规则「开始生效」的那一刻（R2 加的钩子，收容包的「世界规则型 / 能力型」
+   * 收容物以后会用；之前没登记 → 多个模块都挂时会被当值钩子只留第一个）。 */
+  'onRuleEnabled',
+  /* 2026-12-23 顺手查出来的：同是「事件 / 通知」的钩子，多个模块都挂也该逐个调，
+   * 不是只留第一个（`BOOL_HOOKS` 里的 canEnterTile / hideUnit 仍然是 AND）。 */
+  'onCityRazed',
+  'onUnitSpawned',
+  'onUnitEnteredFromOutside',
+  'onItemEnteredFromOutside',
+  'onTerrainEnteredFromOutside',
+  'onAbilityEnteredFromOutside',
+  'onRuleEnteredFromOutside',
+  'onUnitAction',
+  'damageReduceDenied',
 ]);
 
 /** 返回布尔（AND）的钩子名 */

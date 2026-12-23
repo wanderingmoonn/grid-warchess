@@ -16,12 +16,13 @@
  *     这里只负责乘法，别的照旧。
  *
  * 三、**减伤**（「即将掉血前」）：`onBeforeLoseHp` 返回 `min(CANDY_DAMAGE_CUT, amount)`
- *     （减 10 点，不足则减到 0）；`onBeforeLoseHpDepth` 报 37（生物力场的信息深度），
- *     供「攻击不能减小伤害」（法棍 101）按深度裁决。
+ *     （减 10 点，不足则减到 0）；`onBeforeLoseHpDepth` 只给「力场本回合生效」的
+ *     victim 报 37（生物力场的信息深度），供「攻击不能减小伤害」（法棍 101）按深度裁决。
+ *     别的 victim 报 0——不能因为场上有糖就替所有人报 37。
  */
 import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, Unit } from '../../types.ts';
-import { CANDY_FIELD_ABILITY, CANDY_DAMAGE_CUT, CANDY_ACTIVE_TURN_KEY, CANDY_UPKEEP_GOLD, CANDY_EAT_COUNT_KEY } from './data.ts';
+import { CANDY_FIELD_ABILITY, CANDY_FIELD_DEPTH, CANDY_DAMAGE_CUT, CANDY_ACTIVE_TURN_KEY, CANDY_UPKEEP_GOLD, CANDY_EAT_COUNT_KEY } from './data.ts';
 
 /** 这一席的「回合号」（`seatTurn[owner]`；没有就用全局 `s.turn`） */
 function seatTurnOf(s: GameState, owner: string): number {
@@ -173,7 +174,9 @@ export const CANDY_HOOKS: ExpansionHooks = {
     return Math.min(candyDamageCutOf(victim), Math.max(0, amount));
   },
   onBeforeLoseHpDepth: ({ state, victim }) => {
-    if (!hasFieldAbility(state, victim)) return 0;
-    return 37;
+    /* 只给「这个回合生物力场真的生效」的 victim 报 37（和 `absorbDamageDepth`
+     * 一样按 victim 判，不是「场上有糖的单位就报」）。交没交上维护费由
+     * `isCandyFieldOn` 说了算——力场没生效就没有减伤可挡，深度不该报。 */
+    return isCandyFieldOn(state, victim) ? CANDY_FIELD_DEPTH : 0;
   },
 };

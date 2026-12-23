@@ -1295,4 +1295,17 @@ export function runSeatHosting() {
     assert.notEqual(st2.moved, true, '恐惧 45 无效化被凝视 → 雕像被恐惧光环操纵（不被凝视锁住）');
   });
 
+  test('合并钩子：多个模块都挂「规则开始生效 / 城市被拆 / 单位生成」时逐个都调，不是只留第一个', async () => {
+    const { mergeHooks } = await import('../../../src/core/containment/common/merge-hooks.ts');
+    const called = [];
+    const h = mergeHooks([
+      { onRuleEnabled: () => called.push('a'), onCityRazed: () => called.push('c1'), onUnitSpawned: () => called.push('s1') },
+      { onRuleEnabled: () => called.push('b'), onCityRazed: () => called.push('c2'), onUnitSpawned: () => called.push('s2') },
+    ]);
+    h.onRuleEnabled({});
+    h.onCityRazed({});
+    h.onUnitSpawned({});
+    assert.deepEqual(called.sort(), ['a', 'b', 'c1', 'c2', 's1', 's2'], '每个模块的钩子都跑到了');
+  });
+
 }

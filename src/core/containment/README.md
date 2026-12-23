@@ -124,18 +124,19 @@ containment/<名字>/
 | 你要干的事 | 调哪个 | 抵抗方挂什么钩子 |
 |---|---|---|
 | 给目标贴状态 | `putStatusFromExtension(s, t, key, turns, source, 你的能力 id)` | `diffStatusEffect` |
-| 强移 / 强拉目标 | `forcedWalk(...)`（逐格）或 `askDisplaceGate` | `diffDisplace` |
-| 即死目标 | `askKillVeto({ ...killerAbility })` | `diffKill` |
+| 强移 / 强拉目标 | `applyAction(s, {type:'MOVE',...})`（普通 MOVE 走完整流程） | — |
+| 即死目标 | 不走即死，改 `api.hurt(s, u, ⌈最大血×1.01⌉, { sourceAbility })`（101% 无视护甲伤害，见 C4） | `absorbDamage` / 锁血 |
 | 改地形 | `api.changeTerrain(s, board, x, y, to, 你的能力 id)` | 地形能力 `terrainChange`（异常场） |
-| 心智类（吓跑 / 拉走 / 换阵营） | `forcedWalk(..., mind:true)` / `convertUnit(..., {mind:true, sourceAbility})` / `askMindGate` | `diffMind` |
+| 心智类（吓跑 / 拉走 / 换阵营） | `applyMindActionFor({type:'MOVE',...}, {source, sourceAbility})` / `convertUnit(..., {sourceAbility})`（永远过 `askMindGate`） | `diffMind` |
 | 清状态 | `purgeDebuffsWith(u, n, { state, removerAbility })` | 状态自身深度 / `diffStatusRemoval` |
 | 让伤害变小 | 写 `absorbDamage` / `onBeforeLoseHp` 时**同时**写 `...Depth`（**按 victim 报**，不是包级常数） | `diffDamageReduce` |
 
 > ⚠️ **三条纪律**（踩过才写）：
 > - `mergeHooks` 只合函数字段；**带「深度」的伴随字段（`absorbDamageDepth` / `onBeforeLoseHpDepth`）要在
 >   `merge-hooks.ts` 的伴随表里登记、取 max**，否则第二个模块的会被丢掉。
-> - `onBeforeLoseHpDepth` / `absorbDamageDepth` 必须**按 victim 判断**（`if (c.victim.type !== X) return 0`），
->   不能「场上有能力就报数」（待办 D1 记的是反面例子：生物力场那条现在就是直接 `return 37`）。
+> - `onBeforeLoseHpDepth` / `absorbDamageDepth` 必须**按 victim 判断**（`if (c.victim.type !== X) return 0`，
+>   或者像生物力场那样 `isCandyFieldOn(state, victim) ? 37 : 0`），
+>   不能「场上有能力就报数」。
 > - `VOID_HOOKS`（`merge-hooks.ts`）里没有的钩子名会被当值钩子、只留第一个——新钩子要登记。
 
 ### 第 5 步：接入装配车间（`containment/index.ts`）
