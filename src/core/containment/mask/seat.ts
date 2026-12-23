@@ -4,8 +4,8 @@
  * 口径：
  *   · **独立收容物席位**（和雕像 `@statue` 同一类：`seat.custom['containment:seat']=true`、
  *     `controller: { kind: 'ai' }`、不设城不设兵）；戴面具的单位 `owner` 改成这个席位；
- *   · 戴上面具 = **心智扭曲**：换阵营走 `convertUnit(..., { mind: true, sourceAbility })`
- *     （过 `askMindGate` 心灵坚壁）；被挡 → 不换、留在原阵营（「被挡路就一直被拉扯」的语义在 aura.ts）；
+ *   · 戴上面具 = **心智扭曲**：换阵营走 `convertUnit(..., { sourceAbility })`（换阵营本身永远过
+ *     心灵坚壁）；被挡 → 不换、留在原阵营（「被挡路就一直被拉扯」的语义在 aura.ts）；
  *   · 戴上面具时**当回合立刻结算一次腐烂**（贴 1 层 + 掉一次血）。
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
@@ -56,7 +56,7 @@ export function putOnMask(
   s: GameState,
   target: Unit,
   api: {
-    convert: (s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string; mind?: boolean }) => void;
+    convert: (s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string }) => void;
     addSeat: (s: GameState, init: import('../../types.ts').SeatInit) => { seat: PlayerId };
     hurt: (s: GameState, u: Unit, amount: number, opts?: { attrition?: boolean; sourceAbility?: string }) => unknown;
     pushLog: (s: GameState, p: PlayerId, text: string, open?: boolean) => void;
@@ -71,7 +71,6 @@ export function putOnMask(
   if (oldOwner !== seat) {
     api.convert(s, target, seat, `占据面具：${s.unitTypes[target.type]?.name ?? target.type} 戴上了面具`, {
       sourceAbility: MASK_CONVERT_ABILITY,
-      mind: true,
     });
     /* 被心灵坚壁挡下 → convertUnit 没改 owner → 没戴上（留在原阵营，下一回合继续被拉扯） */
     if (target.owner !== seat) return false;

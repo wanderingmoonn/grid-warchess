@@ -706,6 +706,22 @@ export function run() {
     const r2 = applyAction(s2, { type: 'MOVE', unitId: l2.id, x: 5, y: 4 });
     assert.equal(r2.ok, false, '玩家不能给孽蜥下命令');
     assert.ok(/不是你的单位/.test(r2.ok ? '' : r2.reason), `不应因「不受控制」被拒：${r2.ok ? '' : r2.reason}`);
+
+  test('B2 换阵营永远过心灵坚壁：不传 mind:true 的 convert 也会被挡（改阵营本身就是心智扭曲）', () => {
+    const s = flat();
+    const l = place2(s, 'A', 'immortal-lizard', 5, 5);
+    /* 给心灵坚壁深度 100：普通换阵营（无来源=深度 0）挡得住 */
+    setCounterDepth(l, 'lizard-counter-mind', 100);
+    /* 不传 mind 字段，直接 api.convert */
+    abilityApi.convert(s, l, 'B', '测试换阵营');
+    assert.equal(l.owner, 'A', '心灵坚壁挡住换阵营（不传 mind:true 也挡）');
+    /* 深度 0 的普通心灵坚壁够挡「无来源」的换阵营，但挡不住更深的（如 234 的面具换阵营） */
+    const s2 = flat();
+    const l2 = place2(s2, 'A', 'immortal-lizard', 5, 5);
+    setCounterDepth(l2, 'lizard-counter-mind', 10);
+    abilityApi.convert(s2, l2, 'B', '测试换阵营', { sourceAbility: 'possession-mask-convert' });
+    assert.equal(l2.owner, 'B', '面具换阵营 234 比心灵坚壁 10 深 → 改得动');
+  });
   });
 }
 

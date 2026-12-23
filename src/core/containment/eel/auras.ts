@@ -151,7 +151,6 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
       api.convert(s, u, nextOwner, `记忆修改：${s.unitTypes[u.type]?.name ?? u.type} 原本来自 ${oldOwner}，如今认 ${nextOwner} 为同阵营`, {
         source: eel,
         sourceAbility: EEL_MEMORY_AURA,
-        mind: true,
       });
       // 被心灵坚壁否决 → convert 没改，且没写 actCtx；changed 也不加
       if (u.owner !== oldOwner) changed += 1;

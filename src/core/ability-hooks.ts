@@ -252,7 +252,7 @@ export interface AbilityApi {
    * 别直接改 `unit.owner`：那样会漏掉"本回合不能再动""击杀额度清零""双方战报"，
    * 而且漏了也不报错。理由见 rules 里 `convertUnit` 的注释。
    */
-  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string; mind?: boolean }): void;
+  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string }): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
   computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */

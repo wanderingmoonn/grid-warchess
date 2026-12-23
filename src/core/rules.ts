@@ -5585,13 +5585,14 @@ export function convertUnit(
   unit: Unit,
   newOwner: PlayerId,
   logText?: string,
-  /** 源头：哪条能力 / 哪个单位在改（「记忆修改光环」等心智类传进来，过「心灵坚壁」裁决） */
-  mind?: { source?: Unit; sourceAbility?: string; mind?: boolean },
+  /** 源头：哪条能力 / 哪个单位在改（过「心灵坚壁」裁决用；没有来源 = 深度 0） */
+  mind?: { source?: Unit; sourceAbility?: string },
 ): void {
   if (unit.owner === newOwner) return;
-  // 2026-12-22「心智扭曲」：改阵营是心智类效果（记忆修改光环）→ 先问目标的「心灵坚壁」
-  if (mind?.mind === true && askMindGate({ state: s, target: unit, source: mind.source, sourceAbility: mind.sourceAbility }) === true) return;
-  if (mind?.mind === true && mind.source && mind.source.id !== unit.id) {
+  /* 改阵营**永远**是心智扭曲（不再有「开不开」的开关）：一律先问目标的「心灵坚壁」。
+   * 没有来源的能力深度按 0 算——普通能力（没写深度）照样会被心灵坚壁 1 挡下。 */
+  if (askMindGate({ state: s, target: unit, source: mind?.source, sourceAbility: mind?.sourceAbility }) === true) return;
+  if (mind?.source && mind.source.id !== unit.id) {
     s.actCtx = { ...(s.actCtx ?? {}), actorUnitId: unit.id, originUnitId: mind.source.id, originAbility: mind.sourceAbility };
   }
   const from = unit.owner;
@@ -5610,8 +5611,8 @@ export function convertUnit(
     logText ?? `${utype(s, unit.type).name} 转投 ${newOwner} 旗下（原属 ${from}）`,
     true,
   );
-  // 2026-12-22：心智扭曲真的生效了 → 通知目标（心灵坚壁翻倍）
-  if (mind?.mind === true) notifyMindApplied({ state: s, target: unit, source: mind.source, sourceAbility: mind.sourceAbility });
+  // 心智扭曲真的生效了 → 通知目标（心灵坚壁翻倍）
+  notifyMindApplied({ state: s, target: unit, source: mind?.source, sourceAbility: mind?.sourceAbility });
 }
 
 /**

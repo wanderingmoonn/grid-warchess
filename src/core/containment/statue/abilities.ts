@@ -71,6 +71,8 @@ const STATUE_DUST_ABILITY_DEF: AbilityDef = {
     `雕像被打碎时，会在周围 ${STATUE_DUST_RADIUS} 格散落粉末：站在粉末格上的非雕像单位在每个回合开始时受 ${STATUE_DUST_DAMAGE} 点物理伤害；` +
     `3 个回合后粉末重新聚合，在雕像死亡的那一格复活一只满血雕像。后一片粉末会覆盖同一格的前一片，但前一只的复活照旧。`,
   group: 'defense',
+  /* 信息深度 1：粉末雨是一种异常（比普通强，但弱于所有其他收容物） */
+  infoDepth: 1,
 };
 
 /**

@@ -9,8 +9,8 @@
  * 口径：
  *   · **戴面具是心智扭曲**：`forcedWalk(..., mind: true)` 先过 `askMindGate`；被挡 →
  *     挪不动（原地被拉扯，下回合光环再试——「被挡路就一直被拉扯无法脱身」）；
- *   · **换阵营也是心智扭曲**：`putOnMask` → `convertUnit(..., { mind: true })`（再过一次
- *     心灵坚壁；被挡就不换、没戴上）；
+ *   · **换阵营也是心智扭曲**：`putOnMask` → `convertUnit(...)`——换阵营本身永远过心灵坚壁，
+ *     被挡就不换、没戴上；
  *   · **不防连锁**：戴面具者死了 → 面具掉回地上 → 之后再来人继续被拉；周围单位死完自然停；
  *   · **戴上的当回合立刻结算一次腐烂**（`putOnMask` 里 `playRotImmediate`）。
  *
@@ -42,7 +42,7 @@ import { putOnMask, ensureRotForWearers } from './seat.ts';
 
 /** 收容包用得到的 api 子集（由 `CONTAINMENT.hooks.onTurnStart` 的 `c.api` 传进来） */
 export interface MaskApi {
-  convert: (s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string; mind?: boolean }) => void;
+  convert: (s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string }) => void;
   addSeat: (s: GameState, init: import('../../types.ts').SeatInit) => { seat: PlayerId };
   hurt: (s: GameState, u: Unit, amount: number, opts?: { attrition?: boolean; sourceAbility?: string }) => unknown;
   pushLog: (s: GameState, p: PlayerId, text: string, open?: boolean) => void;
