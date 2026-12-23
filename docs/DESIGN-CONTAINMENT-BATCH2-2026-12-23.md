@@ -279,8 +279,8 @@ unitDisplayName(s, u)   // rules.ts 或 query.ts，唯一出处
 用户拍板后的口径 + 落地位置：
 
 ### 烤面包机（`src/core/containment/toaster/`）
-- 物品 `toaster`（不占槽、被动，物品能力化）；能力 `toaster-aura`（信息深度 56）；
-  状态 `toaster-im-a-toaster`「我是一个烤面包机」（debuff、层数=剩余回合数、状态深度 56）；
+- 物品 `toaster`（不占槽、被动，物品能力化）；能力 `toaster-aura`（信息深度 26）；
+  状态 `toaster-im-a-toaster`「我是一个烤面包机」（debuff、层数=剩余回合数、状态深度 26）；
   单兵 AI `toaster-wander`（随机乱走、不攻击，hashPick 确定性）；
   阵营 `@toaster` 独立席位（`custom['toaster:taken']` 记原主）。
 - `settleToasterOnTurnStart` 挂进 `CONTAINMENT.hooks.onTurnStart`（最前）：该阵营的每个单位回合初，
@@ -346,3 +346,19 @@ unitDisplayName(s, u)   // rules.ts 或 query.ts，唯一出处
   UI（panel 选中卡 / 侧栏 / unit-stack / board-fallback / combat-feedback）与 `rules.ts` 战报都改走它。
 - 测试 `toaster.test.ts` 补 4 条：落地物品改名、背包物品改名、状态改名/恢复、变阵营后永久名。
 - 规则书补「**名字篡改**」条目并重生成。
+
+
+---
+
+## 八、2026-12-23 19:40 追加修正（用户实机反馈）
+
+### 1. 烤面包机阵营的颜色
+- 席位 `@toaster` 加 `Seat.color = '#c98a45'`（焦糖棕 / 烤面包壳色；具名常量 `TOASTER_SEAT_COLOR`，`toaster/data.ts`）。
+- `Seat.color` 原来没有任何渲染消费方（`angled-board` 的 `teams` 表只认 A~F）→ 这次补上：
+  - `angled-board.ts` 的 `teams` / `teamTints` 查表处改成先看 `state.seats` 的 `color`，没有才落回老六座表；
+  - `god-panel.ts` 阵营管理行、`panel.ts` 席位栏的 `.vs-dot` 圆点有 `seat.color` 就 inline `background`。
+
+### 2. 信息深度 56 → 26
+- 用户定：烤面包机光环（`toaster-aura`）与状态「我是一个烤面包机」的信息深度都改为 **26**。
+- `toaster/data.ts` `TOASTER_AURA_DEPTH = 26`（`TOASTER_STATUS_DEPTH` 跟着它）；状态自身 `traits['containment:infoDepth'] = 26`；
+  所有注释/规则书文案里的 56 同步改 26；测试断言改 26，并补了「状态深度 / 光环能力深度都是 26」「@toaster 席位带面包色」两条。

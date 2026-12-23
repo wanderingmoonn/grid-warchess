@@ -568,6 +568,12 @@ export function godShelfHtml(ui: GodUi): string {
  * 删除阵营/增加阵营都走 `core/sandbox.ts` 的纯函数（`removeSeatWithThings` / `addSeatForGod`），
  * 界面只负责点按钮。
  */
+/** 席位圆点的 inline 颜色：席位自己带 `color`（如烤面包机 `#c98a45`）就用它，没有就空串（走老 class 色） */
+function seatDotStyle(s: GameState, p: PlayerId): string {
+  const c = s.seats?.find((x) => x.id === p)?.color;
+  return typeof c === 'string' && c.length > 0 ? ` style="background:${escapeHtml(c)}"` : '';
+}
+
 function godSeatManageHtml(ui: GodUi): string {
   const s = ui.state;
   const seats = seatsOf(s);
@@ -576,7 +582,7 @@ function godSeatManageHtml(ui: GodUi): string {
     .map(
       (p) => `
     <div class="god-side-row god-seat-row" data-seat-row="${p}">
-      <span class="vs-dot ${p.toLowerCase()}"></span>
+      <span class="vs-dot ${p.toLowerCase()}"${seatDotStyle(s, p)}></span>
       <b>${escapeHtml(s.players[p]?.name ?? p)}</b>
       <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
       <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}" title="只清走这一家的兵，城还留着">撤走部队</button>

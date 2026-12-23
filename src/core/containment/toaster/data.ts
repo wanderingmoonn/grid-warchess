@@ -2,7 +2,7 @@
  * 第 16 只收容物「烤面包机」的常量与物品定义（物品型收容物）。
  *
  * 规则：
- *   · 物品（在地上或有人拿着）带着一个**半径 3 的光环**（能力 `toaster-aura`，信息深度 56）；
+ *   · 物品（在地上或有人拿着）带着一个**半径 3 的光环**（能力 `toaster-aura`，信息深度 26）；
  *   · 光环效果：在「单位的回合初」（该单位的阵营回合开始时）给光环内的单位贴
  *     **2 层负面状态「我是一个烤面包机」**——层数 = 剩余回合数；
  *   · 层数**大于 10** → 触发**阵营转变**：这个单位变成「烤面包机」阵营，
@@ -23,8 +23,8 @@ export const TOASTER_ANOMALY_ID = 'toaster';
 
 /** 光环能力 id */
 export const TOASTER_AURA_ABILITY = 'toaster-aura';
-/** 光环信息深度（56） */
-export const TOASTER_AURA_DEPTH = 56;
+/** 光环信息深度（26） */
+export const TOASTER_AURA_DEPTH = 26;
 
 /** 光环半径（3） */
 export const TOASTER_AURA_RADIUS = 3;
@@ -37,12 +37,19 @@ export const TOASTER_TURN_LIMIT = 10;
 
 /** 负面状态 id「我是一个烤面包机」 */
 export const TOASTER_STATUS = 'toaster-im-a-toaster';
-/** 状态自身的信息深度（= 光环深度 56；贴它的人深度 56，状态自身也记 56，供「状态移除前」裁决） */
+/** 状态自身的信息深度（= 光环深度 26；贴它的人深度 26，状态自身也记 26，供「状态移除前」裁决） */
 export const TOASTER_STATUS_DEPTH = TOASTER_AURA_DEPTH;
 
 /** 烤面包机阵营的独立席位（收容物阵营） */
 export const TOASTER_SEAT_KEY = '@toaster';
 export const TOASTER_SEAT_NAME = '烤面包机';
+/**
+ * 烤面包机阵营的颜色（席位 `Seat.color`）。
+ *
+ * 找一个「面包」色：烤过的面包壳（焦糖棕 / 吐司边）。取 `#c98a45`
+ * （暖金棕，画在深色底上不发灰、也不和黄方 `#99722d` 撞色）。
+ */
+export const TOASTER_SEAT_COLOR = '#c98a45';
 
 /** 烤面包机阵营单位的单兵 AI profile id */
 export const TOASTER_AI_PROFILE = 'toaster-wander';

@@ -3979,6 +3979,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     A: '#c46357', B: '#4e84ab', C: '#6c8f64', D: '#b88f42', E: '#927dd0', F: '#4fa8a9',
   };
 
+  /**
+   * 按 **席位 `Seat.color`** 取色：先查它（烤面包机 `#c98a45` 这类自定义色），没有就落回老六座的 `teams` /
+   * `teamTints`，再没有就灰。`state` 省略时只认老表（别处的调用点不用全改）。
+   */
+  const seatColorOf = (state: GameState | null | undefined, owner: string | null | undefined): string | undefined => {
+    if (!owner) return undefined;
+    const c = state?.seats?.find((x) => x.id === owner)?.color;
+    if (typeof c === 'string' && c.length > 0) return c;
+    return teams[owner];
+  };
+  const seatTintOf = (state: GameState | null | undefined, owner: string | null | undefined): string | undefined => {
+    if (!owner) return undefined;
+    const c = state?.seats?.find((x) => x.id === owner)?.color;
+    if (typeof c === 'string' && c.length > 0) return c;
+    return teamTints[owner];
+  };
+
   const cityArtwork = createCityArtwork(polygon, strokeLine);
 
   function paintCity(
@@ -3995,8 +4012,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const y = city.y + pad;
     const width = city.size - pad * 2;
     const hScale = Math.min(1.25, Math.max(0.65, city.size / 2));
-    const team = city.owner ? teams[city.owner] : '#6e6a60';
-    const lightTeam = city.owner ? teamTints[city.owner] : '#b8ad94';
+    const st0 = latest?.view?.state;
+    const team = seatColorOf(st0, city.owner) ?? '#6e6a60';
+    const lightTeam = seatTintOf(st0, city.owner) ?? '#b8ad94';
     const outline = selected ? '#174d76' : target ? '#aa3b31' : team;
     const pt: CityPt = (u, v, dz = 0) => project(x + u * width, y + v * width, dz * hScale);
 
@@ -4454,12 +4472,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.roundRect(bx + UNIT_CARD.left, by + UNIT_CARD.top, UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
     ctx.fillStyle = selected ? '#dceff6' : target ? '#fae8df' : dim ? '#ebe5d3' : '#f9f3df';
     ctx.fill();
-    ctx.strokeStyle = selected ? '#23678d' : target ? '#b93831' : teams[unit.owner];
+    ctx.strokeStyle = selected ? '#23678d' : target ? '#b93831' : (seatColorOf(state, unit.owner) ?? teams[unit.owner]);
     ctx.lineWidth = selected || target ? 3 : UNIT_CARD.stroke;
     ctx.stroke();
 
     // 顶部阵营色条
-    ctx.fillStyle = dim ? '#969081' : teams[unit.owner];
+    ctx.fillStyle = dim ? '#969081' : (seatColorOf(state, unit.owner) ?? teams[unit.owner]);
     ctx.fillRect(bx - 8, by - 26, 16, 2);
 
     // 己方可行动状态小圆点（绿 = 可走可打，橙 = 已走仍可打）
@@ -6094,7 +6112,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const cTiles = cityTiles(city);
       const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
       if (visTiles.length === 0) continue;
-      const team = city.owner ? teams[city.owner] : '#6e6a60';
+      const team = seatColorOf(state, city.owner) ?? '#6e6a60';
       const citySides = sidesAt(city.x, city.y, city.size);
       let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
       let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;

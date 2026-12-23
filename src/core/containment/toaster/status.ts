@@ -8,7 +8,7 @@
  *
  * 状态本身只是个「倒计时/计数器」：不扣血、不改属性；阵营转变在结算时
  * （`settleToasterOnTurnStart`）判。
- * 信息深度 56（和光环同深）：被「状态移除前」裁决（药瓶 10000 等）时，比 56 浅的清不掉。
+ * 信息深度 26（和光环同深）：被「状态移除前」裁决（药瓶 10000 等）时，比 26 浅的清不掉。
  */
 import type { StatusDef } from '../../statuses.ts';
 import { registerStatus } from '../../statuses.ts';

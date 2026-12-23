@@ -2,8 +2,8 @@
  * 第 16 只收容物「烤面包机」的模块出口——**物品型收容物**。
  *
  *   · 物品 `toaster`（不占槽、被动：在地上或背包里都带光环）
- *   · 能力 `toaster-aura`（信息深度 56，光环）
- *   · 状态 `toaster-im-a-toaster`（「我是一个烤面包机」：层数 = 剩余回合数，深度 56）
+ *   · 能力 `toaster-aura`（信息深度 26，光环）
+ *   · 状态 `toaster-im-a-toaster`（「我是一个烤面包机」：层数 = 剩余回合数，深度 26）
  *   · 单兵 AI `toaster-wander`（随机乱走、不攻击）
  *   · 阵营：变成烤面包机个单位 → 独立席位 `@toaster`（`custom['toaster:taken']` 记原主）
  *   · 结算：`settleToasterOnTurnStart`（挂进 `CONTAINMENT.hooks.onTurnStart` 显式串）

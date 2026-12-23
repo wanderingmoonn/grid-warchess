@@ -3,14 +3,14 @@
  *
  * 用户口径：
  *   · **光环**：物品 `toaster` 在地上（`state.drops` 里的 `item:toaster`）**或**在某个单位背包里
- *     （生效中）→ 半径 3 内的单位被影响；信息深度 56。
+ *     （生效中）→ 半径 3 内的单位被影响；信息深度 26。
  *   · **效果**：在「这个单位的回合初」（它所属阵营的回合开始时）给它贴
  *     **2 层负面状态「我是一个烤面包机」**（层数 = 剩余回合数）。
  *   · **层数 > 10** → 触发**阵营转变**：这个单位改属「烤面包机」独立席位 `@toaster`，
  *     并挂上「烤面包机」单兵 AI（随机乱走、不攻击）。
  *
- * 深度 56 的表现：状态施加前走 `diffStatusEffect` 裁决——比 56 深的抗性（如蜡像 200 / 整包 10000）
- * 挡得住；更浅的（卵壳 1、普通无抗性 0）挡不住。光环自身 56 也是「被现实稳定锚 (0,100) 无效化」的
+ * 深度 26 的表现：状态施加前走 `diffStatusEffect` 裁决——比 26 深的抗性（如蜡像 200 / 整包 10000）
+ * 挡得住；更浅的（卵壳 1、普通无抗性 0）挡不住。光环自身 26 也是「被现实稳定锚 (0,100) 无效化」的
  * 那一条（在 `settleToasterOnTurnStart` 里若光环被无效化就整轮不贴）。
  *
  * 谁会被贴：光环半径内**所有单位**（不看敌我），但已经是「烤面包机」阵营的不再贴；
@@ -27,6 +27,7 @@ import {
   TOASTER_AURA_RADIUS,
   TOASTER_SEAT_KEY,
   TOASTER_SEAT_NAME,
+  TOASTER_SEAT_COLOR,
   TOASTER_STACKS_PER_TURN,
   TOASTER_STATUS,
   TOASTER_AI_PROFILE,
@@ -107,6 +108,7 @@ function ensureToasterSeat(s: GameState, api: ToasterApi): PlayerId | null {
       priority: -1,
       team: TOASTER_SEAT_KEY,
       name: TOASTER_SEAT_NAME,
+      color: TOASTER_SEAT_COLOR,
       custom: { 'containment:seat': true },
     });
     return r.seat;

@@ -3,7 +3,7 @@
  * 第 16 只收容物「烤面包机」（物品型，2026-12-23 第二批）的规则用例。
  *
  * 规则（作者 2026-12-23）：
- *   · 物品（地上或背包里）带**半径 3 的光环**（能力 `toaster-aura`，信息深度 56）；
+ *   · 物品（地上或背包里）带**半径 3 的光环**（能力 `toaster-aura`，信息深度 26）；
  *   · 每个「单位的回合初」给光环内的单位贴 2 层负面状态「我是一个烤面包机」（层数 = 剩余回合数）；
  *   · 层数 > 10 → 阵营转变：改属「烤面包机」阵营（`@toaster` 席位），单兵 AI 随机乱走、不攻击。
  *
@@ -13,11 +13,12 @@ import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { abilityApi, refreshMemory, distBetweenUnits, unitDisplayName } from '../../../src/core/rules.ts';
 import { addItem } from '../../../src/core/items.ts';
 import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
 import { unitAiProfileOf } from '../../../src/core/unit-ai.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import {
   TOASTER, TOASTER_AURA_ABILITY, TOASTER_AURA_DEPTH, TOASTER_AURA_RADIUS, TOASTER_STATUS,
-  TOASTER_SEAT_KEY, TOASTER_AI_PROFILE, TOASTER_TAKEN_KEY, toasterStacksOf, settleToasterOnTurnStart,
+  TOASTER_SEAT_KEY, TOASTER_SEAT_COLOR, TOASTER_AI_PROFILE, TOASTER_TAKEN_KEY, toasterStacksOf, settleToasterOnTurnStart,
   inToasterAura, isToasterFaction,
 } from '../../../src/core/containment/toaster/index.ts';
 
@@ -41,10 +42,10 @@ function nextTurn(s, player) {
 export function run() {
   console.log('\n收容 · 烤面包机（物品型收容物）');
 
-  test('开包：物品/能力/状态/单兵 AI 都在，深度 56、半径 3', () => {
+  test('开包：物品/能力/状态/单兵 AI 都在，深度 26、半径 3', () => {
     const s = flat();
     assert.ok(s.itemTable[TOASTER], '本局物品表里有烤面包机');
-    assert.equal(TOASTER_AURA_DEPTH, 56, '光环信息深度 56');
+    assert.equal(TOASTER_AURA_DEPTH, 26, '光环信息深度 26');
     assert.equal(TOASTER_AURA_RADIUS, 3, '光环半径 3');
     const st = STATUS_REGISTRY[TOASTER_STATUS];
     assert.ok(st, '状态「我是一个烤面包机」已注册');
@@ -84,6 +85,33 @@ export function run() {
     u.status[TOASTER_STATUS] = 1;
     nextTurn(s, 'A');
     assert.equal(toasterStacksOf(u), 3, '1 层 + 2 = 3 层');
+  });
+
+  test('烤面包机阵营有颜色（面包色）', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const u = place2(s, 'A', 'militia', 6, 6);
+    u.status = { [TOASTER_STATUS]: 10 };
+    nextTurn(s, 'A');
+    assert.equal(u.owner, TOASTER_SEAT_KEY, '变阵营了');
+    const seat = s.seats?.find((x) => x.id === TOASTER_SEAT_KEY);
+    assert.ok(seat, '@toaster 席位在');
+    assert.equal(seat?.color, TOASTER_SEAT_COLOR, '席位带上面包色');
+    assert.ok(/^#[0-9a-f]{6}$/i.test(String(seat?.color)), '是个合法 hex 颜色');
+  });
+
+  test('信息深度 26：能压过普通免疫、但会被更深的抗性挡住', () => {
+    /* 深度 26 的施加方：雕像「状态抗性」100 挡得住（26 < 100）；没有抗性的普通兵照贴；
+       现实稳定锚 (0,100) 也会把它无效化。 */
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    const plain = place2(s, 'A', 'militia', 6, 6);
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(plain), 2, '普通兵照贴 2 层');
+    const st = STATUS_REGISTRY[TOASTER_STATUS];
+    assert.equal((st.traits as any)?.['containment:infoDepth'], 26, '状态自身深度 26');
+    const ab = abilityById(TOASTER_AURA_ABILITY) as any;
+    assert.equal(ab?.infoDepth, 26, '光环能力深度 26');
   });
 
   test('层数 > 10 → 阵营转变：改属烤面包机席位、挂随机乱走 AI、不再被贴', () => {

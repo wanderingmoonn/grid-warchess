@@ -1048,8 +1048,10 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
        */
       const quit = hasQuit(s, p) || isEliminated(s, p);
       const on = p === s.current;
+      const seatC = s.seats?.find((x) => x.id === p)?.color;
+      const dotStyle = typeof seatC === 'string' && seatC.length > 0 ? ` style="background:${escapeHtml(seatC)}"` : '';
       return `<div class="seat-row${on ? ' active' : ''}${quit ? ' quit' : ''}">
-        <span class="vs-dot ${p.toLowerCase()}"></span>
+        <span class="vs-dot ${p.toLowerCase()}"${dotStyle}></span>
         <b>${escapeHtml(s.players[p].name)}${mine ? '（你）' : mate ? '（盟友）' : ''}</b>
         <span class="seat-stats">${resLine(p)} · 城 ${cities}</span>
       </div>`;
