@@ -1120,6 +1120,51 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   margin: 8px 0 10px;
 }
 
+/*
+ * 血条 + 电力条并排（2026-12-23 用户：电力条应该在血条旁边，不是单独一张卡）。
+ * 左边是血条（占主），右边是阵营电量的小条 + 读数（有电站在发电才出现）。
+ * 窄屏时电力条换到下一行，不挤掉血条。
+ */
+.hpbar-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.hpbar-row > .hpbar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hpbar-row > .power-side {
+  flex: 0 0 auto;
+  width: 148px;
+  margin-top: 2px;
+}
+.hpbar-row > .power-side .power-line {
+  margin: 0;
+}
+.hpbar-row > .power-side .power-bar {
+  height: 6px;
+  border-radius: 3px;
+}
+.hpbar-row > .power-side .power-nums {
+  font-size: var(--fs-sm);
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.hpbar-row > .power-side .power-nums em {
+  display: none;
+}
+@media (max-width: 560px) {
+  .hpbar-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hpbar-row > .power-side {
+    width: 100%;
+  }
+}
+
 .hpbar > i {
   display: block;
   height: 100%;
@@ -1134,11 +1179,6 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   margin: 6px 0 4px;
 }
 
-/* 2026-12-23：电力条是独立卡 `.card-power`（以前拼在 card-seats 里，idle 态被藏）。
-   宽度跟着侧栏自身，给一点左右内边距；非 idle 时和其它卡一样走 `.side > .card` 的 padding。 */
-.card-power {
-  padding: 8px 12px 6px;
-}
 
 .power-bar {
   height: 8px;

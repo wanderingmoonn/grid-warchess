@@ -1627,13 +1627,13 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   assert.ok(text.includes('0/5'), '还没装东西时应该是 0/5');
 
   // 2) 电力：产能 120（一座燃煤电站）、已用 20（素体自身耗电）、余量 100
-  //    2026-11-12 起电力条挪到侧栏顶部：**不选装甲也要看得见**，
-  //    这里选中的是素体，属于"顺带也在"的那一档。
+  //    2026-12-23：电力条在**血条旁边**（.hpbar-row > .power-side），不是独立卡。
   assert.ok(text.includes('产能'), '要写产能');
   assert.ok(/产能\s*120/.test(text), `产能该是 120：${text.match(/产能[^已]*/)?.[0] ?? ''}`);
   assert.ok(/已用\s*20/.test(text), '已用该是 20（素体自身）');
   assert.ok(/余量\s*100/.test(text), '余量该是 100');
-  assert.ok(text.includes('1 座电站'), '要写几座电站在发电');
+  assert.ok(host.querySelector('.hpbar-row > .power-side .power-line'), '电力条要挂在血条旁边（.hpbar-row > .power-side）');
+  assert.ok(!host.querySelector('.card-power'), '不再有独立的 .card-power 卡');
 
   // 3) 每件候选装备都要带"耗电 + 具体数据"
   const rows = [...host.querySelectorAll('[data-act="mount"]')];
@@ -1710,12 +1710,11 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedTile: null,
   });
   const t2 = (host2.textContent ?? '').replace(/\s+/g, ' ');
-  assert.ok(/产能\s*120/.test(t2), `没选装甲时也该看到电力：${t2.slice(0, 120)}`);
-  /* 2026-12-23：电力条独立成 `.card-power` 一张卡（不再拼在 card-seats 里）——
-   * 桌面布局未选中时侧栏是 data-context='idle'，CSS 会藏掉 card-seats；
-   * 玩家报"看不到阵营供电条"就是因为条子跟着 card-seats 一起被藏了。 */
-  assert.ok(host2.querySelector('.card-power .power-line'), '电力条要单独一张 .card-power 卡（idle 下也显示）');
-  assert.ok(!host2.querySelector('.card-seats .power-line'), '电力条不该再塞在 card-seats 里（idle 会被藏掉）');
+  /* 2026-12-23 用户：电力条放在**血条旁边**，不是单独一张卡/插在卡片流里。
+   * 没选单位时没有血条 → 也就没有电力条（之前那个"独立卡"的做法已撤掉）。 */
+  assert.ok(!host2.querySelector('.card-power'), '电力条不再是独立的 .card-power 卡');
+  assert.ok(!host2.querySelector('.power-line'), '没选单位时（没有血条）不画电力条');
+  void t2;
   host2.remove();
 
   /*
@@ -1779,7 +1778,8 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     godItems: '',
   });
   const gt = (ghost.textContent ?? '').replace(/\s+/g, ' ');
-  assert.ok(ghost.querySelector('.card-power .power-line'), '上帝模式普通面板选中机甲时也要有电力条');
+  assert.ok(ghost.querySelector('.hpbar-row > .power-side .power-line'), '上帝模式普通面板选中机甲时也要有血条旁的电力条');
+  assert.ok(!ghost.querySelector('.card-power'), '不再有独立的 .card-power 卡');
   assert.ok(/产能\s*120/.test(gt), `上帝模式普通面板电力条产能 120：${gt.slice(0, 120)}`);
   assert.ok(/耗电/.test(gt), '上帝模式普通面板选中机甲时的属性卡里「耗电」行也要在');
   assert.ok(/余量\s*100/.test(gt), '上帝模式普通面板要显示余量 100');
