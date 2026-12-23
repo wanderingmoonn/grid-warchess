@@ -3,10 +3,11 @@
  *
  * 规则（用户定的）：
  *   · 物品落在地上 → 变成单位（`UnitTypeDef`），独立阵营 `@bouncy-ball` + 单兵 AI；
- *   · 球每回合朝一个方向直线运动（**移动力 = 2 格**；**除高山 / 台地 / 单位 / 城市外，所有地形消耗 1**）；
- *   · 撞到高山 / 台地 / 单位 / 城市 → **镜面反射 + 随机扰动**；每撞一次「速度」翻倍；
- *     撞到单位或城市造成 **速度²** 的物理伤害（走护甲）；
- *   · 每回合最多因为反射导致速度翻倍 3 次；**基础速度 2**；
+ *   · 球每回合朝一个方向直线运动（**移动力 = 2 格**；**除高山 / 台地 / 单位 / 城市外，所有地形消耗 1**），
+ *     方向可以是**斜向**（8 向）；
+ *   · 撞到高山 / 台地 / 单位 / 城市 → **镜面反射**（真镜面：斜撞斜弹、正撞正回）+ 一点点随机扰动；
+ *     每撞一次「速度」翻倍；撞到单位或城市造成 **速度²** 的物理伤害；
+ *   · 每回合最多因为反射导致速度翻倍 3 次；**基础速度 2**（之后每撞翻倍）；
  *   · 相邻的任何阵营单位都可以执行「拾取」把它收进背包；
  *   · 持有它的单位可以朝某个方向把它扔出去。
  *
@@ -58,8 +59,11 @@ export const BOUNCY_ELASTIC_ABILITY = 'bouncy-ball-elastic';
 export const BOUNCY_ELASTIC_DEPTH = 99;
 export const BOUNCY_PICKABLE_ABILITY = 'bouncy-ball-pickable';
 
-/* 方向 / 速度 / 本回合翻倍次数 现在存在单位自己的字段 `Unit.bouncyBall` 上
- * （不再用 `custom['bouncy-ball:*']`）：同一阵营多颗球各自有各自的属性。 */
+/* 方向 / 速度 / 本回合翻倍次数 存在**扩展沙盒** `unit.custom['bouncy-ball']` 上
+ * （一个对象 `{ dir:[dx,dy], speed, doubled }`）——**不污染核心 Unit 定义**；
+ * 同一阵营多颗球各存各的，互不覆盖。读写只走 `motion.ts` 的 ballStateOf 等函数。 */
+/** 单位沙盒里的键：弹力球自己的属性对象 */
+export const BOUNCY_STATE_KEY = 'bouncy-ball';
 
 /** 弹力球兵种定义（落地上变成的单位） */
 export const BOUNCY_BALL_UNIT_DEF: UnitTypeDef = {

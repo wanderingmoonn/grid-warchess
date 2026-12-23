@@ -598,9 +598,9 @@ B 才是核心开门。
 ### 2. 弹力球（第 19 只，物品 / 单位双形态）—— `src/core/containment/bouncy-ball/`
 - 兵种 `bouncy-ball`（独立席位 `@bouncy-ball` + 单兵 AI `bouncy-ball`，**移动力 2**，HP 40，甲 0）；
   物品 `bouncy-ball`（`unitForm` → 兵种，被动、能力 `bouncy-ball-holder` 带「扔」技能）。
-- **单位级属性**：方向 / 速度 / 本回合已翻倍次数存在 **`Unit.bouncyBall = { dir, speed, doubled }`**
-  （核心 `types.ts` 新增字段；不再用 `custom['bouncy-ball:*']`）——同一阵营多颗球各自独立。
-  基础速度 2；速度撞一次 ×2（永久），`doubled` 每回合最多 +3（回合开始清零）。
+- **单位级属性**：方向 / 速度 / 本回合已翻倍次数存在**扩展沙盒** `unit.custom['bouncy-ball']`
+  （`{ dir:[dx,dy], speed, doubled }`）——**不污染核心 Unit 定义**；同一阵营多颗球各存各的，互不覆盖。
+  方向 **8 向**（含斜向，斜向走对角线）；基础速度 2；速度撞一次 ×2（永久），`doubled` 每回合最多 +3（回合开始清零）。
 - 运动：**`@bouncy-ball` 席位回合开始时** `settleBouncyBallMovementOnTurnStart` 让球自己逐格直线走：
   每格 1 点 `moveSpent`（预算 = 移动力 2）；撞上（推格 `blockerAt`：**任何单位** / 城市（非废墟）/
   高山 / 台地(plateau·highland)）→ 停在前一格、造成 **速度² 伤害**（单位 `hurtPhysical` 且
@@ -612,8 +612,10 @@ B 才是核心开门。
 - 钩子：`onTurnStart`（清零翻倍计数 + 球自己走完移动力）、`absorbDamage`/`absorbDamageDepth`、
   `afterMove`（神速：移动力没花完 `moved` 改回 false）、`onUnitSpawned`（出生随机方向）、
   `unitActions`/`onUnitAction`（拾取）。
-- 核心小改：`Unit.bouncyBall` 字段；`doMove` 当 `searchMovement` 找不到路时，若目标格被
+- 核心小改（不碰 `Unit` 定义）：`doMove` 当 `searchMovement` 找不到路时，若目标格被
   **非障碍**单位占着就按 1 步放行（`occupiedByOther`，球撞上去）；`AbilityApi.occupiedByOther` 判据；
   `hurtPhysical` 新增 `ignoreArmor`；`mergeHooks` 把 `afterMove` 记成 VOID 钩子（多个模块都挂会逐个调）。
+- 镜面反射：法线取主轴（撞的方向有 x 分量 → 竖直面法线 (±1,0)；否则水平面 (0,±1)，符号取球相对障碍那一侧），
+  再 `d' = d - 2(d·n)n` 并吸附回 8 向。正撞原路返回、斜撞折成另一条斜向；约 1/4 概率扰动到 45° 相邻斜向。
 - 测试：`scripts/tests/packs/bouncy-ball.test.ts` 19 项，接进 `test-rules.ts`。
 - 规则书：`manualNotes`「弹力球」一节；`npm run manual` 已重生成。

@@ -7,7 +7,7 @@
  *   · 异常弹性（99）：撞单位/城市 → 速度²伤害（忽略护甲）+ 速度翻倍（每回合最多 3 次）+
  *     镜面反射（带扰动）+ 沿新方向继续走完剩余移动力；
  *   · 可拾取（无深度）：任何阵营的相邻单位都能拾取；
- *   · 独立席位 `@bouncy-ball`；方向 / 速度 / 翻倍次数存在单位自己的 `Unit.bouncyBall` 上；
+ *   · 独立席位 `@bouncy-ball`；方向 / 速度 / 翻倍次数存在扩展沙盒 `unit.custom['bouncy-ball']` 上（不污染核心 Unit 定义）；
  *     球每回合运动在 `@bouncy-ball` 的 `onTurnStart` 里由 `settleBouncyBallMovementOnTurnStart` 驱动。
  */
 import { applyAction, abilityApi, refreshMemory, movePower } from '../../../src/core/rules.ts';
@@ -27,12 +27,14 @@ import {
   BOUNCY_PICKABLE_ABILITY,
 } from '../../../src/core/containment/bouncy-ball/index.ts';
 import {
+  initBall,
   bouncyUnitActions,
   bouncyOnUnitAction,
   settleBouncyBallDropsOnTurnStart,
   settleBouncyBallMovementOnTurnStart,
   settleBouncyBallOnTurnStart,
   moveBouncyBall,
+  reflectDir,
   ballSpeedOf,
   ballDirOf,
   ballDoubledOf,
@@ -57,10 +59,10 @@ function flat() {
 export function run() {
   console.log('\n收容 · 弹力球（物品/单位双形态）');
 
-  /** 在 (x,y) 放一颗球（带方向/速度 —— 写在单位自己的 bouncyBall 字段上） */
+  /** 在 (x,y) 放一颗球（带方向/速度 —— 写在扩展沙盒 custom['bouncy-ball'] 上） */
   function placeBall(s: ReturnType<typeof flat>, x: number, y: number, dir: [number, number] = [1, 0]) {
     const b = place2(s, 'A', BOUNCY_BALL_UNIT, x, y);
-    b.bouncyBall = { dir, speed: BOUNCY_BALL_BASE_SPEED, doubled: 0 };
+    initBall(s, b, dir);
     b.moveSpent = 0;
     b.moved = false;
     return b;
@@ -143,7 +145,8 @@ test('异常弹性：撞到单位 → 速度² 伤害 + 速度翻倍 + 镜面反
   assert.equal(ballSpeedOf(ball), 4, '速度 2 → 翻倍 4');
   /* 撞的是正东方向的一组单位，反射会沿垂直方向走（不穿过、不停住） */
   const d = ballDirOf(ball);
-  assert.ok(d[0] === 0 && Math.abs(d[1]) === 1, '方向被镜面反射成垂直方向');
+  assert.ok(!(d[0] === 1 && d[1] === 0), '方向被镜面反射（不再朝原方向）');
+  assert.ok(d[0] >= -1 && d[0] <= 1 && d[1] >= -1 && d[1] <= 1 && (d[0] !== 0 || d[1] !== 0), '方向在 8 向里');
   assert.ok(ball.hp > 0, '球还活着');
 });
 
@@ -151,7 +154,7 @@ test('异常弹性：每回合最多翻倍 3 次；第 4 次以后不再翻倍',
   const s = flat();
   /* 把球夹在四个方向都有肉盾的位置：每回合最多撞 3 次并翻倍，第 4 次只反弹不翻倍 */
   const ball = placeBall(s, 10, 10, [1, 0]);
-  ball.bouncyBall = { dir: [1, 0], speed: BOUNCY_BALL_BASE_SPEED, doubled: 0 };
+  initBall(s, ball, [1, 0]);
   /* 用一圈 8 个民兵护住中间 */ 
   const tiles: Array<[number, number]> = [[11, 10], [9, 10], [10, 11], [10, 9], [11, 11], [11, 9], [9, 11], [9, 9]];
   const ring = tiles.map(([x, y]) => {
@@ -242,7 +245,7 @@ test('落地 / 放出来：没指定方向就随机一个（onUnitSpawned 初始
   assert.ok(r.ok, '走一步');
   if (r.ok) {
     const b2 = r.state.units.find((x) => x.id === ball.id)!;
-    const d = b2.bouncyBall?.dir ?? [0, 0];
+    const d = ballDirOf(b2);
     assert.ok(d[0] !== 0 || d[1] !== 0, '随机出了方向');
   }
 });
@@ -258,7 +261,7 @@ test('物品落在地上 → 变成弹力球单位（独立席位 + 随机方向
   assert.equal(s.units[0]!.type, BOUNCY_BALL_UNIT, '兵种是 bouncy-ball');
   assert.equal(s.units[0]!.owner, BOUNCY_BALL_SEAT_KEY, '独立席位 @bouncy-ball');
   assert.equal((s.drops ?? []).length, 0, 'drop 被消费掉');
-  const d = s.units[0]!.bouncyBall?.dir ?? [0, 0];
+  const d = ballDirOf(s.units[0]!);
   assert.ok(d[0] !== 0 || d[1] !== 0, '随机方向');
 });
 
@@ -311,8 +314,9 @@ test('单位级属性：同阵营两颗球各自的方向/速度互不影响', (
   const s = flat();
   const a = placeBall(s, 5, 5, [1, 0]);
   const b = placeBall(s, 15, 15, [0, 1]);
-  a.bouncyBall = { dir: [1, 0], speed: 8, doubled: 2 };
-  b.bouncyBall = { dir: [0, 1], speed: 2, doubled: 0 };
+  initBall(s, a, [1, 0]);
+  initBall(s, b, [0, 1]);
+  a.custom!['bouncy-ball'] = { dir: [1, 0], speed: 8, doubled: 2 };
   assert.deepEqual(ballDirOf(a), [1, 0], 'A 的方向');
   assert.deepEqual(ballDirOf(b), [0, 1], 'B 的方向');
   assert.equal(ballSpeedOf(a), 8, 'A 的速度');
@@ -324,7 +328,7 @@ test('单位级属性：同阵营两颗球各自的方向/速度互不影响', (
   assert.equal(ballDoubledOf(a), 0, 'A 清零');
   /* B 的 owner 也是 A（同一阵营）——一并被清零 */
   assert.equal(ballDoubledOf(b), 0, '同阵营的 B 也被清零');
-  b.bouncyBall = { dir: [0, 1], speed: 4, doubled: 1 };
+  b.custom!['bouncy-ball'] = { dir: [0, 1], speed: 4, doubled: 1 };
   settleBouncyBallOnTurnStart(s, 'B');
   assert.equal(ballDoubledOf(b), 1, '不是 B 的回合：B 的计数不动（owner 是 A 不是 B）');
 });
@@ -335,5 +339,29 @@ test('moveBouncyBall 直接调用：移动力 2 格，走出 2 格', () => {
   const n = moveBouncyBall(s, ball.id, abilityApi as never);
   assert.equal(n, 2, '走了 2 格');
   assert.equal(ball.x, 12, 'x = 12');
+});
+
+test('方向 8 向：斜向沿对角线走（每步 1 格）', () => {
+  const s = flat();
+  const ball = placeBall(s, 10, 10, [1, 1]);
+  const moved = runBallTurn(s, ball);
+  assert.equal(moved, 2, '斜向也走 2 格');
+  assert.equal(ball.x, 12, 'x +2');
+  assert.equal(ball.y, 12, 'y +2（对角线）');
+});
+
+test('真镜面反射：正撞（正东撞正西面）→ 原路返回；斜撞（1,1 撞正西面）→ 折成另一条斜向', () => {
+  const d = reflectDir([1, 0], { kind: 'unit', x: 11, y: 10 }, 10, 10);
+  assert.ok(d[0] === -1 && d[1] === 0, '正撞原路返回（-1,0）');
+  /* 斜向 (1,1) 撞正西面 → 折成 (-1,1)（镜面反射）；扰动时可能是相邻斜向 */
+  const diag = reflectDir([1, 1], { kind: 'unit', x: 11, y: 10 }, 10, 10);
+  assert.ok(Math.abs(diag[0]) === 1 && Math.abs(diag[1]) === 1, '还是斜向');
+  const b = flat();
+  const ball = placeBall(b, 10, 10, [1, 1]);
+  place2(b, 'B', 'militia', 11, 11);
+  moveBouncyBall(b, ball.id, abilityApi as never);
+  const nd = ballDirOf(ball);
+  assert.ok(!(nd[0] === 1 && nd[1] === 1), '不再朝原斜向');
+  assert.ok(nd[0] >= -1 && nd[0] <= 1 && nd[1] >= -1 && nd[1] <= 1 && (nd[0] !== 0 || nd[1] !== 0), '8 向之一');
 });
 }

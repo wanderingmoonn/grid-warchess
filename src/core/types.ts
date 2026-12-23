@@ -1700,14 +1700,6 @@ export interface Unit extends BoardPiece {
    * 它只是用来让扩展把自定义属性安全地存进存档里。
    */
   custom?: Record<string, unknown>; 
-  /**
-   * 「弹力球」收容物的单位级属性（方向 / 速度 / 本回合已翻倍次数）。
-   *
-   * 跟着**单位自己**走：同一阵营多颗球各自有各自的方向与速度，不会互相覆盖
-   * （以前写在 `custom['bouncy-ball:*']` 里）。只有兵种 `bouncy-ball` 会写它；
-   * 其它单位没有这个字段。读写统一走 `containment/bouncy-ball/motion.ts`。
-   */
-  bouncyBall?: { dir: [number, number]; speed: number; doubled: number };
 }
 
 /**
