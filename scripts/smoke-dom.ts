@@ -7099,6 +7099,34 @@ check('上帝模式「物品增删」：点「移除」不再报错（state 带�
   }
 });
 
+check('上帝模式「物品增删」：点空地时改的是地上落地的物品（塞到地上 / 从地上移除）', () => {
+  const st = godArena(8403);
+  st.itemTable = { ...(st.itemTable ?? {}), sling: { id: 'sling', name: '投石索', summary: '', owner: 'core', slot: 'gear', activate: 'passive', visible: 'always' } as never };
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) => d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    // 点一格空地（没有单位）→ 选中格 → 物品增删页列出这一格地上的物品
+    click('.tile[data-x="4"][data-y="3"]');
+    godTab('items', d);
+    const add = d.querySelector<HTMLElement>('[data-act="god-drop-item"][data-item="sling"]');
+    assert.ok(add, '选中空地时，物品按钮应该改成「放到地上」（god-drop-item）');
+    add!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    let savedSt = JSON.parse(durableMatchText(w)!) as { drops?: Array<{ x: number; y: number; fromType: string }> };
+    const added = (savedSt.drops ?? []).filter((x) => x.fromType === 'item:sling');
+    assert.equal(added.length, 1, '点「＋投石索」→ 这一格地上多了一条 item:sling 掉落');
+    assert.equal(added[0].x, 4); assert.equal(added[0].y, 3);
+    // 再切回选中的那格（渲染后页面重画），应列出「移除」按钮 → 点它把那条从地上删掉
+    const rm = d.querySelector<HTMLElement>('[data-act="god-item-remove-drop"]');
+    assert.ok(rm, '选中空地时，地上的物品旁有「移除」按钮');
+    rm!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    savedSt = JSON.parse(durableMatchText(w)!) as { drops?: Array<{ x: number; y: number; fromType: string }> };
+    assert.equal((savedSt.drops ?? []).filter((x) => x.fromType === 'item:sling').length, 0, '点「移除」→ 这一格地上的投石索没了');
+  } finally {
+    w.close();
+  }
+});
+
 check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹交接遮罩', () => {
   const st = godArena(424243);
   godPut(st, 'p1', 'A', 'militia', 3, 3);

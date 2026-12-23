@@ -151,7 +151,7 @@ import {
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
-import { itemTableFor, removeItem } from './core/items.ts';
+import { itemTableFor, removeItem, itemDefIn } from './core/items.ts';
 /*
  * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
  * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
@@ -6502,6 +6502,53 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'god-drop-item': {
+      /* 2026-12-23：上帝模式「物品增删」——选中的是**空地**时，点物品 → 塞到这一格地上
+         （state.drops 加一条 item:<id>）。免费；不检查槽位（地上没有槽位）。 */
+      const itemId = el.dataset.item;
+      const x = Number(el.dataset.x);
+      const y = Number(el.dataset.y);
+      if (!itemId || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (!itemDefIn(state, itemId)) {
+        toast('这一局没有这种物品');
+        return;
+      }
+      let next: GameState;
+      try {
+        const { itemTable: _drop, ...rest } = state as GameState & { itemTable?: unknown };
+        next = structuredClone(rest as GameState);
+        if ('itemTable' in state) next.itemTable = itemTableFor(next.config.expansionIds);
+      } catch {
+        toast('放置失败：这一局的状态没法复制');
+        return;
+      }
+      const b = activeBoardId;
+      next.drops = next.drops ?? [];
+      next.drops.push({ x, y, ...(b !== 'earth' ? { board: b } : {}), fromType: `item:${itemId}` });
+      godApply({ ok: true, state: next });
+      return;
+    }
+
+    case 'god-item-remove-drop': {
+      /* 2026-12-23：上帝模式「物品增删」——选中空地时，从这一格地上移除一条 item: 掉落 */
+      const idx = Number(el.dataset.dropIndex);
+      if (!Number.isFinite(idx)) return;
+      const d = (state.drops ?? [])[idx];
+      if (!d || !isItemDrop(d.fromType)) return;
+      let next: GameState;
+      try {
+        const { itemTable: _drop, ...rest } = state as GameState & { itemTable?: unknown };
+        next = structuredClone(rest as GameState);
+        if ('itemTable' in state) next.itemTable = itemTableFor(next.config.expansionIds);
+      } catch {
+        toast('移除失败：这一局的状态没法复制');
+        return;
+      }
+      next.drops = (next.drops ?? []).filter((_, i) => i !== idx);
+      godApply({ ok: true, state: next });
+      return;
+    }
+
     case 'god-item-del': {
       /* 物品增删页签：从当前选中单位的背包里移除一件（上帝模式免费操作）。
          state.itemTable 里是带函数的物品定义，structuredClone 会抛
@@ -10088,6 +10135,21 @@ function godUi() {
       const u = selectedUnit(state);
       if (!u) return null;
       return { id: u.id, name: state.unitTypes[u.type]?.name ?? u.type };
+    })(),
+    /* 物品增删页签（2026-12-23）：点空地时改这一格地上的落地物品（state.drops 里的 item: 条目） */
+    pickedTile: selection.kind === 'tile' && !selectedUnit(state) ? { x: (selection as { x: number; y: number }).x, y: (selection as { x: number; y: number }).y, board: activeBoardId } : null,
+    pickedDrops: (() => {
+      if (selection.kind !== 'tile' || selectedUnit(state)) return [];
+      const sel = selection as { x: number; y: number };
+      const b = activeBoardId;
+      return (state.drops ?? [])
+        .map((d, index) => ({ d, index }))
+        .filter(({ d }) => (d.board ?? 'earth') === b && d.x === sel.x && d.y === sel.y && isItemDrop(d.fromType))
+        .map(({ d, index }) => {
+          const id = (d.fromType as string).slice(5);
+          const def = state.itemTable?.[id];
+          return { index, id, name: def?.name ?? id, ...(typeof d.left === 'number' ? { left: d.left } : {}) };
+        });
     })(),
     /* 物品增删页签：选中单位当前的背包（物品名 + uid + 次数） */
     pickedItems: (() => {

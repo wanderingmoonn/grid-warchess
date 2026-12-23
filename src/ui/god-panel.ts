@@ -149,6 +149,18 @@ export interface GodUi {
    * 键 = 物品的 `owner`（或 `'core'`）。空/不传 = 全展开。
    */
   itemGroupsClosed?: ReadonlySet<string>;
+  /**
+   * 当前选中的**空地**（2026-12-23：上帝模式「物品增删」选中空地时改「落地的物品」——
+   * 那一格 `state.drops` 里的 `item:<id>` 条目）。没选单位而有选中格时给。
+   * 不传 = 没选中空地。
+   */
+  pickedTile?: { x: number; y: number; board?: string } | null;
+  /**
+   * 选中空地上落地的物品（和 `pickedItems` 同一个形状：id/name/slot/次数；给面板列出来 +
+   * 「移除」按钮 → `data-act="god-item-remove-drop"` 带 `data-drop-index`）。
+   * 每一条是 `state.drops` 里的一个 `item:` 条目（同一件可以出现多条 = 地上多件）。
+   */
+  pickedDrops?: Array<{ index: number; id: string; name: string; left?: number }>;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -646,6 +658,8 @@ export function godItemsHtml(ui: GodUi): string {
   }
   const picked = ui.pickedUnit ?? null;
   const mine = ui.pickedItems ?? [];
+  const pickedTile = ui.pickedTile ?? null;
+  const pickedDrops = ui.pickedDrops ?? [];
   const closed = ui.itemGroupsClosed ?? new Set<string>();
   /* 按来源（owner）分组：core 排最前，其余按扩展名排序 */
   const srcLabel = (owner: string): string => (owner === 'core' ? '核心（远征装备）' : expansionNameOf(owner) || owner);
@@ -661,7 +675,30 @@ export function godItemsHtml(ui: GodUi): string {
     if (b === 'core') return 1;
     return srcLabel(a).localeCompare(srcLabel(b), 'zh');
   });
-  const head = picked
+  /*
+   * 2026-12-23 用户：物品增删不只看单位背包——**点空地时改的是「落地的物品」**：
+   * 选中空地（没有选中单位）→ 本格 `state.drops` 里的 `item:` 掉落列出来、每件「移除」；
+   * 下面「塞物品」的按钮落到这一格（`data-act="god-drop-item"`）。
+   * 选中单位 → 还是原来的「背包」；两者都没选 → 提示。
+   */
+  const tileHead = pickedTile
+    ? `<div class="god-group">
+         <span class="god-label">选中格子（${pickedTile.x}, ${pickedTile.y}）的落地物品</span>
+         ${
+           pickedDrops.length === 0
+             ? `<div class="hint">这一格地上没有物品。</div>`
+             : `<div class="chip-row">${pickedDrops
+                 .map(
+                   (d) =>
+                     `<span class="chip god-item-chip">${escapeHtml(d.name)}${
+                       d.left !== undefined ? ` ×${d.left}` : ''
+                     }<button class="btn btn-xs" data-act="god-item-remove-drop" data-drop-index="${d.index}" title="从这一格地上移除">移除</button></span>`,
+                 )
+                 .join('')}</div>`
+         }
+       </div>`
+    : '';
+  const unitHead = picked
     ? `<div class="god-group">
          <span class="god-label">当前单位<span class="hint">（${escapeHtml(picked.name)}）</span></span>
          ${
@@ -677,7 +714,13 @@ export function godItemsHtml(ui: GodUi): string {
                  .join('')}</div>`
          }
        </div>`
-    : `<div class="hint">先在棋盘上点选一个单位，再给它塞物品。</div>`;
+    : '';
+  const head = picked ? unitHead : pickedTile ? tileHead : `<div class="hint">先在棋盘上点选一个单位（塞进背包）或点一格空地（放到地上）。</div>`;
+  /* 选中单位 → 塞进背包（god-item）；选中空地 → 放到地上（god-drop-item，带格坐标） */
+  const canPlace = !!picked || !!pickedTile;
+  const placeLabel = pickedTile && !picked
+    ? `放到地上（${pickedTile.x}, ${pickedTile.y}）`
+    : '塞进背包';
   const groupHtml = ordered.map((key) => {
     const list = groups.get(key)!;
     const isClosed = closed.has(key);
@@ -685,21 +728,32 @@ export function godItemsHtml(ui: GodUi): string {
       <summary class="god-item-group-head"><b>${escapeHtml(srcLabel(key))}</b><span class="hint">${list.length} 件</span></summary>
       <div class="chip-row god-item-group-body">
         ${list
-          .map(
-            (d) =>
-              `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
-                picked ? '' : ' disabled'
-              }>＋${escapeHtml(d.name)}</button>`,
-          )
+          .map((d) => {
+            if (picked) {
+              return `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
+                canPlace ? '' : ' disabled'
+              }>＋${escapeHtml(d.name)}</button>`;
+            }
+            const x = pickedTile?.x ?? 0;
+            const y = pickedTile?.y ?? 0;
+            return `<button class="chip" data-act="god-drop-item" data-item="${escapeHtml(d.id)}" data-x="${x}" data-y="${y}" title="${escapeHtml(d.summary)}"${
+              canPlace ? '' : ' disabled'
+            }>＋${escapeHtml(d.name)}</button>`;
+          })
           .join('')}
       </div>
     </details>`;
   }).join('');
+  const placeHint = picked
+    ? '免费、不算槽位上限 · 按来源分组，点标题收起/展开'
+    : pickedTile
+      ? '放到这一格地上（state.drops）· 按来源分组，点标题收起/展开'
+      : '免费、不算槽位上限 · 按来源分组，点标题收起/展开';
   return `<div class="card">
       <div class="card-title">物品增删</div>
       ${head}
       <div class="god-group">
-        <span class="god-label">塞物品<span class="hint">（免费、不算槽位上限 · 按来源分组，点标题收起/展开）</span></span>
+        <span class="god-label">${placeLabel}<span class="hint">（${placeHint}）</span></span>
         ${groupHtml}
       </div>
     </div>`;
