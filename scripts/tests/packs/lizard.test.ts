@@ -560,17 +560,24 @@ export function run() {
     eel.owner = '@giant-eel';
     eel.custom = { ...(eel.custom ?? {}), 'containment:seat': '@giant-eel' };
     const l = place2(s, 'A', 'immortal-lizard', 8, 10);
+    /* 孽蜥认领自己的独立席位（真实流程里它一开始就在自己席位；不认的话第一次 applyAction
+     * 后 fireUnitSpawnedForNew 会把它改到 @immortal-lizard，第二次就筛不到它了） */
+    adoptContainmentSeat(s, l);
+    const who = l.owner;
     refreshMemory(s);
-    s.current = 'A';
+    s.current = who;
     // 第一次被吓跑：还没长心灵坚壁 → 被挪走，长出深度 1
     const before = { x: l.x, y: l.y };
-    settleEelFearOnTurnStart(s, 'A');
+    settleEelFearOnTurnStart(s, who);
     assert.ok(l.x !== before.x || l.y !== before.y, '第一次没挡住：被吓跑了');
     assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 1, '长出「心灵坚壁」深度 1');
     assert.ok((l.extraAbilities ?? []).includes('lizard-counter-mind'), '心灵坚壁挂进 extraAbilities');
     // 第二次：心灵坚壁深度 1 vs 恐惧光环深度 45 → 挡不住（45 更深），还会被吓跑、深度翻倍
+    // （模拟新回合：moved/acted/moveSpent 已被上一回合的惊吓置真，新回合 resetUnitsFor 会清掉；
+    //  且把单位放回光环内——一次 applyAction(MOVE) 会走到最远格、出了光环）
+    l.x = 8; l.y = 10; l.moved = false; l.acted = false; delete l.moveSpent;
     const p2 = { x: l.x, y: l.y };
-    settleEelFearOnTurnStart(s, 'A');
+    settleEelFearOnTurnStart(s, who);
     assert.ok(l.x !== p2.x || l.y !== p2.y, '心灵坚壁深度 1 比恐惧光环 45 浅 → 挡不住');
     assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 2, '没挡住 → 心灵坚壁翻倍到 2');
     // 记忆修改光环：给深度 10 的心灵坚壁 → 改不动

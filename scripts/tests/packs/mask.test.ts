@@ -50,6 +50,9 @@ function flat(extraExpansions = []) {
 function nextTurn(s, player) {
   s.seatTurn = { ...(s.seatTurn ?? {}) };
   s.seatTurn[player] = (s.seatTurn[player] ?? 0) + 1;
+  /* 心智动作现在走 applyAction(MOVE)（doMove 会检查 unit.owner === s.current）→
+   * 真实流程里 doTurnStart 已经把 current 切到 nextPlayer，这里要模拟上。 */
+  s.current = player;
   CONTAINMENT.hooks.onTurnStart({ state: s, player, api: abilityApi });
 }
 

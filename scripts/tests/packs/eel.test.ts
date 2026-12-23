@@ -432,19 +432,19 @@ function run() {
     assert.ok(u.custom && Object.keys(u.custom).length > 0, '逐格走过 → 螺旋路的 onUnitStep 留下了痕迹');
   });
 
-  test('E5c 恐惧光环（B 方案）：被吓的路径被「位移裁决」否决时（孽蜥空间抗性）留在原地', () => {
+  test('E5c 恐惧光环（心智扭曲）**不走位移裁决**：孽蜥的空间抗性挡不住（心智扭曲只由心灵坚壁挡）', () => {
     const s = flat();
     const eel = place2(s, '@giant-eel', EEL, 4, 4);
     toEelSeat(s, eel);
     const u = place2(s, 'A', 'militia', 9, 5);
-    // 给目标挂一个「空间抗性」对策（深度 1，敌不过零深度的恐惧光环？恐惧光环没有 infoDepth → 深度 0；对策 1 > 0 挡）
+    // 给目标挂一个很高的「空间抗性」对策：它只挡「强制位移」（askDisplaceGate），
+    // **不挡心智扭曲**（心跳迈步走 applyAction(MOVE)，不经过 askDisplaceGate）。
     u.extraAbilities = [...(u.extraAbilities ?? []), 'lizard-counter-displace'];
-    u.custom = { ...(u.custom ?? {}), 'lizard:counter': { 'lizard-counter-displace': 50 } };
+    u.custom = { ...(u.custom ?? {}), 'lizard:counter': { 'lizard-counter-displace': 10000 } };
     s.current = 'A';
     const before = { x: u.x, y: u.y };
     settleEelFearOnTurnStart(s, 'A');
-    assert.equal(u.x, before.x, '被空间抗性挡下 → x 不动');
-    assert.equal(u.y, before.y, '被空间抗性挡下 → y 不动');
+    assert.ok(u.x !== before.x || u.y !== before.y, '空间抗性不挡心智扭曲 → 照样被吓跑');
   });
 
   test('E5d 恐惧光环不豁免收容物阵营：其他收容物席的单位在自己回合开始照样被驱赶', () => {

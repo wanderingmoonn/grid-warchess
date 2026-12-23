@@ -39,8 +39,7 @@ import { boardIdOf } from './board.ts';
 import { registerStatus, claimStatuses } from './statuses.ts';
 import { sameTeam } from './query.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
-import { forcedWalk } from './forced-move.ts';
-import { forcedWalkDeps } from './containment/common/forced-walk-hook.ts';
+import { applyMindActionFor } from './containment/common/mind-action-hook.ts';
 import { mindPullAllowedFor, registerMindPullSource } from './containment/common/mind-pull.ts';
 
 export const EMPEROR = 'corpse-emperor';
@@ -2860,8 +2859,8 @@ const SHADOW_STALK: AbilityDef = {
  * 「勾魂」（2026-12-22 用户：与恐惧光环相反）：
  *   · 方向相反：恐惧光环把人**推离**海鳗，勾魂把人**拉向**暗影最深处（勾魂使的暗影领域）；
  *   · 时机同理：**被拉的单位在自己的回合开始时被拉**（不再挂在回合末）；
- *   · 方式同理（B 方案）：**沿路逐格走过去**（`forcedWalk`），一格一格吃 `onUnitStep`、
- *     每格过 `askDisplaceGate`；**不影响攻击和反击**（不置 `acted/moved`）。
+ *   · 方式同恐惧光环：走 **`applyAction(MOVE)` 的完整流程**（踩雷/反应射击/进废墟/onUnitStep…）；
+ *     先过心灵坚壁，空间抗性不挡；不影响攻击和反击（`acted` 不置，`moved` 变真）。
  *
  * 旧口径（回合末、瞬移、只拉「没动过」的单位）已删。
  */
@@ -2879,7 +2878,7 @@ const SOUL_HOOK: AbilityDef = {
 
 /**
  * 勾魂的「拉」：对**一个单位**施展——若它在勾魂使 `SOUL_RADIUS` 内，就往暗影最深处
- * 逐格挪（`forcedWalk`）。2026-12-22 起挂在「这个单位自己的回合开始」（`SOUL_HOOK` 的
+ * 走 `applyAction(MOVE)`。2026-12-22 起挂在「这个单位自己的回合开始」（`SOUL_HOOK` 的
  * `onTurnStart`）；每个单位只施一次，所以下面的循环循环里的 `player` 参数现在只是兼容。
  */
 function pullOne(state: GameState, u: Unit, _unused?: number): boolean {
@@ -2893,32 +2892,17 @@ function pullOne(state: GameState, u: Unit, _unused?: number): boolean {
   if (near.length === 0) return false;
   const deep = deepestShadow(state, u);
   if (!deep || (deep.x === u.x && deep.y === u.y)) return false;
-  const deps = forcedWalkDeps();
   const hooker = near[0]!;
-  if (!deps) {
-    // 没注入（纯函数单测）：退回直接改坐标——直接朝暗影最深处跳一格（不管占位）
-    if (deep.x === u.x && deep.y === u.y) return false;
-    u.x = deep.x;
-    u.y = deep.y;
-    u.moved = true;
-    state.log.push({ turn: state.turn, player: u.owner, text: `${state.unitTypes[u.type]?.name ?? '它'}被什么牵着，往黑暗里走了几步。` });
-    return true;
-  }
-  const path = deps.movePath(state, u, deep.x, deep.y);
-  if (!path || path.length <= 1) return false;
-  const walked = forcedWalk({
-    state,
-    unit: u,
-    path,
-    sourceAbility: 'soul-hook',
+  /*
+   * 心智扭曲：**走 applyAction(MOVE) 的完整流程**（踩雷/反应射击/进废墟/
+   * onUnitStep/地形钩子/moved…）——「一次动作，只是源头和执行者不同」。
+   * 心灵坚壁由 `applyMindActionFor` 先问；空间抗性不考（心智扭曲只由心灵坚壁挡）。
+   */
+  const r = applyMindActionFor(state, { type: 'MOVE', unitId: u.id, x: deep.x, y: deep.y }, {
     source: hooker,
-    mind: true,
-    canStand: (x, y) => deps.canStand(state, u, x, y),
-    api: deps.api,
-    onMoved: () => deps.refrLayer(state),
+    sourceAbility: 'soul-hook',
   });
-  if (walked > 0) {
-    u.moved = true;
+  if (r && r.ok) {
     state.log.push({ turn: state.turn, player: u.owner, text: `${state.unitTypes[u.type]?.name ?? '它'}被什么牵着，往黑暗里走了几步。` });
     return true;
   }

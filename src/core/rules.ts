@@ -117,6 +117,7 @@ import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { injectKillGate } from './containment/common/kill-hook.ts';
 import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindApplied } from './containment/common/mind-hook.ts';
+import { injectMindAction } from './containment/common/mind-action-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
 import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
@@ -2717,6 +2718,7 @@ injectDisplaceGate((c) => displaceGateInner(c.state, c.target, c.source, c.sourc
 injectDisplacedNotifier((c) => fireDisplaced(c.state, c.target, c.source, c.sourceAbility, c.to));
 injectKillGate((c) => killGateInner(c.state, c.victim, c.killer, c.killerAbility));
 injectMindGate((c) => mindGateInner(c.state, c.target, c.source, c.sourceAbility));
+injectMindAction((s, action, mind) => applyMindAction(s, action, mind));
 injectMindAppliedNotifier((c) => fireMindApplied(c.state, c.target, c.source, c.sourceAbility));
 
 /** 心智扭曲真的生效了：通知目标身上挂着 `onMindApplied` 的能力（心灵坚壁翻倍） */
@@ -7629,6 +7631,80 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
 }
 
 /**
+ * 心智扭曲：**让一个单位在别人的操控下做一个引擎动作**（``applyAction`` 的同一套流程）。
+ *
+ * 心智扭曲 = 「一次动作，只是源头和执行者不同」——所以**必须走
+ * `applyAction` 的完整流程**（踩雷、反应射击、进废墟、onUnitStep、地形钩子、moved…
+ * 全都在）。自己重写一套（旧的 `forcedWalk`）会把这些全漏掉，是 bug。
+ *
+ * 和 `applyAction` 的区别只有三点：
+ *   · 先把 `s.actCtx` 设成「源头 = `source`（`sourceAbility` 是它的能力）」——动作里
+ *     `isMindTwisted` 读得到；
+ *   · 先过目标的「心灵坚壁」（`askMindGate`）——被否决就不做（返回 `{ ok:false }`）；
+ *   · 做成功了通知 `notifyMindApplied`（孽蜥心灵坚壁翻倍）。
+ *
+ * **不过 `askDisplaceGate`**（空间抗性）：用户定「空间抗性不挡心智扭曲，心灵坚壁才挡」。
+ * `applyAction` 的 MOVE 路径本来就不调 `askDisplaceGate`（那是旧 `forcedWalk` 的错）。
+ */
+export function applyMindAction(
+  s: GameState,
+  action: Action,
+  mind: { source?: Unit; sourceAbility?: string },
+): ActionResult {
+  const unit = s.units.find((u) => u.id === (action as { unitId?: string }).unitId);
+  if (!unit) return { ok: false, reason: '单位不存在' };
+  /* 心灵坚壁（diffMind）：源头是哪条能力、深度多少，由目标身上的能力自己判 */
+  if (askMindGate({ state: s, target: unit, source: mind.source, sourceAbility: mind.sourceAbility }) === true) {
+    return { ok: false, reason: '被目标的心灵坚壁挡住' };
+  }
+  const r = applyActionRaw(s, action, s.current, mind);
+  if (!r.ok) return r;
+  /*
+   * `applyActionRaw` 会克隆出一份**新 state** 返回；但心智动作的调用方（`onTurnStart` 之类）
+   * 手里拿的是原 `s` 的引用，后面还要接着用它（地形钩子、marks…）。所以这里把新 state
+   * **写回原引用**（字段全量替换），返回的也是同一个 `s`——调用方不用接新引用。
+   */
+  replaceStateInPlace(s, r.state);
+  /* 心智扭曲真的生效了（没被心灵坚壁挡下）→ 通知目标（心灵坚壁翻倍） */
+  notifyMindApplied({ state: s, target: unit, source: mind.source, sourceAbility: mind.sourceAbility });
+  return { ...r, state: s };
+}
+
+/**
+ * 把 `next` 的字段整体写回 `s`（保持 `s` 的引用不变），**并把 unit 对象也「就地」保留**：
+ * 调用方手里常拿着 `u` / `victim` 这些旧对象引用——如果只 `Object.assign(s, next)`，
+ * 它们会指向旧数据（被克隆的新 unit 对象取代了），后面读到的是过期值。
+ * 所以：同 id 的单位把 next 的字段写回旧对象、旧数组仍用着；新增的 push、删掉的移走。
+ */
+function replaceStateInPlace(s: GameState, next: GameState): void {
+  const oldUnits = s.units;
+  const nextById = new Map(next.units.map((u) => [u.id, u]));
+  /* 1) 旧 unit 对象就地更新；不存在于 next 的移出去 */
+  const kept: Unit[] = [];
+  for (const ou of oldUnits) {
+    const nu = nextById.get(ou.id);
+    if (!nu) continue;
+    /* 先清掉旧对象上 next 没有的键（保留对象身份） */
+    for (const k of Object.keys(ou)) {
+      if (!(k in nu)) delete (ou as unknown as Record<string, unknown>)[k];
+    }
+    Object.assign(ou, nu);
+    kept.push(ou);
+  }
+  /* 2) next 里的新单位（不在旧数组里的）追加 */
+  const oldIds = new Set(oldUnits.map((u) => u.id));
+  for (const nu of next.units) {
+    if (!oldIds.has(nu.id)) kept.push(nu);
+  }
+  /* 3) 其余字段整体替换（unit 数组换成 kept） */
+  for (const k of Object.keys(s)) {
+    if (!(k in next)) delete (s as unknown as Record<string, unknown>)[k];
+  }
+  Object.assign(s, next);
+  s.units = kept;
+}
+
+/**
  * AI 替「收容物/单兵 AI」单位执行它自己单兵 AI 要来的动作（2026-12-17）。
  *
  * 2026-12-19：`uncontrolled`（不受玩家控制）这套删掉后，收容物各自有独立席位
@@ -7640,7 +7716,13 @@ export function applyUnitAiAction(s: GameState, action: Action): ActionResult {
 }
 
 /** 内部入口：动作分发（`applyAction` 与 `applyUnitAiAction` 都走这里） */
-function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionResult {
+function applyActionRaw(
+  s: GameState,
+  action: Action,
+  actor?: PlayerId,
+  /** 心智扭曲入口（`applyMindAction`）带来的源头：会把 `next.actCtx` 设成它 */
+  mind?: { source?: Unit; sourceAbility?: string },
+): ActionResult {
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
   const by = actor ?? s.current;
@@ -7673,6 +7755,15 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
   // 2026-12-22：每次 applyAction = 一个「动作」，动作上下文默认清空（发出者与源头都是这步的单位自己；
   // 只有当某个入口显式设了 actCtx 才算「源头不是它自己」= 心智扭曲）。见 `GameState.actCtx`。
   delete next.actCtx;
+  /* 心智扭曲入口：源头 ≠ 执行者 —— 把源头记进 actCtx（放到 delete 之后，
+   * 否则会被清掉）。`isMindTwisted` 与「心智畸形」相关钩子都读这个。 */
+  if (mind?.source) {
+    next.actCtx = {
+      actorUnitId: (action as { unitId?: string }).unitId,
+      originUnitId: mind.source.id,
+      originAbility: mind.sourceAbility,
+    };
+  }
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 

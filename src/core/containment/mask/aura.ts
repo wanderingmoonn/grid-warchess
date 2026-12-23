@@ -4,26 +4,27 @@
  * 恐惧光环的反面：恐惧光环让单位在**自己回合开始时**远离海鳗；吸引光环是
  * **每回合开始**（`CONTAINMENT.hooks.onTurnStart` 显式串）扫一遍 `state.drops` 里的
  * `item:possession-mask`（掉在地上 / 被放下的面具），把**半径 2** 内的单位往面具
- * 所在格拉拢（`forcedWalk` 逐格走，带 `mind: true` 过心灵坚壁），拉到之后**戴上面具**。
+ * 所在格拉拢（**`applyAction(MOVE)` 完整流程**，过心灵坚壁），拉到之后**戴上面具**。
  *
  * 口径：
- *   · **戴面具是心智扭曲**：`forcedWalk(..., mind: true)` 先过 `askMindGate`；被挡 →
+ *   · **戴面具是心智扭曲**：走 `applyAction(MOVE)` 前先过 `askMindGate`（心灵坚壁）；被挡 →
  *     挪不动（原地被拉扯，下回合光环再试——「被挡路就一直被拉扯无法脱身」）；
+ *     空间抗性不挡心智扭曲；
  *   · **换阵营也是心智扭曲**：`putOnMask` → `convertUnit(...)`——换阵营本身永远过心灵坚壁，
  *     被挡就不换、没戴上；
  *   · **不防连锁**：戴面具者死了 → 面具掉回地上 → 之后再来人继续被拉；周围单位死完自然停；
  *   · **戴上的当回合立刻结算一次腐烂**（`putOnMask` 里 `playRotImmediate`）。
  *
  * 实现注意：
- *   · 收容包不能 import rules → 走零依赖注入口 `containment/common/forced-walk-hook.ts`
- *     （`forcedWalkDeps()`：`movePath` / `canStand` / `refrLayer` / `api`）和 `askMindGate`；
+ *   · 收容包不能 import rules → 走零依赖注入口 `containment/common/mind-action-hook.ts`
+ *     （`applyMindActionFor` → `applyAction`）和 `forced-walk-hook.ts`（`canStand`/`api`）；
  *   · 面具所在格可能被别的单位占着——拉拢的落点是「站得下且最靠近面具的一格」；
  *   · 戴上面具时面具从 `state.drops` 里消失（`takeMaskDrop`）。
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
 import { distBetweenUnits } from '../../query.ts';
-import { forcedWalk } from '../../forced-move.ts';
+import { applyMindActionFor } from '../common/mind-action-hook.ts';
 import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 import { askMindGate } from '../common/mind-hook.ts';
 import { mindPullAllowedFor } from '../common/mind-pull.ts';
@@ -152,7 +153,7 @@ export function settleMaskAura(s: GameState, api: MaskApi, player?: PlayerId): n
     const board = mask.board ?? 'earth';
     const inRange = s.units.filter((u) => {
       if (u.hp <= 0) return false;
-      /* 心智动作只对「当前行动方自己的单位」（它的阵营回合开始时）——2026-12-23 */
+      /* 心智动作只对「当前行动方自己的单位」（它的阵营回合开始时）*/
       if (player !== undefined && u.owner !== player) return false;
       if (alreadyTaken(u)) return false;
       if (boardIdOf(u) !== board) return false;
@@ -176,25 +177,19 @@ export function settleMaskAura(s: GameState, api: MaskApi, player?: PlayerId): n
       if (!spot) continue;
       const atMask = u.x === mask.x && u.y === mask.y;
       if (!atMask) {
-        const path = deps.movePath(s, u, spot.x, spot.y);
-        if (!path || path.length <= 1) continue; // 走不到（被挡/无路）
-        const walked = forcedWalk({
-          state: s,
-          unit: u,
-          path,
+        /*
+         * 心智扭曲：**走 applyAction(MOVE) 的完整流程**（踩雷/反应射击/
+         * 进废墟/onUnitStep/地形钩子…）——「一次动作，只是源头和执行者不同」。
+         * 心灵坚壁由 `applyMindActionFor` 先问；空间抗性不考（心智扭曲只由心灵坚壁挡）。
+         */
+        const r = applyMindActionFor(s, { type: 'MOVE', unitId: u.id, x: spot.x, y: spot.y }, {
           sourceAbility: MASK_PULL_ABILITY,
-          mind: true,
-          canStand: (x, y) => deps.canStand(s, u, x, y),
-          api: deps.api,
-          onMoved: () => deps.refrLayer(s),
         });
-        if (walked <= 0) {
-          /* 一格都没走成 → 标记「被拉扯」（下回合继续试） */
+        if (!r || !r.ok) {
+          /* 走不成（被心灵坚壁挡 / 走不到）→ 标记「被拉扯」（下回合继续试） */
           u.custom = { ...(u.custom ?? {}), [MASK_PULLED_KEY]: true };
           continue;
         }
-        /* 被操纵着走了 → 这回合已经移动过（moved 置真）：之后玩家/AI 不能再指挥它移动 */
-        u.moved = true;
       }
       const onMaskNow = u.x === mask.x && u.y === mask.y;
       /* 站到了面具格 → 戴上面具；只走到格里（面具格被占）→ 标记「被拉扯」 */

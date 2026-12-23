@@ -14,11 +14,11 @@
  *     （半径 3、按 3×3 身体外缘算、除海鳗自己席位外、不分敌我）。
  *     **2026-12-22 用户：不再豁免收容物阵营**——收容物（其他收容物席的单位）照样会被驱赶；
  *     只有「记忆修改光环」才豁免收容物阵营（改收容物阵营会出问题）。
- *   · 自动远离 = 用它自己的移动力挑可达格里**离海鳗最远**的那一格，
- *     **沿路逐格走过去**（`forcedWalk`：每格都会触发 `onUnitStep`、每格都过
- *     `askDisplaceGate`；被孽蜥「空间抗性」挡下就原地不动）；
- *   · **不影响攻击和反击**：不再置 `acted`/`moved`/`attacksLeft`，也不再打恐惧封攻标记
- *     （封攻/封反击是老口径的东西，已删）。
+ *   · 自动远离 = 用它自己的移动力挑可达格里**离海鳗最远**的那一格，然后**走
+ *     `applyAction(MOVE)` 的完整流程**（踩雷/反应射击/进废墟/onUnitStep/地形钩子/moved…）——
+ *     「一次动作，只是源头和执行者不同」。心灵坚壁（askMindGate）先问，被挡就不走；
+ *     空间抗性（askDisplaceGate）不挡心智扭曲；
+ *   · 不影响攻击和反击（`acted` 不置，只有 `moved` 变真——被操纵走过就不能再指挥移动）。
  *
  * 随机数：`nextRandom` 从 `s.seed` 派生并写回（回放一致）。
  * 收容物阵营判据：席位自己报的标记 `seat.custom['containment:seat'] === true`
@@ -31,9 +31,8 @@ import { seatsOf } from '../../types.ts';
 import { nextRandom } from '../../rng.ts';
 import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_FEAR_AURA_DEPTH, EEL_MEMORY_AURA } from './data.ts';
 import { isContainmentSeat } from '../../ai-meta.ts';
-import { forcedWalk } from '../../forced-move.ts';
+import { applyMindActionFor } from '../common/mind-action-hook.ts';
 import { mindPullAllowedFor } from '../common/mind-pull.ts';
-import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 
 /** custom 键：被改过阵营的单位记下「原本来自哪个阵营」 */
 export const EEL_ORIGIN_KEY = 'eel:originOwner';
@@ -170,9 +169,10 @@ export function settleMemoryAura(s: GameState, eel: Unit, api: { convert: (s: Ga
  * 挂在 `CONTAINMENT.hooks.onTurnStart` 末尾，早于这个单位的 `onTurnStart` 能力钩子）：
  *   · 先判它与海鳗的距离（按海鳗 3×3 身体外缘）：超过半径 3 就不受影响；
  *   · 受影响 → 用它自己的移动力在可达格里挑**离海鳗最远**的那一格（同距离取步耗小的）；
- *   · 沿路**逐格走过去**：`forcedWalk` 每一格都会触发 `onUnitStep`（螺旋路的高度/计数、
- *     收割者走过的地形变献祭池…）、每一格都过 `askDisplaceGate`（孽蜥「空间抗性」挡得住）；
- *   · **不影响攻击和反击**：不置 `acted`/`moved`/`attacksLeft`，也不打恐惧封攻标记。
+ *   · 走 **`applyAction(MOVE)` 的完整流程**（踩雷/反应射击/进废墟/onUnitStep/地形钩子/moved…）——
+ *     沿路逐格触发 `onUnitStep`（螺旋路的高度/计数、收割者走过的地形变献祭池…）；
+ *   · 心灵坚壁先问，被挡就不走；空间抗性不挡心智扭曲；
+ *   · 不影响攻击和反击（`acted` 不置，只有 `moved` 变真）。
  *
  * 返回：这一只单位有没有真的走开。
  */
@@ -208,31 +208,21 @@ export function settleFearAuraFor(victim: Unit, eel: Unit, s: GameState): boolea
     }
   }
   if (!best || (best.x === victim.x && best.y === victim.y)) return false;
-  const deps = forcedWalkDeps();
-  if (!deps) {
-    // 没注入（纯函数单测直接调）：退回直接改坐标
-    victim.x = best.x;
-    victim.y = best.y;
-    victim.moved = true;
-    return true;
-  }
-  const path = deps.movePath(s, victim, best.x, best.y);
-  if (!path || path.length <= 1) return false;
-  const walked = forcedWalk({
-    state: s,
-    unit: victim,
-    path,
-    sourceAbility: EEL_FEAR_AURA,
+
+  /*
+   * 心智扭曲：**走 applyAction(MOVE) 的完整流程** ——
+   * 「一次动作，只是源头和执行者不同」：踩雷、反应射击、进废墟、onUnitStep、地形钩子、
+   * moved 全都照常。以前自己写的 `forcedWalk` 把踩雷/反应射击/进废墟都漏了，是 bug。
+   *
+   * 终点 = `best`（离海鳗最远的那格）；引擎自己算路径与步耗。
+   * 心灵坚壁（askMindGate）由 `applyMindActionFor` 先问；空间抗性（askDisplaceGate）
+   * 不考——用户定「空间抗性不挡心智扭曲，心灵坚壁才挡」。
+   */
+  const r = applyMindActionFor(s, { type: 'MOVE', unitId: victim.id, x: best.x, y: best.y }, {
     source: eel,
-    mind: true,
-    canStand: (x, y) => deps.canStand(s, victim, x, y),
-    api: deps.api,
-    onMoved: () => deps.refrLayer(s),
+    sourceAbility: EEL_FEAR_AURA,
   });
-  /* 被操纵着走了 → 这回合已经移动过（`moved` 置真）：之后玩家/AI 不能再指挥它移动
-   * 。不影响攻击（`acted` 不置）。 */
-  if (walked > 0) victim.moved = true;
-  return walked > 0;
+  return r !== null && r.ok;
 }
 
 /** 老名字保留（有的单测/外部会调）：把 `eel` 光环内、`s` 里当前行动方 `s.current` 的单位都吓一遍。 */

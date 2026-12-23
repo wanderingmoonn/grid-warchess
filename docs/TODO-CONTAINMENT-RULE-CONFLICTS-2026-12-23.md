@@ -77,6 +77,20 @@
 
 **不动**：强制位移（捕猎等）不算心智扭曲，不走心智裁决（用户确认：两者不会同时发生）。
 
+### 2026-12-23 追加：心智扭曲改走 `applyAction` 完整流程（`forcedWalk` 退役）
+
+**用户**：心智扭曲操纵单位移动 =「一次动作，只是源头和执行者不同」——**必须走 `applyAction(MOVE)` 的完整流程**
+（踩雷 / 反应射击 / 进废墟 / onUnitStep / 地形钩子 / moved …）。以前自造的 `forcedWalk` 把这些全漏了，是 bug。
+**空间抗性（`askDisplaceGate`）不挡心智扭曲**，只有心灵坚壁（`askMindGate`）才挡。
+
+- 新增 `applyMindAction(s, action, {source?, sourceAbility?})`（rules.ts）：先过 `askMindGate`，再走同一套 `applyActionRaw`
+  （clone 后的新 state 用 `replaceStateInPlace` 写回原 `s` 引用、unit 对象就地保留——调用方引用不失效），设 `actCtx`，成功后 `notifyMindApplied`。
+- 新注入口 `containment/common/mind-action-hook.ts`（`injectMindAction` / `applyMindActionFor`）。
+- 恐惧光环、勾魂、面具吸引三处改走它（终点 = 原先选好的那格；引擎自己算路径）；**删掉** `src/core/forced-move.ts`。
+- 测试调整：eel E5c 改成「空间抗性不挡心智扭曲」；lizard 心灵坚壁测试模拟新回合（重置 moved/moveSpent、放回光环内、认领席位）；mask nextTurn 设 `s.current`。
+- 接口留好：将来「控制单位攻击一次 / 放技能」→ `applyMindAction(s, {type:'ATTACK'...} / {type:'HERO_SKILL'...}, mind)` 即可。
+
+
 ---
 
 ## 四、D 类：纯 bug（不是冲突，顺手记）
