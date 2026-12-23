@@ -73,6 +73,39 @@ const groups: Record<Travel, string[]> = {
     'goblin-trapper',
     'orc-grunt',
     'orc-chieftain',
+    'mage',
+    'assassin',
+    'berserker',
+    'paladin',
+    'rune-guardian',
+    'treant',
+    'ogre',
+    'minotaur',
+    'troll',
+    'druid',
+    'necromancer',
+    'witch-doctor',
+    'curser',
+    'illusionist',
+    'ghost',
+    'elf-archer',
+    'fire-elemental',
+    'water-elemental',
+    'earth-elemental',
+    'dwarf-king',
+    'slime-giant',
+    'slime-boss',
+    'night-necromancer',
+    'royal-king',
+    'royal-guard',
+    'alchemist',
+    'werewolf',
+    'two-head-giant',
+    'elementalist',
+    'clockwork-golem',
+    'hydra',
+    'assassin-master',
+    'holy-knight-lord',
   ],
   ride: [
     'knight',
@@ -84,6 +117,10 @@ const groups: Record<Travel, string[]> = {
     'wolf-rider',
     'spider-rider',
     'centaur',
+    'royal-cavalry',
+    'cataphract',
+    'cursed-knight',
+    'hellhound',
   ],
   elephant: ['anc_elephant'],
   cart: [
@@ -134,6 +171,14 @@ const groups: Record<Travel, string[]> = {
     'cnt_logistics',
     'poison-bat',
     'dwarf-siegecart',
+    'griffin-rider',
+    'gargoyle',
+    'harpy',
+    'imp',
+    'air-elemental',
+    'vampire',
+    'phoenix',
+    'dragoon-rider',
   ],
   ship: [
     'boat',
@@ -147,6 +192,7 @@ const groups: Record<Travel, string[]> = {
     'mod_destroyer',
     'cnt_destroyer',
     'goblin-kayak',
+    'siren',
   ],
 };
 const styles = new Map(
@@ -257,7 +303,17 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     m.type === 'cnt_heli' ||
     m.type === 'cnt_uav' ||
     m.type === 'poison-bat' ||
-    m.type === 'phantom'
+    m.type === 'phantom' ||
+    m.type === 'griffin-rider' ||
+    m.type === 'gargoyle' ||
+    m.type === 'harpy' ||
+    m.type === 'ghost' ||
+    m.type === 'imp' ||
+    m.type === 'air-elemental' ||
+    m.type === 'night-necromancer' ||
+    m.type === 'vampire' ||
+    m.type === 'phoenix' ||
+    m.type === 'dragoon-rider'
   ) {
     frame.gliding = true;
     frame.bob = 0;

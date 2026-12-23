@@ -10,6 +10,8 @@
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
+import { hasGroundProjection } from './combat-reaction.ts';
+import { flapPhase, magicGlow } from './combat-fantasy.ts';
 import { FANTASY_ERA1_UNIT_SPECS } from './angled-units-fantasy-era1.ts';
 import { FANTASY_ERA2A_UNIT_SPECS } from './angled-units-fantasy-era2a.ts';
 import { FANTASY_ERA2B_UNIT_SPECS } from './angled-units-fantasy-era2b.ts';
@@ -132,6 +134,7 @@ function strokeSeg(
 }
 
 function drawDragonGroundShadow(ctx: CanvasRenderingContext2D, airborne: boolean): void {
+  if (hasGroundProjection(ctx)) return;
   // 飞行单位的地面投影落在正下方地格处（angled-board 已将单位整体抬升 +10）
   const sy = airborne ? 10.2 : 1.0;
   const alpha = airborne ? 0.22 : 0.34;
@@ -950,17 +953,37 @@ function paintDragoonRider(
   opts: AngledUnitPaintOpts,
 ): void {
   const m = getFantasyMat(opts.dim);
+  const f = opts.pose?.joints?.front;
+  const ph = flapPhase(opts, 5.2, 0.3);
+  const wing = Math.sin(ph);
+  const hover = Math.cos(ph) * 1.35;
+  const dive = f ? (f.strike - f.load) * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   // 1. 地面展翼投影（空中单位落在正下方地格，建立明确悬浮高度感）
   drawDragonGroundShadow(ctx, opts.airborne);
 
-  // 2. 远侧高举龙翼（衬托骑手剪影）
+  ctx.save();
+  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, hover);
+  ctx.rotate(dive);
+
+  // 2. 远侧高举龙翼（衬托骑手剪影，对称拍打）
+  ctx.save();
+  ctx.translate(-2.0, -14.8);
+  ctx.rotate(wing * 0.22);
+  ctx.scale(1, 1 - wing * 0.08);
+  ctx.translate(2.0, 14.8);
   drawFarWing(ctx, m);
+  ctx.restore();
 
   // 3. 动态 S 形龙尾与尾棘
+  ctx.save();
+  ctx.translate(-7.5, -10.0);
+  ctx.rotate(Math.sin(ph * 0.65) * 0.09);
+  ctx.translate(7.5, 10.0);
   drawDragonTail(ctx, m);
+  ctx.restore();
 
   // 4. 远侧后爪与远侧前爪（四足对称底层）
   drawDragonLeg(ctx, m, false);
@@ -970,18 +993,34 @@ function paintDragoonRider(
   drawDragonBodyAndBarding(ctx, pal, m);
 
   // 6. 强健 S 形龙颈 + 护额龙头 + 龙角与缰绳
+  ctx.save();
+  ctx.translate(7.2, -13.0);
+  ctx.rotate(-wing * 0.04 + dive * 0.45);
+  ctx.translate(-7.2, 13.0);
   drawDragonNeckAndHead(ctx, pal, m);
+  magicGlow(ctx, opts, 14.2, -18.2, 3.0, m.emberCore, 0.8);
+  ctx.restore();
 
   // 7. 近侧前爪（从龙胸肌侧自然探出，位于骑手马镫前方）
   drawDragonFrontLeg(ctx, m, true);
 
   // 8. 精锐龙骑士（高背龙鞍 + 披风 + 全覆板甲 + 实心护颈翼盔 + 纹章盾 + 重型龙骑枪与燕尾旗）
+  ctx.save();
+  if (f) ctx.translate((f.strike - f.load) * 2.2, 0);
   drawDragonKnight(ctx, pal, m);
+  ctx.restore();
 
   // 9. 近侧收拢后爪与近侧对称高扬微折龙翼
   drawDragonLeg(ctx, m, true);
+  ctx.save();
+  ctx.translate(-1.2, -13.6);
+  ctx.rotate(-wing * 0.24);
+  ctx.scale(1, 1 + wing * 0.08);
+  ctx.translate(1.2, 13.6);
   drawNearWing(ctx, m);
+  ctx.restore();
 
+  ctx.restore();
   ctx.restore();
 }
 

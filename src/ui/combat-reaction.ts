@@ -187,6 +187,7 @@ const motorized = new Set([
   'cnt_mechinf',
   'cnt_engineer',
   'cnt_logistics',
+  'clockwork-golem',
 ]);
 // 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
 function wreck(c: CanvasRenderingContext2D, t: number) {
