@@ -3821,7 +3821,7 @@ await checkAsync('开始界面选三人：对手区换成说明，开局后顶�
   await new Promise((resolve) => setTimeout(resolve, 60));
 
   const players = [...doc.querySelectorAll<HTMLElement>('[data-players]')];
-  assert.ok(players.length === 3, `人数要有 2/3/4 三个选择，实际 ${players.length}`);
+  assert.ok(players.length === 5, `人数要有 2/3/4/5/6 五个选择，实际 ${players.length}`);
   const three = doc.querySelector<HTMLElement>('[data-players="3"]');
   assert.ok(three, '要有「三人」这一档');
   three!.click();
@@ -3833,7 +3833,8 @@ await checkAsync('开始界面选三人：对手区换成说明，开局后顶�
   // 多方局里 AI 的两个开关不成立，那一块要换成一句说明，而不是留一串点了没反应的按钮
   const body = doc.querySelector('.modal-body')!;
   assert.equal(body.querySelectorAll('[data-ai]').length, 0, '三人局不该还摆着「人机对战」这类开关');
-  assert.equal(body.querySelectorAll('[data-role="god"]').length, 0, '三人局不摆上帝模式（沙盒是按两边写的）');
+  /* 上帝模式支持三家及以上（阵营管理可加/删阵营、5/6 家随机图也能开）→ 三人局也摆 */
+  assert.ok((body.querySelectorAll('[data-role="god"]').length > 0), '三人局也要能选上帝模式');
   // 人数换了，说明也得跟着换：不许还写着两人局那套
   assert.ok(
     (body.textContent ?? '').includes('每家一座城'),
