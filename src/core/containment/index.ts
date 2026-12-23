@@ -57,6 +57,7 @@ import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_S
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
 import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart, settleBouncyBallMovementOnTurnStart, settleBouncyBallOnTurnStart } from './bouncy-ball/index.ts';
+import { DOSSIER_MODULE } from './dossier/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -139,6 +140,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   REALITY_ANCHOR_MODULE,
   /* 第 19 只「弹力球」：物品/单位双形态——落地上变单位（独立席位 + 单兵 AI），直线运动/撞击/反射 */
   BOUNCY_BALL_MODULE,
+  /* 第 20 只「资料卷」：物品型——持有者每 3 回合可「翻阅」，随机召唤一只未进场的收容物 */
+  DOSSIER_MODULE,
 ];
 
 /**
@@ -189,7 +192,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -389,6 +392,8 @@ export const CONTAINMENT: Expansion = {
     '**坚不可摧**（信息深度 102）：完全不掉血（任何伤害对球无效）。',
     '**神速**（信息深度 99）：移动力 = 速度（基础 2，每撞一次 ×2），全地形直角消耗 1、斜向消耗 2。',
     '**可拾取**：相邻的任何阵营单位都可以把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。 <!-- unlock: -->',
+    '## 资料卷 <!-- unlock: -->',
+    '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
@@ -427,7 +432,12 @@ export const CONTAINMENT: Expansion = {
  * 否决人类和卵都写 `chicken-human`，献祭池地形和收割者都写 `sacrifice-pool`）——
  * 候选按 anomaly id **去重**，只列一条（`forms` 里记下它的全部形态，扫描时按这个查）。
  */
-setUnfieldedCandidateSource((_s) => {
+export function buildUnfieldedCandidates(): Array<{
+  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
+  id: string;
+  name: string;
+  forms: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
+}> {
   const out: Array<{
     kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
     id: string;
@@ -446,8 +456,10 @@ setUnfieldedCandidateSource((_s) => {
     if (!entry.forms.some((f) => f.kind === kind && f.id === id)) entry.forms.push({ kind, id });
   };
   for (const m of CONTAINMENT_MODULES) {
-    /* 地形先收集：它才是"这只收容物的本体"（`forms[0]` = 主形态，`id`/`name` 取第一形态） */
-    for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly']);
+    /* 地形先收集：它才是"这只收容物的本体"（`forms[0]` = 主形态，`id`/`name` 取第一形态）。
+     * 螺旋路是地形型收容物，定义上没写 traits，这里按 id 补一个 anomaly 归并键（不然放出它时
+     * 「在场」判定只认地形 id 自己，和别的地形型一样）。 */
+    for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly'] ?? t.id);
     for (const u of m.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
     for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, it.traits?.['containment:anomaly']);
   }
@@ -455,7 +467,9 @@ setUnfieldedCandidateSource((_s) => {
     if (!r.hidden) addForm('rule', r.id, r.name, (r as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
   }
   return out;
-});
+}
+
+setUnfieldedCandidateSource(() => buildUnfieldedCandidates());
 
 /* 心智竞争裁决：同一单位被多股心智动作（恐惧、勾魂、面具吸引）抢时，
  * 按信息深度比大小——低深度的全部无效（`mind-pull.ts`）。这里登记收容包自己那两股。 */

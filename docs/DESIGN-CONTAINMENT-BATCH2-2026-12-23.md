@@ -621,3 +621,25 @@ B 才是核心开门。
   再 `d' = d - 2(d·n)n` 并吸附回 8 向。正撞原路返回、斜撞折成另一条斜向；约 1/4 概率扰动到 45° 相邻斜向。
 - 测试：`scripts/tests/packs/bouncy-ball.test.ts` 19 项，接进 `test-rules.ts`。
 - 规则书：`manualNotes`「弹力球」一节；`npm run manual` 已重生成。
+
+### 3. 资料卷（第 20 只，物品型）—— `src/core/containment/dossier/`
+- 物品 `dossier`（不占槽 `SLOT_ANOMALY`、被动、不消耗）+ 持有者能力 `dossier-holder`（`ItemDef.ability`）。
+- 技能「翻阅」（`dossier-browse`，`targeting: 'none'`，冷却 **3** 回合）：持有者每 3 回合用一次，
+  **随机把一只未进场的收容物召唤到场上**——复用螺旋路的放出（`unfieldedContainmentOf` /
+  `releaseUnfieldedContainment` → `api.releaseIntoMatch`，落点由那只收容物自己声明）；
+  未进场清单为空则拒绝；用一次记 `acted = true`（非移动动作）。
+- 冷却走引擎 `skillCd`（`cooldown: 3`，每次自己的回合 -1）。
+- 收容包接线：`CONTAINMENT_MODULES` 加 `DOSSIER_MODULE`；`mergeHooks` 里带 `DOSSIER_MODULE.hooks`
+  （本模块没有钩子，仅占位）；`manualNotes` 加「资料卷」一节。
+- 测试：`scripts/tests/packs/dossier.test.ts` 4 项（物品进本局 / 持有者得技能+冷却 3 / 翻阅消耗一只未进场+进冷却 /
+  冷却中拒绝 / 空清单拒绝），接进 `test-rules.ts`。
+
+### 4. 收容物进场落点排查（2026-12-23）
+- **自己声明落点**（`placement.ts` 的表里有）：雕像 / 增殖蜡像 / 恐怖老人 / 不灭孽蜥 / 否决人类 / 瘦长鬼影 /
+  巨型海鳗（`pickPlacement`）；献祭池（`pickTerrainPlacement`）；万能药瓶 / 最锋利的法棍 / 甜味空气糖 /
+  占据面具（`pickItemPlacement`）。
+- **走兜底落点**（`pickFallback` =「随机一个能站的格」）：
+  - 单位：**现实稳定锚 / 可移动现实稳定锚 / 弹力球（兵种）/ 收割者 / 卵**；
+  - 物品：**烤面包机 / 绝对排斥动力装甲 / 单兵现实稳定锚 / 弹力球（物品）/ 资料卷**。
+- 其中「卵」和「收割者」是同一只收容物的次要形态（否决人类 / 献祭池）；它们被逐形态放出时才会走兜底。
+- 螺旋路地形型在候选清单里按 `t.id` 归并（和别的地形型一致；它自己没写 `traits['containment:anomaly']`）。
