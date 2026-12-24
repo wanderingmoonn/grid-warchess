@@ -11,7 +11,7 @@
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { hasGroundProjection } from './combat-reaction.ts';
-import { applyWingFlap, magicGlow, wingStroke } from './combat-fantasy.ts';
+import { drawWingGust, magicGlow, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
 import { FANTASY_ERA1_UNIT_SPECS } from './angled-units-fantasy-era1.ts';
 import { FANTASY_ERA2A_UNIT_SPECS } from './angled-units-fantasy-era2a.ts';
 import { FANTASY_ERA2B_UNIT_SPECS } from './angled-units-fantasy-era2b.ts';
@@ -167,23 +167,28 @@ function drawDragonGroundShadow(ctx: CanvasRenderingContext2D, airborne: boolean
 /**
  * 绘制远侧高扬微折宏大龙翼（与近侧翼保持严格对称的拱弧微折冲锋翼型，3/4 透视略偏右上、色阶略沉）。
  */
-function drawFarWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
+function drawFarWing(ctx: CanvasRenderingContext2D, m: FantasyMat, w: WingKinematics): void {
+  const ox = 0.8;
+  const oy = -13.4;
+  const p = (x: number, y: number): [number, number] => sideWingPt(ox, oy, x, y, w, 25, 0.86);
+  const g0 = p(-18.5, -33.6);
+  const g1 = p(1.2, -13.4);
   // 远侧翼膜：微折穹面压暗半阶，与前景近翼拉开前后纵深
-  const memGrad = ctx.createLinearGradient(-18.5, -33.6, 1.2, -13.4);
+  const memGrad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
   memGrad.addColorStop(0, m.wingMid);
   memGrad.addColorStop(0.52, m.wingShade);
   memGrad.addColorStop(1, m.wingDeep);
 
-  // 高拱微折主翼面（翼腕高耸 -> 前缘拱弧后掠微折收束 -> 四段舒展扇贝翼缘）
+  // 高拱微折主翼面（三段关节真实扫掠：高举收拢 -> 展翼压风 -> 下扫越胁）
   ctx.beginPath();
-  ctx.moveTo(0.8, -13.4); // 远侧肩胛翼根
-  ctx.lineTo(-3.6, -23.0); // 远翼肘
-  ctx.lineTo(1.4, -33.0); // 远翼腕高耸顶点
-  ctx.bezierCurveTo(-5.2, -34.6, -13.4, -31.8, -19.2, -26.2); // 微微折起下压的长主翼尖
-  ctx.quadraticCurveTo(-15.4, -23.8, -16.4, -20.8); // 扇贝1
-  ctx.quadraticCurveTo(-12.4, -20.0, -12.4, -17.2); // 扇贝2
-  ctx.quadraticCurveTo(-8.4, -16.8, -7.2, -14.8); // 扇贝3
-  ctx.quadraticCurveTo(-4.0, -14.0, -1.6, -13.0); // 汇入远侧龙肋
+  ctx.moveTo(...p(0.8, -13.4));
+  ctx.lineTo(...p(-3.6, -23.0));
+  ctx.lineTo(...p(1.4, -33.0));
+  ctx.bezierCurveTo(...p(-5.2, -34.6), ...p(-13.4, -31.8), ...p(-19.2, -26.2));
+  ctx.quadraticCurveTo(...p(-15.4, -23.8), ...p(-16.4, -20.8));
+  ctx.quadraticCurveTo(...p(-12.4, -20.0), ...p(-12.4, -17.2));
+  ctx.quadraticCurveTo(...p(-8.4, -16.8), ...p(-7.2, -14.8));
+  ctx.quadraticCurveTo(...p(-4.0, -14.0), ...p(-1.6, -13.0));
   ctx.closePath();
   ctx.fillStyle = memGrad;
   ctx.fill();
@@ -192,18 +197,17 @@ function drawFarWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // 微折翼顶拱面暗折脊（表现向后微折的立体穹顶感）
+  // 微折翼顶拱面暗折脊（下拍受光更亮，回抬更暗）
   ctx.beginPath();
-  ctx.moveTo(1.0, -32.4);
-  ctx.bezierCurveTo(-4.8, -33.6, -11.6, -31.2, -17.4, -26.4);
-  ctx.quadraticCurveTo(-10.8, -28.6, -2.0, -29.2);
+  ctx.moveTo(...p(1.0, -32.4));
+  ctx.bezierCurveTo(...p(-4.8, -33.6), ...p(-11.6, -31.2), ...p(-17.4, -26.4));
+  ctx.quadraticCurveTo(...p(-10.8, -28.6), ...p(-2.0, -29.2));
   ctx.closePath();
-  ctx.fillStyle = 'rgba(220, 174, 126, 0.12)';
+  ctx.fillStyle = `rgba(220, 174, 126, ${(0.10 + Math.max(0, w.spread) * 0.12).toFixed(3)})`;
   ctx.fill();
 
-  // 远翼弧形翼指骨筋（顺微折弧度自然弯折）
-  const wristX = 1.2;
-  const wristY = -32.6;
+  // 远翼弧形翼指骨筋（顺三段关节自然弯折鞭甩）
+  const wrist = p(1.2, -32.6);
   const fingerCurves: ReadonlyArray<readonly [number, number, number, number]> = [
     [-8.4, -32.6, -18.8, -26.2],
     [-7.6, -27.2, -16.0, -21.0],
@@ -211,57 +215,65 @@ function drawFarWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
     [-3.4, -22.8, -7.1, -15.0],
   ];
   for (const [cx, cy, fx, fy] of fingerCurves) {
+    const cp = p(cx, cy);
+    const fp = p(fx, fy);
     ctx.beginPath();
-    ctx.moveTo(wristX, wristY);
-    ctx.quadraticCurveTo(cx, cy, fx, fy);
+    ctx.moveTo(wrist[0], wrist[1]);
+    ctx.quadraticCurveTo(cp[0], cp[1], fp[0], fp[1]);
     ctx.strokeStyle = m.scaleDeep;
     ctx.lineWidth = 0.72;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(wristX - 0.1, wristY - 0.12);
-    ctx.quadraticCurveTo(cx, cy - 0.14, fx, fy);
+    ctx.moveTo(wrist[0] - 0.1, wrist[1] - 0.12);
+    ctx.quadraticCurveTo(cp[0], cp[1] - 0.14, fp[0], fp[1]);
     ctx.strokeStyle = m.scaleShade;
     ctx.lineWidth = 0.34;
     ctx.stroke();
   }
 
-  // 远翼前缘翼臂骨（肩 -> 肘 -> 高耸翼腕）
+  // 远翼前缘翼臂骨（肩 -> 肘 -> 翼腕）
   poly(ctx, [
-    [0.1, -13.2], [1.5, -13.7], [-2.7, -23.0], [1.8, -32.8],
-    [0.7, -33.2], [-4.2, -23.0],
+    p(0.1, -13.2), p(1.5, -13.7), p(-2.7, -23.0), p(1.8, -32.8),
+    p(0.7, -33.2), p(-4.2, -23.0),
   ], m.scaleShade, m.edge, 0.46);
-  strokeSeg(ctx, -3.5, -23.0, 1.0, -32.6, m.scaleMid, 0.5);
+  const eb = p(-3.5, -23.0);
+  const wr = p(1.0, -32.6);
+  strokeSeg(ctx, eb[0], eb[1], wr[0], wr[1], m.scaleMid, 0.5);
 
   // 远翼腕象牙弯爪
   poly(ctx, [
-    [1.3, -32.8], [2.5, -34.4], [3.1, -33.0], [1.8, -32.1],
+    p(1.3, -32.8), p(2.5, -34.4), p(3.1, -33.0), p(1.8, -32.1),
   ], m.hornMid, m.edge, 0.4);
 }
 
 /**
- * 绘制近侧高扬微折宏大龙翼（与远侧翼完全对称的拱弧微折姿态，翼展大气饱满，
- * 顺 3/4 透视落在前景左后方，自然错开骑手躯干、头盔、盾牌与骑枪）。
+ * 绘制近侧高扬微折宏大龙翼（三段关节爆发下拍 + 回抬折叠 + 翼尖鞭甩 + 下洗风压气浪）。
  */
-function drawNearWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
-  // 前景近翼：拱顶迎西北主光更通透，折下翼腹渐入深暖褐，立体折翼感极强
-  const memGrad = ctx.createLinearGradient(-23.8, -30.6, -2.0, -11.4);
+function drawNearWing(ctx: CanvasRenderingContext2D, m: FantasyMat, w: WingKinematics): void {
+  const ox = -1.8;
+  const oy = -11.6;
+  const p = (x: number, y: number): [number, number] => sideWingPt(ox, oy, x, y, w, 26, 1.0);
+  const g0 = p(-23.8, -30.6);
+  const g1 = p(-2.0, -11.4);
+  // 前景近翼：拱顶迎西北主光更通透，折下翼腹渐入深暖褐
+  const memGrad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
   memGrad.addColorStop(0, m.wingLit);
   memGrad.addColorStop(0.45, m.wingMid);
   memGrad.addColorStop(0.84, m.wingShade);
   memGrad.addColorStop(1, m.wingDeep);
 
-  // 与远翼严格同向平行的拱弧微折宽大翼廓
+  // 与远翼严格同向同步的三段关节宏大龙翼
   ctx.beginPath();
-  ctx.moveTo(-1.8, -11.6); // 近侧肩肋翼根
-  ctx.lineTo(-7.8, -20.6); // 近翼肘（贴合骑手身后，完全不挡躯干与头盔）
-  ctx.lineTo(-3.4, -30.0); // 近翼腕高耸顶点（与远翼腕成对呼应）
-  ctx.bezierCurveTo(-10.8, -31.6, -19.2, -28.6, -25.0, -22.2); // 宏大微微折起下压翼尖
-  ctx.quadraticCurveTo(-20.8, -19.8, -21.8, -16.8); // 扇贝1
-  ctx.quadraticCurveTo(-17.4, -16.2, -17.0, -13.6); // 扇贝2
-  ctx.quadraticCurveTo(-12.6, -13.6, -11.2, -11.8); // 扇贝3
-  ctx.quadraticCurveTo(-7.6, -11.6, -4.6, -10.8); // 汇入近侧龙胁
+  ctx.moveTo(...p(-1.8, -11.6));
+  ctx.lineTo(...p(-7.8, -20.6));
+  ctx.lineTo(...p(-3.4, -30.0));
+  ctx.bezierCurveTo(...p(-10.8, -31.6), ...p(-19.2, -28.6), ...p(-25.0, -22.2));
+  ctx.quadraticCurveTo(...p(-20.8, -19.8), ...p(-21.8, -16.8));
+  ctx.quadraticCurveTo(...p(-17.4, -16.2), ...p(-17.0, -13.6));
+  ctx.quadraticCurveTo(...p(-12.6, -13.6), ...p(-11.2, -11.8));
+  ctx.quadraticCurveTo(...p(-7.6, -11.6), ...p(-4.6, -10.8));
   ctx.closePath();
   ctx.fillStyle = memGrad;
   ctx.fill();
@@ -270,28 +282,27 @@ function drawNearWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // 近翼拱顶受光透膜亮面（强调微微折起的翼膜弧面张力）
+  // 近翼拱顶受光透膜亮面（下拍展翼时强烈受光，凸显鼓风力量）
   ctx.beginPath();
-  ctx.moveTo(-4.0, -29.2);
-  ctx.bezierCurveTo(-10.4, -30.4, -17.6, -28.0, -23.2, -22.4);
-  ctx.quadraticCurveTo(-16.0, -24.8, -7.2, -25.4);
+  ctx.moveTo(...p(-4.0, -29.2));
+  ctx.bezierCurveTo(...p(-10.4, -30.4), ...p(-17.6, -28.0), ...p(-23.2, -22.4));
+  ctx.quadraticCurveTo(...p(-16.0, -24.8), ...p(-7.2, -25.4));
   ctx.closePath();
-  ctx.fillStyle = 'rgba(244, 202, 148, 0.22)';
+  ctx.fillStyle = `rgba(244, 202, 148, ${(0.20 + Math.max(0, w.spread) * 0.16).toFixed(3)})`;
   ctx.fill();
 
-  // 近翼下垂折翼暗面（与拱顶亮面形成清晰折翼转折）
+  // 近翼下垂折翼暗面（上抬折收时暗面加深，强化折翼立体转折）
   ctx.beginPath();
-  ctx.moveTo(-14.6, -24.6);
-  ctx.quadraticCurveTo(-20.0, -23.4, -24.2, -22.0);
-  ctx.quadraticCurveTo(-20.6, -19.6, -21.4, -17.0);
-  ctx.quadraticCurveTo(-17.2, -19.6, -14.6, -24.6);
+  ctx.moveTo(...p(-14.6, -24.6));
+  ctx.quadraticCurveTo(...p(-20.0, -23.4), ...p(-24.2, -22.0));
+  ctx.quadraticCurveTo(...p(-20.6, -19.6), ...p(-21.4, -17.0));
+  ctx.quadraticCurveTo(...p(-17.2, -19.6), ...p(-14.6, -24.6));
   ctx.closePath();
-  ctx.fillStyle = 'rgba(34, 20, 14, 0.18)';
+  ctx.fillStyle = `rgba(34, 20, 14, ${(0.16 + Math.max(0, -w.spread) * 0.14).toFixed(3)})`;
   ctx.fill();
 
-  // 近翼弧形翼指骨筋（沿微折拱弧延展至翼尖与扇贝尖）
-  const wx = -3.6;
-  const wy = -29.6;
+  // 近翼弧形翼指骨筋（沿三段关节弧度自然弯折鞭甩）
+  const wrist = p(-3.6, -29.6);
   const nearCurves: ReadonlyArray<readonly [number, number, number, number]> = [
     [-13.8, -29.4, -24.6, -22.2],
     [-13.0, -23.8, -21.4, -17.0],
@@ -299,17 +310,19 @@ function drawNearWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
     [-7.8, -19.6, -11.1, -12.0],
   ];
   for (const [cx, cy, tx, ty] of nearCurves) {
+    const cp = p(cx, cy);
+    const tp = p(tx, ty);
     ctx.beginPath();
-    ctx.moveTo(wx, wy);
-    ctx.quadraticCurveTo(cx, cy, tx, ty);
+    ctx.moveTo(wrist[0], wrist[1]);
+    ctx.quadraticCurveTo(cp[0], cp[1], tp[0], tp[1]);
     ctx.strokeStyle = m.scaleDeep;
     ctx.lineWidth = 0.78;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(wx - 0.12, wy - 0.14);
-    ctx.quadraticCurveTo(cx, cy - 0.16, tx, ty);
+    ctx.moveTo(wrist[0] - 0.12, wrist[1] - 0.14);
+    ctx.quadraticCurveTo(cp[0], cp[1] - 0.16, tp[0], tp[1]);
     ctx.strokeStyle = m.scaleLit;
     ctx.lineWidth = 0.36;
     ctx.stroke();
@@ -317,20 +330,28 @@ function drawNearWing(ctx: CanvasRenderingContext2D, m: FantasyMat): void {
 
   // 近翼健壮前缘翼臂骨（受光脊线鲜明）
   poly(ctx, [
-    [-2.5, -11.4], [-1.0, -12.1], [-6.8, -20.6], [-2.9, -29.8],
-    [-4.1, -30.2], [-8.5, -20.6],
+    p(-2.5, -11.4), p(-1.0, -12.1), p(-6.8, -20.6), p(-2.9, -29.8),
+    p(-4.1, -30.2), p(-8.5, -20.6),
   ], m.scaleMid, m.edge, 0.5);
-  strokeSeg(ctx, -7.8, -20.6, -3.7, -29.6, m.scaleLit, 0.62);
+  const eb = p(-7.8, -20.6);
+  const wr = p(-3.7, -29.6);
+  strokeSeg(ctx, eb[0], eb[1], wr[0], wr[1], m.scaleLit, 0.62);
 
-  // 近翼肩部肌肉衔接护鳞（让翼根自然长在龙肩胁上）
+  // 近翼肩部肌肉衔接护鳞（锚定肩关节）
   poly(ctx, [
     [-3.0, -12.4], [-0.8, -12.2], [-1.4, -10.5], [-3.8, -10.8],
   ], m.scaleLit, m.edgeSoft, 0.42);
 
-  // 近翼腕象牙弯爪（与远翼腕爪成对呼应）
+  // 近翼腕象牙弯爪
   poly(ctx, [
-    [-3.4, -29.8], [-2.2, -31.6], [-1.3, -30.1], [-2.8, -29.1],
+    p(-3.4, -29.8), p(-2.2, -31.6), p(-1.3, -30.1), p(-2.8, -29.1),
   ], m.hornLit, m.edge, 0.42);
+
+  // 强力下拍瞬间的下洗风压气浪
+  if (w.gust > 0.08) {
+    const tip = p(-21.5, -16.8);
+    drawWingGust(ctx, tip[0] + 4.5, tip[1] + 2.8, 7.6, 2.5, w.gust, 'rgba(255, 224, 178, 0.85)', -0.18);
+  }
 }
 
 /**
@@ -954,28 +975,28 @@ function paintDragoonRider(
 ): void {
   const m = getFantasyMat(opts.dim);
   const f = opts.pose?.joints?.front;
-  const { ph, stroke, lift, pitch } = wingStroke(opts, 2.8, 0.3, 1.05);
+  const w = wingStroke(opts, 2.6, 0.3, 1.15);
   const dive = f ? (f.strike - f.load) * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 1. 地面展翼投影（空中单位落在正下方地格，建立明确悬浮高度感）
+  // 1. 地面展翼投影（随振翅升力微缩微放，建立真实腾空重量感）
+  ctx.save();
+  ctx.scale(w.shadowScale, w.shadowScale);
   drawDragonGroundShadow(ctx, opts.airborne);
-
-  ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, lift);
-  ctx.rotate(dive + pitch);
-
-  // 2. 远侧高举龙翼（与近翼同向同步振翅，远近透视振幅微差）
-  ctx.save();
-  applyWingFlap(ctx, -2.0, -14.8, stroke, -1, 0.20);
-  drawFarWing(ctx, m);
   ctx.restore();
+
+  ctx.save();
+  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, w.lift);
+  ctx.rotate(dive + w.pitch);
+
+  // 2. 远侧高举龙翼（三段关节同步振翅：高举收拢 -> 展翼压风 -> 下扫越胁）
+  drawFarWing(ctx, m, w);
 
   // 3. 动态 S 形龙尾与尾棘
   ctx.save();
   ctx.translate(-7.5, -10.0);
-  ctx.rotate(Math.sin(ph - 1.1) * 0.08);
+  ctx.rotate(Math.sin(w.ph - 1.1) * 0.08);
   ctx.translate(7.5, 10.0);
   drawDragonTail(ctx, m);
   ctx.restore();
@@ -990,7 +1011,7 @@ function paintDragoonRider(
   // 6. 强健 S 形龙颈 + 护额龙头 + 龙角与缰绳
   ctx.save();
   ctx.translate(7.2, -13.0);
-  ctx.rotate(-stroke * 0.035 + dive * 0.45);
+  ctx.rotate(-w.stroke * 0.04 + dive * 0.45);
   ctx.translate(-7.2, 13.0);
   drawDragonNeckAndHead(ctx, pal, m);
   magicGlow(ctx, opts, 14.2, -18.2, 3.0, m.emberCore, 0.8);
@@ -1005,12 +1026,9 @@ function paintDragoonRider(
   drawDragonKnight(ctx, pal, m);
   ctx.restore();
 
-  // 9. 近侧收拢后爪与近侧对称高扬微折龙翼（与远翼同向同步振翅）
+  // 9. 近侧收拢后爪与近侧对称宏大龙翼（与远翼同向同步，爆发下拍横扫）
   drawDragonLeg(ctx, m, true);
-  ctx.save();
-  applyWingFlap(ctx, -1.2, -13.6, stroke, -1, 0.24);
-  drawNearWing(ctx, m);
-  ctx.restore();
+  drawNearWing(ctx, m, w);
 
   ctx.restore();
   ctx.restore();

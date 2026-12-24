@@ -8,7 +8,7 @@
  * - 全部水上单位统一采用双层水纹涟漪 + 破浪白沫，潜艇采用半潜涌浪轮廓。
  */
 
-import type { TeamClothPalette } from './angled-units.ts';
+import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 
 export interface NavalMat {
   edge: string;
@@ -200,7 +200,7 @@ export function nshadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, r
   ctx.fill();
 }
 
-/** 通用水面单位双层涟漪 + 吃水投影 + 阵营/选中高亮 */
+/** 通用水面单位双层涟漪 + 吃水投影 + 阵营/选中高亮（支持待机水波呼吸与航行扩浪） */
 export function nwaterWake(
   ctx: CanvasRenderingContext2D,
   rx: number,
@@ -209,12 +209,31 @@ export function nwaterWake(
   selected: boolean,
   target: boolean,
   cy = 2.0,
+  opts?: AngledUnitPaintOpts,
 ): void {
+  const idle = opts?.idle;
+  const marchW = opts?.march ? Math.min(1, opts.march.front.weight) : 0;
+  const wave = idle ? Math.sin(idle.wheel * 2.2) : marchW ? Math.sin(opts!.march!.front.phase * 1.4) : 0;
+  const pulse = opts && (idle || marchW > 0.02) ? 1 + 0.032 * wave + marchW * 0.06 : 1;
+
   ctx.beginPath();
-  ctx.ellipse(0, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, cy, rx * pulse, ry * pulse, 0, 0, Math.PI * 2);
   ctx.strokeStyle = selected ? '#1f6c96' : target ? '#c4322b' : 'rgba(238, 250, 255, 0.64)';
   ctx.lineWidth = selected || target ? 1.8 : 0.95;
   ctx.stroke();
+
+  // 航行时追加一道向外扩散的淡白涌浪环
+  if (marchW > 0.05) {
+    const exp = (opts!.march!.travel * 0.04) % 1;
+    ctx.save();
+    ctx.globalAlpha *= (1 - exp) * 0.45 * marchW;
+    ctx.beginPath();
+    ctx.ellipse(-exp * 3.5, cy + 0.2, rx * (1.02 + exp * 0.2), ry * (1.02 + exp * 0.22), 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(232, 250, 255, 0.85)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.beginPath();
   ctx.ellipse(0, cy - 0.3, rx * 0.84, ry * 0.82, 0, 0, Math.PI * 2);
@@ -225,7 +244,7 @@ export function nwaterWake(
   ctx.stroke();
 }
 
-/** 潜艇专用水下深海暗影水圈（低对比半透明潜行底环） */
+/** 潜艇专用水下深海暗影水圈（低对比半透明潜行底环 + 声纳扫描脉动） */
 export function nsubWake(
   ctx: CanvasRenderingContext2D,
   rx: number,
@@ -234,16 +253,34 @@ export function nsubWake(
   selected: boolean,
   target: boolean,
   m: NavalMat,
+  opts?: AngledUnitPaintOpts,
 ): void {
+  const phase = opts?.idle ? opts.idle.wheel * 1.9 : opts?.march ? opts.march.front.phase : 0;
+  const active = !!(opts?.idle || opts?.march);
+
   // 深层水下暗影轮廓晕
   ctx.beginPath();
   ctx.ellipse(0, 1.4, rx + 1.8, ry + 1.2, 0, 0, Math.PI * 2);
   ctx.fillStyle = m.subHalo;
   ctx.fill();
 
+  // 主动声纳扩散细环
+  if (active) {
+    const p = (phase * 0.22) % 1;
+    ctx.save();
+    ctx.globalAlpha *= (1 - p) * 0.38;
+    ctx.beginPath();
+    ctx.ellipse(0, 1.5, rx * (0.65 + p * 0.52), ry * (0.65 + p * 0.52), 0, 0, Math.PI * 2);
+    ctx.strokeStyle = m.cyanGlow;
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 细虚线声纳/潜航阵营环（与水面实线涟漪区分）
   ctx.save();
   ctx.setLineDash([3.2, 2.4]);
+  if (active) ctx.lineDashOffset = -phase * 2.2;
   ctx.beginPath();
   ctx.ellipse(0, 1.5, rx, ry, 0, 0, Math.PI * 2);
   ctx.strokeStyle = selected ? '#5be0f5' : target ? '#e0483e' : pal.ring;
@@ -252,7 +289,7 @@ export function nsubWake(
   ctx.restore();
 }
 
-/** 覆盖在潜艇水下剪影之上的半透明海面水幕、折射光带与上升气泡（制造“在水底下”的深度错觉） */
+/** 覆盖在潜艇水下剪影之上的半透明海面水幕、流动折射光带与连续上升气泡 */
 export function nsubWaterVeil(
   ctx: CanvasRenderingContext2D,
   rx: number,
@@ -260,7 +297,13 @@ export function nsubWaterVeil(
   cy: number,
   _m: NavalMat,
   dim: boolean,
+  opts?: AngledUnitPaintOpts,
 ): void {
+  const phase = opts?.idle ? opts.idle.wheel * 2.1 : opts?.march ? opts.march.front.phase * 1.5 : 0;
+  const marchW = opts?.march ? Math.min(1, opts.march.front.weight) : 0;
+  const active = !!(opts?.idle || opts?.march);
+  const drift = active ? Math.sin(phase) * 1.35 : 0;
+
   // 1. 盖在艇体之上的半透明海蓝水膜，把艇身视觉压进水下
   ctx.save();
   ctx.beginPath();
@@ -268,14 +311,14 @@ export function nsubWaterVeil(
   ctx.fillStyle = dim ? 'rgba(62, 82, 96, 0.34)' : 'rgba(38, 114, 154, 0.34)';
   ctx.fill();
 
-  // 2. 穿过艇体上方的海面波纹折光线（让水波明显处在潜艇“上方”）
+  // 2. 穿过艇体上方的海面波纹折光线（随海浪缓慢流淌）
   ctx.strokeStyle = dim ? 'rgba(182, 196, 206, 0.30)' : 'rgba(166, 228, 252, 0.44)';
   ctx.lineWidth = 0.85;
   ctx.lineCap = 'round';
   for (const [x0, y0, cx, cy2, x1, y1] of [
-    [-rx * 0.72, cy - ry * 0.38, -rx * 0.12, cy - ry * 0.72, rx * 0.48, cy - ry * 0.28],
-    [-rx * 0.56, cy + ry * 0.14, rx * 0.08, cy - ry * 0.18, rx * 0.72, cy + ry * 0.22],
-    [-rx * 0.35, cy + ry * 0.52, rx * 0.22, cy + ry * 0.28, rx * 0.62, cy + ry * 0.58],
+    [-rx * 0.72 + drift, cy - ry * 0.38, -rx * 0.12 + drift * 0.7, cy - ry * 0.72, rx * 0.48 + drift * 0.5, cy - ry * 0.28],
+    [-rx * 0.56 - drift * 0.7, cy + ry * 0.14, rx * 0.08 - drift * 0.5, cy - ry * 0.18, rx * 0.72 - drift * 0.4, cy + ry * 0.22],
+    [-rx * 0.35 + drift * 0.5, cy + ry * 0.52, rx * 0.22 + drift * 0.4, cy + ry * 0.28, rx * 0.62 + drift * 0.3, cy + ry * 0.58],
   ] as const) {
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -283,47 +326,83 @@ export function nsubWaterVeil(
     ctx.stroke();
   }
 
-  // 3. 尾桨与压载水舱冒出的细小上升气泡
+  // 3. 尾桨与压载水舱冒出的连续上升气泡（航行时向艇尾斜飘）
   const bubbleColor = dim ? 'rgba(200, 212, 220, 0.42)' : 'rgba(216, 246, 255, 0.66)';
-  for (const [bx, by, br] of [
-    [-rx * 0.78, cy - 0.6, 0.82],
-    [-rx * 0.64, cy - 2.3, 0.55],
-    [-rx * 0.88, cy - 2.8, 0.45],
-    [rx * 0.32, cy - 2.6, 0.5],
-  ] as const) {
-    ncircle(ctx, bx, by, br, bubbleColor);
+  const seeds: readonly [number, number, number, number][] = [
+    [-rx * 0.78, cy - 0.6, 0.82, 0.0],
+    [-rx * 0.64, cy - 1.2, 0.58, 0.27],
+    [-rx * 0.88, cy - 1.0, 0.48, 0.55],
+    [rx * 0.32, cy - 1.4, 0.52, 0.78],
+  ];
+  for (const [bx, by, br, off] of seeds) {
+    const p = active ? (phase * 0.32 + off) % 1 : 0.35;
+    const x = bx - (active ? p * (1.2 + marchW * 4.5) : 0);
+    const y = by - (active ? p * 3.8 : 1.2);
+    ctx.save();
+    if (active) ctx.globalAlpha *= Math.sin(Math.PI * p);
+    ncircle(ctx, x, y, br * (0.75 + p * 0.35), bubbleColor);
+    ctx.restore();
   }
   ctx.restore();
 }
 
-/** 潜望镜破水处的水面同心涟漪与细长羽状尾迹（羽尾迹 = 经典潜航视觉符号） */
+/** 潜望镜破水处的水面同心涟漪与细长羽状尾迹（航行时尾流动态拉长闪烁） */
 export function nsubPeriscopeBreak(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   m: NavalMat,
   wakeLen = 11.5,
+  opts?: AngledUnitPaintOpts,
 ): void {
+  const marchW = opts?.march ? Math.min(1, opts.march.front.weight) : 0;
+  const phase = opts?.idle ? opts.idle.wheel * 2.4 : opts?.march ? opts.march.front.phase * 1.8 : 0;
+  const dynLen = wakeLen * (1 + marchW * 0.55 + (opts?.idle ? Math.sin(phase) * 0.08 : 0));
+
   // 破水点细长 V 字羽状尾流（向舰尾左延伸）
-  nseg(ctx, x + 0.8, y, x - wakeLen, y - 1.5, m.foamSoft, 0.95);
-  nseg(ctx, x + 0.8, y, x - wakeLen * 0.92, y + 1.8, m.foamSoft, 0.95);
-  nseg(ctx, x + 0.6, y, x - wakeLen * 0.45, y - 0.5, m.foam, 1.1);
+  nseg(ctx, x + 0.8, y, x - dynLen, y - 1.5 - marchW * 0.5, m.foamSoft, 0.95);
+  nseg(ctx, x + 0.8, y, x - dynLen * 0.92, y + 1.8 + marchW * 0.5, m.foamSoft, 0.95);
+  nseg(ctx, x + 0.6, y, x - dynLen * 0.48, y - 0.4, m.foam, 1.15);
   // 破水同心椭圆涟漪
+  const rp = opts?.idle || marchW > 0.02 ? 1 + 0.14 * Math.sin(phase * 1.2) : 1;
   ctx.beginPath();
-  ctx.ellipse(x, y, 3.6, 1.35, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y, 3.6 * rp, 1.35 * rp, 0, 0, Math.PI * 2);
   ctx.strokeStyle = m.foam;
   ctx.lineWidth = 0.85;
   ctx.stroke();
 }
 
-/** 船艏破浪与船尾白沫 */
-export function nbowFoam(ctx: CanvasRenderingContext2D, bowX: number, sternX: number, y: number, m: NavalMat): void {
-  nseg(ctx, bowX - 2.6, y, bowX + 2.6, y - 2.2, m.foam, 1.25);
-  nseg(ctx, bowX - 2.6, y, bowX + 1.8, y + 1.8, m.foam, 1.15);
-  nseg(ctx, sternX + 1.0, y + 0.8, sternX - 3.6, y + 1.8, m.foamSoft, 1.1);
+/** 船艏破浪与船尾白沫（航行时激起翻涌浪花与长尾流，待机时柔和拍岸呼吸） */
+export function nbowFoam(
+  ctx: CanvasRenderingContext2D,
+  bowX: number,
+  sternX: number,
+  y: number,
+  m: NavalMat,
+  opts?: AngledUnitPaintOpts,
+): void {
+  const marchW = opts?.march ? Math.min(1, opts.march.front.weight) : 0;
+  const phase = opts?.idle ? opts.idle.wheel * 2.5 : opts?.march ? opts.march.front.phase * 2.0 : 0;
+  const lap = opts?.idle || marchW > 0.02 ? Math.sin(phase) * 0.45 : 0;
+  const spray = 1 + marchW * 0.85;
+
+  nseg(ctx, bowX - 2.6, y, bowX + (2.6 + lap) * spray, y - 2.2 * spray, m.foam, 1.25 + marchW * 0.45);
+  nseg(ctx, bowX - 2.6, y, bowX + (1.8 - lap * 0.6) * spray, y + 1.8 * spray, m.foam, 1.15 + marchW * 0.4);
+  nseg(ctx, sternX + 1.0, y + 0.8, sternX - (3.6 + marchW * 5.2 + lap * 0.8), y + 1.8, m.foamSoft, 1.1 + marchW * 0.5);
+
+  // 航行破浪飞沫水珠
+  if (marchW > 0.08) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const p = (phase * 0.35 + i * 0.33) % 1;
+      ctx.globalAlpha = (1 - p) * 0.82 * marchW;
+      ncircle(ctx, bowX + 1.4 - p * 5.8, y - 0.6 - Math.sin(Math.PI * p) * (2.2 + i * 0.6), 0.72 + (1 - p) * 0.45, m.foam);
+    }
+    ctx.restore();
+  }
 }
 
-/** 舰船阵营海军旗（向右或向左飘扬） */
+/** 舰船阵营海军旗（迎风猎猎翻卷，航行时向舰尾强劲飘扬） */
 export function ndrawFlag(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -333,26 +412,34 @@ export function ndrawFlag(
   pal: TeamClothPalette,
   edge: string,
   dir: -1 | 1 = -1,
+  opts?: AngledUnitPaintOpts,
 ): void {
+  const wind = (opts?.idle?.wind ?? 0) + (opts?.march ? opts.march.front.weight * 1.1 : 0);
+  const wave = opts?.idle ? Math.sin(opts.idle.wheel * 4.4 + x * 0.4) : opts?.march ? Math.sin(opts.march.front.phase * 2.2) : 0;
+  const tipDy = opts?.idle || opts?.march ? wind * 0.55 + wave * 0.68 : 0;
+  const midDy = tipDy * 0.45;
+
   const x1 = x + dir * w;
   const xMid = x + dir * w * 0.52;
   const notch = x + dir * w * 0.82;
   npoly(ctx, [
     [x, y],
-    [x1, y + h * 0.16],
-    [notch, y + h * 0.52],
-    [x1, y + h * 0.88],
+    [xMid, y + h * 0.08 + midDy],
+    [x1, y + h * 0.16 + tipDy],
+    [notch, y + h * 0.52 + tipDy * 0.8],
+    [x1, y + h * 0.88 + tipDy],
+    [xMid, y + h * 0.92 + midDy],
     [x, y + h],
   ], pal.mid, edge, 0.4);
   npoly(ctx, [
     [x, y + 0.15],
-    [xMid, y + h * 0.14],
-    [xMid, y + h * 0.86],
+    [xMid, y + h * 0.14 + midDy],
+    [xMid, y + h * 0.86 + midDy],
     [x, y + h - 0.15],
   ], pal.lit);
 }
 
-/** 通用双联/三联海军炮塔（dir = 1 指向舰艏，-1 指向舰尾） */
+/** 通用双联/三联海军炮塔（支持开火炮管轴向后坐、炮口炽焰与待机微幅警戒扫瞄） */
 export function ndrawTurret(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -365,7 +452,15 @@ export function ndrawTurret(
   m: NavalMat,
   hullLit = m.navalLit,
   hullShade = m.navalShade,
+  opts?: AngledUnitPaintOpts,
+  turretIdx = 0,
 ): void {
+  const j = opts?.pose?.joints;
+  const limb = j ? (turretIdx % 2 === 0 ? j.front : j.back) : undefined;
+  const kick = Math.min(1, (limb?.kick ?? 0) + (opts?.pose?.kick ?? 0) * 0.65);
+  const recoil = kick * Math.min(3.4, barrelLen * 0.34);
+  const elev = opts?.idle ? Math.sin(opts.idle.wheel * 0.9 + turretIdx * 1.4) * 0.035 : 0;
+
   const hw = w * 0.5;
   npoly(ctx, [
     [x - hw, y],
@@ -384,14 +479,24 @@ export function ndrawTurret(
   const bx0 = x + dir * (hw * 0.72);
   for (const off of offsets) {
     const by0 = y - h * 0.58 + off * 0.72;
-    const bx1 = bx0 + dir * barrelLen;
-    const by1 = by0 - barrelLen * 0.34;
+    const len = Math.max(2.2, barrelLen - recoil);
+    const bx1 = bx0 + dir * len;
+    const by1 = by0 - len * (0.34 + elev);
     nseg(ctx, bx0, by0, bx1, by1, m.edge, barrels === 3 ? 1.55 : 1.75);
     nseg(ctx, bx0, by0, bx1, by1, m.gunMid, barrels === 3 ? 0.85 : 1.0);
+
+    // 齐射瞬间炮口炽亮闪光
+    if (kick > 0.18 && dir > 0) {
+      ctx.save();
+      ctx.globalAlpha *= kick * 0.92;
+      ncircle(ctx, bx1 + dir * 1.2, by1 - 0.4, 1.65 * kick, '#ffbf46');
+      ncircle(ctx, bx1 + dir * 0.8, by1 - 0.3, 0.9 * kick, '#fff7c4');
+      ctx.restore();
+    }
   }
 }
 
-/** 航母/两栖攻击舰甲板停放微型舰载机（螺旋桨或喷气后掠翼） */
+/** 航母/两栖攻击舰甲板停放微型舰载机（支持螺旋桨转动、尾喷微光与开火弹射滑跑） */
 export function ndrawDeckPlane(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -400,11 +505,29 @@ export function ndrawDeckPlane(
   swept: boolean,
   m: NavalMat,
   pal: TeamClothPalette,
+  opts?: AngledUnitPaintOpts,
+  launchIdx = 0,
 ): void {
+  const j = opts?.pose?.joints;
+  const strike = j ? Math.max(j.front.kick, j.front.release, j.back.kick) : 0;
+  const slide = launchIdx === 0 && strike > 0.05 ? strike * 4.5 : 0;
+  const lift = launchIdx === 0 && strike > 0.35 ? -(strike - 0.35) * 3.8 : 0;
+
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(x + slide, y + lift);
   ctx.scale(s, s);
   if (swept) {
+    // 喷气机甲板热机/弹射尾焰微光
+    if (opts?.idle || opts?.march || strike > 0.05) {
+      const glowA = strike > 0.05 ? 0.85 : 0.25 + 0.2 * Math.sin((opts?.idle?.wheel ?? 0) * 6 + launchIdx * 2);
+      ctx.save();
+      ctx.globalAlpha *= glowA;
+      ctx.fillStyle = strike > 0.05 ? '#ffbe42' : '#5be0f5';
+      ctx.beginPath();
+      ctx.ellipse(-4.6 - strike * 2.2, 0.55, 1.8 + strike * 2.4, 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     npoly(ctx, [[-3.6, 0.2], [3.6, -0.6], [2.6, 0.4], [-3.2, 0.9]], m.stealthLit, m.edge, 0.42);
     npoly(ctx, [[-1.6, -2.5], [1.0, -0.2], [-0.4, 2.2], [-2.2, 1.8], [-0.8, 0.2], [-2.5, -2.0]], m.stealthMid, m.edge, 0.4);
     npoly(ctx, [[0.8, -0.5], [2.4, -0.5], [2.0, 0.1], [0.6, 0.1]], m.glassLit);
@@ -414,6 +537,12 @@ export function ndrawDeckPlane(
     npoly(ctx, [[-0.4, -2.6], [1.2, -2.4], [0.4, 2.5], [-1.2, 2.3]], m.navalMid, m.edge, 0.4);
     npoly(ctx, [[-0.4, -0.3], [1.2, -0.4], [1.0, 0.2], [-0.4, 0.2]], pal.lit);
     nseg(ctx, -2.8, 0.2, -3.1, -1.1, pal.mid, 0.85);
+    // 螺旋桨待机慢转/起飞快转残影
+    if (opts?.idle || opts?.march || strike > 0.05) {
+      const spin = (opts?.idle?.wheel ?? 0) * 14 + launchIdx * 2.1 + strike * 16;
+      const pr = 1.25 * (0.65 + 0.35 * Math.abs(Math.sin(spin)));
+      nseg(ctx, 3.4, -0.2 - pr, 3.4, -0.2 + pr, 'rgba(230, 240, 245, 0.72)', 0.65);
+    }
   }
   ctx.restore();
 }

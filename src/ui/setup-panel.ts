@@ -1484,7 +1484,7 @@ export function openSetupPanel(
                 ${presetCard('hotseat', '本地双人', '青铜 · 12×12<br>轮流操作')}
                 ${presetCard('elevation', '高差战略', '铁器 · 16×16<br>地形高差 · 高级 AI')}
                 ${presetCard('sea-air', '海空争霸', '蒸汽 · 18×18<br>海军 + 空军 + 时代军备')}
-                ${presetCard('steel-tide', '钢铁洪流', '机械化 · 18×18<br>信息化 + 装甲 + 空军')}
+                ${presetCard('steel-tide', '钢铁洪流', '机械化 · 18×18<br>信息化 + 军备 + 空军')}
                 ${presetCard('xianxia', '修真奇想', '青铜 · 16×16<br>修真 + 奇想 · 中级 AI')}
                 ${presetCard('space-frontier', '群星纪元', '信息化 · 16×16<br>太空时代 · 高级 AI')}
                 ${loadUserPresets()
@@ -3218,7 +3218,7 @@ export function openSetupPanel(
           hotseat: { startEra: 1, size: 12, aiLevel: 'advanced', aiOpponent: false, exps: [...DEFAULT_CONFIG.expansionIds] },
           elevation: { startEra: 2, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
           'sea-air': { startEra: 4, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'naval', 'air', 'era-arms'] },
-          'steel-tide': { startEra: 5, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'armor-era7', 'air'] },
+          'steel-tide': { startEra: 5, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'era-arms', 'air'] },
           xianxia: { startEra: 1, size: 16, aiLevel: 'tactic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'cultivation', 'fantasy'] },
           'space-frontier': { startEra: 6, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age'] },
         };

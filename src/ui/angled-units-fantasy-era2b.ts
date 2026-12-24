@@ -17,7 +17,7 @@ import { reactRank } from './combat-reaction.ts';
 import { walkingLegs, type Step } from './march.ts';
 import { breathe, flutter, settle } from './idle.ts';
 import type { LimbPose } from './combat-joints.ts';
-import { slimeSquash } from './combat-fantasy.ts';
+import { drawQuadrupedLeg, quadrupedGait, slimeSquash } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -73,55 +73,68 @@ function getBeastExtra(dim: boolean): BeastExtraMat {
 function paintWolfRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const b = getBeastExtra(opts.dim);
+  const q = quadrupedGait(opts, { style: 'wolf', hipX: [-6.4, -5.0, 5.1, 5.7], hipY: -5.4, groundY: [-0.5, 0.85] });
+  const j = opts.pose?.joints?.front;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.0, 1.1, 10.6, 3.8);
-  const swing = opts.pose?.joints?.swing ?? 0;
-  const j = opts.pose?.joints?.front;
-  const gallop = swing * 0.34;
+  drawGroundShadow(ctx, 1.0 + q.surgeX * 0.4, 1.1, 10.6 * q.shadowScale, 3.8 * q.shadowScale);
 
+  const beginBody = () => {
+    ctx.save();
+    if (q.active) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -7.8);
+      ctx.rotate(q.pitch);
+      ctx.translate(0, 7.8);
+    } else if (opts.idle) {
+      settle(ctx, 0, -7, opts.idle.sway * 0.02, -opts.idle.breath * 0.32);
+    }
+  };
+
+  // 蓬松灰狼尾（奔跃时随步态水平甩动）
+  beginBody();
   ctx.save();
-  if (opts.idle) settle(ctx, 0, -7, opts.idle.sway * 0.02, -opts.idle.breath * 0.32);
-  else if (swing) settle(ctx, 0, -7, swing * 0.075, -Math.abs(swing) * 1.15);
-
-  // 蓬松灰狼尾
+  if (q.tailSwing) settle(ctx, -8.8, -8.0, q.tailSwing);
   poly(ctx, flutter(opts.idle, [[-8.8, -8.8], [-14.2, -7.2], [-15.2, -4.8], [-12.2, -5.0], [-8.6, -6.8]]), b.wolfMid, m.edge, 0.52);
   poly(ctx, flutter(opts.idle, [[-9.2, -8.4], [-13.6, -7.0], [-12.0, -6.0], [-8.8, -7.4]]), b.wolfLit);
-
-  // 远侧狼腿（前后成对奔跃）
-  ctx.save();
-  if (gallop) settle(ctx, -6.4, -5.6, -gallop);
-  poly(ctx, [[-7.4, -5.6], [-5.4, -5.6], [-8.6, -0.6], [-10.0, -1.0]], b.wolfShade, m.edge, 0.5);
   ctx.restore();
-  ctx.save();
-  if (gallop) settle(ctx, 5.1, -5.6, gallop);
-  poly(ctx, [[4.0, -5.6], [6.2, -5.6], [9.6, -2.0], [8.0, -1.0]], b.wolfShade, m.edge, 0.5);
   ctx.restore();
 
-  // 精瘦健壮灰狼躯干 + 蓬松颈毛
+  // 远侧狼腿（四拍旋转跃扑双节关节）
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, b.wolfShade, m.edge, 2.05, 1.35);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, b.wolfShade, m.edge, 2.05, 1.35);
+  } else {
+    poly(ctx, [[-7.4, -5.6], [-5.4, -5.6], [-8.6, -0.6], [-10.0, -1.0]], b.wolfShade, m.edge, 0.5);
+    poly(ctx, [[4.0, -5.6], [6.2, -5.6], [9.6, -2.0], [8.0, -1.0]], b.wolfShade, m.edge, 0.5);
+  }
+
+  // 精瘦健壮灰狼躯干 + 阵营狼鞍毯与皮肚带
+  beginBody();
   poly(ctx, [
     [-9.2, -9.8], [-2.2, -10.8], [5.4, -10.6], [8.6, -8.2],
     [7.4, -5.2], [-7.4, -5.0], [-9.4, -7.2],
   ], b.wolfMid, m.edge, 0.58);
   poly(ctx, [[-8.8, -9.6], [-2.0, -10.5], [5.0, -10.3], [7.2, -8.4], [5.4, -7.0], [-8.0, -7.4]], b.wolfLit);
-
-  // 阵营狼鞍毯与皮肚带
   poly(ctx, [[-4.2, -10.8], [3.2, -10.7], [3.0, -6.6], [-4.2, -6.8]], pal.mid, m.edge, 0.48);
   poly(ctx, [[-4.0, -10.6], [-0.2, -10.6], [-0.4, -6.9], [-4.0, -7.0]], pal.lit);
   strokeSeg(ctx, -0.2, -10.6, -0.4, -5.2, m.leatherDark, 0.9);
+  ctx.restore();
 
   // 近侧狼腿（有力奔跑）
-  ctx.save();
-  if (gallop) settle(ctx, -5.0, -5.2, gallop);
-  poly(ctx, [[-6.0, -5.2], [-4.0, -5.2], [-5.8, 0.8], [-7.4, 0.7]], b.wolfLit, m.edge, 0.52);
-  ctx.restore();
-  ctx.save();
-  if (gallop) settle(ctx, 5.7, -5.4, -gallop);
-  poly(ctx, [[4.6, -5.4], [6.8, -5.4], [10.4, -1.6], [9.2, 0.4], [7.8, 0.2], [8.4, -1.6], [5.2, -3.4]], b.wolfLit, m.edge, 0.52);
-  ctx.restore();
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, b.wolfLit, b.wolfShade, 2.15, 1.42);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, b.wolfLit, b.wolfShade, 2.15, 1.42);
+  } else {
+    poly(ctx, [[-6.0, -5.2], [-4.0, -5.2], [-5.8, 0.8], [-7.4, 0.7]], b.wolfLit, m.edge, 0.52);
+    poly(ctx, [[4.6, -5.4], [6.8, -5.4], [10.4, -1.6], [9.2, 0.4], [7.8, 0.2], [8.4, -1.6], [5.2, -3.4]], b.wolfLit, m.edge, 0.52);
+  }
 
-  // 蓬松灰狼颈毛 + 尖耳獠牙狼头
+  // 蓬松灰狼颈毛 + 尖耳獠牙狼头 + 兽人骑手
+  beginBody();
+  ctx.save();
+  if (q.neckPitch) settle(ctx, 7.2, -10.2, q.neckPitch);
   poly(ctx, [[4.6, -10.6], [7.8, -14.2], [11.6, -13.6], [9.4, -7.8]], b.wolfLit, m.edge, 0.56);
   poly(ctx, [[7.8, -14.2], [8.4, -16.8], [9.8, -14.0]], b.wolfMid, m.edge, 0.44);
   poly(ctx, [[9.6, -14.0], [10.6, -16.5], [11.4, -13.6]], b.wolfLit, m.edge, 0.44);
@@ -129,9 +142,12 @@ function paintWolfRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   poly(ctx, [[10.6, -10.2], [13.8, -9.0], [13.0, -8.3], [10.2, -9.3]], b.wolfShade, m.edge, 0.44);
   ctx.fillStyle = b.eyeGold;
   ctx.fillRect(10.8, -12.6, 0.9, 0.65);
+  ctx.restore();
 
-  // 轻装兽人狼骑手（前倾冲锋 + 阵营皮肩布 + 单手铁斧）
+  // 轻装兽人狼骑手（随奔袭前倾伏鞍 + 阵营皮肩布 + 单手铁斧）
   poly(ctx, [[-1.6, -10.6], [1.2, -10.6], [1.8, -6.2], [-0.6, -6.2]], m.leatherMid, m.edge, 0.48);
+  ctx.save();
+  if (q.riderLean || q.riderBob) settle(ctx, 0.0, -10.6, q.riderLean, q.riderBob);
   const lean = 1.0;
   poly(ctx, [[-2.6 + lean, -16.2], [2.4 + lean, -15.8], [2.1, -10.2], [-2.5, -10.4]], b.orcMid, m.edge, 0.56);
   poly(ctx, [[-2.4 + lean, -16.0], [0.4 + lean, -15.9], [0.2, -10.4], [-2.3, -10.5]], b.orcLit);
@@ -158,6 +174,7 @@ function paintWolfRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     [5.8, -20.8], [7.2, -22.8], [10.2, -21.8], [9.4, -18.8], [6.4, -19.6],
   ], m.steelMid, m.edge, 0.5);
   poly(ctx, [[7.2, -22.6], [10.0, -21.7], [9.3, -19.1], [8.2, -20.6]], m.steelLit);
+  ctx.restore();
   ctx.restore();
 
   ctx.restore();
@@ -200,19 +217,34 @@ function paintSpiderRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 0.6, 1.4, 12.2, 4.4);
-  const swing = opts.pose?.joints?.swing ?? 0;
   const j = opts.pose?.joints?.front;
-  const sc = swing * 2.2;
+  const moveW = opts.march ? opts.march.front.weight : (opts.pose?.joints?.pulse ?? 0);
+  const movePh = opts.march ? opts.march.front.phase : (opts.pose?.joints ? opts.pose.joints.stride * Math.PI * 2 : 0);
   const crouch = opts.idle ? opts.idle.breath * 0.45 : 0;
+  // 八足异相交替迈步波（抬足离地圆弧 + 支撑期贴地推进，告别同频滑行）
+  const legStep = (phaseOff: number) => {
+    if (moveW <= 0.02) return { dx: 0, lift: 0 };
+    const a = movePh + phaseOff;
+    return {
+      dx: -Math.cos(a) * 2.55 * moveW,
+      lift: Math.max(0, Math.sin(a)) * 2.65 * moveW,
+    };
+  };
+  const f0 = legStep(0.0);
+  const f1 = legStep(Math.PI);
+  const f2 = legStep(0.45);
+  const f3 = legStep(Math.PI + 0.45);
+  const bodyBob = moveW > 0.02 ? -Math.abs(Math.sin(movePh)) * 0.85 * moveW : 0;
 
-  // 1. 远侧 4 条对称蜘蛛节肢（严格成对上拱再斜撑地面，行军/冲锋交替爬行）
-  drawSpiderLeg(ctx, m, -1.6, -7.8 + crouch, -6.2 - sc * 0.5, -13.4 - Math.abs(sc) * 0.3, -11.4 - sc, -3.4, b.spiderDark);
-  drawSpiderLeg(ctx, m, 0.4, -8.0 + crouch, -1.8 + sc * 0.5, -14.2 - Math.abs(sc) * 0.3, -5.6 + sc, -4.4, b.spiderDark);
-  drawSpiderLeg(ctx, m, 2.4, -8.0 + crouch, 4.4 - sc * 0.5, -14.2 - Math.abs(sc) * 0.3, 8.2 - sc, -4.2, b.spiderDark);
-  drawSpiderLeg(ctx, m, 4.4, -7.6 + crouch, 9.2 + sc * 0.5, -13.0 - Math.abs(sc) * 0.3, 12.8 + sc, -3.0, b.spiderDark);
+  // 1. 远侧 4 条对称蜘蛛节肢（严格异相波浪抬足爬行）
+  drawSpiderLeg(ctx, m, -1.6, -7.8 + crouch + bodyBob, -6.2 + f0.dx * 0.45, -13.4 - f0.lift * 0.85, -11.4 + f0.dx, -3.4 - f0.lift, b.spiderDark);
+  drawSpiderLeg(ctx, m, 0.4, -8.0 + crouch + bodyBob, -1.8 + f1.dx * 0.45, -14.2 - f1.lift * 0.85, -5.6 + f1.dx, -4.4 - f1.lift, b.spiderDark);
+  drawSpiderLeg(ctx, m, 2.4, -8.0 + crouch + bodyBob, 4.4 + f2.dx * 0.45, -14.2 - f2.lift * 0.85, 8.2 + f2.dx, -4.2 - f2.lift, b.spiderDark);
+  drawSpiderLeg(ctx, m, 4.4, -7.6 + crouch + bodyBob, 9.2 + f3.dx * 0.45, -13.0 - f3.lift * 0.85, 12.8 + f3.dx, -3.0 - f3.lift, b.spiderDark);
 
   ctx.save();
-  ctx.translate(0, crouch - Math.abs(swing) * 0.8);
+  ctx.translate(moveW > 0.02 ? Math.cos(movePh) * 0.55 * moveW : 0, crouch + bodyBob);
+  if (moveW > 0.02) settle(ctx, 0, -8.2, 0.055 * moveW + Math.sin(movePh) * 0.03 * moveW);
 
   // 2. 饱满圆润巨蛛腹囊（带阵营警告斑纹）与头胸部
   const abdGrad = ctx.createRadialGradient(-6.2, -10.8, 1.0, -5.2, -8.8, 6.4);
@@ -267,11 +299,15 @@ function paintSpiderRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   ctx.restore();
   ctx.restore();
 
-  // 4. 近侧 4 条对称蜘蛛节肢（与远侧 4 条严格镜像呼应，前景受光更亮）
-  drawSpiderLeg(ctx, m, -1.8, -6.6 + crouch, -7.4 + sc * 0.5, -10.8 - Math.abs(sc) * 0.3, -12.2 + sc, 1.4, b.spiderLit);
-  drawSpiderLeg(ctx, m, 0.0, -6.4 + crouch, -3.0 - sc * 0.5, -11.4 - Math.abs(sc) * 0.3, -5.8 - sc, 2.4, b.spiderLit);
-  drawSpiderLeg(ctx, m, 2.2, -6.4 + crouch, 3.6 + sc * 0.5, -11.4 - Math.abs(sc) * 0.3, 6.2 + sc, 2.4, b.spiderLit);
-  drawSpiderLeg(ctx, m, 4.4, -6.6 + crouch, 8.8 - sc * 0.5, -10.6 - Math.abs(sc) * 0.3, 12.6 - sc, 1.2, b.spiderLit);
+  // 4. 近侧 4 条对称蜘蛛节肢（与远侧反相错步，落地有弹性抬弧）
+  const n0 = legStep(Math.PI);
+  const n1 = legStep(0.0);
+  const n2 = legStep(Math.PI + 0.45);
+  const n3 = legStep(0.45);
+  drawSpiderLeg(ctx, m, -1.8, -6.6 + crouch + bodyBob, -7.4 + n0.dx * 0.45, -10.8 - n0.lift * 0.85, -12.2 + n0.dx, 1.4 - n0.lift, b.spiderLit);
+  drawSpiderLeg(ctx, m, 0.0, -6.4 + crouch + bodyBob, -3.0 + n1.dx * 0.45, -11.4 - n1.lift * 0.85, -5.8 + n1.dx, 2.4 - n1.lift, b.spiderLit);
+  drawSpiderLeg(ctx, m, 2.2, -6.4 + crouch + bodyBob, 3.6 + n2.dx * 0.45, -11.4 - n2.lift * 0.85, 6.2 + n2.dx, 2.4 - n2.lift, b.spiderLit);
+  drawSpiderLeg(ctx, m, 4.4, -6.6 + crouch + bodyBob, 8.8 + n3.dx * 0.45, -10.6 - n3.lift * 0.85, 12.6 + n3.dx, 1.2 - n3.lift, b.spiderLit);
 
   ctx.restore();
 }
@@ -282,51 +318,66 @@ function paintSpiderRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
    ========================================================================= */
 function paintCentaur(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
+  const q = quadrupedGait(opts, { style: 'horse', hipX: [-6.6, -4.8, 4.4, 5.4], hipY: -6.2, groundY: [-0.55, 0.9], reach: 0.96 });
+  const j = opts.pose?.joints?.front;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.0, 1.1, 10.6, 4.0);
-  const swing = opts.pose?.joints?.swing ?? 0;
-  const j = opts.pose?.joints?.front;
-  const gallop = swing * 0.3;
+  drawGroundShadow(ctx, 1.0 + q.surgeX * 0.4, 1.1, 10.6 * q.shadowScale, 4.0 * q.shadowScale);
 
-  ctx.save();
-  if (opts.idle) settle(ctx, 0, -9, opts.idle.sway * 0.018, -opts.idle.breath * 0.3);
-  else if (swing) settle(ctx, 0, -9, swing * 0.06, -Math.abs(swing) * 1.1);
+  const beginBody = () => {
+    ctx.save();
+    if (q.active) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -9.2);
+      ctx.rotate(q.pitch);
+      ctx.translate(0, 9.2);
+    } else if (opts.idle) {
+      settle(ctx, 0, -9, opts.idle.sway * 0.018, -opts.idle.breath * 0.3);
+    }
+  };
 
   // 马尾
+  beginBody();
+  ctx.save();
+  if (q.tailSwing) settle(ctx, -8.6, -10.6, q.tailSwing);
   poly(ctx, flutter(opts.idle, [[-8.6, -11.2], [-13.0, -9.0], [-13.4, -5.6], [-11.2, -6.4], [-9.2, -9.2]]), m.hairDark, m.edge, 0.5);
-  // 远侧马腿
-  ctx.save();
-  if (gallop) settle(ctx, -6.6, -6.4, -gallop);
-  poly(ctx, [[-7.6, -6.4], [-5.6, -6.4], [-7.4, -1.0], [-8.8, -1.2]], m.horseShade, m.edge, 0.5);
   ctx.restore();
-  ctx.save();
-  if (gallop) settle(ctx, 4.4, -6.4, gallop);
-  poly(ctx, [[3.4, -6.4], [5.4, -6.4], [8.2, -2.4], [6.8, -1.5]], m.horseShade, m.edge, 0.5);
   ctx.restore();
 
-  // 骏马下半躯干
+  // 远侧马腿（四拍驰骋关节腿）
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, m.horseShade, m.leatherDark, 2.2, 1.42);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, m.horseShade, m.leatherDark, 2.2, 1.42);
+  } else {
+    poly(ctx, [[-7.6, -6.4], [-5.6, -6.4], [-7.4, -1.0], [-8.8, -1.2]], m.horseShade, m.edge, 0.5);
+    poly(ctx, [[3.4, -6.4], [5.4, -6.4], [8.2, -2.4], [6.8, -1.5]], m.horseShade, m.edge, 0.5);
+  }
+
+  // 骏马下半躯干 + 阵营护毯
+  beginBody();
   poly(ctx, [
     [-9.0, -12.2], [-2.4, -13.0], [5.2, -12.6], [7.6, -10.0],
     [6.8, -6.2], [-7.4, -6.0], [-9.4, -8.8],
   ], m.horseMid, m.edge, 0.6);
   poly(ctx, [[-8.6, -12.0], [-2.2, -12.8], [4.8, -12.4], [6.6, -10.2], [5.4, -8.4], [-8.2, -8.8]], m.horseLit);
-  // 马背阵营护毯（腰部自然衔接人马交界处）
   poly(ctx, [[-4.4, -12.9], [4.2, -12.6], [4.0, -8.4], [-4.2, -8.6]], pal.mid, m.edge, 0.48);
   poly(ctx, [[-4.2, -12.7], [0.0, -12.7], [-0.2, -8.7], [-4.0, -8.8]], pal.lit);
+  ctx.restore();
 
   // 近侧马腿
-  ctx.save();
-  if (gallop) settle(ctx, -4.8, -6.0, gallop);
-  poly(ctx, [[-5.8, -6.0], [-3.8, -6.0], [-4.2, 0.8], [-6.0, 0.8]], m.horseLit, m.edge, 0.52);
-  ctx.restore();
-  ctx.save();
-  if (gallop) settle(ctx, 5.4, -6.2, -gallop);
-  poly(ctx, [[4.4, -6.2], [6.4, -6.4], [9.2, -3.4], [7.6, -2.0], [6.2, 0.6], [4.7, 0.4], [6.0, -2.8]], m.horseLit, m.edge, 0.52);
-  ctx.restore();
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, m.horseLit, m.leatherDark, 2.3, 1.48);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, m.horseLit, m.leatherDark, 2.3, 1.48);
+  } else {
+    poly(ctx, [[-5.8, -6.0], [-3.8, -6.0], [-4.2, 0.8], [-6.0, 0.8]], m.horseLit, m.edge, 0.52);
+    poly(ctx, [[4.4, -6.2], [6.4, -6.4], [9.2, -3.4], [7.6, -2.0], [6.2, 0.6], [4.7, 0.4], [6.0, -2.8]], m.horseLit, m.edge, 0.52);
+  }
 
-  // 无缝衔接的人形精壮上半身（生于马肩前胸 x = 2.0..6.4）
+  // 无缝衔接的人形精壮上半身（驰骋时略前倾稳控长弓）
+  beginBody();
+  ctx.save();
+  if (q.riderLean || q.riderBob) settle(ctx, 4.2, -12.2, q.riderLean * 0.72, q.riderBob * 0.6);
   const tx = 4.2;
   poly(ctx, [[tx - 2.6, -18.8], [tx + 2.4, -18.4], [tx + 2.6, -12.0], [tx - 2.6, -12.2]], m.skinLit, m.edge, 0.56);
   poly(ctx, [[tx + 0.4, -18.5], [tx + 2.2, -18.3], [tx + 2.4, -12.1], [tx + 0.5, -12.1]], m.skinShade);
@@ -364,6 +415,7 @@ function paintCentaur(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   }
   // 持弓臂
   poly(ctx, [[tx + 1.4, -18.0], [tx + 2.6, -17.6], [bx + 0.4, by + 0.5], [bx - 0.6, by - 0.5]], m.skinLit, m.edge, 0.46);
+  ctx.restore();
   ctx.restore();
   ctx.restore();
   ctx.restore();

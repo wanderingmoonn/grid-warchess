@@ -9,6 +9,7 @@ import { hasGroundProjection } from './combat-reaction.ts';
 
 import { hand, hinge } from './combat-joints.ts';
 import { trebuchetSling, drawPort } from './combat-iron.ts';
+import { drawQuadrupedLeg, quadrupedGait } from './combat-fantasy.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 
 export interface IronModMat {
@@ -493,47 +494,92 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   ctx.scale(opts.facing, 1);
   const motion = opts.pose?.joints;
   const j = motion?.front;
+  const collapsing = (motion?.collapse ?? 0) > 0.01;
+  const q = quadrupedGait(opts, { style: 'horse', hipX: [-7.0, -5.4, 5.1, 6.0], hipY: -5.8, groundY: [-0.55, 0.9], reach: 1.0 });
+  const useQuad = q.active && !collapsing;
 
-  ishadow(ctx, 1.0, 1.2, 11.6, 3.8, 0.34);
+  ishadow(ctx, 1.0 + (useQuad ? q.surgeX * 0.4 : 0), 1.2, 11.6 * (useQuad ? q.shadowScale : 1), 3.8 * (useQuad ? q.shadowScale : 1), 0.34);
 
-  if (motion) hinge(ctx, -8.8, -10, 0.32 * motion.swing, 0, 0);
+  const beginBody = () => {
+    ctx.save();
+    if (useQuad) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -9.0);
+      ctx.rotate(q.pitch);
+      ctx.translate(0, 9.0);
+    }
+  };
+
   const gait = (phase: number) => motion ? motion.pulse * Math.sin(phase - 2 * Math.PI * motion.stride) : 0;
+
   // 飘扬马尾
-  ipoly(ctx, [[-9.4, -10.8], [-14.2, -9.2], [-14.8, -5.6], [-11.8, -6.8], [-9.8, -9.0]], m.horseShade, m.edge, 0.46);
-  if (motion) ctx.restore();
+  beginBody();
+  if (useQuad) {
+    ctx.save();
+    settle(ctx, -9.4, -10.2, q.tailSwing);
+    ipoly(ctx, [[-9.4, -10.8], [-14.2, -9.2], [-14.8, -5.6], [-11.8, -6.8], [-9.8, -9.0]], m.horseShade, m.edge, 0.46);
+    ctx.restore();
+  } else {
+    if (motion) hinge(ctx, -8.8, -10, 0.32 * motion.swing, 0, 0);
+    ipoly(ctx, [[-9.4, -10.8], [-14.2, -9.2], [-14.8, -5.6], [-11.8, -6.8], [-9.8, -9.0]], m.horseShade, m.edge, 0.46);
+    if (motion) ctx.restore();
+  }
+  ctx.restore();
 
   // 远侧前后飞驰马腿
-  if (j) hinge(ctx, -7, -6, 0.33 * gait(0) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(0 + 1.57)));
-  ipoly(ctx, [[-8.0, -6.0], [-6.2, -6.0], [-8.8, -0.6], [-10.0, -1.0]], m.horseShade, m.edge, 0.48);
-  if (j) ctx.restore();
-  if (j) hinge(ctx, 5, -6, 0.33 * gait(2.5) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(2.5 + 1.57)));
-  ipoly(ctx, [[4.2, -6.0], [6.0, -6.0], [9.4, -1.8], [7.8, -0.8]], m.horseShade, m.edge, 0.48);
-  if (j) ctx.restore();
+  if (useQuad) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, m.horseShade, m.leatherDark, 2.2, 1.44);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, m.horseShade, m.leatherDark, 2.2, 1.44);
+  } else {
+    if (j) hinge(ctx, -7, -6, 0.33 * gait(0) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(0 + 1.57)));
+    ipoly(ctx, [[-8.0, -6.0], [-6.2, -6.0], [-8.8, -0.6], [-10.0, -1.0]], m.horseShade, m.edge, 0.48);
+    if (j) ctx.restore();
+    if (j) hinge(ctx, 5, -6, 0.33 * gait(2.5) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(2.5 + 1.57)));
+    ipoly(ctx, [[4.2, -6.0], [6.0, -6.0], [9.4, -1.8], [7.8, -0.8]], m.horseShade, m.edge, 0.48);
+    if (j) ctx.restore();
+  }
 
   // 矫健战马躯干 + 阵营马鞍垫
+  beginBody();
   ipoly(ctx, [[-9.6, -11.6], [-2.2, -12.4], [5.8, -11.8], [8.8, -9.2], [7.4, -5.4], [-8.2, -5.4], [-10.0, -8.2]], m.horseMid, m.edge, 0.58);
   ipoly(ctx, [[-9.0, -11.2], [-2.0, -12.0], [4.8, -11.4], [6.6, -9.4], [-8.6, -8.6]], m.horseLit);
   ipoly(ctx, [[-5.4, -12.2], [3.6, -12.0], [3.2, -7.2], [-5.8, -7.4]], pal.mid, m.bronzeLit, 0.5);
   ipoly(ctx, [[-5.0, -12.0], [-0.6, -11.9], [-0.8, -7.4], [-5.4, -7.5]], pal.lit);
+  ctx.restore();
 
   // 近侧飞驰马腿
-  if (j) hinge(ctx, -5.4, -6, 0.33 * gait(1.07) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(1.07 + 1.57)));
-  ipoly(ctx, [[-6.4, -5.6], [-4.4, -5.6], [-5.2, 0.8], [-7.0, 0.8]], m.horseLit, m.edge, 0.5);
-  if (j) ctx.restore();
-  if (j) hinge(ctx, 6, -6, 0.33 * gait(3.58) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(3.58 + 1.57)));
-  ipoly(ctx, [[5.0, -5.8], [7.0, -5.8], [10.4, -2.2], [8.8, -0.8], [7.2, 0.8], [5.6, 0.6], [6.8, -2.2]], m.horseLit, m.edge, 0.5);
-  if (j) ctx.restore();
+  if (useQuad) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, m.horseLit, m.leatherDark, 2.3, 1.5);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, m.horseLit, m.leatherDark, 2.3, 1.5);
+  } else {
+    if (j) hinge(ctx, -5.4, -6, 0.33 * gait(1.07) + (-1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(1.07 + 1.57)));
+    ipoly(ctx, [[-6.4, -5.6], [-4.4, -5.6], [-5.2, 0.8], [-7.0, 0.8]], m.horseLit, m.edge, 0.5);
+    if (j) ctx.restore();
+    if (j) hinge(ctx, 6, -6, 0.33 * gait(3.58) + (1.68) * (motion?.collapse ?? 0), 0, -1.6 * Math.max(0, gait(3.58 + 1.57)));
+    ipoly(ctx, [[5.0, -5.8], [7.0, -5.8], [10.4, -2.2], [8.8, -0.8], [7.2, 0.8], [5.6, 0.6], [6.8, -2.2]], m.horseLit, m.edge, 0.5);
+    if (j) ctx.restore();
+  }
 
-  if (opts.idle) { ctx.save(); settle(ctx, 6, -11, opts.idle.nod * 0.21); }
-  if (motion) hinge(ctx, 6, -11, 0.15 * motion.swing + 0.1 * motion.pulse + (motion.collapse ?? 0), 0, 0);
-  // 高昂马颈与马首
-  ipoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
-  ipoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
-
-  if (motion) ctx.restore();
-  if (opts.idle) ctx.restore();
+  // 马颈马首 + 骑手（随奔袭躯干起伏与前倾联动）
+  beginBody();
+  if (useQuad) {
+    ctx.save();
+    settle(ctx, 6, -11, q.neckPitch);
+    ipoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
+    ipoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
+    ctx.restore();
+  } else {
+    if (opts.idle) { ctx.save(); settle(ctx, 6, -11, opts.idle.nod * 0.21); }
+    if (motion) hinge(ctx, 6, -11, 0.15 * motion.swing + 0.1 * motion.pulse + (motion.collapse ?? 0), 0, 0);
+    // 高昂马颈与马首
+    ipoly(ctx, [[4.6, -11.6], [7.6, -18.0], [10.8, -17.4], [9.2, -10.2]], m.horseLit, m.edge, 0.52);
+    ipoly(ctx, [[7.6, -18.0], [10.8, -17.6], [13.2, -14.0], [11.6, -12.8], [8.4, -14.8]], m.horseMid, m.edge, 0.5);
+    if (motion) ctx.restore();
+    if (opts.idle) ctx.restore();
+  }
   // 骑手：铁扎甲骑射衣 + 尖顶铁盔 + 腰间箭壶 + 满拉复合反曲弓！
-  if (opts.idle) settle(ctx, 0, -12, 0.05 * opts.idle.breath);
+  if (!useQuad && opts.idle) settle(ctx, 0, -12, 0.05 * opts.idle.breath);
+  if (useQuad) settle(ctx, 0, -12, q.riderLean * 0.72, q.riderBob * 0.65);
   ipoly(ctx, [[-2.4, -12.4], [0.8, -12.2], [1.4, -6.8], [-1.0, -6.8]], m.leatherMid, m.edge, 0.45);
   if (j) hinge(ctx, 0, -12, -j.pull * 0.16 + j.kick * 0.19 - 1.48 * (motion?.collapse ?? 0), 0, -0.4 * gait(0));
   ipoly(ctx, [[-3.0, -19.2], [2.4, -18.8], [2.0, -11.8], [-2.8, -12.0]], m.steelShade, m.edge, 0.54);
@@ -569,6 +615,7 @@ export function paintIronHorseArcher(ctx: CanvasRenderingContext2D, pal: TeamClo
   ipoly(ctx, [[1.6, -17.8], [6.4 + pull * 2, -17.8], [6.4 + pull * 2, -16.6], [1.6, -16.6]], m.steelLit, m.edge, 0.42);
   if (pull > 0) iseg(ctx, -1, -17.2, -1 - 4 * pull, -17.4 - kick, m.steelLit, 1.4);
   if (j) ctx.restore();
+  ctx.restore();
 
   ctx.restore();
 }

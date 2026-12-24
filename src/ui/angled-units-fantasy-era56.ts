@@ -21,10 +21,12 @@
  *  11. magic-dragon      魔龙（300金 · 召唤 · 空 · 34攻/22魔/150血）
  */
 
+import type { Unit } from '../core/types.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { breathe } from './idle.ts';
-import { applyWingFlap, flapPhase, magicGlow, wingStroke } from './combat-fantasy.ts';
+import { drawQuadrupedLeg, drawWingGust, flapPhase, frontWingPt, magicGlow, quadrupedGait, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
+import { ARCHMAGE_CYCLE, ELEMENT_VISUALS, archmageOrbitState } from './hero-fx.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -52,78 +54,74 @@ function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   const uniMid = opts.dim ? '#b9b8b2' : '#e4ebf2';
   const uniShade = opts.dim ? '#8d8e8a' : '#b2c0cf';
   const holyGlow = opts.dim ? 'rgba(185, 205, 210, 0.28)' : 'rgba(176, 244, 255, 0.42)';
-  const j = opts.pose?.joints;
-  const g = j?.pulse ?? 0;
-  const sw = j?.swing ?? 0;
-  const f = j?.front;
+  const q = quadrupedGait(opts, { style: 'horse', hipX: [-7.6, -5.7, 5.3, 6.1], hipY: -6.2, groundY: [-0.55, 1.1], reach: 1.08 });
+  const f = opts.pose?.joints?.front;
   const thrust = f ? f.strike * 7.4 - f.load * 3.0 : 0;
   const fl = opts.idle?.wind ?? 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.2, 1.3, 12.6, 4.6, 0.34);
+  drawGroundShadow(ctx, 1.2 + q.surgeX * 0.45, 1.3, 12.6 * q.shadowScale, 4.6 * q.shadowScale, 0.34);
 
-  ctx.save();
-  breathe(ctx, opts.idle);
-  ctx.translate(0, -Math.abs(sw) * 1.15);
-  ctx.rotate(sw * 0.045 + (f ? (f.strike - f.load) * 0.05 : 0));
+  const beginBody = () => {
+    ctx.save();
+    if (q.active) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -10.0);
+      ctx.rotate(q.pitch);
+      ctx.translate(0, 10.0);
+    } else {
+      breathe(ctx, opts.idle);
+    }
+  };
 
   // 飘逸银白独角兽长尾
+  beginBody();
   ctx.save();
   ctx.translate(-10.2, -12.0);
-  ctx.rotate(fl * 0.16 - sw * 0.14);
+  ctx.rotate(fl * 0.16 + q.tailSwing);
   ctx.translate(10.2, 12.0);
   poly(ctx, [[-10.2, -12.0], [-15.8, -10.2], [-16.6, -5.8], [-13.4, -6.8], [-10.8, -9.8]], uniLit, m.edgeSoft, 0.48);
   ctx.restore();
+  ctx.restore();
 
-  // 远侧前后双圣白马腿（四足清晰飞驰）
-  ctx.save();
-  ctx.translate(-7.6, -6.4);
-  ctx.rotate(sw * 0.48 * g);
-  ctx.translate(7.6, 6.4);
-  poly(ctx, [[-8.6, -6.4], [-6.6, -6.4], [-8.8, -0.6], [-10.2, -1.0]], uniShade, m.edge, 0.5);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(5.3, -6.4);
-  ctx.rotate(-sw * 0.5 * g);
-  ctx.translate(-5.3, 6.4);
-  poly(ctx, [[4.2, -6.4], [6.4, -6.4], [10.0, -2.0], [8.2, -1.0]], uniShade, m.edge, 0.5);
-  ctx.restore();
+  // 远侧前后双圣白马腿（迅疾四拍驰骋！）
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, uniShade, m.goldMid, 2.35, 1.5);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, uniShade, m.goldMid, 2.35, 1.5);
+  } else {
+    poly(ctx, [[-8.6, -6.4], [-6.6, -6.4], [-8.8, -0.6], [-10.2, -1.0]], uniShade, m.edge, 0.5);
+    poly(ctx, [[4.2, -6.4], [6.4, -6.4], [10.0, -2.0], [8.2, -1.0]], uniShade, m.edge, 0.5);
+  }
 
   // 健壮纯白独角兽躯干 + 垂地白金阵营锦缎重马甲
+  beginBody();
   poly(ctx, [[-10.4, -13.2], [-2.8, -14.0], [6.2, -13.4], [9.4, -10.4], [8.0, -5.8], [-8.6, -5.8], [-10.8, -9.0]], uniMid, m.edge, 0.6);
-  // 鎏金滚边阵营重马披衣
   poly(ctx, [[-10.6, -13.0], [8.6, -12.6], [9.6, -5.8], [4.2, -6.4], [-4.8, -6.4], [-11.0, -6.4]], pal.mid, m.goldLit, 0.68);
   poly(ctx, [[-10.2, -12.8], [0.4, -12.7], [-0.4, -6.6], [-10.6, -6.6]], pal.lit);
-  // 银白马胸板甲与后臀板甲
   poly(ctx, [[4.8, -13.0], [9.2, -12.2], [9.6, -8.4], [5.2, -8.8]], uniLit, m.goldLit, 0.52);
-
-  // 近侧前后双圣白飞蹄（金蹄）
-  ctx.save();
-  ctx.translate(-5.7, -5.8);
-  ctx.rotate(-sw * 0.5 * g);
-  ctx.translate(5.7, 5.8);
-  poly(ctx, [[-6.8, -5.8], [-4.6, -5.8], [-5.2, 1.0], [-7.2, 1.0]], uniLit, m.edge, 0.52);
-  poly(ctx, [[-7.3, 0.6], [-5.1, 0.6], [-5.0, 1.8], [-7.3, 1.8]], m.goldLit);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(6.1, -6.2);
-  ctx.rotate(sw * 0.54 * g);
-  ctx.translate(-6.1, 6.2);
-  poly(ctx, [[5.0, -6.2], [7.2, -6.2], [11.0, -2.6], [9.2, -1.0], [7.4, 1.0], [5.6, 0.8], [7.0, -2.4]], uniLit, m.edge, 0.52);
-  poly(ctx, [[5.5, 0.5], [7.5, 0.7], [7.4, 1.8], [5.4, 1.6]], m.goldLit);
   ctx.restore();
 
-  // 优雅高昂独角兽雪白长颈、飞扬银鬃、俊逸马首 + 标志性圣洁螺旋金角（带纯净微光！）
+  // 近侧前后双圣白飞蹄（金蹄奔腾！）
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, uniLit, m.goldLit, 2.45, 1.58);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, uniLit, m.goldLit, 2.45, 1.58);
+  } else {
+    poly(ctx, [[-6.8, -5.8], [-4.6, -5.8], [-5.2, 1.0], [-7.2, 1.0]], uniLit, m.edge, 0.52);
+    poly(ctx, [[-7.3, 0.6], [-5.1, 0.6], [-5.0, 1.8], [-7.3, 1.8]], m.goldLit);
+    poly(ctx, [[5.0, -6.2], [7.2, -6.2], [11.0, -2.6], [9.2, -1.0], [7.4, 1.0], [5.6, 0.8], [7.0, -2.4]], uniLit, m.edge, 0.52);
+    poly(ctx, [[5.5, 0.5], [7.5, 0.7], [7.4, 1.8], [5.4, 1.6]], m.goldLit);
+  }
+
+  // 独角兽长颈独角 + 白金圣重骑手
+  beginBody();
   ctx.save();
   ctx.translate(7.4, -12.6);
-  ctx.rotate(-sw * 0.08 * g + (opts.idle ? Math.sin(opts.idle.wheel * 1.4) * 0.035 : 0));
+  ctx.rotate(q.neckPitch + (!q.active && opts.idle ? Math.sin(opts.idle.wheel * 1.4) * 0.035 : 0));
   ctx.translate(-7.4, 12.6);
   poly(ctx, [[4.8, -13.0], [8.2, -20.2], [11.8, -19.4], [10.0, -11.4]], uniLit, m.edge, 0.56);
-  // 飘舞银白鬃毛
   poly(ctx, [[4.6, -13.2], [7.4, -20.2], [5.8, -18.8], [3.6, -15.4]], holyGlow);
   poly(ctx, [[8.2, -20.2], [11.8, -19.6], [14.4, -15.6], [12.4, -14.4], [9.2, -16.4]], uniLit, m.edge, 0.54);
-  // 鎏金马额甲 + 螺旋圣金独角 + 圣洁净化光晕（呼应「免疫一级 debuff」，高耸独立不与骑枪重叠！）
   ctx.beginPath();
   ctx.arc(14.6, -23.0, 3.6, 0, Math.PI * 2);
   ctx.fillStyle = holyGlow;
@@ -133,23 +131,26 @@ function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   strokeSeg(ctx, 11.4, -19.4, 16.0, -24.8, '#ffffff', 0.55);
   ctx.restore();
 
-  // 骑手：白金全甲圣重骑 + 圣翼高羽封闭盔 + 阵营披风 + 圣光结晶骑枪与金边鸢形盾
+  poly(ctx, [[-1.8, -13.2], [1.6, -13.0], [2.2, -6.8], [-0.4, -6.8]], uniMid, m.edge, 0.48);
+  ctx.save();
+  if (q.riderLean || q.riderBob) {
+    ctx.translate(0, -13.2 + q.riderBob);
+    ctx.rotate(q.riderLean);
+    ctx.translate(0, 13.2);
+  }
   ctx.save();
   ctx.translate(-2.8, -19.8);
-  ctx.rotate(fl * 0.14 - sw * 0.1);
+  ctx.rotate(fl * 0.14 + q.tailSwing * 0.6);
   ctx.translate(2.8, 19.8);
   poly(ctx, [[-2.8, -19.8], [-9.4, -16.6], [-8.0, -12.0], [-2.8, -13.2]], pal.mid, m.goldLit, 0.52);
   ctx.restore();
-  poly(ctx, [[-1.8, -13.2], [1.6, -13.0], [2.2, -6.8], [-0.4, -6.8]], uniMid, m.edge, 0.48);
   poly(ctx, [[-3.2, -20.4], [2.8, -20.0], [2.4, -12.6], [-3.0, -12.8]], uniLit, m.goldLit, 0.58);
   poly(ctx, [[-1.6, -19.6], [1.6, -19.4], [1.4, -13.0], [-1.6, -13.2]], pal.mid);
-  // 实心护颈 + 银翼封闭骑士盔
   poly(ctx, [[-1.4, -21.2], [1.6, -21.0], [1.8, -19.8], [-1.6, -20.0]], uniShade);
   poly(ctx, [[-2.0, -22.8], [-1.6, -25.4], [0.4, -26.8], [2.2, -25.0], [2.4, -22.6], [1.4, -21.0], [-1.4, -21.0]], uniLit, m.goldLit, 0.56);
   poly(ctx, [[-1.6, -25.4], [-5.2, -28.0], [-2.6, -23.8]], uniLit, m.goldLit, 0.42);
   strokeSeg(ctx, -0.4, -23.0, 2.0, -23.0, m.ironDark, 0.72);
 
-  // 骑手右臂平端夹持璀璨圣晶长骑枪 + 下垂双尾阵营枪旗（清晰让出上方独角兽圣金独角！）
   ctx.save();
   ctx.translate(thrust, -thrust * 0.14);
   if (f) {
@@ -164,9 +165,9 @@ function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   poly(ctx, [[18.0, -18.4], [23.4, -17.8], [18.4, -16.4]], '#e6fbff', m.edge, 0.48);
   ctx.restore();
 
-  // 珍珠金边骑士鸢形盾
   poly(ctx, [[-0.2, -17.6], [3.8, -17.4], [3.4, -13.2], [1.7, -11.0], [-0.4, -13.4]], uniLit, m.goldLit, 0.85);
   poly(ctx, [[0.6, -16.6], [3.0, -16.5], [2.7, -13.6], [1.7, -12.0], [0.4, -13.8]], pal.mid);
+  ctx.restore();
 
   ctx.restore();
   ctx.restore();
@@ -270,7 +271,7 @@ function paintStoneGiant(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
    亡灵白骨巨龙（严格四足 + 对称拱起微折骨翼！）：
    幽绿冥火胸骨肋笼 + 象牙骨节长尾 + 狰狞龙颅骨 + 对称残破幽幕双骨翼
    ========================================================================= */
-function drawBoneDragonWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, near: boolean): void {
+function drawBoneDragonWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, near: boolean, w: WingKinematics): void {
   const ox = near ? -2.2 : 0.6;
   const oy = near ? -12.2 : -14.2;
   const ex = near ? -8.6 : -4.4;
@@ -279,38 +280,49 @@ function drawBoneDragonWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   const wy = near ? -30.0 : -32.2;
   const tx = near ? -22.2 : -16.8;
   const ty = near ? -24.6 : -28.0;
+  const p = (x: number, y: number): [number, number] => sideWingPt(ox, oy, x, y, w, 25, near ? 1.0 : 0.86);
 
-  // 残破幽紫半透明翼膜碎片
+  const po = p(ox, oy);
+  const pe = p(ex, ey);
+  const pw = p(wx, wy);
+  const pt = p(tx, ty);
+  const pf1 = p(tx + 4.4, ty + 6.4);
+  const pf2 = p(tx + 10.2, ty + 10.4);
+
+  // 残破幽紫半透明翼膜碎片（随三段关节真实展折与鼓风）
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ex, ey);
-  ctx.lineTo(wx, wy);
-  ctx.quadraticCurveTo((wx + tx) * 0.5, wy - 0.8, tx, ty);
-  ctx.lineTo(tx + 4.4, ty + 6.4);
-  ctx.lineTo(tx + 6.8, ty + 4.2);
-  ctx.lineTo(tx + 10.2, ty + 10.4);
-  ctx.lineTo(tx + 12.6, ty + 7.2);
-  ctx.lineTo(ox - 2.4, oy + 1.0);
+  ctx.moveTo(po[0], po[1]);
+  ctx.lineTo(pe[0], pe[1]);
+  ctx.lineTo(pw[0], pw[1]);
+  ctx.quadraticCurveTo(...p((wx + tx) * 0.5, wy - 0.8), pt[0], pt[1]);
+  ctx.lineTo(pf1[0], pf1[1]);
+  ctx.lineTo(...p(tx + 6.8, ty + 4.2));
+  ctx.lineTo(pf2[0], pf2[1]);
+  ctx.lineTo(...p(tx + 12.6, ty + 7.2));
+  ctx.lineTo(...p(ox - 2.4, oy + 1.0));
   ctx.closePath();
-  ctx.fillStyle = near ? 'rgba(92, 68, 128, 0.52)' : 'rgba(58, 42, 86, 0.46)';
+  ctx.fillStyle = near ? 'rgba(92, 68, 128, 0.56)' : 'rgba(58, 42, 86, 0.48)';
   ctx.fill();
   ctx.strokeStyle = m.edgeSoft;
   ctx.lineWidth = 0.45;
   ctx.stroke();
 
-  // 粗壮白骨翼骨框架（主臂骨 + 三根辐射骨指）
+  // 粗壮白骨翼骨框架（肩->肘->腕->三根辐射骨指）
   const boneCol = near ? m.boneLit : m.boneMid;
-  strokeSeg(ctx, ox, oy, ex, ey, m.edge, 2.2);
-  strokeSeg(ctx, ox, oy, ex, ey, boneCol, 1.3);
-  strokeSeg(ctx, ex, ey, wx, wy, m.edge, 2.0);
-  strokeSeg(ctx, ex, ey, wx, wy, boneCol, 1.2);
-  strokeSeg(ctx, wx, wy, tx, ty, m.edge, 1.7);
-  strokeSeg(ctx, wx, wy, tx, ty, boneCol, 0.95);
-  strokeSeg(ctx, wx, wy, tx + 4.4, ty + 6.4, boneCol, 0.78);
-  strokeSeg(ctx, wx, wy, tx + 10.2, ty + 10.4, boneCol, 0.75);
+  strokeSeg(ctx, po[0], po[1], pe[0], pe[1], m.edge, 2.2);
+  strokeSeg(ctx, po[0], po[1], pe[0], pe[1], boneCol, 1.3);
+  strokeSeg(ctx, pe[0], pe[1], pw[0], pw[1], m.edge, 2.0);
+  strokeSeg(ctx, pe[0], pe[1], pw[0], pw[1], boneCol, 1.2);
+  strokeSeg(ctx, pw[0], pw[1], pt[0], pt[1], m.edge, 1.7);
+  strokeSeg(ctx, pw[0], pw[1], pt[0], pt[1], boneCol, 0.95);
+  strokeSeg(ctx, pw[0], pw[1], pf1[0], pf1[1], boneCol, 0.78);
+  strokeSeg(ctx, pw[0], pw[1], pf2[0], pf2[1], boneCol, 0.75);
   // 阵营破损挂布饰
   if (near) {
-    poly(ctx, [[wx - 1.2, wy + 1.0], [wx - 4.6, wy + 5.0], [wx - 2.2, wy + 5.6], [wx + 0.4, wy + 1.8]], pal.lit);
+    poly(ctx, [p(wx - 1.2, wy + 1.0), p(wx - 4.6, wy + 5.0), p(wx - 2.2, wy + 5.6), p(wx + 0.4, wy + 1.8)], pal.lit);
+    if (w.gust > 0.08) {
+      drawWingGust(ctx, pf1[0] + 4.2, pf1[1] + 2.6, 7.6, 2.4, w.gust, 'rgba(128, 248, 214, 0.75)', -0.16);
+    }
   }
 }
 
@@ -318,27 +330,24 @@ function paintBoneDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   const m = getEra2FantasyMat(opts.dim);
   const soul = opts.dim ? '#96bab4' : '#58f7d0';
   const f = opts.pose?.joints?.front;
-  const { ph, stroke, lift, pitch } = wingStroke(opts, 2.9, 0.6, 1.1);
+  const w = wingStroke(opts, 2.7, 0.6, 1.15);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 0.8, sy, 12.6, 4.2, opts.airborne ? 0.22 : 0.34);
+  drawGroundShadow(ctx, 0.8, sy, 12.6 * w.shadowScale, 4.2 * w.shadowScale, opts.airborne ? 0.22 : 0.34);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 3.2 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.14 : 0) + pitch);
+  ctx.translate(f ? (f.strike - f.load) * 3.2 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.14 : 0) + w.pitch);
 
-  // 1. 远侧拱翼（与近翼同向同步振翅）
-  ctx.save();
-  applyWingFlap(ctx, 0.6, -14.2, stroke, -1, 0.20);
-  drawBoneDragonWing(ctx, pal, m, false);
-  ctx.restore();
+  // 1. 远侧骨翼（三段关节同步强力振翅）
+  drawBoneDragonWing(ctx, pal, m, false, w);
 
   // 2. 骨节尖刺长龙尾
   ctx.save();
   ctx.translate(-8.8, -8.8);
-  ctx.rotate(Math.sin(ph - 1.0) * 0.09);
+  ctx.rotate(Math.sin(w.ph - 1.0) * 0.09);
   ctx.translate(8.8, 8.8);
   ctx.beginPath();
   ctx.moveTo(-8.8, -8.8);
@@ -400,11 +409,8 @@ function paintBoneDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.fillStyle = soul;
   ctx.fillRect(13.8, -17.6, 1.25, 0.85);
 
-  // 7. 近侧拱翼（与远翼同向同步振翅）
-  ctx.save();
-  applyWingFlap(ctx, -2.2, -12.2, stroke, -1, 0.24);
-  drawBoneDragonWing(ctx, pal, m, true);
-  ctx.restore();
+  // 7. 近侧骨翼（与远翼同向同步爆发下拍）
+  drawBoneDragonWing(ctx, pal, m, true, w);
 
   ctx.restore();
   ctx.restore();
@@ -414,7 +420,7 @@ function paintBoneDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
    4. 恶魔（demon · E5 · 400 金 · 空 / 火魔 / 亡语爆炸 / 召唤小恶魔）
    深渊魔神：左右对称熔岩黑曜大蝠翼 + 弯曲羊角黑甲肌肉魔躯 + 熔火大剑与烈焰魔球
    ========================================================================= */
-function drawDemonWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawDemonWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   const s = side === -1 ? 1.0 : 0.93;
   const ox = side * 2.4;
   const oy = -15.6;
@@ -422,23 +428,27 @@ function drawDemonWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -
   const wy = -29.2;
   const tx = side * 19.0 * s;
   const ty = -23.6;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 20, 1.05);
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(side * 6.8 * s, -22.2);
-  ctx.lineTo(wx, wy);
-  ctx.quadraticCurveTo((wx + tx) * 0.5, wy - 0.8, tx, ty);
-  ctx.quadraticCurveTo(tx - side * 3.2 * s, ty + 4.4, tx - side * 3.0 * s, ty + 7.4);
-  ctx.quadraticCurveTo(tx - side * 7.2 * s, ty + 7.0, tx - side * 7.8 * s, ty + 10.2);
-  ctx.quadraticCurveTo(ox + side * 2.8 * s, oy - 0.2, ox + side * 0.4, oy + 1.4);
+  ctx.moveTo(...p(ox, oy));
+  ctx.lineTo(...p(side * 6.8 * s, -22.2));
+  ctx.lineTo(...p(wx, wy));
+  ctx.quadraticCurveTo(...p((wx + tx) * 0.5, wy - 0.8), ...p(tx, ty));
+  ctx.quadraticCurveTo(...p(tx - side * 3.2 * s, ty + 4.4), ...p(tx - side * 3.0 * s, ty + 7.4));
+  ctx.quadraticCurveTo(...p(tx - side * 7.2 * s, ty + 7.0), ...p(tx - side * 7.8 * s, ty + 10.2));
+  ctx.quadraticCurveTo(...p(ox + side * 2.8 * s, oy - 0.2), ...p(ox + side * 0.4, oy + 1.4));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? '#571e22' : '#3a1216';
   ctx.fill();
   ctx.strokeStyle = m.edge;
   ctx.lineWidth = 0.54;
   ctx.stroke();
-  strokeSeg(ctx, wx, wy, tx - side * 0.4, ty + 0.4, '#ff7324', 0.85);
-  strokeSeg(ctx, wx, wy, tx - side * 3.2 * s, ty + 7.0, '#1e161a', 0.65);
+  const pw = p(wx, wy);
+  const pt1 = p(tx - side * 0.4, ty + 0.4);
+  const pt2 = p(tx - side * 3.2 * s, ty + 7.0);
+  strokeSeg(ctx, pw[0], pw[1], pt1[0], pt1[1], '#ff7324', 0.85);
+  strokeSeg(ctx, pw[0], pw[1], pt2[0], pt2[1], '#1e161a', 0.65);
 }
 
 function paintDemon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -448,27 +458,22 @@ function paintDemon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   const demDark = opts.dim ? '#52403e' : '#4a1212';
   const lava = opts.dim ? '#d8bd8c' : '#ffaa2b';
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 3.4, 1.1, 1.05);
+  const w = wingStroke(opts, 3.1, 1.1, 1.1);
   const slash = f ? f.strike * 1.14 - f.load * 0.52 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 1.0, sy, 11.2, 3.8, opts.airborne ? 0.24 : 0.36);
+  drawGroundShadow(ctx, 1.0, sy, 11.2 * w.shadowScale, 3.8 * w.shadowScale, opts.airborne ? 0.24 : 0.36);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + pitch * 0.7);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + w.pitch * 0.75);
 
-  // 1. 背后左右对称展开的巨型深渊蝠翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 2.4, -15.6, stroke, 1, 0.24);
-  drawDemonWing(ctx, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -2.4, -15.6, stroke, -1, 0.24);
-  drawDemonWing(ctx, m, -1);
-  ctx.restore();
+  // 1. 背后左右对称展开的巨型深渊蝠翼（三段关节强力拍打 + 熔火气浪）
+  drawDemonWing(ctx, m, 1, w);
+  drawDemonWing(ctx, m, -1, w);
+  if (w.gust > 0.1) drawWingGust(ctx, 0, -10.8, 12.6, 2.8, w.gust, 'rgba(255, 134, 62, 0.78)');
 
   // 2. 倒刺魔尾 + 强壮蹄爪恶魔腿
   ctx.beginPath();
@@ -557,12 +562,21 @@ function paintElfQueen(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 
   drawGroundShadow(ctx, 1.2, 0.8, 7.6, 2.7);
 
-  // 脚下林海翠绿光环（点题「林海」英雄技！）
+  // 脚下林海翠绿脉动双光环（点题「林海」英雄技！）
+  const eqPh = opts.idle ? opts.idle.wheel * 2.2 : 0;
+  const eqPulse = opts.idle ? Math.sin(eqPh) * 0.45 : 0;
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.8, 8.8, 2.9, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = opts.dim ? 'rgba(130, 175, 140, 0.45)' : 'rgba(102, 232, 152, 0.68)';
-  ctx.lineWidth = 0.9;
+  ctx.ellipse(0.4, 0.8, 8.8 + eqPulse, 2.9 + eqPulse * 0.33, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = opts.dim ? 'rgba(130, 175, 140, 0.45)' : 'rgba(102, 232, 152, 0.72)';
+  ctx.lineWidth = 0.95;
   ctx.stroke();
+  if (!opts.dim) {
+    ctx.beginPath();
+    ctx.ellipse(0.4, 0.8, 6.2 - eqPulse * 0.5, 2.0, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(202, 255, 214, 0.42)';
+    ctx.lineWidth = 0.55;
+    ctx.stroke();
+  }
 
   ctx.save();
   breathe(ctx, opts.idle);
@@ -635,43 +649,149 @@ function paintElfQueen(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   poly(ctx, [[1.6, -16.4], [3.0, -16.0], [bx + 0.8, by + 0.5], [bx - 0.2, by - 0.5]], m.greenLit, m.edge, 0.44);
   ctx.restore();
 
+  // 英雄专属常驻林海星叶微尘（轻盈环绕升腾）
+  if (opts.idle && !opts.dim) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const cyc = (opts.idle.smoke * 0.9 + i / 3) % 1;
+      const ang = eqPh * 0.7 + i * 2.1;
+      const lx = Math.cos(ang) * (6.2 + i * 0.9);
+      const ly = -5.5 - cyc * 18.5;
+      ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.78;
+      ctx.fillStyle = i === 1 ? '#e8ffbe' : '#7cf5aa';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 1.2, 0.65, ang, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
   ctx.restore();
 }
 
 /* =========================================================================
    6. 至尊法师（archmage · E5 英雄 · 640 金 · 36魔攻/溅射2/10甲/14魔抗/转属性）
-   凌空悬浮星界大宗师：双层发光奥术法阵 + 紫金高领至尊皇袍 + 四大属性环绕棱镜 + 星辰太阳圣杖
+   凌空悬浮星界大宗师：双层发光奥术法阵 + 紫金高领至尊皇袍 + 3D 环绕四系元素晶球（转属性平滑轮转）+ 星辰太阳圣杖
    ========================================================================= */
 function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const arc = opts.dim ? '#a6c4d4' : '#7ae8ff';
-  const fire = opts.dim ? '#c79878' : '#ff7b29';
-  const nat = opts.dim ? '#8cb38f' : '#5ef29a';
-  const dark = opts.dim ? '#9a8ca8' : '#c670ff';
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  const orbit = archmageOrbitState(opts.unit as Unit | undefined, nowMs);
+  const activeVis = ELEMENT_VISUALS[orbit.active];
+  const dimHex = (hex: string, muted: string): string => (opts.dim ? muted : hex);
+  const activeCore = dimHex(activeVis.core, '#9db4c4');
+  const activeGlow = dimHex(activeVis.glow, '#c8d6e0');
+  const activeRim = dimHex(activeVis.rim, '#e6eef2');
+
   const f = opts.pose?.joints?.front;
   const ph = flapPhase(opts, 3.2, 0.5);
   const hover = Math.sin(ph) * 1.35;
   const cast = f ? f.aim * 0.2 + f.release * 0.26 - f.load * 0.12 : 0;
+
+  // 计算四系晶球在 3D 椭圆轨道上的实时空间位置（当前激活属性旋至正前主位并放大辉映）
+  const rx = 10.6 + orbit.switching * 1.4;
+  const ry = 4.6;
+  const orbCenterY = -20.6;
+  const mutedMap: Record<typeof ARCHMAGE_CYCLE[number], string> = {
+    fire: '#c79878',
+    water: '#a6c4d4',
+    nature: '#8cb38f',
+    dark: '#9a8ca8',
+  };
+  const orbs = ARCHMAGE_CYCLE.map((el, i) => {
+    const angle = Math.PI * 0.5 + (i - orbit.orbitIndex) * (Math.PI * 0.5);
+    const depth = Math.sin(angle); // +1 正前主位，-1 正后方
+    const ox = Math.cos(angle) * rx;
+    const oy = orbCenterY + depth * ry + Math.sin(ph + i * 1.55) * 0.9;
+    const vis = ELEMENT_VISUALS[el];
+    const isFront = depth > 0.65;
+    const scale = 0.82 + (depth + 1) * 0.30 + (isFront ? orbit.switching * 0.22 : 0);
+    return {
+      el,
+      i,
+      ox,
+      oy,
+      depth,
+      scale,
+      isFront,
+      core: dimHex(vis.core, mutedMap[el]),
+      glow: dimHex(vis.glow, mutedMap[el]),
+      rim: dimHex(vis.rim, '#eef2f5'),
+    };
+  });
+
+  const paintOrb = (o: (typeof orbs)[number]): void => {
+    const r = 2.05 * o.scale;
+    const glowR = (o.isFront ? 4.4 : 2.6) * o.scale;
+    magicGlow(ctx, opts, o.ox, o.oy, glowR, o.core, o.i + 0.4);
+    // 激活态正前主球外加金色星芒轨道环，一眼辨认当前主导元素
+    if (o.isFront && !opts.dim) {
+      ctx.save();
+      ctx.strokeStyle = o.rim;
+      ctx.globalAlpha = 0.72 + orbit.switching * 0.28;
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.arc(o.ox, o.oy, r + 1.55, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 晶球主体（菱形星晶 + 内核高光）
+    poly(
+      ctx,
+      [
+        [o.ox, o.oy - r * 1.18],
+        [o.ox + r * 0.86, o.oy],
+        [o.ox, o.oy + r * 1.18],
+        [o.ox - r * 0.86, o.oy],
+      ],
+      o.core,
+      o.rim,
+      o.isFront ? 0.62 : 0.42,
+    );
+    ctx.beginPath();
+    ctx.arc(o.ox, o.oy - r * 0.12, r * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = o.rim;
+    ctx.fill();
+  };
+
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 0.8, 1.4, 9.6, 3.3, 0.28);
 
-  // 脚下双层同心奥术悬浮法阵（体现 14 魔抗同源护壁与至尊位格！）
+  // 脚下双层同心奥术悬浮法阵（随当前激活属性实时染色，切换瞬间扩张脉动！）
+  const ringPulse = orbit.switching * 1.6;
   ctx.beginPath();
-  ctx.ellipse(0.4, 1.0, 10.6, 3.5, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = arc;
-  ctx.lineWidth = 0.95;
+  ctx.ellipse(0.4, 1.0, 10.6 + ringPulse, 3.5 + ringPulse * 0.34, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = activeCore;
+  ctx.lineWidth = 1.0 + orbit.switching * 0.6;
   ctx.stroke();
   ctx.beginPath();
-  ctx.ellipse(0.4, 1.0, 6.8, 2.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.4, 1.0, 6.8 + ringPulse * 0.5, 2.2 + ringPulse * 0.16, 0, 0, Math.PI * 2);
   ctx.strokeStyle = m.goldLit;
-  ctx.lineWidth = 0.7;
+  ctx.lineWidth = 0.72;
   ctx.stroke();
 
   ctx.save();
   ctx.translate(0, hover);
+
+  // 转属性瞬间绘制淡淡的 3D 轨道流光轨迹环（后半弧）
+  if (orbit.switching > 0.04 && !opts.dim) {
+    ctx.save();
+    ctx.globalAlpha = orbit.switching * 0.55;
+    ctx.strokeStyle = activeGlow;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.ellipse(0, orbCenterY, rx, ry, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 后排晶球（depth < 0，位于法师身后的半圈，真实空间遮挡！）
+  for (const o of orbs.filter((it) => it.depth < 0).sort((a, b) => a.depth - b.depth)) {
+    paintOrb(o);
+  }
 
   // 略微离地悬浮的星蓝鎏金至尊法师大袍
   poly(ctx, [
@@ -699,21 +819,7 @@ function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   poly(ctx, [[-4.6, hy - 1.2], [4.6, hy - 1.2], [3.0, hy - 2.2], [-3.0, hy - 2.2]], '#262b5c', m.goldLit, 0.5);
   poly(ctx, [[-2.6, hy - 1.8], [0.2, hy - 8.4], [2.6, hy - 1.8]], '#353e82', m.goldLit, 0.54);
 
-  // 四系轮转晶棱镜（火/水/自然/暗对称悬浮于身周，精准呼应「转属性」技能！）
-  let pi = 0;
-  for (const [ox, oy, col] of [
-    [-9.2, -22.2, fire],
-    [-8.6, -15.6, nat],
-    [9.4, -15.6, dark],
-    [-4.8, -26.8, arc],
-  ] as const) {
-    const dy = Math.sin(ph + pi * 1.55) * 1.4;
-    pi++;
-    magicGlow(ctx, opts, ox, oy + dy, 2.8, col, pi);
-    poly(ctx, [[ox, oy + dy - 2.2], [ox + 1.5, oy + dy], [ox, oy + dy + 2.2], [ox - 1.5, oy + dy]], col, '#ffffff', 0.45);
-  }
-
-  // 右臂握宏伟星环太阳大法杖 + 左臂凝聚奥术星芒
+  // 右臂握宏伟星环太阳大法杖（杖顶星核同步响应当前属性颜色！）+ 左臂凝聚奥术星芒
   const sx = 6.8;
   ctx.save();
   ctx.translate(4.2, -15.6);
@@ -721,24 +827,44 @@ function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(-4.2, 15.6);
   strokeSeg(ctx, sx - 0.6, -0.4, sx + 0.4, -24.2, m.edge, 2.3);
   strokeSeg(ctx, sx - 0.6, -0.4, sx + 0.4, -24.2, m.goldLit, 1.3);
+  ctx.save();
+  ctx.globalAlpha = 0.36 + orbit.switching * 0.25;
   ctx.beginPath();
-  ctx.arc(sx + 0.4, -25.4, 4.6, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(122, 232, 255, 0.34)';
+  ctx.arc(sx + 0.4, -25.4, 4.6 + orbit.switching * 0.8, 0, Math.PI * 2);
+  ctx.fillStyle = activeCore;
   ctx.fill();
-  magicGlow(ctx, opts, sx + 0.4, -25.4, 5.4, arc, 0.6);
+  ctx.restore();
+  magicGlow(ctx, opts, sx + 0.4, -25.4, 5.4 + orbit.switching * 1.4, activeCore, 0.6);
   ctx.beginPath();
-  ctx.ellipse(sx + 0.4, -25.4, 4.4, 1.6, -0.35 + Math.sin(ph) * 0.2, 0, Math.PI * 2);
+  ctx.ellipse(sx + 0.4, -25.4, 4.4, 1.6, -0.35 + Math.sin(ph) * 0.2 + orbit.switching * 1.2, 0, Math.PI * 2);
   ctx.strokeStyle = m.goldLit;
   ctx.lineWidth = 0.85;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(sx + 0.4, -25.4, 2.0, 0, Math.PI * 2);
-  ctx.fillStyle = '#e8fbff';
+  ctx.fillStyle = activeRim;
   ctx.fill();
   poly(ctx, [[3.4, -17.2], [5.0, -16.8], [6.8, -13.6], [5.4, -12.6], [3.2, -15.4]], pal.lit, m.edge, 0.48);
   ctx.restore();
 
   poly(ctx, [[-5.0, -17.0], [-3.4, -16.8], [-6.4, -14.2], [-7.4, -15.4]], pal.mid, m.edge, 0.48);
+
+  // 转属性瞬间绘制 3D 轨道前半流光弧
+  if (orbit.switching > 0.04 && !opts.dim) {
+    ctx.save();
+    ctx.globalAlpha = orbit.switching * 0.72;
+    ctx.strokeStyle = activeRim;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.ellipse(0, orbCenterY, rx, ry, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 前排晶球（depth >= 0，含旋至正前主位并放大辉映的激活元素球！）
+  for (const o of orbs.filter((it) => it.depth >= 0).sort((a, b) => a.depth - b.depth)) {
+    paintOrb(o);
+  }
 
   ctx.restore();
   ctx.restore();
@@ -748,7 +874,7 @@ function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
    7. 天使（angel · E5 英雄 · 600 金 · 151 血 · 空 · 治疗光环 / 降临）
    圣洁炽天使英雄：宏大左右对称多层纯白金边羽翼 + 黄金神圣光环 + 白金圣甲 + 炽焰圣剑与日轮盾
    ========================================================================= */
-function drawAngelWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawAngelWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   const s = side === -1 ? 1.0 : 0.94;
   const ox = side * 2.2;
   const oy = -16.0;
@@ -756,25 +882,29 @@ function drawAngelWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -
   const ay = -25.6;
   const tx = side * 21.8 * s;
   const ty = -27.2;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 23, 0.98);
+  const splay = w.animated ? w.spread * 1.1 : 0;
 
-  const grad = ctx.createLinearGradient(ox, oy, tx, ty);
+  const g0 = p(ox, oy);
+  const g1 = p(tx, ty);
+  const grad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
   grad.addColorStop(0, '#fff9e6');
   grad.addColorStop(0.55, '#ffffff');
   grad.addColorStop(1, '#dce8f5');
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.quadraticCurveTo(side * 4.4 * s, -22.6, ax, ay);
-  ctx.quadraticCurveTo(side * 14.8 * s, -28.8, tx, ty);
-  // 5 根宽大圣洁飞羽梢
-  ctx.lineTo(side * 18.6 * s, -22.4);
-  ctx.lineTo(side * 20.0 * s, -21.4);
-  ctx.lineTo(side * 15.8 * s, -17.8);
-  ctx.lineTo(side * 17.0 * s, -16.8);
-  ctx.lineTo(side * 12.0 * s, -13.8);
-  ctx.lineTo(side * 12.8 * s, -12.8);
-  ctx.lineTo(side * 7.4 * s, -11.2);
-  ctx.quadraticCurveTo(ox + side * 2.0 * s, oy + 1.2, ox, oy + 1.8);
+  ctx.moveTo(...p(ox, oy));
+  ctx.quadraticCurveTo(...p(side * 4.4 * s, -22.6), ...p(ax, ay));
+  ctx.quadraticCurveTo(...p(side * 14.8 * s, -28.8 - Math.max(0, splay) * 0.8), ...p(tx, ty));
+  // 5 根宽大圣洁飞羽梢（下拍扇形张开，上抬柔顺贴合）
+  ctx.lineTo(...p(side * 18.6 * s, -22.4 + splay * 0.4));
+  ctx.lineTo(...p(side * 20.0 * s, -21.4 + splay * 0.7));
+  ctx.lineTo(...p(side * 15.8 * s, -17.8 + splay * 0.4));
+  ctx.lineTo(...p(side * 17.0 * s, -16.8 + splay * 0.6));
+  ctx.lineTo(...p(side * 12.0 * s, -13.8 + splay * 0.3));
+  ctx.lineTo(...p(side * 12.8 * s, -12.8 + splay * 0.4));
+  ctx.lineTo(...p(side * 7.4 * s, -11.2));
+  ctx.quadraticCurveTo(...p(ox + side * 2.0 * s, oy + 1.2), ...p(ox, oy + 1.8));
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -784,40 +914,50 @@ function drawAngelWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -
 
   // 金色翼肩覆羽层
   ctx.beginPath();
-  ctx.moveTo(ox, oy - 0.2);
-  ctx.quadraticCurveTo(side * 7.6 * s, -23.4, side * 15.6 * s, -24.6);
-  ctx.quadraticCurveTo(side * 9.2 * s, -18.2, ox, oy + 1.2);
+  ctx.moveTo(...p(ox, oy - 0.2));
+  ctx.quadraticCurveTo(...p(side * 7.6 * s, -23.4), ...p(side * 15.6 * s, -24.6));
+  ctx.quadraticCurveTo(...p(side * 9.2 * s, -18.2), ...p(ox, oy + 1.2));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? '#fff4d1' : '#ede2be';
   ctx.fill();
-  strokeSeg(ctx, ox + side * 0.6, oy - 0.8, ax, ay + 0.6, m.goldLit, 1.0);
+  const ps = p(ox + side * 0.6, oy - 0.8);
+  const pa = p(ax, ay + 0.6);
+  strokeSeg(ctx, ps[0], ps[1], pa[0], pa[1], m.goldLit, 1.0);
 }
 
 function paintAngel(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const fireBlade = opts.dim ? '#e0d0a0' : '#ffdf66';
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 3.2, 0.3, 1.05);
+  const w = wingStroke(opts, 2.9, 0.3, 1.1);
   const slash = f ? f.strike * 1.15 - f.load * 0.5 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 0.8, sy, 11.4, 3.8, opts.airborne ? 0.22 : 0.34);
+  drawGroundShadow(ctx, 0.8, sy, 11.4 * w.shadowScale, 3.8 * w.shadowScale, opts.airborne ? 0.22 : 0.34);
+
+  // 圣洁治疗光环地面金圈（轻柔呼吸脉动）
+  if (!opts.dim) {
+    const auraPulse = opts.idle ? Math.sin(opts.idle.wheel * 2.0) * 0.45 : 0;
+    ctx.save();
+    ctx.globalAlpha = 0.48;
+    ctx.beginPath();
+    ctx.ellipse(0.4, sy, 10.4 + auraPulse, 3.4 + auraPulse * 0.32, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffec99';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.1 : 0) + pitch * 0.65);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.1 : 0) + w.pitch * 0.7);
 
-  // 1. 背后左右严格对称的宏伟纯白炽天使六翼羽展（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 2.2, -16.0, stroke, 1, 0.22);
-  drawAngelWing(ctx, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -2.2, -16.0, stroke, -1, 0.22);
-  drawAngelWing(ctx, m, -1);
-  ctx.restore();
+  // 1. 背后左右严格对称的宏伟纯白炽天使六翼羽展（三段关节扇羽张合 + 圣光气浪）
+  drawAngelWing(ctx, m, 1, w);
+  drawAngelWing(ctx, m, -1, w);
+  if (w.gust > 0.1) drawWingGust(ctx, 0, -11.4, 14.2, 3.0, w.gust, 'rgba(255, 246, 186, 0.85)');
 
   // 2. 凌空飘垂白金阵营圣带裙与金护腿
   poly(ctx, [[-2.4, -10.8], [-0.4, -10.8], [-1.8, -3.2], [-3.4, -3.6]], m.clothLit, m.goldMid, 0.46);
@@ -872,6 +1012,23 @@ function paintAngel(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.fillStyle = '#fff5a8';
   ctx.fill();
 
+  // 圣洁炽天使环身上升金羽微尘
+  if (opts.idle && !opts.dim) {
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const cyc = (opts.idle.smoke * 0.85 + i * 0.25) % 1;
+      const ang = opts.idle.wheel * 1.4 + i * 1.65;
+      const mx = Math.cos(ang) * (7.5 + (i % 2) * 3.5);
+      const my = -8.0 - cyc * 19.0;
+      ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.82;
+      ctx.fillStyle = i % 2 === 0 ? '#fffce0' : '#ffe37a';
+      ctx.beginPath();
+      ctx.arc(mx, my, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
   ctx.restore();
 }
@@ -884,6 +1041,7 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   const m = getEra2FantasyMat(opts.dim);
   const beamLit = opts.dim ? '#e6dfb8' : '#fff8b8';
   const beamMid = opts.dim ? '#c7ba8a' : '#ffcf48';
+  const awakened = Number((opts.unit as Unit | undefined)?.custom?.['fantasy-core:magicAtkPlus'] ?? 0) > 0;
   const f = opts.pose?.joints?.front;
   const slash = f ? f.strike * 1.18 - f.load * 0.54 : 0;
   const step = opts.march ? Math.sin(opts.march.front.phase) * opts.march.front.weight : 0;
@@ -893,12 +1051,20 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
 
   drawGroundShadow(ctx, 1.4, 1.0, 9.2, 3.4, 0.34);
 
-  // 脚下金色圣剑觉醒法阵环
+  // 脚下金色圣剑觉醒法阵环（觉醒后升级为双层辉煌烈日圣环！）
+  const ssPulse = opts.idle ? Math.sin(opts.idle.wheel * 2.4) * (awakened ? 0.6 : 0.3) : 0;
   ctx.beginPath();
-  ctx.ellipse(0.6, 0.9, 10.0, 3.3, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = beamMid;
-  ctx.lineWidth = 0.95;
+  ctx.ellipse(0.6, 0.9, (awakened ? 10.8 : 10.0) + ssPulse, (awakened ? 3.6 : 3.3) + ssPulse * 0.32, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = awakened && !opts.dim ? '#fff29c' : beamMid;
+  ctx.lineWidth = awakened ? 1.3 : 0.95;
   ctx.stroke();
+  if (awakened && !opts.dim) {
+    ctx.beginPath();
+    ctx.ellipse(0.6, 0.9, 7.2 - ssPulse * 0.4, 2.3, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffcf48';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
 
   // 迎风翻飞的双翼阵营勇者大披风
   ctx.save();
@@ -939,13 +1105,13 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
 
   // 背后金色觉醒圣日星环 + 实心脖颈 + 英气金发金冠勇者首
   ctx.beginPath();
-  ctx.arc(0.2, -21.2, 5.2, 0, Math.PI * 2);
+  ctx.arc(0.2, -21.2, awakened ? 6.0 : 5.2, 0, Math.PI * 2);
   ctx.fillStyle = m.lightGlow;
   ctx.fill();
-  ctx.strokeStyle = beamMid;
-  ctx.lineWidth = 0.85;
+  ctx.strokeStyle = awakened && !opts.dim ? '#fff3a1' : beamMid;
+  ctx.lineWidth = awakened ? 1.15 : 0.85;
   ctx.stroke();
-  magicGlow(ctx, opts, 0.2, -21.2, 5.8, beamMid, 0.4);
+  magicGlow(ctx, opts, 0.2, -21.2, awakened ? 7.6 : 5.8, beamMid, 0.4);
 
   const hx = 0.2;
   const hy = -21.0;
@@ -966,11 +1132,31 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   strokeSeg(ctx, 1.6, -12.6, 6.4, -14.2, pal.mid, 1.2);
   poly(ctx, [[3.4, -17.2], [5.0, -16.8], [5.8, -14.0], [4.2, -13.4]], '#ffffff', m.edge, 0.46);
   poly(ctx, [[5.6, -17.4], [7.8, -14.2], [5.6, -11.0], [6.6, -14.2]], m.goldLit, m.edge, 0.46);
-  // 耀眼光辉大剑刃（外金光晕 + 纯白锋刃）
+  // 耀眼光辉大剑刃（觉醒后剑气加宽辉映烈日圣芒！）
   poly(ctx, [[6.8, -15.6], [19.8, -22.2], [22.4, -22.4], [19.0, -18.8], [7.2, -12.8]], beamMid, m.goldLit, 0.54);
   poly(ctx, [[7.2, -14.8], [20.8, -21.8], [18.8, -19.8], [7.4, -13.6]], beamLit);
-  magicGlow(ctx, opts, 15.6, -18.8, 4.2, beamLit, 1.2);
+  magicGlow(ctx, opts, 15.6, -18.8, awakened ? 6.4 : 4.2, beamLit, 1.2);
+  if (awakened && !opts.dim) {
+    magicGlow(ctx, opts, 11.4, -16.6, 4.6, '#ffdf59', 0.8);
+  }
   ctx.restore();
+
+  // 圣剑觉醒环身旋转星芒（未觉醒时 2 颗微光，觉醒后 3 颗炽耀金星）
+  if (opts.idle && !opts.dim) {
+    const starN = awakened ? 3 : 2;
+    ctx.save();
+    for (let i = 0; i < starN; i++) {
+      const ang = opts.idle.wheel * (awakened ? 2.4 : 1.5) + (i / starN) * Math.PI * 2;
+      const sx2 = 0.2 + Math.cos(ang) * (awakened ? 8.2 : 6.6);
+      const sy2 = -20.8 + Math.sin(ang) * 3.4;
+      ctx.globalAlpha = awakened ? 0.92 : 0.62;
+      ctx.fillStyle = i === 0 ? '#ffffff' : '#ffe478';
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, awakened ? 1.15 : 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
   ctx.restore();
   ctx.restore();
@@ -986,6 +1172,7 @@ function drawEvilDragonWing(
   pal: TeamClothPalette,
   m: FantasyEra2Mat,
   side: -1 | 1,
+  w: WingKinematics,
 ): void {
   const isLeft = side === -1;
   const ox = isLeft ? -3.4 : 2.6;
@@ -1002,21 +1189,30 @@ function drawEvilDragonWing(
   const f2y = isLeft ? -11.2 : -11.8;
   const f3x = isLeft ? -9.6 : 8.2;
   const f3y = isLeft ? -10.8 : -11.4;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 26, 0.96);
 
-  const grad = ctx.createLinearGradient(ox, oy, tx, wy);
+  const po = p(ox, oy);
+  const pe = p(ex, ey);
+  const pw = p(wx, wy);
+  const pt = p(tx, ty);
+  const pf1 = p(f1x, f1y);
+  const pf2 = p(f2x, f2y);
+  const pf3 = p(f3x, f3y);
+
+  const grad = ctx.createLinearGradient(po[0], po[1], pt[0], pw[1]);
   grad.addColorStop(0, isLeft ? pal.mid : pal.shade);
   grad.addColorStop(0.42, isLeft ? '#4e1d66' : '#331247');
   grad.addColorStop(1, isLeft ? '#181221' : '#100c17');
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ex, ey);
-  ctx.lineTo(wx, wy);
-  ctx.quadraticCurveTo(isLeft ? -24.0 : 21.0, wy + 3.4, tx, ty);
-  ctx.quadraticCurveTo(isLeft ? -23.6 : 20.4, ty + 4.8, f1x, f1y);
-  ctx.quadraticCurveTo(isLeft ? -19.2 : 16.6, f1y + 1.0, f2x, f2y);
-  ctx.quadraticCurveTo(isLeft ? -12.4 : 10.6, f2y - 1.2, f3x, f3y);
-  ctx.quadraticCurveTo(ox + side * 2.4, oy + 4.2, ox, oy + 3.2);
+  ctx.moveTo(po[0], po[1]);
+  ctx.lineTo(pe[0], pe[1]);
+  ctx.lineTo(pw[0], pw[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -24.0 : 21.0, wy + 3.4), pt[0], pt[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -23.6 : 20.4, ty + 4.8), pf1[0], pf1[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -19.2 : 16.6, f1y + 1.0), pf2[0], pf2[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -12.4 : 10.6, f2y - 1.2), pf3[0], pf3[1]);
+  ctx.quadraticCurveTo(...p(ox + side * 2.4, oy + 4.2), ...p(ox, oy + 3.2));
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -1026,13 +1222,13 @@ function drawEvilDragonWing(
 
   const boneCol = isLeft ? '#2e2738' : '#1c1824';
   const veinCol = isLeft ? '#d673ff' : '#8e40ba';
-  strokeSeg(ctx, ox, oy, ex, ey, boneCol, 2.5);
-  strokeSeg(ctx, ex, ey, wx, wy, boneCol, 2.2);
-  strokeSeg(ctx, wx, wy, tx, ty, veinCol, 1.15);
-  strokeSeg(ctx, wx, wy, f1x, f1y, isLeft ? pal.lit : pal.mid, 0.95);
-  strokeSeg(ctx, wx, wy, f2x, f2y, veinCol, 0.8);
-  strokeSeg(ctx, ex, ey, f3x, f3y, boneCol, 0.95);
-  poly(ctx, [[wx - side * 0.8, wy + 0.6], [wx + side * 1.4, wy - 4.0], [wx + side * 2.0, wy + 1.4]], m.goldLit, m.edge, 0.45);
+  strokeSeg(ctx, po[0], po[1], pe[0], pe[1], boneCol, 2.5);
+  strokeSeg(ctx, pe[0], pe[1], pw[0], pw[1], boneCol, 2.2);
+  strokeSeg(ctx, pw[0], pw[1], pt[0], pt[1], veinCol, 1.15);
+  strokeSeg(ctx, pw[0], pw[1], pf1[0], pf1[1], isLeft ? pal.lit : pal.mid, 0.95);
+  strokeSeg(ctx, pw[0], pw[1], pf2[0], pf2[1], veinCol, 0.8);
+  strokeSeg(ctx, pe[0], pe[1], pf3[0], pf3[1], boneCol, 0.95);
+  poly(ctx, [p(wx - side * 0.8, wy + 0.6), p(wx + side * 1.4, wy - 4.0), p(wx + side * 2.0, wy + 1.4)], m.goldLit, m.edge, 0.45);
 }
 
 function drawDragonClaw(
@@ -1057,39 +1253,34 @@ function paintEvilDragonKing(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   const abyss = opts.dim ? '#b88ecc' : '#de6eff';
   const clawCol = opts.dim ? '#c2b9a8' : '#e8dec8';
   const f = opts.pose?.joints?.front;
-  const { ph, stroke, lift, pitch } = wingStroke(opts, 2.4, 0.2, 1.2);
+  const w = wingStroke(opts, 2.2, 0.2, 1.3);
   const breath = f ? f.aim * 0.12 + f.release * 0.2 - f.load * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.6 : 1.4;
-  drawGroundShadow(ctx, 0.2, sy, 15.8, 5.2, opts.airborne ? 0.28 : 0.4);
+  drawGroundShadow(ctx, 0.2, sy, 15.8 * w.shadowScale, 5.2 * w.shadowScale, opts.airborne ? 0.28 : 0.4);
   if (opts.airborne) {
     ctx.beginPath();
-    ctx.ellipse(0.2, sy, 15.0, 4.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0.2, sy, 15.0 * w.shadowScale, 4.8 * w.shadowScale, 0, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(222, 110, 255, 0.44)';
     ctx.lineWidth = 0.95;
     ctx.stroke();
   }
 
   ctx.save();
-  ctx.translate(0, lift);
-  ctx.rotate(pitch * 0.8);
+  ctx.translate(f ? (f.release - f.load) * 2.6 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.9);
 
-  // 1. 宏大遮天双侧黑曜皇龙巨翼（透视收折 + 翼尖柔韧，厚重有力）
-  ctx.save();
-  applyWingFlap(ctx, 2.6, -17.6, stroke, 1, 0.21);
-  drawEvilDragonWing(ctx, pal, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -3.4, -16.8, stroke, -1, 0.21);
-  drawEvilDragonWing(ctx, pal, m, -1);
-  ctx.restore();
+  // 1. 宏大遮天双侧黑曜皇龙巨翼（三段关节沉重下拍 + 深渊紫焰气浪）
+  drawEvilDragonWing(ctx, pal, m, 1, w);
+  drawEvilDragonWing(ctx, pal, m, -1, w);
+  if (w.gust > 0.08) drawWingGust(ctx, 0, -10.4, 17.6, 3.8, w.gust, 'rgba(222, 110, 255, 0.82)');
 
   // 2. 盘卷有力的粗长锯齿龙尾（自腰臀向下甩出并强势反卷，绝非马尾！）
   ctx.save();
   ctx.translate(-4.8, -9.6);
-  ctx.rotate(Math.sin(ph - 1.1) * 0.09);
+  ctx.rotate(Math.sin(w.ph - 1.1) * 0.09);
   ctx.translate(4.8, 9.6);
   ctx.beginPath();
   ctx.moveTo(-4.8, -8.8);
@@ -1141,7 +1332,7 @@ function paintEvilDragonKing(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   // 6. 粗壮 S 形盘曲龙颈 + 背脊尖刺 + 威压爆棚的皇冠咆哮邪龙首
   ctx.save();
   ctx.translate(0.8, -19.2);
-  ctx.rotate(breath - stroke * 0.035);
+  ctx.rotate(breath - w.stroke * 0.04);
   ctx.translate(-0.8, 19.2);
   ctx.beginPath();
   ctx.moveTo(-2.4, -19.2);
@@ -1257,6 +1448,7 @@ function drawMagicDragonWing(
   pal: TeamClothPalette,
   m: FantasyEra2Mat,
   side: -1 | 1,
+  w: WingKinematics,
 ): void {
   const isLeft = side === -1;
   const ox = isLeft ? -2.8 : 2.2;
@@ -1271,20 +1463,28 @@ function drawMagicDragonWing(
   const f1y = isLeft ? -13.6 : -14.2;
   const f2x = isLeft ? -11.8 : 10.4;
   const f2y = isLeft ? -11.2 : -11.8;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 23, 1.02);
 
-  const grad = ctx.createLinearGradient(ox, oy, tx, wy);
+  const po = p(ox, oy);
+  const pe = p(ex, ey);
+  const pw = p(wx, wy);
+  const pt = p(tx, ty);
+  const pf1 = p(f1x, f1y);
+  const pf2 = p(f2x, f2y);
+
+  const grad = ctx.createLinearGradient(po[0], po[1], pt[0], pw[1]);
   grad.addColorStop(0, isLeft ? pal.mid : pal.shade);
   grad.addColorStop(0.45, isLeft ? '#4e3da8' : '#322673');
   grad.addColorStop(1, isLeft ? '#2772b8' : '#1a497d');
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ex, ey);
-  ctx.lineTo(wx, wy);
-  ctx.quadraticCurveTo(isLeft ? -20.2 : 17.6, wy + 2.8, tx, ty);
-  ctx.quadraticCurveTo(isLeft ? -19.8 : 17.0, ty + 4.4, f1x, f1y);
-  ctx.quadraticCurveTo(isLeft ? -14.8 : 12.8, f1y - 0.6, f2x, f2y);
-  ctx.quadraticCurveTo(ox + side * 2.2, oy + 2.8, ox, oy + 2.4);
+  ctx.moveTo(po[0], po[1]);
+  ctx.lineTo(pe[0], pe[1]);
+  ctx.lineTo(pw[0], pw[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -20.2 : 17.6, wy + 2.8), pt[0], pt[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -19.8 : 17.0, ty + 4.4), pf1[0], pf1[1]);
+  ctx.quadraticCurveTo(...p(isLeft ? -14.8 : 12.8, f1y - 0.6), pf2[0], pf2[1]);
+  ctx.quadraticCurveTo(...p(ox + side * 2.2, oy + 2.8), ...p(ox, oy + 2.4));
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -1294,12 +1494,12 @@ function drawMagicDragonWing(
 
   const boneCol = isLeft ? '#3e296b' : '#251742';
   const veinCol = isLeft ? '#7ff4ff' : '#4ba0b8';
-  strokeSeg(ctx, ox, oy, ex, ey, boneCol, 2.0);
-  strokeSeg(ctx, ex, ey, wx, wy, boneCol, 1.8);
-  strokeSeg(ctx, wx, wy, tx, ty, veinCol, 1.0);
-  strokeSeg(ctx, wx, wy, f1x, f1y, isLeft ? pal.lit : pal.mid, 0.82);
-  strokeSeg(ctx, wx, wy, f2x, f2y, veinCol, 0.72);
-  poly(ctx, [[wx - side * 0.6, wy + 0.4], [wx + side * 1.2, wy - 3.2], [wx + side * 1.6, wy + 1.0]], '#9ff8ff', m.edge, 0.38);
+  strokeSeg(ctx, po[0], po[1], pe[0], pe[1], boneCol, 2.0);
+  strokeSeg(ctx, pe[0], pe[1], pw[0], pw[1], boneCol, 1.8);
+  strokeSeg(ctx, pw[0], pw[1], pt[0], pt[1], veinCol, 1.0);
+  strokeSeg(ctx, pw[0], pw[1], pf1[0], pf1[1], isLeft ? pal.lit : pal.mid, 0.82);
+  strokeSeg(ctx, pw[0], pw[1], pf2[0], pf2[1], veinCol, 0.72);
+  poly(ctx, [p(wx - side * 0.6, wy + 0.4), p(wx + side * 1.2, wy - 3.2), p(wx + side * 1.6, wy + 1.0)], '#9ff8ff', m.edge, 0.38);
 }
 
 function paintMagicDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -1310,39 +1510,34 @@ function paintMagicDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   const arc = opts.dim ? '#a6c6cf' : '#7ef4ff';
   const clawCol = opts.dim ? '#c2cdd4' : '#e6fbff';
   const f = opts.pose?.joints?.front;
-  const { ph, stroke, lift, pitch } = wingStroke(opts, 3.1, 0.9, 1.1);
+  const w = wingStroke(opts, 2.8, 0.9, 1.15);
   const breath = f ? f.aim * 0.12 + f.release * 0.2 - f.load * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.2;
-  drawGroundShadow(ctx, 0.4, sy, 13.4, 4.4, opts.airborne ? 0.24 : 0.36);
+  drawGroundShadow(ctx, 0.4, sy, 13.4 * w.shadowScale, 4.4 * w.shadowScale, opts.airborne ? 0.24 : 0.36);
   if (opts.airborne) {
     ctx.beginPath();
-    ctx.ellipse(0.4, sy, 12.6, 4.0, 0, 0, Math.PI * 2);
+    ctx.ellipse(0.4, sy, 12.6 * w.shadowScale, 4.0 * w.shadowScale, 0, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(126, 244, 255, 0.34)';
     ctx.lineWidth = 0.85;
     ctx.stroke();
   }
 
   ctx.save();
-  ctx.translate(0, lift);
-  ctx.rotate(pitch * 0.8);
+  ctx.translate(f ? (f.release - f.load) * 2.5 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.9);
 
-  // 1. 凌空展翼紫晶双魔翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 2.2, -15.4, stroke, 1, 0.23);
-  drawMagicDragonWing(ctx, pal, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -2.8, -14.4, stroke, -1, 0.23);
-  drawMagicDragonWing(ctx, pal, m, -1);
-  ctx.restore();
+  // 1. 凌空展翼紫晶双魔翼（三段关节强力下拍 + 奥术风压气浪）
+  drawMagicDragonWing(ctx, pal, m, 1, w);
+  drawMagicDragonWing(ctx, pal, m, -1, w);
+  if (w.gust > 0.08) drawWingGust(ctx, 0, -9.8, 15.2, 3.2, w.gust, 'rgba(126, 244, 255, 0.8)');
 
   // 2. 修长灵动 S 形甩尾 + 晶刃尾矛
   ctx.save();
   ctx.translate(-4.6, -9.2);
-  ctx.rotate(Math.sin(ph - 1.0) * 0.09);
+  ctx.rotate(Math.sin(w.ph - 1.0) * 0.09);
   ctx.translate(4.6, 9.2);
   ctx.beginPath();
   ctx.moveTo(-4.6, -8.8);
@@ -1387,7 +1582,7 @@ function paintMagicDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   // 6. 迅捷前探的 S 形晶棘龙颈 + 锐利晶角獠牙魔龙首 + 奥术吐息电弧
   ctx.save();
   ctx.translate(1.4, -16.8);
-  ctx.rotate(breath - stroke * 0.035);
+  ctx.rotate(breath - w.stroke * 0.04);
   ctx.translate(-1.4, 16.8);
   ctx.beginPath();
   ctx.moveTo(-1.2, -17.0);

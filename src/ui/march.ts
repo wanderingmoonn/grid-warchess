@@ -3,6 +3,7 @@ import type { PlayerView } from '../core/fog.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 import type { CombatPose } from './combat-art.ts';
 import type { LimbPose } from './combat-joints.ts';
+import type { IdlePose } from './idle.ts';
 
 type Cell = { x: number; y: number };
 export type Travel = 'foot' | 'ride' | 'cart' | 'ship' | 'elephant';
@@ -189,6 +190,25 @@ const groups: Record<Travel, string[]> = {
     'angel',
     'evil-dragon-king',
     'magic-dragon',
+    // 空军扩展（air）全 18 个航空单位（E4–E6）
+    'af_balloon',
+    'af_scout',
+    'af_biplane',
+    'af_fighter',
+    'af_dive_bomber',
+    'af_sturmovik',
+    'af_heavy_bomber',
+    'af_transport',
+    'af_naval_plane',
+    'af_jet',
+    'af_stealth',
+    'af_attack_jet',
+    'af_heli',
+    'af_drone',
+    'af_strategic',
+    'af_awacs',
+    'af_ew',
+    'af_heavy_transport',
   ],
   ship: [
     'boat',
@@ -203,6 +223,44 @@ const groups: Record<Travel, string[]> = {
     'cnt_destroyer',
     'goblin-kayak',
     'siren',
+    // 海军扩展（naval）全 37 艘机动舰艇（E2–E6）
+    'nv_dromon',
+    'nv_galley',
+    'nv_carrack',
+    'nv_treasure_ship',
+    'nv_fireship',
+    'nv_galleon',
+    'nv_turtle_ship',
+    'nv_sailing_frigate',
+    'nv_frigate',
+    'nv_monitor',
+    'nv_torpedo_boat',
+    'nv_minelayer',
+    'nv_minesweeper',
+    'nv_submarine',
+    'nv_transport',
+    'nv_cruiser',
+    'nv_heavy_cruiser',
+    'nv_light_cruiser',
+    'nv_fleet_sub',
+    'nv_landing_ship',
+    'nv_fleet_carrier',
+    'nv_battlecruiser',
+    'nv_battleship',
+    'nv_light_carrier',
+    'nv_aviation_battleship',
+    'nv_sub_tender',
+    'nv_repair_ship',
+    'nv_carrier',
+    'nv_large_cruiser',
+    'nv_aegis',
+    'nv_attack_sub',
+    'nv_ssk',
+    'nv_amphib',
+    'nv_missile_boat',
+    'nv_lcs',
+    'nv_usv',
+    'nv_oiler',
   ],
 };
 const styles = new Map(
@@ -232,7 +290,11 @@ export interface MarchFrame {
   tilt: number;
   travel: number;
   pose?: CombatPose;
+  /** 行军同步的上身起伏、摇摆、披风猎猎与颈部惯性，避免“只有腿在动、上半身僵直”。 */
+  marchIdle?: IdlePose;
   gliding?: boolean;
+  /** 空军扩展飞行器专属高空气流/翼尖拉烟尾迹 */
+  airTrail?: 'jet' | 'prop' | 'heli';
 }
 
 // 只消费规则返回的路径，不用终点反推路线。敌方刚出雾、掉入陷阱消失、跨图及跳跃都不补画。
@@ -269,8 +331,20 @@ export function planMarch(
     if (i && Math.max(Math.abs(path[i - 1].x - p.x), Math.abs(path[i - 1].y - p.y)) !== 1) return;
     if (now && then && (!now.has(p.y * w + p.x) || !then.has(p.y * w + p.x))) return;
   }
-  const pace = kind === 'ride' ? 116 : kind === 'foot' ? 166 : kind === 'ship' ? 155 : 193;
-  return { id, type, kind, path, durationMs: Math.min(budget ?? 820, 105 + pace * (path.length - 1)) };
+  const isAir = type.startsWith('af_');
+  const pace = isAir
+    ? type === 'af_balloon'
+      ? 172
+      : 122
+    : kind === 'ride'
+      ? 132
+      : kind === 'foot'
+        ? 190
+        : kind === 'ship'
+          ? 165
+          : 202;
+  const cap = budget ?? (isAir ? 820 : kind === 'ride' ? 860 : 880);
+  return { id, type, kind, path, durationMs: Math.min(cap, 115 + pace * (path.length - 1)) };
 }
 
 const tau = 2 * Math.PI;
@@ -282,33 +356,39 @@ function smooth(v: number) {
 export function marchFrame(m: March, elapsed: number): MarchFrame {
   const t = Math.min(1, Math.max(0, elapsed / m.durationMs));
   const span = m.path.length - 1;
-  const distance = span * (0.56 * t + 0.44 * smooth(t));
+  const progress = 0.56 * t + 0.44 * smooth(t);
+  const distance = span * progress;
   const index = Math.min(span - 1, Math.floor(distance));
   const weight = smooth(t * 7) * smooth((1 - t) * 7);
-  const stride =
-    distance *
-    (m.kind === 'ride' || m.type === 'anc_chariot' || m.type === 'anc_standard'
-      ? 0.82
-      : m.kind === 'ship'
-        ? 0.68
-        : 1.18);
+  // 限制真实每秒步频上限：无论走 1 格还是 6 格，都保持沉稳有力的步频，杜绝长距离行军“双腿狂甩成残影”！
+  const sec = m.durationMs / 1000;
+  const isRideLike = m.kind === 'ride' || m.type === 'anc_chariot' || m.type === 'anc_standard';
+  const perTile = isRideLike ? 0.54 : m.kind === 'ship' ? 0.50 : m.kind === 'foot' ? 0.66 : 0.72;
+  const maxHz = isRideLike ? 2.45 : m.kind === 'ship' ? 1.65 : m.kind === 'foot' ? 2.15 : 2.2;
+  const totalCycles = Math.min(span * perTile, sec * maxHz);
+  const stride = totalCycles * progress;
   const phase = tau * stride;
   const swing = Math.sin(phase) * weight;
   const travel = distance * 26;
   const foot = m.kind === 'foot';
+  const ride = m.kind === 'ride';
   const ship = m.kind === 'ship';
-  const frame: MarchFrame = {
-    kind: m.kind,
-    from: m.path[index],
-    to: m.path[index + 1],
-    fraction: distance - index,
-    front: { phase, weight },
-    back: { phase: phase + 2.35, weight },
-    bob: foot ? -0.86 * weight * Math.sin(phase) ** 2 : ship ? 0.59 * swing : -0.32 * weight * Math.sin(phase) ** 2,
-    tilt: foot ? 0.062 * weight + 0.036 * swing : ship ? 0.034 * swing : 0.018 * swing,
-    travel,
-  };
-  if (
+  const isAir = m.type.startsWith('af_');
+  const airTrail: MarchFrame['airTrail'] = !isAir || m.type === 'af_balloon'
+    ? undefined
+    : m.type === 'af_heli'
+      ? 'heli'
+      : m.type === 'af_jet' ||
+          m.type === 'af_stealth' ||
+          m.type === 'af_attack_jet' ||
+          m.type === 'af_strategic' ||
+          m.type === 'af_awacs' ||
+          m.type === 'af_ew' ||
+          m.type === 'af_heavy_transport'
+        ? 'jet'
+        : 'prop';
+  const gliding =
+    isAir ||
     m.type === 'mod_paratrooper' ||
     m.type === 'cnt_heli' ||
     m.type === 'cnt_uav' ||
@@ -329,12 +409,63 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     m.type === 'archmage' ||
     m.type === 'angel' ||
     m.type === 'evil-dragon-king' ||
-    m.type === 'magic-dragon'
-  ) {
-    frame.gliding = true;
-    frame.bob = 0;
-    frame.tilt = 0;
-  }
+    m.type === 'magic-dragon';
+
+  // 行军合成全身联动姿态：步兵/骑兵在迈步与驰骋时，上身起伏、左右重心转移、披风猎猎、颈部惯性同步驱动！
+  const marchIdle: IdlePose | undefined = gliding
+    ? undefined
+    : foot
+      ? {
+          breath: Math.sin(phase * 2 - 0.4) * 1.95 * weight,
+          back: Math.sin((phase + 2.35) * 2 - 0.4) * 1.95 * weight,
+          sway: Math.sin(phase) * 2.25 * weight,
+          nod: 0.36 * Math.sin(phase * 2 - 0.7) * weight,
+          wind: (1.2 + 0.55 * Math.sin(phase * 2)) * weight,
+          wheel: phase * 0.5,
+          smoke: stride * 0.65,
+          afloat: false,
+          marchLean: 0.068 * weight,
+        }
+      : ride
+        ? {
+            breath: Math.sin(phase - 0.6) * 0.9 * weight,
+            back: Math.sin(phase - 0.6) * 0.9 * weight,
+            sway: Math.sin(phase - 0.9) * 0.7 * weight,
+            nod: 0.45 * Math.sin(phase - 0.85) * weight,
+            wind: (1.65 + 0.6 * Math.sin(phase * 2)) * weight,
+            wheel: phase * 0.65,
+            smoke: stride * 0.8,
+            afloat: false,
+            marchLean: 0,
+          }
+        : {
+            breath: 0,
+            back: 0,
+            sway: 0,
+            nod: 0,
+            wind: (1.05 + 0.35 * Math.sin(phase)) * weight,
+            wheel: phase * 0.5,
+            smoke: stride * 0.75,
+            afloat: ship,
+            marchLean: 0,
+          };
+
+  const navalShip = ship && m.type.startsWith('nv_');
+  const frame: MarchFrame = {
+    kind: m.kind,
+    from: m.path[index],
+    to: m.path[index + 1],
+    fraction: distance - index,
+    front: { phase, weight },
+    back: { phase: phase + 2.35, weight },
+    // 步兵脚踏实地，躯干重心与前倾交给 breathe/marchIdle 绕腰部驱动；骑兵与海军扩展舰艇的起伏纵摇由内部引擎驱动以免底圈/蹄底离面
+    bob: gliding || ride || navalShip ? 0 : foot ? -1.15 * weight * Math.abs(Math.sin(phase)) : ship ? 0.59 * swing : -0.28 * weight * Math.sin(phase) ** 2,
+    tilt: gliding || ride || navalShip ? 0 : foot ? 0.036 * weight + 0.022 * swing : ship ? 0.034 * swing : 0.016 * swing,
+    travel,
+    marchIdle,
+    ...(gliding ? { gliding: true } : {}),
+    ...(airTrail ? { airTrail } : {}),
+  };
   if (foot) return frame;
   // 复用原画的车轴、风帆、船桨和坐骑关节。射击和挥砍参数始终为零。
   const idle: LimbPose = {
@@ -352,12 +483,26 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
   };
   frame.pose = { joints: { front: idle, back: idle, stride, pulse: weight, swing, travel, wave: ship ? swing : 0 } };
   if (m.type === 'knight') {
+    // 原版骑士同步升级为四拍横向奔袭（远后→近后→远前→近前），更有速度感与力量感！
+    const gallopOffsets = [0.0, 0.56, 2.84, 3.42];
+    const susp = Math.sin(phase - 0.55);
     const feet = [-7.2, -5.6, 4.8, 6.4].map((hip, i) => {
-      const a = phase + (i === 0 || i === 3 ? 0 : Math.PI) + (i >= 2 ? 0.23 : 0);
-      const lift = Math.max(0, Math.sin(a)) * 3.1 * weight;
-      return { x: hip - 4.8 * Math.cos(a) * weight, y: (i % 2 ? 0.65 : -0.3) - lift, lift };
+      const front = i >= 2;
+      const a = phase + gallopOffsets[i]!;
+      const lift = Math.max(0, Math.sin(a)) ** 0.85 * (front ? 3.8 : 3.3) * weight;
+      const reach = front ? 6.0 : 5.4;
+      return {
+        x: hip - reach * Math.cos(a) * weight + (front ? 0.9 : -0.8) * weight,
+        y: (i % 2 ? 0.75 : -0.45) - lift,
+        lift,
+      };
     });
-    frame.pose.horse = { feet, run: weight, bob: -0.9 * weight * Math.sin(phase) ** 2, pitch: 0.042 * swing };
+    frame.pose.horse = {
+      feet,
+      run: weight,
+      bob: -1.95 * weight * Math.max(-0.2, susp * 0.65 + 0.35),
+      pitch: 0.09 * Math.sin(phase - 1.35) * weight + 0.025 * weight,
+    };
   }
   return frame;
 }
@@ -365,14 +510,15 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
 // 护胫和小腿共用同一组膝、踝坐标，避免迈步时护甲留在原地。
 export function legPoints(step: Step, side: number, hip = 7.5) {
   const a = step.phase + (side > 0 ? Math.PI : 0);
-  const lift = Math.max(0, Math.sin(a)) * step.weight;
+  // 落地支撑段保持踏实平踩，迈步回收段屈膝高抬，更贴合真实行军重心转移
+  const lift = Math.max(0, Math.sin(a)) ** 0.85 * step.weight;
   const hx = side * 1.2,
     hy = -hip;
-  const x = side * (2.65 - 2.05 * step.weight) - 3.65 * Math.cos(a) * step.weight;
+  const x = side * (2.5 - 1.95 * step.weight) - 3.95 * Math.cos(a) * step.weight;
   const fold = step.fold ?? 0;
-  const y = side * 0.32 - 0.35 - 2.4 * lift - 3.4 * fold;
-  const kneeX = (hx + x) * 0.5 + 0.45 + 2.25 * lift + 2.1 * fold,
-    kneeY = (hy + y) * 0.5;
+  const y = side * 0.32 - 0.35 - 2.65 * lift - 3.4 * fold;
+  const kneeX = (hx + x) * 0.5 + 0.55 + 2.55 * lift + 2.1 * fold,
+    kneeY = (hy + y) * 0.5 - 0.35 * lift;
   return { hx, hy, x, y, lift, kneeX, kneeY };
 }
 
@@ -412,22 +558,106 @@ export function walkingLegs(
 
 // 水痕和落脚尘留在行进方向后方；使用棋盘坐标，绝不进入点选轮廓。
 export function paintTrail(ctx: CanvasRenderingContext2D, m: MarchFrame) {
+  if (m.airTrail) {
+    const { weight } = m.front;
+    ctx.save();
+    ctx.lineCap = 'round';
+    if (m.airTrail === 'heli') {
+      // 武装直升机低空悬掠旋翼下洗气流波纹
+      for (let i = 0; i < 4; i++) {
+        const age = (m.travel * 0.05 + i * 0.25) % 1;
+        ctx.globalAlpha = 0.28 * weight * (1 - age);
+        ctx.strokeStyle = '#dff5ff';
+        ctx.lineWidth = 1.15 - age * 0.5;
+        ctx.beginPath();
+        ctx.ellipse(-6 - age * 14, -4 + age * 2, 4 + age * 5, 1.5 + age * 1.8, 0, 0, tau);
+        ctx.stroke();
+      }
+    } else {
+      // 固定翼双翼尖高空凝结尾迹（喷气机更凝练带微青光，螺旋桨机更轻盈纤细）
+      const jet = m.airTrail === 'jet';
+      const len = jet ? 28 : 19;
+      for (const side of [-1, 1]) {
+        const y0 = -15.5 + side * 6.2;
+        const grad = ctx.createLinearGradient(-8, y0, -8 - len, y0 + side * 1.4);
+        grad.addColorStop(0, jet ? 'rgba(224, 248, 255, 0.72)' : 'rgba(242, 248, 255, 0.44)');
+        grad.addColorStop(1, 'rgba(224, 248, 255, 0)');
+        ctx.globalAlpha = weight * (jet ? 0.85 : 0.62);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = jet ? 1.55 : 1.05;
+        ctx.beginPath();
+        ctx.moveTo(-8, y0);
+        ctx.lineTo(-8 - len, y0 + side * 1.4);
+        ctx.stroke();
+      }
+      if (jet) {
+        // 中央尾喷加力凝结烟珠
+        for (let i = 0; i < 5; i++) {
+          const age = (m.travel * 0.06 + i * 0.2) % 1;
+          ctx.globalAlpha = 0.34 * weight * (1 - age);
+          ctx.fillStyle = i % 2 ? '#e8faff' : '#b8e8ff';
+          ctx.beginPath();
+          ctx.arc(-13 - age * 22, -15.2 + (i % 2 ? 0.4 : -0.4), 1.1 + age * 2.1, 0, tau);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+    return;
+  }
   if (m.gliding) return;
   const { weight, phase } = m.front;
   if (m.kind === 'ship') {
+    ctx.save();
     ctx.lineCap = 'round';
+    // 中央推进螺旋桨/船尾翻涌白沫带
+    for (let i = 0; i < 6; i++) {
+      const age = (m.travel * 0.045 + i * 0.17) % 1;
+      ctx.globalAlpha = 0.56 * weight * (1 - age);
+      ctx.fillStyle = i % 2 ? '#e6fcff' : '#a8e4f5';
+      ctx.beginPath();
+      ctx.ellipse(-9 - age * 22, (i % 2 ? 0.6 : -0.6) * age * 2.5, 2.2 + age * 3.8, 0.9 + age * 1.4, 0, 0, tau);
+      ctx.fill();
+    }
+    // 开尔文 V 字破浪尾流
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 4; i++) {
-        const x = -(7 + ((m.travel + 6 * i) % 24));
-        ctx.globalAlpha = (0.7 * weight * (31 + x)) / 24;
-        ctx.strokeStyle = '#e4ffff';
-        ctx.lineWidth = 1.3;
+      for (let i = 0; i < 5; i++) {
+        const x = -(6 + ((m.travel + 5.2 * i) % 26));
+        ctx.globalAlpha = (0.76 * weight * (32 + x)) / 26;
+        ctx.strokeStyle = i % 2 ? '#e8ffff' : '#baeef8';
+        ctx.lineWidth = 1.45 - i * 0.12;
         ctx.beginPath();
-        ctx.moveTo(x, side * (4 - x * 0.18));
-        ctx.quadraticCurveTo(x - 3, side * (4 - x * 0.18), x - 5, side * (6 - x * 0.18));
+        ctx.moveTo(x, side * (3.6 - x * 0.2));
+        ctx.quadraticCurveTo(x - 3.2, side * (4.1 - x * 0.21), x - 5.6, side * (6.2 - x * 0.22));
         ctx.stroke();
       }
     }
+    ctx.restore();
+  } else if (m.kind === 'ride') {
+    // 骑兵/狼骑高速驰骋：蹄后卷起多层扬尘与贴地速度疾风线，凸显力量感与冲刺速度感！
+    ctx.save();
+    ctx.fillStyle = '#d9b982';
+    for (let i = 0; i < 7; i++) {
+      const age = (phase / tau + i * 0.29) % 1;
+      ctx.globalAlpha = weight * 0.52 * (1 - age);
+      ctx.beginPath();
+      ctx.arc(-8 - age * 16, (i % 2 ? 1.8 : -1.8) + (i % 3 - 1) * age * 2.8 - age * 2.2, 0.9 + age * 3.1, 0, tau);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255, 245, 220, 0.72)';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const age = (phase / Math.PI + i * 0.34) % 1;
+      const sx = -10 - age * 14;
+      const sy = -4.5 + i * 3.2;
+      ctx.globalAlpha = weight * 0.42 * (1 - age);
+      ctx.lineWidth = 1.15 - age * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - 6.5 - (1 - age) * 4.5, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
   } else {
     const heavy = m.kind !== 'foot';
     ctx.fillStyle = '#d7b67d';

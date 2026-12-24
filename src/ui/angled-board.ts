@@ -25,6 +25,7 @@ import {
 } from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
 import { paintTrail, marchFrame, planMarch, type March, type MarchFrame } from './march.ts';
+import { createHeroFxController, type TileProjector } from './hero-fx.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -2882,29 +2883,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   /**
-   * 森林建模：
-   * 深苔林地底板 + 林下暗苔斑块 + 按邻格聚类的 2~3 棵立体三层松林与灌木，
-   * 严格按 (u + v) 由远及近排序绘制，形成自然错落、辨识度极高的林海。
+   * 森林树群建模（与林地底板拆开，支持精灵女王「林海」一格格弹性拔地而起）：
+   * 按邻格聚类 2~3 棵立体三层松林与灌木，严格按 (u + v) 由远及近绘制。
+   * `growth < 1` 时每棵树绕自身树根锚点 `(px, py)` 垂直生长并略带横向舒展。
    */
-  function paintForestArt(
+  function paintForestTrees(
     ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+    growth = 1,
   ): void {
     const h = tileHash(x, y, 37);
     const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
-
-    // 1. 森林苔原底色（比平原更深沉浓郁的林地绿）
-    const floorTones = ['#a8bd86', '#a4ba82', '#acc18a'] as const;
-    paintTerrainTop(ctx, x, y, elevation, floorTones[(x + y * 2) % 3]!, '#2b3b2028', surface);
     const seams = boardSeams[y * grid.w + x];
-    if (seams) paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.22, '#dae2ad68', false, surface);
-
-    // 2. 林下苔藓暗斑（将树群底部凝聚成一片林地）
-    polygon(ctx, [
-      pt(0.16, 0.48, 0),
-      pt(0.48, 0.16, 0),
-      pt(0.84, 0.50, 0),
-      pt(0.52, 0.84, 0),
-    ], '#95ab73');
 
     // 统计 8 邻域森林格数，内部密林用 3 棵主树，林缘用 2 棵主树 + 灌木
     let forestNeighbors = 0;
@@ -2970,12 +2959,51 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
     const sorted = chosen.sort((a, b) => (a.u + a.v) - (b.u + b.v));
+    const g = Math.max(0.02, growth);
+    const animGrow = growth !== 1;
+    const sx = animGrow ? Math.min(1.08, 0.35 + 0.65 * g) : 1;
+    const sy = animGrow ? g : 1;
     for (const item of sorted) {
       const [px, py] = pt(item.u, item.v, 0);
+      if (animGrow) {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale(sx, sy);
+        ctx.translate(-px, -py);
+      }
       if (cam.topDown) drawCanopy(ctx, px, py, item.scale * (item.kind === 'pine' ? 5.7 : 3.7), item.tint);
       else if (item.kind === 'pine') drawPineTree(ctx, px, py, item.scale, item.tint);
       else drawWoodlandShrub(ctx, px, py, item.scale);
+      if (animGrow) ctx.restore();
     }
+  }
+
+  /**
+   * 森林建模：
+   * 深苔林地底板 + 林下暗苔斑块 + 树群（若正在播放精灵女王「林海」破土动画则暂缓烘进静态层）。
+   */
+  function paintForestArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
+
+    // 1. 森林苔原底色（比平原更深沉浓郁的林地绿）
+    const floorTones = ['#a8bd86', '#a4ba82', '#acc18a'] as const;
+    paintTerrainTop(ctx, x, y, elevation, floorTones[(x + y * 2) % 3]!, '#2b3b2028', surface);
+    const seams = boardSeams[y * grid.w + x];
+    if (seams) paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.22, '#dae2ad68', false, surface);
+
+    // 2. 林下苔藓暗斑（将树群底部凝聚成一片林地）
+    polygon(ctx, [
+      pt(0.16, 0.48, 0),
+      pt(0.48, 0.16, 0),
+      pt(0.84, 0.50, 0),
+      pt(0.52, 0.84, 0),
+    ], '#95ab73');
+
+    // 正在破土生长的新林跳过静态树群，由 heroFx.paintRisingForest 逐帧拔地而起
+    if (heroFx.isRisingForestCell(x, y, performance.now())) return;
+    paintForestTrees(ctx, x, y, elevation, state, surface, 1);
   }
 
   interface MountainVertex {
@@ -4354,7 +4382,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         march,
         pose: march?.pose,
         reaction,
-        idle,
+        idle: idle ?? march?.marchIdle,
         bare: reaction?.fatal || (attack?.defeated && !attack.motion.counter && attack.elapsed >= attack.motion.impactMs),
         owner: unit.owner,
         hp: unit.hp,
@@ -4410,8 +4438,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           else paintAngledUnit(ctx, opts);
         }
       } else {
-        hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
-        badge();
+        const spawnPose = !trackHit && uiMotionAllowed(canvas) ? heroFx.unitSpawnPose(unit.id, performance.now()) : undefined;
+        if (spawnPose && spawnPose.alpha <= 0.01) {
+          hitPoly = angledUnitHitQuad(opts);
+        } else if (spawnPose) {
+          ctx.save();
+          ctx.globalAlpha *= spawnPose.alpha;
+          ctx.translate(x, groundY + spawnPose.offsetY * pScale);
+          ctx.scale(spawnPose.scaleX, spawnPose.scaleY);
+          ctx.translate(-x, -groundY);
+          hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
+          badge();
+          ctx.restore();
+        } else {
+          hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
+          badge();
+        }
       }
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
@@ -4674,14 +4716,35 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       ui?.boardGlyph ? [...ui.boardGlyph] : null,
       // 方向层也要进签名：箭头是"相机转了该重画"的东西，漏了它会留在旧角度上
       ui?.boardArrow ? [...ui.boardArrow].map(([i, d]) => `${i}:${d.x},${d.y}`) : null,
+      // 林海破土期间跳过静态树群，破土结束立即重烘静态层
+      heroFx.hasRisingForest(performance.now()) ? 1 : 0,
     ]);
   }
+  const heroFx = createHeroFxController();
   let effectView: PlayerView | undefined;
   let effectStart = 0;
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
   const effectDuration = 620;
   let combat: BoardUi['combat'];
   let marching: March | undefined;
+
+  function makeHeroProjector(): TileProjector {
+    const state = paintedState!;
+    const seen = state.fog ? new Set(latest?.view.visible) : undefined;
+    const c0 = project(grid.w * 0.5, grid.h * 0.5, 0);
+    const c1 = project(grid.w * 0.5 + 1, grid.h * 0.5, 0);
+    const c2 = project(grid.w * 0.5, grid.h * 0.5 + 1, 0);
+    const tilePx = (Math.hypot(c1[0] - c0[0], c1[1] - c0[1]) + Math.hypot(c2[0] - c0[0], c2[1] - c0[1])) * 0.5;
+    return {
+      projectCell: (x, y, lift = 0) => {
+        const z = heightAt(state, x, y) + lift;
+        const [px, py] = project(x + 0.5, y + 0.5, z);
+        return { x: px, y: py, scale: cam.topDown ? 0.88 : perspAt(x + 0.5, y + 0.5, z) };
+      },
+      tilePx: Math.max(12, tilePx),
+      isVisible: (x, y) => !seen || seen.has(y * grid.w + x),
+    };
+  }
 
   function inMotion(id: string): boolean {
     return marching?.id === id || (!!combat && ((combat.kind >= 0 && combat.attacker.id === id) || combat.target?.id === id || combat.splash.has(id)));
@@ -4736,7 +4799,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   function hasMotionEffects(now: number): boolean {
-    return (!!marching || !!combat || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
+    return (!!marching || !!combat || heroFx.isActive(now) || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
   }
 
   /**
@@ -4764,11 +4827,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
     if (view === effectView) return;
+    const now = performance.now();
+    const combatHint = ui?.combat?.board === view.board
+      ? { attackerId: ui.combat.attacker.id, x: ui.combat.x, y: ui.combat.y, impactMs: ui.combat.impactMs }
+      : undefined;
+    if (staticCtx && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden) {
+      heroFx.capture(effectView, view, now, combatHint);
+    }
     marching = staticCtx && ui?.movePath && !ui.combat && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
       ? planMarch(effectView, view, ui.movePath, ui.me, ui.moveBudgetMs)
       : undefined;
     effectView = view;
-    effectStart = performance.now();
+    effectStart = now;
     combat = staticCtx && ui?.combat?.board === view.board && uiMotionAllowed(canvas) ? ui.combat : undefined;
     motionEffects = ui && (ui.movePath?.size || ui.impacts?.size || ui.hpDrops?.size)
       ? { movePath: ui.movePath, impacts: ui.impacts, hpDrops: ui.hpDrops }
@@ -4939,6 +5009,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     ctx.drawImage(staticCanvas, 0, 0, scene.w, scene.h);
 
+    const heroNow = performance.now();
+    const heroActive = uiMotionAllowed(canvas) && heroFx.isActive(heroNow);
+    const heroProj = heroActive ? makeHeroProjector() : undefined;
+    if (heroActive && heroProj) {
+      // 英雄技能地面光环波纹（精灵女王林海翠波、天使降临圣域、至尊法师四系法阵等）
+      heroFx.paintUnderUnits(ctx, heroNow, heroProj);
+      // 精灵女王「林海」新生松林一格格从地面弹性拔地而起
+      if (heroFx.hasRisingForest(heroNow)) {
+        const elevField = terrainRelief === 'slope' ? elevationCache?.field : undefined;
+        heroFx.paintRisingForest(ctx, heroNow, heroProj, (fx, fy, growth) => {
+          const levels = elevField?.[fy * grid.w + fx];
+          const surface = levels ? projectTerrainSurface(fx, fy, levels) : undefined;
+          paintForestTrees(ctx, fx, fy, heightAt(paintedState!, fx, fy), paintedState!, surface, growth);
+        });
+      }
+    }
+
     /*
      * 补画**会自己动的兵**（8 级大乘的七彩流光）。
      *
@@ -4955,6 +5042,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
     if (paintOverlays) paintInteractionFrame(ctx);
+    if (heroActive && heroProj) {
+      // 英雄技能顶层光柱与微尘（天使降临与回血角色圣光沐浴、陨卵流星、投斧等）
+      heroFx.paintOverUnits(ctx, heroNow, heroProj);
+    }
   }
 
   /** 城 4 格全占时：点中城内某格 → 回这座城的 id（2026-12-16） */
@@ -4977,6 +5068,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         return;
       }
       if (!paintedState) return;
+      // 林海破土等动态地形结束后重烘一次静态层，将新生松林永久并入底图
+      if (latest && heroFx.consumeStaticRefreshNeeded(now)) {
+        sceneCache = undefined;
+        draw(latest.view, latest.ui);
+        return;
+      }
       // 战斗两端暂时不烘进底图。结束后只重建一次，恢复正常遮挡、血条和选中层。
       const duration = combat?.durationMs ?? marching?.durationMs;
       if (duration !== undefined && latest && (now - effectStart >= duration || !uiMotionAllowed(canvas))) {
@@ -4995,9 +5092,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const water = canAnimateWater(paintedState);
       // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
       const living = hasAnimatedUnits();
+      const heroRunning = heroFx.isActive(now) && uiMotionAllowed(canvas);
       const active = water || living || hasMotionEffects(now);
       const animating = active || (idleCount > 0 && uiMotionAllowed(canvas));
-      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching ? 15 : active ? 32 : 60))) {
+      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching || heroRunning ? 15 : active ? 32 : 60))) {
         frameRequested = false;
         lastFrameAt = now;
         /*
@@ -5686,7 +5784,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             paintUnit(c, unit, terrain, selected, target, ui?.me, false, undefined, undefined, undefined, pose),
             bounds(at.points), at.order, resume?.get(unit.id));
           unitSymbols.set(unit.id, { idle: brush, at, paint: (c, selected, target) =>
-            brush.draw(c, selected, target, idleTime, idleCount) });
+            brush.draw(c, selected, target, idleTime, heroFx.isUnitHighFps(unit.id, performance.now()) ? 1 : idleCount) });
         }
         return;
       }

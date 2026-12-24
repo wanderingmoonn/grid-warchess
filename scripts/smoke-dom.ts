@@ -3641,25 +3641,22 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
   click('[data-act="packs-done"]');
 });
 
-check('开局：装甲时代勾上信息化，聚变时代补齐整条前置链', () => {
+check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上前置修真', () => {
   click('[data-tab="expansions"]');
+  assert.equal(doc.querySelector('[data-exp="armor-era7"]'), null, '装甲时代应隐藏');
+  assert.equal(doc.querySelector('[data-exp="armor-era8"]'), null, '聚变时代应隐藏');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;
     box(id).dispatchEvent(new window.Event('change', { bubbles: true }));
   };
-  assert.match(box('armor-era7').closest('.expansion-item')!.textContent ?? '', /依赖：信息化/);
-  toggle('armor-era7', true);
-  assert.equal(box('pack-contemporary').checked, true);
-  toggle('pack-contemporary', false);
-  assert.equal(box('pack-contemporary').checked, true);
-  toggle('armor-era7', false);
-  toggle('pack-contemporary', false);
-  toggle('armor-era8', true);
-  assert.ok(box('armor-era7').checked && box('pack-contemporary').checked);
-  toggle('armor-era8', false);
-  toggle('armor-era7', false);
-  toggle('pack-contemporary', false);
+  assert.match(box('dark-turmoil').closest('.expansion-item')!.textContent ?? '', /依赖：修真/);
+  toggle('dark-turmoil', true);
+  assert.equal(box('cultivation').checked, true);
+  toggle('cultivation', false);
+  assert.equal(box('cultivation').checked, true);
+  toggle('dark-turmoil', false);
+  toggle('cultivation', false);
   click('[data-act="packs-done"]');
 });
 
@@ -17553,15 +17550,17 @@ await checkAsync('远征营地：二期修真境界展示、聚变前置级联�
     // 嵌入模式下扩展在开局面板「扩展配置」页（没有 packs 页签）
     if (d.querySelector('[data-rogue-tab="packs"]')) tab('packs');
     else { click('.rogue-embed [data-act="open-packs"]'); await new Promise((r) => setTimeout(r, 30)); click('[data-pack-scope="expedition"]'); }
-    click('[data-act="toggle-pack"][data-id="armor-era8"]');
-    assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']);
+    assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era7"]'), null, '装甲时代在远征配置中应隐藏');
+    assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era8"]'), null, '聚变时代在远征配置中应隐藏');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary']);
     if (d.querySelector('.start-panel [data-tab="expedition"]')) { click('.start-panel [data-tab="expedition"]'); await new Promise((r) => setTimeout(r, 30)); }
     tab('deploy');
-    assert.equal(d.querySelectorAll('[data-zone-id]').length, 8);
-    click('[data-zone-id="zone-e8"]');
-    assert.equal(saved().profile.selectedZoneId, 'zone-e8');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
+    click('[data-zone-id="zone-e6"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e6');
     tab('codex');
-    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 40 件/);
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
   } finally { w.close(); }
 });
 

@@ -280,6 +280,7 @@ export function unitRequiredPacks(type: string | null | undefined): string[] {
 }
 
 export function isAllowedExpeditionPack(id: string): boolean {
+  if (expansionById(id)?.hidden === true) return false;
   const kind = EXPEDITION_PACKS[id]?.kind;
   return kind === 'unit' || kind === 'rule';
 }
@@ -437,12 +438,13 @@ export function garrisonThemesForEra(era: number, enabledPacks?: readonly string
   return themes;
 }
 
-/** 汇总所有可用于 UI 展示的远征扩展清单（按兵种/规则/暂不开放分好数据）。 */
+/** 汇总所有可用于 UI 展示的远征扩展清单（按兵种/规则/暂不开放分好数据，隐藏扩展不出现）。 */
 export function expeditionPackCatalog(): ExpeditionPackEntry[] {
+  const visible = EXPANSIONS.filter(e => e.hidden !== true);
   const allAllowedUnits = new Set(
-    EXPANSIONS.filter(e => EXPEDITION_PACKS[e.id]?.kind === 'unit').map(e => e.id),
+    visible.filter(e => EXPEDITION_PACKS[e.id]?.kind === 'unit').map(e => e.id),
   );
-  return EXPANSIONS.map(e => {
+  return visible.map(e => {
     const plan = EXPEDITION_PACKS[e.id] ?? { kind: 'unsupported' as const, reason: '暂未适配远征模式' };
     const combatUnits = (e.units ?? []).filter(u => unitEligibleInPack(u, allAllowedUnits));
     const maxEra = combatUnits.reduce((m, u) => Math.max(m, u.era ?? 1), 0);

@@ -20,13 +20,32 @@ import {
   nwaterWake,
   type NavalMat,
 } from './angled-units-naval-parts.ts';
+import {
+  applyNavalHull,
+  drawNavalFlame,
+  drawNavalOars,
+  drawNavalSmoke,
+  navalSailBulge,
+} from './combat-naval.ts';
 
 /** 纤细深褐索具支索（斜俯视帆船精致感核心） */
 function rig(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, m: NavalMat): void {
   nseg(ctx, x0, y0, x1, y1, m.edgeSoft, 0.36);
 }
 
-/** 曲面鼓风方帆（受光左上 + 弧面背光下缘 + 横桁木杆） */
+/** 帆船炮门齐射火光（开火后坐期沿舷侧炮门爆闪） */
+function drawBroadsideFlash(ctx: CanvasRenderingContext2D, kick: number, ports: readonly [number, number][]): void {
+  if (kick <= 0.16) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, kick) * 0.92;
+  for (const [px, py] of ports) {
+    ncircle(ctx, px + 1.2, py, 1.85 * kick, '#ffae38');
+    ncircle(ctx, px + 0.8, py, 0.95 * kick, '#fff6c2');
+  }
+  ctx.restore();
+}
+
+/** 曲面鼓风方帆（受光左上 + 弧面背光下缘 + 横桁木杆，支持风压动态鼓胀） */
 function drawBillowSquareSail(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -35,9 +54,10 @@ function drawBillowSquareSail(
   halfWTop: number,
   halfWBot: number,
   m: NavalMat,
+  bulgeMul = 1,
 ): void {
   const yMid = (yTop + yBot) * 0.52;
-  const bulge = Math.max(1.2, (yBot - yTop) * 0.16);
+  const bulge = Math.max(1.2, (yBot - yTop) * 0.16) * bulgeMul;
   // 帆体底色（柔和背光）
   ctx.beginPath();
   ctx.moveTo(cx - halfWTop, yTop);
@@ -80,11 +100,13 @@ function drawBillowSquareSail(
    ========================================================================= */
 function paintNvDromon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 16.4, 5.2, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 16.4, 5.2, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 15.2, -14.2, 1.5, m);
+  nbowFoam(ctx, 15.2, -14.2, 1.5, m, opts);
+  const st = applyNavalHull(ctx, opts, 'ship');
+  const bulge = navalSailBulge(opts);
 
   // 纤细支索与双桅斜挂拉丁三角帆
   rig(ctx, -5.2, -21.0, -13.6, -7.2, m);
@@ -101,7 +123,7 @@ function paintNvDromon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
     ctx.beginPath();
     ctx.moveTo(yardX0, yardY0);
     ctx.lineTo(yardX1, yardY1);
-    ctx.quadraticCurveTo(mx + 4.4, -14.2, mx + 2.8, -9.2);
+    ctx.quadraticCurveTo(mx + 4.4 * bulge, -14.2, mx + 2.8, -9.2);
     ctx.quadraticCurveTo((yardX0 + mx) * 0.5, -9.8, yardX0 + 1.4, -8.8);
     ctx.closePath();
     ctx.fillStyle = m.sailLit;
@@ -125,7 +147,7 @@ function paintNvDromon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
     }
     nseg(ctx, yardX0, yardY0, yardX1, yardY1, m.woodDark, 1.05);
   }
-  ndrawFlag(ctx, 4.4, -26.8, 5.8, 2.6, pal, m.edge, -1);
+  ndrawFlag(ctx, 4.4, -26.8, 5.8, 2.6, pal, m.edge, -1, opts);
 
   // 3/4 斜俯视柚木甲板面 + 优雅高翘尾饰
   npoly(ctx, [
@@ -148,35 +170,31 @@ function paintNvDromon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   npoly(ctx, [[-3.0, -9.4], [-1.4, -10.8], [4.8, -10.8], [3.6, -9.4]], m.teakLit, m.edge, 0.42);
   npoly(ctx, [[-2.8, -8.8], [3.4, -8.8], [3.6, -7.4], [-2.6, -7.4]], pal.mid, m.brassLit, 0.36);
 
-  // 舰艏高台 + 拜占庭青铜狮首希腊火虹吸管 + 分层弧形烈焰喷射
+  // 舰艏高台 + 拜占庭青铜狮首希腊火虹吸管 + 动态摇曳分层希腊火舌
   npoly(ctx, [[9.2, -5.2], [9.8, -8.2], [13.6, -8.0], [14.2, -4.8]], m.woodDark, m.edge, 0.48);
   npoly(ctx, [[10.8, -7.0], [15.8, -7.4], [16.4, -5.8], [11.2, -5.2]], m.brassMid, m.edge, 0.46);
   npoly(ctx, [[11.0, -6.9], [15.6, -7.2], [15.8, -6.4], [11.2, -6.0]], m.brassLit);
-  // 流动曲线希腊火舌
+  const fl = st.active ? Math.sin(st.phase * 5.6) : 0;
+  const fStretch = 1 + fl * 0.14 + st.kick * 0.32;
   ctx.beginPath();
   ctx.moveTo(16.0, -6.8);
-  ctx.quadraticCurveTo(19.2, -9.6, 22.4, -7.8);
-  ctx.quadraticCurveTo(20.6, -6.2, 23.0, -5.4);
-  ctx.quadraticCurveTo(19.4, -3.8, 16.0, -5.6);
+  ctx.quadraticCurveTo(19.2, -9.6 - fl * 0.9, 16.0 + 6.4 * fStretch, -7.8 + fl * 0.6);
+  ctx.quadraticCurveTo(20.6, -6.2, 16.0 + 7.0 * fStretch, -5.4 - fl * 0.5);
+  ctx.quadraticCurveTo(19.4, -3.8 + fl * 0.5, 16.0, -5.6);
   ctx.closePath();
   ctx.fillStyle = m.flameOuter;
   ctx.fill();
   ctx.beginPath();
   ctx.moveTo(16.2, -6.6);
-  ctx.quadraticCurveTo(18.8, -8.2, 20.8, -6.8);
+  ctx.quadraticCurveTo(18.8, -8.2 - fl * 0.6, 16.2 + 4.6 * fStretch, -6.8 + fl * 0.4);
   ctx.quadraticCurveTo(19.2, -5.2, 16.2, -5.8);
   ctx.closePath();
   ctx.fillStyle = m.flameMid;
   ctx.fill();
-  ncircle(ctx, 17.4, -6.3, 0.95, m.flameCore);
+  ncircle(ctx, 17.4, -6.3, 0.95 + fl * 0.18, m.flameCore);
 
-  // 6 支划桨 + 水花
-  for (let i = 0; i < 6; i++) {
-    const ox = -8.8 + i * 3.4;
-    nseg(ctx, ox, -0.8, ox - 2.4, 3.6, m.woodDark, 0.92);
-    nseg(ctx, ox, -0.8, ox - 2.4, 3.6, m.woodLit, 0.4);
-    ncircle(ctx, ox - 2.6, 3.8, 0.6, m.foam);
-  }
+  // 6 支同步齐划木桨 + 浪花
+  drawNavalOars(ctx, opts, [-8.8, -5.4, -2.0, 1.4, 4.8, 8.2], -0.8, -2.4, 4.4, m.woodDark, m.foam, 0.95);
 
   ctx.restore();
 }
@@ -187,24 +205,26 @@ function paintNvDromon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
    ========================================================================= */
 function paintNvGalley(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 16.2, 5.0, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 16.2, 5.0, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 16.4, -13.8, 1.6, m);
+  nbowFoam(ctx, 16.4, -13.8, 1.6, m, opts);
+  applyNavalHull(ctx, opts, 'ship');
+  const bulge = navalSailBulge(opts);
 
   // 支索 + 单桅宽幅鼓风横方帆
   rig(ctx, 0.4, -24.2, -12.6, -8.8, m);
   rig(ctx, 0.4, -24.2, 13.6, -6.6, m);
   nseg(ctx, 0.4, -5.4, 0.4, -24.8, m.woodDark, 1.55);
   nseg(ctx, 0.4, -5.4, 0.4, -24.8, m.woodLit, 0.78);
-  drawBillowSquareSail(ctx, 0.4, -21.2, -10.0, 8.8, 8.2, m);
+  drawBillowSquareSail(ctx, 0.4, -21.2, -10.0, 8.8, 8.2, m, bulge);
   // 帆面古典阵营横纹带（带双金细线）
   npoly(ctx, [[-7.2, -17.4], [9.4, -17.8], [9.2, -14.8], [-7.0, -14.4]], pal.mid);
   npoly(ctx, [[-7.2, -17.4], [2.2, -17.6], [2.0, -14.6], [-7.0, -14.4]], pal.lit);
   nseg(ctx, -7.2, -17.5, 9.4, -17.9, m.brassLit, 0.42);
   nseg(ctx, -7.0, -14.4, 9.2, -14.8, m.brassLit, 0.42);
-  ndrawFlag(ctx, 0.4, -25.8, 5.2, 2.4, pal, m.edge, -1);
+  ndrawFlag(ctx, 0.4, -25.8, 5.2, 2.4, pal, m.edge, -1, opts);
 
   // 3/4 柚木甲板与行军天篷
   npoly(ctx, [[-11.8, -5.6], [11.6, -5.4], [13.2, -3.6], [-12.0, -3.6]], m.teakLit, m.edge, 0.45);
@@ -247,13 +267,8 @@ function paintNvGalley(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
     ncircle(ctx, sx - 0.25, -3.85, 0.55, i % 2 === 0 ? pal.lit : m.brassLit);
   }
 
-  // 7 支同步长划桨
-  for (let i = 0; i < 7; i++) {
-    const ox = -9.6 + i * 3.0;
-    nseg(ctx, ox, -0.8, ox - 2.6, 3.9, m.woodDark, 0.92);
-    nseg(ctx, ox, -0.8, ox - 2.6, 3.9, m.woodLit, 0.4);
-    ncircle(ctx, ox - 2.8, 4.1, 0.58, m.foam);
-  }
+  // 7 支同步齐划长桨 + 浪花
+  drawNavalOars(ctx, opts, [-9.6, -6.6, -3.6, -0.6, 2.4, 5.4, 8.4], -0.8, -2.6, 4.7, m.woodDark, m.foam, 0.95);
 
   ctx.restore();
 }
@@ -264,6 +279,7 @@ function paintNvGalley(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
    ========================================================================= */
 function paintNvDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
+  const swing = opts.idle ? Math.sin(opts.idle.wheel * 1.35) * 0.75 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
@@ -283,7 +299,6 @@ function paintNvDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   }
 
   // 右侧在建木船壳：真实弧形龙骨 + 弯曲船首柱/尾柱 + 半包覆船腹板 + 弧形对称肋骨！
-  // 暗色内舱阴影 + 弧形外船壳
   ctx.beginPath();
   ctx.moveTo(-6.2, -1.2);
   ctx.quadraticCurveTo(1.4, -4.8, 9.6, -5.2);
@@ -299,7 +314,7 @@ function paintNvDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 
   // 半包覆好的船底橡木外板
   npoly(ctx, [[-5.6, -0.4], [8.0, -3.0], [7.6, -0.8], [-4.6, 1.4]], m.woodMid, m.edgeSoft, 0.42);
-  // 真实向内弯曲的船体弧形肋骨（不再是直棍）
+  // 真实向内弯曲的船体弧形肋骨
   for (let i = 0; i < 5; i++) {
     const t = i / 4;
     const bx = -4.2 + t * 10.6;
@@ -332,19 +347,19 @@ function paintNvDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   npoly(ctx, [[-13.0, -8.6], [-8.8, -13.2], [-4.8, -10.6], [-8.8, -7.2]], pal.mid, m.edge, 0.5);
   npoly(ctx, [[-12.8, -8.6], [-8.8, -13.0], [-8.8, -7.4]], pal.lit);
 
-  // 高耸木质转臂起重机 + 铁滑轮 + 悬吊船梁
+  // 高耸木质转臂起重机 + 铁滑轮 + 微晃悬吊船梁
   nseg(ctx, -4.8, -2.8, -3.0, -20.0, m.woodDark, 1.85);
   nseg(ctx, -4.8, -2.8, -3.0, -20.0, m.woodLit, 0.95);
   nseg(ctx, -6.8, -12.6, 5.8, -21.2, m.woodDark, 1.65);
   nseg(ctx, -6.8, -12.6, 5.8, -21.2, m.woodLit, 0.85);
   nseg(ctx, -3.0, -19.8, 5.8, -21.2, m.edgeSoft, 0.55);
   ncircle(ctx, 5.4, -20.6, 1.1, m.ironMid, m.edge, 0.45);
-  nseg(ctx, 5.4, -19.6, 5.4, -12.2, m.sailMid, 0.72);
-  npoly(ctx, [[2.0, -12.6], [8.8, -13.2], [8.8, -11.4], [2.0, -10.8]], m.teakLit, m.edge, 0.45);
+  nseg(ctx, 5.4, -19.6, 5.4 + swing, -12.2, m.sailMid, 0.72);
+  npoly(ctx, [[2.0 + swing, -12.6], [8.8 + swing, -13.2], [8.8 + swing, -11.4], [2.0 + swing, -10.8]], m.teakLit, m.edge, 0.45);
 
   // 船坞顶阵营旗
   nseg(ctx, -3.0, -20.0, -3.0, -24.4, m.woodDark, 0.9);
-  ndrawFlag(ctx, -3.0, -24.2, 5.4, 2.6, pal, m.edge, 1);
+  ndrawFlag(ctx, -3.0, -24.2, 5.4, 2.6, pal, m.edge, 1, opts);
 
   ctx.restore();
 }
@@ -355,11 +370,13 @@ function paintNvDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
    ========================================================================= */
 function paintNvCarrack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 16.6, 5.4, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 16.6, 5.4, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 15.0, -14.4, 1.6, m);
+  nbowFoam(ctx, 15.0, -14.4, 1.6, m, opts);
+  const st = applyNavalHull(ctx, opts, 'ship');
+  const bulge = navalSailBulge(opts);
 
   // 纤细支索与桅间缆索
   rig(ctx, -0.4, -31.0, -8.2, -22.2, m);
@@ -369,22 +386,22 @@ function paintNvCarrack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   // 后斜桅三角帆
   nseg(ctx, -8.2, -10.4, -8.2, -22.8, m.woodDark, 1.15);
-  npoly(ctx, [[-13.0, -16.4], [-4.8, -22.0], [-6.8, -13.0]], m.sailMid, m.edge, 0.4);
+  npoly(ctx, [[-13.0, -16.4], [-4.8, -22.0], [-6.8 + (bulge - 1) * 1.4, -13.0]], m.sailMid, m.edge, 0.4);
   nseg(ctx, -13.0, -16.4, -4.8, -22.0, m.woodDark, 0.85);
   // 前桅方帆 + 细长首斜桅
   nseg(ctx, 7.6, -10.0, 7.6, -24.6, m.woodDark, 1.3);
-  drawBillowSquareSail(ctx, 7.6, -22.2, -13.6, 3.3, 3.5, m);
+  drawBillowSquareSail(ctx, 7.6, -22.2, -13.6, 3.3, 3.5, m, bulge);
   nseg(ctx, 12.6, -10.8, 17.8, -15.0, m.woodDark, 1.0);
 
   // 主桅（瞭望斗 + 上顶帆 + 巨型鼓风主帆 + 中世纪宽端圣殿/骑士团十字徽！）
   nseg(ctx, -0.4, -7.8, -0.4, -31.8, m.woodDark, 1.75);
   nseg(ctx, -0.4, -7.8, -0.4, -31.8, m.woodLit, 0.85);
   npoly(ctx, [[-2.4, -25.4], [1.6, -25.4], [1.2, -23.4], [-2.0, -23.4]], m.woodMid, m.edge, 0.42);
-  drawBillowSquareSail(ctx, -0.4, -29.8, -25.6, 3.4, 3.6, m);
-  drawBillowSquareSail(ctx, -0.4, -23.2, -10.2, 6.2, 6.0, m);
+  drawBillowSquareSail(ctx, -0.4, -29.8, -25.6, 3.4, 3.6, m, bulge);
+  drawBillowSquareSail(ctx, -0.4, -23.2, -10.2, 6.2, 6.0, m, bulge);
 
-  // 标志性「中世纪宽端骑士团十字（Cross Pattée）」，彻底告别直边急救号！
-  const cx = 0.2;
+  // 标志性「中世纪宽端骑士团十字（Cross Pattée）」
+  const cx = 0.2 + (bulge - 1) * 1.1;
   const cy = -16.8;
   npoly(ctx, [
     [cx - 1.8, cy - 4.4], [cx + 1.8, cy - 4.4], [cx + 0.7, cy - 0.7],
@@ -396,7 +413,7 @@ function paintNvCarrack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     [cx - 1.5, cy - 4.1], [cx + 1.5, cy - 4.1], [cx + 0.4, cy - 0.5],
     [cx - 0.4, cy - 0.5],
   ], pal.lit);
-  ndrawFlag(ctx, -0.4, -32.2, 6.2, 2.6, pal, m.edge, -1);
+  ndrawFlag(ctx, -0.4, -32.2, 6.2, 2.6, pal, m.edge, -1, opts);
 
   // 3/4 立体高前楼/尾楼顶甲板面
   npoly(ctx, [[-14.8, -14.8], [-12.0, -16.4], [-5.4, -13.6], [-7.4, -12.2]], m.teakLit, m.edge, 0.42);
@@ -410,18 +427,18 @@ function paintNvCarrack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ], m.woodMid, m.edge, 0.65);
   npoly(ctx, [[-13.4, -12.4], [-7.2, -10.8], [-5.2, -7.4], [5.6, -7.4], [7.2, -10.4], [13.6, -10.8], [13.2, -6.2], [-13.0, -6.0]], m.woodLit);
   npoly(ctx, [[-12.6, -1.6], [12.8, -1.8], [12.4, 1.4], [-12.4, 1.8]], m.woodDark);
-  // 经典卡拉克横向护舷木条与竖向加强肋
   for (const wy of [-5.2, -2.4]) nseg(ctx, -12.6, wy, 12.6, wy - 0.3, m.woodDark, 0.9);
   for (const rx of [-10.0, -6.2, -2.0, 2.2, 6.2, 10.0]) nseg(ctx, rx, -6.6, rx + 0.3, 0.6, m.woodDark, 0.55);
 
   // 高前楼与高尾楼阵营女墙 + 鎏金大尾灯
   npoly(ctx, [[-14.4, -14.2], [-7.6, -11.8], [-7.6, -9.6], [-14.2, -11.6]], pal.mid, m.brassLit, 0.4);
   npoly(ctx, [[7.6, -11.4], [14.2, -12.0], [13.8, -9.6], [7.6, -9.2]], pal.lit, m.brassLit, 0.4);
-  ncircle(ctx, -15.4, -15.6, 1.25, m.amber, m.brassMid, 0.45);
+  ncircle(ctx, -15.4, -15.6, 1.25 + (st.active ? Math.sin(st.phase * 3.1) * 0.16 : 0), m.amber, m.brassMid, 0.45);
   for (const px of [-4.4, -0.6, 3.2]) {
     ctx.fillStyle = m.ironDark;
     ctx.fillRect(px, -4.4, 1.5, 1.2);
   }
+  drawBroadsideFlash(ctx, st.kick, [[-3.6, -3.8], [0.2, -3.8], [4.0, -3.8]]);
 
   ctx.restore();
 }
@@ -432,11 +449,13 @@ function paintNvCarrack(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
    ========================================================================= */
 function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 18.4, 5.8, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 18.4, 5.8, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 16.6, -16.0, 1.8, m);
+  nbowFoam(ctx, 16.6, -16.0, 1.8, m, opts);
+  const st = applyNavalHull(ctx, opts, 'capital');
+  const bulge = navalSailBulge(opts);
 
   // 纤细帆索与 4 面弧面竹骨硬帆
   rig(ctx, -2.8, -32.2, -10.2, -24.4, m);
@@ -450,9 +469,9 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     ctx.beginPath();
     ctx.moveTo(mx - wL, topY + 1.5);
     ctx.lineTo(mx + wR, topY);
-    ctx.quadraticCurveTo(mx + wR + 2.0, (topY + botY) * 0.5, mx + wR + 1.0, botY);
+    ctx.quadraticCurveTo(mx + wR + 2.0 * bulge, (topY + botY) * 0.5, mx + wR + 1.0, botY);
     ctx.lineTo(mx - wL + 0.5, botY + 0.5);
-    ctx.quadraticCurveTo(mx - wL + 1.1, (topY + botY) * 0.5, mx - wL, topY + 1.5);
+    ctx.quadraticCurveTo(mx - wL + 1.1 * bulge, (topY + botY) * 0.5, mx - wL, topY + 1.5);
     ctx.closePath();
     ctx.fillStyle = m.junkSailLit;
     ctx.fill();
@@ -460,7 +479,6 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     ctx.lineWidth = 0.44;
     ctx.stroke();
 
-    // 右侧弧面背光
     npoly(ctx, [
       [mx + 0.2, topY + 0.7],
       [mx + wR, topY],
@@ -468,11 +486,10 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
       [mx + 0.3, botY + 0.3],
     ], m.junkSailMid);
 
-    // 醒目横竹肋（5 道）
     for (let r = 1; r <= 5; r++) {
       const t = r / 6;
       const ry = topY + (botY - topY) * t;
-      nseg(ctx, mx - wL + t * 0.6, ry + 1.1 * (1 - t), mx + wR + 0.8, ry, m.woodDark, 0.58);
+      nseg(ctx, mx - wL + t * 0.6, ry + 1.1 * (1 - t), mx + wR + 0.8 + (bulge - 1) * 0.6, ry, m.woodDark, 0.58);
     }
   };
   drawJunkSail(-10.0, -24.4, -12.8, 2.7, 2.9);
@@ -481,7 +498,7 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   drawJunkSail(12.2, -22.2, -11.4, 2.4, 2.8);
 
   // 主桅高扬长条明代龙旗
-  ndrawFlag(ctx, -2.8, -33.8, 8.6, 2.8, pal, m.brassLit, -1);
+  ndrawFlag(ctx, -2.8, -33.8, 8.6, 2.8, pal, m.brassLit, -1, opts);
 
   // 3/4 宽阔福船柚木主甲板面
   npoly(ctx, [[-14.6, -11.4], [-11.8, -13.0], [14.2, -12.6], [16.6, -12.0], [14.2, -10.4], [-14.2, -10.4]], m.teakLit, m.edge, 0.42);
@@ -491,11 +508,9 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
     [-16.8, -14.8], [-9.2, -11.2], [11.6, -10.8], [16.8, -12.4],
     [14.2, 1.6], [-14.4, 2.0],
   ], m.woodDark, m.edge, 0.68);
-  // 朱漆船帮与鎏金腰线
   npoly(ctx, [[-15.4, -10.6], [15.4, -10.4], [14.2, -3.2], [-14.4, -2.8]], m.vermilionMid, m.edge, 0.45);
   npoly(ctx, [[-15.0, -10.4], [3.0, -10.4], [2.8, -6.2], [-14.6, -6.0]], m.vermilionLit);
   nseg(ctx, -14.6, -6.1, 14.8, -6.3, m.brassLit, 1.05);
-  // 阵营纹章饰带
   npoly(ctx, [[-9.2, -5.8], [9.6, -6.0], [9.4, -3.6], [-9.2, -3.4]], pal.mid);
   npoly(ctx, [[-9.2, -5.8], [0.2, -5.9], [0.0, -3.5], [-9.2, -3.4]], pal.lit);
 
@@ -504,15 +519,14 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   for (const wx of [-14.6, -12.6, -10.8]) {
     npoly(ctx, [[wx, -10.8], [wx + 1.2, -10.4], [wx + 1.2, -8.4], [wx, -8.8]], m.amber);
   }
-  // 下檐
   npoly(ctx, [[-17.8, -14.2], [-13.0, -16.6], [-8.0, -12.8], [-12.8, -12.2]], m.jadeMid, m.edge, 0.46);
-  // 上飞檐翘角
   npoly(ctx, [[-16.8, -16.2], [-12.8, -19.2], [-9.2, -15.2], [-12.8, -14.8]], m.jadeLit, m.edge, 0.48);
   nseg(ctx, -16.8, -16.2, -12.8, -19.2, m.brassLit, 0.55);
 
   // 船首鎏金雕花龙纹额板
   npoly(ctx, [[12.4, -11.2], [16.8, -12.4], [16.0, -7.8], [12.2, -7.6]], m.brassMid, m.edge, 0.45);
   npoly(ctx, [[12.8, -10.8], [16.2, -11.8], [15.6, -9.2], [12.6, -9.0]], m.brassLit);
+  drawBroadsideFlash(ctx, st.kick, [[3.8, -6.4], [11.2, -7.2]]);
 
   ctx.restore();
 }
@@ -523,22 +537,23 @@ function paintNvTreasureShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
    ========================================================================= */
 function paintNvFireship(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 14.8, 4.8, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 14.8, 4.8, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 14.4, -13.0, 1.5, m);
+  nbowFoam(ctx, 14.4, -13.0, 1.5, m, opts);
+  const st = applyNavalHull(ctx, opts, 'boat');
 
-  // 水面炽橙火光倒影
+  // 水面脉动炽橙火光倒影
+  const glowR = st.active ? 1 + 0.12 * Math.sin(st.phase * 4.8) : 1;
   ctx.fillStyle = 'rgba(255, 138, 36, 0.24)';
   ctx.beginPath();
-  ctx.ellipse(9.4, 2.2, 6.2, 2.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(9.4, 2.2, 6.2 * glowR, 2.0 * glowR, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 向后翻卷的黑灰浓烟团
-  for (const [sx, sy, sr] of [[-4.8, -23.6, 3.5], [-9.4, -26.0, 4.3], [-14.2, -27.2, 3.2], [-1.0, -20.8, 2.7]] as const) {
-    ncircle(ctx, sx, sy, sr, m.smoke);
-  }
+  // 向后翻卷的黑灰浓烟（航行时随风狂涌）
+  drawNavalSmoke(ctx, opts, 2.4, -18.0, true, 1.45);
+  drawNavalSmoke(ctx, opts, 8.6, -16.8, true, 1.15);
 
   // 焦黑断索与燃烧破帆
   rig(ctx, -1.8, -24.2, -12.6, -7.6, m);
@@ -546,9 +561,8 @@ function paintNvFireship(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   npoly(ctx, [
     [-7.2, -21.0], [4.0, -21.4], [5.2, -16.6], [1.8, -14.8], [3.6, -11.8], [-5.2, -12.0], [-3.8, -16.4],
   ], m.sailShade, m.edge, 0.42);
-  // 帆缘焦烧橙焰
   npoly(ctx, [[0.8, -16.0], [5.0, -16.6], [3.4, -12.0], [-0.4, -12.4]], m.flameOuter);
-  ndrawFlag(ctx, -1.8, -25.2, 5.0, 2.4, pal, m.edge, -1);
+  ndrawFlag(ctx, -1.8, -25.2, 5.0, 2.4, pal, m.edge, -1, opts);
 
   // 焦黑木船体（可见炭化甲板）+ 阵营红带
   npoly(ctx, [[-12.8, -7.6], [13.2, -7.4], [11.6, -5.6], [-11.8, -5.8]], m.woodDark, m.edge, 0.45);
@@ -566,37 +580,19 @@ function paintNvFireship(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
     nseg(ctx, bx - 1.4, by - 2.6, bx + 1.4, by - 2.6, m.ironDark, 0.6);
   }
 
-  // 流动曲线熊熊烈焰（外红/中橙/内炽白，更具风吹动感！）
-  ctx.beginPath();
-  ctx.moveTo(1.8, -6.4);
-  ctx.quadraticCurveTo(2.4, -13.8, 5.0, -16.2);
-  ctx.quadraticCurveTo(6.0, -12.6, 8.6, -19.8);
-  ctx.quadraticCurveTo(10.8, -14.8, 12.6, -17.2);
-  ctx.quadraticCurveTo(15.2, -13.0, 14.8, -7.4);
-  ctx.lineTo(11.8, -5.6);
-  ctx.closePath();
-  ctx.fillStyle = m.flameOuter;
-  ctx.fill();
+  // 三簇随风狂舞的熊熊烈焰 + 飞散火星
+  drawNavalFlame(ctx, opts, 5.2, -6.4, 5.8, 10.6, m, 0.0);
+  drawNavalFlame(ctx, opts, 9.2, -6.4, 6.8, 13.8, m, 1.8);
+  drawNavalFlame(ctx, opts, 12.6, -6.6, 4.8, 10.2, m, 3.4);
 
-  ctx.beginPath();
-  ctx.moveTo(3.4, -6.4);
-  ctx.quadraticCurveTo(4.4, -12.2, 6.2, -13.2);
-  ctx.quadraticCurveTo(7.8, -11.4, 9.2, -16.0);
-  ctx.quadraticCurveTo(11.4, -12.2, 13.4, -12.8);
-  ctx.lineTo(13.0, -6.8);
-  ctx.closePath();
-  ctx.fillStyle = m.flameMid;
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(5.6, -6.6);
-  ctx.quadraticCurveTo(8.6, -12.6, 11.8, -7.0);
-  ctx.closePath();
-  ctx.fillStyle = m.flameCore;
-  ctx.fill();
-
-  for (const [fx, fy] of [[12.6, -18.8], [6.6, -20.2], [15.8, -13.4], [2.4, -17.6]] as const) {
+  for (let i = 0; i < 4; i++) {
+    const p = st.active ? (st.smoke * 1.6 + i * 0.25) % 1 : 0.35;
+    const fx = 12.6 - i * 3.1 - (st.active ? p * (2.6 + st.sailWeight * 5.0) : 0);
+    const fy = -13.4 - (i % 2) * 3.2 - (st.active ? p * 7.2 : 0);
+    ctx.save();
+    if (st.active) ctx.globalAlpha *= 1 - p;
     ncircle(ctx, fx, fy, 0.78, m.flameCore);
+    ctx.restore();
   }
 
   ctx.restore();
@@ -608,11 +604,13 @@ function paintNvFireship(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
    ========================================================================= */
 function paintNvGalleon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 17.6, 5.5, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 17.6, 5.5, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 16.0, -15.4, 1.6, m);
+  nbowFoam(ctx, 16.0, -15.4, 1.6, m, opts);
+  const st = applyNavalHull(ctx, opts, 'capital');
+  const bulge = navalSailBulge(opts);
 
   // 三桅精细支索
   rig(ctx, -0.6, -32.4, -9.2, -25.2, m);
@@ -622,23 +620,23 @@ function paintNvGalleon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
 
   // 后斜桅三角帆
   nseg(ctx, -9.2, -11.4, -9.2, -25.4, m.woodDark, 1.25);
-  npoly(ctx, [[-14.6, -18.0], [-5.4, -24.4], [-7.4, -13.6]], m.sailMid, m.edge, 0.4);
+  npoly(ctx, [[-14.6, -18.0], [-5.4, -24.4], [-7.4 + (bulge - 1) * 1.4, -13.6]], m.sailMid, m.edge, 0.4);
   nseg(ctx, -14.6, -18.0, -5.4, -24.4, m.woodDark, 0.85);
   // 主桅与前桅双层曲面鼓风白帆
   nseg(ctx, -0.6, -8.8, -0.6, -32.8, m.woodDark, 1.6);
   nseg(ctx, -0.6, -8.8, -0.6, -32.8, m.woodLit, 0.8);
-  drawBillowSquareSail(ctx, -0.6, -30.6, -22.2, 3.2, 3.5, m);
-  drawBillowSquareSail(ctx, -0.6, -20.8, -10.8, 4.6, 4.8, m);
+  drawBillowSquareSail(ctx, -0.6, -30.6, -22.2, 3.2, 3.5, m, bulge);
+  drawBillowSquareSail(ctx, -0.6, -20.8, -10.8, 4.6, 4.8, m, bulge);
 
   nseg(ctx, 7.8, -8.4, 7.8, -28.2, m.woodDark, 1.45);
   nseg(ctx, 7.8, -8.4, 7.8, -28.2, m.woodLit, 0.72);
-  drawBillowSquareSail(ctx, 7.8, -26.2, -19.2, 2.6, 2.9, m);
-  drawBillowSquareSail(ctx, 7.8, -18.0, -10.2, 3.8, 4.0, m);
+  drawBillowSquareSail(ctx, 7.8, -26.2, -19.2, 2.6, 2.9, m, bulge);
+  drawBillowSquareSail(ctx, 7.8, -18.0, -10.2, 3.8, 4.0, m, bulge);
 
   // 盖伦标志性伸长船首斜桅 + 斜首方帆 + 黄金船首像
   nseg(ctx, 13.0, -8.2, 21.0, -14.6, m.woodDark, 1.15);
-  drawBillowSquareSail(ctx, 17.0, -12.6, -7.8, 2.2, 2.0, m);
-  ndrawFlag(ctx, -0.6, -33.2, 7.6, 2.6, pal, m.brassLit, -1);
+  drawBillowSquareSail(ctx, 17.0, -12.6, -7.8, 2.2, 2.0, m, bulge);
+  ndrawFlag(ctx, -0.6, -33.2, 7.6, 2.6, pal, m.brassLit, -1, opts);
 
   // 3/4 倾斜柚木甲板面
   npoly(ctx, [[-16.2, -15.6], [-13.4, -17.0], [-6.6, -13.2], [13.4, -10.6], [16.2, -8.8], [12.0, -9.0], [-8.6, -11.6]], m.teakLit, m.edge, 0.42);
@@ -649,14 +647,11 @@ function paintNvGalleon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     [13.6, 1.4], [-13.6, 1.8],
   ], m.woodDark, m.edge, 0.66);
   npoly(ctx, [[-15.2, -12.6], [-8.2, -10.2], [13.2, -8.2], [12.6, -1.8], [-13.2, -1.2]], m.woodMid);
-  // 黄金船首像装饰
   npoly(ctx, [[15.0, -8.8], [17.8, -10.0], [17.0, -7.4], [14.4, -6.8]], m.brassLit, m.edge, 0.4);
-  // 船尾鎏金两层花窗画廊
   npoly(ctx, [[-16.0, -15.0], [-10.4, -12.4], [-10.4, -5.6], [-15.2, -5.8]], m.brassMid, m.edge, 0.46);
   for (const gy of [-12.2, -9.2]) {
     npoly(ctx, [[-15.0, gy], [-11.2, gy + 1.0], [-11.2, gy + 2.4], [-15.0, gy + 1.4]], m.amber);
   }
-  // 双层炮甲板明黄带与炮门
   for (const py of [-7.0, -4.0]) {
     npoly(ctx, [[-9.8, py - 0.8], [12.6, py - 0.5], [12.4, py + 0.8], [-10.0, py + 0.8]], m.brassLit);
     for (let px = -7.6; px <= 9.6; px += 3.4) {
@@ -664,8 +659,8 @@ function paintNvGalleon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
       ctx.fillRect(px, py - 0.55, 1.5, 1.15);
     }
   }
-  // 船舷顶部阵营锦带
   npoly(ctx, [[-15.8, -14.0], [-8.6, -11.4], [12.2, -9.0], [12.2, -7.8], [-8.6, -10.2], [-15.6, -12.6]], pal.lit);
+  drawBroadsideFlash(ctx, st.kick, [[-0.8, -7.0], [6.0, -7.0], [9.4, -4.0], [2.6, -4.0]]);
 
   ctx.restore();
 }
@@ -676,11 +671,12 @@ function paintNvGalleon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
    ========================================================================= */
 function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 16.8, 5.4, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 16.8, 5.4, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 16.2, -14.8, 1.6, m);
+  nbowFoam(ctx, 16.2, -14.8, 1.6, m, opts);
+  const st = applyNavalHull(ctx, opts, 'ship');
 
   // 厚重暗橡木下船体 + 侧舷铜环火炮口
   npoly(ctx, [
@@ -704,7 +700,6 @@ function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.lineWidth = 0.65;
   ctx.stroke();
 
-  // 左上受光弧面铁甲高光
   ctx.beginPath();
   ctx.moveTo(-13.2, -5.4);
   ctx.quadraticCurveTo(-10.4, -13.2, 0.0, -14.2);
@@ -714,13 +709,11 @@ function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.fillStyle = m.ironLit;
   ctx.fill();
 
-  // 六角龟甲鳞纹与纵横接缝
   nseg(ctx, -11.8, -8.8, 12.2, -8.6, m.ironDark, 0.62);
   nseg(ctx, -9.2, -11.6, 9.4, -11.4, m.ironDark, 0.55);
   for (const rx of [-8.2, -4.0, 0.2, 4.4, 8.4]) {
     nseg(ctx, rx, -13.8, rx + 0.5, -5.2, m.ironDark, 0.52);
   }
-  // 龟背错落立满锻钢防登船铁锥
   for (const [sx, sy] of [
     [-9.4, -10.8], [-5.6, -13.2], [-1.4, -14.2], [2.8, -14.0], [7.0, -12.4],
     [-7.2, -9.0], [-2.4, -9.4], [2.4, -9.4], [7.4, -8.8],
@@ -728,8 +721,7 @@ function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
     npoly(ctx, [[sx - 0.72, sy], [sx, sy - 2.3], [sx + 0.72, sy]], m.steelLit, m.edge, 0.34);
   }
 
-  // 精雕 S 曲颈「朝鲜咆哮金龙头」（流线鳞颈 + 弧弯双角 + 上扬龙吻与张开下颚吐硫磺焰！）
-  // S 曲鳞颈
+  // 精雕 S 曲颈「朝鲜咆哮金龙头」+ 动态摇曳龙口硫磺焰
   ctx.beginPath();
   ctx.moveTo(10.6, -5.6);
   ctx.quadraticCurveTo(12.2, -9.8, 14.4, -11.2);
@@ -742,13 +734,10 @@ function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.lineWidth = 0.52;
   ctx.stroke();
 
-  // 龙头上吻（威严鼻梁与龙须）
   npoly(ctx, [
     [13.4, -11.4], [16.8, -12.2], [19.4, -10.8], [18.8, -9.2], [15.4, -9.2], [13.6, -9.6],
   ], m.brassLit, m.edge, 0.5);
-  // 张开的下颚与獠牙
   npoly(ctx, [[14.6, -8.4], [18.6, -7.6], [17.4, -6.2], [14.0, -7.2]], m.brassMid, m.edge, 0.45);
-  // 向后优雅弯曲的双龙角与飞扬鬃毛
   ctx.beginPath();
   ctx.moveTo(14.0, -11.4);
   ctx.quadraticCurveTo(12.2, -13.8, 10.6, -14.4);
@@ -761,23 +750,20 @@ function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.strokeStyle = m.brassMid;
   ctx.lineWidth = 0.9;
   ctx.stroke();
-  // 炽亮龙目与张口内炮火硫磺焰
+
+  const fl = st.active ? Math.sin(st.phase * 5.8) : 0;
+  const fLen = 1 + fl * 0.16 + st.kick * 0.35;
   ncircle(ctx, 16.0, -10.8, 0.65, m.flameCore, m.edge, 0.3);
-  npoly(ctx, [[16.4, -9.2], [22.2, -9.6], [20.6, -8.4], [22.6, -7.4], [16.6, -7.6]], m.flameOuter);
-  npoly(ctx, [[16.6, -9.0], [20.4, -8.8], [19.8, -8.0], [16.6, -8.0]], m.flameMid);
-  ncircle(ctx, 17.8, -8.5, 0.65, m.flameCore);
+  npoly(ctx, [[16.4, -9.2], [16.4 + 5.8 * fLen, -9.6 - fl * 0.6], [16.4 + 4.2 * fLen, -8.4], [16.4 + 6.2 * fLen, -7.4 + fl * 0.5], [16.6, -7.6]], m.flameOuter);
+  npoly(ctx, [[16.6, -9.0], [16.6 + 3.8 * fLen, -8.8 - fl * 0.3], [16.6 + 3.2 * fLen, -8.0], [16.6, -8.0]], m.flameMid);
+  ncircle(ctx, 17.8, -8.5, 0.65 + fl * 0.14, m.flameCore);
 
   // 船尾短战旗
   nseg(ctx, -13.2, -7.0, -14.6, -18.2, m.woodDark, 1.1);
-  ndrawFlag(ctx, -14.6, -18.2, 6.2, 3.2, pal, m.brassLit, -1);
+  ndrawFlag(ctx, -14.6, -18.2, 6.2, 3.2, pal, m.brassLit, -1, opts);
 
-  // 双排划桨
-  for (let i = 0; i < 6; i++) {
-    const ox = -9.4 + i * 3.6;
-    nseg(ctx, ox, -0.6, ox - 2.4, 3.8, m.woodDark, 0.92);
-    nseg(ctx, ox, -0.6, ox - 2.4, 3.8, m.woodLit, 0.4);
-    ncircle(ctx, ox - 2.6, 4.0, 0.58, m.foam);
-  }
+  // 6 支同步齐划木桨 + 浪花
+  drawNavalOars(ctx, opts, [-9.4, -5.8, -2.2, 1.4, 5.0, 8.6], -0.6, -2.4, 4.4, m.woodDark, m.foam, 0.95);
 
   ctx.restore();
 }
@@ -788,12 +774,14 @@ function paintNvTurtleShip(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
    ========================================================================= */
 function paintNvSailingFrigate(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getNavalMat(opts.dim);
-  nwaterWake(ctx, 17.4, 5.2, pal, opts.selected, opts.target);
+  nwaterWake(ctx, 17.4, 5.2, pal, opts.selected, opts.target, 2.0, opts);
 
   ctx.save();
   ctx.scale(opts.facing, 1);
-  nbowFoam(ctx, 16.6, -15.0, 1.5, m);
-  nseg(ctx, -12.0, 3.0, -18.8, 4.2, m.foamSoft, 1.05);
+  nbowFoam(ctx, 16.6, -15.0, 1.5, m, opts);
+  const st = applyNavalHull(ctx, opts, 'ship');
+  const bulge = navalSailBulge(opts);
+  nseg(ctx, -12.0, 3.0, -18.8 - st.sailWeight * 4.2, 4.2, m.foamSoft, 1.05);
 
   // 三桅精细支索
   rig(ctx, -1.4, -32.2, -9.4, -24.8, m);
@@ -807,9 +795,9 @@ function paintNvSailingFrigate(ctx: CanvasRenderingContext2D, pal: TeamClothPale
     nseg(ctx, mx, -6.6, mx - 1.2, topY, m.woodLit, 0.6);
     const yBot = -9.4;
     const span = yBot - topY;
-    drawBillowSquareSail(ctx, mx + 0.1, yBot - span * 0.44, yBot, w1, w1 + 0.3, m);
-    drawBillowSquareSail(ctx, mx - 0.35, yBot - span * 0.76, yBot - span * 0.48, w2, w2 + 0.25, m);
-    drawBillowSquareSail(ctx, mx - 0.8, topY + 1.4, yBot - span * 0.80, w3, w3 + 0.2, m);
+    drawBillowSquareSail(ctx, mx + 0.1, yBot - span * 0.44, yBot, w1, w1 + 0.3, m, bulge);
+    drawBillowSquareSail(ctx, mx - 0.35, yBot - span * 0.76, yBot - span * 0.48, w2, w2 + 0.25, m, bulge);
+    drawBillowSquareSail(ctx, mx - 0.8, topY + 1.4, yBot - span * 0.80, w3, w3 + 0.2, m, bulge);
   };
   drawFastMast(-8.4, -25.0, 3.0, 2.3, 1.6);
   drawFastMast(-0.2, -32.4, 4.2, 3.2, 2.1);
@@ -817,13 +805,13 @@ function paintNvSailingFrigate(ctx: CanvasRenderingContext2D, pal: TeamClothPale
 
   // 锐利长斜首桅 + 双层弧面三角前帆（Jibs）
   nseg(ctx, 12.6, -6.4, 21.6, -12.8, m.woodDark, 1.05);
-  npoly(ctx, [[7.6, -24.2], [20.4, -12.6], [12.4, -10.8]], m.sailLit, m.edge, 0.36);
-  npoly(ctx, [[8.2, -19.2], [16.8, -11.0], [11.2, -9.8]], m.sailMid, m.edge, 0.34);
+  npoly(ctx, [[7.6, -24.2], [20.4, -12.6], [12.4 + (bulge - 1) * 1.4, -10.8]], m.sailLit, m.edge, 0.36);
+  npoly(ctx, [[8.2, -19.2], [16.8, -11.0], [11.2 + (bulge - 1) * 1.1, -9.8]], m.sailMid, m.edge, 0.34);
 
   // 主桅细长飘带 + 尾斜桁海军旗
-  ndrawFlag(ctx, -1.4, -32.6, 7.0, 2.1, pal, m.edge, -1);
+  ndrawFlag(ctx, -1.4, -32.6, 7.0, 2.1, pal, m.edge, -1, opts);
   nseg(ctx, -13.6, -7.8, -17.4, -13.8, m.woodLit, 0.82);
-  ndrawFlag(ctx, -17.0, -13.6, 5.2, 2.5, pal, m.edge, -1);
+  ndrawFlag(ctx, -17.0, -13.6, 5.2, 2.5, pal, m.edge, -1, opts);
 
   // 3/4 倾斜柚木甲板面
   npoly(ctx, [[-15.0, -8.2], [-12.2, -9.6], [13.8, -8.4], [16.2, -6.0], [12.8, -6.8], [-10.4, -6.6]], m.teakLit, m.edge, 0.4);
@@ -833,15 +821,14 @@ function paintNvSailingFrigate(ctx: CanvasRenderingContext2D, pal: TeamClothPale
     [-15.0, -8.2], [-10.4, -6.6], [12.8, -6.8], [16.2, -6.0],
     [14.0, 1.4], [-13.6, 1.8],
   ], m.ironDark, m.edge, 0.65);
-  // 标志性「单层醒目纯白纳尔逊炮甲板带」
   npoly(ctx, [[-13.4, -5.0], [13.8, -5.2], [13.6, -2.8], [-13.4, -2.6]], m.whiteTop);
   for (let px = -11.0; px <= 11.4; px += 3.2) {
     ctx.fillStyle = m.ironDark;
     ctx.fillRect(px, -4.6, 1.45, 1.25);
   }
-  // 船舷顶部阵营细饰条 + 水线铜包底红线
   npoly(ctx, [[-14.6, -7.6], [14.8, -6.8], [14.6, -5.5], [-14.4, -6.2]], pal.mid);
   npoly(ctx, [[-13.4, 0.4], [14.2, 0.0], [14.0, 1.4], [-13.4, 1.8]], m.hullRed);
+  drawBroadsideFlash(ctx, st.kick, [[-1.4, -4.0], [5.0, -4.0], [11.4, -4.0]]);
 
   ctx.restore();
 }

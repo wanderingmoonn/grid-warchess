@@ -13,7 +13,7 @@ import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { applyWingFlap, flapPhase, magicGlow, slimeSquash, wingStroke } from './combat-fantasy.ts';
+import { drawQuadrupedLeg, drawWingGust, flapPhase, frontWingPt, magicGlow, quadrupedGait, slimeSquash, wingStroke, type WingKinematics } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -242,61 +242,59 @@ function paintWitchDoctor(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
 function paintCursedKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const vio = opts.dim ? '#9a8ca8' : '#c06eff';
-  const j = opts.pose?.joints;
-  const g = j?.pulse ?? 0;
-  const sw = j?.swing ?? 0;
-  const f = j?.front;
+  const q = quadrupedGait(opts, { style: 'horse', hipX: [-7.6, -5.7, 5.1, 6.1], hipY: -6.0, groundY: [-0.55, 1.0], reach: 1.02 });
+  const f = opts.pose?.joints?.front;
   const slash = f ? f.strike * 1.05 - f.load * 0.48 : 0;
   const fl = (opts.idle?.wind ?? 0);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.0, 1.3, 12.2, 4.5);
+  drawGroundShadow(ctx, 1.0 + q.surgeX * 0.4, 1.3, 12.2 * q.shadowScale, 4.5 * q.shadowScale);
 
-  ctx.save();
-  breathe(ctx, opts.idle);
-  ctx.translate(0, -Math.abs(sw) * 1.1);
-  ctx.rotate(sw * 0.045 + (f ? (f.strike - f.load) * 0.05 : 0));
+  const beginBody = () => {
+    ctx.save();
+    if (q.active) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -9.5);
+      ctx.rotate(q.pitch);
+      ctx.translate(0, 9.5);
+    } else {
+      breathe(ctx, opts.idle);
+    }
+  };
 
   // 暗影战马远腿
-  ctx.save();
-  ctx.translate(-7.6, -6.2);
-  ctx.rotate(sw * 0.46 * g);
-  ctx.translate(7.6, 6.2);
-  poly(ctx, [[-8.6, -6.2], [-6.6, -6.2], [-8.4, -0.8], [-9.8, -1.0]], m.ironDark, m.edge, 0.5);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(5.1, -6.2);
-  ctx.rotate(-sw * 0.48 * g);
-  ctx.translate(-5.1, 6.2);
-  poly(ctx, [[4.0, -6.2], [6.2, -6.2], [9.4, -2.0], [7.8, -1.2]], m.ironDark, m.edge, 0.5);
-  ctx.restore();
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, m.ironDark, m.purpleDark, 2.3, 1.48);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, m.ironDark, m.purpleDark, 2.3, 1.48);
+  } else {
+    poly(ctx, [[-8.6, -6.2], [-6.6, -6.2], [-8.4, -0.8], [-9.8, -1.0]], m.ironDark, m.edge, 0.5);
+    poly(ctx, [[4.0, -6.2], [6.2, -6.2], [9.4, -2.0], [7.8, -1.2]], m.ironDark, m.edge, 0.5);
+  }
 
   // 黑曜重甲暗马身 + 撕裂锯齿阵营马披衣
+  beginBody();
   poly(ctx, [[-10.2, -13.0], [8.6, -12.6], [8.0, -5.8], [-8.6, -5.8]], m.ironDark, m.edge, 0.6);
   poly(ctx, [
     [-10.2, -12.8], [8.4, -12.4], [9.0, -6.0], [6.0, -7.8], [2.8, -5.6], [-0.8, -7.6], [-4.6, -5.6], [-8.0, -7.4], [-10.6, -5.8],
   ], pal.shade, m.edge, 0.52);
   poly(ctx, [[-9.8, -12.6], [0.2, -12.5], [-0.6, -7.4], [-4.6, -5.8], [-8.0, -7.4], [-10.2, -6.0]], pal.mid);
+  ctx.restore();
 
   // 近腿
-  ctx.save();
-  ctx.translate(-5.7, -5.8);
-  ctx.rotate(-sw * 0.48 * g);
-  ctx.translate(5.7, 5.8);
-  poly(ctx, [[-6.8, -5.8], [-4.6, -5.8], [-5.0, 0.9], [-7.0, 0.9]], m.steelShade, m.edge, 0.52);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(6.1, -5.8);
-  ctx.rotate(sw * 0.5 * g);
-  ctx.translate(-6.1, 5.8);
-  poly(ctx, [[5.0, -5.8], [7.2, -5.8], [10.2, -2.6], [8.6, -1.2], [7.0, 0.8], [5.4, 0.6], [6.6, -2.4]], m.steelShade, m.edge, 0.52);
-  ctx.restore();
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, m.steelShade, m.ironDark, 2.4, 1.54);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, m.steelShade, m.ironDark, 2.4, 1.54);
+  } else {
+    poly(ctx, [[-6.8, -5.8], [-4.6, -5.8], [-5.0, 0.9], [-7.0, 0.9]], m.steelShade, m.edge, 0.52);
+    poly(ctx, [[5.0, -5.8], [7.2, -5.8], [10.2, -2.6], [8.6, -1.2], [7.0, 0.8], [5.4, 0.6], [6.6, -2.4]], m.steelShade, m.edge, 0.52);
+  }
 
-  // 骨感暗马颈 + 紫眸骷髅铁面马头
+  // 骨感暗马颈 + 暗铁角盔诅咒死骑
+  beginBody();
   ctx.save();
   ctx.translate(7.4, -12.6);
-  ctx.rotate(-sw * 0.08 * g + (opts.idle ? Math.sin(opts.idle.wheel * 1.4) * 0.035 : 0));
+  ctx.rotate(q.neckPitch + (!q.active && opts.idle ? Math.sin(opts.idle.wheel * 1.4) * 0.035 : 0));
   ctx.translate(-7.4, 12.6);
   poly(ctx, [[4.6, -12.8], [8.0, -19.6], [11.6, -18.6], [9.8, -11.4]], m.ironDark, m.edge, 0.56);
   poly(ctx, [[8.0, -19.6], [11.4, -19.0], [13.8, -15.2], [11.8, -14.0], [9.0, -15.8]], m.steelShade, m.edge, 0.54);
@@ -304,17 +302,21 @@ function paintCursedKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.fillRect(10.6, -17.6, 1.0, 0.7);
   ctx.restore();
 
-  // 暗铁角盔诅咒死骑 + 紫光符文重剑
+  poly(ctx, [[-1.8, -13.0], [1.6, -12.8], [2.0, -7.2], [-0.4, -7.2]], m.ironDark, m.edge, 0.48);
+  ctx.save();
+  if (q.riderLean || q.riderBob) {
+    ctx.translate(0, -13.0 + q.riderBob);
+    ctx.rotate(q.riderLean);
+    ctx.translate(0, 13.0);
+  }
   ctx.save();
   ctx.translate(-2.6, -19.8);
-  ctx.rotate(fl * 0.14 - sw * 0.1);
+  ctx.rotate(fl * 0.14 + q.tailSwing * 0.6);
   ctx.translate(2.6, 19.8);
   poly(ctx, [[-2.6, -19.8], [-8.6, -16.8], [-7.2, -12.4], [-2.6, -13.4]], m.purpleDark, m.edge, 0.48);
   ctx.restore();
-  poly(ctx, [[-1.8, -13.0], [1.6, -12.8], [2.0, -7.2], [-0.4, -7.2]], m.ironDark, m.edge, 0.48);
   poly(ctx, [[-3.0, -20.0], [2.8, -19.6], [2.4, -12.6], [-2.8, -12.8]], m.ironDark, m.edge, 0.58);
   poly(ctx, [[-1.6, -19.2], [1.6, -19.0], [1.4, -13.0], [-1.6, -13.2]], pal.mid);
-  // 实心护颈 + 双角暗铁死盔 + 紫眸
   poly(ctx, [[-1.2, -21.0], [1.6, -20.8], [1.8, -19.4], [-1.4, -19.6]], m.ironDark);
   poly(ctx, [[-2.0, -22.4], [-1.6, -24.8], [0.3, -25.8], [2.2, -24.4], [2.4, -22.2], [1.4, -20.8], [-1.4, -20.8]], m.steelShade, m.edge, 0.54);
   poly(ctx, [[-1.4, -24.2], [-4.2, -27.2], [-0.8, -25.0]], m.boneMid, m.edge, 0.42);
@@ -322,7 +324,6 @@ function paintCursedKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   ctx.fillStyle = vio;
   ctx.fillRect(0.6, -22.8, 1.1, 0.65);
 
-  // 紫焰符文大剑（高举斜指）
   ctx.save();
   ctx.translate(2.0, -16.8);
   ctx.rotate(slash);
@@ -332,6 +333,7 @@ function paintCursedKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   strokeSeg(ctx, 4.4, -18.4, 13.8, -24.8, vio, 0.68);
   strokeSeg(ctx, 1.0, -18.2, 4.0, -15.4, m.steelLit, 1.2);
   magicGlow(ctx, opts, 11.2, -23.0, 3.0, vio, 1.1);
+  ctx.restore();
   ctx.restore();
 
   ctx.restore();
@@ -504,70 +506,74 @@ function paintHellhound(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   const m = getEra2FantasyMat(opts.dim);
   const fireLit = opts.dim ? '#d1be9f' : '#ffcf52';
   const fireMid = opts.dim ? '#a8896f' : '#eb5e28';
-  const j = opts.pose?.joints;
-  const g = j?.pulse ?? 0;
-  const sw = j?.swing ?? 0;
-  const f = j?.front;
+  const q = quadrupedGait(opts, { style: 'wolf', hipX: [-6.2, -4.8, 5.3, 5.7], hipY: -5.5, groundY: [-0.5, 0.9], reach: 1.04 });
+  const f = opts.pose?.joints?.front;
   const fl = (opts.idle?.wind ?? 0);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.0, 1.1, 10.6, 3.6);
+  drawGroundShadow(ctx, 1.0 + q.surgeX * 0.4, 1.1, 10.6 * q.shadowScale, 3.6 * q.shadowScale);
 
-  ctx.save();
-  breathe(ctx, opts.idle);
-  ctx.translate(0, -Math.abs(sw) * 1.15);
-  ctx.rotate(sw * 0.055 + (f ? (f.strike - f.load) * 0.14 : 0));
+  const beginBody = () => {
+    ctx.save();
+    if (q.active) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -8.2);
+      ctx.rotate(q.pitch + (f ? (f.strike - f.load) * 0.14 : 0));
+      ctx.translate(0, 8.2);
+    } else {
+      breathe(ctx, opts.idle);
+      if (f) {
+        ctx.translate(0, -8.2);
+        ctx.rotate((f.strike - f.load) * 0.14);
+        ctx.translate(0, 8.2);
+      }
+    }
+  };
 
-  // 烈焰魔尾
+  // 烈焰魔尾（随跃扑劲风猛甩）
+  beginBody();
   ctx.save();
   ctx.translate(-8.6, -8.4);
-  ctx.rotate(fl * 0.18 - sw * 0.16);
+  ctx.rotate(fl * 0.18 + q.tailSwing);
   ctx.translate(8.6, 8.4);
   poly(ctx, [[-8.6, -9.2], [-14.2, -11.6], [-15.8, -9.2], [-12.6, -7.8], [-8.4, -7.4]], fireMid, m.edgeSoft, 0.42);
   poly(ctx, [[-9.2, -9.0], [-13.6, -10.8], [-12.4, -8.8]], fireLit);
   ctx.restore();
-
-  // 远侧对称炭黑四肢
-  ctx.save();
-  ctx.translate(-6.2, -5.8);
-  ctx.rotate(sw * 0.52 * g);
-  ctx.translate(6.2, 5.8);
-  poly(ctx, [[-7.2, -5.8], [-5.2, -5.8], [-8.6, -0.6], [-10.0, -1.0]], m.ironDark, m.edge, 0.5);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(5.3, -5.8);
-  ctx.rotate(-sw * 0.54 * g);
-  ctx.translate(-5.3, 5.8);
-  poly(ctx, [[4.2, -5.8], [6.4, -5.8], [10.0, -1.8], [8.4, -0.8]], m.ironDark, m.edge, 0.5);
   ctx.restore();
 
-  // 炭黑熔岩肌肉犬躯 + 背部烈焰鬃脊
+  // 远侧炭黑奔袭关节腿
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, m.ironDark, m.ironDark, 2.1, 1.38);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, m.ironDark, m.ironDark, 2.1, 1.38);
+  } else {
+    poly(ctx, [[-7.2, -5.8], [-5.2, -5.8], [-8.6, -0.6], [-10.0, -1.0]], m.ironDark, m.edge, 0.5);
+    poly(ctx, [[4.2, -5.8], [6.4, -5.8], [10.0, -1.8], [8.4, -0.8]], m.ironDark, m.edge, 0.5);
+  }
+
+  // 炭黑熔岩肌肉犬躯 + 背部烈焰鬃脊 + 阵营铁刺项圈
+  beginBody();
   poly(ctx, [[-9.0, -10.0], [-1.8, -11.0], [5.8, -10.8], [8.8, -8.0], [7.2, -5.0], [-7.2, -5.0], [-9.2, -7.4]], m.ironDark, m.edge, 0.6);
-  // 背脊炽焰鬃毛
-  poly(ctx, [[-6.8, -10.4], [-4.8, -13.6 + fl * 0.7], [-2.2, -10.8], [0.4, -14.2 - fl * 0.7], [3.0, -10.8], [5.8, -14.0 + fl * 0.7], [7.6, -10.4]], fireMid);
-  poly(ctx, [[-4.8, -12.8 + fl * 0.6], [-3.2, -10.8], [0.4, -13.4 - fl * 0.6], [2.2, -10.8], [5.6, -13.2 + fl * 0.6], [6.6, -10.6]], fireLit);
-  // 阵营铁刺项圈
+  const maneWhip = fl * 0.7 + q.weight * 0.85;
+  poly(ctx, [[-6.8, -10.4], [-4.8 - maneWhip * 0.5, -13.6 + fl * 0.5], [-2.2, -10.8], [0.4 - maneWhip * 0.5, -14.2 - fl * 0.5], [3.0, -10.8], [5.8 - maneWhip * 0.5, -14.0 + fl * 0.5], [7.6, -10.4]], fireMid);
+  poly(ctx, [[-4.8 - maneWhip * 0.4, -12.8 + fl * 0.4], [-3.2, -10.8], [0.4 - maneWhip * 0.4, -13.4 - fl * 0.4], [2.2, -10.8], [5.6 - maneWhip * 0.4, -13.2 + fl * 0.4], [6.6, -10.6]], fireLit);
   poly(ctx, [[5.6, -11.4], [8.4, -10.6], [7.8, -7.4], [5.0, -8.2]], pal.lit, m.edge, 0.48);
+  ctx.restore();
 
   // 近侧奔跃犬腿
-  ctx.save();
-  ctx.translate(-4.8, -5.4);
-  ctx.rotate(-sw * 0.54 * g);
-  ctx.translate(4.8, 5.4);
-  poly(ctx, [[-5.8, -5.4], [-3.8, -5.4], [-5.8, 0.9], [-7.4, 0.8]], m.steelShade, m.edge, 0.52);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(5.7, -5.4);
-  ctx.rotate(sw * 0.56 * g);
-  ctx.translate(-5.7, 5.4);
-  poly(ctx, [[4.6, -5.4], [6.8, -5.4], [10.8, -1.4], [9.4, 0.6], [8.0, 0.3], [8.6, -1.4], [5.2, -3.4]], m.steelShade, m.edge, 0.52);
-  ctx.restore();
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, m.steelShade, m.ironDark, 2.2, 1.44);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, m.steelShade, m.ironDark, 2.2, 1.44);
+  } else {
+    poly(ctx, [[-5.8, -5.4], [-3.8, -5.4], [-5.8, 0.9], [-7.4, 0.8]], m.steelShade, m.edge, 0.52);
+    poly(ctx, [[4.6, -5.4], [6.8, -5.4], [10.8, -1.4], [9.4, 0.6], [8.0, 0.3], [8.6, -1.4], [5.2, -3.4]], m.steelShade, m.edge, 0.52);
+  }
 
-  // 炽眼獠牙恶犬头颅
+  // 炽眼獠牙恶犬头颅（扑击前伸低头撕咬）
+  beginBody();
   ctx.save();
   ctx.translate(8.4, -10.6);
-  ctx.rotate((f ? f.strike * 0.22 - f.load * 0.14 : 0) - sw * 0.06 * g);
+  ctx.rotate((f ? f.strike * 0.22 - f.load * 0.14 : 0) + q.neckPitch);
   ctx.translate(-8.4, 10.6);
   poly(ctx, [[6.8, -11.2], [11.2, -14.2], [15.4, -11.2], [14.2, -9.8], [10.4, -10.4]], m.ironDark, m.edge, 0.56);
   poly(ctx, [[10.4, -10.2], [14.6, -8.6], [13.6, -7.6], [9.8, -9.0]], m.steelShade, m.edge, 0.46);
@@ -665,17 +671,18 @@ function paintElfArcher(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
    10. 小恶魔（imp · 55 金 · 空 · 召唤）
    顽皮暗红小恶魔：左右对称展开小蝠翼 + 双小角 + 桃心尖尾 + 小铁叉与火星
    ========================================================================= */
-function drawImpWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawImpWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   const s = side === -1 ? 1.0 : 0.92;
   const ox = side * 1.4;
   const oy = -11.4;
   const tx = side * 10.0 * s;
   const ty = -17.4;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 11, 1.15);
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ox + side * 2.8 * s, ty - 0.6);
-  ctx.quadraticCurveTo(tx - side * 1.4 * s, ty - 1.2, tx, ty + 1.2);
-  ctx.quadraticCurveTo(tx - side * 2.6 * s, ty + 3.6, ox + side * 0.6, oy + 0.8);
+  ctx.moveTo(...p(ox, oy));
+  ctx.lineTo(...p(ox + side * 2.8 * s, ty - 0.6));
+  ctx.quadraticCurveTo(...p(tx - side * 1.4 * s, ty - 1.2), ...p(tx, ty + 1.2));
+  ctx.quadraticCurveTo(...p(tx - side * 2.6 * s, ty + 3.6), ...p(ox + side * 0.6, oy + 0.8));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? '#8a3535' : '#572020';
   ctx.fill();
@@ -689,27 +696,22 @@ function paintImp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: An
   const impRed = opts.dim ? '#967c78' : '#c24d42';
   const impDark = opts.dim ? '#6e5c59' : '#852e27';
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 5.4, 1.4, 0.9);
+  const w = wingStroke(opts, 5.2, 1.4, 0.9);
   const cast = f ? f.aim * 0.2 + f.release * 0.28 - f.load * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 0.8;
-  drawGroundShadow(ctx, 0.8, sy, 6.2, 2.2, opts.airborne ? 0.2 : 0.3);
+  drawGroundShadow(ctx, 0.8, sy, 6.2 * w.shadowScale, 2.2 * w.shadowScale, opts.airborne ? 0.2 : 0.3);
 
   ctx.save();
-  ctx.translate(0, lift);
-  ctx.rotate(pitch * 0.8);
+  ctx.translate(f ? (f.release - f.load) * 1.8 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.85);
 
-  // 背后左右对称展翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 1.4, -11.4, stroke, 1, 0.30);
-  drawImpWing(ctx, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -1.4, -11.4, stroke, -1, 0.30);
-  drawImpWing(ctx, m, -1);
-  ctx.restore();
+  // 背后左右对称展翼（三段关节快拍收折）
+  drawImpWing(ctx, m, 1, w);
+  drawImpWing(ctx, m, -1, w);
+  if (w.gust > 0.15) drawWingGust(ctx, 0, -9.2, 5.8, 1.6, w.gust * 0.7, 'rgba(255, 168, 130, 0.65)');
   // 桃心尖尾
   ctx.beginPath();
   ctx.moveTo(-2.4, -8.2);
@@ -1015,13 +1017,26 @@ function paintAirElemental(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
    ========================================================================= */
 function paintDwarfKing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
+  const axeReady = (((opts.unit as { status?: Record<string, number> } | undefined)?.status?.['hero-throw-axe'] ?? 0) > 0);
   const f = opts.pose?.joints?.front;
-  const swing = f ? f.strike * 1.16 - f.load * 0.52 : 0;
+  const swing = f ? f.strike * 1.16 - f.load * 0.52 : (axeReady ? -0.26 : 0);
   const fl = (opts.idle?.wind ?? 0);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 1.2, 1.0, 9.2, 3.6, 0.36);
+
+  // 投斧蓄势态：脚下鎏金符文充能环（一眼认出射程 3 免费投斧已就绪！）
+  if (axeReady && !opts.dim) {
+    const p = opts.idle ? Math.sin(opts.idle.wheel * 3.0) * 0.6 : 0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0.6, 1.0, 10.2 + p, 3.6 + p * 0.32, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 214, 72, 0.85)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 王者长披风
   ctx.save();
@@ -1060,16 +1075,32 @@ function paintDwarfKing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   poly(ctx, [[hx - 2.6, hy - 0.8], [hx - 2.4, hy - 3.6], [hx + 2.4, hy - 3.6], [hx + 2.6, hy - 0.8]], m.steelLit, m.edge, 0.56);
   poly(ctx, [[hx - 2.8, hy - 2.8], [hx - 2.4, hy - 5.2], [hx - 1.0, hy - 3.6], [hx, hy - 5.8], [hx + 1.0, hy - 3.6], [hx + 2.4, hy - 5.2], [hx + 2.8, hy - 2.8]], m.goldLit, m.edge, 0.46);
 
-  // 右手巨型鎏金符文矮人王战锤（带板甲护臂衔接）
+  // 右手巨型鎏金符文矮人王战锤（投斧蓄势时高举发光；掷斧出手飞行期间离手仅保留挥臂余势！）
   ctx.save();
   ctx.translate(4.8, -15.0);
   ctx.rotate(swing);
   ctx.translate(-4.8, 15.0);
   poly(ctx, [[3.4, -15.8], [5.2, -15.4], [7.2, -12.2], [5.6, -11.2], [3.2, -14.0]], m.steelLit, m.edge, 0.5);
-  strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.edge, 2.4);
-  strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.woodMid, 1.35);
-  poly(ctx, [[4.2, -25.4], [12.0, -24.6], [11.6, -19.6], [3.8, -20.4]], m.steelLit, m.goldLit, 0.72);
-  poly(ctx, [[6.8, -24.4], [9.0, -24.2], [8.8, -20.2], [6.6, -20.4]], pal.mid);
+  if (!f?.empty) {
+    strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.edge, 2.4);
+    strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.woodMid, 1.35);
+    if (axeReady && !opts.dim) {
+      magicGlow(ctx, opts, 8.0, -22.6, 7.2, '#ffcf33', 0.4);
+    }
+    poly(ctx, [[4.2, -25.4], [12.0, -24.6], [11.6, -19.6], [3.8, -20.4]], axeReady && !opts.dim ? '#ffe270' : m.steelLit, m.goldLit, axeReady ? 1.05 : 0.72);
+    poly(ctx, [[6.8, -24.4], [9.0, -24.2], [8.8, -20.2], [6.6, -20.4]], axeReady && !opts.dim ? '#fff9d6' : pal.mid);
+    if (axeReady && !opts.dim && opts.idle) {
+      ctx.save();
+      for (let i = 0; i < 3; i++) {
+        const ang = opts.idle.wheel * 3.8 + i * 2.1;
+        ctx.fillStyle = i === 0 ? '#ffffff' : '#ffcf38';
+        ctx.beginPath();
+        ctx.arc(8.0 + Math.cos(ang) * 5.2, -22.5 + Math.sin(ang) * 3.8, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
   ctx.restore();
 
   // 左手黄金纹章矮人重盾
