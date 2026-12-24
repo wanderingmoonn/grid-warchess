@@ -149,7 +149,6 @@ import {
   removeAt,
   removeSeatWithThings,
   sandboxCityProblem,
-  transferOwnership,
   translateUnitsInRect,
   unitsInRect,
 } from './core/sandbox.ts';
@@ -234,6 +233,7 @@ import {
 } from './core/timeline.ts';
 import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
+import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
@@ -6606,17 +6606,33 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     /*
-     * 改归属：把 A 的兵和城改归 B（上帝模式「世界修改 → 阵营管理」里的调试用）。
-     * 面板上目前固定是「第 1 家 → 第 2 家」；想换别家的话先删掉不要的那家（或直接摆兵）。
+     * 修改扩展包：上帝模式「世界修改」页的按钮 → 弹出扩展包修改窗口。
+     *
+     * 对局中途开 / 关扩展包和子条目：改完用 `applyAction(TOGGLE_RULE)` 落回规则层
+     * （规则层自己会改 `config.expansionIds` + 补表），这里只负责记进撤销栈、重绘。
+     * AI 正在跑的时候不许开，和地图上传同一套拦法。
      */
-    case 'god-seat-shift': {
-      const from = seatsOf(state).find((seat) => seat === el.dataset.from) ?? seatsOf(state)[0];
-      const to = seatsOf(state).find((seat) => seat === el.dataset.to) ?? seatsOf(state)[1];
-      if (!from || !to) {
-        toast('场上没有可改的阵营');
+    case 'god-exp-edit': {
+      if (godRunning || godPassing) {
+        toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
         return;
       }
-      godApply(transferOwnership(state, from, to));
+      openExpansionEdit({
+        getState: () => state,
+        toggleRule: (ruleId, on) => {
+          const before = state.config.expansionIds.join('|');
+          const r = applyAction(state, { type: 'TOGGLE_RULE', ruleId, on });
+          if (!r.ok) return { ok: false, reason: r.reason };
+          // 幂等 no-op（本来就是这个状态）不记撤销步、不刷新
+          if (r.state.config.expansionIds.join('|') === before) return { ok: true, state: r.state };
+          undoStack.push(state);
+          if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+          state = r.state;
+          persistMatch();
+          render();
+          return { ok: true, state: r.state };
+        },
+      });
       return;
     }
 

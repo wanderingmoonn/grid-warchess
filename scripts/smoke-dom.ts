@@ -7793,6 +7793,8 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.ok(d.querySelector('#side [data-act="god-clear"]'), '阵营管理里的撤走部队按钮');
   assert.ok(d.querySelector('#side [data-act="god-seat-remove"]'), '阵营管理里的删除阵营按钮');
   assert.ok(d.querySelector('#side [data-act="god-seat-add"]'), '阵营管理里的增加阵营按钮');
+  assert.equal(d.querySelector('#side [data-act="god-seat-shift"]'), null, '「改归属」按钮已去掉（2026-12-24 作者要求）');
+  assert.ok(d.querySelector('#side [data-act="god-exp-edit"]'), '世界修改页要有「修改扩展包…」按钮');
   // 点「增加阵营」→ 场上多出 C 席位（面板出现 C 的那一行）；再删掉 C
   click('[data-act="god-seat-add"]');
   assert.ok(d.querySelector('#side [data-seat-row="C"]'), '点增加阵营之后 C 出现');
@@ -7818,6 +7820,38 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   godTab('shelf', d);
   click('[data-act="dock-open"][data-dock="log"]');
   assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
+});
+
+check('上帝模式「世界修改 → 修改扩展包…」：弹窗列出扩展包，勾选/取消直接改这一局的规则', () => {
+  /* 2026-12-24：世界修改页多了「修改扩展包…」按钮（弹窗里走 TOGGLE_RULE 开/关扩展）。 */
+  const st = godArena(424254);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () =>
+    JSON.parse(durableMatchText(w)!) as { config: { expansionIds: string[] } };
+
+  // 切到上帝面板 → 世界修改（同 godTab('world')，但用这份 bootWith 的 w/d）
+  const topBtn = d.querySelector<HTMLElement>('[data-act="god-top"][data-top="god"]');
+  if (topBtn && !topBtn.classList.contains('active')) topBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  click('[data-act="god-tab"][data-tab="world"]');
+  click('#side [data-act="god-exp-edit"]');
+  const modal = d.querySelector('.modal-mask');
+  assert.ok(modal, '点「修改扩展包…」弹出扩展包修改窗口');
+  // 弹窗里列着扩展包（如收容包），没有验收探针
+  const expIds = [...modal!.querySelectorAll<HTMLInputElement>('input[data-exp]:not([data-subrule])')].map((el) => el.dataset.exp);
+  assert.ok(expIds.includes('containment'), '弹窗里列出收容包');
+  assert.ok(!expIds.some((id) => /probe/.test(id ?? '')), '弹窗里不出现验收探针');
+  // 勾上收容包 → 这一局 config.expansionIds 多了 containment；弹窗里出现它的正式子条目「半衰期」
+  const packBox = modal!.querySelector<HTMLInputElement>('input[data-exp="containment"]:not([data-subrule])')!;
+  packBox.click(); // 勾上（click() 走完整默认行为：把 checked 翻成 true 再触发 click）
+  assert.ok(saved().config.expansionIds.includes('containment'), '勾上收容包 → 这一局开了它');
+  assert.ok(d.querySelector('.modal-mask [data-exp="halving"][data-subrule="containment"]'), '收容包下面出现正式子条目「半衰期」');
+  // 取消勾选 → 关掉
+  const packBox2 = d.querySelector<HTMLInputElement>('.modal-mask input[data-exp="containment"]:not([data-subrule])')!;
+  packBox2.click(); // 取消勾选
+  assert.ok(!saved().config.expansionIds.includes('containment'), '取消勾选 → 这一局关掉它');
 });
 
 check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种之前；点时代就直接拿城市笔刷', () => {

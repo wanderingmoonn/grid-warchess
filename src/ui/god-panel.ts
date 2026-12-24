@@ -562,8 +562,9 @@ export function godShelfHtml(ui: GodUi): string {
  *   1. 列出**当前在场的所有阵营**（`seatsOf(s)`，几家就列几行）：名字 + 兵/城数；
  *   2. 每行「撤走部队」（`god-clear`，和原来一样：只清兵，城留着）；
  *   3. 每行「删除阵营」（`god-seat-remove`：清兵 + 清城 + 从 `s.seats` 摘掉，至少留两家）；
- *   4. 底部「增加阵营」（`god-seat-add`：用 `addSeatForGod` 取一个空座位 id，默认真人）与「改归属」
- *      （`god-seat-shift`：把第 1 家的兵和城转给第 2 家）。
+ *   4. 底部「增加阵营」（`god-seat-add`：用 `addSeatForGod` 取一个空座位 id，默认真人）。
+ *
+ * （2026-12-24 去掉「改归属」按钮 `god-seat-shift`：有 bug 而且很少用得上，作者要求直接去掉。）
  *
  * 删除阵营/增加阵营都走 `core/sandbox.ts` 的纯函数（`removeSeatWithThings` / `addSeatForGod`），
  * 界面只负责点按钮。
@@ -601,10 +602,6 @@ function godSeatManageHtml(ui: GodUi): string {
         <button class="btn btn-sm" data-act="god-seat-add" data-side="next" ${full ? 'disabled' : ''}
           title="${full ? 'A~F 六个座位 id 都被占用了' : '给这一局加一家（取一个空座位 id，默认真人操控）'}">增加阵营</button>
       </div>
-      <div class="chip-row" style="margin-top:6px">
-        <button class="btn btn-sm" data-act="god-seat-shift" data-from="${seats[0] ?? 'A'}" data-to="${seats[1] ?? seats[0] ?? 'A'}"
-          title="把一组席位的兵和城改归另一组（原方变成空壳，席位还在）">改归属</button>
-      </div>
     </div>`;
 }
 
@@ -633,6 +630,14 @@ export function godWorldHtml(ui: GodUi): string {
 
   return `
     ${godSeatManageHtml(ui)}
+
+    <div class="card god-exp-card">
+      <div class="card-title">扩展包</div>
+      <div class="hint">对局中途开 / 关世界规则（含子条目）。点按钮弹出扩展包修改窗口。</div>
+      <div class="chip-row" style="margin-top:6px">
+        <button class="btn btn-sm" data-act="god-exp-edit" title="打开扩展包修改窗口：勾选 / 取消本局启用的扩展包和子条目">修改扩展包…</button>
+      </div>
+    </div>
 
     <div class="card">
       <div class="card-title">地形</div>
