@@ -532,17 +532,11 @@ export function openSetupPanel(
     const startWithLevel = (level: LevelDef): void => {
       Object.assign(config, applyLevelToConfig(config, level));
       const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
-      /* 2026-12-20 R2 / C 步：子条目 id（e.g. 关卡的 require 点名 tactics 的 'high-mobility'）也要留下来 */
-      const ordered = EXPANSIONS.flatMap((e) => {
-        if (ids.has(e.id)) {
-          const subs = e.subRules ?? [];
-          const listed = subs.filter((r) => ids.has(r.id));
-          return subs.length > 0 && listed.length > 0 && listed.length < subs.length
-            ? [e.id, ...listed.map((r) => r.id)]
-            : [e.id];
-        }
-        return (e.subRules ?? []).filter((r) => ids.has(r.id)).map((r) => r.id);
-      });
+      /* 2026-12-24：包 id 和子条目 id 各是各的——包本体在就写包 id，子条目写出来才写它的 id */
+      const ordered = EXPANSIONS.flatMap((e) => [
+        ...(ids.has(e.id) ? [e.id] : []),
+        ...(e.subRules ?? []).filter((r) => ids.has(r.id)).map((r) => r.id),
+      ]);
       close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
     };
 
@@ -1266,23 +1260,16 @@ export function openSetupPanel(
         },
       ];
       /**
-       * 包带子条目（`Expansion.subRules`，2026-12-20 R2 / B 步）：一张父卡 + 下面一串子勾选框。
-       * 父卡没勾时子条目是灭的；勾上父卡＝子条目全亮（包 id 在 `expansionIds` 里）；
-       * 只勾部分子条目时，`expansionIds` 里写的是这些子条目的 id（包 id 不出现）。
+       * 包带子条目（`Expansion.subRules`）：一张父卡 + 下面一串子勾选框。
+       * 2026-12-24 起**包和子条目各是各的**：勾上父卡只开包本体（包自己的兵种/钩子/规则），
+       * 子条目不会跟着亮；要开哪条子条目就单独勾那条（`expansionIds` 写它的 id）。
        */
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
         /* 探针/测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
         const subs = (e.subRules ?? []).filter((r) => r.hidden !== true);
-        /*
-         * 2026-12-20 R2 / C 步：「包 id + 同包只勾了几条子条目」= 整包里只开这几条（默认配置就是这样）。
-         * 此时父卡要亮（有规则开），但子勾选框只亮确实勾了的那几条——不能因为包 id 在就全亮，
-         * 那样玩家会以为 12 条都是开的。
-         */
         const packOpen = config.expansionIds.includes(e.id);
-        const listedSubs = subs.filter((r) => config.expansionIds.includes(r.id));
-        const partial = packOpen && listedSubs.length > 0 && listedSubs.length < subs.length;
-        const subChecked = (rid: string): boolean => (packOpen && !partial) || config.expansionIds.includes(rid);
+        const subChecked = (rid: string): boolean => config.expansionIds.includes(rid);
         const allSubsOn = subs.length > 0 && subs.every((r) => subChecked(r.id));
         const someSubOn = subs.some((r) => subChecked(r.id));
         const on = lock === 'on' || (lock === '' && (packOpen || allSubsOn || someSubOn));
@@ -4010,42 +3997,17 @@ export function openSetupPanel(
       const id = input.dataset.exp;
       if (!id) return;
       /*
-       * 2026-12-20 R2 / B 步 + C 步：子条目勾选框（`data-subrule` = 所属包 id）。
-       * 写法跟默认配置一致：「包 id + 同包只勾了几条」= 整包里只开这几条。
-       *   · 包 id 在、同包没写子条目 → 整包全开（12 条都算勾）；
-       *   · 包 id 在 + 写了部分子条目 → 只开写出来的那几条；
-       *   · 子条目 id 单独在 → 只开那几条（与包 id 不混写也行）。
-       * 勾上一条子条目 → 把包 id 一起留着、只把勾出来的子条目写出来（包 id 在 = 其余没勾的算关）；
-       * 取消全部 → 包 id 与子条目都不剩（父卡灭）；
-       * 全勾 12 条 → 收成只剩包 id（整包全开）。
+       * 子条目勾选框（`data-subrule` = 所属包 id）。2026-12-24 起**包和子条目各是各的**：
+       *   · 勾上一条子条目 → 把它的 id 写进 expansionIds（包 id 在不在都不影响）；
+       *   · 取消它 → 把它的 id 拿掉；包 id 不动（包本体开不开是父卡管的事）。
        */
       const subOwner = input.dataset.subrule;
       if (subOwner) {
-        const owner = expansionById(subOwner);
-        /* 隐藏的探针子条目不在 UI 上，勾选重算也不能把「整包全开」算成包含它 */
-        const subs = (owner?.subRules ?? []).filter((r) => r.hidden !== true);
-        const packOpen = config.expansionIds.includes(subOwner);
-        const listed = subs.filter((r) => config.expansionIds.includes(r.id));
-        // 包 id 在、又没写子条目 = 整包全开；否则就是写出来的那些
-        const onNow = new Set<string>(
-          packOpen && listed.length === 0 ? subs.map((r) => r.id) : listed.map((r) => r.id),
-        );
-        if (input.checked) onNow.add(id);
-        else onNow.delete(id);
-        // 保留其它包/子条目，只重写这个包的那一段
-        const others = config.expansionIds.filter(
-          (x) => x !== subOwner && !subs.some((r) => r.id === x),
-        );
-        const rest = subs.filter((r) => onNow.has(r.id)).map((r) => r.id);
-        if (rest.length === 0) {
-          config.expansionIds = others; // 全取消：父卡灭
-        } else if (packOpen && rest.length === subs.length) {
-          config.expansionIds = [...others, subOwner]; // 全勾回来：收成整包
-        } else if (config.expansionIds.includes(subOwner)) {
-          // 包 id 本来就在：保持「包 + 写出来的子条目」写法（= 整包里只开这几条）
-          config.expansionIds = [...others, subOwner, ...rest];
-        } else {
-          config.expansionIds = [...others, ...rest];
+        const rest = config.expansionIds.filter((x) => x !== id);
+        config.expansionIds = input.checked ? [...rest, id] : rest;
+        const available = mapStylesFor(config.expansionIds);
+        if (!available.some((st) => st.id === (config.mapStyle ?? 'random'))) {
+          config.mapStyle = 'random';
         }
         expNote = '';
         paint();
@@ -4102,8 +4064,8 @@ export function openSetupPanel(
         }
         expNote = '';
         /*
-         * 2026-12-20 R2 / C 步：父卡取消时，同包的子条目也一起取消——
-         * 不然「包 + 写了几条子条目」取消父卡后，那几条还在、包变灭，面板看着像没反应。
+         * 2026-12-24：父卡取消 = 关包本体，**同包的子条目也一起关**（用户要求：
+         * 关闭包本体就把所有子条目一起关掉）。
          */
         const subsOfThis = subRulesOf(id).map((r) => r.id);
         config.expansionIds = config.expansionIds.filter((x) => x !== id && !subsOfThis.includes(x));

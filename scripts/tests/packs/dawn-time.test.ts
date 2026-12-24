@@ -50,9 +50,11 @@ export function run() {
     assert.ok(activeExpansions(only).some((e) => e.id === 'dawn-time'), '只开 dawn-time：子条目生效');
     assert.ok(!activeExpansions(only).some((e) => e.id === 'containment'), '只开子条目：收容包本身不算开');
     assert.ok(only.unitTypes[GEL], '只开 dawn-time：凝胶团块兵种也在本局兵种表里');
-    const whole = fresh({ expansionIds: ['containment'] });
-    assert.ok(activeExpansions(whole).some((e) => e.id === 'dawn-time'), '开收容包整包：dawn-time 也在');
-    assert.ok(whole.unitTypes[GEL], '整包开：凝胶团块也在');
+    const packOnly = fresh({ expansionIds: ['containment'] });
+    assert.ok(!activeExpansions(packOnly).some((e) => e.id === 'dawn-time'), '只开收容包本体：破晓之时不自动开');
+    const withSub = fresh({ expansionIds: ['containment', 'dawn-time'] });
+    assert.ok(activeExpansions(withSub).some((e) => e.id === 'dawn-time'), '包 + 子条目：破晓之时开');
+    assert.ok(withSub.unitTypes[GEL], '写出来时凝胶团块兵种也在');
   });
 
   test('回合开始：站在空地上的一方单位受最大生命 50% 的伤害（无视护甲）', () => {

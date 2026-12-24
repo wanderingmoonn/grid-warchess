@@ -352,7 +352,7 @@ export function runP8b() {
 
 export function runP7() {
   test('P7 粉末雨不打雕像（雕像站在粉末上不掉血）；普通兵被粉末打死照旧变雕像', () => {
-    const s = fresh({ expansionIds: ['containment'], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
@@ -371,7 +371,7 @@ export function runP7() {
     assert.equal(alive.hp, 50, '雕像站在粉末上不掉血');
     assert.equal(st.units.filter((u) => u.type === 'statue').length, 1, '也没有凭空冒出额外雕像');
     // 对照：同一片粉末里死了个民兵 → 照旧变雕像
-    const s2 = fresh({ expansionIds: ['containment'], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
+    const s2 = fresh({ expansionIds: ['containment'], holdWinner: true });
     for (const t of s2.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s2.units = [];
     refreshMemory(s2);
@@ -471,7 +471,7 @@ export function runP6() {
   });
 
   test('P6 复活格被占 → 找最近的能站格子（原格有人时不叠人）', () => {
-    const s = fresh({ expansionIds: ['containment'], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);
@@ -673,7 +673,7 @@ export function runP3() {
   });
 
   test('P3 粉末雨：走护甲（非雕像：150 − 护甲）；只在主人回合触发、才计数', () => {
-    const s = fresh({ expansionIds: ['containment'], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = [];
     refreshMemory(s);

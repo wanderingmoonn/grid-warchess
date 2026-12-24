@@ -175,8 +175,8 @@ export function mapStylesFor(expansionIds: readonly string[] = []): MapStyleOpti
     ...MAP_STYLES_CONTOUR.map((st) => ({ ...st, id: st.id as MapStyle })),
   ];
   /*
-   * 2026-12-20 R2 / C 步：子条目（`Expansion.subRules`）也可以带地貌——
-   * 包 id 整开时把子条目也算上；「包 + 部分子条目」只算勾了的那几条。
+   * 子条目（`Expansion.subRules`）也可以带地貌：要写出来才算开（2026-12-24 起
+   * 包开不再自动带出子条目，所以包 id 在时只收包自己的 mapStyles）。
    */
   const seen = new Set<string>();
   const pushStyles = (e: Expansion | undefined): void => {
@@ -192,7 +192,6 @@ export function mapStylesFor(expansionIds: readonly string[] = []): MapStyleOpti
     const pack = expansionById(id);
     if (pack) {
       pushStyles(pack);
-      for (const r of pack.subRules ?? []) if (subs.has(r.id)) pushStyles(r);
       continue;
     }
     for (const r of subRuleOwnerOf(id)?.subRules ?? []) if (r.id === id && subs.has(id)) pushStyles(r);

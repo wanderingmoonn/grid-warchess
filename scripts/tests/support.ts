@@ -167,17 +167,3 @@ export function arena(s) {
   for (const t of s.tiles) t.cityId = null;
   return s;
 }
-
-
-/**
- * 「收容包 · 只要本体」（2026-12-24）：整包开收容包时，包里的世界规则型子条目
- * （半衰期 / 破晓之时）也会被一起带开——老用例（雕像 / 蜡像 / …）只想测收容物本体，
- * 写了 `disabledSubRules` 把世界规则子条目关掉，免得它们每回合打血/减资源干扰断言。
- *
- * 用法：`fresh({ ...CONTAINMENT_PACK_ONLY, holdWinner: true })`
- * （只开世界规则子条目本身的用例不写这个：直接 `expansionIds: ['dawn-time']` 就行）。
- */
-export const CONTAINMENT_PACK_ONLY = {
-  expansionIds: ['containment'],
-  disabledSubRules: ['halving', 'dawn-time'],
-} as const;

@@ -8,7 +8,8 @@
  * 口径和开局面板的扩展配置保持一致：
  *   · 只列 `availableExpansions()`（`hidden` 的探针不出现）；
  *   · 带子条目的包：一张父卡 + 子勾选框（`data-subrule` 标明归属）；
- *   · 父卡勾上 = 整包开；只勾部分子条目 = 写「包 id + 那几条」。
+ *   · 2026-12-24 起**包和子条目各是各的**：父卡勾上只开包本体，子条目不会跟着亮；
+ *     要开哪条子条目就单独勾它（`draftIds` 里写它的 id）。
  *
  * 勾选先改**草稿**（`draftIds`），点「完成」才真正应用到这一局（2026-12-24 用户：
  * 每改一次就重绘会把滑条弹回最上面）。重绘时也会记住并恢复滚动位置。
@@ -57,9 +58,7 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
   const renderCard = (e: ReturnType<typeof availableExpansions>[number], ids: readonly string[]): string => {
     const subs = (e.subRules ?? []).filter((r) => r.hidden !== true);
     const packOn = ids.includes(e.id);
-    const listed = subs.filter((r) => ids.includes(r.id));
-    const partial = packOn && listed.length > 0 && listed.length < subs.length;
-    const subOn = (rid: string): boolean => (packOn && !partial) || ids.includes(rid);
+    const subOn = (rid: string): boolean => ids.includes(rid);
     const on = packOn || subs.some((r) => ids.includes(r.id));
     const subsHtml = subs.length === 0 ? '' : `
       <div class="expansion-sublist">

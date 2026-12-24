@@ -5,16 +5,18 @@
  * 把某条规则开了/关了之后应该长什么样」——纯函数，不改任何状态。
  * `rules.ts` 的 `doToggleRule` 和 `AbilityApi.setRuleOn` 都调这里。
  *
- * 语义（来自 `docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md` §2）：
- *   · `ruleId` 可以是**包 id**（整包）也可以是**子条目 id**（那条规则）；
+ * 语义（2026-12-24 改：**包和子条目是两件独立的事**）：
+ *   · `ruleId` 可以是**包 id**（包本体：它自己的兵种/钩子/规则）也可以是**子条目 id**（那条规则）；
+ *   · **开包不会自动带出包里的子条目**（用户 2026-12-24 定）——子条目要自己勾；
+ *   · 开子条目：包 id 不在时只写子条目 id（单独开）；包 id 已在（包本体开着）时
+ *     保留包 id、把子条目 id 跟在后面（`['containment', 'halving']` 这种写法）；
  *   · 开包 / 开子条目会把它的前置（`requires`）一起打开——不然 `enabledExpansionIds`
  *     会把它剔掉，「开了却没生效」；
  *   · 开之前先查冲突（和面板上勾选一样：冲突就拒绝并指名）；
- *   · 关一个还有别的规则依赖着的前置 → 拒绝并指名（别偷偷级联）；
+ *   · 关一个还有别的规则依赖着的前置 → 不拦，**连带把依赖它的包一起关掉**（2026-12-24 作者定）；
  *   · 关掉只是从 `expansionIds` 里拿掉——已经落地的数值不回滚、`unitTypes` 不动。
  *
- * 写法的规矩和 `setup.ts` 一致：按扩展注册顺序排；整包 → 只写包 id；
- * 「包 + 同包只勾了几条」→ 包 id + 那几条；只写子条目 → 那几条子条目。
+ * 写法的规矩和 `setup.ts` 一致：按扩展注册顺序排；包 id 在 = 包本体；子条目 id 写出来 = 它开。
  */
 
 import {
@@ -34,110 +36,66 @@ export interface TogglePlan {
   ids: string[];
   /** false = 幂等 no-op（本来就是这个状态） */
   changed: boolean;
-  /** 这次真的从关变开的规则 id（子条目粒度） */
+  /** 这次真的从关变开的规则 id（包与子条目粒度） */
   opened: string[];
-  /** 这次真的从开变关的规则 id（子条目粒度） */
+  /** 这次真的从开变关的规则 id（包与子条目粒度） */
   closed: string[];
 }
 
 export type TogglePlanResult = (TogglePlan & { ok: true }) | { ok: false; reason: string };
 
-/** 把一串 config.expansionIds 解析成「每个包现在是什么形态」 */
+/** 把一串 config.expansionIds 解析成「开了哪些包本体 / 哪些子条目」 */
 interface ParsedSelection {
-  /** 整包开着的包 id */
-  packAll: Set<string>;
-  /** 「包 + 同包部分子条目」写法：包 id → 写着的那几条 */
-  packPartial: Map<string, Set<string>>;
-  /** 只写子条目的写法（包 id 不在）：集合。可能跨包（多个包的子条目单独写） */
-  looseSubs: Set<string>;
+  /** 包本体开着的包 id */
+  packs: Set<string>;
+  /** 开着的子条目 id（可能属于任何包） */
+  subs: Set<string>;
   /** 不认识的 id（保留原样，别把人家的东西吞掉） */
   unknown: string[];
 }
 
 function parseSelection(ids: readonly string[]): ParsedSelection {
   const canon = aliasExpansionIds(ids);
-  const packAll = new Set<string>();
-  const packPartial = new Map<string, Set<string>>();
-  const looseSubs = new Set<string>();
+  const packs = new Set<string>();
+  const subs = new Set<string>();
   const unknown: string[] = [];
-
-  for (const e of EXPANSIONS) {
-    const subs = (e.subRules ?? []).map((r) => r.id);
-    const hasPack = canon.includes(e.id);
-    const listed = subs.filter((id) => canon.includes(id));
-    if (hasPack && (listed.length === 0 || listed.length === subs.length)) {
-      // 包 id 在、没写子条目 = 整包；包 + 写全子条目 = 整包（setup 的规矩）
-      packAll.add(e.id);
-      continue;
-    }
-    if (hasPack) {
-      packPartial.set(e.id, new Set(listed));
-      continue;
-    }
-    if (listed.length === subs.length && subs.length > 0) {
-      // 只写了子条目、但写全了 → 也等于整包
-      packAll.add(e.id);
-      continue;
-    }
-    for (const id of listed) looseSubs.add(id);
-  }
-
   for (const id of canon) {
-    if (expansionById(id) || subRuleOwnerOf(id)) continue;
-    if (packAll.has(id) || packPartial.has(id) || looseSubs.has(id)) continue;
-    unknown.push(id);
+    if (expansionById(id)) packs.add(id);
+    else if (subRuleOwnerOf(id)) subs.add(id);
+    else unknown.push(id);
   }
-  return { packAll, packPartial, looseSubs, unknown };
+  return { packs, subs, unknown };
 }
 
 /** 把解析结果写回 `config.expansionIds` 的写法（按注册顺序 + 包内顺序） */
 function encodeSelection(p: ParsedSelection): string[] {
   const out: string[] = [];
   for (const e of EXPANSIONS) {
-    const subs = (e.subRules ?? []).map((r) => r.id);
-    if (p.packAll.has(e.id)) {
-      out.push(e.id);
-      continue;
-    }
-    const partial = p.packPartial.get(e.id);
-    if (partial && partial.size > 0) {
-      out.push(e.id, ...subs.filter((id) => partial.has(id)));
-      continue;
-    }
-    const loose = subs.filter((id) => p.looseSubs.has(id));
-    out.push(...loose);
+    if (p.packs.has(e.id)) out.push(e.id);
+    for (const r of e.subRules ?? []) if (p.subs.has(r.id)) out.push(r.id);
   }
   return [...out, ...p.unknown];
 }
 
-/** 当前真正生效的规则 id 集合（整包 → 展开成它的全部子条目；子条目 → 它自己） */
+/** 当前真正生效的规则 id 集合：开着的包本体 + 开着的子条目 */
 function activeRuleIds(p: ParsedSelection): Set<string> {
   const out = new Set<string>();
-  for (const e of EXPANSIONS) {
-    if (p.packAll.has(e.id)) {
-      out.add(e.id);
-      for (const r of e.subRules ?? []) out.add(r.id);
-      continue;
-    }
-    const partial = p.packPartial.get(e.id);
-    if (partial) for (const id of partial) out.add(id);
-  }
-  for (const id of p.looseSubs) out.add(id);
+  for (const id of p.packs) out.add(id);
+  for (const id of p.subs) out.add(id);
   return out;
 }
 
-/** 某个包现在有没有「任何一条规则」在生效（整包 / 部分子条目 / 单独子条目） */
-function packActive(p: ParsedSelection, pack: Expansion): boolean {
-  if (p.packAll.has(pack.id)) return true;
-  if (p.packPartial.has(pack.id)) return true;
-  const subs = pack.subRules ?? [];
-  return subs.some((r) => p.looseSubs.has(r.id));
-}
-
-/** 把所有活着的「包」id（整开或部分开）找出来 —— 给依赖检查用 */
+/** 把所有「包本体或子条目有任一条开着」的包 id 找出来 —— 给依赖检查 / 级联关用 */
 function activePacks(p: ParsedSelection): string[] {
   const out: string[] = [];
-  for (const e of EXPANSIONS) if (packActive(p, e)) out.push(e.id);
+  for (const e of EXPANSIONS) {
+    if (p.packs.has(e.id)) {
+      out.push(e.id);
+      continue;
+    }
+    const subs = e.subRules ?? [];
+    if (subs.some((r) => p.subs.has(r.id))) out.push(e.id);
+  }
   return out;
 }
 
@@ -157,24 +115,48 @@ function clashWith(ids: readonly string[], id: string): string[] {
   return [...clashes];
 }
 
-/** 把 `pack` 整包打开（补前置一起） */
+/** 把 `pack` 打开（包本体 + 补前置一起） */
 function openPackAll(p: ParsedSelection, pack: Expansion): void {
-  if (!p.packAll.has(pack.id)) {
-    p.packAll.add(pack.id);
-    p.packPartial.delete(pack.id);
-    for (const r of pack.subRules ?? []) p.looseSubs.delete(r.id);
-  }
+  if (!p.packs.has(pack.id)) p.packs.add(pack.id);
   /* 前置一起开（递归） */
   for (const need of pack.requires ?? []) {
     const q = expansionById(need);
     if (!q) continue;
-    if (p.packAll.has(q.id)) continue;
+    if (p.packs.has(q.id)) continue;
     const clash = clashWith(encodeSelection(p), q.id);
     if (clash.length > 0) {
       throw new ToggleError(`「${expansionNameOf(pack.id)}」不能开：它要的前置「${expansionNameOf(q.id)}」和「${clash.map((x) => expansionNameOf(x)).join('、')}」冲突`);
     }
     openPackAll(p, q);
   }
+}
+
+/**
+ * 把一个包「整个关掉」+ 连带关掉所有依赖它的包（传递闭包）；返回被关掉的包 id 集合。
+ *
+ * 2026-12-24（用户）：**关包本体 = 把它所有子条目一起关掉**（包没了，子条目没有归属）；
+ * 级联关的是**依赖这个包的其他包**（`requires` 指向它 / 指向被关的包）。
+ */
+function closePackCascade(p: ParsedSelection, pack: Expansion): Set<string> {
+  p.packs.delete(pack.id);
+  for (const r of pack.subRules ?? []) p.subs.delete(r.id);
+  const closedPacks = new Set<string>([pack.id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const id of activePacks(p)) {
+      if (closedPacks.has(id)) continue;
+      const req = expansionById(id)?.requires ?? [];
+      if (!req.some((need) => closedPacks.has(need))) continue;
+      const dep = expansionById(id);
+      if (!dep) continue;
+      p.packs.delete(dep.id);
+      for (const r of dep.subRules ?? []) p.subs.delete(r.id);
+      closedPacks.add(dep.id);
+      grew = true;
+    }
+  }
+  return closedPacks;
 }
 
 class ToggleError extends Error {}
@@ -198,8 +180,8 @@ export function planToggleRule(ids: readonly string[], ruleId: string, on: boole
   try {
     if (pack) {
       if (on) {
-        if (p.packAll.has(pack.id)) {
-          /* 已经整包开着：幂等 no-op */
+        if (p.packs.has(pack.id)) {
+          /* 已经开着：幂等 no-op */
         } else {
           const clash = clashWith(beforeIds, pack.id);
           if (clash.length > 0) {
@@ -211,40 +193,19 @@ export function planToggleRule(ids: readonly string[], ruleId: string, on: boole
           openPackAll(p, pack);
         }
       } else {
-        if (packActive(p, pack)) {
-          /*
-           * 关之前：把依赖它的包**一起关掉**（2026-12-24 作者要求：不要拦住，要级联关）。
-           * 依赖可以成链（A requires B、C requires A → 关 B 要连 A、C 一起关），
-           * 所以做传递闭包：先关掉 `pack` 本身，再看所有还活着的包里谁的 requires
-           * 指向「已经被关掉的那些」，一并关掉，直到没有新的为止。
-           */
-          p.packAll.delete(pack.id);
-          p.packPartial.delete(pack.id);
-          for (const r of pack.subRules ?? []) p.looseSubs.delete(r.id);
-          const closedPacks = new Set<string>([pack.id]);
-          let grew = true;
-          while (grew) {
-            grew = false;
-            for (const id of activePacks(p)) {
-              if (closedPacks.has(id)) continue;
-              const req = expansionById(id)?.requires ?? [];
-              if (!req.some((need) => closedPacks.has(need))) continue;
-              const dep = expansionById(id);
-              if (!dep) continue;
-              p.packAll.delete(dep.id);
-              p.packPartial.delete(dep.id);
-              for (const r of dep.subRules ?? []) p.looseSubs.delete(r.id);
-              closedPacks.add(dep.id);
-              grew = true;
-            }
-          }
+        /*
+         * 关包：把这个包的所有子条目一起关（包没了，子条目没有归属）；
+         * 再把**依赖它的包**一起关掉（2026-12-24 作者要求：不要拦住，要级联关）。
+         */
+        if (p.packs.has(pack.id) || activePacks(p).includes(pack.id)) {
+          closePackCascade(p, pack);
         }
       }
     } else if (subOwner) {
       const sub = (subOwner.subRules ?? []).find((r) => r.id === canon);
       if (!sub) return { ok: false, reason: `没有这条规则：${ruleId}` };
       if (on) {
-        if (p.packAll.has(subOwner.id) || beforeActive.has(sub.id)) {
+        if (p.subs.has(sub.id)) {
           /* 已经开着：幂等 no-op */
         } else {
           const clash = clashWith(beforeIds, subOwner.id);
@@ -254,41 +215,16 @@ export function planToggleRule(ids: readonly string[], ruleId: string, on: boole
               reason: `「${expansionNameOf(sub.id)}」和「${clash.map((x) => expansionNameOf(x)).join('、')}」冲突：两套规则会互相拆台`,
             };
           }
-          /* 前置先开（子条目跟着它所属的包） */
+          /* 前置先开（子条目跟着它所属的包的要求） */
           for (const need of subOwner.requires ?? []) {
             const q = expansionById(need);
-            if (!q || p.packAll.has(q.id)) continue;
+            if (!q || p.packs.has(q.id)) continue;
             openPackAll(p, q);
           }
-          const subs = (subOwner.subRules ?? []).map((r) => r.id);
-          const hadPartial = p.packPartial.get(subOwner.id);
-          if (hadPartial) {
-            hadPartial.add(sub.id);
-            if (hadPartial.size === subs.length) {
-              /* 凑满 → 收成整包 */
-              p.packPartial.delete(subOwner.id);
-              p.packAll.add(subOwner.id);
-            }
-          } else {
-            /* 包 id 不在 → 只写这一条子条目（单独写法） */
-            p.looseSubs.add(sub.id);
-          }
+          p.subs.add(sub.id);
         }
       } else {
-        if (p.packAll.has(subOwner.id)) {
-          /* 整包开着 → 变成「包 + 其余所有子条目」 */
-          p.packAll.delete(subOwner.id);
-          const rest = new Set((subOwner.subRules ?? []).map((r) => r.id).filter((x) => x !== sub.id));
-          if (rest.size > 0) p.packPartial.set(subOwner.id, rest);
-        } else if (p.packPartial.has(subOwner.id)) {
-          const partial = p.packPartial.get(subOwner.id)!;
-          if (partial.has(sub.id)) {
-            partial.delete(sub.id);
-            if (partial.size === 0) p.packPartial.delete(subOwner.id);
-          }
-        } else if (p.looseSubs.has(sub.id)) {
-          p.looseSubs.delete(sub.id);
-        }
+        p.subs.delete(sub.id);
       }
     } else {
       return { ok: false, reason: `没有这条规则：${ruleId}` };

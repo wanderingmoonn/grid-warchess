@@ -195,24 +195,24 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 ### 4.4 验收（已做，脚本 `scripts/tests/packs/dawn-time.test.ts` 7 项）
 
-- 只开 `dawn-time` 子条目能进对局、整包开时也在；凝胶团块在本局兵种表里。
+- 只开 `dawn-time` 子条目能进对局；写「包 + 子条目」(`['containment','dawn-time']`) 时包本体也在；凝胶团块在本局兵种表里。
 - 回合开始：站在空地的一方单位挨 50% 最大生命伤害（无视护甲）；站在城市 2×2 里或建筑单位的格上的不挨。
 - 因这一下死的 → 原地生成 1 只凝胶团块，归 `@dawn-time` 席位；被挡下没死的不生成。
 - 凝胶团块带「破晓造物」→ 免疫 `dawn-time-strike`；普通兵会被打到。
 - 凝胶团块 AI：有建筑/城市优先打它；没有时打单位。
 - `npm run manual` 收容册多「破晓之时」小节 + 兵种表多凝胶团块；`test:rules` 1872 项全绿；smoke-dom 507。
 
-### 4.5 测试环境：`config.disabledSubRules`（2026-12-24，作者定）
+### 4.5 扩展包语义：包和子条目各是各的（2026-12-24 作者定，取代 `disabledSubRules`）
 
-开收容包整包会连带把世界规则子条目（半衰期、破晓之时）一起打开 → 老用例（雕像/蜡像/…只测收容物本体）
-被它们打血/减资源干扰。作者定：**让测试环境能控制开哪些子条目**。
-做法：`MatchConfig.disabledSubRules?: string[]`（`types.ts`，和 `disabledUnits` 同一个口径"只记主动关掉的"）；
-`setup.ts` 白名单抄进 `state.config`；`activeExpansions` 重建列表时跳过这些 id（缓存键含它）。
-老用例 6 个文件里的 `flat()` / 相应 `fresh` 调用加 `disabledSubRules: ['halving', 'dawn-time']`。
-`scripts/tests/support.ts` 有 `CONTAINMENT_PACK_ONLY` 常量可直接展开用。
-
-> ⚠️ 遗留（需要作者知道）：现成的收容章节关卡（`expansions.require: ['containment']`）也会自动带上
-> 半衰期 + 破晓之时（整包开 = 子条目全开）。若不想让关卡带，可在关卡配置里写 `disabledSubRules`。
+作者 2026-12-24 定：**勾选扩展包不再默认同时开启所有子条目**。
+- 包 id 在 → 只开**包本体**（它自己的兵种/钩子/规则），子条目一个都不带；
+- 子条目 id 写出来才开（包 id 在不在都不影响）；「包 + 子条目」= 包本体 + 那几条子条目；
+- **关包本体 = 把所有子条目一起关掉**（用户 2026-12-24 定）；关包还会级联关掉依赖它的包；
+- 由 `resolveExpansionSelection` / `enabledExpansionIds` / `enabledSubRuleIds` / `expansionUnitsFor` /
+  `activeExpansions` / `normalizeExpansionIds`（不再吞子条目）/ `rule-toggle.ts` 整套改口径；
+  `DEFAULT_CONFIG.expansionIds` 仍是 `['tactics','bloodbath','turn-order-comp']`（包本体 + 两条子条目，其余 10 条不开）。
+- 老用例不再需要 `disabledSubRules`（已删掉）：开收容包本体不再带出半衰期/破晓之时，老测试照旧；
+- 现成的收容章节关卡（`expansions.require: ['containment']`）也只开收容包本体，**不会**自动带半衰期/破晓之时。
 
 ---
 

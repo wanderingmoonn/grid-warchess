@@ -2311,16 +2311,6 @@ export interface MatchConfig {
    * 整支舰队都会静默消失。这张表只记"玩家主动关掉的"，没记的一律算开。
    */
   disabledUnits?: string[];
-  /**
-   * 被显式关掉的**世界规则子条目**（`Expansion.subRules` 里的 id）。
-   *
-   * 2026-12-24 R4 / D 步：世界规则型收容物挂在收容包的 `subRules` 里——按「包 id 在 =
-   * 所有子条目都开」的口径，开收容包整包会把半衰期 / 破晓之时 也一起打开。
-   * 测试（以及关卡）要「只要收容物本体、不要世界规则」时就写在这里：
-   * `activeExpansions` 把这个列表里的子条目从结果里剔掉，其余照旧。
-   * 只记「主动关掉的」，没记的一律算开（和 `disabledUnits` 同一个口径）。
-   */
-  disabledSubRules?: string[];
 }
 
 export interface PlayerState {

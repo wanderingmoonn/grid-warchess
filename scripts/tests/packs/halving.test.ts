@@ -32,9 +32,12 @@ export function run() {
     const only = fresh({ expansionIds: ['halving'] });
     assert.ok(activeExpansions(only).some((e) => e.id === 'halving'), '只开 halving：这条子条目生效');
     assert.ok(!activeExpansions(only).some((e) => e.id === 'containment'), '只开子条目：收容包本身不算开');
-    // 整包开：子条目也在
-    const whole = fresh({ expansionIds: ['containment'] });
-    assert.ok(activeExpansions(whole).some((e) => e.id === 'halving'), '开收容包整包：halving 也在');
+    // 2026-12-24：开包本体不自动带出子条目 → 要写出来才开；包 + 子条目 时包本体也在
+    const packOnly = fresh({ expansionIds: ['containment'] });
+    assert.ok(!activeExpansions(packOnly).some((e) => e.id === 'halving'), '只开收容包本体：半衰期不自动开');
+    const withSub = fresh({ expansionIds: ['containment', 'halving'] });
+    assert.ok(activeExpansions(withSub).some((e) => e.id === 'containment'), '包本体在');
+    assert.ok(activeExpansions(withSub).some((e) => e.id === 'halving'), '写出来的半衰期也开');
   });
 
   test('回合开始、收入结算之后，这一方的所有资源减半（向下取整）', () => {

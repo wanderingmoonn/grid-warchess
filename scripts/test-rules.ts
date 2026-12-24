@@ -10870,13 +10870,13 @@ test('新对局默认开着血战，也可以手动关掉', () => {
   // 这条断言同时是给平衡模拟的锚——那边默认 --expansions bloodbath，跟这里必须一致，
   // 否则"测出来的平衡"和"玩家实际开的默认规则"就是两回事。
   /*
-   * 2026-12-20 R2 / C 步（用户定 (b)）：默认配置写成「tactics 整包 + 只勾血战、先后手补偿」——
-   * 同包其余 10 条不生效（合并前默认真的只开这两条，改后行为必须一致）。
+   * 2026-12-24：默认配置 = 「战术与规则机制」包本体 + 血战、先后手补偿两条子条目。
+   * 包 id 和子条目 id 各是各的：包本体只带包自己（tactics 本体没钩子），子条目要写出来才开。
    */
   assert.deepEqual(
     DEFAULT_CONFIG.expansionIds,
     ['tactics', 'bloodbath', 'turn-order-comp'],
-    '默认 = 战术包 + 只勾血战、先后手补偿两条',
+    '默认 = 战术包本体 + 血战、先后手补偿两条子条目',
   );
 
   const on = createMatch({ ...DEFAULT_CONFIG }, 31);
@@ -10886,8 +10886,8 @@ test('新对局默认开着血战，也可以手动关掉', () => {
     '开局状态要带上默认配置的写法',
   );
   const active = activeExpansions(on).map((e) => e.id);
-  assert.deepEqual(active, ['bloodbath', 'turn-order-comp'], '只有这两条规则生效，tactics 其余 10 条不开');
-  assert.equal(ruleOn(on, 'tactics'), false, '整包本身不算开（只勾了其中两条）');
+  assert.deepEqual(active, ['tactics', 'bloodbath', 'turn-order-comp'], '包本体 + 两条子条目生效，其余 10 条不开');
+  assert.equal(ruleOn(on, 'tactics'), true, '包本体开着');
   assert.equal(ruleOn(on, 'last-stand'), false, '同包没勾的规则不生效');
 
   const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
@@ -17156,14 +17156,18 @@ test('「战术与规则机制」合成一个包：12 条规则都是它的子�
   for (const id of ['war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress', 'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility']) {
     assert.ok(ids.includes(id), `子条目 ${id} 在 tactics 里`);
   }
-  // 整包开 → 12 条全生效
-  const allOn = fresh({ expansionIds: ['tactics'] });
+  // 2026-12-24：开包本体不再自动带出子条目 → 写 12 条子条目 id 才是 12 条全生效
+  const allOn = fresh({ expansionIds: ['tactics', ...ids] });
   const active = activeExpansions(allOn).map((e) => e.id);
-  for (const id of ids) assert.ok(active.includes(id), `整包开时 ${id} 生效`);
+  for (const id of ids) assert.ok(active.includes(id), `写全子条目时 ${id} 生效`);
   // 只开一条 → 只有它生效
   const one = fresh({ expansionIds: ['trench'] });
   const only = activeExpansions(one).map((e) => e.id);
   assert.deepEqual(only, ['trench'], '只写子条目 id：只有那一条生效');
+  // 只开包本体 → 包在，12 条子条目一条都不开
+  const packOnly = fresh({ expansionIds: ['tactics'] });
+  const packActive = activeExpansions(packOnly).map((e) => e.id);
+  assert.deepEqual(packActive, ['tactics'], '只开包本体：没有子条目生效');
 });
 
 test('关卡可以点名子条目：require/forbid 认子条目 id，同包与子条目不能同写一侧', () => {
@@ -17318,14 +17322,19 @@ test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包
   assert.ok(activeExpansions(r1.state).some((e) => e.id === 'bloodbath'), '原来开着的子条目还在');
   assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'last-stand'), '同包没开的不受牵连');
 
-  // ② 整包开 → 关一条子条目 → 变成「包 + 其余」
-  const s2 = fresh({ expansionIds: ['tactics'] });
+  // ② 2026-12-24：开包本体不再自动带出子条目 → 关掉最后一条子条目，包本体还在
+  const s2 = fresh({ expansionIds: ['tactics', 'last-stand'] });
   assert.ok(activeExpansions(s2).some((e) => e.id === 'last-stand'));
   const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: false });
   assert.ok(r2.ok);
   assert.ok(!activeExpansions(r2.state).some((e) => e.id === 'last-stand'), '关掉的子条目不再生效');
-  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'war-economy'), '同包其它子条目还在');
-  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在（包 + 其余子条目写法）');
+  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'tactics'), '包本体还在');
+  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在');
+  // ②b 包开着时开子条目 → 子条目跟着包 id 写进来，两条都生效
+  const r2b = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: true });
+  assert.ok(r2b.ok);
+  const a2b = activeExpansions(r2b.state).map((e) => e.id);
+  assert.ok(a2b.includes('tactics') && a2b.includes('last-stand'), '包本体 + 重新开的子条目都在');
 
   // ③ 开有前置的包 → 前置一起开
   const s3 = fresh({ expansionIds: [] });
@@ -17393,31 +17402,37 @@ test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/
   const pack = { id: 'test-rule-pack', name: '探针包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
   EXPANSIONS.push(pack);
   try {
-    // ① 开局：开包 → 包内每条子条目的 onRuleEnabled 各调一次
+    // ① 开局：开包本体 → 不带子条目（2026-12-24 起），甲不调
     calls.length = 0;
     const s1 = fresh({ expansionIds: ['test-rule-pack'] });
-    assert.equal(calls.length, 1, '开局开整包：包内带的子条目各调一次（这里就甲挂了钩子）');
+    assert.equal(calls.length, 0, '开局开包本体：子条目不带出，onRuleEnabled 不调');
+    // ①b 开局写「包 + 子条目」→ 子条目甲的 onRuleEnabled 调一次
+    calls.length = 0;
+    const s1b = fresh({ expansionIds: ['test-rule-pack', 'test-rule-a'] });
+    assert.equal(calls.length, 1, '开局带子条目：子条目调一次');
+    void s1;
+    void s1b;
     // ② 开局没开 → 不调
     calls.length = 0;
     const s2 = fresh({ expansionIds: [] });
     assert.equal(calls.length, 0, '开局没开的规则：onRuleEnabled 不调');
-    // ③ 中途开整包 → 调一次
+    // ③ 中途开包本体 → 子条目不带出，不调
     const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'test-rule-pack', on: true });
     assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-    assert.equal(calls.length, 1, '中途开整包：onRuleEnabled 调到一次');
-    // ④ 中途关子条目 → 不调
+    assert.equal(calls.length, 0, '中途开包本体：子条目不带出，onRuleEnabled 不调');
+    // ④ 中途开子条目 → 调一次
     calls.length = 0;
-    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
-    // ⑤ 只开一条子条目 → 那条子条目调一次（包本身不算「开」）
+    assert.equal(calls.length, 1, '中途开子条目：onRuleEnabled 调到一次');
+    // ⑤ 中途关子条目 → 不调
     calls.length = 0;
-    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
     assert.ok(r3.ok, r3.ok ? '' : r3.reason);
-    assert.equal(calls.length, 1, '中途开回那条子条目：调到一次');
+    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
     // ⑥ 幂等（本来就开着再开）→ 不算「开始生效」，不调
     calls.length = 0;
-    const r4 = applyAction(r3.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    const r4 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
     assert.ok(r4.ok);
     assert.equal(calls.length, 0, '本来就开着：不重复调 onRuleEnabled');
   } finally {
@@ -17425,12 +17440,12 @@ test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/
   }
 });
 
-test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
+test('扩展包的子条目和包本体各是各的：只写包 id 只开包本体，子条目要写出来才开', () => {
   /*
-   * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
+   * 2026-12-24（用户）：勾选扩展包不再默认同时开启所有子条目。
    * ① 只写子条目 id → 只有那一条生效；
-   * ② 写包 id → 包内所有子条目都算开；
-   * ③ 同写包 id 与子条目 id → 子条目被包 id 吞掉（不并存）；
+   * ② 写包 id → 只有包本体，子条目一条不带；
+   * ③ 包 id + 子条目 id 并存（归一化不再吞子条目）；
    * ④ 不认识的 id 丢掉（和以前一样）。
    */
   const subA = { id: 'test-sub-a', name: '子条目甲', summary: '甲', hooks: {} } as Expansion;
@@ -17452,37 +17467,41 @@ test('扩展包的子条目可以单独开：只写子条目 id 只开那一条�
     assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-a'), true);
     assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-b'), false, '子条目乙没开');
 
-    // ② 写包 id → 全开：包本身 + 两条子条目都在 activeExpansions 里
+    // ② 写包 id → 只有包本体（2026-12-24 起包开不自动带出子条目）
     const s2 = fresh({ expansionIds: ['test-sub-pack'] });
     const a2 = activeExpansions(s2).map((e) => e.id);
     assert.ok(a2.includes('test-sub-pack'), '包 id 本身在');
-    assert.ok(a2.includes('test-sub-a'), '包 id 开场 → 子条目甲也在（钩子跟着参与）');
-    assert.ok(a2.includes('test-sub-b'), '包 id 开场 → 子条目乙也在');
+    assert.ok(!a2.includes('test-sub-a'), '包开不再自动带出子条目甲');
+    assert.ok(!a2.includes('test-sub-b'), '包开不再自动带出子条目乙');
     const on2 = enabledExpansionIds(['test-sub-pack']);
     assert.equal(on2.has('test-sub-pack'), true);
 
-    // ③ 包 id 在时子条目被包 id 吞掉（normalize 的规矩）
+    // ③ 包 + 子条目 可以并存（normalize 会保留两者）
     assert.deepEqual(
       normalizeExpansionIds(['test-sub-pack', 'test-sub-a']),
-      ['test-sub-pack'],
-      '包 id 与子条目 id 不并存：子条目被吞',
+      ['test-sub-pack', 'test-sub-a'],
+      '包 id 与子条目 id 并存',
     );
-    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'test-sub-pack']), ['test-sub-pack'], '顺序无关，都是包赢');
+    assert.deepEqual(
+      normalizeExpansionIds(['test-sub-a', 'test-sub-pack']),
+      ['test-sub-a', 'test-sub-pack'],
+      '顺序按输入，两者都留',
+    );
 
-    // ③b 2026-12-20 R2 / C 步：「包 + 同包只勾几条」= 只开这几条（默认配置的写法）
+    // ③b 「包 + 子条目」= 包本体 + 那一条子条目（2026-12-24 语义）
     const s3 = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a'] });
     const a3 = activeExpansions(s3).map((e) => e.id);
-    assert.deepEqual(a3, ['test-sub-a'], '包 + 只勾甲：只开甲，包本身和乙都不算');
+    assert.deepEqual(a3, ['test-sub-pack', 'test-sub-a'], '包 + 甲：包本体 + 甲生效，乙不开');
     assert.deepEqual(
       resolveExpansionSelection(['test-sub-pack', 'test-sub-a']),
-      ['test-sub-a'],
-      '解析结果只含被勾的那条',
+      ['test-sub-pack', 'test-sub-a'],
+      '解析结果是包 + 被勾的那条',
     );
     const s3full = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a', 'test-sub-b'] });
     assert.deepEqual(
       activeExpansions(s3full).map((e) => e.id),
       ['test-sub-pack', 'test-sub-a', 'test-sub-b'],
-      '包 + 写全两条 = 整包',
+      '包 + 两条子条目 = 包本体 + 两条子条目',
     );
 
     // ④ 认不出来的 id：normalize 原样留着（这是它一直以来的行为），但不会被当成生效的包
@@ -17495,6 +17514,37 @@ test('扩展包的子条目可以单独开：只写子条目 id 只开那一条�
     const i = EXPANSIONS.indexOf(pack);
     if (i >= 0) EXPANSIONS.splice(i, 1);
   }
+});
+
+test('对局中途开收容包只开包本体，不连带开子条目；随后能单独开「破晓之时」', () => {
+  /*
+   * 2026-12-24（用户报的问题）：上帝模式开收容包之后，没法单独开「破晓之时」子条目。
+   * 根因是旧语义「包 id 在 = 子条目全开」：`TOGGLE_RULE` 开 `dawn-time` 成了幂等 no-op。
+   * 新语义（勾选扩展包不默认开启所有子条目）：
+   *   · 开收容包 → 只有 `containment` 生效，`halving` / `dawn-time` 不开；
+   *   · 再开 `dawn-time` → 子条目真的生效（包 id 还在）；
+   *   · 关掉它 → 只剩包本体。
+   */
+  const s = fresh({ expansionIds: [], holdWinner: true });
+  const r1 = applyAction(s, { type: 'TOGGLE_RULE', ruleId: 'containment', on: true });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  const afterPack = activeExpansions(r1.state).map((e) => e.id);
+  assert.ok(afterPack.includes('containment'), '收容包本体开了');
+  assert.ok(!afterPack.includes('dawn-time'), '只开包本体：破晓之时不自动开');
+  assert.ok(!afterPack.includes('halving'), '只开包本体：半衰期也不自动开');
+
+  const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'dawn-time', on: true });
+  assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+  const afterSub = activeExpansions(r2.state).map((e) => e.id);
+  assert.ok(afterSub.includes('containment'), '包本体还在');
+  assert.ok(afterSub.includes('dawn-time'), '再开破晓之时：真的生效了');
+  assert.ok(!afterSub.includes('halving'), '同包没开的半衰期不开');
+
+  const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'dawn-time', on: false });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  const afterOff = activeExpansions(r3.state).map((e) => e.id);
+  assert.ok(afterOff.includes('containment'), '关掉子条目后包本体还在');
+  assert.ok(!afterOff.includes('dawn-time'), '关掉的子条目不再生效');
 });
 
 test('地形自己回答「谁能过」：每条地形定义都写明 passage', () => {

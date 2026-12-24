@@ -128,16 +128,14 @@ export type ItemTable = Record<string, ItemDef>;
 export function itemTableFor(expansionIds: readonly string[]): ItemTable {
   const on = enabledExpansionIds(expansionIds);
   const out: ItemTable = {};
-  /* 包本身开的：它自己 + 它的子条目里的物品（只开某条子条目时也认） */
+  /* 包本身开的：它自己的物品；子条目要写出来才认（2026-12-24 起包开不再自动带出子条目） */
   for (const e of EXPANSIONS) {
     if (on.has(e.id)) {
       for (const d of e.items ?? []) out[d.id] = d;
-      for (const r of e.subRules ?? []) for (const d of r.items ?? []) out[d.id] = d;
-    } else {
-      for (const r of e.subRules ?? []) {
-        if (!on.has(r.id)) continue;
-        for (const d of r.items ?? []) out[d.id] = d;
-      }
+    }
+    for (const r of e.subRules ?? []) {
+      if (!on.has(r.id)) continue;
+      for (const d of r.items ?? []) out[d.id] = d;
     }
   }
   /* 兜底：按 owner 直接查 `Expansion.items`（测试里临时 push 进 EXPANSIONS 的假包、或 `registerItem` 登记进来的物品） */

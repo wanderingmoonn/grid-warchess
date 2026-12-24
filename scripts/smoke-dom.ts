@@ -7849,15 +7849,29 @@ check('上帝模式「世界修改 → 修改扩展包…」：弹窗列出扩�
   packBox.click();
   assert.ok(!saved().config.expansionIds.includes('containment'), '勾上收容包只改草稿：点完成之前这一局还不变');
   assert.ok(d.querySelector('.modal-mask [data-exp="halving"][data-subrule="containment"]'), '收容包下面出现正式子条目「半衰期」');
+  // 2026-12-24：勾上收容包不连带亮子条目，子勾选框要单独勾
+  assert.equal(
+    d.querySelector<HTMLInputElement>('.modal-mask input[data-exp="dawn-time"]')!.checked,
+    false,
+    '勾上收容包：破晓之时不会跟着变亮（包和子条目各是各的）',
+  );
   // 点「完成」→ 草稿真正落到这一局
   click('.modal-mask [data-act="done"]');
   assert.ok(saved().config.expansionIds.includes('containment'), '点完成 → 这一局开了收容包');
+  assert.ok(!saved().config.expansionIds.includes('dawn-time'), '只开包本体：破晓之时没跟着开');
   assert.equal(d.querySelector('.modal-mask'), null, '点完成后弹窗关闭');
-  // 再打开、取消勾选、点完成 → 关掉
+  // 再打开 → 勾上破晓之时 → 点完成：包开着时也能单独开子条目
+  click('#side [data-act="god-exp-edit"]');
+  d.querySelector<HTMLInputElement>('.modal-mask input[data-exp="dawn-time"]')!.click();
+  click('.modal-mask [data-act="done"]');
+  assert.ok(saved().config.expansionIds.includes('containment'), '包本体还在');
+  assert.ok(saved().config.expansionIds.includes('dawn-time'), '包开着时单独开破晓之时：这一局开了它');
+  // 再打开、取消勾选收容包、点完成 → 关掉（同包子条目一起关）
   click('#side [data-act="god-exp-edit"]');
   d.querySelector<HTMLInputElement>('.modal-mask input[data-exp="containment"]:not([data-subrule])')!.click();
   click('.modal-mask [data-act="done"]');
-  assert.ok(!saved().config.expansionIds.includes('containment'), '取消勾选并点完成 → 这一局关掉它');
+  assert.ok(!saved().config.expansionIds.includes('containment'), '取消勾选并点完成 → 这一局关掉收容包');
+  assert.ok(!saved().config.expansionIds.includes('dawn-time'), '关包本体：同包子条目一起关掉');
 });
 
 check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种之前；点时代就直接拿城市笔刷', () => {

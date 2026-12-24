@@ -135,9 +135,9 @@ export const DEFAULT_CONFIG: MatchConfig = {
    * 全部无条件生效。
    */
   /*
-   * 2026-12-20 R2 / C 步（用户定 (b)）：默认 = 「战术与规则机制」整包 + 只勾血战、先后手补偿两条。
-   * 这是「包 id + 同包部分子条目 id」的写法，`resolveExpansionSelection` 认：
-   * = 整包里只开这几条（同包其余 10 条不算），开局实际生效的仍是这两条。
+   * 默认 = 「战术与规则机制」包本体 + 血战、先后手补偿两条子条目。
+   * 2026-12-24 起包 id 和子条目 id 各是各的：包本体开着只带包自己的内容（tactics 包本体不带钩子），
+   * 两条子条目是写出来的那两条（同包其余 10 条不开）。
    */
   expansionIds: ['tactics', 'bloodbath', 'turn-order-comp'],
   enabledUnits: Object.keys(UNIT_TYPES),
@@ -884,47 +884,25 @@ export function createMatch(
       // 前置没满足的整条剔掉——配置里留着它也没用，反而会让"这局开了什么"
       // 在存档里显示成一句谎话。
       /*
-       * 2026-12-20 R2 / A 步 + C 步：state.config.expansionIds 要留住**写法本身**——
-       * 默认配置是「tactics + 只勾血战、先后手补偿」：包 id 和那两条子条目都在，
-       * 读回来走 resolveExpansionSelection 才知道是「整包只勾这两条」而不是整包全开。
+       * 2026-12-24：state.config.expansionIds 写的是「这次真开了哪些」——
+       * 包本体（包 id）+ 写出来的子条目 id。**包开不再自动带出子条目**（用户 2026-12-24 定），
+       * 所以 `['tactics', 'bloodbath', 'turn-order-comp']` 读回来就是「包本体 + 这两条子条目」，
+       * 不会再变成 12 条全开。
        * 规则：按注册顺序排（钩子顺序要稳定）；前置没满足的剔掉；
-       *   包整开且同包没有要留的子条目 → 写包 id；
-       *   包 + 同包只勾了几条 → 写包 id + 那几条（子条目在前置里被剔掉了就只留包 → 整包）。
+       *   包生效 → 写包 id；子条目生效（原文写了它 + 前置满足）→ 写子条目 id。
+       * 不认识的 id / 前置冲突被剔掉的一律丢掉（和改前一样）。
        */
       expansionIds: (() => {
-        /*
-         * 2026-12-20 R2 / A 步 + C 步：子条目 id（`Expansion.subRules` 里的）要留下来，
-         * 默认配置那种「包 + 同包只勾了几条」的写法也要原样保留（不能压成 `['tactics']`）。
-         * 三种写法：
-         *   · 整包（包 id 在原文、同包没写子条目；或同包子条目写全了）→ `[包 id]`；
-         *   · 包 + 同包部分子条目 → `[包 id, ...活着的那几条]`；
-         *   · 只写子条目 → 活着的那几条。
-         * 不认识的 id / 前置冲突被剔掉的一律丢掉（和改前一样）。
-         */
         const picked = enabledExpansionIds(wantExpansions);
         /* 旧别名（fantasy-heroes → fantasy）要先过表；不能用 normalizeExpansionIds——
-         * 它会把「tactics + 子条目」压成 `['tactics']`，这里要的正是原文写法 */
+         * 它会把「包 + 子条目」压成 `['tactics']`，子条目就丢了 */
         const listed = new Set(aliasExpansionIds(wantExpansions));
         const out: string[] = [];
         for (const e of EXPANSIONS) {
-          const subs = e.subRules ?? [];
-          const subIds = subs.map((r) => r.id);
-          const rawSubs = subIds.filter((id) => listed.has(id));
-          const partialRaw = listed.has(e.id) && rawSubs.length > 0 && rawSubs.length < subs.length;
-          if (picked.has(e.id)) {
-            // 整包生效（含「包 + 写全子条目」被归一成包）
-            if (partialRaw) out.push(e.id, ...subs.filter((r) => picked.has(r.id)).map((r) => r.id));
-            else out.push(e.id);
-            continue;
+          if (picked.has(e.id)) out.push(e.id);
+          for (const r of e.subRules ?? []) {
+            if (listed.has(r.id) && picked.has(r.id)) out.push(r.id);
           }
-          const liveSubs = subIds.filter((id) => rawSubs.includes(id) && picked.has(id));
-          if (partialRaw) {
-            // 包 + 同包只勾几条：picked 里只有子条目、包本身不在；包活着（至少一条子条目活着）就原样保留写法
-            if (liveSubs.length > 0) out.push(e.id, ...liveSubs);
-            continue;
-          }
-          // 只写子条目：活着的那几条
-          out.push(...liveSubs);
         }
         return out;
       })(),
@@ -941,10 +919,6 @@ export function createMatch(
       // 关掉的那些也要活进 config：兵种池弹层靠它把"关着"的格子画回去，
       // 少了这一行，下一局打开面板会看到整排船又亮了起来。
       disabledUnits: Array.from(disabled).filter((id) => catalog[id]),
-      /* 2026-12-24 R4 / D 步：显式关掉的世界规则子条目（测试/关卡用「只要收容物本体」） */
-      ...(Array.isArray(config.disabledSubRules) && config.disabledSubRules.length > 0
-        ? { disabledSubRules: [...config.disabledSubRules] }
-        : {}),
       // 人数必须活进 state.config：席位（谁上场、轮到谁、谁还活着）全靠它，
       // 和上面那些开关一样，这个是逐个白名单抄的，漏一个就等于被吃掉。
       playerCount,
