@@ -1,7 +1,7 @@
 /**
  * 「收容」扩展包 —— 装配车间。
  *
- * 这个文件**不含任何业务逻辑**：只负责把各收容物（`statue/`，以后加 `other/<名字>/`）
+ * 这个文件**不含任何业务逻辑**：只负责把各收容物模块（`statue/`、`wax/`、`spiral-road/`、`halving/`、`normal/`…）
  * 和包级工具（`common/`、`constants.ts`）拼成 `CONTAINMENT`（`Expansion` 对象）。
  * 详见 `./README.md`。
  */
@@ -416,7 +416,6 @@ export const CONTAINMENT: Expansion = {
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
    * `SUPER_SENSE_ABILITY`（包内共用能力）不属于任何一只收容物，放在最后补进来。
-   * （F 步已清理两条验收探针：地形 `silt-probe`、物品 `probe-item`。）
    */
   ...(() => {
     const assembled = assembleContainment([...CONTAINMENT_MODULES]);
@@ -438,7 +437,7 @@ export const CONTAINMENT: Expansion = {
  * 「未进场的收容物」候选清单：螺旋路触发时用来随机挑一只"没进场的"。
  * 清单 = 本包全部收容物：各模块的兵种 / 物品 / 地形 + 子条目（世界规则）；哪个「在场」由
  * `spiral-road/release.ts` 扫描全场判定（地图/单位/掉落/背包/能力/已启用规则）。
- * 探针（`hidden: true`）不算正式收容物，不进清单。
+ * `hidden: true` 的测试子条目不算正式收容物，不进清单。
  *
  * 同一只收容物可能有多种形态：**每种形态**定义上都可用 `traits['containment:anomaly']`
  * 写下它属于哪一只收容物（兵种 `UnitTypeDef.traits` / 地形 `TerrainDef.traits`；

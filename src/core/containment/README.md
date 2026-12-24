@@ -17,7 +17,7 @@
 |---|---|---|
 | `../containment-packs.ts` | **根入口薄壳**：re-export `CONTAINMENT` 和旧常量 | 只有两行 export，**不加逻辑**。`expansions.ts` / 测试只认它 |
 | `index.ts` | **装配车间**：把各收容物的 `*_MODULE` 拼成 `CONTAINMENT`（`Expansion` 对象）；`CONTAINMENT_MODULES` 是收容物模块的唯一清单，`assembleContainment()` 负责拼装 | 加一只收容物 = 在 `CONTAINMENT_MODULES` 里加一项 |
-| `proving-terrain.ts` / `proving-rule.ts` / `proving-item.ts` | **验收用测试内容**：`silt-probe` / `probe-rule` / `probe-item` | 只验证「扩展包能带地形/子条目/物品」的链路，**不是真内容**（R4 F 步清理） |
+| `proving-rule.ts` | **子条目清单**（`CONTAINMENT_SUB_RULES`：半衰期 / 破晓之时 / 常态 / 死亡终结） | 文件名是历史遗留（原是 `probe-rule` 验收探针；探针 2026-12-25 已清，现在只给 `CONTAINMENT.subRules` 当清单） |
 | `constants.ts` | 包 id、占位状态、跨收容物共用的 custom 键（`containment:uncontrolled`） | 纯常量 + `registerStatus` |
 | `common/` | **包内共用**（不属于某一个收容物） | 见下 |
 | `common/info-depth.ts` | **信息深度的全部口径与比较**（`depthGate` / `killGate` / `statusRemoveGate` / `damageReduceGate` / `makeDamageReduceGate`） | 深度比较只住这一处，别在别处再写一份 |
@@ -79,7 +79,7 @@ data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
 | 单位型 | `units` + `abilities` + `unitAi` + `marks` | 单位身上的**能力**（`AbilityDef.hooks`）或 `hooks` |
 | 地形型 | `terrainDefs`（`owner:'containment'`）+ `abilities` + `hooks` | 地形能力 `mount:'terrain'` + `terrainHooks`；跨格钩子走 `hooks` |
 | 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品写 `ability` 指到自己的**能力**；物品向钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`（见 §5） |
-| 世界规则型 | `subRules` 子条目（`containment/<名字>/rule.ts` 导出 `Expansion`）+ 它的 `hooks` | **下一步做（R4 D）**；骨架照 `proving-rule.ts`（`probe-rule`）；规则书要补渲染子条目的 `manualNotes`（见 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §一 D 行） |
+| 世界规则型 | `subRules` 子条目（`containment/<名字>/rule.ts` 导出 `Expansion`）+ 它的 `hooks` | 已做完 4 条（半衰期 / 破晓之时 / 常态 / 死亡终结）；加进 `proving-rule.ts` 的 `CONTAINMENT_SUB_RULES`；见 `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` |
 | 能力型 | `abilities` + `hooks`（`units: []`） | 还没做过（R4 E 行）——做之前先看 §5 |
 
 ### 第 1 步：建文件夹（一物一文件夹）
@@ -239,6 +239,7 @@ export const SOME_ITEM: ItemDef = {
 - 兵种定义上**已经没有**写死的机制字段（`passThrough` / `amphibious` / `leapTerrain` 等都挪到能力上了）；
 - 地形型两部（螺旋路 / 献祭池）的能力挂了 `terrainHooks`，但跨格钩子仍在模块级 `hooks`（见 §5）。
 - 物品能力化：`ItemDef.ability` + 能力钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`；收容包 4 件 + 修真 3 颗丹药已迁；详见 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`。
-- **收容物现状（2026-12-24）**：共 **20 只**——单位型 7 只 + 地形型 2 只（螺旋路 / 献祭池）+ 物品型 9 只（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）；另有 3 个验收探针（`silt-probe` / `probe-rule` / `probe-item`，R4 F 步清理）。
+- **收容物现状（2026-12-25）**：单位型 7 只（雕像 / 增殖蜡像 / 恐怖老人 / 不灭孽蜥 / 鸡人 / 瘦长鬼影 / 巨型海鳗）+ 地形型 2 只（螺旋路 / 献祭池）+ 物品型 9 只（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷；现实稳定锚也有建筑/可移动形态的兵种）+ 世界规则型 4 只（半衰期 / 破晓之时 / 常态 / 死亡终结）；三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）**已清理**（R4 F 步，2026-12-25）。
 - **第二批（已实现，2026-12-23）**：烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷，设计+落地记录 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
-- **下一步（2026-12-24）**：R4 **D 世界规则型收容物**（`CONTAINMENT.subRules` 子条目）→ `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §一 D 行。
+- **世界规则型（2026-12-24~25）**：半衰期 / 破晓之时 / 常态 / 死亡终结 → `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`。
+- **现实稳定锚（2026-12-25 用户定）**：不带自己的阵营（不写 `seat`）；进场时归「离它最近的非收容物阵营的单位或城市」那一方（`reality-anchor/placement.ts` 的 `anchorOwnerNearest` / `settleAnchorOwner`，在 `onUnitSpawned` 里调）。

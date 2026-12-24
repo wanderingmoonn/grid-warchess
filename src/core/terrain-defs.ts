@@ -144,9 +144,9 @@ export interface TerrainDef {
   /** 归谁 */
   owner: TerrainOwner;
   /**
-   * **验收探针 / 测试地形**：不算真内容——规则照常认它（`terrainDefs` /
+   * **测试地形**：不算真内容——规则照常认它（`terrainDefs` /
    * `TERRAIN_DEFS` 里有它），但界面不列出来（上帝模式地形笔刷、百科地形页、地形名表……）。
-   * 和 `ItemDef.hidden` / `Expansion.hidden` 同一个写法。谁加新探针，就加这一行。
+   * 和 `ItemDef.hidden` / `Expansion.hidden` 同一个写法。
    */
   hidden?: boolean;
   /**

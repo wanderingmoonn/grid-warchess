@@ -652,7 +652,7 @@ export function paintTerrainsFor(s: GameState): readonly Terrain[] {
   for (const e of activeExpansions(s)) {
     /* 2026-12-20（R1 / C 步）：名字清单从地形定义派生（`Expansion.terrains` 已删） */
     for (const d of e.terrainDefs ?? []) {
-      /* 验收探针地形（hidden）不进上帝模式笔刷 */
+      /* hidden 的测试地形不进上帝模式笔刷 */
       if (d.hidden === true) continue;
       const t = d.id;
       if (!out.includes(t)) out.push(t);

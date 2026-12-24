@@ -182,7 +182,7 @@ function collectAllAbilities(enabledIds: string[], activeUnits?: Record<string, 
 function collectAllTerrains(enabledIds: string[]): TerrainEntry[] {
   const normEnabled = new Set(normalizeExpansionIds(enabledIds));
   return (Object.entries(TERRAIN_INFO) as Array<[Terrain, (typeof TERRAIN_INFO)[Terrain]]>)
-    /* 验收探针地形（hidden）不在百科地形页列出来 */
+    /* hidden 的测试地形（`TerrainDef.hidden`）不在百科地形页列出来 */
     .filter(([id]) => (TERRAIN_DEFS[id] as { hidden?: boolean } | undefined)?.hidden !== true)
     .map(([id, info]) => {
     const pack = TERRAIN_PACK[id];

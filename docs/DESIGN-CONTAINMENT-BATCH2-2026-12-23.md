@@ -339,8 +339,10 @@ unitDisplayName(s, u)   // rules.ts 或 query.ts，唯一出处
 - 用户实机：上帝模式放一个「现实稳定锚」+ 一个可移动形态，各冒出了一个独立阵营。
 - 原因：两个兵种定义里写了 `seat: {}`（照收容物兵的写法）→ `onUnitSpawned` 认领独立席位 `@reality-anchor`。
 - 修正：`reality-anchor/data.ts` 两个兵种**去掉 `seat`、去掉 `aiProfile`/`aiAutonomy`**——
-  归放它的那一方（玩家）指挥，不做收容物独立阵营、不做单兵 AI 接管。
-  测试 `reality-anchor.test.ts` 加一条：兵种没有 `seat`/`aiProfile`，生成后不出现 `@reality-anchor` 席位。
+  不做收容物独立阵营、不做单兵 AI 接管。
+- **（2026-12-25 用户再改口径）**：进场时**归「离它最近的非收容物阵营的单位或城市」那一方**
+  （`reality-anchor/placement.ts` 的 `anchorOwnerNearest` / `settleAnchorOwner`，在 `onUnitSpawned` 里调；
+  不是固定归放它的那一方，也没有自己的阵营）。测试 `reality-anchor.test.ts` 对应改为断言「按最近的非收容物阵营定归属」。
 
 ### 2. 烤面包机「名字篡改」
 用户两套口径都做（`toaster/aura.ts` 的 `toasterDisplayName` + 核心 `rules.unitDisplayName`）：

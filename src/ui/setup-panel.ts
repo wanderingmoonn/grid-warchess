@@ -1269,7 +1269,7 @@ export function openSetupPanel(
        */
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
-        /* 探针/测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
+        /* 测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
         const subs = (e.subRules ?? []).filter((r) => r.hidden !== true);
         const packOpen = config.expansionIds.includes(e.id);
         const subChecked = (rid: string): boolean => config.expansionIds.includes(rid);

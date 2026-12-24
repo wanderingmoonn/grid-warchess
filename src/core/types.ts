@@ -677,9 +677,8 @@ export interface ItemDef {
    */
   traits?: Record<string, unknown>;
   /**
-   * **验收探针 / 测试物品**（探针不该泄漏到上帝模式「物品增删」面板）。
-   * 只是链路验收用、不是真内容——规则照常认它（`itemTableFor` 查得到），
-   * 但界面（上帝模式物品增删等）不列它。和 `Expansion.hidden` / 验收子条目同一个写法。
+   * **测试物品**：不算真内容——规则照常认它（`itemTableFor` 查得到），
+   * 但界面（上帝模式物品增删等）不列它。和 `TerrainDef.hidden` / `Expansion.hidden` 同一个写法。
    */
   hidden?: boolean;
   /**

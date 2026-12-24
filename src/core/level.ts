@@ -546,7 +546,7 @@ export type LevelTerrain = Exclude<Terrain, 'city' | 'void' | 'bridge'>;
  */
 export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
   Object.values(TERRAIN_DEFS)
-    .filter((d) => d.hidden !== true) /* 验收探针地形（hidden）不进关卡编辑器的地形下拉 */
+    .filter((d) => d.hidden !== true) /* hidden 的测试地形不进关卡编辑器的地形下拉 */
     .map((d) => d.id)
 ).filter((t) => t !== 'city' && t !== 'void' && t !== 'bridge');
 
