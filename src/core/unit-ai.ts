@@ -47,7 +47,9 @@ export function registerUnitAiProfile(p: UnitAiProfile): void {
   REGISTRY.set(p.id, p);
 }
 
-for (const e of EXPANSIONS) {
+/* 2026-12-24 R4 / D 步：子条目（`Expansion.subRules`，世界规则型收容物）也能带 `unitAi`
+ * （如「破晓之时」的「凝胶团块」）——照 items.ts 的做法把 subRules 也扫一遍。 */
+for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])]) {
   for (const p of e.unitAi ?? []) registerUnitAiProfile(p);
 }
 

@@ -35,7 +35,7 @@ import { unitAiProfileOf } from '../../../src/core/unit-ai.ts';
 import { CONTAINMENT as CONT } from '../../../src/core/containment/index.ts';
 
 function flat(extraExpansions = []) {
-  const s = fresh({ expansionIds: ['containment', ...extraExpansions], holdWinner: true });
+  const s = fresh({ expansionIds: ['containment', ...extraExpansions], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.cities = [];
   for (const t of s.tiles) t.cityId = null;

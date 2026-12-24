@@ -73,6 +73,7 @@ export * from './spiral-road/index.ts';
 export * from './sacrifice-pool/index.ts';
 export * from './candy/index.ts';
 export { HALVING_RULE } from './halving/rule.ts';
+export * from './dawn-time/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -395,6 +396,10 @@ export const CONTAINMENT: Expansion = {
     '**可拾取**：相邻的任何阵营单位都可以把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。 <!-- unlock: -->',
     '## 半衰期 <!-- unlock: -->',
     '**半衰期**：每个阵营在自己的回合开始、收入结算之后，这个阵营的所有资源减半（向下取整，1 减半就是 0）。 <!-- unlock: -->',
+    '## 破晓之时 <!-- unlock: -->',
+    '**破晓之时**：每个阵营自己的回合开始时，**位置不和城市（非废墟）或建筑重合**的单位受到最大生命 50% 的无视护甲伤害（飞行单位同样按此判）。 <!-- unlock: -->',
+    '**凝胶团块**：因此死亡的单位原地变成「凝胶团块」——生命 100 / 攻击 100 / 护甲 100 / 移动 2 / 射程 2 / 视野 8 的地面单位，归「破晓之时」独立阵营；优先拆建筑和城市，没有时打单位。 <!-- unlock: -->',
+    '**破晓造物**：凝胶团块免疫「破晓之时」的这条伤害。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
@@ -460,6 +465,7 @@ export function buildUnfieldedCandidates(): Array<{
     'sacrifice-pool': { kind: 'terrain', id: 'sacrifice-pool' },  // 不是收割者
     'reality-anchor': { kind: 'unit', id: 'reality-anchor' },     // 不是可移动形态 / 单兵物品
     'bouncy-ball': { kind: 'unit', id: 'bouncy-ball' },           // 不是物品形态
+    'dawn-time': { kind: 'rule', id: 'dawn-time' },               // 世界规则本身（不是凝胶团块）
   };
   const addForm = (kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;
@@ -480,6 +486,9 @@ export function buildUnfieldedCandidates(): Array<{
   }
   for (const r of CONTAINMENT_SUB_RULES) {
     if (!r.hidden) addForm('rule', r.id, r.name, (r as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
+    /* 2026-12-24 R4 / D 步：子条目也能带兵种（「破晓之时」的凝胶团块）——把它的形态也收进来，
+     * 这样它在场 = 这一只收容物在场；主形态仍是那条世界规则（`ANOMALY_MAIN`）。 */
+    for (const u of r.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
   }
   return out;
 }

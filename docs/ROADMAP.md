@@ -37,6 +37,7 @@
       │  R4 无兵种收容物：地形类（螺旋路 / 献祭池）+ 物品类（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）**全部做完**（2026-12-23）
       │  → docs/HANDOVER-CONTAINMENT-2026-12-23.md · 进度表 → docs/PLAN-CONTAINMENT-ITEMS-2026-12-22.md §一
       │  下一步（2026-12-24 用户定）：**R4 D 世界规则型收容物**（CONTAINMENT.subRules 子条目；缺口与验收见 docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一 D 行）
+      │  —— D1 半衰期 ✅（2026-12-24）、D2 破晓之时 ✅（2026-12-24）；下一步 D3 常态 → D4 死亡终结（方案见 docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md）
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │
       ▼

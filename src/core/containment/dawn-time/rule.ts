@@ -1,0 +1,44 @@
+/**
+ * 收容物 · 世界规则型 · 「破晓之时」（R4 / D2）。
+ *
+ * 子条目（`Expansion` 同形状）· `id: 'dawn-time'`，挂进 `CONTAINMENT_SUB_RULES`。
+ * 出：兵种「凝胶团块」`GEL_DEF` + 单兵 AI `GEL_AI` + 两条能力（`dawn-time-strike` /
+ * `dawn-born`）+ 钩子：
+ *   · `onTurnStart`：这一方回合开始 → 自己方的单位里「不站在城市/建筑上」的受 50% 最大生命
+ *     无视护甲伤害（来源 = `dawn-time-strike`），因此死的原地变成凝胶团块；
+ *   · `rejectEffect`：带「破晓造物」的目标免疫 `dawn-time-strike` 的伤害；
+ *   · `onUnitSpawned`：只开子条目（不开整包）时 `CONTAINMENT.hooks.onUnitSpawned` 不会跑
+ *     （`activeExpansions` 里没有包），这里的 `def.seat` 认领要自己补一遍——
+ *     调 `adoptContainmentSeat` 给凝胶团块认 `@dawn-time` 席位。
+ */
+import type { Expansion } from '../../expansions.ts';
+import type { AbilityDef } from '../../abilities.ts';
+import { GEL, GEL_DEF, DAWN_TIME, DAWN_TIME_SEAT_KEY, DAWN_TIME_SEAT_NAME } from './data.ts';
+import { DAWN_TIME_ABILITY_DEF, DAWN_BORN_ABILITY_DEF } from './abilities.ts';
+import { settleDawnTimeOnTurnStart, dawnTimeReject } from './hooks.ts';
+import { GEL_AI } from './ai.ts';
+
+export const DAWN_TIME_ABILITIES: AbilityDef[] = [DAWN_TIME_ABILITY_DEF, DAWN_BORN_ABILITY_DEF];
+
+export const DAWN_TIME_RULE: Expansion = {
+  id: DAWN_TIME,
+  name: '破晓之时',
+  blurb: '不和城市/建筑重合的单位每回合受 50% 生命伤害；死掉的会原地变成凝胶团块。',
+  summary:
+    '每个阵营自己的回合开始时，脚下不和城市（非废墟）或建筑重合的单位受到最大生命 50% 的无视护甲伤害；' +
+    '因此死亡的单位原地变成「凝胶团块」，它会去拆建筑和城市。',
+  units: [GEL_DEF],
+  abilities: DAWN_TIME_ABILITIES,
+  unitAi: [GEL_AI],
+  hooks: {
+    onTurnStart: (c) => {
+      settleDawnTimeOnTurnStart(c.state, c.api, c.player);
+    },
+    rejectEffect: (c) => dawnTimeReject(c),
+    onUnitSpawned: (c) => {
+      /* 只开子条目（不开整包）时，包的 onUnitSpawned 不会跑 → 这里按兵种 seat 自己认领 */
+      if (c.unit.type !== GEL) return;
+      c.api.adoptContainmentSeat(c.state, c.unit, DAWN_TIME_SEAT_NAME, DAWN_TIME_SEAT_KEY);
+    },
+  },
+};

@@ -941,6 +941,10 @@ export function createMatch(
       // 关掉的那些也要活进 config：兵种池弹层靠它把"关着"的格子画回去，
       // 少了这一行，下一局打开面板会看到整排船又亮了起来。
       disabledUnits: Array.from(disabled).filter((id) => catalog[id]),
+      /* 2026-12-24 R4 / D 步：显式关掉的世界规则子条目（测试/关卡用「只要收容物本体」） */
+      ...(Array.isArray(config.disabledSubRules) && config.disabledSubRules.length > 0
+        ? { disabledSubRules: [...config.disabledSubRules] }
+        : {}),
       // 人数必须活进 state.config：席位（谁上场、轮到谁、谁还活着）全靠它，
       // 和上面那些开关一样，这个是逐个白名单抄的，漏一个就等于被吃掉。
       playerCount,

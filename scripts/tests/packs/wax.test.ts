@@ -17,7 +17,7 @@ import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
-  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+  const s = fresh({ expansionIds: ['containment'], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.units = [];
   refreshMemory(s);

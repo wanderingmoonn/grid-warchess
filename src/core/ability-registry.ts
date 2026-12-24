@@ -27,7 +27,10 @@ import { injectAbilitySkillLookup } from './containment/common/skill-grant-hook.
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
 for (const a of CORE_ABILITIES) byId.set(a.id, a);
-for (const e of EXPANSIONS) {
+/* 2026-12-24 R4 / D 步：子条目（`Expansion.subRules`，世界规则型收容物）也能带能力——
+ * 以前这里只扫顶层，子条目的能力查不到（`infoDepth` 读成 0、钩子也不跑）。
+ * 照 `items.ts` 的处理：顶层之后把每个包的 subRules 也扫一遍（同 id 仍不覆盖）。 */
+for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])]) {
   for (const a of e.abilities ?? []) {
     if (!byId.has(a.id)) byId.set(a.id, a);
   }

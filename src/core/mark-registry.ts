@@ -14,7 +14,8 @@ import { EXPANSIONS } from './expansions.ts';
 import { allMarkKinds, markKindOf, registerMarkKind } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 
-for (const e of EXPANSIONS) {
+/* 2026-12-24 R4 / D 步：子条目（`Expansion.subRules`）也能带 `marks`——照 items.ts 也扫一遍。 */
+for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])]) {
   for (const k of e.marks ?? []) {
     registerMarkKind(k);
   }

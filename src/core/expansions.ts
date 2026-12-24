@@ -2867,10 +2867,16 @@ let lastActive: Expansion[] = [];
  */
 let lastCanon: string[] = [];
 
+/** 上一次命中时的那份 `config.disabledSubRules`（拼成串比：变了就得重算） */
+let lastDisabledKey = '';
+
 /** 按配置里勾选的顺序取出启用的扩展（顺序固定，保证确定性） */
 export function activeExpansions(state: GameState): Expansion[] {
   const raw = state.config.expansionIds;
-  if (raw.length === lastCanon.length) {
+  /* 2026-12-24 R4 / D 步：`config.disabledSubRules`（显式关掉的世界规则子条目）也要进缓存键 */
+  const disabledRaw = state.config.disabledSubRules;
+  const disabledKey = Array.isArray(disabledRaw) && disabledRaw.length > 0 ? disabledRaw.join(',') : '';
+  if (raw.length === lastCanon.length && disabledKey === lastDisabledKey) {
     let same = true;
     for (let i = 0; i < raw.length; i += 1) {
       const id = raw[i]!;
@@ -2888,12 +2894,14 @@ export function activeExpansions(state: GameState): Expansion[] {
    * 「包 + 同包只勾了几条」（默认配置就是后者），再走 enabledExpansionIds 判前置/冲突。
    */
   const selected = resolveExpansionSelection(raw);
-  const key = selected.join('|');
+  const key = selected.join('|') + (disabledKey ? `\u0000${disabledKey}` : '');
   lastCanon = raw.map((id) => MERGED_INTO[id] ?? id);
+  lastDisabledKey = disabledKey;
   if (key === lastIdsKey) {
     return lastActive;
   }
   // 命中 false：selected 变了，下面重建 lastActive（lastCanon 已经指向新的原文写法）
+  const disabled = new Set<string>(Array.isArray(disabledRaw) ? disabledRaw : []);
   const out: Expansion[] = [];
   const on = enabledExpansionIds(selected);
   for (const id of selected) {
@@ -2904,12 +2912,14 @@ export function activeExpansions(state: GameState): Expansion[] {
        * 包 id 出现＝包内所有子条目都算开（用户 2026-12-20 定）：包本身先推，
        * 再把它的每条子条目按包内顺序推上来——调用方对 `activeExpansions` 循环
        * `e.hooks.xxx` 时，子条目的钩子天然跟着参与，零改动。
+       * 例外：`config.disabledSubRules` 里点名的子条目跳过（2026-12-24）。
        */
       out.push(e);
-      if (e.subRules) for (const r of e.subRules) out.push(r);
+      if (e.subRules) for (const r of e.subRules) if (!disabled.has(r.id)) out.push(r);
       continue;
     }
     /* 子条目（2026-12-20 R2 / A 步）：它和包同形状，直接当一条规则进数组 */
+    if (disabled.has(id)) continue;
     const sub = subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id);
     if (sub) out.push(sub);
   }

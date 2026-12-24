@@ -26,7 +26,7 @@ import {
 
 /** 一片平地、城清光、单位清光（自己摆场景） */
 function flat(extraExpansions = []) {
-  const s = fresh({ expansionIds: ['containment', ...extraExpansions], holdWinner: true });
+  const s = fresh({ expansionIds: ['containment', ...extraExpansions], disabledSubRules: ['halving', 'dawn-time'], holdWinner: true });
   for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
   s.cities = [];
   for (const t of s.tiles) t.cityId = null;

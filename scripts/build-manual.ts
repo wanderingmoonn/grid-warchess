@@ -862,8 +862,9 @@ for (const e of EXPANSIONS) {
  *
  * 注意 `ALL_UNIT_DEFS` 上面那一行**不过滤**：查名字时仍需要它们。
  */
-const liveUnits = (p: { units?: UnitTypeDef[] }): UnitTypeDef[] =>
-  (p.units ?? []).filter((u) => !u.legacy);
+const liveUnits = (p: { units?: UnitTypeDef[]; subRules?: readonly { units?: UnitTypeDef[] }[] }): UnitTypeDef[] =>
+  /* 2026-12-24 R4 / D 步：子条目也能带兵种（「破晓之时」的凝胶团块）——兵种表把它一起列出来 */
+  [...(p.units ?? []), ...(p.subRules ?? []).flatMap((r) => r.units ?? [])].filter((u) => !u.legacy);
 
 const manualNameOf = (id: string): string => ALL_UNIT_DEFS[id]?.name ?? id;
 
