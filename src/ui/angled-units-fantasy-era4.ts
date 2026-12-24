@@ -1343,31 +1343,58 @@ function drawPhoenixTalon(
 
 function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const f0 = opts.dim ? '#f0e8c8' : '#fffce0';
-  const f1 = opts.dim ? '#e0d2a8' : '#ffea6b';
-  const f2 = opts.dim ? '#c29e74' : '#ff8618';
-  const f3 = opts.dim ? '#966858' : '#d42412';
+  const diving = (((opts.unit as { status?: Record<string, number> } | undefined)?.status?.['hero-dive'] ?? 0) > 0);
+  const pureFire = diving && !opts.dim;
+  const f0 = pureFire ? '#ffffff' : opts.dim ? '#f0e8c8' : '#fffce0';
+  const f1 = pureFire ? '#fff599' : opts.dim ? '#e0d2a8' : '#ffea6b';
+  const f2 = pureFire ? '#ff9618' : opts.dim ? '#c29e74' : '#ff8618';
+  const f3 = pureFire ? '#ff2a08' : opts.dim ? '#966858' : '#d42412';
+  const fireMat = pureFire ? { ...m, edge: 'rgba(255, 198, 64, 0.85)', goldLit: '#fff8b8', goldMid: '#ffae24' } : m;
+  const firePal = pureFire ? { ...pal, mid: '#ff7812', lit: '#fff178', shade: '#e82608' } : pal;
   const f = opts.pose?.joints?.front;
-  const w = wingStroke(opts, 2.8, 0.4, 1.2);
+  const w = wingStroke(opts, pureFire ? 4.1 : 2.8, 0.4, pureFire ? 1.38 : 1.2);
+  const flameT = opts.idle ? opts.idle.wheel * 4.2 : opts.march ? opts.march.travel * 0.25 : opts.combat ? opts.combat.elapsed * 0.02 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.4 : 1.2;
   drawGroundShadow(ctx, 0.4, sy, 13.8 * w.shadowScale, 4.4 * w.shadowScale, opts.airborne ? 0.24 : 0.36);
-  if (opts.airborne) {
+  if (opts.airborne || pureFire) {
     ctx.beginPath();
-    ctx.ellipse(0.4, sy, 12.4 * w.shadowScale, 3.8 * w.shadowScale, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = opts.dim ? 'rgba(210, 175, 110, 0.3)' : 'rgba(255, 152, 36, 0.48)';
-    ctx.lineWidth = 0.85;
+    ctx.ellipse(0.4, sy, (pureFire ? 15.2 : 12.4) * w.shadowScale, (pureFire ? 4.8 : 3.8) * w.shadowScale, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = pureFire ? 'rgba(255, 136, 22, 0.88)' : opts.dim ? 'rgba(210, 175, 110, 0.3)' : 'rgba(255, 152, 36, 0.48)';
+    ctx.lineWidth = pureFire ? 1.6 : 0.85;
     ctx.stroke();
+    if (pureFire) {
+      ctx.beginPath();
+      ctx.ellipse(0.4, sy, 10.4 * w.shadowScale, 3.1 * w.shadowScale, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 244, 150, 0.75)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
   }
 
   ctx.save();
   ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, w.lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.16 : 0) + w.pitch);
+  ctx.rotate((f ? (f.strike - f.load) * 0.16 : 0) + w.pitch + (pureFire ? 0.12 : 0));
+
+  // 烈焰俯冲状态：周身爆燃的纯粹太阳烈焰日冕底光！
+  if (pureFire) {
+    ctx.save();
+    const corona = ctx.createRadialGradient(1.2, -16.5, 2.5, 0.0, -16.0, 26.0);
+    corona.addColorStop(0, 'rgba(255, 255, 232, 0.82)');
+    corona.addColorStop(0.38, 'rgba(255, 194, 46, 0.56)');
+    corona.addColorStop(0.72, 'rgba(255, 68, 12, 0.32)');
+    corona.addColorStop(1, 'rgba(220, 20, 0, 0)');
+    ctx.fillStyle = corona;
+    ctx.beginPath();
+    ctx.arc(0.4, -16.0, 26.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // 1. 远侧高扬飞翼（与近翼同向同步三段关节振翅）
-  drawSoaringPhoenixWing(ctx, pal, m, {
+  drawSoaringPhoenixWing(ctx, firePal, fireMat, {
     ox: 1.6,
     oy: -16.8,
     scaleX: 0.86,
@@ -1382,7 +1409,7 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   });
 
   // 2. 飘逸超长 S 形流火凤尾翎（三条修长火缎带自尾根顺风卷舞）
-  const tailWave = Math.sin(w.ph - 1.1) * 1.1;
+  const tailWave = Math.sin(w.ph - 1.1) * (pureFire ? 1.8 : 1.1);
   const drawTailStreamer = (
     c1x: number,
     c1y: number,
@@ -1401,25 +1428,25 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
     ctx.fillStyle = col;
     ctx.fill();
     ctx.strokeStyle = f0;
-    ctx.lineWidth = 0.4;
+    ctx.lineWidth = pureFire ? 0.65 : 0.4;
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(tx, ty + tailWave, 1.0, 0, Math.PI * 2);
+    ctx.arc(tx, ty + tailWave, pureFire ? 1.4 : 1.0, 0, Math.PI * 2);
     ctx.fillStyle = f0;
     ctx.fill();
   };
-  drawTailStreamer(-12.6, -8.0, -17.6, -13.6, -23.4, -10.4, 1.25, f3);
-  drawTailStreamer(-12.2, -5.6, -18.2, -8.6, -22.6, -3.2, 1.35, f2);
-  drawTailStreamer(-10.2, -4.4, -13.4, -1.6, -17.6, 0.8, 1.1, f1);
+  drawTailStreamer(-12.6, -8.0, -17.6, -13.6, -23.4, -10.4, pureFire ? 1.7 : 1.25, f3);
+  drawTailStreamer(-12.2, -5.6, -18.2, -8.6, -22.6, -3.2, pureFire ? 1.8 : 1.35, f2);
+  drawTailStreamer(-10.2, -4.4, -13.4, -1.6, -17.6, 0.8, pureFire ? 1.45 : 1.1, f1);
 
   // 3. 远侧紧收金色猛禽利爪
-  drawPhoenixTalon(ctx, 1.4, -9.2, 0.88, m.goldLit, m.goldMid, m.edge);
+  drawPhoenixTalon(ctx, 1.4, -9.2, 0.88, fireMat.goldLit, fireMat.goldMid, fireMat.edge);
 
-  // 4. 流线型 3/4 斜飞神鸟凤躯（修长收束、前挺胸脯、后收尾根）
+  // 4. 流线型 3/4 斜飞神鸟凤躯（俯冲时化作炽白金核的纯粹烈焰躯体！）
   const bodyGrad = ctx.createLinearGradient(-6.8, -10.0, 6.8, -18.6);
-  bodyGrad.addColorStop(0, f3);
-  bodyGrad.addColorStop(0.42, f2);
-  bodyGrad.addColorStop(1, f1);
+  bodyGrad.addColorStop(0, pureFire ? f2 : f3);
+  bodyGrad.addColorStop(0.45, pureFire ? f1 : f2);
+  bodyGrad.addColorStop(1, pureFire ? f0 : f1);
   ctx.beginPath();
   ctx.moveTo(-6.8, -10.4);
   ctx.bezierCurveTo(-3.4, -16.8, 2.2, -18.8, 5.8, -17.4);
@@ -1428,43 +1455,42 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.closePath();
   ctx.fillStyle = bodyGrad;
   ctx.fill();
-  ctx.strokeStyle = m.edge;
+  ctx.strokeStyle = fireMat.edge;
   ctx.lineWidth = 0.54;
   ctx.stroke();
-  magicGlow(ctx, opts, 1.6, -14.2, 6.4, f2, 0.5);
+  magicGlow(ctx, opts, 1.6, -14.2, pureFire ? 11.2 : 6.4, pureFire ? '#fff280' : f2, 0.5);
 
-  // 优雅贴合胸线的阵营色凤胸饰羽（弧形羽毛纹，非方块贴片）
+  // 优雅贴合胸线的阵营色凤胸饰羽（俯冲时燃烧为炽金火羽）
   ctx.beginPath();
   ctx.moveTo(1.4, -16.8);
   ctx.quadraticCurveTo(5.8, -16.6, 6.2, -13.2);
   ctx.quadraticCurveTo(3.2, -11.4, 0.2, -13.0);
   ctx.quadraticCurveTo(1.4, -14.8, 1.4, -16.8);
   ctx.closePath();
-  ctx.fillStyle = pal.mid;
+  ctx.fillStyle = firePal.mid;
   ctx.fill();
   ctx.strokeStyle = f1;
   ctx.lineWidth = 0.45;
   ctx.stroke();
-  poly(ctx, [[2.2, -16.0], [5.2, -15.4], [3.6, -13.0]], pal.lit);
+  poly(ctx, [[2.2, -16.0], [5.2, -15.4], [3.6, -13.0]], firePal.lit);
 
   // 近侧立体金色猛禽利爪（从腹下羽毛收束探出）
-  drawPhoenixTalon(ctx, -1.0, -8.8, 1.0, m.goldLit, m.goldMid, m.edge);
+  drawPhoenixTalon(ctx, -1.0, -8.8, 1.0, fireMat.goldLit, fireMat.goldMid, fireMat.edge);
 
-  // 5. 纤细修长的 S 形神鸟优雅长颈（收细至 1.6~2.1 宽，彻底告别粗鹅颈！）
+  // 5. 纤细修长的 S 形神鸟优雅长颈
   ctx.beginPath();
   ctx.moveTo(4.0, -17.2);
   ctx.bezierCurveTo(4.4, -20.8, 7.6, -23.4, 9.8, -24.4);
   ctx.lineTo(10.8, -23.0);
   ctx.bezierCurveTo(8.8, -21.4, 6.8, -19.0, 6.2, -15.6);
   ctx.closePath();
-  ctx.fillStyle = f1;
+  ctx.fillStyle = pureFire ? f0 : f1;
   ctx.fill();
-  ctx.strokeStyle = m.edge;
+  ctx.strokeStyle = fireMat.edge;
   ctx.lineWidth = 0.48;
   ctx.stroke();
 
-  // 6. 俊逸锐利的猛禽凤首 + 弧形流火长凤冠（迎风顺掠的火焰长翎，极帅！）
-  // 流线后掠的三道火焰凤冠翎（先画于头后缘）
+  // 6. 俊逸锐利的猛禽凤首 + 弧形流火长凤冠
   ctx.beginPath();
   ctx.moveTo(9.4, -25.4);
   ctx.bezierCurveTo(6.4, -29.2, 2.2, -30.4, -1.8, -28.8);
@@ -1472,7 +1498,7 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.closePath();
   ctx.fillStyle = f3;
   ctx.fill();
-  ctx.strokeStyle = m.edge;
+  ctx.strokeStyle = fireMat.edge;
   ctx.lineWidth = 0.36;
   ctx.stroke();
 
@@ -1492,7 +1518,7 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.fillStyle = f2;
   ctx.fill();
 
-  // 精致流线猛禽凤首（棱角眉脊 + 弯钩金喙）
+  // 精致流线猛禽凤首
   ctx.beginPath();
   ctx.moveTo(8.4, -24.2);
   ctx.quadraticCurveTo(9.4, -26.2, 12.2, -25.6);
@@ -1501,7 +1527,7 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.closePath();
   ctx.fillStyle = f0;
   ctx.fill();
-  ctx.strokeStyle = m.edge;
+  ctx.strokeStyle = fireMat.edge;
   ctx.lineWidth = 0.44;
   ctx.stroke();
   // 锋利下弯黄金鹰喙
@@ -1510,18 +1536,18 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.quadraticCurveTo(15.2, -24.6, 16.4, -22.6);
   ctx.quadraticCurveTo(14.4, -23.0, 12.2, -23.2);
   ctx.closePath();
-  ctx.fillStyle = m.goldLit;
+  ctx.fillStyle = fireMat.goldLit;
   ctx.fill();
-  ctx.strokeStyle = m.edge;
+  ctx.strokeStyle = fireMat.edge;
   ctx.lineWidth = 0.4;
   ctx.stroke();
-  // 凌厉火凤凤目（深红眼线 + 炽金瞳孔）
-  poly(ctx, [[10.2, -24.8], [12.0, -24.5], [11.0, -23.9]], '#b81d0e');
+  // 凌厉火凤凤目
+  poly(ctx, [[10.2, -24.8], [12.0, -24.5], [11.0, -23.9]], pureFire ? '#ff4400' : '#b81d0e');
   ctx.fillStyle = f0;
   ctx.fillRect(10.8, -24.6, 0.65, 0.42);
 
   // 7. 近侧宏大斜掠主飞翼（与远翼同向同步爆发下拍！）
-  drawSoaringPhoenixWing(ctx, pal, m, {
+  drawSoaringPhoenixWing(ctx, firePal, fireMat, {
     ox: -0.2,
     oy: -15.2,
     scaleX: 1.05,
@@ -1535,12 +1561,60 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
     f3,
   });
 
-  // 8. 飞掠轨迹散落的炽金余烬火星
-  ctx.fillStyle = f0;
-  for (const [ex, ey, er] of [[-18.6, -27.2, 0.72], [-22.4, -14.2, 0.62], [11.2, -32.6, 0.68], [-9.4, -3.2, 0.58]] as const) {
-    ctx.beginPath();
-    ctx.arc(ex, ey, er, 0, Math.PI * 2);
-    ctx.fill();
+  // 8. 烈焰俯冲专属：全身翻腾燃烧的纯粹火舌 + 高速尾流余烬星雨！
+  if (pureFire) {
+    ctx.save();
+    // 沿躯干、羽翼与头冠熊熊窜起的 7 道动态火舌
+    const tongues: ReadonlyArray<readonly [number, number, number, number]> = [
+      [-10.5, -16.5, 6.2, 0.0],
+      [-5.2, -21.0, 7.6, 1.1],
+      [1.8, -22.2, 8.2, 2.2],
+      [7.4, -26.4, 6.4, 3.1],
+      [4.5, -14.5, 6.8, 4.0],
+      [-14.2, -11.5, 5.8, 5.0],
+      [-2.0, -10.0, 5.4, 5.8],
+    ];
+    for (const [tx, ty, h, phOff] of tongues) {
+      const flick = Math.sin(flameT + phOff) * 2.1;
+      const sway = Math.cos(flameT * 1.3 + phOff) * 1.6;
+      const fh = h + flick * 0.65;
+      ctx.globalAlpha = 0.84;
+      ctx.fillStyle = '#ff6a00';
+      ctx.beginPath();
+      ctx.moveTo(tx - 2.3, ty);
+      ctx.quadraticCurveTo(tx - 1.6 + sway * 0.5, ty - fh * 0.55, tx + sway, ty - fh);
+      ctx.quadraticCurveTo(tx + 1.8 + sway * 0.4, ty - fh * 0.45, tx + 2.3, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = '#fff9c4';
+      ctx.beginPath();
+      ctx.moveTo(tx - 1.1, ty - 0.4);
+      ctx.quadraticCurveTo(tx + sway * 0.5, ty - fh * 0.5, tx + sway * 0.7, ty - fh * 0.65);
+      ctx.quadraticCurveTo(tx + 1.1, ty - fh * 0.3, tx + 1.1, ty - 0.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // 密集飞溅的白金火星
+    for (let i = 0; i < 8; i++) {
+      const cyc = ((flameT * 0.28 + i * 0.125) % 1 + 1) % 1;
+      const sx2 = 6.0 - cyc * 28.0 + Math.sin(flameT + i * 1.9) * 3.0;
+      const sy2 = -10.0 - (i % 4) * 5.2 - cyc * 9.0;
+      ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.95;
+      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#ffcf38';
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, 1.15 - cyc * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else {
+    // 常规态：飞掠轨迹散落的炽金余烬火星
+    ctx.fillStyle = f0;
+    for (const [ex, ey, er] of [[-18.6, -27.2, 0.72], [-22.4, -14.2, 0.62], [11.2, -32.6, 0.68], [-9.4, -3.2, 0.58]] as const) {
+      ctx.beginPath();
+      ctx.arc(ex, ey, er, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();
@@ -1551,18 +1625,45 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
    12. 刺客大师（assassin-master · 430 金 · 时代 4 英雄 · 收割 / 隐匿）
    极具动感的低伏影袭宗师英雄（彻底告别呆立 A 字姿势！）：
    极低前倾冲刺伏击姿 + 蹬地急掠双腿与暗影残影气浪 + 狂风横卷双尾猩红长围巾 + 低压银面兜帽 + 前手弧光月牙斩刃 + 后手反握影匕
+   隐匿态（hero-vanish）自动进入半透明幽紫影雾潜行相，身周暗雾翻涌、双目与双刃在迷雾中透出森然寒芒！
    ========================================================================= */
 function paintAssassinMaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const bladeGlow = opts.dim ? '#b6cdd6' : '#8ef4ff';
-  const shadowWisp = opts.dim ? 'rgba(95, 115, 130, 0.28)' : 'rgba(62, 198, 232, 0.30)';
+  const vanished = (((opts.unit as { status?: Record<string, number> } | undefined)?.status?.['hero-vanish'] ?? 0) > 0);
+  const bladeGlow = vanished ? '#d9a6ff' : opts.dim ? '#b6cdd6' : '#8ef4ff';
+  const shadowWisp = vanished
+    ? 'rgba(138, 72, 224, 0.46)'
+    : opts.dim
+      ? 'rgba(95, 115, 130, 0.28)'
+      : 'rgba(62, 198, 232, 0.30)';
   const f = opts.pose?.joints?.front;
   const slash = f ? f.strike * 1.24 - f.load * 0.54 : 0;
   const fl = (opts.idle?.wind ?? 0);
+  const vPhase = opts.idle ? opts.idle.wheel * 2.6 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, -0.4, 1.0, 10.6, 3.0, 0.34);
+  drawGroundShadow(ctx, -0.4, 1.0, 10.6, 3.0, vanished ? 0.18 : 0.34);
+
+  // 隐匿态：脚下暗紫影蚀潜行法阵环（常驻呼吸脉动）
+  if (vanished) {
+    const vp = Math.sin(vPhase) * 0.55;
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0.0, 1.0, 11.2 + vp, 3.6 + vp * 0.3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(42, 18, 76, 0.36)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(182, 116, 255, 0.72)';
+    ctx.lineWidth = 1.05;
+    ctx.setLineDash([3.2, 2.2]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 隐匿态本体进入半透明幽影虚化，突出“已潜入阴影”的直观反馈
+  ctx.save();
+  if (vanished) ctx.globalAlpha *= 0.58 + Math.sin(vPhase) * 0.06;
 
   // 3. 爆发蹬地急掠双腿（后腿大力向后蹬伸、前膝深屈蓄势前冲！）
   if (opts.march) {
@@ -1659,7 +1760,7 @@ function paintAssassinMaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.quadraticCurveTo(18.6, -15.8, 17.8, -6.8);
   ctx.quadraticCurveTo(16.2, -13.6, 8.2, -15.4);
   ctx.closePath();
-  ctx.fillStyle = opts.dim ? 'rgba(182, 205, 214, 0.42)' : 'rgba(142, 244, 255, 0.56)';
+  ctx.fillStyle = vanished ? 'rgba(204, 138, 255, 0.62)' : opts.dim ? 'rgba(182, 205, 214, 0.42)' : 'rgba(142, 244, 255, 0.56)';
   ctx.fill();
   // 寒光长弯月牙影刃本体
   poly(ctx, [[7.4, -10.8], [16.8, -14.8], [14.8, -11.4], [7.8, -9.4]], bladeGlow, m.edge, 0.5);
@@ -1667,6 +1768,32 @@ function paintAssassinMaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.restore();
 
   ctx.restore();
+  ctx.restore(); // 结束隐匿半透明作用域
+
+  // 隐匿态外层常驻暗紫影雾翻涌 + 刺破阴影的森然双目与刃芒（全不透明绘制，极具潜行压迫感！）
+  if (vanished) {
+    ctx.save();
+    // 1. 缠绕身周袅袅升腾的暗紫影雾团
+    for (let i = 0; i < 6; i++) {
+      const cyc = opts.idle ? (opts.idle.smoke * 0.95 + i / 6) % 1 : i / 6;
+      const ang = vPhase * 0.8 + i * 1.15;
+      const sx2 = Math.cos(ang) * (6.2 + (i % 3) * 2.2);
+      const sy2 = -2.2 - cyc * 17.5;
+      ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.52;
+      ctx.fillStyle = i % 2 === 0 ? '#3a1a66' : '#8a4be0';
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, 2.8 + cyc * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 2. 穿透暗影迷雾的锋利紫白眼锋与影刃寒光
+    ctx.globalAlpha = 0.95;
+    magicGlow(ctx, opts, 6.2, -16.6, 3.8, '#d48cff', 0.6);
+    ctx.fillStyle = '#f8e6ff';
+    ctx.fillRect(5.5, -16.9, 1.6, 0.65);
+    strokeSeg(ctx, 9.6, -11.4, 16.4, -14.6, '#f2d9ff', 0.95);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

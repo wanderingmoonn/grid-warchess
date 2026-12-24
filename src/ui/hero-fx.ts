@@ -153,10 +153,63 @@ interface BurstMotesFx {
   durationMs: number;
   color: string;
   accent: string;
-  style: 'smoke' | 'gold' | 'flame' | 'leaf' | 'arcane';
+  style: 'smoke' | 'gold' | 'flame' | 'leaf' | 'arcane' | 'dust';
 }
 
-type HeroBoardFx = HolyBeamFx | RingWaveFx | MeteorEggFx | ProjectileArcFx | BurstMotesFx;
+interface WarRoarFx {
+  kind: 'war-roar';
+  x: number;
+  y: number;
+  startMs: number;
+  durationMs: number;
+}
+
+interface PhoenixRebirthFx {
+  kind: 'phoenix-rebirth';
+  x: number;
+  y: number;
+  startMs: number;
+  durationMs: number;
+}
+
+interface FlameDiveTrailFx {
+  kind: 'flame-dive-trail';
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  startMs: number;
+  durationMs: number;
+}
+
+type HeroBoardFx =
+  | HolyBeamFx
+  | RingWaveFx
+  | MeteorEggFx
+  | ProjectileArcFx
+  | BurstMotesFx
+  | WarRoarFx
+  | PhoenixRebirthFx
+  | FlameDiveTrailFx;
+
+export interface HeroCombatHint {
+  attackerId: string;
+  x: number;
+  y: number;
+}
+
+export interface UnitSpawnPose {
+  alpha: number;
+  scaleX: number;
+  scaleY: number;
+  offsetY: number;
+}
+
+interface UnitSpawnAnim {
+  startMs: number;
+  durationMs: number;
+  style: 'leap' | 'rebirth' | 'revive';
+}
 
 export interface TileProjector {
   /** 返回格心投影坐标 `(px, py)` 与透视缩放 `scale` */
@@ -188,9 +241,11 @@ function skillTriggered(prev: Unit | undefined, cur: Unit, skillId: string): boo
   const pCd = prev.skillCd?.[skillId] ?? 0;
   const cCd = cur.skillCd?.[skillId] ?? 0;
   if (cCd > pCd) return true;
-  const pCh = (prev as unknown as { skillCharges?: Record<string, number> }).skillCharges?.[skillId];
-  const cCh = (cur as unknown as { skillCharges?: Record<string, number> }).skillCharges?.[skillId];
-  if (typeof pCh === 'number' && typeof cCh === 'number' && cCh < pCh) return true;
+  // 充能型技能存放在 `skillCharge[id].n`：首次施放前 `prev.skillCharge?.[id]` 可能为 undefined，
+  // 施放后变为 `{ n: charge - 1, t: ... }`，故 `pCh === undefined || cCh < pCh` 均可准确命中！
+  const pCh = prev.skillCharge?.[skillId]?.n;
+  const cCh = cur.skillCharge?.[skillId]?.n;
+  if (typeof cCh === 'number' && (pCh === undefined || cCh < pCh)) return true;
   return false;
 }
 
@@ -212,9 +267,10 @@ function hasTempAbility(u: Unit, id: string): boolean {
 }
 
 export interface HeroFxController {
-  capture: (prevView: PlayerView | undefined, nextView: PlayerView, nowMs: number) => void;
+  capture: (prevView: PlayerView | undefined, nextView: PlayerView, nowMs: number, combatHint?: HeroCombatHint) => void;
   isActive: (nowMs: number) => boolean;
   isUnitHighFps: (unitId: string, nowMs: number) => boolean;
+  unitSpawnPose: (unitId: string, nowMs: number) => UnitSpawnPose | undefined;
   hasRisingForest: (nowMs: number) => boolean;
   isRisingForestCell: (x: number, y: number, nowMs: number) => boolean;
   consumeStaticRefreshNeeded: (nowMs: number) => boolean;
@@ -238,6 +294,7 @@ export function createHeroFxController(): HeroFxController {
   let staticRefreshPending = false;
   let spinEndMs = 0;
   const highFpsUnits = new Map<string, number>();
+  const spawnAnims = new Map<string, UnitSpawnAnim>();
 
   function prune(nowMs: number): void {
     if (activeFx.length > 0) {
@@ -246,6 +303,11 @@ export function createHeroFxController(): HeroFxController {
     if (highFpsUnits.size > 0) {
       for (const [id, until] of highFpsUnits) {
         if (nowMs >= until) highFpsUnits.delete(id);
+      }
+    }
+    if (spawnAnims.size > 0) {
+      for (const [id, anim] of spawnAnims) {
+        if (nowMs >= anim.startMs + anim.durationMs) spawnAnims.delete(id);
       }
     }
     if (risingForestActiveFlag && nowMs >= risingForestEndMs) {
@@ -265,9 +327,10 @@ export function createHeroFxController(): HeroFxController {
     staticRefreshPending = false;
     spinEndMs = 0;
     highFpsUnits.clear();
+    spawnAnims.clear();
   }
 
-  function capture(prevView: PlayerView | undefined, nextView: PlayerView, nowMs: number): void {
+  function capture(prevView: PlayerView | undefined, nextView: PlayerView, nowMs: number, combatHint?: HeroCombatHint): void {
     prune(nowMs);
     if (!prevView || prevView.board !== nextView.board) return;
     const prev: GameState = prevView.state;
@@ -490,115 +553,350 @@ export function createHeroFxController(): HeroFxController {
         }
       }
 
-      // 2e. 不死鸟「烈焰俯冲」：炽金烈焰新星与螺旋火羽
-      if (u.type === 'phoenix' && (skillTriggered(pu, u, 'dive') || (!pu && next.turn > 1))) {
+      // 2e. 不死鸟「烈焰俯冲」与「浴火重生」
+      if (u.type === 'phoenix') {
+        const prevDive = (pu?.status?.['hero-dive'] ?? 0) > 0;
+        const curDive = (u.status?.['hero-dive'] ?? 0) > 0;
+        // (1) 发动「烈焰俯冲」：全身爆燃纯粹烈焰 + 炽金火柱 + 烈焰冲击环
+        if (pu && ((!prevDive && curDive) || skillTriggered(pu, u, 'dive'))) {
+          highFpsUnits.set(u.id, nowMs + 1200);
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 1050,
+            maxRadiusTiles: 2.35,
+            color: '#ff6a08',
+            secondary: '#fff59c',
+            pillar: true,
+          });
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs + 130,
+            durationMs: 920,
+            maxRadiusTiles: 1.75,
+            color: '#ffcf38',
+            secondary: '#ffffff',
+          });
+          activeFx.push({
+            kind: 'burst-motes',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 1020,
+            color: '#ff7a14',
+            accent: '#fff9c4',
+            style: 'flame',
+          });
+        }
+        // (2) 俯冲态位移：拖曳整道炽烈烈焰彗星轨迹 + 落地灼焰冲击环
+        if (pu && (pu.x !== u.x || pu.y !== u.y) && (prevDive || curDive)) {
+          highFpsUnits.set(u.id, nowMs + 950);
+          activeFx.push({
+            kind: 'flame-dive-trail',
+            fromX: pu.x,
+            fromY: pu.y,
+            toX: u.x,
+            toY: u.y,
+            startMs: nowMs,
+            durationMs: 780,
+          });
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs + 120,
+            durationMs: 760,
+            maxRadiusTiles: 1.65,
+            color: '#ff7812',
+            secondary: '#fff49c',
+          });
+          activeFx.push({
+            kind: 'burst-motes',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs + 80,
+            durationMs: 780,
+            color: '#ff6808',
+            accent: '#fff8c2',
+            style: 'flame',
+          });
+        }
+        // (3) 俯冲态攻击：目标格爆裂烈焰新星
+        if (pu && (prevDive || curDive) && combatHint && combatHint.attackerId === u.id) {
+          activeFx.push({
+            kind: 'ring-wave',
+            x: combatHint.x,
+            y: combatHint.y,
+            startMs: nowMs + 140,
+            durationMs: 820,
+            maxRadiusTiles: 1.55,
+            color: '#ff5c0a',
+            secondary: '#fff08a',
+          });
+          activeFx.push({
+            kind: 'burst-motes',
+            x: combatHint.x,
+            y: combatHint.y,
+            startMs: nowMs + 140,
+            durationMs: 800,
+            color: '#ff7e1a',
+            accent: '#ffffff',
+            style: 'flame',
+          });
+        }
+        // (4) 「浴火重生」：仅在真正从灰烬之蛋孵化复活（`u.reborn === true`）时播放！
+        if (!pu && u.reborn === true) {
+          highFpsUnits.set(u.id, nowMs + 1500);
+          spawnAnims.set(u.id, { startMs: nowMs + 120, durationMs: 620, style: 'rebirth' });
+          activeFx.push({
+            kind: 'phoenix-rebirth',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 1480,
+          });
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 1350,
+            maxRadiusTiles: 3.1,
+            color: '#ff4e0e',
+            secondary: '#ffdf5e',
+          });
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs + 180,
+            durationMs: 1120,
+            maxRadiusTiles: 2.2,
+            color: '#ffcb38',
+            secondary: '#ffffff',
+          });
+          activeFx.push({
+            kind: 'burst-motes',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs + 80,
+            durationMs: 1260,
+            color: '#ff6c12',
+            accent: '#fffbe0',
+            style: 'flame',
+          });
+        }
+      }
+
+      // 2f. 刺客大师「隐匿」：暗紫影烟爆发散逸 + 影蚀收缩环（隐匿期间由本体画笔持续渲染影雾）
+      if (u.type === 'assassin-master' && pu && !((pu.status?.['hero-vanish'] ?? 0) > 0) && (u.status?.['hero-vanish'] ?? 0) > 0) {
+        highFpsUnits.set(u.id, nowMs + 950);
         activeFx.push({
           kind: 'ring-wave',
           x: u.x,
           y: u.y,
           startMs: nowMs,
-          durationMs: 960,
-          maxRadiusTiles: 1.9,
-          color: '#ff7e1a',
-          secondary: '#fff08a',
-          pillar: !pu,
+          durationMs: 780,
+          maxRadiusTiles: 1.5,
+          color: '#7c3fd4',
+          secondary: '#d8b4ff',
         });
         activeFx.push({
           kind: 'burst-motes',
           x: u.x,
           y: u.y,
           startMs: nowMs,
-          durationMs: 940,
-          color: '#ff8a1f',
-          accent: '#fff6a6',
-          style: 'flame',
-        });
-      }
-
-      // 2f. 刺客大师「隐匿」：暗紫影烟爆发散逸
-      if (u.type === 'assassin-master' && pu && !((pu.status?.['hero-vanish'] ?? 0) > 0) && (u.status?.['hero-vanish'] ?? 0) > 0) {
-        activeFx.push({
-          kind: 'burst-motes',
-          x: u.x,
-          y: u.y,
-          startMs: nowMs,
-          durationMs: 760,
-          color: '#6b3fa0',
-          accent: '#c49eff',
+          durationMs: 900,
+          color: '#5a2b96',
+          accent: '#d6b0ff',
           style: 'smoke',
         });
       }
 
-      // 2g. 兽人酋长「战吼」：猩红冲击波 + 新召唤兽人步兵落地尘环
-      if (u.type === 'orc-chieftain' && skillTriggered(pu, u, 'war-cry')) {
-        activeFx.push({
-          kind: 'ring-wave',
-          x: u.x,
-          y: u.y,
-          startMs: nowMs,
-          durationMs: 960,
-          maxRadiusTiles: 2.5,
-          color: '#e84838',
-          secondary: '#ffb35c',
-        });
-        for (const spawned of next.units) {
-          if (spawned.type === 'orc-grunt' && spawned.owner === u.owner && !prevUnits.has(spawned.id)) {
+      // 2g. 兽人酋长「战吼」：猩红战波轰鸣（地面+空中双层声浪）+ 4 名兽人步兵跃阵重踏登场！
+      if (u.type === 'orc-chieftain' && pu) {
+        const spawnedGrunts = next.units.filter(
+          (sp) =>
+            sp.type === 'orc-grunt' &&
+            sp.owner === u.owner &&
+            !prevUnits.has(sp.id) &&
+            Math.abs(sp.x - u.x) + Math.abs(sp.y - u.y) <= 3,
+        );
+        if (skillTriggered(pu, u, 'war-cry') || (next.turn === prev.turn && spawnedGrunts.length >= 2)) {
+          highFpsUnits.set(u.id, nowMs + 1200);
+          // 空中+前景多层猩红怒吼声浪波纹
+          activeFx.push({
+            kind: 'war-roar',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 1240,
+          });
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 1120,
+            maxRadiusTiles: 3.0,
+            color: '#ff3b28',
+            secondary: '#ffc25c',
+          });
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs + 160,
+            durationMs: 960,
+            maxRadiusTiles: 2.2,
+            color: '#ff8a2b',
+            secondary: '#ffe699',
+          });
+          // 4 名兽人步兵错峰凌空跃入并重踏砸地激起尘烟与猩红冲击圈，告别突兀瞬现！
+          const sortedGrunts = [...spawnedGrunts].sort(
+            (a, b) => Math.hypot(a.x - u.x, a.y - u.y) - Math.hypot(b.x - u.x, b.y - u.y) || a.x - b.x || a.y - b.y,
+          );
+          sortedGrunts.forEach((spawned, idx) => {
+            const leapStart = nowMs + 130 + idx * 90;
+            const leapDur = 420;
+            spawnAnims.set(spawned.id, { startMs: leapStart, durationMs: leapDur, style: 'leap' });
+            highFpsUnits.set(spawned.id, leapStart + leapDur + 120);
+            // 落点预警红尘圈
+            activeFx.push({
+              kind: 'ring-wave',
+              x: spawned.x,
+              y: spawned.y,
+              startMs: leapStart + 260,
+              durationMs: 620,
+              maxRadiusTiles: 1.05,
+              color: '#ff6633',
+              secondary: '#f5d296',
+            });
+            // 落地重踏尘土与战火火星爆发
             activeFx.push({
               kind: 'burst-motes',
               x: spawned.x,
               y: spawned.y,
-              startMs: nowMs + 110,
-              durationMs: 720,
-              color: '#d97634',
-              accent: '#ffd89e',
-              style: 'flame',
+              startMs: leapStart + 280,
+              durationMs: 680,
+              color: '#c9884a',
+              accent: '#ffbe66',
+              style: 'dust',
+            });
+          });
+        }
+      }
+
+      // 2h. 矮人王「投斧」：
+      //   · 按钮开启瞬间（挂上 hero-throw-axe 状态）：蓄斧金光符文充能
+      //   · 随后发起远程攻击（消耗 hero-throw-axe 状态）：巨型回旋黄金符文战斧呼啸飞向目标并迸发火花冲击！
+      if (u.type === 'dwarf-king' && pu) {
+        const prevAxe = (pu.status?.['hero-throw-axe'] ?? 0) > 0;
+        const curAxe = (u.status?.['hero-throw-axe'] ?? 0) > 0;
+        if ((!prevAxe && curAxe) || skillTriggered(pu, u, 'throw-axe')) {
+          highFpsUnits.set(u.id, nowMs + 900);
+          activeFx.push({
+            kind: 'ring-wave',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 780,
+            maxRadiusTiles: 1.5,
+            color: '#ffd042',
+            secondary: '#fff5b8',
+          });
+          activeFx.push({
+            kind: 'burst-motes',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 760,
+            color: '#ffbe33',
+            accent: '#ffffff',
+            style: 'gold',
+          });
+        }
+        // 真正掷出战斧的一击：hero-throw-axe 被免费攻击消耗
+        if (prevAxe && !curAxe) {
+          let target: { x: number; y: number } | undefined;
+          if (combatHint && combatHint.attackerId === u.id) {
+            target = { x: combatHint.x, y: combatHint.y };
+          } else {
+            for (const foe of prev.units) {
+              if (foe.owner === u.owner) continue;
+              const dist = Math.abs(foe.x - u.x) + Math.abs(foe.y - u.y);
+              if (dist > 3) continue;
+              const after = nextUnits.get(foe.id);
+              if (!after || after.hp < foe.hp) {
+                target = { x: foe.x, y: foe.y };
+                break;
+              }
+            }
+          }
+          if (target) {
+            activeFx.push({
+              kind: 'projectile-arc',
+              fromX: u.x,
+              fromY: u.y,
+              toX: target.x,
+              toY: target.y,
+              startMs: nowMs,
+              durationMs: 560,
+              style: 'axe',
+              color: '#ffd452',
+            });
+            activeFx.push({
+              kind: 'ring-wave',
+              x: target.x,
+              y: target.y,
+              startMs: nowMs + 360,
+              durationMs: 620,
+              maxRadiusTiles: 1.35,
+              color: '#ffae24',
+              secondary: '#fff7c2',
+            });
+            activeFx.push({
+              kind: 'burst-motes',
+              x: target.x,
+              y: target.y,
+              startMs: nowMs + 360,
+              durationMs: 620,
+              color: '#ffbe3d',
+              accent: '#ffffff',
+              style: 'gold',
             });
           }
         }
       }
 
-      // 2h. 矮人王「投斧」：旋转黄金战斧弧线飞向目标并迸发火花
-      if (u.type === 'dwarf-king' && skillTriggered(pu, u, 'throw-axe')) {
-        let target: { x: number; y: number } | undefined;
-        for (const foe of prev.units) {
-          if (foe.owner === u.owner) continue;
-          const dist = Math.abs(foe.x - u.x) + Math.abs(foe.y - u.y);
-          if (dist > 3) continue;
-          const after = nextUnits.get(foe.id);
-          if (!after || after.hp < foe.hp) {
-            target = { x: foe.x, y: foe.y };
-            break;
-          }
-        }
-        if (target) {
-          activeFx.push({
-            kind: 'projectile-arc',
-            fromX: u.x,
-            fromY: u.y,
-            toX: target.x,
-            toY: target.y,
-            startMs: nowMs,
-            durationMs: 560,
-            style: 'axe',
-            color: '#ffd452',
-          });
-          activeFx.push({
-            kind: 'burst-motes',
-            x: target.x,
-            y: target.y,
-            startMs: nowMs + 340,
-            durationMs: 520,
-            color: '#ffbe3d',
-            accent: '#ffffff',
-            style: 'gold',
-          });
-        }
-      }
-
-      // 2i. 暗夜死灵法师「招魂」：幽紫冥绿招魂光束 + 复生法阵
-      if (u.type === 'night-necromancer' && skillTriggered(pu, u, 'raise-dead')) {
-        const revived = next.units.find((a) => a.owner === u.owner && !prevUnits.has(a.id) && a.id !== u.id);
+      // 2i. 暗夜死灵法师「招魂」：严格在同回合招魂冷却触发且 2 格内确实出现复生单位（并核验 fallen.revived）时才播放；
+      //     魂链抵达后复生单位再从幽冥法阵中缓缓升起！
+      if (
+        u.type === 'night-necromancer' &&
+        pu &&
+        next.turn === prev.turn &&
+        u.owner === prev.current &&
+        skillTriggered(pu, u, 'raise-dead')
+      ) {
+        const prevRevivedCount = (prev.fallen ?? []).filter((f) => f.revived).length;
+        const nextRevivedCount = (next.fallen ?? []).filter((f) => f.revived).length;
+        const fallenConfirmed = !next.fallen || nextRevivedCount > prevRevivedCount;
+        const revived = fallenConfirmed
+          ? next.units.find(
+              (a) =>
+                a.owner === u.owner &&
+                !prevUnits.has(a.id) &&
+                a.id !== u.id &&
+                Math.abs(a.x - u.x) + Math.abs(a.y - u.y) <= 2,
+            )
+          : undefined;
         if (revived) {
+          spawnAnims.set(revived.id, { startMs: nowMs + 220, durationMs: 480, style: 'revive' });
+          highFpsUnits.set(revived.id, nowMs + 820);
           activeFx.push({
             kind: 'projectile-arc',
             fromX: u.x,
@@ -606,7 +904,7 @@ export function createHeroFxController(): HeroFxController {
             toX: revived.x,
             toY: revived.y,
             startMs: nowMs,
-            durationMs: 680,
+            durationMs: 620,
             style: 'soul',
             color: '#5cf7ce',
           });
@@ -614,9 +912,9 @@ export function createHeroFxController(): HeroFxController {
             kind: 'ring-wave',
             x: revived.x,
             y: revived.y,
-            startMs: nowMs + 180,
-            durationMs: 920,
-            maxRadiusTiles: 1.4,
+            startMs: nowMs + 160,
+            durationMs: 960,
+            maxRadiusTiles: 1.5,
             color: '#5cf7ce',
             secondary: '#c87cff',
             pillar: true,
@@ -689,6 +987,30 @@ export function createHeroFxController(): HeroFxController {
       }
     }
 
+    // 2l. 不死鸟阵亡化蛋（pendingEgg 初现）：原地化作炽红余烬灰旋
+    if (!prev.pendingEgg && next.pendingEgg?.type === 'phoenix') {
+      activeFx.push({
+        kind: 'ring-wave',
+        x: next.pendingEgg.x,
+        y: next.pendingEgg.y,
+        startMs: nowMs,
+        durationMs: 1050,
+        maxRadiusTiles: 2.0,
+        color: '#ff5212',
+        secondary: '#ffd966',
+      });
+      activeFx.push({
+        kind: 'burst-motes',
+        x: next.pendingEgg.x,
+        y: next.pendingEgg.y,
+        startMs: nowMs,
+        durationMs: 1050,
+        color: '#ff6a14',
+        accent: '#fff5b8',
+        style: 'flame',
+      });
+    }
+
     // 3. 英雄被动治疗光环（如天使的群体治愈光环）：温和圣光沐浴
     const angels = next.units.filter((u) => u.type === 'angel' && u.hp > 0);
     if (angels.length > 0) {
@@ -716,10 +1038,11 @@ export function createHeroFxController(): HeroFxController {
 
   function isActive(nowMs: number): boolean {
     prune(nowMs);
-    return activeFx.length > 0 || risingForestActiveFlag || nowMs < spinEndMs;
+    return activeFx.length > 0 || risingForestActiveFlag || spawnAnims.size > 0 || nowMs < spinEndMs;
   }
 
   function isUnitHighFps(unitId: string, nowMs: number): boolean {
+    if (spawnAnims.has(unitId)) return true;
     const until = highFpsUnits.get(unitId);
     if (until === undefined) return false;
     if (nowMs >= until) {
@@ -727,6 +1050,58 @@ export function createHeroFxController(): HeroFxController {
       return false;
     }
     return true;
+  }
+
+  function unitSpawnPose(unitId: string, nowMs: number): UnitSpawnPose | undefined {
+    const anim = spawnAnims.get(unitId);
+    if (!anim) return undefined;
+    if (nowMs >= anim.startMs + anim.durationMs) {
+      spawnAnims.delete(unitId);
+      return undefined;
+    }
+    if (nowMs < anim.startMs) {
+      return { alpha: 0, scaleX: 0.4, scaleY: 0.4, offsetY: 0 };
+    }
+    const u = Math.max(0, Math.min(1, (nowMs - anim.startMs) / anim.durationMs));
+    if (anim.style === 'leap') {
+      // 兽人步兵凌空跃入并重踏砸地：先高跃下落再压缩回弹！
+      if (u < 0.72) {
+        const k = u / 0.72;
+        const arc = Math.sin(k * Math.PI);
+        return {
+          alpha: Math.min(1, k * 2.2),
+          scaleX: 0.62 + 0.36 * k - arc * 0.08,
+          scaleY: 0.62 + 0.36 * k + arc * 0.16,
+          offsetY: -22 * arc - (1 - k) * 8,
+        };
+      }
+      const b = (u - 0.72) / 0.28;
+      const squash = Math.sin(b * Math.PI);
+      return {
+        alpha: 1,
+        scaleX: 1 + squash * 0.16,
+        scaleY: 1 - squash * 0.14,
+        offsetY: 0,
+      };
+    }
+    if (anim.style === 'rebirth') {
+      // 不死鸟浴火重生：从烈焰火柱中振翅腾空升起！
+      const e = easeOutBack(u);
+      return {
+        alpha: Math.min(1, u * 1.8),
+        scaleX: 0.45 + 0.55 * e,
+        scaleY: 0.45 + 0.55 * e,
+        offsetY: (1 - easeOutCubic(u)) * 12,
+      };
+    }
+    // 暗夜死灵法师招魂复生：由幽冥召唤阵中缓缓凝实升起
+    const e = easeOutCubic(u);
+    return {
+      alpha: Math.min(1, u * 1.45),
+      scaleX: 0.68 + 0.32 * e,
+      scaleY: 0.28 + 0.72 * easeOutBack(u),
+      offsetY: (1 - e) * 10,
+    };
   }
 
   function hasRisingForest(nowMs: number): boolean {
@@ -990,32 +1365,67 @@ export function createHeroFxController(): HeroFxController {
         const py = a.y + (b.y - a.y) * t - Math.sin(t * Math.PI) * 22 * s;
         ctx.save();
         if (fx.style === 'axe') {
-          ctx.translate(px, py);
-          ctx.rotate(t * Math.PI * 6);
-          ctx.strokeStyle = '#5a3a18';
-          ctx.lineWidth = 1.8 * s;
+          // 矮人王巨型回旋符文黄金战斧：先画弧形金焰拖尾轨迹，再画高速双刃大斧！
+          ctx.save();
+          ctx.globalAlpha = Math.sin(t * Math.PI) * 0.72;
+          const trailGrad = ctx.createLinearGradient(a.x, a.y, px, py);
+          trailGrad.addColorStop(0, 'rgba(255, 168, 36, 0)');
+          trailGrad.addColorStop(0.6, 'rgba(255, 206, 72, 0.55)');
+          trailGrad.addColorStop(1, 'rgba(255, 248, 186, 0.92)');
+          ctx.strokeStyle = trailGrad;
+          ctx.lineWidth = 4.2 * s;
+          ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(-4 * s, 0);
-          ctx.lineTo(4 * s, 0);
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo((a.x + px) * 0.5, (a.y + py) * 0.5 - 14 * s * t, px, py);
           ctx.stroke();
-          ctx.fillStyle = fx.color;
+          ctx.restore();
+
+          ctx.translate(px, py);
+          ctx.rotate(t * Math.PI * 7.5);
+          // 旋转金芒外晕
+          const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, 11 * s);
+          glow.addColorStop(0, 'rgba(255, 250, 204, 0.85)');
+          glow.addColorStop(0.55, 'rgba(255, 190, 48, 0.42)');
+          glow.addColorStop(1, 'rgba(255, 140, 20, 0)');
+          ctx.fillStyle = glow;
           ctx.beginPath();
-          ctx.arc(3 * s, 0, 3.8 * s, -1.1, 1.1);
+          ctx.arc(0, 0, 11 * s, 0, Math.PI * 2);
           ctx.fill();
+          // 粗壮矮人战斧木铁长柄
+          ctx.strokeStyle = '#3d2410';
+          ctx.lineWidth = 2.6 * s;
+          ctx.beginPath();
+          ctx.moveTo(-6.2 * s, 0);
+          ctx.lineTo(6.2 * s, 0);
+          ctx.stroke();
+          // 双面月牙鎏金符文巨斧刃
+          ctx.fillStyle = fx.color;
           ctx.strokeStyle = '#fff9d6';
-          ctx.lineWidth = 0.8 * s;
+          ctx.lineWidth = 1.0 * s;
+          ctx.beginPath();
+          ctx.arc(3.8 * s, 0, 5.4 * s, -1.18, 1.18);
+          ctx.lineTo(2.4 * s, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(-3.8 * s, 0, 4.6 * s, Math.PI - 1.1, Math.PI + 1.1);
+          ctx.lineTo(-2.2 * s, 0);
+          ctx.closePath();
+          ctx.fill();
           ctx.stroke();
         } else if (fx.style === 'soul') {
           ctx.globalAlpha = Math.sin(t * Math.PI);
           ctx.strokeStyle = fx.color;
-          ctx.lineWidth = 2.4 * s;
+          ctx.lineWidth = 2.6 * s;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.quadraticCurveTo((a.x + b.x) * 0.5, Math.min(a.y, b.y) - 20 * s, b.x, b.y);
           ctx.stroke();
           ctx.fillStyle = '#e8fff9';
           ctx.beginPath();
-          ctx.arc(px, py, 3.2 * s, 0, Math.PI * 2);
+          ctx.arc(px, py, 3.6 * s, 0, Math.PI * 2);
           ctx.fill();
         } else {
           // 史莱姆裂殖/聚合弹跳凝胶球
@@ -1030,22 +1440,194 @@ export function createHeroFxController(): HeroFxController {
           ctx.fill();
         }
         ctx.restore();
+      } else if (fx.kind === 'war-roar') {
+        // 兽人酋长「战吼」：前景多层轰鸣猩红战波声浪 + 战意冲霄光柱 + 狂怒火星！
+        if (!proj.isVisible(fx.x, fx.y)) continue;
+        const c = proj.projectCell(fx.x, fx.y, 8);
+        const s = c.scale;
+        ctx.save();
+        // 1. 酋长上方冲霄猩红战意光柱（前 60% 剧烈爆发）
+        if (t < 0.65) {
+          const pu = t / 0.65;
+          const pEnv = pu < 0.2 ? pu / 0.2 : 1 - (pu - 0.2) / 0.8;
+          const pw = (16 + pu * 12) * s;
+          const ph = 52 * s;
+          const grad = ctx.createLinearGradient(c.x, c.y - ph, c.x, c.y + 6 * s);
+          grad.addColorStop(0, 'rgba(255, 88, 36, 0)');
+          grad.addColorStop(0.55, 'rgba(255, 66, 32, 0.52)');
+          grad.addColorStop(1, 'rgba(255, 196, 82, 0.72)');
+          ctx.globalAlpha = pEnv;
+          ctx.fillStyle = grad;
+          ctx.fillRect(c.x - pw * 0.5, c.y - ph, pw, ph);
+        }
+        // 2. 三重错峰扩散的强辨识度猩红战吼声浪环（直接画在兵模前景，绝不被遮挡！）
+        for (let k = 0; k < 3; k++) {
+          const lt = (t - k * 0.14) / 0.72;
+          if (lt <= 0 || lt >= 1) continue;
+          const e = easeOutCubic(lt);
+          const fade = lt < 0.14 ? lt / 0.14 : 1 - (lt - 0.14) / 0.86;
+          const rx = (0.45 + e * 2.85) * proj.tilePx * s;
+          const ry = rx * 0.52;
+          ctx.globalAlpha = fade * (0.9 - k * 0.14);
+          ctx.strokeStyle = k === 0 ? '#ff3824' : k === 1 ? '#ff8b28' : '#ffe378';
+          ctx.lineWidth = (3.8 - e * 2.0) * s;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // 外缘尖锐声波冲击齿（突出野蛮轰鸣的战吼质感）
+          ctx.globalAlpha = fade * 0.75;
+          ctx.strokeStyle = '#ffdf78';
+          ctx.lineWidth = 1.6 * s;
+          for (let j = 0; j < 8; j++) {
+            const ang = (j / 8) * Math.PI * 2 + k * 0.4;
+            const x0 = c.x + Math.cos(ang) * rx * 0.92;
+            const y0 = c.y + Math.sin(ang) * ry * 0.92;
+            const x1 = c.x + Math.cos(ang) * (rx + 7.5 * s);
+            const y1 = c.y + Math.sin(ang) * (ry + 4.0 * s);
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      } else if (fx.kind === 'phoenix-rebirth') {
+        // 不死鸟「浴火重生」：通天炽金烈焰柱 + 遮天蔽日巨型火焰凤翼虚影舒展 + 螺旋金焰余烬！
+        if (!proj.isVisible(fx.x, fx.y)) continue;
+        const c = proj.projectCell(fx.x, fx.y, 4);
+        const s = c.scale;
+        const env = t < 0.14 ? t / 0.14 : 1 - (t - 0.14) / 0.86;
+        ctx.save();
+        // 1. 通天炽白-金红烈焰柱
+        const beamW = (18 + Math.sin(t * Math.PI) * 10) * s;
+        const beamH = 82 * s;
+        const grad = ctx.createLinearGradient(c.x, c.y - beamH, c.x, c.y + 6 * s);
+        grad.addColorStop(0, 'rgba(255, 120, 20, 0)');
+        grad.addColorStop(0.35, 'rgba(255, 86, 18, 0.58)');
+        grad.addColorStop(0.78, 'rgba(255, 210, 64, 0.84)');
+        grad.addColorStop(1, 'rgba(255, 252, 212, 0.92)');
+        ctx.globalAlpha = env * 0.92;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(c.x - beamW * 0.52, c.y - beamH);
+        ctx.lineTo(c.x + beamW * 0.52, c.y - beamH);
+        ctx.lineTo(c.x + beamW * 0.92, c.y + 4 * s);
+        ctx.lineTo(c.x - beamW * 0.92, c.y + 4 * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // 中央纯白金太阳核心柱
+        ctx.globalAlpha = env * 0.88;
+        ctx.fillStyle = '#fffce0';
+        ctx.fillRect(c.x - beamW * 0.2, c.y - beamH * 0.88, beamW * 0.4, beamH * 0.88);
+
+        // 2. 巨型圣焰凤凰双翼虚影从中心轰然向两侧展翅冲天！
+        const spread = easeOutBack(Math.min(1, t / 0.48));
+        const wingFade = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.28) / 0.72);
+        if (wingFade > 0.01) {
+          const cy = c.y - (16 + easeOutCubic(t) * 14) * s;
+          for (const side of [-1, 1] as const) {
+            ctx.save();
+            ctx.globalAlpha = wingFade * 0.86;
+            const span = 38 * spread * s;
+            const lift = 28 * spread * s;
+            const wg = ctx.createLinearGradient(c.x, cy, c.x + side * span, cy - lift);
+            wg.addColorStop(0, '#fffce0');
+            wg.addColorStop(0.45, '#ffbe2e');
+            wg.addColorStop(0.85, '#ff4810');
+            wg.addColorStop(1, 'rgba(220, 20, 0, 0.15)');
+            ctx.fillStyle = wg;
+            ctx.beginPath();
+            ctx.moveTo(c.x + side * 2 * s, cy + 2 * s);
+            ctx.quadraticCurveTo(c.x + side * span * 0.45, cy - lift * 0.95, c.x + side * span, cy - lift);
+            ctx.lineTo(c.x + side * span * 0.82, cy - lift * 0.42);
+            ctx.lineTo(c.x + side * span * 0.92, cy - lift * 0.3);
+            ctx.lineTo(c.x + side * span * 0.62, cy - lift * 0.05);
+            ctx.lineTo(c.x + side * span * 0.72, cy + 2 * s);
+            ctx.quadraticCurveTo(c.x + side * span * 0.32, cy + 7 * s, c.x + side * 2 * s, cy + 5 * s);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#fff9c4';
+            ctx.lineWidth = 1.1 * s;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // 3. 螺旋盘升的浴火金焰余烬
+        for (let i = 0; i < 12; i++) {
+          const local = (t * 1.4 + i / 12) % 1;
+          const ang = i * 1.15 + t * 6.5;
+          const rad = (7 + (1 - local * 0.4) * 14) * s;
+          const ex = c.x + Math.cos(ang) * rad;
+          const ey = c.y - local * 54 * s;
+          ctx.globalAlpha = Math.sin(local * Math.PI) * env;
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffdf5e' : '#ff6812';
+          ctx.beginPath();
+          ctx.arc(ex, ey, (1.9 - local * 0.7) * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'flame-dive-trail') {
+        // 不死鸟「烈焰俯冲」飞行轨迹上的炽烈火焰彗星尾焰！
+        if (!proj.isVisible(fx.fromX, fx.fromY) && !proj.isVisible(fx.toX, fx.toY)) continue;
+        const a = proj.projectCell(fx.fromX, fx.fromY, 12);
+        const b = proj.projectCell(fx.toX, fx.toY, 12);
+        const s = (a.scale + b.scale) * 0.5;
+        const fade = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+        ctx.save();
+        const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+        grad.addColorStop(0, 'rgba(255, 62, 12, 0)');
+        grad.addColorStop(0.5, 'rgba(255, 118, 18, 0.78)');
+        grad.addColorStop(1, 'rgba(255, 250, 190, 0.96)');
+        ctx.globalAlpha = fade * 0.9;
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = (12 - t * 6) * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        // 炽白中心核心焰线
+        ctx.globalAlpha = fade * 0.82;
+        ctx.strokeStyle = '#fff9cc';
+        ctx.lineWidth = (4.2 - t * 2.2) * s;
+        ctx.beginPath();
+        ctx.moveTo(a.x + (b.x - a.x) * 0.2, a.y + (b.y - a.y) * 0.2);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        // 沿途散落的灼热火星
+        for (let i = 0; i < 8; i++) {
+          const frac = i / 7;
+          const jitter = Math.sin(i * 2.7 + t * 5.0) * 6.5 * s;
+          const ex = a.x + (b.x - a.x) * frac + jitter * 0.5;
+          const ey = a.y + (b.y - a.y) * frac - t * 14 * s + jitter * 0.4;
+          ctx.globalAlpha = fade * 0.9;
+          ctx.fillStyle = i % 2 === 0 ? '#fff6a6' : '#ff6c12';
+          ctx.beginPath();
+          ctx.arc(ex, ey, (2.2 - t * 1.1) * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       } else if (fx.kind === 'burst-motes') {
         if (!proj.isVisible(fx.x, fx.y)) continue;
-        const c = proj.projectCell(fx.x, fx.y, 6);
+        const c = proj.projectCell(fx.x, fx.y, fx.style === 'dust' ? 1 : 6);
         const s = c.scale;
         const env = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
         ctx.save();
-        const count = fx.style === 'smoke' ? 8 : 6;
+        const count = fx.style === 'smoke' || fx.style === 'dust' ? 8 : 6;
         for (let i = 0; i < count; i++) {
-          const ang = (i / count) * Math.PI * 2 + t * (fx.style === 'arcane' ? 3.8 : 1.5);
-          const dist = (4 + easeOutCubic(t) * (fx.style === 'smoke' ? 14 : 16)) * s;
+          const ang = (i / count) * Math.PI * 2 + t * (fx.style === 'arcane' ? 3.8 : fx.style === 'dust' ? 0.6 : 1.5);
+          const dist = (4 + easeOutCubic(t) * (fx.style === 'smoke' ? 14 : fx.style === 'dust' ? 15 : 16)) * s;
           const mx = c.x + Math.cos(ang) * dist;
-          const my = c.y + Math.sin(ang) * dist * 0.55 - t * (fx.style === 'smoke' ? 10 : 18) * s;
-          ctx.globalAlpha = env * (fx.style === 'smoke' ? 0.65 : 0.88);
+          const my = c.y + Math.sin(ang) * dist * 0.55 - t * (fx.style === 'smoke' ? 10 : fx.style === 'dust' ? 7 : 18) * s;
+          ctx.globalAlpha = env * (fx.style === 'smoke' || fx.style === 'dust' ? 0.72 : 0.88);
           ctx.fillStyle = i % 2 === 0 ? fx.color : fx.accent;
           ctx.beginPath();
-          ctx.arc(mx, my, (fx.style === 'smoke' ? 3.4 - t * 1.4 : 1.8) * s, 0, Math.PI * 2);
+          ctx.arc(mx, my, (fx.style === 'smoke' || fx.style === 'dust' ? 3.6 - t * 1.4 : 1.8) * s, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -1057,6 +1639,7 @@ export function createHeroFxController(): HeroFxController {
     capture,
     isActive,
     isUnitHighFps,
+    unitSpawnPose,
     hasRisingForest,
     isRisingForestCell,
     consumeStaticRefreshNeeded,

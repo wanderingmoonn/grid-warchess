@@ -4399,8 +4399,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           else paintAngledUnit(ctx, opts);
         }
       } else {
-        hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
-        badge();
+        const spawnPose = !trackHit && uiMotionAllowed(canvas) ? heroFx.unitSpawnPose(unit.id, performance.now()) : undefined;
+        if (spawnPose && spawnPose.alpha <= 0.01) {
+          hitPoly = angledUnitHitQuad(opts);
+        } else if (spawnPose) {
+          ctx.save();
+          ctx.globalAlpha *= spawnPose.alpha;
+          ctx.translate(x, groundY + spawnPose.offsetY * pScale);
+          ctx.scale(spawnPose.scaleX, spawnPose.scaleY);
+          ctx.translate(-x, -groundY);
+          hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
+          badge();
+          ctx.restore();
+        } else {
+          hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
+          badge();
+        }
       }
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
@@ -4775,8 +4789,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
     if (view === effectView) return;
     const now = performance.now();
+    const combatHint = ui?.combat?.board === view.board
+      ? { attackerId: ui.combat.attacker.id, x: ui.combat.x, y: ui.combat.y }
+      : undefined;
     if (staticCtx && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden) {
-      heroFx.capture(effectView, view, now);
+      heroFx.capture(effectView, view, now, combatHint);
     }
     marching = staticCtx && ui?.movePath && !ui.combat && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
       ? planMarch(effectView, view, ui.movePath, ui.me, ui.moveBudgetMs)
