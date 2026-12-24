@@ -119,7 +119,29 @@ export function refundArmorInRoomState(state: GameState): ArmorRefundResult {
     return { changed: false, state, byPlayer: {} };
   }
 
-  const next: GameState = structuredClone(state);
+  // 不直接 structuredClone 整份 state：已还原的 itemTable / skills 里含函数，
+  // structuredClone 会抛 DataCloneError。只对本函数会修改的纯数据字段做浅/深拷贝，
+  // itemTable 末尾按新扩展表重建。
+  const next: GameState = {
+    ...state,
+    config: {
+      ...state.config,
+      expansionIds: [...(state.config?.expansionIds ?? [])],
+      ...(Array.isArray(state.config?.enabledUnits) ? { enabledUnits: [...state.config.enabledUnits] } : {}),
+      ...(Array.isArray(state.config?.disabledUnits) ? { disabledUnits: [...state.config.disabledUnits] } : {}),
+    },
+    players: Object.fromEntries(
+      Object.entries(state.players ?? {}).map(([k, v]) => [k, v ? { ...v } : v]),
+    ) as GameState['players'],
+    units: structuredClone(state.units ?? []),
+    cities: structuredClone(state.cities ?? []),
+    ...(Array.isArray(state.marks) ? { marks: structuredClone(state.marks) } : {}),
+    ...(Array.isArray(state.drops) ? { drops: structuredClone(state.drops) } : {}),
+    ...(state.unitTypes ? { unitTypes: { ...state.unitTypes } } : {}),
+    ...(state.orders ? { orders: structuredClone(state.orders) } : {}),
+    ...(state.memory ? { memory: structuredClone(state.memory) } : {}),
+    log: [...(state.log ?? [])],
+  };
   const byPlayer: Partial<Record<PlayerId, PlayerArmorRefund>> = {};
   const removedUnitIds = new Set<string>();
 
