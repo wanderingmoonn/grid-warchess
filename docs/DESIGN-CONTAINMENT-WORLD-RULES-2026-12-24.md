@@ -42,7 +42,7 @@
 | # | 名字 | 一句话效果 | 状态 | 详细 |
 |---|---|---|---|---|
 | 1 | **半衰期** | 每方回合开始时，获得经济单位结算之后，所有资源减半 | ✅ 完成（2026-12-24，D1） | §三 |
-| 2 | **破晓之时** | 不与城市/建筑重合的单位每回合受最大生命 50% 无视护甲伤害；因此死亡 → 原地生成「凝胶团块」（破晓之时阵营，拆城拆建筑） | ⬜ 待细化 | §四 |
+| 2 | **破晓之时** | 不与城市/建筑重合的单位每回合受最大生命 50% 无视护甲伤害；因此死亡 → 原地生成「凝胶团块」（破晓之时阵营，拆城拆建筑） | 🟡 方案已细化（2026-12-24，待开工） | §四 |
 | 3 | **常态** | 连续 10 回合没有时代升级 / 兵种数量新纪录 → 之后每回合召唤一只随机收容物进场 | ⬜ 待细化 | §五 |
 | 4 | **死亡终结** | 清场函数被拦截：hp 归 0 不死，获得永恒负面「身后事」，每回合积累 10×n² 疯癫度（n=死后时间）；疯癫度 > 血量 → 转「身后事」阵营，随机移动随机攻击 | ⬜ 待细化 | §六 |
 
@@ -118,20 +118,87 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 ---
 
-## 四、破晓之时（第 2 条，待细化）
+## 四、破晓之时（第 2 条，详细方案 2026-12-24）
 
 **灵感原文**：所有位置不和城市（不是废墟）或者建筑重合的单位每回合受到自己生命值 50% 的无视护甲伤害，
 一旦因此死亡，就会原地生成 1 个「凝胶团块」单位，这个凝胶团块单位隶属于破晓之时阵营，
 会搜索寻找建筑物和城市并破坏之。
 
-**现在能确定的落点**（动手前要作者再拍板的地方标 ⚠️）：
-- **伤害**：仿献祭池的"最大生命 101% 无视护甲伤害"，换成 50%；每回合对所有阵营单位结算一次。
-- **"不与城市或建筑重合"**：判这个单位站的格上有没有城（`cityId` / `isCityUnit`）或建筑（`category === 'building'`）占位。
-- **"因此死亡 → 原地生成凝胶团块"**：伤害带一条"破晓之时"能力 id（`killerAbility`），
-  `onUnitKilled` 里认这条死因，用 `api.spawn` 原地生成凝胶团块（新兵种 + 独立席位「破晓之时」）。
-- **凝胶团块的 AI**：新兵种 + `UnitAiProfile`，目标是建筑物和城市（`reachableTiles` / `foes` 的现成做法）。
-- ⚠️ 待拍板：伤害是否过信息深度裁决（挡得住吗）；"每回合"是每全局回合还是每方回合；
-  城/建筑本身算不算"单位"受不受伤；凝胶团块数值；城墙里（贴着城格）的单位算不算"重合"。
+### 4.1 规则（作者 2026-12-24 拍板）
+
+1. **时机 = A（每方自己的回合开始）**：轮到某一方的回合开始时，**只结算这一方自己的单位**
+   （谁站在"不和城市/建筑重合"的格子上，谁就挨这一下）。不是每圈一次全场统一。
+2. **挨打条件**：这个单位**脚下那格**是否被「**非废墟的城市**」或「**建筑单位**」（`category === 'building'`）
+   占着。被占着 = 安全（不挨）；没被占着 = 挨 **最大生命 50%** 的无视护甲伤害。
+   - 城市：该格 `tile.cityId` 指向的城，且 `city.ruined !== true` 且 `city.owner !== null`（可运行的城市）；
+   - 建筑：`s.unitTypes[u.type]?.category === 'building'` 的单位占着这一格（多格的按 `coversTile` 算）；
+   - 飞行单位（空中层）**同样**受这条规则保护（也算"重合"）。
+   - 城/建筑本身不是"单位"，不挨这 50%（城走 `hurtCity`，不走 `killUnit`）。
+3. **伤害参与信息深度裁决**（用户 2026-12-24）：伤害带一条能力 `dawn-time-strike`（`AbilityDef.infoDepth = N`），
+   走 `api.hurt(..., { sourceAbility: 'dawn-time-strike' })` → 现有那些按深度比的钩子
+   （`rejectEffect` 动力装甲 5000 / `onBeforeLoseHpDepth` 生物力场 37 / `absorbDamageDepth`
+   蜡像 100、瘦长 1000 / `diffKill` 挡死 …）会自动拿来比。
+   ⚠️ `N` 待作者定（建议 100：压得过力场 37 / 雕像状态抗性 100 平手，挡不住蜡像锁血 200、瘦长 1000）。
+4. **"因此死亡" → 原地生成「凝胶团块」**：伤害打出去、`hp <= 0` 就原地 `api.spawn` 一只凝胶团块
+   （被挡下没死就不生成）。**不走 `onUnitKilled` 钩子**（`KillCtx` 没有死因/能力字段）——在结算函数里
+   调完 `hurt` 直接看 `u.hp <= 0`，和献祭池 `sacrificeHit` 一个写法。
+5. **凝胶团块**（新兵种）：
+   - 数值（用户 2026-12-24 定）：生命 100 / 攻击 100 / 护甲 100 / 移动 2 / 射程 2 / 视野 8；
+   - **地面单位**（`layer` 默认 ground）；
+   - **免疫破晓之时的 50% 伤害**（结算时跳过它，或给它挂一条深度很高的免疫能力——见 §4.3）；
+   - **优先级**：优先打**建筑和城市**；场上没有建筑/城市（同一张图、看得到的）时，打**单位**；
+   - 独立席位「破晓之时」（`seat: { key: '@dawn-time', name: '破晓之时' }`）；
+   - `traits['containment:anomaly'] = 'dawn-time'`（和世界规则子条目归同一只收容物）；
+   - `summonedOnly: true`、`aiProfile: 'gel-lump'`、`aiAutonomy: 1`（单兵 AI 接管）。
+6. **"破晓之时"子条目**：`id: 'dawn-time'`，名字「破晓之时」，`CONTAINMENT_SUB_RULES` 里位于 `halving` 之后。
+
+### 4.2 关键实现坑：子条目带 `abilities` / `unitAi` 现在注册不上
+
+`Expansion` 形状本身有 `abilities` / `unitAi` / `marks` 字段（子条目和包同形状），
+但**现在只有 items.ts 会收集子条目的东西**（`[...EXPANSIONS, ...EXPANSIONS.flatMap(x => x.subRules ?? [])]`），
+下面三个注册表**只扫 `EXPANSIONS` 顶层**，子条目里的会找不到：
+
+| 注册表 | 影响 |
+|---|---|
+| `src/core/ability-registry.ts`（`byId`） | 子条目的能力查不到 → `abilityById` undefined → `infoDepth` 读成 0、钩子也不跑 |
+| `src/core/unit-ai.ts`（`REGISTRY`） | 子条目的 `unitAi`（凝胶团块的 AI）注册不上 → `unitAiProfileOf` null |
+| `src/core/mark-registry.ts` | 子条目的 `marks` 收不到（这条用不到，但顺手一起） |
+
+**要补**：这三个注册循环都加一层 `for (const r of e.subRules ?? []) { … }`（照 items.ts 的写法）。
+能力表"核心优先、同 id 不覆盖"的规则照旧。
+
+### 4.3 实现落点
+
+- **新目录** `src/core/containment/dawn-time/`：
+  - `data.ts`：`DAWN_TIME = 'dawn-time'`、`DAWN_TIME_ABILITY = 'dawn-time-strike'`、`DAWN_TIME_DEPTH`、
+    `GEL = 'gel-lump'`、`GEL_DEF: UnitTypeDef`（数值见 4.1-5）、`GEL_AI_PROFILE_ID = 'gel-lump'`；
+  - `ability.ts`：`DAWN_TIME_STRIKE_DEF`（`AbilityDef`，`infoDepth: DAWN_TIME_DEPTH`）；
+  - `hooks.ts`：`settleDawnTimeOnTurnStart(s, api, player)` —— 遍历 `u.owner === player` 的单位，
+    判断是否"重合城市/建筑"；不重合 → `api.hurt(s, u, Math.ceil(maxHp/2), { sourceAbility: DAWN_TIME_ABILITY })`；
+    之后 `u.hp <= 0` → 原地 `api.spawn(s, DAWN_TIME_SEAT?, GEL, x, y, board)`；
+  - `ai.ts`：`GEL_AI`：`id: 'gel-lump'`，handler 找同图「建筑单位 / 非废墟城市」→ 能打就打（城 `SIEGE`、
+    建筑 `ATTACK`）、不能打就靠近（抄蜡像 `wax/ai.ts` 的 `canSiegeAt` + 可走格）；没有建筑/城市目标时打单位；
+  - `rule.ts`：`DAWN_TIME_RULE: Expansion`（`id: 'dawn-time'`），`units: [GEL_DEF]`、`unitAi: [GEL_AI]`、
+    `hooks: { onTurnStart: (c) => settleDawnTimeOnTurnStart(...) }`；
+  - `index.ts`：导出。
+- **装配**：`CONTAINMENT_SUB_RULES`（`proving-rule.ts`）加 `DAWN_TIME_RULE`。
+- **`CONTAINMENT.manualNotes`** 加「## 破晓之时」几条（`<!-- unlock: -->`）。
+- **`ANOMALY_MAIN`**（`containment/index.ts`）：加 `'dawn-time': { kind: 'rule', id: 'dawn-time' }`
+  （主形态 = 世界规则本身，凝胶团块是它的形态）。
+- **"免疫破晓之时 50% 伤害"**：两种实现——
+  1. 结算时直接跳过 `u.type === GEL`（最简单）；
+  2. 给凝胶团块挂一条深度很高的「免疫」能力（统一走深度裁决，但要多一条能力）。
+  ⚠️ 尚未定（建议 1，简单明确；如果以后要有"别人也能免"，再改 2）。
+- **核心改动**：无新钩子（沿用 `onTurnStart`）；只补 §4.2 的注册表收集。
+
+### 4.4 验收
+
+- 只开 `dawn-time` 子条目能进对局、整包开时也在；`armor-era7` 之类的依赖不相关。
+- 回合开始：站在空地/山的该方单位挨 50% 最大生命伤害（无视护甲）；站在城市 2×2 里或建筑格上的不挨。
+- 因这一下死的 → 原地生成 1 只凝胶团块，属于「破晓之时」席位（和玩家/其他收容物为敌）；
+  被挡下没死的不生成。
+- 凝胶团块 AI：先找建筑/城市打；没有时打单位；它自己不吃这 50%。
+- `npm run manual` 收容册多「破晓之时」小节；`test:rules` / `test:ui` 绿；守规则用例（标题读成规则）。
 
 ---
 
@@ -181,8 +248,9 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 ## 七、后续顺序
 
-1. **半衰期**（本节 §三，方案已定稿）——补规则书三处空白，动手。
-2. 破晓之时（§四，先请作者拍板 ⚠️ 那几项）。
+1. ~~**半衰期**~~ ✅ 已完成（D1，2026-12-24）。
+2. **破晓之时**（§四，方案 2026-12-24 细化；只剩 2 个 ⚠️ 待拍板：能力信息深度 N、免疫实现 1/2）→ 开工。
 3. 常态（§五，先请作者拍板 ⚠️ 那几项）。
 4. 死亡终结（§六，先请作者拍板 A/B 与 ⚠️ 那几项）。
+   （在 §六 的待拍板里，`第 2 条「破晓之时」同时开时谁优先` 也要到时定。）
 5. F 步：清理三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）；G 步：收尾 `npm run ci` 一轮。
