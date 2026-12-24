@@ -1069,29 +1069,31 @@ function paintDwarfKing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   poly(ctx, [[hx - 2.6, hy - 0.8], [hx - 2.4, hy - 3.6], [hx + 2.4, hy - 3.6], [hx + 2.6, hy - 0.8]], m.steelLit, m.edge, 0.56);
   poly(ctx, [[hx - 2.8, hy - 2.8], [hx - 2.4, hy - 5.2], [hx - 1.0, hy - 3.6], [hx, hy - 5.8], [hx + 1.0, hy - 3.6], [hx + 2.4, hy - 5.2], [hx + 2.8, hy - 2.8]], m.goldLit, m.edge, 0.46);
 
-  // 右手巨型鎏金符文矮人王战锤（投斧蓄势时高举并绽放炽金符文辉光与飞溅火星！）
+  // 右手巨型鎏金符文矮人王战锤（投斧蓄势时高举发光；掷斧出手飞行期间离手仅保留挥臂余势！）
   ctx.save();
   ctx.translate(4.8, -15.0);
   ctx.rotate(swing);
   ctx.translate(-4.8, 15.0);
   poly(ctx, [[3.4, -15.8], [5.2, -15.4], [7.2, -12.2], [5.6, -11.2], [3.2, -14.0]], m.steelLit, m.edge, 0.5);
-  strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.edge, 2.4);
-  strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.woodMid, 1.35);
-  if (axeReady && !opts.dim) {
-    magicGlow(ctx, opts, 8.0, -22.6, 7.2, '#ffcf33', 0.4);
-  }
-  poly(ctx, [[4.2, -25.4], [12.0, -24.6], [11.6, -19.6], [3.8, -20.4]], axeReady && !opts.dim ? '#ffe270' : m.steelLit, m.goldLit, axeReady ? 1.05 : 0.72);
-  poly(ctx, [[6.8, -24.4], [9.0, -24.2], [8.8, -20.2], [6.6, -20.4]], axeReady && !opts.dim ? '#fff9d6' : pal.mid);
-  if (axeReady && !opts.dim && opts.idle) {
-    ctx.save();
-    for (let i = 0; i < 3; i++) {
-      const ang = opts.idle.wheel * 3.8 + i * 2.1;
-      ctx.fillStyle = i === 0 ? '#ffffff' : '#ffcf38';
-      ctx.beginPath();
-      ctx.arc(8.0 + Math.cos(ang) * 5.2, -22.5 + Math.sin(ang) * 3.8, 0.95, 0, Math.PI * 2);
-      ctx.fill();
+  if (!f?.empty) {
+    strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.edge, 2.4);
+    strokeSeg(ctx, 5.4, -2.0, 8.0, -23.6, m.woodMid, 1.35);
+    if (axeReady && !opts.dim) {
+      magicGlow(ctx, opts, 8.0, -22.6, 7.2, '#ffcf33', 0.4);
     }
-    ctx.restore();
+    poly(ctx, [[4.2, -25.4], [12.0, -24.6], [11.6, -19.6], [3.8, -20.4]], axeReady && !opts.dim ? '#ffe270' : m.steelLit, m.goldLit, axeReady ? 1.05 : 0.72);
+    poly(ctx, [[6.8, -24.4], [9.0, -24.2], [8.8, -20.2], [6.6, -20.4]], axeReady && !opts.dim ? '#fff9d6' : pal.mid);
+    if (axeReady && !opts.dim && opts.idle) {
+      ctx.save();
+      for (let i = 0; i < 3; i++) {
+        const ang = opts.idle.wheel * 3.8 + i * 2.1;
+        ctx.fillStyle = i === 0 ? '#ffffff' : '#ffcf38';
+        ctx.beginPath();
+        ctx.arc(8.0 + Math.cos(ang) * 5.2, -22.5 + Math.sin(ang) * 3.8, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
   ctx.restore();
 

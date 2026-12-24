@@ -55,6 +55,7 @@ const missileRise: Record<Exclude<Projectile, 'round' | 'ball'>, number> = {
   shell: 95,
   grenade: 66,
   rocket: 66,
+  axe: 38,
 };
 const explosiveMissiles = new Set<Missile>(['ball', 'shell', 'rocket', 'grenade']);
 
@@ -520,6 +521,29 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       ln('#382819', 4.2, -56, 0, 0, 0);
       ln('#d89d54', 2.3, -56, -0.4, 0, -0.4);
       poly('#dbbd7a', [-11, -4, 3, 0, -11, 4, -9, 0], ink);
+    } else if (missile === 'axe') {
+      // 矮人王回旋黄金符文双刃战斧：高速旋转、炽金光晕与白金符文刃缘！
+      g.rotate(u * 26);
+      glow(0, 0, 34, '#ffcf48');
+      ln('#2f1c0d', 7.5, -22, 0, 22, 0);
+      ln('#9e6c38', 4.0, -20, 0, 20, 0);
+      // 双面宽阔月牙金斧刃
+      g.fillStyle = '#ffd654';
+      g.strokeStyle = '#fff9d6';
+      g.lineWidth = 2.6;
+      g.beginPath();
+      g.arc(12, 0, 18, -1.16, 1.16);
+      g.lineTo(6, 0);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.beginPath();
+      g.arc(-12, 0, 15.5, PI - 1.12, PI + 1.12);
+      g.lineTo(-6, 0);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      circ(0, 0, 4.5, '#fff6c8', '#b87a1c', 1.5);
     } else if (id === 2) arrow(0, 0, 0, 1);
     if (id === 3 && missile !== 'grenade') {
       circ(0, 0, 6, '#363538', '#edaa4e', 1.5);
@@ -566,7 +590,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     const dir = abs(target.x - opts.x) < 0.01 ? opts.facing : target.x < opts.x ? -1 : 1;
     const tx = abs(target.x - opts.x) / opts.scale,
       ty = (target.y - opts.y - 11 * target.scale) / opts.scale;
-    const move = byJointId.get(opts.typeId);
+    const move = byJointId.get(models[idx].id) ?? byJointId.get(opts.typeId);
     const count = move?.volley ?? (interval ? 2 : 1);
     const offsets = count === 1 ? [0] : Array.from({ length: count }, (_, i) => (i * interval) / (count - 1));
     const pose: CombatPose = {};

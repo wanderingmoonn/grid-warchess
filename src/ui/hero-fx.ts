@@ -196,6 +196,7 @@ export interface HeroCombatHint {
   attackerId: string;
   x: number;
   y: number;
+  impactMs?: number;
 }
 
 export interface UnitSpawnPose {
@@ -838,24 +839,29 @@ export function createHeroFxController(): HeroFxController {
             }
           }
           if (target) {
-            activeFx.push({
-              kind: 'projectile-arc',
-              fromX: u.x,
-              fromY: u.y,
-              toX: target.x,
-              toY: target.y,
-              startMs: nowMs,
-              durationMs: 560,
-              style: 'axe',
-              color: '#ffd452',
-            });
+            const hasNativeThrow = combatHint?.attackerId === u.id;
+            const impactDelay = hasNativeThrow && typeof combatHint.impactMs === 'number' ? Math.round(combatHint.impactMs) : 380;
+            // 原生 combat-art 已由 dwarf-king-throw 原地掷出同步旋转大斧；无 combatHint（如极速跳过）时由 heroFx 兜底画飞斧
+            if (!hasNativeThrow) {
+              activeFx.push({
+                kind: 'projectile-arc',
+                fromX: u.x,
+                fromY: u.y,
+                toX: target.x,
+                toY: target.y,
+                startMs: nowMs,
+                durationMs: 560,
+                style: 'axe',
+                color: '#ffd452',
+              });
+            }
             activeFx.push({
               kind: 'ring-wave',
               x: target.x,
               y: target.y,
-              startMs: nowMs + 360,
+              startMs: nowMs + impactDelay,
               durationMs: 620,
-              maxRadiusTiles: 1.35,
+              maxRadiusTiles: 1.4,
               color: '#ffae24',
               secondary: '#fff7c2',
             });
@@ -863,7 +869,7 @@ export function createHeroFxController(): HeroFxController {
               kind: 'burst-motes',
               x: target.x,
               y: target.y,
-              startMs: nowMs + 360,
+              startMs: nowMs + impactDelay,
               durationMs: 620,
               color: '#ffbe3d',
               accent: '#ffffff',

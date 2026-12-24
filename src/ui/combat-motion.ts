@@ -39,9 +39,12 @@ export function combatMotion(
   const attacker = s.units.find((u) => u.id === action.unitId);
   if (!attacker || boardIdOf(attacker) !== board || aiDelay === 0) return;
   // 只给有对应动作的本体播放，雕像等借用外形的单位不借用攻击。
-  const native = combatModel(baseUnitType(attacker.type));
+  const baseType = baseUnitType(attacker.type);
+  const native = combatModel(baseType);
   const art = unitArtIdOf(attacker.type, s.unitTypes[attacker.type]?.artId, attacker.custom);
-  const model = native && combatModel(art);
+  // 矮人王「投斧」状态发起攻击时改为原地远程掷斧，不整个人冲上去近身打
+  const throwAxe = baseType === 'dwarf-king' && art === 'dwarf-king' && (attacker.status?.['hero-throw-axe'] ?? 0) > 0;
+  const model = native && combatModel(throwAxe ? 'dwarf-king-throw' : art);
   // 其他时代的攻击者没有对应出招时，仍可播放可见目标本身的受击。
   const { kind, hit, end, interval } = model ?? { kind: -1, hit: 0, end: 0, interval: 0 };
   const target = combatTargetOf(s, action) ?? bridgeCombatTarget(s, attacker, action)?.target;

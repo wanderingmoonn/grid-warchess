@@ -4790,7 +4790,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (view === effectView) return;
     const now = performance.now();
     const combatHint = ui?.combat?.board === view.board
-      ? { attackerId: ui.combat.attacker.id, x: ui.combat.x, y: ui.combat.y }
+      ? { attackerId: ui.combat.attacker.id, x: ui.combat.x, y: ui.combat.y, impactMs: ui.combat.impactMs }
       : undefined;
     if (staticCtx && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden) {
       heroFx.capture(effectView, view, now, combatHint);

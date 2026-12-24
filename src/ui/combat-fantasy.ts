@@ -67,6 +67,7 @@ export const fantasyMoves: JointMove[] = [
   close('earth-elemental', 20, 1.42, 1.22, 0.34),
   ranged('air-elemental', 'bolt', [8.4, -16.4], 0.86, 0.46),
   close('dwarf-king', 19, 1.28, 1.14, 0.32),
+  ranged('dwarf-king-throw', 'axe', [8.0, -21.0], 0.88, 0.56),
   close('slime-giant', 18, 1.32, 1.14, 0.28),
   close('slime-boss', 21, 1.42, 1.2, 0.34),
   ranged('night-necromancer', 'bolt', [11.6, -21.0], 0.96, 0.52),
