@@ -97,7 +97,7 @@ export const ELDER_ABILITIES: AbilityDef[] = [
             for (const u of c.state.units) {
               if (u.id === me.id || u.hp <= 0) continue;
               if ((u.board ?? 'earth') !== myBoard) continue;
-              // 2026-12-20：距离按**矩形最近边**算（distBetweenUnits）——n×n 单位（3×3 的老人类/海鳗）
+              // 距离按**矩形最近边**算（distBetweenUnits）——n×n 单位（3×3 的老人类/海鳗）
               // 的光环从整个身体外缘起算，不再只看左上角锚点
               const d = distBetweenUnits(c.state, u, me);
               if (d > 2) continue;

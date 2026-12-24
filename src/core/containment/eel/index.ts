@@ -1,5 +1,5 @@
 /**
- * 第七只收容物「巨型海鳗」的总出口（2026-12-20）。
+ * 第七只收容物「巨型海鳗」的总出口。
  * 兵种数据 + 能力 + 行为文件（`auras.ts` 两个光环 · `stratum.ts` 动态层 · `hooks.ts` · `ai.ts`）。
  */
 import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';

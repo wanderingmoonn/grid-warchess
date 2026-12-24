@@ -73,7 +73,7 @@ export function rememberRealState(s: GameState): void {
  */
 export function pickLiveState(s: GameState, u: Unit): GameState {
   const ids = targetsOf(u);
-  /* 2026-12-20 跨图传送：名单里的目标可能在别的图上（口袋里 / 地球）——只按活着算，不看同图 */
+  /* 跨图传送：名单里的目标可能在别的图上（口袋里 / 地球）——只按活着算，不看同图 */
   const has = (st: GameState | null): boolean =>
     !!st && ids.some((id) => st.units.some((x) => x.id === id && x.hp > 0));
   if (has(s)) return s;
@@ -97,7 +97,7 @@ export function pruneTargets(s: GameState, u: Unit): void {
   const real = pickLiveState(s, u);
   const ids = targetsOf(u);
   if (ids.length === 0) return;
-  /* 不按同图删：目标被拖到别的图也算活着（2026-12-20 跨图传送） */
+  /* 不按同图删：目标被拖到别的图也算活着（跨图传送） */
   const alive = ids.filter((id) => real.units.some((x) => x.id === id && x.hp > 0));
   if (alive.length !== ids.length) setTargets(u, alive);
 }
@@ -119,7 +119,7 @@ export function strideBonus(distance: number | null): number {
 
 
 /* ══════════════════════════════════════════════════════════════════
- * 2026-12-20 追加（用户口径）：
+ * 追加（用户口径）：
  *   · 「愈杀愈强」：对同一目标每攻击一次，下一次基础攻击力翻倍；换目标回基础。
  *     → `custom['slender:rage'] = { target: id, hits: n }`；翻倍 = 2^n（n = 对该目标已打次数）。
  *   · 「无视」：对同一目标打了很多次它还是不掉血（一点血都没掉）→ 列入

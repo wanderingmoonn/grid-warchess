@@ -3,9 +3,11 @@
 > **进度只看第一节的进度表**；每做完一步就改它。
 > 这份文档写"要做什么、怎么验收"；为什么这么做见 §2 的拍板记录。
 >
-> **当前状态（2026-12-22 交接）**：A 骨架、B 螺旋路、B2 献祭池全部完成 —— **「地形类收容物」这条路已跑通**。
-> 下一步是 **C 物品型收容物**（内容让作者在下一个窗口定）。冲突排查见 `AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`，
+> **当前状态（2026-12-24 交接）**：A 骨架、B 螺旋路、B2 献祭池、C 物品型（第 9~14 只：万能药瓶 / 法棍 / 甜味空气糖 / 占据面具、以及后来的烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）全部完成 ——
+> **「地形类」和「物品类」两条路都已跑通**。
+> 下一步是 **D 世界规则型收容物**（新窗口做；见 §一 D 行）。冲突排查见 `AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`，
 > 回合/AI 结论见 `DESIGN-TURN-AI-FLOW-2026-12-22.md`。
+> 第二批（烤面包机等 5 只）→ `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
 > 相关：`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`（R4 的出处；§0 的四种"更丰富的收容物"）、
 > `docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md`（R1，已做完）、
 > `docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`（R2，已做完）、
@@ -32,8 +34,8 @@
 
 | **B2 后续修复**（2026-12-22，不改表格状态） | ① 死亡时机改到每个阵营 turn 结束（`sacrificePoolTurnEnd`），踩上不立刻死；② 即死深度 1 + 死亡前裁决（瘦长 1000 / 蜡像 200 挡得住）；③ 地形加「异常场」（螺旋路 1000 / 献祭池 100），改地形前裁决 `changeTerrain`；④ 收割者改**飞行单位**，去掉「收割者豁免」特判，生成只挑空池格 | 4 条都进了 `sacrifice-pool.test.ts` / `spiral-road.test.ts` | ✅ 完成 |
 
-| **C. 物品型收容物（第 9 只）** ⬅ 下一个 | **内容**：（待作者整理）——只出 `items`（没有兵种）。物品 `owner` 写 `'containment'`；槽位/是否被动/可见性/掉落方式（`ItemDef` 现有字段）按设计填。骨架照 `proving-item.ts`（`probe-item`）开 `containment/<名字>/data.ts` + `index.ts`，模块只写 `items`；`CONTAINMENT_MODULES` 加一项 | 开了收容包：在关卡里拿得到、进背包、能用/能放；对手视图按 `visible` 裁；规则书物品表自动列出；存档往返；有一条守规则的用例 | ⬜ **未完成** |
-| **D. 世界规则型收容物（第 10 只）** | **内容**：（待作者整理）——**只有这一类**进 `CONTAINMENT.subRules` 子条目（`id` 正式名，不带兵种）。配套补规则书两处空白：① 规则书渲染子条目的 `manualNotes`（`## 标题` + `<!-- unlock: -->` 同一套语法）；② `allManualTermGates` / `allManualUnitGates` 也要汇总子条目的 `manualUnlocks`（百科涂黑）；③ 开局面板"收容"卡按 R2 的父子勾选自动多出这颗子勾选 | 只开这一条子条目能进对局、整包开时它也在；`npm run manual` 能进册；百科能按解锁表涂黑；有一条守规则的用例 | ⬜ **未完成** |
+| **C. 物品型收容物（第 9 只）** ✅ | **内容**：只出 `items`（没有兵种）。物品 `owner` 写 `'containment'`；槽位/是否被动/可见性/掉落方式（`ItemDef` 现有字段）按设计填；能力挂在 `ItemDef.ability` 上（`onEquip`/`onUnequip`/`onUse`/`canUse`，见 `PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`）。已做：万能药瓶（12）/ 法棍（13）/ 甜味空气糖（14）/ 占据面具（15）/ 烤面包机（16）/ 绝对排斥动力装甲（17）/ 现实稳定锚（18）/ 弹力球（19）/ 资料卷（20）。方案 `PLAN-CONTAINMENT-ITEMS-2026-12-22.md` + `DESIGN-CONTAINMENT-BATCH2-2026-12-23.md` | 开了收容包：在关卡里拿得到、进背包、能用/能放；对手视图按 `visible` 裁；规则书物品表自动列出；存档往返；有一条守规则的用例 | ✅ **完成**（2026-12-23） |
+| **D. 世界规则型收容物（第 10 只）** ⬅ 新窗口从这里开始 | **内容**：（待作者整理）——**只有这一类**进 `CONTAINMENT.subRules` 子条目（`id` 正式名，不带兵种）。骨架照 `proving-rule.ts`（`probe-rule`）：新建 `containment/<名字>/rule.ts` 导出 `Expansion`，加进 `CONTAINMENT_SUB_RULES`。配套补规则书三处空白：① 规则书渲染子条目的 `manualNotes`（`## 标题` + `<!-- unlock: -->` 同一套语法；现在 `packBookHtml` 只读包自己的 `manualNotes`，`smallSection` 只认 `SMALL_NOTES`）；② `allManualTermGates` / `allManualUnitGates`（`src/core/manual-lock.ts`）也要汇总子条目的 `manualUnlocks`（百科涂黑）；③ 开局面板"收容"卡按 R2 的父子勾选自动多出这颗子勾选（`setup-panel.ts` 已按 `subRules` 渲染子勾选，验一下收容卡即可） | 只开这一条子条目能进对局、整包开时它也在；`npm run manual` 能进册；百科能按解锁表涂黑；有一条守规则的用例 | ⬜ **未完成** |
 | **E. 能力型收容物（第 11 只）** | **内容**：（待作者整理）——只出 `abilities` + 钩子（没有兵种）。**挂给谁由这只能力自己定**（在它的 `hooks` 里挑目标，例如 `onMatchStart` / `onRuleEnabled` 时挂到某单位）；挂上去用现成的 `unit.extraAbilities`（后天能力，规则层各处查询都会合并；先例：不灭孽蜥"适应"、修真） | 开了收容包：某个单位被挂上这条能力，它因此有了这项超能力；关包/不开时不挂；对手视图按设计处理（第一只先当公开信息）；有一条守规则的用例 | ⬜ **未完成** |
 | **F. 清理验收探针** | 四条路都跑通后：删 `silt-probe`（`proving-terrain.ts`）、`probe-rule`（`proving-rule.ts`）、`probe-item`（`proving-item.ts`）及 `CONTAINMENT.terrainDefs` / `subRules` / `items` 里的探针项、`test:rules` 验收区与 `smoke-dom` 里只认探针的用例；确认规则书重建后探针行消失 | `grep` 不到三个探针 id；`test:rules` / `test:ui` / `npm run manual` 无 diff；`npm run ci` 一轮过 | ⬜ **未完成** |
 | **G. 收尾** | 更新 `docs/ROADMAP.md` 收容行（8~11 只、各自形式与文档链接）；`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` 的 R4 行标完成；`npm run ci` 一轮 | `ci` 退出码 0 | ⬜ **未完成** |

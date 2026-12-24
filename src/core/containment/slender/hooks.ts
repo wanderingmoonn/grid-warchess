@@ -38,7 +38,7 @@ export function settleSlenderTargets(c: {
     const seen = slenderWatchersOf(state, u).map((o) => o.id);
     if (seen.length > 0) pushTargets(u, seen);
     /*
-     * 2026-12-20「步影随形」跨图：第一个想打的目标在别的图上（地球↔口袋次元……）
+     * 「步影随形」跨图：第一个想打的目标在别的图上（地球↔口袋次元……）
      * → 移动力加了也没用，直接传送到目标所在格（有人就最近可站空格）。
      * 注意：要在**追加新看到的目标之前**？不——先看传送（目标可能已经被 prune 掉死目标）。
      * 顺序：prune → 传送（按名单里第一个还活着且跨图的）→ 再追加新看到的（同图的）。
@@ -59,7 +59,7 @@ export const SLENDER_HOOKS: ExpansionHooks = {
     return move + strideBonus(d);
   },
   /*
-   * 2026-12-20「愈杀愈强」：对同一目标每攻击一次，下一次基础攻击力翻倍；换目标回到基础。
+   * 「愈杀愈强」：对同一目标每攻击一次，下一次基础攻击力翻倍；换目标回到基础。
    * 倍率 = 2^hits（hits 记在 custom['slender:rage']，每次攻击成功后由 onStrike 或
    * onUnitDamaged? 记——见下）。这里只改“攻击力”，伤害结算仍走引擎。
    */

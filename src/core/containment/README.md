@@ -79,7 +79,8 @@ data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
 | 单位型 | `units` + `abilities` + `unitAi` + `marks` | 单位身上的**能力**（`AbilityDef.hooks`）或 `hooks` |
 | 地形型 | `terrainDefs`（`owner:'containment'`）+ `abilities` + `hooks` | 地形能力 `mount:'terrain'` + `terrainHooks`；跨格钩子走 `hooks` |
 | 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品写 `ability` 指到自己的**能力**；物品向钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`（见 §5） |
-| 能力型 / 世界规则型 | `abilities` + `hooks` / `subRules` 子条目 | 还没做过（R4 D/E 行）——做之前先看 §5 |
+| 世界规则型 | `subRules` 子条目（`containment/<名字>/rule.ts` 导出 `Expansion`）+ 它的 `hooks` | **下一步做（R4 D）**；骨架照 `proving-rule.ts`（`probe-rule`）；规则书要补渲染子条目的 `manualNotes`（见 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §一 D 行） |
+| 能力型 | `abilities` + `hooks`（`units: []`） | 还没做过（R4 E 行）——做之前先看 §5 |
 
 ### 第 1 步：建文件夹（一物一文件夹）
 
@@ -238,4 +239,6 @@ export const SOME_ITEM: ItemDef = {
 - 兵种定义上**已经没有**写死的机制字段（`passThrough` / `amphibious` / `leapTerrain` 等都挪到能力上了）；
 - 地形型两部（螺旋路 / 献祭池）的能力挂了 `terrainHooks`，但跨格钩子仍在模块级 `hooks`（见 §5）。
 - 物品能力化：`ItemDef.ability` + 能力钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`；收容包 4 件 + 修真 3 颗丹药已迁；详见 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`。
-- **第二批（讨论中，没写代码）**：烤面包机（物品）/ 绝对排斥动力装甲（物品）/ 现实稳定锚（建筑），方案与待拍板 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
+- **收容物现状（2026-12-24）**：共 **20 只**——单位型 7 只 + 地形型 2 只（螺旋路 / 献祭池）+ 物品型 9 只（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）；另有 3 个验收探针（`silt-probe` / `probe-rule` / `probe-item`，R4 F 步清理）。
+- **第二批（已实现，2026-12-23）**：烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷，设计+落地记录 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
+- **下一步（2026-12-24）**：R4 **D 世界规则型收容物**（`CONTAINMENT.subRules` 子条目）→ `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §一 D 行。

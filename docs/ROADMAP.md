@@ -15,7 +15,7 @@
 > 上帝模式重构（普通战役 + 能力开关）→ `PLAN-GOD-REFACTOR-2026-12-14.md`；
 > 地形重构（R1，已做完）→ `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；
 > 世界规则重构（R2，已做完）→ `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；
-> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4）→ `PLAN-CONTAINMENT-R4-2026-12-21.md`（进度表 §一）；**2026-12-23 交接 → `HANDOVER-CONTAINMENT-2026-12-23.md`**（地形类 + 物品类共 4 只都做完了——螺旋路 / 献祭池 / 万能药瓶 / 法棍 / 甜味空气糖 / 占据面具）；**冲突清点已清完**（A/B/C/D 四类见 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`）；**新一批 3 只收容物第一版已实现**（烤面包机 / 绝对排斥动力装甲 / 现实稳定锚）→ `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md` §六；`test:rules` 1819 项全过。
+> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4）→ `PLAN-CONTAINMENT-R4-2026-12-21.md`（进度表 §一）；**2026-12-23 交接 → `HANDOVER-CONTAINMENT-2026-12-23.md`**（地形类 + 物品类共 4 只都做完了——螺旋路 / 献祭池 / 万能药瓶 / 法棍 / 甜味空气糖 / 占据面具）；**冲突清点已清完**（A/B/C/D 四类见 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`）；**新一批 3 只收容物第一版已实现**（烤面包机 / 绝对排斥动力装甲 / 现实稳定锚）+ 弹力球 / 资料卷 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`；**物品能力化**（`ItemDef.ability` + `onEquip`/`onUnequip`/`onUse`/`canUse` → `PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`）；**下一步：R4 D 世界规则型收容物**（`PLAN-CONTAINMENT-R4-2026-12-21.md` §一 D 行）；`test:rules` 1860 项全过。
 
 ---
 
@@ -34,10 +34,10 @@
 
 ```
   （收容扩展 R3 物品层已做完：2026-12-21，A~K 全绿；留档 → docs/PLAN-ITEM-REFACTOR-2026-12-20.md）
-      │  R4 无兵种收容物：地形类（螺旋路 / 献祭池）+ 物品类（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具）**全部做完**（2026-12-23）
+      │  R4 无兵种收容物：地形类（螺旋路 / 献祭池）+ 物品类（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）**全部做完**（2026-12-23）
       │  → docs/HANDOVER-CONTAINMENT-2026-12-23.md · 进度表 → docs/PLAN-CONTAINMENT-ITEMS-2026-12-22.md §一
-      │  下一步（2026-12-23 用户定）：**规则冲突与信息深度裁决清点 + bug 排查**（见 docs/AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md §2）
-      │  —— 不是再做新的收容物
+      │  下一步（2026-12-24 用户定）：**R4 D 世界规则型收容物**（CONTAINMENT.subRules 子条目；缺口与验收见 docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一 D 行）
+      │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │
       ▼
 第 4 章 5 关普通版 ── 已完成、实机通过（2026-12-15）

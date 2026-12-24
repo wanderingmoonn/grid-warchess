@@ -1,5 +1,5 @@
 /**
- * 巨型海鳗 · 两个光环的结算（2026-12-20 作者定；恐惧光环 按 B 方案改）。
+ * 巨型海鳗 · 两个光环的结算（作者定；恐惧光环 按 B 方案改）。
  *
  * ── 记忆修改光环 ───────────────────────────────────────────────
  * 在**海鳗自己的回合初**（`onTurnStart`，`player` 是当前行动方）结算：
@@ -38,7 +38,7 @@ import { mindPullAllowedFor } from '../common/mind-pull.ts';
 export const EEL_ORIGIN_KEY = 'eel:originOwner';
 
 /**
- * 席位 custom 键（2026-12-20 作者）：记忆修改光环**新建**的阵营打上
+ * 席位 custom 键：记忆修改光环**新建**的阵营打上
  * `seat.custom['eel:newSeat'] = true` —— 这种阵营存在只是为了收容被改记忆的单位，
  * 里面的单位死光后就把这个空阵营从 `s.seats` 里清掉（`pruneMemorySeats`）。
  */
@@ -50,7 +50,7 @@ export function isEelMemorySeat(s: GameState, seat: PlayerId): boolean {
 }
 
 /**
- * 清理记忆修改光环新建、但**已无任何存活单位**的空阵营（2026-12-20 作者）。
+ * 清理记忆修改光环新建、但**已无任何存活单位**的空阵营。
  * 只清带 `eel:newSeat` 标记的席位；开局的 A/B…、收容物席位、别人中途加的席位都不动。
  * 返回被清掉的席位 id 列表。
  */

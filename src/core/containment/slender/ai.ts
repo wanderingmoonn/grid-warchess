@@ -41,7 +41,7 @@ function setPace(u: Unit, p: Pace | null): void {
 /**
  * 这一回合能走到的落点（引擎可达集；含步耗，不含原地）。
  *
- * ⚠️ 2026-12-20 修（实机 bug：站在城市废墟上后再也不动）：
+ * ⚠️ 修（实机 bug：站在城市废墟上后再也不动）：
  * `reachableTilesOf` 是按**视角里那一份地图**算的（`c.state`），而 `doMove` 是在**真局**上按真地图算。
  * 视角里地图的"城是不是废墟"可能和真局对不上（废墟是随视野刷新的记忆），
  * 算出来的可达集就和 `doMove` 的判定不一致 → 鬼影提出一个真局拒掉的动作（"目标格不可达"），
@@ -218,7 +218,7 @@ export const SLENDER_AI: UnitAiProfile = {
     const me = c.unit;
     if (me.type !== SLENDER) return { claim: { actions: [], reason: '瘦长鬼影：不是瘦长鬼影' } };
 
-    // 跳过「无视」名单里还活着但不再追的目标（2026-12-20）
+    // 跳过「无视」名单里还活着但不再追的目标
     const target = firstWantedTarget(c.state, me);
     if (!target) {
       // 没目标（或全被无视/死了）→ 踱步；旧名单里只剩死的就清掉
@@ -233,7 +233,7 @@ export const SLENDER_AI: UnitAiProfile = {
     syncRageWithTarget(me, target.id);
 
     /*
-     * 2026-12-20 跨图（步影随形）：目标在另一张图（地球/口袋次元）→ 移动力加了也没用，
+     * 跨图（步影随形）：目标在另一张图（地球/口袋次元）→ 移动力加了也没用，
      * 由 hooks.onTurnStart 直接传送到目标附近。这里若还没传（理论上不会到这）→ 不动，
      * 别在本图上朝它的坐标乱走。
      */

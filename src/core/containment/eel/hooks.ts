@@ -1,5 +1,5 @@
 /**
- * 巨型海鳗 · 钩子汇总（2026-12-20；恐惧光环 按 B 方案改）。
+ * 巨型海鳗 · 钩子汇总（恐惧光环 按 B 方案改）。
  *
  *   · onUnitSpawned：首次出场记下觅食计时（`custom['eel:forageRound']`）。
  *   · onTurnStart（真局，当前行动方 = player）：
@@ -22,7 +22,7 @@ import { refreshEelLayer, refreshDynamicLayers } from './stratum.ts';
 import { injectDynamicLayerRefresh } from '../common/stratum-hook.ts';
 
 /**
- * custom 键：下一次觅食的**轮**（`s.round`，走完一圈才 +1）——2026-12-20 作者：
+ * custom 键：下一次觅食的**轮**（`s.round`，走完一圈才 +1）——作者：
  * 「休息时间应该很长（随机 10~20 回合，这里的回合是 round 不是 turn）」。
  * 存「到期轮」而不是倒计时：轮只在海鳗自己的回合前后才会变，两席位交替时
  * 存到期轮天然按圈算，不会被行动次数（turn）快一倍。
@@ -139,7 +139,7 @@ export function reviveEel(c: {
 }
 
 /**
- * 把「移动落定后按 amphibious 重算动态层」登记给规则层（2026-12-20）。
+ * 把「移动落定后按 amphibious 重算动态层」登记给规则层。
  * 规则层只认「带 amphibious 能力的兵种」：在本局里就是海鳗（EEL_AMPHIBIOUS 能力的 hook 带 amphibious:true）。
  * 用能力 id 判，不 import ability-registry（成环红线）。
  */
@@ -188,7 +188,7 @@ export const EEL_HOOKS: ExpansionHooks = {
         }
       }
     }
-    // 2026-12-20 作者：记忆修改光环新建的阵营里单位死光 → 把空阵营清掉
+    // 作者：记忆修改光环新建的阵营里单位死光 → 把空阵营清掉
     pruneMemorySeats(c.state, (s, id) => c.api.removeSeat(s, id));
   },
 };

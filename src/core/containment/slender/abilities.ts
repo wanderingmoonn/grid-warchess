@@ -8,7 +8,7 @@
  *   · 「不死之身」（slender-immortal）——锁血：永远一直锁、任何掉血都免掉；信息深度 1000；
  *   · 「愈杀愈强」（slender-escalate）——对同一目标每次基础攻击力翻倍，换目标清零（`hooks.ts` 的 modifyStatAtk）。
  *
- * 「无视」（slender-ignore）原本是单独一条词条，2026-12-20 按作者要求并入「记恨」
+ * 「无视」（slender-ignore）原本是单独一条词条，按作者要求并入「记恨」
  * （它是记恨的结果之一，不再单独占特性列）。`SLENDER_IGNORE` 常量留着，只做索引。
  */
 import type { AbilityDef } from '../../abilities.ts';

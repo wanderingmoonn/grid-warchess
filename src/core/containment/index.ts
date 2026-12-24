@@ -414,7 +414,7 @@ export const CONTAINMENT: Expansion = {
    */
   manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
   /*
-   * 验收子条目（2026-12-20 R2 / F 步）：`subRules` 里挂了一条 `probe-rule`
+   * 验收子条目（R2 / F 步）：`subRules` 里挂了一条 `probe-rule`
    * 「验收探针（测试规则）」——不为真内容，只为验证「只开这一条子条目能进对局、
    * 不带动 7 只收容物」。见 `./proving-rule.ts`。R4：**只有世界规则型收容物**也走这里。
    */
