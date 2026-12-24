@@ -982,6 +982,15 @@ export interface ExpansionHooks {
   onCityRazed?: (c: { state: GameState; city: City; prevOwner: PlayerId | null }) => void;
   /** 有副作用：某方回合开始时 */
   onTurnStart?: (c: TurnStartCtx) => void;
+  /**
+   * 有副作用：**某方的收入刚结算完**——就在 `doEndTurn` 的 `settleIncome` 之后、
+   * `recoverCities` 之前、`onTurnStart` 之前（2026-12-24 R4/D1「半衰期」用）。
+   *
+   * 和 `onTurnStart` 的差别只有一个：`onTurnStart` 是回合开始那一段的"批量口"，
+   * 而这里正好夹在"收入打进账本"和"其它回合开始的事"中间——想对**结算完之后的资源**
+   * 动手（比如减半）只能挂这里。
+   */
+  onIncomeSettled?: (c: TurnStartCtx) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
   onTurnEnd?: (c: TurnEndCtx) => void;
   /** 有副作用：开局时改初始状态 */

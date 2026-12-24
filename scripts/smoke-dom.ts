@@ -12928,8 +12928,15 @@ check('扩展配置与各个模式并列，关卡无需经过战役就能开启�
   click('[data-tab="levels"]');
   click('[data-find-pack="containment"]');
   assert.ok(doc.querySelector('[data-tab="expansions"].active'));
-  /* 探针（验收子条目）不该泄漏到扩展配置 UI 上 */
-  assert.equal(doc.querySelector('.setup-packs [data-subrule="containment"]'), null, '收容包下面不出现探针子条目');
+  /* 探针（验收子条目）不该泄漏到扩展配置 UI 上；正式的世界规则子条目（半衰期等）则要出现 */
+  assert.ok(
+    ![...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'probe-rule'),
+    '收容包下面不出现探针子条目',
+  );
+  assert.ok(
+    [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'halving'),
+    '收容包下面出现正式子条目「半衰期」',
+  );
   assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('验收探针'), '扩展配置里不该有「验收探针」字样');
   click('[data-exp="containment"]');
   click('[data-act="packs-done"]');

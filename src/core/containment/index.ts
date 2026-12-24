@@ -72,6 +72,7 @@ export * from './eel/index.ts';
 export * from './spiral-road/index.ts';
 export * from './sacrifice-pool/index.ts';
 export * from './candy/index.ts';
+export { HALVING_RULE } from './halving/rule.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -392,6 +393,8 @@ export const CONTAINMENT: Expansion = {
     '**坚不可摧**（信息深度 102）：完全不掉血（任何伤害对球无效）。',
     '**神速**（信息深度 99）：移动力 = 速度（基础 2，每撞一次 ×2），全地形直角消耗 1、斜向消耗 2。',
     '**可拾取**：相邻的任何阵营单位都可以把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。 <!-- unlock: -->',
+    '## 半衰期 <!-- unlock: -->',
+    '**半衰期**：每个阵营在自己的回合开始、收入结算之后，这个阵营的所有资源减半（向下取整，1 减半就是 0）。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],

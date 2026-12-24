@@ -713,6 +713,36 @@ function headingBody(src: string): string {
 }
 
 /**
+ * 一条子条目的 `manualNotes` 渲染（2026-12-24 R4 / D 步）。
+ *
+ * 和包自己的 `manualNotes` 走**同一套**约定：`## ` 开头是小标题（h4），
+ * 其余行是条目（`<ul class="pack-notes"><li>`），行尾 `<!-- unlock: … -->` 照旧管涂黑。
+ * 子条目没有 `manualNotes` 就返回空串（不影响别的包）。
+ */
+function subRuleNotesHtml(r: Exp): string {
+  const notes = r.manualNotes ?? [];
+  if (notes.length === 0) return '';
+  const sections: Array<{ title: string | null; lines: string[] }> = [];
+  for (const n of notes) {
+    const m = /^##\s+(.+)$/.exec(n.trim());
+    if (m) sections.push({ title: m[1]!, lines: [] });
+    else {
+      if (sections.length === 0) sections.push({ title: null, lines: [] });
+      sections[sections.length - 1]!.lines.push(n);
+    }
+  }
+  return sections
+    .map((sec) => {
+      const head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
+      const list = sec.lines.length
+        ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${noteBody(l)}</li>`).join('')}</ul>`
+        : '';
+      return `${head}${list}`;
+    })
+    .join('');
+}
+
+/**
  * 本册的词条表。
  *
  * 只收传进来的那几条，顺序也按传入顺序——调用方按"表格里出现的先后"收集，
@@ -3561,6 +3591,17 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
         })
         .join('')
     : '';
+  /*
+   * 2026-12-24 R4 / D 步：子条目（`Expansion.subRules`，世界规则型收容物）现在也要
+   * 能带 `manualNotes`——以前只印子条目的 `summary`，`manualNotes` 直接被丢掉，
+   * 「半衰期」这类规则在规则书上就只剩一句话。子条目的 `notes` 接在包自己的 notes 之后，
+   * 每条一个小标题（h4，跟包自己的 `## 标题` 同一套 `headingBody` / `noteBody`、
+   * 同一套 `<!-- unlock: … -->` 标记）；不带 `manualNotes` 的子条目不出任何东西。
+   */
+  const subNotesHtml = (e.subRules ?? [])
+    .map((r) => subRuleNotesHtml(r))
+    .join('');
+  const allNotesHtml = `${notesHtml}${subNotesHtml}`;
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
@@ -3593,7 +3634,7 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
   const body = `
     <section id="pack-intro">
       <h2><span class="sec-num">01</span>简介</h2>
-      <p>${rich(e.summary)}</p>${notesHtml}
+      <p>${rich(e.summary)}</p>${allNotesHtml}
       <dl class="kv">
         <dt>兵种数量</dt><dd>${units.length} 个</dd>
         <dt>覆盖时代</dt><dd>${eras.length ? eras.map((n) => `${n}（${esc(ERAS[n - 1]?.name ?? '')}）`).join('、') : '—（不带兵种）'}</dd>

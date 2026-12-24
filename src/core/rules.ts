@@ -11448,6 +11448,11 @@ function doEndTurn(s: GameState): ActionResult {
   // 战报那句「回合开始，获得 X 金（含矿区…）」删掉（右上角已经有），
   // 但**收入结算本身照旧**——以前连 settleIncome 一起删了，经济规则不生效、9 条收入测试红。
   settleIncome(s, nextPlayer);
+  /* 收入刚结算完的口子（2026-12-24 R4/D1「半衰期」）：夹在收入之后、城市回血与
+   * onTurnStart 之前，让「结算完收入再对资源动手」的规则（半衰期=减半）能挂上。 */
+  for (const e of activeExpansions(s)) {
+    e.hooks.onIncomeSettled?.({ state: s, player: nextPlayer, api: abilityApi });
+  }
 
   // 回血放在收入之后、扩展钩子之前：先把这一回合的资源算清楚，
   // 再让城市在"自己的回合开始"这一刻修好城墙。

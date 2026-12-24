@@ -536,6 +536,7 @@ import { run as runPowerArmor } from './tests/packs/power-armor.test.ts';
 import { run as runRealityAnchor } from './tests/packs/reality-anchor.test.ts';
 import { run as runBouncyBall } from './tests/packs/bouncy-ball.test.ts';
 import { run as runDossier, runPlacementCases } from './tests/packs/dossier.test.ts';
+import { run as runHalving } from './tests/packs/halving.test.ts';
 import { run as runDefier } from './tests/packs/defier.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
@@ -16909,7 +16910,9 @@ test('收容包验收子条目 probe-rule：只开这一条进对局 → 它生�
   const probe = CONTAINMENT.subRules?.find((r) => r.id === 'probe-rule');
   assert.ok(probe, '收容包的 subRules 里挂着验收子条目 probe-rule');
   const subIds = (CONTAINMENT.subRules ?? []).map((r) => r.id);
-  assert.deepEqual(subIds, ['probe-rule'], '收容包子条目目前只有这一条验收探针');
+  /* R4 / D 步起：收容包子条目多了「世界规则型收容物」（如 halving）——探针只是其中之一，
+   * 这里守「探针还挂在这儿」，不再钉死"只剩它一条"。 */
+  assert.ok(subIds.includes('probe-rule'), '收容包子条目里有验收探针 probe-rule');
 
   const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
   assert.deepEqual(s.config.expansionIds, ['probe-rule'], '只写子条目 id：config 里只有它');
@@ -28209,6 +28212,7 @@ runPowerArmor();
 runRealityAnchor();
 runBouncyBall();
 runDossier();
+runHalving();
 runPlacementCases();
 runDefier();
 runContainmentManual();
