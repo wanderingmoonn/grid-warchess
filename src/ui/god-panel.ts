@@ -106,6 +106,20 @@ export interface GodUi {
    */
   query: string;
   /**
+   * **场上搜索词**（2026-12-24 用户）：在兵种货架里按名字搜场上的单位——命中的单位所在格
+   * 会在棋盘上被框出来（类似攻击框）。和 `query`（筛货架列表）是两件事、两个框。
+   */
+  fieldQuery?: string;
+  /** 场上搜索命中的格子数（0 = 没搜或没命中；给搜索框旁边的计数用） */
+  fieldHits?: number;
+  /**
+   * **物品搜索词**（2026-12-24 用户）：在「物品增删」里按名字搜物品——持有这件物品的单位、
+   * 以及落在地上的这件物品所在格子会被框出来。
+   */
+  itemQuery?: string;
+  /** 物品搜索命中的格子数（0 = 没搜或没命中） */
+  itemHits?: number;
+  /**
    * 看谁的视野（2026-12-14 G7）：`'off'` = 全图（关雾），或某一方的席位 id（雾按它算）。
    * 对应 `config.god.fogView`；工具栏「视野」那一组三选。
    */
@@ -428,6 +442,30 @@ function godSearchBox(q: string, shown: number, total: number): string {
 }
 
 /**
+ * 场上搜索框（2026-12-24 用户）：输入名字 → 把场上匹配到的单位所在格框出来
+ * （货架页用 `god-field-search`，物品增删页用 `god-item-search`）。
+ *
+ * 输入法组字保护和货架搜索框共用（`main.ts` 的 `SEARCH_ACTS` 里登记）。
+ * 值用 `ui.fieldQuery ?? ''` 回填，重绘后字还在。
+ */
+function godFieldSearchBox(act: string, q: string, hits: number, placeholder: string): string {
+  const qq = q ?? '';
+  const count = qq ? `${hits} 格` : '';
+  return `<div class="recruit-search">
+    <input
+      type="search"
+      class="recruit-search-input"
+      data-act="${act}"
+      value="${escapeHtml(qq)}"
+      placeholder="${escapeHtml(placeholder)}"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <span class="recruit-search-count">${count}</span>
+  </div>`;
+}
+
+/**
  * 货架页：**只有兵种货架**（2026-12-14 G4 收尾）。
  *
  * 属性卡 / 战报在「战场概览」那一页；「场上」挪进「世界修改」页的阵营管理卡。
@@ -539,6 +577,7 @@ export function godShelfHtml(ui: GodUi): string {
          ${packRow(shelfDefs, ui.pack, 'god-pack')}
          ${eraChipRow(shelfDefs, ui.era, 'god-era')}
          ${godSearchBox(ui.query, pool.length, shelfDefs.length)}
+         ${godFieldSearchBox('god-field-search', ui.fieldQuery ?? '', ui.fieldHits ?? 0, '搜场上单位：名字（命中会在棋盘上框出来）')}
          <div class="god-shelf">${
            groups ||
            `<div class="hint">${
@@ -793,6 +832,7 @@ export function godItemsHtml(ui: GodUi): string {
       : '免费、不算槽位上限';
   return `<div class="card">
       <div class="card-title">物品增删</div>
+      ${godFieldSearchBox('god-item-search', ui.itemQuery ?? '', ui.itemHits ?? 0, '搜物品：名字（持有者 / 掉在地上所在格会在棋盘上框出来）')}
       ${head}
       <div class="god-group">
         <span class="god-label">${placeLabel}<span class="hint">（${placeHint}）</span></span>

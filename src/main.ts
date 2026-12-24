@@ -232,6 +232,7 @@ import {
   type MatchTimeline,
 } from './core/timeline.ts';
 import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import { searchUnitTiles, searchItemTiles } from './ui/god-search.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
@@ -2077,6 +2078,8 @@ function render(): void {
     placeable: computePlaceable(),
     // 框选：拖动中显示临时矩形，松手后显示提交的那一块
     marqueeTiles: godRectIndices(),
+    // 搜索高亮（2026-12-24）：货架「搜场上单位」或物品增删「搜物品」命中的格子
+    searchTiles: searchHighlightTiles(),
     threat,
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
@@ -9870,6 +9873,19 @@ function godRectIndices(): number[] {
   return out;
 }
 
+/**
+ * 搜索高亮格子（2026-12-24 用户）：兵种货架「按名字搜场上单位」或物品增删「搜物品」命中的格子。
+ * 只有上帝模式有用；两个搜索词可以同时有（取并集），按当前正在看的那张图算格号。
+ */
+function searchHighlightTiles(): number[] {
+  if (!godMode()) return [];
+  const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
+  const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
+  if (b.length === 0) return a;
+  if (a.length === 0) return b;
+  return [...new Set([...a, ...b])].sort((x, y) => x - y);
+}
+
 /** 工具栏那块摘要要的三个数 */
 function godSelectionForUi(): { w: number; h: number; cells: number; units: number } | null {
   const r = godRect;
@@ -10017,6 +10033,13 @@ let godEra = 0;
  * 在货架里搜完「弓」再回去造兵，不该发现产兵列表也被筛了。
  */
 let godQuery = '';
+/**
+ * 场上搜索词（2026-12-24 用户）：兵种货架里「按名字搜场上单位」——命中的单位所在格在棋盘上框出来。
+ * 和 `godQuery`（筛货架列表）分开：一个筛列表，一个框棋盘。
+ */
+let godFieldQuery = '';
+/** 物品增删页的搜索词：按名字搜物品——持有者所在格 + 地上物品所在格在棋盘上框出来 */
+let godItemQuery = '';
 /**
  * 快捷模式：开着的时候按空格直接结束回合。
  *
@@ -10231,6 +10254,10 @@ function godUi() {
     myTurn: godMyTurn(),
     passing: godPassing,
     query: godQuery,
+    fieldQuery: godFieldQuery,
+    fieldHits: searchUnitTiles(state, activeBoardId, godFieldQuery).length,
+    itemQuery: godItemQuery,
+    itemHits: searchItemTiles(state, activeBoardId, godItemQuery).length,
     // 看谁的视野（G7）：'off' 全图 / 某一方的席位
     fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
@@ -11284,7 +11311,7 @@ topbarEl.addEventListener('mouseout', (e) => {
  * 这份逻辑**必须只有一份**：它里面那几条全是从"输入法把字打成乱码"里换来的，
  * 复制一遍就等于把同一个 bug 复制一遍。两个搜索框共用同一个 input 元素生命周期。
  */
-const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search']);
+const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search']);
 
 const isSearchInput = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && SEARCH_ACTS.has(el.dataset.act ?? '');
@@ -11316,6 +11343,8 @@ function repaintSearchPanel(act: string): void {
 /** 把输入框里的字写回它对应的那份状态（产兵面板和货架各存一份） */
 function applySearchQuery(act: string, value: string): void {
   if (act === 'god-search') godQuery = value;
+  else if (act === 'god-field-search') godFieldQuery = value;
+  else if (act === 'god-item-search') godItemQuery = value;
   else if (act === 'action-search') actionQuery = value;
   else recruitQuery = value;
 }
@@ -11330,6 +11359,8 @@ appEl.addEventListener('compositionend', (e) => {
   const act = e.target.dataset.act ?? '';
   applySearchQuery(act, e.target.value);
   repaintSearchPanel(act);
+  /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
+  if (act === 'god-field-search' || act === 'god-item-search') render();
 });
 
 appEl.addEventListener('input', (e) => {
@@ -11342,6 +11373,8 @@ appEl.addEventListener('input', (e) => {
   if (searchComposing || (e as InputEvent).isComposing === true) return;
 
   repaintSearchPanel(act);
+  /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
+  if (act === 'god-field-search' || act === 'god-item-search') render();
 });
 
 /**

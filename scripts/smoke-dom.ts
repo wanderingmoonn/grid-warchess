@@ -7514,6 +7514,40 @@ check('上帝模式：货架的按字搜索能筛兵，且框里的字不会被�
   assert.equal(picks(), before, '清掉搜索词之后该回到完整货架');
 });
 
+check('上帝模式：货架「搜场上单位」与物品增删「搜物品」的输入框能收字、计数跟着变（2026-12-24）', () => {
+  const st = godArena(424249);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 8, 8);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  click('[data-act="god-top"][data-top="god"]');
+  click('[data-act="god-tab"][data-tab="shelf"]');
+  const fieldBox = () => d.querySelector<HTMLInputElement>('[data-act="god-field-search"]');
+  assert.ok(fieldBox(), '货架页有「搜场上单位」框');
+  /* 打「民兵」→ 计数变成 "2 格"（两个民兵各占一格） */
+  const fb = fieldBox()!;
+  fb.value = '民兵';
+  fb.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const fCount = () => d.querySelector('[data-act="god-field-search"]')?.parentElement?.querySelector('.recruit-search-count')?.textContent ?? '';
+  assert.ok(fCount().includes('2'), `搜「民兵」命中 2 格（实际「${fCount()}」）`);
+  /* 清掉 → 计数清空 */
+  const fb2 = fieldBox()!;
+  fb2.value = '';
+  fb2.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(d.querySelector('[data-act="god-field-search"]')?.parentElement?.querySelector('.recruit-search-count')?.textContent ?? '', '', '清空搜索词 → 计数清空');
+
+  /* 物品增删页：搜「资料卷」→ 计数出现；这一局没带资料卷的单位所以是 0 格（有框就算数） */
+  click('[data-act="god-tab"][data-tab="items"]');
+  const itemBox = () => d.querySelector<HTMLInputElement>('[data-act="god-item-search"]');
+  assert.ok(itemBox(), '物品增删页有「搜物品」框');
+  const ib = itemBox()!;
+  ib.value = '资料卷';
+  ib.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(itemBox()!.value, '资料卷', '重绘之后物品搜索框里的字还在');
+});
+
 check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜索框里时不抢空格', () => {
   const st = godArena(424248);
   godPut(st, 'p1', 'A', 'militia', 3, 3);
@@ -7775,8 +7809,12 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.ok(!d.querySelector('#side [data-act="god-clear"]'), '货架页不该再有「场上 / 撤走部队」');
   assert.equal(d.querySelector('#side .card-detail, #side [data-act="hero-skill"]'), null, '货架页不该再带属性卡');
 
+  // ②a 货架页：场上搜索框（2026-12-24 用户：按名字搜场上单位 → 框出来）
+  assert.ok(d.querySelector('[data-act="god-field-search"]'), '兵种货架页要有「搜场上单位」搜索框');
+
   // ②b 切到「物品增删」：只有物品页（无扩展的空局里写“没有物品”；塞物品按钮不再占工具栏）
   godTab('items', d);
+  assert.ok(d.querySelector('[data-act="god-item-search"]'), '物品增删页要有「搜物品」搜索框');
   assert.ok(d.querySelector('#side .god-items-tab'), '切到物品增删页');
   assert.equal(d.querySelector('#side .god-shelf, #side .card-seats'), null, '物品增删页不画货架和普通卡片');
   assert.ok(!(d.querySelector('#commander')?.textContent ?? '').includes('塞物品'), '工具栏上的「塞物品」行已搬走');

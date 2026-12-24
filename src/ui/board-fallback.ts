@@ -66,6 +66,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
   const skill = new Set(ui.skillThreatTiles);
   const tutorial = new Set(ui.tutorialTiles);
   const marquee = new Set(ui.marqueeTiles);
+  const searched = new Set(ui.searchTiles ?? []);
   const spanAt = (node: HTMLElement, x: number, y: number, size: number) => {
     node.dataset.x = String(x);
     node.dataset.y = String(y);
@@ -170,7 +171,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       'tile', kind ? 't-' + kind : 'unknown', bridgeCls, out ? 'out' : '', memory ? 'remembered' : '',
       owner ? 'own-' + owner : '', reach.has(i) ? 'reach' : '', threat.has(i) && !reach.has(i) ? 'threat' : '',
       aim.has(i) ? 'aim' : '', place.has(i) ? 'placeable' : '', skill.has(i) ? 'skill-threat' : '',
-      tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '',
+      tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '', searched.has(i) ? 'search-ring' : '',
     ].filter(Boolean).join(' ');
     const income = ui.incomeHints?.get(i)?.gold ?? 0;
     const mine = state.mineSites?.some(m => m.y * w + m.x === i);

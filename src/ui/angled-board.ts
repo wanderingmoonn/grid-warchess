@@ -5323,8 +5323,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const aim = new Set([...(ui.aimTiles ?? []), ...(ui.skillThreatTiles ?? [])]);
     const tutorial = new Set(ui.tutorialTiles);
     const marquee = new Set(ui.marqueeTiles);
+    const searched = new Set(ui.searchTiles ?? []);
     const highlighted = new Set([
-      ...moves, ...threats, ...places, ...aim, ...tutorial, ...marquee, ...(ui.incomeHints?.keys() ?? []),
+      ...moves, ...threats, ...places, ...aim, ...tutorial, ...marquee, ...searched, ...(ui.incomeHints?.keys() ?? []),
       ...(ui.heat?.keys() ?? []), ...(ui.heatFlash?.keys() ?? []),
     ]);
     const visible = paintedState?.fog ? new Set(latest?.view.visible) : undefined;
@@ -5344,6 +5345,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (places.has(i)) polygon(ctx, tint.points, '#e7a34c66', '#ba7830');
         if (aim.has(i)) polygon(ctx, tint.points, '#d6504b54', '#9f302d');
         if (marquee.has(i)) polygon(ctx, tint.points, '#4983c743', '#254d96', 1.8);
+        if (searched.has(i)) polygon(ctx, tint.points, '#f3c35933', '#bd760d', 2.4);
         if (tutorial.has(i)) polygon(ctx, tint.points, '#f3c35930', '#bd760d', 2.2);
         if (gold <= 0) return;
         const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);

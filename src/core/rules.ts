@@ -5656,9 +5656,9 @@ export function splashTilesOf(s: GameState, attacker: Unit, defender: Unit): num
  */
 function pushLog(s: GameState, p: PlayerId, text: string, open = false): void {
   s.log.push({ turn: s.turn, player: p, text, ...(open ? { open: true } : {}) });
-  // 80 → 120：每一次交火现在双方各记一条（见 doAttack 里那段说明），
+  // 80 → 120 → 500（2026-12-24 用户：120 条还是太少了）：每一次交火现在双方各记一条，
   // 条数翻倍而窗口不变的话，玩家回头查"我这一下是怎么挨的"时已经翻不到了。
-  if (s.log.length > 120) s.log.splice(0, s.log.length - 120);
+  if (s.log.length > 500) s.log.splice(0, s.log.length - 500);
 }
 
 /** 通知所有扩展：有单位阵亡了 */

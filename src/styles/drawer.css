@@ -1200,6 +1200,13 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   box-shadow: inset 0 0 0 2px rgba(46, 112, 196, 0.85);
 }
 
+/* 上帝模式搜索框打中的格子（2026-12-24）：「把匹配到的单位/物品框出来」。
+   和框选同一套做法（半透明底 + 内描边），颜色用金色和框选蓝、教程橙区分开。 */
+.tile.search-ring {
+  background-color: rgba(243, 195, 89, 0.28);
+  box-shadow: inset 0 0 0 2px rgba(189, 118, 13, 0.9);
+}
+
 .unit-head {
   display: flex;
   align-items: center;

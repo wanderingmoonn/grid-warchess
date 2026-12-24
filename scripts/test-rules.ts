@@ -539,6 +539,7 @@ import { run as runDossier, runPlacementCases } from './tests/packs/dossier.test
 import { run as runHalving } from './tests/packs/halving.test.ts';
 import { run as runDawnTime } from './tests/packs/dawn-time.test.ts';
 import { run as runNormal } from './tests/packs/normal.test.ts';
+import { run as runGodSearch } from './tests/god-search.test.ts';
 import { run as runDefier } from './tests/packs/defier.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
@@ -28275,6 +28276,7 @@ runDossier();
 runHalving();
 runDawnTime();
 runNormal();
+runGodSearch();
 runPlacementCases();
 runDefier();
 runContainmentManual();
