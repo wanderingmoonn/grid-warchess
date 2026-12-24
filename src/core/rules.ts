@@ -617,6 +617,8 @@ export const abilityApi: AbilityApi = {
     s.units.push(u);
     // 出场钩子（2026-12-17）：扩展在单位生成的那一刻定美术/打标记
     fireUnitSpawned(s, u);
+    /* 「世界事件：种类数新高」（R4 / D3「常态」用，2026-12-24 晚加）：生成完立刻看一次 */
+    notifyKindsIfNew(s, owner);
     // 只有显式标了 `'external'` 的才是"从外部进来的"（螺旋路放出来的收容物）
     if (source === 'external') fireExternalEnter(s, 'unit', type, { board: board ?? EARTH, x, y });
   },
@@ -2799,6 +2801,21 @@ function rejectEffectGate(
     if (hook({ state: s, target, kind, sourceAbility, sourceDepth, source, attrition: attrition === true })) return true;
   }
   return false;
+}
+
+/** 「世界事件」通知（R4 / D3「常态」用，2026-12-24 晚加）：核心知道哪儿是时代升级 / 种类数新高，通知扩展 */
+function fireWorldEvent(s: GameState, kind: 'era' | 'kinds', player?: PlayerId): void {
+  for (const e of activeExpansions(s)) {
+    e.hooks.onWorldEvent?.({ state: s, kind, player });
+  }
+}
+
+/**
+ * 「有单位刚生成 / 变化」：发一次 `onWorldEvent(kind:'kinds')` 让扩展（常态）自己看一眼
+ * 某方单位种类数有没有超过它自己记的历史最高（核心不认识「种类数」的口径，也不 import 收容包）。
+ */
+function notifyKindsIfNew(s: GameState, player?: PlayerId): void {
+  fireWorldEvent(s, 'kinds', player);
 }
 
 /**
@@ -9854,6 +9871,10 @@ function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = 
   if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
     (s.upgradedSeats ??= []).push(city.owner);
   }
+  /* 「世界事件：时代升级」（R4 / D3「常态」用，2026-12-24 晚加）：有主、非废墟的城把时代升高了 */
+  if (city.owner && city.ruined !== true) {
+    fireWorldEvent(s, 'era', city.owner);
+  }
 
   pushLog(
     s,
@@ -11422,6 +11443,12 @@ function doEndTurn(s: GameState): ActionResult {
   const wrapped = prevIdx >= 0 && nextIdx >= 0 && nextIdx <= prevIdx;
   const roundAdvanced = wrapped;
   s.round = (s.round ?? 0) + (wrapped ? 1 : 0);
+  /* 一圈走完：给世界规则（R4 / D3「常态」）的「一圈结束」时机（2026-12-24 晚加） */
+  if (roundAdvanced) {
+    for (const e of activeExpansions(s)) {
+      e.hooks.onRoundEnd?.({ state: s, round: s.round ?? 0, api: abilityApi });
+    }
+  }
   /*
    * 困难词条「产能过热」：**只在自己的回合开始时**降一次温（2026-12-15 晚改）。
    *

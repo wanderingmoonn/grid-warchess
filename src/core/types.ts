@@ -3851,6 +3851,13 @@ export interface GameState {
   itemTable?: Record<string, ItemDef>;
   /** 下一个物品实例的序号（`i1`、`i2`…）。和 nextMarkSeq 一个套路 */
   nextItemSeq?: number;
+  /**
+   * 整局级的**扩展沙盒**（和 `Unit.custom` / `Tile.custom` / `Seat.custom` 同一个约定：
+   * 核心**不读、不写、不解释**，只负责让它跟着存档/回放走；**键带自己的命名空间**）。
+   * 2026-12-24 R4 / D3「常态」用它存计时与历史最高（`custom['normal:state']）；
+   * 字段可选：老存档没有它 = undefined（读出来按全 0 处理，不加存档版本号、不加迁移）。
+   */
+  custom?: Record<string, unknown>;
 }
 
 /** 一条"谁在什么时候倒下了"。只记复活需要的字段，不存整个单位对象。 */

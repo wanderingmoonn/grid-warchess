@@ -43,7 +43,7 @@
 |---|---|---|---|---|
 | 1 | **半衰期** | 每方回合开始时，获得经济单位结算之后，所有资源减半 | ✅ 完成（2026-12-24，D1） | §三 |
 | 2 | **破晓之时** | 不与城市/建筑重合的单位每回合受最大生命 50% 无视护甲伤害；因此死亡 → 原地生成「凝胶团块」（破晓之时阵营，拆城拆建筑） | ✅ 完成（2026-12-24，D2） | §四 |
-| 3 | **常态** | 连续 10 圈没有时代升级 / 单位种类数新纪录 → 之后每圈召唤一只随机收容物进场 | 🟡 口径全定（2026-12-24 晚）；前置修复已做，可以开工 | §五 |
+| 3 | **常态** | 连续 10 圈没有时代升级 / 单位种类数新纪录 → 之后每圈召唤一只随机收容物进场 | ✅ 完成（2026-12-24 晚，D3） | §五 |
 | 4 | **死亡终结** | 清场函数被拦截：hp 归 0 不死，获得永恒负面「身后事」，每回合积累 10×n² 疯癫度（n=死后时间）；疯癫度 > 血量 → 转「身后事」阵营，随机移动随机攻击 | ⬜ 待细化 | §六 |
 
 ---
@@ -343,6 +343,25 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 > 存档：新增计数全写 `state.custom` 命名空间，缺省按 0/开局初始化；**不改 `GameState.version`、不加迁移**。
 
+### 5.5bis D3 已完成（2026-12-24 晚）——实现落点与验收记录
+
+- 新目录 `src/core/containment/normal/`：`data.ts`（`NORMAL='normal'`、`NORMAL_ABILITY='normal'`、`NORMAL_DEPTH=101`、
+  `NORMAL_QUIET_ROUNDS=10`、`NORMAL_CUSTOM_KEY='normal:state'`）、`abilities.ts`（能力「常态」深度 101）、
+  `state.ts`（`normalStateOf` / `normalStateFor` / `unitKindsOf` / `unitKindsBySeat` / `recordKinds` /
+  `checkKindsRecord` / `markNormalEvent` / `initNormalState`）、`hooks.ts`（`normalOnRoundEnd` /
+  `normalOnTurnStart` / `normalOnWorldEvent` / `normalOnRuleEnabled`）、`rule.ts`（`NORMAL_RULE`：挂钩子
+  `onRoundEnd` / `onTurnStart` / `onWorldEvent` / `onRuleEnabled`）、`index.ts`。
+- 核心改动：`ExpansionHooks` 加 `onRoundEnd?`（`{state, round, api}`）与 `onWorldEvent?`（`{state, kind:'era'|'kinds', player?}`）；
+  `merge-hooks` 的 VOID 名单登记；`rules.ts` 的 `doEndTurn` 在 `roundAdvanced` 那一下调 `onRoundEnd`；
+  `applyCityUpgrade` 成功后发 `era`；`api.spawn` 成功后发 `kinds`（通知扩展看一眼种类数）；
+  `GameState` 加可选 `custom?: Record<string, unknown>`（整局级扩展沙盒，核心不读不写；老存档 undefined）。
+- 装配：`CONTAINMENT_SUB_RULES`（`proving-rule.ts`）= `[HALVING_RULE, DAWN_TIME_RULE, NORMAL_RULE, CONTAINMENT_PROVING_RULE]`；
+  `ANOMALY_MAIN` 加 `'normal': {kind:'rule', id:'normal'}`；`manualNotes` 加「## 常态」。
+- 验收：`scripts/tests/packs/normal.test.ts` 7 项全绿（只开子条目能进、能力深度 101；连续 10 圈 → 进入常态并召唤；
+  时代升级清零解除 + 再等 10 圈；种类数（去重、建筑算、物品算）→ 新纪录；世界规则被召进=启用子条目且破晓之时
+  主形态是规则本体；候选池空静默不报错；来源深度 101 在稳定锚光环内照常放下）。
+  `test:rules` 1891 全绿、`test:ui` 507+10+12 全绿、`npm run manual` 已重生（手册多「常态」小节 + 能力 204 条）。
+
 ### 5.6 验收
 
 1. 只开 `normal` 子条目能进对局；整包开时也在；`normal` 能力深度 = 101。
@@ -400,7 +419,7 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 1. ~~**半衰期**~~ ✅ 已完成（D1，2026-12-24）。
 2. ~~**破晓之时**~~ ✅ 已完成（D2，2026-12-24）。
-3. 常态（§五 方案 V2 口径全定；前置的「召唤来源裁决修复」已做，可直接开工）。
+3. ~~**常态**~~ ✅ 已完成（D3，2026-12-24 晚）。
 4. 死亡终结（§六，先请作者拍板 A/B 与 ⚠️ 那几项）。
    （在 §六 的待拍板里，`第 2 条「破晓之时」同时开时谁优先` 也要到时定。）
 5. F 步：清理三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）；G 步：收尾 `npm run ci` 一轮。

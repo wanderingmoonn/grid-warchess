@@ -999,6 +999,21 @@ export interface ExpansionHooks {
    * 动手（比如减半）只能挂这里。
    */
   onIncomeSettled?: (c: TurnStartCtx) => void;
+  /**
+   * 有副作用：**一圈走完**（`doEndTurn` 里 `round` +1 的那一下，即轮回到本圈第一个席位的下一手）。
+   *
+   * 2026-12-24 R4 / D3「常态」用：一圈一次（不是每方各自回合开始）——计时、解除、每圈召唤 1 只。
+   * 传进来的 `round` 是走完这一圈后的新值。
+   */
+  onRoundEnd?: (c: { state: GameState; round: number; api: AbilityApi }) => void;
+  /**
+   * 有副作用：**一件「世界事件」发生了**（2026-12-24 R4 / D3「常态」用）。
+   *
+   * 核心自己知道哪儿是"时代升级"（`applyCityUpgrade`）和"新单位的种类刷新纪录"（`rejectSpawnGate` 之后
+   * 生成完成 / 回合开始扫一遍）——不让规则层去猜，核心在这些地方调一遍这个钩子。
+   * `kind: 'era'` = 有主的城升了时代；`kind: 'kinds'` = 某方单位种类数超过历史最高。
+   */
+  onWorldEvent?: (c: { state: GameState; kind: 'era' | 'kinds'; player?: PlayerId }) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
   onTurnEnd?: (c: TurnEndCtx) => void;
   /** 有副作用：开局时改初始状态 */

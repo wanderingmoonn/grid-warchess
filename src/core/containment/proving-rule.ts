@@ -16,6 +16,7 @@ import type { Expansion } from '../expansions.ts';
 import { CONTAINMENT_ID } from './constants.ts';
 import { HALVING_RULE } from './halving/rule.ts';
 import { DAWN_TIME_RULE } from './dawn-time/rule.ts';
+import { NORMAL_RULE } from './normal/rule.ts';
 
 /** 验收子条目：名字带「测试」两字，谁看到都知道它不是真内容 */
 export const CONTAINMENT_PROVING_RULE: Expansion = {
@@ -32,6 +33,6 @@ export const CONTAINMENT_PROVING_RULE: Expansion = {
 /** 收容包「子条目」这一层挂的清单（`CONTAINMENT.subRules` 直接引用它）
  * R4 / D 步「世界规则型收容物」：只有这一类进子条目。顺序按作者定的
  * 半衰期 → 破晓之时 → 常态 → 死亡终结；探针留着，F 步再删。 */
-export const CONTAINMENT_SUB_RULES: readonly Expansion[] = [HALVING_RULE, DAWN_TIME_RULE, CONTAINMENT_PROVING_RULE];
+export const CONTAINMENT_SUB_RULES: readonly Expansion[] = [HALVING_RULE, DAWN_TIME_RULE, NORMAL_RULE, CONTAINMENT_PROVING_RULE];
 
 export { CONTAINMENT_ID };

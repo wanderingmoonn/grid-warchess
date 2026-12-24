@@ -22,6 +22,9 @@ const VOID_HOOKS = new Set<string>([
   'onTurnStart',
   /* 收入刚结算完（R4 / D1「半衰期」）——无值钩子，多个模块都挂时逐个调 */
   'onIncomeSettled',
+  /* 一圈走完（R4 / D3「常态」）——无值钩子 */
+  'onRoundEnd',
+  'onWorldEvent',
   'onTurnEnd',
   'onUnitKilled',
   'onUnitDamaged',
