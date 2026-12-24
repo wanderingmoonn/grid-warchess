@@ -41,7 +41,8 @@ export const ANCHOR_AURA_RADIUS = 2;
 export const ANCHOR_CART_AURA_RADIUS = 1;
 export const PERSONAL_ANCHOR_AURA_RADIUS = 1;
 
-/** 独立席位（建筑与可移动形态同一个收容物阵营） */
+/** 收容物席位 key（历史上用过的 `@reality-anchor`；2026-12-25 用户定「现实稳定锚不要有自己的阵营」→
+ *  现在不再用它来开席，只留作常量/测试引用。） */
 export const ANCHOR_SEAT_KEY = '@reality-anchor';
 export const ANCHOR_SEAT_NAME = '现实稳定锚';
 
@@ -73,10 +74,9 @@ export const REALITY_ANCHOR_DEF: UnitTypeDef = {
   /* 可建造：只要造它的工程队学会了它（`builds` 里出现 id）；收容包不负责「谁学」这个细节，
    * 先用 `summonedOnly: false` + `cost`。具体能不能在常规对局里造由作者的关卡/规则定。 */
   summonedOnly: false,
-  /* 收容物自己的独立阵营（2026-12-25 用户定）：现实稳定锚**进场时带自己的阵营**（`@reality-anchor`，
-   * 名字「现实稳定锚」）——不再归随机一个非收容物阵营。由 `onUnitSpawned` 读这个 `seat` 走
-   * `adoptContainmentSeat` 认领（见 `containment/index.ts`）。「装车」出来的可移动形态共用同一个席位。 */
-  seat: { key: ANCHOR_SEAT_KEY, name: ANCHOR_SEAT_NAME },
+  /* **不写 `seat`**（2026-12-25 用户定：**不要有自己的阵营**）——现实稳定锚进场时**不是独立阵营**，
+   * 而是**归「离它最近的非收容物阵营的单位或城市」那一方**（见 `reality-anchor/placement.ts` 的
+   * `anchorOwnerNearest`，在 `onUnitSpawned` 里定）；没有一个非收容物阵营可归时退回当前方/放它的那一方。 */
   abilities: [ANCHOR_AURA_ABILITY],
   traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
 };
@@ -97,8 +97,7 @@ export const REALITY_ANCHOR_CART_DEF: UnitTypeDef = {
   burst: 1,
   vision: 6,
   summonedOnly: true,
-  /* 同一只收容物：可移动形态共用同一个收容物席位（`@reality-anchor`） */
-  seat: { key: ANCHOR_SEAT_KEY, name: ANCHOR_SEAT_NAME },
+  /* 不写 seat（同建筑：不有自己的阵营；进场归最近的非收容物阵营） */
   abilities: [ANCHOR_CART_AURA_ABILITY],
   traits: { 'containment:anomaly': REALITY_ANCHOR_ANOMALY_ID },
 };

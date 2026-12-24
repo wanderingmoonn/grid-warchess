@@ -17,7 +17,7 @@ import { addItem } from '../../../src/core/items.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import {
   REALITY_ANCHOR, REALITY_ANCHOR_CART, PERSONAL_ANCHOR, ANCHOR_ACT_PACK, ANCHOR_ACT_UNPACK,
-  ANCHOR_RUINED_KEY, ANCHOR_SEAT_KEY, ANCHOR_SEAT_NAME, REALITY_ANCHOR_DEF, REALITY_ANCHOR_CART_DEF,
+  ANCHOR_RUINED_KEY, ANCHOR_SEAT_KEY, REALITY_ANCHOR_DEF, REALITY_ANCHOR_CART_DEF,
   isAnchorBuilding, isAnchorCart, isAnchorRuined, inRealityAnchorAura, ANCHOR_AURA_DEPTH,
 } from '../../../src/core/containment/reality-anchor/index.ts';
 import { POWER_ARMOR } from '../../../src/core/containment/power-armor/index.ts';
@@ -176,23 +176,24 @@ export function run() {
     assert.equal(inRealityAnchorAura(r.state, far2), false, '可移动形态光环半径 1：距离 2 不在内');
   });
 
-  test('现实稳定锚进场带自己的收容物阵营（@reality-anchor，名字「现实稳定锚」）——不再归随机非收容物阵营', () => {
+  test('现实稳定锚进场不带自己的阵营：归「离它最近的非收容物阵营的单位或城市」', () => {
     const s = flat();
-    /* 兵种带 seat（两形态共用同一个收容物席位）；不做单兵 AI 接管 */
-    assert.deepEqual(REALITY_ANCHOR_DEF.seat, { key: ANCHOR_SEAT_KEY, name: ANCHOR_SEAT_NAME }, '建筑兵种带自己的 seat');
-    assert.deepEqual(REALITY_ANCHOR_CART_DEF.seat, { key: ANCHOR_SEAT_KEY, name: ANCHOR_SEAT_NAME }, '可移动形态共用同一个 seat');
+    /* 两形态都不写 seat（没有自己的收容物阵营） */
+    assert.equal(REALITY_ANCHOR_DEF.seat, undefined, '建筑兵种没有 seat');
+    assert.equal(REALITY_ANCHOR_CART_DEF.seat, undefined, '可移动形态兵种没有 seat');
     assert.equal(REALITY_ANCHOR_DEF.aiProfile, undefined, '建筑不做单兵 AI 接管');
     assert.equal(REALITY_ANCHOR_CART_DEF.aiProfile, undefined, '可移动形态不做单兵 AI 接管');
-    /* 走真实生成路径（spawn → onUnitSpawned）：锚认领 @reality-anchor 席位，owner 变成它 */
-    abilityApi.spawn(s, 'A', REALITY_ANCHOR, 8, 8, undefined, 'internal');
+    /* A 的兵在 (2,2)，B 的兵在 (10,2)；A 放的锚落在 (9,2) → 离 B 更近 → 归 B */
+    place2(s, 'A', 'militia', 2, 2);
+    place2(s, 'B', 'militia', 10, 2);
+    abilityApi.spawn(s, 'A', REALITY_ANCHOR, 9, 2, undefined, 'internal');
     const u = s.units.find((x) => x.type === REALITY_ANCHOR)!;
-    assert.equal(u.owner, ANCHOR_SEAT_KEY, '锚进场归自己的收容物阵营 @reality-anchor');
-    assert.ok(s.seats.some((x) => x.id === ANCHOR_SEAT_KEY), '@reality-anchor 席位开出来了');
-    assert.equal(s.players[ANCHOR_SEAT_KEY]?.name, ANCHOR_SEAT_NAME, '席位名字「现实稳定锚」');
-    const seat = s.seats.find((x) => x.id === ANCHOR_SEAT_KEY)!;
-    assert.equal(seat.custom?.['containment:seat'], true, '打上了收容物席位标记');
-    /* 不是收容物阵营的随机一方：owner 不是任何玩家席位 */
-    assert.ok(!['A', 'B'].includes(u.owner), '不归 A/B 任何玩家');
+    assert.equal(u.owner, 'B', '离 B 的兵更近 → 归 B（不是放它的 A）');
+    assert.ok(!s.seats.some((x) => x.id === '@reality-anchor'), '没有开出 @reality-anchor 独立席位');
+    /* 反过来：放在靠 A 的位置 → 归 A */
+    abilityApi.spawn(s, 'B', REALITY_ANCHOR, 4, 2, undefined, 'internal');
+    const u2 = s.units.filter((x) => x.type === REALITY_ANCHOR).find((x) => x.id !== u.id)!;
+    assert.equal(u2.owner, 'A', '离 A 的兵更近 → 归 A');
   });
 
   test('可移动形态 → 变回建筑（原地）', () => {

@@ -53,7 +53,7 @@ import {
 import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
 import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_STATUS_DEF } from './toaster/index.ts';
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
-import { REALITY_ANCHOR_MODULE } from './reality-anchor/index.ts';
+import { REALITY_ANCHOR_MODULE, settleAnchorOwner, REALITY_ANCHOR, REALITY_ANCHOR_CART } from './reality-anchor/index.ts';
 import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart, settleBouncyBallMovementOnTurnStart, settleBouncyBallOnTurnStart } from './bouncy-ball/index.ts';
 import { DOSSIER_MODULE } from './dossier/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
@@ -317,6 +317,11 @@ export const CONTAINMENT: Expansion = {
       /* 各收容物模块自己的 onUnitSpawned（mergeHooks 合出来的那份不在这个显式函数里，
        * 这里补调——弹力球「没指定方向就随机一个」就挂在它上面） */
       BOUNCY_BALL_MODULE.hooks?.onUnitSpawned?.(c);
+      /* 现实稳定锚进场归阵营（2026-12-25 用户定）：**离哪个非收容物阵营的单位或城市最近就归哪个**——
+       * 不带自己的独立阵营（不写 seat）。没有可归的非收容物阵营 → 保持放它的那一方。 */
+      if (u.type === REALITY_ANCHOR || u.type === REALITY_ANCHOR_CART) {
+        settleAnchorOwner(c.state, u);
+      }
     },
   },
   /*
