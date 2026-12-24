@@ -207,6 +207,19 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   return canvas;
 }
 
+export interface BattleCardCampaignMeta {
+  chapterTitle: string;
+  levelNum?: string;
+  levelName: string;
+  victory: boolean;
+  newlyCleared?: boolean;
+  /** 本关累计星数（0~3）；教学或无星级关卡可为 null */
+  stars: number | null;
+  commander: string;
+  portraitSvg: string;
+  epilogue: string;
+}
+
 export interface BattleCardHooks {
   /** 复制到剪贴板；返回 false = 这个环境复制不了（由调用方兜底提示） */
   onCopied?: () => void;
@@ -238,6 +251,8 @@ export interface BattleCardHooks {
   nextLabel?: string;
   /** 点「下一关」。调用方负责关面板、直接开下一关 */
   onNext?: () => void;
+  /** 战役结算荣誉演出信息（星级勋章 + 指挥官凯旋/复盘评语）。 */
+  campaign?: BattleCardCampaignMeta;
 }
 
 /**
@@ -269,12 +284,39 @@ export function openBattleCard(
   const canvas = drawBattleCard(data, doc);
   const imgUrl = canvas ? canvas.toDataURL('image/png') : '';
 
+  const celeb = hooks.campaign;
+  const celebHtml = celeb
+    ? `<div class="bc-celebration ${celeb.victory ? 'is-win' : 'is-loss'}">
+        <div class="bc-celeb-portrait">${celeb.portraitSvg}</div>
+        <div class="bc-celeb-body">
+          <div class="bc-celeb-top">
+            <span class="bc-ribbon">${celeb.victory ? (celeb.newlyCleared ? '首通告捷' : '凯旋告捷') : '重整旗鼓'}</span>
+            <span class="bc-stage">${esc(celeb.chapterTitle)}${celeb.levelNum ? ` · ${esc(celeb.levelNum)}` : ''} ${esc(celeb.levelName)}</span>
+            ${
+              celeb.stars !== null
+                ? `<span class="bc-stars" aria-label="战绩评级 ${celeb.stars} 星">${[0, 1, 2]
+                    .map(
+                      (i) =>
+                        `<i class="bc-star${i < celeb.stars! ? ' is-lit' : ''}" style="--i:${i}">★</i>`,
+                    )
+                    .join('')}</span>`
+                : celeb.victory
+                  ? `<span class="bc-laurel">✦ 课目通过</span>`
+                  : ''
+            }
+          </div>
+          <p class="bc-epilogue"><b>${esc(celeb.commander)}：</b>“${esc(celeb.epilogue)}”</p>
+        </div>
+      </div>`
+    : '';
+
   layer.innerHTML = `
     <div class="bc-box" role="dialog" aria-label="战报卡">
       <div class="bc-head">
         <b>战报卡</b>
         <button class="bc-close" data-bc="close" type="button" title="关闭">×</button>
       </div>
+      ${celebHtml}
       ${imgUrl ? `<img class="bc-img" alt="战报卡" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
       <div class="bc-actions">
         ${

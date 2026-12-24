@@ -93,15 +93,24 @@ export interface CombatCue {
   inset: boolean;
   edge: 'left' | 'right' | '';
   tone: 'loss' | 'gain' | 'neutral';
+  emphasis?: 'normal' | 'heavy' | 'kill' | 'siege';
 }
 
-function cue(s: GameState, piece: BoardUnit, text: string, self: boolean, below: boolean, delta: number): CombatCue {
+function cue(
+  s: GameState,
+  piece: BoardUnit,
+  text: string,
+  self: boolean,
+  below: boolean,
+  delta: number,
+  emphasis: CombatCue['emphasis'] = 'normal',
+): CombatCue {
   const { x, y } = piece;
   const size = footprintOf(s, piece);
   const { w, h } = boardOf(s, boardIdOf(piece));
   const inset = below ? y + size >= h : y === 0;
   const edge = x === 0 ? 'left' : x + size >= w ? 'right' : '';
-  return { x, y, size, text, self, below, inset, edge, tone: delta < 0 ? 'loss' : delta > 0 ? 'gain' : 'neutral' };
+  return { x, y, size, text, self, below, inset, edge, tone: delta < 0 ? 'loss' : delta > 0 ? 'gain' : 'neutral', emphasis };
 }
 
 function combatCues(
@@ -119,9 +128,21 @@ function combatCues(
     ? forecast ? (city ? '预计破城' : '预计击破')
       : bridge ? '桥面坍塌' : city ? '城墙已破' : defeats?.target ? '已击杀' : '离开视野'
     : signed(targetDelta);
-  const cues = [cue(s, target, targetText, false, false, targetDelta)];
+  const dmg = Math.max(0, -targetDelta);
+  const ratio = enemy.before > 0 ? dmg / enemy.before : 0;
+  const targetEmphasis: CombatCue['emphasis'] = forecast
+    ? 'normal'
+    : city && enemy.removed
+      ? 'siege'
+      : enemy.removed && defeats?.target
+        ? 'kill'
+        : dmg >= 12 || ratio >= 0.45
+          ? 'heavy'
+          : 'normal';
+  const cues = [cue(s, target, targetText, false, false, targetDelta, targetEmphasis)];
   if (selfDelta || self.removed) {
-    cues.push(cue(s, attacker, self.removed ? (defeats?.attacker ? '本方阵亡' : '本方离场') : `本方 ${signed(selfDelta)}`, true, true, selfDelta));
+    const selfEmphasis: CombatCue['emphasis'] = !forecast && self.removed && defeats?.attacker ? 'kill' : 'normal';
+    cues.push(cue(s, attacker, self.removed ? (defeats?.attacker ? '本方阵亡' : '本方离场') : `本方 ${signed(selfDelta)}`, true, true, selfDelta, selfEmphasis));
   }
   return cues;
 }
@@ -182,8 +203,8 @@ export function combatResultCues(before: PlayerView, after: PlayerView, action: 
 }
 
 export function combatCuesHtml(cues: readonly CombatCue[]): string {
-  return cues.map(({ x, y, size, text, self, below, inset, edge, tone }) =>
-    `<span class="combat-cue ${tone}" data-side="${self ? 'self' : 'target'}" data-below="${below}" data-edge="${edge}" ${inset ? 'data-inset' : ''} style="grid-area:${y + 1}/${x + 1}/span ${size}/span ${size}"><b>${escapeHtml(text)}</b></span>`,
+  return cues.map(({ x, y, size, text, self, below, inset, edge, tone, emphasis }) =>
+    `<span class="combat-cue ${tone}" data-side="${self ? 'self' : 'target'}" data-below="${below}" data-edge="${edge}"${emphasis && emphasis !== 'normal' ? ` data-emphasis="${emphasis}"` : ''} ${inset ? 'data-inset' : ''} style="grid-area:${y + 1}/${x + 1}/span ${size}/span ${size}"><b>${escapeHtml(text)}</b></span>`,
   ).join('');
 }
 

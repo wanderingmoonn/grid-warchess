@@ -219,6 +219,17 @@ export function settingsHtml(o: SettingsOptions): string {
             <kbd class="set-key">Alt</kbd><span class="set-key-plus">+</span><kbd class="set-key">N</kbd>
           </div>
         </div>
+        <div class="set-row">
+          <div class="set-label">战场指挥快捷键
+            <span class="set-hint">切待命单位 / 居中 / 小地图 / 撤回</span>
+          </div>
+          <div class="set-control">
+            <kbd class="set-key">Tab</kbd>
+            <kbd class="set-key">C</kbd>
+            <kbd class="set-key">M</kbd>
+            <kbd class="set-key">Ctrl+Z</kbd>
+          </div>
+        </div>
       </section>`}
 
       ${

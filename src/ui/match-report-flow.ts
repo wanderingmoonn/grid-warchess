@@ -4,7 +4,7 @@ import { buildMatchReport, reportFileName, reportJson, reportSignature, type Log
 import { sealTimeline, timelineSummary, type MatchTimeline } from '../core/timeline.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 import { uploadReport } from '../net/reports.ts';
-import { openBattleCard } from './battle-card.ts';
+import { openBattleCard, type BattleCardCampaignMeta } from './battle-card.ts';
 import type { PanelReport } from './panel.ts';
 import { toast } from './toast.ts';
 
@@ -36,8 +36,10 @@ export function createMatchReportFlow(deps: {
    * 有二选一的时候该让玩家回路线图自己挑。
    */
   chapterNext?: () => { label: string; go: () => void } | null;
+  /** 战役结算荣誉演出信息（星级勋章与指挥官评语）。 */
+  campaignMeta?: () => BattleCardCampaignMeta | null;
 }) {
-  const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render, chapterBack, chapterNext } = deps;
+  const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render, chapterBack, chapterNext, campaignMeta } = deps;
 
   /**
    * 「允许上传对局数据」这个开关本身。
@@ -252,10 +254,12 @@ export function createMatchReportFlow(deps: {
      */
     const back = chapterBack?.() ?? null;
     const next = chapterNext?.() ?? null;
+    const campaign = campaignMeta?.() ?? null;
     openBattleCard(buildBattleCard(state, seat, BUILD_VERSION), document.body, {
       onCopied: () => toast('战报文字已复制'),
       ...(back ? { backLabel: back.label, onBack: back.go } : {}),
       ...(next ? { nextLabel: next.label, onNext: next.go } : {}),
+      ...(campaign ? { campaign } : {}),
     });
   }
 
