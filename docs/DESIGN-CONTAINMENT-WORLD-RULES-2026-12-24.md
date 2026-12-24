@@ -1,0 +1,188 @@
+# 收容物 · 世界规则型（R4 / D 步）设计稿
+
+> 2026-12-24 立。这一份是 **D 步「世界规则型收容物」** 的设计稿：
+> 4 条灵感的规则口径 + 按顺序逐条落地的方案。
+>
+> - **进度只看 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §一 D 行**（以及它的子表）。
+> - 架构总览看 `PLAN-CONTAINMENT-R4-2026-12-21.md` §三 / §四。
+> - 冲突口径看 `AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`、
+>   `TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`。
+>
+> **顺序（作者 2026-12-24 定）：半衰期 → 破晓之时 → 常态 → 死亡终结**
+> （从最容易到最重；每条做完停下等作者实机看——`AGENTS.md` 二·五）。
+
+---
+
+## 一、共同规则（四条都适用）
+
+1. **形式**：每条都是 `CONTAINMENT.subRules` 里的**子条目**（`Expansion` 同形状），
+   各放 `src/core/containment/<名字>/rule.ts`，导出 `Expansion`，加进
+   `CONTAINMENT_SUB_RULES`（`containment/proving-rule.ts` 里的清单）。
+   - `id` 用正式名（不带兵种），`hidden` 不写（正式内容）。
+   - **只有世界规则型走 `subRules`**（R4 方案拍板第 1 条）；物品/地形/能力仍走模块 `units: []`。
+   - 子条目可以带兵种（`Expansion` 同形状，`CONTAINMENT.subRules` 能带兵种/能力/地形/物品）——
+     「破晓之时」的凝胶团块、「死亡终结」的"身后事"容量就在这里挂。
+2. **钩子**：`activeExpansions(state)` 会把开着的子条目也推出来，所以子条目自己的
+   `hooks.onTurnStart / onUnitKilled / onRuleEnabled …` 天然跟着生效。
+   多个模块同名钩子走 `mergeHooks`（`VOID_HOOKS` 里已有 `onRuleEnabled` 等）。
+3. **规则书三处空白（D 行配套，做第一条时一起补）**：
+   - ① `scripts/build-manual.ts` 的 `packBookHtml`：渲染子条目的 `manualNotes`
+     （`## 标题` + `<!-- unlock: … -->` 同一套语法；现在只读包自己的 `manualNotes`）。
+   - ② `src/core/manual-lock.ts` 的 `allManualTermGates` / `allManualUnitGates`：
+     汇总子条目的 `manualUnlocks`（百科涂黑）。
+   - ③ 开局面板「收容」卡的子勾选（`setup-panel.ts` 已按 `subRules` 渲染 `data-subrule`，验一下）。
+4. **测试**：每条至少一条守规则的用例（标题读成一句规则，不钉数值/文案，`AGENTS.md` 二·二）。
+5. **不动的东西**：mapgen 不认这些世界规则（除非某条明确要）；`save-migrate.ts` 不动；
+   不 push 到 main（自己的 `Containment` 分支照常 push）。
+
+---
+
+## 二、四条一览（先记口径，细节在各自小节）
+
+| # | 名字 | 一句话效果 | 状态 | 详细 |
+|---|---|---|---|---|
+| 1 | **半衰期** | 每方回合开始时，获得经济单位结算之后，所有资源减半 | ✅ 方案定稿（2026-12-24） | §三 |
+| 2 | **破晓之时** | 不与城市/建筑重合的单位每回合受最大生命 50% 无视护甲伤害；因此死亡 → 原地生成「凝胶团块」（破晓之时阵营，拆城拆建筑） | ⬜ 待细化 | §四 |
+| 3 | **常态** | 连续 10 回合没有时代升级 / 兵种数量新纪录 → 之后每回合召唤一只随机收容物进场 | ⬜ 待细化 | §五 |
+| 4 | **死亡终结** | 清场函数被拦截：hp 归 0 不死，获得永恒负面「身后事」，每回合积累 10×n² 疯癫度（n=死后时间）；疯癫度 > 血量 → 转「身后事」阵营，随机移动随机攻击 | ⬜ 待细化 | §六 |
+
+---
+
+## 三、半衰期（第 1 条，先做）
+
+### 3.1 规则（作者 2026-12-24 定）
+
+1. **效果**：每个阵营**自己的回合开始时**，在**获得经济单位的结算之后**，这个阵营的**所有资源减半**。
+2. **不要特殊保护**：就是"结算完收入 → 资源整体减半"；不用防负数、不用兜底。
+   减法就是整数除 2（向下取整）——**1 减半变 0**（就让它变 0，不做"至少留 1"）。
+3. **范围**：所有阵营（A / B / …；收容物席位本来就没钱，自然无影响）。
+   "所有资源"= 这个阵营资源账本上的每一种（金 `gold`、粮、材……凡是 `addRes` 能加的都算）。
+4. **时机不是"回合结束"**：引擎的回合流转是"结束这一方可动 → 把回合交给下一位 → 给下一位结算收入"。
+   所以效果挂在**接手方（`nextPlayer`）的回合开始**那一段：先 `settleIncome`（给这一位把本回合收入打进账本），
+   紧接着把这一位的资源全部减半。
+5. **只砍一次**：减半是"这一位自己的回合开始"这一次；不是每个单位/每座城各减一次。
+6. **和没开的时候**：别的都照旧——收入怎么算、城市回血、回合开始的钩子，全不变，只是收入结算之后多一刀减半。
+
+### 3.2 实现方案（不动既有规则，只在"收入之后"插一刀）
+
+**落点**：`src/core/rules.ts` 的 `doEndTurn`（结束回合、把回合交给下一位）里，
+`settleIncome(s, nextPlayer);` 那一行（约 11450 行，正在 `recoverCities` 之前）之后。
+
+现在这一带的顺序是：
+
+```
+settleIncome(s, nextPlayer);       // ① 把本回合收入打进 nextPlayer 的账本
+recoverCities(s, nextPlayer);       // ② 城市回血
+pushLog(...);
+for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩展的回合开始钩子
+```
+
+**做法**：在 ① 之后、② 之前，加一个入口：
+- 给 `ExpansionHooks`（`src/core/expansions.ts`）加一个可选钩子 **`onIncomeSettled?: (c: TurnStartCtx) => void`**（名字可再定；语义 = "这一方的收入刚结算完、还没做别的"）；
+  这个钩子的形状和 `onTurnStart` 一样（`{ state, player, api }`）。
+- 在 `doEndTurn` 的 ① 后面调用它：
+  ```
+  settleIncome(s, nextPlayer);
+  for (const e of activeExpansions(s)) e.hooks.onIncomeSettled?.({ state: s, player: nextPlayer, api: abilityApi });
+  ```
+- 收容包子条目「半衰期」的 `rule.ts` 里挂 `hooks.onIncomeSettled`：把 `s.players[player]` 上的每种资源向下取整除 2。
+- **核心不知道"半衰期"**：核心只多一个"收入刚结算完"的口子；规则本身写在收容包（红线：包内不 import `rules.ts`，所以这个钩子只能通过 `ExpansionHooks` 拿到）。
+- 没开这条时 `activeExpansions` 里没有它 → 钩子不调 → 行为与今天完全一样。
+
+**`onIncomeSettled` 放哪、怎么并**：`mergeHooks` 的 `VOID_HOOKS` 加一项（无值钩子，多个扩展都挂也逐个跑，不会只留第一个）。
+**新开 / 动态打开**：`TOGGLE_RULE` 打开时从下一方回合开始生效（不用额外处理）。
+
+### 3.3 要改的文件清单（半衰期）
+
+| 文件 | 改什么 |
+|---|---|
+| `src/core/expansions.ts` | `ExpansionHooks` 加 `onIncomeSettled?` 的声明（和 `onTurnStart` 同形）；`mergeHooks` 的 `VOID_HOOKS` 加 `'onIncomeSettled'` |
+| `src/core/rules.ts` | `doEndTurn` 的 `settleIncome` 之后调用 `onIncomeSettled`（1~2 行） |
+| `src/core/containment/halving/rule.ts`（新） | 导出 `HALVING_RULE: Expansion`（`id: 'halving'`，名字「半衰期」），`hooks.onIncomeSettled` 做资源减半 |
+| `src/core/containment/proving-rule.ts`（或新建的 `sub-rules.ts`） | `CONTAINMENT_SUB_RULES` 加「半衰期」（探针留着，F 步再删） |
+| `src/core/containment/index.ts` | `manualNotes` 加「## 半衰期」一条（带 `<!-- unlock: -->`）；`CONTAINMENT_SUB_RULES` 自动被拼进 `CONTAINMENT.subRules` |
+| `scripts/build-manual.ts` | 子条目 `manualNotes` 渲染（D 行配套 ①）——半衰期是第一条走这条路的，所以这次一起补 |
+| `src/core/manual-lock.ts` | `allManualTermGates` / `allManualUnitGates` 汇总子条目 `manualUnlocks`（D 行配套 ②） |
+| `public/manual-*.html` | `npm run manual` 重生的产物，和代码同一次提交 |
+| `scripts/tests/packs/…`（新或加到收容包测试） | 守规则用例：开了「半衰期」→ 一方回合开始收入结算之后，它的资源减半；没开 → 不变；只减当前这一位；只减一次 |
+
+### 3.4 验收（半衰期）
+
+1. 只开 `halving` 这一条子条目能进对局（`activeExpansions` 里有它、7 只收容物不进场——子条目不带动整包）。
+2. 开了整包（`containment`）时它也在（子条目全开）。
+3. 回合开始：`nextPlayer` 的收入照常结算（`settleIncome` 那一下的数对），然后它的资源全部向下取整除 2。
+   - 例：资源 5 → 收入 +3 → 8 → 减半 4；资源 1 → 收入 +0 → 减半 0。
+4. 没开「半衰期」时：收入、资源与今天完全一样（不能因为加了钩子改了默认行为）。
+5. 只有"刚接手这一方"的资源被减半，另一方不受影响。
+6. 规则书（`npm run manual`）收容册多出「半衰期」小节；`test:rules` / `test:ui` 全绿。
+
+---
+
+## 四、破晓之时（第 2 条，待细化）
+
+**灵感原文**：所有位置不和城市（不是废墟）或者建筑重合的单位每回合受到自己生命值 50% 的无视护甲伤害，
+一旦因此死亡，就会原地生成 1 个「凝胶团块」单位，这个凝胶团块单位隶属于破晓之时阵营，
+会搜索寻找建筑物和城市并破坏之。
+
+**现在能确定的落点**（动手前要作者再拍板的地方标 ⚠️）：
+- **伤害**：仿献祭池的"最大生命 101% 无视护甲伤害"，换成 50%；每回合对所有阵营单位结算一次。
+- **"不与城市或建筑重合"**：判这个单位站的格上有没有城（`cityId` / `isCityUnit`）或建筑（`category === 'building'`）占位。
+- **"因此死亡 → 原地生成凝胶团块"**：伤害带一条"破晓之时"能力 id（`killerAbility`），
+  `onUnitKilled` 里认这条死因，用 `api.spawn` 原地生成凝胶团块（新兵种 + 独立席位「破晓之时」）。
+- **凝胶团块的 AI**：新兵种 + `UnitAiProfile`，目标是建筑物和城市（`reachableTiles` / `foes` 的现成做法）。
+- ⚠️ 待拍板：伤害是否过信息深度裁决（挡得住吗）；"每回合"是每全局回合还是每方回合；
+  城/建筑本身算不算"单位"受不受伤；凝胶团块数值；城墙里（贴着城格）的单位算不算"重合"。
+
+---
+
+## 五、常态（第 3 条，待细化）
+
+**灵感原文**：如果持续 10 回合没有时代升级或者兵种数量创造新纪录，之后每回合召唤一个随机收容物进场。
+
+**落点**：
+- **计时**：`state.round` 一圈 +1（全局回合）计数，连续 10 圈没有任何一次"时代升级 / 兵种数量新纪录" → 进入持续状态。
+- **"时代升级"的检测** ⚠️ 要作者明确：城市升时代（`city.era` 变高，`applyCityUpgrade` / `UPGRADE` 动作），
+  还是单位升到更高时代？两者检测点不同。
+- **"兵种数量创造新纪录"** ⚠️ 要作者明确：全场单位总数创新高？还是某种兵 / 某阵营创新高？
+  要存历史最高值（放 `state.custom` 或子条目自己的存档字段——注意存档兼容只走 `save-migrate.ts`）。
+- **召唤**：用现有 `buildUnfieldedCandidates()`（`containment/index.ts`）+ "未进场"扫描（`spiral-road/release.ts`），
+  落点由收容物自己声明（`placement-hooks.ts`）；参照「资料卷」的"随机召唤一只未进场收容物"。
+- **每回合时机**：全局一圈触发一次（`onRoundStart` 类时机，或 `onTurnStart` 按 round 去重）。
+
+---
+
+## 六、死亡终结（第 4 条，待细化 / 最重）
+
+**灵感原文**：死亡将会不再发生（清场函数被拦截），单位生命值变成 0 的时候不会死亡，
+而是获得永恒负面状态「身后事」，每回合积累 10×n² 点疯癫度，n 为「死后时间」，
+当疯癫度大于血量的时候，会触发阵营转换进入「身后事」阵营，随机移动和随机攻击。
+
+**现状**：死亡唯一入口 `killUnit`（`rules.ts:5641`），批量清场 `sweepDead`（`rules.ts:5736`）里调它。
+已有"死亡前裁决" `diffKill` / `askKillVeto`（瘦长「不死之身」、蜡像「锁血」用它挡死）。
+
+**两条路（要拍板）**：
+- A. **复用 `diffKill` 盾**：给全场单位挂一条 `diffKill` 返回 `true` 的能力——只挡"死不发生"，
+  但 **亡语 / `onUnitKilled` 仍会照跑**（因为那条路没拦住），语义不够"清场被拦截"。
+- B. **在 `killUnit` 入口拦截死亡流程**：加一个世界规则钩子 `onBeforeDeath` / `interceptDeath`；
+  开着「死亡终结」时 `killUnit` 不删单位、不跑亡语，而是 hp 归 0 + 贴「身后事」。
+  这更贴近"清场函数被拦截"。**推荐 B**（要新加核心钩子）。
+- **「身后事」**：永恒负面状态（`statusRemoveGate` 自身深度很高，清负面挡不掉）；
+  `unit.custom['afterlife:n']` 记死后时间 n；每个回合加 `10×n²` 疯癫度。
+- **触发阵营转换**：`convertUnit` 进「身后事」独立席位（类似收容物席位）；转后单兵 AI「随机移动随机攻击」。
+- ⚠️ 待拍板：
+  - "疯癫度 > 血量"里的"血量"是**当前 hp**（hp=0 时第一回合就触发）还是**最大生命**？
+  - "每回合"是每全局回合还是每方回合开始；n 的定义要和它一致。
+  - hp 归 0 后单位能不能继续被打/被行动（建议：锁住不行动、等转阵营）。
+  - 转换是否过心灵坚壁（`askMindGate`）——「身后事」要多"深"？
+  - "死亡终结"对城（`hurtCity`，不走 `killUnit`）和"遣散/桥塌落水"（`removeUnit`，不算死亡）的影响。
+  - 和第 2 条「破晓之时」同时开时谁优先（死亡终结拦死 → 凝胶团块就不生成）。
+
+---
+
+## 七、后续顺序
+
+1. **半衰期**（本节 §三，方案已定稿）——补规则书三处空白，动手。
+2. 破晓之时（§四，先请作者拍板 ⚠️ 那几项）。
+3. 常态（§五，先请作者拍板 ⚠️ 那几项）。
+4. 死亡终结（§六，先请作者拍板 A/B 与 ⚠️ 那几项）。
+5. F 步：清理三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）；G 步：收尾 `npm run ci` 一轮。
