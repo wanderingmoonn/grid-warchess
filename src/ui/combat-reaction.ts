@@ -47,6 +47,10 @@ const works = new Set([
   'goblin-warcamp',
   'earth-wall',
   'dragon-egg',
+  'nv-dock',
+  'nv-shipyard',
+  'nv_oil_platform',
+  'nv-naval-yard',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
@@ -189,6 +193,21 @@ const motorized = new Set([
   'cnt_engineer',
   'cnt_logistics',
   'clockwork-golem',
+  'nv_frigate',
+  'nv_monitor',
+  'nv_cruiser',
+  'nv_heavy_cruiser',
+  'nv_light_cruiser',
+  'nv_fleet_carrier',
+  'nv_battlecruiser',
+  'nv_battleship',
+  'nv_light_carrier',
+  'nv_aviation_battleship',
+  'nv_carrier',
+  'nv_large_cruiser',
+  'nv_aegis',
+  'nv_amphib',
+  'nv_lcs',
 ]);
 // 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
 function wreck(c: CanvasRenderingContext2D, t: number) {
@@ -289,10 +308,10 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
   c.save();
   c.globalAlpha *= alpha;
   if (kind === 'ship') {
-    // 沉到水线以下的船体不可见，水花仍画在水面上。
+    // 沉到水线以下的船体不可见，水花仍画在水面上（加宽裁切框兼容 2×2 航母）。
     if (fatal) {
       c.beginPath();
-      c.rect(-45, -60, 90, 63);
+      c.rect(-64, -72, 128, 78);
       c.clip();
     }
     c.translate(d * 2.1 * recoil, (fatal ? 39 * smooth(0.19, 0.96, t) : 0) + 1.4 * recoil);

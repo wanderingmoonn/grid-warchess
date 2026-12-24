@@ -204,6 +204,44 @@ const groups: Record<Travel, string[]> = {
     'cnt_destroyer',
     'goblin-kayak',
     'siren',
+    // 海军扩展（naval）全 37 艘机动舰艇（E2–E6）
+    'nv_dromon',
+    'nv_galley',
+    'nv_carrack',
+    'nv_treasure_ship',
+    'nv_fireship',
+    'nv_galleon',
+    'nv_turtle_ship',
+    'nv_sailing_frigate',
+    'nv_frigate',
+    'nv_monitor',
+    'nv_torpedo_boat',
+    'nv_minelayer',
+    'nv_minesweeper',
+    'nv_submarine',
+    'nv_transport',
+    'nv_cruiser',
+    'nv_heavy_cruiser',
+    'nv_light_cruiser',
+    'nv_fleet_sub',
+    'nv_landing_ship',
+    'nv_fleet_carrier',
+    'nv_battlecruiser',
+    'nv_battleship',
+    'nv_light_carrier',
+    'nv_aviation_battleship',
+    'nv_sub_tender',
+    'nv_repair_ship',
+    'nv_carrier',
+    'nv_large_cruiser',
+    'nv_aegis',
+    'nv_attack_sub',
+    'nv_ssk',
+    'nv_amphib',
+    'nv_missile_boat',
+    'nv_lcs',
+    'nv_usv',
+    'nv_oiler',
   ],
 };
 const styles = new Map(
@@ -365,6 +403,7 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
             marchLean: 0,
           };
 
+  const navalShip = ship && m.type.startsWith('nv_');
   const frame: MarchFrame = {
     kind: m.kind,
     from: m.path[index],
@@ -372,9 +411,9 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     fraction: distance - index,
     front: { phase, weight },
     back: { phase: phase + 2.35, weight },
-    // 步兵脚踏实地，躯干重心与前倾交给 breathe/marchIdle 绕腰部驱动；骑兵俯仰起伏由四足引擎独立驱动以免蹄底被外层掀离地面
-    bob: gliding ? 0 : foot ? -1.15 * weight * Math.abs(Math.sin(phase)) : ride ? 0 : ship ? 0.59 * swing : -0.28 * weight * Math.sin(phase) ** 2,
-    tilt: gliding ? 0 : foot ? 0.036 * weight + 0.022 * swing : ride ? 0 : ship ? 0.034 * swing : 0.016 * swing,
+    // 步兵脚踏实地，躯干重心与前倾交给 breathe/marchIdle 绕腰部驱动；骑兵与海军扩展舰艇的起伏纵摇由内部引擎驱动以免底圈/蹄底离面
+    bob: gliding || ride || navalShip ? 0 : foot ? -1.15 * weight * Math.abs(Math.sin(phase)) : ship ? 0.59 * swing : -0.28 * weight * Math.sin(phase) ** 2,
+    tilt: gliding || ride || navalShip ? 0 : foot ? 0.036 * weight + 0.022 * swing : ship ? 0.034 * swing : 0.016 * swing,
     travel,
     marchIdle,
     ...(gliding ? { gliding: true } : {}),
@@ -474,19 +513,31 @@ export function paintTrail(ctx: CanvasRenderingContext2D, m: MarchFrame) {
   if (m.gliding) return;
   const { weight, phase } = m.front;
   if (m.kind === 'ship') {
+    ctx.save();
     ctx.lineCap = 'round';
+    // 中央推进螺旋桨/船尾翻涌白沫带
+    for (let i = 0; i < 6; i++) {
+      const age = (m.travel * 0.045 + i * 0.17) % 1;
+      ctx.globalAlpha = 0.56 * weight * (1 - age);
+      ctx.fillStyle = i % 2 ? '#e6fcff' : '#a8e4f5';
+      ctx.beginPath();
+      ctx.ellipse(-9 - age * 22, (i % 2 ? 0.6 : -0.6) * age * 2.5, 2.2 + age * 3.8, 0.9 + age * 1.4, 0, 0, tau);
+      ctx.fill();
+    }
+    // 开尔文 V 字破浪尾流
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 4; i++) {
-        const x = -(7 + ((m.travel + 6 * i) % 24));
-        ctx.globalAlpha = (0.7 * weight * (31 + x)) / 24;
-        ctx.strokeStyle = '#e4ffff';
-        ctx.lineWidth = 1.3;
+      for (let i = 0; i < 5; i++) {
+        const x = -(6 + ((m.travel + 5.2 * i) % 26));
+        ctx.globalAlpha = (0.76 * weight * (32 + x)) / 26;
+        ctx.strokeStyle = i % 2 ? '#e8ffff' : '#baeef8';
+        ctx.lineWidth = 1.45 - i * 0.12;
         ctx.beginPath();
-        ctx.moveTo(x, side * (4 - x * 0.18));
-        ctx.quadraticCurveTo(x - 3, side * (4 - x * 0.18), x - 5, side * (6 - x * 0.18));
+        ctx.moveTo(x, side * (3.6 - x * 0.2));
+        ctx.quadraticCurveTo(x - 3.2, side * (4.1 - x * 0.21), x - 5.6, side * (6.2 - x * 0.22));
         ctx.stroke();
       }
     }
+    ctx.restore();
   } else if (m.kind === 'ride') {
     // 骑兵/狼骑高速驰骋：蹄后卷起多层扬尘与贴地速度疾风线，凸显力量感与冲刺速度感！
     ctx.save();

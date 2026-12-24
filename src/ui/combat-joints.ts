@@ -13,7 +13,8 @@ export type Missile =
   | 'shell'
   | 'grenade'
   | 'rocket'
-  | 'axe';
+  | 'axe'
+  | 'torpedo';
 export interface JointMove {
   id: string;
   reach: number;
@@ -88,7 +89,8 @@ export function jointAction(m: JointMove, t: number, tx: number, ty: number) {
     id === 'tower_ship' ||
     id === 'med_cog' ||
     id === 'gunboat' ||
-    id === 'gp_shipofline';
+    id === 'gp_shipofline' ||
+    id.startsWith('nv_');
   const cart =
     id === 'anc_chariot' ||
     id === 'anc_standard' ||

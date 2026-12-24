@@ -11,7 +11,8 @@ import { steamMoves, steamAim, spray } from './combat-steam.ts';
 import { modernMoves, squadAim } from './combat-modern.ts';
 import { infoMoves } from './combat-info.ts';
 import { fantasyMoves } from './combat-fantasy.ts';
-const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves, ...infoMoves, ...fantasyMoves];
+import { navalMoves } from './combat-naval.ts';
+const jointMoves = [...bronzeMoves, ...ironMoves, ...powderMoves, ...steamMoves, ...modernMoves, ...infoMoves, ...fantasyMoves, ...navalMoves];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
   'mill',
@@ -45,7 +46,7 @@ const fixedStructures = new Set([
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
-const missileRise: Record<Exclude<Projectile, 'round' | 'ball'>, number> = {
+const missileRise: Record<Exclude<Projectile, 'round' | 'ball' | 'torpedo'>, number> = {
   arrow: 24,
   bolt: 4,
   ballista: 4,
@@ -57,7 +58,7 @@ const missileRise: Record<Exclude<Projectile, 'round' | 'ball'>, number> = {
   rocket: 66,
   axe: 38,
 };
-const explosiveMissiles = new Set<Missile>(['ball', 'shell', 'rocket', 'grenade']);
+const explosiveMissiles = new Set<Missile>(['ball', 'shell', 'rocket', 'grenade', 'torpedo']);
 
 const models = [
   { id: 'anc_bronzesword', hit: 1.3, end: 2.34, scale: 0.3, fire: 1.16, interval: 0 },
@@ -462,6 +463,39 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
+  // 贴海面高速直航鱼雷：长条乳白泡沫尾流 + 气泡带 + 深海金属雷体破浪直刺！
+  function torpedoShot(x: number, y: number, dx: number, dy: number, u: number, z: number) {
+    if (u < 0 || u > 1.35) return;
+    const head = min(1, u);
+    const tail = max(0, u - 0.56);
+    if (head <= tail) return;
+    const sx = x + dx * tail,
+      sy = y + dy * tail;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    const ang = atan2(dy, dx);
+    save();
+    g.globalAlpha = u > 1 ? max(0, 1 - (u - 1) / 0.35) : 0.9;
+    ln('rgba(165, 232, 250, 0.58)', 9.5 * z, sx, sy, ex, ey);
+    ln('rgba(238, 252, 255, 0.92)', 4.2 * z, sx + dx * (head - tail) * 0.2, sy + dy * (head - tail) * 0.2, ex, ey);
+    for (let i = 0; i < 8; i++) {
+      const f = tail + ((head - tail) * (i + 0.5)) / 8;
+      const bx = x + dx * f + sin(i * 11.3 + u * 18) * 3.2 * z;
+      const by = y + dy * f + cos(i * 7.7 + u * 14) * 2.2 * z;
+      circ(bx, by, (2.2 + (1 - i / 8) * 3.6) * z, 'rgba(236, 252, 255, 0.72)');
+    }
+    if (u < 1) {
+      save(ex, ey, ang, z);
+      ln('rgba(240, 253, 255, 0.92)', 2.4, 2, 0, -14, -7);
+      ln('rgba(240, 253, 255, 0.92)', 2.4, 2, 0, -14, 7);
+      ln('#202a32', 6.5, -18, 0, 2, 0);
+      ln('#697a88', 3.4, -17, -0.5, 1, -0.5);
+      circ(2, 0, 2.6, '#d95436');
+      end();
+    }
+    end();
+  }
+
   function shot(
     id: number,
     a: { x: number; y: number },
@@ -473,6 +507,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     const dx = b.x - a.x,
       dy = b.y - a.y;
     if (missile === 'round' || missile === 'ball') return directShot(a.x, a.y, dx, dy, u, z, missile === 'round');
+    if (missile === 'torpedo') return torpedoShot(a.x, a.y, dx, dy, u, z);
     const rise = (missile ? missileRise[missile] : id === 2 ? 24 : 92) * z;
     const Y = (v: number) => a.y + dy * v - 4 * rise * v * (1 - v);
     const pos = (v: number): number[] => [a.x + dx * v, Y(v)],
@@ -737,7 +772,18 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
             if (id === 'camp3') a.x += (dir - 1) * 8.2;
             const mode = missile === 'round' ? 4 : missile === 'rocket' ? 5 : explosive ? 3 : 2;
             if (u < 1.5) shot(mode, a, b, u, z, missile);
-            if (mode !== 2 && missile !== 'grenade') {
+            if (missile === 'torpedo') {
+              // 鱼雷入水发射气泡团（不画炮口火焰）
+              if (dt < 0.45) {
+                const bp = dt / 0.45;
+                save(a.x, a.y, 0, z);
+                g.globalAlpha = (1 - bp) * 0.78;
+                for (let k = 0; k < 5; k++) {
+                  circ((k - 2) * 5 * bp, -4 * bp - (k % 2) * 3 * bp, (3.2 + k * 1.1) * (1 - bp * 0.4), '#d8f8ff');
+                }
+                end();
+              }
+            } else if (mode !== 2 && missile !== 'grenade') {
               const tilt =
                 missile === 'shell' || missile === 'rocket'
                   ? (pose.bore ?? (missile === 'rocket' ? -0.68 : -0.96))
