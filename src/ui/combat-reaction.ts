@@ -75,6 +75,25 @@ const works = new Set([
   'moon_mass_driver',
   'landing-pad',
   'cargo-pod',
+  // 修真扩展（cultivation）全部 18 座宗门建筑、灵田矿台、阵法与灵身/魂灯/众妙之门
+  'cultivation-spirit-field',
+  'cultivation-spirit-mine',
+  'cultivation-spirit-tower',
+  'cultivation-sect',
+  'cultivation-scripture-pavilion',
+  'cultivation-silent-pavilion',
+  'cultivation-alchemy-furnace',
+  'cultivation-spirit-spring',
+  'cultivation-forge-1',
+  'cultivation-forge-2',
+  'cultivation-forge-3',
+  'cultivation-kill-formation',
+  'cultivation-seal-formation',
+  'cultivation-guard-formation',
+  'cultivation-teleport-formation',
+  'cultivation-ling-shen',
+  'cultivation-miao-men',
+  'cultivation-hun-deng',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 

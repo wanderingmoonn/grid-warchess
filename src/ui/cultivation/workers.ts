@@ -22,6 +22,7 @@
  * 所以 `hitTop` 给 25（修士 27）。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
+import { cultAnim, drawCultFlash, type CultAnim } from '../combat-cultivation.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawHead,
 } from './parts.ts';
@@ -78,9 +79,10 @@ function paintWorker(
   ctx: CanvasRenderingContext2D,
   opts: AngledUnitPaintOpts,
   key: keyof typeof WEAR,
-  tool: (c: CanvasRenderingContext2D, y: { chest: number; waist: number }) => void,
+  tool: (c: CanvasRenderingContext2D, y: { chest: number; waist: number; ca: CultAnim }) => void,
 ): void {
   const wear = WEAR[key]!;
+  const ca = cultAnim(opts);
   const lift = 0;   // 工人不会飞
 
   /*
@@ -100,9 +102,11 @@ function paintWorker(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  const top = BODY.chest - lift;
-  const waistY = BODY.waist - lift;
-  const headY = BODY.headY - lift;
+  const breathY = ca.active ? -ca.breath * 0.28 : 0;
+  const bodyLean = LEAN + (ca.active ? ca.sway * 0.14 + ca.moveW * 0.35 + (ca.strike * 1.0 - ca.aim * 0.55) : 0);
+  const top = BODY.chest - lift + breathY;
+  const waistY = BODY.waist - lift + breathY * 0.65;
+  const headY = BODY.headY - lift + breathY;
 
   // 落地投影
   ctx.fillStyle = 'rgba(26, 22, 16, 0.30)';
@@ -111,15 +115,16 @@ function paintWorker(
   ctx.fill();
 
   /* ① 腿：裤腿卷到膝下（露出小腿，一眼看出是干活的人） */
-  drawLegs(ctx, shade(wear.trouser, -0.18), wear.trouser, EDGE, 1.2);
+  drawLegs(ctx, shade(wear.trouser, -0.18), wear.trouser, EDGE, 1.2, ca.step);
   // 卷起来的裤脚：在小腿中段画一道横带（比裤色亮）
+  const legSw = ca.step ? Math.sin(ca.step.phase) * ca.step.weight * 1.05 : 0;
   poly(ctx, [
-    [-1.5, BODY.knee + 0.4], [0.2, BODY.knee + 0.3],
-    [0.3, BODY.knee + 1.2], [-1.5, BODY.knee + 1.3],
+    [-1.5 - legSw, BODY.knee + 0.4], [0.2 - legSw, BODY.knee + 0.3],
+    [0.3 - legSw, BODY.knee + 1.2], [-1.5 - legSw, BODY.knee + 1.3],
   ], shade(wear.trouser, 0.14), EDGE, 0.38);
   poly(ctx, [
-    [0.4, BODY.knee + 0.2], [1.9, BODY.knee + 0.1],
-    [2.0, BODY.knee + 1.0], [0.5, BODY.knee + 1.1],
+    [0.4 + legSw, BODY.knee + 0.2], [1.9 + legSw, BODY.knee + 0.1],
+    [2.0 + legSw, BODY.knee + 1.0], [0.5 + legSw, BODY.knee + 1.1],
   ], shade(wear.trouser, 0.2), EDGE, 0.38);
 
   /* ② 身子：短打（比修士的袍子短，只到胯上） */
@@ -132,53 +137,48 @@ function paintWorker(
    * 下摆只到胯（-7.8 附近），**不要拖到膝**——工人穿短打，
    * 拖长了和修士的长袍就分不出来，而且腿会看不见。
    */
-  const hemY = BODY.hip + 1.6;   // ≈ -6.2
+  const hemY = BODY.hip + 1.6 + breathY * 0.4;   // ≈ -6.2
   poly(ctx, [
-    [-2.9, -10.2], [2.7, -10.2],
+    [-2.9, -10.2 + breathY * 0.5], [2.7, -10.2 + breathY * 0.5],
     [3.1, hemY], [-3.2, hemY - 0.3],
   ], mid, EDGE, 0.6);
   poly(ctx, [
-    [-2.8, -10.0], [-0.2, -10.0],
+    [-2.8, -10.0 + breathY * 0.5], [-0.2, -10.0 + breathY * 0.5],
     [-0.35, hemY - 0.2], [-3.05, hemY - 0.5],
   ], lit);
   poly(ctx, [
-    [1.0, -10.1], [2.6, -10.1],
+    [1.0, -10.1 + breathY * 0.5], [2.6, -10.1 + breathY * 0.5],
     [2.9, hemY - 0.2], [0.9, hemY - 0.3],
   ], dark);
 
   /* 上身：交领短衣（不是长袍，所以只到腰） */
-  /*
-   * 工人比修士**壮一档**：修士 3.35 / 2.35，这里 3.6 / 2.5。
-   * 一开始照修士的比例给 3.15，站在旁边明显单薄——干粗活的人不该比
-   * 静修的还瘦。肩宽多出来的 0.25 不影响命中框（战棋按格心判定）。
-   */
   const shHalf = 3.6;
   const waistHalf = 2.5;
   poly(ctx, [
-    [-shHalf + LEAN * 0.5, top + 0.3],
-    [shHalf + LEAN, top - 0.3],
-    [waistHalf * 0.94 + LEAN * 0.35, waistY - 0.2],
-    [-waistHalf * 0.94 + LEAN * 0.35, waistY - 0.2],
+    [-shHalf + bodyLean * 0.5, top + 0.3],
+    [shHalf + bodyLean, top - 0.3],
+    [waistHalf * 0.94 + bodyLean * 0.35, waistY - 0.2],
+    [-waistHalf * 0.94 + bodyLean * 0.35, waistY - 0.2],
   ], mid, EDGE, 0.62);
   // 受光块（左上）
   poly(ctx, [
-    [-shHalf + 0.2 + LEAN * 0.5, top + 0.2],
-    [-0.25 + LEAN * 0.8, top - 0.2],
-    [-0.1 + LEAN * 0.4, waistY - 0.35],
-    [-waistHalf * 0.9 + LEAN * 0.35, waistY - 0.35],
+    [-shHalf + 0.2 + bodyLean * 0.5, top + 0.2],
+    [-0.25 + bodyLean * 0.8, top - 0.2],
+    [-0.1 + bodyLean * 0.4, waistY - 0.35],
+    [-waistHalf * 0.9 + bodyLean * 0.35, waistY - 0.35],
   ], lit);
   // 背光块（右肋）
   poly(ctx, [
-    [0.85 + LEAN, top - 0.15], [shHalf + LEAN, top - 0.3],
-    [waistHalf * 0.9 + LEAN * 0.35, waistY - 0.3],
-    [1.2 + LEAN * 0.5, waistY - 0.3],
+    [0.85 + bodyLean, top - 0.15], [shHalf + bodyLean, top - 0.3],
+    [waistHalf * 0.9 + bodyLean * 0.35, waistY - 0.3],
+    [1.2 + bodyLean * 0.5, waistY - 0.3],
   ], dark);
   // 交领（斜襟）：从后颈斜到前腰
   poly(ctx, [
-    [-1.1 + LEAN * 0.5, top + 0.5], [0.65 + LEAN, top],
+    [-1.1 + bodyLean * 0.5, top + 0.5], [0.65 + bodyLean, top],
     [1.2, waistY - 0.5], [0.0, waistY - 0.45],
   ], lit, EDGE, 0.4);
-  seg(ctx, -1.1 + LEAN * 0.5, top + 0.65, 1.05, waistY - 0.5, shade(cloth, -0.45), 0.75);
+  seg(ctx, -1.1 + bodyLean * 0.5, top + 0.65, 1.05, waistY - 0.5, shade(cloth, -0.45), 0.75);
 
   /* 腰带（三档都束，管事那条是亮金色） */
   poly(ctx, [
@@ -196,14 +196,14 @@ function paintWorker(
   }
 
   /* ③ 广袖（比修士的短、贴身——干活的人袖子不会垂到膝） */
-  const sleeveX = shHalf + LEAN + 0.7;
+  const sleeveX = shHalf + bodyLean + 0.7;
   const sleeveY = waistY + 0.3;
   poly(ctx, [
-    [shHalf + LEAN, top - 0.08], [shHalf * 0.42 + LEAN, top + 0.1],
+    [shHalf + bodyLean, top - 0.08], [shHalf * 0.42 + bodyLean, top + 0.1],
     [1.9, waistY - 0.5], [sleeveX, sleeveY - 0.2],
   ], mid, EDGE, 0.5);
   poly(ctx, [
-    [shHalf + LEAN - 0.12, top + 0.05], [shHalf * 0.48 + LEAN, top + 0.25],
+    [shHalf + bodyLean - 0.12, top + 0.05], [shHalf * 0.48 + bodyLean, top + 0.25],
     [2.05, waistY - 0.6], [sleeveX - 0.08, sleeveY - 0.5],
   ], lit);
   // 袖口翻边
@@ -214,7 +214,7 @@ function paintWorker(
 
   /* ④ 头 + 头巾（工人不戴道冠，包一条汗巾） */
   ctx.save();
-  ctx.translate(LEAN * 1.1, 0);
+  ctx.translate(bodyLean * 1.1, 0);
   drawHead(ctx, 0, headY, SKIN_LIT, SKIN_SHADE, EDGE);
   // 头巾：从发际线往上一圈，结在后脑
   poly(ctx, [
@@ -231,7 +231,7 @@ function paintWorker(
   ctx.restore();
 
   /* ⑤ 手里 / 肩上的东西 */
-  tool(ctx, { chest: top + 4.2, waist: waistY });
+  tool(ctx, { chest: top + 4.2, waist: waistY, ca });
 
   ctx.restore();
   ctx.restore();
@@ -241,75 +241,61 @@ function paintWorker(
 
 /**
  * 仆役：肩上一条扁担，两头各挂一只竹筐。
- *
- * 为什么不用"扛木头"（铁器时代工人那样）：修真包的工人搬的是**灵草矿石**，
- * 扁担 + 筐是"挑夫"的图像，比一根原木更贴"替宗门跑腿"。
  */
 export function paintServantWorker(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintWorker(ctx, opts, 'servant', (c, y) => {
-    /*
-     * 扁担：**贴在肩上、两端各挂一只筐**。
-     *
-     * ⚠️ 第一版从 `y.chest - 1.2` 挑到 `y.chest - 3.4`（两点都比胸口高 1~3.4），
-     * 结果扁担横穿头部、两只筐挡住脸和上身——远看只剩两根筐腿。
-     * 现在整条压在**肩线略下**（`y.chest + 0.8`），两端各往下挂筐，
-     * 筐的中心落在腰侧，不碰脸。
-     */
-    /*
-     * 扁担压在**肩上**：肩线上沿约 `top`（= y.chest - 4.2），
-     * 扁担取 `y.chest - 2.6`（= top + 1.6），正好在肩头。
-     * 第一版给的 `y.chest + 0.6` 太低了，压在腰上，看着像别在裤腰上。
-     */
+    const ca = y.ca;
     const barY = y.chest - 3.4;
-    const px0 = -7.8, px1 = 7.6;
+    const poleShift = ca.active ? ca.strike * 2.2 - ca.aim * 1.0 : 0;
+    const poleTilt = ca.active ? Math.sin(ca.stridePhase * 2) * ca.moveW * 0.5 + ca.sway * 0.25 + ca.strike * 0.9 : 0;
+    const basketSwing = ca.active ? Math.sin(ca.stridePhase) * ca.moveW * 1.15 + ca.sway * 0.4 + ca.strike * 1.1 : 0;
+    const px0 = -7.8 + poleShift, px1 = 7.6 + poleShift;
     // 扁担本体（左低右略高，读成"压在肩上"）
-    seg(c, px0, barY + 0.5, px1, barY - 0.5, EDGE, 1.4);
-    seg(c, px0, barY + 0.5, px1, barY - 0.5, '#b79a63', 0.85);
+    seg(c, px0, barY + 0.5 - poleTilt, px1, barY - 0.5 + poleTilt, EDGE, 1.4);
+    seg(c, px0, barY + 0.5 - poleTilt, px1, barY - 0.5 + poleTilt, '#b79a63', 0.85);
 
-    // 后筐（左，暗；挂在扁担左端）
-    const bx0 = px0 + 0.7, by0 = barY + 0.6;
-    seg(c, bx0, by0, bx0 + 0.1, by0 + 1.8, '#7a6440', 0.4);
+    // 后筐（左，暗；挂在扁担左端，行走时前后轻晃）
+    const bx0 = px0 + 0.7, by0 = barY + 0.6 - poleTilt;
+    const b0x = bx0 + basketSwing;
+    seg(c, bx0, by0, b0x + 0.1, by0 + 1.8, '#7a6440', 0.4);
     poly(c, [
-      [bx0 - 1.7, by0 + 1.7], [bx0 + 1.7, by0 + 1.7],
-      [bx0 + 1.4, by0 + 3.8], [bx0 - 1.45, by0 + 3.8],
+      [b0x - 1.7, by0 + 1.7], [b0x + 1.7, by0 + 1.7],
+      [b0x + 1.4, by0 + 3.8], [b0x - 1.45, by0 + 3.8],
     ], '#8a7448', EDGE, 0.48);
-    seg(c, bx0 - 1.65, by0 + 2.4, bx0 + 1.6, by0 + 2.4, '#6b5936', 0.28);
-    seg(c, bx0 - 1.55, by0 + 3.1, bx0 + 1.5, by0 + 3.1, '#6b5936', 0.28);
+    seg(c, b0x - 1.65, by0 + 2.4, b0x + 1.6, by0 + 2.4, '#6b5936', 0.28);
+    seg(c, b0x - 1.55, by0 + 3.1, b0x + 1.5, by0 + 3.1, '#6b5936', 0.28);
     // 筐口的灵草（探出筐沿一点）
-    poly(c, [[bx0 - 1.2, by0 + 1.8], [bx0 - 0.4, by0 + 0.7], [bx0 + 0.2, by0 + 1.7]], '#6f9b72');
-    poly(c, [[bx0 - 0.1, by0 + 1.8], [bx0 + 0.6, by0 + 0.9], [bx0 + 1.2, by0 + 1.7]], '#7fae7f');
+    poly(c, [[b0x - 1.2, by0 + 1.8], [b0x - 0.4, by0 + 0.7], [b0x + 0.2, by0 + 1.7]], '#6f9b72');
+    poly(c, [[b0x - 0.1, by0 + 1.8], [b0x + 0.6, by0 + 0.9], [b0x + 1.2, by0 + 1.7]], '#7fae7f');
 
     // 前筐（右，亮）
-    const bx1 = px1 - 0.6, by1 = barY - 0.4;
-    seg(c, bx1, by1, bx1 - 0.1, by1 + 1.7, '#8a7448', 0.4);
+    const bx1 = px1 - 0.6, by1 = barY - 0.4 + poleTilt;
+    const b1x = bx1 - basketSwing * 0.85;
+    seg(c, bx1, by1, b1x - 0.1, by1 + 1.7, '#8a7448', 0.4);
     poly(c, [
-      [bx1 - 1.65, by1 + 1.6], [bx1 + 1.65, by1 + 1.6],
-      [bx1 + 1.35, by1 + 3.6], [bx1 - 1.4, by1 + 3.6],
+      [b1x - 1.65, by1 + 1.6], [b1x + 1.65, by1 + 1.6],
+      [b1x + 1.35, by1 + 3.6], [b1x - 1.4, by1 + 3.6],
     ], '#9a8354', EDGE, 0.48);
-    seg(c, bx1 - 1.6, by1 + 2.2, bx1 + 1.55, by1 + 2.2, '#7a6440', 0.28);
-    seg(c, bx1 - 1.5, by1 + 2.9, bx1 + 1.45, by1 + 2.9, '#7a6440', 0.28);
-    poly(c, [[bx1 - 1.15, by1 + 1.7], [bx1 - 0.35, by1 + 0.6], [bx1 + 0.3, by1 + 1.6]], '#7fae7f');
-    poly(c, [[bx1 - 0.05, by1 + 1.7], [bx1 + 0.65, by1 + 0.8], [bx1 + 1.25, by1 + 1.6]], '#8fbb8a');
+    seg(c, b1x - 1.6, by1 + 2.2, b1x + 1.55, by1 + 2.2, '#7a6440', 0.28);
+    seg(c, b1x - 1.5, by1 + 2.9, b1x + 1.45, by1 + 2.9, '#7a6440', 0.28);
+    poly(c, [[b1x - 1.15, by1 + 1.7], [b1x - 0.35, by1 + 0.6], [b1x + 0.3, by1 + 1.6]], '#7fae7f');
+    poly(c, [[b1x - 0.05, by1 + 1.7], [b1x + 0.65, by1 + 0.8], [b1x + 1.25, by1 + 1.6]], '#8fbb8a');
 
     // 扶着扁担的手（前手，搭在扁担上）
     poly(c, [
-      [1.5 + LEAN * 0.8, y.chest + 1.4], [2.4 + LEAN * 0.8, y.chest + 1.0],
-      [2.1, y.chest - 0.2], [1.3, y.chest + 0.2],
+      [1.5 + LEAN * 0.8 + poleShift * 0.4, y.chest + 1.4], [2.4 + LEAN * 0.8 + poleShift * 0.4, y.chest + 1.0],
+      [2.1 + poleShift * 0.4, y.chest - 0.2], [1.3 + poleShift * 0.4, y.chest + 0.2],
     ], SKIN_LIT, EDGE, 0.45);
+    if (ca.flash > 0.1) drawCultFlash(c, px1 + 0.6, barY - 0.4, ca, 3.0, 'rgba(210, 185, 130, 0.72)', '#fff8e2');
   });
 }
 
 /**
  * 执事：短比甲（背心）+ 手里一卷册子。
- *
- * 表达的是"管账、记工"的人——比仆役多一件外罩，手上多一样东西。
  */
 export function paintDeaconWorker(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintWorker(ctx, opts, 'deacon', (c, y) => {
-    /*
-     * 比甲：一件深色的无袖背心，压在短衣外面。
-     * 只在**前胸到腰**这一段画，肩和袖子留给下面的短衣——这就是"背心"的读法。
-     */
+    const ca = y.ca;
     poly(c, [
       [-2.7 + LEAN * 0.5, y.chest + 1.0], [2.6 + LEAN, y.chest + 0.6],
       [2.35 + LEAN * 0.3, y.waist - 0.5], [-2.5 + LEAN * 0.3, y.waist - 0.5],
@@ -327,11 +313,9 @@ export function paintDeaconWorker(ctx: CanvasRenderingContext2D, opts: AngledUni
       c.fill();
     }
 
-    /*
-     * 手里的册子 + 笔：往前伸出手臂，册子摊开。
-     * 册子画成"两页摊开"的形状（不是一块板）——那才读得出是书。
-     */
-    const hx = 3.2, hy = y.waist - 0.6;
+    const pushX = ca.active ? ca.strike * 2.0 - ca.aim * 0.75 : 0;
+    const brushBob = ca.active ? Math.sin(ca.t * 3.6) * 0.45 : 0;
+    const hx = 3.2 + pushX, hy = y.waist - 0.6 - (ca.active ? ca.strike * 0.6 : 0);
     // 手臂
     poly(c, [
       [2.3 + LEAN, y.chest + 1.2], [3.4 + LEAN, y.chest + 1.8],
@@ -346,23 +330,19 @@ export function paintDeaconWorker(ctx: CanvasRenderingContext2D, opts: AngledUni
     // 册上的字（两道淡墨）
     seg(c, hx - 1.1, hy - 0.5, hx - 0.2, hy - 0.35, '#8f8873', 0.28);
     seg(c, hx - 1.05, hy + 0.3, hx - 0.15, hy + 0.45, '#8f8873', 0.28);
-    // 笔：斜插在册子边上
-    seg(c, hx + 1.9, hy - 1.9, hx + 2.6, hy - 3.4, '#4a3d2f', 0.5);
-    seg(c, hx + 2.5, hy - 3.2, hx + 2.7, hy - 3.8, '#c9b995', 0.55);
+    // 笔：斜插在册子边上，待机轻点记账、出击前挥
+    seg(c, hx + 1.9, hy - 1.9 + brushBob, hx + 2.6 + ca.strike * 1.1, hy - 3.4 + brushBob, '#4a3d2f', 0.5);
+    seg(c, hx + 2.5 + ca.strike * 1.1, hy - 3.2 + brushBob, hx + 2.7 + ca.strike * 1.3, hy - 3.8 + brushBob, '#c9b995', 0.55);
+    if (ca.flash > 0.1) drawCultFlash(c, hx + 2.5, hy - 2.2, ca, 3.2, 'rgba(155, 195, 175, 0.72)', '#f2fff8');
   });
 }
 
 /**
  * 管事：深色直裰 + 宽腰带 + 一方玉简（宗门的印信）。
- *
- * 表达的是"掌印的"——三档里唯一手里拿的是**宗门的东西**，不是自己的工具。
  */
 export function paintStewardWorker(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintWorker(ctx, opts, 'steward', (c, y) => {
-    /*
-     * 外罩一件深色直裰：比短打长、到膝上。
-     * 管事是"文职"，不该再有卷起的裤脚那样露小腿——这件衣服把它盖住。
-     */
+    const ca = y.ca;
     poly(c, [
       [-3.0 + LEAN * 0.4, y.chest + 0.6], [2.9 + LEAN, y.chest + 0.2],
       [3.0, BODY.knee - 1.4], [-3.1, BODY.knee - 1.2],
@@ -383,16 +363,21 @@ export function paintStewardWorker(ctx: CanvasRenderingContext2D, opts: AngledUn
       [1.0, y.chest + 3.0], [0.3, y.chest + 3.2],
     ], '#8f9a86', EDGE, 0.4);
 
-    /*
-     * 手里一方玉简：竖着捧在胸前（"呈上来"的姿态）。
-     * 玉简是**竖长条** + 顶上一个小穿孔，远看就是一个玉色的牌子。
-     */
-    const hx = 3.0, hy = y.chest + 3.4;
+    const pushX = ca.active ? ca.strike * 2.1 - ca.aim * 0.7 : 0;
+    const liftY = ca.active ? -ca.strike * 1.1 - ca.breath * 0.25 : 0;
+    const hx = 3.0 + pushX, hy = y.chest + 3.4 + liftY;
     // 两只手臂一起捧
     poly(c, [
       [2.0 + LEAN, y.chest + 1.6], [3.0 + LEAN, y.chest + 2.2],
       [hx + 0.4, hy + 1.0], [hx - 0.3, hy + 1.5],
     ], SKIN_LIT, EDGE, 0.45);
+    // 玉简微光晕（待机脉动）
+    if (ca.active) {
+      c.beginPath();
+      c.ellipse(hx, hy - 1.1, 2.1 + 0.35 * ca.breath, 3.0 + 0.35 * ca.breath, 0, 0, Math.PI * 2);
+      c.fillStyle = `rgba(148, 214, 192, ${(0.14 + 0.1 * (0.5 + 0.5 * ca.breath) + ca.strike * 0.24).toFixed(3)})`;
+      c.fill();
+    }
     // 玉简本体
     poly(c, [[hx - 1.15, hy - 3.4], [hx + 1.05, hy - 3.4], [hx + 1.15, hy + 1.2], [hx - 1.05, hy + 1.2]],
       '#a9cfc0', EDGE, 0.5);
@@ -408,7 +393,8 @@ export function paintStewardWorker(ctx: CanvasRenderingContext2D, opts: AngledUn
     seg(c, hx - 0.75, hy - 1.6, hx + 0.7, hy - 1.6, '#6f8b80', 0.3);
     seg(c, hx - 0.75, hy - 0.6, hx + 0.7, hy - 0.6, '#6f8b80', 0.3);
     // 系玉简的丝绦
-    seg(c, hx - 0.05, hy - 3.3, hx + 0.9, hy - 4.2, '#a98b4a', 0.35);
+    seg(c, hx - 0.05, hy - 3.3, hx + 0.9 + (ca.active ? ca.sway * 0.35 : 0), hy - 4.2, '#a98b4a', 0.35);
+    if (ca.flash > 0.1) drawCultFlash(c, hx + 0.5, hy - 1.1, ca, 3.6, 'rgba(130, 224, 198, 0.78)', '#f0fff9');
   });
 }
 

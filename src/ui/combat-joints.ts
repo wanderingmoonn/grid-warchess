@@ -15,7 +15,8 @@ export type Missile =
   | 'rocket'
   | 'axe'
   | 'torpedo'
-  | 'bomb';
+  | 'bomb'
+  | 'qi';
 export interface JointMove {
   id: string;
   reach: number;

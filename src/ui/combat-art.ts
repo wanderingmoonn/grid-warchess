@@ -14,6 +14,7 @@ import { fantasyMoves } from './combat-fantasy.ts';
 import { navalMoves } from './combat-naval.ts';
 import { airMoves } from './combat-air.ts';
 import { spaceMoves } from './combat-space.ts';
+import { cultivationMoves } from './combat-cultivation.ts';
 const jointMoves = [
   ...bronzeMoves,
   ...ironMoves,
@@ -25,6 +26,7 @@ const jointMoves = [
   ...navalMoves,
   ...airMoves,
   ...spaceMoves,
+  ...cultivationMoves,
 ];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
@@ -58,10 +60,13 @@ const fixedStructures = new Set([
   'goblin-warcamp',
   'station-cannon',
   'moon_mass_driver',
+  'cultivation-spirit-field',
+  'cultivation-spirit-mine',
+  'cultivation-spirit-tower',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
-const missileRise: Record<Exclude<Projectile, 'round' | 'ball' | 'torpedo'>, number> = {
+const missileRise: Record<Exclude<Projectile, 'round' | 'ball' | 'torpedo' | 'qi'>, number> = {
   arrow: 24,
   bolt: 4,
   ballista: 4,
@@ -512,6 +517,62 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
+  // 仙侠修真灵光弹道（青木剑剑意 / 寒水镜冰霜灵束 / 赤炎珠炽火灵球 / 散灵台青玉灵光）
+  function qiPalette(unitId: string) {
+    if (unitId === 'cultivation-artifact-wood') return { outer: '#62e0a8', inner: '#e6fff4', sword: true };
+    if (unitId === 'cultivation-artifact-water') return { outer: '#6fd8ff', inner: '#eefcff', sword: false };
+    if (unitId === 'cultivation-artifact-fire') return { outer: '#ff7a2e', inner: '#fff3c4', sword: false };
+    return { outer: '#7de0be', inner: '#ebfff8', sword: false };
+  }
+
+  function qiShot(x: number, y: number, dx: number, dy: number, u: number, z: number, unitId: string) {
+    if (u < 0 || u > 1.25) return;
+    const pal = qiPalette(unitId);
+    const head = min(1, u);
+    const tail = max(0, u - 0.44);
+    if (head <= tail) return;
+    const sx = x + dx * tail,
+      sy = y + dy * tail;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    const ang = atan2(dy, dx);
+    save();
+    g.globalAlpha = u > 1 ? max(0, 1 - (u - 1) / 0.25) : 0.94;
+    g.globalCompositeOperation = 'lighter';
+    ln(pal.outer + '88', (pal.sword ? 9.5 : 11.5) * z, sx, sy, ex, ey);
+    ln(pal.inner, (pal.sword ? 3.8 : 4.8) * z, sx + dx * (head - tail) * 0.25, sy + dy * (head - tail) * 0.25, ex, ey);
+    if (u < 1) {
+      save(ex, ey, ang, z);
+      glow(0, 0, 26, pal.outer + 'cc');
+      if (pal.sword) {
+        poly(pal.outer, [-24, -4.5, 10, 0, -24, 4.5, -18, 0]);
+        poly(pal.inner, [-18, -2.2, 12, 0, -18, 2.2, -13, 0]);
+      } else {
+        circ(0, 0, 9.5, pal.outer);
+        circ(0, 0, 5.2, pal.inner);
+      }
+      end();
+    }
+    end();
+  }
+
+  function qiHit(x: number, y: number, age: number, seed: number, z: number, unitId: string) {
+    if (age >= 0.42) return;
+    const p = age / 0.42;
+    const pal = qiPalette(unitId);
+    save(x, y, 0, z);
+    g.globalAlpha = (1 - p) ** 1.6;
+    g.globalCompositeOperation = 'lighter';
+    glow(0, 0, 38 * (0.6 + 0.7 * p), pal.outer + 'cc');
+    oval(0, 0, 28 * out(p), 28 * out(p), null, pal.inner, 3.2 * (1 - p));
+    for (let i = 0; i < 8; i++) {
+      const a = (i * TAU) / 8 + rnd(seed + i) * 0.45;
+      const r = (10 + rnd(seed + i + 8) * 26) * out(p);
+      ln(pal.inner, 2.6 * (1 - p * 0.5), r * cos(a), r * sin(a), (r + 11) * cos(a), (r + 11) * sin(a));
+    }
+    end();
+  }
+
   function shot(
     id: number,
     a: { x: number; y: number },
@@ -524,6 +585,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       dy = b.y - a.y;
     if (missile === 'round' || missile === 'ball') return directShot(a.x, a.y, dx, dy, u, z, missile === 'round');
     if (missile === 'torpedo') return torpedoShot(a.x, a.y, dx, dy, u, z);
+    if (missile === 'qi') return qiShot(a.x, a.y, dx, dy, u, z, models[idx].id);
     const rise = (missile ? missileRise[missile] : id === 2 ? 24 : 92) * z;
     const Y = (v: number) => a.y + dy * v - 4 * rise * v * (1 - v);
     const pos = (v: number): number[] => [a.x + dx * v, Y(v)],
@@ -808,6 +870,18 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
                 }
                 end();
               }
+            } else if (missile === 'qi') {
+              // 修真法器/散灵台施法灵光环（不画火药烟雾）
+              if (dt < 0.3) {
+                const bp = dt / 0.3;
+                const pal = qiPalette(id);
+                save(a.x, a.y, 0, z);
+                g.globalAlpha = (1 - bp) * 0.88;
+                g.globalCompositeOperation = 'lighter';
+                glow(0, 0, 22 * (0.7 + 0.5 * bp), pal.outer + 'cc');
+                oval(0, 0, 14 * out(bp), 14 * out(bp), null, pal.inner, 2.2 * (1 - bp));
+                end();
+              }
             } else if (mode !== 2 && missile !== 'grenade' && missile !== 'bomb') {
               const tilt =
                 missile === 'shell' || missile === 'rocket'
@@ -839,6 +913,10 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         }
       }
       if (age >= 0) {
+        if (move?.missile === 'qi') {
+          qiHit(b.x, b.y, age, j * 31 + 8, z, move.id);
+          continue;
+        }
         if (move?.missile === 'round') {
           if (move.id === 'ind_trenchraider') {
             save(b.x, b.y, 0, z);

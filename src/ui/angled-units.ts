@@ -802,32 +802,26 @@ export function paintAngledUnit(
     ctx.restore();
   }
 
-  // 2. 单位主体（民兵保持已定稿 v2 双人征召兵，时代 1/2 其余兵种与建筑走 BUILTIN_UNIT_SPECS）
-  if (custom) {
-    /*
-     * 扩展的画笔：**它自己负责 translate(x,y) + scale**（修真包就是这么写的），
-     * 所以先撤到外层坐标系再交给它，画完再把外层坐标系接回来。
-     *
-     * 注意这里**不 return**——下面的受击角标和血条还等着用。
-     */
-    ctx.restore();
-    ctx.save();
-    if (dim) ctx.globalAlpha = 0.72;
-    custom(ctx, opts);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-  } else {
+  // 2. 单位主体（民兵保持已定稿 v2 双人征召兵，其余走 BUILTIN_UNIT_SPECS 或 customPainters）
+  // 扩展自定义画笔内部会执行 translate(x,y) + scale(scale)，这里通过逆矩阵包装到局部坐标系，
+  // 使其与内置画笔共享完全一致的战斗出招、受击反馈、阵亡动画与行军起伏管线，且静止态零像素偏移。
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  const paint = spec?.paint ?? paintLevy;
+  const paint: typeof paintLevy = custom
+    ? (c, _p, o) => {
+        c.save();
+        c.scale(1 / scale, 1 / scale);
+        c.translate(-x, -y);
+        custom(c, { ...o, x, y, scale });
+        c.restore();
+      }
+    : (spec?.paint ?? paintLevy);
   const drawBody: typeof paint = opts.reaction ? (c, p, o) => paintReaction(c, p, o, paint) : paint;
   if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
   else {
     if (opts.idle?.afloat) {
-      ctx.translate(0, .62 * opts.idle.breath);
-      ctx.rotate(.033 * opts.idle.sway);
+      ctx.translate(0, 0.62 * opts.idle.breath);
+      ctx.rotate(0.033 * opts.idle.sway);
     }
     if (opts.march) {
       ctx.translate(0, opts.march.bob);
@@ -836,7 +830,6 @@ export function paintAngledUnit(
     drawBody(ctx, pal, opts);
   }
   ctx.restore();
-  }
 
   if (opts.bare) {
     ctx.restore();

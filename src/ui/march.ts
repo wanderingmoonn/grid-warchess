@@ -117,6 +117,19 @@ const groups: Record<Travel, string[]> = {
     'space_trooper',
     'orbital_trooper',
     'orbital_guard',
+    // 修真扩展（cultivation）12 名修士、宗门工人、阵师与化身
+    'qi-cultivator',
+    'sword-cultivator',
+    'body-cultivator',
+    'blood-cultivator',
+    'soul-cultivator',
+    'cultivation-servant',
+    'cultivation-deacon',
+    'cultivation-steward',
+    'cultivation-formation-master',
+    'cultivation-formation-master-2',
+    'cultivation-formation-master-3',
+    'cultivation-clone',
   ],
   ride: [
     'knight',
@@ -220,6 +233,12 @@ const groups: Record<Travel, string[]> = {
     'missile-cruise',
     'missile-ballistic',
     'missile-intercept',
+    // 修真扩展（cultivation）4 件浮空法器与灵体
+    'cultivation-artifact-wood',
+    'cultivation-artifact-stone',
+    'cultivation-artifact-water',
+    'cultivation-artifact-fire',
+    'cultivator-spirit',
   ],
   ship: [
     'boat',
@@ -425,7 +444,12 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     m.type === 'archmage' ||
     m.type === 'angel' ||
     m.type === 'evil-dragon-king' ||
-    m.type === 'magic-dragon';
+    m.type === 'magic-dragon' ||
+    m.type === 'cultivation-artifact-wood' ||
+    m.type === 'cultivation-artifact-stone' ||
+    m.type === 'cultivation-artifact-water' ||
+    m.type === 'cultivation-artifact-fire' ||
+    m.type === 'cultivator-spirit';
 
   // 行军合成全身联动姿态：步兵/骑兵在迈步与驰骋时，上身起伏、左右重心转移、披风猎猎、颈部惯性同步驱动！
   const marchIdle: IdlePose | undefined = gliding
