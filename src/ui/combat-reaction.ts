@@ -208,6 +208,25 @@ const motorized = new Set([
   'nv_aegis',
   'nv_amphib',
   'nv_lcs',
+  // 空军扩展（air）全 18 个航空单位
+  'af_balloon',
+  'af_scout',
+  'af_biplane',
+  'af_fighter',
+  'af_dive_bomber',
+  'af_sturmovik',
+  'af_heavy_bomber',
+  'af_transport',
+  'af_naval_plane',
+  'af_jet',
+  'af_stealth',
+  'af_attack_jet',
+  'af_heli',
+  'af_drone',
+  'af_strategic',
+  'af_awacs',
+  'af_ew',
+  'af_heavy_transport',
 ]);
 // 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
 function wreck(c: CanvasRenderingContext2D, t: number) {
@@ -344,6 +363,17 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
         c.restore();
       }
     } else draw(c, pal, o);
+  } else if (o.typeId.startsWith('af_')) {
+    // 空中单位中弹摇晃，击落时带火光黑烟螺旋俯冲坠毁（跳过地表固定椭圆影）
+    const dive = fatal ? smooth(0.08, 0.94, t) : 0;
+    const flutter = fatal ? Math.sin(t * 28) * (1 - dive * 0.5) * 0.14 : 0;
+    const isBalloon = o.typeId === 'af_balloon';
+    c.translate(
+      d * (2.6 * recoil + (isBalloon ? 2.5 : 8.5) * dive),
+      (isBalloon ? 14 : 26) * dive * dive - 1.2 * recoil,
+    );
+    c.rotate(d * (0.14 * recoil + (isBalloon ? 0.34 : 0.72) * dive) + flutter);
+    draw(c, pal, o);
   } else {
     const foot = kind === 'foot',
       beast = kind === 'elephant',

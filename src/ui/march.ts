@@ -190,6 +190,25 @@ const groups: Record<Travel, string[]> = {
     'angel',
     'evil-dragon-king',
     'magic-dragon',
+    // 空军扩展（air）全 18 个航空单位（E4–E6）
+    'af_balloon',
+    'af_scout',
+    'af_biplane',
+    'af_fighter',
+    'af_dive_bomber',
+    'af_sturmovik',
+    'af_heavy_bomber',
+    'af_transport',
+    'af_naval_plane',
+    'af_jet',
+    'af_stealth',
+    'af_attack_jet',
+    'af_heli',
+    'af_drone',
+    'af_strategic',
+    'af_awacs',
+    'af_ew',
+    'af_heavy_transport',
   ],
   ship: [
     'boat',
@@ -274,6 +293,8 @@ export interface MarchFrame {
   /** 行军同步的上身起伏、摇摆、披风猎猎与颈部惯性，避免“只有腿在动、上半身僵直”。 */
   marchIdle?: IdlePose;
   gliding?: boolean;
+  /** 空军扩展飞行器专属高空气流/翼尖拉烟尾迹 */
+  airTrail?: 'jet' | 'prop' | 'heli';
 }
 
 // 只消费规则返回的路径，不用终点反推路线。敌方刚出雾、掉入陷阱消失、跨图及跳跃都不补画。
@@ -310,8 +331,19 @@ export function planMarch(
     if (i && Math.max(Math.abs(path[i - 1].x - p.x), Math.abs(path[i - 1].y - p.y)) !== 1) return;
     if (now && then && (!now.has(p.y * w + p.x) || !then.has(p.y * w + p.x))) return;
   }
-  const pace = kind === 'ride' ? 132 : kind === 'foot' ? 190 : kind === 'ship' ? 165 : 202;
-  const cap = budget ?? (kind === 'ride' ? 860 : 880);
+  const isAir = type.startsWith('af_');
+  const pace = isAir
+    ? type === 'af_balloon'
+      ? 172
+      : 122
+    : kind === 'ride'
+      ? 132
+      : kind === 'foot'
+        ? 190
+        : kind === 'ship'
+          ? 165
+          : 202;
+  const cap = budget ?? (isAir ? 820 : kind === 'ride' ? 860 : 880);
   return { id, type, kind, path, durationMs: Math.min(cap, 115 + pace * (path.length - 1)) };
 }
 
@@ -341,7 +373,22 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
   const foot = m.kind === 'foot';
   const ride = m.kind === 'ride';
   const ship = m.kind === 'ship';
+  const isAir = m.type.startsWith('af_');
+  const airTrail: MarchFrame['airTrail'] = !isAir || m.type === 'af_balloon'
+    ? undefined
+    : m.type === 'af_heli'
+      ? 'heli'
+      : m.type === 'af_jet' ||
+          m.type === 'af_stealth' ||
+          m.type === 'af_attack_jet' ||
+          m.type === 'af_strategic' ||
+          m.type === 'af_awacs' ||
+          m.type === 'af_ew' ||
+          m.type === 'af_heavy_transport'
+        ? 'jet'
+        : 'prop';
   const gliding =
+    isAir ||
     m.type === 'mod_paratrooper' ||
     m.type === 'cnt_heli' ||
     m.type === 'cnt_uav' ||
@@ -417,6 +464,7 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     travel,
     marchIdle,
     ...(gliding ? { gliding: true } : {}),
+    ...(airTrail ? { airTrail } : {}),
   };
   if (foot) return frame;
   // 复用原画的车轴、风帆、船桨和坐骑关节。射击和挥砍参数始终为零。
@@ -510,6 +558,53 @@ export function walkingLegs(
 
 // 水痕和落脚尘留在行进方向后方；使用棋盘坐标，绝不进入点选轮廓。
 export function paintTrail(ctx: CanvasRenderingContext2D, m: MarchFrame) {
+  if (m.airTrail) {
+    const { weight } = m.front;
+    ctx.save();
+    ctx.lineCap = 'round';
+    if (m.airTrail === 'heli') {
+      // 武装直升机低空悬掠旋翼下洗气流波纹
+      for (let i = 0; i < 4; i++) {
+        const age = (m.travel * 0.05 + i * 0.25) % 1;
+        ctx.globalAlpha = 0.28 * weight * (1 - age);
+        ctx.strokeStyle = '#dff5ff';
+        ctx.lineWidth = 1.15 - age * 0.5;
+        ctx.beginPath();
+        ctx.ellipse(-6 - age * 14, -4 + age * 2, 4 + age * 5, 1.5 + age * 1.8, 0, 0, tau);
+        ctx.stroke();
+      }
+    } else {
+      // 固定翼双翼尖高空凝结尾迹（喷气机更凝练带微青光，螺旋桨机更轻盈纤细）
+      const jet = m.airTrail === 'jet';
+      const len = jet ? 28 : 19;
+      for (const side of [-1, 1]) {
+        const y0 = -15.5 + side * 6.2;
+        const grad = ctx.createLinearGradient(-8, y0, -8 - len, y0 + side * 1.4);
+        grad.addColorStop(0, jet ? 'rgba(224, 248, 255, 0.72)' : 'rgba(242, 248, 255, 0.44)');
+        grad.addColorStop(1, 'rgba(224, 248, 255, 0)');
+        ctx.globalAlpha = weight * (jet ? 0.85 : 0.62);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = jet ? 1.55 : 1.05;
+        ctx.beginPath();
+        ctx.moveTo(-8, y0);
+        ctx.lineTo(-8 - len, y0 + side * 1.4);
+        ctx.stroke();
+      }
+      if (jet) {
+        // 中央尾喷加力凝结烟珠
+        for (let i = 0; i < 5; i++) {
+          const age = (m.travel * 0.06 + i * 0.2) % 1;
+          ctx.globalAlpha = 0.34 * weight * (1 - age);
+          ctx.fillStyle = i % 2 ? '#e8faff' : '#b8e8ff';
+          ctx.beginPath();
+          ctx.arc(-13 - age * 22, -15.2 + (i % 2 ? 0.4 : -0.4), 1.1 + age * 2.1, 0, tau);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+    return;
+  }
   if (m.gliding) return;
   const { weight, phase } = m.front;
   if (m.kind === 'ship') {

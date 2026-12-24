@@ -179,6 +179,12 @@ export interface AirCamOpts {
   pitchDeg?: number;
   /** 微透视焦距（越小近大远小越强；135 时近翼比远翼自然大 ~11%） */
   focal?: number;
+  /** 动画螺旋桨旋转相位（弧度；缺省时绘制原静态残影桨叶） */
+  propPhase?: number;
+  /** 动画喷气加力长度倍率（1 = 原长） */
+  flameScale?: number;
+  /** 动画喷气加力高频抖动（-1..1） */
+  flameFlicker?: number;
 }
 
 export interface FuselageStation {
@@ -449,6 +455,10 @@ export function createAirCam(opts: AirCamOpts = {}): AirCam {
     seg(ctx, [x + w * 0.34, yc, zz], [x - w * 0.32, yc + h * 0.36, zz], m.whiteLit, 0.44);
   };
 
+  const propPhase = opts.propPhase;
+  const flameScale = opts.flameScale ?? 1;
+  const flameFlicker = opts.flameFlicker ?? 0;
+
   const propDisc = (
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -465,9 +475,19 @@ export function createAirCam(opts: AirCamOpts = {}): AirCam {
       ring.push(pt(x, y + Math.cos(a) * r, z + Math.sin(a) * r));
     }
     apoly(ctx, ring, m.propBlur, m.propRim, 0.52);
-    // 旋转残影桨叶（严格落在 y-z 桨盘平面内）
-    seg(ctx, [x, y - r * 0.24, z - r * 0.82], [x, y + r * 0.24, z + r * 0.82], m.propRim, 0.62);
-    seg(ctx, [x, y - r * 0.74, z + r * 0.32], [x, y + r * 0.74, z - r * 0.32], m.propRim, 0.45);
+    if (propPhase !== undefined) {
+      // 真 3D 桨盘平面（y-z 平面）高速连续旋转桨叶 + 高光掠影
+      for (let b = 0; b < 3; b++) {
+        const a = propPhase + (b * Math.PI) / 3;
+        const dy = Math.cos(a) * r * 0.88;
+        const dz = Math.sin(a) * r * 0.88;
+        seg(ctx, [x, y - dy, z - dz], [x, y + dy, z + dz], b === 0 ? m.whiteLit : m.propRim, b === 0 ? 0.72 : 0.52);
+      }
+    } else {
+      // 静态百科默认旋转残影桨叶（严格落在 y-z 桨盘平面内）
+      seg(ctx, [x, y - r * 0.24, z - r * 0.82], [x, y + r * 0.24, z + r * 0.82], m.propRim, 0.62);
+      seg(ctx, [x, y - r * 0.74, z + r * 0.32], [x, y + r * 0.74, z - r * 0.32], m.propRim, 0.45);
+    }
     if (spinnerColor) {
       dot(ctx, [x + 0.35, y, z], Math.max(0.95, r * 0.26), spinnerColor, m.edge, 0.42);
     }
@@ -612,17 +632,19 @@ export function createAirCam(opts: AirCamOpts = {}): AirCam {
     m: AirMat,
     blueCore = true,
   ): void => {
+    const flen = len * flameScale;
+    const fw = w * (1 + 0.08 * flameFlicker);
     poly(ctx, [
-      [x, y - w * 0.52, z + w * 0.22],
-      [x - len, y, z],
-      [x, y + w * 0.52, z - w * 0.22],
+      [x, y - fw * 0.52, z + fw * 0.22],
+      [x - flen, y, z],
+      [x, y + fw * 0.52, z - fw * 0.22],
     ], m.orangeLit);
     poly(ctx, [
-      [x, y - w * 0.28, z + w * 0.12],
-      [x - len * 0.62, y, z],
-      [x, y + w * 0.28, z - w * 0.12],
+      [x, y - fw * 0.28, z + fw * 0.12],
+      [x - flen * (0.62 + 0.06 * flameFlicker), y, z],
+      [x, y + fw * 0.28, z - fw * 0.12],
     ], blueCore ? m.cyanGlow : m.amber);
-    dot(ctx, [x - 0.4, y, z], w * 0.26, m.whiteTop);
+    dot(ctx, [x - 0.4, y, z], fw * 0.26, m.whiteTop);
   };
 
   const shadow = (

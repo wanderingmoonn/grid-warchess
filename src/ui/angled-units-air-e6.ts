@@ -6,8 +6,8 @@
  * - 战略与特种（4）：`af_strategic`（战略轰炸机 B-2 飞翼）、`af_awacs`（预警机）、
  *   `af_ew`（电子战机）、`af_heavy_transport`（重型运输机 C-17/运-20）
  *
- * 全部单位基于统一真 3D 投影引擎 `createAirCam()` 对称生成左右后掠翼/平直翼/飞翼、
- * 双垂尾/H尾/V尾/T尾、发舱、吊舱与折角翼标，彻底根治翼展畸变与不对称问题。
+ * 全部单位基于统一真 3D 投影引擎 `createAirCam()` 对称生成，并通过 `airFlight()` 驱动真 3D 滚转、
+ * 加力脉动、3D 旋翼/预警雷达盘连续旋转、A-10 加特林火光与电子战脉冲。
  */
 
 import type { Era1UnitSpec } from './angled-units-era1.ts';
@@ -19,13 +19,24 @@ import {
   type FuselageStation,
   type Vec3,
 } from './angled-units-air-parts.ts';
+import {
+  airCamOpts,
+  airFlight,
+  drawAirMuzzleFlash,
+  drawAirSensorPulse,
+  drawAirWingRibbons,
+  drawAwacsPulseWaves,
+  drawEwPulseWaves,
+  drawTurbofanShimmer,
+} from './combat-air.ts';
 
 /* ===========================================================================
  * 1. E6 喷气战斗机（af_jet）：F-15/Su-27 四代重型双垂尾制空战机（对称后掠梯形翼 + 翼尖导弹 + 双发加力）
  * ======================================================================== */
 function paintJetFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'jet');
+  const cam = createAirCam(airCamOpts({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // 严格对称大后掠梯形超音速主翼
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -45,6 +56,7 @@ function paintJetFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -13.6, 16.8, 1.9, opts.airborne, m, 6.2);
+  drawAirWingRibbons(ctx, cam, [[-7.2, -13.6, -0.1], [-7.2, 13.6, -0.1]], fl, opts.dim, 12.5);
 
   // 双发加力喷口烈焰（沿 -x 轴喷射，对称双喷口）
   cam.jetFlame(ctx, -13.8, -1.25, -0.1, 7.6, 2.0, m, true);
@@ -55,6 +67,7 @@ function paintJetFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   cam.wingMark(ctx, -2.6, 7.8, 0.0, 2.3, pal, m, -1);
   cam.seg(ctx, [-7.8, -13.8, -0.1], [-0.4, -13.8, -0.1], m.whiteTop, 1.0);
   cam.dot(ctx, [-0.2, -13.8, -0.1], 0.55, pal.lit);
+  drawAirMuzzleFlash(ctx, cam, [0.4, -13.8, -0.1], fl, 2.8, '#ff8e2b', '#fff9d6');
   cam.symPoly(ctx, hTail, -1, m.stealthMid, m.edge, 0.48);
   cam.poly(ctx, vTail(-1), m.stealthShade, m.edge, 0.5);
   cam.poly(ctx, vTailCap(-1), pal.mid);
@@ -85,6 +98,7 @@ function paintJetFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   cam.wingMark(ctx, -2.6, 7.8, 0.0, 2.5, pal, m, 1);
   cam.seg(ctx, [-7.8, 13.8, -0.1], [-0.2, 13.8, -0.1], m.whiteTop, 1.15);
   cam.dot(ctx, [0.0, 13.8, -0.1], 0.65, pal.lit);
+  drawAirMuzzleFlash(ctx, cam, [0.5, 13.8, -0.1], fl, 3.1, '#ff8e2b', '#fff9d6');
 
   ctx.restore();
 }
@@ -94,7 +108,8 @@ function paintJetFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
  * ======================================================================== */
 function paintStealthFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'jet');
+  const cam = createAirCam(airCamOpts({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // F-22 招牌菱形主翼（前缘大后掠 + 后缘微前掠，左右严格镜像！）
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -118,6 +133,7 @@ function paintStealthFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -13.4, 17.4, 2.1, opts.airborne, m, 6.6);
+  drawAirWingRibbons(ctx, cam, [[-7.2, -13.4, -0.1], [-7.2, 13.4, -0.1]], fl, opts.dim, 12.0);
 
   // 低可探测矢量微蓝隐身尾流
   cam.jetFlame(ctx, -13.6, -1.2, 0, 5.0, 1.5, m, true);
@@ -154,6 +170,9 @@ function paintStealthFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   cam.symPoly(ctx, wingFacet, 1, m.stealthMid);
   cam.wingMark(ctx, -2.6, 7.6, 0.02, 2.4, pal, m, 1);
 
+  // 内埋弹舱导弹点火青金闪光
+  drawAirMuzzleFlash(ctx, cam, [6.4, 2.5, -0.9], fl, 3.0, '#62d9ff', '#fff9d6');
+
   ctx.restore();
 }
 
@@ -162,7 +181,8 @@ function paintStealthFighter(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
  * ======================================================================== */
 function paintAttackJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'ground');
+  const cam = createAirCam(airCamOpts({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // A-10 招牌厚重平直低单翼（零后掠、宽厚翼弦、左右完全对称！）
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -192,12 +212,14 @@ function paintAttackJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -14.6, 14.2, 1.9, opts.airborne, m, 6.6);
+  drawAirWingRibbons(ctx, cam, [[-2.4, -15.2, 0.2], [-2.4, 15.2, 0.2]], fl, opts.dim, 10.5);
 
   // 远侧翼下反坦克导弹（画于翼下、弹头探出翼前缘！）+ 远侧平直主翼
   for (const my of [7.2, 9.6, 12.0]) {
     cam.seg(ctx, [1.0, -my, -1.3], [6.6, -my, -1.3], m.whiteTop, 1.05);
     cam.dot(ctx, [6.8, -my, -1.3], 0.56, m.amber);
   }
+  drawAirMuzzleFlash(ctx, cam, [7.2, -9.6, -1.3], fl, 2.5);
   cam.symPoly(ctx, wingHalf, -1, m.oliveMid, m.edge, 0.58);
   cam.wingMark(ctx, 1.0, 9.2, -0.2, 2.2, pal, m, -1);
 
@@ -219,9 +241,10 @@ function paintAttackJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   ];
   cam.fuselage(ctx, fuse, m.oliveLit, m.oliveMid, m.oliveDark, m.edge, 0.64);
 
-  // 招牌机鼻 30mm GAU-8 七管加特林重炮
+  // 招牌机鼻 30mm GAU-8 七管加特林重炮 + 嘶吼火舌！
   cam.seg(ctx, [11.6, 0.3, -1.1], [17.8, 0.3, -1.2], m.darkSteel, 1.65);
   cam.seg(ctx, [12.0, 0.3, -0.8], [17.4, 0.3, -0.9], m.aluMid, 0.52);
+  drawAirMuzzleFlash(ctx, cam, [18.4, 0.3, -1.2], fl, 3.8, '#ff7d24', '#fff9cf');
 
   // 近侧平尾 + 近侧 H 尾垂尾（严格立于平尾尖端！）+ 近侧高置涡扇吊舱
   cam.symPoly(ctx, hTail, 1, m.oliveLit, m.edge, 0.52);
@@ -241,6 +264,7 @@ function paintAttackJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   }
   cam.symPoly(ctx, wingHalf, 1, m.oliveLit, m.edge, 0.62);
   cam.wingMark(ctx, 1.0, 9.2, -0.2, 2.4, pal, m, 1);
+  drawAirMuzzleFlash(ctx, cam, [7.2, 9.6, -1.3], fl, 2.8);
 
   ctx.restore();
 }
@@ -250,8 +274,9 @@ function paintAttackJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
  * ======================================================================== */
 function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  // 武装直升机水平悬停：较低俯角 24° + 零侧倾，使巨幅旋转主旋翼呈利落扁椭圆悬于机身之上，绝不遮糊机身！
-  const cam = createAirCam({ cy: -13.2, yawDeg: 18, elevDeg: 24, rollDeg: 0 });
+  const fl = airFlight(opts, 'heli');
+  // 武装直升机水平悬停：较低俯角 24° + 零侧倾，行进与攻击时真实机鼻前倾下压！
+  const cam = createAirCam(airCamOpts({ cy: -13.2, yawDeg: 18, elevDeg: 24, rollDeg: 0 }, fl));
 
   const stubWing: ReadonlyArray<Vec3> = [
     [-2.4, 1.8, -0.5], [3.2, 1.8, -0.5], [2.4, 7.2, -1.1], [-1.8, 7.2, -1.1],
@@ -270,7 +295,7 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   cam.seg(ctx, [2.8, -1.5, -1.8], [3.6, -2.4, -4.4], m.darkSteel, 0.78);
   cam.dot(ctx, [3.6, -2.4, -4.5], 1.1, m.darkSteel, m.edge, 0.36);
 
-  // 细长尾梁 + 对称水平尾翼 + 垂尾 + 旋转尾桨
+  // 细长尾梁 + 对称水平尾翼 + 垂尾 + 高速旋转尾桨
   const boom: ReadonlyArray<FuselageStation> = [
     { x: -16.0, w: 0.45, zt: 1.0, zb: -0.2 },
     { x: -10.5, w: 0.65, zt: 1.2, zb: -0.5 },
@@ -281,9 +306,19 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   cam.poly(ctx, [[-16.0, 0, 0.6], [-17.2, 0, 6.2], [-13.6, 0, 5.6], [-12.6, 0, 0.8]], pal.mid, m.edge, 0.52);
   cam.poly(ctx, [[-16.8, 0, 4.2], [-17.2, 0, 6.2], [-13.6, 0, 5.6], [-13.4, 0, 3.8]], pal.lit);
   cam.symPoly(ctx, [[-15.4, 0.4, 0.6], [-13.0, 0.4, 0.6], [-13.4, 3.2, 0.6], [-15.2, 3.2, 0.6]], 1, m.oliveLit, m.edge, 0.4);
-  // 尾桨
+  // 真 3D 旋转尾桨
   cam.dot(ctx, [-15.6, 0.9, 3.2], 2.1, m.propBlur, m.propRim, 0.48);
-  cam.seg(ctx, [-16.6, 0.9, 1.8], [-14.6, 0.9, 4.6], m.darkSteel, 0.72);
+  if (fl.rotorPhase !== undefined) {
+    const tr = fl.rotorPhase * 1.65;
+    for (let k = 0; k < 2; k++) {
+      const a = tr + k * (Math.PI / 2);
+      const dx = Math.cos(a) * 1.68;
+      const dz = Math.sin(a) * 1.68;
+      cam.seg(ctx, [-15.6 - dx, 0.9, 3.2 - dz], [-15.6 + dx, 0.9, 3.2 + dz], k === 0 ? m.darkSteel : m.propRim, 0.68);
+    }
+  } else {
+    cam.seg(ctx, [-16.6, 0.9, 1.8], [-14.6, 0.9, 4.6], m.darkSteel, 0.72);
+  }
 
   // 棱角切削纵列双座武直机身
   const fuse: ReadonlyArray<FuselageStation> = [
@@ -299,10 +334,12 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   cam.seg(ctx, [2.8, 1.5, -1.8], [3.6, 2.4, -4.4], m.darkSteel, 0.85);
   cam.dot(ctx, [3.6, 2.4, -4.5], 1.2, m.darkSteel, m.edge, 0.4);
 
-  // 机鼻光电转塔 + 颌下 30mm 链炮
+  // 机鼻光电转塔 + 颌下 30mm 链炮 + 开火火光
   cam.dot(ctx, [11.6, 0, -0.4], 1.3, m.darkSteel, m.edge, 0.4);
   cam.dot(ctx, [12.3, 0, -0.4], 0.62, m.cyanGlow);
+  drawAirSensorPulse(ctx, cam, [12.3, 0, -0.4], fl, opts.dim);
   cam.seg(ctx, [6.2, 0, -2.0], [11.6, 0, -3.2], m.darkSteel, 1.15);
+  drawAirMuzzleFlash(ctx, cam, [12.1, 0, -3.3], fl, 2.8);
 
   // 阶梯纵列多面玻璃座舱盖
   cam.canopy(ctx, 1.2, 9.6, 1.35, 1.4, 3.7, m, { framed: true });
@@ -312,14 +349,25 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   cam.seg(ctx, [0.2, 5.8, -1.7], [5.6, 5.8, -1.7], m.whiteTop, 1.18);
   cam.dot(ctx, [5.8, 5.8, -1.7], 0.62, m.amber);
   cam.symPoly(ctx, stubWing, 1, m.oliveLit, m.edge, 0.54);
+  drawAirMuzzleFlash(ctx, cam, [6.2, 5.8, -1.7], fl, 2.6, '#ff7d24', '#fff6c8');
 
-  // 核心视觉锚点：严格与机身平行的真 3D 巨幅四叶旋转主旋翼（高透薄雾盘，绝不遮糊下方阿帕奇机身）+ 长弓雷达球！
+  // 核心视觉锚点：严格与机身平行的真 3D 巨幅四叶高速连续旋转主旋翼 + 长弓雷达球！
   cam.seg(ctx, [0.8, 0, 2.4], [0.8, 0, 7.6], m.darkSteel, 1.45);
   const rotorFill = opts.dim ? 'rgba(200, 210, 218, 0.16)' : 'rgba(225, 242, 255, 0.24)';
   cam.horizDisc(ctx, 0.8, 0, 6.8, 16.0, 16.0, rotorFill, m.propRim, 0.68);
-  // 严格对称正交四叶主旋翼桨叶
-  cam.seg(ctx, [0.8 - 15.4, -3.8, 6.85], [0.8 + 15.4, 3.8, 6.85], m.darkSteel, 1.15);
-  cam.seg(ctx, [0.8 - 3.8, 15.4, 6.85], [0.8 + 3.8, -15.4, 6.85], m.darkSteel, 1.15);
+  if (fl.rotorPhase !== undefined) {
+    const rad = 15.85;
+    const a1 = fl.rotorPhase;
+    const a2 = fl.rotorPhase + Math.PI / 2;
+    const aBlur = fl.rotorPhase - 0.22;
+    cam.seg(ctx, [0.8 - Math.cos(aBlur) * rad, -Math.sin(aBlur) * rad, 6.84], [0.8 + Math.cos(aBlur) * rad, Math.sin(aBlur) * rad, 6.84], m.propRim, 0.72);
+    cam.seg(ctx, [0.8 - Math.cos(a1) * rad, -Math.sin(a1) * rad, 6.85], [0.8 + Math.cos(a1) * rad, Math.sin(a1) * rad, 6.85], m.darkSteel, 1.15);
+    cam.seg(ctx, [0.8 - Math.cos(a2) * rad, -Math.sin(a2) * rad, 6.85], [0.8 + Math.cos(a2) * rad, Math.sin(a2) * rad, 6.85], m.darkSteel, 1.15);
+  } else {
+    // 静态百科默认正交四叶主旋翼桨叶
+    cam.seg(ctx, [0.8 - 15.4, -3.8, 6.85], [0.8 + 15.4, 3.8, 6.85], m.darkSteel, 1.15);
+    cam.seg(ctx, [0.8 - 3.8, 15.4, 6.85], [0.8 + 3.8, -15.4, 6.85], m.darkSteel, 1.15);
+  }
   // 轴顶长弓毫米波雷达扁盘
   cam.horizDisc(ctx, 0.8, 0, 8.2, 2.8, 2.8, m.oliveDark, m.edge, 0.48);
   cam.dot(ctx, [2.0, 0, 8.4], 0.6, m.cyanGlow);
@@ -332,7 +380,8 @@ function paintAttackHeli(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
  * ======================================================================== */
 function paintDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'drone');
+  const cam = createAirCam(airCamOpts({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // MQ-9 极细长高展弦比滑翔机式白翼（左右完全镜像！）
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -347,14 +396,16 @@ function paintDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -13.0, 13.4, 1.2, opts.airborne, m, 4.4);
+  drawAirWingRibbons(ctx, cam, [[-2.4, -16.2, 0.7], [-2.4, 16.2, 0.7]], fl, opts.dim, 8.8);
 
   // 远侧翼下微型精确导弹（画于翼下、弹头探出翼前缘！）+ 远侧极细长白翼
   cam.seg(ctx, [0.0, -5.8, -0.9], [4.6, -5.8, -0.9], m.darkSteel, 0.92);
   cam.dot(ctx, [4.8, -5.8, -0.9], 0.5, m.orangeLit);
+  drawAirMuzzleFlash(ctx, cam, [5.1, -5.8, -0.9], fl, 2.3);
   cam.symPoly(ctx, wingHalf, -1, m.whiteLit, m.edge, 0.5);
   cam.wingMark(ctx, 0.0, 9.4, 0.25, 1.85, pal, m, -1);
 
-  // 远侧 V 尾 + 机尾推进式 3D 螺旋桨
+  // 远侧 V 尾 + 机尾推进式 3D 旋转螺旋桨
   cam.poly(ctx, vTail(-1), m.whiteLit, m.edge, 0.48);
   cam.propDisc(ctx, -13.6, 0, 0.2, 3.5, m, m.darkSteel);
 
@@ -370,9 +421,10 @@ function paintDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   cam.fuselage(ctx, fuse, m.whiteTop, m.whiteLit, m.stealthLit, m.edge, 0.56);
   cam.fuselageBand(ctx, fuse, -7.2, -4.6, pal.lit, pal.mid);
 
-  // 机鼻下方发光青蓝全向光电侦察球
+  // 机鼻下方发光青蓝全向光电侦察球 + 脉动扫描环
   cam.dot(ctx, [8.8, 0, -1.7], 1.45, m.darkSteel, m.edge, 0.42);
   cam.dot(ctx, [9.5, 0, -1.7], 0.72, m.cyanGlow);
+  drawAirSensorPulse(ctx, cam, [9.5, 0, -1.7], fl, opts.dim);
 
   // 近侧 V 尾（阵营涂装）
   cam.poly(ctx, vTail(1), pal.lit, m.edge, 0.48);
@@ -382,6 +434,7 @@ function paintDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   cam.dot(ctx, [5.0, 5.8, -0.9], 0.55, m.orangeLit);
   cam.symPoly(ctx, wingHalf, 1, m.whiteTop, m.edge, 0.54);
   cam.wingMark(ctx, 0.0, 9.4, 0.25, 2.0, pal, m, 1);
+  drawAirMuzzleFlash(ctx, cam, [5.3, 5.8, -0.9], fl, 2.5);
 
   ctx.restore();
 }
@@ -391,8 +444,9 @@ function paintDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
  * ======================================================================== */
 function paintStrategicBomber(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
+  const fl = airFlight(opts, 'heavy');
   // 38° 黄金俯角充分展露 B-2 震撼对称 W 形飞翼且不显过陡！
-  const cam = createAirCam({ cy: -14.4, yawDeg: 18, elevDeg: 38, rollDeg: 9 });
+  const cam = createAirCam(airCamOpts({ cy: -14.4, yawDeg: 18, elevDeg: 38, rollDeg: 9 }, fl));
 
   // 半侧飞翼轮廓点（y >= 0），严格镜像生成完整 B-2 锯齿飞翼，绝无左右歪斜！
   const halfOutline2D: ReadonlyArray<readonly [number, number]> = [
@@ -429,6 +483,7 @@ function paintStrategicBomber(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
   ctx.scale(opts.facing, 1);
   // 与上方 B-2 飞翼形状完全同步的地面投影
   cam.shadow(ctx, halfOutline2D, -8.8, 12.4, 2.8, opts.airborne, m, 0);
+  drawAirWingRibbons(ctx, cam, [[-6.0, -18.2, 0], [-6.0, 18.2, 0]], fl, opts.dim, 12.5);
 
   // 整体一体暗炭黑灰锯齿 W 形飞翼
   cam.poly(ctx, fullOutline3D, m.stealthDark, m.edge, 0.72);
@@ -452,9 +507,11 @@ function paintStrategicBomber(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
     [-0.6, 2.0, 1.55],
   ], m.stealthMid);
 
-  // 机背两侧严格对称锯齿埋入式进气道口
+  // 机背两侧严格对称锯齿埋入式进气道口 + 背部隐身低特征排气热流
   cam.symPoly(ctx, intakeHalf, -1, m.darkSteel, m.edge, 0.42);
   cam.symPoly(ctx, intakeHalf, 1, m.darkSteel, m.edge, 0.42);
+  drawTurbofanShimmer(ctx, cam, -4.6, -3.4, 0.9, fl, opts.dim);
+  drawTurbofanShimmer(ctx, cam, -4.6, 3.4, 0.9, fl, opts.dim);
 
   // B-2 招牌四窗折面流线驾驶舱风挡（青金微光）
   cam.poly(ctx, [
@@ -476,7 +533,8 @@ function paintStrategicBomber(ctx: CanvasRenderingContext2D, pal: TeamClothPalet
  * ======================================================================== */
 function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.4, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'heavy');
+  const cam = createAirCam(airCamOpts({ cy: -14.4, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // 真正对称的大后掠喷气客机主翼（左右翼一致向后掠！）
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -487,6 +545,7 @@ function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ];
   const drawJetPod = (ex: number, ey: number, ez: number, near: boolean) => {
     const r = near ? 0.95 : 0.85;
+    drawTurbofanShimmer(ctx, cam, ex - 4.4, ey, ez, fl, opts.dim);
     cam.poly(ctx, [
       [ex - 4.4, ey - r, ez + 0.75],
       [ex + 1.0, ey - r, ez + 0.75],
@@ -500,6 +559,7 @@ function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -16.6, 15.4, 2.0, opts.airborne, m, 6.6);
+  drawAirWingRibbons(ctx, cam, [[-7.8, -17.0, 0.6], [-7.8, 17.0, 0.6]], fl, opts.dim, 11.5);
 
   // 远翼双喷气吊舱（挂于翼下、进气口探出翼前缘！）+ 远侧大后掠翼 + 折角翼标
   drawJetPod(3.4, -11.4, -0.7, false);
@@ -538,26 +598,38 @@ function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   cam.symPoly(ctx, wingHalf, 1, m.whiteTop, m.edge, 0.6);
   cam.wingMark(ctx, -3.4, 12.2, 0.25, 2.4, pal, m, 1);
 
-  // 核心一眼地标：机背双支柱托起的真 3D 扁平旋转预警雷达圆盘（Rotodome）+ 青蓝指挥扫描波弧！
+  // 核心一眼地标：机背双支柱托起的真 3D 连续匀速旋转预警雷达圆盘（Rotodome）+ 动态青蓝指挥扫描波弧！
   cam.seg(ctx, [-4.4, -1.2, 2.1], [-3.4, -1.0, 6.8], m.stealthShade, 1.35);
   cam.seg(ctx, [-4.4, 1.2, 2.1], [-3.4, 1.0, 6.8], m.stealthShade, 1.35);
   cam.horizDisc(ctx, -3.0, 0, 6.6, 6.4, 5.8, m.stealthDark, m.edge, 0.54);
   cam.horizDisc(ctx, -3.0, 0, 7.6, 6.2, 5.6, m.whiteTop, m.edge, 0.56);
-  // 雷达盘单向发光青蓝相控阵天线阵列条 + 简洁暗灰边线与阵营前缘标块
-  cam.seg(ctx, [-8.4, 0, 7.7], [2.4, 0, 7.7], m.cyanGlow, 1.65);
-  cam.poly(ctx, [
-    [-4.2, -5.0, 7.7], [-1.8, -5.0, 7.7], [-1.8, -3.4, 7.7], [-4.2, -3.4, 7.7],
-  ], pal.lit);
-  cam.poly(ctx, [
-    [-4.2, 3.4, 7.7], [-1.8, 3.4, 7.7], [-1.8, 5.0, 7.7], [-4.2, 5.0, 7.7],
-  ], pal.lit);
+  if (fl.rotorPhase !== undefined) {
+    const a = fl.rotorPhase;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const rx = 5.4;
+    const ry = 4.9;
+    // 真 3D 旋转相控阵天线阵列条
+    cam.seg(ctx, [-3.0 - ca * rx, -sa * ry, 7.7], [-3.0 + ca * rx, sa * ry, 7.7], m.cyanGlow, 1.65);
+    // 随雷达盘同步旋转的两侧阵营标记块
+    for (const s of [-1, 1] as const) {
+      const mx = -3.0 + (-sa * s) * 4.2;
+      const my = (ca * s) * 3.8;
+      cam.dot(ctx, [mx, my, 7.7], 1.0, pal.lit);
+    }
+  } else {
+    // 静态百科默认相控阵天线阵列条与阵营前缘标块
+    cam.seg(ctx, [-8.4, 0, 7.7], [2.4, 0, 7.7], m.cyanGlow, 1.65);
+    cam.poly(ctx, [
+      [-4.2, -5.0, 7.7], [-1.8, -5.0, 7.7], [-1.8, -3.4, 7.7], [-4.2, -3.4, 7.7],
+    ], pal.lit);
+    cam.poly(ctx, [
+      [-4.2, 3.4, 7.7], [-1.8, 3.4, 7.7], [-1.8, 5.0, 7.7], [-4.2, 5.0, 7.7],
+    ], pal.lit);
+  }
   // 向外扩散的青蓝雷达指挥波纹
   const [rcx, rcy] = cam.pt(-3.0, 0, 7.9);
-  ctx.beginPath();
-  ctx.arc(rcx, rcy, 9.6, -2.35, -0.78);
-  ctx.strokeStyle = 'rgba(91, 224, 245, 0.65)';
-  ctx.lineWidth = 0.95;
-  ctx.stroke();
+  drawAwacsPulseWaves(ctx, rcx, rcy, fl, opts.dim);
 
   ctx.restore();
 }
@@ -567,7 +639,8 @@ function paintAwacs(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
  * ======================================================================== */
 function paintEwJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'jet');
+  const cam = createAirCam(airCamOpts({ cy: -14.0, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // EA-18G 对称微后掠梯形舰载翼
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -601,12 +674,14 @@ function paintEwJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -13.6, 15.8, 1.9, opts.airborne, m, 6.2);
+  drawAirWingRibbons(ctx, cam, [[-6.2, -13.4, 0.0], [-6.2, 13.4, 0.0]], fl, opts.dim, 11.2);
 
   cam.jetFlame(ctx, -13.6, -1.1, 0, 6.0, 1.7, m, true);
   cam.jetFlame(ctx, -13.6, 1.1, 0, 6.2, 1.8, m, true);
 
   // 远翼下 ALQ-99 干扰吊舱（画于翼下、白橘弹头探出翼前缘！）+ 远侧机翼 + 翼尖接收荚
   drawJamPod(2.6, -7.2, -1.4);
+  drawAirMuzzleFlash(ctx, cam, [6.8, -7.2, -1.4], fl, 2.5, '#9d84ff', '#e4ffff');
   cam.symPoly(ctx, wingHalf, -1, m.navyMid, m.edge, 0.56);
   cam.wingMark(ctx, -1.8, 8.2, 0.02, 2.2, pal, m, -1);
   // 远翼尖电子接收荚（与近翼尖完全对称！）
@@ -645,21 +720,11 @@ function paintEwJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   cam.poly(ctx, [
     [-7.2, 13.1, 0.4], [0.4, 13.1, 0.4], [0.4, 14.2, -0.4], [-7.2, 14.2, -0.4],
   ], m.whiteLit, m.edge, 0.44);
+  drawAirMuzzleFlash(ctx, cam, [6.8, 7.2, -1.4], fl, 2.7, '#9d84ff', '#e4ffff');
 
-  // 向外发射的青紫/青蓝电磁干扰压制脉冲波纹
+  // 向外发射的动态青紫/青蓝电磁干扰压制脉冲波纹
   const [ex, ey] = cam.pt(7.0, 5.2, -0.6);
-  for (const [r, alpha] of [[5.8, 0.78], [8.8, 0.52]] as const) {
-    ctx.beginPath();
-    ctx.arc(ex, ey, r, -0.78, 0.78);
-    ctx.strokeStyle = opts.dim ? `rgba(150, 175, 190, ${alpha})` : `rgba(148, 128, 255, ${alpha})`;
-    ctx.lineWidth = 1.15;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(ex, ey, r + 1.3, -0.58, 0.58);
-    ctx.strokeStyle = opts.dim ? `rgba(140, 165, 178, ${alpha * 0.7})` : `rgba(91, 224, 245, ${alpha * 0.8})`;
-    ctx.lineWidth = 0.85;
-    ctx.stroke();
-  }
+  drawEwPulseWaves(ctx, ex, ey, fl, opts.dim);
 
   ctx.restore();
 }
@@ -669,7 +734,8 @@ function paintEwJet(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
  * ======================================================================== */
 function paintHeavyTransport(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getAirMat(opts.dim);
-  const cam = createAirCam({ cy: -14.2, yawDeg: 18, elevDeg: 34, rollDeg: 7 });
+  const fl = airFlight(opts, 'heavy');
+  const cam = createAirCam(airCamOpts({ cy: -14.2, yawDeg: 18, elevDeg: 34, rollDeg: 7 }, fl));
 
   // C-17 / 运-20 标志性高位微下反大后掠机翼（左右严格对称向后掠！）
   const wingHalf: ReadonlyArray<Vec3> = [
@@ -683,6 +749,7 @@ function paintHeavyTransport(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ];
   const drawTurbofan = (ex: number, ey: number, ez: number, near: boolean) => {
     const r = near ? 1.15 : 1.0;
+    drawTurbofanShimmer(ctx, cam, ex - 4.4, ey, ez, fl, opts.dim);
     cam.poly(ctx, [
       [ex - 4.4, ey - r, ez + 0.9],
       [ex + 1.4, ey - r, ez + 0.9],
@@ -702,6 +769,7 @@ function paintHeavyTransport(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   ctx.save();
   ctx.scale(opts.facing, 1);
   cam.shadow(ctx, halfWing2D, -16.4, 15.2, 2.5, opts.airborne, m, 7.2);
+  drawAirWingRibbons(ctx, cam, [[-9.0, -18.4, 4.0], [-9.0, 18.4, 4.0]], fl, opts.dim, 12.0);
 
   // 远侧两台粗大涡扇吊舱（真实吊挂于高单翼下方、进气口探出前缘！）+ 远侧高单翼 + 远翼梢小翼
   drawTurbofan(3.4, -11.6, 0.0, false);
@@ -743,6 +811,7 @@ function paintHeavyTransport(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   cam.symPoly(ctx, wingHalf, 1, m.stealthLit, m.edge, 0.64);
   cam.poly(ctx, winglet(1), pal.lit, m.edge, 0.44);
   cam.wingMark(ctx, -3.2, 13.0, 1.7, 2.6, pal, m, 1);
+  drawAirMuzzleFlash(ctx, cam, [11.0, 2.4, 0.0], fl, 2.5);
 
   ctx.restore();
 }
