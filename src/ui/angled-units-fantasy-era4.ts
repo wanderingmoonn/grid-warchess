@@ -25,7 +25,7 @@ import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { applyWingFlap, flapPhase, magicGlow, wingStroke } from './combat-fantasy.ts';
+import { drawWingGust, flapPhase, frontWingPt, magicGlow, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -767,7 +767,7 @@ function paintElementalist(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
    8. 吸血鬼（vampire · 235 金 · 空 / 吸血）
    暗夜贵族吸血鬼领主：左右严格对称黑红蝠翼 + 高立绯红内衬礼服披风 + 苍白红眸贵族 + 血色细剑与血珠
    ========================================================================= */
-function drawVampireWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawVampireWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   const s = side === -1 ? 1.0 : 0.93;
   const ox = side * 2.2;
   const oy = -14.8;
@@ -775,23 +775,27 @@ function drawVampireWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m
   const wy = -26.4;
   const tx = side * 16.4 * s;
   const ty = -21.8;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 17, 1.05);
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(side * 6.0 * s, -20.8);
-  ctx.lineTo(wx, wy);
-  ctx.quadraticCurveTo((wx + tx) * 0.5, wy - 0.8, tx, ty);
-  ctx.quadraticCurveTo(tx - side * 2.8 * s, ty + 3.8, tx - side * 2.6 * s, ty + 6.4);
-  ctx.quadraticCurveTo(tx - side * 6.2 * s, ty + 6.0, tx - side * 6.6 * s, ty + 8.8);
-  ctx.quadraticCurveTo(ox + side * 2.6 * s, oy - 0.2, ox + side * 0.4, oy + 1.2);
+  ctx.moveTo(...p(ox, oy));
+  ctx.lineTo(...p(side * 6.0 * s, -20.8));
+  ctx.lineTo(...p(wx, wy));
+  ctx.quadraticCurveTo(...p((wx + tx) * 0.5, wy - 0.8), ...p(tx, ty));
+  ctx.quadraticCurveTo(...p(tx - side * 2.8 * s, ty + 3.8), ...p(tx - side * 2.6 * s, ty + 6.4));
+  ctx.quadraticCurveTo(...p(tx - side * 6.2 * s, ty + 6.0), ...p(tx - side * 6.6 * s, ty + 8.8));
+  ctx.quadraticCurveTo(...p(ox + side * 2.6 * s, oy - 0.2), ...p(ox + side * 0.4, oy + 1.2));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? '#3b242c' : '#26151c';
   ctx.fill();
   ctx.strokeStyle = m.edge;
   ctx.lineWidth = 0.5;
   ctx.stroke();
-  strokeSeg(ctx, wx, wy, tx - side * 0.4, ty + 0.4, side === -1 ? pal.lit : pal.mid, 0.72);
-  strokeSeg(ctx, wx, wy, tx - side * 2.8 * s, ty + 6.0, m.edgeSoft, 0.52);
+  const pw = p(wx, wy);
+  const pt1 = p(tx - side * 0.4, ty + 0.4);
+  const pt2 = p(tx - side * 2.8 * s, ty + 6.0);
+  strokeSeg(ctx, pw[0], pw[1], pt1[0], pt1[1], side === -1 ? pal.lit : pal.mid, 0.72);
+  strokeSeg(ctx, pw[0], pw[1], pt2[0], pt2[1], m.edgeSoft, 0.52);
 }
 
 function paintVampire(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -799,27 +803,22 @@ function paintVampire(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   const pale = opts.dim ? '#c8c4c2' : '#ebe4e0';
   const blood = opts.dim ? '#a66d6d' : '#e62e42';
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 3.8, 0.9, 1.0);
+  const w = wingStroke(opts, 3.6, 0.9, 1.0);
   const slash = f ? f.strike * 1.08 - f.load * 0.48 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 0.8, sy, 9.4, 3.2, opts.airborne ? 0.22 : 0.34);
+  drawGroundShadow(ctx, 0.8, sy, 9.4 * w.shadowScale, 3.2 * w.shadowScale, opts.airborne ? 0.22 : 0.34);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + pitch * 0.7);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + w.pitch * 0.75);
 
-  // 1. 背后左右严格对称展开的黑红蝠翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 2.2, -14.8, stroke, 1, 0.25);
-  drawVampireWing(ctx, pal, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -2.2, -14.8, stroke, -1, 0.25);
-  drawVampireWing(ctx, pal, m, -1);
-  ctx.restore();
+  // 1. 背后左右严格对称展开的黑红蝠翼（三段关节收折 + 翼尖鞭甩）
+  drawVampireWing(ctx, pal, m, 1, w);
+  drawVampireWing(ctx, pal, m, -1, w);
+  if (w.gust > 0.1) drawWingGust(ctx, 0, -10.8, 10.8, 2.4, w.gust * 0.85, 'rgba(235, 110, 128, 0.65)');
 
   // 2. 高立绯红内衬贵族礼服大披风
   poly(ctx, [[-4.8, -19.8], [-2.2, -16.8], [2.2, -16.8], [4.8, -19.8], [6.0, -5.6], [-6.0, -5.8]], '#211820', m.edge, 0.52);
@@ -1239,38 +1238,44 @@ function drawSoaringPhoenixWing(
     scaleY: number;
     rot: number;
     far: boolean;
+    w: WingKinematics;
     f0: string;
     f1: string;
     f2: string;
     f3: string;
   },
 ): void {
-  const { ox, oy, scaleX, scaleY, rot, far, f0, f1, f2, f3 } = opts;
+  const { ox, oy, scaleX, scaleY, rot, far, w, f0, f1, f2, f3 } = opts;
   ctx.save();
   ctx.translate(ox, oy);
   ctx.rotate(rot);
   ctx.scale(scaleX, scaleY);
 
-  // 同构神鸟流线翼型：光滑弓形翼前缘 + 5 根柔和后掠弯曲飞羽（告别生硬锯齿！）
-  const grad = ctx.createLinearGradient(0, 0, -24, -14);
+  // 三段关节流火神鸟飞翼（高举收拢 -> 展翼破风 -> 大弧下扫过腹，5 根流线飞羽逐级鞭甩！）
+  const p = (x: number, y: number): [number, number] => sideWingPt(0, 0, x, y, w, 26, far ? 0.88 : 1.04);
+  const splay = w.animated ? w.spread * (far ? 0.85 : 1.15) : 0;
+
+  const g0 = p(0, 0);
+  const g1 = p(-24, -14);
+  const grad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
   grad.addColorStop(0, far ? f1 : f0);
   grad.addColorStop(0.35, far ? f2 : f1);
   grad.addColorStop(0.72, f2);
   grad.addColorStop(1, f3);
 
   ctx.beginPath();
-  ctx.moveTo(0, 0);
+  ctx.moveTo(...p(0, 0));
   // 舒展优雅的弓形翼骨前缘
-  ctx.bezierCurveTo(-5.5, -10.5, -14.0, -16.5, -24.5, -14.8);
-  // 5 根修长流线弯曲初级飞羽
-  ctx.quadraticCurveTo(-22.2, -11.4, -17.8, -10.4);
-  ctx.quadraticCurveTo(-21.2, -9.2, -23.0, -7.0);
-  ctx.quadraticCurveTo(-19.2, -5.6, -15.2, -5.8);
-  ctx.quadraticCurveTo(-18.2, -4.0, -19.2, -1.8);
-  ctx.quadraticCurveTo(-15.2, -1.4, -11.8, -2.4);
-  ctx.quadraticCurveTo(-14.0, -0.4, -14.2, 1.4);
-  ctx.quadraticCurveTo(-9.6, 1.4, -6.2, 0.2);
-  ctx.quadraticCurveTo(-3.2, 1.4, -0.4, 1.6);
+  ctx.bezierCurveTo(...p(-5.5, -10.5), ...p(-14.0, -16.5 - Math.max(0, splay) * 0.9), ...p(-24.5, -14.8));
+  // 5 根修长流线弯曲初级飞羽（下拍外展张开、上抬收拢贴合）
+  ctx.quadraticCurveTo(...p(-22.2, -11.4), ...p(-17.8, -10.4));
+  ctx.quadraticCurveTo(...p(-21.2, -9.2 + splay * 0.4), ...p(-23.0, -7.0 + splay * 0.7));
+  ctx.quadraticCurveTo(...p(-19.2, -5.6), ...p(-15.2, -5.8));
+  ctx.quadraticCurveTo(...p(-18.2, -4.0 + splay * 0.4), ...p(-19.2, -1.8 + splay * 0.7));
+  ctx.quadraticCurveTo(...p(-15.2, -1.4), ...p(-11.8, -2.4));
+  ctx.quadraticCurveTo(...p(-14.0, -0.4 + splay * 0.3), ...p(-14.2, 1.4 + splay * 0.5));
+  ctx.quadraticCurveTo(...p(-9.6, 1.4), ...p(-6.2, 0.2));
+  ctx.quadraticCurveTo(...p(-3.2, 1.4), ...p(-0.4, 1.6));
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -1278,33 +1283,39 @@ function drawSoaringPhoenixWing(
   ctx.lineWidth = far ? 0.56 : 0.52;
   ctx.stroke();
 
-  // 中层流金次级覆羽（顺翼弧柔和贴合）
+  // 中层流金次级覆羽（顺三段关节弧线柔和贴合）
   ctx.beginPath();
-  ctx.moveTo(-0.4, -0.2);
-  ctx.bezierCurveTo(-5.8, -8.8, -13.0, -12.6, -18.8, -11.4);
-  ctx.quadraticCurveTo(-14.0, -6.4, -10.2, -5.0);
-  ctx.quadraticCurveTo(-11.4, -2.6, -7.2, -2.0);
-  ctx.quadraticCurveTo(-3.6, -0.2, -0.4, 1.0);
+  ctx.moveTo(...p(-0.4, -0.2));
+  ctx.bezierCurveTo(...p(-5.8, -8.8), ...p(-13.0, -12.6), ...p(-18.8, -11.4));
+  ctx.quadraticCurveTo(...p(-14.0, -6.4), ...p(-10.2, -5.0));
+  ctx.quadraticCurveTo(...p(-11.4, -2.6), ...p(-7.2, -2.0));
+  ctx.quadraticCurveTo(...p(-3.6, -0.2), ...p(-0.4, 1.0));
   ctx.closePath();
   ctx.fillStyle = far ? f2 : f1;
   ctx.fill();
 
-  // 翼肩阵营色饰羽（高贵且自然标识阵营）
+  // 翼肩阵营色饰羽
   ctx.beginPath();
-  ctx.moveTo(-0.2, -0.4);
-  ctx.quadraticCurveTo(-4.8, -6.6, -11.4, -9.4);
-  ctx.quadraticCurveTo(-7.2, -4.6, -0.6, 0.6);
+  ctx.moveTo(...p(-0.2, -0.4));
+  ctx.quadraticCurveTo(...p(-4.8, -6.6), ...p(-11.4, -9.4));
+  ctx.quadraticCurveTo(...p(-7.2, -4.6), ...p(-0.6, 0.6));
   ctx.closePath();
   ctx.fillStyle = far ? pal.mid : pal.lit;
   ctx.fill();
 
   // 翼前缘炽白流光羽脊
   ctx.beginPath();
-  ctx.moveTo(-0.6, -0.6);
-  ctx.quadraticCurveTo(-8.5, -11.8, -21.8, -14.2);
+  ctx.moveTo(...p(-0.6, -0.6));
+  ctx.quadraticCurveTo(...p(-8.5, -11.8), ...p(-21.8, -14.2));
   ctx.strokeStyle = far ? f1 : f0;
-  ctx.lineWidth = 0.72;
+  ctx.lineWidth = 0.72 + Math.max(0, w.spread) * 0.35;
   ctx.stroke();
+
+  // 强力下拍瞬间的炽金烈焰气浪
+  if (!far && w.gust > 0.08) {
+    const tip = p(-18.0, -4.0);
+    drawWingGust(ctx, tip[0] + 4.0, tip[1] + 3.2, 8.2, 2.6, w.gust, 'rgba(255, 214, 108, 0.9)', -0.14);
+  }
 
   ctx.restore();
 }
@@ -1337,43 +1348,41 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   const f2 = opts.dim ? '#c29e74' : '#ff8618';
   const f3 = opts.dim ? '#966858' : '#d42412';
   const f = opts.pose?.joints?.front;
-  const { ph, stroke, lift, pitch } = wingStroke(opts, 3.0, 0.4, 1.15);
+  const w = wingStroke(opts, 2.8, 0.4, 1.2);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.4 : 1.2;
-  drawGroundShadow(ctx, 0.4, sy, 13.8, 4.4, opts.airborne ? 0.24 : 0.36);
+  drawGroundShadow(ctx, 0.4, sy, 13.8 * w.shadowScale, 4.4 * w.shadowScale, opts.airborne ? 0.24 : 0.36);
   if (opts.airborne) {
     ctx.beginPath();
-    ctx.ellipse(0.4, sy, 12.4, 3.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0.4, sy, 12.4 * w.shadowScale, 3.8 * w.shadowScale, 0, 0, Math.PI * 2);
     ctx.strokeStyle = opts.dim ? 'rgba(210, 175, 110, 0.3)' : 'rgba(255, 152, 36, 0.48)';
     ctx.lineWidth = 0.85;
     ctx.stroke();
   }
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.16 : 0) + pitch);
+  ctx.translate(f ? (f.strike - f.load) * 3.4 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.16 : 0) + w.pitch);
 
-  // 1. 远侧高扬飞翼（与近翼同向同步振翅，远近透视振幅微差）
-  ctx.save();
-  applyWingFlap(ctx, 1.6, -16.8, stroke, -1, 0.21);
+  // 1. 远侧高扬飞翼（与近翼同向同步三段关节振翅）
   drawSoaringPhoenixWing(ctx, pal, m, {
     ox: 1.6,
     oy: -16.8,
     scaleX: 0.86,
     scaleY: 0.92,
-    rot: 0.72,
+    rot: 0.56,
     far: true,
+    w,
     f0,
     f1,
     f2,
     f3,
   });
-  ctx.restore();
 
   // 2. 飘逸超长 S 形流火凤尾翎（三条修长火缎带自尾根顺风卷舞）
-  const tailWave = Math.sin(ph - 1.1) * 1.1;
+  const tailWave = Math.sin(w.ph - 1.1) * 1.1;
   const drawTailStreamer = (
     c1x: number,
     c1y: number,
@@ -1381,13 +1390,13 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
     c2y: number,
     tx: number,
     ty: number,
-    w: number,
+    w2: number,
     col: string,
   ) => {
     ctx.beginPath();
     ctx.moveTo(-6.2, -10.8);
-    ctx.bezierCurveTo(c1x, c1y - w, c2x, c2y - w * 0.65 + tailWave * 0.5, tx, ty + tailWave);
-    ctx.bezierCurveTo(c2x + 0.7, c2y + w * 0.8 + tailWave * 0.5, c1x + 0.7, c1y + w, -5.0, -9.4);
+    ctx.bezierCurveTo(c1x, c1y - w2, c2x, c2y - w2 * 0.65 + tailWave * 0.5, tx, ty + tailWave);
+    ctx.bezierCurveTo(c2x + 0.7, c2y + w2 * 0.8 + tailWave * 0.5, c1x + 0.7, c1y + w2, -5.0, -9.4);
     ctx.closePath();
     ctx.fillStyle = col;
     ctx.fill();
@@ -1511,9 +1520,7 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   ctx.fillStyle = f0;
   ctx.fillRect(10.8, -24.6, 0.65, 0.42);
 
-  // 7. 近侧宏大斜掠主飞翼（与远翼同向同步振翅）
-  ctx.save();
-  applyWingFlap(ctx, -0.2, -15.2, stroke, -1, 0.25);
+  // 7. 近侧宏大斜掠主飞翼（与远翼同向同步爆发下拍！）
   drawSoaringPhoenixWing(ctx, pal, m, {
     ox: -0.2,
     oy: -15.2,
@@ -1521,12 +1528,12 @@ function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
     scaleY: 1.05,
     rot: 0.08,
     far: false,
+    w,
     f0,
     f1,
     f2,
     f3,
   });
-  ctx.restore();
 
   // 8. 飞掠轨迹散落的炽金余烬火星
   ctx.fillStyle = f0;

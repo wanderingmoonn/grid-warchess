@@ -1,4 +1,5 @@
 import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
+import { refundArmorInRoomState } from '../src/core/armor-refund.ts';
 import { bridgeCombatTarget, migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -62,7 +63,19 @@ function decodeRoom(record) {
   const room = checkedRoom(record);
   const state = decodeGameState(room.state);
   if (!state) fail(422, '房间棋局无法读取');
-  room.state = migrateBridges(state);
+  const migrated = migrateBridges(state);
+  const refunded = refundArmorInRoomState(migrated);
+  if (refunded.changed) {
+    room.state = refunded.state;
+    room.undo = undefined;
+    room.revision = (Number.isSafeInteger(room.revision) ? room.revision : 0) + 1;
+    room.turnStart = room.revision;
+    room.updated_at = new Date().toISOString();
+    persistRoom(room);
+    console.log('[room-armor-refund]', room.code, JSON.stringify(refunded.byPlayer));
+    return room;
+  }
+  room.state = migrated;
   const undo = decodeGameState(room.undo);
   room.undo = undo ? migrateBridges(undo) : undefined;
   return room;
@@ -70,6 +83,23 @@ function decodeRoom(record) {
 
 function fromDisk(code) {
   return decodeRoom(readRow(TABLE, code));
+}
+
+// 启动时一次性巡检磁盘上的旧房间：将其中残留的装甲/聚变单位、建筑与插槽统一按全额金币返还。
+function sweepLegacyArmorRooms() {
+  let count = 0;
+  for (const code of allKeys(TABLE)) {
+    const raw = readRow(TABLE, code);
+    if (!raw || raw.protocol !== 2) continue;
+    try {
+      const prevRev = raw.revision;
+      const room = decodeRoom(raw);
+      if (room.revision !== prevRev) count += 1;
+    } catch (err) {
+      console.warn('[room-armor-refund] 跳过房间', code, err?.message ?? err);
+    }
+  }
+  if (count > 0) console.log(`[room-armor-refund] 启动巡检完成，共迁移 ${count} 个旧房间`);
 }
 
 function info(room) {
@@ -131,8 +161,11 @@ function initialState(body) {
       !seatsOf(state).every((seat) => object(state.players[seat]) && Array.isArray(state.memory[seat]?.known))) {
     fail(400, '当前棋局无法用于联机建房');
   }
-  return migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
+  const base = migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
+  return refundArmorInRoomState(base).state;
 }
+
+sweepLegacyArmorRooms();
 
 function newRoom(body) {
   const state = initialState(body);

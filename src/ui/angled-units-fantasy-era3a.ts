@@ -14,7 +14,7 @@ import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { reactRank } from './combat-reaction.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { applyWingFlap, magicGlow, wingStroke } from './combat-fantasy.ts';
+import { drawWingGust, frontWingPt, magicGlow, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -684,31 +684,36 @@ function paintRuneGuardian(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
    8. 狮鹫骑士（griffin-rider · 190 金 · 空 · 移 5 / 视 6）
    四足双翼金狮白鹰狮鹫（严格 3/4 对称高扬羽翼！）+ 轻板甲长枪骑士（清晰区别于黑曜战龙）
    ========================================================================= */
-function drawFeatheredWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, near: boolean): void {
+function drawFeatheredWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, near: boolean, w: WingKinematics): void {
   const ox = near ? -1.4 : 0.8;
   const oy = near ? -11.6 : -13.4;
   const ex = near ? -6.6 : -2.6;
   const ey = near ? -20.2 : -22.6;
   const tx = near ? -19.6 : -14.4;
   const ty = near ? -25.8 : -29.2;
+  const p = (x: number, y: number): [number, number] => sideWingPt(ox, oy, x, y, w, 24, near ? 1.0 : 0.86);
   const fillTop = near ? m.clothLit : m.clothMid;
   const fillBot = near ? m.goldMid : m.leatherMid;
 
-  const grad = ctx.createLinearGradient(tx, ty, ox, oy);
+  const g0 = p(tx, ty);
+  const g1 = p(ox, oy);
+  const grad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
   grad.addColorStop(0, fillTop);
   grad.addColorStop(0.65, near ? m.clothMid : m.clothShade);
   grad.addColorStop(1, fillBot);
 
+  // 飞羽下拍外展张开、上抬收拢贴合
+  const splay = w.animated ? w.spread * (near ? 1.15 : 0.85) : 0;
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ex, ey);
-  ctx.quadraticCurveTo((ex + tx) * 0.5, ty - 2.6, tx, ty);
-  ctx.lineTo(tx + 2.6, ty + 4.4);
-  ctx.lineTo(tx + 4.4, ty + 4.0);
-  ctx.lineTo(tx + 5.6, ty + 7.6);
-  ctx.lineTo(tx + 7.8, ty + 7.2);
-  ctx.lineTo(tx + 9.2, ty + 10.6);
-  ctx.quadraticCurveTo(ox - 4.0, oy - 0.6, ox - 2.4, oy + 0.6);
+  ctx.moveTo(...p(ox, oy));
+  ctx.lineTo(...p(ex, ey));
+  ctx.quadraticCurveTo(...p((ex + tx) * 0.5, ty - 2.6 - Math.max(0, splay) * 0.9), ...p(tx, ty));
+  ctx.lineTo(...p(tx + 2.6, ty + 4.4 + splay * 0.6));
+  ctx.lineTo(...p(tx + 4.4, ty + 4.0));
+  ctx.lineTo(...p(tx + 5.6, ty + 7.6 + splay * 0.7));
+  ctx.lineTo(...p(tx + 7.8, ty + 7.2));
+  ctx.lineTo(...p(tx + 9.2, ty + 10.6 + splay * 0.5));
+  ctx.quadraticCurveTo(...p(ox - 4.0, oy - 0.6), ...p(ox - 2.4, oy + 0.6));
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -717,33 +722,39 @@ function drawFeatheredWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, nea
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // 羽毛分层弧纹
-  strokeSeg(ctx, ex, ey, tx + 2.4, ty + 3.8, m.edgeSoft, 0.42);
-  strokeSeg(ctx, ex + 0.6, ey + 1.8, tx + 5.4, ty + 7.0, m.edgeSoft, 0.42);
+  // 羽毛分层弧纹（随三段关节同步弯曲）
+  const e1 = p(ex, ey);
+  const f1 = p(tx + 2.4, ty + 3.8 + splay * 0.5);
+  const e2 = p(ex + 0.6, ey + 1.8);
+  const f2 = p(tx + 5.4, ty + 7.0 + splay * 0.6);
+  strokeSeg(ctx, e1[0], e1[1], f1[0], f1[1], m.edgeSoft, 0.42);
+  strokeSeg(ctx, e2[0], e2[1], f2[0], f2[1], m.edgeSoft, 0.42);
+
+  if (near && w.gust > 0.08) {
+    const tip = p(tx + 4.0, ty + 7.2);
+    drawWingGust(ctx, tip[0] + 3.2, tip[1] + 2.4, 6.4, 2.2, w.gust, 'rgba(255, 245, 215, 0.85)', -0.15);
+  }
 }
 
 function paintGriffinRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 3.6, 0.8, 1.0);
+  const w = wingStroke(opts, 3.4, 0.8, 1.0);
   const thrust = f ? f.strike * 6.4 - f.load * 2.6 : 0;
   const fl = (opts.idle?.wind ?? 0);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 空中展翼投影（落在正下方地格 y = +10.2）
+  // 空中展翼投影（随振翅升力动态缩放）
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 1.2, sy, 10.8, 3.6, opts.airborne ? 0.22 : 0.32);
+  drawGroundShadow(ctx, 1.2, sy, 10.8 * w.shadowScale, 3.6 * w.shadowScale, opts.airborne ? 0.22 : 0.32);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + pitch);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.12 : 0) + w.pitch);
 
-  // 1. 远侧白金羽翼（与近翼同向同步振翅）
-  ctx.save();
-  applyWingFlap(ctx, 0.8, -13.4, stroke, -1, 0.20);
-  drawFeatheredWing(ctx, m, false);
-  ctx.restore();
+  // 1. 远侧白金羽翼（三段关节同步振翅）
+  drawFeatheredWing(ctx, m, false, w);
 
   // 2. 狮尾 + 远侧后狮腿与前鹰爪
   ctx.save();
@@ -799,11 +810,8 @@ function paintGriffinRider(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
   poly(ctx, [[16.0, -22.1], [19.6, -22.8], [16.6, -21.0]], m.steelLit, m.edge, 0.44);
   ctx.restore();
 
-  // 7. 近侧高扬白金羽翼（与远翼同向同步振翅）
-  ctx.save();
-  applyWingFlap(ctx, -1.4, -11.6, stroke, -1, 0.24);
-  drawFeatheredWing(ctx, m, true);
-  ctx.restore();
+  // 7. 近侧高扬白金羽翼（与远翼同向同步，爆发下拍横扫）
+  drawFeatheredWing(ctx, m, true, w);
 
   ctx.restore();
   ctx.restore();
@@ -1170,7 +1178,7 @@ function paintTroll(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
    13. 石像鬼（gargoyle · 150 金 · 空 · 甲 5 / 狂暴）
    暗花岗岩双角魔像：左右对称展开双石蝠翼 + 琥珀亮眼 + 阵营石刻胸带 + 地面投影
    ========================================================================= */
-function drawStoneWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawStoneWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   // 左右对称 3/4 透视：右侧微收 8% 匹配 3/4 朝向，双翼高度完全齐平
   const s = side === -1 ? 1.0 : 0.92;
   const ox = side * 2.2;
@@ -1181,15 +1189,16 @@ function drawStoneWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -
   const wy = -26.8;
   const tx = side * 15.8 * s;
   const ty = -21.6;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 17, 0.96);
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ex, ey);
-  ctx.lineTo(wx, wy);
-  ctx.quadraticCurveTo((wx + tx) * 0.5, wy - 0.8, tx, ty);
-  ctx.quadraticCurveTo(tx - side * 2.6 * s, ty + 3.4, tx - side * 2.4 * s, ty + 5.8);
-  ctx.quadraticCurveTo(tx - side * 6.0 * s, ty + 5.6, tx - side * 6.4 * s, ty + 8.4);
-  ctx.quadraticCurveTo(ox + side * 2.8 * s, oy - 0.2, ox + side * 0.4, oy + 1.2);
+  ctx.moveTo(...p(ox, oy));
+  ctx.lineTo(...p(ex, ey));
+  ctx.lineTo(...p(wx, wy));
+  ctx.quadraticCurveTo(...p((wx + tx) * 0.5, wy - 0.8), ...p(tx, ty));
+  ctx.quadraticCurveTo(...p(tx - side * 2.6 * s, ty + 3.4), ...p(tx - side * 2.4 * s, ty + 5.8));
+  ctx.quadraticCurveTo(...p(tx - side * 6.0 * s, ty + 5.6), ...p(tx - side * 6.4 * s, ty + 8.4));
+  ctx.quadraticCurveTo(...p(ox + side * 2.8 * s, oy - 0.2), ...p(ox + side * 0.4, oy + 1.2));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? m.stoneMid : m.stoneShade;
   ctx.fill();
@@ -1197,33 +1206,31 @@ function drawStoneWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -
   ctx.lineWidth = 0.52;
   ctx.stroke();
 
-  strokeSeg(ctx, wx, wy, tx - side * 0.4, ty + 0.4, side === -1 ? m.stoneLit : m.stoneMid, 0.72);
-  strokeSeg(ctx, wx, wy, tx - side * 2.6 * s, ty + 5.6, m.edgeSoft, 0.58);
+  const pw = p(wx, wy);
+  const pt1 = p(tx - side * 0.4, ty + 0.4);
+  const pt2 = p(tx - side * 2.6 * s, ty + 5.6);
+  strokeSeg(ctx, pw[0], pw[1], pt1[0], pt1[1], side === -1 ? m.stoneLit : m.stoneMid, 0.72);
+  strokeSeg(ctx, pw[0], pw[1], pt2[0], pt2[1], m.edgeSoft, 0.58);
 }
 
 function paintGargoyle(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 3.6, 0.4, 0.95);
+  const w = wingStroke(opts, 3.2, 0.4, 1.0);
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 1.0, sy, 9.6, 3.4, opts.airborne ? 0.22 : 0.34);
+  drawGroundShadow(ctx, 1.0, sy, 9.6 * w.shadowScale, 3.4 * w.shadowScale, opts.airborne ? 0.22 : 0.34);
 
   ctx.save();
-  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, lift);
-  ctx.rotate((f ? (f.strike - f.load) * 0.14 : 0) + pitch * 0.7);
+  ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, w.lift);
+  ctx.rotate((f ? (f.strike - f.load) * 0.14 : 0) + w.pitch * 0.75);
 
-  // 1. 背后左右对称展开的双石质蝠翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 2.2, -14.2, stroke, 1, 0.24);
-  drawStoneWing(ctx, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -2.2, -14.2, stroke, -1, 0.24);
-  drawStoneWing(ctx, m, -1);
-  ctx.restore();
+  // 1. 背后左右对称展开的双石质蝠翼（沉重石翼三段关节强力下拍）
+  drawStoneWing(ctx, m, 1, w);
+  drawStoneWing(ctx, m, -1, w);
+  if (w.gust > 0.1) drawWingGust(ctx, 0, -10.0, 10.2, 2.3, w.gust * 0.85, 'rgba(210, 214, 224, 0.65)');
 
   // 2. 蜷缩掠空石腿与尖尾
   poly(ctx, [[-3.4, -10.0], [-7.8, -7.8], [-9.2, -10.2], [-6.8, -9.6], [-3.4, -8.8]], m.stoneShade, m.edge, 0.46);
@@ -1259,7 +1266,7 @@ function paintGargoyle(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
    优雅凌厉的魅影羽翼女妖：
    多层扇形飞羽对称双翼 + 飘逸乌紫长发与魅惑羽冠头饰 + 修身束腰战衣与羽裙 + 弯钩金爪双足 + 疾射风刃双臂
    ========================================================================= */
-function drawHarpyWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawHarpyWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   const s = side === -1 ? 1.0 : 0.93;
   const ox = side * 1.8;
   const oy = -14.8;
@@ -1267,26 +1274,30 @@ function drawHarpyWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: 
   const ay = -21.2;
   const tx = side * 16.4 * s;
   const ty = -23.6;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 17, 1.08);
+  const splay = w.animated ? w.spread * 0.95 : 0;
 
-  // 外层飞羽（带 5 瓣优雅羽梢锯齿，彻底告别硬邦邦三角形）
-  const wingGrad = ctx.createLinearGradient(ox, oy, tx, ty);
+  // 外层飞羽（三段关节展折 + 5 瓣飞羽梢随下拍张开）
+  const g0 = p(ox, oy);
+  const g1 = p(tx, ty);
+  const wingGrad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
   wingGrad.addColorStop(0, side === -1 ? pal.mid : pal.shade);
   wingGrad.addColorStop(0.35, side === -1 ? m.leatherLit : m.leatherMid);
   wingGrad.addColorStop(1, side === -1 ? m.clothLit : m.clothMid);
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.quadraticCurveTo(side * 3.4 * s, -19.8, ax, ay);
-  ctx.quadraticCurveTo(side * 11.4 * s, -24.4, tx, ty);
+  ctx.moveTo(...p(ox, oy));
+  ctx.quadraticCurveTo(...p(side * 3.4 * s, -19.8), ...p(ax, ay));
+  ctx.quadraticCurveTo(...p(side * 11.4 * s, -24.4 - Math.max(0, splay) * 0.6), ...p(tx, ty));
   // 5 根舒展飞羽羽梢
-  ctx.lineTo(side * 14.0 * s, -19.8);
-  ctx.lineTo(side * 15.2 * s, -19.2);
-  ctx.lineTo(side * 11.8 * s, -16.4);
-  ctx.lineTo(side * 12.8 * s, -15.8);
-  ctx.lineTo(side * 9.0 * s, -13.6);
-  ctx.lineTo(side * 9.6 * s, -13.0);
-  ctx.lineTo(side * 5.8 * s, -11.8);
-  ctx.quadraticCurveTo(ox + side * 1.6 * s, oy + 1.0, ox, oy + 1.4);
+  ctx.lineTo(...p(side * 14.0 * s, -19.8 + splay * 0.4));
+  ctx.lineTo(...p(side * 15.2 * s, -19.2 + splay * 0.6));
+  ctx.lineTo(...p(side * 11.8 * s, -16.4 + splay * 0.4));
+  ctx.lineTo(...p(side * 12.8 * s, -15.8 + splay * 0.5));
+  ctx.lineTo(...p(side * 9.0 * s, -13.6 + splay * 0.3));
+  ctx.lineTo(...p(side * 9.6 * s, -13.0 + splay * 0.3));
+  ctx.lineTo(...p(side * 5.8 * s, -11.8));
+  ctx.quadraticCurveTo(...p(ox + side * 1.6 * s, oy + 1.0), ...p(ox, oy + 1.4));
   ctx.closePath();
   ctx.fillStyle = wingGrad;
   ctx.fill();
@@ -1296,14 +1307,18 @@ function drawHarpyWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: 
 
   // 上层翼覆羽层次线 + 阵营金纹翼肩
   ctx.beginPath();
-  ctx.moveTo(ox, oy - 0.2);
-  ctx.quadraticCurveTo(side * 6.2 * s, -20.0, side * 12.6 * s, -21.4);
-  ctx.quadraticCurveTo(side * 7.8 * s, -16.6, ox, oy + 1.0);
+  ctx.moveTo(...p(ox, oy - 0.2));
+  ctx.quadraticCurveTo(...p(side * 6.2 * s, -20.0), ...p(side * 12.6 * s, -21.4));
+  ctx.quadraticCurveTo(...p(side * 7.8 * s, -16.6), ...p(ox, oy + 1.0));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? pal.lit : pal.mid;
   ctx.fill();
-  strokeSeg(ctx, ax, ay, side * 14.0 * s, -19.8, m.edgeSoft, 0.42);
-  strokeSeg(ctx, ax, ay + 1.2, side * 11.8 * s, -16.4, m.edgeSoft, 0.42);
+  const pa = p(ax, ay);
+  const pf1 = p(side * 14.0 * s, -19.8 + splay * 0.4);
+  const pa2 = p(ax, ay + 1.2);
+  const pf2 = p(side * 11.8 * s, -16.4 + splay * 0.4);
+  strokeSeg(ctx, pa[0], pa[1], pf1[0], pf1[1], m.edgeSoft, 0.42);
+  strokeSeg(ctx, pa2[0], pa2[1], pf2[0], pf2[1], m.edgeSoft, 0.42);
 }
 
 function paintHarpy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -1312,27 +1327,22 @@ function paintHarpy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   const hairLit = opts.dim ? '#7a7080' : '#593b6b';
   const windCol = opts.dim ? '#b6ccd4' : '#b8f4ff';
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 4.2, 1.1, 1.0);
+  const w = wingStroke(opts, 4.0, 1.1, 1.0);
   const cast = f ? f.aim * 0.18 + f.release * 0.24 - f.load * 0.12 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 0.8, sy, 8.6, 2.9, opts.airborne ? 0.2 : 0.32);
+  drawGroundShadow(ctx, 0.8, sy, 8.6 * w.shadowScale, 2.9 * w.shadowScale, opts.airborne ? 0.2 : 0.32);
 
   ctx.save();
-  ctx.translate(0, lift);
-  ctx.rotate(pitch * 0.7);
+  ctx.translate(0, w.lift);
+  ctx.rotate(w.pitch * 0.75);
 
-  // 1. 背后左右对称展翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 1.8, -14.8, stroke, 1, 0.26);
-  drawHarpyWing(ctx, pal, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -1.8, -14.8, stroke, -1, 0.26);
-  drawHarpyWing(ctx, pal, m, -1);
-  ctx.restore();
+  // 1. 背后左右对称展翼（三段关节猛禽羽翼）
+  drawHarpyWing(ctx, pal, m, 1, w);
+  drawHarpyWing(ctx, pal, m, -1, w);
+  if (w.gust > 0.1) drawWingGust(ctx, 0, -10.8, 10.4, 2.2, w.gust * 0.85, 'rgba(184, 244, 255, 0.72)');
 
   // 2. 飘逸长波浪魅紫长发（后层发尾，一眼确立女性妖魅辨识度！）
   ctx.beginPath();

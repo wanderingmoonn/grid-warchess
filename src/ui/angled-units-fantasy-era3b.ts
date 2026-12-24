@@ -13,7 +13,7 @@ import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { walkingLegs } from './march.ts';
 import { breathe } from './idle.ts';
-import { applyWingFlap, flapPhase, magicGlow, slimeSquash, wingStroke } from './combat-fantasy.ts';
+import { drawWingGust, flapPhase, frontWingPt, magicGlow, slimeSquash, wingStroke, type WingKinematics } from './combat-fantasy.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -665,17 +665,18 @@ function paintElfArcher(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
    10. 小恶魔（imp · 55 金 · 空 · 召唤）
    顽皮暗红小恶魔：左右对称展开小蝠翼 + 双小角 + 桃心尖尾 + 小铁叉与火星
    ========================================================================= */
-function drawImpWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1): void {
+function drawImpWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1, w: WingKinematics): void {
   const s = side === -1 ? 1.0 : 0.92;
   const ox = side * 1.4;
   const oy = -11.4;
   const tx = side * 10.0 * s;
   const ty = -17.4;
+  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 11, 1.15);
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ox + side * 2.8 * s, ty - 0.6);
-  ctx.quadraticCurveTo(tx - side * 1.4 * s, ty - 1.2, tx, ty + 1.2);
-  ctx.quadraticCurveTo(tx - side * 2.6 * s, ty + 3.6, ox + side * 0.6, oy + 0.8);
+  ctx.moveTo(...p(ox, oy));
+  ctx.lineTo(...p(ox + side * 2.8 * s, ty - 0.6));
+  ctx.quadraticCurveTo(...p(tx - side * 1.4 * s, ty - 1.2), ...p(tx, ty + 1.2));
+  ctx.quadraticCurveTo(...p(tx - side * 2.6 * s, ty + 3.6), ...p(ox + side * 0.6, oy + 0.8));
   ctx.closePath();
   ctx.fillStyle = side === -1 ? '#8a3535' : '#572020';
   ctx.fill();
@@ -689,27 +690,22 @@ function paintImp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: An
   const impRed = opts.dim ? '#967c78' : '#c24d42';
   const impDark = opts.dim ? '#6e5c59' : '#852e27';
   const f = opts.pose?.joints?.front;
-  const { stroke, lift, pitch } = wingStroke(opts, 5.4, 1.4, 0.9);
+  const w = wingStroke(opts, 5.2, 1.4, 0.9);
   const cast = f ? f.aim * 0.2 + f.release * 0.28 - f.load * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   const sy = opts.airborne ? 10.2 : 0.8;
-  drawGroundShadow(ctx, 0.8, sy, 6.2, 2.2, opts.airborne ? 0.2 : 0.3);
+  drawGroundShadow(ctx, 0.8, sy, 6.2 * w.shadowScale, 2.2 * w.shadowScale, opts.airborne ? 0.2 : 0.3);
 
   ctx.save();
-  ctx.translate(0, lift);
-  ctx.rotate(pitch * 0.8);
+  ctx.translate(0, w.lift);
+  ctx.rotate(w.pitch * 0.8);
 
-  // 背后左右对称展翼（透视收折 + 翼尖柔韧）
-  ctx.save();
-  applyWingFlap(ctx, 1.4, -11.4, stroke, 1, 0.30);
-  drawImpWing(ctx, m, 1);
-  ctx.restore();
-  ctx.save();
-  applyWingFlap(ctx, -1.4, -11.4, stroke, -1, 0.30);
-  drawImpWing(ctx, m, -1);
-  ctx.restore();
+  // 背后左右对称展翼（三段关节快拍收折）
+  drawImpWing(ctx, m, 1, w);
+  drawImpWing(ctx, m, -1, w);
+  if (w.gust > 0.15) drawWingGust(ctx, 0, -9.2, 5.8, 1.6, w.gust * 0.7, 'rgba(255, 168, 130, 0.65)');
   // 桃心尖尾
   ctx.beginPath();
   ctx.moveTo(-2.4, -8.2);

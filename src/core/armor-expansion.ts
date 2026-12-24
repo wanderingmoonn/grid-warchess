@@ -486,6 +486,7 @@ function idleMoveBonus(s: GameState, u: Unit | undefined): number {
 export const ARMOR_ERA7: Expansion = {
   id: 'armor-era7',
   name: '装甲时代',
+  hidden: true,
   blurb: '解锁第七时代：装甲素体、模块装配与供电上限。',
   summary:
     '第七时代「装甲时代」：素体本身只有撞击，战斗力全靠模块；每台素体的耗能之和' +
@@ -711,6 +712,7 @@ function freeSpotNear(g: { units: { x: number; y: number }[]; w: number; h: numb
 export const ARMOR_ERA8: Expansion = {
   id: 'armor-era8',
   name: '聚变时代',
+  hidden: true,
   blurb: '解锁第八时代：重型平台、超载与光环，以及聚变供电。',
   summary:
     '第八时代「聚变时代」：三台更极端的素体（塔 / 蜂群母体 / 猎手）与 24 件新模块。' +

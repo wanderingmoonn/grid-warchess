@@ -136,24 +136,195 @@ export function flapPhase(o: AngledUnitPaintOpts, speed = 4.2, offset = 0): numb
   return offset;
 }
 
+/** 三段关节振翅运动学快照（肩→肘腕→翼尖相位递延 + 上收下展 + 下拍气浪） */
+export interface WingKinematics {
+  animated: boolean;
+  ph: number;
+  /** 兼容主挥拍值 ∈ [-1, 1]（+1 = 强力下拍底点，-1 = 高抬蓄力顶点） */
+  stroke: number;
+  /** 肩关节主驱动 ∈ [-1, 1]（-1 高举蓄力，+1 深压下拍） */
+  shoulder: number;
+  /** 肘/腕关节滞后波 ∈ [-1, 1]（延迟 ~39°） */
+  wristLag: number;
+  /** 翼尖/飞羽梢滞后鞭甩 ∈ [-1, 1]（延迟 ~76°） */
+  tipLag: number;
+  /** 展翼/收折系数 ∈ [-1, 1]（+1 下拍满展迎风，-1 上抬内收减阻） */
+  spread: number;
+  /** 下拍爆发气浪强度 ∈ [0, 1]（仅在强力下拍中后段触发） */
+  gust: number;
+  /** 滞后于下拍的机身升力起伏（像素，负值向上托起） */
+  lift: number;
+  /** 随下拍推力产生的微妙胸脯仰俯角（弧度） */
+  pitch: number;
+  /** 地面投影随飞行高度微调的缩放系数 */
+  shadowScale: number;
+}
+
+const STATIC_WING: WingKinematics = {
+  animated: false,
+  ph: 0,
+  stroke: 0,
+  shoulder: 0,
+  wristLag: 0,
+  tipLag: 0,
+  spread: 0,
+  gust: 0,
+  lift: 0,
+  pitch: 0,
+  shadowScale: 1,
+};
+
 /**
- * 写实非对称振翅曲线：
- * - stroke ∈ [-1, 1]：正值 = 有力下拍（快速展翼压风），负值 = 柔和回抬（微收折翼减小风阻）
- * - lift：滞后下拍半拍的机体起伏（下拍压风后托起躯干，告别轻飘飘）
+ * 写实三段关节非对称振翅运动学：
+ * - 通过 C∞ 周期相位扭曲实现「快而爆发的强力下拍（约 35%）+ 慢而内收的回抬蓄力（约 65%）」
+ * - 肩 → 腕 → 翼尖三段相位递延，产生真实柔韧鞭甩与轮廓形变，彻底告别纸片平移与僵硬铰链
+ * - 机身升力 lift 滞后于下拍爆发半拍，呈现厚重的空气反作用托举感
  */
-export function wingStroke(o: AngledUnitPaintOpts, speed = 3.2, offset = 0, bobAmp = 1.05) {
-  if (!o.idle && !o.march && !o.combat) return { ph: offset, stroke: 0, lift: 0, pitch: 0 };
+export function wingStroke(
+  o: AngledUnitPaintOpts,
+  speed = 3.0,
+  offset = 0,
+  bobAmp = 1.05,
+): WingKinematics {
+  if (!o.idle && !o.march && !o.combat) return { ...STATIC_WING, ph: offset };
   const ph = flapPhase(o, speed, offset);
-  const raw = Math.sin(ph) + 0.28 * Math.sin(2 * ph - 0.65);
-  const stroke = Math.max(-1, Math.min(1, raw * 0.84));
-  const lift = -Math.sin(ph - 0.85) * bobAmp;
-  const pitch = Math.cos(ph - 0.5) * 0.028;
-  return { ph, stroke, lift, pitch };
+  // 相位扭曲：下拍（ph≈0）瞬时角速度 1.66x，上抬（ph≈π）角速度 0.82x（爆发下拍 / 从容收翼）
+  const p = ph + 0.42 * Math.sin(ph) + 0.12 * Math.sin(2 * ph);
+  const dp = 1 + 0.42 * Math.cos(ph) + 0.24 * Math.cos(2 * ph);
+  const shoulder = Math.sin(p);
+  const wristLag = Math.sin(p - 0.68);
+  const tipLag = Math.sin(p - 1.32);
+  const vel = Math.cos(p) * dp;
+  const spread = Math.max(-1, Math.min(1, vel * 0.68));
+  const gust = Math.min(1, Math.max(0, Math.sin(p - 0.22) * Math.max(0, Math.cos(p))) / 0.35);
+  const lift = -Math.sin(p - 0.95) * bobAmp;
+  const pitch = Math.cos(p - 0.6) * 0.042;
+  const shadowScale = 1 + (lift / Math.max(0.5, bobAmp)) * 0.085;
+  return {
+    animated: true,
+    ph,
+    stroke: shoulder,
+    shoulder,
+    wristLag,
+    tipLag,
+    spread,
+    gust,
+    lift,
+    pitch,
+    shadowScale,
+  };
 }
 
 /**
- * 对单侧翅膀施加带 3D 透视透缩与羽翼/翼膜柔韧弯曲的振翅变换（告别僵硬铁板摆动）。
- * @param side -1 表示向左侧（-X）伸展的翼（含所有侧面双翼及正面左翼）；+1 表示向右侧（+X）伸展的正面右翼。
+ * 侧面 3/4 视角三段关节变形：将任意翼骨/翼膜/飞羽顶点按离肩距离施加真实扫掠弧线、
+ * 肘腕滞后折曲、翼尖鞭甩与下拍迎风鼓张。静态图鉴态原样返回，零回归。
+ */
+export function sideWingPt(
+  ox: number,
+  oy: number,
+  x: number,
+  y: number,
+  w: WingKinematics,
+  span: number,
+  amp = 1.0,
+): [number, number] {
+  if (!w.animated) return [x, y];
+  const dx = x - ox;
+  const dy = y - oy;
+  const dist = Math.hypot(dx, dy);
+  const r = Math.min(1.2, dist / Math.max(4, span));
+  const wWrist = Math.max(0, Math.min(1, (r - 0.16) / 0.50));
+  const wTip = Math.max(0, Math.min(1, (r - 0.46) / 0.52));
+  // 主扫掠角：上抬（shoulder=-1）高举收紧，下拍（shoulder=+1）大力横扫至腹侧下方！
+  const aShoulder = -(w.shoulder * 0.58 + 0.18) * amp;
+  const aWrist = -(w.wristLag - w.shoulder) * 0.46 * amp;
+  const aTip = -(w.tipLag - w.wristLag) * 0.64 * amp;
+  const theta = aShoulder + wWrist * aWrist + wTip * aTip;
+
+  // 上抬内收减风阻，下拍满展迎风鼓张
+  const spanScale = 1 + (w.spread >= 0 ? w.spread * 0.12 : w.spread * 0.18) * Math.min(1, r * 1.15);
+  const sdx = dx * spanScale;
+  const sdy = dy * (1 + (w.spread >= 0 ? w.spread * 0.08 : w.spread * 0.10) * wWrist);
+  const cs = Math.cos(theta);
+  const sn = Math.sin(theta);
+  // 下拍空气阻力造成的后缘轻微向上鼓弧（质感张力）
+  const billow = -w.gust * 1.65 * wWrist * (1 - wTip * 0.35) * amp;
+  return [ox + sdx * cs - sdy * sn, oy + sdx * sn + sdy * cs + billow];
+}
+
+/**
+ * 正面左右对称视角三段关节变形：上抬时肘部内收、翼尖柔顺下垂，
+ * 下拍时双翼轰然展宽、肘腕与翼尖逐级鞭甩下压至肩线以下。
+ */
+export function frontWingPt(
+  ox: number,
+  oy: number,
+  x: number,
+  y: number,
+  side: -1 | 1,
+  w: WingKinematics,
+  span: number,
+  amp = 1.0,
+): [number, number] {
+  if (!w.animated) return [x, y];
+  const dx = x - ox;
+  const dy = y - oy;
+  const dist = Math.hypot(dx, dy);
+  const r = Math.min(1.2, dist / Math.max(4, span));
+  const wWrist = Math.max(0, Math.min(1, (r - 0.16) / 0.50));
+  const wTip = Math.max(0, Math.min(1, (r - 0.46) / 0.52));
+
+  const aShoulder = (w.shoulder * 0.54 + 0.14) * amp;
+  const aWrist = (w.wristLag - w.shoulder) * 0.45 * amp;
+  const aTip = (w.tipLag - w.wristLag) * 0.62 * amp;
+  const theta = side * (aShoulder + wWrist * aWrist + wTip * aTip);
+
+  // 上抬明显内收（透视收折），下拍全力外展
+  const foldX = 1 + (w.spread >= 0 ? w.spread * 0.14 : w.spread * 0.24) * Math.min(1, r * 1.15);
+  const stretchY = 1 + (w.spread >= 0 ? w.spread * 0.06 : -w.spread * 0.09) * wWrist;
+  const sdx = dx * foldX;
+  const sdy = dy * stretchY;
+  const cs = Math.cos(theta);
+  const sn = Math.sin(theta);
+  const billow = -w.gust * 1.45 * wWrist * (1 - wTip * 0.3) * amp;
+  return [ox + sdx * cs - sdy * sn, oy + sdx * sn + sdy * cs + billow];
+}
+
+/**
+ * 强力下拍瞬间的空气下洗气浪（轻盈克制的弧形风压线，赋予巨翼破风的打击感）。
+ */
+export function drawWingGust(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  gust: number,
+  color: string,
+  tilt = 0,
+): void {
+  if (gust < 0.08) return;
+  const drop = (1 - gust) * 3.2;
+  c.save();
+  c.translate(x, y + drop);
+  c.rotate(tilt);
+  c.strokeStyle = color;
+  c.lineCap = 'round';
+  c.globalAlpha *= gust * 0.48;
+  c.lineWidth = 1.05;
+  c.beginPath();
+  c.ellipse(0, 0, rx * (0.85 + gust * 0.22), ry * (0.8 + gust * 0.2), 0, 0.18 * Math.PI, 0.82 * Math.PI);
+  c.stroke();
+  c.globalAlpha *= 0.62;
+  c.lineWidth = 0.72;
+  c.beginPath();
+  c.ellipse(0, 2.2, rx * (0.62 + gust * 0.2), ry * 0.65, 0, 0.22 * Math.PI, 0.78 * Math.PI);
+  c.stroke();
+  c.restore();
+}
+
+/**
+ * 对单侧翅膀施加带 3D 透视透缩与羽翼/翼膜柔韧弯曲的振翅变换（备用兼容接口）。
  */
 export function applyWingFlap(
   c: CanvasRenderingContext2D,
@@ -166,10 +337,8 @@ export function applyWingFlap(
   const down = Math.max(0, stroke);
   const up = Math.max(0, -stroke);
   const angle = side * stroke * amp;
-  // 下拍充分展翼，上抬顺气流微收折翼；极值处带自然透视缩短
   const sx = 1 + down * 0.055 - up * 0.13 - stroke * stroke * 0.04;
   const sy = 1 + down * 0.06 - up * 0.09;
-  // 翼梢顺拍打方向微滞弯曲（柔和剪切感）
   const skewY = side * stroke * 0.09;
   c.translate(ox, oy);
   c.rotate(angle);

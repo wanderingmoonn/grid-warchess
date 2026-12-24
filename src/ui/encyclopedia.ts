@@ -112,6 +112,7 @@ function collectAllUnits(enabledIds: string[], activeUnits?: Record<string, Unit
   for (const exp of EXPANSIONS) {
     if (!exp.units) continue;
     const isOn = normEnabled.has(exp.id);
+    if (exp.hidden === true && !isOn) continue;
     for (const def of exp.units) {
       if (isPseudoUnit(def.id)) continue;
       if (!map.has(def.id)) {
@@ -141,6 +142,7 @@ function collectAllAbilities(enabledIds: string[], activeUnits?: Record<string, 
   for (const exp of EXPANSIONS) {
     if (!exp.abilities?.length) continue;
     const enabled = normEnabled.has(exp.id);
+    if (exp.hidden === true && !enabled) continue;
     for (const ab of exp.abilities) {
       if (!ownerMap.has(ab.id)) {
         ownerMap.set(ab.id, { sourceId: exp.id, sourceName: exp.name, enabled });
