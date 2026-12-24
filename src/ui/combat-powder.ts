@@ -76,21 +76,24 @@ export function vessel(ctx: CanvasRenderingContext2D, p: JointPose) {
   hinge(ctx, 0, -3, 0.034 * p.swing + 0.06 * shock, -0.84 * shock, 0.48 * p.swing);
 }
 
-// 马的远后、远前、近后、近前腿分别绕髋/肩摆动。斜对角同拍，腾空时屈腿收蹄。
+// 马的远后、远前、近后、近前腿分别绕髋/肩摆动：四拍奔袭步态（后双驱动 + 前双伸展），腾空屈膝收蹄更有速度感。
+const HORSE_GALLOP_PHASE = [0.0, 2.88, 0.56, 3.44] as const;
 export function horseLeg(ctx: CanvasRenderingContext2D, p: JointPose, index: number) {
   const front = index % 2 === 1;
-  const near = index >= 2;
-  const a = 2 * Math.PI * p.stride + (front === near ? 0 : Math.PI);
+  const a = 2 * Math.PI * p.stride + (HORSE_GALLOP_PHASE[index] ?? 0);
   const lift = Math.max(0, Math.sin(a)) * p.pulse;
   const hip = front ? 5.5 : -6;
   ctx.save();
   ctx.translate(hip, -6);
   const fold = p.collapse ?? 0;
-  const stride = 0.56 * Math.cos(a) * p.pulse + (front ? 0.28 : -0.29) * lift;
+  const stride = (front ? 0.64 : 0.62) * Math.cos(a) * p.pulse + (front ? 0.34 : -0.34) * lift;
   ctx.rotate(stride * (1 - fold) + (front ? 1.72 : -1.76) * fold);
-  ctx.scale(1, 1 - 0.29 * lift);
+  ctx.scale(1, 1 - 0.36 * lift);
   ctx.translate(-hip, 6);
 }
 export function mount(ctx: CanvasRenderingContext2D, p: JointPose) {
-  hinge(ctx, 0, -8, 0.036 * p.swing - 0.05 * p.front.kick, 0, -0.68 * p.swing * p.swing);
+  const ph = 2 * Math.PI * p.stride;
+  const surge = Math.cos(ph - 0.55) * p.pulse;
+  const heave = Math.sin(ph - 0.25) * p.pulse;
+  hinge(ctx, 0, -8, 0.072 * heave + 0.04 * p.pulse - 0.05 * p.front.kick, 1.25 * surge, -1.55 * Math.max(0, -heave));
 }

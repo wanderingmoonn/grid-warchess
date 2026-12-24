@@ -4343,7 +4343,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         march,
         pose: march?.pose,
         reaction,
-        idle,
+        idle: idle ?? march?.marchIdle,
         bare: reaction?.fatal || (attack?.defeated && !attack.motion.counter && attack.elapsed >= attack.motion.impactMs),
         owner: unit.owner,
         hp: unit.hp,

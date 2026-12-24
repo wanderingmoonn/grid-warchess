@@ -25,7 +25,7 @@ import type { Unit } from '../core/types.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { breathe } from './idle.ts';
-import { drawWingGust, flapPhase, frontWingPt, magicGlow, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
+import { drawQuadrupedLeg, drawWingGust, flapPhase, frontWingPt, magicGlow, quadrupedGait, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
 import { ARCHMAGE_CYCLE, ELEMENT_VISUALS, archmageOrbitState } from './hero-fx.ts';
 import {
   drawGroundShadow,
@@ -54,78 +54,74 @@ function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   const uniMid = opts.dim ? '#b9b8b2' : '#e4ebf2';
   const uniShade = opts.dim ? '#8d8e8a' : '#b2c0cf';
   const holyGlow = opts.dim ? 'rgba(185, 205, 210, 0.28)' : 'rgba(176, 244, 255, 0.42)';
-  const j = opts.pose?.joints;
-  const g = j?.pulse ?? 0;
-  const sw = j?.swing ?? 0;
-  const f = j?.front;
+  const q = quadrupedGait(opts, { style: 'horse', hipX: [-7.6, -5.7, 5.3, 6.1], hipY: -6.2, groundY: [-0.55, 1.1], reach: 1.08 });
+  const f = opts.pose?.joints?.front;
   const thrust = f ? f.strike * 7.4 - f.load * 3.0 : 0;
   const fl = opts.idle?.wind ?? 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.2, 1.3, 12.6, 4.6, 0.34);
+  drawGroundShadow(ctx, 1.2 + q.surgeX * 0.45, 1.3, 12.6 * q.shadowScale, 4.6 * q.shadowScale, 0.34);
 
-  ctx.save();
-  breathe(ctx, opts.idle);
-  ctx.translate(0, -Math.abs(sw) * 1.15);
-  ctx.rotate(sw * 0.045 + (f ? (f.strike - f.load) * 0.05 : 0));
+  const beginBody = () => {
+    ctx.save();
+    if (q.active) {
+      ctx.translate(q.surgeX, q.bob);
+      ctx.translate(0, -10.0);
+      ctx.rotate(q.pitch);
+      ctx.translate(0, 10.0);
+    } else {
+      breathe(ctx, opts.idle);
+    }
+  };
 
   // 飘逸银白独角兽长尾
+  beginBody();
   ctx.save();
   ctx.translate(-10.2, -12.0);
-  ctx.rotate(fl * 0.16 - sw * 0.14);
+  ctx.rotate(fl * 0.16 + q.tailSwing);
   ctx.translate(10.2, 12.0);
   poly(ctx, [[-10.2, -12.0], [-15.8, -10.2], [-16.6, -5.8], [-13.4, -6.8], [-10.8, -9.8]], uniLit, m.edgeSoft, 0.48);
   ctx.restore();
+  ctx.restore();
 
-  // 远侧前后双圣白马腿（四足清晰飞驰）
-  ctx.save();
-  ctx.translate(-7.6, -6.4);
-  ctx.rotate(sw * 0.48 * g);
-  ctx.translate(7.6, 6.4);
-  poly(ctx, [[-8.6, -6.4], [-6.6, -6.4], [-8.8, -0.6], [-10.2, -1.0]], uniShade, m.edge, 0.5);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(5.3, -6.4);
-  ctx.rotate(-sw * 0.5 * g);
-  ctx.translate(-5.3, 6.4);
-  poly(ctx, [[4.2, -6.4], [6.4, -6.4], [10.0, -2.0], [8.2, -1.0]], uniShade, m.edge, 0.5);
-  ctx.restore();
+  // 远侧前后双圣白马腿（迅疾四拍驰骋！）
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[0], m.edge, uniShade, m.goldMid, 2.35, 1.5);
+    drawQuadrupedLeg(ctx, q.legs[2], m.edge, uniShade, m.goldMid, 2.35, 1.5);
+  } else {
+    poly(ctx, [[-8.6, -6.4], [-6.6, -6.4], [-8.8, -0.6], [-10.2, -1.0]], uniShade, m.edge, 0.5);
+    poly(ctx, [[4.2, -6.4], [6.4, -6.4], [10.0, -2.0], [8.2, -1.0]], uniShade, m.edge, 0.5);
+  }
 
   // 健壮纯白独角兽躯干 + 垂地白金阵营锦缎重马甲
+  beginBody();
   poly(ctx, [[-10.4, -13.2], [-2.8, -14.0], [6.2, -13.4], [9.4, -10.4], [8.0, -5.8], [-8.6, -5.8], [-10.8, -9.0]], uniMid, m.edge, 0.6);
-  // 鎏金滚边阵营重马披衣
   poly(ctx, [[-10.6, -13.0], [8.6, -12.6], [9.6, -5.8], [4.2, -6.4], [-4.8, -6.4], [-11.0, -6.4]], pal.mid, m.goldLit, 0.68);
   poly(ctx, [[-10.2, -12.8], [0.4, -12.7], [-0.4, -6.6], [-10.6, -6.6]], pal.lit);
-  // 银白马胸板甲与后臀板甲
   poly(ctx, [[4.8, -13.0], [9.2, -12.2], [9.6, -8.4], [5.2, -8.8]], uniLit, m.goldLit, 0.52);
-
-  // 近侧前后双圣白飞蹄（金蹄）
-  ctx.save();
-  ctx.translate(-5.7, -5.8);
-  ctx.rotate(-sw * 0.5 * g);
-  ctx.translate(5.7, 5.8);
-  poly(ctx, [[-6.8, -5.8], [-4.6, -5.8], [-5.2, 1.0], [-7.2, 1.0]], uniLit, m.edge, 0.52);
-  poly(ctx, [[-7.3, 0.6], [-5.1, 0.6], [-5.0, 1.8], [-7.3, 1.8]], m.goldLit);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(6.1, -6.2);
-  ctx.rotate(sw * 0.54 * g);
-  ctx.translate(-6.1, 6.2);
-  poly(ctx, [[5.0, -6.2], [7.2, -6.2], [11.0, -2.6], [9.2, -1.0], [7.4, 1.0], [5.6, 0.8], [7.0, -2.4]], uniLit, m.edge, 0.52);
-  poly(ctx, [[5.5, 0.5], [7.5, 0.7], [7.4, 1.8], [5.4, 1.6]], m.goldLit);
   ctx.restore();
 
-  // 优雅高昂独角兽雪白长颈、飞扬银鬃、俊逸马首 + 标志性圣洁螺旋金角（带纯净微光！）
+  // 近侧前后双圣白飞蹄（金蹄奔腾！）
+  if (q.active) {
+    drawQuadrupedLeg(ctx, q.legs[1], m.edge, uniLit, m.goldLit, 2.45, 1.58);
+    drawQuadrupedLeg(ctx, q.legs[3], m.edge, uniLit, m.goldLit, 2.45, 1.58);
+  } else {
+    poly(ctx, [[-6.8, -5.8], [-4.6, -5.8], [-5.2, 1.0], [-7.2, 1.0]], uniLit, m.edge, 0.52);
+    poly(ctx, [[-7.3, 0.6], [-5.1, 0.6], [-5.0, 1.8], [-7.3, 1.8]], m.goldLit);
+    poly(ctx, [[5.0, -6.2], [7.2, -6.2], [11.0, -2.6], [9.2, -1.0], [7.4, 1.0], [5.6, 0.8], [7.0, -2.4]], uniLit, m.edge, 0.52);
+    poly(ctx, [[5.5, 0.5], [7.5, 0.7], [7.4, 1.8], [5.4, 1.6]], m.goldLit);
+  }
+
+  // 独角兽长颈独角 + 白金圣重骑手
+  beginBody();
   ctx.save();
   ctx.translate(7.4, -12.6);
-  ctx.rotate(-sw * 0.08 * g + (opts.idle ? Math.sin(opts.idle.wheel * 1.4) * 0.035 : 0));
+  ctx.rotate(q.neckPitch + (!q.active && opts.idle ? Math.sin(opts.idle.wheel * 1.4) * 0.035 : 0));
   ctx.translate(-7.4, 12.6);
   poly(ctx, [[4.8, -13.0], [8.2, -20.2], [11.8, -19.4], [10.0, -11.4]], uniLit, m.edge, 0.56);
-  // 飘舞银白鬃毛
   poly(ctx, [[4.6, -13.2], [7.4, -20.2], [5.8, -18.8], [3.6, -15.4]], holyGlow);
   poly(ctx, [[8.2, -20.2], [11.8, -19.6], [14.4, -15.6], [12.4, -14.4], [9.2, -16.4]], uniLit, m.edge, 0.54);
-  // 鎏金马额甲 + 螺旋圣金独角 + 圣洁净化光晕（呼应「免疫一级 debuff」，高耸独立不与骑枪重叠！）
   ctx.beginPath();
   ctx.arc(14.6, -23.0, 3.6, 0, Math.PI * 2);
   ctx.fillStyle = holyGlow;
@@ -135,23 +131,26 @@ function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   strokeSeg(ctx, 11.4, -19.4, 16.0, -24.8, '#ffffff', 0.55);
   ctx.restore();
 
-  // 骑手：白金全甲圣重骑 + 圣翼高羽封闭盔 + 阵营披风 + 圣光结晶骑枪与金边鸢形盾
+  poly(ctx, [[-1.8, -13.2], [1.6, -13.0], [2.2, -6.8], [-0.4, -6.8]], uniMid, m.edge, 0.48);
+  ctx.save();
+  if (q.riderLean || q.riderBob) {
+    ctx.translate(0, -13.2 + q.riderBob);
+    ctx.rotate(q.riderLean);
+    ctx.translate(0, 13.2);
+  }
   ctx.save();
   ctx.translate(-2.8, -19.8);
-  ctx.rotate(fl * 0.14 - sw * 0.1);
+  ctx.rotate(fl * 0.14 + q.tailSwing * 0.6);
   ctx.translate(2.8, 19.8);
   poly(ctx, [[-2.8, -19.8], [-9.4, -16.6], [-8.0, -12.0], [-2.8, -13.2]], pal.mid, m.goldLit, 0.52);
   ctx.restore();
-  poly(ctx, [[-1.8, -13.2], [1.6, -13.0], [2.2, -6.8], [-0.4, -6.8]], uniMid, m.edge, 0.48);
   poly(ctx, [[-3.2, -20.4], [2.8, -20.0], [2.4, -12.6], [-3.0, -12.8]], uniLit, m.goldLit, 0.58);
   poly(ctx, [[-1.6, -19.6], [1.6, -19.4], [1.4, -13.0], [-1.6, -13.2]], pal.mid);
-  // 实心护颈 + 银翼封闭骑士盔
   poly(ctx, [[-1.4, -21.2], [1.6, -21.0], [1.8, -19.8], [-1.6, -20.0]], uniShade);
   poly(ctx, [[-2.0, -22.8], [-1.6, -25.4], [0.4, -26.8], [2.2, -25.0], [2.4, -22.6], [1.4, -21.0], [-1.4, -21.0]], uniLit, m.goldLit, 0.56);
   poly(ctx, [[-1.6, -25.4], [-5.2, -28.0], [-2.6, -23.8]], uniLit, m.goldLit, 0.42);
   strokeSeg(ctx, -0.4, -23.0, 2.0, -23.0, m.ironDark, 0.72);
 
-  // 骑手右臂平端夹持璀璨圣晶长骑枪 + 下垂双尾阵营枪旗（清晰让出上方独角兽圣金独角！）
   ctx.save();
   ctx.translate(thrust, -thrust * 0.14);
   if (f) {
@@ -166,9 +165,9 @@ function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   poly(ctx, [[18.0, -18.4], [23.4, -17.8], [18.4, -16.4]], '#e6fbff', m.edge, 0.48);
   ctx.restore();
 
-  // 珍珠金边骑士鸢形盾
   poly(ctx, [[-0.2, -17.6], [3.8, -17.4], [3.4, -13.2], [1.7, -11.0], [-0.4, -13.4]], uniLit, m.goldLit, 0.85);
   poly(ctx, [[0.6, -16.6], [3.0, -16.5], [2.7, -13.6], [1.7, -12.0], [0.4, -13.8]], pal.mid);
+  ctx.restore();
 
   ctx.restore();
   ctx.restore();

@@ -395,10 +395,193 @@ export function applyWingFlap(
 /** 史莱姆软体果冻弹性挤压拉伸（保留底部接地） */
 export function slimeSquash(c: CanvasRenderingContext2D, o: AngledUnitPaintOpts, offset = 0): void {
   let sq = 0;
-  if (o.idle) sq = Math.sin(o.idle.wheel * 2.8 + offset) * 0.075;
-  else if (o.march) sq = Math.sin(o.march.front.phase + offset) * 0.14 * o.march.front.weight;
+  if (o.march) sq = Math.sin(o.march.front.phase + offset) * 0.16 * o.march.front.weight;
+  else if (o.idle) sq = Math.sin(o.idle.wheel * 2.8 + offset) * 0.075;
   const strike = o.pose?.joints?.front.strike ?? 0;
   const load = o.pose?.joints?.front.load ?? 0;
   sq += load * 0.16 - strike * 0.18;
   if (sq) c.scale(1 + sq, 1 - sq * 0.88);
+}
+
+/* =========================================================================
+ * 四足奔袭关节动力学（真四拍驰骋/狼扑步态：肩髋→反折膝/跗关节→蹄爪）
+ * ========================================================================= */
+export interface QuadrupedLeg {
+  hipX: number;
+  hipY: number;
+  kneeX: number;
+  kneeY: number;
+  footX: number;
+  footY: number;
+  lift: number;
+  front: boolean;
+  near: boolean;
+}
+
+export interface QuadrupedGait {
+  active: boolean;
+  weight: number;
+  /** 腾空起伏（负值向上腾跃） */
+  bob: number;
+  /** 躯干俯仰角（后蹬仰胸、前落压胸） */
+  pitch: number;
+  /** 爆发前窜速度冲量（像素） */
+  surgeX: number;
+  /** 颈部前伸冲刺角 */
+  neckPitch: number;
+  /** 骑手前倾迎风角与颠簸偏移 */
+  riderLean: number;
+  riderBob: number;
+  /** 尾部随奔袭甩尾角 */
+  tailSwing: number;
+  /** 地面投影缩放（腾空略缩） */
+  shadowScale: number;
+  /** 四条关节腿：[0:远后, 1:近后, 2:远前, 3:近前] */
+  legs: readonly [QuadrupedLeg, QuadrupedLeg, QuadrupedLeg, QuadrupedLeg];
+}
+
+export interface QuadrupedRig {
+  style: 'horse' | 'heavy' | 'wolf';
+  /** 四腿髋/肩基准 X：[远后, 近后, 远前, 近前] */
+  hipX: readonly [number, number, number, number];
+  /** 髋/肩基准 Y（负值） */
+  hipY: number;
+  /** 远/近侧落地基准 Y（一般远侧 -0.6，近侧 +0.8） */
+  groundY?: readonly [number, number];
+  /** 步幅缩放（默认 1） */
+  reach?: number;
+}
+
+/**
+ * 统一计算四足坐骑/野兽的真四拍奔袭姿态与双节关节腿：
+ * - `'wolf'`（狼/地狱犬）：旋转跃扑步态（后双几乎同蹬、前双接力扑出），极强收腹蓄力与舒展腾跃感！
+ * - `'horse'`（战马/独角兽/半人马）：标准四拍横向奔袭（远后→近后→远前→近前），修长前伸、力透蹄底！
+ * - `'heavy'`（重装具装战马）：沉重顿挫四拍重踏，步伐稳厚有力！
+ */
+export function quadrupedGait(opts: AngledUnitPaintOpts, rig: QuadrupedRig): QuadrupedGait {
+  const j = opts.pose?.joints;
+  const f = j?.front;
+  const weight = opts.march ? opts.march.front.weight : (j?.pulse ?? 0);
+  const active = weight > 0.02;
+  const phase = opts.march ? opts.march.front.phase : (j ? j.stride * Math.PI * 2 : 0);
+  const attackDrive = f ? f.strike * 1.0 - f.load * 0.55 : 0;
+
+  const isWolf = rig.style === 'wolf';
+  const isHeavy = rig.style === 'heavy';
+  const reach = rig.reach ?? 1;
+
+  // 四拍相位偏移：[远后, 近后, 远前, 近前]
+  // 狼扑（旋转奔袭）：后双紧邻齐蹬 → 空中舒展 → 前双紧邻落地
+  // 战马（横向奔袭）：四拍错峰推进，后蹬力与前伸弧线浑然一体
+  const offsets: readonly [number, number, number, number] = isWolf
+    ? [0.0, 0.36, 2.72, 3.12]
+    : isHeavy
+      ? [0.0, 0.68, 2.96, 3.64]
+      : [0.0, 0.56, 2.84, 3.42];
+
+  // 腾空起伏：后双蹬离到前双落地之间腾空最高（phase ≈ 1.4~2.3），落地压缩扎实
+  const susp = Math.sin(phase - 0.55);
+  const bob = active
+    ? -(isWolf ? 2.55 : isHeavy ? 1.35 : 2.05) * weight * Math.max(-0.22, susp * 0.65 + 0.35)
+    : 0;
+  // 脊柱/躯干俯仰：后腿发力推离时抬头仰胸，前腿落地时压低前胸蓄势
+  const pitch = active
+    ? (isWolf ? 0.135 : isHeavy ? 0.068 : 0.095) * Math.sin(phase - 1.35) * weight + (isWolf ? 0.04 : 0.025) * weight + attackDrive * 0.06
+    : attackDrive * 0.06;
+  // 爆发前窜速度冲量：蹬地瞬间前冲、收腹瞬间蓄力
+  const surgeX = active
+    ? (isWolf ? 2.3 : isHeavy ? 1.15 : 1.75) * Math.cos(phase - 0.65) * weight
+    : 0;
+  const neckPitch = active
+    ? (isWolf ? 0.14 : 0.095) * weight + 0.08 * Math.sin(phase - 0.9) * weight
+    : 0;
+  const riderLean = active
+    ? (isHeavy ? 0.09 : 0.14) * weight + 0.045 * Math.sin(phase - 1.9) * weight + attackDrive * 0.1
+    : attackDrive * 0.1;
+  const riderBob = active ? Math.sin(phase - 1.15) * 0.55 * weight : 0;
+  const tailSwing = active ? (isWolf ? 0.32 : 0.24) * weight + 0.16 * Math.sin(phase - 1.6) * weight : 0;
+  const shadowScale = active ? 1 - Math.max(0, -bob) * 0.045 : 1;
+
+  const [farG, nearG] = rig.groundY ?? [-0.55, 0.85];
+  const strideFront = (isWolf ? 6.6 : isHeavy ? 4.8 : 6.1) * reach;
+  const strideHind = (isWolf ? 6.4 : isHeavy ? 4.5 : 5.6) * reach;
+  const liftFront = (isWolf ? 4.3 : isHeavy ? 2.9 : 3.9) * reach;
+  const liftHind = (isWolf ? 4.1 : isHeavy ? 2.6 : 3.4) * reach;
+
+  const mkLeg = (idx: 0 | 1 | 2 | 3): QuadrupedLeg => {
+    const front = idx >= 2;
+    const near = idx === 1 || idx === 3;
+    const baseHipX = rig.hipX[idx];
+    const hipX = baseHipX + surgeX;
+    const hipY = rig.hipY + bob + baseHipX * pitch;
+    const a = phase + offsets[idx];
+    const swing = -Math.cos(a); // +1 向前伸展，-1 向后强力蹬踢
+    const rawLift = Math.sin(a);
+    // 落地支撑段保持踏实平踩（lift = 0），腾空回收段果断高抬屈膝！
+    const lift = Math.max(0, rawLift) ** 0.82 * weight;
+    const reachX = (front ? strideFront : strideHind) * swing * weight;
+    // 前腿前伸略超肩位，后腿后蹬更深体现推进力
+    const biasX = (front ? 1.1 : -1.0) * weight * reach;
+    const footX = baseHipX + surgeX * 0.35 + reachX + biasX;
+    const groundY = near ? nearG : farG;
+    const footY = groundY - lift * (front ? liftFront : liftHind);
+    // 解剖级反折关节：前肢腕膝向前微屈、收腿时明显前拱；后肢跗关节向后顶折蓄力！
+    const bend = (front ? 1 : -1) * (0.95 + lift * (isWolf ? 2.5 : 2.15) + Math.max(0, front ? swing : -swing) * 0.75);
+    const kneeX = (hipX + footX) * 0.5 + bend;
+    const kneeY = (hipY + footY) * 0.5 - lift * 0.45;
+    return { hipX, hipY, kneeX, kneeY, footX, footY, lift, front, near };
+  };
+
+  return {
+    active,
+    weight,
+    bob,
+    pitch,
+    surgeX,
+    neckPitch,
+    riderLean,
+    riderBob,
+    tailSwing,
+    shadowScale,
+    legs: [mkLeg(0), mkLeg(1), mkLeg(2), mkLeg(3)],
+  };
+}
+
+/**
+ * 绘制单条双节奔袭四足腿（上段粗壮肌腱 + 下段修长管骨 + 蹄/爪），带描边清晰可读。
+ */
+export function drawQuadrupedLeg(
+  ctx: CanvasRenderingContext2D,
+  leg: QuadrupedLeg,
+  edge: string,
+  fill: string,
+  hoof: string,
+  upperW = 2.25,
+  lowerW = 1.48,
+): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const outline of [true, false]) {
+    ctx.strokeStyle = outline ? edge : fill;
+    ctx.lineWidth = upperW + (outline ? 0.95 : 0);
+    ctx.beginPath();
+    ctx.moveTo(leg.hipX, leg.hipY);
+    ctx.lineTo(leg.kneeX, leg.kneeY);
+    ctx.stroke();
+
+    ctx.lineWidth = lowerW + (outline ? 0.85 : 0);
+    ctx.beginPath();
+    ctx.moveTo(leg.kneeX, leg.kneeY);
+    ctx.lineTo(leg.footX, leg.footY);
+    ctx.stroke();
+  }
+  // 蹄 / 狼爪着地段（随抬蹄角度自然收折）
+  ctx.strokeStyle = hoof;
+  ctx.lineWidth = lowerW + 0.25;
+  ctx.beginPath();
+  ctx.moveTo(leg.footX - 0.5, leg.footY);
+  ctx.lineTo(leg.footX + 1.05, leg.footY + 0.25 + leg.lift * 0.3);
+  ctx.stroke();
+  ctx.restore();
 }

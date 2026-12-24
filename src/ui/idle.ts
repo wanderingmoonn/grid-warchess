@@ -12,6 +12,8 @@ export interface IdlePose {
   wheel: number;
   smoke: number;
   afloat: boolean;
+  /** 行军时上身绕腰部的前倾驱动角（仅步兵行军合成姿态使用，平时为 0）。 */
+  marchLean?: number;
 }
 
 // 单位 id 决定相位。缩放、切视角或换回合都不把全军的呼吸重置到同一拍。
@@ -50,7 +52,8 @@ export function settle(c: CanvasRenderingContext2D, x: number, y: number, a: num
 export function breathe(c: CanvasRenderingContext2D, idle: IdlePose | undefined, back = false) {
   if (!idle) return;
   const wave = back ? idle.back : idle.breath;
-  settle(c, 0, -7, 0.022 * wave + (back ? -0.019 : 0.019) * idle.sway, -0.39 * wave);
+  const lean = idle.marchLean ?? 0;
+  settle(c, 0, -7, lean + 0.024 * wave + (back ? -0.022 : 0.022) * idle.sway, -0.44 * wave);
 }
 
 // 固定旗杆一侧（垂旗固定上沿），越靠近自由边，布料的位移越明显。
