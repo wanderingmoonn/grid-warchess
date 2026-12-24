@@ -55,8 +55,9 @@ const VOID_HOOKS = new Set<string>([
 /** 返回布尔（AND）的钩子名 */
 const BOOL_HOOKS = new Set<string>(['canEnterTile', 'hideUnit']);
 
-/** 「任一说否决就算否决」的钩子（OR）：`rejectEffect` —— 多个模块任一返回 true → 无效化 */
-const ANY_TRUE_HOOKS = new Set<string>(['rejectEffect']);
+/** 「任一说否决就算否决」的钩子（OR）：`rejectEffect` —— 多个模块任一返回 true → 无效化；
+ *  `interceptDeath` —— 多个模块任一返回 true → 拦下这次死亡（R4 / D4「死亡终结」）。 */
+const ANY_TRUE_HOOKS = new Set<string>(['rejectEffect', 'interceptDeath']);
 
 
 /**

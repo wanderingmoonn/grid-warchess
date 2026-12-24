@@ -405,6 +405,8 @@ export const CONTAINMENT: Expansion = {
     '**破晓的呼唤**（信息深度 99）：破晓之时阵营的回合开始时，在场上随机陆地生成一个凝胶团块。 <!-- unlock: -->',
     '## 常态 <!-- unlock: -->',
     '**常态**（信息深度 101）：连续 10 圈（每人各走一次算一圈）里既没有城市升时代、也没有任何一方的单位种类数刷新历史最高，就进入「常态」：此后每个 round 开始时随机召唤一只未进场的收容物进场；再出现一次时代升级或单位种类数新高就解除，并重新数 10 圈。 <!-- unlock: -->',
+    '## 死亡终结 <!-- unlock: -->',
+    '**死亡终结**（信息深度 66）：单位生命值变成 0 时不会死去（建筑和城市不受影响、不算击杀），而是获得永恒负面「身后事」：每个单位自己的回合开始时积累 10×n² 点疯癫度（n 为死后时间，从 0 开始），视野 +⌈疯癫度^(1/10)⌉；疯癫度超过最大生命时陷入疯狂、转为「死者」阵营（随机移动、随机攻击）。这一切会被现实稳定光环无效化——光环覆盖处照常死亡。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
@@ -472,6 +474,7 @@ export function buildUnfieldedCandidates(): Array<{
     'bouncy-ball': { kind: 'unit', id: 'bouncy-ball' },           // 不是物品形态
     'dawn-time': { kind: 'rule', id: 'dawn-time' },               // 世界规则本身（不是凝胶团块）
     'normal': { kind: 'rule', id: 'normal' },                    // 世界规则本身（没有衍生物）
+    'death-end': { kind: 'rule', id: 'death-end' },              // 世界规则本身（没有衍生物）
   };
   const addForm = (kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;

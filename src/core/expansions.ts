@@ -905,6 +905,22 @@ export interface ExpansionHooks {
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
   /**
+   * **拦截死亡**（2026-12-24 R4 / D4「死亡终结」用）：一个单位要走 `killUnit` 时问一遍——
+   * 返回 `true` = **拦下这次死亡**（不删单位、不跑亡语、**不记击杀**、不掉落，`hp` 夹到 0），
+   * 返回 `false` / `undefined` = 照常死。
+   *
+   * 注意：拦截本身也要过「信息深度裁决」（`killUnit` 里先问 `rejectEffect` 的 `kind: 'kill'`）——
+   * 被现实稳定光环（深度 100）覆盖的地方，深度 66 的「死亡终结」会被**无效化**，走正常死亡。
+   * 建筑不由扩展拦（`killUnit` 里放行 `category === 'building'`）；城市本来就不走 `killUnit`。
+   */
+  interceptDeath?: (c: {
+    state: GameState;
+    victim: Unit;
+    killer?: Unit;
+    /** 凶手那条能力的 id（信息深度裁决用；不传 = 深度 0） */
+    killerAbility?: string;
+  }) => boolean;
+  /**
    * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
    * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位
    * 定美术（雕像/蜡像的随机/沿用贴图）、打标记……

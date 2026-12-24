@@ -2793,12 +2793,16 @@ function rejectEffectGate(
   sourceAbility?: string,
   source?: Unit,
   attrition?: boolean,
+  /** 显式给这次影响的深度（`killUnit` 的「拦截死亡」用：拦截方是死亡终结本身，能力 id 不在凶手身上） */
+  sourceDepth?: number,
 ): boolean {
   for (const e of activeExpansions(s)) {
     const hook = e.hooks.rejectEffect;
     if (!hook) continue;
-    const sourceDepth = sourceAbility !== undefined ? abilityInfoDepthOf(sourceAbility) : 0;
-    if (hook({ state: s, target, kind, sourceAbility, sourceDepth, source, attrition: attrition === true })) return true;
+    const depth = typeof sourceDepth === 'number'
+      ? sourceDepth
+      : (sourceAbility !== undefined ? abilityInfoDepthOf(sourceAbility) : 0);
+    if (hook({ state: s, target, kind, sourceAbility, sourceDepth: depth, source, attrition: attrition === true })) return true;
   }
   return false;
 }
@@ -5746,6 +5750,35 @@ function creditKill(s: GameState, killer: Unit): void {
  */
 function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void {
   if (!s.units.some((u) => u.id === victim.id)) return; // 幂等
+  /*
+   * 「拦截死亡」（2026-12-24 R4 / D4「死亡终结」）：先看有没有扩展要把这次死亡**拦下来**。
+   *
+   *   · 建筑不拦（`category === 'building'` 照常死）；城市本来就不走 `killUnit`（走 `destroyCity`）。
+   *   · 拦截本身是**有信息深度的机制**（能力「死亡终结」，深度 66）：先过统一裁决
+   *     `rejectEffect`（`kind: 'kill'`）——被现实稳定光环（深度 100）覆盖的地方，66 < 100
+   *     → **无效化这次拦截** → 走正常死亡（掉 `fireKilled`、`onUnitKilled`、记击杀…）。
+   *   · 没被无效化才问扩展的 `interceptDeath` 钩子；被拦下：`hp` 夹到 0、不删单位、
+   *     不跑亡语、**不记击杀**、不掉落，写一条「没死」战报，return。
+   *
+   * 注意：这里不 `pushLog` 成「被消灭」——写一条说明这次死亡被拦下的战报（死亡终结自己写）。
+   */
+  {
+    const isBuilding = utype(s, victim.type).category === 'building';
+    if (!isBuilding) {
+      /* 拦截方是「死亡终结」（能力深度 66，和 `death-end/data.ts` 的 DEATH_END_DEPTH 一致）——
+       * 核心不 import 收容包，这里直接写数：稳定锚按 `sourceDepth ∈ (0,100)` 判，要给 66 才会去比。 */
+      const vetoed = rejectEffectGate(s, victim, 'kill', undefined, killer, false, 66);
+      if (!vetoed) {
+        for (const e of activeExpansions(s)) {
+          if (e.hooks.interceptDeath?.({ state: s, victim, killer }) === true) {
+            if (victim.hp > 0) victim.hp = 0;
+            pushLog(s, killer?.owner ?? victim.owner, `${unitDisplayName(s, victim)} 倒下了，但没有真正死去（死亡终结）`, true);
+            return;
+          }
+        }
+      }
+    }
+  }
   /*
    * 阵亡掉落（2026-11-29）：肉鸽里死掉的兵会在地上留一件战利品。
    * 只记"从哪个兵种掉的"，具体物品由上层折算——规则层不认装备表。

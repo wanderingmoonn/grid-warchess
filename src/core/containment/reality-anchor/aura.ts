@@ -88,6 +88,23 @@ export function inRealityAnchorAuraAt(
   return false;
 }
 
+/**
+ * 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径）。
+ *
+ * `hp > 0` 的门槛只对**「伤害 / 位移 / 心智 / 死亡」**这些「打在活人身上」的裁决有意义；
+ * 对「状态施加」这种**可以落在 hp=0 单位身上**的裁决（死亡终结的「身后事」）不能按 hp 一刀切——
+ * 否则 hp=0 的单位永远判「不在光环内」、稳定锚就挡不住它被贴状态。所以按 `kind` 分开：
+ *   · `status`（以及 `kill` / `mind` 等）→ 用 `inRealityAnchorAuraAt(state, board, x, y, footprint)`
+ *     按格子判，**不看 hp**；
+ *   · 其余（`damage` / `displace`）→ 照旧 `inRealityAnchorAura`（hp<=0 早返回 false）。
+ */
+function anchorAuraForTarget(s: GameState, target: Unit, viaKind?: string): boolean {
+  if (viaKind === 'status') {
+    return inRealityAnchorAuraAt(s, boardIdOf(target), target.x, target.y, footprintOf(s, target));
+  }
+  return inRealityAnchorAura(s, target);
+}
+
 /** 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径） */
 export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
   if (u.hp <= 0) return false;
@@ -124,7 +141,8 @@ export function realityAnchorReject(c: {
     const board = boardIdOf(c.target);
     return inRealityAnchorAuraAt(c.state, board, c.target.x, c.target.y, 1);
   }
-  return inRealityAnchorAura(c.state, c.target);
+  /* 状态施加可以落在 hp=0 的单位身上（死亡终结的「身后事」）——按格子判，不看 hp */
+  return anchorAuraForTarget(c.state, c.target, c.kind);
 }
 
 /** 测试/调试：这条能力是不是稳定锚的光环能力 */
