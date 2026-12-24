@@ -723,7 +723,7 @@ export const abilityApi: AbilityApi = {
    * 收容扩展的 onUnitSpawned 调它：一只收容物生成时找 `@<兵种>` 这个席位，
    * 没有就 addSeat 开一个，然后把它的 owner 改成这个席位。幂等（custom 里记着）。
    */
-  adoptContainmentSeat: (s, unit, name, seatKey) => adoptContainmentSeat(s, unit, name, seatKey),
+  adoptContainmentSeat: (s, unit, name, seatKey, color) => adoptContainmentSeat(s, unit, name, seatKey, color),
   /* 拿掉一个席位（2026-12-20）：海鳗记忆修改光环新建的空阵营靠它清理 */
   removeSeat: (s, id) => removeSeat(s, id),
   /*
@@ -883,7 +883,7 @@ export function fireUnitSpawnedForNew(s: GameState): void {
  *
  * 返回它认领到的席位（失败时保持原 owner 并返回 null）。
  */
-export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string, seatKey?: string): PlayerId | null {
+export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string, seatKey?: string, color?: string): PlayerId | null {
   const c = (unit.custom ??= {});
   if (typeof c['containment:seat'] === 'string') {
     markContainmentSeat(s, c['containment:seat'] as PlayerId);
@@ -899,6 +899,7 @@ export function adoptContainmentSeat(s: GameState, unit: Unit, name?: string, se
         priority: -1,
         team: seatId,
         name: name ?? nameOfUnitType(s, unit.type),
+        color,
       });
       seat = r.seat;
     } catch {

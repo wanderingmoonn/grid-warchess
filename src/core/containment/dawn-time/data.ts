@@ -43,6 +43,11 @@ export const GEL = 'gel-lump';
 /** 「凝胶团块」的独立席位 */
 export const DAWN_TIME_SEAT_KEY = '@dawn-time';
 export const DAWN_TIME_SEAT_NAME = '破晓之时';
+/**
+ * 破晓之时阵营的颜色（席位 `Seat.color`，作者 2026-12-24 晚定：「肉色」）。
+ * 取 `#e8b89a`（浅肉粉：深色底上不发灰，也不和 A 的 `#a64b40`、烤面包机的 `#c98a45` 撞）。
+ */
+export const DAWN_TIME_SEAT_COLOR = '#e8b89a';
 /** 凝胶团块的单兵 AI profile id */
 export const GEL_AI_PROFILE_ID = 'gel-lump';
 

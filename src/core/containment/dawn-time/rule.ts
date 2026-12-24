@@ -16,7 +16,7 @@
  */
 import type { Expansion } from '../../expansions.ts';
 import type { AbilityDef } from '../../abilities.ts';
-import { GEL, GEL_DEF, DAWN_TIME, DAWN_TIME_SEAT_KEY, DAWN_TIME_SEAT_NAME } from './data.ts';
+import { GEL, GEL_DEF, DAWN_TIME, DAWN_TIME_SEAT_KEY, DAWN_TIME_SEAT_NAME, DAWN_TIME_SEAT_COLOR } from './data.ts';
 import {
   DAWN_TIME_ABILITY_DEF,
   DAWN_BORN_ABILITY_DEF,
@@ -66,7 +66,7 @@ export const DAWN_TIME_RULE: Expansion = {
     onUnitSpawned: (c) => {
       /* 只开子条目（不开整包）时，包的 onUnitSpawned 不会跑 → 这里按兵种 seat 自己认领 */
       if (c.unit.type !== GEL) return;
-      c.api.adoptContainmentSeat(c.state, c.unit, DAWN_TIME_SEAT_NAME, DAWN_TIME_SEAT_KEY);
+      c.api.adoptContainmentSeat(c.state, c.unit, DAWN_TIME_SEAT_NAME, DAWN_TIME_SEAT_KEY, DAWN_TIME_SEAT_COLOR);
     },
   },
 };

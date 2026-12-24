@@ -332,7 +332,7 @@ export interface AbilityApi {
    * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
    * 幂等；已有结果记在 `custom['containment:seat']`。
    */
-  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string): PlayerId | null;
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string, color?: string): PlayerId | null;
   /**
    * 把一个席位从这一局**拿掉**（2026-12-20，给海鳗记忆修改光环清理空的新阵营用）。
    *

@@ -22,6 +22,7 @@ import {
   DAWN_ASSIMILATE_ABILITY,
   DAWN_CALL_ABILITY,
   GEL,
+  DAWN_TIME_SEAT_COLOR,
 } from '../../../src/core/containment/dawn-time/index.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 import { REALITY_ANCHOR } from '../../../src/core/containment/reality-anchor/index.ts';
@@ -223,6 +224,17 @@ export function run() {
       '有建筑时朝建筑去（不打身边的兵）',
     );
     assert.ok(!c2.actions.some((a) => a.type === 'ATTACK' && a.targetId === enemy.id), '有建筑时不打兵');
+  });
+
+  test('破晓之时席位带上自己的颜色（肉色），不是没上色的默认灰', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 6, 6);
+    u.hp = 1;
+    const r = endTurn(s);
+    const seat = r.seats?.find((x) => x.id === '@dawn-time');
+    assert.ok(seat, '破晓之时席位开出来了');
+    assert.ok(typeof seat.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(seat.color), '席位带了颜色');
+    assert.equal(seat.color, DAWN_TIME_SEAT_COLOR, '照常量写进席位（改了色号测试该提醒）');
   });
 }
 
