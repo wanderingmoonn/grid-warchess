@@ -17317,9 +17317,12 @@ await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中�
     first.tab('deploy');
     first.click('[data-zone-id="zone-e5"]');
     first.act('zone-start');
-    const s = first.debug.state();
+    let s = first.debug.state();
     // 出勤是异步开局的：等局面真的建好（w 有值、lootKeys 有值）再断言
-    for (let i = 0; i < 40 && (s.w !== 32 || s.lootKeys === undefined); i++) await new Promise((r) => setTimeout(r, 25));
+    for (let i = 0; i < 40 && (s.w !== 32 || s.lootKeys === undefined); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = first.debug.state();
+    }
     assert.equal(s.w, 32);
     const scenario = zoneScenario(EXTRACT_ZONES[4], first.saved().run!.seed);
     assert.equal(s.chests?.length, 8 + scenario.mutator.chestDelta);
@@ -17327,7 +17330,7 @@ await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中�
     assert.equal(first.w.document.querySelector('#rogue-strip .rogue-chip')?.textContent,
       scenario.biome.name + ' · ' + scenario.mutator.name);
     assert.ok(s.units.some(u => u.lootGuard));
-    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 6 回合后/);
+    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 8 回合后/);
     const squad = s.units.filter(u => u.rosterUid);
     assert.equal(squad.length, 3);
     assert.ok(first.w.document.querySelector('[data-rogue-evac].is-off'));
@@ -17347,10 +17350,13 @@ await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中�
   const { w, debug, saved, act, click, tab , start } = extractWindow(emptyProfile(), raw);
   await start();
   try {
-    const s = debug.state();
-    assert.equal(s.picked, undefined, '箱子不再记 picked 账');
+    let s = debug.state();
     // 2026-12-21：续盘的恢复是异步的（从 raw 重建局面），等 lootKeys 回家再断言
-    for (let i = 0; i < 40 && s.lootKeys === undefined; i++) await new Promise((r) => setTimeout(r, 25));
+    for (let i = 0; i < 40 && s.lootKeys === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = debug.state();
+    }
+    assert.equal(s.picked, undefined, '箱子不再记 picked 账');
     assert.equal(s.lootKeys, 1 + zoneScenario(EXTRACT_ZONES[4], saved().run!.seed).mutator.bonusKeys);
     assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*战区侦察/);
     const unit = s.units.find(u => (u.items ?? []).some((it: { slot: string }) => it.slot === 'gear') && u.rosterUid)!;

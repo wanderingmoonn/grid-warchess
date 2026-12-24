@@ -23,7 +23,7 @@ import {
   maxEraForPacks, missingPacksForUnit, normalizeExpeditionPacks, resolveUnitDef,
 } from '../../src/core/roguelike/packs.ts';
 import {
-  ERA6_ZONE, ERA7_ZONE, ERA8_ZONE, extractPermitsByEra, extractZonesFor, pickPermitWeighted, firstWaveTurn, spawnZoneReinforcement,
+  ERA6_ZONE, ERA7_ZONE, ERA8_ZONE, extractPermitsByEra, extractZonesFor, pickPermitWeighted, firstWaveTurn, spawnZoneReinforcement, waveInterval,
   bindZoneAiAnchors, EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests, zoneHeroPermitPool, zonePermitPool, zoneScenario,
 } from '../../src/core/roguelike/zones.ts';
 import {
@@ -241,7 +241,7 @@ test('六种地貌、五种局势、四面出生，所有陆地、箱子、守�
   }
 });
 
-test('五个战区通过关卡校验，实建对局只有对应时代的守军', () => {
+test('五个战区通过关卡校验，高时代外围上一时代、深处本时代混编且超远程限额', () => {
   assert.deepEqual(EXTRACT_ZONES.map(z => z.size), [16, 18, 20, 24, 32]);
   for (const z of EXTRACT_ZONES) {
     assert.equal(zoneById(z.id), z);
@@ -252,7 +252,21 @@ test('五个战区通过关卡校验，实建对局只有对应时代的守军',
     const s = createMatch({ ...DEFAULT_CONFIG, level, extractZoneId: z.id }, 37);
     assert.equal(s.config.extractZoneId, z.id);
     assert.ok(s.cities.some(c => c.owner === 'A'));
-    assert.ok(s.units.length && s.units.every(u => u.owner === 'B' && s.unitTypes[u.type].era === z.era));
+    const outerEra = Math.max(1, z.era - 1);
+    assert.ok(s.units.length > 0);
+    for (const u of s.units) {
+      assert.equal(u.owner, 'B');
+      const isOuter = u.custom?.unitAiProfile === 'core:patrol' || u.custom?.unitAiProfile === 'core:hunter';
+      assert.equal(s.unitTypes[u.type].era, isOuter ? outerEra : z.era);
+    }
+    // 连续多颗种子校验 E5 深处超远程炮兵（射程 >= 6）单图最多 1 台
+    if (z.era === 5) {
+      for (let seed = 1; seed <= 30; seed++) {
+        const l5 = buildZoneLevel(z, seed);
+        const longRange = (l5.deploy?.B ?? []).filter(u => (resolveUnitDef(u.type)?.range ?? 1) >= 6);
+        assert.ok(longRange.length <= 1, `E5 seed=${seed} 超远程炮兵不应超过 1 台`);
+      }
+    }
     const chests = zoneChests(s, z, 37);
     assert.equal(chests.length, z.chestCount + zoneScenario(z, 37).mutator.chestDelta);
     assert.equal(new Set(chests.map(c => [c.x, c.y].join())).size, chests.length);
@@ -771,7 +785,8 @@ test('战区猎手布防、清场加速、追兵波次间隔和落点', () => {
       const ratio = (Math.abs(h.x - cx) + Math.abs(h.y - cy)) / max;
       assert.ok(ratio >= 0.50 && ratio <= 0.85);
     }
-    assert.equal(firstWaveTurn(z), [9, 9, 11, 13, 13][z.era - 1]);
+    assert.equal(firstWaveTurn(z), [9, 9, 11, 13, 17][z.era - 1]);
+    assert.equal(waveInterval(z), [6, 6, 6, 7, 8][z.era - 1]);
     assert.equal(tickRaidEscalation(s, ctx).nextWaveTurn, firstWaveTurn(z));
     s.units = [{ ...hunters[0], lootGuard: true }];
     s.chests = zoneChests(s, z, 42);
@@ -779,22 +794,26 @@ test('战区猎手布防、清场加速、追兵波次间隔和落点', () => {
     assert.equal(tickRaidEscalation(s, ctx).accelerated, false);
     s.turn += 2;
     s.current = 'B';
+    const outerEra = Math.max(1, z.era - 1);
+    const step = waveInterval(z);
     for (let wave = 1; wave <= 3; wave++) {
       const copy = structuredClone(s);
       const result = tickRaidEscalation(s, ctx);
       assert.equal(result.alertLevel, wave);
-      assert.equal(result.nextWaveTurn, s.turn + 6);
+      assert.equal(result.nextWaveTurn, s.turn + step);
       assert.equal(result.spawned.length, wave === 3 ? 3 : 2);
       assert.deepEqual(result.spawned, spawnZoneReinforcement(copy, z, run.seed, wave));
-      for (const u of result.spawned) {
+      for (const [idx, u] of result.spawned.entries()) {
         assert.equal(u.custom?.raidWave, wave);
         assert.equal(u.custom?.aiLeash, undefined);
+        const expectedEra = wave === 1 || (wave === 2 && idx === 0) ? outerEra : z.era;
+        assert.equal(s.unitTypes[u.type].era, expectedEra);
         assert.equal(s.units.filter(v => v.x === u.x && v.y === u.y).length, 1);
         assert.ok(!s.chests.some(c => c.x === u.x && c.y === u.y));
         assert.ok(Math.abs(u.x - s.cities[0].x) + Math.abs(u.y - s.cities[0].y) >= 6);
       }
       assert.equal(tickRaidEscalation(s, ctx).spawned.length, 0);
-      s.turn += 6;
+      s.turn += step;
     }
   }
 });
@@ -1053,9 +1072,12 @@ test('二期扩展：修真军衔境界联动、E7/E8终局战区级联依赖与
   assert.ok(cultLvl.ok);
   const cs = createMatch({ ...DEFAULT_CONFIG, level: cultLvl.level, expansionIds: ['cultivation'], extractZoneId: EXTRACT_ZONES[3].id }, 17);
   bindZoneAiAnchors(cs, EXTRACT_ZONES[3]);
-  // 敌方高时代修真守军应按战区时代初始化境界
-  const enemyCult = cs.units.find(u => u.owner === 'B' && isCultivatorUnit(cs, u));
-  if (enemyCult) assert.equal(getRank(enemyCult), 3);
+  // 敌方高时代修真守军按内外纵深分层初始化境界（外围低 1 档，深处维持 era-1）
+  for (const u of cs.units) {
+    if (u.owner !== 'B' || !isCultivatorUnit(cs, u)) continue;
+    const isOuter = u.custom?.unitAiProfile === 'core:patrol' || u.custom?.unitAiProfile === 'core:hunter';
+    assert.equal(getRank(u), isOuter ? 2 : 3);
+  }
 
   const city = cs.cities[0];
   const { run } = deploySquadForRaid(p, [cult.uid!], 17)!;

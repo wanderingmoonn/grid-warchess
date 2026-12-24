@@ -14,7 +14,7 @@ import { getExp, totalHpBonusForRank } from '../cultivation/progression.ts';
 import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
 import { registerRankVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
-import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
+import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, waveInterval, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
 import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, chestGoldRate, expeditionGear, itemRarity, lootFrom, padGear } from './items.ts';
 import { addItem, canAddItem, itemDefIn, itemsOf, removeItem, slotCapOf, slotUsedOf } from '../items.ts';
 import { itemDropFrom, isItemDrop, ITEM_DROP_PREFIX } from '../item-actions.ts';
@@ -224,7 +224,7 @@ export function tickRaidEscalation(state: GameState, ctx: RunnerCtx) {
   // 无兵时引擎可能直接跳回 A，不能一直等待 B。
   if (state.turn >= raid.nextWaveTurn && (state.current === 'B' || cleared)) {
     spawned.push(...spawnZoneReinforcement(state, zone, ctx.run.seed, ++raid.alertLevel));
-    raid.nextWaveTurn = state.turn + 6;
+    raid.nextWaveTurn = state.turn + waveInterval(zone);
   }
   return { spawned, alertLevel: raid.alertLevel, nextWaveTurn: raid.nextWaveTurn, accelerated };
 }
