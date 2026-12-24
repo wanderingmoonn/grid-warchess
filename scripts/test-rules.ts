@@ -17298,14 +17298,14 @@ test('TOGGLE_RULE：关包不回滚已落地数值、不动 unitTypes；开包�
   assert.deepEqual(r6.state.config.expansionIds, s4.config.expansionIds, '关一个本来就没开的规则：不改变配置');
 });
 
-test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 依赖拒绝）', () => {
+test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 关包级联关掉依赖它的包）', () => {
   /*
    * 2026-12-20（R2 / D 步）：粒度到「包」和「子条目」都行。
    *  · 默认配置 `['tactics','bloodbath','turn-order-comp']` 再开一条子条目 `trench` 能生效；
    *  · 整包开着时关掉其中一条子条目 → 变成「包 + 其余子条目」（包本身不再算整开）；
    *  · 开有前置的包（`armor-era7` 要 `pack-contemporary`）→ 前置一起开；
    *  · 开冲突的包（`cultivation` ↔ `city-works`）→ 拒绝；
-   *  · 关还有别的包依赖的前置 → 拒绝。
+   *  · 关还有别的包依赖的前置 → 不拦，连带把依赖它的包一起关掉（2026-12-24 改）。
    */
   // ① 默认配置下再开一条子条目
   const s1 = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 31);
@@ -17339,11 +17339,19 @@ test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包
   assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
   assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
 
-  // ⑤ 关还有依赖的前置 → 拒绝
+  // ⑤ 关还有依赖的前置 → 连带把依赖它的包一起关掉（2026-12-24 作者要求：不拦住，级联关）
   const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });
   const r5 = applyAction(s5, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
-  assert.equal(r5.ok, false, '还有装甲时代依赖它：要拒绝');
-  assert.ok(!r5.ok && r5.reason.includes('装甲时代'), `拒绝要指名依赖者，实际：${!r5.ok ? r5.reason : ''}`);
+  assert.equal(r5.ok, true, '关前置不再被拦：直接关掉');
+  assert.ok(!activeExpansions(r5.state).some((e) => e.id === 'pack-contemporary'), '前置关了');
+  assert.ok(!activeExpansions(r5.state).some((e) => e.id === 'armor-era7'), '依赖它的装甲时代也被连带关掉');
+  // 传递链：关「信息化」把依赖它的「聚变时代」（requires armor-era7 也要经过 armor-era7）一起关
+  const s5b = fresh({ expansionIds: ['pack-contemporary', 'armor-era7', 'armor-era8'] });
+  const r5b = applyAction(s5b, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
+  assert.equal(r5b.ok, true);
+  assert.ok(!activeExpansions(r5b.state).some((e) => e.id === 'pack-contemporary'), '信息化关了');
+  assert.ok(!activeExpansions(r5b.state).some((e) => e.id === 'armor-era7'), '装甲时代连带关掉');
+  assert.ok(!activeExpansions(r5b.state).some((e) => e.id === 'armor-era8'), '聚变时代（传递依赖）也连带关掉');
 
   // ⑥ 回放能重演：动作序列里有 TOGGLE_RULE
   const s6 = fresh({ expansionIds: ['trench'] });

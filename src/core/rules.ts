@@ -10426,7 +10426,15 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
   /* 战报：说清楚「哪条规则生效 / 失效了」——随动作进回放 */
   const who = by ?? s.current;
   const name = expansionNameOf(ruleId);
-  const text = on ? `${name} 开始生效` : `${name} 失效`;
+  /* 关包时如果连带把依赖它的包也关了（2026-12-24），战报里点一句，别让人以为无缘无故没了 */
+  const cascaded = !on
+    ? plan.closed.filter((id) => !!expansionById(id) && expansionNameOf(id) !== name)
+    : [];
+  const text = on
+    ? `${name} 开始生效`
+    : cascaded.length > 0
+      ? `${name} 失效（连带关掉依赖它的：${cascaded.map((id) => expansionNameOf(id)).join('、')}）`
+      : `${name} 失效`;
   pushLog(s, who, text, true);
   /*
    * 「规则生效时」钩子（2026-12-20 R2 / E 步）：只在**开**的那一下调，按 `plan.opened`

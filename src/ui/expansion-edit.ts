@@ -9,8 +9,12 @@
  *   · 只列 `availableExpansions()`（`hidden` 的探针不出现）；
  *   · 带子条目的包：一张父卡 + 子勾选框（`data-subrule` 标明归属）；
  *   · 父卡勾上 = 整包开；只勾部分子条目 = 写「包 id + 那几条」。
+ *
+ * 勾选先改**草稿**（`draftIds`），点「完成」才真正应用到这一局（2026-12-24 用户：
+ * 每改一次就重绘会把滑条弹回最上面）。重绘时也会记住并恢复滚动位置。
  */
-import { availableExpansions, expansionById } from '../core/expansions.ts';
+import { availableExpansions, isKnownRuleId, ruleOnIds } from '../core/expansions.ts';
+import { planToggleRule } from '../core/rule-toggle.ts';
 import type { GameState } from '../core/types.ts';
 
 const esc = (t: string): string =>
@@ -29,9 +33,9 @@ export interface ToggleRuleResult {
 }
 
 export interface ExpansionEditOptions {
-  /** 当前对局的 state（读 expansionIds、刷新弹窗） */
+  /** 当前对局的 state（读 expansionIds） */
   getState: () => GameState;
-  /** 开关一条规则（包或子条目）——由 main 用 dispatch / applyAction 包装 */
+  /** 开关一条规则（包或子条目）——由 main 用 applyAction 包装 */
   toggleRule: (ruleId: string, on: boolean) => ToggleRuleResult;
   onClose?: () => void;
 }
@@ -40,6 +44,8 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
 
+  /* 草稿：打开的这一刻的 expansionIds 副本；勾选只改它，点「完成」才落到 state */
+  let draftIds: string[] = [...opts.getState().config.expansionIds];
   let note = '';
   let bad = false;
 
@@ -50,11 +56,11 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
 
   const renderCard = (e: ReturnType<typeof availableExpansions>[number], ids: readonly string[]): string => {
     const subs = (e.subRules ?? []).filter((r) => r.hidden !== true);
-    const packOpen = ids.includes(e.id);
+    const packOn = ids.includes(e.id);
     const listed = subs.filter((r) => ids.includes(r.id));
-    const partial = packOpen && listed.length > 0 && listed.length < subs.length;
-    const subOn = (rid: string): boolean => (packOpen && !partial) || ids.includes(rid);
-    const on = packOpen || subs.some((r) => ids.includes(r.id));
+    const partial = packOn && listed.length > 0 && listed.length < subs.length;
+    const subOn = (rid: string): boolean => (packOn && !partial) || ids.includes(rid);
+    const on = packOn || subs.some((r) => ids.includes(r.id));
     const subsHtml = subs.length === 0 ? '' : `
       <div class="expansion-sublist">
         ${subs.map((r) => {
@@ -78,8 +84,6 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
   };
 
   const body = (): string => {
-    const s = opts.getState();
-    const ids = s.config.expansionIds;
     const all = availableExpansions();
     const groupedIds = new Set<string>();
     const blocks = EXP_CATS.map((cat) => {
@@ -88,23 +92,26 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
       if (list.length === 0) return '';
       return `<div class="exp-group">
         <div class="exp-group-head"><span>${esc(cat.title)}</span></div>
-        <div class="expansion-list expansion-grid">${list.map((e) => renderCard(e, ids)).join('')}</div>
+        <div class="expansion-list expansion-grid">${list.map((e) => renderCard(e, draftIds)).join('')}</div>
       </div>`;
     }).filter(Boolean);
     const others = all.filter((e) => !groupedIds.has(e.id));
     if (others.length > 0) {
       blocks.push(`<div class="exp-group">
         <div class="exp-group-head"><span>奇幻与主题扩展</span></div>
-        <div class="expansion-list expansion-grid">${others.map((e) => renderCard(e, ids)).join('')}</div>
+        <div class="expansion-list expansion-grid">${others.map((e) => renderCard(e, draftIds)).join('')}</div>
       </div>`);
     }
     return `
-      <p class="field-hint">这里改的是<b>这一局</b>启用的扩展包和子条目（对局中途开/关）。勾选后立刻生效。</p>
+      <p class="field-hint">这里改的是<b>这一局</b>启用的扩展包和子条目（对局中途开/关）。改完点「完成」才真正应用。</p>
       ${note ? `<div class="${bad ? 'map-err' : 'map-ok'}">${esc(note)}</div>` : ''}
       <div class="exp-groups">${blocks.join('')}</div>`;
   };
 
+  /** 重绘弹窗，但把滚动位置恢复回去（不然每勾一下就弹回最上面） */
   const paint = (): void => {
+    const prevBody = mask.querySelector<HTMLElement>('.modal-body');
+    const scrollTop = prevBody?.scrollTop ?? 0;
     mask.innerHTML = `
       <div class="modal wide">
         <div class="modal-head">
@@ -113,9 +120,45 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
         </div>
         <div class="modal-body">${body()}</div>
         <div class="modal-foot">
-          <button class="btn btn-primary" data-act="close">完成</button>
+          <button class="btn btn-primary" data-act="done">完成</button>
         </div>
       </div>`;
+    const nextBody = mask.querySelector<HTMLElement>('.modal-body');
+    if (nextBody) nextBody.scrollTop = scrollTop;
+  };
+
+  /** 把草稿应用到这一局：按差异逐条走 TOGGLE_RULE（核心自己处理级联/前置） */
+  const commit = (): { ok: boolean; reason?: string } => {
+    /* 目标：让实际 state 的 expansionIds 变成 draftIds。
+     * 做法：先关掉草稿里没有的、再打开草稿里有的，反复直到收敛
+     * （关一个包会级联关掉依赖它的包，后面可能要再补开）。 */
+    for (let guard = 0; guard < 64; guard++) {
+      const cur = opts.getState().config.expansionIds;
+      // 要关的：当前开着、但草稿里不该开的
+      let changed = false;
+      for (const id of [...cur]) {
+        if (!isKnownRuleId(id)) continue;
+        if (!ruleOnIds(draftIds, id)) {
+          const r = opts.toggleRule(id, false);
+          if (!r.ok) return { ok: false, reason: r.reason };
+          changed = true;
+          break; // 改完重读 state 再判断（一轮只动一条，避免拿旧 cur）
+        }
+      }
+      if (changed) continue;
+      // 要开的：草稿里有、但当前没开的
+      for (const id of draftIds) {
+        if (!isKnownRuleId(id)) continue;
+        if (!ruleOnIds(cur, id)) {
+          const r = opts.toggleRule(id, true);
+          if (!r.ok) return { ok: false, reason: r.reason };
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return { ok: true };
+    }
+    return { ok: true };
   };
 
   mask.addEventListener('click', (e) => {
@@ -125,29 +168,38 @@ export function openExpansionEdit(opts: ExpansionEditOptions): void {
       return;
     }
     const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
-    if (act === 'close') {
+    if (act === 'done' || act === 'close') {
+      if (act === 'done') {
+        const res = commit();
+        if (!res.ok) {
+          bad = true;
+          note = res.reason ?? '这条规则不能这样开关';
+          paint();
+          return;
+        }
+      }
       close();
       return;
     }
     const input = target.closest<HTMLInputElement>('input[type="checkbox"][data-exp]');
     if (!input) return;
+    /* 只改草稿（和核心的 planToggleRule 同一套口径：开包补前置、关包级联关依赖），
+     * 不碰 state、不重绘整张表，所以滑条不会跳回顶部。 */
     const id = input.dataset.exp!;
     const on = input.checked;
-    const res = opts.toggleRule(id, on);
-    if (!res.ok) {
+    const plan = planToggleRule(draftIds, id, on);
+    if (!plan.ok) {
       bad = true;
-      note = res.reason ?? '这条规则不能这样开关';
+      note = plan.reason;
       paint();
       return;
     }
     bad = false;
     note = '';
+    draftIds = plan.ids;
     paint();
   });
 
   paint();
   document.body.appendChild(mask);
 }
-
-/* 导出给测试 / 未来复用：这个 id 是不是一个合法的包（避免未使用 import 报错） */
-export const expansionNameById = (id: string): string | undefined => expansionById(id)?.name;

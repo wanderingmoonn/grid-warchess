@@ -7822,8 +7822,9 @@ check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），�
   assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
 });
 
-check('上帝模式「世界修改 → 修改扩展包…」：弹窗列出扩展包，勾选/取消直接改这一局的规则', () => {
-  /* 2026-12-24：世界修改页多了「修改扩展包…」按钮（弹窗里走 TOGGLE_RULE 开/关扩展）。 */
+check('上帝模式「世界修改 → 修改扩展包…」：弹窗列出扩展包，勾选先改草稿，点「完成」才落到这一局', () => {
+  /* 2026-12-24：世界修改页多了「修改扩展包…」按钮（弹窗里走 TOGGLE_RULE 开/关扩展）。
+   * 勾选只改草稿、点「完成」才应用（用户：每改一次就重绘会让滑条弹回最上面）。 */
   const st = godArena(424254);
   const w = bootWith(st);
   const d = w.document;
@@ -7843,15 +7844,20 @@ check('上帝模式「世界修改 → 修改扩展包…」：弹窗列出扩�
   const expIds = [...modal!.querySelectorAll<HTMLInputElement>('input[data-exp]:not([data-subrule])')].map((el) => el.dataset.exp);
   assert.ok(expIds.includes('containment'), '弹窗里列出收容包');
   assert.ok(!expIds.some((id) => /probe/.test(id ?? '')), '弹窗里不出现验收探针');
-  // 勾上收容包 → 这一局 config.expansionIds 多了 containment；弹窗里出现它的正式子条目「半衰期」
+  // 勾上收容包 → 草稿改、这一局暂时没变（还没点完成）；弹窗里出现正式子条目「半衰期」
   const packBox = modal!.querySelector<HTMLInputElement>('input[data-exp="containment"]:not([data-subrule])')!;
-  packBox.click(); // 勾上（click() 走完整默认行为：把 checked 翻成 true 再触发 click）
-  assert.ok(saved().config.expansionIds.includes('containment'), '勾上收容包 → 这一局开了它');
+  packBox.click();
+  assert.ok(!saved().config.expansionIds.includes('containment'), '勾上收容包只改草稿：点完成之前这一局还不变');
   assert.ok(d.querySelector('.modal-mask [data-exp="halving"][data-subrule="containment"]'), '收容包下面出现正式子条目「半衰期」');
-  // 取消勾选 → 关掉
-  const packBox2 = d.querySelector<HTMLInputElement>('.modal-mask input[data-exp="containment"]:not([data-subrule])')!;
-  packBox2.click(); // 取消勾选
-  assert.ok(!saved().config.expansionIds.includes('containment'), '取消勾选 → 这一局关掉它');
+  // 点「完成」→ 草稿真正落到这一局
+  click('.modal-mask [data-act="done"]');
+  assert.ok(saved().config.expansionIds.includes('containment'), '点完成 → 这一局开了收容包');
+  assert.equal(d.querySelector('.modal-mask'), null, '点完成后弹窗关闭');
+  // 再打开、取消勾选、点完成 → 关掉
+  click('#side [data-act="god-exp-edit"]');
+  d.querySelector<HTMLInputElement>('.modal-mask input[data-exp="containment"]:not([data-subrule])')!.click();
+  click('.modal-mask [data-act="done"]');
+  assert.ok(!saved().config.expansionIds.includes('containment'), '取消勾选并点完成 → 这一局关掉它');
 });
 
 check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种之前；点时代就直接拿城市笔刷', () => {

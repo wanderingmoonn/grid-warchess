@@ -212,19 +212,32 @@ export function planToggleRule(ids: readonly string[], ruleId: string, on: boole
         }
       } else {
         if (packActive(p, pack)) {
-          /* 关之前看谁依赖它（requires 指着这个包） */
-          const dependents = activePacks(p)
-            .filter((id) => id !== pack.id)
-            .filter((id) => (expansionById(id)?.requires ?? []).includes(pack.id));
-          if (dependents.length > 0) {
-            return {
-              ok: false,
-              reason: `请先关掉依赖它的「${dependents.map((x) => expansionNameOf(x)).join('、')}」`,
-            };
-          }
+          /*
+           * 关之前：把依赖它的包**一起关掉**（2026-12-24 作者要求：不要拦住，要级联关）。
+           * 依赖可以成链（A requires B、C requires A → 关 B 要连 A、C 一起关），
+           * 所以做传递闭包：先关掉 `pack` 本身，再看所有还活着的包里谁的 requires
+           * 指向「已经被关掉的那些」，一并关掉，直到没有新的为止。
+           */
           p.packAll.delete(pack.id);
           p.packPartial.delete(pack.id);
           for (const r of pack.subRules ?? []) p.looseSubs.delete(r.id);
+          const closedPacks = new Set<string>([pack.id]);
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (const id of activePacks(p)) {
+              if (closedPacks.has(id)) continue;
+              const req = expansionById(id)?.requires ?? [];
+              if (!req.some((need) => closedPacks.has(need))) continue;
+              const dep = expansionById(id);
+              if (!dep) continue;
+              p.packAll.delete(dep.id);
+              p.packPartial.delete(dep.id);
+              for (const r of dep.subRules ?? []) p.looseSubs.delete(r.id);
+              closedPacks.add(dep.id);
+              grew = true;
+            }
+          }
         }
       }
     } else if (subOwner) {
