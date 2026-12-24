@@ -43,7 +43,7 @@
 |---|---|---|---|---|
 | 1 | **半衰期** | 每方回合开始时，获得经济单位结算之后，所有资源减半 | ✅ 完成（2026-12-24，D1） | §三 |
 | 2 | **破晓之时** | 不与城市/建筑重合的单位每回合受最大生命 50% 无视护甲伤害；因此死亡 → 原地生成「凝胶团块」（破晓之时阵营，拆城拆建筑） | ✅ 完成（2026-12-24，D2） | §四 |
-| 3 | **常态** | 连续 10 圈没有时代升级 / 兵种数量新纪录 → 之后每回合召唤一只随机收容物进场 | 🟡 方案已写，待作者拍板（2026-12-24） | §五 |
+| 3 | **常态** | 连续 10 圈没有时代升级 / 单位种类数新纪录 → 之后每回合召唤一只随机收容物进场 | 🟡 方案 V2 已按拍板重写（2026-12-24 晚），剩 4 个小值待定 | §五 |
 | 4 | **死亡终结** | 清场函数被拦截：hp 归 0 不死，获得永恒负面「身后事」，每回合积累 10×n² 疯癫度（n=死后时间）；疯癫度 > 血量 → 转「身后事」阵营，随机移动随机攻击 | ⬜ 待细化 | §六 |
 
 ---
@@ -240,88 +240,127 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 ---
 
-## 五、常态（第 3 条，详细方案 2026-12-24 · 待作者拍板，不开工）
+## 五、常态（第 3 条，详细方案 V2 · 2026-12-24 晚按作者拍板重写）
 
-**灵感原文**：如果持续 10 回合没有任何时代升级或者兵种数量创造新纪录，之后每回合召唤一个随机收容物进场。
+**灵感原文**：如果持续 10 回合没有时代升级或者兵种数量创造新纪录，之后每回合召唤一个随机收容物进场。
 
-### 5.1 一句话口径（先按这个写方案）
+> 2026-12-24 晚作者补充口径（已写进下面）：
+> 1. 「兵种数量创造新纪录」指代的是 **「单位的种类数数量」**——不是某种兵的数量；
+> 2. 「召唤收容物」就是和之前两种能召唤其他收容物的机制（螺旋路、资料卷）差不多；
+> 3. 10 圈写成**常量**方便调；被解除后，下一次还要再等 10 圈；
+> 4. 召唤要**参与信息深度裁决**，之前那两种也要，这次一起看看有没有漏；
+> 5. 给世界规则类收容物「常态」一项名为「**常态**」的能力，效果就是上述机制，**深度 101**；
+> 6. 查一下 3 种召唤机制能不能召唤世界规则类收容物进场（进场 = 启用该子条目）；「破晓之时」的主体是
+>    这条世界规则，凝胶团块是衍生物，按进场逻辑衍生物不被选中。
 
-- **计时单位 = 一圈（`state.round`，所有人各走一次算一圈）**。连续 **10 圈**里既没有「时代升级」也没有
-  「兵种数量创新高」→ 进入**持续状态**；进入之后**每个回合**（每人自己的回合开始时）召唤 1 只收容物进场，
-  直到重新出现一次「时代升级」或「兵种数量创新高」就**解除**（解除后计时重新从 0 开始）。
-- **"有事件"= 这一圈里发生过至少一次时代升级 / 兵种数量新高**，有一次就清零；不是"这一圈里持续有"。
+### 5.1 一句话口径（已拍板）
 
-### 5.2 三个 ⚠️ 待作者拍板（每条给了推荐 + 推荐理由）
+- **计时单位 = 一圈**（`state.round`，所有人各走一次算一圈；两人局 = A 一次 + B 一次）。
+  连续 **`NORMAL_QUIET_ROUNDS`（= 10）圈**里既没有「时代升级」也没有「单位种类数刷新纪录」→ 进入**持续状态**；
+  进入之后**每个阵营自己的回合开始时**召唤 1 只未进场的收容物进场；期间只要再出现一次
+  「时代升级」或「单位种类数刷新纪录」→ **解除**，计时从 0 重新数（下次还要再等 10 圈）。
+- 两个事件的判定口径（作者 2026-12-24 晚拍板）：
+  - **Q1 时代升级**：任何一座**有主的、非废墟的城**把 `city.era` 升高了（`applyCityUpgrade` 是唯一落点：
+    手动升级 `doUpgrade` 和进化顺带升城 `musouCityUpgrades` 都经过它；新建/易主不算）→ 算一次事件。
+  - **Q2 单位的种类数刷新纪录**：**某个阵营**在场的**单位种类数**（按 `u.type` 去重、只数 `hp > 0`、
+    不算建筑 `category === 'building'`；每方各记各的历史最高）> 该方历史最高 → 算一次事件。
+    - 口径按字面「单位的种类数数量」：数的是"种类有几种"，不是"某种兵有几只"；
+    - 开局时先把每方当前种类数记成初始最高（否则开局的两三种兵第一圈就"刷新纪录"）。
+  - **Q3「每回合」= 每个阵营自己的回合开始时**（`onTurnStart`，和半衰期/破晓之时同一个时机）。
 
-| # | 问题 | 推荐做法 | 备选 |
+### 5.2 「常态」能力（作者 2026-12-24 晚定）
+
+- 能力 id **`normal`**，名字「**常态**」，`infoDepth: 101`。
+- 它挂在哪里：世界规则子条目「常态」是一**条规则**，没有单位、没有席位——所以它和「破晓之光」等
+  一样是**世界规则自带的机制能力**（`NORMAL_RULE.abilities = [NORMAL_ABILITY_DEF]`，子条目的能力
+  已由 `ability-registry` 的 subRules 循环登记）。**它不被任何单位带着**，效果就是本节这套机制：
+  - 它的深度 101 有两个用处：① 作为「常态召唤」这次生成的 `sourceAbility`（见 5.4 生成裁决）；
+    ② 记在手册/词条上，让玩家查到「常态」是一条深度 101 的能力。
+- 能力文案：`常态：连续 10 圈没有时代升级或单位种类数新纪录，之后每回合召唤一只随机收容物进场。`
+
+### 5.3 召唤：沿用「螺旋路」「资料卷」的同一条路（作者：和之前两种差不多）
+
+- 走 `releaseUnfieldedContainment(s, api, at, by)`（`spiral-road/release.ts`）：
+  ① `unfieldedContainmentOf(s)` 扫全场列出**未进场**的收容物；
+  ② `api.hashPick` 随机挑一只（确定性随机，同一存档重放结果一致）；
+  ③ 取它的**主体形态**（`main`；没写退回 `forms[0]`）→ `api.releaseIntoMatch(s, kind, id, { at, by })`
+  → 核心 `fireExternalEnter` 走各收容物自己的落点声明（`placement-hooks.ts`）/ 默认落点。
+- **"进场"对世界规则类 = 启用这个子条目**（`fireExternalEnter` 的 `kind === 'rule'` 分支本来就走
+  `setRuleOn(s, id, true, by)`）。所以常态/螺旋路/资料卷都能把「半衰期」「破晓之时」「常态」本身
+  作为一次召唤结果放进场（启用 = 进场）。
+- **衍生物不被选中**：`buildUnfieldedCandidates()` 里「破晓之时」的主形态是 `{ kind: 'rule', id: 'dawn-time' }`
+  （`ANOMALY_MAIN` 已写），凝胶团块是它的形态之一；`releaseUnfieldedContainment` 取 `main` → 只会放规则本身。
+  常态的 `ANOMALY_MAIN` 加 `'normal': { kind: 'rule', id: 'normal' }`（它没有衍生物）。
+- 候选池空（所有收容物都进场了）→ 这一回合什么都不发生（不报错、不刷日志）。
+- 常态的召唤 `sourceAbility` = `normal`（深度 101）。
+
+### 5.4 信息深度裁决：三种召唤机制一起查（作者要求）
+
+**查的结果（现状）：**
+
+| 机制 | 落点怎么定 | 生成/落地时有没有 `sourceAbility` | 现在会不会过裁决 |
 |---|---|---|---|
-| Q1 | 「时代升级」指什么？ | **任何一座"有主的、非废墟的城"被升过时代**（`city.era` 变高：手动升级 `doUpgrade` 和进化顺带升城 `musouCityUpgrades` 都算；城易主/建城不算） | 只算玩家自己点的手动升级；或算"单位时代" |
-| Q2 | 「兵种数量创造新纪录」指哪个"兵种数量"？ | **某一方、某一种兵（按基础兵种去重）当前在场数量**，比**历史上最高的**还高 → 算新纪录。全场每方各记各的 | 全场单位总数；或某一方总兵力 |
-| Q3 | 「之后每回合」= 谁的回合？ | **每个阵营自己的回合开始时**（一圈里每家各召唤一次） | 只有一圈结束（第 1 席回合开始）召唤一次 |
+| **螺旋路**（走满 10 步触发） | `placement-hooks.ts` → `placeContainmentUnit` / `placeContainmentItem` / `placeContainmentTerrain` | ❌ 单位 `api.spawn(..., 'internal')` 没传来源（深度 0）；地形 `api.changeTerrain(...)` 没传来源（深度 0）；物品直接写 `state.drops` | ❌ 单位/地形都没带来源，物品没有裁决点 |
+| **资料卷·翻阅**（技能） | 同上（调用 `releaseUnfieldedContainment`） | ❌ 同上 | ❌ 同上 |
+| **常态**（本次新做） | 同上（调用 `releaseUnfieldedContainment`） | ✅ 传 `normal`（深度 101） | ✅ 走裁决 |
 
-> 推荐理由（按直白说法）：
-> - Q1 按"城变高级"理解最贴近灵感，且两个升级入口都已经在 `kill-*`/钩子旁边，最容易检测；
-> - Q2 按"某一种兵变多"理解才叫"兵种数量"——场上总数会被抓几个农民也刷纪录，太容易解；按基础兵种去重
->   是因为升星/改名不算一个新兵种；
-> - Q3 选"每家自己回合开始"是因为和「半衰期」「破晓之时」两条已做的规则**同一个时机**（`onTurnStart`），
->   不用新增核心钩子，而且"之后每回合召唤一个"字面就是每回合一次。
+结论：**之前两种（螺旋路、资料卷）漏了**——`placement-hooks.ts` 的三个 `placeContainment*` 都没有
+把「是谁在召唤」当 `sourceAbility` 传给 `api.spawn` / `api.changeTerrain`；只有破晓之时那三处生成带了来源。
 
-### 5.3 规则的完整口径（按推荐方案写；拍板后改表即可）
+**修法**：给「外部纳入」的外部进场链带一条**来源能力**，从 `releaseUnfieldedContainment` 一路传到
+`placeContainment*`：
+1. `ExternalEnterCtx` 加 `sourceAbility?: string`；`api.releaseIntoMatch(s, kind, id, opts)` 的 `opts` 加
+   `sourceAbility?`；`unfielded/releaseUnfieldedContainment` 的 `ReleaseApi.releaseIntoMatch` 同步加；
+2. 三种机制在调用 `releaseIntoMatch` 时传自己的来源：
+   - **常态** → `'normal'`（深度 101）；
+   - **螺旋路** → 它的异常能力（`SPIRAL_ROAD_ABILITY` 深度、或给它一个专门的触发来源能力，**待定**）；
+   - **资料卷** → 物品持有者能力 `dossier-holder`（给它填一个 `infoDepth`，**待定**，现状没填 = 0）。
+3. `placement-hooks.ts`：`placeContainmentUnit` 把 `sourceAbility` 传给 `api.spawn`（第 7 参，走既有
+   `rejectSpawnGate`）；`placeContainmentTerrain` 把 `sourceAbility` 传给 `api.changeTerrain`（走既有
+   `terrainChangeVeto`）；物品（`drops`）**没有生成裁决点**——要么给物品补一个（新裁决 kind），要么
+   明确物品不受生成裁决（待拍板）。
+4. 世界观一致：现实稳定光环（深度 100）挡的是 (0,100) 的生成；**常态深度 101 不会被光环挡**（>100 放行）——
+   这与「深度 101 的常态压过深度 100 的现实稳定」一致。螺旋路/资料卷的来源深度待定后，它们在
+   光环覆盖格落点是否被挡取决于此。
 
-1. **计时**：在**一圈结束时**（`doEndTurn` 里 `roundAdvanced === true` 那一下，复用已有变量）问一句：
-   这一圈里有没有发生过 Q1/Q2 的事件？没有 → 静默圈数 +1；有 → 静默圈数清 0。
-2. **进入常态**：静默圈数达到 **10** → 标记"常态生效中"；此后只要还静默就一直生效。
-3. **召唤**：生效期间，每个阵营自己的回合开始时（`onTurnStart`）**随机**从「未进场的收容物」里挑一只，
-   让它**自己声明落点**进场（`releaseUnfieldedContainment`，和「资料卷 · 翻阅」「螺旋路」完全同一条路）。
-   - 候选池 = `buildUnfieldedCandidates()` 里**未进场**的那些（`unfieldedContainmentOf` 扫全场判定）。
-   - 挑中的是"那只收容物的主体形态"（`main`），所以不会挑到凝胶团块/卵这种衍生物。
-   - 落点：沿用 `placement-hooks.ts` 各收容物自己的声明；没有声明的走默认（`at` 处或地图中心空格）。
-   - 随机：`api.hashPick` 确定性随机（同存档重放结果一致）。
-4. **解除**：生效期间一旦出现 Q1 或 Q2 事件 → 立刻解除，静默圈数从 0 重新数。
-5. **召唤不到**：候选池空（所有收容物都进场了）→ 这一回合什么都不发生（不报错、不刷日志）。
-6. **和别的规则的关系**：
-   - 「破晓之时」的凝胶团块是子条目带的兵种、算同一只收容物的形态，所以"破晓之时已开/凝胶在场"不会让它被
-     当成未进场再被常态化召唤（扫描按 `containment:anomaly` 归并，见 `release.ts`）。
-   - 「半衰期」的减半在收入结算后；「常态」的召唤在回合开始钩子里，两者顺序无冲突。
-   - **破晓之时 + 常态同时开**：破晓之时的钩子在 `onTurnStart` 先跑（`activeExpansions` 顺序 = `CONTAINMENT_SUB_RULES`
-     顺序：halving → dawn-time → normal）。若破晓之时先给单位打血、把某只打死了，常态的"未进场"扫描在同一个
-     回合开始里已经能看到新生成的凝胶团块——**建议**常态召唤排在破晓之时之后（本来就排在那儿，不用改）。
-   - 「半衰期」不参与常态的判定（不碰时代/兵数）。
+> 待作者拍板的小值：螺旋路、资料卷在「召唤落点」这一下用多深的能力当来源，以及物品落地要不要裁决（汇总在 §5.7）。
 
-### 5.4 实现落点（拍板后照这份动）
+### 5.5 实现落点（拍板后照这份动）
 
 | 文件 | 改什么 |
 |---|---|
-| `src/core/containment/normal/rule.ts`（新） | 导出 `NORMAL_RULE: Expansion`（`id: 'normal'`，名字「常态」），带 `hooks.onTurnStart`（召唤）和 `hooks.onRoundEnd?`（计时与解除；这是要新加的核心钩子，见下面）|
-| `src/core/containment/normal/state.ts`（新） | 计时/纪录/生效标记的读写（全放在 `state.custom['normal:...']` 一类命名空间里，**不动 `types.ts`**） |
-| `src/core/expansions.ts` + `rules.ts` | 新钩子 `onRoundEnd?`（`mergeHooks` 的 `VOID_HOOKS` 一起加）：在 `doEndTurn` 里 `roundAdvanced === true`（一圈走完）那一下调用 |
-| 事件检测点（核心，各 1 行） | Q1：`doUpgrade` 成功升城后 + `musouCityUpgrades` 落地后各调一次（通知「发生了时代升级」）；Q2：`api.spawn` 造出单位后（以及每回合开始扫一遍 `s.units`）算"某方某兵种在场数量 > 历史最高" → 通知「发生了新纪录」。两处都只调一个扩展可见的小钩子，具体计数在 `normal/state.ts` |
-| `src/core/containment/proving-rule.ts` | `CONTAINMENT_SUB_RULES` 加 `NORMAL_RULE`（排在 dawn-time 之后、探针之前）|
+| `src/core/containment/normal/data.ts`（新） | `NORMAL = 'normal'`、`NORMAL_ABILITY = 'normal'`、`NORMAL_DEPTH = 101`、`NORMAL_QUIET_ROUNDS = 10`（常量，方便调） |
+| `src/core/containment/normal/state.ts`（新） | 计时/历史最高种类数/生效标记，全放 `state.custom['normal:...']` 命名空间（**不动 `types.ts`、不 +存档版本号**） |
+| `src/core/containment/normal/rule.ts`（新） | `NORMAL_RULE: Expansion`（`id: 'normal'`，名字「常态」）：`abilities: [NORMAL_ABILITY_DEF]`、`hooks.onRoundEnd`（一圈走完：静默 +1 / 事件清零 / 达 10 进持续态）、`hooks.onTurnStart`（持续态且非收容物席位 → `releaseUnfieldedContainment`，来源 `normal`）、`hooks.onRuleEnabled`（开局/中途打开时初始化初始最高种类数） |
+| `src/core/expansions.ts` + `merge-hooks.ts` | 新钩子 `onRoundEnd?`（`VOID_HOOKS` 登记）；新事件通知 `onWorldEvent?`（或复用）给「升级/新纪录」用 |
+| `src/core/rules.ts` | ① `doEndTurn` 里 `roundAdvanced === true` 那一下调 `onRoundEnd`；② `applyCityUpgrade` 成功后通知「时代升级」；③ `api.spawn` 成功后 + 每回合开始扫一遍 `s.units` 算「某方单位种类数 > 历史最高」→ 通知「新纪录」 |
+| `src/core/containment/proving-rule.ts` | `CONTAINMENT_SUB_RULES` 加 `NORMAL_RULE`（排 dawn-time 之后、探针之前）|
 | `src/core/containment/index.ts` | `manualNotes` 加「## 常态」；`ANOMALY_MAIN` 加 `'normal': { kind: 'rule', id: 'normal' }` |
-| `scripts/tests/packs/normal.test.ts`（新） | 守规则用例：只开子条目能进；连续 10 圈无事件后每家回合开始召唤 1 只未进场收容物；期间有升级/兵数新高则清零；解除；候选池空时不报错 |
-| `public/manual-*.html` | `npm run manual` 一起提交 |
+| `placement-hooks.ts` / `rules.ts` / `spiral-road/release.ts` | §5.4 的来源能力贯通（`ExternalEnterCtx.sourceAbility`、`releaseIntoMatch opts`、`placeContainment*` 传 `api.spawn` / `api.changeTerrain`） |
+| `spiral-road/hooks.ts` / `dossier/skill.ts` | 调用 `releaseUnfieldedContainment` 时传各自的来源能力（值待拍板） |
+| `scripts/tests/packs/normal.test.ts`（新） | 守规则用例（见 §5.6）|
+| `public/manual-*.html` | `npm run manual` 同一次提交 |
 
-> 核心要新加的钩子：**只有"一圈结束"这一个时机**（`onRoundEnd`），事件通知另有一条（`onWorldEvent` 之类，
-> 两个调用点：升级落地后 / 新纪录成立后）。**不让规则层去猜**"是不是升级"——核心知道哪里是升级点。
-> 存档：新增的计数全写 `state.custom` 命名空间，**不改 `GameState.version`**（字段可选 + 缺省按 0 处理），
-> 不给 `save-migrate.ts` 加迁移。
+> 存档：新增计数全写 `state.custom` 命名空间，缺省按 0/开局初始化；**不改 `GameState.version`、不加迁移**。
 
-### 5.5 验收（待拍板后写具体数）
+### 5.6 验收
 
-1. 只开 `normal` 子条目能进对局；整包开时也在。
-2. 默认对局（没人升级、兵数不涨）第 10 圈结束后 → 常态生效；**下一圈**每方回合开始各召唤 1 只收容物。
-3. 中途升一级城（或某种兵比历史最高多 1 只）→ 静默圈数清零、常态解除。
-4. 所有收容物都在场时召唤静默（不报错）。
-5. 规则书收容册多「常态」小节；`npm run manual` 与代码同一次提交。
+1. 只开 `normal` 子条目能进对局；整包开时也在；`normal` 能力深度 = 101。
+2. 默认对局（没升级、种类数不涨）连续 10 圈结束 → 进入常态；**下一圈**每方回合开始各召唤 1 只未进场收容物。
+3. 中途升一级城（`applyCityUpgrade`）→ 静默清零、常态解除；之后再静默 10 圈才重新进入。
+4. 某方多了一种新兵（种类数 > 历史最高）→ 同样清零/解除。
+5. 所有收容物都在场时召唤静默（不报错）。
+6. 三种召唤机制（螺旋路 / 资料卷 / 常态）都传了来源能力；现实稳定光环覆盖的格子上：
+   常态（101）不被挡，来源深度 (0,100) 的会被挡。
+7. 世界规则型收容物（半衰期/破晓之时/常态）可以被三种机制"召唤进场"= 启用子条目；「破晓之时」被选中时启用的是规则本身、不是凝胶团块。
+8. 规则书收容册多「常态」小节；`npm run manual` 与代码同一次提交。
 
-### 5.6 还想问作者的几句
+### 5.7 还想请作者定的（小值）
 
-1. 召唤出来归谁？——按"资料卷/螺旋路"的既有做法：**收容物归它自己的席位**（`adoptContainmentSeat`），
-   不归任何玩家；除非作者想"召唤者所有"。
-2. "10 圈"是硬编码 10，还是要做成常量（`NORMAL_QUIET_ROUNDS`）方便调？
-3. 常态生效后，**一旦被解除**，下一次还要再等 10 圈？推荐：是（清零重数）。
-4. 常态的召唤要不要**参与信息深度裁决**（被现实稳定光环盖住的格子上，深度不够就被挡掉）？推荐：走
-   `api.spawn(..., sourceAbility)`，给一个 `常态` 能力（深度待定，比如 50）——这样和破晓之时的生成裁决一致。
+1. 螺旋路触发召唤时，来源能力用哪个、深度多少？（现状：触发是地形自己的异常效应，不是某条带深度的能力）
+2. 资料卷「翻阅」召唤时，来源能力 `dossier-holder` 的深度填多少？（现状 = 0）
+3. 物品型收容物从外面进来（落在 `drops` 上）没有"生成单位"这一步——要不要为它补一个生成裁决点（被现实稳定光环盖住的格子物品落不下来）？
+4. 「单位的种类数」里建筑算不算？（建议不算，只数战斗/经济/其它非建筑单位；若算建筑，城镇/塔也算一种。）
 
 ---
 
@@ -357,7 +396,7 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 1. ~~**半衰期**~~ ✅ 已完成（D1，2026-12-24）。
 2. ~~**破晓之时**~~ ✅ 已完成（D2，2026-12-24）。
-3. 常态（§五，先请作者拍板 ⚠️ 那几项）。
+3. 常态（§五 方案 V2 已按作者拍板重写；剩 §5.7 那 4 个小值待定后可开工）。
 4. 死亡终结（§六，先请作者拍板 A/B 与 ⚠️ 那几项）。
    （在 §六 的待拍板里，`第 2 条「破晓之时」同时开时谁优先` 也要到时定。）
 5. F 步：清理三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）；G 步：收尾 `npm run ci` 一轮。
