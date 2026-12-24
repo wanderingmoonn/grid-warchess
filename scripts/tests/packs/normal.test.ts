@@ -30,6 +30,7 @@ import {
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { unfieldedContainmentOf, setUnfieldedCandidateSource } from '../../../src/core/containment/spiral-road/index.ts';
 import { buildUnfieldedCandidates } from '../../../src/core/containment/index.ts';
+import { isNonContainmentSeatForKinds, unitKindsBySeat } from '../../../src/core/containment/normal/state.ts';
 
 /**
  * 一片平地、清掉城与单位；给 A、B 各摆一只哨兵兵（否则 `nextSeat` 认为「无城无兵」跳过 — 两人局里
@@ -152,6 +153,32 @@ export function run() {
     abilityApi.spawn(s, 'A', 'archer', 6, 3);
     assert.equal(normalStateOf(s).best['A'], 4, '新种类 → 历史最高变成 4');
     assert.equal(normalStateOf(s).sawEvent, true, '新纪录 → 算一次事件（这一圈不清零静默）');
+  });
+
+  test('种类数只统计非收容物阵营：收容物席位（@dawn-time 等）和收容物兵种不算新纪录', () => {
+    const s = flat(['normal', 'containment', 'dawn-time']);
+    initNormalState(s);
+    assert.ok(s.unitTypes['gel-lump'], '破了 dawn-time：凝胶团块兵种在本局');
+    /* ① 收容物自己的席位（@ 开头 / containment:seat）不算玩家阵营 */
+    assert.equal(isNonContainmentSeatForKinds(s, '@dawn-time'), false, '收容物独立席位不算非收容物阵营');
+    assert.equal(isNonContainmentSeatForKinds(s, 'A'), true, '普通玩家阵营算');
+    /* ② 给收容物席位放一只凝胶团块（兵种 traits containment:anomaly = dawn-time）：不进 best、不触发事件 */
+    const gel = place2(s, '@dawn-time', 'gel-lump', 9, 9);
+    gel.custom = { ...(gel.custom ?? {}), 'containment:seat': '@dawn-time' };
+    /* ③ 让另一只收容物（雕像是单位）也上场 */
+    place2(s, '@statue', 'statue', 7, 7);
+    assert.equal(unitKindsBySeat(s)['@dawn-time'] ?? 0, 0, '收容物席位不出现在种类数账上');
+    assert.equal(unitKindsBySeat(s)['@statue'] ?? 0, 0, '收容物席位不出现在种类数账上');
+    assert.equal(normalStateOf(s).best['@dawn-time'] ?? 0, 0, '收容物席位不占历史最高');
+    /* ④ 就算收容物兵种挂在玩家 A 名下（被转化等），也不算 A 的「新兵种」 */
+    const kindsBefore = unitKindsOf(s, 'A');
+    const g2 = place2(s, 'A', 'gel-lump', 10, 10);
+    assert.equal(unitKindsOf(s, 'A'), kindsBefore, '收容物兵种不算玩家阵营的新种类');
+    /* 玩家真多一种普通兵 → 才算新纪录 */
+    abilityApi.spawn(s, 'A', 'archer', 6, 4);
+    assert.equal(unitKindsOf(s, 'A'), kindsBefore + 1, '普通新兵种照常算');
+    assert.equal(normalStateOf(s).best['A'], kindsBefore + 1, '历史最高抬高');
+    assert.equal(normalStateOf(s).sawEvent, true, '新纪录 → 算一次事件');
   });
 
   test('世界规则型收容物可以被召进"场"= 启用该子条目；「破晓之时」被选中时启用规则本体、不是凝胶团块', () => {

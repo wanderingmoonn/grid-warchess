@@ -759,8 +759,10 @@ export function openSetupPanel(
     let mapDraft: FixedMap | null = null;
     let mapNote = '';
     let mapBad = false;
-    /** 扩展区的提示（目前只有"这两个包冲突"） */
+    /** 扩展区的提示（"这两个包冲突" / "级联取消"） */
     let expNote = '';
+    /** 这条提示是不是错误色（冲突/被禁 = true；「已连带取消」这种说明 = false） */
+    let expNoteIsBad = false;
 
     /*
      * 固定地图：内置四张 + 云端地图库里别人上传的那些。
@@ -858,6 +860,7 @@ export function openSetupPanel(
       packScope = scope;
       tab = 'expansions';
       expNote = '';
+        expNoteIsBad = false;
       resetScroll = true;
       paint();
     }
@@ -1357,7 +1360,7 @@ export function openSetupPanel(
           : '<div class="rogue-base" data-expedition-packs></div>'}
         </div>
         <div class="modal-foot start-foot">
-          <span class="pack-feedback${expNote ? ' is-bad' : ''}" role="status">${expNote ? esc(expNote) :
+          <span class="pack-feedback${expNote && expNoteIsBad ? ' is-bad' : ''}" role="status">${expNote ? esc(expNote) :
             standardPacks ? `本局已启用 ${enabledCount} 项扩展` : '远征配置随档案保存'}</span>
           <button class="btn btn-primary" data-act="packs-done">${returnToBrief ? '返回简报' : '完成'}</button>
         </div>` : '';
@@ -3162,6 +3165,7 @@ export function openSetupPanel(
           });
           appliedPreset = { id: `user:${found.id}`, settings: presetSettings() };
           expNote = '';
+        expNoteIsBad = false;
           paint();
           return;
         }
@@ -3227,6 +3231,7 @@ export function openSetupPanel(
         });
         appliedPreset = { id: preset, settings: presetSettings() };
         expNote = '';
+        expNoteIsBad = false;
         poolView = null;
         resetScroll = true;
         paint();
@@ -3291,6 +3296,7 @@ export function openSetupPanel(
       if (target.closest('[data-act="clear-pack-level"]')) {
         Object.assign(config, applyLevelToConfig(config, null));
         expNote = '';
+        expNoteIsBad = false;
         returnToBrief = false;
         paint();
         return;
@@ -4010,6 +4016,7 @@ export function openSetupPanel(
           config.mapStyle = 'random';
         }
         expNote = '';
+        expNoteIsBad = false;
         paint();
         return;
       }
@@ -4041,6 +4048,7 @@ export function openSetupPanel(
           expNote = `「${expansionById(id)?.name ?? id}」和「${clash
             .map((x) => expansionById(x)?.name ?? x)
             .join('、')}」冲突：两套规则会互相拆台。要选它，先取消上面那个。`;
+          expNoteIsBad = true;
           paint();
           return;
         }
@@ -4048,34 +4056,53 @@ export function openSetupPanel(
         const forbidden = added.find((pack) => config.level?.expansions?.forbid?.includes(pack));
         if (forbidden) {
           expNote = '这一关禁用了前置扩展「' + (expansionById(forbidden)?.name ?? forbidden) + '」。';
+          expNoteIsBad = true;
           paint();
           return;
         }
         expNote = '';
+        expNoteIsBad = false;
         config.expansionIds.push(...added);
         const unlocked = CHAPTERS.find(ch => ch.needsExpansion && added.includes(ch.needsExpansion));
         if (unlocked) newlyEnabledChapter = unlocked.id;
       } else {
-        const dependent = config.expansionIds.find((pack) => expansionById(pack)?.requires?.includes(id));
-        if (dependent) {
-          expNote = '请先取消依赖这个前置扩展的「' + (expansionById(dependent)?.name ?? dependent) + '」。';
-          paint();
-          return;
+        /*
+         * 2026-12-24 晚用户：取消一个扩展包时，**连带把依赖它的扩展包一起取消**（不再拦）。
+         * 和上帝弹窗的 `closePackCascade` 同一个口径：传递闭包——关掉 id 之后，凡是 `requires`
+         * 还指着已关包的也一起关，直到没有新的被关掉。
+         */
+        const closed = new Set<string>([id]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const pack of config.expansionIds) {
+            if (closed.has(pack)) continue;
+            const req = expansionById(pack)?.requires ?? [];
+            if (!req.some((need) => closed.has(need))) continue;
+            closed.add(pack);
+            grew = true;
+          }
         }
-        expNote = '';
+        const cascadedNames = [...closed]
+          .filter((x) => x !== id)
+          .map((x) => expansionById(x)?.name ?? x);
+        expNote = cascadedNames.length > 0 ? `已连带取消依赖它的「${cascadedNames.join('、')}」。` : '';
+        /* 「已连带取消」是说明、不是错误：别用红色错提示样式 */
+        expNoteIsBad = cascadedNames.length === 0;
         /*
          * 2026-12-24：父卡取消 = 关包本体，**同包的子条目也一起关**（用户要求：
          * 关闭包本体就把所有子条目一起关掉）。
          */
         const subsOfThis = subRulesOf(id).map((r) => r.id);
-        config.expansionIds = config.expansionIds.filter((x) => x !== id && !subsOfThis.includes(x));
+        config.expansionIds = config.expansionIds.filter((x) => !closed.has(x) && !subsOfThis.includes(x));
         if (CHAPTERS.some(ch => ch.id === newlyEnabledChapter && ch.needsExpansion === id)) {
           newlyEnabledChapter = undefined;
         }
         // 这一包的兵从名单里消失了，那些"关掉"的记录也就没了意义——
         // 留着的话，下次再把这一包勾回来，玩家会发现几条船还是关着的，
         // 而他上次关它们可能已经是好几局以前的事。
-        const gone = new Set((expansionById(id)?.units ?? []).map((u) => u.id));
+        /* 级联关掉的包（closed 里全部）的出勤记录一起清 */
+        const gone = new Set([...closed].flatMap((x) => (expansionById(x)?.units ?? []).map((u) => u.id)));
         if (gone.size > 0) {
           config.disabledUnits = (config.disabledUnits ?? []).filter((x) => !gone.has(x));
         }

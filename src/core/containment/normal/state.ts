@@ -5,6 +5,7 @@
  * 不改存档版本号、不加迁移：老存档读成 `undefined` 就按全 0 处理。
  */
 import type { GameState, PlayerId } from '../../types.ts';
+import { isContainmentSeat } from '../../ai-meta.ts';
 import { NORMAL_CUSTOM_KEY, freshNormalState, type NormalState } from './data.ts';
 
 /** 读常态状态（没有就返回一份全 0 的新状态——**不写回**；要改请用 `normalStateFor`） */
@@ -44,17 +45,47 @@ export function unitKindsOf(s: GameState, player: PlayerId): number {
   for (const u of s.units) {
     if (u.owner !== player) continue;
     if (u.hp <= 0) continue;
+    /* 收容物兵种（凝胶团块、雕像等）不算玩家阵营的「新兵种」 */
+    if (isContainmentUnitType(s, u.type)) continue;
     kinds.add(u.type);
     for (const it of u.items ?? []) if (it?.id) kinds.add(`item:${it.id}`);
   }
   return kinds.size;
 }
 
-/** 全部阵营此刻各自的种类数（含收容物席位；给初始化历史最高 / 新纪录检查用） */
+/**
+ * 这个席位算不算「收容物阵营」：席位自己报的 `containment:seat`（`adoptContainmentSeat` 打上的）、
+ * 以 `@` 开头的收容物系席位（如 `@dawn-time` / `@statue`），或单位上带 `containment:anomaly` 的。
+ *
+ * 2026-12-24 晚作者（「新兵种种类数纪录只统计非收容物阵营」）：
+ *   · 收容物自己的席位不算——它们不是玩家阵营，不该给常态计时「续命」或触发解除；
+ *   · 收容物单位（`traits['containment:anomaly']`）出的兵也不算纪录（就算挂在玩家名下，
+ *     比如被转化/召唤来的收容物形态），它进的是收容物的账，不是玩家阵营的「新兵种」。
+ */
+export function isNonContainmentSeatForKinds(s: GameState, seat: PlayerId): boolean {
+  if (seat.startsWith('@')) return false;
+  if (isContainmentSeat(s, seat)) return false;
+  return true;
+}
+
+/** 是不是「收容物」兵种（`traits['containment:anomaly']` 归属某只收容物的形态） */
+function isContainmentUnitType(s: GameState, type: string): boolean {
+  const t = s.unitTypes[type]?.traits?.['containment:anomaly'];
+  return typeof t === 'string' && t.length > 0;
+}
+
+/** 全部阵营此刻各自的种类数（**只统计非收容物阵营**；给初始化历史最高 / 新纪录检查用） */
 export function unitKindsBySeat(s: GameState): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const seat of s.seats ?? []) out[seat.id] = 0;
-  for (const u of s.units) if (!(u.owner in out)) out[u.owner] = 0;
+  for (const seat of s.seats ?? []) {
+    if (!isNonContainmentSeatForKinds(s, seat.id)) continue;
+    out[seat.id] = 0;
+  }
+  for (const u of s.units) {
+    if (!isNonContainmentSeatForKinds(s, u.owner)) continue;
+    if (isContainmentUnitType(s, u.type)) continue;
+    if (!(u.owner in out)) out[u.owner] = 0;
+  }
   for (const id of Object.keys(out)) out[id] = unitKindsOf(s, id);
   return out;
 }

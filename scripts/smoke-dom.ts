@@ -3653,9 +3653,13 @@ check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上�
   assert.match(box('dark-turmoil').closest('.expansion-item')!.textContent ?? '', /依赖：修真/);
   toggle('dark-turmoil', true);
   assert.equal(box('cultivation').checked, true);
+  /* 2026-12-24 晚用户：取消前置（修真）→ 连带取消依赖它的「黑暗动乱」（不再拦） */
   toggle('cultivation', false);
-  assert.equal(box('cultivation').checked, true);
-  toggle('dark-turmoil', false);
+  assert.equal(box('cultivation').checked, false, '修真被取消');
+  assert.equal(box('dark-turmoil').checked, false, '依赖它的黑暗动乱也一起被取消');
+  const note = doc.querySelector<HTMLElement>('.pack-feedback');
+  assert.ok(note?.textContent?.includes('黑暗动乱'), `要说明连带取消了谁，实际：${note?.textContent}`);
+  assert.ok(!note?.classList.contains('is-bad'), '级联取消是说明、不是错误');
   toggle('cultivation', false);
   click('[data-act="packs-done"]');
 });
