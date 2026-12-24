@@ -699,8 +699,8 @@ function paintImp(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: An
   drawGroundShadow(ctx, 0.8, sy, 6.2 * w.shadowScale, 2.2 * w.shadowScale, opts.airborne ? 0.2 : 0.3);
 
   ctx.save();
-  ctx.translate(0, w.lift);
-  ctx.rotate(w.pitch * 0.8);
+  ctx.translate(f ? (f.release - f.load) * 1.8 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.85);
 
   // 背后左右对称展翼（三段关节快拍收折）
   drawImpWing(ctx, m, 1, w);

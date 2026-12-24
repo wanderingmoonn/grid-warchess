@@ -1336,8 +1336,8 @@ function paintHarpy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   drawGroundShadow(ctx, 0.8, sy, 8.6 * w.shadowScale, 2.9 * w.shadowScale, opts.airborne ? 0.2 : 0.32);
 
   ctx.save();
-  ctx.translate(0, w.lift);
-  ctx.rotate(w.pitch * 0.75);
+  ctx.translate(f ? (f.release - f.load) * 2.2 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.85);
 
   // 1. 背后左右对称展翼（三段关节猛禽羽翼）
   drawHarpyWing(ctx, pal, m, 1, w);

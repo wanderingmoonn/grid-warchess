@@ -128,11 +128,14 @@ export function magicGlow(
   c.restore();
 }
 
-/** 飞行翼拍打或幽灵漂浮的连续相位 */
+/** 飞行翼拍打或幽灵漂浮的连续相位（优先响应战斗与行军，行军按体型速度比例慢拍蓄力） */
 export function flapPhase(o: AngledUnitPaintOpts, speed = 4.2, offset = 0): number {
+  if (o.combat) {
+    const t = o.combat.elapsed / Math.max(1, o.combat.motion.msPerSecond);
+    return t * speed * 1.35 + offset;
+  }
+  if (o.march) return o.march.travel * 0.022 * speed + offset;
   if (o.idle) return o.idle.wheel * speed + offset;
-  if (o.march) return o.march.travel * 0.24 + offset;
-  if (o.combat) return o.combat.elapsed * 0.011 * speed + offset;
   return offset;
 }
 
@@ -140,21 +143,21 @@ export function flapPhase(o: AngledUnitPaintOpts, speed = 4.2, offset = 0): numb
 export interface WingKinematics {
   animated: boolean;
   ph: number;
-  /** 兼容主挥拍值 ∈ [-1, 1]（+1 = 强力下拍底点，-1 = 高抬蓄力顶点） */
+  /** 兼容主挥拍值 ∈ [-1.3, 1.3]（正值 = 强力下拍底点，负值 = 高抬蓄力顶点） */
   stroke: number;
-  /** 肩关节主驱动 ∈ [-1, 1]（-1 高举蓄力，+1 深压下拍） */
+  /** 肩关节主驱动 ∈ [-1.3, 1.3]（负值高举蓄力，正值深压下拍） */
   shoulder: number;
-  /** 肘/腕关节滞后波 ∈ [-1, 1]（延迟 ~39°） */
+  /** 肘/腕关节滞后波 ∈ [-1.3, 1.3]（延迟 ~39°） */
   wristLag: number;
-  /** 翼尖/飞羽梢滞后鞭甩 ∈ [-1, 1]（延迟 ~76°） */
+  /** 翼尖/飞羽梢滞后鞭甩 ∈ [-1.3, 1.3]（延迟 ~76°） */
   tipLag: number;
-  /** 展翼/收折系数 ∈ [-1, 1]（+1 下拍满展迎风，-1 上抬内收减阻） */
+  /** 展翼/收折系数 ∈ [-1, 1.2]（正值下拍满展迎风，负值上抬内收减阻） */
   spread: number;
-  /** 下拍爆发气浪强度 ∈ [0, 1]（仅在强力下拍中后段触发） */
+  /** 下拍爆发气浪强度 ∈ [0, 1]（在强力下拍或攻击轰击瞬间触发） */
   gust: number;
   /** 滞后于下拍的机身升力起伏（像素，负值向上托起） */
   lift: number;
-  /** 随下拍推力产生的微妙胸脯仰俯角（弧度） */
+  /** 随下拍推力或攻击俯冲产生的胸脯仰俯角（弧度） */
   pitch: number;
   /** 地面投影随飞行高度微调的缩放系数 */
   shadowScale: number;
@@ -175,10 +178,10 @@ const STATIC_WING: WingKinematics = {
 };
 
 /**
- * 写实三段关节非对称振翅运动学：
- * - 通过 C∞ 周期相位扭曲实现「快而爆发的强力下拍（约 35%）+ 慢而内收的回抬蓄力（约 65%）」
- * - 肩 → 腕 → 翼尖三段相位递延，产生真实柔韧鞭甩与轮廓形变，彻底告别纸片平移与僵硬铰链
- * - 机身升力 lift 滞后于下拍爆发半拍，呈现厚重的空气反作用托举感
+ * 写实三段关节非对称振翅运动学（待机 / 重翼行军 / 战斗三段蓄力扑击全覆盖）：
+ * - 待机：C∞ 周期相位扭曲实现「快而爆发的下拍（35%）+ 慢而内收的回抬（65%）」
+ * - 行军：按体型速度慢拍推进，自动增强扫掠幅度、下拍气浪与前倾俯角，呈现巨翼破风力量感
+ * - 攻击：联动 pose.joints.front（蓄力 load → 巨翼高举怒张；出击 strike/release → 猛烈下拍鞭甩 + 冲击气浪）
  */
 export function wingStroke(
   o: AngledUnitPaintOpts,
@@ -188,22 +191,56 @@ export function wingStroke(
 ): WingKinematics {
   if (!o.idle && !o.march && !o.combat) return { ...STATIC_WING, ph: offset };
   const ph = flapPhase(o, speed, offset);
-  // 相位扭曲：下拍（ph≈0）瞬时角速度 1.66x，上抬（ph≈π）角速度 0.82x（爆发下拍 / 从容收翼）
-  const p = ph + 0.42 * Math.sin(ph) + 0.12 * Math.sin(2 * ph);
-  const dp = 1 + 0.42 * Math.cos(ph) + 0.24 * Math.cos(2 * ph);
-  const shoulder = Math.sin(p);
-  const wristLag = Math.sin(p - 0.68);
-  const tipLag = Math.sin(p - 1.32);
+  // 大翅膀行军时相位扭曲更深：下拍更有爆发力、回抬更从容厚重
+  const marchW = o.march ? Math.min(1, o.march.front.weight) : 0;
+  const skew1 = 0.42 + marchW * 0.12;
+  const p = ph + skew1 * Math.sin(ph) + 0.12 * Math.sin(2 * ph);
+  const dp = 1 + skew1 * Math.cos(ph) + 0.24 * Math.cos(2 * ph);
+  const powerMul = 1 + marchW * 0.28;
+
+  let shoulder = Math.sin(p) * powerMul;
+  let wristLag = Math.sin(p - 0.68) * powerMul;
+  let tipLag = Math.sin(p - 1.32) * (1 + marchW * 0.34);
   const vel = Math.cos(p) * dp;
-  const spread = Math.max(-1, Math.min(1, vel * 0.68));
-  const gust = Math.min(1, Math.max(0, Math.sin(p - 0.22) * Math.max(0, Math.cos(p))) / 0.35);
-  const lift = -Math.sin(p - 0.95) * bobAmp;
-  const pitch = Math.cos(p - 0.6) * 0.042;
+  let spread = Math.max(-1, Math.min(1.18, vel * (0.68 + marchW * 0.18)));
+  let gust = Math.min(
+    1,
+    (Math.max(0, Math.sin(p - 0.22) * Math.max(0, Math.cos(p))) / 0.35) * (1 + marchW * 0.45),
+  );
+  let lift = -Math.sin(p - 0.95) * bobAmp * (1 + marchW * 0.35);
+  let pitch = Math.cos(p - 0.6) * (0.042 + marchW * 0.024) + marchW * 0.085;
+
+  // 战斗攻击姿态三段关节联动：蓄力高举怒张 -> 扑击/吐息猛力下拍鞭甩 -> 余波回稳
+  const f = o.combat ? o.pose?.joints?.front : undefined;
+  if (f) {
+    const load = Math.max(0, Math.min(1, f.load));
+    const hit = Math.max(0, Math.min(1, Math.max(f.strike, f.release)));
+    const follow = Math.max(0, Math.min(1, f.follow));
+    const blend = Math.min(1, load * 1.15 + hit * 1.35 + follow * 0.45);
+    if (blend > 0.001) {
+      const atkShoulder = -1.22 * load + 1.32 * hit + 0.15 * follow;
+      const atkWrist = -0.88 * load + 1.08 * hit + 0.32 * follow;
+      const atkTip = -0.36 * load + 0.78 * hit + 0.52 * follow;
+      const atkSpread = Math.max(-0.5, Math.min(1.2, 0.75 * load + 1.18 * hit - 0.25 * follow));
+      const atkGust = Math.min(1, hit * 1.42 + follow * 0.25);
+      const atkLift = -1.85 * load + 1.15 * hit;
+      const atkPitch = -0.12 * load + 0.16 * hit;
+
+      shoulder = shoulder * (1 - blend) + atkShoulder * blend;
+      wristLag = wristLag * (1 - blend) + atkWrist * blend;
+      tipLag = tipLag * (1 - blend) + atkTip * blend;
+      spread = spread * (1 - blend) + atkSpread * blend;
+      gust = Math.max(gust, atkGust);
+      lift = lift * (1 - blend * 0.78) + atkLift * (blend * 0.78);
+      pitch = pitch * (1 - blend * 0.85) + atkPitch * (blend * 0.85);
+    }
+  }
+
   const shadowScale = 1 + (lift / Math.max(0.5, bobAmp)) * 0.085;
   return {
     animated: true,
     ph,
-    stroke: shoulder,
+    stroke: Math.max(-1.3, Math.min(1.3, shoulder)),
     shoulder,
     wristLag,
     tipLag,
@@ -304,22 +341,30 @@ export function drawWingGust(
   tilt = 0,
 ): void {
   if (gust < 0.08) return;
-  const drop = (1 - gust) * 3.2;
+  const g = Math.min(1, gust);
+  const drop = (1 - g) * 3.6;
   c.save();
   c.translate(x, y + drop);
   c.rotate(tilt);
   c.strokeStyle = color;
   c.lineCap = 'round';
-  c.globalAlpha *= gust * 0.48;
-  c.lineWidth = 1.05;
+  c.globalAlpha *= g * 0.54;
+  c.lineWidth = 1.15 + g * 0.35;
   c.beginPath();
-  c.ellipse(0, 0, rx * (0.85 + gust * 0.22), ry * (0.8 + gust * 0.2), 0, 0.18 * Math.PI, 0.82 * Math.PI);
+  c.ellipse(0, 0, rx * (0.86 + g * 0.26), ry * (0.82 + g * 0.24), 0, 0.16 * Math.PI, 0.84 * Math.PI);
   c.stroke();
-  c.globalAlpha *= 0.62;
-  c.lineWidth = 0.72;
+  c.globalAlpha *= 0.65;
+  c.lineWidth = 0.78;
   c.beginPath();
-  c.ellipse(0, 2.2, rx * (0.62 + gust * 0.2), ry * 0.65, 0, 0.22 * Math.PI, 0.78 * Math.PI);
+  c.ellipse(0, 2.3, rx * (0.64 + g * 0.22), ry * 0.68, 0, 0.2 * Math.PI, 0.8 * Math.PI);
   c.stroke();
+  if (g > 0.58) {
+    c.globalAlpha *= (g - 0.58) * 1.4;
+    c.lineWidth = 0.65;
+    c.beginPath();
+    c.ellipse(0, 4.4, rx * (1.02 + g * 0.18), ry * 0.72, 0, 0.22 * Math.PI, 0.78 * Math.PI);
+    c.stroke();
+  }
   c.restore();
 }
 

@@ -1088,8 +1088,8 @@ function paintEvilDragonKing(ctx: CanvasRenderingContext2D, pal: TeamClothPalett
   }
 
   ctx.save();
-  ctx.translate(0, w.lift);
-  ctx.rotate(w.pitch * 0.85);
+  ctx.translate(f ? (f.release - f.load) * 2.6 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.9);
 
   // 1. 宏大遮天双侧黑曜皇龙巨翼（三段关节沉重下拍 + 深渊紫焰气浪）
   drawEvilDragonWing(ctx, pal, m, 1, w);
@@ -1345,8 +1345,8 @@ function paintMagicDragon(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, 
   }
 
   ctx.save();
-  ctx.translate(0, w.lift);
-  ctx.rotate(w.pitch * 0.85);
+  ctx.translate(f ? (f.release - f.load) * 2.5 : 0, w.lift);
+  ctx.rotate(w.pitch * 0.9);
 
   // 1. 凌空展翼紫晶双魔翼（三段关节强力下拍 + 奥术风压气浪）
   drawMagicDragonWing(ctx, pal, m, 1, w);

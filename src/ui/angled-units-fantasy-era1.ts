@@ -22,7 +22,7 @@ import { hasGroundProjection, reactRank } from './combat-reaction.ts';
 import { walkingLegs, type Step } from './march.ts';
 import { breathe, flutter, settle } from './idle.ts';
 import type { LimbPose } from './combat-joints.ts';
-import { flapPhase, magicGlow } from './combat-fantasy.ts';
+import { magicGlow, wingStroke } from './combat-fantasy.ts';
 
 interface FantasyEra1Mat {
   edge: string;
@@ -508,34 +508,34 @@ function paintPoisonBat(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   drawGroundShadow(ctx, 4.4, sy - 0.3, 3.8, 1.4, a);
   drawGroundShadow(ctx, 0.2, sy + 1.2, 4.4, 1.6, a * 1.15);
 
-  const animated = Boolean(opts.idle || opts.march || opts.combat);
-  const p0 = animated ? flapPhase(opts, 6.0, 0) : 0;
-  const p1 = animated ? flapPhase(opts, 6.0, 2.1) : 0;
-  const p2 = animated ? flapPhase(opts, 6.0, 4.2) : 0;
-  const dive = (opts.pose?.joints?.front.strike ?? 0) * 0.28;
+  const w0 = wingStroke(opts, 5.2, 0, 1.1);
+  const w1 = wingStroke(opts, 5.2, 2.1, 1.1);
+  const w2 = wingStroke(opts, 5.2, 4.2, 1.2);
+  const f = opts.pose?.joints?.front;
+  const dive = f ? f.strike * 0.28 - f.load * 0.16 : 0;
 
   // 后左上小蝠
   ctx.save();
-  ctx.translate(-5.4, -18.8 + (animated ? Math.sin(p0) * 1.1 : 0));
-  if (dive) ctx.rotate(dive);
+  ctx.translate(-5.4, -18.8 + w0.lift);
+  if (dive || w0.pitch) ctx.rotate(dive + w0.pitch);
   ctx.scale(0.84, 0.84);
-  drawSingleBat(ctx, pal, m, 'high', animated ? Math.sin(p0) : 0);
+  drawSingleBat(ctx, pal, m, 'high', w0.stroke);
   ctx.restore();
 
   // 右上僚机蝠
   ctx.save();
-  ctx.translate(4.8, -16.2 + (animated ? Math.sin(p1) * 1.1 : 0));
-  if (dive) ctx.rotate(dive);
+  ctx.translate(4.8, -16.2 + w1.lift);
+  if (dive || w1.pitch) ctx.rotate(dive + w1.pitch);
   ctx.scale(0.88, 0.88);
-  drawSingleBat(ctx, pal, m, 'mid', animated ? Math.sin(p1) : 0);
+  drawSingleBat(ctx, pal, m, 'mid', w1.stroke);
   ctx.restore();
 
   // 前中领头蝠
   ctx.save();
-  ctx.translate(-0.2, -10.8 + (animated ? Math.sin(p2) * 1.2 : 0));
-  if (dive) ctx.rotate(dive);
+  ctx.translate(-0.2, -10.8 + w2.lift);
+  if (dive || w2.pitch) ctx.rotate(dive + w2.pitch);
   ctx.scale(1.02, 1.02);
-  drawSingleBat(ctx, pal, m, 'high', animated ? Math.sin(p2) : 0);
+  drawSingleBat(ctx, pal, m, 'high', w2.stroke);
   ctx.restore();
 
   ctx.restore();
