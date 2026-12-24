@@ -13,7 +13,7 @@
  *   · 雕像美术一律灰度（和棋盘一致，见 `angled-board` 的 `mono`）。
  */
 import type { PlayerId, UnitTypeDef } from '../core/types.ts';
-import { hasAngledUnitArt, paintAngledUnit, unitArtIdOf } from './angled-units.ts';
+import { getUnitArtBridge, unitArtIdOf } from './unit-art-bridge.ts';
 
 export interface UnitThumbOpts {
   /** 单位类型 id（变体也行：`rg:`/`lv:` 由 `unitArtIdOf` 剥回原兵种；旧档 `#g:` 也认） */
@@ -42,8 +42,10 @@ export interface UnitThumbOpts {
 export function unitThumbDataUrl(opts: UnitThumbOpts): string | null {
   const doc = opts.doc ?? (typeof document !== 'undefined' ? document : undefined);
   if (!doc) return null;
+  const bridge = getUnitArtBridge();
+  if (!bridge) return null;
   const artId = unitArtIdOf(opts.type, opts.def?.artId, opts.custom);
-  if (!hasAngledUnitArt(artId)) return null;
+  if (!bridge.hasAngledUnitArt(artId)) return null;
   const size = Math.max(16, opts.size ?? 30);
   const dpr = Math.max(1, Math.min(3, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
   const px = Math.round(size * dpr);
@@ -94,7 +96,7 @@ export function unitThumbDataUrl(opts: UnitThumbOpts): string | null {
     unit: opts.unit,
   };
   try {
-    paintAngledUnit(tctx, paintOpts);
+    bridge.paintAngledUnit(tctx, paintOpts);
   } catch {
     return null;
   }

@@ -262,6 +262,94 @@ export function updateCompass(board: HTMLElement, camera: AngledCamera): void {
   if (rose) rose.style.transform = `rotate(${compassDeg(camera.yaw).toFixed(2)}deg)`;
 }
 
+const loadedExpansionArt = new Set<string>();
+const loadingExpansionArt = new Map<string, Promise<void>>();
+
+/**
+ * 按需加载重型扩展美术包（修真 / 黑暗动乱 / 收容）：
+ * 首页立体沙盘与常规对局不再白白下载这三套扩展的数百 KB 绘制代码；
+ * 当当前局面启用了对应扩展、含对应兵种或处于上帝模式时再懒加载并触发重绘。
+ */
+function ensureExpansionArtForState(
+  state: PlayerView['state'],
+  board: HTMLElement,
+  onReady?: () => void,
+): void {
+  const ids = new Set(state.config.expansionIds ?? []);
+  const god = state.config.godMode === true;
+  const needCult = god || ids.has('cultivation') || 'sword-cultivator' in state.unitTypes;
+  const needDark = god || ids.has('dark-turmoil') || 'dt_blood_ghoul' in state.unitTypes;
+  const needCont = god || ids.has('containment') || 'scp_elder' in state.unitTypes || 'scp_statue' in state.unitTypes;
+
+  const schedule = (key: string, loader: () => Promise<void>) => {
+    if (loadedExpansionArt.has(key)) return;
+    let p = loadingExpansionArt.get(key);
+    if (!p) {
+      p = loader()
+        .then(() => {
+          loadedExpansionArt.add(key);
+          loadingExpansionArt.delete(key);
+        })
+        .catch((err) => {
+          loadingExpansionArt.delete(key);
+          console.warn(`[棋盘] 扩展美术 ${key} 加载失败`, err);
+        });
+      loadingExpansionArt.set(key, p);
+    }
+    void p.then(() => {
+      if (board.isConnected) onReady?.();
+    });
+  };
+
+  if (needCult) {
+    schedule('cultivation', async () => {
+      const { registerCultivationArt } = await import('./cultivation/index.ts');
+      registerCultivationArt();
+    });
+  }
+  if (needDark) {
+    schedule('dark-turmoil', async () => {
+      const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
+      registerDarkTurmoilArt();
+    });
+  }
+  if (needCont) {
+    schedule('containment', async () => {
+      const { registerContainmentArt } = await import('./containment/index.ts');
+      registerContainmentArt();
+      const { registerStatueArtPool, registerHasUnitArt } = await import('../core/containment/statue/art.ts');
+      const { listAngledUnitArtIds, hasAnimatedArt, hasAngledUnitArt } = await import('./angled-units.ts');
+      registerHasUnitArt((artId) => hasAngledUnitArt(artId));
+      const { activeExpansions } = await import('../core/expansions.ts');
+      registerStatueArtPool((s) => {
+        const openUnitIds = new Set<string>();
+        for (const e of activeExpansions(s)) for (const u of e.units ?? []) openUnitIds.add(u.id);
+        const out: string[] = [];
+        for (const id of listAngledUnitArtIds()) {
+          if (hasAnimatedArt(id)) continue;
+          const def = s.unitTypes[id];
+          if (!def || !openUnitIds.has(id) || def.category === 'building') continue;
+          out.push(id);
+        }
+        return out;
+      });
+      const { registerWaxArtPool, registerHasWaxUnitArt } = await import('../core/containment/wax/art.ts');
+      registerHasWaxUnitArt((artId) => hasAngledUnitArt(artId));
+      registerWaxArtPool((s) => {
+        const openUnitIds = new Set<string>();
+        for (const e of activeExpansions(s)) for (const u of e.units ?? []) openUnitIds.add(u.id);
+        const out: string[] = [];
+        for (const id of listAngledUnitArtIds()) {
+          const def = s.unitTypes[id];
+          if (!def || !openUnitIds.has(id) || def.category === 'building') continue;
+          out.push(id);
+        }
+        return out;
+      });
+    });
+  }
+}
+
 /** 同一个画布支持正俯视和斜俯视投影。 */
 export function renderActiveBoard(
   board: HTMLElement,
@@ -275,68 +363,7 @@ export function renderActiveBoard(
   if (!canvasUnavailable && !unsupportedBoards.has(board) &&
       typeof board.ownerDocument.defaultView?.CanvasRenderingContext2D === 'function') {
     if (!angledFactory) {
-      angledLoad ??= import('./angled-board.ts').then(async (mod) => {
-        /*
-         * 扩展自己的兵种美术在这里注册（`registerAngledUnitArt` 是运行时的表，
-         * 核心的 BUILTIN_UNIT_SPECS 不认识扩展兵种）。
-         *
-         * ⚠️ **必须显式调用 `registerCultivationArt()`，不能只 import 模块靠副作用。**
-         * 只 `await import(...)` 而不碰任何导出，打包器会把这个模块判成
-         * "没有可观察的副作用"整段删掉——构建能过、类型能过、运行时一个修士都不画。
-         * （2026-12-11 在这上面白跑了三轮截图。）
-         *
-         * 放在棋盘加载之后、和棋盘同一批懒加载：没开修真包的对局不需要这几十 KB。
-         */
-        const { registerCultivationArt } = await import('./cultivation/index.ts');
-        registerCultivationArt();
-        /*
-         * 黑暗动乱（2026-12-13）：同样的规矩——**必须显式调用**。
-         * 它现在一个画笔都没有（27 个 id 全登记成"未画"），
-         * 调用它是为了让调用点先立住，以后每画一件只改 `dark-turmoil/index.ts`。
-         */
-        const { registerDarkTurmoilArt } = await import('./dark-turmoil/index.ts');
-        registerDarkTurmoilArt();
-        /* 收容扩展兵种美术（2026-12-17）：恐怖老人草案 */
-        const { registerContainmentArt } = await import('./containment/index.ts');
-        registerContainmentArt();
-        /* 雕像随机美术池（2026-12-17）：按开着的包过滤 + 排除会动的 + 非建筑 */
-        const { registerStatueArtPool, registerHasUnitArt } = await import('../core/containment/statue/art.ts');
-        const { listAngledUnitArtIds, hasAnimatedArt, hasAngledUnitArt } = await import('./angled-units.ts');
-        // 有没有专属画师（核心的 victimArtOf 用它判断“死者兵种美术是否有画师”）
-        registerHasUnitArt((artId) => hasAngledUnitArt(artId));
-        const { activeExpansions } = await import('../core/expansions.ts');
-        registerStatueArtPool((state) => {
-          // 开着的包里的兵种 id 集合（单位级 artId 也认）
-          const openUnitIds = new Set<string>();
-          for (const e of activeExpansions(state)) for (const u of e.units ?? []) openUnitIds.add(u.id);
-          const out: string[] = [];
-          for (const id of listAngledUnitArtIds()) {
-            if (hasAnimatedArt(id)) continue; // 排除会动的美术
-            // 只留：开着包里的（原版兵种 id 或 artId 来自开着包的兵种）
-            const def = state.unitTypes[id];
-            const belongs = def ? openUnitIds.has(id) : false;
-            if (!belongs) continue;
-            if (def?.category === 'building') continue; // 非建筑
-            out.push(id);
-          }
-          return out;
-        });
-        /* 蜡像随机美术池（2026-12-17）：所有非建筑单位（**可以是动图**）+ 开着的包 */
-        const { registerWaxArtPool, registerHasWaxUnitArt } = await import('../core/containment/wax/art.ts');
-        registerHasWaxUnitArt((artId) => hasAngledUnitArt(artId));
-        registerWaxArtPool((state) => {
-          const openUnitIds = new Set<string>();
-          for (const e of activeExpansions(state)) for (const u of e.units ?? []) openUnitIds.add(u.id);
-          const out: string[] = [];
-          for (const id of listAngledUnitArtIds()) {
-            const def = state.unitTypes[id];
-            if (!def) continue;
-            if (!openUnitIds.has(id)) continue;
-            if (def.category === 'building') continue; // 非建筑
-            out.push(id); // 不排动画
-          }
-          return out;
-        });
+      angledLoad ??= import('./angled-board.ts').then((mod) => {
         angledFactory = mod.createAngledBoard;
       }).catch((error) => {
         canvasUnavailable = true;
@@ -346,11 +373,13 @@ export function renderActiveBoard(
         loadingBoards.add(board);
         void angledLoad.then(() => {
           loadingBoards.delete(board);
+          ensureExpansionArtForState(view.state, board, onAngledReady);
           if (board.isConnected) onAngledReady?.();
         });
       }
       return;
     }
+    ensureExpansionArtForState(view.state, board, onAngledReady);
     let renderer = angledBoards.get(board);
     if (!renderer) {
       const canvas = board.ownerDocument.createElement('canvas');

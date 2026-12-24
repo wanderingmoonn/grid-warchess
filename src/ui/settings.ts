@@ -18,6 +18,7 @@ import { uiIcon } from './icons.ts';
 import { setUiMode, setUiMotion, uiMotionAllowed } from './theme.ts';
 import type { UiMotionPreference } from './theme.ts';
 import { chimeLabel, playChime, saveChimeVolume } from './sound.ts';
+import { getSfxVolume, playSfx, setSfxVolume, sfxLabel, subscribeSfx } from './sfx.ts';
 import { bgmLabel, getBgmPlaybackState, getBgmVolume, resumeAutoBgm, setBgmVolume, subscribeBgm } from './bgm.ts';
 import { openMusicBox } from './music-box.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -168,6 +169,17 @@ export function settingsHtml(o: SettingsOptions): string {
           <div class="set-control">
             <button class="btn btn-sm" data-act="bgm-auto" hidden>恢复自动</button>
             <button class="btn btn-sm" data-act="open-jukebox">打开音乐盒</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-label">战斗与界面音效
+            <span class="set-hint">行军、打击、破城与按钮反馈</span>
+          </div>
+          <div class="set-control">
+            <input class="set-range" type="range" min="0" max="100" step="5"
+              value="${Math.round(getSfxVolume() * 100)}" data-act="sfx-range" aria-label="战斗与界面音效音量" />
+            <span class="set-value" data-sfx-value>${sfxLabel(getSfxVolume())}</span>
+            <button class="btn btn-sm" data-act="sfx-test">试听</button>
           </div>
         </div>
         <div class="set-row">
@@ -326,9 +338,19 @@ export function openSettingsDialog(
   const unsubBgm = subscribeBgm(() => syncBgmUi(getBgmVolume()));
   syncBgmUi(getBgmVolume());
 
+  function syncSfxUi(v: number): void {
+    const range = mask.querySelector<HTMLInputElement>('[data-act="sfx-range"]');
+    if (range) range.value = String(Math.round(v * 100));
+    const label = mask.querySelector('[data-sfx-value]');
+    if (label) label.textContent = sfxLabel(v);
+  }
+  const unsubSfx = subscribeSfx(() => syncSfxUi(getSfxVolume()));
+  syncSfxUi(getSfxVolume());
+
   function close(): void {
     if (!mask.isConnected) return;
     unsubBgm();
+    unsubSfx();
     doc.removeEventListener('keydown', onKey);
     mask.remove();
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
@@ -399,6 +421,8 @@ export function openSettingsDialog(
       if (button) button.textContent = on ? '启动' : '关闭';
     } else if (act === 'chime-test') {
       playChime(volume);
+    } else if (act === 'sfx-test') {
+      playSfx('city-capture');
     } else if (act === 'bgm-toggle') {
       const cur = getBgmVolume();
       const next = cur > 0.001 ? 0 : lastNonZeroBgm;
@@ -410,7 +434,7 @@ export function openSettingsDialog(
     } else if (act === 'bgm-auto') {
       resumeAutoBgm();
       syncBgmUi(getBgmVolume());
-    } else if (act && act !== 'chime-range' && act !== 'bgm-range') {
+    } else if (act && act !== 'chime-range' && act !== 'bgm-range' && act !== 'sfx-range') {
       close();
       handlers.onAction(act);
     }
@@ -423,6 +447,12 @@ export function openSettingsDialog(
       if (v > 0.001) lastNonZeroBgm = v;
       setBgmVolume(v);
       syncBgmUi(v);
+      return;
+    }
+    if (input.dataset.act === 'sfx-range') {
+      const v = Math.min(1, Math.max(0, input.valueAsNumber / 100));
+      setSfxVolume(v);
+      syncSfxUi(v);
       return;
     }
     if (input.dataset.act !== 'chime-range') return;

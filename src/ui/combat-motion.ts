@@ -6,7 +6,7 @@ import { combatTargetOf, footprintOf, isCityUnit } from '../core/query.ts';
 import type { BoardId, CombatAction, CombatDefeats, Unit } from '../core/types.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 
-import { unitArtIdOf } from './angled-units.ts';
+import { unitArtIdOf } from './unit-art-bridge.ts';
 import { combatModel } from './combat-art.ts';
 
 export interface CombatMotion {

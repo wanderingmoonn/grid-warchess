@@ -231,6 +231,7 @@ import {
 import { godBarHtml, godFieldHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
+import { installUiClickSfx, playActionSfx, playSfx } from './ui/sfx.ts';
 import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
@@ -329,6 +330,7 @@ window.addEventListener(UI_LAYOUT_EVENT, () => {
   render();
 });
 installUiConsole();
+installUiClickSfx(document);
 const boardOperation = createBoardOperation();
 
 /**
@@ -2315,6 +2317,9 @@ function render(): void {
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
+    if (!replay && !spectating()) {
+      playSfx(state.winner === me() ? 'victory' : 'defeat');
+    }
     /*
      * 通关记进度（2026-12-05 步 4）。
      *
@@ -3250,7 +3255,11 @@ function activeBoardView(view: PlayerView): PlayerView {
 }
 
 function selectUnit(u: Unit): void {
-  if (selectedUnitId() !== u.id) sideEl.scrollTop = 0;
+  const changed = selectedUnitId() !== u.id;
+  if (changed) {
+    sideEl.scrollTop = 0;
+    playSfx('ui-select');
+  }
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
   sideDrawer.closeDesktopDock();
@@ -3287,6 +3296,7 @@ function selectCity(cityId: string): void {
   if (selection.kind !== 'city' || selection.id !== cityId) {
     sideEl.scrollTop = 0;
     recruitQuery = '';
+    playSfx('ui-panel');
   }
   sideDrawer.closeDesktopDock();
   boardOperation.buildPlan = null;
@@ -3929,6 +3939,16 @@ function recordActionOutcome(
   noteStrikeFlash(before, state);
   collectHpDrops(before, state, pendingDrops);
   if (step) {
+    const moveSteps =
+      'unitId' in step.action && typeof step.action.unitId === 'string'
+        ? pendingMovePath?.get(step.action.unitId)?.length
+        : undefined;
+    playActionSfx(before, state, step.action, {
+      motion: pendingCombat?.motion,
+      defeats: step.combatDefeats,
+      aiDelay: ai?.delay,
+      moveSteps,
+    });
     noteStep(step.actor, step.action);
     if (step.action.type === 'END_TURN') noteTurnEnd();
     noteFinalFrame();
@@ -4044,6 +4064,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
+    playSfx('ui-deny');
     toast(result.reason);
     return false;
   }
@@ -4185,9 +4206,11 @@ function undoLast(): void {
   }
   const prev = undoStack.pop();
   if (!prev) {
+    playSfx('ui-deny');
     toast('没有可以撤回的操作');
     return;
   }
+  playSfx('ui-undo');
   state = prev;
   const raid = raidUndo.get(prev);
   if (raid && rogue && matchesRaid(prev, rogue.run)) {
@@ -8057,6 +8080,7 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   const stage = activeRogueStage(next);
   if (!stage) return;
   if (next.winner && next.winner !== 'A') {
+    playSfx('defeat');
     if (stage.run.zoneId) {
       stage.run.activeRaid = updateActiveRaid(prev, next, stage.snap, rogueCtx());
       finishRogueStage();
@@ -8093,8 +8117,10 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
     cachedView = null;
   }
   announceRaidLoot(events);
+  if (events.length) playSfx('chest-open');
   if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
   if (spawned.length) {
+    playSfx('alert-wave');
     keepPlaying(next);
     toast(`⚠️ 警戒 Lv.${alertLevel}！${spawned.length} 名追兵已从战区外围切入！`);
   }
@@ -8137,6 +8163,7 @@ function finishRogueStage(): void {
   console.info('[rogue] 结算开始');
   // 先置位再干活：结算过程中任何回调都不该再触发一次结算
   rogue.settled = true;
+  if (!state.winner || state.winner === 'A') playSfx('victory');
   const st = stageAt(rogue.run.node);
   const res = settleStage(state, rogue.snap, rogueCtx());
   if (rogue.run.zoneId) return finishZoneRaid(res);
