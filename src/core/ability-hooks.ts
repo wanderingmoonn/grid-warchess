@@ -165,6 +165,21 @@ export interface AbilityApi {
      */
     sourceAbility?: string,
   ): void;
+  /**
+   * 往某格放一件**具体物品**（掉落物，写进 `state.drops`，之后可被捡起；2026-12-24 晚加）。
+   *
+   * 和 `spawn` 对称：`sourceAbility` = 是哪条能力在生成这件物品（信息深度裁决用）。
+   * 这一格被现实稳定光环（深度 100）覆盖且来源深度在 (0,100) 之间 → 放不下来（返回 false）。
+   * 日常掉落（阵亡、开箱、放下物品）不传来源 = 深度 0，照常不受光环影响。
+   */
+  spawnItem(
+    s: GameState,
+    x: number,
+    y: number,
+    board: BoardId | undefined,
+    fromType: string,
+    opts?: { sourceAbility?: string; left?: number },
+  ): boolean;
   pushLog(s: GameState, player: PlayerId, text: string, open?: boolean): void;
   citiesOf(s: GameState, p: PlayerId): City[];
   distToCity(u: { x: number; y: number }, city: City): number;
@@ -370,7 +385,7 @@ export interface AbilityApi {
     s: GameState,
     kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
     id: string,
-    opts?: { at?: { board?: BoardId; x: number; y: number }; by?: PlayerId | null },
+    opts?: { at?: { board?: BoardId; x: number; y: number }; by?: PlayerId | null; sourceAbility?: string },
   ): boolean;
 }
 

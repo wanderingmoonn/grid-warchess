@@ -536,6 +536,14 @@ export interface ExternalEnterCtx {
   by?: PlayerId | null;
   /** 落点建议（可空）：螺旋路放在自己旁边一格时给的是那一格 */
   at?: { board?: BoardId; x: number; y: number };
+  /**
+   * 是哪条能力把这样收容物从外部带进来的（信息深度裁决用，2026-12-24 晚加）。
+   * 例：螺旋路触发 = 「螺旋路」能力（深度 10）；资料卷「翻阅」= 「资料卷持有者」（深度 42）；
+   * 「常态」= 「常态」能力（深度 101）。不传 = 深度 0。
+   * 收容物自己的落点声明（`placement-hooks.ts`）会把它继续传给 `api.spawn` / `api.changeTerrain` /
+   * `api.spawnItem` / `api.changeTerrain`，这样落点那一格上的现实稳定光环才能做裁决。
+   */
+  sourceAbility?: string;
 }
 
 export interface ExpansionHooks {
@@ -759,8 +767,8 @@ export interface ExpansionHooks {
     state: GameState;
     /** 要被影响的那个单位 */
     target: Unit;
-    /** 哪一类影响：伤害 / 状态 / 位移 / 心智 / 死亡 / 生成（生成前按格子裁决——2026-12-24） */
-    kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn';
+    /** 哪一类影响：伤害 / 状态 / 位移 / 心智 / 死亡 / 生成（生成前按格子裁决——2026-12-24）/ 生成物品（同上，2026-12-24 晚加） */
+    kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn' | 'item-spawn';
     /** 施压方的那条能力（深度比较用；没有 = 深度 0） */
     sourceAbility?: string;
     /** 施压方那条能力的信息深度（没有 = 0）——已经替扩展查好，免得每个扩展自己查 */

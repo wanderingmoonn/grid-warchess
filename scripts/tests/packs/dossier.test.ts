@@ -14,6 +14,8 @@ import {
   DOSSIER_SKILL,
   DOSSIER_COOLDOWN,
   DOSSIER_HOLDER_ABILITY,
+  DOSSIER_HOLDER_DEPTH,
+  DOSSIER_HOLDER_ABILITY_DEF,
 } from '../../../src/core/containment/dossier/index.ts';
 import { unfieldedContainmentOf, setUnfieldedCandidateSource } from '../../../src/core/containment/spiral-road/index.ts';
 import { buildUnfieldedCandidates } from '../../../src/core/containment/index.ts';
@@ -148,6 +150,11 @@ export function runPlacementCases(): void {
     s2.units.push({ id: 's1', type: 'statue', owner: 'A', x: 8, y: 8, hp: 100, kills: 0, moved: false, acted: false } as never);
     const at2 = pickItemPlacement(s2, 'absolute-repulse-power-armor', abilityApi.hashPick);
     assert.ok(at2, '仍有落点（没有无 AI 收容物 → 走兜底）');
+  });
+
+  test('「资料卷持有者」带信息深度 42（「翻阅」召唤时当来源能力）', () => {
+    assert.equal(DOSSIER_HOLDER_ABILITY_DEF.infoDepth, DOSSIER_HOLDER_DEPTH, '深度挂在能力定义上');
+    assert.equal(DOSSIER_HOLDER_DEPTH, 42, '作者定：42');
   });
 
   test('落点：螺旋路 → 找 5×5 平原整块覆盖（25 格）', () => {

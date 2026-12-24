@@ -11,7 +11,7 @@
  */
 import type { SkillDef } from '../../types.ts';
 import { registerSkill } from '../../skill-decl.ts';
-import { DOSSIER, DOSSIER_COOLDOWN, DOSSIER_SKILL } from './data.ts';
+import { DOSSIER, DOSSIER_COOLDOWN, DOSSIER_SKILL, DOSSIER_HOLDER_ABILITY } from './data.ts';
 import { releaseUnfieldedContainment, unfieldedContainmentOf } from '../spiral-road/release.ts';
 
 /** 技能定义（挂到能力 `dossier-holder` 的 `skills` 上） */
@@ -43,7 +43,8 @@ registerSkill({
       return;
     }
     const at = { board: (self.board ?? 'earth') as string, x: self.x, y: self.y };
-    const released = releaseUnfieldedContainment(s, c.api as never, at, self.owner);
+    /* 来源能力 = 「资料卷持有者」（深度 42）：落点被现实稳定光环覆盖时会被无效化 */
+    const released = releaseUnfieldedContainment(s, c.api as never, at, self.owner, DOSSIER_HOLDER_ABILITY);
     if (!released) {
       c.result.ok = false;
       c.result.reason = '没能召唤出收容物';

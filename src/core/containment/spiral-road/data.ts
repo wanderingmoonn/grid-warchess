@@ -30,8 +30,10 @@ export const SPIRAL_LAST_DIR_KEY = 'spiral:lastDir';
 export const SPIRAL_ROAD_ANOMALY_FIELD = 'spiral-road-anomaly-field';
 /** 异常场的信息深度：1000（用户定——比献祭池的 100 深） */
 export const SPIRAL_ROAD_ANOMALY_DEPTH = 1000;
-/** 螺旋路自己的「特殊机制」能力 id（高度/触发/离开都归它，好做信息深度比较） */
+/** 螺旋路自己的「特殊机制」能力 id（高度/触发/离开都归它，好做信息深度比较；2026-12-24 晚作者定名「螺旋路」） */
 export const SPIRAL_ROAD_ABILITY = 'spiral-road-anomaly';
+/** 「螺旋路」能力的信息深度：10（作者 2026-12-24 晚定）——触发召唤时当来源能力比深度 */
+export const SPIRAL_ROAD_DEPTH = 10;
 
 export const SPIRAL_ROAD_DEF: TerrainDef = {
   id: SPIRAL_ROAD,

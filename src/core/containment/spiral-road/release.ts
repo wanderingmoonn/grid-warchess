@@ -32,7 +32,7 @@ export interface ReleaseApi {
     s: GameState,
     kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
     id: string,
-    opts?: { at?: { board?: string; x: number; y: number }; by?: string | null },
+    opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string },
   ) => boolean;
 }
 
@@ -151,13 +151,19 @@ export function releaseUnfieldedContainment(
   api: ReleaseApi,
   at: { board: string; x: number; y: number },
   by: string,
+  /**
+   * 是哪条能力在「召唤」（信息深度裁决用；2026-12-24 晚加）。
+   * 螺旋路 = 「螺旋路」能力（深度 10）；资料卷「翻阅」= 「资料卷持有者」（深度 42）；「常态」= 「常态」（深度 101）。
+   * 不传 = 深度 0。
+   */
+  sourceAbility?: string,
 ): string | null {
   const cand = unfieldedContainmentOf(s);
   if (cand.length === 0) return null;
   const pick = cand[api.hashPick(s, (at.x * 92821 + at.y * 68917 + s.turn * 131) >>> 0, cand.length)]!;
   // 放出**主体**（`main`；没写就退回 forms[0] / kind·id）——绝不放变体/衍生物
   const main = pick.main ?? pick.forms?.[0] ?? { kind: pick.kind, id: pick.id };
-  const ok = api.releaseIntoMatch(s, main.kind, main.id, { at, by });
+  const ok = api.releaseIntoMatch(s, main.kind, main.id, { at, by, sourceAbility });
   if (!ok) return null;
   return pick.name;
 }

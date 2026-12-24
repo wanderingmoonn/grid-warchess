@@ -107,7 +107,7 @@ export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
 export function realityAnchorReject(c: {
   state: GameState;
   target: Unit;
-  kind?: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn';
+  kind?: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn' | 'item-spawn';
   sourceAbility?: string;
   sourceDepth?: number;
 }): boolean {
@@ -118,6 +118,11 @@ export function realityAnchorReject(c: {
     const board = boardIdOf(c.target);
     const fp = footprintOf(c.state, c.target.type);
     return inRealityAnchorAuraAt(c.state, board, c.target.x, c.target.y, fp);
+  }
+  if (c.kind === 'item-spawn') {
+    /* 生成物品前裁决（2026-12-24 晚）：同样按**格子**判（物品只有落点一个坐标，占地按 1×1） */
+    const board = boardIdOf(c.target);
+    return inRealityAnchorAuraAt(c.state, board, c.target.x, c.target.y, 1);
   }
   return inRealityAnchorAura(c.state, c.target);
 }

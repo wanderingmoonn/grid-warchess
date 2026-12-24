@@ -134,6 +134,21 @@ export function run() {
     assert.equal(s.units.length, n0 + 2, '光环内深度 0 的普通生成照常');
   });
 
+  test('生成物品前的信息深度裁决：光环覆盖的格子上，深度 (0,100) 的物品放不下来、深度 0 照常', () => {
+    const s = flat();
+    placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8); // 光环半径 2
+    s.drops = [];
+    /* ① 光环内（距 2）+ 来源深度 42（资料卷持有者）→ 放不下来 */
+    assert.equal(abilityApi.spawnItem(s, 10, 8, undefined, 'item:dossier', { sourceAbility: 'dossier-holder' }), false, '光环内深度 42 的物品被无效化');
+    assert.equal((s.drops ?? []).length, 0, '没写进 drops');
+    /* ② 光环外（距 3）→ 放得下 */
+    assert.equal(abilityApi.spawnItem(s, 11, 8, undefined, 'item:dossier', { sourceAbility: 'dossier-holder' }), true, '光环外照样放下');
+    assert.equal((s.drops ?? []).length, 1, '写进 drops');
+    /* ③ 光环内深度 0（普通掉落，不传来源）照常 */
+    assert.equal(abilityApi.spawnItem(s, 9, 8, undefined, 'item:dossier'), true, '光环内深度 0 照常');
+    assert.equal((s.drops ?? []).length, 2, '普通掉落照常');
+  });
+
   test('废墟上走上去 → 重建：变回建筑、归重建者', () => {
     const s = flat();
     const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);

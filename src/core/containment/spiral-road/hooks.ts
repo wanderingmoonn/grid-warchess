@@ -122,7 +122,7 @@ export function spiralUnitStep(c: {
   fromY: number;
   toX: number;
   toY: number;
-  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean) => void };
+  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean) => void };
 }): void {
   const { state: s, unit } = c;
   // 飞行单位不受影响（不改高度、不计数）
@@ -153,7 +153,8 @@ export function spiralUnitStep(c: {
     setC(unit, SPIRAL_HEIGHT_KEY, h);
     setC(unit, SPIRAL_STEPS_KEY, 0);
     const at = { board, x: c.toX, y: c.toY };
-    const released = releaseUnfieldedContainment(s, c.api, at, unit.owner);
+    /* 来源能力 = 「螺旋路」能力（深度 10）：落点被现实稳定光环覆盖时会被无效化 */
+    const released = releaseUnfieldedContainment(s, c.api, at, unit.owner, SPIRAL_ROAD_ABILITY);
     if (released) {
       c.api.pushLog(s, unit.owner, `螺旋路的异常效应把触 ${released} 卷进了这个世界`);
     } else {

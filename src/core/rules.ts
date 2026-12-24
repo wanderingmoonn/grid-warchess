@@ -647,6 +647,21 @@ export const abilityApi: AbilityApi = {
   grantTempAbility: (s, u, ids, turns) => grantTempAbility(s, u, ids, turns),
   patchTerrain: (s, board, cells, terrain, turns, owner, sourceAbility) => patchTerrain(s, board, cells, terrain, turns, owner, sourceAbility),
   changeTerrain: (s, board, x, y, to, sourceAbility) => changeTerrain(s, board, x, y, to, sourceAbility),
+  /**
+   * 往某格放一件**具体物品**（写 `state.drops`；2026-12-24 晚加，和 `spawn` 对称）。
+   * 先过「生成物品前裁决」（`rejectItemSpawnGate`）：这一格被现实稳定光环覆盖且来源深度在 (0,100) → 放不下来。
+   */
+  spawnItem: (s, x, y, board, fromType, opts) => {
+    if (rejectItemSpawnGate(s, x, y, board, opts?.sourceAbility)) return false;
+    s.drops = s.drops ?? [];
+    s.drops.push({
+      x, y,
+      ...(board && board !== EARTH ? { board } : {}),
+      fromType,
+      ...(opts?.left !== undefined ? { left: opts.left } : {}),
+    } as never);
+    return true;
+  },
   pushLog,
   citiesOf,
   distToCity,
@@ -742,7 +757,7 @@ export const abilityApi: AbilityApi = {
    *   · 其余四类 → 调各扩展的 `on*EnteredFromOutside`（收容物自己决定放哪、归谁），
    *     没人认领时才按默认落一个（见 `fireExternalEnter`）。
    */
-  releaseIntoMatch: (s, kind, id, opts) => fireExternalEnter(s, kind, id, opts?.at, opts?.by),
+  releaseIntoMatch: (s, kind, id, opts) => fireExternalEnter(s, kind, id, opts?.at, opts?.by, opts?.sourceAbility),
 };
 
 /**
@@ -760,8 +775,9 @@ export function fireExternalEnter(
   id: string,
   at?: { board?: BoardId; x: number; y: number },
   by?: PlayerId | null,
+  sourceAbility?: string,
 ): boolean {
-  const ctx = { state: s, api: abilityApi, kind, id, by: by ?? null, at } as const;
+  const ctx = { state: s, api: abilityApi, kind, id, by: by ?? null, at, sourceAbility } as const;
   let handled = false;
   // 规则类在调钩子前先打开（setRuleOn 有它自己的规则校验）；其余让钩子自己动手
   if (kind === 'rule') {
@@ -801,6 +817,8 @@ export function fireExternalEnter(
       if (!def) return false;
       s.unitTypes[id] = { ...def };
     }
+    /* 默认落点也要过「生成单位前裁决」（2026-12-24 晚：三种召唤都带来源能力） */
+    if (rejectSpawnGate(s, (by ?? s.current) as PlayerId, id, x, y, at?.board ?? EARTH, sourceAbility)) return false;
     const u = makeUnit(s, (by ?? s.current) as PlayerId, id, x, y, at?.board ?? EARTH);
     u.summoned = true;
     s.units.push(u);
@@ -808,13 +826,15 @@ export function fireExternalEnter(
     return true;
   }
   if (kind === 'item') {
+    /* 默认落点也要过「生成物品前裁决」 */
+    if (rejectItemSpawnGate(s, x, y, at?.board, sourceAbility)) return false;
     s.drops = s.drops ?? [];
     s.drops.push({ x, y, ...(at?.board ? { board: at.board } : {}), fromType: `item:${id}` });
     return true;
   }
   if (kind === 'terrain') {
-    // 外部纳入地形也过「改地形前裁决」（异常场可挡）
-    return changeTerrain(s, at?.board ?? EARTH, x, y, id as Terrain);
+    // 外部纳入地形也过「改地形前裁决」（异常场可挡）；带上来源能力（2026-12-24 晚）
+    return changeTerrain(s, at?.board ?? EARTH, x, y, id as Terrain, sourceAbility);
   }
   if (kind === 'ability') {
     // 默认：挂到 `at` 那格上的一个地面单位（谁站那格就挂给谁）
@@ -2767,7 +2787,7 @@ function displaceGateInner(
 function rejectEffectGate(
   s: GameState,
   target: Unit,
-  kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn',
+  kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn' | 'item-spawn',
   sourceAbility?: string,
   source?: Unit,
   attrition?: boolean,
@@ -2811,6 +2831,32 @@ function rejectSpawnGate(
     const hook = e.hooks.rejectEffect;
     if (!hook) continue;
     if (hook({ state: s, target: shell, kind: 'spawn', sourceAbility, sourceDepth })) return true;
+  }
+  return false;
+}
+
+/**
+ * 「生成物品前的信息深度裁决」（2026-12-24 晚用户定）：和 `rejectSpawnGate` 对称——
+ * 某一格要**放一件物品**（写进 `state.drops`）时，如果这一格被现实稳定光环（深度 100）覆盖，
+ * 就进行信息深度裁决：来源能力深度 < 100 的物品放不下来（无效化）。
+ *
+ * 生成前还没有"单位"，这里临时造一个**壳体**（`type = ''`、`x/y/board` 是落点）交给扩展的
+ * `rejectEffect` 钩子（`kind: 'item-spawn'`）判——稳定锚按坐标/格子判光环，不看兵种。
+ */
+function rejectItemSpawnGate(
+  s: GameState,
+  x: number,
+  y: number,
+  board: BoardId | undefined,
+  sourceAbility?: string,
+): boolean {
+  const shell: Unit = { id: '', type: '', owner: s.current, x, y, hp: 0, kills: 0, moved: false, acted: false };
+  if (board && board !== EARTH) shell.board = board;
+  const sourceDepth = sourceAbility !== undefined ? abilityInfoDepthOf(sourceAbility) : 0;
+  for (const e of activeExpansions(s)) {
+    const hook = e.hooks.rejectEffect;
+    if (!hook) continue;
+    if (hook({ state: s, target: shell, kind: 'item-spawn', sourceAbility, sourceDepth })) return true;
   }
   return false;
 }

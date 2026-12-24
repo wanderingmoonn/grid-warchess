@@ -25,6 +25,8 @@ export const DOSSIER_ANOMALY_ID = 'dossier';
 
 /** 持有者能力 id（物品的机制/技能挂在它上面） */
 export const DOSSIER_HOLDER_ABILITY = 'dossier-holder';
+/** 「资料卷持有者」能力的信息深度：42（作者 2026-12-24 晚定）——「翻阅」召唤时当来源能力 */
+export const DOSSIER_HOLDER_DEPTH = 42;
 
 /** 技能 id：翻阅（每 3 回合一次） */
 export const DOSSIER_SKILL = 'dossier-browse';

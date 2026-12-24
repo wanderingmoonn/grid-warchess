@@ -28,6 +28,8 @@ import { abilityApi } from '../../../src/core/rules.ts';
 import { playerView } from '../../../src/core/fog.ts';
 import { pickPlacement, pickTerrainPlacement, pickFallback } from '../../../src/core/containment/placement.ts';
 import { SACRIFICE_POOL } from '../../../src/core/containment/sacrifice-pool/index.ts';
+import { SPIRAL_ROAD_ABILITY, SPIRAL_ROAD_DEPTH, SPIRAL_ROAD_EFFECT_DEF } from '../../../src/core/containment/spiral-road/index.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
 
 /** 一片 16×16 平地、城清光、单位清光（自己摆场景） */
 function flat() {
@@ -368,7 +370,6 @@ export function run() {
     assert.ok(u, '应当放出来');
     assert.ok(u.x >= 0 && u.y >= 0 && u.x < s.w && u.y < s.h, `不能落到图外：(${u.x},${u.y})`);
   });
-}
 
   test('异常场（螺旋路 1000 / 献祭池 100）：别的机制要改这格地形会被挡回，深度没它深就改不动', () => {
     const s = flat();
@@ -387,6 +388,34 @@ export function run() {
     // 献祭能力（1）改自己（平手？1 < 100）→ 被挡
     assert.equal(terrainChangeVeto(s, 'earth', 7, 5, 'forest', 'sacrifice-pool-harvest'), true, '深度 1 改不动献祭池');
   });
+
+  test('「螺旋路」是一条带深度的能力（深度 10）：名字叫「螺旋路」、深度挂在能力上', () => {
+    const def = abilityById(SPIRAL_ROAD_ABILITY);
+    assert.ok(def, '能力注册表里查得到螺旋路的能力');
+    assert.equal(def.name, '螺旋路', '能力名字就叫「螺旋路」');
+    assert.equal(def.infoDepth, SPIRAL_ROAD_DEPTH, '深度挂在能力定义上');
+    assert.equal(SPIRAL_ROAD_EFFECT_DEF.id, SPIRAL_ROAD_ABILITY, '定义 id 一致');
+    assert.ok(SPIRAL_ROAD_DEPTH > 0 && SPIRAL_ROAD_DEPTH < 100, '深度是个夹在 0 和现实稳定光环(100)之间的正数');
+  });
+
+  test('收容物从外部进场：来源能力一路传到落点——螺旋路（深度 10）在现实稳定光环里放不下单位', () => {
+    const s = flat();
+    s.drops = [];
+    /* 摆一个现实稳定锚建筑：光环半径 2，深度 100 */
+    const anchor = place2(s, '@reality-anchor', 'reality-anchor', 8, 8);
+    anchor.custom = { ...(anchor.custom ?? {}), 'containment:seat': '@reality-anchor' };
+    const n0 = s.units.length;
+    /* ① 来源深度 10（螺旋路）→ 落点全图被光环压着就放不出来（这里把锚放在正中间，随机落点若落在光环里会被挡；
+       为让测试稳定，直接用 sourceAbility 走一次默认落点的外部进场：at 就选光环里那一格） */
+    const okIn = abilityApi.releaseIntoMatch(s, 'unit', 'militia', { at: { board: 'earth', x: 9, y: 8 }, by: 'A', sourceAbility: SPIRAL_ROAD_ABILITY });
+    assert.equal(okIn, false, '光环里（距 1）深度 10 的外部进场被无效化');
+    assert.equal(s.units.length, n0, '没多出单位');
+    /* ② 同一来源、光环外（距 3 以上）→ 照常放出来（无落点声明 → 默认落在 at） */
+    const okOut = abilityApi.releaseIntoMatch(s, 'unit', 'militia', { at: { board: 'earth', x: 2, y: 2 }, by: 'A', sourceAbility: SPIRAL_ROAD_ABILITY });
+    assert.equal(okOut, true, '光环外照样放出来');
+    assert.equal(s.units.length, n0 + 1, '多出一只单位');
+  });
+}
 
 function api_canStand(s, x, y, type) {
   return abilityApi.canStandAt(s, 'earth', x, y, type);

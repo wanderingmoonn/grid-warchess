@@ -23,12 +23,14 @@ export function placeContainmentUnit(
   unitTypeId: string,
   api: {
     hashPick: (s: GameState, salt: number, n: number) => number;
-    spawn: (s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: never, source?: 'internal' | 'external') => void;
+    spawn: (s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: never, source?: 'internal' | 'external', sourceAbility?: string) => void;
   },
   by?: PlayerId | null,
+  /** 是哪条能力把这只收容物从外面带进来的（信息深度裁决用；不传 = 深度 0） */
+  sourceAbility?: string,
 ): boolean {
   const at = pickPlacement(s, unitTypeId, api.hashPick);
-  api.spawn(s, (by ?? s.current) as PlayerId, unitTypeId, at.x, at.y, at.board as never, 'internal');
+  api.spawn(s, (by ?? s.current) as PlayerId, unitTypeId, at.x, at.y, at.board as never, 'internal', sourceAbility);
   return true;
 }
 
@@ -42,6 +44,8 @@ export function placeContainmentTerrain(
   s: GameState,
   terrainId: string,
   api: { hashPick: (s: GameState, salt: number, n: number) => number; changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean },
+  /** 是哪条能力把这块地形从外面带进来的（信息深度裁决用；不传 = 深度 0） */
+  sourceAbility?: string,
 ): boolean {
   /* 螺旋路：找一片 5×5 平原 → 整块覆盖成螺旋路；每格都走 `api.changeTerrain`（信息深度裁决）。 */
   if (terrainId === 'spiral-road') {
@@ -50,7 +54,7 @@ export function placeContainmentTerrain(
     let changed = 0;
     for (const c of cells) {
       if (api.changeTerrain) {
-        if (api.changeTerrain(s, 'earth' as never, c.x, c.y, terrainId as Terrain)) changed += 1;
+        if (api.changeTerrain(s, 'earth' as never, c.x, c.y, terrainId as Terrain, sourceAbility)) changed += 1;
       } else {
         const g = boardOf(s, 'earth' as never);
         const tile = g.tiles[c.y * g.w + c.x];
@@ -64,8 +68,8 @@ export function placeContainmentTerrain(
   const g = boardOf(s, at.board as never);
   const tile = g.tiles[at.y * g.w + at.x];
   if (!tile) return false;
-  // 「异常场」：落地也过「改地形前裁决」（来源 = NULL：不是哪条能力改的，深度 0）
-  if (api.changeTerrain) return api.changeTerrain(s, at.board as never, at.x, at.y, terrainId as Terrain);
+  // 「异常场」：落地也过「改地形前裁决」；来源能力带上（2026-12-24 晚）
+  if (api.changeTerrain) return api.changeTerrain(s, at.board as never, at.x, at.y, terrainId as Terrain, sourceAbility);
   tile.terrain = terrainId as Terrain;
   return true;
 }
@@ -79,10 +83,16 @@ export function placeContainmentTerrain(
 export function placeContainmentItem(
   s: GameState,
   itemId: string,
-  api: { hashPick: (s: GameState, salt: number, n: number) => number },
+  api: { hashPick: (s: GameState, salt: number, n: number) => number; spawnItem?: (s: GameState, x: number, y: number, board: never, fromType: string, opts?: { sourceAbility?: string }) => boolean },
+  /** 是哪条能力把这件物品从外面带进来的（信息深度裁决用；不传 = 深度 0） */
+  sourceAbility?: string,
 ): boolean {
   const at = pickItemPlacement(s, itemId, api.hashPick);
   if (!at) return false;
+  /* 生成物品前裁决（2026-12-24 晚）：走 api.spawnItem——光环覆盖且来源深度 (0,100) → 放不下来 */
+  if (api.spawnItem) {
+    return api.spawnItem(s, at.x, at.y, (at.board ?? 'earth') as never, `item:${itemId}`, { sourceAbility });
+  }
   s.drops = s.drops ?? [];
   s.drops.push({ x: at.x, y: at.y, ...(at.board && at.board !== 'earth' ? { board: at.board } : {}), fromType: `item:${itemId}` });
   return true;
@@ -95,14 +105,14 @@ export const CONTAINMENT_PLACEMENT_HOOKS: ExpansionHooks = {
     // 本包只认收容物兵种（有 containment:anomaly 标识的）；别的扩展的兵种不抢
     const def = c.state.unitTypes[typeId];
     if (typeof def?.traits?.['containment:anomaly'] !== 'string') return false;
-    return placeContainmentUnit(c.state, typeId, c.api, c.by);
+    return placeContainmentUnit(c.state, typeId, c.api, c.by, c.sourceAbility);
   },
   onItemEnteredFromOutside: (c) => {
     if (c.kind !== 'item') return false;
-    return placeContainmentItem(c.state, c.id, c.api);
+    return placeContainmentItem(c.state, c.id, c.api, c.sourceAbility);
   },
   onTerrainEnteredFromOutside: (c) => {
     if (c.kind !== 'terrain') return false;
-    return placeContainmentTerrain(c.state, c.id, c.api);
+    return placeContainmentTerrain(c.state, c.id, c.api, c.sourceAbility);
   },
 };
