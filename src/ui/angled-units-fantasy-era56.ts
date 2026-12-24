@@ -21,10 +21,12 @@
  *  11. magic-dragon      魔龙（300金 · 召唤 · 空 · 34攻/22魔/150血）
  */
 
+import type { Unit } from '../core/types.ts';
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import { breathe } from './idle.ts';
 import { drawWingGust, flapPhase, frontWingPt, magicGlow, sideWingPt, wingStroke, type WingKinematics } from './combat-fantasy.ts';
+import { ARCHMAGE_CYCLE, ELEMENT_VISUALS, archmageOrbitState } from './hero-fx.ts';
 import {
   drawGroundShadow,
   getEra2FantasyMat,
@@ -561,12 +563,21 @@ function paintElfQueen(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 
   drawGroundShadow(ctx, 1.2, 0.8, 7.6, 2.7);
 
-  // 脚下林海翠绿光环（点题「林海」英雄技！）
+  // 脚下林海翠绿脉动双光环（点题「林海」英雄技！）
+  const eqPh = opts.idle ? opts.idle.wheel * 2.2 : 0;
+  const eqPulse = opts.idle ? Math.sin(eqPh) * 0.45 : 0;
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.8, 8.8, 2.9, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = opts.dim ? 'rgba(130, 175, 140, 0.45)' : 'rgba(102, 232, 152, 0.68)';
-  ctx.lineWidth = 0.9;
+  ctx.ellipse(0.4, 0.8, 8.8 + eqPulse, 2.9 + eqPulse * 0.33, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = opts.dim ? 'rgba(130, 175, 140, 0.45)' : 'rgba(102, 232, 152, 0.72)';
+  ctx.lineWidth = 0.95;
   ctx.stroke();
+  if (!opts.dim) {
+    ctx.beginPath();
+    ctx.ellipse(0.4, 0.8, 6.2 - eqPulse * 0.5, 2.0, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(202, 255, 214, 0.42)';
+    ctx.lineWidth = 0.55;
+    ctx.stroke();
+  }
 
   ctx.save();
   breathe(ctx, opts.idle);
@@ -639,43 +650,149 @@ function paintElfQueen(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   poly(ctx, [[1.6, -16.4], [3.0, -16.0], [bx + 0.8, by + 0.5], [bx - 0.2, by - 0.5]], m.greenLit, m.edge, 0.44);
   ctx.restore();
 
+  // 英雄专属常驻林海星叶微尘（轻盈环绕升腾）
+  if (opts.idle && !opts.dim) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const cyc = (opts.idle.smoke * 0.9 + i / 3) % 1;
+      const ang = eqPh * 0.7 + i * 2.1;
+      const lx = Math.cos(ang) * (6.2 + i * 0.9);
+      const ly = -5.5 - cyc * 18.5;
+      ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.78;
+      ctx.fillStyle = i === 1 ? '#e8ffbe' : '#7cf5aa';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 1.2, 0.65, ang, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
   ctx.restore();
 }
 
 /* =========================================================================
    6. 至尊法师（archmage · E5 英雄 · 640 金 · 36魔攻/溅射2/10甲/14魔抗/转属性）
-   凌空悬浮星界大宗师：双层发光奥术法阵 + 紫金高领至尊皇袍 + 四大属性环绕棱镜 + 星辰太阳圣杖
+   凌空悬浮星界大宗师：双层发光奥术法阵 + 紫金高领至尊皇袍 + 3D 环绕四系元素晶球（转属性平滑轮转）+ 星辰太阳圣杖
    ========================================================================= */
 function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const arc = opts.dim ? '#a6c4d4' : '#7ae8ff';
-  const fire = opts.dim ? '#c79878' : '#ff7b29';
-  const nat = opts.dim ? '#8cb38f' : '#5ef29a';
-  const dark = opts.dim ? '#9a8ca8' : '#c670ff';
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  const orbit = archmageOrbitState(opts.unit as Unit | undefined, nowMs);
+  const activeVis = ELEMENT_VISUALS[orbit.active];
+  const dimHex = (hex: string, muted: string): string => (opts.dim ? muted : hex);
+  const activeCore = dimHex(activeVis.core, '#9db4c4');
+  const activeGlow = dimHex(activeVis.glow, '#c8d6e0');
+  const activeRim = dimHex(activeVis.rim, '#e6eef2');
+
   const f = opts.pose?.joints?.front;
   const ph = flapPhase(opts, 3.2, 0.5);
   const hover = Math.sin(ph) * 1.35;
   const cast = f ? f.aim * 0.2 + f.release * 0.26 - f.load * 0.12 : 0;
+
+  // 计算四系晶球在 3D 椭圆轨道上的实时空间位置（当前激活属性旋至正前主位并放大辉映）
+  const rx = 10.6 + orbit.switching * 1.4;
+  const ry = 4.6;
+  const orbCenterY = -20.6;
+  const mutedMap: Record<typeof ARCHMAGE_CYCLE[number], string> = {
+    fire: '#c79878',
+    water: '#a6c4d4',
+    nature: '#8cb38f',
+    dark: '#9a8ca8',
+  };
+  const orbs = ARCHMAGE_CYCLE.map((el, i) => {
+    const angle = Math.PI * 0.5 + (i - orbit.orbitIndex) * (Math.PI * 0.5);
+    const depth = Math.sin(angle); // +1 正前主位，-1 正后方
+    const ox = Math.cos(angle) * rx;
+    const oy = orbCenterY + depth * ry + Math.sin(ph + i * 1.55) * 0.9;
+    const vis = ELEMENT_VISUALS[el];
+    const isFront = depth > 0.65;
+    const scale = 0.82 + (depth + 1) * 0.30 + (isFront ? orbit.switching * 0.22 : 0);
+    return {
+      el,
+      i,
+      ox,
+      oy,
+      depth,
+      scale,
+      isFront,
+      core: dimHex(vis.core, mutedMap[el]),
+      glow: dimHex(vis.glow, mutedMap[el]),
+      rim: dimHex(vis.rim, '#eef2f5'),
+    };
+  });
+
+  const paintOrb = (o: (typeof orbs)[number]): void => {
+    const r = 2.05 * o.scale;
+    const glowR = (o.isFront ? 4.4 : 2.6) * o.scale;
+    magicGlow(ctx, opts, o.ox, o.oy, glowR, o.core, o.i + 0.4);
+    // 激活态正前主球外加金色星芒轨道环，一眼辨认当前主导元素
+    if (o.isFront && !opts.dim) {
+      ctx.save();
+      ctx.strokeStyle = o.rim;
+      ctx.globalAlpha = 0.72 + orbit.switching * 0.28;
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.arc(o.ox, o.oy, r + 1.55, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 晶球主体（菱形星晶 + 内核高光）
+    poly(
+      ctx,
+      [
+        [o.ox, o.oy - r * 1.18],
+        [o.ox + r * 0.86, o.oy],
+        [o.ox, o.oy + r * 1.18],
+        [o.ox - r * 0.86, o.oy],
+      ],
+      o.core,
+      o.rim,
+      o.isFront ? 0.62 : 0.42,
+    );
+    ctx.beginPath();
+    ctx.arc(o.ox, o.oy - r * 0.12, r * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = o.rim;
+    ctx.fill();
+  };
+
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   drawGroundShadow(ctx, 0.8, 1.4, 9.6, 3.3, 0.28);
 
-  // 脚下双层同心奥术悬浮法阵（体现 14 魔抗同源护壁与至尊位格！）
+  // 脚下双层同心奥术悬浮法阵（随当前激活属性实时染色，切换瞬间扩张脉动！）
+  const ringPulse = orbit.switching * 1.6;
   ctx.beginPath();
-  ctx.ellipse(0.4, 1.0, 10.6, 3.5, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = arc;
-  ctx.lineWidth = 0.95;
+  ctx.ellipse(0.4, 1.0, 10.6 + ringPulse, 3.5 + ringPulse * 0.34, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = activeCore;
+  ctx.lineWidth = 1.0 + orbit.switching * 0.6;
   ctx.stroke();
   ctx.beginPath();
-  ctx.ellipse(0.4, 1.0, 6.8, 2.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.4, 1.0, 6.8 + ringPulse * 0.5, 2.2 + ringPulse * 0.16, 0, 0, Math.PI * 2);
   ctx.strokeStyle = m.goldLit;
-  ctx.lineWidth = 0.7;
+  ctx.lineWidth = 0.72;
   ctx.stroke();
 
   ctx.save();
   ctx.translate(0, hover);
+
+  // 转属性瞬间绘制淡淡的 3D 轨道流光轨迹环（后半弧）
+  if (orbit.switching > 0.04 && !opts.dim) {
+    ctx.save();
+    ctx.globalAlpha = orbit.switching * 0.55;
+    ctx.strokeStyle = activeGlow;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.ellipse(0, orbCenterY, rx, ry, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 后排晶球（depth < 0，位于法师身后的半圈，真实空间遮挡！）
+  for (const o of orbs.filter((it) => it.depth < 0).sort((a, b) => a.depth - b.depth)) {
+    paintOrb(o);
+  }
 
   // 略微离地悬浮的星蓝鎏金至尊法师大袍
   poly(ctx, [
@@ -703,21 +820,7 @@ function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   poly(ctx, [[-4.6, hy - 1.2], [4.6, hy - 1.2], [3.0, hy - 2.2], [-3.0, hy - 2.2]], '#262b5c', m.goldLit, 0.5);
   poly(ctx, [[-2.6, hy - 1.8], [0.2, hy - 8.4], [2.6, hy - 1.8]], '#353e82', m.goldLit, 0.54);
 
-  // 四系轮转晶棱镜（火/水/自然/暗对称悬浮于身周，精准呼应「转属性」技能！）
-  let pi = 0;
-  for (const [ox, oy, col] of [
-    [-9.2, -22.2, fire],
-    [-8.6, -15.6, nat],
-    [9.4, -15.6, dark],
-    [-4.8, -26.8, arc],
-  ] as const) {
-    const dy = Math.sin(ph + pi * 1.55) * 1.4;
-    pi++;
-    magicGlow(ctx, opts, ox, oy + dy, 2.8, col, pi);
-    poly(ctx, [[ox, oy + dy - 2.2], [ox + 1.5, oy + dy], [ox, oy + dy + 2.2], [ox - 1.5, oy + dy]], col, '#ffffff', 0.45);
-  }
-
-  // 右臂握宏伟星环太阳大法杖 + 左臂凝聚奥术星芒
+  // 右臂握宏伟星环太阳大法杖（杖顶星核同步响应当前属性颜色！）+ 左臂凝聚奥术星芒
   const sx = 6.8;
   ctx.save();
   ctx.translate(4.2, -15.6);
@@ -725,24 +828,44 @@ function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   ctx.translate(-4.2, 15.6);
   strokeSeg(ctx, sx - 0.6, -0.4, sx + 0.4, -24.2, m.edge, 2.3);
   strokeSeg(ctx, sx - 0.6, -0.4, sx + 0.4, -24.2, m.goldLit, 1.3);
+  ctx.save();
+  ctx.globalAlpha = 0.36 + orbit.switching * 0.25;
   ctx.beginPath();
-  ctx.arc(sx + 0.4, -25.4, 4.6, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(122, 232, 255, 0.34)';
+  ctx.arc(sx + 0.4, -25.4, 4.6 + orbit.switching * 0.8, 0, Math.PI * 2);
+  ctx.fillStyle = activeCore;
   ctx.fill();
-  magicGlow(ctx, opts, sx + 0.4, -25.4, 5.4, arc, 0.6);
+  ctx.restore();
+  magicGlow(ctx, opts, sx + 0.4, -25.4, 5.4 + orbit.switching * 1.4, activeCore, 0.6);
   ctx.beginPath();
-  ctx.ellipse(sx + 0.4, -25.4, 4.4, 1.6, -0.35 + Math.sin(ph) * 0.2, 0, Math.PI * 2);
+  ctx.ellipse(sx + 0.4, -25.4, 4.4, 1.6, -0.35 + Math.sin(ph) * 0.2 + orbit.switching * 1.2, 0, Math.PI * 2);
   ctx.strokeStyle = m.goldLit;
   ctx.lineWidth = 0.85;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(sx + 0.4, -25.4, 2.0, 0, Math.PI * 2);
-  ctx.fillStyle = '#e8fbff';
+  ctx.fillStyle = activeRim;
   ctx.fill();
   poly(ctx, [[3.4, -17.2], [5.0, -16.8], [6.8, -13.6], [5.4, -12.6], [3.2, -15.4]], pal.lit, m.edge, 0.48);
   ctx.restore();
 
   poly(ctx, [[-5.0, -17.0], [-3.4, -16.8], [-6.4, -14.2], [-7.4, -15.4]], pal.mid, m.edge, 0.48);
+
+  // 转属性瞬间绘制 3D 轨道前半流光弧
+  if (orbit.switching > 0.04 && !opts.dim) {
+    ctx.save();
+    ctx.globalAlpha = orbit.switching * 0.72;
+    ctx.strokeStyle = activeRim;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.ellipse(0, orbCenterY, rx, ry, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 前排晶球（depth >= 0，含旋至正前主位并放大辉映的激活元素球！）
+  for (const o of orbs.filter((it) => it.depth >= 0).sort((a, b) => a.depth - b.depth)) {
+    paintOrb(o);
+  }
 
   ctx.restore();
   ctx.restore();
@@ -815,6 +938,19 @@ function paintAngel(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   const sy = opts.airborne ? 10.2 : 1.0;
   drawGroundShadow(ctx, 0.8, sy, 11.4 * w.shadowScale, 3.8 * w.shadowScale, opts.airborne ? 0.22 : 0.34);
 
+  // 圣洁治疗光环地面金圈（轻柔呼吸脉动）
+  if (!opts.dim) {
+    const auraPulse = opts.idle ? Math.sin(opts.idle.wheel * 2.0) * 0.45 : 0;
+    ctx.save();
+    ctx.globalAlpha = 0.48;
+    ctx.beginPath();
+    ctx.ellipse(0.4, sy, 10.4 + auraPulse, 3.4 + auraPulse * 0.32, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffec99';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(f ? (f.strike - f.load) * 2.8 : 0, w.lift);
   ctx.rotate((f ? (f.strike - f.load) * 0.1 : 0) + w.pitch * 0.7);
@@ -877,6 +1013,23 @@ function paintAngel(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: 
   ctx.fillStyle = '#fff5a8';
   ctx.fill();
 
+  // 圣洁炽天使环身上升金羽微尘
+  if (opts.idle && !opts.dim) {
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const cyc = (opts.idle.smoke * 0.85 + i * 0.25) % 1;
+      const ang = opts.idle.wheel * 1.4 + i * 1.65;
+      const mx = Math.cos(ang) * (7.5 + (i % 2) * 3.5);
+      const my = -8.0 - cyc * 19.0;
+      ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.82;
+      ctx.fillStyle = i % 2 === 0 ? '#fffce0' : '#ffe37a';
+      ctx.beginPath();
+      ctx.arc(mx, my, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
   ctx.restore();
 }
@@ -889,6 +1042,7 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   const m = getEra2FantasyMat(opts.dim);
   const beamLit = opts.dim ? '#e6dfb8' : '#fff8b8';
   const beamMid = opts.dim ? '#c7ba8a' : '#ffcf48';
+  const awakened = Number((opts.unit as Unit | undefined)?.custom?.['fantasy-core:magicAtkPlus'] ?? 0) > 0;
   const f = opts.pose?.joints?.front;
   const slash = f ? f.strike * 1.18 - f.load * 0.54 : 0;
   const step = opts.march ? Math.sin(opts.march.front.phase) * opts.march.front.weight : 0;
@@ -898,12 +1052,20 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
 
   drawGroundShadow(ctx, 1.4, 1.0, 9.2, 3.4, 0.34);
 
-  // 脚下金色圣剑觉醒法阵环
+  // 脚下金色圣剑觉醒法阵环（觉醒后升级为双层辉煌烈日圣环！）
+  const ssPulse = opts.idle ? Math.sin(opts.idle.wheel * 2.4) * (awakened ? 0.6 : 0.3) : 0;
   ctx.beginPath();
-  ctx.ellipse(0.6, 0.9, 10.0, 3.3, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = beamMid;
-  ctx.lineWidth = 0.95;
+  ctx.ellipse(0.6, 0.9, (awakened ? 10.8 : 10.0) + ssPulse, (awakened ? 3.6 : 3.3) + ssPulse * 0.32, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = awakened && !opts.dim ? '#fff29c' : beamMid;
+  ctx.lineWidth = awakened ? 1.3 : 0.95;
   ctx.stroke();
+  if (awakened && !opts.dim) {
+    ctx.beginPath();
+    ctx.ellipse(0.6, 0.9, 7.2 - ssPulse * 0.4, 2.3, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffcf48';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
 
   // 迎风翻飞的双翼阵营勇者大披风
   ctx.save();
@@ -944,13 +1106,13 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
 
   // 背后金色觉醒圣日星环 + 实心脖颈 + 英气金发金冠勇者首
   ctx.beginPath();
-  ctx.arc(0.2, -21.2, 5.2, 0, Math.PI * 2);
+  ctx.arc(0.2, -21.2, awakened ? 6.0 : 5.2, 0, Math.PI * 2);
   ctx.fillStyle = m.lightGlow;
   ctx.fill();
-  ctx.strokeStyle = beamMid;
-  ctx.lineWidth = 0.85;
+  ctx.strokeStyle = awakened && !opts.dim ? '#fff3a1' : beamMid;
+  ctx.lineWidth = awakened ? 1.15 : 0.85;
   ctx.stroke();
-  magicGlow(ctx, opts, 0.2, -21.2, 5.8, beamMid, 0.4);
+  magicGlow(ctx, opts, 0.2, -21.2, awakened ? 7.6 : 5.8, beamMid, 0.4);
 
   const hx = 0.2;
   const hy = -21.0;
@@ -971,11 +1133,31 @@ function paintSwordSaint(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
   strokeSeg(ctx, 1.6, -12.6, 6.4, -14.2, pal.mid, 1.2);
   poly(ctx, [[3.4, -17.2], [5.0, -16.8], [5.8, -14.0], [4.2, -13.4]], '#ffffff', m.edge, 0.46);
   poly(ctx, [[5.6, -17.4], [7.8, -14.2], [5.6, -11.0], [6.6, -14.2]], m.goldLit, m.edge, 0.46);
-  // 耀眼光辉大剑刃（外金光晕 + 纯白锋刃）
+  // 耀眼光辉大剑刃（觉醒后剑气加宽辉映烈日圣芒！）
   poly(ctx, [[6.8, -15.6], [19.8, -22.2], [22.4, -22.4], [19.0, -18.8], [7.2, -12.8]], beamMid, m.goldLit, 0.54);
   poly(ctx, [[7.2, -14.8], [20.8, -21.8], [18.8, -19.8], [7.4, -13.6]], beamLit);
-  magicGlow(ctx, opts, 15.6, -18.8, 4.2, beamLit, 1.2);
+  magicGlow(ctx, opts, 15.6, -18.8, awakened ? 6.4 : 4.2, beamLit, 1.2);
+  if (awakened && !opts.dim) {
+    magicGlow(ctx, opts, 11.4, -16.6, 4.6, '#ffdf59', 0.8);
+  }
   ctx.restore();
+
+  // 圣剑觉醒环身旋转星芒（未觉醒时 2 颗微光，觉醒后 3 颗炽耀金星）
+  if (opts.idle && !opts.dim) {
+    const starN = awakened ? 3 : 2;
+    ctx.save();
+    for (let i = 0; i < starN; i++) {
+      const ang = opts.idle.wheel * (awakened ? 2.4 : 1.5) + (i / starN) * Math.PI * 2;
+      const sx2 = 0.2 + Math.cos(ang) * (awakened ? 8.2 : 6.6);
+      const sy2 = -20.8 + Math.sin(ang) * 3.4;
+      ctx.globalAlpha = awakened ? 0.92 : 0.62;
+      ctx.fillStyle = i === 0 ? '#ffffff' : '#ffe478';
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, awakened ? 1.15 : 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
   ctx.restore();
   ctx.restore();
