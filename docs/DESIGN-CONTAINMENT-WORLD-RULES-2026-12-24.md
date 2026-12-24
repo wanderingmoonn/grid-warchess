@@ -44,6 +44,7 @@
 | 1 | **半衰期** | 每方回合开始时，获得经济单位结算之后，所有资源减半 | ✅ 完成（2026-12-24，D1） | §三 |
 | 2 | **破晓之时** | 不与城市/建筑重合的单位每回合受最大生命 50% 无视护甲伤害；因此死亡 → 原地生成「凝胶团块」（破晓之时阵营，拆城拆建筑） | ✅ 完成（2026-12-24，D2） | §四 |
 | 3 | **常态** | 连续 10 圈没有时代升级 / 单位种类数新纪录 → 之后每圈召唤一只随机收容物进场 | ✅ 完成（2026-12-24 晚，D3） | §五 |
+| 4 | **死亡终结** | 拦截单位死亡（不记击杀、建筑/城市不拦；过信息深度裁决，被稳定锚无效化就走正常死亡）；hp=0 的单位每个 turn 开始贴「身后事」（永恒、每单位回合攒 10×n² 疯癫度、视野 +⌈疯癫度^(1/10)⌉、超最大生命转「死者」阵营，过心灵坚壁） | 🟡 方案 V1 口径已拍板（2026-12-24 晚），可开工 | §六 |
 | 4 | **死亡终结** | 清场函数被拦截：hp 归 0 不死，获得永恒负面「身后事」，每回合积累 10×n² 疯癫度（n=死后时间）；疯癫度 > 血量 → 转「身后事」阵营，随机移动随机攻击 | ⬜ 待细化 | §六 |
 
 ---
@@ -389,31 +390,102 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 
 ---
 
-## 六、死亡终结（第 4 条，待细化 / 最重）
+## 六、死亡终结（第 4 条 · 方案 V1 · 2026-12-24 晚按作者拍板）
 
 **灵感原文**：死亡将会不再发生（清场函数被拦截），单位生命值变成 0 的时候不会死亡，
 而是获得永恒负面状态「身后事」，每回合积累 10×n² 点疯癫度，n 为「死后时间」，
 当疯癫度大于血量的时候，会触发阵营转换进入「身后事」阵营，随机移动和随机攻击。
 
-**现状**：死亡唯一入口 `killUnit`（`rules.ts:5641`），批量清场 `sweepDead`（`rules.ts:5736`）里调它。
-已有"死亡前裁决" `diffKill` / `askKillVeto`（瘦长「不死之身」、蜡像「锁血」用它挡死）。
+> 2026-12-24 晚作者拍板（已写进下面）：
+> 1. 机制做成**能力**（参与信息深度裁决）：名为「**死亡终结**」，**信息深度 66**；
+> 2. 效果 = **拦截单位死亡时的清场**（**建筑和城市不拦截**）+ **每个 turn 开始时**给所有
+>    「没有身后事状态的 hp=0 单位」施加「身后事」；
+> 3. **拦截死亡也参与信息深度裁决** → 被**现实稳定光环**（深度 100）覆盖的地方：「拦截死亡」
+>    经比较（66 < 100）被**无效化** → 走**正常的死亡流程**（照常死）；
+> 4. **不记击杀**（被拦截的那一下不算谁杀的）；
+> 5. 「身后事」状态**信息深度 66**，效果 = 积累疯癫度 + **视野 + ⌈疯癫度^(1/10)⌉**（「增益」）+
+>    疯癫度 > 最大生命值时**陷入疯狂、转换阵营**；**转换要过心灵坚壁**；**转换后还继续积累**；
+> 6. 「每回合」= **每个单位自己的回合开始**（走 `StatusDef.onTurnStart`）；
+> 7. **n 起始 = 0**（第一次结算 +10）；身后事阵营名字 = **「死者」**，颜色 = **黑色**；
+> 8. 其它按 AI 推荐：用 `maxHpOf` 比；hp=0 的尸体不特殊处理；`custom['afterlife:...']` 存数。
 
-**两条路（要拍板）**：
-- A. **复用 `diffKill` 盾**：给全场单位挂一条 `diffKill` 返回 `true` 的能力——只挡"死不发生"，
-  但 **亡语 / `onUnitKilled` 仍会照跑**（因为那条路没拦住），语义不够"清场被拦截"。
-- B. **在 `killUnit` 入口拦截死亡流程**：加一个世界规则钩子 `onBeforeDeath` / `interceptDeath`；
-  开着「死亡终结」时 `killUnit` 不删单位、不跑亡语，而是 hp 归 0 + 贴「身后事」。
-  这更贴近"清场函数被拦截"。**推荐 B**（要新加核心钩子）。
-- **「身后事」**：永恒负面状态（`statusRemoveGate` 自身深度很高，清负面挡不掉）；
-  `unit.custom['afterlife:n']` 记死后时间 n；每个回合加 `10×n²` 疯癫度。
-- **触发阵营转换**：`convertUnit` 进「身后事」独立席位（类似收容物席位）；转后单兵 AI「随机移动随机攻击」。
-- ⚠️ 待拍板：
-  - "疯癫度 > 血量"里的"血量"是**当前 hp**（hp=0 时第一回合就触发）还是**最大生命**？
-  - "每回合"是每全局回合还是每方回合开始；n 的定义要和它一致。
-  - hp 归 0 后单位能不能继续被打/被行动（建议：锁住不行动、等转阵营）。
-  - 转换是否过心灵坚壁（`askMindGate`）——「身后事」要多"深"？
-  - "死亡终结"对城（`hurtCity`，不走 `killUnit`）和"遣散/桥塌落水"（`removeUnit`，不算死亡）的影响。
-  - 和第 2 条「破晓之时」同时开时谁优先（死亡终结拦死 → 凝胶团块就不生成）。
+### 6.1 一句话口径（已拍板）
+
+- **能力「死亡终结」**（id `death-end`，**infoDepth 66**）：世界规则子条目「死亡终结」
+  （id `death-end`）自带的机制能力，不被任何单位带着。
+  - ① **拦截死亡**：任何单位要走 `killUnit` 时，如果拦下这一下——**不删单位、不跑亡语、
+    不记击杀、不掉落、不写「被消灭」**；把 `hp` 夹到 0，写一条「没死」战报。
+    **建筑（`category === 'building'`）与城市不拦**（城走 `hurtCity`/`destroyCity`，本来就不经
+    `killUnit`；建筑走 `killUnit` 但被放行）。
+  - ② **补挂身后事**：某个 turn 开始（某方回合开始，`onTurnStart`）时，遍历**全场**所有
+    `hp <= 0` 且**身上没有「身后事」**的单位 → 尝试施加「身后事」状态（来源 = 「死亡终结」能力，深度 66）。
+    这次走「状态施加前」裁决（`statusApplyGate`）→ **现实稳定锚**（光环深度 100）参与：
+    光环内 66 < 100 → **无效化**（贴不上）；光环外的照常贴。
+- **状态「身后事」**（id `afterlife`，**infoDepth 66** = `traits['containment:infoDepth']`）：
+  - **永恒**：`noDecay: true`；净化类清负面走 `statusRemoveGate`——比 66 浅的**清不掉**，
+    ≥ 66 的才可能清掉。
+  - **每回合**（= **这个单位自己所属那一方的回合开始**，`StatusDef.onTurnStart`）：
+    `n`（死后时间，起始 0）**+1**，`疯癫度 += 10 × n²`（第 1 回合 +10，第 2 回合 +50，第 3 回合 +140…）。
+  - **视野增益**：`modifyVision` 返回 `视野 + ⌈疯癫度^(1/10)⌉` 格（`10^0.1≈1.26→2`、`100^0.1≈1.58→2`…）。
+  - **陷入疯狂**：当 **疯癫度 > `maxHpOf(unit)`（当前生命上限）** → 触发**阵营转换**：
+    走 `convertUnit(s, u, '@afterlife', ..., { sourceAbility: 身后事能力 id })` → **过心灵坚壁
+    （`askMindGate`）**——被挡住就不转、下回合继续攒；转进 **「死者」** 阵营（席位 `@afterlife`，
+    名字「死者」、**颜色黑色**）。**转换后照样继续积累疯癫度**（状态还在，照常结算）。
+- **「死者」阵营**：独立席位 `@afterlife`（和烤面包机/破晓之时同类：`custom['containment:seat']=true`、
+  `controller: {kind:'ai'}`、`state: 'active'`），单位挂单兵 AI「随机移动 + 随机攻击」。
+- **不记击杀**：被拦截死亡的那一下不写 `kills` / `killTally`、不给凶手击杀奖励。
+
+### 6.2 几个连带点（已按推荐定，写在方案里备查）
+
+| 点 | 口径 |
+|---|---|
+| **现实稳定光环** | 拦截死亡走 `rejectEffect`（kind `kill`）→ 66 ∈ (0,100) → **被无效化** → 走正常死亡流程（照常死、该生成的凝胶团块照常生成、照常记击杀）。**光环只影响“拦截死亡”这一下，状态施加也是另一处裁决**（见 6.3 路径②） |
+| **稳定锚对“补挂身后事”** | 同样 66 < 100 → 光环内的 hp=0 单位贴不上身后事 → 就“卡”在 hp=0（下个 turn 开始再试；离开光环就贴上了） |
+| **建筑 / 城市** | 建筑放行（照常死）；城市走 `destroyCity`，不经 `killUnit`，不受影响 |
+| **认输 / 撤军 / 删除阵营** | 走 `withdrawUnits`（直接 filter）/ `removeSeatWithThings`，不过 `killUnit`，不受影响 |
+| **和破晓之时同开** | 死亡终结拦死 → `onUnitKilled` 不跑 → 破晓之时的「同化/破晓之光致死生成凝胶团块」不触发；破晓之光的 50% 伤害照打（打到 hp=0 就卡住不死） |
+| **「每个单位自己的回合开始」** | 用 `StatusDef.onTurnStart`——`tickStatuses(s, nextPlayer)` 只处理 `u.owner === nextPlayer` 的单位，天然等于“它所属那一方的回合开始” |
+| **hp=0 的尸体** | 不特殊处理：仍占位、仍挨打（再被打到还是被拦截）、`stillStands` 看 `hp>0`（不算活兵） |
+| **n 起始** | 0：贴上身之后第一次 `onTurnStart` 记为 `n=1` → `+10` |
+| **疯癫度上限/比较** | 用 `maxHpOf(unit)`（当前生命上限，含加成） |
+| **数值存哪** | `unit.custom['afterlife:...']`（`n` / 疯癫度），不动 `types.ts`、不改存档版本号 |
+| **转换后视野** | 继续随疯癫度涨（`modifyVision` 不区分转没转） |
+| **胜负** | 照旧（`hp>0` 才算活兵）：全队被打到 hp=0 → 这一方站不住 → 判负 |
+
+### 6.3 实现落点（开工照这份动）
+
+| 文件 | 改什么 |
+|---|---|
+| **核心：新钩子 `interceptDeath`**（`expansions.ts` 的 `ExpansionHooks` + `merge-hooks.ts` 的 VOID 名单） | 形如 `interceptDeath?: (c: { state, victim, killer?, killerAbility? }) => boolean`；返回 true = **拦截这次死亡** |
+| **核心：`killUnit`（rules.ts:5747）** | 开头（幂等检查之后、`dropItemsOnDeath` 之前）问一遍 `interceptDeath`：<br>① 先过 `rejectEffectGate(s, victim, 'kill', killerAbility, killer)` —— 现实稳定锚在光环内会按深度 66 < 100 返回 true（无效化拦截）→ 不拦、走正常死亡；<br>② 再问扩展的 `interceptDeath` 钩子（死亡终结返回 true）；<br>③ 被拦下：`hp = Math.min(hp, 0)`、**不动 units、不调 `fireKilled`、不记击杀、不掉落**，写一条「没死」战报，`return`；**建筑不拦**（在拦截判断里放行 `category==='building'`；城市本来就不走这条路） |
+| **`src/core/containment/death-end/data.ts`（新）** | `DEATH_END='death-end'`、`DEATH_END_ABILITY='death-end'`、`DEATH_END_DEPTH=66`、`AFTERLIFE_STATUS='afterlife'`、`AFTERLIFE_DEPTH=66`、`AFTERLIFE_SEAT_KEY='@afterlife'`、`AFTERLIFE_SEAT_NAME='死者'`、`AFTERLIFE_SEAT_COLOR='#000000'`、`AFTERLIFE_AI_PROFILE='death-end-wander'` |
+| **`src/core/containment/death-end/abilities.ts`（新）** | 能力「死亡终结」`DEATH_END_ABILITY_DEF`（id `death-end`、`name:'死亡终结'`、`infoDepth: 66`、`group:'defense'`），摘要 = 拦截清场（不记击杀、建筑/城市不拦）+ 每个 turn 开始给 hp=0 无身后事者施加「身后事」 |
+| **`src/core/containment/death-end/status.ts`（新）** | `AFTERLIFE_STATUS_DEF: StatusDef`：`id:'afterlife'`、`name:'身后事'`、`polarity:'debuff'`、`tier:3`、`from:'containment'`、`noDecay:true`、`traits:{'containment:infoDepth':66}`、`onTurnStart`（`n += 1`；`疯癫度 += 10*n*n`；`疯癫度 > maxHpOf` 时调 `settleAfterlifeMadness`）、`modifyVision`（`+ Math.ceil(Math.pow(疯癫度, 0.1))`）；**`registerStatus(AFTERLIFE_STATUS_DEF)`**（文件加载即注册） |
+| **`src/core/containment/death-end/hooks.ts`（新）** | `deathEndIntercept(c)`（拦截死亡：建筑放行；`hp = Math.min(hp,0)`；写战报）；`deathEndAttachAfterlifeOnTurnStart(s, api)`（每个 turn 开始：全场 hp<=0 且无「身后事」→ `putStatusFromExtension(s, u, 'afterlife', 1, undefined, DEATH_END_ABILITY)`，走 `statusApplyGate`：稳定锚在光环里会否决、光环外贴上）；`settleAfterlifeMadness(s, u)`（疯癫度超「最大生命」→ `api.convert(s, u, '@afterlife', logText, { sourceAbility: AFTERLIFE_STATUS })`，过心灵坚壁）；`ensureAfterlifeSeat`（仿烤面包机 `ensureToasterSeat`：`addSeat(@afterlife, 名字「死者」色黑)`）；`AFTERLIFE_AI` 单兵 AI |
+| **`src/core/containment/death-end/ai.ts`（新）** | `AFTERLIFE_AI: UnitAiProfile`：仿 `toaster-wander` 的随机走 + `gel-lump` 的找最近可打目标攻击（随机移动 + 随机攻击） |
+| **`src/core/containment/death-end/rule.ts`（新）** | `DEATH_END_RULE: Expansion`（`id:'death-end'`、`name:'死亡终结'`、`abilities:[DEATH_END_ABILITY_DEF]`、`unitAi:[AFTERLIFE_AI]`、`hooks: { interceptDeath, onTurnStart: deathEndAttachAfterlifeOnTurnStart, rejectEffect?: (classTierBypass 给 afterlife 走信息深度) }`） |
+| **`src/core/containment/death-end/index.ts`（新）** | 出口 |
+| **`src/core/containment/proving-rule.ts`** | `CONTAINMENT_SUB_RULES` 加 `DEATH_END_RULE`（排在 `NORMAL_RULE` 之后、探针之前） |
+| **`src/core/containment/index.ts`** | 导出 `DEATH_END_RULE` 及常量；`ANOMALY_MAIN` 加 `'death-end': { kind:'rule', id:'death-end' }`；`manualNotes` 加「## 死亡终结」 |
+| **`tests`：`scripts/tests/packs/death-end.test.ts`（新）** | 见 6.4 |
+
+> 存档：不动 `types.ts`、不改 `GameState.version`；疯癫度/ n 放 `unit.custom['afterlife:...']`。
+
+### 6.4 验收（写下用例的规则清单）
+
+1. 只开子条目 `death-end` 能进对局；整包开也在；能力「死亡终结」深度 = 66；状态「身后事」深度 = 66。
+2. 普通单位被打到 hp=0 → **不死**（还在 s.units）、**不记击杀**（无 kills/killTally 变化）、不会被 `onUnitKilled` 的亡语波及。
+3. **建筑**被打到 hp=0 → 照常死（不被拦）；城市被攻破 → 照常塌（不受影响）。
+4. **现实稳定光环**内：单位被打到 hp=0 → 拦截被无效化（66<100）→ **走正常死亡流程**（真的死、照常记击杀）。
+5. 每个 turn 开始：hp=0 且无身后事的单位 → 施加「身后事」（光环外）；**光环内**贴不上（被无效化）。
+6. 「身后事」每回合（单位所属方的回合开始）：`n` 从 0 → 1 → 2…；疯癫度累加 `10×n²`。
+7. 疯癫度 > 最大生命 → 转阵营进入「死者」`@afterlife`（过心灵坚壁；被挡就不转、继续攒）；转后仍继续积累。
+8. 「身后事」清不掉（比 66 浅的净化类 `purgeDebuffsWith` 清不掉）。
+9. 视野增益 = `⌈疯癫度^(1/10)⌉`。
+10. 与破晓之时同开：拦截死亡 → 不生成凝胶团块；光环内被无效化后走正常死亡 → 凝胶团块照常生成。
+11. 候选池 / 规则书：`npm run manual` 收容册多「死亡终结」。
+
+> 一句话：方案口径齐了，下一步开工（先写 `death-end/` 目录 + 核心 `interceptDeath` 钩子 + `killUnit`  interception 分支）。
 
 ---
 
@@ -422,6 +494,5 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 1. ~~**半衰期**~~ ✅ 已完成（D1，2026-12-24）。
 2. ~~**破晓之时**~~ ✅ 已完成（D2，2026-12-24）。
 3. ~~**常态**~~ ✅ 已完成（D3，2026-12-24 晚）。
-4. 死亡终结（§六，先请作者拍板 A/B 与 ⚠️ 那几项）。
-   （在 §六 的待拍板里，`第 2 条「破晓之时」同时开时谁优先` 也要到时定。）
+4. 死亡终结（§六 方案 V1 口径已拍板，可直接开工）。
 5. F 步：清理三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）；G 步：收尾 `npm run ci` 一轮。
