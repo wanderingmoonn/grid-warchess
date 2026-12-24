@@ -40,7 +40,7 @@ export function searchUnitTiles(
 ): number[] {
   const ws = words(q);
   if (ws.length === 0) return [];
-  const g = boardState(s, board);
+  const g = boardOf(s, board as never);
   const out = new Set<number>();
   for (const u of s.units) {
     if (boardIdOf(u) !== board) continue;
@@ -74,7 +74,7 @@ export function searchItemTiles(
 ): number[] {
   const ws = words(q);
   if (ws.length === 0) return [];
-  const g = boardState(s, board);
+  const g = boardOf(s, board as never);
   const out = new Set<number>();
   const hitItem = (id: string): boolean => {
     const def = s.itemTable?.[id];
@@ -103,12 +103,6 @@ export function searchItemTiles(
     out.add(d.y * g.w + d.x);
   }
   return [...out].sort((a, b) => a - b);
-}
-
-/** 当前图（走核心的 `boardOf`——和棋盘渲染同一份格表；地球直接在根上） */
-function boardState(s: GameState, board: string): { w: number; h: number } {
-  const b = boardOf(s, board as never);
-  return { w: b.w, h: b.h };
 }
 
 /** 给界面显示的计数：这套搜索词一共命中多少格（没有词 → 0） */

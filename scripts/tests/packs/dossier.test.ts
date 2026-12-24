@@ -134,14 +134,15 @@ export function runPlacementCases(): void {
     }
   });
 
-  test('落点：动力装甲 → 无单兵 AI 的收容物附近（现实稳定锚 @(8,8)）；无它 → 城市附近', () => {
+  test('落点：动力装甲 → 无单兵 AI 的收容物附近（现实稳定锚不再算：它现在带自己的阵营）；无它 → 城市附近', () => {
     const s = fresh({ expansionIds: ['containment'], holdWinner: true });
     s.current = 'A';
     s.cities = [];
     s.units.push({ id: 'u1', type: 'reality-anchor', owner: 'A', x: 8, y: 8, hp: 120, kills: 0, moved: false, acted: false } as never);
     const at = pickItemPlacement(s, 'absolute-repulse-power-armor', abilityApi.hashPick);
     assert.ok(at, '有落点');
-    assert.ok(Math.abs(at!.x - 8) <= 2 && Math.abs(at!.y - 8) <= 2, `落在锚附近（${at!.x},${at!.y}）`);
+    /* 2026-12-25：现实稳定锚带 seat（自己的收容物阵营）→ 不再算「无单兵 AI 的收容物」→ 不走「附近」兜底 */
+    assert.ok(!(Math.abs(at!.x - 8) <= 2 && Math.abs(at!.y - 8) <= 2), `现实稳定锚带席后不算「无 AI 收容物」，不该落在它旁边（${at!.x},${at!.y}）`);
     const s2 = fresh({ expansionIds: ['containment'], holdWinner: true });
     s2.current = 'A';
     s2.cities = [];

@@ -31,10 +31,8 @@ import { mergeHooks } from './common/merge-hooks.ts';
 import { assignStatueArt } from './statue/art.ts';
 import { assignWaxArt } from './wax/art.ts';
 import { CONTAINMENT_MANUAL_UNLOCKS } from './manual-unlocks.ts';
-import { CONTAINMENT_PROVING_TERRAIN } from './proving-terrain.ts';
 import { CONTAINMENT_PLACEMENT_HOOKS } from './placement-hooks.ts';
 import { CONTAINMENT_SUB_RULES } from './proving-rule.ts';
-import { CONTAINMENT_PROVING_ITEMS } from './proving-item.ts';
 import {
   SPIRAL_ROAD_DEF,
   SPIRAL_ROAD_HOOKS,
@@ -412,15 +410,11 @@ export const CONTAINMENT: Expansion = {
   ],
   /*
    * 各收容物模块的零件（units / abilities / unitAi / marks / terrainDefs / items）走同一个拼装函数。
-   * `SUPER_SENSE_ABILITY`（包内共用能力）不属于任何一只收容物，放在最后补进来；
-   * 两条验收探针（R1 地形 / R3 物品）是临时模块，R4 F 步清理——先挂在最后。
+   * `SUPER_SENSE_ABILITY`（包内共用能力）不属于任何一只收容物，放在最后补进来。
+   * （F 步已清理两条验收探针：地形 `silt-probe`、物品 `probe-item`。）
    */
   ...(() => {
-    const assembled = assembleContainment([
-      ...CONTAINMENT_MODULES,
-      { terrainDefs: [CONTAINMENT_PROVING_TERRAIN] },
-      { items: [...CONTAINMENT_PROVING_ITEMS] },
-    ]);
+    const assembled = assembleContainment([...CONTAINMENT_MODULES]);
     return { ...assembled, abilities: [...(assembled.abilities ?? []), SUPER_SENSE_ABILITY] };
   })(),
   /*
@@ -429,9 +423,8 @@ export const CONTAINMENT: Expansion = {
    */
   manualUnlocks: CONTAINMENT_MANUAL_UNLOCKS,
   /*
-   * 验收子条目（R2 / F 步）：`subRules` 里挂了一条 `probe-rule`
-   * 「验收探针（测试规则）」——不为真内容，只为验证「只开这一条子条目能进对局、
-   * 不带动 7 只收容物」。见 `./proving-rule.ts`。R4：**只有世界规则型收容物**也走这里。
+   * 世界规则型收容物（R4 / D 步）：`subRules` 里挂的是半衰期 / 破晓之时 / 常态 / 死亡终结
+   * （见 `./proving-rule.ts` 的 `CONTAINMENT_SUB_RULES`）。**只有世界规则型**走这里。
    */
   subRules: CONTAINMENT_SUB_RULES,
 };

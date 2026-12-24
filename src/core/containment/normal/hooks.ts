@@ -16,6 +16,7 @@ import type { AbilityApi } from '../../ability-hooks.ts';
 import { NORMAL_ABILITY, NORMAL_QUIET_ROUNDS } from './data.ts';
 import { normalStateFor, checkKindsRecord, initNormalState, markNormalEvent } from './state.ts';
 import { releaseUnfieldedContainment } from '../spiral-road/release.ts';
+import { boardOf } from '../../board.ts';
 
 /** 一圈走完（`doEndTurn` 的 `roundAdvanced` 那一下）的结算；返回这一下有没有召唤（给测试用） */
 export function normalOnRoundEnd(s: GameState, api: Pick<AbilityApi, 'hashPick' | 'releaseIntoMatch' | 'pushLog'>): boolean {
@@ -30,7 +31,9 @@ export function normalOnRoundEnd(s: GameState, api: Pick<AbilityApi, 'hashPick' 
   }
   if (!st.active) return false;
   /* 持续态：这一刻（每 round 一次）召唤 1 只未进场收容物；来源 = 能力「常态」（深度 101） */
-  const at = { board: 'earth', x: Math.floor((s.w ?? 16) / 2), y: Math.floor((s.h ?? 16) / 2) };
+  /* 落点建议：地球正中间（按图取宽高——`boardOf(s, 'earth')`） */
+  const earth = boardOf(s, 'earth');
+  const at = { board: 'earth', x: Math.floor(earth.w / 2), y: Math.floor(earth.h / 2) };
   const by = s.current;
   const released = releaseUnfieldedContainment(
     s,

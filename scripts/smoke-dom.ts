@@ -6591,9 +6591,8 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
   const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
   assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
-  /* 验收探针地形（hidden）不该出现在上帝模式地形笔刷里 */
-  assert.equal(worldHtml.includes('测试地形'), false, '上帝模式地形笔刷里不该有验收探针地形');
-  assert.equal(worldHtml.includes('silt-probe'), false, '地形笔刷里不该有 silt-probe');
+  /* 验收探针地形已清理（F 步）——地形笔刷里不该再出现测试地形 */
+  assert.equal(worldHtml.includes('测试地形'), false, '上帝模式地形笔刷里不该有测试地形');
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({
@@ -13047,11 +13046,7 @@ check('扩展配置与各个模式并列，关卡无需经过战役就能开启�
   click('[data-tab="levels"]');
   click('[data-find-pack="containment"]');
   assert.ok(doc.querySelector('[data-tab="expansions"].active'));
-  /* 探针（验收子条目）不该泄漏到扩展配置 UI 上；正式的世界规则子条目（半衰期等）则要出现 */
-  assert.ok(
-    ![...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'probe-rule'),
-    '收容包下面不出现探针子条目',
-  );
+  /* 验收子条目已清理（F 步）；正式的世界规则子条目（半衰期等）要出现 */
   assert.ok(
     [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'halving'),
     '收容包下面出现正式子条目「半衰期」',
@@ -17044,9 +17039,8 @@ check('上帝模式：物品增删页的物品按来源分组，每组可展开�
   const collapsed = godItemsHtml({ ...base, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [], itemGroupsClosed: new Set(['cultivation']) });
   assert.match(collapsed, /<details class="god-item-group" data-item-group="cultivation">/, '给进 collapsed 的组不带 open（收起）');
   assert.match(collapsed, /<details class="god-item-group" data-item-group="core" open>/, '没给 collapsed 的组照旧展开');
-  /* 验收探针（hidden 物品）不该出现在物品增删面板 */
-  const probe = godItemsHtml({ ...base, state: { ...st, itemTable: { ...(st.itemTable ?? {}), 'probe-item': { id: 'probe-item', name: '验收探针（测试物品）', summary: '', owner: 'containment', slot: 'gear', activate: 'active', visible: 'never', hidden: true } as never } }, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [] });
-  assert.equal(probe.includes('验收探针'), false, '验收探针不该出现在物品增删面板里');
+  /* 验收探针物品已清理（F 步）——物品增删面板里不该出现「验收探针」字样 */
+  assert.equal(html.includes('验收探针'), false, '物品增删面板里不该出现验收探针');
 });
 
 check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {

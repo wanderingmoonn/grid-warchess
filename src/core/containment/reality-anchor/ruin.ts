@@ -163,7 +163,8 @@ export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: 
 
 /**
  * 锚的单兵 AI：**原地不动**（保留给「如果给锚指定了 aiProfile」的场景）。
- * 现实稳定锚现在是**玩家操控的单位**——兵种定义不写 `aiProfile`、也不写 `seat`（不认领独立阵营）。
+ * 现实稳定锚的兵种定义**不写 `aiProfile`**（不自动接管）；2026-12-25 起写 `seat`（`@reality-anchor`）——
+ * 进场带自己的收容物阵营。
  */
 export const ANCHOR_AI: UnitAiProfile = {
   id: ANCHOR_AI_PROFILE,
