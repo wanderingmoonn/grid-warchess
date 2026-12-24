@@ -1,5 +1,4 @@
 import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
-import { refundArmorInRoomState } from '../src/core/armor-refund.ts';
 import { bridgeCombatTarget, migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -10,6 +9,7 @@ import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core
 import { applyAction, cityTiles, footprintOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
+import { refundArmorInRoomState } from '../src/core/armor-refund.ts';
 import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';

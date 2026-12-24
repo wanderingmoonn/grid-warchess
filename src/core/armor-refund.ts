@@ -13,6 +13,9 @@
  *   5. 写入清晰战报，且重复执行完全幂等（第二次运行返回 `changed: false`）。
  */
 
+import { eraDef, ERAS } from './config.ts';
+import { eraCeilingFor, expansionById } from './expansions.ts';
+import { itemTableFor } from './items.ts';
 import {
   isArmorSlot,
   LANCE_KIND,
@@ -21,9 +24,6 @@ import {
   modulesOf,
   SMOKE_KIND,
 } from './armor.ts';
-import { eraDef, ERAS } from './config.ts';
-import { eraCeilingFor, expansionById } from './expansions.ts';
-import { itemTableFor } from './items.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
 export const HIDDEN_ARMOR_EXPANSION_IDS = ['armor-era7', 'armor-era8'] as const;
@@ -41,7 +41,13 @@ function armorDefs(): ReadonlyMap<string, UnitTypeDef> {
   return armorDefsCache;
 }
 
-const ARMOR_MARK_KINDS = new Set<string>([MINE_KIND, SMOKE_KIND, LANCE_KIND]);
+let armorMarkKindsCache: ReadonlySet<string> | null = null;
+function armorMarkKinds(): ReadonlySet<string> {
+  if (!armorMarkKindsCache) {
+    armorMarkKindsCache = new Set<string>([MINE_KIND, SMOKE_KIND, LANCE_KIND]);
+  }
+  return armorMarkKindsCache;
+}
 
 export interface PlayerArmorRefund {
   gold: number;
@@ -97,7 +103,7 @@ function hasArmorState(s: GameState): boolean {
     return false;
   };
   if (Array.isArray(s.units) && s.units.some(unitHasArmor)) return true;
-  if (Array.isArray(s.marks) && s.marks.some((m) => ARMOR_MARK_KINDS.has(m.kind))) return true;
+  if (Array.isArray(s.marks) && s.marks.some((m) => armorMarkKinds().has(m.kind))) return true;
   if (Array.isArray(s.drops) && s.drops.some((d) => d.fromType.startsWith('item:') && Boolean(MODULES[d.fromType.slice(5)]))) return true;
   const maxEra = eraCeilingFor(exps.filter((id) => !HIDDEN_ARMOR_EXP_SET.has(id)));
   if (Array.isArray(s.cities) && s.cities.some((c) => c.era > maxEra && c.era >= 7)) return true;
@@ -241,7 +247,7 @@ export function refundArmorInRoomState(state: GameState): ArmorRefundResult {
 
   // 4. 清理装甲留痕、掉落模块、兵种表、指挥官队列、迷雾记忆与物品定义表
   if (Array.isArray(next.marks)) {
-    next.marks = next.marks.filter((m) => !ARMOR_MARK_KINDS.has(m.kind));
+    next.marks = next.marks.filter((m) => !armorMarkKinds().has(m.kind));
   }
   if (Array.isArray(next.drops)) {
     next.drops = next.drops.filter(
