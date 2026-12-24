@@ -13,6 +13,7 @@ import { infoMoves } from './combat-info.ts';
 import { fantasyMoves } from './combat-fantasy.ts';
 import { navalMoves } from './combat-naval.ts';
 import { airMoves } from './combat-air.ts';
+import { spaceMoves } from './combat-space.ts';
 const jointMoves = [
   ...bronzeMoves,
   ...ironMoves,
@@ -23,6 +24,7 @@ const jointMoves = [
   ...fantasyMoves,
   ...navalMoves,
   ...airMoves,
+  ...spaceMoves,
 ];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
@@ -54,6 +56,8 @@ const fixedStructures = new Set([
   'cnt_bunker',
   'cnt_hq',
   'goblin-warcamp',
+  'station-cannon',
+  'moon_mass_driver',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
@@ -658,7 +662,8 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       pose.joints = action.pose;
       muzzles =
         move.id === 'commando' ? squadAim(pose, tx, ty, t, fire, offsets) : steamAim(move, pose, tx, ty, t, offsets);
-      if (!muzzles && move.missile === 'round' && !fixedStructures.has(move.id) && !move.id.startsWith('af_'))
+      const directMuzzle = move.id.startsWith('af_') || move.id === 'space_engineer' || move.id === 'space_trooper' || move.id === 'orbital_trooper';
+      if (!muzzles && move.missile === 'round' && !fixedStructures.has(move.id) && !directMuzzle)
         muzzles = aimMusket(move, action.pose, tx, ty);
       if (move.id === 'ind_trenchraider') {
         pose.drive = fade(0.24, 0.56, 0.72, 1.36, t);
@@ -786,7 +791,8 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
           if (u < 1.36 || dt < 0.86) {
             const { missile, id } = move;
             const x = origin[0] * (id === 'watermill' || id === 'factory' ? dir : 1);
-            const a = muzzles?.[j] ?? { x: move.missile === 'round' && !id.startsWith('af_') ? x * dir : x, y: origin[1] };
+            const directOrigin = id.startsWith('af_') || id === 'space_engineer' || id === 'space_trooper' || id === 'orbital_trooper';
+            const a = muzzles?.[j] ?? { x: move.missile === 'round' && !directOrigin ? x * dir : x, y: origin[1] };
             if (id === 'battery') a.x += (dir - 1) * (j ? -1.2 : 2.4);
             if (id === 'camp3') a.x += (dir - 1) * 8.2;
             const mode = missile === 'round' ? 4 : missile === 'rocket' ? 5 : explosive ? 3 : 2;

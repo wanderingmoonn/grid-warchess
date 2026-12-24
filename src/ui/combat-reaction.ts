@@ -51,6 +51,30 @@ const works = new Set([
   'nv-shipyard',
   'nv_oil_platform',
   'nv-naval-yard',
+  // 太空时代（space-age）全部 23 座发射井、空间站模块与月球设施
+  'rocket_silo',
+  'rocket_silo_light',
+  'rocket_silo_heavy',
+  'rocket_silo_advanced',
+  'missile_silo',
+  'station-solar',
+  'station-life-support',
+  'station-thruster',
+  'station-remote',
+  'station-lab-gravity',
+  'station-lab-material',
+  'station-comm',
+  'station-core',
+  'station-cannon',
+  'station-hatch',
+  'station-armor',
+  'moon_settlement',
+  'moon_helium3',
+  'moon_titanium',
+  'moon_monument',
+  'moon_mass_driver',
+  'landing-pad',
+  'cargo-pod',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
@@ -227,6 +251,12 @@ const motorized = new Set([
   'af_awacs',
   'af_ew',
   'af_heavy_transport',
+  // 太空时代（space-age）导弹与重装甲部队
+  'missile-cluster',
+  'missile-cruise',
+  'missile-ballistic',
+  'missile-intercept',
+  'orbital_guard',
 ]);
 // 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
 function wreck(c: CanvasRenderingContext2D, t: number) {
@@ -339,9 +369,9 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
   } else if (kind === 'structure') {
     c.translate(d * 1.5 * recoil * Math.cos(t * 26), 0);
     if (fatal && t > 0.17) {
-      // 墙体从受力点裂开，两侧分别下坠，在地表截断。
+      // 墙体从受力点裂开，两侧分别下坠，在地表截断（兼容 2×2 太空发射井/月球定居点）。
       c.beginPath();
-      c.rect(-44, -60, 88, 63);
+      c.rect(-56, -68, 112, 86);
       c.clip();
       for (const side of [-1, 1]) {
         const split = smooth(0.17, 0.81, t - (side === d ? 0.07 : 0));
@@ -349,21 +379,21 @@ export function paintReaction(c: CanvasRenderingContext2D, pal: TeamClothPalette
         c.translate(side * split * 3.8, 41 * split * split);
         c.rotate(side * 0.34 * split);
         c.beginPath();
-        c.moveTo(0, 4);
+        c.moveTo(0, 16);
         c.lineTo(-1, -6);
         c.lineTo(2, -11);
         c.lineTo(-2, -17);
         c.lineTo(1, -25);
-        c.lineTo(0, -60);
-        c.lineTo(side * 50, -60);
-        c.lineTo(side * 50, 4);
+        c.lineTo(0, -68);
+        c.lineTo(side * 58, -68);
+        c.lineTo(side * 58, 16);
         c.closePath();
         c.clip();
         draw(c, pal, o);
         c.restore();
       }
     } else draw(c, pal, o);
-  } else if (o.typeId.startsWith('af_')) {
+  } else if (o.typeId.startsWith('af_') || o.typeId.startsWith('missile-')) {
     // 空中单位中弹摇晃，击落时带火光黑烟螺旋俯冲坠毁（跳过地表固定椭圆影）
     const dive = fatal ? smooth(0.08, 0.94, t) : 0;
     const flutter = fatal ? Math.sin(t * 28) * (1 - dive * 0.5) * 0.14 : 0;

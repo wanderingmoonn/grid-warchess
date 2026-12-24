@@ -111,6 +111,12 @@ const groups: Record<Travel, string[]> = {
     'elf-queen',
     'archmage',
     'sword-saint',
+    // 太空时代（space-age）5 名单兵宇航服部队
+    'astronaut',
+    'space_engineer',
+    'space_trooper',
+    'orbital_trooper',
+    'orbital_guard',
   ],
   ride: [
     'knight',
@@ -209,6 +215,11 @@ const groups: Record<Travel, string[]> = {
     'af_awacs',
     'af_ew',
     'af_heavy_transport',
+    // 太空时代（space-age）4 种机动导弹
+    'missile-cluster',
+    'missile-cruise',
+    'missile-ballistic',
+    'missile-intercept',
   ],
   ship: [
     'boat',
@@ -331,11 +342,13 @@ export function planMarch(
     if (i && Math.max(Math.abs(path[i - 1].x - p.x), Math.abs(path[i - 1].y - p.y)) !== 1) return;
     if (now && then && (!now.has(p.y * w + p.x) || !then.has(p.y * w + p.x))) return;
   }
-  const isAir = type.startsWith('af_');
+  const isAir = type.startsWith('af_') || type.startsWith('missile-');
   const pace = isAir
     ? type === 'af_balloon'
       ? 172
-      : 122
+      : type.startsWith('missile-')
+        ? 110
+        : 122
     : kind === 'ride'
       ? 132
       : kind === 'foot'
@@ -373,20 +386,23 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
   const foot = m.kind === 'foot';
   const ride = m.kind === 'ride';
   const ship = m.kind === 'ship';
-  const isAir = m.type.startsWith('af_');
+  const isMissile = m.type.startsWith('missile-');
+  const isAir = m.type.startsWith('af_') || isMissile;
   const airTrail: MarchFrame['airTrail'] = !isAir || m.type === 'af_balloon'
     ? undefined
-    : m.type === 'af_heli'
-      ? 'heli'
-      : m.type === 'af_jet' ||
-          m.type === 'af_stealth' ||
-          m.type === 'af_attack_jet' ||
-          m.type === 'af_strategic' ||
-          m.type === 'af_awacs' ||
-          m.type === 'af_ew' ||
-          m.type === 'af_heavy_transport'
-        ? 'jet'
-        : 'prop';
+    : isMissile
+      ? 'jet'
+      : m.type === 'af_heli'
+        ? 'heli'
+        : m.type === 'af_jet' ||
+            m.type === 'af_stealth' ||
+            m.type === 'af_attack_jet' ||
+            m.type === 'af_strategic' ||
+            m.type === 'af_awacs' ||
+            m.type === 'af_ew' ||
+            m.type === 'af_heavy_transport'
+          ? 'jet'
+          : 'prop';
   const gliding =
     isAir ||
     m.type === 'mod_paratrooper' ||
