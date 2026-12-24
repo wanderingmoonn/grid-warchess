@@ -10099,11 +10099,11 @@ let godSpeed = 1;
 /**
  * 「打到全灭」的安全上限——**按回合数（`state.round`）算，不是按行动次数**（2026-12-19 用户）。
  *
- * 一场歼灭战正常二三十轮就完了，这里给到 400 轮，因为撞上它只有
- * 一种情况：几方谁也打不动谁（隔着河、全是高甲单位、或者只剩建筑）。
+ * 一场歼灭战正常二三十轮就完了，这里给到 200 轮（2026-12-24 用户：200 个 round），
+ * 因为撞上它只有一种情况：几方谁也打不动谁（隔着河、全是高甲单位、或者只剩建筑）。
  * 那种局面继续跑只是在空转，不如停下来告诉玩家"没分出胜负"。
  */
-const GOD_MAX_ROUNDS = 400;
+const GOD_MAX_ROUNDS = 200;
 
 /**
  * 沙盒里的 AI 不许产兵、不许升时代。
@@ -10736,7 +10736,11 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   godSig = '';
   render();
 
-  const maxTurns = mode === 'round' ? 1 : GOD_MAX_ROUNDS;
+  /* 「一回合」模式只走一手：`maxTurns = 1`。
+   * 「打到全灭」的**上限按 round 算**（用户 2026-12-24：「终止兜底变成 200 个 round」）——
+   * 以前 `maxTurns` 同时当成了行动次数上限（两人局 200 次行动 = 100 圈），那不是 200 round。
+   * 现在 while 只对 round 模式用 `turns < 1`；dead 模式只认 `state.round - round0 >= GOD_MAX_ROUNDS`。 */
+  const maxTurns = mode === 'round' ? 1 : Number.POSITIVE_INFINITY;
   let turns = 0;
   const round0 = state.round ?? 0;
 
@@ -10753,7 +10757,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   /*
    * 「打到全灭」的停止条件（2026-12-19 用户）：
    *   · **只剩 1 方还有兵**（或 0 方）→ 打完；
-   *   · **回合数（`state.round`）跑到 400 轮** → 停（谁也打不动的空转）。
+   *   · **回合数（`state.round`）跑到 200 轮** → 停（谁也打不动的空转）。
    * 不是「只要有 1 方没兵就停」——擦掉雕像后 `@statue` 席没兵是常态，不该当成"打完了"。
    */
   const armyGate = () => mode === 'round' || godLiveSeats().length >= 2;
@@ -10780,7 +10784,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
       turns += 1;
       // 走完这一手后，下一手开始前显示的是新的 round（走完一圈才 +1）
       godRound = Math.max(1, state.round ?? 1);
-      // 400 轮到了就停（按 round，不按行动次数）
+      // 200 轮到了就停（按 round，不按行动次数）
       if (mode === 'dead' && (state.round ?? 0) - round0 >= GOD_MAX_ROUNDS) {
         stopWhy = `打到 ${GOD_MAX_ROUNDS} 轮上限还没分出胜负`;
         break;
@@ -10854,7 +10858,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   /*
    * 2026-12-22 用户（排查「打到全灭」点了没人动、一回合没走就退出）：
    * 上面几处 break 以前全是静默的——玩家只看到工具栏一闪回到按钮，
-   * 不知道是"没兵了""AI 没找到动作"还是"400 轮上限"。现在只要是被
+   * 不知道是"没兵了""AI 没找到动作"还是"200 轮上限"。现在只要是被
    * 中途打断（stopWhy 非空），并且没走到"打完了/还剩N方"那种正常结论，
    * 就把中断原因直接拼进结论里弹出来。
    */

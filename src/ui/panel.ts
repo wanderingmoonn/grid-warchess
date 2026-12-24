@@ -3493,8 +3493,11 @@ function renderLog(input: PanelInput): string {
   const recent = entries.slice(-14).reverse();
   return `<div class="log">${recent
     .map((e) => {
-      const side = e.player.toLowerCase();
-      const label = e.player === me ? '你' : view.state.players[e.player].name;
+      const side = String(e.player ?? '').toLowerCase();
+      /* 2026-12-24：战报里的 `player` 未必还在 `players` 表里——收容物自己的席位（@statue / @dawn-time）
+       * 被删掉/被清理（海鳗拆新阵营、上帝删阵营 `removeSeat`）之后，那条旧战报的 player 就查不到了。
+       * 所以这里**查不到就退回席位 id**，不能直接 `.name`（线上报错：undefined is not an object）。 */
+      const label = e.player === me ? '你' : (view.state.players[e.player]?.name ?? String(e.player ?? '战报'));
       // 战损那条挂个"公开"的小标：读的人得知道"这条对面也看得见"
       const open = e.open === true && scope !== null;
       return `<div class="log-item ${side}${open ? ' open' : ''}"><span class="who">${label}</span>${escapeHtml(e.text)}</div>`;

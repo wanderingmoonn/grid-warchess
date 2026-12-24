@@ -6293,6 +6293,29 @@ check('己方战报只给自己的条目和战损，观战才看全部', () => {
   assert.ok(all.includes('他在攒钱'), '观战/热座要看全部');
 });
 
+check('战报里的席位不在 players 表里也不炸（收容物席位被删/清理后的旧战报，2026-12-24）', () => {
+  /* 线上报错：`undefined is not an object (evaluating 'view.state.players[e.player].name')`。
+   * 成因：上帝模式打到全灭（两边非收容物阵营的兵都没了）之后，战报里还留着收容物席位
+   * （@statue / @dawn-time）的条目；那些席位可能已经不在 `players` 里（被 removeSeat 清理）。
+   * 渲染战报必须兜底成「显示席位 id」，不能直接 `.name`。 */
+  const st = createMatch({ size: 12, startEra: 1, aiOpponent: false, aiAlly: false, expansionIds: [], enabledUnits: Object.keys(UNIT_TYPES) }, 607);
+  st.log = [
+    { turn: 1, player: '@statue', text: '雕像粉末重新聚合', open: true },
+    { turn: 1, player: 'A', text: '我造了一座箭塔' },
+  ];
+  delete (st.players as Record<string, unknown>)['@statue']; // 模拟：席位不在 players 表里
+  const host = doc.createElement('div');
+  renderPanel(host, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: null, selectedCityId: null, selectedCampId: null, selectedTile: null,
+    logSide: null,
+  });
+  const text = host.querySelector('.log')?.textContent ?? '';
+  assert.ok(text.includes('雕像粉末重新聚合'), '这条战报还是要渲染出来（不能抛错）');
+  assert.ok(text.includes('@statue'), '查不到名字时退回显示席位 id');
+});
+
 check('设置弹窗：主题、动效、铃声、低频入口都在里面', () => {
   /*
    * 2026-11-11：顶栏那排"想起来才改"的按钮改成一颗「设置」。
