@@ -119,6 +119,21 @@ export function run() {
     assert.equal(still.hp, 0, '废墟 hp = 0');
   });
 
+  test('生成单位前的信息深度裁决：光环覆盖的格子上，深度低于光环(100)的生成被无效化', () => {
+    const s = flat();
+    placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8); // 光环半径 2
+    const n0 = s.units.length;
+    /* ① 光环内（距 2）：来源深度 99（破晓之光）→ 99 < 100 → 无效化（不生成） */
+    abilityApi.spawn(s, 'A', 'militia', 10, 8, undefined, 'internal', 'dawn-time-strike');
+    assert.equal(s.units.length, n0, '光环内深度 99 的生成被无效化');
+    /* ② 光环外（距 3）：照样生成 */
+    abilityApi.spawn(s, 'A', 'militia', 11, 8, undefined, 'internal', 'dawn-time-strike');
+    assert.equal(s.units.length, n0 + 1, '光环外照样生成');
+    /* ③ 光环内深度 0（普通生成）照常：稳定锚只挡 (0,100) */
+    abilityApi.spawn(s, 'A', 'militia', 9, 8);
+    assert.equal(s.units.length, n0 + 2, '光环内深度 0 的普通生成照常');
+  });
+
   test('废墟上走上去 → 重建：变回建筑、归重建者', () => {
     const s = flat();
     const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);

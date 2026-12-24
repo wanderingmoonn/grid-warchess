@@ -108,7 +108,14 @@ export interface AbilityApi {
    * 那正是 `freeNeighbor` + `spawn` 分开写时最容易出的错。
    * 没有空地就返回 null（不生成）。
    */
-  spawnNear(s: GameState, owner: PlayerId, type: string, near: Unit): Unit | null;
+  spawnNear(
+    s: GameState,
+    owner: PlayerId,
+    type: string,
+    near: Unit,
+    /** 是哪条能力在生成这个单位（信息深度裁决用；同 `spawn`） */
+    sourceAbility?: string,
+  ): Unit | null;
   /**
    * 把一个单位淹死（浅水那一档，会走 hurtUnit，所以有战报、能被装甲吸掉）。
    *
@@ -151,6 +158,12 @@ export interface AbilityApi {
     y: number,
     board?: BoardId,
     source?: 'internal' | 'external',
+    /**
+     * 是哪条能力在生成这个单位（信息深度裁决用）。
+     * 这一格被现实稳定光环覆盖时，深度 < 100 的生成会被无效化（不生成）。
+     * 不写 = 无来源（深度 0）——只有深度为 0 的生成不在任何光环内才安全，写了才受保护。
+     */
+    sourceAbility?: string,
   ): void;
   pushLog(s: GameState, player: PlayerId, text: string, open?: boolean): void;
   citiesOf(s: GameState, p: PlayerId): City[];

@@ -46,7 +46,7 @@ export {
   ANCHOR_ABSORB_DEPTH,
   absorbDeadlyAnchorDamageDepth,
 } from './ruin.ts';
-export { realityAnchorReject, inRealityAnchorAura, ANCHOR_AURA_ABILITY_IDS } from './aura.ts';
+export { realityAnchorReject, inRealityAnchorAura, inRealityAnchorAuraAt, ANCHOR_AURA_ABILITY_IDS } from './aura.ts';
 
 /** 锚的钩子：统一闸门（稳定锚光环）+ 吞伤害（被打死变废墟） */
 export const REALITY_ANCHOR_HOOKS: ExpansionHooks = {

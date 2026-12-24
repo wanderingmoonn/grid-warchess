@@ -134,7 +134,7 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
    - 建筑：`s.unitTypes[u.type]?.category === 'building'` 的单位占着这一格（多格的按 `coversTile` 算）；
    - 飞行单位（空中层）**同样**受这条规则保护（也算"重合"）。
    - 城/建筑本身不是"单位"，不挨这 50%（城走 `hurtCity`，不走 `killUnit`）。
-3. **伤害参与信息深度裁决**（用户 2026-12-24）：伤害带一条能力 `dawn-time-strike`（`AbilityDef.infoDepth = 99`，作者定），
+3. **伤害参与信息深度裁决**（用户 2026-12-24）：伤害带一条能力「破晓之光」`dawn-time-strike`（`AbilityDef.infoDepth = 99`，作者定；能力名 2026-12-24 晚由「破晓之时」改名为「破晓之光」），
    走 `api.hurt(..., { sourceAbility: 'dawn-time-strike' })` → 现有那些按深度比的钩子
    （`rejectEffect` 动力装甲 5000 / `onBeforeLoseHpDepth` 生物力场 37 / `absorbDamageDepth`
    蜡像 100、瘦长 1000 / `diffKill` 挡死 …）会自动拿来比。
@@ -143,15 +143,18 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
    调完 `hurt` 直接看 `u.hp <= 0`；死亡本身走 `api.killUnit`（回合开始的 `onTurnStart` 之后核心
    不一定会 `sweepDead`，得自己把死者交出去）。
 5. **凝胶团块**（新兵种）：
-   - 数值（用户 2026-12-24 定）：生命 100 / 攻击 100 / 护甲 100 / 移动 2 / 射程 2 / 视野 8；
+   - 数值（用户 2026-12-24 定；同日晚**调整**：生命 300、护甲 15）：生命 **300** / 攻击 100 / 护甲 **15** / 移动 2 / 射程 2 / 视野 8；
    - **地面单位**（`layer` 默认 ground）；
-   - **免疫破晓之时的 50% 伤害** → 给它一条能力「**破晓造物**」`dawn-born`（深度 100）：
+   - **免疫破晓之光的 50% 伤害** → 给它一条能力「**破晓造物**」`dawn-born`（深度 100）：
      `DAWN_TIME_RULE.hooks.rejectEffect` 判「目标是破晓造物 && 来源是 dawn-time-strike」→ 无效化；
+   - **破晓的同化** `dawn-assimilate`（深度 98）：凝胶团块击杀的非建筑单位 → 原地生成凝胶团块（`onUnitKilled` 钩子）；
+   - **破晓的呼唤** `dawn-call`（深度 99）：破晓之时阵营的回合开始时 → 场上随机陆地生成 1 只凝胶团块（`onTurnStart` 钩子，`@dawn-time` 席位分支）；
    - **优先级**：优先打**建筑和城市**；场上没有建筑/城市（同一张图、看得到的）时，打**单位**；
    - 独立席位「破晓之时」（`seat: { key: '@dawn-time', name: '破晓之时' }`）；
    - `traits['containment:anomaly'] = 'dawn-time'`（和世界规则子条目归同一只收容物）；
    - `summonedOnly: true`、`aiProfile: 'gel-lump'`、`aiAutonomy: 1`（单兵 AI 接管）。
 6. **"破晓之时"子条目**：`id: 'dawn-time'`，名字「破晓之时」，`CONTAINMENT_SUB_RULES` 里位于 `halving` 之后。
+   能力「破晓之时」已**改名「破晓之光」**（id 仍是 `dawn-time-strike`，深度 99）。
 
 ### 4.2 关键实现坑：子条目带 `abilities` / `unitAi` 现在注册不上
 
@@ -213,6 +216,24 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
   `DEFAULT_CONFIG.expansionIds` 仍是 `['tactics','bloodbath','turn-order-comp']`（包本体 + 两条子条目，其余 10 条不开）。
 - 老用例不再需要 `disabledSubRules`（已删掉）：开收容包本体不再带出半衰期/破晓之时，老测试照旧；
 - 现成的收容章节关卡（`expansions.require: ['containment']`）也只开收容包本体，**不会**自动带半衰期/破晓之时。
+
+### 4.6 2026-12-24 晚调整（作者）：数值 / 能力改名 / 两条新能力 / 生成单位裁决
+
+- **凝胶团块数值**：生命 100 → **300**、护甲 100 → **15**（攻 100 / 移 2 / 射 2 / 视 8 不变）。
+- **能力改名**：伤害能力原「破晓之时」→ **「破晓之光」**（id 仍是 `dawn-time-strike`，深度 99）。
+- **破晓的同化** `dawn-assimilate`（深度 98，凝胶团块自带）：凝胶团块击杀的**非建筑**单位 →
+  原地生成 1 只凝胶团块（`onUnitKilled` 钩子，来源 `dawn-assimilate`）。击杀建筑不生成。
+- **破晓的呼唤** `dawn-call`（深度 99，凝胶团块自带）：**破晓之时阵营（`@dawn-time`）的回合开始时**，
+  在场上随机陆地（`terrainPassable` 且没人的格，任何棋盘；`api.hashPick` 确定性随机）生成 1 只凝胶团块。
+  实现挂 `onTurnStart`：`isDawnSeat(player)` → 呼唤 / 其他阵营 → 原来的 50% 伤害结算。
+- **生成单位时的信息深度裁决**（作者）：某一格**造 / 生成单位**时，若该格被**现实稳定光环**覆盖，
+  就做信息深度裁决，深度低的无效化。
+  实现：`rejectEffect` 闸门的 `kind` 增加 `'spawn'`；`api.spawn` / `api.spawnNear` 新增可选参数
+  `sourceAbility`（缺省 = 深度 0），生成前调 `rejectSpawnGate` → 扩展的 `rejectEffect`（`kind: 'spawn'`）。
+  现实稳定锚的 `realityAnchorReject` 按**格子**判光环（`inRealityAnchorAuraAt`，生成前还没有真单位）；
+  口径沿用既有稳定锚：只挡深度 (0,100)（深度 0 的普通生成照常；≥100 不挡）。
+  破晓之时的三处生成都带上了来源：50% 致死→`dawn-time-strike`(99)、呼唤→`dawn-call`(99)、同化→`dawn-assimilate`(98)。
+  ⚠️ `doRecruit`（城市/营招募，没有来源能力 = 深度 0）不经过光环拦截（按稳定锚「深度 0 照常」的口径）。
 
 ---
 

@@ -606,7 +606,12 @@ export const abilityApi: AbilityApi = {
   //
   // `board`：出生在哪张图上，不传 = 地球。**在别的图上施法时必须传**，
   // 否则会在同样的坐标上凭空多出一个地球单位（月面幽灵）。
-  spawn: (s, owner, type, x, y, board, source) => {
+  spawn: (s, owner, type, x, y, board, source, sourceAbility) => {
+    /*
+     * 生成单位前的信息深度裁决（2026-12-24）：这一格被现实稳定光环覆盖时，
+     * 来源深度 < 100 的生成被无效化（不生成）。
+     */
+    if (rejectSpawnGate(s, owner, type, x, y, board, sourceAbility)) return;
     const u = makeUnit(s, owner, type, x, y, board);
     u.summoned = true;
     s.units.push(u);
@@ -623,11 +628,14 @@ export const abilityApi: AbilityApi = {
    * 前者默认按地球找空地，后者默认生在地球——在月面上就会得到
    * "月球找的空地、地球多的人"。合成一个函数之后，两个坐标由同一个单位决定。
    */
-  spawnNear: (s, owner, type, near) => {
+  spawnNear: (s, owner, type, near, sourceAbility) => {
     const view = boardStateOf(s, near);
     const spot = freeNeighbor(view, near, type);
     if (!spot) return null;
-    const u = makeUnit(s, owner, type, spot.x, spot.y, boardIdOf(near));
+    const board = boardIdOf(near);
+    /* 生成单位前的信息深度裁决（2026-12-24）：这一格被现实稳定光环覆盖 → 深度 < 100 的生成无效化 */
+    if (rejectSpawnGate(s, owner, type, spot.x, spot.y, board, sourceAbility)) return null;
+    const u = makeUnit(s, owner, type, spot.x, spot.y, board);
     u.summoned = true;
     s.units.push(u);
     return u;
@@ -2758,7 +2766,7 @@ function displaceGateInner(
 function rejectEffectGate(
   s: GameState,
   target: Unit,
-  kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill',
+  kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn',
   sourceAbility?: string,
   source?: Unit,
   attrition?: boolean,
@@ -2768,6 +2776,40 @@ function rejectEffectGate(
     if (!hook) continue;
     const sourceDepth = sourceAbility !== undefined ? abilityInfoDepthOf(sourceAbility) : 0;
     if (hook({ state: s, target, kind, sourceAbility, sourceDepth, source, attrition: attrition === true })) return true;
+  }
+  return false;
+}
+
+/**
+ * 「生成单位前的信息深度裁决」（2026-12-24 用户定）。
+ *
+ * 某一格要**造 / 生成一个单位**时，如果这个格子被现实稳定光环（深度 100）覆盖，
+ * 就进行信息深度裁决：来源能力深度 < 100 的生成被**无效化**（不生成）。
+ *
+ * 和别的 rejectEffect 一样：核心只问，判定交给扩展的 `rejectEffect` 钩子
+ * （它是按「目标单位」问的；生成前还没有单位，这里临时造一个**归属待定/不落盘**的
+ * 目标壳，只为了让钩子拿到「这一格」——钩子只看 target 的坐标/兵种/主人）。
+ * `sourceAbility` 是「哪条能力在生成这个单位」（没来源 = 深度 0）。
+ */
+function rejectSpawnGate(
+  s: GameState,
+  owner: PlayerId,
+  type: string,
+  x: number,
+  y: number,
+  board?: BoardId,
+  sourceAbility?: string,
+): boolean {
+  const def = s.unitTypes[type];
+  if (!def) return false;
+  /* 目标壳：不进 s.units、不占 id（seq 不动）——只给钩子看「这一格 / 这个兵种 / 这个主人」 */
+  const shell: Unit = { id: '', type, owner, x, y, hp: def.maxHp, kills: 0, moved: false, acted: false };
+  if (board && board !== EARTH) shell.board = board;
+  const sourceDepth = sourceAbility !== undefined ? abilityInfoDepthOf(sourceAbility) : 0;
+  for (const e of activeExpansions(s)) {
+    const hook = e.hooks.rejectEffect;
+    if (!hook) continue;
+    if (hook({ state: s, target: shell, kind: 'spawn', sourceAbility, sourceDepth })) return true;
   }
   return false;
 }

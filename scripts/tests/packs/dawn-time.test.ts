@@ -19,9 +19,12 @@ import {
   DAWN_TIME,
   DAWN_TIME_ABILITY,
   DAWN_BORN_ABILITY,
+  DAWN_ASSIMILATE_ABILITY,
+  DAWN_CALL_ABILITY,
   GEL,
 } from '../../../src/core/containment/dawn-time/index.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { REALITY_ANCHOR } from '../../../src/core/containment/reality-anchor/index.ts';
 
 /** 一片平地、清掉城（自己摆场景）；current = B → 结束回合轮到 A */
 function flat(extraExpansions = []) {
@@ -126,6 +129,76 @@ export function run() {
     const b2 = r.units.find((x) => x.id === b.id);
     assert.ok(m && m.hp === max, '站在建筑格上的兵不挨这 50%');
     assert.ok(b2 && b2.hp === s.unitTypes.tower.maxHp, '建筑自己也不挨这 50%');
+  });
+
+  test('凝胶团块的数值：生命 300、护甲 15（作者 2026-12-24 调整）', () => {
+    const s = flat();
+    const def = s.unitTypes[GEL];
+    assert.equal(def.maxHp, 300, '生命 300');
+    assert.equal(def.armor, 15, '护甲 15');
+    const u = place2(s, '@dawn-time', GEL, 5, 5);
+    assert.equal(u.hp, 300, '生成时是满血 300');
+  });
+
+  test('破晓的同化：凝胶团块击杀的非建筑单位原地生成一个凝胶团块', () => {
+    const s = flat();
+    const g = place2(s, '@dawn-time', GEL, 5, 5);
+    g.moved = false;
+    const m = place2(s, 'A', 'militia', 6, 5);
+    m.hp = 1;
+    s.current = '@dawn-time';
+    assert.ok(s.unitTypes[GEL].abilities?.includes(DAWN_ASSIMILATE_ABILITY), '凝胶团块带「破晓的同化」');
+    const r = applyAction(s, { type: 'ATTACK', unitId: g.id, targetId: m.id });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const gels = r.state.units.filter((u) => u.type === GEL);
+    assert.equal(gels.length, 2, '击杀后原地多出 1 只凝胶团块');
+    const born = gels.find((u) => u.id !== g.id);
+    assert.ok(born && born.x === 6 && born.y === 5, '生在死者那一格');
+    assert.equal(born.owner, '@dawn-time', '归破晓之时席位');
+  });
+
+  test('破晓的同化：击杀建筑不会生成凝胶团块', () => {
+    const s = flat();
+    const g = place2(s, '@dawn-time', GEL, 5, 5);
+    g.moved = false;
+    const b = place2(s, 'A', 'tower', 6, 5);
+    b.hp = 1;
+    s.current = '@dawn-time';
+    const r = applyAction(s, { type: 'ATTACK', unitId: g.id, targetId: b.id });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(r.state.units.filter((u) => u.type === GEL).length, 1, '击杀建筑不生成凝胶团块');
+  });
+
+  test('破晓的呼唤：破晓之时阵营的回合开始时，在随机陆地生成一个凝胶团块', () => {
+    const s = flat();
+    /* 用 api.spawn 建一只凝胶团块 → 会认领 @dawn-time 席位、让它进入回合流转 */
+    abilityApi.spawn(s, 'A', GEL, 8, 8);
+    assert.ok(s.seats?.some((x) => x.id === '@dawn-time'), '破晓之时席位已建');
+    assert.ok(s.unitTypes[GEL].abilities?.includes(DAWN_CALL_ABILITY), '凝胶团块带「破晓的呼唤」');
+    const before = s.units.filter((u) => u.type === GEL).length;
+    const r = endTurn(s); // B 结束 → A ...；多转几次直到轮到 @dawn-time
+    let cur = r;
+    for (let i = 0; i < 4 && cur.current !== '@dawn-time'; i++) cur = endTurn(cur);
+    assert.equal(cur.current, '@dawn-time', '轮到破晓之时席位');
+    const after = cur.units.filter((u) => u.type === GEL).length;
+    assert.ok(after > before, '破晓之时回合开始：场上多了一只凝胶团块');
+  });
+
+  test('生成单位前的信息深度裁决：光环覆盖的格子上，深度低于光环(100)的生成被无效化', () => {
+    const s = flat(['containment']);
+    s.current = 'A';
+    /* 在 (8,8) 放一个现实稳定锚（光环半径 2） */
+    abilityApi.spawn(s, 'A', REALITY_ANCHOR, 8, 8);
+    const anchorCount = s.units.length;
+    /* ① 光环内（距 2）：来源深度 99（破晓之光）→ 99 < 100 → 无效化（不生成） */
+    abilityApi.spawn(s, 'A', GEL, 10, 8, undefined, 'internal', DAWN_TIME_ABILITY);
+    assert.equal(s.units.length, anchorCount, '光环内深度 99 的生成被无效化');
+    /* ② 光环外（距 3）：照样生成 */
+    abilityApi.spawn(s, 'A', GEL, 11, 8, undefined, 'internal', DAWN_TIME_ABILITY);
+    assert.equal(s.units.length, anchorCount + 1, '光环外照样生成');
+    /* ③ 光环内深度 0（普通生成）照常（稳定锚的既有口径：只挡 (0,100)） */
+    abilityApi.spawn(s, 'A', 'militia', 9, 8);
+    assert.equal(s.units.length, anchorCount + 2, '光环内深度 0 的普通生成照常');
   });
 
   test('凝胶团块的 AI：有建筑/城市时优先打它，没有时打单位', () => {

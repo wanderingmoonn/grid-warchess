@@ -1,22 +1,29 @@
 /**
  * 破晓之时 · 规则实现。
  *
- * 1. `settleDawnTimeOnTurnStart`（挂在 `DAWN_TIME_RULE.hooks.onTurnStart`）：
+ * 1. `settleDawnTimeOnTurnStart`（挂在 `DAWN_TIME_RULE.hooks.onTurnStart` 的**非破晓席位**分支）：
  *    **这一方自己回合开始时**，遍历这一方活着的单位：
  *      · 脚下那格「和城市（非废墟）或建筑重合」→ 安全（不挨）；
  *      · 否则 → 受**最大生命 50% 的无视护甲伤害**（`api.hurt(..., { sourceAbility: dawn-time-strike })`）；
- *      · 这一下之后 `hp <= 0` → **原地生成 1 只凝胶团块**（`api.spawn`，认人 `s.current` 之类；
- *        真席位由 onUnitSpawned 的 `def.seat` 认领）。
+ *      · 这一下之后 `hp <= 0` → 走 `killUnit` 走完死亡流程，再**原地生成 1 只凝胶团块**。
  * 2. `dawnTimeReject`（挂在 `DAWN_TIME_RULE.hooks.rejectEffect`）：
  *    目标是带「破晓造物」的单位 且 来源 = `dawn-time-strike` → 返回 `true`（无效化）。
+ * 3. `dawnCallOnTurnStart`（挂在 `onTurnStart` 的**破晓之时席位**分支）：
+ *    破晓之时阵营的回合开始时 → 在场上**随机陆地**生成 1 只凝胶团块（「破晓的呼唤」）。
+ * 4. `dawnAssimilateOnKilled`（挂在 `onUnitKilled`）：
+ *    凝胶团块击杀的**非建筑**单位 → 原地生成 1 只凝胶团块（「破晓的同化」）。
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
-import { boardOf, boardIdOf } from '../../board.ts';
+import { boardOf, boardIds, boardIdOf } from '../../board.ts';
 import { coversTile } from '../../query.ts';
+import { terrainPassable } from '../../terrain-defs.ts';
 import {
+  DAWN_ASSIMILATE_ABILITY,
   DAWN_BORN_ABILITY,
+  DAWN_CALL_ABILITY,
   DAWN_TIME_ABILITY,
+  DAWN_TIME_SEAT_KEY,
   GEL,
 } from './data.ts';
 
@@ -40,11 +47,21 @@ export function isOnCityOrBuilding(s: GameState, u: Unit): boolean {
   return false;
 }
 
-/** 这个单位身上带着「破晓造物」（免疫破晓之时的伤害）吗 */
-export function hasDawnBorn(s: GameState, u: Unit): boolean {
+/** 这个单位身上带着某条能力吗（兵种自带或 extraAbilities 里） */
+function hasAbility(s: GameState, u: Unit, id: string): boolean {
   const def = s.unitTypes[u.type];
-  if (def?.abilities?.includes(DAWN_BORN_ABILITY)) return true;
-  return (u.extraAbilities ?? []).includes(DAWN_BORN_ABILITY);
+  if (def?.abilities?.includes(id)) return true;
+  return (u.extraAbilities ?? []).includes(id);
+}
+
+/** 这个单位身上带着「破晓造物」（免疫破晓之光的伤害）吗 */
+export function hasDawnBorn(s: GameState, u: Unit): boolean {
+  return hasAbility(s, u, DAWN_BORN_ABILITY);
+}
+
+/** 这个单位是不是「破晓之时」阵营（席位 `@dawn-time`） */
+export function isDawnSeat(owner: PlayerId): boolean {
+  return owner === DAWN_TIME_SEAT_KEY;
 }
 
 /**
@@ -73,7 +90,7 @@ export function settleDawnTimeOnTurnStart(s: GameState, api: AbilityApi, player:
     /* 原地生成凝胶团块（落到死者那一格、同一张图）——席位由 onUnitSpawned 按 def.seat 认领 */
     const def = s.unitTypes[GEL];
     if (!def) continue;
-    api.spawn(s, owner, GEL, x, y, board, 'internal');
+    api.spawn(s, owner, GEL, x, y, board, 'internal', DAWN_TIME_ABILITY);
     turned += 1;
   }
   return turned;
@@ -85,9 +102,71 @@ export function settleDawnTimeOnTurnStart(s: GameState, api: AbilityApi, player:
 export function dawnTimeReject(c: {
   state: GameState;
   target: Unit;
+  kind?: string;
   sourceAbility?: string;
   sourceDepth?: number;
 }): boolean {
+  /* 只挡「伤害」这一类的「破晓之光」——生成单位（spawn）是另一个时机，不归它管
+   * （否则波及到「破晓之光」致死的生成：目标壳是凝胶团块，自带破晓造物 → 被自己的免疫拒掉） */
+  if (c.kind !== undefined && c.kind !== 'damage') return false;
   if (c.sourceAbility !== DAWN_TIME_ABILITY) return false;
   return hasDawnBorn(c.state, c.target);
+}
+
+/**
+ * 破晓的呼唤：破晓之时阵营的回合开始时，在场上**随机陆地**生成 1 只凝胶团块。
+ *
+ * 陆地 = `terrainPassable` 且没有单位站着的格子（任何棋盘都算）；
+ * 随机用 `api.hashPick`（确定性，回放/联机一致，不用 Math.random）。
+ */
+export function dawnCallOnTurnStart(s: GameState, api: AbilityApi, player: PlayerId): boolean {
+  if (!isDawnSeat(player)) return false;
+  const def = s.unitTypes[GEL];
+  if (!def) return false;
+
+  const taken = new Set<string>();
+  for (const u of s.units) {
+    if (u.hp <= 0) continue;
+    taken.add(`${boardIdOf(u)}:${u.x},${u.y}`);
+  }
+  const spots: Array<{ board: string; x: number; y: number }> = [];
+  for (const b of boardIds(s)) {
+    const g = boardOf(s, b);
+    for (let i = 0; i < g.tiles.length; i++) {
+      const t = g.tiles[i];
+      if (!t) continue;
+      if (!terrainPassable(t.terrain)) continue;
+      const x = i % g.w;
+      const y = Math.floor(i / g.w);
+      if (taken.has(`${b}:${x},${y}`)) continue;
+      spots.push({ board: b, x, y });
+    }
+  }
+  if (spots.length === 0) return false;
+  const pick = spots[api.hashPick(s, 0x0da2, spots.length)]!;
+  api.spawn(s, player, GEL, pick.x, pick.y, pick.board as never, 'internal', DAWN_CALL_ABILITY);
+  return true;
+}
+
+/**
+ * 破晓的同化：凝胶团块（带 `dawn-assimilate`）击杀的**非建筑**单位 → 原地生成 1 只凝胶团块。
+ */
+export function dawnAssimilateOnKilled(c: {
+  state: GameState;
+  victim: Unit;
+  killer?: Unit;
+  api: AbilityApi;
+}): boolean {
+  const { state, victim, killer, api } = c;
+  if (!killer) return false;
+  if (killer.type !== GEL) return false;
+  if (!hasAbility(state, killer, DAWN_ASSIMILATE_ABILITY)) return false;
+  if (victim.type === GEL) return false;
+  /* 建筑不算（「击杀的非建筑单位」） */
+  if (state.unitTypes[victim.type]?.category === 'building') return false;
+  const board = boardIdOf(victim);
+  if (!state.unitTypes[GEL]) return false;
+  /* 原地生成（落点若被占，同格叠着也能生成——引擎的 spawn 不做占位校验） */
+  api.spawn(state, DAWN_TIME_SEAT_KEY, GEL, victim.x, victim.y, board, 'internal', DAWN_ASSIMILATE_ABILITY);
+  return true;
 }

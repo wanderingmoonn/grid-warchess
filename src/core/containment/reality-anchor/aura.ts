@@ -19,7 +19,7 @@
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf } from '../../board.ts';
-import { distBetweenUnits } from '../../query.ts';
+import { distBetweenUnits, footprintOf } from '../../query.ts';
 import { lookupAbility } from '../common/ability-lookup-hook.ts';
 import { STATUS_REGISTRY } from '../../statuses.ts';
 import {
@@ -66,6 +66,28 @@ function anchorSources(s: GameState): Array<{ u: Unit; radius: number }> {
   return out;
 }
 
+/**
+ * 这个**格子**此刻在不在「稳定锚光环」内（按「要在这里生成一个占地 `footprint` 的单位」判：
+ * 任一稳定锚的占地到这块占地的距离 ≤ 半径。光环按格子而不是按人判——生成前还没有单位可问）。
+ */
+export function inRealityAnchorAuraAt(
+  s: GameState,
+  board: string,
+  x: number,
+  y: number,
+  footprint = 1,
+): boolean {
+  const n = Math.max(1, Math.floor(footprint));
+  for (const { u: src, radius } of anchorSources(s)) {
+    if (boardIdOf(src) !== board) continue;
+    const sn = footprintOf(s, src);
+    const dx = Math.max(0, Math.max(x - (src.x + sn - 1), src.x - (x + n - 1)));
+    const dy = Math.max(0, Math.max(y - (src.y + sn - 1), src.y - (y + n - 1)));
+    if (dx + dy <= radius) return true;
+  }
+  return false;
+}
+
 /** 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径） */
 export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
   if (u.hp <= 0) return false;
@@ -85,11 +107,18 @@ export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
 export function realityAnchorReject(c: {
   state: GameState;
   target: Unit;
+  kind?: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn';
   sourceAbility?: string;
   sourceDepth?: number;
 }): boolean {
   const d = typeof c.sourceDepth === 'number' ? c.sourceDepth : abilityDepth(c.sourceAbility);
   if (!(d > 0 && d < ANCHOR_AURA_DEPTH)) return false;
+  if (c.kind === 'spawn') {
+    /* 生成单位前裁决（2026-12-24）：光环按**格子**判——生成前还没有真单位 */
+    const board = boardIdOf(c.target);
+    const fp = footprintOf(c.state, c.target.type);
+    return inRealityAnchorAuraAt(c.state, board, c.target.x, c.target.y, fp);
+  }
   return inRealityAnchorAura(c.state, c.target);
 }
 

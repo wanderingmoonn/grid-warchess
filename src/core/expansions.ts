@@ -759,8 +759,8 @@ export interface ExpansionHooks {
     state: GameState;
     /** 要被影响的那个单位 */
     target: Unit;
-    /** 哪一类影响：伤害 / 状态 / 位移 / 心智 / 死亡 */
-    kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill';
+    /** 哪一类影响：伤害 / 状态 / 位移 / 心智 / 死亡 / 生成（生成前按格子裁决——2026-12-24） */
+    kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn';
     /** 施压方的那条能力（深度比较用；没有 = 深度 0） */
     sourceAbility?: string;
     /** 施压方那条能力的信息深度（没有 = 0）——已经替扩展查好，免得每个扩展自己查 */
