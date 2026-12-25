@@ -8289,6 +8289,17 @@ check('地图管理：上帝模式「世界修改」页能增删地图（2026-12
   // 加曲速泡
   click('[data-act="god-map-add"][data-board-id="warp-bubble"]');
   assert.ok(saved().boards?.['warp-bubble'], '点「＋ 曲速泡」之后图建出来了');
+  // 2026-12-26 用户实机报：点了「＋ 曲速泡」之后画出来的是一张「地球副本」，看不出传送点。
+  // 根因：ensureWarpBubble 原地往 state.boards 塞图（state 引用没变），viewNow() 的 cachedView 命中旧快照，
+  // 快照里没有新图 → viewOnBoard 退回地球（boardOf 兜底）。修法：建图后清 cachedView。
+  // 切图之后，当前正在看的图必须真的是曲速泡：12×12 格子、全是丘陵（t-hill），不是地球。
+  assert.equal(d.querySelectorAll('.tile').length, 144, '切过去之后棋盘是曲速泡的 12×12（不是地球的格子数）');
+  const firstTile = d.querySelector('.tile');
+  assert.ok(
+    Array.from(d.querySelectorAll('.tile')).every((el) => el.classList.contains('t-hill')),
+    `曲速泡每一格都是丘陵（地形全丘陵），实际：${firstTile?.className}`,
+  );
+  assert.ok((d.querySelector('.bl-current')?.textContent ?? '').includes('曲速泡'), '地图列表当前图变成曲速泡');
 
   // 删月球（先加出来再删）
   click('[data-act="god-map-add"][data-board-id="moon"]');

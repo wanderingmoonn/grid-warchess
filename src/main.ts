@@ -6886,18 +6886,25 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!id) return;
       if (id === WARP_BUBBLE) {
         ensureWarpBubble(state, abilityApi.hashPick);
+        // 2026-12-26 修（用户实机报「点了曲速泡画出来一张地球副本」）：
+        // `ensureWarpBubble` / `ensureBoardBuilt` 是**原地**往 `state.boards` 里塞图（不换 state 引用），
+        // 而 `viewNow()` 缓存的 `cachedView` 是按 state 引用判断的 —— 缓存里 `view.state` 是
+        // 旧一次 `structuredClone` 的快照，**没有这张新图**；不清缓存，`viewOnBoard` 查不到图
+        // 就只能退回地球（`boardOf` 兜底），画出来就是一张「地球副本」。
+        cachedView = null;
         godSig = '';
+        refreshMemory(state);
         persistMatch();
-        render();
         switchBoard(WARP_BUBBLE);
         return;
       }
       // 其它：先看声明（月球…）
       ensureStarmap(state);
       if (ensureBoardBuilt(state, id)) {
+        cachedView = null; // 同上：原地加图之后旧视图快照里没有它
         godSig = '';
+        refreshMemory(state);
         persistMatch();
-        render();
         switchBoard(id);
         return;
       }
