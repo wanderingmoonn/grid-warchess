@@ -119,6 +119,7 @@ import { injectKillGate } from './containment/common/kill-hook.ts';
 import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindApplied } from './containment/common/mind-hook.ts';
 import { injectMindAction } from './containment/common/mind-action-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
+import { registerContainmentCanStrike, registerContainmentSeesTarget } from './containment/common/strike-hook.ts';
 import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
@@ -4951,15 +4952,39 @@ export function threatTiles(
  * 只是一发只算一半；贴着桥头打才是满伤。于是"隔着河拆桥"变成一个又慢又费的
  * 消耗动作——想真的断掉这条路，还是得把部队压到桥边。
  */
-export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
+/**
+ * 「能不能打这个目标」的合并口径（2026-12-25 幸运儿统一）：
+ * 问**双方**身上挂的 `canAttackTarget` 钩子——攻击者（纪律：留食 / 恐惧）与目标
+ * （目标自带的「不能被选为目标」类规则：幸运儿）都算；`c.unit` 始终是**出手的那一个**，
+ * `c.target` 是被瞄的。返回第一个非空理由；都不拦返回 null。
+ */
+function attackBlockedReason(s: GameState, attacker: Unit, target: Unit): string | null {
+  const ctx = { state: s, unit: attacker, target, api: abilityApi };
+  for (const h of hooksOfUnit(s, attacker)) {
+    const why = h.canAttackTarget?.(ctx);
+    if (why) return why;
+  }
+  if (target.id !== attacker.id) {
+    for (const h of hooksOfUnit(s, target)) {
+      const why = h.canAttackTarget?.(ctx);
+      if (why) return why;
+    }
+  }
+  return null;
+}
+function attackBlockedByHooks(s: GameState, attacker: Unit, target: Unit): boolean {
+  return attackBlockedReason(s, attacker, target) !== null;
+}
+
+export function canStrike(s: GameState, attacker: Unit, target: Unit, opts?: { ignoreAttackHooks?: boolean }): boolean {
   /*
    * 被恐惧光环吓到的单位这回合不能攻击（含反击，2026-12-20 巨型海鳗）。
    * 追击（主动）那头另有 canAttackTarget 钩子拦；反击不走那里，所以在这里兜一道。
+   *
+   * `ignoreAttackHooks`（2026-12-25）：给「数一数能攻击到几个目标」用的净几何尺子——
+   * 能力钩子（幸运儿）要从 `canAttackTarget` 里调它，不跳过钩子会自己调自己。
    */
-  for (const h of hooksOfUnit(s, attacker)) {
-    const why = h.canAttackTarget?.({ state: s, unit: attacker, target });
-    if (why) return false;
-  }
+  if (!opts?.ignoreAttackHooks && attackBlockedByHooks(s, attacker, target)) return false;
   /*
    * 不同图上的两个单位，哪怕坐标在纸上"挨着"，也是隔着一个天空的。
    *
@@ -8659,8 +8684,8 @@ function doAttack(
    * 放在射程判完之后：先确保"打得到"，再问"想不想打"——
    * 反过来的话，玩家会看到"不打"的理由盖住"够不着"，反而更糊涂。
    */
-  for (const h of hooksOfUnit(s, attacker)) {
-    const why = h.canAttackTarget?.({ state: s, unit: attacker, target: defender });
+  {
+    const why = attackBlockedReason(s, attacker, defender);
     if (why) return { ok: false, reason: why };
   }
 
@@ -8756,7 +8781,7 @@ function doAttack(
     !noCounter &&
     defender.hp > 0 &&
     defender.countersLeft > 0 &&
-    !hooksOfUnit(s, defender).some((h) => h.canAttackTarget?.({ state: s, unit: defender, target: attacker })) &&
+    !attackBlockedByHooks(s, defender, attacker) &&
     !underConstruction(defender) &&
     // 看不见的东西没法还手。挨了远程冷枪、连人影都没看见，不该凭空反击；
     // 潜行/潜航/隐身那一发之所以能白打，靠的正是这条。
@@ -11715,6 +11740,9 @@ registerReachableTiles((s, unit) => searchMovement(s, unit));
 
 /** 给收容单兵 AI 用的「能不能打到」（同一把尺子：canStrike；2026-12-20 海鳗 AI 用） */
 registerCanStrike((s, attacker, target) => canStrike(s, attacker, target));
+/** 给收容包能力用的「能不能打到」（同一把尺子：canStrike；2026-12-25 幸运儿「敌人视野里多目标时不可选」用） */
+registerContainmentCanStrike((s, attacker, target, opts) => canStrike(s, attacker, target, opts));
+registerContainmentSeesTarget((s, viewer, target) => unitSeesTarget(s, viewer, target));
 
 /**
  * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。

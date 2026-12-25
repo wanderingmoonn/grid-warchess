@@ -1295,7 +1295,17 @@ export interface AbilityHooks {
    * 和 `canCaptureCity` 同一套路：核心只负责问，**"为什么不打"由能力自己说**。
    * 用来表达"这支兵不愿意打某类目标"这种纪律（比如仆从留食物给仙帝）。
    */
-  canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit }) => string | null;
+  /**
+   * `api`（2026-12-25 R4 / E 步加）：能力自己的钩子里也要能问核心的纯查询
+   * （如 `sameTeam`、`hashPick`）——以前钩子拿不到 api，只能自己重写一遍。
+   * 旧钩子（不写 `api` 参数或解构时忽略）不受影响。
+   */
+  /**
+   * ⚠️ 核心调用时的含义（2026-12-25 幸运儿统一）：**`unit` = 攻击者（出手的那一方），`target` = 被瞄的那个**。
+   * 这次出手是否被拦，核心会问**双方**身上挂的能力——攻击者的（纪律：留食 / 恐惧）
+   * 和目标的（「不能被选为目标」类规则：幸运儿）都问；`c.unit` 始终是出手的那一个。
+   */
+  canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit; api?: AbilityApi }) => string | null;
   /**
    * 刚刚占下一座城（废墟重建完成、已经易手之后）。
    *

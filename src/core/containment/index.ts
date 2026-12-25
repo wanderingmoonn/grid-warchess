@@ -56,6 +56,7 @@ import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE, settleAnchorOwner, REALITY_ANCHOR, REALITY_ANCHOR_CART, ANCHOR_AURA_DEPTH } from './reality-anchor/index.ts';
 import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart, settleBouncyBallMovementOnTurnStart, settleBouncyBallOnTurnStart } from './bouncy-ball/index.ts';
 import { DOSSIER_MODULE } from './dossier/index.ts';
+import { LUCKY_MODULE, LUCKY_HOOKS, LUCKY_ABILITY } from './lucky/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -73,6 +74,7 @@ export * from './candy/index.ts';
 export { HALVING_RULE, HALVING_ABILITY_DEF, HALVING_ABILITIES, HALVING_ABILITY, HALVING_DEPTH, halvingVetoByAnchor, isHalvingVetoed, halvingOnIncomeSettled } from './halving/rule.ts';
 export { NORMAL_RULE, NORMAL, NORMAL_ABILITY, NORMAL_DEPTH, NORMAL_QUIET_ROUNDS } from './normal/index.ts';
 export * from './dawn-time/index.ts';
+export * from './lucky/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -143,6 +145,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   BOUNCY_BALL_MODULE,
   /* 第 20 只「资料卷」：物品型——持有者每 3 回合可「翻阅」，随机召唤一只未进场的收容物 */
   DOSSIER_MODULE,
+  /* 第 21 只「幸运儿」：能力型（R4 · E 步）——进场挂给血量最低的单位；敌人视野多目标时不可选 */
+  LUCKY_MODULE,
 ];
 
 /**
@@ -193,7 +197,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -410,6 +414,8 @@ export const CONTAINMENT: Expansion = {
     '**常态**（信息深度 101）：连续 10 圈（每人各走一次算一圈）里既没有城市升时代、也没有任何一方的单位种类数刷新历史最高，就进入「常态」：此后每个 round 开始时随机召唤一只未进场的收容物进场；再出现一次时代升级或单位种类数新高就解除，并重新数 10 圈。 <!-- unlock: -->',
     '## 死亡终结 <!-- unlock: -->',
     '**死亡终结**（信息深度 66）：单位生命值变成 0 时不会死去（建筑和城市不受影响、不算击杀），而是获得永恒负面「身后事」：每个单位自己的回合开始时积累 10×n² 点疯癫度（n 为死后时间，从 0 开始），视野 +⌈疯癫度^(1/10)⌉；疯癫度超过最大生命时陷入疯狂、转为「死者」阵营（随机移动、随机攻击）。这一切会被现实稳定光环无效化——光环覆盖处照常死亡。 <!-- unlock: -->',
+    '## 幸运儿 <!-- unlock: -->',
+    '**幸运儿**（信息深度 69）：进场时挂给场上**当前血量最低**的单位（血量并列随机挑一个）。敌人的视野里能攻击到的目标多于一个时，敌人不能选中幸运儿作为主目标；只剩幸运儿一个时照常能打（溅射和范围效果不拦）。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
@@ -472,6 +478,7 @@ export function buildUnfieldedCandidates(): Array<{
     'dawn-time': { kind: 'rule', id: 'dawn-time' },               // 世界规则本身（不是凝胶团块）
     'normal': { kind: 'rule', id: 'normal' },                    // 世界规则本身（没有衍生物）
     'death-end': { kind: 'rule', id: 'death-end' },              // 世界规则本身（没有衍生物）
+    'lucky': { kind: 'ability', id: 'lucky' },                    // 能力型：这条能力就是收容物本体
   };
   const addForm = (kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;
@@ -489,6 +496,10 @@ export function buildUnfieldedCandidates(): Array<{
     for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly'] ?? t.id);
     for (const u of m.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
     for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, it.traits?.['containment:anomaly']);
+    /* 能力型收容物（R4 · E 步）：能力本身就是这只收容物（`ANOMALY_MAIN` 写主形态） */
+    for (const ab of m.abilities ?? []) {
+      if (m === LUCKY_MODULE) addForm('ability', ab.id, ab.name, LUCKY_ABILITY);
+    }
   }
   for (const r of CONTAINMENT_SUB_RULES) {
     if (!r.hidden) addForm('rule', r.id, r.name, (r as { traits?: Record<string, unknown> }).traits?.['containment:anomaly']);
