@@ -43,7 +43,10 @@ const VOID_HOOKS = new Set<string>([
   'onUnitEnteredFromOutside',
   'onItemEnteredFromOutside',
   'onTerrainEnteredFromOutside',
-  'onAbilityEnteredFromOutside',
+  /* ⚠️ 2026-12-25：不要放进 VOID_HOOKS——`on*EnteredFromOutside` 返回 boolean
+   * （true = 我认领了这次纳入；核心 `fireExternalEnter` 看返回值，false 会掉进「默认落地」兜底，
+   * 能力型（幸运儿/勺子）就会被当成「没人认领」而放成地上一个空单位）。 */
+  /* 'onAbilityEnteredFromOutside', 已挪到 ANY_TRUE_HOOKS */
   'onRuleEnteredFromOutside',
   /* onUnitAction 返回「拒绝理由」字符串 / null（成功）——不是 void：
    * 多个模块都会挂，只会有「在 unitActions 里列出了这个 id」的那个返回非空，
@@ -60,7 +63,7 @@ const BOOL_HOOKS = new Set<string>(['canEnterTile', 'hideUnit']);
 
 /** 「任一说否决就算否决」的钩子（OR）：`rejectEffect` —— 多个模块任一返回 true → 无效化；
  *  `interceptDeath` —— 多个模块任一返回 true → 拦下这次死亡（R4 / D4「死亡终结」）。 */
-const ANY_TRUE_HOOKS = new Set<string>(['rejectEffect', 'interceptDeath']);
+const ANY_TRUE_HOOKS = new Set<string>(['rejectEffect', 'interceptDeath', 'onAbilityEnteredFromOutside']);
 
 
 /**

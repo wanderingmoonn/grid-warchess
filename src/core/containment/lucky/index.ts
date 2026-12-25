@@ -54,7 +54,8 @@ export const LUCKY_HOOKS: ExpansionHooks = {
   onAbilityEnteredFromOutside: (c) => {
     if (c.kind !== 'ability') return false;
     if (c.id !== ABILITY_ID) return false;
-    return placeLucky(c.state, c.api.hashPick);
+    placeLucky(c.state, c.api.hashPick);
+    return true; // 认领了这次纳入（挂没挂上单位由 placeLucky 决定；true 才会进 pushLog/算放出去了）
   },
 };
 
