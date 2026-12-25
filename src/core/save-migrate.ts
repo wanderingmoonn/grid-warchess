@@ -69,7 +69,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 18;
+export const CURRENT_VERSION = 19;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -257,7 +257,29 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 18,
+    what: '图的类型 `shadow` 改名 `space`（异空间）：世界阴面 / 口袋次元 / 曲速泡统一归这一类',
+    run: (s) => {
+      fixLegacyBoardKinds(s);
+      return s;
+    },
+  },
 ];
+
+/**
+ * 老存档里 `Board.kind` 写的旧名字 `'shadow'` → 新名字 `'space'`（2026-12-25，v19）。
+ * 幂等：已经是 `'space'` 的不动；别的 type 不认识的不动（交给读档的兜底按星球处理）。
+ */
+export function fixLegacyBoardKinds(s: GameState): void {
+  if (!s.boards) return;
+  for (const b of Object.values(s.boards)) {
+    if (!b) continue;
+    // 老存档的 kind 是运行期字符串，类型上是 BoardKind（已不含 'shadow'），先当 string 读
+    const k = (b as { kind: string }).kind;
+    if (k === 'shadow') (b as { kind: string }).kind = 'space';
+  }
+}
 
 /** `militia#g:sword+leather` 的分隔符 */
 const LEGACY_GEAR_MARK = '#g:';

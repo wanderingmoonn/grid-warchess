@@ -33,7 +33,7 @@ export { tryWarp, settleWarpStep, settleWarpDeath, warpLinkOf, setWarpLink, isPo
 export const WARP_SPACE: SpaceDef = {
   id: WARP_BUBBLE,
   name: '曲速泡',
-  kind: 'shadow',
+  kind: 'space',
   sizeRatio: 1,
   minSize: 12,
   create: () => createWarpBubbleBoard(),

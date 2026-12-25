@@ -208,9 +208,17 @@ export function attrsOf(s: GameState, id: BoardId = EARTH): BoardAttrs {
  * 哪些地方按它分支（加类型时值得看一眼）：
  *   · `station.ts` 的 `isStationBoard()` —— "这格是不是站内"，站内一堆规则的总开关；
  *   · `fog.ts` —— 站内不做视野遮蔽；
- *   · `board-list.ts` —— 地图列表上那个字（站 / 轨 / 星）。
+ *   · `board-list.ts` —— 地图列表上那个字（站 / 轨 / 星 / 空）。
+ *
+ * 第五种 `space`（2026-12-25 起；原来是 `shadow`）——**异空间**：一张不在正常世界里的
+ * 棋盘，懒创建（没人进去就不建）。世界阴面（修真「虚空放逐」）、口袋次元（恐怖老人）、
+ * 曲速泡（异空间类收容物）都归这一类。`'shadow'` 是旧名，读档时由
+ * `save-migrate.ts` 改成 `'space'`（见那里的 `fixLegacyBoardKinds`）。
  */
-export const BOARD_KINDS = ['planet', 'station', 'orbit', 'shadow'] as const;
+export const BOARD_KINDS = ['planet', 'station', 'orbit', 'space'] as const;
+
+/** 旧名字（`'shadow'` → `'space'`）：读档迁移用，别在别处引用 */
+export const LEGACY_BOARD_KIND_ALIAS: Readonly<Record<string, BoardKind>> = { shadow: 'space' };
 
 /** 这个字符串是不是一份"合法的图类型" */
 export function isBoardKind(v: unknown): v is BoardKind {

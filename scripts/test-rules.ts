@@ -16436,9 +16436,19 @@ test('图的类型只能是清单里的值：写错按星球处理并警告，�
    */
   assert.deepEqual(
     [...BOARD_KINDS].sort(),
-    ['orbit', 'planet', 'shadow', 'station'],
-    '清单就是这四种（加新类型往这里加一条）',
+    ['orbit', 'planet', 'space', 'station'],
+    '清单就是这四种（加新类型往这里加一条；2026-12-25 起 shadow 改名 space = 异空间）',
   );
+  // 旧名 'shadow' 不再是合法类型：读档时由迁移器改写成 'space'
+  assert.equal(isBoardKind('shadow'), false, '旧名 shadow 不在清单里了');
+  {
+    const legacy = fresh({ expansionIds: [] });
+    legacy.boards = {
+      'shadow-world': { id: 'shadow-world', kind: 'shadow', name: '世界阴面', w: 4, h: 4, tiles: [] } as never,
+    };
+    const mig = migrateToLatest({ ...legacy, version: 18 } as GameState)!;
+    assert.equal(mig.state.boards!['shadow-world']!.kind, 'space', '老存档的 shadow 迁移成 space');
+  }
   for (const k of BOARD_KINDS) {
     assert.equal(isBoardKind(k), true, `${k} 应该是合法类型`);
   }

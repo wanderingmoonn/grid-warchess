@@ -8213,9 +8213,10 @@ check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷�
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () => JSON.parse(durableMatchText(w)!) as { units: { id: string; x: number; y: number; board?: string }[] };
 
-  // ① 切到月球（上帝模式里的「＋ 月球」开发按钮）
-  const addMoon = d.querySelector<HTMLElement>('[data-act="bl-add"]');
-  assert.ok(addMoon, '上帝模式该有「＋ 月球」按钮（devAdd）');
+  // ① 切到月球（2026-12-25：「＋ 月球」挪进了「上帝模式 → 世界修改 → 地图管理」）
+  godTab('world', d);
+  const addMoon = d.querySelector<HTMLElement>('[data-act="god-map-add"][data-board-id="moon"]');
+  assert.ok(addMoon, '世界修改页的地图管理里该有「＋ 月球」按钮');
   addMoon!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 
   // ② 有笔刷 → 点棋盘 = 落子（在月球上摆一个民兵）
@@ -8255,6 +8256,45 @@ check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷�
   );
   assert.ok(emptyTile, '要找得到一格空地');
   emptyTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+});
+
+check('地图管理：上帝模式「世界修改」页能增删地图（2026-12-25）', () => {
+  /* 用户：「上帝模式加一个功能，在世界修改标签页里面，能够随意增加减少地图」。
+   * 规则：
+   *   · 世界修改页有「地图」卡：列出这一局的图（地球不能删）、可加的图有「＋」按钮；
+   *   · 点「＋ 曲速泡」→ 多出一张 12×12 的曲速泡图并切过去；
+   *   · 点「删除」→ 这张图从 state.boards 消失（当前看的是它时切回地球）；
+   *   · 原来的「＋ 月球」按钮也在这里（月球这局带太空包就该有）。
+   */
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['space-age', 'containment'], enabledUnits: Object.keys(UNIT_TYPES) },
+    424255,
+    {},
+  );
+  st.units = [];
+  st.cities = [];
+  st.current = 'A';
+  st.turn = 1;
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { boards?: Record<string, unknown> };
+
+  godTab('world', d);
+  assert.equal(d.querySelector('[data-act="god-map-del"][data-board-id="earth"]'), null, '地球不能删：没有删除按钮');
+  assert.ok(d.querySelector('[data-act="god-map-add"][data-board-id="moon"]'), '有太空包就该有「＋ 月球」');
+  assert.ok(d.querySelector('[data-act="god-map-add"][data-board-id="warp-bubble"]'), '有收容包就该有「＋ 曲速泡」');
+
+  // 加曲速泡
+  click('[data-act="god-map-add"][data-board-id="warp-bubble"]');
+  assert.ok(saved().boards?.['warp-bubble'], '点「＋ 曲速泡」之后图建出来了');
+
+  // 删月球（先加出来再删）
+  click('[data-act="god-map-add"][data-board-id="moon"]');
+  assert.ok(saved().boards?.moon, '月球建出来了');
+  click('[data-act="god-map-del"][data-board-id="moon"]');
+  assert.equal(saved().boards?.moon, undefined, '点删除 → 月球从 state.boards 消失');
 });
 
 console.log('\n点敌人就是开火');

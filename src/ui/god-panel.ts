@@ -182,6 +182,16 @@ export interface GodUi {
    * 每一条是 `state.drops` 里的一个 `item:` 条目（同一件可以出现多条 = 地上多件）。
    */
   pickedDrops?: Array<{ index: number; id: string; name: string; left?: number }>;
+  /**
+   * **地图管理**（2026-12-25 用户）：「世界修改」页里随意增删地图。
+   * 当前这一局的全部图（地球 + 各 `state.boards`），按 id；`name` 给按钮文字。
+   */
+  boards?: Array<{ id: string; name: string; glyph: string; active: boolean }>;
+  /**
+   * 可以「＋」出来的图（按声明/收容包挑的候选）：月球（太空包开了才有）、曲速泡（收容包开了才有）等。
+   * 每一项：`id` = 图 id；`name` = 按钮上的字；`kind` = `'planet' | 'space' | 'extra'`（`extra` = 额外造法，如曲速泡）。
+   */
+  boardAddable?: Array<{ id: string; name: string }>;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -652,6 +662,43 @@ function godSeatManageHtml(ui: GodUi): string {
 }
 
 /**
+ * **地图管理**（2026-12-25 用户：「上帝模式加一个功能，在世界修改标签页里面，能够随意增加减少地图」）。
+ *
+ * 两段：
+ *   · 当前这一局的全部图：每行一个图（字 + 名字），非地球的行带「删除」按钮（`god-map-del`）；
+ *     点名字那一行（`god-map-go`）切过去看。
+ *   · 可「＋」的图（`god-map-add`）：按已开的扩展 / 收容包挑出来（月球 = 太空包声明；
+ *     曲速泡 = 收容包异空间）——以前地图列表角落里那个「＋ 月球」挪到了这里，并且统一成这一张卡。
+ */
+function godMapManageHtml(ui: GodUi): string {
+  const boards = ui.boards ?? [];
+  const addable = ui.boardAddable ?? [];
+  const rows = boards
+    .map((b) => {
+      const go = `<button class="btn btn-sm${b.active ? ' active' : ''}" data-act="god-map-go" data-board-id="${escapeHtml(b.id)}" title="${b.active ? '正在看这张图' : '切到这张图'}">${escapeHtml(b.glyph)} ${escapeHtml(b.name)}</button>`;
+      const del =
+        b.id === 'earth'
+          ? '<span class="hint">地球不能删</span>'
+          : `<button class="btn btn-sm" data-act="god-map-del" data-board-id="${escapeHtml(b.id)}" title="删掉这张图（图上的单位一起删）">删除</button>`;
+      return `<div class="chip-row" style="margin-top:4px">${go}${del}</div>`;
+    })
+    .join('');
+  const adds = addable
+    .map(
+      (a) =>
+        `<button class="chip" data-act="god-map-add" data-board-id="${escapeHtml(a.id)}" title="加一张「${escapeHtml(a.name)}」">＋ ${escapeHtml(a.name)}</button>`,
+    )
+    .join('');
+  return `
+    <div class="card god-map-manage">
+      <div class="card-title">地图</div>
+      <div class="hint">随便增删这一局的图。删图会把图上的人和东西一起删掉。</div>
+      <div class="god-map-list">${rows}</div>
+      ${addable.length > 0 ? `<div class="chip-row" style="margin-top:6px">${adds}</div>` : '<div class="hint" style="margin-top:6px">没有能加的地图（要有在地图声明里的包或收容物，比如太空包的月球、收容包的曲速泡）</div>'}
+    </div>`;
+}
+
+/**
  * 「世界修改」页（2026-12-14 22:54 用户）：**地形笔刷** + **测试旋钮**（纬度 / 手数）。
  *
  * 用户："上帝模式上面的面板还是太多东西了…… 在右侧卡片里面的战场概览、兵种货架
@@ -676,6 +723,8 @@ export function godWorldHtml(ui: GodUi): string {
 
   return `
     ${godSeatManageHtml(ui)}
+
+    ${godMapManageHtml(ui)}
 
     <div class="card god-exp-card">
       <div class="card-title">扩展包</div>

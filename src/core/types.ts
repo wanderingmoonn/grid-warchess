@@ -2839,7 +2839,7 @@ export type BoardId = string;
  * TS 技巧——真正的校验放在 `BOARD_KINDS` 和 `boardKindOf()` 的运行期检查里，
  * 而调用方写字面量时仍然能拿到自动补全。
  */
-export type BoardKind = 'planet' | 'station' | 'orbit' | 'shadow';
+export type BoardKind = 'planet' | 'station' | 'orbit' | 'space';
 
 /**
  * 一张棋盘。

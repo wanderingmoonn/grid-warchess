@@ -23,7 +23,7 @@ import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi, addSeat, removeSeat, refreshMemory } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
 import { marksOf, removeMark } from './marks.ts';
-import type { BoardId, GameState, ItemInstance, PlayerId, Terrain, Unit } from './types.ts';
+import type { Board, BoardId, GameState, ItemInstance, PlayerId, Terrain, Unit } from './types.ts';
 import { godFreeItem, PLAYER_ORDER, seatsOf } from './types.ts';
 import { addItem, canAddItem, itemDefIn, itemTableFor } from './items.ts';
 
@@ -766,5 +766,50 @@ export function paintTerrain(
     t.terrain = terrain;
     if (terrain === 'deep') delete t.bridge;
   }
+  return { ok: true, state: next };
+}
+
+/**
+ * **上帝模式「世界修改 → 地图管理」：加一张图**（2026-12-25 用户）。
+ *
+ * 能做两件事之一（按 `spec` 给什么定）：
+ *   · 给一张 `Board`（`make`）：直接塞进 `state.boards[id]`（比如「加一张曲速泡」用收容包自己的
+ *     `ensureWarpBubble` / 造图函数）；
+ *   · 给一个已声明的 `PlanetSpec`（`planetId`，比如月球）：按声明造（`ensureBoardBuilt` 同一个口径）。
+ *
+ * 已有这张图 → 报错（"已经在了"）。沙盒不设防：不看扩展开没开、不看星图节点。
+ */
+export function addBoardForGod(
+  s: GameState,
+  board: Board,
+): SandboxResult {
+  if (s.boards?.[board.id]) return { ok: false, reason: `图「${board.name ?? board.id}」已经在了` };
+  // 先克隆再塞：传进来的 `board` 不直接挂到新 state 上（调用方还要留着原对象）
+  const next = clone(s);
+  next.boards = { ...(next.boards ?? {}), [board.id]: structuredClone(board) };
+  refreshMemory(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * **上帝模式「世界修改 → 地图管理」：删一张图**（2026-12-25 用户）。
+ *
+ * 删掉这张图以及**它上面的单位**（含这些单位身上的掉落 / 桥）；掉在这张图上的物品也清掉。
+ * 地球不能删。删的是当前正在看的那张图的话，调用方自己把视图切回地球
+ * （沙盒只改状态、不改界面）。
+ */
+export function removeBoardForGod(s: GameState, id: BoardId): SandboxResult {
+  if (id === EARTH) return { ok: false, reason: '地球不能删' };
+  if (!s.boards?.[id]) return { ok: false, reason: '这张图不在场上' };
+  const next = clone(s);
+  const doomed = next.units.filter((u) => (u.board ?? EARTH) === id);
+  for (const u of doomed) removeUnitBridge(next, u);
+  next.units = next.units.filter((u) => (u.board ?? EARTH) !== id);
+  next.drops = (next.drops ?? []).filter((d) => (d.board ?? EARTH) !== id);
+  // 这张图上的城（正常不会有，沙盒放得出来）也一起删
+  const citiesOn = new Set(next.cities.filter((c) => (c.board ?? EARTH) === id).map((c) => c.id));
+  if (citiesOn.size > 0) next.cities = next.cities.filter((c) => !citiesOn.has(c.id));
+  delete next.boards![id];
+  refreshMemory(next);
   return { ok: true, state: next };
 }

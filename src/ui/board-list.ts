@@ -23,7 +23,7 @@ interface BoardListOptions {
 function boardGlyphOf(state: GameState, id: BoardId): string {
   if (id === EARTH) return '地';
   const kind = boardKindOf(state, id);
-  return kind === 'station' ? '站' : kind === 'orbit' ? '轨' : '星';
+  return kind === 'station' ? '站' : kind === 'orbit' ? '轨' : kind === 'space' ? '空' : '星';
 }
 
 /** 这一张图上还有几个自家单位能动（建筑不算） */
@@ -205,10 +205,11 @@ export function renderBoardList(boardListEl: HTMLElement, list: BoardListState, 
       `<span class="bl-kind">图</span><span class="bl-name">查看星图</span></button>`
     : '';
 
-  // 调试脚手架：第四步接入真正的月球后删掉
-  const debug = devAdd
-    ? `<button class="bl-add" data-act="bl-add" title="开发用：按地球的尺寸生成月球图">＋ 月球</button>`
-    : '';
-
-  boardListEl.innerHTML = `${current}<div class="bl-menu">${starBtn}${rows}${starHtml}${debug}</div>`;
+  /*
+   * 2026-12-25：原来这里的「＋ 月球」挪到了**上帝模式 → 世界修改 → 地图管理**
+   * （要能随意增删各种图，不只月球）。这里不再放 devAdd 的加图按钮；
+   * 面板仍然在上帝模式显示（`devAdd` 留着给别的调试项用 / 将来还要显示别的）。
+   */
+  void devAdd;
+  boardListEl.innerHTML = `${current}<div class="bl-menu">${starBtn}${rows}${starHtml}</div>`;
 }

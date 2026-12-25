@@ -135,6 +135,7 @@ import {
   utype,
 } from './core/rules.ts';
 import {
+  addBoardForGod,
   addExtraAbility,
   addSeatForGod,
   clearUnits,
@@ -149,6 +150,7 @@ import {
   rectOf,
   rectW,
   removeAt,
+  removeBoardForGod,
   removeExtraAbility,
   removeSeatWithThings,
   sandboxCityProblem,
@@ -202,8 +204,9 @@ import { scopeBoardUi } from './ui/board-scope.ts';
 import { combatMotion, type CombatMotion } from './ui/combat-motion.ts';
 import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
-import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
-import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
+import { boardIdOf, boardKindOf, boardName, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
+import { WARP_BUBBLE, ensureWarpBubble } from './core/containment/warp-bubble/index.ts';
+import { declaredPlanets, ensureBoardBuilt, ensureStarmap, makePlanetBoard } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
@@ -3062,6 +3065,10 @@ function addMoonBoard(): void {
   refreshMemory(state);
   switchBoard('moon');
 }
+/* 2026-12-25：「＋ 月球」按钮从地图列表挪到了「上帝模式 → 世界修改 → 地图管理」
+ * （见上面的 `case 'god-map-add'` + `godBoardAddablesForUi`）；`addMoonBoard` 暂时留着
+ * 给老的热键/别的调用方，别再往界面挂新按钮到这里。 */
+void addMoonBoard;
 
 /**
  * 把"整局"的高亮缩到这张图（纯换算，实现在 ui/board-scope.ts，可被测试直接调）。
@@ -6869,6 +6876,75 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     /*
+     * 地图管理（2026-12-25 用户）：上帝模式「世界修改」页里随意增删地图。
+     *   · god-map-add：按 data-board-id 造一张图（月球 → 按声明造；曲速泡 → ensureWarpBubble）；
+     *   · god-map-del：删掉一张图（图上的单位/物品一起删），正在看这张图就切回地球；
+     *   · god-map-go：切过去看那张图。
+     */
+    case 'god-map-add': {
+      const id = el.dataset.boardId ?? '';
+      if (!id) return;
+      if (id === WARP_BUBBLE) {
+        ensureWarpBubble(state, abilityApi.hashPick);
+        godSig = '';
+        persistMatch();
+        render();
+        switchBoard(WARP_BUBBLE);
+        return;
+      }
+      // 其它：先看声明（月球…）
+      ensureStarmap(state);
+      if (ensureBoardBuilt(state, id)) {
+        godSig = '';
+        persistMatch();
+        render();
+        switchBoard(id);
+        return;
+      }
+      // 收容物异空间（未来的 spaces）：按 create 造
+      const sp = activeExpansions(state).flatMap((e) => e.spaces ?? []).find((x) => x.id === id);
+      if (sp) {
+        const r = addBoardForGod(state, makePlanetBoard(sp, state));
+        if (!r.ok) {
+          toast(r.reason);
+          return;
+        }
+        godApply(r);
+        switchBoard(id);
+        return;
+      }
+      toast('找不到这张图的造法');
+      return;
+    }
+
+    case 'god-map-del': {
+      const id = el.dataset.boardId ?? '';
+      if (!id) return;
+      const r = removeBoardForGod(state, id);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      undoStack.push(state);
+      if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+      state = r.state;
+      if (activeBoardId === id) activeBoardId = EARTH;
+      clearSelection();
+      cachedView = null;
+      refreshMemory(state);
+      persistMatch();
+      render();
+      return;
+    }
+
+    case 'god-map-go': {
+      const id = el.dataset.boardId ?? '';
+      if (!id || id === activeBoardId) return;
+      if (hasBoard(state, id)) switchBoard(id);
+      return;
+    }
+
+    /*
      * 修改扩展包：上帝模式「世界修改」页的按钮 → 弹出扩展包修改窗口。
      *
      * 对局中途开 / 关扩展包和子条目：改完用 `applyAction(TOGGLE_RULE)` 落回规则层
@@ -10532,7 +10608,57 @@ function godUi() {
     fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
+    // 地图管理（2026-12-25）：这一局的全部图 + 可以「＋」出来的图
+    boards: godBoardsForUi(),
+    boardAddable: godBoardAddablesForUi(),
   };
+}
+
+/** 地图管理：这一局的全部图（地球 + state.boards），按 id 顺序 */
+function godBoardsForUi(): Array<{ id: string; name: string; glyph: string; active: boolean }> {
+  const ids = [EARTH, ...Object.keys(state.boards ?? {})];
+  return ids.map((id) => {
+    const kind = boardKindOf(state, id);
+    const glyph = id === EARTH ? '地' : kind === 'station' ? '站' : kind === 'orbit' ? '轨' : kind === 'space' ? '空' : '星';
+    return { id, name: boardName(state, id), glyph, active: id === activeBoardId };
+  });
+}
+
+/**
+ * 地图管理：「＋」能加出来的图（2026-12-25）。
+ *   · 各扩展 `planets` 声明过、但这一局还没建的（月球…）——按声明造；
+ *   · 收容包异空间：曲速泡——走它自己的 `ensureWarpBubble`（建图 + 挑地球传送点）；
+ *   · 其它收容物的 `spaces`（未来的异空间）也照这样按 `spaces[].create` 造。
+ * 没开那个扩展 / 收容包就没有它。
+ */
+function godBoardAddablesForUi(): Array<{ id: string; name: string }> {
+  const out: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+  for (const p of declaredPlanets(state)) {
+    if (seen.has(p.id) || state.boards?.[p.id]) continue;
+    seen.add(p.id);
+    out.push({ id: p.id, name: p.name });
+  }
+  // 收容包的异空间（曲速泡等）——它们不在 planets 里，是收容物自己的 spaces 声明
+  for (const e of activeExpansions(state)) {
+    for (const sp of e.spaces ?? []) {
+      if (seen.has(sp.id) || state.boards?.[sp.id]) continue;
+      seen.add(sp.id);
+      out.push({ id: sp.id, name: sp.name });
+    }
+  }
+  // 预算：曲速泡没开收容包时 e.spaces 里不会有；它只认「收容包开着」——检查放在这里
+  if (hasContainmentPack(state) && !seen.has(WARP_BUBBLE) && !state.boards?.[WARP_BUBBLE]) {
+    seen.add(WARP_BUBBLE);
+    out.push({ id: WARP_BUBBLE, name: '曲速泡' });
+  }
+  return out;
+}
+
+/** 这一局开没开收容包（地图管理里判断要不要列出曲速泡） */
+function hasContainmentPack(s: GameState): boolean {
+  const ids = s.config.expansionIds ?? [];
+  return ids.includes('containment') || ids.some((id) => id === 'containment');
 }
 
 /**

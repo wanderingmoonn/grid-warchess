@@ -185,3 +185,24 @@ interface SpaceDef {
 - 代码：`src/core/containment/warp-bubble/`（`data.ts` / `board.ts` / `warp.ts` / `abilities.ts` / `hooks.ts` / `index.ts`）
 - 测试：`scripts/tests/packs/warp-bubble.test.ts`（11 项）；`test:rules` 1986 项（唯一红项是基线就有的 `normal.test.ts` 一条，与本次无关）。
 - 未做：AI 不会用曲速泡的传送点；地图列表图标借用 `'shadow'`（显示"星"）；关卡/上帝模式入口未做。
+
+---
+
+## 八、2026-12-25 晚 · 追加（BoardKind 改名 + 上帝模式地图管理）
+
+### 8.1 `BoardKind`：`'shadow'` → `'space'`（异空间）
+- 用户：「借 `'shadow'` 迟早出问题；要一个更泛用的名字来描述这种异空间」。
+- 改法：核心第五种图类型从 `'shadow'` 改名 **`'space'`**（地图列表图标字 =「空」）。
+  世界阴面（修真「虚空放逐」）、口袋次元（恐怖老人）、曲速泡（异空间类）都归 `'space'`。
+- 旧存档的 `Board.kind === 'shadow'` 由 `save-migrate.ts` 的 v18→v19 迁移（`fixLegacyBoardKinds`）改成 `'space'`；
+  `CURRENT_VERSION` 18 → 19。
+- 注意：`Terrain 'shadow'`（阴影乱流地形）和 `BoardTag 'shadow'`（地形归属标签）**不是**图类型，没动。
+
+### 8.2 上帝模式「世界修改 → 地图管理」（2026-12-25 用户）
+- 用户：「上帝模式加一个功能，在世界修改标签页里面，能够随意增加减少地图，以前太空时代包有个专门
+  的创建月球地图的入口，也挪过来放一起。」
+- 世界修改页新增「地图」卡（`god-panel.ts` 的 `godMapManageHtml`）：
+  - 列出这一局全部图（地球不能删）；
+  - 「＋」按钮列举能加的图：各扩展 `planets` 声明的（月球…）、收容包 `spaces` 声明的（曲速泡…）；
+  - 删图会把图上的人和掉落一起删（`sandbox.ts` 的 `removeBoardForGod`）；加图用 `addBoardForGod`。
+- 地图列表里原来的「＋ 月球」（`bl-add`，`board-list.ts`）挪进这张卡；`addMoonBoard` 函数留着未删。

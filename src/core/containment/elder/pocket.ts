@@ -67,7 +67,7 @@ export function ensurePocket(s: GameState): string {
     ...(s.boards ?? {}),
     [POCKET_BOARD]: {
       id: POCKET_BOARD,
-      kind: 'shadow',
+      kind: 'space',
       name: '口袋次元',
       w: size,
       h: size,

@@ -14,6 +14,8 @@
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { applyAction, abilityApi, canStandAt } from '../../../src/core/rules.ts';
+import { addBoardForGod, removeBoardForGod } from '../../../src/core/sandbox.ts';
+import { createWarpBubbleBoard } from '../../../src/core/containment/warp-bubble/index.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { EXTERNAL_KINDS, EXTERNAL_HOOK_OF_KIND } from '../../../src/core/expansions.ts';
 import { unfieldedContainmentOf } from '../../../src/core/containment/spiral-road/index.ts';
@@ -216,6 +218,30 @@ export function run() {
     assert.equal(hasWarpBubble(s), true, '泡建出来了');
     assert.equal(earthPortalsOf(s).length, 8, '地球 4 入口 + 4 出口');
   });
+
+  test('地图类型 space（异空间）：曲速泡建出来是 space；世界阴面 / 口袋次元也归 space', () => {
+    const s = flat();
+    ensureWarpBubble(s, abilityApi.hashPick);
+    assert.equal(s.boards['warp-bubble'].kind, 'space', '曲速泡的图类型是 space');
+  });
+
+  test('上帝模式地图管理：增删图（addBoardForGod / removeBoardForGod）', () => {
+    const s = flat();
+    ensureWarpBubble(s, abilityApi.hashPick);
+    // 删曲速泡：图没了，图上的单位也一起删
+    const u = unitAt(s, 'A', WARP_ENTRY_CELLS[0].x, WARP_ENTRY_CELLS[0].y, 'warp-bubble');
+    assert.ok(s.units.some((k) => k.id === u.id), '曲速泡上有个单位');
+    const del = removeBoardForGod(s, 'warp-bubble');
+    assert.equal(del.ok, true, '删得掉');
+    assert.equal(del.state.boards?.['warp-bubble'], undefined, '图没了');
+    assert.equal(del.state.units.some((k) => k.id === u.id), false, '图上的单位一起删');
+    // 地球不能删
+    assert.equal(removeBoardForGod(s, 'earth').ok, false, '地球不能删');
+    // 加回来（要在"删完"的那份 state 上加；原始 s 没变，曲速泡还在）
+    const add = addBoardForGod(del.state, createWarpBubbleBoard());
+    assert.equal(add.ok, true, '加得回');
+    assert.ok(add.state.boards?.['warp-bubble'], '图回来了');
+  });
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
@@ -223,3 +249,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
   if (stats.failed > 0) process.exit(1);
 }
+
+/* ---------- 2026-12-25 补：地图类型 'space'（异空间）+ 上帝模式地图增删 ---------- */
+
+// 单独跑时上面这个 if 已在 run() 后退出；下面这几条进 test-rules（由 test-rules.ts 调 run 之前先 import）

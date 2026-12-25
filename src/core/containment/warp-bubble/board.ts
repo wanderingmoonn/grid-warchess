@@ -37,13 +37,13 @@ export function createWarpBubbleBoard(): Board {
   for (let i = 0; i < WARP_SIZE * WARP_SIZE; i++) tiles.push({ terrain: 'hill' as const, cityId: null });
   return {
     id: WARP_BUBBLE,
-    kind: 'shadow',
+    kind: 'space',
     name: '曲速泡',
     w: WARP_SIZE,
     h: WARP_SIZE,
     tiles,
-    /* 图级沙盒：标一句"这张图是曲速泡的泡"（`warpOfBoard` 靠它认，不靠 `kind`——
-     * `'shadow'` 是世界阴面也在用的类型） */
+    /* 图级沙盒：标一句"这张图是曲速泡的泡"（`isWarpBubbleBoard` 靠它认，
+     * 不靠 `kind`——`'space'` 是世界阴面 / 口袋次元也在用的类型） */
     custom: { [WARP_BOARD_KEY]: true },
   };
 }
