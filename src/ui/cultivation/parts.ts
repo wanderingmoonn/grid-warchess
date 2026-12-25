@@ -34,6 +34,7 @@
  * 核心不认识「境界」这个词，见 `AngledUnitPaintOpts.unit` 的注释。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
+import type { Step } from '../march.ts';
 
 /* ───────────────────────────── 基础工具 ───────────────────────────── */
 
@@ -291,16 +292,23 @@ export function drawLegs(
   front: string,
   edge: string,
   stride = 0.9,
+  step?: Step,
 ): void {
+  const w = step ? step.weight : 0;
+  const sw = w > 0.02 ? Math.sin(step!.phase) * w : 0;
+  const bSwing = -sw * 2.25;
+  const fSwing = sw * 2.25;
+  const bLift = w > 0.02 ? Math.max(0, -Math.cos(step!.phase)) * w * 1.9 : 0;
+  const fLift = w > 0.02 ? Math.max(0, Math.cos(step!.phase)) * w * 1.9 : 0;
   // 后腿（左后，暗）
   poly(ctx, [
     [-BODY.hipHalf, BODY.hip], [-0.4, BODY.hip],
-    [-1.8 - stride, BODY.foot - 0.2], [-3.8 - stride, BODY.foot - 0.4],
+    [-1.8 - stride + bSwing, BODY.foot - 0.2 - bLift], [-3.8 - stride + bSwing, BODY.foot - 0.4 - bLift],
   ], back, edge, 0.5);
   // 前腿（右前，亮）
   poly(ctx, [
     [0.4, BODY.hip], [BODY.hipHalf, BODY.hip],
-    [3.6 + stride, BODY.foot], [1.4 + stride, BODY.foot],
+    [3.6 + stride + fSwing, BODY.foot - fLift], [1.4 + stride + fSwing, BODY.foot - fLift],
   ], front, edge, 0.5);
 }
 
@@ -578,17 +586,11 @@ export function drawCrown(
   robe: string,
   edge: string,
   crown: 0 | 1 | 2,
+  wind = 0,
 ): void {
   const hair = shade(robe, -0.52);
   const hairLit = shade(robe, -0.40);
 
-  /*
-   * ① 头顶的头发：**只盖额头以上**（`hy-1.3` 是发际线）。
-   *
-   * 用户 2026-12-12：「头发太多面部太少」。当时头发从 hy-2.2 一路压到 hy+0.6，
-   * 脸只剩一条缝。参照剑士的头盔——它只盖到 hy-0.8，脸的下半部整个露出来。
-   * 这里发际线定在 hy-1.3（正好是脸的额头线），脸 3.3 的高度全部保留。
-   */
   poly(ctx, [
     [hx - 1.85, hy - 1.15],      // 左鬓角（贴着脸的侧沿）
     [hx - 1.55, hy - 2.55],      // 左额角往上
@@ -605,11 +607,11 @@ export function drawCrown(
     /* 凡人：头发还没束，从脑后披到肩上（这样 0 级也有"头发"的轮廓） */
     poly(ctx, [
       [hx - 2.1, hy - 1.0], [hx - 1.4, hy - 1.0],
-      [hx - 2.4, hy + 3.6], [hx - 3.2, hy + 3.0],
+      [hx - 2.4 - wind * 0.55, hy + 3.6 - Math.abs(wind) * 0.2], [hx - 3.2 - wind * 0.65, hy + 3.0 - Math.abs(wind) * 0.2],
     ], hair, edge, 0.4);
     poly(ctx, [
       [hx - 2.0, hy - 0.6], [hx - 1.5, hy - 0.6],
-      [hx - 2.9, hy + 2.4], [hx - 3.5, hy + 1.9],
+      [hx - 2.9 - wind * 0.6, hy + 2.4 - Math.abs(wind) * 0.18], [hx - 3.5 - wind * 0.7, hy + 1.9 - Math.abs(wind) * 0.18],
     ], hairLit);
     return;
   }
@@ -635,58 +637,32 @@ export function drawCrown(
   /* ③ 垂到肩的散发（两档都有，让侧面轮廓不像光溜溜的球） */
   poly(ctx, [
     [hx - 1.9, hy - 1.2], [hx - 1.35, hy - 1.2],
-    [hx - 2.3, hy + 2.6], [hx - 2.9, hy + 2.1],
+    [hx - 2.3 - wind * 0.45, hy + 2.6], [hx - 2.9 - wind * 0.5, hy + 2.1],
   ], hair);
 
   if (crown === 2) {
-    /* ④ 飘带：往脑后拖（仙侠的辨识符号）。别挂在脸两侧——会看成两个头。 */
+    /* ④ 飘带：往脑后拖（仙侠的辨识符号），待机/御云时轻盈飘动 */
     poly(ctx, [
       [hx - 1.75, hy - 1.4], [hx - 1.25, hy - 1.2],
-      [hx - 2.7, hy + 3.2], [hx - 3.4, hy + 2.8],
+      [hx - 2.7 - wind * 1.15, hy + 3.2 - wind * 0.45], [hx - 3.4 - wind * 1.25, hy + 2.8 - wind * 0.45],
     ], shade(robe, -0.24));
     poly(ctx, [
       [hx - 1.85, hy - 1.0], [hx - 1.35, hy - 0.8],
-      [hx - 3.2, hy + 2.4], [hx - 3.8, hy + 2.0],
+      [hx - 3.2 - wind * 1.35, hy + 2.4 - wind * 0.55], [hx - 3.8 - wind * 1.45, hy + 2.0 - wind * 0.55],
     ], shade(robe, -0.36));
   }
 }
 
-/* ───────────────────────────── 境界外挂 ───────────────────────────── */
-
-/**
- * 脚下光环 + 身周灵光 + 肩后飘带。
- *
- * ⚠️ 光环**不能**画在御空时——那时引擎已经在脚下 10.2 处画了虚线定位环，
- * 再叠一层会糊成一坨。
- */
-/* ───────────────────────── 境界表现（十级） ───────────────────────── */
-
-/**
- * ① 身周清气 + 元神剪影 + 符文。**画在人后面**（back 层）。
- *
- * 为什么都在 back 层：这些都是"比人还大一圈"的东西，画在前面会盖住脸和衣服。
- * 放在背后，人被挡住中段、只露四周——这才像"气包着人"。
- *
- * 三个部件的层级（只在这一个函数里排，别拆到别处）：
- *   元神剪影（最大、最淡） → 清气（中） → 符文（最小、最实）
- */
 export function drawRankAura(
   ctx: CanvasRenderingContext2D,
   look: RankLook,
-  opts: { top: number; hemY: number; robeHue: string },
+  opts: { top: number; hemY: number; robeHue: string; anim?: { t: number; breath: number } },
 ): void {
-  const { top, hemY } = opts;
-  // 这一级在**这个流派**身上该用的表现色（见 rankTint 的说明）
+  const { top, hemY, anim } = opts;
   const tint = rankTint(opts.robeHue, look.hue);
   const midY = (top + hemY) / 2;
 
-  /* ── 身周清气（1 级起，2 级更浓）──────────────────────────────
-   *
-   * 照着魔修血雾的做法，但**用青白**：魔修是红的（血），炼气是青的（气）。
-   * 团块状、不规则、扩出身体——同心椭圆读出来就是一个模糊的圆（血雾那轮踩过）。
-   */
   if (look.qi > 0) {
-    // 原来 0.17/0.26 太淡，实机上只剩一层灰（用户："清气太淡"）。提到 0.34/0.46。
     const a = look.qi === 2 ? 0.46 : 0.34;
     const puffs: Array<[number, number, number, number]> = [
       [-4.6, 1.4, 2.2, 1.7], [-4.0, 3.8, 1.9, 1.4],
@@ -694,33 +670,28 @@ export function drawRankAura(
       [-0.6, 4.8, 2.8, 1.5], [2.2, -2.6, 2.0, 1.4],
       [-3.0, -3.0, 1.7, 1.2], [3.0, 4.8, 1.7, 1.2],
     ];
-    for (const [px, py, rx, ry] of puffs) {
+    puffs.forEach(([px, py, rx, ry], i) => {
+      const dx = anim ? Math.cos(anim.t * 1.1 + i * 1.3) * 0.35 : 0;
+      const dy = anim ? Math.sin(anim.t * 1.45 + i * 1.7) * 0.55 : 0;
+      const sc = anim ? 1 + 0.08 * Math.sin(anim.t * 1.8 + i) : 1;
       ctx.fillStyle = tint + Math.round(a * 255).toString(16).padStart(2, '0');
       ctx.beginPath();
-      ctx.ellipse(px, midY + py, rx, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(px + dx, midY + py + dy, rx * sc, ry * sc, 0, 0, Math.PI * 2);
       ctx.fill();
-    }
+    });
     // 往上飘的两缕（气是往上走的，和血雾往下沉不同）
-    for (const [px, rx, ry] of [[-3.4, 0.9, 2.6], [3.6, 0.8, 2.2]] as const) {
+    ([
+      [-3.4, 0.9, 2.6],
+      [3.6, 0.8, 2.2],
+    ] as const).forEach(([px, rx, ry], i) => {
+      const rise = anim ? Math.sin(anim.t * 1.7 + i * 2.5) * 0.85 : 0;
       ctx.fillStyle = tint + '30';
       ctx.beginPath();
-      ctx.ellipse(px, top - 2.4, rx, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(px + (anim ? Math.cos(anim.t * 1.2 + i) * 0.3 : 0), top - 2.4 + rise, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
-    }
+    });
   }
 
-  /* ── 身侧符文（6 级起）────────────────────────────────────────
-   *
-   * 四道短竖 + 一两个折角，**不对称地飘在左右两侧**。
-   * 不做成"整齐一圈"：整齐就成了法阵，而这里要的是"身上带着咒"。
-   *
-   * 2026-12-12 用户「6 级的那些符文也看不到」——原因是**被清气盖住了**：
-   * 清气那 8 个团块正好铺在 ±4.6 的范围，alpha 又有 0.34~0.46，
-   * 细线画在它里面等于画在雾里。现在：
-   *   ① 符文往外挪到 ±6.2（清气团块的外沿之外）；
-   *   ② 线加粗到 0.9，颜色改成不透明；
-   *   ③ 每道符加一个亮点当"起笔"，远看是几个金点，看得见。
-   */
   if (look.runes > 0) {
     ctx.strokeStyle = tint;
     ctx.lineWidth = 0.9;
@@ -730,101 +701,76 @@ export function drawRankAura(
       ctx.arc(x, y, 0.55, 0, Math.PI * 2);
       ctx.fill();
     };
-    const rune = (x: number, y: number, h: number, flip: number): void => {
+    const rune = (x: number, y: number, h: number, flip: number, idx: number): void => {
+      const dy = anim ? Math.sin(anim.t * 1.65 + idx * 0.9) * 0.65 : 0;
+      const ry = y + dy;
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + flip * 0.6, y + h * 0.5);
-      ctx.lineTo(x - flip * 0.3, y + h);
+      ctx.moveTo(x, ry);
+      ctx.lineTo(x + flip * 0.6, ry + h * 0.5);
+      ctx.lineTo(x - flip * 0.3, ry + h);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x + flip * 1.3, y + h * 0.12);
-      ctx.lineTo(x + flip * 0.15, y + h * 0.38);
+      ctx.moveTo(x + flip * 1.3, ry + h * 0.12);
+      ctx.lineTo(x + flip * 0.15, ry + h * 0.38);
       ctx.stroke();
-      dot(x, y);
+      dot(x, ry);
     };
-    /*
-     * 十道符，分两层（用户 2026-12-12：「感觉有些少，可以多画一些」）。
-     *
-     * 内层 5 道贴着 ±5.4，外层 5 道在 ±7.2 —— 两层错开高度，
-     * 读起来是"一圈环绕的咒文"，而不是左右各挂两张纸。
-     * 高度也不对齐：人的高度在 -15.4 ~ -6.2，符在 -13.4 ~ -1.6 这一段，
-     * 从肩一直散到脚下。
-     */
     // 内层（左）
-    rune(-5.4, top + 1.4, 2.8, -1);
-    rune(-5.8, top + 4.6, 2.4, -1);
-    rune(-5.2, top + 7.8, 2.6, -1);
+    rune(-5.4, top + 1.4, 2.8, -1, 0);
+    rune(-5.8, top + 4.6, 2.4, -1, 1);
+    rune(-5.2, top + 7.8, 2.6, -1, 2);
     // 内层（右）
-    rune(5.5, top + 0.8, 2.6, 1);
-    rune(5.9, top + 4.0, 2.4, 1);
+    rune(5.5, top + 0.8, 2.6, 1, 3);
+    rune(5.9, top + 4.0, 2.4, 1, 4);
     // 外层（左）
-    rune(-7.2, top + 3.0, 2.6, -1);
-    rune(-7.6, top + 6.4, 2.2, -1);
+    rune(-7.2, top + 3.0, 2.6, -1, 5);
+    rune(-7.6, top + 6.4, 2.2, -1, 6);
     // 外层（右）
-    rune(7.3, top + 2.2, 2.8, 1);
-    rune(7.7, top + 5.6, 2.2, 1);
-    rune(6.9, top + 8.6, 2.0, 1);
+    rune(7.3, top + 2.2, 2.8, 1, 7);
+    rune(7.7, top + 5.6, 2.2, 1, 8);
+    rune(6.9, top + 8.6, 2.0, 1, 9);
   }
 }
 
-/**
- * ② 头顶物：3 个光点（2 级）/ 金丹（3 级）/ 元婴（4 级起）。
- *
- * 位置在**头顶之上**——全格唯一没人占的地方（没地形、没阵营色、没血条）。
- *
- * ⚠️ 高度是量出来的，别凭感觉调：
- *     top（肩线）= -15.4，头中心 = -17.9，头顶含发髻 = -21.5 ~ -21.9。
- *   第一版写 `top - 4.6` = -20，正好落在头发里，整个标识被盖住，
- *   截图上完全看不见（2026-12-12 踩过一次）。
- *   现在给 `top - 7.6` = -23.0，再往上会顶到 hitTop（28）的框。
- */
 export function drawRankMark(
   ctx: CanvasRenderingContext2D,
   look: RankLook,
-  opts: { top: number; lean: number; robeHue: string },
+  opts: { top: number; lean: number; robeHue: string; anim?: { t: number; breath: number } },
 ): void {
   if (look.crown === 'none') return;
-  const { top, lean } = opts;
+  const { top, lean, anim } = opts;
   const tint = rankTint(opts.robeHue, look.hue);
   const cx = lean * 0.9;
-  const cy = top - 7.6;
+  const cy = top - 7.6 + (anim ? Math.sin(anim.t * 1.9) * 0.45 : 0);
   const col = tint;
 
   if (look.crown === 'dots') {
-    /*
-     * 2 级筑基：三个光点，排成一道浅弧。
-     *
-     * **固定用金色**（用户 2026-12-12：「2 级光点颜色改成金色」）。
-     * 不跟 tint 走：2 级的青色光点在青草地上几乎看不见，
-     * 而金色在什么地形上都跳出来。从筑基开始"有丹"，用金色也说得通。
-     */
     const g = '#f0c64a';
-    for (const dx of [-1.7, 0, 1.7]) {
-      // 外圈光晕：小点在深色地形上会糊掉，先垫一层淡的
+    ([-1.7, 0, 1.7] as const).forEach((dx, i) => {
+      const wave = anim ? Math.sin(anim.t * 2.6 + i * 1.15) * 0.42 : 0;
+      const dy = Math.abs(dx) * 0.5 + wave;
       ctx.fillStyle = g + '45';
       ctx.beginPath();
-      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.5, 1.15, 0, Math.PI * 2);
+      ctx.arc(cx + dx, cy + dy, 1.15 + (anim ? 0.14 * Math.sin(anim.t * 2.6 + i) : 0), 0, Math.PI * 2);
       ctx.fill();
-      // 实心点
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.5, 0.72, 0, Math.PI * 2);
+      ctx.arc(cx + dx, cy + dy, 0.72, 0, Math.PI * 2);
       ctx.fill();
-    }
+    });
     return;
   }
 
   if (look.crown === 'core') {
-    /* 3 级金丹：一颗实心金珠 + 外圈一点光晕 */
+    const pulse = anim ? 0.25 * Math.sin(anim.t * 2.4) : 0;
     ctx.fillStyle = col + '38';
     ctx.beginPath();
-    ctx.arc(cx, cy + 0.2, 2.4, 0, Math.PI * 2);
+    ctx.arc(cx, cy + 0.2, 2.4 + pulse, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = col;
     ctx.beginPath();
     ctx.arc(cx, cy + 0.2, 1.35, 0, Math.PI * 2);
     ctx.fill();
-    // 珠上的一点高光，让它像颗珠子而不是圆点
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(cx - 0.4, cy - 0.2, 0.45, 0, Math.PI * 2);
@@ -832,36 +778,14 @@ export function drawRankMark(
     return;
   }
 
-  /*
-   * 4 级元婴：**一个紫色三角形**。
-   *
-   * 用户 2026-12-12：「这个元婴看着还是不对，不如直接画成紫色三角形」。
-   *
-   * 之前是「光晕 + 盘腿梯形 + 身子 + 头」拼出来的小人——四个部件在 1.7 倍上
-   * 越拼越糊，远看就是一团金块。三角形反而更好：
-   *   · 一个形状、一个颜色，缩到 5 像素也还是一个明确的三角形；
-   *   · 三角形 + 紫，和 3 级那颗金珠在**形状和颜色上同时**区分开；
-   *   · 5 级起元婴化元神（变成身后的金色剪影），所以这里只服务 4 级一级。
-   *
-   * 尖朝上：盘坐的人本来就是「上尖下宽」，这个方向也顺眼。
-   */
   const tri = 3.0;          // 半宽
   const triH = 4.6;         // 高
-  /*
-   * 颜色跟**流派**走（用户 2026-12-12：「代表元婴的那个三角形…
-   * 应该和流派主题色相配，现在看上去不搭配」）。
-   *
-   * 原来写死紫色：魔修的暗红袍旁边站一个紫三角、体修的土黄腰布顶上
-   * 也顶个紫三角，读起来都像"贴上去的装饰"。
-   * 现在用 rankTint(袍色, 境界色)——以流派色为底掺进境界色，两边都认得出。
-   */
   const purple = tint;
-  // 外圈光晕（先垫，让三角在浅色地面上有轮廓）
+  const haloR = anim ? 1 + 0.08 * anim.breath : 1;
   ctx.fillStyle = purple + '30';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + triH * 0.45, tri * 1.5, tri * 1.15, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + triH * 0.45, tri * 1.5 * haloR, tri * 1.15 * haloR, 0, 0, Math.PI * 2);
   ctx.fill();
-  // 三角本体：尖朝上，底边略圆（不是死直的等腰三角）
   poly(ctx, [
     [cx, cy - triH * 0.55],
     [cx + tri, cy + triH * 0.45],
@@ -869,7 +793,6 @@ export function drawRankMark(
     [cx - tri * 0.55, cy + triH * 0.56],
     [cx - tri, cy + triH * 0.45],
   ], purple, shade(purple, -0.42), 0.55);
-  // 左上受光的一条边：让平面三角看着有厚度，不是纸片
   poly(ctx, [
     [cx, cy - triH * 0.5],
     [cx - tri * 0.85, cy + triH * 0.4],

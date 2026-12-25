@@ -49,7 +49,7 @@
  * 尺寸口径：地台 ±8 × ±3.4，主体高度 12~30（散灵台最高，因为有塔身）。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-
+import { cultAnim, drawCultFlash, drawCultWisps } from '../combat-cultivation.ts';
 import { poly, seg, shade } from './parts.ts';
 
 /**
@@ -473,12 +473,14 @@ export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ridge(0, 0, halfLen, 1, -d / w);
   ridge(0, 0, halfLen, 1, d / w);
 
-  /* ⑤ 灵稻：每块田里一簇，四簇，从水面长到埂顶之上 */
+  /* ⑤ 灵稻：每块田里一簇，随微风轻轻摇曳 */
+  const ca = cultAnim(opts);
   const clumps: Array<[number, number]> = [[-6.2, -0.9], [-3.6, 1.6], [4.2, 1.4], [6.4, -1.1]];
-  for (const [cx, cy] of clumps) {
+  clumps.forEach(([cx, cy], ci) => {
     const baseY = cy + waterY;
+    const sw = ca.active ? Math.sin(ca.t * 1.9 + ci * 1.3) * 0.65 + ca.strike * 0.8 : 0;
     for (const dx of [-0.6, 0.05, 0.7]) {
-      const tipX = cx + dx * 1.9;
+      const tipX = cx + dx * 1.9 + sw;
       const tipY = baseY - 5.0 - Math.abs(dx) * 1.0;
       seg(ctx, cx + dx * 0.5, baseY, tipX, tipY, '#5f9a70', 0.52);
       ctx.beginPath();
@@ -486,18 +488,20 @@ export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnit
       ctx.fillStyle = m.jadeLit;
       ctx.fill();
     }
-  }
+  });
 
-  /* ⑥ 水面上的灵光 */
+  /* ⑥ 水面上的灵光随波轻漂与闪烁 */
   const motes: Array<[number, number, number]> = [
     [-7.2, 0.8, 0.5], [1.8, -0.9, 0.4], [3.8, 0.7, 0.36], [-2.2, 2.4, 0.32], [7.4, -0.4, 0.3],
   ];
-  for (const [mx, my, r] of motes) {
+  motes.forEach(([mx, my, r], i) => {
+    const driftX = ca.active ? Math.sin(ca.t * 1.4 + i * 1.9) * 0.55 : 0;
+    const driftY = ca.active ? Math.cos(ca.t * 1.7 + i * 1.3) * 0.3 : 0;
     ctx.beginPath();
-    ctx.arc(mx, my + waterY, r, 0, Math.PI * 2);
+    ctx.arc(mx + driftX, my + waterY + driftY, r * (ca.active ? 0.85 + 0.25 * Math.sin(ca.t * 2.5 + i) : 1), 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(182, 227, 210, 0.92)';
     ctx.fill();
-  }
+  });
 
   /* ⑦ 四角石桩：**比埂顶还高**，是这块地上唯一直立的东西 */
   for (const [px, py] of [[-halfW, 0], [halfW, 0], [0, halfD], [0, -halfD]] as const) {
@@ -505,26 +509,19 @@ export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnit
       '#cfc9b8', m.edge, 0.42);
     poly(ctx, [[px, py - 5.8], [px + 0.7, py - 6.2], [px + 0.7, py - 0.4], [px, py - 0.2]],
       '#a29c8c', m.edge, 0.42);
-    // 桩顶青玉
     poly(ctx, [[px - 0.48, py - 6.8], [px + 0.48, py - 6.8], [px + 0.42, py - 5.8], [px - 0.42, py - 5.8]],
       m.jadeMid, m.edge, 0.32);
   }
+  if (ca.flash > 0.1) drawCultFlash(ctx, 0, waterY - 2.0, ca, 4.2, 'rgba(130, 226, 188, 0.8)', '#f0fff8');
 
   ctx.restore();
 }
 
 /* ═══════════════════════ 2. 灵矿 ═══════════════════════ */
 
-/**
- * 灵矿：山脚下开的一个**矿坑**，洞口撑着木架，坑边堆着带青光的灵石。
- *
- * 为什么不做成"一座山"：棋盘上已经有真实的高山地形了，再画一座山
- * 会和地形撞（分不清哪块是山、哪块是矿）。矿应该是**地面上有个人为的入口**。
- *
- * 识别点：**洞口拱门 + 那一小堆发青光的矿石**。
- */
 export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   const m = getSpiritMat(opts.dim);
+  const ca = cultAnim(opts);
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
@@ -533,117 +530,76 @@ export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 
   drawGroundShadow(ctx, 8.6, 3.6);
 
-  /*
-   * ── 灵矿**没有方台基**（2026-12-12 用户：「灵矿其实就不一定需要这个
-   *    底部方底座」）────────────────────────────────────────────────
-   *
-   * 不只是"看着多余"，语义上也站不住：**台基是"人造工程的边界"**——
-   * 灵田有（一圈田埂是人修的）、散灵台有（坛是人夯的）、宗门大殿更要有。
-   * 而灵矿是**从山里开出来的**，它脚下就是原地形，
-   * 垫一块规整的方台等于说"这块地被人整平过"，正好说反了。
-   *
-   * 所以只删掉台基，山体和洞口保持原样——它们本来就直接落在地面上。
-   */
-
-  // ② 洞口后面那一坨土石（矿是"往山里挖"，背后要有厚土）
-  /*
-   * 土石堆：**撑满台基**（±8 → ±11 宽、高 16）。
-   * 第一版只到 ±6.2 宽、10 高，摆到箭塔旁边像个小土包（2026-12-12）。
-   * 矿不能只是"地上一个洞"，它背后得有一座**厚实的山体**，
-   * 否则玩家看不出"这是往山里挖"。
-   */
   poly(ctx, [
     [-8.6, 0], [-7.0, -12.4], [-2.0, -16.0], [4.4, -15.0],
     [8.8, -9.4], [9.4, 0], [4.8, 2.8], [-4.6, 2.8],
   ], m.stoneMid, m.edge, 0.72);
-  // 受光面（左）
   poly(ctx, [
     [-8.6, 0], [-7.0, -12.4], [-2.0, -16.0], [-0.8, -12.0], [-3.0, -1.4], [-4.6, 2.8],
   ], m.stoneLit);
-  // 背光面（右）
   poly(ctx, [
     [4.4, -15.0], [8.8, -9.4], [9.4, 0], [4.8, 2.8], [2.6, -2.6], [2.2, -10.6],
   ], m.stoneShade);
-  // 山顶一道受光的棱（把"山"分出两个面，不然是一坨）
   seg(ctx, -2.0, -16.0, 4.4, -15.0, shade(m.stoneLit, 0.12), 0.6);
-  // 土石上的几道裂纹（不加就是一块干净的石头）
   seg(ctx, -5.2, -10.6, -1.8, -7.4, shade(m.stoneShade, -0.2), 0.45);
   seg(ctx, 3.4, -9.4, 6.6, -6.2, shade(m.stoneShade, -0.16), 0.4);
   seg(ctx, -6.4, -4.6, -3.6, -2.8, shade(m.stoneShade, -0.14), 0.36);
 
-  // ③ 洞口：一个半圆拱，里面是黑的
   const doorW = 3.9, doorTop = -8.6;
   poly(ctx, [
     [-doorW, 0.2], [-doorW, doorTop + 1.4], [-doorW * 0.5, doorTop],
     [doorW * 0.5, doorTop], [doorW, doorTop + 1.4], [doorW, 0.2],
   ], '#1e2420', m.edge, 0.5);
-  // 洞口里的一点青光（纵深：矿里有灵石）
+  // 洞口内灵气微光吐纳
+  const glowPulse = ca.active ? 1 + 0.14 * ca.breath : 1;
   ctx.beginPath();
-  ctx.ellipse(0, doorTop + 1.6, doorW * 0.62, 1.1, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(127, 192, 170, 0.34)';
+  ctx.ellipse(0, doorTop + 1.6, doorW * 0.62 * glowPulse, 1.1 * glowPulse, 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(127, 192, 170, ${(0.34 + (ca.active ? 0.12 * (0.5 + 0.5 * ca.breath) : 0)).toFixed(3)})`;
   ctx.fill();
 
-  // ④ 洞口的木支架（两根立柱 + 一根横梁，是"人工开采"的标志）
   seg(ctx, -doorW - 0.2, 0.2, -doorW - 0.2, doorTop - 0.4, m.woodDark, 1.1);
   seg(ctx, doorW + 0.2, 0.2, doorW + 0.2, doorTop - 0.4, m.woodDark, 1.1);
   seg(ctx, -doorW - 0.5, doorTop - 0.5, doorW + 0.5, doorTop - 0.5, m.woodMid, 1.0);
-  // 支架上的小斜撑
   seg(ctx, -doorW - 0.2, doorTop + 0.8, -doorW + 0.6, doorTop - 0.4, m.woodMid, 0.5);
   seg(ctx, doorW + 0.2, doorTop + 0.8, doorW - 0.6, doorTop - 0.4, m.woodMid, 0.5);
 
-  // ⑤ 坑边堆的灵石（**这个建筑的重点**：一小堆发青光的六棱矿）
-  const drawCrystal = (cx: number, cy: number, s: number, lit: boolean): void => {
+  const drawCrystal = (cx: number, cy: number, s: number, lit: boolean, idx: number): void => {
     poly(ctx, [
       [cx, cy - 2.6 * s], [cx + 1.05 * s, cy - 1.4 * s], [cx + 1.05 * s, cy + 0.5 * s],
       [cx, cy + 1.3 * s], [cx - 1.05 * s, cy + 0.5 * s], [cx - 1.05 * s, cy - 1.4 * s],
     ], lit ? m.jadeLit : m.jadeShade, m.edge, 0.45);
-    // 受光的一条棱
     poly(ctx, [
       [cx, cy - 2.6 * s], [cx + 1.05 * s, cy - 1.4 * s], [cx + 1.05 * s, cy + 0.5 * s], [cx, cy + 1.3 * s],
     ], lit ? '#d3f0e4' : m.jadeMid);
+    if (ca.active) {
+      const glint = Math.max(0, Math.sin(ca.t * 2.4 + idx * 2.2) - 0.35) / 0.65;
+      if (glint > 0.05) {
+        ctx.beginPath();
+        ctx.arc(cx + 0.2 * s, cy - 1.6 * s, 0.65 * glint, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(232, 255, 246, ${(0.85 * glint).toFixed(3)})`;
+        ctx.fill();
+      }
+    }
   };
-  // 三块，前一后二（后面那块小一点，读成"一堆"）
-  drawCrystal(4.4, -1.8, 0.95, false);
-  drawCrystal(5.8, -0.8, 0.75, false);
-  drawCrystal(4.9, -0.6, 1.05, true);
+  drawCrystal(4.4, -1.8, 0.95, false, 0);
+  drawCrystal(5.8, -0.8, 0.75, false, 1);
+  drawCrystal(4.9, -0.6, 1.05, true, 2);
 
-  // ⑥ 掉在地上的两块碎石
   poly(ctx, [[-5.4, -0.4], [-4.2, -1.4], [-3.4, -0.2], [-4.6, 0.6]], m.stoneShade, m.edge, 0.4);
   poly(ctx, [[-3.0, -0.2], [-2.1, -0.9], [-1.6, 0.1], [-2.5, 0.7]], m.stoneMid, m.edge, 0.38);
+  if (ca.active) {
+    drawCultWisps(ctx, 4.9, -3.2, ca, { count: 2, rise: 6.0, spread: 1.8, radius: 0.75, color: '#bdf0dc', alpha: 0.36 });
+  }
+  if (ca.flash > 0.1) drawCultFlash(ctx, 4.9, -1.6, ca, 4.0, 'rgba(130, 224, 198, 0.8)', '#f2fff9');
 
   ctx.restore();
 }
 
 /* ═══════════════════════ 3. 散灵台 ═══════════════════════ */
 
-/**
- * 散灵台：一座**高台**，台上架着一圈**聚灵阵盘**，正中悬一颗灵石——
- * 塔就是靠这颗灵石不断散出灵气来攻击的（射程 4、攻击 12，是它唯一的活）。
- *
- * ── 用户 2026-12-12 的返工要求 ──────────────────────────────────
- * 「理论上这是一个高台，台子上通过释放灵石中的灵气攻击，现在显示不出这些特征。」
- *
- * 上一版画成了"一座塔"（塔身 + 窗 + 瓦顶），只有顶上一颗珠子。
- * 问题是：**塔 = 封闭的房子**，看不出"灵石在散气"；
- * 而且塔身占了绝大部分高度，"台"这个字完全读不出来。
- *
- * 这一版按"高台 + 台上的装置"重新组织，三个特征各自有明确画法：
- *
- *   ① **高台**：三层逐级收小的方台（不是塔身），总高约占一半，
- *      每一层都有清楚的立面 + 台面，台阶从正面上去。
- *      —— "台"靠**层数**读出来，不靠高度。
- *
- *   ② **聚灵阵盘**：台上四角立四根矮玉柱，柱间连一圈**阵纹环**
- *      （菱形，贴地）。这是"装置"，不是"房子"。
- *
- *   ③ **灵石 + 散气**：正中一颗**悬空**的灵石（离台面一截，下方有投影），
- *      四周有向外**放射的灵气线**（不是往上飘的烟）。
- *      "散"这个字就靠这些向外的光线——攻击是往外打的，不是往上升的。
- *
- * 所以这一座**没有屋顶**。屋顶会立刻把它读成"房子"，和"高台装置"打架。
- */
 export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   const m = getSpiritMat(opts.dim);
+  const ca = cultAnim(opts);
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
@@ -652,128 +608,93 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
 
   drawGroundShadow(ctx, 9.2, 4.0);
 
-  /*
-   * ═══ ① 高台：三层，逐级收小 ═══════════════════════════════════
-   *
-   * 每层都是"立面 + 台面"两笔。三层加起来才 8 个单位高，
-   * 但**三层**这个信息比总高度更重要——一层就是块台基，三层才是"坛"。
-   */
   const tier = (
     hw: number, hd: number, yTop: number, rise: number,
     lit: string, mid: string, sh: string,
   ): void => {
-    // 前左立面（受光）
     poly(ctx, [[-hw, yTop + rise], [0, hd + yTop + rise], [0, hd + yTop], [-hw, yTop]],
       lit, m.edge, 0.55);
-    // 前右立面（背光）
     poly(ctx, [[0, hd + yTop + rise], [hw, yTop + rise], [hw, yTop], [0, hd + yTop]],
       sh, m.edge, 0.55);
-    // 台面
     poly(ctx, [[-hw, yTop], [0, hd + yTop], [hw, yTop], [0, -hd + yTop]],
       mid, m.edge, 0.58);
-    // 台面受光的左半
     poly(ctx, [[-hw, yTop], [0, hd + yTop], [0, -hd + yTop]], shade(mid, 0.1));
   };
 
-  // 底层（最大，铺满一格）
   tier(CELL_HALF_W - 1.4, CELL_HALF_D - 1.0, -2.2, 2.2, '#b9b3a2', '#cdc7b5', '#a49d8a');
-  // 中层
   tier(13.4, 8.6, -4.6, 2.4, '#c2bcaa', '#d4cebb', '#aca590');
-  // 上层（台顶就是"台面"）
   tier(10.2, 6.6, -7.2, 2.6, '#cac4b2', '#dcd6c2', '#b2ab96');
 
-  /*
-   * ═══ ② 台上的聚灵阵盘 ═════════════════════════════════════════
-   *
-   * 四根矮玉柱 + 一圈菱形阵纹。这是"装置"的语言：
-   * 立刻和"房子"区分开，而且一眼能看出"灵气是从这圈里出来的"。
-   */
-  const deckY = -9.8;              // 台面高度（上层台顶）
+  const deckY = -9.8;
   const ringW = 7.8, ringD = 5.0;
 
-  // 阵纹环（贴台的菱形双线）
+  const ringAlpha = ca.active ? 0.28 + 0.12 * (0.5 + 0.5 * ca.breath) + 0.22 * (ca.aim + ca.strike) : 0.28;
   poly(ctx, [[-ringW, deckY], [0, ringD + deckY], [ringW, deckY], [0, -ringD + deckY]],
-    'rgba(126, 186, 172, 0.28)', 'rgba(126, 186, 172, 0.62)', 0.5);
+    `rgba(126, 186, 172, ${ringAlpha.toFixed(3)})`, 'rgba(126, 186, 172, 0.62)', 0.5);
   poly(ctx, [[-ringW * 0.72, deckY], [0, ringD * 0.72 + deckY], [ringW * 0.72, deckY], [0, -ringD * 0.72 + deckY]],
     'none', 'rgba(126, 186, 172, 0.5)', 0.4);
-  // 阵纹上的四个刻符（四角各一道短线，指向中心）
   for (const [ex, ey] of [[-ringW * 0.86, deckY], [ringW * 0.86, deckY], [0, ringD * 0.86 + deckY], [0, -ringD * 0.86 + deckY]] as const) {
     seg(ctx, ex * 0.86, ey + (ey - deckY) * 0.14, ex, ey, 'rgba(150, 210, 195, 0.7)', 0.45);
   }
 
-  // 四角矮玉柱（立柱，不高——它们是"阵"的一部分，不是塔身）
   const pillarH = 6.4;
   for (const [px, py] of [[-ringW * 0.92, deckY], [ringW * 0.92, deckY], [0, ringD * 0.92 + deckY]] as const) {
-    // 柱身
     poly(ctx, [
       [px - 1.05, py], [px + 1.05, py],
       [px + 1.05, py - pillarH], [px - 1.05, py - pillarH],
     ], px < 0 ? m.jadeMid : m.jadeShade, m.edge, 0.45);
-    // 柱头的晶簇（每根柱顶一小颗，读成"聚灵"）
     poly(ctx, [
       [px, py - pillarH - 1.9], [px + 0.9, py - pillarH - 0.8],
       [px, py - pillarH + 0.2], [px - 0.9, py - pillarH - 0.8],
     ], m.jadeLit, m.edge, 0.35);
   }
 
-  /*
-   * ═══ ③ 灵石：悬空，下方有投影 ═════════════════════════════════
-   *
-   * **悬空**是关键：灵石离台面一截，下面画一小团影子，
-   * 一眼就看出"它是飘着的"——飘着才像"被阵盘托住的灵物"。
-   */
-  const orbY = deckY - 7.6;
-  // 台面上的一小团投影（证明它悬空）
+  // 悬空灵石：待机缓慢浮沉，蓄力升腾、释放灵气瞬间强光爆发！
+  const orbBob = ca.active ? Math.sin(ca.t * 2.15) * 1.1 - ca.aim * 1.35 + ca.kick * 0.8 : 0;
+  const orbY = deckY - 7.6 + orbBob;
+  const shScale = Math.max(0.75, 1 + orbBob * 0.04);
   ctx.beginPath();
-  ctx.ellipse(0, deckY + 0.6, 3.0, 1.1, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, deckY + 0.6, 3.0 * shScale, 1.1 * shScale, 0, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(110, 160, 150, 0.22)';
   ctx.fill();
 
-  // 灵石本体：一个**竖着的菱形晶体**（不是圆珠——圆的是"珠子"，菱形的是"灵石"）
   const orbH = 4.2, orbW = 2.6;
   poly(ctx, [
     [0, orbY - orbH], [orbW, orbY - orbH * 0.35],
     [0, orbY + orbH * 0.9], [-orbW, orbY - orbH * 0.35],
   ], m.jadeLit, m.edge, 0.5);
-  // 受光的一半（左）
   poly(ctx, [
     [0, orbY - orbH], [-orbW, orbY - orbH * 0.35], [0, orbY + orbH * 0.9],
   ], '#d8f2e6');
 
-  /*
-   * ═══ ④ 散气：**向外放射**的灵气线 ═════════════════════════════
-   *
-   * 这一组线是这座塔的"攻击"。
-   * 上一版画的是**往上飘的三缕烟**（那是"香炉/信号"），
-   * 用户说的"释放灵石中的灵气攻击"要的是**向外打**。
-   * 所以：以灵石为中心，向四面八方（尤其朝四个斜方向）射几道渐隐的光线。
-   */
+  const rayBoost = ca.active ? 1 + 0.14 * ca.breath + 0.45 * (ca.aim + ca.strike) : 1;
+  const raySpin = ca.active ? Math.sin(ca.t * 1.4) * 0.12 : 0;
   const rays: Array<[number, number, number]> = [
-    // [角度(弧度), 长度, 宽度]
     [-0.35, 13.0, 0.55], [0.32, 12.0, 0.5],
     [Math.PI - 0.32, 11.0, 0.45], [Math.PI + 0.36, 10.0, 0.4],
     [-1.15, 8.6, 0.4], [1.15, 8.2, 0.38],
   ];
-  for (const [ang, len, wid] of rays) {
+  rays.forEach(([ang0, len0, wid], i) => {
+    const ang = ang0 + raySpin * (i % 2 === 0 ? 1 : -1);
+    const len = len0 * rayBoost;
     const x0 = Math.cos(ang) * (orbW + 0.8);
     const y0 = orbY - orbH * 0.2 + Math.sin(ang) * (orbH + 0.8);
     const x1 = Math.cos(ang) * len;
-    const y1 = orbY - orbH * 0.2 + Math.sin(ang) * len * 0.72;   // 纵向压扁，跟等轴测一致
-    // 用两段画：靠近灵石亮、远端淡
-    seg(ctx, x0, y0, (x0 + x1) / 2, (y0 + y1) / 2, 'rgba(196, 240, 226, 0.72)', wid);
+    const y1 = orbY - orbH * 0.2 + Math.sin(ang) * len * 0.72;
+    seg(ctx, x0, y0, (x0 + x1) / 2, (y0 + y1) / 2, 'rgba(196, 240, 226, 0.72)', wid * (ca.active ? 1 + 0.3 * ca.strike : 1));
     seg(ctx, (x0 + x1) / 2, (y0 + y1) / 2, x1, y1, 'rgba(196, 240, 226, 0.28)', wid * 0.7);
-    // 末梢一点
     ctx.beginPath();
     ctx.arc(x1, y1, wid * 0.55, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(220, 250, 240, 0.5)';
     ctx.fill();
-  }
+  });
 
-  // 灵石周围的一圈光晕（把"它在放光"再强调一次）
+  const auraPulse = ca.active ? 1 + 0.14 * ca.breath + 0.32 * (ca.aim + ca.strike) : 1;
   ctx.beginPath();
-  ctx.arc(0, orbY - orbH * 0.15, 6.2, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(127, 192, 170, 0.16)';
+  ctx.arc(0, orbY - orbH * 0.15, 6.2 * auraPulse, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(127, 192, 170, ${(0.16 + (ca.active ? 0.12 * ca.strike : 0)).toFixed(3)})`;
   ctx.fill();
+  if (ca.flash > 0.1) drawCultFlash(ctx, 0, orbY - orbH * 0.15, ca, 5.4, 'rgba(130, 236, 206, 0.85)', '#f4fffb');
 
   ctx.restore();
 }

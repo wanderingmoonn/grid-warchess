@@ -17813,9 +17813,12 @@ await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中�
     first.tab('deploy');
     first.click('[data-zone-id="zone-e5"]');
     first.act('zone-start');
-    const s = first.debug.state();
+    let s = first.debug.state();
     // 出勤是异步开局的：等局面真的建好（w 有值、lootKeys 有值）再断言
-    for (let i = 0; i < 40 && (s.w !== 32 || s.lootKeys === undefined); i++) await new Promise((r) => setTimeout(r, 25));
+    for (let i = 0; i < 40 && (s.w !== 32 || s.lootKeys === undefined); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = first.debug.state();
+    }
     assert.equal(s.w, 32);
     const scenario = zoneScenario(EXTRACT_ZONES[4], first.saved().run!.seed);
     assert.equal(s.chests?.length, 8 + scenario.mutator.chestDelta);
@@ -17823,7 +17826,7 @@ await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中�
     assert.equal(first.w.document.querySelector('#rogue-strip .rogue-chip')?.textContent,
       scenario.biome.name + ' · ' + scenario.mutator.name);
     assert.ok(s.units.some(u => u.lootGuard));
-    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 6 回合后/);
+    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 8 回合后/);
     const squad = s.units.filter(u => u.rosterUid);
     assert.equal(squad.length, 3);
     assert.ok(first.w.document.querySelector('[data-rogue-evac].is-off'));

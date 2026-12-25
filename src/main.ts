@@ -236,6 +236,11 @@ import { searchUnitTiles, searchItemTiles } from './ui/god-search.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
+import { installUiClickSfx, playActionSfx, playSfx } from './ui/sfx.ts';
+import { classifyJuiceSeverity, triggerCombatJuice } from './ui/combat-juice.ts';
+import { createTacticalMinimap } from './ui/minimap.ts';
+import { briefingForLevel, createCampaignBriefingOverlay, portraitSvgOf } from './ui/campaign-briefing.ts';
+import type { BattleCardCampaignMeta } from './ui/battle-card.ts';
 import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
@@ -334,6 +339,7 @@ window.addEventListener(UI_LAYOUT_EVENT, () => {
   render();
 });
 installUiConsole();
+installUiClickSfx(document);
 const boardOperation = createBoardOperation();
 
 /**
@@ -997,6 +1003,7 @@ const {
   render,
   chapterBack,
   chapterNext,
+  campaignMeta,
 });
 
 /**
@@ -1126,6 +1133,8 @@ function replaceMatchState(next: GameState): void {
   invalidateAiRun();
   resetCommanderRun();
   musouEvolvedInMatch = false;
+  lastClearNewlyCleared = false;
+  dismissedBriefingKey = null;
   removeModeCoach();
   if (state.lootOwner && !next.lootOwner) document.getElementById('rogue-strip')?.remove();
   state = next;
@@ -1944,16 +1953,35 @@ function syncIdleUnitBadge(): void {
   }
 }
 
-function focusNextIdleUnit(): void {
+function focusNextIdleUnit(dir: 1 | -1 = 1): void {
   const list = actionableOwnUnits();
   if (list.length === 0) return;
   const curId = selectedUnitId();
   const curIdx = curId ? list.findIndex((u) => u.id === curId) : -1;
-  const next = list[(curIdx + 1) % list.length]!;
+  const idx = curIdx < 0 ? (dir === 1 ? 0 : list.length - 1) : (curIdx + dir + list.length) % list.length;
+  const next = list[idx]!;
   selectUnit(next);
-  const b = boardOf(state, activeBoardId);
-  const marker = angledBoardMarker(boardEl, next.x, next.y);
-  centerBoardCamera(marker ? { x: marker[0], y: marker[1] } : { x: (next.x + 0.5) / b.w, y: (next.y + 0.5) / b.h });
+  boardViewport.focusTile(next.x, next.y, { smooth: uiMotionAllowed(boardEl) });
+}
+
+function focusCameraOnSelectionOrCapital(): void {
+  const u = selectedUnit(state);
+  if (u && boardIdOf(u) === activeBoardId) {
+    boardViewport.focusTile(u.x, u.y, { smooth: uiMotionAllowed(boardEl), ensureZoom: true });
+    return;
+  }
+  const c = selectedCity(state) ?? state.cities.find((city) => city.owner === me() && !city.ruined && boardIdOf(city) === activeBoardId);
+  if (c) {
+    boardViewport.focusTile(c.x + c.size / 2 - 0.5, c.y + c.size / 2 - 0.5, {
+      smooth: uiMotionAllowed(boardEl),
+      ensureZoom: true,
+    });
+    return;
+  }
+  const firstOwn = state.units.find((unit) => unit.owner === me() && boardIdOf(unit) === activeBoardId);
+  if (firstOwn) {
+    boardViewport.focusTile(firstOwn.x, firstOwn.y, { smooth: uiMotionAllowed(boardEl), ensureZoom: true });
+  }
 }
 
 function render(): void {
@@ -2151,6 +2179,8 @@ function render(): void {
   );
   // 路线只演一次：下一次重绘不该再播一遍
   pendingMovePath = null;
+  syncMinimap(view);
+  syncCampaignBriefing();
 
   // 强制模式的横幅。文字只在档位变了才写一次：每帧重写一遍是白干活，
   // 也会让读屏软件把同一句话反复念。
@@ -2331,6 +2361,9 @@ function render(): void {
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
+    if (!replay && !spectating()) {
+      playSfx(state.winner === me() ? 'victory' : 'defeat');
+    }
     /*
      * 通关记进度（2026-12-05 步 4）。
      *
@@ -2509,6 +2542,44 @@ function nextOfNode(chapter: Chapter, node: ChapterNode): string[] {
  *
  * 这几个条件在调用处就判过了，这里只管写。
  */
+let lastClearNewlyCleared = false;
+let dismissedBriefingKey: string | null = null;
+
+function campaignMeta(): BattleCardCampaignMeta | null {
+  if (!state.winner || replay !== null || watching()) return null;
+  const levelId = state.config.level?.id;
+  if (!levelId) return null;
+  const hit = nodeOfLevel(CHAPTERS, levelId);
+  const briefing = briefingForLevel(levelId);
+  if (!hit && !briefing) return null;
+  const seat = me();
+  const victory = seat !== null && state.winner === seat;
+  const progressKey = hit ? hit.node.id : levelId;
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  let stars: number | null = null;
+  if (hit && hit.chapter.kind !== 'tutorial') {
+    try {
+      stars = earnedStarsOf(readProgress(localStorage), progressKey, challenges).size;
+    } catch {
+      stars = 0;
+    }
+  }
+  const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
+  return {
+    chapterTitle: hit?.chapter.title ?? '战役',
+    levelNum: hit?.node.num,
+    levelName: hit?.node.title ?? state.config.level?.name ?? levelId,
+    victory,
+    newlyCleared: victory && lastClearNewlyCleared,
+    stars,
+    commander: briefing?.commander ?? '前线指挥部',
+    portraitSvg: portraitSvgOf(theme),
+    epilogue: victory
+      ? (briefing?.victoryLine ?? '漂亮的一战！阵线已稳，整备之后继续推进。')
+      : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。'),
+  };
+}
+
 function recordChapterClear(): void {
   const levelId = state.config.level?.id;
   if (!levelId) return;
@@ -2523,6 +2594,7 @@ function recordChapterClear(): void {
   const earned = earnedChallengeIds(state, seat).filter((id) => !challenges || challenges.some((c) => c.id === id));
   try {
     const before = readProgress(localStorage);
+    lastClearNewlyCleared = !before[progressKey];
     const prevStars = earnedStarsOf(before, progressKey, challenges);
     const newlyLit = earned.filter((id) => !prevStars.has(id));
     const after = markCleared(before, progressKey, {
@@ -2821,6 +2893,73 @@ const boardViewport = createBoardViewport({
   me,
   render,
 });
+const tacticalMinimap = createTacticalMinimap(boardWrapEl, (tx, ty, dragging) => {
+  boardViewport.focusTile(tx, ty, {
+    ensureZoom: !dragging,
+    smooth: !dragging && uiMotionAllowed(boardEl),
+  });
+  syncMinimap(viewNow());
+});
+
+const campaignBriefingOverlay = createCampaignBriefingOverlay(boardWrapEl);
+let shownBriefingKey: string | null = null;
+
+function syncCampaignBriefing(): void {
+  const levelId = state.config.level?.id;
+  const briefing = briefingForLevel(levelId);
+  const key = briefing && levelId ? `${levelId}:${state.seed}` : null;
+  const shouldShow = Boolean(
+    briefing &&
+      key &&
+      !matchTouched &&
+      state.turn <= 1 &&
+      !state.winner &&
+      !replay &&
+      !watching() &&
+      !starOpen &&
+      !document.querySelector('.title-screen, .modal-mask') &&
+      dismissedBriefingKey !== key,
+  );
+  if (!shouldShow) {
+    if (campaignBriefingOverlay.isOpen()) campaignBriefingOverlay.hide(true);
+    shownBriefingKey = null;
+    return;
+  }
+  if (shownBriefingKey === key && campaignBriefingOverlay.isOpen()) return;
+  shownBriefingKey = key;
+  const levelName = state.config.level?.name ?? levelId!;
+  campaignBriefingOverlay.show(briefing!, levelName, () => {
+    dismissedBriefingKey = key;
+    shownBriefingKey = null;
+  });
+}
+
+let lastMinimapView: PlayerView | null = null;
+function syncMinimap(view: PlayerView): void {
+  lastMinimapView = view;
+  const hidden = starOpen || Boolean(document.querySelector('.title-screen'));
+  tacticalMinimap.update({
+    view,
+    boardId: activeBoardId,
+    selectedUnitId: selectedUnitId(),
+    viewport: boardViewport.viewportRect(),
+    hidden,
+  });
+}
+
+let minimapScrollRaf = 0;
+boardScrollEl.addEventListener(
+  'scroll',
+  () => {
+    if (!tacticalMinimap.isVisible() || tacticalMinimap.isCollapsed() || !lastMinimapView) return;
+    if (minimapScrollRaf) return;
+    minimapScrollRaf = window.requestAnimationFrame(() => {
+      minimapScrollRaf = 0;
+      if (lastMinimapView) syncMinimap(lastMinimapView);
+    });
+  },
+  { passive: true },
+);
 const {
   boardCamera, centerBoardCamera, fitBoard, focusOpeningCamera, renderWithCamera,
   resetZoom, setZoom, watchBoardResize, nextWheelZoom, zoomStep,
@@ -3266,7 +3405,11 @@ function activeBoardView(view: PlayerView): PlayerView {
 }
 
 function selectUnit(u: Unit): void {
-  if (selectedUnitId() !== u.id) sideEl.scrollTop = 0;
+  const changed = selectedUnitId() !== u.id;
+  if (changed) {
+    sideEl.scrollTop = 0;
+    playSfx('ui-select');
+  }
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
   sideDrawer.closeDesktopDock();
@@ -3303,6 +3446,7 @@ function selectCity(cityId: string): void {
   if (selection.kind !== 'city' || selection.id !== cityId) {
     sideEl.scrollTop = 0;
     recruitQuery = '';
+    playSfx('ui-panel');
   }
   sideDrawer.closeDesktopDock();
   boardOperation.buildPlan = null;
@@ -3945,6 +4089,71 @@ function recordActionOutcome(
   noteStrikeFlash(before, state);
   collectHpDrops(before, state, pendingDrops);
   if (step) {
+    const moveSteps =
+      'unitId' in step.action && typeof step.action.unitId === 'string'
+        ? pendingMovePath?.get(step.action.unitId)?.length
+        : undefined;
+    playActionSfx(before, state, step.action, {
+      motion: pendingCombat?.motion,
+      defeats: step.combatDefeats,
+      aiDelay: ai?.delay,
+      moveSteps,
+    });
+    // 战斗微反馈（微顿帧 + 轻镜头震动）与 AI 交火自动镜头追踪
+    const stepAction = step.action;
+    if (isCombatAction(stepAction)) {
+      const targetBefore =
+        stepAction.type === 'ATTACK'
+          ? before.units.find((u) => u.id === stepAction.targetId)
+          : undefined;
+      const targetAfter =
+        stepAction.type === 'ATTACK'
+          ? state.units.find((u) => u.id === stepAction.targetId)
+          : undefined;
+      const cityBefore =
+        stepAction.type === 'SIEGE'
+          ? before.cities.find((c) => c.id === stepAction.cityId)
+          : stepAction.type === 'ATTACK'
+            ? before.cities.find((c) => c.id === stepAction.targetId)
+            : undefined;
+      const cityAfter = cityBefore ? state.cities.find((c) => c.id === cityBefore.id) : undefined;
+      const cityHit = Boolean(cityBefore);
+      const cityBroken = Boolean(cityBefore && (!cityAfter || cityAfter.ruined || cityAfter.owner !== cityBefore.owner));
+      const beforeHp = cityBefore ? cityBefore.hp : (targetBefore?.hp ?? 0);
+      const afterHp = cityBefore ? (cityAfter?.hp ?? 0) : (targetAfter?.hp ?? 0);
+      const damage = Math.max(0, beforeHp - afterHp);
+      const fatal = Boolean(step.combatDefeats?.target || pendingCombat?.motion.wound?.fatal);
+      const severity = classifyJuiceSeverity({
+        damage,
+        targetBeforeHp: beforeHp,
+        fatal,
+        cityHit,
+        cityBroken,
+      });
+      if (pendingCombat?.motion || !document.hidden) {
+        triggerCombatJuice(boardEl, boardWrapEl, {
+          impactMs: pendingCombat?.motion.impactMs ?? 95,
+          severity,
+          motionAllowed: uiMotionAllowed(boardEl),
+          aiFast: ai !== undefined && ai.delay < 150,
+        });
+      }
+      // AI 交火时若镜头已放大且目标落在视口边缘外，则平滑跟拍
+      if (ai && visible && boardViewport.zoom > 1) {
+        const fx = pendingCombat?.motion.x ?? targetBefore?.x ?? cityBefore?.x;
+        const fy = pendingCombat?.motion.y ?? targetBefore?.y ?? cityBefore?.y;
+        if (fx !== undefined && fy !== undefined) {
+          const grid = boardOf(before, activeBoardId);
+          const vis = visible.visibleByBoard[activeBoardId] ?? visible.visible;
+          if (vis.includes(fy * grid.w + fx)) {
+            boardViewport.focusTile(fx, fy, {
+              onlyIfOutside: true,
+              smooth: uiMotionAllowed(boardEl),
+            });
+          }
+        }
+      }
+    }
     noteStep(step.actor, step.action);
     if (step.action.type === 'END_TURN') noteTurnEnd();
     noteFinalFrame();
@@ -4089,6 +4298,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
+    playSfx('ui-deny');
     toast(result.reason);
     return false;
   }
@@ -4230,9 +4440,11 @@ function undoLast(): void {
   }
   const prev = undoStack.pop();
   if (!prev) {
+    playSfx('ui-deny');
     toast('没有可以撤回的操作');
     return;
   }
+  playSfx('ui-undo');
   state = prev;
   const raid = raidUndo.get(prev);
   if (raid && rogue && matchesRaid(prev, rogue.run)) {
@@ -8238,6 +8450,7 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   const stage = activeRogueStage(next);
   if (!stage) return;
   if (next.winner && next.winner !== 'A') {
+    playSfx('defeat');
     if (stage.run.zoneId) {
       stage.run.activeRaid = updateActiveRaid(prev, next, stage.snap, rogueCtx());
       finishRogueStage();
@@ -8274,8 +8487,10 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
     cachedView = null;
   }
   announceRaidLoot(events);
+  if (events.length) playSfx('chest-open');
   if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
   if (spawned.length) {
+    playSfx('alert-wave');
     keepPlaying(next);
     toast(`⚠️ 警戒 Lv.${alertLevel}！${spawned.length} 名追兵已从战区外围切入！`);
   }
@@ -8318,6 +8533,7 @@ function finishRogueStage(): void {
   console.info('[rogue] 结算开始');
   // 先置位再干活：结算过程中任何回调都不该再触发一次结算
   rogue.settled = true;
+  if (!state.winner || state.winner === 'A') playSfx('victory');
   const st = stageAt(rogue.run.node);
   const res = settleStage(state, rogue.snap, rogueCtx());
   if (rogue.run.zoneId) return finishZoneRaid(res);
@@ -11561,8 +11777,34 @@ window.addEventListener('keydown', (event) => {
     const list = actionableOwnUnits();
     if (list.length === 0) return;
     event.preventDefault();
-    focusNextIdleUnit();
+    focusNextIdleUnit(event.shiftKey ? -1 : 1);
     return;
+  }
+  if (!event.altKey && !document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) {
+    const t = event.target as HTMLElement | null;
+    const typing = !!(t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable));
+    if (!typing) {
+      const k = (event.key ?? '').toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && k === 'z') {
+        if (!replay && !watching() && !state.winner && state.config.godMode !== true && myTurn() && undoStack.length > 0) {
+          event.preventDefault();
+          undoLast();
+          return;
+        }
+      } else if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (k === 'c') {
+          event.preventDefault();
+          focusCameraOnSelectionOrCapital();
+          return;
+        }
+        if (k === 'm' && tacticalMinimap.isVisible()) {
+          event.preventDefault();
+          tacticalMinimap.toggle();
+          playSfx('ui-panel');
+          return;
+        }
+      }
+    }
   }
   if (event.key !== 'Escape' || document.querySelector('.modal-mask, .title-screen')) return;
   if (!boardOperation.combatAim && !boardOperation.combatInspectMode) return;

@@ -347,10 +347,70 @@ export function createBoardViewport(deps: {
     };
   }
 
-  function centerBoardCamera({ x, y }: Pick<MatchCamera, 'x' | 'y'>): void {
+  function centerBoardCamera({ x, y }: Pick<MatchCamera, 'x' | 'y'>, smooth = false): void {
     if (boardZoom <= 1) return;
-    boardScrollEl.scrollLeft = Math.max(0, boardEl.offsetLeft + boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
-    boardScrollEl.scrollTop = Math.max(0, boardEl.offsetTop + boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
+    const left = Math.max(0, boardEl.offsetLeft + boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
+    const top = Math.max(0, boardEl.offsetTop + boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
+    if (smooth && typeof boardScrollEl.scrollTo === 'function') {
+      try {
+        boardScrollEl.scrollTo({ left, top, behavior: 'smooth' });
+        return;
+      } catch {
+        // jsdom / old browsers fallback
+      }
+    }
+    boardScrollEl.scrollLeft = left;
+    boardScrollEl.scrollTop = top;
+  }
+
+  /** 获取当前视口在棋盘坐标系中的可见比例矩形 [0..1]，供小地图绘制视口框。 */
+  function viewportRect(): { x0: number; y0: number; x1: number; y1: number; zoomed: boolean } {
+    const { clientWidth, clientHeight, scrollLeft, scrollTop } = boardScrollEl;
+    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = boardEl;
+    if (boardZoom <= 1 || offsetWidth <= 0 || offsetHeight <= 0) {
+      return { x0: 0, y0: 0, x1: 1, y1: 1, zoomed: false };
+    }
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    return {
+      x0: clamp((scrollLeft - offsetLeft) / offsetWidth),
+      y0: clamp((scrollTop - offsetTop) / offsetHeight),
+      x1: clamp((scrollLeft + clientWidth - offsetLeft) / offsetWidth),
+      y1: clamp((scrollTop + clientHeight - offsetTop) / offsetHeight),
+      zoomed: true,
+    };
+  }
+
+  /**
+   * 将镜头聚焦到指定格子 `(tx, ty)`。
+   * - `onlyIfOutside`: 仅当目标格落在当前视口边缘外时才平滑跟拍（用于 AI 交火追踪，避免镜头乱晃）；
+   * - `ensureZoom`: 若当前是 1× 缩放且地图较大，则自动放大至 2× 再居中（用于小地图点击定位）。
+   */
+  function focusTile(
+    tx: number,
+    ty: number,
+    opts?: { smooth?: boolean; onlyIfOutside?: boolean; ensureZoom?: boolean },
+  ): void {
+    const state = getState();
+    const grid = boardOf(state, getActiveBoardId());
+    if (grid.w <= 0 || grid.h <= 0) return;
+    if (opts?.ensureZoom && boardZoom <= 1 && maxZoom > 1) {
+      boardZoom = Math.min(2, maxZoom);
+      boardDirty = true;
+      fitBoard();
+    }
+    if (boardZoom <= 1) return;
+    const marker = angledBoardMarker(boardEl, tx, ty);
+    const nx = marker ? marker[0] : (tx + 0.5) / grid.w;
+    const ny = marker ? marker[1] : (ty + 0.5) / grid.h;
+    if (opts?.onlyIfOutside) {
+      const rect = viewportRect();
+      const padX = (rect.x1 - rect.x0) * 0.16;
+      const padY = (rect.y1 - rect.y0) * 0.16;
+      if (nx >= rect.x0 + padX && nx <= rect.x1 - padX && ny >= rect.y0 + padY && ny <= rect.y1 - padY) {
+        return;
+      }
+    }
+    centerBoardCamera({ x: nx, y: ny }, opts?.smooth === true);
   }
 
   function renderWithCamera(camera: MatchCamera | null): void {
@@ -421,12 +481,14 @@ export function createBoardViewport(deps: {
     centerBoardCamera,
     fitBoard,
     focusOpeningCamera,
+    focusTile,
     markBoardDirty,
     rememberBoardCamera,
     renderWithCamera,
     resetZoom,
     restoreBoardCamera,
     setZoom,
+    viewportRect,
     watchBoardResize,
     nextZoom,
     nextWheelZoom,

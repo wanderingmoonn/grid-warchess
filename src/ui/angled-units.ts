@@ -14,6 +14,8 @@ import { hasGroundProjection, paintReaction, reactRank, type Reaction } from './
 import { walkingLegs, type MarchFrame, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
+import { registerUnitArtBridge } from './unit-art-bridge.ts';
+export { unitArtIdOf } from './unit-art-bridge.ts';
 import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
 import { ERA1_MOD_UNIT_SPECS } from './angled-units-era1-mod.ts';
@@ -255,44 +257,6 @@ export function hasAngledUnitArt(typeId: string): boolean {
  * 渲染层（angled-board）和 ② 的解析要同一份，别各写各的（以前面板只认 `def.short`
  * 兜底汉字卡片，同兵种不同单位在面板上就显示成一模一样的字）。
  */
-export function unitArtIdOf(type: string, defArtId?: string, custom?: Record<string, unknown> | null): string {
-  if (custom) {
-    for (const k of Object.keys(custom)) {
-      if (k.endsWith(':artId')) {
-        const v = custom[k];
-        if (typeof v === 'string' && v.length > 0) return v;
-      }
-    }
-  }
-  /*
-   * 变体 id（`rg:militia@…` / `lv:archer@…`）剥回原兵种后，再看原兵种
-   * 自己的 `artId`（有些兵种的 id 和美术 id 不一样，如 `musou_wind_dragon` → `dragon`）。
-   * 没剥出原兵种的（普通 id）才直接走 resolve。
-   */
-  const stripped = stripVariantPrefix(type);
-  if (stripped !== type) {
-    const base = stripped;
-    if (defArtId) return resolveAngledUnitArt(base, defArtId);
-    return base;
-  }
-  return resolveAngledUnitArt(type, defArtId);
-}
-
-/**
- * 剥掉变体前缀（与 `unit-variant.ts` 的 `baseUnitType` 同口径；UI 侧不能 import core 的那个）。
- * `#g:` 是旧写法（装备曾派生兵种），保留兼容老存档/旧回放。
- */
-function stripVariantPrefix(type: string): string {
-  let t = type;
-  for (;;) {
-    if (t.startsWith('lv:')) { t = t.slice(3).split('@')[0]!; continue; }
-    if (t.startsWith('rg:')) { t = t.slice(3).split('@')[0]!; continue; }
-    const g = t.indexOf('#g:');
-    if (g > 0) { t = t.slice(0, g); continue; }
-    return t;
-  }
-}
-
 // 旧档可能没有 artId，也可能继承了中间等级 id。优先保留专属画师。
 export function resolveAngledUnitArt(type: string, artId?: string): string {
   const id = artId ?? type;
@@ -802,32 +766,26 @@ export function paintAngledUnit(
     ctx.restore();
   }
 
-  // 2. 单位主体（民兵保持已定稿 v2 双人征召兵，时代 1/2 其余兵种与建筑走 BUILTIN_UNIT_SPECS）
-  if (custom) {
-    /*
-     * 扩展的画笔：**它自己负责 translate(x,y) + scale**（修真包就是这么写的），
-     * 所以先撤到外层坐标系再交给它，画完再把外层坐标系接回来。
-     *
-     * 注意这里**不 return**——下面的受击角标和血条还等着用。
-     */
-    ctx.restore();
-    ctx.save();
-    if (dim) ctx.globalAlpha = 0.72;
-    custom(ctx, opts);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-  } else {
+  // 2. 单位主体（民兵保持已定稿 v2 双人征召兵，其余走 BUILTIN_UNIT_SPECS 或 customPainters）
+  // 扩展自定义画笔内部会执行 translate(x,y) + scale(scale)，这里通过逆矩阵包装到局部坐标系，
+  // 使其与内置画笔共享完全一致的战斗出招、受击反馈、阵亡动画与行军起伏管线，且静止态零像素偏移。
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
-  const paint = spec?.paint ?? paintLevy;
+  const paint: typeof paintLevy = custom
+    ? (c, _p, o) => {
+        c.save();
+        c.scale(1 / scale, 1 / scale);
+        c.translate(-x, -y);
+        custom(c, { ...o, x, y, scale });
+        c.restore();
+      }
+    : (spec?.paint ?? paintLevy);
   const drawBody: typeof paint = opts.reaction ? (c, p, o) => paintReaction(c, p, o, paint) : paint;
   if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
   else {
     if (opts.idle?.afloat) {
-      ctx.translate(0, .62 * opts.idle.breath);
-      ctx.rotate(.033 * opts.idle.sway);
+      ctx.translate(0, 0.62 * opts.idle.breath);
+      ctx.rotate(0.033 * opts.idle.sway);
     }
     if (opts.march) {
       ctx.translate(0, opts.march.bob);
@@ -836,7 +794,6 @@ export function paintAngledUnit(
     drawBody(ctx, pal, opts);
   }
   ctx.restore();
-  }
 
   if (opts.bare) {
     ctx.restore();
@@ -898,3 +855,5 @@ export function paintAngledUnit(
 
   return hitQuad(layout);
 }
+
+registerUnitArtBridge({ hasAngledUnitArt, paintAngledUnit });

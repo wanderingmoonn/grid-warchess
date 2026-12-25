@@ -1,0 +1,1223 @@
+/**
+ * 商业级 WebAudio 分层拟音与交互音效引擎（零外部音频依赖、零下载延迟）。
+ *
+ * 设计要点：
+ * 1. 单例共享 AudioContext + 主总线动态压缩器（DynamicsCompressorNode）+ 轻度短厅堂混响总线，
+ *    避免高频战斗/AI 回合连发时削波爆音或句柄泄漏；
+ * 2. 以「滤波噪声爆发 + 金属/木石模态谐振 + 频率包络下潜 + ±6% 随机微调」模拟实体材质打击感，
+ *    区分刀剑、钝击、弓弩、火枪、连发机枪、重炮轰炸、科幻光束、奇幻法术、修真剑气与 5 类受击材质；
+ * 3. 与 `CombatMotion.impactMs` 精确对齐：起手音在 0ms 触发，命中材质音与击杀音对齐弹道/挥砍命中帧，
+ *    反击音对齐 `counter.atMs`；
+ * 4. 后台/首次交互自动解锁恢复；无 AudioContext（jsdom / SSR）环境静默降级，纯分类函数可离线单测。
+ */
+
+import type { Action, CombatDefeats, GameState, Terrain, Unit, UnitTypeDef } from '../core/types.ts';
+import { baseUnitType } from '../core/unit-variant.ts';
+import type { CombatMotion } from './combat-motion.ts';
+
+const SFX_VOLUME_KEY = 'warchess:sfx:v1';
+const DEFAULT_SFX_VOLUME = 0.7;
+
+export type UiSfxKind =
+  | 'ui-click'
+  | 'ui-select'
+  | 'ui-confirm'
+  | 'ui-cancel'
+  | 'ui-deny'
+  | 'ui-panel'
+  | 'ui-gold'
+  | 'ui-recruit'
+  | 'ui-build'
+  | 'ui-undo'
+  | 'ui-turn-end'
+  | 'city-capture'
+  | 'chest-open'
+  | 'alert-wave'
+  | 'era-up'
+  | 'ability-cast'
+  | 'heal'
+  | 'victory'
+  | 'defeat';
+
+export type WeaponSfxFamily =
+  | 'blade'
+  | 'blunt'
+  | 'bow'
+  | 'gun'
+  | 'burst'
+  | 'cannon'
+  | 'beam'
+  | 'magic'
+  | 'qi';
+
+export type MoveSfxFamily = 'foot' | 'hoof' | 'mech' | 'water' | 'air' | 'qi';
+
+export type ImpactSurface = 'flesh' | 'armor' | 'timber' | 'earth' | 'water';
+
+/* ── 音量持久化与订阅 ─────────────────────────────────────────── */
+
+let sfxVolume = loadSfxVolume();
+const listeners = new Set<() => void>();
+
+export function loadSfxVolume(): number {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_SFX_VOLUME;
+    const raw = localStorage.getItem(SFX_VOLUME_KEY);
+    if (raw === null) return DEFAULT_SFX_VOLUME;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 1 ? v : DEFAULT_SFX_VOLUME;
+  } catch {
+    return DEFAULT_SFX_VOLUME;
+  }
+}
+
+export function getSfxVolume(): number {
+  return sfxVolume;
+}
+
+export function setSfxVolume(volume: number): void {
+  const clamped = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_SFX_VOLUME;
+  sfxVolume = Math.round(clamped * 100) / 100;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(SFX_VOLUME_KEY, String(sfxVolume));
+  } catch {
+    // 隐私模式静默忽略
+  }
+  if (masterGain && audioCtx) {
+    try {
+      masterGain.gain.setTargetAtTime(sfxVolume * 0.9, audioCtx.currentTime, 0.015);
+    } catch {
+      // ignore
+    }
+  }
+  for (const fn of listeners) fn();
+}
+
+export function sfxLabel(volume: number): string {
+  return volume <= 0.001 ? '音效 关' : `音效 ${Math.round(volume * 100)}%`;
+}
+
+export function subscribeSfx(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/* ── 共享 AudioContext 与母线（压缩 + 轻混响 + 预生成噪声表） ─── */
+
+let audioCtx: AudioContext | null = null;
+let masterGain: GainNode | null = null;
+let dryBus: GainNode | null = null;
+let wetSend: GainNode | null = null;
+let whiteNoiseBuf: AudioBuffer | null = null;
+let pinkNoiseBuf: AudioBuffer | null = null;
+
+const lastPlayedAt = new Map<string, number>();
+
+function ensureAudio(): { ctx: AudioContext; dry: GainNode; wet: GainNode } | null {
+  if (sfxVolume <= 0.001 || typeof window === 'undefined') return null;
+  const Ctx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+
+  if (!audioCtx) {
+    try {
+      audioCtx = new Ctx();
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 18;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.12;
+
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = sfxVolume * 0.9;
+
+      dryBus = audioCtx.createGain();
+      dryBus.gain.value = 1;
+      dryBus.connect(comp);
+
+      // 轻量短厅堂混响（0.28s 暖色衰减），让炮击、刀鸣、战鼓拥有空间感而不发干
+      wetSend = audioCtx.createGain();
+      wetSend.gain.value = 0.22;
+      const conv = audioCtx.createConvolver();
+      conv.buffer = buildRoomImpulse(audioCtx, 0.28);
+      const wetFilter = audioCtx.createBiquadFilter();
+      wetFilter.type = 'lowpass';
+      wetFilter.frequency.value = 2800;
+      wetSend.connect(conv);
+      conv.connect(wetFilter);
+      wetFilter.connect(comp);
+
+      comp.connect(masterGain);
+      masterGain.connect(audioCtx.destination);
+
+      whiteNoiseBuf = buildNoiseBuffer(audioCtx, 1.5, false);
+      pinkNoiseBuf = buildNoiseBuffer(audioCtx, 1.5, true);
+    } catch {
+      audioCtx = null;
+      return null;
+    }
+  }
+  if (audioCtx.state === 'suspended') {
+    void audioCtx.resume().catch(() => {});
+  }
+  if (!dryBus || !wetSend) return null;
+  return { ctx: audioCtx, dry: dryBus, wet: wetSend };
+}
+
+/** 在首次用户手势时提前唤醒音频上下文，避免第一击吞音。 */
+export function unlockSfx(): void {
+  if (typeof window === 'undefined') return;
+  if (audioCtx && audioCtx.state === 'suspended') {
+    void audioCtx.resume().catch(() => {});
+  }
+}
+
+function buildNoiseBuffer(ctx: AudioContext, seconds: number, pink: boolean): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let b3 = 0;
+  let b4 = 0;
+  let b5 = 0;
+  let b6 = 0;
+  for (let i = 0; i < len; i += 1) {
+    const w = Math.random() * 2 - 1;
+    if (!pink) {
+      data[i] = w;
+    } else {
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+      b6 = w * 0.115926;
+    }
+  }
+  return buf;
+}
+
+function buildRoomImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch += 1) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < len; i += 1) {
+      const t = i / len;
+      const env = Math.pow(1 - t, 2.8);
+      data[i] = (Math.random() * 2 - 1) * env * 0.65;
+    }
+  }
+  return buf;
+}
+
+function allowCue(key: string, cooldownMs: number): boolean {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const prev = lastPlayedAt.get(key) ?? -1e9;
+  if (now - prev < cooldownMs) return false;
+  lastPlayedAt.set(key, now);
+  return true;
+}
+
+function jitter(base: number, spread = 0.06): number {
+  return base * (1 + (Math.random() * 2 - 1) * spread);
+}
+
+/* ── 基础合成原语（滤波噪声 / 频率滑落体 / 谐振泛音） ─────────── */
+
+interface Bus {
+  ctx: AudioContext;
+  dry: GainNode;
+  wet: GainNode;
+}
+
+function noiseBurst(
+  bus: Bus,
+  t0: number,
+  dur: number,
+  opts: {
+    pink?: boolean;
+    gain: number;
+    attack?: number;
+    filterType: BiquadFilterType;
+    freqStart: number;
+    freqEnd?: number;
+    q?: number;
+    wet?: number;
+  },
+): void {
+  const buf = opts.pink ? pinkNoiseBuf : whiteNoiseBuf;
+  if (!buf) return;
+  const src = bus.ctx.createBufferSource();
+  src.buffer = buf;
+  const maxOffset = Math.max(0, buf.duration - dur - 0.02);
+  const offset = Math.random() * maxOffset;
+
+  const filter = bus.ctx.createBiquadFilter();
+  filter.type = opts.filterType;
+  filter.Q.value = opts.q ?? 1;
+  filter.frequency.setValueAtTime(Math.max(40, opts.freqStart), t0);
+  if (opts.freqEnd !== undefined) {
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, opts.freqEnd), t0 + dur);
+  }
+
+  const g = bus.ctx.createGain();
+  const atk = Math.min(dur * 0.4, opts.attack ?? 0.005);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(opts.gain, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  src.connect(filter);
+  filter.connect(g);
+  g.connect(bus.dry);
+  if (opts.wet && opts.wet > 0) {
+    const wg = bus.ctx.createGain();
+    wg.gain.value = opts.wet;
+    g.connect(wg);
+    wg.connect(bus.wet);
+  }
+
+  src.start(t0, offset, dur + 0.02);
+  src.stop(t0 + dur + 0.03);
+}
+
+function toneBody(
+  bus: Bus,
+  t0: number,
+  dur: number,
+  opts: {
+    type: OscillatorType;
+    freqStart: number;
+    freqEnd?: number;
+    gain: number;
+    attack?: number;
+    lowpass?: number;
+    wet?: number;
+  },
+): void {
+  const osc = bus.ctx.createOscillator();
+  osc.type = opts.type;
+  osc.frequency.setValueAtTime(Math.max(25, opts.freqStart), t0);
+  if (opts.freqEnd !== undefined) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(25, opts.freqEnd), t0 + dur);
+  }
+
+  const g = bus.ctx.createGain();
+  const atk = Math.min(dur * 0.45, opts.attack ?? 0.005);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(opts.gain, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  if (opts.lowpass) {
+    const lp = bus.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = opts.lowpass;
+    osc.connect(lp);
+    lp.connect(g);
+  } else {
+    osc.connect(g);
+  }
+
+  g.connect(bus.dry);
+  if (opts.wet && opts.wet > 0) {
+    const wg = bus.ctx.createGain();
+    wg.gain.value = opts.wet;
+    g.connect(wg);
+    wg.connect(bus.wet);
+  }
+
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+}
+
+function metalPartials(
+  bus: Bus,
+  t0: number,
+  baseFreq: number,
+  dur: number,
+  gain: number,
+  ratios: readonly number[] = [1, 1.54, 2.31, 3.19],
+  wet = 0.45,
+): void {
+  ratios.forEach((r, idx) => {
+    const amp = gain / (1 + idx * 0.85);
+    const d = dur * Math.pow(0.76, idx);
+    toneBody(bus, t0, d, {
+      type: idx % 2 === 0 ? 'triangle' : 'sine',
+      freqStart: baseFreq * r,
+      freqEnd: baseFreq * r * 0.992,
+      gain: amp,
+      attack: 0.002,
+      wet,
+    });
+  });
+}
+
+/* ── 单位兵器 / 移动方式 / 受击材质分类（纯函数，可直接单测） ── */
+
+export function classifyWeaponSfx(
+  unitType: string,
+  def?: Partial<UnitTypeDef> | null,
+  motionKind?: number,
+): WeaponSfxFamily {
+  const id = baseUnitType(unitType).toLowerCase();
+  const art = (def?.artId ?? '').toLowerCase();
+  const key = `${id} ${art}`;
+  const range = def?.range ?? 1;
+  const era = def?.era ?? 1;
+
+  // 1. 修真：剑气 / 法器 / 符箓 / 仙阵
+  if (
+    /cultivator|sword-immortal|immortal|taoist|daoist|pill|talisman|spirit|xiuxian|feng|zhen|jianxiu|fashu|demonic-cult|thunder-tower|formation/.test(key) ||
+    id.startsWith('cult_')
+  ) {
+    return 'qi';
+  }
+
+  // 2. 太空 / 激光 / 等离子 / 电磁炮
+  if (
+    /laser|plasma|railgun|ion|orbital|starship|cruiser|dreadnought|corvette|destroyer-space|space|mech|mecha|exo|drone|cyber|beam|photon|gauss|fusion|sat_|station/.test(key) ||
+    era >= 7
+  ) {
+    return /missile|torpedo|bomb|artillery|nuke/.test(key) ? 'cannon' : 'beam';
+  }
+
+  // 3. 奇幻魔法 / 圣光 / 亡灵 / 火焰 / 寒冰 / 龙息
+  if (
+    /mage|wizard|archmage|sorcerer|necromancer|lich|priest|angel|phoenix|dragon|elemental|druid|shaman|warlock|elf-queen|healer|rune|arcane|flame|frost|lightning|ghost|wraith|shadow|demon|vampire|void|statue|wax|elder|containment/.test(key)
+  ) {
+    if (/knight|paladin|orc|dwarf|goblin|troll|wolf|giant|golem|skeleton-warrior|treant/.test(key) && range <= 1) {
+      return /giant|golem|troll|treant|orc/.test(key) ? 'blunt' : 'blade';
+    }
+    return 'magic';
+  }
+
+  // 4. 重炮 / 榴弹 / 坦克 / 轰炸机 / 战列舰 / 火箭 / 投石机
+  if (
+    /cannon|artillery|howitzer|mortar|tank|bomber|battleship|catapult|trebuchet|ballista|rocket|missile|torpedo|siege|destroyer|frigate|cruiser|ironclad|dreadnought|gunboat|submarine|field-gun|self-propelled/.test(key)
+  ) {
+    if (/ballista/.test(key)) return 'bow';
+    return 'cannon';
+  }
+
+  // 5. 连发枪械 / 机枪 / 冲锋 / 突击队 / 防空 / 武装直升机 / 战斗机
+  if (
+    /mg|machine|commando|smg|submachine|aa|anti-air|flak|fighter|helicopter|chopper|gunship|autocannon|gatling|paratroop|assault|marine|specops/.test(key)
+  ) {
+    return 'burst';
+  }
+
+  // 6. 单发火枪 / 步枪 / 狙击 / 燧发枪 / 线列步兵
+  if (
+    /musket|rifle|sniper|flintlock|line-infantry|arquebus|dragoon|grenadier|carbine|pistol|gunner|infantry-modern|infantry-steam/.test(key) ||
+    (range >= 2 && era >= 3 && era <= 6 && !/archer|bow|crossbow|sling|javelin|catapult|trebuchet|mage/.test(key))
+  ) {
+    return /grenadier/.test(key) ? 'cannon' : 'gun';
+  }
+
+  // 7. 弓弩 / 标枪 / 投掷 / 投斧
+  if (
+    /archer|bow|crossbow|longbow|ranger|sling|javelin|skirmisher|hunter|throw|elf-archer/.test(key) ||
+    (range >= 2 && era <= 2)
+  ) {
+    return 'bow';
+  }
+
+  // 8. 钝器 / 冲车 / 锤 / 巨兽
+  if (/ram|club|mace|hammer|giant|golem|troll|ogre|bear|elephant|mammoth|treant|beast|hound|wolf|boar|monk/.test(key)) {
+    return 'blunt';
+  }
+
+  // motionKind === 1 通常对应弓箭/投射类，兜底到刀剑
+  if (motionKind === 1 && range >= 2) return era >= 3 ? 'gun' : 'bow';
+  return 'blade';
+}
+
+export function classifyMoveSfx(unitType: string, def?: Partial<UnitTypeDef> | null): MoveSfxFamily {
+  const id = baseUnitType(unitType).toLowerCase();
+  const art = (def?.artId ?? '').toLowerCase();
+  const key = `${id} ${art}`;
+
+  if (def?.domain === 'water' || /ship|boat|galley|frigate|destroyer|cruiser|battleship|submarine|carrier|trireme|ironclad|transport-ship/.test(key)) {
+    return 'water';
+  }
+  if (def?.layer === 'air' || def?.flight === true || /plane|fighter|bomber|chopper|helicopter|airship|zeppelin|dragon|phoenix|angel|griffin|pegasus|wyvern|drone|starship|corvette|shuttle|ufo|bird|eagle|bat/.test(key)) {
+    return 'air';
+  }
+  if (/cultivator|immortal|taoist|daoist|ghost|wraith|spirit|shadow|void/.test(key) || id.startsWith('cult_')) {
+    return 'qi';
+  }
+  if (
+    /tank|artillery|armored|truck|car|jeep|halftrack|mech|mecha|walker|rover|apc|ifv|spg|howitzer|catapult|trebuchet|chariot|ram|cannon|train|engine|tractor/.test(key) ||
+    (def?.era ?? 1) >= 7
+  ) {
+    return 'mech';
+  }
+  if (/cavalry|knight|rider|horse|lancer|hussar|dragoon|wolf|hound|boar|elephant|camel|centaur|stag|unicorn|mounted|scout-horse/.test(key)) {
+    return 'hoof';
+  }
+  return 'foot';
+}
+
+export function classifyImpactSurface(
+  target?: Partial<UnitTypeDef> | null,
+  motionSurface?: CombatMotion['surface'],
+): ImpactSurface {
+  if (motionSurface === 'water') return 'water';
+  if (motionSurface === 'timber') return 'timber';
+  if (motionSurface === 'earth') return 'earth';
+  if (target?.domain === 'water') return 'water';
+  if (target?.category === 'building') return 'earth';
+  if ((target?.armor ?? 0) >= 3 || target?.bio === false) return 'armor';
+  return 'flesh';
+}
+
+/* ── 具体音效合成实现 ─────────────────────────────────────────── */
+
+export function playSfx(kind: UiSfxKind, gainScale = 1): void {
+  const cooldown =
+    kind === 'ui-click' || kind === 'ui-select' ? 35 :
+    kind === 'ui-panel' ? 60 :
+    kind === 'ui-gold' ? 45 : 70;
+  if (!allowCue(`sfx:${kind}`, cooldown)) return;
+  const bus = ensureAudio();
+  if (!bus) return;
+  const t = bus.ctx.currentTime + 0.004;
+  const g = Math.max(0.15, Math.min(1.4, gainScale));
+
+  switch (kind) {
+    case 'ui-click': {
+      // 温润木石棋子轻点：短木质共鸣体 + 轻微指尖瞬态
+      toneBody(bus, t, 0.042, {
+        type: 'triangle',
+        freqStart: jitter(680, 0.05),
+        freqEnd: jitter(260, 0.05),
+        gain: 0.16 * g,
+        attack: 0.002,
+      });
+      noiseBurst(bus, t, 0.018, {
+        pink: true,
+        gain: 0.08 * g,
+        attack: 0.001,
+        filterType: 'bandpass',
+        freqStart: jitter(1800, 0.08),
+        q: 2.2,
+      });
+      break;
+    }
+    case 'ui-select': {
+      // 选中棋子：清脆木棋轻敲 + 极轻清亮泛音
+      toneBody(bus, t, 0.055, {
+        type: 'triangle',
+        freqStart: jitter(540, 0.04),
+        freqEnd: jitter(230, 0.04),
+        gain: 0.2 * g,
+        attack: 0.002,
+        wet: 0.15,
+      });
+      toneBody(bus, t + 0.008, 0.065, {
+        type: 'sine',
+        freqStart: jitter(1040, 0.03),
+        freqEnd: jitter(1120, 0.03),
+        gain: 0.07 * g,
+        attack: 0.003,
+        wet: 0.2,
+      });
+      break;
+    }
+    case 'ui-confirm': {
+      // 确认/出征印章：低沉厚实落印 + 铜质微鸣
+      toneBody(bus, t, 0.07, {
+        type: 'triangle',
+        freqStart: jitter(420, 0.04),
+        freqEnd: 170,
+        gain: 0.22 * g,
+        attack: 0.002,
+        wet: 0.2,
+      });
+      toneBody(bus, t + 0.03, 0.11, {
+        type: 'sine',
+        freqStart: jitter(660, 0.02),
+        freqEnd: jitter(880, 0.02),
+        gain: 0.11 * g,
+        attack: 0.004,
+        wet: 0.3,
+      });
+      break;
+    }
+    case 'ui-cancel': {
+      toneBody(bus, t, 0.06, {
+        type: 'triangle',
+        freqStart: jitter(360, 0.04),
+        freqEnd: 175,
+        gain: 0.14 * g,
+        attack: 0.002,
+      });
+      break;
+    }
+    case 'ui-deny': {
+      // 温和低沉双木叩，不做刺耳蜂鸣
+      toneBody(bus, t, 0.075, { type: 'triangle', freqStart: 225, freqEnd: 165, gain: 0.18 * g, attack: 0.003 });
+      toneBody(bus, t + 0.08, 0.095, { type: 'triangle', freqStart: 185, freqEnd: 130, gain: 0.16 * g, attack: 0.003 });
+      break;
+    }
+    case 'ui-panel': {
+      // 羊皮纸轻翻声
+      noiseBurst(bus, t, 0.075, {
+        pink: true,
+        gain: 0.11 * g,
+        attack: 0.012,
+        filterType: 'bandpass',
+        freqStart: jitter(900, 0.08),
+        freqEnd: jitter(2100, 0.08),
+        q: 1.4,
+      });
+      break;
+    }
+    case 'ui-gold': {
+      metalPartials(bus, t, jitter(2580, 0.04), 0.16, 0.11 * g, [1, 1.48, 2.18], 0.35);
+      metalPartials(bus, t + 0.055, jitter(3120, 0.04), 0.19, 0.1 * g, [1, 1.52, 2.27], 0.4);
+      break;
+    }
+    case 'ui-recruit': {
+      // 兵营集结：低鼓点 + 铁器脆响
+      toneBody(bus, t, 0.16, { type: 'sine', freqStart: 145, freqEnd: 58, gain: 0.3 * g, attack: 0.004, wet: 0.3 });
+      noiseBurst(bus, t, 0.045, { pink: true, gain: 0.14 * g, filterType: 'bandpass', freqStart: 620, q: 1.5 });
+      metalPartials(bus, t + 0.025, jitter(1420, 0.05), 0.2, 0.08 * g, [1, 1.62, 2.41], 0.35);
+      break;
+    }
+    case 'ui-build': {
+      // 营造敲击：两声错落木石夯筑
+      for (const offset of [0, 0.095]) {
+        toneBody(bus, t + offset, 0.085, { type: 'triangle', freqStart: jitter(240, 0.06), freqEnd: 82, gain: 0.24 * g, attack: 0.002, wet: 0.25 });
+        noiseBurst(bus, t + offset, 0.045, { pink: true, gain: 0.16 * g, filterType: 'lowpass', freqStart: 1200, freqEnd: 340 });
+      }
+      break;
+    }
+    case 'ui-undo': {
+      toneBody(bus, t, 0.085, { type: 'sine', freqStart: 320, freqEnd: 480, gain: 0.12 * g, attack: 0.005 });
+      noiseBurst(bus, t, 0.06, { pink: true, gain: 0.07 * g, filterType: 'bandpass', freqStart: 1400, freqEnd: 700, q: 1.6 });
+      break;
+    }
+    case 'ui-turn-end': {
+      toneBody(bus, t, 0.05, { type: 'triangle', freqStart: 460, freqEnd: 220, gain: 0.17 * g, attack: 0.002, wet: 0.2 });
+      toneBody(bus, t + 0.048, 0.07, { type: 'triangle', freqStart: 340, freqEnd: 160, gain: 0.14 * g, attack: 0.002, wet: 0.2 });
+      break;
+    }
+    case 'city-capture': {
+      // 破城：低沉战鼓双击 + 铜管五度庄严上扬
+      toneBody(bus, t, 0.28, { type: 'sine', freqStart: 125, freqEnd: 44, gain: 0.38 * g, attack: 0.004, wet: 0.5 });
+      toneBody(bus, t + 0.16, 0.36, { type: 'sine', freqStart: 138, freqEnd: 48, gain: 0.42 * g, attack: 0.004, wet: 0.55 });
+      noiseBurst(bus, t, 0.18, { pink: true, gain: 0.18 * g, filterType: 'lowpass', freqStart: 600, freqEnd: 180, wet: 0.4 });
+      for (const [dt, f] of [[0.14, 293.66], [0.24, 440], [0.34, 587.33]] as const) {
+        toneBody(bus, t + dt, 0.48, { type: 'sawtooth', freqStart: f, freqEnd: f * 1.003, gain: 0.075 * g, attack: 0.04, lowpass: 1450, wet: 0.6 });
+      }
+      break;
+    }
+    case 'chest-open': {
+      // 锁扣轻弹 + 明亮五声宝箱华彩
+      toneBody(bus, t, 0.045, { type: 'triangle', freqStart: 520, freqEnd: 220, gain: 0.18 * g, attack: 0.002 });
+      const notes = [587.33, 739.99, 880, 1174.66];
+      notes.forEach((f, idx) => {
+        metalPartials(bus, t + 0.045 + idx * 0.055, f, 0.28, 0.095 * g, [1, 2.01], 0.55);
+      });
+      break;
+    }
+    case 'alert-wave': {
+      // 远征增援预警号角（紧张低铜管三全音/小二度告警）
+      for (const [dt, f] of [[0, 220], [0.22, 233.08]] as const) {
+        toneBody(bus, t + dt, 0.32, { type: 'sawtooth', freqStart: f * 0.98, freqEnd: f, gain: 0.11 * g, attack: 0.04, lowpass: 980, wet: 0.55 });
+        toneBody(bus, t + dt, 0.32, { type: 'triangle', freqStart: f * 0.5, freqEnd: f * 0.5, gain: 0.14 * g, attack: 0.03, wet: 0.45 });
+      }
+      break;
+    }
+    case 'era-up': {
+      // 时代跃迁/进化：深厚青铜钟鸣 + 暖和弦舒展
+      metalPartials(bus, t, 293.66, 0.72, 0.16 * g, [1, 1.5, 2.02, 2.98], 0.65);
+      toneBody(bus, t + 0.12, 0.55, { type: 'triangle', freqStart: 440, freqEnd: 442, gain: 0.1 * g, attack: 0.05, wet: 0.5 });
+      toneBody(bus, t + 0.22, 0.6, { type: 'sine', freqStart: 587.33, freqEnd: 589, gain: 0.09 * g, attack: 0.05, wet: 0.55 });
+      break;
+    }
+    case 'ability-cast': {
+      noiseBurst(bus, t, 0.22, { pink: true, gain: 0.12 * g, attack: 0.03, filterType: 'bandpass', freqStart: 600, freqEnd: 2400, q: 2.4, wet: 0.5 });
+      toneBody(bus, t + 0.02, 0.28, { type: 'sine', freqStart: 523.25, freqEnd: 783.99, gain: 0.1 * g, attack: 0.03, wet: 0.5 });
+      break;
+    }
+    case 'heal': {
+      for (const [dt, f] of [[0, 523.25], [0.07, 659.25], [0.14, 783.99]] as const) {
+        toneBody(bus, t + dt, 0.28, { type: 'sine', freqStart: f, freqEnd: f * 1.01, gain: 0.095 * g, attack: 0.02, wet: 0.55 });
+      }
+      break;
+    }
+    case 'victory': {
+      // 凯旋和弦（D 大调温暖号角分解）
+      toneBody(bus, t, 0.3, { type: 'sine', freqStart: 146.83, freqEnd: 73.42, gain: 0.28 * g, attack: 0.01, wet: 0.5 });
+      const chord = [[0.04, 293.66], [0.16, 369.99], [0.28, 440], [0.42, 587.33]] as const;
+      for (const [dt, f] of chord) {
+        toneBody(bus, t + dt, 0.65, { type: 'sawtooth', freqStart: f, freqEnd: f * 1.002, gain: 0.068 * g, attack: 0.04, lowpass: 1500, wet: 0.6 });
+        toneBody(bus, t + dt, 0.65, { type: 'triangle', freqStart: f, freqEnd: f, gain: 0.08 * g, attack: 0.03, wet: 0.5 });
+      }
+      break;
+    }
+    case 'defeat': {
+      // 战败低沉下行
+      const notes = [[0, 293.66], [0.22, 261.63], [0.46, 220]] as const;
+      for (const [dt, f] of notes) {
+        toneBody(bus, t + dt, 0.45, { type: 'triangle', freqStart: f, freqEnd: f * 0.985, gain: 0.14 * g, attack: 0.03, lowpass: 850, wet: 0.55 });
+      }
+      break;
+    }
+  }
+}
+
+/** 播放行军/移动音效，按机动类型与地形微调。 */
+export function playMoveSfx(
+  unitType: string,
+  def?: Partial<UnitTypeDef> | null,
+  steps = 1,
+  terrain?: Terrain,
+): void {
+  if (!allowCue('sfx:move', 75)) return;
+  const bus = ensureAudio();
+  if (!bus) return;
+  const family = classifyMoveSfx(unitType, def);
+  const t0 = bus.ctx.currentTime + 0.005;
+  const count = Math.max(2, Math.min(4, steps + 1));
+
+  if (family === 'water') {
+    noiseBurst(bus, t0, 0.26, {
+      pink: true,
+      gain: 0.16,
+      attack: 0.04,
+      filterType: 'bandpass',
+      freqStart: jitter(360, 0.08),
+      freqEnd: jitter(820, 0.08),
+      q: 1.1,
+      wet: 0.35,
+    });
+    return;
+  }
+
+  if (family === 'air') {
+    noiseBurst(bus, t0, 0.28, {
+      pink: true,
+      gain: 0.17,
+      attack: 0.05,
+      filterType: 'bandpass',
+      freqStart: jitter(420, 0.08),
+      freqEnd: jitter(1450, 0.08),
+      q: 1.6,
+      wet: 0.35,
+    });
+    return;
+  }
+
+  if (family === 'qi') {
+    noiseBurst(bus, t0, 0.22, {
+      pink: true,
+      gain: 0.12,
+      attack: 0.025,
+      filterType: 'bandpass',
+      freqStart: 1200,
+      freqEnd: 2800,
+      q: 2.8,
+      wet: 0.45,
+    });
+    toneBody(bus, t0, 0.19, { type: 'sine', freqStart: jitter(880, 0.05), freqEnd: jitter(1320, 0.05), gain: 0.055, attack: 0.02, wet: 0.45 });
+    return;
+  }
+
+  if (family === 'mech') {
+    toneBody(bus, t0, 0.24, { type: 'sawtooth', freqStart: jitter(78, 0.06), freqEnd: jitter(62, 0.06), gain: 0.13, attack: 0.02, lowpass: 240, wet: 0.15 });
+    for (let i = 0; i < 3; i += 1) {
+      const dt = i * 0.075;
+      noiseBurst(bus, t0 + dt, 0.045, { pink: false, gain: 0.085, filterType: 'bandpass', freqStart: jitter(920, 0.1), q: 2.2 });
+    }
+    return;
+  }
+
+  if (family === 'hoof') {
+    const gap = 0.072;
+    for (let i = 0; i < Math.min(4, count + 1); i += 1) {
+      const dt = i * gap + (i % 2 === 1 ? 0.014 : 0);
+      toneBody(bus, t0 + dt, 0.036, { type: 'triangle', freqStart: jitter(360, 0.08), freqEnd: 135, gain: 0.14, attack: 0.002 });
+      noiseBurst(bus, t0 + dt, 0.028, { pink: true, gain: 0.11, filterType: 'bandpass', freqStart: jitter(1100, 0.1), q: 1.8 });
+    }
+    return;
+  }
+
+  // 步兵/常规脚步：根据地形微调音色（浅水涉水 / 树林沙沙 / 桥面木声 / 泥土厚实）
+  const freq =
+    terrain === 'shallow' ? 920 :
+    terrain === 'bridge' ? 520 :
+    terrain === 'forest' ? 1350 : 680;
+  for (let i = 0; i < count; i += 1) {
+    const dt = i * 0.082;
+    noiseBurst(bus, t0 + dt, 0.045, {
+      pink: true,
+      gain: terrain === 'shallow' ? 0.13 : 0.1,
+      attack: 0.006,
+      filterType: 'bandpass',
+      freqStart: jitter(freq, 0.1),
+      freqEnd: freq * 0.65,
+      q: terrain === 'bridge' ? 2.4 : 1.3,
+    });
+    toneBody(bus, t0 + dt, 0.035, { type: 'sine', freqStart: jitter(125, 0.08), freqEnd: 58, gain: 0.08, attack: 0.003 });
+  }
+}
+
+/** 播放完整战斗起手 + 命中材质 + 击杀 + 反击音效，与动画 `impactMs` 精确对齐。 */
+export function playCombatSfx(opts: {
+  attackerType: string;
+  attackerDef?: Partial<UnitTypeDef> | null;
+  targetDef?: Partial<UnitTypeDef> | null;
+  motionKind?: number;
+  surface?: CombatMotion['surface'];
+  impactMs?: number;
+  fatal?: boolean;
+  counterMs?: number;
+  counterFatal?: boolean;
+  aiFast?: boolean;
+}): void {
+  const family = classifyWeaponSfx(opts.attackerType, opts.attackerDef, opts.motionKind);
+  if (!allowCue(`combat:${family}`, opts.aiFast ? 85 : 45)) return;
+  const bus = ensureAudio();
+  if (!bus) return;
+
+  const t0 = bus.ctx.currentTime + 0.006;
+  const g = opts.aiFast ? 0.72 : 1;
+  const impactSec = Math.max(0.03, Math.min(0.95, (opts.impactMs ?? defaultImpactMs(family)) / 1000));
+  const tHit = t0 + impactSec;
+
+  // 1. 起手/发射音效
+  synthWeaponLaunch(bus, t0, family, g);
+
+  // 2. 命中武器材质 + 目标材质
+  const impactSurface = classifyImpactSurface(opts.targetDef, opts.surface);
+  synthWeaponImpact(bus, tHit, family, impactSurface, g);
+
+  // 3. 击杀收尾音
+  if (opts.fatal) {
+    synthDefeatDrop(bus, tHit + 0.055, g);
+  }
+
+  // 4. 反击受击音（若存在）
+  if (opts.counterMs && opts.counterMs > 0) {
+    const tCounter = t0 + Math.min(1.5, opts.counterMs / 1000);
+    synthSurfaceHit(bus, tCounter, 'armor', 0.68 * g);
+    if (opts.counterFatal) synthDefeatDrop(bus, tCounter + 0.05, 0.8 * g);
+  }
+}
+
+function defaultImpactMs(family: WeaponSfxFamily): number {
+  switch (family) {
+    case 'blade': return 120;
+    case 'blunt': return 145;
+    case 'bow': return 190;
+    case 'gun': return 75;
+    case 'burst': return 110;
+    case 'cannon': return 220;
+    case 'beam': return 110;
+    case 'magic': return 170;
+    case 'qi': return 150;
+  }
+}
+
+function synthWeaponLaunch(bus: Bus, t0: number, family: WeaponSfxFamily, g: number): void {
+  switch (family) {
+    case 'blade': {
+      // 利刃破风挥砍
+      noiseBurst(bus, t0, 0.12, {
+        pink: true,
+        gain: 0.18 * g,
+        attack: 0.015,
+        filterType: 'bandpass',
+        freqStart: jitter(780, 0.08),
+        freqEnd: jitter(2600, 0.08),
+        q: 1.9,
+        wet: 0.25,
+      });
+      break;
+    }
+    case 'blunt': {
+      // 重物呼啸下砸
+      noiseBurst(bus, t0, 0.16, {
+        pink: true,
+        gain: 0.22 * g,
+        attack: 0.025,
+        filterType: 'lowpass',
+        freqStart: jitter(580, 0.08),
+        freqEnd: 180,
+        wet: 0.2,
+      });
+      break;
+    }
+    case 'bow': {
+      // 弓弦回弹 + 箭矢掠空
+      toneBody(bus, t0, 0.095, {
+        type: 'triangle',
+        freqStart: jitter(250, 0.06),
+        freqEnd: jitter(135, 0.06),
+        gain: 0.2 * g,
+        attack: 0.002,
+      });
+      noiseBurst(bus, t0 + 0.015, 0.14, {
+        pink: false,
+        gain: 0.11 * g,
+        attack: 0.01,
+        filterType: 'bandpass',
+        freqStart: jitter(2600, 0.08),
+        freqEnd: jitter(1500, 0.08),
+        q: 3.2,
+        wet: 0.2,
+      });
+      break;
+    }
+    case 'gun': {
+      // 干脆火枪/步枪爆裂瞬态
+      noiseBurst(bus, t0, 0.14, {
+        pink: false,
+        gain: 0.34 * g,
+        attack: 0.002,
+        filterType: 'bandpass',
+        freqStart: jitter(2100, 0.08),
+        freqEnd: 460,
+        q: 0.9,
+        wet: 0.45,
+      });
+      toneBody(bus, t0, 0.085, { type: 'sine', freqStart: jitter(210, 0.06), freqEnd: 56, gain: 0.32 * g, attack: 0.001, wet: 0.3 });
+      break;
+    }
+    case 'burst': {
+      // 三连发短点射
+      for (let i = 0; i < 3; i += 1) {
+        const dt = i * 0.062;
+        noiseBurst(bus, t0 + dt, 0.085, {
+          pink: false,
+          gain: 0.26 * g,
+          attack: 0.001,
+          filterType: 'bandpass',
+          freqStart: jitter(2350, 0.09),
+          freqEnd: 540,
+          q: 1.0,
+          wet: 0.35,
+        });
+        toneBody(bus, t0 + dt, 0.055, { type: 'sine', freqStart: jitter(230, 0.07), freqEnd: 68, gain: 0.24 * g, attack: 0.001 });
+      }
+      break;
+    }
+    case 'cannon': {
+      // 厚重火炮开膛轰鸣（低频下潜 + 宽带火药震爆）
+      toneBody(bus, t0, 0.34, { type: 'sine', freqStart: jitter(125, 0.06), freqEnd: 32, gain: 0.46 * g, attack: 0.003, wet: 0.5 });
+      noiseBurst(bus, t0, 0.32, {
+        pink: true,
+        gain: 0.38 * g,
+        attack: 0.004,
+        filterType: 'lowpass',
+        freqStart: jitter(1450, 0.08),
+        freqEnd: 160,
+        wet: 0.55,
+      });
+      noiseBurst(bus, t0, 0.07, {
+        pink: false,
+        gain: 0.24 * g,
+        attack: 0.001,
+        filterType: 'highpass',
+        freqStart: 1200,
+      });
+      break;
+    }
+    case 'beam': {
+      // 现代/科幻高能射线（克制不浮夸的能量扫频 + 瞬态电弧）
+      toneBody(bus, t0, 0.16, { type: 'sawtooth', freqStart: jitter(1120, 0.06), freqEnd: jitter(290, 0.06), gain: 0.15 * g, attack: 0.004, lowpass: 2400, wet: 0.4 });
+      toneBody(bus, t0, 0.12, { type: 'sine', freqStart: jitter(1680, 0.05), freqEnd: 520, gain: 0.11 * g, attack: 0.003, wet: 0.45 });
+      noiseBurst(bus, t0, 0.11, { pink: false, gain: 0.14 * g, filterType: 'bandpass', freqStart: 3200, freqEnd: 900, q: 2.2, wet: 0.35 });
+      break;
+    }
+    case 'magic': {
+      // 奇幻奥术/元素施法：谐波微升 + 气流聚集
+      noiseBurst(bus, t0, 0.2, { pink: true, gain: 0.15 * g, attack: 0.03, filterType: 'bandpass', freqStart: 620, freqEnd: 2200, q: 2.0, wet: 0.5 });
+      toneBody(bus, t0, 0.18, { type: 'triangle', freqStart: jitter(392, 0.04), freqEnd: jitter(659.25, 0.04), gain: 0.1 * g, attack: 0.025, wet: 0.55 });
+      break;
+    }
+    case 'qi': {
+      // 修真剑吟/灵气斩：清越玉磬泛音 + 锐利剑风
+      metalPartials(bus, t0, jitter(1180, 0.04), 0.26, 0.11 * g, [1, 1.5, 2.25], 0.55);
+      noiseBurst(bus, t0 + 0.015, 0.15, {
+        pink: false,
+        gain: 0.14 * g,
+        attack: 0.01,
+        filterType: 'bandpass',
+        freqStart: 1800,
+        freqEnd: 4200,
+        q: 2.6,
+        wet: 0.45,
+      });
+      break;
+    }
+  }
+}
+
+function synthWeaponImpact(
+  bus: Bus,
+  tHit: number,
+  family: WeaponSfxFamily,
+  surface: ImpactSurface,
+  g: number,
+): void {
+  // 武器特有命中色
+  if (family === 'blade') {
+    metalPartials(bus, tHit, jitter(1650, 0.08), 0.14, 0.12 * g, [1, 1.58, 2.42], 0.35);
+  } else if (family === 'cannon') {
+    // 弹着爆炸
+    toneBody(bus, tHit, 0.36, { type: 'sine', freqStart: jitter(96, 0.06), freqEnd: 28, gain: 0.42 * g, attack: 0.004, wet: 0.55 });
+    noiseBurst(bus, tHit, 0.34, { pink: true, gain: 0.36 * g, attack: 0.005, filterType: 'lowpass', freqStart: 1100, freqEnd: 140, wet: 0.55 });
+    return;
+  } else if (family === 'magic') {
+    noiseBurst(bus, tHit, 0.22, { pink: true, gain: 0.24 * g, attack: 0.008, filterType: 'bandpass', freqStart: 1400, freqEnd: 320, q: 1.1, wet: 0.55 });
+    toneBody(bus, tHit, 0.24, { type: 'sine', freqStart: 320, freqEnd: 88, gain: 0.2 * g, attack: 0.005, wet: 0.5 });
+    return;
+  } else if (family === 'qi') {
+    metalPartials(bus, tHit, jitter(1760, 0.05), 0.2, 0.12 * g, [1, 1.49, 2.01], 0.5);
+    toneBody(bus, tHit, 0.14, { type: 'sine', freqStart: 220, freqEnd: 68, gain: 0.22 * g, attack: 0.003, wet: 0.35 });
+    return;
+  } else if (family === 'beam') {
+    noiseBurst(bus, tHit, 0.15, { pink: false, gain: 0.22 * g, attack: 0.003, filterType: 'bandpass', freqStart: 2400, freqEnd: 600, q: 1.4, wet: 0.4 });
+    toneBody(bus, tHit, 0.14, { type: 'triangle', freqStart: 260, freqEnd: 64, gain: 0.22 * g, attack: 0.003, wet: 0.35 });
+    return;
+  }
+
+  // 常规冷兵器 / 弓箭 / 枪械叠加目标材质受击音
+  synthSurfaceHit(bus, tHit, surface, family === 'blunt' ? 1.15 * g : g);
+}
+
+function synthSurfaceHit(bus: Bus, tHit: number, surface: ImpactSurface, g: number): void {
+  switch (surface) {
+    case 'water': {
+      noiseBurst(bus, tHit, 0.24, { pink: true, gain: 0.28 * g, attack: 0.008, filterType: 'bandpass', freqStart: 780, freqEnd: 320, q: 1.0, wet: 0.45 });
+      toneBody(bus, tHit, 0.14, { type: 'sine', freqStart: 165, freqEnd: 60, gain: 0.18 * g, attack: 0.004 });
+      break;
+    }
+    case 'timber': {
+      toneBody(bus, tHit, 0.09, { type: 'triangle', freqStart: jitter(310, 0.08), freqEnd: 95, gain: 0.26 * g, attack: 0.002, wet: 0.3 });
+      noiseBurst(bus, tHit, 0.12, { pink: false, gain: 0.22 * g, attack: 0.002, filterType: 'bandpass', freqStart: 1450, freqEnd: 460, q: 1.5, wet: 0.3 });
+      break;
+    }
+    case 'earth': {
+      toneBody(bus, tHit, 0.18, { type: 'sine', freqStart: jitter(130, 0.07), freqEnd: 42, gain: 0.32 * g, attack: 0.003, wet: 0.4 });
+      noiseBurst(bus, tHit, 0.2, { pink: true, gain: 0.26 * g, attack: 0.004, filterType: 'lowpass', freqStart: 920, freqEnd: 190, wet: 0.4 });
+      break;
+    }
+    case 'armor': {
+      metalPartials(bus, tHit, jitter(1280, 0.08), 0.15, 0.14 * g, [1, 1.67, 2.53], 0.38);
+      toneBody(bus, tHit, 0.1, { type: 'sine', freqStart: jitter(175, 0.06), freqEnd: 62, gain: 0.26 * g, attack: 0.002, wet: 0.25 });
+      break;
+    }
+    case 'flesh': {
+      toneBody(bus, tHit, 0.095, { type: 'sine', freqStart: jitter(165, 0.07), freqEnd: 52, gain: 0.28 * g, attack: 0.002, wet: 0.2 });
+      noiseBurst(bus, tHit, 0.065, { pink: true, gain: 0.2 * g, attack: 0.002, filterType: 'lowpass', freqStart: 1150, freqEnd: 260 });
+      break;
+    }
+  }
+}
+
+function synthDefeatDrop(bus: Bus, t0: number, g: number): void {
+  toneBody(bus, t0, 0.24, { type: 'sine', freqStart: 112, freqEnd: 38, gain: 0.3 * g, attack: 0.004, wet: 0.4 });
+  noiseBurst(bus, t0 + 0.02, 0.14, { pink: true, gain: 0.14 * g, attack: 0.01, filterType: 'bandpass', freqStart: 980, freqEnd: 380, q: 1.5, wet: 0.3 });
+}
+
+/* ── 统一对局动作音效分发（接在 recordActionOutcome 一处即覆盖全模式） ── */
+
+export function playActionSfx(
+  before: GameState,
+  after: GameState,
+  action: Action,
+  opts?: {
+    motion?: CombatMotion;
+    defeats?: CombatDefeats;
+    aiDelay?: number;
+    moveSteps?: number;
+  },
+): void {
+  if (sfxVolume <= 0.001) return;
+  const aiFast = opts?.aiDelay !== undefined && opts.aiDelay < 150;
+
+  // 1. 破城/占城检测（优先级高，与战斗叠加营造厚重感）
+  const capturedCity = after.cities.some((c) => {
+    const prev = before.cities.find((p) => p.id === c.id);
+    return prev && (prev.owner !== c.owner || (!prev.ruined && c.ruined));
+  });
+  if (capturedCity) {
+    playSfx('city-capture', aiFast ? 0.85 : 1);
+  }
+
+  // 2. 城市时代升级 / 无双进化
+  if (action.type === 'EVOLVE' || action.type === 'UPGRADE') {
+    playSfx('era-up', aiFast ? 0.75 : 1);
+    return;
+  }
+
+  // 3. 战斗类动作（野战 ATTACK / 攻城 SIEGE）
+  if (action.type === 'ATTACK' || action.type === 'SIEGE') {
+    const motion = opts?.motion;
+    const attacker: Unit | undefined =
+      motion?.attacker ?? before.units.find((u) => u.id === action.unitId);
+    const attackerType = attacker?.type ?? 'militia';
+    const attackerDef = attacker ? before.unitTypes[attacker.type] : undefined;
+    const targetDef = motion?.target
+      ? before.unitTypes[motion.target.type]
+      : action.type === 'ATTACK'
+        ? before.unitTypes[before.units.find((u) => u.id === action.targetId)?.type ?? '']
+        : undefined;
+    const surface: CombatMotion['surface'] =
+      motion?.surface ?? (action.type === 'SIEGE' ? 'earth' : undefined);
+    const fatal = Boolean(opts?.defeats?.target || motion?.wound?.fatal);
+    playCombatSfx({
+      attackerType,
+      attackerDef,
+      targetDef,
+      motionKind: motion?.kind,
+      surface,
+      impactMs: motion?.impactMs,
+      fatal,
+      counterMs: motion?.counter?.start,
+      counterFatal: Boolean(opts?.defeats?.attacker || motion?.counter?.fatal),
+      aiFast,
+    });
+    return;
+  }
+
+  // 4. 移动 / 登船 / 舰载起降
+  if (action.type === 'MOVE' || action.type === 'LAUNCH' || action.type === 'RECOVER' || action.type === 'UNLOAD') {
+    const unitId = action.type === 'UNLOAD' ? action.cargoId : action.unitId;
+    const u = before.units.find((v) => v.id === unitId);
+    if (!u) return;
+    const afterUnit = after.units.find((v) => v.id === unitId);
+    const tx = afterUnit?.x ?? ('x' in action ? action.x : u.x);
+    const ty = afterUnit?.y ?? ('y' in action ? action.y : u.y);
+    const tile = after.tiles[ty * after.w + tx];
+    playMoveSfx(u.type, before.unitTypes[u.type], opts?.moveSteps ?? 1, tile?.terrain);
+    return;
+  }
+
+  // 5. 产兵 / 建造 / 技能 / 整备 / 结束回合
+  switch (action.type) {
+    case 'RECRUIT':
+      playSfx('ui-recruit', aiFast ? 0.65 : 1);
+      if (!aiFast) playSfx('ui-gold', 0.65);
+      break;
+    case 'BUILD':
+    case 'REBUILD':
+    case 'MOUNT':
+    case 'UNMOUNT':
+      playSfx('ui-build', aiFast ? 0.65 : 1);
+      break;
+    case 'DISBAND':
+      playSfx('ui-gold', aiFast ? 0.6 : 0.9);
+      break;
+    case 'RECHARGE':
+      playSfx('heal', aiFast ? 0.65 : 1);
+      break;
+    case 'HERO_SKILL':
+    case 'USE_DEVICE':
+    case 'UNIT_ACTION':
+    case 'PLACE_EGG':
+      playSfx('ability-cast', aiFast ? 0.7 : 1);
+      break;
+    case 'LOAD':
+      playSfx('ui-click', 0.85);
+      break;
+    case 'END_TURN':
+      if (!aiFast) playSfx('ui-turn-end', 0.85);
+      break;
+    default:
+      break;
+  }
+}
+
+/* ── 全局委托 UI 交互音效（一次挂载覆盖全界面按钮/页签/选项） ── */
+
+let uiClickInstalled = false;
+
+export function installUiClickSfx(doc: Document): void {
+  if (uiClickInstalled || typeof window === 'undefined') return;
+  uiClickInstalled = true;
+
+  doc.addEventListener(
+    'pointerdown',
+    () => {
+      unlockSfx();
+    },
+    { capture: true, passive: true },
+  );
+
+  doc.addEventListener(
+    'click',
+    (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      const el = target.closest<HTMLElement>(
+        'button, [role="button"], [role="tab"], [data-act], [data-tab], [data-rogue-tab], [data-title], [data-zone-id], .chip',
+      );
+      if (!el || (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') return;
+      if (el.dataset.sfx === 'none') return;
+
+      const act = el.dataset.act ?? '';
+      // 自带试听/专门对局动作的按钮不重复叠一层普通 click
+      if (
+        act === 'chime-test' ||
+        act === 'sfx-test' ||
+        act === 'bgm-range' ||
+        act === 'sfx-range' ||
+        act === 'chime-range'
+      ) {
+        return;
+      }
+
+      if (el.dataset.sfx) {
+        playSfx(el.dataset.sfx as UiSfxKind);
+        return;
+      }
+
+      if (
+        act.includes('close') ||
+        act.includes('cancel') ||
+        act.includes('back') ||
+        el.classList.contains('modal-close') ||
+        el.dataset.dismiss !== undefined
+      ) {
+        playSfx('ui-cancel');
+      } else if (
+        el.hasAttribute('data-tab') ||
+        el.hasAttribute('data-rogue-tab') ||
+        el.getAttribute('role') === 'tab' ||
+        el.hasAttribute('data-zone-id')
+      ) {
+        playSfx('ui-panel');
+      } else if (
+        act === 'zone-start' ||
+        act === 'start' ||
+        act === 'confirm' ||
+        el.classList.contains('btn-primary') ||
+        el.dataset.title === 'new' ||
+        el.dataset.title === 'continue' ||
+        el.dataset.title === 'rogue'
+      ) {
+        playSfx('ui-confirm');
+      } else if (act === 'sell' || act === 'buy' || act === 'heal' || act === 'refresh-contract') {
+        playSfx('ui-gold');
+      } else if (act === 'recruit' || act === 'unlock') {
+        playSfx('ui-recruit');
+      } else {
+        playSfx('ui-click');
+      }
+    },
+    { capture: true },
+  );
+}

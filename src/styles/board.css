@@ -1742,3 +1742,86 @@ html[data-ui-layout='refined'] .board.fog {
   background: var(--warn-deep);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 30%, transparent);
 }
+
+/* ── 大地图战术小地图（Minimap） ──────────────────────────────── */
+.tactical-minimap {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(112, 92, 62, 0.42);
+  background: rgba(246, 241, 229, 0.92);
+  color: #3f382d;
+  box-shadow: 0 6px 20px rgba(32, 24, 14, 0.22);
+  backdrop-filter: blur(6px);
+  user-select: none;
+}
+
+html[data-ui='modern'] .tactical-minimap {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: rgba(22, 27, 36, 0.9);
+  color: #e2e8f0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.tactical-minimap[hidden] {
+  display: none;
+}
+
+.mm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mm-toggle {
+  padding: 1px 6px;
+  border: 1px solid rgba(112, 92, 62, 0.35);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #3f382d;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+html[data-ui='modern'] .mm-toggle {
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(38, 46, 61, 0.8);
+  color: #e2e8f0;
+}
+
+.mm-toggle:hover {
+  filter: brightness(0.95);
+}
+
+.mm-body {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(40, 34, 24, 0.35);
+  background: #1b1d22;
+}
+
+.mm-canvas {
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+@media (max-width: 720px) {
+  .tactical-minimap {
+    left: 8px;
+    bottom: 8px;
+    padding: 4px;
+  }
+}

@@ -23,6 +23,7 @@
  * 阵旗：一根杆 + 一面小方旗 + 旗上一道符纹折线（一格大小只能画一道）。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
+import { cultAnim, drawCultFlash, type CultAnim } from '../combat-cultivation.ts';
 import { BODY, poly, seg, shade, drawLegs, drawHead, drawRobedBody } from './parts.ts';
 /*
  * 描边统一用修真扩展的 `SPIRIT_EDGE`（不是工人的 `rgba(38,32,26,0.75)`）。
@@ -88,6 +89,7 @@ function paintFormationMaster(
 ): void {
   const wear = WEAR[key]!;
   const air = Boolean(opts.airborne);
+  const ca = cultAnim(opts);
 
   /*
    * ⚠️ 自定义画笔必须自己 translate + scale（核心不会替我们摆好位置）。
@@ -103,29 +105,25 @@ function paintFormationMaster(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
+  const breathY = ca.active ? -ca.breath * (air ? 0.65 : 0.3) : 0;
+  const bodyLean = LEAN + (ca.active ? ca.sway * 0.14 + ca.moveW * 0.36 + (ca.strike * 0.85 - ca.aim * 0.45) : 0);
   const lift = air ? 5.4 : 0;
-  const top = BODY.chest - lift;
-  const waistY = BODY.waist - lift;
-  const headY = BODY.headY - lift;
+  const top = BODY.chest - lift + breathY;
+  const waistY = BODY.waist - lift + breathY * 0.7;
+  const headY = BODY.headY - lift + breathY;
 
   /*
-   * ② **身边飘的符**（二档起）。
-   *
-   * ⚠️ 第一版画的是**脚下一圈阵纹**，想用"地上有纹"表明身份。
-   * 但脚底下正好是**阵营环**（选中/敌对时是红环蓝环），阵纹被完全盖住，
-   * 一格大小下根本看不见——画在别人地盘上的东西等于没画。
-   *
-   * 改成飘在**身体周围**：不占地面、不和阵营环冲突，
-   * 而且"符在飘"比"地上有纹"更像"这人正在布阵"。
-   * 二档 2 个符，三档 3 个符 + 一点光。
+   * ② **身边飘的符**（二档起，待机缓慢环绕周身公转，施法加速聚拢）。
    */
   if (wear.rings > 0) {
     const n = wear.rings === 2 ? 3 : 2;
+    const orbit = ca.active ? ca.t * 0.72 + ca.strike * 0.9 : 0;
+    const radiusScale = ca.active ? 1 + ca.breath * 0.05 + ca.strike * 0.16 : 1;
     for (let i = 0; i < n; i++) {
-      // 绕着身子排：左侧一个、右上两个（右侧留给阵旗）
-      const a = -1.9 + i * 1.35;
-      const fx = Math.cos(a) * 7.2;
-      const fy = top + 3.4 + Math.sin(a) * 5.2;
+      // 绕着身子排：静止保持原构图，动起来匀速环绕
+      const a = -1.9 + i * 1.35 + orbit;
+      const fx = Math.cos(a) * 7.2 * radiusScale;
+      const fy = top + 3.4 + Math.sin(a) * 5.2 * radiusScale + (ca.active ? Math.sin(ca.t * 2.1 + i * 2) * 0.45 : 0);
       const sz = 1.15;
       // 一个"符"：一竖两横（和阵法里的飘符同一套语言）
       seg(ctx, fx, fy - sz, fx, fy + sz, `rgba(206, 244, 238, ${0.78})`, 0.8);
@@ -136,14 +134,14 @@ function paintFormationMaster(
       // 符下一点光晕
       ctx.beginPath();
       ctx.ellipse(fx, fy, sz * 1.5, sz * 1.1, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(180, 240, 232, 0.14)';
+      ctx.fillStyle = `rgba(180, 240, 232, ${(0.14 + (ca.active ? 0.08 * (0.5 + 0.5 * ca.breath) + ca.strike * 0.2 : 0)).toFixed(3)})`;
       ctx.fill();
     }
     // 三档：符外面再套一圈极淡的灵气晕
     if (wear.rings === 2) {
       ctx.beginPath();
-      ctx.ellipse(0, top + 3.4, 10.5, 7.6, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(150, 216, 210, 0.28)';
+      ctx.ellipse(0, top + 3.4, 10.5 * radiusScale, 7.6 * radiusScale, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(150, 216, 210, ${(0.28 + (ca.active ? 0.1 * (0.5 + 0.5 * ca.breath) + ca.strike * 0.25 : 0)).toFixed(3)})`;
       ctx.lineWidth = 0.55;
       ctx.stroke();
     }
@@ -156,27 +154,26 @@ function paintFormationMaster(
   ctx.fill();
 
   /* ④ 腿 + 袍身：直接用零件，别自己画 */
-  drawLegs(ctx, shade(wear.robe, -0.42), shade(wear.robe, -0.2), EDGE, 1.1);
-  drawRobedBody(ctx, wear.robe, EDGE, { air, ghost: false, top, lean: LEAN });
+  drawLegs(ctx, shade(wear.robe, -0.42), shade(wear.robe, -0.2), EDGE, 1.1, ca.step);
+  drawRobedBody(ctx, wear.robe, EDGE, { air, ghost: false, top, lean: bodyLean });
 
   /*
    * ⑤ 腰带上方的一道**滚边**（三档颜色不同：素布 / 玉 / 金）。
-   * 这是"档次"最省笔的表达——一小条颜色就够。
    */
   poly(ctx, [
-    [-2.75 + LEAN * 0.35, waistY - 0.35], [2.75 + LEAN * 0.35, waistY - 0.35],
-    [2.75 + LEAN * 0.35, waistY + 0.15], [-2.75 + LEAN * 0.35, waistY + 0.15],
+    [-2.75 + bodyLean * 0.35, waistY - 0.35], [2.75 + bodyLean * 0.35, waistY - 0.35],
+    [2.75 + bodyLean * 0.35, waistY + 0.15], [-2.75 + bodyLean * 0.35, waistY + 0.15],
   ], wear.trim, EDGE, 0.4);
 
   /* ⑥ 头 + 冠 */
   ctx.save();
-  ctx.translate(LEAN * 1.1, 0);
+  ctx.translate(bodyLean * 1.1, 0);
   drawHead(ctx, 0, headY, SKIN_LIT, SKIN_SHADE, EDGE);
   drawMasterCrown(ctx, headY, wear);
   ctx.restore();
 
   /* ⑦ 手里的阵旗 */
-  drawFormationFlag(ctx, { chest: top + 4.0, waist: waistY, wear });
+  drawFormationFlag(ctx, { chest: top + 4.0, waist: waistY, wear, ca });
 
   ctx.restore();
   ctx.restore();
@@ -249,59 +246,49 @@ function drawMasterCrown(
  */
 function drawFormationFlag(
   ctx: CanvasRenderingContext2D,
-  o: { chest: number; waist: number; wear: MasterWear },
+  o: { chest: number; waist: number; wear: MasterWear; ca: CultAnim },
 ): void {
-  const { wear } = o;
-  // 手的位置（右侧）
-  const handX = 4.0;
+  const { wear, ca } = o;
+  const handX = 4.0 + (ca.active ? ca.strike * 1.1 - ca.aim * 0.45 : 0);
   const handY = o.waist + 0.5;
-  // 杆顶
-  const topX = 6.6;
-  const topY = o.chest - 6.6;
+  const staffTilt = ca.active ? ca.sway * 0.45 + ca.strike * 2.5 - ca.aim * 1.1 : 0;
+  const topX = 6.6 + staffTilt;
+  const topY = o.chest - 6.6 + (ca.active ? ca.strike * 0.7 : 0);
+  const w1 = ca.active ? Math.sin(ca.t * 3.5) * (0.55 + ca.moveW * 0.45) : 0;
+  const w2 = ca.active ? Math.sin(ca.t * 3.5 - 1.2) * (0.75 + ca.moveW * 0.55) : 0;
 
-  /*
-   * 旗面：从杆顶往下挂，**高 5.0、外飘 6.0**，
-   * 前缘（远离杆的那一侧）做成两个波浪，后面收成一条斜边。
-   */
-  const fh = 5.0;                      // 旗面高
-  const fw = 6.0;                      // 旗面外飘宽度
-  const ax = topX - 0.35;              // 贴杆的那条边
+  const fh = 5.0;
+  const fw = 6.0;
+  const ax = topX - 0.35;
   const ay = topY;
   poly(ctx, [
-    [ax, ay],                                            // 上内角
-    [ax + fw * 0.55, ay + fh * 0.10],                    // 上缘中
-    [ax + fw, ay + fh * 0.26],                           // 上外角（飘起）
-    [ax + fw * 0.9, ay + fh * 0.46],                     // 第一道波（凹）
-    [ax + fw * 0.98, ay + fh * 0.66],                    // 第二道波（凸）
-    [ax + fw * 0.82, ay + fh * 0.86],                    // 下外角
-    [ax + 0.15, ay + fh],                                // 下内角（贴杆）
+    [ax, ay],
+    [ax + fw * 0.55, ay + fh * 0.10 + w1 * 0.45],
+    [ax + fw, ay + fh * 0.26 + w2],
+    [ax + fw * 0.9, ay + fh * 0.46 + w2 * 0.9],
+    [ax + fw * 0.98, ay + fh * 0.66 + w1],
+    [ax + fw * 0.82, ay + fh * 0.86 + w2 * 0.8],
+    [ax + 0.15, ay + fh],
   ], wear.flag, wear.flagEdge, 0.5);
 
-  // 旗面受光的上半（一道亮色，让旗有"两层")
   poly(ctx, [
-    [ax + 0.2, ay + 0.15], [ax + fw * 0.62, ay + fh * 0.16],
-    [ax + fw * 0.88, ay + fh * 0.34], [ax + 0.2, ay + fh * 0.42],
+    [ax + 0.2, ay + 0.15], [ax + fw * 0.62, ay + fh * 0.16 + w1 * 0.4],
+    [ax + fw * 0.88, ay + fh * 0.34 + w2 * 0.8], [ax + 0.2, ay + fh * 0.42],
   ], shade(wear.flag, 0.16));
 
-  /*
-   * 旗面上的**符纹**：一道折线 + 一道横（和一格大小的世界语言一致）。
-   */
   const bx = ax + fw * 0.28;
-  const by = ay + fh * 0.3;
+  const by = ay + fh * 0.3 + w1 * 0.25;
   seg(ctx, bx, by, bx + fw * 0.3, by + fh * 0.12, wear.flagEdge, 0.75);
   seg(ctx, bx + fw * 0.3, by + fh * 0.12, bx + fw * 0.22, by + fh * 0.42, wear.flagEdge, 0.75);
   seg(ctx, bx + fw * 0.12, by + fh * 0.05, bx + fw * 0.12, by + fh * 0.5, wear.flagEdge, 0.55);
 
-  /*
-   * 三档：旗面**发光**。这是三档和一二档最明显的差别——
-   * 一格大小看不出"旗上刻了什么"，但看得出"这面旗在亮"。
-   */
   if (wear.flagGlow) {
+    const pulse = ca.active ? 0.08 * (0.5 + 0.5 * ca.breath) + ca.strike * 0.22 : 0;
     ctx.beginPath();
-    ctx.ellipse(ax + fw * 0.5, ay + fh * 0.5, fw * 0.85, fh * 0.85, 0.12, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(170, 234, 228, 0.2)';
+    ctx.ellipse(ax + fw * 0.5, ay + fh * 0.5 + w1 * 0.4, fw * 0.85, fh * 0.85, 0.12, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(170, 234, 228, ${(0.2 + pulse).toFixed(3)})`;
     ctx.fill();
-    for (const [gx, gy] of [[ax + fw * 0.34, ay + fh * 0.7], [ax + fw * 0.66, ay + fh * 0.36]] as const) {
+    for (const [gx, gy] of [[ax + fw * 0.34, ay + fh * 0.7 + w1 * 0.4], [ax + fw * 0.66, ay + fh * 0.36 + w2 * 0.5]] as const) {
       ctx.beginPath();
       ctx.ellipse(gx, gy, 0.62, 0.45, 0, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(232, 254, 250, 0.9)';
@@ -309,16 +296,12 @@ function drawFormationFlag(
     }
   }
 
-  /*
-   * 杆：从手到顶，斜的。**最后画**，压在旗面上（旗挂在杆内侧）。
-   */
   seg(ctx, handX, handY, topX, topY, '#7a6248', 1.25);
   for (const t of [0.3, 0.58]) {
     const px = handX + (topX - handX) * t;
     const py = handY + (topY - handY) * t;
     seg(ctx, px - 0.55, py + 0.22, px + 0.55, py - 0.12, '#5e4a34', 0.4);
   }
-  // 杆头
   if (wear.crown === 'band') {
     seg(ctx, topX - 0.35, topY + 0.5, topX + 0.35, topY + 0.28, wear.band, 1.0);
   } else {
@@ -331,11 +314,11 @@ function drawFormationFlag(
     ctx.stroke();
   }
 
-  // 握杆的手（一小块，压在杆下部）
   poly(ctx, [
     [handX - 0.75, handY - 0.65], [handX + 0.75, handY - 0.55],
     [handX + 0.65, handY + 0.75], [handX - 0.65, handY + 0.65],
   ], SKIN_LIT, EDGE, 0.4);
+  if (ca.flash > 0.1) drawCultFlash(ctx, topX + fw * 0.45, topY + fh * 0.3, ca, 4.2, 'rgba(148, 232, 220, 0.82)', '#f2fffd');
 }
 
 /* ─────────────────────────── 三档入口 ─────────────────────────── */
