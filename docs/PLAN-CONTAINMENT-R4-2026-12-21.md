@@ -3,7 +3,7 @@
 > **进度只看第一节的进度表**；每做完一步就改它。
 > 这份文档写"要做什么、怎么验收"；为什么这么做见 §2 的拍板记录。
 >
-> **当前状态（2026-12-25 晚）**：E 步能力型收容物：S3 幸运儿·第2段 ✅、S4 勺子 ✅、S2 伤害来源上下文 ✅、S5 渡劫者 ✅、S1 随机数收口 ✅ → **下一步 S6 幸运儿·第 1 段（随机重抽，拦截点已就位）**。
+> **当前状态（2026-12-25 晚）**：E 步能力型收容物：S3 幸运儿·第2段 ✅、S4 勺子 ✅、S2 伤害来源上下文 ✅、S5 渡劫者 ✅、S1 随机数收口 ✅、S6 幸运儿·第 1 段（随机重抽）✅ → **E 步能力型收容物全部做完**。
 >
 > **2026-12-24 交接**：A 骨架、B 螺旋路、B2 献祭池、C 物品型（第 9~14 只：万能药瓶 / 法棍 / 甜味空气糖 / 占据面具、以及后来的烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）全部完成 ——
 > **「地形类」和「物品类」两条路都已跑通**。
@@ -66,7 +66,7 @@
 | **S2. 伤害来源上下文** | 伤害出口统一带「来源名」（单位名/技能名/状态名/地形名/能力名/物品名/场名）；状态 tick、地形钩子、技能伤害、法术场、能力直伤逐处补；不传 = 空名（照旧，不算雷/电）；**只加信息不改行为** | 既有 `test:rules` 全绿；「伤害带着来源名」用例；没带名字的老调用行为不变 | ✅ **完成**（2026-12-25；`hurtUnit` / `hurtPhysical` / `api.hurt` / `api.hurtPhysical` / `MarkApi.hurt` 选项加 `sourceName`；`DamagedCtx` / `onBeforeLoseHp` / `onUnitDamaged` 上下文带 `sourceName`；状态 tick（`StatusTickCtx.statusName`）自动以状态名为 `sourceName`；普攻/溅射/反击/反应射击 = 兵种名，攻城溅射 = 攻击者兵种名；修真 `strike()` = 技能名（掌心雷/五雷正法…）；法术留痕（火海/刀山/山河敕令）＝场名；献祭池伤害 = 地形名「献祭池」；测试 `scripts/tests/packs/damage-source-name.test.ts` 5 项全绿；`test:rules` 全绿） |
 | **S5. 渡劫者** | 雷/电来源（S2 的 `sourceName` 含「雷」或「电」，无主不算）：护盾之后剩下的降到 1（`onBeforeLoseHp` 减伤，深度 201），真的掉血才回 10 血（回血不看兵种能不能被治疗）并清空引雷；每回合开始 +1 层「引雷」（`noDecay`、深度 201）；自己回合结束按层数 n：自己吃主伤害 10×n²（物理吃甲）+ 半径 n 覆盖格（核心 `strikeCoverCells`）内**所有单位不分阵营**各吃一份；被雷/电实际伤到后清空引雷；进场纯随机非建筑 | 雷/电降 1 并回 10；非雷不降不清引雷；回合开始 +1 层；回合结束自己+半径内所有人挨；被雷打后清引雷；关包不变 | ✅ **完成**（2026-12-25；新目录 `containment/tribulation/`：`data.ts` / `status.ts`（引雷状态，`noDecay`、深度 201、`registerStatus`）、`abilities.ts`（`isThunderSource` 名字含雷/电即算（「引雷」爆发本身也算，无特例）、回合开始叠层、回合结束 `settleThunderAtTurnEnd` 走核心 `strikeCoverCells`、`thunderReduceCut` / `thunderAfterDamaged`）、`index.ts`（`placeTribulation`、`TRIBULATION_HOOKS`：`onAbilityEnteredFromOutside` 认领 + `onBeforeLoseHp`/`onBeforeLoseHpDepth`(201) + `onUnitDamaged`）；`common/strike-hook.ts` 加注入 `registerContainmentStrikeCover`（核心里 `rules.ts` 注入 `strikeCoverCells`）；`CONTAINMENT_MODULES` / `statuses` / `ANOMALY_MAIN.tribulation` / `manualNotes` / `onUnitDamaged` 串接 / `mergeHooks` 列表都接上；**作者 2026-12-25 晚定：**「引雷」爆发那一下也算雷/电（不加特例）**——它伤到渡劫者自己会触发「降到 1 + 回 10 血 + 清空引雷」；回血也不看兵种能不能被治疗；**踩坑 2**：`onUnitDamaged` 只在真掉血时调（`toHp > 0`），护盾全吃干净就进不来，正好符合约定；新 `scripts/tests/packs/tribulation.test.ts` 14 项全绿；`manual` 已重生（能力 210 条）；`test:rules` 全绿） |
 | **S1. 随机数收口** | 全部随机收进 `rng.ts`，只留一个入口函数（管抽什么/写不写回种子/抽几个 + 重抽拦截器）；`hashPick`/`aiNoise`（ai.ts、ai-v3.ts 各一份）/`nextRandom` 各处/draft/zones/setup/糖果自写哈希/`lootHash` 全改调它；结果逐位不变 | `test:rules` 绿；无 AI 对局结果不变 | ✅ **完成**（2026-12-25；见下方 §9.6 收尾记录） |
-| **S6. 幸运儿·第 1 段（随机重抽）** | 在 S1 的唯一入口拦截：敌人 AI 抽出的动作若让敌人靠近/幸运儿掉血/幸运儿进敌人视野/进敌人射程 → 换下一个随机数重抽，不执行被否定动作，每回合最多 1000 次；只看一步 | 伤到幸运儿的随机动作被换掉；到上限就停；同局面可复现；跑动作一致率 | ⬜ 未完成 |
+| **S6. 幸运儿·第 1 段（随机重抽）** | 在 S1 的唯一入口拦截：敌人 AI 抽出的动作若让敌人靠近/幸运儿掉血/幸运儿进敌人视野/进敌人射程 → 换下一个随机数重抽，不执行被否定动作，每回合最多 1000 次；只看一步 | 伤到幸运儿的随机动作被换掉；到上限就停；同局面可复现；跑动作一致率 | ✅ **完成**（2026-12-25；**逻辑全在收容包** `containment/lucky/reroll.ts` + 口子 `reroll-hook.ts`；核心只开口子：`ai.ts` / `ai-v3.ts` 在「咬得很紧的候选」那一步问 `pickLuckyS6`（整组交给收容包挑）；`ai.ts` 注册 `registerLuckyS6Pick`；收容包 `onTurnStart` 清零每回合 1000 次预算。四种被否：靠近 / 新进视野 / 新进射程 / 打幸运儿。`scripts/tests/packs/lucky-veto.test.ts` 8 项全绿；`test:rules` 1976 项全绿。**注**：作者要求「核心只开口子、代码都在收容包」，所以 `/tmp` 的旧 `setRollVeto` 路线没用上；`rng.ts` 的 `setRollVeto` 仍留给别的用途） |
 
 ---
 

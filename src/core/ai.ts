@@ -1,4 +1,5 @@
 import { aiNoise } from './rng.ts';
+import { pickLuckyS6 } from './containment/lucky/reroll-hook.ts';
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
@@ -7135,11 +7136,19 @@ function aiNextActionCoreInner(
       : Math.max(6, Math.abs(best.v) * 0.25);
   const tied = shortlist.filter((e) => e.v > 0 && best.v - e.v <= band);
   if (tied.length > 1) {
+    /*
+     * 收容包「幸运儿」第 1 段（S6）：核心只开一个口子——**这一组候选整组交给收容包**，
+     * 由收容包自己决定挑哪一个（可能剔掉被否的再重抽）。没开收容包 / 没有幸运儿 /
+     * 没注册钩子 → 收容包返回 undefined，核心照旧用 aiNoise 抽，结果一个数都不变。
+     */
+    const luckyPick = pickLuckyS6(s, tied.map((e) => e.c.action), me);
+    if (luckyPick) return luckyPick;
     const pick = tied[Math.floor(aiNoise(s) * tied.length)];
     if (pick) return pick.c.action;
   }
   return best.c.action;
 }
+
 
 /**
  * 屯兵不动的"守家半径"：单位离自家城超过这么远就算出击。

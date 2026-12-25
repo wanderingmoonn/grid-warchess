@@ -242,6 +242,8 @@ export const CONTAINMENT: Expansion = {
         if (fled > 0) c.api.pushLog(c.state, c.player, `恐惧光环：${fled} 个单位被巨型海鳗吓跑了。`, true);
       }
       EEL_MODULE.hooks.onTurnStart?.(c);
+      // 幸运儿第 1 段（S6）：新回合开始 → 重抽预算清零（拦截器的判断全在收容包 lucky/reroll.ts）
+      LUCKY_HOOKS.onTurnStart?.(c);
       // 甜味空气糖·生物力场维护费：每回合开始从所属金库扣 50 金币
       settleCandyUpkeep(c.state, c.player);
       // 占据面具·吸引光环：每回合开始扫地上的面具，半径 2 内单位被拉近并戴上
