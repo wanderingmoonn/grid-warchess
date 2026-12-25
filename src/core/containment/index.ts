@@ -56,8 +56,8 @@ import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
 import { REALITY_ANCHOR_MODULE, settleAnchorOwner, REALITY_ANCHOR, REALITY_ANCHOR_CART, ANCHOR_AURA_DEPTH } from './reality-anchor/index.ts';
 import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart, settleBouncyBallMovementOnTurnStart, settleBouncyBallOnTurnStart } from './bouncy-ball/index.ts';
 import { DOSSIER_MODULE } from './dossier/index.ts';
-import { LUCKY_MODULE, LUCKY_HOOKS, LUCKY_ABILITY } from './lucky/index.ts';
-import { SPOON_MODULE, SPOON_HOOKS, SPOON_ABILITY } from './spoon/index.ts';
+import { LUCKY_MODULE, LUCKY_HOOKS } from './lucky/index.ts';
+import { SPOON_MODULE, SPOON_HOOKS } from './spoon/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 

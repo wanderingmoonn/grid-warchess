@@ -200,6 +200,37 @@ export function placeItem(
   return { ok: true, state: next };
 }
 
+/**
+ * 上帝模式「能力管理」：往单位身上**加一条能力**（`extraAbilities`，后天永久能力）。
+ *
+ * 免费、不查来源、不查信息深度——上帝模式就是拿来试的。克隆再改（同 placeItem）。
+ * 已经在身上 → 返回 ok（幂等，不重复加）。
+ */
+export function addExtraAbility(s: GameState, unitId: string, abilityId: string): SandboxResult {
+  const target = s.units.find((u) => u.id === unitId);
+  if (!target) return { ok: false, reason: '没有选中单位' };
+  if (!abilityId) return { ok: false, reason: '没有选择能力' };
+  const next = clone(s);
+  const unit = next.units.find((u) => u.id === unitId)!;
+  const list = unit.extraAbilities ?? [];
+  if (!list.includes(abilityId)) unit.extraAbilities = [...list, abilityId];
+  return { ok: true, state: next };
+}
+
+/** 上帝模式「能力管理」：从单位身上**删掉一条能力**（`extraAbilities` 里那一条） */
+export function removeExtraAbility(s: GameState, unitId: string, abilityId: string): SandboxResult {
+  const target = s.units.find((u) => u.id === unitId);
+  if (!target) return { ok: false, reason: '没有选中单位' };
+  const next = clone(s);
+  const unit = next.units.find((u) => u.id === unitId)!;
+  const list = unit.extraAbilities ?? [];
+  if (!list.includes(abilityId)) return { ok: false, reason: '身上没有这条能力' };
+  const rest = list.filter((id) => id !== abilityId);
+  if (rest.length === 0) delete unit.extraAbilities;
+  else unit.extraAbilities = rest;
+  return { ok: true, state: next };
+}
+
 /** 塞物品之后的实例（给界面提示用）——`placeItem` 成功时最后一个 items 就是新放的那件 */
 export function lastPlacedItem(u: Unit): ItemInstance | undefined {
   const list = u.items;

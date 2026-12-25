@@ -23,7 +23,7 @@ import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
-import { activeExpansions, isKnownRuleId } from './core/expansions.ts';
+import { activeExpansions, isKnownRuleId, expansionNameOf, EXPANSIONS } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
 import {
@@ -134,6 +134,7 @@ import {
   utype,
 } from './core/rules.ts';
 import {
+  addExtraAbility,
   addSeatForGod,
   clearUnits,
   deleteUnitsInRect,
@@ -147,6 +148,7 @@ import {
   rectOf,
   rectW,
   removeAt,
+  removeExtraAbility,
   removeSeatWithThings,
   sandboxCityProblem,
   translateUnitsInRect,
@@ -154,6 +156,7 @@ import {
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { itemTableFor, removeItem, itemDefIn } from './core/items.ts';
+import { allAbilities } from './core/ability-registry.ts';
 /*
  * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
  * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
@@ -6793,6 +6796,44 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'god-ability-toggle': {
+      godAbilityPanel = godAbilityPanel === 'manage' ? 'none' : 'manage';
+      render();
+      return;
+    }
+
+    case 'god-ability-add': {
+      /* 上帝模式「细则修改 · 能力管理」：给当前选中单位加一条后天能力（extraAbilities） */
+      const u = selectedUnit(state);
+      const id = el.dataset.id;
+      if (!u || !id) return;
+      const r = addExtraAbility(state, u.id, id);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      const nm = allAbilities().find((a) => a.id === id)?.name ?? id;
+      godApply(r);
+      toast(`已给 ${state.unitTypes[u.type]?.name ?? u.type} 加上「${nm}」`);
+      return;
+    }
+
+    case 'god-ability-del': {
+      /* 上帝模式「细则修改 · 能力管理」：从当前选中单位身上删掉一条后天能力 */
+      const u = selectedUnit(state);
+      const id = el.dataset.id;
+      if (!u || !id) return;
+      const r = removeExtraAbility(state, u.id, id);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      const nm = allAbilities().find((a) => a.id === id)?.name ?? id;
+      godApply(r);
+      toast(`已从 ${state.unitTypes[u.type]?.name ?? u.type} 身上移除「${nm}」`);
+      return;
+    }
+
     case 'god-clear': {
       /* 席位 id 开放后按「这一局在场席位」认（不再只认红蓝两家）：找不到就当 A */
       const who = seatsOf(state).find((seat) => seat === el.dataset.side) ?? 'A';
@@ -10260,6 +10301,9 @@ let godQuery = '';
 let godFieldQuery = '';
 /** 物品增删页的搜索词：按名字搜物品——持有者所在格 + 地上物品所在格在棋盘上框出来 */
 let godItemQuery = '';
+/** 「细则修改」页的能力管理：面板开着没有（'none' / 'manage'）与搜索词（2026-12-25 用户） */
+let godAbilityPanel: 'none' | 'manage' = 'none';
+let godAbilityQuery = '';
 /**
  * 快捷模式：开着的时候按空格直接结束回合。
  *
@@ -10478,6 +10522,36 @@ function godUi() {
     fieldHits: searchUnitTiles(state, activeBoardId, godFieldQuery).length,
     itemQuery: godItemQuery,
     itemHits: searchItemTiles(state, activeBoardId, godItemQuery).length,
+    /* 「细则修改」页的能力管理（2026-12-25 用户）：当前单位身上的能力 + 可加的能力（按来源分组） */
+    abilityPanel: godAbilityPanel,
+    abilitySearch: godAbilityQuery,
+    pickedAbilities: (() => {
+      const u = selectedUnit(state);
+      if (!u) return [];
+      return (u.extraAbilities ?? []).map((id) => {
+        const d = allAbilities().find((a) => a.id === id);
+        return { id, name: d?.name ?? id, summary: d?.summary ?? '' };
+      });
+    })(),
+    abilityGroups: (() => {
+      /* 能力来源：`EXPANSIONS` 里每个包（含子条目）的 abilities → 包名；找不到算「本体/其他」 */
+      const ownerByAbility = new Map<string, string>();
+      for (const e of EXPANSIONS) {
+        for (const a of e.abilities ?? []) if (!ownerByAbility.has(a.id)) ownerByAbility.set(a.id, e.id);
+        for (const r of e.subRules ?? []) for (const a of r.abilities ?? []) if (!ownerByAbility.has(a.id)) ownerByAbility.set(a.id, e.id);
+      }
+      const groups = new Map<string, Array<{ id: string; name: string; summary: string }>>();
+      for (const a of allAbilities()) {
+        const owner = ownerByAbility.get(a.id) ?? 'core';
+        const list = groups.get(owner) ?? [];
+        list.push({ id: a.id, name: a.name, summary: a.summary ?? '' });
+        groups.set(owner, list);
+      }
+      const label = (owner: string): string => (owner === 'core' ? '本体' : expansionNameOf(owner) || owner);
+      return [...groups.keys()]
+        .sort((x, y) => (x === 'core' ? -1 : y === 'core' ? 1 : label(x).localeCompare(label(y), 'zh')))
+        .map((owner) => ({ owner, label: label(owner), items: groups.get(owner)!.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh')) }));
+    })(),
     // 看谁的视野（G7）：'off' 全图 / 某一方的席位
     fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
@@ -11535,7 +11609,7 @@ topbarEl.addEventListener('mouseout', (e) => {
  * 这份逻辑**必须只有一份**：它里面那几条全是从"输入法把字打成乱码"里换来的，
  * 复制一遍就等于把同一个 bug 复制一遍。两个搜索框共用同一个 input 元素生命周期。
  */
-const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search']);
+const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search']);
 
 const isSearchInput = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && SEARCH_ACTS.has(el.dataset.act ?? '');
@@ -11569,6 +11643,7 @@ function applySearchQuery(act: string, value: string): void {
   if (act === 'god-search') godQuery = value;
   else if (act === 'god-field-search') godFieldQuery = value;
   else if (act === 'god-item-search') godItemQuery = value;
+  else if (act === 'god-ability-search') godAbilityQuery = value;
   else if (act === 'action-search') actionQuery = value;
   else recruitQuery = value;
 }

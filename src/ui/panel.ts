@@ -370,7 +370,7 @@ export interface PanelInput {
   /**
    * 上帝模式第一级页签（两级页签）：
    *   · `'normal'`（缺省）= 普通面板 —— 里面是「详情｜背包 / 装备」，也就是非上帝模式看到的东西；
-   *   · `'god'` = 上帝面板 —— 里面是「世界修改｜兵种货架｜物品增删」这些上帝权能。
+   *   · `'god'` = 上帝面板 —— 里面是「世界修改｜兵种货架｜细则修改」这些上帝权能。
    *
    * 只在上帝模式（`godTab !== undefined`）有意义。
    */
@@ -389,7 +389,7 @@ export interface PanelInput {
    */
   godWorld?: string;
   /**
-   * 「物品增删」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用。
+   * 「细则修改」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用。
    */
   godItems?: string;
   /**
@@ -1238,13 +1238,13 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     return [subTop, ...cards];
   }
 
-  // 上帝面板：二级页签 = 世界修改 / 兵种货架 / 物品增删
+  // 上帝面板：二级页签 = 世界修改 / 兵种货架 / 细则修改（2026-12-25 用户：物品增删改名，并加能力管理）
   const tab = (key: 'shelf' | 'world' | 'items', label: string) =>
     `<button type="button" role="tab" class="chip${godTab === key ? ' active' : ''}" aria-selected="${godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
   const tabRow: PanelCard = {
     key: 'god-tabs',
     html: `<div class="card god-tabs" role="tablist" aria-label="上帝面板页签">
-      ${tab('world', '世界修改')}${tab('shelf', '兵种货架')}${tab('items', '物品增删')}
+      ${tab('world', '世界修改')}${tab('shelf', '兵种货架')}${tab('items', '细则修改')}
     </div>`,
   };
   const footer = cards.find((c) => c.key === 'footer');

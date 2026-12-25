@@ -7183,6 +7183,35 @@ check('上帝模式：默认两边我都打，点棋盘是走子不是落子', (
   assert.equal(saved().units.length, 1, '这是走子，不该顺手在那一格又落一个兵');
 });
 
+check('上帝模式「细则修改 · 能力管理」：选中单位 → 点开「能力管理」→ 加一条能力、再删掉（2026-12-25）', () => {
+  const st = godArena(8410);
+  st.config.expansionIds = ['containment'];
+  st.unitTypes = { ...st.unitTypes };
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) => d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const savedUnit = () => (JSON.parse(durableMatchText(w)!) as { units: Array<{ id: string; extraAbilities?: string[] }> }).units.find((x) => x.id === 'p1')!;
+  try {
+    click('.unit[data-id="p1"]');
+    godTab('items', d);
+    const btn = d.querySelector<HTMLElement>('[data-act="god-ability-toggle"]');
+    assert.ok(btn, '选中单位时「细则修改」页有「能力管理」按钮');
+    assert.ok((d.querySelector('.card-title')?.textContent ?? '').includes('细则修改'), '页签改名为「细则修改」');
+    btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const add = d.querySelector<HTMLElement>('[data-act="god-ability-add"][data-id="lucky"]');
+    assert.ok(add, '点开后能列出可加的能力');
+    add!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(savedUnit().extraAbilities, ['lucky'], '加上能力后单位 extraAbilities 里有了 lucky');
+    const del = d.querySelector<HTMLElement>('[data-act="god-ability-del"][data-id="lucky"]');
+    assert.ok(del, '已带能力旁有「移除」按钮');
+    del!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal((savedUnit().extraAbilities ?? []).length, 0, '删掉后 extraAbilities 清净');
+  } finally {
+    w.close();
+  }
+});
+
 check('上帝模式「物品增删」：点「移除」不再报错（state 带带函数的物品表也能克隆）', () => {
   /* 点移除报「The object can not be cloned.」——因为直接 structuredClone(state)
      撞上了 itemTable 里的函数。先摘表再克隆、克隆完拼回来。 */
@@ -8082,7 +8111,7 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
 
-  // ① 两级页签：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜物品增删
+  // ① 两级页签：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜细则修改（2026-12-25 改名）
   const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
   assert.deepEqual(
     Array.from(topTabs).map((t) => (t.textContent ?? '').trim()),
@@ -8093,7 +8122,7 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
   assert.deepEqual(
     Array.from(tabs).map((t) => (t.textContent ?? '').trim()),
-    ['世界修改', '兵种货架', '物品增删'],
+    ['世界修改', '兵种货架', '细则修改'],
     '上帝面板下三颗二级页签',
   );
 
