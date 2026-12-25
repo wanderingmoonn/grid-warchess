@@ -119,7 +119,7 @@ import { injectKillGate } from './containment/common/kill-hook.ts';
 import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindApplied } from './containment/common/mind-hook.ts';
 import { injectMindAction } from './containment/common/mind-action-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
-import { registerContainmentCanStrike, registerContainmentSeesTarget } from './containment/common/strike-hook.ts';
+import { registerContainmentCanStrike, registerContainmentSeesTarget, registerContainmentStrikeCover } from './containment/common/strike-hook.ts';
 import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
 import { hidesTerrainInFog } from './blackout.ts';
@@ -11781,6 +11781,8 @@ registerCanStrike((s, attacker, target) => canStrike(s, attacker, target));
 /** 给收容包能力用的「能不能打到」（同一把尺子：canStrike；2026-12-25 幸运儿「敌人视野里多目标时不可选」用） */
 registerContainmentCanStrike((s, attacker, target, opts) => canStrike(s, attacker, target, opts));
 registerContainmentSeesTarget((s, viewer, target) => unitSeesTarget(s, viewer, target));
+/** 给收容包能力用的「溅射覆盖格」（和兵种攻击的溅射同一张图；渡劫者回合结束那一下用） */
+registerContainmentStrikeCover((g, a, hit, radius, line) => strikeCoverCells(g, a, hit, radius, line));
 
 /**
  * 遍历这一方的视野来源：每个自己的兵（带 unit），每座自己的城的每一格。

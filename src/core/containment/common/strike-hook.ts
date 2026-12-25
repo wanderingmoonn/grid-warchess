@@ -42,3 +42,42 @@ export function registerContainmentSeesTarget(fn: (s: GameState, viewer: Unit, t
 export function containmentSeesTarget(s: GameState, viewer: Unit, target: Unit): boolean | null {
   return seer ? seer(s, viewer, target) : null;
 }
+
+/**
+ * 核心的**溅射覆盖格**（`heat.ts` 的 `strikeCoverCells`）：以 `hit` 为中心、曼哈顿半径 `radius` 的
+ * 菱形格（`line` = 直线溅射时只取那条射线）。渡劫者回合结束那一下"以自己为中心、半径 n 的溅射"
+ * 直接复用它，和兵种攻击的溅射画同一张图（2026-12-25 R4 E 步 S5）。
+ *
+ * 参数和核心一模一样：`g` 是某一张图的 `{w,h}`（不是 GameState），`attacker` 只用到它的 x/y。
+ */
+let cover: ((g: { w: number; h: number }, a: { x: number; y: number }, hit: { x: number; y: number }, radius: number, line: boolean) => number[]) | null = null;
+
+export function registerContainmentStrikeCover(fn: (g: { w: number; h: number }, a: { x: number; y: number }, hit: { x: number; y: number }, radius: number, line: boolean) => number[]): void {
+  cover = fn;
+}
+
+/** 没有注入时退化成本地算菱形（和 `strikeCoverCells` 的 d<=radius 落点一致；line 时没法算射线 → 按非直线） */
+export function containmentStrikeCover(
+  g: { w: number; h: number },
+  a: { x: number; y: number },
+  hit: { x: number; y: number },
+  radius: number,
+  line: boolean,
+): number[] {
+  if (cover) return cover(g, a, hit, radius, line);
+  const out: number[] = [hit.y * g.w + hit.x];
+  if (radius <= 0) return out;
+  const seen = new Set<number>(out);
+  for (let ty = hit.y - radius; ty <= hit.y + radius; ty++) {
+    for (let tx = hit.x - radius; tx <= hit.x + radius; tx++) {
+      if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h) continue;
+      if (Math.abs(tx - hit.x) + Math.abs(ty - hit.y) > radius) continue;
+      const i = ty * g.w + tx;
+      if (seen.has(i)) continue;
+      seen.add(i);
+      out.push(i);
+    }
+  }
+  void a; void line;
+  return out;
+}

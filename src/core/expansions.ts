@@ -742,8 +742,6 @@ export interface ExpansionHooks {
     sourceAbility?: string;
     /** 这一下伤害的**来源名字**（2026-12-25 R4 E 步 S2）：单位名 / 技能名 / 状态名 / 地形名 / 能力名 / 物品名 / 场名 */
     sourceName?: string;
-    /** 这一下是不是「内源损耗」（中毒/腐烂/维护费…）——同 hurtUnit 的 attrition */
-    attrition?: boolean;
   }) => number;
   /**
    * `onBeforeLoseHp` 这条减伤自己的**信息深度**。
