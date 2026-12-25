@@ -17843,10 +17843,15 @@ await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中�
   const { w, debug, saved, act, click, tab , start } = extractWindow(emptyProfile(), raw);
   await start();
   try {
-    const s = debug.state();
+    /* 续盘的恢复是异步的（从 raw 重建局面会 `state = next` 换掉对象引用）：
+     * 循环里必须每次重新 `debug.state()` 取当前局面——只取一次拿的是旧对象，
+     * 永远读不到恢复后的 lootKeys（这就是这条例「偶发失败」的根因，2026-12-25）。 */
+    let s = debug.state();
     assert.equal(s.picked, undefined, '箱子不再记 picked 账');
-    // 续盘的恢复是异步的（从 raw 重建局面），等 lootKeys 回家再断言
-    for (let i = 0; i < 40 && s.lootKeys === undefined; i++) await new Promise((r) => setTimeout(r, 25));
+    for (let i = 0; i < 40 && s.lootKeys === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = debug.state();
+    }
     assert.equal(s.lootKeys, 1 + zoneScenario(EXTRACT_ZONES[4], saved().run!.seed).mutator.bonusKeys);
     assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*战区侦察/);
     const unit = s.units.find(u => (u.items ?? []).some((it: { slot: string }) => it.slot === 'gear') && u.rosterUid)!;
