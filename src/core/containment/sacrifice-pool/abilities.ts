@@ -58,4 +58,7 @@ export const REAPER_TRAIL_ABILITY_DEF: AbilityDef = {
   name: '收割者的足迹',
   summary: '收割者走过的地形都会变成献祭池。',
   group: 'move',
+  /* 信息深度 1：和「献祭」同深度（作者定）——收割者留池是献祭池自己的事，
+   * 比普通强、比所有异常场（螺旋路 1000 / 献祭池 100）都浅。 */
+  infoDepth: 1,
 };
