@@ -1375,8 +1375,12 @@ function skillBlock(
   const rows: string[] = [];
   for (const u of units) {
     const def = utype(s, u.type);
-    if (!skillsOf(s, u) || skillsOf(s, u).length === 0) continue;
-    for (const k of activeSkillsOf(s, u)) {
+    /* 不能拿 `skillsOf(s, u)`（兵种天赋技能）当入口守卫：物品/能力授予的技能
+     * （如牧民的「资料卷」→ 能力「资料卷持有者」→ 技能「翻阅」）不在天赋技能表里，
+     * 会把整个技能区跳过。`activeSkillsOf` 已经并入了这些授予的技能，直接空就跳过。 */
+    const skills = activeSkillsOf(s, u);
+    if (skills.length === 0) continue;
+    for (const k of skills) {
       /*
        * 「待放」那一页只要两样：作者标了 `mustCast`，而且**此刻就绪**。
        * 没就绪的不列——这一页的语义是"现在该你出手了"，不是"技能一览"；

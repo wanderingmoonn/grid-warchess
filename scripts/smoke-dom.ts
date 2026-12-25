@@ -1305,6 +1305,28 @@ check('单位被打掉之后，它的节点要从盘上摘掉', () => {
   }
 });
 
+check('侧栏：没有天赋技能的单位，捡到物品/能力授予的技能也要画出来（资料卷 → 翻阅）', () => {
+  /* 用户 2026-12-25 报：牧民捡起「资料卷」后看不到「翻阅」。
+   * 根因：侧栏技能区的入口守卫拿 `skillsOf`（兵种天赋技能）判"有没有技能"，
+   * 牧民的「翻阅」是物品 → 能力（资料卷持有者）→ 技能（翻阅）给的，不在天赋表里，
+   * 整块技能区被跳过。改：守卫改用 activeSkillsOf（已并入授予的技能）。 */
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['containment'] }, 425);
+  const u = st.units.find((x) => x.owner === 'A');
+  assert.ok(u, '建局该有 A 方单位');
+  addItem(st, u!, 'dossier');
+  const host = doc.createElement('div');
+  renderPanel(host, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: st.units.find((x) => x.id === u!.id)!,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+  });
+  const text = (host.textContent ?? '').replace(/\s+/g, ' ');
+  assert.ok(text.includes('翻阅'), `捡了资料卷的 ${u!.type} 要能看到「翻阅」：${text.slice(0, 300)}`);
+});
+
 check('侧栏：内容没变就不重写，变了必须重写', () => {
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 808);
