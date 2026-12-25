@@ -70,7 +70,7 @@ export * from './eel/index.ts';
 export * from './spiral-road/index.ts';
 export * from './sacrifice-pool/index.ts';
 export * from './candy/index.ts';
-export { HALVING_RULE } from './halving/rule.ts';
+export { HALVING_RULE, HALVING_ABILITY_DEF, HALVING_ABILITIES, HALVING_ABILITY, HALVING_DEPTH, halvingVetoByAnchor, isHalvingVetoed, halvingOnIncomeSettled } from './halving/rule.ts';
 export { NORMAL_RULE, NORMAL, NORMAL_ABILITY, NORMAL_DEPTH, NORMAL_QUIET_ROUNDS } from './normal/index.ts';
 export * from './dawn-time/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';

@@ -77,8 +77,9 @@ function anchorSources(s: GameState): Array<{ u: Unit; radius: number; depth: nu
 }
 
 /** 这个位置（按格子口径）覆盖它的锚里「最深的光环深度」；没有锚 → 0。
- *  `footprint` = 要落在这格的单位占地（生成前用）。 */
-function anchorDepthAt(s: GameState, board: string, x: number, y: number, footprint = 1): number {
+ *  `footprint` = 要落在这格的单位占地（生成前用）。
+ *  （2026-12-25：导出成 `anchorDepthAtCell`，半衰期的全城覆盖裁决也要按格子查深度。） */
+export function anchorDepthAtCell(s: GameState, board: string, x: number, y: number, footprint = 1): number {
   const n = Math.max(1, Math.floor(footprint));
   let best = 0;
   for (const { u: src, radius, depth } of anchorSources(s)) {
@@ -154,17 +155,17 @@ export function realityAnchorReject(c: {
     /* 生成单位前裁决（2026-12-24）：光环按**格子**判——生成前还没有真单位 */
     const board = boardIdOf(c.target);
     const fp = footprintOf(c.state, c.target.type);
-    const depth = anchorDepthAt(c.state, board, c.target.x, c.target.y, fp);
+    const depth = anchorDepthAtCell(c.state, board, c.target.x, c.target.y, fp);
     return depth > 0 && d < depth;
   }
   if (c.kind === 'item-spawn') {
     /* 生成物品前裁决（2026-12-24 晚）：同样按**格子**判（物品只有落点一个坐标，占地按 1×1） */
     const board = boardIdOf(c.target);
-    const depth = anchorDepthAt(c.state, board, c.target.x, c.target.y, 1);
+    const depth = anchorDepthAtCell(c.state, board, c.target.x, c.target.y, 1);
     return depth > 0 && d < depth;
   }
   /* 状态施加可以落在 hp=0 的单位身上（死亡终结的「身后事」）——按格子判，不看 hp */
-  return anchorAuraForTarget(c.state, c.target, c.kind) && d < anchorDepthAt(c.state, boardIdOf(c.target), c.target.x, c.target.y, footprintOf(c.state, c.target));
+  return anchorAuraForTarget(c.state, c.target, c.kind) && d < anchorDepthAtCell(c.state, boardIdOf(c.target), c.target.x, c.target.y, footprintOf(c.state, c.target));
 }
 
 /** 测试/调试：这条能力是不是稳定锚的光环能力 */

@@ -46,7 +46,7 @@ export {
   ANCHOR_ABSORB_DEPTH,
   absorbDeadlyAnchorDamageDepth,
 } from './ruin.ts';
-export { realityAnchorReject, inRealityAnchorAura, inRealityAnchorAuraAt, ANCHOR_AURA_ABILITY_IDS } from './aura.ts';
+export { realityAnchorReject, inRealityAnchorAura, inRealityAnchorAuraAt, anchorDepthAtCell, ANCHOR_AURA_ABILITY_IDS } from './aura.ts';
 export { anchorOwnerNearest, settleAnchorOwner } from './placement.ts';
 export {
   anchorDepthOf,
