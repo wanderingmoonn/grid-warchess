@@ -80,7 +80,7 @@ data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
 | 地形型 | `terrainDefs`（`owner:'containment'`）+ `abilities` + `hooks` | 地形能力 `mount:'terrain'` + `terrainHooks`；跨格钩子走 `hooks` |
 | 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品写 `ability` 指到自己的**能力**；物品向钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`（见 §5） |
 | 世界规则型 | `subRules` 子条目（`containment/<名字>/rule.ts` 导出 `Expansion`）+ 它的 `hooks` | 已做完 4 条（半衰期 / 破晓之时 / 常态 / 死亡终结）；加进 `proving-rule.ts` 的 `CONTAINMENT_SUB_RULES`；见 `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` |
-| 能力型 | `abilities` + `hooks`（`units: []`） | 还没做过（R4 E 行）——做之前先看 §5 |
+| 能力型 | `abilities` + `hooks`（`units: []`）+ `hooks.onAbilityEnteredFromOutside` 认领进场 | 已跑通（R4 E 行）：幸运儿 `lucky/`、勺子 `spoon/`（2026-12-25）——两条规矩：① `onAbilityEnteredFromOutside` 必须返回 `true`（认领这次纳入，否则核心走「默认落地」兜底）；② 模块里带这个钩子时，`buildUnfieldedCandidates` 会把它 `abilities` 里的每条能力自动登记成一只收容物（主形态 `ANOMALY_MAIN[能力id] = {kind:'ability', id}`） |
 
 ### 第 1 步：建文件夹（一物一文件夹）
 

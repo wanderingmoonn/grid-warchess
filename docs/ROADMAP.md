@@ -37,6 +37,8 @@
       │  R4 无兵种收容物：地形类（螺旋路 / 献祭池）+ 物品类（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）**全部做完**（2026-12-23）
       │  → docs/HANDOVER-CONTAINMENT-2026-12-23.md · 进度表 → docs/PLAN-CONTAINMENT-ITEMS-2026-12-22.md §一
       │  R4 D 世界规则型收容物 **全部做完**（2026-12-24~25）：D1 半衰期 ✅、D2 破晓之时 ✅、D3 常态 ✅、D4 死亡终结 ✅；F 步清理验收探针 ✅、G 步收尾 ✅（`npm run ci` 退出码 0，2026-12-25）
+      │  R4 E 能力型收容物 **进行中**（2026-12-25）：S3 幸运儿·第2段 ✅、S4 勺子 ✅；**下一步 S2 伤害来源上下文** → S5 渡劫者 → S1 随机数收口 → S6 幸运儿·第1段（随机重抽）
+      │  → 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一「E 步进度表」· 方案 §九
       │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │

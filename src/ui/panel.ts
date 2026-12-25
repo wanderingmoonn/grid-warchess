@@ -1208,7 +1208,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    *
    *   第一级：普通面板｜上帝面板
    *   普通面板 → 详情｜背包 / 装备（就是非上帝模式看到的单位页签）
-   *   上帝面板 → 世界修改｜兵种货架｜物品增删
+   *   上帝面板 → 世界修改｜兵种货架｜细则修改
    *
    * 老字段 `godTab` 的取值不变（`'panel'` = 当前在「普通面板」；其余 = 上帝面板里的某一页）。
    * 下面把两级页签的按钮都拼在顶部（第一级一行，第二级第二行）。
@@ -1781,7 +1781,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
     parts.push('<div class="hint">背包是空的。</div>');
   }
 
-  /* 装甲装配（原来 `armorBlock` 那一整块；上帝模式不显示——装模块走「物品增删」页） */
+  /* 装甲装配（原来 `armorBlock` 那一整块；上帝模式不显示——装模块走「细则修改」页） */
   if (s.config.godMode !== true) {
     const armor = armorBlock(s, u, mine);
     if (armor) parts.push(`<div class="pack-armor">${armor}</div>`);

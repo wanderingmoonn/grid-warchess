@@ -113,7 +113,7 @@ export interface GodUi {
   /** 场上搜索命中的格子数（0 = 没搜或没命中；给搜索框旁边的计数用） */
   fieldHits?: number;
   /**
-   * **物品搜索词**（2026-12-24 用户）：在「物品增删」里按名字搜物品——持有这件物品的单位、
+   * **物品搜索词**（2026-12-24 用户）：在「细则修改」里按名字搜物品——持有这件物品的单位、
    * 以及落在地上的这件物品所在格子会被框出来。
    */
   itemQuery?: string;
@@ -157,7 +157,7 @@ export interface GodUi {
    */
   pickedUnit?: { id: string; name: string } | null;
   /**
-   * 当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
+   * 当前选中单位背包里的物品（给「细则修改」页签列出来 + 「移除」按钮用）。
    * 没有选中/没有物品 → 空数组。
    */
   pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number; active?: boolean; consumable?: boolean }>;
@@ -166,12 +166,12 @@ export interface GodUi {
    */
   /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
   /**
-   * 「物品增删」页里被收起来的来源组（按物品来源分类、可展开可收起）。
+   * 「细则修改」页里被收起来的来源组（按物品来源分类、可展开可收起）。
    * 键 = 物品的 `owner`（或 `'core'`）。空/不传 = 全展开。
    */
   itemGroupsClosed?: ReadonlySet<string>;
   /**
-   * 当前选中的**空地**（上帝模式「物品增删」选中空地时改「落地的物品」——
+   * 当前选中的**空地**（上帝模式「细则修改」选中空地时改「落地的物品」——
    * 那一格 `state.drops` 里的 `item:<id>` 条目）。没选单位而有选中格时给。
    * 不传 = 没选中空地。
    */
@@ -450,7 +450,7 @@ function godSearchBox(q: string, shown: number, total: number): string {
 
 /**
  * 场上搜索框（2026-12-24 用户）：输入名字 → 把场上匹配到的单位所在格框出来
- * （货架页用 `god-field-search`，物品增删页用 `god-item-search`）。
+ * （货架页用 `god-field-search`，细则修改页用 `god-item-search`）。
  *
  * 输入法组字保护和货架搜索框共用（`main.ts` 的 `SEARCH_ACTS` 里登记）。
  * 值用 `ui.fieldQuery ?? ''` 回填，重绘后字还在。
@@ -712,17 +712,7 @@ export function godWorldHtml(ui: GodUi): string {
 
 
 /**
- * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
- *
- * 三段：
- *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
- *   2. 本局 `state.itemTable` 的全部物品（按槽位分组，每件「＋塞入」按钮 → `god-item`）；
- *   3. 没选中时提示"先在棋盘上选中一个单位"。
- *
- * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
- */
-/**
- * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
+ * 「细则修改」页签（2026-12-25 由「物品增删」改名；见 `ui/ability-edit.ts` 的能力管理弹窗）。
  *
  * 三段：
  *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
@@ -751,7 +741,7 @@ function godAbilityBlock(ui: GodUi): string {
 
 export function godItemsHtml(ui: GodUi): string {
   const s = ui.state;
-  /* hidden 的测试物品（`ItemDef.hidden`）不该出现在上帝模式「物品增删」面板里 */
+  /* hidden 的测试物品（`ItemDef.hidden`）不该出现在上帝模式「细则修改」面板里 */
   const items = Object.values(s.itemTable ?? {}).filter((d) => d.hidden !== true);
   if (items.length === 0) {
     return `<div class="card">
@@ -779,7 +769,7 @@ export function godItemsHtml(ui: GodUi): string {
     return srcLabel(a).localeCompare(srcLabel(b), 'zh');
   });
   /*
-   * 物品增删不只看单位背包——**点空地时改的是「落地的物品」**：
+   * 细则修改不只看单位背包——**点空地时改的是「落地的物品」**：
    * 选中空地（没有选中单位）→ 本格 `state.drops` 里的 `item:` 掉落列出来、每件「移除」；
    * 下面「塞物品」的按钮落到这一格（`data-act="god-drop-item"`）。
    * 选中单位 → 还是原来的「背包」；两者都没选 → 提示。
