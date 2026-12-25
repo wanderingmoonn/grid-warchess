@@ -75,6 +75,17 @@ export function run() {
     assert.equal(a.hp, 19, '降到 1 后回 10（10-1+10=19）');
   });
 
+  test('回血不看兵种能不能被治疗：机械兵种吃雷也会回 10 点', () => {
+    const s = flat();
+    // 找一个不可治疗的兵（很多机械是 healable:false；这里直接把民兵标成不可治疗）
+    s.unitTypes = { ...s.unitTypes, militia: { ...s.unitTypes.militia, healable: false } };
+    const a = place2(s, 'A', 'militia', 5, 5);
+    a.extraAbilities = [TRIBULATION_ABILITY];
+    a.hp = 10;
+    abilityApi.hurt(s, a, 20, { sourceName: '掌心雷' });
+    assert.equal(a.hp, 19, '不可治疗的兵也照回 10（降到 1 后 10-1+10=19）');
+  });
+
   test('不是雷/电的来源：照常掉血，也不会清掉引雷', () => {
     const s = flat();
     const a = place2(s, 'A', 'militia', 5, 5);
@@ -99,39 +110,31 @@ export function run() {
 
   test('回合开始叠 1 层引雷；自己回合结束时按层数结算：自己吃主伤害、半径内所有单位（不分阵营）各吃一份', () => {
     const s = flat();
-    // 血拉厚一点：2 层引雷 40 点必死（不然「自己吃主伤害」那条看不到"掉血了"）
+    // 血拉厚一点：引雷爆发自己那一份会被渡劫者「降到 1 + 回 10」（它就含「雷」），
+    // 所以自己那份净变化反而是回血；旁边的人吃全额 10×n²。
     const a = place2(s, 'A', 'militia', 5, 5); a.maxHpBonus = 60; a.hp = 88;
     const foe = place2(s, 'B', 'militia', 6, 5); foe.maxHpBonus = 60; foe.hp = 88; // 距离 1（敌方）
     const ally = place2(s, 'A', 'militia', 6, 6); ally.maxHpBonus = 60; ally.hp = 88; // 距离 2（友方）
     const far = place2(s, 'B', 'militia', 12, 12); far.maxHpBonus = 60; far.hp = 88;
     a.extraAbilities = [TRIBULATION_ABILITY];
     a.status = { [TRIBULATION_STATUS]: 1 };
-    // A（先手）回合 → A 结束（a 的回合末结算：层数 1 → 自己 + 半径 1 的 foe）
+    // A（先手）回合 → A 结束：a 的回合末结算（层数 1）→ 自己那份降到 1 点，再回 10；同时引雷被清空
     let cur = applyAction(s, { type: 'END_TURN' }).state;
-    assert.equal(thunderStacksOf(cur.units.find((u) => u.id === a.id)), 1, '回合结束结算不清空引雷（不是「雷/电攻击」）');
-    // B 结束 → A 开始：a 的回合开始 +1 层（1 → 2）
+    assert.equal(thunderStacksOf(cur.units.find((u) => u.id === a.id)), 0, '引雷爆发伤到自己也清空引雷（不是特例）');
+    // B 结束 → A 开始：a 的回合开始 +1 层（0 → 1）
     cur = applyAction(cur, { type: 'END_TURN' }).state;
     const aAfterStart = cur.units.find((u) => u.id === a.id);
-    assert.equal(thunderStacksOf(aAfterStart), 2, '回合开始叠 1 层（1→2）');
-    // A 结束 → a 的回合末结算（n=2 → 半径 2：自己 + foe(1) + ally(2)）
+    assert.equal(thunderStacksOf(aAfterStart), 1, '回合开始叠 1 层（0→1）');
     const before = {
-      self: aAfterStart.hp,
       foe: cur.units.find((u) => u.id === foe.id).hp,
       ally: cur.units.find((u) => u.id === ally.id).hp,
       far: cur.units.find((u) => u.id === far.id).hp,
     };
+    // A 结束 → a 的回合末结算（n=1 → 半径 1：自己 + foe）
     cur = applyAction(cur, { type: 'END_TURN' }).state;
-    const after = {
-      self: cur.units.find((u) => u.id === a.id)?.hp,
-      foe: cur.units.find((u) => u.id === foe.id)?.hp,
-      ally: cur.units.find((u) => u.id === ally.id)?.hp,
-      far: cur.units.find((u) => u.id === far.id)?.hp,
-    };
-    // 物理伤害吃护甲 → 掉多少不一定，但「该挨的掉了、不该挨的没掉」是规则
-    assert.ok(after.self < before.self, '自己吃主伤害');
-    assert.ok(after.foe < before.foe, '半径内的敌人挨溅射');
-    assert.ok(after.ally < before.ally, '半径内的友军也挨溅射（不分阵营）');
-    assert.equal(after.far, before.far, '半径外的单位不挨');
+    assert.ok(cur.units.find((u) => u.id === foe.id).hp < before.foe, '半径内的敌人挨溅射（满额 10×n²）');
+    assert.equal(cur.units.find((u) => u.id === ally.id).hp, before.ally, '半径 1 够不着距离 2 的友军');
+    assert.equal(cur.units.find((u) => u.id === far.id).hp, before.far, '半径外的单位不挨');
   });
 
   test('回合结束结算：半径 1 只够得着紧邻的，够不着斜对角（距离 2）', () => {
@@ -147,6 +150,36 @@ export function run() {
     const cur = applyAction(s, { type: 'END_TURN' }).state;
     assert.ok(cur.units.find((u) => u.id === near.id).hp < nearBefore, '紧邻的（距离 1）挨打');
     assert.equal(cur.units.find((u) => u.id === diag.id).hp, diagBefore, '斜对角（距离 2）够不着');
+  });
+
+  test('引雷爆发就是「引雷」这个来源：伤到渡劫者自己 → 降到 1 点并回 10 点血（不需要排除自己）', () => {
+    const s = flat();
+    const a = place2(s, 'A', 'militia', 5, 5);
+    a.extraAbilities = [TRIBULATION_ABILITY];
+    a.hp = 20;
+    a.status = { [TRIBULATION_STATUS]: 3 }; // 3 层 → 90 点（吃甲后 83）：若照原样会直接打死
+    const cur = applyAction(s, { type: 'END_TURN' }).state; // A 先手 → A 结束 → a 的回合末结算
+    const after = cur.units.find((u) => u.id === a.id);
+    assert.ok(after, 'a 还活着（90 点的伤害被降到 1 点，没被打死）');
+    // 20 - 1（剩 1 点伤害）+ 10（回血）= 29，再封顶到 28
+    assert.equal(after.hp, 28, '降到 1 点后回 10，血回到上限');
+    // 伤到自己后引雷被清空（这一轮结束时的层数归零 → 下一个回合开始叠的 1 层是新的）
+    // 这里场上只剩 a 一家：A 回合结束连着 A 的下个回合开始，所以看到的是「又叠上的 1 层」而不是旧层数
+    assert.equal(thunderStacksOf(after), 1, '旧层数被清空，只剩下一回合新叠的 1 层（不是原来的 3）');
+  });
+
+  test('回合结束结算：半径 n 内**不分阵营**的所有单位各吃一份（2 层 → 距离 2 的友军也挨）', () => {
+    const s = flat();
+    const a = place2(s, 'A', 'militia', 5, 5); a.maxHpBonus = 60; a.hp = 88;
+    const ally = place2(s, 'A', 'militia', 6, 6); ally.maxHpBonus = 60; ally.hp = 88; // 距离 2 的友军
+    const far = place2(s, 'B', 'militia', 12, 12); far.maxHpBonus = 60; far.hp = 88;
+    a.extraAbilities = [TRIBULATION_ABILITY];
+    a.status = { [TRIBULATION_STATUS]: 2 }; // 2 层 → 半径 2
+    const allyBefore = ally.hp;
+    const farBefore = far.hp;
+    const cur = applyAction(s, { type: 'END_TURN' }).state; // A 先手 → A 结束 → 结算（n=2）
+    assert.ok(cur.units.find((u) => u.id === ally.id).hp < allyBefore, '半径 2 够得着友军 → 友军也挨');
+    assert.equal(cur.units.find((u) => u.id === far.id).hp, farBefore, '半径外的单位不挨');
   });
 
   test('进场：纯随机挑一个非建筑单位（不排除已带能力的）', () => {

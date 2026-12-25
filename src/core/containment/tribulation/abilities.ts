@@ -2,9 +2,12 @@
  * 「渡劫者」的能力定义（信息深度 201）与它的几条规则（2026-12-25 R4 E 步 S5）。
  *
  * 规则拆开：
- *   ① 「雷 / 电」来源判定：`isThunderSource(sourceName)` —— 名字里含「雷」或「电」就算。
+ *   ① 「雷 / 电」来源判定：`isThunderSource(sourceName)` —— 名字里含「雷」或「电」就算，不区分来源是谁。
  *      名字来自 S2 的 `sourceName`（单位名 / 技能名 / 状态名 / 地形名 / 能力名 / 物品名 / 场名）。
  *      无主伤害（没有 sourceName）不算。
+ *      「引雷」回合末爆发那一下的来源名就叫「引雷」——它也算雷/电，所以它会伤到自己时触发
+ *      渡劫者自己的「降到 1 + 回 10 血 + 清空引雷」（作者 2026-12-25：这个状态叫「引雷」,
+ *      就是要自己能清除自己的，不加特例）。
  *   ② 减伤「降到 1」：走扩展钩子 `onBeforeLoseHp`（位置在护盾之后、扣血之前）。
  *      返回「减掉 amount - 1」= 把剩下的压到 1。深度 201。
  *   ③ 回 10 血 + 清引雷：走扩展钩子 `onUnitDamaged`（真的掉了血才调，被护盾全吃掉不调）。
@@ -22,23 +25,17 @@ import { putStatusFromExtension } from '../../statuses.ts';
 import { TRIBULATION_ABILITY, TRIBULATION_DEPTH, TRIBULATION_STATUS } from './data.ts';
 import { containmentStrikeCover } from '../common/strike-hook.ts';
 
-/** 「引雷」爆发本身的来源名（`onBeforeLoseHp` 靠它认出"这一下是引雷自己结算的"） */
+/** 「引雷」爆发这一下的来源名（它就是「引雷」这个名字本身——不是特例） */
 export const THUNDER_BURST_SOURCE = '引雷';
 
-/** 名字里含「雷」或「电」就算雷/电来源（2026-12-25 作者定） */
+/**
+ * 名字里含「雷」或「电」就算雷/电来源（2026-12-25 作者定）。
+ * 不区分外来还是自己：「引雷」爆发那一下来源名就叫「引雷」，同样算。
+ * （作者 2026-12-25 晚：这个状态叫「引雷」就是要自己能清除自己的，不要特例。）
+ */
 export function isThunderSource(name: string | undefined | null): boolean {
   if (!name) return false;
   return name.includes('雷') || name.includes('电');
-}
-
-/**
- * 这个来源算不算「外来的雷/电」（能触发渡劫者的降 1 + 回血 + 清引雷）。
- * 「引雷」自己回合末的那一下虽然叫"引雷"，但不是外来一击：不算——
- * 否则自己结算会把身上的引雷清掉（层数永远叠不起来），还会把自己再回 10 血。
- */
-export function isExternalThunderSource(name: string | undefined | null): boolean {
-  if (!isThunderSource(name)) return false;
-  return name !== THUNDER_BURST_SOURCE;
 }
 
 /** 这个单位身上「引雷」的层数（没有 = 0） */
@@ -79,12 +76,14 @@ export function settleThunderAtTurnEnd(s: GameState, self: Unit, api: AbilityApi
   if (n <= 0) return null;
   const raw = 10 * n * n;
   const name = s.unitTypes[self.type]?.name ?? self.type;
-  // ① 自己吃主伤害（物理、吃护甲）
+  // ① 自己吃主伤害（物理、吃护甲）；来源名就是「引雷」自己——它算雷/电，所以这一下也会触发
+  //    渡劫者自己的「降到 1 + 回 10 血 + 清空引雷」（作者 2026-12-25：引雷就是要自己能清除自己的）。
   const selfDealt = api.hurtPhysical(s, self, raw, { sourceName: THUNDER_BURST_SOURCE });
-  // ② 以自己为中心、半径 n 的覆盖格 → 格内所有单位（不分阵营）各吃一份
+  // ② 以自己为中心、半径 n 的覆盖格 → 格内所有单位（不分阵营）各吃一份。
+  //    先算覆盖格再结算：伤害钩子里别人的状态可能变，但格子的几何在开打前就该定死。
   const g = boardOf(s, boardIdOf(self));
   const cover = new Set(containmentStrikeCover(g, { x: self.x, y: self.y }, { x: self.x, y: self.y }, n, false));
-  let hit = 0;
+  const victims: Unit[] = [];
   for (const v of [...s.units]) {
     if (v.id === self.id || v.hp <= 0) continue;
     if (boardIdOf(v) !== boardIdOf(self)) continue;
@@ -98,7 +97,11 @@ export function settleThunderAtTurnEnd(s: GameState, self: Unit, api: AbilityApi
         if (cover.has(y * g.w + x)) { inCover = true; break; }
       }
     }
-    if (!inCover) continue;
+    if (inCover) victims.push(v);
+  }
+  let hit = 0;
+  for (const v of victims) {
+    if (v.hp <= 0) continue;
     api.hurtPhysical(s, v, raw, { sourceName: THUNDER_BURST_SOURCE });
     hit += 1;
   }
@@ -112,14 +115,13 @@ export function settleThunderAtTurnEnd(s: GameState, self: Unit, api: AbilityApi
 export function thunderReduceCut(victim: Unit, amount: number, sourceName: string | undefined): number {
   if (amount <= 1) return 0;
   if (!hasTribulation(victim)) return 0;
-  if (!isExternalThunderSource(sourceName)) return 0;
+  if (!isThunderSource(sourceName)) return 0;
   return amount - 1;
 }
 
 /**
  * 「被雷/电实际伤到」：回 10 血 + 清空引雷（`onUnitDamaged`，只在真的掉血时调）。
- * 回血守「不能治疗」（`api.canBeHealed`）：机械之类不可治疗的照旧不回。
- * 回血上限 = `maxHpOf`。
+ * 回血就是回血：不看兵种能不能被治疗（作者 2026-12-25：不要特例）。回血上限 = `maxHpOf`。
  */
 export function thunderAfterDamaged(
   s: GameState,
@@ -128,12 +130,10 @@ export function thunderAfterDamaged(
   sourceName: string | undefined,
 ): void {
   if (!hasTribulation(victim) || victim.hp <= 0) return;
-  if (!isExternalThunderSource(sourceName)) return;
+  if (!isThunderSource(sourceName)) return;
   clearThunderStacks(victim);
-  if (api.canBeHealed(s, victim)) {
-    const cap = api.maxHpOf(s, victim);
-    victim.hp = Math.min(cap, victim.hp + 10);
-  }
+  const cap = api.maxHpOf(s, victim);
+  victim.hp = Math.min(cap, victim.hp + 10);
 }
 
 export const TRIBULATION_ABILITY_DEF: AbilityDef = {
