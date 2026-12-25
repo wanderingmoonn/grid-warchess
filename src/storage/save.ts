@@ -33,13 +33,20 @@ const KEY_META = 'warchess:meta:v1';
 const AUTOSAVE_MS = 400;
 
 /**
- * 当前对局写进哪个槽：
+ * **自动存档永远写 0 号槽**（2026-12-25 用户口径）。
  *
  *   0 号自动存档 + 1~6 号手动槽。对局本体写在 `warchess:slot:N`；
  *   联机房间不再另开一条草稿键——房间号与席位挂在槽上，退出/刷新都跟着槽走。
- *   「当前槽」由 slot 自己决定，默认 0。
+ *
+ *   以前这里只有一个 `currentSlotNo`：从 1~6 号槽点「继续」之后，自动存档就跟着
+ *   写进那个手动槽，把玩家手动存的那一局冲掉了。现在拆成两个：
+ *     · `currentSlotNo`（固定 0）= **自动存档写哪**；
+ *     · `viewSlotNo` = **这次读档 / 相机 / 清档从哪个槽读**
+ *       （从 1~6 号槽继续时 = 那个槽，平时 = 0 号）。
  */
-let currentSlotNo: number = SLOT_AUTO;
+const currentSlotNo: number = SLOT_AUTO;
+/** 读档 / 相机 / 清档用哪个槽（自动存档仍然只写 0 号） */
+let viewSlotNo: number = SLOT_AUTO;
 /** 这一槽现在挂着的房间（写自动存档时一并记下来）；null = 本机对局 */
 let currentRoom: SlotRoomInfo | null = null;
 let pending: { slot: number; state: GameState } | null = null;
@@ -61,16 +68,27 @@ export function suspendSaves(on: boolean): void {
   suspended = on;
 }
 
-/** 当前对局写进哪个槽 */
+/** 自动存档写进哪个槽（永远 0 号；留给需要「自动存档槽号」的调用方） */
 export function activeSlot(): number {
   return currentSlotNo;
 }
 
-/** 切到某个槽：先写完排队的那一局。房间信息跟着换（`null` = 本机对局）。 */
+/**
+ * 这次读档 / 相机 / 清档从哪个槽读（从 1~6 号槽继续时 = 那个槽，平时 = 0 号）。
+ * **不影响自动存档写哪**——自动存档永远写 0 号。
+ */
+export function activeViewSlot(): number {
+  return viewSlotNo;
+}
+
+/**
+ * 切「这次读哪个槽」：先写完排队的那一局。房间信息跟着换（`null` = 本机对局）。
+ * **自动存档不跟着切**：它永远写 0 号槽，不会污染玩家手动存的 1~6 号槽。
+ */
 export function setSaveSlot(slot: number, room: SlotRoomInfo | null = null): void {
-  if (slot === currentSlotNo && room === currentRoom) return;
+  if (slot === viewSlotNo && room === currentRoom) return;
   flushMatchSave();
-  currentSlotNo = slot;
+  viewSlotNo = slot;
   currentRoom = room;
 }
 
@@ -107,7 +125,7 @@ export function saveMatchCamera(state: GameState, camera: MatchCamera): void {
   if (suspended) return;
   const { seed, w, h } = state;
   try {
-    localStorage.setItem(slotCameraKey(currentSlotNo), JSON.stringify({ seed, w, h, ...camera }));
+    localStorage.setItem(slotCameraKey(viewSlotNo), JSON.stringify({ seed, w, h, ...camera }));
   } catch {
     // 浏览器禁用本地存储时仍可正常下棋。
   }
@@ -115,7 +133,7 @@ export function saveMatchCamera(state: GameState, camera: MatchCamera): void {
 
 export function loadMatchCamera(state: GameState): MatchCamera | null {
   try {
-    const raw = localStorage.getItem(slotCameraKey(currentSlotNo));
+    const raw = localStorage.getItem(slotCameraKey(viewSlotNo));
     if (!raw) return null;
     const saved = JSON.parse(raw) as MatchCamera & Pick<GameState, 'seed' | 'w' | 'h'>;
     if (!saved || saved.seed !== state.seed || saved.w !== earthW(state) || saved.h !== earthH(state)) return null;
@@ -130,7 +148,7 @@ export function loadMatchCamera(state: GameState): MatchCamera | null {
 
 export function clearMatchCamera(): void {
   try {
-    localStorage.removeItem(slotCameraKey(currentSlotNo));
+    localStorage.removeItem(slotCameraKey(viewSlotNo));
   } catch {
     // 有些浏览器不允许访问本地存储。
   }
@@ -197,7 +215,7 @@ export function pruneUnknownUnits(s: GameState): number {
  */
 function rawMatchExists(): boolean {
   try {
-    return localStorage.getItem(slotStorageKey(currentSlotNo)) !== null;
+    return localStorage.getItem(slotStorageKey(viewSlotNo)) !== null;
   } catch {
     return false;
   }
@@ -215,7 +233,7 @@ function rawMatchExists(): boolean {
  * 不另写一套。
  */
 export function reportUnreadableMatch(): void {
-  const kept = backupMatch(slotStorageKey(currentSlotNo));
+  const kept = backupMatch(slotStorageKey(viewSlotNo));
   const msg =
     '你上一局的存档是更早的格式，这一版读不开了。已经帮你留了一份备份，' +
     '不会再被覆盖。这一局会新开。';
@@ -233,7 +251,7 @@ export function reportUnreadableMatch(): void {
 export function loadMatch(): GameState | null {
   flushMatchSave();
   try {
-    const parsed = readSlot(localStorage, currentSlotNo);
+    const parsed = readSlot(localStorage, viewSlotNo);
     if (!parsed) {
       /*
        * 读不出来 = 版本太老 / 认不出（`decodeGameState` 返回了 null）。
@@ -299,7 +317,7 @@ export function clearMatch(): void {
   takePending();
   clearMatchCamera();
   try {
-    clearSlot(localStorage, currentSlotNo);
+    clearSlot(localStorage, viewSlotNo);
     localStorage.removeItem(KEY_META);
   } catch {
     // ignore
@@ -321,7 +339,7 @@ export function saveToSlot(slot: number, s: GameState, room: SlotRoomInfo | null
   }
 }
 
-export function backupMatch(key = slotStorageKey(currentSlotNo)): boolean {
+export function backupMatch(key = slotStorageKey(viewSlotNo)): boolean {
   let raw = localStorage.getItem(key);
   let delta = localStorage.getItem(`${key}:delta`);
   if (pending && (key === slotStorageKey(pending.slot))) {
@@ -350,10 +368,10 @@ export function backupMatch(key = slotStorageKey(currentSlotNo)): boolean {
 }
 
 export function resetLocalMatch(): void {
-  backupMatch(slotStorageKey(currentSlotNo));
-  if (pending && pending.slot === currentSlotNo) takePending();
-  clearMatchRecord(localStorage, slotStorageKey(currentSlotNo));
-  localStorage.removeItem(slotCameraKey(currentSlotNo));
+  backupMatch(slotStorageKey(viewSlotNo));
+  if (pending && pending.slot === viewSlotNo) takePending();
+  clearMatchRecord(localStorage, slotStorageKey(viewSlotNo));
+  localStorage.removeItem(slotCameraKey(viewSlotNo));
   suspended = true;
   localStorage.removeItem(KEY_META);
 }

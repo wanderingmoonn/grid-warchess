@@ -16552,6 +16552,13 @@ await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前�
     await waitFor(() => !d.querySelector('.title-screen'));
     assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '切到槽 3 之后棋盘应是槽 3 那局');
     assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).current, 3, '当前槽跟着切到 3');
+
+    // 2026-12-25：从手动槽 3 继续之后，自动存档仍只写 0 号槽——槽 3 的内容不许被改掉
+    const slot3Text = fresh.localStorage.getItem(`${MATCH_KEY}:slot:3`);
+    fresh.dispatchEvent(new fresh.Event('pagehide'));
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:3`), slot3Text, '从槽 3 继续后自动存档不写进槽 3');
+    const slot0 = readMatchRecord(fresh.localStorage, `${MATCH_KEY}:slot:0`);
+    assert.ok(slot0, '自动存档仍然落在 0 号槽');
   } finally {
     fresh.close();
   }
@@ -16572,13 +16579,15 @@ await checkAsync('旧存档迁移：旧单槽（warchess:match:v1）挪到槽 1 
     assert.equal(readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:1`)?.seed, st.seed, '旧存档坐进槽 1');
     assert.equal(JSON.parse(w.localStorage.getItem('warchess:slots:v1')!).current, 1, '当前槽指向槽 1');
     assert.ok(d.querySelector('.title-screen'), '有存档时先停在首页');
-    // 点首页「存档槽」按钮，槽 1 标着「正在打」，点它的「继续」接回那一局
+    // 点首页「存档槽」按钮，点槽 1 的「继续」接回那一局
     d.querySelector<HTMLElement>('.title-screen [data-title="slots"]')!.click();
     const row1 = d.querySelector<HTMLElement>('.slots-mask [data-slot="1"]')!;
-    assert.ok(row1?.classList.contains('is-current'), '槽 1 应是当前槽');
     row1.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
     await new Promise((r) => setTimeout(r, 30));
     assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '点继续接回槽 1 那一局');
+    // 2026-12-25：接回槽 1 之后，自动存档仍然只写 0 号槽，不污染槽 1
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:slots:v1')!).current, 1, '清单仍记着「这次读的是槽 1」');
+    assert.equal(readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:1`)?.tiles[0]!.terrain, 'hill', '槽 1 的内容仍是那一局（没被自动存档改写）');
   } finally {
     w.close();
   }

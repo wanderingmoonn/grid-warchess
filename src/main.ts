@@ -1226,7 +1226,11 @@ function noSeat(): boolean {
 
 // ---------- 存档槽 ----------
 
-/** 切到某个槽并同步「当前槽」清单：写自动存档就写到这个槽里了 */
+/**
+ * 切「这次读哪个槽」（从 1~6 号手动槽点继续时用）：先写完排队的那一局，再换。
+ * **自动存档不跟着切**（永远写 0 号槽）；`saveSlotNo` 只表示「这一局是从哪个槽读出来的」，
+ * 用来算「正在打」徽标、拒绝「存入当前」到同一个槽。
+ */
 function switchSaveSlot(n: number, roomInfo: SlotRoomInfo | null = null): void {
   saveSlotNo = n;
   setSaveSlot(n, roomInfo);
