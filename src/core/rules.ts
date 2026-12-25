@@ -112,7 +112,9 @@ import {
   expansionUnitsFor,
   lockedEraPacks,
   subRuleOwnerOf,
+  EXTERNAL_HOOK_OF_KIND,
 } from './expansions.ts';
+import type { ExternalKind } from './expansions.ts';
 import { planToggleRule } from './rule-toggle.ts';
 import { injectDisplaceGate, injectDisplacedNotifier } from './containment/common/displace-hook.ts';
 import { injectKillGate } from './containment/common/kill-hook.ts';
@@ -786,6 +788,14 @@ export const abilityApi: AbilityApi = {
    *     没人认领时才按默认落一个（见 `fireExternalEnter`）。
    */
   releaseIntoMatch: (s, kind, id, opts) => fireExternalEnter(s, kind, id, opts?.at, opts?.by, opts?.sourceAbility),
+  /*
+   * 造一个"完全相同的复制品"（2026-12-25 · 异空间收容物「曲速泡」用）：
+   * 原单位的全部字段（血、装备、能力、状态、行动状态、custom）原样抄一份，
+   * 只换 id、换位置（落点被别的单位占着就不能放 → 返回 null）。
+   * `source` / `sourceAbility` 走和 `spawn` 同一个「生成前裁决」（现实稳定光环可挡）。
+   * 新单位算「内部生成」（不触发 `onUnitEnteredFromOutside`）。
+   */
+  cloneUnit: (s, source, to, sourceAbility) => cloneUnit(s, source, to, sourceAbility),
 };
 
 /**
@@ -799,7 +809,7 @@ export const abilityApi: AbilityApi = {
  */
 export function fireExternalEnter(
   s: GameState,
-  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
+  kind: ExternalKind,
   id: string,
   at?: { board?: BoardId; x: number; y: number },
   by?: PlayerId | null,
@@ -812,13 +822,10 @@ export function fireExternalEnter(
     const opened = abilityApi.setRuleOn(s, id, true, by ?? s.current);
     if (!opened) return false;
   }
+  const hookOf = EXTERNAL_HOOK_OF_KIND[kind];
   for (const e of activeExpansions(s)) {
-    const h =
-      kind === 'unit' ? e.hooks.onUnitEnteredFromOutside
-      : kind === 'item' ? e.hooks.onItemEnteredFromOutside
-      : kind === 'terrain' ? e.hooks.onTerrainEnteredFromOutside
-      : kind === 'ability' ? e.hooks.onAbilityEnteredFromOutside
-      : e.hooks.onRuleEnteredFromOutside;
+    // 查表：`EXTERNAL_HOOK_OF_KIND` 只有类别清单，这张钩子表是 `ExpansionHooks` 的键
+    const h = (e.hooks as Record<string, ((c: typeof ctx) => boolean | void) | undefined>)[hookOf];
     if (!h) continue;
     const res = h({ ...ctx });
     if (res === true) handled = true;
@@ -872,6 +879,8 @@ export function fireExternalEnter(
     if (!list.includes(id)) tgt.extraAbilities = [...list, id];
     return true;
   }
+  // `space`：没人认领（没有扩展挂 `onSpaceEnteredFromOutside`）→ 放不出去（返回 false），
+  // 由收容物自己建图；核心不替扩展凭空造一张图。
   return false;
 }
 
@@ -3408,6 +3417,41 @@ function makeUnit(
     ...(def.hatch ? { hatchLeft: def.hatch.turns } : {}),
     ...(board && board !== EARTH ? { board } : {}),
   };
+}
+
+/**
+ * 造一个**完全相同的复制品**（2026-12-25 · 异空间收容物「曲速泡」用）。
+ *
+ * 口径（作者 2026-12-25）：「完全复制」= 原单位的**全部字段**（血量、装备、
+ * 能力、状态、自定义数据、当前行动状态）原样抄一份；只换 **id** 和 **位置**
+ * （`board / x / y`）。落点被别的单位占着 → 不生成、返回 `null`。
+ *
+ * 两个走的路和 `spawn` 一样：① 过「生成前裁决」（`rejectSpawnGate`：现实稳定光环
+ * 可能挡掉这次生成）；② 生成后 `fireUnitSpawned`（美术 / 独立席位…还挂在它上面）。
+ * 不走 `notifyKindsIfNew`（复制品不算「兵种种类新高」——它和原件同兵种已算过）。
+ * 也不触发 `onUnitEnteredFromOutside`（这是这一局**内部**生成的复制品）。
+ */
+function cloneUnit(
+  s: GameState,
+  source: Unit,
+  to: { board?: BoardId; x: number; y: number },
+  sourceAbility?: string,
+): Unit | null {
+  const board = to.board ?? EARTH;
+  // 落点被别的单位占着 → 不生成
+  const occupied = s.units.some(
+    (u) => u.hp > 0 && u.id !== source.id && (u.board ?? EARTH) === board && u.x === to.x && u.y === to.y,
+  );
+  if (occupied) return null;
+  if (rejectSpawnGate(s, source.owner, source.type, to.x, to.y, board, sourceAbility)) return null;
+  const copy = structuredClone(source) as Unit;
+  copy.id = `u${s.nextUnitSeq++}`;
+  copy.board = board;
+  copy.x = to.x;
+  copy.y = to.y;
+  s.units.push(copy);
+  fireUnitSpawned(s, copy);
+  return copy;
 }
 
 export function maxHpOf(s: GameState, u: Unit): number {

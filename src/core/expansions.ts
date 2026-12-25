@@ -23,7 +23,7 @@ import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
 import { setTerrainOwnerLabel } from './terrain-defs.ts';
 import { registerTerrainDefs } from './terrain-defs.ts';
-import type { PlanetSpec } from './types.ts';
+import type { PlanetSpec, SpaceDef } from './types.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -525,12 +525,42 @@ export interface SplashCtx {
  *   · 放哪、归谁、长什么样，由被纳入的**收容物自己**在这个时机决定；
  *   · 释放方（如螺旋路）只需调用 `api.releaseIntoMatch(id, …)`。
  */
+/**
+ * 「外部纳入」的**类别清单**（唯一出处，2026-12-25 收口）。
+ *
+ * 以前这个五选一联合类型（现在是六选一）在 `ability-hooks.ts` / `rules.ts` /
+ * `expansions.ts` / `spiral-road` 里各抄一份，加一类要改四处、容易漏。
+ * 现在**只在这里定义**：值 = `fireExternalEnter` 查哪张钩子表（见 `EXTERNAL_HOOK_OF_KIND`）。
+ * 加一类 = 这里加一行 + `EXTERNAL_HOOK_OF_KIND` 加一行 + `ExpansionHooks` 加一个钩子字段。
+ */
+export const EXTERNAL_KINDS = ['unit', 'item', 'terrain', 'ability', 'rule', 'space'] as const;
+
+/** 被外部带进这一局的收容物类别（unit / item / terrain / ability / rule / space） */
+export type ExternalKind = (typeof EXTERNAL_KINDS)[number];
+
+/**
+ * 类别 → `ExpansionHooks` 上那个钩子的字段名（「按类别找钩子」唯一的一张表）。
+ *
+ * 注：`ExpansionHooks` 的声明在本文件稍后；这里先写字符串字面量，`fireExternalEnter`
+ * 拿到的是字符串（不再 `as` 任何隐藏的联合类型——那正是以前分散的根源）。
+ * 加一类时这里不加一行 `fireExternalEnter` 会拿着缺的 key 去查一个不存在的钩子，
+ * 所以测试里有一条守着「EXTERNAL_KINDS 每一项 → 这张表里都有」。
+ */
+export const EXTERNAL_HOOK_OF_KIND: Record<ExternalKind, string> = {
+  unit: 'onUnitEnteredFromOutside',
+  item: 'onItemEnteredFromOutside',
+  terrain: 'onTerrainEnteredFromOutside',
+  ability: 'onAbilityEnteredFromOutside',
+  rule: 'onRuleEnteredFromOutside',
+  space: 'onSpaceEnteredFromOutside',
+};
+
 export interface ExternalEnterCtx {
   state: GameState;
   api: AbilityApi;
   /** 被纳入的是哪一类 */
-  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
-  /** 被纳入的 id（兵种 id / 物品 id / 地形 id / 能力 id / 规则 id） */
+  kind: ExternalKind;
+  /** 被纳入的 id（兵种 id / 物品 id / 地形 id / 能力 id / 规则 id / 空间 id） */
   id: string;
   /** 谁带进来的（一般 = 当前行动方；没有就 null） */
   by?: PlayerId | null;
@@ -987,6 +1017,12 @@ export interface ExpansionHooks {
   onAbilityEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /** 世界规则被从外部放进这一局（一般走 `api.setRuleOn`；这个钩子是"已经生效了"的通知） */
   onRuleEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /**
+   * 异空间（一张懒创建的新棋盘）被从外部带进这一局（`id` = 空间的 id）。
+   * 收容物自己在这里建图（`state.boards[id] = ...`），返回 true 认领这次纳入。
+   * 第一个用户：「曲速泡」（`containment/warp-bubble/`，2026-12-25）。
+   */
+  onSpaceEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /**
    * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
    *
@@ -1974,6 +2010,15 @@ export interface Expansion {
    *   · 保存进存档的是造好的图本身（`s.boards[id]`），所以读档不依赖扩展还在不在。
    */
   planets?: readonly PlanetSpec[];
+  /**
+   * 这个扩展带来的**异空间**（2026-12-25，异空间类收容物）——一张懒创建的新棋盘。
+   *
+   * 和 `planets` 的区别：星球是"开局就该有"的声明；异空间是**收容物**，
+   * **建出来才算进场**（不占开局、不上星图、没建之前地图列表里没有它）。
+   * 声明只告诉核心"我有一张这样的图、它叫什么"；图由收容物自己的
+   * `onSpaceEnteredFromOutside` 钩子（或关卡）建出来。
+   */
+  spaces?: readonly SpaceDef[];
   mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。

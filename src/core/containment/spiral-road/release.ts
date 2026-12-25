@@ -24,27 +24,28 @@
  * 避免 `spiral-road` 反向 import 装配车间造成循环依赖。
  */
 import type { GameState } from '../../types.ts';
+import type { ExternalKind } from '../../expansions.ts';
 import { boardIds, boardOf } from '../../board.ts';
 
 export interface ReleaseApi {
   hashPick: (s: GameState, salt: number, n: number) => number;
   releaseIntoMatch: (
     s: GameState,
-    kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
+    kind: ExternalKind,
     id: string,
     opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string },
   ) => boolean;
 }
 
 export interface UnfieldedCandidate {
-  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
+  kind: ExternalKind;
   id: string;
   name: string;
   /**
    * 这只收容物的**全部形态**（主体 + 变体/衍生物）。
    * 扫描在场：**任一形态在场 = 整只在场**（不会被再放一次）。
    */
-  forms?: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
+  forms?: Array<{ kind: ExternalKind; id: string }>;
   /**
    * 这只收容物从外部进场时**真正要放出来**的那一个形态（主体）：
    *   · 否决人类 → 鸡人（不是它的卵）；献祭池 → 献祭池地形（不是收割者）；
@@ -54,7 +55,7 @@ export interface UnfieldedCandidate {
    * 每个收容物**必须**写 `main`（测试会卡）：否则后来的人会把「没有 `main` / 走兜底」
    * 误认为「这只没写进场逻辑」——其实只是没声明主体。
    */
-  main?: { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string };
+  main?: { kind: ExternalKind; id: string };
 }
 
 let candidateSource: ((s: GameState) => UnfieldedCandidate[]) | null = null;
@@ -130,6 +131,10 @@ export function unfieldedContainmentOf(s: GameState): UnfieldedCandidate[] {
         return abilities.has(f.id);
       case 'rule':
         return rulesOn.has(f.id);
+      case 'space':
+        /* 异空间型（曲速泡…）：**这张图建出来过 = 进场**（`state.boards` 里有它）。
+         * 建图就是进场——不求落点、不选单位（2026-12-25 作者口径）。 */
+        return !!s.boards?.[f.id];
       default:
         return false;
     }

@@ -13,7 +13,7 @@
  * 状态都在 `unit.custom`：`spiral:height` / `spiral:steps` / `spiral:lastDir`。
  */
 import type { GameState, Terrain, Unit } from '../../types.ts';
-import type { ExpansionHooks } from '../../expansions.ts';
+import type { ExpansionHooks, ExternalKind } from '../../expansions.ts';
 import { boardOf } from '../../board.ts';
 import { tileAtOn } from '../../query.ts';
 import { SPIRAL_HEIGHT_KEY, SPIRAL_LAST_DIR_KEY, SPIRAL_ROAD, SPIRAL_STEPS_KEY, SPIRAL_TRIGGER_STEPS, SPIRAL_ROAD_ABILITY } from './data.ts';
@@ -122,7 +122,7 @@ export function spiralUnitStep(c: {
   fromY: number;
   toX: number;
   toY: number;
-  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean) => void };
+  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: ExternalKind, id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean) => void };
 }): void {
   const { state: s, unit } = c;
   // 飞行单位不受影响（不改高度、不计数）

@@ -2951,6 +2951,17 @@ export interface PlanetSpec {
   attrs?: BoardAttrs;
 }
 
+/**
+ * 异空间声明（2026-12-25 · 异空间类收容物）。
+ *
+ * 形状和 `PlanetSpec` 一样（核心不必认第二种形状）——语义只有一条不同：
+ * **这是收容物，建出来才算进场**。声明只告诉核心"我有一张这样的图、它叫什么"；
+ * 图由收容物自己的 `onSpaceEnteredFromOutside` 钩子（或关卡）建出来。
+ * 没声明的话它永远不会出现在地图列表里（`declaredBoardIds` 不列）、
+ * 未进场扫描也找不到它。
+ */
+export type SpaceDef = PlanetSpec;
+
 export interface Board {
   id: BoardId;
   kind: BoardKind;

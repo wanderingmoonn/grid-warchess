@@ -5,11 +5,11 @@
  * 和包级工具（`common/`、`constants.ts`）拼成 `CONTAINMENT`（`Expansion` 对象）。
  * 详见 `./README.md`。
  */
-import type { Expansion } from '../expansions.ts';
+import type { Expansion, ExternalKind } from '../expansions.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { MarkKindDef } from '../marks.ts';
 import type { TerrainDef } from '../terrain-defs.ts';
-import type { ItemDef, UnitTypeDef } from '../types.ts';
+import type { ItemDef, SpaceDef, UnitTypeDef } from '../types.ts';
 import type { UnitAiProfile } from '../expansions.ts';
 import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
@@ -60,6 +60,7 @@ import { LUCKY_MODULE, LUCKY_HOOKS } from './lucky/index.ts';
 import { SPOON_MODULE, SPOON_HOOKS } from './spoon/index.ts';
 import { TRIBULATION_MODULE, TRIBULATION_HOOKS } from './tribulation/index.ts';
 import { TRIBULATION_STATUS_DEF } from './tribulation/status.ts';
+import { WARP_HOOKS, WARP_MODULE } from './warp-bubble/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -80,6 +81,7 @@ export * from './dawn-time/index.ts';
 export * from './lucky/index.ts';
 export * from './spoon/index.ts';
 export * from './tribulation/index.ts';
+export * from './warp-bubble/index.ts';
 export { SUPER_SENSE, SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
 export {
   CONTAINMENT_MANUAL_UNLOCKS,
@@ -113,6 +115,13 @@ export interface ContainmentModule {
   marks?: MarkKindDef[];
   terrainDefs?: TerrainDef[];
   items?: ItemDef[];
+  /**
+   * 异空间型收容物：这个模块带来的**一张（或多张）懒创建的新棋盘**（2026-12-25 加）。
+   * 组装车间把它汇总进 `CONTAINMENT.spaces`；`buildUnfieldedCandidates` 把每张图
+   * 登记成一只收容物（`kind: 'space'`）；「在场」= `state.boards[图的 id]` 存在。
+   * 照 `terrainDefs` / `items` 的写法：没有异空间的模块不用写。
+   */
+  spaces?: SpaceDef[];
   hooks?: Expansion['hooks'];
 }
 
@@ -156,6 +165,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   SPOON_MODULE,
   /* 第 23 只「渡劫者」：能力型——雷/电降到 1+回 10 血+清引雷；引雷叠层、回合结束 10×n² 溅射 */
   TRIBULATION_MODULE,
+  /* 第 24 只「曲速泡」：异空间型（R4 · H 步）——一张 12×12 全丘陵的泡；进传送点复制、离开传送点抹杀 */
+  WARP_MODULE,
 ];
 
 /**
@@ -171,7 +182,7 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
  */
 export function assembleContainment(
   modules: readonly ContainmentModule[],
-): Pick<Expansion, 'units' | 'abilities' | 'unitAi' | 'marks' | 'terrainDefs' | 'items'> {
+): Pick<Expansion, 'units' | 'abilities' | 'unitAi' | 'marks' | 'terrainDefs' | 'items' | 'spaces'> {
   return {
     units: modules.flatMap((m) => m.units ?? []),
     abilities: modules.flatMap((m) => m.abilities ?? []),
@@ -179,6 +190,7 @@ export function assembleContainment(
     marks: modules.flatMap((m) => m.marks ?? []),
     terrainDefs: modules.flatMap((m) => m.terrainDefs ?? []),
     items: modules.flatMap((m) => m.items ?? []),
+    spaces: modules.flatMap((m) => m.spaces ?? []),
   };
 }
 
@@ -206,7 +218,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS, SPOON_HOOKS, TRIBULATION_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS, SPOON_HOOKS, TRIBULATION_HOOKS, WARP_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -291,6 +303,8 @@ export const CONTAINMENT: Expansion = {
       MASK_MODULE_HOOKS.onUnitKilled?.(c);
       // 勺子：被敲死的单位 → 能力转移给最近的其他单位
       SPOON_HOOKS.onUnitKilled?.(c);
+      // 曲速泡：传送点上的单位倒下 → 对面那个一起抹杀
+      WARP_HOOKS.onUnitKilled?.(c);
     },
     /*
      * ⚠️ onUnitDamaged：蜡像（同化）与不灭孽蜥（无限适应触发）共用 → 串起来。
@@ -435,6 +449,9 @@ export const CONTAINMENT: Expansion = {
     '**勺子**（信息深度 777）：拥有者每个自己方回合开始时，最大生命上限 −1 并失去 1 点生命；上限被减到 0 就死。被敲死的单位会把这条能力交给同图最近的其他单位（不分阵营）；同图没有别的单位就随机交给别张图上的一个单位。 <!-- unlock: -->',
     '## 渡劫者 <!-- unlock: -->',
     '**渡劫者**（信息深度 201）：受到名字里含「雷」或「电」的来源伤害时（「引雷」爆发那一下也算，它就叫引雷），护盾之后剩下的伤害降到 1 点，并回复 10 点生命、清空引雷（被护盾全吃掉不算）。持有者每回合开始叠 1 层「引雷」；自己回合结束时按层数 n 承受 10×n² 点物理伤害（吃护甲），并溅射半径 n 内所有单位（不分阵营，各吃 10×n² 物理伤害）。 <!-- unlock: -->',
+    '## 曲速泡 <!-- unlock: -->',
+    '**曲速泡**（信息深度 9999）：一只 12×12 全丘陵的空间。泡内左下角 4 格是入口，右上角 4 格是出口；进场时地球上也随机 4 格成为入口、随机 4 格成为出口（除城市格以外随机）。 <!-- unlock: -->',
+    '**传送**：单位走上传送点，就会在对面那格造出一个完全相同的复制品（对面格被别的单位占着就不生成）。传送点上是两个一样的单位：**任意一方离开传送点格**，另一方就受到无视护甲的最大生命 101% 伤害。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
@@ -470,18 +487,18 @@ export const CONTAINMENT: Expansion = {
  * 候选按 anomaly id **去重**，只列一条（`forms` 里记下它的全部形态，扫描时按这个查）。
  */
 export function buildUnfieldedCandidates(): Array<{
-  kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
+  kind: ExternalKind;
   id: string;
   name: string;
-  forms: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
-  main: { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string };
+  forms: Array<{ kind: ExternalKind; id: string }>;
+  main: { kind: ExternalKind; id: string };
 }> {
   const out: Array<{
-    kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule';
+    kind: ExternalKind;
     id: string;
     name: string;
-    forms: Array<{ kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }>;
-    main: { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string };
+    forms: Array<{ kind: ExternalKind; id: string }>;
+    main: { kind: ExternalKind; id: string };
   }> = [];
   const byAnomaly = new Map<string, (typeof out)[number]>();
   /*
@@ -489,7 +506,7 @@ export function buildUnfieldedCandidates(): Array<{
    * 变体 / 衍生物（卵、收割者、可移动现实稳定锚、单兵现实稳定锚、弹力球物品……）
    * 只参与「在场」扫描，**不会被选中进场**。
    */
-  const ANOMALY_MAIN: Record<string, { kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule'; id: string }> = {
+  const ANOMALY_MAIN: Record<string, { kind: ExternalKind; id: string }> = {
     'chicken-human': { kind: 'unit', id: 'chicken-human' },       // 不是卵
     'sacrifice-pool': { kind: 'terrain', id: 'sacrifice-pool' },  // 不是收割者
     'reality-anchor': { kind: 'unit', id: 'reality-anchor' },     // 不是可移动形态 / 单兵物品
@@ -500,8 +517,9 @@ export function buildUnfieldedCandidates(): Array<{
     'lucky': { kind: 'ability', id: 'lucky' },                    // 能力型：这条能力就是收容物本体
     'spoon': { kind: 'ability', id: 'spoon' },                    // 能力型：这条能力就是收容物本体
     'tribulation': { kind: 'ability', id: 'tribulation' },        // 能力型
+    'warp-bubble': { kind: 'space', id: 'warp-bubble' },          // 异空间型：曲速泡（这张图就是收容物本体）
   };
-  const addForm = (kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule', id: string, name: string, anomaly?: unknown) => {
+  const addForm = (kind: ExternalKind, id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;
     let entry = byAnomaly.get(key);
     if (!entry) {
@@ -522,6 +540,11 @@ export function buildUnfieldedCandidates(): Array<{
      * 它的每条能力就是一只收容物（lucky / spoon …）。 */
     if (m.hooks?.onAbilityEnteredFromOutside) {
       for (const ab of m.abilities ?? []) addForm('ability', ab.id, ab.name, ab.id);
+    }
+    /* 异空间型收容物（2026-12-25）：这个模块带的每张图就是一只收容物本体（kind: 'space'）。
+     * 带 `onSpaceEnteredFromOutside` 的模块才登记（和上面能力型同一个写法）。 */
+    if (m.hooks?.onSpaceEnteredFromOutside) {
+      for (const sp of m.spaces ?? []) addForm('space', sp.id, sp.name, sp.id);
     }
   }
   for (const r of CONTAINMENT_SUB_RULES) {

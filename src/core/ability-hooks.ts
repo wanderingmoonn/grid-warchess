@@ -25,6 +25,7 @@
 
 import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
+import type { ExternalKind } from './expansions.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
 export const DIRS: ReadonlyArray<readonly [number, number]> = [
@@ -394,10 +395,22 @@ export interface AbilityApi {
    */
   releaseIntoMatch(
     s: GameState,
-    kind: 'unit' | 'item' | 'terrain' | 'ability' | 'rule',
+    kind: ExternalKind,
     id: string,
     opts?: { at?: { board?: BoardId; x: number; y: number }; by?: PlayerId | null; sourceAbility?: string },
   ): boolean;
+  /**
+   * **造一个完全相同的复制品**（2026-12-25 · 异空间收容物「曲速泡」用）。
+   *
+   * 原单位全部字段原样抄一份（血、装备、能力、状态、`custom`、行动状态），
+   * 只换 id 和位置；落点被占 / 被生成前裁决（现实稳定光环）挡掉 → 返回 `null`。
+   */
+  cloneUnit?(
+    s: GameState,
+    source: Unit,
+    to: { board?: BoardId; x: number; y: number },
+    sourceAbility?: string,
+  ): Unit | null;
 }
 
 /**
