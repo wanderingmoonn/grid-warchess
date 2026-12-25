@@ -1,16 +1,16 @@
 /**
- * 「幸运儿」第 1 段（S6，2026-12-25）：**随机重抽**。
+ * 「幸运儿」随机重抽（`reroll`，2026-12-25）。
  *
  * 作者口径（见 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` §9.7）：
  *   敌人 AI 抽出的候选动作，若让敌人**靠近幸运儿 / 让幸运儿掉血 / 让幸运儿进敌人视野 /
  *   让幸运儿进敌人射程** → 换下一个随机数重抽；不执行被否定的动作；只看一步；
  *   每回合最多 1000 次。
  *
- * **逻辑全在这个收容包文件里**；核心只开了一个口子（`ai.ts` 的 `registerLuckyS6Index`）：
+ * **逻辑全在这个收容包文件里**；核心只开了一个口子（`reroll-hook.ts`，核心 AI 在挑候选时问它）：
  *   · 核心 AI 在「从一小组咬得很紧的候选里挑一个」之前问这个钩子；
  *   · 这里把候选过一遍 `candidateVetoed`，**被否的剔掉**，再从剩下的里用 `hashPick`
  *     （rng 唯一入口的 hash 那一路）重抽——等于「换下一个随机数重抽」；
- *   · 返回「要选第几个」；没被否 / 没有敌方幸运儿 / 预算用完 → 返回 null，
+ *   · 返回「选中的那个动作」；没被否 / 没有敌方幸运儿 / 预算用完 → 返回 null，
  *     核心照旧用 `aiNoise` 抽（结果一个数都不变）。
  *
  * 口径里「每回合最多 1000 次」：这里按「被否掉的候选个数」计预算（一回合被否的候选
@@ -20,17 +20,17 @@
  *   1. `MOVE` 走完离幸运儿更近；
  *   2. `MOVE` 走完幸运儿**新**进这个单位的视野（本来就看得到的不算）；
  *   3. `MOVE` 走完幸运儿**新**进这个单位的射程（本来就够得着的不算）；
- *   4. 攻击 / 技能 / 设备等以幸运儿为目标（「让幸运儿掉血」）——S3 的主目标钩子已挡掉
- *      「多目标时选它当主目标」，这里把能打到它的都否掉。
+ *   4. 攻击 / 技能 / 设备等以幸运儿为目标（「让幸运儿掉血」）——「不可选」那条（`abilities.ts` 的
+ *      `canAttackTarget`）已经挡掉「多目标时选它当主目标」，这里把能打到它的都否掉。
  *
  * 每回合预算：一个回合里所有被否的候选加起来最多 1000 次；用完了就照常接受。
- * 由收容包的 `onTurnStart` 钩子清零（`LUCKY_HOOKS` → `luckyS6OnTurnStart`）。
+ * 由收容包的 `onTurnStart` 钩子清零（`LUCKY_HOOKS` → `luckyRerollOnTurnStart`）。
  */
 import type { Action, GameState, PlayerId, Unit } from '../../types.ts';
 import { hashPick } from '../../rng.ts';
 import { boardIdOf } from '../../board.ts';
 import { containmentCanStrike, containmentSeesTarget } from '../common/strike-hook.ts';
-import { registerLuckyS6Pick } from './reroll-hook.ts';
+import { registerLuckyRerollPick } from './reroll-hook.ts';
 import { findLuckyCarriers, hasLucky } from './index.ts';
 
 /** 每回合最多重抽几次（作者 2026-12-25 定：1000 次） */
@@ -145,13 +145,13 @@ export function hasLuckyOnBoard(s: GameState): boolean {
 }
 
 /**
- * 核心 AI 的候选重抽口子（由 `registerLuckyS6Index` 注册到 `ai.ts`）。
+ * 核心 AI 的候选重抽口子（由 `registerLuckyReroll` 注册到 `ai.ts`）。
  *
  * 核心把当场候选的动作（`actions`，`n` 个）和这一手轮到谁（`me`）丢进来；
  * 这里筛掉会被否的候选，再从剩下的里用 `hashPick` 重抽，返回「选第几个」。
  * **没有敌方幸运儿 / 没被否 / 预算用完 → 返回 null**，核心照旧用 `aiNoise` 抽。
  */
-function pickLuckyS6Index(s: GameState, actions: Action[], me: PlayerId): Action | null {
+function pickLuckyReroll(s: GameState, actions: Action[], me: PlayerId): Action | null {
   if (actions.length === 0) return null;
   const player = s.current ?? me;
   // 场上没有「对这位敌人来说」的幸运儿 → 一个都不剔，返回 null（核心照旧）
@@ -168,9 +168,9 @@ function pickLuckyS6Index(s: GameState, actions: Action[], me: PlayerId): Action
 }
 
 /* 收容包加载时把口子注册到核心 AI（核心不认识幸运儿，只负责整组问一句） */
-registerLuckyS6Pick(pickLuckyS6Index);
+registerLuckyRerollPick(pickLuckyReroll);
 
 /** 收容包钩子入口：新回合开始 → 重抽预算清零 */
-export function luckyS6OnTurnStart(_s: GameState): void {
+export function luckyRerollOnTurnStart(_s: GameState): void {
   resetLuckyRerollBudget();
 }

@@ -11,7 +11,7 @@ import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, Unit } from '../../types.ts';
 import { LUCKY_ABILITY, LUCKY_ABILITY as ABILITY_ID, LUCKY_OWNER_KEY } from './data.ts';
 import { LUCKY_ABILITY_DEF } from './abilities.ts';
-import { luckyS6OnTurnStart, setLuckySameTeam } from './reroll.ts';
+import { luckyRerollOnTurnStart, setLuckySameTeam } from './reroll.ts';
 
 export * from './data.ts';
 export { LUCKY_ABILITY_DEF, attackableEnemyCount } from './abilities.ts';
@@ -53,7 +53,7 @@ export function placeLucky(
 /**
  * 外部纳入钩子：幸运儿被从外部带进这一局 → 挂给当前血量最低的单位。
  *
- * 第 1 段（S6）的钩子也在这里：
+ * 随机重抽的钩子也在这里：
  *   · `onTurnStart` —— 新回合开始：重抽预算清零（判断/重抽逻辑都在 `reroll.ts`）。
  * 这里只是挂上去。
  */
@@ -65,7 +65,7 @@ export const LUCKY_HOOKS: ExpansionHooks = {
     return true; // 认领了这次纳入（挂没挂上单位由 placeLucky 决定；true 才会进 pushLog/算放出去了）
   },
   onTurnStart: (c) => {
-    luckyS6OnTurnStart(c.state);
+    luckyRerollOnTurnStart(c.state);
   },
 };
 
@@ -76,13 +76,13 @@ export const LUCKY_MODULE: ContainmentModule = {
 };
 
 /**
- * 现在场上带着「幸运儿」能力的单位（活着的；第 1 段 S6 的 AI 重抽要按它们算敌人躲谁）。
+ * 现在场上带着「幸运儿」能力的单位（活着的；敌人 AI 重抽时按它们算敌人躲谁）。
  */
 export function findLuckyCarriers(s: GameState): Unit[] {
   return s.units.filter((u) => u.hp > 0 && hasLucky(u));
 }
 
-/* S6：把核心的 sameTeam 交给幸运儿的重抽判定（避免 reroll.ts 反向 import 成环；延迟 import 打破静态环） */
+/* 把核心的 sameTeam 交给幸运儿的重抽判定（避免 reroll.ts 反向 import 成环；延迟 import 打破静态环） */
 void (async () => {
   try {
     const q = await import('../../query.ts');

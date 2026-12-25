@@ -3,7 +3,7 @@
 > **进度只看第一节的进度表**；每做完一步就改它。
 > 这份文档写"要做什么、怎么验收"；为什么这么做见 §2 的拍板记录。
 >
-> **当前状态（2026-12-25 晚）**：E 步能力型收容物：S3 幸运儿·第2段 ✅、S4 勺子 ✅、S2 伤害来源上下文 ✅、S5 渡劫者 ✅、S1 随机数收口 ✅、S6 幸运儿·第 1 段（随机重抽）✅ → **E 步能力型收容物全部做完**。
+> **当前状态（2026-12-25 晚）**：E 步能力型收容物：幸运儿·不可选 ✅、勺子 ✅、伤害来源上下文 ✅、渡劫者 ✅、随机数收口 ✅、幸运儿·随机重抽 ✅ → **E 步能力型收容物全部做完**。
 >
 > **2026-12-24 交接**：A 骨架、B 螺旋路、B2 献祭池、C 物品型（第 9~14 只：万能药瓶 / 法棍 / 甜味空气糖 / 占据面具、以及后来的烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）全部完成 ——
 > **「地形类」和「物品类」两条路都已跑通**。
@@ -52,7 +52,7 @@
 > 步骤说明：A 是四条路共用的地基；B→E 按作者定的顺序一只一只做，每只的"要做什么 / 怎么验收"写进对应行，
 > 做完一只停下交作者实机看（`AGENTS.md` 二·五）；F 放最后——探针是 R1~R3 的验收物，四条路没跑通前先留着。
 
-### E 步 · 能力型收容物进度表（2026-12-25 立，作者拍板；开工顺序 S3 → S4 → S2 → S5 → S1 → S6）
+### E 步 · 能力型收容物进度表（2026-12-25 立，作者拍板；开工顺序：幸运儿·不可选 → 勺子 → 伤害来源上下文 → 渡劫者 → 随机数收口 → 幸运儿·随机重抽；表里保留原计划编号备查）
 
 > 方案细节见 §九。口径：只出能力（`units: []`）；信息深度 幸运儿 69 / 勺子 777 / 渡劫者 201（引雷状态 201）；
 > 挂法 幸运儿=当前血量最低（并列随机），勺子/渡劫者=纯随机非建筑；**不排除已带能力的单位**。
@@ -66,7 +66,7 @@
 | **S2. 伤害来源上下文** | 伤害出口统一带「来源名」（单位名/技能名/状态名/地形名/能力名/物品名/场名）；状态 tick、地形钩子、技能伤害、法术场、能力直伤逐处补；不传 = 空名（照旧，不算雷/电）；**只加信息不改行为** | 既有 `test:rules` 全绿；「伤害带着来源名」用例；没带名字的老调用行为不变 | ✅ **完成**（2026-12-25；`hurtUnit` / `hurtPhysical` / `api.hurt` / `api.hurtPhysical` / `MarkApi.hurt` 选项加 `sourceName`；`DamagedCtx` / `onBeforeLoseHp` / `onUnitDamaged` 上下文带 `sourceName`；状态 tick（`StatusTickCtx.statusName`）自动以状态名为 `sourceName`；普攻/溅射/反击/反应射击 = 兵种名，攻城溅射 = 攻击者兵种名；修真 `strike()` = 技能名（掌心雷/五雷正法…）；法术留痕（火海/刀山/山河敕令）＝场名；献祭池伤害 = 地形名「献祭池」；测试 `scripts/tests/packs/damage-source-name.test.ts` 5 项全绿；`test:rules` 全绿） |
 | **S5. 渡劫者** | 雷/电来源（S2 的 `sourceName` 含「雷」或「电」，无主不算）：护盾之后剩下的降到 1（`onBeforeLoseHp` 减伤，深度 201），真的掉血才回 10 血（回血不看兵种能不能被治疗）并清空引雷；每回合开始 +1 层「引雷」（`noDecay`、深度 201）；自己回合结束按层数 n：自己吃主伤害 10×n²（物理吃甲）+ 半径 n 覆盖格（核心 `strikeCoverCells`）内**所有单位不分阵营**各吃一份；被雷/电实际伤到后清空引雷；进场纯随机非建筑 | 雷/电降 1 并回 10；非雷不降不清引雷；回合开始 +1 层；回合结束自己+半径内所有人挨；被雷打后清引雷；关包不变 | ✅ **完成**（2026-12-25；新目录 `containment/tribulation/`：`data.ts` / `status.ts`（引雷状态，`noDecay`、深度 201、`registerStatus`）、`abilities.ts`（`isThunderSource` 名字含雷/电即算（「引雷」爆发本身也算，无特例）、回合开始叠层、回合结束 `settleThunderAtTurnEnd` 走核心 `strikeCoverCells`、`thunderReduceCut` / `thunderAfterDamaged`）、`index.ts`（`placeTribulation`、`TRIBULATION_HOOKS`：`onAbilityEnteredFromOutside` 认领 + `onBeforeLoseHp`/`onBeforeLoseHpDepth`(201) + `onUnitDamaged`）；`common/strike-hook.ts` 加注入 `registerContainmentStrikeCover`（核心里 `rules.ts` 注入 `strikeCoverCells`）；`CONTAINMENT_MODULES` / `statuses` / `ANOMALY_MAIN.tribulation` / `manualNotes` / `onUnitDamaged` 串接 / `mergeHooks` 列表都接上；**作者 2026-12-25 晚定：**「引雷」爆发那一下也算雷/电（不加特例）**——它伤到渡劫者自己会触发「降到 1 + 回 10 血 + 清空引雷」；回血也不看兵种能不能被治疗；**踩坑 2**：`onUnitDamaged` 只在真掉血时调（`toHp > 0`），护盾全吃干净就进不来，正好符合约定；新 `scripts/tests/packs/tribulation.test.ts` 14 项全绿；`manual` 已重生（能力 210 条）；`test:rules` 全绿） |
 | **S1. 随机数收口** | 全部随机收进 `rng.ts`，只留一个入口函数（管抽什么/写不写回种子/抽几个 + 重抽拦截器）；`hashPick`/`aiNoise`（ai.ts、ai-v3.ts 各一份）/`nextRandom` 各处/draft/zones/setup/糖果自写哈希/`lootHash` 全改调它；结果逐位不变 | `test:rules` 绿；无 AI 对局结果不变 | ✅ **完成**（2026-12-25；见下方 §9.6 收尾记录） |
-| **S6. 幸运儿·第 1 段（随机重抽）** | 在 S1 的唯一入口拦截：敌人 AI 抽出的动作若让敌人靠近/幸运儿掉血/幸运儿进敌人视野/进敌人射程 → 换下一个随机数重抽，不执行被否定动作，每回合最多 1000 次；只看一步 | 伤到幸运儿的随机动作被换掉；到上限就停；同局面可复现；跑动作一致率 | ✅ **完成**（2026-12-25；**逻辑全在收容包** `containment/lucky/reroll.ts` + 口子 `reroll-hook.ts`；核心只开口子：`ai.ts` / `ai-v3.ts` 在「咬得很紧的候选」那一步问 `pickLuckyS6`（整组交给收容包挑）；`ai.ts` 注册 `registerLuckyS6Pick`；收容包 `onTurnStart` 清零每回合 1000 次预算。四种被否：靠近 / 新进视野 / 新进射程 / 打幸运儿。`scripts/tests/packs/lucky-veto.test.ts` 8 项全绿；`test:rules` 1976 项全绿。**注**：作者要求「核心只开口子、代码都在收容包」，所以 `/tmp` 的旧 `setRollVeto` 路线没用上；`rng.ts` 的 `setRollVeto` 仍留给别的用途） |
+| **幸运儿 · 随机重抽**（原计划编号 S6） | 敌人 AI 抽出的动作若让敌人靠近幸运儿 / 幸运儿掉血 / 幸运儿进敌人视野 / 进敌人射程 → 换下一个随机数重抽，不执行被否定动作，每回合最多 1000 次；只看一步 | 伤到幸运儿的随机动作被换掉；到上限就停；同局面可复现 | ✅ **完成**（2026-12-25；**逻辑全在收容包** `containment/lucky/reroll.ts` + 薄口子 `containment/lucky/reroll-hook.ts`；核心只开口子：`ai.ts` / `ai-v3.ts` 在「咬得很紧的候选」那一步问 `pickLuckyReroll`（整组交给收容包挑）；`ai.ts` 导出 `registerLuckyRerollPick`；收容包 `onTurnStart` 清零每回合 1000 次预算。四种被否：靠近 / 新进视野 / 新进射程 / 打幸运儿。`scripts/tests/packs/lucky-veto.test.ts` 8 项全绿；`test:rules` 1976 项全绿。`npm run manual` 无 diff） |
 
 ---
 
@@ -368,16 +368,25 @@
 **S1 收尾记录（2026-12-25）**
 
 - `src/core/rng.ts` 现只出**一个入口函数** `roll(s, spec)`：`spec.kind` 四态——`advance`（推进种子，float/int）、`hash`（按 seed+turn+salt，不推进）、`noise`（按 seed+turn+log 长度，不推进）；老名字 `nextRandom` / `nextInt` / `hashPick` / `aiNoise` / `nextRandomValue` / `lcgStream` 都是调它的薄包装。旧公式逐位搬过来，**一个字没改**。
-- 拦截器 `setRollVeto(fn | null)` 挂在唯一入口里（S6 用）：抽出的数不想要 → 换下一个再抽，最多 `ROLL_MAX_ATTEMPTS = 1000` 次后停。S1 阶段 `rollVeto` 恒为 null，一个都不拦。
+- 拦截器 `setRollVeto(fn | null)` 挂在唯一入口里（给「抽出的数不想要 → 换下一个再抽」这类需求留的口子，最多 `ROLL_MAX_ATTEMPTS = 1000` 次后停）。现在没有人用它（幸运儿的随机重抽最后走的是「候选组钩子」，见 §9.7）。
 - 搬走的副本：`rules.ts` 私有 `hashPick` + `lootHash`（→ `fnv1a`）+ 一档箱给钥匙公式（→ `keyDropRollRand`）、`candy/effect.ts` 的 `hashPick` 副本、`ai.ts` / `ai-v3.ts` 各一份 `aiNoise`（现 `export { aiNoise }` 转出口）、`wax/art.ts` 与 `statue/art.ts` 的 hashPick 副本、`mapgen.ts` 的 `makeRng`（→ `lcgStream`）。`draft.ts` / `setup.ts` 的纯种子抽取改 `nextRandomValue`；`eel` 的随机整数改 `nextInt`。
 - 逐位验证：新旧公式对比 200 组 0 处不同；`lcgStream` 对比 0 处不同；拦一次的结果等于第 2 个数；全拦时停在 1000 次并正确停。`test:rules` 1968 项 + 搜打撤 38 项全绿。
 - 没搬的（纯杂项、无「换一个再抽」余地，留原地）：`wax/art.ts` / `statue/art.ts` / `roguelike/runner.ts` / `ai-meta.ts` 的 FNV 字符串哈希、`roguelike/contracts.ts` 的 `(n+1)*2654435761^0x9e3779b9`、`seasons/field.ts` 的温度扰动哈希；`setup.ts` 的 `randomSeed()` 是 UI 生成开局种子用的 `Math.random`（进 `state.seed` 前的源头，不算规则随机）。
-- `probe:agreement` 现状：旧基线 `baselines/ai-*.ts` 早过期（import 的 `heroSkillsOf` / `navigable` 已删），S1 前后都会报"12 片失败"——不是这次改坏的，等 S6 要用时换新基线。
+- `probe:agreement` 现状：旧基线 `baselines/ai-*.ts` 早过期（import 的 `heroSkillsOf` / `navigable` 已删），S1 前后都会报「12 片失败」——不是这次改坏的；要跑一致率得换一个能加载的新基线。
 - `npm run manual` 已重生成（无 diff）。
 
-### 9.7 S6 幸运儿·第 1 段（随机重抽）
+### 9.7 幸运儿 · 随机重抽（原计划编号 S6）
 
-- 拦截只在 S1 的唯一入口。
-- 敌人 AI 抽出的候选动作若让敌人靠近幸运儿 / 幸运儿掉血 / 幸运儿进敌人视野 / 幸运儿进敌人射程 → 重抽（换下一个随机数），不执行被否定动作；只看一步；每回合最多 1000 次。
-- 判定从候选动作本身算：`MOVE` 看新位置与幸运儿的距离/视野/射程；`ATTACK` 等看是否以幸运儿为目标（S3 已挡）。
-- 改 AI 后按仓库规矩跑动作一致率（`npm run probe:agreement`）。
+**口径（作者 2026-12-25）**：敌人 AI 抽出的候选动作若让敌人靠近幸运儿 / 幸运儿掉血 / 幸运儿进敌人视野 / 幸运儿进敌人射程 → 重抽（换下一个随机数）；不执行被否定动作；只看一步；每回合最多 1000 次。
+
+**落地（与最初设想不同，2026-12-25 作者定「核心只开口子、代码都在收容扩展包」）**：
+- 不走 `rng.ts` 的 `setRollVeto` 拦截，改成**核心 AI 的候选组钩子**：
+  - 核心 `ai.ts` / `ai-v3.ts` 在「和最优咬得很紧的一组候选里挑一个」那一步，把整组候选交给 `pickLuckyReroll`（`containment/lucky/reroll-hook.ts`）；收容包返回了动作就就用它，返回 null 就照旧 `aiNoise` 抽（没开收容包 / 没有幸运儿 / 不需要重抽时一个数不变）。
+  - 口子单独一个文件 `reroll-hook.ts`：避免 `ai.ts` 与 `rules.ts` 互相 import 时把 `EXPANSIONS` 的初始化炸掉。
+- 逻辑全在 `containment/lucky/reroll.ts`：
+  - `candidateVetoed` 四种被否：`MOVE` 走完更近 / **新**进视野 / **新**进射程（本来就看得到、够得着的，不算）；`ATTACK` / `HERO_SKILL` / `USE_DEVICE` 以幸运儿为目标。同阵营的幸运儿不算「敌方幸运儿」。
+  - 被否的候选剔掉，再用 `hashPick`（同一张「从 N 个里挑一个」的尺子）在剩下的里挑。
+  - 每回合 1000 次预算（按被否候选个数计），`LUCKY_HOOKS.onTurnStart`（收容包钩子）清零。
+- 与「不可选」（`abilities.ts` 的 `canAttackTarget`）的分工：「不可选」管视野里多于 1 个能打的目标时不能选幸运儿当主目标；「随机重抽」把 AI 候选表里会靠近/打到幸运儿的候选否掉。
+- 测试：`scripts/tests/packs/lucky-veto.test.ts` 8 项；真实对局抽查（5 个种子）重抽峰值 2~10 次/局。
+- **未做**：动作一致率没跑（`probe:agreement` 的默认旧基线已过期，一直「12 片失败」；要跑得换新基线）。

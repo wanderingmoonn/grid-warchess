@@ -17,7 +17,8 @@
  *                        （原来 AI 的 `aiNoise` 那一类）
  *
  *   每个分支里都有**同一个拦截点** `reRoll`：抽出来的数不想要 → 换下一个再抽，直到通过
- *   或到上限（见 S6「幸运儿第 1 段」）。S1 阶段拦截器为空，一个都不拦，结果逐位不变。
+ *   或到上限。这个拦截器是给「抽出的数不想要就换下一个」这类需求留的口子，现在没人用
+ *   （幸运儿的随机重抽走的是候选组钩子，见 `containment/lucky/reroll.ts`），默认恒为 null。
  *
  * 收口前散落在各处的公式（`hashPick`、`aiNoise`、`nextRandom`/`nextInt`、`lootHash`、
  * 钥匙掉落公式、糖果自写哈希……）全部搬到这里；**公式原样搬，不改**，所以数字一个不变。
@@ -25,7 +26,7 @@
  * 的纯函数留在入口外面——它们本来就是输入决定的固定答案。
  */
 
-/** 全局拦截器（S6 用）：抽出的数不想要 → 返回 true 表示"重抽"。S1 恒为 null。 */
+/** 全局拦截器：抽出的数不想要 → 返回 true 表示"重抽"。默认 null（没人挂）。 */
 export type RollVeto = (ctx: RollVetoCtx) => boolean;
 export interface RollVetoCtx {
   /** 这次抽的是什么：'int' | 'float' | 'hash' | 'noise' */
@@ -37,12 +38,12 @@ export interface RollVetoCtx {
 }
 let rollVeto: RollVeto | null = null;
 
-/** 设置/清空重抽拦截器（S6 幸运儿的 AI 重抽挂这里） */
+/** 设置/清空重抽拦截器（抽出的数不想要就换下一个再抽，最多次数见下） */
 export function setRollVeto(fn: RollVeto | null): void {
   rollVeto = fn;
 }
 
-/** 一次抽取最多重抽几次（S6 口径：每回合最多 1000 次；这里兜底防止死循环） */
+/** 一次抽取最多重抽几次（兜底防止死循环） */
 export const ROLL_MAX_ATTEMPTS = 1000;
 
 /** 只带 seed 的最小状态（大多数老调用点只有种子） */
