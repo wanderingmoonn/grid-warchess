@@ -74,7 +74,7 @@ function sacrificeHit(s: GameState, unit: Unit, api: AbilityApi): boolean {
   const max = api.maxHpOf(s, unit);
   const dmg = Math.ceil(max * 101 / 100);
   const before = unit.hp;
-  api.hurt(s, unit, dmg, { sourceAbility: SACRIFICE_POOL_ABILITY });
+  api.hurt(s, unit, dmg, { sourceAbility: SACRIFICE_POOL_ABILITY, sourceName: '献祭池' });
   return unit.hp < before || unit.hp <= 0;
 }
 

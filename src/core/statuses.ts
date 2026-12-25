@@ -108,6 +108,11 @@ export interface StatusTickCtx {
    * 返回实际扣掉的血（可能为 0）。
    */
   hurtPhysical(amount: number): number;
+  /**
+   * 这个状态自己的显示名（2026-12-25 R4 E 步 S2）：状态掉血时核心自动带上「来源名」= 状态名
+   * （灼烧、中毒、腐烂、衰朽……），渡劫者按「名字里含雷/电」判。不写 = 没名字。
+   */
+  statusName?: string;
   /** 这个单位此刻的生命上限（含境界加成、衰老等修正） */
   maxHpOf(unit: Unit): number;
   /** 兵种定义（状态要写"谁中毒了"，就得拿得到名字） */

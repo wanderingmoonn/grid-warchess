@@ -641,6 +641,8 @@ export interface ExpansionHooks {
     unit: Unit;
     amount: number;
     source?: Unit;
+    /** 这一下伤害的**来源名字**（2026-12-25 R4 E 步 S2） */
+    sourceName?: string;
     /**
      * 能力层的那套 api（扣血、击杀、写战报……）。
      *
@@ -738,6 +740,10 @@ export interface ExpansionHooks {
     attrition?: boolean;
     /** 这一下从哪来（如腐烂 = 'possession-mask-rot'，深度比较用） */
     sourceAbility?: string;
+    /** 这一下伤害的**来源名字**（2026-12-25 R4 E 步 S2）：单位名 / 技能名 / 状态名 / 地形名 / 能力名 / 物品名 / 场名 */
+    sourceName?: string;
+    /** 这一下是不是「内源损耗」（中毒/腐烂/维护费…）——同 hurtUnit 的 attrition */
+    attrition?: boolean;
   }) => number;
   /**
    * `onBeforeLoseHp` 这条减伤自己的**信息深度**。

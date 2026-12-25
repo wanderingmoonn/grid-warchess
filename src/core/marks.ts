@@ -42,8 +42,12 @@ export interface MarkApi {
   utype(typeId: string): UnitTypeDef;
   /** 写一条战报。`open` = 双方都看得见，默认 true（雷炸了不该只有布的人知道） */
   log(owner: PlayerId, text: string, open?: boolean): void;
-  /** 直接扣血（不走进攻公式、也不减护甲）。只给"明示无视护甲"的东西用 */
-  hurt(unit: Unit, amount: number, text: string): void;
+  /**
+   * 直接扣血（不走进攻公式、也不减护甲）。只给"明示无视护甲"的东西用。
+   * `sourceName`：来源名（2026-12-25 R4 E 步 S2）——场名（火海 / 刀山 / 山河敕令）；
+   * 不传 = 空名（渡劫者按名字判雷/电时不算）。
+   */
+  hurt(unit: Unit, amount: number, text: string, opts?: { sourceName?: string }): void;
   /**
    * **物理直伤**：先减护甲再扣血。雷、陷阱这类"炸一下"的伤害都该走这里。
    *
@@ -58,7 +62,7 @@ export interface MarkApi {
     unit: Unit,
     amount: number,
     text?: string | ((dealt: number) => string),
-    opts?: { pierce?: boolean },
+    opts?: { pierce?: boolean; sourceName?: string },
   ): number;
   /**
    * 给踩中留痕的单位贴一条持续状态（会经过负面状态免疫校验；免疫或已有更长时长返回 false）。

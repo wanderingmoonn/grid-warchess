@@ -55,7 +55,7 @@ export const SPELL_FIRE_MARK: MarkKindDef = {
     const dmg = num(c.mark.data?.['dmg']);
     if (dmg <= 0) return;
     // `MarkApi.hurt` 只收字符串（它不减甲，所以"实际掉了多少"就是 dmg 本身）
-    c.api.hurt(c.unit, dmg, `${name}踏入火海，被灼伤 ${dmg} 点`);
+    c.api.hurt(c.unit, dmg, `${name}踏入火海，被灼伤 ${dmg} 点`, { sourceName: '火海' });
     // 进入不消耗回合数：火要烧满规定的回合
     return false;
   },
@@ -70,7 +70,7 @@ export const SPELL_FIRE_MARK: MarkKindDef = {
     );
     for (const u of here) {
       const name = c.api.utype(u.type).name;
-      c.api.hurt(u, dmg, `${name}在火海中损失 ${dmg} 点生命`);
+      c.api.hurt(u, dmg, `${name}在火海中损失 ${dmg} 点生命`, { sourceName: '火海' });
     }
     return true; // 消耗一个回合数
   },
@@ -91,9 +91,9 @@ export const SPELL_BLADE_MARK: MarkKindDef = {
     if (dmg <= 0) return;
     if (physical) {
       // 刀是物理伤害：先减甲。走 hurtPhysical 才是这个包的口径（见 MarkApi 注释）
-      c.api.hurtPhysical(c.unit, dmg, (dealt: number) => `${name}踩进刀山，被割 ${dealt} 点`);
+      c.api.hurtPhysical(c.unit, dmg, (dealt: number) => `${name}踩进刀山，被割 ${dealt} 点`, { sourceName: '刀山' });
     } else {
-      c.api.hurt(c.unit, dmg, `${name}踩进刀山，被割 ${dmg} 点`);
+      c.api.hurt(c.unit, dmg, `${name}踩进刀山，被割 ${dmg} 点`, { sourceName: '刀山' });
     }
     c.api.log(c.mark.owner, `刀山割伤 ${name}`);
     // 默认消耗：一片刀只割一次
@@ -134,7 +134,7 @@ export const SPELL_EDICT_MARK: MarkKindDef = {
       if (c.state.unitTypes[u.type]?.category !== 'building') continue;
       if (!coversTile(c.state, u, c.mark.x, c.mark.y)) continue;
       const name = c.api.utype(u.type).name;
-      c.api.hurt(u, dmg, `${name}在山河敕令下损失 ${dmg} 点`);
+      c.api.hurt(u, dmg, `${name}在山河敕令下损失 ${dmg} 点`, { sourceName: '山河敕令' });
     }
     return false;
   },

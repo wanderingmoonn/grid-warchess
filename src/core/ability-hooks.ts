@@ -245,6 +245,8 @@ export interface AbilityApi {
       attrition?: boolean;
       /** 这一下从哪条能力来（信息深度比较用，`onBeforeLoseHp` 减伤按它判要不要拦） */
       sourceAbility?: string;
+      /** 这一下伤害的**来源名字**（2026-12-25 R4 E 步 S2；渡劫者按它判「名字里含雷/电」） */
+      sourceName?: string;
     },
   ): void;
   /**
@@ -277,6 +279,8 @@ export interface AbilityApi {
       ignoreArmor?: boolean;
       /** 这一下从哪条能力来（信息深度比较用；不写 = 深度 0）。例：弹力球撞击 `bouncy-ball-impact` */
       sourceAbility?: string;
+      /** 这一下伤害的**来源名字**（2026-12-25 R4 E 步 S2） */
+      sourceName?: string;
     },
   ): number;
   /**
@@ -687,6 +691,13 @@ export interface DamagedCtx {
   amount: number;
   /** 谁打的。地雷、状态、自损这类没有来源，是 undefined */
   source: Unit | undefined;
+  /**
+   * 这一下伤害的**来源名字**（2026-12-25 R4 / E 步 S2）：单位名 / 技能名 / 状态名 / 地形名 /
+   * 能力名 / 物品名 / 场名。不传 = undefined（没名字，不算「雷/电」）。
+   * 例：普通攻击 = 兵种名（步兵、弓手）；掌心雷/五雷正法 = 技能名；灼烧/中毒/腐烂 = 状态名；
+   * 献祭池 = 地形名「献祭池」；火海/刀山 = 场名；能力直伤 = 能力名。
+   */
+  sourceName?: string;
   api: AbilityApi;
 }
 

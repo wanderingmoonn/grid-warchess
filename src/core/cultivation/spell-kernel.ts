@@ -459,10 +459,12 @@ export function strike(
   const s = c.state;
   const before = victim.hp;
   const logText = text.hurt(victim);
+  /* 来源名 = 技能名（2026-12-25 R4 E 步 S2）：掌心雷 / 五雷正法……渡劫者按「名字里含雷/电」判 */
+  const sourceName = c.skill?.name;
   if (opts?.physical) {
-    c.api.hurtPhysical(s, victim, dmg, { source: c.self, logText });
+    c.api.hurtPhysical(s, victim, dmg, { source: c.self, logText, sourceName });
   } else {
-    c.api.hurt(s, victim, dmg, { source: c.self, logText });
+    c.api.hurt(s, victim, dmg, { source: c.self, logText, sourceName });
   }
   const dealt = Math.max(0, before - victim.hp);
   if (victim.hp <= 0) {

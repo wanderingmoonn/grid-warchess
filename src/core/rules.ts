@@ -1132,6 +1132,12 @@ function hurtUnit(
      * 例：腐烂每回合掉血 = `'possession-mask-rot'`（深度 7）。不写 = 无来源（深度 0）。
      */
     sourceAbility?: string;
+    /**
+     * 这一下伤害的**来源名字**（2026-12-25 R4 / E 步 S2）：单位名 / 技能名 / 状态名 / 地形名 /
+     * 能力名 / 物品名 / 场名。不传 = 空名（不算「雷/电」之类按名字判的规则）。
+     * 例：普攻 = 兵种名、掌心雷 = 技能名、灼烧 = 状态名、献祭池 = 地形名。
+     */
+    sourceName?: string;
   } = {},
 ): { victim: Unit; amount: number; redirected: boolean } {
   const dmg = Math.max(0, Math.round(amount));
@@ -1207,6 +1213,7 @@ function hurtUnit(
     const cut = e.hooks.onBeforeLoseHp({
       state: s, victim, amount: toHp, source: opts.source,
       attrition: opts.attrition === true, sourceAbility: opts.sourceAbility,
+      sourceName: opts.sourceName,
     });
     if (cut > 0) {
       toHp = Math.max(0, toHp - cut);
@@ -1244,6 +1251,7 @@ function hurtUnit(
 
   const dctx: DamagedCtx = {
     state: s, self: victim, amount: dmg, source: opts.source, api: abilityApi,
+    ...(opts.sourceName !== undefined ? { sourceName: opts.sourceName } : {}),
   };
   // 内生损耗不算"挨打"：中毒、交税不该触发反击/受击回血
   if (!opts.attrition) for (const h of hooksOfUnit(s, victim)) h.onDamaged?.(dctx);
@@ -1262,7 +1270,10 @@ function hurtUnit(
    * 传的是 `victim`：伤害被守御阵接走时，掉血的是接替者，不是原目标。
    */
   for (const e of activeExpansions(s)) {
-    e.hooks.onUnitDamaged?.({ state: s, unit: victim, amount: toHp, source: opts.source, api: abilityApi });
+    e.hooks.onUnitDamaged?.({
+      state: s, unit: victim, amount: toHp, source: opts.source, api: abilityApi,
+      ...(opts.sourceName !== undefined ? { sourceName: opts.sourceName } : {}),
+    });
   }
 
   /*
@@ -1307,7 +1318,7 @@ export function hurtPhysical(
   s: GameState,
   target: Unit,
   amount: number,
-  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string } = {},
+  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string; sourceName?: string } = {},
 ): number {
   const raw = Math.max(0, Math.round(amount));
   if (raw <= 0) return 0;
@@ -1324,7 +1335,7 @@ export function hurtPhysical(
     pushLog(s, target.owner, `${unitDisplayName(s, target)} 扛住了这一下（护甲 ${effective}）`, false);
     return 0;
   }
-  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility });
+  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility, sourceName: opts.sourceName });
   return dealt;
 }
 
@@ -6882,7 +6893,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
 
     const dmg = computeDamage(s, b, target);
     // `kind: 'react'`：跑批按这个标签把反应射击的输出单独记一笔
-    hurtUnit(s, target, dmg, { source: b, kind: 'react' });
+    hurtUnit(s, target, dmg, { source: b, kind: 'react', sourceName: unitDisplayName(s, b) });
     totalDmg += dmg;
     hits += 1;
     shots -= 1;
@@ -6910,7 +6921,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
         splashNames.add(cityName(v.unit as unknown as City));
         continue;
       }
-      hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
+      hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react', sourceName: unitDisplayName(s, b) });
       splashNames.add(unitDisplayName(s, v.unit));
       noteVictim(v.unit, v.dmg);
       if (v.unit.hp > 0) runSplashHooks(s, b, v.unit, v.dmg);
@@ -8296,13 +8307,13 @@ function markApi(s: GameState): MarkApi {
   return {
     utype: (typeId) => utype(s, typeId),
     log: (owner, text, open = true) => pushLog(s, owner, text, open),
-    hurt: (unit, amount, text) => {
+    hurt: (unit, amount, text, opts) => {
       // 地雷也走唯一出口：它是"敌方影响"，没理由绕过转移。
       // 取整、非正数早退都交给 hurtUnit；原本那条战报作为 logText 传进去。
-      hurtUnit(s, unit, amount, { logText: text });
+      hurtUnit(s, unit, amount, { logText: text, ...(opts?.sourceName !== undefined ? { sourceName: opts.sourceName } : {}) });
     },
     hurtPhysical: (unit, amount, text, opts) =>
-      hurtPhysical(s, unit, amount, { logText: text, pierce: opts?.pierce }),
+      hurtPhysical(s, unit, amount, { logText: text, pierce: opts?.pierce, ...(opts?.sourceName !== undefined ? { sourceName: opts.sourceName } : {}) }),
     putStatus: (unit, key, turns) => putStatusOn(s, unit, key, turns),
   };
 }
@@ -8722,7 +8733,7 @@ function doAttack(
   const dmg = strikeDamage(s, attacker, defender, wpn ?? undefined, undefined, false, !!neutralBridge);
   // 走唯一出口：守御阵可能把这一下接走。注意 `defender` 仍然是他，
   // 所以反击判定、命中状态、击退都还作用在他身上（只有伤害被转走）。
-  if (!neutralBridge) hurtUnit(s, defender, dmg, { source: attacker });
+  if (!neutralBridge) hurtUnit(s, defender, dmg, { source: attacker, sourceName: atName });
   /*
    * 历练：主命中这一下（2026-12-14）。
    *
@@ -8762,7 +8773,7 @@ function doAttack(
       continue;
     }
     // 每个受害者单独判一次：一座守御阵可能同时替好几个人挨溅射
-    hurtUnit(s, v.unit, v.dmg, { source: attacker });
+    hurtUnit(s, v.unit, v.dmg, { source: attacker, sourceName: atName });
     // 波及也算"命中"：寒水镜冻一片、赤炎珠熔一片都靠这里
     if (v.unit.hp > 0) runSplashHooks(s, attacker, v.unit, v.dmg);
     /*
@@ -8816,7 +8827,7 @@ function doAttack(
   if (canCounter) {
     counterDmg = computeDamage(s, defender, attacker, true);
     // 反击也会被守御阵接走——"替友军挨打"不该挑来源
-    hurtUnit(s, attacker, counterDmg, { source: defender });
+    hurtUnit(s, attacker, counterDmg, { source: defender, sourceName: unitDisplayName(s, defender) });
     // 无双的反击击杀也走同一套战报和赏金。只记反击本身造成的阵亡，排除后续自损、亡语。
     if (counterDmg > 0 && attacker.hp <= 0 && isMusouPlayer(s, defender.owner)) counterKiller = defender;
     
@@ -9158,7 +9169,7 @@ function doSiege(
       hurtCity(s, v.unit as unknown as City, v.dmg, attacker, 'splash');
       continue;
     }
-    hurtUnit(s, v.unit, v.dmg, { source: attacker });
+    hurtUnit(s, v.unit, v.dmg, { source: attacker, sourceName: unitDisplayName(s, attacker) });
     if (v.unit.hp > 0) runSplashHooks(s, attacker, v.unit, v.dmg);
   }
 
@@ -11233,8 +11244,9 @@ function tickStatuses(s: GameState, p: PlayerId): void {
           state: s,
           unit: u,
           val,
-          hurt: (amount) => hurtUnit(s, u, amount, { attrition: true }).amount,
-          hurtPhysical: (amount) => hurtPhysical(s, u, amount),
+          statusName: def.name,
+          hurt: (amount) => hurtUnit(s, u, amount, { attrition: true, sourceName: def.name }).amount,
+          hurtPhysical: (amount) => hurtPhysical(s, u, amount, { sourceName: def.name }),
           maxHpOf: (x) => maxHpOf(s, x),
           utypeOf: (typeId) => {
             const d = utype(s, typeId);
@@ -11256,12 +11268,13 @@ function tickStatuses(s: GameState, p: PlayerId): void {
     // 1.5) 到期前钩子：状态从 1 → 0 被删之前问一次
     //      `onExpire`——返回 'doom' 的单位判死（hp 置 0，交给最后 sweepDead 走死亡流程）。
     //      判死规则由状态自己声明，核心不认识任何具体状态。
-    const tickCtx = (unit: Unit, val: number) => ({
+    const tickCtx = (unit: Unit, val: number, statusKey?: string) => ({
       state: s,
       unit,
       val,
-      hurt: (amount: number) => hurtUnit(s, unit, amount, { attrition: true }).amount,
-      hurtPhysical: (amount: number) => hurtPhysical(s, unit, amount),
+      statusName: statusKey ? STATUS_REGISTRY[statusKey]?.name : undefined,
+      hurt: (amount: number) => hurtUnit(s, unit, amount, { attrition: true, sourceName: statusKey ? STATUS_REGISTRY[statusKey]?.name : undefined }).amount,
+      hurtPhysical: (amount: number) => hurtPhysical(s, unit, amount, { sourceName: statusKey ? STATUS_REGISTRY[statusKey]?.name : undefined }),
       maxHpOf: (x: Unit) => maxHpOf(s, x),
       utypeOf: (typeId: string) => {
         const d = utype(s, typeId);
@@ -11276,7 +11289,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
       // 不衰减状态（noDecay 腐烂用）：永远不会自己到 0，skip 掉到期钩子
       if (expDef.noDecay) continue;
       if (isImmuneToStatus(s, u, k)) continue;
-      const verdict = expDef.onExpire(tickCtx(u, v));
+      const verdict = expDef.onExpire(tickCtx(u, v, k));
       if (verdict === 'doom' && u.hp > 0) {
         u.hp = 0;
         pushLog(s, p, `${unitDisplayName(s, u)} 寿元耗尽`, true);
