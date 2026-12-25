@@ -3,7 +3,7 @@
  *
  * 能力本身不挂钩子——光环的结算在 `aura.ts` 的 `settleToasterOnTurnStart`（走
  * `CONTAINMENT.hooks.onTurnStart` 显式串），「深度 26」由这条能力的 `infoDepth` 承载：
- *   · 它被现实稳定锚 (0,100) 无效化（光环的深度 26 < 100 且 > 0 → 被稳定锚压掉）；
+ *   · 它被现实稳定锚 (0, 锚当前深度) 无效化（光环的深度 26 < 锚深度 且 > 0 → 被稳定锚压掉）；
  *   · 它贴出的状态「我是一个烤面包机」的深度也是 26（`diffStatusEffect` 比较用）。
  */
 import type { AbilityDef } from '../../abilities.ts';

@@ -102,7 +102,7 @@ export function isBouncyBallUnit(u: { type?: string } | undefined): boolean {
  * 「撞击伤害」：弹力球直线运动时撞到单位/城市造成的速度²物理伤害。
  *
  * 信息深度 **0**（显式写）：撞击本身不带「异常」——异常只来自「反常加速」
- * （异常弹性 99：每撞一次速度翻倍）。所以现实稳定锚（(0,100) 才无效化）不会挡它，
+ * （异常弹性 99：每撞一次速度翻倍）。所以现实稳定锚（只挡 (0, 锚当前深度)）初始不会挡它（99 > 90），
  * 生物力场（37）这类按深度比的减伤也照常生效。
  */
 export const BOUNCY_IMPACT_ABILITY_DEF: AbilityDef = {

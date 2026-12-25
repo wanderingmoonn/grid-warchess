@@ -53,7 +53,7 @@ import {
 import { settleEelFearOnTurnStart, fearAuraTargetsOf } from './eel/auras.ts';
 import { TOASTER_MODULE, settleToasterOnTurnStart, toasterDisplayName, TOASTER_STATUS_DEF } from './toaster/index.ts';
 import { POWER_ARMOR_MODULE, POWER_ARMOR_HOOKS } from './power-armor/index.ts';
-import { REALITY_ANCHOR_MODULE, settleAnchorOwner, REALITY_ANCHOR, REALITY_ANCHOR_CART } from './reality-anchor/index.ts';
+import { REALITY_ANCHOR_MODULE, settleAnchorOwner, REALITY_ANCHOR, REALITY_ANCHOR_CART, ANCHOR_AURA_DEPTH } from './reality-anchor/index.ts';
 import { BOUNCY_BALL_MODULE, BOUNCY_BALL_HOOKS, settleBouncyBallDropsOnTurnStart, settleBouncyBallMovementOnTurnStart, settleBouncyBallOnTurnStart } from './bouncy-ball/index.ts';
 import { DOSSIER_MODULE } from './dossier/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
@@ -137,7 +137,7 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   TOASTER_MODULE,
   /* 第 17 只「绝对排斥动力装甲」：物品型——深度 5000 的统一闸门（拒收 <5000 的影响；内生损耗除外） */
   POWER_ARMOR_MODULE,
-  /* 第 18 只「现实稳定锚」：建筑（废墟可重建）/ 可移动形态 / 单兵物品；光环深度 100 无效化 (0,100) 机制 */
+  /* 第 18 只「现实稳定锚」：建筑（废墟可重建）/ 可移动形态 / 单兵物品；光环初始深度 90 无效化 (0, 锚当前深度) 机制 */
   REALITY_ANCHOR_MODULE,
   /* 第 19 只「弹力球」：物品/单位双形态——落地上变单位（独立席位 + 单兵 AI），直线运动/撞击/反射 */
   BOUNCY_BALL_MODULE,
@@ -388,7 +388,7 @@ export const CONTAINMENT: Expansion = {
     '## 绝对排斥动力装甲 <!-- unlock: -->',
     '**异常排斥**：装备后不加任何属性；凡是作用到穿戴者身上的影响（普通攻击、法术、状态、位移、心智、即死……）都先做信息深度裁决，比它浅的（信息深度 < 5000，含没有来源的普通影响）全部无效化。中毒、腐烂这类内生损耗不受影响。 <!-- unlock: -->',
     '## 现实稳定锚 <!-- unlock: -->',
-    '**现实稳定光环**（信息深度 100、半径 2）：光环内所有信息深度大于 0 且小于 100 的机制被无效化——深度 0 的普通攻击/普通状态照常，深度 ≥ 100 的（如法棍 101）不受影响。',
+    `**现实稳定光环**（初始信息深度 ${ANCHOR_AURA_DEPTH}、可花钱提升、半径 2）：光环内所有信息深度大于 0 且小于该锚当前深度的机制被无效化——深度 0 的普通攻击/普通状态照常，深度 ≥ 锚深度的不受影响。`,
     '**可移动现实稳定锚**：原地使用「装车」把现实稳定锚变成可移动形态（移动力 3、陆地单位、光环半径 1）；可移动形态也能原地变回建筑。',
     '**单兵现实稳定锚**：物品，单位携带后获得一个半径 1 的同款光环。',
     '**废墟与重建**：现实稳定锚被打死后变成中立废墟（不删除）；陆军走上去即可重建，变回建筑并归重建者。 <!-- unlock: -->',

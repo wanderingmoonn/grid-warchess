@@ -2,11 +2,11 @@
  * 第 18 只收容物「现实稳定锚」的模块出口。
  *
  * 三种形态（同一个收容物）：
- *   · 建筑 `reality-anchor`（光环半径 2，深度 100）
+ *   · 建筑 `reality-anchor`（光环半径 2，初始信息深度 90，可提升）
  *   · 可移动形态 `reality-anchor-cart`（「装车」变来；移动力 3、陆地、光环半径 1）
  *   · 物品 `personal-reality-anchor`（携带者光环半径 1）
  * 另外：建筑被打死 → 废墟（中立、走上去重建）；`装车/变成建筑` 两个单位动作；
- * 统一闸门 `rejectEffect` 里判「光环内来源深度 (0,100) 的机制 → 无效化」。
+ * 统一闸门 `rejectEffect` 里判「光环内来源深度 (0, 锚当前深度) 的机制 → 无效化」。
  */
 import type { ContainmentModule } from '../index.ts';
 import type { AbilityDef } from '../../abilities.ts';
@@ -56,6 +56,7 @@ export {
   anchorOnUpgradeAction,
   inheritAnchorDepth,
 } from './depth.ts';
+export { craftPersonalAnchor } from './craft.ts';
 
 /** 锚的钩子：统一闸门（稳定锚光环）+ 吞伤害（被打死变废墟） */
 export const REALITY_ANCHOR_HOOKS: ExpansionHooks = {

@@ -6,7 +6,7 @@
  *   · **只要有钱，可以在一回合内多次提高**（每次都用新的 n 算价钱）；
  *   · **装车后的可移动状态** 深度和母体相同（同一个 custom，天然成立）；
  *   · **升级后制造出来的单兵现实稳定锚物品** 深度也和母体相同（制造时记到物品实例上）；
- *     **此前生产出来的物品不变**（旧实例没这个键 → 按默认 100 算）。
+ *     **此前生产出来的物品不变**（旧实例没这个键 → 按默认初始深度算）。
  */
 import type { GameState, Unit } from '../../types.ts';
 import {
@@ -18,13 +18,13 @@ import {
   REALITY_ANCHOR_CART,
 } from './data.ts';
 
-/** 这个建筑/可移动形态单位自己的光环深度（没提升过 = 默认 100） */
+/** 这个建筑/可移动形态单位自己的光环深度（没提升过 = 初始深度 ANCHOR_AURA_DEPTH） */
 export function anchorDepthOf(u: { custom?: Record<string, unknown> }): number {
   const v = u.custom?.[ANCHOR_DEPTH_KEY];
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : ANCHOR_AURA_DEPTH;
 }
 
-/** 这个物品实例（单兵现实稳定锚）自己的光环深度（没升级过 = 默认 100） */
+/** 这个物品实例（单兵现实稳定锚）自己的光环深度（没升级过 = 初始深度 ANCHOR_AURA_DEPTH） */
 export function anchorItemDepthOf(it: { custom?: Record<string, unknown> }): number {
   const v = it.custom?.[ANCHOR_DEPTH_KEY];
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : ANCHOR_AURA_DEPTH;

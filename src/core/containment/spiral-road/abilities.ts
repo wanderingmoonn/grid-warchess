@@ -16,7 +16,7 @@ import { SPIRAL_ROAD_ABILITY, SPIRAL_ROAD_ANOMALY_DEPTH, SPIRAL_ROAD_DEPTH } fro
  * 「螺旋路」能力（2026-12-24 晚作者定：把螺旋路的机制做成这条能力，名字就叫「螺旋路」、深度 10）。
  * 词条声明在这里；效果在 hooks.ts 的 onUnitStep / unitHeightAdjust 里跑。
  * 深度 10 的用处：螺旋路触发召唤时，它是「是哪条能力在召唤」的来源能力——落点被现实稳定光环
- * 覆盖时，深度 (< 100) 会被稳定锚无效化。
+ * 覆盖时，深度 (< 锚当前深度) 会被稳定锚无效化。
  */
 export const SPIRAL_ROAD_EFFECT_DEF: AbilityDef = {
   id: SPIRAL_ROAD_ABILITY,

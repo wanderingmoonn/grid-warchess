@@ -89,7 +89,7 @@ export function placeContainmentItem(
 ): boolean {
   const at = pickItemPlacement(s, itemId, api.hashPick);
   if (!at) return false;
-  /* 生成物品前裁决（2026-12-24 晚）：走 api.spawnItem——光环覆盖且来源深度 (0,100) → 放不下来 */
+  /* 生成物品前裁决（2026-12-24 晚）：走 api.spawnItem——光环覆盖且来源深度 (0, 锚当前深度) → 放不下来 */
   if (api.spawnItem) {
     return api.spawnItem(s, at.x, at.y, (at.board ?? 'earth') as never, `item:${itemId}`, { sourceAbility });
   }

@@ -26,13 +26,17 @@ import {
   ANCHOR_ACT_PACK,
   ANCHOR_ACT_UNPACK,
   ANCHOR_ACT_UPGRADE,
+  ANCHOR_ACT_CRAFT,
+  ANCHOR_CRAFT_COST,
   ANCHOR_AI_PROFILE,
   ANCHOR_RUINED_KEY,
   ANCHOR_DEPTH_STEP,
+  ANCHOR_AURA_DEPTH,
   REALITY_ANCHOR,
   REALITY_ANCHOR_CART,
 } from './data.ts';
 import { anchorDepthOf, anchorUpgradeCost, upgradeAnchorDepth as anchorUpgrade } from './depth.ts';
+import { craftPersonalAnchor } from './craft.ts';
 
 /** 这个单位是不是「现实稳定锚」建筑 */
 export function isAnchorBuilding(u: { type: string }): boolean {
@@ -96,8 +100,9 @@ export function absorbDeadlyAnchorDamage(c: { state: GameState; victim: Unit; am
   return dmg;
 }
 
-/** 深度：这一下「吞伤害」自己的信息深度（没写 = 0；和蜡像/瘦长同口径的锁血机制） */
-export const ANCHOR_ABSORB_DEPTH = 100;
+/** 深度：这一下「吞伤害」自己的信息深度 —— 跟锚的初始光环深度一致（2026-12-25 初始 90）。
+ *  实际运行时读锚自己的当前深度（`anchorDepthOf`，可提升）；这个常量只当默认值用。 */
+export const ANCHOR_ABSORB_DEPTH = ANCHOR_AURA_DEPTH;
 
 /**
  * 废墟上重建：走上去的**地面部队**（当值席位的单位）→ 变回建筑、归重建者。
@@ -156,6 +161,14 @@ export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: Pla
   if (isAnchorBuilding(u)) {
     return [
       { id: ANCHOR_ACT_PACK, label: '装车', detail: '原地变成可移动现实稳定锚（移动力 3、光环半径 1）', group: '现实稳定锚' },
+      {
+        id: ANCHOR_ACT_CRAFT,
+        label: '制造单兵现实稳定锚',
+        detail: `花 ${ANCHOR_CRAFT_COST} 金造一件单兵现实稳定锚，自动放进相邻格子的单位背包（没单位就丢到空陆地）`,
+        group: '现实稳定锚',
+        note: gold >= ANCHOR_CRAFT_COST ? `${ANCHOR_CRAFT_COST} 金` : `金币不足（需 ${ANCHOR_CRAFT_COST} 金）`,
+        disabled: gold < ANCHOR_CRAFT_COST,
+      },
       upgrade,
     ];
   }
@@ -168,7 +181,7 @@ export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: Pla
   return [];
 }
 
-/** 处理 `UNIT_ACTION`：装车 / 变成建筑 / 提高信息深度 */
+/** 处理 `UNIT_ACTION`：装车 / 变成建筑 / 提高信息深度 / 制造单兵现实稳定锚 */
 export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: string }): string | null {
   if (c.actionId === ANCHOR_ACT_PACK) {
     if (!packAnchor(c.state, c.unit)) return '现在不能装车';
@@ -180,6 +193,9 @@ export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: 
   }
   if (c.actionId === ANCHOR_ACT_UPGRADE) {
     return anchorUpgrade(c.state, c.unit);
+  }
+  if (c.actionId === ANCHOR_ACT_CRAFT) {
+    return craftPersonalAnchor(c.state, c.unit);
   }
   return '不认识的锚操作';
 }
@@ -197,7 +213,7 @@ export const ANCHOR_AI: UnitAiProfile = {
 };
 
 /** `absorbDamageDepth` 用的「按 victim 报深度」：锚的单位返回它自己当前的信息深度
- *  （可提升；没提升 = ANCHOR_ABSORB_DEPTH=100），别的 0。 */
+ *  （可提升；没提升 = ANCHOR_ABSORB_DEPTH = 初始深度），别的 0。 */
 export function absorbDeadlyAnchorDamageDepth(c: { victim: Unit }): number {
   if (!isAnchorBuilding(c.victim) && !isAnchorCart(c.victim)) return 0;
   const d = anchorDepthOf(c.victim);

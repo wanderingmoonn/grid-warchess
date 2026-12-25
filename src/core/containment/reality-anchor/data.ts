@@ -3,13 +3,13 @@
  *
  * 三种形态（同一只收容物，`traits['containment:anomaly']` 归并键相同 `'reality-anchor'`）：
  *   · **建筑 `reality-anchor`**「现实稳定锚」：可建造的建筑；被打死后进入**废墟**（中立：`owner=null`，
- *     走上去可重建）；带「现实稳定光环」深度 100、半径 2；
+ *     走上去可重建）；带「现实稳定光环」初始信息深度 90（可提升）、半径 2；
  *   · **可移动形态 `reality-anchor-cart`**「可移动现实稳定锚」：建筑用技能「装车」变过来
  *     （移动力 3、陆地单位、光环半径 1），也有技能变回建筑；
  *   · **物品 `personal-reality-anchor`**「单兵现实稳定锚」：单位携带后获得半径 1 的同款光环。
  *
- * 光环：信息深度 100；**光环内所有信息深度 >0 且 <100 的机制被无效化**；
- * 深度 0（普通攻击/普通状态……）照常生效。
+ * 光环：初始信息深度 90（2026-12-25 由 100 改 90，可花钱提升）；
+ * **光环内所有信息深度 >0 且 < 该锚当前深度 的机制被无效化**；深度 0（普通攻击/普通状态……）照常生效。
  */
 import type { ItemDef, UnitTypeDef } from '../../types.ts';
 import { SLOT_ANOMALY } from '../../items.ts';
@@ -29,13 +29,13 @@ export const REALITY_ANCHOR_NAME = '现实稳定锚';
 export const REALITY_ANCHOR_CART_NAME = '可移动现实稳定锚';
 export const PERSONAL_ANCHOR_NAME = '单兵现实稳定锚';
 
-/** 光环能力 id（三条各管一种半径，信息深度都是 100） */
+/** 光环能力 id（三条各管一种半径，初始信息深度都是 90） */
 export const ANCHOR_AURA_ABILITY = 'reality-anchor-aura';
 export const ANCHOR_CART_AURA_ABILITY = 'reality-anchor-cart-aura';
 export const PERSONAL_ANCHOR_AURA_ABILITY = 'personal-reality-anchor-aura';
 
-/** 光环信息深度（100） */
-export const ANCHOR_AURA_DEPTH = 100;
+/** 光环信息深度（初始 90；2026-12-25 用户定，原 100 → 90） */
+export const ANCHOR_AURA_DEPTH = 90;
 /** 光环半径：建筑 2 / 可移动 1 / 单兵物品 1 */
 export const ANCHOR_AURA_RADIUS = 2;
 export const ANCHOR_CART_AURA_RADIUS = 1;
@@ -57,13 +57,18 @@ export const ANCHOR_ACT_PACK = 'anchor:pack';
 export const ANCHOR_ACT_UNPACK = 'anchor:unpack';
 /** 单位动作 id：提升信息深度（2026-12-25：花 5×n 金币，深度 +5，可一回合多次） */
 export const ANCHOR_ACT_UPGRADE = 'anchor:upgrade';
+/** 单位动作 id：制造单兵现实稳定锚（建筑形态专用，2026-12-25：花 500 金，
+ *  放到相邻格子的单位背包里；相邻格没人就丢到空陆地上） */
+export const ANCHOR_ACT_CRAFT = 'anchor:craft';
+/** 制造一件单兵现实稳定锚的固定花费 */
+export const ANCHOR_CRAFT_COST = 500;
 
 /** 锚自己的深度记在 `custom[ANCHOR_DEPTH_KEY]`（不写 = 默认 ANCHOR_AURA_DEPTH）：
  *  · 建筑 / 可移动形态：`Unit.custom['reality-anchor:depth']`（装车 / 变回建筑保留；
  *    两者共用同一个 custom，所以「装车后的可移动状态深度和母体相同」天然成立）；
  *  · 单兵物品：`ItemInstance.custom['reality-anchor:depth']`（制造时写入母体深度；
- *    此前生产出来的物品不变 —— 旧实例上没有这个键就按默认 100 算）。
- *  深度 0 或没写 = 100（向后兼容）。 */
+ *    此前生产出来的物品不变 —— 旧实例上没有这个键就按默认初始深度算）。
+ *  深度 0 或没写 = 初始深度 ANCHOR_AURA_DEPTH（向后兼容）。 */
 export const ANCHOR_DEPTH_KEY = 'reality-anchor:depth';
 /** 每次提升增加多少深度 */
 export const ANCHOR_DEPTH_STEP = 5;
@@ -120,7 +125,7 @@ export const REALITY_ANCHOR_CART_DEF: UnitTypeDef = {
 export const PERSONAL_ANCHOR_ITEM: ItemDef = {
   id: PERSONAL_ANCHOR,
   name: PERSONAL_ANCHOR_NAME,
-  summary: '携带后获得一个半径 1 格的光环：光环内所有信息深度大于 0 且小于 100 的机制被无效化。',
+  summary: `携带后获得一个半径 1 格的光环：光环内所有信息深度大于 0 且小于光环深度（初始 ${ANCHOR_AURA_DEPTH}，可提升）的机制被无效化。`,
   owner: CONTAINMENT_ID,
   slot: SLOT_ANOMALY,
   activate: 'passive',

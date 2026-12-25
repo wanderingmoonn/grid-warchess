@@ -15,6 +15,7 @@
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
 import {
   DAWN_TIME,
   DAWN_TIME_ABILITY,
@@ -185,19 +186,28 @@ export function run() {
     assert.ok(after > before, '破晓之时回合开始：场上多了一只凝胶团块');
   });
 
-  test('生成单位前的信息深度裁决：光环覆盖的格子上，深度低于光环(100)的生成被无效化', () => {
+  test('生成单位前的信息深度裁决：光环覆盖的格子上，深度低于光环的生成被无效化', () => {
     const s = flat(['containment']);
     s.current = 'A';
-    /* 在 (8,8) 放一个现实稳定锚（光环半径 2） */
+    /* 在 (8,8) 放一个现实稳定锚（光环半径 2；初始深度 90） */
     abilityApi.spawn(s, 'A', REALITY_ANCHOR, 8, 8);
     const anchorCount = s.units.length;
-    /* ① 光环内（距 2）：来源深度 99（破晓之光）→ 99 < 100 → 无效化（不生成） */
-    abilityApi.spawn(s, 'A', GEL, 10, 8, undefined, 'internal', DAWN_TIME_ABILITY);
-    assert.equal(s.units.length, anchorCount, '光环内深度 99 的生成被无效化');
-    /* ② 光环外（距 3）：照样生成 */
-    abilityApi.spawn(s, 'A', GEL, 11, 8, undefined, 'internal', DAWN_TIME_ABILITY);
-    assert.equal(s.units.length, anchorCount + 1, '光环外照样生成');
-    /* ③ 光环内深度 0（普通生成）照常（稳定锚的既有口径：只挡 (0,100)） */
+    /* 破晓之光 99 比初始光环 90 还深 → 照常生成（不再是「被无效化」的例子）。
+     * 拿一个比光环浅的来源测「无效化」：临时把破晓之光的深度调到比锚浅，用完还原。 */
+    const def = abilityById(DAWN_TIME_ABILITY);
+    const old = def?.infoDepth;
+    try {
+      if (def) def.infoDepth = 1;
+      /* ① 光环内（距 2）：来源深度浅于光环 → 无效化（不生成） */
+      abilityApi.spawn(s, 'A', GEL, 10, 8, undefined, 'internal', DAWN_TIME_ABILITY);
+      assert.equal(s.units.length, anchorCount, '光环内浅于光环的生成被无效化');
+      /* ② 光环外（距 3）：照样生成 */
+      abilityApi.spawn(s, 'A', GEL, 11, 8, undefined, 'internal', DAWN_TIME_ABILITY);
+      assert.equal(s.units.length, anchorCount + 1, '光环外照样生成');
+    } finally {
+      if (def) def.infoDepth = old;
+    }
+    /* ③ 光环内深度 0（普通生成）照常（稳定锚的既有口径：只挡 (0, 光环深度)） */
     abilityApi.spawn(s, 'A', 'militia', 9, 8);
     assert.equal(s.units.length, anchorCount + 2, '光环内深度 0 的普通生成照常');
   });

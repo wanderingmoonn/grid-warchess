@@ -8,7 +8,7 @@
  * 2. `deathEndAttachAfterlifeOnTurnStart`（`onTurnStart`）：
  *    某个 turn 开始（某方回合开始）时，把**全场所有「hp<=0 且身上没有身后事」**的单位施加
  *    「身后事」状态（来源 = 「死亡终结」能力，深度 66）——走 `putStatusFromExtension` → 过
- *    「状态施加前裁决」：现实稳定光环覆盖的地方同样 66 < 100 → 贴不上；光环外的照常贴。
+ *    「状态施加前裁决」：现实稳定光环覆盖的地方同样 66 < 90 → 贴不上；光环外的照常贴。
  * 3. `settleAfterlifeMadness`（同一个 `onTurnStart` 里）：
  *    轮到某一方时，扫**这一方**身上挂着「身后事」的单位：疯癫度 > 最大生命（`maxHpOf`）→
  *    陷入疯狂、转换阵营进「死者」（`@afterlife`，黑色）；用 `api.convert(..., { sourceAbility })`
@@ -75,7 +75,7 @@ export function hasAfterlifeStatus(u: Unit): boolean {
  * 每个 turn 开始：全场所有 `hp <= 0` 且**没有「身后事」**的单位，尝试施加「身后事」。
  *
  * 走 `putStatusFromExtension`：内部到 `putStatusOn` → `statusApplyGate`（`rejectEffect`）——
- * 现实稳定光环覆盖的地方 66 < 100 → 无效化（贴不上）；光环外贴成功。
+ * 现实稳定光环覆盖的地方 66 < 90 → 无效化（贴不上）；光环外贴成功。
  * 返回本次新增贴上的个数（测试/统计用）。
  */
 export function deathEndAttachAfterlifeOnTurnStart(s: GameState): number {

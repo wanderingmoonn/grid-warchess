@@ -635,7 +635,7 @@ export const abilityApi: AbilityApi = {
     const spot = freeNeighbor(view, near, type);
     if (!spot) return null;
     const board = boardIdOf(near);
-    /* 生成单位前的信息深度裁决（2026-12-24）：这一格被现实稳定光环覆盖 → 深度 < 100 的生成无效化 */
+    /* 生成单位前的信息深度裁决（2026-12-24）：这一格被现实稳定光环覆盖 → 深度 < 锚当前深度的生成无效化 */
     if (rejectSpawnGate(s, owner, type, spot.x, spot.y, board, sourceAbility)) return null;
     const u = makeUnit(s, owner, type, spot.x, spot.y, board);
     u.summoned = true;
@@ -651,7 +651,7 @@ export const abilityApi: AbilityApi = {
   changeTerrain: (s, board, x, y, to, sourceAbility) => changeTerrain(s, board, x, y, to, sourceAbility),
   /**
    * 往某格放一件**具体物品**（写 `state.drops`；2026-12-24 晚加，和 `spawn` 对称）。
-   * 先过「生成物品前裁决」（`rejectItemSpawnGate`）：这一格被现实稳定光环覆盖且来源深度在 (0,100) → 放不下来。
+   * 先过「生成物品前裁决」（`rejectItemSpawnGate`）：这一格被现实稳定光环覆盖且来源深度在 (0, 锚当前深度) → 放不下来。
    */
   spawnItem: (s, x, y, board, fromType, opts) => {
     if (rejectItemSpawnGate(s, x, y, board, opts?.sourceAbility)) return false;
@@ -2825,7 +2825,7 @@ function notifyKindsIfNew(s: GameState, player?: PlayerId): void {
 /**
  * 「生成单位前的信息深度裁决」（2026-12-24 用户定）。
  *
- * 某一格要**造 / 生成一个单位**时，如果这个格子被现实稳定光环（深度 100）覆盖，
+ * 某一格要**造 / 生成一个单位**时，如果这个格子被现实稳定光环（初始深度 90）覆盖，
  * 就进行信息深度裁决：来源能力深度 < 100 的生成被**无效化**（不生成）。
  *
  * 和别的 rejectEffect 一样：核心只问，判定交给扩展的 `rejectEffect` 钩子
@@ -2858,7 +2858,7 @@ function rejectSpawnGate(
 
 /**
  * 「生成物品前的信息深度裁决」（2026-12-24 晚用户定）：和 `rejectSpawnGate` 对称——
- * 某一格要**放一件物品**（写进 `state.drops`）时，如果这一格被现实稳定光环（深度 100）覆盖，
+ * 某一格要**放一件物品**（写进 `state.drops`）时，如果这一格被现实稳定光环（初始深度 90）覆盖，
  * 就进行信息深度裁决：来源能力深度 < 100 的物品放不下来（无效化）。
  *
  * 生成前还没有"单位"，这里临时造一个**壳体**（`type = ''`、`x/y/board` 是落点）交给扩展的
@@ -5762,7 +5762,7 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
    *   · 建筑不拦（`category === 'building'` 照常死）；城市本来就不走 `killUnit`（走 `destroyCity`）。
    *   · 拦截本身是**有信息深度的机制**：扩展的 `interceptDeath` 返回 `{ block: true, depth }`
    *     带上**自己的能力深度**（死亡终结 = 66）——核心**不认识这个数**，拿到之后先过统一裁决
-   *     `rejectEffect`（`kind: 'kill'`）：被现实稳定光环（深度 100）覆盖的地方，66 < 100
+   *     `rejectEffect`（`kind: 'kill'`）：被现实稳定光环（初始深度 90）覆盖的地方，66 < 90
    *     → **无效化这次拦截** → 走正常死亡（掉 `fireKilled`、`onUnitKilled`、记击杀…）。
    *   · 没被无效化才真拦下：`hp` 夹到 0、不删单位、不跑亡语、**不记击杀**、不掉落，写一条「没死」战报，return。
    *

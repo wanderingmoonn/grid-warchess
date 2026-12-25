@@ -106,7 +106,7 @@ export function run() {
 
   test('现实稳定光环内：拦截被无效化 → 走正常死亡（真的死、照常记击杀）', () => {
     const s = flat(['containment']);
-    /* 摆一个现实稳定锚建筑（光环半径 2、深度 100） */
+    /* 摆一个现实稳定锚建筑（光环半径 2、初始深度 90） */
     const anchor = place2(s, ANCHOR_SEAT_KEY, REALITY_ANCHOR, 8, 8);
     anchor.custom = { ...(anchor.custom ?? {}), 'containment:seat': ANCHOR_SEAT_KEY };
     const killer = place2(s, 'A', 'militia', 10, 8); // 距 8,8 为 2（光环内）
@@ -119,7 +119,7 @@ export function run() {
 
   test('拦截深度的来源是能力定义（不是核心写死的数）：把死亡终结的深度调得比稳定锚更深，光环就拦不住它', () => {
     /* 规则：拦截死亡那条能力的「信息深度」来自它自己的能力定义；核心只是拿扩展报上来的数
-     * 去过统一裁决。所以：把死亡终结的能力深度调成比稳定锚（100）深 → 拦截照常生效（砍得动）；
+     * 去过统一裁决。所以：把死亡终结的能力深度调成比稳定锚（初始 90）深 → 拦截照常生效（砍得动）；
      * 调成浅 → 被稳定锚无效化（正常死）。这里用「调深」做探针（不依赖 66 这个具体数字）。 */
     const s = flat(['containment']);
     const anchor = place2(s, ANCHOR_SEAT_KEY, REALITY_ANCHOR, 8, 8);
