@@ -5750,32 +5750,37 @@ function creditKill(s: GameState, killer: Unit): void {
  */
 function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void {
   if (!s.units.some((u) => u.id === victim.id)) return; // 幂等
+  /* 已经变成「废墟」的单位（现实稳定锚：被打死时 `absorbDamage` 把它切成 hp=0 + `containment:ruined`
+   * ++ `owner=''` 的中立单位）**不是死掉的单位**——它被保留在场上，等别人走上来重建。
+   * 攻击流程在 `hurtUnit` 之后还会 `if (defender.hp <= 0) killUnit(...)`——不拦这一句，
+   * 刚切好的锚废墟就会被这一下删掉（实机：攻击打死锚 → 日志「现实稳定锚 被消灭」、场上没了）。
+   * 判据用扩展写在单位上的标记（核心不认识「现实稳定锚」这个兵种）。 */
+  if (victim.custom?.['containment:ruined'] === true) return;
   /*
    * 「拦截死亡」（2026-12-24 R4 / D4「死亡终结」）：先看有没有扩展要把这次死亡**拦下来**。
    *
    *   · 建筑不拦（`category === 'building'` 照常死）；城市本来就不走 `killUnit`（走 `destroyCity`）。
-   *   · 拦截本身是**有信息深度的机制**（能力「死亡终结」，深度 66）：先过统一裁决
-   *     `rejectEffect`（`kind: 'kill'`）——被现实稳定光环（深度 100）覆盖的地方，66 < 100
+   *   · 拦截本身是**有信息深度的机制**：扩展的 `interceptDeath` 返回 `{ block: true, depth }`
+   *     带上**自己的能力深度**（死亡终结 = 66）——核心**不认识这个数**，拿到之后先过统一裁决
+   *     `rejectEffect`（`kind: 'kill'`）：被现实稳定光环（深度 100）覆盖的地方，66 < 100
    *     → **无效化这次拦截** → 走正常死亡（掉 `fireKilled`、`onUnitKilled`、记击杀…）。
-   *   · 没被无效化才问扩展的 `interceptDeath` 钩子；被拦下：`hp` 夹到 0、不删单位、
-   *     不跑亡语、**不记击杀**、不掉落，写一条「没死」战报，return。
+   *   · 没被无效化才真拦下：`hp` 夹到 0、不删单位、不跑亡语、**不记击杀**、不掉落，写一条「没死」战报，return。
    *
    * 注意：这里不 `pushLog` 成「被消灭」——写一条说明这次死亡被拦下的战报（死亡终结自己写）。
    */
   {
     const isBuilding = utype(s, victim.type).category === 'building';
     if (!isBuilding) {
-      /* 拦截方是「死亡终结」（能力深度 66，和 `death-end/data.ts` 的 DEATH_END_DEPTH 一致）——
-       * 核心不 import 收容包，这里直接写数：稳定锚按 `sourceDepth ∈ (0,100)` 判，要给 66 才会去比。 */
-      const vetoed = rejectEffectGate(s, victim, 'kill', undefined, killer, false, 66);
-      if (!vetoed) {
-        for (const e of activeExpansions(s)) {
-          if (e.hooks.interceptDeath?.({ state: s, victim, killer }) === true) {
-            if (victim.hp > 0) victim.hp = 0;
-            pushLog(s, killer?.owner ?? victim.owner, `${unitDisplayName(s, victim)} 倒下了，但没有真正死去（死亡终结）`, true);
-            return;
-          }
-        }
+      for (const e of activeExpansions(s)) {
+        const res = e.hooks.interceptDeath?.({ state: s, victim, killer });
+        const block = res === true || (typeof res === 'object' && res !== null && res.block === true);
+        if (!block) continue;
+        const depth = typeof res === 'object' && res !== null && typeof res.depth === 'number' ? res.depth : undefined;
+        /* 拦截方自己的深度（扩展报上来的）先过统一裁决；被稳定锚无效化 → 不拦、照常死 */
+        if (depth !== undefined && rejectEffectGate(s, victim, 'kill', undefined, killer, false, depth)) continue;
+        if (victim.hp > 0) victim.hp = 0;
+        pushLog(s, killer?.owner ?? victim.owner, `${unitDisplayName(s, victim)} 倒下了，但没有真正死去（死亡终结）`, true);
+        return;
       }
     }
   }

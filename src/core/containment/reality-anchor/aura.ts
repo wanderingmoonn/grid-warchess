@@ -99,7 +99,13 @@ export function inRealityAnchorAuraAt(
  *   · 其余（`damage` / `displace`）→ 照旧 `inRealityAnchorAura`（hp<=0 早返回 false）。
  */
 function anchorAuraForTarget(s: GameState, target: Unit, viaKind?: string): boolean {
-  if (viaKind === 'status') {
+  /* `status`（贴「身后事」）必须按格子判（不看 hp）：光环内的 hp=0 单位贴不上身后事，
+   * 按 §442 的口径要「**卡在 hp=0**」。
+   * `kill`（拦截死亡）只在**目标还活着（hp > 0）**时按格子判——把「被打到 0 血的那一下」挡住；
+   * 已经是 hp<=0 的尸体再走 `killUnit`（sweepDead）时**不算**这次拦截被无效化，
+   * 否则「卡在 hp=0」的尸体会被当成正常死亡删掉（实机：稳定锚光环内的尸体被删）。
+   * 其余（damage / displace / mind）仍按活人判（hp<=0 早返回 false）。 */
+  if (viaKind === 'status' || (viaKind === 'kill' && target.hp > 0)) {
     return inRealityAnchorAuraAt(s, boardIdOf(target), target.x, target.y, footprintOf(s, target));
   }
   return inRealityAnchorAura(s, target);

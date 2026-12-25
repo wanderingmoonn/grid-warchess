@@ -117,6 +117,26 @@ export function run() {
     assert.ok((s.killTally ?? {}) !== undefined, '照常走正常死亡流程');
   });
 
+  test('拦截深度的来源是能力定义（不是核心写死的数）：把死亡终结的深度调得比稳定锚更深，光环就拦不住它', () => {
+    /* 规则：拦截死亡那条能力的「信息深度」来自它自己的能力定义；核心只是拿扩展报上来的数
+     * 去过统一裁决。所以：把死亡终结的能力深度调成比稳定锚（100）深 → 拦截照常生效（砍得动）；
+     * 调成浅 → 被稳定锚无效化（正常死）。这里用「调深」做探针（不依赖 66 这个具体数字）。 */
+    const s = flat(['containment']);
+    const anchor = place2(s, ANCHOR_SEAT_KEY, REALITY_ANCHOR, 8, 8);
+    anchor.custom = { ...(anchor.custom ?? {}), 'containment:seat': ANCHOR_SEAT_KEY };
+    const victim = place2(s, 'B', 'militia', 9, 8);
+    victim.hp = 1;
+    const def = abilityById(DEATH_END_ABILITY);
+    const old = def.infoDepth;
+    try {
+      def.infoDepth = 10000; // 比稳定锚 100 深
+      abilityApi.killUnit(s, victim, undefined, '测试击杀');
+      assert.ok(s.units.some((x) => x.id === victim.id), '深度调深后：稳定锚拦不住 → 死亡终结照常拦下');
+    } finally {
+      def.infoDepth = old;
+    }
+  });
+
   test('每个 turn 开始：hp=0 且没有「身后事」的单位被贴上「身后事」；光环内贴不上', () => {
     const s = flat();
     const u = place2(s, 'A', 'militia', 5, 5);

@@ -17,8 +17,10 @@
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { putStatusFromExtension } from '../../statuses.ts';
+import { lookupAbility } from '../common/ability-lookup-hook.ts';
 import {
   DEATH_END_ABILITY,
+  DEATH_END_DEPTH,
   AFTERLIFE_STATUS,
   AFTERLIFE_SEAT_KEY,
   AFTERLIFE_SEAT_NAME,
@@ -35,10 +37,12 @@ type DeathEndApi = Pick<AbilityApi, 'convert' | 'addSeat' | 'pushLog' | 'maxHpOf
  * 现实稳定光环的无效化在 `killUnit` 里先判过了（`rejectEffect` `kind:'kill'`）——
  * 被无效化时这里根本不会被调用 → 走正常死亡流程。
  */
-export function deathEndIntercept(c: { state: GameState; victim: Unit }): boolean {
+export function deathEndIntercept(c: { state: GameState; victim: Unit }): boolean | { block: boolean; depth: number } {
   const s = c.state;
   if (s.unitTypes[c.victim.type]?.category === 'building') return false;
-  return true;
+  /* 拦截方自己的能力深度：**读能力定义**（`abilityById(DEATH_END_ABILITY)?.infoDepth`），
+   * 不是写死 `DEATH_END_DEPTH` 常数——改深度时裁决跟着变（避免第二个硬编码）。 */
+  return { block: true, depth: lookupAbility(DEATH_END_ABILITY)?.infoDepth ?? DEATH_END_DEPTH };
 }
 
 /** 拿到（或创建）「死者」阵营的独立席位 `@afterlife`（名字「死者」、颜色黑色、AI 控制） */

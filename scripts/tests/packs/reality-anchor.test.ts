@@ -119,6 +119,23 @@ export function run() {
     assert.equal(still.hp, 0, '废墟 hp = 0');
   });
 
+  test('被「普通攻击」打死也变废墟、不被删掉（攻击流程随后那句 killUnit 不许把它抹掉）', () => {
+    const s = flat();
+    const a = place2(s, 'A', REALITY_ANCHOR, 8, 8);
+    a.owner = 'A';
+    a.hp = 5; // 一下就能打死
+    const k = place2(s, 'B', 'militia', 9, 8); // 紧邻（看得见）
+    k.moved = false;
+    k.acted = false;
+    s.current = 'B';
+    const r = applyAction(s, { type: 'ATTACK', unitId: k.id, targetId: a.id });
+    assert.equal(r.ok, true, r.ok ? '' : r.reason);
+    const still = r.state.units.find((u) => u.id === a.id);
+    assert.ok(still, '攻击打死后单位还在（没被删）');
+    assert.equal(isAnchorRuined(still), true, '变成废墟');
+    assert.equal(still.hp, 0, '废墟 hp = 0');
+  });
+
   test('生成单位前的信息深度裁决：光环覆盖的格子上，深度低于光环(100)的生成被无效化', () => {
     const s = flat();
     placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8); // 光环半径 2
