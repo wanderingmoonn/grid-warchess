@@ -37,6 +37,8 @@ import { openLevelUnits } from './level-units.ts';
 import { openLevelRules } from './level-rules.ts';
 import type { LevelDef } from '../core/level.ts';
 import { aiEngines } from '../core/ai-loader.ts';
+import { aiNextCheckedAction } from '../core/ai-action.ts';
+import { DEFAULT_BUDGET } from '../core/ai-meta.ts';
 import { applyAction } from '../core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../core/setup.ts';
 import { loadCustomUnits } from '../core/customUnits.ts';
@@ -353,7 +355,10 @@ export function openLevelEditor(opts: LevelEditorOptions = {}): void {
       let guard = 0;
       try {
         while (!s.winner && s.turn < MAX_TURN && guard < MAX_TURN * 2) {
-          const r = applyAction(s, aiNextAction(s) ?? { type: 'END_TURN' });
+          const r = applyAction(
+            s,
+            aiNextCheckedAction(s, { aiNextAction }, DEFAULT_BUDGET, new Set()) ?? { type: 'END_TURN' },
+          );
           if (r.ok) s = r.state;
           else {
             const fallback = applyAction(s, { type: 'END_TURN' });

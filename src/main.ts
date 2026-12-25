@@ -39,6 +39,7 @@ import {
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
+import { aiNextCheckedAction } from './core/ai-action.ts';
 import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
 import { allLevels, applyLevelToConfig, levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
@@ -7268,7 +7269,9 @@ async function runAiTurn(
             netPolicy,
             rejected,
           )
-        : engine?.aiNextAction(state, budget, rejected);
+        : engine
+          ? aiNextCheckedAction(state, engine, budget, rejected)
+          : null;
     if (stepsRun === 0) {
       aiLog(`engine=${netPolicy ? 'net' : engineId} first-action=${JSON.stringify(action ?? null)}`);
     }

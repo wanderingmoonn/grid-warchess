@@ -18,6 +18,7 @@
  */
 // @ts-nocheck
 import { AI_MAX_STEPS, aiNextAction } from '../src/core/ai.ts';
+import { aiNextCheckedAction } from '../src/core/ai-action.ts';
 import { applyAction, unitsOf } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 
@@ -60,7 +61,7 @@ for (let g = 0; g < GAMES; g += 1) {
   for (let t = 0; t < CAP; t += 1) {
     const budget = { maxRecruit: 2, maxUpgrade: 1, recruited: 0, upgraded: 0 };
     for (let k = 0; k < AI_MAX_STEPS && !s.winner; k += 1) {
-      const a = aiNextAction(s, budget, rej);
+      const a = aiNextCheckedAction(s, { aiNextAction }, budget, rej);
       if (!a) break;
       if (a.type === 'RECRUIT') budget.recruited += 1;
       if (a.type === 'UPGRADE') budget.upgraded += 1;

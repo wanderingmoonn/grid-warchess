@@ -1,5 +1,4 @@
 import { aiNoise } from './rng.ts';
-import { pickLuckyReroll as luckyRerollPick } from './containment/lucky/reroll-hook.ts';
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
@@ -10104,9 +10103,6 @@ function aiNextActionCoreInner(
       : Math.max(6, Math.abs(best.v) * 0.25);
   const tied = shortlist.filter((e) => e.v > 0 && best.v - e.v <= band);
   if (tied.length > 1) {
-    /* 收容包「幸运儿」随机重抽的口子（同 ai.ts 的说明）：整组交给收容包挑；没有就照旧 aiNoise 抽 */
-    const luckyPick = luckyRerollPick(s, tied.map((e) => e.c.action), me);
-    if (luckyPick) return luckyPick;
     const pick = tied[Math.floor(aiNoise(s) * tied.length)];
     if (pick) return pick.c.action;
   }

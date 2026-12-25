@@ -13,6 +13,7 @@ import { surfaceTerrain } from '../src/core/bridges.ts';
 
 import { isProducer } from '../src/core/produce.ts';
 import { AI_MAX_STEPS, aiActionKey, aiNextAction } from '../src/core/ai.ts';
+import { aiNextCheckedAction } from '../src/core/ai-action.ts';
 import { applyAction, citiesOf, distToCity } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
@@ -97,7 +98,7 @@ for (let turn = 1; turn <= TURNS; turn++) {
   const rejected = new Set<string>();
 
   for (let step = 0; step < AI_MAX_STEPS; step++) {
-    const action = aiNextAction(s, budget, rejected);
+    const action = aiNextCheckedAction(s, { aiNextAction }, budget, rejected);
     if (!action) break;
     const r = applyAction(s, action);
     if (!r.ok) {

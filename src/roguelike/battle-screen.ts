@@ -25,6 +25,7 @@ import { stackRank, layerName, chooseStackTarget } from '../ui/unit-stack.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { aiEngines } from '../core/ai-loader.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey, aiProgressFingerprint, aiStallGuard } from '../core/ai-meta.ts';
+import { aiNextCheckedAction } from '../core/ai-action.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
 import { EARTH } from '../core/board.ts';
 import { activeExpansions } from '../core/expansions.ts';
@@ -955,7 +956,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           for (let i = 0; i < AI_MAX_STEPS; i += 1) {
             await waitWhilePaused();
             if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
-            const action = engine.aiNextAction(state, budget, rejected);
+            const action = aiNextCheckedAction(state, engine, budget, rejected);
             if (!action || action.type === 'END_TURN') break;
             const key = aiActionKey(action);
             const result = applyAction(state, action);
