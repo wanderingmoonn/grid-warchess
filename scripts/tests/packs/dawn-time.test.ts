@@ -226,6 +226,63 @@ export function run() {
     assert.ok(!c2.actions.some((a) => a.type === 'ATTACK' && a.targetId === enemy.id), '有建筑时不打兵');
   });
 
+  test('破晓之光不伤害水上单位', () => {
+    const s = flat();
+    const w = place2(s, 'A', 'boat', 5, 5); // 水上单位
+    const max = w.hp;
+    const r = endTurn(s);
+    const w2 = r.units.find((x) => x.id === w.id);
+    assert.ok(w2, '水上单位还在');
+    assert.equal(w2.hp, max, '水上单位不挨破晓之光（血量不变）');
+  });
+
+  test('森林里的单位：破晓之光伤害减半', () => {
+    const s = flat();
+    const gx = 6, gy = 6;
+    s.tiles[gy * s.w + gx].terrain = 'forest';
+    const u = place2(s, 'A', 'militia', gx, gy);
+    const max = s.unitTypes.militia.maxHp;
+    const r = endTurn(s);
+    const after = r.units.find((x) => x.id === u.id);
+    assert.ok(after, 'militia 还在');
+    assert.equal(after.hp, max - Math.ceil(max * 25 / 100), '森林里只掉最大生命 25%（减半）');
+    // 对照：平地照旧掉 50%
+    const s2 = flat();
+    const u2 = place2(s2, 'A', 'militia', 6, 6);
+    const r2 = endTurn(s2);
+    const a2 = r2.units.find((x) => x.id === u2.id);
+    assert.equal(a2.hp, max - Math.ceil(max * 50 / 100), '对照：平地照旧 50%');
+  });
+
+  test('水上单位像建筑一样提供掩护：与水上单位同格的单位不挨破晓之光', () => {
+    const s = flat();
+    place2(s, 'A', 'boat', 6, 6);
+    const m = place2(s, 'A', 'militia', 30, 30);
+    m.x = 6; m.y = 6; // 同格
+    const max = s.unitTypes.militia.maxHp;
+    const r = endTurn(s);
+    const after = r.units.find((x) => x.id === m.id);
+    assert.ok(after && after.hp === max, '同格有水上单位 → 不挨这 50%');
+  });
+
+  test('空中单位与水上单位重合位置时，也提供和建筑一样的掩护', () => {
+    const s = flat();
+    place2(s, 'A', 'boat', 6, 6);
+    const air = place2(s, 'A', 'militia', 30, 30);
+    air.x = 6; air.y = 6; air.layer = 'air'; // 同一个格上的空中单位
+    const max = s.unitTypes.militia.maxHp;
+    const r = endTurn(s);
+    const after = r.units.find((x) => x.id === air.id);
+    assert.ok(after && after.hp === max, '空中单位与水上单位同格 → 不挨这 50%');
+    // 对照：空中单位单独放着（没有水上/建筑同格）→ 照常挨打
+    const s2 = flat();
+    const air2 = place2(s2, 'A', 'militia', 7, 7);
+    air2.layer = 'air';
+    const r2 = endTurn(s2);
+    const a2 = r2.units.find((x) => x.id === air2.id);
+    assert.ok(a2 && a2.hp < max, '对照：空气里单独一个空中单位照常挨');
+  });
+
   test('破晓之时席位带上自己的颜色（肉色），不是没上色的默认灰', () => {
     const s = flat();
     const u = place2(s, 'A', 'militia', 6, 6);

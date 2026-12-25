@@ -18,6 +18,8 @@ import type { AbilityApi } from '../../ability-hooks.ts';
 import { boardOf, boardIds, boardIdOf } from '../../board.ts';
 import { coversTile } from '../../query.ts';
 import { terrainPassable } from '../../terrain-defs.ts';
+import { surfaceTerrain } from '../../bridges.ts';
+import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 import {
   DAWN_ASSIMILATE_ABILITY,
   DAWN_BORN_ABILITY,
@@ -27,7 +29,34 @@ import {
   GEL,
 } from './data.ts';
 
-/** 这个单位脚下那格有没有被「非废墟城市 / 建筑单位」占着（重合 → 安全） */
+/** 这个单位是不是「水上单位」（水军：`domain: 'water'`） */
+export function isWaterUnit(s: GameState, u: Unit): boolean {
+  return s.unitTypes[u.type]?.domain === 'water';
+}
+
+/** 这个单位是不是「空中单位」（层 = air）：走注入口 `forcedWalkDeps().api.unitLayer`，不 import rules */
+export function isAirUnit(s: GameState, u: Unit): boolean {
+  const api = forcedWalkDeps()?.api as unknown as { unitLayer?: (s: GameState, u: Unit) => string } | null;
+  if (api?.unitLayer) return api.unitLayer(s, u) === 'air';
+  return false;
+}
+
+/** 这个单位脚下那格是不是森林（`surfaceTerrain` 看表层地形） */
+export function isOnForest(s: GameState, u: Unit): boolean {
+  const board = boardIdOf(u);
+  const g = boardOf(s, board);
+  const tile = g.tiles[u.y * g.w + u.x];
+  return !!tile && surfaceTerrain(tile) === 'forest';
+}
+
+/**
+ * 这个单位脚下那格有没有掩护（重合 → 不挨破晓之光）。
+ *
+ * 2026-12-25 用户定：
+ *   · **水上单位**和**建筑**一样提供掩护（同格有水上单位 / 建筑 / 非废墟城市 → 有掩护）；
+ *   · **空中单位**与水/建筑**重合位置**时，也提供和建筑一样的掩护；
+ *   · 建筑单位自己（含 2×2 占地）覆盖的格子一直算掩护（原口径）。
+ */
 export function isOnCityOrBuilding(s: GameState, u: Unit): boolean {
   const board = boardIdOf(u);
   const g = boardOf(s, board);
@@ -37,12 +66,30 @@ export function isOnCityOrBuilding(s: GameState, u: Unit): boolean {
     const city = s.cities.find((c) => c.id === tile.cityId);
     if (city && city.ruined !== true && city.owner !== null && boardIdOf(city) === board) return true;
   }
-  /* ② 建筑单位：同一张图上、还活着的建筑覆盖这一格（含单位自己是建筑——它脚下方就是自己） */
+  /* ② 建筑单位：同一张图上、还活着且覆盖这一格的建筑（含单位自己是建筑——脚下就是自己） */
   for (const b of s.units) {
     if (b.hp <= 0) continue;
     if (boardIdOf(b) !== board) continue;
-    if (s.unitTypes[b.type]?.category !== 'building') continue;
-    if (coversTile(s, b, u.x, u.y)) return true;
+    if (s.unitTypes[b.type]?.category === 'building' && coversTile(s, b, u.x, u.y)) return true;
+  }
+  /* ③ 水上单位：同一格上有还活着的水上单位 → 给这一格提供掩护 */
+  for (const w of s.units) {
+    if (w.id === u.id) continue;
+    if (w.hp <= 0 || boardIdOf(w) !== board) continue;
+    if (!isWaterUnit(s, w)) continue;
+    if (coversTile(s, w, u.x, u.y)) return true;
+  }
+  /* ④ 空中单位：与水上单位/建筑重合位置时，也提供和建筑一样的掩护 */
+  for (const a of s.units) {
+    if (a.id === u.id) continue;
+    if (a.hp <= 0 || boardIdOf(a) !== board) continue;
+    if (!isAirUnit(s, a)) continue;
+    if (!coversTile(s, a, u.x, u.y)) continue;
+    /* 重合位置：同格上有水上单位或建筑才算 */
+    const hasAnchor = s.units.some((o) =>
+      o.hp > 0 && boardIdOf(o) === board && coversTile(s, o, u.x, u.y) &&
+      (isWaterUnit(s, o) || s.unitTypes[o.type]?.category === 'building'));
+    if (hasAnchor) return true;
   }
   return false;
 }
@@ -76,9 +123,13 @@ export function settleDawnTimeOnTurnStart(s: GameState, api: AbilityApi, player:
   for (const u of [...s.units]) {
     if (u.owner !== player) continue;
     if (u.hp <= 0) continue;
+    /* 2026-12-25 用户定：「破晓之光」不伤害水上单位 */
+    if (isWaterUnit(s, u)) continue;
     if (isOnCityOrBuilding(s, u)) continue;
     const max = api.maxHpOf(s, u);
-    const dmg = Math.ceil(max * 50 / 100);
+    /* 2026-12-25 用户定：「破晓之光」对森林里面的单位伤害减半 */
+    const onForest = isOnForest(s, u);
+    const dmg = onForest ? Math.ceil(max * 25 / 100) : Math.ceil(max * 50 / 100);
     const { x, y, board, owner } = { x: u.x, y: u.y, board: boardIdOf(u), owner: u.owner };
     api.hurt(s, u, dmg, { sourceAbility: DAWN_TIME_ABILITY });
     /* 被挡下（没掉血）或没死 → 不生成凝胶团块 */
