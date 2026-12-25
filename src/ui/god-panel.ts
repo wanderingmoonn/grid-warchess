@@ -157,21 +157,6 @@ export interface GodUi {
   /**
    * 删一条物品：`data-act="god-item-del"`（`data-uid`）。由 main 调 `removeItem`。
    */
-  /**
-   * 「细则修改」页的**能力管理**（2026-12-25 用户）：选中单位时，可在这里任意加/删能力。
-   *
-   *   · `pickedAbilities`：当前选中单位 `extraAbilities` 里的能力（名字 + 一句话说明）；
-   *   · `abilityGroups`：本局可加的能力分组（按来源包分组；每组 [{id,name,summary}]）。
-   *     main 算好传进来，面板只画（god-panel 不认识能力注册表也行——但已经 import 了
-   *     `terrainNameOf` 之类；这一项仍按现有风格由 main 算）。
-   *   · `abilitySearch`：能力页的搜索词（空串 = 不过滤）。
-   *   · `abilityPanel`：'none'（没点开）| 'manage'（已点开「能力管理」）。
-   */
-  pickedAbilities?: Array<{ id: string; name: string; summary: string }>;
-  /** 可加能力分组：来源名 → 能力列表（hidden 的测试能力不列） */
-  abilityGroups?: Array<{ owner: string; label: string; items: Array<{ id: string; name: string; summary: string }> }>;
-  abilitySearch?: string;
-  abilityPanel?: 'none' | 'manage';
   /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
   /**
    * 「物品增删」页里被收起来的来源组（按物品来源分类、可展开可收起）。
@@ -756,51 +741,9 @@ export function godWorldHtml(ui: GodUi): string {
  */
 function godAbilityBlock(ui: GodUi): string {
   if (!ui.pickedUnit) return '';
-  const open = ui.abilityPanel === 'manage';
-  const picked = ui.pickedAbilities ?? [];
-  const groups = ui.abilityGroups ?? [];
-  const q = (ui.abilitySearch ?? '').trim().toLowerCase();
-  const match = (a: { id: string; name: string; summary: string }): boolean =>
-    !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || (a.summary ?? '').toLowerCase().includes(q);
-  const toggle = `<div class="god-group">
+  return `<div class="god-group">
       <span class="god-label">能力<span class="hint">（${escapeHtml(ui.pickedUnit.name)}）</span></span>
-      <button class="chip${open ? ' active' : ''}" data-act="god-ability-toggle" title="展开/收起：给这个单位加能力、删能力">
-        ${open ? '收起能力管理' : '能力管理'}
-      </button>
-      ${picked.length === 0 ? '' : `<div class="chip-row god-ability-owned">${picked
-        .map(
-          (a) =>
-            `<span class="chip god-item-chip" title="${escapeHtml(a.summary ?? '')}">${escapeHtml(a.name)}<button class="btn btn-xs" data-act="god-ability-del" data-id="${escapeHtml(a.id)}" title="从单位身上移除这条能力">移除</button></span>`,
-        )
-        .join('')}</div>`}
-    </div>`;
-  if (!open) return toggle;
-  const filtered = groups
-    .map((g) => ({ ...g, items: g.items.filter(match) }))
-    .filter((g) => g.items.length > 0);
-  const listHtml = filtered.length === 0
-    ? `<div class="hint">${q ? '没有匹配的能力。' : '这一局没有可加的能力。'}</div>`
-    : filtered
-        .map(
-          (g) =>
-            `<details class="god-item-group" data-ability-group="${escapeHtml(g.owner)}" open>
-              <summary class="god-item-group-head"><b>${escapeHtml(g.label)}</b><span class="hint">${g.items.length} 条</span></summary>
-              <div class="chip-row god-item-group-body">${g.items
-                .map(
-                  (a) =>
-                    `<button class="chip" data-act="god-ability-add" data-id="${escapeHtml(a.id)}" title="${escapeHtml(a.summary ?? '')}">＋${escapeHtml(a.name)}</button>`,
-                )
-                .join('')}</div>
-            </details>`,
-        )
-        .join('');
-  return `<div class="god-ability-block">
-      ${toggle}
-      <div class="god-group">
-        <span class="god-label">可加的能力<span class="hint">（点一下加到当前单位身上；已带的再点不会重复）</span></span>
-        ${godFieldSearchBox('god-ability-search', ui.abilitySearch ?? '', 0, '搜能力：名字 / 说明')}
-        ${listHtml}
-      </div>
+      <button class="chip" data-act="god-ability-edit" title="打开能力管理窗口：给这个单位加能力、删能力（点「完成」才生效）">能力管理…</button>
     </div>`;
 }
 

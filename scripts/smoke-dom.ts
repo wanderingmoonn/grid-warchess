@@ -7183,10 +7183,9 @@ check('上帝模式：默认两边我都打，点棋盘是走子不是落子', (
   assert.equal(saved().units.length, 1, '这是走子，不该顺手在那一格又落一个兵');
 });
 
-check('上帝模式「细则修改 · 能力管理」：选中单位 → 点开「能力管理」→ 加一条能力、再删掉（2026-12-25）', () => {
+check('上帝模式「细则修改 · 能力管理」：点「能力管理…」打开窗口 → 勾选后点「完成」才生效（2026-12-25）', () => {
   const st = godArena(8410);
   st.config.expansionIds = ['containment'];
-  st.unitTypes = { ...st.unitTypes };
   godPut(st, 'p1', 'A', 'militia', 3, 3);
   const w = bootWith(st);
   const d = w.document;
@@ -7195,18 +7194,32 @@ check('上帝模式「细则修改 · 能力管理」：选中单位 → 点开�
   try {
     click('.unit[data-id="p1"]');
     godTab('items', d);
-    const btn = d.querySelector<HTMLElement>('[data-act="god-ability-toggle"]');
-    assert.ok(btn, '选中单位时「细则修改」页有「能力管理」按钮');
+    const btn = d.querySelector<HTMLElement>('[data-act="god-ability-edit"]');
+    assert.ok(btn, '选中单位时「细则修改」页有「能力管理…」按钮');
     assert.ok((d.querySelector('.card-title')?.textContent ?? '').includes('细则修改'), '页签改名为「细则修改」');
+    assert.equal(d.querySelector('.modal-mask'), null, '点按钮之前没有弹窗');
     btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-    const add = d.querySelector<HTMLElement>('[data-act="god-ability-add"][data-id="lucky"]');
-    assert.ok(add, '点开后能列出可加的能力');
-    add!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-    assert.deepEqual(savedUnit().extraAbilities, ['lucky'], '加上能力后单位 extraAbilities 里有了 lucky');
-    const del = d.querySelector<HTMLElement>('[data-act="god-ability-del"][data-id="lucky"]');
-    assert.ok(del, '已带能力旁有「移除」按钮');
-    del!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-    assert.equal((savedUnit().extraAbilities ?? []).length, 0, '删掉后 extraAbilities 清净');
+    const mask = d.querySelector<HTMLElement>('.modal-mask', );
+    assert.ok(mask, '点按钮打开能力管理窗口');
+    assert.ok(mask!.textContent!.includes('能力管理'), '窗口标题是能力管理');
+    // 勾上 lucky（只改草稿，不碰存档）
+    const cb = d.querySelector<HTMLInputElement>('.modal-mask input[data-ability="lucky"]');
+    assert.ok(cb, '窗口里有能力勾选框（lucky）');
+    cb!.checked = true;
+    cb!.dispatchEvent(new w.Event('change', { bubbles: true }));
+    assert.equal((savedUnit().extraAbilities ?? []).length, 0, '勾选只改草稿，点「完成」前不生效');
+    // 点「完成」才落到存档
+    click('.modal-mask [data-act="done"]');
+    assert.deepEqual(savedUnit().extraAbilities, ['lucky'], '点完成之后单位 extraAbilities 里有了 lucky');
+    assert.equal(d.querySelector('.modal-mask'), null, '完成后窗口关闭');
+    // 再打开：已勾着；取消勾选 + 完成 → 删掉
+    click('[data-act="god-ability-edit"]');
+    const cb2 = d.querySelector<HTMLInputElement>('.modal-mask input[data-ability="lucky"]');
+    assert.ok(cb2 && cb2.checked, '已带的能力在窗口里是勾上的');
+    cb2!.checked = false;
+    cb2!.dispatchEvent(new w.Event('change', { bubbles: true }));
+    click('.modal-mask [data-act="done"]');
+    assert.equal((savedUnit().extraAbilities ?? []).length, 0, '取消勾选 + 完成 → 能力被删掉');
   } finally {
     w.close();
   }
