@@ -9,11 +9,12 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/power-armor.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { abilityApi, applyAction, refreshMemory } from '../../../src/core/rules.ts';
+import { abilityApi, applyAction, refreshMemory, isHiddenFrom } from '../../../src/core/rules.ts';
 import { addItem } from '../../../src/core/items.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import {
   POWER_ARMOR, POWER_ARMOR_DEPTH, POWER_ARMOR_ABILITY, POWER_ARMOR_ITEM, isPowerArmorWearer,
+  POWER_ARMOR_INVISIBLE_STATUS,
 } from '../../../src/core/containment/power-armor/index.ts';
 import { BAGUETTE } from '../../../src/core/containment/baguette/index.ts';
 
@@ -95,6 +96,35 @@ export function run() {
     const before = u.hp;
     abilityApi.hurt(s, u, 10, {});
     assert.equal(u.hp, before - 10, '没装甲照常掉血');
+  });
+
+  test('穿戴者带「隐形」状态：看不见（远处敌人）；出手才显形，下次自己回合开始恢复', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'militia', 5, 5);
+    wear(s, u);
+    assert.ok((u.status ?? {})[POWER_ARMOR_INVISIBLE_STATUS] > 0, '装备上就带「隐形」状态');
+    // 远处敌人看不见它（不是贴脸）
+    const farFoe = place2(s, 'B', 'militia', 20, 20);
+    assert.equal(isHiddenFrom(s, u, 'B'), true, '远处敌人：隐形看不见');
+
+    // 贴脸能看见（和别的隐匿同一条破法）
+    const near = place2(s, 'B', 'militia', 6, 5);
+    assert.equal(isHiddenFrom(s, u, 'B'), false, '贴脸能被看见');
+    // 让它出手（攻击近处的敌人）
+    const r = applyAction(s, { type: 'ATTACK', unitId: u.id, targetId: near.id });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const u2 = r.state.units.find((x) => x.id === u.id);
+    assert.equal((u2.status ?? {})[POWER_ARMOR_INVISIBLE_STATUS] ?? 0, 0, '出手之后「隐形」被摘掉（显形）');
+
+    // 下一次自己回合开始恢复隐形
+    let st = r.state;
+    // 结束 A → 结束 B → 回到 A
+    st = applyAction(st, { type: 'END_TURN' }).state;
+    st = applyAction(st, { type: 'END_TURN' }).state;
+    const u3 = st.units.find((x) => x.id === u.id);
+    // 敌人都挪远，看隐形判定
+    for (const e of st.units) if (e.owner === 'B') { e.x = 28; e.y = 28; }
+    assert.equal(isHiddenFrom(st, u3, 'B'), true, '自己回合开始：重新隐形');
   });
 }
 

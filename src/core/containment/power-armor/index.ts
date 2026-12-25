@@ -14,6 +14,7 @@ import { POWER_ARMOR_ABILITY_DEF, powerArmorReject } from './abilities.ts';
 export * from './data.ts';
 export { POWER_ARMOR_ITEM } from './data.ts';
 export { POWER_ARMOR_ABILITY_DEF, powerArmorReject, isPowerArmorWearer } from './abilities.ts';
+export * from './invisible.ts';
 
 /** 装甲的钩子：只有统一闸门（属性不加 → 没有 modify* 钩子） */
 export const POWER_ARMOR_HOOKS: ExpansionHooks = {
