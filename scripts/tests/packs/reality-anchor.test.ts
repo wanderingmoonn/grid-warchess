@@ -66,6 +66,14 @@ export function run() {
     assert.equal(inRealityAnchorAura(s, far), false, '距离 3 在光环外');
   });
 
+  test('光环会覆盖自己：现实稳定锚自己也在自己的光环里', () => {
+    const s = flat();
+    const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);
+    const cart = place2(s, 'A', REALITY_ANCHOR_CART, 5, 5);
+    assert.equal(inRealityAnchorAura(s, a), true, '建筑形态自己在自己光环里');
+    assert.equal(inRealityAnchorAura(s, cart), true, '可移动形态自己在自己光环里');
+  });
+
   test('光环内：深度 (0, 锚深度) 的机制被无效化（如腐烂 7 的伤害 → 0 血）', () => {
     const s = flat();
     const a = placeAnchor(s, ANCHOR_SEAT_KEY, 8, 8);

@@ -126,10 +126,15 @@ function anchorAuraForTarget(s: GameState, target: Unit, _viaKind?: string): boo
   return inRealityAnchorAuraAt(s, boardIdOf(target), target.x, target.y, footprintOf(s, target));
 }
 
-/** 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径；不看 hp） */
+/**
+ * 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径；不看 hp）。
+ *
+ * 2026-12-25 用户定：**光环会覆盖自己**——锚自己（建筑 / 可移动形态 / 带着单兵锚的人）
+ * 也在自己光环的覆盖范围内（以前这里有个 `src.id === u.id` 的自身豁免，没有别的引擎理由，已删）。
+ * 和 `inRealityAnchorAuraAt` 同一口径（按格子，锚自己的格子也在它的光环里）。
+ */
 export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
   for (const { u: src, radius } of anchorSources(s)) {
-    if (src.id === u.id) continue;
     if (boardIdOf(src) !== boardIdOf(u)) continue;
     if (distBetweenUnits(s, u, src) <= radius) return true;
   }

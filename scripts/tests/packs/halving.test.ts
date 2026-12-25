@@ -97,8 +97,8 @@ export function run() {
     assert.ok(s, '开了 halving 的对局能建');
   });
 
-  test('半衰期的全城覆盖裁决：每座活着的城的每一格都被现实稳定光环覆盖 → 这一方半衰期无效化', () => {
-    /* 造一个只有一座城的干净场景：A 的 2×2 城，四周空地，没有别的城 */
+  test('半衰期的城格检索裁决：城有一格没被光环盖住 → 这一方照常减半；全被盖住 → 无效化', () => {
+    /* 干净场景：A 的 2×2 城在 (8,8)，B 的城在 (1,1)（没被任何光环盖到） */
     const s = fresh({ expansionIds: ['halving', 'containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     for (const t of s.tiles) t.cityId = null;
@@ -115,26 +115,35 @@ export function run() {
       }
     }
     s.current = 'A';
-    /* 一开始 A 的城没被光环盖 → 不无效化，半衰期照常生效 */
-    assert.equal(halvingVetoByAnchor(s, 'A'), false, '城没被光环盖：不无效化');
+    /* 一开始 A 的城没被光环盖：第一格就没被压住 → 这一格成功 → 照常减半（不无效化） */
+    assert.equal(halvingVetoByAnchor(s, 'A'), false, '城没被光环盖 → 第一格就成功 → 照常减半');
 
-    /* 四个角各放一个锚（半径 2 的光环）：2×2 城的 4 格全被盖住要 4 个锚合起来才行 */
+    /* 四个角各放一个锚（半径 2 的光环）：2×2 城的 4 格全被盖住 → 检索完都没成功 → 无效化 */
     const placed = [[6, 8], [10, 8], [8, 6], [8, 10]].map(([x, y]) => place2(s, 'A', REALITY_ANCHOR, x, y));
-    assert.equal(halvingVetoByAnchor(s, 'A'), true, '四个锚把 2×2 城的每一格都盖住 → 对 A 半衰期无效化');
-    assert.equal(halvingVetoByAnchor(s, 'B'), false, 'B 的城没被盖住 → 对 B 照常生效（全城覆盖只对那一方）');
+    assert.equal(halvingVetoByAnchor(s, 'A'), true, '4 个锚把 2×2 城的每一格都盖住 → 全检索完都没成功 → 对 A 半衰期无效化');
+    assert.equal(halvingVetoByAnchor(s, 'B'), false, 'B 的城没被盖住 → 对 B 照常减半（只检索自己那一方的城）');
 
-    /* 把 (10,8) 那个锚挪到 (12,8)：右边那一列盖不到 → 不成立 */
+    /* 把 (10,8) 那个锚挪到 (12,8)：右边那一列没被压住 → 有一格成功 → 照常减半 */
     placed[1].x = 12;
-    assert.equal(halvingVetoByAnchor(s, 'A'), false, '少盖一格：不成立');
+    assert.equal(halvingVetoByAnchor(s, 'A'), false, '少盖一格（有一格没被压住）→ 照常减半');
     placed[1].x = 10;
 
-    /* 把 4 个锚都调浅（深度 50 = 半衰期深度）→ 每一格的光环最深只有 50，
-     * 压不住半衰期（50 不比 50 深）→ 不成立 */
+    /* 把 4 个锚都调浅（深度 50 = 半衰期深度）→ 50 压不住 50 → 每格都「成功」→ 照常减半 */
     for (const u of s.units) u.custom = { ...(u.custom ?? {}), 'reality-anchor:depth': 50 };
-    assert.equal(halvingVetoByAnchor(s, 'A'), false, '盖住每一格的锚深度 ≤ 50：压不住半衰期（50）');
+    assert.equal(halvingVetoByAnchor(s, 'A'), false, '锚深度 ≤ 50：压不住半衰期 → 照常减半');
   });
 
-  test('半衰期被全城覆盖判无效化 → 该方回合开始时资源不减半', () => {
+  test('没有活着的城的阵营：不检索城市格子，直接照常减半', () => {
+    const s = fresh({ expansionIds: ['halving', 'containment'], holdWinner: true });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    for (const t of s.tiles) t.cityId = null;
+    s.units = [];
+    s.cities = [];
+    s.current = 'A';
+    assert.equal(halvingVetoByAnchor(s, 'A'), false, '没有城 → 不检索 → 不无效化（照常减半）');
+  });
+
+  test('半衰期被城格裁决判无效化 → 该方回合开始时资源不减半', () => {
     const s = fresh({ expansionIds: ['halving', 'containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     for (const t of s.tiles) t.cityId = null;
@@ -158,29 +167,30 @@ export function run() {
     assert.equal(r.players.A.gold, 9 + income, 'A 的城全被稳定锚光环盖住 → 半衰期对 A 无效：收入后不减半');
   });
 
-  test('半衰期的能力深度 50 参与统一闸门：这一方有单位站在现实稳定光环里 → 这次半衰期被无效化（不减半）', () => {
+  test('半衰期能力深度 50：城有一格没被光环压住 → 照常减半；全被压住 → 无效化', () => {
+    /* 对照：同样的锚布局，城挪到只有一格没盖住的位置，这一方回合收入后照常减半 */
     const s = fresh({ expansionIds: ['halving', 'containment'], holdWinner: true });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     for (const t of s.tiles) t.cityId = null;
     s.units = [];
-    s.cities = [];
-    s.current = 'A';
-    /* A 放一个锚在 (8,8)，A 的一个兵站在光环内 (10,8)（距锚 2 格） */
-    place2(s, 'A', REALITY_ANCHOR, 8, 8);
-    place2(s, 'A', 'militia', 10, 8);
-    /* 轮到自己（A 结束 → 回合又回到 A，收入结算后要过闸门） */
+    s.cities = [
+      { id: 'cA', owner: 'A', x: 8, y: 8, size: 2, hp: 50, era: 1, maxHp: 50, armor: 0, kind: 'city' },
+      { id: 'cB', owner: 'B', x: 1, y: 1, size: 2, hp: 50, era: 1, maxHp: 50, armor: 0, kind: 'city' },
+    ];
+    for (const c of s.cities) {
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const t = tileAtOn(s, 'earth', c.x + dx, c.y + dy);
+        t.terrain = 'city';
+        t.cityId = c.id;
+      }
+    }
+    s.current = 'B';
+    /* 只放 3 个锚：城的右下角 (9,9) 没被盖住 → 有一格成功 → 照常减半 */
+    for (const [x, y] of [[6, 8], [10, 8], [8, 6]]) place2(s, 'A', REALITY_ANCHOR, x, y);
     s.players.A.gold = 9;
     const income = incomeOf(s, 'A');
     const r = endTurn(s);
-    assert.equal(r.current, 'A', 'A 的回合开始');
-    assert.equal(r.players.A.gold, 9 + income, 'A 有单位站在稳定锚光环里（50 < 90）→ 半衰期被无效化，资源不减半');
-
-    /* 那个单位挪到光环外（(10,5) 距锚 (8,8) 3 格）→ 再轮到 A 时照常减半 */
-    const unit = r.units.find((u) => u.owner === 'A' && u.type === 'militia');
-    unit.x = 10;
-    unit.y = 5;
-    const r2 = endTurn(r);
-    assert.equal(r2.players.A.gold, Math.floor((r.players.A.gold + incomeOf(r, 'A')) / 2), '单位挪出光环：半衰期照常减半');
+    assert.equal(r.players.A.gold, Math.floor((9 + income) / 2), '城有一格没被盖住 → 照常减半');
   });
 
   test('没开这条规则时：收入和资源与今天完全一样', () => {
