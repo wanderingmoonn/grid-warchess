@@ -7217,6 +7217,18 @@ check('上帝模式「细则修改 · 能力管理」：点「能力管理…」
     owned!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
     click('.modal-mask [data-act="done"]');
     assert.equal((savedUnit().extraAbilities ?? []).length, 0, '点已有能力 + 完成 → 能力被删掉');
+    // 连点几次 chip：内容区不叠影（之前每次点都把整块 body 重复插进 body，越点越多）
+    click('[data-act="god-ability-edit"]');
+    const beforeHtml = d.querySelector('.modal-mask .ability-edit-toolbar')!.innerHTML;
+    for (let k = 0; k < 4; k++) {
+      d.querySelector<HTMLElement>('.modal-mask [data-act="ability-toggle"][data-id="lucky"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    }
+    const maskAfter = d.querySelector('.modal-mask')!;
+    assert.equal(maskAfter.querySelectorAll('.ability-edit-toolbar').length, 1, 'toolbar 只有一块');
+    assert.equal(maskAfter.querySelectorAll('[data-ability-search]').length, 1, '搜索框只有一个（没被叠出来）');
+    assert.equal(maskAfter.querySelectorAll('.exp-groups').length, 1, '能力列表只有一块');
+    assert.ok(beforeHtml.length > 0);
+    click('.modal-mask [data-act="close"]');
   } finally {
     w.close();
   }

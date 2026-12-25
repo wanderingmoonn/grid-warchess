@@ -96,10 +96,8 @@ export function openAbilityEdit(opts: AbilityEditOptions): void {
     opts.onClose?.();
   };
 
-  const body = (): string => {
-    const q = query.trim().toLowerCase();
-    const match = (a: { id: string; name: string; summary: string }): boolean =>
-      !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || (a.summary ?? '').toLowerCase().includes(q);
+  /** 提示 + 「已有能力」chip 区（会被单独重绘：点 chip 只换这一块） */
+  const toolbar = (): string => {
     const pickedHtml = draft.length === 0
       ? `<div class="hint">这个单位身上还没有能力。</div>`
       : `<div class="chip-row">${draft
@@ -110,6 +108,20 @@ export function openAbilityEdit(opts: AbilityEditOptions): void {
             return `<button type="button" class="chip god-item-chip god-ability-owned" data-act="ability-toggle" data-id="${esc(id)}" title="${esc(tip)}">${esc(nameOf(id))} ×</button>`;
           })
           .join('')}</div>`;
+    return `
+      <p class="field-hint">点已有能力 = 移除；点下面能力列表 = 加入。改完点「完成」才真正生效。</p>
+      ${note ? `<div class="${bad ? 'map-err' : 'map-ok'}">${esc(note)}</div>` : ''}
+      <div class="god-group">
+        <span class="god-label">已有能力<span class="hint">（${draft.length} 条）</span></span>
+        ${pickedHtml}
+      </div>`;
+  };
+
+  /** 下面的能力池（按来源分组、按搜索词过滤） */
+  const groupsHtml = (): string => {
+    const q = query.trim().toLowerCase();
+    const match = (a: { id: string; name: string; summary: string }): boolean =>
+      !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || (a.summary ?? '').toLowerCase().includes(q);
     const listHtml = groups
       .map((g) => ({ ...g, items: g.items.filter(match) }))
       .filter((g) => g.items.length > 0)
@@ -127,44 +139,36 @@ export function openAbilityEdit(opts: AbilityEditOptions): void {
         </div>`,
       )
       .join('');
-    return `
-      <p class="field-hint">点已有能力 = 移除；点下面能力列表 = 加入。改完点「完成」才真正生效。</p>
-      ${note ? `<div class="${bad ? 'map-err' : 'map-ok'}">${esc(note)}</div>` : ''}
-      <div class="god-group">
-        <span class="god-label">已有能力<span class="hint">（${draft.length} 条）</span></span>
-        ${pickedHtml}
-      </div>
-      <div class="recruit-search">
-        <input type="search" class="recruit-search-input" data-ability-search value="${esc(query)}" placeholder="搜能力：名字 / 说明" autocomplete="off" spellcheck="false" />
-      </div>
-      <div class="exp-groups">${listHtml || `<div class="hint">没有匹配的能力。</div>`}</div>
-    `;
+    return listHtml || `<div class="hint">没有匹配的能力。</div>`;
   };
 
-  /** 只重绘内容区（不碰搜索输入框），避免打字时丢焦点/吞输入 */
+  /** 只重绘「提示 + 已有能力」和「能力池」，**搜索输入框 DOM 原样保留**
+   * （值 / 焦点 / 光标 / 输入法组字都不被打断——2026-12-25 修的 bug：之前每次点 chip 把
+   * 整块内容重复插进 body，越点越多，出现 5/4/3/2/1 个能力的叠影）。 */
+  const repaint = (): void => {
+    const tb = mask.querySelector<HTMLElement>('.ability-edit-toolbar');
+    if (tb) tb.innerHTML = toolbar();
+    const groupsHost = mask.querySelector<HTMLElement>('.ability-edit-groups');
+    if (groupsHost) groupsHost.innerHTML = groupsHtml();
+  };
+
+  /** 第一次建窗口（之后只调 repaint） */
   const paint = (): void => {
-    const prevBody = mask.querySelector<HTMLElement>('.modal-body');
-    const scrollTop = prevBody?.scrollTop ?? 0;
-    /* 保留搜索框 DOM（值 / 光标都不动），只重建它的兄弟节点 */
-    const groupsHost = mask.querySelector<HTMLElement>('.exp-groups');
-    const contentHost = mask.querySelector<HTMLElement>('.ability-edit-body');
-    if (groupsHost && contentHost) {
-      groupsHost.innerHTML = '';
-      const tmp = document.createElement('div');
-      tmp.innerHTML = body();
-      while (tmp.firstChild) contentHost.insertBefore(tmp.firstChild, groupsHost);
-      const newGroups = contentHost.querySelector<HTMLElement>('.exp-groups');
-      if (newGroups) newGroups.replaceWith(groupsHost);
-      if (prevBody) prevBody.scrollTop = scrollTop;
-      return;
-    }
     mask.innerHTML = `
       <div class="modal wide">
         <div class="modal-head">
           <h2>能力管理</h2>
           <p>编辑「${esc(unitName)}」身上的能力（先天、后天一视同仁）。</p>
         </div>
-        <div class="modal-body"><div class="ability-edit-body">${body()}</div></div>
+        <div class="modal-body">
+          <div class="ability-edit-toolbar">${toolbar()}</div>
+          <div class="ability-edit-search">
+            <div class="recruit-search">
+              <input type="search" class="recruit-search-input" data-ability-search value="${esc(query)}" placeholder="搜能力：名字 / 说明" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+          <div class="exp-groups ability-edit-groups">${groupsHtml()}</div>
+        </div>
         <div class="modal-foot">
           <button class="btn" data-act="close">取消</button>
           <button class="btn btn-primary" data-act="done">完成</button>
@@ -195,7 +199,7 @@ export function openAbilityEdit(opts: AbilityEditOptions): void {
     else draft = [...draft, id];
     bad = false;
     note = '';
-    paint();
+    repaint();
   };
 
   mask.addEventListener('click', (e) => {
@@ -212,7 +216,7 @@ export function openAbilityEdit(opts: AbilityEditOptions): void {
         if (!res.ok) {
           bad = true;
           note = res.reason ?? '改不了这条能力';
-          paint();
+          repaint();
           return;
         }
       }
@@ -238,14 +242,14 @@ export function openAbilityEdit(opts: AbilityEditOptions): void {
     if (!t || !t.hasAttribute('data-ability-search')) return;
     composing = false;
     query = t.value;
-    paint();
+    repaint();
   });
   mask.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement | null;
     if (!t || !t.hasAttribute('data-ability-search')) return;
     if (composing || (e as InputEvent).isComposing === true) return;
     query = t.value;
-    paint();
+    repaint();
   });
 
   paint();
