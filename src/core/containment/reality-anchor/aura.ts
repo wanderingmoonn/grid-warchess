@@ -59,7 +59,6 @@ function anchorRadiusOf(u: Unit): number {
 function anchorSources(s: GameState): Array<{ u: Unit; radius: number }> {
   const out: Array<{ u: Unit; radius: number }> = [];
   for (const u of s.units) {
-    if (u.hp <= 0) continue;
     const r = anchorRadiusOf(u);
     if (r > 0) out.push({ u, radius: r });
   }
@@ -91,29 +90,17 @@ export function inRealityAnchorAuraAt(
 /**
  * 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径）。
  *
- * `hp > 0` 的门槛只对**「伤害 / 位移 / 心智 / 死亡」**这些「打在活人身上」的裁决有意义；
- * 对「状态施加」这种**可以落在 hp=0 单位身上**的裁决（死亡终结的「身后事」）不能按 hp 一刀切——
- * 否则 hp=0 的单位永远判「不在光环内」、稳定锚就挡不住它被贴状态。所以按 `kind` 分开：
- *   · `status`（以及 `kill` / `mind` 等）→ 用 `inRealityAnchorAuraAt(state, board, x, y, footprint)`
- *     按格子判，**不看 hp**；
- *   · 其余（`damage` / `displace`）→ 照旧 `inRealityAnchorAura`（hp<=0 早返回 false）。
+ * **不看 hp**（2026-12-25 口径）：光环是格子属性，尸体也在光环里——尸体同样要过
+ * 「稳定锚 vs 死亡终结」的信息深度裁决（66 < 100 → 无效化 → 正常死亡清场）。
+ * 所有 `kind` 一律走格子口径 `inRealityAnchorAuraAt`。
  */
-function anchorAuraForTarget(s: GameState, target: Unit, viaKind?: string): boolean {
-  /* `status`（贴「身后事」）必须按格子判（不看 hp）：光环内的 hp=0 单位贴不上身后事，
-   * 按 §442 的口径要「**卡在 hp=0**」。
-   * `kill`（拦截死亡）只在**目标还活着（hp > 0）**时按格子判——把「被打到 0 血的那一下」挡住；
-   * 已经是 hp<=0 的尸体再走 `killUnit`（sweepDead）时**不算**这次拦截被无效化，
-   * 否则「卡在 hp=0」的尸体会被当成正常死亡删掉（实机：稳定锚光环内的尸体被删）。
-   * 其余（damage / displace / mind）仍按活人判（hp<=0 早返回 false）。 */
-  if (viaKind === 'status' || (viaKind === 'kill' && target.hp > 0)) {
-    return inRealityAnchorAuraAt(s, boardIdOf(target), target.x, target.y, footprintOf(s, target));
-  }
-  return inRealityAnchorAura(s, target);
+function anchorAuraForTarget(s: GameState, target: Unit, _viaKind?: string): boolean {
+  // 没有 hp 门槛：光环只看位置。
+  return inRealityAnchorAuraAt(s, boardIdOf(target), target.x, target.y, footprintOf(s, target));
 }
 
-/** 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径） */
+/** 这个单位此刻在不在「稳定锚光环」内（任一稳定锚到它占地外缘距离 ≤ 半径；不看 hp） */
 export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
-  if (u.hp <= 0) return false;
   for (const { u: src, radius } of anchorSources(s)) {
     if (src.id === u.id) continue;
     if (boardIdOf(src) !== boardIdOf(u)) continue;

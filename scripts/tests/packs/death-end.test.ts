@@ -146,7 +146,8 @@ export function run() {
     assert.ok(hasAfterlifeStatus(a), 'A 回合开始：hp=0 且无身后事的单位被贴上身后事');
     assert.equal(afterlifeNOf(a), 0, '刚贴上时 n 是 0（还没到它自己的回合结算）');
 
-    /* 光环内：hp=0 且无身后事 → 贴不上（被稳定锚无效化） */
+    /* 光环内：hp=0 的尸体同样过稳定锚光环（不看 hp）→ 死亡终结的拦截（66<100）被无效化 →
+     * 正常死亡清场（尸体被删），贴不上身后事。 */
     const s2 = flat(['containment']);
     const anchor = place2(s2, ANCHOR_SEAT_KEY, REALITY_ANCHOR, 8, 8);
     anchor.custom = { ...(anchor.custom ?? {}), 'containment:seat': ANCHOR_SEAT_KEY };
@@ -154,8 +155,7 @@ export function run() {
     v.hp = 0;
     const r2 = toA(s2);
     const vv = r2.units.find((x) => x.id === v.id);
-    assert.ok(vv, '光环里 hp=0 的单位还在（没被删）');
-    assert.ok(!hasAfterlifeStatus(vv), '光环里贴不上身后事（66<100 被无效化）');
+    assert.equal(vv, undefined, '光环里的尸体被正常清场（死亡终结被无效化）');
   });
 
   test('身后事每回合（该单位所属方回合开始）：n 从 0 开始，疯癫度 += 10×n²', () => {
