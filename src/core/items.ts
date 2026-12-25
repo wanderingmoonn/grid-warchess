@@ -350,7 +350,7 @@ export function addItem(
   s: GameState,
   u: Unit,
   id: string,
-  extra: Partial<Pick<ItemInstance, 'left' | 'on' | 'slot'>> = {},
+  extra: Partial<Pick<ItemInstance, 'left' | 'on' | 'slot' | 'custom'>> = {},
 ): ItemInstance | string {
   const def = itemDefIn(s, id);
   if (!def) return `没有「${id}」这种物品`;
@@ -362,6 +362,7 @@ export function addItem(
     slot: extra.slot ?? def.slot,
     ...(extra.left !== undefined ? { left: extra.left } : {}),
     ...(extra.on !== undefined ? { on: extra.on } : {}),
+    ...(extra.custom !== undefined ? { custom: { ...extra.custom } } : {}),
   };
   u.items = [...itemsOf(u), item];
   const stored = u.items[u.items.length - 1]!;

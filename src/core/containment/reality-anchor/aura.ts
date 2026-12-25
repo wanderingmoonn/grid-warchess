@@ -34,6 +34,7 @@ import {
   REALITY_ANCHOR,
   REALITY_ANCHOR_CART,
 } from './data.ts';
+import { anchorDepthOf, anchorItemDepthOf } from './depth.ts';
 
 /** 某条能力的信息深度（查不到 = 0）。查不到时再看它是不是一条「状态」的 id
  *  （如腐烂 `possession-mask-rot` 的 sourceAbility 传的是状态 id：深度写在状态自己的
@@ -55,14 +56,38 @@ function anchorRadiusOf(u: Unit): number {
   return 0;
 }
 
-/** 场上所有「带稳定锚光环」的单位（建筑 / 可移动形态 / 带单兵锚物品的单位） */
-function anchorSources(s: GameState): Array<{ u: Unit; radius: number }> {
-  const out: Array<{ u: Unit; radius: number }> = [];
+/** 场上所有「带稳定锚光环」的单位（建筑 / 可移动形态 / 带单兵锚物品的单位）
+ *  以及它自己的光环深度（2026-12-25：可提升；装车前后共用 custom 深度，
+ *  单兵物品用实例上的深度——旧物品没这个键按默认 100）。 */
+function anchorSources(s: GameState): Array<{ u: Unit; radius: number; depth: number }> {
+  const out: Array<{ u: Unit; radius: number; depth: number }> = [];
   for (const u of s.units) {
     const r = anchorRadiusOf(u);
-    if (r > 0) out.push({ u, radius: r });
+    if (r <= 0) continue;
+    let depth: number;
+    if (u.type === REALITY_ANCHOR || u.type === REALITY_ANCHOR_CART) depth = anchorDepthOf(u);
+    else {
+      const it = (u.items ?? []).find((x) => x.id === PERSONAL_ANCHOR);
+      depth = anchorItemDepthOf(it ?? {});
+    }
+    out.push({ u, radius: r, depth });
   }
   return out;
+}
+
+/** 这个位置（按格子口径）覆盖它的锚里「最深的光环深度」；没有锚 → 0。
+ *  `footprint` = 要落在这格的单位占地（生成前用）。 */
+function anchorDepthAt(s: GameState, board: string, x: number, y: number, footprint = 1): number {
+  const n = Math.max(1, Math.floor(footprint));
+  let best = 0;
+  for (const { u: src, radius, depth } of anchorSources(s)) {
+    if (boardIdOf(src) !== board) continue;
+    const sn = footprintOf(s, src);
+    const dx = Math.max(0, Math.max(x - (src.x + sn - 1), src.x - (x + n - 1)));
+    const dy = Math.max(0, Math.max(y - (src.y + sn - 1), src.y - (y + n - 1)));
+    if (dx + dy <= radius && depth > best) best = depth;
+  }
+  return best;
 }
 
 /**
@@ -111,8 +136,9 @@ export function inRealityAnchorAura(s: GameState, u: Unit): boolean {
 
 /**
  * 统一闸门（`rejectEffect`）里稳定锚的判定：
- * 目标在光环内 + 这一下的来源能力深度落在 (0,100) → 无效化（返回 `true`）。
- * 深度 0（普通攻击/普通状态）放过；深度 ≥ 100（法棍 101 等）放过。
+ * 目标在光环内 + 这一下的来源能力深度落在 (0, 该锚深度) → 无效化（返回 `true`）。
+ * 深度 0（普通攻击/普通状态）放过；深度 ≥ 锚深度（默认 100；可升级）放过。
+ * 2026-12-25：每个锚的光环深度可以花钱提升（深度按锚自己的 custom 读）。
  */
 export function realityAnchorReject(c: {
   state: GameState;
@@ -122,20 +148,22 @@ export function realityAnchorReject(c: {
   sourceDepth?: number;
 }): boolean {
   const d = typeof c.sourceDepth === 'number' ? c.sourceDepth : abilityDepth(c.sourceAbility);
-  if (!(d > 0 && d < ANCHOR_AURA_DEPTH)) return false;
+  if (!(d > 0)) return false;
   if (c.kind === 'spawn') {
     /* 生成单位前裁决（2026-12-24）：光环按**格子**判——生成前还没有真单位 */
     const board = boardIdOf(c.target);
     const fp = footprintOf(c.state, c.target.type);
-    return inRealityAnchorAuraAt(c.state, board, c.target.x, c.target.y, fp);
+    const depth = anchorDepthAt(c.state, board, c.target.x, c.target.y, fp);
+    return depth > 0 && d < depth;
   }
   if (c.kind === 'item-spawn') {
     /* 生成物品前裁决（2026-12-24 晚）：同样按**格子**判（物品只有落点一个坐标，占地按 1×1） */
     const board = boardIdOf(c.target);
-    return inRealityAnchorAuraAt(c.state, board, c.target.x, c.target.y, 1);
+    const depth = anchorDepthAt(c.state, board, c.target.x, c.target.y, 1);
+    return depth > 0 && d < depth;
   }
   /* 状态施加可以落在 hp=0 的单位身上（死亡终结的「身后事」）——按格子判，不看 hp */
-  return anchorAuraForTarget(c.state, c.target, c.kind);
+  return anchorAuraForTarget(c.state, c.target, c.kind) && d < anchorDepthAt(c.state, boardIdOf(c.target), c.target.x, c.target.y, footprintOf(c.state, c.target));
 }
 
 /** 测试/调试：这条能力是不是稳定锚的光环能力 */

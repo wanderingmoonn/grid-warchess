@@ -742,6 +742,10 @@ export interface ItemInstance {
   left?: number;
   /** 是否"生效中"（`active` 物品点了才 true；`passive` 恒视为生效） */
   on?: boolean;
+  /** 扩展沙盒（和 `Unit.custom` 同理：只存不读、键带命名空间）。
+   *  2026-12-25：现实稳定锚「单兵现实稳定锚」物品用它记自己的信息深度
+   *  （`custom['reality-anchor:depth']`），和母体升级后的深度一致。 */
+  custom?: Record<string, unknown>;
 }
 
 /**

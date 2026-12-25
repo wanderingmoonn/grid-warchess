@@ -48,6 +48,14 @@ export {
 } from './ruin.ts';
 export { realityAnchorReject, inRealityAnchorAura, inRealityAnchorAuraAt, ANCHOR_AURA_ABILITY_IDS } from './aura.ts';
 export { anchorOwnerNearest, settleAnchorOwner } from './placement.ts';
+export {
+  anchorDepthOf,
+  anchorItemDepthOf,
+  anchorUpgradeCost,
+  upgradeAnchorDepth,
+  anchorOnUpgradeAction,
+  inheritAnchorDepth,
+} from './depth.ts';
 
 /** 锚的钩子：统一闸门（稳定锚光环）+ 吞伤害（被打死变废墟） */
 export const REALITY_ANCHOR_HOOKS: ExpansionHooks = {

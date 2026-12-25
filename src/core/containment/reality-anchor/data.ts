@@ -55,6 +55,20 @@ export const ANCHOR_AI_PROFILE = 'reality-anchor-hold';
 /** 单位动作 id：「装车」与「变成建筑」 */
 export const ANCHOR_ACT_PACK = 'anchor:pack';
 export const ANCHOR_ACT_UNPACK = 'anchor:unpack';
+/** 单位动作 id：提升信息深度（2026-12-25：花 5×n 金币，深度 +5，可一回合多次） */
+export const ANCHOR_ACT_UPGRADE = 'anchor:upgrade';
+
+/** 锚自己的深度记在 `custom[ANCHOR_DEPTH_KEY]`（不写 = 默认 ANCHOR_AURA_DEPTH）：
+ *  · 建筑 / 可移动形态：`Unit.custom['reality-anchor:depth']`（装车 / 变回建筑保留；
+ *    两者共用同一个 custom，所以「装车后的可移动状态深度和母体相同」天然成立）；
+ *  · 单兵物品：`ItemInstance.custom['reality-anchor:depth']`（制造时写入母体深度；
+ *    此前生产出来的物品不变 —— 旧实例上没有这个键就按默认 100 算）。
+ *  深度 0 或没写 = 100（向后兼容）。 */
+export const ANCHOR_DEPTH_KEY = 'reality-anchor:depth';
+/** 每次提升增加多少深度 */
+export const ANCHOR_DEPTH_STEP = 5;
+/** 提升花费 = ANCHOR_DEPTH_COST_PER × 提高前的深度 */
+export const ANCHOR_DEPTH_COST_PER = 5;
 
 /** 建筑兵种定义：可建造（`builds` 里由工程队学会它）；不会动；光环半径 2 */
 export const REALITY_ANCHOR_DEF: UnitTypeDef = {

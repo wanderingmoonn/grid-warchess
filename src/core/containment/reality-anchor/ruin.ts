@@ -25,11 +25,14 @@ import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
 import {
   ANCHOR_ACT_PACK,
   ANCHOR_ACT_UNPACK,
+  ANCHOR_ACT_UPGRADE,
   ANCHOR_AI_PROFILE,
   ANCHOR_RUINED_KEY,
+  ANCHOR_DEPTH_STEP,
   REALITY_ANCHOR,
   REALITY_ANCHOR_CART,
 } from './data.ts';
+import { anchorDepthOf, anchorUpgradeCost, upgradeAnchorDepth as anchorUpgrade } from './depth.ts';
 
 /** 这个单位是不是「现实稳定锚」建筑 */
 export function isAnchorBuilding(u: { type: string }): boolean {
@@ -133,22 +136,39 @@ export function unpackAnchor(s: GameState, u: Unit): boolean {
   return false;
 }
 
-/** 单位动作按钮（建筑 → 「装车」；可移动形态 → 「变成建筑」） */
+/** 单位动作按钮（建筑 → 「装车」；可移动形态 → 「变成建筑」；两者都可以「提升信息深度」） */
 export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: PlayerId }): Array<{
-  id: string; label: string; detail?: string; group?: string;
+  id: string; label: string; detail?: string; group?: string; note?: string; disabled?: boolean;
 }> {
   const u = c.unit;
   if (u.hp <= 0) return [];
+  const curDepth = anchorDepthOf(u);
+  const cost = anchorUpgradeCost(curDepth);
+  const gold = c.state.players[u.owner]?.gold ?? 0;
+  const upgrade = {
+    id: ANCHOR_ACT_UPGRADE,
+    label: '提高信息深度',
+    detail: `花 ${cost} 金把光环的信息深度从 ${curDepth} 提到 ${curDepth + ANCHOR_DEPTH_STEP}（可一回合多次）`,
+    group: '现实稳定锚',
+    note: gold >= cost ? `${cost} 金` : `金币不足（需 ${cost} 金）`,
+    disabled: gold < cost,
+  };
   if (isAnchorBuilding(u)) {
-    return [{ id: ANCHOR_ACT_PACK, label: '装车', detail: '原地变成可移动现实稳定锚（移动力 3、光环半径 1）', group: '现实稳定锚' }];
+    return [
+      { id: ANCHOR_ACT_PACK, label: '装车', detail: '原地变成可移动现实稳定锚（移动力 3、光环半径 1）', group: '现实稳定锚' },
+      upgrade,
+    ];
   }
   if (isAnchorCart(u)) {
-    return [{ id: ANCHOR_ACT_UNPACK, label: '变成建筑', detail: '原地变回现实稳定锚建筑（光环半径 2）', group: '现实稳定锚' }];
+    return [
+      { id: ANCHOR_ACT_UNPACK, label: '变成建筑', detail: '原地变回现实稳定锚建筑（光环半径 2）', group: '现实稳定锚' },
+      upgrade,
+    ];
   }
   return [];
 }
 
-/** 处理 `UNIT_ACTION`：装车 / 变成建筑 */
+/** 处理 `UNIT_ACTION`：装车 / 变成建筑 / 提高信息深度 */
 export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: string }): string | null {
   if (c.actionId === ANCHOR_ACT_PACK) {
     if (!packAnchor(c.state, c.unit)) return '现在不能装车';
@@ -157,6 +177,9 @@ export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: 
   if (c.actionId === ANCHOR_ACT_UNPACK) {
     if (!unpackAnchor(c.state, c.unit)) return '现在不能变成建筑';
     return null;
+  }
+  if (c.actionId === ANCHOR_ACT_UPGRADE) {
+    return anchorUpgrade(c.state, c.unit);
   }
   return '不认识的锚操作';
 }
@@ -173,9 +196,12 @@ export const ANCHOR_AI: UnitAiProfile = {
   }),
 };
 
-/** `absorbDamageDepth` 用的「按 victim 报深度」：锚的单位返回 `ANCHOR_ABSORB_DEPTH`，别的 0 */
+/** `absorbDamageDepth` 用的「按 victim 报深度」：锚的单位返回它自己当前的信息深度
+ *  （可提升；没提升 = ANCHOR_ABSORB_DEPTH=100），别的 0。 */
 export function absorbDeadlyAnchorDamageDepth(c: { victim: Unit }): number {
-  return isAnchorBuilding(c.victim) || isAnchorCart(c.victim) ? ANCHOR_ABSORB_DEPTH : 0;
+  if (!isAnchorBuilding(c.victim) && !isAnchorCart(c.victim)) return 0;
+  const d = anchorDepthOf(c.victim);
+  return d > 0 ? d : ANCHOR_ABSORB_DEPTH;
 }
 
 /** 锚的钩子（不进 mergeHooks 的那几个：absorbDamage 走模块 hooks，装车走单位动作） */

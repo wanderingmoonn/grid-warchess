@@ -14,9 +14,13 @@ import {
   ANCHOR_AURA_RADIUS,
   ANCHOR_CART_AURA_ABILITY,
   ANCHOR_CART_AURA_RADIUS,
+  ANCHOR_DEPTH_KEY,
   PERSONAL_ANCHOR_AURA_ABILITY,
   PERSONAL_ANCHOR_AURA_RADIUS,
+  REALITY_ANCHOR,
+  REALITY_ANCHOR_CART,
 } from './data.ts';
+import { anchorDepthOf, inheritAnchorDepth } from './depth.ts';
 
 const summaryOf = (radius: number): string =>
   `半径 ${radius} 格：光环内所有信息深度大于 0 且小于 ${ANCHOR_AURA_DEPTH} 的机制被无效化` +
@@ -44,4 +48,23 @@ export const PERSONAL_ANCHOR_AURA_ABILITY_DEF: AbilityDef = {
   summary: summaryOf(PERSONAL_ANCHOR_AURA_RADIUS),
   group: 'support',
   infoDepth: ANCHOR_AURA_DEPTH,
+  hooks: {
+    /* 2026-12-25：升级后制造/发出的单兵锚物品，深度和母体相同。
+     * 物品第一次生效（进背包）时：如果这件物品还没记深度，就把它所属阵营里
+     * 「当前场上最高深度」的锚的深度抄给它（没有锚 → 保持默认 100）。
+     * 旧实例（此前生产出来的）已经有自己的深度记录、或被读成默认 100 → 不动。 */
+    onEquip: (c) => {
+      const inst = c.inst as { custom?: Record<string, unknown> };
+      if (inst.custom && inst.custom[ANCHOR_DEPTH_KEY] !== undefined) return; // 已经有深度：不动
+      const owner = c.unit.owner;
+      let best = 0;
+      for (const o of c.state.units) {
+        if (o.owner !== owner) continue;
+        if (o.type !== REALITY_ANCHOR && o.type !== REALITY_ANCHOR_CART) continue;
+        const d = anchorDepthOf(o);
+        if (d > best) best = d;
+      }
+      if (best > ANCHOR_AURA_DEPTH) inheritAnchorDepth(inst, best);
+    },
+  },
 };

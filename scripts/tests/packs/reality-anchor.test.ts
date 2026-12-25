@@ -19,6 +19,7 @@ import {
   REALITY_ANCHOR, REALITY_ANCHOR_CART, PERSONAL_ANCHOR, ANCHOR_ACT_PACK, ANCHOR_ACT_UNPACK,
   ANCHOR_RUINED_KEY, ANCHOR_SEAT_KEY, REALITY_ANCHOR_DEF, REALITY_ANCHOR_CART_DEF,
   isAnchorBuilding, isAnchorCart, isAnchorRuined, inRealityAnchorAura, ANCHOR_AURA_DEPTH,
+  ANCHOR_ACT_UPGRADE, anchorDepthOf, anchorItemDepthOf, anchorUpgradeCost,
 } from '../../../src/core/containment/reality-anchor/index.ts';
 import { POWER_ARMOR } from '../../../src/core/containment/power-armor/index.ts';
 import { BAGUETTE } from '../../../src/core/containment/baguette/index.ts';
@@ -223,6 +224,82 @@ export function run() {
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const back = r.state.units.find((u) => u.id === a.id);
     assert.equal(back.type, REALITY_ANCHOR, '变回建筑');
+  });
+
+  test('提高信息深度：花 5×n 金 +5（n=提高前深度），可一回合多次；装车后深度不变', () => {
+    const s = flat();
+    s.players.A.gold = 100000;
+    const a = placeAnchor(s, 'A', 8, 8);
+    assert.equal(anchorDepthOf(a), ANCHOR_AURA_DEPTH, '初始深度 100');
+    const cost1 = anchorUpgradeCost(anchorDepthOf(a));
+    assert.equal(cost1, 5 * ANCHOR_AURA_DEPTH, '第一次花费 = 5 × 100');
+    let gold0 = s.players.A.gold;
+    let st = s;
+    for (let i = 0; i < 3; i++) {
+      const before = anchorDepthOf(st.units.find((u) => u.id === a.id));
+      const g = st.players.A.gold;
+      const r = applyAction(st, { type: 'UNIT_ACTION', unitId: a.id, actionId: ANCHOR_ACT_UPGRADE });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      const after = r.state.units.find((u) => u.id === a.id);
+      assert.equal(anchorDepthOf(after), before + 5, '每次 +5');
+      assert.equal(r.state.players.A.gold, g - anchorUpgradeCost(before), `扣款 = 5×${before}`);
+      st = r.state;
+    }
+    assert.equal(anchorDepthOf(st.units.find((u) => u.id === a.id)), ANCHOR_AURA_DEPTH + 15, '一回合连升 3 次：深度 +15');
+    assert.ok(st.players.A.gold < gold0, '钱扣了');
+    // 装车后深度和母体相同
+    const r2 = applyAction(st, { type: 'UNIT_ACTION', unitId: a.id, actionId: ANCHOR_ACT_PACK });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    const cart = r2.state.units.find((u) => u.id === a.id);
+    assert.equal(anchorDepthOf(cart), ANCHOR_AURA_DEPTH + 15, '装车后的可移动形态深度和母体相同');
+    // 钱不够 → 拒绝
+    const s2 = flat();
+    s2.players.A.gold = 10;
+    const a2 = placeAnchor(s2, 'A', 8, 8);
+    const r3 = applyAction(s2, { type: 'UNIT_ACTION', unitId: a2.id, actionId: ANCHOR_ACT_UPGRADE });
+    assert.equal(r3.ok, false, '钱不够升不了');
+  });
+
+  test('深度提升后光环更强：深度 105 的光环把法棍（101）也无效化；对照 100 时 101 照常生效', () => {
+    const s = flat();
+    s.players.A.gold = 5000;
+    const a = placeAnchor(s, 'A', 8, 8);
+    const u = place2(s, 'A', 'militia', 9, 8); // 光环内
+    // 升一次 → 105
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: ANCHOR_ACT_UPGRADE });
+    assert.ok(r.ok);
+    const st = r.state;
+    const u2 = st.units.find((x) => x.id === u.id);
+    const hp0 = u2.hp;
+    abilityApi.hurt(st, u2, 25, { sourceAbility: 'sharpest-baguette-unreduce' });
+    assert.equal(u2.hp, hp0, '105 的光环挡住了 101 的法棍（无效化）');
+    // 对照：100 的光环挡不住 101
+    const s2 = flat();
+    const a2 = placeAnchor(s2, 'A', 8, 8);
+    const u3 = place2(s2, 'A', 'militia', 9, 8);
+    const hp3 = u3.hp;
+    abilityApi.hurt(s2, u3, 25, { sourceAbility: 'sharpest-baguette-unreduce' });
+    assert.equal(u3.hp, hp3 - 25, '对照：100 光环下 101 的法棍照常掉 25');
+  });
+
+  test('升级后制造的单兵锚物品深度继承母体；此前生产出来的旧物品不变', () => {
+    const s = flat();
+    s.players.A.gold = 5000;
+    const a = placeAnchor(s, 'A', 8, 8);
+    // 先造一件旧的（升级前）—— 作为「此前生产出来的物品」
+    const holder0 = place2(s, 'A', 'militia', 20, 20);
+    const oldItem = addItem(s, holder0, PERSONAL_ANCHOR);
+    assert.equal(anchorItemDepthOf(oldItem), ANCHOR_AURA_DEPTH, '升级前造的物品深度是默认 100');
+    // 升一次 → 105
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: ANCHOR_ACT_UPGRADE });
+    assert.ok(r.ok);
+    const st = r.state;
+    // 升级后制造的物品 → 继承母体深度 105
+    const holder1 = place2(st, 'A', 'militia', 22, 22);
+    const newItem = addItem(st, holder1, PERSONAL_ANCHOR);
+    assert.equal(anchorItemDepthOf(newItem), ANCHOR_AURA_DEPTH + 5, '升级后的新物品深度 = 母体深度 105');
+    // 旧物品不变
+    assert.equal(anchorItemDepthOf(oldItem), ANCHOR_AURA_DEPTH, '此前生产出来的旧物品深度不变 100');
   });
 }
 

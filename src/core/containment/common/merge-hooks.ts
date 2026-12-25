@@ -45,7 +45,10 @@ const VOID_HOOKS = new Set<string>([
   'onTerrainEnteredFromOutside',
   'onAbilityEnteredFromOutside',
   'onRuleEnteredFromOutside',
-  'onUnitAction',
+  /* onUnitAction 返回「拒绝理由」字符串 / null（成功）——不是 void：
+   * 多个模块都会挂，只会有「在 unitActions 里列出了这个 id」的那个返回非空，
+   * 所以要保留它的返回值（FIRST_ANSWER_HOOKS），不能当无值钩子丢掉（2026-12-25 发现：
+   * 以前被并到 VOID_HOOKS，锚升级时「金币不足」的拒绝理由被吞掉、applyAction 仍 ok=true）。 */
   'damageReduceDenied',
   /* 单位走完一步后改 moved（神速）——返回 boolean（false = 改回 false），
    * 多个模块都挂时要逐个调、任一 false 即 false，不能只留第一个。 */
@@ -123,6 +126,23 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
     if (VOID_HOOKS.has(name)) {
       out[name] = (c: unknown) => {
         for (const f of fns) f(c);
+      };
+    } else if (name === 'onUnitAction') {
+      /* 每个模块的 onUnitAction 只认领它自己 unitActions 里列了的那几个 id；对别的 id
+       * 有的模块返回 `'不认识的操作'`（弹力球），有的返回 `'不认识的锚操作'`（现实稳定锚）。
+       * 调用方（`doUnitAction`）已经先按「谁在 unitActions 里列了它」挑过扩展，但这里拿到的是
+       * **合并后的**钩子，所以要把所有模块都问一遍、**以「成功（null/undefined）」为准**：
+       *   · 有模块返回 null / undefined → 它认领了这个操作并成功 → 返回 null（成功）；
+       *   · 所有模块都返回字符串 → 取第一个（拒绝理由）。
+       * 以前这里被并到 VOID_HOOKS（返回值直接丢掉）→ 拒绝理由全失效（2026-12-25 发现）。 */
+      out[name] = (c: unknown) => {
+        let firstReject: string | undefined;
+        for (const f of fns) {
+          const r = f(c);
+          if (r === null || r === undefined) return null;
+          if (firstReject === undefined && typeof r === 'string') firstReject = r;
+        }
+        return firstReject ?? null;
       };
     } else if (FIRST_ANSWER_HOOKS.has(name)) {
       out[name] = (c: unknown) => {
