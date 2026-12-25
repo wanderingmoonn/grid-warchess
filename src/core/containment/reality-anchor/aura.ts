@@ -78,7 +78,7 @@ function anchorSources(s: GameState): Array<{ u: Unit; radius: number; depth: nu
 
 /** 这个位置（按格子口径）覆盖它的锚里「最深的光环深度」；没有锚 → 0。
  *  `footprint` = 要落在这格的单位占地（生成前用）。
- *  （2026-12-25：导出成 `anchorDepthAtCell`，半衰期的全城覆盖裁决也要按格子查深度。） */
+ *  （2026-12-25：导出成 `anchorDepthAtCell`——半衰期逐格检索城格时，也要按格子查这格的光环深度。） */
 export function anchorDepthAtCell(s: GameState, board: string, x: number, y: number, footprint = 1): number {
   const n = Math.max(1, Math.floor(footprint));
   let best = 0;

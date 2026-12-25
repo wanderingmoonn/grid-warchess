@@ -395,13 +395,13 @@ export function run() {
     assert.equal(def.name, '螺旋路', '能力名字就叫「螺旋路」');
     assert.equal(def.infoDepth, SPIRAL_ROAD_DEPTH, '深度挂在能力定义上');
     assert.equal(SPIRAL_ROAD_EFFECT_DEF.id, SPIRAL_ROAD_ABILITY, '定义 id 一致');
-    assert.ok(SPIRAL_ROAD_DEPTH > 0 && SPIRAL_ROAD_DEPTH < 100, '深度是个夹在 0 和现实稳定光环(100)之间的正数');
+    assert.ok(SPIRAL_ROAD_DEPTH > 0 && SPIRAL_ROAD_DEPTH < 90, '深度是个夹在 0 和现实稳定光环（初始 90）之间的正数');
   });
 
   test('收容物从外部进场：来源能力一路传到落点——螺旋路（深度 10）在现实稳定光环里放不下单位', () => {
     const s = flat();
     s.drops = [];
-    /* 摆一个现实稳定锚建筑：光环半径 2，深度 100 */
+    /* 摆一个现实稳定锚建筑：光环半径 2，初始深度 90 */
     const anchor = place2(s, '@reality-anchor', 'reality-anchor', 8, 8);
     anchor.custom = { ...(anchor.custom ?? {}), 'containment:seat': '@reality-anchor' };
     const n0 = s.units.length;

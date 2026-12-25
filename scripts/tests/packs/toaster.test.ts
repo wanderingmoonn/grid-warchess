@@ -112,7 +112,7 @@ export function run() {
 
   test('信息深度 26：能压过普通免疫、但会被更深的抗性挡住', () => {
     /* 深度 26 的施加方：雕像「状态抗性」100 挡得住（26 < 100）；没有抗性的普通兵照贴；
-       现实稳定锚 (0,100) 也会把它无效化。 */
+       现实稳定锚（初始 90）也会把它无效化。 */
     const s = flat();
     s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
     const plain = place2(s, 'A', 'militia', 6, 6);

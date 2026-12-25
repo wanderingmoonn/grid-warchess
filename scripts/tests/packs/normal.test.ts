@@ -9,7 +9,7 @@
  *   · 种类数：按 u.type 去重、建筑也算、物品也算；
  *   · 候选池空时召唤静默不报错；
  *   · 世界规则型收容物被召进"场"= 启用该子条目；「破晓之时」被选中时启用规则本体，不是凝胶团块；
- *   · 常态召唤的 `sourceAbility` = 能力「常态」（深度 101，> 现实稳定光环 100，不被光环挡）。
+ *   · 常态召唤的 `sourceAbility` = 能力「常态」（深度 101，> 现实稳定光环初始 90，不被光环挡）。
  *
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/normal.test.ts`
  */
@@ -211,7 +211,7 @@ export function run() {
     }
   });
 
-  test('常态召唤的来源能力 = 「常态」（深度 101）——比现实稳定光环(100) 深，不被光环挡', () => {
+  test('常态召唤的来源能力 = 「常态」（深度 101）——比现实稳定光环初始 90 深，不被光环挡', () => {
     /* 直接在光环里放一只收容物：用 releaseIntoMatch + sourceAbility=normal 应该成功 */
     const s = flat(['normal', 'containment']);
     const anchor = place2(s, '@reality-anchor', 'reality-anchor', 8, 8);
@@ -220,7 +220,7 @@ export function run() {
     const unitCand = unfieldedContainmentOf(s).find((c) => c.main?.kind === 'unit');
     if (!unitCand) return;
     const ok = abilityApi.releaseIntoMatch(s, 'unit', unitCand.main.id, { by: 'B', sourceAbility: NORMAL_ABILITY });
-    assert.equal(ok, true, '深度 101 的来源在光环(100)里照常放得下（>100 放行）');
+    assert.equal(ok, true, '深度 101 的来源在光环（初始 90）里照常放得下（>90 放行）');
   });
 }
 
