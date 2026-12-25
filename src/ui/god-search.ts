@@ -3,8 +3,10 @@
  *
  *   · 「兵种货架」的搜索框：**按名称搜索场上某种单位**——把场上匹配到的单位所在的格子框出来
  *     （类似攻击框那样：半透明底 + 描边，见 `BoardUi.searchTiles`）；
- *   · 「物品增删」的搜索框：**按名称搜索物品**——把**持有这件物品的单位**、以及**落在地上的
- *     这件物品所在格子**的位置框出来。
+ *   · 「细则修改」的搜索框：**按名称搜索物品**——把**持有这件物品的单位**、以及**落在地上的
+ *     这件物品所在格子**的位置框出来；
+ *   · 「细则修改」的另一个搜索框（2026-12-25 用户）：**按名称搜索场上能力**——把**带着匹配能力的
+ *     单位**占的格子框出来（先天兵种自带 + 后天 extraAbilities，减去 abilitiesOff 屏蔽的）。
  *
  * 这里只做「拿词去命中 → 返回格索引」的纯计算（不碰 DOM）：`main.ts` 拿结果塞进 BoardUi。
  * 匹配口径和兵种货架的按字筛选一致：多词按「且」、大小写不敏感、子串命中。
@@ -13,6 +15,7 @@ import type { GameState } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { footprintOf } from '../core/query.ts';
 import { isItemDrop } from '../core/item-actions.ts';
+import { allAbilities } from '../core/ability-registry.ts';
 
 /** 把查询词拆成小写词（空/只有空白 → 空数组 = 没有搜索） */
 function words(q: string): string[] {
@@ -101,6 +104,50 @@ export function searchItemTiles(
     if (!hitItem(id)) continue;
     if (d.x < 0 || d.y < 0 || d.x >= g.w || d.y >= g.h) continue;
     out.add(d.y * g.w + d.x);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * 按名称搜**场上的能力**（2026-12-25 用户）：把**带着匹配能力的单位**占的格子框出来。
+ *
+ * 命中看：能力显示名、能力 id、一句说明（`summary`）——和细则修改能力弹窗的搜索同口径。
+ * 「这个单位的能力」= 兵种自带（减去 `abilitiesOff` 屏蔽名单的）+ `extraAbilities`。
+ * 不管有没有视野：上帝模式是沙盒，场上所有单位都算。按当前正在看的那张图算格号。
+ */
+export function searchAbilityTiles(
+  s: GameState,
+  board: string,
+  q: string,
+): number[] {
+  const ws = words(q);
+  if (ws.length === 0) return [];
+  const g = boardOf(s, board as never);
+  const out = new Set<number>();
+  const idsHit = new Set<string>();
+  for (const a of allAbilities()) {
+    if (matchWords([a.name ?? '', a.id, a.summary ?? ''].join(' '), ws)) idsHit.add(a.id);
+  }
+  if (idsHit.size === 0) return [];
+  for (const u of s.units) {
+    if (boardIdOf(u) !== board) continue;
+    const off = new Set(u.abilitiesOff ?? []);
+    const own = new Set<string>();
+    for (const id of [...(s.unitTypes[u.type]?.abilities ?? []), ...(u.extraAbilities ?? [])]) {
+      if (!off.has(id)) own.add(id);
+    }
+    let hit = false;
+    for (const id of own) if (idsHit.has(id)) { hit = true; break; }
+    if (!hit) continue;
+    const fp = Math.max(1, footprintOf(s, u));
+    for (let dy = 0; dy < fp; dy += 1) {
+      for (let dx = 0; dx < fp; dx += 1) {
+        const x = u.x + dx;
+        const y = u.y + dy;
+        if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+        out.add(y * g.w + x);
+      }
+    }
   }
   return [...out].sort((a, b) => a - b);
 }

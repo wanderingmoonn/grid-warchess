@@ -539,6 +539,7 @@ import { run as runDossier, runPlacementCases } from './tests/packs/dossier.test
 import { run as runLucky } from './tests/packs/lucky.test.ts';
 import { run as runSpoon } from './tests/packs/spoon.test.ts';
 import { run as runGodAbilities } from './tests/packs/god-abilities.test.ts';
+import { run as runGodAbilitySearch } from './tests/packs/god-ability-search.test.ts';
 import { run as runHalving } from './tests/packs/halving.test.ts';
 import { run as runDawnTime } from './tests/packs/dawn-time.test.ts';
 import { run as runNormal } from './tests/packs/normal.test.ts';
@@ -28118,6 +28119,7 @@ runDossier();
 runLucky();
 runSpoon();
 runGodAbilities();
+runGodAbilitySearch();
 runHalving();
 runDawnTime();
 runNormal();

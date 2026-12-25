@@ -120,6 +120,13 @@ export interface GodUi {
   /** 物品搜索命中的格子数（0 = 没搜或没命中） */
   itemHits?: number;
   /**
+   * **能力搜索词**（2026-12-25 用户）：在「细则修改」里按名字搜场上的能力——带着匹配能力的单位
+   * 所在格会在棋盘上框出来（和场上单位搜索框 / 物品搜索框同一个样子）。
+   */
+  abilityQuery?: string;
+  /** 能力搜索命中的格子数（0 = 没搜或没命中） */
+  abilityHits?: number;
+  /**
    * 看谁的视野（2026-12-14 G7）：`'off'` = 全图（关雾），或某一方的席位 id（雾按它算）。
    * 对应 `config.god.fogView`；工具栏「视野」那一组三选。
    */
@@ -728,16 +735,11 @@ export function godWorldHtml(ui: GodUi): string {
  * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
  */
 /**
- * 「细则修改」页顶部：**能力管理**（2026-12-25 用户）。
+ * 「细则修改」页顶部：**能力管理**（2026-12-25 用户；当天下午改成弹窗版）。
  *
- * 点开的是一个单位时（`ui.pickedUnit` 有值）才出现一颗按钮「能力管理」：
- *   · 点一下展开（`data-act="god-ability-toggle"`，state 在 main 的 `godAbilityPanel`）；
- *   · 展开后列出该单位 `extraAbilities` 里的能力，每条带「移除」按钮（`god-ability-del`，`data-id`）；
- *   · 下面是「可加的能力」：按来源包分组（`<details>`），每颗「＋能力名」（`god-ability-add`，`data-id`），
- *     带一句话说明（`title`）；
- *   · 搜索框 `god-ability-search` 按名字/说明过滤。
- *
- * 没选中单位（或没点开）→ 什么都不画（原有物品模板照旧）。
+ * 选中单位时（`ui.pickedUnit` 有值）才出现一颗按钮「能力管理…」（`data-act="god-ability-edit"`）：
+ * 点它打开能力管理弹窗（`ui/ability-edit.ts` 的 `openAbilityEdit`，勾选先改草稿、点「完成」才生效）。
+ * 没选中单位 → 什么都不画（原有物品模板照旧）。
  */
 function godAbilityBlock(ui: GodUi): string {
   if (!ui.pickedUnit) return '';
@@ -853,6 +855,7 @@ export function godItemsHtml(ui: GodUi): string {
   return `<div class="card">
       <div class="card-title">细则修改</div>
       ${godAbilityBlock(ui)}
+      ${godFieldSearchBox('god-ability-search', ui.abilityQuery ?? '', ui.abilityHits ?? 0, '搜场上能力：名字（带着它的单位所在格会在棋盘上框出来）')}
       ${godFieldSearchBox('god-item-search', ui.itemQuery ?? '', ui.itemHits ?? 0, '搜物品：名字（持有者 / 掉在地上所在格会在棋盘上框出来）')}
       ${head}
       <div class="god-group">

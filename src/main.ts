@@ -235,7 +235,7 @@ import {
 } from './core/timeline.ts';
 import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import { openAbilityEdit } from './ui/ability-edit.ts';
-import { searchUnitTiles, searchItemTiles } from './ui/god-search.ts';
+import { searchUnitTiles, searchItemTiles, searchAbilityTiles } from './ui/god-search.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
@@ -10144,9 +10144,9 @@ function searchHighlightTiles(): number[] {
   if (!godMode()) return [];
   const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
   const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
-  if (b.length === 0) return a;
-  if (a.length === 0) return b;
-  return [...new Set([...a, ...b])].sort((x, y) => x - y);
+  const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
+  const all = [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
+  return all;
 }
 
 /** 工具栏那块摘要要的三个数 */
@@ -10303,6 +10303,8 @@ let godQuery = '';
 let godFieldQuery = '';
 /** 物品增删页的搜索词：按名字搜物品——持有者所在格 + 地上物品所在格在棋盘上框出来 */
 let godItemQuery = '';
+/** 「细则修改」页的能力搜索词（2026-12-25 用户）：按名字搜场上能力、框出单位所在格 */
+let godAbilityQuery = '';
 /**
  * 快捷模式：开着的时候按空格直接结束回合。
  *
@@ -10521,6 +10523,8 @@ function godUi() {
     fieldHits: searchUnitTiles(state, activeBoardId, godFieldQuery).length,
     itemQuery: godItemQuery,
     itemHits: searchItemTiles(state, activeBoardId, godItemQuery).length,
+    abilityQuery: godAbilityQuery,
+    abilityHits: searchAbilityTiles(state, activeBoardId, godAbilityQuery).length,
     // 看谁的视野（G7）：'off' 全图 / 某一方的席位
     fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
@@ -11578,7 +11582,7 @@ topbarEl.addEventListener('mouseout', (e) => {
  * 这份逻辑**必须只有一份**：它里面那几条全是从"输入法把字打成乱码"里换来的，
  * 复制一遍就等于把同一个 bug 复制一遍。两个搜索框共用同一个 input 元素生命周期。
  */
-const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search']);
+const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search']);
 
 const isSearchInput = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && SEARCH_ACTS.has(el.dataset.act ?? '');
@@ -11612,6 +11616,7 @@ function applySearchQuery(act: string, value: string): void {
   if (act === 'god-search') godQuery = value;
   else if (act === 'god-field-search') godFieldQuery = value;
   else if (act === 'god-item-search') godItemQuery = value;
+  else if (act === 'god-ability-search') godAbilityQuery = value;
   else if (act === 'action-search') actionQuery = value;
   else recruitQuery = value;
 }
@@ -11627,7 +11632,7 @@ appEl.addEventListener('compositionend', (e) => {
   applySearchQuery(act, e.target.value);
   repaintSearchPanel(act);
   /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
-  if (act === 'god-field-search' || act === 'god-item-search') render();
+  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
 });
 
 appEl.addEventListener('input', (e) => {
@@ -11641,7 +11646,7 @@ appEl.addEventListener('input', (e) => {
 
   repaintSearchPanel(act);
   /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
-  if (act === 'god-field-search' || act === 'god-item-search') render();
+  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
 });
 
 /**

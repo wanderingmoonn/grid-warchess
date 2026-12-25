@@ -7641,6 +7641,13 @@ check('上帝模式：货架「搜场上单位」与物品增删「搜物品」�
   click('[data-act="god-tab"][data-tab="items"]');
   const itemBox = () => d.querySelector<HTMLInputElement>('[data-act="god-item-search"]');
   assert.ok(itemBox(), '物品增删页有「搜物品」框');
+  /* 细则修改页：搜场上能力的框（2026-12-25 用户） */
+  const abBox = () => d.querySelector<HTMLInputElement>('[data-act="god-ability-search"]');
+  assert.ok(abBox(), '细则修改页有「搜场上能力」框');
+  const ab = abBox()!;
+  ab.value = '飞行';
+  ab.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(abBox()!.value, '飞行', '重绘之后能力搜索框里的字还在');
   const ib = itemBox()!;
   ib.value = '资料卷';
   ib.dispatchEvent(new w.Event('input', { bubbles: true }));
