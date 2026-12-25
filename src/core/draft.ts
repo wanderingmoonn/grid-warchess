@@ -36,7 +36,7 @@ import { isProducer } from './produce.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
 import { EXPANSIONS, resolveExpansionSelection, unitSourceIdOf } from './expansions.ts';
-import { nextRandom } from './rng.ts';
+import { nextRandom, nextRandomValue } from './rng.ts';
 import { seatsOf } from './types.ts';
 import type { Action, ActionResult, DraftState, GameState, PlayerId, UnitTypeDef } from './types.ts';
 
@@ -1047,7 +1047,7 @@ export function applyDraftAction(s: GameState, action: Action, actor: PlayerId):
 /** 超时代选用的随机数：由 seed + 步数派生，同一局重放得到同一个结果 */
 function seededUnit(s: GameState): number {
   const step = s.draft?.step ?? 0;
-  return nextRandom(s.seed ^ (step * 0x9e3779b1)).value;
+  return nextRandomValue(s.seed ^ (step * 0x9e3779b1));
 }
 
 /** 选完：交接给正常对局，并把这一局的名单写进日志（结算时能回看） */
@@ -1294,9 +1294,9 @@ const SWAY_CHANCE = 0.35;
 function swayOffset(s: GameState, side: PlayerId): 0 | 1 | 2 {
   const done = (s.draft?.bans[side] ?? []).filter(Boolean).length;
   const salt = side.charCodeAt(0) * 0x85ebca6b;
-  const roll = nextRandom((s.seed ^ salt ^ ((done + 1) * 0xc2b2ae35)) >>> 0).value;
+  const roll = nextRandomValue((s.seed ^ salt ^ ((done + 1) * 0xc2b2ae35)) >>> 0);
   if (roll >= SWAY_CHANCE) return 0;
-  const depth = nextRandom((s.seed ^ salt ^ ((done + 1) * 0x9e3779b1) ^ 0x5bf03635) >>> 0).value;
+  const depth = nextRandomValue((s.seed ^ salt ^ ((done + 1) * 0x9e3779b1) ^ 0x5bf03635) >>> 0);
   return depth < 0.7 ? 1 : 2;
 }
 

@@ -12,22 +12,14 @@
  *
  * 物品本身由 `useItemAction` 按 `consume: true` 移除（这颗糖吃掉就没了）。
  * 收容包不能 import `rules.ts`（会成环）：这里只用 `terrainPassable`（terrain-defs）
- * 和 `boardOf` 做纯查询，随机用 `hashPick` 的最小自实现（和 rules 里那份同一个公式）。
+ * 和 `boardOf` 做纯查询；随机走 `rng.ts` 的唯一入口（`hashPick`，规则层不许 Math.random）。
  */
 import type { GameState, Unit } from '../../types.ts';
 import { boardOf, boardIdOf } from '../../board.ts';
 import { terrainPassable } from '../../terrain-defs.ts';
 import { CANDY_FIELD_ABILITY, AIR_CANDY, CANDY_UPKEEP_GOLD, CANDY_DAMAGE_CUT } from './data.ts';
 import { settleCandyUpkeep, bumpCandyEatCount, candyEatCountOf } from './hooks.ts';
-
-/** 确定性随机（和 `rules.ts` 的 `hashPick` 同一公式、同一口径：规则层不许 Math.random） */
-function hashPick(s: GameState, salt: number, n: number): number {
-  const h =
-    Math.imul(s.seed ^ 0x9e3779b9, 2654435761) ^
-    Math.imul(s.turn + 1, 40503) ^
-    Math.imul(salt + 1, 2246822519);
-  return Math.abs(h) % Math.max(1, n);
-}
+import { hashPick } from '../../rng.ts';
 
 /** 给单位挂上能力（去重；`extraAbilities` 是按 id 去重的数组） */
 function grantAbility(u: Unit, abilityId: string): void {

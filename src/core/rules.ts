@@ -234,6 +234,7 @@ import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
+import { hashPick, fnv1a, keyDropRollRand } from './rng.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
 import { abilityGrantedSkills } from './containment/common/skill-grant-hook.ts';
 export { isActiveCity, sameTeam } from './query.ts';
@@ -3367,15 +3368,6 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   }
 
   return touched;
-}
-
-/** 确定性抽样：规则层不许用 Math.random，随机召唤也得从种子派生 */
-function hashPick(s: GameState, salt: number, n: number): number {
-  const h =
-    Math.imul(s.seed ^ 0x9e3779b9, 2654435761) ^
-    Math.imul(s.turn + 1, 40503) ^
-    Math.imul(salt + 1, 2246822519);
-  return Math.abs(h) % Math.max(1, n);
 }
 
 /** 造一个单位对象。招募、召唤、分裂三条路都走这里，字段不会走散。 */
@@ -12227,20 +12219,10 @@ const KEY_DROP_CHANCE = 0.35;
 function rollLootFromDrop(s: GameState, fromType: string, unit: Unit): string | null {
   if (fromType !== 'chest:1' && fromType !== 'chest:2' && fromType !== 'chest:3') return null;
   const tier = Number(fromType.slice(6)) || 1;
-  const h = lootHash(`${s.seed ?? 0}:${s.turn}:${unit.id}:${fromType}:${s.lootKeys ?? 0}:${unit.x},${unit.y}`);
+  const h = fnv1a(`${s.seed ?? 0}:${s.turn}:${unit.id}:${fromType}:${s.lootKeys ?? 0}:${unit.x},${unit.y}`);
   const roll = (h % 1000) / 1000;
   const era = Math.min(6, tier * 2);
   return lootForEra(era, roll, s.config.expansionIds ?? []);
-}
-
-/** 32 位字符串哈希（FNV-1a；只用来把局面变成稳定的骰子） */
-function lootHash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i += 1) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
 }
 
 function pickUpAt(s: GameState, unit: Unit): void {
@@ -12285,7 +12267,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
          * 用确定性公式而不是 Math.random：同一局同一格永远同一个结果，回放才对得上。
          */
         if (c.tier === 1) {
-          const roll = (Math.abs(Math.imul(c.x * 73856093 ^ c.y * 19349663 ^ s.turn, 31)) % 100) / 100;
+          const roll = keyDropRollRand(c.x, c.y, s.turn);
           if (roll < KEY_DROP_CHANCE) s.drops.push({ x: c.x, y: c.y, fromType: 'key' });
         }
       }

@@ -28,7 +28,7 @@ import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardOf, boardStateOf } from '../../board.ts';
 import { reachableTilesOf, distBetweenUnits } from '../../query.ts';
 import { seatsOf } from '../../types.ts';
-import { nextRandom } from '../../rng.ts';
+import { nextRandomValue } from '../../rng.ts';
 import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_FEAR_AURA_DEPTH, EEL_MEMORY_AURA } from './data.ts';
 import { isContainmentSeat } from '../../ai-meta.ts';
 import { applyMindActionFor } from '../common/mind-action-hook.ts';
@@ -66,9 +66,9 @@ export function pruneMemorySeats(s: GameState, removeSeat: (s: GameState, id: Pl
 
 /** 从 s.seed 派生一个 [0,1) 随机数，并把新种子写回 s.seed */
 function roll(s: GameState): number {
-  const r = nextRandom(s.seed >>> 0);
-  s.seed = r.seed >>> 0;
-  return r.value;
+  const seed = s.seed >>> 0;
+  s.seed = (seed + 0x6d2b79f5) >>> 0; // 推进一步（和 nextRandom 的推进规则一致）
+  return nextRandomValue(seed);
 }
 
 /*

@@ -12,6 +12,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/spoon.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
+import { hashPick } from '../../../src/core/rng.ts';
 import { abilityApi, maxHpOf, applyAction } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import {
@@ -35,7 +36,6 @@ function flat(expansionIds = ['containment']) {
   return s;
 }
 
-const hashPick = (s, salt, n) => Math.abs(Math.imul((s.seed ^ salt) | 0, 2654435761)) % Math.max(1, n);
 
 /** 走一次结束回合 */
 function advanceTurn(s) {

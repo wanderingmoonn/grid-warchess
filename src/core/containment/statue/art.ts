@@ -10,6 +10,7 @@
  * 数据放 `unit.custom['statue:artId']`：渲染时（angled-board）优先用它。
  */
 import type { GameState, Unit } from '../../types.ts';
+import { hashPick } from '../../rng.ts';
 import { unitSourceIdOf } from '../../expansions.ts';
 
 /** custom 键：这个雕像的美术 id */
@@ -76,12 +77,8 @@ export function pickRandomStatueArt(state: GameState, salt: number): string | nu
   if (!poolImpl) return null;
   const pool = poolImpl(state);
   if (pool.length === 0) return null;
-  // 和 rules 的 hashPick 同一个算法（state.seed + turn + salt）——不推进 seed、回放一致
-  const h =
-    Math.imul(state.seed ^ 0x9e3779b9, 2654435761) ^
-    Math.imul(state.turn + 1, 40503) ^
-    Math.imul(salt + 1, 2246822519);
-  return pool[Math.abs(h) % pool.length] ?? null;
+  // 走 rng.ts 的唯一入口（hashPick：state.seed + turn + salt）——不推进 seed、回放一致
+  return pool[hashPick(state, salt, pool.length)] ?? null;
 }
 
 /**

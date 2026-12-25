@@ -17,6 +17,7 @@
 
 
 import { EXPANSIONS, enabledSubRuleIds, expansionById, subRuleOwnerOf, type Expansion } from './expansions.ts';
+import { lcgStream } from './rng.ts';
 import { clampTerrainsForBoard, coreTerrainView, terrainPassable } from './terrain-defs.ts';
 // 等高线地貌、地形配方、补山脚：2026-12-03 从「地形高差」扩展并进本体
 import {
@@ -338,17 +339,9 @@ type Pos = { x: number; y: number };
  */
 export type MapPointLike = { x: number; y: number; era?: number };
 
-/** 线性同余，只要确定性，不要质量 */
+/** 线性同余流：S1 收口后搬去了 `rng.ts` 的 `lcgStream`（公式没改），这里保留老名字给地图生成器用 */
 function makeRng(seed: number): () => number {
-  let s = (seed >>> 0) || 1;
-  const step = () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-  // 前几个值对相近种子是相关的（同一乘子下几乎落在同一个桶里），
-  // 会表现为"连抽十个种子都是同一种地貌"。先空转几步把它搅开。
-  for (let i = 0; i < 5; i++) step();
-  return step;
+  return lcgStream(seed);
 }
 
 const DIRS: ReadonlyArray<readonly [number, number]> = [

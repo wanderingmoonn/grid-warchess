@@ -13,6 +13,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/tribulation.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
+import { hashPick } from '../../../src/core/rng.ts';
 import { applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { STATUS_REGISTRY } from '../../../src/core/statuses.ts';
@@ -42,7 +43,6 @@ function flat(expansionIds = ['containment']) {
   return s;
 }
 
-const hashPick = (s, salt, n) => Math.abs(Math.imul((s.seed ^ salt) | 0, 2654435761)) % Math.max(1, n);
 
 export function run() {
   console.log('\n收容 · 渡劫者（能力型收容物）');

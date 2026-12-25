@@ -3,7 +3,7 @@
 > **进度只看第一节的进度表**；每做完一步就改它。
 > 这份文档写"要做什么、怎么验收"；为什么这么做见 §2 的拍板记录。
 >
-> **当前状态（2026-12-25 晚）**：E 步能力型收容物：S3 幸运儿·第2段 ✅、S4 勺子 ✅、S2 伤害来源上下文 ✅、S5 渡劫者 ✅ → **下一步 S1 随机数收口（`rng.ts` 单入口 + 重抽拦截器，为 S6 幸运儿第 1 段的 AI 重抽做准备）** → S6。
+> **当前状态（2026-12-25 晚）**：E 步能力型收容物：S3 幸运儿·第2段 ✅、S4 勺子 ✅、S2 伤害来源上下文 ✅、S5 渡劫者 ✅、S1 随机数收口 ✅ → **下一步 S6 幸运儿·第 1 段（随机重抽，拦截点已就位）**。
 >
 > **2026-12-24 交接**：A 骨架、B 螺旋路、B2 献祭池、C 物品型（第 9~14 只：万能药瓶 / 法棍 / 甜味空气糖 / 占据面具、以及后来的烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）全部完成 ——
 > **「地形类」和「物品类」两条路都已跑通**。
@@ -65,7 +65,7 @@
 | **S4. 勺子** | 拥有者回合开始：失 1 血 + 最大生命上限 −1（永久，减到 0 即死）；被敲死的单位 → 能力转移给同图曼哈顿最近单位（不分阵营、不排除已带能力的），同图没有 → 随机跨图单位，都没有 → 能力消失；深度 777；纯能力不是状态 | 回合开始扣血扣上限；上限到 0 即死；死后能力出现在最近单位；同图无人跨图；关包不变 | ✅ **完成**（2026-12-25；新目录 `containment/spoon/`（data / abilities / index）；`onTurnStart` 能力钩子（TURN_START.self+30）：`maxHpBonus −1` + `api.hurt(1)`，上限 ≤0 即死；模块级 `onUnitKilled`（CONTAINMENT.hooks 显式串接）做死亡转移：同图曼哈顿最近（不分阵营）→ 同图无别人随机跨图 → 无别人则能力消失；`onAbilityEnteredFromOutside` 纯随机非建筑单位；`ANOMALY_MAIN.spoon`、`buildUnfieldedCandidates` 收能力型（同时修了 lucky/spoon 候选重复登记）；**修 `merge-hooks`：`onAbilityEnteredFromOutside` 从 VOID_HOOKS 挪到 ANY_TRUE_HOOKS（保留返回值，否则「认领」被吞、核心走默认落地兜底）**；`manualNotes` 加「## 勺子」；新 `scripts/tests/packs/spoon.test.ts` 8 项全绿；`test:rules` 1982 项全绿；`npm run manual` 已重生（能力 209 条）） |
 | **S2. 伤害来源上下文** | 伤害出口统一带「来源名」（单位名/技能名/状态名/地形名/能力名/物品名/场名）；状态 tick、地形钩子、技能伤害、法术场、能力直伤逐处补；不传 = 空名（照旧，不算雷/电）；**只加信息不改行为** | 既有 `test:rules` 全绿；「伤害带着来源名」用例；没带名字的老调用行为不变 | ✅ **完成**（2026-12-25；`hurtUnit` / `hurtPhysical` / `api.hurt` / `api.hurtPhysical` / `MarkApi.hurt` 选项加 `sourceName`；`DamagedCtx` / `onBeforeLoseHp` / `onUnitDamaged` 上下文带 `sourceName`；状态 tick（`StatusTickCtx.statusName`）自动以状态名为 `sourceName`；普攻/溅射/反击/反应射击 = 兵种名，攻城溅射 = 攻击者兵种名；修真 `strike()` = 技能名（掌心雷/五雷正法…）；法术留痕（火海/刀山/山河敕令）＝场名；献祭池伤害 = 地形名「献祭池」；测试 `scripts/tests/packs/damage-source-name.test.ts` 5 项全绿；`test:rules` 全绿） |
 | **S5. 渡劫者** | 雷/电来源（S2 的 `sourceName` 含「雷」或「电」，无主不算）：护盾之后剩下的降到 1（`onBeforeLoseHp` 减伤，深度 201），真的掉血才回 10 血（回血不看兵种能不能被治疗）并清空引雷；每回合开始 +1 层「引雷」（`noDecay`、深度 201）；自己回合结束按层数 n：自己吃主伤害 10×n²（物理吃甲）+ 半径 n 覆盖格（核心 `strikeCoverCells`）内**所有单位不分阵营**各吃一份；被雷/电实际伤到后清空引雷；进场纯随机非建筑 | 雷/电降 1 并回 10；非雷不降不清引雷；回合开始 +1 层；回合结束自己+半径内所有人挨；被雷打后清引雷；关包不变 | ✅ **完成**（2026-12-25；新目录 `containment/tribulation/`：`data.ts` / `status.ts`（引雷状态，`noDecay`、深度 201、`registerStatus`）、`abilities.ts`（`isThunderSource` 名字含雷/电即算（「引雷」爆发本身也算，无特例）、回合开始叠层、回合结束 `settleThunderAtTurnEnd` 走核心 `strikeCoverCells`、`thunderReduceCut` / `thunderAfterDamaged`）、`index.ts`（`placeTribulation`、`TRIBULATION_HOOKS`：`onAbilityEnteredFromOutside` 认领 + `onBeforeLoseHp`/`onBeforeLoseHpDepth`(201) + `onUnitDamaged`）；`common/strike-hook.ts` 加注入 `registerContainmentStrikeCover`（核心里 `rules.ts` 注入 `strikeCoverCells`）；`CONTAINMENT_MODULES` / `statuses` / `ANOMALY_MAIN.tribulation` / `manualNotes` / `onUnitDamaged` 串接 / `mergeHooks` 列表都接上；**作者 2026-12-25 晚定：**「引雷」爆发那一下也算雷/电（不加特例）**——它伤到渡劫者自己会触发「降到 1 + 回 10 血 + 清空引雷」；回血也不看兵种能不能被治疗；**踩坑 2**：`onUnitDamaged` 只在真掉血时调（`toHp > 0`），护盾全吃干净就进不来，正好符合约定；新 `scripts/tests/packs/tribulation.test.ts` 14 项全绿；`manual` 已重生（能力 210 条）；`test:rules` 全绿） |
-| **S1. 随机数收口** | 全部随机收进 `rng.ts`，只留一个入口函数（管抽什么/写不写回种子/抽几个 + 重抽拦截器）；`hashPick`/`aiNoise`（ai.ts、ai-v3.ts 各一份）/`nextRandom` 各处/draft/zones/setup/糖果自写哈希/`lootHash` 全改调它；结果逐位不变 | `test:rules` 绿；无 AI 对局结果不变 | ⬜ 未完成 |
+| **S1. 随机数收口** | 全部随机收进 `rng.ts`，只留一个入口函数（管抽什么/写不写回种子/抽几个 + 重抽拦截器）；`hashPick`/`aiNoise`（ai.ts、ai-v3.ts 各一份）/`nextRandom` 各处/draft/zones/setup/糖果自写哈希/`lootHash` 全改调它；结果逐位不变 | `test:rules` 绿；无 AI 对局结果不变 | ✅ **完成**（2026-12-25；见下方 §9.6 收尾记录） |
 | **S6. 幸运儿·第 1 段（随机重抽）** | 在 S1 的唯一入口拦截：敌人 AI 抽出的动作若让敌人靠近/幸运儿掉血/幸运儿进敌人视野/进敌人射程 → 换下一个随机数重抽，不执行被否定动作，每回合最多 1000 次；只看一步 | 伤到幸运儿的随机动作被换掉；到上限就停；同局面可复现；跑动作一致率 | ⬜ 未完成 |
 
 ---
@@ -364,6 +364,16 @@
 - 现状三份：`rng.ts` 的 `nextRandom/nextInt`（推进种子，调用方有的写回 `s.seed` 有的不写）、`rules.ts` 私有的 `hashPick` + 糖果里的同公式副本 + `c.api.hashPick`（不推进、纯算）、`ai.ts`/`ai-v3.ts` 各一份 `aiNoise`（不推进、纯算）。另有 `lootHash`、钥匙掉落公式。
 - 收口：`rng.ts` 只出**一个入口函数**，统一管：抽什么（整数/比例/抽几个）、**写不写回 `s.seed`**、**重抽拦截器**（抽出的数不想要 → 换下一个再抽，直到通过或到上限）。
 - 所有调用点改调它；**公式不改，结果逐位不变**；原本不写回的保持不写回。
+
+**S1 收尾记录（2026-12-25）**
+
+- `src/core/rng.ts` 现只出**一个入口函数** `roll(s, spec)`：`spec.kind` 四态——`advance`（推进种子，float/int）、`hash`（按 seed+turn+salt，不推进）、`noise`（按 seed+turn+log 长度，不推进）；老名字 `nextRandom` / `nextInt` / `hashPick` / `aiNoise` / `nextRandomValue` / `lcgStream` 都是调它的薄包装。旧公式逐位搬过来，**一个字没改**。
+- 拦截器 `setRollVeto(fn | null)` 挂在唯一入口里（S6 用）：抽出的数不想要 → 换下一个再抽，最多 `ROLL_MAX_ATTEMPTS = 1000` 次后停。S1 阶段 `rollVeto` 恒为 null，一个都不拦。
+- 搬走的副本：`rules.ts` 私有 `hashPick` + `lootHash`（→ `fnv1a`）+ 一档箱给钥匙公式（→ `keyDropRollRand`）、`candy/effect.ts` 的 `hashPick` 副本、`ai.ts` / `ai-v3.ts` 各一份 `aiNoise`（现 `export { aiNoise }` 转出口）、`wax/art.ts` 与 `statue/art.ts` 的 hashPick 副本、`mapgen.ts` 的 `makeRng`（→ `lcgStream`）。`draft.ts` / `setup.ts` 的纯种子抽取改 `nextRandomValue`；`eel` 的随机整数改 `nextInt`。
+- 逐位验证：新旧公式对比 200 组 0 处不同；`lcgStream` 对比 0 处不同；拦一次的结果等于第 2 个数；全拦时停在 1000 次并正确停。`test:rules` 1968 项 + 搜打撤 38 项全绿。
+- 没搬的（纯杂项、无「换一个再抽」余地，留原地）：`wax/art.ts` / `statue/art.ts` / `roguelike/runner.ts` / `ai-meta.ts` 的 FNV 字符串哈希、`roguelike/contracts.ts` 的 `(n+1)*2654435761^0x9e3779b9`、`seasons/field.ts` 的温度扰动哈希；`setup.ts` 的 `randomSeed()` 是 UI 生成开局种子用的 `Math.random`（进 `state.seed` 前的源头，不算规则随机）。
+- `probe:agreement` 现状：旧基线 `baselines/ai-*.ts` 早过期（import 的 `heroSkillsOf` / `navigable` 已删），S1 前后都会报"12 片失败"——不是这次改坏的，等 S6 要用时换新基线。
+- `npm run manual` 已重生成（无 diff）。
 
 ### 9.7 S6 幸运儿·第 1 段（随机重抽）
 

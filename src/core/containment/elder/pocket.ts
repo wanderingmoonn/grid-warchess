@@ -13,7 +13,7 @@ import type { Board, GameState, PlayerId, Tile, Unit } from '../../types.ts';
 import { seatsOf } from '../../types.ts';
 import { earthW, earthH } from '../../query.ts';
 import { boardOf } from '../../board.ts';
-import { nextRandom } from '../../rng.ts';
+import { nextRandom, nextRandomValue } from '../../rng.ts';
 import { addDecayTurns } from './decay.ts';
 import { ELDER, ELDER_AURA } from './data.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
@@ -74,7 +74,7 @@ export function ensurePocket(s: GameState): string {
       tiles,
       // 每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）算，不是行动序号
-      pocketNextPulseTurn: elderTurnOf(s) + 10 + Math.floor(nextRandom(seed >>> 0).value * 11),
+      pocketNextPulseTurn: elderTurnOf(s) + 10 + Math.floor(nextRandomValue(seed) * 11),
     } as Board,
   };
   return POCKET_BOARD;
@@ -131,7 +131,7 @@ export function pocketPulseOf(s: GameState): void {
   const b = s.boards?.[POCKET_BOARD];
   if (!b) return;
   if (b.pocketNextPulseTurn === undefined) {
-    b.pocketNextPulseTurn = elderTurnOf(s) + 10 + Math.floor(nextRandom(s.seed >>> 0).value * 11);
+    b.pocketNextPulseTurn = elderTurnOf(s) + 10 + Math.floor(nextRandomValue(s.seed >>> 0) * 11);
   }
   // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）判，不是行动序号 s.turn
   if (elderTurnOf(s) < b.pocketNextPulseTurn) return;

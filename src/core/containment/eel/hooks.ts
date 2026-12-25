@@ -15,7 +15,7 @@
 import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
-import { nextRandom } from '../../rng.ts';
+import { nextInt } from '../../rng.ts';
 import { EEL, EEL_AMPHIBIOUS, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN } from './data.ts';
 import { settleEelAuras, pruneMemorySeats } from './auras.ts';
 import { refreshEelLayer, refreshDynamicLayers } from './stratum.ts';
@@ -45,9 +45,9 @@ export function lastEelRealState(): GameState | null {
 
 /** 取一个 [min,max] 的随机整数，种子写回 */
 function randomInt(s: GameState, min: number, max: number): number {
-  const r = nextRandom(s.seed >>> 0);
+  const r = nextInt(s.seed >>> 0, min, max);
   s.seed = r.seed >>> 0;
-  return min + Math.floor(r.value * (max - min + 1));
+  return r.value;
 }
 
 /** 在海鳗当前 3×3 位置附近找一格能站下的锚点（原地优先） */

@@ -53,7 +53,7 @@ import { engineForAi } from './ai-meta.ts';
 import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, SeatState, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
-import { nextRandom } from './rng.ts';
+import { nextRandomValue } from './rng.ts';
 
 /**
  * 开局界面里的预设棋盘尺寸
@@ -661,7 +661,7 @@ export function createMatch(
       const n = seats.length;
       if (n <= 1) return 'A';
       // 用 0~1 的随机数乘以席位数取整：n=2 时退化成 A/B 各一半
-      const idx = Math.min(n - 1, Math.floor(nextRandom((seed ^ 0x1f2e3d4c) >>> 0).value * n));
+      const idx = Math.min(n - 1, Math.floor(nextRandomValue((seed ^ 0x1f2e3d4c) >>> 0) * n));
       return seats[idx]!;
     }
     // 指定先手只在两人局认：多人局让玩家任选先手，等于让一张图的公平性取决于下拉框

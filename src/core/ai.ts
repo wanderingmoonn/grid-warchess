@@ -1,3 +1,4 @@
+import { aiNoise } from './rng.ts';
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
@@ -164,7 +165,7 @@ interface Candidate {
 
 /* ---------------- 随机性：从状态派生，不碰 Math.random ---------------- */
 
-/** 32 位混合，用来把 (seed, turn, step) 搅成一个稳定的数 */
+/** 32 位混合，用来把 (seed, turn, step) 搅成一个稳定的数；`aiNoise` 走 `rng.ts` 唯一入口（原样搬过去） */
 function mix32(n: number): number {
   let h = n >>> 0;
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
@@ -173,16 +174,13 @@ function mix32(n: number): number {
 }
 
 /**
- * 本步的随机值（0~1）。
+ * 本步的随机值（0~1）——走 `rng.ts` 唯一入口（S1 收口：原来这里的公式已搬进去，结果逐位不变）。
  *
  * 关键点：它不是"每次调用随机一次"，而是 (种子, 回合, 已推进步数) 的纯函数。
  * 同一局面调用两次结果相同 —— 这是存档、回放、双 AI 观战能对上的前提。
  * `s.log.length` 正好是"这回合已经走了几步"的天然计数：每个动作都会写日志。
  */
-export function aiNoise(s: GameState, salt = 0): number {
-  const h = mix32(mix32(s.seed ^ 0x9e3779b9) ^ (s.turn * 2654435761) ^ ((s.log.length + salt) * 40503));
-  return h / 4294967296;
-}
+export { aiNoise };
 
 /**
  * 三种战术。
