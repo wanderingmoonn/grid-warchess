@@ -1282,7 +1282,7 @@ export function hurtPhysical(
   s: GameState,
   target: Unit,
   amount: number,
-  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean } = {},
+  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string } = {},
 ): number {
   const raw = Math.max(0, Math.round(amount));
   if (raw <= 0) return 0;
@@ -1299,7 +1299,7 @@ export function hurtPhysical(
     pushLog(s, target.owner, `${unitDisplayName(s, target)} 扛住了这一下（护甲 ${effective}）`, false);
     return 0;
   }
-  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText });
+  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility });
   return dealt;
 }
 

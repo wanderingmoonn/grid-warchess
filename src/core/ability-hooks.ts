@@ -270,7 +270,14 @@ export interface AbilityApi {
     s: GameState,
     target: Unit,
     amount: number,
-    opts?: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean },
+    opts?: {
+      source?: Unit;
+      logText?: string | ((dealt: number) => string);
+      pierce?: boolean;
+      ignoreArmor?: boolean;
+      /** 这一下从哪条能力来（信息深度比较用；不写 = 深度 0）。例：弹力球撞击 `bouncy-ball-impact` */
+      sourceAbility?: string;
+    },
   ): number;
   /**
    * 这一格对这个单位算不算「被别的单位占着」（同图、同层、活着、覆盖这一格）。

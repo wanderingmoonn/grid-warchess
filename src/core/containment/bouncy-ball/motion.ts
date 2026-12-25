@@ -31,12 +31,13 @@ import {
   BOUNCY_BALL_BASE_SPEED,
   BOUNCY_BALL_MAX_BOUNCE_DOUBLE,
   BOUNCY_STATE_KEY,
+  BOUNCY_IMPACT_ABILITY,
 } from './data.ts';
 import { isBouncyBallUnit } from './abilities.ts';
 
 /** 收容包用得到的 api 子集（`onTurnStart` 的 `c.api` 传进来） */
 export interface BouncyApi {
-  hurtPhysical: (s: GameState, target: Unit, amount: number, opts?: { source?: Unit; logText?: string; ignoreArmor?: boolean }) => number;
+  hurtPhysical: (s: GameState, target: Unit, amount: number, opts?: { source?: Unit; logText?: string; ignoreArmor?: boolean; sourceAbility?: string }) => number;
   hurtCity?: (s: GameState, city: import('../../types.ts').City, amount: number, source: Unit, kind?: string) => number;
   pushLog: (s: GameState, p: PlayerId, text: string, open?: boolean) => void;
   hashPick: (s: GameState, salt: number, n: number) => number;
@@ -260,6 +261,8 @@ function resolveBounce(
     api.hurtPhysical(s, br.unit, speedBefore * speedBefore, {
       source: ball,
       ignoreArmor: true,
+      /* 撞击伤害的能力（深度 0）：撞击本身不是异常，异常只来自反常加速（异常弹性 99） */
+      sourceAbility: BOUNCY_IMPACT_ABILITY,
       logText: `弹力球撞上 ${br.unit.type}，造成 ${speedBefore * speedBefore} 点物理伤害`,
     });
     if (br.unit.hp <= 0 && api.killUnit) api.killUnit(s, br.unit, ball);

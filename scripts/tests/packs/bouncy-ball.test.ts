@@ -25,6 +25,8 @@ import {
   BOUNCY_SWIFT_ABILITY,
   BOUNCY_ELASTIC_ABILITY,
   BOUNCY_PICKABLE_ABILITY,
+  BOUNCY_IMPACT_ABILITY,
+  BOUNCY_IMPACT_DEPTH,
 } from '../../../src/core/containment/bouncy-ball/index.ts';
 import {
   initBall,
@@ -92,16 +94,18 @@ test('弹力球：独立席位 + 单兵 AI（seat + aiProfile）；移动力 2 �
   assert.equal(movePower(s, placeBall(s, 10, 10)), 2, '移动力 2 格');
 });
 
-test('四条能力都在、深度对（坚不可摧 102 / 神速 99 / 异常弹性 99 / 可拾取无深度）', () => {
+test('能力都在、深度对（坚不可摧 102 / 神速 99 / 异常弹性 99 / 可拾取无深度 / 撞击伤害 0）', () => {
   const s = flat();
   const def = s.unitTypes[BOUNCY_BALL_UNIT]!;
-  for (const id of [BOUNCY_INDESTRUCTIBLE_ABILITY, BOUNCY_SWIFT_ABILITY, BOUNCY_ELASTIC_ABILITY, BOUNCY_PICKABLE_ABILITY]) {
+  for (const id of [BOUNCY_INDESTRUCTIBLE_ABILITY, BOUNCY_SWIFT_ABILITY, BOUNCY_ELASTIC_ABILITY, BOUNCY_PICKABLE_ABILITY, BOUNCY_IMPACT_ABILITY]) {
     assert.ok(def.abilities?.includes(id), `兵种带能力 ${id}`);
   }
   assert.equal(abilityById(BOUNCY_INDESTRUCTIBLE_ABILITY)?.infoDepth, BOUNCY_INDESTRUCTIBLE_DEPTH, '坚不可摧 102');
   assert.equal(abilityById(BOUNCY_SWIFT_ABILITY)?.infoDepth, 99, '神速 99');
   assert.equal(abilityById(BOUNCY_ELASTIC_ABILITY)?.infoDepth, 99, '异常弹性 99');
   assert.equal(abilityById(BOUNCY_PICKABLE_ABILITY)?.infoDepth ?? 0, 0, '可拾取无深度');
+  assert.equal(abilityById(BOUNCY_IMPACT_ABILITY)?.infoDepth, BOUNCY_IMPACT_DEPTH, '撞击伤害深度 0（撞击不是异常，异常来自反常加速）');
+  assert.equal(BOUNCY_IMPACT_DEPTH, 0, '撞击伤害显式写深度 0');
 });
 
 test('坚不可摧：球完全不掉血（普通攻击 / 物理伤害都打不动）', () => {

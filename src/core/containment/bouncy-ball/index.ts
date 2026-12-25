@@ -19,6 +19,7 @@ import {
   BOUNCY_ELASTIC_ABILITY_DEF,
   BOUNCY_PICKABLE_ABILITY_DEF,
   BOUNCY_THROW_ABILITY_DEF,
+  BOUNCY_IMPACT_ABILITY_DEF,
 } from './abilities.ts';
 import { BOUNCY_BALL_ITEM, BOUNCY_BALL_UNIT_DEF } from './data.ts';
 import { BOUNCY_BALL_AI } from './ai.ts';
@@ -100,6 +101,7 @@ export const BOUNCY_BALL_MODULE: ContainmentModule = {
     BOUNCY_SWIFT_ABILITY_DEF,
     BOUNCY_ELASTIC_ABILITY_DEF,
     BOUNCY_PICKABLE_ABILITY_DEF,
+    BOUNCY_IMPACT_ABILITY_DEF,
   ] as AbilityDef[],
   unitAi: [BOUNCY_BALL_AI],
   hooks: BOUNCY_BALL_HOOKS,

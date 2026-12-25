@@ -60,6 +60,9 @@ export const BOUNCY_SWIFT_DEPTH = 99;
 export const BOUNCY_ELASTIC_ABILITY = 'bouncy-ball-elastic';
 export const BOUNCY_ELASTIC_DEPTH = 99;
 export const BOUNCY_PICKABLE_ABILITY = 'bouncy-ball-pickable';
+/** 撞击伤害（信息深度 0：撞击本身不是「异常」，异常只来自反常加速——异常弹性 99） */
+export const BOUNCY_IMPACT_ABILITY = 'bouncy-ball-impact';
+export const BOUNCY_IMPACT_DEPTH = 0;
 
 /* 方向 / 速度 / 本回合翻倍次数 存在**扩展沙盒** `unit.custom['bouncy-ball']` 上
  * （一个对象 `{ dir:[dx,dy], speed, doubled }`）——**不污染核心 Unit 定义**；
@@ -97,6 +100,7 @@ export const BOUNCY_BALL_UNIT_DEF: UnitTypeDef = {
     BOUNCY_SWIFT_ABILITY,
     BOUNCY_ELASTIC_ABILITY,
     BOUNCY_PICKABLE_ABILITY,
+    BOUNCY_IMPACT_ABILITY,
   ],
 };
 
