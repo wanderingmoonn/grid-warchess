@@ -93,6 +93,37 @@ check('小地图：2×2 的大单位按占地画满整块（不是只画左上�
   mm.destroy();
 });
 
+check('小地图「收起/展开」按钮：点一下真的能收起（body.hidden + is-collapsed），再点能展开', () => {
+  const dom = new JSDOM('<!doctype html><body><div id="mh2"></div></body>');
+  const host = dom.window.document.getElementById('mh2')!;
+  dom.window.HTMLCanvasElement.prototype.getContext = function () {
+    return { save() {}, restore() {}, scale() {}, fillRect() {}, strokeRect() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, fill() {}, stroke() {}, set fillStyle(_v: unknown) {}, set strokeStyle(_v: unknown) {}, set lineWidth(_v: unknown) {} } as never;
+  };
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true, size: 22 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  s.drops = [];
+  s.current = 'A';
+  place2(s, 'A', 'militia', 5, 5);
+  const mm = createTacticalMinimap(host, () => {});
+  mm.update({ view: playerView(s, 'A'), boardId: 'earth', selectedUnitId: null, viewport: { x0: 0, y0: 0, x1: 1, y1: 1, zoomed: false } });
+  const btn = host.querySelector<HTMLElement>('[data-minimap="toggle"]')!;
+  const body = host.querySelector<HTMLElement>('.mm-body')!;
+  assert.equal(mm.isCollapsed(), false);
+  assert.equal(body.hidden, false);
+  btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(mm.isCollapsed(), true);
+  assert.equal(body.hidden, true, '收起后地图区 hidden（CSS 里 .mm-body[hidden]{display:none} 才真的藏掉）');
+  assert.equal(btn.textContent, '展开');
+  btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(mm.isCollapsed(), false);
+  assert.equal(body.hidden, false);
+  assert.equal(btn.textContent, '收起');
+  mm.destroy();
+});
+
 check('全 4 章 28 个战役关卡 100% 覆盖指挥官战前简报、肖像与胜负评语', () => {
   let totalNodes = 0;
   for (const ch of CHAPTERS) {

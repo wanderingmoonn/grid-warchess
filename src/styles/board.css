@@ -1814,6 +1814,12 @@ html[data-ui='modern'] .mm-toggle {
   background: #1b1d22;
 }
 
+/* 「收起」要把地图区藏掉：`.mm-body` 的 display:flex 会盖过浏览器默认的 `[hidden]` → display:none
+ * （作者样式优先），所以必须显式写这一条，否则按钮点了没反应（2026-12-25）。 */
+.mm-body[hidden] {
+  display: none;
+}
+
 .mm-canvas {
   display: block;
   cursor: crosshair;
