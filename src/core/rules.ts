@@ -5840,7 +5840,9 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
         /* 拦截方自己的深度（扩展报上来的）先过统一裁决；被稳定锚无效化 → 不拦、照常死 */
         if (depth !== undefined && rejectEffectGate(s, victim, 'kill', undefined, killer, false, depth)) continue;
         if (victim.hp > 0) victim.hp = 0;
-        pushLog(s, killer?.owner ?? victim.owner, `${unitDisplayName(s, victim)} 倒下了，但没有真正死去（死亡终结）`, true);
+        /* 拦截方可以要求「这次不写战报」（2026-12-25：同一个 hp=0 的单位被反复扫到时不刷屏） */
+        const blockLog = typeof res === 'object' && res !== null ? res.blockLog !== false : true;
+        if (blockLog) pushLog(s, killer?.owner ?? victim.owner, `${unitDisplayName(s, victim)} 倒下了，但没有真正死去（死亡终结）`, true);
         return;
       }
     }

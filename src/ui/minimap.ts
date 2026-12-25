@@ -9,6 +9,7 @@
  */
 
 import { boardIdOf, boardOf, EARTH } from '../core/board.ts';
+import { footprintOf } from '../core/query.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { BoardId, PlayerId, Terrain } from '../core/types.ts';
 
@@ -273,14 +274,36 @@ export function createTacticalMinimap(
     }
 
     // 4. 单位层（view.state.units 已做迷雾裁剪）
+    //   2026-12-25：大单位（2×2 / 3×3，`footprintOf`）以前只画锚点那一格的一个圆点，
+    //   看起来像只有左上角那一格有兵。现在按占地画满整块（锚点在左上角，占 n×n 格）：
+    //   1×1 仍是圆点，n>1 画整块方块 + 居中圆点 / 选中金框。
     for (const u of s.units) {
       if (boardIdOf(u) !== boardId) continue;
       const idx = u.y * w + u.x;
       if (visSet && !visSet.has(idx)) continue;
+      const fp = Math.max(1, footprintOf(s, u));
+      const color = TEAM_COLOR[u.owner] ?? '#e5e7eb';
+      if (fp > 1) {
+        const bx = u.x * cw;
+        const by = u.y * ch;
+        const bw = Math.max(3, fp * cw);
+        const bh = Math.max(3, fp * ch);
+        ctx.fillStyle = color;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, by + 0.5, Math.max(1, bw - 1), Math.max(1, bh - 1));
+        if (u.id === selectedUnitId) {
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(bx + 1.2, by + 1.2, Math.max(1, bw - 2.4), Math.max(1, bh - 2.4));
+        }
+        continue;
+      }
       const cx = (u.x + 0.5) * cw;
       const cy = (u.y + 0.5) * ch;
       const r = Math.max(1.9, Math.min(cw, ch) * 0.42);
-      ctx.fillStyle = TEAM_COLOR[u.owner] ?? '#e5e7eb';
+      ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();

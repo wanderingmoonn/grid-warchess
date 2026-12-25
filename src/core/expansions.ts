@@ -926,7 +926,7 @@ export interface ExpansionHooks {
     killer?: Unit;
     /** 凶手那条能力的 id（信息深度裁决用；不传 = 深度 0） */
     killerAbility?: string;
-  }) => boolean | { block: boolean; depth?: number };
+  }) => boolean | { block: boolean; depth?: number; blockLog?: boolean };
   /**
    * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
    * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位

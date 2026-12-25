@@ -170,9 +170,9 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
         // 任一返回 true → true（rejectEffect：有谁说要无效化就算无效化）；
         // interceptDeath 可以返回 `{ block: true, depth }`（带拦截方自己的能力深度）——
         // 保留对象结果（取第一个带 block 的对象），不被吞成 false。
-        let obj: { block: boolean; depth?: number } | null = null;
+        let obj: { block: boolean; depth?: number; blockLog?: boolean } | null = null;
         for (const f of fns) {
-          const r = f(c) as boolean | { block: boolean; depth?: number } | undefined;
+          const r = f(c) as boolean | { block: boolean; depth?: number; blockLog?: boolean } | undefined;
           if (r === true) return true;
           if (r && typeof r === 'object' && r.block === true && obj === null) obj = r;
         }

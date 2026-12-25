@@ -37,12 +37,21 @@ type DeathEndApi = Pick<AbilityApi, 'convert' | 'addSeat' | 'pushLog' | 'maxHpOf
  * 现实稳定光环的无效化在 `killUnit` 里先判过了（`rejectEffect` `kind:'kill'`）——
  * 被无效化时这里根本不会被调用 → 走正常死亡流程。
  */
-export function deathEndIntercept(c: { state: GameState; victim: Unit }): boolean | { block: boolean; depth: number } {
+export function deathEndIntercept(c: { state: GameState; victim: Unit }): boolean | { block: boolean; blockLog?: boolean; depth: number } {
   const s = c.state;
   if (s.unitTypes[c.victim.type]?.category === 'building') return false;
   /* 拦截方自己的能力深度：**读能力定义**（`abilityById(DEATH_END_ABILITY)?.infoDepth`），
    * 不是写死 `DEATH_END_DEPTH` 常数——改深度时裁决跟着变（避免第二个硬编码）。 */
-  return { block: true, depth: lookupAbility(DEATH_END_ABILITY)?.infoDepth ?? DEATH_END_DEPTH };
+  const depth = lookupAbility(DEATH_END_ABILITY)?.infoDepth ?? DEATH_END_DEPTH;
+  /*
+   * 战报去重（2026-12-25 作者：死亡终结战报刷屏）：
+   * 一个 hp=0 的单位本来就挂着「身后事」（死了、只是还没被清场），后面任何 `sweepDead` 再来扫它时
+   * `killUnit` 会再问一次 `interceptDeath`——以前每次都返回 block 并写一句「倒下了但没有真正死去」，
+   * 于是同一个单位在同一个回合里被扫多少次就念多少遍。
+   * 不再念了：拦还是拦（不能让 sweepDead 把它删掉），但这次**不写战报**（`blockLog: false`）。
+   */
+  if (hasAfterlifeStatus(c.victim)) return { block: true, blockLog: false, depth };
+  return { block: true, depth };
 }
 
 /** 拿到（或创建）「死者」阵营的独立席位 `@afterlife`（名字「死者」、颜色黑色、AI 控制） */

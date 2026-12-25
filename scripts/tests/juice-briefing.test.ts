@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 import { CHAPTERS } from '../../src/levels/chapters.ts';
 import { classifyJuiceSeverity } from '../../src/ui/combat-juice.ts';
 import { combatCuesHtml } from '../../src/ui/combat-feedback.ts';
-import { shouldShowMinimap } from '../../src/ui/minimap.ts';
+import { shouldShowMinimap, createTacticalMinimap } from '../../src/ui/minimap.ts';
+import { JSDOM } from 'jsdom';
+import { fresh, place2 } from './support.ts';
+import { playerView } from '../../src/core/fog.ts';
 import { allCampaignBriefings, briefingForLevel, portraitSvgOf } from '../../src/ui/campaign-briefing.ts';
 
 let passed = 0;
@@ -53,6 +56,41 @@ check('大地图小地图阈值判定（<18 隐藏，>=18 显示）', () => {
   assert.equal(shouldShowMinimap(18, 18), true);
   assert.equal(shouldShowMinimap(20, 14), true);
   assert.equal(shouldShowMinimap(32, 32), true);
+});
+
+check('小地图：2×2 的大单位按占地画满整块（不是只画左上角锚点的圆点）', () => {
+  const dom = new JSDOM('<!doctype html><body><div id="mh"></div></body>');
+  const host = dom.window.document.getElementById('mh')!;
+  const calls: Array<[string, ...unknown[]]> = [];
+  dom.window.HTMLCanvasElement.prototype.getContext = function () {
+    return {
+      save() {}, restore() {}, scale() {},
+      fillRect(...a: unknown[]) { calls.push(['fillRect', ...a]); },
+      strokeRect(...a: unknown[]) { calls.push(['strokeRect', ...a]); },
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
+      arc(...a: unknown[]) { calls.push(['arc', ...a]); },
+      fill() {}, stroke() {},
+      set fillStyle(_v: unknown) {}, set strokeStyle(_v: unknown) {}, set lineWidth(_v: unknown) {},
+    } as never;
+  };
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true, size: 22 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  s.drops = [];
+  s.current = 'A';
+  const u = place2(s, 'A', 'militia', 5, 5);
+  s.unitTypes = { ...s.unitTypes, militia: { ...s.unitTypes.militia, footprint: 2 } };
+  const mm = createTacticalMinimap(host, () => {});
+  mm.update({ view: playerView(s, 'A'), boardId: 'earth', selectedUnitId: u.id, viewport: { x0: 0, y0: 0, x1: 1, y1: 1, zoomed: false } });
+  const unitArcs = calls.filter((c) => c[0] === 'arc');
+  assert.equal(unitArcs.length, 0, '2×2 单位不该再画成圆点（只有圆点 = 只显示锚点那一格）');
+  const unitRects = calls.filter((c) => c[0] === 'fillRect').slice(-1);
+  assert.ok(unitRects.length === 1, '2×2 单位按占地画成一个方块');
+  const [, , , rw, rh] = unitRects[0] as [string, number, number, number, number];
+  assert.ok(rw > 6 && Math.abs(rw - rh) <= 1, '方块边长 = 2 格（比单格大）');
+  mm.destroy();
 });
 
 check('全 4 章 28 个战役关卡 100% 覆盖指挥官战前简报、肖像与胜负评语', () => {

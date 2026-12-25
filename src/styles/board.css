@@ -1744,10 +1744,12 @@ html[data-ui-layout='refined'] .board.fog {
 }
 
 /* ── 大地图战术小地图（Minimap） ──────────────────────────────── */
+/* 2026-12-25：小地图原来 `bottom: 14px` 会压在左下角的缩放/视角条上（近 40px 高）——
+ * 必须落在它上面。缩放条高约 38px（4px padding + 30px 按钮）+ 14px 边距 → 留 58px（含安全区）。 */
 .tactical-minimap {
   position: absolute;
   left: 14px;
-  bottom: 14px;
+  bottom: calc(58px + env(safe-area-inset-bottom, 0px));
   z-index: 26;
   display: flex;
   flex-direction: column;
@@ -1818,10 +1820,17 @@ html[data-ui='modern'] .mm-toggle {
   touch-action: none;
 }
 
+/* 窄屏（≤920px）底部有一条 fixed 的「结束行动」底栏 + 贴着它的缩放条（总高约 48px）：
+ * 小地图要落在底栏上面，别被挡住。 */
+@media (max-width: 920px) {
+  .tactical-minimap {
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (max-width: 720px) {
   .tactical-minimap {
     left: 8px;
-    bottom: 8px;
     padding: 4px;
   }
 }
