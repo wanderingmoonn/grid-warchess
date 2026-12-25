@@ -212,6 +212,15 @@ export function addExtraAbility(s: GameState, unitId: string, abilityId: string)
   if (!abilityId) return { ok: false, reason: '没有选择能力' };
   const next = clone(s);
   const unit = next.units.find((u) => u.id === unitId)!;
+  /* 先天能力被关过（`abilitiesOff`）→ 这次加 = 取消屏蔽（先天本来就该有它，不用再塞 extra） */
+  if (unit.abilitiesOff?.includes(abilityId)) {
+    const rest = unit.abilitiesOff.filter((x) => x !== abilityId);
+    if (rest.length === 0) delete unit.abilitiesOff;
+    else unit.abilitiesOff = rest;
+    return { ok: true, state: next };
+  }
+  /* 兵种自带（先天）已有它 → 不用再加（幂等） */
+  if (next.unitTypes[unit.type]?.abilities?.includes(abilityId)) return { ok: true, state: next };
   const list = unit.extraAbilities ?? [];
   if (!list.includes(abilityId)) unit.extraAbilities = [...list, abilityId];
   return { ok: true, state: next };
@@ -224,11 +233,18 @@ export function removeExtraAbility(s: GameState, unitId: string, abilityId: stri
   const next = clone(s);
   const unit = next.units.find((u) => u.id === unitId)!;
   const list = unit.extraAbilities ?? [];
-  if (!list.includes(abilityId)) return { ok: false, reason: '身上没有这条能力' };
-  const rest = list.filter((id) => id !== abilityId);
-  if (rest.length === 0) delete unit.extraAbilities;
-  else unit.extraAbilities = rest;
-  return { ok: true, state: next };
+  if (list.includes(abilityId)) {
+    const rest = list.filter((id) => id !== abilityId);
+    if (rest.length === 0) delete unit.extraAbilities;
+    else unit.extraAbilities = rest;
+    return { ok: true, state: next };
+  }
+  /* 不是后天 → 看是不是先天（兵种自带）：是 → 记进 `abilitiesOff`（屏蔽名单，能力合并时过滤） */
+  if (next.unitTypes[unit.type]?.abilities?.includes(abilityId)) {
+    if (!unit.abilitiesOff?.includes(abilityId)) unit.abilitiesOff = [...(unit.abilitiesOff ?? []), abilityId];
+    return { ok: true, state: next };
+  }
+  return { ok: false, reason: '身上没有这条能力' };
 }
 
 /** 塞物品之后的实例（给界面提示用）——`placeItem` 成功时最后一个 items 就是新放的那件 */

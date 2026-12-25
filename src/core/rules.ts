@@ -384,11 +384,33 @@ function ownTurnOf(s: GameState, owner: PlayerId): number {
  * 公开给 UI 用（面板的能力词条要显示「生物力场」这种后天挂上的能力）。
  */
 export function unitAbilityIdsOf(s: GameState, u: Unit): string[] {
-  const ids = abilitiesOf(s, u);
-  const def = utype(s, u.type);
-  return [...new Set([...(def?.abilities ?? []), ...(ids ?? [])])];
+  return unitEffectiveAbilityIds(s, u);
 }
 
+/**
+ * 这个单位此刻**真正生效**的能力 id：兵种自带（减去 `abilitiesOff` 屏蔽的先天）+ `abilitiesOf`。
+ * （2026-12-25 上帝模式「能力管理」：先天也能删；删 = 进 abilitiesOff。）
+ */
+function unitEffectiveAbilityIds(s: GameState, u: Unit): string[] {
+  const ids = abilitiesOf(s, u);
+  const def = utype(s, u.type);
+  const off = u.abilitiesOff;
+  const out: string[] = [];
+  for (const id of [...(def?.abilities ?? []), ...(ids ?? [])]) {
+    if (out.includes(id)) continue;
+    if (off && off.includes(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
+/**
+ * 这个单位「此刻实际生效的后天能力」：`extraAbilities` + 未到期 `tempAbilities` + 生效中物品授予。
+ *
+ * 先天能力（兵种自带 `def.abilities`）不在返回值里——它们由各处 `[...(def.abilities ?? []), ...(ids ?? [])]`
+ * 合并进来；**被上帝模式「能力管理」关掉的先天性**（`u.abilitiesOff`）在合并时过滤（见 `mergedAbilityIds`）。
+ * `abilitiesOff` 也在本函数末尾过滤掉（罕见：后天 id 和先天同名时一并不算）。
+ */
 function abilitiesOf(s: GameState, u: Unit): string[] | undefined {
   const now = ownTurnOf(s, u.owner);
   const temps = (u.tempAbilities ?? []).filter((t) => t.until > now).flatMap((t) => t.ids);
@@ -411,7 +433,9 @@ function skillsOfUnit(s: GameState, u: Unit): SkillDef[] {
   const def = utype(s, u.type);
   const grants: SkillDef[] = [];
   const seenIds = new Set(base.map((k) => k.id));
+  const off = u.abilitiesOff;
   for (const id of new Set([...(def?.abilities ?? []), ...(ids ?? [])])) {
+    if (off && off.includes(id)) continue;
     for (const sk of abilityGrantedSkills(id)) {
       if (seenIds.has(sk.id)) continue;
       seenIds.add(sk.id);
@@ -556,13 +580,13 @@ function expireTemps(s: GameState): void {
 }
 
 function hooksOfUnit(s: GameState, u: Unit): AbilityHooks[] {
-  return hooksFor(utype(s, u.type), abilitiesOf(s, u));
+  return hooksFor(undefined, unitEffectiveAbilityIds(s, u));
 }
 function stagedOfUnit<C>(s: GameState, u: Unit, key: StagedKey): Staged<C>[] {
-  return stagedFor<C>(utype(s, u.type), key, abilitiesOf(s, u));
+  return stagedFor<C>(undefined, key, unitEffectiveAbilityIds(s, u));
 }
 function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
-  return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
+  return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
 type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain';
@@ -1839,6 +1863,7 @@ const TERRAIN_STEP_ONE: Partial<Record<Terrain, string>> = {
  * 免得"面板说有天，走起来没有"。
  */
 function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
+  if (unit.abilitiesOff?.includes(id)) return false;
   const def = s.unitTypes[unit.type];
   if (def?.abilities?.includes(id)) return true;
   /* 走 `abilitiesOf`（extraAbilities + 未到期临时能力 + 生效中物品授予的能力，2026-12-22 补齐） */
@@ -2736,7 +2761,7 @@ function statusApplyGate(
   if (rejectEffectGate(s, target, 'status', sourceAbility, source)) return true;
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.diffStatusEffect;
     if (!hook) continue;
@@ -2766,7 +2791,7 @@ function displaceGateInner(
   if (rejectEffectGate(s, target, 'displace', sourceAbility, source)) return true;
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.diffDisplace;
     if (!hook) continue;
@@ -2900,7 +2925,7 @@ function fireMindApplied(
 ): void {
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.onMindApplied;
     if (hook) hook({ state: s, target, source, sourceAbility });
@@ -2923,7 +2948,7 @@ function mindGateInner(
   if (rejectEffectGate(s, target, 'mind', sourceAbility, source)) return true;
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.diffMind;
     if (!hook) continue;
@@ -2952,7 +2977,7 @@ function statusRemoveGateInner(
   /* ① 先问目标身上的能力钩子（`diffStatusRemoval`，和 `diffStatusEffect` 镜像） */
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   const removerD = typeof removerDepth === 'number' ? removerDepth : (removerAbility !== undefined ? abilityInfoDepthOf(removerAbility) : 0);
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.diffStatusRemoval;
@@ -3100,7 +3125,7 @@ function killGateInner(
   if (rejectEffectGate(s, victim, 'kill', killerAbility, killer)) return true;
   const ids = abilitiesOf(s, victim);
   const def = utype(s, victim.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( victim.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.diffKill;
     if (!hook) continue;
@@ -3121,7 +3146,7 @@ function fireDisplaced(
 ): void {
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.onDisplaced;
     if (hook) hook({ state: s, target, source, sourceAbility, to });
@@ -3176,7 +3201,7 @@ function fireStatusApplied(
 ): void {
   const ids = abilitiesOf(s, target);
   const def = utype(s, target.type);
-  const all = [...(def.abilities ?? []), ...(ids ?? [])];
+  const all = [...(def.abilities ?? []), ...(ids ?? [])].filter((id) => !( target.abilitiesOff ?? []).includes(id));
   for (const id of new Set(all)) {
     const hook = abilityById(id)?.hooks?.onStatusApplied;
     if (hook) hook({ state: s, target, status: key, source, sourceAbility });

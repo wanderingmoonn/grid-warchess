@@ -1689,6 +1689,13 @@ export interface Unit extends BoardPiece {
    */
   extraAbilities?: string[];
   /**
+   * 被上帝模式「能力管理」关掉的**先天能力**（兵种自带 `def.abilities` 里的 id）：
+   * 单位能力合并时（`abilitiesOf` / `unitAbilityIdsOf` / `hooksOfUnit`）把这里列出的先天性过滤掉。
+   * 后天能力（`extraAbilities`）直接删数组元素，不用这张名单。
+   * 2026-12-25 用户：上帝模式要能把先天能力也拿掉（和后天一视同仁）。存档字段，老存档没有 = 空。
+   */
+  abilitiesOff?: string[];
+  /**
    * 临时能力（2026-11-22）：带到期回合，由引擎统一发、统一收。
    *
    * 和 `extraAbilities` 的分工：那个是**永久**附着（模块、关卡、存档），

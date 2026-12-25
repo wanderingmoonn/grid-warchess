@@ -58,6 +58,22 @@ export function run() {
     assert.equal(addExtraAbility(s, u.id, '').ok, false);
   });
 
+  test('先天能力也能删：记进 abilitiesOff（屏蔽名单），之后单位不再拥有它；再加回来 = 取消屏蔽', () => {
+    const s = fresh({ expansionIds: ['containment'], godMode: true });
+    s.units = [];
+    const u = place2(s, 'A', 'militia', 1, 1);
+    // 给这个兵种塞一条先天能力（真兵种的 abilities 由兵种表定；测试里模拟「兵种自带」）
+    s.unitTypes = { ...s.unitTypes, militia: { ...s.unitTypes.militia, abilities: ['lucky'] } };
+    const r1 = removeExtraAbility(s, u.id, 'lucky');
+    assert.equal(r1.ok, true, r1.ok ? '' : r1.reason);
+    const after = r1.state.units.find((x) => x.id === u.id);
+    assert.deepEqual(after.abilitiesOff, ['lucky'], '先天性删除 = 记进屏蔽名单');
+    const r2 = addExtraAbility(r1.state, u.id, 'lucky');
+    assert.equal(r2.ok, true);
+    const back = r2.state.units.find((x) => x.id === u.id);
+    assert.equal((back.abilitiesOff ?? []).includes('lucky'), false, '再加回来 = 取消屏蔽');
+  });
+
   test('加能力不动单位的其它字段（血量/坐标/兵种）', () => {
     const s = fresh({ expansionIds: ['containment'], godMode: true });
     s.units = [];
