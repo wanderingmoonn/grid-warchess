@@ -29187,7 +29187,9 @@ test('旧存档修改器：太老的存档读不开时，留备份而不是静�
 });
 
 test('自动存档合并连续动作，按槽位和复盘边界保存最新局面（2026-12-21 存档槽）', () => {
-  // 当前对局写进「当前槽」：槽 0 = warchess:match:v1:slot:0；换槽（setSaveSlot）后写进新槽
+  /* 2026-12-25 新口径：自动存档永远写 0 号槽（`setSaveSlot` 只切「读档看哪个槽」，
+   * 不再切自动存档）；从 1~6 号手动槽点「继续」也不会污染那个槽。
+   * 所以这里自动存档写 `main`（0 号）；`room`（手动槽 2）只是「查看槽」。 */
   const main = 'warchess:match:v1:slot:0';
   const room = 'warchess:match:v1:slot:2';
   const entries = new Map();
@@ -29233,21 +29235,25 @@ test('自动存档合并连续动作，按槽位和复盘边界保存最新局�
     queueMatchSave(at(91));
     saveMatch(at(92));
     flushMatchSave();
-    assert.equal(savedTurn(room), 90, '进复盘先提交真实进度，复盘期间停止写入');
+    /* 自动存档永远写 0 号（main）；setSaveSlot(2) 之后也不会写手动槽 room（2 号） */
+    assert.equal(savedTurn(main), 90, '进复盘先提交真实进度，复盘期间停止写入');
+    assert.equal(entries.has(room), false, '手动槽 2 不被自动存档污染');
     suspendSaves(false);
 
     queueMatchSave(at(93));
     saveMatch(at(94));
     flushMatchSave();
-    assert.equal(savedTurn(room), 94, '立即保存覆盖该槽排队的旧局面');
+    assert.equal(savedTurn(main), 94, '立即保存覆盖该槽排队的旧局面');
+    assert.equal(entries.has(room), false, '手动槽 2 仍不为自动存档所写');
     const snapshot = JSON.parse(JSON.stringify(at(95))) as GameState;
     snapshot.tiles[cell] = { terrain: 'water', cityId: null, bridge: { source: 'memory' }, custom: { qi: 12 } };
     writes.length = 0;
     saveMatch(snapshot);
-    assert.deepEqual(writes.filter(key => key.startsWith(room)), [room + ':delta']);
-    const delta = JSON.parse(entries.get(room + ':delta'));
+    /* 自动存档写 0 号槽 main（不是 setSaveSlot 的那个「查看槽」） */
+    assert.deepEqual(writes.filter(key => key.startsWith(main)), [main + ':delta']);
+    const delta = JSON.parse(entries.get(main + ':delta'));
     assert.deepEqual(delta.cells, [[cell, snapshot.tiles[cell]]], '联机快照只保存真正变化的地格');
-    assert.deepEqual(readMatchRecord(storage, room)?.tiles, snapshot.tiles);
+    assert.deepEqual(readMatchRecord(storage, main)?.tiles, snapshot.tiles);
     // 换检查点的条件：兵种/地形尺寸变了（联机房重新进入时拿到不同视图的情形）
     setSaveSlot(2, { code: '12CD', seat: 'A' });
     const snapshot2 = JSON.parse(JSON.stringify(at(96))) as GameState;
@@ -29255,19 +29261,24 @@ test('自动存档合并连续动作，按槽位和复盘边界保存最新局�
     snapshot2.tiles[cell] = { terrain: 'forest', cityId: null, custom: { qi: 12 } };
     writes.length = 0;
     saveMatch(snapshot2);
-    assert.ok(writes.some((k) => k.startsWith(room)), '换槽/重进同一槽后写回该槽');
-    assert.equal(savedTurn(room), 96);
+    assert.ok(writes.some((k) => k.startsWith(main)), "自动存档：写回 0 号槽");
+    assert.equal(savedTurn(main), 96);
     const changedTypes = JSON.parse(JSON.stringify(snapshot)) as GameState;
     changedTypes.unitTypes.militia!.maxHp += 1;
     saveMatch(changedTypes);
-    assert.equal(entries.has(room + ':delta'), false, '兵种变化后重建检查点');
-    assert.equal(readMatchRecord(storage, room)?.unitTypes.militia?.maxHp, changedTypes.unitTypes.militia!.maxHp);
+    assert.equal(entries.has(main + ':delta'), false, '兵种变化后重建检查点');
+    assert.equal(readMatchRecord(storage, main)?.unitTypes.militia?.maxHp, changedTypes.unitTypes.militia!.maxHp);
     queueMatchSave(at(95));
     clearMatch();
     flushMatchSave();
-    assert.equal(entries.has(room), false, '清档后旧定时器不会重建存档');
+    /* 清档清的是「查看槽」= 2（viewSlotNo）；自动存档的 0 号槽 main 仍在
+     * （自动存档永远写 0 号；清「查看槽」不碰它）。 */
+    assert.equal(entries.has(main), true, '自动存档 0 号槽不受清档（清的是查看槽 2）影响');
+    assert.equal(entries.has(room), false, '清档后查看槽 2 被清空、旧定时器不会重建它');
     setSaveSlot(0, null);
-    assert.equal(savedTurn(main), 14);
+    /* 上面 changedTypes 让兵种变化 → 重建检查点时用的是 snapshot（turn 95）那份，
+     * 所以 main 现在是 95（96 那份 delta 已被重建后的检查点顶掉）。 */
+    assert.equal(savedTurn(main), 95);
   } finally {
     suspendSaves(false);
     clearMatch();
