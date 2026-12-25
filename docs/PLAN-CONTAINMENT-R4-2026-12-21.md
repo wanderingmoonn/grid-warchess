@@ -1,74 +1,54 @@
-# 收容物多样化 · R4「非兵种收容物」方案（2026-12-21 立）
+# 收容物多样化 · R4「非兵种收容物」方案（2026-12-21 立 · 2026-12-25 整理）
 
-> **进度只看第一节的进度表**；每做完一步就改它。
-> 这份文档写"要做什么、怎么验收"；为什么这么做见 §2 的拍板记录。
->
-> **当前状态（2026-12-25 晚）**：E 步能力型收容物：幸运儿·不可选 ✅、勺子 ✅、伤害来源上下文 ✅、渡劫者 ✅、随机数收口 ✅、幸运儿·随机重抽 ✅ → **E 步能力型收容物全部做完**。
->
-> **2026-12-24 交接**：A 骨架、B 螺旋路、B2 献祭池、C 物品型（第 9~14 只：万能药瓶 / 法棍 / 甜味空气糖 / 占据面具、以及后来的烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）全部完成 ——
-> **「地形类」和「物品类」两条路都已跑通**。
-> **D1 半衰期、D2 破晓之时、D3 常态、D4 死亡终结已完成（2026-12-24 晚）**（破晓之时阵营颜色：肉色 `#e8b89a`；D2.5 召唤来源裁决修复已做）；**F 步清理验收探针、G 步收尾均已完成（2026-12-25，`npm run ci` 退出码 0）**，见
-> `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` §五；顺序 半衰期 → 破晓之时 → 常态 → 死亡终结）。冲突排查见 `AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`，
-> 回合/AI 结论见 `DESIGN-TURN-AI-FLOW-2026-12-22.md`。
-> 第二批（烤面包机等 5 只）→ `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
-> 相关：`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`（R4 的出处；§0 的四种"更丰富的收容物"）、
-> `docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md`（R1，已做完）、
-> `docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`（R2，已做完）、
-> `docs/PLAN-ITEM-REFACTOR-2026-12-20.md`（R3，已做完）、
-> `docs/ROADMAP.md`（总看板）、`AGENTS.md` 二·五（重构期规矩）。
+> 进度只看 `docs/ROADMAP.md`。这份写"怎么做、为什么"；**新窗口先读 §十 最新交接**。
 
----
+**现在到哪了（2026-12-25）**
 
-## 一、进度表（**只看这一节就够了**）
-
-**总目标**：让"一只收容物"可以**没有兵种**，而是四种形式之一——**地形 / 物品 / 世界规则 / 能力**。
-做法是**依次做 4 个真的收容物**（不做假收容物），每做一个就把对应那条路跑通一次；
-单位型收容物已经做过 7 只，不用重做。
-
-> 下面 4 个内容格里的"是什么"**留给作者整理思路后再填**（2026-12-21 作者：这一步先留空）。
-> 顺序按作者定的：地形 → 物品 → 世界规则 → 能力。
-
-| 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
-|---|---|---|---|
-| **0. 方案定稿** | 讨论定下四件事：① 只有**世界规则**这一类走 `subRules` 子条目，物品/能力/地形走收容物模块（`units: []`）；② "能力型收容物"= 收容物进场时把能力挂到场上某个单位身上，**挂给谁由能力自己定义**；③ 不做假收容物，依次做 4 个真的；④ 三个验收探针（`silt-probe` / `probe-rule` / `probe-item`）等四条路都跑通后**清理掉、不占着** | 用户确认 §2 的拍板 | ✅ **完成**（2026-12-21，见 §2） |
-| **A. 骨架：模块允许没有兵种** | ① 收容物模块允许 `units: []`（以及空的 `abilities` / `unitAi` / `marks` / `hooks`）——纯物品/纯地形/纯能力的收容物都是一个模块；② `containment/index.ts` 的 `CONTAINMENT_TEAMS`（兵种 id 手写名单）改成**兵种自己声明席位**（`UnitTypeDef` 加可选 `seat?: { key?: string; name?: string }`，`onUnitSpawned` 只读它开席，不再比对兵种 id 字符串）；③ `CONTAINMENT` 汇总补上 `items` 与 `terrainDefs` 从各模块合并（现在只有验收物） | `test:rules`：一只 `units: []` 的假收容物模块（临时挂、测规则用）能被 `CONTAINMENT` 收下；7 只旧收容物的席位行为不变 | ✅ **完成**（2026-12-21；`ContainmentModule` 形状 + `assembleContainment()` 统一拼 units/abilities/unitAi/marks/terrainDefs/items；`CONTAINMENT_MODULES` 成为收容物模块唯一清单；`UnitTypeDef.seat` 替换 `CONTAINMENT_TEAMS`，8 个收容物兵种各自声明（鸡人+卵同席 `@chicken-human`）；`containment/README.md` 补 4.1 无兵种写法。新增 3 条规则用例（`containment.test.ts` 58 项）。tsc 绿、`test:rules` 1672+38、`test:ui` 496+10+12、`npm run manual` 无 diff） |
-| **B. 地形型收容物（第 8 只）· 螺旋路** | **内容**：地形 `spiral-road`「螺旋路」——**数值照平原**（cost 1 / def 0 / height 0 / vision 0），只出 `terrainDefs` + `hooks`（`units: []`）。**异常效应**：地面单位在螺旋路上**逆时针走 1 格 → 单位高度 +1、顺时针走 1 格 → −1**；每在螺旋路上走满 **10 格**（各自计数，触发后清 0 重新数）→ 放出一只**未进场**的收容物（检索全部地图/规则里找不到的）+ 把**相邻随机一格**改成螺旋路（只排除越界与已是螺旋路，城/桥也照改）；路径上（含落脚格）出现非螺旋路 → 高度异常与计数清零。飞行单位不受影响。**设计细节看 §七** | tsc 绿、`test:rules` 绿、`test:ui` 绿、`npm run manual` 有 diff 且已提交；新用例：螺旋路能站/能走；逆时针走高度升、顺时针降（爬坡/射程/视线跟着变）；走满 10 格放出收容物 + 相邻改一格；离开清零；飞行单位不触发；核心无扩展时行为不变 | ✅ **完成**（2026-12-21 晚；核心 4 处：`unitHeightAdjust`/`unitHeightOf`（步耗爬坡+射程高差+视线三处读单位高度）、`onUnitStep`（`doMove` 的 `movePath` 逐格通知）、`onUnitEnteredFromOutside` 等 5 个外部纳入钩子 + `api.releaseIntoMatch`、`api.spawn(..., source?)`（缺省 internal）；收容包新增 `containment/spiral-road/`（`data.ts` / `geometry.ts` / `hooks.ts` / `release.ts` / `index.ts`），挂进 `CONTAINMENT_MODULES`；`mergeHooks` 补 `onUnitStep`（VOID）与 `unitHeightAdjust`（VALUE_FIELD）；`manualNotes` 补「## 螺旋路」；新 `scripts/tests/packs/spiral-road.test.ts` 7 项；`test:rules` 1679+38、`test:ui` 496+10+12、`lint:boards` 绿、`npm run manual` 已重生（收容册多螺旋路一条）。**注意**：开了收容包的局里"未进场清单"为空（所有收容物都在场 → 只剩"改相邻格"生效）——规则口径如此，要放东西需另有未进场的收容物候选） |
-| **B2. 地形型收容物（第二只）· 献祭池** | **内容**：地形 `sacrifice-pool`「献祭池」——地面单位与水上单位都能通行（`passage: 'both'`），只有**地面单位**踩上/路过即死；一片连续献祭池连续 3 回合没杀死单位 → 随机外扩 1 格；连续 9 回合没杀死单位 → 在池上生成「收割者」（数值对标邪龙王：move 2 / atk 40 / armor 8 / maxHp 190 / range 4 / vision 11）；收割者走过的地形变献祭池。另：**能力挂地形（路 2）**——`AbilityDef.mount:'terrain'` + `AbilityDef.terrainHooks` + `TerrainDef.abilities` + `terrain-ability.ts` 调用器；核心加地形级 `TerrainHooks.onRoundStart`（走完一圈调一次）。 | tsc 绿、`test:rules` 绿（+8 条献祭池用例）、`test:ui` 绿、`npm run manual` 已重生；新用例：踩池即死 / 飞行不受影响 / 路过也死 / 3 回合扩散 / 9 回合出收割者 / 收割者改地形且自己不死 / 死在池上清零 / 地形能力被调用 | ✅ **完成**（2026-12-22；核心：`AbilityDef.mount`+`terrainHooks`、`TerrainDef.abilities`、`TerrainHooks.onRoundStart`（+`TerrainHookCtx.unit` 可空）、`terrain-ability.ts`、`rules.ts` 在 doEndTurn 的 `wrapped` 处调地形能力；`containment/sacrifice-pool/`（data/abilities/hooks/ai/index）挂进 `CONTAINMENT_MODULES`；`manualNotes` 加「## 献祭池」；`test:rules` 1690+38、`test:ui` 496+10+12、`lint:boards` 绿、manual 已重生） |
-
-| **B2 后续修复**（2026-12-22，不改表格状态） | ① 死亡时机改到每个阵营 turn 结束（`sacrificePoolTurnEnd`），踩上不立刻死；② 即死深度 1 + 死亡前裁决（瘦长 1000 / 蜡像 200 挡得住）；③ 地形加「异常场」（螺旋路 1000 / 献祭池 100），改地形前裁决 `changeTerrain`；④ 收割者改**飞行单位**，去掉「收割者豁免」特判，生成只挑空池格 | 4 条都进了 `sacrifice-pool.test.ts` / `spiral-road.test.ts` | ✅ 完成 |
-
-| **C. 物品型收容物（第 9 只）** ✅ | **内容**：只出 `items`（没有兵种）。物品 `owner` 写 `'containment'`；槽位/是否被动/可见性/掉落方式（`ItemDef` 现有字段）按设计填；能力挂在 `ItemDef.ability` 上（`onEquip`/`onUnequip`/`onUse`/`canUse`，见 `PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`）。已做：万能药瓶（12）/ 法棍（13）/ 甜味空气糖（14）/ 占据面具（15）/ 烤面包机（16）/ 绝对排斥动力装甲（17）/ 现实稳定锚（18）/ 弹力球（19）/ 资料卷（20）。方案 `PLAN-CONTAINMENT-ITEMS-2026-12-22.md` + `DESIGN-CONTAINMENT-BATCH2-2026-12-23.md` | 开了收容包：在关卡里拿得到、进背包、能用/能放；对手视图按 `visible` 裁；规则书物品表自动列出；存档往返；有一条守规则的用例 | ✅ **完成**（2026-12-23） |
-| **D. 世界规则型收容物（第 10 只）** ✅ 完成（D1~D4） | **内容**：**只有这一类**进 `CONTAINMENT.subRules` 子条目（`id` 正式名，不带兵种）。已做完 4 条世界规则（半衰期 / 破晓之时 / 常态 / 死亡终结）：`containment/<名字>/rule.ts` 导出 `Expansion`，加进 `CONTAINMENT_SUB_RULES`。配套补规则书三处空白：① 规则书渲染子条目的 `manualNotes`（`## 标题` + `<!-- unlock: -->` 同一套语法；现在 `packBookHtml` 只读包自己的 `manualNotes`，`smallSection` 只认 `SMALL_NOTES`）；② `allManualTermGates` / `allManualUnitGates`（`src/core/manual-lock.ts`）也要汇总子条目的 `manualUnlocks`（百科涂黑）；③ 开局面板"收容"卡按 R2 的父子勾选自动多出这颗子勾选（`setup-panel.ts` 已按 `subRules` 渲染子勾选，验一下收容卡即可） | 只开这一条子条目能进对局、整包开时它也在；`npm run manual` 能进册；百科能按解锁表涂黑；有一条守规则的用例 | ✅ **完成**（D1~D4 均已做，2026-12-24~25；配套三处空白已补：子条目 manualNotes / manualUnlocks 汇总 / setup-panel 子勾选） |
-| **E. 能力型收容物（第 11 只）** | **内容**：（待作者整理）——只出 `abilities` + 钩子（没有兵种）。**挂给谁由这只能力自己定**（在它的 `hooks` 里挑目标，例如 `onMatchStart` / `onRuleEnabled` 时挂到某单位）；挂上去用现成的 `unit.extraAbilities`（后天能力，规则层各处查询都会合并；先例：不灭孽蜥"适应"、修真） | 开了收容包：某个单位被挂上这条能力，它因此有了这项超能力；关包/不开时不挂；对手视图按设计处理（第一只先当公开信息）；有一条守规则的用例 | ⬜ **未完成** |
-| **H. 异空间类收容物（新加的一类，待定）** | **内容**：讨论稿见 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md`——现有「口袋次元」是恐怖老人的衍生物（一张懒创建的新棋盘 `state.boards['pocket-dim']`，`kind:'shadow'`）；要独立成收容物，组装车间 `ContainmentModule` 缺的是「一张图」这一形式（建议加 `spaces` 字段，汇总进 `CONTAINMENT.spaces`），进出用现成的跨图改 `u.board/x/y` + `askDisplaceGate`/`notifyDisplaced`。**只讨论、暂不改代码** | 待拍板（见讨论稿 §三 的 7 个问题） | 🟡 **讨论中**（2026-12-25 立稿；不改代码） |
-| **D1. 半衰期（第 10 只）** ✅ 完成 | **内容**（作者 2026-12-24）：每方回合开始时、获得经济单位的结算之后，这一方的**所有资源减半**（不做特殊保护：向下取整，1→0 就变 0）。方案与四条世界规则总稿：`docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` §三。做法：`ExpansionHooks` 加 `onIncomeSettled`（`doEndTurn` 的 `settleIncome` 之后调用），收容包新 `containment/halving/rule.ts` 挂它做资源 ÷2；题外一起补 D 行的规则书三处空白（`packBookHtml` 渲染子条目 `manualNotes`、`manual-lock` 汇总子条目 `manualUnlocks`、开局面板验子勾选） | 只开 `halving` 能进对局、整包开时也在；收入照常结算后资源减半（只减当前接手方、只减一次）；没开时行为不变；`npm run manual` 收容册多「半衰期」小节；有一条守规则的用例 | ✅ **完成**（2026-12-24；`containment/halving/rule.ts` 导出 `HALVING_RULE`（`id: 'halving'`），挂进 `CONTAINMENT_SUB_RULES`；核心加 `ExpansionHooks.onIncomeSettled` + `merge-hooks` 登记 + `doEndTurn` 的 `settleIncome` 之后调用；`packBookHtml` 补 `subRuleNotesHtml` 渲染子条目 `manualNotes`、`manual-lock` 汇总子条目 `manualUnlocks`；`manualNotes` 加「## 半衰期」；新 `scripts/tests/packs/halving.test.ts` 5 项 + `test-rules.ts` 注册；`smoke-dom` 一条旧断言改成「探针不出现、正式子条目 halving 出现」；tsc 绿、`test:rules` 1865 项、smoke-dom 506 项 + draggable 10 + imperial 12、`npm run manual` 已重生无额外 diff） |
-| **D1 补充（2026-12-25）：半衰期能力 + 深度 50 + 城格逐格检索裁决** ✅ 完成 | **内容**（作者 2026-12-25 定）：半衰期做成能力（`halving-decay`，信息深度 50）参与信息深度裁决；**新裁决时机**：由半衰期的能力自己去一格一格检索这一方每座活着的城的格子——每一格问「需不需要和现实稳定光环对决」：只要有一格没被深度 > 50 的光环压住 → 立刻 return（照常减半）；全检索完都被压住 → 这一方的半衰期无效化；没有城的阵营不检索城格，直接减半。**光环会覆盖自己**：现实稳定锚（建筑 / 可移动 / 单兵锚）也在自己光环里（删掉了 `inRealityAnchorAura` 里 `src.id === u.id` 的自身豁免——那是当年手写的特例，不是引擎规矩）。做法：`containment/halving/{data,hooks}.ts`、`rule.ts` 出 `HALVING_ABILITY_DEF`、`reality-anchor/aura.ts` 导出 `anchorDepthAtCell` 并删自身豁免 | 守规则用例：能力深度 50、全城被压住 → 该方回合收入不减半；少盖一格/锚 ≤ 50 → 照常减半；无城阵营直接减半；光环覆盖自己 | ✅ **完成**（2026-12-25；`scripts/tests/packs/halving.test.ts` 10 项 + `reality-anchor.test.ts` 20 项全绿、`test:rules` 1921、`npm run manual` 已重生） |
-| **D2. 破晓之时（第 11 只）** ✅ 完成 | **内容**（作者 2026-12-24 拍板，详细方案见 `DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` §四）：子条目 `dawn-time`；**每方自己的回合开始**结算自己的单位——**脚下那格**不和「非废墟城市 / 建筑单位」重合 → 受最大生命 50% 无视护甲伤害（`api.hurt` + `sourceAbility:'dawn-time-strike'`，带 `infoDepth` 参与裁决，深度 99（作者定））；因此死亡 → 原地生成「凝胶团块」（血100/攻100/甲100/移2/射2/视8，地面，独立席位 `@dawn-time`，免疫这 50%（能力「破晓造物」`dawn-born` 深度 100），优先拆建筑/城市、没有时打单位，单兵 AI `gel-lump`）。**先补** `ability-registry` / `unit-ai` / `mark-registry` 收集子条目的 `abilities` / `unitAi` / `marks`（现在只扫 `EXPANSIONS` 顶层，只有 items.ts 处理了 subRules） | 只开 `dawn-time` 能进对局、整包开时也在；空地单位挨 50%（无视护甲）、城/建筑格上的不挨（飞行也一样）；因此死 → 原地 1 只凝胶团块（破晓之时席位、AI 拆建筑/城、免疫这 50%（能力「破晓造物」`dawn-born` 深度 100））；被挡死的不生成；`npm run manual` 收容册多「破晓之时」；守规则用例 | ✅ **完成**（2026-12-24；新目录 `containment/dawn-time/`（data/abilities/hooks/ai/rule/index），`DAWN_TIME_RULE` 挂进 `CONTAINMENT_SUB_RULES`；深度 99 + `dawn-born` 免疫；`ability-registry` / `unit-ai` / `mark-registry` 注册循环收子条目；`build-manual` 的 `liveUnits` 收子条目兵种；`ANOMALY_MAIN` + 子条目兵种形态；`manualNotes` 加「## 破晓之时」；（`disabledSubRules` 后来在 2026-12-24 撤销：扩展包语义改为「包开不自动带出子条目」，老用例无需再关；见 DESIGN §4.5）新测试 `scripts/tests/packs/dawn-time.test.ts` 7 项；`test:rules` 1872 全绿、smoke-dom 507、draggable 10、imperial 12、`npm run manual` 已重生） |
-| **D3. 常态（第 12 只）** ✅ 完成 | **内容**（作者 2026-12-24 晚拍板，详细方案 V2 见 `DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` §五）：连续 `NORMAL_QUIET_ROUNDS`(=10) 圈没有时代升级 / 单位种类数（按 u.type 去重、**建筑也算、物品也算**、每方各记）新纪录 → 之后**每 round 开始**（挂在 `onRoundEnd`）召唤 1 只未进场收容物（走螺旋路/资料卷同一条 `releaseUnfieldedContainment` 路）；能力「常态」深度 101；世界规则型可被召唤进场=启用子条目、衍生物不被选中 | 按 §5.6 写用例：只开子条目能进；常态能力深度 101；连续 10 圈无事件后每圈召唤 1 只；升级/种类数新高清零解除；候选池空不报错；世界规则可被召唤；`npm run manual` 收容册多「常态」 | ✅ **完成**（2026-12-24 晚；`containment/normal/` 新目录（data/abilities/state/hooks/rule/index），`NORMAL_RULE`（id `normal`，能力「常态」深度 101）挂进 `CONTAINMENT_SUB_RULES`；核心加 `ExpansionHooks.onRoundEnd` / `onWorldEvent`（merge-hooks 登记）、`doEndTurn` 的 `roundAdvanced` 调 `onRoundEnd`、`applyCityUpgrade` 发 `era`、`api.spawn` 发 `kinds`、`GameState.custom` 沙盒；`ANOMALY_MAIN` 加 normal；`manualNotes` 加「## 常态」；新 `scripts/tests/packs/normal.test.ts` 7 项 + test-rules 注册；`test:rules` 1891、`test:ui` 507+10+12、`npm run manual` 已重生（能力 204 条）；tsc 绿） |
-| **D4. 死亡终结（第 13 只）** ✅ 完成 | **内容**（作者 2026-12-24 晚拍板，详细方案 V1 见 `DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` §六）：能力「死亡终结」（深度 66）拦截单位死亡（不记击杀、**建筑/城市不拦**），**拦截也过信息深度裁决**（被现实稳定光环 100 无效化 → 走正常死亡）；每个 turn 开始给所有无「身后事」的 hp=0 单位施加状态「身后事」（深度 66、永恒、noDecay）；状态每回合（该单位所属方回合开始，n 从 0）攒 10×n² 疯癫度、视野 +⌈疯癫度^(1/10)⌉、疯癫度 > 最大生命 → 过心灵坚壁转「死者」阵营（`@afterlife`，黑色，单兵 AI 随机移动+随机攻击）、转后继续积累 | §6.4 用例 12 条（新 `scripts/tests/packs/death-end.test.ts`，已注册 test-rules）；`npm run manual` 多「死亡终结」 | ✅ **完成**（2026-12-24 晚；新目录 `src/core/containment/death-end/`（data/abilities/status/hooks/ai/rule/index）；核心 `ExpansionHooks.interceptDeath`（merge-hooks ANY_TRUE）+ `killUnit` 开头先 `rejectEffectGate('kill')`（新 `sourceDepth` 参数传 66）再问钩子；稳定锚 `kind:'status'` 按格子判光环（hp<=0 也能被挡）；`CONTAINMENT_SUB_RULES` 加 `DEATH_END_RULE`；`ANOMALY_MAIN` 加 `death-end`；`manualNotes` 加「## 死亡终结」；`test:rules` 1908 全绿、`test:ui` 509+10+12、`npm run manual` 已重生（能力 205 条）） |
-| **F. 清理验收探针** ✅ 完成 | 四条路都跑通后：删 `silt-probe`（`proving-terrain.ts`）、`probe-rule`（`proving-rule.ts`）、`probe-item`（`proving-item.ts`）及 `CONTAINMENT.terrainDefs` / `subRules` / `items` 里的探针项、`test:rules` 验收区与 `smoke-dom` 里只认探针的用例；确认规则书重建后探针行消失 | `grep` 不到三个探针 id；`test:rules` / `test:ui` / `npm run manual` 无 diff；`npm run ci` 一轮过 | ✅ **完成**（2026-12-25；删 proving-terrain.ts/proving-item.ts、proving-rule.ts 只剩 `CONTAINMENT_SUB_RULES`；index.ts 去掉探针地形/物品装配；test-rules 删 5 条探针用例、smoke-dom 3 处探针断言改成「不该出现」；`npm run manual` 探针行消失） |
-| **G. 收尾** ✅ 完成 | 更新 `docs/ROADMAP.md` 收容行（8~11 只、各自形式与文档链接）；`docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` 的 R4 行标完成；`npm run ci` 一轮 | `ci` 退出码 0 | ✅ **完成**（2026-12-25；`npm run ci` 退出码 0：tsc、lint:boards 零违规、test:rules 1903、test:ui 509+10+12、test:rogue、manual diff 闸、build 全过） |
-
-> 步骤说明：A 是四条路共用的地基；B→E 按作者定的顺序一只一只做，每只的"要做什么 / 怎么验收"写进对应行，
-> 做完一只停下交作者实机看（`AGENTS.md` 二·五）；F 放最后——探针是 R1~R3 的验收物，四条路没跑通前先留着。
-
-### E 步 · 能力型收容物进度表（2026-12-25 立，作者拍板；开工顺序：幸运儿·不可选 → 勺子 → 伤害来源上下文 → 渡劫者 → 随机数收口 → 幸运儿·随机重抽；表里保留原计划编号备查）
-
-> 方案细节见 §九。口径：只出能力（`units: []`）；信息深度 幸运儿 69 / 勺子 777 / 渡劫者 201（引雷状态 201）；
-> 挂法 幸运儿=当前血量最低（并列随机），勺子/渡劫者=纯随机非建筑；**不排除已带能力的单位**。
-> 随机数收口会改变既有对局读数——作者确认「变了就变了，预期之内」。
-
-| 步骤 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
-|---|---|---|---|
-| **附 · 上帝模式「细则修改 · 能力管理」**（2026-12-25，作者插进来的工具） | 「物品增删」改名**细则修改**；选中单位出现「能力管理…」→ 弹窗（仿「修改扩展包」：草稿 + 点「完成」才生效）；能力一颗颗 chip（悬停提示；点已有=移除、点列表=加入）；**先天后天一视同仁**（先天性删除记 `Unit.abilitiesOff` 屏蔽名单，核心能力合并过滤）；弹窗内搜索框 IME 安全（组字中不重绘）；细则修改页加「搜场上能力」搜索框（框出带着该能力的单位格） | `god-abilities.test.ts`、`god-ability-search.test.ts`、`smoke-dom` 能力管理冒烟全过 | ✅ **完成**（2026-12-25，提交 `c47b6876` / `285f6c07` / `2b9cf679` / `46860547` / `0d6a1a29`；详见 `.workbuddy/memory/2026-12-25.md`） |
-| **S3. 幸运儿·第 2 段（不可选）** | 敌人视野内**能打到的敌方单位多于 1 个**时不能选幸运儿当主目标；只剩幸运儿一个照常能打；走现成「不许打某目标」钩子（`canAttackTarget`），AI 攻击候选表自动过滤；核心补「视野内能打到的敌方单位数」纯查询；溅射/范围技能不拦 | 多目标时幸运儿不在攻击目标里、单目标能打；AI 不提出被拒动作；关包不变；`test:rules` 绿 | ✅ **完成**（2026-12-25；新目录 `containment/lucky/`（data/abilities/index）；核心：`canAttackTarget` 钩子上下文补 `api`、改为**攻击者+目标双方**的钩子都问（`attackBlockedReason`）、`canStrike` 加 `ignoreAttackHooks` 参数（钩子里数目标数不递归）、`common/strike-hook.ts` 注入 `canStrike` / `unitSeesTarget`；外部纳入 `onAbilityEnteredFromOutside` 挂给血量最低单位；`buildUnfieldedCandidates` 收能力型 + `ANOMALY_MAIN.lucky`；`manualNotes` 加「## 幸运儿」；新 `scripts/tests/packs/lucky.test.ts` 10 项全绿；`test:rules` 1974 项全绿；`npm run manual` 已重生） |
-| **S4. 勺子** | 拥有者回合开始：失 1 血 + 最大生命上限 −1（永久，减到 0 即死）；被敲死的单位 → 能力转移给同图曼哈顿最近单位（不分阵营、不排除已带能力的），同图没有 → 随机跨图单位，都没有 → 能力消失；深度 777；纯能力不是状态 | 回合开始扣血扣上限；上限到 0 即死；死后能力出现在最近单位；同图无人跨图；关包不变 | ✅ **完成**（2026-12-25；新目录 `containment/spoon/`（data / abilities / index）；`onTurnStart` 能力钩子（TURN_START.self+30）：`maxHpBonus −1` + `api.hurt(1)`，上限 ≤0 即死；模块级 `onUnitKilled`（CONTAINMENT.hooks 显式串接）做死亡转移：同图曼哈顿最近（不分阵营）→ 同图无别人随机跨图 → 无别人则能力消失；`onAbilityEnteredFromOutside` 纯随机非建筑单位；`ANOMALY_MAIN.spoon`、`buildUnfieldedCandidates` 收能力型（同时修了 lucky/spoon 候选重复登记）；**修 `merge-hooks`：`onAbilityEnteredFromOutside` 从 VOID_HOOKS 挪到 ANY_TRUE_HOOKS（保留返回值，否则「认领」被吞、核心走默认落地兜底）**；`manualNotes` 加「## 勺子」；新 `scripts/tests/packs/spoon.test.ts` 8 项全绿；`test:rules` 1982 项全绿；`npm run manual` 已重生（能力 209 条）） |
-| **S2. 伤害来源上下文** | 伤害出口统一带「来源名」（单位名/技能名/状态名/地形名/能力名/物品名/场名）；状态 tick、地形钩子、技能伤害、法术场、能力直伤逐处补；不传 = 空名（照旧，不算雷/电）；**只加信息不改行为** | 既有 `test:rules` 全绿；「伤害带着来源名」用例；没带名字的老调用行为不变 | ✅ **完成**（2026-12-25；`hurtUnit` / `hurtPhysical` / `api.hurt` / `api.hurtPhysical` / `MarkApi.hurt` 选项加 `sourceName`；`DamagedCtx` / `onBeforeLoseHp` / `onUnitDamaged` 上下文带 `sourceName`；状态 tick（`StatusTickCtx.statusName`）自动以状态名为 `sourceName`；普攻/溅射/反击/反应射击 = 兵种名，攻城溅射 = 攻击者兵种名；修真 `strike()` = 技能名（掌心雷/五雷正法…）；法术留痕（火海/刀山/山河敕令）＝场名；献祭池伤害 = 地形名「献祭池」；测试 `scripts/tests/packs/damage-source-name.test.ts` 5 项全绿；`test:rules` 全绿） |
-| **S5. 渡劫者** | 雷/电来源（S2 的 `sourceName` 含「雷」或「电」，无主不算）：护盾之后剩下的降到 1（`onBeforeLoseHp` 减伤，深度 201），真的掉血才回 10 血（回血不看兵种能不能被治疗）并清空引雷；每回合开始 +1 层「引雷」（`noDecay`、深度 201）；自己回合结束按层数 n：自己吃主伤害 10×n²（物理吃甲）+ 半径 n 覆盖格（核心 `strikeCoverCells`）内**所有单位不分阵营**各吃一份；被雷/电实际伤到后清空引雷；进场纯随机非建筑 | 雷/电降 1 并回 10；非雷不降不清引雷；回合开始 +1 层；回合结束自己+半径内所有人挨；被雷打后清引雷；关包不变 | ✅ **完成**（2026-12-25；新目录 `containment/tribulation/`：`data.ts` / `status.ts`（引雷状态，`noDecay`、深度 201、`registerStatus`）、`abilities.ts`（`isThunderSource` 名字含雷/电即算（「引雷」爆发本身也算，无特例）、回合开始叠层、回合结束 `settleThunderAtTurnEnd` 走核心 `strikeCoverCells`、`thunderReduceCut` / `thunderAfterDamaged`）、`index.ts`（`placeTribulation`、`TRIBULATION_HOOKS`：`onAbilityEnteredFromOutside` 认领 + `onBeforeLoseHp`/`onBeforeLoseHpDepth`(201) + `onUnitDamaged`）；`common/strike-hook.ts` 加注入 `registerContainmentStrikeCover`（核心里 `rules.ts` 注入 `strikeCoverCells`）；`CONTAINMENT_MODULES` / `statuses` / `ANOMALY_MAIN.tribulation` / `manualNotes` / `onUnitDamaged` 串接 / `mergeHooks` 列表都接上；**作者 2026-12-25 晚定：**「引雷」爆发那一下也算雷/电（不加特例）**——它伤到渡劫者自己会触发「降到 1 + 回 10 血 + 清空引雷」；回血也不看兵种能不能被治疗；**踩坑 2**：`onUnitDamaged` 只在真掉血时调（`toHp > 0`），护盾全吃干净就进不来，正好符合约定；新 `scripts/tests/packs/tribulation.test.ts` 14 项全绿；`manual` 已重生（能力 210 条）；`test:rules` 全绿） |
-| **S1. 随机数收口** | 全部随机收进 `rng.ts`，只留一个入口函数（管抽什么/写不写回种子/抽几个 + 重抽拦截器）；`hashPick`/`aiNoise`（ai.ts、ai-v3.ts 各一份）/`nextRandom` 各处/draft/zones/setup/糖果自写哈希/`lootHash` 全改调它；结果逐位不变 | `test:rules` 绿；无 AI 对局结果不变 | ✅ **完成**（2026-12-25；见下方 §9.6 收尾记录） |
-| **幸运儿 · 随机重抽**（原计划编号 S6） | 敌人 AI 的动作若让敌人靠近幸运儿 / 幸运儿掉血 / 幸运儿进敌人视野 / 进敌人射程 → 换下一个随机数重抽，不执行被否定动作，每回合最多 1000 次；只看一步 | 伤到幸运儿的随机动作被换掉；到上限就停；同局面可复现 | ✅ **完成**（2026-12-25 **晚改成「动作后置校验」**：逻辑全在收容包 `containment/lucky/reroll.ts` + 口子 `containment/lucky/veto-hook.ts`；核心只开口子——新文件 `ai-action.ts` 的 `aiNextCheckedAction`：问口子「这个动作能不能要」，被否 → 不执行 + 推进一次随机种子 + 记 rejected + 让 AI 重抽，最多 1000 次；`main.ts` / 肉鸽战斗屏 / 关卡编辑器 / `sim-ai` / `bench` / `diag-mechanics` 都改走它。删掉了旧的候选组钩子（`ai.ts`/`ai-v3.ts` 还原、`reroll-hook.ts` 删）；`onTurnStart` 清零预算。四种被否：靠近 / 新进视野 / 新进射程 / 打幸运儿。`scripts/tests/packs/lucky-veto.test.ts` 9 项全绿；`test:rules` 1977 项全绿。**已知限制**：网络内核（`netNextAction`）不走 `aiNextCheckedAction`） |
+- R4 五种形式里的前四种 —— **地形 / 物品 / 世界规则 / 能力** —— 全部做完（土 → 物 → 世 → 能）：
+  地形（螺旋路 / 献祭池）、物品（9 只）、世界规则（4 条）、能力（幸运儿 / 勺子 / 渡劫者），另含 F 步探针清理、G 步收尾。
+- **下一步（新窗口）**：**「异空间」类收容物**（R4 新加的一类）。
+  讨论稿见 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md`（§三 有 7 个待拍板问题）；
+  入口见本文 **§十 交接**（2026-12-25）。
+- 单位型收容物已有 7 只，不再重做。
+- 支线：R1/R2/R3 重构（地形 / 世界规则 / 物品层）均已完成（细节见各 `PLAN-*-REFACTOR-2026-12-20.md`）。
+- 其它参考：`docs/AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`（规则冲突）、
+  `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`（4 条世界规则）、
+  `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`（第二批 5 只物品）、
+  `docs/HANDOVER-CONTAINMENT-2026-12-23.md`（2026-12-23 交接）、
+  `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`（R4 出处）。
 
 ---
+
+## 一、进度表
+
+> 四步都已完成。详细的「做了什么、踩了什么坑」留在原表的「状态」格里，这里只留一行结论。
+
+| 步骤 | 一句话 | 状态 |
+|---|---|---|
+| **0. 方案定稿** | 4 条口子：世界规则走 `subRules`、其余走 `units: []` 模块；能力挂给谁由能力自己定；不做假收容物；探针跑通后清掉 | ✅ 2026-12-21（§2） |
+| **A. 骨架：模块允许没有兵种** | `ContainmentModule` 形状 + `assembleContainment()`；`UnitTypeDef.seat` 取代手写席位表 | ✅ 2026-12-21 |
+| **B. 地形型 · 螺旋路** | 地形型收容物 + 高度/爬坡钩子 + 走满 10 格放收容物 + 改相邻格 | ✅ 2026-12-21（§七） |
+| **B2. 地形型 · 献祭池** | 地形型收容物 + 能力挂地形 + 收割者 + 异常场 | ✅ 2026-12-22 |
+| **C. 物品型（9 只）** | 万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷 | ✅ 2026-12-23（`PLAN-CONTAINMENT-ITEMS-2026-12-22.md`、`DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`） |
+| **D1. 半衰期** | 每方回合开始（收入结算后）资源减半；能力深度 50 + 城格逐格检索裁决 | ✅ 2026-12-24、2026-12-25 补能力 |
+| **D2. 破晓之时** | 回合开始脚下不是城/建筑 → 吃 50% 无视护甲；因此死的变凝胶团块 | ✅ 2026-12-24 |
+| **D3. 常态** | 连续 10 圈无时代升级/种类新高 → 每圈召唤 1 只未进场收容物 | ✅ 2026-12-24 |
+| **D4. 死亡终结** | 死亡前拦截（深度 66）+ 身后事状态 → 疯癫度超限转「死者」阵营 | ✅ 2026-12-24 |
+| **E. 能力型（3 只）** | 幸运儿（不可选 + 随机重抽）/ 勺子 / 渡劫者；见 §九 | ✅ 2026-12-25 |
+| **F / G. 探针清理、收尾** | 删三条验收探针；ROADMAP 更新；`npm run ci` 退出码 0 | ✅ 2026-12-25 |
+| **H. 异空间类（下一步）** | 讨论稿 `DESIGN-CONTAINMENT-SPACES-2026-12-25.md`；待拍板 7 个问题；**只讨论、未动代码** | 🟡 讨论中 → 新窗口做 |
+
+**E 步（能力型）明细**（方案细节 §九；口径：只出能力、`units: []`；深度 幸运儿 69 / 勺子 777 / 渡劫者 201；挂法 幸运儿=当前血量最低，勺子/渡劫者=纯随机非建筑；不排除已带能力的）：
+
+| 步骤 | 一句话 | 状态 |
+|---|---|---|
+| 幸运儿 · 不可选 | 敌人视野里能打到的目标 >1 时不能选幸运儿当主目标（`canAttackTarget`） | ✅ |
+| 勺子 | 回合开始失 1 血 + 上限 −1（到 0 即死）；被敲死 → 最近单位 / 跨图随机 | ✅ |
+| 伤害来源上下文 | 伤害出口统一带「来源名」（`sourceName`），只加信息不改行为 | ✅ |
+| 渡劫者 | 雷/电来源降 1 + 回 10；回合开始 +1 层引雷；回合结束按层数 n 打 10×n²（覆盖格） | ✅ |
+| 随机数收口 | `rng.ts` 唯一入口 `roll`；`hashPick` / `aiNoise` / `nextRandom` 等全改调它 | ✅ |
+| 幸运儿 · 随机重抽 | **动作后置校验**（`ai-action.ts` 的 `aiNextCheckedAction`）：被否 → 不执行 + 推进种子 + 记 rejected + 重抽，上限 1000 | ✅ 2026-12-25 |
+| 附 · 上帝模式「细则修改 · 能力管理」 | 「物品增删」改名细则修改；能力管理弹窗（草稿+完成）；先天后天一视同仁；搜场上能力 | ✅ 2026-12-25 |
 
 ## 二、拍板记录（用户 2026-12-21 定下的口子）
 
@@ -331,48 +311,48 @@
 - **进场**：走「外部纳入」口子（`releaseIntoMatch` / `onAbilityEnteredFromOutside`），能被螺旋路/资料卷/常态召唤；关卡也可安排。
 - **不改存档形状**（`extraAbilities` 已是存档字段；引雷是新注册状态）。
 
-### 9.2 S3 幸运儿·第 2 段（不可选）
+### 9.2 幸运儿 · 不可选（视野里多目标时不能选它当主目标）
 
 - 规则：某个敌人**视野内能攻击到的敌方单位数 > 1** 时，不能选幸运儿当主目标；只剩幸运儿一个照常能打。
 - 做法：能力 `hooks.canAttackTarget`（修仙「留食」同款口子）；AI 攻击候选 `attackableTargets` 自动过滤；界面高亮跟着变。
 - 核心补一个给能力用的纯查询：某单位视野内能打到的敌方单位数（收容包不能 import rules）。
 - 不拦溅射/范围技能（不是「选目标」）。
 
-### 9.3 S4 勺子
+### 9.3 勺子
 
 - 回合开始（单位所属方回合开始）：失去 1 点生命（走统一伤害出口）+ 最大生命上限 −1（永久）。
 - 生命上限减到 **0 就死**——需要核心确认「减 `maxHpBonus` 到负 / 上限归零即死」的路径（现有只有加的先例）。
 - 死亡转移：被勺子敲死的单位 → 同图曼哈顿距离最近的单位（不分阵营、不排除已带能力的）；同图没有其他单位 → 随机跨图单位；都没有 → 能力消失。挂「死亡」钩子（`onUnitKilled` 类）。
 - 纯能力不是状态：不能被净化、不显示负面图标。
 
-### 9.4 S2 伤害来源上下文
+### 9.4 伤害来源上下文
 
 - 伤害出口（`hurtUnit` / `hurtPhysical` / `api.hurt` / `c.hurt`）统一多收一个来源描述 `{ kind, name }`；**不传 = 空名**（照旧、不算雷/电）。
 - 落点：单位普攻/反击取兵种名；技能取技能名（掌心雷、五雷正法）；状态 tick（`tickStatuses`）把状态 id/名放进 `StatusTickCtx` → 状态 `c.hurt` 自动带状态名；地形钩子/地形能力/法术场取地形名/能力名/场名；能力直伤/物品取能力名/物品名。
 - 约 50 处 `hurt`/`hurtPhysical` 调用：能自动带的自动带，手写的逐个补；**只加信息不改行为**。
 
-### 9.5 S5 渡劫者
+### 9.5 渡劫者
 
-- 来源名含「雷」或「电」才算（S2）；无主不算。
+- 来源名含「雷」或「电」才算（来源名来自 §9.4 的伤害来源上下文）；无主不算。
 - 降到 1：所有来源、物理法术都算；**护盾之后**；被盾全吃掉 → 不触发降 1、不回血、不清引雷。走「即将掉血前」减伤钩子（深度 201）。
 - 回 10 血：真的因雷/电掉血才回（守「不能治疗」）。
 - 状态「引雷」：深度 201、`noDecay`；回合开始 +1 层；**回合结束**（单位自己）按层数 n：自己吃主伤害 10×n²（物理、吃护甲）+ 圆心自己那格、半径 n 的覆盖格内**所有单位（不分阵营）**各吃一份 10×n²。覆盖格复用 `strikeCoverCells`（图、圆心、半径、非直线），不走 `splashVictims`（它只打敌方、按比例）。
 - 被雷/电实际造成伤害后：清空引雷。
 
-### 9.6 S1 随机数收口
+### 9.6 随机数收口
 
 - 现状三份：`rng.ts` 的 `nextRandom/nextInt`（推进种子，调用方有的写回 `s.seed` 有的不写）、`rules.ts` 私有的 `hashPick` + 糖果里的同公式副本 + `c.api.hashPick`（不推进、纯算）、`ai.ts`/`ai-v3.ts` 各一份 `aiNoise`（不推进、纯算）。另有 `lootHash`、钥匙掉落公式。
 - 收口：`rng.ts` 只出**一个入口函数**，统一管：抽什么（整数/比例/抽几个）、**写不写回 `s.seed`**、**重抽拦截器**（抽出的数不想要 → 换下一个再抽，直到通过或到上限）。
 - 所有调用点改调它；**公式不改，结果逐位不变**；原本不写回的保持不写回。
 
-**S1 收尾记录（2026-12-25）**
+**随机数收口 · 收尾记录（2026-12-25）**
 
 - `src/core/rng.ts` 现只出**一个入口函数** `roll(s, spec)`：`spec.kind` 四态——`advance`（推进种子，float/int）、`hash`（按 seed+turn+salt，不推进）、`noise`（按 seed+turn+log 长度，不推进）；老名字 `nextRandom` / `nextInt` / `hashPick` / `aiNoise` / `nextRandomValue` / `lcgStream` 都是调它的薄包装。旧公式逐位搬过来，**一个字没改**。
 - 拦截器 `setRollVeto(fn | null)` 挂在唯一入口里（给「抽出的数不想要 → 换下一个再抽」这类需求留的口子，最多 `ROLL_MAX_ATTEMPTS = 1000` 次后停）。现在没有人用它（幸运儿的随机重抽走的是「动作后置校验」，见 §9.7）。
 - 搬走的副本：`rules.ts` 私有 `hashPick` + `lootHash`（→ `fnv1a`）+ 一档箱给钥匙公式（→ `keyDropRollRand`）、`candy/effect.ts` 的 `hashPick` 副本、`ai.ts` / `ai-v3.ts` 各一份 `aiNoise`（现 `export { aiNoise }` 转出口）、`wax/art.ts` 与 `statue/art.ts` 的 hashPick 副本、`mapgen.ts` 的 `makeRng`（→ `lcgStream`）。`draft.ts` / `setup.ts` 的纯种子抽取改 `nextRandomValue`；`eel` 的随机整数改 `nextInt`。
 - 逐位验证：新旧公式对比 200 组 0 处不同；`lcgStream` 对比 0 处不同；拦一次的结果等于第 2 个数；全拦时停在 1000 次并正确停。`test:rules` 1968 项 + 搜打撤 38 项全绿。
 - 没搬的（纯杂项、无「换一个再抽」余地，留原地）：`wax/art.ts` / `statue/art.ts` / `roguelike/runner.ts` / `ai-meta.ts` 的 FNV 字符串哈希、`roguelike/contracts.ts` 的 `(n+1)*2654435761^0x9e3779b9`、`seasons/field.ts` 的温度扰动哈希；`setup.ts` 的 `randomSeed()` 是 UI 生成开局种子用的 `Math.random`（进 `state.seed` 前的源头，不算规则随机）。
-- `probe:agreement` 现状：旧基线 `baselines/ai-*.ts` 早过期（import 的 `heroSkillsOf` / `navigable` 已删），S1 前后都会报「12 片失败」——不是这次改坏的；要跑一致率得换一个能加载的新基线。
+- `probe:agreement` 现状：旧基线 `baselines/ai-*.ts` 早过期（import 的 `heroSkillsOf` / `navigable` 已删），收口前后都会报「12 片失败」——不是这次改坏的；要跑一致率得换一个能加载的新基线。
 - `npm run manual` 已重生成（无 diff）。
 
 ### 9.7 幸运儿 · 随机重抽（原计划编号 S6）
@@ -395,3 +375,50 @@
 - 与「不可选」（`abilities.ts` 的 `canAttackTarget`）的分工：「不可选」管视野里多于 1 个能打的目标时不能选幸运儿当主目标；「随机重抽」把会靠近/打到幸运儿的动作否掉。
 - 测试：`scripts/tests/packs/lucky-veto.test.ts` 9 项；`test:rules` 1977 项。
 - **未做**：动作一致率没跑（`probe:agreement` 的默认旧基线已过期，一直「12 片失败」；要跑得换新基线）。
+
+---
+
+## 十、交接（2026-12-25 · 新窗口看这里）
+
+**下一步 = 「异空间」类收容物**（R4 新加的一类）。这是本窗口最后定下的方向，新窗口直接从这里开始。
+
+### 10.1 已经做完的（不用重做）
+
+R4 五种形式里前四种全部跑通：**地形 / 物品 / 世界规则 / 能力**（细节见 §一、§七~§九 与各子文档）。
+`Containment` 分支最新 HEAD 是 `b21ed6a3`（含「幸运儿随机重抽」的动作后置校验）；`npm run ci` 上一轮退出码 0。
+`docs/ROADMAP.md` 的「下一棒」已指向本类。
+
+### 10.2 异空间类要做什么（先读讨论稿）
+
+- 讨论稿：**`docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md`**（这是入口，先读它）。
+- 一句话：把「口袋次元」那种**一张懒创建的新棋盘**变成收容物的一种**形式**，独立成收容物模块。
+- 要补的核心缺口：**`ContainmentModule` 目前没有「一张图」这一格**（只有 units / abilities / unitAi / marks / terrainDefs / items）。讨论稿 §2.1 建议加 `spaces?: SpaceDef[]`，汇总进 `CONTAINMENT.spaces`（这样规则书、未进场候选扫描、地图列表都能顺着它走）。
+- 现成能用的机制：`state.boards[id]` 塞 `Board`（懒创建）、跨图改 `u.board/x/y`（过 `askDisplaceGate` + `notifyDisplaced`）、`onTurnStart` / `extraVisionBoard` / `on...EnteredFromOutside`、`state.boards` 本来就在存档里（**不用改存档形状**）。
+- 不改的东西：**不动口袋次元 / 恐怖老人**（先保留现状）。
+
+### 10.3 待拍板的 7 个问题（讨论稿 §三）
+
+| # | 问题 | 建议 |
+|---|---|---|
+| 1 | 异空间怎么装进组装车间：加 `ContainmentModule.spaces` 还是普通模块自己在钩子里建图 | **加字段**（成为可被扫描/进规则书/未进场候选的一种形式） |
+| 2 | 怎么「进」异空间：收容物自己的技能/光环/钩子 / 踩入口地形/物品 / 回合开始随机吸人 | 由这只收容物的**能力**定 |
+| 3 | 怎么「出」异空间：定时吐回 / 里面清光敌人就回 / 死掉就算 / 玩家自己走出口 | 待定（老人的脉冲+回归都现成） |
+| 4 | 里外互不互见 | 默认按图不可见；要全景再 `extraVisionBoard` |
+| 5 | 建图为空时显不显示在图列表 | 建了才出现（现状） |
+| 6 | 口袋次元要不要挪出来独立 | **不动**（避免改既有收容物） |
+| 7 | 异空间里的单位算不算「在场」 | 扫 `state.units` 就够 |
+
+**新窗口开工顺序建议**：① 先把讨论稿里的 7 个问题找作者拍板（尤其是 1 和 2）；
+② 按拍板结果加 `spaces` 字段（`ContainmentModule` + `CONTAINMENT` 汇总 + `ANOMALY_MAIN` + 未进场候选扫描）；
+③ 写第一只异空间收容物；④ 跑 `test:rules` / `test:ui` / `manual`。
+
+### 10.4 这个窗口最后改的东西（备忘）
+
+- **幸运儿随机重抽**最终落地为「**动作后置校验**」（不是候选组钩子，也不是 rng 拦截器）：
+  - 口子：`src/core/ai-action.ts` 的 `aiNextCheckedAction(s, engine, budget, rejected)`；
+  - 收容包判断：`containment/lucky/reroll.ts` 的 `vetoLuckyAction`（通过 `containment/lucky/veto-hook.ts` 注册）；
+  - 调用方：`main.ts` / `roguelike/battle-screen.ts` / `ui/level-editor.ts` / `scripts/sim-ai.ts` / `bench.ts` / `diag-mechanics.ts`。
+  - 已知限制：网络内核（`netNextAction`）不走这个口子。
+- 随机数收口：`src/core/rng.ts` 唯一入口 `roll`；`hashPick` / `aiNoise` / `nextRandom` 等全是薄包装；`setRollVeto` 是预留口子（现在没人用）。
+- E 步结束时 `test:rules` 1977 项、搜打撤 38 项全绿、`lucky-veto.test.ts` 9 项满绿、`npm run manual` 无 diff。
+- 没做：动作一致率（`probe:agreement` 的旧基线早已过期，一直「12 片失败」，要换新基线再跑）。
