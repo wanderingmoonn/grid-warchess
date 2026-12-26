@@ -157,6 +157,7 @@ export interface SplitModules {
   readonly main: MountedModule[];
   readonly sub: MountedModule[];
   readonly plate: MountedModule[];
+  readonly pack: MountedModule[];
   readonly system: MountedModule[];
   readonly device: MountedModule[];
   readonly hasAnyOffline: boolean;
@@ -166,6 +167,7 @@ export function splitFrameModules(opts: AngledUnitPaintOpts): SplitModules {
   const main: MountedModule[] = [];
   const sub: MountedModule[] = [];
   const plate: MountedModule[] = [];
+  const pack: MountedModule[] = [];
   const system: MountedModule[] = [];
   const device: MountedModule[] = [];
   let hasAnyOffline = false;
@@ -179,10 +181,11 @@ export function splitFrameModules(opts: AngledUnitPaintOpts): SplitModules {
     if (def.slot === 'main') main.push(item);
     else if (def.slot === 'sub') sub.push(item);
     else if (def.slot === 'plate') plate.push(item);
+    else if (def.slot === 'pack') pack.push(item);
     else if (def.slot === 'system') system.push(item);
     else if (def.slot === 'device') device.push(item);
   }
-  return { main, sub, plate, system, device, hasAnyOffline };
+  return { main, sub, plate, pack, system, device, hasAnyOffline };
 }
 
 /** 空置硬点接口（裸素体一眼可见“待装配导轨与锁销”） */

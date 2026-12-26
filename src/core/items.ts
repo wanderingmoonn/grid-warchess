@@ -48,10 +48,11 @@ export const SLOT_NAMES: Record<string, string> = {
   sea: '识海',
   book: '藏书',
   main: '主武器',
-  sub: '副武器',
-  plate: '装甲板',
-  system: '系统',
-  device: '设备',
+  sub: '副武器 / 盾',
+  plate: '外甲',
+  pack: '推进背包',
+  system: '内置系统',
+  device: '外加装备',
 };
 
 /** 藏书槽的容量下限（藏经阁的「书架」写死 2） */

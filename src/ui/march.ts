@@ -134,6 +134,10 @@ const groups: Record<Travel, string[]> = {
     'tax_collector',
     'quarrier',
     'minecrew',
+    // 时代 7 装甲时代主力机甲步态（隼装飞翼后在画笔层自动切换悬浮态）
+    'armor_hawk',
+    'armor_anvil',
+    'armor_forge',
     // 收容扩展（containment）陆行单位（雕像保留不继承步态的既有规则）
     'wax-effigy',
     'horror-elder',
