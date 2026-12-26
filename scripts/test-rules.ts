@@ -510,6 +510,7 @@ import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
 import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runWholeSave } from './tests/whole-save.test.ts';
+import { run as runCampaignGuidance } from './tests/campaign-guidance.test.ts';
 import { run as runChallengeHistory } from './tests/level-challenge-history.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
@@ -28107,6 +28108,7 @@ runCityOccupied();
 // 整份存档导出 / 合并导入（2026-12-16）
 runWholeSave();
 runChallengeHistory();
+runCampaignGuidance();
 
 test('匿名战报只发送汇总，保留本机复盘所需的配置和动作', () => {
   const s = createMatch(DEFAULT_CONFIG, 21);

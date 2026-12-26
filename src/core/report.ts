@@ -16,6 +16,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { campaignRuleName } from './campaign-economy.ts';
 import { isActiveCity } from './query.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { underConstruction } from './rules.ts';
@@ -103,6 +104,7 @@ export interface MatchReport {
   build: string;
   seed: number;
   board: { w: number; h: number; terrain: Record<string, number> };
+  campaignRule?: string;
   startEra: number;
   /**
    * 几个人在打（2/3/4）。
@@ -259,6 +261,7 @@ export function buildMatchReport(
     build: BUILD_VERSION,
     seed: s.seed,
     board: { w: earthW(s), h: earthH(s), terrain: countTerrain(s) },
+    campaignRule: campaignRuleName(s.config),
     startEra: s.config.startEra,
     playerCount: seats.length,
     expansions: [...s.config.expansionIds],

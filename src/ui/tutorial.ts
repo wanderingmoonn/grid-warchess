@@ -36,6 +36,8 @@ export interface TutorialHooks {
   /** 退出教程：main 负责把玩家原来那局还回去 */
   exit: (selectLesson?: boolean) => void;
   startLesson?: (lesson: TutorialLesson) => void;
+  /** 正式首课结算可直接转入第一场自由战术关。 */
+  onFirstBattle?: () => void;
   refresh?: () => void;
   /**
    * 最后一步那个按钮（原来固定写「回到首页」）的标签和行为（2026-12-05 步 4）。
@@ -375,7 +377,7 @@ const BASICS_STEPS: Step[] = [
     key: 'done',
     final: true,
     title: '赢了',
-    body: c => captureInstruction(c.state) + '。下一关练两支兵怎么配合。',
+    body: c => captureInstruction(c.state) + (hooks?.onFirstBattle ? '。去渡口保护弓手，或继续练习地形。' : '。下一关练两支兵怎么配合。'),
   },
 ];
 
@@ -1298,6 +1300,7 @@ function paint(
       <p class="tut-body"></p>
       <div class="tut-foot">
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
+        <button class="btn btn-primary" data-tut="ford" type="button" hidden>试试《渡口》</button>
         <button class="btn btn-primary" data-tut="lesson" type="button" hidden></button>
         <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
@@ -1340,6 +1343,10 @@ function paint(
         if (stepIndex >= steps.length) hooks?.exit();
         else if (hooks?.refresh) hooks.refresh();
         else paint(state, selectedId, tile);
+        return;
+      }
+      if (act === 'ford') {
+        if (latestContext?.state.winner === ME) hooks?.onFirstBattle?.();
         return;
       }
       if (act === 'lesson') {
@@ -1423,7 +1430,12 @@ function paint(
    */
   lessonButton.hidden = !isLast || !hooks?.startLesson || (!failed && state.winner !== ME);
   lessonButton.dataset.lesson = String(nextLesson ?? lesson);
-  lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
+  const ford = card.querySelector<HTMLButtonElement>('[data-tut="ford"]')!;
+  ford.hidden = !isLast || !hooks?.onFirstBattle || state.winner !== ME;
+  lessonButton.classList.toggle('btn-primary', ford.hidden);
+  lessonButton.textContent = !ford.hidden ? '继续上课' : nextLesson
+    ? `下一课 · ${TUTORIAL_LESSONS[nextLesson].name}`
+    : failed ? '重试本关' : '再玩一次';
   /*
    * 「提示」按钮只在**这一步真有提示**时出现（2026-12-05 用户报的）。
    *

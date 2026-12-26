@@ -8,7 +8,7 @@ function v4HudWanted(): boolean {
   return q.get('ai') === 'v4' || q.get('debug') === 'v4';
 }
 
-export function createV4HudRenderer({ getState }: { getState: () => GameState }): () => void {
+export function createV4HudRenderer({ getState, hidden }: { getState: () => GameState; hidden?: () => boolean }): () => void {
   /**
    * v4 的三层面板。
    *
@@ -21,6 +21,11 @@ export function createV4HudRenderer({ getState }: { getState: () => GameState })
 
   function renderV4Hud(state = getState()): void {
     if (!v4HudWanted()) return;
+    if (hidden?.()) {
+      document.getElementById('v4-hud')?.remove();
+      v4HudKey = '';
+      return;
+    }
     if (!v4Hud) {
       if (v4HudRequested) return;
       v4HudRequested = true;
@@ -50,7 +55,7 @@ export function createV4HudRenderer({ getState }: { getState: () => GameState })
 }
 
 /**
- * 「AI 在想什么」小窗口（回放时默认开，对局里 `?aihud` 打开）。
+ * 「AI 在想什么」小窗口（仅显式调试时使用，玩家视角的回看中始终关闭）。
  *
  * 数据全是 AI 自己写进局面的：
  *   · `aiPlanTrace` —— 计划排序层当值的是哪条、净权重多少；
@@ -59,8 +64,8 @@ export function createV4HudRenderer({ getState }: { getState: () => GameState })
  *
  * 回放时按**当前帧的回合**往回找最近一条，所以拖动进度条时它会跟着变。
  */
-export function renderAiHud(state: GameState, replay: ReplaySession | null): void {
-  const on = replay !== null || new URLSearchParams(location.search).has('aihud');
+export function renderAiHud(state: GameState, replay: ReplaySession | null, hidden = false): void {
+  const on = !hidden && new URLSearchParams(location.search).has('aihud');
   const old = document.getElementById('ai-hud');
   if (!on) {
     old?.remove();

@@ -15,9 +15,10 @@
  */
 
 import { openingObjective } from '../core/level-objective.ts';
-import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-economy.ts';
+import { loadRecordPref, saveRecordPref } from '../storage/record-detail.ts';
+import { campaignRuleDetail, campaignRuleName, supportsCampaignV2 } from '../core/campaign-economy.ts';
 import { isBetaChannel, isExpansionHidden } from '../core/channel.ts';
-import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
+import { ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { syncBgmScene } from './bgm.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
@@ -118,15 +119,6 @@ export function DEFAULT_SIZE_FOR_ERA(era: number): number {
   if (era === 2) return 16;
   return 20;
 }
-
-/**
- * 这个开关的选择记住在哪。
- *
- * 不放进 state.config 就够了吗？不够——config 跟着**这一局**走，清存档、换浏览器就没了。
- * 玩家说的"只勾一次"是"以后每次开新局都别再让我勾"，所以单独存一份偏好。
- * 优先级：本机偏好 > 上一局 config > 关。
- */
-const RECORD_PREF_KEY = 'warchess.setup.record';
 
 /**
  * 上次点「开始对局」时停在哪一栏（2026-12-06）。
@@ -338,26 +330,9 @@ function saveFoldedChapters(folded: Record<string, boolean>): void {
   }
 }
 
-function loadRecordPref(): boolean | null {
-  try {
-    const raw = localStorage.getItem(RECORD_PREF_KEY);
-    return raw === null ? null : raw === '1';
-  } catch {
-    return null;
-  }
-}
-
 /** 转义进 HTML 的东西：地图名来自玩家上传，不能直接插进 DOM */
 function esc(raw: string): string {
   return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function saveRecordPref(on: boolean): void {
-  try {
-    localStorage.setItem(RECORD_PREF_KEY, on ? '1' : '0');
-  } catch {
-    // 隐私模式写不进去：这一次有效，下次回到上一局 config 的值
-  }
 }
 
 /**
@@ -704,6 +679,17 @@ export function openSetupPanel(
     let resetArmedAt = 0;
     const RESET_ARM_MS = 4000;
     const presetSettings = () => JSON.stringify({ ...config, recordDetail: undefined });
+    // 快捷预设调整棋盘和对手，保留当前的规则选择和本机记录偏好。
+    const applyBattlePreset = (p: Pick<MatchConfig, 'startEra' | 'size' | 'aiOpponent' | 'aiLevel' | 'expansionIds'>) => {
+      const { recordDetail, campaignV2 } = config;
+      for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
+      Object.assign(config, DEFAULT_CONFIG, p, {
+        enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
+        expansionIds: [...new Set(p.expansionIds)],
+        disabledUnits: [], playerCount: 2, aiAlly: false, aiBrain: 'script', firstSide: 'A',
+        recordDetail, ...(campaignV2 ? { campaignV2: true } : {}),
+      });
+    };
     /**
      * 关卡栏里各章是否展开（2026-12-05 起按章分）。
      *
@@ -1609,6 +1595,15 @@ export function openSetupPanel(
                   .join('')}
               </div>
             </section>` : ''}
+            ${showCampaign ? `<section class="field battle-rules" aria-label="战役规则">
+              <div class="field-label">战役规则</div>
+              <div class="chip-row" role="group" aria-label="战役规则">
+                <button class="chip ${campaign ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!campaign}">经典</button>
+                <button class="chip ${campaign ? 'active' : ''}" data-rebuild-mode="v2" aria-pressed="${campaign}">临水争夺 · 战役2.0</button>
+              </div>
+              <div class="field-hint">${campaignRuleDetail(config)}</div>
+            </section>` : config.campaignV2 && !config.level
+              ? '<p class="field-hint rule-paused" role="status">临水争夺仅适用于两人标准战役。当前设置将停用临水规则，切回两人标准战役可恢复。</p>' : ''}
             <section class="field" aria-label="地图">
               <div class="field-label">
                 地图
@@ -1670,16 +1665,6 @@ export function openSetupPanel(
               <summary><span><b>高级设置</b><small>${compact ? '人数 · 棋盘大小 · 先手' : config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${campaign ? ' · 战役2.0' : ''}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
               <div class="start-advanced-body">
             ${compact ? playerField + sizeField + firstField : ''}
-            ${showCampaign ? `<section class="field">
-              <div class="field-label">战役规则</div>
-              <div class="chip-row" role="group" aria-label="战役规则">
-                <button class="chip ${campaign ? '' : 'active'}" data-rebuild-mode="classic" aria-pressed="${!campaign}">经典</button>
-                <button class="chip ${campaign ? 'active' : ''}" data-rebuild-mode="v2" aria-pressed="${campaign}">战役2.0</button>
-              </div>
-              <div class="field-hint">${campaign
-                ? `经济单位基础产金降至 ${CAMPAIGN_ECONOMY_PERCENT}%（向下取整，正产出最低 1 金）。经济单位和经济建筑临水产金翻倍，原主重建恢复 ${Math.round(CITY.fortifiedRebuildHpRatio * 100)}% 耐久。`
-                : `沿用经典收入和重建耐久。选择战役2.0可启用临水产金翻倍和原主重建耐久加成。`}</div>
-            </section>` : ''}
             <section class="field">
               <div class="field-label">
                 你的角色
@@ -2911,7 +2896,7 @@ export function openSetupPanel(
 
       const { w: width, h: height } = config.level?.map ?? config.fixedMap ?? { w: config.size, h: config.size };
       const needsLevel = tab === 'levels' && !config.level;
-      const summary = needsLevel ? '请先选择一个已解锁的关卡' : `${config.level ? `关卡「${esc(config.level.name)}」 · ` : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
+      const summary = needsLevel ? '请先选择一个已解锁的关卡' : `${config.level ? `关卡「${esc(config.level.name)}」 · ` : showCampaign ? campaignRuleName(config) + ' · ' : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
         (config.playerCount ?? 2) > 2 ? `${config.playerCount} 人 · ` : ''
       }${config.level ? '关卡地图' : config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}`;
 
@@ -3265,22 +3250,8 @@ export function openSetupPanel(
       if (userPresetId) {
         const found = loadUserPresets().find((p) => p.id === userPresetId);
         if (found) {
-          const recordDetail = config.recordDetail;
-          for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
-          Object.assign(config, DEFAULT_CONFIG, {
-            enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
-            expansionIds: [...found.expansionIds],
-            disabledUnits: [],
-            playerCount: 2,
-            startEra: found.startEra,
-            size: found.size,
-            aiOpponent: found.aiOpponent,
-            aiAlly: false,
-            aiLevel: found.aiLevel,
-            aiBrain: 'script',
-            firstSide: 'A',
-            recordDetail,
-          });
+          applyBattlePreset({ startEra: found.startEra, size: found.size, aiOpponent: found.aiOpponent,
+            aiLevel: found.aiLevel, expansionIds: found.expansionIds });
           appliedPreset = { id: `user:${found.id}`, settings: presetSettings() };
           expNote = '';
           paint();
@@ -3318,8 +3289,6 @@ export function openSetupPanel(
         preset === 'xianxia' ||
         preset === 'space-frontier'
       ) {
-        const recordDetail = config.recordDetail;
-        for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
         const presetTable: Record<string, { startEra: number; size: number; aiLevel: 'basic' | 'tactic' | 'advanced'; aiOpponent: boolean; exps: string[] }> = {
           learn: { startEra: 1, size: 12, aiLevel: 'basic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
           standard: { startEra: 2, size: 16, aiLevel: 'tactic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
@@ -3331,21 +3300,8 @@ export function openSetupPanel(
           'space-frontier': { startEra: 6, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age'] },
         };
         const spec = presetTable[preset]!;
-        const presetExps = [...new Set(spec.exps)];
-        Object.assign(config, DEFAULT_CONFIG, {
-          enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
-          expansionIds: presetExps,
-          disabledUnits: [],
-          playerCount: 2,
-          startEra: spec.startEra,
-          size: spec.size,
-          aiOpponent: spec.aiOpponent,
-          aiAlly: false,
-          aiLevel: spec.aiLevel,
-          aiBrain: 'script',
-          firstSide: 'A',
-          recordDetail,
-        });
+        applyBattlePreset({ startEra: spec.startEra, size: spec.size, aiOpponent: spec.aiOpponent,
+          aiLevel: spec.aiLevel, expansionIds: spec.exps });
         appliedPreset = { id: preset, settings: presetSettings() };
         expNote = '';
         poolView = null;
@@ -3955,7 +3911,9 @@ export function openSetupPanel(
           }
           for (const r of e.subRules ?? []) if (ids.has(r.id)) ordered.push(r.id);
         }
-        close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
+        const finalConfig = { ...config, expansionIds: ordered };
+        if (!supportsCampaignV2(finalConfig)) delete finalConfig.campaignV2;
+        close({ config: finalConfig, seed: currentSeed });
       }
       /*
        * 选了关之后，底部那颗是「确定」不是「开始对局」：它只负责把简报窗口打开。

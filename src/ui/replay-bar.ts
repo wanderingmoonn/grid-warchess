@@ -68,7 +68,8 @@ export function replayUiOf({
 }): ReplayUi {
   const s = replay!;
   const m = s.meta;
-  const parts = [`${earthW(state)}×${earthH(state)}`, `${m.players} 人`, m.expansionsText, `种子 ${m.seed}`];
+  const count = state.config.expansionIds?.length ?? 0;
+  const parts = [`${earthW(state)}×${earthH(state)}`, `${m.players} 人`, count ? count + ' 个扩展' : '基础规则', `种子 ${m.seed}`];
   if (m.build) parts.push(`v${m.build}`);
   // 同盟局要写队名：`winner` 只是队里第一个活着的席位
   const winner = state.winner ? teamNameOf(state, state.winner) : null;

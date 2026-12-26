@@ -1,4 +1,6 @@
 import { buildBattleCard } from '../core/battle-card.ts';
+import type { BattleMoment } from '../core/battle-moments.ts';
+import type { PlayerView } from '../core/fog.ts';
 import { BUILD_VERSION } from '../core/build-info.ts';
 import { buildMatchReport, reportFileName, reportJson, reportSignature, type LoggedAction, type MatchReport } from '../core/report.ts';
 import { sealTimeline, timelineSummary, type MatchTimeline } from '../core/timeline.ts';
@@ -12,6 +14,12 @@ export function createMatchReportFlow(deps: {
   getState: () => GameState;
   getRecorder: () => MatchTimeline | null;
   getActionHistory: () => { actionLog: LoggedAction[] | null; actionDropped: number };
+  getCardView?: (seat: PlayerId) => PlayerView;
+  localResult?: (seat: PlayerId) => {
+    moments?: BattleMoment[];
+    retry: () => void;
+    review: (step: number, report: MatchReport) => void;
+  } | undefined;
   isReplaying: () => boolean;
   watching: () => boolean;
   me: () => PlayerId | null;
@@ -247,7 +255,11 @@ export function createMatchReportFlow(deps: {
     const back = chapterBack?.() ?? null;
     const next = chapterNext?.() ?? null;
     const campaign = campaignMeta?.() ?? null;
-    openBattleCard(buildBattleCard(state, seat, BUILD_VERSION), document.body, {
+    const local = deps.localResult?.(seat);
+    const data = buildBattleCard(state, seat, BUILD_VERSION, local?.moments, deps.getCardView?.(seat));
+    openBattleCard(data, document.body, {
+      ...(!data.iWon && local ? { onRetry: local.retry } : {}),
+      ...(local?.moments?.length ? { onReview: (step: number) => local.review(step, finishedReport()) } : {}),
       onCopied: () => toast('战报文字已复制'),
       ...(back ? { backLabel: back.label, onBack: back.go } : {}),
       ...(next ? { nextLabel: next.label, onNext: next.go } : {}),

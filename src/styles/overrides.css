@@ -149,10 +149,17 @@
     padding: 6px 12px 8px;
   }
 
-  .rp-meta,
-  .rp-name {
-    max-width: 14ch;
-  }
+  .rp-meta, .rp-spacer { display: none; }
+  .rp-row { gap: 6px; }
+  .rp-name { max-width: 14ch; }
+  .rp-controls .btn, .rp-controls .rp-chip { min-width: 32px; min-height: 34px; padding: 4px 6px; }
+  .rp-row [data-act='rp-exit'] { margin-left: auto; }
+  .rp-pos { margin-left: auto; }
+}
+@media (max-width: 430px) {
+  .rp-name { display: none; }
+  .rp-controls { gap: 2px; }
+  .rp-row [data-act='rp-exit'] { padding: 5px; min-height: 34px; }
 }
 
 /* ── 新手教程：教练层 ──
@@ -4332,4 +4339,97 @@ button.chapter-node.is-done.active {
   .battle-header:has(.level-goal:not([hidden])) .turn-chip { font-size: var(--fs-sm); }
   .battle-header:has(.level-goal:not([hidden])) .topbar-actions .btn { font-size: var(--fs-sm); }
   .battle-header:has(.level-goal:not([hidden])) .level-goal { min-width: 6em; flex: 1 1 auto; padding-inline: 4px; }
+}
+
+.objective-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.objective-links .btn { flex: 1 1 auto; min-height: 36px; }
+.main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+@media (max-width: 920px) {
+  .main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot .btn {
+    padding: 7px 8px;
+    min-height: 34px;
+    font-size: 13px;
+  }
+}
+
+.level-goal-info:has(.recovery-options) { font-size: var(--fs-sm); color: var(--text-2); }
+.recovery-options {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  white-space: normal;
+}
+.recovery-options header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 750;
+  color: var(--danger-strong);
+}
+.recovery-options p, .recovery-options h4 { margin: 8px 0 5px; }
+.recovery-options p { font-size: var(--fs-md); line-height: 1.55; }
+.recovery-options strong { display: block; color: var(--gold-strong, var(--text)); }
+.recovery-options .objective-links { margin-top: 6px; }
+.recovery-options small { display: block; font-size: var(--fs-xs); margin-block: 12px; color: var(--text-2); }
+.recovery-options .btn-primary { width: 100%; min-height: 38px; }
+.battle-rules .chip-row { gap: 7px; }
+.battle-rules .field-hint { margin-top: 5px; line-height: 1.55; }
+.start-panel .rule-paused { margin: 0; color: var(--danger-strong); }
+
+
+.bc-moments {
+  margin: 10px 0 14px;
+  padding: 10px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.bc-moments-head, .bc-event {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.bc-moments-head { padding: 2px 0 8px; }
+.bc-entries { max-height: min(31dvh, 285px); overflow: auto; scrollbar-gutter: stable; }
+.bc-event {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) auto;
+  padding: 8px 2px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.bc-event b { font-weight: 700; }
+.bc-event.event-loss b { color: var(--danger-strong); }
+.bc-event.event-capture b, .bc-event.event-breach b { color: var(--text); }
+.bc-moments small, .bc-visibility { display: block; color: var(--text-2); font-size: var(--fs-xs); }
+.bc-visibility { margin: 6px 0; }
+.bc-event-turn { font-variant-numeric: tabular-nums; }
+.bc-event .btn { min-height: 34px; }
+.bc-actions {
+  flex-wrap: wrap;
+  position: sticky;
+  bottom: -12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding-block: 9px;
+}
+@media (max-width: 640px) {
+  .bc-mask { padding: 8px; }
+  .bc-box { padding: 12px; max-height: calc(100dvh - 16px); }
+  .bc-moments { padding: 8px; }
+  .bc-event { grid-template-columns: 4.8em minmax(0, 1fr) auto; gap: 6px; }
+  .bc-actions { gap: 6px; }
+  .bc-actions .btn { flex: 1 1 auto; min-height: 36px; }
 }

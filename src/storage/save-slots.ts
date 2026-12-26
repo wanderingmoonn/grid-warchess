@@ -20,6 +20,7 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { campaignRuleName } from '../core/campaign-economy.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { decodeGameState, encodeGameState } from '../core/state-file.ts';
 import { writeImport } from './import-transaction.ts';
@@ -56,6 +57,7 @@ export interface SlotSummary {
   h: number;
   /** 关卡名（关卡模式）；普通对局 / 战役为 undefined */
   levelName?: string;
+  campaignRule?: string;
   winner: PlayerId | null;
   /** 在场几方 */
   seats: number;
@@ -161,6 +163,7 @@ function summarize(state: GameState): SlotSummary {
     w: earthW(state),
     h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),
+    campaignRule: state.config && campaignRuleName(state.config),
     winner: state.winner ?? null,
     seats: seats.size || 2,
     fog: state.fog !== false,

@@ -6,7 +6,7 @@ import { itemRarity, rarityLabel } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
-import { campaignEconomyGold } from '../core/campaign-economy.ts';
+import { campaignEconomyGold, riverEconomy } from '../core/campaign-economy.ts';
 import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles, coversTile } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
@@ -132,6 +132,7 @@ import {
   musouRevivalOptions,
   musouEvolutionRestriction,
   unitYield,
+  adjacentToWater,
   unitsOf,
   utype,
   adjacentRequirementText,
@@ -316,6 +317,7 @@ export interface PanelInput {
    * 只有"这是第几步"。所以这一位只改提示语，不改权限。
    */
   replay?: boolean;
+  limitedReplay?: boolean;
   /**
    * 指挥官模式：走位与开火归 AI，棋盘只剩"看"。
    *
@@ -883,7 +885,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    * 观战位例外：它本来就是全图视角（顶栏写着"全图视角"），遮一半反而自相矛盾。
    */
   const blackout = hidesTerrainInFog(s.config.expansionIds);
-  const hideEnemyGold = (p: PlayerId) => blackout && p !== me && input.spectator !== true;
+  const hideEnemyGold = (p: PlayerId) => blackout && p !== me && (!input.spectator || input.limitedReplay);
 
   // HUD 里的资源行：金币永远显示，其余资源在局内启用或有余额时出现（浓雾蔽野下对敌方一并保密）。
   const resLine = (p: PlayerId) => {
@@ -931,7 +933,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   const turnBadge = s.winner
     ? `<span class="turn-badge">${escapeHtml(teamNameOf(s, s.winner))} 胜利</span>`
     : spectator
-      ? `<span class="turn-badge watching">${input.replay ? '复盘 · 全图视角' : '观战中 · 全知视角'}</span>`
+      ? `<span class="turn-badge watching">${input.limitedReplay ? '复盘 · 你的视野' : input.replay ? '复盘 · 全图视角' : '观战中 · 全知视角'}</span>`
       : quit
         ? `<span class="turn-badge watching">你已认输 · 观战中</span>`
         : lostAll
@@ -1178,7 +1180,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       <div class="hint" style="text-align:center">
         ${
           input.replay
-            ? '复盘 · 全图视角'
+            ? input.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图视角'
             : spectator
               ? '观战 · 全图视角'
               : '自动保存'
@@ -1929,6 +1931,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   }
   const eff = effectiveStats(s, selectedUnit);
   const yields = unitYield(s, selectedUnit);
+  const riverside = riverEconomy(s.config) && !!yields.gold &&
+    adjacentToWater(s, selectedUnit.x, selectedUnit.y, boardIdOf(selectedUnit));
   const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
   const stats = effectiveStats(s, selectedUnit);
   const statTip = (title: string, lines: string[], rows: Array<{ label: string; value: string }>): string => {
@@ -2107,7 +2111,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
           // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
           // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
           Object.keys(yields).length > 0
-            ? `<div class="info-row"><span>每回合收入</span><b>${costLabel(yields)}</b></div>`
+            ? `<div class="info-row"><span>每回合收入${riverside ? ' · 临水翻倍' : ''}</span><b>${costLabel(yields)}</b></div>`
             : ''
         }
         ${
@@ -3576,6 +3580,7 @@ export interface TopbarState {
    * 埋在战报里等于让玩家自己记着"我到底在守到什么时候"。
    */
   goalLine?: string;
+  objectivePoints?: readonly string[];
   goalSummary?: string;
   goalDetails?: string;
   /** 目标提醒：true → 顶栏目标 chip 高亮闪烁（`levelGoalDisplay` 按 `alertWhen` 算，2026-12-15） */
@@ -3591,6 +3596,7 @@ export interface TopbarState {
    * 按下去等于把别人的对局当成自己的发出去。
    */
   replay?: boolean;
+  limitedReplay?: boolean;
   /** 上帝模式：全图无雾，两边都归玩家摆，所以"轮到谁"不是重点 */
   god?: boolean;
   /** 教程的对手由关卡接管。 */
@@ -3704,7 +3710,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.waitingForPeer ? 1 : 0,
     s.roomStatus ?? '',
     s.spectator ? 1 : 0,
-    s.replay ? 1 : 0,
+    s.limitedReplay ? 2 : s.replay ? 1 : 0,
     s.god ? 1 : 0,
     s.tutorial ? 1 : 0,
     s.fog ? 1 : 0,
@@ -3713,6 +3719,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.goalLine ?? '',
     s.goalSummary ?? '',
     s.goalDetails ?? '',
+    s.objectivePoints?.join('/') ?? '',
     s.goalAlert ? 1 : 0,
     s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
     // 上帝模式那颗「撤回」的可用状态（undoStack 有没有东西）也进签名
@@ -3732,7 +3739,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const who = ref('who');
   if (who) {
     who.textContent = s.replay
-      ? '复盘 · 全图'
+      ? s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图'
       : s.god
         ? '上帝模式 · 全图'
         : s.spectator
@@ -3763,7 +3770,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     goal.hidden = text === '';
     goal.title = s.goalDetails || text;
     goal.setAttribute('aria-label', goal.title);
-    goal.textContent = s.goalSummary || text;
+    goal.textContent = (s.goalSummary || text) + (s.objectivePoints?.length ? ' ▾' : '');
     /*
      * 目标提醒：`goalAlert` 为 true 时给 chip 加 `is-alert`（shell.css 里做高亮闪烁），
      * 没触发就撤掉——别让动画一直挂着。
@@ -3773,6 +3780,20 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     if (info) {
       if (!text && info.hidePopover) info.hidePopover();
       info.textContent = goal.title;
+      if (s.objectivePoints?.length) {
+        const links = info.ownerDocument.createElement('div');
+        links.className = 'objective-links';
+        s.objectivePoints.forEach((label, index) => {
+          const link = info.ownerDocument.createElement('button');
+          link.type = 'button';
+          link.className = 'btn btn-sm';
+          link.dataset.act = 'locate-objective';
+          link.dataset.index = String(index);
+          link.textContent = '定位' + label;
+          links.appendChild(link);
+        });
+        info.appendChild(links);
+      }
     }
   }
 

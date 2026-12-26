@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
 import { CITY, UNIT_TYPES } from '../src/core/config.ts';
-import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
+import { CAMPAIGN_ECONOMY_PERCENT, campaignRuleName } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { setChannelForTest } from '../src/core/channel.ts';
@@ -2964,15 +2964,16 @@ check('标准战役只显示经典和战役2.0，切换保留种子并显示临�
   click('[data-rebuild-mode="v2"]');
   assert.equal(doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')?.value, '121605');
   assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
-  assert.match(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
-  const rules = doc.querySelector('.start-advanced')!.textContent!;
+  const selector = doc.querySelector('.battle-rules')!;
+  assert.ok(selector && !selector.closest('.start-advanced'), '选择规则无需展开高级设置');
+  const rules = selector.textContent!;
   assert.ok(rules.includes(`${CAMPAIGN_ECONOMY_PERCENT}%`));
   assert.ok(rules.includes(`${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%`));
   assert.match(rules, /临水.*翻倍/);
   assert.doesNotMatch(rules, /金矿|矿区|减半/);
   assert.equal(doc.querySelector('[data-mine-target]'), null);
   click('[data-rebuild-mode="classic"]');
-  assert.doesNotMatch(doc.querySelector('.start-advanced summary')!.textContent!, /战役2\.0/);
+  assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
 });
 
 check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', () => {
@@ -4578,14 +4579,18 @@ await checkAsync('战役页：推荐开局在前，数据记录收进高级设�
     blocks[0]?.querySelector('[data-preset="learn"]'),
     '第一块应当提供可直接应用的推荐开局',
   );
-  assert.ok(
-    blocks[1]?.querySelector('.start-map-row'),
-    '推荐开局之后应当展示当前地图',
-  );
+  assert.ok(blocks[1]?.querySelector('[data-rebuild-mode]'));
+  assert.ok(blocks[2]?.querySelector('.start-map-row'), '预设、规则和地图应在一起');
+  click('[data-rebuild-mode="v2"]');
+  for (const preset of ['standard', 'learn', 'standard']) {
+    click(`[data-preset="${preset}"]`);
+    assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
+  }
+  click('[data-rebuild-mode="classic"]');
   const advanced = doc.querySelector<HTMLDetailsElement>('.start-advanced');
   assert.equal(advanced?.open, false, '高级设置默认收起');
-  assert.equal(blocks[2]?.getAttribute('aria-label'), '对手');
-  assert.equal(blocks[3]?.getAttribute('aria-label'), '起始时代');
+  assert.ok(blocks[3]?.querySelector('[data-ai]'));
+  assert.ok(blocks[4]?.querySelector('[data-era]'));
   for (const selector of ['[data-players]', '[data-size]', '[data-first]', '[data-act="reroll"]']) {
     assert.ok(advanced?.querySelector(selector), `${selector} 应当在高级设置里`);
   }
@@ -13929,7 +13934,7 @@ check('开局后顶栏常驻一行关卡目标', () => {
   assert.deepEqual(counts, [survive.untilTurn, survive.untilTurn - 1], '开局已经到第一回合，剩余数应与判胜回合一致');
 });
 
-// 换回自由对局再开一局，顶栏那块应该收起来
+// 换回自由对局再开一局，关卡目标应替换为实际战役规则。
 openSetup();
 await wait(40);
 click('[data-tab="levels"]');
@@ -13942,9 +13947,11 @@ click('[data-act="start"]');
 // 顶栏是一帧一帧刷的：不等这一下，读到的是上一局留下的那块
 await wait(150);
 
-check('普通对局不显示目标那一块', () => {
+check('从关卡返回普通战役，顶栏显示开局规则，清除上一局的任务与定位入口', () => {
   const goal = doc.querySelector<HTMLElement>('[data-ref="goal"]');
-  assert.ok(goal?.hidden !== false, `自由对局里目标那一块应该 hidden，实际 hidden=${goal?.hidden}`);
+  assert.equal(goal?.hidden, false);
+  assert.equal(goal?.textContent, campaignRuleName(DEFAULT_CONFIG));
+  assert.equal(doc.querySelector('[data-act="locate-objective"]'), null);
 });
 
 /* ------------------------------------------------------------------ */

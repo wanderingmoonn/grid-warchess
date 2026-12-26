@@ -41,6 +41,16 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
  *
  * 开启困难模式时，在目标后追加已勾选困难要求的实时进度（★/☆/✗）。
  */
+export function fordPoints(s: GameState, me: PlayerId) {
+  if (s.config.level?.id !== 'level:main-ford' || s.winner || me !== 'A') return [];
+  const points: { label: string; x: number; y: number }[] = [];
+  const bridge = s.tiles.findIndex(t => !!t.bridge || t.terrain === 'bridge');
+  if (bridge !== -1) points.push({ label: '桥口', x: bridge % s.w, y: Math.floor(bridge / s.w) });
+  const bow = s.units.find(u => u.owner === me && u.type === 'archer' && u.hp > 0);
+  if (bow) points.push({ label: '弓手', x: bow.x, y: bow.y });
+  return points;
+}
+
 export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
   return levelGoalDisplay(s, me).goalLine;
 }

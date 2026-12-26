@@ -83,10 +83,10 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'bronze',
     code: '边关急报 · 1-1',
     commander: '林校尉',
-    quote: '一伙来路不明的武装占了渡口，封死了商路。守住桥头别让他们长驱直入！',
-    tip: FORD_OBJECTIVE + '。让民兵堵住桥口，弓手留在后排。',
+    quote: '河对岸来了两个人。桥上只能过一个，咱们在哪儿接敌？',
+    tip: FORD_OBJECTIVE + '。点顶栏目标可定位桥口和弓手。',
     victoryLine: '渡口夺回来了！但这伙人的兵器规制绝非寻常流寇。',
-    defeatLine: '切忌在开阔地分兵迎敌，紧守桥头逐个消耗对方。',
+    defeatLine: '再试一次，看看敌人下一步能碰到谁。',
   },
   'level:main-counter': {
     levelId: 'level:main-counter',
