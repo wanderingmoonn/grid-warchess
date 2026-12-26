@@ -6,7 +6,7 @@
  */
 
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
-import { syncBgmExpedition } from '../bgm.ts';
+import { syncBgmScene } from '../bgm.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
 import { chestGoldRate, codexItemsFor, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
@@ -206,7 +206,7 @@ export function mountExpeditionPacks(host: HTMLElement, profile: RogueProfile, c
 }
 
 export function openBase(base: BaseControls): (() => void) | void {
-  syncBgmExpedition();
+  syncBgmScene('expedition');
   let p = base.profile;
   let tab: keyof typeof tabs = 'deploy';
   let filter = 'all';
@@ -227,6 +227,7 @@ export function openBase(base: BaseControls): (() => void) | void {
   const mask = document.createElement('div');
   const embedded = !!base.host;
   mask.className = embedded ? 'rogue-embed' : 'modal-mask rogue-mask';
+  if (!embedded) mask.dataset.bgmOverlay = 'expedition';
   const nav = `<nav class="rb-tabs" aria-label="远征营地">${Object.entries(tabs)
     .filter(([id]) => id !== 'packs' || !base.configure)
     .map(([id, name]) =>
@@ -560,6 +561,10 @@ export function openRunPanel(opts: RunPanelOptions): void {
   const zone = zoneById(run.zoneId);
   const scenario = zone && zoneScenario(zone, run.seed, run.expansions);
   const mask = document.createElement('div');
+  if (!opts.playing) {
+    mask.dataset.bgmOverlay = 'run';
+    syncBgmScene(zone ? 'expedition' : 'rogue:map');
+  }
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">
@@ -677,6 +682,9 @@ export interface SettlePanelOptions {
 export function openSettlePanel(opts: SettlePanelOptions): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
+  mask.dataset.bgmOverlay = 'settlement';
+  syncBgmScene(opts.ending === 'wiped' ? 'defeat' : opts.ending === 'clear' ? 'victory' :
+    opts.zone ? 'expedition' : 'rogue:map');
   const d = opts.detail;
   const title = opts.ending === 'wiped' ? '出勤失败' : opts.zone ? '撤离完成' : opts.ending === 'clear' ? '通关' : '撤离完成';
   const fallen = d?.fallen ?? [];
@@ -743,6 +751,8 @@ export interface CardChoiceOptions {
  */
 export function openCardChoice(opts: CardChoiceOptions): void {
   const mask = document.createElement('div');
+  mask.dataset.bgmOverlay = 'cards';
+  syncBgmScene('rogue:map');
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">
@@ -819,6 +829,8 @@ export interface RestPanelOptions {
 export function openRestPanel(opts: RestPanelOptions): void {
   const wallLeft = opts.wallSteps - (opts.wallProgress % opts.wallSteps);
   const mask = document.createElement('div');
+  mask.dataset.bgmOverlay = 'rest';
+  syncBgmScene('rogue:map');
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">

@@ -18,6 +18,7 @@ import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-e
 import { isBetaChannel, isExpansionHidden } from '../core/channel.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
+import { syncBgmScene } from './bgm.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
@@ -506,6 +507,7 @@ export function openSetupPanel(
 
     const mask = document.createElement('div');
     mask.className = 'modal-mask';
+    mask.dataset.bgmOverlay = 'setup';
 
     const close = (result: SetupChoice) => {
       /*
@@ -870,6 +872,8 @@ export function openSetupPanel(
     const paint = (enter = false) => {
       // 云地图、关卡等异步加载完成时，保留营地当前页签、勾选和输入内容。
       if (!alive || (tab === 'expedition' && unmountExpedition)) return;
+      const scene = tab === 'expansions' ? packOrigin : tab;
+      syncBgmScene(scene === 'levels' ? 'briefing' : scene === 'expedition' ? 'expedition' : 'title');
       autoFetchCloudLevels();
       // 选关、章总分和困难简报共用同一份通关记录。
       const progress = readProgress(localStorage);

@@ -45,7 +45,7 @@ import {
 import { makeRng, randomSeed } from './rng.ts';
 import type { Rng } from './rng.ts';
 import type { ArmyEntry, BattleResult, Effect, EventDef, RewardOption, RoomNode, RunState } from './types.ts';
-import { syncBgmExpedition } from '../ui/bgm.ts';
+import { syncBgmScene } from '../ui/bgm.ts';
 
 let run: RunState | null = null;
 /**
@@ -162,7 +162,7 @@ function dlcSection(): string {
 }
 
 function showStart(root: HTMLElement): void {
-  syncBgmExpedition();
+  syncBgmScene('rogue:map');
   root.innerHTML = `
     <div class="rg-start">
       ${exitBtn()}
@@ -315,8 +315,8 @@ function buffRows(r: RunState): string[] {
 }
 
 function showMap(root: HTMLElement): void {
-  syncBgmExpedition();
   if (!run) return;
+  syncBgmScene('rogue:map');
   cleanup();
   const r = run;
   const theme = themeOf(r);
@@ -729,6 +729,7 @@ function onBattleDone(root: HTMLElement, node: RoomNode, result: BattleResult): 
     showOver(root);
     return;
   }
+  syncBgmScene('rogue:map');
   finishBattle(r, result);
   r.log.push(`打赢「${node.title}」，剩 ${armyCount(r.army)} 人`);
   /*
@@ -785,6 +786,7 @@ function onBossDone(root: HTMLElement, node: RoomNode, result: BattleResult): vo
     showOver(root);
     return;
   }
+  syncBgmScene('victory');
   finishBattle(r, result);
   r.bossDone = true;
   r.log.push(`破「${node.title}」`);
@@ -877,6 +879,7 @@ function showOver(root: HTMLElement): void {
   if (!run) return;
   const r = run;
   const over = r.over ?? { win: false, title: '结束', body: '' };
+  syncBgmScene(over.win ? 'victory' : 'defeat');
   root.innerHTML = `
     <div class="rg-over ${over.win ? 'win' : 'lose'}">
       <h2>${escapeHtml(over.title)}</h2>

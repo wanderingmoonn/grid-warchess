@@ -11,6 +11,7 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { sameTeam } from '../core/query.ts';
 import { getRank } from '../core/cultivation/progression.ts';
 
 const BGM_VOLUME_KEY = 'warchess:bgm:v1';
@@ -57,10 +58,17 @@ export type BgmTrackId =
   | 'hero:debut'
   | 'city:fall'
   | 'victory'
+  | 'defeat'
+  | 'briefing'
+  | 'rogue:map'
+  | 'rogue:boss'
+  | 'containment'
+  | 'dark:crossing'
+  | 'space:orbit'
   | 'expedition'
   | 'archive:chronicle';
 
-export type BgmCategory = '序曲' | '远征' | '时代战歌' | '扩展变奏' | '特殊事件' | '典藏';
+export type BgmCategory = '序曲' | '远征' | '时代战歌' | '扩展变奏' | '场景配乐' | '特殊事件' | '典藏';
 
 export interface BgmTrackMeta {
   readonly id: BgmTrackId;
@@ -71,6 +79,8 @@ export interface BgmTrackMeta {
   readonly url: string;
   readonly durationSec: number;
   readonly oneShot?: boolean;
+  /** 自动配乐用对齐小节的循环版，点播保留完整前奏、收尾。 */
+  readonly loopUrl?: string;
 }
 
 export const BGM_CATALOG: readonly BgmTrackMeta[] = [
@@ -267,6 +277,76 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     oneShot: true,
   },
   {
+    id: 'defeat',
+    title: '余烬未寒',
+    subtitle: 'After the Rout',
+    category: '场景配乐',
+    scene: '失败结算',
+    url: '/audio/bgm/bt_embers.mp3',
+    oneShot: true,
+    durationSec: 52.2,
+  },
+  {
+    id: 'briefing',
+    title: '灯下行军图',
+    subtitle: 'The Campaign Table',
+    category: '场景配乐',
+    scene: '主线选关与战前简报',
+    url: '/audio/bgm/bt_orders.mp3',
+    loopUrl: '/audio/bgm/bt_orders_loop.mp3',
+    durationSec: 112,
+  },
+  {
+    id: 'rogue:map',
+    title: '岔路小集',
+    subtitle: 'Market at the Fork',
+    category: '场景配乐',
+    scene: '肉鸽选路与商店',
+    url: '/audio/bgm/bt_forks.mp3',
+    loopUrl: '/audio/bgm/bt_forks_loop.mp3',
+    durationSec: 100.8,
+  },
+  {
+    id: 'rogue:boss',
+    title: '城门之下',
+    subtitle: 'Under the Portcullis',
+    category: '场景配乐',
+    scene: '主线大本营 · 肉鸽首领与层末会战',
+    url: '/audio/bgm/bt_gate.mp3',
+    loopUrl: '/audio/bgm/bt_gate_loop.mp3',
+    durationSec: 123,
+  },
+  {
+    id: 'containment',
+    title: '多出的脚步',
+    subtitle: 'An Extra Footfall',
+    category: '场景配乐',
+    scene: '收容 · 撤离与蜡',
+    url: '/audio/bgm/bt_wax.mp3',
+    loopUrl: '/audio/bgm/bt_wax_loop.mp3',
+    durationSec: 110,
+  },
+  {
+    id: 'dark:crossing',
+    title: '帝骸渡',
+    subtitle: 'Crossing the Ash Sea',
+    category: '场景配乐',
+    scene: '黑暗动乱 · 帝骸渡与暗影现身',
+    url: '/audio/bgm/bt_crossing.mp3',
+    loopUrl: '/audio/bgm/bt_crossing_loop.mp3',
+    durationSec: 125.65,
+  },
+  {
+    id: 'space:orbit',
+    title: '静海以北',
+    subtitle: 'North of Tranquility',
+    category: '场景配乐',
+    scene: '太空时代 · 月面与轨道站',
+    url: '/audio/bgm/bt_orbit.mp3',
+    loopUrl: '/audio/bgm/bt_orbit_loop.mp3',
+    durationSec: 125,
+  },
+  {
     id: 'archive:chronicle',
     title: '铁壁棋局',
     subtitle: 'Chronicle of the Keep',
@@ -288,26 +368,16 @@ export function getBgmTrackMeta(id: BgmTrackId | null): BgmTrackMeta | undefined
 }
 
 function trackUrl(id: BgmTrackId): string | undefined {
-  if (id === 'title') return TITLE_THEME_TRACK;
-  if (id === 'expedition') return EXPEDITION_DORIAN_TRACK;
-  if (id === 'cultivation:1') return CULTIVATION_MORTAL_TRACK;
-  if (id === 'cultivation:2') return CULTIVATION_ASCEND_TRACK;
-  if (id === 'fantasy:1') return FANTASY_ARCANE_TRACK;
-  if (id === 'hero:debut') return HERO_DEBUT_TRACK;
-  if (id === 'city:fall') return CITY_FALL_TRACK;
-  if (id === 'victory') return GRAND_STRATEGY_TRACK;
-  if (id === 'musou:final') return MUSOU_FINAL_WAVE_TRACK;
-  if (id === 'archive:chronicle') return CHRONICLE_MEDIEVAL_TRACK;
-  if (id.startsWith('iron-dawn:')) {
-    const era = Number(id.slice(10));
-    return IRON_DAWN_TRACKS[clampEra(era)];
-  }
-  const era = Number(id.slice(4));
-  return ERA_TRACKS[clampEra(era)];
+  const meta = getBgmTrackMeta(id);
+  return manualTrack ? meta?.url : meta?.loopUrl ?? meta?.url;
 }
 
 function isOneShotTrack(id: BgmTrackId): boolean {
-  return id === 'hero:debut' || id === 'city:fall' || id === 'victory';
+  return getBgmTrackMeta(id)?.oneShot === true;
+}
+
+function isResultTrack(id: BgmTrackId | null): boolean {
+  return id === 'victory' || id === 'defeat';
 }
 
 function isCrownOfAshTrack(id: BgmTrackId | null): boolean {
@@ -439,13 +509,51 @@ function hasFantasyExpansion(state: GameState): boolean {
   return exps.some((id) => id === 'fantasy' || id.startsWith('fantasy-'));
 }
 
+/** 场景切换只读本机已知的信息。轨道视角须停留一段时间，快速查看不切歌。 */
+type SceneId = 'title' | 'expedition' | 'briefing' | 'rogue:map' | 'victory' | 'defeat';
+
+export interface BgmContext {
+  expedition?: boolean;
+  boss?: boolean;
+  space?: boolean;
+  /** 来自 playerView 的可见兵种，绝不使用未裁剪的暗影覆盖层。 */
+  shadowVisible?: boolean;
+  /** 搜打撤、肉鸽自行结算，不把清场、主动撤离当成普通胜负。 */
+  customResult?: boolean;
+}
+
+export function battleResultTrack(state: GameState, owner?: PlayerId | null): 'victory' | 'defeat' | null {
+  if (!state.winner || !owner || state.config.godMode) return null;
+  return sameTeam(state, state.winner, owner) ? 'victory' : 'defeat';
+}
+
+export function hasVisibleShadow(viewState: GameState): boolean {
+  if (!viewState.config.expansionIds?.includes('dark-turmoil')) return false;
+  return viewState.units.some(u => u.hp > 0 && viewState.unitTypes[u.type]?.traits?.['dark-turmoil:shadow'] !== undefined);
+}
+
+function dedicatedBattleTrack(state: GameState, opts?: BgmContext): BgmTrackId | null {
+  const level = state.config.level?.id;
+  if (isMusouFinalWave(state)) return 'musou:final';
+  if (level === 'level:containment-01-evac' || level === 'level:containment-02-wax') return 'containment';
+  if (opts?.boss || level === 'level:main-ch2-stronghold') return 'rogue:boss';
+  // 帝骸渡在公开剧情揭幕后切歌。其他战役只依据已看到的暗影兵。
+  const dark = level === 'level:bone-sea'
+    ? state.levelState?.fired?.includes('dark-closing')
+    : opts?.shadowVisible;
+  if (dark) return 'dark:crossing';
+  if (opts?.space) return 'space:orbit';
+  return null;
+}
+
 /** 构造当前对局的水平轮换曲池（未开修真/奇想时为单曲循环；开启扩展时按 32 小节周期平滑轮换变奏） */
 export function bgmRotationForState(
   state: GameState,
   owner?: PlayerId | null,
-  opts?: { expedition?: boolean },
+  opts?: BgmContext,
 ): BgmTrackId[] {
-  if (isMusouFinalWave(state)) return ['musou:final'];
+  const special = dedicatedBattleTrack(state, opts);
+  if (special) return [special];
   if (opts?.expedition || isExpeditionBattle(state)) {
     return [`iron-dawn:${expeditionEraForBgm(state, owner)}`];
   }
@@ -462,9 +570,10 @@ export function bgmRotationForState(
 export function bgmTrackForState(
   state: GameState,
   owner?: PlayerId | null,
-  opts?: { expedition?: boolean },
+  opts?: BgmContext,
 ): BgmTrackId {
-  return bgmRotationForState(state, owner, opts)[0]!;
+  const result = opts?.customResult ? null : battleResultTrack(state, owner);
+  return result ?? bgmRotationForState(state, owner, opts)[0]!;
 }
 
 function canPlayAudio(): boolean {
@@ -491,7 +600,10 @@ let heroHadBefore = false;
 let heroDebutPlayed = false;
 let prevFallenCities = 0;
 let cityFallPlayed = false;
-let victoryPlayed = false;
+let inOrbit = false;
+let orbitTimer: number | null = null;
+let darkRevealed = false;
+let activeManual = false;
 let heroLastTurn = -1;
 let manualTrack: BgmTrackId | null = null;
 let manualMode: 'loop' | 'list' = 'loop';
@@ -519,7 +631,7 @@ export function subscribeBgm(fn: () => void): () => void {
 
 function finishOneShot(audio?: HTMLAudioElement): void {
   if (!oneShotActive) return;
-  if (audio && activeAudio !== audio) return;
+  if (audio && (activeAudio !== audio || pendingAudio)) return;
   oneShotActive = false;
   const resume = returnTrack;
   returnTrack = null;
@@ -531,7 +643,7 @@ function finishOneShot(audio?: HTMLAudioElement): void {
 }
 
 function advanceManualList(audio?: HTMLAudioElement): void {
-  if (!manualTrack || manualMode !== 'list') return;
+  if (!manualTrack || manualMode !== 'list' || pendingAudio) return;
   if (audio && activeAudio !== audio) return;
   const idx = BGM_CATALOG.findIndex((t) => t.id === manualTrack);
   const next = BGM_CATALOG[(idx + 1) % BGM_CATALOG.length]!;
@@ -542,10 +654,11 @@ function advanceManualList(audio?: HTMLAudioElement): void {
 }
 
 function advanceAutoRotation(audio?: HTMLAudioElement): void {
-  if (manualTrack || oneShotActive || autoRotation.length <= 1) return;
+  if (manualTrack || oneShotActive || inOrbit || pendingAudio || autoRotation.length <= 1) return;
   if (audio && activeAudio !== audio) return;
   autoRotationIdx = (autoRotationIdx + 1) % autoRotation.length;
   const next = autoRotation[autoRotationIdx]!;
+  groundTrack = next;
   lastAutoTrack = next;
   targetTrack = next;
   if (bgmVolume > 0.001 && !userPaused) {
@@ -566,6 +679,7 @@ function disposeAudio(el: HTMLAudioElement | null): void {
 
 function clearPending(): void {
   if (pendingAudio) {
+    ++switchSeq;
     disposeAudio(pendingAudio);
     pendingAudio = null;
   }
@@ -600,7 +714,7 @@ function ensureGestureUnlock(): void {
 function onUserGesture(): void {
   removeGestureUnlock();
   if (bgmVolume <= 0.001 || userPaused || !targetTrack) return;
-  if (activeAudio && activeTrack === targetTrack && !activeAudio.error) {
+  if (activeAudio && activeManual === Boolean(manualTrack) && activeTrack === targetTrack && !activeAudio.error) {
     if (activeAudio.paused || activeAudio.volume <= 0.001) {
       activeAudio.volume = bgmVolume;
       void activeAudio.play()
@@ -619,7 +733,7 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
 
   const isRotating = !manualTrack && !isOneShotTrack(trackId) && autoRotation.length > 1 && autoRotation.includes(trackId);
 
-  if (!opts?.forceRestart && activeTrack === trackId && activeAudio && !activeAudio.error) {
+  if (!opts?.forceRestart && activeManual === Boolean(manualTrack) && activeTrack === trackId && activeAudio && !activeAudio.error) {
     clearPending();
     activeAudio.loop = manualTrack ? manualMode === 'loop' : !isOneShotTrack(trackId) && !isRotating;
     if (bgmVolume > 0.001 && !userPaused) {
@@ -641,8 +755,8 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
     return;
   }
 
-  const seq = ++switchSeq;
   clearPending();
+  const seq = ++switchSeq;
 
   if (bgmVolume <= 0.001 || userPaused) {
     return;
@@ -654,7 +768,7 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
   next.preload = 'auto';
   next.volume = activeAudio && !activeAudio.paused ? 0 : bgmVolume;
 
-  if (oneShot) {
+  if (oneShot && !isResultTrack(trackId)) {
     const onTimeUpdate = (): void => {
       if (activeAudio !== next || !oneShotActive) return;
       if (
@@ -715,7 +829,7 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
     playPromise
       .then(() => {
         // 若缓冲期间已经切到更新的曲目或已静音/暂停，直接丢弃过期音轨
-        if (seq !== switchSeq || bgmVolume <= 0.001 || userPaused) {
+        if (seq !== switchSeq || pendingAudio !== next || bgmVolume <= 0.001 || userPaused) {
           disposeAudio(next);
           if (pendingAudio === next) {
             pendingAudio = null;
@@ -731,6 +845,7 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
         const prev = activeAudio;
         activeAudio = next;
         activeTrack = trackId;
+        activeManual = Boolean(manualTrack);
 
         if (!prev || prev === next || prev.paused || prev.volume <= 0.001) {
           if (prev && prev !== next) disposeAudio(prev);
@@ -739,12 +854,13 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
           return;
         }
 
-        // 1.4 秒等功率交叉淡化，实现平滑切歌
+        // 结算尽快让位给报捷或低弦前奏，其余场景沿用时代曲的淡化速度。
+        const fadeMs = isResultTrack(trackId) ? 620 : CROSSFADE_MS;
         fadingOutAudio = prev;
         const startVolume = prev.volume;
         const t0 = performance.now();
         fadeTimer = window.setInterval(() => {
-          const p = Math.min(1, (performance.now() - t0) / CROSSFADE_MS);
+          const p = Math.min(1, (performance.now() - t0) / fadeMs);
           const fadeIn = Math.sin(p * Math.PI * 0.5);
           const fadeOut = Math.cos(p * Math.PI * 0.5);
           if (activeAudio === next) next.volume = Math.min(1, Math.max(0, bgmVolume * fadeIn));
@@ -769,13 +885,16 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
 
 function syncBgmTrack(trackId: BgmTrackId): void {
   if (!canPlayAudio()) return;
+  if (targetTrack === trackId && (userPaused || bgmVolume <= 0.001)) return;
   targetTrack = trackId;
   if (bgmVolume <= 0.001 || userPaused) {
     notifyBgm();
     return;
   }
-  if (activeTrack === trackId && activeAudio && !activeAudio.error) {
-    if (activeAudio.paused) {
+  if (activeTrack === trackId && activeAudio && !activeAudio.error && !activeManual) {
+    // 快速切回旧场景时，废弃仍在加载的新歌，防止它迟到后抢播。
+    if (pendingAudio) clearPending();
+    if (activeAudio.paused && !(activeAudio.ended && isResultTrack(trackId))) {
       activeAudio.volume = bgmVolume;
       void activeAudio.play()
         .then(() => notifyBgm())
@@ -796,118 +915,128 @@ export function syncBgmEra(era: number): void {
   syncBgmTrack(id);
 }
 
-/** 切换为首页主题配乐（圆号独奏主题曲，进入对局后由 syncBgmForState 平滑交叉淡化切走） */
+function cancelOrbit(): void {
+  if (orbitTimer !== null) window.clearTimeout(orbitTimer);
+  orbitTimer = null;
+  inOrbit = false;
+}
+
+function clearEvent(): void {
+  returnTrack = null;
+  oneShotActive = false;
+}
+
+/** 换局时即使沿用相同种子也要重置一次性事件。 */
+export function resetMatchBgm(): void {
+  cancelOrbit();
+  heroMatchKey = null;
+  darkRevealed = false;
+  clearEvent();
+  autoRotation = [];
+  autoRotationIdx = 0;
+}
+
+export function syncBgmScene(id: SceneId): void {
+  cancelOrbit();
+  autoRotation = [];
+  autoRotationIdx = 0;
+  clearEvent();
+  lastAutoTrack = id;
+  if (!manualTrack) syncBgmTrack(id);
+}
+
 export function syncBgmTitle(): void {
-  autoRotation = [];
-  autoRotationIdx = 0;
-  lastAutoTrack = 'title';
-  oneShotActive = false;
-  returnTrack = null;
-  if (manualTrack) return;
-  syncBgmTrack('title');
+  syncBgmScene('title');
 }
 
-/** 切换为远征营地与行军整备配乐（D 多利亚古调式无缝循环） */
 export function syncBgmExpedition(): void {
-  autoRotation = [];
-  autoRotationIdx = 0;
-  lastAutoTrack = 'expedition';
-  oneShotActive = false;
-  returnTrack = null;
-  if (manualTrack) return;
-  syncBgmTrack('expedition');
+  syncBgmScene('expedition');
 }
 
-/**
- * 同步当前对局状态对应的背景音乐：
- * - 无双模式最后一波自动切为决战曲（最高优先级）；
- * - 对局胜利、本局首次破城或首个英雄单位首次登场时，一次性播放对应事件战歌，播完后平滑交叉淡化切回；
- * - 开启修真/奇想扩展时，按 32 小节周期在当前时代曲与扩展变奏曲之间水平轮换（同为 102 BPM · C 小调）；
- * - 其余按时代同拍变奏切曲。
- */
+/** 延迟切歌时总是取最新地面曲目。计时器不持有地图，也不依赖下一次棋盘重绘。 */
+let groundTrack: BgmTrackId = 'era:1';
+function updateOrbit(space: boolean): void {
+  if (!canPlayAudio()) return;
+  if (space === inOrbit) {
+    if (orbitTimer !== null) window.clearTimeout(orbitTimer);
+    orbitTimer = null;
+    return;
+  }
+  if (orbitTimer !== null) return;
+  orbitTimer = window.setTimeout(() => {
+    orbitTimer = null;
+    inOrbit = space;
+    clearEvent();
+    lastAutoTrack = inOrbit ? 'space:orbit' : groundTrack;
+    if (!manualTrack) syncBgmTrack(lastAutoTrack);
+  }, 3000);
+}
+
+/** 优先级为结算、专属战场、一次性事件、时代轮换。手动点播只更新后备曲。 */
 export function syncBgmForState(
   state: GameState,
   owner?: PlayerId | null,
-  opts?: { expedition?: boolean },
+  opts?: BgmContext,
 ): void {
-  const pool = bgmRotationForState(state, owner, opts);
   const matchKey = `${state.seed}:${state.config.level?.id ?? ''}:${state.config.startEra ?? 1}`;
   const hasHero = hasHeroUnit(state);
   const fallenNow = fallenCityCount(state);
-  const isNewMatch = heroMatchKey !== matchKey || (state.turn < heroLastTurn && !hasHero && fallenNow === 0);
-  if (isNewMatch) {
+  if (heroMatchKey !== matchKey || (state.turn < heroLastTurn && !hasHero && fallenNow === 0)) {
+    resetMatchBgm();
     heroMatchKey = matchKey;
     heroHadBefore = hasHero;
     heroDebutPlayed = hasHero;
     prevFallenCities = fallenNow;
     cityFallPlayed = state.turn > 1 && fallenNow > 0;
-    victoryPlayed = Boolean(state.winner);
-    autoRotationIdx = 0;
-    if (oneShotActive) {
-      oneShotActive = false;
-      returnTrack = null;
-    }
   }
   heroLastTurn = state.turn;
-
-  autoRotation = pool.length > 1 ? pool : [];
-  if (autoRotation.length > 1) {
-    autoRotationIdx = autoRotationIdx % autoRotation.length;
-  } else {
-    autoRotationIdx = 0;
+  const result = opts?.customResult ? null : battleResultTrack(state, owner);
+  if (result) {
+    syncBgmScene(result);
+    return;
   }
-  const baseTrack = autoRotation.length > 1 ? autoRotation[autoRotationIdx]! : pool[0]!;
+
+  // 看见过的威胁不随视野来回揭开或敌人短暂消失而反复奏响。
+  darkRevealed ||= !!opts?.shadowVisible;
+  const ground = { ...opts, shadowVisible: darkRevealed, space: false };
+  const pool = bgmRotationForState(state, owner, ground);
+  autoRotation = pool.length > 1 ? pool : [];
+  autoRotationIdx %= pool.length;
+  groundTrack = pool[autoRotationIdx]!;
+  const dedicated = groundTrack === 'musou:final' || groundTrack === 'rogue:boss' ||
+    groundTrack === 'containment' || groundTrack === 'dark:crossing';
+  if (dedicated) cancelOrbit();
+  else updateOrbit(Boolean(opts?.space));
+  const baseTrack = inOrbit ? 'space:orbit' : groundTrack;
   lastAutoTrack = baseTrack;
 
-  const isVictory = Boolean(state.winner && (!owner || state.winner === owner));
-  if (!victoryPlayed && isVictory) {
-    victoryPlayed = true;
-    if (!manualTrack) {
+  let event: BgmTrackId | null = null;
+  if (!cityFallPlayed && fallenNow > prevFallenCities) {
+    cityFallPlayed = true;
+    event = 'city:fall';
+  }
+  prevFallenCities = Math.max(prevFallenCities, fallenNow);
+  if (!heroDebutPlayed && !heroHadBefore && hasHero) {
+    heroDebutPlayed = true;
+    event ??= 'hero:debut';
+  }
+  heroHadBefore ||= hasHero;
+
+  if (manualTrack) return;
+  if (dedicated || inOrbit || state.winner) {
+    clearEvent();
+  } else {
+    if (event) {
       oneShotActive = true;
       returnTrack = baseTrack;
-      syncBgmTrack('victory');
+      syncBgmTrack(event);
+      return;
+    }
+    if (oneShotActive) {
+      returnTrack = baseTrack;
       return;
     }
   }
-
-  let triggeredOneShot: BgmTrackId | null = null;
-
-  if (!cityFallPlayed && fallenNow > prevFallenCities) {
-    cityFallPlayed = true;
-    prevFallenCities = fallenNow;
-    triggeredOneShot = 'city:fall';
-  } else if (fallenNow > prevFallenCities) {
-    prevFallenCities = fallenNow;
-  }
-
-  if (!heroDebutPlayed && !heroHadBefore && hasHero) {
-    heroDebutPlayed = true;
-    heroHadBefore = true;
-    if (!triggeredOneShot) triggeredOneShot = 'hero:debut';
-  } else if (hasHero) {
-    heroHadBefore = true;
-  }
-
-  if (triggeredOneShot && baseTrack !== 'musou:final' && !manualTrack) {
-    oneShotActive = true;
-    returnTrack = baseTrack;
-    syncBgmTrack(triggeredOneShot);
-    return;
-  }
-
-  if (manualTrack) return;
-
-  if (oneShotActive) {
-    if (baseTrack === 'musou:final' && targetTrack !== 'victory') {
-      oneShotActive = false;
-      returnTrack = null;
-      syncBgmTrack(baseTrack);
-    } else {
-      returnTrack = baseTrack;
-    }
-    return;
-  }
-
   syncBgmTrack(baseTrack);
 }
 
@@ -926,7 +1055,7 @@ export function playBgmManual(trackId: BgmTrackId): void {
     notifyBgm();
     return;
   }
-  startTrack(trackId, { forceRestart: activeTrack !== trackId });
+  startTrack(trackId, { forceRestart: activeTrack !== trackId || !activeManual });
   notifyBgm();
 }
 
@@ -938,7 +1067,7 @@ export function resumeAutoBgm(): void {
   const fallback = lastAutoTrack ?? 'title';
   targetTrack = fallback;
   if (canPlayAudio() && bgmVolume > 0.001) {
-    startTrack(fallback);
+    startTrack(fallback, { forceRestart: true });
   }
   notifyBgm();
 }
@@ -951,7 +1080,7 @@ export function toggleBgmPause(): boolean {
     setBgmVolume(DEFAULT_BGM_VOLUME);
     return true;
   }
-  if (!activeAudio) {
+  if (!activeAudio || (userPaused && (activeTrack !== targetTrack || activeManual !== Boolean(manualTrack)))) {
     userPaused = false;
     const id = manualTrack ?? targetTrack ?? lastAutoTrack ?? 'title';
     targetTrack = id;
@@ -1052,7 +1181,11 @@ export function setBgmVolume(volume: number): void {
     finishOneShot(activeAudio);
     return;
   }
-  if (activeAudio && activeTrack === (targetTrack ?? activeTrack) && !activeAudio.error) {
+  if (activeAudio && activeManual === Boolean(manualTrack) && activeTrack === (targetTrack ?? activeTrack) && !activeAudio.error) {
+    if (activeAudio.ended && !manualTrack && isResultTrack(activeTrack)) {
+      notifyBgm();
+      return;
+    }
     activeAudio.volume = bgmVolume;
     if (activeAudio.paused) {
       void activeAudio.play()
