@@ -1,5 +1,6 @@
 import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
+import { paintActivity, paintCellMark, unitActivity, type UnitActivity } from './tactical-marks.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
@@ -4294,6 +4295,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     } catch { /* 读不到像素（跨域/安全）→ 放弃着色 */ }
   }
 
+  // 同一份玩家视图里转镜头、播放待机都不改变行动力。每个己方棋子只查一次光环，
+  // 下一份视图即使复用了旧 Unit 对象也要重算，其他单位的移动同样能改变光环。
+  const activities = new Map<Unit, UnitActivity>();
+  function activityFor(state: GameState, unit: Unit): UnitActivity {
+    const known = activities.get(unit);
+    if (known) return known;
+    const activity = unitActivity(state, unit);
+    activities.set(unit, activity);
+    return activity;
+  }
+
   function paintUnit(
     ctx: CanvasRenderingContext2D,
     unit: Unit,
@@ -4360,8 +4372,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     };
     const isMine = me !== undefined && unit.owner === me;
-    const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
-    const dim = !attack && !reaction && isMine && spent && !selected && !target;
+    const activity = isMine ? activityFor(state, unit) : 'ready';
+    const dim = !attack && !reaction && activity === 'done' && !selected && !target;
 
     /*
      * 雕像美术（2026-12-17）：单位级 `custom['statue:artId']` 优先于兵种级 artId；
@@ -4420,8 +4432,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         target,
         dim,
         isMine,
-        spent,
-        moved: unit.moved,
+        activity,
         airborne,
         scale: pScale * artScale,
         fitToCell: cam.topDown ? BASE_SCALE * artScale : undefined,
@@ -4557,13 +4568,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.fillStyle = dim ? '#969081' : teams[unit.owner];
     ctx.fillRect(bx - 8, by - 26, 16, 2);
 
-    // 己方可行动状态小圆点（绿 = 可走可打，橙 = 已走仍可打）
-    if (isMine && !spent) {
-      ctx.fillStyle = unit.moved ? '#d48b2c' : '#4a9a5e';
-      ctx.beginPath();
-      ctx.arc(bx + 9.5, by - 24.5, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    if (isMine) paintActivity(ctx, bx + 9.5, by - 24.5, activity);
 
     // 兵种汉字
     ctx.fillStyle = dim ? '#585850' : '#262a22';
@@ -4678,9 +4683,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     still: Map<AngledUnitOutline, UnitStamp>;
     outlines: Map<Unit, AngledUnitOutline>;
     trees: Map<string, HTMLCanvasElement>;
+    fog?: { direction: number; heights: Map<number, number>; alphas: Map<number, number> };
+    terrain?: GameState;
     art: number;
   } | undefined;
   let scrollUntil = 0;
+  let interactionUntil = 0;
+
+  // 悬停按已有的落点面定位，点兵和缩放优先保留焦点附近的呼吸动作。
+  // 镜头拖动仍直接复用整帧，停手后按当前时刻恢复，不补算跳过的动作。
+  function interactionFocus(area?: FaceBounds): FaceBounds | undefined {
+    if (!interactionUntil || !idleBounds.length || performance.now() >= interactionUntil) return;
+    const idx = hoverCell ? hoverCell.y * grid.w + hoverCell.x : -1;
+    const selected = latest?.ui?.selectedId;
+    const site = cityWalkSurfaces.get(idx) ?? cellSurfaces.get(idx) ?? (selected ? unitSymbols.get(selected)?.at : undefined);
+    const box = site ? bounds(site.points) : area ?? viewportBounds(0) ?? { l: 0, r: scene.w, t: 0, b: scene.h };
+    const x = (box.l + box.r) / 2, y = (box.t + box.b) / 2, radius = 4 * BASE_SCALE;
+    return { l: x - radius, r: x + radius, t: y - radius, b: y + radius };
+  }
+
+  function prioritizeInteraction(): void {
+    interactionUntil = performance.now() + 190;
+  }
   let citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
   let faceBoxes: FaceBounds[] = [];
@@ -5056,7 +5080,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
     frameTimeSec = timeSec;
     idleTime = idleBounds.length && uiMotionAllowed(canvas) ? timeSec : undefined;
-    idleBudget.start(snapshot ? undefined : idleBounds, area);
+    idleBudget.start(snapshot ? undefined : idleBounds, area, snapshot ? undefined : interactionFocus(area));
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     if (area) {
@@ -5451,7 +5475,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (aim.has(i)) polygon(ctx, tint.points, '#d6504b54', '#9f302d');
         if (marquee.has(i)) polygon(ctx, tint.points, '#4983c743', '#254d96', 1.8);
         if (tutorial.has(i)) polygon(ctx, tint.points, '#f3c35930', '#bd760d', 2.2);
-        if (gold <= 0) return;
+        if (gold <= 0) {
+          if ((moves.has(i) || threats.has(i)) && !aim.has(i) && !places.has(i)) {
+            const x = tint.x + 0.5, y = tint.y + 0.5;
+            const [px, py] = project(x, y, tint.z + 0.5);
+            paintCellMark(ctx, px, py, 3 * perspAt(x, y, tint.z), moves.has(i));
+          }
+          return;
+        }
         const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
         ctx.fillStyle = 'rgba(255,248,224,0.92)';
         ctx.strokeStyle = '#9e7628';
@@ -5612,6 +5643,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     else delete canvas.dataset.terrainRelief;
     if (camera) cam = clampAngledCamera(camera);
     canvas.dataset.projection = cam.topDown ? 'flat' : 'angled';
+    if (latest?.view === view && (latest.ui?.boardZoom !== ui?.boardZoom || latest.ui?.selectedId !== ui?.selectedId)) {
+      prioritizeInteraction();
+    }
+    if (latest?.view !== view) activities.clear();
     latest = { view, ui };
     captureMotionEffects(view, ui);
     const nowSec = typeof performance !== 'undefined' ? (performance.now() - animOrigin) / 1000 : 0;
@@ -5702,15 +5737,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 判据只看这座城本身露不露面：任一格可见、或有记忆，就算"会被画出来"。
      * 完全没露过面的城照旧立幕——不能靠这条把视野外的信息漏出去。
      */
-    const drawnCityCells = cityCellsDrawnInFog(
-      state.cities, view.rememberedCities, visible, grid.w, view.terrainHidden,
-    );
-
-    // 预计算浓雾蔽野未知格的「暗幕高墙」高度与前沿防遮挡半透明度（两级缓降，避免前景高墙挡住身后棋子）
-    blackoutHeights = new Map<number, number>();
-    const blackoutAlphas = new Map<number, number>();
-    if (view.terrainHidden) {
-      const dirs: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    // 相邻格的 camForward 差只由偏移和朝向决定。连续拖转时，只有跨过四个方向中
+    // 任一个的前沿阈值才需要重算两级雾墙。这里只复用高度和透明度，投影、遮挡和命中面仍逐帧绘制。
+    const dirs: ReadonlyArray<readonly [number, number, boolean]> = [
+      [1, 0, metrics.sinY < -0.35], [-1, 0, metrics.sinY > 0.35],
+      [0, 1, metrics.cosY < -0.35], [0, -1, metrics.cosY > 0.35],
+    ];
+    const direction = dirs.reduce((mask, [, , front], i) => front ? mask | (1 << i) : mask, 0);
+    const reuse = grid.w * grid.h > 1024 ? orbitSymbols : undefined;
+    const fog = reuse?.fog?.direction === direction ? reuse.fog : undefined;
+    blackoutHeights = fog?.heights ?? new Map<number, number>();
+    const blackoutAlphas = fog?.alphas ?? new Map<number, number>();
+    if (view.terrainHidden && !fog) {
+      const drawnCityCells = cityCellsDrawnInFog(
+        state.cities, view.rememberedCities, visible, grid.w, view.terrainHidden,
+      );
+      if (reuse) reuse.fog = { direction, heights: blackoutHeights, alphas: blackoutAlphas };
       const front1 = new Set<number>();
       for (let y = 0; y < grid.h; y++) {
         for (let x = 0; x < grid.w; x++) {
@@ -5719,15 +5761,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           if (drawnCityCells.has(idxCell)) continue;
           let nearExplored = false;
           let frontOfVisible = false;
-          const myFwd = camForward(x + 0.5, y + 0.5);
-          for (const [dx, dy] of dirs) {
+          for (const [dx, dy, front] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
             if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) continue;
             const ni = ny * grid.w + nx;
             if (visible.has(ni) || view.rememberedTiles.has(ni)) {
               nearExplored = true;
-              if (visible.has(ni) && myFwd > camForward(nx + 0.5, ny + 0.5) + 0.35) {
+              if (visible.has(ni) && front) {
                 frontOfVisible = true;
               }
             }
@@ -5750,13 +5791,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (front1.has(idxCell)) continue;
         const x = idxCell % grid.w;
         const y = Math.floor(idxCell / grid.w);
-        const myFwd = camForward(x + 0.5, y + 0.5);
-        for (const [dx, dy] of dirs) {
+        for (const [dx, dy, front] of dirs) {
           const nx = x + dx;
           const ny = y + dy;
           if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) continue;
           const ni = ny * grid.w + nx;
-          if (front1.has(ni) && myFwd > camForward(nx + 0.5, ny + 0.5) + 0.35) {
+          if (front1.has(ni) && front) {
             blackoutHeights.set(idxCell, BLACKOUT_FRONT2_Z);
             blackoutAlphas.set(idxCell, 0.84);
             break;
@@ -5768,14 +5808,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const bedAt = (i: number) => view.terrainHidden && !visible.has(i)
       ? view.rememberedTiles.get(i) ?? 'void'
       : grid.tiles[i]?.terrain;
-    const tiles = view.terrainHidden || grid.tiles.some(bridgeAt)
+    const tiles = reuse?.terrain?.tiles ?? (view.terrainHidden || grid.tiles.some(bridgeAt)
       ? grid.tiles.map((tile, i) => {
           const bed = bedAt(i) ?? 'void';
           const surface = bed !== 'void' && (!view.terrainHidden || visible.has(i)) && bridgeAt(tile) ? 'bridge' : bed;
           return surface === tile.terrain ? tile : { ...tile, terrain: surface };
         })
-      : grid.tiles;
-    const terrain = grid === state && tiles === grid.tiles ? state : { ...state, w: grid.w, h: grid.h, tiles };
+      : grid.tiles);
+    const terrain = reuse?.terrain ?? (grid === state && tiles === grid.tiles ? state : { ...state, w: grid.w, h: grid.h, tiles });
+    if (reuse) reuse.terrain = terrain;
     paintedState = terrain;
     waterGridInStatic = useLayerCache && cacheGround && waterMotionAllowed(terrain);
     const marksByCell = new Map<number, Array<{ owner: string }>>();
@@ -6503,6 +6544,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     refreshMotion,
     noteScroll(): void {
       scrollUntil = performance.now() + 100;
+      prioritizeInteraction();
       // 快速平移后把下一帧的更新留给新视口，避免旧视口中排队的姿态占用名额。
       idleBudget.start();
       // 只有快速拖出已画范围才需要补全预览。之后无论滑到哪里都不再重启这次细化。
@@ -6521,7 +6563,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       clearWaterBase();
       orbitSymbols = undefined;
       unitOutlines.clear();
+      activities.clear();
       latest = undefined;
+      scrollUntil = interactionUntil = 0;
       pendingDraw = undefined;
       effectView = undefined;
       marching = undefined;
@@ -6585,6 +6629,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     setHover(cell: Cell | null): void {
       if (hoverCell?.x === cell?.x && hoverCell?.y === cell?.y) return;
       hoverCell = cell ? { x: cell.x, y: cell.y } : null;
+      if (cell) prioritizeInteraction();
       if (!paintedState || canvas.hidden) return;
       if (staticCtx) {
         queueCanvasFrame();

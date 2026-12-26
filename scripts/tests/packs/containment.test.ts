@@ -964,7 +964,7 @@ export function runContainmentArtPlacement() {
       },
       set(_t, k, v) { if (k === 'fillStyle') fill = v; return true; },
     });
-    paintAngledUnit(ctx, { typeId: id, owner: 'A', hp: 20, maxHp: 20, selected: false, target: false, dim: false, isMine: true, spent: false, moved: false, airborne: false, scale, x, y, facing, unit: { custom: {} }, time: 0 });
+    paintAngledUnit(ctx, { typeId: id, owner: 'A', hp: 20, maxHp: 20, selected: false, target: false, dim: false, isMine: true, activity: 'ready', airborne: false, scale, x, y, facing, unit: { custom: {} }, time: 0 });
     return pts.filter((p) => !String(p.fill).startsWith('rgba('));
   }
 

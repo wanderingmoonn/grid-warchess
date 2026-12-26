@@ -64,6 +64,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh3TwoCities: LevelDef = {
   id: 'level:main-ch3-two-cities',
@@ -476,14 +477,13 @@ export const mainCh3TwoCities: LevelDef = {
    * `up4-wave` 与 `up4-wave-chain` 两条事件）。
    *
    * 原来第二星是自动兜底的"精兵少损"，被它替换。
-   * 第一、三星沿用兜底给这一关的：速战速决 36 手 / 铁壁强敌。
+   * 第一星限制总回合，第三星强化敌军。两星都允许玩家升级。
    */
   challenges: [
     {
       id: 'twocities-fast',
       title: '速战速决',
-      desc: '在 60 次行动内取胜',
-      check: { kind: 'maxTurns', max: 60 },
+      ...winByTurn(60),
     },
     {
       id: 'twocities-chain',

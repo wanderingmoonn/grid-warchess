@@ -195,7 +195,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 4,
     maxHp: 32,
     range: 4,
-    vision: 6,
+    vision: 7,
     autoAttack: true,
   },
   {
@@ -211,7 +211,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 3,
     maxHp: 45,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -229,7 +229,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 5,
     maxHp: 75,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
 
@@ -461,7 +461,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     armor: 9,
     maxHp: 60,
     range: 3,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
   },
   {
@@ -478,7 +478,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     armor: 8,
     maxHp: 80,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1032,7 +1032,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     armor: 11,
     maxHp: 70,
     range: 4,
-    vision: 5,
+    vision: 6,
     splash: 1,
     autoAttack: true,
   },
@@ -1049,7 +1049,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     armor: 6,
     maxHp: 50,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1066,7 +1066,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     armor: 10,
     maxHp: 110,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1302,7 +1302,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 60,
     range: 4,
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 4,
+    vision: 5,
     burst: 3,
     autoAttack: true,
   },
@@ -1319,7 +1319,7 @@ const INDUSTRY: UnitTypeDef[] = [
     armor: 4,
     maxHp: 40,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1336,7 +1336,7 @@ const INDUSTRY: UnitTypeDef[] = [
     armor: 14,
     maxHp: 150,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1352,7 +1352,7 @@ const INDUSTRY: UnitTypeDef[] = [
     armor: 7,
     maxHp: 55,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { city: 34, plain: 16, hill: 10, forest: 8 },
   },
   {
@@ -1477,7 +1477,7 @@ const MODERN: UnitTypeDef[] = [
     armor: 10,
     maxHp: 70,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1494,7 +1494,7 @@ const MODERN: UnitTypeDef[] = [
     armor: 18,
     maxHp: 200,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1511,7 +1511,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 90,
     range: 4,
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 4,
+    vision: 5,
     burst: 4,
     autoAttack: true,
   },

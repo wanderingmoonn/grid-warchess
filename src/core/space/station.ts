@@ -1042,7 +1042,7 @@ export const STATION_CORE: UnitTypeDef = {
   armor: 8,
   maxHp: 120,
   range: 0,
-  vision: 4,
+  vision: 5,
   footprint: 1,
   summonedOnly: true,
   /**
@@ -1095,7 +1095,7 @@ export const STATION_SOLAR: UnitTypeDef = {
   armor: 4,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1127,7 +1127,7 @@ export const STATION_LIFE: UnitTypeDef = {
   armor: 3,
   maxHp: 60,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1163,7 +1163,7 @@ export const STATION_REMOTE: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1188,7 +1188,7 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1213,7 +1213,7 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1238,7 +1238,7 @@ export const STATION_COMM: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1263,7 +1263,7 @@ export const STATION_THRUSTER: UnitTypeDef = {
   armor: 4,
   maxHp: 60,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1298,7 +1298,7 @@ export const STATION_CANNON: UnitTypeDef = {
   armor: 6,
   maxHp: 80,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   skills: [STATION_BOMBARD],
   /*
@@ -1330,7 +1330,7 @@ export const STATION_ARMOR: UnitTypeDef = {
   armor: 14,
   maxHp: 180,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1361,7 +1361,7 @@ export const STATION_HATCH: UnitTypeDef = {
   armor: 4,
   maxHp: 70,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   buildOn: ['deck'],
@@ -1405,7 +1405,7 @@ export const CARGO_POD: UnitTypeDef = {
   armor: POD_ARMOR,
   maxHp: POD_HP,
   range: 0,
-  vision: 0,
+  vision: 1,
   footprint: 1,
   summonedOnly: true,
   // 建筑默认挡路；货箱也一样（"建筑怎么处理货箱就这么处理"）
@@ -1430,7 +1430,7 @@ export const LANDING_PAD: UnitTypeDef = {
   armor: 4,
   maxHp: 100,
   range: 0,
-  vision: 3,
+  vision: 4,
   footprint: 2,
   /*
    * 白名单而不是"随便什么能站的地"：不给白名单时判据是 `passable`，

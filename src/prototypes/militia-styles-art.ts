@@ -8,6 +8,7 @@
  * - proto_militia_d：方案 D · 兵偶+纹章台座（2 人写实乡勇 + 斜切战术台座 + 前缘矛尖徽章）
  */
 
+import { paintActivity } from '../ui/tactical-marks.ts';
 import {
   getAngledUnitTeamPalette,
   registerAngledUnitArt,
@@ -80,7 +81,7 @@ function drawTacticalHud(
   opts: AngledUnitPaintOpts,
   barY = 4.6,
 ): void {
-  const { hp, maxHp, extraHp, isMine, spent, moved } = opts;
+  const { hp, maxHp, extraHp, isMine, activity } = opts;
   const barW = 19;
   const barH = 2.5;
   const barX = -barW / 2;
@@ -101,15 +102,7 @@ function drawTacticalHud(
     ctx.fillRect(barX, barY - 2.0, Math.min(barW, barW * (extraHp / Math.max(1, maxHp))), 1.4);
   }
 
-  if (isMine && !spent) {
-    ctx.beginPath();
-    ctx.arc(barX - 3.2, barY + barH / 2, 2.1, 0, Math.PI * 2);
-    ctx.fillStyle = moved ? '#de922c' : '#46a85d';
-    ctx.fill();
-    ctx.strokeStyle = '#fdfaf2';
-    ctx.lineWidth = 0.85;
-    ctx.stroke();
-  }
+  if (isMine) paintActivity(ctx, barX - 3.2, barY + barH / 2, activity);
 }
 
 /* =========================================================================

@@ -66,6 +66,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh4FirstContact: LevelDef = {
   id: 'level:main-ch4-contact',
@@ -186,8 +187,7 @@ export const mainCh4FirstContact: LevelDef = {
     {
       id: 'contact-fast',
       title: '速战速决',
-      desc: '在 14 次行动内取胜',
-      check: { kind: 'maxTurns', max: 14 },
+      ...winByTurn(14),
     },
     {
       id: 'contact-gunboat',

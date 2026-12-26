@@ -188,6 +188,8 @@
 }
 
 .board.has-board-canvas {
+  /* 触点落在画布外层。整图下角格可能比原圆角还小，圆角裁剪会吞掉四角的点击。 */
+  border-radius: 0;
   padding: 0;
   background: transparent;
   box-shadow: none;
@@ -200,7 +202,7 @@
  * `.board-compass` 是指北针（2026-12-07 加的）——**忘了加进这个列表就会
  * 被 `display:none` 吃掉**，而且看起来像"根本没生效"。
  */
-.board.has-board-canvas > :not(.angled-board, .combat-cues, .board-compass) {
+.board.has-board-canvas > :not(.angled-board, .combat-cues, .board-compass, .key-cursor, .key-cell-status) {
   display: none;
 }
 
@@ -1295,8 +1297,12 @@
   box-shadow: inset 0 0 0 1px rgba(47, 110, 168, 0.55);
 }
 
+.tile.reach:not(.aim, .placeable, .skill-threat)::after {
+  background-image: radial-gradient(circle closest-side, transparent 8%, #184b73 10% 17%, #fffdf4 18% 21%, transparent 23%);
+}
+
 .tile.reach-hover::after {
-  background: rgba(47, 110, 168, 0.52);
+  background-color: rgba(47, 110, 168, 0.52);
 }
 
 .tile.attackable::after {
@@ -1347,8 +1353,9 @@
 .tile.threat::after {
   background: repeating-linear-gradient(
     45deg,
-    rgba(198, 148, 46, 0.16) 0 4px,
-    rgba(198, 148, 46, 0) 4px 8px
+    rgba(95, 64, 20, 0.34) 0 2px,
+    rgba(255, 249, 218, 0.42) 2px 3px,
+    rgba(198, 148, 46, 0.06) 3px 8px
   );
   box-shadow: inset 0 0 0 1px rgba(198, 148, 46, 0.34);
 }
@@ -1824,4 +1831,49 @@ html[data-ui='modern'] .mm-toggle {
     bottom: 8px;
     padding: 4px;
   }
+}
+
+/* 键盘落点浮在地形和棋子之上，不接管鼠标命中。坐标固定随地图，避免随镜头方向反转。 */
+.key-cursor {
+  position: absolute;
+  z-index: 36;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  border: 2px solid #fffdf3;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px #14221e, inset 0 0 0 2px #14221e;
+  pointer-events: none;
+  color: transparent;
+}
+.key-cursor::before {
+  content: attr(data-label);
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, 5px);
+  color: #fffdf3;
+  background: #172d27;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.key-cell-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.board:has(.key-cursor:not([hidden])):focus { outline: none; }
+.title-screen button:focus-visible,
+.bc-box button:focus-visible,
+.tut-card button:focus-visible,
+#app button:focus-visible {
+  outline: 3px solid #163c67;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fffdf4;
 }

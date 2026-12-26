@@ -20,6 +20,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh2Stronghold: LevelDef = {
   id: 'level:main-ch2-stronghold',
@@ -349,8 +350,7 @@ export const mainCh2Stronghold: LevelDef = {
     {
       id: 'stronghold-fast',
       title: '速战速决',
-      desc: '在 32 次行动内取胜',
-      check: { kind: 'maxTurns', max: 32 },
+      ...winByTurn(32),
     },
     {
       id: 'stronghold-twins',

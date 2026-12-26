@@ -117,7 +117,7 @@ export function openOnlinePanel(host: OnlineHost): void {
       mask.innerHTML = `
         <div class="modal modal-narrow">
           <div class="modal-head">
-            <h2 class="modal-title-ico">${uiIcon('online')}联机 / 云存档</h2>
+            <h2 class="modal-title-ico">${uiIcon('online')}联机房间</h2>
             <p>把这一局存到网上，拿一个房间码。同学用手机输入这六个字符就能接着打。</p>
           </div>
           <div class="modal-body">
@@ -247,7 +247,8 @@ export function openOnlinePanel(host: OnlineHost): void {
             <div class="field-label">怎么走</div>
             <ul class="online-notes">
               <li>每步由服务器确认。等待方在回合交接时同步棋盘，也可点「刷新状态」查看最新局面。</li>
-              <li>不想接着打了可以退出房间，本机原来的对局还在。</li>
+              <li>房间和聊天保存在服务器。保留房间码和本机席位，方便下次返回。</li>
+              <li>切换设备前，请用存档槽导出本机棋局，用进度码备份章节与远征。</li>
             </ul>
           </section>
         </div>

@@ -24,6 +24,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 /** 骠骑兵开局位置：玩家一眼看见它从北边压下来 */
 export const MAIN_COUNTER_GUARD = { x: 3, y: 1 };
@@ -187,8 +188,7 @@ export const mainCounter: LevelDef = {
     {
       id: 'counter-fast',
       title: '速破铁骑',
-      desc: '在 14 次行动内击溃全部骑士',
-      check: { kind: 'maxTurns', max: 14 },
+      ...winByTurn(14, '击溃全部骑士'),
     },
     {
       id: 'counter-low-loss',

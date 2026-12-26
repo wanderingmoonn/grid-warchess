@@ -5,6 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
+import { openingObjective } from './core/level-objective.ts';
 import { installBetaStorageIsolation } from './core/beta-storage.ts';
 import { isBetaChannel } from './core/channel.ts';
 installBetaStorageIsolation();
@@ -53,7 +54,7 @@ import {
   restartRun,
   type RunState,
 } from './core/roguelike/run-state.ts';
-import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { initRunner, keepPlaying, updateActiveRaid, deployRosterAtCity, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
 import { pickUpItemDrops, pickUpFloorItemAt, isItemDrop } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
@@ -71,7 +72,7 @@ import {
 import { firstWaveTurn, bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
 import { acceptContract, claimContract, evaluateContracts, refreshProfileContract } from './core/roguelike/contracts.ts';
 import {
-  buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
+  buyRecruit, withStarterSquad, swapGearBetweenUnits, deploySquadForRaid, equipFromStash, healAllBarracks,
   moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, toggleProfileExpansion,
   unequipToStash, unlockUnitWithPermit,
 } from './core/roguelike/stash.ts';
@@ -177,6 +178,7 @@ import {
   renderActiveBoard,
   setAngledBoardHover,
 } from './ui/board.ts';
+import { bindBoardKeys } from './ui/board-keys.ts';
 import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
 import { renderBoardList } from './ui/board-list.ts';
 import { bindReplayFileInput } from './ui/replay-file-input.ts';
@@ -187,7 +189,7 @@ import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type Stor
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { clearedSet, earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
-import { describeIncoming, exportWholeSaveCode, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
+import { describeIncoming, describeProgressChange, exportWholeSaveCode, loadProgressBackup, mergeWholeSave, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode, clearedLevelIds } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -221,9 +223,14 @@ import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
-import { levelGoalDisplay } from './ui/level-goal-line.ts';
+import { fordPoints, levelGoalDisplay } from './ui/level-goal-line.ts';
+import { gridLabel } from './core/grid-label.ts';
+import { createRecoveryGuide } from './ui/campaign-choices.ts';
+import { campaignRuleDetail, campaignRuleName } from './core/campaign-economy.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
+import { battleIntel, battleMoments, type BattleMoment } from './core/battle-moments.ts';
+import { loadRecordPref } from './storage/record-detail.ts';
 import {
   newTimeline,
   noteAction,
@@ -250,9 +257,10 @@ import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { openEncyclopedia } from './ui/encyclopedia.ts';
-import { maybeShowContextTip } from './ui/context-tips.ts';
-import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
-import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
+import { hideContextTip, maybeShowContextTip } from './ui/context-tips.ts';
+import { loadManualDev, manualToolsAvailable, saveManualDev } from './ui/manual-dev.ts';
+import { autoReport } from './ui/diagnostics.ts';
+import { openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
   connectRoom,
@@ -294,8 +302,10 @@ import {
   currentSlot as storageCurrentSlot,
   exportTextOfSlot,
   listSlots,
+  decodeSlotText,
   migrateLegacySlots,
   readSlot,
+  resumableLocalSlot,
   rememberSlotRoom,
   setCurrentSlot as rememberCurrentSlot,
   setSlotName,
@@ -304,6 +314,7 @@ import {
   type SlotRecord,
   type SlotRoomInfo,
 } from './storage/save-slots.ts';
+import { clearLesson, loadLesson, saveLesson, type LessonCheckpoint } from './storage/lesson-checkpoint.ts';
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
@@ -396,7 +407,7 @@ appEl.innerHTML = `
         <div class="angle-hud" id="angle-hud" hidden aria-hidden="true"></div>
         <div class="board-scroll" id="board-scroll">
           <div class="board-stage">
-            <div class="board" id="board" role="region" aria-label="棋盘"></div>
+            <div class="board" id="board" tabindex="0" role="region" aria-label="棋盘，G 定位，方向键选格，回车确认，P 前往操作区" aria-keyshortcuts="G P"></div>
           </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
@@ -429,6 +440,17 @@ appEl.innerHTML = `
 `;
 
 const boardEl = pick<HTMLElement>(appEl, '#board');
+const boardKeys = bindBoardKeys(boardEl, pageSignal, {
+  enabled: () => !replay && !handoffOpen && !starOpen && !godMode() &&
+    !document.querySelector('.modal-mask, .title-screen, .bc-mask, .draft-mask:not([hidden]), .handoff-mask, .slots-mask'),
+  enter: () => {
+    if (drawerEl.dataset.expanded === 'true' && drawerEl.querySelector('.drawer-toggle')?.getClientRects().length) {
+      sideDrawer.toggleDrawer();
+    }
+  },
+  activate: (event, cell) => onBoardClick(event, cell),
+  focus: (x, y) => boardViewport.focusTile(x, y, { onlyIfOutside: true }),
+});
 window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl));
 
 /*
@@ -556,6 +578,7 @@ const sideDrawer = createSideDrawer({
     selectedKind: selection.kind,
     camp: selection.kind === 'unit' && selection.as === 'camp',
     replaying: replay !== null,
+    limitedReplay: !!replaySeat,
     moveAvailable: reach.length > 0,
     attackAvailable: targets.length > 0 || siege.length > 0,
     // 上帝模式的侧栏标签页（G4）；非上帝模式 undefined
@@ -575,6 +598,7 @@ const sideDrawer = createSideDrawer({
   render,
 }, pageSignal);
 const { keepSideScroll, updateDrawer } = sideDrawer;
+const recoveryGuide = createRecoveryGuide();
 const topbarEl = pick<HTMLElement>(appEl, '#topbar');
 const battleStatusEl = pick<HTMLElement>(appEl, '#battle-status');
 const commanderEl = pick<HTMLElement>(appEl, '#commander');
@@ -897,6 +921,7 @@ const replayPlayback = createReplayPlayback({
   exitReplay,
 }, pageSignal);
 let replayName = '';
+let replaySeat: PlayerId | undefined;
 /** 进复盘之前那一局。退出时必须原样还回去 */
 let liveState: GameState | null = null;
 
@@ -996,11 +1021,29 @@ let lastStrikerId: string | null = null;
 let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
 
 const {
-  saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
+  reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
 } = createMatchReportFlow({
   getState: () => state,
   getRecorder: () => recorder,
   getActionHistory: () => ({ actionLog, actionDropped }),
+  getCardView: seat => playerView(state, seat, false, false, roomVisibility),
+  localResult: seat => {
+    if (room || replay || spectating() || state.config.godMode || state.config.examId ||
+        state.lootOwner || state.config.extractZoneId || !state.winner) return;
+    const start = recordingStart;
+    const moments = start && !actionDropped && actionLog?.length ? momentsBySeat.get(seat) : undefined;
+    return {
+      moments,
+      retry: () => {
+        if (!room && !replay && state.winner) launchMatch((start ?? state).config, state.seed);
+      },
+      review: (step, report) => {
+        if (start && moments?.some(e => e.step === step) &&
+            !enterReplay(JSON.stringify({ ...report, initial: start }), '关键一手 · 你的视野', { step, seat }))
+          openBattleCardFlow();
+      },
+    };
+  },
   isReplaying: () => replay !== null,
   watching,
   me,
@@ -1048,10 +1091,14 @@ const ACTION_LOG_CAP = 1500;
 const ACTION_LOG_BYTES = 120_000;
 
 /** 按当前对局的配置决定要不要记；换局 / 读档之后调一次 */
-function resetRecorder(): void {
+let recordingStart: GameState | undefined;
+const momentsBySeat = new Map<PlayerId, BattleMoment[]>();
+function resetRecorder(fromStart = false): void {
   const wantDetail = state.config.recordDetail === true && state.config.godMode !== true;
   recorder = wantDetail ? newTimeline(state.turn) : null;
   actionLog = wantDetail ? [] : null;
+  recordingStart = wantDetail && fromStart ? state : undefined;
+  momentsBySeat.clear();
   actionDropped = 0;
   actionBytes = 0;
   if (recorder) {
@@ -1064,13 +1111,24 @@ function resetRecorder(): void {
 }
 
 /** 记一步（AI 和玩家都走这里） */
-function noteStep(actor: PlayerId, action: Action): void {
+function noteStep(actor: PlayerId, action: Action, before: GameState): void {
   if (actionLog) {
     if (actionLog.length < ACTION_LOG_CAP && actionBytes < ACTION_LOG_BYTES) {
       // 带上行动方（2026-11-11）：END_TURN 归谁光看动作推不准，
       // 而"人这一步怎么想的"恰恰要靠它把人类的决策单独拎出来
       const step = { ...action, by: actor } as LoggedAction;
       actionLog.push(step);
+      if (recordingStart && !room && !replay && !state.lootOwner && !state.config.extractZoneId) {
+        for (const seat of seatsOf(before)) {
+          if (isAiSide(before, seat)) continue;
+          const events = battleMoments(before, state, action, seat, actionLog.length);
+          if (events.length) {
+            const list = momentsBySeat.get(seat) ?? [];
+            list.push(...events);
+            momentsBySeat.set(seat, list);
+          }
+        }
+      }
       // 粗算就够：这里的用途只是"别撞上限"，不需要精确
       actionBytes += JSON.stringify(step).length + 1;
     } else {
@@ -1133,6 +1191,11 @@ function invalidateAiRun(): number {
 
 /** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
 function replaceMatchState(next: GameState): void {
+  if (tutorial.tutorialOn()) tutorial.tutorialExit();
+  recoveryGuide.reset();
+  topbarEl.querySelector<HTMLElement>('[data-ref="goal-info"]')?.hidePopover?.();
+  storyCardOpen = null;
+  lastLessonFrame = null;
   resetMatchBgm();
   invalidateAiRun();
   resetCommanderRun();
@@ -1181,7 +1244,7 @@ function watching(): boolean {
 
 /** 本机对局默认走本机槽。房间缓存须传入当前席位。 */
 function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat | null = null): void {
-  if (replay) return;
+  if (replay || (!seat && tutorial.lessonOfGuide(state.config.level?.guide))) return;
   if (seat) {
     if (room !== seat || !seat.code) return;
   } else if (room || watching()) {
@@ -1261,10 +1324,12 @@ async function continueSlot(n: number): Promise<void> {
     closeTitle?.();
     return;
   }
-  if (n === saveSlotNo && hasRealSave) {
+  const info = slotInfo(localStorage, n);
+  if (n === saveSlotNo && hasRealSave && !info.room) {
     // 当前槽就是现在这局（从首页点「继续」进来）：把棋盘交回给玩家
-    closeTitle?.();
     const saved = loadMatch();
+    if (!saved) { toast('暂时无法读取这局存档，原档已保留'); return; }
+    closeTitle?.();
     if (saved) {
       if (state.seed !== saved.seed || earthW(state) !== saved.w || earthH(state) !== saved.h || !hasBoard(saved, activeBoardId)) {
         resetZoom();
@@ -1280,16 +1345,11 @@ async function continueSlot(n: number): Promise<void> {
     clearSelection();
     suspendSaves(false);
     persistMatch('immediate', room);
-    renderWithCamera(saved ? loadMatchCamera(saved) : null);
+    if (!saved.winner) mountGuideIfNeeded();
+    renderWithCamera(loadMatchCamera(saved));
     kickAiIfNeeded();
     return;
   }
-  if (n === saveSlotNo && !hasRealSave && room === null) {
-    // 当前槽是空的（例如刚开过一局又没落盘）：没什么可继续的
-    toast(`槽 ${n} 是空的`);
-    return;
-  }
-  const info = slotInfo(localStorage, n);
   if (!info.present) {
     toast(`槽 ${n} 是空的`);
     return;
@@ -1335,9 +1395,10 @@ async function continueSlot(n: number): Promise<void> {
   suspendSaves(false);
   persistMatch('immediate');
   hasRealSave = true;
+  if (!stored.winner) mountGuideIfNeeded();
   renderWithCamera(loadMatchCamera(state));
   kickAiIfNeeded();
-  toast(roomInfo?.code ? `房间没了，已把槽 ${n} 当本机对局继续` : `已继续槽 ${n}`);
+  toast(roomInfo?.code ? `房间没了，已把槽 ${n} 当本机对局继续` : `已继续槽 ${n} · ${stored.config.level?.name ?? campaignRuleName(stored.config) ?? '本机对局'}`);
 }
 
 /** 把现在这一局（含房间号）写进手动槽 1~6；覆盖前先问一句 */
@@ -1356,7 +1417,16 @@ function saveCurrentToSlot(n: number, confirmOverwrite = true): boolean {
     const desc = describeSlotRecord(existing);
     if (!window.confirm(`用当前这一局覆盖槽 ${n}（${desc}）？`)) return false;
   }
-  if (!saveToSlot(n, state, room ? { code: room.code, seat: room.seat, ...(room.spectator ? { spectator: true } : {}) } : null)) {
+  // 首页用的是展示棋盘。复制存档时只能取真实槽内容，不能把展示局写进玩家的空槽。
+  flushMatchSave();
+  const match = closeTitle ? readSlot(localStorage, saveSlotNo) : state;
+  const roomInfo = closeTitle ? slotInfo(localStorage, saveSlotNo).room
+    : room ? { code: room.code, seat: room.seat, ...(room.spectator ? { spectator: true } : {}) } : null;
+  if (!match || match.config.level?.guide || match.config.extractZoneId || match.lootOwner) {
+    toast('当前没有可单独保存的棋局。教学自动记录，远征请导出进度。');
+    return false;
+  }
+  if (!saveToSlot(n, match, roomInfo ?? null)) {
     toast('写不进浏览器存储（隐私模式？），这一槽没存上');
     return false;
   }
@@ -1438,6 +1508,7 @@ const {
 } = roomSession;
 /** 视角玩家：联机时永远是自己那一方，而不是"现在轮到谁" */
 function me(s = state): PlayerId | null {
+  if (s === state && replay && replaySeat) return replaySeat;
   if (s === state && tutorial.tutorialOn()) return 'A';
   /*
    * 上帝模式："两边都不是我"（用户 2026-12-14 定的，G1）。
@@ -1483,6 +1554,7 @@ function me(s = state): PlayerId | null {
  * 所以那类条目带 `open` 标记，两个人都能读到。
  */
 function logScope(): PlayerId | null {
+  if (replaySeat) return replaySeat;
   // 观战位 / 双 AI 观战：本来就没有"我方"
   if (watching() || spectating()) return null;
   // 热座：一台机器几个人轮流玩，谁都别装看不见
@@ -1698,6 +1770,7 @@ function panelInput(known?: PlayerView): PanelInput {
     spectator: watching() || replay !== null,
     roomStatus: roomStatus(),
     replay: replay !== null,
+    limitedReplay: !!replaySeat,
     // 指挥官模式也走"只看"这条线：mine 关掉，但提示文案不一样。
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
     commander: replay === null && state.config.commanderMode === true,
@@ -1778,7 +1851,7 @@ function panelInput(known?: PlayerView): PanelInput {
  * 只有在**没有联机房**的时候才允许：联机时 `state` 会被对端的提交覆盖
  * （`applyRoom`），复盘到一半被人顶掉，看到的就是两份棋搅在一起。
  */
-function enterReplay(text: string, name: string): boolean {
+function enterReplay(text: string, name: string, at?: { step: number; seat: PlayerId }): boolean {
   if (room) {
     toast('复盘要在本机看：先从联机房间里退出来');
     return false;
@@ -1786,6 +1859,10 @@ function enterReplay(text: string, name: string): boolean {
   const built = buildReplayFromText(text);
   if (!built.ok) {
     toast(built.reason);
+    return false;
+  }
+  if (at && (built.session.stopReason || built.session.finalMatches === false || at.step > built.session.applied)) {
+    toast('这局的动作记录未能完整复原，已保留战报摘要。');
     return false;
   }
   // 直接拖到首页的文件没有经过「更多 → 复盘」。校验通过后再撤掉首页，恢复棋盘绘制。
@@ -1801,6 +1878,7 @@ function enterReplay(text: string, name: string): boolean {
   closeHandoff();
   replayPlayback.replayStopTimer();
   replay = built.session;
+  replaySeat = at?.seat;
   replayName = name;
   replayPlayback.resetReplayPlayback(true);
   // 换入复盘棋局前写完已经排队的存档，再暂停棋局和相机存档。
@@ -1815,7 +1893,8 @@ function enterReplay(text: string, name: string): boolean {
     replaySpeed: replayPlayback.speed,
   }));
   replayEl.hidden = false;
-  render();
+  if (at) replayPlayback.replayStepBy(Math.max(0, at.step - 1));
+  else render();
   if (built.session.stopReason) toast(`复盘只能走到第 ${built.session.applied} 步，原因见上方提示`);
   return true;
 }
@@ -1824,7 +1903,9 @@ function enterReplay(text: string, name: string): boolean {
 function exitReplay(): void {
   if (!replay) return;
   replayPlayback.replayStopTimer();
+  const backToCard = !!replaySeat;
   replay = null;
+  replaySeat = undefined;
   replayPlayback.resetReplayPlayback(false);
   replayName = '';
   replayEl.hidden = true;
@@ -1837,6 +1918,10 @@ function exitReplay(): void {
   resetZoom();
   clearSelection();
   renderWithCamera(loadMatchCamera(state));
+  if (backToCard) {
+    if (state.winner) openBattleCardFlow();
+    return;
+  }
   /*
    * 退出复盘**直接回首页**（2026-11-23 用户：每退一次都落到某一局，
    * 想连着看几个复盘得先手动回首页，太绕）。
@@ -1858,25 +1943,15 @@ function tutorialMarksOf(): {
   return { tutorialTiles: m.tiles, tutorialCityId: m.cityId, tutorialOwnCityId: m.ownCityId };
 }
 
-/**
- * 教程的圈 + 剧情卡片的圈，合成一份。
- *
- * 剧情卡的圈是**格子坐标**，而渲染层要的是**下标**（`y * w + x`），
- * 所以在这里换算一次。换算放这里而不是放进 `story-card.ts`：
- * 那个文件只管"圈谁"，不知道棋盘多宽——那是核心的口径（`state.w`）。
- */
-function tutorialMarksWithStory(): {
-  tutorialTiles: number[];
-  tutorialCityId: string | null;
-  tutorialOwnCityId: string | null;
-} {
-  /*
-   * 2026-12-05：剧情卡的圈格也走引导的 `mark` 了（两套实现合并），
-   * 所以这里不再单独拼 `storyCardMarks`——那个变量现在恒为空，只是还没删干净。
-   */
-  return tutorial.tutorialOn()
-    ? tutorialMarksOf()
-    : { tutorialTiles: [] as number[], tutorialCityId: null, tutorialOwnCityId: null };
+/** 目标定位只挪相机并标一格，不改变选兵、待确认动作或对局记录。 */
+let objectivePin: { state: GameState; index: number } | null = null;
+function locateObjective(x: number, y: number): void {
+  const grid = boardOf(state, EARTH);
+  if (activeBoardId !== EARTH || x < 0 || y < 0 || x >= grid.w || y >= grid.h) return;
+  sideDrawer.collapseDrawer();
+  objectivePin = { state, index: idxOn(state, EARTH, x, y) };
+  render();
+  boardViewport.focusTile(x, y, { smooth: uiMotionAllowed(boardEl), ensureZoom: true });
 }
 
 /**
@@ -1887,7 +1962,7 @@ function tutorialMarksWithStory(): {
  * 放在 render 里惰性触发：清单到货后补画一帧，只补一次。
  */
 
-const renderV4Hud = createV4HudRenderer({ getState: () => state });
+const renderV4Hud = createV4HudRenderer({ getState: () => state, hidden: () => !!replaySeat });
 
 /**
  * 诊断浮层：`?debug=1` 才出现（2026-11-16）。
@@ -1898,6 +1973,10 @@ const renderV4Hud = createV4HudRenderer({ getState: () => state });
  */
 function renderDebugHud(): void {
   if (!new URLSearchParams(location.search).has('debug')) return;
+  if (replaySeat) {
+    document.getElementById('debug-hud')?.remove();
+    return;
+  }
   const { lastSnapAt, lastSnapUpdated, lastSnapHead } = roomPolling;
   const el =
     document.getElementById('debug-hud') ??
@@ -1956,7 +2035,7 @@ function actionableOwnUnits(): Unit[] {
   return out;
 }
 
-function syncIdleUnitBadge(): void {
+function syncIdleUnitBadge(hasRecovery: boolean): void {
   const btn = appEl.querySelector<HTMLButtonElement>('[data-ref="next-idle"]');
   const list = actionableOwnUnits();
   if (btn) {
@@ -1964,7 +2043,12 @@ function syncIdleUnitBadge(): void {
     const label = btn.querySelector<HTMLElement>('[data-label]');
     if (label) label.textContent = `待命 ${list.length}`;
   }
-  if (!replay && !watching()) {
+  // 目标卡和模式引导由本局自身驱动，不能让后台预览局消耗或留下迷雾教学。
+  if (hasRecovery || replay || watching() || state.winner || closeTitle || (!room && !hasRealSave) ||
+      state.config.level || state.config.extractZoneId || tutorial.tutorialOn() ||
+      campaignBriefingOverlay.isOpen()) {
+    hideContextTip();
+  } else {
     maybeShowContextTip({
       state,
       me: me(),
@@ -2027,7 +2111,6 @@ function syncCurrentMusic(view?: PlayerView): void {
 }
 
 function render(): void {
-  syncIdleUnitBadge();
   if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
     boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
     !myTurn() || watching() || replay || starOpen || boardOperation.buildPlan || boardOperation.pendingSkill || boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan)) {
@@ -2035,7 +2118,7 @@ function render(): void {
   }
   renderDebugHud();
   renderV4Hud();
-  renderAiHud(state, replay);
+  renderAiHud(state, replay, !!replaySeat);
   // 选卡没打完时，棋盘只是一个背景：遮罩在它上面，且不响应点击
   renderDraft();
   // 全图选点模式（传送阵）：整张图都是落点，用十字光标说明"这里能点"。
@@ -2139,6 +2222,7 @@ function render(): void {
   const impacts = unitImpacts(state, hpDrops, lastStrikerId);
   lastStrikerId = null;
 
+  if (objectivePin && objectivePin.state !== state) objectivePin = null;
   const boardUi: BoardUi = {
     boardZoom: boardViewport.zoom,
     selectedId: selectedUnitId(),
@@ -2182,7 +2266,8 @@ function render(): void {
      * 新手教程的圈 / 剧情卡片的圈，都走这一层（2026-12-05 步 3.8 合的）。
      * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
      */
-    ...(tutorial.tutorialOn() || storyCardMarks.length ? tutorialMarksWithStory() : {}),
+    ...(tutorial.tutorialOn() ? tutorialMarksOf()
+      : activeBoardId === EARTH && objectivePin?.state === state ? { tutorialTiles: [objectivePin.index] } : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -2199,6 +2284,7 @@ function render(): void {
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
+  boardKeys.update(scopedView, scopedUi);
   const angled = boardEl.classList.contains('has-board-canvas');
   syncAngleControls();
   if (wasAngled !== angled) boardViewport.markBoardDirty();
@@ -2278,6 +2364,12 @@ function render(): void {
     !state.winner && !state.config.commanderMode && !aiBusy() && !hasQuit(state, statusPlayer) &&
     (seatsOf(state).length <= 2 || !isEliminated(state, statusPlayer));
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
+  const campaignLabel = campaignRuleName(state.config);
+  const recoverySeat = campaignLabel && !state.winner && !replay && !spectating() && !state.showAll &&
+    activeBoardId === EARTH ? me() : null;
+  const recovery = recoverySeat && !isAiSide(state, recoverySeat)
+    ? recoveryGuide.update(view, recoverySeat) : undefined;
+  syncIdleUnitBadge(!!recovery);
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
@@ -2287,6 +2379,7 @@ function render(): void {
     current: state.current,
     currentName: state.players[state.current].name,
     aiCurrent: isAiSide(state, state.current),
+    timedControl: !!state.aiAutoTurns,
     aiLevelName: aiNameOf(state),
     aiAny: anyAiSide(state),
     paused: aiPaused,
@@ -2296,6 +2389,7 @@ function render(): void {
     roomStatus: roomStatus(),
     spectator: watching(),
     replay: replay !== null,
+    limitedReplay: !!replaySeat,
     god: state.config.godMode === true,
     tutorial: tutorial.tutorialOn(),
     commander: state.config.commanderMode === true,
@@ -2334,7 +2428,18 @@ function render(): void {
      */
     // 上帝模式没有关卡目标（也没有"我"）→ 占位用当前行动方
     ...levelGoalDisplay(state, me() ?? state.current),
+    ...(campaignLabel ? {
+      goalLine: campaignLabel,
+      goalSummary: recovery ? '失城 · 查看对策' : campaignLabel,
+      goalAlert: !!recovery,
+      goalDetails: campaignLabel + '\n' + campaignRuleDetail(state.config),
+    } : {}),
+    objectivePoints: activeBoardId === EARTH && !room && !replay && me() === 'A'
+      ? fordPoints(state, 'A').map(pt => pt.label + ' ' + gridLabel(pt.x, pt.y))
+      : undefined,
   });
+  recovery?.mount(topbarEl, !closeTitle && !starOpen && !campaignBriefingOverlay.isOpen() &&
+    !document.querySelector('.modal-mask, .title-screen, .bc-mask, .handoff-mask, .context-tip, .tut-card'), locateObjective);
   syncMatchGuide();
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -2394,7 +2499,7 @@ function render(): void {
    *   · 教程局：教程有自己的收尾流程，再叠一张卡会打架；
    *   · **输了**：战报卡写的是"你这一局干了什么"，输了直接给复盘没意义。
    */
-  if (state.winner && !settledNotified) {
+  if (state.winner && !settledNotified && !replay) {
     settledNotified = true;
     const result = battleResultTrack(state, musicSeat());
     if (result && !state.config.extractZoneId && !state.lootOwner) playSfx(result);
@@ -2436,7 +2541,7 @@ function render(): void {
       autoCardShown = true;
       openBattleCardFlow();
     }
-  } else if (!state.winner) {
+  } else if (!replay && !state.winner) {
     // 换局 / 读档 / 撤销回到中局：标志要跟着回去，否则下一局打完了不再提示
     settledNotified = false;
     autoCardShown = false;
@@ -2461,6 +2566,10 @@ function render(): void {
   if (tutorial.tutorialOn()) {
     const before = tutorial.tutorialStep();
     tutorial.tutorialTick(state, selectedUnitId(), selection.kind === 'tile' ? selection : null);
+    if (tutorial.tutorialLesson() && !replay && !room && !bootLesson) {
+      if ((before === 'goal' || before === 'select') && tutorial.tutorialStep() === 'move') markTutorialSeen();
+      checkpointLesson();
+    }
     /*
      * 教程刚翻页：这一帧的棋盘还是按**上一步**的标记画的（圈在哪、框哪座城）。
      * 不补一帧的话，红框要等到玩家下一次点击才出现——"该打这座城了"却什么都没框。
@@ -2479,7 +2588,8 @@ function render(): void {
    *
    * 复盘、观战、看别人存档时**不弹**：那些不是"我正在经历的剧情"。
    */
-  if (!replay && !watching()) maybeShowStoryCard();
+  if (!replay && !watching() && !closeTitle && !tutorial.tutorialOn() &&
+      !campaignBriefingOverlay.isOpen()) maybeShowStoryCard();
 }
 
 /**
@@ -2598,6 +2708,7 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       stars = 0;
     }
   }
+  const objective = openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
     chapterTitle: hit?.chapter.title ?? '战役',
@@ -2608,9 +2719,12 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     stars,
     commander: briefing?.commander ?? '前线指挥部',
     portraitSvg: portraitSvgOf(theme),
-    epilogue: victory
+    epilogue: (!victory && levelId === 'level:main-ford' && seat === 'A' &&
+      !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
+      ? '我方弓手已阵亡。即使歼灭敌军，也必须让弓手活下来。'
+      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective + '。' : '') + (victory
       ? (briefing?.victoryLine ?? '漂亮的一战！阵线已稳，整备之后继续推进。')
-      : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。'),
+      : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };
 }
 
@@ -2844,19 +2958,8 @@ function presentStoryCard(cardData: StoryCard): void {
     refresh: () => render(),
   }, oneStep, document.body, `story:${cardData.key}`);
   storyCardOpen = cardData.key;
-  storyCardMarks = [];
   render();
 }
-
-/**
- * 当前剧情卡要圈的格子。
- *
- * **2026-12-05 起恒为空**：圈格改由引导的 `mark` 提供（两套实现合并之后）。
- * 变量留着是因为 `presentStoryCard` 里还在给它赋值清空，删了要动三处；
- * 等下次碰这块再一起收。
- */
-let storyCardMarks: Array<{ x: number; y: number }> = [];
-
 
 const boardRotation = createBoardRotation({
   boardEl,
@@ -2946,6 +3049,7 @@ function syncCampaignBriefing(): void {
     briefing &&
       key &&
       !matchTouched &&
+      !tutorial.tutorialOn() &&
       state.turn <= 1 &&
       !state.winner &&
       !replay &&
@@ -2965,7 +3069,7 @@ function syncCampaignBriefing(): void {
   campaignBriefingOverlay.show(briefing!, levelName, () => {
     dismissedBriefingKey = key;
     shownBriefingKey = null;
-    syncCurrentMusic();
+    render();
   });
 }
 
@@ -2978,6 +3082,7 @@ function syncMinimap(view: PlayerView): void {
     boardId: activeBoardId,
     selectedUnitId: selectedUnitId(),
     viewport: boardViewport.viewportRect(),
+    detailsOpen: !['idle', 'closed'].includes(drawerEl.dataset.context ?? 'idle'),
     hidden,
   });
 }
@@ -3418,12 +3523,13 @@ function viewNow(): PlayerView {
    * 那是后话，这里先把 null 兜住。
    */
   // 上帝模式「看谁的视野」选到某一方 → viewer 换成那一方（雾按它算，G7）
-  const viewer = replay ? 'A' : godFogSeat() ?? me() ?? state.current;
-  const reveal = Boolean(replay) || spectating() || state.showAll === true;
+  const viewer = replay ? (replaySeat ?? 'A') : godFogSeat() ?? me() ?? state.current;
+  const reveal = replay ? !replaySeat : spectating() || state.showAll === true;
   const visibility = replay ? undefined : roomVisibility;
   if (cachedView?.source === state && cachedView.viewer === viewer && cachedView.reveal === reveal &&
       cachedView.fog === state.fog && cachedView.visibility === visibility) return cachedView.view;
-  const view = playerView(state, viewer, reveal, false, visibility);
+  const projected = playerView(state, viewer, reveal, false, visibility);
+  const view = replaySeat ? { ...projected, state: battleIntel(projected, replaySeat) } : projected;
   cachedView = { source: state, viewer, reveal, fog: state.fog, visibility, view, boards: new Map() };
   return view;
 }
@@ -4189,7 +4295,7 @@ function recordActionOutcome(
         }
       }
     }
-    noteStep(step.actor, step.action);
+    noteStep(step.actor, step.action, before);
     if (step.action.type === 'END_TURN') noteTurnEnd();
     noteFinalFrame();
   }
@@ -4273,7 +4379,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
 
-  if (!confirmingCombat && !godMode() && shouldConfirmCombat(action, touchCombatInput, boardOperation.combatInspectMode)) {
+  if (!confirmingCombat && !godMode() && shouldConfirmCombat(action, touchCombatInput || boardKeys.navigating, boardOperation.combatInspectMode)) {
     const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
     if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
       if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
@@ -4297,10 +4403,8 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
    * 表现：弓手明明上了丘陵也开过火，结算还是说"一次都没从丘陵上开火"。
    * 空日志让"要求型"判定永远失败，让"禁止型"判定永远通过——两种错都出过。
    *
-   * 放在 `applyAction` **之前**：`tutorialNote` 要用应用前的局面判断
-   * "这个兵此刻站的是什么地形"（走上去再打，两次动作之间位置已经变了）。
+   * 确认动作成功后用 before 记录，既保留开火时的地形，也不奖励被规则拒绝的操作。
    */
-  tutorial.tutorialNote(action, before);
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
@@ -4308,6 +4412,8 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     toast(result.reason);
     return false;
   }
+  tutorial.tutorialNote(action, before);
+  if (tutorial.tutorialLesson()) markTutorialSeen();
   recordMovePath(action, result.movePath);
   /*
    * 这一局"有人动过了"（2026-12-05 步 7）。
@@ -4469,6 +4575,7 @@ function undoLast(): void {
   const mark = undoLogMarks.pop();
   if (actionLog && mark !== undefined && mark >= 0) {
     actionLog.length = mark;
+    for (const [p, list] of momentsBySeat) momentsBySeat.set(p, list.filter(e => e.step <= mark));
     actionBytes = actionLog.reduce((n, a) => n + JSON.stringify(a).length + 1, 0);
     actionDropped = 0;
   }
@@ -4668,7 +4775,7 @@ function inspectAt(coords: BoardHit | null): void {
   render();
 }
 
-function onBoardClick(e: Event): void {
+function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   /*
    * 选点 / 设备落点**优先于一切**：比"这是哪张图"还早。
    *
@@ -4696,8 +4803,9 @@ function onBoardClick(e: Event): void {
     else return;
   }
 
-  let coords = coordsFromEvent(e);
-  const mouse = e instanceof MouseEvent ? e : null;
+  // 键盘格已经精确定位。与鼠标共用全部规则、确认、叠放选择和联机指令。
+  let coords: ReturnType<typeof coordsFromEvent> = keyed ?? coordsFromEvent(e);
+  const mouse = keyed ? e as KeyboardEvent : e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
   if (boardOperation.pendingSkill && coords) {
@@ -4900,7 +5008,7 @@ function onBoardClick(e: Event): void {
    * 光环、加成、剩余行动次数里找答案。
    */
   if (replay) {
-    const at = coordsFromEvent(e);
+    const at = coords;
     if (!at) return;
     const here = stackAt(at.x, at.y);
     if (here.length > 0) {
@@ -4913,7 +5021,7 @@ function onBoardClick(e: Event): void {
        * 时代上（攻城伤害 = 攻击 − 护甲）。而城不是单位，不在这条 `stackAt` 里，
        * 不单独认一下的话，城市卡在复盘里永远打不开。
        */
-      const city = cityAt(state, at.x, at.y);
+      const city = cityAt(viewNow().state, at.x, at.y);
       selection = city ? { kind: 'city', id: city.id } : { kind: 'tile', x: at.x, y: at.y };
     }
     // 只换选中，不重算可达格/目标：那两样会让棋盘看起来像能操作
@@ -4941,7 +5049,7 @@ function onBoardClick(e: Event): void {
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
   if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
     !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
-    coords = coordsFromEvent(e, targets);
+    if (!keyed) coords = coordsFromEvent(e, targets);
   }
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
@@ -5477,6 +5585,13 @@ function handleAction(act: string, el: HTMLElement): void {
   if (act === 'wiki-term') {
     const term = el.dataset.term ?? '';
     openManualFlow({ initialTab: 'abilities', initialQuery: term });
+    return;
+  }
+  if (act === 'locate-objective') {
+    topbarEl.querySelector<HTMLElement>('[data-ref="goal-info"]')?.hidePopover?.();
+    if (room || replay || me() !== 'A') return;
+    const pt = fordPoints(state, 'A')[Number(el.dataset.index)];
+    if (pt) locateObjective(pt.x, pt.y);
     return;
   }
   if (act === 'next-idle') {
@@ -6084,6 +6199,10 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'toggle-ai': {
+      if (state.aiAutoTurns) {
+        toast('关卡值守期间可暂停或调速，值守结束后自动交还指挥。');
+        return;
+      }
       if (room) {
         toast('联机电脑席位在开局时确定');
         return;
@@ -6290,6 +6409,11 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'export-save': {
       /* 整份存档导出（2026-12-16 用户）：章节进度 + 远征搜掠 → 一个 WSA1 码，复制到剪贴板 */
       exportWholeSaveFlow();
+      return;
+    }
+
+    case 'restore-progress': {
+      importWholeSaveFlow(true);
       return;
     }
 
@@ -6937,20 +7061,10 @@ async function runAiLoop(): Promise<void> {
     aiLog(`empty-turn rounds=${loops} cur=${state.current} ai=${aiSideSeat} token=${aiToken}`);
     aiEmptyTurns += 1;
     const now = Date.now();
-    /*
-     * 放宽到"第一次空转就上报"（2026-11-19）。
-     *
-     * 原来要连续 2 次才传，而真机上常见的是"空转一次、动一次"交替，
-     * 计数器一直被重置，一次都没传上去——白等了七轮截图。
-     */
+    // 决策细节只留在本机。玩家另行开启诊断后才发送故障类别。
     if (aiEmptyTurns >= 1 && now - aiEmptyReportAt > 30000) {
       aiEmptyReportAt = now;
-      // 上报本回合的决策记录。
-      const snapTrace = aiTrace.slice(-8).join(' / ');
-      autoReport(
-        () => state,
-        `空转 turn=${state.turn} cur=${state.current} ai=${aiSideSeat} w=${earthW(state)} h=${earthH(state)} units=${state.units.length} od=${JSON.stringify(state.orderDirectives)} | ${snapTrace}`,
-      );
+      void autoReport('ai-empty');
     }
   } else {
     aiEmptyTurns = 0;
@@ -7281,7 +7395,7 @@ async function runAiTurn(
      * 而"轮到玩家"恰好就是这一次结束回合造成的（2026-11-19 修）。
      */
     rogueAfterAction(beforeEnd, state);
-    noteStep(endActor, { type: 'END_TURN' });
+    noteStep(endActor, { type: 'END_TURN' }, beforeEnd);
   }
   if (end.ok) noteTurnEnd();
   persistMatch();
@@ -7301,6 +7415,7 @@ let closeTitle: (() => void) | null = null;
 let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
+  hideContextTip();
   removeModeCoach();
   document.getElementById('musou-guide-btn')?.remove();
   /*
@@ -7333,13 +7448,16 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
 
   // 启动时 state 可能是占位局；首页预览读当前槽。当前槽还没有对局时，看 0 号自动存档
   // （旧存档刚搬进槽 1 时当前槽已经切到 1；这里只是兜底）。
-  const saved = (() => {
-    if (!hasRealSave && !room) return null;
-    const cur = loadMatch();
-    if (cur) return cur;
-    const zero = listSlots(localStorage).find((r) => r.n === SLOT_AUTO);
-    return zero && zero.present && zero.summary && !zero.summary.winner ? readSlot(localStorage, SLOT_AUTO) : null;
-  })();
+  flushMatchSave();
+  const resume = resumableLocalSlot(localStorage);
+  const saved = resume?.state;
+  const lesson = loadLesson(localStorage);
+  const school = CHAPTERS.find(c => c.kind === 'tutorial');
+  const cleared = clearedSet(readProgress(localStorage));
+  const next = school?.nodes.find(n => !cleared.has(n.id));
+  const learned = tutorialSeen() || !!school?.nodes.some(n => cleared.has(n.id));
+  const canResumeLesson = lesson && school?.nodes.some(n => n.levelId === lesson.state.config.level?.id);
+  if (tutorial.tutorialOn()) tutorial.tutorialExit();
   let preview: TitleOptions['preview'];
   if (saved) {
     try {
@@ -7361,23 +7479,29 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
         if (!openingSetupPanel && !pageSignal.aborted) syncCurrentMusic();
       });
     },
-    // 「继续上一局」只认真打过的一局，见 hasRealSave 的注释
-    hasSave: hasRealSave || saved !== null,
+    hasSave: Boolean(saved || room),
     preview,
-    // 第一次来（没打过一局、也没看过教程）：把教程摆成主按钮
-    firstVisit: !hasRealSave && !tutorialSeen(),
+    firstVisit: !learned && !saved && !cleared.size,
+    continueLabel: saved ? `${saved.config.level?.name ?? campaignRuleName(saved.config) ?? '战役'} · 第 ${saved.round ?? saved.turn} 轮` : undefined,
+    continueLesson: learned && Boolean(canResumeLesson || next),
+    expeditionInProgress: !!readRogueProgress()?.run,
     version: BUILD_VERSION,
     saveVersion: CURRENT_VERSION,
-    // 存档槽直接放在首页主按钮列下方（取代「继续上一局」按钮）
-    saveSlots: () => { openSaveSlots(); },
+    saveSlots: openSaveSlots,
     onNew: newGameFlow,
-    // 首页「远征搜掠」按钮 = 打开「开始对局」并把左侧页签切到「远征」（不是旧的独立面板）
     onRogue: () => newGameFlow('expedition'),
-    onTutorial: showTutorialPicker,
-    onContinue: () => {
-      // 首页已经嵌了槽列表（没有「继续上一局」按钮了）；万一有旧入口走到这里，就打开弹窗版
-      openSaveSlots();
+    onPickLesson: showTutorialPicker,
+    onTutorial: () => {
+      if (canResumeLesson && learned) {
+        launchMatch(lesson.state.config, lesson.state.seed, lesson);
+        return;
+      }
+      const id = next?.levelId ?? school?.nodes[0]?.levelId;
+      const level = id && levelById(id);
+      if (level) launchMatch(applyLevelToConfig(DEFAULT_CONFIG, level), randomSeed());
+      else showTutorialPicker();
     },
+    onContinue: () => { if (resume) void continueSlot(resume.n); else openSaveSlots(); },
     onOnline: () => {
       const btn = document.querySelector<HTMLButtonElement>('[data-act="online"]');
       if (btn) btn.click();
@@ -7387,7 +7511,8 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     onEditor: openUnitEditorFlow,
     onReplay: pickReplayFile,
     onExportSave: exportWholeSaveFlow,
-    onImportSave: importWholeSaveFlow,
+    onImportSave: () => importWholeSaveFlow(),
+    onRestoreProgress: () => importWholeSaveFlow(true),
   });
   window.requestIdleCallback?.(() => {
     if (host.querySelector('.title-screen') && !pageSignal.aborted && !setupPanel) {
@@ -7536,10 +7661,11 @@ function startSetupPanel(
  *
  * 传进来的 `config` 必须是**已经算好关卡**的那份（`applyLevelToConfig` 处理过）。
  */
-function launchMatch(config: MatchConfig, seed: number): void {
+function launchMatch(config: MatchConfig, seed: number, lesson?: LessonCheckpoint): void {
   const replacing = matchTouched;
   suspendSaves(false);
-  replaceMatchState(createMatch(config, seed, loadCustomUnits()));
+  sideDrawer.collapseDrawer();
+  replaceMatchState(lesson?.state ?? createMatch(config, seed, loadCustomUnits()));
   /*
    * **开新局就清掉"剧情卡看过了"的记录**（2026-12-06）。
    *
@@ -7562,37 +7688,16 @@ function launchMatch(config: MatchConfig, seed: number): void {
   clearMatchCamera();
   resetZoom();
   clearSelection();
-  resetRecorder();
-  // 开局时勾了"结束后上传详细数据"，等于对**这一局**点了头：
-  // 结算卡上的许可框跟着勾上，但那一下「匿名上传」仍然要玩家自己点。
-  if (config.recordDetail === true) saveReportOptIn(true);
-  persistMatch();
-  hasRealSave = true;
-  /*
-   * 从路线图进来的一关如果声明了 `guide`，把引导挂上（2026-12-05 步 3.7）。
-   *
-   * ── 为什么以前没有 ──────────────────────────────────────────
-   *
-   * 引导层一直存在，但它只挂在 `startTutorial()` 那条路上——而那条路
-   * 是**自己造局**的（`TUTORIAL_MATCHES[lesson]()`）。玩家从首页的教程弹窗进去
-   * 才走动那条路。改成从「关卡」页的路线图进关之后，走的是这里，
-   * 于是引导就丢了——玩家看到的就是"新手关和普通关一模一样"。
-   *
-   * ── 现在怎么判断要不要挂 ────────────────────────────────────
-   *
-   * 不问"从哪进来的"，问"这一局打的是哪张关卡、它要不要引导"。
-   * 这样不管以后从哪个入口进（自由选关、调试直达、以后的主线页），
-   * 只要关卡声明了 `guide` 就会挂上，不会再有"某条路上丢了"。
-   *
-   * 不挂 `suspendSaves`：走这条路进来的局是**真的要存**的（第十一节定过：
-   * 直接覆盖当前存档）。教程原来挂起存档是因为它"临时借用一下棋盘"，
-   * 而现在这条路上，这一局就是玩家要玩的那一局。
-   */
-  mountGuideIfNeeded();
+  resetRecorder(!lesson);
+  // 详细记录只影响本机复盘，战报意愿只从玩家在结算时的选择读取。
+  if (!tutorial.lessonOfGuide(config.level?.guide)) {
+    persistMatch();
+    hasRealSave = true;
+  }
+  mountGuideIfNeeded(lesson?.progress);
   render();
   focusOpeningCamera();
-  if (replacing) toast('新对局开始（原来那局在「继续上一局」里）');
-  else toast('新对局开始');
+  if (!tutorial.tutorialOn() && !campaignBriefingOverlay.isOpen()) toast(replacing ? '已切换对局' : '新对局开始');
   kickAiIfNeeded();
 }
 
@@ -7604,14 +7709,25 @@ function launchMatch(config: MatchConfig, seed: number): void {
  * 先记一笔"玩家做了什么"，再走主循环平常那条路。**两处都要维护**——
  * 以后动引导的 `apply` 记得两边一起改。
  */
-function mountGuideIfNeeded(): void {
+let lastLessonFrame: { state: GameState; step: string } | null = null;
+function checkpointLesson(): void {
+  if (!tutorialSeen()) return;
+  const step = tutorial.tutorialStep();
+  if (lastLessonFrame?.state === state && lastLessonFrame.step === step) return;
+  lastLessonFrame = { state, step };
+  if (state.winner) clearLesson(localStorage);
+  else if (!saveLesson(localStorage, state, { ...tutorial.lessonProgress(), selectedId: selectedUnitId() }))
+    toast('无法保存教学进度，请检查浏览器存储空间');
+}
+
+function mountGuideIfNeeded(progress?: tutorial.LessonProgress): void {
   const lesson = tutorial.lessonOfGuide(state.config.level?.guide);
   if (lesson === undefined) return;
   tutorial.tutorialStart({
     apply: (a) => {
-      tutorial.tutorialNote(a, state);
       const r = applyAction(state, a);
       if (!r.ok) return;
+      tutorial.tutorialNote(a, state);
       recordMovePath(a, r.movePath);
       collectHpDrops(state, r.state, pendingDrops);
       state = r.state;
@@ -7631,6 +7747,27 @@ function mountGuideIfNeeded(): void {
      * 说「回到首页」等于让人以为要退出游戏（用户 2026-12-05 报的"点了没反应"）。
      * 所以改成「回路线图」——和他接下来想做的事一致。
      */
+    startLesson: (no) => {
+      const id = CHAPTERS.find(c => c.kind === 'tutorial')?.nodes[no - 1]?.levelId;
+      const target = id && levelById(id);
+      if (target) launchMatch(applyLevelToConfig(DEFAULT_CONFIG, target), no === lesson ? state.seed : randomSeed());
+    },
+    onFirstBattle: lesson === 1 ? () => {
+      const ford = levelById('level:main-ford');
+      if (!ford || state.winner !== 'A') return;
+      // 上课不占用棋局存档。从课后直接开新对局也不覆盖已有槽。
+      flushMatchSave();
+      if (slotInfo(localStorage, saveSlotNo).present) {
+        const free = listSlots(localStorage).find(slot => !slot.present);
+        if (!free) {
+          toast('现有存档已保留。请先在存档管理中腾出一个空槽');
+          openSaveSlots();
+          return;
+        }
+        switchSaveSlot(free.n);
+      }
+      launchMatch(applyLevelToConfig({ ...DEFAULT_CONFIG, recordDetail: loadRecordPref() ?? true }, ford), randomSeed());
+    } : undefined,
     doneLabel: '回路线图',
     onDone: () => {
       tutorial.tutorialExit();
@@ -7644,6 +7781,8 @@ function mountGuideIfNeeded(): void {
      * 不给"算过"的话，跳过的人会卡在路线图上——他不想学，但也没法往下走。
      */
     onSkip: () => {
+      markTutorialSeen();
+      clearLesson(localStorage);
       tutorial.tutorialExit();
       recordChapterClear();
       newGameFlow('levels');
@@ -7651,6 +7790,16 @@ function mountGuideIfNeeded(): void {
     refresh: render,
   }, document.body, lesson);
   tutorial.tutorialSnapshot(state);
+  if (!progress) return;
+  if (!tutorial.restoreLessonProgress(progress)) {
+    toast('教学步骤已更新，请从当前棋盘继续');
+    return;
+  }
+  const unit = state.units.find(u => u.id === progress.selectedId && u.owner === 'A' && u.hp > 0);
+  if (unit && state.current === 'A') {
+    selection = { kind: 'unit', id: unit.id };
+    refreshSelection();
+  }
 }
 
 /** 经典九关和自由出勤共用战场，分别在过关和回基地时结算。 */
@@ -7708,6 +7857,7 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
     case 'heal': return healUnitInBarracks(p, a.id);
     case 'heal-all': return healAllBarracks(p);
     case 'equip': return equipFromStash(p, a.uid, a.slot, a.index);
+    case 'pass-gear': return swapGearBetweenUnits(p, a.from, a.sourceSlot, a.uid, a.slot);
     case 'unequip': return unequipToStash(p, a.uid, a.slot);
     case 'sell-slot': {
       const next = unequipToStash(p, a.uid, a.slot);
@@ -7726,12 +7876,8 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
 function startZoneRaid(zoneId: string, selectedUids: string[]): boolean {
   const saved = readRogueProgress();
   if (!saved || saved.run || !zoneById(zoneId, saved.profile.expansions)) return false;
-  const p = saved.profile;
-  p.selectedZoneId = zoneId;
-  if (!p.barracks.length) {
-    p.barracks = ['militia', 'militia', 'archer'].map(type => createBarracksUnit(type, p.nextSerial++));
-    selectedUids = p.barracks.map(u => u.uid!);
-  }
+  const p = withStarterSquad({ ...saved.profile, selectedZoneId: zoneId });
+  if (!saved.profile.barracks.length) selectedUids = p.barracks.map(u => u.uid!);
   const deployed = deploySquadForRaid(p, selectedUids, randomSeed());
   if (!deployed || !writeRogueProgress(deployed)) return false;
   rogue = { run: deployed.run, snap: initRunner(), settled: false, contracts: p.contracts };
@@ -8138,35 +8284,7 @@ function startRogueStage(): void {
     if (firstStage) return isCombat; // 第 1 关：保留战斗兵
     return false; // 后续关卡且没人：不送
   });
-  if (hasRoster) {
-    const city = state.cities.find((c) => c.owner === 'A' && !c.ruined);
-    const spots = city ? cityTiles(city).slice() : [];
-    const taken = new Set(state.units.map((u) => `${u.x},${u.y}`));
-    let seq = state.nextUnitSeq;
-    for (const r of rogue.run.roster) {
-      const spot = spots.find((t: { x: number; y: number }) => !taken.has(`${t.x},${t.y}`)) ?? null;
-      if (!spot) break;
-      taken.add(`${spot.x},${spot.y}`);
-      /*
-       * 装备走"派生 type"（`militia#g:mail+sword`），和卡等级同一套路：
-       * 只给玩家这一侧的兵套，不改双方共用的原表。
-       */
-      const bound = bindRosterUnit(state.unitTypes, {
-        id: `u${seq++}`,
-        type: r.type,
-        owner: 'A',
-        x: spot.x,
-        y: spot.y,
-        hp: r.hp,
-        kills: 0,
-        moved: false,
-        acted: false,
-      }, r, state);
-      state.unitTypes = bound.types;
-      state.units.push(bound.unit);
-    }
-    state.nextUnitSeq = seq;
-  }
+  if (hasRoster) deployRosterAtCity(state, rogue.run.roster, 'A');
   /*
    * 空投援军：上一关攒的战术卡在这里落地（2026-11-19）。
    * 不占兵额——它是"临时工"，结算时照样按城内/城外判定。
@@ -8617,7 +8735,7 @@ function offerRogueCards(after: () => void): void {
 
 function syncMatchGuide(): void {
   const enabled = (state.config.extractZoneId || state.config.level?.musou) &&
-    !state.winner && !replay && !tutorial.tutorialOn() && !spectating() && !closeTitle;
+    !state.winner && !replay && !tutorial.tutorialOn() && !campaignBriefingOverlay.isOpen() && !spectating() && !closeTitle;
   const expedition = enabled && state.config.extractZoneId && activeRogueStage();
   const musou = enabled && !expedition && state.config.level?.musou;
   const button = document.getElementById('musou-guide-btn');
@@ -8842,8 +8960,8 @@ let aiEmptyTurns = 0;
 let aiEmptyReportAt = 0;
 
 function aiWatchdog(): void {
-  if (replay || room || spectating() || aiPaused) return;
-  if (!isAiSide(state, state.current)) {
+  if (replay || room || closeTitle || state.winner || spectating() || aiPaused || !isAiSide(state, state.current)) {
+    aiWatchKicks = 0;
     aiWatchSig = '';
     return;
   }
@@ -8856,6 +8974,7 @@ function aiWatchdog(): void {
   ].join('|');
   const now = Date.now();
   if (sig !== aiWatchSig) {
+    aiWatchKicks = 0;
     aiWatchSig = sig;
     aiWatchAt = now;
     return;
@@ -8865,19 +8984,10 @@ function aiWatchdog(): void {
   aiWatchAt = now;
   console.warn('[ai] 看门狗：轮到电脑但局面 1.5s 没动，重新驱动');
   aiWatchKicks += 1;
-  /*
-   * 补过三次还不动 → **自动上传现场**（2026-11-19）。
-   *
-   * 这类"AI 停住"只在真实运行环境里出现，我这边复现不稳定。
-   * 与其让玩家截图、让我猜，不如让程序在出事的当口把自己传上来：
-   * 快照里带 aiTrace、回合、双方兵与城的血量。60 秒最多传一次，不刷屏。
-   */
+  // 多次恢复仍无进展时，按本机诊断偏好记录一次故障。
   if (aiWatchKicks >= 3 && now - aiWatchUploadAt > 60000) {
     aiWatchUploadAt = now;
-    autoReport(
-      () => state,
-      `轮到电脑但局面长时间不动（turn=${state.turn} token=${aiToken}）：${aiTrace.slice(-6).join(' / ')}`,
-    );
+    void autoReport('ai-stalled');
   }
   kickAiIfNeeded();
 }
@@ -9100,8 +9210,6 @@ function playtestLevel(level: LevelDef): void {
  * 但**首页不再通向它**——玩家看到的只有一条路。
  */
 function showTutorialPicker(): void {
-  // 点了教程就算"看过"，首页那行副标题不必再提"第一次来"
-  markTutorialSeen();
   newGameFlow('levels', 'tutorial');
 }
 
@@ -9127,9 +9235,9 @@ function startTutorial(lesson: TutorialLesson): void {
   tutorial.tutorialStart({
     apply: (a) => {
       // 记一笔"玩家做了什么"（checkpoint 要用它判断有没有真的练到那个动作）
-      tutorial.tutorialNote(a, state);
       const r = applyAction(state, a);
       if (!r.ok) return;
+      tutorial.tutorialNote(a, state);
       recordMovePath(a, r.movePath);
       collectHpDrops(state, r.state, pendingDrops);
       state = r.state;
@@ -9159,7 +9267,7 @@ function exitTutorial(selectLesson = false): void {
   undoLogMarks = [];
   render();
   showTitle();
-  if (selectLesson) showTutorialPicker();
+  if (selectLesson) { closeTitle?.(); showTutorialPicker(); }
   kickAiIfNeeded();
 }
 
@@ -9192,48 +9300,45 @@ function kickAiIfNeeded(): void {
  * 每一槽的「导入…」（粘贴文本或选文件），这个函数留作存档槽导入的实现。
  * 换局要重置哪些东西的清单仍只此一份。
  */
-/**
- * 整份存档导出（2026-12-16）：把本机章节进度 + 远征搜掠打包成一个 WSA1 码，
- * 复制到剪贴板（剪贴板不可用就弹输入框让玩家手动复制）。
- */
+const PROGRESS_SCOPE = '进度码包含章节通关、星级和远征档案（含已保存的出勤）。\n不含普通棋局、教学断点、联机房间、聊天和设置。单局棋盘请在「存档槽」中导出。';
+
 function exportWholeSaveFlow(): void {
-  const data = readWholeSave(localStorage);
-  const code = exportWholeSaveCode(data);
-  const summary = describeIncoming(data);
-  // 2026-12-21：同上，改走 copyText，失败亮手动复制框
-  void copyText(code).then((result) => {
-    if (result === 'ok') toast(`整份存档已复制到剪贴板（${summary}）。到另一台设备「导入存档」粘贴即可`);
-    else showManualCopy(code, '整份存档码');
-  });
+  try {
+    const data = readWholeSave(localStorage);
+    if (!window.confirm(`${PROGRESS_SCOPE}\n\n本机共 ${describeIncoming(data)}。复制进度码？`)) return;
+    const code = exportWholeSaveCode(data);
+    void copyText(code).then(result => {
+      if (result === 'ok') toast('进度码已复制。另一台设备可在「导入进度」中粘贴。');
+      else showManualCopy(code, '章节和远征进度码');
+    });
+  } catch { toast('本机进度无法完整读取，已停止导出。'); }
 }
 
-/**
- * 整份存档导入（2026-12-16）：粘贴 WSA1 码 → 与本机进度**合并**（不覆盖）→ 写回。
- *
- * 合并规则在 storage/whole-save.ts：挑战并集、材质取高、回合/损兵取小、
- * 别的节点不动；远征搜掠数值取大、数组并集。导入前会先备份本机档。
- */
-function importWholeSaveFlow(): void {
-  const text = window.prompt('粘贴另一台设备导出的整份存档码（WSA1:...）：');
-  if (!text) return;
-  const parsed = parseWholeSaveCode(text);
-  if (!parsed.ok) {
-    toast(`导入失败：${parsed.reason}`);
-    return;
-  }
-  const res = mergeWholeSaveIntoStorage(localStorage, parsed.data);
-  toast(
-    res.ok
-      ? `已合并存档（${describeIncoming(parsed.data)}）——本机已有的记录不会被覆盖`
-      : '存档已合并，但写不进浏览器存储（隐私模式？），刷新后可能丢失',
-  );
-  // 面板里的进度是渲染时读的快照；重开一次面板/首页看最新
+function importWholeSaveFlow(restore = false): void {
   try {
-    const levelTab = document.querySelector<HTMLElement>('[data-tab="levels"]');
-    if (levelTab) levelTab.click();
-  } catch {
-    /* 没开面板就只在下次打开时读新的 */
-  }
+    const text = restore ? null : window.prompt('粘贴章节和远征进度码（WSA1）。确认前不会写入。');
+    if (!restore && !text) return;
+    const parsed = restore ? null : parseWholeSaveCode(text!);
+    if (parsed && !parsed.ok) { toast(`导入失败，${parsed.reason}`); return; }
+    const incoming = parsed?.ok ? parsed.data : loadProgressBackup(localStorage);
+    if (!incoming) { toast('没有可恢复的导入前备份'); return; }
+    const local = readWholeSave(localStorage);
+    if ((restore || incoming.rogue) && activeRogueStage()) {
+      toast('正在出勤，请回到基地后再调整远征进度。');
+      return;
+    }
+    const after = restore ? incoming : mergeWholeSave(local, incoming);
+    const mode = restore ? '恢复到上次导入前，当前进度将另存为备份。'
+      : '章节取较好成绩。已有基地保留本机装备、委托和出勤，重复兵员只计一次。导入前保留一份本机备份。';
+    if (!window.confirm([PROGRESS_SCOPE, describeProgressChange(local, after), mode,
+      restore ? '确认恢复？' : '确认合并？'].join('\n\n'))) return;
+    const fresh = readWholeSave(localStorage, local.exportedAt);
+    if (JSON.stringify(local) !== JSON.stringify(fresh)) { toast('本机进度刚刚变动，请重新预览。'); return; }
+    const result = mergeWholeSaveIntoStorage(localStorage, incoming, Date.now(), restore);
+    if (!result.ok) { toast(result.reason ?? '进度写入失败'); return; }
+    toast(`已${restore ? '恢复' : '合并'}进度 · ${describeIncoming(result.data)}`);
+    refreshTitlePreview();
+  } catch { toast('读取进度失败，请检查存档内容和本机存储。'); }
 }
 
 function importMatchFlow(): void {
@@ -11467,6 +11572,7 @@ bindReplayShortcuts({
 window.addEventListener('keydown', (e) => {
   if (!e.altKey || e.metaKey) return;
   if (e.code !== 'KeyN' && (e.key ?? '').toLowerCase() !== 'n') return;
+  if (document.querySelector('.bc-mask')) return;
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
   if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
@@ -11548,6 +11654,11 @@ boardWrapEl.addEventListener('mouseleave', () => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || document.querySelector('.bc-mask')) return;
+  if (boardKeys.handle(event)) {
+    event.preventDefault();
+    return;
+  }
   if (event.key === 'F1') {
     event.preventDefault();
     const existing = document.querySelector('.wiki-mask');
@@ -11556,6 +11667,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (boardKeys.navigating || tutorial.tutorialOn()) return;
     if (document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) return;
     const t = event.target as HTMLElement | null;
     if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable)) return;
@@ -11741,7 +11853,7 @@ function dropStaleSelfControl(): void {
   const seat = me();
   if (!seat) return;
   const my = state.aiControl?.[seat];
-  if (my !== true) return;
+  if (my !== true || state.aiAutoTurns?.[seat]) return;
   const next = { ...(state.aiControl ?? {}) };
   delete next[seat];
   state.aiControl = Object.keys(next).length > 0 ? next : undefined;
@@ -11927,7 +12039,7 @@ function buildSlotViews(): SlotView[] {
       : '';
     const bits: string[] = [];
     if (sm) {
-      bits.push(sm.levelName ? `关卡「${sm.levelName}」` : '普通对局');
+      bits.push(sm.levelName ? `关卡「${sm.levelName}」` : sm.campaignRule ?? '普通对局');
       bits.push(`第 ${sm.turn} 回合`);
       bits.push(`${sm.w}×${sm.h}`);
       bits.push(`${sm.seats} 家`);
@@ -11941,7 +12053,7 @@ function buildSlotViews(): SlotView[] {
       line: r.present
         ? sm
           ? (r.room?.code ? `联机${r.room.spectator ? '观战' : ''}` : '') +
-            `${sm.levelName ? (r.room?.code ? ' · ' : '') + `关卡「${sm.levelName}」` : r.room?.code ? '' : '普通对局'}` +
+            `${sm.levelName ? (r.room?.code ? ' · ' : '')  + `关卡「${sm.levelName}」` : r.room?.code ? '' : sm.campaignRule ?? '普通对局'}` +
             (sm.winner ? ' · 已打完' : '')
           : '读不出来'
         : '空',
@@ -11957,15 +12069,26 @@ function buildSlotViews(): SlotView[] {
 function slotPanelOptions(refresh: () => void) {
   return {
     slots: buildSlotViews(),
-    canSaveCurrent: replay === null && hasRealSave && !watching(),
+    canSaveCurrent: replay === null && hasRealSave && !watching() && !tutorial.tutorialOn()
+      && !state.config.extractZoneId && !state.lootOwner,
     exportText: (n: number) => exportTextOfSlot(localStorage, n),
     importText: (n: number, text: string) => {
       // 从「导出对局」或快照文本导入：不带房间（粘来的只是局面本身）
-      if (!writeSlotText(localStorage, n, text)) {
-        return { ok: false, reason: '这段文本不是有效的对局存档（或来自旧版本）' };
+      const match = decodeSlotText(text);
+      if (!match) return { ok: false, reason: '棋局无法读取，原档已保留' };
+      if (match.config.extractZoneId || match.lootOwner) return { ok: false, reason: '远征出勤需要配套档案，请用「导入进度」' };
+      flushMatchSave();
+      const slots = listSlots(localStorage);
+      const occupied = slots.some(s => s.n === n && s.present);
+      const into = occupied ? slots.find(s => !s.present && s.n !== saveSlotNo)?.n : n;
+      if (into === undefined) return { ok: false, reason: '所有存档槽都在使用，原档已保留。请先备份并腾出一个空槽。' };
+      if (occupied && !window.confirm(`槽 ${n} 已有棋局。保留原档，将导入的棋局存入空槽 ${into}？`))
+        return { ok: false, reason: '已取消，未修改存档' };
+      if (slotInfo(localStorage, into).present || !writeSlotText(localStorage, into, text)) {
+        return { ok: false, reason: '写入失败，请检查空槽和存储空间。原档已保留。' };
       }
       refresh();
-      return { ok: true };
+      return { ok: true, into };
     },
     /** 存当前这一局进槽：成功时把新槽重算显示（名字/摘要） */
     saveCurrent: (n: number) => {
@@ -12002,8 +12125,9 @@ function openSaveSlots(): void {
     ...slotPanelOptions(() => handle.update(buildSlotViews())),
     onClose: () => {
       saveSlotsDialog = null;
-      // 关掉存档槽弹窗后，首页的预览信息跟着更新
+      // 续局时存档层仍会挡住简报和失城引导。等遮罩摘下后再交给正常渲染判定。
       if (document.querySelector('.title-screen')) refreshTitlePreview();
+      else render();
     },
   });
   saveSlotsDialog = handle;
@@ -12016,8 +12140,7 @@ function refreshTitlePreview(): void {
   if (!layer) return;
   if (document.querySelector('.slots-mask')) return;
   // 先把旧层从 DOM 和 closeTitle 上真正摘掉（不然 openTitle 会以为首页还开着，新首页挂不上）
-  layer.remove();
-  closeTitle = null;
+  closeTitle?.();
   showTitle();
 }
 
@@ -12049,7 +12172,7 @@ function openSettings(): void {
     godMode: state.config.godMode === true,
     godQuick,
     // 开发者模式：规则书打开不涂黑的开发版（2026-12-19）
-    manualDev: loadManualDev(window),
+    manualDev: manualToolsAvailable(window) ? loadManualDev(window) : undefined,
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {

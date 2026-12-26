@@ -504,3 +504,10 @@ body {
     padding-inline: 12px;
   }
 }
+
+@media (max-width: 414px) {
+  .battle-status { gap: 5px; padding-inline: 6px; }
+  .battle-status-amounts { gap: 5px; }
+  .battle-status-stat { gap: 3px; }
+  .battle-status-stat > .stat-ico { display: none; }
+}

@@ -5,10 +5,12 @@
  * 扩展数、packSize；玩家打完一局真正想记住的是另外三件事——**第几回合破的城、
  * 哪个兵最猛、转折在哪**。这两件事的目标不同，硬凑在一张卡上谁都不满意。
  *
- * 数据全部来自 GameState，不依赖录制器：关掉"详细记录"的局也要能出卡。
- * 唯一借用的历史信息是 `city.capturedTurn`（攻陷回合），那是规则自己写的。
+ * 摘要从 GameState 生成。只有本地完整记录才附上按席位过滤的事件与回看。
  */
 import { earthW, earthH } from './query.ts';
+import { campaignRuleName } from './campaign-economy.ts';
+import type { PlayerView } from './fog.ts';
+import { battleIntel, type BattleMoment } from './battle-moments.ts';
 import { citiesOf, cityName, sameTeam, teamOf, unitsOf, utype } from './rules.ts';
 import { evaluateChallenges, type ChallengeEvalStatus } from './level-challenges.ts';
 import { seatsOf } from './types.ts';
@@ -38,6 +40,9 @@ export interface BattleCardData {
   /** 你赢了没有 */
   iWon: boolean;
   board: string;
+  campaignRule?: string;
+  moments?: BattleMoment[];
+  limitedView?: boolean;
   /** 总共推了多少回合 */
   turns: number;
   /** 破城回合：最早一座被夺走的敌城。没破城就是 null */
@@ -181,33 +186,40 @@ function bestUnit(s: GameState, group: PlayerId[]): BattleCardData['mvp'] {
   return { ...best, name: s.unitTypes[best.type]?.name ?? best.type };
 }
 
-export function buildBattleCard(s: GameState, me: PlayerId, build: string): BattleCardData {
+export function buildBattleCard(s: GameState, me: PlayerId, build: string, moments?: BattleMoment[], view?: PlayerView): BattleCardData {
   const myTeam = teamOf(s, me);
-  const mine = teamStats(s, myTeam);
-  const theirs = foeTeamsOf(s, me).map((g) => teamStats(s, g));
+  // 挑战结算仍以规则为准，敌方终局数字只统计本方实际看见的兵和城。
+  const intel = view ? battleIntel(view, me) : s;
+  const mine = teamStats(intel, myTeam);
+  const theirs = foeTeamsOf(s, me).map((g) => teamStats(intel, g));
   /*
    * 破城回合按**赢的那一队**算：输了也要能说清"对方第几回合破的城"。
    * 同盟局里"你"指的是整队，所以后面那句用 `myTeam.includes` 而不是 `by === me`。
    */
   const winTeam = s.winner ? teamOf(s, s.winner) : myTeam;
-  const cap = firstCaptureTurn(s, winTeam);
+  const cap = firstCaptureTurn(intel, winTeam);
   const mvp = bestUnit(s, myTeam);
-  const winTurn = cap?.turn ?? null;
+  const wall = moments?.find(e => e.kind === (winTeam.includes(me) ? 'breach' : 'loss'));
+  const winTurn = wall?.turn ?? cap?.turn ?? null;
 
   const steps: string[] = [];
   steps.push(
     `开局：${earthW(s)}×${earthH(s)}，第 ${s.config.startEra ?? 1} 代起手` +
       ((s.config.expansionIds?.length ?? 0) > 0 ? `，${s.config.expansionIds!.length} 个扩展` : ''),
   );
-  if (cap) {
+  if (wall) {
+    steps.push(`第 ${wall.turn} 回合 · ${wall.title} · ${wall.detail}`);
+  } else if (cap) {
     steps.push(
       `第 ${cap.turn} 回合${winTeam.includes(me) ? '你' : '对方'}拿下第一座城：${cap.city}`,
     );
   } else {
-    steps.push('整局没破城——赢的方式不是攻城');
+    steps.push('没有可确认的城池易手记录');
   }
   const foeUnits = theirs.reduce((n, x) => n + x.units, 0);
-  steps.push(`第 ${s.turn} 回合定局：${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
+  steps.push(view && s.fog
+    ? `第 ${s.turn} 回合定局 · 我方 ${mine.units} 兵，视野内敌军 ${foeUnits} 兵`
+    : `第 ${s.turn} 回合定局 · ${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
 
   const evals = evaluateChallenges(s, me);
   const challenges: BattleCardChallenge[] | undefined =
@@ -221,6 +233,9 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string): Batt
     // 按队判：同盟局里队友赢了也是"你赢了"，否则蓝方打开卡会看到"失败"
     iWon: s.winner ? sameTeam(s, s.winner, me) : false,
     board: `${earthW(s)}×${earthH(s)}`,
+    campaignRule: campaignRuleName(s.config),
+    ...(moments?.length ? { moments } : {}),
+    ...(view && s.fog ? { limitedView: true } : {}),
     turns: s.turn,
     winTurn,
     mvp,
@@ -238,7 +253,7 @@ export function battleCardText(d: BattleCardData): string {
   // 第一人称在别人手里会被读成他自己赢了/输了。
   const head = d.winner
     ? d.iWon
-      ? `胜利 · 第 ${d.winTurn ?? d.turns} 回合破城`
+      ? d.winTurn ? `胜利 · 第 ${d.winTurn} 回合破城` : `胜利 · 第 ${d.turns} 回合`
       : `失败 · 撑到第 ${d.turns} 回合`
     : `平局 · 打了 ${d.turns} 回合`;
   const chalLine =
@@ -250,10 +265,12 @@ export function battleCardText(d: BattleCardData): string {
       : null;
   const lines = [
     `【战报】${head}`,
-    `${d.board} · 种子 ${d.seed} · v${d.build}`,
+    `${d.campaignRule ? d.campaignRule + ' · ' : ''}${d.board} · 种子 ${d.seed} · v${d.build}`,
     ...(chalLine ? [chalLine] : []),
     d.mvp ? `MVP：${d.mvp.name}（击杀 ${d.mvp.kills}）` : 'MVP：这一局没有击杀',
     ...d.steps.map((x) => `· ${x}`),
+    ...(d.moments ?? []).map(e => `第 ${e.round} 轮 · 总回合 ${e.turn} · ${e.title} · ${e.detail}`),
+    ...(d.limitedView ? ['敌情仅统计可见部分'] : []),
     d.sides.map((x) => `${x.name} ${x.units} 兵 / ${x.cities} 城 / 时代 ${x.era}`).join('　'),
   ];
   return lines.join('\n');

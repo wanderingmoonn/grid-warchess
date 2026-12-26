@@ -545,3 +545,23 @@
     margin-bottom: 0;
   }
 }
+
+.title-lessons {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.title-actions [data-title="continue"] small {
+  flex: 1;
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-height: 670px) {
+  .title-actions { gap: 6px; }
+  .title-actions .title-btn { height: 40px; }
+}

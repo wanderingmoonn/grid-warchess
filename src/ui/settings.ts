@@ -14,6 +14,7 @@
  * 普通对局与肉鸽共用这张面板，棋盘和对局动作由各自的控制器接入。
  */
 
+import { diagnosticOptIn, setDiagnosticOptIn } from './diagnostics.ts';
 import { uiIcon } from './icons.ts';
 import { setUiMode, setUiMotion, uiMotionAllowed } from './theme.ts';
 import type { UiMotionPreference } from './theme.ts';
@@ -90,7 +91,7 @@ export interface SettingsOptions {
   godMode?: boolean;
   /**
    * 开发者模式（2026-12-19）：规则书打开不涂黑的开发版册子。
-   * 放设置里而不是首页：它是"设一次就不用碰"的偏好，和主题同类。
+   * 普通页面不传，只有调试页面明确传入开关状态。
    */
   manualDev?: boolean;
 }
@@ -207,16 +208,27 @@ export function settingsHtml(o: SettingsOptions): string {
           <button class="btn btn-sm" data-act="new-match">新对局</button>
           <button class="btn btn-sm" data-act="new-game">回首页</button>
         </div>
-        <div class="set-title" style="margin-top:10px">存档同步 <span class="set-hint">章节进度 + 远征搜掠</span></div>
+        <div class="set-title" style="margin-top:10px">长期进度 <span class="set-hint">章节星级和远征档案。单局棋盘请用上方「存档槽」，联机请凭房间码返回。</span></div>
         <div class="set-actions">
-          <button class="btn btn-sm" data-act="export-save" title="把整份存档（章节进度、星级材质、远征搜掠）导成一个码，去另一台设备粘贴导入">导出存档</button>
-          <button class="btn btn-sm" data-act="import-save" title="粘贴整份存档码；会与本机进度**合并**（不覆盖本机已有的通关记录）">导入存档（合并）</button>
+          <button class="btn btn-sm" data-act="export-save" title="查看将包含哪些进度">导出进度</button>
+          <button class="btn btn-sm" data-act="import-save" title="比较本机与导入后的进度">导入进度</button>
+          <button class="btn btn-sm" data-act="restore-progress">恢复导入前进度</button>
         </div>
         <div class="set-row">
           <div class="set-label">新对局快捷键
           </div>
           <div class="set-control">
             <kbd class="set-key">Alt</kbd><span class="set-key-plus">+</span><kbd class="set-key">N</kbd>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-label">键盘选格
+            <span class="set-hint">G 定位棋盘，方向键逐格走，回车确认。P 聚焦操作区，Tab 逐项切换，Esc 退出选格。</span>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-label">战场标记
+            <span class="set-hint">空心圆是可移动格，斜纹是威胁范围。己方血条旁的三角表示已走仍可攻，对勾表示本轮行动用完。</span>
           </div>
         </div>
         <div class="set-row">
@@ -281,11 +293,19 @@ export function settingsHtml(o: SettingsOptions): string {
       }
 
       <section class="set-group">
+        <div class="set-title">问题诊断</div>
+        <label class="fb-check">
+          <input type="checkbox" data-field="auto-diagnostic" ${diagnosticOptIn() ? 'checked' : ''}>
+          <span>自动发送电脑空转和停顿诊断</span>
+        </label>
+        <p class="set-hint">默认只在本机记录。开启后只向游戏服务发送程序版本和故障类别，用于排查卡顿。不会发送棋局、房间码、设备代号或日志。自愿战报在结算时单独选择。</p>
+        <p data-diagnostic-result role="status" class="set-hint"></p>
         <div class="set-title">其它</div>
         <div class="set-actions">
           <button class="btn btn-sm" data-act="manual">规则书</button>
           <button class="btn btn-sm" data-act="feedback">反馈问题</button>
         </div>
+        ${o.manualDev === undefined ? '' : `
         <div class="set-row">
           <div class="set-label">开发者模式
             <span class="set-hint">规则书不涂黑（打开开发版）</span>
@@ -293,7 +313,7 @@ export function settingsHtml(o: SettingsOptions): string {
           <div class="chip-row">
             ${chip(o.manualDev === true, 'set-manual-dev', o.manualDev === true ? '启动' : '关闭', `data-dev="${o.manualDev === true ? '1' : '0'}"`)}
           </div>
-        </div>
+        </div>`}
       </section>
     </div>
 
@@ -449,6 +469,15 @@ export function openSettingsDialog(
       close();
       handlers.onAction(act);
     }
+  });
+  mask.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.dataset.field !== 'auto-diagnostic') return;
+    const saved = setDiagnosticOptIn(input.checked);
+    input.checked = diagnosticOptIn();
+    const result = mask.querySelector('[data-diagnostic-result]');
+    if (result) result.textContent = !saved ? '浏览器未保存设置，请检查存储权限。'
+      : input.checked ? '已允许发送最少诊断信息。' : '诊断仅留在本机。';
   });
   mask.addEventListener('input', (event) => {
     const input = event.target as HTMLInputElement;

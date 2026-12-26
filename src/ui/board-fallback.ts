@@ -3,7 +3,8 @@ import { bridgeVisualKind } from './bridge-style.ts';
 import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { unitStatBits } from '../core/info.ts';
-import { unitLayer, canAttack, canMove, cityTiles, footprintOf, isArmed, movePower } from '../core/rules.ts';
+import { unitLayer, cityTiles, footprintOf } from '../core/rules.ts';
+import { unitActivity } from './tactical-marks.ts';
 import type { BoardUi } from './board.ts';
 import { stackRank, layerName } from './unit-stack.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
@@ -150,8 +151,10 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
     if (unit.owner === ui.me && unit.owner === state.current && (unit.moved || unit.acted) && def.category !== 'building') {
       const ready = doc.createElement('span');
       ready.className = 'unit-action-mark';
-      ready.textContent = canMove(unit) && movePower(state, unit) > 0 ? '移'
-        : canAttack(unit) && isArmed(state, unit) ? '攻' : '✓';
+      const action = unitActivity(state, unit);
+      ready.dataset.activity = action;
+      ready.textContent = action === 'move' ? '移' : action === 'attack' ? '攻' : '✓';
+      ready.setAttribute('aria-label', action === 'move' ? '仍可移动' : action === 'attack' ? '仍可攻击' : '行动已用完');
       node.append(ready);
     }
     units.append(node);

@@ -267,7 +267,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 88,
     range: 5,
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 5,
+    vision: 6,
     autoAttack: true,
   },
   {
@@ -285,7 +285,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     armor: 9,
     maxHp: 64,
     range: 2,
-    vision: 3,
+    vision: 4,
     incomeByTerrain: { city: 26, plain: 24, forest: 10, hill: 10 },
   },
   {
@@ -304,7 +304,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     armor: 10,
     maxHp: 92,
     range: 2,
-    vision: 7,
+    vision: 8,
     autoAttack: true,
     // 现代的前线基地：沿用产兵点默认值（不设白名单、当回合成型、原价）
     produce: {},
@@ -525,7 +525,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     armor: 20,
     maxHp: 240,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -544,7 +544,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 100,
     range: 4,
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 4,
+    vision: 5,
     burst: 4,
     autoAttack: true,
   },
@@ -564,7 +564,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     armor: 11,
     maxHp: 96,
     range: 1,
-    vision: 6,
+    vision: 7,
     garrison: true,
     abilities: ['aura-command'],
   },

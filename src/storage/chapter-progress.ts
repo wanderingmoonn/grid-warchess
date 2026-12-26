@@ -115,6 +115,27 @@ export function readProgress(storage: Storage, key = PROGRESS_KEY): ChapterProgr
 }
 
 /** 一条记录的形状对不对。**要求 `cleared` 必须是 `true`**——它是唯一的解锁依据 */
+/** 导入要整份通过校验，不能跳过损坏记录再宣称导入成功。旧档可以没有 awards。 */
+export function checkedChapterProgress(value: unknown): ChapterProgress | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out: ChapterProgress = {};
+  const ids = (a: unknown) => Array.isArray(a) && a.length <= 3 &&
+    a.every(x => typeof x === 'string' && x.trim() !== '');
+  for (const [id, raw] of Object.entries(value)) {
+    const rec = asRecord(raw);
+    if (!id.trim() || Object.hasOwn(Object.prototype, id) || !rec) return null;
+    for (const k of ['at', 'turns', 'myLosses']) {
+      if (raw[k] !== undefined && (!Number.isSafeInteger(raw[k]) || raw[k] < 0)) return null;
+    }
+    if (raw.stars !== undefined && !ids(raw.stars)) return null;
+    if (raw.awards !== undefined && (!Array.isArray(raw.awards) || raw.awards.length > 3 ||
+        !raw.awards.every((a: StarAward) => a && ids(a.ids) && a.ids.length > 0 &&
+          (a.grade === undefined || Object.hasOwn(STAR_GRADE_RANK, a.grade))))) return null;
+    out[id] = rec;
+  }
+  return out;
+}
+
 function asRecord(value: unknown): NodeRecord | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
@@ -215,6 +236,10 @@ export function markCleared(
       const old = perStar.get(id);
       if (!old || STAR_GRADE_RANK[a.grade] > STAR_GRADE_RANK[old]) perStar.set(id, a.grade);
     }
+  }
+  // 早期存档只有星的 ID，按 starGradesOf 的阅读口径保留金星，重打不得降级。
+  for (const id of prev?.stars ?? []) {
+    if (!perStar.has(id)) perStar.set(id, 'gold');
   }
   if (grade) {
     for (const id of thisRun) {

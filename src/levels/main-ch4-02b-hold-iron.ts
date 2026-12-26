@@ -247,16 +247,16 @@ export const mainCh4HoldIron: LevelDef = {
   ],
   /*
    * 困难三星（2026-12-15 草稿，数值待实机校准）：
-   *   ① 城池不失：全程一座城都不能丢（守城关的基本功）；
+   *   ① 城防稳固：城防全程不低于初始耐久的一半；
    *   ② 涉水而过：把地图上的桥都冲成浅流（架不了桥、也没有桥可守）——"守桥"这条捷径堵死；
    *   ③ 产能过热：造完某兵种后它 2 倍贵，过几个回合才回落——逼你错峰买兵。
    */
   challenges: [
     {
       id: 'holdiron-wall',
-      title: '城池不失',
-      desc: '守住全部我方城池，全程没有城池沦陷',
-      check: { kind: 'noCityLost' },
+      title: '城防稳固',
+      desc: '守住开局城池，耐久全程不低于开局的一半。跌破后修复也不算达成',
+      check: { kind: 'holdHalfWall' },
     },
     {
       id: 'holdiron-river',

@@ -79,10 +79,10 @@
  * **判断这关好不好，看的是上面那组"人的打法"的数。**
  *
  * ══════════════════════════════════════════════════════════════
- * 摆位：位置镜像，但**人数不对称**（这是故意的）
+ * 摆位：双方火枪兵人数不对称
  * ══════════════════════════════════════════════════════════════
  *
- * 位置上 A 侧 = 15 − B 侧 x，y 不变，两边站位是对称的。
+ * 两岸布置火枪兵，桥西还有我方三名戟兵。
  * 一开始人数也对称（4 打 4），但**实测 3 手就打完**（见上面"实测记录"）——
  * 火力相等的时候，隔河一轮集火就把对面清空了。
  *
@@ -111,6 +111,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh3FirstContact: LevelDef = {
   id: 'level:main-ch3-contact',
@@ -191,7 +192,7 @@ export const mainCh3FirstContact: LevelDef = {
   setup: { startEra: 3, firstSide: 'A' },
   deploy: {
     /*
-     * 我方：4 火枪 + 2 戟兵。
+     * 我方：4 火枪 + 3 戟兵。
      *
      * ── ⚠️ 桥**不要**写在这里（2026-12-07 用户报的 bug，改了两次才对）──
      *
@@ -233,25 +234,8 @@ export const mainCh3FirstContact: LevelDef = {
       { type: 'musketeer', x: 4, y: 5 },
       { type: 'musketeer', x: 4, y: 9 },
     ],
-    /*
-     * 敌方：**站位和我方镜像，但多一个火枪兵**（5 打 4，2026-12-07）。
-     *
-     * 单兵 AI 两边用同一套——只有"双方能用同一套手段"，胜负才归因于打法。
-     * 如果给敌人更聪明的 AI，玩家赢了是"我比 AI 聪明"，输了是"AI 作弊"。
-     *
-     * 多出来的那一个摆在桥正对面，理由见下面 `x:10, y:7` 那段注释。
-     *
-     * 两个 profile 的选择理由：
-     *   · 戟兵 → `core:chaser`（近战追上去砍）。火器时代戟兵砍火枪兵 18 一下，
-     *     这是它存在的唯一理由；不给它追敌人的行为，它就白摆了。
-     *   · 火枪兵 → `core:kiter-sniper`（保持射程 + 优先打远程）。
-     *     火枪兵血少甲薄，往前顶是自杀；先打对方火枪兵是因为那个更脆、输出一样高。
-     *
-     * 两个都必须写 `aiAutonomy`（`level.ts` 的校验会拦"只写 profile"）。
-     */
+    // 敌军用五名火枪兵守东岸。J7、J9 是深水，旧配置中两名戟兵开局即被跳过。
     B: [
-      { type: 'halberdier', x: 9, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 9, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
       /*
        * ── 第 5 个火枪兵，正对着桥口（2026-12-07，用户定的）──────────────
        *
@@ -299,13 +283,12 @@ export const mainCh3FirstContact: LevelDef = {
     {
       id: 'contact-fast',
       title: '速战速决',
-      desc: '在 32 次行动内取胜',
-      check: { kind: 'maxTurns', max: 32 },
+      ...winByTurn(32),
     },
     {
       id: 'contact-mvp',
       title: '搏杀不懈',
-      desc: '戟兵的击杀数为我方最多',
+      desc: '戟兵累计击杀全队最多（至少 1 杀，并列也算，阵亡戟兵的击杀保留）',
       check: { kind: 'topKillerType', type: 'halberdier' },
     },
     {

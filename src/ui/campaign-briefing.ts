@@ -7,6 +7,7 @@
  * - 内置 6 套矢量指挥官徽章肖像（青铜 / 铁器 / 火器 / 蒸汽 / 无双 / 收容），零外链图片体积。
  */
 
+import { FIRST_CAPTURE, FORD_OBJECTIVE } from '../core/level-objective.ts';
 export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'musou' | 'containment';
 
 export interface CampaignBriefing {
@@ -40,9 +41,9 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'bronze',
     code: '军校课目 · 0-1',
     commander: '陈教头',
-    quote: '先记住规矩：打穿对面城池才算赢，不是把人杀光。把部队压过中线，敲开城门。',
-    tip: '选中单位后，蓝色为可移动格、红色为可攻击格；城墙耐久归零即可占城。',
-    victoryLine: '走位、攻击与破城都已上手，下一课演练地形与远程协同。',
+    quote: '先把民兵推过中线。敲开城门后，得有人进城接管，才算真正拿下这座城。',
+    tip: FIRST_CAPTURE,
+    victoryLine: '攻城、入城、重建，你已经会了。接下来可以去渡口接敌，也可以留营练习远程协同。',
     defeatLine: '集中兵力逐个击破，不要分兵冒进，重整一次即可过关。',
   },
   'level:tutorial-crossing': {
@@ -82,10 +83,10 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'bronze',
     code: '边关急报 · 1-1',
     commander: '林校尉',
-    quote: '一伙不明武装截断了渡口商路。趁他们还没在桥头站稳，依托河口守住防线。',
-    tip: '桥口地形狭窄，卡住渡口迫使敌军逐个接敌，减少正面战损。',
+    quote: '一伙不明武装截断了商路。桥上只能过一个人，咱们在哪儿接敌？',
+    tip: FORD_OBJECTIVE + '。点顶栏目标可定位桥口和弓手。',
     victoryLine: '渡口已经夺回，但这伙人的兵械制式绝非普通流寇。',
-    defeatLine: '切忌在开阔地分兵迎战，紧守桥头逐个消耗敌军。',
+    defeatLine: '再试一次，看看敌人下一步能碰到谁。',
   },
   'level:main-counter': {
     levelId: 'level:main-counter',
@@ -323,9 +324,9 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     code: 'Site-19 密电 · 容-2',
     commander: 'O5-简报员',
     quote: '增殖蜡像会自我复制并同化破防单位，且场上仅剩 1 只时免疫伤害。在交接给值守 AI 前建好防线。',
-    tip: '第 40 次行动后由 AI 接管 15 回合；期满时全场蜡像少于 3 只即告收容成功。',
+    tip: '交接前先清理复制体，值守结束后还可以亲自收尾。',
     victoryLine: '值守周期结束，蜡像数量受控，站点收容状态恢复稳定。',
-    defeatLine: '最后 1 只蜡像无法击杀，核心是建立能持续压制复制体的防线而非强杀清零。',
+    defeatLine: '别让受伤的守军落单。集中火力压住复制体，最后一只蜡像免疫伤害。',
   },
 };
 

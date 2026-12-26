@@ -15,6 +15,7 @@ export function createSideDrawer(deps: {
     selectedKind: string;
     camp: boolean;
     replaying: boolean;
+    limitedReplay?: boolean;
     moveAvailable: boolean;
     attackAvailable: boolean;
     /** 上帝模式的侧栏标签页（G4，2026-12-14）：非上帝模式是 undefined */
@@ -166,7 +167,7 @@ export function createSideDrawer(deps: {
   }
 
   function updateDrawer(view: PlayerView): void {
-    const { state, starOpen, selectedKind, camp, replaying, moveAvailable, attackAvailable, godTab } = getDrawerState();
+    const { state, starOpen, selectedKind, camp, replaying, limitedReplay, moveAvailable, attackAvailable, godTab } = getDrawerState();
     const unit = selectedUnit(view.state);
     const city = selectedCity(view.state);
     const godShelf = godMode() && godTab === 'shelf';
@@ -221,6 +222,7 @@ export function createSideDrawer(deps: {
       if (cheapest) readiness.push(cheapest.affordable ? '可进化' : `进化差 ${cheapest.cost - view.state.players[unit.owner].gold} 金`);
     }
     const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
+      : limitedReplay ? '你的视野 · 点棋盘查看详情'
       : watching() || replaying ? '全知视角 · 点棋盘查看详情'
       : godMode()
         ? '上帝模式 · 点棋盘查看详情'
@@ -247,6 +249,13 @@ export function createSideDrawer(deps: {
 
   function closeDesktopDock(): void {
     desktopDockOpen = false;
+  }
+
+  /** 切换棋局和点选目标时留出棋盘。调用方会在同一帧重绘。 */
+  function collapseDrawer(): void {
+    if (!drawerExpanded) return;
+    drawerExpanded = false;
+    markBoardDirty();
   }
 
   function toggleDrawer(): void {
@@ -299,6 +308,7 @@ export function createSideDrawer(deps: {
     updateDrawer,
     closeDesktopDock,
     syncLevelLog,
+    collapseDrawer,
     toggleDrawer,
     clearSelectionAndDrawer,
     openDesktopDock,

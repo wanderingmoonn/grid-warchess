@@ -1,44 +1,10 @@
 /**
- * 整份存档的导出 / 合并导入（2026-12-16 用户要求）。
- *
- * ── 为什么要有这一份 ──────────────────────────────────────────────
- *
- * 以前只能导出**当前对局**（`exportMatch`），章节进度、远征搜掠（肉鸽）的
- * 元进度都各存在本机 localStorage 里，于是"本地打的进度 → 服务器上那个浏览器"
- * 和"服务器上的进度 → 本地"两边都对不上。这里把**存档里的全部内容**打成一个码：
- * 复制这个码，到另一台设备粘贴导入即可。
- *
- * ── 格式 ──────────────────────────────────────────────────────────
- *
- *   WSA1:<base64url(JSON)>:<crc32 hex 8>
- *
- *   JSON = {
- *     v: 1,
- *     exportedAt: number,
- *     progress: { [nodeId]: NodeRecord },        // 战役章节进度
- *     rogue?: { profile, run }                    // 远征搜掠进度（有才带）
- *   }
- *
- * 和肉鸽的 WRE2 同一个做法：带版本前缀 + 8 位校验和，粘贴被截断/手改时能立刻
- * 判出来（`ok: false` 带原因），绝不默默写坏存档。
- *
- * ── 导入是**合并**，不是覆盖 ─────────────────────────────────────
- *
- * 用户原话：「在导入存档的时候，不是覆盖，而是合并进度。」
- *   · 章节进度按节点合并：同一节点两份都有 → `stars` 取并集（挑战 id），
- *     `awards` 按"每颗星取更高材质"合并（高级替换低级，低级不顶高级），
- *     `turns / myLosses` 取**更小的**（更好的成绩）；只有一边有 → 直接收下。
- *   · 远征搜掠：两边都有的 profile 取合并（金币/最远关取大、解锁取并集）；
- *     本机有正在进行的 run 就不动它，只有本机没有时才收导入的那个。
- *   · 合并前先把当前档原样存一份备份键，合并结果写回；写不进去（隐私模式）静默。
- *
- * 这一份模块只管"码 ↔ 数据"，不碰任何 UI。
+ * WSA1 进度码包括章节记录和远征档案（含进行中的出勤）。
+ * 普通对局、教学断点、房间凭据和设置分开保存，不进入进度码。
  */
-
 import {
   PROGRESS_KEY,
-  readProgress,
-  writeProgress,
+  checkedChapterProgress,
   starGradesOf,
   STAR_GRADE_RANK,
   type ChapterProgress,
@@ -46,18 +12,15 @@ import {
   type StarAward,
   type StarGrade,
 } from './chapter-progress.ts';
-import { ROGUE_PROGRESS_KEY } from './rogue.ts';
+import { ROGUE_PROGRESS_KEY, checkedRogueProgress, rogueForTransfer, type RogueProgress } from './rogue.ts';
+import { writeImport } from './import-transaction.ts';
 
 /** 整档导出码的前缀与版本（改格式要换这个前缀） */
 export const WHOLE_SAVE_PREFIX = 'WSA1:';
 /** 导入前的备份键（不改主键，出问题还能找回来） */
 export const WHOLE_SAVE_BACKUP_KEY = 'warchess:whole-save:backup:v1';
 
-export interface WholeSaveRogue {
-  /** 远征搜掠的 profile / run 原样 JSON（不在这里重写字段规则，交给 storage/rogue.ts 解析） */
-  profile: unknown;
-  run: unknown;
-}
+export type WholeSaveRogue = RogueProgress;
 
 export interface WholeSaveData {
   v: 1;
@@ -96,19 +59,10 @@ function base64url(bytes: Uint8Array): string {
 
 /** 从 localStorage 读当前整份存档（章节进度 + 远征搜掠）；读不到的部分当空。 */
 export function readWholeSave(storage: Storage, now = Date.now()): WholeSaveData {
-  const progress = readProgress(storage);
-  let rogue: WholeSaveRogue | undefined;
-  try {
-    const raw = storage.getItem(ROGUE_PROGRESS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { profile?: unknown; run?: unknown };
-      if (parsed && typeof parsed === 'object') {
-        rogue = { profile: parsed.profile ?? null, run: parsed.run ?? null };
-      }
-    }
-  } catch {
-    /* 读不出来就不带，不阻塞导出 */
-  }
+  const raw = storage.getItem(PROGRESS_KEY);
+  const progress = raw === null ? {} : checkedChapterProgress(JSON.parse(raw));
+  if (!progress) throw new Error('本机章节进度无法完整读取');
+  const rogue = rogueForTransfer(storage);
   return rogue ? { v: 1, exportedAt: now, progress, rogue } : { v: 1, exportedAt: now, progress };
 }
 
@@ -136,17 +90,8 @@ export function parseWholeSaveCode(
       return { ok: false, reason: '存档校验失败，请检查复制是否完整（可能被截断）' };
     }
     const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as Partial<WholeSaveData>;
-    if (!parsed || parsed.v !== 1 || typeof parsed.progress !== 'object' || parsed.progress === null) {
-      return { ok: false, reason: '存档字段不完整或版本不支持' };
-    }
-    const data: WholeSaveData = {
-      v: 1,
-      exportedAt: typeof parsed.exportedAt === 'number' ? parsed.exportedAt : 0,
-      progress: parsed.progress as ChapterProgress,
-    };
-    if (parsed.rogue && typeof parsed.rogue === 'object') {
-      data.rogue = { profile: (parsed.rogue as WholeSaveRogue).profile ?? null, run: (parsed.rogue as WholeSaveRogue).run ?? null };
-    }
+    const data = checkedProgressBundle(parsed);
+    if (!data) return { ok: false, reason: '章节或远征进度不完整，或来自不支持的版本' };
     return { ok: true, data };
   } catch {
     return { ok: false, reason: '存档内容损坏（不是合法的存档码）' };
@@ -156,6 +101,16 @@ export function parseWholeSaveCode(
 /* ── 合并 ───────────────────────────────────────────────────────── */
 
 /** 两份 `NodeRecord` 合并：挑战并集、材质取高、回合与损兵取更小 */
+function checkedProgressBundle(raw: Partial<WholeSaveData> | null): WholeSaveData | null {
+  if (!raw || raw.v !== 1) return null;
+  const progress = checkedChapterProgress(raw.progress);
+  if (!progress) return null;
+  const rogue = raw.rogue === undefined ? undefined : checkedRogueProgress(JSON.stringify(raw.rogue));
+  if (rogue === null) return null;
+  return { v: 1, exportedAt: typeof raw.exportedAt === 'number' ? raw.exportedAt : 0, progress,
+    ...(rogue ? { rogue } : {}) };
+}
+
 export function mergeNodeRecords(local: NodeRecord | undefined, incoming: NodeRecord | undefined): NodeRecord {
   if (!local) return incoming!;
   if (!incoming) return local;
@@ -214,22 +169,34 @@ export function mergeChapterProgress(local: ChapterProgress, incoming: ChapterPr
 export function mergeRogueProgress(local: WholeSaveRogue | undefined, incoming: WholeSaveRogue | undefined): WholeSaveRogue | undefined {
   if (!incoming) return local;
   if (!local) return incoming;
-  const lp = (local.profile ?? {}) as Record<string, unknown>;
-  const ip = (incoming.profile ?? {}) as Record<string, unknown>;
-  const merged: Record<string, unknown> = { ...lp };
-  const numMax = (k: string) => {
-    const a = typeof lp[k] === 'number' ? (lp[k] as number) : 0;
-    const b = typeof ip[k] === 'number' ? (ip[k] as number) : 0;
-    merged[k] = Math.max(a, b);
+  const lp = local.profile, ip = incoming.profile;
+  const union = (a: string[] = [], b: string[] = []) => [...new Set([...a, ...b])];
+  // 兵员编号跨出勤、阵亡和兵营共用，不能按对象引用去重，重复导入也不能复制兵。
+  const run = local.run ?? incoming.run;
+  const used = new Set(run?.roster.map(u => u.uid) ?? []);
+  const unique = (units: typeof lp.barracks) => units.filter(u => {
+    if (u.uid && used.has(u.uid)) return false;
+    used.add(u.uid);
+    return true;
+  });
+  const localLiving = unique(lp.barracks), localFallen = unique(lp.fallen);
+  const barracks = [...localLiving, ...unique(ip.barracks)];
+  const fallen = [...localFallen, ...unique(ip.fallen)].slice(0, 10);
+  const profile = { ...lp, barracks, fallen,
+    unlockedUnits: union(lp.unlockedUnits, ip.unlockedUnits),
+    discoveredItems: union(lp.discoveredItems, ip.discoveredItems),
+    nextSerial: Math.max(lp.nextSerial, ip.nextSerial),
   };
-  for (const k of ['gold', 'bestStage', 'runs', 'clears', 'keys']) numMax(k);
-  for (const k of ['barracks', 'fallen', 'unlocked', 'discoveredItems', 'expansions', 'raidOrder', 'contractRefreshes']) {
-    const a = Array.isArray(lp[k]) ? (lp[k] as unknown[]) : [];
-    const b = Array.isArray(ip[k]) ? (ip[k] as unknown[]) : [];
-    merged[k] = [...new Set([...a, ...b])];
+  for (const key of ['gold', 'keys', 'runs', 'bestStage', 'clears', 'contractRefreshes', 'extracts'] as const) {
+    if (lp[key] !== undefined || ip[key] !== undefined) profile[key] = Math.max(lp[key] ?? 0, ip[key] ?? 0);
   }
-  const run = local.run !== null && local.run !== undefined ? local.run : incoming.run;
-  return { profile: merged, run };
+  // 已有基地的装备、委托和扩展设置按本机保留。出勤、编队顺序一并选取。
+  if (!local.run && incoming.run) {
+    profile.raidOrder = ip.raidOrder;
+    profile.expansions = ip.expansions;
+    profile.selectedZoneId = ip.selectedZoneId;
+  }
+  return { profile, run };
 }
 
 /**
@@ -242,11 +209,12 @@ export function mergeWholeSave(
   local: WholeSaveData,
   incoming: WholeSaveData,
 ): WholeSaveData {
+  const rogue = mergeRogueProgress(local.rogue, incoming.rogue);
   return {
     v: 1,
     exportedAt: Math.max(local.exportedAt, incoming.exportedAt),
     progress: mergeChapterProgress(local.progress, incoming.progress),
-    ...(mergeRogueProgress(local.rogue, incoming.rogue) ? { rogue: mergeRogueProgress(local.rogue, incoming.rogue) } : {}),
+    ...(rogue ? { rogue } : {}),
   };
 }
 
@@ -261,17 +229,51 @@ export function mergeWholeSaveIntoStorage(
   storage: Storage,
   incoming: WholeSaveData,
   now = Date.now(),
-): { ok: boolean; data: WholeSaveData } {
-  const local = readWholeSave(storage, now);
-  const merged = mergeWholeSave(local, incoming);
+  restore = false,
+): { ok: boolean; data: WholeSaveData; reason?: string } {
+  let local: WholeSaveData = { v: 1, exportedAt: now, progress: {} };
   try {
-    storage.setItem(WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local));
-    writeProgress(storage, merged.progress, PROGRESS_KEY);
-    if (merged.rogue) storage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify(merged.rogue));
-    return { ok: true, data: merged };
+    local = readWholeSave(storage, now);
+    const validated = checkedProgressBundle(incoming);
+    if (!validated) return { ok: false, data: local, reason: '导入内容损坏或版本不支持' };
+    const data = restore ? validated : mergeWholeSave(local, validated);
+    const writes = new Map<string, string | null>([
+      [WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local)],
+      [PROGRESS_KEY, JSON.stringify(data.progress)],
+    ]);
+    if (restore || validated.rogue) {
+      if (data.rogue && !checkedRogueProgress(JSON.stringify(data.rogue)))
+        return { ok: false, data: local, reason: '两份远征档案存在冲突，已保留原档' };
+      writes.set(ROGUE_PROGRESS_KEY, data.rogue ? JSON.stringify(data.rogue) : null);
+    }
+    if (!writeImport(storage, writes)) return { ok: false, data: local, reason: '无法保存，请检查本机存储空间' };
+    return { ok: true, data };
   } catch {
-    return { ok: false, data: merged };
+    return { ok: false, data: local, reason: '无法完整读取进度，原档已保留' };
   }
+}
+
+export function loadProgressBackup(storage: Storage): WholeSaveData | null {
+  try { return checkedProgressBundle(JSON.parse(storage.getItem(WHOLE_SAVE_BACKUP_KEY) ?? 'null')); }
+  catch { return null; }
+}
+
+/** 预览和写入共用合并函数。列出进度和进行中的出勤将如何变化。 */
+export function describeProgressChange(before: WholeSaveData, after: WholeSaveData): string {
+  const lines = [`章节和星级　${describeChapters(before.progress)} → ${describeChapters(after.progress)}`];
+  const changed = Object.entries(after.progress).filter(([id, rec]) => {
+    const prev = before.progress[id];
+    return prev && (prev.turns !== rec.turns || prev.myLosses !== rec.myLosses ||
+      JSON.stringify(mergedStarGrades(prev)) !== JSON.stringify(mergedStarGrades(rec)) ||
+      JSON.stringify(prev.stars) !== JSON.stringify(rec.stars));
+  });
+  if (changed.length) lines.push(`已有 ${changed.length} 关的星级、回合或战损记录有变化`);
+  if (after.rogue || before.rogue) {
+    const show = (r?: WholeSaveRogue) => r
+      ? `${r.profile.gold} 金 · 兵营 ${r.profile.barracks.length} 人 · ${r.run ? '出勤中' : '在基地'}` : '无档案';
+    lines.push(`远征　${show(before.rogue)} → ${show(after.rogue)}`);
+  }
+  return lines.join('\n');
 }
 
 /** 给"合并后要重新显示的界面"用：从合并后的 progress 里数一共多少星 */
@@ -298,8 +300,11 @@ export function recordTopGrade(rec: NodeRecord | undefined): StarGrade | null {
 export const mergeNodeRecordsForTest = mergeNodeRecords;
 
 /** 给"合并摘要"用：一条记录从导入的挑战数反推它这次带来几颗星（打印用） */
+function describeChapters(progress: ChapterProgress): string {
+  const nodes = Object.values(progress).filter((r) => r?.cleared === true).length;
+  return `${nodes} 关 · ${totalStarsOf(progress)} 星`;
+}
+
 export function describeIncoming(data: WholeSaveData): string {
-  const nodes = Object.values(data.progress).filter((r) => r?.cleared === true).length;
-  const stars = totalStarsOf(data.progress);
-  return `${nodes} 关 · ${stars} 星${data.rogue ? ' · 含远征搜掠' : ''}`;
+  return describeChapters(data.progress) + (data.rogue ? ' · 含远征搜掠' : '');
 }

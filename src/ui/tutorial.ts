@@ -18,6 +18,7 @@
  * 卡片挂在 body 上，不挂 #app：`render()` 每帧会整块重写 #app 里的东西，
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
+import { captureInstruction, FIRST_CAPTURE } from '../core/level-objective.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { incomeOf, movePower, reachableTiles, unitsOf } from '../core/rules.ts';
 import { CROSSING_HILL } from '../core/tutorial-crossing.ts';
@@ -35,6 +36,8 @@ export interface TutorialHooks {
   /** 退出教程：main 负责把玩家原来那局还回去 */
   exit: (selectLesson?: boolean) => void;
   startLesson?: (lesson: TutorialLesson) => void;
+  /** 正式首课结算可直接转入第一场自由战术关。 */
+  onFirstBattle?: () => void;
   refresh?: () => void;
   /**
    * 最后一步那个按钮（原来固定写「回到首页」）的标签和行为（2026-12-05 步 4）。
@@ -154,7 +157,7 @@ const MY_TYPE = 'militia';
 const myUnit = (s: GameState) =>
   s.units.find((u) => u.owner === ME && u.type === MY_TYPE) ?? s.units.find((u) => u.owner === ME) ?? null;
 const bait = (s: GameState) => s.units.find((u) => u.owner === 'B') ?? null;
-const foeCity = (s: GameState) => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') ?? null;
+const foeCity = (s: GameState) => s.cities.find((c) => (c.originOwner ?? c.formerOwner ?? c.owner) === 'B') ?? null;
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
 
 /** 敌城四邻：走到这些格子上才能攻城 */
@@ -288,15 +291,18 @@ function snapOf(s: GameState): Snap {
 const BASICS_STEPS: Step[] = [
   {
     key: 'goal',
-    title: '赢的条件只有一个',
-    body: () => '攻下红框标出的敌城即胜，顶栏会实时显示本局目标。',
+    title: '攻下第一座城',
+    body: () => FIRST_CAPTURE + '。先点亮起的民兵。',
+    mark: c => {
+      const unit = myUnit(c.state);
+      return unit ? [{ x: unit.x, y: unit.y }] : [];
+    },
     markCity: true,
   },
   {
     key: 'select',
     title: '选中你的兵',
-    body: () => '点击高亮格选中民兵。\n'
-      + '右侧面板会显示生命、移动力、攻击/护甲、射程与视野；数值为当前生效值，括号内为基础值。',
+    body: () => '点亮起的民兵。蓝色格能移动，红色格能攻击。选中后可在面板查看属性。',
     mark: (c) => {
       const u = myUnit(c.state);
       return u ? [{ x: u.x, y: u.y }] : [];
@@ -308,12 +314,8 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'move',
-    title: '走过去',
-    body: (c) => {
-      const u = myUnit(c.state);
-      const left = u ? movePower(c.state, u) : 0;
-      return `点击高亮格移动到敌方农民身旁（当前剩余移动力 ${left}，耗尽后本回合不可再移动）。`;
-    },
+    title: '走到农民旁边',
+    body: c => `点有空心圆的蓝格，靠近敌方农民。民兵还可移动 ${myUnit(c.state) ? movePower(c.state, myUnit(c.state)!) : 0} 格。`,
     mark: (c) => allowedDestinations(c.state),
     done: (c) => {
       const u = myUnit(c.state);
@@ -324,9 +326,8 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'attack',
-    title: '攻击',
-    body: () => '保持选中民兵，点击相邻的敌方农民发起攻击。\n'
-      + '物理伤害 = 攻击 − 对方护甲（本击 13 − 1 = 12）；点击任意敌军可在右侧查看其属性。',
+    title: '攻击农民',
+    body: () => '选中民兵，点红框里的农民。出现预览时，点「确认攻击」。',
     mark: (c) => {
       const b = bait(c.state);
       return b ? [{ x: b.x, y: b.y }] : [];
@@ -335,36 +336,32 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'endturn',
-    title: '结束回合',
-    body: (c) => `当前第 ${c.state.turn} 回合已无可执行动作，点击「结束回合」交出行动权。`,
+    title: '交给对方行动',
+    body: () => '点「结束回合」。等对方行动完，民兵就能再次移动和攻击。',
     markSel: '[data-act="end-turn"]',
     done: (c) => c.state.current !== ME || c.state.turn > 1,
   },
   {
     key: 'upgrade',
     title: '升级城市',
-    body: () => '点击琥珀色框住的己方城市，再点「升级城市」。\n'
-      + '升至铁器时代后，城墙耐久 45→63、护甲 4→6、产金 50→55，并解锁新一代兵种。',
+    body: () => '点己方城市，选择「升级到铁器时代」。升级能增加城防和收入。',
     markOwnCity: true,
     markSel: '[data-act="upgrade"]',
     done: (c, s) => (ownCity(c.state)?.era ?? 0) > s.cityEra,
   },
   {
     key: 'recruit',
-    title: '造兵',
-    body: () => '再次点击己方城市，招募 1 名民兵（25 金）。\n'
-      + '新兵会出现在城边空地，城周站满时无法继续出兵。',
+    title: '补充一名民兵',
+    body: () => '在己方城市的生产区点「民兵」。新兵会出现在城内空格。',
+    markSel: '[data-act="recruit"][data-type="militia"]',
     markOwnCity: true,
     done: (c, s) => unitsOf(c.state, ME).length > s.myUnits,
   },
   {
     key: 'siege',
-    title: '把城打下来',
-    body: (c) => {
-      const f = foeCity(c.state);
-      if (f?.ruined) return '城已成废墟——派部队走入城格并点「重建」即可占领。';
-      return '移动到敌城相邻格，选中部队后点击城墙攻城。';
-    },
+    title: c => foeCity(c.state)?.ruined ? '占领城址' : '攻破敌城',
+    body: c => foeCity(c.state)?.ruined ? captureInstruction(c.state) :
+      '让民兵走到敌城旁边，点城墙。出现预览时点「确认攻城」。每轮可再攻一次，破城后还要入城重建。',
     markCity: true,
     mark: (c) => {
       const f = foeCity(c.state);
@@ -380,7 +377,7 @@ const BASICS_STEPS: Step[] = [
     key: 'done',
     final: true,
     title: '赢了',
-    body: () => '敌城已攻克。下一课演练地形加成与远程协同。',
+    body: c => captureInstruction(c.state) + (hooks?.onFirstBattle ? '。去渡口保护弓手，或继续练习地形。' : '。下一关练两支兵怎么配合。'),
   },
 ];
 
@@ -783,6 +780,23 @@ let snap: Snap = {
 };
 let hooks: TutorialHooks | null = null;
 let card: HTMLElement | null = null;
+let latestContext: Ctx | null = null;
+let lessonFooter: HTMLElement | null = null;
+let lessonResize: ResizeObserver | undefined;
+
+/** 实际底栏含安全区、可换行。只在引导存在时跟踪它，棋盘已有 ResizeObserver。 */
+function reserveLessonSpace(doc: Document): void {
+  const footer = doc.querySelector<HTMLElement>('.footer-main');
+  if (!footer || footer === lessonFooter || !doc.defaultView?.ResizeObserver) return;
+  lessonResize?.disconnect();
+  lessonFooter = footer;
+  const main = doc.getElementById('board-wrap')?.parentElement;
+  lessonResize = new doc.defaultView.ResizeObserver(() => {
+    if (!main || !footer.isConnected) return;
+    main.style.setProperty('--lesson-footer', Math.ceil(footer.getBoundingClientRect().height) + 'px');
+  });
+  lessonResize.observe(footer);
+}
 /** 引导卡的拖动手柄（卡片只建一次，手柄跟着它走） */
 let dragHandle: DraggableHandle | null = null;
 /**
@@ -928,6 +942,32 @@ export function tutorialStartWith(
  * 但签名留着——它在 `main.ts` 和一批用例里被调，删参数会牵动十几处调用点，
  * 收益只有一个未使用的形参。等第二课真要用"点过的格子"再决定留不留。
  */
+/** 引导记录只保存步骤所需的差量。棋局走现有编解码和版本迁移。 */
+export interface LessonProgress {
+  step: string;
+  selectedId?: string | null;
+  snap: Snap;
+  actions: TutorialActionNote[];
+  towerHp: number | null;
+  income: { turn: number; myUnits: number } | null;
+}
+
+export function lessonProgress(): LessonProgress {
+  return { step: tutorialStep(), snap, actions: actionLog, towerHp: foeHpAtTowerReady, income: incomeSnap };
+}
+
+export function restoreLessonProgress(p: LessonProgress): boolean {
+  if (!tutorialLesson() || !p?.snap || !Array.isArray(p.actions) || !steps.some(s => s.key === p.step)) return false;
+  if (!Object.keys(snap).every(key => typeof p.snap[key as keyof Snap] === typeof snap[key as keyof Snap])) return false;
+  if (!p.actions.every(a => a && typeof a.actorId === 'string' && typeof a.kind === 'string')) return false;
+  tutorialGoto(p.step);
+  snap = p.snap;
+  actionLog = p.actions;
+  foeHpAtTowerReady = p.towerHp;
+  incomeSnap = p.income;
+  return true;
+}
+
 export function tutorialSnapshot(state: GameState, _tile: { x: number; y: number } | null = null): void {
   snap = snapOf(state);
 }
@@ -1062,6 +1102,10 @@ export function tutorialExit(): void {
   dragHandle = null;
   card?.remove();
   card = null;
+  latestContext = null;
+  lessonResize?.disconnect();
+  lessonResize = undefined;
+  lessonFooter = null;
 }
 
 /** 每一关的敌方行动：没有登记的就是"对面只会按结束回合"（第一关） */
@@ -1103,6 +1147,9 @@ export function tutorialTick(
     return false;
   }
 
+  if (lesson === 1 && steps[stepIndex]?.key === 'goal' && selectedId && selectedId === myUnit(state)?.id) {
+    tutorialGoto('select');
+  }
   const step = steps[stepIndex];
   if (!step) return false;
   if (step.done && step.done({ state, selectedId, tile }, snap)) {
@@ -1168,9 +1215,15 @@ function paint(
     incomeSnap = { turn: state.turn, myUnits: unitsOf(state, ME).length };
   }
 
+  reserveLessonSpace(doc);
+  // 事件处理器读取当前棋局，避免卡片跨步骤复用时仍操作第一帧。
+  latestContext = { state, selectedId, tile };
   if (!card) {
     card = doc.createElement('div');
     card.className = 'tut-card';
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', '战场提示');
+    card.setAttribute('aria-live', 'polite');
     card.innerHTML = `
       <div class="tut-head">
         <span class="tut-step"></span>
@@ -1180,6 +1233,7 @@ function paint(
       <p class="tut-body"></p>
       <div class="tut-foot">
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
+        <button class="btn btn-primary" data-tut="ford" type="button" hidden>试试《渡口》</button>
         <button class="btn btn-primary" data-tut="lesson" type="button" hidden></button>
         <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
@@ -1199,7 +1253,8 @@ function paint(
         else hooks?.exit();
         return;
       }
-      if (act === 'next') {
+      if (act === 'next' && latestContext) {
+        const { state, selectedId, tile } = latestContext;
         /*
          * 结算页上的「继续打」＝**收起卡片**，不是退出教程（2026-12-05 修）。
          *
@@ -1219,7 +1274,12 @@ function paint(
         hintVisible = false; // 同上：提示状态不跨步骤
         snap = snapOf(state);
         if (stepIndex >= steps.length) hooks?.exit();
+        else if (hooks?.refresh) hooks.refresh();
         else paint(state, selectedId, tile);
+        return;
+      }
+      if (act === 'ford') {
+        if (latestContext?.state.winner === ME) hooks?.onFirstBattle?.();
         return;
       }
       if (act === 'lesson') {
@@ -1241,9 +1301,13 @@ function paint(
      * 正好压住靠下那几排格子。位置记在本机，四关共用一个键——
      * 它本来就是"同一块地方的东西"，拖过一次就不用再拖。
      */
-    dragHandle = makeDraggable(card, 'warchess:tut-card-pos:v1');
-    doc.body.appendChild(card);
-    dragHandle.apply();
+    const main = doc.getElementById('board-wrap')?.parentElement;
+    (main ?? doc.body).appendChild(card);
+    // 大屏保留拖动。手机横竖屏共用布局，忽略桌面记录的绝对坐标。
+    if (!main || (doc.defaultView?.innerWidth ?? 0) > 920) {
+      dragHandle = makeDraggable(card, 'warchess:tut-card-pos:v1', { dragFrom: '.tut-head' });
+      dragHandle.apply();
+    }
   }
 
   /*
@@ -1277,7 +1341,14 @@ function paint(
     ? step.title({ state, selectedId, tile }) : step.title;
   card.querySelector('.tut-title')!.textContent = failed && no !== undefined && no !== 1
     ? FAIL_TITLES[no as TutorialLesson] ?? '失败了' : stepTitle;
-  card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
+  let body = step.body({ state, selectedId, tile });
+  if (lesson === 1 && (doc.defaultView?.innerWidth ?? 1024) <= 920) {
+    if (step.key === 'upgrade') body = '点己方城市，点「展开详情」，再点「升级到铁器时代」。';
+    if (step.key === 'recruit') body = '在城市详情里向上滑动，找到「生产」，点「民兵」。';
+    if (step.key === 'siege' && foeCity(state)?.ruined && doc.querySelector('[data-act="rebuild-city"]'))
+      body = '选中废墟里的驻军，点「展开详情」，再点「重建」。';
+  }
+  card.querySelector('.tut-body')!.textContent = override ?? body;
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
   const isLast = step.final === true;
@@ -1292,7 +1363,12 @@ function paint(
    */
   lessonButton.hidden = !isLast || !hooks?.startLesson || (!failed && state.winner !== ME);
   lessonButton.dataset.lesson = String(nextLesson ?? lesson);
-  lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
+  const ford = card.querySelector<HTMLButtonElement>('[data-tut="ford"]')!;
+  ford.hidden = !isLast || !hooks?.onFirstBattle || state.winner !== ME;
+  lessonButton.classList.toggle('btn-primary', ford.hidden);
+  lessonButton.textContent = !ford.hidden ? '继续上课' : nextLesson
+    ? `下一课 · ${TUTORIAL_LESSONS[nextLesson].name}`
+    : failed ? '重试本关' : '再玩一次';
   /*
    * 「提示」按钮只在**这一步真有提示**时出现（2026-12-05 用户报的）。
    *
@@ -1354,7 +1430,7 @@ function paint(
    * 以前这个按钮写死在卡片的 HTML 里、**从不隐藏**，于是每个教学关的每一步
    * 右上角都挂着一个"跳过教程"。现在它只属于教学关；剧情卡和其它引导没有这个口子。
    */
-  card.querySelector<HTMLButtonElement>('[data-tut="skip"]')!.hidden = !hooks?.onSkip;
+  card.querySelector<HTMLButtonElement>('[data-tut="skip"]')!.hidden = !hooks?.onSkip || state.winner === ME;
   /*
    * 「选关」也是老教程弹窗时代的遗留：它靠 `startLesson` 重开一关，
    * 而现在路线图才是选关的地方。没有 `startLesson` 就不该出现。

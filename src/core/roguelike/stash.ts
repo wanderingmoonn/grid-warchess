@@ -39,6 +39,16 @@ export function createBarracksUnit(type: string, serial: number) {
   return ensureRosterIdentity([{ type, hp: def.maxHp, cardLv: 0 }], serial).roster[0];
 }
 
+export const STARTER_SQUAD = ['militia', 'militia', 'archer'] as const;
+
+/** 仅用于空营实际出勤，或完全独立的练习档。预览不登记真实兵员。 */
+export function withStarterSquad(profile: RogueProfile): RogueProfile {
+  if (profile.barracks.length) return profile;
+  let nextSerial = profile.nextSerial;
+  const barracks = STARTER_SQUAD.map(type => createBarracksUnit(type, nextSerial++));
+  return { ...profile, barracks, nextSerial };
+}
+
 function base(u: RosterUnit) {
   return resolveUnitDef(u.type)!;
 }

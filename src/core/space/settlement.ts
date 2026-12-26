@@ -80,7 +80,7 @@ export const MOON_SETTLEMENT: UnitTypeDef = {
   armor: 12,
   maxHp: 160,
   range: 0,
-  vision: 3,
+  vision: 4,
   footprint: 2,
   buildOn: MOON_SETTLE_TERRAINS,
   /**

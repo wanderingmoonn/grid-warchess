@@ -6,7 +6,7 @@ import { itemRarity, rarityLabel } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
-import { campaignEconomyGold } from '../core/campaign-economy.ts';
+import { campaignEconomyGold, riverEconomy } from '../core/campaign-economy.ts';
 import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles, coversTile } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
@@ -31,7 +31,7 @@ import {
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
 import {
-  evolutionRoutes, evolutionsFrom, evolveCost, isMusou, isMusouPeakType, isMusouPlayer,
+  evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, isMusouPlayer,
   musouAllowsProduce, musouBonusSize, musouCityHealPct,
 } from '../core/musou/rules.ts';
 import {
@@ -132,6 +132,7 @@ import {
   musouRevivalOptions,
   musouEvolutionRestriction,
   unitYield,
+  adjacentToWater,
   unitsOf,
   utype,
   adjacentRequirementText,
@@ -145,7 +146,8 @@ import { godFreeMount, seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
-import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
+import { evolutionDescription, evolutionTree } from './musou-preview.ts';
+import { cycleOfDef } from '../core/magic-fields.ts';
 
 /**
  * 星图面板要显示的内容。
@@ -316,6 +318,7 @@ export interface PanelInput {
    * 只有"这是第几步"。所以这一位只改提示语，不改权限。
    */
   replay?: boolean;
+  limitedReplay?: boolean;
   /**
    * 指挥官模式：走位与开火归 AI，棋盘只剩"看"。
    *
@@ -413,7 +416,7 @@ export interface PanelInput {
 }
 
 export interface PanelReport {
-  /** 「允许上传对局数据」这个开关本身，存在本机、跨对局保留 */
+  /** 「允许发送结算战报」这个开关本身，存在本机、跨对局保留 */
   optedIn: boolean;
   status: 'idle' | 'sending' | 'done' | 'failed';
   /** 上传结果的具体结论，原样显示——不要只说"出错了" */
@@ -890,7 +893,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    * 观战位例外：它本来就是全图视角（顶栏写着"全图视角"），遮一半反而自相矛盾。
    */
   const blackout = hidesTerrainInFog(s.config.expansionIds);
-  const hideEnemyGold = (p: PlayerId) => blackout && p !== me && input.spectator !== true;
+  const hideEnemyGold = (p: PlayerId) => blackout && p !== me && (!input.spectator || input.limitedReplay);
 
   // HUD 里的资源行：金币永远显示，其余资源在局内启用或有余额时出现（浓雾蔽野下对敌方一并保密）。
   const resLine = (p: PlayerId) => {
@@ -938,7 +941,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   const turnBadge = s.winner
     ? `<span class="turn-badge">${escapeHtml(teamNameOf(s, s.winner))} 胜利</span>`
     : spectator
-      ? `<span class="turn-badge watching">${input.replay ? '复盘 · 全图视角' : '观战中 · 全知视角'}</span>`
+      ? `<span class="turn-badge watching">${input.limitedReplay ? '复盘 · 你的视野' : input.replay ? '复盘 · 全图视角' : '观战中 · 全知视角'}</span>`
       : quit
         ? `<span class="turn-badge watching">你已认输 · 观战中</span>`
         : lostAll
@@ -1171,7 +1174,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                        : '观战中 · 只能看'
                      : quit
                        ? '你已认输 · 只能看'
-                       : escapeHtml(input.roomStatus ?? '等待对方行动中')
+                       : s.winner ? '对局已结束' : escapeHtml(input.roomStatus ?? '等待对方行动中')
                }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
              </button>`;
             })()
@@ -1185,7 +1188,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       <div class="hint" style="text-align:center">
         ${
           input.replay
-            ? '复盘 · 全图视角'
+            ? input.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图视角'
             : spectator
               ? '观战 · 全图视角'
               : '自动保存'
@@ -1319,12 +1322,12 @@ function renderReport(s: GameState, info: PanelInput['report']): string {
         : ''
     }
     <div class="hint report-privacy">
-      不含玩家名、房间码、操作流水。会上传一个<b>随机浏览器代号</b>（只用于限流和去重，
-      不关联任何账号）。提交后<b>无法单独撤回</b>——系统不知道哪条是你的。
+      发送上面的对局统计、版本、可用的回合汇总、测试批次和用于去重的随机浏览器代号。
+      不含玩家名、房间码、棋盘坐标和逐步动作，不关联任何账号。发送后无法单独撤回。复制或下载的本机复盘文件可包含动作和地图配置。
     </div>
     <label class="report-opt">
       <input type="checkbox" data-act="report-opt" ${info.optedIn ? 'checked' : ''} />
-      <span>允许上传对局数据（存在本机，随时可以取消）</span>
+      <span>允许发送结算战报（仍需手动点上传，与自动诊断独立）</span>
     </label>
     <div class="report-actions">
       <button class="btn btn-sm btn-primary" data-act="report-upload" ${canSend ? '' : 'disabled'}>${
@@ -1935,7 +1938,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   if (spectator) {
     status.push('观战中 · 仅查看');
   } else if (mine) {
-    if (!myTurn) status.push('等待本方回合');
+    if (s.winner) status.push('对局已结束');
+    else if (!myTurn) status.push('等待本方回合');
     else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
     else {
       status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
@@ -1955,6 +1959,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   }
   const eff = effectiveStats(s, selectedUnit);
   const yields = unitYield(s, selectedUnit);
+  const riverside = riverEconomy(s.config) && !!yields.gold &&
+    adjacentToWater(s, selectedUnit.x, selectedUnit.y, boardIdOf(selectedUnit));
   const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
   const stats = effectiveStats(s, selectedUnit);
   const statTip = (title: string, lines: string[], rows: Array<{ label: string; value: string }>): string => {
@@ -2133,7 +2139,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
           // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
           // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
           Object.keys(yields).length > 0
-            ? `<div class="info-row"><span>每回合收入</span><b>${costLabel(yields)}</b></div>`
+            ? `<div class="info-row"><span>每回合收入${riverside ? ' · 临水翻倍' : ''}</span><b>${costLabel(yields)}</b></div>`
             : ''
         }
         ${
@@ -2521,29 +2527,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
   `;
 }
 
-/** 展开时只画当前单位仍可走的树，树枝上是单步花费，终点另列从现在起的总价。 */
-function evolutionTree(s: GameState, routes: ReturnType<typeof evolutionRoutes>): string {
-  if (!routes.some((path) => path.length > 2)) return '';
-  function rows(paths: typeof routes, depth: number, spent: number): string {
-    const steps = new Set(paths.map((path) => path[depth]!));
-    return `<ul>${[...steps].map((step) => {
-      const through = paths.filter((path) => path[depth] === step);
-      const from = through[0]![depth - 1]!.type;
-      const cost = evolveCost(s, from, step.type);
-      const total = spent + cost;
-      const end = isMusouPeakType(s, step.type);
-      return `<li><span class="evolve-step">${escapeHtml(s.unitTypes[step.type]!.name)} <small>${cost} 金</small></span>${
-        end ? `<b>${escapeHtml(step.role)} <span>共 ${total} 金</span></b>` : rows(through, depth + 1, total)
-      }</li>`;
-    }).join('')}</ul>`;
-  }
-  return `<details class="evolve-tree">
-    <summary>查看进化树 · ${routes.length} 个终点</summary>
-    <div class="hint">单步价格列在右侧，合计从当前兵种算起。</div>
-    ${rows(routes, 1, 0)}
-  </details>`;
-}
-
 /** 买不起也保留预览。点选、完整路线、满级加波都读本局的进化规则。 */
 function evolveButtons(s: GameState, unit: Unit): string {
   const options = evolutionsFrom(s, unit);
@@ -2563,19 +2546,11 @@ function evolveButtons(s: GameState, unit: Unit): string {
     const bonus = upgrades.length === 1
       ? `城市免费升至${escapeHtml(upgrades[0]!.era.short)}`
       : upgrades.length ? `${upgrades.length} 座城免费升级` : '';
-    const paths = routes.filter((p) => p[1]?.type === o.to);
-    const step = paths[0]?.[1];
-    const def = s.unitTypes[o.to]!;
+    const { step, stats, destinations } = evolutionDescription(s, routes, o.to);
     const goal = isMusouPeakType(s, o.to);
-    const ends = paths.map((p) => escapeHtml(s.unitTypes[p[p.length - 1]!.type]!.name));
     const blocked = musouEvolutionRestriction(s, unit, o.to);
     const gap = o.cost - s.players[unit.owner].gold;
-    const burst = def.burst ? ' × ' + def.burst : '';
-    const splash = def.splash ? ` · ${def.splashLine ? '直线' : ''}溅射 ${def.splash}` : '';
-    const magic = magicAtkOfDef(def);
-    const stats = step ? `攻 ${def.atk}${burst}${magic ? ' · 魔攻 ' + magic : ''} · 甲 ${def.armor} · 移 ${def.move} · 射程 ${def.range}${splash}` : '';
-    const destinations = ends.length > 3 ? ends.slice(0, 2).join(' / ') + ` 等 ${ends.length} 种` : ends.join(' / ');
-    const notes = [stats, !goal && ends.length ? '满级 → ' + destinations : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
+    const notes = [stats, !goal && destinations ? '满级 → ' + destinations : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
     const reason = blocked ?? (o.affordable ? '' : `金币不足，还差 ${gap} 金`);
     return `<button class="btn btn-sm btn-block evolve-option" data-act="evolve"
       data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
@@ -3581,6 +3556,7 @@ export interface TopbarState {
   currentName: string;
   /** 当前行动方是不是 AI 在走 */
   aiCurrent: boolean;
+  timedControl?: boolean;
   /** AI 的档位显示名：'初级 AI' / '高级 AI'。顶栏只有一小块地方，别写全句 */
   aiLevelName: string;
   /** 是否有任一方交给 AI（有才显示暂停/速度） */
@@ -3601,6 +3577,7 @@ export interface TopbarState {
    * 埋在战报里等于让玩家自己记着"我到底在守到什么时候"。
    */
   goalLine?: string;
+  objectivePoints?: readonly string[];
   goalSummary?: string;
   goalDetails?: string;
   /** 目标提醒：true → 顶栏目标 chip 高亮闪烁（`levelGoalDisplay` 按 `alertWhen` 算，2026-12-15） */
@@ -3616,6 +3593,7 @@ export interface TopbarState {
    * 按下去等于把别人的对局当成自己的发出去。
    */
   replay?: boolean;
+  limitedReplay?: boolean;
   /** 上帝模式：全图无雾，两边都归玩家摆，所以"轮到谁"不是重点 */
   god?: boolean;
   /** 教程的对手由关卡接管。 */
@@ -3702,6 +3680,7 @@ function challengeChip(c: ChallengeEvalResult): string {
   const met = !failed && (c.status === 'pass' || m?.met);
   const mark = failed ? '✗ ' : met ? '✓ ' : '';
   const stat = !m ? c.progressText || '获胜得星'
+    : m.floor !== undefined ? m.label + ' ' + m.value + ' · 底线 ' + m.floor
     : m.remaining ? m.label + ' ' + m.value + ' 回合'
     : m.label + ' ' + m.value + '/' + m.goal + (m.best === undefined ? '' : ' 杀');
   const ratio = m ? Math.min(1, Math.max(0, m.value / Math.max(1, m.goal))) : 0;
@@ -3719,6 +3698,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.current,
     s.currentName,
     s.aiCurrent ? 1 : 0,
+    s.timedControl ? 1 : 0,
     s.aiLevelName,
     s.aiAny ? 1 : 0,
     s.paused ? 1 : 0,
@@ -3727,7 +3707,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.waitingForPeer ? 1 : 0,
     s.roomStatus ?? '',
     s.spectator ? 1 : 0,
-    s.replay ? 1 : 0,
+    s.limitedReplay ? 2 : s.replay ? 1 : 0,
     s.god ? 1 : 0,
     s.tutorial ? 1 : 0,
     s.fog ? 1 : 0,
@@ -3736,6 +3716,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.goalLine ?? '',
     s.goalSummary ?? '',
     s.goalDetails ?? '',
+    s.objectivePoints?.join('/') ?? '',
     s.goalAlert ? 1 : 0,
     s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
     // 上帝模式那颗「撤回」的可用状态（undoStack 有没有东西）也进签名
@@ -3755,7 +3736,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const who = ref('who');
   if (who) {
     who.textContent = s.replay
-      ? '复盘 · 全图'
+      ? s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图'
       : s.god
         ? '上帝模式 · 全图'
         : s.spectator
@@ -3785,7 +3766,8 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     const text = s.goalLine ?? '';
     goal.hidden = text === '';
     goal.title = s.goalDetails || text;
-    goal.textContent = s.goalSummary || text;
+    goal.setAttribute('aria-label', goal.title);
+    goal.textContent = (s.goalSummary || text) + (s.objectivePoints?.length ? ' ▾' : '');
     /*
      * 目标提醒：`goalAlert` 为 true 时给 chip 加 `is-alert`（shell.css 里做高亮闪烁），
      * 没触发就撤掉——别让动画一直挂着。
@@ -3795,6 +3777,20 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     if (info) {
       if (!text && info.hidePopover) info.hidePopover();
       info.textContent = goal.title;
+      if (s.objectivePoints?.length) {
+        const links = info.ownerDocument.createElement('div');
+        links.className = 'objective-links';
+        s.objectivePoints.forEach((label, index) => {
+          const link = info.ownerDocument.createElement('button');
+          link.type = 'button';
+          link.className = 'btn btn-sm';
+          link.dataset.act = 'locate-objective';
+          link.dataset.index = String(index);
+          link.textContent = '定位' + label;
+          links.appendChild(link);
+        });
+        info.appendChild(links);
+      }
     }
   }
 
@@ -3821,7 +3817,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (ai) {
     // 沙盒里"托管某一方"这个开关没有意义：两边本来就归 AI 打，
     // 而顶栏这个按钮会把它变成"回合自动往前跑"，摆兵就摆不安稳了。
-    ai.hidden = s.god === true || s.replay === true || s.tutorial === true;
+    ai.hidden = s.god === true || s.replay === true || s.tutorial === true || s.timedControl === true;
     // 指挥官模式：这一方本来就在 AI 手里，"交给 AI / 收回操作权"没有第二种解释。
     // 这里的按钮改成同一件事的另一个入口——执行一批再交还，和参谋部那颗同源，
     // 顺手点错不会把对面也托管掉。

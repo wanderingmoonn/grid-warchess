@@ -3189,17 +3189,8 @@ function visionOfNow(s: GameState, unit: Unit, batch?: VisionBatch): number {
   let here: Terrain | null = null;
   if (unitLayer(s, unit) === 'ground') here = surfaceTerrain(tileUnder(s, unit)) ?? null;
   if (here) r = visionHeightAdjust(here, r);
-  /*
-   * 本体里视野就是 0 的东西（桥）**一格都不给**。
-   *
-   * 下面那句 `Math.max(1, …)` 是给"被减益压到 0 的兵"留的下限，但它顺手把
-   * "本来就不看"的东西也抬到了 1 格——桥于是永远白送一圈视野，
-   * 而扩展那边的 modifyVision 也都自带同样的下限，光改数据表清不掉。
-   * 所以判据落在这里：兵种表写 0，就是真的没有视野。
-   */
+  // 显式的零视野定义（例如旧档建筑）不受加成和最低视野保护。
   if (selfDef.vision <= 0) return 0;
-  // 状态修正放在"本来就看"的判据之后：0 视野是真的不看（桥），
-  // 不该被一颗「明目丹」凭空点出眼睛来。
   r = applyStatusVision(s, unit, r);
   return Math.max(1, r);
 }
@@ -5814,32 +5805,21 @@ export function unitIncome(s: GameState, u: Unit): number {
  * (x,y) 必须是 reachableTiles 给出的可达格，落点合法性由调用方保证。
  */
 export function unitIncomeAt(s: GameState, u: Unit, x: number, y: number): number {
-  const ox = u.x;
-  const oy = u.y;
-  u.x = x;
-  u.y = y;
-  const income = unitIncome(s, u);
-  u.x = ox;
-  u.y = oy;
-  return income;
+  return unitYieldAt(s, u, x, y)[GOLD] ?? 0;
 }
 
-/**
- * 经济单位**如果**站在 (x,y)，每回合能收**哪些资源**。
- *
- * `unitIncomeAt` 只取金币，多资源扩展的单位（灵田、灵矿、粮仓……）用它算，
- * 每一个落点都会得出同一个数字，移动预览等于白画。和上面那个一样只临时借坐标，
- * 算完立刻还回去，整个过程同步、无副作用。
- */
+/** 金币和多资源落格预览共用实际的收益判定。扩展计算失败时也须还原棋子坐标。 */
 export function unitYieldAt(s: GameState, u: Unit, x: number, y: number): ResourceCost {
   const ox = u.x;
   const oy = u.y;
   u.x = x;
   u.y = y;
-  const yields = unitYield(s, u);
-  u.x = ox;
-  u.y = oy;
-  return yields;
+  try {
+    return unitYield(s, u);
+  } finally {
+    u.x = ox;
+    u.y = oy;
+  }
 }
 
 /** 以当前站位为准，进出矿区本身不发钱。空地和地面驻军上方的飞机都不占矿。 */
@@ -6878,8 +6858,15 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     /*
      * 把某席位交给 AI 托管 `turns` 个「该席位的回合」（2026-12-17，收容第 2 关）。
      * 写 `s.aiControl[seat] = true`（isAiSide 会读它 → main 的 runAiLoop 会自动走这一方）；
-     * 倒计时记在 `s.aiAutoTurns[seat]`，每次轮到该席位时 -1，到 0 收回。
+     * 倒计时记在 `s.aiAutoTurns[seat]`，该席位每完成一轮才扣 1，到 0 收回。
      */
+    if (s.levelState?.historic?.waxAtHandover === undefined &&
+        isPlayerSeatInChallenge(s, act.seat) &&
+        activeChallengesOf(s).some(c => c.check?.kind === 'waxHandover')) {
+      const waxAtHandover = s.units.filter(u => u.type === 'wax-effigy' && u.hp > 0).length;
+      const ls = s.levelState ?? { fired: [] };
+      s.levelState = { ...ls, historic: { ...ls.historic, waxAtHandover } };
+    }
     s.aiControl = { ...(s.aiControl ?? {}), [act.seat]: true };
     s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [act.seat]: act.turns };
     return;
@@ -8086,6 +8073,11 @@ function debitCityWall(s: GameState, city: City, damage: number, source: Unit | 
   const dealt = Math.min(Math.max(0, city.hp), Math.max(0, Math.round(damage)));
   if (dealt <= 0) return 0;
   debitHealth(city, dealt);
+  const ls = s.levelState;
+  const wall = ls?.historic?.defendedCity;
+  if (ls && wall?.id === city.id && city.hp < wall.lowest) {
+    s.levelState = { ...ls, historic: { ...ls.historic, defendedCity: { ...wall, lowest: city.hp } } };
+  }
   recordDamage(city, dealt, source, kind);
   const name = source ? (unitInSightOf(s, city.owner, source) ? utype(s, source.type).name : '视野外的一击') : '区域伤害';
   pushLog(s, city.owner, `${name} 命中 ${cityName(city)}，城墙损失 ${dealt} 点耐久`);
@@ -10441,7 +10433,7 @@ function runTurnStart(s: GameState, u: Unit, p: PlayerId, from: number, to: numb
 }
 
 /**
- * 关卡事件 `aiControl` 的倒计时（2026-12-17）：进入 `p` 的回合时，若 `aiAutoTurns[p]` 有值就 -1，
+ * 关卡事件 `aiControl` 的倒计时（2026-12-17）：完成 `p` 的回合后，若 `aiAutoTurns[p]` 有值就 -1，
  * 到 0 时把 `aiControl[p]` 收回（交给玩家操作）。`aiControl` 全空就删掉这个字段。
  */
 function tickAiAutoTurns(s: GameState, p: PlayerId): void {
@@ -10610,11 +10602,8 @@ function doEndTurn(s: GameState): ActionResult {
   // 新回合开始，所有单位的反击次数重置 + 行动力满血（见 grantTurnTo）
   grantTurnTo(s, nextPlayer);
   advanceConstruction(s, nextPlayer);
-  /*
-   * 关卡事件「aiControl」倒计时（2026-12-17）：轮到 nextPlayer 时 -1，
-   * 到 0 就自动收回这一席的 AI 托管（`isAiSide` 回到真人可操作）。
-   */
-  tickAiAutoTurns(s, nextPlayer);
+  // 在交棒前扣掉刚刚完成的一轮，避免托管 1 轮时还没出手就被收回。
+  tickAiAutoTurns(s, prevPlayer);
 
   for (const u of s.units) {
     if (u.owner !== nextPlayer) continue;

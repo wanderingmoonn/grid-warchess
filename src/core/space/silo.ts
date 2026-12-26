@@ -83,7 +83,7 @@ export const ROCKET_SILO: UnitTypeDef = {
   armor: 10,
   maxHp: 120,
   range: 0,
-  vision: 4,
+  vision: 5,
   // 2×2：发射井是个场地，不是一个箱子。四格一起挡路、一起挨打。
   footprint: 2,
   /*
@@ -144,7 +144,7 @@ export const SILO_LIGHT: UnitTypeDef = {
   armor: 8,
   maxHp: 90,
   range: 0,
-  vision: 3,
+  vision: 4,
   footprint: 1,
   requiresPack: 'pack-contemporary',
   // `hold.max` = 一个货箱装几个；`pods` = 这座井能装几个货箱（井永远 1：一趟一仓）
@@ -176,7 +176,7 @@ export const SILO_HEAVY: UnitTypeDef = {
   armor: 14,
   maxHp: 180,
   range: 0,
-  vision: 4,
+  vision: 5,
   footprint: 2,
   requiresPack: 'pack-contemporary',
   carry: { hold: { max: 5 }, pods: 1 },
@@ -207,7 +207,7 @@ export const SILO_ADVANCED: UnitTypeDef = {
   armor: 12,
   maxHp: 130,
   range: 0,
-  vision: 4,
+  vision: 5,
   footprint: 1,
   requiresPack: 'armor-era7',
   carry: { hold: { max: 6 }, pods: 1 },

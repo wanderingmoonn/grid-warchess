@@ -59,6 +59,11 @@ function compatible(base: Checkpoint, key: string, s: GameState, compareContents
   });
 }
 
+export function fullMatchRecord(s: GameState): { saveId: string; text: string } {
+  const saveId = globalThis.crypto?.randomUUID?.() ?? (Date.now() + '-' + Math.random());
+  return { saveId, text: JSON.stringify({ ...encodeGameState(s), saveId }) };
+}
+
 /** 主键保留可独立恢复的完整检查点。平时只覆盖同一检查点的动态字段。 */
 export function writeMatchRecord(storage: Storage, key: string, s: GameState, { roomSnapshot = false } = {}): void {
   if (checkpoint && compatible(checkpoint, key, s, roomSnapshot)) {
@@ -75,8 +80,8 @@ export function writeMatchRecord(storage: Storage, key: string, s: GameState, { 
     return;
   }
 
-  const saveId = globalThis.crypto?.randomUUID?.() ?? (Date.now() + '-' + Math.random());
-  storage.setItem(key, JSON.stringify({ ...encodeGameState(s), saveId }));
+  const { saveId, text } = fullMatchRecord(s);
+  storage.setItem(key, text);
   checkpoint = {
     ...sharedTerrain(s), key, saveId, seed: s.seed, unitTypes: s.unitTypes,
     unitTypesJson: roomSnapshot ? JSON.stringify(s.unitTypes) : undefined,

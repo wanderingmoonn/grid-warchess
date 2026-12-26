@@ -271,7 +271,7 @@ const SLUMBER_DEF: UnitTypeDef = {
   armor: 40,
   maxHp: 300,
   range: 0,
-  vision: 4,
+  vision: 5,
   summonedOnly: true,
 };
 
@@ -2410,7 +2410,7 @@ const BLACK_COCOON_DEF: UnitTypeDef = {
   armor: 14,
   maxHp: 200,
   range: 5,
-  vision: 6,
+  vision: 7,
   burst: 3,
   summonedOnly: true,
   aiAutonomy: 1,
@@ -3810,7 +3810,7 @@ const URN_DEF: UnitTypeDef = {
   armor: 2000,
   maxHp: 20000,
   range: 0,
-  vision: 3,
+  vision: 4,
   summonedOnly: true,
   // 罐子不只是遗物：它自己也在往黑暗里吐东西（黑暗之源 + 衍脉）
   abilities: ['transcend', 'dark-source', 'lineage-well'],
@@ -3830,7 +3830,7 @@ const STELE_DEF: UnitTypeDef = {
   armor: 200,
   maxHp: 5000,
   range: 0,
-  vision: 4,
+  vision: 5,
   summonedOnly: true,
   abilities: ['knowledge-pollution'],
   traits: { 'dark-turmoil:shadow': 3 },
