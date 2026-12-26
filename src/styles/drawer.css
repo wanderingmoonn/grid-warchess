@@ -392,6 +392,8 @@ html[data-ui-layout='refined'] .city-plate :is(.city-stale, .city-ruin) {
 }
 
 .action-feedback {
+  /* 状态文本没有交互，不能拦住移动后紧接着的攻击。 */
+  pointer-events: none;
   position: absolute;
   left: 16px;
   bottom: 16px;
@@ -724,6 +726,10 @@ html[data-motion='reduced'] .board-wrap::after {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+}
+.board.big .unit-action-mark[data-activity='move']::before {
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  border-radius: 0;
 }
 .board.big .unit-action-mark[data-activity='attack']::before {
   clip-path: polygon(0 0, 100% 50%, 0 100%);

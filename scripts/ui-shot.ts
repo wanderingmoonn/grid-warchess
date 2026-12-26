@@ -780,17 +780,28 @@ if (ARGS.includes('unit-outline')) {
         return read.apply(this, args);
       };
       try {
-        board.draw(crowd, undefined, DEFAULT_ANGLED_CAMERA);
+        // 只有执子方会绘制行动标记。没有席位的预览里，同一像素外形本就应该共享。
+        const commander = { me: crowd.state.units[0].owner, selectedId: null, selectedCityId: null,
+          targets: [], siegeTargets: [], reach: [], threat: [], placeable: [] };
+        board.draw(crowd, commander, DEFAULT_ANGLED_CAMERA);
         const initial = samples;
         if (!initial || initial >= crowd.state.units.length) throw new Error('同造型单位未复用轮廓');
         const yaw = DEFAULT_ANGLED_CAMERA.yaw + 0.45;
         board.setCamera({ yaw }, true);
         board.setCamera({ yaw });
         if (initial !== samples) throw new Error('仅转动镜头不应重新读取普通兵种像素');
+        // 连续视图复用同一个单位对象，也必须在移动、进攻后更新，镜头预览不能留下旧标记。
         const state = structuredClone(crowd.state);
-        state.units[0].acted = true;
-        board.draw({ ...crowd, state });
-        if (samples === initial) throw new Error('行动标记改变后不能沿用旧轮廓');
+        for (const [moved, acted] of [[false, true], [true, false], [true, true]]) {
+          board.setCamera({ yaw: yaw + 0.08 }, true);
+          Object.assign(state.units[0], { moved, acted });
+          const before = samples;
+          board.draw({ ...crowd, state }, commander);
+          if (samples === before) throw new Error('行动标记改变后不能沿用旧轮廓 ' + JSON.stringify({ moved, acted }));
+        }
+        const drawn = samples;
+        board.draw(crowd, commander);
+        if (samples !== drawn) throw new Error('回到待命时应该命中已有轮廓');
       } finally {
         proto.getImageData = read;
         board.suspend();

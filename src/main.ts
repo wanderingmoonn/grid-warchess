@@ -3082,6 +3082,7 @@ function syncMinimap(view: PlayerView): void {
     boardId: activeBoardId,
     selectedUnitId: selectedUnitId(),
     viewport: boardViewport.viewportRect(),
+    detailsOpen: !['idle', 'closed'].includes(drawerEl.dataset.context ?? 'idle'),
     hidden,
   });
 }
@@ -12124,8 +12125,9 @@ function openSaveSlots(): void {
     ...slotPanelOptions(() => handle.update(buildSlotViews())),
     onClose: () => {
       saveSlotsDialog = null;
-      // 关掉存档槽弹窗后，首页的预览信息跟着更新
+      // 续局时存档层仍会挡住简报和失城引导。等遮罩摘下后再交给正常渲染判定。
       if (document.querySelector('.title-screen')) refreshTitlePreview();
+      else render();
     },
   });
   saveSlotsDialog = handle;

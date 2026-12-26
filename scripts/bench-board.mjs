@@ -15,7 +15,7 @@ assert.ok(throttle >= 1 && throttle <= 8);
 const sample = playSample(size);
 await playBrowser(async ({ client, service, version }) => {
   const room = await service.open(sample);
-  const { page, join, errors } = await client(folder, { throttle });
+  const { page, join, errors } = await client(folder, { throttle, measureCamera: true });
   await join(room, 'A');
   const shadow = page.locator('[data-act=board-view][data-id=shadow]').first();
   if (size === 64) {

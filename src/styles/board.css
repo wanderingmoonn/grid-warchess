@@ -188,6 +188,8 @@
 }
 
 .board.has-board-canvas {
+  /* 触点落在画布外层。整图下角格可能比原圆角还小，圆角裁剪会吞掉四角的点击。 */
+  border-radius: 0;
   padding: 0;
   background: transparent;
   box-shadow: none;

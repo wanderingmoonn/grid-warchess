@@ -1,5 +1,6 @@
 import { boardIdOf, boardOf, EARTH, hasBoard } from '../core/board.ts';
 import type { BoardId, GameState, PlayerId, Unit } from '../core/types.ts';
+import { shouldShowMinimap } from './minimap.ts';
 import type { MatchCamera } from '../storage/save.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, type AngledCamera } from './angled-camera.ts';
 import { angledBoardMarker, BOARD_PAD, fitBoardBox } from './board.ts';
@@ -130,6 +131,10 @@ export function createBoardViewport(deps: {
    */
   function fitBoard(): void {
     const zoomedLayout = boardZoom > 1;
+    const board = boardOf(getState(), getActiveBoardId());
+    // 正俯视没有透视留白。大图还要容纳战术图，适应档和放大档都把常驻工具放在可点击区之外。
+    const dockAtFit = getAngledCamera().topDown || shouldShowMinimap(board.w, board.h);
+    boardLayoutEl.classList.toggle('board-docked', !!dockAtFit || zoomedLayout);
     boardLayoutEl.classList.toggle('board-zoomed', zoomedLayout);
     const width = boardWrapEl.offsetWidth;
     if (width <= 0) return;
@@ -154,13 +159,12 @@ export function createBoardViewport(deps: {
     const availH = boardWrapEl.clientHeight > 0
       ? Math.min(maxHeight, boardWrapEl.clientHeight)
       : maxHeight;
-    // 桌面放大时侧栏有独立列，缩放倍数仍以完整区域的适应尺寸为基准。
-    const fitWidth = zoomedLayout && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
+    // 仅在放大时才移入独立列的小图，保留原本全宽的适应基准。
+    const fitWidth = zoomedLayout && !dockAtFit && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
     /*
      * 先算一格多大，再反推外框——不能直接把 `min(宽, 可用高)` 当边长。
      * 那个写法只在正方形地图上成立；12×10 的图会被拉成长方格（玩家实机发现过）。
      */
-    const board = boardOf(getState(), getActiveBoardId());
     const angled = boardEl.classList.contains('has-board-canvas');
     const pad = angled ? 0 : BOARD_PAD;
     let contentW: number;
@@ -333,7 +337,7 @@ export function createBoardViewport(deps: {
     boardScrollEl.scrollTop = 0;
     boardScrollEl.classList.remove('dragging', 'zoomed');
     boardEl.classList.remove('zoomed');
-    boardLayoutEl.classList.remove('board-zoomed');
+    boardLayoutEl.classList.remove('board-zoomed', 'board-docked');
   }
 
   function boardCamera(): MatchCamera {

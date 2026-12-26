@@ -22,9 +22,9 @@ export async function playBrowser(test) {
     }
     return 'http://127.0.0.1:' + builds.get(outDir).httpServer.address().port;
   }
-  async function client(folder, { width = 1440, height = 900, throttle = 1 } = {}) {
+  async function client(folder, { width = 1440, height = 900, throttle = 1, touch = false, measureCamera = false } = {}) {
     const base = await serve(folder);
-    const context = await browser.newContext({ viewport: { width, height }, locale: 'zh-CN', serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, locale: 'zh-CN', serviceWorkers: 'block' });
     const page = await context.newPage();
     const errors = [];
     let build = base;
@@ -49,7 +49,7 @@ export async function playBrowser(test) {
         const key = 'warchess:seat:' + data.code;
         if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
       }, { code, seat, token: tokens[seat] });
-      await page.goto(base + '/?room=' + code + '&ui=modern&debug=point&roguedebug=1&view=angled&motion=full');
+      await page.goto(base + '/?room=' + code + '&ui=modern&roguedebug=1&view=angled&motion=full' + (measureCamera ? '&debug=point' : ''));
       await page.waitForFunction(([t, code]) => {
         const slots = JSON.parse(localStorage.getItem('warchess:slots:v1') ?? 'null');
         return slots?.room?.[String(slots.current ?? 0)]?.code === code &&
