@@ -1,4 +1,4 @@
-import { createIdleBudget, idleCycle, idlePainter, stampPadding, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
+import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
@@ -4670,7 +4670,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let cellSurfaces = new Map<number, Surface>();
   let cityWalkSurfaces = new Map<number, Surface>();
   const idleBudget = createIdleBudget();
-  let idleCount = 0;
+  const idleBounds: FaceBounds[] = [];
   let idleTime: number | undefined;
   let unitSymbols = new Map<string, { dynamic?: boolean; idle?: ReturnType<typeof idlePainter>; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   let orbitSymbols: {
@@ -5055,8 +5055,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (!paintedState || !staticCtx) return;
     // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
     frameTimeSec = timeSec;
-    idleTime = idleCount && uiMotionAllowed(canvas) ? timeSec : undefined;
-    idleBudget.start(!snapshot && !area && idleCount > 160 && latest?.ui?.boardZoom === 1);
+    idleTime = idleBounds.length && uiMotionAllowed(canvas) ? timeSec : undefined;
+    idleBudget.start(snapshot ? undefined : idleBounds, area);
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     if (area) {
@@ -5171,7 +5171,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const living = hasAnimatedUnits();
       const heroRunning = heroFx.isActive(now) && uiMotionAllowed(canvas);
       const active = water || living || hasMotionEffects(now);
-      const animating = active || (idleCount > 0 && uiMotionAllowed(canvas));
+      const animating = active || (idleBounds.length > 0 && uiMotionAllowed(canvas));
       if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching || heroRunning ? 15 : active ? 32 : 60))) {
         const area = stillWater && latest?.ui?.boardZoom !== 1 && !frameRequested && !effectOnCanvas && !hasMotionEffects(now)
           ? viewportBounds(BASE_SCALE) : undefined;
@@ -5338,7 +5338,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 路径，只调一次 `ctx.clip(path, 'evenodd')`。每个遮挡面只在自己的矩形框里
    * 画、框外是空的，再叠 evenodd 挖掉它——效果和一个个裁完全一致。
    */
-  function overlay(at: OverlaySite, margin: number, paint: DrawOverlay, dynamic = false): void {
+  function overlay(at: OverlaySite, margin: number, paint: DrawOverlay, dynamic = false): FaceBounds | undefined {
     const box = bounds(at.points);
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
@@ -5389,6 +5389,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const pad = stampPadding(box) + 4;
     const extent = dynamic ? { l: box.l - pad, r: box.r + pad, t: box.t - pad, b: box.b + pad } : undefined;
     overlays.push({ order: at.order, paint: draw, extent });
+    return extent;
   }
 
   function addHit(at: OverlaySite, face: Face): void {
@@ -5400,20 +5401,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   // 待机和持续特效共用前景顺序、视口裁剪与命中面。选中或锁定目标也只画一遍。
   function prepareUnitOverlays(ui?: BoardUi): void {
-    idleCount = 0;
+    idleBounds.length = 0;
     sceneAnimated = false;
     const targets = new Set(ui?.targets);
     const ids = new Set([...targets, ...(ui?.selectedId ? [ui.selectedId] : [])]);
     for (const [id, symbol] of unitSymbols) {
       if (!symbol.dynamic) continue;
-      if (symbol.idle) idleCount++;
-      else sceneAnimated = true;
+      if (!symbol.idle) sceneAnimated = true;
       ids.add(id);
     }
     for (const id of ids) {
       const symbol = unitSymbols.get(id);
       if (symbol && !inMotion(id)) {
-        overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui?.selectedId, targets.has(id)), symbol.dynamic);
+        const extent = overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui?.selectedId, targets.has(id)), symbol.dynamic);
+        if (extent && symbol.idle) idleBounds.push(extent);
       }
     }
   }
@@ -5518,7 +5519,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function paintInteractionFrame(ctx: CanvasRenderingContext2D, area?: FaceBounds): void {
     for (const { paint, extent } of overlays) {
-      if (area && extent && (extent.r < area.l || extent.l > area.r || extent.b < area.t || extent.t > area.b)) continue;
+      if (area && extent && !touchesViewport(extent, area)) continue;
       paint(ctx);
     }
     paintHoverOverlay(ctx);
@@ -5640,7 +5641,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     cellSurfaces = new Map();
     cityWalkSurfaces = new Map();
     unitSymbols = new Map();
-    idleBudget.start(false);
+    idleBudget.start();
     citySymbols = new Map();
     cityBadges.clear();
     syncCameraVectors(grid.w, grid.h);
@@ -5895,7 +5896,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             paintUnit(c, unit, terrain, selected, target, ui?.me, false, undefined, undefined, undefined, pose),
             bounds(at.points), at.order, resume?.get(unit.id), frames, idleBudget);
           unitSymbols.set(unit.id, { dynamic: true, idle: brush, at, paint: (c, selected, target) =>
-            brush.draw(c, selected, target, idleTime, heroFx.isUnitHighFps(unit.id, performance.now()) ? 1 : idleCount) });
+            brush.draw(c, selected, target, idleTime, heroFx.isUnitHighFps(unit.id, performance.now()) ? 1 : idleBounds.length) });
         }
         return;
       }
@@ -6464,7 +6465,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const presentSec = incremental ? (performance.now() - animOrigin) / 1000 : nowSec;
       composeCanvasFrame(uiMotionAllowed(canvas) ? presentSec : 0);
       lastFrameAt = performance.now();
-      if (!stillWater || hasMotionEffects(lastFrameAt) || hasAnimatedUnits() || (idleCount && uiMotionAllowed(canvas))) {
+      if (!stillWater || hasMotionEffects(lastFrameAt) || hasAnimatedUnits() || (idleBounds.length && uiMotionAllowed(canvas))) {
         scheduleCanvasTick();
       }
     } else {
@@ -6502,6 +6503,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     refreshMotion,
     noteScroll(): void {
       scrollUntil = performance.now() + 100;
+      // 快速平移后把下一帧的更新留给新视口，避免旧视口中排队的姿态占用名额。
+      idleBudget.start();
       // 只有快速拖出已画范围才需要补全预览。之后无论滑到哪里都不再重启这次细化。
       if (detail && previewBounds && latest) {
         const next = viewportBounds(3 * BASE_SCALE);
@@ -6532,7 +6535,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       cellSurfaces.clear();
       cityWalkSurfaces.clear();
       unitSymbols.clear();
-      idleBudget.start(false);
+      idleBounds.length = 0;
+      idleBudget.start();
       citySymbols.clear();
       cityBadges.clear();
       faceBoxes = [];

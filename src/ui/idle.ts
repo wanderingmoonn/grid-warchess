@@ -123,16 +123,31 @@ export function unitStamp(
 type StampFrame = { stamp?: UnitStamp; layer?: CanvasRenderingContext2D; tick?: number; flags?: number };
 export type IdleFrames = Map<number, StampFrame>;
 
-// 全览时同屏可能有上千个血量、阵营各异的造型。只限制已有贴图的待机换帧，
+export function touchesViewport(box: Box, area: Box): boolean {
+  return box.r >= area.l && box.l <= area.r && box.b >= area.t && box.t <= area.b;
+}
+
+// 大图放大一两档后仍可能看到数百名士兵。沿用绘制用的边界，近景只剩少量兵时正常换帧。
+function crowded(poses: readonly Box[], area?: Box): boolean {
+  const limit = 160;
+  if (!area || poses.length <= limit) return poses.length > limit;
+  let count = 0;
+  for (const box of poses) {
+    if (touchesViewport(box, area) && ++count > limit) return true;
+  }
+  return false;
+}
+
+// 同屏可能有上千个血量、阵营各异的造型。只限制已有贴图的待机换帧，
 // 先到先更新，落后的姿态下次直接取当前时刻，不补画中间帧。
 export function createIdleBudget() {
   const waiting = new Set<StampFrame>();
   const ready = new Set<StampFrame>();
   let left = Infinity;
   return {
-    start(limited: boolean) {
+    start(poses?: readonly Box[], area?: Box) {
       ready.clear();
-      if (!limited) {
+      if (!poses || !crowded(poses, area)) {
         waiting.clear();
         left = Infinity;
         return;
