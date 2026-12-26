@@ -279,7 +279,15 @@ function ensureExpansionArtForState(
   const god = state.config.godMode === true;
   const needCult = god || ids.has('cultivation') || 'sword-cultivator' in state.unitTypes;
   const needDark = god || ids.has('dark-turmoil') || 'dt_blood_ghoul' in state.unitTypes;
-  const needCont = god || ids.has('containment') || 'scp_elder' in state.unitTypes || 'scp_statue' in state.unitTypes;
+  const needCont =
+    god ||
+    ids.has('containment') ||
+    'horror-elder' in state.unitTypes ||
+    'statue' in state.unitTypes ||
+    'gel-lump' in state.unitTypes ||
+    'reaper' in state.unitTypes ||
+    'reality-anchor' in state.unitTypes ||
+    'bouncy-ball' in state.unitTypes;
 
   const schedule = (key: string, loader: () => Promise<void>) => {
     if (loadedExpansionArt.has(key)) return;

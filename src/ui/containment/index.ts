@@ -7,18 +7,23 @@
  * 目前：恐怖老人（horror-elder）草案。
  */
 import type { AngledUnitPainter } from '../angled-units.ts';
-import { registerAngledUnitArt } from '../angled-units.ts';
+import { registerAnimatedUnitArt, registerAngledUnitArt } from '../angled-units.ts';
 import { paintHorrorElder } from './elder.ts';
 import { paintImmortalLizard } from './lizard.ts';
 import { paintChickenEgg, paintChickenHuman } from './chicken.ts';
 import { paintSlenderMan } from './slender.ts';
 import { paintGiantEel } from './eel.ts';
+import { paintBouncyBall } from './bouncy-ball.ts';
+import { paintGelLump } from './gel-lump.ts';
+import { paintRealityAnchor, paintRealityAnchorCart } from './reality-anchor.ts';
+import { paintReaper } from './reaper.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
   ringRx: number;
   ringRy: number;
   hitTop: number;
+  animated?: boolean;
 }
 
 /** 收容扩展兵种美术登记表（按 SCP 原作形象绘制） */
@@ -29,6 +34,11 @@ const ELDER_SPECS: Readonly<Record<string, Spec>> = {
   'chicken-human': { paint: paintChickenHuman as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.4, hitTop: 27 },
   'slender-man': { paint: paintSlenderMan as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.4, hitTop: 28 },
   'giant-eel': { paint: paintGiantEel as unknown as AngledUnitPainter, ringRx: 26.0, ringRy: 11.0, hitTop: 44 },
+  'bouncy-ball': { paint: paintBouncyBall as unknown as AngledUnitPainter, ringRx: 8.6, ringRy: 3.6, hitTop: 18, animated: true },
+  'gel-lump': { paint: paintGelLump as unknown as AngledUnitPainter, ringRx: 11.2, ringRy: 4.8, hitTop: 21, animated: true },
+  'reality-anchor': { paint: paintRealityAnchor as unknown as AngledUnitPainter, ringRx: 11.2, ringRy: 4.8, hitTop: 28, animated: true },
+  'reality-anchor-cart': { paint: paintRealityAnchorCart as unknown as AngledUnitPainter, ringRx: 11.6, ringRy: 4.8, hitTop: 24, animated: true },
+  'reaper': { paint: paintReaper as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 31, animated: true },
 };
 
 /**
@@ -71,10 +81,16 @@ export function registerContainmentArt(): void {
   if (registered) return;
   registered = true;
   for (const [id, spec] of Object.entries(ELDER_SPECS)) {
-    registerAngledUnitArt(id, wrapContainmentPainter(spec.paint), {
+    const painter = wrapContainmentPainter(spec.paint);
+    const meta = {
       ringRx: spec.ringRx,
       ringRy: spec.ringRy,
       hitTop: spec.hitTop,
-    });
+    };
+    if (spec.animated) {
+      registerAnimatedUnitArt(id, painter, undefined, meta);
+    } else {
+      registerAngledUnitArt(id, painter, meta);
+    }
   }
 }

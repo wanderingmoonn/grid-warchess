@@ -94,6 +94,21 @@ const works = new Set([
   'cultivation-ling-shen',
   'cultivation-miao-men',
   'cultivation-hun-deng',
+  // 城郭与物料（city-works）5 座建筑
+  'granary',
+  'quarry',
+  'brickworks',
+  'cementworks',
+  'materialbase',
+  // 收容（containment）固定结构/静止单位
+  'reality-anchor',
+  'chicken-egg',
+  // 黑暗动乱（dark-turmoil）4 座建筑与残躯
+  'slumber-site',
+  'black-cocoon',
+  'funerary-urn',
+  'imperial-stele',
+  'puppet-wreck',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
