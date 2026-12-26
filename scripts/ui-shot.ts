@@ -634,6 +634,25 @@ if (ARGS.includes('combat')) {
   process.exit(0);
 }
 
+// 棋盘探针使用隔离浏览器的自动槽，避免依赖旧存档迁移或上一轮的增量、镜头。
+async function seedBoardShot(state) {
+  const { SLOT_AUTO, slotStorageKey, slotCameraKey } = await import('../src/storage/save-slots.ts');
+  const key = slotStorageKey(SLOT_AUTO);
+  await evaluate(`(() => {
+    localStorage.removeItem(${JSON.stringify(key + ':delta')});
+    localStorage.removeItem(${JSON.stringify(slotCameraKey(SLOT_AUTO))});
+    localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(state))});
+  })()`);
+  return key;
+}
+
+async function continueBoardShot() {
+  if (!await evaluate("!!document.querySelector('.title-screen')")) return;
+  const { SLOT_AUTO } = await import('../src/storage/save-slots.ts');
+  await click('[data-title="slots"]');
+  await click(`.slots-mask [data-act="slot-continue"][data-slot="${SLOT_AUTO}"]`);
+}
+
 function boardRendererUrl(): string {
   const rootPath = ROOT_ARG?.slice(5) || '_publish';
   const file = fs.readdirSync(path.join(rootPath, 'assets')).find((name) => /^angled-board-.*\.js$/.test(name));
@@ -654,9 +673,20 @@ if (ARGS.includes('unit-outline')) {
     state.tiles = state.tiles.map(() => ({ terrain: 'plain', cityId: null }));
     const first = { ...state.units[0]!, id: 'outline-first', type: 'militia', owner: 'A', x: 5, y: 5 };
     const second = { ...first, id: 'outline-second', owner: 'B', x: 6, y: 6 };
-    const encode = (units) => JSON.stringify(playerView({ ...state, units }, 'A'), (_, value) =>
+    const encode = (units, world = state) => JSON.stringify(playerView({ ...world, units }, 'A'), (_, value) =>
       value instanceof Map ? { outlineMap: [...value] } : value);
     const views = [encode([]), encode([first]), encode([second]), encode([first, second])];
+    // 每种外观放一对，覆盖同屏大量不同血量和加成的情况。
+    const crowd = createMatch({ ...DEFAULT_CONFIG, size: 32, expansionIds: [] }, 20261123);
+    crowd.fog = false;
+    crowd.cities = [];
+    crowd.tiles = crowd.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+    const hp = crowd.unitTypes.militia.maxHp;
+    crowd.units = Array.from({ length: crowd.w * crowd.h }, (_, i) => ({
+      ...first, id: 'crowd-' + i, x: i % crowd.w, y: Math.floor(i / crowd.w),
+      hp: 1 + Math.floor(i / 2) % hp, maxHpBonus: Math.floor(i / (2 * hp)),
+    }));
+    views.push(encode(crowd.units, crowd));
     const verify = async (url, jsonViews, units, width) => {
       const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
       const views = jsonViews.map((json) => JSON.parse(json, (_, value) =>
@@ -740,6 +770,31 @@ if (ARGS.includes('unit-outline')) {
         }
         return { ...count, priority, ranges: tintCases.map(({ visible, hidden, solid }) => ({ visible, hidden, solid })) };
       };
+      const crowd = views[4];
+      const board = createAngledBoard(document.createElement('canvas'));
+      const proto = CanvasRenderingContext2D.prototype;
+      const read = proto.getImageData;
+      let samples = 0;
+      proto.getImageData = function (...args) {
+        samples++;
+        return read.apply(this, args);
+      };
+      try {
+        board.draw(crowd, undefined, DEFAULT_ANGLED_CAMERA);
+        const initial = samples;
+        if (!initial || initial >= crowd.state.units.length) throw new Error('同造型单位未复用轮廓');
+        const yaw = DEFAULT_ANGLED_CAMERA.yaw + 0.45;
+        board.setCamera({ yaw }, true);
+        board.setCamera({ yaw });
+        if (initial !== samples) throw new Error('仅转动镜头不应重新读取普通兵种像素');
+        const state = structuredClone(crowd.state);
+        state.units[0].acted = true;
+        board.draw({ ...crowd, state });
+        if (samples === initial) throw new Error('行动标记改变后不能沿用旧轮廓');
+      } finally {
+        proto.getImageData = read;
+        board.suspend();
+      }
       return [
         check(DEFAULT_ANGLED_CAMERA, 1),
         check({ ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + Math.PI }, 0),
@@ -750,6 +805,7 @@ if (ARGS.includes('unit-outline')) {
       ranges.some(({ visible, hidden, solid }) => !visible || hidden || !solid))) {
       throw new Error('斜俯视兵模选中或范围遮挡有误：' + JSON.stringify(results));
     }
+    console.log('混编大图转动视角复用轮廓，行动后更新');
     console.log('两个斜俯视朝向：透明处可选后排，移动和攻击范围透过空隙，实心处保持遮挡');
     if (results.some(({ priority }) => !priority.shared || !priority.frontOnly || priority.wrong)) {
       throw new Error('重叠兵模未按可用目标及前后顺序命中：' + JSON.stringify(results.map(({ priority }) => priority)));
@@ -758,15 +814,15 @@ if (ARGS.includes('unit-outline')) {
     const point = results[1].priority.sharedPoint;
     const attacker = { ...first, id: 'outline-attacker', type: 'archer', x: 6, y: 4, hp: state.unitTypes.archer.maxHp };
     const game = { ...state, cities, tiles, units: [attacker, first, second] };
-    const { MATCH_KEY, readMatchRecord } = await import('../src/storage/match-record.ts');
-    const saveKeys = [MATCH_KEY, MATCH_KEY + ':delta'];
+    const { readMatchRecord } = await import('../src/storage/match-record.ts');
     for (const input of ['normal', 'shift', 'force']) {
+      const key = await seedBoardShot(game);
+      const saveKeys = [key, key + ':delta'];
       await evaluate(`(() => {
-        localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(game))});
         localStorage.setItem('warchess:board-angle-cam', ${JSON.stringify(JSON.stringify({ yaw: point.yaw }))});
       })()`);
       await goto(BASE + '?loadSave=1&view=angled&debug=point' + theme);
-      if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
+      await continueBoardShot();
       await clickCellAt(attacker.x, attacker.y, state.w, state.h);
       if (input === 'force') await click('[data-act="force-attack"]');
       const raw = await evaluate(`(() => {
@@ -782,7 +838,7 @@ if (ARGS.includes('unit-outline')) {
       })()`);
       await sleep(450); // 棋局动作会合并写入存档。
       const entries = await evaluate(`Object.fromEntries(${JSON.stringify(saveKeys)}.map((key) => [key, localStorage.getItem(key)]))`);
-      const after = readMatchRecord({ getItem: (key) => entries[key] ?? null });
+      const after = readMatchRecord({ getItem: (k) => entries[k] ?? null }, key);
       const outcome = {
         raw, attacked: after?.units.find((u) => u.id === attacker.id)?.acted,
         frontHp: after?.units.find((u) => u.id === first.id)?.hp,
@@ -864,7 +920,7 @@ if (ARGS.includes('water-layers')) {
     if (!fog.visible.includes(bridge) || fog.visible.length === state.w * state.h) throw new Error('Expected a visible bridge with fog elsewhere');
     const views = JSON.stringify([clear, fog], (_, value) => value instanceof Map ? { waterViewMap: [...value] } : value);
 
-    const verify = async (url, json) => {
+    const verify = async (url, json, start) => {
       const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
       const views = JSON.parse(json, (_, value) => value?.waterViewMap ? new Map(value.waterViewMap) : value);
       document.documentElement.dataset.motion = 'full';
@@ -873,7 +929,7 @@ if (ARGS.includes('water-layers')) {
        * **验证周期性动效时用 `UI_SHOT_CLOCK` 指定几个不同时刻各抓一帧**，
        * 否则你只能看到同一相位。例：`UI_SHOT_CLOCK=1500 npx tsx scripts/ui-shot.ts ...`
        */
-      let clock = Number(process.env.UI_SHOT_CLOCK ?? 3000);
+      let clock = start;
       const now = performance.now;
       Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
       const make = (cacheGround) => {
@@ -909,7 +965,7 @@ if (ARGS.includes('water-layers')) {
           for (const camera of cameras) {
             let firstFrame;
             for (const phase of [0, 700]) {
-              clock = 3000 + phase;
+              clock = start + phase;
               const a = render(cached, view, camera);
               const b = render(direct, view, camera);
               if (a.pixels.length !== b.pixels.length) throw new Error('Water layer dimensions changed');
@@ -946,7 +1002,7 @@ if (ARGS.includes('water-layers')) {
       }
       return { largestDifference, pathCounts };
     };
-    const result = await evaluate('(' + verify.toString() + ')(' + [boardRendererUrl(), views].map(JSON.stringify).join(',') + ')');
+    const result = await evaluate('(' + verify.toString() + ')(' + [boardRendererUrl(), views, Number(process.env.UI_SHOT_CLOCK ?? 3000)].map(JSON.stringify).join(',') + ')');
     console.log('Animated water path counts before/after: ' + JSON.stringify(result));
   } finally {
     proc.kill();
@@ -960,16 +1016,16 @@ if (ARGS.includes('home-pause')) {
     const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
     const scene = createMatch({ ...DEFAULT_CONFIG, size: 32, expansionIds: [] }, 20261123);
     scene.fog = false;
-    await evaluate("localStorage.setItem('warchess:match:v1', " + JSON.stringify(JSON.stringify(scene)) + ")");
+    await seedBoardShot(scene);
     await goto(BASE + '?loadSave=1&ui=modern&motion=full&view=angled');
-    if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
+    await continueBoardShot();
     const samples = () => evaluate(`(async () => {
       const stage = document.querySelector('#board canvas');
       if (!stage) throw new Error('对局画布未加载');
       let frames = 0;
       const proto = CanvasRenderingContext2D.prototype;
-      const original = proto.clearRect;
-      proto.clearRect = function(...args) {
+      const original = proto.drawImage;
+      proto.drawImage = function(...args) {
         if (this.canvas === stage) frames++;
         return original.apply(this, args);
       };
@@ -977,14 +1033,14 @@ if (ARGS.includes('home-pause')) {
         await new Promise(resolve => setTimeout(resolve, 480));
         return { frames, atHome: !!document.querySelector('.title-screen') };
       } finally {
-        proto.clearRect = original;
+        proto.drawImage = original;
       }
     })()`);
     const start = await samples();
     await click('[data-act="settings"]');
     await click('[data-act="new-game"]');
     const home = await samples();
-    await click('[data-title="continue"]');
+    await continueBoardShot();
     const resumed = await samples();
     if (start.atHome || start.frames === 0 || !home.atHome || home.frames !== 0 || resumed.atHome || resumed.frames === 0) {
       throw new Error('首页暂停或续局恢复失败：' + JSON.stringify({ start, home, resumed }));
@@ -1644,11 +1700,10 @@ if (ARGS.includes('angled')) {
     ] as never;
     console.log('[eel] 摆了 3×3 海鳗 (4,4) + 1×1 民兵对照');
   }
-  await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
+  await seedBoardShot(scene);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
   await goto(BASE + '?loadSave=1&view=angled&debug=point&artdebug=1' + theme);
-  const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
-  if (titleOpen) await click('[data-title="continue"]');
+  await continueBoardShot();
   const info = (await evaluate(`(() => {
     const canvas = document.querySelector('.angled-board');
     if (!canvas) return { missing: true };
