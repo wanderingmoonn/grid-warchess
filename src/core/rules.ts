@@ -3189,17 +3189,8 @@ function visionOfNow(s: GameState, unit: Unit, batch?: VisionBatch): number {
   let here: Terrain | null = null;
   if (unitLayer(s, unit) === 'ground') here = surfaceTerrain(tileUnder(s, unit)) ?? null;
   if (here) r = visionHeightAdjust(here, r);
-  /*
-   * 本体里视野就是 0 的东西（桥）**一格都不给**。
-   *
-   * 下面那句 `Math.max(1, …)` 是给"被减益压到 0 的兵"留的下限，但它顺手把
-   * "本来就不看"的东西也抬到了 1 格——桥于是永远白送一圈视野，
-   * 而扩展那边的 modifyVision 也都自带同样的下限，光改数据表清不掉。
-   * 所以判据落在这里：兵种表写 0，就是真的没有视野。
-   */
+  // 显式的零视野定义（例如旧档建筑）不受加成和最低视野保护。
   if (selfDef.vision <= 0) return 0;
-  // 状态修正放在"本来就看"的判据之后：0 视野是真的不看（桥），
-  // 不该被一颗「明目丹」凭空点出眼睛来。
   r = applyStatusVision(s, unit, r);
   return Math.max(1, r);
 }

@@ -104,7 +104,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     armor: 9,
     maxHp: 70,
     range: 0,
-    vision: 2,
+    vision: 3,
   },
   {
     id: 'armor_coal',
@@ -118,7 +118,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     armor: 7,
     maxHp: 42,
     range: 0,
-    vision: 2,
+    vision: 3,
     // 供给：装甲这一套唯一的电能来源（派生指标，见 armor.ts 的口径 2）
     armorPower: 120,
   },
@@ -279,7 +279,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     armor: 9,
     maxHp: 58,
     range: 0,
-    vision: 2,
+    vision: 3,
     armorPower: 280,
   },
   {
@@ -294,7 +294,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     armor: 10,
     maxHp: 78,
     range: 0,
-    vision: 2,
+    vision: 3,
   },
   {
     id: 'armor_cmd',
@@ -308,7 +308,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     armor: 8,
     maxHp: 56,
     range: 0,
-    vision: 4,
+    vision: 5,
     armorPower: 60,
   },
 

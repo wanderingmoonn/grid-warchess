@@ -481,7 +481,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 5,
     maxHp: 30,
     range: 3,
-    vision: 3,
+    vision: 4,
     autoAttack: true,
     blocksVision: true,
   },
@@ -498,7 +498,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 24,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { plain: 8, hill: 5, forest: 4, city: 0, plateau: 4, valley: 9, marsh: 2, dune: 1 },
   },
 
@@ -628,7 +628,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 而铁器的攻城火力（投石/火炮）恰恰在三格外就能点掉它——一座"守不住自己"的堡。
     // 加一格之后它终于能在自己被打之前先还手，其余数值一个没动。
     range: 3,
-    vision: 3,
+    vision: 4,
     autoAttack: true,
     blocksVision: true,
   },
@@ -645,7 +645,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 28,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { plain: 13, forest: 8, hill: 6, city: 4, plateau: 3, valley: 14, marsh: 6, dune: 1 },
   },
 
@@ -815,7 +815,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 50,
     range: 4,
     splash: 1,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     blocksVision: true,
   },
@@ -832,7 +832,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 5,
     maxHp: 40,
     range: 1,
-    vision: 2,
+    vision: 3,
     // 城市 20 → 30（2026-11-01）：火器档唯一"城里赚钱"的建筑。
     // 180 局里它几乎没被造过——20/回合撑不起 180 金造价 + 36 点工期。
     incomeByTerrain: { city: 30, plain: 10, hill: 6, forest: 6, plateau: 7, valley: 8, marsh: 3, dune: 2 },
@@ -937,7 +937,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 11,
     maxHp: 66,
     range: 4,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     blocksVision: true,
   },
@@ -954,7 +954,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 7,
     maxHp: 50,
     range: 1,
-    vision: 2,
+    vision: 3,
     // 城市 30 → 40（2026-11-01）：和工厂同一条理由，4 代这一档更依赖它回本
     incomeByTerrain: { city: 40, plain: 14, hill: 9, forest: 9, plateau: 10, valley: 11, marsh: 4, dune: 3 },
   },
@@ -1073,7 +1073,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 4,
     // 视野必须 ≥ 射程：2026-11-09 起"看不见就不能开火"，反应射击也吃这条。
     // 留着原来的 3 等于把这座塔的射程悄悄砍成 3，而造价和攻击都是按 4 定的。
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     blocksVision: true,
   },
@@ -1090,7 +1090,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 9,
     maxHp: 60,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { plain: 34, city: 22, forest: 14, hill: 14, plateau: 15, valley: 26, marsh: 6, dune: 5 },
   },
 
@@ -1143,7 +1143,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 0,
     maxHp: 40,
     range: 0,
-    vision: 0,
+    vision: 1,
     bridges: true,
     buildOn: ['water', 'marsh'],
   },
@@ -1160,7 +1160,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 60,
     range: 0,
-    vision: 0,
+    vision: 1,
     bridges: true,
     buildOn: ['water', 'marsh'],
   },
@@ -1177,7 +1177,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 6,
     maxHp: 120,
     range: 0,
-    vision: 0,
+    vision: 1,
     bridges: true,
     buildOn: ['water', 'marsh'],
   },
@@ -1194,7 +1194,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 4,
     maxHp: 34,
     range: 1,
-    vision: 3,
+    vision: 4,
     // 营里有哨兵，贴着营门的敌人每回合都会被敲一下
     autoAttack: true,
     // 产兵能力：这座营能造什么、多快、多贵，全在这一行。
@@ -1219,7 +1219,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 5,
     maxHp: 42,
     range: 1,
-    vision: 3,
+    vision: 4,
     autoAttack: true,
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -1238,7 +1238,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 6,
     maxHp: 52,
     range: 1,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -1257,7 +1257,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 7,
     maxHp: 64,
     range: 1,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -1276,7 +1276,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 8,
     maxHp: 78,
     range: 1,
-    vision: 5,
+    vision: 6,
     autoAttack: true,
     // 整条营线里唯一做了"产能差异"的一档：它把兵工厂和补给站搬到了前线，
     // 在它这儿产兵便宜一成（0.3.7 之前五档营完全一样，差异只在攻/甲/血上）。

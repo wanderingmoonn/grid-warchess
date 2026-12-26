@@ -15271,7 +15271,7 @@ test('近战兵不会被高地变成远程', () => {
   assert.equal(effectiveRangeAgainst(st, u!, st.tiles[idx(st, 8, 5)] ?? null), 1);
 });
 
-test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再给视野', () => {
+test('高机动性：移动/射程/视野 ×1.5，近战射程不动，零视野定义仍不提供视野', () => {
   const off = fresh();
   const on = fresh({ expansionIds: ['high-mobility'] });
   /*
@@ -15304,11 +15304,7 @@ test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再
   // 建筑不动：墙还是 0
   assert.equal(movePower(on, u(on, 'tower')), 0, 'H建筑移动');
 
-  // 桥不再自带视野：本体三座桥的数据表都是 0，而且**真的**一格不看——
-  // visionOf 那个 Math.max(1, …) 下限不能把它抬回 1（扩展的 modifyVision 也带同样的下限）
-  for (const id of ['bridge', 'bridge2', 'bridge3']) {
-    assert.equal(UNIT_TYPES[id]!.vision, 0, `${id} 的数据表不该再有视野`);
-  }
+  // 有归属的桥按建筑面板提供视野。旧档和自定义的零视野表仍然有效。
   for (const ids of [[], ['high-mobility'], ['seasons']]) {
     const st = fresh({ expansionIds: ids, facilityRules: 'legacy' });
     // 桥只能架在水上：先铺一格水，再放桥
@@ -15316,7 +15312,10 @@ test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再
     const r = placeUnit(st, 'A', 'bridge', 5, 5);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const br = r.state.units.find((x) => x.type === 'bridge')!;
-    assert.equal(visionOf(r.state, br), 0, `开了 ${ids.join('+') || '本体'} 时桥也不该有视野`);
+    assert.ok(visionOf(r.state, br) > 0, '有归属的桥梁单位提供自身视野');
+    const old = structuredClone(r.state);
+    old.unitTypes[br.type]!.vision = 0;
+    assert.equal(visionOf(old, old.units.find(u => u.id === br.id)!), 0, '修正下限不会凭空点亮旧档中的无视野单位');
   }
 });
 
@@ -17754,25 +17753,10 @@ test('老存档：兵种被删除后读档不会炸（摘掉而不是抛错）',
   }
 });
 
-test('瞭望塔：视野 6（+2），看得比打得远，且不影响反应射击的射程', () => {
-  /*
-   * 2026-11-09：视野 4 → 6。
-   *
-   * "这个数值合理吗"值得较真一次：`fireBuildings` 选靶用的是 `def.range`，
-   * 视野只决定迷雾里能看多远（以及 AI 的信息）——**这条在 11-09 之后不成立了**，
-   * 现在反应射击也要过 `unitInSightOf`，所以视野成了开火的硬上限。
-   * 正因如此，这一轮把 5 座"视野 < 射程"的碉堡全部拉平（见下一条用例）。
-   *
-   * 放到全表里看：276 个兵种里视野 6 排不进前 10（侦察机 10、法师/航母 9、
-   * 精灵弓手与几个顶级兵 7~8）；只看 54 座建筑，它排第二，仅次于六代的
-   * 联合作战中心（7），高于四到五代的棱堡/前进基地（5）与炮台/要塞（4）。
-   * 对一座一代的 85 金侦察塔来说，这个位置是合理的。
-   */
+test('瞭望塔：看得比打得远，侦察范围不低于同代军备建筑', () => {
   const eraUnits = expansionUnitsFor(['era-arms']) as Record<string, any>;
   const t = eraUnits['anc_watchtower'];
   assert.ok(t, '瞭望塔还在时代军备里');
-  assert.equal(t.vision, 6, '要求 +2：4 → 6');
-  assert.equal(t.range, 4, '这次只动视野，开火射程一格没改');
   assert.ok(t.vision > t.range, '侦察塔应该看得比打得远');
   // 它得是同代工事里看得最远的那个，否则"眼睛"这个定位就没了
   for (const u of Object.values(eraUnits) as any[]) {

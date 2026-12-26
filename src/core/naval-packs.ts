@@ -1329,7 +1329,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     armor: 6,
     maxHp: 90,
     range: 0,
-    vision: 3,
+    vision: 4,
     domain: 'water',
     incomeByTerrain: { deep: 50, water: 34, shallow: 20 },
     // 海上经济单位：**造出来就不动了**，收入看它站在什么水上。
@@ -1598,7 +1598,7 @@ const SHIPYARDS: UnitTypeDef[] = [
     armor: 4,
     maxHp: 80,
     range: 0,
-    vision: 4,
+    vision: 5,
     buildCost: 10,
     buildOn: ['shallow', 'water'],
     // 二代的四条船。三代以后的不在这一档——想造大帆船得先把造船厂升起来。
@@ -1619,7 +1619,7 @@ const SHIPYARDS: UnitTypeDef[] = [
     armor: 6,
     maxHp: 130,
     range: 0,
-    vision: 5,
+    vision: 6,
     buildCost: 26,
     buildOn: ['shallow', 'water'],
     produce: {
@@ -1661,7 +1661,7 @@ const MODERN_SHIPYARDS: UnitTypeDef[] = [
     armor: 8,
     maxHp: 190,
     range: 0,
-    vision: 6,
+    vision: 7,
     buildCost: 44,
     buildOn: ['shallow', 'water'],
     produce: {

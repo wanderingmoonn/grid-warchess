@@ -92,7 +92,7 @@ export const HELIUM3: UnitTypeDef = {
   armor: 6,
   maxHp: 90,
   range: 0,
-  vision: 2,
+  vision: 3,
   /** 月壤平地（和定居点一样）；环形山不给——那是钛矿的活 */
   buildOn: ['regolith'],
   requiresPack: 'pack-contemporary',
@@ -118,7 +118,7 @@ export const TITANIUM: UnitTypeDef = {
   armor: 8,
   maxHp: 100,
   range: 0,
-  vision: 2,
+  vision: 3,
   /**
    * **环形山**（`crater`）。这是这一组的第二块地皮：
    * 月壤能盖定居点和氦站，环形山只能盖钛站——所以"把哪块地留干什么"
@@ -149,7 +149,7 @@ export const MONUMENT: UnitTypeDef = {
   armor: 8,
   maxHp: 120,
   range: 0,
-  vision: 3,
+  vision: 4,
   buildOn: ['regolith'],
   abilities: [LUNAR_BUILDING_ABILITY],
 };
@@ -198,7 +198,7 @@ export const MASS_DRIVER: UnitTypeDef = {
   armor: 10,
   maxHp: 140,
   range: 0,
-  vision: 4,
+  vision: 5,
   buildOn: ['regolith'],
   requiresPack: 'armor-era7',
   abilities: [LUNAR_BUILDING_ABILITY],

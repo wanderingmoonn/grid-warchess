@@ -270,7 +270,7 @@ export const SPIRIT_TOWER: UnitTypeDef = {
   armor: 2,
   maxHp: 28,
   range: 4,
-  vision: 5,
+  vision: 6,
   autoAttack: true,
   burst: 0,
   skills: [TOWER_CHARGE_SKILL]
@@ -289,7 +289,7 @@ export const SPIRIT_FIELD: UnitTypeDef = {
   armor: 2,
   maxHp: 30,
   range: 1,
-  vision: 2,
+  vision: 3,
   yield: { [GOLD]: 6, [SPIRIT_STONE]: 1 },
   yieldByTerrain: {
     plain:  { [GOLD]: 11, [SPIRIT_STONE]: 1 }, // 平原偏金币
@@ -311,7 +311,7 @@ export const SPIRIT_MINE: UnitTypeDef = {
   armor: 4,
   maxHp: 45,
   range: 1,
-  vision: 2,
+  vision: 3,
   yield: { [GOLD]: 5, [SPIRIT_STONE]: 1 },
   yieldByTerrain: {
     hill: { [GOLD]: 5, [SPIRIT_STONE]: 5 },
@@ -344,7 +344,7 @@ export const SILENT_PAVILION: UnitTypeDef = {
   armor: 3,
   maxHp: 60,
   range: 1,
-  vision: 3,
+  vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
 };
 
@@ -376,7 +376,7 @@ export const ALCHEMY_FURNACE: UnitTypeDef = {
   armor: 2,
   maxHp: 50,
   range: 1,
-  vision: 2,
+  vision: 3,
 };
 
 // ── 藏经阁（2026-11-08）────────────────────────────
@@ -410,7 +410,7 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   armor: 3,
   maxHp: 60,
   range: 1,
-  vision: 3,
+  vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
 };
 
@@ -441,7 +441,7 @@ export const SECT: UnitTypeDef = {
   armor: 5,
   maxHp: 120,
   range: 1,
-  vision: 4,
+  vision: 5,
   /*
    * 名单写死四条流派，能不能招由 `produceBlocked` 按"相邻师父"判。
    *
@@ -479,7 +479,7 @@ export const SPIRIT_SPRING: UnitTypeDef = {
   armor: 5,
   maxHp: 70,
   range: 1,
-  vision: 3,
+  vision: 4,
   skills: [SPRING_SURGE_SKILL],
 };
 
@@ -510,7 +510,7 @@ export const FORGE_1: UnitTypeDef = {
   armor: 4,
   maxHp: 90,
   range: 0,
-  vision: 3,
+  vision: 4,
   // 炉子自己可以建在林子里：站在森林格上，脚下那格就算"挨着森林"
   buildOn: ['plain', 'hill', 'forest'],
   produce: {
@@ -532,7 +532,7 @@ export const FORGE_2: UnitTypeDef = {
   armor: 5,
   maxHp: 120,
   range: 0,
-  vision: 3,
+  vision: 4,
   buildOn: ['plain', 'hill', 'forest'],
   // 多认一样：水边（或灵泉旁）的寒水镜
   produce: {
@@ -554,7 +554,7 @@ export const FORGE_3: UnitTypeDef = {
   armor: 6,
   maxHp: 150,
   range: 0,
-  vision: 4,
+  vision: 5,
   buildOn: ['plain', 'hill', 'forest'],
   produce: {
     units: [
@@ -807,7 +807,7 @@ export const KILL_FORMATION: UnitTypeDef = {
   armor: 4,
   maxHp: 30,
   range: 1,
-  vision: 2,
+  vision: 3,
   abilities: ['formation-kill'],
 };
 
@@ -825,7 +825,7 @@ export const SEAL_FORMATION: UnitTypeDef = {
   armor: 5,
   maxHp: 34,
   range: 1,
-  vision: 2,
+  vision: 3,
   abilities: ['formation-seal'],
 };
 
@@ -843,7 +843,7 @@ export const TELEPORT_FORMATION: UnitTypeDef = {
   armor: 4,
   maxHp: 32,
   range: 1,
-  vision: 3,
+  vision: 4,
   // 只有主动技能，没有被动光环：它的价值全在"能把兵搬到哪"
   skills: [TELEPORT_SKILL],
 };
@@ -870,7 +870,7 @@ export const GUARD_FORMATION: UnitTypeDef = {
   armor: 6,
   maxHp: 80,
   range: 1,
-  vision: 2,
+  vision: 3,
   abilities: ['formation-guardian'],
 };
 
@@ -939,7 +939,7 @@ export const MIAO_MEN: UnitTypeDef = {
   armor: 4,
   maxHp: 60,
   range: 1,
-  vision: 4,
+  vision: 5,
 };
 
 /**
@@ -960,5 +960,5 @@ export const HUN_DENG: UnitTypeDef = {
   armor: 2,
   maxHp: 40,
   range: 1,
-  vision: 4,
+  vision: 5,
 };

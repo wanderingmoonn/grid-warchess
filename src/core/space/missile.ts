@@ -193,7 +193,7 @@ export const MISSILE_SILO: UnitTypeDef = {
   maxHp: 110,
   range: 0,
   // 和发射井一样给 4：这是它唯一的"眼睛"，导弹本身视野 5，飞出去之后就靠自己
-  vision: 4,
+  vision: 5,
   /*
    * **1 格**（2026-12-02 实测后从 2×2 改小）。
    *
