@@ -1,5 +1,5 @@
 import type { FaceBounds } from './board-face-index.ts';
-import { isUnitAnimating, paintAngledUnit, unitArtUsesInstance, type AngledUnitPaintOpts } from './angled-units.ts';
+import { isUnitAnimating, paintAngledUnit, unitArtRevision, unitArtUsesInstance, type AngledUnitPaintOpts } from './angled-units.ts';
 
 export interface AngledUnitOutline {
   /** 实心像素轮廓：用于范围遮罩裁剪与重叠兵模间精确选后排 */
@@ -16,7 +16,7 @@ const ALPHA_CUTOFF = 128;
 const INK_CUTOFF = 28;
 const HORIZ_GAP_BRIDGE = 5 * SAMPLES_PER_PIXEL;
 const VERTICAL_GAP_BRIDGE = 4 * SAMPLES_PER_PIXEL;
-const CACHE_LIMIT = 256;
+const MIN_CAPACITY = 256;
 
 export function createAngledUnitOutlines(document: Document) {
   const Path2D = document.defaultView?.Path2D;
@@ -24,12 +24,20 @@ export function createAngledUnitOutlines(document: Document) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const cache = new Map<string, AngledUnitOutline>();
 
+  // 同屏血量、装备各异时，固定容量会让相邻两帧互相逐出仍在使用的轮廓。
+  // 容量跟着当前席位的可见兵力收缩，保留的主要是棋盘命中面本身也在引用的对象。
+  let capacity = MIN_CAPACITY;
+  function beginScene(units: number): void {
+    capacity = Math.max(MIN_CAPACITY, units);
+    while (cache.size > capacity) cache.delete(cache.keys().next().value!);
+  }
+
   function get(opts: AngledUnitPaintOpts, paintedBounds: FaceBounds): AngledUnitOutline | undefined {
     if (!ctx || !Path2D) return undefined;
     // 静态轮廓与全局水波时钟无关，否则每次转动都会重新读回所有兵种的像素。
     const local = { ...opts, x: 0, y: 0, scale: 1, time: isUnitAnimating(opts.typeId, opts.unit) ? opts.time : 0 };
     const key = JSON.stringify({
-      ...local,
+      ...local, unitArtRevision,
       // 兵种、朝向、阵营、血条、行动标记和模块仍参与匹配。编号与所在格不改变普通兵的像素。
       unit: unitArtUsesInstance(opts.typeId) ? opts.unit : undefined,
       offlineModules: [...(local.offlineModules ?? [])].sort(),
@@ -129,13 +137,15 @@ export function createAngledUnitOutlines(document: Document) {
       l: left + l / SAMPLES_PER_PIXEL, r: left + r / SAMPLES_PER_PIXEL,
       t: top + t / SAMPLES_PER_PIXEL, b: top + b / SAMPLES_PER_PIXEL,
     } };
-    if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    if (cache.size >= capacity) cache.delete(cache.keys().next().value!);
     cache.set(key, outline);
     return outline;
   }
 
   return {
     get,
+    beginScene,
+    clear: () => cache.clear(),
     contains: (outline: AngledUnitOutline, x: number, y: number) => ctx?.isPointInPath(outline.path, x, y) ?? false,
     containsInk: (outline: AngledUnitOutline, x: number, y: number) => ctx?.isPointInPath(outline.inkPath, x, y) ?? false,
     containsSolid: (outline: AngledUnitOutline, x: number, y: number) => ctx?.isPointInPath(outline.solidPath, x, y) ?? false,

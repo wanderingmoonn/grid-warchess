@@ -205,6 +205,8 @@ const BUILTIN_UNIT_SPECS = {
   ...CITY_WORKS_UNIT_SPECS,
 };
 const customPainters = new Map<string, AngledUnitPainter>();
+// 扩展美术按需加载，首帧可能只能画出占位符。注册完成后同一局面也要重建贴图和命中面。
+export let unitArtRevision = 0;
 
 const customSpecs = new Map<string, AngledUnitArtSpec>();
 
@@ -232,6 +234,7 @@ export function registerAngledUnitArt(
   spec?: AngledUnitArtSpec,
 ): void {
   customPainters.set(typeId, painter);
+  unitArtRevision++;
   if (spec) customSpecs.set(typeId, spec);
 }
 
@@ -306,6 +309,7 @@ export function registerAnimatedUnitArt(
   spec?: AngledUnitArtSpec,
 ): void {
   customPainters.set(typeId, painter);
+  unitArtRevision++;
   ANIMATED_ART.add(typeId);
   if (isAnimating) ANIMATED_CHECK.set(typeId, isAnimating);
   /* 尺寸也要能带进来——不然会动的兵种环和血条全是默认值（环 9.8 / 血条贴地）。 */

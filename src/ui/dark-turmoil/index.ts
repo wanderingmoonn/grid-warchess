@@ -180,7 +180,9 @@ export function registerDarkTurmoilArt(): void {
       return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
     };
     /* 会动的走动画注册（否则棋盘画完一帧就停，瞳孔定死在第一帧）。 */
-    if (spec.animated) registerAnimatedUnitArt(id, painter, undefined, spec);
-    else registerAngledUnitArt(id, painter, { ...spec, instanceIndependent: true });
+    // 这些画笔只读绘制参数（含同帧时钟），不读取单位的私有状态。
+    const art = { ...spec, instanceIndependent: true };
+    if (spec.animated) registerAnimatedUnitArt(id, painter, undefined, art);
+    else registerAngledUnitArt(id, painter, art);
   }
 }

@@ -1,4 +1,4 @@
-import { idleCycle, idlePainter, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
+import { createIdleBudget, idleCycle, idlePainter, stampPadding, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
@@ -19,6 +19,7 @@ import {
   unitArtIdOf,
   hasAngledUnitArt,
   isUnitAnimating,
+  unitArtRevision,
   unitArtUsesInstance,
   paintAngledUnit,
   angledUnitHitQuad,
@@ -201,14 +202,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 谁读它：`paintUnit` 里透传给 `paintAngledUnit({ time })`。
    */
   let frameTimeSec = 0;
-  /**
-   * 会自己动的兵（目前只有修士 8 级大乘）。它们**不进静态层**，每帧在主画布上补画。
-   *
-   * 为什么单独一份：静态层是画一次当贴图用的，会动的人画进去就永远停在第一帧。
-   * 这份清单在每次 draw 时重建（地形变了、单位死了都会跟着变），
-   * 然后 composeCanvasFrame 每帧照着它补一遍。
-   */
-  let slowUnits: Unit[] = [];
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
   let paused = false;
   let terrainRelief: TerrainRelief | null = null;
@@ -1031,8 +1024,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function polygon(ctx: CanvasRenderingContext2D, points: readonly Point[], fill: string, edge?: string, lineWidth = 0.85): void {
     ctx.beginPath();
-    ctx.moveTo(...points[0]!);
-    for (const point of points.slice(1)) ctx.lineTo(...point);
+    ctx.moveTo(points[0]![0], points[0]![1]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i]![0], points[i]![1]);
     ctx.closePath();
     ctx.fillStyle = fogDim ? dimFogColor(fill) : fill;
     ctx.fill();
@@ -1080,7 +1073,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     view: PlayerView;
     field: ReturnType<typeof terrainElevation>;
   } | undefined;
-  let crestCache: { view: PlayerView; field: ReturnType<typeof mountainCrests> } | undefined;
+  let terrainCache: {
+    view: PlayerView;
+    relief: TerrainRelief | null;
+    crests: ReturnType<typeof mountainCrests>;
+    seams: typeof boardSeams;
+    water: WaterField;
+  } | undefined;
   const terrainTones = new Map<string, string>();
 
   function projectTerrainSurface(x: number, y: number, levels: readonly number[]): TerrainSurface {
@@ -4386,15 +4385,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        */
       const tiles = trackHit === true && !submerged && !mono && unit.type !== 'wax-effigy' ? orbitSymbols : undefined;
       let hitPoly: ReturnType<typeof paintAngledUnit>;
+      let outline: AngledUnitOutline | undefined;
       if (trackHit === 'only' || tiles) {
         hitPoly = angledUnitHitQuad(opts);
         if (tiles) {
           const box = bounds(hitPoly);
-          let stamp = tiles.get(unit.id);
-          // 减少动态效果时没有待机贴图，旋转期间按需暂存普通单格棋子。
-          if (!stamp && tiles.size < 256 && artScale === 1 && center === 0.5 && !unit.custom && state.units.length >= 15) {
-            stamp = unitStamp(ctx, box, c => paintAngledUnit(c, opts));
-            if (stamp) tiles.set(unit.id, stamp);
+          let stamp = tiles.poses.get(unit.id);
+          // 没有待机贴图时按外观复用拖转贴图。单独计数，避免大量待机单位挤掉静态兵种的缓存。
+          if (!stamp && artScale === 1 && center === 0.5 && state.units.length >= 15 &&
+              !unitArtUsesInstance(artId)) {
+            outline = unitOutlines.get(opts, box);
+            if (outline) {
+              stamp = tiles.still.get(outline);
+              if (!stamp && tiles.still.size < 256) {
+                // 固定采样位置与倍率，不能让最先转进视口的兵决定全队清晰度。
+                const local = { ...opts, x: 0, y: 0, scale: 1 };
+                ctx.save();
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                stamp = unitStamp(ctx, bounds(angledUnitHitQuad(local)), c => paintAngledUnit(c, local));
+                ctx.restore();
+                if (stamp) tiles.still.set(outline, stamp);
+              }
+            }
           }
           if (stamp) stamp(ctx, box);
           else paintAngledUnit(ctx, opts);
@@ -4418,7 +4430,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
       }
       if (trackHit) {
-        const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
+        if (!cam.topDown) outline ??= unitOutlines.get(opts, bounds(hitPoly));
         const sprite = outline && { outline, x, y: groundY, scale: pScale * artScale };
         faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite, unitId: unit.id });
       }
@@ -4581,7 +4593,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const staticCtx = staticCanvas.getContext('2d');
   let waterCells: AnimatedWaterCell[] = [];
   let cachedBottom: Point[] = [];
-  let sceneCache: { idle: boolean; pixels: number; view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
+  let sceneCache: { idle: boolean; pixels: number; art: number; view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
   /** 城 4 格全被占时的命中兜底表（2026-12-16）：见 paintCity 处 `cityHitCells` 的注释 */
   let cityHitCache: Map<string, Cell> = new Map();
   let stillWater = false;
@@ -4596,10 +4608,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   type DrawOverlay = (ctx: CanvasRenderingContext2D) => void;
   let cellSurfaces = new Map<number, Surface>();
   let cityWalkSurfaces = new Map<number, Surface>();
+  const idleBudget = createIdleBudget();
   let idleCount = 0;
   let idleTime: number | undefined;
-  let unitSymbols = new Map<string, { idle?: ReturnType<typeof idlePainter>; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
-  let orbitSymbols: Map<string, UnitStamp> | undefined;
+  let unitSymbols = new Map<string, { dynamic?: boolean; idle?: ReturnType<typeof idlePainter>; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let orbitSymbols: { poses: Map<string, UnitStamp>; still: Map<AngledUnitOutline, UnitStamp> } | undefined;
   let scrollUntil = 0;
   let citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
@@ -4620,7 +4633,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     surfaces: typeof cellSurfaces;
     walks: typeof cityWalkSurfaces;
     units: typeof unitSymbols;
-    slowUnits: Unit[];
     cities: typeof citySymbols;
     waterCells: AnimatedWaterCell[];
     waterBodies: WaterBodyInfo[];
@@ -4671,7 +4683,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        *
        * 尺寸放进签名之后，缩放就会触发重建，不需要转。
        */
-      canvas.width, canvas.height,
+      canvas.width, canvas.height, unitArtRevision,
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, sceneCache?.idle, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests, state.mineSites,
       garrison.map((unit) => [unit, state.unitTypes[unit.type], inMotion(unit.id)]),
@@ -4765,27 +4777,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return (!!marching || !!combat || heroFx.isActive(now) || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
   }
 
-  /**
-   * 场上有没有**会自己动**的单位（目前只有修士 8 级大乘的七彩流光）。
-   *
-   * 为什么要有它：棋盘是"脏了才画"的，画完一帧就停下。
-   * 8 级的彩虹要一直流，就得每帧都画——这个函数就是那个"别停"的信号。
-   *
-   * 判定走**画笔自己报的**（`hasAnimatedArt`），不在这里认识"修士/境界"：
-   * 核心与棋盘都不该知道修真的规则，那是扩展的事。
-   * 扩展注册画笔时声明"我这一笔会动"，棋盘只问一句"场上有会动的吗"。
-   *
-   * 性能：只扫一遍单位表（几十次），比每帧多画一个人便宜得多。
-   * 用户若不想要动效（系统"减少动态效果"），`uiMotionAllowed` 会直接返回 false。
-   */
+  let sceneAnimated = false;
+  // 画笔登记的持续动画（如血核、影主和大乘修士）使用比普通待机更高的刷新率。
   function hasAnimatedUnits(): boolean {
-    if (!paintedState || !uiMotionAllowed(canvas)) return false;
-    for (const u of paintedState.units) {
-      const def = paintedState.unitTypes[u.type];
-      if (!def) continue;
-      if (isUnitAnimating(def.artId ?? u.type, u)) return true;
-    }
-    return false;
+    return sceneAnimated && uiMotionAllowed(canvas);
   }
 
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
@@ -4978,11 +4973,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   let effectOnCanvas = false;
-  function composeCanvasFrame(timeSec: number, area?: FaceBounds): void {
+  function composeCanvasFrame(timeSec: number, area?: FaceBounds, snapshot = false): void {
     if (!paintedState || !staticCtx) return;
     // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
     frameTimeSec = timeSec;
     idleTime = idleCount && uiMotionAllowed(canvas) ? timeSec : undefined;
+    idleBudget.start(!snapshot && !area && idleCount > 160 && latest?.ui?.boardZoom === 1);
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     if (area) {
@@ -5031,21 +5027,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     }
 
-    /*
-     * 补画**会自己动的兵**（8 级大乘的七彩流光）。
-     *
-     * 它们没进静态层（见 drawUnit），所以每帧在这里按当前时钟重画一次：
-     * 时钟一变，发光壳的色相就跟着转，看起来就是光在身上流。
-     *
-     * 顺序放在静态层之后、交互动画之前：
-     *   · 之后 —— 要盖在地形/水面上（静态层是地面）；
-     *   · 之前 —— 选中框、移动路径这些交互标记应该在最上面。
-     */
-    if (slowUnits.length && paintedState) {
-      for (const u of slowUnits) {
-        paintUnit(ctx, u, paintedState, false, false, undefined, false);
-      }
-    }
     paintInteractionFrame(ctx, area);
     if (heroActive && heroProj) {
       // 英雄技能顶层光柱与微尘（天使降临与回血角色圣光沐浴、陨卵流星、投斧等）
@@ -5101,7 +5082,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const active = water || living || hasMotionEffects(now);
       const animating = active || (idleCount > 0 && uiMotionAllowed(canvas));
       if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching || heroRunning ? 15 : active ? 32 : 60))) {
-        const area = stillWater && !frameRequested && !effectOnCanvas && !hasMotionEffects(now)
+        const area = stillWater && latest?.ui?.boardZoom !== 1 && !frameRequested && !effectOnCanvas && !hasMotionEffects(now)
           ? viewportBounds(BASE_SCALE) : undefined;
         frameRequested = false;
         lastFrameAt = now;
@@ -5201,6 +5182,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     const top = rhombus(x, y, 1, topZ);
     polygon(ctx, top, '#2a3848', '#42556b88', 0.9);
+    if (orbitSymbols && grid.w * grid.h > 1024) {
+      ctx.restore();
+      return top;
+    }
     // 顶部受光棱线（背离镜头的两条外缘微提亮，强化硬朗体块感）
     ctx.beginPath();
     if (!sides.west) { ctx.moveTo(...top[3]!); ctx.lineTo(...top[0]!); }
@@ -5262,7 +5247,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 路径，只调一次 `ctx.clip(path, 'evenodd')`。每个遮挡面只在自己的矩形框里
    * 画、框外是空的，再叠 evenodd 挖掉它——效果和一个个裁完全一致。
    */
-  function overlay(at: OverlaySite, margin: number, paint: DrawOverlay, idle = false): void {
+  function overlay(at: OverlaySite, margin: number, paint: DrawOverlay, dynamic = false): void {
     const box = bounds(at.points);
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
@@ -5287,7 +5272,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       // 城市时代铭牌不参与范围裁剪；战斗/移动动画中的占位轮廓也不应提前遮挡目标格红框
       if (cityBadge) continue;
       // 两个待机棋子都按远近顺序绘制，前排会自然覆盖后排，无须再按静态轮廓裁一次。
-      if (unitId && (inMotion(unitId) || (idle && unitSymbols.get(unitId)?.idle))) continue;
+      if (unitId && (inMotion(unitId) || (dynamic && unitSymbols.get(unitId)?.dynamic))) continue;
       if (!clipPath) {
         clipPath = new Path2D();
         clipPath.rect(l, t, r - l, b - t);
@@ -5303,15 +5288,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
       clipPath.addPath(part);
     }
-    const draw: DrawOverlay = !clipPath && idle ? paint : (ctx) => {
+    const draw: DrawOverlay = !clipPath && dynamic ? paint : (ctx) => {
       ctx.save();
       if (clipPath) ctx.clip(clipPath, 'evenodd');
       paint(ctx);
       ctx.restore();
     };
     // 待机贴图还包含武器、飘带和烟雾，不能只按脚点裁剪。
-    const pad = Math.max(14, (box.b - box.t) * 0.59) + 4;
-    const extent = idle ? { l: box.l - pad, r: box.r + pad, t: box.t - pad, b: box.b + pad } : undefined;
+    const pad = stampPadding(box) + 4;
+    const extent = dynamic ? { l: box.l - pad, r: box.r + pad, t: box.t - pad, b: box.b + pad } : undefined;
     overlays.push({ order: at.order, paint: draw, extent });
   }
 
@@ -5322,11 +5307,30 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     else extraHits.set(at.order, [hit]);
   }
 
+  // 待机和持续特效共用前景顺序、视口裁剪与命中面。选中或锁定目标也只画一遍。
+  function prepareUnitOverlays(ui?: BoardUi): void {
+    idleCount = 0;
+    sceneAnimated = false;
+    const targets = new Set(ui?.targets);
+    const ids = new Set([...targets, ...(ui?.selectedId ? [ui.selectedId] : [])]);
+    for (const [id, symbol] of unitSymbols) {
+      if (!symbol.dynamic) continue;
+      if (symbol.idle) idleCount++;
+      else sceneAnimated = true;
+      ids.add(id);
+    }
+    for (const id of ids) {
+      const symbol = unitSymbols.get(id);
+      if (symbol && !inMotion(id)) {
+        overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui?.selectedId, targets.has(id)), symbol.dynamic);
+      }
+    }
+  }
+
   function prepareInteractions(ui?: BoardUi): void {
     overlays.length = 0;
-    idleCount = 0;
     extraHits.clear();
-    if (!ui) return;
+    if (!ui) return prepareUnitOverlays();
     const moves = new Set(ui.reach);
     const threats = new Set(ui.threat);
     const places = new Set(ui.placeable);
@@ -5404,17 +5408,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         });
       }
     }
-    const targets = new Set(ui.targets);
-    // 待机棋子与选中、红框共用一次绘制，仍按原有前后遮挡顺序裁剪。
-    const ids = new Set([...targets, ...(ui.selectedId ? [ui.selectedId] : [])]);
-    for (const [id, symbol] of unitSymbols) if (symbol.idle) {
-      idleCount++;
-      ids.add(id);
-    }
-    for (const id of ids) {
-      const symbol = unitSymbols.get(id);
-      if (symbol && !inMotion(id)) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)), !!symbol.idle);
-    }
+    prepareUnitOverlays(ui);
     const sieges = new Set(ui.siegeTargets);
     const cityHighlights = new Set([ui.selectedCityId, ui.tutorialCityId, ui.tutorialOwnCityId]);
     for (const id of new Set([...sieges, ...cityHighlights])) {
@@ -5455,11 +5449,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     pendingDraw = undefined;
     // 只有同一场景的连续旋转可复用旧姿态。换局、换视图、松手都走完整绘制。
-    const resume = !preview && latest?.view === view && latest.ui === ui && !camera ? orbitSymbols : undefined;
+    const resume = !preview && latest?.view === view && latest.ui === ui && !camera ? orbitSymbols?.poses : undefined;
     if (preview && latest?.view === view && !combat && !marching && !hasMotionEffects(performance.now()) && !cam.topDown) {
       if (!orbitSymbols) {
-        orbitSymbols = new Map();
-        for (const [id, { idle }] of unitSymbols) if (idle?.stamp) orbitSymbols.set(id, idle.stamp);
+        orbitSymbols = { poses: new Map(), still: new Map() };
+        for (const [id, { idle }] of unitSymbols) if (idle?.stamp) orbitSymbols.poses.set(id, idle.stamp);
       }
       stopAnimation();
     } else {
@@ -5488,7 +5482,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const pixels = win && ui?.boardZoom === 1 && !cam.topDown && grid.w * grid.h > 1024
       ? Math.min(8_000_000, Math.max(2_600_000, win.innerWidth * win.innerHeight * Math.max(2, win.devicePixelRatio ** 2)))
       : 8_000_000;
-    if (!orbitSymbols && staticCtx && sceneCache?.view === view && sceneCache.pixels === pixels && sceneCache.camera.yaw === cam.yaw &&
+    if (!orbitSymbols && staticCtx && sceneCache?.view === view && sceneCache.pixels === pixels && sceneCache.art === unitArtRevision &&
+        sceneCache.camera.yaw === cam.yaw &&
         sceneCache.camera.tilt === cam.tilt && sceneCache.camera.topDown === cam.topDown && sceneCache.idle === idle && sceneCache.ui?.me === ui?.me &&
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
@@ -5500,22 +5495,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return;
     }
     frameRequested = false;
-    sceneCache = orbitSymbols ? undefined : { idle, pixels, view, camera: { ...cam }, ui };
+    sceneCache = orbitSymbols ? undefined : { idle, pixels, art: unitArtRevision, view, camera: { ...cam }, ui };
     stillWater = false;
     cellSurfaces = new Map();
     cityWalkSurfaces = new Map();
     unitSymbols = new Map();
-    slowUnits = [];
+    idleBudget.start(false);
     citySymbols = new Map();
     cityBadges.clear();
     syncCameraVectors(grid.w, grid.h);
     // 拖转中视口中心按棋盘比例保持；为城市、高差、越格的棋子和容器宽高变化留出余量。
     const previewArea = orbitSymbols && grid.w * grid.h > 1024 ? viewportBounds(5 * BASE_SCALE) : undefined;
+    const orbitOverview = !!orbitSymbols && grid.w * grid.h > 1024 && ui?.boardZoom === 1;
     const resolution = orbitSymbols
-      ? Math.min(1.25, Math.sqrt(1_500_000 / (scene.w * scene.h)))
+      ? Math.min(1.25, Math.sqrt((orbitOverview ? 1_050_000 : 1_500_000) / (scene.w * scene.h)))
       : Math.min(2, Math.sqrt(pixels / (scene.w * scene.h)));
-    const width = Math.ceil(scene.w * resolution);
-    const height = Math.ceil(scene.h * resolution);
+    // 旋转时按较粗的尺寸分配位图，避免宽高只变一个像素也重建画布。投影仍用实际场景尺寸。
+    const step = orbitSymbols && grid.w * grid.h > 1024 ? 32 : 1;
+    const width = Math.ceil(scene.w * resolution / step) * step;
+    const height = Math.ceil(scene.h * resolution / step) * step;
     /*
      * 画布尺寸一变，**所有位图缓存必须立刻作废**（2026-12-12 用户第二次报
      * 「依旧有缩放后所有单位贴图全部消失的情况」）。
@@ -5544,6 +5542,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     targetCtx.setTransform(width / scene.w, 0, 0, height / scene.h, 0, 0);
     targetCtx.clearRect(0, 0, scene.w, scene.h);
     faces = [];
+    unitOutlines.beginScene(state.units.length);
     waterCells = [];
 
     const visible = new Set(view.visible);
@@ -5726,44 +5725,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const idleFrames = new Map<AngledUnitOutline, IdleFrames>();
     const drawUnit = (unit: Unit): void => {
-      /*
-       * **会自己动的兵不进静态层**（2026-12-12，8 级大乘的七彩流光）。
-       *
-       * 静态层是"只画一次、之后当贴图用"的（见 composeCanvasFrame 末尾的
-       * drawImage(staticCanvas)）。把会动的人画进去，他的颜色就永远停在
-       * 第一帧——这正是"发光壳画出来了、但不流动"的原因
-       * （查了很久：hasAnimatedUnits 返回 true、rAF 在跑、glow 分支却只被调了 2 次）。
-       *
-       * 所以会动的兵只**登记**、不落笔，由 `composeCanvasFrame` 末尾那个
-       * `if (slowUnits.length …)` 循环每帧在主画布上补。
-       * 代价：这类兵会被画在所有地形之后（地形压不住他）。
-       * 目前只有 8 级修士用得到，他本来就带一圈发光，盖在地形上是对的。
-       */
-      const artId = state.unitTypes[unit.type]?.artId ?? unit.type;
-      /*
-       * ⚠️ **会动的兵不进静态层**（2026-12-13 第三版，用户报"搏动时两张贴图同时存在"）。
-       *
-       * ── 这段的历史，值得记下来 ────────────────────────────────
-       *
-       * 第一版（2026-12-12）：跳过不画、只靠每帧补画
-       *   → 页面缩放（浏览器级）时走了另一条渲染路径、没有补画，单位整个消失。
-       *
-       * 第二版：为了"任何路径都看得见"，**照样画进静态层 + 每帧再盖一层**。
-       *   → 对 8 级修士那种**轮廓不变、只是颜色在流**的发光壳，盖上去没问题。
-       *     但血核是**整体缩放**的：静态层里留着一个 time=0 的小血核，
-       *     每帧又盖一个大的上去——**两个尺寸同时可见**。
-       *     用户看到的就是"搏动前后的贴图同时存在"。
-       *
-       * 第三版（现在）：**静态层不落笔，只在"没有动画循环"的路径里补画一次**。
-       *   两条路径都覆盖到了，而且**不存在底图残留**：
-       *
-       *     · 有动画循环：paintForeground 每帧补画
-       *     · 无动画循环（页面隐藏/静态快照）：缓存底图后 paintForeground 补画一次
-       *
-       * 判据：**这个兵每帧的形状会不会变？**
-       *   会变（缩放/位移）→ 必须不落笔，否则一定留残影
-       *   只是颜色/亮度变 → 落笔也没事，但统一处理更省心
-       */
+      // 血核的轮廓会随时间缩放。静态层只能登记命中面，首次合成和后续帧均在前景画一次，避免残影。
       const art = unitArtIdOf(unit.type, state.unitTypes[unit.type]?.artId, unit.custom);
       const grouped = state.units.length > 80 && !cam.topDown && !unitArtUsesInstance(art) && !isUnitAnimating(art, unit);
       const cycle = staticCtx && idle && !inMotion(unit.id)
@@ -5783,26 +5745,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (cycle) {
           const at = site();
           const outline = grouped && !clip ? faces[at.order]!.sprite?.outline : undefined;
-          const frames = outline && (idleFrames.get(outline) ?? new Map());
+          const frames: IdleFrames | undefined = outline && (idleFrames.get(outline) ?? new Map());
           if (outline && frames) idleFrames.set(outline, frames);
           const brush = idlePainter(cycle, (c, selected, target, pose) =>
             paintUnit(c, unit, terrain, selected, target, ui?.me, false, undefined, undefined, undefined, pose),
-            bounds(at.points), at.order, resume?.get(unit.id), frames);
-          unitSymbols.set(unit.id, { idle: brush, at, paint: (c, selected, target) =>
+            bounds(at.points), at.order, resume?.get(unit.id), frames, idleBudget);
+          unitSymbols.set(unit.id, { dynamic: true, idle: brush, at, paint: (c, selected, target) =>
             brush.draw(c, selected, target, idleTime, heroFx.isUnitHighFps(unit.id, performance.now()) ? 1 : idleCount) });
         }
         return;
       }
-      if (staticCtx && !orbitSymbols && isUnitAnimating(artId, unit)) {
-        slowUnits.push(unit);
-        paintUnit(targetCtx, unit, terrain, false, false, ui?.me, 'only');
-        /* 只登记不落笔——静态层里不能有它，否则会和每帧的补画叠在一起 */
-        unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
-          paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
-        return;
-      }
-      paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
-      unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
+      const dynamic = !!staticCtx && !orbitSymbols && isUnitAnimating(art, unit);
+      paintUnit(targetCtx, unit, terrain, false, false, ui?.me, dynamic ? 'only' : true);
+      unitSymbols.set(unit.id, { dynamic, at: site(), paint: (ctx, selected, target) =>
         paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
     };
     /*
@@ -5829,25 +5784,29 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       waterCells = cached.waterCells;
       activeWaterBodies = cached.waterBodies;
       boardSeams = cached.seams;
-      // 城内驻军在地形阶段登记；命中地形缓存时同步恢复，城外单位随后追加。
-      slowUnits = cached.slowUnits.slice();
     } else {
       const exposure = (index: number): TerrainExposure => {
         if (!state.fog || visible.has(index)) return 1;
         return view.terrainHidden && view.rememberedTiles.has(index) ? 2 : 0;
       };
-      boardSeams = terrainSeams(terrain, exposure, cityCellIds, relief === null);
-      if (crestCache?.view !== view) {
+      // 转动镜头只改变投影，不改变同一视野下的地形接缝、水域及山脊。
+      if (terrainCache?.view !== view || terrainCache.relief !== relief) {
         // Ordinary fog dims terrain that is already public. Blackout uses remembered terrain only.
         const crestExposure = (index: number): TerrainExposure => exposure(index) || (view.terrainHidden ? 0 : 2);
-        crestCache = { view, field: mountainCrests(terrain, crestExposure, cityCellIds) };
+        terrainCache = {
+          view, relief,
+          crests: mountainCrests(terrain, crestExposure, cityCellIds),
+          seams: terrainSeams(terrain, exposure, cityCellIds, relief === null),
+          water: analyzeWater(terrain, bedAt),
+        };
       }
+      boardSeams = terrainCache.seams;
       if (relief === 'slope' && elevationCache?.view !== view) {
         const field = terrainElevation(terrain, exposure, type => heights[type] ?? 0, cityCellIds);
         elevationCache = { view, field };
       }
       const elevationField = relief === 'slope' ? elevationCache?.field : undefined;
-      const waterField = analyzeWater(terrain, bedAt);
+      const waterField = terrainCache.water;
       activeWaterBodies = waterField.bodies;
       if (useLayerCache) {
         for (const { x, y } of orderedCells) {
@@ -5880,7 +5839,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const mesh = slope ? projectHillSlope(x, y, elevation, slope) : undefined;
         const levels = elevationField?.[index];
         const surface = levels ? projectTerrainSurface(x, y, levels) : undefined;
-        const crest = crestCache.field[index];
+        const crest = terrainCache.crests[index];
         const mountain = crest ? projectMountain(x, y, elevation, surface, crest) : undefined;
         const top = mountain?.rim ?? surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation);
         const cellSides = sidesAt(x, y, 1);
@@ -5941,8 +5900,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             if (westEdge && cellSides.west) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x, y + 1, 'west', dark, nowSec);
             if (southEdge && cellSides.south) paintWaterCutawayFace(targetCtx, cellTerrain, x, y + 1, x + 1, y + 1, 'south', dark, nowSec);
             if (northEdge && cellSides.north) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x + 1, y, 'north', dark, nowSec);
-            paintWaterBaseTile(targetCtx, x, y, cellTerrain, terrain, waterField.meta[index] ?? defaultWaterMeta);
-            paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
+            if (orbitSymbols && grid.w * grid.h > 1024) {
+              // 拖转期间仍区分水深，省去每格的岸线纹理裁剪。松手恢复完整水面。
+              polygon(targetCtx, top, colorOf(cellTerrain), '#39577224');
+            } else {
+              paintWaterBaseTile(targetCtx, x, y, cellTerrain, terrain, waterField.meta[index] ?? defaultWaterMeta);
+              paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
+            }
             if (dark) polygon(targetCtx, top, FOG_SHADE);
           }
         } else {
@@ -6202,7 +6166,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           copyPixels(buffer, staticCanvas);
           groundCache = {
             key: signature, faces: faces.slice(), surfaces: cellSurfaces, walks: cityWalkSurfaces,
-            units: new Map(unitSymbols), slowUnits: slowUnits.slice(), cities: citySymbols, waterCells, waterBodies: activeWaterBodies, seams: boardSeams,
+            units: new Map(unitSymbols), cities: citySymbols, waterCells, waterBodies: activeWaterBodies, seams: boardSeams,
           };
         }
       }
@@ -6295,7 +6259,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     // 地形全部落地之后，再把城外单位按脚点距离从远到近补上。
     pendingUnits.sort((a, b) => b.key - a.key);
+    if (orbitOverview) targetCtx.imageSmoothingEnabled = false;
     for (const { unit } of pendingUnits) drawUnit(unit);
+    if (orbitOverview) targetCtx.imageSmoothingEnabled = true;
 
     for (const ghost of view.ghosts) {
       const def = state.unitTypes[ghost.type];
@@ -6346,7 +6312,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 截图永远停在同一个相位，所以留这个口子。
      */
     paintAt(timeSec: number): void {
-      composeCanvasFrame(timeSec);
+      composeCanvasFrame(timeSec, undefined, true);
     },
     setPaused(next: boolean): void {
       if (paused === next) return;
@@ -6367,6 +6333,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       clearGroundCache();
       clearWaterBase();
       orbitSymbols = undefined;
+      unitOutlines.clear();
       latest = undefined;
       pendingDraw = undefined;
       effectView = undefined;
@@ -6375,18 +6342,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       combat = undefined;
       sceneCache = undefined;
       elevationCache = undefined;
-      crestCache = undefined;
+      terrainCache = undefined;
       overlays.length = 0;
       extraHits.clear();
       cellSurfaces.clear();
       cityWalkSurfaces.clear();
       unitSymbols.clear();
-      slowUnits = [];
+      idleBudget.start(false);
       citySymbols.clear();
       cityBadges.clear();
       faceBoxes = [];
       faceIndex = undefined;
       paintedState = null;
+      sceneAnimated = false;
       hoverCell = null;
       faces = [];
       blackoutHeights.clear();

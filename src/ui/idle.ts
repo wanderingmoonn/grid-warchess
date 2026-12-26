@@ -88,6 +88,10 @@ export function chimney(c: CanvasRenderingContext2D, idle: IdlePose) {
 // 队伍较大时错开各单位更新，降低一帧内重走全部矢量画笔的开销。
 type Brush = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, pose?: IdlePose) => void;
 type Box = { l: number; t: number; r: number; b: number };
+export function stampPadding(box: Box): number {
+  return Math.max(14, (box.b - box.t) * 0.59);
+}
+
 export type UnitStamp = (ctx: CanvasRenderingContext2D, dest: Box) => void;
 
 // 棋子始终正对屏幕。只保存这一张位图及相对脚点的边距，不保留旧场景的画笔。
@@ -97,7 +101,7 @@ export function unitStamp(
 ): UnitStamp | undefined {
   const { a: sx, d: sy } = c.getTransform();
   if (!(sx > 0 && sy > 0 && box.r > box.l)) return;
-  const pad = Math.max(14, (box.b - box.t) * 0.59);
+  const pad = stampPadding(box);
   const x = Math.floor((box.l - pad) * sx), y = Math.floor((box.t - pad) * sy);
   const width = Math.ceil((box.r + pad) * sx) - x, height = Math.ceil((box.b + pad) * sy) - y;
   const tile = reuse?.canvas ?? c.canvas.ownerDocument.createElement('canvas');
@@ -119,6 +123,39 @@ export function unitStamp(
 type StampFrame = { stamp?: UnitStamp; layer?: CanvasRenderingContext2D; tick?: number; flags?: number };
 export type IdleFrames = Map<number, StampFrame>;
 
+// 全览时同屏可能有上千个血量、阵营各异的造型。只限制已有贴图的待机换帧，
+// 先到先更新，落后的姿态下次直接取当前时刻，不补画中间帧。
+export function createIdleBudget() {
+  const waiting = new Set<StampFrame>();
+  const ready = new Set<StampFrame>();
+  let left = Infinity;
+  return {
+    start(limited: boolean) {
+      ready.clear();
+      if (!limited) {
+        waiting.clear();
+        left = Infinity;
+        return;
+      }
+      left = 48;
+      for (const frame of waiting) {
+        waiting.delete(frame);
+        ready.add(frame);
+        if (--left === 0) break;
+      }
+    },
+    allow(frame: StampFrame): boolean {
+      if (ready.has(frame)) return true;
+      if (left > 0) {
+        left--;
+        return true;
+      }
+      waiting.add(frame);
+      return false;
+    },
+  };
+}
+
 export function idlePainter(
   cycle: NonNullable<ReturnType<typeof idleCycle>>,
   paint: Brush,
@@ -126,6 +163,7 @@ export function idlePainter(
   order: number,
   initial?: UnitStamp,
   frames?: IdleFrames,
+  budget?: ReturnType<typeof createIdleBudget>,
 ) {
   // 同一批普通兵只在造型、朝向、血条、行动标记和待机相位都相同时共用位图。
   // 选中、被瞄准和技能特效始终独立绘制，不能改写别的兵还在用的画布。
@@ -144,7 +182,13 @@ export function idlePainter(
     const phase = !flags && frames ? cycle.phaseId : order;
     const tick = Math.floor(time * rate + ((phase * 0.618) % 1));
     // 松手首帧复用拖转前的姿态，随后各自按原来的错峰节奏换新。
-    if (!frame.stamp || (frame.tick !== undefined && frame.tick !== tick) || (frame.flags ?? 0) !== flags) {
+    const due = frame.tick !== undefined && frame.tick !== tick;
+    const marksChanged = (frame.flags ?? 0) !== flags;
+    if (frame.stamp && due && !marksChanged && !flags && budget && !budget.allow(frame)) {
+      frame.stamp(c, box);
+      return;
+    }
+    if (!frame.stamp || due || marksChanged) {
       frame.stamp = unitStamp(c, box, buffer => {
         frame.layer = buffer;
         paint(buffer, selected, target, cycle(time));

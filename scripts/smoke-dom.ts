@@ -103,7 +103,8 @@ import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
 import { terrainSeams } from '../src/ui/terrain-transitions.ts';
 import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elevation.ts';
 import { mountainCrests } from '../src/ui/mountain-crest.ts';
-import { createBoardTactics } from '../src/ui/board-tactics.ts';
+import { createBoardTactics, readyUnits } from '../src/ui/board-tactics.ts';
+import { createIdleBudget, idleCycle, idlePainter, type IdleFrames } from '../src/ui/idle.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { compassDeg, updateCompass as updateCompassForTest } from '../src/ui/board.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
@@ -13971,6 +13972,61 @@ check('棋盘空间索引保持遮挡顺序，跨多个桶的面只返回一次'
   assert.deepEqual(index.overlappingAfter({ l: 5, r: 100, t: 5, b: 100 }, 0), [1, 2, 3, 4]);
   assert.deepEqual(index.overlappingAfter({ l: 64, r: 66, t: 60, b: 70 }, -1), [1, 3]);
   assert.deepEqual(index.overlappingAfter({ l: -20, r: -1, t: -20, b: 0 }, -1), [0]);
+});
+
+check('可动轮巡保留仍能移动或攻击的己方单位，行动后按当前局面更新', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831);
+  const piece = state.units.find(u => u.type === 'militia' && u.owner === 'A')!;
+  const walk = { ...piece, id: 'walk', moved: false, acted: true };
+  const attack = { ...piece, id: 'attack', moved: true, acted: false, attacksLeft: 1 };
+  state.units = [
+    walk, { ...piece, id: 'enemy', owner: 'B' }, { ...piece, id: 'busy', buildLeft: 1 },
+    attack, { ...piece, id: 'spent', moved: true, acted: true },
+  ];
+  assert.deepEqual(readyUnits(state, 'A'), [walk, attack]);
+  walk.moved = true;
+  attack.attacksLeft = 0;
+  assert.deepEqual(readyUnits(state, 'A'), []);
+});
+
+check('复用待机姿态时，选中和攻击标记不影响同造型的其他单位', () => {
+  const piece = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831)
+    .units.find(u => u.type === 'militia')!;
+  const cycle = idleCycle(piece, piece.type, true)!;
+  const pool: IdleFrames = new Map();
+  const draws: string[] = [];
+  const screen = {
+    canvas: { ownerDocument: { createElement() {
+      return { getContext() { return { canvas: this, setTransform() {}, clearRect() {} }; } };
+    } } },
+    getTransform: () => ({ a: 1, d: 1 }),
+    drawImage: (tile: HTMLCanvasElement) => draws.push(tile.title),
+  } as unknown as CanvasRenderingContext2D;
+  const troop = (i: number) => idlePainter(cycle, (buf, selected, target) => {
+    buf.canvas.title = selected ? '选中' : target ? '目标' : '普通';
+  }, { l: 0, r: 24, t: 0, b: 36 }, i, undefined, pool);
+  const a = troop(0), b = troop(1);
+  a.draw(screen, false, false, 1, 500);
+  b.draw(screen, false, false, 1, 500);
+  assert.ok(a.stamp && a.stamp === b.stamp);
+  a.draw(screen, true, false, 1, 500);
+  b.draw(screen, false, false, 1, 500);
+  b.draw(screen, false, true, 1, 500);
+  a.draw(screen, false, false, 1, 500);
+  assert.deepEqual(draws, ['普通', '普通', '选中', '普通', '目标', '普通']);
+});
+
+check('拥挤全图中后排待机也能轮到刷新，恢复近景后无需排队', () => {
+  const budget = createIdleBudget();
+  const poses = Array.from({ length: 512 }, () => ({}));
+  const updated = new Set();
+  for (let i = 0; i < poses.length && updated.size < poses.length; i++) {
+    budget.start(true);
+    for (const pose of poses) if (budget.allow(pose)) updated.add(pose);
+  }
+  assert.equal(updated.size, poses.length);
+  budget.start(false);
+  assert.ok(poses.every(pose => budget.allow(pose)));
 });
 
 check('战术提示共用玩家视图的寻路结果，换视图后重新计算', () => {
