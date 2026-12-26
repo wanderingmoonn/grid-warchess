@@ -215,15 +215,12 @@ export function settleInfiniteRefresh(s: GameState, hashPick: HashPick): void {
   if (!board) return;
   const lit = litByAnyone(s, (st, p, id) => visibleTilesOnCompat(st, p, id));
   const pool = refreshableTerrains(s);
-  /* 2026-12-26：出口是「常驻」的（踩出口传走的机制要它一直在）——先找出出口格，
-   * 刷新时跳过它，不让随机地形把出口刷掉；出口没了才重放一个（视野外）。 */
-  const exit = findExitCell(s);
-  const exitIdx = exit ? exit.y * board.w + exit.x : -1;
   for (let y = 0; y < board.h; y += 1) {
     for (let x = 0; x < board.w; x += 1) {
       const i = y * board.w + x;
       if (lit.has(i)) continue; // 视野内稳定
-      if (i === exitIdx) continue; // 出口格不刷（常驻）
+      /* 出口格和普通格一样刷新（2026-12-26 用户定）：没有被视野覆盖的出口也会被
+       * 随机地形刷掉；刷掉之后下面「没出口就重放」会在视野外重放一个出口。 */
       /* 随机源：不要用线性的 `salt + i * 常数` 再取模（和 hashPick 的折叠一起会出斜条纹）；
        * 用「整张图的一次性洗牌偏移」+ 格号做二次混合，打破周期性。 */
       const idx = Math.min(pool.length - 1, Math.max(0, hashPick(s, cellSalt(s, i), pool.length)));

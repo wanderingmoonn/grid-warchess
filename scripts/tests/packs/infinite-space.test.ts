@@ -289,7 +289,8 @@ export function run() {
     assert.ok(changedOutside > 0, '视野外该刷的照刷');
   });
 
-  test('出口常驻：视线外的格被刷新时，出口格不会被刷掉', () => {
+  test('出口也要遵守刷新：视野外的出口会被刷掉，然后再在视野外重放一个（全场仍只有一个）', () => {
+    /* 用户 2026-12-26：出口如果没有被视野覆盖，也要被随机化处理掉。 */
     const s = flat();
     for (let i = 0; i < s.tiles.length; i += 1) {
       if (s.tiles[i] && s.tiles[i].terrain !== 'city') s.tiles[i].terrain = i % 2 === 0 ? 'plain' : 'forest';
@@ -299,16 +300,19 @@ export function run() {
     s.fog = true;
     ensureSpace(s, makeHashPick(7));
     const b = s.boards[INFINITE_BOARD];
-    const exit = findExitCell(s)!;
-    for (let k = 0; k < 5; k += 1) {
+    for (let k = 0; k < 8; k += 1) {
+      const before = findExitCell(s);
+      assert.ok(before, '上一轮刷新后应该还有出口');
       settleInfiniteRefresh(s, makeHashPick(7 + k));
-      const e2 = findExitCell(s);
-      assert.ok(e2, '每次刷新后都有出口');
-      assert.equal(e2!.x, exit.x, '出口还在原位（不在视野里也不会被刷掉）');
-      assert.equal(e2!.y, exit.y, '出口还在原位');
+      const after = findExitCell(s);
+      assert.ok(after, '刷新后总有出口（被刷掉也会重放）');
       let n = 0;
       for (const t of b.tiles) if (t.terrain === INFINITE_EXIT_TERRAIN) n += 1;
       assert.equal(n, 1, '全场只有一个出口');
+      // 出口位置会被随机改掉（视野外刷掉了→重放），不是永远钉在同一个格子
+      if (after.x === before.x && after.y === before.y) {
+        assert.equal(b.tiles[after.y * b.w + after.x].terrain, INFINITE_EXIT_TERRAIN, '同位置也还是出口');
+      }
     }
   });
 
