@@ -530,8 +530,12 @@ export const SPACE_AGE: Expansion = {
     },
 
     /** 通讯模块：本方所有单位视野 +1/座，上限 +3 */
-    modifyVision: ({ state, player, base }) => {
-      const n = Math.min(COMM_CAP, activeModuleCount(state, player, STATION_COMM_ID));
+    modifyVision: ({ state, player, base, shared }) => {
+      let n = shared?.get(STATION_COMM_ID);
+      if (n === undefined) {
+        n = Math.min(COMM_CAP, activeModuleCount(state, player, STATION_COMM_ID));
+        shared?.set(STATION_COMM_ID, n);
+      }
       return n > 0 ? base + n * COMM_PER : base;
     },
 

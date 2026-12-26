@@ -1,6 +1,7 @@
 import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
 import { bridgeCombatTarget, migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { attachViewBase } from './room-delta.mjs';
 import { Worker } from 'node:worker_threads';
 import { isAiSide } from '../src/core/ai-meta.ts';
 import { boardIdOf, boardOf } from '../src/core/board.ts';
@@ -59,10 +60,13 @@ function checkedRoom(room) {
   return room;
 }
 
-function decodeRoom(record) {
+function decodeRoom(record, needUndo = true) {
   const room = checkedRoom(record);
   const state = decodeGameState(room.state);
   if (!state) fail(422, '房间棋局无法读取');
+  // 老房间可能带着数万条上一回合的接管查询，同回合记录仍由 AI 使用。
+  const table = state.aiUnitClaims;
+  if (table && (table.turn !== state.turn || table.current !== state.current)) delete state.aiUnitClaims;
   const migrated = migrateBridges(state);
   const refunded = refundArmorInRoomState(migrated);
   if (refunded.changed) {
@@ -76,7 +80,7 @@ function decodeRoom(record) {
     return room;
   }
   room.state = migrated;
-  const undo = decodeGameState(room.undo);
+  const undo = needUndo ? decodeGameState(room.undo) : null;
   room.undo = undo ? migrateBridges(undo) : undefined;
   return room;
 }
@@ -130,14 +134,14 @@ function persistRoom(room) {
   }, roomHead(room));
 }
 
-function snapshot(room, seat, head = info(room)) {
+function snapshot(room, seat, head = info(room), base) {
   const { state } = room;
   const view = state.fog && !state.winner && seat ? playerView(state, seat, false, true) : undefined;
-  return {
+  return attachViewBase({
     ...head, state: roomView(state, seat, room.publicSeed, view),
     canUndo: Boolean(seat && room.undo && seat === state.current),
     visibleByBoard: view?.visibleByBoard,
-  };
+  }, seat, base);
 }
 
 function initialState(body) {
@@ -236,14 +240,14 @@ function advance(room, state, undo) {
   room.updated_at = new Date().toISOString();
 }
 
-function commit(room, seat, state, undo) {
+function commit(room, seat, state, undo, base) {
   advance(room, state, undo);
-  const data = snapshot(room, seat);
+  const data = snapshot(room, seat, undefined, base);
   persistRoom(room);
   return data;
 }
 
-function applyRoomAction(room, seat, raw) {
+function applyRoomAction(room, seat, raw, base) {
   const action = actionFrom(raw);
   const { state } = room;
   const draft = DRAFT_ACTIONS.has(action.type);
@@ -294,7 +298,7 @@ function applyRoomAction(room, seat, raw) {
    */
   const reversible = !result.irreversible && !draft && action.type !== 'SURRENDER' &&
     result.state.turn === state.turn && result.state.current === seat && !result.state.winner;
-  const response = commit(room, seat, result.state, reversible ? state : undefined);
+  const response = commit(room, seat, result.state, reversible ? state : undefined, base);
   // 这里只回传本次交锋双方的阵亡标记。目标已按行动席的视野校验。
   if (result.combatDefeats) response.combatDefeats = result.combatDefeats;
   if (action.type === 'MOVE' && result.movePath) {
@@ -465,16 +469,16 @@ export async function roomRequest(code, op, body) {
   if (op === 'info' || op === 'snapshot' || op === 'chat' || op === 'presence') {
     return readRequest(code, op, body);
   }
-  const room = fromDisk(code);
+  const room = decodeRoom(readRow(TABLE, code), op !== 'action');
   if (op === 'claim') return claim(room, body);
   const seat = authorizedSeat(room, body.token);
   if (body.token && !seat) fail(403, '席位凭证无效');
   if (!seat) fail(403, '此操作需要有效的席位凭证');
   if (body.revision !== room.revision) fail(409, '棋局已更新，请重试');
-  if (op === 'action') return applyRoomAction(room, seat, body.action);
+  if (op === 'action') return applyRoomAction(room, seat, body.action, body.base);
   if (op === 'undo') {
     if (!room.undo || seat !== room.state.current || room.state.winner) fail(409, '当前没有可撤回的联机行动');
-    return commit(room, seat, room.undo);
+    return commit(room, seat, room.undo, undefined, body.base);
   }
   if (op === 'auto') return autoTurn(room, seat, body.revision, body.commander === true, body.background === true);
   fail(404, '未知房间操作');

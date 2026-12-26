@@ -1522,8 +1522,21 @@ export function fieldFromSeeds(
   seeds: Array<{ x: number; y: number }>,
   mode: 'land' | 'advance' | 'water' | 'air' = 'land',
 ): number[] {
-  const size = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
+  const grid = boardOf(s, EARTH);
+  const size = grid.w * grid.h;
   const dist: number[] = new Array(size).fill(Infinity);
+  // 单次距离计算中，反向步耗只取决于地形对。扩展规则仍按本局配置计算。
+  const costs = new Map<Terrain, Map<Terrain, number>>();
+  function reverseCost(from: Terrain, to: Terrain): number {
+    let row = costs.get(from);
+    if (!row) costs.set(from, row = new Map());
+    let cost = row.get(to);
+    if (cost === undefined) {
+      cost = stepCostBetween(s, from, to);
+      row.set(to, cost);
+    }
+    return cost;
+  }
   const queue: Array<{ i: number; cost: number }> = [];
 
   for (const t of seeds) {
@@ -1533,21 +1546,18 @@ export function fieldFromSeeds(
     queue.push({ i, cost: 0 });
   }
 
-  while (queue.length > 0) {
-    // 棋盘才两三百格，线性挑最小比写堆更省事，也不会慢到哪去
-    let pick = 0;
-    for (let k = 1; k < queue.length; k++) {
-      if ((queue[k]?.cost ?? 0) < (queue[pick]?.cost ?? 0)) pick = k;
-    }
-    const cur = queue.splice(pick, 1)[0];
-    if (!cur || cur.cost > (dist[cur.i] ?? Infinity)) continue;
+  // 只取最终距离，不用记录前驱。新距离严格变小时重新入队，跳过过期条目。
+  // 避免在 64×64 棋盘上每取一个格子都扫描队列、搬移数组。
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head]!;
+    if (cur.cost > dist[cur.i]!) continue;
 
     const { x, y } = xyOn(s, EARTH, cur.i);
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
       if (!inBoundsOn(s, EARTH, nx, ny)) continue;
-      const tile = boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx];
+      const tile = grid.tiles[ny * grid.w + nx];
       if (!tile) continue;
 
       if (mode === 'air') {
@@ -1574,17 +1584,11 @@ export function fieldFromSeeds(
       }
 
       // 反向搜索必须使用“邻格走向当前格”的价；平均上下坡费用会低估爬坡。
-      const fromT = surfaceTerrain(boardOf(s, EARTH).tiles[cur.i]) ?? 'plain';
-      const backCost = stepCostBetween(s, surfaceTerrain(tile), fromT);
-      const cost =
-        cur.cost +
-        (mode === 'water' || mode === 'air'
-          ? 1
-          : surfaceTerrain(tile) === 'water'
-            ? WADE_COST
-            : backCost);
+      const terrain = surfaceTerrain(tile);
+      const cost = cur.cost + (mode === 'water' || mode === 'air' ? 1
+        : terrain === 'water' ? WADE_COST : reverseCost(terrain, surfaceTerrain(grid.tiles[cur.i]) ?? 'plain'));
 
-      const ni = ny * boardOf(s, EARTH).w + nx;
+      const ni = ny * grid.w + nx;
       if (cost < (dist[ni] ?? Infinity)) {
         dist[ni] = cost;
         queue.push({ i: ni, cost });

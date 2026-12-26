@@ -306,6 +306,7 @@ export interface PanelInput {
    * 点下去再被规则挡住，体验上等于一个坏掉的界面。
    */
   spectator?: boolean;
+  roomStatus?: string;
   /**
    * 复盘回放：这是在**看别人的棋**，不是在对局里。
    *
@@ -1174,7 +1175,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                        : '观战中 · 只能看'
                      : quit
                        ? '你已认输 · 只能看'
-                       : '等待对方行动中'
+                       : escapeHtml(input.roomStatus ?? '等待对方行动中')
                }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
              </button>`;
             })()
@@ -3574,6 +3575,7 @@ export interface TopbarState {
   roomCode: string | null;
   /** 联机里轮到对方了，正在等他提交 */
   waitingForPeer: boolean;
+  roomStatus?: string;
   /** 观战位：既不是等对方，也不是轮到我 */
   spectator?: boolean;
   /**
@@ -3707,6 +3709,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.speedName,
     s.roomCode ?? '',
     s.waitingForPeer ? 1 : 0,
+    s.roomStatus ?? '',
     s.spectator ? 1 : 0,
     s.replay ? 1 : 0,
     s.god ? 1 : 0,
@@ -3741,9 +3744,9 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
         ? '上帝模式 · 全图'
         : s.spectator
           ? '观战 · 全图'
-          : s.waitingForPeer
+          : s.roomStatus ?? (s.waitingForPeer
             ? '等待对方提交'
-            : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : '');
+            : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : ''));
   }
 
   const room = ref('room');

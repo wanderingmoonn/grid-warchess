@@ -154,15 +154,14 @@ export interface VisionSourceInfo {
  * 这一格上有没有"挡视线"的单位（`blocksVision: true`）。按图找，只看活着的。
  * 城格不参与（`cityId` 非空直接跳过——城永远可见、不挡）。
  */
-function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number): boolean {
+function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number, blockers: readonly Unit[]): boolean {
   const g = boardOf(s, board);
   const tile = g.tiles[y * g.w + x];
   if (tile?.cityId) return false;
-  for (const u of s.units) {
-    if (u.hp <= 0) continue;
+  for (const u of blockers) {
+    if (u.hp <= 0 || s.unitTypes[u.type]?.blocksVision !== true) continue;
     if (boardIdOf(u) !== board) continue;
-    if (!coversTile(s, u, x, y)) continue;
-    if (s.unitTypes[u.type]?.blocksVision === true) return true;
+    if (coversTile(s, u, x, y)) return true;
   }
   return false;
 }
@@ -187,6 +186,7 @@ export function terrainBlocksSight(
   oy: number,
   tx: number,
   ty: number,
+  blockers: readonly Unit[] = s.units,
 ): boolean {
   const g = boardOf(s, board);
   const oTile = g.tiles[oy * g.w + ox] ?? null;
@@ -198,8 +198,8 @@ export function terrainBlocksSight(
     if (!tile) continue;
     if (tile.cityId) continue;
     const terrainH = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
-    const h = unitBlocksAt(s, board, x, y) ? terrainH + 1 : terrainH;
-    if (h > oh) return true;
+    if (terrainH > oh) return true;
+    if (terrainH + 1 > oh && blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
   }
   return false;
 }

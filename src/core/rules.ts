@@ -506,6 +506,10 @@ export const abilityApi: AbilityApi = {
   distance,
   strikeDistance,
   canStandAt: (s, board, x, y, type, opts) => canStandAt(s, x, y, type, opts, board),
+  standTest: (s, board, type) => {
+    const opts = { occupied: indexOccupants(s, board, boardOf(s, board)) };
+    return (x, y) => canStandAt(s, x, y, type, opts, board);
+  },
   canSiegeAt: (s, attacker, city, x, y) => canSiegeAt(s, attacker, city, x, y),
   freeNeighbor,
   // 所有"凭空出现"的单位都从这条路走（召唤 / 分裂 / 孵化 / 裂殖 / 聚合）。
@@ -1732,9 +1736,9 @@ export function lowestAt(s: GameState, x: number, y: number): Unit | undefined {
 }
 
 /** 这一格上的建筑（桥、塔、墙……）；没有就是 undefined */
-export function buildingAt(s: GameState, x: number, y: number): Unit | undefined {
-  return s.units.find(
-    (u) => coversTile(s, u, x, y) && s.unitTypes[u.type]?.category === 'building',
+export function buildingAt(s: GameState, x: number, y: number, candidates = s.units): Unit | undefined {
+  return candidates.find(
+    (u) => s.unitTypes[u.type]?.category === 'building' && coversTile(s, u, x, y),
   );
 }
 
@@ -2790,7 +2794,29 @@ export function terrainWalkableOn(def: UnitTypeDef, tile: Tile, footprint: numbe
   return terrainWalkable(def, terrain);
 }
 
+function indexOccupants(s: GameState, board: BoardId, grid: { w: number; h: number }): Map<number, Unit[]> {
+  // 一次寻路内位置不变。按格索引占地，穿行和落点共用，叠放的兵和桥都要保留。
+  const occupied = new Map<number, Unit[]>();
+  for (const u of s.units) {
+    if (boardIdOf(u) !== board) continue;
+    const size = footprintOf(s, u);
+    const right = Math.min(grid.w, u.x + size);
+    const bottom = Math.min(grid.h, u.y + size);
+    for (let y = Math.max(0, u.y); y < bottom; y++) {
+      for (let x = Math.max(0, u.x); x < right; x++) {
+        const i = y * grid.w + x;
+        const here = occupied.get(i);
+        if (here) here.push(u);
+        else occupied.set(i, [u]);
+      }
+    }
+  }
+  return occupied;
+}
+
 type StandOptions = {
+  /** 仅在一次只读落点搜索期间有效。 */
+  occupied?: Map<number, Unit[]>;
   avoidCityId?: string;
   ignoreUnits?: boolean;
   /** 挪动已有单位时，用它的实际占地，并从同层占位里豁免自身。 */
@@ -2833,7 +2859,9 @@ function tileStandsOk(
     if (city?.ruined && layer === 'ground' && !neutralFacilities(s.config)) return false;
   }
   if (opts.ignoreUnits) return true;
-  return !s.units.some((u) => {
+  const candidates = opts.occupied ? opts.occupied.get(y * boardOf(s, board).w + x) : s.units;
+  if (!candidates) return true;
+  return !candidates.some((u) => {
     if (boardIdOf(u) !== board) return false;
     if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || unitLayer(s, u) !== layer) return false;
     return !!def.bridges || !bridgeSupportedBy(tile, u);
@@ -3120,32 +3148,34 @@ function applyStatusVision(
  */
 const VISION_TABLE = 'vision';
 
+type VisionBatch = { buildings: Unit[]; shared: Map<string, number> };
+
 /** 算上扩展规则后的视野半径 */
-export function visionOf(s: GameState, unit: Unit): number {
+export function visionOf(s: GameState, unit: Unit, batch?: VisionBatch): number {
   const cache = memoTable<Map<string, number>>(VISION_TABLE);
   if (cache) {
     const byUnit = memoByState(cache, s, () => new Map<string, number>());
     const hit = byUnit.get(unit.id);
     if (hit !== undefined) return hit;
-    const r = visionOfNow(s, unit);
+    const r = visionOfNow(s, unit, batch);
     byUnit.set(unit.id, r);
     return r;
   }
-  return visionOfNow(s, unit);
+  return visionOfNow(s, unit, batch);
 }
 
-function visionOfNow(s: GameState, unit: Unit): number {
+function visionOfNow(s: GameState, unit: Unit, batch?: VisionBatch): number {
   const selfDef = utype(s, unit.type);
   // 物品（远征装备等）：`ItemDef.mods.vision`
   let r = selfDef.vision + itemModsOf(s, unit).vision;
   // 驻军：塔上的哨位看得比平地远——这是"兵进驻"最直接的收益
-  const host = unitLayer(s, unit) === 'ground' ? buildingAt(s, unit.x, unit.y) : undefined;
+  const host = unitLayer(s, unit) === 'ground' ? buildingAt(s, unit.x, unit.y, batch?.buildings) : undefined;
   if (host && host.id !== unit.id && host.owner === unit.owner) {
     const hostDef = utype(s, host.type);
     if (hostDef.garrison && !underConstruction(host)) r = Math.max(r, hostDef.vision);
   }
   for (const e of activeExpansions(s)) {
-    if (e.hooks.modifyVision) r = e.hooks.modifyVision({ state: s, player: unit.owner, unit, base: r });
+    if (e.hooks.modifyVision) r = e.hooks.modifyVision({ state: s, player: unit.owner, unit, base: r, shared: batch?.shared });
   }
   /*
    * 地形给的视野修正（2026-12-03 并进本体，原来在「地形高差」的钩子里）。
@@ -4043,12 +4073,14 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
     return true;
   };
 
+  const grid = boardOf(s0, board);
+  const occupied = indexOccupants(s, board, grid);
+
   /** 敌军挡路：任一格被同层的非桥敌军占着就不能进（除非会穿行） */
   const enemyBlocks = (ax: number, ay: number): boolean => {
     if (phasing) return false;
     for (const c of cellsAt(ax, ay)) {
-      const hit = s.units.some((u) => {
-        if (boardIdOf(u) !== board || !coversTile(s, u, c.x, c.y)) return false;
+      const hit = occupied.get(c.y * grid.w + c.x)?.some((u) => {
         // 同队不挡路：能穿过去，但停不下来（见 blockedAnchor）
         if (sameTeam(s, u.owner, unit.owner)) return false;
         if (unitLayer(s, u) !== layer) return false;
@@ -4142,8 +4174,10 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
   // 多格单位逐格看：**只要有一格停不下，整个锚点就不算落点**。
   const blockedAnchor = (x: number, y: number): boolean =>
     cellsAt(x, y).some(({ x: cx, y: cy }) => {
-      const here = s.units.filter((u) => boardIdOf(u) === board && u.id !== unit.id && coversTile(s, u, cx, cy));
-      const blockers = here.filter((u) => {
+      const here = occupied.get(cy * grid.w + cx);
+      if (!here) return false;
+      return here.some((u) => {
+        if (u.id === unit.id) return false;
         // 不同层不占位：脚底下站着敌人，头上那格照样能停
         if (unitLayer(s, u) !== layer) return false;
         const d = utype(s, u.type);
@@ -4152,7 +4186,6 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         if (d.obstacle) return true; // 墙：自己人也过不去
         return !sameTeam(s, u.owner, unit.owner); // 自家/友军设施能站，敌方的先打掉
       });
-      return blockers.length > 0;
     });
 
   for (const i of Array.from(best.keys())) {
@@ -10700,10 +10733,15 @@ function forEachVisionSource(
   s: GameState,
   p: PlayerId,
   fn: (board: BoardId, x: number, y: number, r: number, unit?: Unit) => void,
+  onlyBoard?: BoardId,
 ): void {
+  // 只在本次遍历复用驻军建筑与通讯站加成。切图时先排除其它棋盘上的观察者。
+  const batch: VisionBatch = {
+    buildings: s.units.filter(u => s.unitTypes[u.type]?.category === 'building'), shared: new Map(),
+  };
   for (const u of s.units) {
-    if (u.owner !== p) continue;
-    fn(boardIdOf(u), u.x, u.y, visionOf(s, u), u);
+    if (u.owner !== p || (onlyBoard !== undefined && boardIdOf(u) !== onlyBoard)) continue;
+    fn(boardIdOf(u), u.x, u.y, visionOf(s, u, batch), u);
   }
   for (const city of s.cities) {
     if (city.owner !== p || !isActiveCity(city)) continue;
@@ -10755,6 +10793,8 @@ export function canSeeTile(s: GameState, side: PlayerId, x: number, y: number, b
 export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): Set<number> {
   const out = new Set<number>();
   const board = boardOf(s, id);
+  // 仅对这一次视野求并集有效。单位移动、击杀或换图后重新筛选，不会沿用旧遮挡。
+  const blockers = s.units.filter(u => boardIdOf(u) === id && s.unitTypes[u.type]?.blocksVision === true);
 
   forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (b !== id) return;
@@ -10768,11 +10808,13 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
-        if (!airborne && !unblocked && terrainBlocksSight(s, b, cx, cy, x, y)) continue;
-        out.add(y * board.w + x);
+        const index = y * board.w + x;
+        if (out.has(index)) continue;
+        if (!airborne && !unblocked && terrainBlocksSight(s, b, cx, cy, x, y, blockers)) continue;
+        out.add(index);
       }
     }
-  });
+  }, id);
 
   /*
    * 扩展的"额外视野"。
@@ -10867,7 +10909,7 @@ export function tileVisibleTo(
     const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
     if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit), unblocked)) return;
     lit = true;
-  });
+  }, id);
   if (lit) return true;
   // 额外视野只有地球的索引，别的图直接跳过
   if (id === EARTH) {

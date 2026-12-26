@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { reachableTiles } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
+import { restoreView, viewParts, type ViewChanges } from '../src/net/room-delta.ts';
 import type { RoomInfo, RoomSnapshot, RoomUpdate } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
@@ -354,6 +355,29 @@ try {
   const undone = await post<RoomSnapshot>(openRoom + '/undo', { token: tokenA, revision: moved.revision });
   assert.deepEqual(undone.state.units.find((unit) => unit.id === mover.id), mover);
   assert.equal(undone.canUndo, false);
+
+  // 连续操作的增量要和服务端按同一席位重算的完整投影相同，不能漏掉视野变化。
+  {
+    const large = createMatch({ ...DEFAULT_CONFIG, size: 32, aiOpponent: false, aiSeats: [] }, 77711);
+    const { snapshot: base } = await post<Opened>('/rooms', { mode: 'current', token: tokenA, state: large, fog: true });
+    const route = '/rooms/' + base.code;
+    const actor = large.units.find((unit) => unit.owner === 'A' && reachableTiles(large, unit).size)!;
+    const dest = reachableTiles(large, actor).keys().next().value!;
+    const step = { type: 'MOVE', unitId: actor.id, x: dest % large.w, y: Math.floor(dest / large.w) };
+    type Delta = { base: string; viewId: string; revision: number; changes: ViewChanges };
+    const delta = await post<Delta>(route + '/action', { token: tokenA, revision: base.revision, action: step, base: base.viewId });
+    assert.ok(delta.changes && delta.base === base.viewId && !('state' in delta));
+    const local = restoreView(viewParts(base.state), delta.changes);
+    const check = await post<RoomSnapshot>(route + '/snapshot', { token: tokenA });
+    assert.deepEqual(local, check.state);
+    assert.ok(JSON.stringify(delta).length < JSON.stringify(check).length, '走一步的增量应小于完整棋盘');
+    const back = await post<Delta>(route + '/undo', { token: tokenA, revision: check.revision, base: check.viewId });
+    assert.equal(back.base, check.viewId);
+    assert.deepEqual(restoreView(viewParts(local), back.changes), (await post<RoomSnapshot>(route + '/snapshot', { token: tokenA })).state);
+    const fallback = await post<RoomSnapshot>(route + '/action', { token: tokenA, revision: back.revision, action: step, base: base.viewId });
+    assert.ok(fallback.state && !('changes' in fallback), '基线过期时自动回整盘，仍只结算一次');
+    assert.equal(fallback.revision, back.revision + 1);
+  }
 
   // 2026-12-21 用户：**带雾房间走一步（新看见格子）之后也能撤回**——
   // 不能再用“视野有没有变化”来禁止撤回（曾用 hasNewSight，已删，别加回来）。

@@ -257,6 +257,7 @@ import {
   originMismatch,
   saveSeat,
   undoRoomAction,
+  rememberRoomView,
   RoomRequestGate,
   type RoomInfo,
   type RoomSeat,
@@ -560,6 +561,7 @@ const sideDrawer = createSideDrawer({
   selectedCity,
   me,
   myTurn,
+  roomStatus,
   watching,
   godMode,
   spectating,
@@ -1498,6 +1500,19 @@ function myTurn(): boolean {
   return roomRevision >= 0 && !roomSession.isWriting && !roomPolling.thinking && state.current === room.seat;
 }
 
+function roomStatus(): string | undefined {
+  if (!room || replay || state.winner || watching()) return undefined;
+  if (roomRevision < 0) return '正在同步棋盘';
+  if (roomPolling.thinking || isAiSide(state, state.current)) return '服务器计算中';
+  if (roomSession.isWriting) return '正在确认操作';
+  return undefined;
+}
+
+function turnWaitMessage(): string {
+  if (watching()) return '观战位只能看，不能操作';
+  return roomStatus() ?? '等对方提交这一回合';
+}
+
 function showBattleStatus(): boolean {
   return currentUiLayout(document.documentElement) === 'refined' && !watching() && !replay && !godMode();
 }
@@ -1673,6 +1688,7 @@ function panelInput(known?: PlayerView): PanelInput {
      * 面板本身早就有"只读"这一档（`readOnly`），缺的只是把复盘也算进去。
      */
     spectator: watching() || replay !== null,
+    roomStatus: roomStatus(),
     replay: replay !== null,
     // 指挥官模式也走"只看"这条线：mine 关掉，但提示文案不一样。
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
@@ -2242,7 +2258,8 @@ function render(): void {
     paused: aiPaused,
     speedName: AI_SPEED_NAME[aiSpeed] ?? '快',
     roomCode: room?.code ?? null,
-    waitingForPeer: room !== null && replay === null && !myTurn() && !state.winner,
+    waitingForPeer: room !== null && replay === null && state.current !== room.seat && !state.winner,
+    roomStatus: roomStatus(),
     spectator: watching(),
     replay: replay !== null,
     god: state.config.godMode === true,
@@ -4218,7 +4235,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   }
   // 联机里轮到对方：能看棋盘，但不能替他走
   if (!myTurn()) {
-    toast(watching() ? '观战位只能看，不能操作' : '等对方提交这一回合');
+    toast(turnWaitMessage());
     return false;
   }
 
@@ -4374,6 +4391,10 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
  */
 function undoLast(): void {
   if (room) {
+    if (roomSession.isWriting || roomPolling.thinking) {
+      toast(turnWaitMessage());
+      return;
+    }
     if (!roomCanUndo) {
       toast('当前没有可撤回的联机行动');
       return;
@@ -4390,7 +4411,7 @@ function undoLast(): void {
     return;
   }
   if (!myTurn()) {
-    toast('等对方提交这一回合');
+    toast(turnWaitMessage());
     return;
   }
   const prev = undoStack.pop();
@@ -5090,8 +5111,8 @@ function onBoardClick(e: Event): void {
     const hitsUnit = !!coords && stackAt(coords.x, coords.y).length > 0;
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
     if (!hitsUnit && !hitsCity && unitId) {
-      clearSelection();
-      toast('等对方提交这一回合');
+      if (!roomSession.isWriting) clearSelection();
+      toast(turnWaitMessage());
       return;
     }
     inspectAt(coords);
@@ -10815,6 +10836,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   rememberMatchCamera();
   roomRequests.invalidate();
   room = seat;
+  rememberRoomView(seat, snapshot);
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;
@@ -10917,6 +10939,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   const feedbackBefore = actionFeedbackView(action);
   if (action) recordMovePath(action, snapshot.movePath);
   state = snapshot.state;
+  rememberRoomView(seat, snapshot);
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;

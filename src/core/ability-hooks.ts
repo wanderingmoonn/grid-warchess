@@ -87,6 +87,8 @@ export interface AbilityApi {
     type: string,
     opts?: { ignoreUnits?: boolean },
   ): boolean;
+  /** 批量查询同类单位的落点，一旦单位位置改变就要重新创建。 */
+  standTest?(s: GameState, board: BoardId, type: string): (x: number, y: number) => boolean;
   /**
    * 这个单位在 (x, y) 落点上能不能砸到这座城（蜡像 AI“没单位时打城”用，2026-12-17）。
    * 规则层实现（`canSiegeAt` 逐格问）——扩展不 import rules.ts（会成环），走这里。

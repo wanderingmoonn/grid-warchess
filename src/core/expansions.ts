@@ -290,6 +290,8 @@ export interface IncomeCtx {
 
 export interface VisionCtx {
   state: GameState;
+  /** 同一席位同一次视野计算共用。仅缓存与具体单位、半径无关的加成。 */
+  shared?: Map<string, number>;
   player: PlayerId;
   /** 具体是哪个单位在问视野；不填表示"这一方的整体视野" */
   unit?: Unit;
