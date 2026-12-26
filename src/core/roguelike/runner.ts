@@ -76,6 +76,25 @@ function bindGearItems(state: GameState | undefined, u: Unit, gear: readonly (st
   u.items = cur;
 }
 
+/** 战斗和营地练习都按同一份花名册顺序入城，保留军衔、装备与编号。 */
+export function deployRosterAtCity(state: GameState, roster: readonly RosterUnit[], seat: PlayerId): void {
+  const city = state.cities.find(c => c.owner === seat && !c.ruined);
+  if (!city) return;
+  const spots = cityTiles(city);
+  const taken = new Set(state.units.map(u => u.x + ',' + u.y));
+  for (const r of roster) {
+    const spot = spots.find(t => !taken.has(t.x + ',' + t.y));
+    if (!spot) break;
+    taken.add(spot.x + ',' + spot.y);
+    const bound = bindRosterUnit(state.unitTypes, {
+      id: 'u' + state.nextUnitSeq++, type: r.type, owner: seat, x: spot.x, y: spot.y,
+      hp: r.hp, kills: 0, moved: false, acted: false,
+    }, r, state);
+    state.unitTypes = bound.types;
+    state.units.push(bound.unit);
+  }
+}
+
 export type Phase = 'battle' | 'evac' | 'done';
 
 export interface RunnerSnapshot {

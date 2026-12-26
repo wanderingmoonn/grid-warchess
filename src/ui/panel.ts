@@ -31,7 +31,7 @@ import {
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
 import {
-  evolutionRoutes, evolutionsFrom, evolveCost, isMusou, isMusouPeakType, isMusouPlayer,
+  evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, isMusouPlayer,
   musouAllowsProduce, musouBonusSize, musouCityHealPct,
 } from '../core/musou/rules.ts';
 import {
@@ -146,7 +146,8 @@ import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
-import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
+import { evolutionDescription, evolutionTree } from './musou-preview.ts';
+import { cycleOfDef } from '../core/magic-fields.ts';
 
 /**
  * 星图面板要显示的内容。
@@ -2499,29 +2500,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
   `;
 }
 
-/** 展开时只画当前单位仍可走的树，树枝上是单步花费，终点另列从现在起的总价。 */
-function evolutionTree(s: GameState, routes: ReturnType<typeof evolutionRoutes>): string {
-  if (!routes.some((path) => path.length > 2)) return '';
-  function rows(paths: typeof routes, depth: number, spent: number): string {
-    const steps = new Set(paths.map((path) => path[depth]!));
-    return `<ul>${[...steps].map((step) => {
-      const through = paths.filter((path) => path[depth] === step);
-      const from = through[0]![depth - 1]!.type;
-      const cost = evolveCost(s, from, step.type);
-      const total = spent + cost;
-      const end = isMusouPeakType(s, step.type);
-      return `<li><span class="evolve-step">${escapeHtml(s.unitTypes[step.type]!.name)} <small>${cost} 金</small></span>${
-        end ? `<b>${escapeHtml(step.role)} <span>共 ${total} 金</span></b>` : rows(through, depth + 1, total)
-      }</li>`;
-    }).join('')}</ul>`;
-  }
-  return `<details class="evolve-tree">
-    <summary>查看进化树 · ${routes.length} 个终点</summary>
-    <div class="hint">单步价格列在右侧，合计从当前兵种算起。</div>
-    ${rows(routes, 1, 0)}
-  </details>`;
-}
-
 /** 买不起也保留预览。点选、完整路线、满级加波都读本局的进化规则。 */
 function evolveButtons(s: GameState, unit: Unit): string {
   const options = evolutionsFrom(s, unit);
@@ -2541,19 +2519,11 @@ function evolveButtons(s: GameState, unit: Unit): string {
     const bonus = upgrades.length === 1
       ? `城市免费升至${escapeHtml(upgrades[0]!.era.short)}`
       : upgrades.length ? `${upgrades.length} 座城免费升级` : '';
-    const paths = routes.filter((p) => p[1]?.type === o.to);
-    const step = paths[0]?.[1];
-    const def = s.unitTypes[o.to]!;
+    const { step, stats, destinations } = evolutionDescription(s, routes, o.to);
     const goal = isMusouPeakType(s, o.to);
-    const ends = paths.map((p) => escapeHtml(s.unitTypes[p[p.length - 1]!.type]!.name));
     const blocked = musouEvolutionRestriction(s, unit, o.to);
     const gap = o.cost - s.players[unit.owner].gold;
-    const burst = def.burst ? ' × ' + def.burst : '';
-    const splash = def.splash ? ` · ${def.splashLine ? '直线' : ''}溅射 ${def.splash}` : '';
-    const magic = magicAtkOfDef(def);
-    const stats = step ? `攻 ${def.atk}${burst}${magic ? ' · 魔攻 ' + magic : ''} · 甲 ${def.armor} · 移 ${def.move} · 射程 ${def.range}${splash}` : '';
-    const destinations = ends.length > 3 ? ends.slice(0, 2).join(' / ') + ` 等 ${ends.length} 种` : ends.join(' / ');
-    const notes = [stats, !goal && ends.length ? '满级 → ' + destinations : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
+    const notes = [stats, !goal && destinations ? '满级 → ' + destinations : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
     const reason = blocked ?? (o.affordable ? '' : `金币不足，还差 ${gap} 金`);
     return `<button class="btn btn-sm btn-block evolve-option" data-act="evolve"
       data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${

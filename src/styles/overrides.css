@@ -4433,3 +4433,92 @@ button.chapter-node.is-done.active {
   .bc-actions { gap: 6px; }
   .bc-actions .btn { flex: 1 1 auto; min-height: 36px; }
 }
+
+/* 无双简报与场上的选人面板共享进化树。 */
+.musou-opening article { padding-top: 8px; }
+.musou-opening h4 { margin: 0 0 6px; font-size: var(--fs-md); }
+.musou-branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(222px, 100%), 1fr));
+  gap: 8px;
+}
+.musou-branch {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--soft, var(--panel));
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.musou-branch b { display: flex; justify-content: space-between; gap: 6px; font-size: var(--fs-md); }
+.musou-branch strong { display: inline-block; color: var(--text-2); margin-right: 6px; }
+.musou-branch small { display: block; margin-top: 3px; font-size: var(--fs-xs); color: var(--text-2); }
+.musou-opening article p { margin: 6px 0; font-size: var(--fs-sm); line-height: 1.55; }
+.musou-opening .evolve-tree summary { padding: 7px 0; }
+.musou-opening .evolve-tree { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .musou-opening .evolve-tree ul { padding-left: 12px; }
+}
+
+.rb-practice-link { justify-content: flex-end; margin: 7px 0; }
+.rb-field-loadout, .evac-practice {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+}
+.rb-field-loadout { display: grid; gap: 7px; margin: 10px 0; padding: 12px; }
+.rb-field-loadout .rb-row { flex-wrap: wrap; }
+.rb-field-loadout select { max-width: 100%; min-height: 36px; font: inherit; }
+.rb-field-loadout small, .evac-practice small { color: var(--text-2); font-size: var(--fs-sm); }
+.evac-practice {
+  box-sizing: border-box;
+  width: min(490px, calc(100vw - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 22px);
+  padding: clamp(12px, 3.5vw, 22px);
+  margin: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 20px 66px #17141147;
+}
+.evac-practice::backdrop { background: #211e1a77; }
+.evac-practice header, .evac-practice footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.evac-practice h2 { font-size: 20px; margin: 3px 0; }
+.evac-copy p { margin-block: 12px; }
+.evac-route {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px;
+  margin: 12px 0;
+  text-align: center;
+}
+.evac-route > div, .evac-inventory {
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 10px;
+}
+.evac-route > div[data-here="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+.evac-route > span { font-size: 22px; }
+.evac-inventory { margin-top: 10px; }
+.evac-bag, .evac-inventory strong { font-weight: 650; }
+.evac-practice .btn, .rb-field-loadout .btn { min-height: 40px; }
+.evac-practice footer .btn { flex: 1 1 auto; }
+.evac-practice .evac-note { display: block; margin-top: 12px; }
+@media (max-width: 520px) {
+  .evac-practice footer .btn-primary { flex-basis: 100%; }
+  .evac-practice footer .btn { white-space: normal; }
+  .mode-guide-banner .mg-actions { flex-wrap: wrap; }
+}

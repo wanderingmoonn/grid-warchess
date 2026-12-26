@@ -13366,7 +13366,10 @@ check('无双引导：简报打开四步说明，关闭后保留选关', () => {
     click('[data-picker="brief"] [data-act="musou-guide"]');
     assert.ok(doc.querySelector('.mode-guide-modal[data-mode-guide="musou"]'));
     click('.mg-step-pill:last-child');
-    assert.match(doc.querySelector('.mg-body')!.textContent!, /满级加波/);
+    assert.equal(doc.querySelector('.mg-step-pill:last-child')?.getAttribute('aria-current'), 'step');
+    assert.ok(doc.querySelector('.musou-opening .evolve-tree'));
+    assert.ok(doc.querySelectorAll('.musou-opening [data-branch]').length >= 2);
+    assert.ok(doc.querySelector('.musou-opening .musou-reserve'));
     click('.mode-guide-mask');
     assert.equal(doc.querySelector('.mode-guide-modal'), null);
     click('[data-act="brief-cancel"]');
@@ -13430,7 +13433,8 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
       const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
       assert.ok(brief.includes(`${w}×${h}`));
       assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
-      assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
+      const starts = [...doc.querySelectorAll('[data-picker="brief"] [data-musou-start]')];
+      assert.ok(starts.length > 0 && starts.every(el => el.querySelector('[data-branch]') && el.querySelector('.musou-reserve')));
       assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
       assert.ok(brief.includes('城市免费跟进'));
       assert.ok(!brief.includes('满级加一波') && !brief.includes('可继续攻击'));

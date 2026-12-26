@@ -54,7 +54,7 @@ import {
   restartRun,
   type RunState,
 } from './core/roguelike/run-state.ts';
-import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { initRunner, keepPlaying, updateActiveRaid, deployRosterAtCity, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
 import { pickUpItemDrops, pickUpFloorItemAt, isItemDrop } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
@@ -72,7 +72,7 @@ import {
 import { firstWaveTurn, bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
 import { acceptContract, claimContract, evaluateContracts, refreshProfileContract } from './core/roguelike/contracts.ts';
 import {
-  buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
+  buyRecruit, withStarterSquad, swapGearBetweenUnits, deploySquadForRaid, equipFromStash, healAllBarracks,
   moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, toggleProfileExpansion,
   unequipToStash, unlockUnitWithPermit,
 } from './core/roguelike/stash.ts';
@@ -7810,6 +7810,7 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
     case 'heal': return healUnitInBarracks(p, a.id);
     case 'heal-all': return healAllBarracks(p);
     case 'equip': return equipFromStash(p, a.uid, a.slot, a.index);
+    case 'pass-gear': return swapGearBetweenUnits(p, a.from, a.sourceSlot, a.uid, a.slot);
     case 'unequip': return unequipToStash(p, a.uid, a.slot);
     case 'sell-slot': {
       const next = unequipToStash(p, a.uid, a.slot);
@@ -7828,12 +7829,8 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
 function startZoneRaid(zoneId: string, selectedUids: string[]): boolean {
   const saved = readRogueProgress();
   if (!saved || saved.run || !zoneById(zoneId, saved.profile.expansions)) return false;
-  const p = saved.profile;
-  p.selectedZoneId = zoneId;
-  if (!p.barracks.length) {
-    p.barracks = ['militia', 'militia', 'archer'].map(type => createBarracksUnit(type, p.nextSerial++));
-    selectedUids = p.barracks.map(u => u.uid!);
-  }
+  const p = withStarterSquad({ ...saved.profile, selectedZoneId: zoneId });
+  if (!saved.profile.barracks.length) selectedUids = p.barracks.map(u => u.uid!);
   const deployed = deploySquadForRaid(p, selectedUids, randomSeed());
   if (!deployed || !writeRogueProgress(deployed)) return false;
   rogue = { run: deployed.run, snap: initRunner(), settled: false, contracts: p.contracts };
@@ -8240,35 +8237,7 @@ function startRogueStage(): void {
     if (firstStage) return isCombat; // 第 1 关：保留战斗兵
     return false; // 后续关卡且没人：不送
   });
-  if (hasRoster) {
-    const city = state.cities.find((c) => c.owner === 'A' && !c.ruined);
-    const spots = city ? cityTiles(city).slice() : [];
-    const taken = new Set(state.units.map((u) => `${u.x},${u.y}`));
-    let seq = state.nextUnitSeq;
-    for (const r of rogue.run.roster) {
-      const spot = spots.find((t: { x: number; y: number }) => !taken.has(`${t.x},${t.y}`)) ?? null;
-      if (!spot) break;
-      taken.add(`${spot.x},${spot.y}`);
-      /*
-       * 装备走"派生 type"（`militia#g:mail+sword`），和卡等级同一套路：
-       * 只给玩家这一侧的兵套，不改双方共用的原表。
-       */
-      const bound = bindRosterUnit(state.unitTypes, {
-        id: `u${seq++}`,
-        type: r.type,
-        owner: 'A',
-        x: spot.x,
-        y: spot.y,
-        hp: r.hp,
-        kills: 0,
-        moved: false,
-        acted: false,
-      }, r, state);
-      state.unitTypes = bound.types;
-      state.units.push(bound.unit);
-    }
-    state.nextUnitSeq = seq;
-  }
+  if (hasRoster) deployRosterAtCity(state, rogue.run.roster, 'A');
   /*
    * 空投援军：上一关攒的战术卡在这里落地（2026-11-19）。
    * 不占兵额——它是"临时工"，结算时照样按城内/城外判定。
