@@ -50,7 +50,7 @@
       │    · 方案与进度表：docs/PLAN-CONTAINMENT-INFINITE-SPACE-2026-12-26.md（§五 落地情况）
       │    · 代码：src/core/containment/infinite-space/ · 测试：scripts/tests/packs/infinite-space.test.ts（17 项）
       │    · 核心改动：Board.wrap 字段 + searchMovement/visibleTilesOn/terrainBlocksSight/canStrike 绕圈
-      │    · 下一步：拿掉旧「待讨论」标记；实机验收无限空间（周期边界的射程/溅射/AI 还没接全）
+      │    · 下一步：实机验收无限空间（周期边界的射程/溅射/AI 已接全，103dc6a7）
       │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │
