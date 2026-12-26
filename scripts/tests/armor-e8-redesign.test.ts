@@ -1,0 +1,150 @@
+/**
+ * 时代 8 聚变时代（E8）先满甲再减法（HWS 套壳）× 6 槽位与全 9 单位动效回归测试。
+ */
+
+import assert from 'node:assert/strict';
+import { DEFAULT_CONFIG, createMatch } from '../../src/core/setup.ts';
+import { effectiveStats, unitLayer } from '../../src/core/rules.ts';
+import {
+  devicesOf,
+  doMount,
+  doUnmount,
+  extraHpCap,
+  modulesOf,
+  weaponsOf,
+} from '../../src/core/armor.ts';
+import { ARMOR_UNITS, ARMOR8_UNITS } from '../../src/core/armor-expansion.ts';
+import type { GameState, Unit } from '../../src/core/types.ts';
+import { E8_MECHA_UNIT_SPECS } from '../../src/ui/angled-units-e8-mecha.ts';
+import { E8_SUPPORT_UNIT_SPECS } from '../../src/ui/angled-units-e8-support.ts';
+import { hasAngledUnitArt } from '../../src/ui/angled-units.ts';
+import { combatModel } from '../../src/ui/combat-art.ts';
+import { travelKind } from '../../src/ui/march.ts';
+import { isEarlyStructure } from '../../src/ui/combat-reaction.ts';
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, fn: () => void): void {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok   ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`  FAIL ${name}\n       ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function setupE8Sandbox(): { s: GameState; place: (type: string, x: number, y: number) => Unit } {
+  const s = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 16,
+      expansionIds: ['pack-contemporary', 'armor-era7', 'armor-era8'],
+      godMode: true,
+    },
+    202608,
+  );
+  s.units = [];
+  s.players.A.gold = 99999;
+  let seq = 1;
+  const place = (type: string, x: number, y: number): Unit => {
+    const def = s.unitTypes[type]!;
+    const u: Unit = {
+      id: `e8_${seq++}`,
+      type,
+      owner: 'A',
+      x,
+      y,
+      hp: def.maxHp,
+      moved: false,
+      acted: false,
+      attacksLeft: 1,
+      kills: 0,
+    };
+    s.units.push(u);
+    return u;
+  };
+  place('armor_yard', 6, 6);
+  place('armor_fusion', 3, 6);
+  place('armor_fusion', 3, 7);
+  place('armor_fusion', 3, 8);
+  return { s, place };
+}
+
+console.log('\n时代 8 聚变时代（E8）6 槽位、HWS 分层美术与全 9 单位覆盖率回归测试');
+
+check('「塔」支持 2主+1副+2甲+1背+2统+1外共 9 格满配，装反重力悬浮后 2×2 泰坦升空且卸下回落', () => {
+  const { s, place } = setupE8Sandbox();
+  const tower = place('armor_tower', 7, 6);
+  assert.equal(unitLayer(s, tower), 'ground', '裸机塔应在地面层');
+
+  for (const id of ['railgun', 'plasmacannon', 'towershield', 'structlayer', 'phasearmor', 'antigrav', 'aegisdome', 'overload', 'lance']) {
+    const res = doMount(s, tower.id, id);
+    assert.equal(res.ok, true, `塔应可装配 ${id}: ${res.ok ? '' : res.reason}`);
+  }
+  assert.equal(modulesOf(tower).length, 9);
+  assert.equal(unitLayer(s, tower), 'air', '装反重力悬浮后塔应升空至空中层');
+  assert.equal(weaponsOf(tower).length, 2, '双主炮均应接入武器表');
+  assert.equal(extraHpCap(s, tower), 60 + 117, '塔盾 60 + 结构强化层 117 额外生命');
+  assert.deepEqual(devicesOf(tower).map((d) => d.id), ['lance']);
+
+  const u = doUnmount(s, tower.id, 'antigrav');
+  assert.equal(u.ok, true, u.ok ? '' : u.reason);
+  assert.equal(unitLayer(s, tower), 'ground', '卸下反重力悬浮后塔应回落地面层');
+});
+
+check('「蜂群母体」支持 0主+1副+1甲+1背+1统+3外共 7 格满配，被动重装母舱与主动轨道/护盾设备精确分流', () => {
+  const { s, place } = setupE8Sandbox();
+  const swarm = place('armor_swarm', 6, 5);
+  assert.equal(unitLayer(s, swarm), 'air', '蜂群母体默认为空中单位');
+
+  for (const id of ['micromissile', 'reactorveil', 'vector', 'aegisdome', 'heavybay', 'lance', 'shieldproj']) {
+    const res = doMount(s, swarm.id, id);
+    assert.equal(res.ok, true, `蜂群母体应可装配 ${id}: ${res.ok ? '' : res.reason}`);
+  }
+  assert.equal(modulesOf(swarm).length, 7);
+  assert.deepEqual(
+    devicesOf(swarm).map((d) => d.id),
+    ['lance', 'shieldproj'],
+    '仅主动设备进 devicesOf，被动召唤舱不占主动按钮',
+  );
+});
+
+check('「猎手」支持 1主+2副+1甲+1背+1统+2外共 8 格满配，高机动悬浮与双副武/双外挂协同正常', () => {
+  const { s, place } = setupE8Sandbox();
+  const hunter = place('armor_hunter', 6, 5);
+  assert.equal(unitLayer(s, hunter), 'air');
+  assert.equal(effectiveStats(s, hunter).move, 6);
+
+  for (const id of ['plasmaedge', 'lightshield', 'micromissile', 'structlayer', 'sprint', 'targeting', 'phasestep', 'heavybay']) {
+    const res = doMount(s, hunter.id, id);
+    assert.equal(res.ok, true, `猎手应可装配 ${id}: ${res.ok ? '' : res.reason}`);
+  }
+  assert.equal(modulesOf(hunter).length, 8);
+  assert.equal(extraHpCap(s, hunter), 35 + 117, '轻盾 35 + 结构强化层 117 额外生命');
+  assert.equal(weaponsOf(hunter).length, 2, '等离子刃 + 微型导弹巢双武器就绪');
+  assert.deepEqual(devicesOf(hunter).map((d) => d.id), ['phasestep']);
+});
+
+check('时代 7 与时代 8 全 18 个单位 100% 具备斜俯视美术、战斗/行军动效及建筑受击判定', () => {
+  for (const id of ['armor_tower', 'armor_swarm', 'armor_hunter']) {
+    assert.ok(E8_MECHA_UNIT_SPECS[id], `缺少 E8_MECHA_UNIT_SPECS: ${id}`);
+  }
+  for (const id of ['armor_fusion', 'armor_yard', 'armor_cmd', 'armor_forge8', 'armor_food8', 'armor_drone2']) {
+    assert.ok(E8_SUPPORT_UNIT_SPECS[id], `缺少 E8_SUPPORT_UNIT_SPECS: ${id}`);
+  }
+  for (const def of [...ARMOR_UNITS, ...ARMOR8_UNITS]) {
+    assert.equal(hasAngledUnitArt(def.id), true, `缺少斜俯视美术: ${def.id}`);
+    if (def.category === 'building') {
+      assert.equal(isEarlyStructure(def.id), true, `建筑未接入建筑受击判定: ${def.id}`);
+    } else {
+      assert.ok(combatModel(def.id), `缺少战斗动画注册: ${def.id}`);
+      assert.ok(travelKind(def.id), `缺少行军步态注册: ${def.id}`);
+    }
+  }
+});
+
+console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
+if (failed > 0) process.exit(1);

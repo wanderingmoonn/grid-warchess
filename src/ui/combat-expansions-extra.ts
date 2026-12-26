@@ -75,10 +75,23 @@ export const darkTurmoilMoves: JointMove[] = [
   { ...ranged('offspring', 'qi', [6.5, -18.5], 0.34, 0.42), scale: 0.28 },
 ];
 
-/** 时代 7 装甲时代主力机甲与无人机战斗动画 */
+/** 时代 7 装甲时代主力机甲、勤务车与无人机战斗动画 */
 export const armorE7Moves: JointMove[] = [
   { ...ranged('armor_hawk', 'round', [9.0, -13.0], 0.26, 0.34), volley: 2, interval: 0.14, scale: 0.26 },
   { ...ranged('armor_anvil', 'shell', [11.5, -11.5], 0.34, 0.42), scale: 0.3 },
   { ...ranged('armor_forge', 'ball', [10.0, -12.0], 0.34, 0.42), scale: 0.28 },
   { ...ranged('armor_drone', 'round', [5.0, -10.0], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.2 },
+  close('armor_minecrew', 16, 0.7, 0.64, 0.25),
+  close('armor_agri', 16, 0.7, 0.64, 0.25),
+  close('armor_engineer', 17, 0.68, 0.64, 0.25),
+];
+
+/** 时代 8 聚变时代主力机甲、重装无人机与勤务单位战斗动画 */
+export const armorE8Moves: JointMove[] = [
+  { ...ranged('armor_tower', 'qi', [16.5, -16.5], 0.38, 0.46), volley: 2, interval: 0.16, scale: 0.34 },
+  { ...ranged('armor_swarm', 'qi', [10.5, -15.0], 0.32, 0.4), volley: 2, interval: 0.15, scale: 0.28 },
+  { ...ranged('armor_hunter', 'qi', [11.0, -13.5], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.27 },
+  { ...ranged('armor_drone2', 'qi', [6.5, -9.5], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.22 },
+  close('armor_forge8', 16, 0.7, 0.64, 0.25),
+  close('armor_food8', 16, 0.7, 0.64, 0.25),
 ];
