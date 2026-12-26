@@ -1,9 +1,9 @@
 /**
- * 全时代同主旋律背景音乐（BGM）播放器（《Crown of Ash》102 BPM · C 小调 · 32 小节无缝循环套曲）。
+ * 全时代同主旋律背景音乐（BGM）播放器（《Crown of Ash》102 BPM · 32 小节循环套曲）。
  *
  * 设计要点：
- * - 六首时代曲目拥有完全一致的拍速（102 BPM）与循环长度（75.294 秒），升级时代时按当前播放进度
- *   同步衔接（1.4 秒等功率交叉淡化），实现《文明 6》式的同拍平滑变奏切歌；
+ * - 地面六首时代曲、扩展变奏和太空战场的循环版同速等长（102 BPM，75.294 秒），按当前播放进度
+ *   同拍衔接。地面变奏间交叉淡化 1.4 秒，太空变调时只重叠一拍半；
  * - 遵守浏览器自动播放策略：首次被拦截时挂一次性 pointerdown / keydown 解锁监听，玩家任意点击即刻出声；
  * - **后台/失焦续播**（2026-12-19 用户）：切到别的窗口、看规则书、最小化时都接着放，
  *   不再因为 `visibilitychange` 暂停（旧行为：失焦就暂停，玩家一打开规则书音乐就断）；
@@ -16,7 +16,9 @@ import { getRank } from '../core/cultivation/progression.ts';
 
 const BGM_VOLUME_KEY = 'warchess:bgm:v1';
 const DEFAULT_BGM_VOLUME = 0.45;
-const LOOP_DURATION_SEC = (32 * 4 * 60) / 102; // 75.2941s（《余烬之冠》102 BPM · 32 小节）
+const CROWN_BEAT_SEC = 60 / 102;
+const LOOP_DURATION_SEC = 32 * 4 * CROWN_BEAT_SEC; // 75.2941s（《余烬之冠》102 BPM · 32 小节）
+const ORBIT_FADE_MS = 1.5 * CROWN_BEAT_SEC * 1000;
 const IRON_DAWN_LOOP_SEC = (28 * 4 * 60) / 98; // 68.5714s（《铁晓》98 BPM · 28 小节）
 const CROSSFADE_MS = 1400;
 
@@ -66,6 +68,7 @@ export type BgmTrackId =
   | 'dark:crossing'
   | 'space:orbit'
   | 'expedition'
+  | 'archive:tranquility'
   | 'archive:chronicle';
 
 export type BgmCategory = '序曲' | '远征' | '时代战歌' | '扩展变奏' | '场景配乐' | '特殊事件' | '典藏';
@@ -238,6 +241,16 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     durationSec: 75,
   },
   {
+    id: 'space:orbit',
+    title: '余烬之冠 · 天外回声',
+    subtitle: 'Crown of Ash — Echoes Beyond Earth',
+    category: '扩展变奏',
+    scene: '太空时代 · 月面与轨道站',
+    url: '/audio/bgm/space_echoes.mp3',
+    loopUrl: '/audio/bgm/space_echoes_loop.mp3',
+    durationSec: 88.2,
+  },
+  {
     id: 'hero:debut',
     title: '孤胆破阵',
     subtitle: 'Banner of the First Hero',
@@ -337,13 +350,12 @@ export const BGM_CATALOG: readonly BgmTrackMeta[] = [
     durationSec: 125.65,
   },
   {
-    id: 'space:orbit',
+    id: 'archive:tranquility',
     title: '静海以北',
     subtitle: 'North of Tranquility',
-    category: '场景配乐',
-    scene: '太空时代 · 月面与轨道站',
+    category: '典藏',
+    scene: '回合之间 · 太空时代初版配乐',
     url: '/audio/bgm/bt_orbit.mp3',
-    loopUrl: '/audio/bgm/bt_orbit_loop.mp3',
     durationSec: 125,
   },
   {
@@ -382,7 +394,7 @@ function isResultTrack(id: BgmTrackId | null): boolean {
 
 function isCrownOfAshTrack(id: BgmTrackId | null): boolean {
   return Boolean(
-    id && (id.startsWith('era:') || id.startsWith('cultivation:') || id.startsWith('fantasy:')),
+    id && (id === 'space:orbit' || id.startsWith('era:') || id.startsWith('cultivation:') || id.startsWith('fantasy:')),
   );
 }
 
@@ -671,7 +683,9 @@ function disposeAudio(el: HTMLAudioElement | null): void {
   if (!el) return;
   try {
     el.pause();
-    el.src = '';
+    // 移除旧音源后释放缓冲。直接赋空字符串会让浏览器尝试加载空地址。
+    el.removeAttribute('src');
+    el.load();
   } catch {
     // ignore
   }
@@ -803,7 +817,12 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
 
   const sameEraSuite = isCrownOfAshTrack(activeTrack) && isCrownOfAshTrack(trackId);
   const sameIronDawnSuite = isIronDawnTrack(activeTrack) && isIronDawnTrack(trackId);
-  const shouldSyncPhase = opts?.syncPhase !== false && !manualTrack && (sameEraSuite || sameIronDawnSuite);
+  // 太空点播版另有前奏与尾奏，不能把它的进度直接当成循环版的小节位置。
+  const fromFullVersion = activeManual && Boolean(getBgmTrackMeta(activeTrack)?.loopUrl);
+  const shouldSyncPhase = opts?.syncPhase !== false && !manualTrack && !fromFullVersion &&
+    (sameEraSuite || sameIronDawnSuite);
+  const orbitChange = shouldSyncPhase && !activeManual && activeTrack !== trackId &&
+    (activeTrack === 'space:orbit' || trackId === 'space:orbit');
   const defaultLoopDur = sameIronDawnSuite ? IRON_DAWN_LOOP_SEC : LOOP_DURATION_SEC;
   const syncFromAudio = activeAudio;
   const syncFromTime =
@@ -854,8 +873,8 @@ function startTrack(trackId: BgmTrackId, opts?: { forceRestart?: boolean; syncPh
           return;
         }
 
-        // 结算尽快让位给报捷或低弦前奏，其余场景沿用时代曲的淡化速度。
-        const fadeMs = isResultTrack(trackId) ? 620 : CROSSFADE_MS;
+        // 地面 C 小调与太空 D 小调只短暂重叠，结算仍然优先。
+        const fadeMs = isResultTrack(trackId) ? 620 : orbitChange ? ORBIT_FADE_MS : CROSSFADE_MS;
         fadingOutAudio = prev;
         const startVolume = prev.volume;
         const t0 = performance.now();
