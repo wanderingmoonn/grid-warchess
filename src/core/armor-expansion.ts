@@ -41,14 +41,14 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 420,
     move: 5,
-    atk: 18,
-    armor: 11,
-    maxHp: 140,
+    atk: 26,
+    armor: 15,
+    maxHp: 185,
     range: 1,
     vision: 6,
     armorFrame: true,
     draw: 14,
-    ramAtk: 18,
+    ramAtk: 26,
     slots: { main: 1, sub: 1, plate: 1, pack: 1, system: 1, device: 1 },
     chassis: 'walker',
   },
@@ -58,16 +58,16 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     short: '砧',
     era: 7,
     category: 'combat',
-    cost: 520,
+    cost: 540,
     move: 4,
-    atk: 29,
-    armor: 22,
-    maxHp: 228,
+    atk: 42,
+    armor: 28,
+    maxHp: 310,
     range: 1,
-    vision: 3,
+    vision: 4,
     armorFrame: true,
     draw: 20,
-    ramAtk: 29,
+    ramAtk: 42,
     slots: { main: 1, sub: 1, plate: 1, pack: 1, system: 1, device: 1 },
     chassis: 'tracked',
   },
@@ -77,16 +77,16 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     short: '炉',
     era: 7,
     category: 'combat',
-    cost: 470,
+    cost: 480,
     move: 3,
-    atk: 21,
-    armor: 16,
-    maxHp: 188,
+    atk: 32,
+    armor: 21,
+    maxHp: 255,
     range: 1,
-    vision: 4,
+    vision: 5,
     armorFrame: true,
     draw: 24,
-    ramAtk: 21,
+    ramAtk: 32,
     slots: { main: 1, sub: 1, plate: 1, pack: 1, system: 2, device: 2 },
     chassis: 'walker',
   },
@@ -101,8 +101,8 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     cost: 420,
     move: 0,
     atk: 0,
-    armor: 9,
-    maxHp: 70,
+    armor: 14,
+    maxHp: 150,
     range: 0,
     vision: 3,
   },
@@ -112,11 +112,11 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     short: '电',
     era: 7,
     category: 'building',
-    cost: 620,
+    cost: 600,
     move: 0,
     atk: 0,
-    armor: 7,
-    maxHp: 42,
+    armor: 12,
+    maxHp: 115,
     range: 0,
     vision: 3,
     // 供给：装甲这一套唯一的电能来源（派生指标，见 armor.ts 的口径 2）
@@ -132,12 +132,12 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'economy',
     cost: 400,
     move: 2,
-    atk: 4,
-    armor: 5,
-    maxHp: 34,
+    atk: 6,
+    armor: 8,
+    maxHp: 56,
     range: 1,
     vision: 2,
-    incomeByTerrain: { hill: 88, forest: 48, city: 32, plain: 21 },
+    incomeByTerrain: { hill: 98, forest: 54, city: 36, plain: 24 },
   },
   {
     id: 'armor_agri',
@@ -147,12 +147,12 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'economy',
     cost: 380,
     move: 2,
-    atk: 4,
-    armor: 3,
-    maxHp: 30,
+    atk: 6,
+    armor: 6,
+    maxHp: 50,
     range: 1,
     vision: 3,
-    incomeByTerrain: { plain: 84, city: 55, forest: 31, hill: 24 },
+    incomeByTerrain: { plain: 94, city: 62, forest: 36, hill: 28 },
   },
 
   // ── 建造单位 ─────────────────────────────────────────────────────────
@@ -164,12 +164,12 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'builder',
     cost: 400,
     move: 2,
-    atk: 6,
-    armor: 5,
-    maxHp: 34,
+    atk: 10,
+    armor: 8,
+    maxHp: 60,
     range: 1,
     vision: 2,
-    buildPower: 48,
+    buildPower: 60,
     // 两代的建筑都写在它身上：第 8 代不再另出一个建造单位（设计稿 6.4）
     builds: ['armor_dock', 'armor_coal', 'armor_fusion', 'armor_yard', 'armor_cmd'],
   },
@@ -183,10 +183,10 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 60,
     move: 7,
-    atk: 10,
-    armor: 0,
-    maxHp: 21,
-    range: 3,
+    atk: 28,
+    armor: 4,
+    maxHp: 42,
+    range: 4,
     vision: 5,
     layer: 'air',
     flight: true,
@@ -209,17 +209,17 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '塔',
     era: 8,
     category: 'combat',
-    cost: 820,
+    cost: 980,
     move: 3,
-    atk: 44,
-    armor: 31,
-    maxHp: 429,
+    atk: 68,
+    armor: 42,
+    maxHp: 680,
     range: 1,
-    vision: 4,
+    vision: 5,
     footprint: 2,
     armorFrame: true,
     draw: 36,
-    ramAtk: 44,
+    ramAtk: 68,
     slots: { main: 2, sub: 1, plate: 2, pack: 1, system: 2, device: 1 },
     chassis: 'tracked',
   },
@@ -229,18 +229,18 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '群',
     era: 8,
     category: 'combat',
-    cost: 720,
-    move: 4,
-    atk: 29,
-    armor: 21,
-    maxHp: 312,
+    cost: 860,
+    move: 5,
+    atk: 48,
+    armor: 30,
+    maxHp: 490,
     range: 1,
-    vision: 5,
+    vision: 6,
     layer: 'air',
     flight: true,
     armorFrame: true,
     draw: 30,
-    ramAtk: 29,
+    ramAtk: 48,
     slots: { main: 0, sub: 1, plate: 1, pack: 1, system: 1, device: 3 },
     chassis: 'hover',
   },
@@ -250,18 +250,18 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '猎',
     era: 8,
     category: 'combat',
-    cost: 760,
-    move: 6,
-    atk: 34,
-    armor: 18,
-    maxHp: 273,
+    cost: 900,
+    move: 7,
+    atk: 56,
+    armor: 26,
+    maxHp: 430,
     range: 1,
-    vision: 6,
+    vision: 7,
     layer: 'air',
     flight: true,
     armorFrame: true,
     draw: 26,
-    ramAtk: 34,
+    ramAtk: 56,
     slots: { main: 1, sub: 2, plate: 1, pack: 1, system: 1, device: 2 },
     chassis: 'hover',
   },
@@ -273,14 +273,14 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '堆',
     era: 8,
     category: 'building',
-    cost: 1400,
+    cost: 1560,
     move: 0,
     atk: 0,
-    armor: 9,
-    maxHp: 58,
+    armor: 16,
+    maxHp: 170,
     range: 0,
     vision: 3,
-    armorPower: 280,
+    armorPower: 360,
   },
   {
     id: 'armor_yard',
@@ -288,11 +288,11 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '厂',
     era: 8,
     category: 'building',
-    cost: 980,
+    cost: 1100,
     move: 0,
     atk: 0,
-    armor: 10,
-    maxHp: 78,
+    armor: 18,
+    maxHp: 220,
     range: 0,
     vision: 3,
   },
@@ -302,14 +302,14 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '指',
     era: 8,
     category: 'building',
-    cost: 620,
+    cost: 740,
     move: 0,
     atk: 0,
-    armor: 8,
-    maxHp: 56,
+    armor: 15,
+    maxHp: 160,
     range: 0,
-    vision: 5,
-    armorPower: 60,
+    vision: 6,
+    armorPower: 100,
   },
 
   // ── 生产单位（2 台） ─────────────────────────────────────────────────
@@ -319,14 +319,14 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '铸',
     era: 8,
     category: 'economy',
-    cost: 520,
+    cost: 580,
     move: 2,
-    atk: 4,
-    armor: 6,
-    maxHp: 36,
+    atk: 8,
+    armor: 10,
+    maxHp: 72,
     range: 1,
     vision: 2,
-    incomeByTerrain: { hill: 120, forest: 65, city: 44, plain: 30 },
+    incomeByTerrain: { hill: 145, forest: 80, city: 56, plain: 38 },
   },
   {
     id: 'armor_food8',
@@ -334,14 +334,14 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '食',
     era: 8,
     category: 'economy',
-    cost: 500,
+    cost: 560,
     move: 2,
-    atk: 4,
-    armor: 4,
-    maxHp: 32,
+    atk: 8,
+    armor: 8,
+    maxHp: 64,
     range: 1,
     vision: 3,
-    incomeByTerrain: { plain: 116, city: 75, forest: 42, hill: 35 },
+    incomeByTerrain: { plain: 140, city: 92, forest: 54, hill: 44 },
   },
 
   // ── 无人机（重装型，召唤专用） ────────────────────────────────────────
@@ -351,12 +351,12 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     short: '重',
     era: 8,
     category: 'combat',
-    cost: 110,
+    cost: 130,
     move: 6,
-    atk: 18,
-    armor: 3,
-    maxHp: 34,
-    range: 4,
+    atk: 48,
+    armor: 10,
+    maxHp: 76,
+    range: 5,
     vision: 6,
     layer: 'air',
     flight: true,
@@ -378,10 +378,14 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
  * `trigger: 'enemy'` 是引擎负责的那一半（自己人踩不到自己布的雷），
  * 这里只管"炸多少、写什么战报"。扫雷兵踩上去减半，这条和两种老雷一致。
  */
+export const ARMOR_MINE_DAMAGE = 88;
+export const ARMOR_LANCE_DAMAGE = 260;
+export const ARMOR_FUSION_BLAST = 110;
+
 const ARMOR_MINE: MarkKindDef = {
   id: MINE_KIND,
   name: '反装甲地雷',
-  summary: '敌人踩上来炸 52 点（破甲：目标护甲减半），炸完就没。自己人不炸。',
+  summary: `敌人踩上来炸 ${ARMOR_MINE_DAMAGE} 点（破甲：目标护甲减半），炸完就没。自己人不炸。`,
   tags: ['mine', 'land'],
   hidden: true,
   on: ['plain', 'forest', 'hill', 'dune', 'valley', 'plateau', 'marsh', 'city'],
@@ -391,7 +395,7 @@ const ARMOR_MINE: MarkKindDef = {
     if (!c.unit) return;
     const def = c.api.utype(c.unit.type);
     const swept = (def.abilities ?? []).includes('clear-mines');
-    const dmg = swept ? 26 : 52;
+    const dmg = swept ? Math.floor(ARMOR_MINE_DAMAGE / 2) : ARMOR_MINE_DAMAGE;
     /*
      * 破甲，不是"无视护甲"（2026-11-13 与火器时代那两种雷统一）：
      * 无视护甲等于把"装甲"这个属性整个作废，而破甲只砍一半——
@@ -424,23 +428,23 @@ const ARMOR_SMOKE: MarkKindDef = {
 };
 
 /**
- * 轨道引导：下一回合开始时，3×3 里的**每一个**单位各吃 156。
+ * 轨道引导：下一回合开始时，3×3 里的**每一个**单位各吃 `ARMOR_LANCE_DAMAGE`。
  *
  * 不分敌我是刻意的：轨道打击本来就是"那片区域没了"。要是不打自己人，
- * 它就会退化成"贴脸放一发必中 120 的免费技能"，而不是"提前一回合标点"。
+ * 它就会退化成"贴脸放一发必中的免费技能"，而不是"提前一回合标点"。
  * `charges: 1` 由引擎扣，不需要这里自己删。
  */
 const ARMOR_LANCE: MarkKindDef = {
   id: LANCE_KIND,
   name: '轨道引导',
-  summary: '下一回合开始时，这一片里的每个单位各受 156 伤害（不分敌我）。',
+  summary: `下一回合开始时，这一片里的每个单位各受 ${ARMOR_LANCE_DAMAGE} 伤害（不分敌我）。`,
   tags: ['strike'],
   hidden: false,
   onTurnStart: (c) => {
     for (const t of [...c.state.units]) {
       if (t.hp <= 0) continue;
       if (Math.abs(t.x - c.mark.x) + Math.abs(t.y - c.mark.y) > 1) continue;
-      c.api.hurt(t, 156, `${c.api.utype(t.type).name} 被轨道打击命中，损失 156 点生命`);
+      c.api.hurt(t, ARMOR_LANCE_DAMAGE, `${c.api.utype(t.type).name} 被轨道打击命中，损失 ${ARMOR_LANCE_DAMAGE} 点生命`);
     }
   },
 };
@@ -485,14 +489,11 @@ export const ARMOR_ERA7: Expansion = {
   id: 'armor-era7',
   name: '装甲时代',
   hidden: true,
-  blurb: '解锁第七时代：装甲素体、模块装配与供电上限。',
+  blurb: '解锁第七时代：模块化机甲素体、6 槽装配与电网供电。',
   summary:
-    '第七时代「装甲时代」：素体本身只有撞击，战斗力全靠模块；每台素体的耗能之和' +
-    '不能超过己方电站的供电总额，超了就按装配顺序倒序断电。' +
-    '装配要先造出素体、再走到装配坞旁边花一回合装上；拆卸不花回合、退一半金币。' +
-    '设备槽是有次数的主动道具（烟幕 / 整备臂 / 布雷器 / 钩索 / 蜂群弹射器），' +
-    '用一次要占掉本回合的行动，用完得贴着装配坞「整备」花钱补回来。' +
-    '三种素体里「隼」会飞——空中层意味着近战得多走一格才够得着，但也拿不到地形护甲。',
+    '解锁第七时代「装甲时代」：推出「隼」「砧」「炉」三款可定制素体与 6 类插槽模块（主武/副盾/外甲/推进背/系统/外加）。' +
+    '素体贴近装配坞即可耗费一回合自由装拆；所有装甲耗能总和不得超过己方电站供电，超载将按装配顺序倒序断电。' +
+    '其中「隼」加装「喷射飞翼背包」可升空为低空悬浮单位。',
   scale: 'large',
   unlockEra: 7,
   requires: ['pack-contemporary'],
@@ -537,9 +538,9 @@ export const ARMOR_ERA7: Expansion = {
       const post0 = Math.max(0, damage - armor);
       let post = post0;
 
-      // 反应堆护罩：只削**溅射**那一下（主目标照吃满）
+      // 反应堆护罩 / 防爆裙板：只削**溅射**那一下（主目标照吃满，封顶 100% 免疫）
       if (splash) {
-        const cut = defenseOf(state, defender).splashCut;
+        const cut = Math.min(1, defenseOf(state, defender).splashCut);
         if (cut > 0) post = Math.round(post * (1 - cut));
       }
       // 近防激光 / 矢量喷口：只对**远程**（贴脸打不吃）
@@ -644,7 +645,7 @@ export const ARMOR_ERA7: Expansion = {
      */
     extraAura: ({ state, unit }): AuraSpec[] => {
       const out: AuraSpec[] = [];
-      if (unit.type === 'armor_cmd') out.push({ label: '战区指挥', allyArmor: 1, radius: 2 });
+      if (unit.type === 'armor_cmd') out.push({ label: '战区指挥', allyArmor: 5, allyAtkPct: 0.1, radius: 3 });
       const def = state.unitTypes[unit.type];
       if (!def?.armorFrame) return out;
       const off = offlineModules(state, unit);
@@ -656,7 +657,7 @@ export const ARMOR_ERA7: Expansion = {
       return out;
     },
     /**
-     * 聚变堆被拆掉时自爆：半径 1，60 点，**不分敌我**。
+     * 聚变堆被拆掉时自爆：半径 1，110 点，**不分敌我**。
      *
      * 为什么不分敌我：这是给"把电站堆在前线"判的刑。只炸对面的话，
      * 聚变堆就会变成一个"越挨打越赚"的诱饵——那和"又贵又脆"的定位正好相反。
@@ -669,7 +670,7 @@ export const ARMOR_ERA7: Expansion = {
         if (t.id === victim.id || t.hp <= 0) continue;
         if (Math.abs(t.x - victim.x) + Math.abs(t.y - victim.y) > 1) continue;
         const name = api.utype(state, t.type).name;
-        api.hurt(state, t, 60, { logText: `聚变堆爆炸，${name} 损失 60 点生命` });
+        api.hurt(state, t, ARMOR_FUSION_BLAST, { logText: `聚变堆爆炸，${name} 损失 ${ARMOR_FUSION_BLAST} 点生命` });
       }
     },
   },
@@ -711,12 +712,10 @@ export const ARMOR_ERA8: Expansion = {
   id: 'armor-era8',
   name: '聚变时代',
   hidden: true,
-  blurb: '解锁第八时代：重型平台、超载与光环，以及聚变供电。',
+  blurb: '解锁第八时代：2×2 重型泰坦、浮空母体与聚变模块。',
   summary:
-    '第八时代「聚变时代」：三台更极端的素体（塔 / 蜂群母体 / 猎手）与 24 件新模块。' +
-    '「超载协议」是唯一允许耗能超过供电的东西——它自己发 40 点额度。' +
-    '三条光环（集群协议 / 反导穹顶 / 战区指挥车坞）复用现成的 AuraSpec。' +
-    '「反重力悬浮」把地面素体改成空中单位，代价是拿不到地形护甲。',
+    '解锁第八时代「聚变时代」：新增「塔」（2×2 重型平台）、「蜂群母体」「猎手」三款终局素体及 24 件高阶模块与聚变基建。' +
+    '支持超载协议自供电（+60 电力，每 3 回合过热停机 1 回合）、集群/反导/指挥光环，以及让地面重甲升空的「反重力悬浮」。',
   scale: 'large',
   unlockEra: 8,
   requires: ['armor-era7'],

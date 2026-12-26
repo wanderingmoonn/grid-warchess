@@ -115,8 +115,19 @@ check('「隼」6 槽满配：机炮 + 轻盾 + 流线外甲 + 飞翼背包 + �
     assert.equal(res.ok, true, `隼应可装配 ${id}: ${res.ok ? '' : res.reason}`);
   }
   assert.equal(modulesOf(hawk).length, 6);
-  assert.equal(extraHpCap(s, hawk), 35, '轻盾应提供 35 额外生命');
-  assert.equal(effectiveStats(s, hawk).armor, 11 + 3 + 2, '基础 11 + 轻盾 3 + 流线外甲 2');
+  assert.equal(
+    extraHpCap(s, hawk),
+    (MODULES.lightshield.extraHp ?? 0) + (MODULES.lightframe.extraHp ?? 0) + (MODULES.radar.extraHp ?? 0),
+    '轻盾 + 流线外甲 + 火控芯片额外生命合计',
+  );
+  assert.equal(
+    effectiveStats(s, hawk).armor,
+    s.unitTypes.armor_hawk!.armor +
+      (MODULES.lightshield.armor ?? 0) +
+      (MODULES.lightframe.armor ?? 0) +
+      (MODULES.wingpack.armor ?? 0),
+    '基础护甲 + 轻盾 + 流线外甲 + 飞翼背包',
+  );
   assert.equal(devicesOf(hawk).length, 0, '被动召唤舱不应误入主动设备按钮列表');
 });
 
@@ -128,7 +139,11 @@ check('「砧」6 槽满配：反甲炮 + 防爆塔盾 + 反应甲 + 矢量背�
     assert.equal(res.ok, true, `砧应可装配 ${id}: ${res.ok ? '' : res.reason}`);
   }
   assert.equal(modulesOf(anvil).length, 6);
-  assert.equal(extraHpCap(s, anvil), 60 + 78, '塔盾 60 + 护盾核 78 额外生命');
+  assert.equal(
+    extraHpCap(s, anvil),
+    (MODULES.towershield.extraHp ?? 0) + (MODULES.reactive.extraHp ?? 0) + (MODULES.shieldgen.extraHp ?? 0),
+    '塔盾 + 反应甲 + 护盾核额外生命合计',
+  );
   const wIds = weaponsOf(anvil).map((w) => w.id);
   assert.equal(wIds.includes('antitank'), true);
   assert.equal(wIds.includes('pod_missile'), true, '肩挂微导弹巢应作为武器接入开火系统');
@@ -143,7 +158,14 @@ check('「炉」支持 1/1/1/1/2/2 共 8 格装配，主动整备臂与被动蜂
     assert.equal(res.ok, true, `炉应可装配 ${id}: ${res.ok ? '' : res.reason}`);
   }
   assert.equal(modulesOf(forge).length, 8);
-  assert.equal(extraHpCap(s, forge), 30 + 40 + 78, '复合重甲 30 + 雷达背箱 40 + 护盾核 78');
+  assert.equal(
+    extraHpCap(s, forge),
+    (MODULES.composite.extraHp ?? 0) + (MODULES.radarpack.extraHp ?? 0) + (MODULES.shieldgen.extraHp ?? 0),
+    '复合重甲 + 雷达背箱 + 护盾核额外生命合计',
+  );
+  assert.equal(MODULES.reactive.ciws, 18, '爆炸反应装甲应实际接入远程减伤 ciws');
+  assert.equal(MODULES.skirts.splashCut, 1, '防爆裙板应实际接入 100% 溅射免疫');
+  assert.ok(MODULES.jammer.aura && MODULES.jammer.aura.foeAtkPct! > 0, '电子压制核应实际接入削弱敌军光环');
   assert.deepEqual(
     devicesOf(forge).map((d) => d.id),
     ['servicerig'],

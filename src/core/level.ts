@@ -2669,7 +2669,7 @@ export const LEVELS: LevelDef[] = [
     version: LEVEL_VERSION,
     dev: true,
     name: '死守',
-    brief: '12×12，守住 20 次行动。城破了就输——这是第一张能赢也能输的关卡。',
+    brief: '12×12，守住 20 次行动，城破即败。',
     map: {
       id: 'levelmap:hold-out',
       name: '死守',

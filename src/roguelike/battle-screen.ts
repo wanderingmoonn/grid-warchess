@@ -575,6 +575,17 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
    */
   let unitTab: 'base' | 'action' | 'pack' = 'base';
   let unitTabFor: string | null = null;
+  type ArmorSlotFilter = 'all' | 'main' | 'sub' | 'plate' | 'pack' | 'system' | 'device';
+  let armorSlot: ArmorSlotFilter = 'main';
+  let armorSlotFor: string | null = null;
+  const defaultArmorSlot = (u: Unit): ArmorSlotFilter => {
+    const slots = state.unitTypes[u.type]?.slots;
+    if (!slots) return 'all';
+    for (const k of ['main', 'sub', 'plate', 'pack', 'system', 'device'] as const) {
+      if ((slots[k] ?? 0) > 0) return k;
+    }
+    return 'all';
+  };
 
   function renderCampaignPanel(view: ReturnType<typeof playerView>): void {
     const cityId = selectedCityId && state.cities.some((c) => c.id === selectedCityId) ? selectedCityId : null;
@@ -586,7 +597,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       view,
       me: 'A',
       selectedUnit: shownUnit,
-      ...(shownUnit ? { unitTab: unitTabFor === shownUnit.id ? unitTab : 'base' } : {}),
+      ...(shownUnit
+        ? {
+            unitTab: unitTabFor === shownUnit.id ? unitTab : 'base',
+            armorSlot: armorSlotFor === shownUnit.id ? armorSlot : defaultArmorSlot(shownUnit),
+          }
+        : {}),
       selectedCityId: cityId,
       selectedCampId: null,
       selectedTile,
@@ -1319,6 +1335,20 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       if (unitTab === tab && unitTabFor === curId) return;
       unitTab = tab;
       unitTabFor = curId;
+      render();
+      return;
+    }
+    if (actName === 'armor-slot') {
+      const el = target?.closest<HTMLElement>('[data-act="armor-slot"]');
+      const raw = el?.dataset.slot ?? 'all';
+      const nextSlot: ArmorSlotFilter =
+        raw === 'main' || raw === 'sub' || raw === 'plate' || raw === 'pack' || raw === 'system' || raw === 'device'
+          ? raw
+          : 'all';
+      const curId = (inspected() ?? selected() ?? null)?.id ?? null;
+      if (armorSlot === nextSlot && armorSlotFor === curId) return;
+      armorSlot = nextSlot;
+      armorSlotFor = curId;
       render();
       return;
     }

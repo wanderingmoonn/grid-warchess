@@ -617,7 +617,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-3',
       when: { kind: 'turn', at: 3 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '西、中两处南北山口涌出大批敌方骠骑，正在包抄后路。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
@@ -643,7 +643,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-4',
       when: { kind: 'turn', at: 4 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '中段南北山口出现敌方火枪援军。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'musketeer', x: 9, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -657,7 +657,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-5',
       when: { kind: 'turn', at: 5 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '东段南北山口推进 4 门敌方臼炮。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 19, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -671,7 +671,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-6',
       when: { kind: 'turn', at: 6 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '西、中山口再现敌方骠骑增援。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
@@ -697,7 +697,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-7',
       when: { kind: 'turn', at: 7 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '中段山口增援：火枪队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'musketeer', x: 9, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -711,7 +711,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-8',
       when: { kind: 'turn', at: 8 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '东段山口增援：臼炮队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 19, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -725,7 +725,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-9',
       when: { kind: 'turn', at: 9 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '西、中山口增援：骠骑（16）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
@@ -751,7 +751,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-10',
       when: { kind: 'turn', at: 10 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '中段山口增援：火枪队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'musketeer', x: 9, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -765,7 +765,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-11',
       when: { kind: 'turn', at: 11 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '东段山口增援：臼炮队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 19, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -779,7 +779,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-12',
       when: { kind: 'turn', at: 12 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '西、中山口增援：骠骑（16）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
@@ -805,7 +805,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-13',
       when: { kind: 'turn', at: 13 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '中段山口增援：火枪队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'musketeer', x: 9, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -819,7 +819,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-14',
       when: { kind: 'turn', at: 14 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '东段山口增援：臼炮队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 19, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -833,7 +833,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-15',
       when: { kind: 'turn', at: 15 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '西、中山口增援：骠骑（16）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
@@ -859,7 +859,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-16',
       when: { kind: 'turn', at: 16 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '中段山口增援：火枪队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'musketeer', x: 9, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -873,7 +873,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-17',
       when: { kind: 'turn', at: 17 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '东段山口增援：臼炮队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 19, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -887,7 +887,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-18',
       when: { kind: 'turn', at: 18 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '西、中山口增援：骠骑（16）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
@@ -913,7 +913,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-19',
       when: { kind: 'turn', at: 19 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '中段山口增援：火枪队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'musketeer', x: 9, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
@@ -927,7 +927,7 @@ export const mainCh3Chase: LevelDef = {
       id: 'wave-20',
       when: { kind: 'turn', at: 20 },
       do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'log', text: '东段山口最后一波增援：臼炮队（4）。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 19, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },

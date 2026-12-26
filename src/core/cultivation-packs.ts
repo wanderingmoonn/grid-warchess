@@ -91,8 +91,9 @@ export const CULTIVATION_PACK: Expansion = {
     'spell-zhu-xie', 'spell-wan-zu', 'spell-po-sui', 'spell-tian-wai',
   ]),
   name: '修真',
-  blurb: '会修炼、能长境界的修士。',
-  summary: '带来了会修炼成长的各种修士。',
+  blurb: '灵石经济、九重境界突破、法术阵法与炼丹法器。',
+  summary:
+    '引入灵石资源与十阶修真体系：修士可积累经验突破境界大幅成长，借宗门大殿研习法术、藏经阁修习功法、丹房炼制丹药、炼器炉锻造法器，并依托聚灵阵与守御阵构建高阶修士战线。',
   scale: 'large',
   hooks: CULTIVATION_HOOKS,
   /*
