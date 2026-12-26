@@ -4681,6 +4681,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     art: number;
   } | undefined;
   let scrollUntil = 0;
+  let interactionUntil = 0;
+
+  // 悬停按已有的落点面定位，点兵和缩放优先保留焦点附近的呼吸动作。
+  // 镜头拖动仍直接复用整帧，停手后按当前时刻恢复，不补算跳过的动作。
+  function interactionFocus(area?: FaceBounds): FaceBounds | undefined {
+    if (!interactionUntil || !idleBounds.length || performance.now() >= interactionUntil) return;
+    const idx = hoverCell ? hoverCell.y * grid.w + hoverCell.x : -1;
+    const selected = latest?.ui?.selectedId;
+    const site = cityWalkSurfaces.get(idx) ?? cellSurfaces.get(idx) ?? (selected ? unitSymbols.get(selected)?.at : undefined);
+    const box = site ? bounds(site.points) : area ?? viewportBounds(0) ?? { l: 0, r: scene.w, t: 0, b: scene.h };
+    const x = (box.l + box.r) / 2, y = (box.t + box.b) / 2, radius = 4 * BASE_SCALE;
+    return { l: x - radius, r: x + radius, t: y - radius, b: y + radius };
+  }
+
+  function prioritizeInteraction(): void {
+    interactionUntil = performance.now() + 190;
+  }
   let citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
   let faceBoxes: FaceBounds[] = [];
@@ -5056,7 +5073,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
     frameTimeSec = timeSec;
     idleTime = idleBounds.length && uiMotionAllowed(canvas) ? timeSec : undefined;
-    idleBudget.start(snapshot ? undefined : idleBounds, area);
+    idleBudget.start(snapshot ? undefined : idleBounds, area, snapshot ? undefined : interactionFocus(area));
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     if (area) {
@@ -5612,6 +5629,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     else delete canvas.dataset.terrainRelief;
     if (camera) cam = clampAngledCamera(camera);
     canvas.dataset.projection = cam.topDown ? 'flat' : 'angled';
+    if (latest?.view === view && (latest.ui?.boardZoom !== ui?.boardZoom || latest.ui?.selectedId !== ui?.selectedId)) {
+      prioritizeInteraction();
+    }
     latest = { view, ui };
     captureMotionEffects(view, ui);
     const nowSec = typeof performance !== 'undefined' ? (performance.now() - animOrigin) / 1000 : 0;
@@ -6503,6 +6523,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     refreshMotion,
     noteScroll(): void {
       scrollUntil = performance.now() + 100;
+      prioritizeInteraction();
       // 快速平移后把下一帧的更新留给新视口，避免旧视口中排队的姿态占用名额。
       idleBudget.start();
       // 只有快速拖出已画范围才需要补全预览。之后无论滑到哪里都不再重启这次细化。
@@ -6522,6 +6543,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       orbitSymbols = undefined;
       unitOutlines.clear();
       latest = undefined;
+      scrollUntil = interactionUntil = 0;
       pendingDraw = undefined;
       effectView = undefined;
       marching = undefined;
@@ -6585,6 +6607,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     setHover(cell: Cell | null): void {
       if (hoverCell?.x === cell?.x && hoverCell?.y === cell?.y) return;
       hoverCell = cell ? { x: cell.x, y: cell.y } : null;
+      if (cell) prioritizeInteraction();
       if (!paintedState || canvas.hidden) return;
       if (staticCtx) {
         queueCanvasFrame();

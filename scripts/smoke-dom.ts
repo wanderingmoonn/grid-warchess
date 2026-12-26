@@ -14038,6 +14038,9 @@ check('复用待机姿态时，选中和攻击标记不影响同造型的其他�
     .units.find(u => u.type === 'militia')!;
   const cycle = idleCycle(piece, piece.type, true)!;
   const pool: IdleFrames = new Map();
+  const budget = createIdleBudget();
+  const far = { l: 600, r: 620, t: 0, b: 20 };
+  const poses = Array.from({ length: 500 }, () => far);
   const draws: string[] = [];
   const screen = {
     canvas: { ownerDocument: { createElement() {
@@ -14048,16 +14051,28 @@ check('复用待机姿态时，选中和攻击标记不影响同造型的其他�
   } as unknown as CanvasRenderingContext2D;
   const troop = (i: number) => idlePainter(cycle, (buf, selected, target) => {
     buf.canvas.title = selected ? '选中' : target ? '目标' : '普通';
-  }, { l: 0, r: 24, t: 0, b: 36 }, i, undefined, pool);
+  }, { l: 0, r: 24, t: 0, b: 36 }, i, undefined, pool, budget);
   const a = troop(0), b = troop(1);
   a.draw(screen, false, false, 1, 500);
   b.draw(screen, false, false, 1, 500);
   assert.ok(a.stamp && a.stamp === b.stamp);
-  a.draw(screen, true, false, 1, 500);
-  b.draw(screen, false, false, 1, 500);
-  b.draw(screen, false, true, 1, 500);
+  budget.start(poses, undefined, far);
+  const prior = a.stamp;
+  a.draw(screen, true, false, 2, 500);
+  b.draw(screen, false, false, 2, 500);
+  assert.equal(b.stamp, prior, '远处旧姿态复用，但选中和锁定目标必须仍然生效');
+  b.draw(screen, false, true, 2, 500);
   a.draw(screen, false, false, 1, 500);
   assert.deepEqual(draws, ['普通', '普通', '选中', '普通', '目标', '普通']);
+  budget.start(poses, undefined, { l: 0, r: 4, t: 0, b: 4 });
+  b.draw(screen, false, false, 3, 500);
+  assert.notEqual(b.stamp, prior, '焦点移回立即更新');
+  const next = a.stamp;
+  budget.start(poses);
+  a.draw(screen, false, false, 4, 500);
+  assert.notEqual(a.stamp, next, '停手后恢复正常');
+  budget.start(poses.slice(0, 4), undefined, far);
+  assert.ok(budget.allow({}, { l: 0, r: 4, t: 0, b: 4 }), '近景稀疏时不限制远处');
 });
 
 check('全图和局部视口里密集的待机分批轮换，移到稀疏区域后立刻正常刷新', () => {

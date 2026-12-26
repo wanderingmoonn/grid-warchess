@@ -128,8 +128,7 @@ export function touchesViewport(box: Box, area: Box): boolean {
 }
 
 // 大图放大一两档后仍可能看到数百名士兵。沿用绘制用的边界，近景只剩少量兵时正常换帧。
-function crowded(poses: readonly Box[], area?: Box): boolean {
-  const limit = 160;
+function crowded(poses: readonly Box[], area: Box | undefined, limit: number): boolean {
   if (!area || poses.length <= limit) return poses.length > limit;
   let count = 0;
   for (const box of poses) {
@@ -144,10 +143,15 @@ export function createIdleBudget() {
   const waiting = new Set<StampFrame>();
   const ready = new Set<StampFrame>();
   let left = Infinity;
+  let focus: Box | undefined;
   return {
-    start(poses?: readonly Box[], area?: Box) {
+    start(poses?: readonly Box[], area?: Box, interaction?: Box) {
       ready.clear();
-      if (!poses || !crowded(poses, area)) {
+      // 操作时只降低远处已有待机贴图的刷新率。焦点切换不继承上一个视野的队列。
+      const near = interaction && poses && crowded(poses, area, 42) ? interaction : undefined;
+      if (!!near !== !!focus) waiting.clear();
+      focus = near;
+      if (!poses || !crowded(poses, area, 160)) {
         waiting.clear();
         left = Infinity;
         return;
@@ -159,7 +163,8 @@ export function createIdleBudget() {
         if (--left === 0) break;
       }
     },
-    allow(frame: StampFrame): boolean {
+    allow(frame: StampFrame, box?: Box): boolean {
+      if (focus && box && !touchesViewport(box, focus)) return false;
       if (ready.has(frame)) return true;
       if (left > 0) {
         left--;
@@ -199,7 +204,7 @@ export function idlePainter(
     // 松手首帧复用拖转前的姿态，随后各自按原来的错峰节奏换新。
     const due = frame.tick !== undefined && frame.tick !== tick;
     const marksChanged = (frame.flags ?? 0) !== flags;
-    if (frame.stamp && due && !marksChanged && !flags && budget && !budget.allow(frame)) {
+    if (frame.stamp && due && !marksChanged && !flags && budget && !budget.allow(frame, box)) {
       frame.stamp(c, box);
       return;
     }

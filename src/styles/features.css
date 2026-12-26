@@ -1653,13 +1653,6 @@
   pointer-events: auto;
 }
 
-/* 和缩放条同一条竖线：仍然不随地图滚动，但不遮任何可点的东西 */
-@media (min-width: 921px) {
-  .chat-dock {
-    right: 372px;
-  }
-}
-
 .chat-fab {
   font: inherit;
   font-size: var(--fs-body);

@@ -2053,9 +2053,11 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     letter-spacing: 0.02em;
   }
 
+  /* 与右下回合栏并排。上方增加快捷入口后，旧位置会被整条操作栏拦截。 */
   .chat-dock {
-    right: 16px;
-    bottom: 84px;
+    right: calc(16px + 256px + 12px);
+    bottom: 16px;
+    z-index: 50;
   }
 }
 
