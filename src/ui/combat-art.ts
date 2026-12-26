@@ -15,6 +15,7 @@ import { navalMoves } from './combat-naval.ts';
 import { airMoves } from './combat-air.ts';
 import { spaceMoves } from './combat-space.ts';
 import { cultivationMoves } from './combat-cultivation.ts';
+import { armorE7Moves, armorE8Moves, cityWorksMoves, containmentMoves, darkTurmoilMoves } from './combat-expansions-extra.ts';
 const jointMoves = [
   ...bronzeMoves,
   ...ironMoves,
@@ -27,6 +28,11 @@ const jointMoves = [
   ...airMoves,
   ...spaceMoves,
   ...cultivationMoves,
+  ...cityWorksMoves,
+  ...containmentMoves,
+  ...darkTurmoilMoves,
+  ...armorE7Moves,
+  ...armorE8Moves,
 ];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
@@ -63,6 +69,16 @@ const fixedStructures = new Set([
   'cultivation-spirit-field',
   'cultivation-spirit-mine',
   'cultivation-spirit-tower',
+  'granary',
+  'quarry',
+  'brickworks',
+  'cementworks',
+  'materialbase',
+  'reality-anchor',
+  'slumber-site',
+  'black-cocoon',
+  'funerary-urn',
+  'imperial-stele',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;

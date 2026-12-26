@@ -120,11 +120,12 @@ export function withRowHead(table, key, visit) {
     const { ino, size, mtimeNs } = fs.fstatSync(fd, { bigint: true });
     const cached = legacyHeads.get(file);
     if (cached?.ino === ino && cached.size === size && cached.mtimeNs === mtimeNs) {
+      cached.lastUsed = Date.now();
       return visit(cached.head, read, () => {});
     }
     return visit(null, read, (head) => {
       legacyHeads.delete(file);
-      legacyHeads.set(file, { ino, size, mtimeNs, head });
+      legacyHeads.set(file, { ino, size, mtimeNs, head, lastUsed: Date.now() });
       if (legacyHeads.size > 64) legacyHeads.delete(legacyHeads.keys().next().value);
     });
   } finally {
@@ -220,6 +221,7 @@ function withChatIndex(code, visit) {
     }
     index.size = size;
     index.mtimeMs = mtimeMs;
+    index.lastUsed = Date.now();
     chatIndexes.set(code, index);
     if (chatIndexes.size > 64) chatIndexes.delete(chatIndexes.keys().next().value);
     return visit(fd, index, size);
@@ -289,35 +291,27 @@ export function selectRows(table, { filters = [], order, limit } = {}) {
 
 /** 过期的在线状态直接清掉，别让它无限长 */
 export function sweepPresence(ttlMs) {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) return 0;
   const now = Date.now();
   let removed = 0;
   for (const key of allKeys('warchess_presence')) {
     const row = readRow('warchess_presence', key);
-    const seen = row ? Date.parse(row.seen_at || row.updated_at || 0) : 0;
-    if (!row || !seen || now - seen > ttlMs) {
-      deleteRow('warchess_presence', key);
-      removed += 1;
-    }
+    const stamp = row?.seen_at ?? row?.updated_at;
+    const seen = row?.seen_at_ms ?? (typeof stamp === 'string' ? Date.parse(stamp) : NaN);
+    if (Number.isFinite(seen) && now - seen > ttlMs && deleteRow('warchess_presence', key)) removed++;
   }
   return removed;
 }
 
-/** 房间多久没人动就删掉；也是磁盘的唯一清理者 */
+// 棋局的 updated_at 不包含观战、读盘和聊天，不能据此判定一局可删。
+// 只淘汰闲置的内存索引，后续访问可从原文件重建。不扫描、改写或删除棋局及聊天。
 export function sweepRooms(ttlMs) {
-  const now = Date.now();
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) return 0;
+  const cutoff = Date.now() - ttlMs;
   let removed = 0;
-  for (const key of allKeys('warchess_rooms')) {
-    const seen = withRowHead('warchess_rooms', key, (head, read) =>
-      Date.parse(head?.info?.updatedAt || read()?.updated_at || 0));
-    if (!row || !seen || now - seen > ttlMs) {
-      deleteRow('warchess_rooms', key);
-      try {
-        fs.unlinkSync(chatFile(key));
-        chatIndexes.delete(key);
-      } catch {
-        /* 没有聊天文件很正常 */
-      }
-      removed += 1;
+  for (const cache of [legacyHeads, chatIndexes]) {
+    for (const [key, entry] of cache) {
+      if (entry.lastUsed < cutoff && cache.delete(key)) removed++;
     }
   }
   return removed;

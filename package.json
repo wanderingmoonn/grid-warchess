@@ -1,12 +1,13 @@
 {
   "name": "warchess",
   "private": true,
-  "version": "0.9.234",
+  "version": "0.9.242",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:static": "vite build --outDir _publish --emptyOutDir",
+    "build:beta": "vite build --outDir _publish_beta --emptyOutDir",
     "preview": "vite preview",
     "test": "node --experimental-strip-types scripts/run-tests.ts --parallel 4",
     "test:ai-optimization": "node --experimental-strip-types scripts/test-ai-optimization.ts && node --experimental-strip-types scripts/test-ai-evaluation.ts",
@@ -37,7 +38,7 @@
     "test:space": "node --experimental-strip-types scripts/tests/packs/space.test.ts",
     "test:replay": "node --experimental-strip-types scripts/test-replay-file.ts",
     "test:net": "node --experimental-strip-types scripts/test-net-weights.ts",
-    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts && node --experimental-strip-types scripts/tests/imperial-cloud.test.ts && node --experimental-strip-types scripts/tests/sfx.test.ts && node --experimental-strip-types scripts/tests/juice-briefing.test.ts",
+    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts && node --experimental-strip-types scripts/tests/imperial-cloud.test.ts && node --experimental-strip-types scripts/tests/sfx.test.ts && node --experimental-strip-types scripts/tests/juice-briefing.test.ts && node --experimental-strip-types scripts/tests/p1-parity.test.ts && node --experimental-strip-types scripts/tests/channel-beta.test.ts && node --experimental-strip-types scripts/tests/armor-e7-redesign.test.ts && node --experimental-strip-types scripts/tests/armor-e8-redesign.test.ts",
     "rogue:extract-probe": "node --experimental-strip-types scripts/probe-extract-balance.ts",
     "test:rogue": "node --experimental-strip-types scripts/rogue-smoke.ts && node --experimental-strip-types scripts/rogue-ui-smoke.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts",
     "rogue:balance": "node --experimental-strip-types scripts/rogue-balance.ts",

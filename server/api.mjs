@@ -19,7 +19,10 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
 import { roomRequest } from './rooms.mjs';
+import { sweepViewBases } from './room-delta.mjs';
 
 import {
   allKeys,
@@ -32,6 +35,15 @@ import {
 } from './store.mjs';
 
 const MAX_BODY = 2 * 1024 * 1024;
+const SERVER_CHANNEL = process.env.WARCHESS_CHANNEL === 'beta' ? 'beta' : 'prod';
+const SERVER_VERSION = (() => {
+  try {
+    const raw = fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+    return JSON.parse(raw).version || process.env.npm_package_version || 'dev';
+  } catch {
+    return process.env.npm_package_version || 'dev';
+  }
+})();
 
 function json(res, status, body) {
   const text = JSON.stringify(body);
@@ -142,7 +154,12 @@ export async function handle(req, res) {
 
   try {
     if (pathname === '/api/health') {
-      return json(res, 200, { ok: true, rooms: allKeys('warchess_rooms').length, version: process.env.npm_package_version || 'dev' });
+      return json(res, 200, {
+        ok: true,
+        rooms: allKeys('warchess_rooms').length,
+        version: SERVER_VERSION,
+        channel: SERVER_CHANNEL,
+      });
     }
 
     const roomCreate = pathname === '/api/rooms';
@@ -190,12 +207,11 @@ export async function handle(req, res) {
 
 export function startSweeper() {
   const roomTtl = Number(process.env.WARCHESS_ROOM_TTL_DAYS || 7) * 24 * 3600 * 1000;
-  const presenceTtl = 45_000;
   const tick = () => {
     try {
-      const rooms = sweepRooms(roomTtl);
-      const people = sweepPresence(presenceTtl);
-      if (rooms || people) console.log(`[sweep] 清掉房间 ${rooms} 个、在线状态 ${people} 条`);
+      const people = sweepPresence(PRESENCE_TTL_MS);
+      const indices = sweepRooms(roomTtl) + sweepViewBases(roomTtl);
+      if (indices || people) console.log(`[sweep] 释放房间缓存 ${indices} 项、过期在线状态 ${people} 条`);
     } catch (err) {
       console.error('[sweep]', err);
     }

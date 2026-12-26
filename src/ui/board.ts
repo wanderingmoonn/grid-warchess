@@ -11,6 +11,8 @@ import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface BoardUi {
+  /** 适应窗口时为 1，未提供的独立渲染沿用完整画布。 */
+  boardZoom?: number;
   selectedId: string | null;
   /** 可达格索引 */
   reach: number[];
@@ -285,7 +287,15 @@ function ensureExpansionArtForState(
   const god = state.config.godMode === true;
   const needCult = god || ids.has('cultivation') || 'sword-cultivator' in state.unitTypes;
   const needDark = god || ids.has('dark-turmoil') || 'dt_blood_ghoul' in state.unitTypes;
-  const needCont = god || ids.has('containment') || 'scp_elder' in state.unitTypes || 'scp_statue' in state.unitTypes;
+  const needCont =
+    god ||
+    ids.has('containment') ||
+    'horror-elder' in state.unitTypes ||
+    'statue' in state.unitTypes ||
+    'gel-lump' in state.unitTypes ||
+    'reaper' in state.unitTypes ||
+    'reality-anchor' in state.unitTypes ||
+    'bouncy-ball' in state.unitTypes;
 
   const schedule = (key: string, loader: () => Promise<void>) => {
     if (loadedExpansionArt.has(key)) return;
@@ -391,7 +401,7 @@ export function renderActiveBoard(
       const canvas = board.ownerDocument.createElement('canvas');
       canvas.className = 'angled-board';
       canvas.setAttribute('aria-hidden', 'true');
-      const created = angledFactory(canvas);
+      const created = angledFactory(canvas, { progressive: true });
       if (created) {
         renderer = created;
         angledBoards.set(board, created);

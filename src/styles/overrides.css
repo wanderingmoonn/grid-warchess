@@ -3982,3 +3982,187 @@ button.chapter-node.is-done.active {
   pointer-events: none;
   user-select: none;
 }
+
+/* ── P1 开局入口层级收敛、新手路线条、扩展快捷组合与品质标签 ─────────────── */
+.start-nav-pill {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-style: normal;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.start-nav-pill.is-accent {
+  background: var(--a-soft);
+  border-color: color-mix(in srgb, var(--a) 35%, transparent);
+  color: var(--a);
+}
+@media (min-width: 641px) {
+  .start-nav-item.start-nav-sep {
+    margin-top: 8px;
+    position: relative;
+  }
+  .start-nav-item.start-nav-sep::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: -5px;
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+}
+@media (max-width: 640px) {
+  .start-nav-pill {
+    display: none;
+  }
+}
+
+.onboard-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-hl);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.onboard-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  border: 1px solid color-mix(in srgb, var(--a) 35%, transparent);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.onboard-steps {
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.onboard-steps b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.exp-preset-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.exp-preset-label {
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  color: var(--text-2);
+}
+.exp-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.exp-preset-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.exp-preset-btn b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.exp-preset-btn span {
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+.exp-preset-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hl);
+}
+.exp-preset-btn[aria-pressed="true"] {
+  border-color: var(--a);
+  background: var(--a-soft);
+}
+.exp-preset-btn[aria-pressed="true"] b {
+  color: var(--a);
+}
+
+.expansion-title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text);
+}
+.expansion-body .exp-tier {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.expansion-body .exp-tier.is-core {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-deep);
+}
+.expansion-body .exp-tier.is-theme {
+  background: var(--a-soft);
+  color: var(--a);
+}
+.expansion-body .exp-tier.is-hard {
+  background: color-mix(in srgb, var(--danger-strong) 12%, transparent);
+  color: var(--danger-strong);
+}
+.expansion-body .exp-tier.is-art {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+/* ── 测试服（beta 渠道）视觉标识 ───────────────────────────────────────── */
+.title-beta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger-strong) 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--danger-strong) 42%, transparent);
+  color: var(--danger-strong);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.topbar-badge.is-beta {
+  background: color-mix(in srgb, var(--danger-strong) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger-strong) 42%, transparent);
+  color: var(--danger-strong);
+  font-weight: 650;
+}

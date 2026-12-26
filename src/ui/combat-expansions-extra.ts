@@ -1,0 +1,97 @@
+/**
+ * 城郭与物料（4）、收容（10）、黑暗动乱（23）全扩展战斗动作注册模块。
+ *
+ * 与 `combat-art.ts` 无缝对接，覆盖全游戏所有剩余可见扩展的战斗单位，实现 100% 动画统一：
+ * - 近战单位走 `close(...)` 突进挥击/扑咬/碾压管线；
+ * - 远程单位走 `ranged(...)` 发射对应风格弹道（灵气/黑影/血芒/骨刺/重炮）与多发连射 `volley`；
+ * - 与 `angled-units.ts` 既有的零偏移逆矩阵自定义画笔包装完美协作，静止态 0 像素偏差。
+ */
+import { close, ranged, type JointMove } from './combat-joints.ts';
+
+/** 城郭与物料扩展（4 个可攻击勤务/经济单位） */
+export const cityWorksMoves: JointMove[] = [
+  close('tax_collector', 16, 0.72, 0.62, 0.23),
+  close('quarrier', 19, 0.68, 0.64, 0.25),
+  close('minecrew', 18, 0.7, 0.65, 0.25),
+  close('materials', 17, 0.72, 0.68, 0.26),
+];
+
+/** 收容扩展（10 个战斗/异常单位，覆盖既有 7 只 + R4 新增 3 只战斗单位） */
+export const containmentMoves: JointMove[] = [
+  // 雕像（SCP-173 瞬间贴脸折颈扑杀）与增殖蜡像（近距同化突刺）
+  close('statue', 26, 0.42, 0.48, 0.22),
+  close('wax-effigy', 20, 0.66, 0.62, 0.24),
+  // 恐怖老人（SCP-106 腐蚀黑爪突袭）、不灭孽蜥（SCP-682 凶猛撕咬扑击）
+  close('horror-elder', 22, 0.64, 0.62, 0.25),
+  close('immortal-lizard', 25, 0.58, 0.6, 0.26),
+  // 否决人类（SCP-3199 狂暴扑抓）、瘦长鬼影（虚空触须突袭）
+  close('chicken-human', 23, 0.56, 0.56, 0.24),
+  close('slender-man', 24, 0.62, 0.6, 0.25),
+  // 巨型海鳗（SCP-3000 3×3 深海巨口吞噬）
+  close('giant-eel', 22, 0.76, 0.72, 0.28),
+  // R4 新增：收割者（空中血镰远程血芒斩）、弹力球（高速碰撞弹射）、凝胶团块（血肉吞噬喷射）
+  { ...ranged('reaper', 'qi', [8.5, -18.0], 0.34, 0.42), scale: 0.28 },
+  close('bouncy-ball', 28, 0.42, 0.44, 0.21),
+  { ...ranged('gel-lump', 'ball', [6.8, -7.5], 0.4, 0.46), scale: 0.26 },
+];
+
+/** 黑暗动乱扩展（全部 23 个可攻击单位：影系 / 血系 / 骨系 / 诡异系 / 眷属 / 卫系 / 帝系） */
+export const darkTurmoilMoves: JointMove[] = [
+  // 帝系 Boss：尸骸仙帝（射程 6 / 5 连发毁灭仙光）与红尘仙（射程 5 / 4 连发）
+  { ...ranged('corpse-emperor', 'qi', [6.0, -22.0], 0.32, 0.42), volley: 3, interval: 0.14, scale: 0.3 },
+  { ...ranged('mortal-immortal', 'qi', [5.5, -20.0], 0.3, 0.4), volley: 3, interval: 0.14, scale: 0.28 },
+
+  // 影系：蚀影（近战扑咬）、暗影（3 连发短距影刺）、影主（射程 4 / 2 连发虚空影束）
+  close('shadow-beast', 24, 0.58, 0.58, 0.24),
+  { ...ranged('shade', 'qi', [6.0, -14.0], 0.28, 0.34), volley: 2, interval: 0.14, scale: 0.23 },
+  { ...ranged('shadow-lord', 'qi', [5.0, -21.0], 0.34, 0.42), volley: 2, interval: 0.16, scale: 0.28 },
+
+  // 血系：淤血（3 连发血弹）、血肉（近战重砸）、血核（射程 3 血球轰击）
+  { ...ranged('blood-pool', 'ball', [4.0, -5.5], 0.34, 0.4), volley: 2, interval: 0.15, scale: 0.22 },
+  close('flesh', 22, 0.68, 0.64, 0.26),
+  { ...ranged('blood-core', 'ball', [4.5, -14.0], 0.38, 0.44), scale: 0.28 },
+
+  // 骨系：骸骨（近战骨刃）、尸骸（射程 3 骨矛）、不详（射程 3 / 2 连发不详诅咒）
+  close('bone-skeleton', 21, 0.62, 0.58, 0.24),
+  { ...ranged('bone-corpse', 'javelin', [6.0, -15.5], 0.36, 0.44), scale: 0.26 },
+  { ...ranged('bone-unnamed', 'qi', [6.0, -19.0], 0.34, 0.42), volley: 2, interval: 0.16, scale: 0.28 },
+
+  // 诡异系：黑蝗（高频近战扑袭）、黑茧（固定建筑 3 连发虫群/毒刺）、诡异（射程 3 灵异射线）
+  close('black-locust', 24, 0.46, 0.48, 0.2),
+  { ...ranged('black-cocoon', 'bolt', [0, -14.0], 0.32, 0.38, [0, -14.0]), volley: 2, interval: 0.15, scale: 0.24 },
+  { ...ranged('unnamable', 'qi', [5.0, -16.0], 0.34, 0.42), scale: 0.27 },
+
+  // 卫系（傀儡仆从）：青铜卫(近)、暗影卫(2连)、号卫(射程6远狙)、傀儡师(射2)、勾魂使(射3)、血医(射2)
+  close('bronze-guard', 22, 0.64, 0.62, 0.25),
+  { ...ranged('shadow-guard', 'bolt', [6.5, -15.5], 0.3, 0.38), volley: 2, interval: 0.15, scale: 0.25 },
+  { ...ranged('horn-guard', 'qi', [6.0, -17.5], 0.42, 0.48), scale: 0.27 },
+  { ...ranged('puppet-master', 'qi', [5.5, -16.0], 0.36, 0.42), scale: 0.25 },
+  { ...ranged('soul-hooker', 'javelin', [6.5, -17.0], 0.34, 0.42), scale: 0.26 },
+  { ...ranged('blood-medic', 'ball', [5.5, -15.0], 0.36, 0.42), scale: 0.24 },
+
+  // 眷属三阶：眷属(射2)、后裔(射3)、子嗣(飞行射4)
+  { ...ranged('kindred', 'bolt', [5.5, -15.0], 0.34, 0.4), scale: 0.25 },
+  { ...ranged('descendant', 'qi', [6.0, -16.5], 0.34, 0.42), scale: 0.26 },
+  { ...ranged('offspring', 'qi', [6.5, -18.5], 0.34, 0.42), scale: 0.28 },
+];
+
+/** 时代 7 装甲时代主力机甲、勤务车与无人机战斗动画 */
+export const armorE7Moves: JointMove[] = [
+  { ...ranged('armor_hawk', 'round', [9.0, -13.0], 0.26, 0.34), volley: 2, interval: 0.14, scale: 0.26 },
+  { ...ranged('armor_anvil', 'shell', [11.5, -11.5], 0.34, 0.42), scale: 0.3 },
+  { ...ranged('armor_forge', 'ball', [10.0, -12.0], 0.34, 0.42), scale: 0.28 },
+  { ...ranged('armor_drone', 'round', [5.0, -10.0], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.2 },
+  close('armor_minecrew', 16, 0.7, 0.64, 0.25),
+  close('armor_agri', 16, 0.7, 0.64, 0.25),
+  close('armor_engineer', 17, 0.68, 0.64, 0.25),
+];
+
+/** 时代 8 聚变时代主力机甲、重装无人机与勤务单位战斗动画 */
+export const armorE8Moves: JointMove[] = [
+  { ...ranged('armor_tower', 'qi', [16.5, -16.5], 0.38, 0.46), volley: 2, interval: 0.16, scale: 0.34 },
+  { ...ranged('armor_swarm', 'qi', [10.5, -15.0], 0.32, 0.4), volley: 2, interval: 0.15, scale: 0.28 },
+  { ...ranged('armor_hunter', 'qi', [11.0, -13.5], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.27 },
+  { ...ranged('armor_drone2', 'qi', [6.5, -9.5], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.22 },
+  close('armor_forge8', 16, 0.7, 0.64, 0.25),
+  close('armor_food8', 16, 0.7, 0.64, 0.25),
+];

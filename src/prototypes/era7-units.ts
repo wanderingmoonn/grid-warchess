@@ -85,18 +85,21 @@ const GROUP_TAGS: ReadonlyArray<{ label: string; x: number; y: number; lift: num
 const ERA7_MODULE_IDS = new Set([
   'autocannon', 'antitank', 'flamer', 'twin', 'chainsaw',
   'coax', 'grenade', 'flak', 'dozer', 'maghammer',
+  'lightshield', 'towershield',
   'composite', 'reactive', 'lightframe', 'skirts', 'tracks',
-  'radar', 'shieldgen', 'jammer', 'gyro', 'booster', 'dronebay',
-  'smoke', 'servicerig', 'miner', 'grapnel', 'swarmpod',
+  'wingpack', 'booster', 'radarpack',
+  'radar', 'shieldgen', 'jammer', 'gyro',
+  'pod_missile', 'dronebay', 'smoke', 'servicerig', 'miner', 'grapnel', 'swarmpod',
 ]);
 
-const SLOT_ORDER: readonly ArmorSlot[] = ['main', 'sub', 'plate', 'system', 'device'];
+const SLOT_ORDER: readonly ArmorSlot[] = ['main', 'sub', 'plate', 'pack', 'system', 'device'];
 const SLOT_NAME: Record<ArmorSlot, string> = {
   main: '主武器槽',
-  sub: '副武器槽',
-  plate: '装甲槽',
-  system: '系统槽',
-  device: '设备槽',
+  sub: '副武器 / 盾',
+  plate: '外甲槽',
+  pack: '推进背包',
+  system: '内置系统',
+  device: '外加装备',
 };
 
 const FRAME_PRESETS: Record<string, ReadonlyArray<{ name: string; mods: string[] }>> = {

@@ -15,7 +15,7 @@
  */
 
 import { generateInitialContracts, parseContracts, type ActiveContract } from './contracts.ts';
-import { isPermitItem, itemById } from './items.ts';
+import { canonicalGearId, isPermitItem, itemById } from './items.ts';
 import { isHeroUnit, normalizeExpeditionPacks } from './packs.ts';
 import { ensureRosterIdentity, natural, validUnitType } from './roster.ts';
 import type { RosterUnit } from './run-state.ts';
@@ -68,7 +68,7 @@ export type RunEnding = keyof typeof DEPOSIT_RATIO;
 
 export function syncDiscoveredItems(p: RogueProfile, extra: readonly string[] = []): string[] {
   const ids = [...p.discoveredItems ?? [], ...p.stash, ...p.barracks.flatMap(u => u.gear ?? []), ...extra];
-  return [...new Set(ids.filter((id): id is string => !!itemById(id)))];
+  return [...new Set(ids.filter((id): id is string => !!itemById(id)).map(canonicalGearId))];
 }
 
 export function emptyProfile(): RogueProfile {
@@ -100,7 +100,7 @@ export function parseProfile(raw: string | null): RogueProfile {
       ...(obj.extracts !== undefined ? { extracts: natural(obj.extracts) } : {}),
       unlockedUnits,
       barracks: barracks.roster, fallen: fallen.roster.slice(0, 10), nextSerial: fallen.nextSerial,
-      stash: list(obj.stash).filter(id => itemById(id)), permits: list(obj.permits).filter(isPermitItem),
+      stash: list(obj.stash).filter(id => itemById(id)).map(canonicalGearId), permits: list(obj.permits).filter(isPermitItem),
       contracts: parseContracts(obj.contracts, unlockedUnits, expansions),
       contractRefreshes: natural(obj.contractRefreshes),
       ...(Array.isArray(obj.raidOrder) ? {

@@ -1,6 +1,8 @@
 import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 
+import { restoreView, viewParts, type ViewChanges, type ViewParts } from './room-delta.ts';
 import { PLAYER_ORDER } from '../core/types.ts';
+import { apiPath } from '../core/channel.ts';
 import type { Action, CombatDefeats, GameState, PlayerId } from '../core/types.ts';
 import type { RoomChatRow } from './chat.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
@@ -24,6 +26,7 @@ export interface RoomInfo {
 
 export interface RoomSnapshot extends RoomInfo {
   state: GameState;
+  viewId?: string;
   canUndo: boolean;
   movePath?: Array<{ x: number; y: number }>;
   /** 只随本席提交攻击的响应返回。 */
@@ -133,7 +136,7 @@ export const roomInterrupted = (err: unknown): boolean =>
 async function request<T>(path: string, body: unknown): Promise<T> {
   if (!useLocalApi()) throw new Error('此站点未连接新版联机服务');
   try {
-    const res = await fetch(path, {
+    const res = await fetch(apiPath(path), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -223,8 +226,34 @@ function rememberedWatchToken(saved?: RoomSeat | null): string {
   return saved?.spectator ? saved.token : '';
 }
 
+// 入房或换盘时在本地迁移、补全和界面改动之前记下服务端原始投影。
+const bases = new WeakMap<RoomSeat, { revision: number; id: string; parts: ViewParts }>();
+
+export function rememberRoomView(seat: RoomSeat, snapshot: RoomSnapshot): void {
+  if (snapshot.viewId && !seat.spectator) {
+    bases.set(seat, { revision: snapshot.revision, id: snapshot.viewId, parts: viewParts(snapshot.state) });
+  } else bases.delete(seat);
+}
+
+type RoomDelta = Omit<RoomSnapshot, 'state'> & { base: string; changes: ViewChanges };
+
+async function submitStep(seat: RoomSeat, revision: number, op: 'action' | 'undo', action?: Action): Promise<RoomSnapshot> {
+  const saved = bases.get(seat);
+  const base = saved?.revision === revision ? saved : undefined;
+  const data = await roomApi<RoomSnapshot | RoomDelta>(seat.code, op, { token: seat.token, revision, action, base: base?.id });
+  if ('state' in data) return data;
+  // 写入可能已成功。增量无法应用时让原有中断恢复流程读回完整快照，不重放指令。
+  try {
+    const { base: from, changes, ...head } = data;
+    if (base && from === base.id && head.code === seat.code && head.revision === revision + 1) {
+      return { ...head, state: restoreView(base.parts, changes) };
+    }
+  } catch { /* 重新同步 */ }
+  throw new RoomError(0, '正在同步房间视野');
+}
+
 export function submitRoomAction(seat: RoomSeat, revision: number, action: Action): Promise<RoomSnapshot> {
-  return roomApi(seat.code, 'action', { token: seat.token, revision, action });
+  return submitStep(seat, revision, 'action', action);
 }
 
 export function autoRoomTurn(seat: RoomSeat, revision: number, commander: boolean): Promise<RoomSnapshot | { pending: true }> {
@@ -232,7 +261,7 @@ export function autoRoomTurn(seat: RoomSeat, revision: number, commander: boolea
 }
 
 export function undoRoomAction(seat: RoomSeat, revision: number): Promise<RoomSnapshot> {
-  return roomApi(seat.code, 'undo', { token: seat.token, revision });
+  return submitStep(seat, revision, 'undo');
 }
 
 export interface RoomRequestTicket {
@@ -365,7 +394,7 @@ export function saveSeat(seat: RoomSeat): void {
  */
 async function probeLocalApi(): Promise<CloudProbe> {
   try {
-    const res = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const res = await fetch(apiPath('/api/health'), { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 502 || res.status === 504) {
       return {
         ok: false,

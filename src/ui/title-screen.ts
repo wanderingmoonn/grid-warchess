@@ -18,6 +18,7 @@ import type { GameState, Terrain } from '../core/types.ts';
 import { loadTerrainRelief } from './terrain-relief.ts';
 import { getBgmVolume, setBgmVolume, subscribeBgm, syncBgmTitle } from './bgm.ts';
 import { openMusicBox } from './music-box.ts';
+import { isBetaChannel, isRogue2Enabled } from '../core/channel.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -134,6 +135,8 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const layer = doc.createElement('div');
   layer.className = 'title-screen';
   const bgmOn = getBgmVolume() > 0.001;
+  const betaSite = isBetaChannel();
+  const rogue2On = isRogue2Enabled();
   layer.innerHTML = `
     <div class="title-world" aria-hidden="true">
       ${titleSandtable()}
@@ -156,6 +159,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         <div class="title-logo">
           <h1 class="title-name"><span>时代与</span><span>回旋镖</span></h1>
           <span class="title-seal" aria-hidden="true">战</span>
+          ${betaSite ? '<span class="title-beta-pill" data-beta-badge>测试服 · 内部预览</span>' : ''}
         </div>
         <div class="title-rule" aria-hidden="true"></div>
 
@@ -175,8 +179,8 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         </nav>
 
         <div class="title-links">
-          <button data-title="rogue2" title="if 线：房间图 / 事件 / 商店">肉鸽 2.0</button>
-          <span class="title-sep" aria-hidden="true">·</span>
+          ${rogue2On ? `<button data-title="rogue2" title="if 线：房间图 / 事件 / 商店">肉鸽 2.0</button>
+          <span class="title-sep" aria-hidden="true">·</span>` : ''}
           <button data-title="online">联机对战</button>
           <span class="title-sep" aria-hidden="true">·</span>
           <button data-title="manual">规则手册</button>
@@ -195,7 +199,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     </div>
 
     <footer class="title-foot">
-      <span class="title-ver">v${opts.version}</span>
+      <span class="title-ver">v${opts.version}${betaSite ? ' · 测试服' : ''}</span>
       ${opts.latest ? '<span class="title-latest"></span>' : ''}
     </footer>
   `;
@@ -300,6 +304,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         opts.onRogue?.();
         break;
       case 'rogue2':
+        if (!isRogue2Enabled()) break;
         close();
         void import('../roguelike/mount.ts').then((m) => m.openRogue2());
         break;

@@ -15,7 +15,7 @@ import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
 import { registerRankVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
 import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, waveInterval, zoneById, zoneHeroPermitPool, zonePermitPool, zoneScenario } from './zones.ts';
-import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, chestGoldRate, expeditionGear, itemRarity, lootFrom, padGear } from './items.ts';
+import { canonicalGearId, itemById, isPermitItem, makePermitId, itemPrice, keepBest, chestGoldRate, expeditionGear, itemRarity, lootFrom, padGear } from './items.ts';
 import { addItem, canAddItem, itemDefIn, itemsOf, removeItem, slotCapOf, slotUsedOf } from '../items.ts';
 import { itemDropFrom, isItemDrop, ITEM_DROP_PREFIX } from '../item-actions.ts';
 import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
@@ -57,7 +57,7 @@ export function bindRosterUnit(
 
 /** 把一串装备 id（`RosterUnit.gear`，3 格、可含 null）写进 `Unit.items`（`slot:'gear'`） */
 function bindGearItems(state: GameState | undefined, u: Unit, gear: readonly (string | null)[] | undefined): void {
-  const ids = (gear ?? []).filter((g): g is string => typeof g === 'string' && g.length > 0);
+  const ids = (gear ?? []).filter((g): g is string => typeof g === 'string' && g.length > 0).map(canonicalGearId);
   if (ids.length === 0) return;
   if (state) {
     for (const id of ids) {
@@ -238,7 +238,7 @@ export interface RaidLootEvent {
 }
 
 function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slot: number, count: number, deep: boolean) {
-  if (itemById(source) || isPermitItem(source) || source === ESCORT_SEAL) return source;
+  if (itemById(source) || isPermitItem(source) || source === ESCORT_SEAL) return canonicalGearId(source);
   const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
   const tier = chestTier(source);
   const roll = (hash32([ctx.run.seed, u.id, source, slot, count].join('#')) % 1000) / 1000;

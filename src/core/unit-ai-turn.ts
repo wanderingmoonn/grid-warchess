@@ -205,7 +205,8 @@ function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; 
    * 走完/打完局面就变了，正该重算；而在它动手之前，棋盘上唯一会变的
    * 是"别人动了"——那件事对它的影响，`reask` 里重新挑落点时自然会看见。
    */
-  t.asked.push(u.id);
+  // 只记问过谁，绝不能把同一个 ID 按行动次数反复写进每次试走和联机存档。
+  if (!t.asked.includes(u.id)) t.asked.push(u.id);
   const known = t.claims[u.id];
   const untouched = !u.moved && !u.acted;
   if (known && untouched) return known;
@@ -246,6 +247,14 @@ function reask(
   return rec;
 }
 
+// 没有专属行为、也不存在本回合已接管兵时，不必为接管层克隆两次整盘。
+// 每次重新检查，回合中途召唤、改写单兵行为或移除行为仍能马上生效。
+function hasClaimCandidates(s: GameState): boolean {
+  const t = s.aiUnitClaims;
+  if (t?.turn === s.turn && t.current === s.current && Object.keys(t.claims).length) return true;
+  return s.units.some(u => u.owner === s.current && u.hp > 0 && !!unitAiOf(s, u));
+}
+
 /**
  * 接管层主入口：**返回一个"该由接管层执行"的动作**，没有就返回 null。
  *
@@ -279,13 +288,15 @@ function reask(
  * 没写 aiProfile 的兵连 handler 都不会调。
  */
 export function primeUnitClaims(s: GameState): void {
+  if (!hasClaimCandidates(s)) return;
   const me = s.current;
   const pv = playerView(s, me, false, true);
   const view = pv.state;
   const sides = sidesOf(view, me, new Set(pv.visible));
+  const byId = new Map(s.units.map(unit => [unit.id, unit]));
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;
-    const real = s.units.find((x) => x.id === u.id) ?? u;
+    const real = byId.get(u.id) ?? u;
     claimOf(s, view, real, sides);
   }
 }
@@ -303,6 +314,7 @@ function doneForTurn(u: Unit): boolean {
 }
 
 export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): Action | null {
+  if (!hasClaimCandidates(s)) return null;
   const me = s.current;
   /*
    * 雾图：扩展只能看到 AI 能看到的那一份，不然 boss 会隔墙开大。
@@ -311,6 +323,7 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
   const pv = playerView(s, me, false, true);
   const view = pv.state;
   const sides = sidesOf(view, me, new Set(pv.visible));
+  const byId = new Map(s.units.map(unit => [unit.id, unit]));
 
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;
@@ -325,7 +338,7 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
      * （view 只是把"看不见的敌人"裁掉了），对**自己的兵**来说信息完全等价，
      * 换过去不会让扩展多看到任何东西。
      */
-    const real = s.units.find((x) => x.id === u.id) ?? u;
+    const real = byId.get(u.id) ?? u;
     /* 本回合已经动完的兵不必再问：问了也白问，还多烧一次 handler */
     if (doneForTurn(real)) continue;
 

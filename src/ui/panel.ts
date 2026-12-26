@@ -1,3 +1,4 @@
+import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
@@ -311,6 +312,7 @@ export interface PanelInput {
    * 点下去再被规则挡住，体验上等于一个坏掉的界面。
    */
   spectator?: boolean;
+  roomStatus?: string;
   /**
    * 这一眼是不是**看全图**（界面层 `viewNow()` 算出来的 `reveal`：双 AI 观战、
    * `showAll`、上帝模式 fogView=off）。扩展的格子「说明」靠它决定要不要给出
@@ -870,13 +872,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   if (undo.disabled === canUndo) undo.disabled = !canUndo;
   if (readyBtn && readyText) {
     const myTurnNow = s.current === me && !s.winner;
-    const readyCount = myTurnNow
-      ? unitsOf(s, me).filter((u) => {
-          const def = s.unitTypes[u.type];
-          if (!def || def.category === 'building' || underConstruction(u)) return false;
-          return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
-        }).length
-      : 0;
+    const readyCount = myTurnNow ? readyUnits(s, me).length : 0;
     readyBtn.hidden = readyCount <= 0;
     const txt = `${readyCount} 可动`;
     if (readyText.textContent !== txt) readyText.textContent = txt;
@@ -1175,13 +1171,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                }
              </button>`
           : (() => {
-              const readyLeft = myTurn && !spectator && !s.winner
-                ? unitsOf(s, me).filter((u) => {
-                    const d = s.unitTypes[u.type];
-                    if (!d || d.category === 'building' || underConstruction(u)) return false;
-                    return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
-                  }).length
-                : 0;
+              const readyLeft = myTurn && !spectator && !s.winner ? readyUnits(s, me).length : 0;
               return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
                <span>${
                  myTurn
@@ -1192,7 +1182,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                        : '观战中 · 只能看'
                      : quit
                        ? '你已认输 · 只能看'
-                       : '等待对方行动中'
+                       : escapeHtml(input.roomStatus ?? '等待对方行动中')
                }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
              </button>`;
             })()
@@ -1733,7 +1723,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
    * 一行 = [槽位角标] [名字 + 效果小字] [右边：品质徽标] + 下面一行[操作按钮]。
    * 不再用「装备格」的格子排法——格子只有名字和两个按钮，玩家看不出这件东西干什么用。 */
   const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
-  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', system: '统', device: '设', anomaly: '异' };
+  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外', anomaly: '异' };
   if (groups.length > 0) {
     for (const g of groups) {
       const title = escapeHtml(slotNameOf(g.slot));
@@ -3661,6 +3651,7 @@ export interface TopbarState {
   roomCode: string | null;
   /** 联机里轮到对方了，正在等他提交 */
   waitingForPeer: boolean;
+  roomStatus?: string;
   /** 观战位：既不是等对方，也不是轮到我 */
   spectator?: boolean;
   /**
@@ -3802,6 +3793,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.speedName,
     s.roomCode ?? '',
     s.waitingForPeer ? 1 : 0,
+    s.roomStatus ?? '',
     s.spectator ? 1 : 0,
     s.replay ? 1 : 0,
     s.god ? 1 : 0,
@@ -3836,9 +3828,9 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
         ? '上帝模式 · 全图'
         : s.spectator
           ? '观战 · 全图'
-          : s.waitingForPeer
+          : s.roomStatus ?? (s.waitingForPeer
             ? '等待对方提交'
-            : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : '');
+            : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : ''));
   }
 
   const room = ref('room');
@@ -3962,8 +3954,8 @@ export const TERRAIN_NAMES: Record<string, string> = Object.fromEntries(
  * 所有按钮都带着"为什么不能装"的 title：玩家不该为了问一句"为什么点不动"
  * 去翻规则书，这也是这个面板存在的理由。
  */
-/** 五个槽位的中文单字（和装配按钮上那枚角标同一套） */
-const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', system: '统', device: '设' };
+/** 六个槽位的中文单字（主武器 / 副武器或盾 / 外甲 / 推进背包 / 内置系统 / 外加装备） */
+const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
 
 /**
  * 这台素体的插槽用了几个 / 一共几个。
@@ -3972,7 +3964,7 @@ const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲
  * 不知道还能不能再装，只能一件件点过去试，被拒了才知道满了。
  */
 function slotLine(def: UnitTypeDef, u: Unit): string {
-  /* `slots` 现在还能写别的槽（藏经阁的书架 `book`），装甲那条线只认 5 槽，过滤成数字 */
+  /* `slots` 现在还能写别的槽（藏经阁的书架 `book`），装甲那条线只认 6 槽，过滤成数字 */
   const caps: Record<string, number> = {};
   for (const [k, n] of Object.entries(def.slots ?? {})) if (typeof n === 'number') caps[k] = n;
   const used: Record<string, number> = {};
@@ -3980,7 +3972,7 @@ function slotLine(def: UnitTypeDef, u: Unit): string {
     const slot = MODULES[id]?.slot;
     if (slot) used[slot] = (used[slot] ?? 0) + 1;
   }
-  const order = ['main', 'sub', 'plate', 'system', 'device'];
+  const order = ['main', 'sub', 'plate', 'pack', 'system', 'device'];
   const totalCap = order.reduce((n, k) => n + (caps[k] ?? 0), 0);
   const totalUsed = order.reduce((n, k) => n + (used[k] ?? 0), 0);
   const detail = order
@@ -4073,7 +4065,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
       const chk = canMount(s, u, m.id);
       const why = chk.ok ? '' : (chk.reason ?? '');
       return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && canAct ? '' : 'disabled'} title="${escapeHtml(why)}">
-        <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
+        <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${SLOT_CHAR[m.slot] ?? '?'}</span>
         <span class="meta"><b>${m.name}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}${
           why ? ` · <b style="color:#b4463c">${escapeHtml(why)}</b>` : ''
         }</span></span>
@@ -4155,7 +4147,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
   }
   ${
     deviceRows.length > 0
-      ? `<div class="card-title" style="margin-top:14px">设备</div>${deviceRows.join('')}`
+      ? `<div class="card-title" style="margin-top:14px">外加装备（主动）</div>${deviceRows.join('')}`
       : ''
   }
   <div class="recruit-list" style="margin-top:8px">${rechargeRow}</div>`;

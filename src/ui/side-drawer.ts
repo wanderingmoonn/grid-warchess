@@ -24,6 +24,7 @@ export function createSideDrawer(deps: {
   selectedCity: (state: GameState) => City | undefined;
   me: () => PlayerId | null;
   myTurn: () => boolean;
+  roomStatus?: () => string | undefined;
   watching: () => boolean;
   godMode: () => boolean;
   spectating: () => boolean;
@@ -232,7 +233,7 @@ export function createSideDrawer(deps: {
             const resPrefix = showBattleStatus()
               ? ''
               : `${view.state.players[seat].gold} 金${extra ? ` · ${extra}` : ''} · `;
-            return `${resPrefix}${citiesOf(view.state, seat).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+            return `${resPrefix}${citiesOf(view.state, seat).length} 座城市 · ${myTurn() ? '轮到你行动' : deps.roomStatus?.() ?? '等待对方'}`;
           })();
     drawerEl.dataset.expanded = String(drawerExpanded);
     drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));

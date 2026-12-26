@@ -154,15 +154,14 @@ export interface VisionSourceInfo {
  * 这一格上有没有"挡视线"的单位（`blocksVision: true`）。按图找，只看活着的。
  * 城格不参与（`cityId` 非空直接跳过——城永远可见、不挡）。
  */
-function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number): boolean {
+function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number, blockers: readonly Unit[]): boolean {
   const g = boardOf(s, board);
   const tile = g.tiles[y * g.w + x];
   if (tile?.cityId) return false;
-  for (const u of s.units) {
-    if (u.hp <= 0) continue;
+  for (const u of blockers) {
+    if (u.hp <= 0 || s.unitTypes[u.type]?.blocksVision !== true) continue;
     if (boardIdOf(u) !== board) continue;
-    if (!coversTile(s, u, x, y)) continue;
-    if (s.unitTypes[u.type]?.blocksVision === true) return true;
+    if (coversTile(s, u, x, y)) return true;
   }
   return false;
 }
@@ -193,6 +192,8 @@ export function terrainBlocksSight(
    * 缺省 0 = 与今天一致（纯地形高度）。
    */
   observerHeightDelta = 0,
+  /** 只在这批单位里找挡视线的单位（寻路/视野求并集时预筛好的列表）；缺省 = 全图单位 */
+  blockers: readonly Unit[] = s.units,
 ): boolean {
   const g = boardOf(s, board);
   const oTile = g.tiles[oy * g.w + ox] ?? null;
@@ -204,8 +205,8 @@ export function terrainBlocksSight(
     if (!tile) continue;
     if (tile.cityId) continue;
     const terrainH = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
-    const h = unitBlocksAt(s, board, x, y) ? terrainH + 1 : terrainH;
-    if (h > oh) return true;
+    if (terrainH > oh) return true;
+    if (terrainH + 1 > oh && blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
   }
   return false;
 }
@@ -232,7 +233,7 @@ export function visionSourceSees(
   observerHeightDelta = 0,
 ): boolean {
   if (airborne || unblocked) return true;
-  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, observerHeightDelta);
+  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, observerHeightDelta, s.units);
 }
 
 /** 这一格（`cx,cy` 半径 `r` 的曼哈顿圆里、图内）看得见的格子（已扣除遮挡） */

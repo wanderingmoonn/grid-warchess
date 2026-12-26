@@ -25,6 +25,7 @@ import { CITY, UNIT_TYPES } from '../src/core/config.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
+import { setChannelForTest } from '../src/core/channel.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
@@ -103,7 +104,8 @@ import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
 import { terrainSeams } from '../src/ui/terrain-transitions.ts';
 import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elevation.ts';
 import { mountainCrests } from '../src/ui/mountain-crest.ts';
-import { createBoardTactics } from '../src/ui/board-tactics.ts';
+import { createBoardTactics, readyUnits } from '../src/ui/board-tactics.ts';
+import { createIdleBudget, idleCycle, idlePainter, type IdleFrames } from '../src/ui/idle.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { compassDeg, updateCompass as updateCompassForTest } from '../src/ui/board.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
@@ -1644,9 +1646,9 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   });
   const text = (host.textContent ?? '').replace(/\s+/g, ' ');
 
-  // 1) 插槽：素体 5 格（主1 副1 甲2 统0 设1）
+  // 1) 插槽：素体 6 格（主1 副1 甲1 背1 统1 外1）
   assert.ok(text.includes('插槽'), `属性卡/装配坞该有插槽一行：${text.slice(0, 200)}`);
-  assert.ok(text.includes('0/5'), '还没装东西时应该是 0/5');
+  assert.ok(text.includes('0/6'), '还没装东西时应该是 0/6');
 
   // 2) 电力：照「太空扩展包 → 空间站供电」那套布局（.power-line / .power-bar / .power-nums）：
   //    一条横条 + 供电 120（一座燃煤电站）/ 已用 20（素体自身）/ 余量 100 + 一行说明。
@@ -3119,15 +3121,12 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     return [...card!.querySelectorAll<HTMLElement>('.expansion-req')];
   };
 
-  const city = chipsOf('city-works');
-  const clash = city.find((c) => c.classList.contains('is-clash'));
-  assert.ok(clash, '城郭要标出冲突');
-  assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
-
-  const cult = chipsOf('cultivation');
-  assert.ok(
-    cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
-    '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+  // 正式服隐藏「城郭与物料」，且修真卡上不挂悬空的冲突红标
+  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '正式服应隐藏城郭与物料');
+  assert.equal(
+    chipsOf('cultivation').some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
+    false,
+    '城郭隐藏时修真不该展示悬空冲突标签',
   );
 
   const fan = chipsOf('fantasy');
@@ -3135,18 +3134,33 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   assert.ok(link, '奇想要标出联动');
   assert.ok(link!.textContent?.includes('信息化'), `联动标签该写出目标，实际：${link!.textContent}`);
 
-  /*
-   * 前置那一类（蓝色）：面板上现在**没有**写 `requires` 的包了——
-   * 「太空战争依赖太空时代」随着 2026-12-02 的合并消失，「现代战争」并进了
-   * 时代军备。所以这里只验"没有前置标签的包不会凭空长出一个"。
-   * 以后真有包写 requires 时，把这一条改回"找一个带蓝色标签的包"。
-   */
   const noReq = chipsOf('space-age');
   assert.equal(
     noReq.some((c) => !c.classList.contains('is-clash') && !c.classList.contains('is-link')),
     false,
     '太空包不依赖别人，不该有前置标签',
   );
+
+  // 测试服解禁城郭与物料后，城郭 ↔ 修真的双向冲突红标完整呈现
+  (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
+  setChannelForTest('beta');
+  try {
+    click('[data-act="packs-done"]');
+    click('[data-tab="expansions"]');
+    const city = chipsOf('city-works');
+    const clash = city.find((c) => c.classList.contains('is-clash'));
+    assert.ok(clash, '测试服城郭要标出冲突');
+    assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
+
+    const cult = chipsOf('cultivation');
+    assert.ok(
+      cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
+      '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+    );
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
+    setChannelForTest(null);
+  }
 });
 
 check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
@@ -3155,26 +3169,35 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
    * 他勾了、开局了，才发现少了一整包。所以面板要在勾选这一刻就拒绝，
    * 并写出挡路的那一个——玩家自己决定撤哪个。
    */
-  const box = (id: string): HTMLInputElement => {
-    const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
-    assert.ok(el, `找不到 ${id} 的勾选框`);
-    return el!;
-  };
+  (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
+  setChannelForTest('beta');
+  try {
+    click('[data-act="packs-done"]');
+    click('[data-tab="expansions"]');
+    const box = (id: string): HTMLInputElement => {
+      const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
+      assert.ok(el, `找不到 ${id} 的勾选框`);
+      return el!;
+    };
 
-  if (!box('city-works').checked) box('city-works').click();
-  assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
+    if (!box('city-works').checked) box('city-works').click();
+    assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
 
-  // 勾修真：应当被拒（paint 之后要重新查节点）
-  box('cultivation').click();
-  assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
-  const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
-  assert.ok(note, '该给一行提示');
-  assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
+    // 勾修真：应当被拒（paint 之后要重新查节点）
+    box('cultivation').click();
+    assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
+    const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
+    assert.ok(note, '该给一行提示');
+    assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
 
-  // 收尾：把城郭取消，别把这一局的配置留给后面的用例
-  box('city-works').click();
-  assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
-  click('[data-act="packs-done"]');
+    // 收尾：把城郭取消，别把这一局的配置留给后面的用例
+    box('city-works').click();
+    assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
+    setChannelForTest(null);
+    click('[data-act="packs-done"]');
+  }
 });
 
 check('状态徽章：自己人和敌人都看得见（含自己的产兵建筑）', () => {
@@ -3667,6 +3690,7 @@ check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上�
   click('[data-tab="expansions"]');
   assert.equal(doc.querySelector('[data-exp="armor-era7"]'), null, '装甲时代应隐藏');
   assert.equal(doc.querySelector('[data-exp="armor-era8"]'), null, '聚变时代应隐藏');
+  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;
@@ -14508,6 +14532,69 @@ check('棋盘空间索引保持遮挡顺序，跨多个桶的面只返回一次'
   assert.deepEqual(index.overlappingAfter({ l: 5, r: 100, t: 5, b: 100 }, 0), [1, 2, 3, 4]);
   assert.deepEqual(index.overlappingAfter({ l: 64, r: 66, t: 60, b: 70 }, -1), [1, 3]);
   assert.deepEqual(index.overlappingAfter({ l: -20, r: -1, t: -20, b: 0 }, -1), [0]);
+});
+
+check('可动轮巡保留仍能移动或攻击的己方单位，行动后按当前局面更新', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831);
+  const piece = state.units.find(u => u.type === 'militia' && u.owner === 'A')!;
+  const walk = { ...piece, id: 'walk', moved: false, acted: true };
+  const attack = { ...piece, id: 'attack', moved: true, acted: false, attacksLeft: 1 };
+  state.units = [
+    walk, { ...piece, id: 'enemy', owner: 'B' }, { ...piece, id: 'busy', buildLeft: 1 },
+    attack, { ...piece, id: 'spent', moved: true, acted: true },
+  ];
+  assert.deepEqual(readyUnits(state, 'A'), [walk, attack]);
+  walk.moved = true;
+  attack.attacksLeft = 0;
+  assert.deepEqual(readyUnits(state, 'A'), []);
+});
+
+check('复用待机姿态时，选中和攻击标记不影响同造型的其他单位', () => {
+  const piece = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831)
+    .units.find(u => u.type === 'militia')!;
+  const cycle = idleCycle(piece, piece.type, true)!;
+  const pool: IdleFrames = new Map();
+  const draws: string[] = [];
+  const screen = {
+    canvas: { ownerDocument: { createElement() {
+      return { getContext() { return { canvas: this, setTransform() {}, clearRect() {} }; } };
+    } } },
+    getTransform: () => ({ a: 1, d: 1 }),
+    drawImage: (tile: HTMLCanvasElement) => draws.push(tile.title),
+  } as unknown as CanvasRenderingContext2D;
+  const troop = (i: number) => idlePainter(cycle, (buf, selected, target) => {
+    buf.canvas.title = selected ? '选中' : target ? '目标' : '普通';
+  }, { l: 0, r: 24, t: 0, b: 36 }, i, undefined, pool);
+  const a = troop(0), b = troop(1);
+  a.draw(screen, false, false, 1, 500);
+  b.draw(screen, false, false, 1, 500);
+  assert.ok(a.stamp && a.stamp === b.stamp);
+  a.draw(screen, true, false, 1, 500);
+  b.draw(screen, false, false, 1, 500);
+  b.draw(screen, false, true, 1, 500);
+  a.draw(screen, false, false, 1, 500);
+  assert.deepEqual(draws, ['普通', '普通', '选中', '普通', '目标', '普通']);
+});
+
+check('全图和局部视口里密集的待机分批轮换，移到稀疏区域后立刻正常刷新', () => {
+  const budget = createIdleBudget();
+  const poses = Array.from({ length: 512 }, () => ({}));
+  const bounds = poses.map((_, i) => ({ l: i, r: i + 1, t: 0, b: 1 }));
+  for (const area of [undefined, { l: 0, r: 400, t: 0, b: 1 }]) {
+    const visible = area ? poses.slice(0, area.r + 1) : poses;
+    const updated = new Set();
+    for (let i = 0; i < visible.length && updated.size < visible.length; i++) {
+      budget.start(bounds, area);
+      for (const pose of visible) if (budget.allow(pose)) updated.add(pose);
+      if (!i) assert.ok(updated.size > 0 && updated.size < visible.length);
+    }
+    assert.equal(updated.size, visible.length);
+    budget.start(bounds, { l: 420, r: 512, t: 0, b: 1 });
+    assert.ok(poses.slice(420).every(pose => budget.allow(pose)));
+  }
+  // 固定时间截图不经过预算。
+  budget.start();
+  assert.ok(poses.every(pose => budget.allow(pose)));
 });
 
 check('战术提示共用玩家视图的寻路结果，换视图后重新计算', () => {

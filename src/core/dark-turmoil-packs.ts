@@ -680,9 +680,7 @@ const SHADOW_SPAWN: AbilityDef = {
 /** 这一格在暗影领域里吗（只认地球） */
 function inShadowCell(state: GameState, x: number, y: number, board?: string): boolean {
   if (board && board !== 'earth') return false;
-  const cells = state.overlays?.[SHADOW_KEY];
-  if (!cells || cells.length === 0) return false;
-  return cells.includes(y * earthW(state) + x);
+  return shadowSetOf(state)?.has(y * earthW(state) + x) ?? false;
 }
 
 /**
@@ -827,8 +825,15 @@ const SHADOW_LORD_DEF: UnitTypeDef = {
 
 /* ── 行为：三个 profile ─────────────────────────────────────────── */
 
+function standTest(c: UnitAiCtx): (x: number, y: number) => boolean {
+  const board = boardIdOf(c.unit);
+  return c.api.standTest?.(c.state, board, c.unit.type)
+    ?? ((x, y) => c.api.canStandAt(c.state, board, x, y, c.unit.type));
+}
+
 /** 四向可达格（含脚下），和技能/走位同一套判断 */
 function steps(c: UnitAiCtx, n: number): Array<{ x: number; y: number; d: number }> {
+  const canStand = standTest(c);
   const start = { x: c.unit.x, y: c.unit.y, d: 0 };
   const seen = new Map<string, { x: number; y: number; d: number }>([[`${start.x},${start.y}`, start]]);
   let frontier = [start];
@@ -840,7 +845,7 @@ function steps(c: UnitAiCtx, n: number): Array<{ x: number; y: number; d: number
         const y = p.y + dy;
         const key = `${x},${y}`;
         if (seen.has(key)) continue;
-        if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
+        if (!canStand(x, y)) continue;
         const node = { x, y, d: p.d + 1 };
         seen.set(key, node);
         next.push(node);
@@ -881,12 +886,13 @@ function bestShadowJump(
 ): { x: number; y: number; s: number } | null {
   const cells = c.state.overlays?.[SHADOW_KEY] ?? [];
   if (cells.length === 0) return null;
+  const canStand = standTest(c);
   let best: { x: number; y: number; s: number } | null = null;
   for (const i of cells) {
     const x = i % earthW(c.state);
     const y = Math.floor(i / earthW(c.state));
     if (x === c.unit.x && y === c.unit.y) continue;
-    if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
+    if (!canStand(x, y)) continue;
     const s = score(x, y);
     if (!best || s > best.s) best = { x, y, s };
   }
@@ -1037,6 +1043,9 @@ const SHADE_AI: UnitAiProfile = {
       .filter((f) => f.hp > 0 && dist(f, unit) <= range)
       .sort((a, b) => a.hp - b.hp)[0];
     if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    // 接管层会跳过已走过的 MOVE，仍需重算当前能否补刀。
+    if (unit.moved) return { claim: { actions: acts, reason: prey ? '补刀' : '散开' } };
 
     /* ② 同类太近就散开（叠着浪费暗影半径，也浪费输出位） */
     const kin = c.allies.filter((a) => a.type === SHADE && a.id !== unit.id && a.hp > 0);
@@ -4820,6 +4829,8 @@ const LOCUST_AI: UnitAiProfile = {
       .filter((f) => f.hp > 0 && dist(f, unit) <= range)
       .sort((a, b) => (c.state.unitTypes[b.type]?.armor ?? 0) - (c.state.unitTypes[a.type]?.armor ?? 0))[0];
     if (hard) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: hard.id });
+    // 多次攻击照常重新找目标。已经移动的黑蝗不再搜索必被接管层过滤的落点。
+    if (unit.moved) return { claim: { actions: acts, reason: hard ? '咬甲厚的' : '往暗影里钻' } };
 
     /*
      * ② 走位偏好：**暗影格 + 离打人疼的远 + 离黑茧远**。

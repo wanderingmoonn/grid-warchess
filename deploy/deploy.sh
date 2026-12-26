@@ -64,6 +64,7 @@ $SUDO systemctl enable warchess >/dev/null 2>&1 || true
 $SUDO systemctl restart warchess
 
 # Nginx
+$SUDO mkdir -p /etc/nginx/warchess-extra
 $SUDO install -m 644 /opt/warchess/deploy/nginx.conf /etc/nginx/sites-available/warchess
 $SUDO ln -sf /etc/nginx/sites-available/warchess /etc/nginx/sites-enabled/warchess
 $SUDO rm -f /etc/nginx/sites-enabled/default

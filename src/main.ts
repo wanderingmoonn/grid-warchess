@@ -5,6 +5,13 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
+import { installBetaStorageIsolation } from './core/beta-storage.ts';
+import { isBetaChannel } from './core/channel.ts';
+installBetaStorageIsolation();
+if (isBetaChannel() && typeof document !== 'undefined') {
+  document.title = '【测试服】时代与回旋镖 · 内部预览';
+}
+
 import { stackRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
@@ -88,7 +95,7 @@ import { UNIT_TYPES } from './core/config.ts';
 import type { LevelDef } from './core/level.ts';
 import { playerView, viewOnBoard } from './core/fog.ts';
 import { projectBoardOverlays } from './ui/board-overlays.ts';
-import { createBoardTactics } from './ui/board-tactics.ts';
+import { createBoardTactics, readyUnits } from './ui/board-tactics.ts';
 import { clearBoardTargeting, createBoardOperation } from './ui/board-operation.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
@@ -115,9 +122,7 @@ import {
   hasQuit,
   incomeOf,
   unitLayer,
-  isArmed,
   isEliminated,
-  movePower,
   orderDirectiveOf,
   ordersOf,
   orderSitesOf,
@@ -128,7 +133,6 @@ import {
   siegeTargets,
   terrainWalkable,
   unloadSiteIndices,
-  underConstruction,
   unitsAtOn,
   unitsOf,
   upgradeCostOf,
@@ -269,6 +273,7 @@ import {
   originMismatch,
   saveSeat,
   undoRoomAction,
+  rememberRoomView,
   RoomRequestGate,
   type RoomInfo,
   type RoomSeat,
@@ -572,6 +577,7 @@ const sideDrawer = createSideDrawer({
   selectedCity,
   me,
   myTurn,
+  roomStatus,
   watching,
   godMode,
   spectating,
@@ -847,7 +853,10 @@ function syncBoardViewChips(views: BoardView[]): void {
 function syncTopbarBadges(): void {
   const box = topbarEl.querySelector<HTMLElement>('[data-ref="topbar-badges"]');
   if (!box) return;
-  const badges: Array<{ id: string; text: string; hint: string }> = [];
+  const badges: Array<{ id: string; text: string; hint: string; beta?: boolean }> = [];
+  if (isBetaChannel()) {
+    badges.push({ id: '__beta__', text: '测试服', hint: '内部测试服：存档与联机房间与正式服完全隔离', beta: true });
+  }
   for (const e of activeExpansions(state)) {
     if (!e.hooks.topbarBadges) continue;
     badges.push(...e.hooks.topbarBadges({ state }));
@@ -858,7 +867,7 @@ function syncTopbarBadges(): void {
   const esc = (t: string) =>
     t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   box.innerHTML = badges
-    .map((b) => `<span class="topbar-badge" title="${esc(b.hint)}">${esc(b.text)}</span>`)
+    .map((b) => `<span class="topbar-badge${b.beta ? ' is-beta' : ''}" title="${esc(b.hint)}">${esc(b.text)}</span>`)
     .join('');
 }
 
@@ -1515,6 +1524,19 @@ function myTurn(): boolean {
   return roomRevision >= 0 && !roomSession.isWriting && !roomPolling.thinking && state.current === room.seat;
 }
 
+function roomStatus(): string | undefined {
+  if (!room || replay || state.winner || watching()) return undefined;
+  if (roomRevision < 0) return '正在同步棋盘';
+  if (roomPolling.thinking || isAiSide(state, state.current)) return '服务器计算中';
+  if (roomSession.isWriting) return '正在确认操作';
+  return undefined;
+}
+
+function turnWaitMessage(): string {
+  if (watching()) return '观战位只能看，不能操作';
+  return roomStatus() ?? '等对方提交这一回合';
+}
+
 function showBattleStatus(): boolean {
   return currentUiLayout(document.documentElement) === 'refined' && !watching() && !replay && !godMode();
 }
@@ -1693,6 +1715,7 @@ function panelInput(known?: PlayerView): PanelInput {
     /* 这一眼是不是看全图（双 AI 观战 / showAll / 上帝模式 fogView=off）→ 扩展的格子说明据此给隐藏信息 */
     reveal: Boolean(replay) || spectating() || state.showAll === true,
     god: state.config.godMode === true,
+    roomStatus: roomStatus(),
     replay: replay !== null,
     // 指挥官模式也走"只看"这条线：mine 关掉，但提示文案不一样。
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
@@ -2110,6 +2133,7 @@ function render(): void {
   lastStrikerId = null;
 
   const boardUi: BoardUi = {
+    boardZoom: boardViewport.zoom,
     selectedId: selectedUnitId(),
     reach,
     targets,
@@ -2268,7 +2292,8 @@ function render(): void {
     paused: aiPaused,
     speedName: AI_SPEED_NAME[aiSpeed] ?? '快',
     roomCode: room?.code ?? null,
-    waitingForPeer: room !== null && replay === null && !myTurn() && !state.winner,
+    waitingForPeer: room !== null && replay === null && state.current !== room.seat && !state.winner,
+    roomStatus: roomStatus(),
     spectator: watching(),
     replay: replay !== null,
     god: state.config.godMode === true,
@@ -4277,7 +4302,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   }
   // 联机里轮到对方：能看棋盘，但不能替他走
   if (!myTurn()) {
-    toast(watching() ? '观战位只能看，不能操作' : '等对方提交这一回合');
+    toast(turnWaitMessage());
     return false;
   }
 
@@ -4433,6 +4458,10 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
  */
 function undoLast(): void {
   if (room) {
+    if (roomSession.isWriting || roomPolling.thinking) {
+      toast(turnWaitMessage());
+      return;
+    }
     if (!roomCanUndo) {
       toast('当前没有可撤回的联机行动');
       return;
@@ -4449,7 +4478,7 @@ function undoLast(): void {
     return;
   }
   if (!myTurn()) {
-    toast('等对方提交这一回合');
+    toast(turnWaitMessage());
     return;
   }
   const prev = undoStack.pop();
@@ -5152,8 +5181,8 @@ function onBoardClick(e: Event): void {
     const hitsUnit = !!coords && stackAt(coords.x, coords.y).length > 0;
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
     if (!hitsUnit && !hitsCity && unitId) {
-      clearSelection();
-      toast('等对方提交这一回合');
+      if (!roomSession.isWriting) clearSelection();
+      toast(turnWaitMessage());
       return;
     }
     inspectAt(coords);
@@ -5554,11 +5583,7 @@ function handleAction(act: string, el: HTMLElement): void {
        */
       const side = me();
       if (!side) return;
-      const ready = unitsOf(state, side).filter((u) => {
-        const def = state.unitTypes[u.type];
-        if (!def || def.category === 'building' || underConstruction(u)) return false;
-        return (canMove(u) && movePower(state, u) > 0) || (canAttack(u) && isArmed(state, u));
-      });
+      const ready = readyUnits(state, side);
       if (ready.length === 0) return;
       const onBoard = ready.filter((u) => boardIdOf(u) === activeBoardId);
       const pool = onBoard.length > 0 ? onBoard : ready;
@@ -11310,6 +11335,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   rememberMatchCamera();
   roomRequests.invalidate();
   room = seat;
+  rememberRoomView(seat, snapshot);
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;
@@ -11412,6 +11438,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   const feedbackBefore = actionFeedbackView(action);
   if (action) recordMovePath(action, snapshot.movePath);
   state = snapshot.state;
+  rememberRoomView(seat, snapshot);
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;

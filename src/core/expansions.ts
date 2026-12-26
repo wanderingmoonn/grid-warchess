@@ -16,6 +16,7 @@
 
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { isExpansionHidden } from './channel.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { ManualUnlocks } from './manual-lock.ts';
@@ -290,6 +291,8 @@ export interface IncomeCtx {
 
 export interface VisionCtx {
   state: GameState;
+  /** 同一席位同一次视野计算共用。仅缓存与具体单位、半径无关的加成。 */
+  shared?: Map<string, number>;
   player: PlayerId;
   /** 具体是哪个单位在问视野；不填表示"这一方的整体视野" */
   unit?: Unit;
@@ -2899,7 +2902,7 @@ export function conflictsWith(ids: readonly string[], id: string): string[] {
  * 得连带删掉依赖它的规则——见 `Expansion.hidden` 的注释。
  */
 export function availableExpansions(): Expansion[] {
-  return EXPANSIONS.filter((e) => e.hidden !== true);
+  return EXPANSIONS.filter((e) => !isExpansionHidden(e));
 }
 
 /**

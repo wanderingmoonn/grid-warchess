@@ -17,15 +17,17 @@ export interface IdlePose {
 }
 
 // 单位 id 决定相位。缩放、切视角或换回合都不把全军的呼吸重置到同一拍。
-export function idleCycle(unit: Unit, art: string) {
+export function idleCycle(unit: Unit, art: string, grouped = false) {
   const type = baseUnitType(unit.type);
   const kind = travelKind(type);
   if (type !== art || (!kind && !isEarlyStructure(type))) return;
   let seed = 17;
   for (const c of unit.id) seed = (Math.imul(seed, 31) + c.charCodeAt(0)) >>> 0;
+  // 大部队将同造型的待机错开成多组。用稳定编号分组，旋转、滚动不改变所属节拍。
+  if (grouped) seed %= 12;
   const offset = ((seed * 0.618033989) % 1) * Math.PI * 2;
   const rate = 1.64 + 0.51 * ((seed * 0.41421356) % 1);
-  return (seconds: number): IdlePose => {
+  const pose = (seconds: number): IdlePose => {
     const phase = seconds * rate + offset;
     // 偶尔垂首、换重心；动作间留有静止段。
     const look = Math.max(0, Math.sin(phase * 0.42)) ** 6;
@@ -40,6 +42,7 @@ export function idleCycle(unit: Unit, art: string) {
       afloat: kind === 'ship',
     };
   };
+  return Object.assign(pose, { phaseId: seed });
 }
 
 // 在已有的局部坐标中绕关节转动。调用点由原画笔的 save/restore 界定。
@@ -85,6 +88,10 @@ export function chimney(c: CanvasRenderingContext2D, idle: IdlePose) {
 // 队伍较大时错开各单位更新，降低一帧内重走全部矢量画笔的开销。
 type Brush = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, pose?: IdlePose) => void;
 type Box = { l: number; t: number; r: number; b: number };
+export function stampPadding(box: Box): number {
+  return Math.max(14, (box.b - box.t) * 0.59);
+}
+
 export type UnitStamp = (ctx: CanvasRenderingContext2D, dest: Box) => void;
 
 // 棋子始终正对屏幕。只保存这一张位图及相对脚点的边距，不保留旧场景的画笔。
@@ -94,7 +101,7 @@ export function unitStamp(
 ): UnitStamp | undefined {
   const { a: sx, d: sy } = c.getTransform();
   if (!(sx > 0 && sy > 0 && box.r > box.l)) return;
-  const pad = Math.max(14, (box.b - box.t) * 0.59);
+  const pad = stampPadding(box);
   const x = Math.floor((box.l - pad) * sx), y = Math.floor((box.t - pad) * sy);
   const width = Math.ceil((box.r + pad) * sx) - x, height = Math.ceil((box.b + pad) * sy) - y;
   const tile = reuse?.canvas ?? c.canvas.ownerDocument.createElement('canvas');
@@ -113,33 +120,99 @@ export function unitStamp(
   };
 }
 
+type StampFrame = { stamp?: UnitStamp; layer?: CanvasRenderingContext2D; tick?: number; flags?: number };
+export type IdleFrames = Map<number, StampFrame>;
+
+export function touchesViewport(box: Box, area: Box): boolean {
+  return box.r >= area.l && box.l <= area.r && box.b >= area.t && box.t <= area.b;
+}
+
+// 大图放大一两档后仍可能看到数百名士兵。沿用绘制用的边界，近景只剩少量兵时正常换帧。
+function crowded(poses: readonly Box[], area?: Box): boolean {
+  const limit = 160;
+  if (!area || poses.length <= limit) return poses.length > limit;
+  let count = 0;
+  for (const box of poses) {
+    if (touchesViewport(box, area) && ++count > limit) return true;
+  }
+  return false;
+}
+
+// 同屏可能有上千个血量、阵营各异的造型。只限制已有贴图的待机换帧，
+// 先到先更新，落后的姿态下次直接取当前时刻，不补画中间帧。
+export function createIdleBudget() {
+  const waiting = new Set<StampFrame>();
+  const ready = new Set<StampFrame>();
+  let left = Infinity;
+  return {
+    start(poses?: readonly Box[], area?: Box) {
+      ready.clear();
+      if (!poses || !crowded(poses, area)) {
+        waiting.clear();
+        left = Infinity;
+        return;
+      }
+      left = 48;
+      for (const frame of waiting) {
+        waiting.delete(frame);
+        ready.add(frame);
+        if (--left === 0) break;
+      }
+    },
+    allow(frame: StampFrame): boolean {
+      if (ready.has(frame)) return true;
+      if (left > 0) {
+        left--;
+        return true;
+      }
+      waiting.add(frame);
+      return false;
+    },
+  };
+}
+
 export function idlePainter(
-  cycle: (seconds: number) => IdlePose,
+  cycle: NonNullable<ReturnType<typeof idleCycle>>,
   paint: Brush,
   box: Box,
   order: number,
   initial?: UnitStamp,
+  frames?: IdleFrames,
+  budget?: ReturnType<typeof createIdleBudget>,
 ) {
-  let layer: CanvasRenderingContext2D | undefined;
-  let stamp = initial;
-  let last: number | undefined, marks = 0;
+  // 同一批普通兵只在造型、朝向、血条、行动标记和待机相位都相同时共用位图。
+  // 选中、被瞄准和技能特效始终独立绘制，不能改写别的兵还在用的画布。
+  const own: StampFrame = { stamp: initial };
+  let plain = own;
+  if (frames) {
+    plain = frames.get(cycle.phaseId) ?? { stamp: initial };
+    frames.set(cycle.phaseId, plain);
+  }
   const draw = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, time: number | undefined, count: number) => {
     if (time === undefined) return paint(c, selected, target);
     if (count < 15) return paint(c, selected, target, cycle(time));
     const rate = count > 80 ? 7 : count > 42 ? 10 : 14;
-    const tick = Math.floor(time * rate + ((order * 0.618) % 1));
     const flags = Number(selected) + 2 * Number(target);
+    const frame = flags ? own : plain;
+    const phase = !flags && frames ? cycle.phaseId : order;
+    const tick = Math.floor(time * rate + ((phase * 0.618) % 1));
     // 松手首帧复用拖转前的姿态，随后各自按原来的错峰节奏换新。
-    if (!stamp || (last !== undefined && last !== tick) || marks !== flags) {
-      stamp = unitStamp(c, box, buffer => {
-        layer = buffer;
-        paint(buffer, selected, target, cycle(time));
-      }, layer);
-      marks = flags;
+    const due = frame.tick !== undefined && frame.tick !== tick;
+    const marksChanged = (frame.flags ?? 0) !== flags;
+    if (frame.stamp && due && !marksChanged && !flags && budget && !budget.allow(frame)) {
+      frame.stamp(c, box);
+      return;
     }
-    last = tick;
-    if (stamp) stamp(c, box);
+    if (!frame.stamp || due || marksChanged) {
+      frame.stamp = unitStamp(c, box, buffer => {
+        frame.layer = buffer;
+        paint(buffer, selected, target, cycle(time));
+      }, frame.layer);
+      frame.flags = flags;
+    }
+    frame.tick = tick;
+    if (frame.stamp) frame.stamp(c, box);
     else paint(c, selected, target, cycle(time));
   };
-  return { draw, get stamp() { return marks === 0 ? stamp : undefined; } };
+  return { draw, get stamp() { return plain.flags ? undefined : plain.stamp; } };
 }

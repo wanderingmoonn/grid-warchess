@@ -58,6 +58,7 @@ import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { aliasExpansionIds } from './expansions.ts';
 import { addItem, itemTableFor, itemDefIn } from './items.ts';
+import { canonicalGearId } from './roguelike/items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
 import { seatsOf, type AiFocus, type GameState, type PlayerId, type Unit } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
@@ -311,7 +312,7 @@ function splitGearTypeToItems(s: GameState): void {
     const at = u.type.indexOf(LEGACY_GEAR_MARK);
     if (at <= 0) continue;
     const base = u.type.slice(0, at);
-    const gear = u.type.slice(at + LEGACY_GEAR_MARK.length).split('+').filter(Boolean);
+    const gear = u.type.slice(at + LEGACY_GEAR_MARK.length).split('+').filter(Boolean).map(canonicalGearId);
     u.type = base;
     for (const id of gear) {
       /* 老派生 id 只记"有效的那几件"（见旧 gearSig）；被挤掉的同类装备当年就不生效，不补 */
@@ -739,6 +740,11 @@ export function finishDecode(s: GameState): GameState {
   movePillsToItems(s);
   /* 老档 `#g:` 派生兵种 id → 基础兵种 + `Unit.items`（同样要等 pieces 拆完） */
   splitGearTypeToItems(s);
+  // 只迁移远征背包装备，同名的机甲部件必须保留模块编号。
+  for (const u of s.units) {
+    if (!Array.isArray(u.items)) continue;
+    for (const it of u.items) if (it?.slot === 'gear') it.id = canonicalGearId(it.id);
+  }
   return migrateBridges(s);
 }
 

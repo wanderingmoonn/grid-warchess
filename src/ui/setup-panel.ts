@@ -15,6 +15,7 @@
  */
 
 import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-economy.ts';
+import { isBetaChannel, isExpansionHidden } from '../core/channel.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
@@ -1191,17 +1192,21 @@ export function openSetupPanel(
       const campaign = showCampaign && !!config.campaignV2;
       // 关卡局不开放沙盒、观战和选卡。
       const roleLock = levelOn;
+      const visiblePackId = (pid: string): boolean => {
+        const exp = expansionById(pid);
+        return !exp || !isExpansionHidden(exp);
+      };
       const relChips = (id: string): string => {
         const out: string[] = [];
-        const need = expansionById(id)?.requires ?? [];
+        const need = (expansionById(id)?.requires ?? []).filter(visiblePackId);
         if (need.length > 0) {
           out.push(`<span class="expansion-req">依赖：${need.map(nameOf).join('、')}</span>`);
         }
-        const clash = conflictIdsOf(id);
+        const clash = conflictIdsOf(id).filter(visiblePackId);
         if (clash.length > 0) {
           out.push(`<span class="expansion-req is-clash">冲突：${clash.map(nameOf).join('、')}</span>`);
         }
-        const link = expansionById(id)?.recommends ?? [];
+        const link = (expansionById(id)?.recommends ?? []).filter(visiblePackId);
         if (link.length > 0) {
           out.push(`<span class="expansion-req is-link">推荐：${link.map(nameOf).join('、')}</span>`);
         }
@@ -1246,6 +1251,59 @@ export function openSetupPanel(
             : '';
         return lockLine + warnLine;
       })();
+      const EXP_TIER: Readonly<Record<string, { label: string; tone: 'core' | 'theme' | 'hard' }>> = {
+        tactics: { label: '入门推荐', tone: 'core' },
+        'era-arms': { label: '入门推荐', tone: 'core' },
+        naval: { label: '入门推荐', tone: 'core' },
+        air: { label: '入门推荐', tone: 'core' },
+        'pack-contemporary': { label: '入门推荐', tone: 'core' },
+        seasons: { label: '入门推荐', tone: 'core' },
+        fantasy: { label: '大型主题', tone: 'theme' },
+        cultivation: { label: '大型主题', tone: 'theme' },
+        'space-age': { label: '大型主题', tone: 'theme' },
+        'city-works': { label: '测试内容', tone: 'hard' },
+        'armor-era7': { label: '测试内容', tone: 'hard' },
+        'armor-era8': { label: '测试内容', tone: 'hard' },
+        'night-raid': { label: '进阶挑战', tone: 'hard' },
+        blackout: { label: '进阶挑战', tone: 'hard' },
+        'dark-turmoil': { label: '进阶异变', tone: 'hard' },
+        containment: { label: '进阶异变', tone: 'hard' },
+      };
+      const EXP_PRESETS: ReadonlyArray<{ id: string; name: string; hint: string; ids: readonly string[] }> = [
+        { id: 'classic', name: '纯净经典', hint: '新手推荐', ids: [...DEFAULT_CONFIG.expansionIds] },
+        {
+          id: 'historical',
+          name: '历史全兵种',
+          hint: '军备 · 海空 · 现代 · 四季',
+          ids: [...DEFAULT_CONFIG.expansionIds, 'era-arms', 'naval', 'air', 'pack-contemporary', 'seasons'],
+        },
+        {
+          id: 'fantasy',
+          name: '奇幻史诗',
+          hint: '奇想 84 兵 · 四季',
+          ids: [...DEFAULT_CONFIG.expansionIds, 'fantasy', 'seasons'],
+        },
+        {
+          id: 'xianxia',
+          name: '修真黑潮',
+          hint: '修真 · 黑暗动乱',
+          ids: [...DEFAULT_CONFIG.expansionIds, 'cultivation', 'dark-turmoil'],
+        },
+        {
+          id: 'scifi',
+          name: '太空与收容',
+          hint: '科幻 · 收容异常',
+          ids: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age', 'containment'],
+        },
+        ...(isBetaChannel()
+          ? [{
+              id: 'beta-lab',
+              name: '测试实验室',
+              hint: '城郭 · 装甲 · 聚变',
+              ids: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'city-works', 'armor-era7', 'armor-era8'],
+            }]
+          : []),
+      ];
       const EXP_CATS: ReadonlyArray<{ title: string; ids: ReadonlySet<string> }> = [
         {
           title: '时代与兵种包',
@@ -1304,12 +1362,16 @@ export function openSetupPanel(
               </label>`;
             }).join('')}
           </div>`;
+        const tier = EXP_TIER[e.id];
+        const unitCount = e.units?.length ?? 0;
+        const tierChip = tier ? `<em class="exp-tier is-${tier.tone}">${tier.label}</em>` : '';
+        const qualityChip = unitCount > 0 ? `<em class="exp-tier is-art">${unitCount} 兵 · 全动效</em>` : '';
         return `
         <div class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
           <label class="expansion-main">
             <input type="checkbox" data-exp="${e.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''} />
             <span class="expansion-body">
-              <b>${e.name}</b>
+              <strong class="expansion-title-row"><b>${e.name}</b>${tierChip}${qualityChip}</strong>
               <span>${e.blurb ?? e.summary}</span>
               ${relChips(e.id)}
               ${tag}
@@ -1347,6 +1409,32 @@ export function openSetupPanel(
       }
       const enabledCount = allExps.filter(e => lockedRequire.has(e.id) ||
         (!lockedForbid.has(e.id) && packOn(e))).length;
+      const normalizedSetKey = (ids: readonly string[]): string => [...new Set(ids)].sort().join('|');
+      const currentPackKey = normalizedSetKey(config.expansionIds);
+      const effectivePresetIds = (rawIds: readonly string[]): string[] => {
+        const forbid = config.level?.expansions?.forbid ?? [];
+        const base = expandPrerequisites([...requiredPacks()], forbid);
+        const out = [...base];
+        for (const id of rawIds) {
+          if (forbid.includes(id) || out.includes(id)) continue;
+          if (conflictsWith(out, id).length > 0) continue;
+          const added = expandPrerequisites([id], forbid).filter((p) => !out.includes(p));
+          if (added.some((p) => forbid.includes(p) || conflictsWith(out, p).length > 0)) continue;
+          out.push(...added);
+        }
+        return out;
+      };
+      const packPresetBar = `
+        <div class="exp-preset-bar" role="group" aria-label="快捷扩展组合">
+          <span class="exp-preset-label">快捷组合</span>
+          <div class="exp-preset-list">
+            ${EXP_PRESETS.map((p) => {
+              const eff = effectivePresetIds(p.ids);
+              const active = normalizedSetKey(eff) === currentPackKey;
+              return `<button type="button" class="exp-preset-btn" data-exp-preset="${p.id}" aria-pressed="${active}"><b>${p.name}</b><span>${p.hint}</span></button>`;
+            }).join('')}
+          </div>
+        </div>`;
       const standardPacks = packScope === 'standard';
       const packView = tab === 'expansions' ? `
         <div class="modal-body setup-packs">
@@ -1356,6 +1444,7 @@ export function openSetupPanel(
               <button class="btn btn-sm" data-act="clear-pack-level">取消选关</button>
             </div>${expLockNote}` : ''}
             ${compact && lockedPacks.length ? `<div class="field-hint">${eraHint}</div>` : ''}
+            ${packPresetBar}
             <div class="exp-groups">${expGroupBlocks.join('')}</div>`
           : '<div class="rogue-base" data-expedition-packs></div>'}
         </div>
@@ -2487,7 +2576,14 @@ export function openSetupPanel(
         folded[revealNewChapter] = true;
         newlyEnabledChapter = undefined;
       }
+      const isNewcomer = cleared.size === 0;
+      const newcomerStrip = isNewcomer && !config.level ? `
+        <div class="onboard-strip" data-onboard-strip>
+          <span class="onboard-badge">新手路线</span>
+          <span class="onboard-steps"><b>① 新手教学</b> → <b>② 主线 / 远征搜掠</b> → <b>③ 扩展配置</b></span>
+        </div>` : '';
       const levelsTabView = `
+        ${newcomerStrip}
         ${CHAPTERS.map(chapterBlock).join('')}
 
         ${
@@ -2806,7 +2902,7 @@ export function openSetupPanel(
             </div>
             <nav class="start-nav">
               <button class="start-nav-item ${tab === 'levels' ? 'active' : ''}" data-tab="levels">
-                <b>${uiIcon('flag')}<span>关卡</span></b>
+                <b>${uiIcon('flag')}<span>关卡</span><em class="start-nav-pill">主推</em></b>
                 <span>主线 · 教学 · 无双</span>
               </button>
               <button class="start-nav-item ${tab === 'battle' ? 'active' : ''}" data-tab="battle">
@@ -2814,12 +2910,12 @@ export function openSetupPanel(
                 <span>规则 · 时代 · 兵种</span>
               </button>
               <button class="start-nav-item start-expedition ${tab === 'expedition' ? 'active' : ''}" data-tab="expedition">
-                <b>${uiIcon('flag')}<span>远征搜掠</span></b>
+                <b>${uiIcon('flag')}<span>远征搜掠</span><em class="start-nav-pill is-accent">搜掠</em></b>
                 <span>编队 · 搜箱 · 撤离</span>
               </button>
-              <button class="start-nav-item ${tab === 'expansions' ? 'active' : ''}" data-tab="expansions">
+              <button class="start-nav-item start-nav-sep ${tab === 'expansions' ? 'active' : ''}" data-tab="expansions">
                 <b>${uiIcon('settings')}<span>扩展配置</span></b>
-                <span>关卡 · 战役 · 远征</span>
+                <span>已开 ${enabledCount} 项 · 关卡 / 远征</span>
               </button>
               <button class="start-nav-item ${tab === 'editor' ? 'active' : ''}" data-tab="editor">
                 <b>${uiIcon('iso')}<span>编辑器</span></b>
@@ -3278,6 +3374,54 @@ export function openSetupPanel(
         return;
       }
 
+      const expPresetBtn = target.closest<HTMLElement>('[data-exp-preset]');
+      if (expPresetBtn?.dataset.expPreset) {
+        const presetId = expPresetBtn.dataset.expPreset;
+        const presetMap: Readonly<Record<string, readonly string[]>> = {
+          classic: [...DEFAULT_CONFIG.expansionIds],
+          historical: [...DEFAULT_CONFIG.expansionIds, 'era-arms', 'naval', 'air', 'pack-contemporary', 'seasons'],
+          fantasy: [...DEFAULT_CONFIG.expansionIds, 'fantasy', 'seasons'],
+          xianxia: [...DEFAULT_CONFIG.expansionIds, 'cultivation', 'dark-turmoil'],
+          scifi: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age', 'containment'],
+          ...(isBetaChannel()
+            ? { 'beta-lab': [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'city-works', 'armor-era7', 'armor-era8'] }
+            : {}),
+        };
+        const rawIds = presetMap[presetId];
+        if (rawIds) {
+          const forbid = config.level?.expansions?.forbid ?? [];
+          const next = expandPrerequisites([...requiredPacks()], forbid);
+          for (const id of rawIds) {
+            if (forbid.includes(id) || next.includes(id)) continue;
+            if (conflictsWith(next, id).length > 0) continue;
+            const added = expandPrerequisites([id], forbid).filter((p) => !next.includes(p));
+            if (added.some((p) => forbid.includes(p) || conflictsWith(next, p).length > 0)) continue;
+            next.push(...added);
+          }
+          const prevSet = new Set(config.expansionIds);
+          const nextSet = new Set(next);
+          for (const removed of prevSet) {
+            if (nextSet.has(removed)) continue;
+            const gone = new Set((expansionById(removed)?.units ?? []).map((u) => u.id));
+            if (gone.size > 0) {
+              config.disabledUnits = (config.disabledUnits ?? []).filter((x) => !gone.has(x));
+            }
+          }
+          config.expansionIds = next;
+          const unlocked = CHAPTERS.find((ch) => ch.needsExpansion && nextSet.has(ch.needsExpansion) && !prevSet.has(ch.needsExpansion));
+          if (unlocked) newlyEnabledChapter = unlocked.id;
+          const available = mapStylesFor(config.expansionIds);
+          if (!available.some((st) => st.id === (config.mapStyle ?? 'random'))) {
+            config.mapStyle = 'random';
+          }
+          const ceilingNow = eraCeilingFor(config.expansionIds);
+          if (config.startEra > ceilingNow) config.startEra = ceilingNow;
+          poolView = null;
+          expNote = '';
+          paint();
+        }
+        return;
+      }
       const scope = target.closest<HTMLElement>('[data-pack-scope]')?.dataset.packScope;
       if (scope === 'standard' || scope === 'expedition') {
         if (scope !== packScope) showPacks(scope);
