@@ -795,6 +795,55 @@ if (ARGS.includes('unit-outline')) {
         proto.getImageData = read;
         board.suspend();
       }
+
+      // 大图松手后，高精度层还没画完时也必须能点选。被新视图打断的旧层不能覆盖新画面。
+      const large = structuredClone(crowd);
+      const s = large.state;
+      s.h *= 2;
+      s.tiles = s.tiles.concat(s.tiles);
+      large.visible = s.tiles.map((_, i) => i);
+      const soldier = s.units[0];
+      s.units = [soldier];
+      const canvas = document.createElement('canvas');
+      document.body.append(canvas);
+      const scene = createAngledBoard(canvas, { progressive: true });
+      const opt = { selectedId: null, targets: [soldier.id], boardZoom: 1, reach: [], threat: [], siegeTargets: [] };
+      const camera = { ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + 0.9 };
+      const hit = () => {
+        const r = canvas.getBoundingClientRect();
+        const [x, y] = scene.marker(soldier.x, soldier.y);
+        for (let dy = 0; dy < 20; dy++) {
+          const cell = scene.pick(r.left + x * r.width, r.top + (y - dy / scene.sceneSize().h) * r.height, [soldier.id]);
+          if (cell?.targetUnitId === soldier.id) return true;
+        }
+        return false;
+      };
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      try {
+        scene.draw(large, opt, DEFAULT_ANGLED_CAMERA);
+        scene.setCamera(camera, true);
+        scene.setCamera(camera);
+        await frame();
+        if (!hit()) throw new Error('松手后点不到当前显示的兵');
+        scene.setCamera(DEFAULT_ANGLED_CAMERA, true);
+        scene.setCamera(DEFAULT_ANGLED_CAMERA);
+        await frame();
+        scene.draw({ ...large, state: { ...s, units: [] } }, { ...opt, targets: [] });
+        await frame();
+        if (hit()) throw new Error('旧镜头覆盖了新局面');
+        scene.draw(large, opt);
+        scene.setCamera(camera, true);
+        const preview = canvas.width * canvas.height;
+        scene.setCamera(camera);
+        for (let i = 0; i < 80 && canvas.width * canvas.height === preview; i++) {
+          if (!hit()) throw new Error('分帧绘制途中丢失目标');
+          await frame();
+        }
+        if (!hit() || canvas.width * canvas.height <= preview) throw new Error('未恢复高清棋盘和点选');
+      } finally {
+        scene.suspend();
+        canvas.remove();
+      }
       return [
         check(DEFAULT_ANGLED_CAMERA, 1),
         check({ ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + Math.PI }, 0),
@@ -805,7 +854,7 @@ if (ARGS.includes('unit-outline')) {
       ranges.some(({ visible, hidden, solid }) => !visible || hidden || !solid))) {
       throw new Error('斜俯视兵模选中或范围遮挡有误：' + JSON.stringify(results));
     }
-    console.log('混编大图转动视角复用轮廓，行动后更新');
+    console.log('混编大图转动视角复用轮廓，行动后更新。松手时点选连续，新局面不会被旧帧覆盖');
     console.log('两个斜俯视朝向：透明处可选后排，移动和攻击范围透过空隙，实心处保持遮挡');
     if (results.some(({ priority }) => !priority.shared || !priority.frontOnly || priority.wrong)) {
       throw new Error('重叠兵模未按可用目标及前后顺序命中：' + JSON.stringify(results.map(({ priority }) => priority)));

@@ -395,7 +395,7 @@ export function renderActiveBoard(
       const canvas = board.ownerDocument.createElement('canvas');
       canvas.className = 'angled-board';
       canvas.setAttribute('aria-hidden', 'true');
-      const created = angledFactory(canvas);
+      const created = angledFactory(canvas, { progressive: true });
       if (created) {
         renderer = created;
         angledBoards.set(board, created);
