@@ -127,6 +127,23 @@ check('帝骸渡等公开剧情揭幕，暗影覆盖层本身不能泄露视野�
   assert.equal(hasVisibleShadow({ ...s, units: [], overlays: { shadow: [0] } }), false);
 });
 
+check('月面使用独立的战场循环，地面和太空都不会自动选到典藏曲', () => {
+  const s = createMatch(DEFAULT_CONFIG, 42);
+  const catalog = getBgmCatalog();
+  const ground = bgmTrackForState(s, 'A');
+  const orbit = bgmTrackForState(s, 'A', { space: true });
+  assert.notEqual(orbit, ground);
+  const spaceTrack = catalog.find(t => t.id === orbit);
+  assert.ok(spaceTrack?.loopUrl);
+  assert.notEqual(spaceTrack.loopUrl, spaceTrack.url);
+  const archived = catalog.filter(t => t.category === '典藏');
+  for (const id of [ground, orbit]) {
+    const track = catalog.find(t => t.id === id);
+    assert.ok(track);
+    assert.ok(!archived.some(t => t.id === id || t.url === (track.loopUrl ?? track.url)));
+  }
+});
+
 check('肉鸽首领战优先于远征时代轮换，收容与无双末波不被切图打断', () => {
   const s = createMatch(DEFAULT_CONFIG, 42);
   assert.equal(bgmTrackForState(s, 'A', { boss: true, expedition: true }), 'rogue:boss');
