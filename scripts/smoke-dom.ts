@@ -14016,16 +14016,24 @@ check('复用待机姿态时，选中和攻击标记不影响同造型的其他�
   assert.deepEqual(draws, ['普通', '普通', '选中', '普通', '目标', '普通']);
 });
 
-check('拥挤全图中后排待机也能轮到刷新，恢复近景后无需排队', () => {
+check('全图和局部视口里密集的待机分批轮换，移到稀疏区域后立刻正常刷新', () => {
   const budget = createIdleBudget();
   const poses = Array.from({ length: 512 }, () => ({}));
-  const updated = new Set();
-  for (let i = 0; i < poses.length && updated.size < poses.length; i++) {
-    budget.start(true);
-    for (const pose of poses) if (budget.allow(pose)) updated.add(pose);
+  const bounds = poses.map((_, i) => ({ l: i, r: i + 1, t: 0, b: 1 }));
+  for (const area of [undefined, { l: 0, r: 400, t: 0, b: 1 }]) {
+    const visible = area ? poses.slice(0, area.r + 1) : poses;
+    const updated = new Set();
+    for (let i = 0; i < visible.length && updated.size < visible.length; i++) {
+      budget.start(bounds, area);
+      for (const pose of visible) if (budget.allow(pose)) updated.add(pose);
+      if (!i) assert.ok(updated.size > 0 && updated.size < visible.length);
+    }
+    assert.equal(updated.size, visible.length);
+    budget.start(bounds, { l: 420, r: 512, t: 0, b: 1 });
+    assert.ok(poses.slice(420).every(pose => budget.allow(pose)));
   }
-  assert.equal(updated.size, poses.length);
-  budget.start(false);
+  // 固定时间截图不经过预算。
+  budget.start();
   assert.ok(poses.every(pose => budget.allow(pose)));
 });
 
