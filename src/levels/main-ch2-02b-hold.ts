@@ -107,9 +107,9 @@ export const mainCh2Hold: LevelDef = {
   challenges: [
     {
       id: 'hold-wall',
-      title: '城池不失',
-      desc: '守住全部我方城池，全程没有城池沦陷',
-      check: { kind: 'noCityLost' },
+      title: '城防稳固',
+      desc: '守住开局城池，耐久全程不低于开局的一半。跌破后修复也不算达成',
+      check: { kind: 'holdHalfWall' },
     },
     {
       id: 'hold-poor',

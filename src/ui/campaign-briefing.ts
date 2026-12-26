@@ -7,6 +7,7 @@
  * - 内置 6 套矢量指挥官徽章肖像（青铜 / 铁器 / 火器 / 蒸汽 / 无双 / 收容），零外链图片体积。
  */
 
+import { FIRST_CAPTURE, FORD_OBJECTIVE } from '../core/level-objective.ts';
 export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'musou' | 'containment';
 
 export interface CampaignBriefing {
@@ -41,7 +42,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     code: '军校课目 · 0-1',
     commander: '陈教头',
     quote: '别怕阵仗大。先把你手下的民兵推过中线，敲开对面城门，战场规矩一战便懂。',
-    tip: '点击己方单位查看蓝色移动格与红色攻击格，攻破敌城即可取胜。',
+    tip: FIRST_CAPTURE,
     victoryLine: '干得漂亮！走位与攻城已得要领，下一课见识地形与弓手。',
     defeatLine: '先稳住阵脚，把兵力集中打同一目标，再试一次就能拿下。',
   },
@@ -83,7 +84,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     code: '边关急报 · 1-1',
     commander: '林校尉',
     quote: '一伙来路不明的武装占了渡口，封死了商路。守住桥头别让他们长驱直入！',
-    tip: '桥口地形狭窄，卡住渡口让敌军一次只能接敌一人，以逸待劳。',
+    tip: FORD_OBJECTIVE + '。让民兵堵住桥口，弓手留在后排。',
     victoryLine: '渡口夺回来了！但这伙人的兵器规制绝非寻常流寇。',
     defeatLine: '切忌在开阔地分兵迎敌，紧守桥头逐个消耗对方。',
   },
@@ -322,8 +323,8 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'containment',
     code: 'Site-19 密电 · 容-2',
     commander: 'O5-简报员',
-    quote: '异常蜡像正在同化站点守卫并不断增殖。在它们吞噬整座设施前，彻底完成清理！',
-    tip: '严格控制阵亡与同化扩散，集中火力快速点杀增殖源头。',
+    quote: '只剩一只时它会免疫伤害。守住距离，别让它同化值守人员。',
+    tip: '交接前先清理复制体，值守结束后还可以亲自收尾。',
     victoryLine: '异常扩散已被彻底遏制，收容状态恢复为 Safe。干得非常冷静。',
     defeatLine: '切勿让残血单位落单被同化，集火逐个点杀阻止滚雪球。',
   },

@@ -465,7 +465,7 @@ import {
 import { GOLD, RESOURCES, registerResourceName, resourceName, resourceShort } from '../src/core/resources.ts';
 import { isEcoBuilding } from '../src/core/city-works.ts';
 import { lineBetween } from '../src/core/grid-line.ts';
-import { REPORT_VERSION, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
+import { REPORT_VERSION, balanceReport, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
 import { DEFAULT_SIZE_FOR_ERA as eraSize } from '../src/ui/setup-panel.ts';
 import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import type {
@@ -510,6 +510,7 @@ import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
 import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runWholeSave } from './tests/whole-save.test.ts';
+import { run as runChallengeHistory } from './tests/level-challenge-history.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
@@ -18361,6 +18362,10 @@ test('局面快照：同一份局面拍两次完全一样，能当存档导回�
   assert.ok(a.log.length >= 1);
   assert.ok(a.log[a.log.length - 1]?.includes('建造了 步兵'), '日志要摊平成一行一条');
   assert.ok(a.headline.includes('第 37 回合'), '摘要得能当工单标题');
+  const withoutLog = buildSnapshot(s, { logLines: 0 });
+  assert.equal(withoutLog.log.length, 0);
+  assert.equal(withoutLog.state.log.length, 0, '内层棋局也要遵循日志条数限制');
+  assert.ok(s.log.length > 0, '裁剪快照不能删掉本机日志');
 
   // 一句话太长就截断：数据库那一列不是无底洞
   const long = buildSnapshot(s, { now, note: 'x'.repeat(600) });
@@ -28117,6 +28122,19 @@ runChallengeCost();
 runCityOccupied();
 // 整份存档导出 / 合并导入（2026-12-16）
 runWholeSave();
+runChallengeHistory();
+
+test('匿名战报只发送汇总，保留本机复盘所需的配置和动作', () => {
+  const s = createMatch(DEFAULT_CONFIG, 21);
+  const report = buildMatchReport(s, new Date(), null, [{ type: 'MOVE', unitId: 'u1', x: 1, y: 2 }]);
+  const stats = balanceReport(report);
+  assert.ok(report.config && report.actions?.length);
+  for (const field of ['actions', 'config', 'initial', 'aiTrace', 'actionsDropped']) {
+    assert.ok(!Object.hasOwn(stats, field), field);
+  }
+  assert.deepEqual(stats.sides, report.sides);
+  assert.equal(stats.turns, report.turns);
+});
 // 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）

@@ -33,6 +33,7 @@
  */
 
 import type { LevelDef, LevelEvent } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 /**
  * 一个时代的"升级惩罚"。
@@ -192,8 +193,7 @@ export const mainCh2Duel: LevelDef = {
     {
       id: 'duel-fast',
       title: '速战速决',
-      desc: '在 35 次行动内取胜',
-      check: { kind: 'maxTurns', max: 35 },
+      ...winByTurn(35),
     },
     {
       id: 'duel-cap',

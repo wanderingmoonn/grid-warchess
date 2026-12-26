@@ -136,12 +136,9 @@ export function parseReplayFile(text: string): { ok: true; report: ReplayReport 
   if (!Array.isArray(r.actions) || r.actions.length === 0) {
     return {
       ok: false,
-      // 三种来源都会走到这里，一句"没有动作"没法让人知道下一步该做什么，所以把三种都写出来：
-      // 没勾开关、老版本、别的东西。玩家自己那份文件属于哪一种，他一对照就知道。
       reason:
-        '这份数据里没有动作序列，没法逐帧复盘。原因通常是下面之一：' +
-        '开局时没勾「结束后上传详细数据」（下一局勾上，结算卡下载的 .json 就能复盘）；' +
-        '或者这是 2026-11-04 之前导出的老数据。',
+        '这份文件没有动作序列，无法逐帧复盘。旧战报、摘要或中断的记录可能缺少动作。' +
+        '下次开局勾选「记录这局的详细数据」，打完后从结算页下载本机战报即可，无需上传。',
     };
   }
   return { ok: true, report: r };

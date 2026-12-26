@@ -335,7 +335,7 @@ export const mainCh3HoldBridge: LevelDef = {
    *
    * 普通模式**不再有臼炮增援**：四门炮（第 10 手 (0,7)、第 12 手 (8,13)+(0,8)、
    * 第 12 手 (0,6)）全部挪进「砲石飞空」这一条。
-   * 另外两星沿用自动兜底给守城关的那两条（城池不失 / 精兵少损）。
+   * 另外两星沿用自动兜底给守城关的那两条（城防稳固 / 精兵少损）。
    *
    * 为什么把炮整个摘掉而不是削弱：用户原话是"删去所有敌方臼炮增援的出现"。
    * 炮是这一关"守桥 vs 拆桥"这条选择题的压力来源；普通模式先让玩家
@@ -345,9 +345,9 @@ export const mainCh3HoldBridge: LevelDef = {
   challenges: [
     {
       id: 'hold-wall',
-      title: '城池不失',
-      desc: '守住全部我方城池，全程没有城池沦陷',
-      check: { kind: 'noCityLost' },
+      title: '城防稳固',
+      desc: '守住开局城池，耐久全程不低于开局的一半。跌破后修复也不算达成',
+      check: { kind: 'holdHalfWall' },
     },
     {
       id: 'hold-losses',

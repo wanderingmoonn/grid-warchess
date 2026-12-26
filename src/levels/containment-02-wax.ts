@@ -17,7 +17,7 @@
  *
  * ── 机制 ─────────────────────────────────────────────────────────
  *   · 事件 `handover`（第 40 次行动）：`aiControl` 把 A 交给 AI 玩 15 个 A 回合
- *     （`aiAutoTurns.A = 15`，每轮到 A 扣 1，到 0 收回）。
+ *     （`aiAutoTurns.A = 15`，每次完成 A 方回合后扣 1，到 0 收回）。
  *   · 目标 `waxBelow`：到第 70 次行动时（40 + 15×2，即 15 个 A 回合后），
  *     场上「增殖蜡像」< 3 只 → A 胜。
  */
@@ -48,9 +48,9 @@ const ROWS = [
 
 export const containment02Wax: LevelDef = {
   id: 'level:containment-02-wax',
-  version: 1,
+  version: 2,
   name: '蜡',
-  brief: '城里出了一窝增殖蜡像。你有几手时间做准备——到点后由 AI 替你打 15 个回合，到那时蜡像少于 3 只才算过关。',
+  brief: '先由你指挥 20 轮，再交给 AI 值守 15 轮。值守结束后，场上少于 3 只增殖蜡像即可获胜。',
   map: {
     id: 'levelmap:containment-02-wax',
     name: '蜡',
@@ -74,7 +74,7 @@ export const containment02Wax: LevelDef = {
       { type: 'rifleman', x: 3, y: 7 },
       { type: 'archer', x: 2, y: 6 },
     ],
-    /* 蜡像：**只放 1 只、放在远处角落**（作者 22:29：一开始 4 个太难；先 1 只远处，玩家有 40 回合发展期） */
+    /* 蜡像：**只放 1 只、放在远处角落**（作者 22:29：一开始 4 个太难；先 1 只远处，玩家有 20 轮发展期） */
     B: [
       { type: 'wax-effigy', x: 14, y: 1, aiProfile: 'wax-spread', aiAutonomy: 1 },
     ],

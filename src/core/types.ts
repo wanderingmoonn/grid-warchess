@@ -3561,7 +3561,13 @@ export interface GameState {
      * 废墟后只剩另一座城，`min` 又回到 99，事件那一下成立不了。
      * 这里记"曾经掉到多少"，事件 `{ all: [challenge, cityLost] }` 才锁得住。
      */
-    historic?: { minCityHp?: Partial<Record<PlayerId, number>> };
+    historic?: {
+      minCityHp?: Partial<Record<PlayerId, number>>;
+      /** 守城挑战按开局原城的耐久计算，升级不抬高底线。 */
+      defendedCity?: { id: string; owner: PlayerId; initial: number; lowest: number };
+      /** 第一次交棒时的全场计数。 */
+      waxAtHandover?: number;
+    };
   };
   /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。

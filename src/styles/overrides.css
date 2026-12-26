@@ -1648,6 +1648,8 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
 
   #app[data-combat-confirm] .side-drawer > .combat-preview {
     visibility: visible;
+    /* 抽屉外壳允许点击穿过。落在确认面板上的触摸要留给攻击和取消按钮。 */
+    pointer-events: auto;
   }
 
   .desktop-panel-bar,
@@ -4165,4 +4167,169 @@ button.chapter-node.is-done.active {
   border-color: color-mix(in srgb, var(--danger-strong) 42%, transparent);
   color: var(--danger-strong);
   font-weight: 650;
+}
+
+/* 教学说明跟棋盘共享可用空间。退出或收起后立即恢复完整棋盘。 */
+.main > .tut-card:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 9px 13px;
+}
+.main > .tut-card .tut-head { grid-column: 1 / -1; margin: 0; min-height: 26px; }
+.main > .tut-card .tut-title { margin: 0; font-size: 15px; }
+.main > .tut-card .tut-body {
+  grid-column: 1;
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  max-height: 23dvh;
+  overflow-y: auto;
+}
+.main > .tut-card .tut-foot { grid-column: 2; grid-row: 2 / 4; flex-direction: column; }
+.main > .tut-card .tut-foot:not(:has(button:not([hidden]))) { display: none; }
+.main > .tut-card .tut-skip { padding: 5px; color: var(--text-2); }
+
+@media (max-width: 920px) {
+  .main:has(> .tut-card:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: calc(var(--lesson-footer, 50px) + 74px);
+  }
+  .main:has(> .tut-card:not([hidden])) > .board-wrap { flex: 1 1 0; height: auto; }
+  .main > .tut-card {
+    position: relative;
+    order: -1;
+    flex: 0 0 auto;
+    inset: auto !important;
+    transform: none !important;
+    width: auto;
+    max-height: 32dvh;
+    overflow: auto;
+    margin: 5px 8px;
+    touch-action: pan-y !important;
+    cursor: auto !important;
+    box-shadow: 0 3px 10px rgba(43, 40, 35, .09);
+    z-index: 25;
+  }
+  .main > .tut-card .tut-body { font-size: 13px; }
+  .main > .tut-card .tut-foot button { white-space: normal; max-width: 8em; }
+  .app:has(.tut-card) .topbar { gap: 6px; padding-inline: 7px; }
+  .app:has(.tut-card) .topbar .brand,
+  .app:has(.tut-card) .topbar-spacer,
+  .app:has(.tut-card) .topbar-actions [data-act='toggle-show-all'] { display: none; }
+  .app:has(.tut-card) .topbar > .level-goal { flex: 1 1 0; min-width: 0; padding-inline: 5px; }
+  .app:has(.tut-card) .topbar-actions { margin-left: auto; }
+  .app:has(.tut-card) .topbar-actions .btn { padding-inline: 6px; min-height: 34px; }
+  .app:has(.tut-card) .topbar-actions .btn svg { display: none; }
+  .app:has(.tut-card) .topbar > :empty:not(button) { display: none; }
+}
+@media (min-width: 641px) and (max-width: 920px) and (orientation: landscape) {
+  .app:has(.level-goal:not([hidden])) .main:not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(50px + env(safe-area-inset-bottom, 0px));
+  }
+  .main:has(> .tut-card:not([hidden])) {
+    flex-direction: row;
+    padding-bottom: var(--lesson-footer, 50px);
+  }
+  .main > .tut-card {
+    width: 26vw;
+    align-self: flex-start;
+    max-height: calc(100% - 12px);
+    padding: 8px 10px;
+  }
+  .main > .tut-card .tut-foot { grid-column: 1 / -1; grid-row: auto; }
+  .main > .tut-card .tut-body { max-height: 30dvh; }
+  .main:has(> .tut-card:not([hidden])) > .board-wrap {
+    height: 100%;
+    width: 0;
+    margin-right: 27vw;
+  }
+}
+@media (min-width: 921px) {
+  .main > .tut-card {
+    width: clamp(224px, 22vw, 330px);
+    left: 16px;
+    transform: none;
+    bottom: 86px;
+  }
+  .main > .tut-card .tut-foot { grid-column: 1 / -1; grid-row: auto; flex-direction: row; }
+}
+
+/* 手机关卡在 AI 操作键展开时，给任务说明留出单独一行。 */
+@media (max-width: 640px) {
+  .topbar:has(> .level-goal:not([hidden])):has([data-ref='pause']:not([hidden])) {
+    flex-wrap: wrap;
+    column-gap: 5px;
+    row-gap: 4px;
+    padding: 5px 7px;
+    height: auto;
+  }
+  .topbar:has([data-ref='pause']:not([hidden])) > .level-goal:not([hidden]) {
+    order: 5;
+    flex: 1 0 100% !important;
+    max-width: 100%;
+  }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions .btn svg { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) [data-act='settings'] { position: static; box-shadow: none; }
+}
+
+/* 同时显示视角、旋转、缩放和结束回合时，两组按钮不能互相覆盖。 */
+@media (max-width: 920px) {
+  .app:has(.angle-rot-btn:not([hidden])) { --angled-zoom-width: min(311px, calc(100vw - 116px)); }
+  .app:has(.angle-rot-btn:not([hidden])) .footer-main { padding-left: calc(var(--angled-zoom-width) + 12px); }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-bar { max-width: var(--angled-zoom-width); }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn {
+    flex: 1 1 auto;
+    min-width: 24px;
+    padding-inline: 2px;
+    justify-content: center;
+  }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: 46px; }
+  .app:has(.angle-rot-btn:not([hidden])) [data-act='zoom-fit'] { min-width: 30px; }
+}
+@media (max-width: 420px) {
+  .zoom-bar .angle-view-toggle:has(~ .angle-rot-btn:not([hidden])) [data-label],
+  .zoom-bar:has(.angle-rot-btn:not([hidden])) .idle-unit-dot { display: none; }
+  .app:has(.angle-rot-btn:not([hidden])) .footer-main .end-turn-btn {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 920px) {
+  .topbar:has(> .level-goal:not([hidden])) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .topbar:has(> .level-goal:not([hidden])) :is(.brand, .topbar-spacer),
+  .topbar:has(> .level-goal:not([hidden])) > :empty:not(button) { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) .turn-chip { padding-inline: 6px; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions { gap: 3px; margin-left: auto; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions .btn { padding-inline: 5px; min-height: 33px; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions [data-act='settings'] { gap: 0; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions [data-act='settings'] svg { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) {
+    width: 33px;
+    padding: 6px;
+    justify-content: center;
+  }
+  .app .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) svg {
+    display: inline-block;
+  }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) [data-label] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 761px) and (max-width: 920px) {
+  .battle-header:has(.level-goal:not([hidden])) .battle-status { gap: 6px; padding-inline: 7px; }
+  .battle-header:has(.level-goal:not([hidden])) .battle-status-stat > span { display: none; }
+  .battle-header:has(.level-goal:not([hidden])) .turn-chip { font-size: var(--fs-sm); }
+  .battle-header:has(.level-goal:not([hidden])) .topbar-actions .btn { font-size: var(--fs-sm); }
+  .battle-header:has(.level-goal:not([hidden])) .level-goal { min-width: 6em; flex: 1 1 auto; padding-inline: 4px; }
 }

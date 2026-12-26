@@ -700,7 +700,7 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
     return `守住 ${goal.untilTurn} 次行动`;
   }
   if (goal.kind === 'waxBelow') {
-    return `${goal.afterTurn} 次行动时，场上「增殖蜡像」少于 ${goal.max} 只`;
+    return `从第 ${goal.afterTurn} 回合起，场上增殖蜡像少于 ${goal.max} 只时获胜`;
   }
   if (goal.kind === 'gold') {
     if (me && goal.seat !== me) return `对方要攒到 ${goal.amount} 金币（别让它攒到）`;

@@ -215,11 +215,11 @@ export function run() {
    * 用源码断言而不是点 DOM：这几条接在 `main.ts` 的主循环里，
    * jsdom 里点棋盘点不出真实路径，而断线这件事一行正则就看得住。
    */
-  test('主循环在应用动作之前会记一笔（弓手在丘陵开火那种判定靠它）', () => {
+  test('主循环在动作成功后按动作前的地形记教学成绩，失败操作不计入', () => {
     const src = readFileSync('src/main.ts', 'utf8');
     /*
      * 找主循环里那段：`const before = state;` … `applyAction(state, action);`
-     * 中间必须有 `tutorialNote(action, before)`。
+     * 成功后用 before 记录开火时的地形，不能拿移动后的站位倒推。
      *
      * 断了会怎样：第 2 关结算永远说"弓手一次都没从丘陵上开火"
      * （空日志让"要求型"判定永远失败）；第 4 关反过来——
@@ -229,9 +229,10 @@ export function run() {
     assert.ok(at > 0, '主循环里应该还有 `const before = state;`');
     const applyAt = src.indexOf('applyAction(state, action)', at);
     assert.ok(applyAt > at, '这之后应该是 applyAction');
-    const gap = src.slice(at, applyAt);
-    assert.ok(gap.includes('tutorialNote(action, before)'),
-      '主循环里 applyAction 之前没有调 tutorialNote——玩家在棋盘上做的动作记不下来了');
+    const replaceAt = src.indexOf('state = result.state', applyAt);
+    const noteAt = src.indexOf('tutorialNote(action, before)', at);
+    assert.ok(noteAt > applyAt && noteAt < replaceAt, '成功后应使用旧盘面记录本次动作');
+    assert.match(src.slice(applyAt, noteAt), /if\s*\(!result\.ok\)[\s\S]*return false/, '失败操作必须先返回');
   });
 
   test('带引导的局，赢了之后也要记进度', () => {

@@ -42,12 +42,13 @@ export function createMatchReportFlow(deps: {
   const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render, chapterBack, chapterNext, campaignMeta } = deps;
 
   /**
-   * 「允许上传对局数据」这个开关本身。
+   * 「允许发送结算战报」这个开关本身。
    *
    * 默认关，存在本机：这是一次性的意愿，不该每打完一局都拿弹窗问一遍。
    * 但它只代表"允许"——真正的发送仍然要在结算卡上点一次按钮。
    */
-  const REPORT_OPT_KEY = 'warchess.report.optin';
+  // 旧版会从本机详细记录推断许可，不能沿用。
+  const REPORT_OPT_KEY = 'warchess.report.optin:v3';
   function loadReportOptIn(): boolean {
     try {
       return localStorage.getItem(REPORT_OPT_KEY) === '1';
@@ -56,15 +57,6 @@ export function createMatchReportFlow(deps: {
     }
   }
   let reportOptIn = loadReportOptIn();
-  /** 写回许可开关：开局勾了详细记录时用它，和结算卡里那个勾选框是同一份偏好 */
-  function saveReportOptIn(v: boolean): void {
-    reportOptIn = v;
-    try {
-      localStorage.setItem(REPORT_OPT_KEY, v ? '1' : '0');
-    } catch {
-      // 隐私模式写不进去：这一次有效，下次打开回到默认（关）
-    }
-  }
   /**
    * 结算卡上那次上传走到哪一步。
    *
@@ -187,7 +179,7 @@ export function createMatchReportFlow(deps: {
   async function sendMatchReport(): Promise<void> {
     if (!canShowReport()) return;
     if (!reportOptIn) {
-      toast('先勾上「允许上传对局数据」');
+      toast('先勾上「允许发送结算战报」');
       return;
     }
     const sent = finishedReport();
@@ -275,5 +267,5 @@ export function createMatchReportFlow(deps: {
     toast(`已导出 ${a.download}`);
   }
 
-  return { saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow };
+  return { reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow };
 }

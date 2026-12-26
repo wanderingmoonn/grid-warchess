@@ -38,6 +38,10 @@ export interface TitleOptions {
   onNew: () => void;
   /** 打开新手教程选关 */
   onTutorial: () => void;
+  onPickLesson?: () => void;
+  continueLesson?: boolean;
+  continueLabel?: string;
+  expeditionInProgress?: boolean;
   /** 远征搜掠入口（点它 = 打开「开始对局」并把左侧页签切到「远征」，不是旧的独立面板） */
   onRogue?: () => void;
   /** 第一次来（没打过一局、也没看过教程） */
@@ -50,6 +54,7 @@ export interface TitleOptions {
   onReplay: () => void;
   onExportSave?: () => void;
   onImportSave?: () => void;
+  onRestoreProgress?: () => void;
 }
 
 /**
@@ -165,16 +170,22 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
         <nav class="title-actions" aria-label="主菜单">
           ${(() => {
-            const tut = `<button class="title-btn" data-title="tutorial"><span>新手教程</span>${uiIcon('chevron')}</button>`;
+            const lesson = `<button class="title-btn" data-title="tutorial"><span>${opts.continueLesson ? '继续教学' : '新手教程'}</span>${uiIcon('chevron')}</button>`;
+            const tut = opts.onPickLesson && !opts.firstVisit
+              ? `<div class="title-lessons">${lesson}<button class="title-btn" data-title="lessons">选课</button></div>`
+              : lesson;
+            const resume = opts.continueLabel
+              ? `<button class="title-btn primary" data-title="continue"><span>继续</span><small></small>${uiIcon('chevron')}</button>`
+              : '';
             const neu = `<button class="title-btn" data-title="new"><span>开始对局</span>${uiIcon('chevron')}</button>`;
             const slotsBtn = `<button class="title-btn title-slots-btn" data-title="slots"><span>存档槽</span>${uiIcon('chevron')}</button>`;
             const mainPair = opts.firstVisit
               ? tut.replace('class="title-btn"', 'class="title-btn primary"') + neu
               : neu.replace('class="title-btn"', 'class="title-btn primary"') + tut;
-            return mainPair + slotsBtn;
+            return (resume ? resume + neu + tut : mainPair) + slotsBtn;
           })()}
           <button class="title-btn title-expedition" data-title="rogue">
-            <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>远征搜掠</span>${uiIcon('chevron')}
+            <i class="title-exp-ico" aria-hidden="true">${uiIcon('flag')}</i><span>${opts.expeditionInProgress ? '继续远征' : '远征搜掠'}</span>${uiIcon('chevron')}
           </button>
         </nav>
 
@@ -190,8 +201,9 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
             <div class="title-tools-menu">
               <button data-title="editor">兵种编辑器</button>
               <button data-title="replay" title="选一份对局数据（.json）逐帧回看">复盘</button>
-              <button data-title="export-save" title="把整份存档导出成一个码">导出存档</button>
-              <button data-title="import-save" title="粘贴整份存档码并合并">导入存档</button>
+              <button data-title="export-save" title="章节和远征进度，不含普通棋局">导出进度</button>
+              <button data-title="import-save" title="先预览，再合并章节与远征">导入进度</button>
+              ${opts.onRestoreProgress ? '<button data-title="restore-progress">恢复上次导入前进度</button>' : ''}
             </div>
           </details>
         </div>
@@ -277,7 +289,9 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     opts.onClose?.();
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && opts.hasSave && !doc.querySelector('.mbox-mask')) close();
+    if (e.key !== 'Escape' || !opts.hasSave || doc.querySelector('.mbox-mask, .modal-mask, .slots-mask')) return;
+    if (opts.continueLabel) opts.onContinue();
+    else close();
   };
   win.addEventListener('keydown', onKey);
 
@@ -290,10 +304,14 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         opts.onNew();
         break;
       case 'tutorial':
+        close();
         opts.onTutorial();
         break;
-      case 'continue':
+      case 'lessons':
         close();
+        opts.onPickLesson?.();
+        break;
+      case 'continue':
         opts.onContinue();
         break;
       case 'slots':
@@ -325,12 +343,17 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
       case 'export-save':
         opts.onExportSave?.();
         break;
+      case 'restore-progress':
+        opts.onRestoreProgress?.();
+        break;
       case 'import-save':
         opts.onImportSave?.();
         break;
     }
   });
 
+  const resumeLabel = layer.querySelector('[data-title="continue"] small');
+  if (resumeLabel) resumeLabel.textContent = opts.continueLabel ?? '';
   host.appendChild(layer);
   syncBgmTitle();
   layer.querySelector<HTMLButtonElement>('.title-btn.primary')?.focus();

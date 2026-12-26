@@ -6878,8 +6878,15 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     /*
      * 把某席位交给 AI 托管 `turns` 个「该席位的回合」（2026-12-17，收容第 2 关）。
      * 写 `s.aiControl[seat] = true`（isAiSide 会读它 → main 的 runAiLoop 会自动走这一方）；
-     * 倒计时记在 `s.aiAutoTurns[seat]`，每次轮到该席位时 -1，到 0 收回。
+     * 倒计时记在 `s.aiAutoTurns[seat]`，该席位每完成一轮才扣 1，到 0 收回。
      */
+    if (s.levelState?.historic?.waxAtHandover === undefined &&
+        isPlayerSeatInChallenge(s, act.seat) &&
+        activeChallengesOf(s).some(c => c.check?.kind === 'waxHandover')) {
+      const waxAtHandover = s.units.filter(u => u.type === 'wax-effigy' && u.hp > 0).length;
+      const ls = s.levelState ?? { fired: [] };
+      s.levelState = { ...ls, historic: { ...ls.historic, waxAtHandover } };
+    }
     s.aiControl = { ...(s.aiControl ?? {}), [act.seat]: true };
     s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [act.seat]: act.turns };
     return;
@@ -8086,6 +8093,11 @@ function debitCityWall(s: GameState, city: City, damage: number, source: Unit | 
   const dealt = Math.min(Math.max(0, city.hp), Math.max(0, Math.round(damage)));
   if (dealt <= 0) return 0;
   debitHealth(city, dealt);
+  const ls = s.levelState;
+  const wall = ls?.historic?.defendedCity;
+  if (ls && wall?.id === city.id && city.hp < wall.lowest) {
+    s.levelState = { ...ls, historic: { ...ls.historic, defendedCity: { ...wall, lowest: city.hp } } };
+  }
   recordDamage(city, dealt, source, kind);
   const name = source ? (unitInSightOf(s, city.owner, source) ? utype(s, source.type).name : '视野外的一击') : '区域伤害';
   pushLog(s, city.owner, `${name} 命中 ${cityName(city)}，城墙损失 ${dealt} 点耐久`);
@@ -10441,7 +10453,7 @@ function runTurnStart(s: GameState, u: Unit, p: PlayerId, from: number, to: numb
 }
 
 /**
- * 关卡事件 `aiControl` 的倒计时（2026-12-17）：进入 `p` 的回合时，若 `aiAutoTurns[p]` 有值就 -1，
+ * 关卡事件 `aiControl` 的倒计时（2026-12-17）：完成 `p` 的回合后，若 `aiAutoTurns[p]` 有值就 -1，
  * 到 0 时把 `aiControl[p]` 收回（交给玩家操作）。`aiControl` 全空就删掉这个字段。
  */
 function tickAiAutoTurns(s: GameState, p: PlayerId): void {
@@ -10610,11 +10622,8 @@ function doEndTurn(s: GameState): ActionResult {
   // 新回合开始，所有单位的反击次数重置 + 行动力满血（见 grantTurnTo）
   grantTurnTo(s, nextPlayer);
   advanceConstruction(s, nextPlayer);
-  /*
-   * 关卡事件「aiControl」倒计时（2026-12-17）：轮到 nextPlayer 时 -1，
-   * 到 0 就自动收回这一席的 AI 托管（`isAiSide` 回到真人可操作）。
-   */
-  tickAiAutoTurns(s, nextPlayer);
+  // 在交棒前扣掉刚刚完成的一轮，避免托管 1 轮时还没出手就被收回。
+  tickAiAutoTurns(s, prevPlayer);
 
   for (const u of s.units) {
     if (u.owner !== nextPlayer) continue;

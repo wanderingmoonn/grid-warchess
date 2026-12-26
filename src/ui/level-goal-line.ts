@@ -1,3 +1,4 @@
+import { captureStep, openingObjective } from '../core/level-objective.ts';
 import { goalText, type LevelDef } from '../core/level.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
 import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/musou/rules.ts';
@@ -47,6 +48,7 @@ export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
 /** 顶栏宽度有限。波次常驻，勾选的挑战另占一行，可点击查看完整条件。 */
 export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   const goals = s.config.level?.goals;
+  const objective = openingObjective(s.config.level, me);
   const segments: string[] = [];
   const defense = musouDefenseInfo(s.config.level, me, !!s.levelState?.musouRoster);
   let goalSummary: string | undefined;
@@ -74,13 +76,29 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
       details.push(bonusLine + '。主动击杀新募民兵后可继续攻击。');
     }
     segments.push(parts.join(' · '));
+  } else if (objective) {
+    const capture = s.config.level?.guide === 'basics' ? captureStep(s, me) : null;
+    segments.push(`目标：${capture?.instruction ?? objective}`);
+    if (capture) goalSummary = capture.summary;
+    else if (s.config.level?.id === 'level:main-ford' || s.config.level?.guide === 'crossing') goalSummary = '全歼敌军 · 保住弓手';
+    else if (s.config.level?.id === 'level:containment-02-wax') {
+      const turns = s.aiAutoTurns?.[me];
+      const goal = goals?.[0];
+      const limit = goal?.kind === 'waxBelow' ? goal.max : undefined;
+      const count = s.units.filter(u => u.type === 'wax-effigy' && u.hp > 0).length;
+      if (limit !== undefined) {
+        const phase = turns ? `值守剩 ${turns} 轮` : goal?.kind === 'waxBelow' && s.turn >= goal.afterTurn ? '值守结束' : '交接前';
+        goalSummary = `${phase} · 蜡像 ${count} 只`;
+        segments.push(`场上 ${count} 只 · 值守结束后须少于 ${limit} 只`);
+      }
+    }
   } else if (goals && goals.length > 0) {
     const parts = goals.map((g) => {
       if (g.kind === 'survive') {
-        const left = Math.max(0, g.untilTurn - s.turn + 1);
+        const left = Math.max(0, g.untilTurn - s.turn);
         // 我要去拆的那座城，不说"守住"
-        if (g.seat !== me) return `${g.untilTurn} 次行动内解决对方（还剩 ${left}）`;
-        return `守住 ${g.untilTurn} 次行动（还剩 ${left}）`;
+        if (g.seat !== me) return `第 ${g.untilTurn} 回合前解决对方（还剩 ${left}）`;
+        return `守到第 ${g.untilTurn} 回合（还剩 ${left}）`;
       }
       return goalText(g, me);
     });
@@ -89,8 +107,8 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   const chalEvals = evaluateChallenges(s, me);
   if (chalEvals.length > 0) {
     if (!defense) {
-      goalSummary = segments[0] || '通关目标';
-      details.push(segments[0] || '赢得本场对局');
+      goalSummary ??= segments[0] || '通关目标';
+      details.push(segments.join(' · ') || '赢得本场对局');
     }
     details.push('困难挑战 · 获胜后，每达成一项获得一颗星');
     const cParts = chalEvals.map((c) => {

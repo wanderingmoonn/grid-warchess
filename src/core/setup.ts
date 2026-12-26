@@ -41,6 +41,7 @@ import {
   challengeOpeningGold,
   isBridgeToShallowActive,
   isPlayerSeatInChallenge,
+  primaryPlayerSeatOfLevel,
   supportsLevelChallenges,
 } from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew, outcomeOfConfig } from './rules.ts';
@@ -1468,6 +1469,14 @@ export function createMatch(
         open: true,
         system: true,
       });
+    }
+    if (state.config.level && activeChallenges.some(c => c.check?.kind === 'holdHalfWall')) {
+      const owner = primaryPlayerSeatOfLevel(state.config.level);
+      const city = state.cities.find(c => c.owner === owner && !c.ruined);
+      if (city) {
+        const ls = state.levelState ??= { fired: [] };
+        ls.historic = { ...ls.historic, defendedCity: { id: city.id, owner, initial: city.hp, lowest: city.hp } };
+      }
     }
     state.log.push({
       turn: 1,

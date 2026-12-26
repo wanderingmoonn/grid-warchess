@@ -9370,7 +9370,8 @@ check('结算卡：对局数据默认不上传，勾上才给传', () => {
   st.players.A.name = '阿甲';
   st.players.B.name = '阿乙';
 
-  const w = bootWith(st);
+  st.config.recordDetail = true;
+  const w = bootWith(st, '?loadSave=1', win => win.localStorage.setItem('warchess.report.optin', '1'));
   const d = w.document;
   const card = d.querySelector('.report-card');
   assert.ok(card, '打完了就该出现「这局的数据要不要捐出来」');
@@ -9393,9 +9394,11 @@ check('结算卡：对局数据默认不上传，勾上才给传', () => {
 
   // 勾上：这个意愿要记住，按钮跟着活
   box!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  assert.equal(w.localStorage.getItem('warchess.report.optin'), '1', '勾选状态应该存到本机，别每局都问一遍');
+  assert.equal(w.localStorage.getItem('warchess.report.optin:v3'), '1', '勾选状态应该存到本机，别每局都问一遍');
   const after = d.querySelector('[data-act="report-upload"]') as HTMLButtonElement | null;
   assert.equal(after?.disabled, false, '勾了就该能点上传');
+  assert.equal(w.localStorage.getItem('warchess.diagnostics.optin:v1'), null);
+  w.close();
 });
 
 await checkAsync('结算卡：上一局上传返回后，当前对局仍可独立上传', async () => {
@@ -9405,10 +9408,13 @@ await checkAsync('结算卡：上一局上传返回后，当前对局仍可独�
   current.winner = 'B';
   const requests: Array<{ seed: number; finish: () => void }> = [];
   const w = bootWith(previous, '?loadSave=1', (win) => {
-    win.localStorage.setItem('warchess.report.optin', '1');
+    win.localStorage.setItem('warchess.report.optin:v3', '1');
     win.fetch = async (url, init) => {
       assert.equal(String(url), '/api/db/warchess_reports/insert');
       const { rows } = JSON.parse(String(init?.body));
+      assert.equal(init?.credentials, 'omit');
+      assert.equal(init?.referrerPolicy, 'no-referrer');
+      for (const field of ['config', 'actions', 'aiTrace', 'initial']) assert.ok(!(field in rows[0].payload));
       return new Promise((resolve) => requests.push({
         seed: rows[0].seed,
         finish: () => resolve(new Response('{"data":null}')),
@@ -9549,6 +9555,48 @@ check('反馈：对局打到一半也能拍下现场（不必等打完）', () =
   assert.equal(d.querySelector('.feedback-modal'), null, '关闭要把面板收干净');
 });
 
+
+await checkAsync('完整反馈须先预览，可返回修改，只发送确认的快照，且不改变两项上传偏好', async () => {
+  const st = createMatch(DEFAULT_CONFIG, 1842);
+  st.players.A.name = '仅限反馈的名字';
+  const inserts: string[] = [];
+  const w = bootWith(st, '?loadSave=1', win => {
+    win.fetch = async (path, init) => {
+      if (String(path).endsWith('/warchess_snapshots/insert')) inserts.push(String(init?.body));
+      return new Response('{"data":[{"id":1}]}');
+    };
+  });
+  const find = (q: string) => w.document.querySelector<HTMLElement>(q)!;
+  const act = (value: string) => find('[data-act="' + value + '"]').click();
+  try {
+    act('settings');
+    const toggle = find('[data-field="auto-diagnostic"]') as HTMLInputElement;
+    assert.equal(toggle.checked, false);
+    toggle.click();
+    assert.equal(w.localStorage.getItem('warchess.diagnostics.optin:v1'), '1');
+    assert.equal(w.localStorage.getItem('warchess.report.optin:v3'), null);
+    toggle.click();
+    act('feedback');
+    act('upload');
+    assert.ok(find('[data-field="snapshot-preview"]'));
+    act('edit');
+    assert.equal(inserts.length, 0);
+    const note = find('[data-field="note"]') as HTMLTextAreaElement;
+    note.value = '修改后';
+    note.dispatchEvent(new w.Event('input', { bubbles: true }));
+    act('upload');
+    const snapshot = JSON.parse((find('[data-field="snapshot-preview"]') as HTMLTextAreaElement).value);
+    assert.equal(snapshot.note, note.value);
+    assert.equal(snapshot.state.players.A.name, st.players.A.name);
+    assert.ok(!snapshot.env && !snapshot.timeline);
+    assert.equal(inserts.length, 0);
+    act('send-snapshot');
+    assert.ok(await until(() => inserts.length === 1));
+    assert.deepEqual(JSON.parse(inserts[0]!).rows[0].payload, snapshot);
+    assert.equal(w.localStorage.getItem('warchess.diagnostics.optin:v1'), null);
+    assert.equal(w.localStorage.getItem('warchess.report.optin:v3'), null);
+  } finally { w.close(); }
+});
 
 console.log('\n选卡模式');
 
@@ -10935,7 +10983,7 @@ await checkAsync('只有动过的局，进关时才提醒"会替换"', async () 
    * 从 `result.config` 变成了 `config`，这里跟着改匹配串。
    * 断言的意思没变：`const replacing = matchTouched` 必须出现在它前面。
    */
-  const replaceCall = src.indexOf('replaceMatchState(createMatch(config, seed');
+  const replaceCall = src.indexOf('replaceMatchState(', src.indexOf('function launchMatch('));
   assert.ok(replaceCall > 0, '应该找得到开局时那次 replaceMatchState');
   const guard = src.slice(Math.max(0, replaceCall - 1200), replaceCall);
   assert.ok(guard.includes('const replacing = matchTouched'),
@@ -11066,62 +11114,42 @@ await checkAsync('开局窗口的「取消」回主界面，不动原来那局',
   assert.ok(d.querySelector('.title-screen'), '应该回到主界面（不是露出背后那一局）');
 });
 
-await checkAsync('首页「新手教程」跳去关卡页的新手章（不再弹选关窗）', async () => {
-  /*
-   * 2026-12-05 步 5：首页的教程入口改了。
-   *
-   * 以前点它弹一个窗列出 1/2/3/4，点哪个打哪个——没有先后、不记进度，
-   * 第 4 关随时能点。现在直接去「关卡」页的新手章，那里有路线图和解锁顺序。
-   *
-   * 这条盯的是**入口去了哪**：不再是选关弹窗，而是面板 + 关卡栏 + 新手章。
-   */
+await checkAsync('新档直接进入第一课，打开或关闭面板不会消耗首次教学或覆盖棋局', async () => {
   const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
-    url: 'http://localhost/?loadSave=1',
-    pretendToBeVisual: true,
-    runScripts: 'outside-only',
+    url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only',
   }).window;
-  if (!w.structuredClone) {
-    (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
-  }
-  w.eval(code);
-  const d = w.document;
-
-  const entry = d.querySelector<HTMLElement>('[data-title="tutorial"]');
-  assert.ok(entry, '首页要有「新手教程」入口');
-  entry!.click();
-  /*
-   * 开局面板是**动态 import** 的（首屏不下载它）。点完之后要等它到货，
-   * `setTimeout(0)` 不够——那条路径是 import().then()，至少一个微任务 + 一次宏任务。
-   */
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-  // 面板要打开，并且停在关卡栏
-  assert.ok(d.querySelector('.start-panel'), '点了教程应该打开开局面板');
-  assert.equal(d.querySelector('.tutorial-picker'), null, '不该再弹选关窗');
-  assert.ok(d.querySelector('[data-tab="levels"].active'), '应该停在「关卡」栏');
-  // 新手教学那一章在，四个节点都在
-  const chapter = d.querySelector('[data-chapter="tutorial"]');
-  assert.ok(chapter, '关卡栏里应该有新手教学这一章');
-  // 2026-12-05 定稿 4 关：「别硬拼」搬去主线了，新手章从 5 关变 4 关
-  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 4, '新手章应该有 4 个节点');
-
-  // 首页这时候**还在**——只是打开了面板，还没开局（取消的话要能回首页）
-  assert.ok(d.querySelector('.title-screen'), '只是打开面板时不该把首页关掉');
-
-  /*
-   * 开一局：首页必须消失（2026-12-05 修）。
-   * 以前这里没关，从首页进来开局会出现"棋盘和引导卡都在、首页盖在上面"。
-   */
-  chapter!.querySelector<HTMLElement>('.chapter-node.is-open')!.click();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  d.querySelector<HTMLElement>('[data-act="confirm-level"]')!.click();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  d.querySelector<HTMLElement>('.picker-card [data-act="start"]')!.click();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  assert.equal(d.querySelector('.title-screen'), null, '开局之后首页必须撤掉');
-  assert.ok(d.querySelector('.tut-card'), '开的是教学关，引导卡要挂上');
+  try {
+    if (!w.structuredClone) Object.assign(w, { structuredClone });
+    w.eval(code);
+    const d = w.document;
+    d.querySelector<HTMLElement>('[data-title="tutorial"]')!.click();
+    await tick();
+    assert.equal(d.querySelector('.start-panel, .title-screen, .context-tip, .campaign-briefing'), null);
+    assert.ok(d.querySelector('.tut-card'));
+    assert.equal(w.localStorage.getItem('warchess:tutorial-seen:v1'), null);
+    assert.equal(w.localStorage.getItem(`${MATCH_KEY}:slot:0`), null);
+    d.querySelector<HTMLElement>('[data-tut="skip"]')!.click();
+    await tick();
+    await tick();
+    assert.ok(d.querySelector('.start-panel [data-tab="levels"].active'));
+    assert.ok(w.localStorage.getItem('warchess:tutorial-seen:v1'));
+    d.querySelector<HTMLElement>('[data-act="cancel"]')!.click();
+    await tick();
+    assert.ok(d.querySelector('[data-title="lessons"]'));
+    d.querySelector<HTMLElement>('[data-title="lessons"]')!.click();
+    await tick();
+    await tick();
+    const button = d.querySelector<HTMLButtonElement>('.start-foot [data-act="start"]')!;
+    assert.ok(button.disabled);
+    button.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.ok(d.querySelector('.start-panel'));
+    d.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open')!.click();
+    d.querySelector<HTMLElement>('[data-act="confirm-level"]')!.click();
+    d.querySelector<HTMLElement>('.picker-card [data-act="start"]')!.click();
+    await tick();
+    assert.ok(d.querySelector('.tut-card'));
+    assert.equal(d.querySelector('.title-screen, .campaign-briefing'), null);
+  } finally { w.close(); }
 });
 
 check('新手教程：第三步只放行「走完能贴着对手」的格子', () => {
@@ -11225,7 +11253,7 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
 
   const card = doc.querySelector<HTMLElement>('.tut-card');
   assert.ok(card, '卡片要挂上');
-  assert.ok((card.textContent ?? '').includes('赢的条件'), '第一步先讲胜利条件（破城，不是杀光）');
+  assert.ok(card.querySelector('.tut-body')?.textContent?.includes(state.config.level!.brief!), '首课引导和关卡目标保持一致');
   assert.equal(tutorialStep(), 'goal');
   // 讲解页棋盘不许动：没点「继续」就能走棋的话，兵先走偏，后面几步全对不上
   assert.equal(tutorialBlocking(), true, '讲解页要拦住所有动作');
@@ -12719,7 +12747,10 @@ await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始�
   assert.equal(doc.querySelectorAll('.modal-mask').length, 1, '只该有一层面板');
   click('[data-tab="levels"]');
   // 关卡页点「开始对局」＝一局自由配置的普通对局
-  click('[data-act="start"]');
+  assert.ok(doc.querySelector<HTMLButtonElement>('.start-foot [data-act="start"]')?.disabled);
+  click('[data-level="level:main-ford"]');
+  click('[data-act="confirm-level"]');
+  click('.picker-card [data-act="start"]');
   await wait(150);
   assert.equal(stored(), 'levels', '从关卡栏开局之后，落点该被记成关卡栏');
 
@@ -13892,8 +13923,10 @@ check('开局后顶栏常驻一行关卡目标', () => {
   assert.ok(goal, '顶栏应该有目标那一块');
   assert.ok(!goal!.hidden, '关卡局里这块不能藏着');
   const text = goal!.textContent ?? '';
-  assert.ok(text.includes('守住 30 次行动'), `要写出守多久，实际：${text}`);
-  assert.ok(text.includes('还剩'), `要写出还剩几次，实际：${text}`);
+  const survive = levelById('level:lone-city')?.goals?.find(g => g.kind === 'survive');
+  assert.ok(survive?.kind === 'survive');
+  const counts = text.match(/\d+/g)?.map(Number);
+  assert.deepEqual(counts, [survive.untilTurn, survive.untilTurn - 1], '开局已经到第一回合，剩余数应与判胜回合一致');
 });
 
 // 换回自由对局再开一局，顶栏那块应该收起来
@@ -16128,14 +16161,14 @@ check('首页沙盘：没有对局时显示示意，启动占位局不落盘', (
   }
 });
 
-await checkAsync('首页续局：存档槽直接铺在首页主按钮列下面，点槽 0 的「继续」回到同一局', async () => {
+await checkAsync('首页续局：直接入口和选槽并存，点槽 0 的「继续」回到同一局', async () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261121, {});
   st.tiles[0]!.terrain = 'mountain';
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
     // 2026-12-21 用户：首页不直接铺槽列表，主菜单有「存档槽」按钮，点开弹窗
-    assert.equal(home.querySelector('[data-title="continue"]'), null, '首页不该再有「继续上一局」按钮');
+    assert.ok(home.querySelector('[data-title="continue"]'), '可恢复的本机对局应有直接入口');
     assert.equal(home.querySelector('[data-title="ui-layout"]'), null);
     assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), JSON.stringify(st));
     assert.equal(home.querySelector('.title-slots'), null, '存档槽不占首页区域');
@@ -16183,7 +16216,9 @@ await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前�
       new fresh.MouseEvent('click', { bubbles: true }),
     );
     assert.ok(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), '槽 2 应已写入');
-    assert.ok(readMatchRecord(fresh.localStorage, `${MATCH_KEY}:slot:2`), '槽 2 能读回来');
+    const copied = readMatchRecord(fresh.localStorage, `${MATCH_KEY}:slot:2`);
+    assert.equal(copied?.seed, st.seed, '从首页另存应复制真实存档，不能保存展示棋盘');
+    assert.equal(copied?.tiles[0]?.terrain, st.tiles[0]?.terrain);
     assert.ok(panel()!.querySelector('[data-slot="2"] [data-act="slot-export"]'), '槽 2 现在有导出入口');
 
     // 给槽 2 起个名：起名后槽那一行显示这个名字，并且存进清单里

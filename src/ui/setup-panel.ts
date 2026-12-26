@@ -14,6 +14,7 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
+import { openingObjective } from '../core/level-objective.ts';
 import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-economy.ts';
 import { isBetaChannel, isExpansionHidden } from '../core/channel.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
@@ -685,6 +686,10 @@ export function openSetupPanel(
      * 和"人数 / 对手 / 时代"这些一屏就放得下的开关不是一类东西。
      */
     let tab: SetupTab = opts.tab ?? loadLastTab() ?? 'battle';
+    // 开面板不等于选中上局那关。定向选课和战役页都不能沿用之前的关卡。
+    if (tab === 'battle' || opts.chapter === 'tutorial' || (tab === 'levels' && !nodeOfLevel(CHAPTERS, config.level?.id))) {
+      Object.assign(config, applyLevelToConfig(config, null));
+    }
     let advancedOpen = false;
     let appliedPreset: { id: string; settings: string } | undefined;
     /*
@@ -931,8 +936,13 @@ export function openSetupPanel(
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
-      const mySeat = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount)
+      const mySeat = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, playerCount)
         .find((p) => !(config.aiSeats ?? []).includes(p)) ?? 'A';
+      const objective = openingObjective(config.level, mySeat);
+      const seatLabel: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+      const controls = config.level?.guide ? '你指挥红方，蓝方按教学步骤行动'
+        : (config.aiSeats ?? []).length ? `${(config.aiSeats ?? []).map(p => seatLabel[p] ?? p).join('、')}由电脑操作`
+        : '本地轮流操作';
       const openingGold = (era: number) => challengeOpeningGold(
         config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), challengePlayerLimits({ config }).goldPct,
       );
@@ -1491,7 +1501,7 @@ export function openSetupPanel(
        * 会选的；三家四家局的组合太多（八种），列成档位等于让人在菜单里做题，
        * 所以改成**每一席一个开关**，点一下翻转。
        */
-      const seatLabel: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+
       const aiSeatSet = new Set<string>(config.aiSeats ?? []);
       const multiSeatChips = ['A', 'B', 'C', 'D']
         .slice(0, playerCount)
@@ -1783,7 +1793,7 @@ export function openSetupPanel(
                 <input type="checkbox" data-field="record" ${config.recordDetail ? 'checked' : ''} />
                 <span class="expansion-body">
                   <b>记录这局的详细数据</b>
-                  <span>本机记录动作与统计，供复盘。不含玩家名与房间码；上传需另行确认。</span>
+                  <span>本机记录动作与统计，供复盘。发送结算摘要需另行同意。</span>
                 </span>
               </label>
             </section>
@@ -1991,7 +2001,7 @@ export function openSetupPanel(
               <div class="field-hint">
                 ${config.level.map.w}×${config.level.map.h} ·
                 ${config.level.seats?.count ?? 2} 家 ·
-                ${(config.level.seats?.ai ?? []).length === 0 ? '全是真人' : `电脑操作：${(config.level.seats?.ai ?? []).map((p) => seatLabel[p] ?? p).join('、')}`} ·
+                ${esc(controls)} ·
                 地图由关卡自带，不能换
               </div>
               ${
@@ -2010,7 +2020,7 @@ export function openSetupPanel(
                         (config.level.expansions.forbid ?? []).length > 0
                           ? `禁用 ${(config.level.expansions.forbid ?? []).map(nameOf).join('、')}`
                           : ''
-                      }（在「战役」页可以看到具体是哪几个）
+                      }（详见「扩展配置」）
                      </div>`
                   : ''
               }
@@ -2060,18 +2070,7 @@ export function openSetupPanel(
               }
               ${
                 (config.level.goals ?? []).length > 0
-                  ? `<div class="field-hint"><b>胜利条件：</b>${(config.level.goals ?? [])
-                      /*
-                       * 每条目标都标上"这是谁的目标"。
-                       *
-                       * 不标的话，一眼看过去全是命令句——"守住 15 次行动"明明是敌方的
-                       * 目标（他撑住就赢），写在玩家眼前像是在让他去守。进攻关里尤其误导。
-                       */
-                      .map((g) => {
-                        const seat = g.seat;
-                        return `${seatLabel[seat] ?? seat}：${goalText(g)}`;
-                      })
-                      .join('；')}。没达成就算这一局还没打完；城丢了、兵打光了，照普通规则判输。</div>`
+                  ? `<div class="field-hint"><b>胜利条件</b> ${esc(objective ?? (config.level.goals ?? []).map(g => (seatLabel[g.seat] ?? g.seat) + '：' + goalText(g, g.seat)).join(' · '))}</div>`
                   : ''
               }
             </section>`
@@ -2667,9 +2666,7 @@ export function openSetupPanel(
         `${eraDef(config.startEra).name}（开局 ${openingGold(config.startEra)} 金）`,
         `${config.level?.map.w}×${config.level?.map.h}`,
         `你执${seatLabel[mySeat] ?? mySeat}`,
-        (config.aiSeats ?? []).length > 0
-          ? `${(config.aiSeats ?? []).map((p) => seatLabel[p] ?? p).join('、')}由电脑操作`
-          : '全部真人',
+        controls,
       ]
         .filter(Boolean)
         .join(' · ');
@@ -2783,7 +2780,7 @@ export function openSetupPanel(
       const briefingView = `
             <section class="field level-brief">
               <div class="level-brief-name">${esc(config.level?.name ?? '')}</div>
-              <div class="field-hint">${esc(config.level?.brief ?? '')}</div>
+              ${!objective || objective !== config.level?.brief ? `<div class="field-hint">${esc(config.level?.brief ?? '')}</div>` : ''}
               ${config.level?.musou ? '<button type="button" class="btn btn-sm" data-act="musou-guide">无双玩法引导</button>' : ''}
               ${!defense && config.level?.musou && config.level.musou.evolution !== 'legacy'
                 ? '<div class="field-hint">无双模式下，击杀敌军可获得金币。选中守军查看进化树，同一处分叉只能选一条路线。</div>' : ''}
@@ -2802,6 +2799,9 @@ export function openSetupPanel(
               </div>
               <div class="field-hint">城市不产金，守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
             </section>`
+                : objective
+                ? `<section class="field"><div class="field-label">胜利条件</div>
+                   <div class="level-goal-lines"><div class="is-mine"><b>你</b>${esc(objective)}</div></div></section>`
                 : (config.level?.goals ?? []).length > 0
                 ? `<section class="field">
               <div class="field-label">目标</div>
@@ -2809,7 +2809,7 @@ export function openSetupPanel(
                 .map((g) => {
                   const seat = g.seat;
                   const mine = seat === mySeat;
-                  return `<div class="${mine ? 'is-mine' : ''}"><b>${seatLabel[seat] ?? seat}</b>${goalText(g)}</div>`;
+                  return `<div class="${mine ? 'is-mine' : ''}"><b>${seatLabel[seat] ?? seat}</b>${esc(goalText(g, seat))}</div>`;
                 })
                 .join('')}</div>
             </section>`
@@ -2841,7 +2841,7 @@ export function openSetupPanel(
               <div class="field-label">换扩展重打 <span class="field-hint">可选，会改变难度</span></div>
               <button type="button" class="exp-entry" data-act="configure-packs">
                 <span class="exp-entry-main">${extraPacks.length > 0 ? `${extraPacks.length} 个额外扩展在生效` : '没有额外扩展'}</span>
-                <span class="exp-entry-sub">${extraPacks.length > 0 ? extraPacks.map((id) => expansionById(id)?.name ?? id).join('、') : '点开挑'}</span>
+                <span class="exp-entry-sub">${extraPacks.length > 0 ? extraPacks.map(id => esc(nameOf(id) === id ? '自定义扩展' : nameOf(id))).join('、') : '点开挑'}</span>
                 <span class="exp-entry-arrow">▸</span>
               </button>
             </section>`;
@@ -2910,7 +2910,8 @@ export function openSetupPanel(
 
 
       const { w: width, h: height } = config.level?.map ?? config.fixedMap ?? { w: config.size, h: config.size };
-      const summary = `${config.level ? `关卡「${esc(config.level.name)}」 · ` : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
+      const needsLevel = tab === 'levels' && !config.level;
+      const summary = needsLevel ? '请先选择一个已解锁的关卡' : `${config.level ? `关卡「${esc(config.level.name)}」 · ` : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
         (config.playerCount ?? 2) > 2 ? `${config.playerCount} 人 · ` : ''
       }${config.level ? '关卡地图' : config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}`;
 
@@ -2983,7 +2984,7 @@ export function openSetupPanel(
                        ${
                          config.level
                            ? `<button class="btn btn-primary" data-act="confirm-level">确定</button>`
-                           : `<button class="btn btn-primary" data-act="start">开始对局</button>`
+                           : `<button class="btn btn-primary" data-act="start" ${needsLevel ? 'disabled' : ''}>开始对局</button>`
                        }
                      </div>
                    </div>`
@@ -3495,7 +3496,7 @@ export function openSetupPanel(
          * 清空走 `applyLevelToConfig(config, null)`，和原来那个按钮同一条路：
          * 关卡带进来的地图、兵力、时代都由它统一还原，不在这里手写第二份。
          */
-        if (next === 'battle') {
+        if (next === 'battle' || ((next === 'levels' || next === 'editor') && tab !== 'expansions')) {
           Object.assign(config, applyLevelToConfig(config, null));
           briefOpen = false;
         }
@@ -3911,6 +3912,9 @@ export function openSetupPanel(
       const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'musou-guide') { openModeGuide('musou'); return; }
       if (act === 'cancel') close(null);
+      if ((act === 'start' || act === 'confirm-level') &&
+          (!alive || (tab === 'levels' && !config.level) || tab === 'expansions' || tab === 'expedition' ||
+           (tab === 'battle' && config.level) || (act === 'confirm-level' && !config.level))) return;
       if (act === 'start' && !config.level && !config.fixedMap) {
         const field = mask.querySelector<HTMLInputElement>('[data-field="battle-seed"]');
         if (field && !field.checkValidity()) {

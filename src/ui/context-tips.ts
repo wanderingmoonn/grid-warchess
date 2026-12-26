@@ -94,6 +94,11 @@ function pickTipForState(state: GameState, me: PlayerId | null, idleCount: numbe
 let activeTipId: string | null = null;
 let activeEl: HTMLElement | null = null;
 
+export function hideContextTip(): void {
+  activeEl?.remove();
+  activeEl = null;
+}
+
 export function maybeShowContextTip(opts: {
   state: GameState;
   me: PlayerId | null;

@@ -406,7 +406,7 @@ export interface PanelInput {
 }
 
 export interface PanelReport {
-  /** 「允许上传对局数据」这个开关本身，存在本机、跨对局保留 */
+  /** 「允许发送结算战报」这个开关本身，存在本机、跨对局保留 */
   optedIn: boolean;
   status: 'idle' | 'sending' | 'done' | 'failed';
   /** 上传结果的具体结论，原样显示——不要只说"出错了" */
@@ -1164,7 +1164,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                        : '观战中 · 只能看'
                      : quit
                        ? '你已认输 · 只能看'
-                       : escapeHtml(input.roomStatus ?? '等待对方行动中')
+                       : s.winner ? '对局已结束' : escapeHtml(input.roomStatus ?? '等待对方行动中')
                }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
              </button>`;
             })()
@@ -1312,12 +1312,12 @@ function renderReport(s: GameState, info: PanelInput['report']): string {
         : ''
     }
     <div class="hint report-privacy">
-      不含玩家名、房间码、操作流水。会上传一个<b>随机浏览器代号</b>（只用于限流和去重，
-      不关联任何账号）。提交后<b>无法单独撤回</b>——系统不知道哪条是你的。
+      发送上面的对局统计、版本、可用的回合汇总、测试批次和用于去重的随机浏览器代号。
+      不含玩家名、房间码、棋盘坐标和逐步动作，不关联任何账号。发送后无法单独撤回。复制或下载的本机复盘文件可包含动作和地图配置。
     </div>
     <label class="report-opt">
       <input type="checkbox" data-act="report-opt" ${info.optedIn ? 'checked' : ''} />
-      <span>允许上传对局数据（存在本机，随时可以取消）</span>
+      <span>允许发送结算战报（仍需手动点上传，与自动诊断独立）</span>
     </label>
     <div class="report-actions">
       <button class="btn btn-sm btn-primary" data-act="report-upload" ${canSend ? '' : 'disabled'}>${
@@ -1908,7 +1908,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   if (spectator) {
     status.push('观战中 · 仅查看');
   } else if (mine) {
-    if (!myTurn) status.push('等待本方回合');
+    if (s.winner) status.push('对局已结束');
+    else if (!myTurn) status.push('等待本方回合');
     else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
     else {
       status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
@@ -3554,6 +3555,7 @@ export interface TopbarState {
   currentName: string;
   /** 当前行动方是不是 AI 在走 */
   aiCurrent: boolean;
+  timedControl?: boolean;
   /** AI 的档位显示名：'初级 AI' / '高级 AI'。顶栏只有一小块地方，别写全句 */
   aiLevelName: string;
   /** 是否有任一方交给 AI（有才显示暂停/速度） */
@@ -3675,6 +3677,7 @@ function challengeChip(c: ChallengeEvalResult): string {
   const met = !failed && (c.status === 'pass' || m?.met);
   const mark = failed ? '✗ ' : met ? '✓ ' : '';
   const stat = !m ? c.progressText || '获胜得星'
+    : m.floor !== undefined ? m.label + ' ' + m.value + ' · 底线 ' + m.floor
     : m.remaining ? m.label + ' ' + m.value + ' 回合'
     : m.label + ' ' + m.value + '/' + m.goal + (m.best === undefined ? '' : ' 杀');
   const ratio = m ? Math.min(1, Math.max(0, m.value / Math.max(1, m.goal))) : 0;
@@ -3692,6 +3695,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.current,
     s.currentName,
     s.aiCurrent ? 1 : 0,
+    s.timedControl ? 1 : 0,
     s.aiLevelName,
     s.aiAny ? 1 : 0,
     s.paused ? 1 : 0,
@@ -3758,6 +3762,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     const text = s.goalLine ?? '';
     goal.hidden = text === '';
     goal.title = s.goalDetails || text;
+    goal.setAttribute('aria-label', goal.title);
     goal.textContent = s.goalSummary || text;
     /*
      * 目标提醒：`goalAlert` 为 true 时给 chip 加 `is-alert`（shell.css 里做高亮闪烁），
@@ -3794,7 +3799,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (ai) {
     // 沙盒里"托管某一方"这个开关没有意义：两边本来就归 AI 打，
     // 而顶栏这个按钮会把它变成"回合自动往前跑"，摆兵就摆不安稳了。
-    ai.hidden = s.god === true || s.replay === true || s.tutorial === true;
+    ai.hidden = s.god === true || s.replay === true || s.tutorial === true || s.timedControl === true;
     // 指挥官模式：这一方本来就在 AI 手里，"交给 AI / 收回操作权"没有第二种解释。
     // 这里的按钮改成同一件事的另一个入口——执行一批再交还，和参谋部那颗同源，
     // 顺手点错不会把对面也托管掉。
