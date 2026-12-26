@@ -436,24 +436,30 @@ function drawE8PackLayer(
 
   if (frameId === 'tower') {
     if (pack.id === 'antigrav') {
-      // 「塔」反重力悬浮模式：车尾与舰体后舷展开双组巨型悬浮稳定推进翼舱（底盘履带同步收束转为四联反重力涡轮！）
-      plateGrad(ctx, [[-21.2, -16.8], [-11.0, -21.2], [-10.0, -13.4], [-22.6, -11.4]], p.hi, p.shade, p.edge, 0.42);
-      poly(ctx, [[-19.2, -15.6], [-12.2, -18.6], [-11.8, -16.6], [-18.8, -13.6]], pal.lit);
-      plateGrad(ctx, [[10.6, -21.4], [20.4, -17.0], [21.6, -11.8], [9.8, -13.8]], p.topLit, p.deep, p.edge, 0.42);
+      // 方案 A 反重力悬浮态：车尾展开双斜掠反重力稳定翼（底盘四组履带同步变形为四联扁平反重力涵道推进舱！）
+      plateGrad(ctx, [[-23.6, -12.8], [-14.2, -16.2], [-13.2, -9.8], [-24.4, -8.4]], p.hi, p.shade, p.edge, 0.4);
+      poly(ctx, [[-21.8, -11.8], [-15.2, -14.2], [-14.8, -12.4], [-21.4, -10.2]], pal.lit);
       if (live) {
-        seg(ctx, -20.8, -11.8, -11.2, -13.4, p.cyan, 0.72);
-        seg(ctx, 11.0, -13.8, 20.2, -12.0, p.cyan, 0.72);
-        poly(ctx, [[-20.8, -11.4], [-14.2, -12.2], [-18.4, -5.6]], p.cyanSoft);
-        poly(ctx, [[13.8, -12.4], [20.0, -11.6], [17.8, -5.8]], p.cyanSoft);
+        seg(ctx, -23.0, -8.8, -14.2, -10.0, p.cyan, 0.72);
+        poly(ctx, [[-23.0, -8.4], [-17.0, -9.2], [-21.0, -3.4]], p.cyanSoft);
+      }
+    } else if (pack.id === 'radarpack') {
+      // 炮塔尾折叠相控阵雷达板
+      seg(ctx, -14.0, -16.0, -16.8, -24.2, p.gunLit, 1.25);
+      plateGrad(ctx, [[-22.6, -24.4], [-12.6, -26.8], [-11.4, -20.8], [-21.4, -18.8]], p.hi, p.shade, p.edge, 0.38);
+      poly(ctx, [[-21.2, -23.6], [-13.6, -25.6], [-12.6, -21.4], [-20.2, -19.8]], p.gunDeep);
+      if (live) {
+        seg(ctx, -20.2, -22.6, -14.0, -24.2, p.cyan, 0.45);
+        seg(ctx, -19.6, -21.0, -13.4, -22.6, p.cyan, 0.45);
       }
     } else {
-      // 「塔」陆行战列舰重型舰尾双聚变矢量引擎舱 + 高耸舰尾散热鳍塔
-      plateGrad(ctx, [[-19.8, -18.2], [-10.4, -22.2], [-9.4, -10.8], [-18.6, -9.8]], p.hi, p.shade, p.edge, 0.42);
-      poly(ctx, [[-18.2, -16.4], [-12.0, -19.2], [-11.6, -16.6], [-17.8, -14.0]], p.gunDeep);
+      // 车尾双联聚变矢量加力推进舱（天启重坦尾部高速涡轮喷口！）
+      plateGrad(ctx, [[-22.6, -12.6], [-14.4, -15.4], [-13.6, -7.8], [-21.8, -7.2]], p.hi, p.shade, p.edge, 0.4);
+      poly(ctx, [[-21.2, -11.4], [-15.8, -13.2], [-15.4, -10.6], [-20.8, -9.0]], p.gunDeep);
       if (live) {
-        seg(ctx, -17.4, -15.2, -12.6, -17.4, p.cyan, 0.68);
-        poly(ctx, [[-19.2, -10.0], [-14.4, -10.2], [-22.4, -6.2]], p.cyanSoft);
-        poly(ctx, [[-18.6, -10.2], [-15.6, -10.4], [-20.8, -7.6]], p.cyan);
+        seg(ctx, -20.4, -10.2, -16.2, -11.6, p.cyan, 0.65);
+        poly(ctx, [[-22.2, -7.6], [-17.4, -7.8], [-26.4, -4.6]], p.cyanSoft);
+        poly(ctx, [[-21.6, -7.8], [-18.4, -8.0], [-24.2, -5.8]], p.cyan);
       }
     }
     ctx.restore();
@@ -677,17 +683,19 @@ function drawE8SystemLayer(
 }
 
 /* ============================================================================
- * 一、「塔」Tower（armor_tower · 2×2 占地 · 超重履带陆行战列舰 / 反重力悬浮堡垒）
+ * 一、「塔」Tower（armor_tower · 2×2 占地 · 天启/猛犸式超宽低矮双联重坦）
  *
- * 彻底告别蜘蛛腿！重塑为名副其实的 2×2 **超重四履带陆行战列舰 + 高耸棱堡主炮塔**：
- * - ① 裸机：四组并联超宽履带总成（前二后二，经典猛犸/陆行战列舰气场）+ 斜角装甲舰体 + 高耸三层战列舰棱堡炮塔与聚变炉芯；
- * - ② +外甲（1~2 档 HWS 重堡套壳！）：
- *   · 1 档：全周加厚斜角防爆侧裙甲包裹履带 + 巨型破障舰首斜甲 + 炮塔双侧厚重复合颊甲；
- *   · 2 档（双甲/相位甲）：舰体与炮塔外扩双层相位重堡护翼 + 发光青蓝相位棱边 + 舰桥顶防爆装甲眉檐！
- * - ③ +推进背包（`antigrav` 变身悬浮堡垒！）：
- *   · 装 `antigrav` 时，四组履带底盘切换为**四联大型发光反重力等离子浮空涡轮舱** + 舰尾双悬浮稳定翼，整座陆行战列舰升空悬停！
- *   · 装 `vector`/`booster` 时，舰尾加装巨型双聚变矢量推进引擎舱；
- * - ④ 满配（9 槽终极陆行战列舰）：高耸主炮塔左右错位齐射**双超长重炮（电磁轨道炮 + 等离子加农/双轨道炮）** + 舰首/舷侧复合重盾与近防副炮 + 舰桥顶置轨道打击激光引导阵！
+ * 选定方案 A：彻底摒弃“叠蛋糕式臃肿”，主打 **低重心、高长宽比、前后四履带机械负空间 + 平列双超长主炮**：
+ * - ① 裸机：四组前后外探装甲履带舱（中间留出深影底盘负空间与露轮窗）+ 低矮楔形主车体 + 低矮锐角六边形主炮塔；
+ * - ② +外甲（支持 1~2 档 HWS 渐进叠甲！）：
+ *   · 1 档：四履带斜切反应侧裙（护上半、露下轮，利落不发胖）+ 尖锐破障楔形车首重甲 + 炮塔复合侧甲；
+ *   · 2 档（双甲/相位甲）：炮塔两侧大斜角间隙相位翼盾 + 发光青蓝相位棱边 + 车首/侧裙高能防爆边条！
+ * - ③ +推进背包：`antigrav` 使四组履带变身为扁平反重力涵道浮空舱并全车升空；`vector`/`booster` 车尾加装双矢量喷口；
+ * - ④ 全槽位精准挂点：
+ *   · `main[0]` + `main[1]`：主炮塔平列双超长重炮（远侧高一格、近侧低一格，经典天启双炮齐射，3/4 遮挡精准）；
+ *   · `sub[0]`：护盾类（塔盾/轻盾）斜挂于左前车首侧舷不挡炮管；武器类（微导弹巢/近防激光）固装于炮塔尾高置副炮台；
+ *   · `device[0]`：炮塔顶轨道引导阵（垂直金色引导光束）或两翼伴飞重装无人机 / 炮塔尾护盾投影；
+ *   · `system`：柔和反导穹顶前弧光晕 / 聚变超载核心金芒。
  * ============================================================================ */
 function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE8Pal(opts.dim);
@@ -697,35 +705,35 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   const hasPhase = mods.plate.some((m) => m.id === 'phasearmor');
   const hasAntiGrav = mods.pack.some((m) => m.id === 'antigrav' && !m.offline);
   const airborne = opts.airborne || hasAntiGrav;
-  const floatY = airborne ? -4.2 + Math.sin(phase) * 0.9 : bob * 0.45;
-  const treadShift = airborne ? 0 : Math.sin(swing * 3.1) * 0.8;
+  const floatY = airborne ? -4.2 + Math.sin(phase) * 0.85 : bob * 0.4;
+  const treadShift = airborne ? 0 : Math.sin(swing * 3.2) * 0.75;
 
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 2×2 超重陆行战列舰接地投影 + 反重力悬浮等离子光环
-  groundShadow(ctx, 0.4, 3.6, plateCount > 0 ? 25.4 : 23.2, 9.6, airborne);
+  // 2×2 超宽低矮接地投影 + 反重力悬浮等离子光环
+  groundShadow(ctx, 0.6, 3.2, plateCount > 0 ? 25.4 : 23.6, 9.4, airborne);
   if (airborne) {
-    const hoverG = ctx.createRadialGradient(0, 3.8, 3.0, 0, 3.8, 21.0);
+    const hoverG = ctx.createRadialGradient(0.4, 3.2, 2.8, 0.4, 3.2, 20.4);
     hoverG.addColorStop(0, 'rgba(59, 240, 255, 0.34)');
     hoverG.addColorStop(0.7, 'rgba(59, 240, 255, 0.14)');
     hoverG.addColorStop(1, 'rgba(59, 240, 255, 0)');
     ctx.fillStyle = hoverG;
     ctx.beginPath();
-    ctx.ellipse(0.4, 3.8, 21.0, 7.6, 0.04, 0, Math.PI * 2);
+    ctx.ellipse(0.4, 3.2, 20.4, 7.2, 0.05, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = p.cyan;
-    ctx.lineWidth = 0.65;
+    ctx.lineWidth = 0.62;
     ctx.beginPath();
-    ctx.ellipse(0.4, 3.8, 16.4, 5.8, 0.04, 0, Math.PI * 2);
+    ctx.ellipse(0.4, 3.2, 16.0, 5.5, 0.05, 0, Math.PI * 2);
     ctx.stroke();
   }
 
   ctx.save();
   ctx.translate(0, floatY);
 
-  /** 绘制一组超重履带舱（地面态 = 重装履带+负重轮+钢甲挡泥罩；反重力态 = 收束变身为发光反重力浮空涡轮舱！） */
-  const drawDrivePod = (cx: number, cy: number, front: boolean): void => {
+  /** 绘制单组天启式外探装甲履带舱（地面露轮机械感 / 反重力态变形为扁平涵道浮空翼舱！） */
+  const drawTrackPod = (cx: number, cy: number, front: boolean, w: number): void => {
     ctx.save();
     ctx.translate(cx, cy);
     const cHi = front ? p.hi : p.lit;
@@ -733,211 +741,190 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
     const cDark = front ? p.shade : p.deep;
 
     if (airborne) {
-      // 【反重力悬浮堡垒形态】收起履带，展开六角磁悬浮反重力涡轮舱 + 底部强光浮空等离子盘！
-      plateGrad(ctx, [[-8.6, -2.6], [8.6, -2.6], [10.4, 1.8], [-10.4, 1.8]], cHi, cDark, p.edge, 0.42);
-      poly(ctx, [[-6.8, -1.8], [6.8, -1.8], [7.2, -0.4], [-7.2, -0.4]], front ? pal.lit : pal.mid);
-      // 底部发光反重力环与向下喷流
-      poly(ctx, [[-8.8, 1.8], [8.8, 1.8], [7.2, 3.8], [-7.2, 3.8]], p.gunDark, p.edge, 0.36);
-      seg(ctx, -7.2, 2.8, 7.2, 2.8, p.cyan, 0.9);
-      seg(ctx, -5.6, 2.8, 5.6, 2.8, p.cyanCore, 0.36);
+      // 【反重力悬浮重坦态】扁平六角反重力涵道浮空舱 + 底部高能青蓝等离子推进盘
+      plateGrad(ctx, [[-w, -2.1], [w, -2.1], [w + 1.6, 1.4], [-w - 1.6, 1.4]], cHi, cDark, p.edge, 0.4);
+      poly(ctx, [[-w + 1.4, -1.4], [w - 1.4, -1.4], [w - 1.2, -0.3], [-w + 1.2, -0.3]], front ? pal.lit : pal.mid);
+      poly(ctx, [[-w + 0.2, 1.4], [w - 0.2, 1.4], [w - 1.2, 2.8], [-w + 1.2, 2.8]], p.gunDark, p.edge, 0.32);
+      seg(ctx, -w + 1.4, 2.1, w - 1.4, 2.1, p.cyan, 0.92);
+      seg(ctx, -w + 2.8, 2.1, w - 2.8, 2.1, p.cyanCore, 0.36);
       ctx.fillStyle = p.cyanSoft;
       ctx.beginPath();
-      ctx.ellipse(0, 4.4, 7.8, 1.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 3.6, w * 0.85, 1.55, 0, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // 【超重履带陆行战列舰形态】宽大厚实全地形装甲履带总成 + 4 组负重轮 + 钢甲履带护罩！
-      // 履带暗钢外圈
-      poly(ctx, [[-9.6, -1.6], [9.6, -1.6], [11.2, 1.4], [9.2, 4.4], [-9.2, 4.4], [-11.2, 1.4]], p.gunDark, p.edge, 0.44);
-      // 履带内侧负重轮暗槽与四组实心钢轮
-      poly(ctx, [[-8.4, 0.2], [8.4, 0.2], [7.8, 3.3], [-7.8, 3.3]], p.gunDeep);
-      for (const wx of [-5.8, -1.9, 1.9, 5.8]) {
+      // 【地面天启四履带态】低矮锐角装甲履带 + 清晰露轮负重轮窗（零发胖！）
+      poly(ctx, [[-w, -1.4], [w, -1.4], [w + 1.5, 1.0], [w - 0.5, 3.6], [-w + 0.5, 3.6], [-w - 1.5, 1.0]], p.gunDark, p.edge, 0.42);
+      poly(ctx, [[-w + 1.2, 0.2], [w - 1.2, 0.2], [w - 1.8, 2.7], [-w + 1.8, 2.7]], p.gunDeep);
+      const wheelXs = front ? [-w * 0.62, -w * 0.2, w * 0.22, w * 0.62] : [-w * 0.56, 0, w * 0.56];
+      for (const wx of wheelXs) {
         ctx.beginPath();
-        ctx.arc(wx + treadShift * 0.4, 1.8, 1.35, 0, Math.PI * 2);
+        ctx.arc(wx + treadShift * 0.4, 1.5, 1.12, 0, Math.PI * 2);
         ctx.fillStyle = p.gunLit;
         ctx.fill();
         ctx.strokeStyle = p.edge;
-        ctx.lineWidth = 0.28;
+        ctx.lineWidth = 0.26;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(wx + treadShift * 0.4, 1.8, 0.48, 0, Math.PI * 2);
+        ctx.arc(wx + treadShift * 0.4, 1.5, 0.42, 0, Math.PI * 2);
         ctx.fillStyle = p.gunDeep;
         ctx.fill();
       }
-      // 履带上部斜角装甲挡泥盖板
-      plateGrad(ctx, [[-9.8, -3.4], [9.8, -3.4], [11.2, -0.4], [-11.2, -0.4]], cHi, cDark, p.edge, 0.4);
-      if (front) seg(ctx, -9.0, -3.0, 9.0, -3.0, p.bevelHi, 0.36);
+      // 履带顶部斜角挡泥装甲盖板
+      plateGrad(ctx, [[-w - 0.4, -2.8], [w + 0.4, -2.8], [w + 1.6, -0.4], [-w - 1.6, -0.4]], cHi, cDark, p.edge, 0.38);
+      if (front) seg(ctx, -w + 0.4, -2.4, w - 0.4, -2.4, p.bevelHi, 0.34);
     }
 
     if (plateCount >= 1) {
-      // 【HWS 外甲套壳】超厚斜切防爆履带侧裙甲完全包覆履带舱！
-      plateGrad(ctx, [[-11.2, -4.0], [11.2, -4.0], [12.4, 1.6], [-12.0, 1.6]], cHi, cDark, p.edge, 0.44);
-      plateGrad(ctx, [[-10.4, -3.4], [10.4, -3.4], [11.0, -0.6], [-10.6, -0.6]], cHi, cMid, p.seam, 0.26);
-      poly(ctx, [[-8.8, -1.6], [8.8, -1.6], [9.2, 0.0], [-8.8, 0.0]], front ? pal.lit : pal.mid);
-      // 侧裙防爆分块刻线
-      for (const sx of [-4.2, 4.2]) seg(ctx, sx, -3.8, sx + 0.4, 1.4, p.seam, 0.32);
+      // 【HWS 外甲套壳】锐利斜切反应侧裙（护住上半并保留下轮/浮空喷口机械辨识，利落精悍！）
+      plateGrad(ctx, [[-w - 1.6, -3.5], [w + 1.6, -3.5], [w + 2.4, 0.6], [-w - 2.2, 0.6]], cHi, cDark, p.edge, 0.42);
+      plateGrad(ctx, [[-w - 1.0, -3.0], [w + 1.0, -3.0], [w + 1.4, -0.9], [-w - 1.2, -0.9]], cHi, cMid, p.seam, 0.24);
+      poly(ctx, [[-w + 0.4, -1.9], [w - 0.4, -1.9], [w - 0.2, -0.6], [-w + 0.2, -0.6]], front ? pal.lit : pal.mid);
+      seg(ctx, 0, -3.3, 0.3, 0.4, p.seam, 0.3);
       if (hasPhase || plateCount >= 2) {
-        seg(ctx, -10.8, 1.2, 11.2, 1.2, p.cyan, 0.56);
+        seg(ctx, -w - 1.2, 0.3, w + 1.4, 0.3, p.cyan, 0.52);
       }
     }
     ctx.restore();
   };
 
-  // ── 1. 远侧后舷履带舱（3/4 斜俯视靠后上方） + 舰尾推进背包 ──
-  drawDrivePod(-12.2, -8.8, false);
-  drawDrivePod(10.6, -6.2, false);
-  drawE8PackLayer(ctx, mods.pack, p, pal, -1.2, -6.6, 'tower');
+  // ── 1. 远侧后舷双履带 + 车尾推进背包（反重力稳定翼 / 矢量加力舱 / 雷达） ──
+  drawTrackPod(-13.8, -6.4, false, 7.6);
+  drawTrackPod(12.2, -3.6, false, 7.6);
+  drawE8PackLayer(ctx, mods.pack, p, pal, 0.0, 0.0, 'tower');
 
-  // ── 2. 宽大 3/4 斜角主舰体底盘（Land Battleship Lower Hull · 与菱形战棋格精准契合！） ──
+  // ── 2. 低矮修长楔形主车体（宽而扁，长宽张力拉满，绝不臃肿！） ──
   plateGrad(
     ctx,
-    [[-20.0, -12.6], [-13.4, -16.4], [14.8, -14.8], [21.6, -9.2], [20.4, -0.8], [13.8, 3.2], [-15.8, 0.2], [-20.8, -4.6]],
+    [[-19.8, -9.4], [-11.4, -13.4], [14.4, -11.6], [23.0, -5.8], [21.8, -1.0], [13.2, 2.6], [-15.2, -0.4], [-20.6, -4.4]],
     p.hi,
     p.shade,
     p.edge,
     0.46,
   );
-  // 受光甲板上平面（微倾 3/4 透视）
-  plateGrad(ctx, [[-19.0, -12.4], [-13.0, -16.0], [14.4, -14.4], [19.8, -9.6], [-12.0, -11.4]], p.hi, p.topLit, p.seam, 0.28);
-  // 舰首正面斜甲 + 双聚变散热进气口 + 阵营舰首识别带
-  plateGrad(ctx, [[12.4, -10.0], [21.6, -9.2], [20.4, -0.8], [12.0, 0.6]], p.mid, p.deep, p.seam, 0.28);
-  poly(ctx, [[-17.2, -8.2], [18.2, -6.0], [17.6, -4.0], [-16.6, -6.2]], pal.lit);
-  // 舰首发光青蓝聚变冷却格栅
-  poly(ctx, [[13.8, -8.4], [18.8, -7.8], [18.4, -6.2], [13.4, -6.8]], p.gunDeep);
-  seg(ctx, 14.2, -7.5, 18.2, -7.1, p.cyan, 0.65);
+  // 车体受光上甲板平面
+  plateGrad(ctx, [[-18.8, -9.2], [-11.0, -13.0], [13.8, -11.2], [20.8, -6.2], [-11.4, -8.4]], p.hi, p.topLit, p.seam, 0.28);
+  // 车体侧面阵营战术长涂装条
+  poly(ctx, [[-15.4, -6.4], [19.0, -4.0], [18.4, -2.4], [-14.8, -4.8]], pal.lit);
+  // 车首聚变冷却进气口与核心蓝光条
+  poly(ctx, [[13.8, -7.0], [19.8, -5.8], [19.4, -4.4], [13.4, -5.6]], p.gunDeep);
+  seg(ctx, 14.2, -6.1, 19.0, -5.2, p.cyan, 0.65);
 
-  if (plateCount >= 1) {
-    // 【HWS 外甲套壳 · 1 档】一体锻造式斜角破障舰首重楔甲 + 破障防撞铲齿！
-    plateGrad(
-      ctx,
-      [[12.8, -10.8], [22.8, -8.8], [24.6, -0.6], [14.4, 3.4], [12.0, -1.6]],
-      p.hi,
-      p.shade,
-      p.edge,
-      0.46,
-    );
-    poly(ctx, [[14.4, -7.4], [22.4, -5.8], [22.2, -4.0], [14.2, -5.6]], pal.lit);
-    seg(ctx, 13.4, -10.2, 22.2, -8.4, p.bevelHi, 0.44);
-    // 舰首下方斜角破障铲齿
-    poly(ctx, [[15.2, 1.8], [24.4, -0.2], [25.6, 2.6], [15.4, 4.4]], p.gunDark, p.edge, 0.4);
-    if (hasPhase || plateCount >= 2) {
-      seg(ctx, 22.4, -8.0, 23.6, -0.8, p.cyan, 0.72);
-    }
-  }
-
-  // ── 3. 前排近侧两大超重并联履带舱（3/4 透视前低后高微错落，扎实压地！） ──
-  drawDrivePod(-11.0, 0.8, true);
-  drawDrivePod(10.2, 3.4, true);
-
-  // ── 4. 远侧左舷副武器 / 舰首复合重盾 (`sub[0]`) ──
-  if (mods.sub.length > 0) {
-    ctx.save();
-    const isShield = mods.sub[0]!.id === 'towershield' || mods.sub[0]!.id === 'lightshield';
-    if (isShield) {
-      // 重型塔盾倾斜固装于舰体左前舷侧装甲位，完全避开上方双主炮炮线！
-      ctx.translate(15.2, -9.2);
-      drawE8SubModule(ctx, mods.sub[0]!, p, pal, 1.06);
-    } else {
-      // 近防激光/微型导弹炮塔安装于前甲板副炮位！
-      ctx.translate(13.8, -13.2);
-      drawE8SubModule(ctx, mods.sub[0]!, p, pal, 1.0);
-    }
-    ctx.restore();
-  }
-
-  // ── 5. 高耸三层战列舰棱堡主炮塔（「塔」字灵魂：巍峨如移动城楼！） ──
-  // 第一层：宽厚八角旋转炮座环（Barbette）+ 正面醒目聚变炉芯视窗
-  plateGrad(
-    ctx,
-    [[-12.6, -15.6], [-8.4, -19.2], [9.2, -19.2], [13.2, -15.4], [12.4, -10.8], [-12.0, -10.8]],
-    p.topLit,
-    p.shade,
-    p.edge,
-    0.44,
-  );
-  poly(ctx, [[-3.6, -17.6], [4.4, -17.6], [5.0, -13.4], [-3.2, -13.4]], p.gunDeep, p.edge, 0.34);
+  // 车体侧腹中央嵌入式小型聚变炉核（裸机也自带科技辨识度）
+  poly(ctx, [[-3.8, -8.6], [3.6, -8.2], [3.8, -5.4], [-3.6, -5.8]], p.gunDeep, p.edge, 0.3);
   ctx.beginPath();
-  ctx.ellipse(0.7, -15.5, 2.7, 1.45, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.0, -7.0, 2.2, 1.0, 0.05, 0, Math.PI * 2);
   ctx.fillStyle = p.cyan;
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(0.7, -15.5, 1.25, 0.68, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.0, -7.0, 1.0, 0.45, 0.05, 0, Math.PI * 2);
   ctx.fillStyle = p.cyanCore;
   ctx.fill();
 
-  // 第二层：高耸多面重装甲主炮塔堡垒（Citadel Turret）
-  // 先画远侧第二主炮（高架上层炮位，炮管完整前伸，形成霸气双层战列舰双联重炮齐射！）
-  if (mods.main.length >= 2) {
+  if (plateCount >= 1) {
+    // 【HWS 外甲套壳 · 1 档】尖锐破障楔形车首重甲 + 车首钢刃防撞铲！
+    plateGrad(ctx, [[14.4, -8.0], [25.8, -4.6], [24.4, 0.8], [13.8, 2.6]], p.hi, p.shade, p.edge, 0.46);
+    poly(ctx, [[16.2, -5.8], [24.0, -3.6], [23.6, -2.1], [15.8, -4.3]], pal.lit);
+    seg(ctx, 15.0, -7.4, 25.0, -4.4, p.bevelHi, 0.42);
+    poly(ctx, [[15.2, 1.8], [24.6, 0.2], [25.8, 2.4], [15.6, 3.6]], p.gunDark, p.edge, 0.38);
+    if (hasPhase || plateCount >= 2) {
+      seg(ctx, 24.6, -4.2, 23.6, 0.4, p.cyan, 0.72);
+    }
+  }
+
+  // ── 3. 前排近侧双外探履带舱（前后之间清晰深影底盘空隙，经典天启黄金比例！） ──
+  drawTrackPod(-12.2, 0.6, true, 8.2);
+  drawTrackPod(11.6, 3.6, true, 8.2);
+
+  // ── 4. 副武器挂点区分：护盾挂左前车首舷侧（不遮炮管！），副炮/导弹挂炮塔尾高置台！ ──
+  const subMod = mods.sub[0];
+  const subIsShield = subMod && (subMod.id === 'towershield' || subMod.id === 'lightshield');
+  if (subIsShield) {
     ctx.save();
-    ctx.translate(5.6 - recoil * 1.8, -30.2);
-    drawE8MainWeapon(ctx, mods.main[1]!, p, pal, 1.15, 0.06);
+    ctx.translate(16.6, -8.2);
+    drawE8SubModule(ctx, subMod, p, pal, 0.94);
     ctx.restore();
   }
 
+  // ── 5. 低矮凶悍六边形双联主炮塔（压低重心，靠锐利棱面与平列双超长主炮撑起气场！） ──
+  // 先画远侧第二主炮（高半格前探，与近侧主炮构成天启标志性并列超长双炮！）
+  if (mods.main.length >= 2) {
+    ctx.save();
+    ctx.translate(8.4 - recoil * 1.9, -18.2);
+    drawE8MainWeapon(ctx, mods.main[1]!, p, pal, 1.12, 0.06);
+    ctx.restore();
+  }
+
+  // 炮塔座圈暗影槽（清晰的底盘-炮塔分割负空间！）
+  poly(ctx, [[-11.8, -11.4], [11.6, -10.8], [10.8, -9.2], [-11.0, -9.8]], p.gunDeep);
+
+  // 主炮塔六边形锐利本体
   plateGrad(
     ctx,
-    [[-11.8, -28.0], [-6.8, -32.2], [7.4, -32.0], [12.2, -27.4], [11.2, -18.8], [-11.2, -18.8]],
+    [[-13.4, -17.4], [-6.8, -21.4], [8.8, -20.8], [13.8, -15.6], [11.4, -10.4], [-11.8, -11.0]],
     p.hi,
     p.shade,
     p.edge,
     0.46,
   );
-  plateGrad(ctx, [[-11.2, -27.6], [-6.4, -31.8], [7.0, -31.6], [10.6, -27.6], [-2.2, -27.4]], p.hi, p.topLit, p.seam, 0.28);
-  poly(ctx, [[-10.8, -23.6], [11.0, -23.4], [10.6, -21.4], [-10.4, -21.6]], pal.lit);
-  seg(ctx, -6.2, -31.4, 6.8, -31.2, p.bevelHi, 0.44);
+  plateGrad(ctx, [[-12.6, -17.0], [-6.4, -21.0], [8.2, -20.4], [11.8, -16.0], [-4.2, -16.4]], p.hi, p.topLit, p.seam, 0.28);
+  poly(ctx, [[-11.4, -15.0], [11.4, -14.2], [10.8, -12.6], [-11.0, -13.4]], pal.lit);
+  seg(ctx, -6.2, -20.8, 8.0, -20.2, p.bevelHi, 0.42);
+  // 低矮凶悍火控全景光学窗 + 后置单根鞭状通信天线（非 V 角）
+  poly(ctx, [[-1.4, -19.6], [6.6, -19.2], [6.0, -17.6], [-1.2, -18.0]], p.gunDeep);
+  poly(ctx, [[-0.8, -19.2], [5.8, -18.9], [5.4, -18.1], [-0.6, -18.4]], p.cyan);
+  seg(ctx, 0.2, -18.8, 4.6, -18.6, p.cyanCore, 0.36);
+  seg(ctx, -6.2, -20.8, -7.2, -27.4, p.steelHi, 0.5);
 
   if (plateCount >= 1) {
-    // 【HWS 外甲套壳 · 炮塔重堡颊甲】加厚六边形倾斜复合炮塔护盾！
-    plateGrad(ctx, [[-14.2, -28.4], [-5.2, -31.4], [-4.6, -18.2], [-13.6, -19.2]], p.hi, p.mid, p.edge, 0.44);
-    poly(ctx, [[-12.8, -24.2], [-5.6, -24.0], [-5.4, -22.2], [-12.6, -22.4]], pal.lit);
-    seg(ctx, -13.4, -28.0, -5.6, -30.6, p.bevelHi, 0.42);
+    // 【HWS 外甲套壳 · 1 档】炮塔两侧加厚复合防爆颊甲
+    plateGrad(ctx, [[-16.2, -18.0], [-9.0, -21.6], [-8.2, -12.4], [-15.2, -12.0]], p.hi, p.mid, p.edge, 0.44);
+    poly(ctx, [[-14.8, -15.4], [-9.2, -15.6], [-9.0, -14.0], [-14.6, -13.8]], pal.lit);
+    plateGrad(ctx, [[9.6, -21.0], [15.8, -17.4], [14.6, -11.8], [9.0, -12.4]], p.topLit, p.deep, p.edge, 0.42);
   }
   if (plateCount >= 2 || hasPhase) {
-    // 【HWS 外甲套壳 · 2 档相位堡垒翼盾】炮塔两侧展开宏伟斜角相位重盾翼 + 青蓝高能棱线！
-    plateGrad(ctx, [[-18.8, -29.8], [-12.6, -33.2], [-11.2, -20.2], [-17.4, -19.4]], p.hi, p.shade, p.edge, 0.44);
-    plateGrad(ctx, [[11.6, -32.6], [17.8, -29.2], [16.4, -19.8], [10.8, -20.4]], p.topLit, p.deep, p.edge, 0.44);
-    seg(ctx, -18.0, -29.2, -16.8, -20.2, p.cyan, 0.7);
-    seg(ctx, 17.0, -28.8, 15.8, -20.4, p.cyan, 0.7);
+    // 【HWS 外甲套壳 · 2 档满甲】大斜角间隙相位翼盾 + 发光青蓝相位棱边 + 炮塔顶防爆眉檐！
+    plateGrad(ctx, [[-19.2, -18.8], [-11.0, -22.6], [-9.8, -12.4], [-18.0, -11.8]], p.hi, p.shade, p.edge, 0.46);
+    poly(ctx, [[-17.4, -16.2], [-11.4, -16.8], [-11.0, -15.0], [-17.2, -14.4]], pal.lit);
+    seg(ctx, -18.4, -18.2, -17.4, -12.2, p.cyan, 0.72);
+
+    plateGrad(ctx, [[10.8, -21.8], [18.4, -17.8], [17.0, -11.6], [9.8, -12.4]], p.topLit, p.deep, p.edge, 0.46);
+    seg(ctx, 17.6, -17.4, 16.6, -12.0, p.cyan, 0.72);
   }
 
-  // 第三层：战列舰装甲指挥舰桥（Conning Tower · 居高临下俯瞰全战场！）
-  plateGrad(ctx, [[-5.6, -35.8], [5.8, -35.6], [7.2, -31.6], [-6.8, -31.6]], p.topLit, p.deep, p.edge, 0.42);
-  plateGrad(ctx, [[-4.4, -39.4], [4.8, -39.2], [6.4, -35.4], [-5.2, -35.4]], p.hi, p.shade, p.edge, 0.44);
-  if (plateCount >= 2 || hasPhase) {
-    // 2 档外甲：舰桥顶防爆斜角眉檐
-    plateGrad(ctx, [[-6.2, -39.2], [-3.2, -41.4], [5.8, -41.0], [7.6, -38.4], [-5.8, -38.6]], p.hi, p.topLit, p.edge, 0.4);
-  }
-  // 舰桥全景青蓝火控视窗 + 左侧单根垂直战列舰测距桅杆
-  poly(ctx, [[-1.6, -37.8], [5.4, -37.6], [5.0, -36.0], [-1.4, -36.2]], p.gunDeep);
-  poly(ctx, [[-0.8, -37.4], [4.8, -37.2], [4.6, -36.4], [-0.6, -36.6]], p.cyan);
-  seg(ctx, 0.2, -37.0, 3.8, -36.9, p.cyanCore, 0.4);
-  seg(ctx, -3.6, -39.4, -4.0, -44.2, p.steelHi, 0.56);
-  seg(ctx, -5.4, -42.4, -2.4, -42.4, p.steelHi, 0.45);
-
-  // ── 6. 近侧第一主武器（巨型双轨电磁轨道炮从主炮塔右侧霸气伸出，炮身清晰无遮挡！） ──
-  if (mods.main.length > 0) {
+  // ── 6. 若副武器为武器类（微导弹巢 / 近防激光 / 缓速弹等）：固装于天启标志性炮塔尾高置副炮台！ ──
+  if (subMod && !subIsShield) {
     ctx.save();
-    ctx.translate(4.6 - recoil * 2.2, -23.6);
-    // 重型炮盾耳轴座
-    plateGrad(ctx, [[-4.6, -3.4], [3.2, -3.4], [3.6, 3.2], [-5.0, 3.2]], p.hi, p.shade, p.edge, 0.42);
-    drawE8MainWeapon(ctx, mods.main[0]!, p, pal, 1.24, 0.14);
+    ctx.translate(-11.4, -21.4);
+    seg(ctx, 0.6, 2.2, 1.2, 4.4, p.gunDark, 1.45);
+    drawE8SubModule(ctx, subMod, p, pal, 0.96);
     ctx.restore();
   }
 
-  // ── 7. 舰桥顶置轨道打击引导阵 / 护航重装无人机 + 舰首反导穹顶光弧 ──
+  // ── 7. 近侧第一主武器（超长双轨电磁轨道主炮从主炮塔右前耳轴霸气前探！） ──
+  if (mods.main.length > 0) {
+    ctx.save();
+    ctx.translate(6.2 - recoil * 2.2, -14.4);
+    // 重型装甲炮盾耳轴座
+    plateGrad(ctx, [[-4.4, -2.8], [2.8, -2.8], [3.2, 2.8], [-4.8, 2.8]], p.hi, p.shade, p.edge, 0.4);
+    drawE8MainWeapon(ctx, mods.main[0]!, p, pal, 1.18, 0.11);
+    ctx.restore();
+  }
+
+  // ── 8. 外加装备（炮塔顶轨道引导阵 / 翼侧重装无人机 / 炮塔尾护盾投影）与柔和反导穹顶前弧 ──
   drawE8DevicesLayer(
     ctx,
     mods.device,
     p,
     pal,
-    [2.4, -41.4],
-    [-9.2, -34.2],
+    [-1.4, -22.6],
+    [-9.2, -22.8],
     [
-      [-21.4, -34.0],
-      [20.6, -35.0],
+      [-20.6, -26.8],
+      [19.8, -27.4],
     ],
     phase,
   );
-  drawE8SystemLayer(ctx, mods.system, p, 2.0, -18.0, 23.0);
+  drawE8SystemLayer(ctx, mods.system, p, 3.4, -12.0, 22.8);
 
   ctx.restore();
   ctx.restore();
@@ -1337,7 +1324,7 @@ function paintE8Hunter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 }
 
 export const E8_MECHA_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
-  armor_tower: { paint: paintE8Tower, ringRx: 25.0, ringRy: 10.4, barY: 9.2, hitTop: 44 },
+  armor_tower: { paint: paintE8Tower, ringRx: 25.0, ringRy: 10.4, barY: 9.2, hitTop: 34 },
   armor_swarm: { paint: paintE8Swarm, ringRx: 15.2, ringRy: 6.2, barY: 6.4, hitTop: 33 },
   armor_hunter: { paint: paintE8Hunter, ringRx: 13.4, ringRy: 5.6, barY: 6.0, hitTop: 32 },
 };
