@@ -15,7 +15,7 @@ import { navalMoves } from './combat-naval.ts';
 import { airMoves } from './combat-air.ts';
 import { spaceMoves } from './combat-space.ts';
 import { cultivationMoves } from './combat-cultivation.ts';
-import { armorE7Moves, cityWorksMoves, containmentMoves, darkTurmoilMoves } from './combat-expansions-extra.ts';
+import { armorE7Moves, armorE8Moves, cityWorksMoves, containmentMoves, darkTurmoilMoves } from './combat-expansions-extra.ts';
 const jointMoves = [
   ...bronzeMoves,
   ...ironMoves,
@@ -32,6 +32,7 @@ const jointMoves = [
   ...containmentMoves,
   ...darkTurmoilMoves,
   ...armorE7Moves,
+  ...armorE8Moves,
 ];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([

@@ -103,6 +103,12 @@ const works = new Set([
   // 收容（containment）固定结构/静止单位
   'reality-anchor',
   'chicken-egg',
+  // 时代 7/8 装甲与聚变时代建筑（5 座）
+  'armor_dock',
+  'armor_coal',
+  'armor_fusion',
+  'armor_yard',
+  'armor_cmd',
   // 黑暗动乱（dark-turmoil）4 座建筑与残躯
   'slumber-site',
   'black-cocoon',

@@ -134,7 +134,7 @@ const groups: Record<Travel, string[]> = {
     'tax_collector',
     'quarrier',
     'minecrew',
-    // 时代 7 装甲时代主力机甲步态（隼装飞翼后在画笔层自动切换悬浮态）
+    // 时代 7 装甲时代步行机甲步态（隼装飞翼后在画笔层自动切换悬浮态）
     'armor_hawk',
     'armor_anvil',
     'armor_forge',
@@ -284,6 +284,17 @@ const groups: Record<Travel, string[]> = {
     'shadow-guard',
     'soul-hooker',
     'offspring',
+    // 时代 7/8 装甲与聚变时代（超重履带陆行战列舰/悬浮母机/高速截击机/无人机/重工车辆）
+    'armor_minecrew',
+    'armor_agri',
+    'armor_engineer',
+    'armor_drone',
+    'armor_tower',
+    'armor_swarm',
+    'armor_hunter',
+    'armor_forge8',
+    'armor_food8',
+    'armor_drone2',
   ],
   ship: [
     'giant-eel',

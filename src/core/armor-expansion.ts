@@ -221,7 +221,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     draw: 36,
     ramAtk: 44,
     slots: { main: 2, sub: 1, plate: 2, pack: 1, system: 2, device: 1 },
-    chassis: 'quad',
+    chassis: 'tracked',
   },
   {
     id: 'armor_swarm',
