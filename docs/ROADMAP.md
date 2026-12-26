@@ -39,10 +39,14 @@
       │  R4 D 世界规则型收容物 **全部做完**（2026-12-24~25）：D1 半衰期 ✅、D2 破晓之时 ✅、D3 常态 ✅、D4 死亡终结 ✅；F 步清理验收探针 ✅、G 步收尾 ✅（`npm run ci` 退出码 0，2026-12-25）
       │  R4 E 能力型收容物 **全部做完**（2026-12-25）：幸运儿·不可选 ✅、勺子 ✅、伤害来源上下文 ✅、渡劫者 ✅、随机数收口 ✅、幸运儿·随机重抽 ✅
       │  → 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一 · 方案 §九
-      │  R4 H 异空间类收容物 **第一只「曲速泡」已落地**（2026-12-25）：`ContainmentModule.spaces` + `ExternalKind` 收口（六类含 `space`）+ 曲速泡（12×12 全丘陵、传送点复制、离开传送点抹杀，能力深度 9999）
-      │    · 方案与拍板：docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md（§三 7 问已答）
+      │  R4 H 异空间类收容物 **第一只「曲速泡」已落地**（2026-12-25）：`ContainmentModule.spaces` + `ExternalKind` 收口（六类含 `space`）+ 曲速泡（6×6 全浅流、传送点复制、离开传送点抹杀，能力深度 9999）
+      │    · 方案与拍板：docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md（§三 7 问已答；§九 6×6 浅流 + 传送点说明）
       │    · 代码：src/core/containment/warp-bubble/ · 测试：scripts/tests/packs/warp-bubble.test.ts
-      │    · 下一步（新窗口）：把「异空间类」第二只收容物按同一路 `spaces` + `onSpaceEnteredFromOutside` 做出来；或实机验收曲速泡
+      │  R4 H 异空间类收容物 **第二只「死境之门」方案已定稿、待开工**（2026-12-26）：三单位同席位 @death-gate + 巢穴地形 + 心脏/心脏缺失 + 黑色人影 AI + 摧毁联动
+      │    · 方案与进度表：docs/PLAN-CONTAINMENT-DEATH-GATE-2026-12-26.md（A~K 步）
+      │    · 下一步（新窗口）：按 PLAN-CONTAINMENT-DEATH-GATE §一 进度表 A 步开工（先做死境之门；无限空间在后）
+      │  R4 H 异空间类收容物 **第三只「无限空间」待办（只讨论、未动代码）** → docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md §十
+      │    · 要动核心寻路（周期边界）；排在死境之门后面
       │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │
