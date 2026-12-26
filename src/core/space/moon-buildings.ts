@@ -175,9 +175,8 @@ export const MASS_DRIVE_SKILL_DEF: SkillDef = {
   id: MASS_DRIVER_SKILL,
   name: '质量投射',
   summary:
-    '向<b>地球</b>任意一格（要有视野）投下一枚载荷：爆心以攻击力 320 结算'
-    + `（和普通攻击同一条算式，吃护甲），半径 ${MASS_DRIVER_SPLASH} 溅射，兵和城都能打。`
-    + `每发 ${MASS_DRIVER_FIRE_COST} 金，冷却 ${MASS_DRIVER_COOLDOWN} 回合。`,
+    '向地球任意可见格投射载荷：爆心按 320 攻击力结算（受护甲影响），'
+    + `溅射半径 ${MASS_DRIVER_SPLASH}，可伤兵与城；每发 ${MASS_DRIVER_FIRE_COST} 金，冷却 ${MASS_DRIVER_COOLDOWN} 回合。`,
   effect: MASS_DRIVER_SKILL,
   cooldown: MASS_DRIVER_COOLDOWN,
   targeting: 'point',

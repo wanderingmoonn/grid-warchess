@@ -1356,7 +1356,7 @@ async function continueSlot(n: number): Promise<void> {
   }
   const stored = readSlot(localStorage, n);
   if (!stored) {
-    toast(`槽 ${n} 的存档读不出来（可能来自旧版本或已损坏）`);
+    toast(`存档槽 ${n} 无法读取（版本不兼容或数据已损坏）`);
     return;
   }
   if (room) detachRoom();
@@ -1379,9 +1379,9 @@ async function continueSlot(n: number): Promise<void> {
         toast(joined.seat.spectator ? `已回到房间 ${joined.seat.code} 观战` : `已回到房间 ${joined.seat.code}`);
         return;
       }
-      toast(`房间 ${roomInfo.code} 没了，按本机存档继续`);
+      toast(`房间 ${roomInfo.code} 已关闭，改用本地存档继续`);
     } catch {
-      toast(`连不上房间 ${roomInfo.code}，按本机存档继续`);
+      toast(`无法连接房间 ${roomInfo.code}，改用本地存档继续`);
     }
     // 房间回不去了：清掉槽上的房间标记，以下按本机对局继续
     rememberSlotRoom(localStorage, n, null);
@@ -1398,24 +1398,24 @@ async function continueSlot(n: number): Promise<void> {
   if (!stored.winner) mountGuideIfNeeded();
   renderWithCamera(loadMatchCamera(state));
   kickAiIfNeeded();
-  toast(roomInfo?.code ? `房间没了，已把槽 ${n} 当本机对局继续` : `已继续槽 ${n} · ${stored.config.level?.name ?? campaignRuleName(stored.config) ?? '本机对局'}`);
+  toast(roomInfo?.code ? `房间已关闭，已将存档槽 ${n} 转为本地对局继续` : `已继续存档槽 ${n} · ${stored.config.level?.name ?? campaignRuleName(stored.config) ?? '本机对局'}`);
 }
 
 /** 把现在这一局（含房间号）写进手动槽 1~6；覆盖前先问一句 */
 function saveCurrentToSlot(n: number, confirmOverwrite = true): boolean {
   if (replay) {
-    toast('复盘里不能存槽：先退出复盘');
+    toast('复盘模式下无法存档，请先退出复盘');
     return false;
   }
   if (n === saveSlotNo) {
     // 已经在这一槽里：自动存档一直在写，直接提示即可
-    toast(`当前这一局就在槽 ${n}，会自动保存`);
+    toast(`当前对局已位于存档槽 ${n}，将自动保存`);
     return false;
   }
   const existing = slotInfo(localStorage, n);
   if (confirmOverwrite && existing.present) {
     const desc = describeSlotRecord(existing);
-    if (!window.confirm(`用当前这一局覆盖槽 ${n}（${desc}）？`)) return false;
+    if (!window.confirm(`用当前对局覆盖存档槽 ${n}（${desc}）？`)) return false;
   }
   // 首页用的是展示棋盘。复制存档时只能取真实槽内容，不能把展示局写进玩家的空槽。
   flushMatchSave();
@@ -1427,10 +1427,10 @@ function saveCurrentToSlot(n: number, confirmOverwrite = true): boolean {
     return false;
   }
   if (!saveToSlot(n, match, roomInfo ?? null)) {
-    toast('写不进浏览器存储（隐私模式？），这一槽没存上');
+    toast('无法写入浏览器存储（请检查隐私模式），本次存档未保存');
     return false;
   }
-  toast(`已存进槽 ${n}（以后关掉页面也能从这里接着打）`);
+  toast(`已保存至存档槽 ${n}`);
   return true;
 }
 
@@ -1438,7 +1438,7 @@ function saveCurrentToSlot(n: number, confirmOverwrite = true): boolean {
 function describeSlotRecord(rec: SlotRecord): string {
   if (!rec.present) return '空';
   const sm = rec.summary;
-  if (!sm) return '读不出来';
+  if (!sm) return '存档损坏';
   const parts: string[] = [];
   if (rec.room?.code) parts.push(rec.room.spectator ? `房间 ${rec.room.code} 观战` : `房间 ${rec.room.code} · 你执 ${rec.room.seat}`);
   parts.push(sm.levelName ? `关卡「${sm.levelName}」` : `第 ${sm.turn} 回合`);
@@ -1853,7 +1853,7 @@ function panelInput(known?: PlayerView): PanelInput {
  */
 function enterReplay(text: string, name: string, at?: { step: number; seat: PlayerId }): boolean {
   if (room) {
-    toast('复盘要在本机看：先从联机房间里退出来');
+    toast('请先退出联机房间，再进入复盘');
     return false;
   }
   const built = buildReplayFromText(text);
@@ -3895,7 +3895,7 @@ function onDraftCommand(cmd: string): void {
       if (result === 'ok') {
         toast(`邀请链接已复制（房间 ${code}）`);
       } else {
-        toast('这个环境不让写剪贴板，请手动复制');
+        toast('当前浏览器不支持自动复制，请手动复制链接');
         showManualCopy(link, '邀请链接');
       }
     });
@@ -4029,7 +4029,7 @@ function onDraftClick(typeId: string): void {
     }
     const mine = seat === 'A' ? view.a : view.b;
     if (mine.banDone) {
-      toast('你已经禁完了，等对面');
+      toast('己方禁用已完成，等待对方操作');
       return;
     }
     dispatchDraft({ type: 'DRAFT_BAN', unitId: typeId, at: Date.now() }, seat);
@@ -4341,7 +4341,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   }
   // 复盘里只能看：`state` 是别人那一局，往前走一步就是改写历史
   if (replay) {
-    toast('复盘里只能看，要接着下先点「退出复盘」');
+    toast('当前处于复盘模式，如需继续对局请先「退出复盘」');
     return false;
   }
   /*
@@ -4352,12 +4352,12 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
    * 屏幕上一个"看起来能按"的东西，按下去什么都不发生，比直接不让按更让人困惑。
    */
   if (tutorial.tutorialOn() && tutorial.tutorialBlocking()) {
-    toast('先读完这一页，点「继续」再动手');
+    toast('请先阅读当前说明并点击「继续」');
     return false;
   }
   // AI 正在走这一方：玩家的点击一律不生效，不然会出现两边同时改同一个状态
   if (aiBusy()) {
-    toast('这一方正由 AI 行动');
+    toast('当前方正由 AI 行动，请稍候');
     return false;
   }
   /*
@@ -4370,7 +4370,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
    * 和 `onBoardClick` 里 god 块的那句 toast 用同一套话。
    */
   if (godMode() && (godRunning || godPassing)) {
-    toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+    toast(godRunning ? 'AI 正在打，请先点击「停止」' : '对方回合行动中，请稍候');
     return false;
   }
   // 联机里轮到对方：能看棋盘，但不能替他走
@@ -4543,11 +4543,11 @@ function undoLast(): void {
     return;
   }
   if (state.config.commanderMode) {
-    toast('指挥官模式下走位归 AI，撤不了');
+    toast('指挥官模式由 AI 执行走位，不支持撤回');
     return;
   }
   if (aiBusy()) {
-    toast('AI 正在行动，等它走完');
+    toast('AI 回合行动中，请稍候');
     return;
   }
   if (!myTurn()) {
@@ -4916,11 +4916,11 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
       return;
     }
     if (godRunning || godPassing) {
-      toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+      toast(godRunning ? 'AI 正在打，请先点击「停止」' : '对方回合行动中，请稍候');
       return;
     }
     if (!godMyTurn()) {
-      toast(`现在是${state.players[state.current].name}（AI）的回合，等它走完`);
+      toast(`当前为${state.players[state.current].name}（AI）回合，请稍候`);
       return;
     }
     // 上一次"交给 AI"那句结论到这儿就过期了：局面马上就要被你自己改。
@@ -4948,7 +4948,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
       const plan = boardOperation.buildPlan;
       // 和地球那处同一个拦法（第三课目前只在 10×14 的地球图上，这里留着对称）
       if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, at.x, at.y)) {
-        toast('这一课只学一件事：把塔盖在亮着的格子旁边，挡在敌人来路上');
+        toast('请将箭塔建在高亮格附近，以拦截来敌');
         return;
       }
       const built = dispatch({
@@ -5272,7 +5272,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
      * 比在文案里喊"请盖在那儿"可靠。
      */
     if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, coords.x, coords.y)) {
-      toast('这一课只学一件事：把塔盖在亮着的格子旁边，挡在敌人来路上');
+      toast('请将箭塔建在高亮格附近，以拦截来敌');
       return;
     }
     const ok = dispatch({
@@ -5438,7 +5438,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
      * 与其在文案里喊"请往右上走"，不如直接把别的格子拦在门外。
      */
     if (tutorial.tutorialOn() && !tutorial.tutorialAllowsMove(state, coords.x, coords.y)) {
-      toast('这一课只学一步：走到那个农民旁边（亮着的格子）');
+      toast('请先移动到高亮格（敌方农民身旁）');
       return;
     }
     dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
@@ -5507,11 +5507,11 @@ function handleStarAction(act: string, el: HTMLElement): void {
   switch (act) {
     case 'star-open':
       if (!hasSpaceWar()) {
-        toast('这一局没有开「太空战争」，没有星图');
+        toast('本局未启用「太空时代」，无星图可查看');
         return;
       }
       if (!starLayout(state)) {
-        toast('这一局只有一张图，没有星图可看');
+        toast('当前对局仅有一张地图，无星图可查看');
         return;
       }
       starOpen = true;
@@ -5630,7 +5630,7 @@ function handleAction(act: string, el: HTMLElement): void {
       act === 'dock-open' ||
       act === 'settings';
     if (!harmless) {
-      toast('复盘里只能看，要接着下先点「退出复盘」');
+      toast('当前处于复盘模式，如需继续对局请先「退出复盘」');
       return;
     }
     // 「回首页」「新对局」都是"离开这一局"：先把借来的 state 还回去再放行。
@@ -6905,7 +6905,7 @@ function handleAction(act: string, el: HTMLElement): void {
      */
     case 'god-map-upload': {
       if (godRunning || godPassing) {
-        toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+        toast(godRunning ? 'AI 正在打，请先点击「停止」' : '对方回合行动中，请稍候');
         return;
       }
       openMapUpload({ state });
@@ -8641,7 +8641,7 @@ function finishRogueStage(): void {
          * 玩家看到的就是"打完一关就没下文了"。出错也要能进下一关。
          */
         console.error('[rogue] 三选一失败', err);
-        toast('三选一出错，先跳过（看控制台）');
+        toast('奖励生成异常，已自动跳过本次选择');
         showRunPanel();
       }
     },
@@ -8727,7 +8727,7 @@ function offerRogueCards(after: () => void): void {
       if (!rogue) return;
       rogue.run.gold += money;
       rogueSave();
-      toast(`没要卡，拿走 ${money} 金`);
+      toast(`已放弃选卡，改为领取 ${money} 金`);
       after();
     },
   });
@@ -10587,7 +10587,7 @@ function godPaintAt(base: GameState, x: number, y: number): SandboxResult {
  */
 function onGodClick(e: Event): void {
   if (godRunning || godPassing) {
-    toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+    toast(godRunning ? 'AI 正在打，请先点击「停止」' : '对方回合行动中，请稍候');
     return;
   }
   const coords = coordsFromEvent(e);
@@ -10895,7 +10895,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
    * （全灭要两边都有兵才好判"打光"）。
    */
   if (mode === 'dead' && godLiveSeats().length < 2) {
-    toast('至少得有两方有单位才打得起来');
+    toast('至少需要两方拥有单位才能开始演算');
     return;
   }
 
@@ -11872,7 +11872,7 @@ try {
   if (typeof window !== 'undefined') {
     window.addEventListener('warchess:save-unreadable', (e) => {
       const detail = (e as CustomEvent<{ kept: boolean; msg: string }>).detail;
-      toast(detail?.msg ?? '上一局存档读不开了，已经留了备份。');
+      toast(detail?.msg ?? '上一局存档版本不兼容，已自动保留备份。');
     });
   }
   // 先看看上次是不是在某个房间里：是的话要先把存档作用域切过去，再读草稿
@@ -11902,7 +11902,7 @@ try {
   render();
   dropStaleSelfControl();
   if (patched > 0) {
-    toast(`存档里有 ${patched} 个本版不认识的单位，已经移除，剩下的照常打`);
+    toast(`存档中 ${patched} 个不兼容单位已自动移除，其余数据正常加载`);
   }
 } catch (err) {
   resuming = false;

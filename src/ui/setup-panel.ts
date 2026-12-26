@@ -1086,21 +1086,21 @@ export function openSetupPanel(
       // 只剩「测试 AI · 全视野」一颗换内核的按钮了（v3 已并进「高级」档位）
       const aiLevelOn = !netOn;
       const aiHint = netOn
-        ? '全视野；适合青铜 10×10 / 12×12，<b>其它配置较弱</b>。'
+        ? '全视野策略网络；适合青铜 10×10 / 12×12，<b>其它配置偏弱</b>。'
         : goalOn
-          ? '这一局用的是 v3 内核（旧存档里的「实验 AI」开关，现在就是「高级」）。'
+          ? '已启用 v3 战术引擎（高级 AI）。'
           : netAllowed
-            ? '初级熟悉规则 · 中级战术变化 · 高级 = v3 内核（目标规划 + 产能放开）'
-            : 'AI 按你的队列生产。';
+            ? '初级适合熟悉规则 · 中级侧重战术切换 · 高级采用 v3 战术引擎'
+            : 'AI 按你的生产队列执行。';
       const compact = !config.level;
       const aiLevelChips = aiOn
         ? `<div class="chip-row ai-level-row">
-            <button class="chip ${aiLevelOn && config.aiLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="只想着往前推：不算对面能打到哪，也不挑交换比">初级 AI</button>
-            <button class="chip ${aiLevelOn && config.aiLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="在高级的评估之上再挂三套战术：速攻压制、骚扰消耗、弃城爆发——打法会随局面换档">中级 AI</button>
-            <button class="chip ${aiLevelOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 内核（core/ai-v3.ts，2026-11-22 起接替原高级 AI）：远期目标规划 + 威胁范围、换子价值、现金预算、技能优先级，产兵按产能放开">高级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="基础推进型 AI，适合新手熟悉规则">初级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="随局势切换速攻、骚扰与防守反击三套战术">中级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 战术引擎：结合远期目标规划、威胁评估、换子计算与技能优先级，按产能全速出兵">高级 AI</button>
             ${
               netAllowed
-                ? `<button class="chip is-brain ${netOn ? 'active' : ''}" data-aibrain="net" title="自博弈训练出来的策略网络。自带全视野：开雾也看得见你的全部部队；只会一种打法节奏，没有档位">测试 AI · 全视野</button>`
+                ? `<button class="chip is-brain ${netOn ? 'active' : ''}" data-aibrain="net" title="自博弈训练策略网络（自带全视野，不受迷雾遮挡，无难度分档）">测试 AI · 全视野</button>`
                 : ''
             }
           </div>

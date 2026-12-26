@@ -43,9 +43,8 @@ const TIAN_YAN_SI_JIU: SpellRow = {
   id: 'tian-yan-si-jiu',
   name: '天衍四九',
   summary:
-    '第一次施放：**存一个棋盘快照**（五十之数，人遁其一）。之后再施放一次，全盘回到那一刻；' +
-    '你倒下时若存档点还在，也会自动回档。**只回滚棋盘**——城市、灵石、击杀数与回合数照旧，' +
-    `战报会写明这几回合被抹去；耗 ${TIAN_YAN_SI_JIU_COST} 灵力。`,
+    '首次施放记录棋盘快照，再次施放或自身阵亡时全盘回滚至该时刻（城市、灵石、击杀与回合数保留）；' +
+    `耗 ${TIAN_YAN_SI_JIU_COST} 灵力。`,
   effect: 'tianyan',
   cost: TIAN_YAN_SI_JIU_COST,
   range: 0,
