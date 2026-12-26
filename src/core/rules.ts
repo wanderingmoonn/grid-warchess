@@ -4609,15 +4609,41 @@ export function isHiddenFrom(s: GameState, unit: Unit, viewer: PlayerId): boolea
   const skillHidden = statusGrantsHidden(unit);
   // 能力带来的隐匿：各自说自己的成立条件（潜行要看地形，隐匿要看这回合动没动）。
   // 一条兵种挂了几条隐匿就都问一遍，任一成立就算藏住了。
+  // 2026-12-26：记下「是哪条能力的 hidden 成立」+ 它的信息深度——给观察者的
+  // `seeHidden`（超感知）做深度裁决用。
   let byAbility = false;
-  for (const h of hooksOfUnit(s, unit)) {
-    if (!h.hidden) continue;
-    if (h.hidden({ state: s, self: unit, viewer, api: abilityApi })) {
+  let hiddenAbility: string | undefined;
+  let hiddenDepth = 0;
+  for (const id of unitEffectiveAbilityIds(s, unit)) {
+    const def = abilityById(id);
+    const hiddenHook = def?.hooks?.hidden;
+    if (!hiddenHook) continue;
+    if (hiddenHook({ state: s, self: unit, viewer, api: abilityApi })) {
       byAbility = true;
+      hiddenAbility = id;
+      hiddenDepth = typeof def?.infoDepth === 'number' && Number.isFinite(def.infoDepth) ? def.infoDepth : 0;
       break;
     }
   }
   if (!skillHidden && !byAbility) return false;
+
+  /*
+   * **看穿隐形**（信息深度裁决，2026-12-26）：观察者的能力里挂 `seeHidden`（超感知）的，
+   * 自己按深度判能不能看穿这条能力隐形（`hiddenAbility` / `hiddenDepth`）。
+   * 状态给的隐匿（`skillHidden`，如刺客大师）没有能力 id — `hiddenDepth` = 0、
+   * `hiddenAbility` undefined，`seeHidden` 自己决定要不要管。
+   * 只在「能力隐形」成立时问（`byAbility`）；核不替扩展比深度。
+   */
+  if (byAbility) {
+    for (const v of unitsOf(s, viewer)) {
+      if (boardIdOf(v) !== boardIdOf(unit)) continue;
+      for (const id of unitEffectiveAbilityIds(s, v)) {
+        const hook = abilityById(id)?.hooks?.seeHidden;
+        if (!hook) continue;
+        if (hook({ state: s, self: v, target: unit, hiddenAbility, hiddenDepth, api: abilityApi })) return false;
+      }
+    }
+  }
 
   // 贴脸就能看见——这是所有隐匿效果共同的破法。
   // 「反潜」这类能力可以把这一格往外推（`detect` 钩子），推几格由能力自己按

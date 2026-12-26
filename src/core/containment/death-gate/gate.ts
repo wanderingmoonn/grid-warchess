@@ -18,8 +18,10 @@ import type { BoardId, GameState, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
 import {
+  ABILITY_MAKE_DOOR,
+  ABILITY_NEST_SETTLE,
+  ABILITY_TELEPORT,
   BLACK_FIGURE,
-  DEATH_GATE,
   DEATH_GATE_DOOR,
   DEATH_GATE_SEAT,
   DEATH_GATE_SPAWN,
@@ -111,7 +113,7 @@ export function ensureDeathRealm(
   for (let i = 0; i < count; i++) {
     const spot = pickRandomSpot(s, hashPick, 0x2000 + i * 97, DEATH_REALM_BOARD, true);
     if (!spot) break;
-    api.spawn(s, DEATH_GATE_SEAT, DEATH_GATE_SPAWN, spot.x, spot.y, DEATH_REALM_BOARD, 'internal');
+    api.spawn(s, DEATH_GATE_SEAT, DEATH_GATE_SPAWN, spot.x, spot.y, DEATH_REALM_BOARD, 'internal', ABILITY_MAKE_DOOR);
   }
   // 第一扇死境之门：地球随机空地
   spawnDeathGateDoor(s, hashPick, api);
@@ -130,7 +132,7 @@ export function spawnDeathGateDoor(
   const spot = pickEarthSpot(s, hashPick);
   if (!spot) return null;
   const before = s.units.length;
-  api.spawn(s, DEATH_GATE_SEAT, DEATH_GATE_DOOR, spot.x, spot.y, 'earth', 'internal');
+  api.spawn(s, DEATH_GATE_SEAT, DEATH_GATE_DOOR, spot.x, spot.y, 'earth', 'internal', ABILITY_MAKE_DOOR);
   const door = s.units.length > before ? s.units[s.units.length - 1]! : null;
   if (door) {
     (door.custom ??= {})[DOOR_KIND_KEY] = 'door';
@@ -201,7 +203,7 @@ export function tryEnterViaDoor(s: GameState, unit: Unit, api: GateApi): boolean
   if (!hasDeathRealm(s)) return false;
   const spot = pickRandomSpot(s, api.hashPick, 0x4e21 + unit.id.length * 7, DEATH_REALM_BOARD, false);
   if (!spot) return false;
-  return teleportUnit(s, unit, { board: DEATH_REALM_BOARD, x: spot.x, y: spot.y }, unit, DEATH_GATE);
+  return teleportUnit(s, unit, { board: DEATH_REALM_BOARD, x: spot.x, y: spot.y }, unit, ABILITY_TELEPORT);
 }
 
 /**
@@ -218,7 +220,7 @@ export function tryLeaveViaSpawn(s: GameState, unit: Unit, api: GateApi): boolea
   if (!door) return false;
   // 地球死境之门的旁边一格（可站、没单位）
   const here = pickEarthSpot(s, api.hashPick) ?? { x: door.x, y: door.y };
-  return teleportUnit(s, unit, { board: 'earth', x: here.x, y: here.y }, unit, DEATH_GATE);
+  return teleportUnit(s, unit, { board: 'earth', x: here.x, y: here.y }, unit, ABILITY_TELEPORT);
 }
 
 /* ───────────────────────── 生门两个动作（unitActions / onUnitAction） ───────────────────────── */
@@ -254,7 +256,7 @@ export function handleGateAction(s: GameState, u: Unit, actionId: string, api: G
     const gate = deathGateDoorsOf(s)[0];
     if (!gate) return '地球上没有死境之门';
     const spot = pickEarthSpot(s, api.hashPick) ?? { x: gate.x, y: gate.y };
-    teleportUnit(s, u, { board: 'earth', x: spot.x, y: spot.y }, u, DEATH_GATE);
+    teleportUnit(s, u, { board: 'earth', x: spot.x, y: spot.y }, u, ABILITY_TELEPORT);
     return null;
   }
   if (actionId === 'death-gate:close') {
@@ -314,7 +316,7 @@ export function spawnBlackFigure(s: GameState, api: GateApi): Unit | null {
   const spot = pickRandomSpot(s, api.hashPick, 0x9b1f + (s.round ?? 1) * 13, DEATH_REALM_BOARD, true);
   if (!spot) return null;
   const before = s.units.length;
-  api.spawn(s, DEATH_GATE_SEAT, BLACK_FIGURE, spot.x, spot.y, DEATH_REALM_BOARD, 'internal');
+  api.spawn(s, DEATH_GATE_SEAT, BLACK_FIGURE, spot.x, spot.y, DEATH_REALM_BOARD, 'internal', ABILITY_NEST_SETTLE);
   return s.units.length > before ? s.units[s.units.length - 1]! : null;
 }
 

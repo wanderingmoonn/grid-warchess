@@ -55,6 +55,20 @@ import {
 import { addItem, itemsOf } from '../../../src/core/items.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { unitAiProfileOf } from '../../../src/core/unit-ai.ts';
+import { abilityById } from '../../../src/core/ability-registry.ts';
+import {
+  DEATH_GATE_DEPTH,
+  HEART_USE_DEPTH,
+  ABILITY_TAKE_HEART,
+  ABILITY_HEART_MISSING,
+  ABILITY_BLACK_FIGURE_HIDDEN,
+  ABILITY_NEST_SETTLE,
+  ABILITY_MAKE_DOOR,
+  ABILITY_TELEPORT,
+} from '../../../src/core/containment/death-gate/index.ts';
+import { ABILITY_HEART_USE } from '../../../src/core/containment/death-gate/items.ts';
+import { REALITY_ANCHOR } from '../../../src/core/containment/reality-anchor/index.ts';
+import { SUPER_SENSE, SUPER_SENSE_DEPTH } from '../../../src/core/containment/common/abilities/super-sense.ts';
 
 /** 一片平地、城清光、单位清光、收容包开着 */
 function flat(expansionIds = ['containment']) {
@@ -319,6 +333,64 @@ export function run() {
     const itemDef = s.itemTable?.[HEART_ITEM];
     assert.ok(itemDef, '物品表里有心脏');
     assert.equal(itemDef.consume, true, '用一次就消失');
+  });
+
+  test('能力信息深度：夺取心脏/心脏缺失/巢穴结算/隐形/建门/传送 = 77；使用心脏 = 0', () => {
+    assert.equal(DEATH_GATE_DEPTH, 77, '深度 77');
+    assert.equal(HEART_USE_DEPTH, 0, '使用心脏深度 0');
+    const depthOf = (id: string) => abilityById(id)?.infoDepth;
+    assert.equal(depthOf(ABILITY_TAKE_HEART), 77, '夺取心脏 77');
+    assert.equal(depthOf(ABILITY_HEART_MISSING), 77, '心脏缺失 77');
+    assert.equal(depthOf(ABILITY_NEST_SETTLE), 77, '巢穴结算 77');
+    assert.equal(depthOf(ABILITY_BLACK_FIGURE_HIDDEN), 77, '常态隐形 77');
+    assert.equal(depthOf(ABILITY_MAKE_DOOR), 77, '建门 77');
+    assert.equal(depthOf(ABILITY_TELEPORT), 77, '传送 77');
+    assert.equal(depthOf(ABILITY_HEART_USE), 0, '使用心脏 0');
+  });
+
+  test('建门（生成单位前裁决）：现实稳定光环覆盖的地方，77 的死境之门生不出来；没有光环处生得出来', () => {
+    const s = enterWithRealm();
+    // 锚在 (5,5)，光环深度 90
+    abilityApi.spawn(s, 'A', REALITY_ANCHOR, 5, 5);
+    const before = s.units.length;
+    abilityApi.spawn(s, DEATH_GATE_SEAT, DEATH_GATE_DOOR, 6, 5, 'earth', 'internal', ABILITY_MAKE_DOOR);
+    assert.equal(s.units.length, before, '光环覆盖内 77 < 90 → 生不出来');
+    // 远处没有光环 → 生得出来
+    abilityApi.spawn(s, DEATH_GATE_SEAT, DEATH_GATE_DOOR, 20, 20, 'earth', 'internal', ABILITY_MAKE_DOOR);
+    assert.equal(s.units.length, before + 1, '光环外照常生出来');
+  });
+
+  test('传送（位移前裁决）：现实稳定光环覆盖的目标传不动；没被覆盖的传得动', () => {
+    const s = enterWithRealm();
+    abilityApi.spawn(s, 'A', REALITY_ANCHOR, 5, 5);
+    const u = place2(s, 'A', 'militia', 6, 5);
+    const ok = teleportUnit(s, u, { board: DEATH_REALM_BOARD, x: 3, y: 3 }, undefined, ABILITY_TELEPORT);
+    assert.equal(ok, false, '光环覆盖内 77 < 90 → 传不动');
+    assert.equal(u.board ?? 'earth', 'earth', '留在原地');
+    const u2 = place2(s, 'A', 'militia', 20, 20);
+    const ok2 = teleportUnit(s, u2, { board: DEATH_REALM_BOARD, x: 3, y: 3 }, undefined, ABILITY_TELEPORT);
+    assert.equal(ok2, true, '光环外照常传过去');
+    assert.equal(u2.board, DEATH_REALM_BOARD, '到了死境');
+  });
+
+  test('超感知看穿 77 隐形（深度裁决）：普通观察者看不见未出手的黑色人影，超感知能看到', () => {
+    const s = enterWithRealm();
+    const bf = spawnBlackFigure(s, abilityApi);
+    bf.board = 'earth';
+    bf.x = 10;
+    bf.y = 10;
+    bf.acted = false;
+    s.fog = true;
+    // 普通观察者（A 的民兵，没有超感知）→ 看不见
+    assert.equal(isHiddenFrom(s, bf, 'A'), true, '普通 militia 看不见');
+    // 观察者带超感知（深度 100 > 77）→ 看得穿
+    const v = place2(s, 'A', 'militia', 10, 11);
+    v.extraAbilities = [SUPER_SENSE];
+    assert.ok(SUPER_SENSE_DEPTH > 77, '超感知深度高于 77 的隐形');
+    assert.equal(isHiddenFrom(s, bf, 'A'), false, '超感知看穿了隐形');
+    // 出手后（acted）本来就现形 → 都看得见
+    bf.acted = true;
+    assert.equal(isHiddenFrom(s, bf, 'A'), false, '出手后现形');
   });
 }
 

@@ -877,6 +877,33 @@ export interface DetectCtx {
 }
 
 /**
+ * "我能不能**看穿**这个隐形"：超感知这类能力用的上下文（2026-12-26）。
+ *
+ * 和 `detect` 分工：`detect` 是「发现距离」（反潜声呐，贴脸→+n 格）；
+ * 这个管的是**能力隐形**（潜行/隐匿/隐身这类由 `hidden` 钩子成立的效果）——
+ * 观察者的能力里挂 `seeHidden`，自己按信息深度判能不能看穿：
+ *
+ *   · `hiddenAbility`：让这个单位藏起来的那条能力 id（`hidden` 钩子属于哪条能力）；
+ *   · `hiddenDepth`：那条能力的信息深度（`AbilityDef.infoDepth`，没有 = 0）。
+ *
+ * 返回 true = 看穿（`isHiddenFrom` 直接判"看得见"）；false / undefined = 不表态。
+ * 核心**不比深度**——深度比较由能力自己写（同 `diffDisplace` / `diffMind` 的约定：
+ * 平手不表态，深浅由各自的能力自己判）。
+ */
+export interface SeeHiddenCtx {
+  state: GameState;
+  /** 观察者单位（挂 `seeHidden` 钩子的那条能力在这个单位身上） */
+  self: Unit;
+  /** 藏起来的那个单位 */
+  target: Unit;
+  /** 让它藏起来的能力 id（没有 = 不是能力隐形，如状态给的隐匿） */
+  hiddenAbility?: string;
+  /** 那条隐形能力的信息深度（没有 = 0） */
+  hiddenDepth: number;
+  api: AbilityApi;
+}
+
+/**
  * 「状态要不要施加上」的判定上下文（2026-12-19 用户定）。
  *
  * 给「信息深度」这类跨规则裁决用的：核心在 `putStatusOn` 里、真正写状态之前，
@@ -1404,6 +1431,12 @@ export interface AbilityHooks {
    * 后者是 `vision` 字段的事，两者别混。
    */
   detect?: (c: DetectCtx) => number;
+  /**
+   * **看穿隐形**（信息深度裁决，2026-12-26）：观察者的能力里挂它，自己按深度判
+   * 能不能看穿 `hidden` 钩子造成的隐形（超感知用）。返回 true = 看穿（看得见）。
+   * 见 `SeeHiddenCtx`：`hiddenAbility` / `hiddenDepth` 是隐形方那条能力 + 它的深度。
+   */
+  seeHidden?: (c: SeeHiddenCtx) => boolean;
   /** 免疫溅射 */
   immuneSplash?: boolean;
   /**

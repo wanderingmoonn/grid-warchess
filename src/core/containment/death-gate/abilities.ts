@@ -20,9 +20,12 @@ import { addItem } from '../../items.ts';
 import {
   ABILITY_BLACK_FIGURE_HIDDEN,
   ABILITY_HEART_MISSING,
+  ABILITY_MAKE_DOOR,
   ABILITY_NEST_SETTLE,
   ABILITY_TAKE_HEART,
+  ABILITY_TELEPORT,
   DEATH_GATE_DEPTH,
+  HEART_USE_DEPTH,
   HEART_ITEM,
   HEART_MISSING_STATUS,
   HEART_MISSING_TURNS,
@@ -100,13 +103,40 @@ export const NEST_SETTLE_ABILITY_DEF: AbilityDef = {
   mount: 'terrain',
 };
 
-/** 心脏物品的能力：使用 = 销毁（物品本身 consume:true，规则层用完移出背包） */
+/**
+ * 建门（死境之门 / 生门）的能力：深度 77。
+ * 生成单位时 `api.spawn(..., sourceAbility: ABILITY_MAKE_DOOR)` → 过「生成单位前」的
+ * 信息深度裁决（`rejectEffect` kind 'spawn'）：这一格被现实稳定光环（初始深度 90）覆盖时
+ * 77 < 90 → 门生不出来（无效化）。核心只问、不比深度，判定在稳定锚的 `rejectEffect` 里。
+ */
+export const MAKE_DOOR_ABILITY_DEF: AbilityDef = {
+  id: ABILITY_MAKE_DOOR,
+  name: '死境之门·制造',
+  summary: '在地球上生成死境之门、在死境里生成生门时参与「生成单位前」的信息深度裁决（深度 77）：被现实稳定光环覆盖的地方生不出来。',
+  group: 'support',
+  infoDepth: DEATH_GATE_DEPTH,
+};
+
+/**
+ * 传送（死境之门 ↔ 死境 / 生门 ↔ 地球）的能力：深度 77。
+ * 传送走 `askDisplaceGate({ sourceAbility: ABILITY_TELEPORT })` → 过「位移前」的信息深度裁决
+ * （`rejectEffect` kind 'displace' 与现实稳定光环 / `diffDisplace` 与孽蜥「空间抗性」对抗）。
+ */
+export const TELEPORT_ABILITY_DEF: AbilityDef = {
+  id: ABILITY_TELEPORT,
+  name: '死境之门·传送',
+  summary: '被死境之门 / 生门传送时参与「位移前」的信息深度裁决（深度 77）：与空间抗性、现实稳定光环冲突。',
+  group: 'move',
+  infoDepth: DEATH_GATE_DEPTH,
+};
+
+/** 心脏物品的能力：使用 = 销毁（物品本身 consume:true，规则层用完移出背包）；深度 0（就是销毁） */
 export const HEART_USE_ABILITY_DEF: AbilityDef = {
   id: ABILITY_HEART_USE,
   name: '使用心脏',
   summary: '使用后销毁这颗心脏，没有其他效果。',
   group: 'support',
-  infoDepth: DEATH_GATE_DEPTH,
+  infoDepth: HEART_USE_DEPTH,
   hooks: {
     onUse: (_c) => '心脏化作灰烬。',
   },
@@ -118,5 +148,7 @@ export const DEATH_GATE_ABILITY_DEFS: AbilityDef[] = [
   BLACK_FIGURE_HIDDEN_ABILITY_DEF,
   NEST_SETTLE_ABILITY_DEF,
   HEART_USE_ABILITY_DEF,
+  MAKE_DOOR_ABILITY_DEF,
+  TELEPORT_ABILITY_DEF,
 ];
 

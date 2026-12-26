@@ -59,12 +59,20 @@ export const ABILITY_TAKE_HEART = 'death-gate-take-heart';
 export const ABILITY_HEART_MISSING = 'death-gate-heart-missing';
 export const ABILITY_BLACK_FIGURE_HIDDEN = 'death-gate-black-figure-hidden';
 export const ABILITY_NEST_SETTLE = 'death-gate-nest-settle';
+/** 在建死境之门/生门时参与「生成单位前」的信息深度裁决（被现实稳定光环覆盖就挡） */
+export const ABILITY_MAKE_DOOR = 'death-gate-make-door';
+/** 传送时参与「位移前」的信息深度裁决（与空间抗性 / 现实稳定光环冲突） */
+export const ABILITY_TELEPORT = 'death-gate-teleport';
 
 /**
- * 几条能力的信息深度（占位 0：作者 2026-12-26「方便以后进行信息深度设定和裁决」）。
- * 以后要给数，只改这里。
+ * 几条能力的信息深度（用户 2026-12-26 定）：
+ *   · 夺取心脏 / 心脏缺失 / 巢穴结算 / 隐形 / 建门 / 传送 = 77；
+ *   · 「使用心脏」（销毁心脏）深度 0（就是销毁，不参与裁决）。
+ * 只改这里。
  */
-export const DEATH_GATE_DEPTH = 0;
+export const DEATH_GATE_DEPTH = 77;
+/** 「使用心脏」的深度（用户 2026-12-26 定 0：就是销毁心脏） */
+export const HEART_USE_DEPTH = 0;
 
 /** 死境图的边长（跟地球一样大，留个常量方便调） */
 export const DEATH_REALM_SIZE = 24;

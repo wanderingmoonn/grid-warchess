@@ -114,3 +114,19 @@
 - 黑色人影 AI（`death-gate-black-figure`）：有心脏回巢穴放下（变 ground drop）；死境里没心脏 → 朝最近生门走（到了自动传）；地球上 → 捕猎（**过滤掉带心脏缺失的目标**）。
 - 踩到的坑：黑色人影攻击力 66，常一击打死目标 → `onHit` 不触发（`applyOnHitStatus` 要 `target.hp > 0`）→ 改用 `onStrike`（击杀前、带 api、含致死）。
 - 未做 / 留给作者：能力 `infoDepth` 定数（现 0）；黑色人影的圆形美术；生门动作是否占行动（目前走 `unitActions`，由核心 `doUnitAction` 决定是否占行动）；`pickEarthSpot` 只挑可站非城市格。
+
+## 六、2026-12-26 晚 · 信息深度定数 + 两个新裁决时机
+
+作者定：**夺取心脏 / 心脏缺失 / 巢穴结算 / 常态隐形 / 建门 / 传送 = 77**；**使用心脏 = 0**（就是销毁）。
+
+- `data.ts`：`DEATH_GATE_DEPTH = 77`（前六条共用）、`HEART_USE_DEPTH = 0`（使用心脏）。
+- **建门** 做成能力 `death-gate-make-door`（深度 77，`infoDepth`）：`api.spawn(..., sourceAbility: ABILITY_MAKE_DOOR)` →
+  参与「**生成单位前**」的信息深度裁决（`rejectEffect` kind `'spawn'`）：这一格被现实稳定光环（初始 90）覆盖时 77 < 90 → 门生不出来。
+  死境之门与生门都用它；黑色人影 spawn 用 `ABILITY_NEST_SETTLE`（巢穴结算 77）。
+- **传送** 做成能力 `death-gate-teleport`（深度 77）：`teleportUnit(..., sourceAbility: ABILITY_TELEPORT)` →
+  走 `askDisplaceGate` → 参与「**位移前**」裁决（`rejectEffect('displace')` 与现实稳定光环 / `diffDisplace` 与孽蜥「空间抗性」对抗）。
+- **看穿隐形的新裁决时机**（原来没有）：`AbilityHooks.seeHidden`（观察者能力上，入参 `SeeHiddenCtx{hiddenAbility, hiddenDepth}`）；
+  `isHiddenFrom` 在「能力隐形」成立后遍历观察者单位的能力问 `seeHidden`，返回 true → 看得见。
+  超感知加 `infoDepth`（暂定 **100**，待作者确认）+ `seeHidden`：`超感知深度 > 隐形深度 → 看穿`（100 > 77 → 能看见黑色人影的隐形）。
+  状态给的隐匿（`skillHidden`，无 `hiddenAbility`）不归 seeHidden 管。
+- 测试：death-gate.test.ts 加到 17 项（深度定数 / 建门被光环挡 / 传送被光环挡 / 超感知看穿隐形）。

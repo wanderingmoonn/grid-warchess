@@ -31,6 +31,7 @@
 | 状态移除前 | `statusRemoveGate` | 移除方能力深度 | 万能药瓶「净化」10000 vs 状态自身深度（27 / 103 …） |
 | 攻击不能减小伤害 | `diffDamageReduce`（挂在攻方能力） | 攻方能力深度 vs 各减伤来源深度 | 法棍 101（护甲/减伤/吞伤） |
 | 即将掉血前 | `onBeforeLoseHp` / `onBeforeLoseHpDepth`（扩展钩子） | 施压深度（`sourceAbility`）vs 减伤深度 | 生物力场 37；腐烂 7（**内源损耗也问**） |
+| 看穿隐形（2026-12-26 加） | `seeHidden`（挂在观察者能力上；`isHiddenFrom` 里问） | 观察者能力深度 vs 隐形能力深度（`hiddenAbility` 的 `infoDepth`） | 超感知（100）vs 黑色人影「常态隐形」（77） |
 
 判定口径（`containment/common/info-depth.ts`）：施压方更深 → 放行；抵抗方更深 → 否决；平手 → 不表态（照常）。
 
