@@ -91,7 +91,7 @@
 }
 
 .mbox-mode-badge.manual {
-  background: color-mix(in srgb, var(--brand) 18%, transparent);
+  background: color-mix(in srgb, var(--brand-ink) 14%, transparent);
   color: var(--brand-ink);
 }
 
@@ -197,9 +197,9 @@
 }
 
 .mbox-filter.active {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
+  background: var(--brand-ink);
+  border-color: var(--brand-ink);
+  color: var(--panel);
 }
 
 .mbox-list {
@@ -234,7 +234,7 @@
 
 .mbox-item.active {
   border-color: var(--brand-ink);
-  background: color-mix(in srgb, var(--brand) 10%, var(--panel));
+  background: color-mix(in srgb, var(--brand-ink) 10%, var(--panel));
 }
 
 .mbox-idx {

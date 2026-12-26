@@ -48,7 +48,7 @@ import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotatio
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
 import { openSettingsDialog } from '../ui/settings.ts';
 import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
-import { syncBgmForState } from '../ui/bgm.ts';
+import { resetMatchBgm, syncBgmForState } from '../ui/bgm.ts';
 import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
 import { manualBooks, openManualChooser } from '../ui/books.ts';
 import { loadManualDev } from '../ui/manual-dev.ts';
@@ -117,6 +117,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let sieges: string[] = [];
   let busy = false;
   let aiError: string | null = null;
+  resetMatchBgm();
   let finished = false;
   let disposed = false;
   let paused = false;
@@ -506,7 +507,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     effects?: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'>,
   ): void {
     if (disposed) return;
-    syncBgmForState(state, 'A', { expedition: true });
+    if (!finished) syncBgmForState(state, 'A', { expedition: true, boss: init.kind === 'boss', customResult: true });
     refreshSelection();
     view ??= playerView(state, 'A');
     const ui: BoardUi = {

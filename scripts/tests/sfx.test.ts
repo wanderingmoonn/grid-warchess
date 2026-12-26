@@ -4,6 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { UNIT_TYPES } from '../../src/core/config.ts';
+import { applyLevelToConfig, levelById } from '../../src/core/level.ts';
+import { battleResultTrack, bgmTrackForState, getBgmCatalog, hasVisibleShadow } from '../../src/ui/bgm.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import {
   classifyImpactSurface,
@@ -99,6 +101,51 @@ check('无 AudioContext 环境调用播放与动作分发静默降级不抛错',
   playCombatSfx({ attackerType: 'artillery', attackerDef: UNIT_TYPES.artillery, targetDef: UNIT_TYPES.tank, fatal: true, impactMs: 180 });
   playActionSfx(s, s, { type: 'END_TURN' });
   playActionSfx(s, s, { type: 'UPGRADE', cityId: s.cities[0]!.id });
+});
+
+check('同盟共享胜利，敌对方听败局，观战没有个人结算，结算优先于战场', () => {
+  const lv = levelById('level:bone-sea');
+  assert.ok(lv);
+  const s = createMatch(applyLevelToConfig(DEFAULT_CONFIG, lv), 42);
+  s.winner = 'B';
+  assert.equal(battleResultTrack(s, 'A'), 'victory');
+  assert.equal(battleResultTrack(s, 'C'), 'defeat');
+  assert.equal(battleResultTrack(s, null), null);
+  assert.equal(bgmTrackForState(s, 'C', { boss: true }), 'defeat');
+  assert.equal(bgmTrackForState(s, 'A', { space: true }), 'victory');
+  assert.notEqual(bgmTrackForState(s, 'A', { customResult: true }), 'victory');
+});
+
+check('帝骸渡等公开剧情揭幕，暗影覆盖层本身不能泄露视野外的敌情', () => {
+  const lv = levelById('level:bone-sea');
+  assert.ok(lv);
+  const s = createMatch(applyLevelToConfig(DEFAULT_CONFIG, lv), 42);
+  assert.ok(s.levelState);
+  assert.notEqual(bgmTrackForState(s, 'A', { shadowVisible: true }), 'dark:crossing');
+  s.levelState.fired.push('dark-closing');
+  assert.equal(bgmTrackForState(s, 'A'), 'dark:crossing');
+  assert.equal(hasVisibleShadow({ ...s, units: [], overlays: { shadow: [0] } }), false);
+});
+
+check('肉鸽首领战优先于远征时代轮换，收容与无双末波不被切图打断', () => {
+  const s = createMatch(DEFAULT_CONFIG, 42);
+  assert.equal(bgmTrackForState(s, 'A', { boss: true, expedition: true }), 'rogue:boss');
+  for (const id of ['level:containment-01-evac', 'level:containment-02-wax', 'level:musou-lone-scout']) {
+    const lv = levelById(id);
+    assert.ok(lv);
+    const board = createMatch(applyLevelToConfig(DEFAULT_CONFIG, lv), 42);
+    if (lv.musou) {
+      assert.ok(board.levelState);
+      board.levelState.fired.push(...(lv.events ?? []).map(e => e.id));
+    }
+    assert.equal(bgmTrackForState(board, 'A', { space: true }), lv.musou ? 'musou:final' : 'containment');
+  }
+  for (const track of getBgmCatalog()) {
+    if (track.loopUrl) {
+      assert.notEqual(track.url, track.loopUrl);
+      assert.ok(!track.oneShot);
+    }
+  }
 });
 
 check('轻量美术桥接 unitArtIdOf 正确处理单位覆盖与变体前缀', () => {

@@ -240,7 +240,7 @@ import { classifyJuiceSeverity, triggerCombatJuice } from './ui/combat-juice.ts'
 import { createTacticalMinimap } from './ui/minimap.ts';
 import { briefingForLevel, createCampaignBriefingOverlay, portraitSvgOf } from './ui/campaign-briefing.ts';
 import type { BattleCardCampaignMeta } from './ui/battle-card.ts';
-import { syncBgmForState, syncBgmTitle } from './ui/bgm.ts';
+import { battleResultTrack, hasVisibleShadow, resetMatchBgm, syncBgmForState, syncBgmScene, syncBgmTitle } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
@@ -1133,6 +1133,7 @@ function invalidateAiRun(): number {
 
 /** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
 function replaceMatchState(next: GameState): void {
+  resetMatchBgm();
   invalidateAiRun();
   resetCommanderRun();
   musouEvolvedInMatch = false;
@@ -1999,9 +2000,27 @@ function focusCameraOnSelectionOrCapital(): void {
   }
 }
 
+function musicSeat(): PlayerId | null {
+  return replay || watching() || (!room && spectating()) || state.config.godMode ? null : me();
+}
+
+function syncCurrentMusic(view?: PlayerView): void {
+  // 这些页面自己选曲。后台 AI、联机快照和窗口缩放仍可能触发棋盘重画。
+  if (document.querySelector('[data-bgm-overlay], #rogue-root')) return;
+  if (document.querySelector('.title-screen')) return syncBgmTitle();
+  if (campaignBriefingOverlay.isOpen() && !state.winner) return syncBgmScene('briefing');
+  const stage = activeRogueStage();
+  const kind = state.boards?.[activeBoardId]?.kind;
+  const visible = (view ?? viewNow()).state;
+  syncBgmForState(visible, musicSeat(), {
+    boss: !!stage && !stage.run.zoneId && isBossStage(stage.run.node),
+    customResult: Boolean(stage || state.config.extractZoneId),
+    space: activeBoardId === 'moon' || kind === 'station' || kind === 'orbit',
+    shadowVisible: hasVisibleShadow(visible),
+  });
+}
+
 function render(): void {
-  if (document.querySelector('.title-screen')) syncBgmTitle();
-  else syncBgmForState(state, me());
   syncIdleUnitBadge();
   if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
     boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
@@ -2195,6 +2214,7 @@ function render(): void {
   pendingMovePath = null;
   syncMinimap(view);
   syncCampaignBriefing();
+  syncCurrentMusic(view);
 
   // 强制模式的横幅。文字只在档位变了才写一次：每帧重写一遍是白干活，
   // 也会让读屏软件把同一句话反复念。
@@ -2370,9 +2390,8 @@ function render(): void {
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
-    if (!replay && !spectating()) {
-      playSfx(state.winner === me() ? 'victory' : 'defeat');
-    }
+    const result = battleResultTrack(state, musicSeat());
+    if (result && !state.config.extractZoneId && !state.lootOwner) playSfx(result);
     /*
      * 通关记进度（2026-12-05 步 4）。
      *
@@ -2940,6 +2959,7 @@ function syncCampaignBriefing(): void {
   campaignBriefingOverlay.show(briefing!, levelName, () => {
     dismissedBriefingKey = key;
     shownBriefingKey = null;
+    syncCurrentMusic();
   });
 }
 
@@ -7305,7 +7325,10 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       closeTitle = null;
       syncMatchGuide();
       setBoardCanvasPaused(boardEl, false);
-      syncBgmForState(state, me());
+      // 新对局和远征会紧接着打开自己的面板，避免先加载一首旧战局音乐。
+      queueMicrotask(() => {
+        if (!openingSetupPanel && !pageSignal.aborted) syncCurrentMusic();
+      });
     },
     // 「继续上一局」只认真打过的一局，见 hasRealSave 的注释
     hasSave: hasRealSave || saved !== null,
@@ -7448,7 +7471,10 @@ function startSetupPanel(
      * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
      */
     closeTitle?.();
-    if (result === 'expedition-entered') return;
+    if (result === 'expedition-entered') {
+      syncCurrentMusic();
+      return;
+    }
     if (result === 'expedition') {
       openRoguelike();
       return;
@@ -7693,6 +7719,7 @@ function finishZoneRaid(result: ReturnType<typeof settleStage>): void {
   invalidateAiRun();
   syncRogueHud();
   const success = result.summary.extracted;
+  playSfx(success ? 'victory' : 'defeat');
   const ending = !success ? 'wiped' : result.halfDone ? 'abandon' : 'clear';
   const profile = settleRaidToProfile(saved.profile, result, ending);
   profile.extracts = (saved.profile.extracts ?? 0) + Number(success);
@@ -8294,24 +8321,26 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   const stage = activeRogueStage(next);
   if (!stage) return;
   if (next.winner && next.winner !== 'A') {
-    playSfx('defeat');
     if (stage.run.zoneId) {
       stage.run.activeRaid = updateActiveRaid(prev, next, stage.snap, rogueCtx());
       finishRogueStage();
       return;
     }
+    playSfx('defeat');
     stage.settled = true;
     stage.run.keys = next.lootKeys ?? stage.run.keys;
     syncRogueHud();
-    const finish = (): boolean => {
-      if (!archiveRun('wiped')) return false;
-      toast('城池失守，这一局结束了');
-      closeRogueRun();
-      return true;
-    };
-    if (!finish()) {
-      openSettlePanel({ gold: 0, taken: [], left: [], refund: 0, halfDone: true, ending: 'wiped', onNext: finish });
-    }
+    // 仍然立即归档，留在已有的结算页播完败局前奏，玩家可随时返回首页。
+    const saved = archiveRun('wiped');
+    toast('城池失守，这一局结束了');
+    openSettlePanel({
+      gold: 0, taken: [], left: [], refund: 0, halfDone: true, ending: 'wiped',
+      onNext: () => {
+        if (!saved && !archiveRun('wiped')) return false;
+        closeRogueRun();
+        return true;
+      },
+    });
     return;
   }
   /*
@@ -8377,7 +8406,6 @@ function finishRogueStage(): void {
   console.info('[rogue] 结算开始');
   // 先置位再干活：结算过程中任何回调都不该再触发一次结算
   rogue.settled = true;
-  if (!state.winner || state.winner === 'A') playSfx('victory');
   const st = stageAt(rogue.run.node);
   const res = settleStage(state, rogue.snap, rogueCtx());
   if (rogue.run.zoneId) return finishZoneRaid(res);
@@ -8428,6 +8456,7 @@ function finishRogueStage(): void {
   const finished = rogue.run.node + 1;
   const ending = finished >= SLICE_STAGES.length
     ? (res.taken.length > 0 ? 'clear' : 'wiped') : undefined;
+  playSfx(ending === 'wiped' ? 'defeat' : 'victory');
   if (!ending) rogue.run.node = finished;
   // 城血要带回下一关（2026-11-19）：不然修城没有意义
   const ownCity = state.cities.find((c) => c.owner === 'A');
