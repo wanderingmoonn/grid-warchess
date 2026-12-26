@@ -4,8 +4,10 @@
 
 import assert from 'node:assert/strict';
 import { DEFAULT_CONFIG, createMatch } from '../../src/core/setup.ts';
-import { effectiveStats, unitLayer } from '../../src/core/rules.ts';
+import { applyAction, effectiveStats, unitLayer } from '../../src/core/rules.ts';
+import { playerView } from '../../src/core/fog.ts';
 import {
+  MODULES,
   devicesOf,
   doMount,
   doUnmount,
@@ -21,6 +23,8 @@ import { hasAngledUnitArt } from '../../src/ui/angled-units.ts';
 import { combatModel } from '../../src/ui/combat-art.ts';
 import { travelKind } from '../../src/ui/march.ts';
 import { isEarlyStructure } from '../../src/ui/combat-reaction.ts';
+import { detailCardHtml } from '../../src/ui/panel.ts';
+import { godItemsHtml } from '../../src/ui/god-panel.ts';
 
 let passed = 0;
 let failed = 0;
@@ -144,6 +148,135 @@ check('时代 7 与时代 8 全 18 个单位 100% 具备斜俯视美术、战斗
       assert.ok(travelKind(def.id), `缺少行军步态注册: ${def.id}`);
     }
   }
+});
+
+check('上帝模式：选中装甲素体时「基础信息」直达装配、「背包 / 装备」完整展示 6 槽免费直装且支持蓝方素体', () => {
+  const s = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 16,
+      expansionIds: ['pack-contemporary', 'armor-era7', 'armor-era8'],
+      godMode: true,
+    },
+    202609,
+  );
+  // 故意不放装配坞、不放电厂、清零金币，且在 A 回合选中 B 方素体
+  s.units = [];
+  s.current = 'A';
+  s.players.A.gold = 0;
+  s.players.B.gold = 0;
+  const def = s.unitTypes.armor_tower!;
+  const blueTower: Unit = {
+    id: 'god_b_tower',
+    type: 'armor_tower',
+    owner: 'B',
+    x: 6,
+    y: 6,
+    hp: def.maxHp,
+    moved: false,
+    acted: false,
+    attacksLeft: 1,
+    kills: 0,
+  };
+  s.units.push(blueTower);
+
+  // 1) 基础信息页：插槽行自带「装配 →」跳转按钮
+  const baseHtml = detailCardHtml(
+    {
+      view: playerView(s, 'A'),
+      me: null,
+      selectedUnit: blueTower,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'base',
+    },
+    true,
+  );
+  assert.match(baseHtml, /data-act="unit-tab" data-tab="pack"[^>]*>装配 →<\/button>/, '基础信息插槽行应有直达装配按钮');
+
+  // 2) 背包 / 装备页：上帝模式不再隐藏 armorBlock，按钮为免费且不 disabled，且按 6 槽顺序排列
+  const packHtml = detailCardHtml(
+    {
+      view: playerView(s, 'A'),
+      me: null,
+      selectedUnit: blueTower,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'pack',
+    },
+    true,
+  );
+  assert.ok(packHtml.includes('上帝模式直装'), '上帝模式装配块应标明免费直装');
+  const mountBtns = [...packHtml.matchAll(/<button[^>]*data-act="mount" data-mod="([^"]+)"[^>]*>/g)];
+  assert.ok(mountBtns.length > 0, '上帝模式应列出可装模块按钮');
+  assert.equal(
+    mountBtns.some((m) => /\bdisabled\b/.test(m[0])),
+    false,
+    '上帝模式无坞无电无金且跨阵营时可装按钮不应被禁用',
+  );
+  const slotOrder = ['main', 'sub', 'plate', 'pack', 'system', 'device'];
+  const ranks = mountBtns.map((m) => slotOrder.indexOf(MODULES[m[1]!]!.slot));
+  for (let i = 1; i < ranks.length; i += 1) {
+    assert.ok(ranks[i]! >= ranks[i - 1]!, '候选模块应按 主→副→甲→背→统→外 顺序排列');
+  }
+
+  // 3) 实际走 applyAction MOUNT / UNMOUNT：B 方素体在 A 回合免费装拆成功、不锁行动、不扣金币
+  const mounted = applyAction(s, { type: 'MOUNT', unitId: blueTower.id, moduleId: 'railgun' });
+  assert.equal(mounted.ok, true, mounted.ok ? '' : mounted.reason);
+  const afterMount = mounted.state.units.find((u) => u.id === blueTower.id)!;
+  assert.deepEqual(modulesOf(afterMount), ['railgun']);
+  assert.equal(afterMount.acted, false, '上帝模式装配不消耗本回合');
+  assert.equal(mounted.state.players.B.gold, 0, '上帝模式装配不扣金币');
+
+  const packAfterMount = detailCardHtml(
+    {
+      view: playerView(mounted.state, 'A'),
+      me: null,
+      selectedUnit: afterMount,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'pack',
+    },
+    true,
+  );
+  const unmountBtn = packAfterMount.match(/<button[^>]*data-act="unmount" data-mod="railgun"[^>]*>/);
+  assert.ok(unmountBtn, '已装模块应出现拆卸按钮');
+  assert.equal(/\bdisabled\b/.test(unmountBtn[0]), false, '上帝模式拆卸按钮不应被禁用');
+
+  const unmounted = applyAction(mounted.state, { type: 'UNMOUNT', unitId: blueTower.id, moduleId: 'railgun' });
+  assert.equal(unmounted.ok, true, unmounted.ok ? '' : unmounted.reason);
+  assert.deepEqual(modulesOf(unmounted.state.units.find((u) => u.id === blueTower.id)!), []);
+
+  // 4) 上帝面板「物品增删」页：选中装甲素体时应展示「打开插槽装配 →」入口与槽位前缀
+  const itemsHtml = godItemsHtml({
+    state: s,
+    side: 'A',
+    brush: { kind: 'none' },
+    pack: '',
+    era: 0,
+    cityEra: 1,
+    pickedRank: null,
+    pickedUnit: { id: blueTower.id, name: def.name },
+    pickedItems: [],
+    selection: null,
+    running: false,
+    round: 1,
+    result: '',
+    speed: 0,
+    speedNames: ['慢', '快'],
+    log: [],
+    play: null,
+    myTurn: true,
+    passing: false,
+    fogView: 'off',
+    query: '',
+    latitude: 0,
+  });
+  assert.ok(itemsHtml.includes('data-act="god-open-armor"'), '物品增删页选中装甲素体时应提供直达插槽装配按钮');
+  assert.match(itemsHtml, /＋\[主\] /, '物品增删页的装甲模块芯片应标注槽位前缀');
 });
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);

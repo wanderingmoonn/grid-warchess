@@ -644,8 +644,11 @@ export function godItemsHtml(ui: GodUi): string {
     </div>`;
   }
   const picked = ui.pickedUnit ?? null;
+  const pickedFull = picked ? s.units.find((x) => x.id === picked.id && x.hp > 0) : undefined;
+  const pickedArmor = !!(pickedFull && s.unitTypes[pickedFull.type]?.armorFrame);
   const mine = ui.pickedItems ?? [];
   const closed = ui.itemGroupsClosed ?? new Set<string>();
+  const GOD_SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
   /* 按来源（owner）分组：core 排最前，其余按扩展名排序 */
   const srcLabel = (owner: string): string => (owner === 'core' ? '核心（远征装备）' : expansionNameOf(owner) || owner);
   const groups = new Map<string, typeof items>();
@@ -660,9 +663,16 @@ export function godItemsHtml(ui: GodUi): string {
     if (b === 'core') return 1;
     return srcLabel(a).localeCompare(srcLabel(b), 'zh');
   });
+  const armorShortcut = pickedArmor
+    ? `<div class="hint" style="margin:6px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+         <span>装甲素体可直接按 6 类插槽免费装拆模块</span>
+         <button type="button" class="btn btn-xs" data-act="god-open-armor">打开插槽装配 →</button>
+       </div>`
+    : '';
   const head = picked
     ? `<div class="god-group">
          <span class="god-label">当前单位<span class="hint">（${escapeHtml(picked.name)}）</span></span>
+         ${armorShortcut}
          ${
            mine.length === 0
              ? `<div class="hint">背包是空的。</div>`
@@ -684,12 +694,12 @@ export function godItemsHtml(ui: GodUi): string {
       <summary class="god-item-group-head"><b>${escapeHtml(srcLabel(key))}</b><span class="hint">${list.length} 件</span></summary>
       <div class="chip-row god-item-group-body">
         ${list
-          .map(
-            (d) =>
-              `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
-                picked ? '' : ' disabled'
-              }>＋${escapeHtml(d.name)}</button>`,
-          )
+          .map((d) => {
+            const tag = GOD_SLOT_CHAR[d.slot] ? `[${GOD_SLOT_CHAR[d.slot]}] ` : '';
+            return `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
+              picked ? '' : ' disabled'
+            }>＋${tag}${escapeHtml(d.name)}</button>`;
+          })
           .join('')}
       </div>
     </details>`;

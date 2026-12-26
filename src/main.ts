@@ -6583,6 +6583,16 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'god-open-armor': {
+      const curId = selectedUnitId();
+      godTop = 'normal';
+      godTab = 'panel';
+      unitTab = 'pack';
+      unitTabFor = curId;
+      render();
+      return;
+    }
+
     // 货架按扩展包切：再点一次当前那一档＝回到全部
     case 'god-pack': {
       const p = el.dataset.pack ?? '';
