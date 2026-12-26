@@ -74,3 +74,11 @@ export const darkTurmoilMoves: JointMove[] = [
   { ...ranged('descendant', 'qi', [6.0, -16.5], 0.34, 0.42), scale: 0.26 },
   { ...ranged('offspring', 'qi', [6.5, -18.5], 0.34, 0.42), scale: 0.28 },
 ];
+
+/** 时代 7 装甲时代主力机甲与无人机战斗动画 */
+export const armorE7Moves: JointMove[] = [
+  { ...ranged('armor_hawk', 'round', [9.0, -13.0], 0.26, 0.34), volley: 2, interval: 0.14, scale: 0.26 },
+  { ...ranged('armor_anvil', 'shell', [11.5, -11.5], 0.34, 0.42), scale: 0.3 },
+  { ...ranged('armor_forge', 'ball', [10.0, -12.0], 0.34, 0.42), scale: 0.28 },
+  { ...ranged('armor_drone', 'round', [5.0, -10.0], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.2 },
+];

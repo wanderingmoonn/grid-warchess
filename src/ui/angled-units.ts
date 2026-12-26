@@ -36,6 +36,7 @@ import { NAVAL_UNIT_SPECS } from './angled-units-naval.ts';
 import { AIR_UNIT_SPECS } from './angled-units-air.ts';
 import { CITY_WORKS_UNIT_SPECS } from './angled-units-city-works.ts';
 import { SDEX_MECHA_FRAME_SPECS } from './angled-units-mecha-frames.ts';
+import { E7_MECHA_UNIT_SPECS } from './angled-units-e7-mecha.ts';
 
 export interface AngledUnitPaintOpts {
   typeId: string;
@@ -199,6 +200,7 @@ const BUILTIN_UNIT_SPECS = {
   ...ERA7_UNIT_SPECS,
   ...SPACE_UNIT_SPECS,
   ...SDEX_MECHA_FRAME_SPECS,
+  ...E7_MECHA_UNIT_SPECS,
   ...FANTASY_UNIT_SPECS,
   ...NAVAL_UNIT_SPECS,
   ...AIR_UNIT_SPECS,

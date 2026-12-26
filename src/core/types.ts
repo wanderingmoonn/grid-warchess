@@ -961,8 +961,8 @@ export interface UnitTypeDef {
   /** 这是一台装甲素体（模块只能装在它身上） */
   armorFrame?: boolean;
   /** 插槽容量，按类型计数；没写的类型 = 0 个 */
-  /** 插槽容量，按类型计数；没写的类型 = 0 个。除装甲 5 槽外，其它类型（如藏经阁的 `book` 书架）也能写 */
-  slots?: { main?: number; sub?: number; plate?: number; system?: number; device?: number; [k: string]: number | undefined };
+  /** 插槽容量，按类型计数；没写的类型 = 0 个。除装甲 6 槽（主/副/甲/背/统/外）外，其它类型（如藏经阁的 `book` 书架）也能写 */
+  slots?: { main?: number; sub?: number; plate?: number; pack?: number; system?: number; device?: number; [k: string]: number | undefined };
   /** 素体自身的基础耗能（不含模块） */
   draw?: number;
   /** 底盘：只影响装配白名单与显示；`hover` 的素体另外带 layer:'air' */

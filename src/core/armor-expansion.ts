@@ -32,7 +32,7 @@ import { marksAt } from './marks.ts';
  * ======================================================================== */
 
 export const ARMOR_UNITS: UnitTypeDef[] = [
-  // ── 素体（3 台。hover = 空中层，见 4.1） ─────────────────────────────
+  // ── 素体（3 台 · 6 槽位模块化设计：主/副/甲/背/统/外） ────────────────
   {
     id: 'armor_hawk',
     name: '「隼」侦察型',
@@ -40,19 +40,17 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     era: 7,
     category: 'combat',
     cost: 420,
-    move: 6,
-    atk: 16,
-    armor: 10,
-    maxHp: 130,
+    move: 5,
+    atk: 18,
+    armor: 11,
+    maxHp: 140,
     range: 1,
-    vision: 7,
-    layer: 'air',
-    flight: true,
+    vision: 6,
     armorFrame: true,
     draw: 14,
-    ramAtk: 16,
-    slots: { main: 1, sub: 0, plate: 0, system: 1, device: 1 },
-    chassis: 'hover',
+    ramAtk: 18,
+    slots: { main: 1, sub: 1, plate: 1, pack: 1, system: 1, device: 1 },
+    chassis: 'walker',
   },
   {
     id: 'armor_anvil',
@@ -70,7 +68,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     armorFrame: true,
     draw: 20,
     ramAtk: 29,
-    slots: { main: 1, sub: 1, plate: 2, system: 0, device: 1 },
+    slots: { main: 1, sub: 1, plate: 1, pack: 1, system: 1, device: 1 },
     chassis: 'tracked',
   },
   {
@@ -89,7 +87,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     armorFrame: true,
     draw: 24,
     ramAtk: 21,
-    slots: { main: 0, sub: 2, plate: 0, system: 2, device: 2 },
+    slots: { main: 1, sub: 1, plate: 1, pack: 1, system: 2, device: 2 },
     chassis: 'walker',
   },
 
@@ -222,7 +220,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     armorFrame: true,
     draw: 36,
     ramAtk: 44,
-    slots: { main: 2, sub: 1, plate: 2, system: 2, device: 1 },
+    slots: { main: 2, sub: 1, plate: 2, pack: 1, system: 2, device: 1 },
     chassis: 'quad',
   },
   {
@@ -243,7 +241,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     armorFrame: true,
     draw: 30,
     ramAtk: 29,
-    slots: { main: 0, sub: 1, plate: 0, system: 1, device: 3 },
+    slots: { main: 0, sub: 1, plate: 1, pack: 1, system: 1, device: 3 },
     chassis: 'hover',
   },
   {
@@ -264,7 +262,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     armorFrame: true,
     draw: 26,
     ramAtk: 34,
-    slots: { main: 1, sub: 2, plate: 0, system: 1, device: 2 },
+    slots: { main: 1, sub: 2, plate: 1, pack: 1, system: 1, device: 2 },
     chassis: 'hover',
   },
 

@@ -102,6 +102,7 @@ function moduleValueForArmor(m: (typeof MODULES)[string]): number {
   if (m.rangeBonus) return 12;
   if (m.power) return 10;
   if (m.charges) return 6 + m.charges * 2;
+  if (m.layerAir) return 15;
   if (m.move || m.moveIdle) return 7;
   if (m.steady) return 6;
   return 0;

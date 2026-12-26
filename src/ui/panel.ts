@@ -1701,7 +1701,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
    * 一行 = [槽位角标] [名字 + 效果小字] [右边：品质徽标] + 下面一行[操作按钮]。
    * 不再用「装备格」的格子排法——格子只有名字和两个按钮，玩家看不出这件东西干什么用。 */
   const groups = bagOf(s, u).filter((g) => g.items.length > 0 || g.cap > 0);
-  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', system: '统', device: '设' };
+  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
   if (groups.length > 0) {
     for (const g of groups) {
       const title = escapeHtml(slotNameOf(g.slot));
@@ -3859,8 +3859,8 @@ export const TERRAIN_NAMES: Record<string, string> = Object.fromEntries(
  * 所有按钮都带着"为什么不能装"的 title：玩家不该为了问一句"为什么点不动"
  * 去翻规则书，这也是这个面板存在的理由。
  */
-/** 五个槽位的中文单字（和装配按钮上那枚角标同一套） */
-const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', system: '统', device: '设' };
+/** 六个槽位的中文单字（主武器 / 副武器或盾 / 外甲 / 推进背包 / 内置系统 / 外加装备） */
+const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
 
 /**
  * 这台素体的插槽用了几个 / 一共几个。
@@ -3869,7 +3869,7 @@ const SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲
  * 不知道还能不能再装，只能一件件点过去试，被拒了才知道满了。
  */
 function slotLine(def: UnitTypeDef, u: Unit): string {
-  /* `slots` 现在还能写别的槽（藏经阁的书架 `book`），装甲那条线只认 5 槽，过滤成数字 */
+  /* `slots` 现在还能写别的槽（藏经阁的书架 `book`），装甲那条线只认 6 槽，过滤成数字 */
   const caps: Record<string, number> = {};
   for (const [k, n] of Object.entries(def.slots ?? {})) if (typeof n === 'number') caps[k] = n;
   const used: Record<string, number> = {};
@@ -3877,7 +3877,7 @@ function slotLine(def: UnitTypeDef, u: Unit): string {
     const slot = MODULES[id]?.slot;
     if (slot) used[slot] = (used[slot] ?? 0) + 1;
   }
-  const order = ['main', 'sub', 'plate', 'system', 'device'];
+  const order = ['main', 'sub', 'plate', 'pack', 'system', 'device'];
   const totalCap = order.reduce((n, k) => n + (caps[k] ?? 0), 0);
   const totalUsed = order.reduce((n, k) => n + (used[k] ?? 0), 0);
   const detail = order
@@ -3968,7 +3968,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
       const chk = canMount(s, u, m.id);
       const why = chk.ok ? '' : (chk.reason ?? '');
       return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && canAct ? '' : 'disabled'} title="${escapeHtml(why)}">
-        <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
+        <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${SLOT_CHAR[m.slot] ?? '?'}</span>
         <span class="meta"><b>${m.name}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}${
           why ? ` · <b style="color:#b4463c">${escapeHtml(why)}</b>` : ''
         }</span></span>
@@ -4050,7 +4050,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
   }
   ${
     deviceRows.length > 0
-      ? `<div class="card-title" style="margin-top:14px">设备</div>${deviceRows.join('')}`
+      ? `<div class="card-title" style="margin-top:14px">外加装备（主动）</div>${deviceRows.join('')}`
       : ''
   }
   <div class="recruit-list" style="margin-top:8px">${rechargeRow}</div>`;

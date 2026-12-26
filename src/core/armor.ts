@@ -96,8 +96,8 @@ export function patchArmorState(u: Unit, patch: Partial<ArmorRuntime>): void {
  * 自动认得装甲模块，不用任何地方再抄一份。
  */
 
-/** 5 个装甲槽（与 `ArmorSlot` 同）；`Unit.items` 里 `slot` 是这 5 种之一 = 装甲模块 */
-const ARMOR_SLOTS_ARR = ['main', 'sub', 'plate', 'system', 'device'] as const;
+/** 6 个装甲槽（主武器 / 副武器或盾 / 外甲 / 推进背包 / 内置系统 / 外加装备） */
+const ARMOR_SLOTS_ARR = ['main', 'sub', 'plate', 'pack', 'system', 'device'] as const;
 export const ARMOR_SLOT_NAMES = ARMOR_SLOTS_ARR;
 export function isArmorSlot(slot: string): boolean {
   return (ARMOR_SLOTS_ARR as readonly string[]).includes(slot);
@@ -200,7 +200,7 @@ export function weaponUseOf(u: Unit): Record<string, { turn: number; shots: numb
  * 一、模块表
  * ======================================================================== */
 
-export type ArmorSlot = 'main' | 'sub' | 'plate' | 'system' | 'device';
+export type ArmorSlot = 'main' | 'sub' | 'plate' | 'pack' | 'system' | 'device';
 
 /**
  * 设备的效果种类（见 4.4）。
@@ -408,38 +408,67 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 160,
     draw: 8,
     weapon: { damage: 135, range: 1, pierce: true },
-    frames: ['armor_anvil'],
+    frames: ['armor_anvil', 'armor_forge'],
     unique: true,
   },
+  lightshield: {
+    id: 'lightshield',
+    name: '轻型光电护盾',
+    slot: 'sub',
+    cost: 130,
+    draw: 4,
+    armor: 3,
+    extraHp: 35,
+    unique: true,
+    frames: ['armor_hawk', 'armor_forge', 'armor_hunter'],
+    note: '左臂斜切复合臂盾，提供机动格挡与轻度能量护盾',
+  },
+  towershield: {
+    id: 'towershield',
+    name: '复合防爆塔盾',
+    slot: 'sub',
+    cost: 210,
+    draw: 4,
+    armor: 6,
+    extraHp: 60,
+    ciws: 8,
+    unique: true,
+    frames: ['armor_anvil', 'armor_forge', 'armor_tower'],
+    note: '左臂巨型防爆重盾，大幅强化正面护甲并削减远程伤害',
+  },
 
-  // ── 装甲槽（5 件） ────────────────────────────────────────────────────
+  // ── 外甲槽（5 件 · 按素体专属折面拟合） ────────────────────────────────
   composite: {
     id: 'composite',
-    name: '复合装甲板',
+    name: '复合重甲',
     slot: 'plate',
     cost: 160,
     draw: 0,
-    armor: 4,
-    frames: ['armor_anvil'],
+    armor: 5,
+    extraHp: 30,
+    frames: ['armor_anvil', 'armor_forge', 'armor_tower'],
   },
   reactive: {
     id: 'reactive',
-    name: '反应装甲',
+    name: '爆炸反应装甲',
     slot: 'plate',
     cost: 200,
     draw: 2,
+    armor: 3,
     unique: true,
     note: '受到的远程伤害 −15',
   },
   lightframe: {
     id: 'lightframe',
-    name: '轻量化骨架',
+    name: '流线整流行甲',
     slot: 'plate',
-    cost: 140,
-    draw: 0,
+    cost: 160,
+    draw: 2,
     move: 1,
-    armor: -1,
-    frames: ['armor_hawk'],
+    armor: 2,
+    unique: true,
+    frames: ['armor_hawk', 'armor_hunter'],
+    note: '高速前探楔形胸罩 + 斜掠双层肩甲 + 流线护胫，兼顾机动与防护',
   },
   skirts: {
     id: 'skirts',
@@ -447,23 +476,61 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'plate',
     cost: 150,
     draw: 2,
+    armor: 2,
     note: '免疫溅射',
   },
   tracks: {
     id: 'tracks',
-    name: '全地形履带',
+    name: '全地形重装护胫',
     slot: 'plate',
     cost: 200,
     draw: 4,
     move: 1,
+    armor: 2,
     stepAsOne: true,
     groundOnly: true,
   },
 
-  // ── 系统槽（6 件） ────────────────────────────────────────────────────
+  // ── 推进背包槽（E7 3 件） ──────────────────────────────────────────────
+  wingpack: {
+    id: 'wingpack',
+    name: '喷射飞翼背包',
+    slot: 'pack',
+    cost: 220,
+    draw: 8,
+    move: 2,
+    layerAir: true,
+    unique: true,
+    frames: ['armor_hawk'],
+    note: '展开双掠喷射飞翼，使「隼」升空为低空悬浮单位',
+  },
+  booster: {
+    id: 'booster',
+    name: '重型矢量推进背包',
+    slot: 'pack',
+    cost: 220,
+    draw: 6,
+    move: 2,
+    armor: -1,
+    unique: true,
+    note: '背部双喷口推力包与弹药供弹仓，显著提升机动',
+  },
+  radarpack: {
+    id: 'radarpack',
+    name: '相控阵雷达背箱',
+    slot: 'pack',
+    cost: 180,
+    draw: 6,
+    vision: 3,
+    extraHp: 40,
+    unique: true,
+    note: '背部折叠相控阵雷达桅杆与护盾储能箱',
+  },
+
+  // ── 内置系统槽（E7 4 件 · 光电与力场表现，无外贴杂盒） ────────────────
   radar: {
     id: 'radar',
-    name: '战场雷达',
+    name: '火控雷达芯片',
     slot: 'system',
     cost: 120,
     draw: 4,
@@ -471,7 +538,7 @@ export const MODULES: Record<string, ModuleDef> = {
   },
   shieldgen: {
     id: 'shieldgen',
-    name: '护盾发生器',
+    name: '护盾发生核',
     slot: 'system',
     cost: 280,
     draw: 8,
@@ -480,7 +547,7 @@ export const MODULES: Record<string, ModuleDef> = {
   },
   jammer: {
     id: 'jammer',
-    name: '电子压制',
+    name: '电子压制核',
     slot: 'system',
     cost: 240,
     draw: 6,
@@ -489,37 +556,38 @@ export const MODULES: Record<string, ModuleDef> = {
   },
   gyro: {
     id: 'gyro',
-    name: '陀螺稳定器',
+    name: '陀螺稳定核',
     slot: 'system',
     cost: 260,
     draw: 6,
     unique: true,
     steady: true,
   },
-  booster: {
-    id: 'booster',
-    name: '突进推进器',
-    slot: 'system',
-    cost: 220,
+
+  // ── 外加装备槽（E7 7 件 · 肩顶吊舱 / 悬浮自律无人机 / 战术外挂） ──────
+  pod_missile: {
+    id: 'pod_missile',
+    name: '肩挂微导弹巢',
+    slot: 'device',
+    cost: 200,
     draw: 6,
-    move: 2,
-    armor: -2,
     unique: true,
+    weapon: { damage: 46, range: 7, shots: 2, targets: 'both' },
+    note: '肩顶多联装战术微导弹巢（可对空对地齐射）',
   },
   dronebay: {
     id: 'dronebay',
-    name: '无人机母舱',
-    slot: 'system',
+    name: '自律蜂群无人机舱',
+    slot: 'device',
     cost: 320,
     draw: 8,
     unique: true,
     summon: { type: 'armor_drone', every: 2, max: 2 },
+    note: '机体两侧伴飞自律微型无人机，并定期放出作战蜂群',
   },
-
-  // ── 设备槽（5 件） ────────────────────────────────────────────────────
   smoke: {
     id: 'smoke',
-    name: '烟幕发生器',
+    name: '烟幕投射筒',
     slot: 'device',
     cost: 110,
     draw: 4,
@@ -529,7 +597,7 @@ export const MODULES: Record<string, ModuleDef> = {
   },
   servicerig: {
     id: 'servicerig',
-    name: '整备臂',
+    name: '侧挂整备机械臂',
     slot: 'device',
     cost: 130,
     draw: 6,
@@ -539,7 +607,7 @@ export const MODULES: Record<string, ModuleDef> = {
   },
   miner: {
     id: 'miner',
-    name: '布雷器',
+    name: '战术布雷筒',
     slot: 'device',
     cost: 120,
     draw: 5,
@@ -549,7 +617,7 @@ export const MODULES: Record<string, ModuleDef> = {
   },
   grapnel: {
     id: 'grapnel',
-    name: '弹射钩索',
+    name: '弹射钩索吊舱',
     slot: 'device',
     cost: 180,
     draw: 6,
@@ -717,7 +785,7 @@ export const MODULES: Record<string, ModuleDef> = {
   antigrav: {
     id: 'antigrav',
     name: '反重力悬浮',
-    slot: 'system',
+    slot: 'pack',
     cost: 400,
     draw: 10,
     move: 2,
@@ -729,7 +797,7 @@ export const MODULES: Record<string, ModuleDef> = {
   vector: {
     id: 'vector',
     name: '矢量喷口',
-    slot: 'system',
+    slot: 'pack',
     cost: 300,
     draw: 6,
     move: 1,
@@ -738,7 +806,7 @@ export const MODULES: Record<string, ModuleDef> = {
   sprint: {
     id: 'sprint',
     name: '战术冲刺',
-    slot: 'system',
+    slot: 'pack',
     cost: 320,
     draw: 8,
     moveIdle: 3,
@@ -748,7 +816,7 @@ export const MODULES: Record<string, ModuleDef> = {
   heavybay: {
     id: 'heavybay',
     name: '重装母舱',
-    slot: 'system',
+    slot: 'device',
     cost: 420,
     draw: 10,
     unique: true,
@@ -1427,12 +1495,12 @@ export const DRONE_CAP = 2;
 /** 超载协议：每这么多个"自己的回合"停一次机（见 6.3） */
 export const OVERLOAD_PERIOD = 3;
 
-/** 装着的设备，按装配顺序 */
+/** 装着的主动外加设备（带 device 触发能力的），按装配顺序 */
 export function devicesOf(u: Unit): { id: string; m: ModuleDef }[] {
   const out: { id: string; m: ModuleDef }[] = [];
   for (const id of modulesOf(u)) {
     const m = MODULES[id];
-    if (m?.slot === 'device') out.push({ id, m });
+    if (m?.slot === 'device' && m.device) out.push({ id, m });
   }
   return out;
 }
