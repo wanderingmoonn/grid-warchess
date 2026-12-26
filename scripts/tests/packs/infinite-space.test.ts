@@ -239,6 +239,50 @@ export function run() {
     assert.ok(changedOutside > 0, '视野外的格被刷新了');
   });
 
+  test('上帝模式（关雾看全图）不算「被看到」：无限空间照样刷新、出口还在（2026-12-26 用户报）', () => {
+    /* 用户 2026-12-26 实机：上帝模式打开无限空间 → 地形永远不变、也没有出口。
+     * 根因：上帝模式默认关雾（config.god.fogView==='off' → state.fog=false），
+     * 旧口径把「没开雾」当成「整张图都被看到」→ 刷新全跳过。
+     * 修后规则：关雾只是上帝模式的观察能力，不算任何一方的视野 → 照样刷新。 */
+    const s = flat();
+    for (let i = 0; i < s.tiles.length; i += 1) {
+      if (s.tiles[i] && s.tiles[i].terrain !== 'city') s.tiles[i].terrain = i % 2 === 0 ? 'plain' : 'forest';
+    }
+    for (const t of s.tiles) t.cityId = null;
+    s.cities = [];
+    s.fog = false; // 上帝模式默认关雾
+    ensureSpace(s, makeHashPick(7));
+    const b = s.boards[INFINITE_BOARD];
+    const before = b.tiles.map((t) => t.terrain).join('');
+    settleInfiniteRefresh(s, makeHashPick(7));
+    const after = b.tiles.map((t) => t.terrain).join('');
+    assert.notEqual(after, before, '关雾（上帝模式）下地形也会刷新');
+    assert.ok(findExitCell(s), '刷新之后出口还在（常驻）');
+  });
+
+  test('出口常驻：视线外的格被刷新时，出口格不会被刷掉', () => {
+    const s = flat();
+    for (let i = 0; i < s.tiles.length; i += 1) {
+      if (s.tiles[i] && s.tiles[i].terrain !== 'city') s.tiles[i].terrain = i % 2 === 0 ? 'plain' : 'forest';
+    }
+    for (const t of s.tiles) t.cityId = null;
+    s.cities = [];
+    s.fog = true;
+    ensureSpace(s, makeHashPick(7));
+    const b = s.boards[INFINITE_BOARD];
+    const exit = findExitCell(s)!;
+    for (let k = 0; k < 5; k += 1) {
+      settleInfiniteRefresh(s, makeHashPick(7 + k));
+      const e2 = findExitCell(s);
+      assert.ok(e2, '每次刷新后都有出口');
+      assert.equal(e2!.x, exit.x, '出口还在原位（不在视野里也不会被刷掉）');
+      assert.equal(e2!.y, exit.y, '出口还在原位');
+      let n = 0;
+      for (const t of b.tiles) if (t.terrain === INFINITE_EXIT_TERRAIN) n += 1;
+      assert.equal(n, 1, '全场只有一个出口');
+    }
+  });
+
   test('刷新地形后没有出口 → 会在视野外重放一个出口（且全场只有一个）', () => {
     const s = flat();
     // 地球要有地形做刷新池

@@ -131,16 +131,20 @@ export function findExitCell(s: GameState): { x: number; y: number } | null {
  *
  * 规则（作者 2026-12-26）：**任何一方能看到这格**，地形就稳定；视野外才刷新。
  * 视野来源 = 单位视野 + 点亮 + 额外视野（`visibleTilesOn` 已经把这些都算进去了）。
- * 没开雾（`s.fog` 为假）时整张图都算可见 → 全部稳定（不刷新）。
+ *
+ * ⚠️ 2026-12-26 用户实机报：上帝模式（默认关雾、旁观看全图）打开无限空间时
+ * **地形永远不变、也没有出口**——原来这里写的是「没开雾（`s.fog` 为假）时
+ * 整张图都算可见」；但**上帝模式的默认档就是关雾**（`config.god.fogView === 'off'`
+ * → `state.fog = false`），于是整张图都被当成「被看到」，刷新全跳过了。
+ * 「关雾看全图」是上帝模式的**观察**能力，不是任何一方的**视野**——
+ * 不该算进「被看到」。判断口径改成：只有真的开雾（`s.fog === true`）才按
+ * 各方视野算；关雾（上帝模式）一律当视野外（全部刷新）。
  */
 export function litByAnyone(s: GameState, visibleFn?: (s: GameState, p: string, id: string) => Set<number>): Set<number> {
   const board = s.boards?.[INFINITE_BOARD];
   const out = new Set<number>();
   if (!board) return out;
-  if (s.fog !== true) {
-    for (let i = 0; i < board.w * board.h; i += 1) out.add(i);
-    return out;
-  }
+  if (s.fog !== true) return out; // 关雾（上帝模式看全图 / 没雾的局）：不当作任何一方的视野 → 全算视野外
   const fn = visibleFn;
   const seats: string[] = [];
   if (s.players) for (const p of Object.keys(s.players)) seats.push(p);
@@ -195,10 +199,15 @@ export function settleInfiniteRefresh(s: GameState, hashPick: HashPick): void {
   if (!board) return;
   const lit = litByAnyone(s, (st, p, id) => visibleTilesOnCompat(st, p, id));
   const pool = refreshableTerrains(s);
+  /* 2026-12-26：出口是「常驻」的（踩出口传走的机制要它一直在）——先找出出口格，
+   * 刷新时跳过它，不让随机地形把出口刷掉；出口没了才重放一个（视野外）。 */
+  const exit = findExitCell(s);
+  const exitIdx = exit ? exit.y * board.w + exit.x : -1;
   for (let y = 0; y < board.h; y += 1) {
     for (let x = 0; x < board.w; x += 1) {
       const i = y * board.w + x;
       if (lit.has(i)) continue; // 视野内稳定
+      if (i === exitIdx) continue; // 出口格不刷（常驻）
       const idx = Math.min(pool.length - 1, Math.max(0, hashPick(s, 0x51a7 + i * 197, pool.length)));
       setTileTerrain(board, x, y, pool[idx]!);
     }
@@ -222,6 +231,13 @@ export function placeExit(s: GameState, hashPick: HashPick, lit?: Set<number>): 
   if (pool.length === 0) return null;
   const idx = Math.min(pool.length - 1, Math.max(0, hashPick(s, 0x7e57, pool.length)));
   const pick = pool[idx]!;
+  /* 旧出口（若还有）先清掉：全场只留这一个出口 */
+  for (let y = 0; y < board.h; y += 1) {
+    for (let x = 0; x < board.w; x += 1) {
+      const t = board.tiles[y * board.w + x];
+      if (t && t.terrain === INFINITE_EXIT_TERRAIN) setTileTerrain(board, x, y, 'plain');
+    }
+  }
   setTileTerrain(board, pick.x, pick.y, INFINITE_EXIT_TERRAIN);
   return pick;
 }
