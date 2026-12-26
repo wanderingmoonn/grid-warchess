@@ -149,7 +149,21 @@ export function unitsOnBoard(s: GameState, board: BoardId): Unit[] {
 
 /** 曼哈顿距离。移动和攻击统一用它，避免"能斜着打但斜着走不过去"的怪事。 */
 export function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
-  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  return distanceImpl(a, b);
+}
+
+/**
+ * 周期边界（无限空间，2026-12-26）：`distance` 的可替换实现。
+ *
+ * 默认就是曼哈顿距离；AI 在一次决策作用域里会把它换成「按 Board.wrap 绕圈」的版本
+ * （ai-v3 的 aiNextActionCore 进出作用域时切换 / 还原）。其它调用方不受影响。
+ */
+let distanceImpl: (a: { x: number; y: number }, b: { x: number; y: number }) => number = (a, b) =>
+  Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+/** 切换 `distance` 的实现；传 null 还原成普通曼哈顿距离 */
+export function initDistance(fn: ((a: { x: number; y: number }, b: { x: number; y: number }) => number) | null): void {
+  distanceImpl = fn ?? ((a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y));
 }
 
 // ── 单位状态 ──
@@ -264,7 +278,23 @@ export function distBetweenUnits(s: GameState, a: BoardUnit, b: BoardUnit): numb
   const by2 = b.y + nb - 1;
   const dx = Math.max(0, Math.max(b.x - ax2, a.x - bx2));
   const dy = Math.max(0, Math.max(b.y - ay2, a.y - by2));
+  /* 周期边界（无限空间）：越界的两个单位按「绕圈后的最近边」算。 */
+  const g = boardOf(s, boardIdOf(a));
+  if ((g as { wrap?: boolean }).wrap === true) return wrapDelta(dx, g.w) + wrapDelta(dy, g.h);
   return dx + dy;
+}
+
+/** 周期边界：把坐标差折回 [-size/2, size/2]（走哪边近就哪边；d=size-1 要折成 -1） */
+export function wrapDelta(d: number, size: number): number {
+  if (size <= 0) return d;
+  const m = ((d % size) + size) % size;
+  return m > size / 2 ? size - m : m;
+}
+
+/** 周期边界：把坐标按图宽高绕回界内（任意整数 → [0, size)） */
+export function wrapCoord(v: number, size: number): number {
+  if (size <= 0) return v;
+  return ((v % size) + size) % size;
 }
 export function isCityUnit(piece: BoardUnit): piece is City {
   // 部分旧回放和调试工具直接传入未经过存档解码的局面。
@@ -433,7 +463,12 @@ export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: nu
   let lit = false;
   visionSourceWalker(s, p, (v) => {
     if (lit || v.board !== board) return;
-    if (!inVisionRange(x - v.x, y - v.y, v.r)) return;
+    /* 周期边界（无限空间）：按「绕圈后的最短差」算这一格在不在视野半径内。 */
+    const g = boardOf(s, board);
+    const wrap = (g as { wrap?: boolean }).wrap === true;
+    const dx = wrap ? wrapDelta(x - v.x, g.w) : x - v.x;
+    const dy = wrap ? wrapDelta(y - v.y, g.h) : y - v.y;
+    if (!inVisionRange(dx, dy, v.r)) return;
     // 视线遮挡（2026-12-16）：圆里还要视线没被地形高度挡住；
     // 带「超感知」（能力 super-sense）的单位视野不被遮挡
     /* 观察者自己的高度修正也要传进来（`unitHeightOf − 脚下地形高度`）——

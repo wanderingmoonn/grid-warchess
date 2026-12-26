@@ -233,6 +233,7 @@ import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit 
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
+import { wrapDelta } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -2625,6 +2626,7 @@ export function effectiveRange(s: GameState, u: Unit): number {
  */
 export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): number {
   // 多格单位按最近边算：打一座 2×2 兵营的右下角，本该是一格
+  // 周期边界（无限空间）：distBetweenUnits 已经按 wrap 绕圈，这里不用再判
   const d = distBetweenUnits(s, attacker, defender);
   if (!isAirborne(s, attacker) && isAirborne(s, defender)) return d + 1;
   return d;
@@ -5034,9 +5036,13 @@ export function threatTiles(
   // 量锚点的话，2×2 的船右边和下边会少画一排——玩家看到"打不到"，
   // 实际能打，这种错比不画还糟。
   const n = footprintOf(s, unit);
+  /* 周期边界（无限空间）：威胁圈也按「绕圈后的距离」算（和射程判定同一口径）。 */
+  const gridOfBoard = boardOf(s, board);
+  const wrapThreat = (gridOfBoard as { wrap?: boolean }).wrap === true;
   const gapTo = (cx: number, cy: number, x: number, y: number) => {
     const gx = Math.max(0, Math.max(cx - x, x - (cx + n - 1)));
     const gy = Math.max(0, Math.max(cy - y, y - (cy + n - 1)));
+    if (wrapThreat) return wrapDelta(gx, gridOfBoard.w) + wrapDelta(gy, gridOfBoard.h);
     return gx + gy;
   };
 
@@ -5047,8 +5053,8 @@ export function threatTiles(
     const pad = range + n - 1;
     for (let dy = -pad; dy <= pad; dy++) {
       for (let dx = -pad; dx <= pad; dx++) {
-        const x = cx + dx;
-        const y = cy + dy;
+        const x = wrapThreat ? wrapMod(cx + dx, gridOfBoard.w) : cx + dx;
+        const y = wrapThreat ? wrapMod(cy + dy, gridOfBoard.h) : cy + dy;
         if (!inBoundsOn(state, board, x, y)) continue;
         const gap = gapTo(cx, cy, x, y);
         if (gap === 0) continue; // 自己身体那几格不算威胁
@@ -5172,41 +5178,12 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit, opts?: { i
   const range = effectiveRangeAgainst(s, attacker, tileUnder(s, target), { x: target.x, y: target.y });
   // 地面打空中要多算一格（见 strikeDistance）；同格判定仍然看"真实相对位置"，
   // 否则"空中压着地面"这个免费的第一刀会被 +1 顺手吃掉
-  const wrapBoard = (boardOf(s, boardIdOf(attacker)) as { wrap?: boolean }).wrap === true;
-  const real = wrapBoard ? wrapDist(s, attacker, target) : distBetweenUnits(s, attacker, target);
-  const d = wrapBoard ? wrapStrikeDistance(s, attacker, target) : strikeDistance(s, attacker, target);
+  /* 周期边界（无限空间）：distBetweenUnits / strikeDistance 已按 wrap 绕圈（query.ts） */
+  const real = distBetweenUnits(s, attacker, target);
+  const d = strikeDistance(s, attacker, target);
   if (d > range) return false;
   if (real === 0) return unitLayer(s, attacker) !== unitLayer(s, target);
   return true;
-}
-
-/** 周期边界（无限空间）：两个单位「绕圈后」的最近边距离（替代 distBetweenUnits） */
-function wrapDist(s: GameState, a: Unit, b: Unit): number {
-  if (boardIdOf(a) !== boardIdOf(b)) return Infinity;
-  const g = boardOf(s, boardIdOf(a));
-  const na = footprintOf(s, a);
-  const nb = footprintOf(s, b);
-  const ax2 = a.x + na - 1;
-  const ay2 = a.y + na - 1;
-  const bx2 = b.x + nb - 1;
-  const by2 = b.y + nb - 1;
-  const dx = Math.max(0, Math.max(b.x - ax2, a.x - bx2));
-  const dy = Math.max(0, Math.max(b.y - ay2, a.y - by2));
-  return wrapDelta(dx, g.w) + wrapDelta(dy, g.h);
-}
-
-/** 周期边界（无限空间）：strikeDistance 的绕圈版 */
-function wrapStrikeDistance(s: GameState, attacker: Unit, defender: Unit): number {
-  const d = wrapDist(s, attacker, defender);
-  if (!isAirborne(s, attacker) && isAirborne(s, defender)) return d + 1;
-  return d;
-}
-
-/** 周期边界用：把坐标差折回 [-size/2, size/2] */
-function wrapDelta(d: number, size: number): number {
-  if (size <= 0) return d;
-  const m = ((d % size) + size) % size;
-  return m > size / 2 ? m - size : m;
 }
 
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
@@ -12113,10 +12090,15 @@ export function tileVisibleTo(
     return set.has(y * boardOf(s, id).w + x);
   }
   let lit = false;
+  /* 周期边界（无限空间）：逐格判定也按「绕圈后的最短差」算在不在视野半径内。 */
+  const visGrid = boardOf(s, id);
+  const visWrap = (visGrid as { wrap?: boolean }).wrap === true;
   forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (lit) return;
     if (b !== id) return;
-    if (!inVisionRange(x - cx, y - cy, r)) return;
+    const vdx = visWrap ? wrapDelta(x - cx, visGrid.w) : x - cx;
+    const vdy = visWrap ? wrapDelta(y - cy, visGrid.h) : y - cy;
+    if (!inVisionRange(vdx, vdy, r)) return;
     const unblocked = unit !== undefined && (s.unitTypes[unit.type]?.abilities ?? []).includes('super-sense');
     const obsDelta = unit !== undefined
       ? unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tileAtOn(s, b, cx, cy)) ?? 'plain')

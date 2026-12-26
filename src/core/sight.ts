@@ -203,6 +203,9 @@ export function terrainBlocksSight(
     const wdx = wrapDelta(tx - ox, g.w);
     const wdy = wrapDelta(ty - oy, g.h);
     if (wdx === 0 && wdy === 0) return false;
+    /* 视线沿「最短绕圈路径」走：用 non-wrap 的 visionLineCells 走负坐标（它本来只
+     * 用相对差，不做边界检查），再按 mod 折回图内。这样在算遮挡时，别处那一层
+     * 平地的地形高度若大于观察者高度，照样会挡住（和普通图的规则一致）。 */
     const line = visionLineCells(0, 0, wdx, wdy);
     for (let i = 1; i < line.length - 1; i++) {
       const { x: lx, y: ly } = line[i]!;
@@ -212,8 +215,8 @@ export function terrainBlocksSight(
       if (!tile) continue;
       if (tile.cityId) continue;
       const terrainH = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
-      if (terrainH >= oh) return true;
-      if (blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
+      if (terrainH > oh) return true;
+      if (terrainH + 1 > oh && blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
     }
     return false;
   }
@@ -234,7 +237,7 @@ export function terrainBlocksSight(
 function wrapDelta(d: number, size: number): number {
   if (size <= 0) return d;
   const m = ((d % size) + size) % size;
-  return m > size / 2 ? m - size : m;
+  return m > size / 2 ? size - m : m;
 }
 
 /** 周期边界用：取模（任意整数 → [0, size)） */
@@ -277,12 +280,20 @@ export function visionCircleCells(
 ): SightCell[] {
   const g = boardOf(s, source.board);
   const out: SightCell[] = [];
+  const wrap = (g as { wrap?: boolean }).wrap === true;
+  const seen = new Set<number>();
   for (let dy = -source.r; dy <= source.r; dy++) {
     for (let dx = -source.r; dx <= source.r; dx++) {
       if (!inSightCircle(dx, dy, source.r)) continue;
-      const x = source.x + dx;
-      const y = source.y + dy;
+      const x = wrap ? ((source.x + dx) % g.w + g.w) % g.w : source.x + dx;
+      const y = wrap ? ((source.y + dy) % g.h + g.h) % g.h : source.y + dy;
       if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+      /* 绕圈的圆会在另一侧重合（视野比半张图还大时）：同一格只出一份 */
+      if (wrap) {
+        const k = y * g.w + x;
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
       if (!visionSourceSees(s, source, x, y, airborne, unblocked)) continue;
       out.push({ x, y });
     }

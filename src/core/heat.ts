@@ -57,7 +57,7 @@ import type { GameState, PlayerId, Unit } from './types.ts';
 export function strikeCoverCells(
   // 参数是**一张图的格子表**（调用方给 `boardOf(...)`），不是 `GameState`。
   // 2026-12-02 从 `s` 改名成 `g`：叫 `s` 会被多图护栏误判成"读地球宽高"。
-  g: { w: number; h: number },
+  g: { w: number; h: number; wrap?: boolean },
   attacker: { x: number; y: number },
   hit: { x: number; y: number },
   radius: number,
@@ -67,14 +67,32 @@ export function strikeCoverCells(
   const out: number[] = [hit.y * g.w + hit.x];
   if (radius <= 0) return out;
 
+  /* 周期边界（无限空间）：溅射圆也绕圈——靠近边的爆心，另一侧对应的格同样被覆盖；
+   * 直线溅射（line）按「从对面绕回来的向量」判断方向。 */
+  const wrap = g.wrap === true;
+  const mod = (v: number, size: number) => ((v % size) + size) % size;
+  const fold = (d: number, size: number) => {
+    const m = ((d % size) + size) % size;
+    return m > size / 2 ? size - m : m;
+  };
   const seen = new Set<number>(out);
   for (let ty = hit.y - radius; ty <= hit.y + radius; ty++) {
     for (let tx = hit.x - radius; tx <= hit.x + radius; tx++) {
-      if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h) continue;
-      const d = Math.abs(tx - hit.x) + Math.abs(ty - hit.y);
+      let x: number;
+      let y: number;
+      let d: number;
+      if (wrap) {
+        x = mod(tx, g.w);
+        y = mod(ty, g.h);
+        d = Math.abs(fold(tx - hit.x, g.w)) + Math.abs(fold(ty - hit.y, g.h));
+      } else {
+        if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h) continue;
+        x = tx; y = ty;
+        d = Math.abs(tx - hit.x) + Math.abs(ty - hit.y);
+      }
       if (d > radius) continue;
-      if (line && !onStrikeRay(attacker, hit, tx, ty)) continue;
-      const i = ty * g.w + tx;
+      if (line && !onStrikeRay(attacker, hit, x, y)) continue;
+      const i = y * g.w + x;
       if (seen.has(i)) continue;
       seen.add(i);
       out.push(i);

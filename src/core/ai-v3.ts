@@ -3,7 +3,7 @@ import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
-import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
+import { idxOn, xyOn, inBoundsOn, tileAtOn, initDistance } from './query.ts';
 /**
  * ⚠️ **实验 AI（v3，目标状态机）—— 老 AI 的完整副本，2026-11-21 fork。**
  *
@@ -134,7 +134,7 @@ import { economicYield, tacticalMap, unitValue } from './ai-tactics.ts';
 import { terrainArmorOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import { seatsOf } from './types.ts';
-import type { Action, AiFocus, AiIntent, City, GameState, KnownUnit, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, AiFocus, AiIntent, BoardId, City, GameState, KnownUnit, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
 // 档位 / 托管判定 / 预算这几个"元信息"住在 ai-meta.ts：它们要给界面用，
 // 不该为了两行判断把整个引擎拉进首屏。这里只是转手引用（并继续对外导出）。
 import type { AiBudget } from './ai-meta.ts';
@@ -9218,11 +9218,26 @@ function aiNextActionCore(
   strategist: Strategist = NULL_STRATEGIST,
 ): Action | null {
   const owner = enterMemoScope();
+  /* 周期边界（无限空间）：AI 里所有的「距离」改走绕圈后的最短差（只对 wrap 图生效）。 */
+  initDistance((a, b) => wrapAwareDistance(s, a, b));
   try {
     return aiNextActionCoreInner(s, budget, rejected, depth, strategist);
   } finally {
+    initDistance(null);
     if (owner) exitMemoScope();
   }
+}
+
+/** 周期边界（无限空间）：两个坐标之间的距离——wrap 图按绕圈后的最短差，其它图就是曼哈顿距离。 */
+function wrapAwareDistance(s: GameState, a: { x: number; y: number; board?: BoardId }, b: { x: number; y: number }): number {
+  const g = boardOf(s, a.board ?? EARTH);
+  if ((g as { wrap?: boolean }).wrap !== true) return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  const fold = (v: number, size: number) => {
+    if (size <= 0) return v;
+    const m = ((v % size) + size) % size;
+    return m > size / 2 ? size - m : m;
+  };
+  return fold(a.x - b.x, g.w) + fold(a.y - b.y, g.h);
 }
 
 function aiNextActionCoreInner(

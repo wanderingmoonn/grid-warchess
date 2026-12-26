@@ -17,7 +17,8 @@
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
-import { reachableTiles, visibleTilesOn } from '../../../src/core/rules.ts';
+import { reachableTiles, visibleTilesOn, strikeDistance, canStrike, canSeeTile, threatTiles } from '../../../src/core/rules.ts';
+import { strikeCoverCells } from '../../../src/core/heat.ts';
 import { unfieldedContainmentOf } from '../../../src/core/containment/spiral-road/index.ts';
 import { boardOf } from '../../../src/core/board.ts';
 import {
@@ -95,6 +96,46 @@ export function run() {
     assert.equal(b.h, s.h, '高和地球一样');
     assert.equal((b.custom ?? {})[INFINITE_BOARD_KEY], true, 'board.custom 标了 infinite:board');
     assert.equal(isInfiniteBoard(s, INFINITE_BOARD), true, 'isInfiniteBoard 认它');
+  });
+
+  test('周期边界：射程与视线都按「绕圈后的最短差」算（不是只看图内曼哈顿距离）', () => {
+    const s = flat();
+    ensureSpace(s, makeHashPick(7));
+    const b = s.boards[INFINITE_BOARD];
+    // 把空间图铺平（方便量距离），只留 A 的兵（视野 2）
+    for (const t of b.tiles) { t.terrain = 'plain'; t.cityId = null; }
+    // 民兵在左边界 x=0，另一个在右边界 x=w-1（普通图直线距离 w-1，绕圈 1）
+    const a = place2(s, 'A', 'militia', 0, 5);
+    a.board = INFINITE_BOARD; a.moved = false; a.acted = false;
+    const e = place2(s, 'B', 'militia', b.w - 1, 5);
+    e.board = INFINITE_BOARD;
+    s.fog = true;
+    // 绕圈距离 = 1
+    assert.equal(strikeDistance(s, a, e), 1, '绕圈后贴边');
+    assert.equal(canStrike(s, a, e), true, '射程 1 够得着对面边界那个');
+    // 视野：x=w-2 离 a 绕圈后只有 2 格（普通图是 w-2），看得见
+    assert.equal(canSeeTile(s, 'A', b.w - 2, 5, INFINITE_BOARD), true, '视野绕圈看得见');
+    assert.ok(visibleTilesOn(s, 'A', INFINITE_BOARD).has(5 * b.w + (b.w - 1)), '视野并集绕圈');
+  });
+
+  test('周期边界：威胁圈与溅射覆盖也绕圈（靠近边的爆心，另一侧对应的格也覆盖）', () => {
+    const s = flat();
+    ensureSpace(s, makeHashPick(7));
+    const b = s.boards[INFINITE_BOARD];
+    for (const t of b.tiles) { t.terrain = 'plain'; t.cityId = null; }
+    const a = place2(s, 'A', 'militia', 0, 5);
+    a.board = INFINITE_BOARD; a.moved = true; a.acted = false;
+    s.fog = true;
+    const threat = threatTiles(s, a);
+    assert.ok(threat.has(5 * b.w + 1), '威胁圈包含自己右边一格');
+    assert.ok(threat.has(5 * b.w + (b.w - 1)), '威胁圈也包含绕圈后的左邻（对面边界）');
+    // 溅射覆盖：爆心在 (0,5)、半径 1，对面 (w-1,5) 也要盖到
+    const cells = strikeCoverCells(b, { x: 0, y: 5 }, { x: 0, y: 5 }, 1, false);
+    assert.ok(cells.includes(5 * b.w + (b.w - 1)), '溅射圆绕圈覆盖对面边界');
+    // 普通图不绕：拿地球坐标试（不存在的格不会跑出来）
+    const earth = s.boards['earth'] ?? boardOf(s, 'earth');
+    const ec = strikeCoverCells(earth, { x: 0, y: 5 }, { x: 0, y: 5 }, 1, false);
+    assert.ok(!ec.includes(5 * earth.w + (earth.w - 1)), '普通图照旧不绕');
   });
 
   test('四条能力的信息深度都是 93', () => {
