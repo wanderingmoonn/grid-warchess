@@ -91,7 +91,7 @@ export interface SettingsOptions {
   godMode?: boolean;
   /**
    * 开发者模式（2026-12-19）：规则书打开不涂黑的开发版册子。
-   * 放设置里而不是首页：它是"设一次就不用碰"的偏好，和主题同类。
+   * 普通页面不传，只有调试页面明确传入开关状态。
    */
   manualDev?: boolean;
 }
@@ -305,6 +305,7 @@ export function settingsHtml(o: SettingsOptions): string {
           <button class="btn btn-sm" data-act="manual">规则书</button>
           <button class="btn btn-sm" data-act="feedback">反馈问题</button>
         </div>
+        ${o.manualDev === undefined ? '' : `
         <div class="set-row">
           <div class="set-label">开发者模式
             <span class="set-hint">规则书不涂黑（打开开发版）</span>
@@ -312,7 +313,7 @@ export function settingsHtml(o: SettingsOptions): string {
           <div class="chip-row">
             ${chip(o.manualDev === true, 'set-manual-dev', o.manualDev === true ? '启动' : '关闭', `data-dev="${o.manualDev === true ? '1' : '0'}"`)}
           </div>
-        </div>
+        </div>`}
       </section>
     </div>
 

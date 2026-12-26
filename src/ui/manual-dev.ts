@@ -6,7 +6,7 @@
  *
  * 规则书里带涂黑内容的册子，`npm run manual` 会多生成一份不涂黑的开发版：
  * `manual-pack-containment.html` → `manual-dev-pack-containment.html`。
- * 设置里开「开发者模式」之后，规则书入口打开的就是开发版。
+ * 带 ?manualdev=1 或 ?debug 参数进入后，可以在设置里开关「开发者模式」。
  *
  * 只是一条本机偏好（存 localStorage），不跟着存档走——它跟"这个玩家坐在哪里看图"
  * 一样，不是游戏规则。
@@ -14,8 +14,15 @@
 
 const MANUAL_DEV_KEY = 'warchess:manual-dev';
 
+/** 调试入口只影响当前页面。曾调过规则书的浏览器下次正常打开也按通关记录显示。 */
+export function manualToolsAvailable(win: Window): boolean {
+  const params = new URLSearchParams(win.location.search);
+  return params.get('manualdev') === '1' || params.has('debug');
+}
+
 export function loadManualDev(win: Window): boolean {
   try {
+    if (!manualToolsAvailable(win)) return false;
     return win.localStorage.getItem(MANUAL_DEV_KEY) === '1';
   } catch {
     return false;

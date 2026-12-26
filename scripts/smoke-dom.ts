@@ -117,12 +117,12 @@ import { bindBoardKeys, cellDescription } from '../src/ui/board-keys.ts';
 import { unitActivity } from '../src/ui/tactical-marks.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks, openManualChooser } from '../src/ui/books.ts';
-import { manualDevFile } from '../src/ui/manual-dev.ts';
+import { loadManualDev, manualDevFile, manualToolsAvailable } from '../src/ui/manual-dev.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
 import { evolutionRoutes } from '../src/core/musou/rules.ts';
 import { hasAngledUnitArt } from '../src/ui/angled-units.ts';
-import { levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
+import { fordPoints, levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
 import { generateInitialContracts } from '../src/core/roguelike/contracts.ts';
 import { createBarracksUnit } from '../src/core/roguelike/stash.ts';
 import { EXTRACT_ZONES, zoneScenario } from '../src/core/roguelike/zones.ts';
@@ -8140,6 +8140,13 @@ check('规则书开发者模式：有涂黑内容的册子带开发版文件，�
   }
 });
 
+check('普通入口隐藏规则书调试开关，不沿用调试页的剧透设置', () => {
+  const url = (search: string) => ({ location: { search }, localStorage: { getItem: () => '1' } }) as unknown as Window;
+  assert.ok(!manualToolsAvailable(url('')) && !loadManualDev(url('')));
+  assert.ok(manualToolsAvailable(url('?manualdev=1')) && loadManualDev(url('?manualdev=1')));
+  assert.ok(!settingsHtml({ theme: 'modern', motionPreference: 'system', chime: 0, chimeText: '' }).includes('data-act="set-manual-dev"'));
+});
+
 check('设置弹窗：开发者模式开关在「其它」组里，点了就地切文字并交回主程序', () => {
   const html = settingsHtml({ theme: 'legacy', motionPreference: 'system', chime: 0.5, chimeText: '铃声 50%', manualDev: true });
   assert.ok(html.includes('data-act="set-manual-dev"'), '设置里有开发者模式开关');
@@ -13453,6 +13460,16 @@ check('无双引导：简报打开四步说明，关闭后保留选关', () => {
     if (original !== null) window.localStorage.setItem(PROGRESS_KEY, original);
     else window.localStorage.removeItem(PROGRESS_KEY);
   }
+});
+
+check('渡口指引只定位当前地球上的守军，不借用其他棋盘的同类单位', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:main-ford')! }, 1);
+  const bow = s.units.find(u => u.owner === 'A' && u.type === 'archer')!;
+  const local = fordPoints(s, 'A');
+  assert.ok(local.some(p => p.x === bow.x && p.y === bow.y));
+  const away = { ...bow, board: 'moon', id: 'other-board', x: bow.x + 1 };
+  assert.deepEqual(fordPoints({ ...s, units: [away, ...s.units] }, 'A'), local);
+  assert.deepEqual(fordPoints({ ...s, units: [away] }, 'A'), fordPoints({ ...s, units: [] }, 'A'));
 });
 
 check('无双引导：击杀与进化点亮清单，回首页清理入口', () => {

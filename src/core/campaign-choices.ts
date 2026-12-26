@@ -1,4 +1,4 @@
-import { boardIdOf, EARTH } from './board.ts';
+import { boardIdOf, boardOf, EARTH, idxOn, xyOn } from './board.ts';
 import type { PlayerView } from './fog.ts';
 import type { City, GameState, PlayerId, Unit } from './types.ts';
 import {
@@ -28,7 +28,7 @@ export function lostCityOf(view: PlayerView, p: PlayerId, last?: FormerCity): Fo
   if (!s.cityLostSeats?.includes(p) && !last) return;
   const known = new Set(view.visibleByBoard[EARTH] ?? []);
   const city = s.cities.find(c => boardIdOf(c) === EARTH && c.owner !== p &&
-    (s.fog === false || cityTiles(c).some(t => known.has(t.y * s.w + t.x))) &&
+    (s.fog === false || cityTiles(c).some(t => known.has(idxOn(s, EARTH, t.x, t.y)))) &&
     (c.formerOwner === p || c.originOwner === p));
   if (city) return { id: city.id, x: city.x, y: city.y };
   if (last && !s.cities.some(c => c.id === last.id && c.owner === p && isActiveCity(c))) return last;
@@ -38,12 +38,13 @@ export function lostCityOf(view: PlayerView, p: PlayerId, last?: FormerCity): Fo
 }
 
 function visibleRoute(s: GameState, seen: Set<number>, u: Unit, end: number, prev: Map<number, number>): boolean {
-  const origin = u.y * s.w + u.x;
+  const grid = boardOf(s, boardIdOf(u));
+  const origin = u.y * grid.w + u.x;
   const size = footprintOf(s, u);
   for (let i = end, left = prev.size + 1; left > 0; left--) {
     if (i === origin) return true;
     for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
-      if (s.fog && !seen.has(i + dy * s.w + dx)) return false;
+      if (s.fog && !seen.has(i + dy * grid.w + dx)) return false;
     }
     const from = prev.get(i);
     if (from === undefined) return false;
@@ -56,7 +57,7 @@ function visibleRoute(s: GameState, seen: Set<number>, u: Unit, end: number, pre
 export function cityChoices(view: PlayerView, p: PlayerId, last: FormerCity): CityChoices {
   const s = view.state;
   const seen = new Set(view.visibleByBoard[EARTH] ?? []);
-  const isSeen = (t: Point) => s.fog === false || seen.has(t.y * s.w + t.x);
+  const isSeen = (t: Point) => s.fog === false || seen.has(idxOn(s, EARTH, t.x, t.y));
   const home = { x: last.x, y: last.y, label: '城址 ' + gridLabel(last.x, last.y) };
   const enemies: ChoicePoint[] = [];
   for (const c of s.cities) {
@@ -102,7 +103,7 @@ function nearestEntry(s: GameState, city: City, u: Unit, reachable: Map<number, 
   let cost = Infinity;
   for (const [i, n] of reachable) {
     if (n >= cost) continue;
-    const x = i % s.w, y = Math.floor(i / s.w);
+    const { x, y } = xyOn(s, boardIdOf(u), i);
     const at = { ...u, x, y };
     if (distBetweenUnits(s, at, city) !== 0 || !known(i)) continue;
     if (cityCaptureProblem(s, at, city)) continue;

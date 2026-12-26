@@ -1,3 +1,4 @@
+import { boardIdOf, boardOf, EARTH, xyOn } from '../core/board.ts';
 import { captureStep, openingObjective } from '../core/level-objective.ts';
 import { goalText, type LevelDef } from '../core/level.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
@@ -44,9 +45,9 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
 export function fordPoints(s: GameState, me: PlayerId) {
   if (s.config.level?.id !== 'level:main-ford' || s.winner || me !== 'A') return [];
   const points: { label: string; x: number; y: number }[] = [];
-  const bridge = s.tiles.findIndex(t => !!t.bridge || t.terrain === 'bridge');
-  if (bridge !== -1) points.push({ label: '桥口', x: bridge % s.w, y: Math.floor(bridge / s.w) });
-  const bow = s.units.find(u => u.owner === me && u.type === 'archer' && u.hp > 0);
+  const bridge = boardOf(s, EARTH).tiles.findIndex(t => !!t.bridge || t.terrain === 'bridge');
+  if (bridge !== -1) points.push({ label: '桥口', ...xyOn(s, EARTH, bridge) });
+  const bow = s.units.find(u => boardIdOf(u) === EARTH && u.owner === me && u.type === 'archer' && u.hp > 0);
   if (bow) points.push({ label: '弓手', x: bow.x, y: bow.y });
   return points;
 }

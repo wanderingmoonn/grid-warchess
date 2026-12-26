@@ -258,7 +258,7 @@ import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { openEncyclopedia } from './ui/encyclopedia.ts';
 import { hideContextTip, maybeShowContextTip } from './ui/context-tips.ts';
-import { loadManualDev, saveManualDev } from './ui/manual-dev.ts';
+import { loadManualDev, manualToolsAvailable, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport } from './ui/diagnostics.ts';
 import { openFeedbackPanel } from './ui/feedback.ts';
 import {
@@ -1940,9 +1940,10 @@ function tutorialMarksOf(): {
 /** 目标定位只挪相机并标一格，不改变选兵、待确认动作或对局记录。 */
 let objectivePin: { state: GameState; index: number } | null = null;
 function locateObjective(x: number, y: number): void {
-  if (x < 0 || y < 0 || x >= state.w || y >= state.h) return;
+  const grid = boardOf(state, EARTH);
+  if (activeBoardId !== EARTH || x < 0 || y < 0 || x >= grid.w || y >= grid.h) return;
   sideDrawer.collapseDrawer();
-  objectivePin = { state, index: y * state.w + x };
+  objectivePin = { state, index: idxOn(state, EARTH, x, y) };
   render();
   boardViewport.focusTile(x, y, { smooth: uiMotionAllowed(boardEl), ensureZoom: true });
 }
@@ -2260,7 +2261,7 @@ function render(): void {
      * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
      */
     ...(tutorial.tutorialOn() ? tutorialMarksOf()
-      : objectivePin?.state === state ? { tutorialTiles: [objectivePin.index] } : {}),
+      : activeBoardId === EARTH && objectivePin?.state === state ? { tutorialTiles: [objectivePin.index] } : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -2427,7 +2428,7 @@ function render(): void {
       goalAlert: !!recovery,
       goalDetails: campaignLabel + '\n' + campaignRuleDetail(state.config),
     } : {}),
-    objectivePoints: !room && !replay && me() === 'A'
+    objectivePoints: activeBoardId === EARTH && !room && !replay && me() === 'A'
       ? fordPoints(state, 'A').map(pt => pt.label + ' ' + gridLabel(pt.x, pt.y))
       : undefined,
   });
@@ -12125,7 +12126,7 @@ function openSettings(): void {
     godMode: state.config.godMode === true,
     godQuick,
     // 开发者模式：规则书打开不涂黑的开发版（2026-12-19）
-    manualDev: loadManualDev(window),
+    manualDev: manualToolsAvailable(window) ? loadManualDev(window) : undefined,
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
