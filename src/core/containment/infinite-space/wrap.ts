@@ -1,16 +1,17 @@
 /**
- * 无限空间 · 周期边界的核心口径（供核心 rules/query 调用）。
+ * 无限空间 · 周期边界的收容侧小工具。
  *
  * 一张「周期边界」的图：走出边界从对面回来（拓扑是个环面）。
  *   · 横向：x < 0 → x + w；x ≥ w → x - w
  *   · 纵向：y < 0 → y + h；y ≥ h → y - h
  *
- * 核心只在 `board.custom['infinite:board'] === true` 的图上启用这套口径
- * （别的图不绕，老行为一点不变）。
+ * ⚠️ 核心自己认的周期边界写在 **`Board.wrap === true`** 字段上（`types.ts` 的 Board），
+ * 核心（rules.ts / query.ts / sight.ts / heat.ts / ai-v3.ts）都按它绕；这里的小工具
+ * 只给收容包自己用（`isWrapBoardOf` / `wrapCoord`）。**别再按 `board.custom` 判**——
+ * 核心区的测试会盯「核心不许读图上的 custom」。
  *
- * 目前接入：**移动寻路**（`searchMovement` 的邻格绕圈）——走能绕。
- * 视线 / 射程的绕圈需要在核心的 `distance` / `vision` / 射程判定里也按图绕；
- * 这一版先只做「走」（见 docs/PLAN-CONTAINMENT-INFINITE-SPACE-2026-12-26.md）。
+ * 已接全：移动寻路 / 视野圆 / 视线遮挡 / 射程（distBetweenUnits、strikeDistance）/ 威胁圈 /
+ * 溅射覆盖 / AI 的 distance（见 docs/PLAN-CONTAINMENT-INFINITE-SPACE-2026-12-26.md §五）。
  */
 export const INFINITE_WRAP_KEY = 'infinite:board';
 

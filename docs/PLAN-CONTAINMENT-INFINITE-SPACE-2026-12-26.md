@@ -12,9 +12,9 @@
 | B. 建图与进场 | `SpaceDef` + `onSpaceEnteredFromOutside`（建图=进场）：和地球一样大的图（全平原）、`wrap: true`；随机一格放出口 | 进场后 `state.boards['infinite-space']` 存在、宽高 = 地球、有 1 个出口 | 完成 |
 | C. 周期边界（核心） | `Board.wrap` 字段（核心按它绕）：寻路邻格绕圈（走）；`visibleTilesOn` 视野圆绕圈；`terrainBlocksSight` 视线绕圈；`canStrike` 射程绕圈；**追加 103dc6a7**：`distBetweenUnits` / `strikeDistance`（query.ts）——所以射程、近战判定、命中距离全部派生；`visionCircleCells`、tileVisibleTo、threatTiles、`strikeCoverCells`（溅射）、AI 的 `distance()`（`initDistance` 在 aiNextActionCore 作用域内切到绕圈口径） | 从 x=0 往左一步能走到 x=w-1；绕圈的视线/射程能打得到；威胁圈/溅射也绕圈 | 完成 |
 | D. 吞人 | 每个圈开始（`onRoundEnd` 判圈号）1/10 概率：随机挑地球上非建筑单位 → 搬进空间里它能站立的随机格；过 `askDisplaceGate`（深度 93） | 有的圈吞、有的圈不吞；被吞单位落到可站格；建筑不被吞 | 完成 |
-| E. 视野外地形刷新 | 每 turn 末（`onTurnEnd`）：所有阵营可见格并集 → 视野外每格随机换成本刻地球存在的非城市地形；视野内不动 | 视野里的格不变、视野外的格变；刷新池只含地球此刻有的非城市地形 | 完成 |
+| E. 视野外地形刷新 | 每 turn 末（`onTurnEnd`）：所有阵营可见格并集 → 视野外每格按**高度**换成本刻地球存在的非城市地形（高度越近概率越高、同高度平权、参考高度 = 本格 0.5 + 四邻格均值 0.5，方案 A）；视野内不动；出口格也照刷（刷掉后视野外重放） | 视野里的格不变、视野外的格变；刷新池只含地球此刻有的非城市地形；相邻格高度成片 | 完成 |
 | F. 出口 | 特殊地形 `infinite-exit`；踩上去 → 随机传送到地球可站格（过 `askDisplaceGate` 深度 93）；刷新后没出口 → 视野外随机一格重放 | 踩出口传回地球可站格；出口被刷掉后重放且全场只有 1 个 | 完成 |
-| G. 测试与收尾 | `scripts/tests/packs/infinite-space.test.ts`（11 项）；挂进 `test-rules.ts`；规则书 manualNotes | 新用例全绿；既有用例不回归 | 完成 |
+| G. 测试与收尾 | `scripts/tests/packs/infinite-space.test.ts`（17 项）；挂进 `test-rules.ts`；规则书 manualNotes | 新用例全绿；既有用例不回归 | 完成 |
 
 ## 一、定案（用户 2026-12-26 原话口径）
 
@@ -56,7 +56,13 @@
 
 ---
 
-## 五、待讨论：地形刷新要不要「连贯」（用户 2026-12-26 21:38 提）
+## 五、已定：地形刷新保持「连贯」——按高度选地形（方案 A，2026-12-26 21:47 拍板，5ca0952d 落地）
+
+> **结论（用户）**：走 A。「按照高度来选择地形，高度越近被选择的概率越高，高度相同的平权，
+> 虽然也会有些乱，但是不至于太乱」。实现见 `src/core/containment/infinite-space/space.ts` 的
+> `pickTerrainByHeight`：参考高度 = 本格地形高度 × 0.5 + 四邻格（绕圈）高度均值 × 0.5；
+> 刷新池按 |高度 − 参考高度| 分档、权重 1/2^d、同档平权；视野内不动（视野内的高度就是边界条件）。
+> 下面是拍板前的讨论记录，供日后翻。
 
 **用户原话**：感觉全随机不好看，变化要不要保持"连续性"？不知道如何保持连续性，讨论一下方案。
 
