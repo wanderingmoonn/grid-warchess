@@ -33,8 +33,7 @@ export const POWER_ARMOR_ITEM: ItemDef = {
   id: POWER_ARMOR,
   name: POWER_ARMOR_NAME,
   summary:
-    '装备后不加属性：凡是作用到穿戴者身上的影响（普通攻击、法术、状态、位移、心智、即死……）' +
-    '都先做信息深度裁决，比它浅的全部无效化。中毒、腐烂这类内生损耗不受影响。',
+    '无效化所有作用到穿戴者身上的影响。',
   owner: CONTAINMENT_ID,
   slot: SLOT_ANOMALY,
   activate: 'passive',
