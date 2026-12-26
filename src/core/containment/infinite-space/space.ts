@@ -37,6 +37,7 @@ import {
   INFINITE_DEPTH,
   INFINITE_EXIT_TERRAIN,
   INFINITE_LAST_ROUND_KEY,
+  INFINITE_SALT_KEY,
   INFINITE_SWALLOWED_KEY,
   SWALLOW_ODDS,
 } from './data.ts';
@@ -98,6 +99,22 @@ export function ensureInfiniteSpace(s: GameState, hashPick: HashPick, api?: Pick
   return true;
 }
 
+/* ───────────────────────── 随机盐（打散格子分布） ───────────────────────── */
+
+/** 每张图每次刷新用的一次性「洗牌盐」：用 hashPick 先取一个大数，再和格号混合。 */
+function cellSalt(s: GameState, i: number): number {
+  let salt = (s.custom as Record<string, unknown> | undefined)?.[INFINITE_SALT_KEY] as number | undefined;
+  if (typeof salt !== 'number') {
+    salt = 0x51a7;
+    (s.custom ??= {})[INFINITE_SALT_KEY] = salt;
+  }
+  // 整数混合（splitmix 风格），避免线性关系产生斜条纹
+  let h = (Math.imul(i + 1, 0x9e3779b1) ^ Math.imul(salt, 0x85ebca6b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
 /* ───────────────────────── 格子读写 ───────────────────────── */
 
 function setTileTerrain(board: Board, x: number, y: number, terrain: Terrain): void {
@@ -132,19 +149,18 @@ export function findExitCell(s: GameState): { x: number; y: number } | null {
  * 规则（作者 2026-12-26）：**任何一方能看到这格**，地形就稳定；视野外才刷新。
  * 视野来源 = 单位视野 + 点亮 + 额外视野（`visibleTilesOn` 已经把这些都算进去了）。
  *
- * ⚠️ 2026-12-26 用户实机报：上帝模式（默认关雾、旁观看全图）打开无限空间时
- * **地形永远不变、也没有出口**——原来这里写的是「没开雾（`s.fog` 为假）时
- * 整张图都算可见」；但**上帝模式的默认档就是关雾**（`config.god.fogView === 'off'`
- * → `state.fog = false`），于是整张图都被当成「被看到」，刷新全跳过了。
- * 「关雾看全图」是上帝模式的**观察**能力，不是任何一方的**视野**——
- * 不该算进「被看到」。判断口径改成：只有真的开雾（`s.fog === true`）才按
- * 各方视野算；关雾（上帝模式）一律当视野外（全部刷新）。
+ * ⚠️ 「被看到」只看**各阵营自己的单位/城市视野**，和 `state.fog` 无关：
+ *   · 上帝模式默认关雾（`config.god.fogView === 'off'` → `state.fog = false`）是
+ *     **观察**视角，不是任何一方的视野——不该让整张图被当成「被看到」（否则
+ *     地形永远不刷新、也没出口，2026-12-26 实机报）；也不该因为它关着就把
+ *     兵视野内的格子当视野外刷掉（用户 2026-12-26：「视野内的地形也在变化」）；
+ *   · 所以 `s.fog` 不再参与判定：直接按每个席位调 `visibleTilesOn`（它本来
+ *     就只认单位/城市的视野，不看 `s.fog`）。
  */
 export function litByAnyone(s: GameState, visibleFn?: (s: GameState, p: string, id: string) => Set<number>): Set<number> {
   const board = s.boards?.[INFINITE_BOARD];
   const out = new Set<number>();
   if (!board) return out;
-  if (s.fog !== true) return out; // 关雾（上帝模式看全图 / 没雾的局）：不当作任何一方的视野 → 全算视野外
   const fn = visibleFn;
   const seats: string[] = [];
   if (s.players) for (const p of Object.keys(s.players)) seats.push(p);
@@ -208,7 +224,9 @@ export function settleInfiniteRefresh(s: GameState, hashPick: HashPick): void {
       const i = y * board.w + x;
       if (lit.has(i)) continue; // 视野内稳定
       if (i === exitIdx) continue; // 出口格不刷（常驻）
-      const idx = Math.min(pool.length - 1, Math.max(0, hashPick(s, 0x51a7 + i * 197, pool.length)));
+      /* 随机源：不要用线性的 `salt + i * 常数` 再取模（和 hashPick 的折叠一起会出斜条纹）；
+       * 用「整张图的一次性洗牌偏移」+ 格号做二次混合，打破周期性。 */
+      const idx = Math.min(pool.length - 1, Math.max(0, hashPick(s, cellSalt(s, i), pool.length)));
       setTileTerrain(board, x, y, pool[idx]!);
     }
   }

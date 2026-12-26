@@ -51,3 +51,6 @@ export const INFINITE_LAST_ROUND_KEY = 'infinite:lastRound';
 
 /** `unit.custom` 键：这个单位刚被吞进空间（避免同一圈重复吞） */
 export const INFINITE_SWALLOWED_KEY = 'infinite:swallowed';
+
+/** `state.custom` 键：刷新随机用的「洗牌盐」（打散格子分布，别产生斜条纹） */
+export const INFINITE_SALT_KEY = 'infinite:salt';

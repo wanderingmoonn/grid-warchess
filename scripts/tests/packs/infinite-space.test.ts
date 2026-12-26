@@ -260,6 +260,35 @@ export function run() {
     assert.ok(findExitCell(s), '刷新之后出口还在（常驻）');
   });
 
+  test('「被看到」只看各方单位/城市视野，和关雾/上帝模式无关：视野内不刷、视野外刷', () => {
+    /* 用户 2026-12-26：上帝模式下「视野内的地形也在变化」。
+     * 规则：上帝模式关雾（fogView='off'）只是观察视角，不算「被看到」，
+     * 但**也没理由把兵自己的视野圈当视野外**刷掉 → 各方视野并集内的格稳定。 */
+    const s = flat();
+    for (let i = 0; i < s.tiles.length; i += 1) {
+      if (s.tiles[i] && s.tiles[i].terrain !== 'city') s.tiles[i].terrain = i % 2 === 0 ? 'plain' : 'forest';
+    }
+    for (const t of s.tiles) t.cityId = null;
+    s.cities = [];
+    s.fog = false; // 上帝模式默认关雾
+    ensureSpace(s, makeHashPick(7));
+    const b = s.boards[INFINITE_BOARD];
+    // 在空间里放一个 A 的民兵（视野 2）
+    const u = place2(s, 'A', 'militia', 5, 5);
+    u.board = INFINITE_BOARD;
+    const lit = visibleTilesOn(s, 'A', INFINITE_BOARD);
+    assert.ok(lit.size > 0, '兵有视野');
+    const before = b.tiles.map((t) => t.terrain);
+    settleInfiniteRefresh(s, makeHashPick(7));
+    const after = b.tiles.map((t) => t.terrain);
+    for (const i of lit) assert.equal(after[i], before[i], '视野内的格不变（关雾也不该被刷）');
+    const self = 5 * b.w + 5;
+    assert.equal(after[self], before[self], '兵脚下不变');
+    let changedOutside = 0;
+    for (let i = 0; i < before.length; i += 1) if (!lit.has(i) && after[i] !== before[i]) changedOutside += 1;
+    assert.ok(changedOutside > 0, '视野外该刷的照刷');
+  });
+
   test('出口常驻：视线外的格被刷新时，出口格不会被刷掉', () => {
     const s = flat();
     for (let i = 0; i < s.tiles.length; i += 1) {

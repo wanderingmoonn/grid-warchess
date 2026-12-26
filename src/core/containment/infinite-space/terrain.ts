@@ -20,6 +20,7 @@ export const INFINITE_EXIT_DEF: TerrainDef = {
   owner: INFINITE_OWNER,
   surface: true,
   passage: 'ground',
-  color: '#2b6f8f',
+  /* 出口地形美术：橙红色平原（和普通平原的灰绿一眼能分开，用户 2026-12-26 要求） */
+  color: '#d9532b',
   traits: { 'containment:anomaly': INFINITE_ANOMALY },
 };
