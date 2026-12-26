@@ -19,6 +19,7 @@ import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { reachableTiles, visibleTilesOn, strikeDistance, canStrike, canSeeTile, threatTiles } from '../../../src/core/rules.ts';
 import { strikeCoverCells } from '../../../src/core/heat.ts';
+import { terrainHeightOf } from '../../../src/core/terrain-defs.ts';
 import { unfieldedContainmentOf } from '../../../src/core/containment/spiral-road/index.ts';
 import { boardOf } from '../../../src/core/board.ts';
 import {
@@ -203,6 +204,42 @@ export function run() {
     // 落点地形对民兵来说能站（它不是不可通行地形）
     assert.notEqual(tile.terrain, 'void', '不是虚空');
     assert.notEqual(tile.terrain, 'mountain', '不是高山');
+  });
+
+  test('地形刷新按高度选：高度相同的平权；邻格高度越近越容易成片（方案 A）', () => {
+    const s = flat();
+    // 地球的刷新池：平原(0)、森林(0)、丘陵(1)、高山(3)、谷地(-1)、沼泽(-1)
+    for (let i = 0; i < s.tiles.length; i += 1) {
+      if (s.tiles[i] && s.tiles[i].terrain !== 'city') s.tiles[i].terrain = 'plain';
+    }
+    for (const t of s.tiles) t.cityId = null;
+    s.cities = [];
+    s.fog = true; // 开雾、没单位 → 整张图算视野外
+    ensureSpace(s, makeHashPick(7));
+    const b = s.boards[INFINITE_BOARD];
+    const hp = makeHashPick(11);
+    // 连续刷 8 次：每次都该在「高度 0」附近（平原/森林）占多数，不会整片都是高山或水
+    let height0 = 0, total = 0;
+    for (let k = 0; k < 8; k += 1) {
+      settleInfiniteRefresh(s, hp);
+      for (const t of b.tiles) { total += 1; if (Math.abs(terrainHeightOf(t.terrain)) <= 0) height0 += 1; }
+    }
+    const ratio = height0 / total;
+    assert.ok(ratio > 0.35, `刷新后「高度 0」地形应占多数（实际 ${ratio.toFixed(2)}）——不会随机乱跳到高山/水`);
+    // 高度相同的平权：平原地带相邻两格高度相同的比例应明显高于「随机乱抽」的期望
+    let sameH = 0, pairs = 0;
+    for (let y = 0; y < b.h; y += 1) {
+      for (let x = 0; x < b.w; x += 1) {
+        const h = terrainHeightOf(b.tiles[y * b.w + x].terrain);
+        for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
+          const nx = (x + dx) % b.w;
+          const ny = (y + dy) % b.h;
+          pairs += 1;
+          if (terrainHeightOf(b.tiles[ny * b.w + nx].terrain) === h) sameH += 1;
+        }
+      }
+    }
+    assert.ok(sameH / pairs > 0.3, `相邻格高度相同的比例应成片（实际 ${(sameH / pairs * 100).toFixed(1)}%）`);
   });
 
   test('地形刷新：视野外的格会变；视野里的格不变', () => {

@@ -24,7 +24,7 @@ import type { AbilityApi } from '../../ability-hooks.ts';
 import type { Board, GameState, Terrain, Unit } from '../../types.ts';
 import { boardOf } from '../../board.ts';
 import { earthW, earthH } from '../../query.ts';
-import { terrainPassable, terrainNavigable } from '../../terrain-defs.ts';
+import { terrainPassable, terrainNavigable, terrainHeightOf } from '../../terrain-defs.ts';
 import { terrainTableFor } from '../../terrain-defs.ts';
 import { TERRAIN_DEFS } from '../../terrain-defs.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
@@ -102,14 +102,15 @@ export function ensureInfiniteSpace(s: GameState, hashPick: HashPick, api?: Pick
 /* ───────────────────────── 随机盐（打散格子分布） ───────────────────────── */
 
 /** 每张图每次刷新用的一次性「洗牌盐」：用 hashPick 先取一个大数，再和格号混合。 */
-function cellSalt(s: GameState, i: number): number {
+function cellSalt(s: GameState, i: number, tier: boolean): number {
   let salt = (s.custom as Record<string, unknown> | undefined)?.[INFINITE_SALT_KEY] as number | undefined;
   if (typeof salt !== 'number') {
     salt = 0x51a7;
     (s.custom ??= {})[INFINITE_SALT_KEY] = salt;
   }
-  // 整数混合（splitmix 风格），避免线性关系产生斜条纹
-  let h = (Math.imul(i + 1, 0x9e3779b1) ^ Math.imul(salt, 0x85ebca6b)) >>> 0;
+  /* 整数混合（splitmix 风格），避免线性关系产生斜条纹；tier=true 是「选档位」，
+   * tier=false 是「档内平权」，两套盐分开放。 */
+  let h = (Math.imul(i + 1, 0x9e3779b1) ^ Math.imul(salt, 0x85ebca6b) ^ (tier ? 0x3c6ef372 : 0)) >>> 0;
   h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0;
   return (h ^ (h >>> 16)) >>> 0;
@@ -200,6 +201,77 @@ export function refreshableTerrains(s: GameState): Terrain[] {
   return out.sort();
 }
 
+/* ───────────────────────── 按高度选地形（方案 A） ───────────────────────── */
+
+/**
+ * 「高度」的地形选择（用户 2026-12-26 定）：刷新时一格的新地形从刷新池里挑，
+ * **高度越近的地形被选中的概率越高；高度相同的平权**。
+ *
+ * 高度从哪来？—— 这一格的**参考高度**：
+ *   · 取它自己当前地形的高度（`terrainHeightOf`）作为主参考；
+ *   · 加上**四个邻格（左、右、上、下，绕圈取模）**的高度平均，权重各占一半
+ *     （例：-2 × 0.5 + (邻格高度之和 / 4) × 0.5；不存在的邻格按 0）；
+ *   · 于是所有格子共享邻格信息 → **相邻格倾向同高度**，形成一小片一片的
+ *     连续地貌，不至于每格都是独立乱抽（「不至于太乱」）。
+ *
+ * 为什么这么做（用户原话「A 看上去比较好处理边界条件」）：
+ *   视野内的格子不动，它们的**高度值**就是边界条件——视野外贴着视野的那格，
+ *   参考高度里已经含了视野内邻格的高度，所以它会倾向长成同高度地形，边界自然接上，
+ *   不用另外算过渡带或插值。
+ *
+ * 选法：把刷新池按「和参考高度的距离」排序 → 距离相同的归为同一组 → 按 **1/(2^d)**
+ * 的权重从各组里挑一个组 → 组内**平权**随机（用 hashPick）。
+ * 高度连续、距离相同就平权，所以看起来是自然过渡，不会出现整片突兀的跳跃。
+ */
+function pickTerrainByHeight(
+  s: GameState,
+  board: Board,
+  x: number,
+  y: number,
+  pool: Terrain[],
+  hashPick: HashPick,
+  i: number,
+): Terrain {
+  // 参考高度：本格地形高度(50%) + 四邻格高度均值(50%)。邻格绕圈（周期边界）。
+  const hSelf = terrainHeightOf(board.tiles[i]?.terrain ?? 'plain');
+  let sum = 0;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const nx = ((x + dx) % board.w + board.w) % board.w;
+    const ny = ((y + dy) % board.h + board.h) % board.h;
+    sum += terrainHeightOf(board.tiles[ny * board.w + nx]?.terrain ?? 'plain');
+  }
+  const hRef = hSelf * 0.5 + (sum / 4) * 0.5;
+
+  if (pool.length <= 1) return pool[0] ?? 'plain';
+  // 按「和参考高度的距离」分档：距离越小档位越高，同距离平权
+  let bestD = Infinity;
+  for (const t of pool) {
+    const d = Math.abs(terrainHeightOf(t) - hRef);
+    if (d < bestD) bestD = d;
+  }
+  const groups = new Map<number, Terrain[]>();
+  for (const t of pool) {
+    const d = Math.abs(terrainHeightOf(t) - hRef);
+    const key = Math.round(d * 2); // 0.5 高度一档（地形高度都是整数，够用）
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(t);
+  }
+  const sorted = [...groups.entries()].sort((a, b) => a[0] - b[0]);
+  // 权重 1/2^d：离参考高度越近越容易中，最远的一档也有机会（保留一点随机）
+  const weights = sorted.map((_, k) => 1 / Math.pow(2, k));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const r = (hashPick(s, cellSalt(s, i, true), 1 << 20) / (1 << 20)) * total;
+  let acc = 0;
+  let chosen = sorted[0]![1];
+  for (let k = 0; k < sorted.length; k += 1) {
+    acc += weights[k]!;
+    if (r <= acc) { chosen = sorted[k]![1]; break; }
+  }
+  // 组内平权
+  const pick = Math.min(chosen.length - 1, Math.max(0, hashPick(s, cellSalt(s, i, false), chosen.length)));
+  return chosen[pick]!;
+}
+
 /* ───────────────────────── 刷新地形 + 出口维护 ───────────────────────── */
 
 /**
@@ -221,10 +293,7 @@ export function settleInfiniteRefresh(s: GameState, hashPick: HashPick): void {
       if (lit.has(i)) continue; // 视野内稳定
       /* 出口格和普通格一样刷新（2026-12-26 用户定）：没有被视野覆盖的出口也会被
        * 随机地形刷掉；刷掉之后下面「没出口就重放」会在视野外重放一个出口。 */
-      /* 随机源：不要用线性的 `salt + i * 常数` 再取模（和 hashPick 的折叠一起会出斜条纹）；
-       * 用「整张图的一次性洗牌偏移」+ 格号做二次混合，打破周期性。 */
-      const idx = Math.min(pool.length - 1, Math.max(0, hashPick(s, cellSalt(s, i), pool.length)));
-      setTileTerrain(board, x, y, pool[idx]!);
+      setTileTerrain(board, x, y, pickTerrainByHeight(s, board, x, y, pool, hashPick, i));
     }
   }
   // 刷新完若没有出口 → 在视野外的格子里随机挑一格放出口
