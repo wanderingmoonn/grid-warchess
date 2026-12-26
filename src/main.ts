@@ -1742,7 +1742,13 @@ function panelInput(known?: PlayerView): PanelInput {
      */
     /* 单位侧栏页签（2026-12-21）：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
     ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
-      ? { unitTab: unitTabFor === picked.id ? unitTab : 'base' }
+      ? {
+          unitTab: unitTabFor === picked.id ? unitTab : 'base',
+          armorSlot:
+            armorSlotFor === picked.id
+              ? armorSlot
+              : defaultArmorSlotFor(picked),
+        }
       : {}),
     ...(state.config.godMode === true && replay === null
       ? {
@@ -6561,6 +6567,21 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'armor-slot': {
+      /* 装甲装配面板：切换顶部插槽筛选（主 / 副 / 甲 / 背 / 统 / 外 / 全部） */
+      const raw = el.dataset.slot ?? 'all';
+      const nextSlot: ArmorSlotFilter =
+        raw === 'main' || raw === 'sub' || raw === 'plate' || raw === 'pack' || raw === 'system' || raw === 'device'
+          ? raw
+          : 'all';
+      const curId = selectedUnitId();
+      if (armorSlot === nextSlot && armorSlotFor === curId) return;
+      armorSlot = nextSlot;
+      armorSlotFor = curId;
+      render();
+      return;
+    }
+
     case 'god-top': {
       const top = el.dataset.top === 'god' ? 'god' : 'normal';
       if (godTop === top) return;
@@ -10087,6 +10108,19 @@ let godTop: 'normal' | 'god' = 'normal';
 let unitTab: 'base' | 'action' | 'pack' = 'base';
 /** 上次选中的单位 id：`unitTab` 跟着它复位（切单位 → 回「基础信息」） */
 let unitTabFor: string | null = null;
+/** 装甲装配面板当前选中的插槽（切单位时自动落到该素体的首个可用插槽） */
+type ArmorSlotFilter = 'all' | 'main' | 'sub' | 'plate' | 'pack' | 'system' | 'device';
+let armorSlot: ArmorSlotFilter = 'main';
+let armorSlotFor: string | null = null;
+
+function defaultArmorSlotFor(u: Unit): ArmorSlotFilter {
+  const slots = state.unitTypes[u.type]?.slots;
+  if (!slots) return 'all';
+  for (const k of ['main', 'sub', 'plate', 'pack', 'system', 'device'] as const) {
+    if ((slots[k] ?? 0) > 0) return k;
+  }
+  return 'all';
+}
 /**
  * AI 正在替对面走那一个回合。
  *

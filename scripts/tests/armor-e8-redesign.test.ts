@@ -279,5 +279,123 @@ check('上帝模式：选中装甲素体时「基础信息」直达装配、「�
   assert.match(itemsHtml, /＋\[主\] /, '物品增删页的装甲模块芯片应标注槽位前缀');
 });
 
+check('装甲装配 UI：顶部先选插槽卡格、下方聚焦当前槽位装备与拆卸，且按素体动态隐藏无用槽位', () => {
+  const s = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 16,
+      expansionIds: ['pack-contemporary', 'armor-era7', 'armor-era8'],
+      godMode: true,
+    },
+    202610,
+  );
+  s.units = [];
+  const towerDef = s.unitTypes.armor_tower!;
+  const tower: Unit = {
+    id: 'ui_tower',
+    type: 'armor_tower',
+    owner: 'A',
+    x: 5,
+    y: 5,
+    hp: towerDef.maxHp,
+    moved: false,
+    acted: false,
+    attacksLeft: 1,
+    kills: 0,
+  };
+  const swarmDef = s.unitTypes.armor_swarm!;
+  const swarm: Unit = {
+    id: 'ui_swarm',
+    type: 'armor_swarm',
+    owner: 'A',
+    x: 8,
+    y: 5,
+    hp: swarmDef.maxHp,
+    moved: false,
+    acted: false,
+    attacksLeft: 1,
+    kills: 0,
+  };
+  s.units.push(tower, swarm);
+
+  // 1) 重塔选「外甲」槽：顶部 6 张插槽卡，外甲卡高亮；下方候选只出现 plate 槽模块
+  const plateHtml = detailCardHtml(
+    {
+      view: playerView(s, 'A'),
+      me: null,
+      selectedUnit: tower,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'pack',
+      armorSlot: 'plate',
+    },
+    true,
+  );
+  const slotCards = [...plateHtml.matchAll(/class="armor-slot-card[^"]*" data-act="armor-slot" data-slot="([^"]+)"/g)];
+  assert.deepEqual(
+    slotCards.map((m) => m[1]),
+    ['main', 'sub', 'plate', 'pack', 'system', 'device'],
+    '重塔应渲染全部 6 个插槽卡',
+  );
+  assert.match(
+    plateHtml,
+    /class="armor-slot-card active" data-act="armor-slot" data-slot="plate"/,
+    '选中外甲时外甲插槽卡应高亮',
+  );
+  const plateCandidates = [...plateHtml.matchAll(/data-act="mount" data-mod="([^"]+)"/g)].map((m) => m[1]!);
+  assert.ok(plateCandidates.length > 0, '外甲槽应列出可选外甲模块');
+  assert.equal(
+    plateCandidates.every((id) => MODULES[id]?.slot === 'plate'),
+    true,
+    `选中外甲槽时下方只应出现外甲模块，实际：${plateCandidates.join(',')}`,
+  );
+
+  // 2) 装上一件外甲后，外甲插槽卡预览应显示模块名且状态变为 1/2
+  const m1 = applyAction(s, { type: 'MOUNT', unitId: tower.id, moduleId: 'structlayer' });
+  assert.equal(m1.ok, true);
+  const towerAfter = m1.state.units.find((u) => u.id === tower.id)!;
+  const plateAfterHtml = detailCardHtml(
+    {
+      view: playerView(m1.state, 'A'),
+      me: null,
+      selectedUnit: towerAfter,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'pack',
+      armorSlot: 'plate',
+    },
+    true,
+  );
+  assert.ok(plateAfterHtml.includes('1/2'), '外甲卡应更新为 1/2');
+  assert.ok(plateAfterHtml.includes('结构强化层'), '外甲卡应直接预览已装模块名');
+  assert.ok(plateAfterHtml.includes('data-act="unmount" data-mod="structlayer"'), '聚焦外甲槽时可直接拆卸当前槽模块');
+
+  // 3) 蜂群母体（无主武器槽）：不画无用的 main 卡，传入 main 时自动回退到首个可用槽 sub
+  const swarmHtml = detailCardHtml(
+    {
+      view: playerView(s, 'A'),
+      me: null,
+      selectedUnit: swarm,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'pack',
+      armorSlot: 'main',
+    },
+    true,
+  );
+  const swarmCards = [...swarmHtml.matchAll(/class="armor-slot-card[^"]*" data-act="armor-slot" data-slot="([^"]+)"/g)].map(
+    (m) => m[1]!,
+  );
+  assert.deepEqual(swarmCards, ['sub', 'plate', 'pack', 'system', 'device'], '蜂群母体不显示空的主武器槽');
+  assert.match(
+    swarmHtml,
+    /class="armor-slot-card active" data-act="armor-slot" data-slot="sub"/,
+    '蜂群母体自动聚焦首个可用槽位（副武/盾）',
+  );
+});
+
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
 if (failed > 0) process.exit(1);
