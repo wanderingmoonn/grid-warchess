@@ -17,15 +17,17 @@ export interface IdlePose {
 }
 
 // 单位 id 决定相位。缩放、切视角或换回合都不把全军的呼吸重置到同一拍。
-export function idleCycle(unit: Unit, art: string) {
+export function idleCycle(unit: Unit, art: string, grouped = false) {
   const type = baseUnitType(unit.type);
   const kind = travelKind(type);
   if (type !== art || (!kind && !isEarlyStructure(type))) return;
   let seed = 17;
   for (const c of unit.id) seed = (Math.imul(seed, 31) + c.charCodeAt(0)) >>> 0;
+  // 大部队将同造型的待机错开成多组。用稳定编号分组，旋转、滚动不改变所属节拍。
+  if (grouped) seed %= 12;
   const offset = ((seed * 0.618033989) % 1) * Math.PI * 2;
   const rate = 1.64 + 0.51 * ((seed * 0.41421356) % 1);
-  return (seconds: number): IdlePose => {
+  const pose = (seconds: number): IdlePose => {
     const phase = seconds * rate + offset;
     // 偶尔垂首、换重心；动作间留有静止段。
     const look = Math.max(0, Math.sin(phase * 0.42)) ** 6;
@@ -40,6 +42,7 @@ export function idleCycle(unit: Unit, art: string) {
       afloat: kind === 'ship',
     };
   };
+  return Object.assign(pose, { phaseId: seed });
 }
 
 // 在已有的局部坐标中绕关节转动。调用点由原画笔的 save/restore 界定。
@@ -113,33 +116,44 @@ export function unitStamp(
   };
 }
 
+type StampFrame = { stamp?: UnitStamp; layer?: CanvasRenderingContext2D; tick?: number; flags?: number };
+export type IdleFrames = Map<number, StampFrame>;
+
 export function idlePainter(
-  cycle: (seconds: number) => IdlePose,
+  cycle: NonNullable<ReturnType<typeof idleCycle>>,
   paint: Brush,
   box: Box,
   order: number,
   initial?: UnitStamp,
+  frames?: IdleFrames,
 ) {
-  let layer: CanvasRenderingContext2D | undefined;
-  let stamp = initial;
-  let last: number | undefined, marks = 0;
+  // 同一批普通兵只在造型、朝向、血条、行动标记和待机相位都相同时共用位图。
+  // 选中、被瞄准和技能特效始终独立绘制，不能改写别的兵还在用的画布。
+  const own: StampFrame = { stamp: initial };
+  let plain = own;
+  if (frames) {
+    plain = frames.get(cycle.phaseId) ?? { stamp: initial };
+    frames.set(cycle.phaseId, plain);
+  }
   const draw = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, time: number | undefined, count: number) => {
     if (time === undefined) return paint(c, selected, target);
     if (count < 15) return paint(c, selected, target, cycle(time));
     const rate = count > 80 ? 7 : count > 42 ? 10 : 14;
-    const tick = Math.floor(time * rate + ((order * 0.618) % 1));
     const flags = Number(selected) + 2 * Number(target);
+    const frame = flags ? own : plain;
+    const phase = !flags && frames ? cycle.phaseId : order;
+    const tick = Math.floor(time * rate + ((phase * 0.618) % 1));
     // 松手首帧复用拖转前的姿态，随后各自按原来的错峰节奏换新。
-    if (!stamp || (last !== undefined && last !== tick) || marks !== flags) {
-      stamp = unitStamp(c, box, buffer => {
-        layer = buffer;
+    if (!frame.stamp || (frame.tick !== undefined && frame.tick !== tick) || (frame.flags ?? 0) !== flags) {
+      frame.stamp = unitStamp(c, box, buffer => {
+        frame.layer = buffer;
         paint(buffer, selected, target, cycle(time));
-      }, layer);
-      marks = flags;
+      }, frame.layer);
+      frame.flags = flags;
     }
-    last = tick;
-    if (stamp) stamp(c, box);
+    frame.tick = tick;
+    if (frame.stamp) frame.stamp(c, box);
     else paint(c, selected, target, cycle(time));
   };
-  return { draw, get stamp() { return marks === 0 ? stamp : undefined; } };
+  return { draw, get stamp() { return plain.flags ? undefined : plain.stamp; } };
 }

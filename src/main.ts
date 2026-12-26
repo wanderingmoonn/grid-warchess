@@ -2115,6 +2115,7 @@ function render(): void {
   lastStrikerId = null;
 
   const boardUi: BoardUi = {
+    boardZoom: boardViewport.zoom,
     selectedId: selectedUnitId(),
     reach,
     targets,

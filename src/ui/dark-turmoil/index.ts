@@ -181,6 +181,6 @@ export function registerDarkTurmoilArt(): void {
     };
     /* 会动的走动画注册（否则棋盘画完一帧就停，瞳孔定死在第一帧）。 */
     if (spec.animated) registerAnimatedUnitArt(id, painter, undefined, spec);
-    else registerAngledUnitArt(id, painter, spec);
+    else registerAngledUnitArt(id, painter, { ...spec, instanceIndependent: true });
   }
 }

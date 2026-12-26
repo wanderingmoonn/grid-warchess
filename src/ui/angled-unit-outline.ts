@@ -1,5 +1,5 @@
 import type { FaceBounds } from './board-face-index.ts';
-import { isUnitAnimating, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
+import { isUnitAnimating, paintAngledUnit, unitArtUsesInstance, type AngledUnitPaintOpts } from './angled-units.ts';
 
 export interface AngledUnitOutline {
   /** 实心像素轮廓：用于范围遮罩裁剪与重叠兵模间精确选后排 */
@@ -28,7 +28,12 @@ export function createAngledUnitOutlines(document: Document) {
     if (!ctx || !Path2D) return undefined;
     // 静态轮廓与全局水波时钟无关，否则每次转动都会重新读回所有兵种的像素。
     const local = { ...opts, x: 0, y: 0, scale: 1, time: isUnitAnimating(opts.typeId, opts.unit) ? opts.time : 0 };
-    const key = JSON.stringify({ ...local, offlineModules: [...(local.offlineModules ?? [])].sort() });
+    const key = JSON.stringify({
+      ...local,
+      // 兵种、朝向、阵营、血条、行动标记和模块仍参与匹配。编号与所在格不改变普通兵的像素。
+      unit: unitArtUsesInstance(opts.typeId) ? opts.unit : undefined,
+      offlineModules: [...(local.offlineModules ?? [])].sort(),
+    });
     const cached = cache.get(key);
     if (cached) return cached;
 

@@ -215,6 +215,8 @@ const customSpecs = new Map<string, AngledUnitArtSpec>();
  * 扩展兵种不在那张表，于是只能取默认值（环 9.8、血条 4.4）。
  */
 export interface AngledUnitArtSpec {
+  /** 明确声明画笔不读取 opts.unit，才可跨同造型单位复用。 */
+  instanceIndependent?: boolean;
   ringRx?: number;
   ringRy?: number;
   hitTop?: number;
@@ -239,6 +241,12 @@ export function registerAngledUnitArt(
  */
 export function listAngledUnitArtIds(): string[] {
   return [...Object.keys(BUILTIN_UNIT_SPECS), ...customPainters.keys(), ...SUPPORTED_UNIT_ART];
+}
+
+export function unitArtUsesInstance(typeId: string): boolean {
+  if (customPainters.has(typeId)) return !customSpecs.get(typeId)?.instanceIndependent;
+  // 英雄画笔会根据具体单位的技能、状态切换造型。
+  return Object.hasOwn(FANTASY_UNIT_SPECS, typeId);
 }
 
 export function hasAngledUnitArt(typeId: string): boolean {
