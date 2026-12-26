@@ -143,7 +143,7 @@ import {
   unitAbilityIdsOf,
 } from '../core/rules.ts';
 import { upgradeTargetOf } from '../core/era-routes.ts';
-import { seatsOf } from '../core/types.ts';
+import { godFogOff, seatsOf } from '../core/types.ts';
 import { skillsOf as skillsOfQuery } from '../core/query.ts';
 import { abilityGrantedSkills } from '../core/containment/common/skill-grant-hook.ts';
 import { CANDY_EAT_COUNT_KEY } from '../core/containment/candy/data.ts';
@@ -312,6 +312,12 @@ export interface PanelInput {
    */
   spectator?: boolean;
   /**
+   * 这一眼是不是**看全图**（界面层 `viewNow()` 算出来的 `reveal`：双 AI 观战、
+   * `showAll`、上帝模式 fogView=off）。扩展的格子「说明」靠它决定要不要给出
+   * 只有看得全的人该看的信息（如曲速泡的传送点）。不传 = false。
+   */
+  reveal?: boolean;
+  /**
    * 复盘回放：这是在**看别人的棋**，不是在对局里。
    *
    * 行为上等价于观战（`readOnly` 全线生效），但文案要分开：
@@ -375,6 +381,11 @@ export interface PanelInput {
    * 只在上帝模式（`godTab !== undefined`）有意义。
    */
   godTop?: 'normal' | 'god';
+  /**
+   * 上帝模式开着没（`state.config.godMode`）。侧栏格子「说明」里"只有看全图的人该看"的
+   * 信息（如曲速泡的传送点）靠它 + `reveal` 判断。不传 = 没开。
+   */
+  god?: boolean;
   /**
    * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
    *
@@ -2434,6 +2445,18 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       // 和单位卡上的 getUnitPanelLines 一个口径。雾外不递（见上面的注释）。
       const extLines: string[] = [];
       if (seen) {
+        /*
+         * 看全图的人（上帝模式 / 旁观席位 / 双 AI 观战）：给"只有看得全的人该看的"
+         * 说明（如曲速泡的传送点）。
+         *
+         * 判据三条任一：
+         *   · 上帝模式且雾关着（`godFogOff`）——默认就是关的；选了"看某一方的视野"
+         *     就不算全图，不给看；
+         *   · 观战位（`spectator`：联机观战 / 复盘）；
+         *   · `reveal`（界面层算好的"这一眼是全图"：双 AI 观战、`showAll`、
+         *     以及上帝模式 fogView=off 时 `spectating()` 为真）。
+         */
+        const omniscient = (input.god === true && godFogOff(s)) || input.reveal === true;
         for (const e of activeExpansions(s)) {
           if (!e.hooks.getTilePanelLines) continue;
           extLines.push(
@@ -2443,6 +2466,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
               y: selectedTile.y,
               board,
               viewer: me,
+              omniscient,
             }),
           );
         }

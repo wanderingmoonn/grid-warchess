@@ -13,7 +13,7 @@ import type { ItemDef, SpaceDef, UnitTypeDef } from '../types.ts';
 import type { UnitAiProfile } from '../expansions.ts';
 import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
-import { STATUE_MODULE, statueDustTileLines } from './statue/index.ts';
+import { STATUE_MODULE } from './statue/index.ts';
 import { settleStatueGazeOnTurnStart, statueGazeTargetsOf } from './statue/gaze.ts';
 import { STATUE_DUST_RADIUS, STATUE_DUST_DAMAGE, STATUE_DUST_TURNS } from './statue/dust.ts';
 import { WAX_MODULE } from './wax/index.ts';
@@ -273,7 +273,9 @@ export const CONTAINMENT: Expansion = {
     classTierBypass: (c) => classTierBypass(c),
     /* 「名字篡改」（烤面包机）：光环内 / 被贴上状态的单位显示成「烤面包机」 */
     unitDisplayName: (c) => toasterDisplayName(c),
-    getTilePanelLines: statueDustTileLines,
+    /* 注意：getTilePanelLines 不能在这里再写一遍——`...mergeHooks([...])` 已经按数组钩子
+     * 把各收容物（雕像粉末 / 曲速泡传送点 …）拼好了；这里覆盖成单条会把别的顶掉
+     * （2026-12-26 踩过：曲速泡的传送点说明被雕像粉末顶掉）。 */
     /*
      * 恐怖老人在口袋里 → 该玩家看得见口袋次元每一个格子（2026-12-17 用户：给它加个效果）。
      * 按图的额外视野；别的图返回空。

@@ -3,7 +3,7 @@
  * 第 24 只收容物「曲速泡」（R4 / H 步 · 异空间类收容物，2026-12-25）的规则用例。
  *
  * 只钉规则、不钉数值和文案：
- *   · 开了收容包：曲速泡有一张 12×12 全丘陵的图（进未进场候选；建图 = 进场）；
+ *   · 开了收容包：曲速泡有一张 6×6 全浅流的图（进未进场候选；建图 = 进场）；
  *   · 地球上的传送点：除城市格以外随机 4 格入口 + 4 格出口，城市格不会被选；
  *   · 单位走上传送点 → 对面那格造一个完全相同的复制品（血、装备、能力、状态、行动状态都抄）；
  *   · 对面格被别的单位占着 → 不生成复制品；
@@ -17,12 +17,13 @@ import { applyAction, abilityApi, canStandAt } from '../../../src/core/rules.ts'
 import { addBoardForGod, removeBoardForGod } from '../../../src/core/sandbox.ts';
 import { createWarpBubbleBoard } from '../../../src/core/containment/warp-bubble/index.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
-import { EXTERNAL_KINDS, EXTERNAL_HOOK_OF_KIND } from '../../../src/core/expansions.ts';
+import { EXTERNAL_KINDS, EXTERNAL_HOOK_OF_KIND, activeExpansions } from '../../../src/core/expansions.ts';
 import { unfieldedContainmentOf } from '../../../src/core/containment/spiral-road/index.ts';
 import {
   WARP_ABILITY,
   WARP_DEPTH,
   WARP_SIZE,
+  getWarpTileLines,
   WARP_ENTRY_CELLS,
   WARP_EXIT_CELLS,
   WARP_MODULE,
@@ -96,16 +97,17 @@ export function run() {
     assert.equal(unfieldedContainmentOf(s).some((c) => c.id === 'warp-bubble'), false, '建图 = 进场，不再是候选');
   });
 
-  test('泡：12×12 全丘陵（入口/出口格也全丘陵）', () => {
+  test('泡：6×6 全浅流（船也能开进来，入口/出口格也全浅流）', () => {
     const s = flat();
     ensureWarpBubble(s, abilityApi.hashPick);
     const b = s.boards['warp-bubble'];
     assert.equal(b.w, WARP_SIZE);
     assert.equal(b.h, WARP_SIZE);
+    assert.equal(WARP_SIZE, 6, '6×6');
     assert.equal(b.tiles.length, WARP_SIZE * WARP_SIZE);
-    assert.ok(b.tiles.every((t) => t.terrain === 'hill'), '全丘陵');
+    assert.ok(b.tiles.every((t) => t.terrain === 'shallow'), '全浅流');
     for (const c of [...WARP_ENTRY_CELLS, ...WARP_EXIT_CELLS]) {
-      assert.ok(b.tiles[c.y * WARP_SIZE + c.x].terrain === 'hill', '传送点格也是丘陵');
+      assert.ok(b.tiles[c.y * WARP_SIZE + c.x].terrain === 'shallow', '传送点格也是浅流');
     }
     // 入口/出口：左下角 4 格 / 右上角 4 格
     assert.equal(isBubbleEntry(0, WARP_SIZE - 1), true);
@@ -223,6 +225,40 @@ export function run() {
     const s = flat();
     ensureWarpBubble(s, abilityApi.hashPick);
     assert.equal(s.boards['warp-bubble'].kind, 'space', '曲速泡的图类型是 space');
+  });
+
+  test('传送点说明只给上帝模式 / 旁观席位看：点传送点格时说明里有入口/出口，普通玩家看不到', () => {
+    const s = flat();
+    ensureWarpBubble(s, abilityApi.hashPick);
+    const entry = earthPortalsOf(s).find((p) => p.role === 'entry');
+    const exit = earthPortalsOf(s).find((p) => p.role === 'exit');
+    // 上帝模式（godMode 为 true）点传送点格 → 有说明
+    assert.ok(getWarpTileLines(s, 'earth', entry.x, entry.y, { omniscient: true }).length > 0, '上帝模式看得到入口');
+    assert.ok(getWarpTileLines(s, 'earth', exit.x, exit.y, { omniscient: true }).length > 0, '上帝模式看得到出口');
+    // 普通玩家视角（不看全图）→ 没有
+    assert.equal(getWarpTileLines(s, 'earth', entry.x, entry.y, { omniscient: false }).length, 0, '普通玩家看不到');
+    // 泡内的入口/出口格同样只在看全图时给
+    assert.ok(getWarpTileLines(s, 'warp-bubble', WARP_ENTRY_CELLS[0].x, WARP_ENTRY_CELLS[0].y, { omniscient: true }).length > 0, '上帝模式看得到泡内入口');
+    assert.equal(getWarpTileLines(s, 'warp-bubble', WARP_ENTRY_CELLS[0].x, WARP_ENTRY_CELLS[0].y, { omniscient: false }).length, 0, '普通玩家看不到泡内入口');
+    // 不是传送点的格 → 没有
+    assert.equal(getWarpTileLines(s, 'earth', 0, 0, { omniscient: true }).length, 0, '普通格不写');
+  });
+
+  test('传送点说明和雕像粉末说明共存：收容包同一个 getTilePanelLines 钩子不会被其中一条顶掉', () => {
+    const s = flat();
+    ensureWarpBubble(s, abilityApi.hashPick);
+    const entry = earthPortalsOf(s).find((p) => p.role === 'entry');
+    // 直接查 CONTAINMENT 的合并钩子：在传送点格上（上帝模式视角）既有"传送点"这行
+    const cont = activeExpansions(s).find((e) => e.id === 'containment');
+    assert.ok(cont, '收容包在场');
+    const lines = cont!.hooks.getTilePanelLines?.({
+      state: s,
+      x: entry.x,
+      y: entry.y,
+      board: 'earth',
+      omniscient: true,
+    }) ?? [];
+    assert.ok(lines.some((l) => l.includes('传送点')), `合并钩子里仍有传送点说明，实际：${JSON.stringify(lines)}`);
   });
 
   test('上帝模式地图管理：增删图（addBoardForGod / removeBoardForGod）', () => {

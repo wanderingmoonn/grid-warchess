@@ -2,8 +2,8 @@
  * 曲速泡 · 造图 + 地球上的传送点（2026-12-25）。
  *
  * 口径：
- *   · 泡：**12×12，全丘陵**（左上角固定 4 格入口、右上角固定 4 格出口，都是丘陵——
- *     作者说"全丘陵"，所以入口/出口就是丘陵格，只按坐标认）；
+ *   · 泡：**6×6，全浅流**（2026-12-26 用户改：浅流陆军能涉水、水军能滑过，船也开得进来，
+ *     也更快赶到传送点；左下角固定 4 格入口、右上角固定 4 格出口，都是浅流格，只按坐标认）；
  *   · 建图 = 进场：`ensureWarpBubble` 往 `state.boards['warp-bubble']` 塞一张 `Board`（懒创建）；
  *   · 同时在地球上随机挑 **4 格入口 + 4 格出口**（**除城市外完全随机**：城市格不选，
  *     水/山/单位格照选——作者口径），写进 `earth.custom['warp:portals']`；
@@ -31,10 +31,10 @@ export function hasWarpBubble(s: GameState): boolean {
   return !!s.boards?.[WARP_BUBBLE];
 }
 
-/** 造泡的格子表：12×12 全丘陵 */
+/** 造泡的格子表：6×6 全浅流 */
 export function createWarpBubbleBoard(): Board {
   const tiles = [];
-  for (let i = 0; i < WARP_SIZE * WARP_SIZE; i++) tiles.push({ terrain: 'hill' as const, cityId: null });
+  for (let i = 0; i < WARP_SIZE * WARP_SIZE; i++) tiles.push({ terrain: 'shallow' as const, cityId: null });
   return {
     id: WARP_BUBBLE,
     kind: 'space',
@@ -131,4 +131,35 @@ export function isBubbleEntry(x: number, y: number): boolean {
 /** 泡内这一格是不是出口（右上角 4 格） */
 export function isBubbleExit(x: number, y: number): boolean {
   return WARP_EXIT_CELLS.some((c) => c.x === x && c.y === y);
+}
+
+/**
+ * 格子「说明」里补的一行（2026-12-26 用户）：**只给上帝模式和旁观席位看**。
+ *
+ * 玩家玩的时候不显示传送点（要有神秘感）；上帝模式 / 旁观的人点一格，说明里要能
+ * 认出这格是不是传送点、是入口还是出口。
+ *
+ * `omniscient` = 这个人「看全图」（上帝模式全图视野 / 旁观席位）——由界面层判好传进来。
+ * 返回空数组 = 不是传送点 / 不给看。
+ */
+export function getWarpTileLines(
+  s: GameState,
+  board: string,
+  x: number,
+  y: number,
+  opts: { omniscient?: boolean },
+): string[] {
+  if (!opts.omniscient) return [];
+  const role =
+    board === 'earth'
+      ? earthPortalsOf(s).find((p) => p.x === x && p.y === y)?.role ?? null
+      : isWarpBubbleBoard(s, board)
+        ? isBubbleEntry(x, y)
+          ? 'entry'
+          : isBubbleExit(x, y)
+            ? 'exit'
+            : null
+        : null;
+  if (!role) return [];
+  return [role === 'entry' ? '传送点 · 入口（走上来会传送到对面那张图的入口）' : '传送点 · 出口（走上来会传送到对面那张图的出口）'];
 }

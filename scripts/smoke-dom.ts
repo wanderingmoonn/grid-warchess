@@ -8262,7 +8262,7 @@ check('地图管理：上帝模式「世界修改」页能增删地图（2026-12
   /* 用户：「上帝模式加一个功能，在世界修改标签页里面，能够随意增加减少地图」。
    * 规则：
    *   · 世界修改页有「地图」卡：列出这一局的图（地球不能删）、可加的图有「＋」按钮；
-   *   · 点「＋ 曲速泡」→ 多出一张 12×12 的曲速泡图并切过去；
+   *   · 点「＋ 曲速泡」→ 多出一张 6×6 全浅流的曲速泡图并切过去；
    *   · 点「删除」→ 这张图从 state.boards 消失（当前看的是它时切回地球）；
    *   · 原来的「＋ 月球」按钮也在这里（月球这局带太空包就该有）。
    */
@@ -8292,12 +8292,12 @@ check('地图管理：上帝模式「世界修改」页能增删地图（2026-12
   // 2026-12-26 用户实机报：点了「＋ 曲速泡」之后画出来的是一张「地球副本」，看不出传送点。
   // 根因：ensureWarpBubble 原地往 state.boards 塞图（state 引用没变），viewNow() 的 cachedView 命中旧快照，
   // 快照里没有新图 → viewOnBoard 退回地球（boardOf 兜底）。修法：建图后清 cachedView。
-  // 切图之后，当前正在看的图必须真的是曲速泡：12×12 格子、全是丘陵（t-hill），不是地球。
-  assert.equal(d.querySelectorAll('.tile').length, 144, '切过去之后棋盘是曲速泡的 12×12（不是地球的格子数）');
+  // 切图之后，当前正在看的图必须真的是曲速泡：6×6 格子、全是浅流（t-shallow），不是地球。
+  assert.equal(d.querySelectorAll('.tile').length, 36, '切过去之后棋盘是曲速泡的 6×6（不是地球的格子数）');
   const firstTile = d.querySelector('.tile');
   assert.ok(
-    Array.from(d.querySelectorAll('.tile')).every((el) => el.classList.contains('t-hill')),
-    `曲速泡每一格都是丘陵（地形全丘陵），实际：${firstTile?.className}`,
+    Array.from(d.querySelectorAll('.tile')).every((el) => el.classList.contains('t-shallow')),
+    `曲速泡每一格都是浅流（地形全浅流），实际：${firstTile?.className}`,
   );
   assert.ok((d.querySelector('.bl-current')?.textContent ?? '').includes('曲速泡'), '地图列表当前图变成曲速泡');
 
@@ -8306,6 +8306,27 @@ check('地图管理：上帝模式「世界修改」页能增删地图（2026-12
   assert.ok(saved().boards?.moon, '月球建出来了');
   click('[data-act="god-map-del"][data-board-id="moon"]');
   assert.equal(saved().boards?.moon, undefined, '点删除 → 月球从 state.boards 消失');
+
+  // 2026-12-26 用户：传送点不给普通玩家看，但上帝模式 / 旁观席位点格子要在「说明」里看得到。
+  // 切回地球（地图列表能切），点一个地球传送点格 → 侧栏说明里有「传送点」。
+  const portals = (saved() as { custom?: { 'warp:earth'?: Array<{ x: number; y: number; role: string }> } }).custom?.['warp:earth'] ?? [];
+  assert.ok(portals.length > 0, '地球上有传送点（4 入口 + 4 出口）');
+  // 先点开地图列表（▾），再点地球那一行
+  const toggle = d.querySelector<HTMLElement>('[data-act="bl-toggle"]');
+  if (toggle) toggle.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const earthRow = d.querySelector<HTMLElement>('.bl-row[data-board="earth"]');
+  assert.ok(earthRow, '地图列表里有地球那一行');
+  earthRow!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  // 上帝模式默认停在上帝面板（世界修改页），点格子前先回「普通面板」——玩家看格子说明就在那儿
+  const normTop = d.querySelector<HTMLElement>('[data-act="god-top"][data-top="normal"]');
+  assert.ok(normTop, '上帝模式有「普通面板」页签');
+  normTop!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const portal = portals[0]!;
+  const ptile = d.querySelector<HTMLElement>(`.tile[data-x="${portal.x}"][data-y="${portal.y}"]`);
+  assert.ok(ptile, '地球上传送点那一格渲染得出来');
+  ptile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const sideTxt = d.querySelector('.side')?.textContent ?? '';
+  assert.ok(sideTxt.includes('传送点'), `上帝模式点传送点格，说明里该看到「传送点」，实际：${sideTxt.slice(0, 120)}`);
 });
 
 console.log('\n点敌人就是开火');

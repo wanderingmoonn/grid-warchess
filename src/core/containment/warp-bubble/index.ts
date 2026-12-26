@@ -1,7 +1,7 @@
 /**
  * 第 24 只收容物「曲速泡」的总出口 —— **异空间类收容物**（R4 · H 步，2026-12-25）。
  *
- * 异空间型：本体是一张 12×12 全丘陵的新棋盘（`spaces: [WARP_SPACE]`）；
+ * 异空间型：本体是一张 6×6 全浅流的新棋盘（`spaces: [WARP_SPACE]`）；
  * **建图 = 进场**（`onSpaceEnteredFromOutside` 调 `ensureWarpBubble`）；
  * 传送 / 复制 / 离开抹杀走 `hooks.onUnitStep`，能力「曲速泡」深度 9999。
  */
@@ -26,16 +26,17 @@ export {
   isBubbleExit,
   isWarpBubbleBoard,
   warpBubbleBoardsOf,
+  getWarpTileLines,
 } from './board.ts';
 export { tryWarp, settleWarpStep, settleWarpDeath, warpLinkOf, setWarpLink, isPortalCell, warpBlocked } from './warp.ts';
 
-/** 异空间声明：12×12、全丘陵（`create` 给的是地球边长，曲速泡是写死的 12，用不到它） */
+/** 异空间声明：6×6、全浅流（`create` 给的是地球边长，曲速泡是写死的 6，用不到它） */
 export const WARP_SPACE: SpaceDef = {
   id: WARP_BUBBLE,
   name: '曲速泡',
   kind: 'space',
   sizeRatio: 1,
-  minSize: 12,
+  minSize: 6,
   create: () => createWarpBubbleBoard(),
   onStarmap: false,
 };

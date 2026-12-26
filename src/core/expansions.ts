@@ -1241,6 +1241,12 @@ export interface ExpansionHooks {
      */
     board?: BoardId;
     viewer?: PlayerId;
+    /**
+     * 看这一格的人是不是「看全图」（上帝模式全图视野 / 旁观席位）——
+     * 有些隐藏信息只给看得全的人看（如曲速泡的传送点），普通玩家不显示。
+     * 不传 = false。
+     */
+    omniscient?: boolean;
   }) => string[];
 
   /**

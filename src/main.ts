@@ -1690,6 +1690,9 @@ function panelInput(known?: PlayerView): PanelInput {
      * 面板本身早就有"只读"这一档（`readOnly`），缺的只是把复盘也算进去。
      */
     spectator: watching() || replay !== null,
+    /* 这一眼是不是看全图（双 AI 观战 / showAll / 上帝模式 fogView=off）→ 扩展的格子说明据此给隐藏信息 */
+    reveal: Boolean(replay) || spectating() || state.showAll === true,
+    god: state.config.godMode === true,
     replay: replay !== null,
     // 指挥官模式也走"只看"这条线：mine 关掉，但提示文案不一样。
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。

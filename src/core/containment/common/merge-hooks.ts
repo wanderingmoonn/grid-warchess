@@ -179,7 +179,8 @@ export function mergeHooks(list: Array<ExpansionHooks | undefined>): ExpansionHo
         return obj ?? false;
       };
     } else if (ARRAY_HOOKS.has(name)) {
-      out[name] = (c: unknown) => fns.flatMap((f) => (Array.isArray(f(c)) ? f(c) : []));
+      /* 每个函数只调一次：以前 `Array.isArray(f(c)) ? f(c) : []` 把 f 调了两遍（纯函数看不出，带副作用的会算两次） */
+      out[name] = (c: unknown) => fns.flatMap((f) => { const r = f(c); return Array.isArray(r) ? r : []; });
     } else {
       /*
        * 值钩子：串联——上一格的返回值写回入参的对应字段，再喂给下一格。

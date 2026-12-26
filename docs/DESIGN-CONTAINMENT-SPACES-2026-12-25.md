@@ -176,7 +176,7 @@ interface SpaceDef {
 
 **曲速泡（第 24 只收容物，异空间型）**：作者 2026-12-25 定稿：
 
-- 12×12 全丘陵的泡；泡内左下角 4 格 = 入口，右上角 4 格 = 出口；
+- 6×6 全浅流的泡（2026-12-26 用户改：船也能开进来、更快赶到传送点）；泡内左下角 4 格 = 入口，右上角 4 格 = 出口；
 - 进场（建图）同时：地球上**除城市格以外**随机 4 格入口 + 随机 4 格出口；
 - 单位走上传送点 → 对面那格造一个**完全相同的复制品**（血/装备/能力/状态/行动状态都抄）；对面格被占 → 不生成；
 - 传送点上的两个单位：**任意一方离开传送点格** → 另一方受**无视护甲的最大生命 101%** 伤害（抹杀）；
@@ -206,3 +206,27 @@ interface SpaceDef {
   - 「＋」按钮列举能加的图：各扩展 `planets` 声明的（月球…）、收容包 `spaces` 声明的（曲速泡…）；
   - 删图会把图上的人和掉落一起删（`sandbox.ts` 的 `removeBoardForGod`）；加图用 `addBoardForGod`。
 - 地图列表里原来的「＋ 月球」（`bl-add`，`board-list.ts`）挪进这张卡；`addMoonBoard` 函数留着未删。
+
+
+---
+
+## 九、2026-12-26 · 曲速泡改版 + 传送点说明
+
+### 9.1 泡改成 6×6 全浅流（用户 2026-12-26）
+- 「改成 6×6 大小的地图，全部是浅流，这样船也能开进来，并且能更快赶往传送点」。
+- `warp-bubble/data.ts`：`WARP_SIZE` 12 → 6；入口格 x∈{0,1}, y∈{4,5}；出口格 x∈{4,5}, y∈{0,1}。
+- `warp-bubble/board.ts`：所有格子 `terrain: 'shallow'`（浅流：`passage: 'both'`，陆军涉水、水军滑过）。
+- `WARP_SPACE.minSize` 6；注释里的 12×12/全丘陵 一并对齐。
+
+### 9.2 传送点说明只给上帝模式 / 旁观席位看（用户 2026-12-26）
+- 「传送点就不需要给玩家看了，但是上帝模式和旁观席位的人点格子要能在『说明』那里看到某个格子是传送点」。
+- `getTilePanelLines` 钩子加了 `omniscient?: boolean` 入参（`expansions.ts`）：
+  - 界面层（`panel.ts`）算 `omniscient = (input.god && godFogOff(s)) || input.reveal`；
+  - `main.ts` 的 `panelInput` 传 `god`（`config.godMode`）与 `reveal`（`spectating() || showAll || replay`）；
+  - 普通玩家（`god=false`、`reveal=false`）传 false → 曲速泡的 `getWarpTileLines` 返回空，**棋盘上也不画传送点**（不做任何标记）。
+- 曲速泡 `getWarpTileLines`（`board.ts`）：地球上传送点格 → 「传送点 · 入口/出口…」；泡内 8 格同理。
+- ⚠️ 踩坑：`containment/index.ts` 的 `hooks` 里原来又写了一遍 `getTilePanelLines: statueDustTileLines`，
+  把 `...mergeHooks([...])` 合并出来的数组钩子（雕像粉末 + 曲速泡）整个顶成单条 → 曲速泡永远返回空。
+  已把雕像粉末移进 `STATUE_HOOKS.getTilePanelLines`（走 mergeHooks 数组拼接），删掉那行覆盖；
+  同时修了 `mergeHooks` 数组分支里 `Array.isArray(f(c)) ? f(c) : []` 把 f 调两次的毛病。
+  测试：`warp-bubble.test.ts` 加「两种说明行共存」一条。
