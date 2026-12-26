@@ -61,6 +61,7 @@ import { SPOON_MODULE, SPOON_HOOKS } from './spoon/index.ts';
 import { TRIBULATION_MODULE, TRIBULATION_HOOKS } from './tribulation/index.ts';
 import { TRIBULATION_STATUS_DEF } from './tribulation/status.ts';
 import { WARP_HOOKS, WARP_MODULE } from './warp-bubble/index.ts';
+import { DEATH_GATE_HOOKS, DEATH_GATE_MODULE, HEART_MISSING_STATUS_DEF } from './death-gate/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -167,6 +168,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   TRIBULATION_MODULE,
   /* 第 24 只「曲速泡」：异空间型（R4 · H 步）——一张 12×12 全丘陵的泡；进传送点复制、离开传送点抹杀 */
   WARP_MODULE,
+  /* 第 25 只「死境之门」：异空间型——死境图 + 死境之门/生门（建筑）+ 黑色人影（隐形/夺心脏/巢穴结算） */
+  DEATH_GATE_MODULE,
 ];
 
 /**
@@ -204,7 +207,7 @@ export const CONTAINMENT: Expansion = {
     '收容物只能由关卡生成，不进选卡池。' +
     '它们各有自己的行为，玩家要收容、控制它们。',
   scale: 'large',
-  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, WAX_PETRIFY_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF, TOASTER_STATUS_DEF, TRIBULATION_STATUS_DEF],
+  statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, WAX_PETRIFY_STATUS_DEF, DECAY_STATUS_DEF, MASK_ROT_STATUS_DEF, TOASTER_STATUS_DEF, TRIBULATION_STATUS_DEF, HEART_MISSING_STATUS_DEF],
   /*
    * 各收容物的钩子合在一起（都是纯函数/或钩子：modifyMove / modifyAttacks /
    * onTurnStart / onUnitKilled）。hook 之间按收容物分块检查 type，互不干扰。
@@ -218,7 +221,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS, SPOON_HOOKS, TRIBULATION_HOOKS, WARP_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS, SPOON_HOOKS, TRIBULATION_HOOKS, WARP_HOOKS, DEATH_GATE_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -307,6 +310,7 @@ export const CONTAINMENT: Expansion = {
       SPOON_HOOKS.onUnitKilled?.(c);
       // 曲速泡：传送点上的单位倒下 → 对面那个一起抹杀
       WARP_HOOKS.onUnitKilled?.(c);
+      DEATH_GATE_HOOKS.onUnitKilled?.(c);
     },
     /*
      * ⚠️ onUnitDamaged：蜡像（同化）与不灭孽蜥（无限适应触发）共用 → 串起来。
@@ -454,6 +458,11 @@ export const CONTAINMENT: Expansion = {
     '## 曲速泡 <!-- unlock: -->',
     '**曲速泡**（信息深度 9999）：一只 12×12 全丘陵的空间。泡内左下角 4 格是入口，右上角 4 格是出口；进场时地球上也随机 4 格成为入口、随机 4 格成为出口（除城市格以外随机）。 <!-- unlock: -->',
     '**传送**：单位走上传送点，就会在对面那格造出一个完全相同的复制品（对面格被别的单位占着就不生成）。传送点上是两个一样的单位：**任意一方离开传送点格**，另一方就受到无视护甲的最大生命 101% 伤害。 <!-- unlock: -->',
+    '## 死境之门 <!-- unlock: -->',
+    '**死境之门**：地球上每隔 30~40 圈会随机出现一扇「死境之门」（同时最多 1 扇）。走到它**相邻格**的任何非「死境之门」席位的单位，会被传进「死境」。死境之门被摧毁时，所有生门都会关闭。 <!-- unlock: -->',
+    '**死境**：一片由平原和高山组成的空间，中央 3×3 是「巢穴」（黑色，其余同平原）。死境里有 4~8 扇「生门」：走到生门相邻格的「死境之门」席位单位会传回地球的死境之门旁；其他单位站在生门旁时，可以在「动作」里选择「传送」或「关闭生门」。所有生门都关闭时，死境之门也随之消失。 <!-- unlock: -->',
+    '**黑色人影**：死境里的衍生物，常态隐形、出手后现形。攻击命中时会夺取对方的**心脏**（放进自己背包），被命中的单位获得「心脏缺失」（每回合受到 200 点无视护甲伤害，持续 10 回合）——黑色人影不会主动攻击带「心脏缺失」的单位。带着心脏回到巢穴放下：在「死境之门」席位的回合末，巢穴里的心脏会被消耗并化作等量的黑色人影。死境里一只黑色人影都不剩时，会随机位置补生一只。 <!-- unlock: -->',
+    '**心脏**：可以被玩家捡走，拾取后「使用」即销毁（没有其他效果）。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
@@ -520,6 +529,7 @@ export function buildUnfieldedCandidates(): Array<{
     'spoon': { kind: 'ability', id: 'spoon' },                    // 能力型：这条能力就是收容物本体
     'tribulation': { kind: 'ability', id: 'tribulation' },        // 能力型
     'warp-bubble': { kind: 'space', id: 'warp-bubble' },          // 异空间型：曲速泡（这张图就是收容物本体）
+    'death-gate': { kind: 'space', id: 'death-gate' },            // 异空间型：死境之门（死境图就是收容物本体）
   };
   const addForm = (kind: ExternalKind, id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;
