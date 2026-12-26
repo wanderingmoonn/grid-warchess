@@ -46,8 +46,9 @@ results-fantasy/
 before.json
 after.json
 
-# 线上发布的静态产物：由 npm run build:static 生成，线上只发这几个文件
+# 线上发布的静态产物：由 npm run build:static / build:beta 生成，线上只发这几个文件
 _publish/
+_publish_beta/
 
 # 复盘脚本的样本产物（npm run sample:reports 随时重造）
 /reports-sample.json

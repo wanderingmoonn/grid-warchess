@@ -5,6 +5,13 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
+import { installBetaStorageIsolation } from './core/beta-storage.ts';
+import { isBetaChannel } from './core/channel.ts';
+installBetaStorageIsolation();
+if (isBetaChannel() && typeof document !== 'undefined') {
+  document.title = '【测试服】时代与回旋镖 · 内部预览';
+}
+
 import { stackRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
@@ -837,7 +844,10 @@ function syncBoardViewChips(views: BoardView[]): void {
 function syncTopbarBadges(): void {
   const box = topbarEl.querySelector<HTMLElement>('[data-ref="topbar-badges"]');
   if (!box) return;
-  const badges: Array<{ id: string; text: string; hint: string }> = [];
+  const badges: Array<{ id: string; text: string; hint: string; beta?: boolean }> = [];
+  if (isBetaChannel()) {
+    badges.push({ id: '__beta__', text: '测试服', hint: '内部测试服：存档与联机房间与正式服完全隔离', beta: true });
+  }
   for (const e of activeExpansions(state)) {
     if (!e.hooks.topbarBadges) continue;
     badges.push(...e.hooks.topbarBadges({ state }));
@@ -848,7 +858,7 @@ function syncTopbarBadges(): void {
   const esc = (t: string) =>
     t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   box.innerHTML = badges
-    .map((b) => `<span class="topbar-badge" title="${esc(b.hint)}">${esc(b.text)}</span>`)
+    .map((b) => `<span class="topbar-badge${b.beta ? ' is-beta' : ''}" title="${esc(b.hint)}">${esc(b.text)}</span>`)
     .join('');
 }
 

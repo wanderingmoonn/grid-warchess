@@ -1,4 +1,5 @@
 import { UNIT_TYPES, isPseudoUnit } from '../config.ts';
+import { isExpansionHidden } from '../channel.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../expansions.ts';
 import { abilityById } from '../ability-registry.ts';
 import { CULTIVATOR_IDS } from '../cultivation/identity.ts';
@@ -280,7 +281,8 @@ export function unitRequiredPacks(type: string | null | undefined): string[] {
 }
 
 export function isAllowedExpeditionPack(id: string): boolean {
-  if (expansionById(id)?.hidden === true) return false;
+  const exp = expansionById(id);
+  if (exp && isExpansionHidden(exp)) return false;
   const kind = EXPEDITION_PACKS[id]?.kind;
   return kind === 'unit' || kind === 'rule';
 }
@@ -440,7 +442,7 @@ export function garrisonThemesForEra(era: number, enabledPacks?: readonly string
 
 /** 汇总所有可用于 UI 展示的远征扩展清单（按兵种/规则/暂不开放分好数据，隐藏扩展不出现）。 */
 export function expeditionPackCatalog(): ExpeditionPackEntry[] {
-  const visible = EXPANSIONS.filter(e => e.hidden !== true);
+  const visible = EXPANSIONS.filter(e => !isExpansionHidden(e));
   const allAllowedUnits = new Set(
     visible.filter(e => EXPEDITION_PACKS[e.id]?.kind === 'unit').map(e => e.id),
   );

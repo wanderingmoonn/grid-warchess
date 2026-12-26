@@ -2,6 +2,7 @@ import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 
 import { restoreView, viewParts, type ViewChanges, type ViewParts } from './room-delta.ts';
 import { PLAYER_ORDER } from '../core/types.ts';
+import { apiPath } from '../core/channel.ts';
 import type { Action, CombatDefeats, GameState, PlayerId } from '../core/types.ts';
 import type { RoomChatRow } from './chat.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
@@ -135,7 +136,7 @@ export const roomInterrupted = (err: unknown): boolean =>
 async function request<T>(path: string, body: unknown): Promise<T> {
   if (!useLocalApi()) throw new Error('此站点未连接新版联机服务');
   try {
-    const res = await fetch(path, {
+    const res = await fetch(apiPath(path), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -393,7 +394,7 @@ export function saveSeat(seat: RoomSeat): void {
  */
 async function probeLocalApi(): Promise<CloudProbe> {
   try {
-    const res = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const res = await fetch(apiPath('/api/health'), { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 502 || res.status === 504) {
       return {
         ok: false,

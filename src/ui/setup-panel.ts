@@ -15,6 +15,7 @@
  */
 
 import { CAMPAIGN_ECONOMY_PERCENT, supportsCampaignV2 } from '../core/campaign-economy.ts';
+import { isBetaChannel, isExpansionHidden } from '../core/channel.ts';
 import { CITY, ERAS, UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import { expansionUnitsFor } from '../core/setup.ts';
@@ -1201,17 +1202,21 @@ export function openSetupPanel(
       const campaign = showCampaign && !!config.campaignV2;
       // 关卡局不开放沙盒、观战和选卡。
       const roleLock = levelOn;
+      const visiblePackId = (pid: string): boolean => {
+        const exp = expansionById(pid);
+        return !exp || !isExpansionHidden(exp);
+      };
       const relChips = (id: string): string => {
         const out: string[] = [];
-        const need = expansionById(id)?.requires ?? [];
+        const need = (expansionById(id)?.requires ?? []).filter(visiblePackId);
         if (need.length > 0) {
           out.push(`<span class="expansion-req">依赖：${need.map(nameOf).join('、')}</span>`);
         }
-        const clash = conflictIdsOf(id);
+        const clash = conflictIdsOf(id).filter(visiblePackId);
         if (clash.length > 0) {
           out.push(`<span class="expansion-req is-clash">冲突：${clash.map(nameOf).join('、')}</span>`);
         }
-        const link = expansionById(id)?.recommends ?? [];
+        const link = (expansionById(id)?.recommends ?? []).filter(visiblePackId);
         if (link.length > 0) {
           out.push(`<span class="expansion-req is-link">推荐：${link.map(nameOf).join('、')}</span>`);
         }
@@ -1266,7 +1271,9 @@ export function openSetupPanel(
         fantasy: { label: '大型主题', tone: 'theme' },
         cultivation: { label: '大型主题', tone: 'theme' },
         'space-age': { label: '大型主题', tone: 'theme' },
-        'city-works': { label: '大型主题', tone: 'theme' },
+        'city-works': { label: '测试内容', tone: 'hard' },
+        'armor-era7': { label: '测试内容', tone: 'hard' },
+        'armor-era8': { label: '测试内容', tone: 'hard' },
         'night-raid': { label: '进阶挑战', tone: 'hard' },
         blackout: { label: '进阶挑战', tone: 'hard' },
         'dark-turmoil': { label: '进阶异变', tone: 'hard' },
@@ -1298,6 +1305,14 @@ export function openSetupPanel(
           hint: '科幻 · 收容异常',
           ids: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age', 'containment'],
         },
+        ...(isBetaChannel()
+          ? [{
+              id: 'beta-lab',
+              name: '测试实验室',
+              hint: '城郭 · 装甲 · 聚变',
+              ids: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'city-works', 'armor-era7', 'armor-era8'],
+            }]
+          : []),
       ];
       const EXP_CATS: ReadonlyArray<{ title: string; ids: ReadonlySet<string> }> = [
         {
@@ -3383,6 +3398,9 @@ export function openSetupPanel(
           fantasy: [...DEFAULT_CONFIG.expansionIds, 'fantasy', 'seasons'],
           xianxia: [...DEFAULT_CONFIG.expansionIds, 'cultivation', 'dark-turmoil'],
           scifi: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age', 'containment'],
+          ...(isBetaChannel()
+            ? { 'beta-lab': [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'city-works', 'armor-era7', 'armor-era8'] }
+            : {}),
         };
         const rawIds = presetMap[presetId];
         if (rawIds) {

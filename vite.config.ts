@@ -23,13 +23,17 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 const inSandbox = !!process.env.PORT;
 const port = Number(process.env.PORT) || 5178;
 const host = inSandbox ? '0.0.0.0' : '127.0.0.1';
+const appChannel = process.env.WARCHESS_CHANNEL === 'beta' ? 'beta' : 'prod';
+const appApiPrefix = (process.env.WARCHESS_API_PREFIX ?? '').trim().replace(/\/+$/, '');
 
 export default defineConfig({
   // 相对路径：部署到任何子目录都不会 404
   base: './',
   define: {
-    // 用法见 src/core/build-info.ts：那边会兜底成 'dev'
+    // 用法见 src/core/build-info.ts 与 src/core/channel.ts：脚本/Node 侧会兜底
     __APP_VERSION__: JSON.stringify(pkg.version ?? 'dev'),
+    __APP_CHANNEL__: JSON.stringify(appChannel),
+    __APP_API_PREFIX__: JSON.stringify(appApiPrefix),
   },
   build: {
     chunkSizeWarningLimit: 900,

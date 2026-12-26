@@ -8,6 +8,7 @@ WorkingDirectory=/opt/warchess/server
 Environment=NODE_ENV=production
 Environment=PORT=8787
 Environment=WARCHESS_DATA=/var/lib/warchess
+Environment=WARCHESS_CHANNEL=prod
 ExecStart=/usr/bin/node --experimental-strip-types /opt/warchess/server/index.mjs
 Restart=always
 RestartSec=3

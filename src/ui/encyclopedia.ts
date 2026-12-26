@@ -7,6 +7,7 @@
  * - 保留「离线规则册」页签，可一键在新标签页打开完整静态 `manual*.html`（兼容开发者模式）。
  */
 import { eraDef, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { isExpansionHidden } from '../core/channel.ts';
 import { EXPANSIONS, normalizeExpansionIds } from '../core/expansions.ts';
 import { allAbilities, abilityById } from '../core/ability-registry.ts';
 import { TERRAIN_INFO } from '../core/info.ts';
@@ -112,7 +113,7 @@ function collectAllUnits(enabledIds: string[], activeUnits?: Record<string, Unit
   for (const exp of EXPANSIONS) {
     if (!exp.units) continue;
     const isOn = normEnabled.has(exp.id);
-    if (exp.hidden === true && !isOn) continue;
+    if (isExpansionHidden(exp) && !isOn) continue;
     for (const def of exp.units) {
       if (isPseudoUnit(def.id)) continue;
       if (!map.has(def.id)) {
@@ -142,7 +143,7 @@ function collectAllAbilities(enabledIds: string[], activeUnits?: Record<string, 
   for (const exp of EXPANSIONS) {
     if (!exp.abilities?.length) continue;
     const enabled = normEnabled.has(exp.id);
-    if (exp.hidden === true && !enabled) continue;
+    if (isExpansionHidden(exp) && !enabled) continue;
     for (const ab of exp.abilities) {
       if (!ownerMap.has(ab.id)) {
         ownerMap.set(ab.id, { sourceId: exp.id, sourceName: exp.name, enabled });

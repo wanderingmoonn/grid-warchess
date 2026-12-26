@@ -25,6 +25,7 @@ import { CITY, UNIT_TYPES } from '../src/core/config.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
+import { setChannelForTest } from '../src/core/channel.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
@@ -3030,15 +3031,12 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     return [...card!.querySelectorAll<HTMLElement>('.expansion-req')];
   };
 
-  const city = chipsOf('city-works');
-  const clash = city.find((c) => c.classList.contains('is-clash'));
-  assert.ok(clash, '城郭要标出冲突');
-  assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
-
-  const cult = chipsOf('cultivation');
-  assert.ok(
-    cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
-    '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+  // 正式服隐藏「城郭与物料」，且修真卡上不挂悬空的冲突红标
+  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '正式服应隐藏城郭与物料');
+  assert.equal(
+    chipsOf('cultivation').some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
+    false,
+    '城郭隐藏时修真不该展示悬空冲突标签',
   );
 
   const fan = chipsOf('fantasy');
@@ -3046,18 +3044,33 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   assert.ok(link, '奇想要标出联动');
   assert.ok(link!.textContent?.includes('信息化'), `联动标签该写出目标，实际：${link!.textContent}`);
 
-  /*
-   * 前置那一类（蓝色）：面板上现在**没有**写 `requires` 的包了——
-   * 「太空战争依赖太空时代」随着 2026-12-02 的合并消失，「现代战争」并进了
-   * 时代军备。所以这里只验"没有前置标签的包不会凭空长出一个"。
-   * 以后真有包写 requires 时，把这一条改回"找一个带蓝色标签的包"。
-   */
   const noReq = chipsOf('space-age');
   assert.equal(
     noReq.some((c) => !c.classList.contains('is-clash') && !c.classList.contains('is-link')),
     false,
     '太空包不依赖别人，不该有前置标签',
   );
+
+  // 测试服解禁城郭与物料后，城郭 ↔ 修真的双向冲突红标完整呈现
+  (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
+  setChannelForTest('beta');
+  try {
+    click('[data-act="packs-done"]');
+    click('[data-tab="expansions"]');
+    const city = chipsOf('city-works');
+    const clash = city.find((c) => c.classList.contains('is-clash'));
+    assert.ok(clash, '测试服城郭要标出冲突');
+    assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
+
+    const cult = chipsOf('cultivation');
+    assert.ok(
+      cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
+      '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+    );
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
+    setChannelForTest(null);
+  }
 });
 
 check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
@@ -3066,26 +3079,35 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
    * 他勾了、开局了，才发现少了一整包。所以面板要在勾选这一刻就拒绝，
    * 并写出挡路的那一个——玩家自己决定撤哪个。
    */
-  const box = (id: string): HTMLInputElement => {
-    const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
-    assert.ok(el, `找不到 ${id} 的勾选框`);
-    return el!;
-  };
+  (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
+  setChannelForTest('beta');
+  try {
+    click('[data-act="packs-done"]');
+    click('[data-tab="expansions"]');
+    const box = (id: string): HTMLInputElement => {
+      const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
+      assert.ok(el, `找不到 ${id} 的勾选框`);
+      return el!;
+    };
 
-  if (!box('city-works').checked) box('city-works').click();
-  assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
+    if (!box('city-works').checked) box('city-works').click();
+    assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
 
-  // 勾修真：应当被拒（paint 之后要重新查节点）
-  box('cultivation').click();
-  assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
-  const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
-  assert.ok(note, '该给一行提示');
-  assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
+    // 勾修真：应当被拒（paint 之后要重新查节点）
+    box('cultivation').click();
+    assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
+    const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
+    assert.ok(note, '该给一行提示');
+    assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
 
-  // 收尾：把城郭取消，别把这一局的配置留给后面的用例
-  box('city-works').click();
-  assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
-  click('[data-act="packs-done"]');
+    // 收尾：把城郭取消，别把这一局的配置留给后面的用例
+    box('city-works').click();
+    assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
+    setChannelForTest(null);
+    click('[data-act="packs-done"]');
+  }
 });
 
 check('状态徽章：自己人和敌人都看得见（含自己的产兵建筑）', () => {
@@ -3578,6 +3600,7 @@ check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上�
   click('[data-tab="expansions"]');
   assert.equal(doc.querySelector('[data-exp="armor-era7"]'), null, '装甲时代应隐藏');
   assert.equal(doc.querySelector('[data-exp="armor-era8"]'), null, '聚变时代应隐藏');
+  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;

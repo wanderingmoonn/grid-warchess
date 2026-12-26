@@ -17,6 +17,8 @@
  * 前端只读自己那几个字段，省下的那点字节远不如少一个 bug 值钱。
  */
 
+import { apiPath } from '../core/channel.ts';
+
 export interface DbError {
   code?: string;
   message?: string;
@@ -38,7 +40,7 @@ async function post<T>(path: string, body: unknown): Promise<{ data: T | null; e
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(apiPath(`${API_BASE}${path}`), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),

@@ -15,6 +15,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { isExpansionHidden } from './channel.ts';
 import type { Action, BoardId, City, GameState, ItemDef, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
@@ -2609,7 +2610,7 @@ export function conflictsWith(ids: readonly string[], id: string): string[] {
  * 得连带删掉依赖它的规则——见 `Expansion.hidden` 的注释。
  */
 export function availableExpansions(): Expansion[] {
-  return EXPANSIONS.filter((e) => e.hidden !== true);
+  return EXPANSIONS.filter((e) => !isExpansionHidden(e));
 }
 
 /**

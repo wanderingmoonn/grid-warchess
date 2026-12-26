@@ -60,6 +60,8 @@ function checkedRoom(room) {
   return room;
 }
 
+const IS_BETA_SERVER = process.env.WARCHESS_CHANNEL === 'beta';
+
 function decodeRoom(record, needUndo = true) {
   const room = checkedRoom(record);
   const state = decodeGameState(room.state);
@@ -68,16 +70,18 @@ function decodeRoom(record, needUndo = true) {
   const table = state.aiUnitClaims;
   if (table && (table.turn !== state.turn || table.current !== state.current)) delete state.aiUnitClaims;
   const migrated = migrateBridges(state);
-  const refunded = refundArmorInRoomState(migrated);
-  if (refunded.changed) {
-    room.state = refunded.state;
-    room.undo = undefined;
-    room.revision = (Number.isSafeInteger(room.revision) ? room.revision : 0) + 1;
-    room.turnStart = room.revision;
-    room.updated_at = new Date().toISOString();
-    persistRoom(room);
-    console.log('[room-armor-refund]', room.code, JSON.stringify(refunded.byPlayer));
-    return room;
+  if (!IS_BETA_SERVER) {
+    const refunded = refundArmorInRoomState(migrated);
+    if (refunded.changed) {
+      room.state = refunded.state;
+      room.undo = undefined;
+      room.revision = (Number.isSafeInteger(room.revision) ? room.revision : 0) + 1;
+      room.turnStart = room.revision;
+      room.updated_at = new Date().toISOString();
+      persistRoom(room);
+      console.log('[room-armor-refund]', room.code, JSON.stringify(refunded.byPlayer));
+      return room;
+    }
   }
   room.state = migrated;
   const undo = needUndo ? decodeGameState(room.undo) : null;
@@ -166,10 +170,10 @@ function initialState(body) {
     fail(400, '当前棋局无法用于联机建房');
   }
   const base = migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
-  return refundArmorInRoomState(base).state;
+  return IS_BETA_SERVER ? base : refundArmorInRoomState(base).state;
 }
 
-sweepLegacyArmorRooms();
+if (!IS_BETA_SERVER) sweepLegacyArmorRooms();
 
 function newRoom(body) {
   const state = initialState(body);

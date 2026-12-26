@@ -19,6 +19,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { roomRequest } from './rooms.mjs';
 
 import {
@@ -32,6 +33,15 @@ import {
 } from './store.mjs';
 
 const MAX_BODY = 2 * 1024 * 1024;
+const SERVER_CHANNEL = process.env.WARCHESS_CHANNEL === 'beta' ? 'beta' : 'prod';
+const SERVER_VERSION = (() => {
+  try {
+    const raw = fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+    return JSON.parse(raw).version || process.env.npm_package_version || 'dev';
+  } catch {
+    return process.env.npm_package_version || 'dev';
+  }
+})();
 
 function json(res, status, body) {
   const text = JSON.stringify(body);
@@ -142,7 +152,12 @@ export async function handle(req, res) {
 
   try {
     if (pathname === '/api/health') {
-      return json(res, 200, { ok: true, rooms: allKeys('warchess_rooms').length, version: process.env.npm_package_version || 'dev' });
+      return json(res, 200, {
+        ok: true,
+        rooms: allKeys('warchess_rooms').length,
+        version: SERVER_VERSION,
+        channel: SERVER_CHANNEL,
+      });
     }
 
     const roomCreate = pathname === '/api/rooms';
