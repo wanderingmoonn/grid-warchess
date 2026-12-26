@@ -178,6 +178,7 @@ import {
   renderActiveBoard,
   setAngledBoardHover,
 } from './ui/board.ts';
+import { bindBoardKeys } from './ui/board-keys.ts';
 import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
 import { renderBoardList } from './ui/board-list.ts';
 import { bindReplayFileInput } from './ui/replay-file-input.ts';
@@ -406,7 +407,7 @@ appEl.innerHTML = `
         <div class="angle-hud" id="angle-hud" hidden aria-hidden="true"></div>
         <div class="board-scroll" id="board-scroll">
           <div class="board-stage">
-            <div class="board" id="board" role="region" aria-label="棋盘"></div>
+            <div class="board" id="board" tabindex="0" role="region" aria-label="棋盘，G 定位，方向键选格，回车确认，P 前往操作区" aria-keyshortcuts="G P"></div>
           </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
@@ -439,6 +440,17 @@ appEl.innerHTML = `
 `;
 
 const boardEl = pick<HTMLElement>(appEl, '#board');
+const boardKeys = bindBoardKeys(boardEl, pageSignal, {
+  enabled: () => !replay && !handoffOpen && !starOpen && !godMode() &&
+    !document.querySelector('.modal-mask, .title-screen, .bc-mask, .draft-mask:not([hidden]), .handoff-mask, .slots-mask'),
+  enter: () => {
+    if (drawerEl.dataset.expanded === 'true' && drawerEl.querySelector('.drawer-toggle')?.getClientRects().length) {
+      sideDrawer.toggleDrawer();
+    }
+  },
+  activate: (event, cell) => onBoardClick(event, cell),
+  focus: (x, y) => boardViewport.focusTile(x, y, { onlyIfOutside: true }),
+});
 window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl));
 
 /*
@@ -2265,6 +2277,7 @@ function render(): void {
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
+  boardKeys.update(scopedView, scopedUi);
   const angled = boardEl.classList.contains('has-board-canvas');
   syncAngleControls();
   if (wasAngled !== angled) boardViewport.markBoardDirty();
@@ -4358,7 +4371,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
 
-  if (!confirmingCombat && !godMode() && shouldConfirmCombat(action, touchCombatInput, boardOperation.combatInspectMode)) {
+  if (!confirmingCombat && !godMode() && shouldConfirmCombat(action, touchCombatInput || boardKeys.navigating, boardOperation.combatInspectMode)) {
     const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
     if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
       if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
@@ -4754,7 +4767,7 @@ function inspectAt(coords: BoardHit | null): void {
   render();
 }
 
-function onBoardClick(e: Event): void {
+function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   /*
    * 选点 / 设备落点**优先于一切**：比"这是哪张图"还早。
    *
@@ -4782,8 +4795,9 @@ function onBoardClick(e: Event): void {
     else return;
   }
 
-  let coords = coordsFromEvent(e);
-  const mouse = e instanceof MouseEvent ? e : null;
+  // 键盘格已经精确定位。与鼠标共用全部规则、确认、叠放选择和联机指令。
+  let coords: ReturnType<typeof coordsFromEvent> = keyed ?? coordsFromEvent(e);
+  const mouse = keyed ? e as KeyboardEvent : e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
   if (boardOperation.pendingSkill && coords) {
@@ -4986,7 +5000,7 @@ function onBoardClick(e: Event): void {
    * 光环、加成、剩余行动次数里找答案。
    */
   if (replay) {
-    const at = coordsFromEvent(e);
+    const at = coords;
     if (!at) return;
     const here = stackAt(at.x, at.y);
     if (here.length > 0) {
@@ -5027,7 +5041,7 @@ function onBoardClick(e: Event): void {
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
   if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
     !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
-    coords = coordsFromEvent(e, targets);
+    if (!keyed) coords = coordsFromEvent(e, targets);
   }
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
@@ -11512,6 +11526,7 @@ bindReplayShortcuts({
 window.addEventListener('keydown', (e) => {
   if (!e.altKey || e.metaKey) return;
   if (e.code !== 'KeyN' && (e.key ?? '').toLowerCase() !== 'n') return;
+  if (document.querySelector('.bc-mask')) return;
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
   if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
@@ -11593,6 +11608,11 @@ boardWrapEl.addEventListener('mouseleave', () => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || document.querySelector('.bc-mask')) return;
+  if (boardKeys.handle(event)) {
+    event.preventDefault();
+    return;
+  }
   if (event.key === 'F1') {
     event.preventDefault();
     const existing = document.querySelector('.wiki-mask');
@@ -11601,6 +11621,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (boardKeys.navigating || tutorial.tutorialOn()) return;
     if (document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) return;
     const t = event.target as HTMLElement | null;
     if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable)) return;

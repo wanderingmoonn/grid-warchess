@@ -1,5 +1,6 @@
 import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
+import { paintActivity, paintCellMark, unitActivity } from './tactical-marks.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
@@ -4360,7 +4361,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
     };
     const isMine = me !== undefined && unit.owner === me;
-    const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
+    const spent = isMine && unitActivity(state, unit) === 'done';
     const dim = !attack && !reaction && isMine && spent && !selected && !target;
 
     /*
@@ -4557,13 +4558,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.fillStyle = dim ? '#969081' : teams[unit.owner];
     ctx.fillRect(bx - 8, by - 26, 16, 2);
 
-    // 己方可行动状态小圆点（绿 = 可走可打，橙 = 已走仍可打）
-    if (isMine && !spent) {
-      ctx.fillStyle = unit.moved ? '#d48b2c' : '#4a9a5e';
-      ctx.beginPath();
-      ctx.arc(bx + 9.5, by - 24.5, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    if (isMine) paintActivity(ctx, bx + 9.5, by - 24.5, unit.moved, spent);
 
     // 兵种汉字
     ctx.fillStyle = dim ? '#585850' : '#262a22';
@@ -5468,7 +5463,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (aim.has(i)) polygon(ctx, tint.points, '#d6504b54', '#9f302d');
         if (marquee.has(i)) polygon(ctx, tint.points, '#4983c743', '#254d96', 1.8);
         if (tutorial.has(i)) polygon(ctx, tint.points, '#f3c35930', '#bd760d', 2.2);
-        if (gold <= 0) return;
+        if (gold <= 0) {
+          if ((moves.has(i) || threats.has(i)) && !aim.has(i) && !places.has(i)) {
+            const x = tint.x + 0.5, y = tint.y + 0.5;
+            const [px, py] = project(x, y, tint.z + 0.5);
+            paintCellMark(ctx, px, py, 3 * perspAt(x, y, tint.z), moves.has(i));
+          }
+          return;
+        }
         const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
         ctx.fillStyle = 'rgba(255,248,224,0.92)';
         ctx.strokeStyle = '#9e7628';

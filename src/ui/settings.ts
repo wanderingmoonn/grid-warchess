@@ -222,6 +222,16 @@ export function settingsHtml(o: SettingsOptions): string {
           </div>
         </div>
         <div class="set-row">
+          <div class="set-label">键盘选格
+            <span class="set-hint">G 定位棋盘，方向键逐格走，回车确认。P 聚焦操作区，Tab 逐项切换，Esc 退出选格。</span>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-label">战场标记
+            <span class="set-hint">空心圆是可移动格，斜纹是威胁范围。己方血条旁的三角表示已走仍可攻，对勾表示本轮行动用完。</span>
+          </div>
+        </div>
+        <div class="set-row">
           <div class="set-label">战场指挥快捷键
             <span class="set-hint">切待命单位 / 居中 / 小地图 / 撤回</span>
           </div>

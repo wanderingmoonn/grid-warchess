@@ -113,6 +113,8 @@ import { starLayout } from '../src/ui/star-layout.ts';
 import { renderStarMap } from '../src/ui/star-map.ts';
 import { EARTH } from '../src/core/board.ts';
 import type { BoardUi } from '../src/ui/board.ts';
+import { bindBoardKeys, cellDescription } from '../src/ui/board-keys.ts';
+import { unitActivity } from '../src/ui/tactical-marks.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks, openManualChooser } from '../src/ui/books.ts';
 import { manualDevFile } from '../src/ui/manual-dev.ts';
@@ -1147,6 +1149,69 @@ const emptyUi = {
   threat: [] as number[],
 };
 
+
+check('键盘格子沿棋盘边界停住，长按确认不会多落子，编辑文字和弹窗不受影响', () => {
+  const s = createBasicsTutorialMatch();
+  const view = playerView(s, 'A');
+  const board = doc.createElement('div');
+  const editor = doc.createElement('input');
+  board.tabIndex = 0;
+  doc.body.append(board, editor);
+  const signal = new window.AbortController();
+  const hits: Array<{ x: number; y: number }> = [];
+  let enabled = true;
+  const nav = bindBoardKeys(board, signal.signal, {
+    enter() {}, enabled: () => enabled, focus() {}, activate: (_, cell) => hits.push(cell),
+  });
+  const send = (key: string, repeat = false) => doc.activeElement?.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, repeat }));
+  doc.addEventListener('keydown', e => nav.handle(e), { signal: signal.signal });
+  try {
+    nav.update(view, { ...emptyUi, tutorialTiles: [0] });
+    editor.focus();
+    send('g');
+    assert.equal(doc.activeElement, editor);
+    editor.blur();
+    send('g');
+    assert.equal(doc.activeElement, board);
+    send('ArrowLeft'); send('ArrowUp'); send('Enter'); send('Enter', true);
+    send('ArrowRight'); send('ArrowDown'); send('Enter');
+    enabled = false;
+    send('ArrowRight'); send('Enter');
+    assert.deepEqual(hits, [{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+    enabled = true;
+    send('Escape');
+    assert.equal(nav.navigating, false);
+    assert.ok(board.querySelector('.key-cursor[hidden]'));
+  } finally { signal.abort(); board.remove(); editor.remove(); }
+});
+
+check('视野外格子的读屏结果与藏在该格的兵种、城池和地形无关', () => {
+  const state = createBasicsTutorialMatch();
+  state.fog = true;
+  const view = playerView(state, 'A');
+  const spot = state.units.find(u => u.owner === 'B')!;
+  const hidden = { ...view, visible: [], visibleByBoard: { ...view.visibleByBoard, [view.board]: [] },
+    rememberedTiles: new Map(), terrainHidden: true, state };
+  const before = cellDescription(hidden, emptyUi, spot);
+  const clear = { ...state, units: [], cities: [], tiles: state.tiles.map(t => ({ ...t, terrain: 'forest' as const })) };
+  assert.equal(cellDescription({ ...hidden, state: clear }, emptyUi, spot), before);
+  assert.notEqual(cellDescription(playerView(state, 'A', true), emptyUi, spot), before);
+});
+
+check('已动仍能攻击与行动用完在棋盘上分别显示，剩余次数和真实武器决定提示', () => {
+  const state = createBasicsTutorialMatch();
+  const unit = state.units.find(u => u.owner === 'A' && u.type === 'militia')!;
+  const moved = { ...unit, moved: true, acted: false, attacksLeft: 1 };
+  const spent = { ...moved, attacksLeft: 0 };
+  assert.equal(unitActivity(state, moved), 'attack');
+  assert.equal(unitActivity(state, spent), 'done');
+  assert.equal(unitActivity(state, { ...moved, moved: false, acted: true }), 'move');
+  const host = doc.createElement('div');
+  for (const actor of [moved, spent]) {
+    renderBoard(host, playerView({ ...state, units: [actor] }, 'A'), emptyUi);
+    assert.equal(host.querySelector('.unit-action-mark')?.getAttribute('data-activity'), unitActivity(state, actor));
+  }
+});
 
 check('画布不可用时，重画会复用简化网格的格子', () => {
   const host = doc.createElement('div');
@@ -12376,15 +12441,26 @@ check('战报卡：卡片能打开、能关掉，画不出图时退回纯文字'
   doc.body.appendChild(host);
   const s = createBasicsTutorialMatch();
   const card = buildBattleCard(s, 'A', 'test');
+  const back = doc.createElement('button');
+  host.appendChild(back);
+  back.focus();
   const close = openBattleCard(card, host);
   const mask = host.querySelector('.bc-mask');
+  const fields = Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-bc]:not([disabled])'));
+  assert.equal(doc.activeElement, fields[0]);
+  fields[0]!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(doc.activeElement, fields.at(-1));
+  fields.at(-1)!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(doc.activeElement, fields[0]);
   assert.ok(mask, '卡片要盖上来');
   assert.ok((mask!.textContent ?? '').includes('战报卡'), '要有抬头');
   assert.ok(host.querySelector('.bc-fallback'), '画不出图时要退回纯文字');
   assert.ok((host.querySelector('.bc-fallback')!.textContent ?? '').includes('战报'), '降级文本要真有内容');
   host.querySelector<HTMLElement>('[data-bc="close"]')!.click();
   assert.ok(!host.querySelector('.bc-mask'), '点关闭要撤掉');
+  assert.equal(doc.activeElement, back);
   close();
+  host.remove();
 });
 
 check('战报卡：入口只看「打没打完」，不看结算卡那套条件', () => {

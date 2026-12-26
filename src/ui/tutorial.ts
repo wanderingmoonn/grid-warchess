@@ -315,7 +315,7 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'move',
     title: '走到农民旁边',
-    body: c => `点高亮的蓝格，靠近敌方农民。民兵还可移动 ${myUnit(c.state) ? movePower(c.state, myUnit(c.state)!) : 0} 格。`,
+    body: c => `点有空心圆的蓝格，靠近敌方农民。民兵还可移动 ${myUnit(c.state) ? movePower(c.state, myUnit(c.state)!) : 0} 格。`,
     mark: (c) => allowedDestinations(c.state),
     done: (c) => {
       const u = myUnit(c.state);
@@ -1291,6 +1291,9 @@ function paint(
   if (!card) {
     card = doc.createElement('div');
     card.className = 'tut-card';
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', '战场提示');
+    card.setAttribute('aria-live', 'polite');
     card.innerHTML = `
       <div class="tut-head">
         <span class="tut-step"></span>

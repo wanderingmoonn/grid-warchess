@@ -11,6 +11,7 @@ import { hasGroundProjection, paintReaction, reactRank, type Reaction } from './
  *   为后续戈兵、重步兵、骑士等装备齐全的精锐兵种留出清晰阶梯与剪影辨识空间。
  */
 
+import { paintActivity } from './tactical-marks.ts';
 import { walkingLegs, type MarchFrame, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
 import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
@@ -860,16 +861,7 @@ export function paintAngledUnit(
     ctx.fillRect(barX, barY - 2.1, Math.min(barW, barW * (extraHp / Math.max(1, maxHp))), 1.5);
   }
 
-  // 己方可行动小圆点（绿 = 可走可打，橙 = 已走仍可打）
-  if (isMine && !spent) {
-    ctx.beginPath();
-    ctx.arc(barX - 3.3, barY + barH / 2, 2.2, 0, Math.PI * 2);
-    ctx.fillStyle = moved ? '#de922c' : '#46a85d';
-    ctx.fill();
-    ctx.strokeStyle = '#fdfaf2';
-    ctx.lineWidth = 0.85;
-    ctx.stroke();
-  }
+  if (isMine) paintActivity(ctx, barX - 3.3, barY + barH / 2, moved, spent);
 
   ctx.restore();
 

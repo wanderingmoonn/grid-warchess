@@ -9,6 +9,7 @@
  * jsdom 里没有 canvas（getContext 返回 null），所以"存成图片"那颗按钮在那种环境
  * 下会被收起来——界面用例只验结构和文案，不去碰像素。
  */
+import { cycleDialogTab } from './dialog-keys.ts';
 import { battleCardText, type BattleCardData } from '../core/battle-card.ts';
 
 const W = 720;
@@ -282,6 +283,7 @@ export function openBattleCard(
   /** 按钮文字要转义：`backLabel` / `nextLabel` 是调用方传进来的字符串 */
   const esc = (t: string): string =>
     t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]!);
+  const previous = doc.activeElement as HTMLElement | null;
   const layer = doc.createElement('div');
   layer.className = 'bc-mask';
   const canvas = drawBattleCard(data, doc);
@@ -314,10 +316,10 @@ export function openBattleCard(
     : '';
 
   layer.innerHTML = `
-    <div class="bc-box" role="dialog" aria-label="战报卡">
+    <div class="bc-box" role="dialog" aria-modal="true" aria-label="战报卡">
       <div class="bc-head">
         <b>战报卡</b>
-        <button class="bc-close" data-bc="close" type="button" title="关闭">×</button>
+        <button class="bc-close" data-bc="close" type="button" title="关闭" aria-label="关闭战报卡">×</button>
       </div>
       ${celebHtml}
       ${data.limitedView ? '<p class="bc-visibility">战场记录仅显示当时可见的敌情。</p>' : ''}
@@ -330,7 +332,7 @@ export function openBattleCard(
             ${hooks.onReview ? `<button type="button" class="btn btn-sm" data-bc="review" data-step="${e.step}" aria-label="回看第 ${e.round} 轮${esc(e.title)}">回看</button>` : ''}
           </div>`).join('')}</div>
       </section>` : ''}
-      ${imgUrl ? `<img class="bc-img" alt="战报卡" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
+      ${imgUrl ? `<img class="bc-img" alt="${esc(battleCardText(data))}" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
       <div class="bc-actions">
         ${
           /*
@@ -356,11 +358,19 @@ export function openBattleCard(
   if (fallback) fallback.textContent = battleCardText(data);
 
   const close = (): void => {
+    const restore = layer.contains(doc.activeElement);
     layer.remove();
     doc.removeEventListener('keydown', onKey);
+    if (restore) {
+      const back = previous?.isConnected && previous !== doc.body ? previous : doc.getElementById('board');
+      back?.focus({ preventScroll: true });
+    }
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else cycleDialogTab(layer, e);
   };
   doc.addEventListener('keydown', onKey);
 
@@ -436,6 +446,6 @@ export function openBattleCard(
   });
 
   host.appendChild(layer);
-  layer.querySelector<HTMLButtonElement>('[data-bc="save"]')?.focus();
+  layer.querySelector<HTMLButtonElement>('.bc-close')?.focus({ preventScroll: true });
   return close;
 }

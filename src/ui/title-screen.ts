@@ -7,6 +7,7 @@
  * - 保留全部既有 DOM 契约（`data-title`、`title-resume`、`title-sandtable`、`details.title-tools`），兼容 jsdom 回归测试。
  */
 
+import { cycleDialogTab } from './dialog-keys.ts';
 import { unitInsignia, type UnitRole } from './unit-insignia.ts';
 import type { TitleMatchPreview } from './title-match-preview.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
@@ -139,6 +140,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   const doc = host.ownerDocument;
   const layer = doc.createElement('div');
   layer.className = 'title-screen';
+  layer.addEventListener('keydown', e => cycleDialogTab(layer, e));
   const bgmOn = getBgmVolume() > 0.001;
   const betaSite = isBetaChannel();
   const rogue2On = isRogue2Enabled();

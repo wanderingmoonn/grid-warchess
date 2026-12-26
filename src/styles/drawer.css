@@ -712,7 +712,26 @@ html[data-motion='reduced'] .board-wrap::after {
 }
 
 .board.big .unit-action-mark {
-  display: none;
+  width: 11px;
+  height: 11px;
+  top: -2px;
+  right: -2px;
+  font-size: 0;
+}
+.board.big .unit-action-mark::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.board.big .unit-action-mark[data-activity='attack']::before {
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  border-radius: 0;
+}
+.board.big .unit-action-mark[data-activity='done']::before {
+  clip-path: polygon(0 48%, 20% 30%, 40% 54%, 85% 0, 100% 20%, 40% 100%);
+  border-radius: 0;
 }
 
 @media (max-width: 920px) {
