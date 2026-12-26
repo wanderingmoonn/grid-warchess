@@ -65,8 +65,8 @@ function upgradeWave(
     {
       id: `era${era}-seen`,
       when: { kind: 'cityEra', seat: 'A', value: era },
-      // 只打记号。不能省——`say` 写空字符串也可以，但写一句更好，玩家能看到"他们注意到了"
-      do: [{ kind: 'card', title: '两座城', text: `你们升到了新时代。远处有人开始动。` }],
+      // 只打记号。不能省——用战报记录一次即可，避免和下方刷兵卡连续弹两次
+      do: [{ kind: 'log', text: '我方城市升入新时代，东北方向出现敌军动向。' }],
     },
     {
       id: `era${era}-wave`,
@@ -95,10 +95,10 @@ function upgradeWave(
               kind: 'card',
               title: '两座城',
               text:
-                '「斥候」东北方向有动静——一队骑兵。\n' +
-                '「队长」他们一直在看着。我们每升一次时代，他们就来一次。',
+                '「斥候」东北角冲出一队铁器骑兵。\n' +
+                '「队长」他们一直在盯着我们的城——每升一次时代，就会派骑兵来截杀。',
             }
-          : { kind: 'card', title: '两座城', text: '一队骑兵从东北方向压过来了——他们盯上了你们的新东西。' },
+          : { kind: 'log', text: '东北角再次冲出一队敌方铁器骑兵。' },
         {
           kind: 'spawn',
           owner: 'B',

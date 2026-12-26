@@ -297,8 +297,7 @@ export const RETURN_TO_ORBIT_SKILL: SkillDef = {
   id: RETURN_TO_ORBIT_EFFECT,
   name: '返航',
   summary:
-    `原地充能 ${CHARGE_TURNS} 个回合（期间不能移动），之后从地面回到自己空间站的一格甲板。` +
-    '充能期间被打**不会**打断。有好几座站时，先在面板上选「返航目标」。',
+    `原地充能 ${CHARGE_TURNS} 回合（期间不可移动，受击不会打断），随后返回己方空间站甲板；多座空间站时需先在面板指定返航目标。`,
   effect: RETURN_TO_ORBIT_EFFECT,
   targeting: 'point',
 };

@@ -142,7 +142,7 @@ export function describeUnit(
   }
 
   if (def.domain === 'water') {
-    lines.push('只在水上行动：上不了岸，只能在临水的城市下水。能打岸上的目标，也会被岸上打。');
+    lines.push('水军：仅在水上行动，只能由临水城市出产；可与岸上单位互攻。');
   }
   // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────
   if (def.layer === 'underwater') {
@@ -150,7 +150,7 @@ export function describeUnit(
   }
   if (def.layer === 'air' || def.flight === true) {
     lines.push(
-      '飞行：能掠过水面（也能停在水上），森林和丘陵按 1 步算，和地面单位互不占格；地上打天上距离 +1。河防对它不成立。');
+      '飞行：可飞越或停在水面，森林与丘陵按 1 步计，与地面单位互不占格；地面打空中射程 −1，且不受河防影响。');
   }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
   const mAtk = magicAtkOfDef(def);
@@ -158,13 +158,13 @@ export function describeUnit(
   const el = elementOfDef(def);
   if (mAtk) {
     lines.push(
-      `魔法攻击 ${mAtk}：这是**第二段伤害**，不吃护甲、不吃地形、也不吃破甲，只被目标的魔法抗性平减。打重甲特别划算。`,
+      `魔法攻击 ${mAtk}：独立于物理的第二段伤害，无视护甲与地形，仅受目标魔抗减免。`,
     );
   }
-  if (mRes) lines.push(`魔法抗性 ${mRes}：直接减掉对方魔法段，对物理伤害无效。`);
+  if (mRes) lines.push(`魔法抗性 ${mRes}：直接抵减魔法伤害，对物理伤害无效。`);
   if (el) {
     lines.push(
-      `攻击属性：${ELEMENT_NAME[el]}。属性本身不加伤害，但怕它的兵会多吃——看下面的弱点表。`,
+      `攻击属性：${ELEMENT_NAME[el]}（命中克制弱点时触发倍率加成）。`,
     );
   }
   const weakEntries = Object.entries(weakOfDef(def)) as Array<[Element, number]>;
@@ -185,18 +185,18 @@ export function describeUnit(
       `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  if (def.ammo) lines.push(`弹药 ${def.ammo} 发：打完魔法段归零、射程掉到 1，只能贴身砍。`);
+  if (def.ammo) lines.push(`弹药 ${def.ammo} 发：耗尽后魔法段归零、射程降为 1。`);
   if (def.summon) {
     const what = def.summon.random
       ? '随机一种元素'
       : (def.summon.type ? '随从' : '随从');
     lines.push(
-      `召唤：每 ${def.summon.every} 个自己的回合，在相邻空格召来一个${what}，场上最多 ${def.summon.max} 个。`,
+      `召唤：每 ${def.summon.every} 个己方回合在相邻空格召唤 1 个${what}，上限 ${def.summon.max} 个。`,
     );
   }
   if (cycleOfDef(def).length > 0) {
     lines.push(
-      `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}。切换后攻击按当前属性附带效果（火=点燃、水=霜缚、自然=自身回血 10%、暗=魔法段 ×1.5）。`,
+      `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}（火=点燃、水=霜缚、自然=回血 10%、暗=魔法段 ×1.5）。`,
     );
   }
 
@@ -214,11 +214,11 @@ export function describeUnit(
    */
   if (def.hero) {
     lines.push(
-      `英雄：同方场上只能有一个。第一次招募要额外付 ${def.unlockCost ?? 0} 金解锁，解锁后永久开放。`,
+      `英雄：同方场上限 1 个；首次招募需支付 ${def.unlockCost ?? 0} 金解锁，此后永久开放。`,
     );
   }
-  if (def.summonedOnly) lines.push('只能被召唤出来，不能从产线生产。');
-  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命，撑不了几回合。`);
+  if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
+  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命。`);
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
@@ -226,16 +226,14 @@ export function describeUnit(
   const hold = holdOf(def);
   if (hold) {
     lines.push(
-      `货舱：能把贴身的${describeAllow(hold.allow, nameOf)}装进来，最多 ${hold.max} 个。` +
-        `装船占掉那个单位这一回合，运过去再放下来。`,
+      `货舱：可装载相邻的${describeAllow(hold.allow, nameOf)}（上限 ${hold.max}），登船消耗该单位本回合行动。`,
     );
-    lines.push('舱里的人在棋盘上不存在：不占格、不挨打，也不能作战。船被打沉，里面的人一起没。');
+    lines.push('舱内单位不占格、不受伤且无法作战；载具被毁时一并损失。');
   }
   const deck = deckCarryOf(def);
   if (deck) {
     lines.push(
-      `甲板：能停 ${deck.max} 架舰载机，起飞/回收半径 ${deck.launchRange} 格。` +
-        `停在甲板上的飞机仍然是一架能出击的单位（需要空军扩展接入）。`,
+      `甲板：可停放 ${deck.max} 架舰载机，起降半径 ${deck.launchRange} 格（需开启空军扩展）。`,
     );
   }
   if (def.bridges) {
@@ -248,7 +246,7 @@ export function describeUnit(
      */
     const on = (def.buildOn ?? ['water']).map((t) => TERRAIN_INFO[t].name).join('或');
     lines.push(
-      `架在${on}上：双向通行，谁都能从上面走过，也能停在桥上；船还能从桥下过。耐久归零就塌回${on}。`,
+      `架于${on}：敌我均可通行与停留，舰船可从桥下通过；被毁后复原为${on}。`,
     );
   }
   if (isProducer(def)) {
@@ -293,7 +291,7 @@ export function describeUnit(
   }
   if ((def.builds ?? []).length > 0) {
     lines.push(
-      `施工能力 ${buildPowerOf(def)}：每回合能往工地里投多少点。换个更强的工兵，同一座塔会更快立起来。`,
+      `施工能力 ${buildPowerOf(def)}：每回合投入工地的建造点数。`,
     );
   }
   if ((def.footprint ?? 1) > 1) {
@@ -353,7 +351,7 @@ export function describeUnit(
       .filter(([, v]) => (v ?? 0) > 0)
       .map(([id, v]) => `${v} ${resourceShort(id)}`)
       .join(' + ');
-    if (extra) lines.push(`另外要 ${extra}（金币之外的那份）`);
+    if (extra) lines.push(`额外消耗：${extra}`);
   }
 
   if ((def.builds ?? []).length > 0) {
@@ -369,14 +367,13 @@ export function describeUnit(
       exists: (id) => !!s.unitTypes[id] && (!seat || canUseType(s, seat, id)),
       eraOf: (id) => s.unitTypes[id]?.era,
     });
-    lines.push(`可建造：${names.join('、')}（建造占掉整个回合，范围 ${CONFIG.buildRange} 格）`);
-    lines.push('本身不产金，靠盖出来的东西挣钱或防守');
+    lines.push(`可建造：${names.join('、')}（消耗整回合，范围 ${CONFIG.buildRange} 格）`);
+    lines.push('本身不产金，依靠所建建筑创收或防守。');
   }
 
   if (def.autoAttack) {
     lines.push(
-      `敌人踏进 ${def.range} 格射程时立即开火（反应射击），先打刚进来的那一个，` +
-        '其次按"最近、血最少"选目标；打出去的发数和手动开火共用同一份次数',
+      `反应射击：敌人踏入 ${def.range} 格射程时自动开火，与手动攻击共用开火次数。`,
     );
   }
 

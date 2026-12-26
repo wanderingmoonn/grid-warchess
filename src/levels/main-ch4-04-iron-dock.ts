@@ -266,7 +266,7 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-1',
       when: { kind: 'turn', at: 4 },
       do: [
-        { kind: 'log', text: '上游又开出来一条船。' },
+        { kind: 'log', text: '上游增援：1 艘敌方炮艇沿河西进。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -280,7 +280,7 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-2',
       when: { kind: 'turn', at: 8 },
       do: [
-        { kind: 'log', text: '又一条船开过来了。' },
+        { kind: 'log', text: '上游增援：2 艘敌方炮艇驶入主航道。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -295,7 +295,7 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-3',
       when: { kind: 'turn', at: 12 },
       do: [
-        { kind: 'log', text: '上游越来越吵。' },
+        { kind: 'log', text: '上游炮艇持续压进（1 艘）。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -309,7 +309,7 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-4',
       when: { kind: 'turn', at: 16 },
       do: [
-        { kind: 'log', text: '又开出来两条船。' },
+        { kind: 'log', text: '上游编队抵达：2 艘敌方炮艇加入护航。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -324,7 +324,7 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-5',
       when: { kind: 'turn', at: 20 },
       do: [
-        { kind: 'log', text: '上游的人全出来了。' },
+        { kind: 'log', text: '上游护航舰艇再次增援（1 艘）。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -338,7 +338,7 @@ export const mainCh4IronDock: LevelDef = {
       id: 'reinforce-6',
       when: { kind: 'turn', at: 24 },
       do: [
-        { kind: 'log', text: '最后一波船也开出来了。' },
+        { kind: 'log', text: '上游最后一波护航炮艇（2 艘）已入场。' },
         {
           kind: 'spawn',
           owner: 'B',

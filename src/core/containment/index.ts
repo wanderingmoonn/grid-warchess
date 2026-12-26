@@ -56,11 +56,10 @@ export const CONTAINMENT: Expansion = {
   id: CONTAINMENT_ID,
   name: '收容',
   // 开局面板那一行（≤30 字，不列名单）
-  blurb: '一群可怕的收容物，只在关卡里出现，不能造。',
+  blurb: '各具异常机制的高危收容物，仅在专属收容关卡登场。',
   // 规则书用的完整说明（面板不印它）
   summary:
-    '收容物只能由关卡生成，不进选卡池。' +
-    '它们各有自己的行为，玩家要收容、控制它们。',
+    '剧情向异常收容扩展：收容物具备独立触发规则与自主行动逻辑，无法常规招募，玩家需围绕其特性完成撤离或收容控制。',
   scale: 'large',
   statuses: [PLACEHOLDER_STATUS, WAXING_STATUS_DEF, DECAY_STATUS_DEF],
   /*
