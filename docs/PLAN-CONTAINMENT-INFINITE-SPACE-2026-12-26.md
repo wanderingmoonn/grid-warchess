@@ -10,7 +10,7 @@
 |---|---|---|---|
 | A. 数据与能力 | 常量（图 id / 深度 93 / 四条能力 id）；四张能力定义（周期边界 / 吞人 / 地形刷新 / 出口），`infoDepth` 全 93；出口地形（属性同平原） | `tsc` 绿；能力表能查到 4 条能力，深度都是 93 | 完成 |
 | B. 建图与进场 | `SpaceDef` + `onSpaceEnteredFromOutside`（建图=进场）：和地球一样大的图（全平原）、`wrap: true`；随机一格放出口 | 进场后 `state.boards['infinite-space']` 存在、宽高 = 地球、有 1 个出口 | 完成 |
-| C. 周期边界（核心） | `Board.wrap` 字段（核心按它绕）：寻路邻格绕圈（走）；`visibleTilesOn` 视野圆绕圈；`terrainBlocksSight` 视线绕圈；`canStrike` 射程绕圈 | 从 x=0 往左一步能走到 x=w-1；绕圈的视线/射程能打得到 | 完成 |
+| C. 周期边界（核心） | `Board.wrap` 字段（核心按它绕）：寻路邻格绕圈（走）；`visibleTilesOn` 视野圆绕圈；`terrainBlocksSight` 视线绕圈；`canStrike` 射程绕圈；**追加 103dc6a7**：`distBetweenUnits` / `strikeDistance`（query.ts）——所以射程、近战判定、命中距离全部派生；`visionCircleCells`、tileVisibleTo、threatTiles、`strikeCoverCells`（溅射）、AI 的 `distance()`（`initDistance` 在 aiNextActionCore 作用域内切到绕圈口径） | 从 x=0 往左一步能走到 x=w-1；绕圈的视线/射程能打得到；威胁圈/溅射也绕圈 | 完成 |
 | D. 吞人 | 每个圈开始（`onRoundEnd` 判圈号）1/10 概率：随机挑地球上非建筑单位 → 搬进空间里它能站立的随机格；过 `askDisplaceGate`（深度 93） | 有的圈吞、有的圈不吞；被吞单位落到可站格；建筑不被吞 | 完成 |
 | E. 视野外地形刷新 | 每 turn 末（`onTurnEnd`）：所有阵营可见格并集 → 视野外每格随机换成本刻地球存在的非城市地形；视野内不动 | 视野里的格不变、视野外的格变；刷新池只含地球此刻有的非城市地形 | 完成 |
 | F. 出口 | 特殊地形 `infinite-exit`；踩上去 → 随机传送到地球可站格（过 `askDisplaceGate` 深度 93）；刷新后没出口 → 视野外随机一格重放 | 踩出口传回地球可站格；出口被刷掉后重放且全场只有 1 个 | 完成 |
@@ -42,9 +42,7 @@
 
 ## 三、待定 / 留给后续
 
-1. **周期边界的射程/光环绕圈还没接全**：`doAttack` 的命中判定、溅射覆盖（`strikeCoverCells`）、
-   投送/威胁圈、AI 的 `distance()`（`ai.ts`/`ai-v3.ts` 里还有一批直接用曼哈顿距离的地方）——
-   这些还按普通图算。下一步要挨个接。
+1. ~~周期边界的射程/光环绕圈还没接全~~ → **已接（103dc6a7）**：`distBetweenUnits`/`strikeDistance`、`visionCircleCells`、`tileVisibleTo`、`threatTiles`、`strikeCoverCells`、AI 的 `distance()`（`initDistance`）。剩下没接的：`ai.ts`（初级/中级 AI）里直接写 `Math.abs(e.x - x)…` 的地方、以及 `fog.ts` 的 `playerView` 其它边缘路径（按图走 `visibleTilesOn`，已绕）。
 2. **吞人时落点**：目前是"空间里任一个该单位能站立的格"（含出口格——落到出口上再踩才传）。
 3. **刷新池**：「地球上此刻存在的非城市地形」= 遍历地球 `tiles` 的 `terrain` 去重（去掉 `city`/`bridge`/出口地形）。
 4. **吞人被挡**：`askDisplaceGate` 里 `sourceAbility = infinite-swallow`（深度 93）→ 现实稳定锚（90）挡不住 93；
