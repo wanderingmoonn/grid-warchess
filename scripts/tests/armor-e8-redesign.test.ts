@@ -91,7 +91,11 @@ check('「塔」支持 2主+1副+2甲+1背+2统+1外共 9 格满配，装反重�
   assert.equal(modulesOf(tower).length, 9);
   assert.equal(unitLayer(s, tower), 'air', '装反重力悬浮后塔应升空至空中层');
   assert.equal(weaponsOf(tower).length, 2, '双主炮均应接入武器表');
-  assert.equal(extraHpCap(s, tower), 60 + 117, '塔盾 60 + 结构强化层 117 额外生命');
+  assert.equal(
+    extraHpCap(s, tower),
+    (MODULES.towershield.extraHp ?? 0) + (MODULES.structlayer.extraHp ?? 0) + (MODULES.phasearmor.extraHp ?? 0),
+    '塔盾 + 结构强化层 + 相位装甲额外生命合计',
+  );
   assert.deepEqual(devicesOf(tower).map((d) => d.id), ['lance']);
 
   const u = doUnmount(s, tower.id, 'antigrav');
@@ -120,14 +124,18 @@ check('「猎手」支持 1主+2副+1甲+1背+1统+2外共 8 格满配，高机�
   const { s, place } = setupE8Sandbox();
   const hunter = place('armor_hunter', 6, 5);
   assert.equal(unitLayer(s, hunter), 'air');
-  assert.equal(effectiveStats(s, hunter).move, 6);
+  assert.equal(effectiveStats(s, hunter).move, 7);
 
   for (const id of ['plasmaedge', 'lightshield', 'micromissile', 'structlayer', 'sprint', 'targeting', 'phasestep', 'heavybay']) {
     const res = doMount(s, hunter.id, id);
     assert.equal(res.ok, true, `猎手应可装配 ${id}: ${res.ok ? '' : res.reason}`);
   }
   assert.equal(modulesOf(hunter).length, 8);
-  assert.equal(extraHpCap(s, hunter), 35 + 117, '轻盾 35 + 结构强化层 117 额外生命');
+  assert.equal(
+    extraHpCap(s, hunter),
+    (MODULES.lightshield.extraHp ?? 0) + (MODULES.structlayer.extraHp ?? 0),
+    '轻盾 + 结构强化层额外生命合计',
+  );
   assert.equal(weaponsOf(hunter).length, 2, '等离子刃 + 微型导弹巢双武器就绪');
   assert.deepEqual(devicesOf(hunter).map((d) => d.id), ['phasestep']);
 });

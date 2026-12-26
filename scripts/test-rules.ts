@@ -307,6 +307,7 @@ import {
   offlineModules,
   rechargeQuote,
 } from '../src/core/armor.ts';
+import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
 import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
 import {
   grantTempAbility,
@@ -1995,7 +1996,8 @@ test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', ()
   const scout = place(s, 'B', 'militia', city.x + city.size, city.y);
   const r = applyAction(s, { type: 'SIEGE', unitId: anvil.id, cityId: city.id, weapon: 'grenade' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(cityById(r.state, city.id).hp, 94); // round(73 × 1.5 − 4)
+  const gw = MODULES.grenade!.weapon!;
+  assert.equal(cityById(r.state, city.id).hp, 200 - Math.round(gw.damage * (gw.vsBuilding ?? 1) - city.armor));
   assert.equal(weaponUseOf(r.state.units.find((u) => u.id === anvil.id)!).grenade.shots, 1);
   assert.ok((r.state.units.find((u) => u.id === scout.id)?.hp ?? 0) < scout.hp);
 });
@@ -27023,7 +27025,7 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
   assert.ok(r.ok, `第一枪该打得出去：${!r.ok ? r.reason : ''}`);
   const d1 = hpOf(s0, foe0.id) - hpOf(r.state, foe0.id);
   assert.ok(d1 > 0, '第一枪要打出伤害');
-  assert.ok(d1 <= 38, '不超过武器伤害（38）');
+  assert.ok(d1 <= MODULES.autocannon!.weapon!.damage, `不超过武器伤害（${MODULES.autocannon!.weapon!.damage}）`);
 
   // ② 第二枪：还有一个 shot，可以再打；但上一枪收尾把 moved 置真了，所以 ×0.7
   let st = r.state;
@@ -27199,10 +27201,10 @@ test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () 
   const moved = r.state.units.find((x) => x.id === u.id)!;
   assert.equal(moved.x, 8, '应该到新位置');
   assert.equal(moved.moved, true, '钩索本身就是移动，当回合不能再走');
-  assert.equal(chargesLeft(moved, 'grapnel'), 1, '用一次扣一次');
+  assert.equal(chargesLeft(moved, 'grapnel'), MODULES.grapnel!.charges! - 1, '用一次扣一次');
 });
 
-test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己人不炸', () => {
+test('布雷器：一次布两枚，敌人踩上去炸破甲，自己人不炸', () => {
   const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
@@ -27224,7 +27226,7 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   assert.ok(rr.ok, `自己人该走得进去：${!rr.ok ? rr.reason : ''}`);
   assert.equal(rr.state.units.find((u) => u.id === ally.id)!.hp, allyHp, '自己人的雷不炸自己人');
 
-  // ② 敌人踩上去：52 点破甲（2026-11-13 起不再「无视护甲」）
+  // ② 敌人踩上去：ARMOR_MINE_DAMAGE 点破甲（2026-11-13 起不再「无视护甲」）
   st = rr.state;
   st.current = 'B';
   const foe = spawn(st, 'armor_anvil', 'B', list[1]!.x, list[1]!.y - 1);
@@ -27232,11 +27234,11 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   rr = applyAction(st, { type: 'MOVE', unitId: foe.id, x: list[1]!.x, y: list[1]!.y });
   assert.ok(rr.ok, `敌人该走得进去：${!rr.ok ? rr.reason : ''}`);
   const foeArmor = st.unitTypes['armor_anvil']!.armor;
-  const mineDealt = Math.max(0, 52 - Math.floor(foeArmor / 2));
+  const mineDealt = Math.max(0, ARMOR_MINE_DAMAGE - Math.floor(foeArmor / 2));
   assert.equal(
     rr.state.units.find((u) => u.id === foe.id)!.hp,
     foeMax - mineDealt,
-    `踩雷掉 ${mineDealt}（52 破甲，甲 ${foeArmor} 减半）`,
+    `踩雷掉 ${mineDealt}（${ARMOR_MINE_DAMAGE} 破甲，甲 ${foeArmor} 减半）`,
   );
 });
 
@@ -27290,10 +27292,11 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   setExtraHp(u, 20);
 
   const q = rechargeQuote(s, u);
+  const shieldCap = MODULES.shieldgen!.extraHp!;
   assert.equal(q.devices, 1, '只有烟幕缺次数');
-  assert.equal(q.chargeCost, Math.ceil(110 * 0.3), '补次数按模块造价 30%');
-  assert.equal(q.hpGap, 78 - 20, '额外生命上限 78（整包 +30% 后的额度），现在 20');
-  assert.equal(q.hpCost, Math.ceil((78 - 20) / 2), '1 金 / 2 点');
+  assert.equal(q.chargeCost, Math.ceil(MODULES.smoke!.cost * 0.3), '补次数按模块造价 30%');
+  assert.equal(q.hpGap, shieldCap - 20, `额外生命上限 ${shieldCap}，现在 20`);
+  assert.equal(q.hpCost, Math.ceil((shieldCap - 20) / 2), '1 金 / 2 点');
   assert.equal(q.total, q.chargeCost + q.hpCost);
 
   const gold0 = s.players.A.gold;
@@ -27326,13 +27329,13 @@ test('时代 8：只有「聚变时代」能抬到第八级，且它要「装甲
   assert.equal(s.unitTypes['armor_hunter']!.layer, 'air', '猎手是空中单位');
 });
 
-test('超载协议：自己是供电源，一条模块就换来 40 点额度', () => {
+test('超载协议：自己是供电源，一条模块就换来额外发电额度', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   const before = energyReport(s, 'A');
   setModulesOf(tower, ['overload']);
   const after = energyReport(s, 'A');
-  assert.equal(after.supply - before.supply, 40, '超载协议自己发 40 点');
+  assert.equal(after.supply - before.supply, MODULES.overload!.power!, '超载协议自己发额定电量');
   assert.equal(after.demand - before.demand, MODULES.overload!.draw, '它自己也要吃电');
 });
 
@@ -27440,7 +27443,7 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   const hpOf = (id: string) => r.state.units.find((u) => u.id === id)?.hp;
   // 血量读兵种表：整包 +30% 之后写死的 175 / 330 会跟着红
   const maxOf = (id: string) => s.unitTypes[id]!.maxHp;
-  const LANCE_HIT = 156;
+  const LANCE_HIT = ARMOR_LANCE_DAMAGE;
   assert.equal(hpOf(foe.id), maxOf('armor_anvil') - LANCE_HIT, '3×3 里的目标吃一发');
   assert.equal(hpOf(far.id), maxOf('armor_anvil'), '范围外不挨');
   assert.equal(hpOf(coal.id), maxOf('armor_coal'), '范围外的自家电站不挨');
@@ -27591,7 +27594,7 @@ test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
   assert.equal(beat(4), 0, '下一个回合自己恢复，不用玩家操作');
 });
 
-test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
+test('聚变堆被拆时自爆：半径 1 触发爆炸伤害，不分敌我', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'B';
   const fusion = spawn(s, 'armor_fusion', 'A', 6, 6);
@@ -27610,7 +27613,7 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
     !r.state.units.some((u) => u.id === fusion.id),
     '聚变堆应该被打掉了',
   );
-  assert.equal(r.state.units.find((u) => u.id === own.id)!.hp, ownHp - 60, '半径内的自家兵也吃 60');
+  assert.equal(r.state.units.find((u) => u.id === own.id)!.hp, ownHp - ARMOR_FUSION_BLAST, `半径内的自家兵也吃 ${ARMOR_FUSION_BLAST}`);
   assert.equal(r.state.units.find((u) => u.id === far.id)!.hp, farHp, '半径外不挨');
 });
 
