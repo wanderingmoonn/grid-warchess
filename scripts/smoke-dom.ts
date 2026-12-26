@@ -8282,6 +8282,71 @@ check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷�
   emptyTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 });
 
+check('上帝模式加出来的图（曲速泡 / 死境）读档后还在（2026-12-26 用户报）', () => {
+  /* 用户 2026-12-26 实机报：上帝模式中途加的地图，退出重读、或改文案被 vite 热更新刷了页面后，
+   * 轴上的曲速泡 / 死境就全不见了。
+   * 规则：上帝模式加图 → 存盘（pagehide 强制落盘）→ 新开一页从同一份 localStorage 读档 →
+   * 这张图（和它在地球上留下的传送点 / 死境之门）都必须在。
+   * 加图的路径有两条：曲速泡走 ensureWarpBubble；其它异空间走 addBoardForGod(makePlanetBoard)。
+   */
+  const fresh = () => {
+    const st = createMatch(
+      { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['space-age', 'containment'], enabledUnits: Object.keys(UNIT_TYPES) },
+      424256,
+      {},
+    );
+    st.units = [];
+    st.cities = [];
+    st.current = 'A';
+    st.turn = 1;
+    return st;
+  };
+  const addWarp = (w: JSDOM['window']) => {
+    const d = w.document;
+    d.querySelector('.title-screen')?.remove();
+    godTab('world', d);
+    d.querySelector<HTMLElement>('[data-act="god-map-add"][data-board-id="warp-bubble"]')!
+      .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  };
+  const storageOf = (w: JSDOM['window']): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (let i = 0; i < w.localStorage.length; i++) {
+      const k = w.localStorage.key(i);
+      if (k) out[k] = w.localStorage.getItem(k)!;
+    }
+    return out;
+  };
+  const boardsOf = (w: JSDOM['window']): string[] => {
+    for (let i = 0; i < w.localStorage.length; i++) {
+      const k = w.localStorage.key(i);
+      if (k?.startsWith('warchess:match:v1:slot:')) {
+        const rec = JSON.parse(w.localStorage.getItem(k)!) as { boards?: Record<string, unknown> };
+        if (rec.boards && Object.keys(rec.boards).length > 0) return Object.keys(rec.boards);
+      }
+    }
+    return [];
+  };
+
+  // ① 先存一局没有图的（建出「旧检查点」）；再加曲速泡、再存
+  const w1 = bootWith(fresh());
+  w1.dispatchEvent(new w1.Event('pagehide'));
+  addWarp(w1);
+  w1.dispatchEvent(new w1.Event('pagehide'));
+  const afterAdd = JSON.parse(w1.localStorage.getItem('warchess:match:v1:slot:0')!) as { boards?: Record<string, unknown> };
+  assert.ok(afterAdd.boards?.['warp-bubble'], '加曲速泡 + 落盘后，存档里有曲速泡');
+
+  // ② 新开一页（同一份 localStorage）＝ 刷新 / 热更新之后读档
+  const w2 = bootWith(undefined, '?loadSave=1', (win) => {
+    const saved = JSON.parse(JSON.stringify(afterAdd));
+    win.localStorage.setItem('warchess:match:v1:slot:0', JSON.stringify(saved));
+    win.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {}, names: {} }));
+  });
+  const afterReload = JSON.parse(w2.localStorage.getItem('warchess:match:v1:slot:0')!) as { boards?: Record<string, unknown> };
+  assert.ok(afterReload.boards?.['warp-bubble'], '刷新（重读档）之后曲速泡还在');
+  w2.dispatchEvent(new w2.Event('pagehide'));
+  assert.ok(boardsOf(w2).includes('warp-bubble'), '刷新后的页面再存盘，曲速泡也没丢');
+});
+
 check('地图管理：上帝模式「世界修改」页能增删地图（2026-12-25）', () => {
   /* 用户：「上帝模式加一个功能，在世界修改标签页里面，能够随意增加减少地图」。
    * 规则：
