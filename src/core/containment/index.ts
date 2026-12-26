@@ -166,7 +166,7 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   SPOON_MODULE,
   /* 第 23 只「渡劫者」：能力型——雷/电降到 1+回 10 血+清引雷；引雷叠层、回合结束 10×n² 溅射 */
   TRIBULATION_MODULE,
-  /* 第 24 只「曲速泡」：异空间型（R4 · H 步）——一张 12×12 全丘陵的泡；进传送点复制、离开传送点抹杀 */
+  /* 第 24 只「曲速泡」：异空间型——一张 6×6 全浅流的泡；进传送点复制、离开传送点抹杀 */
   WARP_MODULE,
   /* 第 25 只「死境之门」：异空间型——死境图 + 死境之门/生门（建筑）+ 黑色人影（隐形/夺心脏/巢穴结算） */
   DEATH_GATE_MODULE,
@@ -456,7 +456,7 @@ export const CONTAINMENT: Expansion = {
     '## 渡劫者 <!-- unlock: -->',
     '**渡劫者**（信息深度 201）：受到名字里含「雷」或「电」的来源伤害时（「引雷」爆发那一下也算，它就叫引雷），护盾之后剩下的伤害降到 1 点，并回复 10 点生命、清空引雷（被护盾全吃掉不算）。持有者每回合开始叠 1 层「引雷」；自己回合结束时按层数 n 承受 10×n² 点物理伤害（吃护甲），并溅射半径 n 内所有单位（不分阵营，各吃 10×n² 物理伤害）。 <!-- unlock: -->',
     '## 曲速泡 <!-- unlock: -->',
-    '**曲速泡**（信息深度 9999）：一只 12×12 全丘陵的空间。泡内左下角 4 格是入口，右上角 4 格是出口；进场时地球上也随机 4 格成为入口、随机 4 格成为出口（除城市格以外随机）。 <!-- unlock: -->',
+    '**曲速泡**（信息深度 9999）：一只 6×6、全是浅流的空间（船也能开进来）。泡内左下角 4 格是入口，右上角 4 格是出口；进场时地球上也随机 4 格成为入口、随机 4 格成为出口（除城市格以外随机）。 <!-- unlock: -->',
     '**传送**：单位走上传送点，就会在对面那格造出一个完全相同的复制品（对面格被别的单位占着就不生成）。传送点上是两个一样的单位：**任意一方离开传送点格**，另一方就受到无视护甲的最大生命 101% 伤害。 <!-- unlock: -->',
     '## 死境之门 <!-- unlock: -->',
     '**死境之门**：地球上每隔 30~40 圈会随机出现一扇「死境之门」（同时最多 1 扇）。走到它**相邻格**的任何非「死境之门」席位的单位，会被传进「死境」。死境之门被摧毁时，所有生门都会关闭。 <!-- unlock: -->',
@@ -547,8 +547,7 @@ export function buildUnfieldedCandidates(): Array<{
     for (const t of m.terrainDefs ?? []) if (!t.hidden) addForm('terrain', t.id, t.name, t.traits?.['containment:anomaly'] ?? t.id);
     for (const u of m.units ?? []) addForm('unit', u.id, u.name, u.traits?.['containment:anomaly']);
     for (const it of m.items ?? []) if (!it.hidden) addForm('item', it.id, it.name, it.traits?.['containment:anomaly']);
-    /* 能力型收容物（R4 · E 步）：能力本身就是这只收容物（`ANOMALY_MAIN` 写主形态） */
-    /* 能力型收容物（R4 · E 步）：能力 = 收容物本体。带 `onAbilityEnteredFromOutside` 的模块，
+    /* 能力型收容物：能力 = 收容物本体。带 `onAbilityEnteredFromOutside` 的模块，
      * 它的每条能力就是一只收容物（lucky / spoon …）。 */
     if (m.hooks?.onAbilityEnteredFromOutside) {
       for (const ab of m.abilities ?? []) addForm('ability', ab.id, ab.name, ab.id);

@@ -44,7 +44,7 @@ export interface MarkApi {
   log(owner: PlayerId, text: string, open?: boolean): void;
   /**
    * 直接扣血（不走进攻公式、也不减护甲）。只给"明示无视护甲"的东西用。
-   * `sourceName`：来源名（2026-12-25 R4 E 步 S2）——场名（火海 / 刀山 / 山河敕令）；
+   * `sourceName`：来源名——场名（火海 / 刀山 / 山河敕令）；
    * 不传 = 空名（渡劫者按名字判雷/电时不算）。
    */
   hurt(unit: Unit, amount: number, text: string, opts?: { sourceName?: string }): void;

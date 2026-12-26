@@ -1,5 +1,5 @@
 /**
- * 「收容」包 · **零依赖注入口：能不能打到某个目标**（2026-12-25 R4 / E 步加）。
+ * 「收容」包 · **零依赖注入口：能不能打到某个目标**。
  *
  * 收容包不能 import `rules.ts`（会成环红线），但能力钩子 `canAttackTarget` 需要回答
  * 「这个单位现在打不打得到那个目标」（= 核心 `canStrike`：同图、有武器、射程、层）。
@@ -46,7 +46,7 @@ export function containmentSeesTarget(s: GameState, viewer: Unit, target: Unit):
 /**
  * 核心的**溅射覆盖格**（`heat.ts` 的 `strikeCoverCells`）：以 `hit` 为中心、曼哈顿半径 `radius` 的
  * 菱形格（`line` = 直线溅射时只取那条射线）。渡劫者回合结束那一下"以自己为中心、半径 n 的溅射"
- * 直接复用它，和兵种攻击的溅射画同一张图（2026-12-25 R4 E 步 S5）。
+ * 直接复用它，和兵种攻击的溅射画同一张图。
  *
  * 参数和核心一模一样：`g` 是某一张图的 `{w,h}`（不是 GameState），`attacker` 只用到它的 x/y。
  */

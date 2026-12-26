@@ -113,7 +113,7 @@
 - 巢穴结算：`onTurnEnd` 且 `c.player === '@death-gate'` → `settleNestAtDeathGateTurnEnd`（扫 `state.drops` 里巢穴上的 `item:death-heart` → 删 → 等量 `api.spawn` 黑色人影）。
 - 黑色人影 AI（`death-gate-black-figure`）：有心脏回巢穴放下（变 ground drop）；死境里没心脏 → 朝最近生门走（到了自动传）；地球上 → 捕猎（**过滤掉带心脏缺失的目标**）。
 - 踩到的坑：黑色人影攻击力 66，常一击打死目标 → `onHit` 不触发（`applyOnHitStatus` 要 `target.hp > 0`）→ 改用 `onStrike`（击杀前、带 api、含致死）。
-- 未做 / 留给作者：能力 `infoDepth` 定数（现 0）；黑色人影的圆形美术；生门动作是否占行动（目前走 `unitActions`，由核心 `doUnitAction` 决定是否占行动）；`pickEarthSpot` 只挑可站非城市格。
+- ~~能力 `infoDepth` 定数（现 0）~~ → 已定（见 §六：六条 77、使用心脏 0）；未做 / 留给作者：黑色人影的圆形美术；生门动作是否占行动（目前走 `unitActions`，由核心 `doUnitAction` 决定是否占行动）；`pickEarthSpot` 只挑可站非城市格。
 
 ## 六、2026-12-26 晚 · 信息深度定数 + 两个新裁决时机
 

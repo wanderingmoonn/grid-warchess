@@ -1,8 +1,9 @@
 /**
- * 「死境之门」的能力定义（2026-12-26 用户：机制做成能力，方便以后设信息深度和裁决）。
+ * 「死境之门」的能力定义（机制做成能力，方便以后设信息深度和裁决）。
  *
- * 四条能力（都挂 `infoDepth` = `DEATH_GATE_DEPTH` 占位 0，以后只改 data.ts 一个数）：
- *   · `ABILITY_TAKE_HEART`「夺取心脏」——挂在**黑色人影**身上：`onHit` 命中时
+ * 能力的信息深度：夺取心脏 / 心脏缺失 / 巢穴结算 / 隐形 / 建门 / 传送 = `DEATH_GATE_DEPTH`（77），
+ * 使用心脏 = `HEART_USE_DEPTH`（0）；只改 data.ts 一个数。
+ *   · `ABILITY_TAKE_HEART`「夺取心脏」——挂在**黑色人影**身上：`onStrike` 命中（含致死）时
  *       给自己背包放一颗**心脏**（`addItem`）+ 给目标贴「心脏缺失」10 回合（`putStatus`）；
  *   · `ABILITY_HEART_MISSING`「心脏缺失」——挂在地形/状态侧的标签能力（状态定义在 status.ts，
  *       每回合 200 无视护甲、10 回合）；这里只做能力表里的文字条目；
@@ -10,7 +11,8 @@
  *       （出手后现形，照「无形」的模板）；
  *   · `ABILITY_NEST_SETTLE`「巢穴结算」——挂在**巢穴地形**上的地形能力（`mount: 'terrain'`）：
  *       标签 + 说明；实际结算走扩展钩子 `onTurnEnd`（死境之门席位回合末）。
- *   · `ABILITY_HEART_USE`「使用心脏」——挂在心脏物品上：`onUse` 返回一句“销毁”，物品 consume 自动移出背包。
+ *   · `ABILITY_HEART_USE`「使用心脏」——挂在心脏物品上：`onUse` 返回一句“销毁”，物品 consume 自动移出背包；
+ *   · `ABILITY_MAKE_DOOR`「建门」/`ABILITY_TELEPORT`「传送」——把生成（spawn）和跨图搬运（displace）过信息深度裁决。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import type { GameState, Unit } from '../../types.ts';

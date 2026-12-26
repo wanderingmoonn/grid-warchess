@@ -109,7 +109,7 @@ export interface StatusTickCtx {
    */
   hurtPhysical(amount: number): number;
   /**
-   * 这个状态自己的显示名（2026-12-25 R4 E 步 S2）：状态掉血时核心自动带上「来源名」= 状态名
+   * 这个状态自己的显示名：状态掉血时核心自动带上「来源名」= 状态名
    * （灼烧、中毒、腐烂、衰朽……），渡劫者按「名字里含雷/电」判。不写 = 没名字。
    */
   statusName?: string;

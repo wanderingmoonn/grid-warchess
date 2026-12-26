@@ -14,7 +14,7 @@ import type { AbilityDef } from '../../../abilities.ts';
 export const SUPER_SENSE = 'super-sense';
 
 /**
- * 「超感知」的信息深度（2026-12-26 暂定 100）：
+ * 「超感知」的信息深度（暂定 100）：
  *   · 用来对抗「能力隐形」（`hidden` 钩子，如黑色人影的 77）——`seeHidden` 钩子里
  *     「超感知深度 > 隐形深度」才看得穿。
  *   · 作者原话：超感知和隐形「从设计理念上来讲是相互冲突的」→ 需要信息深度裁决时机。

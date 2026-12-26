@@ -1,7 +1,7 @@
 /**
- * 第 25 只收容物「死境之门」—— **异空间类收容物**（2026-12-26）。
+ * 第 25 只收容物「死境之门」—— **异空间类收容物**。
  *
- * 口径（作者 2026-12-26 定，详见 docs/PLAN-CONTAINMENT-DEATH-GATE-2026-12-26.md）：
+ * 口径（作者定，详见 docs/PLAN-CONTAINMENT-DEATH-GATE-2026-12-26.md）：
  *   · 死境之门 / 生门 / 黑色人影 **三种单位同属一个席位** `@death-gate`（同席 = 同队不互打；
  *     这个席位**占回合**——黑色人影要有自己的回合才能移动、攻击）；
  *   · **死境之门** = 地球上的建筑单位（同时最多 1 扇），每隔随机 30~40 圈生成一扇；
@@ -54,7 +54,7 @@ export const HEART_MISSING_STATUS = 'heart-missing';
 export const HEART_MISSING_DAMAGE = 200;
 export const HEART_MISSING_TURNS = 10;
 
-/* 能力 id —— 机制挂能力上（用户 2026-12-26：做成能力方便以后设信息深度和裁决） */
+/* 能力 id —— 机制挂能力上（做成能力方便以后设信息深度和裁决） */
 export const ABILITY_TAKE_HEART = 'death-gate-take-heart';
 export const ABILITY_HEART_MISSING = 'death-gate-heart-missing';
 export const ABILITY_BLACK_FIGURE_HIDDEN = 'death-gate-black-figure-hidden';
@@ -65,13 +65,13 @@ export const ABILITY_MAKE_DOOR = 'death-gate-make-door';
 export const ABILITY_TELEPORT = 'death-gate-teleport';
 
 /**
- * 几条能力的信息深度（用户 2026-12-26 定）：
+ * 几条能力的信息深度（作者定）：
  *   · 夺取心脏 / 心脏缺失 / 巢穴结算 / 隐形 / 建门 / 传送 = 77；
  *   · 「使用心脏」（销毁心脏）深度 0（就是销毁，不参与裁决）。
  * 只改这里。
  */
 export const DEATH_GATE_DEPTH = 77;
-/** 「使用心脏」的深度（用户 2026-12-26 定 0：就是销毁心脏） */
+/** 「使用心脏」的深度（作者定 0：就是销毁心脏） */
 export const HEART_USE_DEPTH = 0;
 
 /** 死境图的边长（跟地球一样大，留个常量方便调） */
@@ -86,7 +86,7 @@ export const SPAWN_MAX = 8;
 export const DOOR_MIN_ROUNDS = 30;
 export const DOOR_MAX_ROUNDS = 40;
 
-/** 黑色人影数值（作者 2026-12-26：生命 30、护甲 30、移动力 8、视野 9、攻击次数 2、射程 1；攻击力 66） */
+/** 黑色人影数值（生命 30、护甲 30、移动力 8、视野 9、攻击次数 2、射程 1；攻击力 66） */
 export const BLACK_FIGURE_ATK = 66;
 export const BLACK_FIGURE_HP = 30;
 export const BLACK_FIGURE_ARMOR = 30;
