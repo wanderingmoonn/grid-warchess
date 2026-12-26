@@ -8308,14 +8308,6 @@ check('上帝模式加出来的图（曲速泡 / 死境）读档后还在（2026
     d.querySelector<HTMLElement>('[data-act="god-map-add"][data-board-id="warp-bubble"]')!
       .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   };
-  const storageOf = (w: JSDOM['window']): Record<string, string> => {
-    const out: Record<string, string> = {};
-    for (let i = 0; i < w.localStorage.length; i++) {
-      const k = w.localStorage.key(i);
-      if (k) out[k] = w.localStorage.getItem(k)!;
-    }
-    return out;
-  };
   const boardsOf = (w: JSDOM['window']): string[] => {
     for (let i = 0; i < w.localStorage.length; i++) {
       const k = w.localStorage.key(i);
@@ -17511,6 +17503,10 @@ check('地形卡：地形上有能力（TerrainDef.abilities）时，像单位�
   const html = detailCardHtml(input(), true);
   assert.ok(html.includes('data-act="wiki-term"'), '地形卡上要有可点的能力词条（和单位卡一样）');
   assert.ok(html.includes('献祭'), `词条里要有「献祭」：${html.slice(0, 200)}`);
+  // 用户 2026-12-26 报：地形能力词条没有 hovertip（只有 title 属性，悬停不出来）。
+  // 和单位卡一样：宿主 `data-hover-tip` + 里面一份 `.hover-tip` 数据。
+  assert.ok(html.includes('data-hover-tip'), '地形能力词条要挂 hovertip 宿主（悬停出说明）');
+  assert.ok(html.includes('class="hover-tip"'), '地形能力词条里要藏一份 .hover-tip 说明数据');
 });
 
 /*

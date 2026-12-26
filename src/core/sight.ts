@@ -198,6 +198,25 @@ export function terrainBlocksSight(
   const g = boardOf(s, board);
   const oTile = g.tiles[oy * g.w + ox] ?? null;
   const oh = (oTile ? terrainHeightOf(surfaceTerrain(oTile) ?? 'plain') : 0) + observerHeightDelta;
+  /* 周期边界（无限空间）：视线按「从对面绕过来」的短向量算（tx-ox 绕一圈）。 */
+  if ((g as { wrap?: boolean }).wrap === true) {
+    const wdx = wrapDelta(tx - ox, g.w);
+    const wdy = wrapDelta(ty - oy, g.h);
+    if (wdx === 0 && wdy === 0) return false;
+    const line = visionLineCells(0, 0, wdx, wdy);
+    for (let i = 1; i < line.length - 1; i++) {
+      const { x: lx, y: ly } = line[i]!;
+      const x = mod(ox + lx, g.w);
+      const y = mod(oy + ly, g.h);
+      const tile = g.tiles[y * g.w + x];
+      if (!tile) continue;
+      if (tile.cityId) continue;
+      const terrainH = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
+      if (terrainH >= oh) return true;
+      if (blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
+    }
+    return false;
+  }
   const line = visionLineCells(ox, oy, tx, ty);
   for (let i = 1; i < line.length - 1; i++) {
     const { x, y } = line[i]!;
@@ -209,6 +228,19 @@ export function terrainBlocksSight(
     if (terrainH + 1 > oh && blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
   }
   return false;
+}
+
+/** 周期边界用：把坐标差折回 [-size/2, size/2]（走哪边近就哪边） */
+function wrapDelta(d: number, size: number): number {
+  if (size <= 0) return d;
+  const m = ((d % size) + size) % size;
+  return m > size / 2 ? m - size : m;
+}
+
+/** 周期边界用：取模（任意整数 → [0, size)） */
+function mod(v: number, size: number): number {
+  if (size <= 0) return v;
+  return ((v % size) + size) % size;
 }
 
 /** 曼哈顿圆（和 `query.ts` 的 `inVisionRange` 是同一个判据） */

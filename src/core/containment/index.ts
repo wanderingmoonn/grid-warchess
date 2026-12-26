@@ -62,6 +62,7 @@ import { TRIBULATION_MODULE, TRIBULATION_HOOKS } from './tribulation/index.ts';
 import { TRIBULATION_STATUS_DEF } from './tribulation/status.ts';
 import { WARP_HOOKS, WARP_MODULE } from './warp-bubble/index.ts';
 import { DEATH_GATE_HOOKS, DEATH_GATE_MODULE, HEART_MISSING_STATUS_DEF } from './death-gate/index.ts';
+import { INFINITE_HOOKS, INFINITE_MODULE } from './infinite-space/index.ts';
 import { registerMindPullSource } from './common/mind-pull.ts';
 import { classTierBypass } from './common/class-tier-bypass.ts';
 
@@ -170,6 +171,8 @@ export const CONTAINMENT_MODULES: ContainmentModule[] = [
   WARP_MODULE,
   /* 第 25 只「死境之门」：异空间型——死境图 + 死境之门/生门（建筑）+ 黑色人影（隐形/夺心脏/巢穴结算） */
   DEATH_GATE_MODULE,
+  /* 第 26 只「无限空间」：异空间型——和地球一样大的周期边界空间；吞人 + 视野外刷新 + 出口 */
+  INFINITE_MODULE,
 ];
 
 /**
@@ -221,7 +224,7 @@ export const CONTAINMENT: Expansion = {
      * 以前用对象展开 `{...A, ...B}`：同名会被后一个覆盖（雕像的凝视 modifyMove 被
      * 不灭孽蜥的 modifyMove 顶掉过）。mergeHooks() 之后加新收容物不用再管冲突。
      */
-    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS, SPOON_HOOKS, TRIBULATION_HOOKS, WARP_HOOKS, DEATH_GATE_HOOKS]),
+    ...mergeHooks([STATUE_MODULE.hooks, WAX_MODULE.hooks, ELDER_MODULE.hooks, LIZARD_MODULE.hooks, CHICKEN_MODULE.hooks, SLENDER_MODULE.hooks, EEL_MODULE.hooks, SPIRAL_ROAD_HOOKS, SACRIFICE_POOL_HOOKS, CONTAINMENT_PLACEMENT_HOOKS, CANDY_MODULE.hooks, MASK_MODULE_HOOKS, TOASTER_MODULE.hooks, POWER_ARMOR_HOOKS, REALITY_ANCHOR_MODULE.hooks, BOUNCY_BALL_HOOKS, DOSSIER_MODULE.hooks, LUCKY_HOOKS, SPOON_HOOKS, TRIBULATION_HOOKS, WARP_HOOKS, DEATH_GATE_HOOKS, INFINITE_HOOKS]),
     /*
      * ⚠️ 多个收容物都有 `onTurnStart`（雕像：粉末雨结算；蜡像：增殖）——对象展开会把
      * 前一个覆盖掉（踩过：蜡像的 onTurnStart 把粉末雨的顶没了）。这里显式串起来：
@@ -463,6 +466,11 @@ export const CONTAINMENT: Expansion = {
     '**死境**：一片由平原和高山组成的空间，中央 3×3 是「巢穴」（黑色，其余同平原）。死境里有 4~8 扇「生门」：走到生门相邻格的「死境之门」席位单位会传回地球的死境之门旁；其他单位站在生门旁时，可以在「动作」里选择「传送」或「关闭生门」。所有生门都关闭时，死境之门也随之消失。 <!-- unlock: -->',
     '**黑色人影**：死境里的衍生物，常态隐形、出手后现形。攻击命中时会夺取对方的**心脏**（放进自己背包），被命中的单位获得「心脏缺失」（每回合受到 200 点无视护甲伤害，持续 10 回合）——黑色人影不会主动攻击带「心脏缺失」的单位。带着心脏回到巢穴放下：在「死境之门」席位的回合末，巢穴里的心脏会被消耗并化作等量的黑色人影。死境里一只黑色人影都不剩时，会随机位置补生一只。 <!-- unlock: -->',
     '**心脏**：可以被玩家捡走，拾取后「使用」即销毁（没有其他效果）。 <!-- unlock: -->',
+    '## 无限空间 <!-- unlock: -->',
+    '**无限空间**：一张和地球一样大的空间，边界是周期性的——走出边界会从对面回来（走、视线、射程都绕）。 <!-- unlock: -->',
+    '**吞人**：每个圈开始时有 1/10 概率吞人——随机吞一个地球上的非建筑单位（不分阵营），落进空间里一个它能站立的随机格。 <!-- unlock: -->',
+    '**地形刷新**：每 turn 末，空间里所有阵营视野之外的格子随机换成地球此刻存在的非城市地形（视野外地形不稳定）；视野里的格子不动。 <!-- unlock: -->',
+    '**出口**：空间里只有一个出口（一种特殊地形）。踩上去会被随机传送到地球上可站立的格；刷新后如果出口没了，会在视野外随机一格重新放一个。 <!-- unlock: -->',
     '## 资料卷 <!-- unlock: -->',
     '**翻阅**：持有资料卷的单位每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。 <!-- unlock: -->',
   ],
@@ -530,6 +538,7 @@ export function buildUnfieldedCandidates(): Array<{
     'tribulation': { kind: 'ability', id: 'tribulation' },        // 能力型
     'warp-bubble': { kind: 'space', id: 'warp-bubble' },          // 异空间型：曲速泡（这张图就是收容物本体）
     'death-gate': { kind: 'space', id: 'death-gate' },            // 异空间型：死境之门（死境图就是收容物本体）
+    'infinite-space': { kind: 'space', id: 'infinite-space' },    // 异空间型：无限空间（空间图就是收容物本体）
   };
   const addForm = (kind: ExternalKind, id: string, name: string, anomaly?: unknown) => {
     const key = typeof anomaly === 'string' && anomaly.length > 0 ? anomaly : id;

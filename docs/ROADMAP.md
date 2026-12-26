@@ -45,9 +45,12 @@
       │  R4 H 异空间类收容物 **第二只「死境之门」已落地**（2026-12-26，A~K 全完成）：三单位同席位 @death-gate + 巢穴地形 + 心脏/心脏缺失 + 黑色人影 AI + 摧毁联动
       │    · 方案与进度表：docs/PLAN-CONTAINMENT-DEATH-GATE-2026-12-26.md（§五 落地情况）
       │    · 代码：src/core/containment/death-gate/ · 测试：scripts/tests/packs/death-gate.test.ts（13 项）
-      │    · 下一步（新窗口）：实机验收死境之门；**然后讨论「无限空间」方案**（要点见下一行）
-      │  R4 H 异空间类收容物 **第三只「无限空间」待办（只讨论、未动代码）** → docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md §十
-      │    · 要动核心寻路（周期边界）；排在死境之门后面 → **2026-12-26 晚死境之门已落地，现在轮到它（下一步=讨论方案）**
+      │    · 下一步（新窗口）：实机验收死境之门（无限空间的方案已定，见下一行）
+      │  R4 H 异空间类收容物 **第三只「无限空间」已落地（2026-12-26，A~G 全完成）**：和地球一样大的周期边界空间 + 吞人 + 视野外地形刷新 + 出口；四条能力深度 93
+      │    · 方案与进度表：docs/PLAN-CONTAINMENT-INFINITE-SPACE-2026-12-26.md（§五 落地情况）
+      │    · 代码：src/core/containment/infinite-space/ · 测试：scripts/tests/packs/infinite-space.test.ts（11 项）
+      │    · 核心改动：Board.wrap 字段 + searchMovement/visibleTilesOn/terrainBlocksSight/canStrike 绕圈
+      │    · 下一步：拿掉旧「待讨论」标记；实机验收无限空间（周期边界的射程/溅射/AI 还没接全）
       │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │

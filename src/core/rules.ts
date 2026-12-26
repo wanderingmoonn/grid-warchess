@@ -121,6 +121,7 @@ import { injectKillGate } from './containment/common/kill-hook.ts';
 import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindApplied } from './containment/common/mind-hook.ts';
 import { injectMindAction } from './containment/common/mind-action-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
+import { injectVisibleTilesOn } from './containment/common/space-vision-hook.ts';
 import { registerContainmentCanStrike, registerContainmentSeesTarget, registerContainmentStrikeCover } from './containment/common/strike-hook.ts';
 import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
@@ -2940,6 +2941,8 @@ injectKillGate((c) => killGateInner(c.state, c.victim, c.killer, c.killerAbility
 injectMindGate((c) => mindGateInner(c.state, c.target, c.source, c.sourceAbility));
 injectMindAction((s, action, mind) => applyMindAction(s, action, mind));
 injectMindAppliedNotifier((c) => fireMindApplied(c.state, c.target, c.source, c.sourceAbility));
+/* 无限空间（视野外刷新）：收容包要「某阵营在某张图上的可见格」并集，同样不能 import rules */
+injectVisibleTilesOn((s, p, id) => visibleTilesOn(s, p as PlayerId, id));
 
 /** 心智扭曲真的生效了：通知目标身上挂着 `onMindApplied` 的能力（心灵坚壁翻倍） */
 function fireMindApplied(
@@ -4742,6 +4745,18 @@ export function reachableTiles(s: GameState, unit: Unit): Map<number, number> {
  * 预算来自 `movePower(s, unit)`，所以 `unit` 必须是**真实的单位对象**
  * （它要读类型、位置、状态、能力）。建图时要给每个格造一个临时单位。
  */
+
+/** 周期边界（无限空间）：把坐标按图宽高绕回界内 */
+function wrapCoord(v: number, size: number): number {
+  if (size <= 0) return v;
+  return ((v % size) + size) % size;
+}
+/** 同上（同义，visibleTilesOn 里用） */
+function wrapMod(v: number, size: number): number {
+  if (size <= 0) return v;
+  return ((v % size) + size) % size;
+}
+
 export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number>): Map<number, number> {
   if (unit.stranded) return new Map();
   /*
@@ -4890,8 +4905,11 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
 
     const { x, y } = xyOn(s0, board, cur.i);
     for (const [dx, dy] of DIRS) {
-      const nx = x + dx;
-      const ny = y + dy;
+      /* 周期边界（无限空间，infoDepth 93「无限回廊」）：越界的邻格从对面回来。
+       * 核心只在 `board.wrap === true` 的图上这样绕（别的图不绕）。 */
+      const wrap = (grid as { wrap?: boolean }).wrap === true;
+      const nx = wrap ? wrapCoord(x + dx, grid.w) : x + dx;
+      const ny = wrap ? wrapCoord(y + dy, grid.h) : y + dy;
       if (!inBoundsOn(s0, board, nx, ny)) continue;
       // 地形与城市：四格全过（n=1 时就是原来那一格）。
       // 飞行只放行"水面"这一种阻挡：敌方城市、高山、越界照旧拦住。
@@ -5154,11 +5172,41 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit, opts?: { i
   const range = effectiveRangeAgainst(s, attacker, tileUnder(s, target), { x: target.x, y: target.y });
   // 地面打空中要多算一格（见 strikeDistance）；同格判定仍然看"真实相对位置"，
   // 否则"空中压着地面"这个免费的第一刀会被 +1 顺手吃掉
-  const real = distBetweenUnits(s, attacker, target);
-  const d = strikeDistance(s, attacker, target);
+  const wrapBoard = (boardOf(s, boardIdOf(attacker)) as { wrap?: boolean }).wrap === true;
+  const real = wrapBoard ? wrapDist(s, attacker, target) : distBetweenUnits(s, attacker, target);
+  const d = wrapBoard ? wrapStrikeDistance(s, attacker, target) : strikeDistance(s, attacker, target);
   if (d > range) return false;
   if (real === 0) return unitLayer(s, attacker) !== unitLayer(s, target);
   return true;
+}
+
+/** 周期边界（无限空间）：两个单位「绕圈后」的最近边距离（替代 distBetweenUnits） */
+function wrapDist(s: GameState, a: Unit, b: Unit): number {
+  if (boardIdOf(a) !== boardIdOf(b)) return Infinity;
+  const g = boardOf(s, boardIdOf(a));
+  const na = footprintOf(s, a);
+  const nb = footprintOf(s, b);
+  const ax2 = a.x + na - 1;
+  const ay2 = a.y + na - 1;
+  const bx2 = b.x + nb - 1;
+  const by2 = b.y + nb - 1;
+  const dx = Math.max(0, Math.max(b.x - ax2, a.x - bx2));
+  const dy = Math.max(0, Math.max(b.y - ay2, a.y - by2));
+  return wrapDelta(dx, g.w) + wrapDelta(dy, g.h);
+}
+
+/** 周期边界（无限空间）：strikeDistance 的绕圈版 */
+function wrapStrikeDistance(s: GameState, attacker: Unit, defender: Unit): number {
+  const d = wrapDist(s, attacker, defender);
+  if (!isAirborne(s, attacker) && isAirborne(s, defender)) return d + 1;
+  return d;
+}
+
+/** 周期边界用：把坐标差折回 [-size/2, size/2] */
+function wrapDelta(d: number, size: number): number {
+  if (size <= 0) return d;
+  const m = ((d % size) + size) % size;
+  return m > size / 2 ? m - size : m;
 }
 
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
@@ -11964,11 +12012,12 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
     const obsDelta = unit !== undefined
       ? unitHeightOf(s, unit) - terrainHeightOf(surfaceTerrain(tileAtOn(s, b, cx, cy)) ?? 'plain')
       : 0;
+    const wrapVis = (board as { wrap?: boolean }).wrap === true;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (!inVisionRange(dx, dy, r)) continue;
-        const x = cx + dx;
-        const y = cy + dy;
+        const x = wrapVis ? wrapMod(cx + dx, board.w) : cx + dx;
+        const y = wrapVis ? wrapMod(cy + dy, board.h) : cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
         const index = y * board.w + x;
         if (out.has(index)) continue;

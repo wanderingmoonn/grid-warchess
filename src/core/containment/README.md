@@ -81,7 +81,7 @@ data.ts / abilities.ts（能力定义：机制写这里，并填 infoDepth）
 | 物品型 | `items`（`slot:'anomaly'`、`owner:'containment'`） | 物品写 `ability` 指到自己的**能力**；物品向钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`（见 §5） |
 | 世界规则型 | `subRules` 子条目（`containment/<名字>/rule.ts` 导出 `Expansion`）+ 它的 `hooks` | 已做完 4 条（半衰期 / 破晓之时 / 常态 / 死亡终结）；加进 `proving-rule.ts` 的 `CONTAINMENT_SUB_RULES`；见 `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md` |
 | 能力型 | `abilities` + `hooks`（`units: []`）+ `hooks.onAbilityEnteredFromOutside` 认领进场 | 已跑通（R4 E 行）：幸运儿 `lucky/`、勺子 `spoon/`（2026-12-25）——两条规矩：① `onAbilityEnteredFromOutside` 必须返回 `true`（认领这次纳入，否则核心走「默认落地」兜底）；② 模块里带这个钩子时，`buildUnfieldedCandidates` 会把它 `abilities` 里的每条能力自动登记成一只收容物（主形态 `ANOMALY_MAIN[能力id] = {kind:'ability', id}`） |
-| 异空间型 | `spaces`（`SpaceDef`：一张新棋盘）+ `hooks.onSpaceEnteredFromOutside` 认领进场 | 已跑通：曲速泡 `warp-bubble/`、死境之门 `death-gate/`（2026-12-25~26）——**建图 = 进场**；模块里带 `onSpaceEnteredFromOutside` 时，`buildUnfieldedCandidates` 把它 `spaces` 里的每张图登记成一只收容物（主形态 `ANOMALY_MAIN[space.id] = {kind:'space', id}`，登记在 `ANOMALY_MAIN`）；地图列表那格图标字是「空」；`BoardKind` 是 `'space'`（老存档 `'shadow'` 在 `save-migrate.ts` v19 自动改）。跨图搬运一律过 `askDisplaceGate`（空间抗性 / 现实稳定锚才挡得住）。懒创建图建好后要清视图缓存（`cachedView = null`），否则实机看到的是地球地形副本。 |
+| 异空间型 | `spaces`（`SpaceDef`：一张新棋盘）+ `hooks.onSpaceEnteredFromOutside` 认领进场 | 已跑通：曲速泡 `warp-bubble/`、死境之门 `death-gate/`、无限空间 `infinite-space/`（2026-12-25~26）——正另外注意：**周期边界**用 `Board.wrap: true` 字段（核心按它绕：走/视线/射程）——**建图 = 进场**；模块里带 `onSpaceEnteredFromOutside` 时，`buildUnfieldedCandidates` 把它 `spaces` 里的每张图登记成一只收容物（主形态 `ANOMALY_MAIN[space.id] = {kind:'space', id}`，登记在 `ANOMALY_MAIN`）；地图列表那格图标字是「空」；`BoardKind` 是 `'space'`（老存档 `'shadow'` 在 `save-migrate.ts` v19 自动改）。跨图搬运一律过 `askDisplaceGate`（空间抗性 / 现实稳定锚才挡得住）。懒创建图建好后要清视图缓存（`cachedView = null`），否则实机看到的是地球地形副本。 |
 
 ### 第 1 步：建文件夹（一物一文件夹）
 
@@ -245,7 +245,7 @@ export const SOME_ITEM: ItemDef = {
 - 兵种定义上**已经没有**写死的机制字段（`passThrough` / `amphibious` / `leapTerrain` 等都挪到能力上了）；
 - 地形型两部（螺旋路 / 献祭池）的能力挂了 `terrainHooks`，但跨格钩子仍在模块级 `hooks`（见 §5）。
 - 物品能力化：`ItemDef.ability` + 能力钩子 `onEquip`/`onUnequip`/`onUse`/`canUse`；收容包 4 件 + 修真 3 颗丹药已迁；详见 `docs/PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`。
-- **收容物现状（2026-12-26）**：单位型 7 只（雕像 / 增殖蜡像 / 恐怖老人 / 不灭孽蜥 / 鸡人 / 瘦长鬼影 / 巨型海鳗）+ 地形型 2 只（螺旋路 / 献祭池）+ 物品型 9 只（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷；现实稳定锚也有建筑/可移动形态的兵种）+ 世界规则型 4 只（半衰期 / 破晓之时 / 常态 / 死亡终结）+ 能力型 3 只（幸运儿 / 勺子 / 渡劫者）+ 异空间型 2 只（曲速泡 `warp-bubble/` / 死境之门 `death-gate/`）；三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）**已清理**（R4 F 步，2026-12-25）。
+- **收容物现状（2026-12-26）**：单位型 7 只（雕像 / 增殖蜡像 / 恐怖老人 / 不灭孽蜥 / 鸡人 / 瘦长鬼影 / 巨型海鳗）+ 地形型 2 只（螺旋路 / 献祭池）+ 物品型 9 只（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷；现实稳定锚也有建筑/可移动形态的兵种）+ 世界规则型 4 只（半衰期 / 破晓之时 / 常态 / 死亡终结）+ 能力型 3 只（幸运儿 / 勺子 / 渡劫者）+ 异空间型 3 只（曲速泡 `warp-bubble/` / 死境之门 `death-gate/` / 无限空间 `infinite-space/`）；三条验收探针（`silt-probe` / `probe-rule` / `probe-item`）**已清理**（R4 F 步，2026-12-25）。
 - **第二批（已实现，2026-12-23）**：烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷，设计+落地记录 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`。
 - **世界规则型（2026-12-24~25）**：半衰期 / 破晓之时 / 常态 / 死亡终结 → `docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`。
 - **现实稳定锚（2026-12-25 用户定）**：不带自己的阵营（不写 `seat`）；进场时归「离它最近的非收容物阵营的单位或城市」那一方（`reality-anchor/placement.ts` 的 `anchorOwnerNearest` / `settleAnchorOwner`，在 `onUnitSpawned` 里调）。

@@ -2403,10 +2403,12 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       const terrainAbilityChips = (TERRAIN_DEFS[terrain]?.abilities ?? [])
         .map((id) => abilityById(id))
         .filter((a): a is NonNullable<typeof a> => Boolean(a))
-        .map(
-          (a) =>
-            `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(a.summary || a.name)}（点击查百科）">${escapeHtml(a.name)}</button>`,
-        )
+        .map((a) => {
+          /* 和单位卡的能力 chip 一样挂 hovertip（悬停即出说明；点击仍查百科）——
+           * 原来只写了 title 属性，悬停不出来（用户 2026-12-26 报）。 */
+          const tip = `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(a.name)}</b></span><span class="tip-row tip-abil">${escapeHtml(a.summary || a.name)}</span></span>`;
+          return `<span class="unit-ab-tip-host" data-hover-tip><button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}">${escapeHtml(a.name)}</button>${tip}</span>`;
+        })
         .join('');
       const terrainAbilityBlock = terrainAbilityChips ? `<div class="unit-ab-chips">${terrainAbilityChips}</div>` : '';
       /*
