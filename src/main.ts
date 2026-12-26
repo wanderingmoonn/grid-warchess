@@ -93,7 +93,7 @@ import { UNIT_TYPES } from './core/config.ts';
 import type { LevelDef } from './core/level.ts';
 import { playerView, viewOnBoard } from './core/fog.ts';
 import { projectBoardOverlays } from './ui/board-overlays.ts';
-import { createBoardTactics } from './ui/board-tactics.ts';
+import { createBoardTactics, readyUnits } from './ui/board-tactics.ts';
 import { clearBoardTargeting, createBoardOperation } from './ui/board-operation.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
@@ -120,9 +120,7 @@ import {
   hasQuit,
   incomeOf,
   unitLayer,
-  isArmed,
   isEliminated,
-  movePower,
   orderDirectiveOf,
   ordersOf,
   orderSitesOf,
@@ -133,7 +131,6 @@ import {
   siegeTargets,
   terrainWalkable,
   unloadSiteIndices,
-  underConstruction,
   unitsAtOn,
   unitsOf,
   upgradeCostOf,
@@ -2118,6 +2115,7 @@ function render(): void {
   lastStrikerId = null;
 
   const boardUi: BoardUi = {
+    boardZoom: boardViewport.zoom,
     selectedId: selectedUnitId(),
     reach,
     targets,
@@ -5523,11 +5521,7 @@ function handleAction(act: string, el: HTMLElement): void {
        */
       const side = me();
       if (!side) return;
-      const ready = unitsOf(state, side).filter((u) => {
-        const def = state.unitTypes[u.type];
-        if (!def || def.category === 'building' || underConstruction(u)) return false;
-        return (canMove(u) && movePower(state, u) > 0) || (canAttack(u) && isArmed(state, u));
-      });
+      const ready = readyUnits(state, side);
       if (ready.length === 0) return;
       const onBoard = ready.filter((u) => boardIdOf(u) === activeBoardId);
       const pool = onBoard.length > 0 ? onBoard : ready;

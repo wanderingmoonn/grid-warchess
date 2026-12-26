@@ -1,3 +1,4 @@
+import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
@@ -842,13 +843,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   if (undo.disabled === canUndo) undo.disabled = !canUndo;
   if (readyBtn && readyText) {
     const myTurnNow = s.current === me && !s.winner;
-    const readyCount = myTurnNow
-      ? unitsOf(s, me).filter((u) => {
-          const def = s.unitTypes[u.type];
-          if (!def || def.category === 'building' || underConstruction(u)) return false;
-          return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
-        }).length
-      : 0;
+    const readyCount = myTurnNow ? readyUnits(s, me).length : 0;
     readyBtn.hidden = readyCount <= 0;
     const txt = `${readyCount} 可动`;
     if (readyText.textContent !== txt) readyText.textContent = txt;
@@ -1158,13 +1153,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                }
              </button>`
           : (() => {
-              const readyLeft = myTurn && !spectator && !s.winner
-                ? unitsOf(s, me).filter((u) => {
-                    const d = s.unitTypes[u.type];
-                    if (!d || d.category === 'building' || underConstruction(u)) return false;
-                    return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
-                  }).length
-                : 0;
+              const readyLeft = myTurn && !spectator && !s.winner ? readyUnits(s, me).length : 0;
               return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
                <span>${
                  myTurn

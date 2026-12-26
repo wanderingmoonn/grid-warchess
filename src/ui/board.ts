@@ -11,6 +11,8 @@ import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface BoardUi {
+  /** 适应窗口时为 1，未提供的独立渲染沿用完整画布。 */
+  boardZoom?: number;
   selectedId: string | null;
   /** 可达格索引 */
   reach: number[];
@@ -393,7 +395,7 @@ export function renderActiveBoard(
       const canvas = board.ownerDocument.createElement('canvas');
       canvas.className = 'angled-board';
       canvas.setAttribute('aria-hidden', 'true');
-      const created = angledFactory(canvas);
+      const created = angledFactory(canvas, { progressive: true });
       if (created) {
         renderer = created;
         angledBoards.set(board, created);

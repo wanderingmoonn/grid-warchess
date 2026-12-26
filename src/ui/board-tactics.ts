@@ -1,7 +1,23 @@
 import { boardIdOf, boardOf } from '../core/board.ts';
 import type { ResourceCost } from '../core/resources.ts';
-import { canMove, reachableTiles, threatTiles, unitYieldAt } from '../core/rules.ts';
-import type { BoardId, GameState, Unit } from '../core/types.ts';
+import { enterMemoScope, exitMemoScope } from '../core/memo.ts';
+import { canAttack, canMove, isArmed, movePower, reachableTiles, threatTiles, underConstruction, unitsOf, unitYieldAt } from '../core/rules.ts';
+import type { BoardId, GameState, PlayerId, Unit } from '../core/types.ts';
+
+/** 顶栏、回合按钮、轮巡共用同一规则。各用调用方的局面，不能跨席位或跨迷雾复用。 */
+export function readyUnits(s: GameState, side: PlayerId): Unit[] {
+  // 仅在这次同步、只读的查询内复用光环。多数战斗单位仍能攻击，无需再扫描全场计算移动力。
+  enterMemoScope();
+  try {
+    return unitsOf(s, side).filter(u => {
+      const def = s.unitTypes[u.type];
+      if (!def || def.category === 'building' || underConstruction(u)) return false;
+      return (canAttack(u) && isArmed(s, u)) || (canMove(u) && movePower(s, u) > 0);
+    });
+  } finally {
+    exitMemoScope();
+  }
+}
 
 function deriveTactics(state: GameState, unit: Unit, board: BoardId) {
   const movement = canMove(unit) ? reachableTiles(state, unit) : new Map<number, number>();

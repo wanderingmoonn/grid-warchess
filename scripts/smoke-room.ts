@@ -15,8 +15,9 @@ const parent = realpathSync(tmpdir());
 const folder = mkdtempSync(join(parent, 'warchess-room-test-'));
 const previousFolder = process.env.WARCHESS_DATA;
 process.env.WARCHESS_DATA = folder;
-const { handle } = await import(new URL('../server/api.mjs', import.meta.url).href) as {
+const { handle, startSweeper } = await import(new URL('../server/api.mjs', import.meta.url).href) as {
   handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  startSweeper: () => ReturnType<typeof setInterval>;
 };
 const server = createServer((req, res) => void handle(req, res));
 await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -377,6 +378,53 @@ try {
     const fallback = await post<RoomSnapshot>(route + '/action', { token: tokenA, revision: back.revision, action: step, base: base.viewId });
     assert.ok(fallback.state && !('changes' in fallback), '基线过期时自动回整盘，仍只结算一次');
     assert.equal(fallback.revision, back.revision + 1);
+
+    // 不论时间戳、协议及文件状态如何，过期清理都不能凭年龄删除棋局或聊天。
+    const old = '2000-01-01T00:00:00.000Z';
+    const roomFile = join(folder, 'rooms', base.code + '.json');
+    const legacy = join(folder, 'rooms', 'OLD001.json');
+    const malformed = join(folder, 'rooms', 'OLD002.json');
+    const broken = join(folder, 'rooms', 'OLD003.json');
+    const chat = join(folder, 'chat', 'OLD001.jsonl');
+    const original = readFileSync(roomFile, 'utf8');
+    assert.ok(original.includes(fallback.updatedAt));
+    writeFileSync(roomFile, original.replaceAll(fallback.updatedAt, old));
+    writeFileSync(legacy, JSON.stringify({ code: 'OLD001', updated_at: old, state: { turn: 1 } }));
+    writeFileSync(malformed, JSON.stringify({ code: 'OLD002', updated_at: 'invalid' }));
+    writeFileSync(broken, '{"state":');
+    writeFileSync(chat, '{"id":1,"body":"旧记录"}\n');
+    const files = [roomFile, legacy, malformed, broken, chat, join(folder, 'chat', open.snapshot.code + '.jsonl')];
+    const before = files.map(file => readFileSync(file));
+    const stale = join(folder, 'presence', 'OLD001-stale.json');
+    const fresh = join(folder, 'presence', 'OLD001-fresh.json');
+    const invalid = join(folder, 'presence', 'OLD001-invalid.json');
+    writeFileSync(invalid, JSON.stringify({ seen_at: { toString: 'invalid' } }));
+    writeFileSync(stale, JSON.stringify({ seen_at: old }));
+    const now = Date.now;
+    const later = now() + 2 * 24 * 3600 * 1000;
+    writeFileSync(fresh, JSON.stringify({ seen_at_ms: later }));
+    const ttl = process.env.WARCHESS_ROOM_TTL_DAYS;
+    try {
+      // 在同步的首轮清理中模拟两天后，不依赖真实等待或系统时钟精度。
+      process.env.WARCHESS_ROOM_TTL_DAYS = '1';
+      Date.now = () => later;
+      clearInterval(startSweeper());
+      process.env.WARCHESS_ROOM_TTL_DAYS = 'invalid';
+      clearInterval(startSweeper());
+    } finally {
+      Date.now = now;
+      if (ttl === undefined) delete process.env.WARCHESS_ROOM_TTL_DAYS;
+      else process.env.WARCHESS_ROOM_TTL_DAYS = ttl;
+    }
+    assert.ok(!fs.existsSync(stale) && fs.existsSync(fresh), '只清除过期的在线心跳');
+    assert.ok(fs.existsSync(invalid), '不能判定过期的记录不得误清或中断本轮清理');
+    assert.deepEqual(files.map(file => readFileSync(file)), before);
+    assert.deepEqual(await post(openRoom + '/chat', { afterId: 145 }), [appended]);
+    const recovered = await post<RoomSnapshot>(route + '/undo', {
+      token: tokenA, revision: fallback.revision, base: fallback.viewId,
+    });
+    assert.ok(recovered.state && !('changes' in recovered), '缓存过期后，原席位仍可撤回并收到完整视野');
+    assert.deepEqual(recovered.state, base.state);
   }
 
   // 2026-12-21 用户：**带雾房间走一步（新看见格子）之后也能撤回**——

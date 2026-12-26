@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
 import { aiNextAction, aiActiveMood, aiActionKey, DEFAULT_BUDGET, AI_MAX_STEPS } from '../src/core/ai.ts';
@@ -37,7 +37,8 @@ async function loadBaseline(file: string): Promise<any> {
   const tmp = path.resolve(rootDir, 'scripts', file.replace(/\.ts$/, `.load-${process.pid}-${Math.random().toString(36).slice(2)}.ts`));
   fs.writeFileSync(tmp, patched);
   try {
-    return await import(tmp);
+    // Windows 盘符不能直接作为 ESM 模块地址。
+    return await import(pathToFileURL(tmp).href);
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* 临时文件删不掉无妨 */ }
   }
