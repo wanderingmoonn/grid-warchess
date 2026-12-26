@@ -89,7 +89,7 @@ export const ITEMS: Record<string, ItemDef> = {
   war_bow: { id: 'war_bow', name: '战弓', kind: 'weapon', quality: 2, atk: 4, atkPct: 12, range: 1 },
   halberd: { id: 'halberd', name: '钩镰戟', kind: 'weapon', quality: 2, atk: 6, atkPct: 15, armor: 2 },
   musket: { id: 'musket', name: '线膛枪', kind: 'weapon', quality: 3, atk: 9, atkPct: 20, range: 1 },
-  lance: { id: 'lance', name: '骑枪', kind: 'weapon', quality: 3, atk: 10, atkPct: 26, maxHp: 16 },
+  lance_gear: { id: 'lance_gear', name: '骑枪', kind: 'weapon', quality: 3, atk: 10, atkPct: 26, maxHp: 16 },
   carbine: { id: 'carbine', name: '连发卡宾', kind: 'weapon', quality: 4, atk: 14, atkPct: 28, range: 1, vision: 1 },
   howitzer_sight: { id: 'howitzer_sight', name: '榴弹炮栓', kind: 'weapon', quality: 4, atk: 18, atkPct: 36, armor: 3 },
   rail_barrel: { id: 'rail_barrel', name: '精工主炮管', kind: 'weapon', quality: 5, atk: 22, atkPct: 40, range: 1, armor: 5 },
@@ -105,7 +105,7 @@ export const ITEMS: Record<string, ItemDef> = {
   plate: { id: 'plate', name: '板甲', kind: 'armor', quality: 3, armor: 7, maxHp: 14, maxHpPct: 24 },
   brigandine: { id: 'brigandine', name: '镶铁轻甲', kind: 'armor', quality: 3, armor: 5, maxHp: 14, maxHpPct: 20, vision: 1 },
   cuirass: { id: 'cuirass', name: '胸甲', kind: 'armor', quality: 3, armor: 6, armorPct: 15, atkPct: 14, maxHp: 18 },
-  composite: { id: 'composite', name: '复合装甲', kind: 'armor', quality: 4, armor: 10, armorPct: 22, maxHp: 32, maxHpPct: 30 },
+  composite_gear: { id: 'composite_gear', name: '复合装甲', kind: 'armor', quality: 4, armor: 10, armorPct: 22, maxHp: 32, maxHpPct: 30 },
   reactive_plate: { id: 'reactive_plate', name: '反应装甲', kind: 'armor', quality: 4, armor: 11, armorPct: 25, atkPct: 20, maxHp: 28, maxHpPct: 22 },
   aegis_plate: { id: 'aegis_plate', name: '统帅圣盾甲', kind: 'armor', quality: 5, armor: 14, armorPct: 30, maxHp: 50, maxHpPct: 38, vision: 1 },
   titan_bulwark: { id: 'titan_bulwark', name: '泰坦壁垒甲', kind: 'armor', quality: 5, armor: 18, armorPct: 38, maxHp: 65, maxHpPct: 45 },
@@ -206,7 +206,7 @@ export const ITEM_PRICE: Record<string, number> = {
   // 武器
   sword: 40, hand_axe: 45, sling: 45,
   spear: 90, war_bow: 115, halberd: 110,
-  musket: 200, lance: 190,
+  musket: 200, lance_gear: 190,
   carbine: 340, howitzer_sight: 360,
   rail_barrel: 540, sovereign_blade: 580,
   spirit_sword: 380, arcane_focus: 390,
@@ -214,7 +214,7 @@ export const ITEM_PRICE: Record<string, number> = {
   leather: 60, buckler: 55, padded_coat: 55,
   mail: 160, tower_shield: 165,
   plate: 320, brigandine: 260, cuirass: 290,
-  composite: 480, reactive_plate: 500,
+  composite_gear: 480, reactive_plate: 500,
   aegis_plate: 720, titan_bulwark: 760,
   dragon_scale: 780, reactive_frame: 820,
   // 杂项
@@ -252,12 +252,19 @@ export function permitPrice(id: string): number {
   return def ? Math.ceil(def.cost / 2) : 0;
 }
 
+// 旧远征装备与七、八时代机甲模块重名。只在明确是远征装备时转换，机甲槽沿用原编号。
+export function canonicalGearId(id: string): string {
+  return id === 'lance' || id === 'composite' ? id + '_gear' : id;
+}
+
 export function itemPrice(id: string): number {
+  id = canonicalGearId(id);
   return Object.hasOwn(ITEM_PRICE, id) ? ITEM_PRICE[id] : permitPrice(id);
 }
 
 export function itemById(id: string | null | undefined): ItemDef | undefined {
-  return id && Object.hasOwn(ITEMS, id) ? ITEMS[id] : undefined;
+  const key = id && canonicalGearId(id);
+  return key && Object.hasOwn(ITEMS, key) ? ITEMS[key] : undefined;
 }
 
 export interface GearBonus {
@@ -364,7 +371,10 @@ export function healCost(unitCost: number, hp: number, maxHp: number): number {
 /** 把任意长度的装备表补成 3 格（读老存档、UI 传短数组都走这里） */
 export function padGear(gear: readonly (string | null)[] | undefined): (string | null)[] {
   const out: (string | null)[] = [];
-  for (let i = 0; i < GEAR_SLOTS; i += 1) out.push(gear?.[i] ?? null);
+  for (let i = 0; i < GEAR_SLOTS; i += 1) {
+    const id = gear?.[i];
+    out.push(typeof id === 'string' ? canonicalGearId(id) : null);
+  }
   return out;
 }
 
@@ -413,8 +423,8 @@ export function gearTags(gear: readonly (string | null)[] | undefined): string {
 
 /** 各类里的"好东西"顺序（掉落与保留都按这个档次走） */
 const TIER: Record<GearKind, string[]> = {
-  weapon: ['sword', 'hand_axe', 'sling', 'spear', 'war_bow', 'halberd', 'musket', 'lance', 'carbine', 'howitzer_sight', 'rail_barrel', 'sovereign_blade', 'spirit_sword', 'arcane_focus'],
-  armor: ['leather', 'buckler', 'padded_coat', 'mail', 'tower_shield', 'plate', 'brigandine', 'cuirass', 'composite', 'reactive_plate', 'aegis_plate', 'titan_bulwark', 'dragon_scale', 'reactive_frame'],
+  weapon: ['sword', 'hand_axe', 'sling', 'spear', 'war_bow', 'halberd', 'musket', 'lance_gear', 'carbine', 'howitzer_sight', 'rail_barrel', 'sovereign_blade', 'spirit_sword', 'arcane_focus'],
+  armor: ['leather', 'buckler', 'padded_coat', 'mail', 'tower_shield', 'plate', 'brigandine', 'cuirass', 'composite_gear', 'reactive_plate', 'aegis_plate', 'titan_bulwark', 'dragon_scale', 'reactive_frame'],
   misc: ['ration', 'binocular', 'whetstone', 'medkit', 'scope', 'compass', 'ammo_pouch', 'field_radio', 'trauma_kit', 'laser_rangefinder', 'war_banner', 'command_seal', 'jade_talisman', 'fusion_core'],
 };
 

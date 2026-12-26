@@ -9,7 +9,7 @@ import { cultivatorRealmLabel, expProgress, raidExp, rankFromExp, registerRankGe
 import {
   chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId, gearItemDefOf,
 } from '../../src/core/roguelike/items.ts';
-import { itemModsOfDefs } from '../../src/core/items.ts';
+import { itemModsOfDefs, itemTableFor } from '../../src/core/items.ts';
 import { itemModsOf } from '../../src/core/items.ts';
 import { attackPowerNow, effectiveStats, maxHpOf, visionOf } from '../../src/core/rules.ts';
 import { aiNextAction } from '../../src/core/ai.ts';
@@ -814,6 +814,24 @@ test('战区猎手布防、清场加速、追兵波次间隔和落点', () => {
       }
       assert.equal(tickRaidEscalation(s, ctx).spawned.length, 0);
       s.turn += step;
+    }
+  }
+});
+
+test('远征装备都能进入背包，旧装备和同名机甲模块可以共存', () => {
+  for (const packs of [[], ['pack-contemporary', 'armor-era7', 'armor-era8']]) {
+    const table = itemTableFor(packs);
+    for (const id of Object.keys(ITEMS)) assert.equal(table[id]?.slot, 'gear', id);
+    const s = watch('core:sentry');
+    s.itemTable = table;
+    const old = ['lance', 'composite'];
+    const roster = { ...base(1).barracks[0], gear: [...old, null] };
+    const { unit } = bindRosterUnit(s.unitTypes, s.units[0], roster, s);
+    const gear = unit.items?.filter(it => it.slot === 'gear').map(it => it.id);
+    assert.deepEqual(gear, old.map(id => gearItemDefOf(id)!.id));
+    for (const id of old) {
+      if (packs.length) assert.ok(table[id] && table[id].slot !== 'gear');
+      assert.equal(itemPrice(gearItemDefOf(id)!.id), itemPrice(id));
     }
   }
 });
