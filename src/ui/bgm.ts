@@ -671,7 +671,9 @@ function disposeAudio(el: HTMLAudioElement | null): void {
   if (!el) return;
   try {
     el.pause();
-    el.src = '';
+    // 移除旧音源后释放缓冲。直接赋空字符串会让浏览器尝试加载空地址。
+    el.removeAttribute('src');
+    el.load();
   } catch {
     // ignore
   }
