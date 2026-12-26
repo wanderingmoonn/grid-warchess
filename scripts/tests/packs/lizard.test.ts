@@ -748,6 +748,27 @@ export function run() {
     assert.equal(computeDamage(s, m, l, false), 0, '抗性深度 200 > 法棍 101 → 抗性照常生效（4 层 = 100% 减伤）');
   });
 
+  test('C3 特异性免疫被破就翻倍：每被打穿一次深度翻倍，翻过攻方深度后挡住（199）', () => {
+    /* 用户 2026-12-26：孽蜥的特异性免疫也有「每次被破就深度翻倍」。 */
+    const s = flat();
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const l = place2(s, 'B', 'immortal-lizard', 5, 6);
+    const a = adaptOf(l); a.resist['militia'] = 4; setAdapt(l, a); // 4 层 = 100% 抗性
+    grantCounter(l, lizardResistCounterId('militia')); // 深度 1
+    refreshMemory(s);
+    addItem(s, m, BAGUETTE);
+    const id = lizardResistCounterId('militia');
+    let depth = counterDepthOf(l, id);
+    // 连续被打穿：深度翻倍，每次都被法棍 101 压过（直到 ≥ 101）
+    for (let k = 0; k < 7; k += 1) {
+      const dmg = computeDamage(s, m, l, false);
+      assert.ok(dmg > 0, `深度 ${depth} < 101 → 法棍压过抗性，照样掉血`);
+      depth = counterDepthOf(l, id);
+    }
+    assert.ok(depth >= 101, `连续被破 7 次后深度翻到 ≥101（实际 ${depth}）`);
+    assert.equal(computeDamage(s, m, l, false), 0, '深度 ≥ 101 → 抗性生效（法棍压不过，4 层 = 100% 减伤）');
+  });
+
   });
 }
 

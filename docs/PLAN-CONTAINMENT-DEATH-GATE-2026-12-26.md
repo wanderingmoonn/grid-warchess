@@ -127,6 +127,6 @@
   走 `askDisplaceGate` → 参与「**位移前**」裁决（`rejectEffect('displace')` 与现实稳定光环 / `diffDisplace` 与孽蜥「空间抗性」对抗）。
 - **看穿隐形的新裁决时机**（原来没有）：`AbilityHooks.seeHidden`（观察者能力上，入参 `SeeHiddenCtx{hiddenAbility, hiddenDepth}`）；
   `isHiddenFrom` 在「能力隐形」成立后遍历观察者单位的能力问 `seeHidden`，返回 true → 看得见。
-  超感知加 `infoDepth`（暂定 **100**，待作者确认）+ `seeHidden`：`超感知深度 > 隐形深度 → 看穿`（100 > 77 → 能看见黑色人影的隐形）。
+  超感知加 `infoDepth`（**100**，作者 2026-12-26 定）+ `seeHidden`：`超感知深度 > 隐形深度 → 看穿`（100 > 77 → 能看见黑色人影的隐形）。
   状态给的隐匿（`skillHidden`，无 `hiddenAbility`）不归 seeHidden 管。
 - 测试：death-gate.test.ts 加到 17 项（深度定数 / 建门被光环挡 / 传送被光环挡 / 超感知看穿隐形）。

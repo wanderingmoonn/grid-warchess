@@ -183,6 +183,21 @@ containment/<名字>/
 
 ---
 
+## 4.5 「杀人」的两条路（2026-12-26 写死，别再混）
+
+一个单位「死」只有两条入口，**各走各的门**，别往另一条路里加逻辑：
+
+| 入口 | 谁走的 | 核心做的事 | 走什么裁决 |
+|---|---|---|---|
+| **即死**（绕过伤害，直接杀） | `api.killUnit(s, victim, killer, ...)`（如「死亡终结」拦截之后的清场、死境之门拆生门、**没有别的收容物是即死**——献祭池的「即死」已改成伤害，见下） | `killUnit` → `interceptDeath` 钩子（死亡终结）/ `diffKill`（锁血、不死之身这类挡死）→ 没有挡就清场 | `diffKill`（死亡前裁决，深度比） + `interceptDeath`（扩展拦截） |
+| **被伤害打死**（先掉血，hp ≤ 0 再清场） | 攻击 / 反伤 / 献祭池 101% / 中毒灼烧 / 所有走 `hurtUnit` 与 `computeDamage` 的 | `hurtUnit` → 扣血 → 调用方判 `hp<=0` 再 `killUnit` 清场 | `absorbDamage`（护甲/减伤/吞伤，按深度比）；`onBeforeLoseHp`（即将掉血前）；**不走** `diffKill` |
+
+要点：
+- **即死**（`killUnit` 直接调用）之前，目标身上挂 `diffKill` 的能力（瘦长鬼影「不死之身」1000 / 增殖蜡像「锁血」200，见 `wax/data.ts`、`slender/data.ts` 的深度常量）会先过「死亡前裁决」；挡得住就不死。
+- **伤害致死**不经过 `diffKill`——它经过的是减伤链（`absorbDamage` / `onBeforeLoseHp`）。想让某只收容物「打不死」，要么给 `absorbDamage`，要么挂 `diffKill` 只拦即死；**不要**在 `diffKill` 里写「伤害打死也算」。
+- **献祭池的「即死」已经改成「最大生命 101% 无视护甲伤害」**（`api.hurt(..., { sourceAbility: 'sacrifice-pool' })`，深度 1）——它走的是**伤害路**，所以蜡像锁血 / 瘦长不死之身靠「吞伤害」挡；`sacrifice-pool/hooks.ts` 里 `askKillVeto` 那条旧即死路已退役（注释保留）。
+- **死亡终结**走的是 `interceptDeath`（扩展拦截），不是 `diffKill`：它拦下 `killUnit` 的死亡让他「没死成」，再贴「身后事」状态。
+
 ## 5. 「能力」能挂在谁身上（物品能力化之后：单位 / 地形 / 物品 三处都通）
 
 | 挂载对象 | 支持 | 怎么挂 | 说明 |
