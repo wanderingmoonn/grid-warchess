@@ -21,6 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { roomRequest } from './rooms.mjs';
+import { sweepViewBases } from './room-delta.mjs';
 
 import {
   allKeys,
@@ -208,9 +209,9 @@ export function startSweeper() {
   const presenceTtl = 45_000;
   const tick = () => {
     try {
-      const rooms = sweepRooms(roomTtl);
       const people = sweepPresence(presenceTtl);
-      if (rooms || people) console.log(`[sweep] 清掉房间 ${rooms} 个、在线状态 ${people} 条`);
+      const indices = sweepRooms(roomTtl) + sweepViewBases(roomTtl);
+      if (indices || people) console.log(`[sweep] 释放房间缓存 ${indices} 项、过期在线状态 ${people} 条`);
     } catch (err) {
       console.error('[sweep]', err);
     }

@@ -38,4 +38,7 @@ WARCHESS_DATA=./.tmp/data WARCHESS_STATIC=dist PORT=8787 node --experimental-str
 
 `test:room` 使用环回地址和独立临时数据目录。`WARCHESS_STATIC` 可让 HTTP 服务同时托管本地网页。生产 Nginx 仍可通过 `GET /api/health` 检查运行状态。
 
-房间按 `WARCHESS_ROOM_TTL_DAYS` 清理，默认七天。部署脚本会打包前端、后端和共享规则源码，数据目录位于 `/var/lib/warchess`。
+定时任务只删除超过 45 秒未更新的在线心跳，房间文件和聊天记录均长期保留。
+`WARCHESS_ROOM_TTL_DAYS` 只控制闲置的旧房间头、聊天索引和视野增量缓存，默认七天。失效后自动重建，房间代码和席位凭证继续有效。设为非正数或无效值会跳过按时间淘汰，容量限制仍生效。
+
+部署脚本会打包前端、后端和共享规则源码，数据目录位于 `/var/lib/warchess`。
