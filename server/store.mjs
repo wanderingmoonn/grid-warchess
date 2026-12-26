@@ -296,7 +296,8 @@ export function sweepPresence(ttlMs) {
   let removed = 0;
   for (const key of allKeys('warchess_presence')) {
     const row = readRow('warchess_presence', key);
-    const seen = row?.seen_at_ms ?? Date.parse(row?.seen_at ?? row?.updated_at);
+    const stamp = row?.seen_at ?? row?.updated_at;
+    const seen = row?.seen_at_ms ?? (typeof stamp === 'string' ? Date.parse(stamp) : NaN);
     if (Number.isFinite(seen) && now - seen > ttlMs && deleteRow('warchess_presence', key)) removed++;
   }
   return removed;

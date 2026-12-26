@@ -20,6 +20,7 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
 import { roomRequest } from './rooms.mjs';
 import { sweepViewBases } from './room-delta.mjs';
 
@@ -206,10 +207,9 @@ export async function handle(req, res) {
 
 export function startSweeper() {
   const roomTtl = Number(process.env.WARCHESS_ROOM_TTL_DAYS || 7) * 24 * 3600 * 1000;
-  const presenceTtl = 45_000;
   const tick = () => {
     try {
-      const people = sweepPresence(presenceTtl);
+      const people = sweepPresence(PRESENCE_TTL_MS);
       const indices = sweepRooms(roomTtl) + sweepViewBases(roomTtl);
       if (indices || people) console.log(`[sweep] 释放房间缓存 ${indices} 项、过期在线状态 ${people} 条`);
     } catch (err) {

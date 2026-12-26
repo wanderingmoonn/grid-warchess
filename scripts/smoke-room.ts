@@ -387,6 +387,7 @@ try {
     const broken = join(folder, 'rooms', 'OLD003.json');
     const chat = join(folder, 'chat', 'OLD001.jsonl');
     const original = readFileSync(roomFile, 'utf8');
+    assert.ok(original.includes(fallback.updatedAt));
     writeFileSync(roomFile, original.replaceAll(fallback.updatedAt, old));
     writeFileSync(legacy, JSON.stringify({ code: 'OLD001', updated_at: old, state: { turn: 1 } }));
     writeFileSync(malformed, JSON.stringify({ code: 'OLD002', updated_at: 'invalid' }));
@@ -396,20 +397,27 @@ try {
     const before = files.map(file => readFileSync(file));
     const stale = join(folder, 'presence', 'OLD001-stale.json');
     const fresh = join(folder, 'presence', 'OLD001-fresh.json');
+    const invalid = join(folder, 'presence', 'OLD001-invalid.json');
+    writeFileSync(invalid, JSON.stringify({ seen_at: { toString: 'invalid' } }));
     writeFileSync(stale, JSON.stringify({ seen_at: old }));
-    writeFileSync(fresh, JSON.stringify({ seen_at_ms: Date.now() }));
+    const now = Date.now;
+    const later = now() + 2 * 24 * 3600 * 1000;
+    writeFileSync(fresh, JSON.stringify({ seen_at_ms: later }));
     const ttl = process.env.WARCHESS_ROOM_TTL_DAYS;
     try {
-      process.env.WARCHESS_ROOM_TTL_DAYS = '0.00000001';
-      await new Promise(resolve => setTimeout(resolve, 10));
+      // 在同步的首轮清理中模拟两天后，不依赖真实等待或系统时钟精度。
+      process.env.WARCHESS_ROOM_TTL_DAYS = '1';
+      Date.now = () => later;
       clearInterval(startSweeper());
       process.env.WARCHESS_ROOM_TTL_DAYS = 'invalid';
       clearInterval(startSweeper());
     } finally {
+      Date.now = now;
       if (ttl === undefined) delete process.env.WARCHESS_ROOM_TTL_DAYS;
       else process.env.WARCHESS_ROOM_TTL_DAYS = ttl;
     }
     assert.ok(!fs.existsSync(stale) && fs.existsSync(fresh), '只清除过期的在线心跳');
+    assert.ok(fs.existsSync(invalid), '不能判定过期的记录不得误清或中断本轮清理');
     assert.deepEqual(files.map(file => readFileSync(file)), before);
     assert.deepEqual(await post(openRoom + '/chat', { afterId: 145 }), [appended]);
     const recovered = await post<RoomSnapshot>(route + '/undo', {
