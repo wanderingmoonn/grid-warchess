@@ -149,10 +149,17 @@
     padding: 6px 12px 8px;
   }
 
-  .rp-meta,
-  .rp-name {
-    max-width: 14ch;
-  }
+  .rp-meta, .rp-spacer { display: none; }
+  .rp-row { gap: 6px; }
+  .rp-name { max-width: 14ch; }
+  .rp-controls .btn, .rp-controls .rp-chip { min-width: 32px; min-height: 34px; padding: 4px 6px; }
+  .rp-row [data-act='rp-exit'] { margin-left: auto; }
+  .rp-pos { margin-left: auto; }
+}
+@media (max-width: 430px) {
+  .rp-name { display: none; }
+  .rp-controls { gap: 2px; }
+  .rp-row [data-act='rp-exit'] { padding: 5px; min-height: 34px; }
 }
 
 /* ── 新手教程：教练层 ──
@@ -1642,14 +1649,6 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     margin: 0;
   }
 
-  #app[data-combat-confirm] .side-drawer {
-    visibility: hidden;
-  }
-
-  #app[data-combat-confirm] .side-drawer > .combat-preview {
-    visibility: visible;
-  }
-
   .desktop-panel-bar,
   .dock-quick-row {
     display: none;
@@ -1906,23 +1905,25 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     width: 368px;
   }
 
-  .main.board-zoomed {
+  .main.board-docked {
+    --tool-rail: min(404px, 42vw);
+    --tool-head: 62px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) min(404px, 42%);
+    grid-template-columns: minmax(0, 1fr) var(--tool-rail);
     grid-template-rows: minmax(0, 1fr);
     gap: 0;
   }
 
-  .main.board-zoomed > .side-drawer {
+  .main.board-docked > .side-drawer {
     position: relative;
     inset: auto;
     align-self: start;
     justify-self: end;
     max-width: calc(100% - 28px);
-    margin: 12px 16px 0 12px;
+    margin: var(--tool-head) 16px 0 12px;
   }
 
-  #replay:not([hidden]) + .main:not(.board-zoomed) > .side-drawer {
+  #replay:not([hidden]) + .main:not(.board-docked) > .side-drawer {
     position: absolute;
     top: 12px;
   }
@@ -2044,9 +2045,11 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     letter-spacing: 0.02em;
   }
 
+  /* 与右下回合栏并排。上方增加快捷入口后，旧位置会被整条操作栏拦截。 */
   .chat-dock {
-    right: 16px;
-    bottom: 84px;
+    right: calc(16px + 256px + 12px);
+    bottom: 16px;
+    z-index: 50;
   }
 }
 
@@ -4165,4 +4168,533 @@ button.chapter-node.is-done.active {
   border-color: color-mix(in srgb, var(--danger-strong) 42%, transparent);
   color: var(--danger-strong);
   font-weight: 650;
+}
+
+/* 教学说明跟棋盘共享可用空间。退出或收起后立即恢复完整棋盘。 */
+.main > .tut-card:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 9px 13px;
+}
+.main > .tut-card .tut-head { grid-column: 1 / -1; margin: 0; min-height: 26px; }
+.main > .tut-card .tut-title { margin: 0; font-size: 15px; }
+.main > .tut-card .tut-body {
+  grid-column: 1;
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  max-height: 23dvh;
+  overflow-y: auto;
+}
+.main > .tut-card .tut-foot { grid-column: 2; grid-row: 2 / 4; flex-direction: column; }
+.main > .tut-card .tut-foot:not(:has(button:not([hidden]))) { display: none; }
+.main > .tut-card .tut-skip { padding: 5px; color: var(--text-2); }
+
+@media (max-width: 920px) {
+  .main:has(> .tut-card:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: calc(var(--lesson-footer, 50px) + 74px);
+  }
+  .main:has(> .tut-card:not([hidden])) > .board-wrap { flex: 1 1 0; height: auto; }
+  .main > .tut-card {
+    position: relative;
+    order: -1;
+    flex: 0 0 auto;
+    inset: auto !important;
+    transform: none !important;
+    width: auto;
+    max-height: 32dvh;
+    overflow: auto;
+    margin: 5px 8px;
+    touch-action: pan-y !important;
+    cursor: auto !important;
+    box-shadow: 0 3px 10px rgba(43, 40, 35, .09);
+    z-index: 25;
+  }
+  .main > .tut-card .tut-body { font-size: 13px; }
+  .main > .tut-card .tut-foot button { white-space: normal; max-width: 8em; }
+  .app:has(.tut-card) .topbar { gap: 6px; padding-inline: 7px; }
+  .app:has(.tut-card) .topbar .brand,
+  .app:has(.tut-card) .topbar-spacer,
+  .app:has(.tut-card) .topbar-actions [data-act='toggle-show-all'] { display: none; }
+  .app:has(.tut-card) .topbar > .level-goal { flex: 1 1 0; min-width: 0; padding-inline: 5px; }
+  .app:has(.tut-card) .topbar-actions { margin-left: auto; }
+  .app:has(.tut-card) .topbar-actions .btn { padding-inline: 6px; min-height: 34px; }
+  .app:has(.tut-card) .topbar-actions .btn svg { display: none; }
+  .app:has(.tut-card) .topbar > :empty:not(button) { display: none; }
+}
+@media (min-width: 641px) and (max-width: 920px) and (orientation: landscape) {
+  .app:has(.level-goal:not([hidden])) .main:not(.board-docked):not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(50px + env(safe-area-inset-bottom, 0px));
+  }
+  .main:has(> .tut-card:not([hidden])) {
+    flex-direction: row;
+    padding-bottom: var(--lesson-footer, 50px);
+  }
+  .main > .tut-card {
+    width: 26vw;
+    align-self: flex-start;
+    max-height: calc(100% - 12px);
+    padding: 8px 10px;
+  }
+  .main > .tut-card .tut-foot { grid-column: 1 / -1; grid-row: auto; }
+  .main > .tut-card .tut-body { max-height: 30dvh; }
+  .main:has(> .tut-card:not([hidden])) > .board-wrap {
+    height: 100%;
+    width: 0;
+    margin-right: 27vw;
+  }
+}
+@media (min-width: 921px) {
+  .main > .tut-card {
+    width: clamp(224px, 22vw, 330px);
+    left: 16px;
+    transform: none;
+    bottom: 86px;
+  }
+  .main > .tut-card .tut-foot { grid-column: 1 / -1; grid-row: auto; flex-direction: row; }
+}
+
+/* 手机关卡在 AI 操作键展开时，给任务说明留出单独一行。 */
+@media (max-width: 640px) {
+  .topbar:has(> .level-goal:not([hidden])):has([data-ref='pause']:not([hidden])) {
+    flex-wrap: wrap;
+    column-gap: 5px;
+    row-gap: 4px;
+    padding: 5px 7px;
+    height: auto;
+  }
+  .topbar:has([data-ref='pause']:not([hidden])) > .level-goal:not([hidden]) {
+    order: 5;
+    flex: 1 0 100% !important;
+    max-width: 100%;
+  }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions .btn svg { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) [data-act='settings'] { position: static; box-shadow: none; }
+}
+
+/* 同时显示视角、旋转、缩放和结束回合时，两组按钮不能互相覆盖。 */
+@media (max-width: 920px) {
+  .app:has(.angle-rot-btn:not([hidden])) { --angled-zoom-width: min(311px, calc(100vw - 116px)); }
+  .app:has(.angle-rot-btn:not([hidden])) .footer-main { padding-left: calc(var(--angled-zoom-width) + 12px); }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-bar { max-width: var(--angled-zoom-width); }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn {
+    flex: 1 1 auto;
+    min-width: 24px;
+    padding-inline: 2px;
+    justify-content: center;
+  }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: 46px; }
+  .app:has(.angle-rot-btn:not([hidden])) [data-act='zoom-fit'] { min-width: 30px; }
+}
+@media (max-width: 420px) {
+  .zoom-bar .angle-view-toggle:has(~ .angle-rot-btn:not([hidden])) [data-label],
+  .zoom-bar:has(.angle-rot-btn:not([hidden])) .idle-unit-dot { display: none; }
+  .app:has(.angle-rot-btn:not([hidden])) .footer-main .end-turn-btn {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 920px) {
+  .topbar:has(> .level-goal:not([hidden])) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .topbar:has(> .level-goal:not([hidden])) :is(.brand, .topbar-spacer),
+  .topbar:has(> .level-goal:not([hidden])) > :empty:not(button) { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) .turn-chip { padding-inline: 6px; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions { gap: 3px; margin-left: auto; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions .btn { padding-inline: 5px; min-height: 33px; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions [data-act='settings'] { gap: 0; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions [data-act='settings'] svg { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) {
+    width: 33px;
+    padding: 6px;
+    justify-content: center;
+  }
+  .app .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) svg {
+    display: inline-block;
+  }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) [data-label] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 761px) and (max-width: 920px) {
+  .battle-header:has(.level-goal:not([hidden])) .battle-status { gap: 6px; padding-inline: 7px; }
+  .battle-header:has(.level-goal:not([hidden])) .battle-status-stat > span { display: none; }
+  .battle-header:has(.level-goal:not([hidden])) .turn-chip { font-size: var(--fs-sm); }
+  .battle-header:has(.level-goal:not([hidden])) .topbar-actions .btn { font-size: var(--fs-sm); }
+  .battle-header:has(.level-goal:not([hidden])) .level-goal { min-width: 6em; flex: 1 1 auto; padding-inline: 4px; }
+}
+
+.objective-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.objective-links .btn { flex: 1 1 auto; min-height: 36px; }
+.main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+@media (max-width: 920px) {
+  .main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot .btn {
+    padding: 7px 8px;
+    min-height: 34px;
+    font-size: 13px;
+  }
+}
+
+.level-goal-info:has(.recovery-options) { font-size: var(--fs-sm); color: var(--text-2); }
+.recovery-options {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  white-space: normal;
+}
+.recovery-options header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 750;
+  color: var(--danger-strong);
+}
+.recovery-options p, .recovery-options h4 { margin: 8px 0 5px; }
+.recovery-options p { font-size: var(--fs-md); line-height: 1.55; }
+.recovery-options strong { display: block; color: var(--gold-strong, var(--text)); }
+.recovery-options .objective-links { margin-top: 6px; }
+.recovery-options small { display: block; font-size: var(--fs-xs); margin-block: 12px; color: var(--text-2); }
+.recovery-options .btn-primary { width: 100%; min-height: 38px; }
+.battle-rules .chip-row { gap: 7px; }
+.battle-rules .field-hint { margin-top: 5px; line-height: 1.55; }
+.start-panel .rule-paused { margin: 0; color: var(--danger-strong); }
+
+
+.bc-moments {
+  margin: 10px 0 14px;
+  padding: 10px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.bc-moments-head, .bc-event {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.bc-moments-head { padding: 2px 0 8px; }
+.bc-entries { max-height: min(31dvh, 285px); overflow: auto; scrollbar-gutter: stable; }
+.bc-event {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) auto;
+  padding: 8px 2px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.bc-event b { font-weight: 700; }
+.bc-event.event-loss b { color: var(--danger-strong); }
+.bc-event.event-capture b, .bc-event.event-breach b { color: var(--text); }
+.bc-moments small, .bc-visibility { display: block; color: var(--text-2); font-size: var(--fs-xs); }
+.bc-visibility { margin: 6px 0; }
+.bc-event-turn { font-variant-numeric: tabular-nums; }
+.bc-event .btn { min-height: 34px; }
+.bc-actions {
+  flex-wrap: wrap;
+  position: sticky;
+  bottom: -12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding-block: 9px;
+}
+@media (max-width: 640px) {
+  .bc-mask { padding: 8px; }
+  .bc-box { padding: 12px; max-height: calc(100dvh - 16px); }
+  .bc-moments { padding: 8px; }
+  .bc-event { grid-template-columns: 4.8em minmax(0, 1fr) auto; gap: 6px; }
+  .bc-actions { gap: 6px; }
+  .bc-actions .btn { flex: 1 1 auto; min-height: 36px; }
+}
+
+/* 无双简报与场上的选人面板共享进化树。 */
+.musou-opening article { padding-top: 8px; }
+.musou-opening h4 { margin: 0 0 6px; font-size: var(--fs-md); }
+.musou-branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(222px, 100%), 1fr));
+  gap: 8px;
+}
+.musou-branch {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--soft, var(--panel));
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.musou-branch b { display: flex; justify-content: space-between; gap: 6px; font-size: var(--fs-md); }
+.musou-branch strong { display: inline-block; color: var(--text-2); margin-right: 6px; }
+.musou-branch small { display: block; margin-top: 3px; font-size: var(--fs-xs); color: var(--text-2); }
+.musou-opening article p { margin: 6px 0; font-size: var(--fs-sm); line-height: 1.55; }
+.musou-opening .evolve-tree summary { padding: 7px 0; }
+.musou-opening .evolve-tree { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .musou-opening .evolve-tree ul { padding-left: 12px; }
+}
+
+.rb-practice-link { justify-content: flex-end; margin: 7px 0; }
+.rb-field-loadout, .evac-practice {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+}
+.rb-field-loadout { display: grid; gap: 7px; margin: 10px 0; padding: 12px; }
+.rb-field-loadout .rb-row { flex-wrap: wrap; }
+.rb-field-loadout select { max-width: 100%; min-height: 36px; font: inherit; }
+.rb-field-loadout small, .evac-practice small { color: var(--text-2); font-size: var(--fs-sm); }
+.evac-practice {
+  box-sizing: border-box;
+  width: min(490px, calc(100vw - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 22px);
+  padding: clamp(12px, 3.5vw, 22px);
+  margin: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 20px 66px #17141147;
+}
+.evac-practice::backdrop { background: #211e1a77; }
+.evac-practice header, .evac-practice footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.evac-practice h2 { font-size: 20px; margin: 3px 0; }
+.evac-copy p { margin-block: 12px; }
+.evac-route {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px;
+  margin: 12px 0;
+  text-align: center;
+}
+.evac-route > div, .evac-inventory {
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 10px;
+}
+.evac-route > div[data-here="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+.evac-route > span { font-size: 22px; }
+.evac-inventory { margin-top: 10px; }
+.evac-bag, .evac-inventory strong { font-weight: 650; }
+.evac-practice .btn, .rb-field-loadout .btn { min-height: 40px; }
+.evac-practice footer .btn { flex: 1 1 auto; }
+.evac-practice .evac-note { display: block; margin-top: 12px; }
+@media (max-width: 520px) {
+  .evac-practice footer .btn-primary { flex-basis: 100%; }
+  .evac-practice footer .btn { white-space: normal; }
+  .mode-guide-banner .mg-actions { flex-wrap: wrap; }
+}
+
+/* 常驻操作留在棋盘外。侧栏和底栏独占空间，拖到尽头时无需再给地图额外补空白。 */
+.mm-body[hidden] { display: none; }
+@media (min-width: 921px) {
+  .main.board-docked:has(.tactical-minimap:not([hidden]), .bl-current) { --tool-head: 108px; }
+  .main.board-docked > .side-drawer:not([data-context='idle']),
+  #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
+    max-height: max(94px, calc(100% - var(--tool-head) - 140px));
+  }
+  .main.board-docked .action-feedback:not([data-inline]) {
+    left: calc(100% + 12px);
+    bottom: 114px;
+    width: max-content;
+    max-width: calc(var(--tool-rail) - 28px);
+    padding: 3px 8px;
+    font-size: var(--fs-sm);
+    z-index: 53;
+  }
+  .main.board-docked .zoom-bar {
+    position: absolute;
+    left: calc(100% + 12px);
+    right: calc(16px - var(--tool-rail));
+    top: 10px;
+    bottom: auto;
+    justify-content: space-evenly;
+    gap: 2px;
+    min-height: 44px;
+    padding: 3px 5px;
+  }
+  .main.board-docked .zoom-bar .zoom-btn { min-width: 0; padding-inline: 6px; justify-content: center; }
+  .main.board-docked .zoom-bar .zoom-btn-icon { width: 32px; padding-inline: 0; flex-shrink: 0; }
+  .main.board-docked .zoom-bar .angle-reset-btn [data-label],
+  .main.board-docked .zoom-bar:has(.angle-rot-btn:not([hidden])) :is(.idle-unit-dot, [data-act='zoom-fit'] .ui-ico) { display: none; }
+  .main.board-docked .board-list {
+    position: absolute;
+    top: 62px;
+    left: calc(100% + 12px);
+    opacity: 1;
+  }
+  .main.board-docked .bl-current { max-width: 188px; }
+  .main.board-docked .bl-current .bl-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .main.board-docked .tactical-minimap {
+    left: auto;
+    right: calc(16px - var(--tool-rail));
+    top: 62px;
+    bottom: auto;
+    z-index: 52;
+  }
+  .main.board-docked .mm-toggle { min-height: 24px; }
+  .main.board-docked .side-drawer[data-context='idle']:not(:has(.card:not(.card-log, .card-detail, .card-seats))) {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 920px) {
+  #app[data-combat-confirm] .side-drawer {
+    visibility: hidden;
+  }
+
+  #app[data-combat-confirm] .side-drawer > .combat-preview {
+    visibility: visible;
+    /* 抽屉外壳允许点击穿过。落在确认面板上的触摸要留给攻击和取消按钮。 */
+    pointer-events: auto;
+  }
+
+  #app[data-combat-confirm] :is(.tactical-minimap, .board-list),
+  #app[data-combat-confirm] ~ .chat-dock { visibility: hidden; }
+  /* 正俯视同样要给「待命」三位数、倍率与加减号留宽。 */
+  .app:has(.zoom-bar .angle-rot-btn[hidden]) { --flat-tool-w: min(262px, calc(100vw - 112px)); }
+  .app:has(.zoom-bar .angle-rot-btn[hidden]) .footer-main { padding-left: calc(var(--flat-tool-w) + 12px); }
+  .zoom-bar:has(.angle-rot-btn[hidden]) { width: var(--flat-tool-w); }
+  .zoom-bar:has(.angle-rot-btn[hidden]) .zoom-btn {
+    flex: 1 1 auto;
+    min-width: 28px;
+    justify-content: center;
+    padding-inline: 3px;
+  }
+  .main.board-docked:not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(125px + env(safe-area-inset-bottom, 0px));
+  }
+  .main.board-docked .board-scroll.zoomed { padding-bottom: 0; }
+  .main.board-docked { --map-btn: 0px; --board-btn: 0px; --chat-btn: 0px; }
+  body:has(> .chat-dock > .chat-fab:not([hidden])) .main.board-docked { --chat-btn: 62px; }
+  #app:has(.board-docked) ~ .chat-dock {
+    bottom: calc(65px + env(safe-area-inset-bottom, 0px));
+    right: 8px;
+    z-index: 51;
+  }
+  #app:has(.board-docked) ~ .chat-dock .chat-fab {
+    max-width: 58px;
+    height: 36px;
+    padding-inline: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #app:has(.board-docked .side-drawer[data-expanded='true']) ~ .chat-dock .chat-fab { visibility: hidden; }
+  .main.board-docked:has(.tactical-minimap:not([hidden])) { --map-btn: 70px; }
+  .main.board-docked:has(.bl-current) { --board-btn: 76px; }
+  .main.board-docked .tactical-minimap,
+  .main.board-docked .board-list {
+    position: fixed;
+    top: auto;
+    bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: 46;
+  }
+  .main.board-docked .tactical-minimap { padding: 4px; }
+  .main.board-docked .mm-title { display: none; }
+  .main.board-docked .mm-toggle { width: 52px; height: 34px; font-size: 12px; padding: 0; }
+  .main.board-docked .mm-body {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    box-shadow: var(--hud-shadow);
+  }
+  .main.board-docked .board-list { left: calc(8px + var(--map-btn)); bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .main.board-docked .board-list .bl-current { width: 68px; min-height: 38px; padding: 0 5px; gap: 2px; }
+  .main.board-docked .bl-current :is(.bl-kind, .bl-ready, .bl-ruin) { display: none; }
+  .main.board-docked .bl-current .bl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .main.board-docked .board-list .bl-menu { position: absolute; top: auto; bottom: calc(100% + 6px); width: min(210px, 64vw); }
+  .main.board-docked:has(.side-drawer[data-expanded='true']) :is(.tactical-minimap, .board-list) { visibility: hidden; }
+}
+@media (max-width: 639px), (max-width: 920px) and (min-height: 561px) {
+  .main.board-docked .side-drawer[data-expanded='false'] {
+    left: calc(8px + var(--map-btn) + var(--board-btn));
+    right: calc(8px + var(--chat-btn));
+  }
+}
+@media (max-width: 405px) {
+  .zoom-bar:has(.angle-rot-btn[hidden]) .idle-unit-dot { display: none; }
+  .app:has(.zoom-bar .angle-rot-btn[hidden]) .footer-main .end-turn-btn { padding-inline: 4px; }
+}
+@media (max-width: 360px) {
+  .zoom-bar:has(.angle-rot-btn[hidden]) .angle-view-toggle [data-label] { display: none; }
+}
+
+/* 矮横屏将四组操作排在同一行，留足纵向拖动空间。 */
+@media (min-width: 640px) and (max-width: 920px) and (max-height: 560px) {
+  body:has(.board-docked) {
+    --land-turn: clamp(98px, 16vw, 138px);
+    --land-tools: min(260px, 37vw);
+  }
+  .app:has(.board-docked .angle-rot-btn:not([hidden])) { --land-tools: min(304px, 42vw); }
+  .app .main.board-docked:not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+  }
+  #app .main.board-docked .footer-main { padding-left: calc(100vw - var(--land-turn)); }
+  .app .main.board-docked .zoom-bar {
+    width: var(--land-tools);
+    max-width: var(--land-tools);
+  }
+  .main.board-docked .tactical-minimap {
+    left: calc(var(--land-tools) + 12px);
+    bottom: calc(3px + env(safe-area-inset-bottom, 0px));
+  }
+  .main.board-docked .board-list {
+    left: calc(var(--land-tools) + 12px + var(--map-btn));
+    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .main.board-docked .side-drawer[data-expanded='false'] {
+    left: calc(var(--land-tools) + 12px + var(--map-btn) + var(--board-btn));
+    right: calc(var(--land-turn) + var(--chat-btn) + 8px);
+    bottom: calc(5px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    z-index: 46;
+  }
+  #app:has(.board-docked) ~ .chat-dock {
+    bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    right: calc(var(--land-turn) + 6px);
+  }
+  .main.board-docked .side-drawer[data-expanded='false'] .mobile-drawer-head::before { display: none; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-toggle { min-height: 38px; gap: 5px; padding: 2px 6px; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-copy small { display: none; }
+}
+@media (max-width: 410px), (min-width: 640px) and (max-width: 760px) and (max-height: 560px) {
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-state { display: none; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-toggle::after { content: '⌃'; }
 }

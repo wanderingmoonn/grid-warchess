@@ -223,8 +223,7 @@ const FA_XIANG_TIAN_DI: SpellRow = {
   id: 'fa-xiang-tian-di',
   name: '法相天地',
   summary:
-    '身形放大到 **2×2**（一直保持）：所有覆盖判定、阻挡、命中都按四格算；' +
-    '放大时如果多出来的格子站不住（**允许卡住**），就一直动不了，直到四格都空出来；' +
+    '身形永久放大至 2×2，覆盖、阻挡与受击均按四格结算；若扩展格受阻则原地滞留直至四格空出。' +
     `耗 ${FA_XIANG_TIAN_DI_COST} 灵力。`,
   effect: 'rewrite',
   cost: FA_XIANG_TIAN_DI_COST,

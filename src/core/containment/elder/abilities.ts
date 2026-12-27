@@ -82,7 +82,7 @@ export const ELDER_ABILITIES: AbilityDef[] = [
      */
     id: ELDER_AURA,
     name: '衰朽光环',
-    summary: '半径 2 内的**所有**单位（不分敌我、不含自己）每回合获得 2 层「衰朽」。',
+    summary: '半径 2 内的所有单位（不分敌我，不含自身）每回合获得 2 层「衰朽」。',
     group: 'support',
     /* 信息深度 90（同「衰朽」，2026-12-19）：光环也是给目标贴衰朽 */
     infoDepth: 90,

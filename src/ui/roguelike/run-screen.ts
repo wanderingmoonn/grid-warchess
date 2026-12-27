@@ -6,7 +6,9 @@
  */
 
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
-import { syncBgmExpedition } from '../bgm.ts';
+import { openEvacPractice } from './evac-practice.ts';
+import { STARTER_SQUAD } from '../../core/roguelike/stash.ts';
+import { syncBgmScene } from '../bgm.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
 import { chestGoldRate, codexItemsFor, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
@@ -23,7 +25,7 @@ import {
   unitPackId,
 } from '../../core/roguelike/packs.ts';
 import { cultivatorRealmLabel, expProgress, rankFromExp, rosterUnitMaxHp } from '../../core/roguelike/exp.ts';
-import { gearBonus, healCost, padGear, permitDisplayName, permitUnitId } from '../../core/roguelike/items.ts';
+import { gearBonus, healCost, GEAR_SLOTS, padGear, permitDisplayName, permitUnitId } from '../../core/roguelike/items.ts';
 import { extractZonesFor, zoneById, zoneScenario } from '../../core/roguelike/zones.ts';
 import { syncDiscoveredItems, type RogueProfile } from '../../core/roguelike/profile.ts';
 import { contractDifficulty, contractRefreshCost } from '../../core/roguelike/contracts.ts';
@@ -69,6 +71,7 @@ export interface RunPanelOptions {
 export type BaseAction =
   | { kind: 'zone' | 'recruit' | 'unlock' | 'heal' | 'accept' | 'refresh-contract' | 'claim' | 'toggle-pack'; id: string }
   | { kind: 'heal-all' }
+  | { kind: 'pass-gear'; from: string; sourceSlot: number; uid: string; slot: number }
   | { kind: 'move-unit'; uid: string; dir: -1 | 1 }
   | { kind: 'sell-item' | 'sell-permit'; index: number }
   | { kind: 'equip' | 'unequip' | 'sell-slot'; uid: string; slot: number; index: number };
@@ -78,6 +81,8 @@ interface BaseControls {
   onHardReset(): boolean;
   onClose(): void;
   change(action: BaseAction): RogueProfile | null;
+  /** 可选：外部（如测试服调试台）写入远征档后同步刷新内存会话与界面 */
+  reload?: () => RogueProfile | null;
   start(zoneId: string, squad: string[]): boolean;
   exportCode(): string;
   replace(progress: RogueProgress | 'backup'): boolean;
@@ -124,6 +129,44 @@ const briefs: Record<number, string> = {
 function button(act: string, label: string, attrs = '', disabled = false) {
   return `<button class="btn" data-act="${act}" ${attrs} ${disabled ? 'disabled' : ''}>${label}</button>`;
 }
+/** 只推荐不覆盖现有装备、不会扣减原持有人生命的操作。仍由基地统一校验并存档。 */
+function fieldLoadout(p: RogueProfile, squad: RosterUnit[]): string {
+  function offer(id: string, index: number, from?: RosterUnit) {
+    const item = itemById(id);
+    if (!item) return '';
+    const eligible = squad.filter(u => u !== from && u.hp > 0 && padGear(u.gear).includes(null) &&
+      !u.gear?.some(held => held && itemById(held)?.kind === item.kind));
+    if (!eligible.length) return '';
+    const tag = from ? soldier(from) + ' → ' : '仓库 → ';
+    return `<article class="rb-field-loadout">
+      <div><b>出勤配装</b> ${lootTag(id)}</div>
+      <div class="rb-row"><label>${tag}<select aria-label="配装对象">${eligible.map(u =>
+        `<option value="${esc(u.uid!)}">${soldier(u)}</option>`).join('')}</select></label>
+        ${button(from ? 'pass-gear' : 'assign', from ? '转交装备' : '装入空格',
+          `data-index="${index}"${from ? ' data-from="' + esc(from.uid!) + '"' : ''}`)}</div>
+      <small>${from ? '原持有人卸下这件装备。' : ''}装备会随出勤人员进入战场，未撤回会损失。</small>
+    </article>`;
+  }
+  if (!squad.length) return '';
+  const kinds = new Set<string>();
+  for (const [i, id] of p.stash.entries()) {
+    const kind = itemById(id)?.kind;
+    if (!kind || kinds.has(kind)) continue;
+    kinds.add(kind);
+    const html = offer(id, i);
+    if (html) return html;
+  }
+  for (const u of squad) {
+    const gear = padGear(u.gear);
+    for (const [i, id] of gear.entries()) {
+      if (!id || u.hp > rosterUnitMaxHp({ ...u, gear: gear.map((x, j) => j === i ? null : x) })) continue;
+      const html = offer(id, i, u);
+      if (html) return html;
+    }
+  }
+  return '';
+}
+
 function health(u: RosterUnit) {
   const def = resolveUnitDef(u.type);
   const max = rosterUnitMaxHp(u);
@@ -206,7 +249,7 @@ export function mountExpeditionPacks(host: HTMLElement, profile: RogueProfile, c
 }
 
 export function openBase(base: BaseControls): (() => void) | void {
-  syncBgmExpedition();
+  syncBgmScene('expedition');
   let p = base.profile;
   let tab: keyof typeof tabs = 'deploy';
   let filter = 'all';
@@ -227,6 +270,7 @@ export function openBase(base: BaseControls): (() => void) | void {
   const mask = document.createElement('div');
   const embedded = !!base.host;
   mask.className = embedded ? 'rogue-embed' : 'modal-mask rogue-mask';
+  if (!embedded) mask.dataset.bgmOverlay = 'expedition';
   const nav = `<nav class="rb-tabs" aria-label="远征营地">${Object.entries(tabs)
     .filter(([id]) => id !== 'packs' || !base.configure)
     .map(([id, name]) =>
@@ -401,9 +445,9 @@ export function openBase(base: BaseControls): (() => void) | void {
     const zones = extractZonesFor(activePacks);
     const zone = zoneById(p.selectedZoneId, activePacks) ?? zones[0]!;
     const squad = p.barracks.filter(u => selected.has(u.uid!) && isUnitEnabledInProfile(u.type, activePacks));
-    const count = p.barracks.length ? squad.length : 3;
+    const count = p.barracks.length ? squad.length : STARTER_SQUAD.length;
     const escort = p.contracts.some(c => c.accepted && !c.completed && c.kind === 'escort');
-    const free = count * 3 - squad.reduce((n, u) => n + padGear(u.gear).filter(Boolean).length, 0);
+    const free = count * GEAR_SLOTS - squad.reduce((n, u) => n + padGear(u.gear).filter(Boolean).length, 0);
     const blocked = !count || (escort && !free);
     const hasLockedUnit = p.barracks.some(u => !isUnitEnabledInProfile(u.type, activePacks));
     mask.querySelectorAll<HTMLElement>('[data-rogue-tab]').forEach(b =>
@@ -414,7 +458,9 @@ export function openBase(base: BaseControls): (() => void) | void {
       ? `当前扩展：${esc(activePacks.map(packName).join('、'))}`
       : '当前仅原版兵种，可在「扩展配置」开启时代军备、奇想、修真、空军、装甲与规则扩展'}</span>
       <button class="btn btn-sm" data-act="open-packs">扩展配置</button></div>`;
-    body.innerHTML = stats + (tab === 'deploy' ? `${expeditionBaseGuideHtml()}${packBar}<div class="rb-zones">${zones.map(z =>
+    const guide = tab === 'deploy' ? expeditionBaseGuideHtml() : '';
+    const practice = guide || '<div class="rb-row rb-practice-link"><button type="button" class="btn btn-sm" data-act="practice-evac">撤离与配装练习</button></div>';
+    body.innerHTML = stats + (tab === 'deploy' ? `${practice}${fieldLoadout(p, squad)}${packBar}<div class="rb-zones">${zones.map(z =>
       `<button data-zone-id="${z.id}" aria-pressed="${z.id === zone.id}"><b>E${z.era} · ${z.name}</b>
       <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[z.era] ?? ''}</small><small>守卫箱传说基础概率 ${chestGoldRate(z.era, 3)}%</small></button>`).join('')}</div>
       <div class="rb-row"><h3>出勤 ${count}/${cap} · 空携带格 ${Math.max(0, free - Number(escort))}${escort ? ' · 押运预留 1 格' : ''}</h3>
@@ -457,6 +503,7 @@ export function openBase(base: BaseControls): (() => void) | void {
       return;
     }
     if (!b || b.disabled) return;
+    if (act === 'practice-evac') { openEvacPractice(b); return; }
     if (act === 'open-guide') { openModeGuide('expedition'); return; }
     if (act === 'dismiss-guide') { dismissGuide('expedition-base'); draw(); return; }
     if (act === 'cancel-expedition') { mask.remove(); base.onClose(); return; }
@@ -515,10 +562,13 @@ export function openBase(base: BaseControls): (() => void) | void {
     let action: BaseAction;
     if (zoneId) action = { kind: 'zone', id: zoneId };
     else if (act === 'move-up' || act === 'move-down') action = { kind: 'move-unit', uid: id, dir: act === 'move-up' ? -1 : 1 };
-    else if (act === 'assign') {
+    else if (act === 'assign' || act === 'pass-gear') {
       const uid = b.closest('article')!.querySelector('select')!.value;
-      const unit = p.barracks.find(u => u.uid === uid)!;
-      action = { kind: 'equip', uid, slot: padGear(unit.gear).indexOf(null), index };
+      const unit = p.barracks.find(u => u.uid === uid);
+      const slot = unit ? padGear(unit.gear).indexOf(null) : -1;
+      if (!unit || slot < 0) return message('请先留出装备空格。');
+      action = act === 'assign' ? { kind: 'equip', uid, slot, index }
+        : { kind: 'pass-gear', from: b.dataset.from!, sourceSlot: index, uid, slot };
     } else if ((act === 'equip' || act === 'unequip' || act === 'sell-slot') && focus) {
       action = { kind: act, ...focus, index };
     } else if (act === 'sell-item' || act === 'sell-permit') action = { kind: act, index };
@@ -538,6 +588,10 @@ export function openBase(base: BaseControls): (() => void) | void {
     syncSelected();
     focus = undefined;
     draw();
+    if (action.kind === 'pass-gear' || action.kind === 'equip') {
+      const target = p.barracks.find(u => u.uid === action.uid);
+      if (target) message((resolveUnitDef(target.type)?.name ?? '队员') + '已装备' + itemWithEffect(target.gear![action.slot]!));
+    }
     if (act === 'recruit') message('新兵已入营。');
     if (heroRecruited) message('英雄已消耗许可入营。');
     if (act === 'toggle-pack') message('已更新扩展配置。');
@@ -545,11 +599,28 @@ export function openBase(base: BaseControls): (() => void) | void {
     if (act === 'refresh-contract') message('已刷新委托。');
     if (act === 'heal-all' && p.barracks.some(u => health(u).cost)) message('金币不足，部分伤员尚未治疗。');
   });
+  const onBetaSync = () => {
+    if (!mask.isConnected) {
+      window.removeEventListener('warchess:beta-expedition-sync', onBetaSync);
+      return;
+    }
+    const fresh = base.reload?.();
+    if (!fresh) return;
+    p = fresh;
+    syncSelected();
+    focus = undefined;
+    draw();
+  };
+  if (base.reload) window.addEventListener('warchess:beta-expedition-sync', onBetaSync);
+
   draw();
   if (embedded) {
     base.host!.innerHTML = '';
     base.host!.appendChild(mask);
-    return () => mask.remove();
+    return () => {
+      window.removeEventListener('warchess:beta-expedition-sync', onBetaSync);
+      mask.remove();
+    };
   }
   document.body.appendChild(mask);
 }
@@ -560,6 +631,10 @@ export function openRunPanel(opts: RunPanelOptions): void {
   const zone = zoneById(run.zoneId);
   const scenario = zone && zoneScenario(zone, run.seed, run.expansions);
   const mask = document.createElement('div');
+  if (!opts.playing) {
+    mask.dataset.bgmOverlay = 'run';
+    syncBgmScene(zone ? 'expedition' : 'rogue:map');
+  }
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">
@@ -677,6 +752,9 @@ export interface SettlePanelOptions {
 export function openSettlePanel(opts: SettlePanelOptions): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
+  mask.dataset.bgmOverlay = 'settlement';
+  syncBgmScene(opts.ending === 'wiped' ? 'defeat' : opts.ending === 'clear' ? 'victory' :
+    opts.zone ? 'expedition' : 'rogue:map');
   const d = opts.detail;
   const title = opts.ending === 'wiped' ? '出勤失败' : opts.zone ? '撤离完成' : opts.ending === 'clear' ? '通关' : '撤离完成';
   const fallen = d?.fallen ?? [];
@@ -743,6 +821,8 @@ export interface CardChoiceOptions {
  */
 export function openCardChoice(opts: CardChoiceOptions): void {
   const mask = document.createElement('div');
+  mask.dataset.bgmOverlay = 'cards';
+  syncBgmScene('rogue:map');
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">
@@ -819,6 +899,8 @@ export interface RestPanelOptions {
 export function openRestPanel(opts: RestPanelOptions): void {
   const wallLeft = opts.wallSteps - (opts.wallProgress % opts.wallSteps);
   const mask = document.createElement('div');
+  mask.dataset.bgmOverlay = 'rest';
+  syncBgmScene('rogue:map');
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">

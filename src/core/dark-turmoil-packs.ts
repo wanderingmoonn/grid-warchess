@@ -273,7 +273,7 @@ const SLUMBER_DEF: UnitTypeDef = {
   armor: 40,
   maxHp: 300,
   range: 0,
-  vision: 4,
+  vision: 5,
   summonedOnly: true,
 };
 
@@ -2412,7 +2412,7 @@ const BLACK_COCOON_DEF: UnitTypeDef = {
   armor: 14,
   maxHp: 200,
   range: 5,
-  vision: 6,
+  vision: 7,
   burst: 3,
   summonedOnly: true,
   aiAutonomy: 1,
@@ -3413,7 +3413,7 @@ const SCORN_CITY: AbilityDef = {
 const KINDRED_CONVERT: AbilityDef = {
   id: 'kindred-convert',
   name: '归附',
-  summary: '在场上待够回合后变成一名**仆系**单位（场上仆系越多等得越久；变成三种里最少的那种）。',
+  summary: '在场上待满指定回合后转化为仆系单位（场上仆系越多耗时越长，优先补足数量最少的种类）。',
   group: 'support',
   hooks: {
     onTurnStart: [
@@ -3791,8 +3791,7 @@ const TRANSCEND: AbilityDef = {
 const KNOWLEDGE_POLLUTION: AbilityDef = {
   id: 'knowledge-pollution',
   name: '知识污染',
-  summary: '走近到"**它自己的**视野一半"以内、又扛不住碑文的敌人，会变成 1 不详 + 2 黑蝗。' +
-    '看得越远的人越先读到它——够不着碑的反而不受影响。',
+  summary: '走入自身视野一半距离内且无法承受碑文的敌人，将异化为 1 不详 + 2 黑蝗；视野越远越早触发。',
   group: 'attack',
   hooks: {
     onTurnStart: [
@@ -3838,7 +3837,7 @@ const URN_DEF: UnitTypeDef = {
   armor: 2000,
   maxHp: 20000,
   range: 0,
-  vision: 3,
+  vision: 4,
   summonedOnly: true,
   // 罐子不只是遗物：它自己也在往黑暗里吐东西（黑暗之源 + 衍脉）
   abilities: ['transcend', 'dark-source', 'lineage-well'],
@@ -3858,7 +3857,7 @@ const STELE_DEF: UnitTypeDef = {
   armor: 200,
   maxHp: 5000,
   range: 0,
-  vision: 4,
+  vision: 5,
   summonedOnly: true,
   abilities: ['knowledge-pollution'],
   traits: { 'dark-turmoil:shadow': 3 },
@@ -7983,10 +7982,10 @@ export const DARK_TURMOIL: Expansion = {
     '## 总则',
     '这个包里的东西**分两类**，区别只有一条：**听不听指挥**。',
     '**怪异**（蚀影、暗影、影主、淤血、血肉、血核、骸骨、尸骸、不详、黑蝗、黑茧、诡异）：' +
-      '没有神智，完全自主行动——**你没法命令它们，也没法让它们撤**。它们的走位和选目标写死在下面各节里。',
+      '没有神智，完全自主行动——**无法直接下令或撤回**，走位与索敌规则见下文各节。',
     '**仆从**（傀儡系、仆系、裔系）：有神智，**平时听总体指挥**打仗、会占城；' +
       '但满足条件时会**撤离回仙帝身边**（见「裔系·避城」）。',
-    '两类共同点：**都只能由关卡生成**，不进货架；**都不会占领城市**（除了仆从的"断传承"，见下）。',
+    '两类共同点：**仅由关卡生成**，不进入常规产线；**均不占领城市**（仆从触发「断传承」时除外）。',
 
     '## 尸骸仙帝',
     '**加速衰老**（他和红尘仙都有）：在**沉眠地附近每回合老 1 岁，离开则老 2 岁**；' +
@@ -7998,8 +7997,7 @@ export const DARK_TURMOIL: Expansion = {
     '· **出山**：寿元掉到 **40** 才出山收割。',
     '· **回城**：寿元补到 **100** 立刻回去；或者虽然只补到 **75**、但在外已经待满 **20 个回合**，也会回去。',
     '· **饿极**：出山途中寿元掉到 **10** 以下，会吞掉身边的自己人续命。',
-    '**他不打城。**这是刻意的——他在收割活物，不是来抢地盘的。' +
-      '所以你看到一座城在他脚下也不会塌，那是安全的。',
+    '**他不攻城。**仙帝只为收割生灵续命，不会争夺城池；即使逼近城下，城墙本身也处于安全状态。',
     '他倒下之后，**骨灰罐**会把他拉回来：0 岁、寿元减半、生命上限减半，一次比一次薄。',
 
     '## 怪异之一：影系',
@@ -8071,9 +8069,10 @@ export const DARK_TURMOIL: Expansion = {
       '出山之后打**射程内血最少**的敌人，并朝最近的敌人走过去。',
   ],
   manualDiagram: TURMOIL_DIAGRAM,
-  blurb: '一位会老死的仙帝，和它为了续命掀起的浩劫。',
+  blurb: '寿元将尽的尸骸仙帝与周期性席卷战场的黑暗动乱。',
   summary:
-    '剧情向扩展：尸骸仙帝会定期出山清洗天地换取寿元。',
+    '剧情向高难扩展：尸骸仙帝实力远超九阶修士但受寿元限制，会周期性出山吞噬生灵续命（无敌可食时连仆从一并吞噬）。' +
+    '全包单位仅由专属关卡生成，不进入常规产兵列表。',
   // 它借的是修真那套"境界 / 寿元"的语义，单独开没有意义
   requires: ['cultivation'],
   units: [

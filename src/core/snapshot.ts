@@ -32,7 +32,7 @@ export const SNAPSHOT_VERSION = 1;
  * 这份快照含玩家名与坐标，和匿名报告是两套口径，必须能各自说清"他当时同意的是什么"。
  * 形状跟着数据库的 CHECK：YYYY-MM-DD.vN。
  */
-export const SNAPSHOT_CONSENT_VERSION = '2026-11-02.v1';
+export const SNAPSHOT_CONSENT_VERSION = '2026-12-26.v2';
 
 /** 默认带多少条日志。找 bug 看"刚才这十几手"就够，整本日志反而吵 */
 const DEFAULT_LOG_LINES = 60;
@@ -114,6 +114,7 @@ export function buildSnapshot(
   const now = opts.now ?? new Date();
   const seats = seatsOf(s);
   const take = Math.max(0, opts.logLines ?? DEFAULT_LOG_LINES);
+  const log = take ? s.log.slice(-take) : [];
   return {
     v: SNAPSHOT_VERSION,
     at: now.toISOString(),
@@ -131,10 +132,10 @@ export function buildSnapshot(
     // config 单独抄一份：state.config 是"这一局怎么开的"，界面上的报错常常
     // 就出在这个对象的某个开关上（比如"勾了选卡却没进 BP"）。
     config: { ...s.config },
-    state: s,
+    state: { ...s, log },
     // 摊平成文本：日志里已经写了"谁干了什么"，再套一层 {turn,player,text}
     // 只是把"读"变成"解"。想按字段筛的时候用 state.log。
-    log: s.log.slice(-take).map((e) => `T${e.turn} ${e.player} ${e.text}`),
+    log: log.map((e) => `T${e.turn} ${e.player} ${e.text}`),
     ...(opts.timeline ? { timeline: opts.timeline } : {}),
     ...(opts.env ? { env: opts.env } : {}),
   };

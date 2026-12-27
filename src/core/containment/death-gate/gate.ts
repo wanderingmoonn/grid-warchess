@@ -17,6 +17,7 @@
 import type { BoardId, GameState, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
+import { earthW, earthH, tileAtOn } from '../../query.ts';
 import {
   ABILITY_MAKE_DOOR,
   ABILITY_NEST_SETTLE,
@@ -143,12 +144,12 @@ export function spawnDeathGateDoor(
 
 /** 地球上的随机空地（避开城市/水/山/有单位的格） */
 function pickEarthSpot(s: GameState, hashPick: HashPick): { x: number; y: number } | null {
-  const w = s.w;
-  const h = s.h;
+  const w = earthW(s);
+  const h = earthH(s);
   const pool: Array<{ x: number; y: number }> = [];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const t = s.tiles[y * w + x];
+      const t = tileAtOn(s, 'earth', x, y);
       if (!t) continue;
       if (t.cityId != null) continue;
       if (t.terrain === 'water' || t.terrain === 'deep' || t.terrain === 'mountain' || t.terrain === 'void') continue;

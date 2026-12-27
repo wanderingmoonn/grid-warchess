@@ -11,6 +11,7 @@
  *
  * 这个文件只管画和派发事件；读写槽、装局面、进房间都在 main.ts。
  */
+import { decodeSlotText } from '../storage/save-slots.ts';
 import { uiIcon } from './icons.ts';
 import { copyText, showManualCopy } from './clipboard.ts';
 
@@ -40,7 +41,7 @@ export interface SaveSlotsOptions {
    */
   exportText: (n: number) => string | null;
   /** 把一段文本（粘贴 / 来自文件）导入到某槽 → 返回一句结果说法（'' 表示成功，不需要提示） */
-  importText: (n: number, text: string) => { ok: boolean; reason?: string };
+  importText: (n: number, text: string) => { ok: boolean; reason?: string; into?: number };
   /** 存当前这一局进某槽；返回是否成功（覆盖确认也在 main 里处理） */
   saveCurrent: (n: number) => boolean;
   /** 删除某槽 */
@@ -162,6 +163,7 @@ export function openSaveSlotsPanel(
                 isImporting
                   ? `<div class="slot-import">
                       <textarea class="slot-import-box" data-slot-import-text="${s.n}" placeholder="粘到这里：导出对局那串文本（也可以点「选文件」）" rows="3" spellcheck="false"></textarea>
+                      <div class="field-hint" data-slot-preview role="status">粘贴或选择文件后预览棋局</div>
                       <div class="slot-actions">
                         <button class="btn btn-sm btn-primary" data-act="slot-import-ok" data-slot="${s.n}">导入这一槽</button>
                         <button class="btn btn-sm" data-act="slot-pick-file" data-slot="${s.n}">选文件…</button>
@@ -194,6 +196,7 @@ export function openSaveSlotsPanel(
         <h2 class="modal-title-ico">${uiIcon('flag')}<span>存档槽</span></h2>
       </div>
       <div class="modal-body slots-body">
+        <p class="field-hint">每槽只保存一局棋盘与行动状态。导出不含房间席位、聊天或章节进度。跨设备带走星级和远征，请用「导出进度」。</p>
         ${message ? `<div class="slot-message" role="status">${escapeHtml(message)}</div>` : ''}
         ${rows}
       </div>
@@ -201,7 +204,14 @@ export function openSaveSlotsPanel(
         <button class="btn btn-sm" data-act="slot-close">关闭</button>
       </div>`;
     // 最近一条「空」也可能在前头（0 号空着）；把用户正在粘贴的框自动聚焦
-    if (importing !== null) modal.querySelector<HTMLTextAreaElement>(`[data-slot-import-text="${importing}"]`)?.focus();
+    if (importing !== null) {
+      const box = modal.querySelector<HTMLTextAreaElement>(`[data-slot-import-text="${importing}"]`);
+      if (box) {
+        box.value = importText;
+        updateImportPreview();
+        box.focus();
+      }
+    }
     if (renaming !== null) {
       const box = modal.querySelector<HTMLInputElement>(`[data-slot-rename-input="${renaming}"]`);
       box?.focus();
@@ -244,7 +254,7 @@ export function openSaveSlotsPanel(
     changed = true;
     importing = null;
     importText = '';
-    message = `已导入到槽 ${n}`;
+    message = `已导入到槽 ${res.into ?? n}`;
     paint();
   };
 
@@ -358,8 +368,25 @@ export function openSaveSlotsPanel(
 
   mask.addEventListener('input', (event) => {
     const el = event.target as HTMLTextAreaElement | null;
-    if (el && el.dataset.slotImportText) importText = el.value;
+    if (!el || !el.dataset.slotImportText) return;
+    importText = el.value;
+    updateImportPreview();
   });
+
+  function updateImportPreview(): void {
+    const preview = modal.querySelector<HTMLElement>('[data-slot-preview]');
+    if (!preview) return;
+    const candidate = importText.trim() ? decodeSlotText(importText) : null;
+    const target = slotViews.find(s => s.n === importing);
+    const submit = modal.querySelector<HTMLButtonElement>('[data-act="slot-import-ok"]');
+    if (submit) {
+      submit.disabled = !candidate;
+      submit.textContent = target?.present ? '另存到空槽' : '导入这一槽';
+    }
+    preview.textContent = candidate
+      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · 第 ${candidate.turn} 回合，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
+      : importText.trim() ? '无法读取棋局，请检查文本或文件。' : '粘贴或选择文件后预览棋局';
+  }
 
   mask.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing) return;
@@ -385,7 +412,11 @@ export function openSaveSlotsPanel(
           fr.readAsText(file);
         });
     void read.then((text) => {
-      if (!closed) doImport(slot, text);
+      if (closed || importing !== slot) return;
+      const box = modal.querySelector<HTMLTextAreaElement>(`[data-slot-import-text="${slot}"]`);
+      if (!box) return;
+      box.value = text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
     }).catch(() => {
       message = '这个文件读不出来（不是文本，或者被占用）';
       paint();

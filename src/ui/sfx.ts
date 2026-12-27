@@ -361,107 +361,421 @@ function metalPartials(
 
 /* ── 单位兵器 / 移动方式 / 受击材质分类（纯函数，可直接单测） ── */
 
+function tokenizeUnitKey(unitType: string, def?: Partial<UnitTypeDef> | null): {
+  id: string;
+  art: string;
+  tokens: Set<string>;
+  has: (...words: string[]) => boolean;
+} {
+  const id = baseUnitType(unitType).toLowerCase();
+  const art = (def?.artId ?? '').toLowerCase();
+  const raw = `${id} ${art}`;
+  const tokens = new Set(raw.split(/[^a-z0-9]+/).filter(Boolean));
+  const has = (...words: string[]): boolean => words.some((w) => tokens.has(w));
+  return { id, art, tokens, has };
+}
+
 export function classifyWeaponSfx(
   unitType: string,
   def?: Partial<UnitTypeDef> | null,
   motionKind?: number,
 ): WeaponSfxFamily {
-  const id = baseUnitType(unitType).toLowerCase();
-  const art = (def?.artId ?? '').toLowerCase();
-  const key = `${id} ${art}`;
+  const { id, has } = tokenizeUnitKey(unitType, def);
   const range = def?.range ?? 1;
   const era = def?.era ?? 1;
 
-  // 1. 修真：剑气 / 法器 / 符箓 / 仙阵
+  // 0. 明确排除收容物不串入修真/太空
+  if (id === 'immortal-lizard') return 'blunt';
+  if (id === 'giant-eel') return 'blunt';
+  if (has('statue', 'wax', 'elder', 'containment', 'slender') || id === 'horror-elder' || id === 'wax-effigy') {
+    return 'magic';
+  }
+
+  // 1. 修真：剑修 / 阵法 / 灵器 / 仙人（词边界精确识别，避免 pillbox 撞 pill、cultivation 撞 ion）
   if (
-    /cultivator|sword-immortal|immortal|taoist|daoist|pill|talisman|spirit|xiuxian|feng|zhen|jianxiu|fashu|demonic-cult|thunder-tower|formation/.test(key) ||
-    id.startsWith('cult_')
+    id.startsWith('cult_') ||
+    id.startsWith('cultivation-') ||
+    id.startsWith('cultivator-') ||
+    has(
+      'cultivator',
+      'immortal',
+      'taoist',
+      'daoist',
+      'talisman',
+      'xiuxian',
+      'jianxiu',
+      'fashu',
+      'formation',
+      'spirit',
+    )
   ) {
     return 'qi';
   }
 
-  // 2. 太空 / 激光 / 等离子 / 电磁炮
-  if (
-    /laser|plasma|railgun|ion|orbital|starship|cruiser|dreadnought|corvette|destroyer-space|space|mech|mecha|exo|drone|cyber|beam|photon|gauss|fusion|sat_|station/.test(key) ||
-    era >= 7
-  ) {
-    return /missile|torpedo|bomb|artillery|nuke/.test(key) ? 'cannon' : 'beam';
+  // 2. 海军舰艇优先于太空（避免 nv_cruiser / nv_battlecruiser 撞太空 cruiser 变激光）
+  if (def?.domain === 'water' || id.startsWith('nv_')) {
+    if (has('siren', 'fireship')) return 'magic';
+    if (has('dromon', 'galley', 'trireme', 'cog', 'kayak') || id === 'tower_ship') return 'bow';
+    if (has('boat', 'ferry', 'transport', 'oiler', 'tender', 'repair')) return 'blade';
+    return 'cannon';
   }
 
-  // 3. 奇幻魔法 / 圣光 / 亡灵 / 火焰 / 寒冰 / 龙息
+  // 3. 太空 / 装甲聚变时代 / 激光 / 等离子 / 电磁炮
   if (
-    /mage|wizard|archmage|sorcerer|necromancer|lich|priest|angel|phoenix|dragon|elemental|druid|shaman|warlock|elf-queen|healer|rune|arcane|flame|frost|lightning|ghost|wraith|shadow|demon|vampire|void|statue|wax|elder|containment/.test(key)
+    id.startsWith('space_') ||
+    id.startsWith('orbital_') ||
+    id.startsWith('moon_') ||
+    id.startsWith('station-') ||
+    id.startsWith('armor_') ||
+    id.startsWith('sat_') ||
+    has('laser', 'plasma', 'railgun', 'ion', 'orbital', 'starship', 'mecha', 'exo', 'cyber', 'beam', 'photon', 'gauss', 'fusion', 'drone', 'drone2') ||
+    era >= 7
   ) {
-    if (/knight|paladin|orc|dwarf|goblin|troll|wolf|giant|golem|skeleton-warrior|treant/.test(key) && range <= 1) {
-      return /giant|golem|troll|treant|orc/.test(key) ? 'blunt' : 'blade';
+    if (has('missile', 'torpedo', 'bomb', 'artillery', 'nuke', 'mass', 'driver', 'silo')) return 'cannon';
+    return 'beam';
+  }
+
+  // 4. 奇幻魔法 / 圣光 / 亡灵 / 火焰 / 寒冰 / 龙息 / 巫术
+  if (
+    has(
+      'mage',
+      'wizard',
+      'archmage',
+      'sorcerer',
+      'necromancer',
+      'lich',
+      'priest',
+      'angel',
+      'phoenix',
+      'dragon',
+      'elemental',
+      'elementalist',
+      'druid',
+      'shaman',
+      'warlock',
+      'healer',
+      'rune',
+      'arcane',
+      'flame',
+      'flamethrower',
+      'frost',
+      'lightning',
+      'ghost',
+      'wraith',
+      'shadow',
+      'demon',
+      'vampire',
+      'void',
+      'witch',
+      'curser',
+      'illusionist',
+      'alchemist',
+      'bard',
+      'harpy',
+      'siren',
+    ) ||
+    id === 'elf-queen' ||
+    id === 'slime-boss'
+  ) {
+    // 奇幻近战骑士/兽人/魔像/龙骑兵等保留冷兵器/钝击
+    if (id === 'dragoon-rider') return 'blade';
+    if (has('knight', 'paladin', 'orc', 'dwarf', 'goblin', 'troll', 'wolf', 'giant', 'golem', 'treant') && range <= 1) {
+      return has('giant', 'golem', 'troll', 'treant', 'orc') ? 'blunt' : 'blade';
     }
     return 'magic';
   }
 
-  // 4. 重炮 / 榴弹 / 坦克 / 轰炸机 / 战列舰 / 火箭 / 投石机
+  // 5. 重炮 / 榴弹 / 坦克 / 轰炸机 / 火箭 / 导弹 / 投石机 / 炮台
   if (
-    /cannon|artillery|howitzer|mortar|tank|bomber|battleship|catapult|trebuchet|ballista|rocket|missile|torpedo|siege|destroyer|frigate|cruiser|ironclad|dreadnought|gunboat|submarine|field-gun|self-propelled/.test(key)
+    has(
+      'cannon',
+      'siegecannon',
+      'artillery',
+      'howitzer',
+      'mortar',
+      'trenchmortar',
+      'tank',
+      'heavytank',
+      'landship',
+      'mbt',
+      'sph',
+      'spg',
+      'mlrs',
+      'atgun',
+      'atgm',
+      'sam',
+      'culverin',
+      'railwaygun',
+      'bomber',
+      'battleship',
+      'catapult',
+      'trebuchet',
+      'ballista',
+      'rocket',
+      'missile',
+      'torpedo',
+      'siege',
+      'destroyer',
+      'frigate',
+      'cruiser',
+      'ironclad',
+      'dreadnought',
+      'gunboat',
+      'submarine',
+      'battery',
+      'grenadier',
+      'silo',
+    ) ||
+    id === 'heavy_mortar' ||
+    id === 'mod_heavy_mortar' ||
+    id === 'dwarf-siegecart'
   ) {
-    if (/ballista/.test(key)) return 'bow';
+    if (has('ballista')) return 'bow';
     return 'cannon';
   }
 
-  // 5. 连发枪械 / 机枪 / 冲锋 / 突击队 / 防空 / 武装直升机 / 战斗机
+  // 6. 连发枪械 / 机枪 / 碉堡 / 装甲车 / 突击队 / 防空 / 武装直升机 / 战斗机
   if (
-    /mg|machine|commando|smg|submachine|aa|anti-air|flak|fighter|helicopter|chopper|gunship|autocannon|gatling|paratroop|assault|marine|specops/.test(key)
+    has(
+      'mg',
+      'hmg',
+      'mgbunker',
+      'pillbox',
+      'machine',
+      'commando',
+      'smg',
+      'submachine',
+      'aa',
+      'flak',
+      'fighter',
+      'biplane',
+      'sturmovik',
+      'attack',
+      'jet',
+      'stealth',
+      'helicopter',
+      'heli',
+      'chopper',
+      'gunship',
+      'autocannon',
+      'gatling',
+      'paratrooper',
+      'paratroop',
+      'assault',
+      'marine',
+      'specops',
+      'armoredcar',
+      'mechinf',
+      'uav',
+      'trenchraider',
+    )
   ) {
     return 'burst';
   }
 
-  // 6. 单发火枪 / 步枪 / 狙击 / 燧发枪 / 线列步兵
+  // 7. 冷兵器长柄与剑士显式拦截（避免长枪兵/戟兵/圣剑勇者因射程>=2 掉进弓箭或火枪）
   if (
-    /musket|rifle|sniper|flintlock|line-infantry|arquebus|dragoon|grenadier|carbine|pistol|gunner|infantry-modern|infantry-steam/.test(key) ||
-    (range >= 2 && era >= 3 && era <= 6 && !/archer|bow|crossbow|sling|javelin|catapult|trebuchet|mage/.test(key))
+    has('spearman', 'halberdier', 'pikeman', 'swordsman', 'axeman', 'hoplite', 'legionary', 'knight', 'lancer', 'hussar', 'cuirassier') ||
+    id === 'sword-saint'
   ) {
-    return /grenadier/.test(key) ? 'cannon' : 'gun';
+    return 'blade';
   }
 
-  // 7. 弓弩 / 标枪 / 投掷 / 投斧
+  // 8. 单发火枪 / 步枪 / 狙击 / 燧发枪 / 线列步兵 / 现代防御工事
   if (
-    /archer|bow|crossbow|longbow|ranger|sling|javelin|skirmisher|hunter|throw|elf-archer/.test(key) ||
+    has(
+      'musketeer',
+      'musket',
+      'rifleman',
+      'rifle',
+      'sniper',
+      'sharpshooter',
+      'flintlock',
+      'lineinfantry',
+      'arquebus',
+      'dragoon',
+      'carbine',
+      'pistol',
+      'gunner',
+      'infantry',
+      'bunker',
+      'fortress',
+      'recon',
+    ) ||
+    (range >= 2 && era >= 3 && era <= 6 && !has('archer', 'bow', 'crossbow', 'longbow', 'sling', 'slinger', 'javelin', 'javelineer', 'catapult', 'trebuchet', 'mage'))
+  ) {
+    return 'gun';
+  }
+
+  // 9. 弓弩 / 标枪 / 投石 / 箭塔
+  if (
+    has('archer', 'bow', 'crossbow', 'longbow', 'ranger', 'sling', 'slinger', 'javelin', 'javelineer', 'skirmisher', 'hunter', 'throw', 'spearthrower', 'nubian', 'horsearcher', 'tower', 'watchtower', 'keep', 'donjon') ||
     (range >= 2 && era <= 2)
   ) {
     return 'bow';
   }
 
-  // 8. 钝器 / 冲车 / 锤 / 巨兽
-  if (/ram|club|mace|hammer|giant|golem|troll|ogre|bear|elephant|mammoth|treant|beast|hound|wolf|boar|monk/.test(key)) {
+  // 10. 钝器 / 冲车 / 锤 / 巨兽
+  if (has('ram', 'club', 'mace', 'hammer', 'giant', 'golem', 'troll', 'ogre', 'bear', 'elephant', 'mammoth', 'treant', 'beast', 'hound', 'hellhound', 'wolf', 'werewolf', 'boar', 'monk', 'minotaur')) {
     return 'blunt';
   }
 
-  // motionKind === 1 通常对应弓箭/投射类，兜底到刀剑
   if (motionKind === 1 && range >= 2) return era >= 3 ? 'gun' : 'bow';
   return 'blade';
 }
 
 export function classifyMoveSfx(unitType: string, def?: Partial<UnitTypeDef> | null): MoveSfxFamily {
-  const id = baseUnitType(unitType).toLowerCase();
-  const art = (def?.artId ?? '').toLowerCase();
-  const key = `${id} ${art}`;
+  const { id, has } = tokenizeUnitKey(unitType, def);
 
-  if (def?.domain === 'water' || /ship|boat|galley|frigate|destroyer|cruiser|battleship|submarine|carrier|trireme|ironclad|transport-ship/.test(key)) {
+  // 1. 建筑/墙体/固定工事（如反坦克拒马、炮台、夯土城墙）默认不走飞行/水军
+  if (def?.category === 'building' && def?.domain !== 'water' && def?.layer !== 'air' && !def?.flight) {
+    return (def?.era ?? 1) >= 7 ? 'mech' : 'foot';
+  }
+
+  // 2. 水军（排除陆地坦克 ind_landship）
+  if (
+    def?.domain === 'water' ||
+    id.startsWith('nv_') ||
+    has('ship', 'boat', 'galley', 'frigate', 'destroyer', 'cruiser', 'battlecruiser', 'battleship', 'submarine', 'carrier', 'trireme', 'ironclad', 'dromon', 'carrack', 'galleon', 'gunboat', 'kayak', 'ferry', 'cog', 'shipofline', 'siren')
+  ) {
     return 'water';
   }
-  if (def?.layer === 'air' || def?.flight === true || /plane|fighter|bomber|chopper|helicopter|airship|zeppelin|dragon|phoenix|angel|griffin|pegasus|wyvern|drone|starship|corvette|shuttle|ufo|bird|eagle|bat/.test(key)) {
+
+  // 3. 空中/飞行单位（词边界匹配，避免 combat-engineer / battery 撞 bat、dragonsteeth 撞 dragon）
+  if (
+    def?.layer === 'air' ||
+    def?.flight === true ||
+    id.startsWith('af_') ||
+    id.startsWith('missile-') ||
+    has(
+      'plane',
+      'biplane',
+      'fighter',
+      'bomber',
+      'sturmovik',
+      'chopper',
+      'helicopter',
+      'heli',
+      'gunship',
+      'airship',
+      'zeppelin',
+      'balloon',
+      'awacs',
+      'dragon',
+      'phoenix',
+      'angel',
+      'griffin',
+      'pegasus',
+      'wyvern',
+      'drone',
+      'drone2',
+      'uav',
+      'starship',
+      'corvette',
+      'shuttle',
+      'ufo',
+      'bird',
+      'eagle',
+      'bat',
+      'gargoyle',
+      'harpy',
+      'vampire',
+      'demon',
+      'imp',
+    ) ||
+    id === 'air-elemental' ||
+    id === 'cultivator-spirit'
+  ) {
     return 'air';
   }
-  if (/cultivator|immortal|taoist|daoist|ghost|wraith|spirit|shadow|void/.test(key) || id.startsWith('cult_')) {
+
+  // 4. 修真与灵体/幽灵（排除不灭孽蜥）
+  if (
+    id !== 'immortal-lizard' &&
+    (id.startsWith('cult_') ||
+      id.startsWith('cultivation-') ||
+      has('cultivator', 'immortal', 'taoist', 'daoist', 'ghost', 'wraith', 'spirit', 'shadow', 'void', 'phantom'))
+  ) {
     return 'qi';
   }
+
+  // 5. 机械/装甲/火炮/战车（词边界匹配，避免 engineer 撞 engine、rammed 撞 ram）
   if (
-    /tank|artillery|armored|truck|car|jeep|halftrack|mech|mecha|walker|rover|apc|ifv|spg|howitzer|catapult|trebuchet|chariot|ram|cannon|train|engine|tractor/.test(key) ||
+    id.startsWith('armor_') ||
+    has(
+      'tank',
+      'heavytank',
+      'landship',
+      'mbt',
+      'artillery',
+      'armored',
+      'armoredcar',
+      'mechinf',
+      'truck',
+      'car',
+      'jeep',
+      'halftrack',
+      'mech',
+      'mecha',
+      'walker',
+      'rover',
+      'apc',
+      'ifv',
+      'spg',
+      'sph',
+      'mlrs',
+      'atgun',
+      'sam',
+      'howitzer',
+      'culverin',
+      'railwaygun',
+      'siegecannon',
+      'siegecart',
+      'catapult',
+      'trebuchet',
+      'ballista',
+      'chariot',
+      'ram',
+      'cannon',
+      'train',
+      'tractor',
+      'recon',
+      'mortar',
+    ) ||
     (def?.era ?? 1) >= 7
   ) {
     return 'mech';
   }
-  if (/cavalry|knight|rider|horse|lancer|hussar|dragoon|wolf|hound|boar|elephant|camel|centaur|stag|unicorn|mounted|scout-horse/.test(key)) {
+
+  // 6. 骑兵与四足兽类
+  if (
+    has(
+      'cavalry',
+      'cataphract',
+      'knight',
+      'rider',
+      'horse',
+      'horsearcher',
+      'lancer',
+      'hussar',
+      'cuirassier',
+      'dragoon',
+      'wolf',
+      'werewolf',
+      'hound',
+      'hellhound',
+      'boar',
+      'elephant',
+      'camel',
+      'centaur',
+      'stag',
+      'unicorn',
+      'mounted',
+    )
+  ) {
     return 'hoof';
   }
+
   return 'foot';
 }
 
@@ -688,7 +1002,6 @@ export function playMoveSfx(
   if (!bus) return;
   const family = classifyMoveSfx(unitType, def);
   const t0 = bus.ctx.currentTime + 0.005;
-  const count = Math.max(2, Math.min(4, steps + 1));
 
   if (family === 'water') {
     noiseBurst(bus, t0, 0.26, {
@@ -705,14 +1018,34 @@ export function playMoveSfx(
   }
 
   if (family === 'air') {
+    const { has } = tokenizeUnitKey(unitType, def);
+    if (has('heli', 'helicopter', 'chopper', 'gunship')) {
+      // 仅真正的武装直升机保留轻柔旋翼气动声
+      for (let i = 0; i < 3; i += 1) {
+        const dt = i * 0.088;
+        noiseBurst(bus, t0 + dt, 0.055, {
+          pink: true,
+          gain: 0.11,
+          attack: 0.012,
+          filterType: 'bandpass',
+          freqStart: jitter(480, 0.06),
+          freqEnd: 290,
+          q: 1.5,
+          wet: 0.25,
+        });
+      }
+      toneBody(bus, t0, 0.26, { type: 'triangle', freqStart: 92, freqEnd: 78, gain: 0.07, attack: 0.025, lowpass: 220, wet: 0.2 });
+      return;
+    }
+    // 其余飞行单位（战机 / 飞龙 / 天使 / 无人机）：平滑气流掠风，绝无旋翼拍打
     noiseBurst(bus, t0, 0.28, {
       pink: true,
-      gain: 0.17,
-      attack: 0.05,
+      gain: 0.14,
+      attack: 0.065,
       filterType: 'bandpass',
-      freqStart: jitter(420, 0.08),
-      freqEnd: jitter(1450, 0.08),
-      q: 1.6,
+      freqStart: jitter(360, 0.08),
+      freqEnd: jitter(1280, 0.08),
+      q: 1.35,
       wet: 0.35,
     });
     return;
@@ -734,41 +1067,61 @@ export function playMoveSfx(
   }
 
   if (family === 'mech') {
-    toneBody(bus, t0, 0.24, { type: 'sawtooth', freqStart: jitter(78, 0.06), freqEnd: jitter(62, 0.06), gain: 0.13, attack: 0.02, lowpass: 240, wet: 0.15 });
-    for (let i = 0; i < 3; i += 1) {
-      const dt = i * 0.075;
-      noiseBurst(bus, t0 + dt, 0.045, { pink: false, gain: 0.085, filterType: 'bandpass', freqStart: jitter(920, 0.1), q: 2.2 });
+    // 厚重履带滚碾 + 两声错拍金属链节，不用 75ms 等距切片，彻底杜绝直升机听感
+    toneBody(bus, t0, 0.28, { type: 'triangle', freqStart: jitter(56, 0.05), freqEnd: jitter(64, 0.05), gain: 0.13, attack: 0.035, lowpass: 170, wet: 0.15 });
+    noiseBurst(bus, t0, 0.26, {
+      pink: true,
+      gain: 0.1,
+      attack: 0.035,
+      filterType: 'bandpass',
+      freqStart: jitter(280, 0.08),
+      freqEnd: jitter(420, 0.08),
+      q: 0.9,
+      wet: 0.18,
+    });
+    for (const dt of [0.045, 0.195]) {
+      metalPartials(bus, t0 + dt, jitter(1120, 0.07), 0.038, 0.036, [1, 1.47], 0.15);
     }
     return;
   }
 
   if (family === 'hoof') {
-    const gap = 0.072;
-    for (let i = 0; i < Math.min(4, count + 1); i += 1) {
-      const dt = i * gap + (i % 2 === 1 ? 0.014 : 0);
-      toneBody(bus, t0 + dt, 0.036, { type: 'triangle', freqStart: jitter(360, 0.08), freqEnd: 135, gain: 0.14, attack: 0.002 });
-      noiseBurst(bus, t0 + dt, 0.028, { pink: true, gain: 0.11, filterType: 'bandpass', freqStart: jitter(1100, 0.1), q: 1.8 });
+    // 真实马蹄「哒-哒，哒-哒」成对错拍节奏（不再 72ms 机械连发）
+    const pattern = steps >= 3 ? [0, 0.095, 0.245, 0.335] : [0, 0.098, 0.24];
+    for (let i = 0; i < pattern.length; i += 1) {
+      const dt = pattern[i]!;
+      const accent = i % 2 === 0 ? 1 : 0.78;
+      toneBody(bus, t0 + dt, 0.024, { type: 'triangle', freqStart: jitter(520, 0.08), freqEnd: 210, gain: 0.11 * accent, attack: 0.002 });
+      noiseBurst(bus, t0 + dt, 0.02, { pink: true, gain: 0.09 * accent, attack: 0.002, filterType: 'bandpass', freqStart: jitter(1650, 0.1), q: 2.1 });
     }
     return;
   }
 
-  // 步兵/常规脚步：根据地形微调音色（浅水涉水 / 树林沙沙 / 桥面木声 / 泥土厚实）
+  // 步兵/常规脚步：拉开至自然快步行军节奏（148ms 步距 + 左右脚微差），以干脆砂土/木板/草叶瞬态为主
+  const stepCount = Math.max(2, Math.min(3, steps >= 2 ? 3 : 2));
   const freq =
-    terrain === 'shallow' ? 920 :
-    terrain === 'bridge' ? 520 :
-    terrain === 'forest' ? 1350 : 680;
-  for (let i = 0; i < count; i += 1) {
-    const dt = i * 0.082;
-    noiseBurst(bus, t0 + dt, 0.045, {
+    terrain === 'shallow' ? 1250 :
+    terrain === 'bridge' ? 760 :
+    terrain === 'forest' ? 2150 : 1550;
+  for (let i = 0; i < stepCount; i += 1) {
+    const dt = i * 0.148 + (i % 2 === 1 ? 0.012 : 0);
+    const accent = i === 0 ? 1 : 0.85;
+    noiseBurst(bus, t0 + dt, terrain === 'shallow' ? 0.036 : 0.024, {
       pink: true,
-      gain: terrain === 'shallow' ? 0.13 : 0.1,
-      attack: 0.006,
+      gain: (terrain === 'shallow' ? 0.11 : 0.085) * accent,
+      attack: 0.002,
       filterType: 'bandpass',
       freqStart: jitter(freq, 0.1),
-      freqEnd: freq * 0.65,
-      q: terrain === 'bridge' ? 2.4 : 1.3,
+      freqEnd: freq * 0.72,
+      q: terrain === 'bridge' ? 2.6 : 1.5,
     });
-    toneBody(bus, t0 + dt, 0.035, { type: 'sine', freqStart: jitter(125, 0.08), freqEnd: 58, gain: 0.08, attack: 0.003 });
+    toneBody(bus, t0 + dt, 0.02, {
+      type: 'triangle',
+      freqStart: jitter(terrain === 'bridge' ? 240 : 190, 0.08),
+      freqEnd: 92,
+      gain: 0.048 * accent,
+      attack: 0.002,
+    });
   }
 }
 

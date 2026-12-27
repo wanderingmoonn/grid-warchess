@@ -128,6 +128,8 @@ export type LevelChallengeCheck =
   | { kind: 'maxLosses'; max: number }
   /** 我方城池全程未失守（没有被攻破/变废墟） */
   | { kind: 'noCityLost' }
+  | { kind: 'holdHalfWall' }
+  | { kind: 'waxHandover'; max: number }
   /** 通关时我方至少存活 `min` 个非建筑单位 */
   | { kind: 'minAlive'; min: number }
   /** 通关时我方手上至少剩余 `min` 金币 */
@@ -187,7 +189,7 @@ export interface ChallengeEvalResult {
   /** 对局中或结算时的简短状态读数（如 "剩 6 步" / "已损 0/1"） */
   progressText?: string;
   /** 顶栏和详情共用判定时的原始数值。达标后仍要赢下对局才能得星。 */
-  meter?: { label: string; value: number; goal: number; met?: boolean; best?: number; remaining?: boolean };
+  meter?: { label: string; value: number; goal: number; met?: boolean; best?: number; remaining?: boolean; floor?: number };
 }
 
 export type CustomChallengeEvaluator = (
@@ -229,6 +231,14 @@ function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
   return (level.seats?.cities?.[seat as 'C' | 'D']?.length ?? 0) > 0;
 }
 
+/** 计数与 state.turn 一致。移动、生产或射击不会额外扣一回合。 */
+export function winByTurn(max: number, objective = '取胜'): Pick<LevelChallenge, 'desc' | 'check'> {
+  return {
+    desc: `最迟在第 ${max} 回合${objective}（双方轮流计数，移动和攻击不另计）`,
+    check: { kind: 'maxTurns', max },
+  };
+}
+
 /**
  * 为没有手写 `challenges` 的关卡生成 3 项适配该关结构的默认困难要求，
  * 用于支持困难模式的关卡。
@@ -238,9 +248,20 @@ export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
   const hasCity = playerHasCityInLevel(level, me);
   const surviveGoal = (level.goals ?? []).find((g) => g.kind === 'survive' && g.seat === me);
   const mapSpan = Math.max(level.map.w, level.map.h);
+  const wax = level.goals?.find(g => g.kind === 'waxBelow' && g.seat === me);
+  const handover = wax && level.events?.find(e => e.do.some(a => a.kind === 'aiControl' && a.seat === me));
+  const limit = Math.max(12, Math.min(36, mapSpan * 2), wax?.kind === 'waxBelow' ? wax.afterTurn : 0);
 
   // 第 1 星：节奏/防线要求（守城关改考防线完好或高存活，普通关考限步速胜）
-  const c1: LevelChallenge = surviveGoal
+  const c1: LevelChallenge = handover
+    ? {
+        // 沿用旧星位的 id。只在首次交接时记录，获胜后才发星。
+        id: 'def-fast',
+        title: '交接清场',
+        desc: '交给 AI 值守时，场上至多剩 1 只增殖蜡像，随后获胜',
+        check: { kind: 'waxHandover', max: 1 },
+      }
+    : surviveGoal
     ? hasCity
       ? {
           id: 'def-hold',
@@ -257,8 +278,7 @@ export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
     : {
         id: 'def-fast',
         title: '速战速决',
-        desc: `在 ${Math.max(12, Math.min(36, mapSpan * 2))} 次行动内取得胜利`,
-        check: { kind: 'maxTurns', max: Math.max(12, Math.min(36, mapSpan * 2)) },
+        ...winByTurn(limit),
       };
 
   // 第 2 星：战损控制（无城遭遇战考零损，有城战役考阵亡不超过 2）
@@ -676,14 +696,11 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
 
     if (check.kind === 'maxTurns') {
       const ok = state.turn <= check.max;
-      const left = Math.max(0, check.max - state.turn);
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
-      const progressText = state.config.level?.musou
-        ? `回合 ${state.turn}/${check.max}`
-        : ok ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`) : `超步 (${state.turn}/${check.max})`;
+      const progressText = ok ? `总回合 ${state.turn}/${check.max}` : `已超时 ${state.turn}/${check.max}`;
       return {
         id: c.id, title: c.title, desc: c.desc, status, progressText,
-        meter: { label: '回合', value: state.turn, goal: check.max },
+        meter: { label: '总回合', value: state.turn, goal: check.max },
       };
     }
 
@@ -692,6 +709,32 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
       const progressText = `已损 ${losses}/${check.max}`;
       return { id: c.id, title: c.title, desc: c.desc, status, progressText };
+    }
+
+    if (check.kind === 'waxHandover') {
+      const n = state.levelState?.historic?.waxAtHandover;
+      const valid = n !== undefined && n <= check.max;
+      const status = lost || (n !== undefined && !valid) || (won && !valid) ? 'fail' : won ? 'pass' : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: n === undefined ? `交接时 ≤${check.max} 只` : `交接时 ${n}/${check.max} 只`,
+      };
+    }
+
+    if (check.kind === 'holdHalfWall') {
+      const wall = state.levelState?.historic?.defendedCity;
+      const city = wall && state.cities.find(c => c.id === wall.id && c.owner === me);
+      if (!wall || !city || wall.owner !== me || (state.cityLostSeats ?? []).includes(me)) {
+        return { id: c.id, title: c.title, desc: c.desc, status: 'fail', progressText: '原城失守' };
+      }
+      const floor = Math.ceil(wall.initial / 2);
+      const lowest = Math.min(wall.lowest, city.hp);
+      const status = lost || lowest < floor ? 'fail' : won ? 'pass' : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `最低 ${lowest} · 底线 ${floor}`,
+        meter: { label: '最低城防', value: lowest, goal: wall.initial, floor },
+      };
     }
 
     if (check.kind === 'noCityLost') {

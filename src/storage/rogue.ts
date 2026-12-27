@@ -47,7 +47,7 @@ function sameFields(input: unknown, clean: unknown): boolean {
     Object.hasOwn(clean, key) && sameFields(value, (clean as Record<string, unknown>)[key]));
 }
 
-function checked(raw: string | null, external = false): RogueProgress | null {
+export function checkedRogueProgress(raw: string | null, external = false): RogueProgress | null {
   if (!raw) return null;
   try {
     const obj = JSON.parse(raw);
@@ -71,11 +71,20 @@ function checked(raw: string | null, external = false): RogueProgress | null {
 
 function previousSnapshot(storage: StorageAccess) {
   const raw = storage.getItem(ROGUE_PROGRESS_KEY);
-  if (raw !== null) return checked(raw);
+  if (raw !== null) return checkedRogueProgress(raw);
   const profile = storage.getItem(PROFILE_KEY);
   const run = storage.getItem(RUN_KEY);
   if (!profile && !run) return null;
-  return checked('{"profile":' + (profile ?? JSON.stringify(emptyProfile())) + ',"run":' + (run ?? 'null') + '}');
+  return checkedRogueProgress('{"profile":' + (profile ?? JSON.stringify(emptyProfile())) + ',"run":' + (run ?? 'null') + '}');
+}
+
+/** 区分没有远征档与原始数据受损，导入时不能把后者视为空档。 */
+export function rogueForTransfer(storage: StorageAccess): RogueProgress | undefined {
+  const saved = previousSnapshot(storage);
+  if (saved) return saved;
+  if ([ROGUE_PROGRESS_KEY, PROFILE_KEY, RUN_KEY].some(k => storage.getItem(k) !== null))
+    throw new Error('本机远征档无法完整读取，已保留原档');
+  return undefined;
 }
 
 export function storeRogueProgress(storage: StorageAccess, progress: RogueProgress): void {
@@ -86,7 +95,7 @@ export function storeRogueProgress(storage: StorageAccess, progress: RogueProgre
 }
 
 export function restoreRogueBackup(storage: StorageAccess): RogueProgress | null {
-  const progress = checked(storage.getItem(ROGUE_BACKUP_KEY));
+  const progress = checkedRogueProgress(storage.getItem(ROGUE_BACKUP_KEY));
   if (progress) storeRogueProgress(storage, progress);
   return progress;
 }
@@ -121,7 +130,7 @@ export function importRogueCode(code: string): { ok: true; progress: RogueProgre
     if (base64url(bytes) !== match[1] || crc32(bytes) !== match[2].toLowerCase()) {
       return { ok: false, reason: '存档校验失败，请检查复制是否完整' };
     }
-    const progress = checked(new TextDecoder('utf-8', { fatal: true }).decode(bytes), true);
+    const progress = checkedRogueProgress(new TextDecoder('utf-8', { fatal: true }).decode(bytes), true);
     if (progress) return { ok: true, progress };
   } catch {
     // 非法 base64、UTF-8 或 JSON 均不进入写档流程。

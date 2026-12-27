@@ -41,11 +41,19 @@ import {
   startRun,
   STEPS_PER_LAYER,
   trialActive,
+  jumpRunTo,
+  setRunWorld,
 } from './run.ts';
+import { isBetaChannel } from '../core/channel.ts';
+import {
+  notifyBetaDevtools,
+  registerRogue2BetaBridge,
+  type Rogue2BattleBetaHooks,
+} from '../ui/beta-devtools-bridge.ts';
 import { makeRng, randomSeed } from './rng.ts';
 import type { Rng } from './rng.ts';
 import type { ArmyEntry, BattleResult, Effect, EventDef, RewardOption, RoomNode, RunState } from './types.ts';
-import { syncBgmExpedition } from '../ui/bgm.ts';
+import { syncBgmScene } from '../ui/bgm.ts';
 
 let run: RunState | null = null;
 /**
@@ -65,14 +73,117 @@ let exitToTitle: (() => void) | null = null;
  * 不是作弊开关，是给"看内容 / 走流程"用的——想确认三层的事件、商店、结算都对，
  * 不必一场一场打过去。默认路径不受影响。
  */
+let autoWinOverride: boolean | null = null;
 function autoWin(): boolean {
+  if (autoWinOverride !== null) return autoWinOverride;
   return new URLSearchParams(window.location.search).get('rogueAuto') === 'win';
 }
 let rng: Rng = makeRng(1);
 let cleanupBattle: (() => void) | null = null;
+let activeBattleHooks: Rogue2BattleBetaHooks | null = null;
 
 export function bootRogue(root: HTMLElement, opts: { onExit?: () => void } = {}): void {
-  exitToTitle = opts.onExit ?? null;
+  const userExit = opts.onExit ?? null;
+  exitToTitle = userExit
+    ? () => {
+        activeBattleHooks = null;
+        registerRogue2BetaBridge(null);
+        userExit();
+      }
+    : null;
+  if (isBetaChannel()) {
+    registerRogue2BetaBridge({
+      snapshot: () => {
+        const b = activeBattleHooks?.snapshot();
+        return {
+          inRun: run !== null && !run.over,
+          inBattle: activeBattleHooks !== null,
+          layer: run?.layer ?? 1,
+          step: run?.step ?? 0,
+          stepsPerLayer: STEPS_PER_LAYER,
+          gold: run?.gold ?? 0,
+          clock: run?.clock ?? 0,
+          world: run?.world ?? 'base',
+          worldLocked: run?.worldLock ?? null,
+          autoWin: autoWin(),
+          aiFrozen: b?.aiFrozen ?? false,
+          armyCount: run ? armyCount(run.army) : 0,
+          relicCount: run?.relics.length ?? 0,
+          ...(b ? { battleTurn: b.turn, battleCurrent: b.current } : {}),
+        };
+      },
+      addGold: (delta) => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        run.gold = Math.max(0, run.gold + Math.floor(delta));
+        if (!activeBattleHooks) showMap(root);
+        notifyBetaDevtools();
+        return `肉鸽金币 ${delta >= 0 ? '+' : ''}${Math.floor(delta)}（当前 ${run.gold}）`;
+      },
+      setGold: (value) => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        run.gold = Math.max(0, Math.floor(value));
+        if (!activeBattleHooks) showMap(root);
+        notifyBetaDevtools();
+        return `肉鸽金币已设为 ${run.gold}`;
+      },
+      setAutoWin: (on) => {
+        autoWinOverride = on;
+        notifyBetaDevtools();
+        return on ? '已开启肉鸽 2.0 战斗自动判胜' : '已关闭肉鸽 2.0 战斗自动判胜';
+      },
+      jumpTo: (layer, step) => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        if (activeBattleHooks) return '请先结束当前战斗再跳转层/步';
+        document.querySelectorAll('.rg-mask').forEach((el) => el.remove());
+        jumpRunTo(run, layer, step, run.seed);
+        showMap(root);
+        notifyBetaDevtools();
+        return `已跳转至第 ${run.layer} 层 · 第 ${run.step} 步`;
+      },
+      setWorld: (world) => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        if (activeBattleHooks) return '请先结束当前战斗再切换史线';
+        setRunWorld(run, world, run.seed);
+        showMap(root);
+        notifyBetaDevtools();
+        return `史线已切换为「${WORLDS[world].name}」`;
+      },
+      addRelic: (relicId) => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        if (activeBattleHooks) return '请在非战斗界面添加藏品';
+        const def = relicById(relicId);
+        if (!def) return '未找到该藏品';
+        if (!run.relics.includes(relicId)) run.relics.push(relicId);
+        run.log.push(`[调试] 获得藏品「${def.name}」`);
+        showMap(root);
+        notifyBetaDevtools();
+        return `已获得藏品「${def.name}」`;
+      },
+      addUnit: (typeId, count = 1) => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        if (activeBattleHooks) return '请在非战斗界面增援队伍';
+        addUnits(run.army, typeId, Math.max(1, count));
+        run.log.push(`[调试] 编入 ${unitName(typeId)} ×${count}`);
+        showMap(root);
+        notifyBetaDevtools();
+        return `已加入 ${unitName(typeId)} ×${count}`;
+      },
+      promoteArmy: () => {
+        if (!run) return '尚未开始肉鸽 2.0 对局';
+        if (activeBattleHooks) return '请在非战斗界面晋升队伍';
+        const notes = applyEffect(run, { promote: Math.max(1, armyCount(run.army)) }, rng);
+        showMap(root);
+        notifyBetaDevtools();
+        return notes.length ? `已晋升：${notes.join('，')}` : '当前队伍无可晋升兵种';
+      },
+      battleSkipEnemyTurn: () => activeBattleHooks?.skipEnemyTurn() ?? '当前不在战斗中',
+      battleSetAiFrozen: (on) => activeBattleHooks?.setAiFrozen(on) ?? '当前不在战斗中',
+      battleRefreshOwnUnits: () => activeBattleHooks?.refreshOwnUnits() ?? '当前不在战斗中',
+      battleHealOwnUnits: () => activeBattleHooks?.healOwnUnits() ?? '当前不在战斗中',
+      battleWeakenEnemies: () => activeBattleHooks?.weakenEnemies() ?? '当前不在战斗中',
+      battleInstantWin: () => activeBattleHooks?.instantWin() ?? '当前不在战斗中',
+    });
+  }
   root.innerHTML = '';
   showStart(root);
 }
@@ -162,7 +273,7 @@ function dlcSection(): string {
 }
 
 function showStart(root: HTMLElement): void {
-  syncBgmExpedition();
+  syncBgmScene('rogue:map');
   root.innerHTML = `
     <div class="rg-start">
       ${exitBtn()}
@@ -315,8 +426,8 @@ function buffRows(r: RunState): string[] {
 }
 
 function showMap(root: HTMLElement): void {
-  syncBgmExpedition();
   if (!run) return;
+  syncBgmScene('rogue:map');
   cleanup();
   const r = run;
   const theme = themeOf(r);
@@ -712,10 +823,21 @@ function openShop(root: HTMLElement): void {
 /** 动态 import 战斗屏：不进战斗就不加载 AI 那三十多 KB */
 function mountInto(host: HTMLElement, init: Parameters<typeof import('./battle-screen.ts').mountBattle>[1], onDone: (r: BattleResult) => void): () => void {
   let stop: (() => void) | null = null;
+  let cancelled = false;
   void import('./battle-screen.ts').then((mod) => {
-    stop = mod.mountBattle(host, init, { onDone });
+    if (cancelled) return;
+    stop = mod.mountBattle(host, init, {
+      onDone,
+      onBetaHooks: (hooks) => {
+        activeBattleHooks = hooks;
+        notifyBetaDevtools();
+      },
+    });
   });
   return () => {
+    cancelled = true;
+    activeBattleHooks = null;
+    notifyBetaDevtools();
     stop?.();
     host.remove();
   };
@@ -729,6 +851,7 @@ function onBattleDone(root: HTMLElement, node: RoomNode, result: BattleResult): 
     showOver(root);
     return;
   }
+  syncBgmScene('rogue:map');
   finishBattle(r, result);
   r.log.push(`打赢「${node.title}」，剩 ${armyCount(r.army)} 人`);
   /*
@@ -785,6 +908,7 @@ function onBossDone(root: HTMLElement, node: RoomNode, result: BattleResult): vo
     showOver(root);
     return;
   }
+  syncBgmScene('victory');
   finishBattle(r, result);
   r.bossDone = true;
   r.log.push(`破「${node.title}」`);
@@ -877,6 +1001,7 @@ function showOver(root: HTMLElement): void {
   if (!run) return;
   const r = run;
   const over = r.over ?? { win: false, title: '结束', body: '' };
+  syncBgmScene(over.win ? 'victory' : 'defeat');
   root.innerHTML = `
     <div class="rg-over ${over.win ? 'win' : 'lose'}">
       <h2>${escapeHtml(over.title)}</h2>

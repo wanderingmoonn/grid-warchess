@@ -66,6 +66,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh4OilPort: LevelDef = {
   id: 'level:main-ch4-oil-port',
@@ -204,8 +205,7 @@ export const mainCh4OilPort: LevelDef = {
     {
       id: 'oilport-fast',
       title: '速战速决',
-      desc: '在 34 次行动内占领油港城',
-      check: { kind: 'maxTurns', max: 34 },
+      ...winByTurn(34, '占领油港城'),
     },
     {
       id: 'oilport-gunboat',

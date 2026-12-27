@@ -20,6 +20,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh2Stronghold: LevelDef = {
   id: 'level:main-ch2-stronghold',
@@ -324,7 +325,7 @@ export const mainCh2Stronghold: LevelDef = {
         ],
       },
       do: [
-        { kind: 'card', title: '他们的大本营', text: '那个东西倒下去的时候没有声音。周围的兵立刻散了，像断了线。' },
+        { kind: 'card', title: '他们的大本营', text: '无声者倒下时没有出声。周围的守军瞬间溃散，像断了线。' },
         { kind: 'win', seat: 'A' },
       ],
     },
@@ -349,8 +350,7 @@ export const mainCh2Stronghold: LevelDef = {
     {
       id: 'stronghold-fast',
       title: '速战速决',
-      desc: '在 32 次行动内取胜',
-      check: { kind: 'maxTurns', max: 32 },
+      ...winByTurn(32),
     },
     {
       id: 'stronghold-twins',

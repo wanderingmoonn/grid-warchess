@@ -143,16 +143,12 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     atk: 55,
     armor: 5,
     maxHp: 52,
-    range: 5,
-    vision: 6,
+    range: 6,
+    vision: 7,
   },
   {
     // 中型坦克：这一代的主力装甲。护甲 12 比机械化坦克（10）厚一档，
     // 但破甲与攻坚都在「现代战争」的主战坦克那里——底座只保证"能顶正面"。
-    //
-    // 2026-11-02 改名（原「坦克」）：和机械化的 `tank` 撞名。台阶是
-    // 中型坦克（底座）→ 主战坦克（现代战争）。
-    // 同一天集体上调：攻 60→66、射程 3→4、视野 3→4。
     id: 'ct_tank',
     name: '中型坦克',
     short: '坦',
@@ -163,15 +159,13 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     atk: 66,
     armor: 12,
     maxHp: 96,
-    range: 5,
-    vision: 5,
+    range: 6,
+    vision: 6,
     abilities: ['shield-wall', 'siege-master'],
     bio: false,
   },
   {
-    // 榴弹炮：射程 6 + 溅射 2，和机械化的火炮同一个位置，只是各项都高一档。
-    // 视野 3：它打的是"友军报来的坐标"，但比原来多看一眼。
-    // 2026-11-02 集体上调：攻 50→55、射程 5→6、视野 2→3。
+    // 榴弹炮：射程 8 + 溅射 2，严格压过 5 代火箭炮（射程 7）。
     id: 'ct_howitzer',
     name: '榴弹炮',
     short: '炮',
@@ -182,19 +176,14 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     atk: 55,
     armor: 5,
     maxHp: 56,
-    // 2026-11-03 数值复核：射程 6 → 5，视野 3 → 4。
-    // 交换比 19.55、每百金承伤 1.4，是全表最"够不着"的一个；
-    // 视野补到 4 是为了让"射程 > 视野"这条冲突在这里先收掉一格。
-    range: 6,
-    vision: 5,
+    range: 8,
+    vision: 6,
     splash: 2,
     abilities: ['siege-master'],
     bio: false,
   },
   {
-    // 装甲侦察车：视野 6 是这个底座唯一的"眼睛"。
-    // 攻低、血薄，价值全在"看得见"——原版到机械化为止视野都没超过 3。
-    // 2026-11-02 集体上调：攻 34→38、射程 2→3、视野 5→6。
+    // 装甲侦察车：视野 8 是这个底座的远程"眼睛"。
     id: 'ct_recon',
     name: '装甲侦察车',
     short: '侦',
@@ -205,8 +194,8 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     atk: 38,
     armor: 6,
     maxHp: 44,
-    range: 4,
-    vision: 7,
+    range: 5,
+    vision: 8,
     bio: false,
   },
 
@@ -251,9 +240,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
 
   // ---- 建筑 ----
   {
-    // 混凝土碉堡：底座的固定火力。反应射击、射程 5，
-    // 比机械化碉堡（36 攻 / 13 甲 / 86 血）各项各高一档。
-    // 2026-11-02 集体上调：攻 34→38、射程 4→5、视野 3→4。
+    // 混凝土碉堡：底座的固定火力。反应射击、射程 6、视野 7，对齐第六代前线火力。
     id: 'ct_pillbox',
     name: '混凝土碉堡',
     short: '碉',
@@ -265,28 +252,28 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     atk: 38,
     armor: 13,
     maxHp: 88,
-    range: 5,
-    // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 5,
+    range: 6,
+    // 视野 ≥ 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
+    vision: 7,
     autoAttack: true,
   },
   {
-    // 产业园：底座的经济建筑。城里有市场、平原是厂区，两头都能站
-    // （机械化工业园是"平原 34 / 城 22"，这里把两头拉平一点）。
+    // 产业园：第六代固定经济建筑。城内 72 / 平原 68（约 5.8~6.2 回合回本），
+    // 在城内产出反超物流中心，换取工程施工与固定不可移动的代价。
     id: 'ct_industrial',
     name: '产业园',
     short: '园',
     era: 6,
     category: 'building',
     cost: 420,
-    buildCost: 60,
+    buildCost: 48,
     move: 0,
     atk: 6,
     armor: 9,
     maxHp: 64,
     range: 2,
-    vision: 3,
-    incomeByTerrain: { city: 26, plain: 24, forest: 10, hill: 10 },
+    vision: 4,
+    incomeByTerrain: { city: 72, plain: 68, valley: 50, plateau: 34, forest: 32, hill: 32 },
   },
   {
     // 联合作战中心：兵营链条的第六档（军营→寨垒→堡寨→兵站→前进基地→这里）。
@@ -304,7 +291,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     armor: 10,
     maxHp: 92,
     range: 2,
-    vision: 7,
+    vision: 8,
     autoAttack: true,
     // 现代的前线基地：沿用产兵点默认值（不设白名单、当回合成型、原价）
     produce: {},
@@ -314,14 +301,14 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
 ];
 
 /* ================================================================== */
-/* 时代 6 · 现代 · 加料（15 个专精兵）                                 */
+/* 时代 6 · 现代 · 加料（14 个专精兵，含 1 个退役）                    */
 /* ================================================================== */
 
 export const CONTEMPORARY_WAR: UnitTypeDef[] = [
   // ---- 陆军：步兵与装甲 ----
   {
     // 机械化步兵：坐在步兵战车里行军、下车作战的步兵班。
-    // 比底座的步兵班（340 金 / 50 攻 / 52 血）更贵更硬，射程同为 3。
+    // 比底座摩托化步兵更硬更快，射程视野同步拉齐。
     id: 'cnt_mechinf',
     name: '机械化步兵',
     short: '机',
@@ -332,8 +319,8 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 54,
     armor: 7,
     maxHp: 62,
-    range: 4,
-    vision: 5,
+    range: 6,
+    vision: 7,
   },
   {
     // 主战坦克：底座坦克的"上一档"——破甲（尾翼稳定脱壳穿甲弹）＋ 破城。
@@ -348,15 +335,14 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 78,
     armor: 17,
     maxHp: 120,
-    range: 4,
-    vision: 4,
+    range: 6,
+    vision: 6,
     abilities: ['armor-pierce', 'siege-master'],
     bio: false,
   },
   {
     // 反坦克导弹分队：三个人扛一具发射器，埋伏在半路等装甲。
-    // 先手（first-strike）＋ 破甲，是"坦克杀手"这件事唯一诚实的写法：
-    // 它一被摸到就散（护甲 3、血 42），所以卖的是"谁先看见谁先动手"。
+    // 先手（first-strike）＋ 破甲，射程 7 压过第六代坦克（6）。
     id: 'cnt_atgm',
     name: '反坦克导弹',
     short: '反',
@@ -367,13 +353,12 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 66,
     armor: 3,
     maxHp: 42,
-    range: 5,
-    vision: 4,
+    range: 7,
+    vision: 6,
     abilities: ['armor-pierce', 'first-strike'],
   },
   {
-    // 特种部队：小队渗透，靠潜行（森林/丘陵）摸到后排。
-    // 血薄、射程短，但它能在对面看不见的地方出现——这是它 460 金的理由。
+    // 特种部队：小队渗透，靠潜行（森林/丘陵）摸到后排，视野 8 便于先手侦察。
     id: 'cnt_specops',
     name: '特种部队',
     short: '特',
@@ -384,15 +369,14 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 56,
     armor: 5,
     maxHp: 52,
-    range: 4,
-    vision: 6,
+    range: 6,
+    vision: 8,
     abilities: ['stealth'],
   },
 
   // ---- 陆军：炮兵与防空 ----
   {
-    // 自行榴弹炮：155mm，射程 5、溅射 2。比底座的榴弹炮贵 140 金，
-    // 换来的是攻 50→60、血 56→64，以及"能跟着装甲一起挪"。
+    // 自行榴弹炮：155mm，射程 8、溅射 2。比底座榴弹炮更硬更疼，仍需友军前出报点。
     id: 'cnt_sph',
     name: '自行榴弹炮',
     short: '榴',
@@ -403,14 +387,14 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 60,
     armor: 6,
     maxHp: 64,
-    range: 6,
-    vision: 3,
+    range: 8,
+    vision: 5,
     splash: 2,
     abilities: ['siege-master'],
     bio: false,
   },
   {
-    // 远程火箭炮：300mm 多管，一发覆盖三格（splash 3）。
+    // 远程火箭炮：300mm 多管，射程 8、一发覆盖三格（splash 3）。
     // 攻击力压到 40：它清的是"挤在一起的一堆轻甲"，打单体远不如自行榴弹炮。
     id: 'cnt_mlrs',
     name: '远程火箭炮',
@@ -422,15 +406,14 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 40,
     armor: 4,
     maxHp: 56,
-    range: 6,
-    vision: 3,
+    range: 8,
+    vision: 5,
     splash: 3,
     abilities: ['siege-master'],
     bio: false,
   },
   {
-    // 防空导弹营：车载区域防空。对地面仍有 46 攻（自卫），
-    // 但对空是 46 × 1.6 ＝ 74 —— 一架 520 金的直升机挨两发就没了。
+    // 防空导弹营：车载区域防空。射程 7 / 视野 7，能覆盖升级后的第六代空军。
     id: 'cnt_sam',
     name: '防空导弹营',
     short: '防',
@@ -441,36 +424,16 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 46,
     armor: 4,
     maxHp: 58,
-    range: 6,
-    vision: 6,
+    range: 7,
+    vision: 7,
     abilities: ['anti-air'],
     bio: false,
   },
 
   // ---- 空中 ----
+  // （原时代军备武装直升机 `cnt_heli` 已移除，与空军扩展 `af_heli` 去重）
   {
-    // 武装直升机：反坦克导弹 + 机炮。layer air = 与地面互不占格，
-    // flight = 能掠过水面（河防对它不成立）。
-    // 它的天敌是防空导弹（对空 ×1.6）——这条克制关系是整个包的骨架。
-    id: 'cnt_heli',
-    name: '武装直升机',
-    short: '直',
-    era: 6,
-    category: 'combat',
-    cost: 520,
-    move: 5,
-    atk: 58,
-    armor: 6,
-    maxHp: 66,
-    range: 5,
-    vision: 6,
-    abilities: ['armor-pierce'],
-    flight: true,
-    layer: 'air',
-    bio: false,
-  },
-  {
-    // 察打无人机：高空长航时。视野 6 是它的主武器，
+    // 察打无人机：高空长航时。视野 9 是它的主武器，
     // 攻击 34 只够点掉落单的炮兵和工程队——让它能打，但打不疼。
     id: 'cnt_uav',
     name: '察打无人机',
@@ -482,8 +445,8 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 34,
     armor: 2,
     maxHp: 32,
-    range: 6,
-    vision: 7,
+    range: 7,
+    vision: 9,
     flight: true,
     layer: 'air',
     bio: false,
@@ -491,8 +454,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
 
   // ---- 海军 ----
   {
-    // 导弹驱逐舰：区域防空 + 反舰，水上唯一能和岸防火力对射的东西。
-    // 射程 5、视野 6 是水面上的顶配，代价是 620 金、而且只有临水的城能造。
+    // 导弹驱逐舰：区域防空 + 反舰，射程 8 / 视野 9 压过 5 代驱逐舰（射程 7）。
     id: 'cnt_destroyer',
     name: '导弹驱逐舰',
     short: '驱',
@@ -503,8 +465,8 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 70,
     armor: 13,
     maxHp: 120,
-    range: 6,
-    vision: 7,
+    range: 8,
+    vision: 9,
     domain: 'water',
     abilities: ['armor-pierce'],
     bio: false,
@@ -525,12 +487,11 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     armor: 20,
     maxHp: 240,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
-    // 加固地堡：底座混凝土碉堡的"上一档"——连发机关炮（burst 4）＋ 更厚的墙。
-    // burst 4 的代价写在伤害公式里：每一下单独减护甲，打重甲等于白打。
+    // 加固地堡：底座混凝土碉堡的"上一档"——连发机关炮（burst 4）＋ 更厚的墙，射程 6 / 视野 7 与前线对齐。
     id: 'cnt_bunker',
     name: '加固地堡',
     short: '堡',
@@ -542,16 +503,14 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     atk: 36,
     armor: 16,
     maxHp: 100,
-    range: 4,
-    // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 4,
+    range: 6,
+    // 视野 ≥ 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
+    vision: 7,
     burst: 4,
     autoAttack: true,
   },
   {
-    // 前进指挥所：不还手，但给相邻友军 +2 攻（指挥光环）、
-    // 站上去的部队多 3 点护甲（可驻军），视野 6。
-    // 它的价值不在自己打，而在"把一片阵地变硬"。
+    // 前进指挥所：不还手，但给友军提供指挥光环、可驻军 +3 护甲，视野 8。
     id: 'cnt_hq',
     name: '前进指挥所',
     short: '所',
@@ -564,7 +523,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     armor: 11,
     maxHp: 96,
     range: 1,
-    vision: 6,
+    vision: 8,
     garrison: true,
     abilities: ['aura-command'],
   },
@@ -622,12 +581,12 @@ export const CONTEMPORARY_BASE_PACK: Expansion = {
   id: 'pack-contemporary',
   draftGroup: 'era',
   name: '信息化',
-  blurb: '解锁第六时代与它的基础兵。',
+  blurb: '解锁第六时代与现代基础兵种。',
   scale: 'large',
   summary:
-    '第六时代「信息化」的底座：解锁这一级科技（升级费 1080，城市耐久 96、护甲 14、收入 62），' +
-    '并给出这一代最基本的 9 个兵——步兵班、坦克、榴弹炮、装甲侦察车、物流中心、工程兵、' +
-    '混凝土碉堡、产业园与联合作战中心。想要这一代的专精兵，再勾「现代战争」。',
+    '解锁第六时代「信息化」（升级费 1080，城市耐久 144、护甲 14、收入 82），' +
+    '提供 9 种基础兵种与建筑：步兵班、坦克、榴弹炮、装甲侦察车、物流中心、工程兵、' +
+    '混凝土碉堡、产业园与联合作战中心。需要特种与电子战等专精兵种，可搭配「时代军备」。',
   /**
    * 这一条就是"第六时代"的开关。
    * 不写它，ERAS 里那一行只是数值（见 config.ts 的 BASE_MAX_ERA）。
@@ -649,7 +608,7 @@ export const MODERN_WARFARE: Expansion = {
   scale: 'large',
   summary:
     '第六代的专精兵：机械化步兵、主战坦克、反坦克导弹、特种部队、自行榴弹炮、远程火箭炮、' +
-    '防空导弹营、武装直升机、察打无人机、导弹驱逐舰，外加复合装甲墙、加固地堡、前进指挥所、' +
+    '防空导弹营、察打无人机、导弹驱逐舰，外加复合装甲墙、加固地堡、前进指挥所、' +
     '与物流集团。需要先开「信息化」。',
   requires: ['pack-contemporary'],
   hooks: {},

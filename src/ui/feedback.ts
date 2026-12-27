@@ -22,7 +22,7 @@ import {
   snapshotFileName,
   snapshotHeadline,
   snapshotJson,
-  type SnapshotEnv,
+  type BugSnapshot,
 } from '../core/snapshot.ts';
 import { fetchSnapshotById, uploadSnapshot } from '../net/snapshots.ts';
 
@@ -32,21 +32,6 @@ function esc(raw: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
-
-function readEnv(): SnapshotEnv | undefined {
-  try {
-    return {
-      ua: navigator.userAgent.slice(0, 240),
-      lang: navigator.language,
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      w: window.innerWidth,
-      h: window.innerHeight,
-      dpr: Math.round((window.devicePixelRatio ?? 1) * 100) / 100,
-    };
-  } catch {
-    return undefined;
-  }
 }
 
 export interface FeedbackOptions {
@@ -63,7 +48,8 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
   // 逐回合摘要这一局有没有，是打开面板时就定下来的：中途不会有人再去勾它
   const hasTimeline = (opts.timeline()?.samples.length ?? 0) > 0;
   let note = '';
-  let withTimeline = hasTimeline;
+  let withTimeline = false;
+  let reviewed: BugSnapshot | null = null;
   let busy = false;
   let result = '';
   let resultBad = false;
@@ -71,7 +57,7 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
   const close = () => mask.remove();
 
   const paint = () => {
-    const s = opts.current();
+    const s = reviewed?.state ?? opts.current();
     mask.innerHTML = `
       <div class="modal feedback-modal">
         <div class="modal-head">
@@ -96,25 +82,27 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
 
           <label class="fb-field">
             <span class="fb-label">发生了什么（可选）</span>
-            <textarea class="fb-text" data-field="note" rows="3" maxlength="500"
+            <textarea class="fb-text" data-field="note" rows="3" maxlength="500" ${reviewed ? 'readonly' : ''}
               placeholder="例：攻城时投石车打城墙，伤害算成了 0 / 这个兵卡在水里走不动 / AI 第 3 回合就不动了">${esc(note)}</textarea>
           </label>
 
           ${
             hasTimeline
               ? `<label class="fb-check">
-                   <input type="checkbox" data-field="with-timeline" ${withTimeline ? 'checked' : ''} />
-                   <span>连同逐回合摘要与动作序列一起传（兵力曲线、出兵战损，以及每一步动作——可在本地重放这局）</span>
+                   <input type="checkbox" data-field="with-timeline" ${reviewed ? 'disabled' : ''} ${withTimeline ? 'checked' : ''} />
+                   <span>附带本机记录的回合摘要（兵力变化、生产和战损）</span>
                  </label>`
               : `<div class="fb-hint">这一局没开「记录详细数据」，所以只有当前局面，没有逐回合曲线。下次开新局时在战役页勾上就有。</div>`
           }
 
           <div class="fb-hint fb-privacy">
-            这次上传的内容：<b>完整局面</b>——双方单位的位置、血量、玩家名，以及最近 60 条日志（含格子坐标）、
-            当前所有规则开关。用来复现问题。<br />
-            它和结算时上传的那份「匿名平衡数据」是两张表：那份不带名字和坐标，这份带。
-            不想上传也可以复制成 JSON 直接发给作者。
+            本次反馈用于复现故障。<b>完整局面</b>包含双方玩家名、单位位置、血量、地图坐标和规则，
+            以及最近 60 条游戏日志。发送时会附问题描述、程序版本、测试批次和随机浏览器代号。
+            不会开启自动诊断或战报上传。确认前可检查下方数据或只复制到本机。
           </div>
+          ${reviewed ? `<label class="fb-field"><span>即将发送的棋局快照</span>
+            <textarea class="fb-text" readonly data-field="snapshot-preview" rows="6">${esc(snapshotJson(reviewed))}</textarea>
+          </label>` : ''}
 
           ${result ? `<div class="fb-result ${resultBad ? 'is-bad' : 'is-ok'}">${esc(result)}</div>` : ''}
         </div>
@@ -124,8 +112,9 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
           <input class="level-say-input" data-look-id placeholder="按编号查看 #" style="width:110px">
           <button class="btn" data-act="look">查看</button>
           <button class="btn" data-act="copy">复制 JSON</button>
-          <button class="btn btn-primary" data-act="upload" ${busy ? 'disabled' : ''}>
-            ${busy ? '上传中…' : '上传'}
+          ${reviewed ? '<button class="btn" data-act="edit" ' + (busy ? 'disabled' : '') + '>返回修改</button>' : ''}
+          <button class="btn btn-primary" data-act="${reviewed ? 'send-snapshot' : 'upload'}" ${busy ? 'disabled' : ''}>
+            ${busy ? '上传中…' : reviewed ? '确认发送本次现场' : '预览上传内容'}
           </button>
         </div>
       </div>
@@ -137,7 +126,6 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
     const s = opts.current();
     return buildSnapshot(s, {
       note,
-      env: readEnv(),
       timeline: withTimeline ? opts.timeline() : null,
     });
   };
@@ -154,7 +142,7 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
       return;
     }
     if (act === 'copy') {
-      const snap = take();
+      const snap = reviewed ?? take();
       const text = snapshotJson(snap);
       const done = () => {
         result = `已复制（${Math.round(text.length / 1024)}KB），可以直接发给作者`;
@@ -207,12 +195,26 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
       });
       return;
     }
-    if (act === 'upload') {
+    if (act === 'edit' && !busy) {
+      reviewed = null;
+      result = '';
+      paint();
+      return;
+    }
+    if (act === 'upload' && !busy) {
+      // 冻结预览内容，防止 AI 在两次点击之间走棋，导致实际发送的局面改变。
+      reviewed = JSON.parse(snapshotJson(take())) as BugSnapshot;
+      result = '';
+      paint();
+      mask.querySelector<HTMLTextAreaElement>('[data-field="snapshot-preview"]')?.focus();
+      return;
+    }
+    if (act === 'send-snapshot' && reviewed) {
       if (busy) return;
       busy = true;
       result = '';
+      const snap = reviewed;
       paint();
-      const snap = take();
       void uploadSnapshot(snap).then((res) => {
         busy = false;
         if (res.ok) {
@@ -238,6 +240,7 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
           resultBad = false;
           // 传成功了就把描述清空：下一次通常是另一个问题
           note = '';
+          reviewed = null;
         } else {
           result = [res.reason, res.howTo].filter(Boolean).join('；');
           resultBad = true;
@@ -260,23 +263,4 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
 
   paint();
   host.appendChild(mask);
-}
-
-
-/**
- * 自动上报一份现场（2026-11-19）。
- *
- * 给"AI 停摆"这类只在真实环境出现的问题用：看门狗察觉局面长时间不动时，
- * 直接把当时的状态传上去，开发者从库里就能读，不必让玩家截图或复述。
- * 与手动反馈共用同一张表，note 前缀 `[auto]` 便于区分。
- */
-export function autoReport(current: () => GameState, note: string): void {
-  try {
-    const snap = buildSnapshot(current(), { note: `[auto] ${note}`, env: readEnv(), timeline: null });
-    void uploadSnapshot(snap).then((r) => {
-      if (r.ok) console.info('[auto-report]', r.id ? `#${r.id}` : 'ok');
-    });
-  } catch (err) {
-    console.warn('[auto-report] 失败', err);
-  }
 }

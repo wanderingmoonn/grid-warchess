@@ -340,6 +340,11 @@ export interface StatusDef {
   modifyDamage?: (s: GameState, u: Unit, val: number, damage: number, distance: number) => number;
 
   /**
+   * 设为 true 时不随回合开始递减消失，常驻直到被显式摘除或单位离场（如航母起飞的「旗舰编队」）。
+   */
+  persistent?: boolean;
+
+  /**
    * 这条状态会被"免费射击"消耗掉（投斧扔出去之后射程加成该没了）。
    *
    * 2026-12-04 第 7 步。以前这件事写在 `finishStrike` 里，硬删

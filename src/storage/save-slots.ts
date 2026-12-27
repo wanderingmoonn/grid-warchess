@@ -20,9 +20,11 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { campaignRuleName } from '../core/campaign-economy.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { decodeGameState, encodeGameState } from '../core/state-file.ts';
-import { MATCH_KEY, clearMatchRecord, forgetMatchCheckpoint, readMatchRecord, writeMatchRecord } from './match-record.ts';
+import { writeImport } from './import-transaction.ts';
+import { MATCH_KEY, fullMatchRecord, clearMatchRecord, forgetMatchCheckpoint, readMatchRecord, writeMatchRecord } from './match-record.ts';
 
 export const SLOT_AUTO = 0;
 export const SLOT_MANUAL_MAX = 6;
@@ -57,6 +59,7 @@ export interface SlotSummary {
   h: number;
   /** 关卡名（关卡模式）；普通对局 / 战役为 undefined */
   levelName?: string;
+  campaignRule?: string;
   winner: PlayerId | null;
   /** 在场几方 */
   seats: number;
@@ -163,6 +166,7 @@ function summarize(state: GameState): SlotSummary {
     w: earthW(state),
     h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),
+    campaignRule: state.config && campaignRuleName(state.config),
     winner: state.winner ?? null,
     seats: seats.size || 2,
     fog: state.fog !== false,
@@ -179,24 +183,22 @@ export function writeSlotText(storage: Storage, n: number, text: string, room: S
   const state = decodeSlotText(text);
   if (!state) return false;
   const key = slotStorageKey(slot);
-  try {
-    // 先删旧增量：旧增量属于上一份对局，留着会把旧一步写回新局面
-    storage.removeItem(`${key}:delta`);
-    forgetMatchCheckpoint(key);
-    // 存成与自动存档同一个「平铺」形状（encodeGameState 的字段 + saveId）：
-    // readMatchRecord 只认这个形状——槽里所有读档（继续 / 摘要 / 列表）都走它。
-    // 以前这里存的是 { kind, version, state } 包装，读回来是 null，点继续会报「存档读不出来」。
-    writeMatchRecord(storage, key, state);
-  } catch {
-    return false;
-  }
   const meta = readMeta(storage);
   meta.savedAt[String(slot)] = Date.now();
   const r = sanitizeRoom(room) ?? roomFromText(text);
   if (r) meta.room[String(slot)] = r;
   else delete meta.room[String(slot)];
-  writeMeta(storage, meta);
-  return true;
+  try {
+    // 完整局面、索引和旧增量一起提交。新存档写不下时不能先删旧局最后几步。
+    const ok = writeImport(storage, new Map<string, string | null>([
+      [key, fullMatchRecord(state).text],
+      [SLOTS_META_KEY, JSON.stringify(meta)],
+      [`${key}:delta`, null],
+      [slotCameraKey(slot), null],
+    ]));
+    if (ok) forgetMatchCheckpoint(key);
+    return ok;
+  } catch { return false; }
 }
 
 /** 从「导出对局」文本里读局面（warchess-match 或快照都认，与 importMatch 同一口径） */
@@ -257,6 +259,19 @@ export function slotNameOf(storage: Storage, n: number): string {
 
 export function listSlots(storage: Storage): SlotRecord[] {
   return SLOT_INDICES.map((n) => slotInfo(storage, n));
+}
+
+/** 只提供能够直接恢复的本机局。房间依赖服务器，远征依赖对应的出勤记录。 */
+export function resumableLocalSlot(storage: Storage): { n: number; state: GameState } | null {
+  const candidates = listSlots(storage)
+    .filter(r => r.present && !r.room && r.summary && !r.summary.winner)
+    .sort((a, b) => b.savedAt - a.savedAt || a.n - b.n);
+  for (const { n } of candidates) {
+    const state = readSlot(storage, n);
+    if (state && !state.winner && !state.config.extractZoneId && !state.lootOwner && !state.config.level?.guide)
+      return { n, state };
+  }
+  return null;
 }
 
 export function currentSlot(storage: Storage): number {

@@ -28,7 +28,17 @@ import { DAMAGE_STAGE } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import type { AirwingOps, LaunchCtx, RecoverCtx } from './naval-carrier.ts';
-import { registerAirwingOps, deckFree, deckOf, popPlane, stowPlane, deckSpecOf } from './naval-carrier.ts';
+import {
+  CARRIER_LAUNCH_ABILITY_ID,
+  CARRIER_SORTIE_STATUS_ID,
+  registerAirwingOps,
+  deckFree,
+  deckOf,
+  popPlane,
+  stowPlane,
+  deckSpecOf,
+} from './naval-carrier.ts';
+import { putStatusFromExtension } from './statuses.ts';
 
 /* ===========================================================================
  * 一、能力
@@ -134,31 +144,31 @@ const STEALTH: AbilityDef = {
 };
 
 /**
- * 空中指挥：相邻友军 +2 攻。
+ * 空中指挥：半径 3 格内友军攻击 +15%。
  *
- * 预警机自己一发子弹都没有，价值全在"看得远 + 让身边的人打得更准"。
+ * 预警机自己一发子弹都没有，价值全在"看得远 + 空中火控数据链让整支编队打得更准"。
  * 这条也解释了为什么它该被护航——打掉一架预警机，整支编队的输出都掉一档。
  */
 const AIR_COMMAND: AbilityDef = {
   id: 'af-command',
   name: '空中指挥',
-  summary: '相邻的友军 +2 攻击。预警机的价值不在自己开火。',
+  summary: '3 格内的友军攻击 +15%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。',
   group: 'support',
-  hooks: { aura: { allyAtk: 2 } },
+  hooks: { aura: { label: '空中指挥', allyAtkPct: 0.15, radius: 3 } },
 };
 
 /**
- * 电子压制：相邻敌军 −2 攻。
+ * 电子压制：半径 3 格内敌军攻击 −18%、护甲 −3（最多叠 2 层）。
  *
- * 和「空中指挥」正好相反的一侧：一个加自己人，一个削对面。
- * 摆在一起就是"要不要为了两支部队都带一架不打架的飞机"这个取舍。
+ * 和「空中指挥」正好相反的一侧：一个加自己人，一个压制整片敌军火控与防线。
+ * 摆在一起就是"要不要为了两支部队都带一架支援机"这个取舍。
  */
 const JAMMING: AbilityDef = {
   id: 'af-jam',
   name: '电子压制',
-  summary: '相邻的敌军 −2 攻击。',
+  summary: '3 格内的敌军攻击 −18%（取最强）、护甲 −3（最多叠 2 层）。',
   group: 'support',
-  hooks: { aura: { foeAtk: -2 } },
+  hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, maxLayers: 2, radius: 3 } },
 };
 
 const AIR_ABILITIES: AbilityDef[] = [
@@ -363,13 +373,12 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 78,
     armor: 5,
     maxHp: 90,
-    range: 5,
-    vision: 9,
+    range: 6,
+    vision: 10,
     ...AIRFRAME,
     abilities: ['af-superiority'],
     // 移动 12：全游戏最快的单位，一圈能横穿半张 20×20 的图。
-    // 制空 +12 + 射程 4，空战无敌——但它对地只有 78 的裸值，砸不动重甲。
-    // V = 78+40.5+25+12+30+12 = 198 → 0.28
+    // 制空 +12 + 射程 6，空战无敌——但它对地只有 78 的裸值，砸不动重甲。
   },
   {
     id: 'af_stealth',
@@ -382,13 +391,12 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 86,
     armor: 4,
     maxHp: 85,
-    range: 5,
-    vision: 9,
+    range: 6,
+    vision: 10,
     ...AIRFRAME,
     abilities: ['af-superiority', 'af-stealth'],
     // 隐身 + 先手：迷雾局里摸到脸上才被发现，而且打你不挨反击。
     // 代价是甲 4、血 85——被护航机咬住就没了。
-    // V = 86+38.25+20+12+30+12 = 198 → 0.22
   },
   {
     id: 'af_attack_jet',
@@ -401,13 +409,11 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 88,
     armor: 8,
     maxHp: 120,
-    range: 3,
-    vision: 7,
+    range: 4,
+    vision: 8,
     ...AIRFRAME,
     abilities: ['af-ground-strike'],
-    // A-10 那一挂：对地 +14、甲 8，专治坦克集群。射程只有 2，
-    // 意味着它必须飞进防空圈里干活——这是它的全部风险。
-    // V = 88+54+40+6+22.5+9 = 219 → 0.35
+    // A-10 那一挂：对地 +14、甲 8，专治坦克集群。
   },
   {
     id: 'af_heli',
@@ -420,13 +426,11 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 60,
     armor: 6,
     maxHp: 100,
-    range: 3,
-    vision: 8,
+    range: 5,
+    vision: 9,
     ...AIRFRAME,
     abilities: ['af-ground-strike'],
-    // 比攻击机便宜、比它慢、比它脆，但**便宜一半还多**。
-    // 反装甲的性价比之选：三架直升机的价钱顶一架攻击机，覆盖的面积还更大。
-    // V = 60+45+30+6+17.5+10.5 = 169 → 0.35
+    // 第六时代唯一武装直升机：比攻击机便宜、射程更稳，反装甲的性价比之选。
   },
   {
     id: 'af_drone',
@@ -439,13 +443,11 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 44,
     armor: 1,
     maxHp: 40,
-    range: 4,
-    vision: 11,
+    range: 5,
+    vision: 12,
     ...AIRFRAME,
     abilities: ['af-ground-strike'],
-    // 消耗品：280 金、视野 10、对地 +14，40 血。
-    // 它的正确用法是"去看、去换、去逼对方开火"——不是去赢。
-    // V = 44+18+5+9+22.5+15 = 113 → 0.40（纸面偏高，靠 40 血拉回来）
+    // 消耗品：280 金、高视野、对地 +14，40 血。
   },
   {
     id: 'af_strategic',
@@ -458,14 +460,12 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 74,
     armor: 6,
     maxHp: 200,
-    range: 4,
-    vision: 8,
+    range: 5,
+    vision: 9,
     ...AIRFRAME,
     splash: 2,
     abilities: ['siege-master'],
     // 溅射 2 + 破城：一座城在它面前是"一片"而不是"一个点"。
-    // 200 血 + 甲 6 让它挨得住两三轮防空，但制空机一来照样掉。
-    // V = 74+90+30+9+20+10.5+8 = 241 → 0.25
   },
   {
     id: 'af_awacs',
@@ -479,12 +479,10 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     armor: 4,
     maxHp: 140,
     range: 0,
-    vision: 13,
+    vision: 14,
     ...AIRFRAME,
     abilities: ['af-command'],
-    // 视野 13（整张 20×20 的图能看掉三分之二）+ 相邻友军 +2 攻。
-    // 它自己一发子弹都没有，是全场最该被护航的单位。
-    // V = 0+63+20+0+20+19.5 = 123 → 0.20
+    // 视野 14 + 3 格内友军攻击 +15%。自己无武器，是全场最该被护航的空中指挥核心。
   },
   {
     id: 'af_ew',
@@ -497,13 +495,11 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 20,
     armor: 4,
     maxHp: 110,
-    range: 4,
-    vision: 10,
+    range: 5,
+    vision: 11,
     ...AIRFRAME,
     abilities: ['af-jam'],
-    // 相邻敌军 −2 攻。它不杀伤，但能让对面整条战线少打一截——
-    // 摆位比数值重要：贴着对方主力飞，收益最大，也最容易被打下来。
-    // V = 20+49.5+20+9+25+13.5 = 137 → 0.21
+    // 3 格内敌军攻击 −18%、护甲 −3：压制整片敌军火控与防线。
   },
   {
     id: 'af_heavy_transport',
@@ -516,13 +512,11 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     atk: 6,
     armor: 4,
     maxHp: 170,
-    range: 2,
-    vision: 8,
+    range: 3,
+    vision: 9,
     ...AIRFRAME,
     carry: { hold: { max: 4 } },
     // 四个舱位、移动 10：一次能把半个小队丢到地图另一头。
-    // 和运输舰的分工：船要港口、它不用；但船能停在海上等，它得落地。
-    // V = 6+76.5+20+3+25+10.5 = 141 → 0.27
   },
 ];
 
@@ -602,7 +596,7 @@ const AIRWING_OPS: AirwingOps = {
     if (!def) return { ok: false as const, reason: '兵种表里没有这种飞机' };
 
     const id = `air${state.nextUnitSeq++}`;
-    state.units.push({
+    const launched: Unit = {
       id,
       type: plane.type,
       owner: carrier.owner,
@@ -612,7 +606,12 @@ const AIRWING_OPS: AirwingOps = {
       kills: plane.kills ?? 0,
       moved: true, // 起飞占掉这一回合的移动：它刚从甲板上滑出去
       acted: false,
-    });
+    };
+    // 从带「旗舰」能力的航母（如航空母舰）起飞，获得常驻全图出击增益，不依赖半径
+    if ((state.unitTypes[carrier.type]?.abilities ?? []).includes(CARRIER_LAUNCH_ABILITY_ID)) {
+      putStatusFromExtension(state, launched, CARRIER_SORTIE_STATUS_ID, 1, carrier, CARRIER_LAUNCH_ABILITY_ID);
+    }
+    state.units.push(launched);
     // 起飞成功才从甲板上取走
     popPlane(carrier, 0);
     return { ok: true as const };
@@ -716,16 +715,14 @@ export const AIR: Expansion = {
   id: 'air',
   draftGroup: 'air',
   name: '空军',
-  blurb: '从侦察气球到喷气机，能上航母甲板。',
+  blurb: '第四至第六时代空中力量，可搭载于航母甲板。',
   scale: 'large',
   // 喷气机那几架同样要「信息化」解锁第六代
   recommends: ['pack-contemporary'],
   summary:
-    '第四到第六时代的空中力量：侦察气球、侦察机、双翼战斗机、活塞战斗机、俯冲轰炸机、' +
-    '强击机、重型轰炸机、运输机、舰载机；第六代再加喷气战斗机、隐身战斗机、攻击机、' +
-    '武装直升机、无人机、战略轰炸机、预警机、电子战机、重型运输机——**第六代这批要同时开「信息化」**。' +
-    '空军不是免伤：地面单位射程 ≥2 就能打到相邻的飞机，飞行买的是机动与视野。' +
-    '舰载机（含喷气战斗机、攻击机、预警机）能上航空母舰的甲板（海军扩展）。',
+    '第四至第六时代空中力量（第六代喷气机、无人机与预警机需同时开启「信息化」）。' +
+    '飞行单位无视水域与部分地形损耗、提供高机动与视野，地面射程 ≥2 的单位仍可防空拦截；' +
+    '舰载机可进驻海军航母甲板。',
   abilities: AIR_ABILITIES,
   units: [
     ...AIR_CORPS_UNITS,

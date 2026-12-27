@@ -18,6 +18,7 @@
  * 卡片挂在 body 上，不挂 #app：`render()` 每帧会整块重写 #app 里的东西，
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
+import { captureInstruction, FIRST_CAPTURE } from '../core/level-objective.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { incomeOf, movePower, reachableTiles, unitsOf } from '../core/rules.ts';
 import { CROSSING_HILL } from '../core/tutorial-crossing.ts';
@@ -35,6 +36,8 @@ export interface TutorialHooks {
   /** 退出教程：main 负责把玩家原来那局还回去 */
   exit: (selectLesson?: boolean) => void;
   startLesson?: (lesson: TutorialLesson) => void;
+  /** 正式首课结算可直接转入第一场自由战术关。 */
+  onFirstBattle?: () => void;
   refresh?: () => void;
   /**
    * 最后一步那个按钮（原来固定写「回到首页」）的标签和行为（2026-12-05 步 4）。
@@ -154,7 +157,7 @@ const MY_TYPE = 'militia';
 const myUnit = (s: GameState) =>
   s.units.find((u) => u.owner === ME && u.type === MY_TYPE) ?? s.units.find((u) => u.owner === ME) ?? null;
 const bait = (s: GameState) => s.units.find((u) => u.owner === 'B') ?? null;
-const foeCity = (s: GameState) => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') ?? null;
+const foeCity = (s: GameState) => s.cities.find((c) => (c.originOwner ?? c.formerOwner ?? c.owner) === 'B') ?? null;
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
 
 /** 敌城四邻：走到这些格子上才能攻城 */
@@ -288,17 +291,18 @@ function snapOf(s: GameState): Snap {
 const BASICS_STEPS: Step[] = [
   {
     key: 'goal',
-    title: '赢的条件只有一个',
-    body: () => '把对面那座城打下来就赢。红框圈住的就是它。\n屏幕顶上那行字也会一直写着这一局要你做什么。',
+    title: '攻下第一座城',
+    body: () => FIRST_CAPTURE + '。先点亮起的民兵。',
+    mark: c => {
+      const unit = myUnit(c.state);
+      return unit ? [{ x: unit.x, y: unit.y }] : [];
+    },
     markCity: true,
   },
   {
     key: 'select',
     title: '选中你的兵',
-    body: () => '点一下亮着的那格——你只有这一个兵。\n'
-      + '选中的同时，右边会弹出一张单位面板，上面有五个数字：生命、移动力、攻击 / 护甲、射程 / 视野。\n'
-      + '先把它们认个脸——等会儿攻击的时候要拿它们算账。括号里写的是"基础值"，'
-      + '前面那个数才是这一下真正生效的（站在城里、站在高地上都会变）。',
+    body: () => '点亮起的民兵。蓝色格能移动，红色格能攻击。选中后可在面板查看属性。',
     mark: (c) => {
       const u = myUnit(c.state);
       return u ? [{ x: u.x, y: u.y }] : [];
@@ -310,20 +314,8 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'move',
-    title: '走过去',
-    body: (c) => {
-      /*
-       * 面板上"移动力"那一格显示的是**这回合还剩多少**（`movePower` 已经扣掉了
-       * `moveSpent`），基础值只写在括号里——所以选中的那一刻看到的是「移动力 2」，
-       * 走完之后会变成「0（基础 2）」。文案得跟着这个字的实际含义写，
-       * 否则玩家对着面板找"2"会找不到（2026-12-05 实机截图核对过）。
-       */
-      const u = myUnit(c.state);
-      const left = u ? movePower(c.state, u) : 0;
-      return `点亮的格子就能走。这一课只放行农民旁边那几格。\n`
-        + `右边面板上的「移动力」是这一回合还剩几格：你现在还有 ${left} 格，`
-        + '走到用光之后会变成「0（基础 2）」，这一回合就不能再走了。';
-    },
+    title: '走到农民旁边',
+    body: c => `点有空心圆的蓝格，靠近敌方农民。民兵还可移动 ${myUnit(c.state) ? movePower(c.state, myUnit(c.state)!) : 0} 格。`,
     mark: (c) => allowedDestinations(c.state),
     done: (c) => {
       const u = myUnit(c.state);
@@ -334,20 +326,8 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'attack',
-    title: '攻击',
-    body: () => {
-      /*
-       * 这里**不写死"护甲 2"**：民兵站在自家城格上有 +3 护甲（截图实测显示
-       * 「13 / 5（甲基础 2）」）。数字直接念面板上的现值，玩家才不会对不上。
-       * 攻击那半边的 13 是稳定的（城格不加攻击），但同样走现值，少一个前提。
-       */
-      return '选中兵，再点旁边的农民进行攻击。\n'
-        + '点中兵的时候右边那张面板上有五个数：\n'
-        + '「攻击 / 护甲」是打出去多疼、挨一下扛多少；\n「生命」是血条；\n'
-        + '「射程」是隔几格能打到；\n「移动力」是这回合还能走几格。\n'
-        + '造成伤害 = 自己的攻击 − 对方的护甲。农民护甲 1，所以是 12。\n'
-        + '打完顺手点一下那个农民，面板会换成它的属性状态。';
-    },
+    title: '攻击农民',
+    body: () => '选中民兵，点红框里的农民。出现预览时，点「确认攻击」。',
     mark: (c) => {
       const b = bait(c.state);
       return b ? [{ x: b.x, y: b.y }] : [];
@@ -356,40 +336,32 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'endturn',
-    title: '结束回合',
-    body: (c) => '这一回合没什么可做的了，按「结束回合」。\n'
-      + `注意顶上的回合数：现在是第 ${c.state.turn} 回合。`
-      + '你每结束一次行动它就 +1。',
+    title: '交给对方行动',
+    body: () => '点「结束回合」。等对方行动完，民兵就能再次移动和攻击。',
     markSel: '[data-act="end-turn"]',
     done: (c) => c.state.current !== ME || c.state.turn > 1,
   },
   {
     key: 'upgrade',
     title: '升级城市',
-    body: () => '点你自己那座城（琥珀色框住的），面板里有个「升级城市」。\n'
-      + '升一级：城墙耐久从 45 涨到 63、护甲从 4 涨到 6，能造的兵更新一代，'
-      + '本城收入也从每回合 50 金涨到 55 金。\n钱主要就花在这儿。',
+    body: () => '点己方城市，选择「升级到铁器时代」。升级能增加城防和收入。',
     markOwnCity: true,
     markSel: '[data-act="upgrade"]',
     done: (c, s) => (ownCity(c.state)?.era ?? 0) > s.cityEra,
   },
   {
     key: 'recruit',
-    title: '造兵',
-    body: () => '再点一次自己的城，挑个便宜的兵种，民兵就够（25 金）。\n'
-      + '兵只能从自己的城里造出来，新兵站在城边的空地上——'
-      + '城边能站的位置是有限的，站满了这一回合就造不出来了。',
+    title: '补充一名民兵',
+    body: () => '在己方城市的生产区点「民兵」。新兵会出现在城内空格。',
+    markSel: '[data-act="recruit"][data-type="militia"]',
     markOwnCity: true,
     done: (c, s) => unitsOf(c.state, ME).length > s.myUnits,
   },
   {
     key: 'siege',
-    title: '把城打下来',
-    body: (c) => {
-      const f = foeCity(c.state);
-      if (f?.ruined) return '走进废墟，选中这支部队，点「重建」。';
-      return '走到城墙边上，选中部队，再点城墙。';
-    },
+    title: c => foeCity(c.state)?.ruined ? '占领城址' : '攻破敌城',
+    body: c => foeCity(c.state)?.ruined ? captureInstruction(c.state) :
+      '让民兵走到敌城旁边，点城墙。出现预览时点「确认攻城」。每轮可再攻一次，破城后还要入城重建。',
     markCity: true,
     mark: (c) => {
       const f = foeCity(c.state);
@@ -405,7 +377,7 @@ const BASICS_STEPS: Step[] = [
     key: 'done',
     final: true,
     title: '赢了',
-    body: () => '城是你的了。下一关练两支兵怎么配合。',
+    body: c => captureInstruction(c.state) + (hooks?.onFirstBattle ? '。去渡口保护弓手，或继续练习地形。' : '。下一关练两支兵怎么配合。'),
   },
 ];
 
@@ -425,22 +397,16 @@ const CROSSING_STEPS: Step[] = [
   {
     key: 'terrain',
     title: '地形会改数字',
-    body: () => '地图上有两种地形要注意：丘陵和谷地。\n'
-      + '站上去之后，面板里的数字会变，三个最要紧的：\n'
-      + '· 丘陵「进入消耗 2」：移动力 2 的兵走一格就用完，比平原贵一倍；\n'
-      + '· 丘陵「防御 +3」：站上去挨打，少掉 3 点；\n'
-      + '· 丘陵「视野 +1」：站上去看得更远。\n'
-      + '谷地正好反过来——高度低，视野 −1。',
+    body: () => '留心图上的丘陵与谷地：\n'
+      + '· 丘陵：进入消耗 2 移动力、防御（护甲）+3、视野 +1；\n'
+      + '· 谷地：地势更低、视野 −1；从高打低还可获得射程加成。',
   },
   {
     key: 'archer-fire',
     title: '让弓手开一枪',
     body: () => hintVisible
-      ? '弓手现在就站在丘陵上、离敌人两格——射程 3 够得着，直接点它打。\n'
-        + '它站丘陵打谷地，高度差正好 2 格，射程变成 4；退回平地高度差就没那么大了。'
-      : '先看看两支兵的差别：民兵射程 1，必须贴着打；弓手射程 3，隔两格就能打。\n'
-        + '但弓手血 22、甲 1，民兵血 28、甲 2——它更脆，别让它挨打。\n'
-        + '现在让弓手打一下。',
+      ? '弓手正站在丘陵上，高打低射程升至 4 格——直接点击敌人开火。'
+      : '弓手射程 3、隔格射击不吃反击，但身板脆（22 血 / 1 甲）。现在先用弓手攻击一次。',
     mark: () => hintVisible ? [CROSSING_HILL] : [],
     done: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'archer'),
     hint: true,
@@ -448,15 +414,13 @@ const CROSSING_STEPS: Step[] = [
   {
     key: 'militia-hit',
     title: '让民兵打一次',
-    body: () => '民兵只能贴着打（射程 1）。点它，走到敌人旁边，再打。\n'
-      + '顺便看它的「移动力」：进丘陵要花 2 点，它一回合就只能走那一格。',
+    body: () => '民兵射程 1，需贴身进攻；注意进入丘陵会直接消耗 2 点移动力。',
     done: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'militia'),
   },
   {
     key: 'crossing',
     title: '把两个敌兵都清掉',
-    body: () => '剩下的自己打。目标是保住弓手、把两个敌兵解决掉——\n'
-      + '注意敌人会优先咬弓手，因为它脆。',
+    body: () => '剩余战斗交给你：用民兵顶在前排护住弓手，全歼两名敌兵。',
     done: ({ state }) => state.winner !== null,
   },
   {
@@ -464,9 +428,8 @@ const CROSSING_STEPS: Step[] = [
     final: true,
     title: '打完了',
     body: ({ state }) => state.winner === ME
-      ? '两个敌兵都清掉了，弓手也保住了。\n'
-        + '这一关的两件事：地形会改数字（消耗/防御/视野），远程兵能隔格打但更脆。' + checkpointNote(state)
-      : '弓手阵亡了。重试时记住：它更脆，别让它顶在最前面。',
+      ? '敌兵已肃清，弓手完好。\n要点：善用地形护甲与高差，远程隔格输出但需前排掩护。' + checkpointNote(state)
+      : '弓手阵亡了。重试时让民兵顶在前面，别把弓手暴露在接敌位。',
   },
 ];
 
@@ -492,17 +455,13 @@ const BUILD_STEPS: Step[] = [
   {
     key: 'building-is-unit',
     title: '建筑也是单位',
-    body: () => '建筑也是单位。\n'
-      + '它站在格子上、有血有条，会被打、会被拆，和士兵一样。\n'
-      + '区别只有一个：它自己不会走动；\n'
-      + '箭塔这种带「反应攻击」的建筑，能在敌人进入射程时立刻反应射击，是优质防御建筑。',
+    body: () => '建筑同样占格、有生命、可被摧毁，只是不能移动。\n'
+      + '箭塔具备「反应射击」，敌人踏入射程即自动开火。',
   },
   {
     key: 'make-laborer',
-    title: '先造个工兵',
-    body: () => '所有兵都从城里造，工兵也一样。\n'
-      + '点你右下角那座城，在产兵列表里找到「奴隶」，造一个。\n'
-      + '它是会造建筑的兵。',
+    title: '先造建造单位',
+    body: () => '点击右下角己方城市，在产兵列表里招募 1 名「奴隶」（负责建造的工兵）。',
     markOwnCity: true,
     // 场上有工兵就算做到了
     done: ({ state }) => state.units.some((u) => u.owner === ME && u.type === 'laborer'),
@@ -510,9 +469,7 @@ const BUILD_STEPS: Step[] = [
   {
     key: 'start-build',
     title: '找个地方动工',
-    body: () => '工兵刚造出来，这一回合还动不了（新兵都要等一个回合）。\n'
-      + '轮到它之后：选中它，往上走两格到亮着的那格，\n'
-      + '面板上会列出它能盖的东西，点「箭塔」，再点空地。',
+    body: () => '新兵需等下回合才能行动。待奴隶可动后，移至高亮格附近，在面板点「箭塔」并选空地动工。',
     // 圈出建议的动工点（塔就盖在这里）
     mark: () => [BUILD_SITE],
     // 场上出现一座还没建完的箭塔 = 动工了
@@ -521,16 +478,13 @@ const BUILD_STEPS: Step[] = [
   },
   {
     key: 'two-turns',
-    title: '要两回合才盖好',
+    title: '两回合完工',
     body: ({ state }) => {
       const site = state.units.find((u) => u.owner === ME && u.type === 'tower' && (u.buildNeed ?? 0) > 0);
-      if (!site) return '工兵每回合能投 8 点建造点，箭塔要 16 点——所以要两回合。\n现在按「结束回合」，等它自己建。';
+      if (!site) return '奴隶每回合投入 8 点建造进度，箭塔需 16 点。点「结束回合」等待完工。';
       const done = site.buildDone ?? 0;
       const need = site.buildNeed ?? 16;
-      return `工地现在是 ${done} / ${need}。\n`
-        + '工兵每回合能投 8 点，箭塔要 16 点——所以要两回合。\n'
-        + '按「结束回合」，下一个你自己的回合开始时，剩下的点数会自动到账。\n'
-        + '（点一下工地，右边会写出还差多少。）';
+      return `当前工地进度 ${done} / ${need}（每回合自动投入 8 点）。点「结束回合」待下回合初完工。`;
     },
     // 场上有箭塔且 buildNeed 清零 = 建完了
     done: ({ state }) => state.units.some((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0)),
@@ -538,8 +492,7 @@ const BUILD_STEPS: Step[] = [
   {
     key: 'tower-fires',
     title: '让塔自己打',
-    body: () => '塔建好了。它不需要你指挥：敌人走进射程，它自己开火。\n'
-      + '你现在什么都不用做，按「结束回合」，看它打。\n',
+    body: () => '箭塔已完工，敌人进入射程时会自动反应射击。点「结束回合」观察其开火。',
     /*
      * ── 判"塔真的打到了人"，不是"过了一个回合"（2026-12-05 重写）──────────
      *
@@ -560,58 +513,16 @@ const BUILD_STEPS: Step[] = [
   {
     key: 'done',
     final: true,
-    /*
-     * 这一页要分三种情况说，**不能只有"赢"和"输"两种**（2026-12-05 用户报的）。
-     *
-     * 用户："我明明还没输，什么单位都没死，突然判'你的兵全打完了'。"
-     *
-     * 原来这里写成二选一（`winner === ME ? 赢 : 输`），可"没赢"里还包含
-     * "还在打"这一大块。更糟的是：**这一关的引擎根本不会判负**
-     * （B 方没有城，`checkWinner` 里没有能判 B 赢的条件），
-     * 所以那句话永远是错的——玩家打赢之前翻到这一页，就会看到"你的兵全倒了"。
-     *
-     * ── 2026-12-05 第二版：去掉"还没打完"这一档 ─────────────────────
-     *
-     * 用户："这里也别写还没打完。"
-     *
-     * 说得对，而且这句本来就不该出现：它出现在这一页，说明**引导提前推到了
-     * 结算页**。根因在 `tower-fires` 那一步——原来用 `state.turn > 建好的回合`
-     * 判"塔开过火"，可 turn 每行动一次就涨（含对面回合），塔一建好随便过一下
-     * 就跳到了这一页，于是玩家在"什么都没发生"的时候看到"还没打完"。
-     *
-     * 现在 `tower-fires` 改成判"敌人真的掉过血"，那一页不达成就不放行。
-     * 所以到了这一页只有两种真实情况：打赢了，或者兵全没了。
-     * 中间那档不存在了，删掉。
-     */
-    /*
-     * 标题按**实际情况**出，不许假设"到这一页就一定输或一定赢"。
-     *
-     * 上一版写成 `winner === ME ? '打完了' : '你的兵没了'`，看似合理，
-     * 可万一真的走到这一页而局面既不输也不赢（比如玩家在塔建成后一直按
-     * 结束回合，敌人始终没进射程），就会对着满血的部队说"你的兵没了"。
-     * 用例当场抓到了这一条。
-     *
-     * 现在三档都留着，只是**不加"还没打完"这种让玩家困惑的说法**：
-     * 那种情况写成"再打打看"，并说清下一步做什么。
-     */
     title: ({ state }) => (state.winner === ME ? '打完了'
       : unitsOf(state, ME).length === 0 ? '你的兵没了' : '这一关还没结束'),
     body: ({ state }) => {
       if (state.winner === ME) {
-        return '清场了。这一关的三件事：\n'
-          + '建筑也是单位（有血、会被打）；造建筑要工兵，工兵也得从城里造；\n'
-          + '建造要投点数，一回合投不完就分两回合。' + checkpointNote(state);
+        return '敌军已肃清。\n要点：建筑由城内招募的建造单位施工，按建造点数分回合落成。' + checkpointNote(state);
       }
       if (unitsOf(state, ME).length === 0) {
-        return '你的兵没了。重试时记住：先把塔盖起来，它比民兵打得远。';
+        return '己方单位全灭。重试时尽早立起箭塔，依靠射程与反应射击防守。';
       }
-      /*
-       * 走到这里说明引导没走完就到了结算页——正常情况下到不了（`tower-fires`
-       * 那一步卡着"塔真的打到过人才放行"）。但既然能把人送到这里，
-       * 就得给一句能照着做的话，而不是让玩家盯着一个死按钮。
-       */
-      return '两个敌兵还没清完。按「结束回合」，塔和民兵会继续打；\n'
-        + '打不动了就先造个兵补上来。';
+      return '仍有敌兵存活。继续推进回合让箭塔和民兵收尾，或从城里补兵。';
     },
   },
 ];
@@ -658,11 +569,9 @@ const SUPPLY_STEPS: Step[] = [
   {
     key: 'see-income',
     title: '钱从哪来',
-    body: () => '先弄清楚一件最基本的事：你的钱是每回合自己到账的。\n'
-      + '来源有两块：\n'
-      + '· 城本身——城越大、时代越高，给得越多；\n'
-      + '· 会干活的单位——农民、牧民、伐木工，站在什么地形上就产什么。\n'
-      + '现在你的农民站在城里，什么也没产。',
+    body: () => '金币每回合自动结算，来自两处：\n'
+      + '· 城市税收（随时代提高）；\n'
+      + '· 经济单位（农民、牧民、伐木工需站在对应地形才产金，站在城里无产出）。',
     markOwnCity: true,
   },
   {
@@ -671,12 +580,10 @@ const SUPPLY_STEPS: Step[] = [
     body: ({ state }) => {
       const cur = incomeOf(state, ME);
       const gain = farmIncome(state);
-      return '点一下农民，把它挪到城边的平原上（亮着的格子）。\n'
+      return '选中农民，将其移至城边高亮的平原格。\n'
         + (gain > 0
-          ? `现在它每回合给你产 ${gain} 金，全方合计 ${cur} 金/回合。`
-          : `它现在站在城里，产出是 0，全方合计 ${cur} 金/回合。\n`
-            + '挪出去之后这个数会变大——你可以在右边面板上看着它涨。')
-        + '\n（城外面全是丘陵，丘陵比平原差一截，所以别走远。）';
+          ? `农民已开始产金（+${gain}/回合），当前总收入 ${cur} 金/回合。`
+          : `当前总收入 ${cur} 金/回合；移出城外站上平原即可看到产出上涨。`);
     },
     mark: ({ state }) => {
       const f = state.units.find((u) => u.owner === ME && u.type === 'farmer');
@@ -701,18 +608,14 @@ const SUPPLY_STEPS: Step[] = [
   {
     key: 'watch-income',
     title: '看它到账',
-    body: ({ state }) => `现在每回合能收 ${incomeOf(state, ME)} 金。\n`
-      + '它不会立刻进你口袋——要到这一回合结束、交给对面的时候才结算。\n'
-      + '按「结束回合」，然后看顶栏的金币数字。',
+    body: ({ state }) => `当前每回合收入 ${incomeOf(state, ME)} 金，在回合结束时结算。\n点击「结束回合」观察顶栏金币变化。`,
     // 判据：真的过了一个自己的回合（回合数涨了），不看钱
     done: ({ state }) => incomeSnap !== null && state.turn > incomeSnap.turn,
   },
   {
     key: 'spend',
     title: '拿这笔钱造个兵',
-    body: () => '钱不是摆着看的，是拿来花的。\n'
-      + '点你的城，在产兵列表里挑一个便宜的近战兵造出来。\n'
-      + '（注意：城边能站的位置有限，站满了就造不出来了。）',
+    body: () => '点击己方城市，用刚到账的金币招募 1 名近战单位。',
     markOwnCity: true,
     done: ({ state }) => incomeSnap !== null && unitsOf(state, ME).length > incomeSnap.myUnits,
   },
@@ -721,9 +624,8 @@ const SUPPLY_STEPS: Step[] = [
     final: true,
     title: '把两个敌兵清掉',
     body: ({ state }) => state.winner === ME
-      ? '清场了。这一课要记住的是：\n'
-        + '钱每回合自己到账；会干活的单位站在什么地形上，就产多少。' + checkpointNote(state)
-      : '两个敌兵还在。用你造出来的兵把它们打掉——钱就是这么变成战斗力的。',
+      ? '敌军已肃清。\n要点：金币每回合自动结算，尽早把经济单位派到对应高产地形。' + checkpointNote(state)
+      : '用刚招募的兵力清除剩余两名敌兵即可过关。',
   },
 ];
 
@@ -878,6 +780,23 @@ let snap: Snap = {
 };
 let hooks: TutorialHooks | null = null;
 let card: HTMLElement | null = null;
+let latestContext: Ctx | null = null;
+let lessonFooter: HTMLElement | null = null;
+let lessonResize: ResizeObserver | undefined;
+
+/** 实际底栏含安全区、可换行。只在引导存在时跟踪它，棋盘已有 ResizeObserver。 */
+function reserveLessonSpace(doc: Document): void {
+  const footer = doc.querySelector<HTMLElement>('.footer-main');
+  if (!footer || footer === lessonFooter || !doc.defaultView?.ResizeObserver) return;
+  lessonResize?.disconnect();
+  lessonFooter = footer;
+  const main = doc.getElementById('board-wrap')?.parentElement;
+  lessonResize = new doc.defaultView.ResizeObserver(() => {
+    if (!main || !footer.isConnected) return;
+    main.style.setProperty('--lesson-footer', Math.ceil(footer.getBoundingClientRect().height) + 'px');
+  });
+  lessonResize.observe(footer);
+}
 /** 引导卡的拖动手柄（卡片只建一次，手柄跟着它走） */
 let dragHandle: DraggableHandle | null = null;
 /**
@@ -1023,6 +942,32 @@ export function tutorialStartWith(
  * 但签名留着——它在 `main.ts` 和一批用例里被调，删参数会牵动十几处调用点，
  * 收益只有一个未使用的形参。等第二课真要用"点过的格子"再决定留不留。
  */
+/** 引导记录只保存步骤所需的差量。棋局走现有编解码和版本迁移。 */
+export interface LessonProgress {
+  step: string;
+  selectedId?: string | null;
+  snap: Snap;
+  actions: TutorialActionNote[];
+  towerHp: number | null;
+  income: { turn: number; myUnits: number } | null;
+}
+
+export function lessonProgress(): LessonProgress {
+  return { step: tutorialStep(), snap, actions: actionLog, towerHp: foeHpAtTowerReady, income: incomeSnap };
+}
+
+export function restoreLessonProgress(p: LessonProgress): boolean {
+  if (!tutorialLesson() || !p?.snap || !Array.isArray(p.actions) || !steps.some(s => s.key === p.step)) return false;
+  if (!Object.keys(snap).every(key => typeof p.snap[key as keyof Snap] === typeof snap[key as keyof Snap])) return false;
+  if (!p.actions.every(a => a && typeof a.actorId === 'string' && typeof a.kind === 'string')) return false;
+  tutorialGoto(p.step);
+  snap = p.snap;
+  actionLog = p.actions;
+  foeHpAtTowerReady = p.towerHp;
+  incomeSnap = p.income;
+  return true;
+}
+
 export function tutorialSnapshot(state: GameState, _tile: { x: number; y: number } | null = null): void {
   snap = snapOf(state);
 }
@@ -1157,6 +1102,10 @@ export function tutorialExit(): void {
   dragHandle = null;
   card?.remove();
   card = null;
+  latestContext = null;
+  lessonResize?.disconnect();
+  lessonResize = undefined;
+  lessonFooter = null;
 }
 
 /** 每一关的敌方行动：没有登记的就是"对面只会按结束回合"（第一关） */
@@ -1198,6 +1147,9 @@ export function tutorialTick(
     return false;
   }
 
+  if (lesson === 1 && steps[stepIndex]?.key === 'goal' && selectedId && selectedId === myUnit(state)?.id) {
+    tutorialGoto('select');
+  }
   const step = steps[stepIndex];
   if (!step) return false;
   if (step.done && step.done({ state, selectedId, tile }, snap)) {
@@ -1263,9 +1215,15 @@ function paint(
     incomeSnap = { turn: state.turn, myUnits: unitsOf(state, ME).length };
   }
 
+  reserveLessonSpace(doc);
+  // 事件处理器读取当前棋局，避免卡片跨步骤复用时仍操作第一帧。
+  latestContext = { state, selectedId, tile };
   if (!card) {
     card = doc.createElement('div');
     card.className = 'tut-card';
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', '战场提示');
+    card.setAttribute('aria-live', 'polite');
     card.innerHTML = `
       <div class="tut-head">
         <span class="tut-step"></span>
@@ -1275,6 +1233,7 @@ function paint(
       <p class="tut-body"></p>
       <div class="tut-foot">
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
+        <button class="btn btn-primary" data-tut="ford" type="button" hidden>试试《渡口》</button>
         <button class="btn btn-primary" data-tut="lesson" type="button" hidden></button>
         <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
@@ -1294,7 +1253,8 @@ function paint(
         else hooks?.exit();
         return;
       }
-      if (act === 'next') {
+      if (act === 'next' && latestContext) {
+        const { state, selectedId, tile } = latestContext;
         /*
          * 结算页上的「继续打」＝**收起卡片**，不是退出教程（2026-12-05 修）。
          *
@@ -1314,7 +1274,12 @@ function paint(
         hintVisible = false; // 同上：提示状态不跨步骤
         snap = snapOf(state);
         if (stepIndex >= steps.length) hooks?.exit();
+        else if (hooks?.refresh) hooks.refresh();
         else paint(state, selectedId, tile);
+        return;
+      }
+      if (act === 'ford') {
+        if (latestContext?.state.winner === ME) hooks?.onFirstBattle?.();
         return;
       }
       if (act === 'lesson') {
@@ -1336,9 +1301,13 @@ function paint(
      * 正好压住靠下那几排格子。位置记在本机，四关共用一个键——
      * 它本来就是"同一块地方的东西"，拖过一次就不用再拖。
      */
-    dragHandle = makeDraggable(card, 'warchess:tut-card-pos:v1');
-    doc.body.appendChild(card);
-    dragHandle.apply();
+    const main = doc.getElementById('board-wrap')?.parentElement;
+    (main ?? doc.body).appendChild(card);
+    // 大屏保留拖动。手机横竖屏共用布局，忽略桌面记录的绝对坐标。
+    if (!main || (doc.defaultView?.innerWidth ?? 0) > 920) {
+      dragHandle = makeDraggable(card, 'warchess:tut-card-pos:v1', { dragFrom: '.tut-head' });
+      dragHandle.apply();
+    }
   }
 
   /*
@@ -1372,7 +1341,14 @@ function paint(
     ? step.title({ state, selectedId, tile }) : step.title;
   card.querySelector('.tut-title')!.textContent = failed && no !== undefined && no !== 1
     ? FAIL_TITLES[no as TutorialLesson] ?? '失败了' : stepTitle;
-  card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
+  let body = step.body({ state, selectedId, tile });
+  if (lesson === 1 && (doc.defaultView?.innerWidth ?? 1024) <= 920) {
+    if (step.key === 'upgrade') body = '点己方城市，点「展开详情」，再点「升级到铁器时代」。';
+    if (step.key === 'recruit') body = '在城市详情里向上滑动，找到「生产」，点「民兵」。';
+    if (step.key === 'siege' && foeCity(state)?.ruined && doc.querySelector('[data-act="rebuild-city"]'))
+      body = '选中废墟里的驻军，点「展开详情」，再点「重建」。';
+  }
+  card.querySelector('.tut-body')!.textContent = override ?? body;
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
   const isLast = step.final === true;
@@ -1387,7 +1363,12 @@ function paint(
    */
   lessonButton.hidden = !isLast || !hooks?.startLesson || (!failed && state.winner !== ME);
   lessonButton.dataset.lesson = String(nextLesson ?? lesson);
-  lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
+  const ford = card.querySelector<HTMLButtonElement>('[data-tut="ford"]')!;
+  ford.hidden = !isLast || !hooks?.onFirstBattle || state.winner !== ME;
+  lessonButton.classList.toggle('btn-primary', ford.hidden);
+  lessonButton.textContent = !ford.hidden ? '继续上课' : nextLesson
+    ? `下一课 · ${TUTORIAL_LESSONS[nextLesson].name}`
+    : failed ? '重试本关' : '再玩一次';
   /*
    * 「提示」按钮只在**这一步真有提示**时出现（2026-12-05 用户报的）。
    *
@@ -1449,7 +1430,7 @@ function paint(
    * 以前这个按钮写死在卡片的 HTML 里、**从不隐藏**，于是每个教学关的每一步
    * 右上角都挂着一个"跳过教程"。现在它只属于教学关；剧情卡和其它引导没有这个口子。
    */
-  card.querySelector<HTMLButtonElement>('[data-tut="skip"]')!.hidden = !hooks?.onSkip;
+  card.querySelector<HTMLButtonElement>('[data-tut="skip"]')!.hidden = !hooks?.onSkip || state.winner === ME;
   /*
    * 「选关」也是老教程弹窗时代的遗留：它靠 `startLesson` 重开一关，
    * 而现在路线图才是选关的地方。没有 `startLesson` 就不该出现。

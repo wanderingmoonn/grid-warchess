@@ -27,6 +27,7 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { openingObjective } from './level-objective.ts';
 import { earthTiles } from './query.ts';
 import { supportsCampaignV2 } from './campaign-economy.ts';
 import { placeCampaignMines } from './campaign-mines.ts';
@@ -41,6 +42,7 @@ import {
   challengeOpeningGold,
   isBridgeToShallowActive,
   isPlayerSeatInChallenge,
+  primaryPlayerSeatOfLevel,
   supportsLevelChallenges,
 } from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew, outcomeOfConfig } from './rules.ts';
@@ -1166,7 +1168,7 @@ export function createMatch(
        * 传箭头函数而不是直接 `map(goalText)`：后者会把**下标**当第二个参数
        * 传进 `me`（`goalText(goal, me?)` 的第二个参数），tsc 当场红。
        */
-      text: `这一关的目标：${level.goals.map((g) => goalText(g, state.current)).join('；')}`,
+      text: `这一关的目标：${openingObjective(level, state.current) ?? level.goals.map((g) => goalText(g, state.current)).join('；')}`,
     });
   }
 
@@ -1442,6 +1444,14 @@ export function createMatch(
         open: true,
         system: true,
       });
+    }
+    if (state.config.level && activeChallenges.some(c => c.check?.kind === 'holdHalfWall')) {
+      const owner = primaryPlayerSeatOfLevel(state.config.level);
+      const city = state.cities.find(c => c.owner === owner && !c.ruined);
+      if (city) {
+        const ls = state.levelState ??= { fired: [] };
+        ls.historic = { ...ls.historic, defendedCity: { id: city.id, owner, initial: city.hp, lowest: city.hp } };
+      }
     }
     state.log.push({
       turn: 1,

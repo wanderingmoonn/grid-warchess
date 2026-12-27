@@ -7,7 +7,7 @@ import { expForRank, getRank, totalHpBonusForRank } from '../../src/core/cultiva
 import { baseUnitId, isCultivatorUnit } from '../../src/core/cultivation/identity.ts';
 import { cultivatorRealmLabel, expProgress, raidExp, rankFromExp, registerRankGearVariant, rosterUnitMaxHp } from '../../src/core/roguelike/exp.ts';
 import {
-  chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId, gearItemDefOf,
+  applyGearMaxHp, chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemById, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId, gearItemDefOf,
 } from '../../src/core/roguelike/items.ts';
 import { itemModsOfDefs, itemTableFor } from '../../src/core/items.ts';
 import { itemModsOf } from '../../src/core/items.ts';
@@ -36,6 +36,7 @@ import {
   sellStashItem, settleRaidToProfile, swapGearBetweenUnits, toggleProfileExpansion, unequipToStash, unlockUnitWithPermit,
 } from '../../src/core/roguelike/stash.ts';
 import { newRun, parseRun, RUN_KEY, serializeRun } from '../../src/core/roguelike/run-state.ts';
+import { createEvacPractice } from '../../src/core/roguelike/practice.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, type RaidLootEvent, bindRosterUnit, initRunner, settleStage, updateActiveRaid } from '../../src/core/roguelike/runner.ts';
 import {
   exportRogueCode, importRogueCode, loadRogueProgress, restoreRogueBackup, ROGUE_BACKUP_KEY,
@@ -94,17 +95,22 @@ test('物品说明覆盖全部装备、许可、押运封条，汇总只算同�
   assert.equal(itemEffectText(ESCORT_SEAL), '押运物资 · 占1格，带回完成押运委托');
   assert.equal(gearBonusText(gearBonus(['sword', 'spear', 'mail'])), '攻+5(+14%) · 甲+4 · 血+8(+15%)');
 
-  // 百分比与固定值混算：高时代单位受益随面板放大，且与营地血量上限口径一致
+  // 百分比与固定值混算：高时代单位受益随面板放大，攻/甲/血三者统一为"先加固定再乘百分比"
   const tank = UNIT_TYPES.tank;
   const mods = itemModsOfDefs(['rail_barrel', 'titan_bulwark', 'war_banner'].map(gearItemDefOf));
   const equipped = {
-    atk: tank.atk + mods.atk + Math.round((tank.atk + mods.atk) * mods.atkPct / 100),
+    atk: Math.round((tank.atk + mods.atk) * (1 + mods.atkPct / 100)),
     armor: tank.armor + mods.armor + Math.round((tank.armor + mods.armor) * mods.armorPct / 100),
-    maxHp: tank.maxHp + Math.round(tank.maxHp * mods.maxHpPct / 100) + mods.maxHp,
+    maxHp: Math.round((tank.maxHp + mods.maxHp) * (1 + mods.maxHpPct / 100)),
   };
-  assert.equal(equipped.atk, tank.atk + 22 + Math.round((tank.atk + 22) * 0.70));
+  assert.equal(equipped.atk, Math.round((tank.atk + 22) * 1.70));
   assert.equal(equipped.armor, tank.armor + 29 + Math.round((tank.armor + 29) * 0.58));
-  assert.equal(equipped.maxHp, tank.maxHp + Math.round(tank.maxHp * 0.77) + 110);
+  assert.equal(equipped.maxHp, Math.round((tank.maxHp + 110) * 1.77));
+  assert.equal(
+    applyGearMaxHp(tank.maxHp, ['rail_barrel', 'titan_bulwark', 'war_banner']),
+    equipped.maxHp,
+    'applyGearMaxHp 应与 maxHpOf 同口径（先加固定再乘百分比）',
+  );
 });
 
 test('经验按兵按档计数，深区与撤离只在最后取整', () => {
@@ -1147,6 +1153,37 @@ test('二期扩展：修真军衔境界联动、E7/E8终局战区级联依赖与
     lootForEra(6, i / 200, ['fantasy', 'cultivation', 'pack-contemporary'])));
   for (const id of ['spirit_sword', 'jade_talisman', 'dragon_scale', 'arcane_focus']) {
     assert.ok(allPackDrops.has(id), `启用对应扩展后应可掉落专属装 ${id}`);
+  }
+});
+
+test('撤离练习遵守开箱、回城和结算规则，错误顺序无效，重新练习不带上次的物品', () => {
+  const trial = createEvacPractice();
+  const start = trial.view();
+  assert.deepEqual(trial.advance('safe'), start);
+  const looted = trial.advance('loot');
+  assert.ok(itemById(looted.item));
+  assert.ok(!looted.ready.ok);
+  assert.deepEqual(trial.advance('safe'), looted);
+  const gate = trial.advance('gate');
+  assert.ok(gate.ready.ok && gate.ready.lost > 0);
+  const home = trial.advance('home');
+  assert.ok(home.ready.ok && home.ready.lost === 0);
+  const safe = trial.advance('safe').result!;
+  assert.equal(safe.returned, start.size);
+  assert.ok(safe.holder && safe.exp > 0);
+  const equipped = trial.advance('equipped').result!;
+  assert.notEqual(equipped.holder, safe.holder);
+  assert.equal(equipped.gold, safe.gold);
+  assert.deepEqual(createEvacPractice().view(), start);
+  for (const choice of ['left', 'wiped'] as const) {
+    const other = createEvacPractice();
+    other.advance('loot');
+    other.advance('gate');
+    const result = other.advance(choice).result!;
+    assert.equal(result.holder, undefined);
+    assert.equal(result.returned, choice === 'wiped' ? 0 : gate.ready.carried);
+    assert.equal(result.returned + result.lost, start.size);
+    assert.ok(result.exp < safe.exp);
   }
 });
 

@@ -309,9 +309,9 @@ export const LANDING_PAD_COST = Math.round(320 * PRICE_CUT);
  */
 export const GRAVITY_PER = 0.1;
 export const GRAVITY_CAP = 0.4;
-/** 材料研究室：每座全方护甲 +1，软上限 +5 */
-export const MATERIAL_PER = 1;
-export const MATERIAL_CAP = 5;
+/** 材料研究室：每座全方护甲 +3，软上限 +12（4 座顶满） */
+export const MATERIAL_PER = 3;
+export const MATERIAL_CAP = 12;
 /** 通讯模块：每座全方视野 +1，软上限 +3 */
 export const COMM_PER = 1;
 export const COMM_CAP = 3;
@@ -1008,7 +1008,7 @@ const STATION_OBSERVE: SkillDef = {
 const STATION_EXPAND: SkillDef = {
   id: 'station-expand',
   name: '扩建甲板',
-  summary: '把一格虚空铺成甲板（也能把<b>破损舱段</b>修回甲板）。一次一格，可以连着铺；价格按太空建设折扣算。',
+  summary: '将一格虚空铺为甲板，或将破损舱段修复为甲板；每回合可连续铺设，费用享受太空建设折扣。',
   effect: 'station-expand',
   cooldown: 0,
   // 一回合可以铺好几格：空间站是"花钱长大"的，不该被回合数卡住
@@ -1020,8 +1020,7 @@ const STATION_BOMBARD: SkillDef = {
   id: 'station-bombard',
   name: '轨道剪',
   summary:
-    '机械臂伸过去，剪同一轨道上敌方空间站的一格。<b>看不出那一格有没有舱段</b>——' +
-    '空的甲板会被剪烂成破损舱段，剪中舱段则照常结算伤害。核心舱够不着。每回合 1 次。',
+    '剪切同轨道敌方空间站的一格（不可见该格是否有舱段）：空甲板变为破损舱段，舱段则正常受伤；无法以核心舱为目标。每回合限 1 次。',
   effect: 'station-bombard',
   cooldown: 0,
   // 和遥感一样：每回合 1 次，跨回合不攒
@@ -1043,7 +1042,7 @@ export const STATION_CORE: UnitTypeDef = {
   armor: 8,
   maxHp: 120,
   range: 0,
-  vision: 4,
+  vision: 5,
   footprint: 1,
   summonedOnly: true,
   /**
@@ -1096,7 +1095,7 @@ export const STATION_SOLAR: UnitTypeDef = {
   armor: 4,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1128,7 +1127,7 @@ export const STATION_LIFE: UnitTypeDef = {
   armor: 3,
   maxHp: 60,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1164,7 +1163,7 @@ export const STATION_REMOTE: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1189,7 +1188,7 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1214,7 +1213,7 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1239,7 +1238,7 @@ export const STATION_COMM: UnitTypeDef = {
   armor: 3,
   maxHp: 50,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1264,7 +1263,7 @@ export const STATION_THRUSTER: UnitTypeDef = {
   armor: 4,
   maxHp: 60,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1299,7 +1298,7 @@ export const STATION_CANNON: UnitTypeDef = {
   armor: 6,
   maxHp: 80,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   skills: [STATION_BOMBARD],
   /*
@@ -1331,7 +1330,7 @@ export const STATION_ARMOR: UnitTypeDef = {
   armor: 14,
   maxHp: 180,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   /*
@@ -1362,7 +1361,7 @@ export const STATION_HATCH: UnitTypeDef = {
   armor: 4,
   maxHp: 70,
   range: 0,
-  vision: 1,
+  vision: 2,
   footprint: 1,
   summonedOnly: true,
   buildOn: ['deck'],
@@ -1406,7 +1405,7 @@ export const CARGO_POD: UnitTypeDef = {
   armor: POD_ARMOR,
   maxHp: POD_HP,
   range: 0,
-  vision: 0,
+  vision: 1,
   footprint: 1,
   summonedOnly: true,
   // 建筑默认挡路；货箱也一样（"建筑怎么处理货箱就这么处理"）
@@ -1431,7 +1430,7 @@ export const LANDING_PAD: UnitTypeDef = {
   armor: 4,
   maxHp: 100,
   range: 0,
-  vision: 3,
+  vision: 4,
   footprint: 2,
   /*
    * 白名单而不是"随便什么能站的地"：不给白名单时判据是 `passable`，

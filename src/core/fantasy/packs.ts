@@ -214,7 +214,7 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     armor: 8,
     maxHp: 20,
     range: 1,
-    vision: 1,
+    vision: 2,
     summonedOnly: true,
     obstacle: true,
     decays: 5,
@@ -268,7 +268,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.06, tempoTilt: 0.3 },
     name: '收割',
     summary:
-      '亲手斩杀一个单位后，立刻恢复本回合的移动力（攻击次数不恢复）。杀完能走，但走完还是要等下回合才能再出手。',
+      '亲手击杀目标后立即恢复本回合移动力（不恢复攻击次数）。',
     group: 'move',
     hooks: {
       onKill: (c) => {
@@ -280,7 +280,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'element-ward',
     name: '同源护壁',
     summary:
-      '受到与自身**当前属性**相同的伤害减半。火打火、水打水都只吃一半——但换个属性打它就照常疼。',
+      '受到与自身当前属性相同的伤害减半，不同属性伤害照常结算。',
     group: 'defense',
     /*
      * 2026-12-05：**伤害计算搬走了，能力本身留着**。
@@ -872,10 +872,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.08, tempoTilt: -0.2 },
     name: '圣洁免疫',
     summary:
-      '免疫<b>一级负面状态</b>（中毒、灼烧、减速、诅咒、沉默）；'
-      + '咒缚、迟缓、熔甲、麻痹等二级及以上负面状态照常生效。'
-      + '<br>**只挡「负面」。**增益（术法加持、护体丹）和中立状态（仙帝凝视、张冠李戴）挡不住——'
-      + '它们不是负面，谈不上"免疫"。中立状态没有等级，所以任何「免疫负面」都挡不住它。',
+      '免疫一级负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上负面、增益与中立状态照常生效。',
     group: 'defense',
     hooks: { immuneDebuffTier: 1 },
   },
@@ -995,7 +992,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'purge',
     aiValue: { bonus: 0.05 },
     name: '净化',
-    summary: '回合开始时，自己和相邻友军清掉身上所有**一级**负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上照旧。',
+    summary: '回合开始时，清除自身与相邻友军的所有一级负面状态（二级及以上不受影响）。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1021,7 +1018,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'purge-greater',
     name: '大净化',
-    summary: '回合开始时，半径 2 内友军的负面状态**全部**清空（小净化只清一级，它连二级一起清）；增益不受影响。',
+    summary: '回合开始时，清除半径 2 内友军的全部负面状态（含二级），不影响增益。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1198,7 +1195,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'element-mastery',
     name: '属性精研',
     summary:
-      '攻击按**当前属性**附带效果：火再点一层、水挂霜缚（移动 −1）、自然攻击时回自己 10% 生命、暗让魔法段 ×1.5。',
+      '攻击按当前属性附带效果：火叠加点燃、水施加霜缚（移动 −1）、自然回血 10%、暗使魔法段 ×1.5。',
     group: 'attack',
     hooks: {
       onHit: [
@@ -1266,7 +1263,7 @@ const KNIGHTS: Expansion = {
   scale: 'large',
   name: '奇想·骑士团',
   summary:
-    '人类的十八个兵种：剑士、精英骑兵、皇家骑兵、国王、游侠、牧师、法师、刺客、狂战士、圣骑士、超级重骑、皇家守卫、符文守卫、盗贼、独角兽重骑士，以及并入本团的狮鹫骑士、龙骑兵、炼金术士。有魔法、有治疗、有隐身，也有最硬的一块肉；骑兵走"精英升皇家"这条线，国王负责把前者变成后者。',
+    '人类王国阵营（18 种兵种）：覆盖剑士、重骑、牧师、法师、刺客与狮鹫/龙骑兵，集物理重甲、治疗净化、隐匿与元素法术于一体；国王可将精英骑兵晋升为皇家骑兵。',
   requires: ['fantasy-core'],
   hooks: {},
   units: [
@@ -1693,7 +1690,7 @@ const BEASTS: Expansion = {
   scale: 'large',
   name: '奇想·荒兽',
   summary:
-    '二十五个野性单位：兽人狼骑士、蜘蛛骑士、蛇人、蝙蝠、树人、食人魔、双头巨人、半人马、牛头人、巨魔、狼人、史莱姆、哥布林陷阱师、石像鬼、鹰身女妖、骷髅飞龙、石巨人，以及哥布林投矛手、兽人萨满、哥布林皮划艇、海妖、矮人攻城车、哥布林战营（会自己产小兵）与它产出的哥布林小兵、兽人步兵。便宜的快、贵的硬，怕火的特别多。',
+    '荒野与部族阵营（25 种单位）：包含兽人、哥布林、巨魔、树人、食人魔与多种飞行/水生魔兽，兼顾高机动快攻、召唤战营与重型前排，多数畏惧火系伤害。',
   requires: ['fantasy-core'],
   hooks: {},
   units: [
@@ -2112,19 +2109,19 @@ const BEASTS: Expansion = {
       abilities: ['drag-to-sea'],
     },
     {
-      // 矮人攻城车：4 速近战，带破城。同时代最贵的近战之一，专为拆城而生。
+      // 矮人攻城车：4 速重甲铁箍冲车，带破城。2 代重装高速攻城主力，能扛箭塔火力强冲城墙。
       id: 'dwarf-siegecart',
       name: '矮人攻城车',
       short: '攻',
       era: 2,
       category: 'combat',
-      cost: 150,
+      cost: 135,
       move: 4,
-      atk: 14,
-      armor: 4,
-      maxHp: 45,
+      atk: 24,
+      armor: 7,
+      maxHp: 85,
       range: 1,
-      vision: 2,
+      vision: 3,
       abilities: ['siege-master'],
     },
     {
@@ -2141,7 +2138,7 @@ const BEASTS: Expansion = {
       armor: 4,
       maxHp: 45,
       range: 1,
-      vision: 2,
+      vision: 3,
       abilities: ['summoner'],
       summon: { type: 'goblin-grunt', every: 1, max: 3 },
     },
@@ -2939,16 +2936,16 @@ const HERO_UNITS: UnitTypeDef[] = [
     era: 4,
     category: 'combat',
     cost: 430,
-    move: 3,
-    atk: 30,
-    armor: 3,
-    maxHp: 78,
+    move: 5,
+    atk: 50,
+    armor: 5,
+    maxHp: 105,
     range: 1,
     // 视野 5 → 7：刺客要挑"从哪边绕过去"，看不清两格外的援兵就挑不了
     vision: 7,
     hero: true,
     unlockCost: 180,
-    abilities: ['kill-rush'],
+    abilities: ['kill-rush', 'armor-pierce', 'first-strike'],
     skills: [
       {
         id: 'vanish',
@@ -3081,7 +3078,7 @@ const HERO_UNITS: UnitTypeDef[] = [
         id: 'raise-dead',
         name: '招魂',
         summary:
-          '支付该兵种的生产价格，把**本轮**倒下的一名友军在自己身边复活（对手刚过去的回合与本回合都算；同时倒下好几个时救造价最高的那个）。复活的单位当回合不能行动；同一具遗体只能招一次，**英雄不在其列**。',
+          '支付原造价，在身旁复活本轮阵亡的一名非英雄友军（优先造价最高者）；复活当回合不可行动，同一遗体限招一次。',
         effect: 'raise-dead',
         cooldown: 2,
         // 只认**本轮**倒下的遗体，过时就没了——漏一回合是永久损失，所以顶到"待放"
@@ -3125,7 +3122,7 @@ const HERO_UNITS: UnitTypeDef[] = [
         id: 'holy-banner',
         name: '圣旗',
         summary:
-          '半径 2 内所有友军（含自己）护甲 +3、魔抗 +4，并获得**阵列**（免疫溅射）；持续到自己的下个回合开始。',
+          '半径 2 内所有友军（含自身）护甲 +3、魔抗 +4 并获得「阵列」（免疫溅射），持续至下回合开始。',
         effect: 'holy-banner',
         cooldown: 2,
         // 两回合的持续时间 + 两回合的冷却：空着不点就是全队白亏 3 甲 4 魔抗
@@ -3163,8 +3160,8 @@ const HERO_UNITS: UnitTypeDef[] = [
     atk: 46,
     armor: 11,
     maxHp: 140,
-    range: 3,
-    vision: 7,
+    range: 4,
+    vision: 8,
     traits: {
       'fantasy-core:magicAtk': 12,
       'fantasy-core:magicRes': 6,
@@ -3210,11 +3207,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     atk: 40,
     armor: 8,
     maxHp: 190,
-    range: 4,
-    // 视野 11：它落在哪儿，方圆十一格就该是它的疆域——陨卵的射程也是 11，
-    // 两者对齐，玩家看到"能砸到的地方"和"能看见的地方"是同一片。
-    // 2026-11-10：两边一起从 9 提到 11（用户点单），对齐关系保持不变。
-    vision: 11,
+    range: 5,
+    // 视野 12：它落在哪儿，方圆十二格就该是它的疆域——陨卵的射程同步对齐为 12。
+    vision: 12,
     traits: {
       'fantasy-core:magicAtk': 30,
       'fantasy-core:magicRes': 12,
@@ -3236,7 +3231,7 @@ const HERO_UNITS: UnitTypeDef[] = [
         id: 'dragon-egg',
         name: '陨卵',
         summary:
-          '在 11 格内**自己挑一格**落下魔龙卵：落点周围 1 格内的敌人各吃一发暗属性魔法（不吃护甲、只被魔抗挡）。魔龙卵 2 回合后孵化为魔龙。',
+          '在 12 格内指定一格落下魔龙卵，对周围 1 格敌人造成暗属性魔法伤害；魔龙卵 2 回合后孵化为魔龙。',
         effect: 'dragon-egg',
         // 落点由玩家点，不再由引擎替他想。高亮的格子＝射程内放得下蛋的格子；
         // 2026-11-10 起**点空地也算合法**——卵本身是两回合后的一条龙，
@@ -3245,8 +3240,8 @@ const HERO_UNITS: UnitTypeDef[] = [
         cooldown: 3,
         // 卵要两回合才孵：早放早出兵，空着三回合等于白白少一条龙
         mustCast: true,
-        // 9 → 11（2026-11-10）：和视野同步，砸得到的地方＝看得见的地方
-        radius: 11,
+        // 和视野同步，砸得到的地方＝看得见的地方
+        radius: 12,
         power: 1,
       },
     ],
@@ -3293,8 +3288,8 @@ const HERO_UNITS: UnitTypeDef[] = [
     atk: 34,
     armor: 10,
     maxHp: 150,
-    range: 3,
-    vision: 7,
+    range: 4,
+    vision: 8,
     traits: {
       'fantasy-core:magicAtk': 22,
       'fantasy-core:magicRes': 8,
@@ -3313,7 +3308,7 @@ const HEROES: Expansion = {
   scale: 'large',
   name: '奇想·英雄',
   summary:
-    '十二个全场唯一的英雄，每人每回合有一个主动技能：矮人王（投斧：白送一次三格远程攻击）、兽人酋长（战吼：整局一次，召出四个兽人步兵）、不死鸟（烈焰俯冲：加速并点燃两层；阵亡后留下一枚蛋，孵化带一半生命）、至尊法师（转属性：火/水/自然/暗四种形态，护甲 6、射程 5、同属性伤害减半）、天使（降临：半径 3 回 20% 并清空负面状态）、刺客大师（隐匿：藏到你的下个回合，斩杀后还能再走一次）、史莱姆牢大（裂殖：裂成四只大史莱姆，它们能再聚合回来）、暗夜死灵法师（招魂：付生产价格把本轮倒下的一名友军拉回来）、神圣骑士长（圣旗：半径 2 内友军护甲 +3、魔抗 +4、获得阵列）、圣剑勇者（圣剑觉醒：永久 +8 攻 / +2 甲 / +8 魔攻 / +2 魔抗 / +30 生命上限并回血，剑气直线溅射）、邪龙王（陨卵：9 格内落下魔龙卵，落点周围吃暗属性魔法，两回合后孵出魔龙；本体飞行）。第一次招募要额外付解锁费，解锁后永久开放。后两位需要同时开启「信息化」扩展。',
+    '12 位同方场上限 1 个的独特英雄，各自拥有专属主动技能（投斧、战吼、涅槃、属性切换、圣光降临、隐匿、裂殖、招魂、圣旗、觉醒、陨卵等）。首次招募需支付解锁费，此后永久开放；圣剑勇者与邪龙王需同时开启「信息化」。',
   requires: ['fantasy-core'],
   hooks: {},
   units: HERO_UNITS,
@@ -3909,13 +3904,12 @@ export const FANTASY: Expansion = {
   onSkillBuffHit: applyFantasySkillBuffHit,
   scale: 'large',
   name: '奇想',
-  blurb: '魔法、荒兽与英雄，一整套奇幻军备。',
+  blurb: '魔法伤害、元素克制、荒兽与 12 位唯一英雄。',
   // 圣剑勇者与邪龙王是第六代英雄（兵种级 requiresPack），要「信息化」才招得到
   recommends: ['pack-contemporary'],
   summary:
-    '一整套奇想军备：法则（魔法攻击/魔抗、属性克制、负面状态、空中层）+ 人类的骑士团 + ' +
-    '荒兽 + 秘法 + 十二个全场唯一的英雄。开这一个包就有全部 72 个兵种，不再分五个勾。' +
-    '英雄第一次招募要额外付解锁费，解锁后永久开放；圣剑勇者与邪龙王需要同时开「信息化」。',
+    '引入魔法伤害与魔抗、元素克制、异常状态与空中层，含骑士团、荒兽、秘法及 12 位全场唯一的英雄（共 72 个兵种）。' +
+    '英雄首次招募需付解锁费，解锁后永久开放；第六时代英雄（圣剑勇者、邪龙王）需同时启用「信息化」。',
   // 只有法则包有钩子（开局写一条战报，让玩家确认法则生效）。
   // 合并之后它就是整包的钩子——四组兵种本来就没有钩子。
   /*

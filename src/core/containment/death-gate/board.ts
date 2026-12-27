@@ -11,6 +11,7 @@
  * 随机全走 `hashPick`（确定性，不推进 `s.seed`），保证回放一致。
  */
 import type { Board, BoardId, GameState, Unit } from '../../types.ts';
+import { earthW, earthH } from '../../query.ts';
 import {
   DEATH_NEST,
   DEATH_REALM_BOARD,
@@ -60,7 +61,7 @@ export function inNest(s: GameState, x: number, y: number): boolean {
 
 /** 死境图的边长：跟地球一样大（取地球宽高最大值，夹到合理范围） */
 export function deathRealmSize(s: GameState): number {
-  const size = Math.max(12, Math.max(s.w ?? 24, s.h ?? 24));
+  const size = Math.max(12, Math.max(earthW(s) || 24, earthH(s) || 24));
   return size;
 }
 

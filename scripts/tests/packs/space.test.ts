@@ -81,6 +81,8 @@ import {
   stationSailProblem,
   stationSailTurns,
   stationSpeed,
+  MATERIAL_CAP,
+  MATERIAL_PER,
   STATION_COMM_ID,
   STATION_LAB_GRAVITY_ID,
   STATION_LAB_MATERIAL_ID,
@@ -1610,12 +1612,12 @@ test('功能舱段：没有航天员相邻就不工作', () => {
   putOnBoard(cur, board, 'A', ASTRONAUT_ID, 3, 4);
   assert.equal(isStaffed(cur, labUnit), true, '相邻就算值班');
   assert.equal(activeModuleCount(cur, 'A', STATION_LAB_MATERIAL_ID), 1);
-  assert.equal(effectiveStats(cur, watcher).armor, before + 1, '地球上的兵护甲 +1');
+  assert.equal(effectiveStats(cur, watcher).armor, before + MATERIAL_PER, `地球上的兵护甲 +${MATERIAL_PER}`);
 
   // 站内单位照样被环境 ÷5 吃掉：这条是"加成给地球"的直接证据，不是 bug
   const coreInStation = effectiveStats(cur, st.core).armor;
   assert.ok(
-    coreInStation <= Math.floor((8 + 1) / 5),
+    coreInStation <= Math.floor((8 + MATERIAL_PER) / 5),
     `站内核心舱的护甲该被外空折过（实际 ${coreInStation}）`,
   );
 
@@ -1657,7 +1659,8 @@ test('材料 / 通讯：多造几座会让加成封顶', () => {
   assert.equal(activeModuleCount(s, 'A', STATION_LAB_MATERIAL_ID), MANY, '六座都在役');
   const armorGain = effectiveStats(s, watcher).armor - baseArmor;
   assert.ok(armorGain > 0, '至少加了一点');
-  assert.ok(armorGain < MANY, `六座不该给 ${armorGain} 点——上限没起作用`);
+  assert.equal(armorGain, MATERIAL_CAP, `六座应封顶在 +${MATERIAL_CAP}（实际 ${armorGain}）`);
+  assert.ok(armorGain < MANY * MATERIAL_PER, `六座不该给 ${armorGain} 点——上限没起作用`);
 
   // 通讯：单独摆几座（每座 8 电，前面那批太阳能够用）
   for (let i = 0; i < MANY; i += 1) {

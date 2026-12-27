@@ -21,7 +21,9 @@
  * 引导是"教基础动作"的，主线是"用基础动作解决问题"的，弹卡片会打断节奏。
  */
 
+import { FORD_OBJECTIVE } from '../core/level-objective.ts';
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 /** 桥口那一格。AI 要往这儿挤，玩家的民兵要堵在这儿 */
 export const FORD_BRIDGE = { x: 3, y: 3 };
@@ -34,7 +36,7 @@ export const mainFord: LevelDef = {
    * 理由见文件头——引导教动作，主线练战术。
    */
   name: '渡口',
-  brief: '一条河，一座桥。把敌人的路堵死，别让它绕过去。',
+  brief: FORD_OBJECTIVE,
   map: {
     id: 'levelmap:main-ford',
     name: '渡口',
@@ -107,8 +109,7 @@ export const mainFord: LevelDef = {
     {
       id: 'ford-fast',
       title: '速克渡口',
-      desc: '在 10 次行动内击败全部敌军',
-      check: { kind: 'maxTurns', max: 10 },
+      ...winByTurn(10, '击败全部敌军'),
     },
     {
       id: 'ford-no-loss',

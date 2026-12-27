@@ -89,9 +89,9 @@ const MING_TIAN_DA_MENG: SpellRow = {
   id: 'ming-tian-da-meng',
   name: '冥天大梦',
   summary:
-    `把半径 ${MING_TIAN_DA_MENG_RADIUS} 格内所有单位拖进梦境：他们**走不出这个圈**（外面的人可以进来）；` +
-    '他们要脱身只能自己死（真死），或者打死你——后者会让梦里还活着的人和**刚死的你**，' +
-    `一起回到入梦那一刻的状态；耗 ${MING_TIAN_DA_MENG_COST} 灵力。`,
+    `将半径 ${MING_TIAN_DA_MENG_RADIUS} 格内所有单位拉入梦境，圈内单位不可离开（外界可入）；` +
+    '阵亡则真死，若施法者被击杀则梦中幸存者与施法者一同回溯至入梦状态。' +
+    `耗 ${MING_TIAN_DA_MENG_COST} 灵力。`,
   effect: 'dream',
   cost: MING_TIAN_DA_MENG_COST,
   range: 0,

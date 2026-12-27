@@ -105,6 +105,7 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 export const mainCh4IronRiders: LevelDef = {
   id: 'level:main-ch4-iron-riders',
@@ -198,8 +199,7 @@ export const mainCh4IronRiders: LevelDef = {
     {
       id: 'riders-fast',
       title: '攻城略地',
-      desc: '在 36 次行动内打下敌城',
-      check: { kind: 'maxTurns', max: 36 },
+      ...winByTurn(36, '打下敌城'),
     },
     {
       id: 'riders-thin',

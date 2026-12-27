@@ -124,7 +124,7 @@ function setTileTerrain(board: Board, x: number, y: number, terrain: Terrain): v
   board.tiles[y * board.w + x] = { ...tile, terrain };
 }
 
-function tileAt(board: Board, x: number, y: number) {
+function tileAtOnBoard(board: Board, x: number, y: number) {
   if (x < 0 || y < 0 || x >= board.w || y >= board.h) return null;
   return board.tiles[y * board.w + x] ?? null;
 }
@@ -386,7 +386,7 @@ export function tryExitStep(s: GameState, unit: Unit, toX: number, toY: number, 
   if (unit.hp <= 0) return false;
   if ((unit.board ?? 'earth') !== INFINITE_BOARD) return false;
   const board = s.boards?.[INFINITE_BOARD];
-  const tile = board ? tileAt(board, toX, toY) : null;
+  const tile = board ? tileAtOnBoard(board, toX, toY) : null;
   if (!tile || tile.terrain !== INFINITE_EXIT_TERRAIN) return false;
   const dest = pickEarthStandable(s, hashPick, unit, 0x3e11);
   if (!dest) return false;

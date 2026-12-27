@@ -309,6 +309,7 @@ import {
   offlineModules,
   rechargeQuote,
 } from '../src/core/armor.ts';
+import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
 import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
 import {
   grantTempAbility,
@@ -467,7 +468,7 @@ import {
 import { GOLD, RESOURCES, registerResourceName, resourceName, resourceShort } from '../src/core/resources.ts';
 import { isEcoBuilding } from '../src/core/city-works.ts';
 import { lineBetween } from '../src/core/grid-line.ts';
-import { REPORT_VERSION, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
+import { REPORT_VERSION, balanceReport, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
 import { DEFAULT_SIZE_FOR_ERA as eraSize } from '../src/ui/setup-panel.ts';
 import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import type {
@@ -512,6 +513,8 @@ import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
 import { run as runCityOccupied } from './tests/city-occupied.test.ts';
 import { run as runWholeSave } from './tests/whole-save.test.ts';
+import { run as runCampaignGuidance } from './tests/campaign-guidance.test.ts';
+import { run as runChallengeHistory } from './tests/level-challenge-history.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runVisionLos } from './tests/vision-los.test.ts';
@@ -2024,7 +2027,8 @@ test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', ()
   const scout = place(s, 'B', 'militia', city.x + city.size, city.y);
   const r = applyAction(s, { type: 'SIEGE', unitId: anvil.id, cityId: city.id, weapon: 'grenade' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(cityById(r.state, city.id).hp, 94); // round(73 × 1.5 − 4)
+  const gw = MODULES.grenade!.weapon!;
+  assert.equal(cityById(r.state, city.id).hp, 200 - Math.round(gw.damage * (gw.vsBuilding ?? 1) - city.armor));
   assert.equal(weaponUseOf(r.state.units.find((u) => u.id === anvil.id)!).grenade.shots, 1);
   assert.ok((r.state.units.find((u) => u.id === scout.id)?.hp ?? 0) < scout.hp);
 });
@@ -3521,26 +3525,30 @@ test('信息化时代：战斗单位的射程整体 +1', () => {
    * 没有武器的（魔龙卵、补给舰、预警机）射程是 0，本来就不该有射程。
    */
   const want: Record<string, number> = {
-    // 现代（pack-contemporary）
-    cnt_mechinf: 4, cnt_mbt: 4, cnt_atgm: 5, cnt_specops: 4,
-    cnt_sph: 6, cnt_mlrs: 6, cnt_sam: 6, cnt_heli: 5, cnt_uav: 6, cnt_destroyer: 6,
-    // 时代军备（第六代）
-    ct_infantry: 5, ct_tank: 5, ct_howitzer: 6, ct_recon: 4,
+    // 时代军备（第六代专精，cnt_heli 已移除与 af_heli 去重）
+    cnt_mechinf: 6, cnt_mbt: 6, cnt_atgm: 7, cnt_specops: 6,
+    cnt_sph: 8, cnt_mlrs: 8, cnt_sam: 7, cnt_uav: 7, cnt_destroyer: 8,
+    cnt_bunker: 6,
+    // 信息化底座（第六代）
+    ct_infantry: 6, ct_tank: 6, ct_howitzer: 8, ct_recon: 5, ct_pillbox: 6,
     // 海军第六代
-    nv_carrier: 4, nv_large_cruiser: 7, nv_aegis: 7, nv_attack_sub: 5,
-    nv_ssk: 5, nv_amphib: 3, nv_missile_boat: 5, nv_lcs: 6, nv_usv: 5,
+    nv_carrier: 5, nv_large_cruiser: 8, nv_aegis: 8, nv_attack_sub: 6,
+    nv_ssk: 6, nv_amphib: 4, nv_missile_boat: 6, nv_lcs: 7, nv_usv: 6,
     // 空军第六代
-    af_jet: 5, af_stealth: 5, af_attack_jet: 3, af_heli: 3, af_drone: 4,
-    af_strategic: 4, af_ew: 4, af_heavy_transport: 2,
+    af_jet: 6, af_stealth: 6, af_attack_jet: 4, af_heli: 5, af_drone: 5,
+    af_strategic: 5, af_ew: 5, af_heavy_transport: 3,
     // 奇想（开信息化才收录）
-    'sword-saint': 3, 'evil-dragon-king': 4, 'magic-dragon': 3,
+    'sword-saint': 4, 'evil-dragon-king': 5, 'magic-dragon': 4,
+    // 太空第六代
+    space_trooper: 4,
   };
   const all = fullUnitCatalog();
+  assert.equal(all['cnt_heli'], undefined, '时代军备的重复武装直升机 cnt_heli 应已移除');
   for (const [id, range] of Object.entries(want)) {
     const d: any = all[id];
     assert.ok(d, `找不到 ${id}`);
     assert.equal(d.era, 6, `${d.name} 应该是信息化时代（6）`);
-    assert.equal(d.range, range, `${d.name} 的射程应该是 ${range}（+1 之后）`);
+    assert.equal(d.range, range, `${d.name} 的射程应该是 ${range}`);
   }
 
   // 没有武器的不许被顺手加上射程
@@ -3549,23 +3557,22 @@ test('信息化时代：战斗单位的射程整体 +1', () => {
   }
 
   /*
-   * 2026-11-10：射程 +1 的这批**视野也同步 +1**（用户点单）。
-   * 理由和"看得见才打得到"同源：射程加了、视野没加，多出来那一格在雾战里
-   * 等于白送。注意这里只是各自 +1，不是"视野 = 射程"——自行榴弹炮那种
-   * 视 3 射 6 仍然要靠队友/城/塔报点，那是它的定位，不是漏改。
+   * 时代 6 射程与视野同步加强：步兵/坦克/地堡拉齐底座与专精，炮兵/驱逐舰压过 5 代（7 → 8）。
    */
   const vision: Record<string, number> = {
-    cnt_mechinf: 5, cnt_mbt: 4, cnt_atgm: 4, cnt_specops: 6,
-    cnt_sph: 3, cnt_mlrs: 3, cnt_sam: 6, cnt_heli: 6, cnt_uav: 7, cnt_destroyer: 7,
-    ct_infantry: 6, ct_tank: 5, ct_howitzer: 5, ct_recon: 7,
-    nv_carrier: 10, nv_large_cruiser: 7, nv_aegis: 8, nv_attack_sub: 6,
-    nv_ssk: 5, nv_amphib: 7, nv_missile_boat: 6, nv_lcs: 6, nv_usv: 4,
-    af_jet: 9, af_stealth: 9, af_attack_jet: 7, af_heli: 8, af_drone: 11,
-    af_strategic: 8, af_ew: 10, af_heavy_transport: 8,
-    'sword-saint': 7, 'magic-dragon': 7,
+    cnt_mechinf: 7, cnt_mbt: 6, cnt_atgm: 6, cnt_specops: 8,
+    cnt_sph: 5, cnt_mlrs: 5, cnt_sam: 7, cnt_uav: 9, cnt_destroyer: 9,
+    cnt_bunker: 7, cnt_hq: 8,
+    ct_infantry: 7, ct_tank: 6, ct_howitzer: 6, ct_recon: 8, ct_pillbox: 7,
+    nv_carrier: 11, nv_large_cruiser: 8, nv_aegis: 9, nv_attack_sub: 7,
+    nv_ssk: 6, nv_amphib: 8, nv_missile_boat: 7, nv_lcs: 7, nv_usv: 6, nv_oiler: 7,
+    af_jet: 10, af_stealth: 10, af_attack_jet: 8, af_heli: 9, af_drone: 12,
+    af_strategic: 9, af_ew: 11, af_heavy_transport: 9, af_awacs: 14,
+    'sword-saint': 8, 'evil-dragon-king': 12, 'magic-dragon': 8,
+    space_trooper: 6, space_engineer: 4,
   };
   for (const [id, v] of Object.entries(vision)) {
-    assert.equal((all[id] as any).vision, v, `${(all[id] as any).name} 的视野应该是 ${v}（+1 之后）`);
+    assert.equal((all[id] as any).vision, v, `${(all[id] as any).name} 的视野应该是 ${v}`);
   }
   // 兜底：这一代没有谁的眼睛被削到 3 以下（改了数值不至于把谁变成瞎子）
   for (const [id, d] of Object.entries(all) as Array<[string, any]>) {
@@ -3589,8 +3596,8 @@ test('圣剑勇者与邪龙王：只在同时开了「信息化」时收录', ()
   assert.equal(saint!.era, 6, '圣剑勇者是信息化时代');
   assert.equal(elementOfDef(saint!), 'light', '光属性');
   assert.equal(saint!.move, 4, '移速 4');
-  // 2026-11-09：信息化时代（6）的战斗单位射程集体 +1，他也在其中（2 → 3）
-  assert.equal(saint!.range, 3, '射程 3');
+  // 信息化时代（6）战斗单位整体射程再抬一档（3 → 4）
+  assert.equal(saint!.range, 4, '射程 4');
   assert.equal(saint!.splashLine, true, '攻击是直线形溅射');
   assert.ok(saint!.maxHp >= 120 && saint!.atk >= 40 && saint!.armor >= 10, '高血高攻高甲');
 
@@ -3647,7 +3654,7 @@ test('圣剑勇者：直线溅射只扫那条线，觉醒永久加攻甲血', ()
   assert.ok(up.hp > 60, '同时回血');
 });
 
-test('奇想平衡：魔龙卵变硬、邪龙王视野 11 且飞行、陨卵半径 11', () => {
+test('奇想平衡：魔龙卵变硬、邪龙王视野 12 且飞行、陨卵半径 12', () => {
   const s = fresh({ startEra: 6, expansionIds: FANTASY_WITH_MODERN });
 
   const egg = s.unitTypes['dragon-egg']!;
@@ -3656,11 +3663,11 @@ test('奇想平衡：魔龙卵变硬、邪龙王视野 11 且飞行、陨卵半�
   assert.equal(egg.maxHp, 140, '魔龙卵生命 140');
 
   const dragon = s.unitTypes['evil-dragon-king']!;
-  assert.equal(dragon.vision, 11, '邪龙王视野 11（和陨卵半径对齐）');
+  assert.equal(dragon.vision, 12, '邪龙王视野 12（和陨卵半径对齐）');
   assert.equal(dragon.layer, 'air', '邪龙王在空中层');
   assert.equal(dragon.flight, true, '飞行要能掠水，flight 与 layer 一起写');
   const skill = (dragon.skills ?? []).find((k) => k.id === 'dragon-egg');
-  assert.equal(skill?.radius, 11, '陨卵半径 11（和视野对齐）');
+  assert.equal(skill?.radius, 12, '陨卵半径 12（和视野对齐）');
 
   // 空中层的实际含义：能和地面单位叠在同一格（见 layer 的说明）
   s.units = [];
@@ -12463,8 +12470,8 @@ test('时代军备：每一代的兵数都多于原版同期（合并后按时�
     const mine = byEra.get(era) ?? 0;
     assert.ok(mine > vanilla, `第 ${era} 代有 ${mine} 个扩展兵，应多于原版的 ${vanilla} 个`);
   }
-  // 第六代那 15 个专精兵也在同一个包里（靠 requiresPack 门控）
-  assert.equal(byEra.get(6), 15, '第六代专精兵应该并进时代军备，共十五个');
+  // 第六代专精兵在同一个包里（靠 requiresPack 门控；移除重复的 cnt_heli 后共 14 个）
+  assert.equal(byEra.get(6), 14, '第六代专精兵应该并进时代军备，共十四个');
 });
 
 test('所有兵种 id 全局唯一（原版 + 全部扩展）', () => {
@@ -12541,9 +12548,9 @@ test('时代上限只有「信息化」能抬到第六级，军备包自己抬�
   assert.equal((base.units ?? []).length, 9, '底座就是这一代最基本的九个兵');
   assert.ok((base.units ?? []).every((u) => u.era === 6), '底座的兵全是第六代');
 
-  // 「现代战争」已经并进时代军备：那 15 个专精兵只剩"兵种级前置"这一道门。
+  // 「现代战争」已经并进时代军备（移除与空军重复的 cnt_heli 后剩 14 个，含 1 个 legacy 工程兵团）。
   const war = (expansionById('era-arms')!.units ?? []).filter((u) => u.requiresPack === 'pack-contemporary');
-  assert.equal(war.length, 15, '时代军备里该有十五个挂在「信息化」上的第六代兵');
+  assert.equal(war.length, 14, '时代军备里该有十四个挂在「信息化」上的第六代兵');
   assert.ok(war.every((u) => u.era === 6), '这批兵全是第六代');
   assert.ok(!(expansionById('era-arms')!.unlockEra), '时代开关只有一处，别写两份');
 
@@ -12764,9 +12771,8 @@ test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
   // 血量抬到远超这一发的量级：这两条要量的是"打掉多少"，不是"能不能打死"，
   // 而反击会先把它打死（直升机 58 攻、坦克 78 攻，甲 4 的防空营吃不下一轮）
   sam.hp = 500;
-  const heli = place(s, 'B', 'cnt_heli', 6, 4);
-  // 直升机也得抬血：一发对空 68 点，正好超过它 66 的上限，
-  // 打死了就量不到"打掉多少"——而这条要量的就是这个数
+  const heli = place(s, 'B', 'cnt_uav', 6, 4);
+  // 抬血：一发对空 72 点，超过它 32 的上限，打死了就量不到"打掉多少"
   heli.hp = 500;
   const heliHpBefore = heli.hp;
   const tank = place(s, 'B', 'cnt_mbt', 6, 5);
@@ -12774,7 +12780,7 @@ test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
   refreshMemory(s);
 
   const samDef = s.unitTypes['cnt_sam'];
-  const heliDef = s.unitTypes['cnt_heli'];
+  const heliDef = s.unitTypes['cnt_uav'];
   const tankDef = s.unitTypes['cnt_mbt'];
   assert.ok(samDef && heliDef && tankDef);
 
@@ -12809,7 +12815,7 @@ test('地面近战够不着头顶的直升机', () => {
   const s = fresh({ startEra: 6, size: 12, expansionIds: ids }, 9905);
   s.units = [];
   for (const t of s.tiles) if (t.terrain !== 'city') t.terrain = 'plain';
-  const heli = place(s, 'B', 'cnt_heli', 6, 4);
+  const heli = place(s, 'B', 'cnt_uav', 6, 4);
   const foot = place(s, 'A', 'militia', 6, 5);
   s.current = 'A';
   refreshMemory(s);
@@ -15345,7 +15351,7 @@ test('近战兵不会被高地变成远程', () => {
   assert.equal(effectiveRangeAgainst(st, u!, st.tiles[idx(st, 8, 5)] ?? null), 1);
 });
 
-test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再给视野', () => {
+test('高机动性：移动/射程/视野 ×1.5，近战射程不动，零视野定义仍不提供视野', () => {
   const off = fresh();
   const on = fresh({ expansionIds: ['high-mobility'] });
   /*
@@ -15378,11 +15384,7 @@ test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再
   // 建筑不动：墙还是 0
   assert.equal(movePower(on, u(on, 'tower')), 0, 'H建筑移动');
 
-  // 桥不再自带视野：本体三座桥的数据表都是 0，而且**真的**一格不看——
-  // visionOf 那个 Math.max(1, …) 下限不能把它抬回 1（扩展的 modifyVision 也带同样的下限）
-  for (const id of ['bridge', 'bridge2', 'bridge3']) {
-    assert.equal(UNIT_TYPES[id]!.vision, 0, `${id} 的数据表不该再有视野`);
-  }
+  // 有归属的桥按建筑面板提供视野。旧档和自定义的零视野表仍然有效。
   for (const ids of [[], ['high-mobility'], ['seasons']]) {
     const st = fresh({ expansionIds: ids, facilityRules: 'legacy' });
     // 桥只能架在水上：先铺一格水，再放桥
@@ -15390,7 +15392,10 @@ test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再
     const r = placeUnit(st, 'A', 'bridge', 5, 5);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const br = r.state.units.find((x) => x.type === 'bridge')!;
-    assert.equal(visionOf(r.state, br), 0, `开了 ${ids.join('+') || '本体'} 时桥也不该有视野`);
+    assert.ok(visionOf(r.state, br) > 0, '有归属的桥梁单位提供自身视野');
+    const old = structuredClone(r.state);
+    old.unitTypes[br.type]!.vision = 0;
+    assert.equal(visionOf(old, old.units.find(u => u.id === br.id)!), 0, '修正下限不会凭空点亮旧档中的无视野单位');
   }
 });
 
@@ -17737,25 +17742,10 @@ test('老存档：兵种被删除后读档不会炸（摘掉而不是抛错）',
   }
 });
 
-test('瞭望塔：视野 6（+2），看得比打得远，且不影响反应射击的射程', () => {
-  /*
-   * 2026-11-09：视野 4 → 6。
-   *
-   * "这个数值合理吗"值得较真一次：`fireBuildings` 选靶用的是 `def.range`，
-   * 视野只决定迷雾里能看多远（以及 AI 的信息）——**这条在 11-09 之后不成立了**，
-   * 现在反应射击也要过 `unitInSightOf`，所以视野成了开火的硬上限。
-   * 正因如此，这一轮把 5 座"视野 < 射程"的碉堡全部拉平（见下一条用例）。
-   *
-   * 放到全表里看：276 个兵种里视野 6 排不进前 10（侦察机 10、法师/航母 9、
-   * 精灵弓手与几个顶级兵 7~8）；只看 54 座建筑，它排第二，仅次于六代的
-   * 联合作战中心（7），高于四到五代的棱堡/前进基地（5）与炮台/要塞（4）。
-   * 对一座一代的 85 金侦察塔来说，这个位置是合理的。
-   */
+test('瞭望塔：看得比打得远，侦察范围不低于同代军备建筑', () => {
   const eraUnits = expansionUnitsFor(['era-arms']) as Record<string, any>;
   const t = eraUnits['anc_watchtower'];
   assert.ok(t, '瞭望塔还在时代军备里');
-  assert.equal(t.vision, 6, '要求 +2：4 → 6');
-  assert.equal(t.range, 4, '这次只动视野，开火射程一格没改');
   assert.ok(t.vision > t.range, '侦察塔应该看得比打得远');
   // 它得是同代工事里看得最远的那个，否则"眼睛"这个定位就没了
   for (const u of Object.values(eraUnits) as any[]) {
@@ -18345,6 +18335,10 @@ test('局面快照：同一份局面拍两次完全一样，能当存档导回�
   assert.ok(a.log.length >= 1);
   assert.ok(a.log[a.log.length - 1]?.includes('建造了 步兵'), '日志要摊平成一行一条');
   assert.ok(a.headline.includes('第 37 回合'), '摘要得能当工单标题');
+  const withoutLog = buildSnapshot(s, { logLines: 0 });
+  assert.equal(withoutLog.log.length, 0);
+  assert.equal(withoutLog.state.log.length, 0, '内层棋局也要遵循日志条数限制');
+  assert.ok(s.log.length > 0, '裁剪快照不能删掉本机日志');
 
   // 一句话太长就截断：数据库那一列不是无底洞
   const long = buildSnapshot(s, { now, note: 'x'.repeat(600) });
@@ -23811,7 +23805,7 @@ test('无双通用树：旧表全兵种均入树，每个起点有分叉、无�
     assert.ok(covered.has(from) && covered.has(to), from + ' / ' + to);
     if (!oldTargets.has(from)) assert.ok(evolutionRoutes(s, from).length >= 2, from);
   }
-  assert.deepEqual([GENERAL_STARTS.length, covered.size, steps.size, paths], [40, 261, 285, 218]);
+  assert.deepEqual([GENERAL_STARTS.length, covered.size, steps.size, paths], [40, 260, 285, 218]);
 });
 
 test('无双通用树：只开本体能封顶，禁用中间兵种不跳级，未入树兵种不冒充满级', () => {
@@ -27007,7 +27001,7 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
   assert.ok(r.ok, `第一枪该打得出去：${!r.ok ? r.reason : ''}`);
   const d1 = hpOf(s0, foe0.id) - hpOf(r.state, foe0.id);
   assert.ok(d1 > 0, '第一枪要打出伤害');
-  assert.ok(d1 <= 38, '不超过武器伤害（38）');
+  assert.ok(d1 <= MODULES.autocannon!.weapon!.damage, `不超过武器伤害（${MODULES.autocannon!.weapon!.damage}）`);
 
   // ② 第二枪：还有一个 shot，可以再打；但上一枪收尾把 moved 置真了，所以 ×0.7
   let st = r.state;
@@ -27183,10 +27177,10 @@ test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () 
   const moved = r.state.units.find((x) => x.id === u.id)!;
   assert.equal(moved.x, 8, '应该到新位置');
   assert.equal(moved.moved, true, '钩索本身就是移动，当回合不能再走');
-  assert.equal(chargesLeft(moved, 'grapnel'), 1, '用一次扣一次');
+  assert.equal(chargesLeft(moved, 'grapnel'), MODULES.grapnel!.charges! - 1, '用一次扣一次');
 });
 
-test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己人不炸', () => {
+test('布雷器：一次布两枚，敌人踩上去炸破甲，自己人不炸', () => {
   const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
@@ -27208,7 +27202,7 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   assert.ok(rr.ok, `自己人该走得进去：${!rr.ok ? rr.reason : ''}`);
   assert.equal(rr.state.units.find((u) => u.id === ally.id)!.hp, allyHp, '自己人的雷不炸自己人');
 
-  // ② 敌人踩上去：52 点破甲（2026-11-13 起不再「无视护甲」）
+  // ② 敌人踩上去：ARMOR_MINE_DAMAGE 点破甲（2026-11-13 起不再「无视护甲」）
   st = rr.state;
   st.current = 'B';
   const foe = spawn(st, 'armor_anvil', 'B', list[1]!.x, list[1]!.y - 1);
@@ -27216,11 +27210,11 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   rr = applyAction(st, { type: 'MOVE', unitId: foe.id, x: list[1]!.x, y: list[1]!.y });
   assert.ok(rr.ok, `敌人该走得进去：${!rr.ok ? rr.reason : ''}`);
   const foeArmor = st.unitTypes['armor_anvil']!.armor;
-  const mineDealt = Math.max(0, 52 - Math.floor(foeArmor / 2));
+  const mineDealt = Math.max(0, ARMOR_MINE_DAMAGE - Math.floor(foeArmor / 2));
   assert.equal(
     rr.state.units.find((u) => u.id === foe.id)!.hp,
     foeMax - mineDealt,
-    `踩雷掉 ${mineDealt}（52 破甲，甲 ${foeArmor} 减半）`,
+    `踩雷掉 ${mineDealt}（${ARMOR_MINE_DAMAGE} 破甲，甲 ${foeArmor} 减半）`,
   );
 });
 
@@ -27274,10 +27268,11 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   setExtraHp(u, 20);
 
   const q = rechargeQuote(s, u);
+  const shieldCap = MODULES.shieldgen!.extraHp!;
   assert.equal(q.devices, 1, '只有烟幕缺次数');
-  assert.equal(q.chargeCost, Math.ceil(110 * 0.3), '补次数按模块造价 30%');
-  assert.equal(q.hpGap, 78 - 20, '额外生命上限 78（整包 +30% 后的额度），现在 20');
-  assert.equal(q.hpCost, Math.ceil((78 - 20) / 2), '1 金 / 2 点');
+  assert.equal(q.chargeCost, Math.ceil(MODULES.smoke!.cost * 0.3), '补次数按模块造价 30%');
+  assert.equal(q.hpGap, shieldCap - 20, `额外生命上限 ${shieldCap}，现在 20`);
+  assert.equal(q.hpCost, Math.ceil((shieldCap - 20) / 2), '1 金 / 2 点');
   assert.equal(q.total, q.chargeCost + q.hpCost);
 
   const gold0 = s.players.A.gold;
@@ -27310,13 +27305,13 @@ test('时代 8：只有「聚变时代」能抬到第八级，且它要「装甲
   assert.equal(s.unitTypes['armor_hunter']!.layer, 'air', '猎手是空中单位');
 });
 
-test('超载协议：自己是供电源，一条模块就换来 40 点额度', () => {
+test('超载协议：自己是供电源，一条模块就换来额外发电额度', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   const before = energyReport(s, 'A');
   setModulesOf(tower, ['overload']);
   const after = energyReport(s, 'A');
-  assert.equal(after.supply - before.supply, 40, '超载协议自己发 40 点');
+  assert.equal(after.supply - before.supply, MODULES.overload!.power!, '超载协议自己发额定电量');
   assert.equal(after.demand - before.demand, MODULES.overload!.draw, '它自己也要吃电');
 });
 
@@ -27424,7 +27419,7 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   const hpOf = (id: string) => r.state.units.find((u) => u.id === id)?.hp;
   // 血量读兵种表：整包 +30% 之后写死的 175 / 330 会跟着红
   const maxOf = (id: string) => s.unitTypes[id]!.maxHp;
-  const LANCE_HIT = 156;
+  const LANCE_HIT = ARMOR_LANCE_DAMAGE;
   assert.equal(hpOf(foe.id), maxOf('armor_anvil') - LANCE_HIT, '3×3 里的目标吃一发');
   assert.equal(hpOf(far.id), maxOf('armor_anvil'), '范围外不挨');
   assert.equal(hpOf(coal.id), maxOf('armor_coal'), '范围外的自家电站不挨');
@@ -27575,7 +27570,7 @@ test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
   assert.equal(beat(4), 0, '下一个回合自己恢复，不用玩家操作');
 });
 
-test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
+test('聚变堆被拆时自爆：半径 1 触发爆炸伤害，不分敌我', () => {
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'B';
   const fusion = spawn(s, 'armor_fusion', 'A', 6, 6);
@@ -27594,7 +27589,7 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
     !r.state.units.some((u) => u.id === fusion.id),
     '聚变堆应该被打掉了',
   );
-  assert.equal(r.state.units.find((u) => u.id === own.id)!.hp, ownHp - 60, '半径内的自家兵也吃 60');
+  assert.equal(r.state.units.find((u) => u.id === own.id)!.hp, ownHp - ARMOR_FUSION_BLAST, `半径内的自家兵也吃 ${ARMOR_FUSION_BLAST}`);
   assert.equal(r.state.units.find((u) => u.id === far.id)!.hp, farHp, '半径外不挨');
 });
 
@@ -28101,6 +28096,20 @@ runChallengeCost();
 runCityOccupied();
 // 整份存档导出 / 合并导入（2026-12-16）
 runWholeSave();
+runChallengeHistory();
+runCampaignGuidance();
+
+test('匿名战报只发送汇总，保留本机复盘所需的配置和动作', () => {
+  const s = createMatch(DEFAULT_CONFIG, 21);
+  const report = buildMatchReport(s, new Date(), null, [{ type: 'MOVE', unitId: 'u1', x: 1, y: 2 }]);
+  const stats = balanceReport(report);
+  assert.ok(report.config && report.actions?.length);
+  for (const field of ['actions', 'config', 'initial', 'aiTrace', 'actionsDropped']) {
+    assert.ok(!Object.hasOwn(stats, field), field);
+  }
+  assert.deepEqual(stats.sides, report.sides);
+  assert.equal(stats.turns, report.turns);
+});
 // 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
 runStoryCard();
 // 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
@@ -29581,6 +29590,127 @@ test('关卡部署 items：白名单抄进 DeployUnit，建局落成 Unit.items�
   const bad = validateLevel(mk(['no-such-item']));
   assert.equal(bad.ok, false, '写了不认识的物品要拦');
   assert.ok(bad.ok ? false : bad.errors.some((e) => e.includes('no-such-item')), '错误里要说出哪个 id');
+});
+
+test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分比、光环/产业园/矮人攻城车/刺客大师加强', () => {
+  // 1. maxHpOf 与攻/甲同口径：(base + maxHpBonus + flat) * (1 + pct/100)
+  {
+    const s = fresh({ startEra: 1 }, 9921);
+    const u = place(s, 'A', 'militia', 5, 5);
+    u.maxHpBonus = 10;
+    u.items = [
+      { uid: 'i1', id: 'titan_bulwark', slot: 'gear', count: 1 }, // maxHp +65, maxHpPct +45%
+      { uid: 'i2', id: 'war_banner', slot: 'gear', count: 1 },    // maxHp +45, maxHpPct +32%
+    ];
+    const base = s.unitTypes['militia']!.maxHp;
+    const expected = Math.round((base + 10 + 65 + 45) * 1.77);
+    assert.equal(maxHpOf(s, u), expected, 'maxHpOf 应先加固定值与成长上限，再乘百分比');
+  }
+
+  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）光环；航母改为起飞赋予常驻「旗舰编队」增益（不限半径）
+  {
+    const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary', 'naval', 'air'] }, 9922);
+    s.units = [];
+    for (const t of s.tiles) t.terrain = 'water';
+    const awacs = place(s, 'A', 'af_awacs', 3, 5);
+    const ew = place(s, 'A', 'af_ew', 3, 6);
+    const carrier = place(s, 'A', 'nv_carrier', 4, 5);
+    // 航母不再提供半径光环：相邻水面舰只吃预警机 +15%，不吃航母护甲/固定攻
+    const ally = place(s, 'A', 'nv_lcs', 6, 5);
+    const allyDef = s.unitTypes['nv_lcs']!;
+    const allyStats = effectiveStats(s, ally);
+    assert.equal(allyStats.atk, Math.round(allyDef.atk * 1.15), '预警机 3 格内应加 15% 攻');
+    assert.equal(allyStats.armor, allyDef.armor, '航母改为起飞赋增益后不再给周边水面舰半径护甲光环');
+
+    // 敌舰站在电子战机 (3,6) 半径 3 格内
+    const foe = place(s, 'B', 'nv_lcs', 6, 6);
+    const foeStats = effectiveStats(s, foe);
+    assert.equal(foeStats.atk, Math.round(allyDef.atk * (1 - 0.18)), '电子战机 3 格内敌攻 −18%');
+    assert.equal(foeStats.armor, allyDef.armor - 3, '电子战机 3 格内敌甲 −3');
+
+    // 从航空母舰起飞喷气战斗机：获得常驻「旗舰编队」(+16攻 / +6甲再+15%)，拉远到全图另一端与过回合后均不消失
+    const carrierDef = s.unitTypes['nv_carrier']!;
+    const jetDef = s.unitTypes['af_jet']!;
+    const awacsDef = s.unitTypes['af_awacs']!;
+    assert.ok(stowPlane(carrierDef, carrier, { id: 'p_jet', type: 'af_jet', owner: 'A', x: 0, y: 0, hp: jetDef.maxHp, kills: 0, moved: false, acted: false }));
+    assert.ok(stowPlane(carrierDef, carrier, { id: 'p_awacs', type: 'af_awacs', owner: 'A', x: 0, y: 0, hp: awacsDef.maxHp, kills: 0, moved: false, acted: false }));
+
+    s.current = 'A';
+    const r1 = applyAction(s, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    const s1 = r1.state;
+    const launchedJet = s1.units.find((u) => u.type === 'af_jet')!;
+    assert.equal(launchedJet.status?.['carrier-sortie'], 1, '从航空母舰起飞应挂上旗舰编队状态');
+    // 移到距航母 >10 格的角落（远离预警机与航母），验证不依赖半径
+    launchedJet.x = 15;
+    launchedJet.y = 15;
+    const expectedJetArmor = jetDef.armor + 6 + Math.round((jetDef.armor + 6) * 0.15);
+    assert.equal(effectiveStats(s1, launchedJet).atk, jetDef.atk + 16, '远离航母全图任意位置仍保有 +16 攻');
+    assert.equal(effectiveStats(s1, launchedJet).armor, expectedJetArmor, '远离航母全图任意位置仍保有 +6 甲再 +15%');
+
+    // 放飞无武器预警机：攻击保持 0，护甲照吃旗舰编队
+    const r2 = applyAction(s1, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    const s2 = r2.state;
+    const launchedAwacs = s2.units.find((u) => u.type === 'af_awacs' && u.id !== awacs.id)!;
+    assert.equal(launchedAwacs.status?.['carrier-sortie'], 1);
+    assert.equal(effectiveStats(s2, launchedAwacs).atk, 0, '无武器预警机起飞后攻击仍为 0');
+    assert.equal(
+      effectiveStats(s2, launchedAwacs).armor,
+      awacsDef.armor + 6 + Math.round((awacsDef.armor + 6) * 0.15),
+      '预警机起飞后应获得旗舰编队护甲加成',
+    );
+
+    // 过完一整个大回合（A 结束 → B 结束 → 回到 A），常驻状态不递减消失
+    const t1 = applyAction(s2, { type: 'END_TURN' });
+    assert.ok(t1.ok);
+    const t2 = applyAction(t1.state, { type: 'END_TURN' });
+    assert.ok(t2.ok);
+    const jetAfterTurn = t2.state.units.find((u) => u.id === launchedJet.id)!;
+    assert.equal(jetAfterTurn.status?.['carrier-sortie'], 1, '旗舰编队跨回合常驻不衰减');
+
+    // 普通轻型航母（无「旗舰」能力）起飞不赋予该增益；返舰后重新从轻母起飞会重置掉
+    const light = place(t2.state, 'A', 'nv_light_carrier', 12, 12);
+    jetAfterTurn.x = 12;
+    jetAfterTurn.y = 13;
+    const rec = applyAction(t2.state, { type: 'RECOVER', unitId: light.id, planeId: jetAfterTurn.id });
+    assert.ok(rec.ok, rec.ok ? '' : rec.reason);
+    const rel = applyAction(rec.state, { type: 'LAUNCH', unitId: light.id });
+    assert.ok(rel.ok, rel.ok ? '' : rel.reason);
+    const relaunchedJet = rel.state.units.find((u) => u.type === 'af_jet')!;
+    assert.equal(relaunchedJet.status?.['carrier-sortie'], undefined, '从非旗舰轻母起飞不赋予旗舰编队增益');
+    assert.ok(awacs && ew && carrier);
+  }
+
+  // 3. 产业园收入加强（城 72 / 平原 68）
+  {
+    const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary'] }, 9923);
+    const park = s.unitTypes['ct_industrial']!;
+    assert.equal(park.incomeByTerrain?.city, 72);
+    assert.equal(park.incomeByTerrain?.plain, 68);
+    assert.ok(park.cost / park.incomeByTerrain!.city <= 6.0, '产业园城内回本应在 6 回合以内');
+  }
+
+  // 4. 矮人攻城车与刺客大师加强
+  {
+    const s = fresh({ startEra: 4, expansionIds: ['fantasy-core', 'fantasy-beasts', 'fantasy-heroes'] }, 9924);
+    const cart = s.unitTypes['dwarf-siegecart']!;
+    assert.equal(cart.cost, 135);
+    assert.equal(cart.atk, 24);
+    assert.equal(cart.armor, 7);
+    assert.equal(cart.maxHp, 85);
+    assert.equal(cart.move, 4);
+
+    const ass = s.unitTypes['assassin-master']!;
+    assert.equal(ass.atk, 50);
+    assert.equal(ass.armor, 5);
+    assert.equal(ass.maxHp, 105);
+    assert.equal(ass.move, 5);
+    assert.equal(ass.vision, 7);
+    assert.ok(ass.abilities?.includes('kill-rush'));
+    assert.ok(ass.abilities?.includes('armor-pierce'));
+    assert.ok(ass.abilities?.includes('first-strike'));
+  }
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

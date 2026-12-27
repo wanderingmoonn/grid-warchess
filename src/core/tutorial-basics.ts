@@ -1,3 +1,4 @@
+import { FIRST_CAPTURE } from './level-objective.ts';
 import type { LevelDef } from './level.ts';
 
 export const TUTORIAL_SEED = 20261107;
@@ -39,7 +40,7 @@ export const basics: LevelDef = {
   version: 1,
   guide: 'basics',
   name: '攻下第一座城',
-  brief: '选兵、移动、攻击，最后把城打下来。',
+  brief: FIRST_CAPTURE,
   map: {
     id: 'levelmap:tutorial-basics',
     name: '攻下第一座城',

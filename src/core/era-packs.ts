@@ -195,7 +195,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 4,
     maxHp: 32,
     range: 4,
-    vision: 6,
+    vision: 7,
     autoAttack: true,
   },
   {
@@ -211,7 +211,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 3,
     maxHp: 45,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -229,7 +229,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 5,
     maxHp: 75,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
 
@@ -461,7 +461,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     armor: 9,
     maxHp: 60,
     range: 3,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
   },
   {
@@ -478,7 +478,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     armor: 8,
     maxHp: 80,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1032,7 +1032,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     armor: 11,
     maxHp: 70,
     range: 4,
-    vision: 5,
+    vision: 6,
     splash: 1,
     autoAttack: true,
   },
@@ -1049,7 +1049,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     armor: 6,
     maxHp: 50,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1066,7 +1066,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     armor: 10,
     maxHp: 110,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1302,7 +1302,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 60,
     range: 4,
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 4,
+    vision: 5,
     burst: 3,
     autoAttack: true,
   },
@@ -1319,7 +1319,7 @@ const INDUSTRY: UnitTypeDef[] = [
     armor: 4,
     maxHp: 40,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1336,7 +1336,7 @@ const INDUSTRY: UnitTypeDef[] = [
     armor: 14,
     maxHp: 150,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1352,7 +1352,7 @@ const INDUSTRY: UnitTypeDef[] = [
     armor: 7,
     maxHp: 55,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { city: 34, plain: 16, hill: 10, forest: 8 },
   },
   {
@@ -1477,7 +1477,7 @@ const MODERN: UnitTypeDef[] = [
     armor: 10,
     maxHp: 70,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1494,7 +1494,7 @@ const MODERN: UnitTypeDef[] = [
     armor: 18,
     maxHp: 200,
     range: 1,
-    vision: 1,
+    vision: 2,
     obstacle: true,
   },
   {
@@ -1511,7 +1511,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 90,
     range: 4,
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
-    vision: 4,
+    vision: 5,
     burst: 4,
     autoAttack: true,
   },
@@ -1616,15 +1616,10 @@ export const ERA_ARMS: Expansion = {
   // 第六代那 15 个专精兵挂在「信息化」上（兵种级 requiresPack），不开它就不进场
   recommends: ['pack-contemporary'],
   name: '时代军备',
-  blurb: '每一代都多一批可选兵种。',
+  blurb: '为青铜至信息化各时代补齐特色主力、攻城器与布雷单位。',
   summary:
-    '每一代都多出一批可选兵种：青铜的投石兵/战车/攻城槌/旌旗车，铁器的瑞士长矛兵/重装军士/' +
-    '战象/弩炮/攻城塔，火器的线列步兵/胸甲骑兵/猎兵/棱堡，蒸汽的堑壕突击队/火焰喷射器/' +
-    '列车炮/马克 I 坦克，机械化的伞兵/反坦克炮/重型坦克/自行火炮/驱逐舰；布雷与扫雷的能力也在这一包里。' +
-    '另含第六时代的 14 个专精兵（机械化步兵、主战坦克、反坦克导弹、特种部队、自行榴弹炮、' +
-    '远程火箭炮、防空导弹营、武装直升机、察打无人机、导弹驱逐舰、复合装甲墙、加固地堡、' +
-    '前进指挥所、物流集团）——**这批要同时开「信息化」才会出现**，' +
-    '因为第六时代是那个包开出来的。',
+    '为 1 至 5 时代各新增一批专精兵种与攻城、布雷、扫雷体系（如战车、战象、线列步兵、列车炮、伞兵与重型坦克等）。' +
+    '同时启用「信息化」后，还会解锁第六时代 13 个高阶专精单位（主战坦克、反坦克导弹、特种部队、远程火箭炮、防空导弹营等）。',
   hooks: {},
   abilities: [LAY_MINES, CLEAR_MINES, LAY_AT_MINES, ARMOR_PIERCE_2, ANTI_AIR_2, ...MODERN_ABILITIES],
   // 两个雷种各来自不同时代：反装甲雷是机械化那一档的布雷车撒的

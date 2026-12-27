@@ -9,6 +9,7 @@
  * jsdom 里没有 canvas（getContext 返回 null），所以"存成图片"那颗按钮在那种环境
  * 下会被收起来——界面用例只验结构和文案，不去碰像素。
  */
+import { cycleDialogTab } from './dialog-keys.ts';
 import { battleCardText, type BattleCardData } from '../core/battle-card.ts';
 
 const W = 720;
@@ -108,7 +109,7 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   } else {
     g.fillStyle = '#6b6459';
     g.font = '600 22px system-ui, "Microsoft YaHei", sans-serif';
-    g.fillText(d.winner ? `撑到第 ${d.turns} 回合` : `打了 ${d.turns} 回合，没分出胜负`, pad, 160);
+    g.fillText(d.winner ? `第 ${d.turns} 回合${d.iWon ? '取胜' : '失利'}` : `打了 ${d.turns} 回合，没分出胜负`, pad, 160);
   }
 
   // MVP
@@ -196,13 +197,14 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   g.fillText(
     fitText(
       g,
-      d.sides.map((x) => `${x.name} ${x.units} 兵 / ${x.cities} 城 / 时代 ${x.era}`).join('　|　'),
+      d.sides.map((x, i) => `${x.name}${i && d.limitedView ? '（可见）' : ''} ${x.units} 兵 / ${x.cities} 城` +
+        (x.era ? ' / 时代 ' + x.era : '')).join('　|　'),
       innerW,
     ),
     pad,
     cardH - 90,
   );
-  g.fillText(fitText(g, `${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, cardH - 66);
+  g.fillText(fitText(g, `${d.campaignRule ? d.campaignRule + ' · ' : ''}${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, cardH - 66);
 
   return canvas;
 }
@@ -221,6 +223,8 @@ export interface BattleCardCampaignMeta {
 }
 
 export interface BattleCardHooks {
+  onRetry?: () => void;
+  onReview?: (step: number) => void;
   /** 复制到剪贴板；返回 false = 这个环境复制不了（由调用方兜底提示） */
   onCopied?: () => void;
   /**
@@ -275,10 +279,11 @@ export function openBattleCard(
    * 「主色只给一个」：三个按钮（存图 / 回路线图 / 下一关）里，
    * 优先级 下一关 > 回路线图 > 存图。并排三个主色玩家看不出该点哪个。
    */
-  const hasPrimary = !!(hooks.nextLabel && hooks.onNext) || !!(hooks.backLabel && hooks.onBack);
+  const hasPrimary = !!hooks.onRetry || !!(hooks.nextLabel && hooks.onNext) || !!(hooks.backLabel && hooks.onBack);
   /** 按钮文字要转义：`backLabel` / `nextLabel` 是调用方传进来的字符串 */
   const esc = (t: string): string =>
     t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]!);
+  const previous = doc.activeElement as HTMLElement | null;
   const layer = doc.createElement('div');
   layer.className = 'bc-mask';
   const canvas = drawBattleCard(data, doc);
@@ -311,13 +316,23 @@ export function openBattleCard(
     : '';
 
   layer.innerHTML = `
-    <div class="bc-box" role="dialog" aria-label="战报卡">
+    <div class="bc-box" role="dialog" aria-modal="true" aria-label="战报卡">
       <div class="bc-head">
         <b>战报卡</b>
-        <button class="bc-close" data-bc="close" type="button" title="关闭">×</button>
+        <button class="bc-close" data-bc="close" type="button" title="关闭" aria-label="关闭战报卡">×</button>
       </div>
       ${celebHtml}
-      ${imgUrl ? `<img class="bc-img" alt="战报卡" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
+      ${data.limitedView ? '<p class="bc-visibility">战场记录仅显示当时可见的敌情。</p>' : ''}
+      ${data.moments?.length ? `<section class="bc-moments" aria-label="关键一手">
+        <div class="bc-moments-head"><b>关键一手</b><small>第几轮 · 双方累计回合</small></div>
+        <div class="bc-entries">${data.moments.map(e => `
+          <div class="bc-event event-${e.kind}">
+            <span class="bc-event-turn">第 ${e.round} 轮<small>总回合 ${e.turn}</small></span>
+            <span><b>${esc(e.title)}</b><small>${esc(e.detail)}</small></span>
+            ${hooks.onReview ? `<button type="button" class="btn btn-sm" data-bc="review" data-step="${e.step}" aria-label="回看第 ${e.round} 轮${esc(e.title)}">回看</button>` : ''}
+          </div>`).join('')}</div>
+      </section>` : ''}
+      ${imgUrl ? `<img class="bc-img" alt="${esc(battleCardText(data))}" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
       <div class="bc-actions">
         ${
           /*
@@ -330,7 +345,8 @@ export function openBattleCard(
         }
         ${canShare ? '<button class="btn btn-sm" data-bc="share" type="button">分享</button>' : ''}
         <button class="btn btn-sm" data-bc="copy" type="button">复制文字</button>
-        ${hooks.backLabel && hooks.onBack ? `<button class="btn btn-sm ${hooks.nextLabel && hooks.onNext ? '' : 'btn-primary'}" data-bc="back" type="button">${esc(hooks.backLabel)}</button>` : ''}
+        ${hooks.onRetry ? '<button class="btn btn-sm btn-primary" data-bc="retry" type="button">同图重试</button>' : ''}
+        ${hooks.backLabel && hooks.onBack ? `<button class="btn btn-sm ${hooks.onRetry || (hooks.nextLabel && hooks.onNext) ? '' : 'btn-primary'}" data-bc="back" type="button">${esc(hooks.backLabel)}</button>` : ''}
         ${hooks.nextLabel && hooks.onNext ? `<button class="btn btn-sm btn-primary" data-bc="next" type="button">${esc(hooks.nextLabel)}</button>` : ''}
         <button class="btn btn-sm" data-bc="close" type="button">关闭</button>
       </div>
@@ -342,11 +358,19 @@ export function openBattleCard(
   if (fallback) fallback.textContent = battleCardText(data);
 
   const close = (): void => {
+    const restore = layer.contains(doc.activeElement);
     layer.remove();
     doc.removeEventListener('keydown', onKey);
+    if (restore) {
+      const back = previous?.isConnected && previous !== doc.body ? previous : doc.getElementById('board');
+      back?.focus({ preventScroll: true });
+    }
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else cycleDialogTab(layer, e);
   };
   doc.addEventListener('keydown', onKey);
 
@@ -361,6 +385,12 @@ export function openBattleCard(
      * 回路线图（2026-12-05 步 4）：先关卡再跳，顺序不能反——
      * 反过来的话新开的面板会被这张卡的遮罩压在下面，看着像"点了没反应"。
      */
+    if (act === 'retry' && hooks.onRetry) { close(); hooks.onRetry(); return; }
+    if (act === 'review' && hooks.onReview) {
+      const step = Number((e.target as HTMLElement).closest<HTMLElement>('[data-step]')?.dataset.step);
+      if (data.moments?.some(item => item.step === step)) { close(); hooks.onReview(step); }
+      return;
+    }
     if (act === 'back' && hooks.onBack) { close(); hooks.onBack(); return; }
     if (act === 'next' && hooks.onNext) { close(); hooks.onNext(); return; }
     if (act === 'save' && imgUrl) {
@@ -416,6 +446,6 @@ export function openBattleCard(
   });
 
   host.appendChild(layer);
-  layer.querySelector<HTMLButtonElement>('[data-bc="save"]')?.focus();
+  layer.querySelector<HTMLButtonElement>('.bc-close')?.focus({ preventScroll: true });
   return close;
 }

@@ -49,7 +49,7 @@ import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotatio
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
 import { openSettingsDialog } from '../ui/settings.ts';
 import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
-import { syncBgmForState } from '../ui/bgm.ts';
+import { resetMatchBgm, syncBgmForState } from '../ui/bgm.ts';
 import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
 import { manualBooks, openManualChooser } from '../ui/books.ts';
 import { loadManualDev } from '../ui/manual-dev.ts';
@@ -80,6 +80,8 @@ import type { Action, ActionResult, GameState, Unit } from '../core/types.ts';
 import { buildBattle, baseTypeOf, outcomeOf, resultOf, spawnWave } from './battle.ts';
 import type { BattleInit, BattleResult } from './types.ts';
 import { growthOf, unitName } from './data.ts';
+import { isBetaChannel } from '../core/channel.ts';
+import { notifyBetaDevtools, type Rogue2BattleBetaHooks } from '../ui/beta-devtools-bridge.ts';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
 /** 撤回上限：一回合里走不到这么多步，够用又不会把内存拖大 */
@@ -97,6 +99,7 @@ const ZOOM_STEPS = [1, 1.35, 1.8, 2.4] as const;
 
 interface BattleHandlers {
   onDone: (result: BattleResult) => void;
+  onBetaHooks?: (hooks: Rogue2BattleBetaHooks | null) => void;
 }
 
 export function mountBattle(host: HTMLElement, init: BattleInit, handlers: BattleHandlers): () => void {
@@ -118,9 +121,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let sieges: string[] = [];
   let busy = false;
   let aiError: string | null = null;
+  resetMatchBgm();
   let finished = false;
   let disposed = false;
   let paused = false;
+  let aiFrozen = false;
+  let skipRequested = false;
   let speedIdx = 1;
   let boardZoom = 1;
   let activeView: string | null = null;
@@ -507,7 +513,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     effects?: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'>,
   ): void {
     if (disposed) return;
-    syncBgmForState(state, 'A', { expedition: true });
+    if (!finished) syncBgmForState(state, 'A', { expedition: true, boss: init.kind === 'boss', customResult: true });
     refreshSelection();
     view ??= playerView(state, 'A');
     const ui: BoardUi = {
@@ -575,6 +581,17 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
    */
   let unitTab: 'base' | 'action' | 'pack' = 'base';
   let unitTabFor: string | null = null;
+  type ArmorSlotFilter = 'all' | 'main' | 'sub' | 'plate' | 'pack' | 'system' | 'device';
+  let armorSlot: ArmorSlotFilter = 'main';
+  let armorSlotFor: string | null = null;
+  const defaultArmorSlot = (u: Unit): ArmorSlotFilter => {
+    const slots = state.unitTypes[u.type]?.slots;
+    if (!slots) return 'all';
+    for (const k of ['main', 'sub', 'plate', 'pack', 'system', 'device'] as const) {
+      if ((slots[k] ?? 0) > 0) return k;
+    }
+    return 'all';
+  };
 
   function renderCampaignPanel(view: ReturnType<typeof playerView>): void {
     const cityId = selectedCityId && state.cities.some((c) => c.id === selectedCityId) ? selectedCityId : null;
@@ -586,7 +603,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       view,
       me: 'A',
       selectedUnit: shownUnit,
-      ...(shownUnit ? { unitTab: unitTabFor === shownUnit.id ? unitTab : 'base' } : {}),
+      ...(shownUnit
+        ? {
+            unitTab: unitTabFor === shownUnit.id ? unitTab : 'base',
+            armorSlot: armorSlotFor === shownUnit.id ? armorSlot : defaultArmorSlot(shownUnit),
+          }
+        : {}),
       selectedCityId: cityId,
       selectedCampId: null,
       selectedTile,
@@ -955,6 +977,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         try {
           for (let i = 0; i < AI_MAX_STEPS; i += 1) {
             await waitWhilePaused();
+            if (aiFrozen || skipRequested) break;
             if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
             const action = aiNextCheckedAction(state, engine, budget, rejected);
             if (!action || action.type === 'END_TURN') break;
@@ -983,6 +1006,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           finishAiTurn();
         }
       }
+      skipRequested = false;
     } catch (error) {
       aiError = error instanceof Error ? error.message : String(error);
       console.error('[肉鸽 2.0] 无法交回行动权', { seat: state.current, turn: state.turn, error });
@@ -1144,12 +1168,44 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       return;
     }
 
+    const stackHere = stackAt(x, y);
+    const attackTargetsHere = unit && !coords.cityId ? stackHere.filter((u) => targets.includes(u.id)) : [];
+    const attackTargetId =
+      unit && !coords.cityId
+        ? (coords.targetUnitId && targets.includes(coords.targetUnitId)
+          ? coords.targetUnitId
+          : attackTargetsHere[0]?.id)
+        : undefined;
+    const canWalkHere = Boolean(unit && reach.includes(cell));
+
+    // 已选中我方单位：攻击（含叠在友军/己方脚下的敌人）→ 攻城 → 可达格移动（含友军建筑/不同层友军/当前打不到的敌军）
+    if (unit) {
+      if (attackTargetId) {
+        tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: attackTargetId, x, y });
+        return;
+      }
+      if (siegeCity) {
+        if (siegeAction) {
+          tryCombat(siegeAction);
+          return;
+        }
+        if (!canWalkHere && !stackHere.some((u) => u.owner === 'A')) {
+          flash('请选择射程内的城墙');
+          return;
+        }
+      }
+      if (canWalkHere && (!coords.cityId || coords.cityOccupied)) {
+        act({ type: 'MOVE', unitId: unit.id, x, y });
+        return;
+      }
+    }
+
     if (coords.cityId) pick = null;
     const directTarget = coords.targetUnitId;
     const clicked = coords.cityId ? undefined :
       directTarget ? state.units.find((u) => u.id === directTarget) : pickUnitAt(x, y, false);
 
-    // 先判"我方单位"：点自己的兵永远是选中，不会误触发攻击
+    // 不可移动且不可攻击时：点自己的兵切换选中，点敌人/城市/空地只读查看
     if (clicked && clicked.owner === 'A') {
       selectedId = clicked.id;
       inspectedId = clicked.id;
@@ -1160,24 +1216,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       return;
     }
 
-    // 已选中我方单位：点敌人 → 攻击；点敌城 → 攻城；点可达格 → 移动
-    if (unit) {
-      if (clicked && targets.includes(clicked.id)) {
-        tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: clicked.id, x, y });
-        return;
-      }
-      if (siegeCity) {
-        if (siegeAction) tryCombat(siegeAction);
-        else flash('请选择射程内的城墙');
-        return;
-      }
-      if (reach.includes(cell) && !clicked) {
-        act({ type: 'MOVE', unitId: unit.id, x, y });
-        return;
-      }
-    }
-
-    // 什么都不做：把这一格/这座城/这个敌人当「查看对象」
     if (clicked) {
       // 敌人只查看，不接管指令权
       selectedId = null;
@@ -1200,15 +1238,15 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   });
 
   /**
-   * 右键 = **只看不打**。
+   * 右键 = **只看不打 / 不移动**。
    *
-   * 右键查看敌军的射程、护甲和技能，详情卡会排到侧栏最上。
+   * 右键查看敌军属性，或在不触发移动/攻击的情况下选中可达格上的友军建筑/同格单位。
    */
   boardEl!.addEventListener('contextmenu', (e) => {
     if (busy || finished) return;
-    const coords = cellAtPoint(boardEl!, e.clientX, e.clientY);
+    const coords = coordsFromEvent(e) ?? cellAtPoint(boardEl!, e.clientX, e.clientY);
     if (!coords) return;
-    const u = stackAt(coords.x, coords.y)[0];
+    const u = pickUnitAt(coords.x, coords.y, false);
     if (!u) return;
     e.preventDefault();
     inspectedId = u.id;
@@ -1319,6 +1357,20 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       if (unitTab === tab && unitTabFor === curId) return;
       unitTab = tab;
       unitTabFor = curId;
+      render();
+      return;
+    }
+    if (actName === 'armor-slot') {
+      const el = target?.closest<HTMLElement>('[data-act="armor-slot"]');
+      const raw = el?.dataset.slot ?? 'all';
+      const nextSlot: ArmorSlotFilter =
+        raw === 'main' || raw === 'sub' || raw === 'plate' || raw === 'pack' || raw === 'system' || raw === 'device'
+          ? raw
+          : 'all';
+      const curId = (inspected() ?? selected() ?? null)?.id ?? null;
+      if (armorSlot === nextSlot && armorSlotFor === curId) return;
+      armorSlot = nextSlot;
+      armorSlotFor = curId;
       render();
       return;
     }
@@ -1484,10 +1536,100 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   }
   // 让根节点拿到焦点，Ctrl+Z / Esc 才能用
   window.setTimeout(() => rootEl.focus(), 0);
+  if (handlers.onBetaHooks && isBetaChannel()) {
+    handlers.onBetaHooks({
+      snapshot: () => ({ turn: state.turn, current: state.current, aiFrozen }),
+      skipEnemyTurn: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        if (busy) {
+          skipRequested = true;
+          return '已请求中断敌方本回合行动';
+        }
+        if (state.current === 'A') {
+          const endRes = applyAction(state, { type: 'END_TURN' });
+          if (endRes.ok) state = endRes.state;
+        }
+        let guard = 0;
+        while (!finished && state.current !== 'A' && !outcomeOf(state, init) && guard < 8) {
+          guard += 1;
+          finishAiTurn();
+        }
+        if (state.current === 'A') arrivalWaves();
+        checkEnd();
+        render();
+        notifyBetaDevtools();
+        return `已跳过敌方回合（当前手 ${state.turn} · ${state.current} 席）`;
+      },
+      setAiFrozen: (on: boolean) => {
+        aiFrozen = on;
+        if (on && busy) skipRequested = true;
+        notifyBetaDevtools();
+        return on ? '已冻结肉鸽敌方 AI（敌方回合自动秒过）' : '已解除肉鸽敌方 AI 冻结';
+      },
+      refreshOwnUnits: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        let count = 0;
+        state = {
+          ...state,
+          units: state.units.map((u) => {
+            if (u.owner !== 'A') return u;
+            count += 1;
+            const next = { ...u, moved: false, acted: false };
+            delete next.attacksLeft;
+            delete next.skillCd;
+            delete next.skillCharge;
+            delete next.skillTurn;
+            return next;
+          }),
+        };
+        render();
+        notifyBetaDevtools();
+        return `已刷新我方 ${count} 个单位的移动/攻击与技能冷却`;
+      },
+      healOwnUnits: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        let count = 0;
+        state = {
+          ...state,
+          units: state.units.map((u) => {
+            if (u.owner !== 'A') return u;
+            count += 1;
+            return { ...u, hp: maxHpOf(state, u) };
+          }),
+        };
+        render();
+        notifyBetaDevtools();
+        return `已将我方 ${count} 个单位回满生命`;
+      },
+      weakenEnemies: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        let count = 0;
+        state = {
+          ...state,
+          units: state.units.map((u) => {
+            if (u.owner === 'A' || (init.allyCity && u.owner === 'B')) return u;
+            count += 1;
+            return { ...u, hp: 1 };
+          }),
+        };
+        render();
+        notifyBetaDevtools();
+        return `已将 ${count} 个敌方单位设为 1 血`;
+      },
+      instantWin: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        finished = true;
+        handlers.onBetaHooks?.(null);
+        handlers.onDone(resultOf(state, true));
+        return '已直接判胜本场战斗';
+      },
+    });
+  }
   if (state.current !== 'A') void runAi();
 
   return () => {
     disposed = true;
+    handlers.onBetaHooks?.(null);
     settingsDialog?.close();
     clearActionFeedback();
     angleEvents.abort();

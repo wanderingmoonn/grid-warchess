@@ -69,8 +69,8 @@ const YI_KE_JIN_DAN: SpellRow = {
   id: 'yi-ke-jin-dan',
   name: '一颗金丹',
   summary:
-    '把这一回合的行动额度**全部还回来**：已走當作没走、已出手当作没出手、移动力与攻击次数回满；' +
-    `每场战斗只能用一次（用掉就没了）；耗 ${YI_KE_JIN_DAN_COST} 灵力。`,
+    '重置本回合全部行动额度（移动力与攻击次数回满），每场战斗限用一次；' +
+    `耗 ${YI_KE_JIN_DAN_COST} 灵力。`,
   effect: 'sequence',
   cost: YI_KE_JIN_DAN_COST,
   range: 0,

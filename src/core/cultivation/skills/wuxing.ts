@@ -125,11 +125,11 @@ const ROWS_DEF: Array<{ id: string; name: string; left: number; relation: WuXing
 ];
 
 const RELATION_TEXT: Record<WuXingRelation, string> = {
-  sheng: '与上一次**相生**',
-  ke: '与上一次**相克**',
-  shengOrKe: '与上一次**相生或相克**',
-  diff: '与上一次**不同**',
-  any: '（不判关系）',
+  sheng: '与上一次相生',
+  ke: '与上一次相克',
+  shengOrKe: '与上一次相生或相克',
+  diff: '与上一次不同',
+  any: '任意属性',
 };
 
 function rowOf(def: (typeof ROWS_DEF)[number]): SpellRow {

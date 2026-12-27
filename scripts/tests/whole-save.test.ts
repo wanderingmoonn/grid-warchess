@@ -13,6 +13,7 @@ import {
   exportWholeSaveCode,
   parseWholeSaveCode,
   readWholeSave,
+  loadProgressBackup,
   mergeWholeSave,
   mergeWholeSaveIntoStorage,
   mergeChapterProgress,
@@ -21,7 +22,16 @@ import {
   WHOLE_SAVE_BACKUP_KEY,
 } from '../../src/storage/whole-save.ts';
 import { markCleared, readProgress, PROGRESS_KEY, writeProgress } from '../../src/storage/chapter-progress.ts';
+import { emptyProfile, parseProfile, PROFILE_KEY } from '../../src/core/roguelike/profile.ts';
+import { newRun } from '../../src/core/roguelike/run-state.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
+import { levelById, applyLevelToConfig } from '../../src/core/level.ts';
+import { listSlots, readSlot, resumableLocalSlot, slotAsExportText, slotStorageKey, writeSlotText, SLOTS_META_KEY } from '../../src/storage/save-slots.ts';
 import { ROGUE_PROGRESS_KEY } from '../../src/storage/rogue.ts';
+
+function base(uid: string, serial: number) {
+  return parseProfile(JSON.stringify({ ...emptyProfile(), barracks: [{ uid, type: 'militia', hp: 10, serial, cardLv: 0 }] }));
+}
 
 function mem(): Storage {
   const m = new Map();
@@ -89,11 +99,12 @@ export function run() {
   test('整份导入：先备份本机档，再合并写回；写之前本机的都还在', () => {
     const st = mem();
     writeProgress(st, markCleared({}, 'main-1', { turns: 12, earnedStars: ['a'] }, 50), PROGRESS_KEY);
-    st.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: { gold: 100, bestStage: 2, barracks: ['b1'] }, run: { x: 1 } }));
+    const run = newRun(123, { allowRestart: true });
+    st.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: { ...base('b1', 1), gold: 100, bestStage: 2 }, run }));
     const incoming = {
       v: 1, exportedAt: 999,
       progress: { ...markCleared({}, 'main-1', { turns: 9, earnedStars: ['a', 'b'] }, 60), 'main-2': { cleared: true, at: 1, turns: 7, stars: ['c'] } },
-      rogue: { profile: { gold: 500, bestStage: 3, barracks: ['b2'] }, run: null },
+      rogue: { profile: { ...base('b2', 2), gold: 500, bestStage: 3, contractRefreshes: 2 }, run: null },
     };
     const res = mergeWholeSaveIntoStorage(st, incoming);
     assert.equal(res.ok, true);
@@ -109,18 +120,81 @@ export function run() {
     const rogue = JSON.parse(st.getItem(ROGUE_PROGRESS_KEY));
     assert.equal(rogue.profile.gold, 500, '金币取大');
     assert.equal(rogue.profile.bestStage, 3, '最远关取大');
-    assert.deepEqual([...rogue.profile.barracks].sort(), ['b1', 'b2'], '兵营并集');
-    assert.deepEqual(rogue.run, { x: 1 }, '本机有进行中的 run，保留本机的');
+    assert.deepEqual(rogue.profile.barracks.map(u => u.uid).sort(), ['b1', 'b2'], '兵营并集');
+    assert.equal(rogue.run.seed, run.seed, '本机有进行中的 run，保留本机的');
+    assert.equal(rogue.profile.contractRefreshes, incoming.rogue.profile.contractRefreshes);
+    const original = loadProgressBackup(st);
+    assert.ok(mergeWholeSaveIntoStorage(st, incoming).ok);
+    assert.deepEqual(readWholeSave(st).rogue, rogue, '重复导入不可复制兵员');
+    assert.ok(mergeWholeSaveIntoStorage(st, original, Date.now(), true).ok);
+    assert.deepEqual(readWholeSave(st, original.exportedAt), original);
   });
 
   test('readWholeSave 读 localStorage：有章节进度和肉鸽进度', () => {
     const st = mem();
     writeProgress(st, markCleared({}, 'main-1', { turns: 12, earnedStars: ['a'] }, 50), PROGRESS_KEY);
-    st.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: { gold: 100 }, run: null }));
+    st.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: { ...emptyProfile(), gold: 100 }, run: null }));
     const data = readWholeSave(st, 1000);
     assert.equal(data.v, 1);
     assert.equal(data.progress['main-1'].turns, 12);
     assert.ok(data.rogue);
+  });
+
+  test('进度导入在任一键写满后回退原档，坏字段即使带有效校验也不接受', () => {
+    const incoming = { v: 1, progress: markCleared({}, 'new', {}), rogue: { profile: emptyProfile(), run: null } };
+    for (const key of [WHOLE_SAVE_BACKUP_KEY, PROGRESS_KEY, ROGUE_PROGRESS_KEY]) {
+      const st = mem();
+      writeProgress(st, markCleared({}, 'old', { earnedStars: ['a'] }));
+      const old = st.getItem(PROGRESS_KEY);
+      st.setItem(WHOLE_SAVE_BACKUP_KEY, 'previous');
+      const set = st.setItem;
+      st.setItem = (k, value) => { if (k === key) throw Error('quota'); set(k, value); };
+      assert.equal(mergeWholeSaveIntoStorage(st, incoming).ok, false);
+      assert.equal(st.getItem(PROGRESS_KEY), old);
+      assert.equal(st.getItem(WHOLE_SAVE_BACKUP_KEY), 'previous');
+      assert.equal(st.getItem(ROGUE_PROGRESS_KEY), null);
+    }
+    for (const bad of [{ progress: [] }, { progress: { x: { cleared: true, stars: 5 } } }, { rogue: { profile: {}, run: [] } }]) {
+      assert.equal(parseWholeSaveCode(exportWholeSaveCode({ ...incoming, ...bad })).ok, false);
+    }
+  });
+
+  test('空设备能恢复旧版远征和章节，进度码不夹带棋局，损坏的本机原件拒绝覆盖', () => {
+    const source = mem(), target = mem();
+    source.setItem(PROFILE_KEY, JSON.stringify({ ...emptyProfile(), v: 1, gold: 567 }));
+    source.setItem(PROGRESS_KEY, JSON.stringify({ old: { cleared: true, stars: ['a'] } }));
+    source.setItem(slotStorageKey(0), 'unrelated');
+    const decoded = parseWholeSaveCode(exportWholeSaveCode(readWholeSave(source)));
+    assert.ok(decoded.ok);
+    assert.ok(mergeWholeSaveIntoStorage(target, decoded.data).ok);
+    assert.deepEqual(readWholeSave(target).progress, readWholeSave(source).progress);
+    assert.equal(readWholeSave(target).rogue.profile.gold, 567);
+    assert.equal(target.getItem(slotStorageKey(0)), null);
+    target.setItem(ROGUE_PROGRESS_KEY, '{');
+    assert.equal(mergeWholeSaveIntoStorage(target, decoded.data).ok, false);
+    assert.equal(target.getItem(ROGUE_PROGRESS_KEY), '{');
+  });
+
+  test('只续未结束的本机局，坏槽和房间不阻挡读档，导入失败保留旧局及增量', () => {
+    const st = mem();
+    const local = createMatch(DEFAULT_CONFIG, 45);
+    const level = createMatch(applyLevelToConfig(DEFAULT_CONFIG, levelById('level:main-ford')), 72);
+    const key = slotStorageKey(1);
+    assert.equal(resumableLocalSlot(st), null);
+    assert.ok(writeSlotText(st, 0, slotAsExportText(local), { code: 'ABC123', seat: 'A' }));
+    assert.ok(writeSlotText(st, 2, slotAsExportText({ ...local, winner: 'A' })));
+    st.setItem(slotStorageKey(3), '{');
+    assert.equal(resumableLocalSlot(st), null);
+    assert.ok(writeSlotText(st, 1, slotAsExportText(level)));
+    assert.equal(resumableLocalSlot(st)?.state.config.level?.id, level.config.level.id);
+    assert.ok(readSlot(st, 0)?.seed === local.seed);
+    const raw = st.getItem(key);
+    st.setItem(key + ':delta', 'old-step');
+    const set = st.setItem;
+    st.setItem = (k, v) => { if (k === SLOTS_META_KEY) throw Error('quota'); set(k, v); };
+    assert.equal(writeSlotText(st, 1, slotAsExportText(local), { code: 'ABC123', seat: 'A' }), false);
+    assert.equal(st.getItem(key), raw);
+    assert.equal(st.getItem(key + ':delta'), 'old-step');
   });
 
   test('合并 node record 的老记录（没有 awards 只有 stars）：兜底按同口径（金）参与比较', () => {

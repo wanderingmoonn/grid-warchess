@@ -2,7 +2,7 @@
  * 大地图战术小地图（Minimap）。
  *
  * 定位与原则：
- * - 在大地图（边长 >= 18，如 E2 18×18 ~ E5/E8 32×32 或大型战役/自定义图）自动显示于棋盘左下/右下角；
+ * - 在大地图（边长 >= 18，如 E2 18×18 ~ E5/E8 32×32 或大型战役/自定义图）在棋盘外的操作区显示；
  * - 严格遵守战争迷雾（PlayerView.visible / memory），绝不泄露雾中敌军或未探明宝箱；
  * - 实时绘制地形底色、城池、己方/可见敌军单位、可见宝箱、当前选中单位金圈与当前视口白框；
  * - **大单位**（`footprintOf` > 1，2×2 / 3×3）按占地画满整块（锚点在左上角，占 n×n 格），
@@ -66,6 +66,7 @@ export interface MinimapRenderInput {
   boardId: BoardId;
   selectedUnitId: string | null;
   viewport: MinimapViewportRect;
+  detailsOpen?: boolean;
   hidden?: boolean;
 }
 
@@ -123,7 +124,10 @@ export function createTacticalMinimap(
   const bodyEl = el.querySelector<HTMLElement>('.mm-body')!;
   const canvas = el.querySelector<HTMLCanvasElement>('.mm-canvas')!;
 
-  let collapsed = loadCollapsed();
+  const narrow = doc.defaultView?.matchMedia?.('(max-width: 920px), (max-height: 495px)');
+  let compact = !!narrow?.matches;
+  let preferred = loadCollapsed();
+  let collapsed = compact || preferred;
   let lastW = 0;
   let lastH = 0;
   let lastInput: MinimapRenderInput | null = null;
@@ -132,17 +136,40 @@ export function createTacticalMinimap(
   function syncCollapsedUi(): void {
     el.classList.toggle('is-collapsed', collapsed);
     bodyEl.hidden = collapsed;
-    toggleBtn.textContent = collapsed ? '展开' : '收起';
+    toggleBtn.textContent = narrow?.matches ? (collapsed ? '战术图' : '收起图') : (collapsed ? '展开' : '收起');
     toggleBtn.setAttribute('aria-expanded', String(!collapsed));
   }
   syncCollapsedUi();
 
-  toggleBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
+  // 打开详情或切到小屏只暂时收起。手动展开后仍能拖动，定位结束自动让出操作区。
+  function syncMode(): void {
+    const next = !!narrow?.matches || !!lastInput?.detailsOpen;
+    if (compact !== next) {
+      compact = next;
+      collapsed = next || preferred;
+    }
+    syncCollapsedUi();
+  }
+  function resized(): void {
+    syncMode();
+    if (!el.hidden && !collapsed && lastInput) draw(lastInput);
+  }
+  narrow?.addEventListener?.('change', resized);
+
+  function toggle(): boolean {
+    if (el.hidden) return false;
     collapsed = !collapsed;
-    saveCollapsed(collapsed);
+    if (!compact) {
+      preferred = collapsed;
+      saveCollapsed(collapsed);
+    }
     syncCollapsedUi();
     if (!collapsed && lastInput) draw(lastInput);
+    return !collapsed;
+  }
+  toggleBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    toggle();
   });
 
   function pointerToTile(ev: PointerEvent): { tx: number; ty: number } | null {
@@ -177,6 +204,7 @@ export function createTacticalMinimap(
   const endDrag = (ev: PointerEvent) => {
     if (!dragging) return;
     dragging = false;
+    if (compact && !collapsed) toggle();
     try {
       canvas.releasePointerCapture?.(ev.pointerId);
     } catch {
@@ -341,17 +369,11 @@ export function createTacticalMinimap(
       const show = !input.hidden && shouldShowMinimap(grid.w, grid.h);
       el.hidden = !show;
       if (!show) return;
+      if (compact !== (!!narrow?.matches || !!input.detailsOpen)) syncMode();
       sizeEl.textContent = `战术图 ${grid.w}×${grid.h}`;
       if (!collapsed) draw(input);
     },
-    toggle() {
-      if (el.hidden) return false;
-      collapsed = !collapsed;
-      saveCollapsed(collapsed);
-      syncCollapsedUi();
-      if (!collapsed && lastInput) draw(lastInput);
-      return !collapsed;
-    },
+    toggle,
     isVisible() {
       return !el.hidden;
     },
@@ -359,6 +381,7 @@ export function createTacticalMinimap(
       return collapsed;
     },
     destroy() {
+      narrow?.removeEventListener?.('change', resized);
       el.remove();
     },
   };
