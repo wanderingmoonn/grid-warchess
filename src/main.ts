@@ -230,6 +230,7 @@ import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN
 import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
 import { fordPoints, levelGoalDisplay } from './ui/level-goal-line.ts';
 import { gridLabel } from './core/grid-label.ts';
+import { campaignTime } from './core/campaign-time.ts';
 import { createRecoveryGuide } from './ui/campaign-choices.ts';
 import { campaignRuleDetail, campaignRuleName } from './core/campaign-economy.ts';
 import type { PanelInput } from './ui/panel.ts';
@@ -1446,7 +1447,7 @@ function describeSlotRecord(rec: SlotRecord): string {
   if (!sm) return '存档损坏';
   const parts: string[] = [];
   if (rec.room?.code) parts.push(rec.room.spectator ? `房间 ${rec.room.code} 观战` : `房间 ${rec.room.code} · 你执 ${rec.room.seat}`);
-  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : `第 ${sm.turn} 回合`);
+  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : sm.campaignTime ?? `第 ${sm.turn} 回合`);
   if (sm.winner) parts.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
   return parts.join(' · ');
 }
@@ -1861,7 +1862,7 @@ function enterReplay(text: string, name: string, at?: { step: number; seat: Play
     toast('请先退出联机房间，再进入复盘');
     return false;
   }
-  const built = buildReplayFromText(text);
+  const built = buildReplayFromText(text, at?.seat);
   if (!built.ok) {
     toast(built.reason);
     return false;
@@ -2380,6 +2381,7 @@ function render(): void {
     blackout: hidesTerrainInFog(state.config.expansionIds),
     // 顶栏「第 N 回合」显示回合数（`round`，走完一圈 +1）；老存档没有 round 时退回 turn
     round: state.round ?? state.turn,
+    campaign: !!campaignLabel,
     turn: state.turn,
     current: state.current,
     currentName: state.players[state.current].name,
@@ -5538,6 +5540,13 @@ function handleAction(act: string, el: HTMLElement): void {
     openManualFlow({ initialTab: 'abilities', initialQuery: term });
     return;
   }
+  if (act === 'locate-fire') {
+    const x = Number(el.dataset.x), y = Number(el.dataset.y);
+    if (!replay && !spectating() && me() === state.current && Number.isInteger(x) && Number.isInteger(y)) {
+      locateObjective(x, y);
+    }
+    return;
+  }
   if (act === 'locate-objective') {
     topbarEl.querySelector<HTMLElement>('[data-ref="goal-info"]')?.hidePopover?.();
     if (room || replay || me() !== 'A') return;
@@ -5571,7 +5580,10 @@ function handleAction(act: string, el: HTMLElement): void {
      * `new-match`（Alt+N / 设置里的「新对局」）要放行：它和 `new-game` 一样是
      * "离开这一局"，先 exitReplay 再开面板，所以算无害。
      */
+    // 复盘看定位点时允许调整镜头。回放过程中对局和镜头存档仍处于暂停状态。
     const harmless =
+      act === 'zoom-in' || act === 'zoom-out' || act === 'zoom-fit' ||
+      act === 'board-angle' || act === 'board-angle-left' || act === 'board-angle-right' || act === 'board-angle-reset' ||
       act === 'manual' ||
       act === 'feedback' ||
       act === 'new-game' ||
@@ -6268,7 +6280,7 @@ function handleAction(act: string, el: HTMLElement): void {
           const lv = state.config.level?.name;
           const mine = state.units.filter((u) => u.owner === me()).length;
           const cv = state.cities.filter((c) => c.owner === me()).length;
-          return `第 ${state.turn} 回合 · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
+          return `${campaignTime(state) ?? `第 ${state.turn} 回合`} · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
         },
         newGame: () => newGameFlow(),
         prepareRoom: () => {
@@ -7448,7 +7460,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     hasSave: Boolean(saved || room),
     preview,
     firstVisit: !learned && !saved && !cleared.size,
-    continueLabel: saved ? `${saved.config.level?.name ?? campaignRuleName(saved.config) ?? '战役'} · 第 ${saved.round ?? saved.turn} 轮` : undefined,
+    continueLabel: saved ? `${saved.config.level?.name ?? campaignRuleName(saved.config) ?? '战役'} · ${campaignTime(saved) ?? `第 ${saved.round ?? saved.turn} 轮`}` : undefined,
     continueLesson: learned && Boolean(canResumeLesson || next),
     expeditionInProgress: !!readRogueProgress()?.run,
     version: BUILD_VERSION,
@@ -12392,7 +12404,7 @@ function buildSlotViews(): SlotView[] {
     const bits: string[] = [];
     if (sm) {
       bits.push(sm.levelName ? `关卡「${sm.levelName}」` : sm.campaignRule ?? '普通对局');
-      bits.push(`第 ${sm.turn} 回合`);
+      bits.push(sm.campaignTime ?? `第 ${sm.turn} 回合`);
       bits.push(`${sm.w}×${sm.h}`);
       bits.push(`${sm.seats} 家`);
       if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);

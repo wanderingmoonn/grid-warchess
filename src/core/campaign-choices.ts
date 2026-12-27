@@ -5,6 +5,7 @@ import {
   canMove, cityCaptureProblem, cityTiles, distBetweenUnits, footprintOf, isActiveCity,
   movePower, rebuildCost, rebuiltCityHp, rebuildProblem, sameTeam, searchMovement, unitLayer,
 } from './rules.ts';
+import { rebuildPreview, type RebuildPreview } from './campaign-defense.ts';
 import { gridLabel } from './grid-label.ts';
 
 type Point = { x: number; y: number };
@@ -18,6 +19,7 @@ export interface CityChoices {
   cost?: number;
   short?: number;
   hp?: number;
+  preview?: RebuildPreview;
   routes: ChoicePoint[];
   enemies: ChoicePoint[];
 }
@@ -71,9 +73,10 @@ export function cityChoices(view: PlayerView, p: PlayerId, last: FormerCity): Ci
   const city = s.cities.find(c => c.id === last.id && boardIdOf(c) === EARTH);
   if (!city || !cityTiles(city).every(isSeen) || city.statsKnown === false) return result;
   if (!city.ruined) return { ...result, status: 'taken' };
-  const cost = rebuildCost(city, !!s.config.freeRebuild);
+  result.preview = rebuildPreview(view, p, city);
+  const cost = result.preview?.cost ?? rebuildCost(city, !!s.config.freeRebuild);
   const short = Math.max(0, cost - s.players[p].gold);
-  Object.assign(result, { cost, short, hp: rebuiltCityHp(s, city, p) });
+  Object.assign(result, { cost, short, hp: result.preview?.hp ?? rebuiltCityHp(s, city, p) });
   const inside = (u: Unit) => boardIdOf(u) === EARTH && distBetweenUnits(s, u, city) === 0;
   if (s.units.some(u => u.hp > 0 && !sameTeam(s, p, u.owner) && inside(u) && unitLayer(s, u) === 'ground'))
     return { ...result, status: 'occupied' };

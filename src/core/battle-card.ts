@@ -8,6 +8,7 @@
  * 摘要从 GameState 生成。只有本地完整记录才附上按席位过滤的事件与回看。
  */
 import { earthW, earthH } from './query.ts';
+import { campaignTime } from './campaign-time.ts';
 import { campaignRuleName } from './campaign-economy.ts';
 import type { PlayerView } from './fog.ts';
 import { battleIntel, type BattleMoment } from './battle-moments.ts';
@@ -45,6 +46,9 @@ export interface BattleCardData {
   limitedView?: boolean;
   /** 总共推了多少回合 */
   turns: number;
+  /** 战役卡只显示实际记录的轮次与行动方。仅有攻占序号时不反推轮次。 */
+  time?: string;
+  breachTime?: string;
   /** 破城回合：最早一座被夺走的敌城。没破城就是 null */
   winTurn: number | null;
   /** 我方击杀最多的兵种 */
@@ -201,6 +205,7 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
   const mvp = bestUnit(s, myTeam);
   const wall = moments?.find(e => e.kind === (winTeam.includes(me) ? 'breach' : 'loss'));
   const winTurn = wall?.turn ?? cap?.turn ?? null;
+  const time = campaignTime(s);
 
   const steps: string[] = [];
   steps.push(
@@ -208,18 +213,19 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
       ((s.config.expansionIds?.length ?? 0) > 0 ? `，${s.config.expansionIds!.length} 个扩展` : ''),
   );
   if (wall) {
-    steps.push(`第 ${wall.turn} 回合 · ${wall.title} · ${wall.detail}`);
+    steps.push(`${wall.time ?? (time ? `第 ${wall.round} 轮` : `第 ${wall.turn} 回合`)} · ${wall.title} · ${wall.detail}`);
   } else if (cap) {
     steps.push(
-      `第 ${cap.turn} 回合${winTeam.includes(me) ? '你' : '对方'}拿下第一座城：${cap.city}`,
+      `${time ? '' : `第 ${cap.turn} 回合`}${winTeam.includes(me) ? '你' : '对方'}拿下第一座城：${cap.city}`,
     );
   } else {
     steps.push('没有可确认的城池易手记录');
   }
+  const end = time ?? `第 ${s.turn} 回合`;
   const foeUnits = theirs.reduce((n, x) => n + x.units, 0);
   steps.push(view && s.fog
-    ? `第 ${s.turn} 回合定局 · 我方 ${mine.units} 兵，视野内敌军 ${foeUnits} 兵`
-    : `第 ${s.turn} 回合定局 · ${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
+    ? `${end}定局 · 我方 ${mine.units} 兵，视野内敌军 ${foeUnits} 兵`
+    : `${end}定局 · ${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
 
   const evals = evaluateChallenges(s, me);
   const challenges: BattleCardChallenge[] | undefined =
@@ -237,6 +243,7 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
     ...(moments?.length ? { moments } : {}),
     ...(view && s.fog ? { limitedView: true } : {}),
     turns: s.turn,
+    ...(time ? { time, breachTime: wall?.time } : {}),
     winTurn,
     mvp,
     steps,
@@ -251,7 +258,9 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
 export function battleCardText(d: BattleCardData): string {
   // 「胜利/失败」而不是「我赢了/我输了」：这段文字是拿去转发的，
   // 第一人称在别人手里会被读成他自己赢了/输了。
-  const head = d.winner
+  const head = d.time
+    ? (d.winner ? d.iWon ? '胜利' : '失败' : '平局') + ' · ' + d.time
+    : d.winner
     ? d.iWon
       ? d.winTurn ? `胜利 · 第 ${d.winTurn} 回合破城` : `胜利 · 第 ${d.turns} 回合`
       : `失败 · 撑到第 ${d.turns} 回合`
@@ -269,7 +278,7 @@ export function battleCardText(d: BattleCardData): string {
     ...(chalLine ? [chalLine] : []),
     d.mvp ? `MVP：${d.mvp.name}（击杀 ${d.mvp.kills}）` : 'MVP：这一局没有击杀',
     ...d.steps.map((x) => `· ${x}`),
-    ...(d.moments ?? []).map(e => `第 ${e.round} 轮 · 总回合 ${e.turn} · ${e.title} · ${e.detail}`),
+    ...(d.moments ?? []).map(e => `${e.time ?? `第 ${e.round} 轮`} · 第 ${e.step} 步 · ${e.title} · ${e.detail}`),
     ...(d.limitedView ? ['敌情仅统计可见部分'] : []),
     d.sides.map((x) => `${x.name} ${x.units} 兵 / ${x.cities} 城 / 时代 ${x.era}`).join('　'),
   ];

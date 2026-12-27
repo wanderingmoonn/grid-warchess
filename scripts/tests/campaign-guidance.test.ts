@@ -3,10 +3,14 @@ import { assert, test, stats } from './support.ts';
 import { EARTH } from '../../src/core/board.ts';
 import { battleIntel, battleMoments } from '../../src/core/battle-moments.ts';
 import { buildBattleCard } from '../../src/core/battle-card.ts';
+import { cityBudget, rebuildPreview } from '../../src/core/campaign-defense.ts';
+import { eraDef } from '../../src/core/config.ts';
+import { buildReplay } from '../../src/core/replay-file.ts';
+import { encodeGameState } from '../../src/core/state-file.ts';
 import { campaignRuleName } from '../../src/core/campaign-economy.ts';
 import { cityChoices, lostCityOf } from '../../src/core/campaign-choices.ts';
 import { playerView, type PlayerView } from '../../src/core/fog.ts';
-import { applyAction, cityTiles, incomeOf, rebuildCost, rebuildProblem, unitIncome, unitYield } from '../../src/core/rules.ts';
+import { applyAction, cityDefenseAfterUpgrade, cityTiles, incomeOf, rebuildCost, rebuildProblem, unitIncome, unitYield } from '../../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import type { GameState, Action } from '../../src/core/types.ts';
 import { createBoardTactics } from '../../src/ui/board-tactics.ts';
@@ -107,6 +111,98 @@ export function run() {
     Object.assign(hiddenHome, { owner: null, ruined: true });
     hidden.visibleByBoard[EARTH] = tiles.slice(1).map(t => t.y * s.w + t.x);
     assert.equal(cityChoices(hidden, 'A', lost).status, 'scout');
+  });
+
+  test('失守预算与实际少收的金币一致，升级提高的重建费和同一回合的其他支出都会计入', () => {
+    const { s, home, b } = field();
+    s.players.A.gold = rebuildCost(home);
+    home.hp = 1;
+    const view = playerView(s, 'A');
+    const before = JSON.stringify(view.state);
+    const budget = cityBudget(view, 'A', home)!;
+    assert.equal(JSON.stringify(view.state), before);
+    const lost = structuredClone(view.state);
+    Object.assign(lost.cities.find(c => c.id === home.id)!, { hp: 0, owner: null, ruined: true, formerOwner: 'A' });
+    assert.equal(budget.income, incomeOf(lost, 'A'));
+    assert.equal(budget.loss + budget.income, incomeOf(view.state, 'A'));
+    assert.equal(budget.balance, s.players.A.gold + budget.income - rebuildCost(home));
+    const up = { ...home, ...cityDefenseAfterUpgrade(home, eraDef(home.era + 1)) };
+    const upgraded = cityBudget(view, 'A', home, up)!;
+    assert.equal(upgraded.cost, rebuildCost(up));
+    assert.equal(upgraded.balance - budget.balance, budget.cost - upgraded.cost);
+    const spent = budget.balance + 1;
+    view.state.players.A.gold -= spent;
+    assert.equal(cityBudget(view, 'A')!.balance, budget.balance - spent);
+    assert.equal(cityBudget(view, 'B'), undefined);
+    s.fog = true;
+    const fog = playerView(s, 'A');
+    assert.ok(!fog.state.units.some(u => u.id === b.id));
+    const expected = cityBudget(fog, 'A');
+    s.units = s.units.filter(u => u.id !== b.id);
+    assert.deepEqual(cityBudget(playerView(s, 'A'), 'A'), expected);
+    s.config.freeRebuild = true;
+    assert.equal(cityBudget(playerView(s, 'A'), 'A'), undefined);
+  });
+
+  test('重建预估按实际城墙占地和下一轮单发伤害计算，已出手的敌军仍有威胁，雾外不显示', () => {
+    const { s, a, home, b } = ruins();
+    Object.assign(a, { x: home.x, y: home.y });
+    Object.assign(b, { x: home.x + home.size, y: home.y, acted: true, attacksLeft: 0 });
+    home.armor = 0;
+    s.players.A.gold = 2 * rebuildCost(home);
+    const view = playerView(s, 'A');
+    const source = JSON.stringify(view.state);
+    const info = rebuildPreview(view, 'A', home)!;
+    assert.equal(JSON.stringify(view.state), source);
+    assert.equal(info.fire.length, 1);
+    assert.equal(info.fire[0]!.x, b.x);
+    const rebuilt = after(s, { type: 'REBUILD', unitId: a.id, cityId: home.id });
+    assert.equal(rebuilt.players.A.gold, info.balance);
+    assert.equal(rebuilt.cities.find(c => c.id === home.id)!.hp, info.hp);
+    const enemy = after(rebuilt, { type: 'END_TURN' });
+    const hp = enemy.cities.find(c => c.id === home.id)!.hp;
+    const hit = after(enemy, { type: 'SIEGE', cityId: home.id, unitId: b.id });
+    assert.equal(hp - hit.cities.find(c => c.id === home.id)!.hp, Math.min(hp, info.fire[0]!.damage));
+    view.state.fog = true;
+    view.visibleByBoard[EARTH] = cityTiles(home).map(t => t.x + t.y * s.w);
+    const visible = rebuildPreview(view, 'A', home)!;
+    assert.ok(visible.fog && !visible.fire.length);
+    view.state.units = view.state.units.filter(u => u.id !== b.id);
+    assert.deepEqual(rebuildPreview(view, 'A', home), visible);
+    view.visibleByBoard[EARTH]!.pop();
+    assert.equal(rebuildPreview(view, 'A', home), undefined);
+    assert.equal(cityBudget(view, 'A', home)?.ruined, false);
+  });
+
+  test('复盘只标记已执行的攻城、失城和重建，受限回看不能凭标记发现雾外易手', () => {
+    const { s, a, b, home } = ruins();
+    Object.assign(a, { x: home.x, y: home.y });
+    Object.assign(b, { x: home.x + home.size, y: home.y });
+    home.maxHp = 1;
+    home.armor = 0;
+    s.players.A.gold = rebuildCost(home);
+    const take: Action = { type: 'REBUILD', unitId: a.id, cityId: home.id };
+    const hit: Action = { type: 'SIEGE', unitId: b.id, cityId: home.id };
+    const replay = (actions: Action[], viewer?: 'B') => {
+      const result = buildReplay({ seed: s.seed, config: s.config, initial: encodeGameState(s), actions }, viewer);
+      assert.ok(result.ok);
+      return result.session;
+    };
+    const full = replay([take, { type: 'END_TURN' }, hit]);
+    assert.equal(full.applied, full.actions.length);
+    for (const kind of ['siege', 'loss', 'rebuild']) {
+      const m = full.markers!.find(x => x.kind === kind)!;
+      assert.equal(full.actions[m.step - 1]!.type, kind === 'rebuild' ? 'REBUILD' : 'SIEGE');
+      const frame = full.stateAt(m.step);
+      assert.ok(m.label.includes(frame.players[frame.current].name));
+    }
+    const stopped = replay([take, take, hit]);
+    assert.ok(stopped.stopReason);
+    assert.deepEqual(stopped.markers?.map(m => m.kind), ['rebuild']);
+    s.fog = true;
+    Object.assign(b, { x: s.w - 1, y: s.h - 1 });
+    for (const c of s.cities.filter(c => c.owner === 'B')) Object.assign(c, { x: s.w - 2, y: s.h - 2 });
+    assert.equal(replay([take], 'B').markers, undefined);
   });
 
   test('同轮的接管与失城均记入战报，隐藏攻击者不留下类型或位置', () => {

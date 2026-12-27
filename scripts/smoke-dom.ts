@@ -50,6 +50,8 @@ import {
   attackableTargets,
   citiesOf,
   cityTiles,
+  rebuildCost,
+  rebuiltCityHp,
   effectiveStats,
   incomeOf,
   reachableTiles,
@@ -1495,7 +1497,13 @@ check('守城反攻在废墟面板按当前席位显示重建后的耐久', () =
     renderPanel(el, { view: playerView(st, 'A'), me:'A', selectedUnit:null, selectedCityId:city.id,
       selectedCampId:null, selectedTile:null });
     assert.ok(el.querySelector('[data-act="rebuild-city"]'));
-    assert.ok(el.textContent?.includes(former === 'A' ? '23/45' : '14/45'));
+    const estimate = el.querySelector('.city-defense');
+    assert.ok(estimate, '已知城址应同时给出重建预估');
+    const hp = rebuiltCityHp(st, city, 'A');
+    const cost = rebuildCost(city);
+    assert.ok(estimate.textContent?.replace(/\s/g, '').includes(hp + '/' + city.maxHp));
+    const cash = estimate.querySelector('.defense-gold')!.textContent!.match(/\d+/g)?.map(Number);
+    assert.deepEqual(cash, [cost, st.players.A.gold - cost]);
   }
 });
 
@@ -8833,10 +8841,10 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
     assert.equal(drawer.dataset.expanded, 'true');
     assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
 
-    // 顶栏「第 N 回合」显示回合数（round）；交接推进一轮：round +1
+    // 顶栏显示整轮，交接推进一轮。
     const nextTurn = { ...damaged, turn: damaged.turn + 1, round: (damaged.round ?? 1) + 1, current: 'A' as const };
     sync(nextTurn);
-    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 回合`, '交接后的回合已同步');
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 轮`, '交接后的轮次已同步');
     assert.equal(drawer.dataset.context, 'unit');
 
     sync(nextTurn, visible.filter((index) => index !== cell));
@@ -10762,7 +10770,7 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   }
   const report = buildMatchReport(s2, new Date('2026-11-05T00:00:00Z'), null, acts);
 
-  assert.equal(turnText().includes('第 1 回合'), true, `开局应当是第 1 回合，实际「${turnText()}」`);
+  assert.equal(turnText().includes('第 1 轮'), true, `开局应当是第 1 轮，实际「${turnText()}」`);
 
   // 拖进来
   const file = new w.File([JSON.stringify(report)], 'warchess-2026-11-05-909090-a.json', {
@@ -10777,8 +10785,8 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   while (Date.now() < until && (!bar() || bar()!.hidden)) await wait(20);
   assert.ok(bar() && !bar()!.hidden, '拖进来之后复盘条应该出现');
   assert.ok((bar()!.textContent ?? '').includes('复盘'), '复盘条上要写清楚这是复盘');
-  assert.ok((bar()!.textContent ?? '').includes('/3 步'), `要显示总步数，实际「${bar()!.textContent}」`);
-  assert.ok(turnText().includes('第 1 回合'), '进来时停在开局那一帧');
+  assert.ok((bar()!.textContent ?? '').includes(` / ${acts.length}`), `要显示总步数，实际「${bar()!.textContent}」`);
+  assert.ok(turnText().includes('第 1 轮'), '进来时停在开局那一帧');
 
   const click = (sel: string): void => {
     const el = d.querySelector<HTMLElement>(sel);
@@ -10794,11 +10802,19 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
 
   // 下一步（顶栏显示的是回合数 round：走 1 步还在第 1 轮；第 2 步才进第 2 轮）
   click('[data-act="rp-next"]');
-  assert.ok(turnText().includes('第 1 回合'), `走一步还在第 1 轮，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 轮'), `走一步还在第 1 轮，实际「${turnText()}」`);
+
+  const position = () => bar()!.querySelector('[data-ref="rp-pos"]')!.textContent!;
+  assert.ok(position().includes(turnText()), '换手后复盘条和顶栏仍显示同一轮');
+  assert.ok(position().includes(base.players[base.current === 'A' ? 'B' : 'A'].name), '复盘条显示换手后的行动方');
 
   // 跳终局（3 步后：round=2）
   click('[data-act="rp-last"]');
-  assert.ok(turnText().includes('第 2 回合'), `跳终局应当到第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 2 轮'), `跳终局应当到第 2 轮，实际「${turnText()}」`);
+
+  assert.ok(position().includes(turnText()) && position().includes(s2.players[s2.current].name));
+  assert.ok(bar()!.querySelector('[data-ref="rp-stats"]')?.textContent?.includes(String(s2.turn)),
+    '累计行动数仍可在复盘详情核对');
 
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
@@ -10807,9 +10823,9 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.match(turnText(), /第 2 回合/, '拖动时应合并尚未绘制的目标帧');
+  assert.match(turnText(), /第 2 轮/, '拖动时应合并尚未绘制的目标帧');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
-  assert.ok(turnText().includes('第 1 回合'), `拖回第 1 步应当是第 1 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 轮'), `拖回第 1 步应当是第 1 轮，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
@@ -10827,7 +10843,7 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   click('[data-act="rp-exit"]');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
   assert.ok(bar()!.hidden, '退出之后复盘条要收起来');
-  assert.ok(turnText().includes('第 1 回合'), `退出要回到本机那局（第 1 回合），实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 轮'), `退出要回到本机那局（第 1 轮），实际「${turnText()}」`);
   const saved = JSON.parse(durableMatchText(w)!);
   assert.equal(saved.turn, 1, '复盘期间不许把别人的棋写进本机存档');
   assert.equal(saved.seed, seed, '本机存档的种子不该被换掉');

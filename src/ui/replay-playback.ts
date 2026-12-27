@@ -56,6 +56,15 @@ export function createReplayPlayback(deps: {
     const replay = getReplay();
     if (!replay) return;
     switch (act) {
+      case 'rp-marker': {
+        const marker = replay.markers?.find(m => m.kind === el.dataset.kind);
+        if (!marker) return;
+        takePendingSeek();
+        replayStopTimer();
+        replayPlaying = false;
+        replayGoto(marker.step);
+        return;
+      }
       case 'rp-first':
         takePendingSeek();
         replayStopTimer();

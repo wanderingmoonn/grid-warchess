@@ -1,3 +1,5 @@
+import { campaignTime } from '../core/campaign-time.ts';
+
 /**
  * 存档槽面板：**直接铺在首页主按钮列下方**（embed），
  * 设置里的「存档槽」是同一张列表的弹窗版。旧的「继续上一局」按钮已撤。
@@ -385,7 +387,7 @@ export function openSaveSlotsPanel(
       submit.textContent = target?.present ? '另存到空槽' : '导入这一槽';
     }
     preview.textContent = candidate
-      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · 第 ${candidate.turn} 回合，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
+      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · ${campaignTime(candidate) ?? `第 ${candidate.turn} 回合`}，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
       : importText.trim() ? '无法读取棋局，请检查文本或文件。' : '粘贴或选择文件后预览棋局';
   }
 

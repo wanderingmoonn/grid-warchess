@@ -7,6 +7,8 @@ import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
 import { campaignEconomyGold, riverEconomy } from '../core/campaign-economy.ts';
+import { canPreviewDefense, cityBudget, rebuildPreview, type CityBudget } from '../core/campaign-defense.ts';
+import { budgetPanel, spendingHint, defenseCard } from './campaign-choices.ts';
 import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles, coversTile } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
@@ -1877,10 +1879,12 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
         : `${
             customLines.length > 0 ? `<div class="unit-notes ext">${extLines}</div>` : ''
           }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`);
+  const budget = buildables.length && mine && myTurn && defenseEnabled(input) ? cityBudget(view, me) : undefined;
   const buildBlock =
     buildables.length === 0 || !mine
       ? ''
       : `<div class="card-title" style="margin-top:14px">可建造 <span class="hint">${buildables.length} 种</span></div>
+         ${budgetPanel(budget)}
          ${groupBuilds(buildables.map((b) => b.id))
            .map(
              (g) => `<div class="recruit-group">
@@ -1924,7 +1928,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                + (costMult > 1.001 ? ` · 本局涨价 ×${costMult.toFixed(2).replace(/\.?0+$/, '')}` : '');
              return `<button class="recruit-btn" data-act="build" data-type="${b.id}" ${dis ? 'disabled' : ''}>
                <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
-               <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span></span>
+               <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span>${!dis ? spendingHint(budget, price.gold ?? 0) : ''}</span>
                <span class="price">${costLabel(price)}</span>
              </button>`;
            })
@@ -2028,7 +2032,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       ${stealthRow(s, selectedUnit, me)}
       ${floorDropsHtml(s, input.activeBoard ?? 'earth', (input.selectedUnitTile ?? selectedUnit).x, (input.selectedUnitTile ?? selectedUnit).y, me, input, true)}
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
-      ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
+      ${mine && myTurn ? rebuildButton(input, selectedUnit) : ''}
       ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
@@ -2569,16 +2573,25 @@ function evolveButtons(s: GameState, unit: Unit): string {
   </div>`;
 }
 
-function rebuildButton(s: GameState, unit: Unit, site?: City): string {
+function defenseEnabled(input: PanelInput): boolean {
+  return !input.spectator && !input.replay && !input.commander && canPreviewDefense(input.view.state, input.me) &&
+    (input.activeBoard ?? EARTH) === EARTH;
+}
+
+function rebuildButton(input: PanelInput, unit: Unit, site?: City): string {
+  const s = input.view.state;
   const city = site ?? s.cities.find((entry) =>
     entry.ruined && entry.owner === null && boardIdOf(entry) === boardIdOf(unit) &&
     distBetweenUnits(s, entry, unit) === 0);
   if (!city) return '';
-  const cost = rebuildCost(city, s.config.freeRebuild === true);
+  const estimate = defenseEnabled(input);
+  const preview = estimate ? rebuildPreview(input.view, unit.owner, city) : undefined;
+  const cost = preview?.cost ?? rebuildCost(city, s.config.freeRebuild === true);
   const problem = rebuildProblem(s, unit, city);
-  return `<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
+  const hint = preview ? defenseCard(preview) : estimate ? '<div class="hint">城址未看清，重建预估 ？</div>' : '';
+  return `${hint}<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
     data-city="${escapeHtml(city.id)}"${problem ? ' disabled title="' + escapeHtml(problem) + '"' : ''}>
-    重建 · ${cost} 金</button>${s.config.campaignV2 || s.config.fortifiedRebuild
+    重建 · ${cost} 金</button>${!estimate && (s.config.campaignV2 || s.config.fortifiedRebuild)
       ? `<div class="hint">重建后耐久 ${rebuiltCityHp(s, city, unit.owner)}/${city.maxHp}</div>`
       : ''}`;
 }
@@ -2639,11 +2652,13 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     const residents = myTurn && !input.spectator && !input.replay ? s.units.filter((unit) =>
       unit.owner === me && boardIdOf(unit) === boardIdOf(city) && distBetweenUnits(s, unit, city) === 0) : [];
     const resident = residents.find((unit) => rebuildProblem(s, unit, city) === null) ?? residents[0];
+    const estimate = !resident && myTurn && defenseEnabled(input);
+    const preview = estimate ? rebuildPreview(view, me, city) : undefined;
     return `<div class="unit-head"><div class="city-head-copy">
       <div class="unit-title">中立废墟 ${cityName(city)}</div>
       <div class="unit-sub">${eraDef(city.era).name}</div>
     </div></div>
-    ${resident ? rebuildButton(s, resident, city) : `<div class="hint">陆军入驻后可重建。${(s.config.campaignV2 || s.config.fortifiedRebuild) && !input.spectator && !input.replay
+    ${resident ? rebuildButton(input, resident, city) : `<div class="hint">陆军入驻后可重建。${preview ? defenseCard(preview) : estimate ? '城址未看清，重建预估 ？' : (s.config.campaignV2 || s.config.fortifiedRebuild) && !input.spectator && !input.replay
       ? `我方重建后耐久 ${rebuiltCityHp(s, city, me)}/${city.maxHp}。` : ''}</div>`}`;
   }
 
@@ -2726,6 +2741,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const upgradeCost = upgradeTarget ? upgradeTarget.cost : null;
   const nextEra = upgradeTarget ? upgradeTarget.era : null;
   const nextDefense = nextEra ? cityDefenseAfterUpgrade(city, nextEra) : null;
+  const budget = mine && myTurn && defenseEnabled(input) ? cityBudget(view, me, city) : undefined;
+  const upgraded = budget && nextDefense && upgradeCost !== null && gold >= upgradeCost
+    ? cityBudget(view, me, city, { ...city, ...nextDefense }) : undefined;
 
   // 城里只产"能被派出去的单位"，建筑要用建造单位去盖。
   // 两个判据都问 core/draft：选卡模式下"名单外的造不了"和"旧兵照样能造"
@@ -2795,7 +2813,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     return recruitButton(s, me, def, disabled, extra, ordering ? 'order' : 'recruit', city.id, {
       kind: 'city',
       city,
-    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : !slotsOk ? '没有可用出兵位置' : '');
+    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : !slotsOk ? '没有可用出兵位置' : '', budget);
   };
 
   const q = (input.recruitQuery ?? '').trim();
@@ -2858,6 +2876,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
             } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
              <span class="upgrade-main">
                <b>${defenseOnly ? '提前' : ''}升级到「${nextEra.name}」</b>
+               ${spendingHint(upgraded, upgradeCost)}
                <span>耐久 ${city.maxHp} → ${nextDefense.maxHp} · 护甲 ${city.armor} → ${nextDefense.armor}${cityIncome > 0 ? ` · 收入 ${cityIncome} → ${nextEra.cityIncome}` : ''}</span>
              </span>
              <span class="price">${upgradeCost}</span>
@@ -2900,6 +2919,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       <div class="info-row${defenseOnly ? '' : ' stat-wide'}"><span class="stat-lbl">${defenseOnly ? '城防修复' : '驻军休整'}</span><b>${regenText}</b></div>
     </div>
     ${reviveBlock}
+    ${budgetPanel(budget)}
     ${upgradeBlock}
     ${
       defenseOnly
@@ -3124,6 +3144,7 @@ function recruitButton(
   /** 从哪儿造：定价要和 doRecruit 同源（宗门里招修士收灵石，城里收金币） */
   source?: ProduceSource,
   disabledReason = '',
+  budget?: CityBudget,
 ): string {
   const price = recruitResCost(s, me, def, source);
   // 英雄的价钱是"造价 + 首次解锁费"，按钮上必须显示合计：
@@ -3136,6 +3157,8 @@ function recruitButton(
   // 用当下的余额把按钮禁掉，等于逼玩家先把钱攒够再来排计划。
   const blocked =
     mode === 'order' ? disabled || aliveHere : disabled || aliveHere || !canPay(s.players[me], payCost);
+  const priceGold = payCost.gold ?? 0;
+  const estimate = !blocked ? spendingHint(budget, priceGold, true) : '';
   const missing = Object.fromEntries(
     Object.entries(payCost).map(([resource, amount]) => [resource, Math.max(0, (amount ?? 0) - (
       resource === 'gold' ? s.players[me].gold : s.players[me].res?.[resource] ?? 0
@@ -3167,6 +3190,7 @@ function recruitButton(
   const tip = `<span class="hover-tip" hidden>
       <span class="tip-title"><b>${escapeHtml(def.name)}</b><i>${escapeHtml(CATEGORY_NAME[def.category] ?? '')}</i></span>
       <span class="tip-row">${escapeHtml(detail)}</span>
+      ${estimate}
       ${builds.names.length > 0 ? `<span class="tip-row tip-abil">可建造：${escapeHtml(builds.names.join('、'))}（共 ${builds.names.length} 种）</span>` : ''}
     </span>`;
   const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : def.domain === 'water' ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
@@ -3181,12 +3205,13 @@ function recruitButton(
       <span class="price">${costLabel(payCost)}</span>
     </span>
     ${microStats}
+    ${!blocked ? spendingHint(budget, priceGold) : ''}
     <span class="meta">
       <span>${escapeHtml(role)}${extra}</span>
       ${reason ? `<span class="recruit-reason">${escapeHtml(reason)}</span>` : ''}
     </span>
   </button>
-  ${panelFold(`recruit-${site}-${def.id}`, '详情', `<div class="recruit-spec">${escapeHtml(detail)}</div>${builds.names.length > 0 ? `<div class="hint">可建造：${escapeHtml(builds.names.join('、'))}</div>` : ''}`, false, 'recruit-fold', `${def.name}：属性与能力`)}
+  ${panelFold(`recruit-${site}-${def.id}`, '详情', `<div class="recruit-spec">${escapeHtml(detail)}</div>${estimate}${builds.names.length > 0 ? `<div class="hint">可建造：${escapeHtml(builds.names.join('、'))}</div>` : ''}`, false, 'recruit-fold', `${def.name}：属性与能力`)}
   </div>`;
 }
 
@@ -3217,6 +3242,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
   // 同城市面板：指挥官模式里军营也是"我的"，产兵列表照常显示，点下去是排进队列
   const ordering = input.commander === true;
   const mine = input.spectator !== true && camp.owner === me;
+  const budget = mine && myTurn && defenseEnabled(input) ? cityBudget(view, me) : undefined;
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = camp.hp / def.maxHp;
 
@@ -3302,6 +3328,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
             ordering ? 'order' : 'recruit',
             camp.id,
             { kind: 'camp', camp },
+            '', budget,
           );
         }),
         { key, open: folds.has(key), limit: foldLimit(shown.length), noun: '种' },
@@ -3373,6 +3400,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
         : ''
     }
     <div class="info-row"><span>时代</span><b>${supplyLine}</b></div>
+    ${budgetPanel(budget)}
     ${
       mine
         ? `<div class="card-title" style="margin-top:14px">${
@@ -3550,6 +3578,7 @@ export interface TopbarState {
    * 2026-12-18 席位重构后的口径）——不是 `state.turn`（那是行动序号，多方局里
    * 一个「回合」能跳好几下）。没传就退回 `turn`（老调用方/测试兼容）。
    */
+  campaign?: boolean;
   round?: number;
   turn: number;
   current: PlayerId;
@@ -3693,6 +3722,7 @@ function challengeChip(c: ChallengeEvalResult): string {
 
 export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const sig = [
+    s.campaign,
     s.round ?? s.turn,
     s.turn,
     s.current,
@@ -3728,21 +3758,26 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const ref = (name: string) => root.querySelector<HTMLElement>(`[data-ref="${name}"]`);
 
   const turn = ref('turn');
-  if (turn) turn.textContent = `第 ${s.round ?? s.turn} 回合`;
+  if (turn) {
+    turn.textContent = '第 ' + (s.round ?? s.turn) + (s.campaign ? ' 轮' : ' 回合');
+    const chip = turn.closest('.turn-chip');
+    if (chip) chip.setAttribute('aria-label', turn.textContent + ' · ' + s.currentName);
+  }
 
   const dot = ref('dot');
   if (dot) dot.className = `side-dot ${s.current.toLowerCase()}`;
 
   const who = ref('who');
   if (who) {
+    const side = s.campaign ? s.currentName + ' · ' : '';
     who.textContent = s.replay
-      ? s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图'
+      ? side + (s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图')
       : s.god
         ? '上帝模式 · 全图'
         : s.spectator
-          ? '观战 · 全图'
-          : s.roomStatus ?? (s.waitingForPeer
-            ? '等待对方提交'
+          ? side + '观战 · 全图'
+          : s.roomStatus ? side + s.roomStatus : (s.waitingForPeer
+            ? side + '等待对方提交'
             : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : ''));
   }
 
