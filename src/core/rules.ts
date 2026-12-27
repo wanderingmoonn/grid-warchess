@@ -89,6 +89,7 @@ import {
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
+  UNIT_TYPES,
   supportsFortifiedRebuild,
   CONFIG,
   WATER_TERRAINS,
@@ -1421,7 +1422,8 @@ export function removeSeat(s: GameState, id: PlayerId): void {
 
 /** 从本局的兵种表里取定义（不是全局表，因为对局可能只启用了部分兵种） */
 export function utype(s: GameState, id: string): UnitTypeDef {
-  const def = s.unitTypes[id];
+  // 攻城和威胁预估共用伤害钩子。城池只提供目标属性，不能放进本局的可招募兵种表。
+  const def = s.unitTypes[id] ?? (id === '__city__' ? UNIT_TYPES[id] : undefined);
   if (!def) throw new Error(`本局没有兵种: ${id}`);
   return def;
 }

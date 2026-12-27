@@ -20636,6 +20636,14 @@ test('对地/反舰：两条加成各管一层，不会串味', () => {
     computeDamage(s, diver, shipTarget) > computeDamage(s, diver, landTarget),
     '俯冲轰炸机打船应该比打陆地更疼',
   );
+
+  // AI 也会对城市试算所有可见火力。城墙不应吃反舰加成，也不能进入可招募表。
+  const city = s.cities.find((c) => c.owner === 'B')!;
+  const againstCity = damageToCity(diver, city, s);
+  s.unitTypes.probe_diver = { ...s.unitTypes[diver.type]!, id: 'probe_diver', abilities: [] };
+  assert.equal(againstCity, damageToCity({ ...diver, type: 'probe_diver' }, city, s));
+  assert.ok(Number.isFinite(againstCity));
+  assert.ok(!('__city__' in s.unitTypes));
 });
 
 test('隐身：迷雾里贴脸才现形，打完人不挨反击', () => {
