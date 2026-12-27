@@ -1625,7 +1625,7 @@ check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画�
   const first = host.querySelector('[data-act="end-turn"]');
   assert.ok(first, '第一版应该画出结束回合按钮');
   const before = badge();
-  assert.match(before, /剩 \d+/, '按钮上应该有「剩 N」，没有的话这条用例验不到东西');
+  assert.match(before, /待命 \d+/, '按钮上应该有「待命 N」，没有的话这条用例验不到东西');
 
   /*
    * 真把一个兵**彻底用完**：光走路不算——它还剩一次攻击，照样算"还能动"。
@@ -1643,7 +1643,7 @@ check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画�
   // 再画一遍：这次 html 里的 N 一定和上一次不同
   render(st);
   const after = badge();
-  assert.notEqual(before, after, `这一步没让「剩 N」变化（${before} → ${after}），用例验不到东西`);
+  assert.notEqual(before, after, `这一步没让「待命 N」变化（${before} → ${after}），用例验不到东西`);
 
   const second = host.querySelector('[data-act="end-turn"]');
   assert.ok(second, '重绘之后按钮还得在');
@@ -16718,18 +16718,69 @@ check('Canvas-First 抽屉状态机：空闲为 idle，选兵/快捷入口切换
   }
 });
 
-check('顶栏可动计数：显示可行动兵力并支持一键定位选中', () => {
+check('顶栏、轮巡、结束回合显示相同的待命数，支持一键定位', () => {
   const fresh = bootWith(combatFixture());
   try {
     const readyBtn = fresh.document.querySelector<HTMLButtonElement>('[data-ref="battle-ready"]')!;
     assert.equal(readyBtn.hidden, false);
-    assert.match(readyBtn.textContent ?? '', /\d+\s*可动/);
+    const label = readyBtn.textContent!.trim();
+    assert.match(label, /^待命\s*\d+$/);
+    for (const selector of ['[data-ref="next-idle"] [data-label]', '.end-turn-badge']) {
+      assert.equal(fresh.document.querySelector(selector)?.textContent?.trim(), label);
+    }
     readyBtn.click();
     assert.ok(fresh.document.querySelector('.unit.selected[data-id="forecast-own"]'));
     assert.equal(fresh.document.querySelector<HTMLElement>('#side-drawer')!.dataset.context, 'unit');
   } finally {
     fresh.close();
   }
+});
+
+check('轮巡筛选、留守和反向 Tab 共用一份名单，最后一名留守时仍可找回', () => {
+  const s = combatFixture();
+  const spare = { ...s.units[0]!, id: 'reserve', x: 1, y: 1 };
+  s.units.push(spare);
+  const fresh = bootWith(s);
+  try {
+    const el = (selector: string) => {
+      const node = fresh.document.querySelector<HTMLElement>(selector);
+      assert.ok(node, selector);
+      return node;
+    };
+    const click = (act: string) => el('[data-act="' + act + '"]').click();
+    const count = (n: number) => {
+      for (const q of ['[data-ref="battle-ready-text"]', '[data-ref="next-idle"] [data-label]', '.end-turn-badge']) {
+        assert.equal(el(q).textContent?.trim(), '待命 ' + n);
+      }
+    };
+    const id = () => el('.unit.selected').dataset.id;
+    fresh.document.querySelector<HTMLButtonElement>('[data-title="continue"]')?.click();
+    const tab = () => fresh.document.body.dispatchEvent(new fresh.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    count(2);
+    click('idle-menu');
+    assert.equal(el('[data-group="targets"] b').textContent, '1');
+    el('[data-group="targets"]').click();
+    assert.equal(id(), 'forecast-own');
+    assert.match(el('.unit-readiness').textContent!, /攻击未用.*当前有目标/s);
+    tab();
+    assert.equal(id(), 'forecast-own');
+    click('idle-hold');
+    count(1);
+    tab();
+    assert.equal(id(), 'reserve');
+    assert.match(el('.unit-readiness').textContent!, /攻击未用.*当前无目标/s);
+    click('idle-hold');
+    assert.equal(el('[data-ref="battle-ready-text"]').textContent, '待命 0');
+    click('next-idle');
+    assert.equal(el('[data-group="held"] b').textContent, '2');
+    el('[data-group="held"]').click();
+    assert.equal(id(), 'forecast-own');
+    tab();
+    assert.equal(id(), 'reserve');
+    click('idle-menu');
+    click('idle-release');
+    count(2);
+  } finally { fresh.close(); }
 });
 
 check('布局工具：已统一收敛至 refined 现代布局，保留深浅色设置且不破坏存档', () => {

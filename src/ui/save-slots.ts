@@ -26,6 +26,7 @@ export interface SlotView {
   line: string;
   /** 小字：回合 / 关卡 / 多人 / 保存时间 */
   meta: string;
+  lastEvent?: string;
   /** 这个槽挂着的房间号（有的话显示一个徽章） */
   roomCode: string | null;
   /** 当前对局就在这一槽 */
@@ -150,6 +151,7 @@ export function openSaveSlotsPanel(
             <div class="slot-main">
               <div class="slot-title">${title}${badges}</div>
               ${s.present ? `<div class="slot-meta">${escapeHtml(s.meta)}</div>` : ''}
+              ${s.present && s.lastEvent ? `<div class="slot-event">${escapeHtml(s.lastEvent)}</div>` : ''}
               ${
                 isRenaming
                   ? `<div class="slot-rename">

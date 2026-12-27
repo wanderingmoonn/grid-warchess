@@ -13,6 +13,8 @@ import { playerView, type PlayerView } from '../../src/core/fog.ts';
 import { applyAction, cityDefenseAfterUpgrade, cityTiles, incomeOf, rebuildCost, rebuildProblem, unitIncome, unitYield } from '../../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import type { GameState, Action } from '../../src/core/types.ts';
+import { createUnitOrders } from '../../src/ui/unit-orders.ts';
+import { previousCampaignEvent } from '../../src/core/campaign-briefing.ts';
 import { createBoardTactics } from '../../src/ui/board-tactics.ts';
 
 function field() {
@@ -43,6 +45,155 @@ function ruins() {
 }
 
 export function run() {
+  test('首次升级标记落在升级成功后的一手，视野外的敌城和失败指令不产生标记', () => {
+    const { s, b, home } = field();
+    s.fog = true;
+    s.players.A.gold = 9999;
+    Object.assign(b, { x: 15, y: 15 });
+    for (const city of s.cities.filter(c => c.owner === 'B')) Object.assign(city, { x: 14, y: 14 });
+    const up: Action = { type: 'UPGRADE', cityId: home.id };
+    const replay = (viewer: 'A' | 'B') => {
+      const res = buildReplay({ seed: s.seed, config: s.config, initial: encodeGameState(s), actions: [up, up] }, viewer);
+      assert.ok(res.ok);
+      return res.session;
+    };
+    const local = replay('A');
+    assert.equal(local.markers?.length, 1);
+    const mark = local.markers![0]!;
+    assert.equal(mark.kind, 'upgrade');
+    assert.equal(mark.step, 1);
+    assert.equal(mark.cityId, home.id);
+    assert.equal(local.stateAt(mark.step).cities.find(c => c.id === home.id)?.era, home.era + 1);
+    assert.equal(replay('B').markers, undefined);
+    s.players.A.gold = 0;
+    assert.equal(replay('A').markers, undefined);
+  });
+
+  test('存档预览只取刚过去的整轮，按本机席位过滤私有消息，共用设备仅展示公开战况', () => {
+    const { s, home } = field();
+    s.players.A.gold = 9999;
+    const upgraded = after(s, { type: 'UPGRADE', cityId: home.id });
+    const end: Action = { type: 'END_TURN' };
+    assert.equal(previousCampaignEvent(upgraded), undefined);
+    const next = after(after(upgraded, end), end);
+    const event = previousCampaignEvent(next, { seat: 'A' });
+    assert.match(event ?? '', /^上轮 · H8 升至/);
+    assert.equal(previousCampaignEvent(next, { seat: 'B' }), undefined);
+    assert.equal(previousCampaignEvent(next, { seat: 'A', spectator: true }), undefined);
+    next.aiControl = { A: false, B: false };
+    assert.equal(previousCampaignEvent(next), undefined);
+    next.log.push({ turn: 2, round: 1, player: 'B', text: 'H8 被攻破——派兵入驻后可重建', open: true });
+    assert.match(previousCampaignEvent(next) ?? '', /H8 城被攻破/);
+    next.log.push({ turn: 2, round: 1, player: 'B', text: '支付 50 金重建，H8 归你', open: true });
+    assert.equal(previousCampaignEvent(next), '上轮 · ' + next.players.B.name + '重建 H8');
+    next.log.push({ turn: 3, round: 2, player: 'A', text: 'A1 被攻破', open: true });
+    assert.doesNotMatch(previousCampaignEvent(next) ?? '', /A1/);
+    for (const e of next.log) delete e.round;
+    assert.match(previousCampaignEvent(next) ?? '', /重建 H8/);
+    next.turn++;
+    assert.equal(previousCampaignEvent(next), undefined);
+  });
+
+
+  test('留守只跳过轮巡，不消耗行动。已经看见的敌人不会反复提醒，受击、新接敌与换回合会解除', () => {
+    const { s, a, b } = field();
+    Object.assign(b, { x: 5, y: 7 });
+    const controls = createUnitOrders();
+    const view = () => playerView(s, 'A');
+    const original = JSON.stringify(s);
+    assert.equal(controls.toggle(view(), 'A', b.id), false);
+    assert.equal(controls.toggle(view(), 'A', a.id), true);
+    const marked = controls.read(view(), 'A');
+    assert.equal(marked.all.length, 0);
+    assert.equal(marked.held[0]?.id, a.id);
+    assert.equal(marked.list('targets').length, 0);
+    assert.equal(controls.takeWake(), 0);
+    assert.equal(JSON.stringify(s), original);
+    a.hp--;
+    const hit = controls.read(view(), 'A');
+    assert.equal(hit.list('targets')[0]?.id, a.id);
+    assert.equal(controls.takeWake(), 1);
+    assert.equal(controls.takeWake(), 0);
+    controls.toggle(view(), 'A', a.id);
+    controls.choose('held');
+    s.units.push({ ...b, id: 'new-contact', x: 6, y: 6 });
+    assert.equal(controls.read(view(), 'A').held.length, 0);
+    assert.equal(controls.filter, 'all');
+    assert.equal(controls.takeWake(), 1);
+    controls.toggle(view(), 'A', a.id);
+    s.turn += 2;
+    assert.equal(controls.read(view(), 'A').held.length, 0);
+    assert.equal(controls.takeWake(), 0);
+  });
+
+  test('留守、寻敌与救城只用当前地图的可见敌军，空白迷雾和盟军不会触发', () => {
+    const { s, a, b } = field();
+    s.fog = true;
+    const orders = createUnitOrders();
+    const clipped = () => playerView(s, 'A', false, true, { [EARTH]: [a.y * s.w + a.x] });
+    orders.toggle(clipped(), 'A', a.id);
+    Object.assign(b, { x: 5, y: 7 });
+    const v = clipped();
+    assert.equal(v.state.units.some(u => u.id === b.id), false);
+    assert.equal(orders.read(v, 'A').held.length, 1);
+    assert.equal(orders.takeWake(), 0);
+    const red = s.seats!.find(x => x.id === 'A')!;
+    s.seats!.find(x => x.id === 'B')!.team = red.team;
+    const ally = playerView(s, 'A', true);
+    assert.equal(orders.read(ally, 'A').held.length, 1);
+    orders.release();
+    const all = orders.read(ally, 'A');
+    assert.equal(all.list('targets').length, 0);
+    assert.equal(all.list('relief').length, 0);
+    assert.equal(all.counts.get(EARTH), 1);
+    assert.equal(all, orders.read(ally, 'A'));
+  });
+
+  test('待命保留走完、打完但仍能付款的驻军。救城排除缺钱、敌占和看不清的废墟', () => {
+    const { s, a, b, home } = ruins();
+    Object.assign(a, { x: home.x, y: home.y, moved: true, acted: true, attacksLeft: 0 });
+    const orders = createUnitOrders();
+    const list = () => orders.read(playerView(s, 'A'), 'A');
+    s.players.A.gold = rebuildCost(home);
+    assert.equal(list().all[0]?.id, a.id);
+    assert.equal(list().list('relief')[0]?.id, a.id);
+    assert.match(list().detail(a), /重建/);
+    assert.equal(list().list('targets').length, 0);
+    s.players.A.gold--;
+    assert.equal(list().all.length, 0);
+    s.players.A.gold++;
+    Object.assign(b, { x: home.x + 1, y: home.y });
+    assert.equal(list().all.length, 0);
+    Object.assign(b, { x: 15, y: 15 });
+    s.fog = true;
+    const partial = playerView(s, 'A', false, true, { [EARTH]: [a.x + a.y * s.w] });
+    assert.equal(orders.read(partial, 'A').list('relief').length, 0);
+  });
+
+  test('救城路线区分当场开火、移步还击和进城驻防，筛选本身不走子', () => {
+    const { s, a, b, home } = field();
+    Object.assign(b, { x: 6, y: 6, type: 'archer', acted: true, moved: true, moveSpent: 8, attacksLeft: 0 });
+    home.hp--;
+    const rear = { ...a, id: 'reserve', x: 4, y: 6 };
+    const guard = { ...a, id: 'guard', x: 9, y: 8 };
+    s.units.push(rear, guard);
+    const before = JSON.stringify(s);
+    const roster = createUnitOrders().read(playerView(s, 'A'), 'A');
+    assert.equal(roster.list('targets')[0]?.id, a.id);
+    assert.equal(roster.list('relief')[0]?.id, a.id);
+    assert.equal(roster.route(a)?.step, undefined);
+    assert.equal(roster.route(a)?.target?.id, b.id);
+    const move = roster.route(rear)?.step!;
+    assert.equal(roster.route(rear)?.target?.id, b.id);
+    assert.ok(move);
+    assert.ok(roster.route(guard)?.step);
+    assert.equal(roster.route(guard)?.target, undefined);
+    assert.equal(JSON.stringify(s), before);
+    const placed = after(s, { type: 'MOVE', unitId: rear.id, x: move.x, y: move.y });
+    after(placed, { type: 'ATTACK', unitId: rear.id, targetId: b.id });
+  });
+
+
   test('临水经济格子的棋盘预览与移入后的资源、过回合的结算一致', () => {
     const { s, a, home } = field();
     Object.assign(home, { x: 0, y: 0 });

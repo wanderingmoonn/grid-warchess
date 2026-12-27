@@ -106,6 +106,7 @@
   transform: translateX(-50%);
   background: var(--mark);
 }
+.mark-upgrade { --mark: var(--ok-deep); }
 .mark-siege { --mark: var(--warn-deep); }
 .mark-loss { --mark: var(--danger-strong); }
 .mark-rebuild { --mark: var(--a); }
@@ -136,7 +137,9 @@
 .rp-detail[open] { display: flex; align-items: center; gap: 6px; }
 @media (max-width: 720px) {
   .rp-events { font-size: var(--fs-xs); }
-  .rp-mark, .rp-detail summary { padding: 6px 4px; }
+  .rp-mark, .rp-detail summary { padding: 6px 4px; min-height: 34px; }
+  .rp-events .rp-mark { flex-grow: 1; }
+  .rp-mark > span { display: none; }
 }
 .rp-seek input[type='range'] {
   width: 100%;
@@ -203,6 +206,18 @@
   .rp-controls { gap: 2px; }
   .rp-row [data-act='rp-exit'] { padding: 5px; min-height: 34px; }
 }
+@media (max-width: 370px) {
+  /* 窄屏复盘在进度栏已显示轮次，顶栏给视角和设置留出空间。 */
+  .app:has(> .replay-bar:not([hidden])) .turn-chip [data-ref="turn"],
+  .rp-badge { display: none; }
+  .rp-pos { margin-left: 0; font-size: var(--fs-sm); }
+  .rp-controls { order: 1; width: 100%; justify-content: space-between; }
+  .battle-status > [data-ref="battle-undo"] > span { display: none; }
+  .battle-status > .btn[data-ref="battle-undo"] { min-width: 36px; padding-inline: 6px; }
+}
+
+/* .zoom-btn 使用内联布局，非行动方和复盘要彻底收起轮巡按钮。 */
+.zoom-bar .idle-unit-btn[hidden] { display: none; }
 
 /* ── 新手教程：教练层 ──
  *
@@ -4335,10 +4350,16 @@ button.chapter-node.is-done.active {
     padding-inline: 2px;
     justify-content: center;
   }
-  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: 46px; }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: max-content; }
+  @media (max-width: 350px) {
+    .app:has(.angle-rot-btn:not([hidden])) { --angled-zoom-width: calc(100vw - 108px); }
+    .app:has(.angle-rot-btn:not([hidden])) .zoom-bar { gap: 1px; }
+    .app:has(.angle-rot-btn:not([hidden])) .zoom-sep { display: none; }
+  }
   .app:has(.angle-rot-btn:not([hidden])) [data-act='zoom-fit'] { min-width: 30px; }
 }
 @media (max-width: 420px) {
+  .zoom-bar .idle-unit-btn [data-label] { font-size: var(--fs-sm); letter-spacing: -.025em; }
   .zoom-bar .angle-view-toggle:has(~ .angle-rot-btn:not([hidden])) [data-label],
   .zoom-bar:has(.angle-rot-btn:not([hidden])) .idle-unit-dot { display: none; }
   .app:has(.angle-rot-btn:not([hidden])) .footer-main .end-turn-btn {

@@ -80,7 +80,8 @@ export interface ReplayMeta {
 }
 
 export interface ReplayMarker {
-  kind: 'siege' | 'loss' | 'rebuild';
+  kind: 'upgrade' | 'siege' | 'loss' | 'rebuild';
+  cityId?: string;
   step: number;
   label: string;
 }
@@ -301,9 +302,10 @@ export function buildReplay(report: ReplayReport, viewer?: PlayerId): ReplayBuil
       const mark = (kind: ReplayMarker['kind']) => {
         if (marked.has(kind)) return;
         if (viewer && city.owner !== viewer && next.owner !== viewer && !cityInSightOf(before, viewer, city)) return;
-        markers.push({ kind, step, label: campaignTime(before) + ' · ' + gridLabel(city.x, city.y) });
+        markers.push({ kind, step, cityId: city.id, label: campaignTime(before) + ' · ' + gridLabel(city.x, city.y) });
         marked.add(kind);
       };
+      if (action.type === 'UPGRADE' && action.cityId === city.id && next.era > city.era) mark('upgrade');
       if (action.type === 'SIEGE' && action.cityId === city.id) mark('siege');
       if (isActiveCity(city) && (!isActiveCity(next) || next.owner !== city.owner)) mark('loss');
       if (city.ruined && isActiveCity(next)) mark('rebuild');
@@ -316,7 +318,7 @@ export function buildReplay(report: ReplayReport, viewer?: PlayerId): ReplayBuil
       stopReason = `第 ${i + 1} 步走不下去：${r.reason}（动作 ${actions[i]?.type ?? '?'}）`;
       break;
     }
-    if (campaign && marked.size < 3) markCities(s, r.state, actions[i]!, i + 1);
+    if (campaign && marked.size < 4) markCities(s, r.state, actions[i]!, i + 1);
     s = r.state;
     applied += 1;
     if (applied % KEYFRAME_EVERY === 0) keys.push(s);

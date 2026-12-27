@@ -11,7 +11,9 @@
  * 规则层完全不知道这个文件存在。
  */
 
-import type { PlayerId } from '../core/types.ts';
+import { readyUnits } from './board-tactics.ts';
+import { boardCounts } from './unit-orders.ts';
+import type { BoardId, PlayerId } from '../core/types.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { boardIdOf } from '../core/board.ts';
 import { starLayout } from './star-layout.ts';
@@ -36,6 +38,7 @@ export function renderStarMap(
   view: PlayerView,
   me: PlayerId,
   sel: StarSelection | null,
+  readyByBoard?: ReadonlyMap<BoardId, number>,
 ): void {
   const s = view.state;
   const lay = starLayout(s);
@@ -48,13 +51,8 @@ export function renderStarMap(
     return;
   }
 
-  const readyOn = (board?: string): number => {
-    if (!board) return 0;
-    return s.units.filter(
-      (u) => u.owner === me && boardIdOf(u) === board && !u.acted &&
-        s.unitTypes[u.type]?.category !== 'building',
-    ).length;
-  };
+  const counts = readyByBoard ?? boardCounts(readyUnits(s, me));
+  const readyOn = (board?: BoardId) => board ? counts.get(board) ?? 0 : 0;
   const contactOn = (board?: string): boolean => {
     if (!board) return false;
     return s.units.some((u) => u.owner !== me && boardIdOf(u) === board);

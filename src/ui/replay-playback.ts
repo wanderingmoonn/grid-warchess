@@ -4,6 +4,7 @@ import type { GameState } from '../core/types.ts';
 export function createReplayPlayback(deps: {
   getReplay: () => ReplaySession | null;
   setFrame: (frame: GameState) => void;
+  focusCity?: (id: string) => void;
   render: () => void;
   exitReplay: () => void;
 }, signal?: AbortSignal) {
@@ -63,6 +64,7 @@ export function createReplayPlayback(deps: {
         replayStopTimer();
         replayPlaying = false;
         replayGoto(marker.step);
+        if (marker.cityId) deps.focusCity?.(marker.cityId);
         return;
       }
       case 'rp-first':

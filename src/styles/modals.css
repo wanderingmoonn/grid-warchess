@@ -1563,6 +1563,12 @@
   color: var(--brand-ink);
 }
 
+.slot-event {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  color: var(--brand-ink);
+  overflow-wrap: anywhere;
+}
 .slot-meta {
   margin-top: 2px;
   font-size: var(--fs-sm);

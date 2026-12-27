@@ -1,3 +1,4 @@
+import type { OrderSnapshot } from './unit-orders.ts';
 import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
@@ -172,6 +173,9 @@ export interface StarPanelInfo {
 }
 
 export interface PanelInput {
+  /** null 表示当前不可下令。独立面板未提供快照时由本方视图计算。 */
+  orders?: OrderSnapshot | null;
+  reliefHint?: string;
   rogueUnit?: RosterUnit;
   view: PlayerView;
   /**
@@ -512,7 +516,7 @@ function updateTextInPlace(node: Element, html: string): boolean {
     }
     /*
      * 文字：只在**没有子元素**的节点上比。有子元素的节点，文字由它的孩子负责
-     * （比如 `<button><span>结束回合</span><span>剩 1</span></button>` 里
+     * （比如 `<button><span>结束回合</span><span>待命 1</span></button>` 里
      * button 自己那段空白不算数），直接跳过。
      */
     if (newKids.length === 0) {
@@ -786,8 +790,15 @@ function resourceTooltip(id: ResourceId, amount: number, perTurn: number): strin
   return `${name}：当前 ${amount}${rate}${def?.summary ? `。${def.summary}` : ''}`;
 }
 
+function countReady(s: GameState, me: PlayerId, orders: PanelInput['orders']): number {
+  return orders === undefined ? readyUnits(s, me).length : orders?.all.length ?? 0;
+}
+
 export function battleStatusShell(): string {
-  return `<button type="button" class="ready-pill" data-act="focus-ready" data-ref="battle-ready" title="点击定位下一个可行动单位" hidden>${uiIcon('ready')}<span data-ref="battle-ready-text"></span></button>
+  return `<div class="order-pill" hidden>
+    <button type="button" class="ready-pill" data-act="focus-ready" data-ref="battle-ready" title="定位下一个待命单位" hidden>${uiIcon('ready')}<span data-ref="battle-ready-text"></span></button>
+    <button type="button" class="ready-pill order-filter" data-act="idle-menu" aria-label="筛选待命部队" title="筛选待命部队" aria-haspopup="dialog" aria-controls="idle-menu"><span>筛选</span>${uiIcon('chevron')}</button>
+  </div>
   <div class="battle-status-amounts" role="group" aria-label="本方资源">
     <div class="battle-status-stat">${uiIcon('gold', 'stat-ico stat-ico-gold')}<span>金币</span><b data-ref="battle-gold"></b></div>
     <div class="battle-status-extra" data-ref="battle-extra" hidden></div>
@@ -797,16 +808,18 @@ export function battleStatusShell(): string {
   <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
 }
 
-export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId | null, canUndo: boolean): void {
+export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId | null, canUndo: boolean, orders?: OrderSnapshot | null): void {
   root.hidden = me === null;
   const undo = root.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]')!;
   const readyBtn = root.querySelector<HTMLButtonElement>('[data-ref="battle-ready"]');
+  const orderPill = root.querySelector<HTMLElement>('.order-pill');
   const readyText = root.querySelector<HTMLElement>('[data-ref="battle-ready-text"]');
   const extraEl = root.querySelector<HTMLElement>('[data-ref="battle-extra"]');
   if (me === null) {
     delete undo.dataset.act;
     undo.disabled = true;
     if (readyBtn) readyBtn.hidden = true;
+    if (orderPill) orderPill.hidden = true;
     if (extraEl) {
       extraEl.hidden = true;
       if (battleExtraSigs.get(extraEl) !== '') {
@@ -855,9 +868,10 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   if (undo.disabled === canUndo) undo.disabled = !canUndo;
   if (readyBtn && readyText) {
     const myTurnNow = s.current === me && !s.winner;
-    const readyCount = myTurnNow ? readyUnits(s, me).length : 0;
-    readyBtn.hidden = readyCount <= 0;
-    const txt = `${readyCount} 可动`;
+    const readyCount = myTurnNow ? countReady(s, me, orders) : 0;
+    readyBtn.hidden = !myTurnNow || (!readyCount && !orders?.held.length);
+    if (orderPill) orderPill.hidden = readyBtn.hidden;
+    const txt = `待命 ${readyCount}`;
     if (readyText.textContent !== txt) readyText.textContent = txt;
   }
 }
@@ -1165,7 +1179,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                }
              </button>`
           : (() => {
-              const readyLeft = myTurn && !spectator && !s.winner ? readyUnits(s, me).length : 0;
+              const readyLeft = myTurn && !spectator && !s.winner ? countReady(s, me, input.orders) : 0;
               return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
                <span>${
                  myTurn
@@ -1177,7 +1191,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                      : quit
                        ? '你已认输 · 只能看'
                        : s.winner ? '对局已结束' : escapeHtml(input.roomStatus ?? '等待对方行动中')
-               }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
+               }</span>${readyLeft > 0 || input.orders?.held.length ? `<span class="end-turn-badge" title="待命数不含本轮留守的单位">待命 ${readyLeft}</span>` : ''}
              </button>`;
             })()
       }
@@ -1813,7 +1827,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
 }
 
 /**
- * 单位「基础信息」页：抬头、可移动 / 可攻击徽章、血条、状态行、
+ * 单位「基础信息」页：抬头、移动和攻击余量、血条、状态行、
  * 属性网格；后来又把攻击预览、当前属性、驻守金矿、扩展块、可建造、说明、
  * 进阶操作、单位管理挪了回来。「动作」页只剩技能、单位动作、搭载、货舱。
  */
@@ -1828,6 +1842,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const mine = !readOnly && selectedUnit.owner === me;
   const bounty = spectator ? 0 : musouBountyFor(s, me, selectedUnit);
   const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
+  const held = input.orders?.held.some(u => u.id === selectedUnit.id);
+  const canHold = held || input.orders?.all.some(u => u.id === selectedUnit.id);
   const readyToAttack = canAttack(selectedUnit) && isArmed(s, selectedUnit) && !underConstruction(selectedUnit);
   const refund = disbandRefundOf(s, selectedUnit);
   const canDisband = !spectator && selectedUnit.owner === me && myTurn;
@@ -1947,7 +1963,12 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
     else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
     else {
       status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
-      status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
+      if (readyToAttack) {
+        const left = attacksLeftOf(s, selectedUnit);
+        status.push(left === attacksPerTurn(s, selectedUnit) ? `攻击未用 · ${left} 次` : `攻击剩余 · ${left} 次`);
+        if (input.combatTargetCount !== undefined) status.push(input.combatTargetCount ? `当前有目标 · ${input.combatTargetCount}` : '当前无目标');
+      } else status.push(isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
+      if (held) status.push('本轮留守');
     }
   } else {
     if (selectedUnit.owner !== me) {
@@ -2023,7 +2044,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       </div>
       <div class="unit-readiness" aria-label="单位行动状态">${status
         .map((label) => {
-          const ready = label.startsWith('可移动') || label.startsWith('可攻击');
+          const ready = label.startsWith('可移动') || label.startsWith('当前有目标');
           return `<span${ready ? ' class="is-ready"' : ''}>${label}</span>`;
         })
         .join('')}</div>
@@ -2032,11 +2053,14 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       ${stealthRow(s, selectedUnit, me)}
       ${floorDropsHtml(s, input.activeBoard ?? 'earth', (input.selectedUnitTile ?? selectedUnit).x, (input.selectedUnitTile ?? selectedUnit).y, me, input, true)}
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
+      ${mine && myTurn && input.reliefHint ? `<p class="unit-next-action">${escapeHtml(input.reliefHint)}</p>` : ''}
       ${mine && myTurn ? rebuildButton(input, selectedUnit) : ''}
       ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
-        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
+        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : '攻击预览'}</span></button>` : ''}
+      ${mine && myTurn && canHold ? `<button type="button" class="btn btn-sm btn-block unit-hold" data-act="idle-hold"
+        aria-pressed="${!!held}" title="留守只跳过本轮轮巡，仍可手动操作">${uiIcon('flag')} ${held ? '解除留守' : '本轮留守'}</button>` : ''}
       ${
         underCamp
           ? `<button class="btn btn-sm btn-block" data-act="open-camp" data-id="${underCamp.id}" style="margin-top:10px">

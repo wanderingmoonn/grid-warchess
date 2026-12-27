@@ -2,6 +2,8 @@ import { boardIdOf, boardKindOf, boardName, declaredBoardIds, EARTH } from '../c
 import type { PlayerView } from '../core/fog.ts';
 import { peekStarmap } from '../core/space/starmap.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
+import { readyUnits } from './board-tactics.ts';
+import { boardCounts } from './unit-orders.ts';
 import { hasStarRows, starRows } from './star-panel.ts';
 
 interface BoardListState {
@@ -17,6 +19,7 @@ interface BoardListOptions {
   replay: boolean;
   devAdd: boolean;
   spaceWar: boolean;
+  readyByBoard?: ReadonlyMap<BoardId, number>;
 }
 
 /** 地图列表里的小标记：图的类型（地球单独给个"地"） */
@@ -24,15 +27,6 @@ function boardGlyphOf(state: GameState, id: BoardId): string {
   if (id === EARTH) return '地';
   const kind = boardKindOf(state, id);
   return kind === 'station' ? '站' : kind === 'orbit' ? '轨' : '星';
-}
-
-/** 这一张图上还有几个自家单位能动（建筑不算） */
-function boardReadyCount(view: PlayerView, id: BoardId, viewer: PlayerId | null): number {
-  if (viewer === null) return 0;
-  return view.state.units.filter((u) => {
-    if (u.owner !== viewer || boardIdOf(u) !== id || u.acted) return false;
-    return view.state.unitTypes[u.type]?.category !== 'building';
-  }).length;
 }
 
 /** 这一张图上有没有看得见的敌人（地图列表上的红点） */
@@ -67,10 +61,11 @@ export function renderBoardList(boardListEl: HTMLElement, list: BoardListState, 
    */
   const ruinLeftOf = (id: BoardId): number =>
     peekStarmap(state)?.stations.find((st) => st.board === id)?.ruin?.left ?? 0;
+  const counts = options.readyByBoard ?? (viewer ? boardCounts(readyUnits(view.state, viewer)) : undefined);
   const entryOf = (id: BoardId) => ({
     id,
     name: boardName(state, id),
-    ready: boardReadyCount(view, id, viewer),
+    ready: counts?.get(id) ?? 0,
     contact: boardHasContact(view, id, viewer),
     ruin: ruinLeftOf(id),
   });

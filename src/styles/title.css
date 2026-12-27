@@ -551,6 +551,16 @@
   grid-template-columns: 1fr auto;
   gap: 8px;
 }
+.title-actions [data-title="continue"]:has(.title-last-event) {
+  min-height: 58px;
+}
+.title-actions [data-title="continue"] small > span {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 1.55;
+}
+.title-last-event { font-weight: 700; }
 .title-actions [data-title="continue"] small {
   flex: 1;
   font: inherit;

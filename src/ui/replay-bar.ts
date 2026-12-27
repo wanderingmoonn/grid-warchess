@@ -149,7 +149,7 @@ const esc = (s: string): string =>
 
 /** 建外壳。只在进入复盘 / 换一份文件时调一次 */
 export function replayBarHtml(ui: ReplayUi): string {
-  const names = { siege: '攻城', loss: '失城', rebuild: '重建' };
+  const names = { upgrade: '升级', siege: '攻城', loss: '失城', rebuild: '重建' };
   const markers = ui.markers ?? [];
   const warn =
     ui.warnings.length === 0
@@ -189,10 +189,10 @@ export function replayBarHtml(ui: ReplayUi): string {
         value="0"
         aria-label="复盘进度"
       />
-      ${markers.length ? `<div class="rp-ticks" aria-hidden="true">${markers.map(m => `<i class="mark-${m.kind}" style="left:${100 * m.step / ui.total}%"></i>`).join('')}</div>` : ''}
+      ${markers.length ? `<div class="rp-ticks" aria-hidden="true">${markers.map(m => `<i class="mark-${m.kind}" style="left:${100 * m.step / Math.max(1, ui.total)}%;bottom:${markers.filter(o => o.step === m.step).indexOf(m) * 6}px"></i>`).join('')}</div>` : ''}
     </div>
     ${ui.time ? `<div class="rp-events">
-      ${markers.map(m => `<button type="button" class="rp-mark mark-${m.kind}" data-act="rp-marker" data-kind="${m.kind}" title="首次${names[m.kind]} · ${esc(m.label)}">首次${names[m.kind]} <b>${m.step}</b></button>`).join('')}
+      ${markers.map(m => `<button type="button" class="rp-mark mark-${m.kind}" data-act="rp-marker" data-kind="${m.kind}" title="首次${names[m.kind]} · ${esc(m.label)}" aria-label="首次${names[m.kind]}，第 ${m.step} 步，${esc(m.label)}"><span>首次</span>${names[m.kind]} <b>${m.step}</b></button>`).join('')}
       <details class="rp-detail"><summary>详情</summary><span data-ref="rp-stats"></span></details>
     </div>` : ''}
     ${warn}
@@ -211,8 +211,10 @@ export function syncReplayBar(root: HTMLElement, ui: ReplayUi, seeking: boolean)
   const pos = q<HTMLElement>('[data-ref="rp-pos"]');
   if (pos) {
     const who = ui.winner ? `${ui.winner}已获胜` : `轮到${ui.current}`;
-    pos.innerHTML = ui.time
-      ? `${esc(ui.time)} · 第 <b>${ui.index}</b> 步<i> / ${ui.total}</i>${ui.winner ? ' · ' + esc(who) : ''}`
+    const marker = ui.markers?.find(m => m.step === ui.index);
+    const point = ui.time && marker?.label.startsWith(ui.time + ' · ') ? marker.label : ui.time;
+    pos.innerHTML = point
+      ? `${esc(point)} · 第 <b>${ui.index}</b> 步<i> / ${ui.total}</i>${ui.winner ? ' · ' + esc(who) : ''}`
       : `<b>${ui.index}</b><i>/${ui.total}</i> 步 · 第 ${ui.turn} 回合 · ${esc(who)}`;
   }
 

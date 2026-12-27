@@ -2332,6 +2332,8 @@ export interface PlayerMemory {
 
 export interface LogEntry {
   turn: number;
+  /** 写入时的整轮。多人局有跳过的席位，不能把 turn 除以人数。 */
+  round?: number;
   player: PlayerId;
   text: string;
   /**
