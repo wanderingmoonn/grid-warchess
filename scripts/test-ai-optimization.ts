@@ -5,9 +5,10 @@ import { yieldBridgeApproach } from '../src/core/ai-crossings.ts';
 import { buildBudgetFor, type AiGoalCtx } from '../src/core/ai-goal.ts';
 import { planCtxOf } from '../src/core/ai-plan.ts';
 import { strengthRatio } from '../src/core/ai-strength.ts';
-import { ineffectiveBasicHit, guardMoveScore, noteRetreat, riskyReturn, tacticalMap } from '../src/core/ai-tactics.ts';
+import { playerView } from '../src/core/fog.ts';
+import { emptyReturn, ineffectiveBasicHit, guardMoveScore, noteMarch, validPosition, noteRetreat, riskyReturn, tacticalMap } from '../src/core/ai-tactics.ts';
 import { combatCore, effectiveHp, raidPremium, NEUTRAL_CONTEXT } from '../src/core/unit-value.ts';
-import { applyAction, canStrike, distance, reachableTiles, recruitSpawnCells, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
+import { applyAction, canStrike, distToCity, distance, reachableTiles, recruitSpawnCells, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../src/core/types.ts';
 
@@ -808,10 +809,20 @@ test('撤出致命射程后不会因敌人刚消失就走回去，重新侦察�
   mine.x = moved.x;
   s.memory.A.known = [{ id: enemy.id, type: enemy.type, x: enemy.x, y: enemy.y, seenAt: s.turn }];
   s.units = [mine];
-  const wouldReturn = () => riskyReturn(s, mine, 5, 5, tacticalMap(s, 'A'));
+  const visible = { earth: [] as number[] };
+  const wouldReturn = () => riskyReturn(s, mine, 5, 5, tacticalMap(s, 'A'), visible);
   s.turn += 2;
   assert.ok(wouldReturn());
-  assert.ok(!riskyReturn(s, mine, 4, 5, tacticalMap(s, 'A')), '可以另选路线');
+  const known = s.memory.A.known[0]!;
+  known.seenAt = s.turn;
+  assert.ok(wouldReturn(), '友军又见同一炮位，射手重新入雾不等于离开');
+  visible.earth.push(idx(s, known.x, known.y));
+  assert.ok(!wouldReturn(), '重新看清原来的空格后可以回去');
+  visible.earth.pop();
+  known.x++;
+  assert.ok(!wouldReturn(), '已知射手换位时按新情报判断');
+  known.x--;
+  assert.ok(!riskyReturn(s, mine, 4, 5, tacticalMap(s, 'A'), visible), '可以另选路线');
   s.turn += 2;
   assert.ok(wouldReturn(), '被动等一轮不等于发现射手已离开');
   const target = unit(s, 'B', 'militia', 5, 6, { move: 0 });
@@ -822,6 +833,107 @@ test('撤出致命射程后不会因敌人刚消失就走回去，重新侦察�
   s.units = [mine];
   s.memory.A.known = [];
   assert.ok(!wouldReturn());
+});
+
+test('相邻两轮只拦没有收益的原路折返，接敌、避险、渡河、受伤与新指令优先', () => {
+  const s = arena();
+  s.round = 5;
+  const u = unit(s, 'A', 'militia', 5, 5, { move: 2, range: 1 });
+  s.aiFocus = { A: { rebuilds: { old: { turn: s.turn, round: s.round } } } };
+  noteMarch(s, { type: 'MOVE', unitId: u.id, x: 7, y: 5 });
+  u.x = 7;
+  s.round++;
+  const blocked = () => emptyReturn(s, u, 5, 5, tacticalMap(s, 'A'));
+  assert.ok(blocked());
+  assert.ok(!emptyReturn(s, u, 6, 5, tacticalMap(s, 'A')));
+  assert.ok(!emptyReturn(s, u, 5, 5, tacticalMap(s, 'A'), { x: 4, y: 5 }));
+  assert.ok(emptyReturn(s, u, 5, 5, tacticalMap(s, 'A'), { x: 0, y: 1 }), '远处的备选渡口不能把步兵拉回原格');
+  u.hp--;
+  assert.ok(!blocked());
+  u.hp++;
+  s.round++;
+  assert.ok(!blocked());
+  s.round--;
+  const enemy = unit(s, 'B', 'militia', 5, 6, { move: 0, range: 1, atk: 80 });
+  assert.ok(!blocked(), '能从原格攻击时可以回去');
+  enemy.x = 7;
+  assert.ok(!blocked(), '当前遭受威胁时能撤回');
+  noteMarch(s, { type: 'ATTACK', unitId: u.id, targetId: enemy.id });
+  s.units.pop();
+  assert.ok(!blocked(), '出手会打断行军');
+  assert.ok(s.aiFocus.A?.rebuilds?.old);
+});
+
+test('废墟与空城可以立即回援，普通行军记忆只交给本方', () => {
+  const s = arena(), city = s.cities[0]!;
+  s.round = 3;
+  const u = unit(s, 'A', 'militia', city.x, city.y);
+  u.hp--;
+  noteMarch(s, { type: 'MOVE', unitId: u.id, x: 0, y: city.y });
+  u.x = 0;
+  s.round++;
+  const blocked = () => emptyReturn(s, u, city.x, city.y, tacticalMap(s, 'A'));
+  assert.ok(!blocked());
+  unit(s, 'A', 'militia', city.x + 1, city.y);
+  assert.ok(blocked(), '旧伤不让一支兵反复挤进有守军的城');
+  city.owner = null; city.ruined = true; city.hp = 0;
+  assert.ok(!blocked());
+  s.fog = true;
+  assert.ok(!playerView(s, 'B').state.aiFocus?.A);
+  assert.ok(playerView(s, 'A').state.aiFocus?.A?.marches?.[u.id]);
+  assert.ok(playerView(s, 'B', true).state.aiFocus?.A?.marches?.[u.id]);
+});
+
+test('攻城和移动在实局只复核合法性，射程足够仍须看得见城墙', () => {
+  const s = arena(), c = s.cities[2]!;
+  s.fog = true;
+  const gun = unit(s, 'A', 'artillery', 4, 1, { vision: 1, range: s.w });
+  const siege = { type: 'SIEGE', unitId: gun.id, cityId: c.id } as const;
+  assert.ok(!validPosition(s, siege));
+  assert.ok(!applyAction(s, siege).ok);
+  unit(s, 'A', 'militia', c.x - 1, c.y);
+  assert.ok(validPosition(s, siege));
+  assert.ok(applyAction(s, siege).ok);
+  const move = { type: 'MOVE', unitId: gun.id, x: 5, y: 1 } as const;
+  assert.ok(validPosition(s, move));
+  unit(s, 'B', 'militia', move.x, move.y);
+  assert.ok(!validPosition(s, move));
+});
+
+
+test('待命的工程队留出城门，初中级在陆路切断后才追渡口', () => {
+  for (const level of ['basic', 'tactic', 'advanced'] as const) {
+    const s = arena();
+    s.config.aiLevel = level;
+    const home = s.cities[0]!;
+    const worker = unit(s, 'A', 'laborer', home.x + home.size + 1, home.y, { move: 1, builds: ['bridge'] });
+    unit(s, 'B', 'militia', 13, 12);
+    const river = Math.floor(s.w / 2);
+    for (let y = 0; y < s.h - 1; y++) s.tiles[idx(s, river, y)] = { terrain: 'water', cityId: null };
+    const choose = level === 'advanced' ? advancedAction : aiNextAction;
+    const stand = choose(structuredClone(s), noShopping);
+    assert.notEqual(stand?.type, 'MOVE', '施工范围内无需堵住出口或跨图追逐水面');
+    if (level === 'advanced') continue; // 高级由过河计划派工
+    s.tiles[idx(s, river, s.h - 1)] = { terrain: 'water', cityId: null };
+    const go = choose(s, noShopping);
+    assert.ok(go?.type === 'MOVE' && go.unitId === worker.id && go.x > worker.x);
+    assert.ok(applyAction(s, go).ok);
+  }
+});
+
+test('中级不会为远处的废墟抽走受损城唯一守军，能直接接管的援军仍可入城', () => {
+  const s = arena(), home = s.cities[0]!, ruin = s.cities[1]!;
+  home.hp = Math.floor(home.maxHp / 3);
+  ruin.hp = 0; ruin.owner = null; ruin.formerOwner = 'A'; ruin.ruined = true;
+  s.players.A.gold = 1000;
+  const guard = unit(s, 'A', 'militia', home.x + 1, home.y + 1, { move: 2 });
+  unit(s, 'B', 'militia', 13, 12);
+  const stay = aiNextAction(structuredClone(s), noShopping);
+  assert.ok(stay?.type !== 'MOVE' || stay.unitId !== guard.id || distToCity(stay, home) === 0);
+  const other = unit(s, 'A', 'militia', ruin.x + 1, ruin.y - 3, { move: 3 });
+  const go = aiNextAction(s, noShopping);
+  assert.ok(go?.type === 'MOVE' && go.unitId === other.id && distToCity(go, ruin) === 0);
+  assert.ok(applyAction(s, go).ok);
 });
 
 test('桥头没有落脚点时外圈先让路，工人能前进后就停止疏散', () => {

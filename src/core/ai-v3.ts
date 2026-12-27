@@ -54,8 +54,7 @@ import {CONFIG, ERAS, ORDER_IDLE, ORDER_UPGRADE} from './config.ts';
 import { hasHold, holdOf, holdRoom } from './carry.ts';
 import { isProducer, produceUsableCount } from './produce.ts';
 import { cityGap } from './geo.ts';
-import { playerView } from './fog.ts';
-import type { PlayerView } from './fog.ts';
+import { playerView, type PlayerView } from './fog.ts';
 import { EFF_SCALE, unitEfficiency, unitPower } from './unit-value.ts';
 import { nextEraLevelOf } from './era-routes.ts';
 import { eraCeilingOf } from './expansions.ts';
@@ -67,6 +66,7 @@ import {
   bridgeAttackAt,
   buildSiteError,
   canAttack,
+  isCampaignMode,
   cityAt,
   cityCaptureProblem,
   cityById,
@@ -132,7 +132,8 @@ import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
 import {
-  deferRebuild, economicYield, guardMoveScore, ineffectiveBasicHit, MEMORY_MAX_AGE, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue,
+  builderStandbyScore, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
+  MEMORY_MAX_AGE, noteMarch, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue, validPosition,
 } from './ai-tactics.ts';
 import { terrainArmorOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
@@ -1795,6 +1796,9 @@ function pickFocusTarget(s: GameState, me: PlayerId, focusCityId: string | null 
 interface Fields {
   enemyBridges: ReadonlySet<string>;
   tactical: TacticalMap;
+  /** 只处理普通战役的自主走位，不干预点名、指挥队列和旧矿区。 */
+  checkMarch: boolean;
+  visibleByBoard: PlayerView['visibleByBoard'];
   land: Map<string, number[]>;
   wade: Map<string, number[]>;
   water: Map<string, number[]>;
@@ -4670,11 +4674,7 @@ function scoreMoveInner(
       const step = distance(unit, site) - distance({ x, y }, site);
       score = (all.needBridge && step > 0 ? 42 : 0) + step * 6;
     } else {
-      const own = citiesOf(s, unit.owner);
-      if (own.length === 0) return -999;
-      const before = Math.min(...own.map((c) => distToCity(unit, c)));
-      const after = Math.min(...own.map((c) => distToCity({ x, y }, c)));
-      score = (before - after) * 3;
+      score = builderStandbyScore(s, unit, x, y, all.tactical);
     }
 
     // 建造者是最贵的"一次性消耗品"：造价不比一线兵便宜，却几乎没有还手之力。
@@ -6350,7 +6350,7 @@ function unitCandidates(
       // 空地废墟走进去要付重建费。掏不起就换个落点——
       // rules 的 doMove 会拒绝，AI 提出来又是一次整回合中断。
       const destCity = cityAt(s, x, y);
-      if (!destCity && riskyReturn(s, unit, x, y, all.tactical)) continue;
+      if (!destCity && riskyReturn(s, unit, x, y, all.tactical, all.visibleByBoard)) continue;
       if (!neutralFacilities(s.config) && destCity?.ruined &&
           s.players[me].gold < rebuildCost(destCity, s.config.freeRebuild === true)) continue;
       let score: number;
@@ -6370,6 +6370,12 @@ function unitCandidates(
           best = { action: { type: 'MOVE', unitId: unit.id, x, y }, score };
         }
         continue;
+      }
+      // 侦查、施工和给堵满的城让位都有明确任务，不受普通行军的折返检查影响。
+      if (all.checkMarch && !all.buildGuide?.unitIds.has(unit.id) && !all.crossingAlt?.unitIds.has(unit.id) &&
+          emptyReturn(s, unit, x, y, all.tactical, all.crossingSite)) {
+        const home = cityAt(s, unit.x, unit.y);
+        if (!home || !all.chokedCities.includes(home.id)) continue;
       }
       // 让位和日常走位遵守同一用途。不能因回城待命或贪一格临水收益，
       // 就重新堵住产兵格。疏散链、避险、渡河与明确的施工任务仍可进城。
@@ -9433,6 +9439,8 @@ function aiNextActionCoreInner(
   for (const m of yieldMoves) yieldPlan.set(m.id, { x: m.x, y: m.y });
 
   const fields: Fields = {
+    visibleByBoard: playerViewNow.visibleByBoard,
+    checkMarch: isCampaignMode(view) && !commander && !order && !orderSite && !view.mineSites?.length,
     enemyBridges: seenEnemyBridges(s, me),
     tactical: tacticalMap(view, me),
     land,
@@ -9985,22 +9993,6 @@ function aiNextActionCoreInner(
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => b.score - a.score);
 
-  /**
-   * 雾图上看不见的敌人会挡在落点上。
-   *
-   * AI 是在 `view`（自己那份雾图）上算"这一格走得到"的，而真局里那格可能
-   * 正好站着一支它没看见的兵——提出来就是非法动作，而执行方遇到非法动作
-   * 会**中断整回合**，等于这个 AI 白白让掉一回合。
-   * 所以落点要用真局再核一次。不核内容、只核合法性：这不叫开图，
-   * 只是"别提一个必然被拒的动作"。
-   */
-  const moveOkInReal = (a: Action): boolean => {
-    if (a.type !== 'MOVE') return true;
-    const u = s.units.find((x) => x.id === a.unitId);
-    if (!u) return false;
-    return reachableTiles(s, u).has(a.y * boardOf(s, EARTH).w + a.x);
-  };
-
   /*
    * ── 一层对手应对推演 ──
    *
@@ -10029,7 +10021,7 @@ function aiNextActionCoreInner(
   const shortlist: Array<{ c: Candidate; v: number }> = [];
   for (const c of candidates) {
     if (shortlist.length >= K) break;
-    if (!moveOkInReal(c.action)) continue;
+    if (!validPosition(s, c.action)) continue;
     const applied = applyAction(view, c.action);
     if (!applied.ok || ineffectiveBridgeShot(view, applied.state, c.action)) continue;
     let v = c.score;
@@ -10119,7 +10111,10 @@ function aiNextActionCoreInner(
     const pick = tied[Math.floor(aiNoise(s) * tied.length)];
     if (pick) best = pick;
   }
-  if (depth === 0) noteRetreat(s, view, fields.tactical, best.c.action);
+  if (depth === 0) {
+    noteRetreat(s, view, fields.tactical, best.c.action);
+    if (fields.checkMarch) noteMarch(s, best.c.action);
+  }
   return best.c.action;
 }
 

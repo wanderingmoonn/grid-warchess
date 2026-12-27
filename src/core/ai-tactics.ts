@@ -1,11 +1,15 @@
 /** Tactical estimates use the same movement and damage rules as the game. */
 import {
   attackableTargets, canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, hasStrikeEffect,
-  reachableTiles, siegeTargets, underConstruction, utype,
+  citiesOf, cityAt, cityById, cityGarrison, cityInSightOf, distToCity, isCampaignMode, reachableTiles, siegeTargets,
+  underConstruction, unitIncome, unitLayer, utype,
 } from './rules.ts';
+import { CONFIG } from './config.ts';
+import { bridgeAt } from './bridges.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
-import { idxOn, inBoundsOn, sameTeam, xyOn } from './query.ts';
+import { idxOn, inBoundsOn, sameTeam, tileAtOn, xyOn } from './query.ts';
+import type { PlayerView } from './fog.ts';
 import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
 /**
@@ -47,6 +51,72 @@ export function ineffectiveBasicHit(
 /** 和高级 AI 的兵力估计使用相同的情报有效期，按 KnownUnit.seenAt 的行动序号计。 */
 export const MEMORY_MAX_AGE = 8;
 
+/**
+ * 在原局只复核己方能否抵达或看见。裁剪视图会移除雾外占格和遮挡物，
+ * 在裁剪后的棋盘重算视野，可能高估远程部队能直接攻击的城市。
+ */
+export function validPosition(s: GameState, action: Action): boolean {
+  if (action.type === 'SIEGE') {
+    const city = cityById(s, action.cityId);
+    return !!city && cityInSightOf(s, s.current, city);
+  }
+  if (action.type !== 'MOVE') return true;
+  const u = s.units.find(x => x.id === action.unitId);
+  return !!u && reachableTiles(s, u).has(idxOn(s, boardIdOf(u), action.x, action.y));
+}
+
+/** 没有施工任务时，进入施工范围即可待命。留出城门，避免下一轮再被疏散。 */
+export function builderStandbyScore(s: GameState, u: Unit, x: number, y: number, map: TacticalMap): number {
+  const campaign = isCampaignMode(s);
+  const homes = citiesOf(s, u.owner).filter(c => !campaign || c.capturedTurn !== s.turn);
+  if (!homes.length) return -999;
+  const before = Math.min(...homes.map(c => distToCity(u, c)));
+  const after = Math.min(...homes.map(c => distToCity({ x, y }, c)));
+  if (campaign && after < CONFIG.buildRange && !map.exposure(u).damage) return -999;
+  return (before - after) * 3;
+}
+
+/** 只记本方真正下达的普通行军。攻击或其他指令会打断这段路，过轮时丢掉过期记录。 */
+export function noteMarch(s: GameState, action: Action): void {
+  if (!('unitId' in action) || !action.unitId || s.round === undefined) return;
+  const me = s.current, focus = s.aiFocus?.[me], last = focus?.marches;
+  const id = action.unitId;
+  const u = action.type === 'MOVE' ? s.units.find(v => v.id === id) : undefined;
+  const category = u && utype(s, u.type).category;
+  const record = u && u.owner === me && !u.acted && !u.moved && boardIdOf(u) === EARTH &&
+    (category === 'combat' || category === 'builder') && unitLayer(s, u) === 'ground';
+  if (!record && !last?.[id]) return;
+  const round = s.round;
+  const marches = Object.fromEntries(Object.entries(last ?? {}).filter(([, m]) => m.round >= round - 1));
+  if (record && action.type === 'MOVE') {
+    marches[id] = { round, hp: u.hp, from: idxOn(s, EARTH, u.x, u.y), to: idxOn(s, EARTH, action.x, action.y) };
+  } else delete marches[id];
+  s.aiFocus = { ...s.aiFocus, [me]: { ...focus, marches } };
+}
+
+/** 只比较同一兵相邻两轮走的同一条边。接敌、救空城、进废墟、增收或脱险都可原路返回。 */
+export function emptyReturn(
+  s: GameState, u: Unit, x: number, y: number, map: TacticalMap, crossing?: { x: number; y: number } | null,
+): boolean {
+  const last = s.aiFocus?.[u.owner]?.marches?.[u.id];
+  if (!last || last.round + 1 !== s.round || last.hp !== u.hp || u.acted || boardIdOf(u) !== EARTH ||
+      last.from !== idxOn(s, EARTH, x, y) || last.to !== idxOn(s, EARTH, u.x, u.y)) return false;
+  const city = cityAt(s, x, y);
+  // 已受伤但没有新战损，不能仅凭缺血在同一座有守军的城里来回换格。
+  if (city && (city.ruined || (city.owner === u.owner && !cityGarrison(s, city).length))) return false;
+  // 工程队有赶往工地的任务。普通步兵只有真正要接桥、上桥时才例外，
+  // 不能因为隔着半张地图的备选渡口变了就掉头。
+  if (bridgeAt(tileAtOn(s, EARTH, x, y))) return false;
+  if (crossing) {
+    const gap = distance({ x, y }, crossing);
+    if (gap <= CONFIG.buildRange || (utype(s, u.type).category === 'builder' && gap < distance(u, crossing))) return false;
+  }
+  const moved = { ...u, x, y, moved: true };
+  if (map.exposure(u).damage > map.exposure(moved).damage || map.soon(u).damage > map.soon(moved).damage ||
+      unitIncome(s, moved) > unitIncome(s, u)) return false;
+  return !attackableTargets(s, moved).length && !siegeTargets(s, moved).length;
+}
+
 /** 只在确定要走的那一步记险，不把推演中的走法写回实局。 */
 export function noteRetreat(s: GameState, view: GameState, map: TacticalMap, action: Action): void {
   if (action.type !== 'MOVE' || (!view.fog && view.config.aiVision === false)) return;
@@ -60,22 +130,36 @@ export function noteRetreat(s: GameState, view: GameState, map: TacticalMap, act
   const retreats = Object.fromEntries(
     Object.entries(focus?.retreats ?? {}).filter(([, r]) => s.turn - r.turn <= MEMORY_MAX_AGE),
   );
+  const origins: Record<string, number> = {};
+  for (const enemy of view.units) {
+    if (boardIdOf(enemy) === board && threats.includes(enemy.id)) origins[enemy.id] = idxOn(view, board, enemy.x, enemy.y);
+  }
   retreats[u.id] = {
     turn: s.turn, board, from: idxOn(view, board, u.x, u.y), to: idxOn(view, board, action.x, action.y),
-    threats,
+    threats, origins,
   };
   s.aiFocus = { ...s.aiFocus, [me]: { ...focus, retreats } };
 }
 
 /** 撤退会让敌人重新隐入迷雾。情报尚未过期时，不因看不见敌军就沿原路返回。 */
-export function riskyReturn(view: GameState, u: Unit, x: number, y: number, map: TacticalMap): boolean {
+export function riskyReturn(
+  view: GameState, u: Unit, x: number, y: number, map: TacticalMap,
+  visible: PlayerView['visibleByBoard'],
+): boolean {
   const last = view.aiFocus?.[u.owner]?.retreats?.[u.id];
   if (!last || view.turn <= last.turn || view.turn - last.turn > MEMORY_MAX_AGE || boardIdOf(u) !== last.board ||
       idxOn(view, last.board, x, y) !== last.from || idxOn(view, last.board, u.x, u.y) !== last.to) return false;
-  // 当下也要避险、射手已被清掉或重新可见，交回实时战术判断。
-  if (map.exposure(u).damage > 0 || !last.threats.some((id) =>
-    view.memory[u.owner]?.known.some((k) => k.id === id && k.seenAt <= last.turn &&
-      view.turn - k.seenAt <= MEMORY_MAX_AGE) && !view.units.some((e) => e.id === id))) return false;
+  // 撤退后友军可能再次看到同一个炮位。只刷新目击时间，不能当作射手已撤走。
+  // 射手挪位、旧格重新看清、记忆过期或敌人现在可见时，交回实时战术判断。
+  if (map.exposure(u).damage > 0 || !last.threats.some(id => {
+    const k = view.memory[u.owner]?.known.find(e => e.id === id);
+    if (!k || boardIdOf(k) !== last.board || view.turn - k.seenAt > MEMORY_MAX_AGE ||
+        view.units.some(e => e.id === id)) return false;
+    const origin = last.origins?.[id];
+    if (origin === undefined) return k.seenAt <= last.turn;
+    // 原始可见格已包含遮挡物。雾图裁掉挡视野的建筑后，不能在裁剪结果上重算可见格。
+    return !visible[last.board]?.includes(origin) && origin === idxOn(view, last.board, k.x, k.y);
+  })) return false;
   const moved = { ...u, x, y, moved: true };
   return !attackableTargets(view, moved).length && !siegeTargets(view, moved).length;
 }
