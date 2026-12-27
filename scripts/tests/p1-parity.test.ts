@@ -150,14 +150,16 @@ await checkAsync('开局面板展示新手路线条、入口主推角标、扩�
     const doc = dom.window.document;
     // 1. 新手零通关记录时展示新手路线条
     assert.ok(doc.querySelector('[data-onboard-strip]'), '新玩家关卡页应展示新手路线条');
-    // 2. 左侧 5 个页签顺序不变且包含主推/搜掠角标
+    // 2. 左侧 4 个页签顺序（2026-12-27：扩展配置整页已删，改为共用弹层）且包含主推/搜掠角标
     const navTabs = [...doc.querySelectorAll<HTMLElement>('.start-nav [data-tab]')].map((el) => el.dataset.tab);
-    assert.deepEqual(navTabs, ['levels', 'battle', 'expedition', 'expansions', 'editor']);
+    assert.deepEqual(navTabs, ['levels', 'battle', 'expedition', 'editor']);
     assert.ok(doc.querySelector('.start-nav [data-tab="levels"] .start-nav-pill'), '关卡入口应有主推角标');
     assert.ok(doc.querySelector('.start-nav [data-tab="expedition"] .start-nav-pill'), '远征入口应有搜掠角标');
 
-    // 3. 切到扩展配置页，验证 5 组快捷组合与品质标签
-    doc.querySelector<HTMLElement>('.start-nav [data-tab="expansions"]')!.click();
+    // 3. 从战役页点「扩展配置」弹层，验证 5 组快捷组合与品质标签
+    doc.querySelector<HTMLElement>('.start-nav [data-tab="battle"]')!.click();
+    doc.querySelector<HTMLElement>('[data-act="configure-packs"]')!.click();
+    assert.ok(doc.querySelector('[data-picker="packs"]'), '应弹出共用的扩展配置弹层');
     const presets = [...doc.querySelectorAll<HTMLElement>('[data-exp-preset]')].map((el) => el.dataset.expPreset);
     assert.deepEqual(presets, ['classic', 'historical', 'fantasy', 'xianxia', 'scifi']);
     assert.equal(doc.querySelector('[data-exp-preset="classic"]')?.getAttribute('aria-pressed'), 'true');
