@@ -106,7 +106,8 @@ export function emptyReturn(
   if (city && (city.ruined || (city.owner === u.owner && !cityGarrison(s, city).length))) return false;
   // 工程队有赶往工地的任务。普通步兵只有真正要接桥、上桥时才例外，
   // 不能因为隔着半张地图的备选渡口变了就掉头。
-  if (bridgeAt(tileAtOn(s, EARTH, x, y))) return false;
+  // 从岸上回到桥面可能是继续过河。从一座桥退回另一座桥，仍要看有无接敌、避险或施工收益。
+  if (bridgeAt(tileAtOn(s, EARTH, x, y)) && !bridgeAt(tileAtOn(s, EARTH, u.x, u.y))) return false;
   if (crossing) {
     const gap = distance({ x, y }, crossing);
     if (gap <= CONFIG.buildRange || (utype(s, u.type).category === 'builder' && gap < distance(u, crossing))) return false;

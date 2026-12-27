@@ -854,6 +854,11 @@ test('相邻两轮只拦没有收益的原路折返，接敌、避险、渡河�
   s.round++;
   assert.ok(!blocked());
   s.round--;
+  const deck = { source: 'built', id: 'first', type: 'bridge', hp: 40, maxHp: 40, armor: 0 } as const;
+  s.tiles[idx(s, 5, 5)] = { terrain: 'water', cityId: null, bridge: deck };
+  assert.ok(!blocked(), '从岸上返回桥头可以继续过河');
+  s.tiles[idx(s, 7, 5)] = { terrain: 'water', cityId: null, bridge: { ...deck, id: 'second' } };
+  assert.ok(blocked(), '两座桥之间来回，没有额外收益时仍属空走');
   const enemy = unit(s, 'B', 'militia', 5, 6, { move: 0, range: 1, atk: 80 });
   assert.ok(!blocked(), '能从原格攻击时可以回去');
   enemy.x = 7;
