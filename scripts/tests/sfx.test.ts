@@ -81,6 +81,29 @@ check('六类行军机动方式分类准确（步/骑/机/海/空/修真）', ()
   assert.equal(classifyMoveSfx('sword-cultivator', { era: 2 }), 'qi');
 });
 
+check('词边界防串音：军团/碉堡/巡洋舰/工兵/陆舰/修真法器不误判', () => {
+  // 移动防串音：engineer 不撞 engine，combat-engineer/battery 不撞 bat，ind_landship 不撞 ship
+  assert.equal(classifyMoveSfx('engineer', UNIT_TYPES.engineer), 'foot');
+  assert.equal(classifyMoveSfx('combat-engineer', { era: 3 }), 'foot');
+  assert.equal(classifyMoveSfx('battery', { era: 3, category: 'building' }), 'foot');
+  assert.equal(classifyMoveSfx('ind_landship', { era: 4 }), 'mech');
+  assert.equal(classifyMoveSfx('mod_dragonsteeth', { era: 5, category: 'building' }), 'foot');
+  // 武器防串音：ion / pill / cruiser / 长柄冷兵器
+  assert.equal(classifyWeaponSfx('anc_legionary', { era: 1, range: 1 }), 'blade');
+  assert.equal(classifyWeaponSfx('gp_bastion', { era: 3, range: 3 }), 'gun');
+  assert.equal(classifyWeaponSfx('illusionist', { era: 3, range: 3 }), 'magic');
+  assert.equal(classifyWeaponSfx('ct_pillbox', { era: 6, range: 4 }), 'burst');
+  assert.equal(classifyWeaponSfx('ind_pillbox', { era: 4, range: 3 }), 'burst');
+  assert.equal(classifyWeaponSfx('nv_cruiser', { era: 5, domain: 'water', range: 4 }), 'cannon');
+  assert.equal(classifyWeaponSfx('nv_battlecruiser', { era: 5, domain: 'water', range: 5 }), 'cannon');
+  assert.equal(classifyWeaponSfx('cnt_mbt', { era: 6, range: 3 }), 'cannon');
+  assert.equal(classifyWeaponSfx('cnt_sph', { era: 6, range: 6 }), 'cannon');
+  assert.equal(classifyWeaponSfx('spearman', UNIT_TYPES.spearman), 'blade');
+  assert.equal(classifyWeaponSfx('halberdier', UNIT_TYPES.halberdier), 'blade');
+  assert.equal(classifyWeaponSfx('cultivation-artifact-wood', { era: 3, range: 3 }), 'qi');
+  assert.equal(classifyWeaponSfx('immortal-lizard', { era: 4, range: 1 }), 'blunt');
+});
+
 check('五类受击材质判定准确（肉体/护甲/木质/土石/水面）', () => {
   assert.equal(classifyImpactSurface({ armor: 0, bio: true }), 'flesh');
   assert.equal(classifyImpactSurface({ armor: 4 }), 'armor');
