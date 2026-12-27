@@ -29584,7 +29584,7 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     assert.equal(maxHpOf(s, u), expected, 'maxHpOf 应先加固定值与成长上限，再乘百分比');
   }
 
-  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）、航母（+10攻/+4甲 r=3）光环在 3 格内真实生效
+  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）、航母（+16攻/+6甲再+15% r=5）光环真实生效
   {
     const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary', 'naval', 'air'] }, 9922);
     s.units = [];
@@ -29596,9 +29596,15 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     const ally = place(s, 'A', 'nv_lcs', 6, 5);
     const allyDef = s.unitTypes['nv_lcs']!;
     const allyStats = effectiveStats(s, ally);
-    // 先加航母固定攻 +10，再乘预警机 +15%
-    assert.equal(allyStats.atk, Math.round((allyDef.atk + 10) * 1.15), '航母 +10 攻与预警机 +15% 攻应协同生效');
-    assert.equal(allyStats.armor, allyDef.armor + 4, '航母 3 格内应加 4 甲');
+    // 先加航母固定攻 +16，再乘预警机 +15%
+    assert.equal(allyStats.atk, Math.round((allyDef.atk + 16) * 1.15), '航母 +16 攻与预警机 +15% 攻应协同生效');
+    const expectedCarrierArmor = allyDef.armor + 6 + Math.round((allyDef.armor + 6) * 0.15);
+    assert.equal(allyStats.armor, expectedCarrierArmor, '航母应加 6 甲再 +15%');
+    // 半径 5 验证：距 2×2 航母右缘 (5,5) 正好 5 格的 (10,5) 同样吃到旗舰光环（脱离预警机 3 格）
+    const farAlly = place(s, 'A', 'nv_lcs', 10, 5);
+    const farStats = effectiveStats(s, farAlly);
+    assert.equal(farStats.atk, allyDef.atk + 16, '航母 5 格处友舰应加 16 攻');
+    assert.equal(farStats.armor, expectedCarrierArmor, '航母 5 格处友舰应加 6 甲再 +15%');
 
     // 敌舰站在电子战机 (3,6) 半径 3 格内
     const foe = place(s, 'B', 'nv_lcs', 6, 6);
