@@ -9,7 +9,7 @@ import type { Expansion, ExternalKind } from '../expansions.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { MarkKindDef } from '../marks.ts';
 import type { TerrainDef } from '../terrain-defs.ts';
-import type { ItemDef, SpaceDef, UnitTypeDef } from '../types.ts';
+import type { GameState, ItemDef, SpaceDef, UnitTypeDef } from '../types.ts';
 import type { UnitAiProfile } from '../expansions.ts';
 import { CONTAINMENT_ID, PLACEHOLDER_STATUS } from './constants.ts';
 import { SUPER_SENSE_ABILITY } from './common/abilities/super-sense.ts';
@@ -201,6 +201,23 @@ export function assembleContainment(
     items: modules.flatMap((m) => m.items ?? []),
     spaces: modules.flatMap((m) => m.spaces ?? []),
   };
+}
+
+/**
+ * 给「还没分到美术」的蜡像 / 雕像补一次随机美术（2026-12-27）。
+ *
+ * 为什么要有它：`onUnitSpawned` 在**建局那一刻**就跑，而美术池是渲染层（或 main 的开局流程）
+ * 才注册的——池空时挑不出美术，`unit:spawned` 的「只触发一次」标记又已经打上了。
+ * 于是：建局后/渲染完成时（或老存档里已经带 `unit:spawned` 的单位）扫一遍，有池就补上。
+ * 幂等：已经有 `wax:artId` / `statue:artId` 的不动。
+ */
+export function backfillContainmentArt(state: GameState): void {
+  for (const u of state.units) {
+    if (u.hp <= 0) continue;
+    const c = (u.custom ?? {}) as Record<string, unknown>;
+    if (u.type === 'wax-effigy' && c['wax:artId'] === undefined) assignWaxArt(state, u, { mode: 'other' });
+    else if (u.type === 'statue' && c['statue:artId'] === undefined) assignStatueArt(state, u);
+  }
 }
 
 export const CONTAINMENT: Expansion = {

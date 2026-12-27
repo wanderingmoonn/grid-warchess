@@ -15,6 +15,8 @@ import { effectiveStats } from '../../../src/core/rules.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { levelById } from '../../../src/core/level.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'], holdWinner: true });
@@ -401,6 +403,29 @@ test('蜡像寻路：按地形步耗走（浅流 2 步），不是按曼哈顿�
   assert.ok(mv.x >= 4 && mv.x <= 5, `沿左岸/浅流边绕，实际 (${mv.x},${mv.y})`);
 });
 
+
+test('关卡摆的蜡像：建局时（onUnitSpawned）就拿到随机美术，不留「蜡」字方块', () => {
+  /*
+   * 2026-12-27 用户报的：关卡模式开局摆的蜡像没有美术（截图里是「蜡」字卡片）。
+   * 根因：`onUnitSpawned` 在建局那一刻跑，但给随机美术用的池子（`registerWaxArtPool`）是渲染层
+   * 懒加载时才注册的 → 挑空 → 没写 `wax:artId`；`unit:spawned` 标记已打上不会重试。
+   * 修法：池子随 `registerContainmentArtPools` 提前注册（main 的开局流程）/ 渲染后 `backfillContainmentArt` 补。
+   * 这条只用 core 侧逻辑：池子注册好之后建局，蜡像就该直接有美术。
+   */
+  const { registerWaxArtPool, waxArtOf } = waxArtMod;
+  registerWaxArtPool(() => ['militia', 'archer', 'knight']);
+  try {
+    const lv = levelById('level:containment-02-wax');
+    const s = createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'] }, 12345, {});
+    const waxes = s.units.filter((u) => u.type === 'wax-effigy');
+    assert.ok(waxes.length > 0, '关里有蜡像');
+    for (const w of waxes) {
+      assert.ok(waxArtOf(w), `蜡像 ${w.id} 建局时就该有美术（wax:artId），实际没有`);
+    }
+  } finally {
+    registerWaxArtPool(null);
+  }
+});
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();

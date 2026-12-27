@@ -192,6 +192,8 @@ import {
   setAngledBoardHover,
 } from './ui/board.ts';
 import { bindBoardKeys } from './ui/board-keys.ts';
+import { registerContainmentArtPools } from './ui/containment/index.ts';
+import { backfillContainmentArt } from './core/containment/index.ts';
 import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
 import { renderBoardList } from './ui/board-list.ts';
 import { bindReplayFileInput } from './ui/replay-file-input.ts';
@@ -2330,6 +2332,8 @@ function render(): void {
   // 路线只演一次：下一次重绘不该再播一遍
   pendingMovePath = null;
   syncMinimap(view);
+  /* 2026-12-27：把还没分到美术的蜡像/雕像补上（建局时池还没好 / 老存档带上来的「蜡」字方块） */
+  if (!replay) backfillContainmentArt(state);
   syncCampaignBriefing();
   syncCurrentMusic(view);
 
@@ -7944,6 +7948,11 @@ function launchMatch(config: MatchConfig, seed: number, lesson?: LessonCheckpoin
   const replacing = matchTouched;
   suspendSaves(false);
   sideDrawer.collapseDrawer();
+  /* 2026-12-27：建局前先把收容美术池注册好——关卡摆的雕像/蜡像在 `onUnitSpawned` 那一刻就要
+   * 随机挑美术；以前池子要等渲染才注册，建局时挑空 → 永远没美术（「蜡」字方块）。 */
+  if ((config.expansionIds ?? []).includes('containment') || config.level?.expansions?.require?.includes('containment')) {
+    try { registerContainmentArtPools(); } catch { /* 美术加载失败不该挡住开局 */ }
+  }
   replaceMatchState(lesson?.state ?? createMatch(config, seed, loadCustomUnits()));
   /*
    * **开新局就清掉"剧情卡看过了"的记录**（2026-12-06）。

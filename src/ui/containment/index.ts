@@ -8,6 +8,10 @@
  */
 import type { AngledUnitPainter } from '../angled-units.ts';
 import { registerAnimatedUnitArt, registerAngledUnitArt } from '../angled-units.ts';
+import * as angledUnits from '../angled-units.ts';
+import { registerStatueArtPool, registerHasUnitArt } from '../../core/containment/statue/art.ts';
+import { registerWaxArtPool, registerHasWaxUnitArt } from '../../core/containment/wax/art.ts';
+import { activeExpansions } from '../../core/expansions.ts';
 import { paintHorrorElder } from './elder.ts';
 import { paintImmortalLizard } from './lizard.ts';
 import { paintChickenEgg, paintChickenHuman } from './chicken.ts';
@@ -77,9 +81,41 @@ export function wrapContainmentPainter(
 
 let registered = false;
 
+/**
+ * 把雕像 / 蜡像「随机美术池」的注册并进来（2026-12-27 用户：单位"在生成时"要能挑到美术）。
+ *
+ * 以前这两份池子是在 `board.ts` 的 `ensureExpansionArtForState`（懒加载、**渲染时**才跑）里注册的；
+ * 而关卡摆兵的单位在**建局那一刻**的 `onUnitSpawned` 就去 `assignWaxArt/assignStatueArt` 了——
+ * 那时池子还是空的，随机挑不出来，`unit:spawned` 那个"只触发一次"的标记又已经被打上，
+ * 于是关卡里摆的蜡像/雕像永远没有美术（用户截图那张「蜡」字方块）。
+ *
+ * 所以：**谁建收容的美术，谁就把池子也注册好**——这个函数在建局之前（棋盘第一次渲染）就会跑，
+ * 调用点提前到 `main.ts` 的开局流程里（见 `registerContainmentArtPools`），不依赖渲染先后。
+ */
+export function registerContainmentArtPools(): void {
+  const { listAngledUnitArtIds, hasAnimatedArt, hasAngledUnitArt } = angledUnits;
+  registerHasUnitArt((artId) => hasAngledUnitArt(artId));
+  registerHasWaxUnitArt((artId) => hasAngledUnitArt(artId));
+  const makePool = (state: { unitTypes: Record<string, unknown>; config: { expansionIds?: string[] } }) => {
+    const openUnitIds = new Set<string>();
+    for (const e of activeExpansions(state as never)) for (const u of e.units ?? []) openUnitIds.add(u.id);
+    const out: string[] = [];
+    for (const id of listAngledUnitArtIds()) {
+      if (hasAnimatedArt(id)) continue;
+      const def = state.unitTypes[id] as { category?: string } | undefined;
+      if (!def || !openUnitIds.has(id) || def.category === 'building') continue;
+      out.push(id);
+    }
+    return out;
+  };
+  registerStatueArtPool(makePool as never);
+  registerWaxArtPool(makePool as never);
+}
+
 export function registerContainmentArt(): void {
   if (registered) return;
   registered = true;
+  registerContainmentArtPools();
   for (const [id, spec] of Object.entries(ELDER_SPECS)) {
     const painter = wrapContainmentPainter(spec.paint);
     const meta = {
