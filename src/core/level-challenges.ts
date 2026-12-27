@@ -122,8 +122,16 @@ export interface LevelChallengeModifier {
 
 /** 困难模式通关时的星级判定条件 */
 export type LevelChallengeCheck =
-  /** 在第 `max` 次行动内取得胜利（`state.turn <= max`） */
-  | { kind: 'maxTurns'; max: number }
+  /**
+   * 在第 `max` **轮**内取得胜利（`state.round <= max`）。
+   *
+   * 2026-12-27 晚用户：原来这个叫 `maxTurns`，判的是 `state.turn`（行动序号，
+   * 两人局里一轮涨两下），卡面和文案却写"第 N 回合"，对不上顶栏的轮数。
+   * 现在按轮判（`state.round`：双方各行动一次算一轮）；字段名也改成 `maxRounds`。
+   * 老地图上的旧写法 `maxTurns` 仍然认（`evaluateChallenges` 里两个都读），
+   * 但新写的挑战一律用 `maxRounds`。
+   */
+  | { kind: 'maxRounds'; max: number }
   /** 我方阵亡非建筑单位不超过 `max` 个（`0` 即零损通关） */
   | { kind: 'maxLosses'; max: number }
   /** 我方城池全程未失守（没有被攻破/变废墟） */
@@ -232,13 +240,24 @@ function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
 }
 
 /**
- * 限时挑战的说明。计数与 state.turn 一致（移动、生产或射击不另计）——
- * 2026-12-27 用户：括号里那句"双方轮流计数，移动和攻击不另计"是常识，不写出来。
+ * 当前是第几轮（`state.round`：双方各行动一次算一轮）。
+ * 老存档没记 `round` 时按行动序号和席位数反推（和 `updateTopbar` 的兜底一致）。
+ */
+function roundOf(state: Pick<GameState, 'round' | 'turn' | 'seats'>): number {
+  if (state.round && state.round > 0) return state.round;
+  const seats = typeof state.seats === 'number' && state.seats > 0 ? state.seats : 2;
+  return Math.max(1, Math.ceil(state.turn / seats));
+}
+
+/**
+ * 限时挑战的说明。按**轮**计数（`state.round`：双方各行动一次算一轮，移动、生产或射击不另计）——
+ * 2026-12-27 早用户：括号里那句"双方轮流计数，移动和攻击不另计"是常识，不写出来；
+ * 2026-12-27 晚用户：原来判的是 `state.turn`（行动序号），一轮涨两下，是错的，改成判轮。
  */
 export function winByTurn(max: number, objective = '取胜'): Pick<LevelChallenge, 'desc' | 'check'> {
   return {
     desc: `最迟在第 ${max} 回合${objective}`,
-    check: { kind: 'maxTurns', max },
+    check: { kind: 'maxRounds', max },
   };
 }
 
@@ -697,13 +716,23 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       };
     }
 
-    if (check.kind === 'maxTurns') {
-      const ok = state.turn <= check.max;
+    /*
+     * 限时挑战：按**轮**判（2026-12-27 晚用户）。
+     * 读 `state.round`（双方各行动一次算一轮），老档没记轮号就按行动序号反推。
+     * 字段从 `maxTurns` 改名成 `maxRounds`；旧快照/旧存档里残留的 `maxTurns` 一并认
+     * （运行时按字符串查，不走类型联合）。
+     */
+    const legacy = check as unknown as { kind?: string; max?: number };
+    const roundLimit =
+      check.kind === 'maxRounds' ? check.max : legacy.kind === 'maxTurns' && typeof legacy.max === 'number' ? legacy.max : null;
+    if (roundLimit !== null) {
+      const round = roundOf(state);
+      const ok = round <= roundLimit;
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
-      const progressText = ok ? `总回合 ${state.turn}/${check.max}` : `已超时 ${state.turn}/${check.max}`;
+      const progressText = ok ? `总回合 ${round}/${roundLimit}` : `已超时 ${round}/${roundLimit}`;
       return {
         id: c.id, title: c.title, desc: c.desc, status, progressText,
-        meter: { label: '总回合', value: state.turn, goal: check.max },
+        meter: { label: '总回合', value: round, goal: roundLimit },
       };
     }
 

@@ -444,7 +444,7 @@ import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.t
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { LEVEL_TERRAINS, levelById, sideLevels, validateLevel } from '../src/core/level.ts';
 import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
-import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges } from '../src/core/level-challenges.ts';
+import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges, winByTurn } from '../src/core/level-challenges.ts';
 import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
 import { lintLevel } from '../src/core/level-lint.ts';
 import { evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, musouKillReward } from '../src/core/musou/rules.ts';
@@ -23602,8 +23602,9 @@ test('潮破石门按时通航，困难从两翼夹击，贴城才越线，读�
   const late = nextMusouWave(nextMusouWave(nextMusouWave(reloaded, 25, 8), 33, 9), 39, 5);
   assert.equal(evaluateChallenges(late, 'A')[0]!.status, 'fail');
   const win = musouEndTurn({ ...late, units: late.units.filter((u) => u.owner === 'A') });
-  assert.deepEqual(earnedChallengeIds({ ...win, turn: 47 }, 'A'), ['harbor-fast', 'harbor-pincer']);
-  assert.deepEqual(earnedChallengeIds({ ...win, turn: 48 }, 'A'), ['harbor-pincer']);
+  /* 限时按轮判（2026-12-27）：47 轮内算数，48 轮就超时 */
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 94, round: 47 }, 'A'), ['harbor-fast', 'harbor-pincer']);
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 96, round: 48 }, 'A'), ['harbor-pincer']);
 });
 
 test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、读档等第五回合免费破壳', () => {
@@ -24073,7 +24074,8 @@ test('大漠擒王困难须击毁两辆指挥坦克，限时和双将满级分�
   }
   assert.equal(musouEnemies(s).length, 7);
   assert.equal(earnedChallengeIds(s, 'A').length, 3);
-  assert.deepEqual(earnedChallengeIds({ ...s, turn: 44 }, 'A'), ['desert-duo', 'desert-kings']);
+  /* 限时按轮判（2026-12-27）：44 轮就超时 */
+  assert.deepEqual(earnedChallengeIds({ ...s, turn: 88, round: 44 }, 'A'), ['desert-duo', 'desert-kings']);
   const lone = { ...s, units: s.units.filter((u) => u.id !== own[1]!.id) };
   assert.deepEqual(earnedChallengeIds(lone, 'A'), ['desert-hunt', 'desert-kings']);
 });
@@ -24269,16 +24271,16 @@ test('困难项的形状：限时挑战必须有 max 步数；精锐敌军改血
   /*
    * 2026-12-15 改：原来把「两座城 35 步 / 两张嘴 60 步」「+25% 血」写死成字面量，
    * 一调难度就红。这里只验**规则**：
-   *   · 写了 `maxTurns` 的挑战，`max` 必须是个正数；
+   *   · 写了限时（`maxRounds`，旧名 `maxTurns` 也认）的挑战，`max` 必须是个正数；
    *   · 「精锐敌军」这类挑战：加血量但不禁止升级（禁升是另一条挑战的事）；
    *   · 旧的「铁壁强敌」标题不该再出现（已经改名）。
    */
   for (const id of ['level:main-ch2-duel', 'level:main-ch3-two-cities']) {
     const lv = levelById(id)!;
-    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxTurns');
+    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxRounds' || (c.check as { kind?: string }).kind === 'maxTurns');
     assert.ok(fast, `${id} 该有一条限时挑战`);
-    const check = fast!.check as { kind: 'maxTurns'; max: number };
-    assert.equal(check.kind, 'maxTurns', `${id} 限时挑战的 check 类型`);
+    const check = fast!.check as { kind: string; max: number };
+    assert.ok(check.kind === 'maxRounds' || check.kind === 'maxTurns', `${id} 限时挑战的 check 类型：${check.kind}`);
     assert.ok(check.max > 0, `${id} 限时挑战的 max 该是正数，实际 ${check.max}`);
   }
 
@@ -28069,21 +28071,43 @@ test('战报卡上的回合数按轮算，不按行动序号算', () => {
   assert.ok(text.includes(`第 ${s.round} 轮定局`), `定局那条也按轮写，实际：${text}`);
 });
 
-test('收容第 1 关困难三星：7 轮速战、零损通关、多一尊雕像（词条名不剧透）', () => {
+test('限时挑战按轮判：行动次数翻倍（一轮走两次）但轮数没超，限时那一项仍算达成', () => {
+  /*
+   * 2026-12-27 晚用户：限时挑战原来判 `state.turn`（行动序号，两人局里一轮涨两下），
+   * 卡面却写"第 N 回合"——对不上顶栏的轮数，所以改成判 `state.round`。
+   * 这里用 `winByTurn` 造一条 10 轮的挑战，构造两份状态：
+   *   · turn=20 / round=10 → 没超 10 轮，达成；
+   *   · turn=22 / round=11 → 超了 1 轮，不达成。
+   */
+  const level = {
+    ...levelById('level:main-ford')!,
+    challenges: [{ id: 'x-fast', title: '速战速决', ...winByTurn(10) }],
+  };
+  const cfg = { ...DEFAULT_CONFIG, level, levelChallenges: ['x-fast'] };
+  const at = (turn: number, round: number) => {
+    const s = createMatch(cfg, 3);
+    return { ...s, winner: 'A' as const, turn, round };
+  };
+  assert.ok(earnedChallengeIds(at(20, 10), 'A').includes('x-fast'), '第 10 轮赢 → 达成（即便行动序号已经 20）');
+  assert.ok(!earnedChallengeIds(at(22, 11), 'A').includes('x-fast'), '第 11 轮赢 → 超时');
+  assert.equal(evaluateChallenges(at(20, 10), 'A')[0]!.progressText, '总回合 10/10');
+});
+
+test('收容第 1 关困难三星：10 轮速战、零损通关、多一尊雕像（词条名不剧透）', () => {
   const lv = levelById('level:containment-01-evac')!;
   const chals = resolveLevelChallenges(lv);
   assert.equal(chals.length, 3, '容-1 有 3 颗困难星');
   assert.ok(chals.some((c) => c.title === '速战速决'), '有速战速决');
-  assert.ok(chals.find((c) => c.title === '速战速决')!.check?.kind === 'maxTurns', '速战速决按轮数限时');
-  assert.equal((chals.find((c) => c.title === '速战速决')!.check as { max: number }).max, 7, '7 轮');
+  assert.equal(chals.find((c) => c.title === '速战速决')!.check?.kind, 'maxRounds', '速战速决按轮数限时');
+  assert.equal((chals.find((c) => c.title === '速战速决')!.check as { max: number }).max, 10, '10 轮');
   assert.ok(chals.some((c) => c.check?.kind === 'maxLosses' && c.check.max === 0), '零损通关');
   const extra = chals.find((c) => c.modifier?.extraEnemyUnits?.length);
   assert.ok(extra, '有一项加雕像');
   const spot = extra!.modifier!.extraEnemyUnits![0]!;
   assert.equal(spot.type, 'statue', '多的是雕像');
-  // 这片地图里 '^' 是高原（高 2）：多出来的雕像要站在高原东侧，原雕像看不见它
+  // 多出来的雕像要落在一格能站的地形上（不是水/河/城）
   const row = lv.map.rows[spot.y]!;
-  assert.equal(row[spot.x - 1], '^', `新雕像应该在高原紧东侧（左侧是 ^），实际左边是 ${row[spot.x - 1]}`);
+  assert.ok('.h^f'.includes(row[spot.x]!), `新雕像那格要能站，实际是 ${row[spot.x]}`);
   // 建局：勾上那项后场上真的多了一尊
   const base = createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'] }, 1);
   const boosted = createMatch(

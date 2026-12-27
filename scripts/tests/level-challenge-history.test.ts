@@ -55,7 +55,7 @@ export function run() {
       assert.deepEqual(activeChallengesOf(enabled).map(c => c.id), all.map(c => c.id));
       for (const c of all) {
         const context = level.name + ' / ' + c.id;
-        if (c.check?.kind === 'maxTurns') assert.ok(c.check.max >= earliestVictory(level), context);
+        if (c.check?.kind === 'maxRounds') assert.ok(c.check.max >= earliestVictory(level), context);
         if (!c.check || c.check.kind === 'clearWithModifier') {
           assert.ok(Object.keys(c.modifier ?? {}).length ||
             level.events?.some(e => JSON.stringify(e).includes(JSON.stringify(c.id))), context);

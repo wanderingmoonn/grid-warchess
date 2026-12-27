@@ -14586,12 +14586,13 @@ check('困难顶栏只展示勾选项，显示限时、本回合击杀与最高�
   assert.match(track.textContent ?? '', /✓ 横扫千军.*本回合 0\/2 杀最高 2/);
   assert.match(detail.textContent ?? '', /已达标，待胜利/);
   const main = levelById(CHAPTERS.find((ch) => ch.id === 'main')!.nodes[0]!.levelId)!;
-  const fast = main.challenges!.find((c) => c.check?.kind === 'maxTurns')!;
+  const fast = main.challenges!.find((c) => c.check?.kind === 'maxRounds')!;
   const other = createMatch({ ...DEFAULT_CONFIG, level: main, levelChallenges: [fast.id] }, 1);
   updateTopbar(top, { ...status, ...levelGoalDisplay(other) });
   assert.equal(track.querySelectorAll('.challenge-item').length, 1);
   assert.ok(detail.textContent?.includes(fast.desc) && !detail.textContent.includes('横扫千军'));
-  updateTopbar(top, { ...status, ...levelGoalDisplay({ ...other, turn: 11 }) });
+  /* 限时按轮判（2026-12-27）：turn=22 → 第 11 轮，超过 10 轮的限时 → 失败 */
+  updateTopbar(top, { ...status, ...levelGoalDisplay({ ...other, turn: 22, round: 11 }) });
   assert.match(track.querySelector('.is-failed')?.textContent ?? '', /回合 11\/10/);
   updateTopbar(top, { ...status, ...levelGoalDisplay(createMatch(DEFAULT_CONFIG, 1)) });
   assert.equal(track.hidden, true);

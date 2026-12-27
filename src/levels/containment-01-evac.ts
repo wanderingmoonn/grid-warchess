@@ -50,7 +50,7 @@ export const containment01Evac: LevelDef = {
   id: 'level:containment-01-evac',
   version: 1,
   name: '撤离',
-  brief: '横穿地图。把牧民送到最东一列。中间的雕像会盯着你们——用它看不见的地方走。',
+  brief: '横穿地图。把牧民送到最东一列。不要丢失雕像的视野。',
   map: {
     id: 'levelmap:containment-01-evac',
     name: '撤离',
@@ -91,7 +91,7 @@ export const containment01Evac: LevelDef = {
     {
       id: 'evac-fast',
       title: '速战速决',
-      ...winByTurn(7, '把牧民送进撤离区'),
+      ...winByTurn(10, '把牧民送进撤离区'),
     },
     {
       id: 'evac-zero-loss',
@@ -100,17 +100,12 @@ export const containment01Evac: LevelDef = {
       check: { kind: 'maxLosses', max: 0 },
     },
     {
-      /*
-       * 2026-12-27 用户：困难词条不要写成"山后藏像"——那是明牌剧透。
-       * 名字只说要变难（"敌情不明"：敌人比看上去多），具体怎么变、藏在哪，
-       * 玩家进了局自己看（第二尊雕像放在高原 (14,4) 东侧 (15,4)）。
-       */
       id: 'evac-second-statue',
       title: '敌情不明',
       desc: '敌人比看上去多',
       modifier: {
         extraEnemyUnits: [
-          { type: 'statue', x: 15, y: 4, aiProfile: 'statue-stalk', aiAutonomy: 1 },
+          { type: 'statue', x: 12, y: 0, aiProfile: 'statue-stalk', aiAutonomy: 1 },
         ],
       },
       check: { kind: 'clearWithModifier' },
