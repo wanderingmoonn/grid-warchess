@@ -368,6 +368,40 @@
   line-height: 1.5;
 }
 
+.setup-preset .setup-rival {
+  white-space: nowrap;
+}
+
+.setup-preset .setup-decision {
+  text-wrap: balance;
+  flex: 1;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.battle-opponent .field-label .field-hint {
+  color: var(--text-2);
+}
+
+@media (max-width: 560px) {
+  .battle-opponent .chip-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .battle-opponent .chip {
+    min-height: 36px;
+    padding-inline: 3px;
+    font-size: var(--fs-sm);
+    white-space: normal;
+  }
+
+  .battle-opponent .is-brain {
+    grid-column: 1 / -1;
+  }
+}
+
 .setup-presets > p {
   margin: 10px 0 0;
 }

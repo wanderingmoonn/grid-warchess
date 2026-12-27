@@ -19,8 +19,11 @@
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
 import { captureInstruction, FIRST_CAPTURE } from '../core/level-objective.ts';
-import { earthW, earthH } from '../core/query.ts';
-import { incomeOf, movePower, reachableTiles, unitsOf } from '../core/rules.ts';
+import { earthW } from '../core/query.ts';
+import { gridLabel } from '../core/grid-label.ts';
+import {
+  canMove, cityCaptureProblem, distToCity, incomeOf, movePower, reachableTiles, rebuildCost, siegeTargets, unitsOf,
+} from '../core/rules.ts';
 import { CROSSING_HILL } from '../core/tutorial-crossing.ts';
 import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
 import { BUILD_SITE } from '../core/tutorial-build.ts';
@@ -121,7 +124,7 @@ interface Step {
   /** 要高亮的格子 */
   mark?: (c: Ctx) => Array<{ x: number; y: number }>;
   /** 要高亮的面板元素（CSS 选择器） */
-  markSel?: string;
+  markSel?: string | ((c: Ctx) => string | undefined);
   /**
    * 把**整座敌城**框起来（画在城市自己那个 `.city-block` 上）。
    *
@@ -161,28 +164,69 @@ const foeCity = (s: GameState) => s.cities.find((c) => (c.originOwner ?? c.forme
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
 
 /** 敌城四邻：走到这些格子上才能攻城 */
-function cityRing(s: GameState): Array<{ x: number; y: number }> {
-  const c = foeCity(s);
-  if (!c) return [];
-  const out: Array<{ x: number; y: number }> = [];
-  for (let y = c.y - 1; y <= c.y + c.size; y++) {
-    for (let x = c.x - 1; x <= c.x + c.size; x++) {
-      const inside = x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size;
-      if (inside) continue;
-      if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
-      out.push({ x, y });
-    }
-  }
-  return out;
+interface Instruction {
+  text: string;
+  tiles: Array<{ x: number; y: number }>;
+  button?: string;
 }
 
-/**
- * 这一步允许走的落点：**走完之后能贴着那个农民**的格子。
- *
- * 为什么只放这些：教程的第三步是"走过去"，第四步是"打他"。如果允许朝任意方向走，
- * 玩家很可能走反，然后第四步永远够不着——而教程又不会倒退，只能卡在那里。
- * 与其在文案里写"请往右上走"，不如直接不给别的格子点。
- */
+/** 同一条提示决定棋盘圈和按钮。按当前盘面重算，兼容旧断点、提前行动和其他招募选择。 */
+function firstAssault({ state: s, selectedId }: Ctx): Instruction {
+  const city = foeCity(s);
+  if (!city || s.current !== ME || s.winner) return { text: captureInstruction(s), tiles: [] };
+  const label = (p: { x: number; y: number }) => gridLabel(p.x, p.y);
+  const army = unitsOf(s, ME);
+  const name = (u: typeof army[number]) =>
+    label(u) + ' 的' + (u.type === MY_TYPE && army.length > 1 ?
+      (u.bornTurn ? '新兵' : '老兵') : s.unitTypes[u.type]!.name);
+  const order = [...army].sort((a, b) => Number(b.id === selectedId) - Number(a.id === selectedId));
+  if (city.ruined) {
+    const inside = order.find(u => distToCity(u, city) === 0 && !cityCaptureProblem(s, u, city));
+    if (inside) {
+      const gap = rebuildCost(city, s.config.freeRebuild) - s.players[ME].gold;
+      if (gap > 0) return {
+        text: '已进城。重建还差 ' + gap + ' 金，结束回合等收入，先别花钱。',
+        tiles: [inside], button: '[data-act="end-turn"]',
+      };
+      return {
+        text: inside.id === selectedId ? '已进城。点「重建」，把城占下来。' : captureInstruction(s),
+        tiles: [inside], button: '[data-act="rebuild-city"]',
+      };
+    }
+  } else {
+    const gun = order.find(u => siegeTargets(s, u).some(c => c.id === city.id));
+    if (gun) return {
+      text: (gun.id === selectedId ? '' : '选中 ' + name(gun) + '，') + '点红框里的城墙，确认攻城。城破后还要入城重建。',
+      tiles: gun.id === selectedId ? [] : [gun],
+    };
+  }
+
+  let advance: Instruction | undefined;
+  let best = Infinity;
+  for (const u of order) {
+    if (!canMove(u) || (city.ruined && cityCaptureProblem(s, u, city))) continue;
+    for (const i of reachableTiles(s, u).keys()) {
+      const at = { x: i % earthW(s), y: Math.floor(i / earthW(s)) };
+      const gap = distToCity(at, city);
+      const tiles = [u.id === selectedId ? at : u];
+      const walk = (u.id === selectedId ? '' : '选中 ' + name(u) + '，') + '走到 ' + label(at);
+      if (city.ruined && gap === 0) return { text: walk + ' 入城，再点「重建」。', tiles };
+      if (!city.ruined && siegeTargets(s, { ...u, ...at, moved: true }).some(c => c.id === city.id)) {
+        return { text: walk + '，再点城墙攻城。留一支兵进城重建。', tiles };
+      }
+      if (gap < best && gap < distToCity(u, city)) {
+        best = gap;
+        advance = { text: walk + '，靠近' + (city.ruined ? '城址。' : '敌城。'), tiles };
+      }
+    }
+  }
+  return advance ?? {
+    text: city.ruined ? '城墙已破。结束回合，下轮派陆军进入废墟重建。' :
+      '城墙还剩 ' + city.hp + ' 点耐久。结束回合，下轮继续攻城，留一支兵入城。',
+    tiles: [], button: '[data-act="end-turn"]',
+  };
+}
+
 function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
   const u = myUnit(s);
   const b = bait(s);
@@ -360,17 +404,10 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'siege',
     title: c => foeCity(c.state)?.ruined ? '占领城址' : '攻破敌城',
-    body: c => foeCity(c.state)?.ruined ? captureInstruction(c.state) :
-      '让民兵走到敌城旁边，点城墙。出现预览时点「确认攻城」。每轮可再攻一次，破城后还要入城重建。',
+    body: c => firstAssault(c).text,
+    mark: c => firstAssault(c).tiles,
+    markSel: c => firstAssault(c).button,
     markCity: true,
-    mark: (c) => {
-      const f = foeCity(c.state);
-      const u = myUnit(c.state);
-      if (!f || !u) return [];
-      // 已经贴着城了：只要那个红框（点城就是攻城）；没贴到才给"该往哪站"
-      const near = Math.abs(u.x - f.x) <= f.size && Math.abs(u.y - f.y) <= f.size;
-      return near ? [] : cityRing(c.state);
-    },
     done: (c) => c.state.winner === ME,
   },
   {
@@ -973,14 +1010,16 @@ export function tutorialSnapshot(state: GameState, _tile: { x: number; y: number
 }
 
 /** 这一步要圈的格子 / 要框的城，直接交给棋盘渲染（见 BoardUi.tutorialTiles） */
-export function tutorialMarks(state: GameState): {
+export function tutorialMarks(state: GameState, selectedId: string | null = null): {
   tiles: number[];
   cityId: string | null;
   ownCityId: string | null;
 } {
   const step = steps[stepIndex];
   if (!active || !step) return { tiles: [], cityId: null, ownCityId: null };
-  const tiles = (step.mark?.({ state, selectedId: null, tile: null }) ?? []).map((p) => p.y * earthW(state) + p.x);
+  const ctx = { state, selectedId, tile: null };
+  const points = step.mark?.(ctx) ?? [];
+  const tiles = points.map((p) => p.y * earthW(state) + p.x);
   const cityId = step.markCity ? (foeCity(state)?.id ?? null) : null;
   const ownCityId = step.markOwnCity ? (ownCity(state)?.id ?? null) : null;
   return { tiles, cityId, ownCityId };
@@ -1320,7 +1359,9 @@ function paint(
    */
   for (const el of marked) el.classList.remove('tut-ring');
   marked = [];
-  const selEl = step.markSel ? doc.querySelector<HTMLElement>(step.markSel) : null;
+  const ctx = { state, selectedId, tile };
+  const selector = typeof step.markSel === 'function' ? step.markSel(ctx) : step.markSel;
+  const selEl = selector ? doc.querySelector<HTMLElement>(selector) : null;
   if (selEl) { selEl.classList.add('tut-ring'); marked.push(selEl); }
 
   const failed = state.winner === 'B';
@@ -1341,12 +1382,14 @@ function paint(
     ? step.title({ state, selectedId, tile }) : step.title;
   card.querySelector('.tut-title')!.textContent = failed && no !== undefined && no !== 1
     ? FAIL_TITLES[no as TutorialLesson] ?? '失败了' : stepTitle;
-  let body = step.body({ state, selectedId, tile });
+  let body = step.body(ctx);
   if (lesson === 1 && (doc.defaultView?.innerWidth ?? 1024) <= 920) {
     if (step.key === 'upgrade') body = '点己方城市，点「展开详情」，再点「升级到铁器时代」。';
     if (step.key === 'recruit') body = '在城市详情里向上滑动，找到「生产」，点「民兵」。';
-    if (step.key === 'siege' && foeCity(state)?.ruined && doc.querySelector('[data-act="rebuild-city"]'))
-      body = '选中废墟里的驻军，点「展开详情」，再点「重建」。';
+    if (step.key === 'siege' && selector === '[data-act="rebuild-city"]' && selEl &&
+        doc.querySelector('.side-drawer[data-expanded="false"]')) {
+      body = '已进城。点「展开详情」，再点「重建」。';
+    }
   }
   card.querySelector('.tut-body')!.textContent = override ?? body;
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;

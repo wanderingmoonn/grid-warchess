@@ -1945,7 +1945,7 @@ function tutorialMarksOf(): {
   tutorialCityId: string | null;
   tutorialOwnCityId: string | null;
 } {
-  const m = tutorial.tutorialMarks(state);
+  const m = tutorial.tutorialMarks(state, selectedUnitId());
   return { tutorialTiles: m.tiles, tutorialCityId: m.cityId, tutorialOwnCityId: m.ownCityId };
 }
 
@@ -2583,6 +2583,8 @@ function render(): void {
      * 用 setTimeout 而不是直接递归，是为了不把 render 套进 render 里。
      */
     if (tutorial.tutorialOn() && tutorial.tutorialStep() !== before) {
+      // 手机展开详情才能重建。只在结课翻页时收一次，给下一关按钮腾出位置。
+      if (state.winner && tutorial.tutorialLesson()) sideDrawer.collapseDrawer();
       setTimeout(() => { if (tutorial.tutorialOn()) render(); }, 0);
     }
   }
@@ -7434,6 +7436,9 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   const cleared = clearedSet(readProgress(localStorage));
   const next = school?.nodes.find(n => !cleared.has(n.id));
   const learned = tutorialSeen() || !!school?.nodes.some(n => cleared.has(n.id));
+  const firstVisit = !learned && !saved && !cleared.size;
+  // 看过教学与开过战役是两回事。只打过教学的玩家，第一盘仍给单人入口。
+  const firstBattle = !room && !saved && !bootSave && [...cleared].every(id => school?.nodes.some(n => n.id === id));
   const canResumeLesson = lesson && school?.nodes.some(n => n.levelId === lesson.state.config.level?.id);
   if (tutorial.tutorialOn()) tutorial.tutorialExit();
   let preview: TitleOptions['preview'];
@@ -7459,14 +7464,17 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     },
     hasSave: Boolean(saved || room),
     preview,
-    firstVisit: !learned && !saved && !cleared.size,
+    firstVisit,
     continueLabel: saved ? `${saved.config.level?.name ?? campaignRuleName(saved.config) ?? '战役'} · ${campaignTime(saved) ?? `第 ${saved.round ?? saved.turn} 轮`}` : undefined,
     continueLesson: learned && Boolean(canResumeLesson || next),
     expeditionInProgress: !!readRogueProgress()?.run,
     version: BUILD_VERSION,
     saveVersion: CURRENT_VERSION,
     saveSlots: openSaveSlots,
-    onNew: newGameFlow,
+    onNew: () => newGameFlow(undefined, undefined, {
+      initial: saved?.config,
+      recommendSolo: firstBattle,
+    }),
     onRogue: () => newGameFlow('expedition'),
     onPickLesson: showTutorialPicker,
     onTutorial: () => {
@@ -7536,15 +7544,17 @@ function openUnitEditorFlow(): void {
  * @param tab 打开时停在哪一页。不传＝战役页（原来就是这样）。
  *   「回路线图」传 `'levels'` 直接落到关卡页。
  */
-function newGameFlow(tab?: 'battle' | 'levels' | 'editor' | 'expedition', chapter?: string): void {
+type TitleOpening = { initial?: GameState['config']; recommendSolo?: boolean };
+
+function newGameFlow(tab?: 'battle' | 'levels' | 'editor' | 'expedition', chapter?: string, title?: TitleOpening): void {
   if (openingSetupPanel) return;
   if (setupPanel) {
-    startSetupPanel(setupPanel, tab, chapter);
+    startSetupPanel(setupPanel, tab, chapter, title);
     return;
   }
   openingSetupPanel = true;
   void loadSetupPanel().then((openSetupPanel) => {
-    if (!pageSignal.aborted) startSetupPanel(openSetupPanel, tab, chapter);
+    if (!pageSignal.aborted) startSetupPanel(openSetupPanel, tab, chapter, title);
   }).catch(() => {
     if (!pageSignal.aborted) toast('开局面板加载失败，请重试');
   }).finally(() => {
@@ -7556,9 +7566,11 @@ function startSetupPanel(
   openSetupPanel: OpenSetupPanel,
   tab?: 'battle' | 'levels' | 'editor' | 'expedition',
   chapter?: string,
+  title?: TitleOpening,
 ): void {
   const draft: { selected?: Set<string> } = {};
-  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
+  void openSetupPanel(room ? DEFAULT_CONFIG : title?.initial ?? state.config, randomSeed(), {
+    recommendSolo: title?.recommendSolo,
     ...(tab ? { tab } : {}),
     ...(chapter ? { chapter } : {}),
     mountExpeditionPacks(host) {

@@ -28,6 +28,7 @@ import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, t
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { openingObjective } from './level-objective.ts';
+import { prepareFirstLessonWall } from './tutorial-basics.ts';
 import { earthTiles } from './query.ts';
 import { supportsCampaignV2 } from './campaign-economy.ts';
 import { placeCampaignMines } from './campaign-mines.ts';
@@ -181,6 +182,22 @@ const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = {
 export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = {
   A: '红方', B: '蓝方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
 };
+
+/**
+ * 哪些席位交给电脑。三层优先级，写死顺序：
+ *   1. 关卡规定的（这一关的设计）；
+ *   2. 面板给的 `config.aiSeats`；
+ *   3. 都没有 → 按老的两个布尔推导（两家局的老存档走这条）。
+ *
+ * 三个字段的关系见 `MatchConfig.aiSeats`。注意 `[]` 是**有含义**的（全是真人），
+ * 所以判"有没有设置过"用的是 `!== undefined`，不是长度。
+ */
+export function configuredAiSeats(config: MatchConfig, level: MatchConfig['level'] | null = config.level): PlayerId[] {
+  const seats = PLAYER_ORDER.slice(0, level?.seats?.count ?? config.playerCount ?? 2);
+  const declared = level?.seats?.ai ?? config.aiSeats;
+  if (declared !== undefined) return seats.filter(p => declared.includes(p));
+  return seats.filter(p => (p === 'A' && config.aiAlly === true) || (p === 'B' && config.aiOpponent === true));
+}
 
 /** 就地把旧默认名换成新默认名；返回是否动过（调用方据此决定要不要回存） */
 export function normalizePlayerNames(s: GameState): boolean {
@@ -347,23 +364,7 @@ export function createMatch(
   const draftMode = twoSeats && config.draftMode === true;
   /** 这一局坐人的席位，按行动顺序 */
   const seatList = PLAYER_ORDER.slice(0, playerCount) as PlayerId[];
-  /**
-   * 哪些席位交给电脑。三层优先级，写死顺序：
-   *   1. 关卡规定的（这一关的设计）；
-   *   2. 面板给的 `config.aiSeats`；
-   *   3. 都没有 → 按老的两个布尔推导（两家局的老存档走这条）。
-   *
-   * 三个字段的关系见 `MatchConfig.aiSeats`。注意 `[]` 是**有含义**的（全是真人），
-   * 所以判"有没有设置过"用的是 `!== undefined`，不是长度。
-   */
-  const aiSeatList: PlayerId[] = (() => {
-    const declared = level?.seats?.ai ?? config.aiSeats;
-    if (declared !== undefined) return seatList.filter((p) => declared.includes(p));
-    const legacy: PlayerId[] = [];
-    if (config.aiAlly === true) legacy.push('A');
-    if (config.aiOpponent === true) legacy.push('B');
-    return legacy.filter((p) => seatList.includes(p));
-  })();
+  const aiSeatList = configuredAiSeats(config, level);
   /*
    * 老的两个布尔继续写进 config，值由 `aiSeatList` 反算。
    *
@@ -696,6 +697,7 @@ export function createMatch(
     /* 没城的席位 layoutCities 就是空数组（2026-12-18 第 3 步：删了 cityless 字段） */
     for (const c of layoutCities[p]) placeCity(p, c);
   }
+  prepareFirstLessonWall(level, cities);
 
   // ---- 单位 ----
   const units: Unit[] = [];

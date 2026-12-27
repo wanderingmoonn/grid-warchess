@@ -4646,14 +4646,19 @@ check('开局面板有"数据收集"开关，默认开', () => {
   assert.ok(box.closest('.expansion-item')?.classList.contains('on'), '勾上之后卡片要跟着高亮');
 });
 
-await checkAsync('战役页：推荐开局在前，数据记录收进高级设置并记住选择', async () => {
-  const blocks = [...doc.querySelectorAll('.modal-body > section')];
-  assert.ok(
-    blocks[0]?.querySelector('[data-preset="learn"]'),
-    '第一块应当提供可直接应用的推荐开局',
-  );
-  assert.ok(blocks[1]?.querySelector('[data-rebuild-mode]'));
-  assert.ok(blocks[2]?.querySelector('.start-map-row'), '预设、规则和地图应在一起');
+await checkAsync('战役页先选对手和推荐开局，高级设置记住数据记录选择', async () => {
+  const primary = [...doc.querySelectorAll('.modal-body > section')];
+  const at = (selector: string) => primary.findIndex(section => section.querySelector(selector));
+  const sequence = ['[data-ai]', '[data-preset]', '[data-rebuild-mode]', '.start-map-row', '[data-era]'].map(at);
+  assert.ok(sequence.every((value, i) => value >= 0 && (i === 0 || value > sequence[i - 1]!)));
+  const bottom = () => doc.querySelector('.start-actions [data-act="start"]')?.textContent;
+  click('[data-ai="0"]');
+  const local = bottom();
+  click('[data-ai="1"]');
+  const solo = bottom();
+  assert.ok(solo && local && solo !== local, '真人与电脑改变时，开局按钮也要随之改变');
+  click('[data-ai="2"]');
+  assert.ok(bottom() !== local && bottom() !== solo, '观战入口要区别于亲自操作');
   click('[data-rebuild-mode="v2"]');
   for (const preset of ['standard', 'learn', 'standard']) {
     click(`[data-preset="${preset}"]`);
@@ -4662,8 +4667,6 @@ await checkAsync('战役页：推荐开局在前，数据记录收进高级设�
   click('[data-rebuild-mode="classic"]');
   const advanced = doc.querySelector<HTMLDetailsElement>('.start-advanced');
   assert.equal(advanced?.open, false, '高级设置默认收起');
-  assert.ok(blocks[3]?.querySelector('[data-ai]'));
-  assert.ok(blocks[4]?.querySelector('[data-era]'));
   for (const selector of ['[data-players]', '[data-size]', '[data-first]', '[data-act="reroll"]']) {
     assert.ok(advanced?.querySelector(selector), `${selector} 应当在高级设置里`);
   }
@@ -11515,6 +11518,44 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.equal(exited, 1, '跳过要交回控制权');
   assert.equal(tutorialOn(), false);
   assert.ok(!doc.querySelector('.tut-card'), '卡片要撤干净');
+});
+
+check('首课从关卡页进入也能由老兵破城、新兵同轮入城重建', () => {
+  const tutorial = createBasicsTutorialMatch();
+  let state = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:tutorial-basics')!, aiSeats: ['A', 'B'] }, tutorial.seed);
+  assert.deepEqual(state.config.aiSeats, [], '教学应由玩家指挥，关卡外的观战设置不接管');
+  const walls = (s: typeof state) => s.cities.map(c => [c.owner, c.x, c.y, c.hp, c.maxHp]);
+  assert.deepEqual(walls(state), walls(tutorial), '开局位置和城防与教程入口一致');
+  const home = state.cities.find(c => c.owner === 'A')!;
+  const enemy = state.cities.find(c => c.owner === 'B')!;
+  const old = unitsOf(state, 'A')[0]!;
+  const act = (action: Parameters<typeof applyAction>[1]) => {
+    const result = applyAction(state, action);
+    assert.ok(result.ok, result.ok ? '' : result.reason);
+    state = result.state;
+  };
+  act({ type: 'MOVE', unitId: old.id, x: 4, y: 6 });
+  act({ type: 'ATTACK', unitId: old.id, targetId: unitsOf(state, 'B')[0]!.id });
+  const nextRound = () => { act({ type: 'END_TURN' }); act({ type: 'END_TURN' }); };
+  nextRound();
+  act({ type: 'UPGRADE', cityId: home.id });
+  act({ type: 'RECRUIT', cityId: home.id, unitType: old.type });
+  act({ type: 'MOVE', unitId: old.id, x: 5, y: 5 });
+  const siege = () => act({ type: 'SIEGE', unitId: old.id, cityId: enemy.id });
+  siege();
+  assert.ok(!state.cities.find(c => c.id === enemy.id)?.ruined, '要让新兵等到能行动的回合');
+  nextRound();
+  siege();
+  assert.ok(state.cities.find(c => c.id === enemy.id)?.ruined, '新兵能动时，城墙应该已经被老兵攻破');
+  assert.equal(state.winner, null);
+  const fresh = unitsOf(state, 'A').find(u => u.id !== old.id)!;
+  const reach = reachableTiles(state, fresh);
+  const at = cityTiles(enemy).find(t => reach.has(t.y * state.w + t.x));
+  assert.ok(at, '新兵当轮就能抵达废墟');
+  act({ type: 'MOVE', unitId: fresh.id, x: at.x, y: at.y });
+  assert.equal(state.winner, null);
+  act({ type: 'REBUILD', cityId: enemy.id, unitId: fresh.id });
+  assert.equal(state.winner, 'A');
 });
 
 check('新手教程：攻城、入驻并重建后获胜', () => {
