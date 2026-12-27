@@ -941,55 +941,25 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   color: var(--text-3);
 }
 
-/* 扩展配置页沿用战役的扩展卡片与远征营地的兵种包。 */
-.pack-scopes {
-  display: flex;
-  gap: 6px;
-  margin-top: 12px;
+/* 共用「扩展配置」弹层（战役 / 关卡简报 / 远征营地 同一个窗口）：
+ * 窗口壳沿用 .picker-*（选图 / 简报同一套）；里面是战役的扩展卡片或远征营地的兵种包。 */
+.pack-picker { width: min(760px, 100%); }
+.pack-picker .picker-body { flex: 1; min-height: 0; }
+.pack-picker-locks {
+  padding: 8px 16px;
   border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
 }
-.pack-scopes button {
-  padding: 10px 20px;
-  color: var(--text-2);
-  font: inherit;
-  font-weight: 600;
-  background: transparent;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: var(--radius) var(--radius) 0 0;
-  cursor: pointer;
-}
-.pack-scopes button:hover { background: var(--surface-hover); }
-.pack-scopes button[aria-pressed="true"] {
-  color: var(--text);
-  background: var(--a-soft);
-  border-bottom-color: var(--a);
-}
-.pack-level {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.pack-feedback { font-size: var(--fs-sm); color: var(--text-2); }
+.pack-picker-locks .field-hint { margin: 0; }
+.pack-picker .exp-entry { margin-bottom: 10px; }
+.pack-feedback { font-size: var(--fs-sm); color: var(--text-2); margin-right: auto; }
 .pack-feedback.is-bad { color: var(--danger-strong); }
-.pack-link {
-  border: 0;
-  background: none;
-  padding: 0;
-  font: inherit;
-  color: var(--a);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
 .setup-packs .exp-groups { margin-top: 12px; }
-.setup-packs [data-expedition-packs] { width: 100%; }
+.pack-picker [data-expedition-packs] { width: 100%; }
 .setup-packs .expansion-item:focus-within { outline: 2px solid var(--a); }
 @media (max-width: 640px) {
-  .pack-scopes button { flex: 1; padding: 8px 4px; }
-  .setup-packs + .start-foot { flex-wrap: nowrap; }
-  .setup-packs + .start-foot .btn { flex: none; }
+  .pack-picker .picker-foot { flex-wrap: nowrap; }
+  .pack-picker .picker-foot .btn { flex: none; }
 }
 
 /*

@@ -3094,11 +3094,16 @@ await checkAsync('顶栏「设置」→「回首页」回到门面，再点「�
   click('[data-title="new"]');
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该弹出设置面板');
-  click('[data-tab="expansions"]');
+  // 2026-12-27：扩展配置不再是左侧导航一页，而是战役页的共用弹层（入口叫「扩展配置」）
+  assert.equal(doc.querySelector('.start-nav [data-tab="expansions"]'), null, '左侧导航不再有「扩展配置」整页');
+  assert.equal(doc.querySelector('[data-picker="packs"]'), null, '没点「扩展配置」前不该有弹层');
+  click('[data-act="configure-packs"]');
+  assert.ok(doc.querySelector('[data-picker="packs"]'), '战役页点「扩展配置」要弹出共用弹层');
   // 2026-12-20 R2 / B 步：子条目勾选框也带 data-exp（又有 data-subrule 标着归属包），这里只数包卡
   const listed = [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-exp]:not([data-subrule])')].map(el => el.dataset.exp);
   assert.deepEqual(listed.sort(), availableExpansions().map(e => e.id).sort());
   click('[data-act="packs-done"]');
+  assert.equal(doc.querySelector('[data-picker="packs"]'), null, '点完成弹层关掉');
   assert.ok(doc.querySelectorAll('[data-size]').length >= 3, '应该能选棋盘大小');
   // 兵种池不再直接铺在页面上：战役页只有一行摘要 + 一颗「调整兵种池」
   assert.ok(doc.querySelector('[data-act="unit-pool"]'), '应该有兵种池入口');
@@ -3153,7 +3158,7 @@ check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', (
 
 check('扩展条目只印一句话，规则细则留给规则书', () => {
   assert.equal(doc.querySelector('[data-exp]'), null);
-  click('[data-tab="expansions"]');
+  click('[data-act="configure-packs"]');
   /*
    * 2026-11-04：面板原来直接印 `summary`。一条扩展动辄一百多字，
    * 有的干脆把十几个兵种名一口气列完（"桨帆船、德罗蒙、卡拉克、盖伦……"），
@@ -3212,7 +3217,7 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   setChannelForTest('beta');
   try {
     click('[data-act="packs-done"]');
-    click('[data-tab="expansions"]');
+    click('[data-act="configure-packs"]');
     const city = chipsOf('city-works');
     const clash = city.find((c) => c.classList.contains('is-clash'));
     assert.ok(clash, '测试服城郭要标出冲突');
@@ -3239,7 +3244,7 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
   setChannelForTest('beta');
   try {
     click('[data-act="packs-done"]');
-    click('[data-tab="expansions"]');
+    click('[data-act="configure-packs"]');
     const box = (id: string): HTMLInputElement => {
       const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
       assert.ok(el, `找不到 ${id} 的勾选框`);
@@ -3372,9 +3377,9 @@ check('开局面板：点选项只更新内容，不重播入场动画', () => {
 /** 勾/取消一个扩展。**每次都要重新取一次节点**：勾选会整块重绘面板，
  *  上一次抓到的那个 checkbox 已经是野节点了，事件根本冒不到遮罩上。 */
 function setExpansion(id: string, on: boolean): void {
-  click('[data-tab="expansions"]');
+  if (!doc.querySelector('[data-picker="packs"]')) click('[data-act="configure-packs"]');
   const box = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
-  assert.ok(box, `配置页应有「${id}」这一项`);
+  assert.ok(box, `配置弹层应有「${id}」这一项`);
   if (box.checked !== on) box.click();
   click('[data-act="packs-done"]');
 }
@@ -3601,7 +3606,7 @@ check('地貌按钮属于本体：地形高差并进本体后六颗常驻，开�
   for (const id of ['random', 'river-h', 'ridge', 'open']) {
     assert.ok(doc.querySelector(`[data-mapstyle="${id}"]`), `基础地貌 ${id} 该一直在`);
   }
-  click('[data-tab="expansions"]');
+  click('[data-act="configure-packs"]');
   assert.equal(
     doc.querySelector('[data-exp="height-terrain"]'),
     null,
@@ -3625,7 +3630,7 @@ check('地貌按钮属于本体：地形高差并进本体后六颗常驻，开�
 });
 
 check('扩展规则可以勾选并高亮', () => {
-  click('[data-tab="expansions"]');
+  click('[data-act="configure-packs"]');
   const box = doc.querySelector<HTMLInputElement>('[data-exp="veterans"]');
   assert.ok(box, '找不到老兵扩展');
   box.checked = true;
@@ -3746,14 +3751,14 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
   assert.equal(erasNow().at(-1), '信息化');
   setExpansion('pack-contemporary', false);
   assert.equal(erasNow().length, 5, '关闭信息化后收回时代');
-  click('[data-tab="expansions"]');
+  click('[data-act="configure-packs"]');
   assert.ok(doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]')?.checked);
   click('[data-exp="era-arms"]');
   click('[data-act="packs-done"]');
 });
 
 check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上前置修真', () => {
-  click('[data-tab="expansions"]');
+  click('[data-act="configure-packs"]');
   assert.equal(doc.querySelector('[data-exp="armor-era7"]'), null, '装甲时代应隐藏');
   assert.equal(doc.querySelector('[data-exp="armor-era8"]'), null, '聚变时代应隐藏');
   assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
@@ -13533,13 +13538,15 @@ console.log('\n关卡模式');
 openSetup();
 await wait(40);
 
-check('扩展配置与各个模式并列，关卡无需经过战役就能开启收容章节', () => {
+check('左侧导航只有关卡 / 战役 / 远征 / 编辑器；收容章节永远显示（不看扩展包勾选）', () => {
+  /* 2026-12-27 用户：扩展配置不再是一整页；章节显示不再受扩展包设置影响 */
   const tabs = [...doc.querySelectorAll<HTMLElement>('.start-nav [data-tab]')].map(el => el.dataset.tab);
-  assert.deepEqual(tabs, ['levels', 'battle', 'expedition', 'expansions', 'editor']);
-  const origin = doc.querySelector<HTMLElement>('.start-nav .active')!.dataset.tab;
+  assert.deepEqual(tabs, ['levels', 'battle', 'expedition', 'editor']);
   click('[data-tab="levels"]');
-  click('[data-find-pack="containment"]');
-  assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  assert.ok(doc.querySelector('[data-level="level:containment-01-evac"]'), '没开收容包时收容章节也要显示');
+  assert.ok(doc.querySelector('[data-chapter="containment"]'), '收容章节一直在');
+  click('[data-tab="battle"]');
+  click('[data-act="configure-packs"]');
   /* 验收子条目已清理（F 步）；正式的世界规则子条目（半衰期等）要出现 */
   assert.ok(
     [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'halving'),
@@ -13548,11 +13555,14 @@ check('扩展配置与各个模式并列，关卡无需经过战役就能开启�
   assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('验收探针'), '扩展配置里不该有「验收探针」字样');
   click('[data-exp="containment"]');
   click('[data-act="packs-done"]');
-  assert.ok(doc.querySelector('[data-tab="levels"].active'));
+  /* 自由对局开了收容包，回关卡页章节仍在 */
+  click('[data-tab="levels"]');
   assert.ok(doc.querySelector('[data-level="level:containment-01-evac"]'));
+  click('[data-tab="battle"]');
   setExpansion('containment', false);
-  assert.equal(doc.querySelector('[data-level="level:containment-01-evac"]'), null);
-  click(`[data-tab="${origin}"]`);
+  click('[data-tab="levels"]');
+  assert.ok(doc.querySelector('[data-level="level:containment-01-evac"]'), '关了收容包章节也不消失');
+  click('[data-tab="battle"]');
 });
 
 await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始对局」还落在关卡栏', async () => {
@@ -13640,7 +13650,8 @@ check('「关卡」栏按新手教学、主线、无双、支线排布，顶上�
    * 但帝骸渡还在，支线这一块留着给"零散的、没有先后顺序的关"用。
    * 所以这里**不是**少一块，块数不变，只是内容变少了。
    */
-  assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
+  /* 2026-12-27：扩展章（收容）常显，排在主线/无双之后、支线之前 */
+  assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'containment', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
   /*
    * 2026-12-06：顶上那张「自由对局」卡删掉了。
@@ -14135,10 +14146,9 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
   try {
     storage.removeItem(PROGRESS_KEY);
     redraw();
-    /* 扩展主题章只在开了对应扩展包时显示（`needsExpansion`，见 setup-panel） */
-    const cfgNow = (window as unknown as { state?: { config?: { expansionIds?: string[] } } }).state?.config?.expansionIds;
+    /* 2026-12-27：章节全部常显、按 CHAPTERS 顺序排（不再按扩展包勾选过滤） */
     assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
-      CHAPTERS.filter((c) => !c.needsExpansion || (cfgNow ?? []).includes(c.needsExpansion)).map((c) => c.id));
+      CHAPTERS.map((c) => c.id));
     const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
     assert.equal(slots.length, 5);
     assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
@@ -14664,9 +14674,10 @@ check('选了关卡：停在关卡页，点「确定」才弹出简报', () => {
 
 check('简报进入扩展配置保留必开、禁用和警告，完成后回到原关卡', () => {
   click('[data-act="configure-packs"]');
-  assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  assert.ok(doc.querySelector('[data-picker="packs"]'), '简报里点「扩展配置」要弹出共用弹层');
   const page = doc.querySelector('.setup-packs')!;
-  assert.ok(page.textContent?.includes('固定了扩展规则'));
+  const dialog = doc.querySelector('.pack-picker')!;
+  assert.ok(dialog.textContent?.includes('固定了扩展规则'), '弹层里该说这一关固定了扩展规则，实际：' + (dialog.textContent ?? '').replace(/\s+/g, ' ').slice(0, 200));
   const locked = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:disabled')];
   assert.ok(locked.some(el => el.checked && el.closest('.expansion-item')?.textContent?.includes('必须开')));
   assert.ok(locked.some(el => !el.checked && el.closest('.expansion-item')?.textContent?.includes('禁用')));
@@ -17950,7 +17961,9 @@ await checkAsync('开始对局的远征页能连续操作，切回后按最后�
   } finally { resumed.w.close(); }
 });
 
-await checkAsync('远征与普通对局的扩展互不覆盖，往返配置页保留出勤勾选', async () => {
+await checkAsync('远征与普通对局的扩展互不覆盖，往返配置弹层保留出勤勾选', async () => {
+  /* 2026-12-27：远征营地（含嵌入版）点「扩展配置」= 同一个共用弹层，只改远征那份；
+   * 自由对局（战役页）的扩展在另一个入口改，互不影响、章节恒显。 */
   const profile = emptyProfile();
   profile.barracks = ['militia', 'archer'].map(type => createBarracksUnit(type, profile.nextSerial++));
   const { w, click, saved } = await openEmbeddedBase(JSON.stringify({ profile, run: null }));
@@ -17959,17 +17972,21 @@ await checkAsync('远征与普通对局的扩展互不覆盖，往返配置页�
     const unit = d.querySelector<HTMLInputElement>('[data-deploy]')!;
     unit.click();
     click('[data-act="open-packs"]');
-    assert.ok(d.querySelector('[data-tab="expansions"].active'));
+    assert.ok(d.querySelector('[data-picker="packs"]'), '远征营地「扩展配置」打开共用弹层');
     click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
-    click('[data-pack-scope="standard"]');
-    assert.equal(d.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]')!.checked, false);
-    click('[data-exp="containment"]');
     assert.deepEqual(saved().profile.expansions, ['pack-contemporary']);
     click('[data-act="packs-done"]');
+    assert.equal(d.querySelector('[data-picker="packs"]'), null, '关掉弹层回到远征营地');
     assert.ok(d.querySelector('[data-zone-id="zone-e6"]'));
     assert.equal(d.querySelector<HTMLInputElement>(`[data-deploy="${unit.dataset.deploy}"]`)!.checked, false);
     click('[data-tab="levels"]');
-    assert.ok(d.querySelector('[data-level="level:containment-01-evac"]'));
+    assert.ok(d.querySelector('[data-level="level:containment-01-evac"]'), '章节恒显');
+    click('[data-tab="battle"]');
+    click('[data-act="configure-packs"]');
+    assert.equal(d.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]')?.checked, false, '自由对局的扩展不被远征那份影响');
+    click('[data-exp="containment"]');
+    click('[data-act="packs-done"]');
+    assert.deepEqual(saved().profile.expansions, ['pack-contemporary'], '自由对局改扩展不动远征档案');
   } finally { w.close(); }
 });
 
@@ -18208,20 +18225,18 @@ await checkAsync('远征营地：扩展开关、E6战区解锁、英雄一次性
   await start();
   try {
     const d = w.document;
-    // 嵌入模式下没有 packs 页签：扩展在开局面板的「扩展配置」页（tab('packs') 会找不到按钮）
+    // 2026-12-27：远征营地「扩展配置」= 共用弹层（只改远征档案那份）
     const openPacks = async () => {
       if (d.querySelector('[data-rogue-tab="packs"]')) { tab('packs'); return; }
-      // open-packs 按钮在出勤页（deploy）里：不在就切回去
       if (!d.querySelector('.rogue-embed [data-act="open-packs"]')) tab('deploy');
       click('.rogue-embed [data-act="open-packs"]');
       await new Promise((r) => setTimeout(r, 30));
-      click('[data-pack-scope="expedition"]');
+      assert.ok(d.querySelector('[data-picker="packs"]'), '远征营地扩展配置是共用弹层');
     };
     const backToDeploy = async () => {
-      if (d.querySelector('.start-panel [data-tab="expedition"]')) {
-        click('.start-panel [data-tab="expedition"]');
-        await new Promise((r) => setTimeout(r, 30));
-      }
+      /* 2026-12-27：弹层关掉后回到远征营地（重绘会重新挂营地） */
+      click('[data-act="packs-done"]');
+      await new Promise((r) => setTimeout(r, 30));
       tab('deploy');
     };
     assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
@@ -18278,12 +18293,14 @@ await checkAsync('远征营地：二期修真境界展示、聚变前置级联�
     assert.match(d.querySelector('.rb-squad')!.textContent!, /剑修.*凡人/s);
     // 嵌入模式下扩展在开局面板「扩展配置」页（没有 packs 页签）
     if (d.querySelector('[data-rogue-tab="packs"]')) tab('packs');
-    else { click('.rogue-embed [data-act="open-packs"]'); await new Promise((r) => setTimeout(r, 30)); click('[data-pack-scope="expedition"]'); }
+    else { click('.rogue-embed [data-act="open-packs"]'); await new Promise((r) => setTimeout(r, 30)); }
     assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era7"]'), null, '装甲时代在远征配置中应隐藏');
     assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era8"]'), null, '聚变时代在远征配置中应隐藏');
     click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
     assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary']);
-    if (d.querySelector('.start-panel [data-tab="expedition"]')) { click('.start-panel [data-tab="expedition"]'); await new Promise((r) => setTimeout(r, 30)); }
+    /* 2026-12-27：弹层关掉后回到远征营地（重绘会重新挂营地） */
+    click('[data-act="packs-done"]');
+    await new Promise((r) => setTimeout(r, 30));
     tab('deploy');
     assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
     click('[data-zone-id="zone-e6"]');
