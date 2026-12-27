@@ -214,7 +214,7 @@ const SOON_DAMP = 0.55;
 interface FiringOrigins { stationary?: Unit; nearest?: Unit; stacked?: Unit; margin?: number }
 
 /** Each enemy contributes once per square. Mountains, rivers, flight and range apply. */
-export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
+export function tacticalMap(s: GameState, owner: PlayerId, front: readonly City[] = []): TacticalMap {
   const grid: Array<Map<string, FiringOrigins>> = Array.from({ length: boardOf(s, EARTH).w * boardOf(s, EARTH).h }, () => new Map());
   /*
    * 射程要不要按"目标站在什么地形上"分开算。
@@ -233,7 +233,11 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
     const def = utype(s, enemy.type);
     if (def.atk + magicAtkOfDef(def) <= 0) continue;
     shooters.push(enemy);
+    // 重建前线附近按下一回合的完整移动力估算。远处军团、脚本和其他模式沿用原威胁图。
     const refreshed = { ...enemy, moved: false, acted: false };
+    if (enemy.moveSpent && front.some(c => distToCity(enemy, c) <= def.move + effectiveRange(s, enemy) + 1)) {
+      refreshed.moveSpent = 0;
+    }
     const positions = [idxOn(s, EARTH, enemy.x, enemy.y), ...reachableTiles(s, refreshed).keys()];
     for (const position of positions) {
       const at = xyOn(s, EARTH, position);

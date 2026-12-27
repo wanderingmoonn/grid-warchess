@@ -6,7 +6,7 @@ import { visibleCityFire } from './campaign-defense.ts';
 import type { PlayerView } from './fog.ts';
 import { xyOn } from './query.ts';
 import {
-  attackableTargets, canAttack, canMove, canStrike, cityAt, cityCaptureProblem, cityGarrison,
+  attackableTargets, attacksLeftOf, canAttack, canMove, canStrike, cityAt, cityCaptureProblem, cityGarrison,
   distance, distToCity, effectiveRange, isAirborne, isArmed, movePower, previewAttack, reachableTiles, rebuildCost, sameTeam,
   siegeTargets, underConstruction, visionOf,
 } from './rules.ts';
@@ -14,11 +14,11 @@ import { visionCircleCells } from './sight.ts';
 import { seatsOf, type Action, type City, type GameState, type Unit } from './types.ts';
 
 type Move = Extract<Action, { type: 'MOVE' }>;
-interface Choice { action: Action; score: number }
-interface Assignment { site: string; move: Move }
+export interface Choice { action: Action; score: number }
+export interface Assignment { site: string; move: Move }
 // 搜索城郊的有限区域。射程和实际伤害始终由战斗规则计算。
 const SEARCH_RADIUS = 7;
-type Contacts = Map<number, { x: number; y: number; range: number }>;
+export type Contacts = Map<number, { x: number; y: number; range: number }>;
 
 /** 只在实际选择侦察移动时占用名额。推演、未选中的候选不会影响下一手。 */
 export function noteSurvey(s: GameState, order: Assignment | undefined, action: Action): void {
@@ -44,8 +44,8 @@ function occupier(s: GameState, city: City, army: Unit[], choices: Choice[]): Un
   return best;
 }
 
-function supportMoves(
-  view: PlayerView, seen: ReadonlySet<number>, city: City, anchor: Unit, army: Unit[], map: TacticalMap, idle: ReadonlySet<string>,
+export function supportMoves(
+  view: PlayerView, seen: ReadonlySet<number>, city: City, anchor: Unit | undefined, army: Unit[], map: TacticalMap, idle: ReadonlySet<string>,
   rejected: ReadonlySet<string>, guns: Unit[], contacts: Contacts,
 ): Move | undefined {
   const s = view.state, me = s.current;
@@ -55,11 +55,13 @@ function supportMoves(
   };
   const ready = guns.length ? [] : army.filter(u => canAttack(u) && !idle.has(u.id) && !underConstruction(u) && isArmed(s, u));
   for (const u of army) {
-    const entering = u.id === anchor.id;
+    const entering = u.id === anchor?.id;
     if (idle.has(u.id) || !canMove(u) || !canAttack(u) || underConstruction(u) ||
         s.unitTypes[u.type]?.category !== 'combat' || !isArmed(s, u) || distToCity(u, city) > SEARCH_RADIUS + movePower(s, u)) continue;
     const home = cityAt(s, u.x, u.y);
     if (home && (home.ruined || (home.owner === me && cityGarrison(s, home).length <= 1))) continue;
+    if (!anchor && home?.owner === me && !cityGarrison(s, home).some(g => g.id !== u.id &&
+        s.unitTypes[g.type]?.category === 'combat' && isArmed(s, g))) continue;
     if (siegeTargets(s, u).length || (!entering && !guns.length && attackableTargets(s, u).length)) continue;
     const airborne = isAirborne(s, u);
     const unblocked = s.unitTypes[u.type]!.abilities?.includes('super-sense');
@@ -82,7 +84,17 @@ function supportMoves(
           const hit = previewAttack(s, moved, enemy);
           const kill = hit.toDefender >= enemy.hp;
           const cost = toll + hit.toAttacker + map.exposure(moved, kill ? enemy.id : undefined).damage;
-          if (!hit.toDefender || cost >= u.hp) continue;
+          if (!hit.toDefender) continue;
+          // 原位也会被同一支攻城部队击杀时，允许移到不增加风险的射位先打。
+          // 无过路伤、无反击、没有第二名射手，且剩余火力估计能打掉对方至少一半生命。
+          if (cost >= u.hp) {
+            if (!anchor && !kill && !toll && !hit.toAttacker && cost <= map.exposure(u).damage &&
+                !map.exposure(moved, enemy.id).damage && !map.exposure(u, enemy.id).damage &&
+                hit.toDefender * attacksLeftOf(s, u) * 2 >= enemy.hp) {
+              gain = Math.max(gain, 0.5);
+            }
+            continue;
+          }
           gain = Math.max(gain, (kill ? 100 : 0) + Math.min(hit.toDefender, enemy.hp) - cost);
         }
       } else {
@@ -125,14 +137,14 @@ function withholdPayment(choices: Choice[], site: City): void {
 }
 
 /** 已经能打的友军先掩护。保留原候选排序，不能用进城单位换一次无效射击。 */
-function prioritizeCover(s: GameState, site: City, guns: Unit[], army: Unit[], choices: Choice[]): boolean {
+export function prioritizeCover(s: GameState, site: City, guns: Unit[], army: Unit[], choices: Choice[]): boolean {
   let ready = false;
   for (const choice of choices) {
     const a = choice.action;
     if (a.type !== 'ATTACK' || choice.score <= 0) continue;
     const enemy = guns.find(u => u.id === a.targetId);
     if (!enemy) continue;
-    if (choices.some(({ action: act }) => act.type === 'MOVE' && act.unitId === a.unitId && distToCity(act, site) === 0)) continue;
+    if (site.ruined && choices.some(({ action: act }) => act.type === 'MOVE' && act.unitId === a.unitId && distToCity(act, site) === 0)) continue;
     const attacker = army.find(u => u.id === a.unitId);
     if (!attacker) continue;
     const shot = previewAttack(s, attacker, enemy);
@@ -144,7 +156,7 @@ function prioritizeCover(s: GameState, site: City, guns: Unit[], army: Unit[], c
 }
 
 /** 旧位置仅用于侦察。已经看清的空格不再延迟重建。 */
-function markOldPositions(view: PlayerView, site: City, seen: ReadonlySet<number>, contacts: Contacts): boolean {
+export function markOldPositions(view: PlayerView, site: City, seen: ReadonlySet<number>, contacts: Contacts): boolean {
   const s = view.state, me = s.current;
   let danger = false;
   // 旧军情没有阵营字段。多人同盟局只按实见威胁掩护，避免误认曾见的盟军。
@@ -166,14 +178,19 @@ function suggestSupport(choices: Choice[], move: Move, site: City, covering: boo
   const original = choices.find(c => c.action.type === 'MOVE' && c.action.unitId === move.unitId);
   const score = Math.max(covering ? 190 : 180,
     original?.action.type === 'MOVE' && distToCity(original.action, site) === 0 ? original.score + 18 : 0);
-  let proposed = move;
-  if (original?.action.type === 'MOVE' && original.action.x === move.x && original.action.y === move.y) {
+  return offerMove(choices, move, score);
+}
+
+/** 复用已存在的同格移动，保留更高分，并以原动作引用登记实际派遣。 */
+export function offerMove(choices: Choice[], move: Move, score: number): Move {
+  const original = choices.find(({ action: a }) => a.type === 'MOVE' && a.unitId === move.unitId &&
+    a.x === move.x && a.y === move.y);
+  if (original?.action.type === 'MOVE') {
     original.score = Math.max(original.score, score);
-    proposed = original.action;
-  } else {
-    choices.push({ action: move, score });
+    return original.action;
   }
-  return proposed;
+  choices.push({ action: move, score });
+  return move;
 }
 
 /** 有后方城、重建要付钱时，先让可用的援军看清原城周围。只信当下视野与己方记忆。 */

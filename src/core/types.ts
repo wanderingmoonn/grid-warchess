@@ -2517,7 +2517,12 @@ export interface AiFocus {
   /** 每个城址一轮最多主动派出一支侦察队。未选中的候选不占用名额。 */
   surveyed?: { turn: number; sites: string[] };
   /** 上一次下达付费重建的时间。以城址为键，同一城反复失守时只保留最近一次。 */
-  rebuilds?: Record<string, { turn: number; round: number }>;
+  rebuilds?: Record<string, {
+    turn: number;
+    round: number;
+    /** 仅记录本次重建后的主动调防。前线交火不占用接防名额。 */
+    post?: { turn: number; unitId: string };
+  }>;
   /** 本轮已决定的换兵。仅在旧兵确实离场后兑现，跨回合失效。 */
   replacement?: { turn: number; retiredId: string; buy: Extract<Action, { type: 'RECRUIT' }> };
   /** 攒钱目标（形状沿用 `AiIntent`） */

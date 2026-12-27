@@ -147,6 +147,7 @@ import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
 import { noteSurvey, prepareRebuild } from './ai-recovery.ts';
+import { defendRebuiltCities, notePost, rebuiltFront } from './ai-garrison.ts';
 import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
 import { skillDeclOf } from './skill-decl.ts';
 import {
@@ -1886,7 +1887,7 @@ interface Fields {
    * 这一回合该守哪座城（没有就 null）。
    *
    * 城市回血有两道硬条件（rules.cityRegenOf）：**城里得有人**、**城外一圈没敌人**。
-   * 满足就是每回合 +3 耐久，站在城格上的部队还多 3 点护甲。
+   * 基础恢复随驻军数量增加，具体数值由 cityRegenOf 计算。
    * 以前 AI 的走位里根本没有"驻军"这个概念：全军永远朝敌方城市走，自家城墙
    * 从 30 掉到 9 也一直空着——等于白送对面一条回血规则。实测一局里同一座城
    * 在 9/30 上挂了三十个回合，谁路过都能拆，翻来覆去易主。
@@ -4919,12 +4920,7 @@ function scoreMoveInner(
     }
   }
 
-  // 守城：城里有人，城市才回血（rules.cityRegenOf），站在城格上还多 3 点护甲。
-  //
-  // 这一条不是"更保守"，是这套规则里唯一能**保住城市**的动作。城市满血只有三十点，
-  // 被围一次就是"城外有敌人→不回血→下回合再被打"，攻方两三个兵就能把它磨到零。
-  // 留两个人进去就不一样了：+6 耐久/回合，加上每人 3 点驻军护甲，同等人力拆不动。
-  //
+  // 城里有驻军且周边一圈没有敌人时才能修复。城墙护甲独立计算。
   // 只守"正在出事"的那一座（见 pickGuardCity），而且守军有上限：城里蹲四个人
   // 等于把野战兵力锁死，攻方换到别处去打就赢了。城墙掉过血守两个，满血只守一个。
   if (all.guardCityId && def.category === 'combat' && def.domain !== 'water' && unitLayer(s, unit) === 'ground') {
@@ -9439,11 +9435,13 @@ function aiNextActionCoreInner(
   const yieldPlan = new Map<string, { x: number; y: number }>();
   for (const m of yieldMoves) yieldPlan.set(m.id, { x: m.x, y: m.y });
 
+  const checkMarch = isCampaignMode(view) && !commander && !order && !orderSite && !view.mineSites?.length;
+  const front = checkMarch ? rebuiltFront(view, mood.abandonedCityId) : [];
   const fields: Fields = {
     visibleByBoard: playerViewNow.visibleByBoard,
-    checkMarch: isCampaignMode(view) && !commander && !order && !orderSite && !view.mineSites?.length,
+    checkMarch,
     enemyBridges: seenEnemyBridges(s, me),
-    tactical: tacticalMap(view, me),
+    tactical: tacticalMap(view, me, front),
     land,
     wade,
     water: distanceFields(view, me, 'water'),
@@ -9964,6 +9962,9 @@ function aiNextActionCoreInner(
    */
   // 开火闸门由 `DECISIVE_PLAN` 给（`holdFire`），不再是这里临时算的一个布尔
   const mayAttack = strategist.mayAttack(s, me) && !fields.holdFire;
+  const post = depth === 0 && front.length && mayAttack && plan.stance !== 'trade'
+    ? defendRebuiltCities(playerViewNow, front, fields.tactical, candidates, claimedIdleIds(view), rejected, cityDistanceField)
+    : undefined;
   const survey = depth === 0 && fields.checkMarch && hasCity && mayAttack
     ? prepareRebuild(playerViewNow, fields.tactical, candidates, claimedIdleIds(view), rejected, mood.abandonedCityId)
     : undefined;
@@ -10119,6 +10120,7 @@ function aiNextActionCoreInner(
     noteRetreat(s, view, fields.tactical, best.c.action);
     if (fields.checkMarch) noteMarch(s, best.c.action);
     noteSurvey(s, survey, best.c.action);
+    notePost(s, post, best.c.action);
   }
   return best.c.action;
 }

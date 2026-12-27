@@ -2,13 +2,14 @@
  * node --experimental-strip-types scripts/probe-ai-conflicts.mjs
  * 默认复跑 H11 和 F13。加 --all 复跑 24 个种子 × 两套规则 × 两种先手。
  * --new-maps 单独检查另 12 个种子。--recovery 只跑第三阶段的四个重建案例。
+ * --garrison 复跑第四阶段调防样例，--field 复跑 12 个排查种子，--holdout 单独复跑 16 个留出种子。
  * 首座原城被原主收复后，等原主再次行动才计是否守住。终局或达到上限时单列。
  * 每个样本双方都用中级脚本。异常计数用于定位，不把战术性断桥、撤退自动判为错误。
  */
 import assert from 'node:assert/strict';
 import { aiNextAction } from '../src/core/ai.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { applyAction } from '../src/core/rules.ts';
+import { applyAction, distToCity } from '../src/core/rules.ts';
 import { finishGame } from './lib/campaign-run.mjs';
 
 function inspect(seed, firstSide, river) {
@@ -18,15 +19,25 @@ function inspect(seed, firstSide, river) {
   };
   const actions = [];
   // 重放动作不会重建 AI 内部记忆。决策时标记侦察，在重放中只统计真正执行的动作。
-  const surveys = new Set();
+  const surveys = new Set(), posts = new Map();
   finishGame(createMatch(config, seed), actions, 120, (state, budget, rejected) => {
     const me = state.current;
     const last = state.aiFocus?.[me]?.surveyed;
     const count = last?.turn === state.turn ? last.sites.length : 0;
+    const before = state.aiFocus?.[me]?.rebuilds;
     const action = aiNextAction(state, budget, rejected);
     const now = state.aiFocus?.[me]?.surveyed;
     // 上一次动作被拒时，下一个候选仍然占同一个序号。
     surveys.delete(actions.length);
+    posts.delete(actions.length);
+    for (const [id, last] of Object.entries(state.aiFocus?.[me]?.rebuilds ?? {})) {
+      if (last.post?.turn !== state.turn || before?.[id]?.post?.turn === state.turn) continue;
+      assert.equal(action?.type, 'MOVE');
+      assert.equal(action.unitId, last.post.unitId);
+      assert.ok(!posts.has(actions.length));
+      assert.ok(state.round - last.round >= 0 && state.round - last.round < 3);
+      posts.set(actions.length, { id, capturedTurn: last.turn });
+    }
     if (now?.turn === state.turn && now.sites.length > count) {
       assert.equal(action?.type, 'MOVE');
       assert.equal(new Set(now.sites).size, now.sites.length);
@@ -39,7 +50,7 @@ function inspect(seed, firstSide, river) {
   const result = {
     seed, firstSide, river, orders: 0, builds: 0, destroy: 0, noMove: 0, deck: 0,
     back: 0, ping: 0, repeatedRebuild: 0, reversals: [],
-    fallen: 0, reclaimed: 0, held: 0, heldThree: 0, lostAgain: 0, unobserved: 0, rebuilds: 0, surveys: 0,
+    fallen: 0, reclaimed: 0, held: 0, heldThree: 0, lostAgain: 0, unobserved: 0, rebuilds: 0, surveys: 0, deployments: 0, entered: 0, outside: 0, shifted: 0,
   };
   let home;
   const bridges = new Map(), lastMove = new Map(), repairs = new Map();
@@ -105,6 +116,15 @@ function inspect(seed, firstSide, river) {
       moves++;
       const u = s.units.find((x) => x.id === a.unitId);
       const v = next.units.find((x) => x.id === a.unitId);
+      const post = posts.get(index);
+      if (post) {
+        const site = s.cities.find(c => c.id === post.id);
+        assert.ok(site && !site.ruined && site.owner === by && site.capturedTurn === post.capturedTurn);
+        result.deployments++;
+        if (distToCity(a, site) > 0) result.outside++;
+        else if (distToCity(u, site) > 0) result.entered++;
+        else result.shifted++;
+      }
       if (v) {
         const from = u.y * s.w + u.x, to = v.y * s.w + v.x;
         const last = lastMove.get(a.unitId);
@@ -131,6 +151,9 @@ function series(start, length) {
 }
 const cases = process.argv.includes('--all') ? series(122701, 24)
   : process.argv.includes('--new-maps') ? series(123101, 12)
+  : process.argv.includes('--field') ? series(123201, 12)
+  : process.argv.includes('--holdout') ? series(123301, 16)
+  : process.argv.includes('--garrison') ? [[122710, 'B', false], [122721, 'A', true], [123103, 'B', true], [123111, 'B', false], [123204, 'A', true]]
   : process.argv.includes('--recovery') ? [[122716, 'A', false], [122721, 'A', true], [122723, 'B', true], [122701, 'A', true]]
   : [[122710, 'B', true], [122720, 'B', false]];
 const totals = {};

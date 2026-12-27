@@ -1,10 +1,12 @@
 import { EARTH, boardIdOf, boardOf, idxOn } from './board.ts';
 import { supportsFortifiedRebuild } from './config.ts';
+import { activeExpansions } from './expansions.ts';
 import type { PlayerView } from './fog.ts';
 import { gridLabel } from './grid-label.ts';
+import { xyOn } from './query.ts';
 import {
   attacksPerTurn, canSiegeAt, cityTiles, damageToCity, incomeOf, isActiveCity, isArmed,
-  rebuildCost, rebuiltCityHp, sameTeam, underConstruction,
+  canMove, distBetweenUnits, effectiveRange, movePower, reachableTiles, rebuildCost, rebuiltCityHp, sameTeam, underConstruction,
 } from './rules.ts';
 import type { City, GameState, PlayerId, Unit } from './types.ts';
 
@@ -34,7 +36,7 @@ export function canPreviewDefense(s: GameState, me: PlayerId | null): boolean {
 }
 
 /** 视图可能保留旧城的完整对象。与入城路线一样，四角看清后才读废墟的属性。 */
-function knownSite(view: PlayerView, city: City, seen: Set<number>): boolean {
+export function knownSite(view: PlayerView, city: City, seen: ReadonlySet<number>): boolean {
   return boardIdOf(city) === EARTH && city.statsKnown !== false &&
     (!view.state.fog || cityTiles(city).every(t => seen.has(idxOn(view.state, EARTH, t.x, t.y))));
 }
@@ -73,25 +75,52 @@ export function cityBudget(view: PlayerView, me: PlayerId, preferred?: City, upg
   return { ...common, ruined: false, income, loss: incomeOf(before, me) - income, balance: gold + income - cost };
 }
 
-/** 玩家提示和电脑掩护用同一份视野、同一套城墙占地及单发伤害规则。 */
+export interface CityFire {
+  unit: Unit;
+  damage: number;
+  /** 原位置还够不到，下一轮必须先走到射击位置。 */
+  needsMove: boolean;
+}
+
+/** 相隔太远的敌军无需为每座城寻路。地形最多增加一格，独立武器或特殊射程交给完整判定。 */
+export function approachRange(s: GameState, u: Unit, movement: number): number {
+  if (s.unitTypes[u.type]?.armorFrame || activeExpansions(s).some(e => e.hooks.modifyRangeAgainst)) return Infinity;
+  return movement + effectiveRange(s, u) + 1;
+}
+
+/** 只读本方视野。重建预览只算原地直击；救城与驻防还能检查下一手可到达的射击位置。 */
 export function visibleCityFire(
   view: PlayerView, me: PlayerId, site: City,
   seen: ReadonlySet<number> = new Set(view.visibleByBoard[EARTH]),
-): { unit: Unit; damage: number }[] {
+  includeApproach = false,
+): CityFire[] {
   const s = view.state;
-  const hp = rebuiltCityHp(s, site, me);
-  const city = { ...site, owner: me, ruined: false, hp, formerOwner: undefined };
-  const ready = { ...s, cities: s.cities.map(c => c.id === site.id ? city : c) };
+  if (boardIdOf(site) !== EARTH || site.statsKnown === false) return [];
+  const city = site.ruined ? { ...site, owner: me, ruined: false, hp: rebuiltCityHp(s, site, me), formerOwner: undefined } : site;
+  const ready = city === site ? s : { ...s, cities: s.cities.map(c => c.id === site.id ? city : c) };
   const tiles = cityTiles(city);
-  const fire: { unit: Unit; damage: number }[] = [];
+  const fire: CityFire[] = [];
+  const hit = (u: Unit) => tiles.some(t => canSiegeAt(ready, u, city, t.x, t.y)) ? damageToCity(u, city, ready) : 0;
   for (const u of s.units) {
     if (u.hp <= 0 || boardIdOf(u) !== EARTH || sameTeam(s, me, u.owner) ||
         (s.fog && !seen.has(idxOn(s, EARTH, u.x, u.y))) || underConstruction(u) || !isArmed(s, u)) continue;
-    const attacker = { ...u, acted: false, moved: false, attacksLeft: attacksPerTurn(s, u) };
-    if (!attacker.attacksLeft || !tiles.some(t => canSiegeAt(ready, attacker, city, t.x, t.y))) continue;
-    const damage = damageToCity(attacker, city, ready);
-    if (damage <= 0) continue;
-    fire.push({ unit: u, damage });
+    // 换手会清空上轮的已用移动力，只重置 moved 会漏掉刚走完的坦克。
+    const attacker = { ...u, acted: false, moved: false, moveSpent: 0, attacksLeft: attacksPerTurn(s, u) };
+    if (!attacker.attacksLeft) continue;
+    const gap = distBetweenUnits(ready, attacker, city);
+    const radius = approachRange(ready, attacker, 0);
+    const direct = gap <= radius ? hit(attacker) : 0;
+    if (direct > 0) {
+      fire.push({ unit: u, damage: direct, needsMove: false });
+    } else if (includeApproach && canMove(attacker)) {
+      if (gap > radius + movePower(ready, attacker)) continue;
+      for (const i of reachableTiles(ready, attacker).keys()) {
+        const damage = hit({ ...attacker, ...xyOn(ready, EARTH, i), moved: true });
+        if (damage <= 0) continue;
+        fire.push({ unit: u, damage, needsMove: true });
+        break;
+      }
+    }
   }
   return fire;
 }
