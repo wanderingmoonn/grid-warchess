@@ -1728,6 +1728,7 @@ html[data-ui-layout='refined'] .board.fog {
 
 /* 待命单位轮切徽章（zoom-bar 内） */
 .idle-unit-btn {
+  white-space: nowrap;
   border-color: color-mix(in srgb, var(--brand-ink) 55%, var(--line-strong));
   background: color-mix(in srgb, var(--surface-warm) 92%, var(--panel));
   color: var(--brand-ink);

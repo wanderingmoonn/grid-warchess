@@ -50,6 +50,8 @@ import {
   attackableTargets,
   citiesOf,
   cityTiles,
+  rebuildCost,
+  rebuiltCityHp,
   effectiveStats,
   incomeOf,
   reachableTiles,
@@ -1495,7 +1497,13 @@ check('守城反攻在废墟面板按当前席位显示重建后的耐久', () =
     renderPanel(el, { view: playerView(st, 'A'), me:'A', selectedUnit:null, selectedCityId:city.id,
       selectedCampId:null, selectedTile:null });
     assert.ok(el.querySelector('[data-act="rebuild-city"]'));
-    assert.ok(el.textContent?.includes(former === 'A' ? '23/45' : '14/45'));
+    const estimate = el.querySelector('.city-defense');
+    assert.ok(estimate, '已知城址应同时给出重建预估');
+    const hp = rebuiltCityHp(st, city, 'A');
+    const cost = rebuildCost(city);
+    assert.ok(estimate.textContent?.replace(/\s/g, '').includes(hp + '/' + city.maxHp));
+    const cash = estimate.querySelector('.defense-gold')!.textContent!.match(/\d+/g)?.map(Number);
+    assert.deepEqual(cash, [cost, st.players.A.gold - cost]);
   }
 });
 
@@ -1617,7 +1625,7 @@ check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画�
   const first = host.querySelector('[data-act="end-turn"]');
   assert.ok(first, '第一版应该画出结束回合按钮');
   const before = badge();
-  assert.match(before, /剩 \d+/, '按钮上应该有「剩 N」，没有的话这条用例验不到东西');
+  assert.match(before, /待命 \d+/, '按钮上应该有「待命 N」，没有的话这条用例验不到东西');
 
   /*
    * 真把一个兵**彻底用完**：光走路不算——它还剩一次攻击，照样算"还能动"。
@@ -1635,7 +1643,7 @@ check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画�
   // 再画一遍：这次 html 里的 N 一定和上一次不同
   render(st);
   const after = badge();
-  assert.notEqual(before, after, `这一步没让「剩 N」变化（${before} → ${after}），用例验不到东西`);
+  assert.notEqual(before, after, `这一步没让「待命 N」变化（${before} → ${after}），用例验不到东西`);
 
   const second = host.querySelector('[data-act="end-turn"]');
   assert.ok(second, '重绘之后按钮还得在');
@@ -4638,14 +4646,19 @@ check('开局面板有"数据收集"开关，默认开', () => {
   assert.ok(box.closest('.expansion-item')?.classList.contains('on'), '勾上之后卡片要跟着高亮');
 });
 
-await checkAsync('战役页：推荐开局在前，数据记录收进高级设置并记住选择', async () => {
-  const blocks = [...doc.querySelectorAll('.modal-body > section')];
-  assert.ok(
-    blocks[0]?.querySelector('[data-preset="learn"]'),
-    '第一块应当提供可直接应用的推荐开局',
-  );
-  assert.ok(blocks[1]?.querySelector('[data-rebuild-mode]'));
-  assert.ok(blocks[2]?.querySelector('.start-map-row'), '预设、规则和地图应在一起');
+await checkAsync('战役页先选对手和推荐开局，高级设置记住数据记录选择', async () => {
+  const primary = [...doc.querySelectorAll('.modal-body > section')];
+  const at = (selector: string) => primary.findIndex(section => section.querySelector(selector));
+  const sequence = ['[data-ai]', '[data-preset]', '[data-rebuild-mode]', '.start-map-row', '[data-era]'].map(at);
+  assert.ok(sequence.every((value, i) => value >= 0 && (i === 0 || value > sequence[i - 1]!)));
+  const bottom = () => doc.querySelector('.start-actions [data-act="start"]')?.textContent;
+  click('[data-ai="0"]');
+  const local = bottom();
+  click('[data-ai="1"]');
+  const solo = bottom();
+  assert.ok(solo && local && solo !== local, '真人与电脑改变时，开局按钮也要随之改变');
+  click('[data-ai="2"]');
+  assert.ok(bottom() !== local && bottom() !== solo, '观战入口要区别于亲自操作');
   click('[data-rebuild-mode="v2"]');
   for (const preset of ['standard', 'learn', 'standard']) {
     click(`[data-preset="${preset}"]`);
@@ -4654,8 +4667,6 @@ await checkAsync('战役页：推荐开局在前，数据记录收进高级设�
   click('[data-rebuild-mode="classic"]');
   const advanced = doc.querySelector<HTMLDetailsElement>('.start-advanced');
   assert.equal(advanced?.open, false, '高级设置默认收起');
-  assert.ok(blocks[3]?.querySelector('[data-ai]'));
-  assert.ok(blocks[4]?.querySelector('[data-era]'));
   for (const selector of ['[data-players]', '[data-size]', '[data-first]', '[data-act="reroll"]']) {
     assert.ok(advanced?.querySelector(selector), `${selector} 应当在高级设置里`);
   }
@@ -8833,10 +8844,10 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
     assert.equal(drawer.dataset.expanded, 'true');
     assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
 
-    // 顶栏「第 N 回合」显示回合数（round）；交接推进一轮：round +1
+    // 顶栏显示整轮，交接推进一轮。
     const nextTurn = { ...damaged, turn: damaged.turn + 1, round: (damaged.round ?? 1) + 1, current: 'A' as const };
     sync(nextTurn);
-    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 回合`, '交接后的回合已同步');
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 轮`, '交接后的轮次已同步');
     assert.equal(drawer.dataset.context, 'unit');
 
     sync(nextTurn, visible.filter((index) => index !== cell));
@@ -10762,7 +10773,7 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   }
   const report = buildMatchReport(s2, new Date('2026-11-05T00:00:00Z'), null, acts);
 
-  assert.equal(turnText().includes('第 1 回合'), true, `开局应当是第 1 回合，实际「${turnText()}」`);
+  assert.equal(turnText().includes('第 1 轮'), true, `开局应当是第 1 轮，实际「${turnText()}」`);
 
   // 拖进来
   const file = new w.File([JSON.stringify(report)], 'warchess-2026-11-05-909090-a.json', {
@@ -10777,8 +10788,8 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   while (Date.now() < until && (!bar() || bar()!.hidden)) await wait(20);
   assert.ok(bar() && !bar()!.hidden, '拖进来之后复盘条应该出现');
   assert.ok((bar()!.textContent ?? '').includes('复盘'), '复盘条上要写清楚这是复盘');
-  assert.ok((bar()!.textContent ?? '').includes('/3 步'), `要显示总步数，实际「${bar()!.textContent}」`);
-  assert.ok(turnText().includes('第 1 回合'), '进来时停在开局那一帧');
+  assert.ok((bar()!.textContent ?? '').includes(` / ${acts.length}`), `要显示总步数，实际「${bar()!.textContent}」`);
+  assert.ok(turnText().includes('第 1 轮'), '进来时停在开局那一帧');
 
   const click = (sel: string): void => {
     const el = d.querySelector<HTMLElement>(sel);
@@ -10794,11 +10805,19 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
 
   // 下一步（顶栏显示的是回合数 round：走 1 步还在第 1 轮；第 2 步才进第 2 轮）
   click('[data-act="rp-next"]');
-  assert.ok(turnText().includes('第 1 回合'), `走一步还在第 1 轮，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 轮'), `走一步还在第 1 轮，实际「${turnText()}」`);
+
+  const position = () => bar()!.querySelector('[data-ref="rp-pos"]')!.textContent!;
+  assert.ok(position().includes(turnText()), '换手后复盘条和顶栏仍显示同一轮');
+  assert.ok(position().includes(base.players[base.current === 'A' ? 'B' : 'A'].name), '复盘条显示换手后的行动方');
 
   // 跳终局（3 步后：round=2）
   click('[data-act="rp-last"]');
-  assert.ok(turnText().includes('第 2 回合'), `跳终局应当到第 2 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 2 轮'), `跳终局应当到第 2 轮，实际「${turnText()}」`);
+
+  assert.ok(position().includes(turnText()) && position().includes(s2.players[s2.current].name));
+  assert.ok(bar()!.querySelector('[data-ref="rp-stats"]')?.textContent?.includes(String(s2.turn)),
+    '累计行动数仍可在复盘详情核对');
 
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
@@ -10807,9 +10826,9 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.match(turnText(), /第 2 回合/, '拖动时应合并尚未绘制的目标帧');
+  assert.match(turnText(), /第 2 轮/, '拖动时应合并尚未绘制的目标帧');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
-  assert.ok(turnText().includes('第 1 回合'), `拖回第 1 步应当是第 1 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 轮'), `拖回第 1 步应当是第 1 轮，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
@@ -10827,7 +10846,7 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   click('[data-act="rp-exit"]');
   await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
   assert.ok(bar()!.hidden, '退出之后复盘条要收起来');
-  assert.ok(turnText().includes('第 1 回合'), `退出要回到本机那局（第 1 回合），实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 1 轮'), `退出要回到本机那局（第 1 轮），实际「${turnText()}」`);
   const saved = JSON.parse(durableMatchText(w)!);
   assert.equal(saved.turn, 1, '复盘期间不许把别人的棋写进本机存档');
   assert.equal(saved.seed, seed, '本机存档的种子不该被换掉');
@@ -11499,6 +11518,44 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.equal(exited, 1, '跳过要交回控制权');
   assert.equal(tutorialOn(), false);
   assert.ok(!doc.querySelector('.tut-card'), '卡片要撤干净');
+});
+
+check('首课从关卡页进入也能由老兵破城、新兵同轮入城重建', () => {
+  const tutorial = createBasicsTutorialMatch();
+  let state = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:tutorial-basics')!, aiSeats: ['A', 'B'] }, tutorial.seed);
+  assert.deepEqual(state.config.aiSeats, [], '教学应由玩家指挥，关卡外的观战设置不接管');
+  const walls = (s: typeof state) => s.cities.map(c => [c.owner, c.x, c.y, c.hp, c.maxHp]);
+  assert.deepEqual(walls(state), walls(tutorial), '开局位置和城防与教程入口一致');
+  const home = state.cities.find(c => c.owner === 'A')!;
+  const enemy = state.cities.find(c => c.owner === 'B')!;
+  const old = unitsOf(state, 'A')[0]!;
+  const act = (action: Parameters<typeof applyAction>[1]) => {
+    const result = applyAction(state, action);
+    assert.ok(result.ok, result.ok ? '' : result.reason);
+    state = result.state;
+  };
+  act({ type: 'MOVE', unitId: old.id, x: 4, y: 6 });
+  act({ type: 'ATTACK', unitId: old.id, targetId: unitsOf(state, 'B')[0]!.id });
+  const nextRound = () => { act({ type: 'END_TURN' }); act({ type: 'END_TURN' }); };
+  nextRound();
+  act({ type: 'UPGRADE', cityId: home.id });
+  act({ type: 'RECRUIT', cityId: home.id, unitType: old.type });
+  act({ type: 'MOVE', unitId: old.id, x: 5, y: 5 });
+  const siege = () => act({ type: 'SIEGE', unitId: old.id, cityId: enemy.id });
+  siege();
+  assert.ok(!state.cities.find(c => c.id === enemy.id)?.ruined, '要让新兵等到能行动的回合');
+  nextRound();
+  siege();
+  assert.ok(state.cities.find(c => c.id === enemy.id)?.ruined, '新兵能动时，城墙应该已经被老兵攻破');
+  assert.equal(state.winner, null);
+  const fresh = unitsOf(state, 'A').find(u => u.id !== old.id)!;
+  const reach = reachableTiles(state, fresh);
+  const at = cityTiles(enemy).find(t => reach.has(t.y * state.w + t.x));
+  assert.ok(at, '新兵当轮就能抵达废墟');
+  act({ type: 'MOVE', unitId: fresh.id, x: at.x, y: at.y });
+  assert.equal(state.winner, null);
+  act({ type: 'REBUILD', cityId: enemy.id, unitId: fresh.id });
+  assert.equal(state.winner, 'A');
 });
 
 check('新手教程：攻城、入驻并重建后获胜', () => {
@@ -16661,18 +16718,69 @@ check('Canvas-First 抽屉状态机：空闲为 idle，选兵/快捷入口切换
   }
 });
 
-check('顶栏可动计数：显示可行动兵力并支持一键定位选中', () => {
+check('顶栏、轮巡、结束回合显示相同的待命数，支持一键定位', () => {
   const fresh = bootWith(combatFixture());
   try {
     const readyBtn = fresh.document.querySelector<HTMLButtonElement>('[data-ref="battle-ready"]')!;
     assert.equal(readyBtn.hidden, false);
-    assert.match(readyBtn.textContent ?? '', /\d+\s*可动/);
+    const label = readyBtn.textContent!.trim();
+    assert.match(label, /^待命\s*\d+$/);
+    for (const selector of ['[data-ref="next-idle"] [data-label]', '.end-turn-badge']) {
+      assert.equal(fresh.document.querySelector(selector)?.textContent?.trim(), label);
+    }
     readyBtn.click();
     assert.ok(fresh.document.querySelector('.unit.selected[data-id="forecast-own"]'));
     assert.equal(fresh.document.querySelector<HTMLElement>('#side-drawer')!.dataset.context, 'unit');
   } finally {
     fresh.close();
   }
+});
+
+check('轮巡筛选、留守和反向 Tab 共用一份名单，最后一名留守时仍可找回', () => {
+  const s = combatFixture();
+  const spare = { ...s.units[0]!, id: 'reserve', x: 1, y: 1 };
+  s.units.push(spare);
+  const fresh = bootWith(s);
+  try {
+    const el = (selector: string) => {
+      const node = fresh.document.querySelector<HTMLElement>(selector);
+      assert.ok(node, selector);
+      return node;
+    };
+    const click = (act: string) => el('[data-act="' + act + '"]').click();
+    const count = (n: number) => {
+      for (const q of ['[data-ref="battle-ready-text"]', '[data-ref="next-idle"] [data-label]', '.end-turn-badge']) {
+        assert.equal(el(q).textContent?.trim(), '待命 ' + n);
+      }
+    };
+    const id = () => el('.unit.selected').dataset.id;
+    fresh.document.querySelector<HTMLButtonElement>('[data-title="continue"]')?.click();
+    const tab = () => fresh.document.body.dispatchEvent(new fresh.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    count(2);
+    click('idle-menu');
+    assert.equal(el('[data-group="targets"] b').textContent, '1');
+    el('[data-group="targets"]').click();
+    assert.equal(id(), 'forecast-own');
+    assert.match(el('.unit-readiness').textContent!, /攻击未用.*当前有目标/s);
+    tab();
+    assert.equal(id(), 'forecast-own');
+    click('idle-hold');
+    count(1);
+    tab();
+    assert.equal(id(), 'reserve');
+    assert.match(el('.unit-readiness').textContent!, /攻击未用.*当前无目标/s);
+    click('idle-hold');
+    assert.equal(el('[data-ref="battle-ready-text"]').textContent, '待命 0');
+    click('next-idle');
+    assert.equal(el('[data-group="held"] b').textContent, '2');
+    el('[data-group="held"]').click();
+    assert.equal(id(), 'forecast-own');
+    tab();
+    assert.equal(id(), 'reserve');
+    click('idle-menu');
+    click('idle-release');
+    count(2);
+  } finally { fresh.close(); }
 });
 
 check('布局工具：已统一收敛至 refined 现代布局，保留深浅色设置且不破坏存档', () => {

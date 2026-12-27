@@ -27,7 +27,7 @@
  * 计划本身从 P2 开始搬（见 docs/PLAN-AI-V3 第十五节）。
  */
 import type { Action, AiPlanTrace, GameState, PlayerId } from './types.ts';
-import { armySize, incomeOf } from './rules.ts';
+import { armySize, incomeOf, sameTeam } from './rules.ts';
 
 /**
  * 计划能看到的全部信息。
@@ -765,10 +765,10 @@ export function planCtxOf(
     view,
     me,
     era: eraOf(me),
-    foeEra: Math.max(1, ...view.cities.flatMap((c) => c.owner && c.owner !== me ? [eraOf(c.owner)] : [])),
+    foeEra: Math.max(1, ...view.cities.flatMap((c) => c.owner && !sameTeam(view, c.owner, me) ? [eraOf(c.owner)] : [])),
     army: armySize(view, me),
     foeArmy: Math.max(0, ...view.cities
-      .filter((c) => c.owner !== me)
+      .filter((c) => !sameTeam(view, c.owner, me))
       .flatMap((c) => c.owner ? [c.owner] : [])
       .filter((p, i, a) => a.indexOf(p) === i)
       .map((p) => armySize(view, p))),

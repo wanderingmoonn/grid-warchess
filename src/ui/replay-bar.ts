@@ -1,3 +1,4 @@
+import { campaignTime } from '../core/campaign-time.ts';
 import type { ReplaySession } from '../core/replay-file.ts';
 import { earthH, earthW } from '../core/query.ts';
 import { teamNameOf } from '../core/rules.ts';
@@ -34,8 +35,10 @@ export interface ReplayUi {
   index: number;
   /** 真的能走到的最后一步（可能小于报告里声明的步数） */
   total: number;
-  /** 当前这一帧是第几回合 */
+  /** 累计席位行动序号与整轮分开。 */
   turn: number;
+  time?: string;
+  markers?: ReplaySession['markers'];
   /** 轮到谁（名字） */
   current: string;
   /** 已经分出胜负的话是谁 */
@@ -78,6 +81,8 @@ export function replayUiOf({
     index: replayIndex,
     total: s.applied,
     turn: state.turn,
+    time: campaignTime(state),
+    markers: s.markers,
     current: state.players[state.current].name,
     winner,
     playing: replayPlaying,
@@ -144,6 +149,8 @@ const esc = (s: string): string =>
 
 /** 建外壳。只在进入复盘 / 换一份文件时调一次 */
 export function replayBarHtml(ui: ReplayUi): string {
+  const names = { upgrade: '升级', siege: '攻城', loss: '失城', rebuild: '重建' };
+  const markers = ui.markers ?? [];
   const warn =
     ui.warnings.length === 0
       ? ''
@@ -182,7 +189,12 @@ export function replayBarHtml(ui: ReplayUi): string {
         value="0"
         aria-label="复盘进度"
       />
+      ${markers.length ? `<div class="rp-ticks" aria-hidden="true">${markers.map(m => `<i class="mark-${m.kind}" style="left:${100 * m.step / Math.max(1, ui.total)}%;bottom:${markers.filter(o => o.step === m.step).indexOf(m) * 6}px"></i>`).join('')}</div>` : ''}
     </div>
+    ${ui.time ? `<div class="rp-events">
+      ${markers.map(m => `<button type="button" class="rp-mark mark-${m.kind}" data-act="rp-marker" data-kind="${m.kind}" title="首次${names[m.kind]} · ${esc(m.label)}" aria-label="首次${names[m.kind]}，第 ${m.step} 步，${esc(m.label)}"><span>首次</span>${names[m.kind]} <b>${m.step}</b></button>`).join('')}
+      <details class="rp-detail"><summary>详情</summary><span data-ref="rp-stats"></span></details>
+    </div>` : ''}
     ${warn}
   `;
 }
@@ -199,9 +211,19 @@ export function syncReplayBar(root: HTMLElement, ui: ReplayUi, seeking: boolean)
   const pos = q<HTMLElement>('[data-ref="rp-pos"]');
   if (pos) {
     const who = ui.winner ? `${ui.winner}已获胜` : `轮到${ui.current}`;
-    pos.innerHTML = `<b>${ui.index}</b><i>/${ui.total}</i> 步 · 第 ${ui.turn} 回合 · ${esc(who)}`;
+    const marker = ui.markers?.find(m => m.step === ui.index);
+    const point = ui.time && marker?.label.startsWith(ui.time + ' · ') ? marker.label : ui.time;
+    pos.innerHTML = point
+      ? `${esc(point)} · 第 <b>${ui.index}</b> 步<i> / ${ui.total}</i>${ui.winner ? ' · ' + esc(who) : ''}`
+      : `<b>${ui.index}</b><i>/${ui.total}</i> 步 · 第 ${ui.turn} 回合 · ${esc(who)}`;
   }
 
+  const stats = q<HTMLElement>('[data-ref="rp-stats"]');
+  if (stats) stats.textContent = '各方累计行动 ' + ui.turn + ' 次（含当前方）';
+  for (const m of ui.markers ?? []) {
+    const btn = q<HTMLElement>('[data-kind="' + m.kind + '"]');
+    if (btn) btn.setAttribute('aria-current', m.step === ui.index ? 'step' : 'false');
+  }
   const slider = q<HTMLInputElement>('[data-ref="rp-seek"]');
   if (slider) {
     if (!seeking) slider.value = String(ui.index);

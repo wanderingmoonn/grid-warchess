@@ -1,34 +1,19 @@
-import { surfaceTerrain } from '../src/core/bridges.ts';
 /**
- * 探针：军队堵住桥点，工程队挤不挤得进去？
- *
- * 为什么要有它（`docs/PLAN-YIELD-2026-11-22.md` 第 0 步）：
- * `bridgeClear` 只罚"**走进**桥点 5×5"，注释里明写"已经在里面不罚"。
- * 所以它只能防新兵靠近，救不了"大军已经堆在桥头"的局——那正是当初
- * Q3/seed30 打 261 回合平的样子。这个探针把"只防不治"从推测变成数字。
- *
- * 构造要点（都要满足，否则测不到东西）：
- *   1. 河是**分段**的：x=5 的 y=3..8 是水，上下用山堵死，所以陆路真不通，
- *      而且桥点被逼落在中间（不会跑到地图角上）；
- *   2. 工人站在距桥点 **5 格**的岸上——造桥半径是 `buildRange(2) + 2 = 4`，
- *      差这一格就意味着"过不去就造不出来"；
- *   3. 我方岸上距桥点 ≤4 格的格子**全部塞满战斗单位**，把通道堵死；
- *   4. 跑 10 回合，看工人能不能挤进去、桥能不能造出来。
- *
- * 判据只看动作与距离。**不断言"必须失败"**——修好之后它应该变绿
- * （工人到位 + 有桥），所以这里只打印结论。
- *
- * 跑法：`npm run probe:bridge-block`
+ * 高级 AI 的桥头拥堵检查。分段河流迫使陆军在中部过河，先等计划选定渡口，
+ * 再把工人放到五格外，并用友军占满己岸四格内的落脚点。
+ * 跟踪十轮内实际架桥与上桥的动作。单看附近人数会漏掉前排撤出后后排跟进的情况。
+ * 运行 node --experimental-strip-types scripts/probe-bridge-block.ts
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { CONFIG } from '../src/core/config.ts';
-const BUILD_RANGE = CONFIG.buildRange + 2;
+import { surfaceTerrain } from '../src/core/bridges.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai.ts';
 import { aiNextAction } from '../src/core/ai-v3.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
 
+const BUILD_RANGE = CONFIG.buildRange; // 第一座桥，尚不能借已有桥面延长施工距离。
 const me: PlayerId = 'A';
 const W = 12;
 const ROUNDS = 10;
@@ -230,7 +215,7 @@ if (!site) {
 console.log('桥点', site.x + ',' + site.y);
 
 /*
- * 正式摆位：工人退到距桥点 5 格（差一步就够不到），战斗单位铺满我方岸上
+ * 正式摆位：工人退到距桥点 5 格，战斗单位铺满我方岸上
  * 距桥点 ≤4 格的所有格子。这一步是**直接改坐标**，不是让 AI 走过去——
  * 要测的就是"已经堵住之后能不能解开"。
  */
@@ -314,6 +299,8 @@ console.log(
   `起始：工人距桥点 ${dist0}（造桥需要 ≤${BUILD_RANGE}）· 5×5 内战斗单位 ${inClear()} · 桥 ${bridgeCount()} · 桥面 ${bridgeTiles()} · 工人身边空格 ${freeAroundWorker()}`,
 );
 
+let firstBuilt = 0;
+let firstUsed = 0;
 const rows: string[] = [];
 for (let round = 1; round <= ROUNDS; round++) {
   const before = { dist: workerDist(), clear: inClear(), bridge: bridgeCount() };
@@ -345,9 +332,14 @@ for (let round = 1; round <= ROUNDS; round++) {
     const a = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
     if (!a) break;
     const r = applyAction(s, a);
-    if (!r.ok) break;
+    if (!r.ok) throw new Error(r.reason);
     s = r.state;
     if (a.type === 'MOVE') moves += 1;
+    // 完工桥会落成中立地块，原建筑已不在单位表里。必须追踪实际施工和通行。
+    if (a.type === 'BUILD' && s.unitTypes[a.unitType]?.bridges &&
+        a.x === site.x && a.y === site.y && bridgeTiles() > 0) firstBuilt ||= round;
+    if (firstBuilt && a.type === 'MOVE' && a.x === site.x && a.y === site.y &&
+        surfaceTerrain(s.tiles[a.y * s.w + a.x]!) === 'bridge') firstUsed ||= round;
   }
   rows.push(
     `回合 ${round}：MOVE ${moves} · 工人距 ${before.dist}→${workerDist()} · 身边空格 ${freeAroundWorker()} · 5×5 内 ${before.clear}→${inClear()} · 桥 ${before.bridge}→${bridgeCount()} · 桥面 ${bridgeTiles()} · 我方建筑 ${s.units
@@ -370,20 +362,21 @@ if (bridgeCells.length > 0) console.log('桥面坐标:', bridgeCells.join(' '), 
 
 // ── 结论 ──
 const finalDist = workerDist();
-const reached = finalDist <= BUILD_RANGE;
+const reached = firstBuilt > 0 || finalDist <= BUILD_RANGE;
 /* 比"5×5 内还有几个"，不是比"塞了多少"——塞进去的 35 个里只有 10 个在 5×5 内 */
 const cleared = inClear() < clear0;
-const built = bridgeCount() > 0;
+const built = firstBuilt > 0;
 console.log('—— 判定 ——');
 console.log(
   `工人靠近到能造桥的距离 ${reached ? '✓ 到了' : '✗ 没到'}（${dist0} → ${finalDist}，门槛 ≤${BUILD_RANGE}）`,
 );
-console.log(`军队让出 5×5 ${cleared ? '✓ 撤了' : '✗ 一个没走'}（${clear0} → ${inClear()}）`);
+console.log(`5×5 内战斗单位 ${cleared ? '减少' : '未净减少'}（${clear0} → ${inClear()}）`);
 console.log(`桥 ${built ? '✓ 造出来了' : '✗ 一座没有'}`);
+if (built) console.log('本方在指定渡口建成桥面的回合', firstBuilt, '首次踏上桥面的回合', firstUsed || '未观察到');
 if (reached && built) {
-  console.log('→ 这一局能自己解开（软惩罚/走位评分够用）');
+  console.log('→ 已让出施工位置并完成架桥');
 } else if (!reached) {
-  console.log('→ **堵死确认**：工人挤不进造桥半径，`bridgeClear` 只防"走进"，对"已在里面"无效');
+  console.log('→ 观察结束时工人未到达施工位置');
 } else {
-  console.log('→ 工人到了但没造出来——钱/建筑前置的问题，不是让位问题');
+  console.log('→ 工人到达渡口，尚未观察到本方建桥');
 }

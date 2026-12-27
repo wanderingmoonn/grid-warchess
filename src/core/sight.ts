@@ -222,9 +222,10 @@ export function visionSourceSees(
   y: number,
   airborne = false,
   unblocked = false,
+  blockers?: readonly Unit[],
 ): boolean {
   if (airborne || unblocked) return true;
-  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y);
+  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, blockers);
 }
 
 /** 这一格（`cx,cy` 半径 `r` 的曼哈顿圆里、图内）看得见的格子（已扣除遮挡） */
@@ -233,6 +234,8 @@ export function visionCircleCells(
   source: VisionSourceInfo,
   airborne = false,
   unblocked = false,
+  // 多个落点比较新增视野时，跳过本图已见格，并复用同一份可见遮挡物。
+  scan?: { seen: ReadonlySet<number>; blockers: readonly Unit[] },
 ): SightCell[] {
   const g = boardOf(s, source.board);
   const out: SightCell[] = [];
@@ -242,7 +245,8 @@ export function visionCircleCells(
       const x = source.x + dx;
       const y = source.y + dy;
       if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
-      if (!visionSourceSees(s, source, x, y, airborne, unblocked)) continue;
+      if (scan?.seen.has(y * g.w + x)) continue;
+      if (!visionSourceSees(s, source, x, y, airborne, unblocked, scan?.blockers)) continue;
       out.push({ x, y });
     }
   }

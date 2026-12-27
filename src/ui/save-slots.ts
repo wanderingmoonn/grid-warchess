@@ -1,3 +1,5 @@
+import { campaignTime } from '../core/campaign-time.ts';
+
 /**
  * 存档槽面板：**直接铺在首页主按钮列下方**（embed），
  * 设置里的「存档槽」是同一张列表的弹窗版。旧的「继续上一局」按钮已撤。
@@ -24,6 +26,7 @@ export interface SlotView {
   line: string;
   /** 小字：回合 / 关卡 / 多人 / 保存时间 */
   meta: string;
+  lastEvent?: string;
   /** 这个槽挂着的房间号（有的话显示一个徽章） */
   roomCode: string | null;
   /** 当前对局就在这一槽 */
@@ -148,6 +151,7 @@ export function openSaveSlotsPanel(
             <div class="slot-main">
               <div class="slot-title">${title}${badges}</div>
               ${s.present ? `<div class="slot-meta">${escapeHtml(s.meta)}</div>` : ''}
+              ${s.present && s.lastEvent ? `<div class="slot-event">${escapeHtml(s.lastEvent)}</div>` : ''}
               ${
                 isRenaming
                   ? `<div class="slot-rename">
@@ -385,7 +389,7 @@ export function openSaveSlotsPanel(
       submit.textContent = target?.present ? '另存到空槽' : '导入这一槽';
     }
     preview.textContent = candidate
-      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · 第 ${candidate.turn} 回合，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
+      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · ${campaignTime(candidate) ?? `第 ${candidate.turn} 回合`}，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
       : importText.trim() ? '无法读取棋局，请检查文本或文件。' : '粘贴或选择文件后预览棋局';
   }
 

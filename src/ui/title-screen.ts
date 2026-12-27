@@ -42,6 +42,7 @@ export interface TitleOptions {
   onPickLesson?: () => void;
   continueLesson?: boolean;
   continueLabel?: string;
+  lastEvent?: string;
   expeditionInProgress?: boolean;
   /** 远征搜掠入口（点它 = 打开「开始对局」并把左侧页签切到「远征」，不是旧的独立面板） */
   onRogue?: () => void;
@@ -355,7 +356,18 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   });
 
   const resumeLabel = layer.querySelector('[data-title="continue"] small');
-  if (resumeLabel) resumeLabel.textContent = opts.continueLabel ?? '';
+  if (resumeLabel) {
+    const now = doc.createElement('span');
+    now.textContent = opts.continueLabel ?? '';
+    resumeLabel.appendChild(now);
+    if (opts.lastEvent) {
+      const line = doc.createElement('span');
+      line.className = 'title-last-event';
+      line.textContent = opts.lastEvent;
+      line.title = opts.lastEvent;
+      resumeLabel.appendChild(line);
+    }
+  }
   host.appendChild(layer);
   syncBgmTitle();
   layer.querySelector<HTMLButtonElement>('.title-btn.primary')?.focus();

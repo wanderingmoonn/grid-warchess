@@ -20,6 +20,8 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { previousCampaignEvent } from '../core/campaign-briefing.ts';
+import { campaignTime } from '../core/campaign-time.ts';
 import { campaignRuleName } from '../core/campaign-economy.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { decodeGameState, encodeGameState } from '../core/state-file.ts';
@@ -58,6 +60,8 @@ export interface SlotSummary {
   /** 关卡名（关卡模式）；普通对局 / 战役为 undefined */
   levelName?: string;
   campaignRule?: string;
+  campaignTime?: string;
+  lastEvent?: string;
   winner: PlayerId | null;
   /** 在场几方 */
   seats: number;
@@ -154,7 +158,7 @@ function sanitizeRoom(room: SlotRoomInfo | null | undefined): SlotRoomInfo | nul
   return { code: room.code, seat: room.seat ?? 'A', ...(room.spectator ? { spectator: true } : {}) };
 }
 
-function summarize(state: GameState): SlotSummary {
+function summarize(state: GameState, room: SlotRoomInfo | null): SlotSummary {
   const seats = new Set<PlayerId>();
   for (const u of state.units ?? []) if (u.owner) seats.add(u.owner);
   for (const c of state.cities ?? []) if (c.owner) seats.add(c.owner);
@@ -164,6 +168,8 @@ function summarize(state: GameState): SlotSummary {
     h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),
     campaignRule: state.config && campaignRuleName(state.config),
+    campaignTime: state.config && campaignTime(state),
+    lastEvent: previousCampaignEvent(state, room),
     winner: state.winner ?? null,
     seats: seats.size || 2,
     fog: state.fog !== false,
@@ -227,12 +233,13 @@ export function slotInfo(storage: Storage, n: number): SlotRecord {
   const raw = readRaw(storage, slotStorageKey(slot));
   if (raw === null) return { n: slot, present: false, summary: null, savedAt: 0, room: null, name };
   const state = readSlot(storage, slot);
+  const room = sanitizeRoom(meta.room[String(slot)]) ?? roomFromText(raw);
   return {
     n: slot,
     present: true,
-    summary: state ? summarize(state) : null,
+    summary: state ? summarize(state, room) : null,
     savedAt: typeof meta.savedAt[String(slot)] === 'number' ? meta.savedAt[String(slot)]! : 0,
-    room: sanitizeRoom(meta.room[String(slot)]) ?? roomFromText(raw),
+    room,
     name,
   };
 }

@@ -85,7 +85,7 @@ function pickTipForState(state: GameState, me: PlayerId | null, idleCount: numbe
     return {
       id: 'idle-tab',
       title: '小技巧：按 Tab 快速轮切待命兵',
-      body: '按键盘 Tab 键或点「待命」徽章，可自动选中并居中定位下一个未行动单位。',
+      body: '点「待命」或按 Tab 切到下一名，Shift 配合 Tab 可往回切。点旁边的筛选可找救城部队，也能让本轮留守的兵跳过轮巡。',
     };
   }
   return null;

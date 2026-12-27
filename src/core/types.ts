@@ -2332,6 +2332,8 @@ export interface PlayerMemory {
 
 export interface LogEntry {
   turn: number;
+  /** 写入时的整轮。多人局有跳过的席位，不能把 turn 除以人数。 */
+  round?: number;
   player: PlayerId;
   text: string;
   /**
@@ -2506,6 +2508,25 @@ export interface AiCommit {
  * 要做那一步，得先决定"链的下一步"和"买英雄"谁优先——那是个需要实测的选择。
  */
 export interface AiFocus {
+  /** 普通战役的自主行军，格号限地球。只和紧邻的下一轮核对，换血、交战后失效。 */
+  marches?: Record<string, { round: number; from: number; to: number; hp: number }>;
+  /** 脱离致命火力的起终点。只记己方看到的射手，不记录雾内位置。 */
+  retreats?: Record<string, {
+    turn: number; board: BoardId; from: number; to: number; threats: string[];
+    /** 撤退时看见的射手格号，旧档只有 id。 */
+    origins?: Record<string, number>;
+  }>;
+  /** 每个城址一轮最多主动派出一支侦察队。未选中的候选不占用名额。 */
+  surveyed?: { turn: number; sites: string[] };
+  /** 上一次下达付费重建的时间。以城址为键，同一城反复失守时只保留最近一次。 */
+  rebuilds?: Record<string, {
+    turn: number;
+    round: number;
+    /** 仅记录本次重建后的主动调防。前线交火不占用接防名额。 */
+    post?: { turn: number; unitId: string };
+  }>;
+  /** 本轮已决定的换兵。仅在旧兵确实离场后兑现，跨回合失效。 */
+  replacement?: { turn: number; retiredId: string; buy: Extract<Action, { type: 'RECRUIT' }> };
   /** 攒钱目标（形状沿用 `AiIntent`） */
   save?: AiIntent | null;
   /** 产业链承诺（形状沿用 `AiCommit`） */

@@ -89,6 +89,7 @@ import {
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
+  UNIT_TYPES,
   supportsFortifiedRebuild,
   CONFIG,
   WATER_TERRAINS,
@@ -466,6 +467,10 @@ function hooksOfUnit(s: GameState, u: Unit): AbilityHooks[] {
 }
 function stagedOfUnit<C>(s: GameState, u: Unit, key: StagedKey): Staged<C>[] {
   return stagedFor<C>(utype(s, u.type), key, abilitiesOf(s, u));
+}
+/** 即便净伤害为零也会执行 onStrike。onHit 只在实际造成伤害时触发。 */
+export function hasStrikeEffect(s: GameState, u: Unit): boolean {
+  return stagedOfUnit<StrikeCtx>(s, u, 'onStrike').length > 0;
 }
 function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
@@ -1421,7 +1426,8 @@ export function removeSeat(s: GameState, id: PlayerId): void {
 
 /** 从本局的兵种表里取定义（不是全局表，因为对局可能只启用了部分兵种） */
 export function utype(s: GameState, id: string): UnitTypeDef {
-  const def = s.unitTypes[id];
+  // 攻城和威胁预估共用伤害钩子。城池只提供目标属性，不能放进本局的可招募兵种表。
+  const def = s.unitTypes[id] ?? (id === '__city__' ? UNIT_TYPES[id] : undefined);
   if (!def) throw new Error(`本局没有兵种: ${id}`);
   return def;
 }
@@ -4968,7 +4974,7 @@ export function splashTilesOf(s: GameState, attacker: Unit, defender: Unit): num
  * 默认只给自己的主人看——造了什么、走了哪、攒了多少钱，对面没理由知道。
  */
 function pushLog(s: GameState, p: PlayerId, text: string, open = false): void {
-  s.log.push({ turn: s.turn, player: p, text, ...(open ? { open: true } : {}) });
+  s.log.push({ turn: s.turn, round: s.round, player: p, text, ...(open ? { open: true } : {}) });
   // 80 → 120：每一次交火现在双方各记一条（见 doAttack 里那段说明），
   // 条数翻倍而窗口不变的话，玩家回头查"我这一下是怎么挨的"时已经翻不到了。
   if (s.log.length > 120) s.log.splice(0, s.log.length - 120);

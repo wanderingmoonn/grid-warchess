@@ -1,7 +1,59 @@
 import { EARTH, boardIdOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { cityChoices, lostCityOf, type CityChoices, type FormerCity } from '../core/campaign-choices.ts';
+import type { CityBudget, RebuildPreview } from '../core/campaign-defense.ts';
+import { esc } from './level-html.ts';
 import type { PlayerId } from '../core/types.ts';
+
+function balanceText(n: number): string {
+  return n < 0 ? `差 ${-n} 金` : `剩 ${n} 金`;
+}
+
+/** 按当前选择提示一种假设，不拦截购买。展开后能核对留钱依据。 */
+export function budgetPanel(b?: CityBudget): string {
+  if (!b) return '';
+  const title = b.ruined ? `${b.label} 已失守` : `若 ${b.label} 失守`;
+  const kept = Math.max(0, b.cost - b.income);
+  const summary = b.balance < 0 ? `重建还差 ${-b.balance} 金` : `重建预留 ${kept} 金`;
+  return `<details class="city-budget" data-panel-fold="budget-${b.label}">
+    <summary><span>${title}</span> <b>${summary}</b></summary>
+    <div>${b.ruined ? '本轮入城后' : `预计少收 ${b.loss} 金，按其他收入不变计算`}</div>
+    <div>现有 ${b.gold} 金${b.ruined ? '' : ` ＋ 下轮 ${b.income} 金`} − 重建 ${b.cost} 金</div>
+    <div>${b.balance < 0 ? '不再花钱仍' + balanceText(b.balance) : `本轮可花 ${Math.min(b.balance, b.gold)} 金`}。${b.ruined ? '需先控制城址。' : '未计新兵与战损。'}</div>
+  </details>`;
+}
+
+export function spendingHint(b: CityBudget | undefined, price: number, detail = false): string {
+  if (!b || price <= 0 || price > b.gold) return '';
+  const balance = b.balance - price;
+  const when = b.ruined ? b.label + ' 已失守' : '若 ' + b.label + ' 失守';
+  if (!detail && (!b.damaged || balance >= 0)) return '';
+  return `<span class="city-spend${balance < 0 ? ' is-short' : ''}">${when}，${detail ?
+    `花费后剩 ${b.gold - price} 金，${b.ruined ? '现在' : `下轮约 ${b.gold - price + b.income} 金，`}` : ''}重建${balanceText(balance)}</span>`;
+}
+
+/** 失城提示、城址和驻军面板共用。可定位的只有视野里的实际开火位置。 */
+export function defenseCard(preview: RebuildPreview): string {
+  const { balance, cost, hp, maxHp, fire, fog } = preview;
+  const damage = fire.reduce((sum, t) => sum + t.damage, 0);
+  const danger = damage >= hp;
+  const volley = fire.length === 1 ? '单发' : '各打一次合计';
+  const link = (t: RebuildPreview['fire'][number]) =>
+    `<button type="button" class="btn btn-sm" data-act="locate-fire" data-x="${t.x}" data-y="${t.y}" title="仅定位到棋盘">定位 ${esc(t.label)} · 单发 ${t.damage}</button>`;
+  const first = fire.slice(0, 2).map(link).join('');
+  const rest = fire.slice(2).map(link).join('');
+  const risk = fire.length ? fire.length + ' 支敌军可原地攻城，' + volley +
+    '约 ' + damage + ' 伤害' + (danger ? '，足以破城' : '') : '未见能原地攻城的敌军';
+  return `<section class="city-defense${danger ? ' is-exposed' : ''}" aria-label="重建预估">
+    <div class="defense-gold"><b>重建 ${cost} 金</b> <b>${balance < 0 ? '还' : '重建后'}${balanceText(balance)}</b></div>
+    <div>恢复耐久 <b>${hp} / ${maxHp}</b></div>
+    <div class="defense-risk">${risk}</div>
+    ${first ? `<div class="objective-links">${first}</div>` : ''}
+    ${rest ? `<details class="defense-more"><summary>另有 ${fire.length - 2} 处火力</summary><div class="objective-links">${rest}</div></details>` : ''}
+    <div class="defense-note">${fog ? '雾外火力 ？ · ' : ''}按当前站位估算，不计移动、连击和增援。</div>
+    ${danger ? '<div>可先清除火力，或撤走守军，稍后再建。</div>' : ''}
+  </section>`;
+}
 
 const advice: Record<CityChoices['status'], string> = {
   ready: '驻军已就位。选中城址里的部队即可重建。',
@@ -35,7 +87,16 @@ export function cityChoicesPanel(doc: Document, data: CityChoices, focus: (x: nu
   const head = row('header', '城池失守');
   head.appendChild(point(data.home));
   row('p', advice[data.status]);
-  if (data.cost !== undefined) {
+  if (data.preview) {
+    const card = row('div', '');
+    card.innerHTML = defenseCard(data.preview);
+    card.querySelectorAll<HTMLButtonElement>('[data-act="locate-fire"]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        focus(Number(btn.dataset.x), Number(btn.dataset.y));
+      });
+    });
+  } else if (data.cost !== undefined) {
     row('strong', '重建 ' + data.cost + ' 金 · ' + (data.short ? '还差 ' + data.short + ' 金' : '金币足够') +
       ' · 恢复 ' + data.hp + ' 耐久');
   }

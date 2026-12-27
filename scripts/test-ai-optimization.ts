@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { aiMood, aiActiveMood, aiLevelOf, aiNextAction, aiActionKey, aiDebugPlan, flankSplit, foeOutput, savingAllowance, cityThreatUrgency, cityDistanceField, DEFAULT_BUDGET, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
-import { tacticalMap } from '../src/core/ai-tactics.ts';
+import { aiDebugPlan as advancedPlan, aiNextAction as advancedAction } from '../src/core/ai-v3.ts';
+import { defendRebuiltCities, notePost, rebuiltFront } from '../src/core/ai-garrison.ts';
+import type { Choice } from '../src/core/ai-recovery.ts';
+import { visibleCityFire } from '../src/core/campaign-defense.ts';
+import { yieldBridgeApproach } from '../src/core/ai-crossings.ts';
+import { buildBudgetFor, type AiGoalCtx } from '../src/core/ai-goal.ts';
+import { planCtxOf } from '../src/core/ai-plan.ts';
+import { strengthRatio } from '../src/core/ai-strength.ts';
+import { playerView } from '../src/core/fog.ts';
+import { emptyReturn, ineffectiveBasicHit, guardMoveScore, noteMarch, noteRebuild, validPosition, noteRetreat, riskyReturn, tacticalMap } from '../src/core/ai-tactics.ts';
 import { combatCore, effectiveHp, raidPremium, NEUTRAL_CONTEXT } from '../src/core/unit-value.ts';
-import { applyAction, canStrike, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
+import { applyAction, canStrike, cityGarrison, distToCity, distance, reachableTiles, recruitSpawnCells, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../src/core/types.ts';
 
@@ -421,6 +430,8 @@ test('换血：编制满了会解散最差的那个，换更好的兵',()=>{
    * `min(10, 城数×2 + 3×boom)`，两座城就是 6。少一个，AI 就还有理由先补农民。
    */
   for(let i=0;i<6;i++) unit(s,'A','farmer',1+(i%2),11+Math.floor(i/2));
+  // 必须有活着的对手，否则遣散后已经判胜，测不到下一步补员。
+  unit(s, 'B', 'militia', 14, 14);
   const N = 20;
   for(let i=0;i<N;i++) unit(s,'A','militia',1+(i%4),5+Math.floor(i/4));
   // 主城升到能造现代兵，账上有够买一个的钱
@@ -431,7 +442,18 @@ test('换血：编制满了会解散最差的那个，换更好的兵',()=>{
   assert.equal(act?.type,'DISBAND', `编制满应先把旧兵换掉，实际 ${act?.type}`);
   const who = s.units.find(u=>u.id===(act as {unitId?:string}).unitId);
   assert.ok(who && utype(s,who.type).category==='combat', '解散的应该是一个战斗单位');
-  assert.ok(applyAction(s,act!).ok, '解散动作要被规则层接受');
+  const retired = applyAction(s, act!);
+  assert.ok(retired.ok);
+  const buy = aiNextAction(retired.state, { ...DEFAULT_BUDGET, maxUpgrade: 0 });
+  assert.ok(buy?.type === 'RECRUIT' && buy.unitType !== who.type, '下一步必须补进不同的兵种');
+  const filled = applyAction(retired.state, buy);
+  assert.ok(filled.ok && filled.state.units.length === s.units.length);
+  assert.notEqual(aiNextAction(s, { ...DEFAULT_BUDGET, maxRecruit: 0 })?.type, 'DISBAND');
+  assert.notEqual(aiNextAction(s, { ...DEFAULT_BUDGET, order: 'farmer' })?.type, 'DISBAND');
+  const blocked = new Set(s.cities.map((city) => aiActionKey({ ...buy, cityId: city.id })));
+  assert.notEqual(aiNextAction(s, { ...DEFAULT_BUDGET }, blocked)?.type, 'DISBAND');
+  for (const u of s.units) if (u.owner === 'A') u.bornTurn = s.turn;
+  assert.notEqual(aiNextAction(s)?.type, 'DISBAND', '本回合的新兵不可换掉');
 });
 test('换血：编制没满时不会去拆自己的兵',()=>{
   const s = arena();
@@ -733,5 +755,688 @@ test('指纹：只看玩家看得见的变化——扩展私有状态不算，�
   u.x = 7;
   assert.notEqual(aiProgressFingerprint(s), before, '坐标变了必须算');
 });
+
+test('守城任务不变时，出城再入城没有额外的驻军收益', () => {
+  const value = (a: number, b: number) => guardMoveScore(a, b, 3, 11);
+  assert.ok(value(1, 0) > value(2, 1));
+  assert.equal(value(0, 0), 0);
+  assert.equal(value(0, 2) + value(2, 1) + value(1, 0), 0);
+});
+
+test('连射攻城或打桥仍在消耗攻击次数，不能提前交棒', () => {
+  const s = arena();
+  const gun = unit(s, 'A', 'militia', 3, 1, { burst: 4 });
+  const g = aiStallGuard();
+  const key = aiActionKey({ type: 'SIEGE', unitId: gun.id, cityId: s.cities[2]!.id });
+  for (let left = 3; left > 0; left--) {
+    gun.attacksLeft = left;
+    assert.equal(g.note(key, aiProgressFingerprint(s)), false);
+  }
+  const before = aiProgressFingerprint(s);
+  s.cities[2]!.hp -= 1;
+  assert.notEqual(aiProgressFingerprint(s), before);
+});
+
+test('同盟火力、时代和兵力不计入敌军威胁', () => {
+  const s = arena();
+  const mine = unit(s, 'A', 'militia', 5, 5);
+  const ratio = strengthRatio(s, 'A');
+  unit(s, 'B', 'militia', 6, 5, { atk: 40 });
+  assert.ok(tacticalMap(s, 'A').exposure(mine).damage > 0);
+  assert.ok(strengthRatio(s, 'A') < ratio);
+  s.config.level = {
+    id: 'level:allies', version: 1, name: '同盟',
+    map: {
+      id: 'arena', name: '平原', w: s.w, h: s.h,
+      rows: Array.from({ length: s.h }, () => '.'.repeat(s.w)),
+      citiesA: s.cities.filter(c => c.owner === 'A'), citiesB: s.cities.filter(c => c.owner === 'B'),
+    },
+    seats: { count: 2, teams: [['A', 'B']] },
+  };
+  const map = tacticalMap(s, 'A');
+  assert.equal(map.exposure(mine).damage, 0);
+  assert.equal(map.soon(mine).damage, 0);
+  assert.equal(strengthRatio(s, 'A'), ratio);
+  assert.equal(planCtxOf(s, 'A').foeArmy, 0);
+});
+
+const noShopping = { ...DEFAULT_BUDGET, maxRecruit: 0, maxUpgrade: 0 };
+
+test('撤出致命射程后不会因敌人刚消失就走回去，重新侦察后解除限制', () => {
+  const s = arena();
+  s.config.aiVision = true;
+  const mine = unit(s, 'A', 'militia', 5, 5, { move: 2 });
+  const enemy = unit(s, 'B', 'archer', 8, 5, { move: 0, range: 3, atk: 100 });
+  const moved = { type: 'MOVE', unitId: mine.id, x: 3, y: 5 } as const;
+  noteRetreat(s, s, tacticalMap(s, 'A'), moved);
+  mine.x = moved.x;
+  s.memory.A.known = [{ id: enemy.id, type: enemy.type, x: enemy.x, y: enemy.y, seenAt: s.turn }];
+  s.units = [mine];
+  const visible = { earth: [] as number[] };
+  const wouldReturn = () => riskyReturn(s, mine, 5, 5, tacticalMap(s, 'A'), visible);
+  s.turn += 2;
+  assert.ok(wouldReturn());
+  const known = s.memory.A.known[0]!;
+  known.seenAt = s.turn;
+  assert.ok(wouldReturn(), '友军又见同一炮位，射手重新入雾不等于离开');
+  visible.earth.push(idx(s, known.x, known.y));
+  assert.ok(!wouldReturn(), '重新看清原来的空格后可以回去');
+  visible.earth.pop();
+  known.x++;
+  assert.ok(!wouldReturn(), '已知射手换位时按新情报判断');
+  known.x--;
+  assert.ok(!riskyReturn(s, mine, 4, 5, tacticalMap(s, 'A'), visible), '可以另选路线');
+  s.turn += 2;
+  assert.ok(wouldReturn(), '被动等一轮不等于发现射手已离开');
+  const target = unit(s, 'B', 'militia', 5, 6, { move: 0 });
+  assert.ok(!wouldReturn(), '能出手时允许重新选择这个格子');
+  s.units = s.units.filter((u) => u.id !== target.id);
+  s.units.push(enemy);
+  assert.ok(!wouldReturn());
+  s.units = [mine];
+  s.memory.A.known = [];
+  assert.ok(!wouldReturn());
+});
+
+test('相邻两轮只拦没有收益的原路折返，接敌、避险、渡河、受伤与新指令优先', () => {
+  const s = arena();
+  s.round = 5;
+  const u = unit(s, 'A', 'militia', 5, 5, { move: 2, range: 1 });
+  s.aiFocus = { A: { rebuilds: { old: { turn: s.turn, round: s.round } } } };
+  noteMarch(s, { type: 'MOVE', unitId: u.id, x: 7, y: 5 });
+  u.x = 7;
+  s.round++;
+  const blocked = () => emptyReturn(s, u, 5, 5, tacticalMap(s, 'A'));
+  assert.ok(blocked());
+  assert.ok(!emptyReturn(s, u, 6, 5, tacticalMap(s, 'A')));
+  assert.ok(!emptyReturn(s, u, 5, 5, tacticalMap(s, 'A'), { x: 4, y: 5 }));
+  assert.ok(emptyReturn(s, u, 5, 5, tacticalMap(s, 'A'), { x: 0, y: 1 }), '远处的备选渡口不能把步兵拉回原格');
+  u.hp--;
+  assert.ok(!blocked());
+  u.hp++;
+  s.round++;
+  assert.ok(!blocked());
+  s.round--;
+  const deck = { source: 'built', id: 'first', type: 'bridge', hp: 40, maxHp: 40, armor: 0 } as const;
+  s.tiles[idx(s, 5, 5)] = { terrain: 'water', cityId: null, bridge: deck };
+  assert.ok(!blocked(), '从岸上返回桥头可以继续过河');
+  s.tiles[idx(s, 7, 5)] = { terrain: 'water', cityId: null, bridge: { ...deck, id: 'second' } };
+  assert.ok(blocked(), '两座桥之间来回，没有额外收益时仍属空走');
+  const enemy = unit(s, 'B', 'militia', 5, 6, { move: 0, range: 1, atk: 80 });
+  assert.ok(!blocked(), '能从原格攻击时可以回去');
+  enemy.x = 7;
+  assert.ok(!blocked(), '当前遭受威胁时能撤回');
+  noteMarch(s, { type: 'ATTACK', unitId: u.id, targetId: enemy.id });
+  s.units.pop();
+  assert.ok(!blocked(), '出手会打断行军');
+  assert.ok(s.aiFocus.A?.rebuilds?.old);
+});
+
+test('废墟与空城可以立即回援，普通行军记忆只交给本方', () => {
+  const s = arena(), city = s.cities[0]!;
+  s.round = 3;
+  const u = unit(s, 'A', 'militia', city.x, city.y);
+  u.hp--;
+  noteMarch(s, { type: 'MOVE', unitId: u.id, x: 0, y: city.y });
+  u.x = 0;
+  s.round++;
+  const blocked = () => emptyReturn(s, u, city.x, city.y, tacticalMap(s, 'A'));
+  assert.ok(!blocked());
+  unit(s, 'A', 'militia', city.x + 1, city.y);
+  assert.ok(blocked(), '旧伤不让一支兵反复挤进有守军的城');
+  city.owner = null; city.ruined = true; city.hp = 0;
+  assert.ok(!blocked());
+  s.fog = true;
+  assert.ok(!playerView(s, 'B').state.aiFocus?.A);
+  assert.ok(playerView(s, 'A').state.aiFocus?.A?.marches?.[u.id]);
+  assert.ok(playerView(s, 'B', true).state.aiFocus?.A?.marches?.[u.id]);
+});
+
+test('攻城和移动在实局只复核合法性，射程足够仍须看得见城墙', () => {
+  const s = arena(), c = s.cities[2]!;
+  s.fog = true;
+  const gun = unit(s, 'A', 'artillery', 4, 1, { vision: 1, range: s.w });
+  const siege = { type: 'SIEGE', unitId: gun.id, cityId: c.id } as const;
+  assert.ok(!validPosition(s, siege));
+  assert.ok(!applyAction(s, siege).ok);
+  unit(s, 'A', 'militia', c.x - 1, c.y);
+  assert.ok(validPosition(s, siege));
+  assert.ok(applyAction(s, siege).ok);
+  const move = { type: 'MOVE', unitId: gun.id, x: 5, y: 1 } as const;
+  assert.ok(validPosition(s, move));
+  unit(s, 'B', 'militia', move.x, move.y);
+  assert.ok(!validPosition(s, move));
+});
+
+
+test('待命的工程队留出城门，初中级在陆路切断后才追渡口', () => {
+  for (const level of ['basic', 'tactic', 'advanced'] as const) {
+    const s = arena();
+    s.config.aiLevel = level;
+    const home = s.cities[0]!;
+    const worker = unit(s, 'A', 'laborer', home.x + home.size + 1, home.y, { move: 1, builds: ['bridge'] });
+    unit(s, 'B', 'militia', 13, 12);
+    const river = Math.floor(s.w / 2);
+    for (let y = 0; y < s.h - 1; y++) s.tiles[idx(s, river, y)] = { terrain: 'water', cityId: null };
+    const choose = level === 'advanced' ? advancedAction : aiNextAction;
+    const stand = choose(structuredClone(s), noShopping);
+    assert.notEqual(stand?.type, 'MOVE', '施工范围内无需堵住出口或跨图追逐水面');
+    if (level === 'advanced') continue; // 高级由过河计划派工
+    s.tiles[idx(s, river, s.h - 1)] = { terrain: 'water', cityId: null };
+    const go = choose(s, noShopping);
+    assert.ok(go?.type === 'MOVE' && go.unitId === worker.id && go.x > worker.x);
+    assert.ok(applyAction(s, go).ok);
+  }
+});
+
+test('中级不会为远处的废墟抽走受损城唯一守军，能直接接管的援军仍可入城', () => {
+  const s = arena(), home = s.cities[0]!, ruin = s.cities[1]!;
+  home.hp = Math.floor(home.maxHp / 3);
+  ruin.hp = 0; ruin.owner = null; ruin.formerOwner = 'A'; ruin.ruined = true;
+  s.players.A.gold = 1000;
+  const guard = unit(s, 'A', 'militia', home.x + 1, home.y + 1, { move: 2 });
+  unit(s, 'B', 'militia', 13, 12);
+  const stay = aiNextAction(structuredClone(s), noShopping);
+  assert.ok(stay?.type !== 'MOVE' || stay.unitId !== guard.id || distToCity(stay, home) === 0);
+  const other = unit(s, 'A', 'militia', ruin.x + 1, ruin.y - 3, { move: 3 });
+  const go = aiNextAction(s, noShopping);
+  assert.ok(go?.type === 'MOVE' && go.unitId === other.id && distToCity(go, ruin) === 0);
+  assert.ok(applyAction(s, go).ok);
+});
+
+test('桥头没有落脚点时外圈先让路，工人能前进后就停止疏散', () => {
+  let s = arena();
+  const site = { x: 7, y: 7 };
+  for (let y = 0; y < s.h; y++) s.tiles[idx(s, site.x, y)] = { terrain: 'water', cityId: null };
+  const worker = unit(s, 'A', 'laborer', 4, 7, { move: 2, builds: ['bridge'] });
+  unit(s, 'B', 'militia', 12, 12);
+  s.players.A.gold = 2000;
+  for (let x = 4; x < site.x; x++) for (let y = 4; y <= 10; y++) {
+    if (distance(site, { x, y }) <= 3 && (x !== worker.x || y !== worker.y)) {
+      unit(s, 'A', 'militia', x, y, { move: 1 });
+    }
+  }
+  const clear = () => yieldBridgeApproach(s, s.units.filter(u => u.owner === 'A'), site, tacticalMap(s, 'A'), new Set());
+  const canApproach = () => [...reachableTiles(s, s.units.find(u => u.id === worker.id)!).keys()]
+    .some(i => distance(site, { x: i % s.w, y: Math.floor(i / s.w) }) < distance(worker, site));
+  assert.ok(!canApproach());
+  for (let i = 0; i < s.units.length && !canApproach(); i++) {
+    const action = clear();
+    assert.ok(action?.type === 'MOVE' && action.unitId !== worker.id);
+    if (i === 0) {
+      const blocked = new Set(s.units.map(u => u.id));
+      assert.equal(yieldBridgeApproach(s, s.units, site, tacticalMap(s, 'A'), blocked), null);
+    }
+    const result = applyAction(s, action);
+    assert.ok(result.ok);
+    s = result.state;
+  }
+  assert.ok(canApproach());
+  assert.equal(clear(), null);
+});
+
+test('高级 AI 陆路已经畅通且没有修桥计划时不追着候选渡口走', () => {
+  const s = arena();
+  s.config.aiLevel = 'advanced';
+  s.config.aiRecruitCap = 0;
+  const worker = unit(s, 'A', 'laborer', 3, 1, { builds: ['bridge'] });
+  unit(s, 'B', 'militia', 13, 12);
+  s.tiles[idx(s, 6, 1)] = { terrain: 'water', cityId: null };
+  const action = advancedAction(s, noShopping);
+  assert.ok(action?.type !== 'MOVE' || action.unitId !== worker.id);
+});
+
+test('高级 AI 在大批工人堵住城门时能从外圈开始腾出产兵格', () => {
+  let s = arena();
+  s.config.aiLevel = 'advanced';
+  s.config.aiRecruitCap = 0;
+  const home = s.cities[0]!;
+  unit(s, 'B', 'militia', 12, 12);
+  for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) unit(s, 'A', 'farmer', x, y);
+  const space = () => recruitSpawnCells(s, home.id, undefined, 'militia').length;
+  assert.equal(space(), 0);
+  for (let round = 0; round < 3 && !space(); round++) {
+    for (let i = 0; i < s.units.length; i++) {
+      const action = advancedAction(s, noShopping);
+      if (!action || action.type === 'END_TURN') break;
+      const next = applyAction(s, action);
+      assert.ok(next.ok);
+      s = next.state;
+    }
+    for (let i = 0; i < 2; i++) {
+      const end = applyAction(s, { type: 'END_TURN' });
+      assert.ok(end.ok && !end.state.winner);
+      s = end.state;
+    }
+  }
+  assert.ok(space() > 0);
+});
+
+test('高级 AI 刚让出的产兵格不会因待命或收入立即被原工人占回', () => {
+  for (const type of ['laborer', 'farmer']) {
+    let s = arena();
+    s.config.aiLevel = 'advanced';
+    s.config.aiRecruitCap = 0;
+    const worker = unit(s, 'A', type, 1, 1, type === 'laborer'
+      ? { builds: [] } : { incomeByTerrain: { city: 50, plain: 1 } });
+    unit(s, 'B', 'militia', 12, 12);
+    const move = advancedAction(s, noShopping);
+    assert.ok(move?.type === 'MOVE' && move.unitId === worker.id && !s.tiles[idx(s, move.x, move.y)]?.cityId);
+    for (const a of [move, { type: 'END_TURN' }, { type: 'END_TURN' }] as const) {
+      const next = applyAction(s, a);
+      assert.ok(next.ok && !next.state.winner);
+      s = next.state;
+    }
+    const next = advancedAction(s, noShopping);
+    assert.ok(next?.type !== 'MOVE' || !s.tiles[idx(s, next.x, next.y)]?.cityId);
+  }
+});
+
+test('地图另一侧已有多个完工桥段也不能封死必经渡口', () => {
+  const s = arena();
+  const deck = (x: number, y: number) => ({
+    source: 'built' as const, id: 'deck-' + x + '-' + y,
+    type: 'bridge', hp: 40, maxHp: 40, armor: 0,
+  });
+  for (let y = 0; y < s.h; y++) {
+    for (let x = 7; x <= 9; x++) s.tiles[idx(s, x, y)] = { terrain: 'water', cityId: null };
+    s.tiles[idx(s, 15, y)] = { terrain: 'water', cityId: null, bridge: deck(15, y) };
+  }
+  unit(s, 'A', 'laborer', 6, 6);
+  unit(s, 'A', 'laborer', 6, 8);
+  unit(s, 'A', 'militia', 4, 8);
+  unit(s, 'B', 'militia', 14, 10);
+  s.players.A.gold = 2000;
+  let state = s;
+  const connected = () => Array.from({ length: s.h }, (_, y) => y)
+    .some((y) => [7, 8, 9].every((x) => state.tiles[idx(state, x, y)]?.bridge));
+  for (let round = 0; round < 12 && !connected(); round++) {
+    for (let step = 0; step < 20; step++) {
+      const a = aiNextAction(state, noShopping);
+      if (!a || a.type === 'END_TURN') break;
+      const result = applyAction(state, a);
+      assert.ok(result.ok);
+      state = result.state;
+    }
+    for (let side = 0; side < 2; side++) {
+      const result = applyAction(state, { type: 'END_TURN' });
+      assert.ok(result.ok);
+      state = result.state;
+    }
+  }
+  assert.ok(connected(), '河两岸要出现一条连续的桥面');
+});
+
+test('同一笔预留款只为正在攒钱的建设步骤放行，必要的桥除外', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 4, expansionIds: ['naval'] }, 122702);
+  const dock = s.unitTypes['nv-dock']!;
+  const ctx = (): AiGoalCtx => ({
+    state: s, me: 'A', era: 4, cityCount: 2, count: () => 0, buildSpots: () => [],
+    inDanger: () => false, dist: distance, distToNearestCity: () => 1, urgent: false,
+    threat: 0, commit: null, scarce: new Set(),
+  });
+  const budget = (goal: string, step: string) => buildBudgetFor({
+    savingFor: 'goal', urgent: false, buildAllowance: 0, targetGoalId: goal, targetStepId: step,
+  }, (d) => d.cost, ctx);
+  assert.ok(budget('navy', 'shipyard')(dock));
+  assert.ok(!budget('navy', 'other')(dock));
+  assert.ok(!budget('other', 'shipyard')(dock));
+  assert.ok(budget('other', 'other')(s.unitTypes.bridge!));
+});
+
+function freshFront() {
+  const s = arena();
+  s.round = 8;
+  const city = s.cities[0]!;
+  city.hp = 22;
+  city.capturedTurn = s.turn;
+  noteRebuild(s, city.id);
+  return { s, city };
+}
+
+function deploy(s: GameState, choices: Choice[] = [], idle = new Set<string>(), rejected = new Set<string>()) {
+  const view = playerView(s, 'A', false, s.config.aiVision !== false);
+  const front = rebuiltFront(view.state);
+  return defendRebuiltCities(view, front, tacticalMap(view.state, 'A', front), choices, idle, rejected, cityDistanceField);
+}
+
+test('只保卫确实重建并仍由我方持有的城，付款当轮和随后两轮有效', () => {
+  const { s, city } = freshFront();
+  const watch = () => rebuiltFront(s).map(c => c.id);
+  assert.deepEqual(watch(), [city.id]);
+  assert.deepEqual(rebuiltFront(s, city.id), []);
+  s.config.freeRebuild = true;
+  assert.deepEqual(watch(), []);
+  s.config.freeRebuild = false;
+  city.ruined = true;
+  assert.deepEqual(watch(), []);
+  city.ruined = false;
+  city.capturedTurn = s.turn + 1;
+  assert.deepEqual(watch(), []);
+  city.capturedTurn = s.turn;
+  city.owner = 'B';
+  assert.deepEqual(watch(), []);
+  city.owner = 'A';
+  s.round = 10;
+  assert.deepEqual(watch(), [city.id]);
+  s.round = 11;
+  assert.deepEqual(watch(), []);
+});
+
+test('空城调动可到达的援军，保留其他城最后一名战斗兵，同轮不重复派遣', () => {
+  const { s, city } = freshFront();
+  const second = s.cities[1]!;
+  const lone = unit(s, 'A', 'militia', second.x, second.y, { move: 14 });
+  unit(s, 'A', 'farmer', second.x + 1, second.y);
+  const ready = unit(s, 'A', 'militia', 4, 1);
+  assert.equal(deploy(s, [], new Set([ready.id])), undefined, '不抽走他城仅存的战斗兵');
+  const first = deploy(s)!;
+  assert.ok(first && first.move.unitId === ready.id);
+  assert.notEqual(first.move.unitId, lone.id);
+  assert.equal(distToCity(first.move, city), 0);
+  assert.notDeepEqual(deploy(s, [], new Set(), new Set([aiActionKey(first.move)]))?.move, first.move);
+  const choices = [{ action: first.move, score: 300 }];
+  const actual = deploy(s, choices)!;
+  assert.equal(choices.length, 1);
+  assert.equal(actual.move, first.move);
+  assert.equal(choices[0]!.score, 300);
+  const post = () => s.aiFocus?.A?.rebuilds?.[city.id]?.post;
+  notePost(s, actual, { type: 'END_TURN' });
+  assert.equal(post(), undefined);
+  notePost(s, actual, actual.move);
+  assert.equal(post()?.unitId, ready.id);
+  assert.equal(deploy(s), undefined);
+  const next = applyAction(s, actual.move);
+  assert.ok(next.ok);
+  assert.ok(cityGarrison(next.state, city).some(u => u.id === ready.id));
+});
+
+test('仅存守军不为普通推进空城，仍允许离城歼敌，危险阵地允许撤离', () => {
+  const { s, city } = freshFront();
+  const guard = unit(s, 'A', 'militia', city.x + 1, city.y);
+  const move: Choice = { action: { type: 'MOVE', unitId: guard.id, x: 3, y: 1 }, score: 60 };
+  const choices = [move];
+  deploy(s, choices);
+  assert.equal(choices.length, 0);
+  const enemy = unit(s, 'B', 'militia', 4, 1, { armor: 0, maxHp: 1 });
+  choices.push(move);
+  deploy(s, choices);
+  assert.ok(choices.includes(move));
+  s.units = s.units.filter(u => u.id !== enemy.id);
+  const gun = unit(s, 'B', 'archer', 2, 4, { atk: 100, range: 3, move: 0 });
+  gun.acted = gun.moved = true;
+  const danger = [move];
+  deploy(s, danger);
+  assert.ok(danger.includes(move));
+});
+
+test('重建阵地用已见敌人的下一轮完整移动力。河道截断射击路线后解除威胁', () => {
+  const { s, city } = freshFront();
+  const guard = unit(s, 'A', 'militia', 2, 2);
+  const enemy = unit(s, 'B', 'militia', 6, 2, { atk: 42, move: 3, range: 1 });
+  Object.assign(enemy, { moved: true, acted: true, moveSpent: 3, attacksLeft: 0 });
+  const danger = () => visibleCityFire(playerView(s, 'A'), 'A', city, undefined, true);
+  assert.equal(danger()[0]?.needsMove, true);
+  assert.equal(visibleCityFire(playerView(s, 'A'), 'A', city).length, 0);
+  assert.ok(tacticalMap(s, 'A', rebuiltFront(s)).exposure(guard).damage > 0);
+  for (let y = 0; y < s.h; y++) s.tiles[idx(s, 4, y)]!.terrain = 'water';
+  assert.equal(danger().length, 0);
+  assert.equal(tacticalMap(s, 'A', rebuiltFront(s)).exposure(guard).damage, 0);
+});
+
+test('守城援军已经在同一敌军致命火力里时，能换位先手连射，不能又挨一支火力', () => {
+  const { s } = freshFront();
+  const gun = unit(s, 'B', 'militia', 4, 2, { range: 1, move: 5, atk: 100, maxHp: 52, armor: 0 });
+  Object.assign(gun, { moved: true, acted: true, moveSpent: 5, attacksLeft: 0 });
+  const ally = unit(s, 'A', 'archer', 8, 2, { move: 1, range: 3, atk: 12, burst: 3, maxHp: 30 });
+  const propose = () => {
+    const choices: Choice[] = [];
+    deploy(s, choices);
+    return choices.find(c => c.action.type === 'MOVE' && c.action.unitId === ally.id)?.action;
+  };
+  const shot = propose();
+  assert.ok(shot?.type === 'MOVE');
+  const step = applyAction(s, shot);
+  assert.ok(step.ok);
+  const attack = applyAction(step.state, { type: 'ATTACK', unitId: ally.id, targetId: gun.id });
+  assert.ok(attack.ok);
+  assert.equal(attack.state.units.find(u => u.id === ally.id)?.hp, ally.hp);
+  ally.attacksLeft = 1;
+  assert.equal(propose(), undefined, '剩余一发伤害太低，不能把整轮火力算进来');
+  ally.attacksLeft = 3;
+  unit(s, 'B', 'archer', 7, 5, { move: 0, range: 3, atk: 10 });
+  assert.equal(propose(), undefined, '新射位进入额外火力范围');
+});
+
+test('远程援军部署后能开火，看不见的敌军位置不应改变布防', () => {
+  const { s, city } = freshFront();
+  s.config.aiVision = s.fog = true;
+  unit(s, 'A', 'militia', 2, 2).moved = true;
+  const cover = unit(s, 'A', 'archer', 5, 2, { move: 3, vision: 5, range: 5 });
+  const enemy = unit(s, 'B', 'militia', 13, 13);
+  refreshMemory(s);
+  const fog = playerView(s, 'A', false, true);
+  assert.ok(!fog.state.units.some(u => u.id === enemy.id));
+  const before = JSON.stringify(s);
+  const pick = deploy(s);
+  assert.equal(JSON.stringify(s), before);
+  assert.ok(pick && pick.site === city.id && pick.move.unitId === cover.id);
+  enemy.y--;
+  assert.deepEqual(deploy(s), pick);
+  const r = applyAction(s, pick.move);
+  assert.ok(r.ok);
+  const at = r.state.units.find(v => v.id === cover.id)!;
+  assert.equal(at.acted, false);
+  assert.ok(distToCity(at, city) <= 2);
+  const known = new Set(fog.visible);
+  assert.ok(playerView(r.state, 'A', false, true).visible.some(i => !known.has(i) &&
+    canStrike(r.state, at, { ...enemy, x: i % s.w, y: Math.floor(i / s.w) })));
+});
+
+
+for (const [level, choose] of [['basic', aiNextAction], ['tactic', aiNextAction], ['advanced', advancedAction]] as const) {
+  function crossing() {
+    const s = arena();
+    s.config.aiLevel = level;
+    const guard = unit(s, 'A', 'militia', 2, 1, { atk: 25, move: 1, range: 1 });
+    guard.moved = true;
+    const enemy = unit(s, 'B', 'militia', 13, 12);
+    s.tiles[idx(s, 3, 1)] = {
+      terrain: 'water', cityId: null,
+      bridge: { source: 'built', id: 'deck', type: 'bridge', hp: 40, maxHp: 40, armor: 0 },
+    };
+    return { s, guard, enemy };
+  }
+  test(level + ' 无威胁不拆中立桥，有敌军近逼仍能断桥，桥上友军优先', () => {
+    const { s, guard, enemy } = crossing();
+    assert.ok(applyAction(s, {
+      type: 'ATTACK', unitId: guard.id, targetId: 'deck', x: 3, y: 1,
+    }).ok, '中立桥仍可由玩家手动拆除');
+    assert.notEqual(choose(s, noShopping)?.type, 'ATTACK');
+    enemy.x = 5; enemy.y = 1;
+    const shot = choose(s, noShopping);
+    assert.ok(shot?.type === 'ATTACK' && shot.targetId === 'deck');
+    assert.ok(applyAction(s, shot).ok);
+    const ally = unit(s, 'A', 'militia', 3, 1);
+    ally.acted = ally.moved = true;
+    assert.notEqual(choose(s, noShopping)?.type, 'ATTACK');
+  });
+  test(level + ' 不对打不穿的桥和敌兵浪费纯普攻', () => {
+    const { s, enemy } = crossing();
+    enemy.x = 5; enemy.y = 1;
+    const deck = s.tiles[idx(s, 3, 1)]!.bridge!;
+    assert.ok(deck.source === 'built');
+    deck.armor = 1000;
+    assert.notEqual(choose(s, noShopping)?.type, 'ATTACK');
+    enemy.x = 2; enemy.y = 2;
+    s.unitTypes[enemy.type]!.armor = 1000;
+    assert.notEqual(choose(s, noShopping)?.type, 'ATTACK');
+  });
+  test(level + ' 穿林等移动被动不构成白吃反击的理由', () => {
+    const { s, guard, enemy } = crossing();
+    const def = s.unitTypes[guard.type]!;
+    def.abilities = ['forest-walk'];
+    def.atk = 1;
+    enemy.x = 2; enemy.y = 2;
+    s.unitTypes[enemy.type]!.armor = 1000;
+    s.tiles[idx(s, 3, 1)] = { terrain: 'water', cityId: null };
+    assert.equal(previewAttack(s, guard, enemy).toDefender, 0);
+    assert.notEqual(choose(s, noShopping)?.type, 'ATTACK');
+    def.abilities = ['knockback'];
+    const preview = previewAttack(s, guard, enemy);
+    assert.equal(preview.toDefender, 0);
+    assert.ok(!ineffectiveBasicHit(s, def, guard, preview), '零伤害但能击退时仍可出手');
+    const push = applyAction(s, { type: 'ATTACK', unitId: guard.id, targetId: enemy.id });
+    assert.ok(push.ok && push.state.units.find((u) => u.id === enemy.id)?.y === 3);
+  });
+  test(level + ' 造船坞与去岸边选址共用预留预算，解除预留才靠岸施工', () => {
+    const s = createMatch({
+      ...DEFAULT_CONFIG, size: 16, startEra: 4, aiOpponent: true, aiLevel: level,
+      aiBrain: 'script', aiSeats: ['A', 'B'], firstSide: 'A', campaignV2: true,
+      expansionIds: [...DEFAULT_CONFIG.expansionIds, 'era-arms', 'air', 'naval'],
+    }, 122702);
+    s.round = 5; s.turn = 9; s.fog = false; s.config.aiVision = false; s.config.aiRecruitCap = 0;
+    s.players.A.gold = 805;
+    s.units = [];
+    s.unitTypes.foreman = { ...s.unitTypes.foreman!, builds: ['nv-dock'] };
+    const add = (type: string, x: number, y: number, owner: PlayerId, busy: boolean) => {
+      s.units.push({ id: type + s.units.length, owner, type, x, y, hp: s.unitTypes[type]!.maxHp,
+        kills: 0, moved: busy, acted: busy });
+    };
+    add('foreman', 14, 14, 'A', false);
+    for (let i = 0; i < 6; i++) add('militia', i + 4, 7, 'A', true);
+    add('militia', 6, 2, 'B', true);
+    const plan = (level === 'advanced' ? advancedPlan : aiDebugPlan)(structuredClone(s), 'A');
+    assert.equal(plan.savingFor, 'era');
+    assert.ok(plan.buildAllowance < s.unitTypes['nv-dock']!.cost);
+    const saving = choose(structuredClone(s), { ...noShopping, maxUpgrade: 1 });
+    assert.equal(saving?.type, 'UPGRADE', '施工会挤占升时代的预留款，应先升级');
+    const go = choose(s, noShopping);
+    assert.ok(go?.type === 'MOVE' && go.unitId === 'foreman0');
+    const atShore = applyAction(s, go);
+    assert.ok(atShore.ok);
+    const build = choose(atShore.state, noShopping);
+    assert.ok(build?.type === 'BUILD' && build.unitType === 'nv-dock');
+    assert.ok(applyAction(atShore.state, build).ok);
+  });
+  test(level + ' 遇到已经拒绝的孵化位置会选另一个', () => {
+    const s = arena();
+    s.config.aiLevel = level;
+    s.pendingEgg = { owner: 'A', type: 'militia', x: 5, y: 5, radius: 1, hpRatio: 1 };
+    const first = choose(s, noShopping);
+    assert.ok(first?.type === 'PLACE_EGG');
+    const next = choose(s, noShopping, new Set([aiActionKey(first)]));
+    assert.ok(next?.type === 'PLACE_EGG' && aiActionKey(first) !== aiActionKey(next));
+  });
+  test(level + ' 重建后由援军接管空城，调动不会消耗攻击或借用其它回合', () => {
+    const { s, city } = freshFront();
+    s.config.aiLevel = level;
+    s.config.aiRecruitCap = 0;
+    const relief = unit(s, 'A', 'militia', 4, 1);
+    unit(s, 'B', 'militia', 13, 12);
+    const action = choose(s, noShopping);
+    assert.ok(action?.type === 'MOVE' && action.unitId === relief.id && distToCity(action, city) === 0);
+    assert.equal(s.aiFocus?.A?.rebuilds?.[city.id]?.post?.turn, s.turn);
+    const next = applyAction(s, action);
+    assert.ok(next.ok);
+    assert.ok(cityGarrison(next.state, city).some(u => u.id === relief.id && !u.acted));
+  });
+  test(level + ' 重建后优先压制贴城敌军，能直接开火时不分派盲目移动', () => {
+    const { s, city } = freshFront();
+    s.config.aiLevel = level;
+    s.config.aiRecruitCap = 0;
+    const cover = unit(s, 'A', 'archer', 2, 2, { move: 2, range: 4, atk: 35 });
+    const gun = unit(s, 'B', 'archer', 3, 2, { atk: 20, range: 4, maxHp: 6 });
+    gun.acted = gun.moved = true;
+    const action = choose(s, noShopping);
+    assert.ok(action?.type === 'ATTACK' && action.unitId === cover.id && action.targetId === gun.id);
+    const next = applyAction(s, action);
+    assert.ok(next.ok && !next.state.units.some(u => u.id === gun.id));
+    assert.equal(s.aiFocus?.A?.rebuilds?.[city.id]?.post, undefined);
+  });
+  test(level + ' 重建前只按记忆侦察，看清敌炮才开火，旧炮位已空就直接修城', () => {
+    const s = arena();
+    s.config.aiLevel = level;
+    s.config.aiRecruitCap = 0;
+    s.config.aiVision = true;
+    s.fog = true;
+    const ruin = s.cities[0]!;
+    ruin.owner = null; ruin.ruined = true; ruin.formerOwner = 'A'; ruin.hp = 0;
+    ruin.capturedTurn = s.turn - 1;
+    const guard = unit(s, 'A', 'militia', ruin.x, ruin.y, { vision: 2 });
+    guard.moved = true;
+    const scout = unit(s, 'A', 'scout', 4, 4, { vision: 2, move: 4, range: 1 });
+    const cover = unit(s, 'A', 'archer', 3, 3, { vision: 2, range: 6, atk: 50 });
+    cover.moved = true;
+    unit(s, 'B', 'militia', 12, 13);
+    const gun = unit(s, 'B', 'archer', 8, 2, { range: 6, move: 0, atk: 45, maxHp: 8 });
+    gun.acted = gun.moved = true;
+    s.players.A.gold = 300;
+    refreshMemory(s);
+    s.memory.A.known = [{ id: gun.id, type: gun.type, x: gun.x, y: gun.y, seenAt: s.turn - 1 }];
+    const gone = structuredClone(s);
+    gone.units.find(u => u.id === gun.id)!.x = 13;
+    const seen = (state: GameState) => playerView(state, 'A', false, true).state.units.some(u => u.id === gun.id);
+    assert.ok(!seen(s) && !seen(gone));
+    const unsupported = structuredClone(s);
+    unsupported.units.find(u => u.id === cover.id)!.acted = true;
+    unsupported.units.find(u => u.id === scout.id)!.hp = 1;
+    choose(unsupported, noShopping);
+    assert.ok(!unsupported.aiFocus?.A?.surveyed, '失去友军掩护，不能把重伤的斥候送进旧炮位');
+    const first = choose(s, noShopping);
+    assert.deepEqual(choose(gone, noShopping), first, '藏在雾中的真实位置不能改变第一手');
+    assert.ok(first?.type === 'MOVE' && first.unitId === scout.id);
+    assert.ok(s.aiFocus?.A?.surveyed?.sites.includes(ruin.id));
+    const actual = applyAction(s, first), empty = applyAction(gone, first);
+    assert.ok(actual.ok && empty.ok);
+    assert.ok(seen(actual.state) && !seen(empty.state));
+    assert.equal(choose(empty.state, noShopping)?.type, 'REBUILD');
+    const fire = choose(actual.state, noShopping);
+    assert.ok(fire?.type === 'ATTACK' && fire.unitId === cover.id && fire.targetId === gun.id);
+    const clear = applyAction(actual.state, fire);
+    assert.ok(clear.ok && !clear.state.units.some(u => u.id === gun.id));
+    const action = choose(clear.state, noShopping);
+    assert.ok(action?.type === 'REBUILD' && action.unitId === guard.id && action.cityId === ruin.id);
+  });
+  test(level + ' 重建前按实际攻城射程判断高地俯射，原地打不到城墙时不空等', () => {
+    const flat = arena();
+    flat.config.aiLevel = level;
+    flat.config.aiRecruitCap = 0;
+    flat.players.A.gold = 300;
+    const site = flat.cities[0]!;
+    site.owner = null; site.ruined = true; site.formerOwner = 'A'; site.hp = 0;
+    site.capturedTurn = flat.turn - 1;
+    unit(flat, 'A', 'militia', site.x, site.y).moved = true;
+    const gun = unit(flat, 'B', 'archer', 8, 2, { atk: 48, range: 5, move: 0 });
+    gun.moved = gun.acted = true;
+    const high = structuredClone(flat);
+    high.tiles[idx(high, gun.x, gun.y)]!.terrain = 'plateau';
+    assert.equal(choose(flat, noShopping)?.type, 'REBUILD');
+    assert.notEqual(choose(high, noShopping)?.type, 'REBUILD');
+  });
+  test(level + ' 刚重建又失守时先缓一缓，最后一城和免费重建不受影响', () => {
+    const s = arena();
+    s.config.aiLevel = level;
+    s.config.aiRecruitCap = 0;
+    s.round = 1;
+    const ruin = s.cities[0]!;
+    ruin.ruined = true; ruin.owner = null; ruin.formerOwner = 'A'; ruin.hp = 0;
+    unit(s, 'A', 'militia', ruin.x, ruin.y).moved = true;
+    unit(s, 'B', 'militia', 13, 12);
+    s.players.A.gold = 2000;
+    assert.equal(choose(s, noShopping)?.type, 'REBUILD');
+    ruin.capturedTurn = s.turn + 1;
+    s.turn += 2; s.round++;
+    assert.notEqual(choose(s, noShopping)?.type, 'REBUILD');
+    const emergency = structuredClone(s);
+    emergency.cities = emergency.cities.filter((c) => c.owner !== 'A');
+    assert.equal(choose(emergency, noShopping)?.type, 'REBUILD');
+    const free = structuredClone(s);
+    free.config.freeRebuild = true;
+    assert.equal(choose(free, noShopping)?.type, 'REBUILD');
+    s.round += 2; s.turn += 4;
+    assert.equal(choose(s, noShopping)?.type, 'REBUILD');
+  });
+}
 
 console.log(`${passed} AI optimization tests passed`);
