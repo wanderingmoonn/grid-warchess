@@ -413,6 +413,15 @@ export interface AbilityApi {
     to: { board?: BoardId; x: number; y: number },
     sourceAbility?: string,
   ): Unit | null;
+  /**
+   * **这一回合走得到哪些格**（key = 格号 `y*w+x`，value = 要几步）。
+   * 走核心的 `searchMovement`（按单位所在图、按地形步耗/浅流代价、按攀爬、按能力改价），
+   * 和玩家界面高亮的是同一把尺子（2026-12-27 单兵 AI 用：蜡像寻路从"曼哈顿最近"改成它）。
+   *
+   * 扩展里的单兵 AI（`unitAi` handler）要用可达格时走这里，别自己手写 BFS——
+   * 手写的那份不看地形步耗，会把浅流当平地，还会漏掉水/坡。
+   */
+  reachableTilesOn?(s: GameState, unit: Unit): Map<number, number>;
 }
 
 /**

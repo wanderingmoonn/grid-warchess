@@ -379,6 +379,29 @@ test('锁血彻底：只剩 1 只时，毒/烧这类自己掉血也挡得住（�
   assert.ok(a.hp < 30, '有 2 只时不锁血：损耗照常掉血');
 });
 
+test('蜡像寻路：按地形步耗走（浅流 2 步），不是按曼哈顿拉直线', () => {
+  /*
+   * 2026-12-27：蜡像以前用 `dist(target, sp)`（曼哈顿）挑落点，会把浅流当平地。
+   * 现在走核心距离场（`reachableTilesOn` → `searchMovement`），浅流是 2 步的代价。
+   *
+   * 局面：一条竖着的浅流（x=5, y=0..14），只留上下两头（y=0、y=15）能过；
+   * 蜡像在左岸 (4,5)，民兵在右岸 (6,5)。曼哈顿看目标就是 2 格、上/下/右都一样近；
+   * 真实步数：绕上下两头要 5 步，所以蜡像的第一格必须**往某头走**。
+   */
+  const s = flat();
+  for (let y = 1; y <= 14; y++) s.tiles[y * s.w + 5].terrain = 'shallow';
+  refreshMemory(s);
+  const wx = place2(s, 'A', 'wax-effigy', 4, 5);
+  place2(s, 'B', 'militia', 6, 5);
+  const a = askWax(s, wx);
+  const mv = a.actions.find((x) => x.type === 'MOVE') as { x: number; y: number } | undefined;
+  assert.ok(mv, '隔河够不着 → 要先移动');
+  // 第一格不能直扑对岸（踩浅流 x=5），必须先朝浅流两头绕（y=4 或 y=6）——曼哈顿的旧做法会选 (5,5)
+  assert.ok(mv.y !== 5, `第一格不能直扑浅流，实际 (${mv.x},${mv.y})`);
+  assert.ok(mv.x >= 4 && mv.x <= 5, `沿左岸/浅流边绕，实际 (${mv.x},${mv.y})`);
+});
+
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

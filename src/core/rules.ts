@@ -802,6 +802,12 @@ export const abilityApi: AbilityApi = {
    * 新单位算「内部生成」（不触发 `onUnitEnteredFromOutside`）。
    */
   cloneUnit: (s, source, to, sourceAbility) => cloneUnit(s, source, to, sourceAbility),
+  /*
+   * 2026-12-27：单兵 AI 的可达格（距离场）——走 `searchMovement`，按单位所在图、按地形步耗
+   * （浅流 2 步、水阻挡、坡道加价……）算，和界面高亮/规则判定是同一把尺子。
+   * 扩展里的 handler 用 `c.api.reachableTilesOn(c.state, c.unit)` 拿，不要自己写 BFS。
+   */
+  reachableTilesOn: (s, unit) => searchMovement(s, unit),
 };
 
 /**
