@@ -231,10 +231,13 @@ function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
   return (level.seats?.cities?.[seat as 'C' | 'D']?.length ?? 0) > 0;
 }
 
-/** 计数与 state.turn 一致。移动、生产或射击不会额外扣一回合。 */
+/**
+ * 限时挑战的说明。计数与 state.turn 一致（移动、生产或射击不另计）——
+ * 2026-12-27 用户：括号里那句"双方轮流计数，移动和攻击不另计"是常识，不写出来。
+ */
 export function winByTurn(max: number, objective = '取胜'): Pick<LevelChallenge, 'desc' | 'check'> {
   return {
-    desc: `最迟在第 ${max} 回合${objective}（双方轮流计数，移动和攻击不另计）`,
+    desc: `最迟在第 ${max} 回合${objective}`,
     check: { kind: 'maxTurns', max },
   };
 }

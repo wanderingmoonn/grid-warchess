@@ -28069,7 +28069,7 @@ test('战报卡上的回合数按轮算，不按行动序号算', () => {
   assert.ok(text.includes(`第 ${s.round} 轮定局`), `定局那条也按轮写，实际：${text}`);
 });
 
-test('收容第 1 关困难三星：7 轮速战、零损通关、高原后多一尊雕像', () => {
+test('收容第 1 关困难三星：7 轮速战、零损通关、多一尊雕像（词条名不剧透）', () => {
   const lv = levelById('level:containment-01-evac')!;
   const chals = resolveLevelChallenges(lv);
   assert.equal(chals.length, 3, '容-1 有 3 颗困难星');
@@ -28091,7 +28091,7 @@ test('收容第 1 关困难三星：7 轮速战、零损通关、高原后多一
   );
   const countStatues = (st: { units: Array<{ type: string }> }) => st.units.filter((u) => u.type === 'statue').length;
   assert.equal(countStatues(base), 1, '普通模式只有一尊雕像');
-  assert.equal(countStatues(boosted), 2, '勾了山后藏像就多一尊');
+  assert.equal(countStatues(boosted), 2, '勾了多雕像那项就多一尊');
 });
 
 test('收容第 2 关困难三星：多一只蜡像、开局少兵、产能过热', () => {

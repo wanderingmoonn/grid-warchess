@@ -5611,6 +5611,24 @@ function handleAction(act: string, el: HTMLElement): void {
     if (pt) locateObjective(pt.x, pt.y);
     return;
   }
+  /*
+   * 困难详情弹层里的「重新开始」（2026-12-27 用户）：挑战失败时快捷重开。
+   * 重开同一关、同配置（含已勾的困难项）、同种子——和战报卡的「同图重试」同一条路。
+   * 放在复盘闸之前：复盘里这个按钮本来也不出现（面板只在 challengeProgress 有值且不是复盘时给）。
+   */
+  if (act === 'restart-challenge') {
+    topbarEl.querySelector<HTMLElement>('[data-ref="goal-info"]')?.hidePopover?.();
+    if (room || replay || state.config.godMode || state.config.examId || state.lootOwner || state.config.extractZoneId) return;
+    /*
+     * 和战报卡的「同图重试」同一条路：用本局开局那份配置重开（同种子），不是拿当前局面。
+     * `recordingStart` 只有开了「详细数据」才存；没开时退回当前 `state.config`
+     * （配置本身不会随着对局被改写，困难挑战勾选、关卡 id 都在里面）。
+     */
+    const cfg = recordingStart?.config ?? state.config;
+    launchMatch(cfg, state.seed);
+    toast('已重新开始这一关');
+    return;
+  }
   if (act === 'next-idle') {
     focusNextIdleUnit();
     return;

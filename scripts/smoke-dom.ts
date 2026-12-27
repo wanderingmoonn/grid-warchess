@@ -14598,6 +14598,36 @@ check('困难顶栏只展示勾选项，显示限时、本回合击杀与最高�
   assert.equal(track.textContent, '');
 });
 
+check('困难详情弹层里有「重新开始」：挑战失败时不用等打完，直接重开', () => {
+  /*
+   * 2026-12-27 用户：点开顶栏「★ 困难 详情」那颗弹层，里面加一个「重新开始」按钮，
+   * 挑战失败（比如零损被打破了）时就能马上重开同一关，不用耗到对局结束。
+   * 这条验规则：有困难挑战时弹层里给按钮；没有困难挑战的对局不给。
+   */
+  const top = doc.createElement('div');
+  const header = doc.createElement('header');
+  const track = doc.createElement('button');
+  track.dataset.ref = 'challenges';
+  header.append(top, track);
+  top.innerHTML = topbarShell();
+  const info = top.querySelector('[data-ref="goal-info"]')!;
+  const status = {
+    fog: false, blackout: false, turn: 1, current: 'A' as const, currentName: '牧民', aiCurrent: false,
+    aiLevelName: '', aiAny: true, paused: false, speedName: '', roomCode: null, waitingForPeer: false,
+  };
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, level: levelById('level:containment-01-evac')!, expansionIds: ['containment'], levelChallenges: ['evac-fast'] },
+    7,
+  );
+  updateTopbar(top, { ...status, ...levelGoalDisplay(st) });
+  assert.ok(info.querySelector('[data-act="restart-challenge"]'), '有困难挑战时弹层里要有「重新开始」');
+  assert.equal(track.hidden, false);
+  // 没有困难挑战的普通对局：不给这个按钮
+  const plain = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 7);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(plain) });
+  assert.equal(info.querySelector('[data-act="restart-challenge"]'), null, '没有困难挑战就不该有「重新开始」');
+});
+
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
   click('[data-tab="editor"]');
   const ids = [...doc.querySelectorAll<HTMLElement>('[data-level]')].map((el) => el.dataset.level);

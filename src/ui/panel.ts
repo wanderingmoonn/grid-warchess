@@ -3889,6 +3889,19 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
         });
         info.appendChild(links);
       }
+      /*
+       * 困难挑战详情弹层里的「重新开始」（2026-12-27 用户）：
+       * 挑战失败（比如零损被打破了）时不用等打完，直接重开同一关同一份配置。
+       * 只在有困难挑战、且不在复盘/联机房间时给；就是再开一局（同配置、同种子）。
+       */
+      if ((s.challengeProgress?.length ?? 0) > 0 && !s.replay && !s.roomCode) {
+        const restart = info.ownerDocument.createElement('button');
+        restart.type = 'button';
+        restart.className = 'btn btn-sm btn-primary level-goal-restart';
+        restart.dataset.act = 'restart-challenge';
+        restart.textContent = '重新开始';
+        info.appendChild(restart);
+      }
     }
   }
 
