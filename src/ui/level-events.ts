@@ -54,6 +54,7 @@ const DO_KIND_NAME: Record<string, string> = {
   log: '只写进战报（不挡屏）',
   spawn: '刷一批兵',
   drop: '把物品摆到地上',
+  claim: '写进战报的关键一步',
   doctrine: '换这一家的打法',
   addSeat: '让某一家中途加入',
   terrain: '改一片地形',
@@ -226,6 +227,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const defaultDo = (kind: LevelDo['kind']): LevelDo => {
     if (kind === 'spawn') return { kind: 'spawn', owner: seats[1] ?? 'B', units: [] };
     if (kind === 'drop') return { kind: 'drop', items: [] };
+    if (kind === 'claim') return { kind: 'claim', key: 'step-' + Math.random().toString(36).slice(2, 8), text: '发生了值得记住的事' };
     if (kind === 'doctrine') return { kind: 'doctrine', seat: seats[1] ?? 'B', strategy: 'rush' };
     if (kind === 'addSeat') {
       const seat = unseated[0] ?? 'C';
@@ -528,6 +530,12 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           <button class="btn btn-sm" data-pick-drop="${key}">在地图上点位置</button>
         </span>
         <div class="level-spawn-chips">${chips}</div>`;
+    }
+    if (act.kind === 'claim') {
+      return `${kindSel}<span class="level-when-arg">
+          写进战报第 2 条的「关键一步」：
+          <input class="level-say-input" data-claim-text="${key}" value="${esc(act.text)}" placeholder="比如：拿到世界上最锋利的法棍">
+        </span>`;
     }
     if (act.kind === 'doctrine') {
       return `${kindSel}<span class="level-when-arg">
@@ -1217,6 +1225,19 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       const act = doNode(spawnType.split(':')[0]!);
       // 记在动作上，但不写进 JSON：这是"下一个点要放什么"的界面状态
       if (act && act.kind === 'spawn') (act as { lastType?: string }).lastType = val;
+      return;
+    }
+    const dropItem = el.getAttribute('data-drop-item');
+    if (dropItem) {
+      const act = doNode(dropItem.split(':')[0]!);
+      // 同 spawn：只记界面状态（下一个落点摆什么物品），不写进 JSON
+      if (act && act.kind === 'drop') (act as { lastItem?: string }).lastItem = val;
+      return;
+    }
+    const claimText = el.getAttribute('data-claim-text');
+    if (claimText) {
+      const act = doNode(claimText.split(':')[0]!);
+      if (act && act.kind === 'claim') act.text = val as string;
       return;
     }
     const goldSeat = el.getAttribute('data-gold-seat');

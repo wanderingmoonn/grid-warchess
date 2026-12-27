@@ -184,26 +184,9 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
     });
   }
 
-  // 页脚：双方比分 + 种子
+  // 页脚：种子 / 版本（2026-12-27 用户：不再印各阵营多少兵多少城那行——卡面只留关键信息）
   g.fillStyle = '#9a9287';
   g.font = '500 14px system-ui, "Microsoft YaHei", sans-serif';
-  /*
-   * 两边的比数之间要有**看得见的分隔**。
-   *
-   * 原来只用一个全角空格，两人局读起来是"我 9 兵 / 时代 5　电脑·高级 3 兵 / 时代 4"——
-   * 扫一眼会以为是一整串。竖线是卡面上最便宜的分界，不比加行高更占地方。
-   * 玩家名是自己起的，四人局四条拼起来能长到溢出，所以量着缩，别让字顶出卡片。
-   */
-  g.fillText(
-    fitText(
-      g,
-      d.sides.map((x, i) => `${x.name}${i && d.limitedView ? '（可见）' : ''} ${x.units} 兵 / ${x.cities} 城` +
-        (x.era ? ' / 时代 ' + x.era : '')).join('　|　'),
-      innerW,
-    ),
-    pad,
-    cardH - 90,
-  );
   g.fillText(fitText(g, `${d.campaignRule ? d.campaignRule + ' · ' : ''}${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, cardH - 66);
 
   return canvas;

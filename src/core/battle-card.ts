@@ -207,7 +207,15 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
     `开局：${earthW(s)}×${earthH(s)}，第 ${s.config.startEra ?? 1} 代起手` +
       ((s.config.expansionIds?.length ?? 0) > 0 ? `，${s.config.expansionIds!.length} 个扩展` : ''),
   );
-  if (wall) {
+  /*
+   * 第 2 条「关键一步」：2026-12-27 用户——**要能由关卡外部改内容**。
+   * 优先用关卡事件 `{ kind: 'claim' }` 写进 `levelState.claim` 的那条（比如"拿到世界上最锋利的法棍"）；
+   * 没有 claim 才退回"破城/攻城"的自动推断，再没有才写"没有可确认的城池易手记录"。
+   */
+  const claimed = s.levelState?.claim;
+  if (claimed) {
+    steps.push(claimed.text);
+  } else if (wall) {
     steps.push(`第 ${wall.turn} 回合 · ${wall.title} · ${wall.detail}`);
   } else if (cap) {
     steps.push(
@@ -271,7 +279,6 @@ export function battleCardText(d: BattleCardData): string {
     ...d.steps.map((x) => `· ${x}`),
     ...(d.moments ?? []).map(e => `第 ${e.round} 轮 · 总回合 ${e.turn} · ${e.title} · ${e.detail}`),
     ...(d.limitedView ? ['敌情仅统计可见部分'] : []),
-    d.sides.map((x) => `${x.name} ${x.units} 兵 / ${x.cities} 城 / 时代 ${x.era}`).join('　'),
   ];
   return lines.join('\n');
 }

@@ -288,6 +288,15 @@ export type LevelDo =
   /** 刷兵：不看钱、不看产线，只看"这一格站不站得住"*/
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
   /**
+   * **往战报卡的「关键一步」里写一条**（2026-12-27 用户：关键一步要能外部修改内容）。
+   *
+   * 战报卡的三条步骤默认是自动推断的（开场、破城、定局）。作者想让某件事上卡
+   * （比如"拿到世界上最锋利的法棍"），就在对应事件里加 `{ kind: 'claim', key: 'baguette', text: '…' }`。
+   * 同一个 `key` 一局只记第一次；记在 `state.levelState.claim`（AI 试走也走同一套，放外面会被演练改乱）。
+   * 战报卡优先用它、没有再用破城那套自动推断。
+   */
+  | { kind: 'claim'; key: string; text: string }
+  /**
    * **把物品摆到地上**（2026-12-27 用户：关卡放物品做成通用动作，不要每关写特例）。
    *
    * 和 `spawn` 对称：不归谁所有、不看钱，只看坐标；落到 `state.drops`（`item:<id>`），
@@ -4095,6 +4104,24 @@ function normalizeDo(
     const units = normUnits(a.units, `事件「${id}」刷的兵`, map, new Set(), errors);
     if (units.length === 0) return undefined;
     return { kind: 'spawn', owner, units };
+  }
+
+  if (kind === 'claim') {
+    const ckey = typeof a.key === 'string' ? a.key.trim() : '';
+    const text = typeof a.text === 'string' ? a.text.trim() : '';
+    if (!ckey) {
+      errors.push(`事件「${id}」的 claim 要写 key（同 key 只记第一次）`);
+      return undefined;
+    }
+    if (!text) {
+      errors.push(`事件「${id}」的 claim 要写 text（写进战报的关键一步）`);
+      return undefined;
+    }
+    if (text.length > 40) {
+      errors.push(`事件「${id}」的 claim 文案太长（最多 40 字，卡面一行放得下）`);
+      return undefined;
+    }
+    return { kind: 'claim', key: ckey, text };
   }
 
   if (kind === 'drop') {

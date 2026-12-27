@@ -13132,6 +13132,12 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
   assert.ok(card.winTurn !== null && card.winTurn! > 0, `破城回合应该是个正数，实际 ${card.winTurn}`);
   assert.equal(card.steps.length, 3, '关键三步就是三条');
   assert.ok(card.steps[1]!.includes('拿下第一座城'), '第二条讲破城');
+  /* 2026-12-27 用户：关键一步要能外部改内容——关卡事件写 claim 后，第 2 条换成那句 */
+  const claimed = { ...s, levelState: { ...(s.levelState ?? { fired: [] }), claim: { key: 'got-baguette', turn: 5, text: '拿到「世界上最锋利的法棍」' } } };
+  const card2 = buildBattleCard(claimed, 'A', 'test');
+  assert.equal(card2.steps[1], '拿到「世界上最锋利的法棍」', 'claim 优先于自动推断的破城那条');
+  /* 2026-12-27 用户：战报卡不印「红方多少兵 / 蓝方多少兵」那行阵营比分 */
+  assert.ok(!battleCardText(card2).includes('兵 / '), '文字版不该再有阵营比分行');
   assert.equal(card.sides.length, 2, '两人局两张席位');
   // 教程局那一刀没打死人（诱饵农民还剩 4 血），所以这里**该**是空 MVP。
   // 反过来钉住"没击杀就别编一个 MVP 出来"——卡面会印成"没有击杀"。

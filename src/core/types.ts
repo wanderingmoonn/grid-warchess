@@ -3663,6 +3663,14 @@ export interface GameState {
       /** 第一次交棒时的全场计数。 */
       waxAtHandover?: number;
     };
+    /**
+     * 本局记下的「关键一步」（2026-12-27）：战报卡「关键三步」的第 2 条内容。
+     *
+     * 由**关卡事件动作 `claim`**（`{ kind: 'claim', key, text }`）写进来——作者在事件里点名
+     * "这件事值得写进战报"。同 key 只记第一次；记在局面里（AI 试走也走同一套 applyAction，
+     * 放外面会被演练改乱）。战报卡优先用它、没有再用"破城回合"那套自动推断。
+     */
+    claim?: { key: string; turn: number; text: string };
   };
   /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。

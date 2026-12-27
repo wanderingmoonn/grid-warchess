@@ -7812,6 +7812,12 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     }
     return;
   }
+  if (act.kind === 'claim') {
+    /* 2026-12-27：关卡事件写「关键一步」（战报卡第 2 条）。同 key 只记第一次（先到先得）。 */
+    const ls = s.levelState ?? (s.levelState = { fired: [] });
+    if (!ls.claim) ls.claim = { key: act.key, turn: s.turn, text: act.text };
+    return;
+  }
   if (act.kind === 'terrain') {
     applyTerrainEvent(s, act);
     return;
@@ -12374,6 +12380,27 @@ function rollLootFromDrop(s: GameState, fromType: string, unit: Unit): string | 
   return lootForEra(era, roll, s.config.expansionIds ?? []);
 }
 
+/**
+ * 2026-12-27：**玩家捡起地上的物品** → 记一条「关键一步」（战报卡第 2 条）。
+ *
+ * 用户：「关键一步要能外部修改内容，比如这里（容-2）是拿到世界上最锋利的法棍」。
+ * 最省事又准确的来源就是**真的捡到的这双时刻**：只在 `s.levelState.claim` 还没被
+ * 关卡事件写过、且捡的是玩家自己队伍的东西时记一条「拿到 <物品名>」。
+ * 关卡作者想写别的话，在事件里用 `{ kind: 'claim' }` 先占住就行（先到先得）。
+ */
+function recordItemClaim(s: GameState, unit: Unit, res: { picked: Array<{ id: string }> }): void {
+  if (!res.picked.length) return;
+  if (s.levelState?.claim) return; // 关卡事件已经指定过关键一步
+  // 只认"我"这一边（收容物/敌人捡的不算玩家成就）
+  const meId = s.config.firstSide ?? 'A';
+  if (!sameTeam(s, unit.owner, meId)) return;
+  const it = res.picked[0]!;
+  const def = itemDefIn(s, it.id);
+  const name = def?.name ?? it.id;
+  const ls = s.levelState ?? (s.levelState = { fired: [] });
+  ls.claim = { key: `pick:${it.id}`, turn: s.turn, text: `拿到「${name}」` };
+}
+
 function pickUpAt(s: GameState, unit: Unit): void {
   /*
    * 只有"能结算的人"才开箱/捡箱子类掉落（2026-11-29）。
@@ -12387,7 +12414,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
   if (unit.summoned || s.unitTypes[unit.type]?.summonedOnly) return;
   const lootOwner = s.lootOwner === unit.owner;
   if (!lootOwner) {
-    pickUpItemDrops(s, unit);
+    recordItemClaim(s, unit, pickUpItemDrops(s, unit));
     pickUpUnitForm(s, unit);
     return;
   }
@@ -12458,7 +12485,7 @@ function pickUpAt(s: GameState, unit: Unit): void {
   }
   s.drops = left;
   /* 具体物品（`item:<id>`）走物品层——槽满了留原地 */
-  pickUpItemDrops(s, unit);
+  recordItemClaim(s, unit, pickUpItemDrops(s, unit));
   /* R3 F 步：贴着己方的双形态单位（法器）也自动收进背包（同一个拾取口径） */
   pickUpUnitForm(s, unit);
 }

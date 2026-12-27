@@ -427,6 +427,23 @@ test('关卡摆的蜡像：建局时（onUnitSpawned）就拿到随机美术，�
   }
 });
 
+test('战报「关键一步」：玩家捡起地上的法棍就记一条「拿到…」，不用关卡事件手写', () => {
+  /*
+   * 2026-12-27 用户：战报卡第 2 条要能外部改内容（这一关是"拿到世界上最锋利的法棍"）。
+   * 最准的来源就是**真的捡到的这一刻**：规则层在 `pickUpAt` 里记 `levelState.claim`。
+   */
+  const s = flat();
+  const u = place2(s, 'A', 'militia', 5, 5);
+  s.drops = [{ x: 6, y: 5, fromType: 'item:sharpest-baguette' }];
+  s.current = 'A';
+  const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: 6, y: 5 });
+  assert.ok(r.ok, '能走过去');
+  const claim = r.state.levelState?.claim;
+  assert.ok(claim, '捡到地上的具体物品后应记下 claim');
+  assert.ok(claim!.text.includes('法棍'), `claim 文案应带物品名，实际：${claim!.text}`);
+  assert.ok(r.state.units.find((x) => x.id === u.id)?.items?.some((it) => it.id === 'sharpest-baguette'), '法棍进了背包');
+});
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
