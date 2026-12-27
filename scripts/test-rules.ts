@@ -436,7 +436,7 @@ import {
   teamNameOf,
   situationWhenHolds,
 } from '../src/core/rules.ts';
-import { buildBattleCard } from '../src/core/battle-card.ts';
+import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
 import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
@@ -18320,6 +18320,7 @@ test('sampleOf：v1 的帧和 v2 的帧用同一个函数读', () => {
 test('局面快照：同一份局面拍两次完全一样，能当存档导回去', () => {
   const s = fresh();
   s.turn = 37;
+  s.round = 19; // 两人局：37 次行动 = 第 19 轮（快照摘要写轮不写行动序号，2026-12-27）
   s.log.push({ turn: 37, player: 'A', text: '建造了 步兵' });
   const now = new Date('2026-11-02T10:20:30.000Z');
   const a = buildSnapshot(s, { now, note: '  兵卡在桥头不动  ' });
@@ -18334,7 +18335,7 @@ test('局面快照：同一份局面拍两次完全一样，能当存档导回�
   assert.equal(a.note, '兵卡在桥头不动', '首尾空白要去掉');
   assert.ok(a.log.length >= 1);
   assert.ok(a.log[a.log.length - 1]?.includes('建造了 步兵'), '日志要摊平成一行一条');
-  assert.ok(a.headline.includes('第 37 回合'), '摘要得能当工单标题');
+  assert.ok(a.headline.includes('第 19 回合'), '摘要得能当工单标题，而且写的是轮不是行动序号');
   const withoutLog = buildSnapshot(s, { logLines: 0 });
   assert.equal(withoutLog.log.length, 0);
   assert.equal(withoutLog.state.log.length, 0, '内层棋局也要遵循日志条数限制');
@@ -28045,6 +28046,77 @@ test('同盟：同队不能互打、能穿行，打光敌人就收场', () => {
     );
     assert.equal(card.sides[1]!.side, 'C', '对面只有 C');
   }
+});
+
+test('战报卡上的回合数按轮算，不按行动序号算', () => {
+  /*
+   * 2026-12-27 用户：战报卡上"回合"应该是轮数——行动序号在两家局里一轮涨两下
+   * （`s.turn=13` 其实是第 7 轮），卡面拿行动序号写"第 13 回合"会跟顶栏的轮数对不上。
+   * 这里验规则：打了 k 轮（双方各按一次结束回合，共 2k 次行动），卡面写的是 k 轮。
+   */
+  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [], holdWinner: true }, 777);
+  for (let i = 0; i < 6; i += 1) {
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    s = r.state;
+  }
+  assert.equal(s.round, 4, '打了 6 次行动 = 3 整轮走完，现在在第 4 轮');
+  const card = buildBattleCard(s, 'A', 'test');
+  assert.equal(card.turns, s.round, '卡面轮数 = state.round');
+  const text = battleCardText(card);
+  assert.ok(text.includes(`第 ${s.round} 轮`), `文字版写第 ${s.round} 轮，实际：${text}`);
+  assert.ok(!/总回合/.test(text), '文字版不该再出现总回合（行动序号）');
+  assert.ok(text.includes(`第 ${s.round} 轮定局`), `定局那条也按轮写，实际：${text}`);
+});
+
+test('收容第 1 关困难三星：7 轮速战、零损通关、高原后多一尊雕像', () => {
+  const lv = levelById('level:containment-01-evac')!;
+  const chals = resolveLevelChallenges(lv);
+  assert.equal(chals.length, 3, '容-1 有 3 颗困难星');
+  assert.ok(chals.some((c) => c.title === '速战速决'), '有速战速决');
+  assert.ok(chals.find((c) => c.title === '速战速决')!.check?.kind === 'maxTurns', '速战速决按轮数限时');
+  assert.equal((chals.find((c) => c.title === '速战速决')!.check as { max: number }).max, 7, '7 轮');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses' && c.check.max === 0), '零损通关');
+  const extra = chals.find((c) => c.modifier?.extraEnemyUnits?.length);
+  assert.ok(extra, '有一项加雕像');
+  const spot = extra!.modifier!.extraEnemyUnits![0]!;
+  assert.equal(spot.type, 'statue', '多的是雕像');
+  // 这片地图里 '^' 是高原（高 2）：多出来的雕像要站在高原东侧，原雕像看不见它
+  const row = lv.map.rows[spot.y]!;
+  assert.equal(row[spot.x - 1], '^', `新雕像应该在高原紧东侧（左侧是 ^），实际左边是 ${row[spot.x - 1]}`);
+  // 建局：勾上那项后场上真的多了一尊
+  const base = createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'] }, 1);
+  const boosted = createMatch(
+    { ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'], levelChallenges: [extra!.id] }, 1,
+  );
+  const countStatues = (st: { units: Array<{ type: string }> }) => st.units.filter((u) => u.type === 'statue').length;
+  assert.equal(countStatues(base), 1, '普通模式只有一尊雕像');
+  assert.equal(countStatues(boosted), 2, '勾了山后藏像就多一尊');
+});
+
+test('收容第 2 关困难三星：多一只蜡像、开局少兵、产能过热', () => {
+  const lv = levelById('level:containment-02-wax')!;
+  const chals = resolveLevelChallenges(lv);
+  assert.equal(chals.length, 3);
+  assert.ok(chals.find((c) => c.title === '产能过热')?.modifier?.productionOverheat, '第三星是产能过热');
+  assert.ok(!chals.some((c) => c.modifier?.forbidUpgrade || c.check?.kind === 'noUpgrade'), '没有禁升时代');
+  const build = (picked: string[]) =>
+    createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'], levelChallenges: picked }, 1);
+
+  const extraChallenge = chals.find((c) => c.modifier?.extraEnemyUnits?.length)!;
+  const extra = build([extraChallenge.id]);
+  const base = build([]);
+  const count = (st: { units: Array<{ type: string }> }, type: string) => st.units.filter((u) => u.type === type).length;
+  assert.equal(count(extra, 'wax-effigy'), count(base, 'wax-effigy') + 1, '勾了多一只就多一只蜡像');
+
+  const removeChallenge = chals.find((c) => c.modifier?.removePlayerUnits?.length)!;
+  const removed = build([removeChallenge.id]);
+  const gone = removeChallenge.modifier!.removePlayerUnits![0]!;
+  assert.equal(count(removed, gone.type), count(base, gone.type) - 1, '勾了少兵就少一个');
+
+  const hot = chals.find((c) => c.modifier?.productionOverheat)!;
+  const over = build([hot.id]);
+  assert.ok(over.config.levelChallenges?.includes(hot.id), '勾了产能过热就带进对局');
 });
 
 test('战报折叠：只有带 say 的事件才展开', () => {

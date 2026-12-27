@@ -6340,7 +6340,8 @@ function handleAction(act: string, el: HTMLElement): void {
           const lv = state.config.level?.name;
           const mine = state.units.filter((u) => u.owner === me()).length;
           const cv = state.cities.filter((c) => c.owner === me()).length;
-          return `第 ${state.turn} 回合 · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
+          /* 回合数写轮（state.round）：和顶栏一致，不拿行动序号 s.turn 充数（2026-12-27） */
+          return `第 ${state.round ?? Math.max(1, Math.ceil(state.turn / 2))} 回合 · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
         },
         newGame: () => newGameFlow(),
         prepareRoom: () => {

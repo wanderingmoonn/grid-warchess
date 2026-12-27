@@ -99,5 +99,40 @@ export const containment02Wax: LevelDef = {
     },
   ],
   goals: [{ kind: 'killTarget', seat: 'A', unitType: 'wax-effigy', label: '蜡像' }],
-  challenges: [],
+  /*
+   * 困难三星（2026-12-27 用户定）：
+   *   ① 开局多一只蜡像：东岸再摆一只（放在 (16,8)，两只大蜡像中间）；
+   *   ② 开局少兵：抽掉开局的一个戟兵（`removePlayerUnits` 从后往前抽）；
+   *   ③ 产能过热：每造出某个兵种，该兵种立刻涨价，过自己的回合才回落。
+   *
+   * 为什么不用默认那几条（2026-12-27 用户）："禁升时代"这关过不去（造兵不升时代打不动），
+   * "零损/少损"对靠城产兵硬顶蜡像的关卡也不成立；难的应该是"多了只蜡像 / 少了兵 / 钱不够花"。
+   */
+  challenges: [
+    {
+      id: 'wax-extra-effigy',
+      title: '多出一只',
+      desc: '东岸开局多出一只蜡像',
+      modifier: {
+        extraEnemyUnits: [
+          { type: 'wax-effigy', x: 16, y: 8, aiProfile: 'wax-spread', aiAutonomy: 1 },
+        ],
+      },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'wax-fewer-troops',
+      title: '缺兵少将',
+      desc: '开局少一个戟兵',
+      modifier: { removePlayerUnits: [{ type: 'halberdier', count: 1 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'wax-overheat',
+      title: '产能过热',
+      desc: '同一兵种造出一次后，它立刻变贵，过自己的回合才慢慢回落',
+      modifier: { productionOverheat: true },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
 };

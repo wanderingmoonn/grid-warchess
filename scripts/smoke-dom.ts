@@ -10361,6 +10361,7 @@ check('反馈：对局打到一半也能拍下现场（不必等打完）', () =
   st.players.A.name = '阿甲';
   st.players.B.name = '阿乙';
   st.turn = 9;
+  st.round = 5; // 面板上写的"回合"是轮数（2026-12-27 起；9 次行动 = 第 5 轮）
 
   const w = bootWith(st);
   const d = w.document;
@@ -10381,7 +10382,7 @@ check('反馈：对局打到一半也能拍下现场（不必等打完）', () =
   assert.ok(modal!.querySelector('[data-act="copy"]'), '传不上去时得能复制出来自己发');
 
   const text = modal!.textContent ?? '';
-  assert.ok(text.includes('第 9 回合'), `面板上要显示拍的是哪一刻，实际：${text.slice(0, 80)}`);
+  assert.ok(text.includes('第 5 回合'), `面板上要显示拍的是哪一刻，实际：${text.slice(0, 80)}`);
   // 这一份带名字带坐标，和结算那份匿名数据是两张表：必须当面说清
   for (const must of ['完整局面', '位置', '玩家名', '坐标']) {
     assert.ok(text.includes(must), `隐私说明要写明「${must}」`);
@@ -13353,8 +13354,8 @@ check('战报卡：卡面每一笔都画在卡片里，没顶出边', () => {
       mvp: { type: 'knight', name: '星界龙骑士', kills: 12, alive: 3 },
       steps: [
         '开局：32×32，第 1 代起手，7 个扩展',
-        '第 137 回合你拿下第一座城：北境的铁堡（旧名：灰石哨站）',
-        '第 140 回合定局：9 兵对 3 兵，血量 214 对 66',
+        '第 137 轮你拿下第一座城：北境的铁堡（旧名：灰石哨站）',
+        '第 140 轮定局：9 兵对 3 兵，血量 214 对 66',
       ],
       sides: [
         { side: 'A', name: '我', units: 9, cities: 4, hp: 214, era: 5 },

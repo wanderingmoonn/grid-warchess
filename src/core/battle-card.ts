@@ -43,9 +43,15 @@ export interface BattleCardData {
   campaignRule?: string;
   moments?: BattleMoment[];
   limitedView?: boolean;
-  /** 总共推了多少回合 */
+  /**
+   * 一共打了多少**轮**（= `state.round`，双方各行动一次算一轮）。
+   *
+   * 2026-12-27 用户：卡面上「回合」一律指轮数——`state.turn` 是行动序号
+   * （两家局里一轮涨两下），拿它当"第 13 回合"会让玩家对不上顶栏的轮数。
+   * 字段名沿用 `turns`，因为好几处代码和现成的卡面数据都读它。
+   */
   turns: number;
-  /** 破城回合：最早一座被夺走的敌城。没破城就是 null */
+  /** 破城那一轮（从 1 起）：最早一座被夺走的敌城。没破城就是 null */
   winTurn: number | null;
   /** 我方击杀最多的兵种 */
   mvp: { type: string; name: string; kills: number; alive: number } | null;
@@ -190,6 +196,15 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
   const myTeam = teamOf(s, me);
   // 挑战结算仍以规则为准，敌方终局数字只统计本方实际看见的兵和城。
   const intel = view ? battleIntel(view, me) : s;
+  /*
+   * 轮数换算（2026-12-27）：`s.round` 是"走完一圈 +1"的轮号，开局就是 1。
+   * `s.turn` 是行动序号，不能直接当回合写进卡面。
+   * 破城/定局那一刻的轮数：从那一刻的行动序号反推——每过一整圈（席位数次行动）算一轮，
+   * 和 `updateTopbar` 里老档兜底的算法一致。没有席位数信息就退回 `s.round`。
+   */
+  const seats = seatsOf(s).length || 2;
+  const roundAtTurn = (turn: number): number => Math.max(1, Math.ceil(turn / seats));
+  const roundNo = s.round && s.round > 0 ? s.round : roundAtTurn(s.turn);
   const mine = teamStats(intel, myTeam);
   const theirs = foeTeamsOf(s, me).map((g) => teamStats(intel, g));
   /*
@@ -200,7 +215,9 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
   const cap = firstCaptureTurn(intel, winTeam);
   const mvp = bestUnit(s, myTeam);
   const wall = moments?.find(e => e.kind === (winTeam.includes(me) ? 'breach' : 'loss'));
-  const winTurn = wall?.turn ?? cap?.turn ?? null;
+  const wallRound = wall ? (wall.round ?? roundAtTurn(wall.turn)) : null;
+  const capRound = cap ? roundAtTurn(cap.turn) : null;
+  const winTurn = wallRound ?? capRound ?? null;
 
   const steps: string[] = [];
   steps.push(
@@ -216,18 +233,18 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
   if (claimed) {
     steps.push(claimed.text);
   } else if (wall) {
-    steps.push(`第 ${wall.turn} 回合 · ${wall.title} · ${wall.detail}`);
+    steps.push(`第 ${wallRound} 轮 · ${wall.title} · ${wall.detail}`);
   } else if (cap) {
     steps.push(
-      `第 ${cap.turn} 回合${winTeam.includes(me) ? '你' : '对方'}拿下第一座城：${cap.city}`,
+      `第 ${capRound} 轮${winTeam.includes(me) ? '你' : '对方'}拿下第一座城：${cap.city}`,
     );
   } else {
     steps.push('没有可确认的城池易手记录');
   }
   const foeUnits = theirs.reduce((n, x) => n + x.units, 0);
   steps.push(view && s.fog
-    ? `第 ${s.turn} 回合定局 · 我方 ${mine.units} 兵，视野内敌军 ${foeUnits} 兵`
-    : `第 ${s.turn} 回合定局 · ${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
+    ? `第 ${roundNo} 轮定局 · 我方 ${mine.units} 兵，视野内敌军 ${foeUnits} 兵`
+    : `第 ${roundNo} 轮定局 · ${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
 
   const evals = evaluateChallenges(s, me);
   const challenges: BattleCardChallenge[] | undefined =
@@ -244,7 +261,7 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string, momen
     campaignRule: campaignRuleName(s.config),
     ...(moments?.length ? { moments } : {}),
     ...(view && s.fog ? { limitedView: true } : {}),
-    turns: s.turn,
+    turns: roundNo,
     winTurn,
     mvp,
     steps,
@@ -261,9 +278,9 @@ export function battleCardText(d: BattleCardData): string {
   // 第一人称在别人手里会被读成他自己赢了/输了。
   const head = d.winner
     ? d.iWon
-      ? d.winTurn ? `胜利 · 第 ${d.winTurn} 回合破城` : `胜利 · 第 ${d.turns} 回合`
-      : `失败 · 撑到第 ${d.turns} 回合`
-    : `平局 · 打了 ${d.turns} 回合`;
+      ? d.winTurn ? `胜利 · 第 ${d.winTurn} 轮破城` : `胜利 · 第 ${d.turns} 轮`
+      : `失败 · 撑到第 ${d.turns} 轮`
+    : `平局 · 打了 ${d.turns} 轮`;
   const chalLine =
     d.challenges && d.challenges.length > 0
       ? `困难挑战（★ ${d.challenges.filter((c) => c.status === 'pass').length}/${d.challenges.length}）：` +
@@ -277,7 +294,7 @@ export function battleCardText(d: BattleCardData): string {
     ...(chalLine ? [chalLine] : []),
     d.mvp ? `MVP：${d.mvp.name}（击杀 ${d.mvp.kills}）` : 'MVP：这一局没有击杀',
     ...d.steps.map((x) => `· ${x}`),
-    ...(d.moments ?? []).map(e => `第 ${e.round} 轮 · 总回合 ${e.turn} · ${e.title} · ${e.detail}`),
+    ...(d.moments ?? []).map(e => `第 ${e.round} 轮 · ${e.title} · ${e.detail}`),
     ...(d.limitedView ? ['敌情仅统计可见部分'] : []),
   ];
   return lines.join('\n');

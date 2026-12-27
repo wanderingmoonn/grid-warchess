@@ -9,7 +9,7 @@ import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../../src/core/state-file.ts';
 import type { GameState } from '../../src/core/types.ts';
 import { CHAPTERS } from '../../src/levels/chapters.ts';
-import { markCleared, starGradesOf, type ChapterProgress } from '../../src/storage/chapter-progress.ts';
+import { earnedStarsOf, markCleared, starGradesOf, type ChapterProgress } from '../../src/storage/chapter-progress.ts';
 
 function match(id: string, enable = true) {
   const level = levelById(id);
@@ -120,8 +120,26 @@ export function run() {
   });
 
   test('旧存档的交接星和城防星保持原 ID，单星重打不降低已有的材质', () => {
+    /*
+     * 2026-12-27：容-2 换了困难三星（多一只蜡像 / 开局少兵 / 产能过热），
+     * 旧的默认星 `def-fast` 不再存在——旧存档里记着它的那颗不该再算进新的 3 颗里；
+     * 已发出去的材质（awards）按 id 记着，重打旧 id 也不会把别的星顶掉。
+     */
+    const wax = resolveLevelChallenges(levelById('level:containment-02-wax'));
+    assert.equal(wax.length, 3, '容-2 现在有自己的 3 颗星');
+    assert.ok(!wax.some((c) => c.id === 'def-fast'), '旧的默认速战星已换掉');
+    const waxNode: ChapterProgress = {
+      node: {
+        cleared: true,
+        at: 1,
+        stars: ['def-fast', wax[0]!.id],
+        awards: [{ ids: ['def-fast'], grade: 'gold' }, { ids: [wax[0]!.id], grade: 'bronze' }],
+      },
+    };
+    assert.deepEqual(starGradesOf(waxNode, 'node', wax), ['bronze'], '只认还在的星；旧 id 不占新的星位');
+    assert.ok(!earnedStarsOf(waxNode, 'node', wax).has('def-fast'), '旧存档里的旧 id 不再算已获');
+
     const legacy = [
-      ['level:containment-02-wax', 'def-fast'],
       ['level:main-ch2-hold', 'hold-wall'],
       ['level:main-ch3-hold-bridge', 'hold-wall'],
       ['level:main-ch4-hold-iron', 'holdiron-wall'],
