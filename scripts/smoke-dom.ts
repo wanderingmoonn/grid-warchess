@@ -8847,59 +8847,204 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
   }
 });
 
-check('强制移动：Alt 点自家建筑那一格是"走上去"，不是"选中它"', () => {
-  // 这是"走不上桥"的同一个问题：桥/塔都是一枚建筑棋子，画在格子上面，
-  // 直接点永远是选中它。强制移动键把"我要走"这件事明确说出来。
+check('普通点击：点可达格上的自家建筑直接走上去，右键才切换选中，点不可达同层友军照常切选', () => {
+  // 2026-12-27：不再要求按 Alt 或切「强制移动」才能走上自家建筑/塔；
+  // 可达格直接移动，想在不移动的情况下查看/选中它可右键点击；同层友军不可重叠，点击照常切换选中。
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
   st.fog = false;
   st.current = 'A';
-  const me = st.units.find((u) => u.owner === 'A' && (UNIT_TYPES[u.type]?.atk ?? 0) > 0)!;
+  const spot = freeBlock(st, 3, 2);
+  const movable = st.units.filter(
+    (u) =>
+      u.owner === 'A' &&
+      UNIT_TYPES[u.type]?.category !== 'building' &&
+      UNIT_TYPES[u.type]?.domain !== 'water',
+  );
+  const me = movable[0]!;
+  const ally = movable[1]!;
+  me.x = spot.x;
+  me.y = spot.y;
+  me.moved = false;
+  me.acted = false;
+  ally.x = spot.x;
+  ally.y = spot.y + 1;
+  ally.moved = false;
+  ally.acted = false;
 
-  const spot = [
-    { x: me.x + 1, y: me.y },
-    { x: me.x - 1, y: me.y },
-    { x: me.x, y: me.y + 1 },
-    { x: me.x, y: me.y - 1 },
-  ].find(
-    (p) =>
-      p.x >= 0 && p.y >= 0 && p.x < st.w && p.y < st.h &&
-      !st.units.some((u) => u.x === p.x && u.y === p.y),
-  )!;
-  st.tiles[spot.y * st.w + spot.x]!.terrain = 'plain';
+  const towerSpot = { x: spot.x + 1, y: spot.y };
   st.units.push({
     id: 'tower-x', type: 'tower', owner: 'A',
-    x: spot.x, y: spot.y, hp: st.unitTypes.tower!.maxHp, kills: 0, moved: true, acted: true,
+    x: towerSpot.x, y: towerSpot.y, hp: st.unitTypes.tower!.maxHp, kills: 0, moved: true, acted: true,
   });
 
   const w = bootWith(st);
   const d = w.document;
-  const clickUnit = () =>
-    d.querySelector<HTMLElement>(`.unit[data-id="${me.id}"]`)!.dispatchEvent(
-      new w.MouseEvent('click', { bubbles: true }),
-    );
-  const clickTower = (opts: MouseEventInit) =>
-    d.querySelector<HTMLElement>('.unit[data-id="tower-x"]')!.dispatchEvent(
-      new w.MouseEvent('click', { bubbles: true, ...opts }),
-    );
-  const posOf = (id: string) => {
-    const st2 = JSON.parse(durableMatchText(w)!) as {
-      units: { id: string; x: number; y: number }[];
+  try {
+    const clickUnit = (id: string, opts: MouseEventInit = {}) =>
+      d.querySelector<HTMLElement>(`.unit[data-id="${id}"]`)!.dispatchEvent(
+        new w.MouseEvent('click', { bubbles: true, ...opts }),
+      );
+    const posOf = (id: string) => {
+      const st2 = JSON.parse(durableMatchText(w)!) as {
+        units: { id: string; x: number; y: number }[];
+      };
+      return st2.units.find((u) => u.id === id)!;
     };
-    return st2.units.find((u) => u.id === id)!;
-  };
 
-  // 对照组：不按修饰键，点塔就是"选中塔"，人不动——这正是要解决的问题
-  clickUnit();
-  clickTower({});
-  const still = posOf(me.id);
-  assert.notEqual(still.x === spot.x && still.y === spot.y, true, '不按 Alt 时不该走过去');
+    // 1) 右键点击可达格上的自家塔：只切换选中，人不走上去
+    clickUnit(me.id);
+    d.querySelector<HTMLElement>('.unit[data-id="tower-x"]')!.dispatchEvent(
+      new w.MouseEvent('contextmenu', { bubbles: true }),
+    );
+    assert.equal(posOf(me.id).x, spot.x, '右键点自家塔不该移动过去');
+    assert.ok(d.querySelector('.unit.selected[data-id="tower-x"]'), '右键应直接选中塔');
 
-  // 实验组：按住 Alt，同一格变成"走上去"
-  clickUnit();
-  clickTower({ altKey: true });
-  const moved = posOf(me.id);
-  assert.equal(moved.x, spot.x, '按 Alt 点塔那一格应该走上去');
-  assert.equal(moved.y, spot.y);
+    // 2) 点相邻同层友军（不可重叠、不在可达格内）：照常切换选中
+    clickUnit(me.id);
+    clickUnit(ally.id);
+    assert.equal(posOf(me.id).x, spot.x, '点同层不可达友军不该移动');
+    assert.ok(d.querySelector(`.unit.selected[data-id="${ally.id}"]`), '点同层友军应切换选中');
+
+    // 3) 普通左键点可达格上的自家塔：直接走上去，无需按 Alt 或强制移动
+    clickUnit(me.id);
+    clickUnit('tower-x');
+    const moved = posOf(me.id);
+    assert.equal(moved.x, towerSpot.x, '普通左键点可达的自家塔应该直接走上去');
+    assert.equal(moved.y, towerSpot.y);
+  } finally {
+    w.close();
+  }
+});
+
+check('普通点击：可达不同层友军直接同格移动、空中飞临敌军头顶再点直接开火、叠放友军不挡攻击与攻城', () => {
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, expansionIds: ['fantasy-core', 'fantasy-beasts'] } as never,
+    20261026,
+    {},
+  );
+  st.fog = false;
+  st.current = 'A';
+  const spot = freeBlock(st, 4, 2);
+
+  const ground = st.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  ground.x = spot.x;
+  ground.y = spot.y;
+  ground.moved = false;
+  ground.acted = false;
+
+  // 友军空军悬停在地面单位右侧 1 格（地面单位可走上去同格）
+  st.units.push({
+    id: 'ally-air', type: 'militia', owner: 'A', layer: 'air',
+    x: spot.x + 1, y: spot.y, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: true,
+  });
+
+  // 己方近战飞行单位（射程 1，移动 ≥2）：距离敌军 2 格，先飞到敌军头顶再点同一格直接攻击脚下敌军
+  st.units.push({
+    id: 'my-flyer', type: 'militia', owner: 'A', layer: 'air',
+    x: spot.x, y: spot.y + 1, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: false, acted: false,
+  });
+  const foe = st.units.find((u) => u.owner === 'B')!;
+  foe.x = spot.x + 2;
+  foe.y = spot.y + 1;
+  foe.hp = st.unitTypes[foe.type]!.maxHp;
+  const foeHp0 = foe.hp;
+
+  // 另放一个已动过/无射程限制的友军弓手与压在另一个敌军头顶的友军空军，验叠放攻击不被友军抢选
+  st.units.push({
+    id: 'my-archer', type: 'archer', owner: 'A',
+    x: spot.x + 3, y: spot.y, hp: st.unitTypes.archer!.maxHp, kills: 0, moved: true, acted: false,
+  });
+  st.units.push({
+    id: 'hover-ally', type: 'militia', owner: 'A', layer: 'air',
+    x: spot.x + 2, y: spot.y + 1, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: true,
+  });
+
+  // 敌城上空悬停友军空军时，相邻攻城单位普通点击仍直接攻城
+  const enemyCity = st.cities.find((c) => c.owner === 'B')!;
+  const cityHp0 = enemyCity.hp;
+  const siegeTile = { x: enemyCity.x, y: enemyCity.y };
+  const siegeFrom = [
+    { x: enemyCity.x - 1, y: enemyCity.y },
+    { x: enemyCity.x, y: enemyCity.y - 1 },
+    { x: enemyCity.x + enemyCity.size, y: enemyCity.y },
+    { x: enemyCity.x, y: enemyCity.y + enemyCity.size },
+  ].find((p) => p.x >= 0 && p.y >= 0 && p.x < st.w && p.y < st.h)!;
+  st.tiles[siegeFrom.y * st.w + siegeFrom.x]!.terrain = 'plain';
+  st.units = st.units.filter((u) => !(u.x === siegeFrom.x && u.y === siegeFrom.y) && !(u.x === siegeTile.x && u.y === siegeTile.y));
+  st.units.push(
+    {
+      id: 'sieger', type: 'militia', owner: 'A',
+      x: siegeFrom.x, y: siegeFrom.y, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: false,
+    },
+    {
+      id: 'city-hover', type: 'militia', owner: 'A', layer: 'air',
+      x: siegeTile.x, y: siegeTile.y, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: true,
+    },
+  );
+
+  const w = bootWith(st);
+  const d = w.document;
+  try {
+    const tap = (sel: string) =>
+      d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const saved = () => JSON.parse(durableMatchText(w)!) as GameState;
+
+    // A) 地面单位点可达的友军空军格 → 直接走上去，不切换选中
+    tap(`.unit[data-id="${ground.id}"]`);
+    tap('.unit[data-id="ally-air"]');
+    const movedGround = saved().units.find((u) => u.id === ground.id)!;
+    assert.equal(movedGround.x, spot.x + 1, '地面单位点击可达友军空军应直接走上去');
+    assert.equal(movedGround.y, spot.y);
+
+    // B) 远程单位点被友军空军压住的敌军 → 直接攻击敌军，不被友军抢选
+    tap('.unit[data-id="my-archer"]');
+    tap('.unit[data-id="hover-ally"]');
+    const foeAfterArcher = saved().units.find((u) => u.id === foe.id)!;
+    assert.ok(foeAfterArcher.hp < foeHp0, '友军与可攻敌军同格时，点击应直接攻击敌军');
+    const foeHp1 = foeAfterArcher.hp;
+
+    // C) 近战空军点 2 格外的非可攻地面敌军（先移走 hover-ally 腾出空中格）→ 直接飞临头顶，再点同一格直接开火
+    const st2 = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
+    st2.fog = false;
+    st2.current = 'A';
+    const b2 = freeBlock(st2, 4, 1);
+    st2.units.push({
+      id: 'dive-air', type: 'militia', owner: 'A', layer: 'air',
+      x: b2.x, y: b2.y, hp: st2.unitTypes.militia!.maxHp, kills: 0, moved: false, acted: false,
+    });
+    const foe2 = st2.units.find((u) => u.owner === 'B')!;
+    foe2.x = b2.x + 2;
+    foe2.y = b2.y;
+    foe2.hp = st2.unitTypes[foe2.type]!.maxHp;
+    const foe2Hp0 = foe2.hp;
+    const w2 = bootWith(st2);
+    try {
+      const d2 = w2.document;
+      const tap2 = (sel: string) =>
+        d2.querySelector<HTMLElement>(sel)!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+      const saved2 = () => JSON.parse(durableMatchText(w2)!) as GameState;
+      tap2('.unit[data-id="dive-air"]');
+      tap2(`.unit[data-id="${foe2.id}"]`);
+      const airMoved = saved2().units.find((u) => u.id === 'dive-air')!;
+      assert.equal(airMoved.x, b2.x + 2, '空军点击可达但当前打不到的敌军应直接飞到其头顶');
+      assert.equal(saved2().units.find((u) => u.id === foe2.id)!.hp, foe2Hp0, '飞临头顶这一下只是移动');
+      // 再次普通左键同一格（点到的是上层自己）→ 直接攻击脚下的敌军
+      tap2('.unit[data-id="dive-air"]');
+      const foe2After = saved2().units.find((u) => u.id === foe2.id)!;
+      assert.ok(foe2After.hp < foe2Hp0, '站在敌军头顶时普通点击同一格应直接攻击脚下敌军');
+    } finally {
+      w2.close();
+    }
+
+    // D) 敌城上空悬停友军空军时，相邻己方单位点击该城格直接攻城
+    tap('.unit[data-id="sieger"]');
+    tap('.unit[data-id="city-hover"]');
+    const cityAfter = saved().cities.find((c) => c.id === enemyCity.id)!;
+    assert.ok(cityAfter.hp < cityHp0, '敌城射程内格有友军悬停时，普通点击仍应直接攻城');
+    assert.equal(saved().units.find((u) => u.id === foe.id)!.hp, foeHp1);
+  } finally {
+    w.close();
+  }
 });
 
 check('强制攻击：Shift 点敌人照样是开火，没有把攻击路径弄坏', () => {

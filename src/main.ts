@@ -4758,8 +4758,8 @@ function inspectAt(coords: BoardHit | null): void {
   const u = id ? viewNow().state.units.find((x) => x.id === id) : undefined;
   if (u) {
     // 自己的军营点开是产兵面板，只读的时候也一样：
-    // "这座营还能出什么"是它身上最值得看的一条
-    if (u.owner === me() && isProducer(utype(state, u.type))) selectCamp(u);
+    // "这座营还能出什么"是它身上最值得看的一条（沙盒模式下退回普通选中）
+    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
     else selectUnit(u);
     return;
   }
@@ -4973,18 +4973,21 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
       }
     }
 
+    const cell = idxOn(state, id, at.x, at.y);
+    const sel = selectedUnit(state);
+    // 优先移动：只要当前选中单位能合法走到这一格（含友军建筑/甲板或不同层单位），直接走上去
+    if (!replay && !aiBusy() && sel && commandsSide(sel.owner) && boardIdOf(sel) === id && !sel.acted && reach.includes(cell)) {
+      if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
+    }
+
     const here = state.units.filter((u) => boardIdOf(u) === id && coversTile(state, u, at.x, at.y));
     // 和地球那条一致：兵压在建筑上面，先选兵
     const pick =
       here.filter((u) => state.unitTypes[u.type]?.category !== 'building').at(-1) ?? here.at(-1);
 
     // 点空地、手上又选着自己的人：下移动命令（走不走得通由规则层说）
-    if (!pick) {
-      const sel = selectedUnit(state);
-      // 上帝模式 / 观战位（spectating）：能动的是当前行动方（见 commandsSide）
-      if (sel && commandsSide(sel.owner) && boardIdOf(sel) === id && !sel.acted) {
-        if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
-      }
+    if (!pick && !replay && !aiBusy() && sel && commandsSide(sel.owner) && boardIdOf(sel) === id && !sel.acted) {
+      if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
     }
 
     // 空地也要交给侧栏，让空间站上的虚空格可以看地形详情。
@@ -5159,36 +5162,46 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     return;
   }
 
-  const clickedUnitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
-  if (wantAttack && coords && !targets.includes(clickedUnitId ?? '')) {
+  // 统一普通点击决策上下文（不提前调用 pickUnitId，避免在移动/开火时污染同格翻层状态）
+  const canControlNow = myTurn() && !watching() && !state.config.commanderMode && Boolean(unitId);
+  const inPlan = Boolean(
+    boardOperation.buildPlan ||
+    boardOperation.loadPlan ||
+    boardOperation.unloadPlan ||
+    (state.pendingEgg && state.pendingEgg.owner === state.current),
+  );
+  const cell = coords ? idxOn(state, EARTH, coords.x, coords.y) : -1;
+  const stackHere = coords ? stackAt(coords.x, coords.y) : [];
+  const attackTargetsHere =
+    canControlNow && !inPlan && coords && !coords.cityId
+      ? stackHere.filter((u) => targets.includes(u.id))
+      : [];
+  const nonBridgeTargetsHere = attackTargetsHere.filter((u) => !utype(state, u.type).bridges);
+  const canWalkHere =
+    canControlNow &&
+    !inPlan &&
+    Boolean(coords) &&
+    (reach.includes(cell) || onlineExploreAt(unitId!, coords!.x, coords!.y));
+
+  // 1.2) 点在**可达的桥面**上（且桥上没有可攻击的敌方非桥单位）：默认走上桥，拆桥按住 Shift 或强制攻击。
+  const bridgeWalk =
+    canWalkHere && !wantAttack && nonBridgeTargetsHere.length === 0
+      ? stackHere.find((u) => utype(state, u.type).bridges)
+      : undefined;
+
+  // 这一格上真正要开火的敌方目标：包含与友军/自身同格叠放的敌人，不再要求切「强制攻击」
+  const resolvedAttackTargetId =
+    canControlNow && !inPlan && coords && !coords.cityId && !bridgeWalk
+      ? (coords.targetUnitId && targets.includes(coords.targetUnitId)
+        ? coords.targetUnitId
+        : (nonBridgeTargetsHere[0]?.id ?? attackTargetsHere[0]?.id))
+      : undefined;
+
+  if (wantAttack && coords && !resolvedAttackTargetId) {
     const striker = forceSource();
     if (striker && fireAtBridge(striker, coords)) return;
   }
 
-  // 1.2) 点在**可达的桥面**上：桥是"能站的地形"，不是一个等着被选中的物件。
-  //
-  // 桥在数据上是一枚建筑棋子（bridges 标记 + 把水格改成桥面），所以直接点
-  // 永远是"选中这座桥"，或者——更糟——"打这座桥"。于是别人的桥修好了却只能
-  // 隔着河干看：桥明明在可达范围里，点上去了却变成开火，永远站不上那座桥。
-  //
-  // 必须排在下面那段"只读查看"**之前**：不能开火的单位（工人、商队、工程队）
-  // 打不出 targets，于是点敌桥永远落到"查看这座桥"上，它们照样过不了河。
-  //
-  // 优先级给"走过去"，理由有三条：
-  //   1. 桥没有自己的操作面板（塔和军营才有），选中它本来就做不了任何事；
-  //   2. "过河"是这个格子上唯一常用的动作，攻击是可以换一种点法的；
-  //   3. 射程放开之后（远程也能打桥），不改的话敌桥几乎永远在 targets 里，
-  //      等于把"站上敌桥"这个玩法彻底关掉。
-  //
-  // 想拆桥：按住 Shift 点（强制攻击），或者走到射程内用强制攻击模式。
-  // 其余动词各管各的：正在选址就不抢（那一下是"盖在这儿"），装卸上膛时同理。
-  const walkable = coords ? idxOn(state, EARTH, coords.x, coords.y) : -1;
-  const bridgeWalk =
-    myTurn() && !watching() && !state.config.commanderMode &&
-    coords && unitId && !wantAttack && !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
-    reach.includes(walkable)
-      ? stackAt(coords.x, coords.y).find((u) => utype(state, u.type).bridges)
-      : undefined;
   if (bridgeWalk && coords && unitId) {
     dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
     // 敌桥既能走又能打，两种点法差一个 Shift——不说一句，玩家会以为"打不了"
@@ -5196,61 +5209,21 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     return;
   }
 
-  // 只读查看：点敌方单位出属性卡——不看轮到谁，也不看是不是指挥官模式。
-  //
-  // 扩展包把兵种从 49 个堆到 118 个之后，"对面这个是什么、射程几格、护甲多少"
-  // 变成了临场刚需（以前整局就那几种兵，看图标就知道）。而"看"不是"操作"，
-  // 没理由要求轮到自己才能看。面板那边对非己方单位一律不给按钮。
-  //
-  // 但这一段排在攻击判断前面，所以必须先算清"这一下到底是不是要开火"：
-  // 早先无条件拦下所有敌方单位，结果选中己方部队之后点敌人只弹属性卡，
-  // 攻击这个动作在界面上等于消失了。能打到的目标要让路给下面第 1 步。
-  const attackingNow =
-    myTurn() &&
-    !watching() &&
-    !state.config.commanderMode &&
-    Boolean(clickedUnitId && unitId && targets.includes(clickedUnitId));
-  if (clickedUnitId && !attackingNow) {
-    const preview = viewNow().state.units.find((u) => u.id === clickedUnitId);
-    if (preview && (watching() || preview.owner !== me())) {
-      selectUnit(preview);
-      return;
-    }
-  }
-
   // 观战位：两边都不归我，所以"点单位看属性"要对双方都成立；
   // 城市和地形照样能点开看，但一律不给按钮。
   if (watching()) {
-    if (coords) {
-      const city = cityAt(state, coords.x, coords.y);
-      if (city) {
-        selectCity(city.id);
-        return;
-      }
-      clearSelection();
-      selection = { kind: 'tile', x: coords.x, y: coords.y };
-      render();
-    }
+    inspectAt(coords);
     return;
   }
 
   // 指挥官模式：这一方的走位与开火归 AI —— 但"看"是人该有的权利。
-  //
-  // 这里原来是一句光秃秃的 return，结果点自己的部队什么也不弹：参谋部的
-  // 下拉框里写着"长弓手 · 40 金"，想知道它射程几格却只能去翻规则书。
-  // 所以保留三段只读入口（单位 / 城市 / 空地），动词一个都不给——
-  // 面板那边 commander 一开，`mine` 全线失效，卡片上不会长出能按的东西。
   if (state.config.commanderMode) {
     inspectAt(coords);
     return;
   }
   // 对方行动阶段（联机等对手提交）：同样只能看。
-  //
-  // 以前这里只弹一句「等对方提交这一回合」，连"我这个兵还剩多少血"都查不到。
-  // 现在走同一条只读路径；只有"手上捏着单位去点空地"这一种情况才提原因——
-  // 那说明他其实是想动兵，光给一格地形对他没帮助。
   if (!myTurn()) {
-    const hitsUnit = !!coords && stackAt(coords.x, coords.y).length > 0;
+    const hitsUnit = stackHere.length > 0;
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
     if (!hitsUnit && !hitsCity && unitId) {
       if (!roomSession.isWriting) clearSelection();
@@ -5264,13 +5237,6 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   // 正在选址：点哪儿就让建造者在那儿开工
   if (boardOperation.buildPlan) {
     if (!coords) return;
-    /*
-     * 第三课「造建筑」：塔只能盖在敌人必经的那一段。
-     *
-     * 盖到别处塔就打不到人，"让塔自己开火"那一步会一直等下去，而教程不倒退。
-     * 和"走过去"那一步同一个道理：把会让后面的课断掉的位置直接拦在门外，
-     * 比在文案里喊"请盖在那儿"可靠。
-     */
     if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, coords.x, coords.y)) {
       toast('请将箭塔建在高亮格附近，以拦截来敌');
       return;
@@ -5290,45 +5256,20 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     return;
   }
 
-  // 0) 同一格上叠着两个单位（飞行单位压在地面单位头上）时，
-  //    点这一格点到的永远是上面那个 DOM 元素，下面那个就再也选不中、更打不着。
-  //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
-  //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
-  if (coords && unitId && targets.length > 0 && !coords.targetUnitId) {
-    const stacked = stackAt(coords.x, coords.y).find(u => targets.includes(u.id));
-    if (stacked) {
-      dispatch({
-        type: 'ATTACK',
-        unitId,
-        targetId: stacked.id,
-        x: coords.x,
-        y: coords.y,
-      });
-      return;
-    }
-  }
-
-  // 1) 点到了攻击目标
-  if (clickedUnitId && unitId && targets.includes(clickedUnitId)) {
-    dispatch({
-      type: 'ATTACK',
-      unitId,
-      targetId: clickedUnitId,
-      x: coords?.x,
-      y: coords?.y,
-    });
-    return;
-  }
-
-  // 1.5) 装卸模式：这两件事优先于"选中单位"
+  // 1.5) 装卸模式：这两件事优先于普通移动、攻击与选中单位
   if (boardOperation.loadPlan) {
     const ferry = state.units.find((u) => u.id === boardOperation.loadPlan);
-    const cargo = clickedUnitId ? state.units.find((u) => u.id === clickedUnitId) : null;
-    /*
-     * 贴身按**占地**算，不是锚点：2×2 的发射井锚点在左上角，
-     * 站在它右下角旁边的兵，锚点距离是 3。规则层早就改过来了（doLoad 用的是
-     * distBetweenUnits），这里漏改，玩家按下去只会听到"点一个贴着船的己方陆军"。
-     */
+    const hitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, false);
+    const directCargo = hitId ? state.units.find((u) => u.id === hitId) : null;
+    // 同格若有友军空军悬停在待上船陆军头顶，直接穿透找到贴着船的己方陆军
+    const cargo =
+      ferry && directCargo && directCargo.owner === ferry.owner && distBetweenUnits(state, ferry, directCargo) === 1
+        ? directCargo
+        : ferry && coords
+          ? stackHere.find(
+              (u) => u.id !== ferry.id && u.owner === ferry.owner && distBetweenUnits(state, ferry, u) === 1,
+            ) ?? directCargo
+          : directCargo;
     if (
       ferry &&
       cargo &&
@@ -5361,9 +5302,6 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
         y: coords.y,
       }, { deferRefresh: true });
       boardOperation.unloadPlan = null;
-      // 加强渡船：下船之后那个兵还能动（本回合没行动过的话），
-      // 顺势把它选中——否则玩家看到的是"人都上岸了，但什么事都做不了"，
-      // 得再点一次才知道它其实还亮着。
       const landed = ok ? state.units.find((u) => u.id === cargoId) : undefined;
       if (landed && landed.acted === false) selectUnit(landed);
       else {
@@ -5379,64 +5317,50 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     boardOperation.unloadPlan = null;
   }
 
-  // 2) 点到了某个单位
-  if (clickedUnitId) {
-    const u = state.units.find((x) => x.id === clickedUnitId);
-    if (u) {
-      // 自己的军营：点开就是产兵面板（它不能动也不能打，没什么别的可看）
-      //
-      // 沙盒例外：那边侧栏是货架，没有产兵面板可开，`selectCamp` 等于
-      // "点了没反应"。改成普通选中——至少棋盘上会亮出一个选中框，
-      // 让人知道这一下确实点到了东西。
-      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
-      else selectUnit(u);
+  // 手里有蛋且点中合法落蛋格（橙格）：优先落蛋，不被悬停空军抢走
+  if (coords && state.pendingEgg && state.pendingEgg.owner === state.current) {
+    if (eggSpots(state).some((p) => p.x === coords.x && p.y === coords.y)) {
+      dispatch({ type: 'PLACE_EGG', x: coords.x, y: coords.y });
       return;
     }
   }
 
-  if (!coords) return;
-  // 手里有蛋：这一下必须用来落位。蛋是"死了才出现"的临时状态，
-  // 一直挂着不处理会把整个回合卡住，所以优先于移动/攻击。
-  if (state.pendingEgg && state.pendingEgg.owner === state.current) {
-    const egg = state.pendingEgg;
-    if (eggSpots(state).some((p) => p.x === coords.x && p.y === coords.y)) {
-      dispatch({ type: 'PLACE_EGG', x: coords.x, y: coords.y });
-    } else {
-      toast(`蛋只能放在原地的 ${egg.radius} 格内（橙格）`);
-    }
+  // 1) 可攻击的敌方目标（含同格压在友军/己方脚下或头顶的目标）→ 直接开火
+  if (resolvedAttackTargetId && unitId) {
+    dispatch({
+      type: 'ATTACK',
+      unitId,
+      targetId: resolvedAttackTargetId,
+      x: coords?.x,
+      y: coords?.y,
+    });
     return;
   }
 
-  const cell = idxOn(state, EARTH, coords.x, coords.y);
-
-  // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
-  if (city && unitId && siege.includes(city.id)) {
+  // 2) 攻城优先（含敌城上空悬停友军空军时，只要该格在射程内仍直接攻城）
+  if (coords && city && unitId && !inPlan && siege.includes(city.id)) {
     const attacker = selectedUnit(state);
     const action = attacker && cityAttackAt(state, attacker, city, coords);
-    if (action) dispatch(action);
-    else toast('请选择射程内的城墙');
-    return;
+    if (action) {
+      dispatch(action);
+      return;
+    }
+    if (!canWalkHere && !stackHere.some((u) => u.owner === me())) {
+      toast('请选择射程内的城墙');
+      return;
+    }
   }
 
-  // 3.5) 明确点中斜俯视城市主体或 E1 铭牌（且未落在可达格/单位标上）→ 直接打开城市面板
-  // 2026-12-16：4 格全占的城走"同格循环"——这一次轮到城市才打开，否则先选中那格上的单位
-  if (coords.cityId && city && !coords.cityOccupied) {
+  // 2.5) 明确点中斜俯视城市铭牌 / 城体（未落到可达城格或单位标上）→ 打开城市面板
+  if (coords?.cityId && city && !coords.cityOccupied) {
     selectCity(city.id);
     return;
   }
-  if (coords.cityOccupied && city && !clickedUnitId) {
-    selectCity(city.id);
-    return;
-  }
 
-  // 4) 可达格 → 移动（自己的城市格也算普通可走格）
-  if (unitId && (reach.includes(cell) || onlineExploreAt(unitId, coords.x, coords.y))) {
-    /*
-     * 教程的"走过去"那一步只放行**走完能贴着对手**的格子。
-     *
-     * 不放行的话，玩家走反了就会卡住：下一步是"打他"，而教程不倒退。
-     * 与其在文案里喊"请往右上走"，不如直接把别的格子拦在门外。
-     */
+  // 4) 可达格 → 移动（优先于选中该格上的友军建筑、不同层友军或当前打不到的敌军，无需再切「强制移动」）
+  //    · 同层友军单位与自身所在格天然不在 reach 内，点击仍会正常切换选中或同格翻层
+  //    · 若想在已选中单位时直接查看/选中可达格上的友军建筑或单位，右键即可只读选中
+  if (canWalkHere && coords && unitId) {
     if (tutorial.tutorialOn() && !tutorial.tutorialAllowsMove(state, coords.x, coords.y)) {
       toast('请先移动到高亮格（敌方农民身旁）');
       return;
@@ -5445,7 +5369,28 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     return;
   }
 
-  // 5) 点城市格 → 打开城市面板（自己的能产兵，敌方的看耐久）
+  // 4) 点到了单位（不可移动上去且不可攻击的友军/敌军/建筑，或同格翻层）→ 选中 / 查看
+  const clickedUnitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
+  if (clickedUnitId) {
+    const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
+    if (u) {
+      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
+      else selectUnit(u);
+      return;
+    }
+  }
+
+  if (!coords) return;
+  if (state.pendingEgg && state.pendingEgg.owner === state.current) {
+    toast(`蛋只能放在原地的 ${state.pendingEgg.radius} 格内（橙格）`);
+    return;
+  }
+
+  // 5) 4 格全占的城市循环翻到城市，或点到非可达城市格 → 打开城市面板
+  if (coords.cityOccupied && city && !clickedUnitId) {
+    selectCity(city.id);
+    return;
+  }
   if (city) {
     selectCity(city.id);
     return;
@@ -11602,11 +11547,19 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   }
   if (!coords) return;
   const known = viewNow();
+  const hoverCell = idxOn(known.state, activeBoardId, coords.x, coords.y);
+  const walkBridgeOnly =
+    activeBoardId === EARTH &&
+    !event.shiftKey &&
+    boardOperation.forceMode !== 'attack' &&
+    reach.includes(hoverCell);
   const directId = coords.targetUnitId ?? (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
   const target = coords.cityId ? undefined :
-    (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
+    (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id) &&
+      (!walkBridgeOnly || !utype(known.state, unit.type).bridges)) ??
       known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
-        coversTile(known.state, unit, coords.x, coords.y)));
+        coversTile(known.state, unit, coords.x, coords.y) &&
+        (!walkBridgeOnly || !utype(known.state, unit.type).bridges)));
   const attacker = selectedUnit(known.state);
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
     (coords.cityId ? entry.id === coords.cityId : coversTile(known.state, entry, coords.x, coords.y)));
@@ -11617,6 +11570,30 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   else clearCombatPreview();
 }
 boardRotation.bindAngleOrbit(pageSignal);
+
+// 右键单击（未拖转视角时）：只读查看/切换选中，不触发移动或攻击，方便随时点开可达格上的友军建筑或同格单位
+boardEl.addEventListener('contextmenu', (e) => {
+  if (handoffOpen || replay || boardRotation.orbiting || boardRotation.justRightOrbited) return;
+  if (state.config.godMode === true && godBrush.kind !== 'none') return;
+  if (boardOperation.pendingSkill || boardOperation.pendingDevice || boardOperation.buildPlan ||
+      boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan) return;
+  const coords = coordsFromEvent(e);
+  if (!coords) return;
+  e.preventDefault();
+  if (activeBoardId !== EARTH) {
+    const board = boardOf(state, activeBoardId);
+    if (coords.x < 0 || coords.y < 0 || coords.x >= board.w || coords.y >= board.h) return;
+    const here = state.units.filter((u) => boardIdOf(u) === activeBoardId && coversTile(state, u, coords.x, coords.y));
+    const pick = here.filter((u) => state.unitTypes[u.type]?.category !== 'building').at(-1) ?? here.at(-1);
+    selection = pick ? { kind: 'unit', id: pick.id } : { kind: 'tile', x: coords.x, y: coords.y };
+    aimTiles = [];
+    skillThreatTiles = [];
+    refreshSelection();
+    render();
+    return;
+  }
+  inspectAt(coords);
+}, { signal: pageSignal });
 
 boardEl.addEventListener('mouseover', (event) => {
   if (!boardEl.classList.contains('has-board-canvas')) previewHoveredCombat(event, coordsFromEvent(event));

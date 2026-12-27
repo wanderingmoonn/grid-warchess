@@ -1297,12 +1297,8 @@
   box-shadow: inset 0 0 0 1px rgba(47, 110, 168, 0.55);
 }
 
-.tile.reach:not(.aim, .placeable, .skill-threat)::after {
-  background-image: radial-gradient(circle closest-side, transparent 8%, #184b73 10% 17%, #fffdf4 18% 21%, transparent 23%);
-}
-
 .tile.reach-hover::after {
-  background-color: rgba(47, 110, 168, 0.52);
+  background: rgba(47, 110, 168, 0.52);
 }
 
 .tile.attackable::after {
@@ -1353,9 +1349,8 @@
 .tile.threat::after {
   background: repeating-linear-gradient(
     45deg,
-    rgba(95, 64, 20, 0.34) 0 2px,
-    rgba(255, 249, 218, 0.42) 2px 3px,
-    rgba(198, 148, 46, 0.06) 3px 8px
+    rgba(198, 148, 46, 0.16) 0 4px,
+    rgba(198, 148, 46, 0) 4px 8px
   );
   box-shadow: inset 0 0 0 1px rgba(198, 148, 46, 0.34);
 }

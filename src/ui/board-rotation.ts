@@ -251,6 +251,7 @@ export function createBoardRotation(deps: {
     yaw: number;
     moved: boolean;
   } | null = null;
+  let lastRightOrbitAt = -Infinity;
 
   /** 由 main.ts 在页面初始化时绑定一次。 */
   function bindAngleOrbit(signal?: AbortSignal): void {
@@ -348,6 +349,7 @@ export function createBoardRotation(deps: {
         boardScrollEl.releasePointerCapture(e.pointerId);
       }
       if (wasMoved) {
+        if (btn === 2) lastRightOrbitAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         saveAngledCam();
         showAngleHud(formatAngleHud(angledCam), 900);
       } else if (btn === 1) {
@@ -384,6 +386,10 @@ export function createBoardRotation(deps: {
     get camera() { return usesAngledProjection() ? angledCam : TOP_DOWN_CAMERA; },
     get prefersAngled() { return preferAngledBoard; },
     get orbiting() { return angleOrbit !== null; },
+    get justRightOrbited() {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return now - lastRightOrbitAt < 300;
+    },
     bindAngleOrbit,
     canUseAngledBoard,
     resetBoardAngle,

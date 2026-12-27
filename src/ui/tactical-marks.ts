@@ -46,24 +46,3 @@ export function paintActivity(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.stroke();
   ctx.restore();
 }
-
-/** 圆心标落点，双斜线标威胁。半径随透视变化，不增加命中面。 */
-export function paintCellMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, move: boolean): void {
-  ctx.save();
-  ctx.beginPath();
-  if (move) ctx.arc(x, y, r * 0.68, 0, Math.PI * 2);
-  else {
-    ctx.moveTo(x - r * 1.4, y + r * 0.9);
-    ctx.lineTo(x + r * 0.25, y - r * 0.9);
-    ctx.moveTo(x - r * 0.25, y + r * 0.9);
-    ctx.lineTo(x + r * 1.4, y - r * 0.9);
-  }
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(255,253,244,0.85)';
-  ctx.lineWidth = r * 0.9;
-  ctx.stroke();
-  ctx.strokeStyle = move ? '#184b73' : '#812f29';
-  ctx.lineWidth = r * 0.44;
-  ctx.stroke();
-  ctx.restore();
-}

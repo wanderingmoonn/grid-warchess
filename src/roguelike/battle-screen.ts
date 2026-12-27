@@ -1160,12 +1160,44 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       return;
     }
 
+    const stackHere = stackAt(x, y);
+    const attackTargetsHere = unit && !coords.cityId ? stackHere.filter((u) => targets.includes(u.id)) : [];
+    const attackTargetId =
+      unit && !coords.cityId
+        ? (coords.targetUnitId && targets.includes(coords.targetUnitId)
+          ? coords.targetUnitId
+          : attackTargetsHere[0]?.id)
+        : undefined;
+    const canWalkHere = Boolean(unit && reach.includes(cell));
+
+    // 已选中我方单位：攻击（含叠在友军/己方脚下的敌人）→ 攻城 → 可达格移动（含友军建筑/不同层友军/当前打不到的敌军）
+    if (unit) {
+      if (attackTargetId) {
+        tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: attackTargetId, x, y });
+        return;
+      }
+      if (siegeCity) {
+        if (siegeAction) {
+          tryCombat(siegeAction);
+          return;
+        }
+        if (!canWalkHere && !stackHere.some((u) => u.owner === 'A')) {
+          flash('请选择射程内的城墙');
+          return;
+        }
+      }
+      if (canWalkHere && (!coords.cityId || coords.cityOccupied)) {
+        act({ type: 'MOVE', unitId: unit.id, x, y });
+        return;
+      }
+    }
+
     if (coords.cityId) pick = null;
     const directTarget = coords.targetUnitId;
     const clicked = coords.cityId ? undefined :
       directTarget ? state.units.find((u) => u.id === directTarget) : pickUnitAt(x, y, false);
 
-    // 先判"我方单位"：点自己的兵永远是选中，不会误触发攻击
+    // 不可移动且不可攻击时：点自己的兵切换选中，点敌人/城市/空地只读查看
     if (clicked && clicked.owner === 'A') {
       selectedId = clicked.id;
       inspectedId = clicked.id;
@@ -1176,24 +1208,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       return;
     }
 
-    // 已选中我方单位：点敌人 → 攻击；点敌城 → 攻城；点可达格 → 移动
-    if (unit) {
-      if (clicked && targets.includes(clicked.id)) {
-        tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: clicked.id, x, y });
-        return;
-      }
-      if (siegeCity) {
-        if (siegeAction) tryCombat(siegeAction);
-        else flash('请选择射程内的城墙');
-        return;
-      }
-      if (reach.includes(cell) && !clicked) {
-        act({ type: 'MOVE', unitId: unit.id, x, y });
-        return;
-      }
-    }
-
-    // 什么都不做：把这一格/这座城/这个敌人当「查看对象」
     if (clicked) {
       // 敌人只查看，不接管指令权
       selectedId = null;
@@ -1216,15 +1230,15 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   });
 
   /**
-   * 右键 = **只看不打**。
+   * 右键 = **只看不打 / 不移动**。
    *
-   * 右键查看敌军的射程、护甲和技能，详情卡会排到侧栏最上。
+   * 右键查看敌军属性，或在不触发移动/攻击的情况下选中可达格上的友军建筑/同格单位。
    */
   boardEl!.addEventListener('contextmenu', (e) => {
     if (busy || finished) return;
-    const coords = cellAtPoint(boardEl!, e.clientX, e.clientY);
+    const coords = coordsFromEvent(e) ?? cellAtPoint(boardEl!, e.clientX, e.clientY);
     if (!coords) return;
-    const u = stackAt(coords.x, coords.y)[0];
+    const u = pickUnitAt(coords.x, coords.y, false);
     if (!u) return;
     e.preventDefault();
     inspectedId = u.id;

@@ -1,6 +1,6 @@
 import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
-import { paintActivity, paintCellMark, unitActivity, type UnitActivity } from './tactical-marks.ts';
+import { paintActivity, unitActivity, type UnitActivity } from './tactical-marks.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
@@ -5475,14 +5475,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (aim.has(i)) polygon(ctx, tint.points, '#d6504b54', '#9f302d');
         if (marquee.has(i)) polygon(ctx, tint.points, '#4983c743', '#254d96', 1.8);
         if (tutorial.has(i)) polygon(ctx, tint.points, '#f3c35930', '#bd760d', 2.2);
-        if (gold <= 0) {
-          if ((moves.has(i) || threats.has(i)) && !aim.has(i) && !places.has(i)) {
-            const x = tint.x + 0.5, y = tint.y + 0.5;
-            const [px, py] = project(x, y, tint.z + 0.5);
-            paintCellMark(ctx, px, py, 3 * perspAt(x, y, tint.z), moves.has(i));
-          }
-          return;
-        }
+        if (gold <= 0) return;
         const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
         ctx.fillStyle = 'rgba(255,248,224,0.92)';
         ctx.strokeStyle = '#9e7628';
