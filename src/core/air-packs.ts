@@ -28,7 +28,17 @@ import { DAMAGE_STAGE } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import type { AirwingOps, LaunchCtx, RecoverCtx } from './naval-carrier.ts';
-import { registerAirwingOps, deckFree, deckOf, popPlane, stowPlane, deckSpecOf } from './naval-carrier.ts';
+import {
+  CARRIER_LAUNCH_ABILITY_ID,
+  CARRIER_SORTIE_STATUS_ID,
+  registerAirwingOps,
+  deckFree,
+  deckOf,
+  popPlane,
+  stowPlane,
+  deckSpecOf,
+} from './naval-carrier.ts';
+import { putStatusFromExtension } from './statuses.ts';
 
 /* ===========================================================================
  * 一、能力
@@ -586,7 +596,7 @@ const AIRWING_OPS: AirwingOps = {
     if (!def) return { ok: false as const, reason: '兵种表里没有这种飞机' };
 
     const id = `air${state.nextUnitSeq++}`;
-    state.units.push({
+    const launched: Unit = {
       id,
       type: plane.type,
       owner: carrier.owner,
@@ -596,7 +606,12 @@ const AIRWING_OPS: AirwingOps = {
       kills: plane.kills ?? 0,
       moved: true, // 起飞占掉这一回合的移动：它刚从甲板上滑出去
       acted: false,
-    });
+    };
+    // 从带「旗舰」能力的航母（如航空母舰）起飞，获得常驻全图出击增益，不依赖半径
+    if ((state.unitTypes[carrier.type]?.abilities ?? []).includes(CARRIER_LAUNCH_ABILITY_ID)) {
+      putStatusFromExtension(state, launched, CARRIER_SORTIE_STATUS_ID, 1, carrier, CARRIER_LAUNCH_ABILITY_ID);
+    }
+    state.units.push(launched);
     // 起飞成功才从甲板上取走
     popPlane(carrier, 0);
     return { ok: true as const };

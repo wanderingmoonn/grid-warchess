@@ -42,6 +42,11 @@
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 import { deckCarryOf } from './carry.ts';
 
+/** 拥有此能力的航母起飞舰载机时，为起飞飞机赋予常驻出击增益（不限半径，返舰重置） */
+export const CARRIER_LAUNCH_ABILITY_ID = 'nv-fleet-command';
+/** 从旗舰航母起飞后挂在舰载机上的常驻状态 id（定义注册在 naval-packs.ts） */
+export const CARRIER_SORTIE_STATUS_ID = 'carrier-sortie';
+
 /** 停在甲板上的飞机。存字段而不是存整个 Unit：卸船时要重新编号、重摆位 */
 export interface StowedPlane {
   /** 兵种 id（空军扩展自己的兵种表里必须查得到） */

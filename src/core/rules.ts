@@ -10272,8 +10272,9 @@ function tickStatuses(s: GameState, p: PlayerId): void {
       }
     }
 
-    // 2. 状态时长/层数减 1
+    // 2. 状态时长/层数减 1（persistent 常驻状态不随回合递减）
     for (const k of Object.keys(u.status)) {
+      if (STATUS_REGISTRY[k]?.persistent) continue;
       const v = u.status[k];
       if (typeof v !== 'number') continue;
       if (v <= 1) {

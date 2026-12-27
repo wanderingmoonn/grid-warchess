@@ -29584,7 +29584,7 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     assert.equal(maxHpOf(s, u), expected, 'maxHpOf 应先加固定值与成长上限，再乘百分比');
   }
 
-  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）、航母（+16攻/+6甲再+15% r=5）光环真实生效
+  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）光环；航母改为起飞赋予常驻「旗舰编队」增益（不限半径）
   {
     const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary', 'naval', 'air'] }, 9922);
     s.units = [];
@@ -29592,25 +29592,70 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     const awacs = place(s, 'A', 'af_awacs', 3, 5);
     const ew = place(s, 'A', 'af_ew', 3, 6);
     const carrier = place(s, 'A', 'nv_carrier', 4, 5);
-    // 友舰站在距离航母右缘 (5,5) 与预警机 (3,5) 均 ≤ 3 格处
+    // 航母不再提供半径光环：相邻水面舰只吃预警机 +15%，不吃航母护甲/固定攻
     const ally = place(s, 'A', 'nv_lcs', 6, 5);
     const allyDef = s.unitTypes['nv_lcs']!;
     const allyStats = effectiveStats(s, ally);
-    // 先加航母固定攻 +16，再乘预警机 +15%
-    assert.equal(allyStats.atk, Math.round((allyDef.atk + 16) * 1.15), '航母 +16 攻与预警机 +15% 攻应协同生效');
-    const expectedCarrierArmor = allyDef.armor + 6 + Math.round((allyDef.armor + 6) * 0.15);
-    assert.equal(allyStats.armor, expectedCarrierArmor, '航母应加 6 甲再 +15%');
-    // 半径 5 验证：距 2×2 航母右缘 (5,5) 正好 5 格的 (10,5) 同样吃到旗舰光环（脱离预警机 3 格）
-    const farAlly = place(s, 'A', 'nv_lcs', 10, 5);
-    const farStats = effectiveStats(s, farAlly);
-    assert.equal(farStats.atk, allyDef.atk + 16, '航母 5 格处友舰应加 16 攻');
-    assert.equal(farStats.armor, expectedCarrierArmor, '航母 5 格处友舰应加 6 甲再 +15%');
+    assert.equal(allyStats.atk, Math.round(allyDef.atk * 1.15), '预警机 3 格内应加 15% 攻');
+    assert.equal(allyStats.armor, allyDef.armor, '航母改为起飞赋增益后不再给周边水面舰半径护甲光环');
 
     // 敌舰站在电子战机 (3,6) 半径 3 格内
     const foe = place(s, 'B', 'nv_lcs', 6, 6);
     const foeStats = effectiveStats(s, foe);
     assert.equal(foeStats.atk, Math.round(allyDef.atk * (1 - 0.18)), '电子战机 3 格内敌攻 −18%');
     assert.equal(foeStats.armor, allyDef.armor - 3, '电子战机 3 格内敌甲 −3');
+
+    // 从航空母舰起飞喷气战斗机：获得常驻「旗舰编队」(+16攻 / +6甲再+15%)，拉远到全图另一端与过回合后均不消失
+    const carrierDef = s.unitTypes['nv_carrier']!;
+    const jetDef = s.unitTypes['af_jet']!;
+    const awacsDef = s.unitTypes['af_awacs']!;
+    assert.ok(stowPlane(carrierDef, carrier, { id: 'p_jet', type: 'af_jet', owner: 'A', x: 0, y: 0, hp: jetDef.maxHp, kills: 0, moved: false, acted: false }));
+    assert.ok(stowPlane(carrierDef, carrier, { id: 'p_awacs', type: 'af_awacs', owner: 'A', x: 0, y: 0, hp: awacsDef.maxHp, kills: 0, moved: false, acted: false }));
+
+    s.current = 'A';
+    const r1 = applyAction(s, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    const s1 = r1.state;
+    const launchedJet = s1.units.find((u) => u.type === 'af_jet')!;
+    assert.equal(launchedJet.status?.['carrier-sortie'], 1, '从航空母舰起飞应挂上旗舰编队状态');
+    // 移到距航母 >10 格的角落（远离预警机与航母），验证不依赖半径
+    launchedJet.x = 15;
+    launchedJet.y = 15;
+    const expectedJetArmor = jetDef.armor + 6 + Math.round((jetDef.armor + 6) * 0.15);
+    assert.equal(effectiveStats(s1, launchedJet).atk, jetDef.atk + 16, '远离航母全图任意位置仍保有 +16 攻');
+    assert.equal(effectiveStats(s1, launchedJet).armor, expectedJetArmor, '远离航母全图任意位置仍保有 +6 甲再 +15%');
+
+    // 放飞无武器预警机：攻击保持 0，护甲照吃旗舰编队
+    const r2 = applyAction(s1, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    const s2 = r2.state;
+    const launchedAwacs = s2.units.find((u) => u.type === 'af_awacs' && u.id !== awacs.id)!;
+    assert.equal(launchedAwacs.status?.['carrier-sortie'], 1);
+    assert.equal(effectiveStats(s2, launchedAwacs).atk, 0, '无武器预警机起飞后攻击仍为 0');
+    assert.equal(
+      effectiveStats(s2, launchedAwacs).armor,
+      awacsDef.armor + 6 + Math.round((awacsDef.armor + 6) * 0.15),
+      '预警机起飞后应获得旗舰编队护甲加成',
+    );
+
+    // 过完一整个大回合（A 结束 → B 结束 → 回到 A），常驻状态不递减消失
+    const t1 = applyAction(s2, { type: 'END_TURN' });
+    assert.ok(t1.ok);
+    const t2 = applyAction(t1.state, { type: 'END_TURN' });
+    assert.ok(t2.ok);
+    const jetAfterTurn = t2.state.units.find((u) => u.id === launchedJet.id)!;
+    assert.equal(jetAfterTurn.status?.['carrier-sortie'], 1, '旗舰编队跨回合常驻不衰减');
+
+    // 普通轻型航母（无「旗舰」能力）起飞不赋予该增益；返舰后重新从轻母起飞会重置掉
+    const light = place(t2.state, 'A', 'nv_light_carrier', 12, 12);
+    jetAfterTurn.x = 12;
+    jetAfterTurn.y = 13;
+    const rec = applyAction(t2.state, { type: 'RECOVER', unitId: light.id, planeId: jetAfterTurn.id });
+    assert.ok(rec.ok, rec.ok ? '' : rec.reason);
+    const rel = applyAction(rec.state, { type: 'LAUNCH', unitId: light.id });
+    assert.ok(rel.ok, rel.ok ? '' : rel.reason);
+    const relaunchedJet = rel.state.units.find((u) => u.type === 'af_jet')!;
+    assert.equal(relaunchedJet.status?.['carrier-sortie'], undefined, '从非旗舰轻母起飞不赋予旗舰编队增益');
     assert.ok(awacs && ew && carrier);
   }
 

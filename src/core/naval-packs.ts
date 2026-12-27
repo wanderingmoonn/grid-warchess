@@ -46,7 +46,8 @@ import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { boardIdOf } from './board.ts';
 import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
-import { airwingOps, deckLine, deckSpecOf } from './naval-carrier.ts';
+import { airwingOps, CARRIER_LAUNCH_ABILITY_ID, CARRIER_SORTIE_STATUS_ID, deckLine, deckSpecOf } from './naval-carrier.ts';
+import { claimStatuses, registerStatus } from './statuses.ts';
 
 /* ===========================================================================
  * 一、能力（只在勾了这个包的局里存在）
@@ -352,17 +353,40 @@ const FLEET_REPAIR: AbilityDef = {
 };
 
 /**
- * 旗舰：半径 5 格内友军攻击 +16、护甲 +6 再 +15%。
+ * 旗舰编队：从带「旗舰」能力的航母（`nv_carrier`）起飞时挂在舰载机上的常驻增益。
  *
- * 航母是全游戏最贵的 2×2 大型战舰（1350 金），在海战广阔视野下需要足以覆盖整支航母战斗群的
- * 指挥半径与加成强度；平值加攻可与舰载预警机的百分比指挥光环协同叠加。
+ * 脱离半径限制：只要是从航母甲板放飞的编队，飞到全图任意位置都保有攻击 +16、护甲 +6 再 +15%，
+ * 直到被击落或返舰回收（回收进甲板后自动重置）。
+ */
+registerStatus({
+  id: CARRIER_SORTIE_STATUS_ID,
+  name: '旗舰编队',
+  summary: '从航空母舰起飞获得的常驻增益：攻击 +16、护甲 +6 并额外 +15%（不限半径，返舰重置）。',
+  polarity: 'buff',
+  tier: 1,
+  from: 'naval',
+  order: 720,
+  persistent: true,
+  label: () => '旗舰编队',
+  detail: () => '从航空母舰起飞：攻击 +16、护甲 +6 并额外 +15%（全图生效，返舰重置）',
+  modifyAtk: (_s, _u, _val, atk) => (atk > 0 ? atk + 16 : atk),
+  modifyArmor: (_s, _u, _val, armor) => {
+    const next = armor + 6;
+    return next + Math.max(1, Math.round(next * 0.15));
+  },
+});
+
+/**
+ * 旗舰：从此航母起飞的舰载机获得常驻「旗舰编队」增益（不限半径，返舰重置）。
+ *
+ * 起飞时由空军侧 `AIRWING_OPS.launch` 识别该能力并贴上 `CARRIER_SORTIE_STATUS_ID`；
+ * 不再依赖站位半径，让航母真正扮演远程投送航空编队的海上核心。
  */
 const FLEET_COMMAND: AbilityDef = {
-  id: 'nv-fleet-command',
+  id: CARRIER_LAUNCH_ABILITY_ID,
   name: '旗舰',
-  summary: '5 格内的友军攻击 +16、护甲 +6 并额外 +15%。航母是整支海空战斗群的核心旗舰。',
+  summary: '从此航母起飞的舰载机获得常驻「旗舰编队」增益（不限半径，返舰重置）：攻击 +16、护甲 +6 并额外 +15%。',
   group: 'support',
-  hooks: { aura: { label: '旗舰指挥', allyAtk: 16, allyArmor: 6, allyArmorPct: 0.15, radius: 5 } },
 };
 
 /**
@@ -1104,8 +1128,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     //   · 血量从 200 提到 260、护甲 14→15、造价 1250→1350：占到四格之后
     //     被围住的风险更高，光靠 200 血撑不住一轮集火。
     //
-    // 没有空军扩展时它不是废铁：旗舰光环（5 格 +16 攻 / +6 甲再 +15%）+ 视野 11 + 防空，
-    // 是一艘真正的舰队旗舰指挥部。
+    // 核心卖点：4 机位甲板 + 起飞赋予常驻「旗舰编队」增益（+16 攻 / +6 甲再 +15%，不限半径）+ 视野 11 + 防空。
   },
   {
     id: 'nv_large_cruiser',
@@ -1702,6 +1725,7 @@ export const NAVAL: Expansion = {
     '引入深水地形（大型舰艇受吃水限制无法进入浅流）、水雷（布雷 / 扫雷 / 反潜），' +
     '以及封锁敌港断税与靠港抢修规则。',
   abilities: [...FLEET_ABILITIES, ...MODERN_ABILITIES],
+  statuses: claimStatuses('naval', [CARRIER_SORTIE_STATUS_ID]),
   /**
    * 这个包带来的"格子上留东西"的种类：水雷。
    *
