@@ -4490,51 +4490,17 @@ button.chapter-node.is-done.active {
 /* 常驻操作留在棋盘外。侧栏和底栏独占空间，拖到尽头时无需再给地图额外补空白。 */
 .mm-body[hidden] { display: none; }
 @media (min-width: 921px) {
-  .main.board-docked:has(.tactical-minimap:not([hidden]), .bl-current) { --tool-head: 108px; }
+  /*
+   * 2026-12-27 用户：桌面宽屏（≥921px）常驻工具保持左下角，只有窄屏（≤920px）才挪到
+   * 底部 / 右上角。main 12-26（ef1e79e7「移出大图常驻工具」）把大图放大态
+   * （`board-docked`）的战术图 / 缩放条 / 地图列表挪进了右侧工具栏列，桌面宽屏也被
+   * 挪走了 → 这里整块撤回：这些元素回到 board.css 原来的左下角定位，不再进工具栏。
+   * 不用定位覆盖，直接删——旧的 `left: calc(100% + …)` 等是相对 `.main` 的。
+   */
   .main.board-docked > .side-drawer:not([data-context='idle']),
   #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
-    max-height: max(94px, calc(100% - var(--tool-head) - 140px));
+    max-height: max(94px, calc(100% - 62px - 140px));
   }
-  .main.board-docked .action-feedback:not([data-inline]) {
-    left: calc(100% + 12px);
-    bottom: 114px;
-    width: max-content;
-    max-width: calc(var(--tool-rail) - 28px);
-    padding: 3px 8px;
-    font-size: var(--fs-sm);
-    z-index: 53;
-  }
-  .main.board-docked .zoom-bar {
-    position: absolute;
-    left: calc(100% + 12px);
-    right: calc(16px - var(--tool-rail));
-    top: 10px;
-    bottom: auto;
-    justify-content: space-evenly;
-    gap: 2px;
-    min-height: 44px;
-    padding: 3px 5px;
-  }
-  .main.board-docked .zoom-bar .zoom-btn { min-width: 0; padding-inline: 6px; justify-content: center; }
-  .main.board-docked .zoom-bar .zoom-btn-icon { width: 32px; padding-inline: 0; flex-shrink: 0; }
-  .main.board-docked .zoom-bar .angle-reset-btn [data-label],
-  .main.board-docked .zoom-bar:has(.angle-rot-btn:not([hidden])) :is(.idle-unit-dot, [data-act='zoom-fit'] .ui-ico) { display: none; }
-  .main.board-docked .board-list {
-    position: absolute;
-    top: 62px;
-    left: calc(100% + 12px);
-    opacity: 1;
-  }
-  .main.board-docked .bl-current { max-width: 188px; }
-  .main.board-docked .bl-current .bl-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .main.board-docked .tactical-minimap {
-    left: auto;
-    right: calc(16px - var(--tool-rail));
-    top: 62px;
-    bottom: auto;
-    z-index: 52;
-  }
-  .main.board-docked .mm-toggle { min-height: 24px; }
   .main.board-docked .side-drawer[data-context='idle']:not(:has(.card:not(.card-log, .card-detail, .card-seats))) {
     border-color: transparent;
     background: transparent;
