@@ -361,6 +361,24 @@ function st0(s) {
   return s;
 }
 
+
+test('锁血彻底：只剩 1 只时，毒/烧这类自己掉血也挡得住（血量补回），多只时不锁', () => {
+  const s = flat();
+  const w = place2(s, 'B', 'wax-effigy', 5, 5);
+  // 出场时记下锁定血量（onUnitSpawned 钩子）
+  CONTAINMENT.hooks.onUnitSpawned?.({ state: s, unit: w, api: abilityApi } as never);
+  // 损耗 = 毒/烧这类不走 absorbDamage 的伤害（attrition: true）
+  abilityApi.hurt(s, w, 8, { attrition: true });
+  assert.equal(w.hp, 30, '只剩 1 只：损耗掉的血被补回锁定值（彻底锁血）');
+  // 第 2 只出现 → 不再锁：损耗照常掉血
+  const s2 = flat();
+  const a = place2(s2, 'B', 'wax-effigy', 5, 5);
+  place2(s2, 'B', 'wax-effigy', 9, 9);
+  CONTAINMENT.hooks.onUnitSpawned?.({ state: s2, unit: a, api: abilityApi } as never);
+  abilityApi.hurt(s2, a, 8, { attrition: true });
+  assert.ok(a.hp < 30, '有 2 只时不锁血：损耗照常掉血');
+});
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

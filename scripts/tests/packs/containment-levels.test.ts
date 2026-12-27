@@ -78,15 +78,23 @@ function run() {
     assert.notEqual(st.aiControl?.A, true, 'A 的 AI 托管被收回');
   });
 
-  test('第 2 关事件 handover：第 40 次行动触发 aiControl A 15 回合（1 只蜡像放远处）', () => {
+  test('第 2 关「蜡」：地图放大（22×16）、有河与浅滩渡口、时代 3 起步', () => {
+    const lv = levelById('level:containment-02-wax');
+    assert.equal(lv!.map.w, 22);
+    assert.equal(lv!.map.h, 16);
+    assert.equal(lv!.setup?.startEra, 3);
+    const flat = lv!.map.rows.join('');
+    assert.ok(flat.includes('~'), '有河（水）');
+    assert.ok(flat.includes('s'), '有浅滩渡口');
+  });
+
+  test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {
     const lv = levelById('level:containment-02-wax');
     const s = fresh({ level: lv, expansionIds: ['containment'] });
-    assert.equal(s.aiControl?.A, undefined, '开局不是 AI');
-    s.turn = 39; s.current = 'A';
-    refreshMemory(s);
-    const r = applyAction(s, { type: 'END_TURN' });
-    assert.equal(r.state.aiControl?.A, true, 'turn 40 事件触发 → A 交给 AI');
-    assert.equal(r.state.aiAutoTurns?.A, 15, '15 个 A 回合');
+    assert.equal(s.aiControl?.A, undefined, '新版不交权给 AI');
+    assert.equal(s.config.level.goals[0].kind, 'killTarget', '胜利条件是击杀蜡像');
+    assert.ok(s.drops?.some((d) => d.fromType === 'item:sharpest-baguette'), '地上放着法棍');
+    assert.ok(s.units.some((u) => u.type === 'wax-effigy'), '场上有蜡像');
   });
 }
 

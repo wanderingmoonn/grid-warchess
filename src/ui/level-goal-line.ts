@@ -92,17 +92,6 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     segments.push(`目标：${capture?.instruction ?? objective}`);
     if (capture) goalSummary = capture.summary;
     else if (s.config.level?.id === 'level:main-ford' || s.config.level?.guide === 'crossing') goalSummary = '全歼敌军 · 保住弓手';
-    else if (s.config.level?.id === 'level:containment-02-wax') {
-      const turns = s.aiAutoTurns?.[me];
-      const goal = goals?.[0];
-      const limit = goal?.kind === 'waxBelow' ? goal.max : undefined;
-      const count = s.units.filter(u => u.type === 'wax-effigy' && u.hp > 0).length;
-      if (limit !== undefined) {
-        const phase = turns ? `值守剩 ${turns} 轮` : goal?.kind === 'waxBelow' && s.turn >= goal.afterTurn ? '值守结束' : '交接前';
-        goalSummary = `${phase} · 蜡像 ${count} 只`;
-        segments.push(`场上 ${count} 只 · 值守结束后须少于 ${limit} 只`);
-      }
-    }
   } else if (goals && goals.length > 0) {
     const parts = goals.map((g) => {
       if (g.kind === 'survive') {

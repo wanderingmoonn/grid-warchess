@@ -42,6 +42,8 @@ import {
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
 import { POTION_MODULE } from './potion/index.ts';
 import { BAGUETTE_MODULE } from './baguette/index.ts';
+import { BAGUETTE } from './baguette/data.ts';
+import { WAX_BAGUETTE_SPOT } from '../../levels/containment-02-wax.ts';
 import { CANDY_MODULE, settleCandyUpkeep } from './candy/index.ts';
 import {
   MASK_MODULE,
@@ -69,6 +71,7 @@ import { classTierBypass } from './common/class-tier-bypass.ts';
 export * from './constants.ts';
 export * from './statue/index.ts';
 export * from './wax/index.ts';
+import { rememberWaxHp, WAX_LOCK_DEPTH } from './wax/ward.ts';
 export * from './elder/index.ts';
 export * from './lizard/index.ts';
 export * from './chicken/index.ts';
@@ -230,6 +233,18 @@ export const CONTAINMENT: Expansion = {
      * 每个收容物的 onTurnStart 都跑。
      * 以后哪个钩子被多个收容物共用，也照这个方式串起来（别用 `...A.hooks, ...B.hooks`）。
      */
+    /*
+     * 开局：容-2「蜡」在地上放一把法棍（东北角，离蜡像和玩家城都最远；要专门绕路去拿）。
+     * 只在这一关、且开着收容包时放（`onMatchStart` 只属于开局一次）。
+     */
+    onMatchStart: (c) => {
+      const lvId = c.state.config.level?.id;
+      if (lvId !== 'level:containment-02-wax') return;
+      if (c.state.drops?.some((d) => d.fromType === `item:${BAGUETTE}`)) return;
+      const s = c.state;
+      s.drops = s.drops ?? [];
+      s.drops.push({ x: WAX_BAGUETTE_SPOT.x, y: WAX_BAGUETTE_SPOT.y, fromType: `item:${BAGUETTE}` });
+    },
     onTurnStart: (c) => {
       /* 弹力球「物品落在地上 → 变成单位」：先把 drops 里的 item:bouncy-ball 转成球单位
        * （独立席位 @bouncy-ball 由 onUnitSpawned 认领；方向随机）。放在最前：
@@ -337,6 +352,8 @@ export const CONTAINMENT: Expansion = {
         if (custom['statue:artId'] === undefined) assignStatueArt(c.state, u);
       } else if (u.type === 'wax-effigy') {
         if (custom['wax:artId'] === undefined) assignWaxArt(c.state, u, { mode: 'other' });
+        /* 彻底锁血：记下这只蜡像的锁定血量（出场时一次） */
+        rememberWaxHp(u);
       }
       /*
        * 收容物独立席位（2026-12-18 第 3.3 步）：
@@ -385,7 +402,7 @@ export const CONTAINMENT: Expansion = {
     '**同化**：被蜡像破防的非建筑单位获得「蜡像化」——1 回合后受到最大生命 101% 的无视护甲伤害，若因此死亡则原地变成一只新的增殖蜡像。 <!-- unlock: level:containment-02-wax -->',
     '**蜡像化**：信息深度 99——比普通强，但弱于所有其他收容物。 <!-- unlock: level:containment-02-wax -->',
     '**熔甲**：被蜡像攻击到的单位不论是否破防获得 1 层「蜡化」——护甲减半，持续 3 回合；再次命中叠层数并重置时长，n 层护甲 × 0.5^n。 <!-- unlock: level:containment-02-wax -->',
-    '**锁血**：全场同类蜡像只剩 1 只时，它进入无敌状态。 <!-- unlock: level:containment-02-wax -->',
+    `**锁血**：全场同类蜡像只剩 1 只时，它进入无敌状态——**彻底**挡下一切伤害（挨打、毒、烧都不掉血）。信息深度 ${WAX_LOCK_DEPTH}。 <!-- unlock: level:containment-02-wax -->`,
     '## 恐怖老人 <!-- unlock: -->',
     '**穿墙**：可以穿过敌军，也能通过所有陆地地形。 <!-- unlock: -->',
     '**衰朽**：被恐怖老人攻击到的目标获得「衰朽」——持续 10 回合，每回合受到等于最大生命 10% 的物理伤害（走护甲，向上取整）；被命中再加 10 回合。 <!-- unlock: -->',
@@ -411,9 +428,9 @@ export const CONTAINMENT: Expansion = {
     '**异常场**：献祭池不会被别的机制改掉——某条能力要改它，信息深度必须比 100 更深。 <!-- unlock: -->',
     '## 万能药瓶 <!-- unlock: -->',
     '**万能药瓶**：可以反复使用（不消耗）。使用后清除身上所有**负面状态**（中性状态不清），并**恢复满血**。 <!-- unlock: -->',
-    '## 世界上最锋利的法棍 <!-- unlock: -->',
-    '**法棍**：装备上后，持有者的**近战攻击**（相邻格子，含同格）**完全无视所有减伤**——凡是会让伤害变小的修正（护甲、减伤、扣减）都不生效。 <!-- unlock: -->',
-    '**信息深度 101**：遇到比 101 更深的减伤，才压得住它。 <!-- unlock: -->',
+    '## 世界上最锋利的法棍 <!-- unlock: level:containment-02-wax -->',
+    '**法棍**：装备上后，持有者的**近战攻击**（相邻格子，含同格）**完全无视所有减伤**——凡是会让伤害变小的修正（护甲、减伤、扣减）都不生效。 <!-- unlock: level:containment-02-wax -->',
+    '**信息深度 101**：遇到比 101 更深的减伤，才压得住它。 <!-- unlock: level:containment-02-wax -->',
     '## 甜味空气糖 <!-- unlock: -->',
     '**甜味空气糖**：吃下后获得「生物力场」（信息深度 37，可叠吃）：射程、视野、移动力、攻击次数、护甲各**翻倍**；受到的**每一次伤害**（无论来源——攻击、中毒、灼烧、腐烂等都算）**减少 10×n 点**（n = 吃糖次数：吃第二次起能力显示为「生物力场 n」，只影响减伤，扣血前裁决，负数归 0）；附带技能「**踏空**」（低空与地面之间切换，每回合一次）。每回合开始从所属金库扣 **50 金币**维护费，扣不起的这个回合能力失效。吃掉后它会在别的空地再出现一颗。 <!-- unlock: -->',
     '## 占据面具 <!-- unlock: -->',

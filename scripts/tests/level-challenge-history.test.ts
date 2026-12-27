@@ -96,51 +96,27 @@ export function run() {
     assert.ok(!granted(restored));
   });
 
-  test('蜡像只在交接时计数，之后变化不改历史，普通胜利不保证拿到交接星', () => {
-    for (const excess of [false, true]) {
-      const s = match('level:containment-02-wax');
-      const challenge = activeChallengesOf(s).find(c => c.check?.kind === 'waxHandover');
-      const event = s.config.level?.events?.find(e => e.do.some(a => a.kind === 'aiControl' && a.seat === 'A'));
-      assert.ok(challenge?.check?.kind === 'waxHandover' && event && 'kind' in event.when && event.when.kind === 'turn');
-      const origin = s.units.find(u => u.type === 'wax-effigy')!;
-      const count = challenge.check.max + Number(excess);
-      s.units = s.units.filter(u => u.type !== origin.type);
-      for (let i = 0; i < count; i++) s.units.push({ ...origin, x: s.w - 1 - i, id: 'wax-test-' + i });
-      s.turn = event.when.at - 1;
-      s.current = 'A';
-      refreshMemory(s);
-      const end = applyAction(s, { type: 'END_TURN' });
-      assert.ok(end.ok);
-      const after = roundTrip(end.state);
-      assert.equal(after.levelState?.historic?.waxAtHandover, count);
-      assert.equal(s.levelState?.historic?.waxAtHandover, undefined);
-      after.units = after.units.filter(u => u.type !== origin.type);
-      if (!excess) for (let i = 0; i <= challenge.check.max; i++)
-        after.units.push({ ...origin, x: s.w - 1 - i, id: 'wax-later-' + i });
-      assert.equal(earnedChallengeIds({ ...after, winner: 'A' }, 'A').includes(challenge.id), !excess);
-      assert.equal(earnedChallengeIds({ ...after, winner: 'B' }, 'A').includes(challenge.id), false);
-    }
-  });
-
-  test('临时托管只扣实际走完的本方回合，不能在第一次接手时提前扣掉一轮', () => {
-    let s = match('level:containment-02-wax', false);
-    const event = s.config.level?.events?.find(e => e.do.some(a => a.kind === 'aiControl' && a.seat === 'A'));
-    assert.ok(event && 'kind' in event.when && event.when.kind === 'turn');
-    const action = event.do.find(a => a.kind === 'aiControl');
-    assert.ok(action && action.kind === 'aiControl');
-    s.turn = event.when.at - 1;
+  test('aiControl 临时托管只扣实际走完的本方回合，到 0 自动收回', () => {
+    /* 2026-12-27：容-2 改版后不再用 aiControl；机制本身还在（通用事件动作），这里用一份自造关卡测它 */
+    const level: LevelDef = {
+      ...levelById('level:containment-02-wax')!,
+      goals: [{ kind: 'survive', seat: 'A', untilTurn: 99 }],
+      events: [{ id: 'h', when: { kind: 'turn', at: 2 }, do: [{ kind: 'aiControl', seat: 'A', turns: 2 }] }],
+    };
+    const config = applyLevelToConfig(DEFAULT_CONFIG, level);
+    config.levelChallenges = [];
+    let s = createMatch(config, 42);
+    s.turn = 1;
     s.current = 'A';
     s = endTurn(s);
-    assert.equal(s.aiAutoTurns?.A, action.turns);
+    assert.equal(s.aiAutoTurns?.A, 2);
     let own = 0;
-    while (s.aiControl?.A && !s.winner && s.turn < event.when.at + action.turns * 3) {
-      assert.equal(s.aiAutoTurns?.A, action.turns - own);
+    while (s.aiControl?.A && !s.winner && s.turn < 12) {
       if (s.current === 'A') own++;
       s = endTurn(s);
     }
-    assert.equal(own, action.turns);
+    assert.equal(own, 2);
     assert.ok(!s.aiControl?.A);
-    assert.equal(s.levelState?.historic?.waxAtHandover, undefined);
   });
 
   test('旧存档的交接星和城防星保持原 ID，单星重打不降低已有的材质', () => {

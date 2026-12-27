@@ -9,7 +9,7 @@
  *     （返回 amount）；`hurtUnit` 里 `toHp` 归零 → `debitHealth` 扣 0 → hp 不动。
  *
  * 损耗（`attrition`：中毒、维护费、自损）**不走** `absorbDamage`（引擎的约束），
- * 所以毒/烧这类照常掉血——锁血只挡"挨打"。
+ * 所以毒/烧这类在 `onUnitDamaged` 里补回来（`restoreSoleWaxHp`，2026-12-27 改彻底锁血）。
  */
 import type { GameState, Unit } from '../../types.ts';
 import { WAX } from './data.ts';
@@ -36,4 +36,36 @@ export function absorbSoleWaxDamage(c: { state: GameState; victim: Unit; amount:
   if (victim.hp <= 0) return 0;
   if (aliveWaxCount(state) !== 1) return 0;
   return Math.max(0, Math.round(amount)); // 全吞 → 血量不变
+}
+
+/**
+ * 「彻底锁血」的损耗兜底（2026-12-27 用户定：锁血应当是完全彻底的，毒 / 烧这类
+ * 不走 `absorbDamage` 的掉血也要挡住）。
+ *
+ * 做法照瘦长鬼影「不死之身」（`slender/immortal.ts`）：
+ *   · 血掉了就补回「锁定血量」`custom['wax:lockHp']`（每只蜡像自己的满血）；
+ *   · 记在 `custom` 上（存档走 custom，不用新字段）；
+ *   · 只有「全场只剩 1 只、且还活着」这一只才补（和 `absorbSoleWaxDamage` 同一条件）。
+ */
+export const WAX_LOCK_HP_KEY = 'wax:lockHp';
+
+/** 记下这只蜡像的锁定血量（出场 / 自己回合开始调，只写一次）。 */
+export function rememberWaxHp(u: Unit): void {
+  if (u.type !== WAX || u.hp <= 0) return;
+  const cur = (u.custom as Record<string, unknown> | undefined)?.[WAX_LOCK_HP_KEY];
+  if (typeof cur === 'number' && cur > 0) return;
+  u.custom = { ...(u.custom ?? {}), [WAX_LOCK_HP_KEY]: u.hp };
+}
+
+/**
+ * 损耗（毒 / 烧 / 自损）扣血后调（`CONTAINMENT.hooks.onUnitDamaged`）：把血补回锁定值。
+ * 返回是否补了。只在「全场同类只剩 1 只」时补（锁血此刻生效）——多只时不锁。
+ */
+export function restoreSoleWaxHp(s: GameState, u: Unit): boolean {
+  if (u.type !== WAX || u.hp <= 0) return false;
+  if (aliveWaxCount(s) !== 1) return false;
+  const guard = (u.custom as Record<string, unknown> | undefined)?.[WAX_LOCK_HP_KEY];
+  if (typeof guard !== 'number' || u.hp >= guard) return false;
+  u.hp = guard;
+  return true;
 }
